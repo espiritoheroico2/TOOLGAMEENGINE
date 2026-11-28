@@ -175,21 +175,47 @@ editor::hierarchy_panel::Source hierarchySource(Editor& ed) {
   syncUiElemSelection(ed);
   tool::World& w = ed.scene.world();
   editor::hierarchy_panel::Source src;
+  // Chave de mudanca: tudo o que entra nas linhas. As versoes vem do World em O(1) (epochOf/structuralEpoch). Para os
+  // componentes que so decidem o icone (camera, luz, audio, particulas) usa a CONTAGEM: eles sao acessados de forma
+  // mutavel todo quadro (a versao subiria sempre), mas so a presenca muda o tipo da linha. Canvas tambem e acessado de
+  // forma mutavel todo quadro (animacao/estado da UI), entao entra um hash so do que vira linha: quantidade, tipo e nome de
+  // cada elemento (sao poucos canvases). A traducao de "(unnamed)" entra pelo endereco do texto (troca de idioma).
+  std::uint64_t canvasHash = 1469598103934665603ull;
+  w.eachRead<ed_::CanvasComp>([&](tool::Entity ce, const ed_::CanvasComp& c) {   // leitura: nao sobe a versao
+    const auto mix = [&](std::uint64_t v) { canvasHash = (canvasHash ^ v) * 1099511628211ull; };
+    mix(hierarchyKey(ce)); mix(static_cast<std::uint64_t>(c.count));
+    for (int i = 0; i < c.count && i < ed_::kMaxUi; ++i) {
+      mix(static_cast<std::uint64_t>(c.items[i].kind));
+      for (const char* p = c.items[i].name; *p; ++p) mix(static_cast<unsigned char>(*p));
+    }
+  });
+  const std::array<std::uint64_t, 13> key{
+      w.structuralEpoch(), w.epochOf<ed_::Parent>(), w.epochOf<ed_::Name>(), w.epochOf<ed_::Inactive>(),
+      w.epochOf<ed_::Locked>(), canvasHash,
+      static_cast<std::uint64_t>(std::as_const(w).count<ed_::CameraComp>()), static_cast<std::uint64_t>(std::as_const(w).count<ed_::GlobalLight>()),
+      static_cast<std::uint64_t>(std::as_const(w).count<ed_::LightComp>()), static_cast<std::uint64_t>(std::as_const(w).count<ed_::AudioSource>()),
+      static_cast<std::uint64_t>(std::as_const(w).count<ed_::ParticleFxComp>()), static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(T("(unnamed)"))),
+      static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&w))};   // cena trocada (outro World)
+  static std::array<std::uint64_t, 13> lastKey{};
+  static bool haveKey = false;
+  const bool same = haveKey && key == lastKey;  lastKey = key; haveKey = true;
+  src.selected = w.alive(ed.selected) ? hierarchyKey(ed.selected) : editor::hierarchy_model::NoId;
+  if (ed.selectedUiElem.index >= 0 && w.alive(ed.selected)) src.selected = editor::canvas_elems::RowId(hierarchyKey(ed.selected), ed.selectedUiElem.index);
+  if (same) { src.unchanged = true; return src; }   // nada mudou: o painel reusa a arvore (sem varrer a cena)
+  src.items.reserve(std::as_const(w).liveCount());
   w.eachEntity([&](tool::Entity e) {
     editor::hierarchy_model::Item item;
     item.id = hierarchyKey(e);
     const tool::Entity par = ed.parentOf(e);
     item.parent = w.alive(par) ? hierarchyKey(par) : editor::hierarchy_model::NoId;
-    const auto* nm = w.get<ed_::Name>(e);
+    const auto* nm = std::as_const(w).get<ed_::Name>(e);   // leitura const: nao sobe a versao de Name (senao a chave mudaria sempre)
     item.label = nm ? std::string(nm->text) : std::string(T("(unnamed)"));
     item.kind = hierarchyKindOf(w, e);
     item.hidden = w.has<ed_::Inactive>(e);
     item.locked = w.has<ed_::Locked>(e);
     src.items.push_back(std::move(item));
-    if (const auto* cv = w.get<ed_::CanvasComp>(e)) editor::canvas_elems::AppendRows(src.items, hierarchyKey(e), *cv);
+    if (const auto* cv = std::as_const(w).get<ed_::CanvasComp>(e)) editor::canvas_elems::AppendRows(src.items, hierarchyKey(e), *cv);
   });
-  src.selected = w.alive(ed.selected) ? hierarchyKey(ed.selected) : editor::hierarchy_model::NoId;
-  if (ed.selectedUiElem.index >= 0 && w.alive(ed.selected)) src.selected = editor::canvas_elems::RowId(hierarchyKey(ed.selected), ed.selectedUiElem.index);
   return src;
 }
 
@@ -756,6 +782,14 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   c.principalCount = ed.principalCameras().size();
   c.splitVertical = ed.sceneInfo.splitVertical;
   c.audio = w.get<ed_::AudioSource>(e);
+  if (w.has<ed_::EntityManagerTag>(e)) {   // Entity Manager: ajustes e estado (docs/planos/40)
+    c.emTag = w.get<ed_::EntityManagerTag>(e);
+    if (const auto* emp = ed.emStore_.get()) {
+      const tool::render::EmStats st = emp->stats();
+      c.emStatus = std::string(ed.emLive_ ? "Active: " : "Idle (CPU list): ") + std::to_string(st.proxies) + " proxies, " + std::to_string(st.groups) + " groups, " +
+                   std::to_string(st.meshes) + " meshes, CPU list " + std::to_string(ed.emCpuList_.size());
+    } else c.emStatus = "Not active (Vulkan/D3D12 only; TOOL_EM=0 disables)";
+  }
   // Script: o componente, o caminho do arquivo e, durante o Play, o status vindo do ScriptHost.
   c.script = w.get<ed_::ScriptComp>(e);
   if (c.script) c.scriptPath = c.script->path;
@@ -2789,10 +2823,10 @@ void saveSettings(Editor& ed) {
   std::ofstream f("editor_settings.json", std::ios::binary | std::ios::trunc); f << j.dump();
   ed.theme.save("editor_theme.json", ed.theme.current);
 }
-// Retorna a API grafica salva (0 = CPU).
+// Retorna a API grafica salva (0 = CPU), ou -1 se nada foi salvo (primeira execucao: o chamador escolhe a GPU sozinho).
 int loadSettings(Editor& ed, std::string& lastScene, std::string& lastProject) {
   std::ifstream f("editor_settings.json", std::ios::binary);
-  int api = 0;
+  int api = -1;
   bool interfaceScaleSet = false;
   float interfaceScale = ed.theme.scale;
   if (f) {
@@ -2832,7 +2866,8 @@ int loadSettings(Editor& ed, std::string& lastScene, std::string& lastProject) {
           : false;
       ed.dockWithShift = editor::ser::flag(*j, "dockWithShift", false);
       if (editor::ser::flag(*j, "renderScaleSet", false)) { ed.renderScaleSet = true; ed.renderScale = std::clamp(editor::ser::num(*j, "renderScale", 1.f), 0.25f, 2.f); }
-      api = static_cast<int>(editor::ser::num(*j, "graphicsApi", 0.f)); lastScene = (*j)["lastScene"].asString(); lastProject = (*j)["lastProject"].asString();
+      if ((*j)["graphicsApi"].isNumber()) api = static_cast<int>(editor::ser::num(*j, "graphicsApi", 0.f));   // ausente: -1 (auto)
+      lastScene = (*j)["lastScene"].asString(); lastProject = (*j)["lastProject"].asString();
     }
   }
   ed.theme.load("editor_theme.json");
@@ -3098,10 +3133,22 @@ static int runEditorMain(int argc, char** argv) {
     std::fprintf(l >= tool::LogLevel::Warn ? stderr : stdout, "[%s] %.*s\n", tool::toString(l), static_cast<int>(m.size()), m.data());
   });
   tool::logInfo("Editor started.");
-  if (startApi < 0) startApi = savedApi;
+  // Primeira execucao (nada salvo e sem --api): antes o padrao era o renderizador de CPU, e quem instalava a engine num PC
+  // forte rodava tudo no processador sem saber (export do "PC do Lucas", 2026-11-28: API Software, 80% do quadro em
+  // rasterizacao de CPU). Agora tenta a GPU na ordem Vulkan -> Direct3D 12 -> OpenGL; so cai na CPU se as tres falharem.
+  const bool autoApi = startApi < 0 && savedApi < 0;
+  if (startApi < 0) startApi = std::max(savedApi, 0);
+  auto applyStartApi = [&] {
+    if (!autoApi) { ed.applyApi(startApi); return; }
+    for (int choice : {1, 3, 2}) {   // 1 = Vulkan, 3 = Direct3D 12, 2 = OpenGL (ver Editor::apiName)
+      ed.applyApi(choice);
+      if (ed.apiActive != 0) { tool::logInfo(std::string("Graphics API chosen automatically (first run): ") + Editor::apiName(choice)); return; }
+    }
+    tool::logWarn("No GPU API could start (Vulkan, Direct3D 12, OpenGL): using the CPU renderer.");
+  };
   // UI no Diligent: o dispositivo nasce na janela principal, que a tela de inicio ainda usa com o SDL_Renderer; entao ele so e
   // criado depois dela (logo abaixo). No caminho de sempre, a API sobe aqui.
-  if (startApi > 0 && !uiGpuWanted) ed.applyApi(startApi);
+  if ((startApi > 0 || autoApi) && !uiGpuWanted) applyStartApi();
   tool::logInfo("Graphics API: " + ed.apiStatus);
 
   // projeto: cria Project/Assets e Project/Scenes; abre a ultima cena (ou cria "Main" na primeira vez)
@@ -3135,8 +3182,8 @@ static int runEditorMain(int argc, char** argv) {
     ed.project.root = model.result();
     saveSettings(ed); // lembra o projeto para o proximo "Abrir ultimo projeto"
   }
-  if (startApi > 0 && uiGpuWanted) {   // UI no Diligent: agora a janela pode passar para o dispositivo (ver ed.uiHook)
-    ed.applyApi(startApi);
+  if ((startApi > 0 || autoApi) && uiGpuWanted) {   // UI no Diligent: agora a janela pode passar para o dispositivo (ver ed.uiHook)
+    applyStartApi();
     tool::logInfo("Graphics API: " + ed.apiStatus + (ed.uiGpuActive ? " (editor UI drawn by the GPU device)" : ""));
   }
   ed.project.ensure();
@@ -3689,8 +3736,8 @@ static int runEditorMain(int argc, char** argv) {
     if (hierPanel && onPass(editor::dock_host::Kind::Hierarchy)) {   // Hierarchy: janela SpriteUI com moldura propria
       const bool shown = dockShown(editor::dock_host::Kind::Hierarchy, ed.showHierarchy);
       editor::hierarchy_panel::Requests requests;
-      const editor::hierarchy_panel::Source source = shown ? hierarchySource(ed) : editor::hierarchy_panel::Source{};
-      if (!hierPanel->draw(renderer, window, shown, source, requests)) {
+      editor::hierarchy_panel::Source source = shown ? hierarchySource(ed) : editor::hierarchy_panel::Source{};
+      if (!hierPanel->draw(renderer, window, shown, std::move(source), requests)) {   // move: a lista pode ter milhares de linhas
         tool::logError(std::string("Hierarchy SpriteUI render failed: ") + SDL_GetError());
         hierPanel.reset();
       }
@@ -4106,14 +4153,32 @@ static int runEditorMain(int argc, char** argv) {
           // Memoria ao fim da medicao: working set e memoria PRIVADA (pico do processo), mais o tamanho dos componentes.
           std::printf("ECS bench:   RAM working set %.0f MB, private peak %.0f MB, sizeof(MeshRenderer) %zu B, sizeof(Transform) %zu B\n", editor::processMemoryMB(), editor::processPrivatePeakMB(), sizeof(editor::MeshRenderer), sizeof(editor::Transform));
           // Versao por API: reconstrucoes do cache de matrizes e falhas de cache de worldMat() em toda a execucao (de ~%d quadros) e versoes finais.
-          std::printf("ECS bench:   world-matrix cache: %llu rebuilds, %u misses in %d frames; versions tf %llu par %llu mr %llu struct %llu\n",
-                      ed.worldMatRebuilds_, ed.worldMatMisses_.load(), frame, static_cast<unsigned long long>(ed.scene.world().epochOf<editor::Transform>()),
+          std::printf("ECS bench:   world-matrix cache: %llu updates (%llu incremental, %llu matrices recomputed incrementally), %u misses in %d frames; versions tf %llu par %llu mr %llu struct %llu\n",
+                      ed.worldMatRebuilds_, ed.worldMatIncremental_, ed.worldMatIncRecomputed_, ed.worldMatMisses_.load(), frame, static_cast<unsigned long long>(ed.scene.world().epochOf<editor::Transform>()),
                       static_cast<unsigned long long>(ed.scene.world().epochOf<editor::Parent>()), static_cast<unsigned long long>(ed.scene.world().epochOf<editor::MeshRenderer>()),
                       static_cast<unsigned long long>(ed.scene.world().structuralEpoch()));
+          std::printf("ECS bench:   world-matrix incremental gave up: Transform-bulk %llu, Parent-bulk %llu, entity-bulk %llu, too-many %llu, budget %llu\n", ed.wmFail_[0], ed.wmFail_[1], ed.wmFail_[2], ed.wmFail_[3], ed.wmFail_[4]);
           std::printf("ECS bench:   gpu-motion: requested %s, live %s, persistent objects %u in %u batches, builds %llu (scene writes %llu, %.1f MB last), per-frame CPU->GPU bytes %llu, CPU-drawn list %zu\n",
                       ed.gpuMotion ? "yes" : "no", ed.gpuMotionLive_ ? "yes" : "no", ed.gpu.persistentCount(), ed.gpu.persistentBatches(), ed.gpuMotionBuilds_,
                       static_cast<unsigned long long>(ed.gpu.persistentBuilds()), static_cast<double>(ed.gpu.persistentBuildBytes()) / (1024.0 * 1024.0),
                       static_cast<unsigned long long>(ed.gpu.persistentFrameBytes()), ed.gpuCpuList_.size());
+          // Entity Manager (docs/planos/40): estado da sincronizacao CPU (por versao) e o que a GPU recebeu/desenhou no ultimo quadro.
+          { const tool::render::EntityManager* emp = ed.emStore_.get();
+            const auto& ess = ed.emSync_;
+            if (emp) {
+              const tool::render::EmStats est = emp->stats();
+              auto& sc = ed.gpu.entityScene();
+              tool::u32 lodv[3] = {0, 0, 0}, vis = 0;
+              const bool haveLod = ed.gpu.entityManagerUsedLastFrame() && sc.culledThisFrame() && sc.readLodCounts(lodv, vis);
+              std::printf("ECS bench:   entity-manager: requested %s, live %s, proxies %u, groups %u, meshes %u, materials %u, cpu-list %zu, shadow-list %zu\n", ed.emWantedByUser() ? "yes" : "no", ed.emLive_ ? "yes" : "no",
+                          est.proxies, est.groups, est.meshes, est.materials, ed.emCpuList_.size(), ed.emShadowList_.size());
+              std::printf("ECS bench:   entity-manager: CPU sync %llu runs (added %llu, removed %llu, moved %llu, refreshed %llu), last %.2f ms, total %.1f ms (scan %.1f, apply %.1f, MeshRenderer-hash scans %llu; without hash: %llu syncs, scan %.1f, apply %.1f); incremental syncs %llu (%llu candidates), full syncs %llu; EM rebuilds %llu, dirty full %llu, dirty xform %llu\n",
+                          static_cast<unsigned long long>(ess.syncs), static_cast<unsigned long long>(ess.added), static_cast<unsigned long long>(ess.removed), static_cast<unsigned long long>(ess.moved),
+                          static_cast<unsigned long long>(ess.refreshed), ess.lastMs, ess.totalMs, ess.scanMs, ess.applyMs, static_cast<unsigned long long>(ess.mrDirtySyncs), static_cast<unsigned long long>(ess.cleanSyncs), ess.cleanScanMs, ess.cleanApplyMs, static_cast<unsigned long long>(ess.incSyncs), static_cast<unsigned long long>(ess.candidates), static_cast<unsigned long long>(ess.fullSyncs), static_cast<unsigned long long>(est.rebuilds), static_cast<unsigned long long>(est.updatesFull), static_cast<unsigned long long>(est.updatesXform));
+              std::printf("ECS bench:   entity-manager GPU: last frame upload %llu B (full %u, xform %u, bulk %s), indirect draws %u, drawn instances %u (LOD0 %u, LOD1 %u, LOD2 %u)%s\n",
+                          static_cast<unsigned long long>(sc.bytesLast()), sc.fullLast(), sc.xformLast(), sc.bulkLast() ? "yes" : "no", ed.gpu.entityDraws(), vis, lodv[0], lodv[1], lodv[2], haveLod ? "" : " [not read]");
+            } else std::printf("ECS bench:   entity-manager: not created (requested %s)\n", ed.emWantedByUser() ? "yes" : "no");
+          }
           if (std::getenv("TOOL_BENCH_IMGHASH")) std::printf("ECS bench:   image hash game %016llx scene %016llx\n", static_cast<unsigned long long>(benchImgHashGame), static_cast<unsigned long long>(benchImgHashScene));
           { size_t renderables = 0;
             ed.scene.world().each<editor::MeshRenderer, editor::Transform>([&](tool::Entity e, editor::MeshRenderer&, editor::Transform&) { if (!ed.scene.world().has<editor::Inactive>(e)) ++renderables; });

@@ -29,6 +29,69 @@ inline ComponentId nextComponentId() {
   if (id == static_cast<ComponentId>(-1)) std::abort();
   return id;
 }
+
+// RASTREADOR DE MUDANCAS POR ENTIDADE (uma instancia por componente + uma para eventos de entidade: criar/destruir/dormencia).
+// Objetivo: um consumidor (cache de matrizes, Entity Manager...) saber QUAIS entidades mudaram desde que olhou, em O(mudadas) e nao O(N).
+//   - modAt[i]  : carimbo (epoch global de mudanca, ver World::changeMark) da ultima escrita na entidade i.
+//   - log       : indices que mudaram, sem repeticao dentro de uma janela (logGen[i]==gen => ja esta no log da janela atual).
+//   - DUAS janelas (cur e prev): ao girar, cur vira prev e prev e descartada. Todo indice com modAt >= prevBase esta em prev ou cur.
+//     Um consumidor com cursor `since` so consegue enumerar se since+1 >= prevBase; senao (ficou para tras, ou houve escrita em massa)
+//     o chamador faz a varredura completa de sempre. Varios consumidores independentes: cada um guarda o proprio cursor.
+//   - Escrita em massa (each/parallelEach/forEachDense...) so grava bulkAt: o consumidor ve "nao enumeravel" e varre tudo.
+// Threads: modAt/logGen sao por indice (escritores concorrentes em indices distintos nao colidem); o log usa um spinlock curto e so e
+// tomado na PRIMEIRA mudanca da entidade na janela. Corridas com o consumidor seguem a regra das versoes: conservador, nunca resultado velho.
+struct ChangeTracker {
+  std::vector<u64> modAt;
+  std::vector<u32> logGen;
+  std::vector<u32> cur, prev;
+  u64 curBase = 0, prevBase = 0;          // modAt >= curBase garante presenca em cur; modAt >= prevBase, em prev ou cur
+  std::atomic<u32> gen{1};
+  std::atomic<u64> bulkAt{0};
+  std::atomic<bool> saturated{false};     // janela encheu: ate o proximo changeMark nao registra mais nada (vale como escrita em massa)
+  std::atomic_flag lock = ATOMIC_FLAG_INIT;
+  size_t limit = 4096;                    // janela cheia SATURA (ver saturated): limita memoria, custo de enumerar e custo de escrita
+
+  // Garante espaco para os indices [0, n) (chamado so em operacoes estruturais: add/create, nunca em escrita paralela).
+  void ensureSize(size_t n) {
+    if (modAt.size() < n) { modAt.resize(n, 0); logGen.resize(n, 0); }
+  }
+  // Gira as janelas: prev <- cur, cur vazia. `e` e o carimbo atual: o que for marcado DEPOIS tem carimbo >= e e o marcado ANTES tem
+  // carimbo <= e; a base nova e e+1 (a garantia "modAt >= base esta no log" vale para cur).
+  void rotate(u64 e) {
+    prev.swap(cur); cur.clear();
+    prevBase = curBase; curBase = e + 1;
+    gen.fetch_add(1, std::memory_order_relaxed);
+  }
+  void mark(u32 i, u64 e) {
+    // Muitas entidades distintas ja mudaram desde o ultimo carimbo (ex.: fisica movendo tudo): o consumidor vai varrer tudo de qualquer
+    // jeito, entao nao paga nem o log nem o spinlock (sem isto cada escrita de 20 mil corpos por passo custava ~2x no solver).
+    if (saturated.load(std::memory_order_relaxed)) return;
+    if (modAt[i] != e) modAt[i] = e;      // so escreve se mudou (nao suja a linha de cache a toa)
+    if (logGen[i] == gen.load(std::memory_order_relaxed)) return;   // ja esta no log desta janela
+    while (lock.test_and_set(std::memory_order_acquire)) {}
+    const u32 g = gen.load(std::memory_order_relaxed);
+    if (logGen[i] != g) {
+      logGen[i] = g; cur.push_back(i);
+      if (cur.size() >= limit) { bulkAt.store(e, std::memory_order_relaxed); saturated.store(true, std::memory_order_relaxed); }
+    }
+    lock.clear(std::memory_order_release);
+  }
+  void markBulk(u64 e) { bulkAt.store(e, std::memory_order_relaxed); }
+  // Chamado a cada World::changeMark: janela com 8 ou mais marcas gira, entao o log fica proporcional ao que mudou nos ultimos quadros.
+  void maybeRotate(u64 markEpoch) {
+    if (saturated.load(std::memory_order_relaxed)) { rotate(markEpoch); saturated.store(false, std::memory_order_relaxed); return; }   // bulkAt cobre o buraco
+    if (markEpoch + 1 - curBase >= 8) rotate(markEpoch);
+  }
+  // Visita as entidades com modAt > since. false = nao da para enumerar (escrita em massa depois de since, ou cursor velho demais).
+  template <class F> bool visit(u64 since, F&& fn) const {
+    if (bulkAt.load(std::memory_order_relaxed) > since) return false;
+    if (since + 1 < prevBase) return false;
+    const u32 g = gen.load(std::memory_order_relaxed);
+    for (u32 i : prev) if (logGen[i] != g && modAt[i] > since) fn(i);   // logGen == g: tambem esta em cur, visita la
+    for (u32 i : cur) if (modAt[i] > since) fn(i);
+    return true;
+  }
+};
 } // namespace detail
 
 template <class T> ComponentId componentId() {
@@ -38,10 +101,14 @@ template <class T> ComponentId componentId() {
 
 class World {
 public:
+  // each/parallelEach sobre no maximo este numero de entidades marcam so as visitadas (rastreio por entidade); acima disso, escrita em massa.
+  static constexpr size_t kMarkPerEntityMax = 2048;
+
   Entity create() {
     touchStructure();
     Entity e = ids_.create();
     ensure(e.index);
+    markEntity(e.index);
     tags_[e.index] = {};
     dormant_[e.index] = 0;
     sim_[e.index] = 1;
@@ -61,6 +128,7 @@ public:
     dormant_[e.index] = 0;
     sim_[e.index] = 1;
     touchStructure();
+    markEntity(e.index);
     return ids_.destroy(e);
   }
 
@@ -94,7 +162,7 @@ public:
     auto* st = findStorage<T>();
     if (!(alive(e) && st)) return nullptr;
     T* p = st->get(e.index);
-    if (p) st->touch();
+    if (p) st->touchAt(e.index);
     return p;
   }
 
@@ -111,7 +179,7 @@ public:
   template <class T> T* getByIndex(u32 index) {
     auto* st = findStorage<T>();
     T* p = st ? st->get(index) : nullptr;
-    if (p) st->touch();
+    if (p) st->touchAt(index);
     return p;
   }
   template <class T> const T* getByIndex(u32 index) const {
@@ -144,12 +212,16 @@ public:
   template <class... Ts, class F> void each(F&& fn) {
     static_assert(sizeof...(Ts) > 0);
     if (((findStorage<Ts>() == nullptr) || ...)) return;
-    (findStorage<Ts>()->touch(), ...);   // acesso mutavel: sobe a versao de cada componente varrido
     ScratchLease L = lease();
     const auto& src = smallestIndices<Ts...>();
     L.v = src;
+    // Acesso mutavel: sobe a versao de cada componente varrido. Subconjunto pequeno (ex.: each<Camera, Transform> com 1 camera) marca SO as
+    // entidades visitadas (consumidores por entidade nao veem a cena inteira como mudada); subconjunto grande vale como escrita em massa.
+    const bool perEntity = L.v.size() <= kMarkPerEntityMax;
+    if (perEntity) (findStorage<Ts>()->touch(), ...); else (findStorage<Ts>()->touchBulk(), ...);
     for (u32 i : L.v) {
       if (dormant_[i] || !ids_.aliveIndex(i) || !matchAll<Ts...>(i)) continue;
+      if (perEntity) (findStorage<Ts>()->markAt(i), ...);
       fn(Entity{i, ids_.generationOf(i)}, *findStorage<Ts>()->get(i)...);
     }
   }
@@ -171,7 +243,7 @@ public:
   template <class T, class F> void forEachDense(F&& fn) {
     auto* st = findStorage<T>();
     if (!st) return;
-    st->touch();
+    st->touchBulk();
     const size_t n = st->data.size();
     for (size_t p = 0; p < n; ++p) {
       const u32 i = st->denseIdx[p];
@@ -184,7 +256,7 @@ public:
   template <class T, class F> void parallelEachDense(F&& fn, size_t grain = 512) {
     auto* st = findStorage<T>();
     if (!st || st->data.empty()) return;
-    st->touch();
+    st->touchBulk();
     const size_t n = st->data.size();
     tool::parallelFor(n, grain, [&](size_t b, size_t e) {
       for (size_t p = b; p < e; ++p) {
@@ -201,12 +273,14 @@ public:
     if (((findStorage<Ts>() == nullptr) || ...)) return;
     const auto& idx = smallestIndices<Ts...>();
     if (idx.empty()) return;
-    (findStorage<Ts>()->touch(), ...);
+    const bool perEntity = idx.size() <= kMarkPerEntityMax;   // ver each: subconjunto pequeno marca so quem foi visitado
+    if (perEntity) (findStorage<Ts>()->touch(), ...); else (findStorage<Ts>()->touchBulk(), ...);
     // Copia local apenas se houver risco de mutacao estrutural; para hot-loops paralelos, le direto de idx.
     tool::parallelFor(idx.size(), grain, [&](size_t b, size_t e) {
       for (size_t k = b; k < e; ++k) {
         const u32 i = idx[k];
         if (dormant_[i] || !ids_.aliveIndex(i) || !matchAll<Ts...>(i)) continue;
+        if (perEntity) (findStorage<Ts>()->markAt(i), ...);
         fn(Entity{i, ids_.generationOf(i)}, *findStorage<Ts>()->get(i)...);
       }
     });
@@ -259,10 +333,10 @@ public:
 
   // --- suporte ao DeleteAndReuse ----------------------------------------------------
   void setDormant(Entity e, bool v) {
-    if (alive(e)) { dormant_[e.index] = v ? 1 : 0; touchStructure(); }
+    if (alive(e)) { dormant_[e.index] = v ? 1 : 0; touchStructure(); markEntity(e.index); }
   }
   bool isDormant(Entity e) const { return alive(e) && dormant_[e.index] != 0; }
-  Entity renew(Entity e) { touchStructure(); return ids_.renew(e); }
+  Entity renew(Entity e) { touchStructure(); markEntity(e.index); return ids_.renew(e); }
 
   void resetTo(Entity e, const std::vector<ComponentId>& keep, const TagMask& mask) {
     if (!alive(e)) return;
@@ -272,6 +346,7 @@ public:
       if (storages_[id] && !keepScratch_[id]) storages_[id]->remove(e.index);
     tags_[e.index] = mask;
     touchStructure();
+    markEntity(e.index);
   }
 
   // Versao ESTRUTURAL: sobe em create, destroy, dormencia, renew e resetTo (muda quais entidades existem/participam).
@@ -279,10 +354,36 @@ public:
 
   size_t liveCount() const { return ids_.liveCount(); }
 
+  // --- MUDANCAS POR ENTIDADE (ver detail::ChangeTracker) --------------------------------------------------------------------
+  // Uso tipico de um consumidor (cada um guarda o PROPRIO cursor `last`; varios consumidores nao se atrapalham):
+  //   const u64 mark = world.changeMark();                       // 1) carimbo ANTES de olhar
+  //   if (!world.changedSince<T>(last, [&](u32 idx) { ... }))    // 2) visita so quem mudou; false = varra tudo como antes
+  //     fullScan();
+  //   last = mark;                                               // 3) proxima vez, so o que mudar depois deste carimbo
+  // O callback recebe o INDICE da entidade; a entidade pode ter perdido o componente (remocao tambem conta) ou ter morrido: confira.
+  // Conta como mudanca: get/getByIndex NAO-const (mesmo que so tenha lido), add, remove e destroy. each/parallelEach/forEachDense
+  // (acesso mutavel em massa) valem como "tudo mudou" (changedSince devolve false). eachRead/denseView/get const nao contam.
+  u64 changeEpoch() const { return changeEpoch_.load(std::memory_order_relaxed); }
+  u64 changeMark() {
+    const u64 r = changeEpoch_.load(std::memory_order_relaxed);
+    changeEpoch_.store(r + 1, std::memory_order_relaxed);   // escritas depois desta chamada tem carimbo > r
+    entTrack_.maybeRotate(r);
+    for (auto& s : storages_) if (s) s->rotateWindows(r);
+    return r;
+  }
+  template <class T, class F> bool changedSince(u64 since, F&& fn) const {
+    const auto* st = findStorage<T>();
+    if (!st) return true;   // sem armazenamento nunca houve mudanca
+    return st->track.visit(since, std::forward<F>(fn));
+  }
+  // Eventos de entidade: criar, destruir, dormencia, renew, resetTo.
+  template <class F> bool entitiesChangedSince(u64 since, F&& fn) const { return entTrack_.visit(since, std::forward<F>(fn)); }
+
 private:
   struct IStorage {
     virtual ~IStorage() = default;
     virtual void remove(u32 index) = 0;
+    virtual void rotateWindows(u64 markEpoch) = 0;   // chamado por World::changeMark
   };
 
   template <class T> struct Storage final : IStorage {
@@ -293,6 +394,14 @@ private:
     // valor sempre sobe em relacao ao que um leitor viu antes da escrita, que e o que importa.
     std::atomic<u64> epoch{1};
     void touch() { epoch.store(epoch.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed); }
+    // Mudanca por entidade (ver detail::ChangeTracker). `clock` e o contador global de mudancas do World dono.
+    detail::ChangeTracker track;
+    const std::atomic<u64>* clock = nullptr;
+    u64 now() const { return clock ? clock->load(std::memory_order_relaxed) : 1; }
+    void touchAt(u32 i) { touch(); track.mark(i, now()); }          // escrita em UMA entidade
+    void markAt(u32 i) { track.mark(i, now()); }                    // so o rastreio por entidade (a versao do componente ja subiu)
+    void touchBulk() { touch(); track.markBulk(now()); }            // escrita em massa: consumidores varrem tudo
+    void rotateWindows(u64 markEpoch) override { track.maybeRotate(markEpoch); }
 
     bool has(u32 i) const { return i < sparse.size() && sparse[i] != kInvalidIndex; }
     T* get(u32 i) { return has(i) ? &data[sparse[i]] : nullptr; }
@@ -302,7 +411,8 @@ private:
 
     T& set(u32 i, T&& v) {
       touch();
-      if (i >= sparse.size()) sparse.resize(i + 1, kInvalidIndex);
+      if (i >= sparse.size()) { sparse.resize(i + 1, kInvalidIndex); track.ensureSize(sparse.size()); }
+      track.mark(i, now());
       if (sparse[i] != kInvalidIndex) return data[sparse[i]] = std::move(v);
       sparse[i] = static_cast<u32>(data.size());
       denseIdx.push_back(i);
@@ -313,6 +423,7 @@ private:
     void remove(u32 i) override {
       if (!has(i)) return;
       touch();
+      track.mark(i, now());
       const u32 pos = sparse[i];
       const u32 last = denseIdx.back();
       if (pos != denseIdx.size() - 1) {
@@ -342,7 +453,7 @@ private:
   template <class T> Storage<T>& storage() {
     const ComponentId id = componentId<T>();
     if (id >= storages_.size()) storages_.resize(id + 1);
-    if (!storages_[id]) storages_[id] = std::make_unique<Storage<T>>();
+    if (!storages_[id]) { auto st = std::make_unique<Storage<T>>(); st->clock = &changeEpoch_; storages_[id] = std::move(st); }
     return static_cast<Storage<T>&>(*storages_[id]);
   }
 
@@ -372,6 +483,10 @@ private:
     return ScratchLease{*this, v};
   }
 
+  // Evento de entidade (criar/destruir/dormencia/renew/resetTo) para o rastreador de entidades.
+  void markEntity(u32 i) { entTrack_.ensureSize(static_cast<size_t>(i) + 1); entTrack_.mark(i, changeEpoch_.load(std::memory_order_relaxed)); }
+  std::atomic<u64> changeEpoch_{1};   // carimbo global de mudanca (sobe em changeMark)
+  detail::ChangeTracker entTrack_;
   void touchStructure() { structEpoch_.store(structEpoch_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed); }
   std::atomic<u64> structEpoch_{1};
   HandleAllocator ids_;

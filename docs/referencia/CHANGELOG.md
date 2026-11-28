@@ -15,6 +15,8 @@
 - Estudos de física na GPU (não substituem o Newtoon): protótipo de esferas em compute, 100 mil esferas em 2,74 ms por passo (`26_FISICA_GPU_PROTOTIPO.md`); híbrido CPU/GPU medido sem ganho a favor (`27_FISICA_HIBRIDA.md`).
 
 **ECS e render**
+- Entity Manager, fases EM1 e EM2 (`40_ENTITY_MANAGER.md`): o Entity Manager passa a ser o dono das instâncias de malha opacas. Cena persistente na GPU (só o que mudou sobe), culling por frustum, tamanho mínimo e LOD pelo raio projetado em compute e desenho indireto por (grupo, LOD) no prepasso e no opaco. Só Vulkan e D3D12; OpenGL e modo CPU seguem na lista da CPU; `TOOL_EM=0` desliga. Medido (RX 6500 XT, 1280x720, cena parada, desligado para ligado): 100 mil objetos 24,0 para 1,8 ms no Vulkan e 24,6 para 2,6 ms no D3D12; 1 milhão 1035 para 5,2 ms (194 fps) no Vulkan e 284 para 5,8 ms (172 fps) no D3D12. Imagem idêntica (0 pixel de diferença). Sombras, emissivos, translúcidos e o objeto selecionado continuam na CPU; a oclusão HiZ ainda não vale para objetos do Entity Manager. Com física (`--ecs 20000`) não há ganho (a física domina).
+- Mudanças por entidade no ECS (`World::changeMark`, `changedSince<T>`, `entitiesChangedSince`) e atualização incremental do cache de matrizes e da sincronização do Entity Manager: o custo por quadro passa a ser proporcional ao que mudou, não ao número de objetos (`40_ENTITY_MANAGER.md`, seção "Mudanças por entidade"). `--instances 50000` no D3D12 com a UI: 25,5 para 6,1 ms por quadro. `TOOL_INC=0` desliga (comparação A/B).
 - Pipeline gráfica com menos CPU (`38_PIPELINE_GRAFICA.md`; cena de 2 objetos a 1280x720, Release, 15.000 quadros sem erro). Vulkan foi de 4,07 para 1,06 ms por quadro, D3D12 de 4,62 para 2,20 ms e OpenGL de 7,45 para 1,07 ms. As mudanças:
   - um Flush por quadro, em vez de um por passe;
   - leitura assíncrona também no OpenGL (antes a CPU esperava a GPU);
@@ -27,6 +29,8 @@
   - A UI usa a mesma API da cena (Vulkan, D3D12 ou OpenGL) e é apresentada pela swapchain da janela principal.
   - O quadro inteiro vai num envio só para a GPU.
   - O SDL continua como reserva: modo CPU e falha da GPU.
+- Correção: o Hierarchy refazia a lista de todos os objetos a cada quadro. Agora só refaz quando algo muda na cena: criar ou apagar, pai, nome, ocultar/travar, tipo, elementos de canvas ou idioma. Com 50 mil objetos, o "UI draw" caiu de 21,4 para 3,0 ms (D3D12, Release).
+- Correção: na primeira execução, sem configuração salva, o editor abria com o renderizador de CPU. Agora tenta Vulkan, depois Direct3D 12, depois OpenGL, e só cai na CPU se as três falharem.
 - Correção: partículas não apareciam contra o céu, só na frente de malhas. O skybox da GPU agora roda antes dos transparentes e das partículas.
 - Correção: o editor abre na aba Scene, e não mais no Narrative Controller.
 - Correção (OpenGL): o GLSL do PBR e do skybox estava desatualizado em relação ao HLSL (o PBR desde 27/11). Foi regenerado, e o OpenGL agora bate com o Vulkan.
@@ -60,6 +64,13 @@
 - Oclusão em GPU (HiZ), em andamento (D1); LODs por objeto e AutoLOD (D2); impostores (D3); simplificação de malhas atrás de outras (D4); movimento e render na GPU, sem medição (D5).
 - Entity Manager (M8), filtros de textura, antisserrilhado, oclusão estática, culling de áudio, gerenciamento automático de malhas (M1 a M10).
 - Frame generation, motion vectors para FSR e TAA; ray tracing por GPU (F1).
+
+**Pequenas correções** (plano `41_TAREFAS_PEQUENAS.md`)
+- Traduções: 98 chaves novas em `assets/lang/pt-BR.json` e `es.json` para os painéis SpriteUI (Assets, Coding, Console, Editor info, Export, Scenes, Scene view, Settings, tela inicial, mapa de teste, script).
+- Limpeza: removidas 18 fontes Xmind sem uso de `third_party/SpriteUi/Fonts/Xmind` (ficaram `static/Xmind-Regular.ttf`, a fonte variável usada pelo teste do SpriteUi, `OFL.txt` e `README.txt`); os caminhos do `apps/editor/CMakeLists.txt` continuam válidos.
+- Docs antigos do SpriteUI (V3, V4.2, mapa V4.2 e os 2 documentos grandes da raiz) movidos para `third_party/SpriteUi/docs/arquivo/`.
+- Removidos `git add.txt` e `build_log.txt` (log gerado) da raiz; `ProfilerExport_20261124_*` movido para `docs/diag/`.
+- Documentação: índice (`docs/00_INDICE.md`) lista os planos 12 a 41; planos 14, 39 e 05 atualizados; `LEIA-ME`/`THIRD_PARTY` do SpriteUI ajustados.
 
 ## 0.7.19-beta (em andamento)
 

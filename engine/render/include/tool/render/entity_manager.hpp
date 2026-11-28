@@ -1,0 +1,507 @@
+// ToolEngine - Entity Manager (EM1): dono de todas as instancias de malha renderizaveis da cena.
+//
+// Modulo de render (e nao de cena) porque precisa de Mesh, mesh_simplify e InstanceGPU, que moram em tool/render; o modulo
+// `scene` fica abaixo (ecs/events) e nao pode depender de render. Nada aqui conhece o editor nem a GPU: o editor registra e
+// atualiza proxies; o GpuRenderer/GpuScene (gpu_scene.hpp) consome o pacote de mudancas (takeUpdates) e mantem a copia na GPU.
+//
+// Dados (orientado a dados, SoA denso):
+//   - Proxy de render = uma instancia desenhavel. Colunas densas: mundo (3x4), parametros de material (96 B),
+//     malha, material, grupo, flags e dono (id opaco de quem registrou). Handle estavel = (slot, geracao); remocao por swap com
+//     o ultimo (o indice denso muda, o handle nao).
+//   - Registro de malhas com cadeia de LOD: LOD0 (original) + LOD1 (~50%) + LOD2 (~20%) por mesh_simplify, gerados UMA vez por
+//     malha e guardados juntos numa malha combinada (vertices e indices de todos os niveis; cada nivel tem faixa de indices +
+//     baseVertex). Malha pequena (poucos triangulos) ou que nao simplifica fica com um nivel so.
+//   - Grupos de render: um grupo por (malha, material). Material aqui = o que muda o estado de desenho (textura de albedo, normal
+//     map, dupla face); cor/rugosidade etc. variam por instancia (ProxyParams) e NAO quebram o grupo. Cada grupo tem um draw
+//     indireto por LOD.
+//   - Mudancas: quem altera um proxy marca sujo (so mundo = kDirtyXform; qualquer outra coisa = kDirtyFull). takeUpdates()
+//     entrega a lista compacta de indices densos sujos e zera as marcas. Proxy parado custa zero por quadro.
+//
+// Limites (EM1/EM2): so transformacao afim (a ultima linha da matriz e sempre 0,0,0,1); um proxy por entidade-peca.
+#pragma once
+#include "tool/core/handle.hpp"
+#include "tool/core/types.hpp"
+#include "tool/render/frustum_cull.hpp"
+#include "tool/render/instance_batch.hpp"
+#include "tool/render/mesh_simplify.hpp"
+#include "tool/render/soft_renderer.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <memory>
+#include <unordered_map>
+#include <vector>
+
+namespace tool::render {
+
+using ProxyHandle = Handle;                 // handle estavel de um proxy (slot + geracao)
+using EmMeshId = u32;                       // indice no registro de malhas
+using EmMaterialId = u32;                   // indice no registro de materiais
+using EmGroupId = u32;                      // indice do grupo (malha, material)
+inline constexpr u32 kEmNone = 0xFFFFFFFFu;
+inline constexpr u32 kEmMaxLods = 3;        // LOD0 + 2 simplificados
+
+// Flags de um proxy (coluna `flags`).
+enum EmProxyFlags : u32 {
+  kProxyVisible = 1u << 0,      // a GPU pode desenhar o proxy (apagado = selecionado/oculto: a CPU o desenha, ou ninguem)
+  kProxyCastShadow = 1u << 1,   // projeta sombra (EM3 vai usar; hoje a sombra segue o caminho da CPU)
+  kProxyStatic = 1u << 2,       // so informativo: nao se move
+  kProxySelected = 1u << 3      // informativo (o editor tira o proxy do desenho da GPU ao selecionar)
+};
+
+// Tipos de sujeira de um proxy.
+enum EmDirty : u8 { kDirtyXform = 1, kDirtyFull = 2 };
+
+// Parametros de material POR INSTANCIA (iguais aos 24 floats finais de InstanceGPU, na mesma ordem).
+struct ProxyParams {
+  f32 color[4] = {0.8f, 0.8f, 0.8f, 1.f};
+  f32 metallic = 0.f, roughness = 0.5f, receiveShadow = 1.f, pad = 0.f;
+  f32 texInfo[4] = {0.f, 0.f, 0.f, 0.f};
+  f32 emissive[4] = {0.f, 0.f, 0.f, 0.f};
+  f32 fogColor[4] = {0.f, 0.f, 0.f, 0.f};
+  f32 fogParams[4] = {0.f, 0.f, 0.f, 0.f};
+  bool operator==(const ProxyParams& o) const { return std::memcmp(this, &o, sizeof *this) == 0; }
+};
+static_assert(sizeof(ProxyParams) == 96 && sizeof(InstanceGPU) == 64 + sizeof(ProxyParams), "ProxyParams deve casar com o fim de InstanceGPU");
+
+// Matriz afim 3x4: 4 colunas x 3 linhas (a quarta linha e sempre 0,0,0,1). Mesma ordem de memoria de Mat4::m[col][linha].
+struct Mat34 { f32 c[4][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 0}}; bool operator==(const Mat34& o) const { return std::memcmp(this, &o, sizeof *this) == 0; } };
+inline Mat34 toMat34(const Mat4& m) { Mat34 r; for (int c = 0; c < 4; ++c) for (int k = 0; k < 3; ++k) r.c[c][k] = m.m[c][k]; return r; }
+inline Mat4 toMat4(const Mat34& a) { Mat4 r; for (int c = 0; c < 4; ++c) { for (int k = 0; k < 3; ++k) r.m[c][k] = a.c[c][k]; r.m[c][3] = c == 3 ? 1.f : 0.f; } return r; }
+// A matriz e afim (ultima linha 0,0,0,1) e finita? O EM so aceita estas; o resto fica no caminho da CPU.
+// Chamada por objeto a cada sincronizacao: por isso so UM isfinite (na soma dos 16 valores: NaN ou infinito contamina a soma; uma soma que
+// estoura com valores gigantes tambem recusa, o que so manda o objeto para o caminho da CPU).
+inline bool isAffineFinite(const Mat4& m) {
+  float sum = 0.f;
+  for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) sum += m.m[c][r];
+  if (!std::isfinite(sum)) return false;
+  return std::abs(m.m[0][3]) <= 1e-5f && std::abs(m.m[1][3]) <= 1e-5f && std::abs(m.m[2][3]) <= 1e-5f && std::abs(m.m[3][3] - 1.f) <= 1e-5f;
+}
+
+// Empacota forca do normal map (0..2) e alpha cutoff (0..1) em UM float exato (24 bits): forcaQ*1024 + cutoffQ, cada metade 0..1023.
+// Vai em InstanceGPU.fogParams[3] (sobra do layout de 160 B); o VS do pbr.hlsl desfaz (UnpackNormalCutoff). Fonte unica: o
+// GpuRenderer (packMaterialExtra) delega para esta.
+inline f32 packMaterialExtra(f32 normalStrength, f32 alphaCutoff) {
+  auto q = [](f32 v01) { return static_cast<f32>(static_cast<int>(std::clamp(v01, 0.f, 1.f) * 1023.f + 0.5f)); };
+  return q(normalStrength * 0.5f) * 1024.f + q(alphaCutoff);
+}
+// Textura de albedo/normal utilizavel (carregada e valida): a mesma regra do GpuRenderer::textureFor.
+inline bool textureUsable(const Texture* t) { return t && t->valid() && t->id != 0; }
+
+// Parametros por instancia de um Material: a mesma conta de GpuRenderer::makeInstanceGPU (menos a matriz de mundo), para que o caminho
+// do Entity Manager desenhe EXATAMENTE como o da lista da CPU. `alpha` = opacidade (1 para opacos).
+inline ProxyParams makeProxyParams(const Material& m, f32 alpha = 1.f) {
+  ProxyParams p;
+  p.color[0] = m.albedo.x; p.color[1] = m.albedo.y; p.color[2] = m.albedo.z; p.color[3] = alpha;
+  p.metallic = m.metallic; p.roughness = m.roughness; p.receiveShadow = m.receiveShadow ? 1.f : 0.f;
+  const bool tex = textureUsable(m.albedoMap), nrm = textureUsable(m.normalMap);
+  p.texInfo[0] = tex ? static_cast<f32>(m.albedoMap->w) : 0.f; p.texInfo[1] = tex ? static_cast<f32>(m.albedoMap->h) : 0.f;
+  p.texInfo[2] = tex ? 1.f : 0.f;
+  p.pad = m.uvTiling[0]; p.texInfo[3] = m.uvTiling[1];
+  p.emissive[0] = m.emissive.x; p.emissive[1] = m.emissive.y; p.emissive[2] = m.emissive.z; p.emissive[3] = m.uvOffset[0];
+  p.fogColor[0] = m.fogColor.x; p.fogColor[1] = m.fogColor.y; p.fogColor[2] = m.fogColor.z; p.fogColor[3] = m.uvOffset[1];
+  p.fogParams[0] = m.fogStart; p.fogParams[1] = m.fogEnd; p.fogParams[2] = m.fogAmount;
+  p.fogParams[3] = packMaterialExtra(nrm ? m.normalStrength : 0.f, m.alphaCutoff);
+  return p;
+}
+
+// Faixa de indices de um nivel de LOD dentro da malha combinada.
+struct EmMeshLod { u32 firstIndex = 0, indexCount = 0; i32 baseVertex = 0; };
+
+// Ajustes da geracao de LOD. keep = fracao de triangulos que sobra (0..1).
+struct EmLodSettings {
+  f32 keep1 = 0.5f, keep2 = 0.2f;
+  u32 minTriangles = 48;        // malha com menos triangulos que isto fica com um nivel so
+  u32 maxTriangles = 150000;    // acima disto nao simplifica (o custo da quadrica e alto): um nivel so
+};
+
+// Registro de uma malha: a malha combinada (todos os LODs), as faixas e a esfera envolvente (do LOD0, igual a meshSphere do GpuRenderer).
+struct EmMeshRecord {
+  const Mesh* source = nullptr;                  // malha original (so para identidade; o EM nao a le depois do registro)
+  u32 srcRevision = 0; size_t srcVerts = 0, srcIdx = 0;
+  Mesh combined;                                  // pos/normal/uv/idx dos niveis, um depois do outro
+  EmMeshLod lod[kEmMaxLods];
+  u32 lodCount = 1;
+  SphereBounds bounds;                            // centro/raio local (valid = false: nunca culla)
+  u32 version = 1;                                // sobe quando a geometria combinada e refeita (a GPU sobe de novo)
+  u32 refs = 0;                                   // proxies que usam esta malha (so informativo)
+};
+
+// Chave de material de um grupo: o que muda o estado de desenho. Ponteiros opacos (o chamador os mantem vivos).
+struct EmMaterialKey {
+  const void* albedo = nullptr; const void* normal = nullptr; bool doubleSided = false;
+  bool operator==(const EmMaterialKey& o) const { return albedo == o.albedo && normal == o.normal && doubleSided == o.doubleSided; }
+};
+
+// Chave de agrupamento de um Material (texturas utilizaveis + dupla face), igual a textureKey do GpuRenderer.
+inline EmMaterialKey makeMaterialKey(const Material& m) {
+  EmMaterialKey k;
+  k.albedo = textureUsable(m.albedoMap) ? static_cast<const void*>(m.albedoMap) : nullptr;
+  k.normal = textureUsable(m.normalMap) ? static_cast<const void*>(m.normalMap) : nullptr;
+  k.doubleSided = m.doubleSided;
+  return k;
+}
+
+// Grupo de render: um draw indireto por LOD. `cap` = capacidade (>= count) de cada faixa de indices visiveis; `rangeStart` = onde
+// comecam as faixas do grupo no buffer de indices visiveis (lodCount faixas de `cap`, em sequencia). Calculado por layout().
+struct EmGroup {
+  EmMeshId mesh = kEmNone; EmMaterialId material = kEmNone;
+  u32 count = 0, cap = 0, rangeStart = 0;
+};
+
+// Pacote de mudancas de um quadro. `full`/`xform` = indices densos a reenviar (inteiro / so a matriz). `rebuild` = mudou tanta
+// coisa que e mais barato reenviar tudo (as listas vem vazias). `layoutChanged` = grupos ou faixas mudaram (reenviar a tabela).
+struct EmUpdates {
+  std::vector<u32> full, xform;
+  u32 instanceCount = 0;
+  bool rebuild = false, layoutChanged = false, meshesChanged = false;
+  bool empty() const { return full.empty() && xform.empty() && !rebuild && !layoutChanged && !meshesChanged; }
+};
+
+// Estatisticas (contadores acumulados + estado atual). Os campos da GPU sao preenchidos por quem consome o pacote.
+struct EmStats {
+  u32 proxies = 0, groups = 0, meshes = 0, materials = 0;
+  u64 added = 0, removed = 0, updatesFull = 0, updatesXform = 0, rebuilds = 0;
+  u64 uploadBytes = 0;        // bytes enviados a GPU no ultimo quadro (GpuScene)
+  u32 visibleLod[kEmMaxLods] = {0, 0, 0};   // distribuicao de LOD do ultimo quadro (so quando lida da GPU: bench/teste)
+  double syncMs = 0, scatterMs = 0;
+};
+
+class EntityManager {
+public:
+  EntityManager() : uid_(nextUid()) {}
+  EntityManager(const EntityManager&) = delete;
+  EntityManager& operator=(const EntityManager&) = delete;
+
+  // Identificador unico desta instancia (nunca repete no processo): a GPU descarta o que guardou se o dono dos proxies trocou.
+  u64 uid() const { return uid_; }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Registro de malhas e materiais
+  // ---------------------------------------------------------------------------------------------------------------
+  void setLodSettings(const EmLodSettings& s) { lodSettings_ = s; }
+  const EmLodSettings& lodSettings() const { return lodSettings_; }
+
+  // Registra a malha (ou devolve o id ja registrado). Se a mesma malha mudou (revisao/tamanho), a malha combinada e refeita no
+  // mesmo id e `version` sobe. Gera os LODs aqui, uma vez. Malha vazia: kEmNone.
+  EmMeshId registerMesh(const Mesh& m) {
+    if (m.pos.empty() || m.idx.size() < 3 || m.normal.size() != m.pos.size()) return kEmNone;
+    auto it = meshIndex_.find(&m);
+    if (it != meshIndex_.end()) {
+      EmMeshRecord& r = meshes_[it->second];
+      if (r.srcRevision == m.revision && r.srcVerts == m.pos.size() && r.srcIdx == m.idx.size()) return it->second;
+      buildMesh(r, m);
+      meshesChanged_ = true; ++layoutVersion_;
+      return it->second;
+    }
+    const EmMeshId id = static_cast<EmMeshId>(meshes_.size());
+    meshes_.emplace_back();
+    buildMesh(meshes_.back(), m);
+    meshIndex_[&m] = id;
+    meshesChanged_ = true;
+    return id;
+  }
+  // Esquece a ligacao com uma malha original (ela vai ser destruida): o registro fica, mas um novo registerMesh no mesmo endereco refaz.
+  void forgetMeshSource(const Mesh& m) { meshIndex_.erase(&m); }
+  const EmMeshRecord& mesh(EmMeshId id) const { return meshes_[id]; }
+  u32 meshCount() const { return static_cast<u32>(meshes_.size()); }
+
+  EmMaterialId registerMaterial(const EmMaterialKey& k) {
+    const u64 h = hashKey(k);
+    auto range = matIndex_.equal_range(h);
+    for (auto i = range.first; i != range.second; ++i) if (materials_[i->second] == k) return i->second;
+    const EmMaterialId id = static_cast<EmMaterialId>(materials_.size());
+    materials_.push_back(k);
+    matIndex_.emplace(h, id);
+    return id;
+  }
+  const EmMaterialKey& material(EmMaterialId id) const { return materials_[id]; }
+  u32 materialCount() const { return static_cast<u32>(materials_.size()); }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Proxies
+  // ---------------------------------------------------------------------------------------------------------------
+  struct ProxyDesc {
+    EmMeshId mesh = kEmNone; EmMaterialId material = kEmNone;
+    Mat4 world; ProxyParams params; u32 flags = kProxyVisible; u64 owner = 0;
+  };
+
+  // Cria um proxy. Malha ou material invalidos: handle nulo. Cresce em O(1) amortizado; reserve() evita realocar em lote.
+  ProxyHandle add(const ProxyDesc& d) {
+    if (d.mesh == kEmNone || d.mesh >= meshes_.size() || d.material == kEmNone || d.material >= materials_.size()) return kNullHandle;
+    u32 slot;
+    if (!freeSlots_.empty()) { slot = freeSlots_.back(); freeSlots_.pop_back(); }
+    else { slot = static_cast<u32>(slotGen_.size()); slotGen_.push_back(0); slotDense_.push_back(kEmNone); }
+    const u32 dense = static_cast<u32>(slotOf_.size());
+    slotDense_[slot] = dense;
+    slotOf_.push_back(slot);
+    world_.push_back(toMat34(d.world));
+    params_.push_back(d.params);
+    mesh_.push_back(d.mesh); mat_.push_back(d.material);
+    const EmGroupId g = groupFor(d.mesh, d.material);
+    group_.push_back(g);
+    flags_.push_back(d.flags); owner_.push_back(d.owner);
+    dirty_.push_back(0);
+    ++groups_[g].count; ++meshes_[d.mesh].refs;
+    growCap(g);
+    markDirty(dense, kDirtyFull);
+    ++stats_.added;
+    return {slot, slotGen_[slot]};
+  }
+  void reserve(size_t n) {
+    slotOf_.reserve(n); world_.reserve(n); params_.reserve(n); mesh_.reserve(n); mat_.reserve(n);
+    group_.reserve(n); flags_.reserve(n); owner_.reserve(n); dirty_.reserve(n); slotDense_.reserve(n); slotGen_.reserve(n);
+  }
+
+  bool alive(ProxyHandle h) const { return h.index < slotGen_.size() && slotGen_[h.index] == h.generation && slotDense_[h.index] != kEmNone; }
+
+  // Remove por swap com o ultimo. O proxy que veio do fim muda de indice denso e fica marcado como sujo (a GPU grava no lugar novo).
+  bool remove(ProxyHandle h) {
+    if (!alive(h)) return false;
+    const u32 d = slotDense_[h.index], last = static_cast<u32>(slotOf_.size()) - 1;
+    --groups_[group_[d]].count; --meshes_[mesh_[d]].refs;
+    slotDense_[h.index] = kEmNone; ++slotGen_[h.index]; freeSlots_.push_back(h.index);
+    if (d != last) {
+      world_[d] = world_[last]; params_[d] = params_[last]; mesh_[d] = mesh_[last]; mat_[d] = mat_[last];
+      group_[d] = group_[last]; flags_[d] = flags_[last]; owner_[d] = owner_[last]; slotOf_[d] = slotOf_[last];
+      slotDense_[slotOf_[d]] = d;
+      dirty_[d] = 0;                  // a marca antiga pertencia ao removido
+      markDirty(d, kDirtyFull);       // o movido ocupa um indice novo na GPU
+    }
+    world_.pop_back(); params_.pop_back(); mesh_.pop_back(); mat_.pop_back(); group_.pop_back();
+    flags_.pop_back(); owner_.pop_back(); slotOf_.pop_back(); dirty_.pop_back();   // entradas velhas na lista de sujos sao ignoradas em takeUpdates
+    ++stats_.removed;
+    return true;
+  }
+
+  // Muda so a matriz de mundo. Sem mudanca de bits: nao suja (objeto parado custa zero).
+  bool setWorld(ProxyHandle h, const Mat4& w) { return setWorld34(h, toMat34(w)); }
+  bool setWorld34(ProxyHandle h, const Mat34& n) {
+    if (!alive(h)) return false;
+    const u32 d = slotDense_[h.index];
+    if (n == world_[d]) return false;
+    world_[d] = n;
+    markDirty(d, kDirtyXform);
+    return true;
+  }
+  // Muda os parametros de material por instancia e as flags. Sem mudanca: nao suja.
+  bool setParams(ProxyHandle h, const ProxyParams& p, u32 flags) {
+    if (!alive(h)) return false;
+    const u32 d = slotDense_[h.index];
+    if (params_[d] == p && flags_[d] == flags) return false;
+    params_[d] = p; flags_[d] = flags;
+    markDirty(d, kDirtyFull);
+    return true;
+  }
+  bool setFlags(ProxyHandle h, u32 flags) {
+    if (!alive(h)) return false;
+    const u32 d = slotDense_[h.index];
+    if (flags_[d] == flags) return false;
+    flags_[d] = flags; markDirty(d, kDirtyFull);
+    return true;
+  }
+  // Troca malha e/ou material (muda de grupo).
+  bool setMeshMaterial(ProxyHandle h, EmMeshId mesh, EmMaterialId material) {
+    if (!alive(h) || mesh >= meshes_.size() || material >= materials_.size()) return false;
+    const u32 d = slotDense_[h.index];
+    if (mesh_[d] == mesh && mat_[d] == material) return false;
+    --groups_[group_[d]].count; --meshes_[mesh_[d]].refs;
+    mesh_[d] = mesh; mat_[d] = material;
+    const EmGroupId g = groupFor(mesh, material);
+    group_[d] = g; ++groups_[g].count; ++meshes_[mesh].refs;
+    growCap(g);
+    markDirty(d, kDirtyFull);
+    return true;
+  }
+  // Marca tudo como sujo (a GPU refaz as copias, ex.: apos perder os buffers).
+  void markAllDirty() { rebuildAll_ = true; }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Consulta (colunas densas; o indice denso e o indice da instancia no buffer da GPU)
+  // ---------------------------------------------------------------------------------------------------------------
+  u32 size() const { return static_cast<u32>(slotOf_.size()); }
+  u32 denseIndex(ProxyHandle h) const { return alive(h) ? slotDense_[h.index] : kEmNone; }
+  ProxyHandle handleAt(u32 dense) const { const u32 s = slotOf_[dense]; return {s, slotGen_[s]}; }
+  u64 ownerAt(u32 dense) const { return owner_[dense]; }
+  u32 flagsAt(u32 dense) const { return flags_[dense]; }
+  EmGroupId groupAt(u32 dense) const { return group_[dense]; }
+  EmMeshId meshAt(u32 dense) const { return mesh_[dense]; }
+  EmMaterialId materialAt(u32 dense) const { return mat_[dense]; }
+  const Mat34& worldAt(u32 dense) const { return world_[dense]; }
+  // Esfera no mundo, CALCULADA SOB DEMANDA (a mesma conta do culling da GPU, que a recalcula da matriz a cada quadro: nao ha coluna
+  // guardada, assim mover um objeto nao paga a conta na CPU). Util para testes e consultas na CPU.
+  SphereBounds sphereAt(u32 dense) const { const Mat4 w = toMat4(world_[dense]); return transformSphere(w.m, meshes_[mesh_[dense]].bounds); }
+  const ProxyParams& paramsAt(u32 dense) const { return params_[dense]; }
+  // Instancia completa de 160 B (mundo 4x4 + parametros): o que a GPU guarda por proxy.
+  void fillInstance(u32 dense, InstanceGPU& out) const {
+    const Mat4 w = toMat4(world_[dense]);
+    std::memcpy(out.world, w.m, sizeof out.world);
+    std::memcpy(out.color, &params_[dense], sizeof(ProxyParams));
+  }
+  // So a matriz 4x4 (16 floats, ordem de memoria de Mat4).
+  void fillWorld(u32 dense, f32 out[16]) const { const Mat4 w = toMat4(world_[dense]); std::memcpy(out, w.m, 16 * sizeof(f32)); }
+
+  const std::vector<EmGroup>& groups() const { return groups_; }
+  // Ids de grupo com instancias (para desenhar sem pular grupos vazios a cada quadro).
+  u32 groupCount() const { return static_cast<u32>(groups_.size()); }
+  // Total de entradas do buffer de indices visiveis (soma de cap * lodCount). Valido depois de layout().
+  u32 visibleCapacity() const { return visCapacity_; }
+  u64 layoutVersion() const { return layoutVersion_; }
+
+  // Recalcula as faixas (rangeStart) dos grupos se alguma capacidade ou malha mudou. Devolve true se mudou algo.
+  bool layout() {
+    if (layoutBuilt_ == layoutVersion_) return false;
+    u32 at = 0;
+    for (EmGroup& g : groups_) { g.rangeStart = at; at += g.cap * meshes_[g.mesh].lodCount; }
+    visCapacity_ = at; layoutBuilt_ = layoutVersion_;
+    return true;
+  }
+
+  // Entrega o que mudou desde a ultima chamada e zera as marcas. Muita coisa suja (mais da metade e acima de 4096): rebuild.
+  void takeUpdates(EmUpdates& out) {
+    out.full.clear(); out.xform.clear();
+    out.instanceCount = size();
+    out.layoutChanged = layout() || layoutReported_ != layoutBuilt_;
+    layoutReported_ = layoutBuilt_;
+    out.meshesChanged = meshesChanged_; meshesChanged_ = false;
+    out.rebuild = rebuildAll_; rebuildAll_ = false;
+    const size_t n = dirtyList_.size();
+    if (!out.rebuild && n > 4096 && n > size() / 2) out.rebuild = true;
+    if (out.rebuild) {
+      std::fill(dirty_.begin(), dirty_.end(), u8{0}); dirtyList_.clear();
+      ++stats_.rebuilds;
+      return;
+    }
+    out.full.reserve(n); out.xform.reserve(n);
+    for (u32 d : dirtyList_) {
+      if (d >= dirty_.size() || dirty_[d] == 0) continue;     // removido, ou ja entregue (entrada repetida)
+      (dirty_[d] & kDirtyFull ? out.full : out.xform).push_back(d);
+      dirty_[d] = 0;
+    }
+    dirtyList_.clear();
+    stats_.updatesFull += out.full.size(); stats_.updatesXform += out.xform.size();
+  }
+  // Quantos proxies estao sujos agora (aproximado: conta entradas da lista, pode ter repetidas).
+  size_t pendingUpdates() const { return dirtyList_.size() + (rebuildAll_ ? 1u : 0u); }
+
+  EmStats stats() const { EmStats s = stats_; s.proxies = size(); s.groups = groupCount(); s.meshes = meshCount(); s.materials = materialCount(); return s; }
+  EmStats& statsMutable() { return stats_; }
+
+private:
+  static u64 nextUid() { static u64 n = 0; return ++n; }
+  static u64 hashKey(const EmMaterialKey& k) {
+    u64 h = reinterpret_cast<std::uintptr_t>(k.albedo) * 0x9E3779B97F4A7C15ull;
+    h ^= (reinterpret_cast<std::uintptr_t>(k.normal) + 0x7F4A7C15ull + (h << 6) + (h >> 2)) * 0xBF58476D1CE4E5B9ull;
+    return h ^ (k.doubleSided ? 0x94D049BB133111EBull : 0ull);
+  }
+
+  EmGroupId groupFor(EmMeshId mesh, EmMaterialId mat) {
+    const u64 key = (static_cast<u64>(mesh) << 32) | mat;
+    auto it = groupIndex_.find(key);
+    if (it != groupIndex_.end()) return it->second;
+    const EmGroupId g = static_cast<EmGroupId>(groups_.size());
+    EmGroup ng; ng.mesh = mesh; ng.material = mat;
+    groups_.push_back(ng);
+    groupIndex_.emplace(key, g);
+    ++layoutVersion_;
+    return g;
+  }
+  // Capacidade com folga (25% + 16, multiplo de 16): evita reorganizar as faixas a cada proxy novo.
+  void growCap(EmGroupId g) {
+    EmGroup& gr = groups_[g];
+    if (gr.count <= gr.cap) return;
+    gr.cap = std::max<u32>(((gr.count + gr.count / 4 + 16) + 15u) & ~15u, gr.cap * 2u);
+    ++layoutVersion_;
+  }
+  void markDirty(u32 d, u8 kind) {
+    if (dirty_[d] == 0) dirtyList_.push_back(d);
+    dirty_[d] |= kind;
+  }
+
+  // Esfera envolvente local, mesma conta de GpuRenderer::meshSphere (centro da caixa, raio maximo): o culling da GPU usa a mesma.
+  static SphereBounds boundsOf(const Mesh& m) {
+    if (m.pos.empty()) return {};
+    Vec3 lo = m.pos.front(), hi = m.pos.front();
+    auto finite = [](Vec3 p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z); };
+    if (!finite(lo)) return {};
+    for (const Vec3& p : m.pos) {
+      if (!finite(p)) return {};
+      lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+      hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+    }
+    const Vec3 c{(lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f, (lo.z + hi.z) * 0.5f};
+    f32 r2 = 0.f;
+    for (const Vec3& p : m.pos) { const Vec3 d = p - c; r2 = std::max(r2, dot(d, d)); }
+    const f32 r = std::sqrt(r2);
+    if (!std::isfinite(r)) return {};
+    return {{c.x, c.y, c.z}, r, true};
+  }
+
+  // Anexa um nivel (malha `lm`) a malha combinada e devolve a faixa dele.
+  static EmMeshLod appendLod(Mesh& dst, const Mesh& lm, bool withUv) {
+    EmMeshLod l;
+    l.baseVertex = static_cast<i32>(dst.pos.size());
+    l.firstIndex = static_cast<u32>(dst.idx.size());
+    l.indexCount = static_cast<u32>(lm.idx.size());
+    dst.pos.insert(dst.pos.end(), lm.pos.begin(), lm.pos.end());
+    dst.normal.insert(dst.normal.end(), lm.normal.begin(), lm.normal.end());
+    if (withUv) {
+      if (lm.uv.size() == lm.pos.size() * 2) dst.uv.insert(dst.uv.end(), lm.uv.begin(), lm.uv.end());
+      else dst.uv.resize(dst.uv.size() + lm.pos.size() * 2, 0.f);
+    }
+    dst.idx.insert(dst.idx.end(), lm.idx.begin(), lm.idx.end());   // indices locais ao nivel: o baseVertex do draw os desloca
+    return l;
+  }
+
+  void buildMesh(EmMeshRecord& r, const Mesh& m) {
+    r.source = &m; r.srcRevision = m.revision; r.srcVerts = m.pos.size(); r.srcIdx = m.idx.size();
+    r.combined = Mesh{};
+    r.bounds = boundsOf(m);
+    const bool withUv = m.uv.size() == m.pos.size() * 2;
+    r.lod[0] = appendLod(r.combined, m, withUv);
+    r.lodCount = 1;
+    const u32 tris = static_cast<u32>(m.idx.size() / 3);
+    if (tris >= lodSettings_.minTriangles && tris <= lodSettings_.maxTriangles) {
+      u32 prevTris = tris;
+      const f32 keeps[2] = {lodSettings_.keep1, lodSettings_.keep2};
+      for (int k = 0; k < 2; ++k) {
+        Mesh s = SimplifyMesh(m, keeps[k]);
+        const u32 st = static_cast<u32>(s.idx.size() / 3);
+        if (st == 0 || s.normal.size() != s.pos.size() || st * 10u >= prevTris * 9u) break;   // quase nao simplificou (ou falhou): para a cadeia
+        r.lod[r.lodCount++] = appendLod(r.combined, s, withUv);
+        prevTris = st;
+      }
+    }
+    ++r.version;
+    r.combined.revision = r.version;
+  }
+
+  // --- colunas densas dos proxies ---
+  std::vector<u32> slotOf_;           // denso -> slot do handle
+  std::vector<Mat34> world_;
+  std::vector<ProxyParams> params_;
+  std::vector<EmMeshId> mesh_; std::vector<EmMaterialId> mat_; std::vector<EmGroupId> group_;
+  std::vector<u32> flags_; std::vector<u64> owner_;
+  std::vector<u8> dirty_;
+  std::vector<u32> dirtyList_;
+  // --- mapa de slots (handle estavel) ---
+  std::vector<u32> slotGen_, slotDense_, freeSlots_;
+  // --- registros ---
+  std::deque<EmMeshRecord> meshes_;   // deque: o endereco de cada registro (e da malha combinada) nao muda ao registrar outra
+  std::unordered_map<const Mesh*, EmMeshId> meshIndex_;
+  std::vector<EmMaterialKey> materials_;
+  std::unordered_multimap<u64, EmMaterialId> matIndex_;
+  std::vector<EmGroup> groups_;
+  std::unordered_map<u64, EmGroupId> groupIndex_;
+  u64 layoutVersion_ = 1, layoutBuilt_ = 0, layoutReported_ = 0;
+  u32 visCapacity_ = 0;
+  bool meshesChanged_ = false, rebuildAll_ = false;
+  EmLodSettings lodSettings_;
+  EmStats stats_;
+  u64 uid_ = 0;
+};
+
+}  // namespace tool::render

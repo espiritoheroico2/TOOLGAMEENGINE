@@ -319,9 +319,25 @@ struct Editor {
   // VERSOES vistas na ultima construcao do cache (World::epochOf / structuralEpoch): sem mudanca = cache valido, custo O(1).
   std::uint64_t worldTxEpoch_ = 0, worldParEpoch_ = 0, worldStructEpoch_ = 0; bool worldMatBuilt_ = false;
   std::atomic<unsigned> worldMatMisses_{0};   // falhas de cache em worldMat() desde o ultimo zerar (o bench imprime por quadro)
-  unsigned long long worldMatRebuilds_ = 0;   // quantas vezes o cache foi reconstruido (versao mudou)
+  unsigned long long worldMatRebuilds_ = 0;   // quantas vezes o cache foi atualizado (completo ou incremental; versao mudou)
   unsigned long long worldMatMissTotal_ = 0;  // soma das falhas de cache (antes de zerar a cada vista)
-  void beginWorldMatFrame();   // valida/reconstroi o cache de matrizes mundiais (editor_hier.hpp)
+  void beginWorldMatFrame();   // valida/atualiza o cache de matrizes mundiais: so o que mudou (e descendentes) se der, senao tudo (editor_hier.hpp)
+  // ---- Atualizacao INCREMENTAL do cache de matrizes (docs/planos/40_ENTITY_MANAGER.md, secao "Mudancas por entidade") ----
+  // O cache persiste entre quadros (o carimbo so muda em reconstrucao completa). Com o cursor do World::changeMark, so as entidades cujo
+  // Transform/Parent/estado mudou (+ descendentes, pelo indice de filhos abaixo) sao recalculadas; o resto fica como esta.
+  std::uint64_t wmChangeMark_ = 0;                 // cursor da ultima atualizacao do cache de matrizes
+  bool wmIncValid_ = false;                        // o cache esta completo e o indice de filhos confere: permite atualizar so o que mudou
+  std::vector<std::uint32_t> wmFirstChild_, wmNextSib_, wmPrevSib_, wmParent_;   // filhos por pai (lista encadeada indexada por e.index; ~0u = nenhum)
+  std::vector<std::uint32_t> wmScratch_, wmStack_, wmParChanged_;                // reservas reusadas (sem alocar por quadro)
+  std::vector<std::uint32_t> wmDirty_;             // matrizes que MUDARAM desde o ultimo consumo (o em_sync consome; ver emSyncScene)
+  std::vector<std::uint8_t> wmDirtyFlag_;          // 1 = ja esta em wmDirty_
+  bool wmDirtyAll_ = true;                         // reconstrucao completa (ou lista cheia): o consumidor varre tudo
+  unsigned long long worldMatIncremental_ = 0, worldMatIncRecomputed_ = 0;   // atualizacoes incrementais e matrizes recalculadas nelas
+  void wmLink(std::uint32_t child, std::uint32_t parent);     // (re)liga child sob parent no indice de filhos
+  void wmUnlink(std::uint32_t child);
+  unsigned long long wmFail_[5] = {0, 0, 0, 0, 0};   // por que a atualizacao incremental desistiu: Transform em massa, Parent em massa, entidades em massa, mudou demais, orcamento
+  bool wmUpdateIncremental();                      // false = nao deu (escrita em massa, cursor velho, mudou demais): reconstrucao completa
+  void wmMarkDirty(std::uint32_t i);
   std::uint64_t casterSignatureEpoch();   // assinatura dos casters por VERSAO, O(1) + O(voxel chunks) (ver casterHash)
   // Verificador por VALOR (nao e o mecanismo): somas dos vetores densos para pegar escrita sem passar pela versao.
   struct ValueSums { std::uint64_t tf = 0, par = 0, mr = 0, inactive = 0; bool operator==(const ValueSums&) const = default; };
@@ -400,6 +416,26 @@ struct Editor {
   std::vector<tool::Entity> gpuCpuList_;          // entidades que a cena persistente NAO cobre (translucidas, selecionada, com sombra, emissivas): a CPU as desenha
   bool gpuMotionBuildFailed_ = false;
   unsigned long long gpuMotionBuilds_ = 0;        // quantas vezes a cena persistente foi regravada
+  // Entity Manager (docs/planos/40_ENTITY_MANAGER.md): o objeto C++ que e dono de todas as instancias de malha opacas da cena. O editor
+  // so registra/atualiza proxies por VERSAO (em_sync.hpp); a copia na GPU, o culling e o LOD ficam no GpuRenderer. TOOL_EM=0 desliga.
+  std::unique_ptr<tool::render::EntityManager> emStore_;
+  bool emLive_ = false;                            // este quadro/vista desenha pelo Entity Manager (so Vulkan/D3D12)
+  bool emFailed_ = false;                          // a GPU falhou ao sincronizar: volta ao caminho da CPU ate recarregar a cena
+  // Por entidade (indexado por e.index): proxy, assinatura do MeshRenderer, geracao e destino (0 = nada, 1 = proxy do EM, 2 = lista da CPU, 3 = inativo).
+  struct EmEntry { tool::render::ProxyHandle h = tool::kNullHandle; std::uint64_t sigMr = 0; std::uint32_t gen = ~0u, seen = 0, cand = 0; std::uint8_t state = 0, casts = 0, sel = 0, candMr = 0; };   // cand = carimbo de "ja candidato" (sincronizacao incremental)
+  std::vector<EmEntry> emEntry_;
+  std::vector<tool::Entity> emCpuList_;            // MeshRenderer que o EM NAO cobre (translucidos, emissivos, selecionado, no de modelo, sem malha): a CPU desenha
+  std::vector<tool::Entity> emShadowList_;         // donos de proxy que projetam sombra: a CPU manda so a sombra (EM3 move isso para a GPU)
+  std::array<std::uint64_t, 11> emKey_{}; bool emKeyValid_ = false;   // versoes da ultima sincronizacao: igual = nada a fazer (O(1))
+  std::uint32_t emSeenStamp_ = 0;
+  std::uint64_t emChangeMark_ = 0;                 // cursor do World::changeMark da ultima sincronizacao do EM (so o que mudou depois dele)
+  std::uint32_t emCandStamp_ = 0;                  // carimbo de candidatos da sincronizacao incremental atual
+  std::vector<std::uint32_t> emCandScratch_;       // candidatos (indices de entidade) reusados entre quadros
+  tool::Entity emPrevSelected_{};
+  struct EmSyncStats { std::uint64_t syncs = 0, added = 0, removed = 0, moved = 0, refreshed = 0; std::uint64_t mrDirtySyncs = 0, cleanSyncs = 0; double cleanScanMs = 0.0, cleanApplyMs = 0.0; double lastMs = 0.0, totalMs = 0.0, scanMs = 0.0, applyMs = 0.0; std::uint64_t incSyncs = 0, fullSyncs = 0, candidates = 0; } emSync_;   // scanMs = passada paralela, applyMs = passada serial
+  void emReset();                                  // descarta o Entity Manager (nova cena / nova GPU): o proximo emSyncScene recria tudo
+  void emSyncScene();                              // registra/remove/atualiza proxies das entidades que mudaram (em_sync.hpp)
+  bool emWantedByUser();                           // TOOL_EM e a opcao do objeto Entity Manager
   int apiPendingFrames = 0;           // quadros desenhados com o aviso "Trocando" antes de aplicar
   float renderScale = 0.5f;
   bool renderScaleSet = false; // o usuario mexeu na escala: nao sobrescrever ao trocar de API
@@ -897,6 +933,7 @@ struct Editor {
     undoReset();
     statusLine = "Scene opened: " + name; tool::logInfo(statusLine);
     ++sceneLoads;
+    emReset();   // as entidades da cena antiga sumiram: o Entity Manager recomeca
     return true;
   }
   // Define a config personalizada de uma cena (janela Scenes, engrenagem). `path` vazio = padrao do jogo.
@@ -1243,6 +1280,44 @@ private:
   // true se o objeto fica fora do isolamento nesta vista (nunca desenhado, nem sombra, nem oclusor).
   bool hiddenInView(tool::Entity e) { return renderIsolated_ && hiddenByIsolation(e); }
 
+  // Emissao do objeto: cor x intensidade (linear). Vale para todas as partes de um modelo.
+  // Sem "Enable emission" o objeto nao emite: nem cor extra nem brilho (bloom).
+  static tool::Vec3 emissionOf(const MeshRenderer& mr) { const float k = mr.emissionOn ? mr.emissiveIntensity : 0.f; return {mr.emissive[0] * k, mr.emissive[1] * k, mr.emissive[2] * k}; }
+  // Neblina por objeto: sem "Fog" ligado a quantidade fica 0 e o objeto nao recebe neblina.
+  static void applyFog(tool::Material& m, const MeshRenderer& mr) {
+    m.fogAmount = mr.fogOn ? mr.fogAmount : 0.f;
+    m.fogColor = {mr.fogColor[0], mr.fogColor[1], mr.fogColor[2]};
+    m.fogStart = mr.fogStart; m.fogEnd = mr.fogEnd;
+  }
+  // Objetos vizinhos quase sempre usam o mesmo caminho de textura/material: guardamos o ultimo (chave std::string, sem truncar) e o ponteiro resolvido.
+  struct AssetMemo { std::string key; bool valid = false; const void* ptr = nullptr; };
+  struct MaterialMemo { AssetMemo tex, nm, mat; };
+  template <class F> static const void* memoLookup(AssetMemo& memo, const char* key, F&& resolve) {
+    if (memo.valid && memo.key == key) return memo.ptr;
+    memo.ptr = resolve(); memo.valid = true; memo.key = key;
+    return memo.ptr;
+  }
+  std::string matRoot_;   // raiz do projeto em string (atualizada em renderScene): evita converter o caminho a cada objeto
+  // Material de um MeshRenderer (campos locais + material do projeto + texturas). `highlightSel` realca o objeto selecionado.
+  // Fonte unica: o desenho da CPU (renderScene) e o Entity Manager (em_sync.hpp) usam esta funcao, entao os dois desenham igual.
+  tool::Material materialFor(tool::Entity e, const MeshRenderer& mr, MaterialMemo& memo, bool highlightSel) {
+    tool::Material m{{mr.color[0], mr.color[1], mr.color[2]}, mr.roughness, mr.metallic, mr.castShadow, mr.receiveShadow};
+    m.emissive = emissionOf(mr); m.opacity = mr.opacity; applyFog(m, mr);
+    // Com material atribuido (e encontrado) ele manda em cor, rugosidade, metalico, emissao e opacidade; sem ele, campos locais.
+    const material_asset::MaterialAsset* ma = mr.material[0]
+        ? static_cast<const material_asset::MaterialAsset*>(memoLookup(memo.mat, mr.material, [&]() -> const void* { return materials.find(matRoot_, mr.material); }))
+        : nullptr;
+    // Campos avancados locais (normal map, UV, cutoff, dupla face); com material encontrado, applyMaterialAsset sobrepoe.
+    m.normalStrength = mr.normalStrength; m.doubleSided = mr.doubleSided;
+    m.uvTiling[0] = mr.uvTiling[0]; m.uvTiling[1] = mr.uvTiling[1]; m.uvOffset[0] = mr.uvOffset[0]; m.uvOffset[1] = mr.uvOffset[1];
+    m.alphaCutoff = mr.alphaCutoff;
+    if (ma) applyMaterialAsset(m, *ma);
+    if (const char* tex = textureOf(mr, ma); tex[0]) m.albedoMap = static_cast<decltype(m.albedoMap)>(memoLookup(memo.tex, tex, [&]() -> const void* { return lib.texture(tex); }));
+    if (const char* nm = ma ? normalMapOf(ma) : mr.normalMap; nm[0]) m.normalMap = static_cast<decltype(m.normalMap)>(memoLookup(memo.nm, nm, [&]() -> const void* { return lib.texture(nm); }));   // normal map (nullptr se nao carregou)
+    if (highlightSel && e == selected) m.albedo = m.albedo * 1.25f;
+    return m;
+  }
+
   const tool::u8* renderScene(const tool::Camera& cam, int w, int h, bool highlight, int vi, std::size_t gameGridSlot) {
     renderIsolated_ = vi == 0;
     struct IsoGuard { bool& f; ~IsoGuard() { f = false; } } isoGuard{renderIsolated_};
@@ -1286,45 +1361,14 @@ private:
     if (!pointShadows) psigCpuValid[vi] = false;
     lightsTimer.stop();
     tool::u64 tris = 0; unsigned draws = 0, casters = 0;
-    // Emissao do objeto: cor x intensidade (linear). Vale para todas as partes de um modelo.
-    // Sem "Enable emission" o objeto nao emite: nem cor extra nem brilho (bloom).
-    auto emissionOf = [](const MeshRenderer& mr) { const float k = mr.emissionOn ? mr.emissiveIntensity : 0.f; return tool::Vec3{mr.emissive[0] * k, mr.emissive[1] * k, mr.emissive[2] * k}; };
-    // Neblina por objeto: sem "Fog" ligado a quantidade fica 0 e o objeto nao recebe neblina.
-    auto applyFog = [](tool::Material& m, const MeshRenderer& mr) {
-      m.fogAmount = mr.fogOn ? mr.fogAmount : 0.f;
-      m.fogColor = {mr.fogColor[0], mr.fogColor[1], mr.fogColor[2]};
-      m.fogStart = mr.fogStart; m.fogEnd = mr.fogEnd;
-    };
     // Materiais do projeto: o cache le o disco uma vez e confere mudancas 1x por segundo (nunca por objeto/quadro).
     const std::string matRoot = project.root.string();
     materials.poll(matRoot);
-    // Resolucao de assets por quadro SEM lookup de string por objeto: objetos vizinhos quase sempre usam o mesmo
-    // caminho; guardamos o ultimo (chave de ate 160 B, comparada com strcmp) e o ponteiro resolvido. Vale so dentro
-    // desta preparacao de vista (nenhum asset e recarregado no meio dela), entao nao ha resultado velho.
-    struct AssetMemo { std::string key; bool valid = false; const void* ptr = nullptr; };   // chave std::string: sem truncar caminhos longos
-    AssetMemo texMemo, nmMemo, matMemo;
-    auto memoLookup = [](AssetMemo& memo, const char* key, auto&& resolve) -> const void* {
-      if (memo.valid && memo.key == key) return memo.ptr;
-      memo.ptr = resolve(); memo.valid = true; memo.key = key;
-      return memo.ptr;
-    };
-    auto material = [&](tool::Entity e, const MeshRenderer& mr) {
-      tool::Material m{{mr.color[0], mr.color[1], mr.color[2]}, mr.roughness, mr.metallic, mr.castShadow, mr.receiveShadow};
-      m.emissive = emissionOf(mr); m.opacity = mr.opacity; applyFog(m, mr);
-      // Com material atribuido (e encontrado) ele manda em cor, rugosidade, metalico, emissao e opacidade; sem ele, campos locais.
-      const material_asset::MaterialAsset* ma = mr.material[0]
-          ? static_cast<const material_asset::MaterialAsset*>(memoLookup(matMemo, mr.material, [&]() -> const void* { return materials.find(matRoot, mr.material); }))
-          : nullptr;
-      // Campos avancados locais (normal map, UV, cutoff, dupla face); com material encontrado, applyMaterialAsset sobrepoe.
-      m.normalStrength = mr.normalStrength; m.doubleSided = mr.doubleSided;
-      m.uvTiling[0] = mr.uvTiling[0]; m.uvTiling[1] = mr.uvTiling[1]; m.uvOffset[0] = mr.uvOffset[0]; m.uvOffset[1] = mr.uvOffset[1];
-      m.alphaCutoff = mr.alphaCutoff;
-      if (ma) applyMaterialAsset(m, *ma);
-      if (const char* tex = textureOf(mr, ma); tex[0]) m.albedoMap = static_cast<decltype(m.albedoMap)>(memoLookup(texMemo, tex, [&]() -> const void* { return lib.texture(tex); }));
-      if (const char* nm = ma ? normalMapOf(ma) : mr.normalMap; nm[0]) m.normalMap = static_cast<decltype(m.normalMap)>(memoLookup(nmMemo, nm, [&]() -> const void* { return lib.texture(nm); }));   // normal map (nullptr se nao carregou)
-      if (highlight && e == selected) m.albedo = m.albedo * 1.25f;
-      return m;
-    };
+    matRoot_ = matRoot;
+    // Resolucao de assets por quadro SEM lookup de string por objeto (ver materialFor/MaterialMemo): vale so dentro desta
+    // preparacao de vista (nenhum asset e recarregado no meio dela), entao nao ha resultado velho.
+    MaterialMemo memo;
+    auto material = [&](tool::Entity e, const MeshRenderer& mr) { return materialFor(e, mr, memo, highlight); };
     // Pedacos desenhados por um objeto: um por parte (no de modelo, cada parte com o seu material; a cor editada
     // no inspector sobrepoe o material do arquivo) ou o objeto inteiro (formas e modelos antigos).
     auto pieces = [&](tool::Entity e, const MeshRenderer& mr, auto&& fn) {
@@ -1406,6 +1450,21 @@ private:
       gpu.setPersistentTime(static_cast<float>(gpuMotionTime_));
       gpuMotionLive_ = gpu.persistentReady() && !gpuMotionBuildFailed_;
     } else gpuMotionLive_ = false;
+    // Entity Manager (EM2): em Vulkan/D3D12 ele e o dono das instancias opacas. Sincroniza so o que mudou (por versao, O(1) com cena parada),
+    // e o GpuRenderer faz scatter, culling por frustum + tamanho + LOD em compute e draw indireto. A vista Scene com isolamento ativo desenha a
+    // cena filtrada pela CPU (o EM tem todos os objetos). OpenGL, modo CPU, --gpu-motion e TOOL_EM=0 ficam no caminho da lista da CPU.
+    emLive_ = false;
+    if (apiActive != 0) {
+      if (!gpuMotion && !emFailed_ && emWantedByUser() && gpu.entityManagerSupported() && !(renderIsolated_ && scene.world().alive(isolatedRoot))) {
+        emSyncScene();
+        emLive_ = true;
+        tool::render::EmCullSettings ecs;
+        if (const auto emd = std::as_const(scene.world()).denseView<EntityManagerTag>(); emd.n > 0) { ecs.minPixels = emd.data[0].minPixels; ecs.lodPixels1 = emd.data[0].lodPixels1; ecs.lodPixels2 = emd.data[0].lodPixels2; }
+        ecs.frustum = doCull;
+        gpu.setEntityCullSettings(ecs);
+        gpu.setEntityManager(emStore_.get());
+      } else gpu.setEntityManager(nullptr);
+    }
     // Modo de oclusao do quadro (RenderSettings::occlusionMode): "gpu" = HiZ no compute de culling (precisa de GPU ativa com culling
     // GPU, camera em perspectiva); "cpu" = buffer por software (teste e medicao); "off". "gpu" sem suporte cai em "cpu".
     // A mesma interface para os dois: quem decide se o objeto aparece e o teste conservador de esfera/caixa contra os oclusores
@@ -1413,8 +1472,9 @@ private:
     // Cena pequena (menos de kOcclusionMinObjects renderizaveis): sem oclusao. Montar o buffer/HiZ custa mais do que ele
     // economiza (medido com 2 objetos: HiZ = 0,49 ms de GPU e ~10 draws a mais por quadro para nao esconder nada).
     static constexpr std::size_t kOcclusionMinObjects = 64;
-    const bool occWorth = std::as_const(scene.world()).count<MeshRenderer>() >= kOcclusionMinObjects;
-    const bool occWanted = sceneInfo.render.occlusionCull && sceneInfo.render.occlusionMode != "off" && !cam.ortho && !gpuMotionLive_ && occWorth;
+    const bool occWorth = std::as_const(scene.world()).storageCount<MeshRenderer>() >= kOcclusionMinObjects;   // O(1) (count<T> varre todas)
+    // Com o Entity Manager na vista, o buffer de oclusao da CPU nao vale (varreria os N objetos; o EM ainda nao usa HiZ: so frustum e tamanho).
+    const bool occWanted = sceneInfo.render.occlusionCull && sceneInfo.render.occlusionMode != "off" && !cam.ortho && !gpuMotionLive_ && !emLive_ && occWorth;
     const bool occGpu = occWanted && sceneInfo.render.occlusionMode == "gpu" && apiActive != 0 && gpu.gpuOcclusionAvailable() && gpu.gpuCullActive();
     const bool occCpu = occWanted && !occGpu;
     occlusionModeUsed = occGpu ? "gpu" : (occCpu ? "cpu" : "off");
@@ -1583,6 +1643,21 @@ private:
               if (!cw2.alive(e) || cw2.has<Inactive>(e) || hiddenInView(e)) continue;
               if (const MeshRenderer* mr = cw2.get<MeshRenderer>(e)) drawEntity(e, *mr);
             }
+          } else if (emLive_) {
+            // Entity Manager valendo: a CPU nao percorre as N entidades. So desenha o que o EM nao cobre (translucidos, emissivos, selecionado,
+            // nos de modelo) e, enquanto a sombra ainda e da CPU (EM3), manda so a sombra de quem projeta (o opaco e o prepasso saem da GPU).
+            const auto& cw2 = std::as_const(scene.world());
+            for (const tool::Entity e : emCpuList_) {
+              if (!cw2.alive(e) || cw2.has<Inactive>(e) || hiddenInView(e)) continue;
+              if (const MeshRenderer* mr = cw2.get<MeshRenderer>(e)) drawEntity(e, *mr);
+            }
+            if (shadows || !lf.shadowLights.empty()) {
+              for (const tool::Entity e : emShadowList_) {
+                if (!cw2.alive(e) || cw2.has<Inactive>(e) || hiddenInView(e)) continue;
+                if (const MeshRenderer* mr = cw2.get<MeshRenderer>(e))
+                  pieces(e, *mr, [&](const tool::Mesh& m, const tool::Material& mat) { if (skipCulled(e, m, *mr)) return; gpu.drawShadowOnly(m, worldMat(e), mat); });
+              }
+            }
           } else scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
             if ((scene.world().has<Inactive>(e) || hiddenInView(e))) return;
             drawEntity(e, mr);
@@ -1602,6 +1677,13 @@ private:
         }
         gpu.setBloom(sceneInfo.render.lighting.bloom, sceneInfo.render.lighting.bloomThreshold, sceneInfo.render.lighting.bloomStrength);
         gpu.end();
+        if (emLive_) {
+          if (gpu.entityManagerFailed()) {   // a GPU nao conseguiu sincronizar o EM: este quadro saiu sem os objetos dele; volta ao caminho da CPU
+            emFailed_ = true;
+            tool::debug().report("TOOL-W148", tool::Severity::Warning, "Entity Manager: falha ao sincronizar com a GPU; usando a lista da CPU");
+          }
+          draws += gpu.entityDraws();
+        }
         // Tamanho da imagem que a GPU entrega: com o FSR 1 ativo e a ampliada (fsrOutW x fsrOutH); senao o tamanho de render.
         const int ow = gpu.fsr1Active() ? fsrOutW : w, oh = gpu.fsr1Active() ? fsrOutH : h;
         auto viewStats = gpu.renderStats();
@@ -1833,6 +1915,7 @@ public:
 
 } // namespace editor
 #include "editor_hier.hpp"
+#include "em_sync.hpp"
 #include "editor_play.hpp"
 #include "scene_logic.hpp"
 #include "editor_scripts.hpp"

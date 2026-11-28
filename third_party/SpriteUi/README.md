@@ -54,7 +54,7 @@ SpriteUI não depende de Dear ImGui. A remoção do ImGui do editor da ToolEngin
 | Partículas e nodes de editor | Pendente |
 | QuickJS sandbox e FFI | Pendente |
 
-O estado completo e os limites verificados estão em `docs/IMPLEMENTATION_STATUS.md`. Os documentos de arquitetura descrevem também funcionalidades planejadas; consulte neles as seções de estado antes de tratar uma integração como concluída.
+O estado completo e os limites verificados estão em `docs/IMPLEMENTATION_STATUS.md`. Os documentos de arquitetura descrevem também funcionalidades planejadas; consulte neles as seções de estado antes de tratar uma integração como concluída. Esses dois documentos e as revisões antigas (V3, V4.2) foram movidos para `docs/arquivo/` (histórico).
 
 Referência dos módulos e fluxo público: [`docs/API_REFERENCE.md`](docs/API_REFERENCE.md). A geração HTML por Doxygen é opcional (`SPRITEUI_BUILD_DOCS=ON`) e requer Doxygen instalado.
 

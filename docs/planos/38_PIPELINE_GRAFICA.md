@@ -193,6 +193,23 @@ Descartados no caminho:
 - o compilador de shader (DXC deu o mesmo tempo que FXC);
 - buffers de instância dinâmicos contra estáticos (sem diferença).
 
+### Item aberto (estabilidade, futuro): picos no D3D12
+
+O export do usuário (`ProfilerExport_20261128_150949_062.md`, D3D12, cena pequena) mostra:
+
+- ~199 fps de média;
+- 1% low de ~60 fps, com p99 entre 16 e 17 ms e máximo de 20 ms.
+
+Ou seja, a média está boa, mas há quadros isolados perto de 16 ms (um intervalo de refresh de 60 Hz).
+
+Suspeitas a medir:
+
+- o `WaitForFrame` (objeto de latência DXGI) pegando um vblank de vez em quando;
+- o `ReleaseStaleResources` ou a liberação de páginas do heap dinâmico em alguns quadros;
+- a composição do DWM na janela.
+
+Como medir: histograma do tempo de quadro com `TOOL_GPU_TIMERS=1`, comparando com e sem `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT` e com 3 buffers.
+
 ### (histórico) Diagnóstico inicial
 
 Sintoma: no editor real (Scene + Game no mesmo quadro), o D3D12 gasta ~14 ms por quadro, e o Vulkan ~5 ms. Medido:

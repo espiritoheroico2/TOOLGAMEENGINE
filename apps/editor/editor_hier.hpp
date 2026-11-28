@@ -115,10 +115,108 @@ template <class T> std::uint64_t denseSum(const tool::World& w, const tool::Worl
 }
 } // namespace worldsig
 
+// ---- Indice de filhos (lista encadeada por e.index) ----------------------------------------------------------------------------------
+// Serve so para achar os DESCENDENTES de quem mudou sem varrer a cena. Guarda o indice do pai tal como esta no componente Parent (sem
+// exigir que o pai esteja vivo): se o pai morrer, os filhos continuam ligados ao indice e sao recalculados (viram raiz) quando ele some.
+inline void Editor::wmUnlink(std::uint32_t c) {
+  constexpr std::uint32_t kNone = ~0u;
+  if (c >= wmParent_.size() || wmParent_[c] == kNone) return;
+  const std::uint32_t p = wmParent_[c], nx = wmNextSib_[c], pv = wmPrevSib_[c];
+  if (pv != kNone) wmNextSib_[pv] = nx; else if (p < wmFirstChild_.size()) wmFirstChild_[p] = nx;
+  if (nx != kNone) wmPrevSib_[nx] = pv;
+  wmParent_[c] = wmNextSib_[c] = wmPrevSib_[c] = kNone;
+}
+inline void Editor::wmLink(std::uint32_t c, std::uint32_t p) {
+  constexpr std::uint32_t kNone = ~0u;
+  const std::size_t need = static_cast<std::size_t>(std::max(c, p)) + 1;
+  if (wmParent_.size() < need) {
+    wmParent_.resize(need, kNone); wmNextSib_.resize(need, kNone); wmPrevSib_.resize(need, kNone); wmFirstChild_.resize(need, kNone);
+  }
+  wmUnlink(c);
+  wmParent_[c] = p; wmPrevSib_[c] = kNone; wmNextSib_[c] = wmFirstChild_[p];
+  if (wmFirstChild_[p] != kNone) wmPrevSib_[wmFirstChild_[p]] = c;
+  wmFirstChild_[p] = c;
+}
+// Marca a matriz de i como mudada para o consumidor (em_sync). Lista limitada: acima de ~1/4 da cena vira "tudo mudou".
+inline void Editor::wmMarkDirty(std::uint32_t i) {
+  if (wmDirtyAll_) return;
+  if (wmDirtyFlag_.size() <= i) wmDirtyFlag_.resize(static_cast<std::size_t>(i) + 1 + (i >> 1), 0);
+  if (wmDirtyFlag_[i]) return;
+  wmDirtyFlag_[i] = 1; wmDirty_.push_back(i);
+  if (wmDirty_.size() > 65536 && wmDirty_.size() > renderWorldMatCache_.size() / 4) { for (std::uint32_t d : wmDirty_) wmDirtyFlag_[d] = 0; wmDirty_.clear(); wmDirtyAll_ = true; }
+}
+
+// Atualizacao INCREMENTAL do cache de matrizes: recalcula so Transform/Parent/entidades que mudaram desde o ultimo cursor, mais os
+// descendentes de cada uma. Mesmo resultado bit a bit da reconstrucao completa (mesma ordem de produto: raiz e filho direto de raiz usam
+// o cache do pai, o resto usa worldMatWalk). Devolve false quando nao da (escrita em massa, cursor velho demais, mudou muita coisa).
+inline bool Editor::wmUpdateIncremental() {
+  constexpr std::uint32_t kNone = ~0u;
+  const tool::World& cw = scene.world();
+  const std::size_t n = cw.storageCount<Transform>();
+  const std::size_t maxChanged = std::max<std::size_t>(2048, n / 8);   // acima disto a reconstrucao paralela completa e mais barata
+  wmScratch_.clear(); wmParChanged_.clear();
+  bool tooMany = false;
+  const auto push = [&](std::uint32_t i) { if (wmScratch_.size() <= maxChanged) wmScratch_.push_back(i); else tooMany = true; };
+  if (!cw.changedSince<Transform>(wmChangeMark_, push)) { ++wmFail_[0]; return false; }
+  if (!cw.changedSince<Parent>(wmChangeMark_, [&](std::uint32_t i) { wmParChanged_.push_back(i); push(i); })) { ++wmFail_[1]; return false; }
+  if (!cw.entitiesChangedSince(wmChangeMark_, push)) { ++wmFail_[2]; return false; }
+  if (tooMany || wmParChanged_.size() > maxChanged) { ++wmFail_[3]; return false; }
+  // 1) Pais mudaram (add/remove/trocou de pai): atualiza o indice de filhos.
+  for (const std::uint32_t i : wmParChanged_) {
+    const Parent* par = cw.getByIndex<Parent>(i);
+    if (par) wmLink(i, par->e.index); else wmUnlink(i);
+  }
+  // 2) Recalcula cada mudada e, se a matriz dela mudou, os filhos (busca em profundidade com orcamento: ciclos/explosao => reconstrucao).
+  const std::size_t budget = std::max<std::size_t>(8192, n / 4);
+  std::size_t work = 0;
+  std::uint32_t maxIdx = 0;
+  for (const std::uint32_t i : wmScratch_) maxIdx = std::max(maxIdx, i);
+  if (renderWorldMatCache_.size() <= maxIdx) renderWorldMatCache_.resize(static_cast<std::size_t>(maxIdx) + 1 + (maxIdx >> 2));
+  const std::uint32_t stamp = renderWorldMatStamp_;
+  wmStack_.clear();
+  for (const std::uint32_t root : wmScratch_) {
+    wmStack_.push_back(root);
+    while (!wmStack_.empty()) {
+      const std::uint32_t i = wmStack_.back(); wmStack_.pop_back();
+      if (++work > budget) { ++wmFail_[4]; return false; }
+      if (i >= renderWorldMatCache_.size()) continue;
+      WorldMatSlot& s = renderWorldMatCache_[i];
+      const bool hadValid = s.stamp == stamp;
+      bool changed = false, descend = false;
+      if (!cw.aliveIndex(i) || cw.dormantAt(i) || !cw.hasByIndex<Transform>(i)) {
+        if (hadValid) { s.stamp = 0; changed = true; }   // sem matriz no cache (sob demanda: worldMat() calcula sem gravar)
+        descend = true;   // os filhos calculam pela cadeia (worldMatWalk) e dependem do Transform deste, mesmo dormente/sem cache: sempre recalcula
+      } else {
+        const std::uint32_t gen = cw.generationAt(i);
+        const Transform* t = cw.getByIndex<Transform>(i);
+        // Mesma regra da reconstrucao: raiz = local; filho direto de uma raiz com cache = mundo do pai * local; resto = worldMatWalk.
+        tool::Mat4 m;
+        const Parent* par = cw.getByIndex<Parent>(i);
+        if (!par || !cw.alive(par->e) || par->e.index == i) m = worldMatrix(*t);
+        else {
+          const std::uint32_t pi = par->e.index;
+          const Parent* ppar = cw.getByIndex<Parent>(pi);
+          const bool parentIsRoot = !ppar || !cw.alive(ppar->e) || ppar->e.index == pi;
+          const WorldMatSlot* ps = pi < renderWorldMatCache_.size() ? &renderWorldMatCache_[pi] : nullptr;
+          if (parentIsRoot && ps && ps->stamp == stamp && ps->gen == cw.generationAt(pi)) m = ps->m * worldMatrix(*t);
+          else m = worldMatWalk(tool::Entity{i, gen});
+        }
+        if (!(hadValid && s.gen == gen && std::memcmp(&s.m, &m, sizeof m) == 0)) { s.m = m; s.gen = gen; s.stamp = stamp; changed = descend = true; }
+      }
+      if (!descend) continue;   // matriz igual: os filhos nao mudam por causa dela (se mudaram por conta propria, estao em wmScratch_)
+      if (changed) { ++worldMatIncRecomputed_; wmMarkDirty(i); }
+      if (i < wmFirstChild_.size()) for (std::uint32_t c = wmFirstChild_[i]; c != kNone; c = wmNextSib_[c]) wmStack_.push_back(c);
+    }
+  }
+  return true;
+}
+
 // Valida o cache de matrizes mundiais no inicio de cada vista, por VERSAO (World::epochOf): se as versoes de Transform, Parent e
-// a estrutural nao mudaram desde a ultima construcao, as matrizes do quadro/vista anterior continuam validas (custo O(1)). Senao:
-// novo carimbo (invalida tudo em O(1)) e pre-calcula EM PARALELO as matrizes de raizes e de filhos diretos de raizes (o caso comum),
-// e em serie o resto (netos...). O verificador por valor (verifyVersionsByValue) protege contra escrita fora da versao.
+// a estrutural nao mudaram desde a ultima construcao, as matrizes do quadro/vista anterior continuam validas (custo O(1)). Senao tenta a
+// atualizacao INCREMENTAL por entidade (wmUpdateIncremental: so quem mudou e descendentes); se nao der (escrita em massa, cursor velho,
+// mudou muita coisa), reconstroi tudo: novo carimbo (invalida tudo em O(1)) e pre-calcula EM PARALELO as matrizes de raizes e de filhos
+// diretos de raizes (o caso comum), e em serie o resto (netos...). O verificador por valor (verifyVersionsByValue) protege contra escrita
+// fora da versao.
 inline void Editor::beginWorldMatFrame() {
   const auto bumpStamp = [&]() { if (++renderWorldMatStamp_ == 0) { renderWorldMatCache_.assign(renderWorldMatCache_.size(), WorldMatSlot{}); renderWorldMatStamp_ = 1; } };
   const tool::World& cw = scene.world();
@@ -126,6 +224,23 @@ inline void Editor::beginWorldMatFrame() {
   // Versoes atuais; sem mudanca desde a ultima construcao, nada a fazer.
   const std::uint64_t te = cw.epochOf<Transform>(), pe = cw.epochOf<Parent>(), se = cw.structuralEpoch();
   if (worldMatBuilt_ && te == worldTxEpoch_ && pe == worldParEpoch_ && se == worldStructEpoch_) return;
+  const bool gpuMotionAll = gpuMotion && gpuMotionLive_;
+  // Carimbo ANTES de olhar: o que mudar depois dele entra na proxima atualizacao (o que mudou antes e visto agora).
+  const std::uint64_t mark = scene.world().changeMark();
+  worldTxEpoch_ = te; worldParEpoch_ = pe; worldStructEpoch_ = se;
+  ++worldMatRebuilds_;
+  // TOOL_INC=0 desliga a atualizacao incremental (comparacao A/B: cache completo e sincronizacao completa do EM a cada mudanca).
+  static const bool incOff = [] { const char* v = std::getenv("TOOL_INC"); return v && v[0] == '0'; }();
+  if (!incOff && worldMatBuilt_ && wmIncValid_ && !gpuMotionAll && wmUpdateIncremental()) {
+    ++worldMatIncremental_;
+    wmChangeMark_ = mark;
+    return;
+  }
+  worldMatBuilt_ = true;
+  wmIncValid_ = false;
+  // Reconstrucao completa: quem consome a lista de mudancas (em_sync) precisa varrer tudo.
+  for (const std::uint32_t d : wmDirty_) if (d < wmDirtyFlag_.size()) wmDirtyFlag_[d] = 0;
+  wmDirty_.clear(); wmDirtyAll_ = true;
   // Passo final (serial): toda entidade viva com Transform que ainda nao tem matriz neste carimbo (netos, cadeias de 3+ niveis)
   // recebe a sua pela cadeia de pais. Depois disto o vetor NAO muda mais de tamanho nem de conteudo ate o proximo carimbo.
   const auto fillRemaining = [&]() {
@@ -141,14 +256,12 @@ inline void Editor::beginWorldMatFrame() {
       s.m = worldMatWalk(tool::Entity{i, cw.generationAt(i)}); s.gen = cw.generationAt(i); s.stamp = stamp;
     }
   };
-  worldTxEpoch_ = te; worldParEpoch_ = pe; worldStructEpoch_ = se; worldMatBuilt_ = true;
-  ++worldMatRebuilds_;
   bumpStamp();
   // --gpu-motion com TODA a cena na GPU: a CPU nao precisa das matrizes de N objetos. Invalida o cache em O(1) e deixa worldMat() calcular
   // sob demanda (correto, sem gravar) so o que a CPU ainda pedir (luzes, selecionado). Sem isto, o Transform de 2 corpos de fisica
   // mudando todo quadro reconstruiria as N matrizes a cada quadro.
-  if (gpuMotion && gpuMotionLive_) return;
-  if (tv.n == 0) return;
+  if (gpuMotionAll) return;
+  if (tv.n == 0) { wmIncValid_ = true; wmChangeMark_ = mark; return; }
   tool::u32 maxIdx = 0; for (std::size_t p = 0; p < tv.n; ++p) maxIdx = std::max(maxIdx, tv.idx[p]);
   if (renderWorldMatCache_.size() <= maxIdx) renderWorldMatCache_.resize(static_cast<std::size_t>(maxIdx) + 1);
   const std::uint32_t stamp = renderWorldMatStamp_;
@@ -182,6 +295,11 @@ inline void Editor::beginWorldMatFrame() {
     }
   });
   fillRemaining();   // passo 3 (serial): netos e cadeias profundas; depois disto worldMat() e so-leitura durante o render
+  // Indice de filhos para as proximas atualizacoes incrementais (so quem tem Parent: O(numero de filhos)).
+  std::fill(wmParent_.begin(), wmParent_.end(), ~0u); std::fill(wmNextSib_.begin(), wmNextSib_.end(), ~0u);
+  std::fill(wmPrevSib_.begin(), wmPrevSib_.end(), ~0u); std::fill(wmFirstChild_.begin(), wmFirstChild_.end(), ~0u);
+  { const auto pvw = cw.denseView<Parent>(); for (std::size_t p = 0; p < pvw.n; ++p) wmLink(pvw.idx[p], pvw.data[p].e.index); }
+  wmIncValid_ = true; wmChangeMark_ = mark;
 }
 
 // Somas por VALOR dos vetores densos (O(N), paralelas). Nao e o mecanismo de invalidacao: e o VERIFICADOR que pega escrita feita

@@ -97,7 +97,7 @@ Comando: `ctest -R EditorInfo`. Resultado da janela piloto: 9 checks passam (202
 
 ### 4.4 Título em negrito e maior
 - Hoje o título usa o mesmo tamanho do corpo com a fonte regular (`Xmind-Regular.ttf`).
-- **Feito (parcial):** negrito por duas passadas. Falta fonte Xmind-Bold própria (`third_party/SpriteUi/Fonts/Xmind/static/Xmind-Bold.ttf`) e tamanho maior (20 px sugeridos).
+- **Feito (parcial):** negrito por duas passadas. Falta fonte Xmind-Bold própria (o `Xmind-Bold.ttf` foi removido de `third_party/SpriteUi/Fonts/Xmind/static/` na limpeza do plano 41; baixar de novo se for usado) e tamanho maior (20 px sugeridos).
 
 ### 4.5 Renderização CPU/GPU e draw calls
 - **Medido (2026-11-19):**

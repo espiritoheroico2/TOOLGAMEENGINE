@@ -65,6 +65,9 @@ inline void Editor::startPhysics() {
   play.world.enableSoftConstraints = safe.softStep; play.world.enableWarmStarting = safe.warmStarting;
   play.world.enableIslands = safe.islands; play.world.enableInterpolation = safe.interpolation;
   play.world.contactHertz = safe.contactHertz; play.world.contactDampingRatio = safe.contactDampingRatio;
+  // O editor so consome eventos Enter (OnCollision) e Exit: sem Stay o mundo nao gera um evento por par em contato a cada passo
+  // (com milhares de contatos eram dezenas de milhares de eventos por passo, alocados e percorridos a toa).
+  play.world.emitStayEvents = false;
 
   const size_t estBodies = w.storageCount<PhysicsComp>();
   play.ents.reserve(estBodies);

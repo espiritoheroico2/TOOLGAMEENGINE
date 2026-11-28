@@ -124,6 +124,34 @@ VSOut VSMain(VSIn i) {
   return o;
 }
 
+#ifndef PBR_LEGACY_OBJECT
+// Entity Manager (EM2): o mesmo vertex shader, mas a instancia vem de INDIRECAO: o compute de culling (entity_cull.hlsl) grava, por
+// (grupo, LOD), os indices das instancias visiveis em VisIdx, e o draw indireto usa batchInfo.x como inicio da faixa do draw.
+// Mesmo VSOut e mesmo PSMain do caminho de sempre (a imagem e a mesma).
+StructuredBuffer<uint> VisIdx : register(t19);
+VSOut VSMainEm(VSIn i) {
+  VSOut o;
+  InstanceData d = Instances[VisIdx[batchInfo.x + i.iid]];
+  float4x4 instanceWorld = d.world;
+  float4 wp = mul(instanceWorld, float4(i.pos, 1.0));
+  o.worldPos = wp.xyz;
+  o.normal = normalize(mul((float3x3)instanceWorld, i.normal));
+  o.uv = i.uv;
+  o.clip = mul(viewProj, wp);
+  o.toCam = cameraPos - wp.xyz;
+  o.viewDepth = -mul(view, wp).z;
+  o.baseColor = d.baseColor;
+  o.material = float4(d.metallic, d.roughness, d.receiveShadow, 0.0f);
+  o.texInfo = d.texInfo;
+  o.emissive = d.emissive.rgb;
+  o.fogColor = d.fogColor;
+  o.fogParams = d.fogParams;
+  o.uvXform = float4(d._pad1, d.texInfo.w, d.emissive.w, d.fogColor.w);   // tiling xy, offset xy
+  o.normalInfo = UnpackNormalCutoff(d.fogParams.w);
+  return o;
+}
+#endif
+
 // ACES (Narkowicz). O alvo final e sRGB: o hardware converte; por isso so o ACES aqui (como pede a LightPrism).
 float3 ToneMapACESFilm(float3 x) { return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)); }
 

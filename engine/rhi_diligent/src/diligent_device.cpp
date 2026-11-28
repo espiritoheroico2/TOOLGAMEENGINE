@@ -17,7 +17,11 @@
 #include "EngineFactoryOpenGL.h"
 #endif
 #if TOOL_HAS_D3D12
+#include <d3d12.h> // os headers *D3D12.h do Diligent usam ID3D12Device/ID3D12Resource sem incluir este arquivo
 #include "EngineFactoryD3D12.h"
+#include "RenderDeviceD3D12.h"
+#include "DeviceContextD3D12.h"
+#include "TextureD3D12.h"
 #endif
 #if TOOL_HAS_D3D11
 #include "EngineFactoryD3D11.h"
@@ -67,6 +71,7 @@ public:
   dl::RefCntAutoPtr<dl::IRenderDevice> device;
   dl::RefCntAutoPtr<dl::IDeviceContext> ctx;
   dl::RefCntAutoPtr<dl::ISwapChain> swapchain;
+  dl::RefCntAutoPtr<dl::IBuffer> externalNudge;   // buffer auxiliar de d3d12EndExternal (so criado se o FFX rodar em D3D12)
   bool presentToWindow_ = false;   // a swapchain aparece na tela (UI do editor): o OpenGL tambem apresenta
   bool vsync_ = true;   // SyncInterval do Present: 1 espera o monitor; o editor desliga ao usar limite de FPS
   dl::RefCntAutoPtr<dl::ITexture> staging_;   // textura de leitura reaproveitada (readTexture)
@@ -1163,6 +1168,82 @@ bool vulkanTransition(IDevice&, TextureId, int) { return false; }
 void* vulkanCommandBuffer(IDevice&) { return nullptr; }
 void vulkanAfterExternal(IDevice&, TextureId, int) {}
 void vulkanEndExternal(IDevice&) {}
+#endif
+
+// ---- Acesso nativo ao D3D12 (ver diligent_device.hpp) ----
+#if TOOL_HAS_D3D12
+namespace {
+// Converte o IDevice para o DiligentDevice com backend D3D12; nulo caso contrario.
+DiligentDevice* asD3D12(IDevice& dev) {
+  auto* d = dynamic_cast<DiligentDevice*>(&dev);
+  return (d && d->kind == Backend::D3D12) ? d : nullptr;
+}
+} // namespace
+
+void* d3d12Device(IDevice& dev) {
+  auto* d = asD3D12(dev);
+  if (!d) return nullptr;
+  // O caminho: IRenderDevice -> QueryInterface(IID_RenderDeviceD3D12) -> GetD3D12Device.
+  dl::RefCntAutoPtr<dl::IRenderDeviceD3D12> rd(d->device, dl::IID_RenderDeviceD3D12);
+  return rd ? static_cast<void*>(rd->GetD3D12Device()) : nullptr;
+}
+
+void* d3d12Resource(IDevice& dev, TextureId t) {
+  auto* d = asD3D12(dev);
+  if (!d) return nullptr;
+  auto* tex = d->obj<dl::ITexture>(t, DiligentDevice::Kind::Texture);
+  if (!tex) return nullptr;
+  dl::RefCntAutoPtr<dl::ITextureD3D12> td(tex, dl::IID_TextureD3D12);
+  return td ? static_cast<void*>(td->GetD3D12Texture()) : nullptr;
+}
+
+bool d3d12Transition(IDevice& dev, TextureId t, bool unorderedAccess) {
+  auto* d = asD3D12(dev);
+  if (!d) return false;
+  auto* tex = d->obj<dl::ITexture>(t, DiligentDevice::Kind::Texture);
+  if (!tex) return false;
+  // Transicao pela API comum do Diligent: ele grava a barreira e atualiza o estado que guarda da textura.
+  dl::StateTransitionDesc st(tex, dl::RESOURCE_STATE_UNKNOWN,
+                             unorderedAccess ? dl::RESOURCE_STATE_UNORDERED_ACCESS : dl::RESOURCE_STATE_SHADER_RESOURCE,
+                             dl::STATE_TRANSITION_FLAG_UPDATE_STATE);
+  d->ctx->TransitionResourceStates(1, &st);
+  return true;
+}
+
+void* d3d12CommandList(IDevice& dev) {
+  auto* d = asD3D12(dev);
+  if (!d) return nullptr;
+  dl::RefCntAutoPtr<dl::IDeviceContextD3D12> cd(d->ctx, dl::IID_DeviceContextD3D12);
+  // GetD3D12CommandList ja grava as barreiras pendentes antes de devolver a lista ativa.
+  return cd ? static_cast<void*>(cd->GetD3D12CommandList()) : nullptr;
+}
+
+void d3d12EndExternal(IDevice& dev) {
+  auto* d = asD3D12(dev);
+  if (!d) return;
+  // O Flush do Diligent so executa a lista se ele contou algum comando proprio; o que o FFX gravou nao conta (e uma
+  // transicao de estado tambem nao, diferente do Vulkan). Um UpdateBuffer de 4 bytes num buffer auxiliar conta como
+  // comando e nao depende de descriptor heap nem de pipeline, entao e seguro logo depois do FFX.
+  static const std::uint32_t zero = 0;
+  if (!d->externalNudge) {
+    dl::BufferDesc bd;
+    bd.Name = "external-cmd-nudge";
+    bd.Size = 16;
+    bd.Usage = dl::USAGE_DEFAULT;
+    bd.BindFlags = dl::BIND_UNIFORM_BUFFER;
+    d->device->CreateBuffer(bd, nullptr, &d->externalNudge);
+  }
+  if (d->externalNudge)
+    d->ctx->UpdateBuffer(d->externalNudge, 0, sizeof(zero), &zero, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  d->ctx->Flush();           // executa a lista (com o FFX dentro) e abre uma lista nova, sem os heaps do FFX
+  d->ctx->InvalidateState(); // o Diligent nao viu o pipeline/root signature que o FFX deixou
+}
+#else
+void* d3d12Device(IDevice&) { return nullptr; }
+void* d3d12Resource(IDevice&, TextureId) { return nullptr; }
+bool d3d12Transition(IDevice&, TextureId, bool) { return false; }
+void* d3d12CommandList(IDevice&) { return nullptr; }
+void d3d12EndExternal(IDevice&) {}
 #endif
 
 } // namespace tool::rhi

@@ -9,6 +9,7 @@
 #include "newtoon_jobs.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <vector>
 
@@ -25,6 +26,20 @@ class PhysicsWorld {
   float warmStartFactor = 0.85f;
   bool enableIslands = true;       // agrupa corpos em ilhas de simulacao para sono coletivo
   bool enableInterpolation = true; // desative para economizar banda de memoria com 1M+ corpos
+  // ---- Politica do passo fixo (acumulador) ----
+  // Orcamento de tempo por quadro (ms, soma dos passos). 0 = desligado. Se o quadro ja gastou isso, os passos que
+  // faltam sao DESCARTADOS (a simulacao fica em camera lenta em vez de entrar na "espiral da morte": quadro lento ->
+  // mais passos -> quadro mais lento). Sempre executa pelo menos 1 passo.
+  float stepBudgetMs = 0.f;
+  // Passo adaptativo para mundos LENTOS (opt-in, padrao desligado): quando todos os corpos ativos andam abaixo de
+  // slowSpeed/slowAngular por slowHoldSteps passos seguidos (e nao ha cinematicos), o passo passa a ser 2x fixedDt
+  // (metade dos passos por segundo). O render continua suave porque interpola entre os dois ultimos estados. Basta UM
+  // corpo rapido (acima de 2x o limite) para voltar ao passo normal ja no proximo passo.
+  bool enableAdaptiveStep = false;
+  float slowSpeed = 0.25f;      // m/s: velocidade linear maxima para o mundo contar como lento
+  float slowAngular = 1.5f;     // rad/s: idem para a angular
+  int slowHoldSteps = 30;       // passos seguidos lentos antes de dobrar o passo (histerese)
+  bool emitStayEvents = true;      // false: nao gera um evento Stay por par em contato a cada passo (so Enter/Exit); economiza tempo e memoria com muitos contatos
   bool enableSoftConstraints = true; // Soft Step (Box2D v3 / TGS Soft): estavel com razoes de massa altas
   float contactHertz = 30.f;
   float contactDampingRatio = 1.f;
@@ -33,7 +48,8 @@ class PhysicsWorld {
   struct Stats {
     int bodies = 0, awake = 0, pairs = 0, contacts = 0, steps = 0, idleSteps = 0, broadphaseBuilds = 0, broadphaseRefits = 0;
     int islands = 0, warmStartedContacts = 0;
-    bool hitStepLimit = false;   // o quadro pediu mais passos que maxStepsPerFrame (o acumulador foi descartado)
+    bool hitStepLimit = false;   // o quadro pediu mais passos que maxStepsPerFrame ou que stepBudgetMs (o acumulador foi descartado)
+    bool slowStepping = false;   // o passo adaptativo estava ativo (passo = 2x fixedDt) no fim do quadro
     // Cores do solver no ultimo passo com contatos: quantas cores tem contatos e o tamanho do maior bucket.
     int colorsUsed = 0, largestColorBucket = 0;
     // Tempo de parede por fase, somado em todos os passos do quadro (ms). Nao inclui os passos ociosos.
@@ -41,7 +57,8 @@ class PhysicsWorld {
   } stats;
 
   // Fracao [0, 1] do acumulador entre o ultimo passo fisico e o proximo (para interpolacao de renderizacao).
-  float Alpha() const noexcept { return fixedDt > 0.f ? std::clamp(acc_ / fixedDt, 0.f, 1.f) : 0.f; }
+  // Com o passo adaptativo ativo o intervalo entre estados e 2x fixedDt (stepScale_ = 2), por isso divide por ele.
+  float Alpha() const noexcept { const float d = fixedDt * static_cast<float>(stepScale_); return d > 0.f ? std::clamp(acc_ / d, 0.f, 1.f) : 0.f; }
 
   // Gera poses interpoladas entre o estado anterior ao ultimo Step e o estado atual (para monitores 144Hz/240Hz+).
   void GetInterpolatedTransforms(const std::vector<Transform>& current, std::vector<Transform>& out) const {
@@ -52,11 +69,17 @@ class PhysicsWorld {
       out = current;
       return;
     }
-    for (size_t i = 0; i < n; ++i) {
-      out[i].position = Lerp(prevTransforms_[i].position, current[i].position, a);
-      out[i].rotation = Quat::Nlerp(prevTransforms_[i].rotation, current[i].rotation, a);
-      out[i].scale = current[i].scale;
-    }
+    // Paralelo; corpo que nao se mexeu entre os dois estados (parados, dormindo, estaticos) so copia a pose.
+    tool::parallelFor(n, 4096, [&](size_t b, size_t e) {
+      for (size_t i = b; i < e; ++i) {
+        const Transform& p = prevTransforms_[i]; const Transform& c = current[i];
+        if (SameVec(p.position, c.position) && p.rotation.x == c.rotation.x && p.rotation.y == c.rotation.y &&
+            p.rotation.z == c.rotation.z && p.rotation.w == c.rotation.w) { out[i] = c; continue; }
+        out[i].position = Lerp(p.position, c.position, a);
+        out[i].rotation = Quat::Nlerp(p.rotation, c.rotation, a);
+        out[i].scale = c.scale;
+      }
+    });
   }
 
   // ---- LOD de colisao por distancia (cascos convexos) ----
@@ -81,13 +104,23 @@ class PhysicsWorld {
     if (enableInterpolation && prevTransforms_.size() != tf.size()) prevTransforms_ = tf;
     acc_ += std::clamp(dt, 0.f, 0.25f);
     int steps = 0;
-    while (acc_ >= fixedDt && steps < maxStepsPerFrame) {
-      if (enableInterpolation) prevTransforms_.assign(tf.begin(), tf.end());
-      Step(tf, rb, col, n, fixedDt);
-      acc_ -= fixedDt;
+    bool budgetHit = false;
+    const auto simStart = std::chrono::steady_clock::now();
+    for (;;) {
+      // Passo adaptativo: 2x fixedDt quando o mundo esta lento (ver enableAdaptiveStep); senao fixedDt.
+      const bool slow = enableAdaptiveStep && slowHold_ >= slowHoldSteps && WorldStillSlow(rb);
+      const float stepDt = slow ? fixedDt * 2.f : fixedDt;
+      if (!(acc_ >= stepDt && steps < maxStepsPerFrame)) break;
+      stepScale_ = slow ? 2 : 1;
+      Step(tf, rb, col, n, stepDt);   // com enableInterpolation o Step guarda o estado anterior (prevTransforms_) dos corpos que se mexem
+      acc_ -= stepDt;
       ++steps;
+      stats.slowStepping = slow;
+      if (stepBudgetMs > 0.f && acc_ >= stepDt &&
+          std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - simStart).count() >= stepBudgetMs) { budgetHit = true; break; }
     }
-    if (steps == maxStepsPerFrame) { stats.hitStepLimit = acc_ >= fixedDt; acc_ = 0.f; }
+    if (budgetHit) { stats.hitStepLimit = true; acc_ = 0.f; }
+    else if (steps == maxStepsPerFrame) { stats.hitStepLimit = acc_ >= fixedDt * static_cast<float>(stepScale_); acc_ = 0.f; }
     stats.steps = steps;
     if (steps == 0 && cache_.size() != n) {
       if (Prepare(tf, rb, col, n)) ++stats.broadphaseBuilds; else ++stats.broadphaseRefits;
@@ -204,6 +237,7 @@ class PhysicsWorld {
     Vec3 ra, rb;
     float normalMass = 0, tangentMass = 0, tangentMass2 = 0, bias = 0, impulseSoftScale = 0, jn = 0, jt1 = 0, jt2 = 0;
     Vec3 t1, t2;
+    uint32_t pair = 0;   // indice do par em curPairs_ (antes de ordenar por chave)
   };
   struct PairInfo { Entity a = kNoEntity, b = kNoEntity; Vec3 p, n; float depth = 0, impulse = 0; bool trigger = false; };
   struct Pt { Vec3 p, n; float depth; };
@@ -280,44 +314,176 @@ class PhysicsWorld {
         a.halfHeight == c.halfHeight && a.layer == c.layer && a.trigger == c.isTrigger;
   }
 
-  bool ShapeInputsUnchanged(const std::vector<Transform>& tf, const std::vector<Rigidbody>& rb,
-                            const std::vector<Collider>& col, size_t n) const {
-    if (shapeInputs_.size() != n) return false;
-    for (size_t i = 0; i < n; ++i) if (!SameShapeInput(shapeInputs_[i], tf[i], rb[i], col[i])) return false;
-    return true;
-  }
-
-  bool Prepare(const std::vector<Transform>& tf, const std::vector<Rigidbody>& rb, const std::vector<Collider>& col, size_t n, bool forceFull = false) {
-    cache_.resize(n); boxes_.resize(n); valid_.assign(n, 1); shapeInputs_.resize(n);
-    JobSystem::Get().ParallelFor(n, 512, [&](size_t b, size_t e) {
+  // True se alguma entrada de forma mudou desde o ultimo Prepare (usado no passo ocioso). Paralelo: com 1M corpos
+  // parados a comparacao serial custava mais que todo o resto do passo.
+  bool ShapeInputsChanged(const std::vector<Transform>& tf, const std::vector<Rigidbody>& rb,
+                          const std::vector<Collider>& col, size_t n) const {
+    if (shapeInputs_.size() != n) return true;
+    std::atomic<bool> changed{false};
+    JobSystem::Get().ParallelFor(n, 8192, [&](size_t b, size_t e) {
+      if (changed.load(std::memory_order_relaxed)) return;
       for (size_t i = b; i < e; ++i) {
-        cache_[i] = MakeShape(tf[i], col[i], rb[i], true, PickHull(tf[i], col[i]));
-        boxes_[i] = cache_[i].box;
-        shapeInputs_[i] = {tf[i], col[i].type, col[i].extents, col[i].offset, rb[i].inverseInertiaLocal, col[i].radius, rb[i].IsDynamic(),
-                           col[i].hull, col[i].hullLods, col[i].hullScale, col[i].halfHeight, col[i].layer, col[i].isTrigger};
+        if (!SameShapeInput(shapeInputs_[i], tf[i], rb[i], col[i])) { changed.store(true, std::memory_order_relaxed); return; }
       }
     });
-    constexpr std::size_t kRefitRebuildInterval = 60;
-    const bool full = forceFull || bvh_.Empty() || bvhBodyCount_ != n || refitSteps_ >= kRefitRebuildInterval;
-    if (full || !bvh_.Refit(boxes_, valid_)) {
-      bvh_.Build(boxes_, valid_); bvhBodyCount_ = n; refitSteps_ = 0; return true;
+    return changed.load();
+  }
+
+  static bool SameBox(const AABB& a, const AABB& b) {
+    return SameVec(a.min, b.min) && SameVec(a.max, b.max);
+  }
+
+  // Atualiza forma (cache_), caixa (boxes_) e entradas guardadas (shapeInputs_) e depois a BVH.
+  //  - `list` != nullptr: so examina esses corpos (passo incremental: ativos, recem-adormecidos, cinematicos...).
+  //    Os demais corpos NAO sao tocados: a forma deles continua valida porque nada nela mudou.
+  //  - `list` == nullptr: examina todos (Rebuild, passo ocioso, mudanca no numero de corpos).
+  // Um corpo cujas entradas nao mudaram desde o ultimo calculo e pulado (MakeShape e deterministico, entao o resultado
+  // seria identico). So os corpos cuja CAIXA mudou entram no refit parcial da BVH.
+  // Retorna true se a BVH foi reconstruida (Build), false se so atualizada (refit).
+  bool PrepareBodies(const std::vector<Transform>& tf, const std::vector<Rigidbody>& rb, const std::vector<Collider>& col,
+                     size_t n, const std::vector<Entity>* list, bool forceFull = false) {
+    // Numero de corpos mudou (ou primeira vez): tudo e recalculado, sem comparar.
+    const bool recomputeAll = forceFull || cache_.size() != n || shapeInputs_.size() != n || boxes_.size() != n;
+    if (recomputeAll) {
+      cache_.resize(n); boxes_.resize(n); shapeInputs_.resize(n); lodBody_.resize(n); wasActive_.assign(n, 1);
+      valid_.assign(n, 1);
+      list = nullptr;
+    }
+    constexpr size_t kPrepGrain = 512;
+    const size_t count = list ? list->size() : n;
+    const size_t numChunks = count > 0 ? (count + kPrepGrain - 1) / kPrepGrain : 0;
+    chunkChanged_.resize(numChunks);
+    for (size_t c = 0; c < numChunks; ++c) chunkChanged_[c].clear();
+    JobSystem::Get().ParallelFor(numChunks, 1, [&](size_t cb, size_t ce) {
+      for (size_t c = cb; c < ce; ++c) {
+        auto& changed = chunkChanged_[c];
+        const size_t b = c * kPrepGrain, e = std::min(count, b + kPrepGrain);
+        for (size_t idx = b; idx < e; ++idx) {
+          const size_t i = list ? static_cast<size_t>((*list)[idx]) : idx;
+          // Entradas iguais e sem LODs de casco (a escolha do nivel depende do foco, que pode ter mudado): a forma de antes ainda vale.
+          if (!recomputeAll && SameShapeInput(shapeInputs_[i], tf[i], rb[i], col[i]) && !col[i].hullLods) continue;
+          const AABB oldBox = boxes_[i];
+          cache_[i] = MakeShape(tf[i], col[i], rb[i], true, PickHull(tf[i], col[i]));
+          boxes_[i] = cache_[i].box;
+          shapeInputs_[i] = {tf[i], col[i].type, col[i].extents, col[i].offset, rb[i].inverseInertiaLocal, col[i].radius, rb[i].IsDynamic(),
+                             col[i].hull, col[i].hullLods, col[i].hullScale, col[i].halfHeight, col[i].layer, col[i].isTrigger};
+          lodBody_[i] = col[i].hullLods ? 1 : 0;
+          if (!recomputeAll && !SameBox(oldBox, boxes_[i])) changed.push_back(static_cast<Entity>(i));
+        }
+      }
+    });
+    prepChanged_.clear();
+    for (size_t c = 0; c < numChunks; ++c) prepChanged_.insert(prepChanged_.end(), chunkChanged_[c].begin(), chunkChanged_[c].end());
+
+    // Reconstruir a BVH recupera a qualidade espacial, mas custa O(N log N) (~0,6 s com 1M corpos). Mundo em que a maioria
+    // se mexe: a cada 60 refits (como sempre). Mundo quase todo parado (em media menos de 1/4 dos corpos mudou de caixa
+    // por passo): so a cada 600, porque a arvore praticamente nao se deforma.
+    constexpr std::size_t kRefitRebuildInterval = 60, kRefitRebuildIntervalStatic = 600;
+    movedSinceBuild_ += prepChanged_.size();
+    const bool mostlyStatic = movedSinceBuild_ * 4 < n * refitSteps_;
+    const bool full = recomputeAll || bvh_.Empty() || bvhBodyCount_ != n ||
+                      refitSteps_ >= (mostlyStatic ? kRefitRebuildIntervalStatic : kRefitRebuildInterval);
+    // Refit parcial quando poucos corpos mudaram; com mais de 1/4 mudados o refit completo (sequencial) e mais barato.
+    // Os dois produzem a mesma arvore.
+    const bool refitOk = !full && (prepChanged_.size() * 4 > n ? bvh_.Refit(boxes_, valid_) : bvh_.RefitPartial(boxes_, valid_, prepChanged_));
+    if (full || !refitOk) {
+      bvh_.Build(boxes_, valid_); bvhBodyCount_ = n; refitSteps_ = 0; movedSinceBuild_ = 0; return true;
     }
     ++refitSteps_;
     return false;
   }
 
+  // Versao completa (todos os corpos): Rebuild, passo ocioso e quando o numero de corpos muda.
+  bool Prepare(const std::vector<Transform>& tf, const std::vector<Rigidbody>& rb, const std::vector<Collider>& col, size_t n, bool forceFull = false) {
+    return PrepareBodies(tf, rb, col, n, nullptr, forceFull);
+  }
+
+  // O mundo continua lento? Confere, em paralelo, a velocidade dos corpos que estavam ativos no ultimo passo contra o limite
+  // de VOLTA (2x o de entrada: histerese). Pega impulsos aplicados por fora entre os passos em corpos ja ativos; se algum
+  // estiver rapido, zera a contagem e o proximo passo e normal. (Um corpo dormindo que recebe AddImpulse so e visto
+  // depois do passo em que acorda.)
+  bool WorldStillSlow(const std::vector<Rigidbody>& rb) {
+    if (kinematicCount_ > 0) { slowHold_ = 0; return false; }
+    const float lin2 = slowSpeed * slowSpeed * 4.f, ang2 = slowAngular * slowAngular * 4.f;
+    std::atomic<bool> fast{false};
+    JobSystem::Get().ParallelFor(activeIndices_.size(), 2048, [&](size_t b, size_t e) {
+      if (fast.load(std::memory_order_relaxed)) return;
+      for (size_t k = b; k < e; ++k) {
+        const Rigidbody& r = rb[activeIndices_[k]];
+        if (r.velocity.SqrMagnitude() > lin2 || r.angularVelocity.SqrMagnitude() > ang2) { fast.store(true, std::memory_order_relaxed); return; }
+      }
+    });
+    if (fast.load()) { slowHold_ = 0; return false; }
+    return true;
+  }
+
   // ------------------------------------------------------------------ passo fixo otimizado
   void Step(std::vector<Transform>& tf, std::vector<Rigidbody>& rb, const std::vector<Collider>& col, size_t n, float dt) {
+    // Cronometro das fases: lap(campo) soma o tempo desde a marca anterior e reinicia a marca. Comeca ANTES da varredura
+    // dos corpos, que entra na fase "integrate".
+    auto mark = std::chrono::steady_clock::now();
+    auto lap = [&mark](float& acc) {
+      const auto now = std::chrono::steady_clock::now();
+      acc += std::chrono::duration<float, std::milli>(now - mark).count();
+      mark = now;
+    };
     auto active = [&](size_t i) {
       return (rb[i].IsDynamic() && !rb[i].isSleeping) || (rb[i].isKinematic && rb[i].velocity.SqrMagnitude() > 1e-8f);
     };
 
-    activeIndices_.clear();
-    for (size_t i = 0; i < n; ++i) {
-      if (active(i)) activeIndices_.push_back(static_cast<Entity>(i));
+    // Varredura PARALELA dos corpos (antes era um laco serial O(n) que tocava todos os Rigidbody): monta a lista de
+    // corpos ativos e a lista dos que precisam ter a forma reexaminada neste passo (prepList_). Cada bloco escreve so
+    // na propria lista e as listas sao concatenadas em ordem, entao o resultado e identico ao do laco serial.
+    // Entram em prepList_: ativos; os que estavam ativos no passo anterior (acabaram de dormir: a pose final mudou);
+    // cinematicos (o jogo move o Transform por fora); corpos com LODs de casco (o nivel depende do foco); e 1/kVerifyStride dos
+    // demais por passo (rede de seguranca para quem teletransporta um corpo parado sem acorda-lo).
+    const bool incremental = cache_.size() == n && shapeInputs_.size() == n && boxes_.size() == n && lodBody_.size() == n &&
+                             wasActive_.size() == n && bvhBodyCount_ == n && !bvh_.Empty();
+    if (wasActive_.size() != n) wasActive_.assign(n, 1);
+    constexpr size_t kScanGrain = 1024;
+    constexpr uint32_t kVerifyStride = 32;
+    const size_t numScan = n > 0 ? (n + kScanGrain - 1) / kScanGrain : 0;
+    chunkActive_.resize(numScan); chunkPrep_.resize(numScan);
+    for (size_t c = 0; c < numScan; ++c) { chunkActive_[c].clear(); chunkPrep_[c].clear(); }
+    const uint32_t verifyPhase = stepCounter_++;
+    std::atomic<size_t> kinematicTotal{0};
+    // Mundos pequenos (< 64k corpos): a varredura serial e mais rapida que acordar o pool (grain = numScan roda inline).
+    JobSystem::Get().ParallelFor(numScan, n < 65536 ? std::max<size_t>(numScan, 1) : 1, [&](size_t cb, size_t ce) {
+      for (size_t c = cb; c < ce; ++c) {
+        auto& act = chunkActive_[c]; auto& prep = chunkPrep_[c];
+        const size_t b = c * kScanGrain, e = std::min(n, b + kScanGrain);
+        size_t kin = 0;
+        for (size_t i = b; i < e; ++i) {
+          if (rb[i].isKinematic) ++kin;
+          const bool a = active(i);
+          if (a) act.push_back(static_cast<Entity>(i));
+          if (incremental) {
+            if (a || wasActive_[i] || rb[i].isKinematic || lodBody_[i] || ((static_cast<uint32_t>(i) + verifyPhase) % kVerifyStride) == 0)
+              prep.push_back(static_cast<Entity>(i));
+          }
+          wasActive_[i] = a ? 1 : 0;
+        }
+        kinematicTotal.fetch_add(kin, std::memory_order_relaxed);
+      }
+    });
+    kinematicCount_ = kinematicTotal.load();
+    activeIndices_.clear(); prepList_.clear();
+    for (size_t c = 0; c < numScan; ++c) {
+      activeIndices_.insert(activeIndices_.end(), chunkActive_[c].begin(), chunkActive_[c].end());
+      prepList_.insert(prepList_.end(), chunkPrep_[c].begin(), chunkPrep_[c].end());
     }
     const bool hasActiveBody = !activeIndices_.empty();
-    if (!hasActiveBody && !ShapeInputsUnchanged(tf, rb, col, n)) {
+    // Estado anterior para a interpolacao de render: so dos corpos que podem ter se mexido (os de prepList_: ativos,
+    // recem-adormecidos, cinematicos...). Os outros estao parados e a pose anterior ja e igual a atual. Antes copiava
+    // os N transforms a cada passo (40 MB por passo com 1M corpos).
+    if (enableInterpolation && prevTransforms_.size() == tf.size()) {
+      if (incremental) {
+        JobSystem::Get().ParallelFor(prepList_.size(), 2048, [&](size_t b, size_t e) { for (size_t k = b; k < e; ++k) prevTransforms_[prepList_[k]] = tf[prepList_[k]]; });
+      } else {
+        prevTransforms_.assign(tf.begin(), tf.end());
+      }
+    }
+    if (!hasActiveBody && ShapeInputsChanged(tf, rb, col, n)) {
       if (Prepare(tf, rb, col, n)) ++stats.broadphaseBuilds; else ++stats.broadphaseRefits;
     }
     if (!hasActiveBody) {
@@ -329,14 +495,6 @@ class PhysicsWorld {
       TrimEvents();
       return;
     }
-
-    // Cronometro das fases: lap(campo) soma o tempo desde a marca anterior e reinicia a marca.
-    auto mark = std::chrono::steady_clock::now();
-    auto lap = [&mark](float& acc) {
-      const auto now = std::chrono::steady_clock::now();
-      acc += std::chrono::duration<float, std::milli>(now - mark).count();
-      mark = now;
-    };
 
     // 1) Velocidades (paralelo, apenas corpos ativos): gravidade, forcas, arrasto
     const size_t activeCount = activeIndices_.size();
@@ -360,8 +518,8 @@ class PhysicsWorld {
 
     lap(stats.integrateMs);
 
-    // 2) Formas + BVH
-    if (Prepare(tf, rb, col, n)) ++stats.broadphaseBuilds; else ++stats.broadphaseRefits;
+    // 2) Formas + BVH (incremental: so os corpos de prepList_; sem a lista valida, todos)
+    if (PrepareBodies(tf, rb, col, n, incremental ? &prepList_ : nullptr)) ++stats.broadphaseBuilds; else ++stats.broadphaseRefits;
     lap(stats.prepareMs);
 
     // 3) Broad-phase PARALELA (apenas corpos ativos consultam a BVH)
@@ -408,6 +566,7 @@ class PhysicsWorld {
         res.count = 0;
         const Entity a = pairs_[idx].first, bEnt = pairs_[idx].second;
         if (!Collide(cache_[a], cache_[bEnt], localPts)) continue;
+        res.trig = (col[a].isTrigger || col[bEnt].isTrigger) ? 1 : 0;   // calculado aqui (paralelo) para a consolidacao
         const uint8_t cnt = static_cast<uint8_t>(std::min<size_t>(localPts.size(), 8));
         res.count = cnt;
         for (uint8_t k = 0; k < cnt; ++k) res.pts[k] = localPts[k];
@@ -415,40 +574,68 @@ class PhysicsWorld {
       }
     });
 
-    // Consolidacao sequencial dos contatos e acordar corpos dormindo
-    contacts_.clear();
-    curPairs_.clear();
-    curPairs_.reserve(pairCount);
-
+    // Consolidacao dos contatos. Antes era um unico laco serial (~25% da narrowphase); agora e em duas passadas paralelas
+    // (contar por bloco, preencher em posicoes ja reservadas) e a ordem de contacts_/curPairs_ e a MESMA de antes
+    // (ordem dos pares). So o acordar de corpos dormindo continua serial, porque depende da ordem (acorda em cadeia).
+    constexpr size_t kConsGrain = 256;
+    const size_t numCons = pairCount > 0 ? (pairCount + kConsGrain - 1) / kConsGrain : 0;
+    consPairs_.assign(numCons + 1, 0); consContacts_.assign(numCons + 1, 0);
+    JobSystem::Get().ParallelFor(numCons, 1, [&](size_t cb, size_t ce) {
+      for (size_t c = cb; c < ce; ++c) {
+        size_t np = 0, nc = 0;
+        const size_t b = c * kConsGrain, e = std::min(pairCount, b + kConsGrain);
+        for (size_t idx = b; idx < e; ++idx) {
+          const NarrowResult& r = narrowResults_[idx];
+          if (r.count == 0) continue;
+          ++np; if (!r.trig) nc += r.count;
+        }
+        consPairs_[c + 1] = np; consContacts_[c + 1] = nc;
+      }
+    });
+    for (size_t c = 0; c < numCons; ++c) { consPairs_[c + 1] += consPairs_[c]; consContacts_[c + 1] += consContacts_[c]; }
+    curPairs_.resize(consPairs_[numCons]);
+    contacts_.resize(consContacts_[numCons]);
+    JobSystem::Get().ParallelFor(numCons, 1, [&](size_t cb, size_t ce) {
+      for (size_t c = cb; c < ce; ++c) {
+        size_t pOut = consPairs_[c], cOut = consContacts_[c];
+        const size_t b = c * kConsGrain, e = std::min(pairCount, b + kConsGrain);
+        for (size_t idx = b; idx < e; ++idx) {
+          const auto& res = narrowResults_[idx];
+          if (res.count == 0) continue;
+          const Entity a = pairs_[idx].first, b2 = pairs_[idx].second;
+          const bool trig = res.trig != 0;
+          PairInfo info;
+          info.a = a; info.b = b2; info.trigger = trig;
+          info.p = res.pts[0].p; info.n = res.pts[0].n; info.depth = res.pts[0].depth;
+          if (!trig) {
+            const PhysicsMaterial& ma = Mat(col[a].materialId);
+            const PhysicsMaterial& mb = Mat(col[b2].materialId);
+            const float mu = Combine(ma.frictionCombine, ma.friction, mb.friction);
+            const float bounce = Combine(ma.bounceCombine, ma.bounciness, mb.bounciness);
+            for (uint8_t kIdx = 0; kIdx < res.count; ++kIdx) {
+              const Pt& pt = res.pts[kIdx];
+              Contact k{};
+              k.a = a; k.b = b2; k.p = pt.p; k.n = pt.n; k.depth = pt.depth; k.e = bounce; k.mu = mu;
+              k.pair = static_cast<uint32_t>(pOut);   // indice em curPairs_: acumula o impulso depois do solver sem busca
+              contacts_[cOut++] = k;
+            }
+          }
+          curPairs_[pOut++] = PairEntry{Key(a, b2), info};
+        }
+      }
+    });
+    // Serial e na ordem dos pares: acordar corpos dormindo (em cadeia) e marcar "no chao".
     for (size_t idx = 0; idx < pairCount; ++idx) {
       const auto& res = narrowResults_[idx];
-      if (res.count == 0) continue;
-
+      if (res.count == 0 || res.trig) continue;
       const Entity a = pairs_[idx].first, b = pairs_[idx].second;
-      const bool trig = col[a].isTrigger || col[b].isTrigger;
-      PairInfo info;
-      info.a = a; info.b = b; info.trigger = trig;
-      info.p = res.pts[0].p; info.n = res.pts[0].n; info.depth = res.pts[0].depth;
-
-      if (!trig) {
-        const PhysicsMaterial& ma = Mat(col[a].materialId);
-        const PhysicsMaterial& mb = Mat(col[b].materialId);
-        const float mu = Combine(ma.frictionCombine, ma.friction, mb.friction);
-        const float bounce = Combine(ma.bounceCombine, ma.bounciness, mb.bounciness);
-        for (uint8_t kIdx = 0; kIdx < res.count; ++kIdx) {
-          const Pt& c = res.pts[kIdx];
-          Contact k{};
-          k.a = a; k.b = b; k.p = c.p; k.n = c.n; k.depth = c.depth; k.e = bounce; k.mu = mu;
-          contacts_.push_back(k);
-        }
-        if (rb[a].isSleeping && active(b)) rb[a].WakeUp();
-        if (rb[b].isSleeping && active(a)) rb[b].WakeUp();
-        if (c0Up(res.pts[0].n) > 0.7f) { rb[b].grounded = true; rb[b].groundNormal = res.pts[0].n; }
-        if (c0Up(res.pts[0].n) < -0.7f) { rb[a].grounded = true; rb[a].groundNormal = -res.pts[0].n; }
-      }
-      curPairs_.push_back({Key(a, b), info});
+      if (rb[a].isSleeping && active(b)) rb[a].WakeUp();
+      if (rb[b].isSleeping && active(a)) rb[b].WakeUp();
+      if (c0Up(res.pts[0].n) > 0.7f) { rb[b].grounded = true; rb[b].groundNormal = res.pts[0].n; }
+      if (c0Up(res.pts[0].n) < -0.7f) { rb[a].grounded = true; rb[a].groundNormal = -res.pts[0].n; }
     }
-    std::sort(curPairs_.begin(), curPairs_.end(), [](const PairEntry& x, const PairEntry& y) { return x.key < y.key; });
+    // curPairs_ so e ordenado por chave DEPOIS do solver (o solver nao o usa; assim cada contato acumula o impulso no
+    // seu par pelo indice `pair`, sem busca binaria).
     stats.contacts += static_cast<int>(contacts_.size());
     lap(stats.narrowphaseMs);
 
@@ -461,12 +648,16 @@ class PhysicsWorld {
     }
     if (!contacts_.empty()) {
       if (invIw_.size() < n) { invIw_.resize(n); invIwStamp_.resize(n, 0); }
-      auto prepareInertia = [&](Entity e) {
-        if (invIwStamp_[e] == frameStamp_) return;
-        invIw_[e] = InvInertiaWorld(rb[e], cache_[e].R);
-        invIwStamp_[e] = frameStamp_;
-      };
-      for (const Contact& c : contacts_) { prepareInertia(c.a); prepareInertia(c.b); }
+      // Inercia no mundo: a lista de corpos distintos e montada em serie (barato: so o carimbo) e o calculo (a parte
+      // cara) roda em paralelo. Cada corpo aparece uma vez na lista, entao nao ha escrita concorrente no mesmo slot.
+      invIwList_.clear();
+      for (const Contact& c : contacts_) {
+        if (invIwStamp_[c.a] != frameStamp_) { invIwStamp_[c.a] = frameStamp_; invIwList_.push_back(c.a); }
+        if (invIwStamp_[c.b] != frameStamp_) { invIwStamp_[c.b] = frameStamp_; invIwList_.push_back(c.b); }
+      }
+      JobSystem::Get().ParallelFor(invIwList_.size(), 512, [&](size_t b, size_t e) {
+        for (size_t k = b; k < e; ++k) { const Entity id = invIwList_[k]; invIw_[id] = InvInertiaWorld(rb[id], cache_[id].R); }
+      });
 
       PreSolve(tf, rb, dt);
       if (enableWarmStarting) ApplyWarmStart(rb);
@@ -484,48 +675,53 @@ class PhysicsWorld {
         SolveContactsColored(rb);
       }
 
+      // Impulso acumulado por par (eventos) e novo cache de warm start. Cada contato ja sabe o indice do seu par
+      // (`pair`), entao nao ha busca binaria. O cache guarda so {chave, inicio, quantidade} (16 bytes) e os pontos ficam
+      // em um vetor plano: ordenar entradas de 16 bytes custa uma fracao de ordenar o manifold inteiro (~270 bytes).
       nextWarmCache_.clear();
-      nextWarmCache_.reserve(curPairs_.size());
-      size_t pCursor = 0;
+      nextWarmPts_.clear();
       for (const auto& c : contacts_) {
-        const uint64_t k = Key(c.a, c.b);
-        while (pCursor < curPairs_.size() && curPairs_[pCursor].key < k) ++pCursor;
-        if (pCursor < curPairs_.size() && curPairs_[pCursor].key == k) curPairs_[pCursor].info.impulse += c.jn;
-        else {
-          auto it = std::lower_bound(curPairs_.begin(), curPairs_.end(), k, [](const PairEntry& e, uint64_t key) { return e.key < key; });
-          if (it != curPairs_.end() && it->key == k) it->info.impulse += c.jn;
-        }
+        curPairs_[c.pair].info.impulse += c.jn;
         if (enableWarmStarting && c.jn > 1e-6f) {
+          const uint64_t k = Key(c.a, c.b);
           if (nextWarmCache_.empty() || nextWarmCache_.back().key != k) {
-            nextWarmCache_.push_back({k, {}});
+            nextWarmCache_.push_back({k, static_cast<uint32_t>(nextWarmPts_.size()), 0});
           }
-          auto& wm = nextWarmCache_.back().manifold;
-          if (wm.count < 8) wm.pts[wm.count++] = {c.p, c.n, c.jn, c.jt1, c.jt2};
+          auto& we = nextWarmCache_.back();
+          if (we.count < 8) { nextWarmPts_.push_back({c.p, c.n, c.jn, c.jt1, c.jt2}); ++we.count; }
         }
       }
       std::sort(nextWarmCache_.begin(), nextWarmCache_.end(), [](const WarmEntry& x, const WarmEntry& y) { return x.key < y.key; });
       warmCache_.swap(nextWarmCache_);
+      warmPts_.swap(nextWarmPts_);
     } else {
       warmCache_.clear();
+      warmPts_.clear();
     }
+
+    // Ordena os pares por chave (precisa estar ordenado para o merge de eventos); o impulso ja foi acumulado acima.
+    std::sort(curPairs_.begin(), curPairs_.end(), [](const PairEntry& x, const PairEntry& y) { return x.key < y.key; });
 
     lap(stats.solverMs);
 
-    // 6) CCD (apenas corpos ativos que pediram CCD)
-    for (size_t idx = 0; idx < activeCount; ++idx) {
-      const Entity i = activeIndices_[idx];
-      Rigidbody& r = rb[i];
-      if (!r.useCCD || !r.IsDynamic() || r.isSleeping) continue;
-      const float speed = r.velocity.Magnitude();
-      const float reach = speed * dt;
-      const float size = cache_[i].sphere ? cache_[i].r : std::min({cache_[i].e.x, cache_[i].e.y, cache_[i].e.z});
-      if (reach <= size) continue;
-      const RaycastHit h = Raycast(cache_[i].c, r.velocity, reach + size, i);
-      if (h.hit && !col[h.entity].isTrigger) {
-        const float allow = std::max(0.f, h.distance - size);
-        tf[i].position += Normalized(r.velocity) * std::min(allow, reach) - r.velocity * dt;
+    // 6) CCD (apenas corpos ativos que pediram CCD). Paralelo: cada corpo le so a BVH e o cache de formas (somente
+    // leitura neste ponto) e escreve so a propria posicao, entao o resultado nao depende da ordem.
+    JobSystem::Get().ParallelFor(activeCount, 512, [&](size_t b, size_t e) {
+      for (size_t idx = b; idx < e; ++idx) {
+        const Entity i = activeIndices_[idx];
+        Rigidbody& r = rb[i];
+        if (!r.useCCD || !r.IsDynamic() || r.isSleeping) continue;
+        const float speed = r.velocity.Magnitude();
+        const float reach = speed * dt;
+        const float size = cache_[i].sphere ? cache_[i].r : std::min({cache_[i].e.x, cache_[i].e.y, cache_[i].e.z});
+        if (reach <= size) continue;
+        const RaycastHit h = Raycast(cache_[i].c, r.velocity, reach + size, i);
+        if (h.hit && !col[h.entity].isTrigger) {
+          const float allow = std::max(0.f, h.distance - size);
+          tf[i].position += Normalized(r.velocity) * std::min(allow, reach) - r.velocity * dt;
+        }
       }
-    }
+    });
 
     lap(stats.ccdMs);
 
@@ -563,6 +759,20 @@ class PhysicsWorld {
       UpdateIslandsAndSleep(rb, n, dt);
     }
 
+    // Passo adaptativo: conta passos seguidos com todos os corpos ativos lentos (limite de ENTRADA, sem histerese extra).
+    if (enableAdaptiveStep) {
+      std::atomic<bool> fast{false};
+      const float lin2 = slowSpeed * slowSpeed, ang2 = slowAngular * slowAngular;
+      JobSystem::Get().ParallelFor(activeCount, 2048, [&](size_t b, size_t e) {
+        if (fast.load(std::memory_order_relaxed)) return;
+        for (size_t k = b; k < e; ++k) {
+          const Rigidbody& r = rb[activeIndices_[k]];
+          if (r.velocity.SqrMagnitude() > lin2 || r.angularVelocity.SqrMagnitude() > ang2) { fast.store(true, std::memory_order_relaxed); return; }
+        }
+      });
+      slowHold_ = (fast.load() || kinematicCount_ > 0) ? 0 : std::min(slowHold_ + 1, 1 << 20);
+    }
+
     // 9) Eventos Enter/Stay/Exit por two-pointer merge O(P)
     {
       size_t i = 0, j = 0;
@@ -576,7 +786,7 @@ class PhysicsWorld {
         } else {
           const auto& p = curPairs_[i++].info;
           ++j;
-          events_.push_back({p.a, p.b, p.p, p.n, p.impulse, CollisionType::Stay, p.trigger});
+          if (emitStayEvents) events_.push_back({p.a, p.b, p.p, p.n, p.impulse, CollisionType::Stay, p.trigger});
         }
       }
       while (i < curPairs_.size()) {
@@ -801,12 +1011,12 @@ class PhysicsWorld {
           const uint64_t pairKey = Key(c.a, c.b);
           const auto it = std::lower_bound(warmCache_.begin(), warmCache_.end(), pairKey, [](const WarmEntry& e, uint64_t key) { return e.key < key; });
           if (it != warmCache_.end() && it->key == pairKey) {
-            const WarmManifold& wm = it->manifold;
-            for (uint8_t m = 0; m < wm.count; ++m) {
-              if ((c.p - wm.pts[m].p).SqrMagnitude() < 0.04f && Dot(c.n, wm.pts[m].n) > 0.9f) {
-                c.jn = wm.pts[m].jn * warmStartFactor;
-                c.jt1 = wm.pts[m].jt1 * warmStartFactor;
-                c.jt2 = wm.pts[m].jt2 * warmStartFactor;
+            const WarmPoint* wp = warmPts_.data() + it->first;
+            for (uint8_t m = 0; m < it->count; ++m) {
+              if ((c.p - wp[m].p).SqrMagnitude() < 0.04f && Dot(c.n, wp[m].n) > 0.9f) {
+                c.jn = wp[m].jn * warmStartFactor;
+                c.jt1 = wp[m].jt1 * warmStartFactor;
+                c.jt2 = wp[m].jt2 * warmStartFactor;
                 break;
               }
             }
@@ -869,35 +1079,52 @@ class PhysicsWorld {
       if (rb[a].IsDynamic() && rb[b].IsDynamic()) unite(a, b);
     }
 
-    for (Entity i : activeIndices_) {
-      Rigidbody& r = rb[i];
-      if (!r.IsDynamic()) continue;
-      const Entity root = findRoot(i);
-      if (!r.isSleeping) {
-        if (r.velocity.Magnitude() < r.sleepThreshold && r.angularVelocity.Magnitude() < r.sleepThreshold) {
-          r.sleepTimer += dt;
-          if (r.sleepTimer <= 0.5f) islandAwake_[root] = 1;
-        } else {
-          r.sleepTimer = 0.f;
-          islandAwake_[root] = 1;
+    // Passada 1 (PARALELA): atualiza o cronometro de sono de cada corpo e decide se ele, sozinho, mantem a ilha acordada.
+    // Cada iteracao escreve so no proprio corpo; a uniao das ilhas (union-find, serial) ja terminou acima.
+    const size_t activeCount = activeIndices_.size();
+    islandKeep_.resize(activeCount);
+    JobSystem::Get().ParallelFor(activeCount, 1024, [&](size_t b, size_t e) {
+      for (size_t k = b; k < e; ++k) {
+        Rigidbody& r = rb[activeIndices_[k]];
+        uint8_t keep = 0;
+        if (r.IsDynamic() && !r.isSleeping) {
+          if (r.velocity.Magnitude() < r.sleepThreshold && r.angularVelocity.Magnitude() < r.sleepThreshold) {
+            r.sleepTimer += dt;
+            keep = r.sleepTimer <= 0.5f ? 1 : 0;
+          } else {
+            r.sleepTimer = 0.f;
+            keep = 1;
+          }
         }
+        islandKeep_[k] = keep;
       }
-    }
-
+    });
+    // Passada 2 (serial, union-find com compressao de caminho): marca as ilhas acordadas e conta as ilhas.
     int islandCount = 0;
-    for (Entity i : activeIndices_) {
-      Rigidbody& r = rb[i];
-      if (!r.IsDynamic()) continue;
+    for (size_t k = 0; k < activeCount; ++k) {
+      const Entity i = activeIndices_[k];
+      if (!rb[i].IsDynamic()) continue;
       const Entity root = findRoot(i);
+      if (islandKeep_[k]) islandAwake_[root] = 1;
       if (!islandSeen_[root]) { islandSeen_[root] = 1; ++islandCount; }
-      if (islandAwake_[root]) {
-        r.isSleeping = false;
-        ++stats.awake;
-      } else {
-        r.isSleeping = true;
-        r.velocity = r.angularVelocity = {};
-      }
     }
+    // Passada 3 (PARALELA): aplica o estado. A busca da raiz e so de leitura (sem compressao), seguro em paralelo porque
+    // nenhuma escrita em islandParent_ acontece aqui.
+    std::atomic<int> awakeTotal{0};
+    JobSystem::Get().ParallelFor(activeCount, 1024, [&](size_t b, size_t e) {
+      int awake = 0;
+      for (size_t k = b; k < e; ++k) {
+        const Entity i = activeIndices_[k];
+        Rigidbody& r = rb[i];
+        if (!r.IsDynamic()) continue;
+        Entity root = i;
+        while (islandParent_[root] != root) root = islandParent_[root];
+        if (islandAwake_[root]) { r.isSleeping = false; ++awake; }
+        else { r.isSleeping = true; r.velocity = r.angularVelocity = {}; }
+      }
+      awakeTotal.fetch_add(awake, std::memory_order_relaxed);
+    });
+    stats.awake += awakeTotal.load();
     stats.islands = islandCount;
   }
 
@@ -1045,6 +1272,7 @@ class PhysicsWorld {
   struct NarrowResult {
     Pt pts[8];
     uint8_t count = 0;
+    uint8_t trig = 0;   // 1 = par com gatilho (sem contatos de solver)
   };
 
   struct PairEntry {
@@ -1056,17 +1284,21 @@ class PhysicsWorld {
     Vec3 p, n;
     float jn = 0.f, jt1 = 0.f, jt2 = 0.f;
   };
-  struct WarmManifold {
-    WarmPoint pts[8];
-    uint8_t count = 0;
-  };
+  // Entrada do cache de warm start: aponta para `count` WarmPoint (ate 8) em warmPts_, a partir de `first`.
   struct WarmEntry {
     uint64_t key = 0;
-    WarmManifold manifold;
+    uint32_t first = 0;
+    uint8_t count = 0;
   };
 
   ConstraintColorGraph colorGraph_;
-  std::vector<Entity> activeIndices_;
+  std::vector<Entity> activeIndices_, prepList_, prepChanged_;
+  std::vector<std::vector<Entity>> chunkActive_, chunkPrep_, chunkChanged_;
+  std::vector<uint8_t> lodBody_, wasActive_;   // corpo tem LODs de casco / estava ativo no passo anterior
+  uint32_t stepCounter_ = 0;
+  int stepScale_ = 1;            // 1 = passo normal; 2 = passo adaptativo (2x fixedDt)
+  int slowHold_ = 0;             // passos seguidos em que todos os corpos ativos estavam lentos
+  size_t kinematicCount_ = 0;    // cinematicos na ultima varredura (o passo adaptativo so vale sem eles)
   std::vector<Mat3> invIw_;
   std::vector<uint32_t> invIwStamp_, islandStamp_;
   uint32_t frameStamp_ = 0;
@@ -1074,15 +1306,18 @@ class PhysicsWorld {
   std::vector<AABB> boxes_;
   std::vector<char> valid_;
   BVH4 bvh_;
-  size_t bvhBodyCount_ = 0, refitSteps_ = 0;
+  size_t bvhBodyCount_ = 0, refitSteps_ = 0, movedSinceBuild_ = 0;
   std::vector<std::vector<std::pair<Entity, Entity>>> chunkPairs_;
   std::vector<std::pair<Entity, Entity>> pairs_;
   std::vector<NarrowResult> narrowResults_;
   std::vector<Contact> contacts_;
   std::vector<PairEntry> curPairs_, prevPairs_;
   std::vector<WarmEntry> warmCache_, nextWarmCache_;
+  std::vector<WarmPoint> warmPts_, nextWarmPts_;
+  std::vector<size_t> consPairs_, consContacts_;   // deslocamentos por bloco da consolidacao paralela
+  std::vector<Entity> invIwList_;                  // corpos distintos que precisam da inercia no mundo neste passo
   std::vector<Entity> islandParent_;
-  std::vector<uint8_t> islandRank_, islandAwake_, islandSeen_;
+  std::vector<uint8_t> islandRank_, islandAwake_, islandSeen_, islandKeep_;
   std::vector<Transform> prevTransforms_;
   std::vector<CollisionEvent> events_;
   float acc_ = 0.f;

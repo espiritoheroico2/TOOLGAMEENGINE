@@ -115,6 +115,8 @@ struct Context {
     std::size_t principalCount = 0;
     bool splitVertical = true;
     AudioSource* audio = nullptr;
+    EntityManagerTag* emTag = nullptr;   // ajustes do Entity Manager (nullptr: o objeto nao e o Entity Manager)
+    std::string emStatus;                // resumo do estado do Entity Manager (proxies, grupos, caminho em uso)
     std::vector<std::string> tagNames;   // todas as tags da cena (indice = id da tag)
     std::vector<bool> tagOn;             // quais o objeto tem
     std::vector<bool> tagBuiltin;        // tags embutidas: nao podem ser renomeadas
@@ -278,6 +280,7 @@ class InspectorPanel {
         if (ctx.global) global();
         if (ctx.camera) camera();
         if (ctx.audio) audio();
+        if (ctx.emTag) entityManagerSection();
         if (ctx.physics) physics();
         if (ctx.tools) tools();
         if (ctx.voxel) voxel();
@@ -1772,6 +1775,22 @@ class InspectorPanel {
             startEdit(c, SDL_GetKeyboardFocus());
         }
         nextRow();
+    }
+
+    // Secao Entity Manager (docs/planos/40): liga o caminho de GPU e ajusta tamanho minimo e LOD por tamanho na tela.
+    // O estado (proxies, grupos, caminho em uso) vem pronto em ctx_.emStatus. TOOL_EM=0 desliga o caminho de GPU sem mexer na cena.
+    void entityManagerSection() {
+        EntityManagerTag& em = *ctx_.emTag;
+        if (!beginSection(im::Section::EntityManager, T("Entity Manager (GPU scene)"))) return;
+        checkField(T("GPU-driven rendering"), &em.gpuDriven);
+        slider(T("Min size (px radius)"), &em.minPixels, {0.f, 8.f});
+        slider(T("LOD1 below (px radius)"), &em.lodPixels1, {0.f, 200.f});
+        slider(T("LOD2 below (px radius)"), &em.lodPixels2, {0.f, 100.f});
+        if (!ctx_.emStatus.empty()) {
+            canvas_.addText(innerX_, y_ + 5.f, ctx_.emStatus.c_str(), Metrics::kSmallFont + 1.f, theme_.textDim, width_ - innerX_ - Metrics::kPad);
+            nextRow();
+        }
+        endSection();
     }
 
     // Secao Audio Source: arquivo, volume, loop, 3D, distancias e botoes de ouvir/parar.

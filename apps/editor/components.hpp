@@ -207,7 +207,10 @@ struct Inactive {};
 struct Locked {};
 // Marca: o Entity Manager da cena (M8). Toda cena tem exatamente um; ele nao pode ser apagado nem duplicado.
 // O script dele (Scripts/EntityManagerScript.js) e o lugar onde o jogo gerencia LODs, impostores e grupos de malhas.
-struct EntityManagerTag { int version = 1; };   // campo so para o componente nao ser vazio (iteracao com each)
+// Ajustes do Entity Manager (docs/planos/40): gpuDriven liga o caminho de GPU (cena persistente + culling/LOD em compute, so Vulkan/D3D12);
+// minPixels = raio projetado minimo (px) para um objeto ser desenhado; lodPixels1/2 = raio projetado (px) abaixo do qual usa o LOD1/LOD2.
+// Variavel de ambiente TOOL_EM=0 desliga o caminho de GPU (comparacao A/B) sem mexer na cena.
+struct EntityManagerTag { int version = 1; bool gpuDriven = true; float minPixels = 0.5f, lodPixels1 = 24.f, lodPixels2 = 8.f; };
 
 // Variavel de script marcada com "//[visible]" (M9): aparece no Inspector do objeto que tem o script.
 // O valor editado fica na cena (por objeto) e entra no codigo do script ao dar Play (ver script_vars.hpp).
@@ -645,7 +648,14 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
   }
   if (w.has<Inactive>(e)) j.set("inactive", true);
   if (w.has<Locked>(e)) j.set("locked", true);
-  if (w.has<EntityManagerTag>(e)) j.set("entityManager", true);   // Entity Manager da cena (M8)
+  if (w.has<EntityManagerTag>(e)) {   // Entity Manager da cena (M8) + ajustes do caminho de GPU
+    j.set("entityManager", true);
+    if (const EntityManagerTag* emt = std::as_const(w).get<EntityManagerTag>(e)) {
+      Json o = Json::object(); o.set("gpu", emt->gpuDriven); o.set("minPixels", static_cast<double>(emt->minPixels));
+      o.set("lodPixels1", static_cast<double>(emt->lodPixels1)); o.set("lodPixels2", static_cast<double>(emt->lodPixels2));
+      j.set("entityManagerCfg", o);
+    }
+  }
   if (auto* sv = w.get<ScriptVars>(e); sv && !sv->items.empty()) {   // variaveis [visible] do script (M9)
     Json arr = Json::array();
     for (const ScriptVar& v : sv->items) {
@@ -779,7 +789,17 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
   }
   if (j["inactive"].isBool() && j["inactive"].asBool()) w.add<Inactive>(e, Inactive{});
   if (j["locked"].isBool() && j["locked"].asBool()) w.add<Locked>(e, Locked{});
-  if (j["entityManager"].isBool() && j["entityManager"].asBool()) w.add<EntityManagerTag>(e, EntityManagerTag{});
+  if (j["entityManager"].isBool() && j["entityManager"].asBool()) {
+    EntityManagerTag emt;
+    if (j.has("entityManagerCfg") && j["entityManagerCfg"].isObject()) {   // cenas antigas nao tem: ficam os padroes
+      const auto& o = j["entityManagerCfg"];
+      emt.gpuDriven = ser::flag(o, "gpu", true);
+      emt.minPixels = std::clamp(ser::num(o, "minPixels", 0.5f), 0.f, 64.f);
+      emt.lodPixels1 = std::clamp(ser::num(o, "lodPixels1", 24.f), 0.f, 4096.f);
+      emt.lodPixels2 = std::clamp(ser::num(o, "lodPixels2", 8.f), 0.f, 4096.f);
+    }
+    w.add<EntityManagerTag>(e, emt);
+  }
   if (j.has("scriptVars")) {   // entrada nao confiavel: limita a quantidade e prende os valores
     ScriptVars sv;
     for (auto& o : j["scriptVars"].items()) {

@@ -1,0 +1,104 @@
+// Entity Manager na GPU (docs/planos/40_ENTITY_MANAGER.md, EM2): cena PERSISTENTE de instancias + culling com LOD.
+//
+// As instancias (160 B, o mesmo layout de InstanceGPU / pbr.hlsl) ficam num buffer fixo na GPU, indexado pelo indice denso do proxy
+// no EntityManager (C++). A CPU so envia o que MUDOU: pacotes de atualizacao aplicados aqui pelos computes de scatter.
+//
+// Entradas (todas compute, 64 threads):
+//   EmScatterFullCS  : grava instancia inteira + meta (grupo, flags) nos indices do pacote.
+//   EmScatterXformCS : grava so a matriz de mundo nos indices do pacote (objeto que so se moveu).
+//   EmResetCS        : por quadro, zera os argumentos do draw indireto de cada (grupo, LOD) (indexCount/firstIndex/baseVertex do
+//                      grupo, instanceCount = 0). Nenhum byte vem da CPU por quadro.
+//   EmCullCS         : uma thread por instancia: frustum, tamanho minimo em pixels e escolha de LOD pelo raio projetado. A visivel
+//                      entra na faixa do seu (grupo, LOD) no buffer de indices visiveis (VisIdx) e soma 1 em instanceCount.
+//   EmOcclusionCS    : segundo estagio (opcional): testa as visiveis do estagio 1 contra o HiZ e recompacta.
+// O vertex shader (pbr.hlsl / prepass.hlsl, VSMainEm) le Instances[VisIdx[first + SV_InstanceID]].
+#include "occlusion_common.hlsl"
+
+struct GroupData {            // 80 B por grupo (EmGroup + malha), regravado so quando a tabela de grupos muda
+  float4 sphere;              // esfera local da malha: xyz = centro, w = raio (w < 0: bounds invalidos, nunca culla)
+  uint4 info;                 // x = rangeStart (faixa do grupo em VisIdx), y = cap (tamanho de cada faixa de LOD), z = lodCount, w = sem uso
+  uint4 lodFirst;             // primeiro indice de cada LOD na malha combinada
+  uint4 lodIndices;           // quantidade de indices de cada LOD
+  int4 lodBase;               // baseVertex de cada LOD
+};
+
+struct FullUpd { uint4 head; InstanceData inst; };    // head: x = indice da instancia, y = grupo, z = flags
+struct XformUpd { uint4 head; float4x4 world; };      // head: x = indice da instancia
+
+cbuffer EmScatterCB { uint4 ScatterCounts; };          // x = numero de entradas do pacote
+cbuffer EmCullCB {
+  float4 Planes[6];           // frustum: n.xyz, d
+  float4 CamPos;              // xyz = olho
+  float4 Params;              // x = pixels por unidade a distancia 1 (0,5*altura*P11) ou pixels por unidade (ortografica), y = raio minimo em pixels,
+                              // z = raio em pixels abaixo do qual usa o LOD1, w = idem para o LOD2
+  uint4 Counts;               // x = instancias, y = 1 se a camera e ortografica, z = grupos
+};
+
+StructuredBuffer<FullUpd> FullUpds;
+StructuredBuffer<XformUpd> XformUpds;
+RWStructuredBuffer<InstanceData> Inst;        // escrita no scatter
+StructuredBuffer<InstanceData> InstRO;        // leitura no culling
+RWStructuredBuffer<uint2> Meta;               // x = grupo, y = flags (bit 0 = desenhavel)
+StructuredBuffer<uint2> MetaRO;
+StructuredBuffer<GroupData> Groups;
+RWByteAddressBuffer Args;                     // DrawIndexedIndirectArgs de (grupo * 3 + lod), 20 B cada
+RWStructuredBuffer<uint> VisIdx;              // indices visiveis, faixa por (grupo, LOD)
+
+[numthreads(64, 1, 1)]
+void EmScatterFullCS(uint3 dtid : SV_DispatchThreadID) {
+  uint t = dtid.x;
+  if (t >= ScatterCounts.x) return;
+  FullUpd u = FullUpds[t];
+  Inst[u.head.x] = u.inst;
+  Meta[u.head.x] = uint2(u.head.y, u.head.z);
+}
+
+[numthreads(64, 1, 1)]
+void EmScatterXformCS(uint3 dtid : SV_DispatchThreadID) {
+  uint t = dtid.x;
+  if (t >= ScatterCounts.x) return;
+  XformUpd u = XformUpds[t];
+  Inst[u.head.x].world = u.world;
+}
+
+[numthreads(64, 1, 1)]
+void EmResetCS(uint3 dtid : SV_DispatchThreadID) {
+  uint t = dtid.x;
+  if (t >= Counts.z * 3u) return;
+  uint g = t / 3u, l = t - g * 3u;
+  GroupData gd = Groups[g];
+  uint indexCount = 0u, first = 0u; int baseV = 0;
+  if (l < gd.info.z) {
+    indexCount = l == 0u ? gd.lodIndices.x : (l == 1u ? gd.lodIndices.y : gd.lodIndices.z);
+    first = l == 0u ? gd.lodFirst.x : (l == 1u ? gd.lodFirst.y : gd.lodFirst.z);
+    baseV = l == 0u ? gd.lodBase.x : (l == 1u ? gd.lodBase.y : gd.lodBase.z);
+  }
+  Args.Store4(t * 20u, uint4(indexCount, 0u, first, asuint(baseV)));
+  Args.Store(t * 20u + 16u, 0u);
+}
+
+[numthreads(64, 1, 1)]
+void EmCullCS(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
+  uint i = (gid.y * 4096u + gid.x) * 64u + tid.x;   // dispatch 2D: x ate 4096 grupos, y o resto (suporta alem de 4 milhoes)
+  if (i >= Counts.x) return;
+  uint2 meta = MetaRO[i];
+  if ((meta.y & 1u) == 0u) return;                  // selecionado/oculto: a CPU desenha (ou ninguem)
+  GroupData g = Groups[meta.x];
+  float3 c; float r;
+  uint lod = 0u;
+  if (WorldSphere(InstRO[i].world, g.sphere, c, r)) {
+    // Frustum: a mesma conta de frustum_cull.hlsl (esfera contra 6 planos, folga relativa).
+    [unroll] for (int p = 0; p < 6; ++p) {
+      float dist = dot(Planes[p].xyz, c) + Planes[p].w;
+      if (dist < -r - max(1e-5, r * 1e-5)) return;
+    }
+    // Raio projetado em pixels (perspectiva: r * 0,5H*P11 / distancia; ortografica: r * H / alturaOrtografica).
+    float px = Counts.y != 0u ? r * Params.x : r * Params.x / max(length(c - CamPos.xyz), 1e-3);
+    if (px < Params.y) return;                      // menor que o minimo: some (nao chega a 1 pixel)
+    if (px < Params.w && g.info.z > 2u) lod = 2u;
+    else if (px < Params.z && g.info.z > 1u) lod = 1u;
+  }
+  uint slot = 0u;
+  Args.InterlockedAdd((meta.x * 3u + lod) * 20u + 4u, 1u, slot);
+  VisIdx[g.info.x + lod * g.info.y + slot] = i;
+}

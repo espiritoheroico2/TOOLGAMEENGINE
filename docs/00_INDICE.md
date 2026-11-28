@@ -30,6 +30,8 @@ Regra: nomes em maiúsculas com `_`, sem hífen e sem acento. Um documento fica 
 | 10 | `planos/10_FISICA.md` | **Baixa** | Física Newtoon: a parte de editor está pronta, o resto está fora desta versão. | Nada |
 | 11 | `planos/11_USABILIDADE_SPRITEUI.md` | **Alta** | Análise de usabilidade do SpriteUI: Scenes sem ação, +/- pequenos, combos, hover e tema lento. | 06 |
 
+Planos posteriores (12 a 41), sem prioridade numérica aqui; veja cada arquivo em `planos/`: física e ECS (12, 19 a 27, 29), limpeza (14), referências e level maker (15, 16), partículas (17, 28, 30, 36), revisão de Settings (18), GPU e render (32 a 34, 37, 38), plano da versão 0.9 (35), SpriteUI e Sprite Renderer (39), Entity Manager (40) e tarefas pequenas (41).
+
 Painéis de acompanhamento: `planos/00_ROADMAP.md` (visão geral) e `planos/00_CHECKLIST.md` (estado de cada item).
 
 ## Estudos (decisões abertas)

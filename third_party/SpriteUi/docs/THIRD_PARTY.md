@@ -11,7 +11,7 @@ entra e se ela é distribuída junto ou só exigida do consumidor.
 | Item | Versão | Licença | Onde está | Quando entra |
 |---|---|---|---|---|
 | stb_truetype | 1.26 | Public domain ou MIT (escolha do usuário) | `third_party/stb/stb_truetype.h` | `SPRITEUI_WITH_TEXT_STB=ON` (padrão OFF) |
-| Fonte Xmind (variável, regular e itálico) | arquivos em `Fonts/Xmind` | SIL Open Font License 1.1 (`Fonts/Xmind/OFL.txt`) | `Fonts/Xmind` | Só testes e exemplos. A biblioteca não precisa dela. |
+| Fonte Xmind (só a variável e a `static/Xmind-Regular.ttf`; as demais variantes foram removidas por não terem uso) | arquivos em `Fonts/Xmind` | SIL Open Font License 1.1 (`Fonts/Xmind/OFL.txt`) | `Fonts/Xmind` | Só testes e exemplos. A biblioteca não precisa dela. |
 
 Notas:
 - `third_party/stb/README.md` registra a procedência do stb_truetype.

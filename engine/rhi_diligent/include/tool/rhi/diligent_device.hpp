@@ -44,6 +44,23 @@ void vulkanAfterExternal(IDevice& dev, TextureId t, int vkImageLayout);
 // vulkanAfterExternal.
 void vulkanEndExternal(IDevice& dev);
 
+// ---- Acesso nativo ao D3D12 do Diligent (mesmo papel do bloco Vulkan acima, para o FidelityFX em DX12) ----
+// Os ponteiros saem como void* para nao vazar d3d12.h neste cabecalho. Fora do backend D3D12 tudo devolve nulo/false.
+// ID3D12Device do dispositivo (IRenderDeviceD3D12::GetD3D12Device). Nao libere o ponteiro.
+void* d3d12Device(IDevice& dev);
+// ID3D12Resource da textura (ITextureD3D12::GetD3D12Texture). Nulo se invalida ou se nao for D3D12.
+void* d3d12Resource(IDevice& dev, TextureId t);
+// Transita a textura pelo proprio Diligent (ele continua dono do estado): unorderedAccess=true -> UNORDERED_ACCESS
+// (saida do upscaler); false -> SHADER_RESOURCE (leitura por pixel e compute, o que o FFX chama de PIXEL_COMPUTE_READ).
+bool d3d12Transition(IDevice& dev, TextureId t, bool unorderedAccess);
+// ID3D12GraphicsCommandList em gravacao do contexto imediato, com as barreiras pendentes ja gravadas. Nao guarde: vale
+// ate o proximo envio. Diferente do Vulkan, nao precisa enviar antes (o D3D12 nao tem render pass aberto aqui).
+void* d3d12CommandList(IDevice& dev);
+// Encerra a gravacao externa: envia a command list (com o que o FFX gravou) e invalida o cache de estado do Diligent,
+// porque o FFX troca descriptor heaps, root signature e pipeline por fora. O FFX devolve cada recurso ao estado que foi
+// informado a ele, entao o estado que o Diligent guarda continua valido.
+void d3d12EndExternal(IDevice& dev);
+
 // Dispositivo da Light Prism (clusters, cascatas e upload das luzes) sobre o dispositivo Diligent deste IDevice.
 // Nulo se o IDevice nao for Diligent. Chamar no mesmo thread de render; o IDevice deve viver mais que o resultado.
 std::unique_ptr<LightPrism::IGraphicsDevice> createLightPrismDevice(IDevice& dev);

@@ -85,6 +85,10 @@ using Requests = std::vector<Action>;
 struct Source {
     std::vector<hm::Item> items;
     hm::Id selected = hm::NoId;
+    // true: a cena nao mudou desde a ultima lista enviada; `items` vem vazio e o modelo guarda o que ja tem.
+    // Sem isso a lista inteira (nome, pai, tipo de cada objeto) era refeita e comparada todo quadro: com 50 mil objetos o
+    // "UI draw" ia de 2,9 para 21 ms (medido 2026-11-28), mesmo com so ~20 linhas visiveis.
+    bool unchanged = false;
 };
 
 // Itens do menu "+ Create", na ordem exibida. O main.cpp cria o objeto pelo indice.
@@ -259,7 +263,7 @@ class HierarchyPanel {
             iconsTried_ = true;
             loadIcons(renderer);
         }
-        model_.Sync(std::move(src.items));
+        if (!src.unchanged) model_.Sync(std::move(src.items));   // cena igual: a arvore atual continua valendo
         syncSelection(src.selected);
         clampScroll();
         out.insert(out.end(), pending_.begin(), pending_.end());

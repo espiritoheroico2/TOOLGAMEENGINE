@@ -1,0 +1,270 @@
+// ToolEngine Editor - sincronizacao do Entity Manager (docs/planos/40_ENTITY_MANAGER.md, EM2).
+//
+// O Entity Manager (tool::render::EntityManager, engine/render) e o dono das instancias de malha opacas da cena. Este arquivo e a ponte
+// do editor: registra, atualiza e remove proxies a partir dos componentes MeshRenderer/Transform/Parent, SO do que mudou.
+//
+// Como detecta mudanca (sem varrer a cena a cada quadro):
+//   1. Chave de VERSOES (World::epochOf de Transform/Parent/MeshRenderer/Inactive + estrutural + selecao + assets): igual a da ultima
+//      sincronizacao = nada a fazer (O(1)). E o caso da cena parada.
+//   2. Mudou algo: uma passada PARALELA sobre o vetor denso de MeshRenderer compara, por entidade, (a) a matriz de mundo do cache do editor
+//      com a do proxy (cobre Transform e hierarquia) e, so se o MeshRenderer pode ter mudado, (b) um hash dos bytes dele. Quem diferiu
+//      vira trabalho para a passada serial, que registra malha/material e chama add/setWorld/setParams/remove no Entity Manager.
+//   3. Quem o EM nao cobre fica numa lista da CPU (emCpuList_): translucidos, emissivos, o objeto selecionado (destaque), nos de modelo com
+//      varias partes e malhas que nao carregaram. Quem projeta sombra tambem entra em emShadowList_ (a sombra segue pela CPU ate o EM3).
+//   Custo: parado = 0; mover K objetos = uma passada paralela de N comparacoes de matriz + K atualizacoes; editar o MeshRenderer de qualquer
+//   objeto = uma passada paralela de N hashes (so no quadro da edicao).
+#pragma once
+#include "editor_state.hpp"
+#include "tool/core/parallel.hpp"
+
+#include <chrono>
+#include <mutex>
+
+namespace editor {
+
+namespace em_detail {
+// Hash de bytes em palavras de 32 bits (mesma ideia das somas por valor do cache de matrizes): estavel para os mesmos bytes.
+inline std::uint64_t hashBytes(const void* p, std::size_t bytes) {
+  const auto* w = static_cast<const std::uint32_t*>(p);
+  std::uint64_t h = 0xCBF29CE484222325ull;
+  for (std::size_t i = 0, n = bytes / 4; i < n; ++i) { h ^= w[i]; h *= 0x9E3779B97F4A7C15ull; h ^= h >> 29; }
+  return h;
+}
+}  // namespace em_detail
+
+// TOOL_EM=0 desliga o caminho do Entity Manager (comparacao A/B); a opcao "gpu" do objeto Entity Manager tambem.
+inline bool Editor::emWantedByUser() {
+  static const bool envOff = [] { const char* v = std::getenv("TOOL_EM"); return v && v[0] == '0'; }();
+  if (envOff) return false;
+  const auto dv = std::as_const(scene.world()).denseView<EntityManagerTag>();
+  return dv.n == 0 || dv.data[0].gpuDriven;
+}
+
+// Descarta o Entity Manager e todo o estado de sincronizacao (nova cena, nova GPU): a proxima sincronizacao recria tudo.
+inline void Editor::emReset() {
+  gpu.setEntityManager(nullptr);
+  emStore_.reset(); emEntry_.clear(); emCpuList_.clear(); emShadowList_.clear();
+  emKeyValid_ = false; emFailed_ = false; emPrevSelected_ = {};
+}
+
+inline void Editor::emSyncScene() {
+  using Clock = std::chrono::steady_clock;
+  const auto t0 = Clock::now();
+  const tool::World& cw = std::as_const(scene.world());
+  // O cache de matrizes mundiais precisa estar valido e ativo (renderScene ja o prepara; o autoteste chama direto).
+  const bool cacheWasActive = renderWorldMatCacheActive_;
+  renderWorldMatCacheActive_ = true;
+  beginWorldMatFrame();   // idempotente: so reconstroi se Transform/Parent/estrutura mudaram
+  struct Restore { bool& flag; bool was; ~Restore() { flag = was; } } restore{renderWorldMatCacheActive_, cacheWasActive};
+
+  // Assinatura das malhas internas (a revisao de uma delas mudou: os proxies que a usam precisam registrar de novo).
+  std::uint64_t meshSig = 1469598103934665603ull;
+  for (const tool::Mesh* m : {&cube, &sphere, &plane, &cylinder, &cone, &capsule, &wheel, &triPrism, &hexPrism}) {
+    meshSig = (meshSig ^ m->revision) * 1099511628211ull; meshSig = (meshSig ^ m->pos.size()) * 1099511628211ull; meshSig = (meshSig ^ m->idx.size()) * 1099511628211ull;
+  }
+  const bool first = !emStore_;
+  if (first) {
+    emStore_ = std::make_unique<tool::render::EntityManager>();
+    emEntry_.clear(); emCpuList_.clear(); emShadowList_.clear(); emPrevSelected_ = {};
+  }
+  const std::array<std::uint64_t, 11> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>(), cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<Inactive>(),
+                                             (static_cast<std::uint64_t>(selected.index) << 32) | selected.generation, lib.serial(), materials.serial(),
+                                             meshSig ^ (static_cast<std::uint64_t>(lib.meshCount()) << 48), 1ull, cw.storageCount<Transform>()};
+  if (emKeyValid_ && key == emKey_) return;   // cena parada: custo O(1)
+  // Os ponteiros de malha/textura guardados nos proxies ficam velhos se um asset saiu do cache ou uma malha interna mudou: recomeca limpo.
+  const bool assetsChanged = emKeyValid_ && (key[6] != emKey_[6] || key[8] != emKey_[8]);
+  if (assetsChanged) {
+    emStore_ = std::make_unique<tool::render::EntityManager>();
+    emEntry_.clear(); emCpuList_.clear(); emShadowList_.clear();
+  }
+  tool::render::EntityManager& emr = *emStore_;
+  matRoot_ = project.root.string();
+
+  // ---- Modo da sincronizacao: INCREMENTAL (so candidatos) ou COMPLETA (varredura de tudo, como antes) ----
+  // Incremental = o caso normal com a cena grande e quase parada: os candidatos vem do rastreio por entidade do World (MeshRenderer,
+  // Inactive, criar/destruir/dormencia) e da lista de matrizes que mudaram no cache de matrizes (Transform e hierarquia, ja com os
+  // descendentes). Completa = primeira vez, assets mudaram, matrizes reconstruidas por inteiro, ou escrita em massa/cursor velho.
+  tool::World& wmut = scene.world();
+  const std::uint64_t mark = wmut.changeMark();   // carimbo ANTES de olhar: o que mudar depois entra na proxima sincronizacao
+  bool incremental = !first && emKeyValid_ && !assetsChanged && !wmDirtyAll_;
+  bool bulkFallback = false;                      // consulta de mudanca nao enumeravel (escrita em massa / cursor velho): hash completo do MeshRenderer
+  emCandScratch_.clear();
+  if (incremental) {
+    if (++emCandStamp_ == 0) { for (EmEntry& en : emEntry_) en.cand = 0; emCandStamp_ = 1; }
+    const auto addCand = [&](std::uint32_t i, std::uint8_t mrFlag) {
+      if (i >= emEntry_.size()) emEntry_.resize(static_cast<std::size_t>(i) + 1 + (i >> 2));
+      EmEntry& en = emEntry_[i];
+      if (en.cand != emCandStamp_) { en.cand = emCandStamp_; en.candMr = mrFlag; emCandScratch_.push_back(i); }
+      else en.candMr |= mrFlag;
+    };
+    const bool ok = cw.changedSince<MeshRenderer>(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); }) &&
+                    cw.changedSince<Inactive>(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); }) &&
+                    cw.entitiesChangedSince(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); });
+    if (ok) for (const std::uint32_t d : wmDirty_) addCand(d, 0);
+    const std::size_t maxCand = std::max<std::size_t>(65536, cw.storageCount<MeshRenderer>() / 4);
+    if (!ok || emCandScratch_.size() > maxCand) { incremental = false; bulkFallback = !ok; }
+  }
+  // O que invalida o MeshRenderer de TODOS (so no modo completo): versao dele, estrutura, Inactive, selecao, assets.
+  const bool mrDirty = !incremental && (bulkFallback || first || !emKeyValid_ || key[0] != emKey_[0] || key[1] != emKey_[1] || key[4] != emKey_[4] || key[5] != emKey_[5] ||
+                                        key[6] != emKey_[6] || key[7] != emKey_[7] || key[8] != emKey_[8]);
+
+  const auto mv = cw.denseView<MeshRenderer>();
+  std::uint32_t maxIdx = 0;
+  if (!incremental) {
+    for (std::size_t p = 0; p < mv.n; ++p) maxIdx = std::max(maxIdx, mv.idx[p]);
+    if (mv.n > 0 && emEntry_.size() <= maxIdx) emEntry_.resize(static_cast<std::size_t>(maxIdx) + 1);
+    if (first || assetsChanged) emr.reserve(mv.n);
+    if (++emSeenStamp_ == 0) { for (EmEntry& en : emEntry_) en.seen = 0; emSeenStamp_ = 1; }
+  }
+  const std::uint32_t stamp = emSeenStamp_;
+
+  const auto tScan0 = Clock::now();
+  if (mrDirty) ++emSync_.mrDirtySyncs;
+  if (incremental) { ++emSync_.incSyncs; emSync_.candidates += emCandScratch_.size(); } else ++emSync_.fullSyncs;
+  // ---- Passo 1: quem precisa de trabalho? kind 1 = reclassificar/registrar, 2 = so a matriz ----
+  struct Work { std::uint32_t idx; std::uint8_t kind; tool::render::Mat34 m; };   // m: matriz nova (kind 2), ja calculada na passada
+  // Vetores REUSADOS entre quadros (a capacidade fica): alocar e liberar ~1 MB por sincronizacao custava mais do que a propria passada
+  // (faltas de pagina). `local` e um por thread; `work` junta tudo em ordem de termino.
+  static std::vector<Work> work;
+  work.clear();
+  std::mutex mu;
+  const std::uint32_t selIdx = selected.index, selGen = selected.generation;
+  // Classifica UMA entidade (usada pelas duas formas de passada): precisa de reclassificacao (kind 1) ou so da matriz (kind 2)?
+  // mrCheck = o MeshRenderer pode ter mudado (compara o hash dos bytes com o do proxy).
+  const auto classify = [&](std::uint32_t i, const MeshRenderer& mr, bool mrCheck, std::vector<Work>& out) {
+    EmEntry& en = emEntry_[i];
+    const std::uint32_t gen = cw.generationAt(i);
+    const bool fresh = en.state == 0 || en.gen != gen;
+    const bool selNow = i == selIdx && gen == selGen;
+    const bool inactNow = cw.hasByIndex<Inactive>(i);                      // virou/deixou de ser inativo: muda de destino (estado 3)
+    if (fresh || (mrCheck && em_detail::hashBytes(&mr, sizeof(MeshRenderer)) != en.sigMr) || (selNow != (en.sel != 0)) || (inactNow != (en.state == 3))) { out.push_back({i, 1, {}}); return; }
+    if (en.state == 1) {   // proxy parado no MeshRenderer: a matriz de mundo mudou? (caminho quente: so 12 comparacoes de float, sem copiar)
+      const std::uint32_t d = emr.denseIndex(en.h);
+      if (d == tool::render::kEmNone) { out.push_back({i, 1, {}}); return; }
+      const WorldMatSlot* sl = i < renderWorldMatCache_.size() ? &renderWorldMatCache_[i] : nullptr;
+      tool::Mat4 wtmp;
+      const tool::Mat4* wp;
+      if (sl && sl->stamp == renderWorldMatStamp_ && sl->gen == gen) wp = &sl->m;
+      else { wtmp = worldMat(tool::Entity{i, gen}); wp = &wtmp; }
+      const tool::render::Mat34& cur = emr.worldAt(d);
+      bool same = true;
+      for (int c = 0; c < 4; ++c) same = same && wp->m[c][0] == cur.c[c][0] && wp->m[c][1] == cur.c[c][1] && wp->m[c][2] == cur.c[c][2];
+      if (!same) {   // mudou (ou tem NaN): so agora paga a checagem de afinidade e a copia
+        if (!tool::render::isAffineFinite(*wp)) out.push_back({i, 1, {}});
+        else out.push_back({i, 2, tool::render::toMat34(*wp)});
+      }
+    }
+  };
+  std::vector<std::uint32_t> gone;   // entradas com destino que sumiram (destruidas, perderam MeshRenderer/Transform, dormentes)
+  if (incremental) {
+    // Serial: so os candidatos (O(mudaram)). Quem nao existe mais (ou nao desenha) e removido.
+    for (const std::uint32_t i : emCandScratch_) {
+      EmEntry& en = emEntry_[i];
+      const MeshRenderer* mrp = cw.getByIndex<MeshRenderer>(i);
+      if (!mrp || !cw.aliveIndex(i) || cw.dormantAt(i) || !cw.hasByIndex<Transform>(i)) { if (en.state != 0) gone.push_back(i); continue; }
+      classify(i, *mrp, en.candMr != 0, work);
+    }
+  } else {
+    // Completa: passada PARALELA sobre o vetor denso de MeshRenderer. Abaixo de ~64 mil objetos o pool nao compensa: roda na chamadora.
+    const std::size_t scanGrain = mv.n < 65536 ? std::max<std::size_t>(mv.n, 1) : 2048;
+    tool::parallelFor(mv.n, scanGrain, [&](std::size_t b, std::size_t e) {
+      static thread_local std::vector<Work> local;
+      local.clear();
+      for (std::size_t p = b; p < e; ++p) {
+        const std::uint32_t i = mv.idx[p];
+        if (!cw.aliveIndex(i) || cw.dormantAt(i) || !cw.hasByIndex<Transform>(i)) continue;   // a lista de desenho da CPU tambem pula
+        emEntry_[i].seen = stamp;                                                              // indices distintos: sem corrida
+        classify(i, mv.data[p], mrDirty, local);
+      }
+      if (!local.empty()) { std::lock_guard<std::mutex> lk(mu); work.insert(work.end(), local.begin(), local.end()); }
+    });
+    // Quem sumiu: entradas com destino mas nao vistas nesta passada.
+    for (std::size_t i = 0; i < emEntry_.size(); ++i) if (emEntry_[i].state != 0 && emEntry_[i].seen != stamp) gone.push_back(static_cast<std::uint32_t>(i));
+  }
+  // O selecionado e o anterior sempre reclassificam (mudar de lista) mesmo que o MeshRenderer nao tenha mudado.
+  for (const tool::Entity s : {selected, emPrevSelected_})
+    if (cw.alive(s) && cw.hasByIndex<MeshRenderer>(s.index) && s.index < emEntry_.size()) work.push_back({s.index, 1, {}});
+
+  const auto tApply0 = Clock::now();
+  { const double ms = std::chrono::duration<double, std::milli>(tApply0 - tScan0).count(); emSync_.scanMs += ms; if (!mrDirty) { emSync_.cleanScanMs += ms; ++emSync_.cleanSyncs; } }
+  // ---- Passada 2 (serial): registra/atualiza/remove no Entity Manager ----
+  bool listsDirty = first || assetsChanged;
+  for (std::uint32_t i : gone) {
+    EmEntry& en = emEntry_[i];
+    if (!en.h.isNull()) { emr.remove(en.h); ++emSync_.removed; }
+    if (en.state == 2 || en.casts) listsDirty = true;
+    en = EmEntry{};
+  }
+  MaterialMemo memo;
+  for (const Work& wk : work) {
+    const std::uint32_t i = wk.idx;
+    if (wk.kind == 2) {   // so a matriz (ja calculada): sem tocar em mais nada
+      EmEntry& en2 = emEntry_[i];
+      if (en2.state == 1 && emr.setWorld34(en2.h, wk.m)) ++emSync_.moved;
+      continue;
+    }
+    if (!cw.aliveIndex(i)) continue;
+    const tool::Entity e{i, cw.generationAt(i)};
+    const MeshRenderer* mrp = cw.getByIndex<MeshRenderer>(i);
+    if (!mrp || !cw.hasByIndex<Transform>(i)) continue;
+    const MeshRenderer& mr = *mrp;
+    EmEntry& en = emEntry_[i];
+    const tool::Mat4 w = worldMat(e);
+    if (en.gen != e.generation && !en.h.isNull()) { emr.remove(en.h); en.h = tool::kNullHandle; }   // indice reaproveitado por outra entidade
+    const std::uint8_t oldState = en.state; const std::uint8_t oldCasts = en.casts;
+    std::uint8_t state = 2;
+    tool::Material mat;
+    tool::render::EmMeshId meshId = tool::render::kEmNone;
+    if (cw.has<Inactive>(e)) state = 3;                              // inativo: nem o EM nem a CPU desenham
+    else if (e == selected) state = 2;                               // selecionado: a CPU o desenha (destaque)
+    else if (mr.shape == 3 && mr.node >= 0) state = 2;               // no de modelo (varias partes/overrides): CPU
+    else if (const tool::Mesh* mesh = meshOf(mr)) {
+      mat = materialFor(e, mr, memo, false);
+      const tool::Vec3 em3 = mat.emissive;
+      const bool emissive = em3.x > 0.f || em3.y > 0.f || em3.z > 0.f;
+      meshId = emr.registerMesh(*mesh);
+      if (meshId != tool::render::kEmNone && mat.opacity >= 1.f && !emissive && tool::render::isAffineFinite(w)) state = 1;
+    }
+    en.casts = 0;
+    if (state == 1) {
+      const tool::render::EmMaterialId matId = emr.registerMaterial(tool::render::makeMaterialKey(mat));
+      const tool::render::ProxyParams params = tool::render::makeProxyParams(mat);
+      const std::uint32_t flags = tool::render::kProxyVisible | (mat.castShadow ? tool::render::kProxyCastShadow : 0u);
+      if (emr.alive(en.h)) {
+        emr.setMeshMaterial(en.h, meshId, matId); emr.setParams(en.h, params, flags); emr.setWorld(en.h, w); ++emSync_.refreshed;
+      } else {
+        tool::render::EntityManager::ProxyDesc d;
+        d.mesh = meshId; d.material = matId; d.world = w; d.params = params; d.flags = flags; d.owner = (static_cast<std::uint64_t>(e.generation) << 32) | i;
+        en.h = emr.add(d); ++emSync_.added;
+        if (en.h.isNull()) state = 2;
+      }
+      en.casts = mat.castShadow ? 1 : 0;
+    }
+    if (state != 1 && !en.h.isNull()) { emr.remove(en.h); en.h = tool::kNullHandle; ++emSync_.removed; }
+    en.state = state; en.gen = e.generation; en.sel = (e == selected) ? 1 : 0;
+    en.sigMr = em_detail::hashBytes(&mr, sizeof(MeshRenderer));
+    if (state == 2 || oldState == 2 || en.casts != oldCasts || (state == 1) != (oldState == 1)) listsDirty = true;
+  }
+  emPrevSelected_ = selected;
+  { const double ms = std::chrono::duration<double, std::milli>(Clock::now() - tApply0).count(); emSync_.applyMs += ms; if (!mrDirty) emSync_.cleanApplyMs += ms; }
+
+  // ---- listas da CPU: so refeitas quando alguem entrou/saiu delas ----
+  if (listsDirty) {
+    emCpuList_.clear(); emShadowList_.clear();
+    for (std::size_t i = 0; i < emEntry_.size(); ++i) {
+      const EmEntry& en = emEntry_[i];
+      if (en.state == 2) emCpuList_.push_back(tool::Entity{static_cast<std::uint32_t>(i), en.gen});
+      else if (en.state == 1 && en.casts) emShadowList_.push_back(tool::Entity{static_cast<std::uint32_t>(i), en.gen});
+    }
+  }
+  // A lista de matrizes mudadas do cache foi consumida (a passada completa comparou todas): recomeca vazia; mudancas novas vao para a proxima.
+  for (const std::uint32_t d : wmDirty_) if (d < wmDirtyFlag_.size()) wmDirtyFlag_[d] = 0;
+  wmDirty_.clear(); wmDirtyAll_ = false;
+  emChangeMark_ = mark;
+  emKey_ = key; emKeyValid_ = true;
+  ++emSync_.syncs;
+  emSync_.lastMs = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+  emSync_.totalMs += emSync_.lastMs;
+}
+
+}  // namespace editor

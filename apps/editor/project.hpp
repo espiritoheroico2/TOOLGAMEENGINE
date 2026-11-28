@@ -195,6 +195,7 @@ public:
   }
   // Descarta o cache (ex.: o arquivo foi renomeado/editado) para recarregar na proxima vez.
   void invalidate(const std::string& rel) {
+    ++serial_;
     if (auto it = models_.find(rel); it != models_.end()) { forget(*it->second); models_.erase(it); }
     sounds_.erase(rel); failed_.erase(rel); tint_.erase(rel);
     if (auto it = textures_.find(rel); it != textures_.end()) { if (onTextureForget && it->second) onTextureForget(it->second->id); textures_.erase(it); }   // libera a textura da GPU
@@ -202,6 +203,7 @@ public:
   }
   // Esvazia todos os caches, avisando o renderizador de GPU de cada malha e textura que some.
   void clear() {
+    ++serial_;
     for (auto& [k, m] : models_) forget(*m);
     models_.clear(); sounds_.clear(); failed_.clear(); tint_.clear();
     if (onTextureForget) for (auto& [k, t] : textures_) if (t) onTextureForget(t->id);
@@ -221,6 +223,9 @@ public:
     return out;
   }
   size_t meshCount() const { return models_.size(); }
+  // Sobe quando um asset sai do cache (malha/textura recarregada ou descartada): ponteiros guardados antes ficam velhos.
+  // O Entity Manager (em_sync.hpp) refaz tudo quando isto muda.
+  std::uint64_t serial() const { return serial_; }
   size_t soundCount() const { return sounds_.size(); }
 
 private:
@@ -234,6 +239,7 @@ private:
   // Guarda a falha no cache (nao tenta de novo a cada quadro) e escreve no log.
   void fail(const std::string& rel, const std::string& why) { failed_.insert(rel); tool::logError("could not load '" + rel + "': " + why); }
   const Project* proj_;
+  std::uint64_t serial_ = 1;
   std::map<std::string, std::unique_ptr<LoadedModel>> models_;
   std::map<std::string, tool::Vec3> tint_;
   std::map<std::string, tool::SoundPtr> sounds_;

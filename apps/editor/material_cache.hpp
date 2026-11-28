@@ -38,12 +38,15 @@ public:
   }
 
   // Esquece tudo (o Inspector salvou ou criou um material): a proxima consulta le o arquivo de novo.
-  void invalidate() { entries_.clear(); }
+  void invalidate() { entries_.clear(); ++serial_; }
+  // Sobe a cada recarga/invalidacao: o Entity Manager (em_sync.hpp) usa para saber que os materiais resolvidos ficaram velhos.
+  std::uint64_t serial() const { return serial_; }
 
 private:
   struct Entry { material_asset::MaterialAsset asset; bool ok = false; fs::file_time_type stamp{}; bool warned = false; };
 
   void reload(const std::string& name, Entry& e) {
+    ++serial_;
     const std::string path = material_asset::pathFor(root_, name);
     std::string err;
     material_asset::MaterialAsset m;
@@ -59,6 +62,7 @@ private:
 
   std::unordered_map<std::string, Entry> entries_;
   std::string root_;
+  std::uint64_t serial_ = 1;
   std::chrono::steady_clock::time_point lastPoll_{};
 };
 

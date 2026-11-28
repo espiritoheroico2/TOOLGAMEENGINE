@@ -227,12 +227,12 @@ inline int runSelfTest(const std::string& samplesDir) {
     // Assinaturas por valor (sem API de escrita): parado = estavel e SEM recalcular as matrizes; escrita direta por ponteiro bruto e pega.
     std::vector<tool::Light> noLights; tool::LightFrame lfEmpty;
     cacheOn(); const std::uint64_t sunA = ed.shadowSignature(camA, 100, 100, noLights), ptA = ed.pointShadowSignature(camA, lfEmpty);
-    const std::uint32_t stampA = ed.renderWorldMatStamp_;
+    const unsigned long long stampA = ed.worldMatRebuilds_;   // contador de atualizacoes do cache (completas ou incrementais)
     cacheOn(); const std::uint64_t sunB = ed.shadowSignature(camA, 100, 100, noLights), ptB = ed.pointShadowSignature(camA, lfEmpty);
-    check(sunA == sunB && ptA == ptB && stampA == ed.renderWorldMatStamp_, "signatures: nothing moved -> both signatures stable and world matrices reused across views/frames");
+    check(sunA == sunB && ptA == ptB && stampA == ed.worldMatRebuilds_, "signatures: nothing moved -> both signatures stable and world matrices reused across views/frames");
     Transform* rawT = w.get<Transform>(cst); rawT->pos[1] += 0.25f;   // escrita direta, sem nenhuma API
     cacheOn(); const std::uint64_t sunC = ed.shadowSignature(camA, 100, 100, noLights), ptC = ed.pointShadowSignature(camA, lfEmpty);
-    check(sunC != sunB && ptC != ptB && ed.renderWorldMatStamp_ != stampA, "signatures: moving ONE caster by a raw pointer changes sun and point signatures and rebuilds matrices");
+    check(sunC != sunB && ptC != ptB && ed.worldMatRebuilds_ != stampA, "signatures: moving ONE caster by a raw pointer changes sun and point signatures and rebuilds matrices");
     { // versao por API: leitura (const/eachRead) nao sobe; acesso mutavel sobe; e escrita FORA da versao e pega pelo verificador por valor
       const std::uint64_t e0 = w.epochOf<Transform>();
       w.eachRead<Transform>([](tool::Entity, const Transform&) {});
@@ -1329,6 +1329,114 @@ inline int runSelfTest(const std::string& samplesDir) {
     popup.pointer(Ew::PointerPhase::Down, SUw::Vec2{ax + aw * 0.5f, ay}, nullptr);
     check(changes == 0 && opaque == 1.f && popup.alphaValue() == 1.f, "color picker: a color without alpha ignores the alpha bar");
     popup.close();
+  }
+
+  { // Entity Manager (EM2): a sincronizacao por versao registra, move, atualiza e remove proxies (so CPU, sem GPU)
+    ed.selected = {};
+    ed.emSyncScene();
+    const std::size_t base = ed.emStore_ ? ed.emStore_->size() : 0;
+    const tool::Entity ea = ed.make("emA"), eb = ed.make("emB"), ec2 = ed.make("emC");
+    MeshRenderer emMr; emMr.castShadow = false;
+    for (tool::Entity e : {ea, eb, ec2}) ed.scene.world().add<MeshRenderer>(e, emMr);
+    ed.emSyncScene();
+    check(ed.emStore_ && ed.emStore_->size() == base + 3, "entity manager: new MeshRenderer objects become proxies");
+    tool::render::EmUpdates up; ed.emStore_->takeUpdates(up);
+    const auto syncs0 = ed.emSync_.syncs;
+    ed.emSyncScene();
+    check(ed.emSync_.syncs == syncs0, "entity manager: a still scene does no work (same versions)");
+    ed.scene.world().get<Transform>(ea)->pos[0] += 5.f;
+    ed.emSyncScene(); ed.emStore_->takeUpdates(up);
+    check(up.xform.size() == 1 && up.full.empty(), "entity manager: moving one object dirties only its matrix");
+    ed.scene.world().get<MeshRenderer>(eb)->color[0] = 0.1f;
+    ed.emSyncScene(); ed.emStore_->takeUpdates(up);
+    check(up.full.size() == 1 && up.xform.empty(), "entity manager: editing a MeshRenderer dirties only that proxy");
+    ed.scene.world().get<MeshRenderer>(ec2)->opacity = 0.5f;
+    ed.emSyncScene();
+    check(ed.emStore_->size() == base + 2 && std::find(ed.emCpuList_.begin(), ed.emCpuList_.end(), ec2) != ed.emCpuList_.end(), "entity manager: a translucent object leaves the manager for the CPU list");
+    ed.selected = eb; ed.emSyncScene();
+    check(ed.emStore_->size() == base + 1 && std::find(ed.emCpuList_.begin(), ed.emCpuList_.end(), eb) != ed.emCpuList_.end(), "entity manager: the selected object is drawn by the CPU (highlight)");
+    ed.selected = {}; ed.emSyncScene();
+    check(ed.emStore_->size() == base + 2, "entity manager: deselecting returns the object to the manager");
+    ed.scene.world().get<MeshRenderer>(ea)->castShadow = true;
+    ed.emSyncScene();
+    check(std::find(ed.emShadowList_.begin(), ed.emShadowList_.end(), ea) != ed.emShadowList_.end(), "entity manager: a shadow caster is listed for the CPU shadow pass");
+    ed.destroy(ea); ed.emSyncScene();
+    check(ed.emStore_->size() == base + 1 && std::find(ed.emShadowList_.begin(), ed.emShadowList_.end(), ea) == ed.emShadowList_.end(), "entity manager: a destroyed object loses its proxy");
+    tool::Entity ep = ed.make("emParent");
+    ed.setParent(eb, ep, false);
+    ed.emSyncScene(); ed.emStore_->takeUpdates(up);   // consome o que a destruicao/reparentar deixou sujo
+    ed.scene.world().get<Transform>(ep)->pos[1] += 3.f;
+    ed.emSyncScene(); ed.emStore_->takeUpdates(up);
+    check(up.xform.size() == 1 && up.full.empty(), "entity manager: moving a parent moves the child proxy (world matrix compared)");
+    ed.destroy(eb); ed.destroy(ec2); ed.destroy(ep); ed.emSyncScene();
+    check(ed.emStore_->size() == base, "entity manager: back to the starting proxies after cleanup");
+  }
+
+  { // Mudancas por entidade: cache de matrizes e Entity Manager incrementais batem com o calculo completo depois de operacoes aleatorias
+    auto& w = ed.scene.world();
+    for (const unsigned seed : {12345u, 777u, 424242u}) {   // varias sequencias aleatorias
+    ed.selected = {};
+    ed.emSyncScene();
+    const std::size_t base = ed.emStore_ ? ed.emStore_->size() : 0;
+    std::vector<tool::Entity> ents;
+    MeshRenderer imr; imr.castShadow = false;
+    for (int i = 0; i < 40; ++i) {
+      const tool::Entity e = ed.make("incCube");
+      w.add<MeshRenderer>(e, imr);
+      if (w.get<Transform>(e)) w.get<Transform>(e)->pos[0] = static_cast<float>(i);
+      if (i >= 8 && i % 3 != 0) ed.setParent(e, ents[static_cast<std::size_t>(i * 7) % 8], false);   // hierarquia de 2 a 3 niveis
+      if (i >= 20 && i % 5 == 0) ed.setParent(e, ents[static_cast<std::size_t>(8 + (i % 12))], false);  // cadeias mais fundas
+      ents.push_back(e);
+    }
+    ed.emSyncScene();
+    unsigned rng = seed;
+    const auto rnd = [&](unsigned n) { rng = rng * 1664525u + 1013904223u; return (rng >> 8) % n; };
+    const auto sameM = [](const tool::Mat4& a, const tool::Mat4& b) { for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) if (std::fabs(a.m[c][r] - b.m[c][r]) > 1e-4f) return false; return true; };
+    bool matOk = true, emOk = true;
+    const unsigned long long incBefore = ed.worldMatIncremental_, emIncBefore = ed.emSync_.incSyncs;
+    for (int step = 0; step < 300 && matOk && emOk; ++step) {
+      const tool::Entity e = ents[rnd(static_cast<unsigned>(ents.size()))];
+      if (!w.alive(e)) continue;
+      switch (rnd(7)) {
+        case 0: case 1: if (Transform* t = w.get<Transform>(e)) t->pos[1] += 0.5f; break;                       // mover
+        case 2: { const tool::Entity p = ents[rnd(static_cast<unsigned>(ents.size()))]; if (w.alive(p)) ed.setParent(e, p, false); break; }   // trocar de pai (ciclos recusados)
+        case 3: ed.setParent(e, tool::Entity{}, false); break;                                                    // soltar do pai
+        case 4: w.setDormant(e, !w.isDormant(e)); break;                                                          // dormencia
+        case 5: if (w.has<Inactive>(e)) w.remove<Inactive>(e); else w.add<Inactive>(e, Inactive{}); break;        // inativo
+        case 6: if (MeshRenderer* m = w.get<MeshRenderer>(e)) m->color[0] = static_cast<float>(rnd(100)) / 100.f; break;   // editar MeshRenderer
+      }
+      if (step % 37 == 36) { const tool::Entity d = ents[rnd(static_cast<unsigned>(ents.size()))]; if (w.alive(d)) ed.destroy(d); }   // destruir (e subarvore)
+      if (rnd(3) != 0) continue;   // varias operacoes entre sincronizacoes (lotes de tamanhos diferentes)
+      ed.emSyncScene();
+      // cache de matrizes (incremental) x calculo completo sem cache
+      ed.renderWorldMatCacheActive_ = true;
+      std::size_t expected = 0;
+      for (const tool::Entity x : ents) {
+        if (!w.alive(x) || !w.has<Transform>(x) || w.isDormant(x)) continue;
+        const tool::Mat4 cached = ed.worldMat(x);
+        ed.renderWorldMatCacheActive_ = false; const tool::Mat4 plain = ed.worldMat(x); ed.renderWorldMatCacheActive_ = true;
+        if (!sameM(cached, plain)) { if (matOk)  matOk = false; }
+        if (w.has<MeshRenderer>(x) && !w.has<Inactive>(x)) {
+          ++expected;
+          const auto& en = ed.emEntry_[x.index];
+          if (en.state != 1) { emOk = false; continue; }
+          const std::uint32_t d = ed.emStore_->denseIndex(en.h);
+          if (d == tool::render::kEmNone) { emOk = false; continue; }
+          const tool::render::Mat34 pm = tool::render::toMat34(plain);
+          const tool::render::Mat34& cur = ed.emStore_->worldAt(d);
+          for (int c = 0; c < 4; ++c) for (int r = 0; r < 3; ++r) if (std::fabs(pm.c[c][r] - cur.c[c][r]) > 1e-4f) emOk = false;
+        }
+      }
+      ed.renderWorldMatCacheActive_ = false;
+      if (ed.emStore_->size() != base + expected) emOk = false;
+    }
+    check(matOk, "incremental world matrices: equal to the uncached result after 300 random move/reparent/dormant/destroy operations");
+    check(emOk, "incremental entity manager: proxies and their matrices match the scene after random operations");
+    check(ed.worldMatIncremental_ > incBefore && ed.emSync_.incSyncs > emIncBefore, "incremental update paths were exercised (not only the full rebuild)");
+    for (const tool::Entity e : ents) if (w.alive(e)) ed.destroy(e);
+    ed.emSyncScene();
+    check(ed.emStore_->size() == base, "incremental entity manager: back to the starting proxies after destroying the random scene");
+    }
   }
 
   fs::remove_all(tmp, ec);

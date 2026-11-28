@@ -311,7 +311,7 @@ inline void buildCulled(Editor& ed, const vm::Projection& proj, sui::Box area, v
   const tool::Camera gc = ed.cameraFor(cams[0]);
   const auto planes = Editor::framePlanes(gc, std::max(1, static_cast<int>(area.w)), std::max(1, static_cast<int>(area.h)));
   tool::World& w = ed.scene.world();
-  w.each<MeshRenderer>([&](tool::Entity e, MeshRenderer& mr) {
+  w.eachRead<MeshRenderer>([&](tool::Entity e, const MeshRenderer& mr) {   // so leitura (each marcaria a cena inteira como mudada)
     if (w.has<Inactive>(e)) return;
     const tool::Mesh* m = ed.meshOf(mr);
     if (!m) return;

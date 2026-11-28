@@ -5,6 +5,8 @@
 #include "tool/render/instance_batch.hpp"
 #include "tool/render/indirect_plan.hpp"
 #include "tool/render/render_queue.hpp"
+#include "tool/render/entity_manager.hpp"
+#include "tool/render/gpu_scene.hpp"
 #include "tool/render/frustum_cull.hpp"
 #include "tool/render/fsr1.hpp"
 #include "tool/render/render_stats.hpp"
@@ -145,10 +147,7 @@ inline const std::vector<std::string>& pbrTextureNames(bool withNormalMap = fals
 
 // Empacota forca do normal map (0..2) e alpha cutoff (0..1) em UM float exato (24 bits): forcaQ*1024 + cutoffQ, cada metade
 // 0..1023. Vai em InstanceGPU.fogParams[3] (sobra do layout de 160 B); o VS do pbr.hlsl desfaz (UnpackNormalCutoff).
-inline f32 packMaterialExtra(f32 normalStrength, f32 alphaCutoff) {
-  auto q = [](f32 v01) { return static_cast<f32>(static_cast<int>(std::clamp(v01, 0.f, 1.f) * 1023.f + 0.5f)); };
-  return q(normalStrength * 0.5f) * 1024.f + q(alphaCutoff);
-}
+inline f32 packMaterialExtra(f32 normalStrength, f32 alphaCutoff) { return render::packMaterialExtra(normalStrength, alphaCutoff); }   // fonte unica em entity_manager.hpp
 inline const std::vector<std::string>& pbrStorageNames() {
   static const std::vector<std::string> n = {"PointLightsBuffer", "SpotLightsBuffer", "LightGrid", "LightIndexList", "Instances"};
   return n;
@@ -247,6 +246,32 @@ public:
     pp.layout = {{3, 0}, {3, 12}, {2, 24}}; pp.vertexStride = 32; pp.uniformNames = {"FrameBuffer", "BatchBuffer"}; pp.storageNames = {"Instances"};
     pp.color = rhi::Format::RGBA16F; pp.cull = rhi::CullMode::Back;
     prePipe_ = dev.createPipeline(pp);
+
+    // Entity Manager (EM2): VS com instancia por indirecao (VisIdx) e o MESMO pixel shader; so Vulkan/D3D12 (precisa de compute + indirect).
+    emReady_ = false;
+    if (!gl && dev.supportsCompute() && dev.supportsIndirect()) {
+      std::string emSrc;
+      if (!loadHlsl(hlslDir, "entity_cull.hlsl", emSrc)) {
+        debug().report("TOOL-W148", Severity::Warning, "nao achei entity_cull.hlsl em " + hlslDir + ": Entity Manager na GPU desligado");
+      } else if (scene_.init(dev, emSrc)) {
+        rhi::ShaderDesc evs = vs; evs.entry = "VSMainEm"; evs.name = "pbr.vsem";
+        vsEm_ = dev.createShader(evs);
+        rhi::ShaderDesc pvs2; pvs2.stage = rhi::ShaderStage::Vertex; pvs2.entry = "VSMainEm"; pvs2.name = "prepass.vsem"; pvs2.source = prepassSrc;
+        preVsEm_ = dev.createShader(pvs2);
+        if (!vsEm_.isNull() && !preVsEm_.isNull()) {
+          rhi::PipelineDesc ep = pd; ep.vs = vsEm_; ep.name = "pbr_em"; ep.storageNames = pbrStorageNames(); ep.storageNames.push_back("VisIdx");
+          pipeEm_ = dev.createPipeline(ep);
+          rhi::PipelineDesc eds = ep; eds.name = "pbr_em_ds"; eds.cull = rhi::CullMode::None;
+          pipeEmDs_ = dev.createPipeline(eds);
+          rhi::PipelineDesc epp; epp.vs = preVsEm_; epp.ps = prePs_; epp.name = "prepass_em";
+          epp.layout = {{3, 0}, {3, 12}, {2, 24}}; epp.vertexStride = 32; epp.uniformNames = {"FrameBuffer", "BatchBuffer"}; epp.storageNames = {"EmInstances", "VisIdx"};
+          epp.color = rhi::Format::RGBA16F; epp.cull = rhi::CullMode::Back;
+          preEmPipe_ = dev.createPipeline(epp);
+        }
+        emReady_ = !pipeEm_.isNull() && !pipeEmDs_.isNull() && !preEmPipe_.isNull();
+      }
+      if (!emReady_) debug().report("TOOL-W148", Severity::Warning, "Entity Manager na GPU indisponivel; usando o caminho CPU");
+    }
 
     rhi::ShaderDesc fsv; fsv.stage = rhi::ShaderStage::Vertex; fsv.entry = "VSMain"; fsv.name = "ssao.vs"; fsv.source = ssaoSrc;
     rhi::ShaderDesc ssP = fsv; ssP.stage = rhi::ShaderStage::Pixel; ssP.entry = "SsaoMain"; ssP.name = "ssao.ps";
@@ -558,6 +583,34 @@ public:
     addDraw(makeDraw(&g, world, mat));
   }
 
+  // Objeto do Entity Manager que projeta sombra: entra SO nas listas de sombra (CSM e pontual). O desenho opaco e o prepasso dele
+  // saem do Entity Manager (EM3 move a sombra tambem). Mesmo resultado de draw() para a sombra.
+  void drawShadowOnly(const Mesh& m, const Mat4& world, const Material& mat) {
+    if (!open_ || !mat.castShadow) return;
+    GpuMesh& g = upload(m);
+    if (g.index.isNull()) return;
+    Draw d = makeDraw(&g, world, mat);
+    d.shadowOnly = true;
+    addDraw(std::move(d));
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Entity Manager (docs/planos/40, EM2): o EntityManager e dono das instancias opacas; a copia na GPU e persistente (so o que mudou
+  // sobe) e o culling por frustum + tamanho + LOD roda em compute, com draw indireto por (grupo, LOD) no prepasso e no opaco.
+  // Valido em Vulkan/D3D12 (precisa de compute + indirect); no OpenGL e sem suporte entityManagerSupported() e falso.
+  // Sombras, emissao, transparencia e o destaque de selecao seguem pelo caminho da CPU (draw/drawShadowOnly).
+  bool entityManagerSupported() const { return dev_ && emReady_; }
+  // Liga (em != nullptr) ou desliga o Entity Manager para os proximos end(). O ponteiro deve viver ate o fim do quadro.
+  void setEntityManager(render::EntityManager* em) { em_ = em; }
+  void setEntityCullSettings(const render::EmCullSettings& s) { emCull_ = s; }
+  // O ultimo end() desenhou o Entity Manager (sincronizou, fez o culling e gravou os draws indiretos).
+  bool entityManagerUsedLastFrame() const { return emFrame_; }
+  // A sincronizacao com a GPU falhou no ultimo end() (falta de memoria/recurso): quem chama volta ao caminho da lista da CPU.
+  bool entityManagerFailed() const { return emUpdateFailed_; }
+  const render::GpuScene& entityScene() const { return scene_; }
+  render::GpuScene& entityScene() { return scene_; }
+  u32 entityDraws() const { return emDraws_; }   // draws indiretos (grupo, LOD) do ultimo quadro, no opaco
+
   // ---------------------------------------------------------------------------------------------------------------
   // Cena PERSISTENTE (experimento --gpu-motion, docs/planos/31). Os objetos opacos entram aqui UMA vez (criacao,
   // destruicao, troca de malha/material) e ficam na GPU: o buffer de instancias e imutavel, o movimento (seno/cosseno,
@@ -701,7 +754,7 @@ public:
           const render::SphereBounds worldBounds = render::transformSphere(d.world.m, d.mesh->bounds);
           const bool cameraVisible = render::sphereInFrustum(cameraFrustum, worldBounds);
           const bool emissive = !(d.mat.emissive.x <= 0.f && d.mat.emissive.y <= 0.f && d.mat.emissive.z <= 0.f);
-          queueItems_[i] = {gpuCull || cameraVisible, false, cameraVisible && emissive, !gpuCull || cameraVisible, d.mat.castShadow && d.mesh->count > 0};
+          queueItems_[i] = {(gpuCull || cameraVisible) && !d.shadowOnly, false, cameraVisible && emissive && !d.shadowOnly, (!gpuCull || cameraVisible) && !d.shadowOnly, d.mat.castShadow && d.mesh->count > 0};
         }
       });
     }
@@ -853,6 +906,22 @@ public:
       }
     }
 
+    // ---- 1d) Entity Manager: sobe so o que mudou, zera os args e faz culling (frustum + tamanho) + escolha de LOD. Tudo em compute, fora
+    // de qualquer render pass; o prepasso e o opaco abaixo desenham o resultado com drawIndexedIndirect por (grupo, LOD).
+    emFrame_ = false; emDraws_ = 0; emUpdateFailed_ = false;
+    if (em_ && emReady_) {
+      { GpuZoneScope zone(dev_, "em_scatter"); emFrame_ = scene_.update(*em_); emUpdateFailed_ = !emFrame_; }
+      if (emFrame_) {
+        GpuZoneScope zone(dev_, "cull");
+        render::EmView ev;
+        ev.frustum = cameraFrustum; ev.eye[0] = cam_.eye.x; ev.eye[1] = cam_.eye.y; ev.eye[2] = cam_.eye.z; ev.ortho = cam_.ortho;
+        const Mat4 projEm = cam_.projection(static_cast<f32>(w_), static_cast<f32>(h_));
+        ev.pxScale = cam_.ortho ? static_cast<f32>(h_) / std::max(cam_.orthoHeight, 1e-3f) : 0.5f * static_cast<f32>(h_) * projEm.m[1][1];
+        emFrame_ = scene_.cull(ev, emCull_);
+        if (emFrame_) refreshEmGroupDraws();
+      }
+    }
+
     // ---- 2) passe principal ----
     FrameCB fc; fc.viewProj = vp; fc.view = view; fc.camera[0] = cam_.eye.x; fc.camera[1] = cam_.eye.y; fc.camera[2] = cam_.eye.z;
     dev_->updateBuffer(frameCb_, &fc, sizeof fc);
@@ -891,6 +960,13 @@ public:
         const Draw& d = draws_[renderQueues_.prepass[prepassPlan_.order[b.first]]];
         pl->setVertexBuffer(d.mesh->vertex); pl->setIndexBuffer(d.mesh->index);
         recordDraw(*pl, render::RenderPassId::Prepass, d.mesh->count, b.count);
+      }
+      if (emFrame_) {   // Entity Manager: mesmas normais/profundidade, instancias por indirecao
+        pl->setPipeline(preEmPipe_);
+        pl->setUniform(0, frameCb_);
+        pl->setStorage(0, scene_.instances());
+        pl->setStorage(1, scene_.visible());
+        recordEmDraws(*pl, render::RenderPassId::Prepass, false, -1);
       }
       pl->end(); dev_->submit(*pl);
       prepassTimer.stop();
@@ -1054,6 +1130,16 @@ public:
         stats_.passes[static_cast<std::size_t>(render::RenderPassId::Opaque)].recordDraw(g.count, pb.count);
       }
     }
+    // Entity Manager: um draw indireto por (grupo, LOD). Duas varreduras: face unica e dupla face (outro pipeline, sem cull).
+    if (emFrame_) {
+      for (int sweep = 0; sweep < 2; ++sweep) {
+        if (sweep == 1 && !emHasDs_) break;
+        bindScene(cl_.get(), sweep ? pipeEmDs_ : pipeEm_);
+        cl_->setStorage(4, scene_.instances());
+        cl_->setStorage(5, scene_.visible());
+        recordEmDraws(*cl_, render::RenderPassId::Opaque, true, sweep);
+      }
+    }
     cl_->end(); dev_->submit(*cl_); cl_.reset();
     opaqueTimer.stop();
     opaqueZone.stop();
@@ -1181,7 +1267,7 @@ public:
       }
     }
     releaseImports();
-    drawCount_ = static_cast<u32>(opaquePlan_.batches.size());
+    drawCount_ = static_cast<u32>(opaquePlan_.batches.size()) + emDraws_;
   }
 
   bool readback(std::vector<u8>& rgba, u32& w, u32& h) { return dev_ && dev_->readTexture(out_, rgba, w, h); }
@@ -1280,6 +1366,7 @@ public:
     auto it = texs_.find(id);
     if (it == texs_.end()) return;
     dev_->destroy(it->second); texs_.erase(it);
+    emGroupSerial_ = ~0ull;   // os grupos do Entity Manager guardam handles de textura: refaz
   }
   size_t cachedTextures() const { return texs_.size(); }
 
@@ -1298,7 +1385,7 @@ private:
   }
 
   struct GpuMesh { rhi::BufferId vertex, index; u32 count = 0; const void* posKey = nullptr; size_t nVert = 0, nIdx = 0, vCap = 0, iCap = 0; u64 lastUse = 0; u32 rev = 0; bool dynamic = false; render::SphereBounds bounds; };
-  struct Draw { const GpuMesh* mesh; Mat4 world; Material mat; rhi::TextureId tex; f32 tw, th; rhi::TextureId ntex; };
+  struct Draw { const GpuMesh* mesh; Mat4 world; Material mat; rhi::TextureId tex; f32 tw, th; rhi::TextureId ntex; bool shadowOnly = false; /* entra so na lista de sombra: o Entity Manager desenha o opaco */ };
   // Chave de lote de textura: albedo (32 bits) + normal map (31 bits) + dupla face (1 bit). Instancias com chaves diferentes
   // nunca entram no mesmo lote (a textura/pipeline mudam por lote).
   static u64 textureKey(const Draw& d) {
@@ -1616,6 +1703,8 @@ private:
     texs_.clear();
     if (!white_.isNull()) { dev_->destroy(white_); white_ = kNullHandle; }
     clearPersistentScene();
+    scene_.release(); em_ = nullptr; emReady_ = false; emFrame_ = false; emGroupDraw_.clear(); emGroupSerial_ = ~0ull;
+    for (auto* h : {&vsEm_, &preVsEm_, &pipeEm_, &pipeEmDs_, &preEmPipe_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     for (auto* h : {&motionPipe_, &motionCs_, &motionCb_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     for (auto* h : {&cullPipe_, &cullCs_, &cullCb_, &cullBatchBuf_, &compactBuf_, &cullArgsBuf_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     cullBatchCap_ = compactCap_ = cullArgsCap_ = 0; gpuCullFrame_ = false;
@@ -1668,6 +1757,17 @@ private:
   rhi::BufferId occCb_, occBatchCb_, hizCb_[kHizMaxLevels], occCompactBuf_, occArgsBuf_, drawCompact_, drawArgs_;
   u32 occCompactCap_ = 0, occArgsCap_ = 0;
   std::unordered_map<u64, HizSet> hizSets_;
+  // Entity Manager (EM2): cena persistente na GPU (scene_), pipelines com VS por indirecao e o cache de texturas por grupo.
+  render::GpuScene scene_;
+  render::EntityManager* em_ = nullptr;
+  render::EmCullSettings emCull_;
+  rhi::ShaderId vsEm_, preVsEm_;
+  rhi::PipelineId pipeEm_, pipeEmDs_, preEmPipe_;
+  bool emReady_ = false, emFrame_ = false, emHasDs_ = false, emUpdateFailed_ = false;
+  u32 emDraws_ = 0;
+  struct EmGroupDraw { rhi::TextureId tex, ntex; bool ds = false; };
+  std::vector<EmGroupDraw> emGroupDraw_;
+  u64 emGroupSerial_ = ~0ull;
   // Cena persistente (experimento --gpu-motion): pipeline de movimento+culling, buffers imutaveis e lotes fixos.
   struct PersistBatch { const Mesh* mesh = nullptr; rhi::TextureId tex, ntex; bool doubleSided = false; u32 first = 0, count = 0; };
   rhi::ShaderId motionCs_; rhi::PipelineId motionPipe_; rhi::BufferId motionCb_;
@@ -1778,6 +1878,55 @@ private:
     buf = dev_->createBuffer({static_cast<size_t>(newCap) * stride, usage, dynamic, usage == rhi::BufferUsage::Indirect ? 0u : static_cast<u32>(stride)}, nullptr);
     cap = newCap;
     return !buf.isNull();
+  }
+
+  // Entity Manager: texturas e dupla face de cada grupo (refeito so quando a tabela de grupos muda; nada por objeto).
+  void refreshEmGroupDraws() {
+    const u64 serial = scene_.layoutSerial();
+    const u32 ng = em_->groupCount();
+    if (serial == emGroupSerial_ && ng == emGroupDraw_.size()) return;
+    if (white_.isNull()) white_ = makeWhite();
+    emGroupDraw_.assign(ng, EmGroupDraw{});
+    emHasDs_ = false;
+    for (u32 g = 0; g < ng; ++g) {
+      const render::EmMaterialKey& k = em_->material(em_->groups()[g].material);
+      f32 tw = 0.f, th = 0.f;
+      EmGroupDraw& d = emGroupDraw_[g];
+      d.tex = k.albedo ? textureFor(static_cast<const Texture*>(k.albedo), tw, th) : white_;
+      d.ntex = (normalSlot_ && k.normal) ? textureFor(static_cast<const Texture*>(k.normal), tw, th) : white_;
+      d.ds = k.doubleSided && !pipeEmDs_.isNull();
+      emHasDs_ = emHasDs_ || d.ds;
+    }
+    emGroupSerial_ = serial;
+  }
+
+  // Grava os draws indiretos do Entity Manager no pass aberto (pipeline e buffers de instancia ja ligados por quem chama).
+  // dsFilter: -1 = todos; 0 = so face unica; 1 = so dupla face. withTex: liga albedo/normal do grupo (o prepasso nao usa).
+  // Grupo sem instancias nao gera draw. O BatchCB.first de cada draw e o inicio da faixa (grupo, LOD) em VisIdx.
+  void recordEmDraws(rhi::ICommandList& c, render::RenderPassId pass, bool withTex, int dsFilter) {
+    const auto& groups = em_->groups();
+    for (u32 g = 0; g < groups.size() && g < emGroupDraw_.size(); ++g) {
+      const render::EmGroup& gr = groups[g];
+      const EmGroupDraw& gd = emGroupDraw_[g];
+      if (gr.count == 0 || (dsFilter >= 0 && (gd.ds ? 1 : 0) != dsFilter)) continue;
+      const render::EmMeshRecord& mr = em_->mesh(gr.mesh);
+      const rhi::BufferId vb = scene_.meshVertex(gr.mesh), ib = scene_.meshIndex(gr.mesh);
+      if (vb.isNull() || ib.isNull()) continue;
+      c.setVertexBuffer(vb); c.setIndexBuffer(ib);
+      if (withTex) {
+        c.setTexture(0, gd.tex.isNull() ? white_ : gd.tex);
+        if (normalSlot_) c.setTexture(kNormalMapSlot, gd.ntex.isNull() ? white_ : gd.ntex);
+      }
+      for (u32 l = 0; l < mr.lodCount; ++l) {
+        BatchCB bc{};
+        bc.first = gr.rangeStart + l * gr.cap;
+        uploadBatchCb(bc);
+        c.setUniform(1, batchCb_);
+        c.drawIndexedIndirect(scene_.args(), (g * 3u + l) * static_cast<u32>(sizeof(rhi::DrawIndexedIndirectArgs)));
+        stats_.passes[static_cast<std::size_t>(pass)].recordDraw(mr.lod[l].indexCount, gr.count);   // instanceCount real so a GPU sabe: limite superior
+        if (pass == render::RenderPassId::Opaque) ++emDraws_;
+      }
+    }
   }
 
   // Roda o compute de culling dos lotes opacos (opaquePlan_) sobre instBuf_ -> compactBuf_ + args indiretos (cullArgsBuf_).

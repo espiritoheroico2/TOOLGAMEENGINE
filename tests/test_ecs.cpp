@@ -203,3 +203,126 @@ TEST(ecs_add_rejects_invalid_handles) {
   CHECK(p != nullptr && p->x == 3.f && p->y == 4.f);
   CHECK(w.add<Vel>(b, 1.f, 1.f).x == 1.f);        // add valido continua sem lancar
 }
+
+// ---- Mudancas por entidade (World::changeMark / changedSince / entitiesChangedSince) ------------------------------------------
+namespace {
+// Coleta os indices vistos por changedSince<T>; devolve false se o World disse "nao enumeravel".
+template <class T> bool collectChanged(World& w, u64 since, std::vector<u32>& out) {
+  out.clear();
+  const bool ok = w.changedSince<T>(since, [&](u32 i) { out.push_back(i); });
+  std::sort(out.begin(), out.end());
+  return ok;
+}
+}  // namespace
+
+TEST(ecs_change_tracking_visits_only_mutated_entities) {
+  World w;
+  std::vector<Entity> es;
+  for (int i = 0; i < 100; ++i) { es.push_back(w.create()); w.add<Pos>(es.back(), float(i), 0.f); }
+  u64 cursor = w.changeMark();                                 // tudo ate aqui ja foi "visto"
+  std::vector<u32> got;
+  CHECK(collectChanged<Pos>(w, cursor, got) && got.empty());   // nada mudou
+  w.get<Pos>(es[7])->x = 1.f;                                  // get mutavel conta
+  w.getByIndex<Pos>(es[42].index)->y = 2.f;                    // getByIndex mutavel conta
+  (void)std::as_const(w).get<Pos>(es[50]);                     // leitura const NAO conta
+  CHECK(collectChanged<Pos>(w, cursor, got));
+  CHECK(got.size() == 2 && got[0] == es[7].index && got[1] == es[42].index);
+  const u64 next = w.changeMark();
+  CHECK(collectChanged<Pos>(w, next, got) && got.empty());     // o cursor novo ja inclui as duas
+  w.get<Pos>(es[7])->x = 3.f; w.get<Pos>(es[7])->x = 4.f;      // repetida: uma entrada so
+  CHECK(collectChanged<Pos>(w, next, got) && got.size() == 1 && got[0] == es[7].index);
+  CHECK(collectChanged<Pos>(w, cursor, got) && got.size() == 2);   // o cursor antigo ainda ve as duas (consumidores independentes)
+}
+
+TEST(ecs_change_tracking_add_remove_destroy_and_entity_events) {
+  World w;
+  const Entity a = w.create();
+  u64 c = w.changeMark();
+  std::vector<u32> got;
+  w.add<Pos>(a, 1.f, 1.f);
+  CHECK(collectChanged<Pos>(w, c, got) && got.size() == 1 && got[0] == a.index);   // add
+  c = w.changeMark();
+  w.remove<Pos>(a);
+  CHECK(collectChanged<Pos>(w, c, got) && got.size() == 1 && got[0] == a.index);   // remove (consumidor confere has)
+  w.add<Pos>(a, 1.f, 1.f); w.add<Vel>(a, 0.f, 0.f);
+  c = w.changeMark();
+  std::vector<u32> ents;
+  CHECK(w.entitiesChangedSince(c, [&](u32 i) { ents.push_back(i); }) && ents.empty());
+  w.destroy(a);                                                // destroy: remove de todos os componentes + evento de entidade
+  CHECK(collectChanged<Pos>(w, c, got) && got.size() == 1);
+  CHECK(collectChanged<Vel>(w, c, got) && got.size() == 1);
+  CHECK(w.entitiesChangedSince(c, [&](u32 i) { ents.push_back(i); }) && ents.size() == 1 && ents[0] == a.index);
+  c = w.changeMark(); ents.clear();
+  const Entity b = w.create();                                 // create (reaproveita o indice)
+  CHECK(w.entitiesChangedSince(c, [&](u32 i) { ents.push_back(i); }) && ents.size() == 1 && ents[0] == b.index);
+  c = w.changeMark(); ents.clear();
+  w.setDormant(b, true);                                       // dormencia
+  CHECK(w.entitiesChangedSince(c, [&](u32 i) { ents.push_back(i); }) && ents.size() == 1);
+}
+
+TEST(ecs_change_tracking_bulk_access_reports_not_enumerable) {
+  World w;
+  for (int i = 0; i < 10; ++i) { Entity e = w.create(); w.add<Pos>(e, 0.f, 0.f); w.add<Vel>(e, 0.f, 0.f); }
+  const u64 c = w.changeMark();
+  std::vector<u32> got;
+  w.each<Pos>([](Entity, Pos& p) { p.x += 1.f; });             // mutavel sobre poucas entidades: marca so as visitadas
+  CHECK(collectChanged<Pos>(w, c, got) && got.size() == 10);
+  w.each<Vel, Pos>([](Entity, Vel&, Pos&) {});               // so os visitados contam, e Vel tambem foi tocado
+  CHECK(collectChanged<Vel>(w, c, got) && got.size() == 10);
+  const u64 cBig = w.changeMark();
+  for (int i = 0; i < 3000; ++i) { Entity e = w.create(); w.add<Vel>(e, 0.f, 0.f); }   // acima do limite de each por entidade
+  const u64 cBig2 = w.changeMark();
+  w.each<Vel>([](Entity, Vel&) {});                            // mutavel sobre MUITAS entidades: escrita em massa
+  CHECK(!collectChanged<Vel>(w, cBig2, got));                  // consumidor tem que varrer tudo
+  (void)cBig;
+  w.changeMark();
+  w.each<Pos>([](Entity, Pos&) {});
+  w.each<Pos, Vel>([](Entity, Pos&, Vel&) {});
+  const u64 cP = w.changeMark();
+  CHECK(collectChanged<Pos>(w, cP, got) && got.empty());
+  w.eachRead<Vel>([](Entity, const Vel&) {});                  // leitura em massa nao conta
+  CHECK(collectChanged<Vel>(w, cP, got) && got.empty());
+  const u64 c2 = w.changeMark();
+  CHECK(collectChanged<Pos>(w, c2, got) && got.empty());      // apos o novo carimbo, volta a enumerar
+  w.forEachDense<Vel>([](Entity, Vel&) {});
+  w.parallelEachDense<Pos>([](Entity, Pos&) {});
+  CHECK(!collectChanged<Vel>(w, c2, got) && !collectChanged<Pos>(w, c2, got));
+}
+
+TEST(ecs_change_tracking_window_rotation_and_lost_cursor) {
+  World w;
+  std::vector<Entity> es;
+  for (int i = 0; i < 20000; ++i) { es.push_back(w.create()); w.add<Pos>(es.back(), 0.f, 0.f); }
+  const u64 stale = w.changeMark();
+  std::vector<u32> got;
+  // Cursor que acompanha o ritmo: marcas a cada "quadro", poucas entidades por quadro, muitas janelas giradas: sempre enumera, sem perder nada.
+  u64 cursor = stale;
+  std::size_t seen = 0;
+  for (int frame = 0; frame < 200; ++frame) {
+    const u64 mark = w.changeMark();
+    const bool ok = collectChanged<Pos>(w, cursor, got);
+    CHECK(ok);
+    seen += got.size();
+    cursor = mark;
+    w.get<Pos>(es[static_cast<std::size_t>(frame) * 7])->x += 1.f;   // 1 entidade por quadro, sempre diferente
+  }
+  CHECK(seen == 199);                                          // cada mudanca vista exatamente uma vez
+  // Cursor parado muito tempo: a janela dele foi descartada, o World avisa (varredura completa) em vez de perder mudancas.
+  CHECK(!collectChanged<Pos>(w, stale, got));
+  // Muitas entidades distintas num quadro so (acima do limite da janela): tambem avisa, nunca devolve lista incompleta.
+  const u64 c = w.changeMark();
+  for (auto& e : es) w.get<Pos>(e)->y = 1.f;
+  const bool ok = collectChanged<Pos>(w, c, got);
+  CHECK(!ok || got.size() == es.size());
+}
+
+TEST(ecs_change_tracking_parallel_marks_are_complete) {
+  World w;
+  std::vector<Entity> es;
+  for (int i = 0; i < 3000; ++i) { es.push_back(w.create()); w.add<Pos>(es.back(), 0.f, 0.f); }
+  const u64 c = w.changeMark();
+  tool::parallelFor(es.size(), 64, [&](std::size_t b, std::size_t e) { for (std::size_t k = b; k < e; ++k) if (k % 3 == 0) w.get<Pos>(es[k])->x = 1.f; });
+  std::vector<u32> got;
+  const bool ok = collectChanged<Pos>(w, c, got);
+  CHECK(!ok || got.size() == 1000);                            // ou enumera tudo (sem duplicata) ou pede varredura completa
+}

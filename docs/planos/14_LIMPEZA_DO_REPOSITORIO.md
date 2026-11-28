@@ -1,6 +1,6 @@
 # 14 — Limpeza do repositório
 
-Lista de arquivos que podem sair do repositório, com o motivo e o estado. Nada foi apagado ainda: a remoção foi bloqueada pelo sistema e precisa de aprovação explícita.
+Lista de arquivos que podem sair do repositório, com o motivo e o estado. Atualização (rodada de pequenas tarefas, ver `41_TAREFAS_PEQUENAS.md`): `build_log.txt` e `git add.txt` foram apagados da árvore de trabalho e os `ProfilerExport_20261124_*` foram movidos da raiz para `docs/diag/`. As remoções ainda aparecem como alteração no git até o commit.
 
 ## Remover (gerados ou sobras, sem uso no build)
 

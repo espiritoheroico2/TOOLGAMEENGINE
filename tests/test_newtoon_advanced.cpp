@@ -178,3 +178,166 @@ TEST(newtoon_advanced_features) {
     Check(std::isfinite(tf[10].position.y) && tf[10].position.y > 1.0f && tf[10].position.y < 2.0f, "Soft Step manteve caixa de 50 kg sem explodir");
   }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Otimizacoes de CPU da fisica (plano 43): refit parcial da BVH4, Prepare incremental, politica do passo fixo.
+namespace {
+uint32_t gLcg = 12345u;
+float Rnd() { gLcg = gLcg * 1664525u + 1013904223u; return static_cast<float>(gLcg >> 8) * (1.f / 16777216.f); }
+bool SameNode(const BVH4Node& a, const BVH4Node& b) {
+  for (int k = 0; k < 4; ++k) {
+    if (a.child[k] != b.child[k]) return false;
+    if (a.child[k] == BVH4Node::kEmpty) continue;
+    if (a.minX[k] != b.minX[k] || a.minY[k] != b.minY[k] || a.minZ[k] != b.minZ[k] ||
+        a.maxX[k] != b.maxX[k] || a.maxY[k] != b.maxY[k] || a.maxZ[k] != b.maxZ[k]) return false;
+  }
+  return true;
+}
+// Mundo pequeno: corpos dinamicos/estaticos informados e atalho para simular quadros de 1/60 s.
+struct Mini {
+  std::vector<Transform> t; std::vector<Rigidbody> r; std::vector<Collider> c; PhysicsWorld w;
+  size_t add(Vec3 p, ShapeType s, Vec3 ext, float mass, float rad = 0.5f) {
+    Transform tr; tr.position = p; Collider co; co.type = s; co.extents = ext; co.radius = rad; Rigidbody rb; SetMassFromShape(rb, co, mass);
+    t.push_back(tr); c.push_back(co); r.push_back(rb); return t.size() - 1;
+  }
+  void run(int frames) { for (int i = 0; i < frames; ++i) w.Simulate(t, r, c, 1.f / 60.f); }
+};
+} // namespace
+
+// O refit parcial (so as folhas mudadas + ancestrais) tem que produzir EXATAMENTE a mesma arvore do refit completo.
+TEST(newtoon_bvh4_partial_refit_equals_full_refit) {
+  const size_t n = 700;
+  std::vector<AABB> boxes(n); std::vector<char> valid(n, 1);
+  for (size_t i = 0; i < n; ++i) { const Vec3 c{Rnd() * 100.f, Rnd() * 30.f, Rnd() * 100.f}; const float h = 0.2f + Rnd(); boxes[i] = {c - Vec3{h, h, h}, c + Vec3{h, h, h}}; }
+  BVH4 full, part;
+  full.Build(boxes, valid); part.Build(boxes, valid);
+  for (int round = 0; round < 5; ++round) {
+    std::vector<Entity> changed;
+    for (size_t i = 0; i < n; ++i) if (Rnd() < (round == 4 ? 0.9f : 0.05f)) {
+      const Vec3 d{(Rnd() - 0.5f) * 8.f, (Rnd() - 0.5f) * 8.f, (Rnd() - 0.5f) * 8.f};
+      boxes[i].min += d; boxes[i].max += d; changed.push_back(static_cast<Entity>(i));
+    }
+    CHECK(full.Refit(boxes, valid));
+    CHECK(part.RefitPartial(boxes, valid, changed));
+    bool same = full.nodes.size() == part.nodes.size();
+    for (size_t k = 0; same && k < full.nodes.size(); ++k) same = SameNode(full.nodes[k], part.nodes[k]);
+    CHECK(same);
+  }
+  // As consultas devolvem os mesmos corpos que a forca bruta.
+  for (int q = 0; q < 40; ++q) {
+    const Vec3 c{Rnd() * 100.f, Rnd() * 30.f, Rnd() * 100.f}; const AABB qb{c - Vec3{4.f, 4.f, 4.f}, c + Vec3{4.f, 4.f, 4.f}};
+    std::vector<Entity> got, want;
+    part.Query(qb, [&](Entity e) { got.push_back(e); });
+    for (size_t i = 0; i < n; ++i) if (Overlaps(boxes[i], qb)) want.push_back(static_cast<Entity>(i));
+    std::sort(got.begin(), got.end());
+    CHECK(got == want);
+  }
+  // Caixa invalida na lista de mudados: recusa (o chamador reconstroi).
+  boxes[3].min.x = std::nanf("");
+  CHECK(!part.RefitPartial(boxes, valid, std::vector<Entity>{3}));
+}
+
+// Corpos dormindo/estaticos nao sao recalculados a cada passo, mas a BVH continua correta: o raycast pela BVH bate com a
+// referencia por forca bruta, e um corpo dormindo ainda e acordado por um corpo que cai nele.
+TEST(newtoon_incremental_prepare_keeps_bvh_consistent) {
+  Mini s; s.add({0, -0.5f, 0}, ShapeType::Box, {30, 0.5f, 30}, 0.f);
+  for (int i = 0; i < 60; ++i) s.add({(Rnd() - 0.5f) * 20.f, 0.5f + Rnd() * 6.f, (Rnd() - 0.5f) * 20.f}, i % 2 ? ShapeType::Sphere : ShapeType::Box, {0.4f, 0.4f, 0.4f}, 0.4f);
+  s.run(600);   // a maioria dorme
+  int sleeping = 0; for (auto& r : s.r) if (r.isSleeping) ++sleeping;
+  CHECK(sleeping > 20);
+  RaycastFilter f;
+  for (int q = 0; q < 60; ++q) {
+    const Vec3 o{(Rnd() - 0.5f) * 24.f, 8.f, (Rnd() - 0.5f) * 24.f};
+    const RaycastHit a = s.w.Raycast(o, {0, -1, 0}, 40.f, f), b = s.w.RaycastBruteForce(o, {0, -1, 0}, 40.f, f);
+    CHECK(a.hit == b.hit && (!a.hit || (a.entity == b.entity && std::fabs(a.distance - b.distance) < 1e-4f)));
+  }
+  // Uma esfera pesada cai sobre um corpo dormindo: ele precisa acordar (o par tem que ser achado mesmo sem recalculo).
+  size_t sleeper = 0; for (size_t i = 1; i < s.r.size(); ++i) if (s.r[i].isSleeping) { sleeper = i; break; }
+  CHECK(sleeper != 0);
+  const Vec3 sp = s.t[sleeper].position;
+  s.add({sp.x, sp.y + 3.f, sp.z}, ShapeType::Sphere, {}, 20.f, 0.5f);
+  bool woke = false;
+  for (int i = 0; i < 90 && !woke; ++i) { s.run(1); woke = !s.r[sleeper].isSleeping; }
+  CHECK(woke);
+}
+
+// Um corpo estatico teletransportado por fora (sem acordar ninguem) e visto em ate 32 passos; um cinematico movido por
+// fora e visto no passo seguinte.
+TEST(newtoon_external_moves_are_picked_up_by_incremental_prepare) {
+  {
+    Mini s; const size_t plat = s.add({0, -20, 0}, ShapeType::Box, {5, 0.5f, 5}, 0.f);   // plataforma estatica longe
+    const size_t ball = s.add({0, 6, 0}, ShapeType::Sphere, {}, 1.f, 0.5f);
+    s.run(2);
+    s.t[plat].position = {0, 0, 0};   // teletransporte
+    s.run(180);
+    CHECK(s.t[ball].position.y > -0.5f && s.t[ball].position.y < 1.5f);   // pousou na plataforma em vez de cair para sempre
+  }
+  {
+    Mini s; const size_t k = s.add({0, -30, 0}, ShapeType::Box, {5, 0.5f, 5}, 0.f); s.r[k].isKinematic = true; s.r[k].inverseMass = 0.f;
+    const size_t ball = s.add({0, 4, 0}, ShapeType::Sphere, {}, 1.f, 0.5f);
+    s.run(2);
+    s.t[k].position = {0, 2.5f, 0};   // sobe de uma vez, na frente da bola
+    float minY = 100.f; for (int i = 0; i < 90; ++i) { s.run(1); minY = std::min(minY, s.t[ball].position.y); }
+    CHECK(minY > 2.4f);               // a bola nao atravessou o cinematico
+  }
+}
+
+// emitStayEvents = false: so Enter/Exit; o padrao (true) continua gerando Stay.
+TEST(newtoon_stay_events_can_be_disabled) {
+  for (int mode = 0; mode < 2; ++mode) {
+    Mini s; s.add({0, -0.5f, 0}, ShapeType::Box, {10, 0.5f, 10}, 0.f); s.add({0, 0.52f, 0}, ShapeType::Box, {0.5f, 0.5f, 0.5f}, 1.f);
+    s.w.emitStayEvents = (mode == 0);
+    int enter = 0, stay = 0;
+    for (int i = 0; i < 30; ++i) { s.run(1); for (auto& e : s.w.GetCollisionEvents()) { if (e.type == CollisionType::Enter) ++enter; if (e.type == CollisionType::Stay) ++stay; } s.w.ClearEvents(); }
+    CHECK(enter >= 1);
+    CHECK(mode == 0 ? stay > 0 : stay == 0);
+  }
+}
+
+// Politica do passo fixo: orcamento de tempo e passo adaptativo para mundos lentos.
+TEST(newtoon_step_budget_and_adaptive_step) {
+  {
+    Mini s; s.add({0, 10, 0}, ShapeType::Sphere, {}, 1.f);
+    s.w.stepBudgetMs = 1e-6f;   // estoura depois do primeiro passo
+    s.w.Simulate(s.t, s.r, s.c, 4.f / 60.f + 1e-4f);   // pede 4 passos
+    CHECK(s.w.stats.steps == 1 && s.w.stats.hitStepLimit);
+    s.w.Simulate(s.t, s.r, s.c, 1.f / 60.f + 1e-4f);   // sem passos sobrando: o orcamento nao interfere
+    CHECK(s.w.stats.steps == 1 && !s.w.stats.hitStepLimit);
+  }
+  {
+    // Corpo lento no vazio (sem gravidade, 0,1 m/s): com o adaptativo ligado o numero de passos cai quase pela metade.
+    auto runCase = [&](bool adaptive, int& totalSteps, float& x) {
+      Mini s; const size_t b = s.add({0, 0, 0}, ShapeType::Sphere, {}, 1.f);
+      s.r[b].useGravity = false; s.r[b].velocity = {0.1f, 0, 0}; s.r[b].linearDamping = 0.f;
+      s.w.enableAdaptiveStep = adaptive; s.w.slowHoldSteps = 5;
+      totalSteps = 0;
+      for (int i = 0; i < 240; ++i) { s.w.Simulate(s.t, s.r, s.c, 1.f / 60.f); totalSteps += s.w.stats.steps; CHECK(s.w.Alpha() >= 0.f && s.w.Alpha() <= 1.f); }
+      x = s.t[b].position.x;
+    };
+    int stepsOff = 0, stepsOn = 0; float xOff = 0, xOn = 0;
+    runCase(false, stepsOff, xOff); runCase(true, stepsOn, xOn);
+    CHECK(stepsOff == 240);
+    CHECK(stepsOn < 150 && stepsOn > 100);                     // ~5 + 235/2
+    CHECK(std::fabs(xOn - xOff) < 0.02f && std::fabs(xOff - 0.4f) < 0.02f);   // 240 quadros = 4 s a 0,1 m/s
+    // Um corpo rapido volta ao passo normal logo.
+    Mini s; const size_t b = s.add({0, 0, 0}, ShapeType::Sphere, {}, 1.f);
+    s.r[b].useGravity = false; s.r[b].velocity = {0.1f, 0, 0}; s.r[b].linearDamping = 0.f;
+    s.w.enableAdaptiveStep = true; s.w.slowHoldSteps = 5;
+    for (int i = 0; i < 60; ++i) s.w.Simulate(s.t, s.r, s.c, 1.f / 60.f);
+    CHECK(s.w.stats.slowStepping || s.w.stats.steps == 0);
+    s.r[b].velocity = {20.f, 0, 0};
+    int steps = 0; for (int i = 0; i < 10; ++i) { s.w.Simulate(s.t, s.r, s.c, 1.f / 60.f); steps += s.w.stats.steps; }
+    CHECK(steps >= 9 && !s.w.stats.slowStepping);
+  }
+}
+
+// Interpolacao: corpo parado devolve a propria pose; corpo em movimento fica entre o estado anterior e o atual.
+TEST(newtoon_interpolation_with_incremental_previous_state) {
+  Mini s; s.add({0, -0.5f, 0}, ShapeType::Box, {10, 0.5f, 10}, 0.f);
+  const size_t b = s.add({0, 5, 0}, ShapeType::Sphere, {}, 1.f);
+  s.w.Simulate(s.t, s.r, s.c, 1.f / 60.f * 1.5f);   // 1 passo e meio passo de sobra
+  std::vector<Transform> out; s.w.GetInterpolatedTransforms(s.t, out);
+  CHECK(out.size() == s.t.size());
+  CHECK(out[0].position.y == s.t[0].position.y);                               // estatico: igual
+  CHECK(out[b].position.y > s.t[b].position.y && out[b].position.y < 5.f);     // entre o estado anterior (y=5) e o atual
+}

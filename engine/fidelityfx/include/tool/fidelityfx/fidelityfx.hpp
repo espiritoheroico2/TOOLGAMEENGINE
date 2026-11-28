@@ -5,8 +5,9 @@
 // include/ffx_api.hpp, o CMake define TOOL_WITH_FIDELITYFX=1; senao define 0 e a build
 // segue normalmente. Nenhum include de ffx_* pode aparecer fora de #if TOOL_WITH_FIDELITYFX.
 //
-// ESTADO (rodada 2): contexto ffx_api de upscale sobre o device Vulkan nativo do Diligent + consulta real de
-// suporte ao driver (ffxQuery GET_VERSIONS) + dispatch do upscaler. NAO esta ligado no renderer/editor ainda.
+// ESTADO (rodada 3): contexto ffx_api de upscale sobre o device nativo do Diligent, em Vulkan (initVulkan) e em
+// D3D12 (initDx12) + consulta real de suporte ao driver (ffxQuery GET_VERSIONS) + dispatch do upscaler.
+// NAO esta ligado no renderer/editor ainda (faltam motion vectors e jitter, plano 37 fase D).
 //
 // Caminho dos handles Vulkan (documentado aqui de proposito):
 //   tool::rhi::vulkanNative(IDevice&, VulkanNative&)   [tool/rhi/diligent_device.hpp]
@@ -39,12 +40,13 @@ struct VulkanHandles {
   void* device = nullptr;
 };
 
-// Imagem Vulkan que entra ou sai do upscaler.
+// Imagem nativa que entra ou sai do upscaler.
 struct NativeImage {
-  void* image = nullptr;          // VkImage
+  void* image = nullptr;          // VkImage (Vulkan) ou ID3D12Resource* (D3D12)
   std::uint32_t width = 0;
   std::uint32_t height = 0;
-  std::uint32_t vkFormat = 0;     // VkFormat como inteiro (ex.: 37 = R8G8B8A8_UNORM, 100 = R32_SFLOAT)
+  std::uint32_t vkFormat = 0;     // so Vulkan: VkFormat como inteiro (ex.: 37 = R8G8B8A8_UNORM, 100 = R32_SFLOAT).
+                                  // No D3D12 o formato e lido do proprio ID3D12Resource (GetDesc), este campo e ignorado.
 };
 
 // Um despacho do upscaler. As imagens ja devem estar nos layouts: color/depth/motionVectors em
@@ -76,6 +78,13 @@ struct UpscalerConfig {
 // cor LDR declarada como linear o FSR 4 devolve tudo zero; passe false so se a cor for linear/HDR (ex.: RGBA16F).
 bool initVulkan(const VulkanHandles& h, std::uint32_t maxRenderW, std::uint32_t maxRenderH,
                 std::uint32_t maxOutputW, std::uint32_t maxOutputH, bool nonLinearColor = true);
+// Mesmo papel de initVulkan, para o backend D3D12: carrega amd_fidelityfx_loader_dx12.dll, consulta o driver com o
+// ID3D12Device (tool::rhi::d3d12Device) e cria o contexto de upscale com ffxCreateBackendDX12Desc.
+// No dispatch em D3D12: `commandBuffer` e o ID3D12GraphicsCommandList (tool::rhi::d3d12CommandList), cada `image` e o
+// ID3D12Resource (tool::rhi::d3d12Resource), entradas em SHADER_RESOURCE e saida em UNORDERED_ACCESS
+// (tool::rhi::d3d12Transition); depois, tool::rhi::d3d12EndExternal.
+bool initDx12(void* d3d12Device, std::uint32_t maxRenderW, std::uint32_t maxRenderH,
+              std::uint32_t maxOutputW, std::uint32_t maxOutputH, bool nonLinearColor = true);
 // Destroi o contexto e zera o estado (supportsFsr4() volta a false).
 void shutdown();
 
