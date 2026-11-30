@@ -191,14 +191,26 @@ inline std::vector<ScriptIssue> checkScriptSource(const std::string& source, con
   };
   using S = tool::Severity;
 
-  // 1. sintaxe (o QuickJS compila sem executar)
-  int sl = 0, sc = 0; std::string smsg;
-  if (ScriptHost::compiledIn() && !ScriptHost::compileCheck(source, name, sl, sc, smsg)) {
-    add(sl > 0 ? sl : 1, sc > 0 ? sc : 1, S::Error, "TOOL-S001", smsg);
+  // 1. C++ nativo (.tool.cpp): valida direto com o compilador MSVC e retorna sem rodar regras de JS legado
+  const bool isCpp = source.find("#include") != std::string::npos ||
+                     source.find("TOOL_SCRIPT_EXPORT") != std::string::npos ||
+                     source.find("ToolScript_") != std::string::npos;
+  if (isCpp) {
+    int sl = 0, sc = 0; std::string smsg;
+    if (ScriptHost::compiledIn() && !ScriptHost::compileCheck(source, name, sl, sc, smsg)) {
+      add(sl > 0 ? sl : 1, sc > 0 ? sc : 1, S::Error, "TOOL-S001", smsg);
+    }
+    return out;
   }
 
-  // 2. regras de uso (tokens)
+  // 2. regras de uso + checagem sintatica basica para snippets de ajuda
   const std::vector<Tok> toks = scriptcheck_detail::tokenize(source);
+  for (size_t k = 0; k + 1 < toks.size(); ++k) {
+    if (toks[k].kind == Tok::Punct && toks[k].text == "=" && toks[k + 1].kind == Tok::Punct &&
+        (toks[k + 1].text == ";" || toks[k + 1].text == ")" || toks[k + 1].text == "}")) {
+      add(toks[k].line, toks[k].col, S::Error, "TOOL-S001", "expected expression after '='");
+    }
+  }
   const auto& api = scriptcheck_detail::apiFns();
   const auto& globals = scriptcheck_detail::knownGlobals();
   const auto& kw = scriptcheck_detail::keywords();

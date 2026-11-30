@@ -336,7 +336,14 @@ public:
     if (alive(e)) { dormant_[e.index] = v ? 1 : 0; touchStructure(); markEntity(e.index); }
   }
   bool isDormant(Entity e) const { return alive(e) && dormant_[e.index] != 0; }
-  Entity renew(Entity e) { touchStructure(); markEntity(e.index); return ids_.renew(e); }
+  Entity renew(Entity e) {
+    if (!ids_.alive(e)) return kNullHandle;
+    const Entity r = ids_.renew(e);
+    if (r.isNull()) return kNullHandle;
+    touchStructure();
+    markEntity(e.index);
+    return r;
+  }
 
   void resetTo(Entity e, const std::vector<ComponentId>& keep, const TagMask& mask) {
     if (!alive(e)) return;
@@ -410,13 +417,26 @@ private:
     const std::vector<u32>& indices() const { return denseIdx; }
 
     T& set(u32 i, T&& v) {
-      touch();
-      if (i >= sparse.size()) { sparse.resize(i + 1, kInvalidIndex); track.ensureSize(sparse.size()); }
-      track.mark(i, now());
-      if (sparse[i] != kInvalidIndex) return data[sparse[i]] = std::move(v);
-      sparse[i] = static_cast<u32>(data.size());
-      denseIdx.push_back(i);
+      if (i == kInvalidIndex) throw std::out_of_range("ECS Storage::set: invalid entity index");
+      const size_t need = static_cast<size_t>(i) + 1;
+      if (need > sparse.size()) { sparse.resize(need, kInvalidIndex); track.ensureSize(sparse.size()); }
+      if (sparse[i] != kInvalidIndex) {
+        touch();
+        track.mark(i, now());
+        return data[sparse[i]] = std::move(v);
+      }
+      if (data.size() >= static_cast<size_t>(kInvalidIndex)) throw std::length_error("ECS Storage::set: dense index overflow");
+      const u32 densePos = static_cast<u32>(data.size());
       data.push_back(std::move(v));
+      try {
+        denseIdx.push_back(i);
+      } catch (...) {
+        data.pop_back();
+        throw;
+      }
+      sparse[i] = densePos;
+      touch();
+      track.mark(i, now());
       return data.back();
     }
 

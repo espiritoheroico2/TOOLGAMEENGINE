@@ -275,6 +275,7 @@ public:
     } else if (d.blend) {
       auto& rt = gp.BlendDesc.RenderTargets[0];
       rt.BlendEnable = true; rt.SrcBlend = dl::BLEND_FACTOR_SRC_ALPHA; rt.DestBlend = dl::BLEND_FACTOR_INV_SRC_ALPHA;
+      rt.SrcBlendAlpha = dl::BLEND_FACTOR_ONE; rt.DestBlendAlpha = dl::BLEND_FACTOR_INV_SRC_ALPHA;
     }
     std::vector<dl::LayoutElement> elems;
     for (u32 i = 0; i < d.layout.size(); ++i)

@@ -3,6 +3,7 @@
 #pragma once
 #include "tool/core/types.hpp"
 
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -156,11 +157,12 @@ private:
         if (!dig(i)) return std::nullopt;
         while (dig(i)) ++i;
       }
-      // Atenção: a conversao usa strtod, que depende do locale (separador decimal). Em locale com virgula decimal o numero e recusado (falha segura).
-      const std::string tmp(t.substr(s, i - s));
-      char* end = nullptr;
-      const double d = std::strtod(tmp.c_str(), &end);
-      if (end != tmp.c_str() + tmp.size() || !std::isfinite(d)) return std::nullopt;
+      // Conversao independente do locale C global (std::from_chars funciona mesmo em locale pt-BR com virgula).
+      double d = 0.0;
+      const char* first = t.data() + s;
+      const char* last = t.data() + i;
+      const auto res = std::from_chars(first, last, d);
+      if (res.ec != std::errc{} || res.ptr != last || !std::isfinite(d)) return std::nullopt;
       return Json(d);
     }
     // Le 4 digitos hexadecimais em cp. False se faltarem digitos ou algum nao for hex.
@@ -277,11 +279,16 @@ private:
     case Type::Null: o += "null"; break;
     case Type::Bool: o += b_ ? "true" : "false"; break;
     case Type::Number: {
+      if (!std::isfinite(n_)) { o += "null"; break; }   // NaN/Inf nao sao JSON valido: serializa como null
       char b[40];
-      // Atenção: numeros nao finitos (inf/NaN) saem como texto invalido; quem monta o JSON deve evitar esses valores.
-      if (n_ == std::floor(n_) && std::abs(n_) < 1e15) std::snprintf(b, sizeof b, "%lld", static_cast<long long>(n_));
-      else std::snprintf(b, sizeof b, "%.17g", n_);
-      o += b; break;
+      if (n_ == std::floor(n_) && std::abs(n_) < 1e15) {
+        const auto res = std::to_chars(b, b + sizeof b, static_cast<long long>(n_));
+        if (res.ec == std::errc{}) { o.append(b, res.ptr); break; }
+      }
+      const auto res = std::to_chars(b, b + sizeof b, n_);
+      if (res.ec == std::errc{}) o.append(b, res.ptr);
+      else o += "0";
+      break;
     }
     case Type::String: esc(o, s_); break;
     case Type::Array: { o += '['; bool f = true; for (auto& v : a_) { if (!f) o += ','; f = false; v.write(o); } o += ']'; break; }

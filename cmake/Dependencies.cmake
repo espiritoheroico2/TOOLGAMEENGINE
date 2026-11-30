@@ -36,7 +36,6 @@ option(TOOL_WITH_SDL3 "Janela/entrada reais via SDL3 (zlib)" ON)
 option(TOOL_WITH_DILIGENT "Backends graficos de GPU via Diligent Engine (Vulkan e OpenGL). Opcional." OFF)
 option(TOOL_WITH_D3D12 "Backend Direct3D 12 (so Windows; AINDA NAO TESTADO)" OFF)
 option(TOOL_WITH_D3D11 "Backend Direct3D 11 (so Windows; opcional)" OFF)
-option(TOOL_WITH_QUICKJS "Runtime de scripts ToolObject (QuickJS-ng, MIT, vendorizado em third_party/quickjs-ng)" ON)
 option(TOOL_WITH_EDITOR "Editor ToolEngine em SpriteUI (requer TOOL_WITH_SDL3)" ON)
 option(TOOL_WITH_SPRITEUI "SpriteUI diagnostics and incremental editor UI migration" ON)
 option(TOOL_WITH_MINIAUDIO "Saida de audio real via miniaudio (dominio publico)" ON)
@@ -127,14 +126,6 @@ if(TOOL_WITH_DILIGENT)
   endif()
   FetchContent_Declare(DiligentCore GIT_REPOSITORY https://github.com/DiligentGraphics/DiligentCore.git GIT_TAG v2.5.6 GIT_SHALLOW ON GIT_SUBMODULES_RECURSE ON)
   FetchContent_MakeAvailable(DiligentCore)
-endif()
-
-# QuickJS-ng (MIT): runtime dos scripts ToolObject. So a biblioteca (qjs); os executaveis do QuickJS ficam fora do build.
-if(TOOL_WITH_QUICKJS AND EXISTS ${CMAKE_SOURCE_DIR}/third_party/quickjs-ng/CMakeLists.txt)
-  set(QJS_BUILD_EXAMPLES OFF)
-  set(QJS_ENABLE_INSTALL OFF)
-  set(QJS_BUILD_CLI_STATIC OFF)
-  add_subdirectory(${CMAKE_SOURCE_DIR}/third_party/quickjs-ng ${CMAKE_BINARY_DIR}/_deps/quickjs-build EXCLUDE_FROM_ALL)
 endif()
 
 # SpriteUI quando o editor esta desligado (ex.: teste com GPU do backend ui_sprite). Com o editor, o bloco acima ja baixa.

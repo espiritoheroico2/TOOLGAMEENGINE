@@ -84,10 +84,12 @@ public:
     const size_t maxChunks = n / safeGrain + (n % safeGrain != 0 ? 1 : 0);   // ceil(n / grain), sem overflow em n perto do maximo
     const size_t effThreads = activeThreads();
     const size_t chunks = std::min(effThreads * kOversub, maxChunks);
-    if (effThreads <= 1 || chunks <= 1) { fn(size_t{0}, n); return; }
+    if (effThreads <= 1 || chunks <= 1 || inParallelWork()) { fn(size_t{0}, n); return; }
     std::lock_guard<std::mutex> serial(callM_); // uma chamada por vez (o editor chama so da thread principal)
+    struct WorkGuard { bool prev; WorkGuard() : prev(inParallelWork()) { inParallelWork() = true; } ~WorkGuard() { inParallelWork() = prev; } };
     const size_t per = (n + chunks - 1) / chunks;
     std::function<void(size_t)> body = [&](size_t c) {
+      WorkGuard wg;
       const size_t b = c * per, e = std::min(n, b + per);
       if (b < e) fn(b, e);
     };
@@ -124,6 +126,7 @@ public:
 
   // Pool nao pode ser copiado.
   ParallelPool(const ParallelPool&) = delete; ParallelPool& operator=(const ParallelPool&) = delete;
+  static bool& inParallelWork() noexcept { thread_local bool flag = false; return flag; }
   // Encerra os workers e aguarda suas threads terminarem.
   ~ParallelPool() {
     { std::lock_guard<std::mutex> l(m_); stop_.store(true, std::memory_order_seq_cst); }

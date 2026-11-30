@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -37,10 +38,22 @@ inline constexpr const char* kImportWarn = "TOOL-W240";  // importou, mas ignoro
 // Limites de seguranca contra arquivos maliciosos ou corrompidos ("bombas" de memoria).
 struct ImportLimits {
   size_t maxFileBytes = 256u << 20;   // tamanho do arquivo
+  size_t maxTotalBytes = 512u << 20;  // orcamento agregado (buffers + accessors + arrays)
   size_t maxVertices = 8u << 20;      // vertices totais do modelo
   size_t maxNodes = 100000;           // nos de cena / modelos
   size_t maxDepth = 64;               // profundidade da hierarquia (evita recursao infinita)
 };
+
+inline bool checkedAdd(size_t a, size_t b, size_t& out) {
+  if (b > std::numeric_limits<size_t>::max() - a) return false;
+  out = a + b;
+  return true;
+}
+inline bool checkedMul(size_t a, size_t b, size_t& out) {
+  if (a != 0 && b > std::numeric_limits<size_t>::max() / a) return false;
+  out = a * b;
+  return true;
+}
 
 // Opcoes do importador: limites de seguranca e ajustes de unidade e eixo (FBX).
 struct ImportOptions {
@@ -84,8 +97,14 @@ struct ModelData {
     return w;
   }
 
-  // Total de vertices de todas as partes (conferido contra ImportLimits::maxVertices).
-  size_t vertexCount() const { size_t n = 0; for (auto& p : parts) n += p.mesh.pos.size(); return n; }
+  // Total de vertices de todas as partes (conferido contra ImportLimits::maxVertices; soma saturada sem overflow).
+  size_t vertexCount() const {
+    size_t n = 0;
+    for (auto& p : parts) {
+      if (!checkedAdd(n, p.mesh.pos.size(), n)) return std::numeric_limits<size_t>::max();
+    }
+    return n;
+  }
   // Total de triangulos de todas as partes.
   size_t triangleCount() const { size_t n = 0; for (auto& p : parts) n += p.mesh.idx.size() / 3; return n; }
   // Caixa envolvente de todas as partes, em coordenadas de mundo (para enquadrar a camera / escalar).

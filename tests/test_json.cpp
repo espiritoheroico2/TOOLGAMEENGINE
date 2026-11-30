@@ -69,3 +69,13 @@ TEST(json_duplicate_keys_options) {
   auto unique = Json::parse(R"({"a":1,"b":2})", Json::Limits{}, strict);
   CHECK(unique && (*unique)["b"].asNumber() == 2);         // sem duplicata, aceita
 }
+
+TEST(audit_json_nonfinite_and_locale_independent) {
+  // JSON-01: NaN/Inf serializam como null (JSON valido), nunca "nan"/"inf"
+  Json jNan(std::numeric_limits<double>::quiet_NaN());
+  Json jInf(std::numeric_limits<double>::infinity());
+  CHECK(jNan.dump() == "null" && jInf.dump() == "null");
+  // JSON-02: parse de decimais funciona independentemente do locale
+  auto num = Json::parse("1.25");
+  CHECK(num && std::abs(num->asNumber() - 1.25) < 1e-12);
+}

@@ -22,7 +22,7 @@
 namespace tool::assets {
 
 // ---- base64 (usado por buffers "data:application/octet-stream;base64,...") --------------------------------
-// Decodifica base64 (padrao ou URL-safe) em "out". Retorna false se houver caractere invalido ou se passar de maxOut.
+// Decodifica base64 (padrao ou URL-safe) em "out". Valida padding estrito ('=' so no fim, max 2) e limite maxOut.
 inline bool base64Decode(const std::string& in, std::vector<u8>& out, size_t maxOut) {
   auto val = [](char c) -> int {
     if (c >= 'A' && c <= 'Z') return c - 'A';
@@ -35,10 +35,18 @@ inline bool base64Decode(const std::string& in, std::vector<u8>& out, size_t max
   out.clear();
   u32 acc = 0;
   int bits = 0;
+  int padCount = 0;
+  size_t symCount = 0;
   for (char c : in) {
-    if (c == '=' || c == '\n' || c == '\r' || c == ' ') continue;
+    if (c == '\n' || c == '\r' || c == ' ' || c == '\t') continue;
+    if (c == '=') {
+      if (++padCount > 2) return false;
+      continue;
+    }
+    if (padCount > 0) return false;   // padding no meio da string: invalido
     const int v = val(c);
     if (v < 0) return false;
+    ++symCount;
     acc = (acc << 6) | static_cast<u32>(v);
     bits += 6;
     if (bits >= 8) {
@@ -47,6 +55,9 @@ inline bool base64Decode(const std::string& in, std::vector<u8>& out, size_t max
       out.push_back(static_cast<u8>((acc >> bits) & 0xFF));
     }
   }
+  const size_t rem = symCount % 4;
+  if (rem == 1) return false;                                     // 1 sexteto isolado nunca e base64 valido
+  if (padCount > 0 && ((symCount + static_cast<size_t>(padCount)) % 4) != 0) return false;
   return true;
 }
 
@@ -61,6 +72,16 @@ struct Doc {
   ModelData* model = nullptr;
   std::string error;
   size_t nodesVisited = 0;
+  size_t bytesUsed = 0;
+  bool chargeBytes(size_t add) {
+    size_t next = 0;
+    if (!checkedAdd(bytesUsed, add, next) || next > opt->limits.maxTotalBytes) {
+      error = "glTF excede o orcamento total de memoria da importacao";
+      return false;
+    }
+    bytesUsed = next;
+    return true;
+  }
 };
 
 // Tamanho em bytes de um componentType do glTF (5120 a 5126); 0 se invalido.
@@ -114,27 +135,50 @@ bool readAccessor(Doc& d, size_t accIdx, int comps, std::vector<T>& out, size_t&
   if (!cs || !nc) { d.error = "accessor com tipo invalido"; return false; }
   if (comps && nc != comps) { d.error = "accessor com numero de componentes inesperado"; return false; }
   if (acc.has("sparse")) { d.error = "accessors esparsos (sparse) nao sao suportados"; return false; }
-  const double cnt = acc["count"].asNumber(-1);
-  if (cnt < 0 || cnt > static_cast<double>(d.opt->limits.maxVertices)) { d.error = "accessor com contagem acima do limite"; return false; }
-  count = static_cast<size_t>(cnt);
+  auto exactNonNegInt = [](double v, size_t& outVal) -> bool {
+    if (!std::isfinite(v) || v < 0.0 || v != std::floor(v) || v > static_cast<double>(std::numeric_limits<size_t>::max())) return false;
+    outVal = static_cast<size_t>(v);
+    return true;
+  };
+  const double cntD = acc["count"].asNumber(-1);
+  if (!exactNonNegInt(cntD, count) || count > d.opt->limits.maxVertices) { d.error = "accessor com contagem invalida ou acima do limite"; return false; }
   const bool norm = acc["normalized"].asBool();
-  const size_t elem = cs * static_cast<size_t>(nc);
-  out.assign(count * static_cast<size_t>(nc), T{});
-  if (!acc.has("bufferView")) return true; // sem bufferView = zeros, pela especificacao
+  size_t elem = 0, totalElems = 0, outBytes = 0;
+  if (!checkedMul(cs, static_cast<size_t>(nc), elem) || !checkedMul(count, static_cast<size_t>(nc), totalElems) || !checkedMul(totalElems, sizeof(T), outBytes)) {
+    d.error = "overflow de tamanho no accessor"; return false;
+  }
+  if (!acc.has("bufferView")) {
+    if (!d.chargeBytes(outBytes)) return false;
+    out.assign(totalElems, T{});
+    return true; // sem bufferView = zeros, pela especificacao
+  }
   size_t bvIdx;
   if (!indexOk(acc["bufferView"], d.json["bufferViews"].items().size(), bvIdx)) { d.error = "bufferView invalido"; return false; }
   const tool::Json& bv = d.json["bufferViews"].items()[bvIdx];
   size_t bufIdx;
   if (!indexOk(bv["buffer"], d.buffers.size(), bufIdx)) { d.error = "buffer invalido"; return false; }
   const std::vector<u8>& buf = d.buffers[bufIdx];
-  const double bvOff = bv["byteOffset"].asNumber(0), bvLen = bv["byteLength"].asNumber(-1), accOff = acc["byteOffset"].asNumber(0);
-  const double stride = bv.has("byteStride") ? bv["byteStride"].asNumber() : static_cast<double>(elem);
-  if (bvOff < 0 || bvLen < 0 || accOff < 0 || stride < static_cast<double>(elem) || bvOff + bvLen > static_cast<double>(buf.size())) { d.error = "bufferView fora do buffer"; return false; }
+  size_t bvOff = 0, bvLen = 0, accOff = 0, stride = 0;
+  if (!exactNonNegInt(bv["byteOffset"].asNumber(0), bvOff) ||
+      !exactNonNegInt(bv["byteLength"].asNumber(-1), bvLen) ||
+      !exactNonNegInt(acc["byteOffset"].asNumber(0), accOff) ||
+      !exactNonNegInt(bv.has("byteStride") ? bv["byteStride"].asNumber(-1) : static_cast<double>(elem), stride)) {
+    d.error = "bufferView/accessor com offset ou stride invalido"; return false;
+  }
+  size_t bvEnd = 0;
+  if (stride < elem || !checkedAdd(bvOff, bvLen, bvEnd) || bvEnd > buf.size()) { d.error = "bufferView fora do buffer"; return false; }
   // O ultimo elemento termina em accOff + stride*(count-1) + elem; precisa caber na view.
-  if (count > 0 && accOff + stride * static_cast<double>(count - 1) + static_cast<double>(elem) > bvLen) { d.error = "accessor ultrapassa o bufferView"; return false; }
-  const u8* base = buf.data() + static_cast<size_t>(bvOff) + static_cast<size_t>(accOff);
+  if (count > 0) {
+    size_t span = 0, reqEnd = 0, tmp = 0;
+    if (!checkedMul(stride, count - 1, span) || !checkedAdd(accOff, span, tmp) || !checkedAdd(tmp, elem, reqEnd) || reqEnd > bvLen) {
+      d.error = "accessor ultrapassa o bufferView"; return false;
+    }
+  }
+  if (!d.chargeBytes(outBytes)) return false;
+  out.assign(totalElems, T{});
+  const u8* base = buf.data() + bvOff + accOff;
   for (size_t i = 0; i < count; ++i) {
-    const u8* e = base + static_cast<size_t>(stride) * i;
+    const u8* e = base + stride * i;
     for (int c = 0; c < nc; ++c) out[i * static_cast<size_t>(nc) + static_cast<size_t>(c)] = static_cast<T>(readComp(e + cs * static_cast<size_t>(c), ctype, norm));
   }
   return true;
@@ -274,12 +318,26 @@ inline bool loadBuffers(Doc& d) {
     if (d.buffers.size() <= i) d.buffers.resize(i + 1);
     if (uri.rfind("data:", 0) == 0) { // dados embutidos em base64
       const size_t comma = uri.find(',');
-      if (comma == std::string::npos || !base64Decode(uri.substr(comma + 1), d.buffers[i], d.opt->limits.maxFileBytes)) { d.error = "buffer base64 invalido"; return false; }
-    } else { // arquivo externo: so dentro da pasta do modelo
+      const size_t remBudget = d.opt->limits.maxTotalBytes > d.bytesUsed ? d.opt->limits.maxTotalBytes - d.bytesUsed : 0;
+      const size_t cap = std::min(d.opt->limits.maxFileBytes, remBudget);
+      if (comma == std::string::npos || !base64Decode(uri.substr(comma + 1), d.buffers[i], cap)) { d.error = "buffer base64 invalido ou acima do orcamento"; return false; }
+      if (!d.chargeBytes(d.buffers[i].size())) return false;
+    } else { // arquivo externo: so dentro da pasta do modelo (bloqueia symlink/junction escape)
       std::filesystem::path rel(uri);
       if (rel.is_absolute() || uri.find("..") != std::string::npos || uri.find(':') != std::string::npos) { d.error = "uri de buffer fora da pasta do modelo recusada: " + uri; return false; }
+      std::error_code ec;
+      const std::filesystem::path root = std::filesystem::weakly_canonical(std::filesystem::path(d.baseDir), ec);
+      const std::filesystem::path target = std::filesystem::weakly_canonical(root / rel, ec);
+      if (ec) { d.error = "uri de buffer invalida: " + uri; return false; }
+      auto rit = root.begin(), tit = target.begin();
+      for (; rit != root.end(); ++rit, ++tit) {
+        if (tit == target.end() || *tit != *rit) { d.error = "uri de buffer escapa da pasta do modelo (symlink): " + uri; return false; }
+      }
+      const size_t remBudget = d.opt->limits.maxTotalBytes > d.bytesUsed ? d.opt->limits.maxTotalBytes - d.bytesUsed : 0;
+      const size_t cap = std::min(d.opt->limits.maxFileBytes, remBudget);
       std::string err;
-      if (!readFileBytes((std::filesystem::path(d.baseDir) / rel).string(), d.opt->limits.maxFileBytes, d.buffers[i], err)) { d.error = err; return false; }
+      if (!readFileBytes(target.string(), cap, d.buffers[i], err)) { d.error = err; return false; }
+      if (!d.chargeBytes(d.buffers[i].size())) return false;
     }
     const double want = bufs[i]["byteLength"].asNumber(-1);
     if (want < 0 || static_cast<double>(d.buffers[i].size()) < want) { d.error = "buffer menor que o byteLength declarado"; return false; }

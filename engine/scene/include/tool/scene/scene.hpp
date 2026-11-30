@@ -4,10 +4,14 @@
 #include "tool/events/events.hpp"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstring>
+#include <deque>
 #include <functional>
 #include <limits>
 #include <numeric>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -17,10 +21,12 @@ class Blueprint {
 public:
   Blueprint& tag(TagId t) {
     mask_.set(t);
+    hashDirty_ = true;
     return *this;
   }
   template <class T, class... Args> Blueprint& with(Args... args) {
     steps_.push_back({componentId<T>(), [=](World& w, Entity e) { w.add<T>(e, args...); }});
+    hashDirty_ = true;
     return *this;
   }
 
@@ -30,6 +36,23 @@ public:
   };
   const std::vector<Step>& steps() const { return steps_; }
   const TagMask& mask() const { return mask_; }
+
+  // Hash FNV-1a 64-bit cacheado (0 alocacoes no hot path de spawn/pool).
+  u64 signatureHash() const {
+    if (!hashDirty_) return sigHash_;
+    std::vector<ComponentId> ids;
+    ids.reserve(steps_.size());
+    for (auto& s : steps_) ids.push_back(s.id);
+    std::sort(ids.begin(), ids.end());
+    u64 h = 14695981039346656037ull;
+    auto mix = [&](u64 v) { h ^= v; h *= 1099511628211ull; };
+    for (auto i : ids) mix(static_cast<u64>(i));
+    mix(mask_.lo);
+    mix(mask_.hi);
+    sigHash_ = h ? h : 1ull;   // 0 reservado para "sem assinatura"
+    hashDirty_ = false;
+    return sigHash_;
+  }
 
   std::string signature() const {
     std::vector<ComponentId> ids;
@@ -44,6 +67,70 @@ public:
 private:
   std::vector<Step> steps_;
   TagMask mask_;
+  mutable u64 sigHash_ = 0;
+  mutable bool hashDirty_ = true;
+};
+
+// Padrao 3 (DOD): Prefab compilado sem std::function nem std::string no hot path de spawn.
+struct ComponentBlobOp {
+  ComponentId id = 0;
+  u32 offsetInBlob = 0;
+  u32 size = 0;
+  void (*emplaceCopy)(World&, Entity, const void* src) = nullptr;
+};
+
+struct CompiledPrefab {
+  u64 archetypeHash = 0;
+  TagMask mask;
+  std::vector<ComponentBlobOp> ops;
+  std::vector<std::byte> defaultBlob;
+};
+
+class PrefabBuilder {
+public:
+  PrefabBuilder& tag(TagId t) {
+    out_.mask.set(t);
+    return *this;
+  }
+
+  template <class T> PrefabBuilder& with(const T& value = T{}) {
+    static_assert(std::is_trivially_copyable_v<T>, "CompiledPrefab::with<T> requer tipo trivially copyable");
+    const size_t align = alignof(T);
+    const size_t pad = (align - (out_.defaultBlob.size() % align)) % align;
+    out_.defaultBlob.resize(out_.defaultBlob.size() + pad);
+    const u32 off = static_cast<u32>(out_.defaultBlob.size());
+    out_.defaultBlob.resize(out_.defaultBlob.size() + sizeof(T));
+    std::memcpy(out_.defaultBlob.data() + off, &value, sizeof(T));
+    ComponentBlobOp op;
+    op.id = componentId<T>();
+    op.offsetInBlob = off;
+    op.size = static_cast<u32>(sizeof(T));
+    op.emplaceCopy = [](World& w, Entity e, const void* src) {
+      T tmp;
+      std::memcpy(&tmp, src, sizeof(T));
+      w.add<T>(e, tmp);
+    };
+    out_.ops.push_back(op);
+    return *this;
+  }
+
+  CompiledPrefab compile() const {
+    CompiledPrefab cp = out_;
+    std::vector<ComponentId> ids;
+    ids.reserve(cp.ops.size());
+    for (const auto& op : cp.ops) ids.push_back(op.id);
+    std::sort(ids.begin(), ids.end());
+    u64 h = 14695981039346656037ull;
+    auto mix = [&](u64 v) { h ^= v; h *= 1099511628211ull; };
+    for (auto i : ids) mix(static_cast<u64>(i));
+    mix(cp.mask.lo);
+    mix(cp.mask.hi);
+    cp.archetypeHash = h ? h : 1ull;
+    return cp;
+  }
+
+private:
+  CompiledPrefab out_;
 };
 
 struct PoolPolicy {
@@ -101,7 +188,7 @@ public:
   TagId tag(std::string_view name) { return tags_.intern(name); }
 
   ToolObject spawn(const Blueprint& bp, double now = 0) {
-    const std::string sig = bp.signature();
+    const u64 sig = bp.signatureHash();
     auto it = pool_.find(sig);
     if (it != pool_.end() && !it->second.empty()) {
       Dormant dormant = it->second.back();
@@ -117,7 +204,7 @@ public:
       world_.setDormant(e, false);
       world_.setSimulating(e, true);
       ++stats_.reused;
-      signatureByEntity_[e.index] = sig;
+      setEntitySig(e.index, sig);
       (void)now;
       return {this, e};
     }
@@ -126,8 +213,110 @@ public:
     for (const auto& step : bp.steps()) step.apply(world_, e);
     for (TagId tag = 0; tag < kMaxTags; ++tag)
       if (bp.mask().test(tag)) world_.addTag(e, tag);
-    signatureByEntity_[e.index] = sig;
+    setEntitySig(e.index, sig);
     return {this, e};
+  }
+
+  // Spawn em lote: resolve o hash do Blueprint uma unica vez e reaproveita o pool em O(1).
+  std::vector<ToolObject> spawnBatch(const Blueprint& bp, size_t count, double now = 0) {
+    std::vector<ToolObject> out;
+    out.reserve(count);
+    const u64 sig = bp.signatureHash();
+    keepScratch_.clear();
+    keepScratch_.reserve(bp.steps().size());
+    for (const auto& step : bp.steps()) keepScratch_.push_back(step.id);
+    auto it = pool_.find(sig);
+    for (size_t i = 0; i < count; ++i) {
+      if (it != pool_.end() && !it->second.empty()) {
+        Dormant dormant = it->second.back();
+        it->second.pop_back();
+        --dormantCount_;
+        Entity e = world_.renew(dormant.entity);
+        world_.resetTo(e, keepScratch_, bp.mask());
+        for (const auto& step : bp.steps()) step.apply(world_, e);
+        world_.setDormant(e, false);
+        world_.setSimulating(e, true);
+        ++stats_.reused;
+        setEntitySig(e.index, sig);
+        out.push_back({this, e});
+      } else {
+        Entity e = world_.create();
+        for (const auto& step : bp.steps()) step.apply(world_, e);
+        for (TagId tag = 0; tag < kMaxTags; ++tag)
+          if (bp.mask().test(tag)) world_.addTag(e, tag);
+        setEntitySig(e.index, sig);
+        out.push_back({this, e});
+      }
+    }
+    (void)now;
+    return out;
+  }
+
+  // Spawn zero-overhead a partir de CompiledPrefab (zero std::function, zero std::string).
+  ToolObject spawn(const CompiledPrefab& cp, double now = 0) {
+    const u64 sig = cp.archetypeHash;
+    auto it = pool_.find(sig);
+    if (it != pool_.end() && !it->second.empty()) {
+      Dormant dormant = it->second.back();
+      it->second.pop_back();
+      --dormantCount_;
+      Entity e = world_.renew(dormant.entity);
+      keepScratch_.clear();
+      keepScratch_.reserve(cp.ops.size());
+      for (const auto& op : cp.ops) keepScratch_.push_back(op.id);
+      world_.resetTo(e, keepScratch_, cp.mask);
+      const std::byte* base = cp.defaultBlob.data();
+      for (const auto& op : cp.ops) op.emplaceCopy(world_, e, base + op.offsetInBlob);
+      world_.setDormant(e, false);
+      world_.setSimulating(e, true);
+      ++stats_.reused;
+      setEntitySig(e.index, sig);
+      (void)now;
+      return {this, e};
+    }
+    Entity e = world_.create();
+    const std::byte* base = cp.defaultBlob.data();
+    for (const auto& op : cp.ops) op.emplaceCopy(world_, e, base + op.offsetInBlob);
+    for (TagId tag = 0; tag < kMaxTags; ++tag)
+      if (cp.mask.test(tag)) world_.addTag(e, tag);
+    setEntitySig(e.index, sig);
+    (void)now;
+    return {this, e};
+  }
+
+  std::vector<ToolObject> spawnBatch(const CompiledPrefab& cp, size_t count, double now = 0) {
+    std::vector<ToolObject> out;
+    out.reserve(count);
+    const u64 sig = cp.archetypeHash;
+    keepScratch_.clear();
+    keepScratch_.reserve(cp.ops.size());
+    for (const auto& op : cp.ops) keepScratch_.push_back(op.id);
+    const std::byte* base = cp.defaultBlob.data();
+    auto it = pool_.find(sig);
+    for (size_t i = 0; i < count; ++i) {
+      if (it != pool_.end() && !it->second.empty()) {
+        Dormant dormant = it->second.back();
+        it->second.pop_back();
+        --dormantCount_;
+        Entity e = world_.renew(dormant.entity);
+        world_.resetTo(e, keepScratch_, cp.mask);
+        for (const auto& op : cp.ops) op.emplaceCopy(world_, e, base + op.offsetInBlob);
+        world_.setDormant(e, false);
+        world_.setSimulating(e, true);
+        ++stats_.reused;
+        setEntitySig(e.index, sig);
+        out.push_back({this, e});
+      } else {
+        Entity e = world_.create();
+        for (const auto& op : cp.ops) op.emplaceCopy(world_, e, base + op.offsetInBlob);
+        for (TagId tag = 0; tag < kMaxTags; ++tag)
+          if (cp.mask.test(tag)) world_.addTag(e, tag);
+        setEntitySig(e.index, sig);
+        out.push_back({this, e});
+      }
+    }
+    (void)now;
+    return out;
   }
 
   void recycle(ToolObject o, double now) {
@@ -137,15 +326,22 @@ public:
     }
 
     const Entity e = o.entity();
-    const auto sigIt = signatureByEntity_.find(e.index);
-    if (sigIt == signatureByEntity_.end()) {
+    const u64 sig = entitySig(e.index);
+    if (sig == 0) {
       destroy(o);
       return;
     }
 
     const Entity fresh = world_.renew(e);
     world_.setDormant(fresh, true);
-    pool_[sigIt->second].push_back({fresh, now});
+    auto& q = pool_[sig];
+    // Mantem ordenacao por tempo (caso tipico: now >= back().since em O(1)) para eviction O(1) em front().
+    if (q.empty() || now >= q.back().since) {
+      q.push_back({fresh, now});
+    } else {
+      auto pos = std::upper_bound(q.begin(), q.end(), now, [](double t, const Dormant& d) { return t < d.since; });
+      q.insert(pos, {fresh, now});
+    }
     ++dormantCount_;
     ++stats_.dormant;
   }
@@ -155,67 +351,38 @@ public:
   void destroy(ToolObject o) {
     if (!o.valid()) return;
     const Entity e = o.entity();
-    signatureByEntity_.erase(e.index);
+    clearEntitySig(e.index);
     world_.destroy(e);
   }
 
   void collectPool(double now) {
     for (auto& [signature, entries] : pool_) {
-      size_t write = 0;
-      for (size_t read = 0; read < entries.size(); ++read) {
-        if (now - entries[read].since >= policy_.maxIdleSeconds) {
-          freeDormant(entries[read]);
-        } else {
-          if (write != read) entries[write] = entries[read];
-          ++write;
-        }
+      while (!entries.empty() && now - entries.front().since >= policy_.maxIdleSeconds) {
+        freeDormant(entries.front());
+        entries.pop_front();
       }
-      entries.resize(write);
-
-      if (entries.size() <= policy_.maxPerSignature) continue;
-      const size_t excess = entries.size() - policy_.maxPerSignature;
-      orderScratch_.resize(entries.size());
-      std::iota(orderScratch_.begin(), orderScratch_.end(), size_t{0});
-      std::stable_sort(orderScratch_.begin(), orderScratch_.end(),
-                       [&](size_t a, size_t b) { return entries[a].since < entries[b].since; });
-      dropScratch_.assign(entries.size(), 0);
-      for (size_t k = 0; k < excess; ++k) {
-        dropScratch_[orderScratch_[k]] = 1;
-        freeDormant(entries[orderScratch_[k]]);
+      while (entries.size() > policy_.maxPerSignature) {
+        freeDormant(entries.front());
+        entries.pop_front();
       }
-      write = 0;
-      for (size_t read = 0; read < entries.size(); ++read) {
-        if (dropScratch_[read]) continue;
-        if (write != read) entries[write] = entries[read];
-        ++write;
-      }
-      entries.resize(write);
     }
 
     while (dormantCount_ > policy_.maxTotal) {
-      std::string oldestSignature;
-      size_t oldestIndex = 0;
+      u64 oldestSignature = 0;
       double oldestTime = std::numeric_limits<double>::infinity();
 
       for (auto& [signature, entries] : pool_) {
-        for (size_t i = 0; i < entries.size(); ++i) {
-          if (entries[i].since < oldestTime) {
-            oldestTime = entries[i].since;
-            oldestSignature = signature;
-            oldestIndex = i;
-          }
+        if (!entries.empty() && entries.front().since < oldestTime) {
+          oldestTime = entries.front().since;
+          oldestSignature = signature;
         }
       }
 
-      if (oldestSignature.empty()) break;
+      if (oldestSignature == 0) break;
       debug().report(diag::kPoolPressure, Severity::Warning, "limite total do pool excedido; apagando o mais antigo");
       auto& entries = pool_[oldestSignature];
-      freeDormant(entries[oldestIndex]);
-      if (oldestIndex + 1 < entries.size()) {
-        entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(oldestIndex));
-      } else {
-        entries.pop_back();
-      }
+      freeDormant(entries.front());
+      entries.pop_front();
     }
   }
 
@@ -234,8 +401,19 @@ private:
     double since;
   };
 
+  void setEntitySig(u32 idx, u64 sig) {
+    if (idx >= signatureByEntity_.size()) signatureByEntity_.resize(static_cast<size_t>(idx) + 1u, 0ull);
+    signatureByEntity_[idx] = sig;
+  }
+  u64 entitySig(u32 idx) const {
+    return idx < signatureByEntity_.size() ? signatureByEntity_[idx] : 0ull;
+  }
+  void clearEntitySig(u32 idx) {
+    if (idx < signatureByEntity_.size()) signatureByEntity_[idx] = 0ull;
+  }
+
   void freeDormant(const Dormant& d) {
-    signatureByEntity_.erase(d.entity.index);
+    clearEntitySig(d.entity.index);
     world_.setDormant(d.entity, false);
     world_.destroy(d.entity);
     --dormantCount_;
@@ -247,11 +425,9 @@ private:
   EventBus events_;
   PoolPolicy policy_;
   PoolStats stats_;
-  std::unordered_map<std::string, std::vector<Dormant>> pool_;
-  std::unordered_map<u32, std::string> signatureByEntity_;
+  std::unordered_map<u64, std::deque<Dormant>> pool_;
+  std::vector<u64> signatureByEntity_;
   std::vector<ComponentId> keepScratch_;
-  std::vector<size_t> orderScratch_;
-  std::vector<u8> dropScratch_;
   size_t dormantCount_ = 0;
   double clock_ = 0;
 };

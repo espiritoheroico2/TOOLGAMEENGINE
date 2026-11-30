@@ -11,10 +11,7 @@ endif()
 if(MSVC)
   target_compile_options(tool_editor PRIVATE /bigobj)
 endif()
-if(TOOL_WITH_QUICKJS AND TARGET qjs)
-  target_link_libraries(tool_editor PRIVATE qjs)
-  target_compile_definitions(tool_editor PRIVATE TOOL_WITH_QUICKJS=1)
-endif()
+# Scripts 100% C++ nativos com hot-reload por DLL (QuickJS removido).
 if(TOOL_WITH_DILIGENT)
   target_link_libraries(tool_editor PRIVATE tool::rhi_diligent tool::fidelityfx)   # fidelityfx: consulta de suporte ao FSR 4
   target_compile_definitions(tool_editor PRIVATE TOOL_EDITOR_GPU=1)

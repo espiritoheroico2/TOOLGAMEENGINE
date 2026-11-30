@@ -1,16 +1,16 @@
 # Project Book — ToolEngine
 
-- **LAST_ID:** `#38`
+- **LAST_ID:** `#49`
 - **Repositório Público (GitHub):** Privado / Local (workspace `My game engine - TOOL ENGINE - EXPERIMENTAL`)
-- **Arquitetura Base:** ECS SoA com gerações + EntityManager GPU-Driven (Vulkan/D3D12) + Light Prism (CSM/Point/Spot/SSAO/Bloom) + Newtoon Physics (BVH4 + Graph Coloring) + SpriteUI 100% nativo (sem ImGui).
-- **Benchmark:** Minecraft (Chunks + Greedy Meshing) + Unreal Engine 5 (World Partition + HLOD + Nanite-style GPU Culling) + Decima Engine / Kojima (Hi-Z GPU Occlusion + Aerial Perspective / Height Fog).
+- **Arquitetura Base:** ECS SoA com gerações + EntityManager GPU-Driven (Vulkan/D3D12) + Light Prism (CSM/Point/Spot/SSAO/Bloom) + Newtoon Physics (BVH4 + Graph Coloring) + Scripting 100% C++ Nativo (DLL Hot-Reload, sem QuickJS) + SpriteUI 100% nativo (sem ImGui).
+- **Benchmark:** Minecraft (Chunks + Greedy Meshing) + Unreal Engine 5 (World Partition + HLOD + Nanite-style GPU Culling + C++ Live Coding) + Decima Engine / Kojima (Hi-Z GPU Occlusion + Aerial Perspective / Height Fog).
 - **Documentação Complementar:** `Engine Book.docx` (23 capítulos + 12 diagramas PNG), `docs/planos/novas_tecnicas.md`, `docs/planos/SHADERS_E_MATERIAIS.md`, `docs/referencia/CHANGELOG.md`.
 
 ---
 
 ## Pistas de Contexto Atuais (Breadcrumbs)
-- **Escopo Ativo:** Todos os 6 escopos planejados (01–06) concluídos! Próxima etapa sugerida: Material Editor dedicado (`.json` com sliders automáticos e preview ao vivo) ou Cubemap IBL a partir do Skybox.
-- **Onde olhar primeiro:** `assets/shaders/hlsl/surface_common.hlsl#34`, `assets/shaders/hlsl/pbr.hlsl#29`, `engine/render/include/tool/render/gpu_renderer.hpp#36`, `apps/editor/coding_panel.hpp#37`, `apps/editor/em_sync.hpp#38`.
+- **Escopo Ativo:** Escopos 01–07 concluídos (QuickJS removido; scripts 100% C++ nativos `.tool.cpp` com compilação MSVC em background e Hot-Reload de DLL). Próxima etapa sugerida: Material Editor visual (`.json` + sliders `@param`) ou Cubemap IBL dinâmico a partir do Skybox.
+- **Onde olhar primeiro:** `engine/core/include/tool/core/native_script_api.hpp#39`, `apps/editor/script_host.hpp#40`, `apps/editor/coding_panel.hpp#37`, `apps/editor/em_sync.hpp#38`.
 
 ---
 
@@ -46,6 +46,17 @@
 - `engine/render/include/tool/render/gpu_renderer.hpp#36` — `requestPbrHotReload` + `pollPbrHotReload`: pré-processamento em worker thread + troca atômica de pipelines (mantém shaders anteriores em caso de erro).
 - `apps/editor/coding_panel.hpp#37` — Live Shader Editor (lista `[Shaders]`, Ctrl+S dispara hot-reload assíncrono, linhas >= 24 px seguindo `apple-design` HIG).
 - `apps/editor/em_sync.hpp#38` — Nós de modelos 3D importados de parte única entram no `EntityManager` + Region Streaming cobre `SolidBodyComp`.
+- `engine/core/include/tool/core/native_script_api.hpp#39` — ABI C nativo de scripts (`ToolScriptCtx`, `TOOL_SCRIPT_EXPORT`, `ToolScript_Start/Update/OnEvent`), substituindo 100% o QuickJS.
+- `apps/editor/script_host.hpp#40` — Runtime C++ Nativo com compilação MSVC (`cl /LD /std:c++20`), cache FNV-1a em `%TEMP%/ToolEngine_CppScripts`, shadow-copy `LoadLibraryW` e hot-reload assíncrono no Ctrl+S (`requestBackgroundBuild`/`pollBackgroundBuild`).
+- `engine/scene/include/tool/scene/scene.hpp#41` — Object Pool v2 em O(1) (`Blueprint::signatureHash()`, `std::unordered_map<u64, std::deque<Dormant>>`, `signatureByEntity_` denso, `spawnBatch()`).
+- `apps/editor/editor_state.hpp#42` — Prototype Binário de subárvore (`cloneEntityBinary` + `Editor::duplicate` topológico sem JSON round-trip, preservando filhos/netos).
+- `assets/shaders/hlsl/entity_cull.hlsl#43` — Compactação `groupshared` em `EmCullCS` (redução de até 64× em `Args.InterlockedAdd` globais).
+- `apps/editor/main.cpp#44` — Throttle retido (4 Hz) no rebuild da árvore SpriteUI `Hierarchy` para cenas massivas (>512 entidades).
+- `engine/scene/include/tool/scene/scene.hpp#45` — `CompiledPrefab` + `PrefabBuilder` (blob contíguo + ponteiro de função puro, zero `std::function`, integrado ao `spawnBatch` e pool O(1)).
+- `apps/editor/ecs_test.hpp#46` — `Tier::CrowdMass` (`emCrowd_` + comando `test crowd: N` até 1M de proxies direto no `EntityManager` GPU-Driven, 0 entidades ECS e 0 CPU/quadro).
+- `engine/particles/include/tool/particles/presets.hpp#47` — Preset de partículas `"clouds"` (`kPresetClouds`, nuvens volumétricas suaves com vento brando e `turbulence.every = 4`).
+- `apps/editor/project.hpp#48` — `AssetLib::registerProceduralMesh` para registrar malhas procedurais em memória com integração automática no `EntityManager` (Mega-Buffer + LOD).
+- `apps/editor/ecs_test.hpp#49` — `test terrain: N:T` (planes ECS conectados sem emendas sob `ECScall`, geração paralela em `tool::parallelFor`, relevo fBM/ridged contínuo) e `test clouds: N` (nuvens volumétricas aleatórias no céu sob `ECScall`).
 
 ---
 
@@ -101,5 +112,13 @@
   - [x] Nós de modelos 3D importados (1 parte sem `PartOverrides`) e `SolidBodyComp` streaming integrados em `em_sync.hpp#38`.
   - [x] Suites completas passando em Vulkan (`tool_tests` 262/262, `tool_physics_tests` 60/60, `ToolEditor --selftest --api vulkan` 405/405).
 
+### Escopo 07 — Remoção do QuickJS + Scripting 100% C++ Nativo com Hot-Reload de DLL [CONCLUÍDO]
+- **Rota de Utilização:** `Criar/editar .tool.cpp no Coding -> Ctrl+S dispara requestBackgroundBuild (MSVC cl /LD /O2 /std:c++20 via CreateProcessA sem janela) -> shadow-copy .dll -> LoadLibraryW + hot-reload ao vivo no Play (ToolScript_Start / ToolScript_Update / ToolScript_OnEvent)`.
+- **Critérios de Aceitação:**
+  - [x] QuickJS removido de `apps/editor/CMakeLists.txt` e `cmake/Dependencies.cmake` (0 referências a `JSValue`/`JSContext`/`JSRuntime`).
+  - [x] ABI C nativo `native_script_api.hpp#39` com acesso direto a `pos/rot/scale[3]` + ponteiros nativos (`setPosition`, `setRotation`, `setColor`, `sendEvent`, `spawnCopy`, `keyDown/Pressed`, `logInfo/Warn/Error`).
+  - [x] `script_host.hpp#40` com auto-descoberta de `vcvars64.bat`, cache FNV-1a, shadow-copy DLL, isolamento de erros de compilação e hot-reload assíncrono em background.
+  - [x] `EntityManager` 100% C++ nativo sem script JS obrigatório anexado.
+
 ### Próximos Escopos na Fila
-- **Escopo 07 (opcional):** Cubemap IBL dinâmico a partir do Skybox (reflexo fiel à cena) + painel visual de Material Editor com sliders automáticos `@param`.
+- **Escopo 08 (opcional):** Cubemap IBL dinâmico a partir do Skybox (reflexo fiel à cena) + painel visual de Material Editor com sliders automáticos `@param`.

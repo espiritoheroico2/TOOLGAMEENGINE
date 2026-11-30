@@ -198,10 +198,20 @@ editor::hierarchy_panel::Source hierarchySource(Editor& ed) {
       static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&w))};   // cena trocada (outro World)
   static std::array<std::uint64_t, 13> lastKey{};
   static bool haveKey = false;
-  const bool same = haveKey && key == lastKey;  lastKey = key; haveKey = true;
+  static std::uint64_t lastLargeRebuildMs = 0;
+  static editor::hierarchy_model::Id lastSelected = editor::hierarchy_model::NoId;
   src.selected = w.alive(ed.selected) ? hierarchyKey(ed.selected) : editor::hierarchy_model::NoId;
   if (ed.selectedUiElem.index >= 0 && w.alive(ed.selected)) src.selected = editor::canvas_elems::RowId(hierarchyKey(ed.selected), ed.selectedUiElem.index);
+  const bool same = haveKey && key == lastKey;
   if (same) { src.unchanged = true; return src; }   // nada mudou: o painel reusa a arvore (sem varrer a cena)
+  // Cenas massivas (>512 entidades): limita rebuild da arvore SpriteUI a 4 Hz (evita picos de 200+ ms em spawns em massa).
+  const std::uint64_t nowMs = SDL_GetTicks();
+  if (haveKey && key[12] == lastKey[12] && src.selected == lastSelected &&
+      std::as_const(w).liveCount() > 512 && (nowMs - lastLargeRebuildMs) < 250) {
+    src.unchanged = true;
+    return src;
+  }
+  lastKey = key; haveKey = true; lastLargeRebuildMs = nowMs; lastSelected = src.selected;
   src.items.reserve(std::as_const(w).liveCount());
   w.eachEntity([&](tool::Entity e) {
     editor::hierarchy_model::Item item;
@@ -3433,9 +3443,15 @@ static int runEditorMain(int argc, char** argv) {
   std::unique_ptr<editor::coding::Panel> codingPanel;
   if (uiReady) {
     codingPanel = std::make_unique<editor::coding::Panel>(uiText, uiRenderer);
-    codingPanel->onShaderSaved = [&ed](const fs::path& p) {
+    codingPanel->onShaderSaved = [&ed](const std::filesystem::path& p) {
       if (ed.apiActive != 0 && ed.gpu.requestPbrHotReload()) {
         ed.statusLine = "Compiling shader in background: " + p.filename().string() + "...";
+        tool::logInfo(ed.statusLine);
+      }
+    };
+    codingPanel->onCppScriptSaved = [&ed](const std::filesystem::path& p, const std::string& src) {
+      if (ed.scriptHost.requestBackgroundBuild(src, p.filename().string())) {
+        ed.statusLine = "Compiling C++ script DLL in background: " + p.filename().string() + "...";
         tool::logInfo(ed.statusLine);
       }
     };
@@ -3860,6 +3876,16 @@ static int runEditorMain(int argc, char** argv) {
       if (hierPanel && hierPanel->consumeClose()) ed.showHierarchy = false;   // X da moldura
       if (hierPanel && hierPanel->consumeHelp()) editor::openHelp("hierarchy");   // ? da moldura
       applyHierarchyRequests(ed, requests);
+    }
+    {
+      std::string cppMsg;
+      const int cr = ed.scriptHost.pollBackgroundBuild(&cppMsg);
+      if (cr == 1) {
+        ed.statusLine = cppMsg; tool::logInfo(cppMsg);
+        if (ed.playing) ed.startScripts();   // hot-reload imediato durante o Play!
+      } else if (cr < 0) {
+        ed.statusLine = cppMsg; tool::logError(cppMsg);
+      }
     }
     if (ed.apiActive != 0) {
       std::string shMsg;

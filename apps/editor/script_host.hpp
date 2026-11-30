@@ -1,37 +1,199 @@
-// script_host.hpp - Runtime dos scripts ToolObject com QuickJS-ng (MIT, https://github.com/quickjs-ng/quickjs, v0.17.0).
+// script_host.hpp - Runtime 100% C++ Nativo com Hot-Reload por DLL (substitui QuickJS).
 //
-// Isolamento e limites:
-//   - cada objeto com script ganha o SEU contexto JS (globais proprios; um script nao enxerga o outro);
-//   - sem modulos, sem arquivos, sem rede: so as funcoes do host listadas abaixo existem;
-//   - limites: memoria 16 MB (todos os scripts juntos), pilha 256 KB, tempo por chamada 5 ms (interrupt handler);
-//   - um erro desliga o script daquele objeto (mensagem no Console e no Inspector); o resto continua;
-//   - o script NUNCA mexe no mundo diretamente: ele PEDE (send, setActive, instantiate, destroy, addComponent,
-//     removeComponent, setPosition). O editor aplica a fila depois que o script devolveu o controle.
-//
-// Forma do script (script classico; "export" no inicio da linha e aceito e ignorado):
-//   export function start(obj) {}                 // uma vez, quando o objeto fica ativo no Play
-//   export function update(obj, dt) {}            // todo quadro
-//   export function OnEventTrigger(obj, name) {}  // cada evento enviado ao objeto (send / Narrative)
-//
-// Sem TOOL_WITH_QUICKJS o host existe, mas cada script aparece como "sem runtime nesta build".
+// Cada script .tool.cpp e compilado nativamente em uma DLL (cacheada por hash do codigo-fonte em .tool_script_cache/)
+// e carregada via LoadLibraryW / GetProcAddress (ToolScript_Start, ToolScript_Update, ToolScript_OnEvent).
+// Zero ponte JS, zero interpretador, zero GC: o codigo do jogo roda em velocidade nativa C++20.
 #pragma once
 #include "tool/core/log.hpp"
+#include "tool/core/native_script_api.hpp"
 #include "tool/debug/debug.hpp"
 
-#include <chrono>
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <future>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
-#ifdef TOOL_WITH_QUICKJS
-#include "quickjs.h"
+#if defined(_WIN32)
+  #ifndef WIN32_LEAN_AND_MEAN
+    #define WIN32_LEAN_AND_MEAN
+  #endif
+  #ifndef NOMINMAX
+    #define NOMINMAX
+  #endif
+  #include <windows.h>
 #endif
 
 namespace editor {
+
+namespace native_script_detail {
+
+inline std::uint64_t fnv1a64(const std::string& s) {
+  std::uint64_t h = 14695981039346656037ull;
+  for (unsigned char c : s) { h ^= c; h *= 1099511628211ull; }
+  return h;
+}
+
+inline std::string hex64(std::uint64_t v) {
+  char b[17];
+  std::snprintf(b, sizeof b, "%016llx", static_cast<unsigned long long>(v));
+  return std::string(b);
+}
+
+inline std::filesystem::path findEngineIncludeDir() {
+  std::error_code ec;
+  const std::filesystem::path candidates[] = {
+#ifdef TOOL_SOURCE_DIR
+    std::filesystem::path(TOOL_SOURCE_DIR) / "engine" / "core" / "include",
+#endif
+    std::filesystem::current_path(ec) / "engine" / "core" / "include",
+    std::filesystem::current_path(ec).parent_path() / "engine" / "core" / "include",
+    std::filesystem::path("engine/core/include")
+  };
+  for (const auto& c : candidates) {
+    if (std::filesystem::exists(c / "tool" / "core" / "native_script_api.hpp", ec)) return std::filesystem::weakly_canonical(c, ec);
+  }
+  return {};
+}
+
+#if defined(_WIN32)
+inline std::string findVcvars64Bat() {
+  static bool probed = false;
+  static std::string cached;
+  if (probed) return cached;
+  probed = true;
+  std::error_code ec;
+  const char* roots[] = {"C:\\Program Files\\Microsoft Visual Studio", "C:\\Program Files (x86)\\Microsoft Visual Studio"};
+  const char* vers[]  = {"18", "2026", "2022", "2019"};
+  const char* eds[]   = {"Community", "Professional", "Enterprise", "BuildTools"};
+  for (const char* r : roots) {
+    for (const char* v : vers) {
+      for (const char* e : eds) {
+        const std::filesystem::path bat = std::filesystem::path(r) / v / e / "VC" / "Auxiliary" / "Build" / "vcvars64.bat";
+        if (std::filesystem::exists(bat, ec)) { cached = bat.string(); return cached; }
+      }
+    }
+  }
+  const char* pf86 = std::getenv("ProgramFiles(x86)");
+  if (!pf86) pf86 = "C:\\Program Files (x86)";
+  const std::filesystem::path vswhere = std::filesystem::path(pf86) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe";
+  if (std::filesystem::exists(vswhere, ec)) {
+    const std::filesystem::path tmpDir = std::filesystem::temp_directory_path(ec);
+    const std::filesystem::path batProbe = tmpDir / "tool_vswhere_probe.bat";
+    const std::filesystem::path tmpOut = tmpDir / "tool_vswhere_out.txt";
+    {
+      std::ofstream bf(batProbe, std::ios::trunc);
+      bf << "@echo off\r\n\"" << vswhere.string()
+         << "\" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath > \""
+         << tmpOut.string() << "\" 2>nul\r\n";
+    }
+    STARTUPINFOA si{}; si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    std::string cmd = "cmd.exe /c \"" + batProbe.string() + "\"";
+    if (CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+      WaitForSingleObject(pi.hProcess, 15000);
+      CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
+      std::ifstream f(tmpOut);
+      std::string line;
+      if (std::getline(f, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ')) line.pop_back();
+        const std::filesystem::path bat = std::filesystem::path(line) / "VC" / "Auxiliary" / "Build" / "vcvars64.bat";
+        if (std::filesystem::exists(bat, ec)) cached = bat.string();
+      }
+    }
+    std::filesystem::remove(batProbe, ec);
+    std::filesystem::remove(tmpOut, ec);
+  }
+  return cached;
+}
+#endif
+
+// Extrai o primeiro erro de compilacao do log do MSVC: "arquivo.cpp(12): error C2065: ..."
+inline void parseMsvcError(const std::string& log, int& lineOut, std::string& msgOut) {
+  lineOut = 0;
+  std::istringstream ss(log);
+  std::string line;
+  while (std::getline(ss, line)) {
+    if (line.find("error ") != std::string::npos || line.find("fatal error ") != std::string::npos) {
+      const size_t lp = line.find('('), rp = line.find(')', lp == std::string::npos ? 0 : lp);
+      if (lp != std::string::npos && rp != std::string::npos && rp > lp + 1) {
+        lineOut = std::atoi(line.substr(lp + 1, rp - lp - 1).c_str());
+      }
+      msgOut = line;
+      return;
+    }
+  }
+  msgOut = log.empty() ? "C++ script compilation failed" : log.substr(0, 240);
+}
+
+inline bool compileCppToDll(const std::string& source, const std::string& cacheTag, std::filesystem::path& dllOut, int& errLine, std::string& errMsg) {
+  errLine = 0; errMsg.clear();
+#if defined(_WIN32)
+  std::error_code ec;
+  const std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "ToolEngine_CppScripts";
+  std::filesystem::create_directories(cacheDir, ec);
+  const std::string key = hex64(fnv1a64(source + "|" + cacheTag));
+  dllOut = cacheDir / ("script_" + key + ".dll");
+  if (std::filesystem::exists(dllOut, ec) && std::filesystem::file_size(dllOut, ec) > 0) return true;
+
+  const std::filesystem::path srcFile = cacheDir / ("script_" + key + ".cpp");
+  const std::filesystem::path objFile = cacheDir / ("script_" + key + ".obj");
+  const std::filesystem::path logFile = cacheDir / ("script_" + key + ".log");
+  const std::filesystem::path batFile = cacheDir / ("build_"  + key + ".bat");
+  {
+    std::ofstream out(srcFile, std::ios::binary | std::ios::trunc);
+    if (!out) { errMsg = "cannot write temp C++ script source"; return false; }
+    out << source;
+  }
+  const std::filesystem::path incDir = findEngineIncludeDir();
+  const std::string incFlag = incDir.empty() ? std::string() : (" /I\"" + incDir.string() + "\"");
+  const std::string vcvars = findVcvars64Bat();
+  {
+    std::ofstream bf(batFile, std::ios::trunc);
+    if (!bf) { errMsg = "cannot write temp C++ build script"; return false; }
+    bf << "@echo off\r\n";
+    if (!vcvars.empty()) bf << "call \"" << vcvars << "\" >nul 2>&1\r\n";
+    bf << "cl /nologo /LD /O2 /EHsc /std:c++20" << incFlag
+       << " \"" << srcFile.string() << "\" /Fe:\"" << dllOut.string()
+       << "\" /Fo:\"" << objFile.string() << "\" > \"" << logFile.string() << "\" 2>&1\r\n";
+  }
+  STARTUPINFOA si{}; si.cb = sizeof(si);
+  PROCESS_INFORMATION pi{};
+  std::string cmd = "cmd.exe /c \"" + batFile.string() + "\"";
+  DWORD exitCode = 1;
+  if (CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+    WaitForSingleObject(pi.hProcess, 60000);
+    GetExitCodeProcess(pi.hProcess, &exitCode);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+  }
+  std::filesystem::remove(batFile, ec);
+  if (exitCode != 0 || !std::filesystem::exists(dllOut, ec)) {
+    std::ifstream lf(logFile);
+    std::stringstream ss; ss << lf.rdbuf();
+    parseMsvcError(ss.str(), errLine, errMsg);
+    std::filesystem::remove(dllOut, ec);
+    return false;
+  }
+  return true;
+#else
+  (void)source; (void)cacheTag; (void)dllOut;
+  errMsg = "Native C++ DLL hot-reload is currently implemented for Windows (MSVC).";
+  return false;
+#endif
+}
+
+} // namespace native_script_detail
 
 class ScriptHost {
 public:
@@ -39,617 +201,313 @@ public:
   struct Cmd {
     CmdKind kind; std::string a, b; bool flag = false; float delay = 0.f; float v[3] = {0.f, 0.f, 0.f};
   };
-  // Estado de entrada do quadro (preenchido pelo editor antes de cada update). Teclas por nome: "W", "Space", "Mouse0"...
   struct InputState {
     std::vector<std::string> held, pressed; float mouseDx = 0.f, mouseDy = 0.f;
   };
-  struct Entry {                       // um script a carregar (o editor monta a lista)
+  struct Entry {
     uint32_t entity = 0, gen = 0; std::string name, source; bool enabled = true;
   };
   struct Inst {
     uint32_t entity = 0, gen = 0; std::string name; bool started = false, failed = false; std::string error;
-    std::string phase;          // funcao em execucao: "compile", "start", "update" ou "OnEventTrigger"
-    int errLine = 0, errCol = 0; // linha/coluna do erro no script (0 = desconhecida)
+    std::string phase;
+    int errLine = 0, errCol = 0;
     ScriptHost* host = nullptr;
-#ifdef TOOL_WITH_QUICKJS
-    JSContext* ctx = nullptr;
-    JSValue obj = JS_UNDEFINED, timeObj = JS_UNDEFINED, fStart = JS_UNDEFINED, fUpdate = JS_UNDEFINED, fInbox = JS_UNDEFINED;
+    ToolScriptCtx ctx{};
+    ToolScriptStartFn fnStart = nullptr;
+    ToolScriptUpdateFn fnUpdate = nullptr;
+    ToolScriptEventFn fnEvent = nullptr;
+#if defined(_WIN32)
+    HMODULE dll = nullptr;
 #endif
+    std::filesystem::path loadedDllPath;
   };
 
-  // Verificacao de sintaxe SEM executar (QuickJS, JS_EVAL_FLAG_COMPILE_ONLY). Devolve true se compila.
-  // Com erro: line/col e msg preenchidos. Sem QuickJS na build: sempre true (quem checa e o analisador de texto).
-  static bool compileCheck(const std::string& source, const std::string& name, int& line, int& col, std::string& msg);
-  // Remove "export " e detecta "import" (mesmo tratamento do runtime). Mantem as linhas.
-  static std::string stripModuleKeywords(const std::string& source, int& importLine);
+  static constexpr bool compiledIn() { return true; }
 
-  static constexpr bool compiledIn() {
-#ifdef TOOL_WITH_QUICKJS
-    return true;
-#else
-    return false;
-#endif
+  static std::string stripModuleKeywords(const std::string& source, int& importLine) {
+    importLine = 0;
+    return source;
   }
+
+  static bool compileCheck(const std::string& source, const std::string& name, int& line, int& col, std::string& msg) {
+    col = 0;
+    std::filesystem::path dll;
+    return native_script_detail::compileCppToDll(source, name, dll, line, msg);
+  }
+
   ScriptHost() = default;
   ScriptHost(const ScriptHost&) = delete;
   ScriptHost& operator=(const ScriptHost&) = delete;
   ~ScriptHost() { close(); }
 
-  void open(const std::vector<Entry>& list);   // fecha o anterior e carrega todos (Play)
-  bool add(const Entry& en);                   // carrega UM script sem reiniciar os outros (objeto instanciado no Play)
-  void close();
-  bool isOpen() const { return open_; }
-  std::vector<std::unique_ptr<Inst>>& instances() { return insts_; }
-  std::string statusOf(uint32_t entity, uint32_t gen) const;
+  void open(const std::vector<Entry>& list) {
+    close();
+    open_ = true;
+    cmds.clear();
+    warned_.clear();
+    spawnSeq = 0;
+    for (const Entry& en : list) add(en);
+  }
 
-  // Chamadas (false = nao rodou ou falhou; a falha fica em Inst::error)
-  bool callStart(Inst& in);
-  bool callUpdate(Inst& in, float dt);
-  bool callEvent(Inst& in, const std::string& ev);
-  void pushTransform(Inst& in, const float pos[3], const float rot[3], const float scale[3]);
-  bool pullTransform(Inst& in, float pos[3], float rot[3], float scale[3]);
-
-  std::vector<Cmd> cmds;   // fila preenchida pelos scripts; o editor consome depois do quadro
-  double now_ = 0.0;       // tempo de jogo, exposto como time.now
-  void setTime(double now) { now_ = now; }
-  InputState input;        // entrada do quadro (input.down / pressed / mouseDelta)
-  // Le a posicao de um objeto pelo nome (position("Nome")). Preenchido pelo editor; sem ele, position() devolve undefined.
-  std::function<bool(const std::string&, float out[3])> lookup;
-  uint32_t spawnSeq = 0;   // numera as copias criadas por instantiate: "Bullet#1", "Bullet#2"...
-  // Confere se um objeto existe pelo nome (Preenchido pelo editor). Sem ele, nao ha aviso de nome errado.
-  std::function<bool(const std::string&)> exists;
-  // Objeto alvo que nao existe: aviso (uma vez por Play). Retorna true se existe ou se a checagem nao esta disponivel.
-  bool checkTarget(Inst* in, const std::string& name, const char* fn);
-  // Avisos do Play: cada chave (objeto + codigo + texto) aparece UMA vez por Play, para nao lotar o Console.
-  void warn(Inst* in, const char* code, const std::string& msg);
-  void error(Inst* in, const char* code, const std::string& msg, int line = 0);
-
-private:
-  bool open_ = false;
-  std::vector<std::unique_ptr<Inst>> insts_;
-  std::set<std::string> warned_;
-#ifdef TOOL_WITH_QUICKJS
-  JSRuntime* rt_ = nullptr;
-  std::chrono::steady_clock::time_point deadline_{};
-  static int interrupt(JSRuntime*, void* opaque);
-  static Inst* instOf(JSContext* ctx) { return static_cast<Inst*>(JS_GetContextOpaque(ctx)); }
-  static std::string strOf(JSContext* ctx, JSValueConst v);
-  static std::string nameOf(JSContext* ctx, JSValueConst v);   // aceita string ou objeto com .name
-  static JSValue hostLog(JSContext*, JSValueConst, int, JSValueConst*);
-  static JSValue hostSend(JSContext*, JSValueConst, int, JSValueConst*);
-  static JSValue hostSetActive(JSContext*, JSValueConst, int, JSValueConst*);
-  static JSValue hostInstantiate(JSContext*, JSValueConst, int, JSValueConst*);
-  static JSValue hostDestroy(JSContext*, JSValueConst, int, JSValueConst*);
-  static JSValue hostAddComp(JSContext*, JSValueConst, int, JSValueConst*);
-  static JSValue hostRemoveComp(JSContext*, JSValueConst, int, JSValueConst*);
-  static JSValue hostSetPos(JSContext*, JSValueConst, int, JSValueConst*);
-  static JSValue hostSetRot(JSContext*, JSValueConst, int, JSValueConst*);
-  static JSValue hostSetColor(JSContext*, JSValueConst, int, JSValueConst*);
-  static JSValue hostPosition(JSContext*, JSValueConst, int, JSValueConst*);
-  static JSValue hostInputDown(JSContext*, JSValueConst, int, JSValueConst*);
-  static JSValue hostInputPressed(JSContext*, JSValueConst, int, JSValueConst*);
-  static JSValue hostMouseDelta(JSContext*, JSValueConst, int, JSValueConst*);
-  static JSValue hostConsoleWarn(JSContext*, JSValueConst, int, JSValueConst*);
-  static JSValue hostConsoleError(JSContext*, JSValueConst, int, JSValueConst*);
-  static bool vec3Args(JSContext* ctx, int argc, JSValueConst* argv, int from, float out[3]);
-  // Argumento numerico / nome obrigatorios: falha lanca TypeError (o script pode usar try/catch).
-  static bool numArg(JSContext* ctx, int argc, JSValueConst* argv, int idx, const char* fn, const char* what, double& out);
-  static bool nameArg(JSContext* ctx, int argc, JSValueConst* argv, const char* fn, std::string& out);
-  void report(Inst& in);
-  bool call(Inst& in, JSValue fn, int argc, JSValue* argv);
-  void freeInst(Inst& in);
+  bool add(const Entry& en) {
+    if (!en.enabled || en.source.empty()) return false;
+    auto in = std::make_unique<Inst>();
+    in->entity = en.entity; in->gen = en.gen; in->name = en.name; in->host = this;
+    in->phase = "compile";
+    std::filesystem::path dllPath;
+    int errLine = 0; std::string errMsg;
+    if (!native_script_detail::compileCppToDll(en.source, en.name, dllPath, errLine, errMsg)) {
+      in->failed = true; in->errLine = errLine; in->error = errMsg;
+      error(in.get(), "TOOL-C001", errMsg, errLine);
+      insts_.push_back(std::move(in));
+      return false;
+    }
+#if defined(_WIN32)
+    // Shadow-copy da DLL para permitir hot-reload mesmo com a DLL carregada no Play.
+    std::error_code ec;
+    const std::filesystem::path runDll = dllPath.parent_path() / (dllPath.stem().string() + "_run_" + std::to_string(++dllLoadSeq_) + ".dll");
+    std::filesystem::copy_file(dllPath, runDll, std::filesystem::copy_options::overwrite_existing, ec);
+    const std::filesystem::path loadPath = ec ? dllPath : runDll;
+    in->dll = LoadLibraryW(loadPath.wstring().c_str());
+    if (!in->dll) {
+      in->failed = true; in->error = "LoadLibrary failed for native C++ script DLL";
+      error(in.get(), "TOOL-C002", in->error);
+      insts_.push_back(std::move(in));
+      return false;
+    }
+    in->loadedDllPath = loadPath;
+    in->fnStart = reinterpret_cast<ToolScriptStartFn>(GetProcAddress(in->dll, "ToolScript_Start"));
+    in->fnUpdate = reinterpret_cast<ToolScriptUpdateFn>(GetProcAddress(in->dll, "ToolScript_Update"));
+    in->fnEvent = reinterpret_cast<ToolScriptEventFn>(GetProcAddress(in->dll, "ToolScript_OnEvent"));
 #endif
-};
-
-
-// ------------------------------------------------------------------------------------------------ comum (com e sem QuickJS)
-inline std::string ScriptHost::stripModuleKeywords(const std::string& source, int& importLine) {
-  importLine = 0;
-  std::string out; out.reserve(source.size());
-  size_t p = 0; int lineNo = 0;
-  while (p <= source.size()) {
-    ++lineNo;
-    size_t e = source.find('\n', p);
-    if (e == std::string::npos) e = source.size();
-    std::string line = source.substr(p, e - p);
-    const size_t f = line.find_first_not_of(" \t");
-    if (f != std::string::npos && line.compare(f, 7, "export ") == 0) line.erase(f, 7);
-    if (f != std::string::npos && line.compare(f, 7, "import ") == 0 && importLine == 0) importLine = lineNo;
-    out += line; out += '\n';
-    p = e + 1;
-  }
-  return out;
-}
-
-// Procura "<arquivo>:LINHA:COLUNA" no stack do QuickJS. Sem achar, deixa 0.
-inline void parseScriptLocation(const std::string& stack, const std::string& file, int& line, int& col) {
-  line = 0; col = 0;
-  const std::string tag = file + ":";
-  const size_t at = stack.find(tag);
-  if (at == std::string::npos) return;
-  size_t i = at + tag.size();
-  int l = 0, c = 0; bool any = false;
-  while (i < stack.size() && stack[i] >= '0' && stack[i] <= '9') { l = l * 10 + (stack[i] - '0'); ++i; any = true; }
-  if (!any) return;
-  if (i < stack.size() && stack[i] == ':') {
-    ++i;
-    while (i < stack.size() && stack[i] >= '0' && stack[i] <= '9') { c = c * 10 + (stack[i] - '0'); ++i; }
-  }
-  line = l; col = c;
-}
-
-inline void ScriptHost::warn(Inst* in, const char* code, const std::string& msg) {
-  const std::string who = in ? in->name : std::string("script");
-  if (!warned_.insert(who + '|' + code + '|' + msg).second) return;   // uma vez por Play
-  tool::debug().report(code, tool::Severity::Warning, "[" + who + "] " + msg);
-}
-
-inline void ScriptHost::error(Inst* in, const char* code, const std::string& msg, int line) {
-  const std::string who = in ? in->name : std::string("script");
-  std::string text = "[" + who + "] " + msg;
-  if (line > 0) text += " (linha " + std::to_string(line) + ")";
-  tool::debug().report(code, tool::Severity::Error, text);
-}
-
-// Confere se o alvo de um comando existe. Nome errado nao quebra o jogo, mas sem o aviso o erro some em silencio.
-inline bool ScriptHost::checkTarget(Inst* in, const std::string& name, const char* fn) {
-  if (!exists || exists(name)) return true;
-  warn(in, "TOOL-S005", std::string(fn) + ": there is no object named '" + name + "' in the scene (check the name in the Hierarchy)");
-  return false;
-}
-
-// Checagem de sintaxe sem executar. Com QuickJS: compila de verdade. Sem QuickJS: nao verifica (o analisador de texto ainda roda).
-inline bool ScriptHost::compileCheck(const std::string& source, const std::string& name, int& line, int& col, std::string& msg) {
-  line = 0; col = 0; msg.clear();
-  int importLine = 0;
-  const std::string src = stripModuleKeywords(source, importLine);
-  if (importLine > 0) { line = importLine; msg = "import is not available yet (script library planned)"; return false; }
-#ifdef TOOL_WITH_QUICKJS
-  JSRuntime* rt = JS_NewRuntime();
-  if (!rt) { msg = "could not create the runtime"; return false; }
-  JSContext* ctx = JS_NewContext(rt);
-  JSValue r = JS_Eval(ctx, src.c_str(), src.size(), (name + ".js").c_str(), JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
-  const bool ok = !JS_IsException(r);
-  if (ok) JS_FreeValue(ctx, r);
-  else {
-    JSValue ex = JS_GetException(ctx);
-    msg = strOf(ctx, ex);
-    JSValue st = JS_GetPropertyStr(ctx, ex, "stack");
-    const std::string stack = JS_IsUndefined(st) ? std::string() : strOf(ctx, st);
-    JS_FreeValue(ctx, st);
-    JS_FreeValue(ctx, ex);
-    parseScriptLocation(stack, name + ".js", line, col);
-    if (msg.empty()) msg = "syntax error";
-  }
-  JS_FreeContext(ctx);
-  JS_FreeRuntime(rt);
-  return ok;
-#else
-  (void)name;
-  return true;
-#endif
-}
-
-#ifdef TOOL_WITH_QUICKJS
-// ------------------------------------------------------------------------------------------------ implementacao
-
-// Argumento numerico obrigatorio. Falta ou nao e numero finito -> TypeError (o script pode usar try/catch).
-inline bool ScriptHost::numArg(JSContext* ctx, int argc, JSValueConst* argv, int idx, const char* fn, const char* what, double& out) {
-  if (idx >= argc) { JS_ThrowTypeError(ctx, "%s: missing argument '%s'", fn, what); return false; }
-  if (JS_ToFloat64(ctx, &out, argv[idx]) != 0 || !std::isfinite(out)) {
-    JS_ThrowTypeError(ctx, "%s: '%s' must be a finite number", fn, what);
-    return false;
-  }
-  return true;
-}
-inline bool ScriptHost::nameArg(JSContext* ctx, int argc, JSValueConst* argv, const char* fn, std::string& out) {
-  if (argc < 1) { JS_ThrowTypeError(ctx, "%s: missing argument 'name'", fn); return false; }
-  out = nameOf(ctx, argv[0]);
-  return true;
-}
-
-inline int ScriptHost::interrupt(JSRuntime*, void* opaque) {
-  return std::chrono::steady_clock::now() > static_cast<ScriptHost*>(opaque)->deadline_ ? 1 : 0;   // corta a chamada que estourou o tempo
-}
-inline std::string ScriptHost::strOf(JSContext* ctx, JSValueConst v) {
-  const char* s = JS_ToCString(ctx, v);
-  if (!s) return {};
-  std::string out(s);
-  JS_FreeCString(ctx, s);
-  return out;
-}
-inline std::string ScriptHost::nameOf(JSContext* ctx, JSValueConst v) {
-  if (JS_IsString(v)) return strOf(ctx, v);
-  JSValue n = JS_GetPropertyStr(ctx, v, "name");
-  std::string out = strOf(ctx, n);
-  JS_FreeValue(ctx, n);
-  return out;
-}
-inline JSValue ScriptHost::hostLog(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-  Inst* in = instOf(ctx);
-  if (argc > 0) tool::logInfo("[" + (in ? in->name : std::string("script")) + "] " + strOf(ctx, argv[0]));
-  return JS_UNDEFINED;
-}
-inline JSValue ScriptHost::hostSend(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-  Inst* in = instOf(ctx);
-  if (!in) return JS_UNDEFINED;
-  if (argc < 2) return JS_ThrowTypeError(ctx, "send(target, event) needs 2 arguments");
-  std::string tgt; if (!nameArg(ctx, argc, argv, "send", tgt)) return JS_EXCEPTION;
-  if (tgt != "*" && tgt.rfind("tag:", 0) != 0) in->host->checkTarget(in, tgt, "send");
-  in->host->cmds.push_back({CmdKind::Send, tgt, strOf(ctx, argv[1]), false, 0.f});
-  return JS_UNDEFINED;
-}
-inline JSValue ScriptHost::hostSetActive(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-  Inst* in = instOf(ctx);
-  if (!in) return JS_UNDEFINED;
-  if (argc < 2) return JS_ThrowTypeError(ctx, "setActive(target, on) needs 2 arguments");
-  std::string tgt; if (!nameArg(ctx, argc, argv, "setActive", tgt)) return JS_EXCEPTION;
-  in->host->checkTarget(in, tgt, "setActive");
-  in->host->cmds.push_back({CmdKind::SetActive, tgt, {}, JS_ToBool(ctx, argv[1]) == 1, 0.f});
-  return JS_UNDEFINED;
-}
-inline JSValue ScriptHost::hostInstantiate(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-  Inst* in = instOf(ctx);
-  if (!in) return JS_UNDEFINED;
-  std::string tpl; if (!nameArg(ctx, argc, argv, "instantiate", tpl)) return JS_EXCEPTION;
-  in->host->checkTarget(in, tpl, "instantiate");
-  // instantiate("Bullet") ou instantiate("Bullet", x, y, z). Devolve o nome da copia, que ja vale para destroy/setPosition.
-  const std::string copy = tpl + "#" + std::to_string(++in->host->spawnSeq);
-  Cmd c{CmdKind::Instantiate, tpl, copy, false, 0.f};
-  if (argc >= 2) {   // posicao: ou as 3 coordenadas, ou nenhuma (meio termo e erro)
-    double d[3];
-    const char* ax[3] = {"x", "y", "z"};
-    if (argc < 4) return JS_ThrowTypeError(ctx, "instantiate(template, x, y, z): give all three coordinates or none");
-    for (int i = 0; i < 3; ++i) { if (!numArg(ctx, argc, argv, i + 1, "instantiate", ax[i], d[i])) return JS_EXCEPTION; c.v[i] = static_cast<float>(d[i]); }
-    c.flag = true;
-  }
-  in->host->cmds.push_back(c);
-  return JS_NewStringLen(ctx, copy.data(), copy.size());
-}
-inline bool ScriptHost::vec3Args(JSContext* ctx, int argc, JSValueConst* argv, int from, float out[3]) {
-  if (argc < from + 3) return false;
-  for (int i = 0; i < 3; ++i) { double d = 0.0; JS_ToFloat64(ctx, &d, argv[from + i]); out[i] = static_cast<float>(d); }
-  return true;
-}
-inline JSValue ScriptHost::hostSetRot(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-  Inst* in = instOf(ctx);
-  if (!in) return JS_UNDEFINED;
-  if (argc < 4) return JS_ThrowTypeError(ctx, "setRotation(name, x, y, z) needs 4 arguments, got %d", argc);
-  std::string tgt; if (!nameArg(ctx, argc, argv, "setRotation", tgt)) return JS_EXCEPTION;
-  Cmd c{CmdKind::SetRot, tgt, {}, false, 0.f};
-  const char* ax[3] = {"x", "y", "z"};
-  for (int i = 0; i < 3; ++i) { double d; if (!numArg(ctx, argc, argv, i + 1, "setRotation", ax[i], d)) return JS_EXCEPTION; c.v[i] = static_cast<float>(d); }
-  in->host->checkTarget(in, tgt, "setRotation");
-  in->host->cmds.push_back(c);
-  return JS_UNDEFINED;
-}
-inline JSValue ScriptHost::hostSetColor(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-  Inst* in = instOf(ctx);
-  if (!in) return JS_UNDEFINED;
-  if (argc < 4) return JS_ThrowTypeError(ctx, "setColor(name, r, g, b) needs 4 arguments, got %d", argc);
-  std::string tgt; if (!nameArg(ctx, argc, argv, "setColor", tgt)) return JS_EXCEPTION;
-  Cmd c{CmdKind::SetColor, tgt, {}, false, 0.f};
-  const char* ax[3] = {"r", "g", "b"};
-  for (int i = 0; i < 3; ++i) {
-    double d; if (!numArg(ctx, argc, argv, i + 1, "setColor", ax[i], d)) return JS_EXCEPTION;
-    if (d < 0.0 || d > 1.0) in->host->warn(in, "TOOL-S006", std::string("setColor: '") + ax[i] + "' should be between 0 and 1 (it is clamped)");
-    c.v[i] = static_cast<float>(d);
-  }
-  in->host->checkTarget(in, tgt, "setColor");
-  in->host->cmds.push_back(c);
-  return JS_UNDEFINED;
-}
-inline JSValue ScriptHost::hostPosition(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-  Inst* in = instOf(ctx);
-  if (!in) return JS_UNDEFINED;
-  std::string tgt; if (!nameArg(ctx, argc, argv, "position", tgt)) return JS_EXCEPTION;
-  if (!in->host->lookup) return JS_UNDEFINED;
-  float p[3] = {0.f, 0.f, 0.f};
-  if (!in->host->lookup(tgt, p)) return JS_UNDEFINED;   // nao existe: undefined (tambem sinaliza o erro de nome em checkTarget)
-  JSValue arr = JS_NewArray(ctx);
-  for (uint32_t i = 0; i < 3; ++i) JS_SetPropertyUint32(ctx, arr, i, JS_NewFloat64(ctx, static_cast<double>(p[i])));
-  return arr;
-}
-inline JSValue ScriptHost::hostConsoleWarn(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-  Inst* in = instOf(ctx);
-  if (argc > 0) tool::logWarn("[" + (in ? in->name : std::string("script")) + "] " + strOf(ctx, argv[0]));
-  return JS_UNDEFINED;
-}
-inline JSValue ScriptHost::hostConsoleError(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-  Inst* in = instOf(ctx);
-  if (argc > 0) tool::logError("[" + (in ? in->name : std::string("script")) + "] " + strOf(ctx, argv[0]));
-  return JS_UNDEFINED;
-}
-inline JSValue ScriptHost::hostInputDown(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-  Inst* in = instOf(ctx);
-  if (!in || argc < 1) return JS_FALSE;
-  const std::string k = strOf(ctx, argv[0]);
-  for (const auto& h : in->host->input.held) if (h == k) return JS_TRUE;
-  return JS_FALSE;
-}
-inline JSValue ScriptHost::hostInputPressed(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-  Inst* in = instOf(ctx);
-  if (!in || argc < 1) return JS_FALSE;
-  const std::string k = strOf(ctx, argv[0]);
-  for (const auto& h : in->host->input.pressed) if (h == k) return JS_TRUE;
-  return JS_FALSE;
-}
-inline JSValue ScriptHost::hostMouseDelta(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-  Inst* in = instOf(ctx);
-  JSValue arr = JS_NewArray(ctx);
-  const double dx = in ? in->host->input.mouseDx : 0.0, dy = in ? in->host->input.mouseDy : 0.0;
-  JS_SetPropertyUint32(ctx, arr, 0, JS_NewFloat64(ctx, dx));
-  JS_SetPropertyUint32(ctx, arr, 1, JS_NewFloat64(ctx, dy));
-  return arr;
-}
-inline JSValue ScriptHost::hostDestroy(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-  Inst* in = instOf(ctx);
-  if (!in) return JS_UNDEFINED;
-  std::string tgt; if (!nameArg(ctx, argc, argv, "destroy", tgt)) return JS_EXCEPTION;
-  double sec = 0.0;
-  if (argc > 1 && !numArg(ctx, argc, argv, 1, "destroy", "seconds", sec)) return JS_EXCEPTION;
-  if (sec < 0.0) in->host->warn(in, "TOOL-S006", "destroy: negative time, destroying now");
-  in->host->checkTarget(in, tgt, "destroy");
-  in->host->cmds.push_back({CmdKind::Destroy, tgt, {}, false, static_cast<float>(sec < 0 ? 0.0 : sec)});
-  return JS_UNDEFINED;
-}
-inline JSValue ScriptHost::hostAddComp(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-  Inst* in = instOf(ctx);
-  if (!in) return JS_UNDEFINED;
-  if (argc < 2) return JS_ThrowTypeError(ctx, "addComponent(target, type) needs 2 arguments");
-  std::string tgt; if (!nameArg(ctx, argc, argv, "addComponent", tgt)) return JS_EXCEPTION;
-  in->host->checkTarget(in, tgt, "addComponent");
-  in->host->cmds.push_back({CmdKind::AddComp, tgt, strOf(ctx, argv[1]), false, 0.f});
-  return JS_UNDEFINED;
-}
-inline JSValue ScriptHost::hostRemoveComp(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-  Inst* in = instOf(ctx);
-  if (!in) return JS_UNDEFINED;
-  if (argc < 2) return JS_ThrowTypeError(ctx, "removeComponent(target, type) needs 2 arguments");
-  std::string tgt; if (!nameArg(ctx, argc, argv, "removeComponent", tgt)) return JS_EXCEPTION;
-  in->host->checkTarget(in, tgt, "removeComponent");
-  in->host->cmds.push_back({CmdKind::RemoveComp, tgt, strOf(ctx, argv[1]), false, 0.f});
-  return JS_UNDEFINED;
-}
-inline JSValue ScriptHost::hostSetPos(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-  Inst* in = instOf(ctx);
-  if (!in) return JS_UNDEFINED;
-  if (argc < 4) return JS_ThrowTypeError(ctx, "setPosition(name, x, y, z) needs 4 arguments, got %d", argc);
-  std::string tgt; if (!nameArg(ctx, argc, argv, "setPosition", tgt)) return JS_EXCEPTION;
-  Cmd c{CmdKind::SetPos, tgt, {}, false, 0.f};
-  const char* ax[3] = {"x", "y", "z"};
-  for (int i = 0; i < 3; ++i) { double d; if (!numArg(ctx, argc, argv, i + 1, "setPosition", ax[i], d)) return JS_EXCEPTION; c.v[i] = static_cast<float>(d); }
-  in->host->checkTarget(in, tgt, "setPosition");
-  in->host->cmds.push_back(c);
-  return JS_UNDEFINED;
-}
-inline void ScriptHost::open(const std::vector<Entry>& list) {
-  close();
-  warned_.clear();
-  for (const Entry& en : list) add(en);
-  open_ = true;
-}
-
-inline bool ScriptHost::add(const Entry& en) {
-  if (!en.enabled) return false;
-  if (!rt_) {
-    rt_ = JS_NewRuntime();
-    if (!rt_) { tool::logError("QuickJS: could not create the runtime."); return false; }
-    JS_SetMemoryLimit(rt_, size_t{16} << 20);
-    JS_SetMaxStackSize(rt_, size_t{256} << 10);
-    JS_SetInterruptHandler(rt_, &ScriptHost::interrupt, this);
-  }
-  auto up = std::make_unique<Inst>();
-  up->entity = en.entity; up->gen = en.gen; up->name = en.name; up->host = this;
-  insts_.push_back(std::move(up));
-  Inst& I = *insts_.back();   // endereco estavel (unique_ptr): erros ficam registrados nele
-  open_ = true;
-  I.ctx = JS_NewContext(rt_);
-  if (!I.ctx) { I.failed = true; I.error = "could not create context"; return true; }
-  JSContext* ctx = I.ctx;
-  JS_SetContextOpaque(ctx, &I);
-
-  JSValue g = JS_GetGlobalObject(ctx);
-  JS_SetPropertyStr(ctx, g, "send", JS_NewCFunction(ctx, &ScriptHost::hostSend, "send", 2));
-  JS_SetPropertyStr(ctx, g, "setActive", JS_NewCFunction(ctx, &ScriptHost::hostSetActive, "setActive", 2));
-  JS_SetPropertyStr(ctx, g, "instantiate", JS_NewCFunction(ctx, &ScriptHost::hostInstantiate, "instantiate", 1));
-  JS_SetPropertyStr(ctx, g, "destroy", JS_NewCFunction(ctx, &ScriptHost::hostDestroy, "destroy", 2));
-  JS_SetPropertyStr(ctx, g, "addComponent", JS_NewCFunction(ctx, &ScriptHost::hostAddComp, "addComponent", 2));
-  JS_SetPropertyStr(ctx, g, "removeComponent", JS_NewCFunction(ctx, &ScriptHost::hostRemoveComp, "removeComponent", 2));
-  JS_SetPropertyStr(ctx, g, "setPosition", JS_NewCFunction(ctx, &ScriptHost::hostSetPos, "setPosition", 4));
-  JS_SetPropertyStr(ctx, g, "setRotation", JS_NewCFunction(ctx, &ScriptHost::hostSetRot, "setRotation", 4));
-  JS_SetPropertyStr(ctx, g, "setColor", JS_NewCFunction(ctx, &ScriptHost::hostSetColor, "setColor", 4));
-  JS_SetPropertyStr(ctx, g, "position", JS_NewCFunction(ctx, &ScriptHost::hostPosition, "position", 1));
-  JSValue inp = JS_NewObject(ctx);
-  JS_SetPropertyStr(ctx, inp, "down", JS_NewCFunction(ctx, &ScriptHost::hostInputDown, "down", 1));
-  JS_SetPropertyStr(ctx, inp, "pressed", JS_NewCFunction(ctx, &ScriptHost::hostInputPressed, "pressed", 1));
-  JS_SetPropertyStr(ctx, inp, "mouseDelta", JS_NewCFunction(ctx, &ScriptHost::hostMouseDelta, "mouseDelta", 0));
-  JS_SetPropertyStr(ctx, g, "input", inp);
-  JSValue dbg = JS_NewObject(ctx);
-  JS_SetPropertyStr(ctx, dbg, "console", JS_NewCFunction(ctx, &ScriptHost::hostLog, "console", 1));
-  JS_SetPropertyStr(ctx, dbg, "warn", JS_NewCFunction(ctx, &ScriptHost::hostConsoleWarn, "warn", 1));
-  JS_SetPropertyStr(ctx, dbg, "error", JS_NewCFunction(ctx, &ScriptHost::hostConsoleError, "error", 1));
-  JS_SetPropertyStr(ctx, g, "debug", dbg);
-  I.timeObj = JS_NewObject(ctx);
-  JS_SetPropertyStr(ctx, g, "time", JS_DupValue(ctx, I.timeObj));
-  I.obj = JS_NewObject(ctx);
-  JS_SetPropertyStr(ctx, I.obj, "name", JS_NewStringLen(ctx, I.name.data(), I.name.size()));
-  JSValue tr = JS_NewObject(ctx);
-  for (const char* k : {"pos", "rot", "scale"}) JS_SetPropertyStr(ctx, tr, k, JS_NewArray(ctx));
-  JS_SetPropertyStr(ctx, I.obj, "transform", tr);
-  JS_FreeValue(ctx, g);
-
-  { // "vec3(x,y,z)" -> [x,y,z], usado com setPosition
-    static const char kPrelude[] = "function vec3(x, y, z) { return [x, y, z]; }";
-    deadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
-    JS_FreeValue(ctx, JS_Eval(ctx, kPrelude, sizeof kPrelude - 1, "prelude", JS_EVAL_TYPE_GLOBAL));
-  }
-
-  // Codigo: "export " no inicio da linha e removido (script classico); "import" e recusado (biblioteca ainda nao existe).
-  int importLine = 0;
-  const std::string src = stripModuleKeywords(en.source, importLine);
-  if (importLine > 0) {
-    I.failed = true; I.phase = "load"; I.errLine = importLine;
-    I.error = "import is not available yet (script library planned) (linha " + std::to_string(importLine) + ")";
-    tool::debug().report("TOOL-S008", tool::Severity::Error, "[" + I.name + "] " + I.error);
+    initCtx(*in);
+    insts_.push_back(std::move(in));
     return true;
   }
 
-  deadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
-  I.phase = "load";
-  JSValue r = JS_Eval(ctx, src.c_str(), src.size(), (I.name + ".js").c_str(), JS_EVAL_TYPE_GLOBAL);
-  if (JS_IsException(r)) { report(I); JS_FreeValue(ctx, r); return true; }
-  JS_FreeValue(ctx, r);
-  JSValue gl = JS_GetGlobalObject(ctx);
-  I.fStart = JS_GetPropertyStr(ctx, gl, "start");
-  I.fUpdate = JS_GetPropertyStr(ctx, gl, "update");
-  I.fInbox = JS_GetPropertyStr(ctx, gl, "OnEventTrigger");
-  JS_FreeValue(ctx, gl);
-  if (!JS_IsFunction(ctx, I.fStart)) { JS_FreeValue(ctx, I.fStart); I.fStart = JS_UNDEFINED; }
-  if (!JS_IsFunction(ctx, I.fUpdate)) { JS_FreeValue(ctx, I.fUpdate); I.fUpdate = JS_UNDEFINED; }
-  if (!JS_IsFunction(ctx, I.fInbox)) { JS_FreeValue(ctx, I.fInbox); I.fInbox = JS_UNDEFINED; }
-  // (o aviso "sem start/update/OnEventTrigger" vem do verificador de scripts, script_check.hpp, para nao repetir)
-  return true;
-}
-
-inline void ScriptHost::freeInst(Inst& in) {
-  if (!in.ctx) return;
-  JSContext* ctx = in.ctx;
-  for (JSValue* v : {&in.obj, &in.timeObj, &in.fStart, &in.fUpdate, &in.fInbox}) { JS_FreeValue(ctx, *v); *v = JS_UNDEFINED; }
-  JS_FreeContext(ctx);
-  in.ctx = nullptr;
-}
-
-inline void ScriptHost::close() {
-  for (auto& i : insts_) freeInst(*i);
-  insts_.clear();
-  cmds.clear();
-  if (rt_) { JS_FreeRuntime(rt_); rt_ = nullptr; }
-  open_ = false;
-}
-
-inline void ScriptHost::report(Inst& in) {
-  JSValue ex = JS_GetException(in.ctx);
-  std::string msg = strOf(in.ctx, ex);
-  JSValue st = JS_GetPropertyStr(in.ctx, ex, "stack");
-  const std::string stack = JS_IsUndefined(st) ? std::string() : strOf(in.ctx, st);
-  JS_FreeValue(in.ctx, st);
-  JS_FreeValue(in.ctx, ex);
-  int line = 0, col = 0;
-  parseScriptLocation(stack, in.name + ".js", line, col);
-  in.failed = true;
-  in.errLine = line; in.errCol = col;
-  const std::string where = line > 0 ? " (linha " + std::to_string(line) + (col > 0 ? ", coluna " + std::to_string(col) : std::string()) + ")" : std::string();
-  in.error = (in.phase.empty() ? std::string() : in.phase + ": ") + (msg.empty() ? std::string("unknown error") : msg) + where;
-  // TOOL-S001: o script nao carregou (erro de sintaxe ou de codigo no topo). TOOL-S002: erro durante start/update/evento.
-  const char* code = in.phase == "load" ? "TOOL-S001" : "TOOL-S002";
-  tool::debug().report(code, tool::Severity::Error, "[" + in.name + "] " + in.error);
-}
-
-inline bool ScriptHost::call(Inst& in, JSValue fn, int argc, JSValue* argv) {
-  if (in.failed || !in.ctx || JS_IsUndefined(fn)) return false;
-  deadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(5);   // orcamento desta chamada
-  JSValue r = JS_Call(in.ctx, fn, JS_UNDEFINED, argc, argv);
-  if (JS_IsException(r)) { report(in); JS_FreeValue(in.ctx, r); return false; }
-  JS_FreeValue(in.ctx, r);
-  return true;
-}
-
-inline bool ScriptHost::callStart(Inst& in) {
-  if (in.started || in.failed) return false;
-  in.started = true; in.phase = "start";
-  JS_SetPropertyStr(in.ctx, in.timeObj, "now", JS_NewFloat64(in.ctx, now_));
-  JSValue a[1] = {in.obj};
-  return call(in, in.fStart, 1, a);
-}
-inline bool ScriptHost::callUpdate(Inst& in, float dt) {
-  if (in.failed || !in.ctx) return false;
-  in.phase = "update";
-  JS_SetPropertyStr(in.ctx, in.timeObj, "now", JS_NewFloat64(in.ctx, now_));
-  JS_SetPropertyStr(in.ctx, in.timeObj, "dt", JS_NewFloat64(in.ctx, static_cast<double>(dt)));
-  JSValue a[2] = {in.obj, JS_NewFloat64(in.ctx, static_cast<double>(dt))};
-  const bool ok = call(in, in.fUpdate, 2, a);
-  JS_FreeValue(in.ctx, a[1]);
-  return ok;
-}
-inline bool ScriptHost::callEvent(Inst& in, const std::string& ev) {
-  if (in.failed || !in.ctx) return false;
-  in.phase = "OnEventTrigger";
-  JSValue s = JS_NewStringLen(in.ctx, ev.data(), ev.size());
-  JSValue a[2] = {in.obj, s};
-  const bool ok = call(in, in.fInbox, 2, a);
-  JS_FreeValue(in.ctx, s);
-  return ok;
-}
-
-inline void ScriptHost::pushTransform(Inst& in, const float pos[3], const float rot[3], const float scale[3]) {
-  if (!in.ctx) return;
-  JSValue tr = JS_GetPropertyStr(in.ctx, in.obj, "transform");
-  const float* vals[3] = {pos, rot, scale};
-  const char* keys[3] = {"pos", "rot", "scale"};
-  for (int k = 0; k < 3; ++k) {
-    JSValue arr = JS_GetPropertyStr(in.ctx, tr, keys[k]);
-    for (uint32_t i = 0; i < 3; ++i) JS_SetPropertyUint32(in.ctx, arr, i, JS_NewFloat64(in.ctx, static_cast<double>(vals[k][i])));
-    JS_FreeValue(in.ctx, arr);
-  }
-  JS_FreeValue(in.ctx, tr);
-}
-inline bool ScriptHost::pullTransform(Inst& in, float pos[3], float rot[3], float scale[3]) {
-  if (!in.ctx) return false;
-  JSValue tr = JS_GetPropertyStr(in.ctx, in.obj, "transform");
-  float* vals[3] = {pos, rot, scale};
-  const char* keys[3] = {"pos", "rot", "scale"};
-  const char* axes[3] = {"[0]", "[1]", "[2]"};
-  std::string bad;   // primeiro valor invalido encontrado (NaN, infinito ou fora da faixa)
-  for (int k = 0; k < 3; ++k) {
-    JSValue arr = JS_GetPropertyStr(in.ctx, tr, keys[k]);
-    for (uint32_t i = 0; i < 3; ++i) {
-      JSValue v = JS_GetPropertyUint32(in.ctx, arr, i);
-      double d = 0.0;
-      if (JS_ToFloat64(in.ctx, &d, v) == 0 && d == d && d > -1e9 && d < 1e9) vals[k][i] = static_cast<float>(d);
-      else if (bad.empty()) bad = std::string("obj.transform.") + keys[k] + axes[i];
-      JS_FreeValue(in.ctx, v);
+  void close() {
+#if defined(_WIN32)
+    std::error_code ec;
+    for (auto& in : insts_) {
+      if (in && in->dll) {
+        FreeLibrary(in->dll);
+        in->dll = nullptr;
+        if (!in->loadedDllPath.empty() && in->loadedDllPath.filename().string().find("_run_") != std::string::npos) {
+          std::filesystem::remove(in->loadedDllPath, ec);
+        }
+      }
     }
-    JS_FreeValue(in.ctx, arr);
+#endif
+    insts_.clear();
+    cmds.clear();
+    warned_.clear();
+    open_ = false;
   }
-  JS_FreeValue(in.ctx, tr);
-  if (!bad.empty()) {   // o Transform desse quadro nao muda; o aviso diz qual campo
-    warn(&in, "TOOL-S006", bad + " is not a number (NaN or too large): the change was ignored");
+
+  bool isOpen() const { return open_; }
+  std::vector<std::unique_ptr<Inst>>& instances() { return insts_; }
+
+  std::string statusOf(uint32_t entity, uint32_t gen) const {
+    for (const auto& in : insts_) {
+      if (in->entity == entity && in->gen == gen) {
+        if (in->failed) return "error (C++): " + in->error;
+        return "running (native C++ DLL)";
+      }
+    }
+    return "not running";
+  }
+
+  void pushTransform(Inst& in, const float pos[3], const float rot[3], const float scale[3]) {
+    for (int k = 0; k < 3; ++k) { in.ctx.pos[k] = pos[k]; in.ctx.rot[k] = rot[k]; in.ctx.scale[k] = scale[k]; }
+    in.ctx.timeNow = now_;
+    in.ctx.mouseDx = input.mouseDx;
+    in.ctx.mouseDy = input.mouseDy;
+  }
+
+  bool pullTransform(Inst& in, float pos[3], float rot[3], float scale[3]) {
+    auto ok3 = [](const float v[3]) { return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]); };
+    if (!ok3(in.ctx.pos) || !ok3(in.ctx.rot) || !ok3(in.ctx.scale)) {
+      warn(&in, "TOOL-C004", "transform recebeu NaN/Inf no script C++ (ignorado)");
+      return false;
+    }
+    for (int k = 0; k < 3; ++k) { pos[k] = in.ctx.pos[k]; rot[k] = in.ctx.rot[k]; scale[k] = in.ctx.scale[k]; }
+    return true;
+  }
+
+  bool callStart(Inst& in) {
+    if (in.failed) return false;
+    in.started = true;
+    if (!in.fnStart) return true;
+    in.phase = "start";
+    in.fnStart(&in.ctx);
+    return !in.failed;
+  }
+
+  bool callUpdate(Inst& in, float dt) {
+    if (in.failed) return false;
+    if (!in.fnUpdate) return true;
+    in.phase = "update";
+    in.fnUpdate(&in.ctx, dt);
+    return !in.failed;
+  }
+
+  bool callEvent(Inst& in, const std::string& ev) {
+    if (in.failed) return false;
+    if (!in.fnEvent) return true;
+    in.phase = "OnEvent";
+    in.fnEvent(&in.ctx, ev.c_str());
+    return !in.failed;
+  }
+
+  // Compilacao em background ao salvar um .tool.cpp no painel Coding (nao trava o editor).
+  bool requestBackgroundBuild(const std::string& source, const std::string& name) {
+    if (bgBusy_) return false;
+    bgBusy_ = true;
+    bgName_ = name;
+    bgFut_ = std::async(std::launch::async, [source, name]() -> BgResult {
+      BgResult r;
+      std::filesystem::path dll;
+      r.ok = native_script_detail::compileCppToDll(source, name, dll, r.errLine, r.errMsg);
+      return r;
+    });
+    return true;
+  }
+  int pollBackgroundBuild(std::string* msgOut = nullptr) {
+    if (!bgBusy_ || !bgFut_.valid()) return 0;
+    if (bgFut_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return 0;
+    bgBusy_ = false;
+    const BgResult r = bgFut_.get();
+    if (r.ok) {
+      if (msgOut) *msgOut = "C++ script compiled OK: " + bgName_ + " (ready for hot-reload)";
+      return 1;
+    }
+    if (msgOut) *msgOut = "C++ compile error [" + bgName_ + "]: " + r.errMsg;
+    return -1;
+  }
+
+  std::vector<Cmd> cmds;
+  double now_ = 0.0;
+  void setTime(double now) { now_ = now; }
+  InputState input;
+  std::function<bool(const std::string&, float out[3])> lookup;
+  uint32_t spawnSeq = 0;
+  std::function<bool(const std::string&)> exists;
+
+  bool checkTarget(Inst* in, const std::string& name, const char* fn) {
+    if (!exists || exists(name)) return true;
+    warn(in, "TOOL-S005", std::string(fn) + ": objeto '" + name + "' nao existe na cena");
     return false;
   }
-  return true;
-}
-#else
-inline void ScriptHost::open(const std::vector<Entry>& list) {
-  close();
-  warned_.clear();
-  for (const Entry& en : list) add(en);
-  open_ = true;
-}
-inline bool ScriptHost::add(const Entry& en) {
-  if (!en.enabled) return false;
-  auto up = std::make_unique<Inst>();
-  up->entity = en.entity; up->gen = en.gen; up->name = en.name; up->host = this;
-  up->failed = true; up->error = "this build has no script runtime (QuickJS is off)";
-  insts_.push_back(std::move(up));
-  open_ = true;
-  return true;
-}
-inline void ScriptHost::close() { insts_.clear(); cmds.clear(); open_ = false; }
-inline bool ScriptHost::callStart(Inst&) { return false; }
-inline bool ScriptHost::callUpdate(Inst&, float) { return false; }
-inline bool ScriptHost::callEvent(Inst&, const std::string&) { return false; }
-inline void ScriptHost::pushTransform(Inst&, const float[3], const float[3], const float[3]) {}
-inline bool ScriptHost::pullTransform(Inst&, float[3], float[3], float[3]) { return false; }
-#endif
 
-inline std::string ScriptHost::statusOf(uint32_t entity, uint32_t gen) const {
-  for (const auto& i : insts_) {
-    if (i->entity != entity || i->gen != gen) continue;
-    if (i->failed) return i->error.empty() ? "stopped" : "error: " + i->error;
-    return i->started ? "running" : "waiting for Play";
+  void warn(Inst* in, const std::string& code, const std::string& msg) {
+    const std::string key = (in ? in->name : std::string()) + "|" + code + "|" + msg;
+    if (!warned_.insert(key).second) return;
+    tool::debug().report(code.c_str(), tool::Severity::Warning, (in ? "[" + in->name + "] " : std::string()) + msg);
   }
-  return "not running";
-}
+
+  void error(Inst* in, const std::string& code, const std::string& msg, int line = 0) {
+    tool::debug().report(code.c_str(), tool::Severity::Error, (in ? "[" + in->name + "] " : std::string()) + msg, "", line);
+  }
+
+private:
+  struct BgResult { bool ok = false; int errLine = 0; std::string errMsg; };
+
+  static void cbLogInfo(void* h, const char* m) { if (m) tool::logInfo(std::string("[C++ Script] ") + m); (void)h; }
+  static void cbLogWarn(void* h, const char* m) { if (auto* in = static_cast<Inst*>(h); in && in->host && m) in->host->warn(in, "TOOL-C010", m); }
+  static void cbLogError(void* h, const char* m) { if (auto* in = static_cast<Inst*>(h); in && in->host && m) in->host->error(in, "TOOL-C011", m); }
+  static bool cbKeyDown(void* h, const char* k) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !k) return false;
+    const auto& v = in->host->input.held;
+    return std::find(v.begin(), v.end(), std::string(k)) != v.end();
+  }
+  static bool cbKeyPressed(void* h, const char* k) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !k) return false;
+    const auto& v = in->host->input.pressed;
+    return std::find(v.begin(), v.end(), std::string(k)) != v.end();
+  }
+  static void cbSendEvent(void* h, const char* target, const char* ev) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !target || !ev) return;
+    if (!in->host->checkTarget(in, target, "sendEvent")) return;
+    in->host->cmds.push_back({CmdKind::Send, target, ev});
+  }
+  static void cbSetActive(void* h, const char* target, bool on) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !target) return;
+    if (!in->host->checkTarget(in, target, "setActive")) return;
+    in->host->cmds.push_back({CmdKind::SetActive, target, "", on});
+  }
+  static void cbDestroy(void* h, const char* target, float delaySec) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !target) return;
+    in->host->cmds.push_back({CmdKind::Destroy, target, "", false, std::max(0.f, delaySec)});
+  }
+  static void cbSetPos(void* h, const char* target, float x, float y, float z) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !target) return;
+    if (!in->host->checkTarget(in, target, "setPosition")) return;
+    Cmd c{CmdKind::SetPos, target, ""}; c.v[0] = x; c.v[1] = y; c.v[2] = z;
+    in->host->cmds.push_back(std::move(c));
+  }
+  static void cbSetRot(void* h, const char* target, float x, float y, float z) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !target) return;
+    if (!in->host->checkTarget(in, target, "setRotation")) return;
+    Cmd c{CmdKind::SetRot, target, ""}; c.v[0] = x; c.v[1] = y; c.v[2] = z;
+    in->host->cmds.push_back(std::move(c));
+  }
+  static void cbSetColor(void* h, const char* target, float r, float g, float b) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !target) return;
+    if (!in->host->checkTarget(in, target, "setColor")) return;
+    Cmd c{CmdKind::SetColor, target, ""}; c.v[0] = r; c.v[1] = g; c.v[2] = b;
+    in->host->cmds.push_back(std::move(c));
+  }
+  static bool cbLookupPos(void* h, const char* target, float outPos[3]) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !in->host->lookup || !target || !outPos) return false;
+    return in->host->lookup(target, outPos);
+  }
+  static void cbSpawnCopy(void* h, const char* src, const char* newName, const float* pos3) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !src) return;
+    Cmd c{CmdKind::Instantiate, src, newName ? std::string(newName) : (std::string(src) + "#" + std::to_string(++in->host->spawnSeq))};
+    if (pos3) { c.flag = true; c.v[0] = pos3[0]; c.v[1] = pos3[1]; c.v[2] = pos3[2]; }
+    in->host->cmds.push_back(std::move(c));
+  }
+
+  void initCtx(Inst& in) {
+    in.ctx = ToolScriptCtx{};
+    in.ctx.apiVersion = TOOL_SCRIPT_API_VERSION;
+    in.ctx.entityIndex = in.entity;
+    in.ctx.entityGen = in.gen;
+    in.ctx.name = in.name.c_str();
+    in.ctx.scale[0] = in.ctx.scale[1] = in.ctx.scale[2] = 1.f;
+    in.ctx.host = &in;
+    in.ctx.logInfo = &cbLogInfo;
+    in.ctx.logWarn = &cbLogWarn;
+    in.ctx.logError = &cbLogError;
+    in.ctx.keyDown = &cbKeyDown;
+    in.ctx.keyPressed = &cbKeyPressed;
+    in.ctx.sendEvent = &cbSendEvent;
+    in.ctx.setActive = &cbSetActive;
+    in.ctx.destroyObject = &cbDestroy;
+    in.ctx.setPosition = &cbSetPos;
+    in.ctx.setRotation = &cbSetRot;
+    in.ctx.setColor = &cbSetColor;
+    in.ctx.lookupPos = &cbLookupPos;
+    in.ctx.spawnCopy = &cbSpawnCopy;
+  }
+
+  bool open_ = false;
+  std::vector<std::unique_ptr<Inst>> insts_;
+  std::set<std::string> warned_;
+  uint64_t dllLoadSeq_ = 0;
+  bool bgBusy_ = false;
+  std::string bgName_;
+  std::future<BgResult> bgFut_;
+};
 
 } // namespace editor

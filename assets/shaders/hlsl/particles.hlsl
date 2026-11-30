@@ -53,15 +53,18 @@ float SoftFade(float4 clip, float depth) {
 
 float4 PSAlpha(VSOut i) : SV_Target {
   float a = Shape(i.uv) * i.col.a * SoftFade(i.clip, i.depth);
+  if (a <= 0.002) discard;
   return float4(SrgbToLinear(i.col.rgb), a);
 }
 
 float4 PSAdditive(VSOut i) : SV_Target {
   float a = Shape(i.uv) * i.col.a * SoftFade(i.clip, i.depth);
+  if (a <= 0.002) discard;
   return float4(SrgbToLinear(i.col.rgb) * a, 0.0);
 }
 
 float4 PSGlow(VSOut i) : SV_Target {
   float a = Shape(i.uv) * i.col.a * SoftFade(i.clip, i.depth);
+  if (a <= 0.002) discard;
   return float4(SrgbToLinear(i.col.rgb) * a * soft.y, 0.0);
 }

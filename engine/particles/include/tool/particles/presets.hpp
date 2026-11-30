@@ -6,8 +6,8 @@
 namespace tool::particles {
 
 // Nomes dos presets (sem extensao): o arquivo do projeto e Effects/<nome>.json.
-inline constexpr const char* kPresetNames[] = {"smoke", "fire", "fluid"};
-inline constexpr int kPresetCount = 3;
+inline constexpr const char* kPresetNames[] = {"smoke", "fire", "fluid", "clouds"};
+inline constexpr int kPresetCount = 4;
 
 // Fumaca estilo "dispersao" (cidade): nasce em uma caixa larga, sobe por empuxo, e a turbulencia espalha e mistura.
 // As particulas crescem e somem devagar. Alfa ordenado, com fade suave nas superficies.
@@ -55,11 +55,27 @@ inline constexpr const char* kPresetFluid = R"JSON({
   ]
 })JSON";
 
-// Texto JSON do preset pelo nome ("smoke", "fire", "fluid"), ou nullptr se nao existir.
+// Nuvens volumetricas suaves no ceu: nascem em volume largo, derivam com vento brando e somem suavemente.
+inline constexpr const char* kPresetClouds = R"JSON({
+  "name": "clouds", "shader": "alpha", "emissive": 0.12, "soft": 2.2,
+  "emitter": { "rate": 2.6, "shape": "box", "box": [7.5, 1.8, 6.0], "seed": 41, "loop": true },
+  "init": { "life": [10.0, 16.0], "speed": [0.25, 0.7], "direction": [1, 0.03, 0.2], "coneAngle": 18, "velocity": "cone",
+            "size": [7.0, 14.0], "color": [0.98, 0.99, 1.0, 1], "temperature": 0, "rotation": [0, 360] },
+  "modules": [
+    { "type": "turbulence", "amplitude": 0.3, "frequency": 0.1, "scroll": 0.07, "seed": 7, "every": 4 },
+    { "type": "drag", "value": 0.2 },
+    { "type": "sizeOverLife", "from": 0.85, "to": 1.55 },
+    { "type": "colorOverLife", "from": [1.0, 1.0, 1.0, 1], "to": [0.88, 0.91, 0.96, 1] },
+    { "type": "alphaOverLife", "from": 0.72, "to": 0.0 }
+  ]
+})JSON";
+
+// Texto JSON do preset pelo nome ("smoke", "fire", "fluid", "clouds"), ou nullptr se nao existir.
 inline const char* presetJson(std::string_view name) {
   if (name == "smoke") return kPresetSmoke;
   if (name == "fire") return kPresetFire;
   if (name == "fluid") return kPresetFluid;
+  if (name == "clouds") return kPresetClouds;
   return nullptr;
 }
 

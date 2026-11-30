@@ -25,6 +25,8 @@ class PhysicsWorld {
   Vec3 gravity{0.f, -9.81f, 0.f};
   float fixedDt = 1.f / 60.f;
   int maxStepsPerFrame = 5;
+  size_t maxBroadphasePairs = 2u << 20;   // teto global de pares da broad-phase (evita OOM em sobreposicao quadratica)
+  bool broadphaseCapped = false;          // true se o ultimo passo atingiu maxBroadphasePairs
   int solverIterations = 10;
   float baumgarte = 0.2f, slop = 0.005f, restitutionThreshold = 1.f;
   bool enableWarmStarting = true;
@@ -179,11 +181,13 @@ class PhysicsWorld {
       lastError_ = "PhysicsWorld::Simulate: tamanhos divergentes entre Transform, Rigidbody e Collider";
       return false;
     }
-    if (!std::isfinite(dt) || dt < 0.f || !std::isfinite(fixedDt) || fixedDt <= 0.f) {
+    if (!std::isfinite(dt) || dt < 0.f || !std::isfinite(fixedDt) || fixedDt <= 0.f ||
+        !std::isfinite(stepBudgetMs) || stepBudgetMs < 0.f || maxStepsPerFrame <= 0) {
       stats.contractError = true;
-      lastError_ = "PhysicsWorld::Simulate: dt ou fixedDt invalido (NaN/Inf/negativo)";
+      lastError_ = "PhysicsWorld::Simulate: configuracao numerica invalida (dt/fixedDt/stepBudgetMs/maxStepsPerFrame)";
       return false;
     }
+    broadphaseCapped = false;
     lastError_.clear();
 
     const size_t n = tf.size();
@@ -333,7 +337,7 @@ class PhysicsWorld {
 
   void RaycastBatch(const Vec3* origins, const Vec3* directions, size_t count, float maxDistance, const RaycastFilter& filter,
                     RaycastHit* out, size_t grain = 64) const {
-    if (count == 0) return;
+    if (count == 0 || !origins || !directions || !out) return;
     JobSystem::Get().ParallelFor(count, std::max<size_t>(grain, 1), [&](size_t b, size_t e) {
       for (size_t i = b; i < e; ++i) out[i] = Raycast(origins[i], directions[i], maxDistance, filter);
     });
@@ -1118,11 +1122,18 @@ class PhysicsWorld {
     constexpr size_t kBroadGrain = 128;
     const size_t numBroadChunks = activeCount > 0 ? (activeCount + kBroadGrain - 1) / kBroadGrain : 0;
     const size_t chunkCap = broadChunkCap_;
+    const size_t pairBudget = std::max<size_t>(1u, maxBroadphasePairs);
+    if (chunkCap != 0 && numBroadChunks > std::numeric_limits<size_t>::max() / chunkCap) {
+      broadphaseCapped = true;
+      return;
+    }
     const size_t requiredLinear = numBroadChunks * chunkCap;
     if (broadLinear_.size() < requiredLinear) broadLinear_.resize(requiredLinear);
     broadCount_.assign(numBroadChunks, 0);
     broadOverflow_.clear();
     std::mutex broadOverflowMtx;
+    std::atomic<size_t> broadTotalEmitted{0};
+    std::atomic<bool> broadHitCap{false};
 
     JobSystem::Get().ParallelFor(numBroadChunks, 1, [&](size_t cb, size_t ce) {
       for (size_t c = cb; c < ce; ++c) {
@@ -1134,6 +1145,10 @@ class PhysicsWorld {
           const Entity i = activeIndices_[idx];
           if (!valid_[i]) continue;
           auto emitPair = [&](Entity j) {
+            if (broadTotalEmitted.fetch_add(1, std::memory_order_relaxed) >= pairBudget) {
+              broadHitCap.store(true, std::memory_order_relaxed);
+              return;
+            }
             if (cnt < chunkCap) {
               dst[cnt++] = {i, j};
             } else {
@@ -1184,6 +1199,7 @@ class PhysicsWorld {
       maxChunkCnt = std::max(maxChunkCnt, broadCount_[c]);
       broadOff_[c + 1] = broadOff_[c] + inSlice;
     }
+    if (broadHitCap.load(std::memory_order_relaxed)) broadphaseCapped = true;
     const size_t linearTotal = broadOff_[numBroadChunks];
     pairs_.resize(linearTotal + broadOverflow_.size());
     if (linearTotal > 0) {

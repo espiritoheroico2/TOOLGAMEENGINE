@@ -3,6 +3,7 @@
 #pragma once
 #include "tool/core/types.hpp"
 
+#include <limits>
 #include <vector>
 
 namespace tool {
@@ -35,6 +36,7 @@ public:
       ++liveCount_;
       return {i, gen_[i]};
     }
+    if (gen_.size() >= static_cast<size_t>(kInvalidIndex)) return kNullHandle;
     gen_.push_back(0);
     alive_.push_back(true);
     ++liveCount_;
@@ -45,18 +47,23 @@ public:
   bool alive(Handle h) const { return h.index < gen_.size() && alive_[h.index] && gen_[h.index] == h.generation; }
 
   // Libera o objeto do handle e incrementa a geracao do slot. False se o handle ja nao estava vivo.
+  // Se a geracao atingir UINT32_MAX, aposenta o slot para impedir wraparound e colisao com handles antigos.
   bool destroy(Handle h) {
     if (!alive(h)) return false;
     alive_[h.index] = false;
-    ++gen_[h.index];
-    free_.push_back(h.index);
     --liveCount_;
+    if (gen_[h.index] != std::numeric_limits<u32>::max()) {
+      ++gen_[h.index];
+      free_.push_back(h.index);
+    }
     return true;
   }
 
   // Invalida handles antigos mantendo o slot vivo (usado pelo DeleteAndReuse).
+  // Retorna kNullHandle se o slot atingiu a geracao maxima (sem wraparound).
   Handle renew(Handle h) {
     if (!alive(h)) return kNullHandle;
+    if (gen_[h.index] == std::numeric_limits<u32>::max()) return kNullHandle;
     ++gen_[h.index];
     return {h.index, gen_[h.index]};
   }

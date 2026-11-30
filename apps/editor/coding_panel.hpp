@@ -68,6 +68,7 @@ class Panel {
   static constexpr float kBar = 32.f;
   static constexpr float kRow = 24.f;           // altura minima da linha da lista (HIG desktop >= 24px)
   std::function<void(const fs::path&)> onShaderSaved;  // callback de hot-reload ao salvar .hlsl/.glsl
+  std::function<void(const fs::path&, const std::string&)> onCppScriptSaved;  // callback de compilacao + hot-reload ao salvar .tool.cpp
   static constexpr float kMinListFont = 10.f;   // faixa do slider do tamanho do texto da lista (digitado vai de 4 a 200)
   static constexpr float kMaxListFont = 32.f;
   static constexpr float kDefaultListFont = 16.f;   // texto da lista maior que o antigo (12)
@@ -840,10 +841,11 @@ class Panel {
     if (isToolScript()) {
       issues_ = checkScriptSource(field_->Edit().Text(), files_[static_cast<std::size_t>(current_)].rel);
       issuesPending_ = false;
-    } else if (onShaderSaved) {
+    } else {
       const fs::path& saved = files_[static_cast<std::size_t>(current_)].abs;
       const std::string ext = saved.extension().string();
-      if (ext == ".hlsl" || ext == ".glsl") onShaderSaved(saved);
+      if (onShaderSaved && (ext == ".hlsl" || ext == ".glsl")) onShaderSaved(saved);
+      else if (onCppScriptSaved && ext == ".cpp") onCppScriptSaved(saved, field_->Edit().Text());
     }
   }
 

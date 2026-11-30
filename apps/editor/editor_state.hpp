@@ -332,6 +332,10 @@ struct Editor {
   void tickMovers(float dt);   // "test ecs": move as instancias sem fisica (so Transform)
   void startEcsTest(long long n, bool physics = true);
   void startChunkTest(long long n);
+  void startTerrainTest(long long planes, long long totalTris);
+  void startCloudsTest(long long count);
+  void startCrowdTest(long long n);
+  void clearCrowdTest();
   void sendEvent(const std::string& target, const std::string& ev); void setActiveByName(const std::string& n, bool on);
   struct Bounds { tool::Vec3 center{}; float radius = 0.f; };
   struct BoundsEntry { size_t n = 0; const void* data = nullptr; tool::u32 revision = 0; Bounds b; };
@@ -471,6 +475,7 @@ struct Editor {
     bool hasWorld = false;
   };
   std::unordered_map<std::uint32_t, EmChunkEntry> emChunks_;
+  std::vector<tool::render::ProxyHandle> emCrowd_;   // Tier::CrowdMass (proxies 100% GPU no EntityManager, custo 0 de ECS/CPU)
   std::uint32_t emChunkSeenStamp_ = 0;
   std::array<std::uint64_t, 12> emKey_{}; bool emKeyValid_ = false;   // versoes da ultima sincronizacao: igual = nada a fazer (O(1))
   std::uint32_t emSeenStamp_ = 0;
@@ -895,13 +900,12 @@ struct Editor {
     std::vector<tool::Entity> extra;   // copias da marca (cena editada a mao): so o primeiro vale
     w.each<EntityManagerTag>([&](tool::Entity e, EntityManagerTag&) { if (e != em) extra.push_back(e); });
     for (tool::Entity e : extra) w.remove<EntityManagerTag>(e);
-    if (ensureEntityManagerScript(project)) {
-      ScriptComp* sc = w.get<ScriptComp>(em);
-      if (!sc) { w.add<ScriptComp>(em, ScriptComp{}); sc = w.get<ScriptComp>(em); }
-      ser::copyStr(sc->path, sizeof sc->path, kEntityManagerScriptRel);
-    } else {
-      tool::logWarn("Could not create Scripts/EntityManagerScript.js for the Entity Manager.");
+    // O Entity Manager roda 100% em C++ nativo: remove ScriptComp .js legado de cenas antigas salvas.
+    if (const ScriptComp* sc = w.get<ScriptComp>(em)) {
+      const std::string sp(sc->path);
+      if (sp.size() >= 3 && sp.compare(sp.size() - 3, 3, ".js") == 0) w.remove<ScriptComp>(em);
     }
+    (void)ensureEntityManagerScript(project);
     return em;
   }
   // [visible] (M9): relê o script do objeto e atualiza as variaveis do Inspector (so reanalisa se o arquivo mudou).
@@ -929,15 +933,46 @@ struct Editor {
   struct ScriptVarsStamp { std::string path; fs::file_time_type time{}; bool valid = false; };
   std::unordered_map<std::uint64_t, ScriptVarsStamp> scriptVarsStamp_;   // ultima leitura do script por objeto
 
+  // Prototype Binario (DOD): clona componentes diretamente em memoria (zero JSON serialize/parse).
+  static tool::Entity cloneEntityBinary(tool::World& w, tool::Entity src) {
+    tool::Entity dst = w.create();
+    auto copy = [&](auto tag) {
+      using T = decltype(tag);
+      if (const T* p = std::as_const(w).get<T>(src)) w.add<T>(dst, *p);
+    };
+    copy(Name{}); copy(Transform{}); copy(MeshRenderer{}); copy(PartOverrides{});
+    copy(LightComp{}); copy(GlobalLight{}); copy(CameraComp{}); copy(RenderLayerComp{});
+    copy(PhysicsComp{}); copy(SolidBodyComp{}); copy(ToolsComp{}); copy(ScriptComp{});
+    copy(AudioSource{}); copy(Inactive{}); copy(Locked{}); copy(ScriptVars{});
+    copy(VoxelChunk{}); copy(CanvasComp{}); copy(ParticleFxComp{});
+    if (auto* a = w.get<AudioSource>(dst)) a->voice = {};   // zera voz ativa de runtime
+    return dst;
+  }
+
   tool::Entity duplicate(tool::Entity e) {
     if (isEntityManager(e)) { statusLine = "The Entity Manager cannot be duplicated."; return e; }   // um por cena
-    // A copia fica no MESMO pai (o save/load nao leva a ligacao de pai). keepWorld=false: a posicao local e a copiada.
+    tool::World& w = scene.world();
+    if (!w.alive(e)) return {};
+    // Coleta subarvore em ordem topologica (pai antes de filhos) para clonar hierarquias completas.
+    std::vector<tool::Entity> order{e};
+    std::vector<int> parentIdx{-1};
+    for (std::size_t head = 0; head < order.size(); ++head) {
+      const tool::Entity cur = order[head];
+      w.eachRead<Parent>([&](tool::Entity ch, const Parent& p) {
+        if (p.e == cur && w.alive(ch) && !isEntityManager(ch)) {
+          order.push_back(ch);
+          parentIdx.push_back(static_cast<int>(head));
+        }
+      });
+    }
     const tool::Entity par = parentOf(e);
-    tool::Entity c = loadEntity(scene, saveEntity(scene, e));
+    std::vector<tool::Entity> clones(order.size());
+    for (std::size_t i = 0; i < order.size(); ++i) clones[i] = cloneEntityBinary(w, order[i]);
+    tool::Entity c = clones[0];
     cloneScript(c);
-    if (auto* t = scene.world().get<Transform>(c)) t->pos[0] += 0.5f;
-    if (auto* a = scene.world().get<AudioSource>(c)) a->voice = {};
-    if (scene.world().alive(par)) setParent(c, par, false);
+    if (auto* t = w.get<Transform>(c)) t->pos[0] += 0.5f;
+    if (w.alive(par)) setParent(c, par, false);
+    for (std::size_t i = 1; i < clones.size(); ++i) setParent(clones[i], clones[static_cast<std::size_t>(parentIdx[i])], false);
     return c;
   }
   void destroy(tool::Entity e);                     // apaga o objeto e todos os seus filhos (editor_hier.hpp)

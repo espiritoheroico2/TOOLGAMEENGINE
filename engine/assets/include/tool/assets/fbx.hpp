@@ -90,6 +90,17 @@ public:
 private:
   const std::vector<u8>& d_;
   const ImportOptions& opt_;
+  size_t bytesUsed_ = 0;
+
+  bool chargeBytes(size_t add) {
+    size_t next = 0;
+    if (!checkedAdd(bytesUsed_, add, next) || next > opt_.limits.maxTotalBytes) {
+      error = "FBX: orcamento total de memoria excedido";
+      return false;
+    }
+    bytesUsed_ = next;
+    return true;
+  }
 
   // Verdade se ha n bytes disponiveis a partir de pos.
   bool have(size_t pos, u64 n) const { return pos <= d_.size() && n <= d_.size() - pos; }
@@ -147,6 +158,7 @@ private:
         const u32 len = static_cast<u32>(rdU(pos, 4));
         pos += 4;
         if (!need(len)) break;
+        if (!chargeBytes(len)) return false;
         p.s.assign(reinterpret_cast<const char*>(&d_[pos]), len);
         pos += len;
         return true;
@@ -161,6 +173,8 @@ private:
         const u64 stored = enc == 0 ? raw : clen;
         if ((enc != 0 && enc != 1) || !need(stored)) break;
         if (keepArrays || count <= 16) {
+          size_t arrBytes = 0;
+          if (!checkedMul(static_cast<size_t>(count), 8u, arrBytes) || !chargeBytes(arrBytes)) return false;
           const u8* src = &d_[pos];
           std::vector<u8> inflated;
           if (enc == 1) {

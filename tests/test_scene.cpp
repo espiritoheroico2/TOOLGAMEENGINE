@@ -159,3 +159,37 @@ TEST(scene_delete_reuse_stale_handle_warns) {
   a.DeleteAndReuse();
   CHECK(debug().hasCode(diag::kStaleHandle));
 }
+
+TEST(scene_pool_v2_spawn_batch_and_o1_eviction) {
+  Quiet q; Scene s;
+  s.setPoolPolicy({10.0, 4, 6});
+  auto bp = enemyBp(s);
+  CHECK(bp.signatureHash() != 0);
+  auto wave = s.spawnBatch(bp, 8, 1.0);
+  CHECK(wave.size() == 8);
+  CHECK(s.world().liveCount() == 8);
+  for (size_t i = 0; i < 6; ++i) s.recycle(wave[i], 1.0 + static_cast<double>(i));
+  CHECK(s.dormantCount() == 6);
+  s.collectPool(2.0); // maxPerSignature = 4 -> remove 2 mais antigos em O(1)
+  CHECK(s.dormantCount() == 4);
+  auto reused = s.spawnBatch(bp, 4, 3.0);
+  CHECK(reused.size() == 4);
+  CHECK(s.dormantCount() == 0);
+  CHECK(s.stats().reused == 4);
+}
+
+TEST(scene_compiled_prefab_zero_overhead_spawn_and_pool) {
+  Quiet q; Scene s;
+  s.setPoolPolicy({100.0, 16, 32});
+  const TagId t = s.tag("crowd_hero");
+  const CompiledPrefab cp = PrefabBuilder{}.tag(t).with<Pos>(Pos{3.f}).with<Hp>(Hp{99}).compile();
+  CHECK(cp.archetypeHash != 0 && cp.ops.size() == 2 && !cp.defaultBlob.empty());
+  auto batch = s.spawnBatch(cp, 10, 1.0);
+  CHECK(batch.size() == 10 && s.world().liveCount() == 10);
+  CHECK(batch[0].hasTag(t) && batch[0].get<Pos>()->x == 3.f && batch[0].get<Hp>()->v == 99);
+  for (size_t i = 0; i < 5; ++i) s.recycle(batch[i], 2.0);
+  CHECK(s.dormantCount() == 5);
+  auto again = s.spawnBatch(cp, 5, 3.0);
+  CHECK(again.size() == 5 && s.dormantCount() == 0 && s.stats().reused == 5);
+  CHECK(again[0].get<Hp>()->v == 99);
+}

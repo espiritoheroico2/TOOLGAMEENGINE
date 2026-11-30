@@ -7,8 +7,10 @@
 #include "tool/debug/debug.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -27,22 +29,25 @@ using SoundPtr = std::shared_ptr<const SoundData>;
 
 // Decodifica WAV PCM 16-bit / float32 (mono/estereo) da memoria. Retorna nullptr se invalido.
 inline SoundPtr loadWav(const u8* d, size_t n) {
+  if (!d || n < 44 || std::memcmp(d, "RIFF", 4) != 0 || std::memcmp(d + 8, "WAVE", 4) != 0) return nullptr;
   auto rd16 = [&](size_t o) { return static_cast<u32>(d[o] | (d[o + 1] << 8)); };
   auto rd32 = [&](size_t o) { return static_cast<u32>(d[o] | (d[o + 1] << 8) | (d[o + 2] << 16) | (static_cast<u32>(d[o + 3]) << 24)); };
-  if (n < 44 || std::memcmp(d, "RIFF", 4) != 0 || std::memcmp(d + 8, "WAVE", 4) != 0) return nullptr;
-  u32 fmtTag = 0, ch = 0, rate = 0, bits = 0;
+  constexpr size_t kMaxWavDataBytes = 256u * 1024u * 1024u;
+  u32 fmtTag = 0, ch = 0, rate = 0, bits = 0, blockAlign = 0;
   size_t pos = 12;
   auto out = std::make_shared<SoundData>();
   bool haveFmt = false;
-  while (pos + 8 <= n) {
+  while (pos <= n && n - pos >= 8) {
     const u32 sz = rd32(pos + 4);
     const size_t body = pos + 8;
-    if (body + sz > n) return nullptr; // truncado: rejeita (fail-closed)
+    if (body > n || static_cast<size_t>(sz) > n - body) return nullptr; // truncado/overflow: rejeita (fail-closed)
     if (std::memcmp(d + pos, "fmt ", 4) == 0 && sz >= 16) {
-      fmtTag = rd16(body); ch = rd16(body + 2); rate = rd32(body + 4); bits = rd16(body + 14);
+      fmtTag = rd16(body); ch = rd16(body + 2); rate = rd32(body + 4); blockAlign = rd16(body + 12); bits = rd16(body + 14);
       haveFmt = true;
     } else if (std::memcmp(d + pos, "data", 4) == 0 && haveFmt) {
-      if ((ch != 1 && ch != 2) || rate == 0) return nullptr;
+      if ((ch != 1 && ch != 2) || rate == 0 || rate > 384000u || static_cast<size_t>(sz) > kMaxWavDataBytes) return nullptr;
+      const u32 expectedAlign = ch * (bits / 8u);
+      if (expectedAlign == 0 || (blockAlign != 0 && blockAlign != expectedAlign) || (sz % expectedAlign) != 0) return nullptr;
       out->channels = ch; out->sampleRate = rate;
       if (fmtTag == 1 && bits == 16) {
         const size_t cnt = sz / 2;
@@ -51,11 +56,19 @@ inline SoundPtr loadWav(const u8* d, size_t n) {
       } else if (fmtTag == 3 && bits == 32) {
         const size_t cnt = sz / 4;
         out->samples.resize(cnt);
-        for (size_t i = 0; i < cnt; ++i) { u32 v = rd32(body + i * 4); std::memcpy(&out->samples[i], &v, 4); }
+        for (size_t i = 0; i < cnt; ++i) {
+          u32 v = rd32(body + i * 4);
+          f32 s = 0.f;
+          std::memcpy(&s, &v, 4);
+          if (!std::isfinite(s)) return nullptr;
+          out->samples[i] = s;
+        }
       } else return nullptr;
       return out;
     }
-    pos = body + sz + (sz & 1);
+    const size_t pad = sz & 1u;
+    if (pad > n - body - static_cast<size_t>(sz)) break;
+    pos = body + static_cast<size_t>(sz) + pad;
   }
   return nullptr;
 }
@@ -82,13 +95,24 @@ using VoiceId = Handle;
 // Mixer em software: vozes, barramentos, 3D simples e limitador. Protegido por mutex.
 class Mixer {
 public:
-  // sampleRate: taxa de saida. maxVoices: limite de vozes simultaneas.
-  explicit Mixer(u32 sampleRate = 48000, size_t maxVoices = 64) : rate_(sampleRate), max_(maxVoices) {}
+  // sampleRate: taxa de saida (>= 1). maxVoices: limite de vozes simultaneas (>= 1).
+  explicit Mixer(u32 sampleRate = 48000, size_t maxVoices = 64)
+      : rate_(std::max<u32>(1u, sampleRate)), max_(std::max<size_t>(1u, maxVoices)) {}
 
   // Volume do barramento, limitado a 0..2.
-  void setBusVolume(BusId b, f32 v) { std::lock_guard lk(mu_); bus_[static_cast<int>(b)].volume = std::clamp(v, 0.f, 2.f); }
+  void setBusVolume(BusId b, f32 v) {
+    const size_t idx = static_cast<size_t>(b);
+    if (idx >= static_cast<size_t>(BusId::Count)) return;
+    std::lock_guard lk(mu_);
+    bus_[idx].volume = std::isfinite(v) ? std::clamp(v, 0.f, 2.f) : 1.f;
+  }
   // Silencia ou reativa um barramento.
-  void setBusMuted(BusId b, bool m) { std::lock_guard lk(mu_); bus_[static_cast<int>(b)].muted = m; }
+  void setBusMuted(BusId b, bool m) {
+    const size_t idx = static_cast<size_t>(b);
+    if (idx >= static_cast<size_t>(BusId::Count)) return;
+    std::lock_guard lk(mu_);
+    bus_[idx].muted = m;
+  }
   // Atualiza a posicao do ouvinte para os sons 3D.
   void setListener(const Listener& l) { std::lock_guard lk(mu_); listener_ = l; }
 
@@ -100,19 +124,26 @@ public:
       debug().report("TOOL-W110", Severity::Warning, "play() com som vazio/nulo");
       return kNullHandle;
     }
-    if (voices_.size() >= max_) { // rouba a voz menos importante (e mais antiga)
+    PlayParams clean = p;
+    if (static_cast<size_t>(clean.bus) >= static_cast<size_t>(BusId::Count)) clean.bus = BusId::Sfx;
+    clean.volume = std::isfinite(clean.volume) ? std::clamp(clean.volume, 0.f, 4.f) : 1.f;
+    clean.pitch = std::isfinite(clean.pitch) ? std::clamp(clean.pitch, 0.01f, 16.f) : 1.f;
+    clean.pan = std::isfinite(clean.pan) ? std::clamp(clean.pan, -1.f, 1.f) : 0.f;
+    clean.minDistance = std::isfinite(clean.minDistance) ? std::max(1e-3f, clean.minDistance) : 1.f;
+    clean.maxDistance = std::isfinite(clean.maxDistance) ? std::max(clean.minDistance, clean.maxDistance) : std::max(clean.minDistance, 50.f);
+    if (voices_.size() >= max_ && !voices_.empty()) { // rouba a voz menos importante (e mais antiga)
       size_t victim = 0;
       for (size_t i = 1; i < voices_.size(); ++i)
         if (voices_[i].p.priority < voices_[victim].p.priority) victim = i;
-      if (voices_[victim].p.priority > p.priority) return kNullHandle; // todas mais importantes
+      if (voices_[victim].p.priority > clean.priority) return kNullHandle; // todas mais importantes
       ids_.destroy(voices_[victim].id);
       voices_.erase(voices_.begin() + static_cast<std::ptrdiff_t>(victim));
-      ++stolen_;
+      stolen_.fetch_add(1, std::memory_order_relaxed);
     }
     Voice v;
     v.id = ids_.create();
     v.s = std::move(s);
-    v.p = p;
+    v.p = clean;
     voices_.push_back(std::move(v));
     return voices_.back().id;
   }
@@ -128,10 +159,11 @@ public:
   // Numero de vozes ativas agora.
   size_t activeVoices() const { std::lock_guard lk(mu_); return voices_.size(); }
   // Quantas vozes foram roubadas desde a criacao do Mixer.
-  size_t stolenVoices() const { return stolen_; }
+  size_t stolenVoices() const { return stolen_.load(std::memory_order_relaxed); }
 
   // Gera `frames` quadros estereo intercalados em `out`.
   void render(f32* out, size_t frames) {
+    if (!out || frames == 0 || frames > std::numeric_limits<size_t>::max() / 2) return;
     std::lock_guard lk(mu_);
     std::fill(out, out + frames * 2, 0.f);
     const f32 master = bus_[0].muted ? 0.f : bus_[0].volume;
@@ -188,7 +220,8 @@ private:
 
   mutable std::mutex mu_; // protege vozes entre a thread do jogo e a de audio
   u32 rate_;
-  size_t max_, stolen_ = 0;
+  size_t max_;
+  std::atomic<size_t> stolen_{0};
   BusState bus_[static_cast<int>(BusId::Count)];
   Listener listener_;
   HandleAllocator ids_;

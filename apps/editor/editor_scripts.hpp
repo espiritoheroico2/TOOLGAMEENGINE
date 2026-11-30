@@ -26,9 +26,15 @@ inline ScriptHost::Entry Editor::scriptEntryFor(tool::Entity e) {
   en.entity = e.index; en.gen = e.generation;
   en.name = n ? std::string(n->text) : std::string("object");
   en.enabled = sc && sc->enabled;
-  if (en.enabled && !readScript(project, std::string(sc->path), en.source)) {
-    en.enabled = false;
-    tool::logWarn("Script file missing for '" + en.name + "': " + std::string(sc->path));
+  if (en.enabled) {
+    const std::string sp(sc->path);
+    if (sp.size() >= 3 && sp.compare(sp.size() - 3, 3, ".js") == 0) {
+      en.enabled = false;
+      tool::logWarn("[" + en.name + "] Script JS legado ignorado (" + sp + "): converta para C++ (.tool.cpp).");
+    } else if (!readScript(project, sp, en.source)) {
+      en.enabled = false;
+      tool::logWarn("Script file missing for '" + en.name + "': " + sp);
+    }
   }
   // M9: o valor das variaveis //[visible] editado no Inspector entra no codigo (so em memoria; mesma linha, sem mudar numeros de linha).
   if (en.enabled) if (const ScriptVars* sv = w.get<ScriptVars>(e)) en.source = applyScriptVars(en.source, *sv);

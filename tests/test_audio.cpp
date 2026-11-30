@@ -99,3 +99,17 @@ TEST(audio_null_device_pulls) {
   dev.pull(out.data(), 32);
   CHECK(peak(out) > 0.1f);
 }
+
+TEST(audit_audio_zero_voices_and_wav_overflow_safe) {
+  // AUD-01: maxVoices=0 e rate=0 sao normalizados com seguranca (sem OOB em voices_[0] nem div/0)
+  Mixer m(0, 0);
+  const VoiceId v = m.play(tone(32, 0.5f));
+  CHECK(!v.isNull());
+  std::vector<f32> out(32 * 2, 0.f);
+  m.render(out.data(), 32);
+  m.render(nullptr, 32);
+  // WAV-01: ponteiro nulo e tamanho de chunk extremo (0xFFFFFFFF) rejeitados sem overflow
+  CHECK(loadWav(nullptr, 100) == nullptr);
+  std::vector<u8> bad = {'R','I','F','F',0,0,0,0,'W','A','V','E','f','m','t',' ',0xFF,0xFF,0xFF,0xFF,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
+  CHECK(loadWav(bad.data(), bad.size()) == nullptr);
+}

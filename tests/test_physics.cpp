@@ -184,3 +184,15 @@ TEST(newtoon_verlet_chain_hangs_from_fixed_bone) {
   CHECK(bones[0].position.x == 0.f); CHECK(bones[3].position.y < -2.0f);
   const float L = (bones[3].position - bones[2].position).Magnitude(); CHECK(std::fabs(L - 1.f) < 0.15f);
 }
+
+TEST(audit_physics_broadphase_pair_budget_and_null_raycast) {
+  // PHYS-01: teto de pares impede explosao quadratica e reporta broadphaseCapped=true
+  Sim s;
+  for (int i = 0; i < 30; ++i) s.add({0.f, 0.f, 0.f}, ShapeType::Sphere, {}, 1.f, 1.f);
+  s.w.maxBroadphasePairs = 50;
+  s.w.Rebuild(s.t, s.r, s.c);
+  CHECK(s.w.Simulate(s.t, s.r, s.c, s.w.fixedDt));
+  CHECK(s.w.broadphaseCapped && s.w.stats.pairs <= 50);
+  // PHYS-04: RaycastBatch com ponteiros nulos e count > 0 nao crasha
+  s.w.RaycastBatch(nullptr, nullptr, 10, 100.f, RaycastFilter{}, nullptr);
+}

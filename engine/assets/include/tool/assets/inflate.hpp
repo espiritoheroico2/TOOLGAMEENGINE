@@ -149,24 +149,23 @@ inline bool inflateRaw(const u8* in, size_t n, std::vector<u8>& out, size_t maxO
       if (br.remaining() < len || out.size() + len > maxOut) return false;
       out.insert(out.end(), br.cursor(), br.cursor() + len);
       br.skip(len);
-    } else if (type == 1) { // Huffman fixo
-      static const Huffman* fixedL = nullptr;
-      static const Huffman* fixedD = nullptr;
-      if (!fixedL) {
-        static Huffman l, d;
-        u16 lens[288];
-        int s = 0;
-        for (; s < 144; ++s) lens[s] = 8;
-        for (; s < 256; ++s) lens[s] = 9;
-        for (; s < 280; ++s) lens[s] = 7;
-        for (; s < 288; ++s) lens[s] = 8;
-        buildHuffman(l, lens, 288);
-        for (s = 0; s < 30; ++s) lens[s] = 5;
-        buildHuffman(d, lens, 30);
-        fixedD = &d;
-        fixedL = &l;
-      }
-      if (!inflateCodes(br, out, maxOut, *fixedL, *fixedD)) return false;
+    } else if (type == 1) { // Huffman fixo (inicializacao local estatica thread-safe em C++11+)
+      struct FixedTables {
+        Huffman l, d;
+        FixedTables() {
+          u16 lens[288];
+          int s = 0;
+          for (; s < 144; ++s) lens[s] = 8;
+          for (; s < 256; ++s) lens[s] = 9;
+          for (; s < 280; ++s) lens[s] = 7;
+          for (; s < 288; ++s) lens[s] = 8;
+          buildHuffman(l, lens, 288);
+          for (s = 0; s < 30; ++s) lens[s] = 5;
+          buildHuffman(d, lens, 30);
+        }
+      };
+      static const FixedTables fixed;
+      if (!inflateCodes(br, out, maxOut, fixed.l, fixed.d)) return false;
     } else if (type == 2) { // Huffman dinamico: as tabelas vem no proprio fluxo
       static const u8 order[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
       const int nlen = static_cast<int>(br.bits(5)) + 257, ndist = static_cast<int>(br.bits(5)) + 1, ncode = static_cast<int>(br.bits(4)) + 4;

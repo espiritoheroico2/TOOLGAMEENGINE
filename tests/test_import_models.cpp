@@ -122,6 +122,14 @@ TEST(import_rejects_corrupt_and_oversized) {
   }
 }
 
+TEST(audit_gltf_base64_and_budget) {
+  std::vector<u8> out;
+  CHECK(base64Decode("YWJj", out, 16) && out.size() == 3);
+  CHECK(!base64Decode("YW=j", out, 16));       // GLTF-04: padding no meio recusado
+  CHECK(!base64Decode("YW===", out, 16));      // GLTF-04: >2 '=' recusado
+  CHECK(!base64Decode("A", out, 16));          // GLTF-04: 1 sexteto isolado recusado
+}
+
 #ifdef TOOL_TEST_MINIAUDIO
 TEST(audio_decode_wav_and_mp3) {
   Quiet2 q;

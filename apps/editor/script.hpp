@@ -20,15 +20,16 @@ namespace editor {
 
 inline constexpr size_t kMaxScriptBytes = 256u << 10;
 
-// Script do Entity Manager (M8): fica na pasta do jogo, em <projeto>/Scripts/ (fora de Assets/), com nome fixo.
-inline constexpr const char* kEntityManagerScriptRel = "Scripts/EntityManagerScript.js";
+// Script do Entity Manager (agora 100% C++ nativo): caminho legado mantido apenas para compatibilidade.
+inline constexpr const char* kEntityManagerScriptRel = "Scripts/EntityManagerScript.tool.cpp";
 
-// true se `rel` e um caminho de script aceitavel (ver SEGURANCA acima). Unica excecao a "dentro de Assets/":
-// o EntityManagerScript.js (caminho exato, sem variacao).
+// true se `rel` e um caminho de script aceitavel (relativo, sem "..", dentro de "Assets/", terminando em ".cpp" ou ".js" legado).
 inline bool scriptPathOk(const Project& proj, const std::string& rel) {
-  if (rel == kEntityManagerScriptRel) return !proj.resolve(rel).empty();
+  if (rel == kEntityManagerScriptRel || rel == "Scripts/EntityManagerScript.js") return !proj.resolve(rel).empty();
   if (rel.size() < 11 || rel.size() >= 160 || rel.rfind("Assets/", 0) != 0) return false;
-  if (rel.size() < 3 || rel.compare(rel.size() - 3, 3, ".js") != 0) return false;
+  const bool isCpp = rel.size() >= 4 && rel.compare(rel.size() - 4, 4, ".cpp") == 0;
+  const bool isJs = rel.size() >= 3 && rel.compare(rel.size() - 3, 3, ".js") == 0;
+  if (!isCpp && !isJs) return false;
   return !proj.resolve(rel).empty();
 }
 
@@ -43,57 +44,37 @@ inline std::string scriptClassName(const std::string& objectName) {
   return n.substr(0, 40);
 }
 
-// Texto inicial de um script. Usa a mesma forma que o runtime QuickJS executa: funcoes (sem classes).
-// A lista completa da API e os exemplos testados ficam na janela Help > "Scripts: exemplos (QuickJS)".
+// Texto inicial de um script 100% C++ nativo (compilado em DLL com hot-reload ao salvar com Ctrl+S).
 inline std::string scriptTemplate(const std::string& objectName) {
   std::string n; for (char c : objectName) if (c != '"' && c != '\\' && c != '\n' && c != '\r') n += c;
-  return "// Script of the object \"" + n + "\" (QuickJS). The engine calls these functions during Play.\n"
-         "//   start(obj)              once, when the object starts\n"
-         "//   update(obj, dt)         every frame (dt = seconds since the last frame)\n"
-         "//   OnEventTrigger(obj, name) every event sent to this object (send, or the Narrative)\n"
-         "// Example: obj.transform.rot[1] += 45 * dt;   // spins 45 degrees per second\n"
-         "// Help > Scripts: examples has tested examples (player, shooting, cameras, colors, events).\n"
+  return "// Native C++ script for \"" + n + "\" (ToolEngine Hot-Reload DLL).\n"
+         "//   ToolScript_Start(ctx)        called once when Play starts\n"
+         "//   ToolScript_Update(ctx, dt)   called every frame (dt = seconds)\n"
+         "//   ToolScript_OnEvent(ctx, ev)  called when an event is sent to this object\n"
+         "// Example: ctx->rot[1] += 45.0f * dt;  // spins 45 deg/sec\n"
+         "#include \"tool/core/native_script_api.hpp\"\n"
          "\n"
-         "export function start(obj) {\n"
+         "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Start(ToolScriptCtx* ctx) {\n"
+         "  (void)ctx;\n"
          "}\n"
          "\n"
-         "export function update(obj, dt) {\n"
+         "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) {\n"
+         "  (void)ctx; (void)dt;\n"
          "}\n"
          "\n"
-         "export function OnEventTrigger(obj, name) {\n"
+         "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_OnEvent(ToolScriptCtx* ctx, const char* name) {\n"
+         "  (void)ctx; (void)name;\n"
          "}\n";
 }
 
-// Texto inicial do EntityManagerScript.js: modelo comentado do lugar onde o jogo gerencia as entidades
-// (LODs, impostores, grupos de malhas). O usuario edita livremente; o editor so cria o arquivo se ele nao existir.
+// Texto inicial do EntityManagerScript.tool.cpp (C++ nativo).
 inline std::string entityManagerTemplate() {
-  return "// EntityManagerScript - script do Entity Manager (QuickJS). Roda no Play como qualquer script.\n"
-         "// Este e o lugar para o jogo gerenciar as entidades: LODs, impostores e grupos de malhas.\n"
-         "// Edite livremente: o editor nunca sobrescreve este arquivo depois de criado.\n"
-         "// A linha //[visible] acima de uma variavel faz ela aparecer no Inspector do Entity Manager.\n"
+  return "// EntityManagerScript (C++ nativo) - o gerenciamento de GPU, LOD, culling e streaming roda em C++ no motor.\n"
+         "#include \"tool/core/native_script_api.hpp\"\n"
          "\n"
-         "//[visible]\n"
-         "let managerEnabled = true;\n"
-         "\n"
-         "//[visible]\n"
-         "let checkInterval = 0.5;   // segundos entre cada passada de gerenciamento\n"
-         "\n"
-         "let timer = 0;\n"
-         "\n"
-         "export function start(obj) {\n"
-         "  timer = 0;\n"
-         "}\n"
-         "\n"
-         "export function update(obj, dt) {\n"
-         "  if (!managerEnabled) return;\n"
-         "  timer += dt;\n"
-         "  if (timer < checkInterval) return;\n"
-         "  timer = 0;\n"
-         "  // Aqui vai a gerencia das entidades (trocar LODs, impostores, agrupar malhas).\n"
-         "}\n"
-         "\n"
-         "export function OnEventTrigger(obj, name) {\n"
-         "}\n";
+         "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Start(ToolScriptCtx* ctx) { (void)ctx; }\n"
+         "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) { (void)ctx; (void)dt; }\n"
+         "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_OnEvent(ToolScriptCtx* ctx, const char* name) { (void)ctx; (void)name; }\n";
 }
 
 // Cria <projeto>/Scripts/EntityManagerScript.js a partir do modelo, so se ainda nao existir. true se o arquivo existe depois.
@@ -114,7 +95,7 @@ inline std::string createScriptFile(const Project& proj, const std::string& obje
   if (base.size() > 48) base.resize(48);
   std::error_code ec;
   for (int i = 1; i < 1000; ++i) {
-    const std::string rel = "Assets/Scripts/" + base + (i == 1 ? "" : " (" + std::to_string(i) + ")") + ".tool.js";
+    const std::string rel = "Assets/Scripts/" + base + (i == 1 ? "" : " (" + std::to_string(i) + ")") + ".tool.cpp";
     if (!scriptPathOk(proj, rel)) return {};
     const fs::path p = proj.resolve(rel);
     if (fs::exists(p, ec)) continue;

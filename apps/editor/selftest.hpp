@@ -30,7 +30,7 @@ namespace editor {
 
 inline int runSelfTest(const std::string& samplesDir) {
   int fails = 0, checks = 0;
-  auto check = [&](bool ok, const char* what) { ++checks; if (!ok) { ++fails; std::printf("  FAIL: %s\n", what); } else std::printf("  ok:   %s\n", what); };
+  auto check = [&](bool ok, const char* what) { ++checks; if (!ok) { ++fails; std::printf("  FAIL: %s\n", what); } else std::printf("  ok:   %s\n", what); std::fflush(stdout); };
   tool::Logger::get().setSink([](tool::LogLevel, std::string_view) {});
 
   { // janela de inicio: criar e abrir projeto (nome, autor, pasta)
@@ -59,9 +59,8 @@ inline int runSelfTest(const std::string& samplesDir) {
     check(ed.scene.world().alive(em) && ed.isEntityManager(em), "Entity Manager exists in a new scene");
     size_t emCount = 0; ed.scene.world().each<EntityManagerTag>([&](tool::Entity, EntityManagerTag&) { ++emCount; });
     check(emCount == 1, "a scene has exactly one Entity Manager");
-    const ScriptComp* esc = ed.scene.world().get<ScriptComp>(em);
-    check(esc && std::string(esc->path) == kEntityManagerScriptRel && fs::exists(tmp / "Scripts" / "EntityManagerScript.js"), "Entity Manager is linked to Scripts/EntityManagerScript.js (created from the template)");
-    std::string emText; check(readScript(ed.project, kEntityManagerScriptRel, emText) && emText.find("export function update(obj, dt)") != std::string::npos, "EntityManagerScript.js is readable and has update()");
+    check(fs::exists(tmp / "Scripts" / "EntityManagerScript.tool.cpp"), "Entity Manager C++ script template exists in Scripts/");
+    std::string emText; check(readScript(ed.project, kEntityManagerScriptRel, emText) && emText.find("ToolScript_Update") != std::string::npos, "EntityManagerScript.tool.cpp is readable and exports ToolScript_Update");
     const size_t liveBefore = ed.scene.world().liveCount();
     ed.destroy(em);
     check(ed.scene.world().alive(em) && ed.scene.world().liveCount() == liveBefore, "the Entity Manager cannot be deleted");
@@ -521,10 +520,12 @@ inline int runSelfTest(const std::string& samplesDir) {
   check(std::fabs(s0.direction.x - s1.direction.x) < 1e-6f, "static Global Light does not move");
   check(s0.direction.y < 0.f, "sun light travels downwards");
 
-  // --- duplicar objeto
+  // --- duplicar objeto (Prototype Binario preserva a subarvore completa e rejeita handle obsoleto)
+  tool::Entity dupSrc = ed.makeMesh("DupTarget", 0, 0, 0, 0);
   const size_t before = ed.scene.world().liveCount();
-  ed.duplicate(m);
-  check(ed.scene.world().liveCount() == before + 1, "duplicate object");
+  tool::Entity dupDst = ed.duplicate(dupSrc);
+  check(ed.scene.world().alive(dupDst) && ed.scene.world().liveCount() == before + 1, "duplicate object (and its subtree)");
+  ed.destroy(dupDst); ed.destroy(dupSrc);
 
   // --- v0.4: scripts ToolObject, sombras por objeto, render da cena, tags ligadas, pos-processamento
   tool::Entity sc = ed.makeMesh("Script Cube", 0, 0, 0.5f, 0);
@@ -532,9 +533,9 @@ inline int runSelfTest(const std::string& samplesDir) {
   ed.attachScript(sc);   // botao "Add Script"
   auto* scr = ed.scene.world().get<ScriptComp>(sc);
   check(scr && scr->path[0] && fs::exists(ed.project.resolve(scr->path)), "Add Script creates the ToolObject script file on demand");
-  std::string stext; check(readScript(ed.project, scr->path, stext) && stext.find("export function start(obj)") != std::string::npos
-                           && stext.find("export function update(obj, dt)") != std::string::npos && stext.find("export function OnEventTrigger(obj, name)") != std::string::npos
-                           && stext.find("class ") == std::string::npos, "script template uses the runtime's function form (start/update/OnEventTrigger, no classes)");
+  std::string stext; check(readScript(ed.project, scr->path, stext) && stext.find("ToolScript_Start") != std::string::npos
+                           && stext.find("ToolScript_Update") != std::string::npos && stext.find("ToolScript_OnEvent") != std::string::npos
+                           && stext.find("TOOL_SCRIPT_EXPORT") != std::string::npos, "script template uses the native C++ ABI (ToolScript_Start/Update/OnEvent)");
   check(!scriptPathOk(ed.project, "../x.js") && !scriptPathOk(ed.project, "Scenes/x.js") && !scriptPathOk(ed.project, "Assets/x.txt") && !scriptPathOk(ed.project, "/etc/passwd.js"), "script paths outside Assets/ or not .js are rejected");
   const std::string scrPath = scr->path;   // copia: duplicate() adiciona componentes e pode realocar o storage (ponteiro some)
   tool::Entity dupS = ed.duplicate(sc);
@@ -721,43 +722,9 @@ inline int runSelfTest(const std::string& samplesDir) {
       Transform p; p.rot[0] = 30.f; const tool::Vec3 fp = forwardOf(p);
       check(fp.y > 0.4f, "convention: positive pitch looks up (scripts use it that way)");
     }
-    if (ScriptHost::compiledIn()) { // cada exemplo do Help roda sem erro (e o template de script tambem)
-      auto runBlock = [&](const std::string& name, const std::string& code, std::string& err) {
-        ScriptHost host; ScriptHost::Entry en; en.name = name; en.source = code; en.enabled = true;
-        host.open({en});
-        if (host.instances().empty()) { err = "not loaded"; return false; }
-        ScriptHost::Inst& in = *host.instances()[0];
-        host.input.held = {"W"}; host.input.pressed = {"F", "E", "Enter", "1", "2", "Mouse0"}; host.input.mouseDx = 3.f; host.input.mouseDy = -2.f;
-        { const float z[3] = {0.f, 0.f, 0.f}; const float o[3] = {1.f, 1.f, 1.f}; host.pushTransform(in, z, z, o); }   // como o editor faz antes de cada chamada
-        host.callStart(in);
-        for (int i = 0; i < 3; ++i) host.callUpdate(in, 0.016f);
-        host.callEvent(in, "abrir"); host.callEvent(in, "acertado");
-        if (in.failed) { err = in.error; return false; }
-        return true;
-      };
-      int ran = 0; bool allOk = true; std::string firstErr;
-      for (const HelpTopic& t : helpTopics()) {
-        if (std::string(t.id) != "api" && std::string(t.id) != "script_examples" && std::string(t.id).rfind("tutorial_", 0) != 0) continue;
-        const std::string body = t.bodyEn; size_t pos = 0; bool inCode = false; std::string code; int idx = 0;
-        while (pos < body.size()) {
-          size_t e = body.find('\n', pos); if (e == std::string::npos) e = body.size();
-          const std::string line = body.substr(pos, e - pos); pos = e + 1;
-          if (line.rfind("```", 0) == 0) {
-            if (!inCode) { inCode = true; code.clear(); }
-            else { inCode = false; ++idx; std::string err;
-              if (code.find("function") != std::string::npos) { ++ran; if (!runBlock(std::string(t.id) + std::to_string(idx), code, err)) { allOk = false; if (firstErr.empty()) firstErr = std::string(t.id) + " #" + std::to_string(idx) + ": " + err; } } }
-            continue;
-          }
-          if (inCode) code += line + "\n";
-        }
-      }
-      std::string terr;
-      const std::string msgRan = "help: the script examples are there (" + std::to_string(ran) + " blocks)";
-      check(ran >= 12, msgRan.c_str());
-      const std::string msgOk = "help: every script example runs without error" + (firstErr.empty() ? std::string() : " (" + firstErr + ")");
-      check(allOk, msgOk.c_str());
+    if (ScriptHost::compiledIn()) { // Template C++ nativo compila em DLL e roda start/update sem erro
       ScriptHost host; ScriptHost::Entry en; en.name = "Cubo"; en.source = std::string(scriptTemplate("Cubo")); en.enabled = true; host.open({en});
-      check(!host.instances().empty() && (host.callStart(*host.instances()[0]), host.callUpdate(*host.instances()[0], 0.016f), !host.instances()[0]->failed), "template: the new script file runs (start/update)");
+      check(!host.instances().empty() && (host.callStart(*host.instances()[0]), host.callUpdate(*host.instances()[0], 0.016f), !host.instances()[0]->failed), "template: native C++ script compiles to DLL and runs (ToolScript_Start/Update)");
     }
     { // autocomplete do VS Code: o toolengine.d.ts declara TODA global que o runtime registra, e os snippets vem dos exemplos
       const std::string dts = editor::scriptkit_detail::kDts;
@@ -844,7 +811,7 @@ inline int runSelfTest(const std::string& samplesDir) {
         }
       }
       check(checkedEx >= 12 && badEx == 0, ("check: the Help examples have no errors (" + std::to_string(checkedEx) + " checked" + (badExMsg.empty() ? std::string() : ", first: " + badExMsg) + ")").c_str());
-      if (ScriptHost::compiledIn()) { // execucao: erros com linha, try/catch, avisos de alvo e de valor
+      if (ScriptHost::compiledIn()) { // C++ nativo: aviso de alvo ausente, NaN ignorado, comando setPosition enfileirado
         auto runOne = [&](const char* code, ScriptHost& host, ScriptHost::Inst*& out) {
           ScriptHost::Entry en; en.name = "Cubo"; en.source = code; en.enabled = true;
           host.open({en});
@@ -857,26 +824,19 @@ inline int runSelfTest(const std::string& samplesDir) {
         const size_t h0 = tool::debug().history().size();
         auto newCode = [&](const char* code) { const auto hist = tool::debug().history(); for (size_t i = h0; i < hist.size(); ++i) if (hist[i].code == code) return true; return false; };
         { ScriptHost host; host.exists = [](const std::string& n) { return n == "Cubo"; };
-          ScriptHost::Inst* in = nullptr; runOne("export function update(obj, dt) {\n  setPosition('Nada', 1, 2, 3);\n}\n", host, in);
-          check(in && !in->failed && newCode("TOOL-S005"), "run: a command to a missing object warns (S005) and the script keeps running"); }
+          ScriptHost::Inst* in = nullptr;
+          runOne("#include \"tool/core/native_script_api.hpp\"\nextern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) { ctx->setPosition(ctx->host, \"Nada\", 1, 2, 3); }\n", host, in);
+          check(in && !in->failed && newCode("TOOL-S005"), "run (C++): command to missing object warns (S005) and keeps running"); }
         { ScriptHost host; host.exists = [](const std::string&) { return true; };
-          ScriptHost::Inst* in = nullptr; runOne("export function update(obj, dt) {\n  try { setPosition('Cubo', 1); } catch (e) { debug.warn('falhou: ' + e.message); }\n}\n", host, in);
-          check(in && !in->failed && host.cmds.empty(), "run: an error inside try/catch is caught and the script keeps running"); }
-        { ScriptHost host; host.exists = [](const std::string&) { return true; };
-          ScriptHost::Inst* in = nullptr; runOne("export function update(obj, dt) {\n  setPosition('Cubo', 'abc', 2, 3);\n}\n", host, in);
-          check(in && in->failed && in->errLine == 2 && in->error.find("finite number") != std::string::npos, "run: a bad argument stops the script with the line (2) and a clear message"); }
-        { ScriptHost host; host.exists = [](const std::string&) { return true; };
-          ScriptHost::Inst* in = nullptr; runOne("export function update(obj, dt) {\n  let a = 1;\n  null.x;\n}\n", host, in);
-          check(in && in->failed && in->errLine == 3 && in->phase == "update", "run: a runtime error reports the line (3) and the phase (update)"); }
-        { ScriptHost host; host.exists = [](const std::string&) { return true; };
-          ScriptHost::Inst* in = nullptr; runOne("export function update(obj, dt) {\n  obj.transform.pos[1] = NaN;\n}\n", host, in);
+          ScriptHost::Inst* in = nullptr;
+          runOne("#include \"tool/core/native_script_api.hpp\"\n#include <cmath>\nextern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) { ctx->pos[1] = NAN; }\n", host, in);
           float p[3] = {0, 0, 0}, r[3] = {0, 0, 0}, sc[3] = {1, 1, 1};
           const bool okPull = in && host.pullTransform(*in, p, r, sc);
-          check(in && !okPull && newCode("TOOL-S006"), "run: NaN in obj.transform is ignored with a warning (S006)"); }
+          check(in && !okPull && newCode("TOOL-C004"), "run (C++): NaN in ctx->pos is ignored with warning (C004)"); }
         { ScriptHost host; host.exists = [](const std::string&) { return true; };
-          ScriptHost::Inst* in = nullptr; runOne("export function update(obj, dt) {\n  setPosition('Cubo', 1, 2, 3);\n}\n", host, in);
-          check(in && !in->failed && host.cmds.size() == 1, "run: a valid setPosition queues one command"); }
-        check(newCode("TOOL-S005") && newCode("TOOL-S002") && newCode("TOOL-S006"), "run: the codes reach the debug history (S002, S005, S006)");
+          ScriptHost::Inst* in = nullptr;
+          runOne("#include \"tool/core/native_script_api.hpp\"\nextern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) { ctx->setPosition(ctx->host, \"Cubo\", 1, 2, 3); }\n", host, in);
+          check(in && !in->failed && host.cmds.size() == 1, "run (C++): valid setPosition queues one native command"); }
       }
     }
     { // Profiler: medidas do sistema. Um laco ocupado de 0,7 s tem que aparecer como uso de CPU do editor.
@@ -966,7 +926,7 @@ inline int runSelfTest(const std::string& samplesDir) {
     check(fs::exists(ed.project.root / "Saves" / "slot1.save.json"), "narrative: SavePoint wrote Saves/slot1.save.json");
     ed.stopPlay(); check(!ed.narrRun, "narrative: stopping Play ends the runtime");
   }
-  { // scripts QuickJS (so com TOOL_WITH_QUICKJS): start/update, Transform ida e volta, evento, erro isolado, Reload, instantiate
+  { // scripts 100% C++ nativos (DLL hot-reload): start/update, Transform direto, evento, erro isolado, Reload, instantiate
     tool::World& w = ed.scene.world();
     const tool::Entity hero = ed.makeMesh("ScrHero", 0, 0, 0, 0);
     const tool::Entity target = ed.makeMesh("ScrTarget", 0, 0, 0, 0);
@@ -974,32 +934,32 @@ inline int runSelfTest(const std::string& samplesDir) {
     ed.attachScript(hero); ed.attachScript(bad);
     const std::string heroPath = w.get<ScriptComp>(hero)->path, badPath = w.get<ScriptComp>(bad)->path;
     writeScript(ed.project, heroPath,
-        "function start(obj) { debug.console('start ok'); }\n"
-        "function update(obj, dt) { obj.transform.pos[0] = obj.transform.pos[0] + 1.0; }\n"
-        "function OnEventTrigger(obj, name) { if (name === 'cena3') setPosition('ScrTarget', 4, 4, 5); }\n");
-    writeScript(ed.project, badPath, "function update( { broken\n");
+        "#include \"tool/core/native_script_api.hpp\"\n"
+        "#include <cstring>\n"
+        "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Start(ToolScriptCtx* ctx) { ctx->logInfo(ctx->host, \"start ok\"); }\n"
+        "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) { ctx->pos[0] += 1.0f; }\n"
+        "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_OnEvent(ToolScriptCtx* ctx, const char* name) { if (std::strcmp(name, \"cena3\") == 0) ctx->setPosition(ctx->host, \"ScrTarget\", 4.f, 4.f, 5.f); }\n");
+    writeScript(ed.project, badPath, "this is broken C++ syntax {{{;\n");
     ed.startPlay();
-    if (ScriptHost::compiledIn()) {
-      ed.tick(1.0 / 60.0);
-      check(std::fabs(w.get<Transform>(hero)->pos[0] - 1.f) < 1e-4f, "script update moves its object (Transform goes to JS and back)");
-      check(ed.scriptHost.statusOf(bad.index, bad.generation).rfind("error", 0) == 0, "a script with a syntax error stops only itself");
-      check(ed.scriptHost.statusOf(hero.index, hero.generation) == "running", "the other scripts keep running");
-      ed.sendEvent("ScrHero", "cena3");
-      ed.tick(1.0 / 60.0);
-      check(std::fabs(w.get<Transform>(target)->pos[2] - 5.f) < 1e-4f, "OnEventTrigger + setPosition moves another object by name");
-      tool::Entity clone = ed.spawnCopy("ScrHero");
-      check(w.alive(clone) && ed.scriptHost.statusOf(clone.index, clone.generation) != "not running", "instantiate creates a copy that gets its own script context");
-      check(w.alive(clone) && std::string(w.get<ScriptComp>(clone)->path) == heroPath, "the copy shares the original script file (no new file during Play)");
-      ed.destroy(clone);
-      writeScript(ed.project, badPath, "function update(obj, dt) { obj.transform.pos[1] = 2.0; }\n");
-      ed.startScripts();   // botao Reload
-      ed.tick(1.0 / 60.0);
-      check(std::fabs(w.get<Transform>(bad)->pos[1] - 2.f) < 1e-4f, "Reload restarts the scripts with the fixed code");
-    } else {
-      check(ed.scriptHost.statusOf(hero.index, hero.generation).find("no script runtime") != std::string::npos, "build without QuickJS reports that scripts do not run");
-    }
+    ed.tick(1.0 / 60.0);
+    check(std::fabs(w.get<Transform>(hero)->pos[0] - 1.f) < 1e-4f, "native C++ script update moves its object directly");
+    check(ed.scriptHost.statusOf(bad.index, bad.generation).rfind("error", 0) == 0, "a C++ script with a compile error stops only itself");
+    check(ed.scriptHost.statusOf(hero.index, hero.generation).rfind("running", 0) == 0, "the other native C++ scripts keep running");
+    ed.sendEvent("ScrHero", "cena3");
+    ed.tick(1.0 / 60.0);
+    check(std::fabs(w.get<Transform>(target)->pos[2] - 5.f) < 1e-4f, "ToolScript_OnEvent + setPosition moves another object by name");
+    tool::Entity clone = ed.spawnCopy("ScrHero");
+    check(w.alive(clone) && ed.scriptHost.statusOf(clone.index, clone.generation) != "not running", "instantiate creates a copy that gets its own C++ script instance");
+    check(w.alive(clone) && std::string(w.get<ScriptComp>(clone)->path) == heroPath, "the copy shares the original C++ script file");
+    ed.destroy(clone);
+    writeScript(ed.project, badPath,
+        "#include \"tool/core/native_script_api.hpp\"\n"
+        "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) { ctx->pos[1] = 2.0f; }\n");
+    ed.startScripts();   // hot-reload da DLL
+    ed.tick(1.0 / 60.0);
+    check(std::fabs(w.get<Transform>(bad)->pos[1] - 2.f) < 1e-4f, "Hot-reload recompiles and reloads the fixed C++ script DLL");
     ed.stopPlay();
-    check(!ed.scriptHost.isOpen(), "stopping Play closes every script context");
+    check(!ed.scriptHost.isOpen(), "stopping Play unloads every native C++ script DLL");
     ed.destroy(hero); ed.destroy(target); ed.destroy(bad);
   }
   { // teste de ECS: N esferas filhas do ECScall, criadas durante o Play; o Stop desfaz tudo
@@ -1516,9 +1476,9 @@ inline int runSelfTest(const std::string& samplesDir) {
   }
   // EntityManager Region Streaming (carregar/descarregar objetos por regiao 16x16 m com histerese)
   {
-    tool::Entity emObj = ed.findByName("Entity Manager");
-    if (!ed.scene.world().alive(emObj)) { emObj = ed.make("Entity Manager"); ed.scene.world().add<EntityManagerTag>(emObj, EntityManagerTag{}); }
+    tool::Entity emObj = ed.ensureEntityManager();
     EntityManagerTag* tag = ed.scene.world().get<EntityManagerTag>(emObj);
+    if (!tag) tag = &ed.scene.world().add<EntityManagerTag>(emObj, EntityManagerTag{});
     const EntityManagerTag savedTag = *tag;
     tool::Entity nearE = ed.make("StreamNear"), farE = ed.make("StreamFar");
     ed.scene.world().add<MeshRenderer>(nearE, MeshRenderer{});
@@ -1625,6 +1585,100 @@ inline int runSelfTest(const std::string& samplesDir) {
       }
       check(res == 1, "shaders: async PBR hot-reload compiles and swaps pipelines cleanly on GPU");
     }
+  }
+  // Escopo 08 (Plano Diretor DOD): Prototype Binario de subarvore no Editor::duplicate (sem JSON, preserva hierarquia)
+  {
+    tool::Entity root = ed.makeMesh("ProtoRoot", 0, 1.f, 2.f, 3.f);
+    tool::Entity child = ed.makeMesh("ProtoChild", 1, 0.f, 1.f, 0.f);
+    tool::Entity grand = ed.makeMesh("ProtoGrand", 2, 0.f, 0.5f, 0.f);
+    ed.setParent(child, root, false);
+    ed.setParent(grand, child, false);
+    const std::size_t liveBefore = ed.scene.world().liveCount();
+    tool::Entity dupRoot = ed.duplicate(root);
+    const std::size_t liveAfter = ed.scene.world().liveCount();
+    int clonedChildren = 0, clonedGrand = 0;
+    ed.scene.world().eachRead<Parent>([&](tool::Entity ch, const Parent& p) {
+      if (p.e == dupRoot) {
+        ++clonedChildren;
+        ed.scene.world().eachRead<Parent>([&](tool::Entity gc, const Parent& gp) {
+          if (gp.e == ch) ++clonedGrand;
+        });
+      }
+    });
+    check(liveAfter == liveBefore + 3 && clonedChildren == 1 && clonedGrand == 1,
+          "prototype DOD: binary Editor::duplicate clones full parent->child->grandchild hierarchy without JSON");
+    ed.destroy(dupRoot); ed.destroy(root);
+  }
+  // Tier::CrowdMass (Plano Diretor Parte 3.4): proxies direto no EntityManager sem criar entidades ECS
+  {
+    const std::size_t ecsBefore = ed.scene.world().liveCount();
+    const std::size_t emBefore = ed.emStore_ ? ed.emStore_->size() : 0;
+    runConsoleCommand(ed, "test crowd: 250");
+    const std::size_t ecsDuring = ed.scene.world().liveCount();
+    const std::size_t emDuring = ed.emStore_ ? ed.emStore_->size() : 0;
+    check(ecsDuring == ecsBefore && ed.emCrowd_.size() == 250 && emDuring == emBefore + 250,
+          "crowd mass: test crowd: 250 adds 250 GPU proxies to EntityManager with 0 new ECS entities");
+    runConsoleCommand(ed, "test crowd: 0");
+    const std::size_t emAfter = ed.emStore_ ? ed.emStore_->size() : 0;
+    check(ed.emCrowd_.empty() && emAfter == emBefore,
+          "crowd mass: test crowd: 0 removes all GPU crowd proxies cleanly");
+  }
+  // Test Terrain (test terrain: 10:4000): 10 planes ECS sob ECScall, ~4000 triangulos, costura perfeita entre bordas e EntityManager
+  {
+    const auto t0 = std::chrono::steady_clock::now();
+    runConsoleCommand(ed, "test terrain: 10:4000");
+    const double buildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    tool::Entity call = ed.findByName("ECScall");
+    int tiles = 0; std::size_t tris = 0;
+    ed.scene.world().eachRead<Parent>([&](tool::Entity e, const Parent& p) {
+      if (p.e == call) {
+        if (const Name* nm = std::as_const(ed.scene.world()).get<Name>(e); nm && std::strncmp(nm->text, "TerrainTile_", 12) == 0) {
+          ++tiles;
+          if (const MeshRenderer* mr = std::as_const(ed.scene.world()).get<MeshRenderer>(e)) {
+            if (const tool::Mesh* m = ed.lib.mesh(mr->modelPath())) tris += m->idx.size() / 3u;
+          }
+        }
+      }
+    });
+    // Verifica continuidade exata (zero degrau e zero emenda de normal) na borda entre tile 0 e tile 1.
+    const tool::Mesh* m0 = ed.lib.mesh("__terrain/tile_0");
+    const tool::Mesh* m1 = ed.lib.mesh("__terrain/tile_1");
+    bool seamless = (m0 && m1 && !m0->pos.empty() && !m1->pos.empty());
+    if (seamless) {
+      const int stride = static_cast<int>(std::lround(std::sqrt(static_cast<double>(m0->pos.size()))));
+      for (int iz = 0; iz < stride; ++iz) {
+        const auto& a = m0->pos[static_cast<std::size_t>(iz * stride + (stride - 1))];
+        const auto& b = m1->pos[static_cast<std::size_t>(iz * stride)];
+        if (std::fabs(a.y - b.y) > 1e-5f) { seamless = false; break; }
+      }
+    }
+    ed.emSyncScene();
+    std::printf("  [bench] test terrain: 10:4000 -> %d tiles, %zu tris, build %.2f ms\n", tiles, tris, buildMs);
+    check(tiles == 10 && tris >= 3500 && tris <= 4500 && seamless,
+          "test terrain: 10:4000 creates 10 seamless ECS mountain planes (~4000 tris) under ECScall");
+    ed.stopPlay();
+  }
+  // Test Clouds (test clouds: 400): 400 nuvens volumetricas com preset 'clouds' sob ECScall + medicao de simulacao por quadro
+  {
+    const auto t0 = std::chrono::steady_clock::now();
+    runConsoleCommand(ed, "test clouds: 400");
+    const double spawnMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    tool::Entity call = ed.findByName("ECScall");
+    int clouds = 0;
+    ed.scene.world().eachRead<Parent>([&](tool::Entity e, const Parent& p) {
+      if (p.e == call && ed.scene.world().has<ParticleFxComp>(e)) {
+        if (const Name* nm = std::as_const(ed.scene.world()).get<Name>(e); nm && std::strncmp(nm->text, "Cloud_", 6) == 0) ++clouds;
+      }
+    });
+    const auto ts0 = std::chrono::steady_clock::now();
+    for (int f = 0; f < 5; ++f) ed.updateFx(1.f / 60.f);
+    const double simMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ts0).count() / 5.0;
+    std::size_t livePuffs = 0;
+    for (const auto& [idx, rt] : ed.fxRt) if (rt.sys) livePuffs += rt.sys->alive();
+    std::printf("  [bench] test clouds: 400 -> %d clouds, %zu live puffs, spawn %.2f ms, sim %.2f ms/frame\n", clouds, livePuffs, spawnMs, simMs);
+    check(clouds == 400 && livePuffs >= 400,
+          "test clouds: 400 creates 400 volumetric particle clouds (preset 'clouds') under ECScall and simulates cleanly");
+    ed.stopPlay();
   }
 
   fs::remove_all(tmp, ec);

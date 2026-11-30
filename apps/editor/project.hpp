@@ -164,6 +164,18 @@ public:
     if (tint) *tint = tint_[rel];
     return lm->whole.get();
   }
+  // Registra uma malha procedural em memoria (ex.: tiles de terreno) para uso normal em MeshRenderer + EntityManager.
+  const tool::Mesh* registerProceduralMesh(const std::string& key, tool::Mesh m, tool::Vec3 tint = {0.42f, 0.56f, 0.34f}) {
+    ++serial_;
+    if (auto it = models_.find(key); it != models_.end()) { forget(*it->second); models_.erase(it); }
+    failed_.erase(key);
+    auto lm = std::make_unique<LoadedModel>();
+    lm->whole = std::make_unique<tool::Mesh>(std::move(m));
+    const tool::Mesh* raw = lm->whole.get();
+    tint_[key] = tint;
+    models_[key] = std::move(lm);
+    return raw;
+  }
   // Malha de um no: as partes dele juntas, no espaco do no (caixa envolvente e selecao). Null se o no nao tem partes.
   const tool::Mesh* nodeMesh(const std::string& rel, int node) {
     LoadedModel* lm = model(rel);

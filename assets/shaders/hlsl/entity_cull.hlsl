@@ -78,43 +78,92 @@ void EmResetCS(uint3 dtid : SV_DispatchThreadID) {
   Args.Store(t * 20u + 16u, 0u);
 }
 
+groupshared uint gsBucket;
+groupshared uint gsCount;
+groupshared uint gsBase;
+
 [numthreads(64, 1, 1)]
 void EmCullCS(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
-  uint i = (gid.y * 4096u + gid.x) * 64u + tid.x;   // dispatch 2D: x ate 4096 grupos, y o resto (suporta alem de 4 milhoes)
-  if (i >= Counts.x) return;
-  uint2 meta = MetaRO[i];
-  bool shadowMode = Counts.w != 0u;
-  uint reqFlags = shadowMode ? 3u : 1u;             // bit 0 = visivel, bit 1 = castShadow (EM3)
-  if ((meta.y & reqFlags) != reqFlags) return;
-  uint lid = (meta.y >> 8u) & 63u;                  // RenderLayer id (0..63) empacotada nos bits 8..13
-  bool layerVis = lid < 32u ? ((LayerMask.x & (1u << lid)) != 0u) : ((LayerMask.y & (1u << (lid - 32u))) != 0u);
-  if (!layerVis) return;
-  GroupData g = Groups[meta.x];
-  float3 c; float r;
-  uint lod = 0u;
-  if (WorldSphere(InstRO[i].world, g.sphere, c, r)) {
-    // Frustum: 6 planos na camera; 4 planos laterais na sombra (igual sphereInFrustumSides: caster atras do near ainda projeta).
-    int nPlanes = shadowMode ? 4 : 6;
-    for (int p = 0; p < nPlanes; ++p) {
-      float dist = dot(Planes[p].xyz, c) + Planes[p].w;
-      if (dist < -r - max(1e-5, r * 1e-5)) return;
-    }
-    float camDist = max(length(c - CamPos.xyz), 1e-3);
-    // Raio projetado em pixels (perspectiva: r * 0,5H*P11 / distancia; ortografica: r * H / alturaOrtografica).
-    float px = Counts.y != 0u ? r * Params.x : r * Params.x / camDist;
-    if (!shadowMode && px < Params.y) return;       // menor que o minimo: some na camera
-    if (shadowMode && px < max(Params.y, 1.5)) return; // sombra: pula casters sub-pixel (< 1.5 px na tela)
-    if (px < Params.w && g.info.z > 2u) lod = 2u;
-    else if (px < Params.z && g.info.z > 1u) lod = 1u;
-    // LOD Dissolve por distancia da RenderLayer (Entity Manager): simplifica faces (LOD0 -> LOD1 -> LOD2) sem apagar o objeto.
-    float4 ll = LayerLod[lid];
-    if (g.info.z > 1u) {
-      if (camDist >= ll.y && g.info.z > 2u) lod = max(lod, 2u);
-      else if (camDist >= ll.x) lod = max(lod, 1u);
-    }
-    if (shadowMode && g.info.z > 1u) lod = min(lod + 1u, g.info.z - 1u); // sombra: desloca 1 nivel de LOD (PCF suaviza)
+  if (tid.x == 0u) {
+    gsBucket = 0xFFFFFFFFu;
+    gsCount = 0u;
+    gsBase = 0u;
   }
-  uint slot = 0u;
-  Args.InterlockedAdd((meta.x * 3u + lod) * 20u + 4u, 1u, slot);
-  VisIdx[g.info.x + lod * g.info.y + slot] = i;
+  GroupMemoryBarrierWithGroupSync();
+
+  uint i = (gid.y * 4096u + gid.x) * 64u + tid.x;   // dispatch 2D: x ate 4096 grupos, y o resto (suporta alem de 4 milhoes)
+  bool visible = (i < Counts.x);
+  uint2 meta = uint2(0u, 0u);
+  GroupData g;
+  g.info = uint4(0u, 0u, 0u, 0u);
+  g.sphere = float4(0.0, 0.0, 0.0, 0.0);
+  g.lodIndices = uint4(0u, 0u, 0u, 0u);
+  g.lodFirst = uint4(0u, 0u, 0u, 0u);
+  g.lodBase = int4(0, 0, 0, 0);
+  uint lod = 0u;
+
+  if (visible) {
+    meta = MetaRO[i];
+    bool shadowMode = Counts.w != 0u;
+    uint reqFlags = shadowMode ? 3u : 1u;             // bit 0 = visivel, bit 1 = castShadow (EM3)
+    if ((meta.y & reqFlags) != reqFlags) visible = false;
+    if (visible) {
+      uint lid = (meta.y >> 8u) & 63u;                // RenderLayer id (0..63) empacotada nos bits 8..13
+      bool layerVis = lid < 32u ? ((LayerMask.x & (1u << lid)) != 0u) : ((LayerMask.y & (1u << (lid - 32u))) != 0u);
+      if (!layerVis) visible = false;
+      if (visible) {
+        g = Groups[meta.x];
+        float3 c; float r;
+        if (WorldSphere(InstRO[i].world, g.sphere, c, r)) {
+          // Frustum: 6 planos na camera; 4 planos laterais na sombra (igual sphereInFrustumSides: caster atras do near ainda projeta).
+          int nPlanes = shadowMode ? 4 : 6;
+          for (int p = 0; p < nPlanes; ++p) {
+            float dist = dot(Planes[p].xyz, c) + Planes[p].w;
+            if (dist < -r - max(1e-5, r * 1e-5)) { visible = false; break; }
+          }
+          if (visible) {
+            float camDist = max(length(c - CamPos.xyz), 1e-3);
+            // Raio projetado em pixels (perspectiva: r * 0,5H*P11 / distancia; ortografica: r * H / alturaOrtografica).
+            float px = Counts.y != 0u ? r * Params.x : r * Params.x / camDist;
+            if (!shadowMode && px < Params.y) visible = false;
+            else if (shadowMode && px < max(Params.y, 1.5)) visible = false;
+            if (visible) {
+              if (px < Params.w && g.info.z > 2u) lod = 2u;
+              else if (px < Params.z && g.info.z > 1u) lod = 1u;
+              // LOD Dissolve por distancia da RenderLayer (Entity Manager): simplifica faces (LOD0 -> LOD1 -> LOD2) sem apagar o objeto.
+              float4 ll = LayerLod[lid];
+              if (g.info.z > 1u) {
+                if (camDist >= ll.y && g.info.z > 2u) lod = max(lod, 2u);
+                else if (camDist >= ll.x) lod = max(lod, 1u);
+              }
+              if (shadowMode && g.info.z > 1u) lod = min(lod + 1u, g.info.z - 1u); // sombra: desloca 1 nivel de LOD (PCF suaviza)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Compactacao em groupshared (ate 64x menos InterlockedAdd globais em Args para grupos densos).
+  uint bucket = visible ? (meta.x * 3u + lod) : 0xFFFFFFFFu;
+  if (visible) InterlockedMin(gsBucket, bucket);
+  GroupMemoryBarrierWithGroupSync();
+
+  uint localSlot = 0u;
+  bool inPrimary = visible && (bucket == gsBucket);
+  if (inPrimary) InterlockedAdd(gsCount, 1u, localSlot);
+  GroupMemoryBarrierWithGroupSync();
+
+  if (tid.x == 0u && gsCount > 0u) {
+    Args.InterlockedAdd(gsBucket * 20u + 4u, gsCount, gsBase);
+  }
+  GroupMemoryBarrierWithGroupSync();
+
+  if (inPrimary) {
+    VisIdx[g.info.x + lod * g.info.y + gsBase + localSlot] = i;
+  } else if (visible) {
+    uint slot = 0u;
+    Args.InterlockedAdd(bucket * 20u + 4u, 1u, slot);
+    VisIdx[g.info.x + lod * g.info.y + slot] = i;
+  }
 }

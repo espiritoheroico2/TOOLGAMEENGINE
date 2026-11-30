@@ -116,7 +116,7 @@ inline bool Editor::emWantedByUser() {
 // Descarta o Entity Manager e todo o estado de sincronizacao (nova cena, nova GPU): a proxima sincronizacao recria tudo.
 inline void Editor::emReset() {
   gpu.setEntityManager(nullptr);
-  emStore_.reset(); emEntry_.clear(); emChunks_.clear(); emCpuList_.clear(); emShadowList_.clear();
+  emStore_.reset(); emEntry_.clear(); emChunks_.clear(); emCrowd_.clear(); emCpuList_.clear(); emShadowList_.clear();
   emKeyValid_ = false; emFailed_ = false; emPrevSelected_ = {};
 }
 

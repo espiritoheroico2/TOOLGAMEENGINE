@@ -326,3 +326,19 @@ TEST(ecs_change_tracking_parallel_marks_are_complete) {
   const bool ok = collectChanged<Pos>(w, c, got);
   CHECK(!ok || got.size() == 1000);                            // ou enumera tudo (sem duplicata) ou pede varredura completa
 }
+
+TEST(audit_ecs_renew_invalid_handle_no_alloc_and_nested_parallel) {
+  World w;
+  const u64 ep0 = w.structuralEpoch();
+  CHECK(w.renew(kNullHandle).isNull());
+  CHECK(w.renew(Entity{0xFFFFFFFEu, 123u}).isNull());   // MEM-01: nao tenta alocar 4 bilhoes de entradas
+  CHECK(w.structuralEpoch() == ep0);                    // nao suja structuralEpoch em falha
+  // JOB-01: parallelFor aninhado nao trava no mutex (executa serial no worker atual)
+  std::atomic<int> sum{0};
+  tool::parallelFor(64, 8, [&](std::size_t b, std::size_t e) {
+    for (std::size_t i = b; i < e; ++i) {
+      tool::parallelFor(16, 4, [&](std::size_t ib, std::size_t ie) { sum.fetch_add(static_cast<int>(ie - ib), std::memory_order_relaxed); });
+    }
+  });
+  CHECK(sum.load() == 64 * 16);
+}
