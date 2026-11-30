@@ -3433,7 +3433,7 @@ static int runEditorMain(int argc, char** argv) {
   std::unique_ptr<editor::coding::Panel> codingPanel;
   if (uiReady) {
     codingPanel = std::make_unique<editor::coding::Panel>(uiText, uiRenderer);
-    codingPanel->onShaderSaved = [&ed](const std::filesystem::path& p) {
+    codingPanel->onShaderSaved = [&ed](const fs::path& p) {
       if (ed.apiActive != 0 && ed.gpu.requestPbrHotReload()) {
         ed.statusLine = "Compiling shader in background: " + p.filename().string() + "...";
         tool::logInfo(ed.statusLine);
