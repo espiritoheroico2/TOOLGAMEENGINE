@@ -103,18 +103,18 @@ inline int runSelfTest(const std::string& samplesDir) {
     auto resolve = [&](const MeshRenderer& r) {
       tool::Material m{{r.color[0], r.color[1], r.color[2]}, r.roughness, r.metallic, r.castShadow, r.receiveShadow};
       m.opacity = r.opacity;
-      const material_asset::MaterialAsset* ma = r.material[0] ? ed.materials.find(root, r.material) : nullptr;
+      const material_asset::MaterialAsset* ma = r.materialId != 0 ? ed.materials.find(root, r.materialName()) : nullptr;
       if (ma) applyMaterialAsset(m, *ma);
       return m;
     };
-    std::snprintf(mr.material, sizeof mr.material, "%s", "SelfTestRed");
+    mr.setMaterialName("SelfTestRed");
     const tool::Material withMat = resolve(mr);
     check(std::fabs(withMat.albedo.x - 0.9f) < 1e-4f && std::fabs(withMat.albedo.y - 0.1f) < 1e-4f && std::fabs(withMat.roughness - 0.25f) < 1e-4f &&
           std::fabs(withMat.metallic - 0.75f) < 1e-4f && std::fabs(withMat.opacity - 0.5f) < 1e-4f, "material: the drawn Material uses the file values (albedo, roughness, metallic, alpha)");
-    mr.material[0] = 0;
+    mr.setMaterialName("");
     const tool::Material noMat = resolve(mr);
     check(std::fabs(noMat.albedo.x - mr.color[0]) < 1e-4f && std::fabs(noMat.opacity - 1.f) < 1e-4f, "material: without material the local fields are used");
-    std::snprintf(mr.material, sizeof mr.material, "%s", "NaoExiste");
+    mr.setMaterialName("NaoExiste");
     check(std::fabs(resolve(mr).albedo.x - mr.color[0]) < 1e-4f, "material: a missing material falls back to the local fields");
     std::string e2;
     check(material_asset::remove(material_asset::pathFor(root, "SelfTestRed"), e2), "material: temp file removed");
@@ -123,7 +123,7 @@ inline int runSelfTest(const std::string& samplesDir) {
     b.uvTiling[0] = 2.f; b.uvTiling[1] = 2.f; b.uvOffset[0] = 0.25f; b.normalMap = "Assets/n.png"; b.normalStrength = 5.f;
     b.alphaCutoff = 0.4f; b.doubleSided = true; b.blend = material_asset::Blend::Alpha;
     check(material_asset::save(root, b, merr), "material uv: saved");
-    MeshRenderer mr2; std::snprintf(mr2.material, sizeof mr2.material, "%s", "SelfTestUv");
+    MeshRenderer mr2; mr2.setMaterialName("SelfTestUv");
     const tool::Material uvm = resolve(mr2);
     const material_asset::MaterialAsset* got = ed.materials.find(root, "SelfTestUv");
     check(got && std::string(normalMapOf(got)) == "Assets/n.png", "material uv: normal map path is kept");
@@ -396,7 +396,7 @@ inline int runSelfTest(const std::string& samplesDir) {
   processImports(ed);
   check(fs::exists(tmp / "Assets" / "cubo.glb") && fs::exists(tmp / "Assets" / "tom.mp3"), "import copies files into Project/Assets");
   tool::Entity m = ed.makeModel("Assets/cubo.glb");
-  int drawable = 0; ed.scene.world().each<MeshRenderer>([&](tool::Entity, MeshRenderer& mr) { if (mr.shape == 3 && std::string(mr.model) == "Assets/cubo.glb") ++drawable; });
+  int drawable = 0; ed.scene.world().each<MeshRenderer>([&](tool::Entity, MeshRenderer& mr) { if (mr.shape == 3 && std::string(mr.modelPath()) == "Assets/cubo.glb") ++drawable; });
   check(ed.lib.mesh("Assets/cubo.glb") != nullptr && drawable >= 1 && ed.scene.world().alive(m), "glb model loads and becomes mesh objects (hierarchy)");
   check(ed.lib.mesh("Assets/caixa.fbx") != nullptr && ed.lib.mesh("Assets/piramide.gltf") != nullptr, "fbx and gltf models load");
   check(std::find(ed.sceneInfo.assets.begin(), ed.sceneInfo.assets.end(), "Assets/cubo.glb") != ed.sceneInfo.assets.end(), "model is assigned to the scene");
@@ -414,7 +414,7 @@ inline int runSelfTest(const std::string& samplesDir) {
   tool::Entity a = ed.makeAudio("Assets/bip.wav");
   ed.saveScene();
   check(renameAsset(ed, "Assets/cubo.glb", "caixa_azul.glb").empty(), "rename an asset");
-  int renamed = 0, stale = 0; ed.scene.world().each<MeshRenderer>([&](tool::Entity, MeshRenderer& mr) { if (std::string(mr.model) == "Assets/caixa_azul.glb") ++renamed; if (std::string(mr.model) == "Assets/cubo.glb") ++stale; });
+  int renamed = 0, stale = 0; ed.scene.world().each<MeshRenderer>([&](tool::Entity, MeshRenderer& mr) { if (std::string(mr.modelPath()) == "Assets/caixa_azul.glb") ++renamed; if (std::string(mr.modelPath()) == "Assets/cubo.glb") ++stale; });
   check(renamed >= 1 && stale == 0, "rename updates object references (every part of the hierarchy)");
   check(ed.lib.mesh("Assets/caixa_azul.glb") != nullptr && !fs::exists(tmp / "Assets" / "cubo.glb"), "renamed model loads from the new path");
   check(!renameAsset(ed, "Assets/caixa_azul.glb", "bad/name").empty(), "invalid new name is rejected");
@@ -1437,6 +1437,56 @@ inline int runSelfTest(const std::string& samplesDir) {
     ed.emSyncScene();
     check(ed.emStore_->size() == base, "incremental entity manager: back to the starting proxies after destroying the random scene");
     }
+  }
+
+  // RenderLayers + LOD Dissolve por camada + propagacao na hierarquia + mascara da camera
+  {
+    auto& reg = ed.projSettings.renderLayers;
+    reg.deleteAllLayers();
+    check(reg.layers.size() == 1 && reg.layers[0].id == 0 && reg.layers[0].name == "Default", "render layers: Default (id 0) is always first");
+    const std::uint32_t idChars = reg.createLayer("Characters");
+    const std::uint32_t idProps = reg.createLayer("Props");
+    check(idChars == 1 && idProps == 2 && reg.idByName("Characters") == 1 && reg.nameOf(2) == "Props", "render layers: lookup by name and id");
+    check(reg.createLayer("Characters") == 0, "render layers: duplicate name rejected");
+    check(!reg.deleteLayer(0), "render layers: Default (id 0) cannot be deleted");
+    check(reg.addLodStop(idChars) && reg.removeLodStop(idChars, 0), "render layers: LOD dissolve stops add/remove");
+    const tool::Json saved = reg.toJson();
+    RenderLayerRegistry loaded; loaded.fromJson(saved);
+    check(loaded.layers.size() == 3 && loaded.idByName("Props") == idProps, "render layers: JSON round-trip preserves layers and ids");
+    // Propagacao na hierarquia: pai -> filhos/netos; filho -> NAO muda o pai.
+    tool::Entity p = ed.make("RL_Parent"), c = ed.make("RL_Child"), gc = ed.make("RL_Grandchild");
+    ed.setParent(c, p); ed.setParent(gc, c);
+    check(ed.entityRenderLayer(p) == 0 && ed.entityRenderLayer(c) == 0, "render layers: new objects default to Default (0)");
+    ed.setEntityRenderLayer(p, idChars);
+    check(ed.entityRenderLayer(p) == idChars && ed.entityRenderLayer(c) == idChars && ed.entityRenderLayer(gc) == idChars,
+          "render layers: changing parent propagates to all descendants");
+    ed.setEntityRenderLayer(c, idProps);
+    check(ed.entityRenderLayer(p) == idChars && ed.entityRenderLayer(c) == idProps && ed.entityRenderLayer(gc) == idProps,
+          "render layers: changing child does not affect parent");
+    // Mascara da camera salva e carrega corretamente
+    tool::Entity camE = ed.make("RL_Cam");
+    CameraComp cc; cc.layerMask = (1ull << 0) | (1ull << idProps);
+    ed.scene.world().add<CameraComp>(camE, cc);
+    const tool::Json camJ = saveEntity(ed.scene, camE);
+    const tool::Entity camLoaded = loadEntity(ed.scene, camJ);
+    const CameraComp* cc2 = ed.scene.world().get<CameraComp>(camLoaded);
+    check(cc2 && cc2->layerMask == cc.layerMask, "render layers: CameraComp layerMask round-trip");
+    ed.destroy(camLoaded); ed.destroy(camE); ed.destroy(p);
+    reg.deleteAllLayers();
+    ed.sanitizeDeletedRenderLayers();
+  }
+  // test chunk: terreno de montanhas aleatorias com camada base y=0 garantida e desniveis multi-camada
+  {
+    VoxelChunk mc;
+    fillMountainTerrain(mc, 1, 1, 12345u);
+    bool baseSolid = true;
+    int maxH = 0;
+    for (int z = 0; z < kChunkSize; ++z)
+      for (int x = 0; x < kChunkSize; ++x) {
+        if (mc.at(x, 0, z) == 0) baseSolid = false;
+        for (int y = 0; y < kChunkSize; ++y) if (mc.at(x, y, z) != 0) maxH = std::max(maxH, y);
+      }
+    check(baseSolid && maxH >= 3, "test chunk: mountain terrain guarantees base ground layer y=0 and multi-layer elevation");
   }
 
   fs::remove_all(tmp, ec);

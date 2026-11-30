@@ -106,3 +106,32 @@ void OcclusionCullCS(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
   DrawArgs.InterlockedAdd(b.argsIndex * 20u + 4u, 1u, slot);
   DstInstances[b.first + slot] = inst;
 }
+
+// Entity Manager: segundo estagio (Hi-Z) sobre os indices visiveis do frustum (VisIn -> VisOut, ArgsIn -> DrawArgs).
+// Dispatch 2D: gid.y = grupo * 3 + lod, gid.x * 64 + tid.x = indice dentro da faixa (grupo, LOD).
+struct EmGroupData {
+  float4 sphere;
+  uint4 info;        // x = rangeStart, y = cap, z = lodCount
+  uint4 lodFirst;
+  uint4 lodIndices;
+  int4 lodBase;
+};
+StructuredBuffer<EmGroupData> EmGroups;
+StructuredBuffer<uint> VisIn;
+RWStructuredBuffer<uint> VisOut;
+
+[numthreads(64, 1, 1)]
+void EmOcclusionCullCS(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
+  uint gl = gid.y;
+  uint i = gid.x * 64u + tid.x;
+  uint visibleIn = ArgsIn.Load(gl * 20u + 4u);
+  if (i >= visibleIn) return;
+  uint g = gl / 3u, l = gl - g * 3u;
+  EmGroupData gd = EmGroups[g];
+  uint base = gd.info.x + l * gd.info.y;
+  uint instIdx = VisIn[base + i];
+  if (!OcclusionVisible(SrcInstances[instIdx].world, gd.sphere)) return;
+  uint slot = 0u;
+  DrawArgs.InterlockedAdd(gl * 20u + 4u, 1u, slot);
+  VisOut[base + slot] = instIdx;
+}

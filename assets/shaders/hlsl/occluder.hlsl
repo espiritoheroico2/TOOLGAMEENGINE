@@ -36,3 +36,21 @@ VSOut VSMain(VSIn i) {
 }
 
 float PSMain(VSOut i) : SV_Target { return i.depthView; }
+
+// Entity Manager: desenha oclusores direto do buffer persistente via VisIdx (indirecao do culling de frustum).
+StructuredBuffer<InstanceData> EmInstances : register(t1);
+StructuredBuffer<uint> VisIdx : register(t2);
+VSOut VSMainEm(VSIn i) {
+  VSOut o;
+  InstanceData inst = EmInstances[VisIdx[batchInfo.x + i.iid]];
+  float4x4 world = inst.world;
+  float3 c; float r;
+  bool ok = WorldSphere(world, sphere, c, r);
+  float dist = ok ? length(c - camPos.xyz) - r : 0.0;
+  bool cutout = (uint(inst.fogParams.w) & 1023u) != 0u;
+  bool occluder = ok && !cutout && dist > params.z && (r * params.x / dist) >= params.y;
+  float4 wp = mul(world, float4(i.pos, 1.0));
+  o.clip = occluder ? mul(viewProj, wp) : float4(2.0, 2.0, 2.0, 1.0);
+  o.depthView = -mul(view, wp).z;
+  return o;
+}

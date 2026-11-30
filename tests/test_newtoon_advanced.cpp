@@ -265,10 +265,11 @@ TEST(newtoon_incremental_prepare_keeps_bvh_consistent) {
 // fora e visto no passo seguinte.
 TEST(newtoon_external_moves_are_picked_up_by_incremental_prepare) {
   {
-    Mini s; const size_t plat = s.add({0, -20, 0}, ShapeType::Box, {5, 0.5f, 5}, 0.f);   // plataforma estatica longe
+    Mini s; s.w.enableExternalVerifyProbe = true;
+    const size_t plat = s.add({0, -20, 0}, ShapeType::Box, {5, 0.5f, 5}, 0.f);   // plataforma estatica longe
     const size_t ball = s.add({0, 6, 0}, ShapeType::Sphere, {}, 1.f, 0.5f);
     s.run(2);
-    s.t[plat].position = {0, 0, 0};   // teletransporte
+    s.t[plat].position = {0, 0, 0};   // teletransporte sem notificacao (exercita sonda de integridade)
     s.run(180);
     CHECK(s.t[ball].position.y > -0.5f && s.t[ball].position.y < 1.5f);   // pousou na plataforma em vez de cair para sempre
   }
@@ -340,4 +341,245 @@ TEST(newtoon_interpolation_with_incremental_previous_state) {
   CHECK(out.size() == s.t.size());
   CHECK(out[0].position.y == s.t[0].position.y);                               // estatico: igual
   CHECK(out[b].position.y > s.t[b].position.y && out[b].position.y < 5.f);     // entre o estado anterior (y=5) e o atual
+}
+
+// WS-02: Compactacao de memoria (SoA/AoSoA), contratos explicitos de tamanho/dt, sanitizacao NaN/Inf e Collider::enabled.
+TEST(newtoon_ws02_compaction_contracts_and_sanitization) {
+  CHECK(sizeof(Vec3) == 12);
+  CHECK(sizeof(SymMat3) == 24);
+  CHECK(sizeof(AABB) == 24);
+  CHECK(sizeof(Transform) == 40);
+  CHECK(sizeof(Rigidbody) <= 128);
+  CHECK(sizeof(Collider) <= 96);
+
+  // 1) Contrato explicito de tamanhos divergentes e dt invalido
+  {
+    std::vector<Transform> tf(3);
+    std::vector<Rigidbody> rb(2);
+    std::vector<Collider> col(3);
+    PhysicsWorld w;
+    CHECK(!w.Simulate(tf, rb, col, 1.f / 60.f));
+    CHECK(w.stats.contractError && !w.LastError().empty());
+    CHECK(!w.Rebuild(tf, rb, col));
+    CHECK(w.stats.contractError);
+
+    rb.resize(3);
+    CHECK(!w.Simulate(tf, rb, col, std::nanf("")));
+    CHECK(w.stats.contractError);
+    CHECK(!w.Simulate(tf, rb, col, -0.1f));
+    CHECK(w.stats.contractError);
+    CHECK(w.Simulate(tf, rb, col, 1.f / 60.f));
+    CHECK(!w.stats.contractError);
+  }
+
+  // 2) Sanitizacao de NaN/Inf sem contaminar corpos vizinhos nem a BVH4
+  {
+    Mini s;
+    s.add({0, -0.5f, 0}, ShapeType::Box, {20, 0.5f, 20}, 0.f);
+    const size_t okBody = s.add({-2, 2, 0}, ShapeType::Box, {0.5f, 0.5f, 0.5f}, 1.f);
+    const size_t badBody = s.add({2, 2, 0}, ShapeType::Sphere, {}, 1.f, 0.5f);
+    s.r[badBody].velocity = {std::nanf(""), std::numeric_limits<float>::infinity(), 0.f};
+    s.r[badBody].forceAccumulator = {0.f, std::nanf(""), 0.f};
+    CHECK(s.w.Simulate(s.t, s.r, s.c, 1.f / 60.f));
+    CHECK(s.w.stats.sanitizedBodies >= 1);
+    CHECK(s.t[badBody].position.IsFinite() && s.r[badBody].velocity.IsFinite());
+    CHECK(s.t[okBody].position.IsFinite());
+  }
+
+  // 3) Desativacao limpa via Collider::enabled = false (sem teletransportar para 1e7f)
+  {
+    Mini s;
+    s.add({0, -0.5f, 0}, ShapeType::Box, {20, 0.5f, 20}, 0.f);
+    const size_t blocker = s.add({0, 2.f, 0}, ShapeType::Box, {2.f, 0.5f, 2.f}, 0.f);
+    const size_t ball = s.add({0, 5.f, 0}, ShapeType::Sphere, {}, 1.f, 0.4f);
+    s.w.Rebuild(s.t, s.r, s.c);
+    CHECK(s.w.Raycast({0, 10.f, 0}, {0, -1.f, 0}, 20.f).entity == ball);
+    CHECK(s.w.Raycast({0, 3.5f, 0}, {0, -1.f, 0}, 20.f).entity == blocker);
+
+    // Desabilita o obstaculo no meio da simulacao: a bola deve atravessar ate o chao e o raycast nao deve ve-lo
+    s.c[blocker].enabled = false;
+    s.w.NotifyBodyChanged(static_cast<Entity>(blocker));
+    s.run(90);
+    CHECK(s.t[ball].position.y < 1.2f && s.t[ball].position.y > 0.2f);
+    CHECK(s.w.Raycast({0, 3.5f, 0}, {0, -1.f, 0}, 20.f).entity != blocker);
+  }
+
+  // 4) PhysicsBodyHandle igualdade e validade
+  {
+    PhysicsBodyHandle h0{}, h1{4, 1}, h2{4, 2};
+    CHECK(!h0.IsValid() && h1.IsValid());
+    CHECK(h1 != h2);
+  }
+}
+
+TEST(newtoon_ws03_activity_registry_and_ring_events) {
+  // 1) Registro explicito O(A+K+D) com enableExternalVerifyProbe = false: teleporte notificado e visto imediatamente
+  {
+    Mini s;
+    s.w.enableExternalVerifyProbe = false;
+    const size_t plat = s.add({0, -20, 0}, ShapeType::Box, {5, 0.5f, 5}, 0.f);
+    const size_t ball = s.add({0, 3, 0}, ShapeType::Sphere, {}, 1.f, 0.5f);
+    s.w.Rebuild(s.t, s.r, s.c);
+    CHECK(s.w.ActivityRegistry().awakeBodies.size() == 1);
+
+    s.t[plat].position = {0, 0, 0};
+    s.w.NotifyBodyDirty(static_cast<Entity>(plat));
+    s.run(180);
+    CHECK(s.t[ball].position.y > 0.4f && s.t[ball].position.y < 1.5f);
+    CHECK(s.r[ball].isSleeping);
+
+    // Proximo passo compacta awakeBodies -> 0 e entra em idle O(1)
+    s.run(2);
+    CHECK(s.w.ActivityRegistry().awakeBodies.empty());
+    CHECK(s.w.stats.idleSteps >= 1);
+
+    // Acorda explicitamente via NotifyBodyAwake e aplica impulso
+    s.r[ball].AddImpulse({0.f, 6.f, 0.f});
+    s.w.NotifyBodyAwake(static_cast<Entity>(ball));
+    s.run(10);
+    CHECK(s.t[ball].position.y > 1.2f);
+  }
+
+  // 2) EventRingBuffer: politica de overflow drop-oldest sem realocacao/memmove
+  {
+    Mini s;
+    s.w.enableExternalVerifyProbe = false;
+    s.w.SetEventCapacity(4);
+    s.add({0, -0.5f, 0}, ShapeType::Box, {20, 0.5f, 20}, 0.f);
+    for (int i = 0; i < 8; ++i) {
+      s.add({static_cast<float>(i) * 2.f, 0.6f, 0.f}, ShapeType::Sphere, {}, 1.f, 0.5f);
+    }
+    s.run(30);
+    CHECK(s.w.GetCollisionEvents().size() <= 4);
+    CHECK(s.w.GetCollisionEvents().dropped() > 0);
+    s.w.ClearEvents();
+    CHECK(s.w.GetCollisionEvents().empty());
+  }
+}
+
+TEST(newtoon_ws04_partitioned_bvh_and_topological_refit) {
+  // 1) RefitPartial topologico + garantia de profundidade da pilha BVH4
+  {
+    constexpr size_t N = 500;
+    std::vector<AABB> boxes(N);
+    std::vector<char> valid(N, 1);
+    for (size_t i = 0; i < N; ++i) {
+      const Vec3 c{static_cast<float>(i % 25) * 2.f, 0.f, static_cast<float>(i / 25) * 2.f};
+      boxes[i] = {c - Vec3{0.4f, 0.4f, 0.4f}, c + Vec3{0.4f, 0.4f, 0.4f}};
+    }
+    BVH4 bvhTopo, bvhFull;
+    bvhTopo.Build(boxes, valid);
+    bvhFull.Build(boxes, valid);
+    CHECK(bvhTopo.MaxDepth() >= 1 && 3 * bvhTopo.MaxDepth() + 1 <= BVH4::kStack);
+
+    std::vector<Entity> moved{0, 17, 123, 499};
+    for (Entity e : moved) {
+      boxes[e].min += Vec3{0.25f, 1.5f, -0.3f};
+      boxes[e].max += Vec3{0.25f, 1.5f, -0.3f};
+    }
+    CHECK(bvhTopo.RefitPartial(boxes, valid, moved));
+    CHECK(bvhFull.Refit(boxes, valid));
+    CHECK(bvhTopo.nodes.size() == bvhFull.nodes.size());
+    for (size_t i = 0; i < bvhTopo.nodes.size(); ++i) {
+      for (int k = 0; k < 4; ++k) {
+        CHECK(std::fabs(bvhTopo.nodes[i].minX[k] - bvhFull.nodes[i].minX[k]) < 1e-6f);
+        CHECK(std::fabs(bvhTopo.nodes[i].maxY[k] - bvhFull.nodes[i].maxY[k]) < 1e-6f);
+      }
+    }
+  }
+
+  // 2) Arvores particionadas (Static + Dynamic + Kinematic) + mudanca de mobilidade em runtime
+  {
+    Mini s;
+    s.add({0, -0.5f, 0}, ShapeType::Box, {30, 0.5f, 30}, 0.f);                     // static
+    const size_t dyn = s.add({0, 2.f, 0}, ShapeType::Sphere, {}, 1.f, 0.5f);      // dynamic
+    const size_t kin = s.add({4, 1.f, 0}, ShapeType::Box, {0.5f, 0.5f, 0.5f}, 0.f);
+    s.r[kin].isKinematic = true;
+    const size_t flip = s.add({-4, 3.f, 0}, ShapeType::Box, {0.5f, 0.5f, 0.5f}, 0.f); // nasce static
+    s.w.Rebuild(s.t, s.r, s.c);
+
+    // Raycast encontra todas as 3 arvores exatamente igual a forca bruta
+    RaycastFilter f;
+    for (float x : {0.f, 4.f, -4.f}) {
+      const RaycastHit a = s.w.Raycast({x, 10.f, 0.f}, {0, -1, 0}, 20.f, f);
+      const RaycastHit b = s.w.RaycastBruteForce({x, 10.f, 0.f}, {0, -1, 0}, 20.f, f);
+      CHECK(a.hit && b.hit && a.entity == b.entity && std::fabs(a.distance - b.distance) < 1e-4f);
+    }
+
+    // Promove `flip` de static para dynamic em runtime e verifica queda ate o chao
+    SetMassFromShape(s.r[flip], s.c[flip], 1.f);
+    s.r[flip].WakeUp();
+    s.w.NotifyBodyChanged(static_cast<Entity>(flip));
+    s.run(120);
+    CHECK(s.t[flip].position.y < 1.0f && s.t[flip].position.y > 0.3f);
+    CHECK(s.t[dyn].position.y < 1.0f && s.t[dyn].position.y > 0.3f);
+  }
+}
+
+TEST(newtoon_ws05_islands_simlod_and_mt_determinism) {
+  // 1) Ilhas independentes nao sao fundidas pelo chao estatico
+  {
+    Mini s;
+    s.add({0, -0.5f, 0}, ShapeType::Box, {100, 0.5f, 100}, 0.f);
+    for (int col = 0; col < 10; ++col) {
+      s.add({static_cast<float>(col) * 4.f, 0.49f, 0.f}, ShapeType::Box, {0.5f, 0.5f, 0.5f}, 1.f);
+      s.add({static_cast<float>(col) * 4.f, 1.48f, 0.f}, ShapeType::Box, {0.5f, 0.5f, 0.5f}, 1.f);
+    }
+    s.run(5);
+    CHECK(s.w.SolverIslands().size() == 10);
+  }
+
+  // 2) Simulation LOD: preserva velocidade em Dormant e retoma sem salto ao reentrar em Full
+  {
+    Mini s;
+    s.w.gravity = {0.f, 0.f, 0.f};
+    s.w.simLod.enabled = true;
+    s.w.simLod.focus = {0.f, 0.f, 0.f};
+    s.w.simLod.fullRadius = 10.f;
+    s.w.simLod.reducedRadius = 20.f;
+    s.w.simLod.proxyRadius = 30.f;
+    const size_t nearB = s.add({2.f, 0.f, 0.f}, ShapeType::Sphere, {}, 1.f, 0.5f);
+    const size_t dormB = s.add({100.f, 0.f, 0.f}, ShapeType::Sphere, {}, 1.f, 0.5f);
+    s.r[nearB].linearDamping = 0.f; s.r[nearB].velocity = {2.f, 0.f, 0.f};
+    s.r[dormB].linearDamping = 0.f; s.r[dormB].velocity = {3.f, 0.f, 0.f};
+    s.w.Rebuild(s.t, s.r, s.c);
+
+    s.run(30);
+    CHECK(s.t[nearB].position.x > 2.5f);
+    CHECK(std::fabs(s.t[dormB].position.x - 100.f) < 1e-5f);
+    CHECK(std::fabs(s.r[dormB].velocity.x - 3.f) < 1e-5f);  // velocidade preservada em Dormant
+
+    // Move foco para perto de dormB: deve retomar o movimento com a velocidade preservada
+    s.w.simLod.focus = {100.f, 0.f, 0.f};
+    s.run(30);
+    CHECK(s.t[dormB].position.x > 101.0f);
+  }
+
+  // 3) Determinismo multi-thread com 1, 2, 4 e 8 workers (secao 7.1)
+  {
+    struct PoolGuard {
+      ~PoolGuard() { tool::ParallelPool::get().setMaxActiveThreads(0); }
+    } guard;
+
+    auto runWithThreads = [](size_t maxT) {
+      tool::ParallelPool::get().setMaxActiveThreads(maxT);
+      Mini s;
+      s.add({0, -0.5f, 0}, ShapeType::Box, {50, 0.5f, 50}, 0.f);
+      for (int i = 0; i < 32; ++i) {
+        s.add({static_cast<float>(i % 8) * 1.6f, 0.6f + static_cast<float>(i / 8) * 1.05f, 0.f},
+              ShapeType::Box, {0.5f, 0.5f, 0.5f}, 1.f);
+      }
+      s.run(60);
+      return s.t;
+    };
+
+    const auto ref = runWithThreads(1);
+    for (size_t tCount : {size_t{2}, size_t{4}, size_t{8}}) {
+      const auto cur = runWithThreads(tCount);
+      CHECK(cur.size() == ref.size());
+      for (size_t i = 0; i < ref.size(); ++i) {
+        CHECK((cur[i].position - ref[i].position).SqrMagnitude() < 1e-8f);
+      }
+    }
+  }
 }

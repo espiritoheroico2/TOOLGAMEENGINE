@@ -31,6 +31,7 @@
 #include "drag_number.hpp"
 
 #include "components.hpp"
+#include "render_layers.hpp"
 #include "canvas_elems_model.hpp"
 #include "framed_window.hpp"
 #include "i18n.hpp"
@@ -117,6 +118,8 @@ struct Context {
     AudioSource* audio = nullptr;
     EntityManagerTag* emTag = nullptr;   // ajustes do Entity Manager (nullptr: o objeto nao e o Entity Manager)
     std::string emStatus;                // resumo do estado do Entity Manager (proxies, grupos, caminho em uso)
+    RenderLayerRegistry* renderLayers = nullptr;   // camadas do projeto (project.json)
+    std::uint32_t entityLayerId = 0;               // RenderLayer atual do objeto selecionado
     std::vector<std::string> tagNames;   // todas as tags da cena (indice = id da tag)
     std::vector<bool> tagOn;             // quais o objeto tem
     std::vector<bool> tagBuiltin;        // tags embutidas: nao podem ser renomeadas
@@ -183,6 +186,8 @@ struct Hooks {
     std::function<std::vector<std::string>()> materialNames;       // materiais do projeto (<projeto>/Materials)
     std::function<int(const std::string&)> materialFlags;          // 1 = nao encontrado, 2 = mistura aditiva, 4 = shader unlit
     std::function<void()> materialFromObject;                      // "Create from object": salva os campos do MeshRenderer como material e o atribui
+    std::function<void(std::uint32_t)> setRenderLayer;             // define a RenderLayer do objeto e propaga para filhos
+    std::function<void()> saveRenderLayers;                        // grava project.json e limpa camadas removidas nos objetos
 };
 
 // Metricas do painel, em pixels logicos.
@@ -693,6 +698,26 @@ class InspectorPanel {
         canvas_.addText(x + 8.f, y_ + 5.f, text, Metrics::kFont, theme_.text, w - 12.f);   // rotulo: canvas do quadro
     }
 
+    // Lista de assets do tipo dado usando getter/setter de string internada (MeshRenderer compacto).
+    void assetRowStr(const char* text, editor::AssetKind kind, const char* cur, std::function<void(const std::string&)> set) {
+        std::vector<std::string> options{T("(none)")};
+        std::size_t selected = 0;
+        for (const std::string& rel : hooks_.assets(kind)) {
+            if (rel == cur) selected = options.size();
+            options.push_back(rel);
+        }
+        if (cur[0] && selected == 0) {
+            options.push_back(cur);
+            selected = options.size() - 1;
+        }
+        const std::vector<std::string> list = options;
+        drop(text, std::move(options), selected, [this, kind, set = std::move(set), list](std::size_t i) {
+            const std::string chosen = i == 0 || i >= list.size() ? std::string() : list[i];
+            set(chosen);
+            hooks_.assetChosen(kind, chosen);
+        });
+    }
+
     // Lista de assets do tipo dado. "(none)" limpa o campo; escolher grava o nome no buffer e passa pelo hook.
     void assetRow(const char* text, editor::AssetKind kind, char* buf, std::size_t cap) {
         std::vector<std::string> options{T("(none)")};
@@ -746,6 +771,21 @@ class InspectorPanel {
                         theme_.textDim, width_ - 2.f * Metrics::kPad);
         y_ += Metrics::kRowH - 4.f;
         if (ctx_.name) textRow(T("Name"), ctx_.name->text, sizeof ctx_.name->text);
+        if (ctx_.renderLayers && !ctx_.renderLayers->layers.empty()) {
+            std::vector<std::string> opts;
+            opts.reserve(ctx_.renderLayers->layers.size());
+            std::size_t curIdx = 0;
+            for (std::size_t i = 0; i < ctx_.renderLayers->layers.size(); ++i) {
+                const auto& l = ctx_.renderLayers->layers[i];
+                opts.push_back(l.name + " (id " + std::to_string(l.id) + ")");
+                if (l.id == ctx_.entityLayerId) curIdx = i;
+            }
+            drop(T("Render Layer"), std::move(opts), curIdx, [this](std::size_t idx) {
+                if (ctx_.renderLayers && idx < ctx_.renderLayers->layers.size() && hooks_.setRenderLayer) {
+                    hooks_.setRenderLayer(ctx_.renderLayers->layers[idx].id);
+                }
+            });
+        }
         check(T("Active"), ctx_.active, [this](bool on) { hooks_.setActive(on); });
         // Travado: o checkbox funciona mesmo com o resto do bloco so de leitura.
         tipRow(T("Locked (editor only)"));   // dica da linha
@@ -773,22 +813,22 @@ class InspectorPanel {
     void materialRows(MeshRenderer& m) {
         std::vector<std::string> options{T("(none)")};
         std::size_t selected = 0;
+        const char* curMat = m.materialName();
         if (hooks_.materialNames) for (const std::string& n : hooks_.materialNames()) {
-            if (n == m.material) selected = options.size();
+            if (n == curMat) selected = options.size();
             options.push_back(n);
         }
-        if (m.material[0] && selected == 0) { options.push_back(m.material); selected = options.size() - 1; }   // material que sumiu: mostra o nome
+        if (curMat[0] && selected == 0) { options.push_back(curMat); selected = options.size() - 1; }   // material que sumiu: mostra o nome
         const std::vector<std::string> list = options;
-        char* buf = m.material; const std::size_t cap = sizeof m.material;
-        drop(T("Material"), std::move(options), selected, [buf, cap, list](std::size_t i) {
-            std::snprintf(buf, cap, "%s", i == 0 || i >= list.size() ? "" : list[i].c_str());
+        drop(T("Material"), std::move(options), selected, [&m, list](std::size_t i) {
+            m.setMaterialName(i == 0 || i >= list.size() ? std::string() : list[i]);
         });
         button(ctrlX_, T("Create from object"), [this] { if (hooks_.materialFromObject) hooks_.materialFromObject(); }, Metrics::kButtonW + 30.f);
         tipKey_ = "Clear material";   // "Clear" tambem existe no Voxel: id proprio da dica
-        button(ctrlX_ + Metrics::kButtonW + 36.f, T("Clear"), [&m] { m.material[0] = 0; }, 60.f);
+        button(ctrlX_ + Metrics::kButtonW + 36.f, T("Clear"), [&m] { m.setMaterialName(""); }, 60.f);
         nextRow();
-        if (!m.material[0]) return;
-        const int flags = hooks_.materialFlags ? hooks_.materialFlags(m.material) : 0;
+        if (m.materialId == 0) return;
+        const int flags = hooks_.materialFlags ? hooks_.materialFlags(m.materialName()) : 0;
         auto note = [&](const char* key) {
             canvas_.addText(ctrlX_, y_ + 2.f, T(key), Metrics::kSmallFont, theme_.textDim, ctrlW_);
             nextRow();
@@ -804,8 +844,8 @@ class InspectorPanel {
     void advancedMaterialRows(MeshRenderer& m, bool hasMat) {
         const bool prevDisabled = disabled_;
         disabled_ = prevDisabled || hasMat;   // todos os controles abaixo ficam cinzas com material
-        assetRow(T("Normal map"), editor::AssetKind::Image, m.normalMap, sizeof m.normalMap);
-        slider(T("Normal strength"), &m.normalStrength, {0.f, 2.f}, m.normalMap[0] != 0);
+        assetRowStr(T("Normal map"), editor::AssetKind::Image, m.normalMapPath(), [&m](const std::string& s) { m.setNormalMapPath(s); });
+        slider(T("Normal strength"), &m.normalStrength, {0.f, 2.f}, m.normalMapId != 0);
         // Tiling (> 0) e offset: dois campos numericos por linha (U e V).
         const float cell = (ctrlW_ - Metrics::kGap) / 2.f;
         label(y_, T("UV tiling"));
@@ -830,15 +870,15 @@ class InspectorPanel {
         drop(T("Shape"), tr({"Cube", "Sphere", "Plane", "Model", "Cylinder", "Cone", "Capsule", "Wheel", "Triangle prism", "Hexagon prism"}),
              static_cast<std::size_t>(std::clamp(m.shape, 0, 9)), [&m](std::size_t i) { m.shape = static_cast<int>(i); });
         if (m.shape == 3) {
-            assetRow(T("Model file"), editor::AssetKind::Model, m.model, sizeof m.model);
-            if (!m.model[0]) {
+            assetRowStr(T("Model file"), editor::AssetKind::Model, m.modelPath(), [&m](const std::string& s) { m.setModelPath(s); });
+            if (m.modelId == 0) {
                 canvas_.addText(ctrlX_, y_ + 2.f, T("Import a .glb/.gltf/.fbx in Assets and pick it here."), Metrics::kSmallFont, theme_.textDim, ctrlW_);
                 nextRow();
             }
         }
-        assetRow(T("Texture"), editor::AssetKind::Image, m.texture, sizeof m.texture);
+        assetRowStr(T("Texture"), editor::AssetKind::Image, m.texturePath(), [&m](const std::string& s) { m.setTexturePath(s); });
         materialRows(m);
-        const bool hasMat = m.material[0] != 0;   // com material, cor/rugosidade/metalico/opacidade vem dele
+        const bool hasMat = m.materialId != 0;   // com material, cor/rugosidade/metalico/opacidade vem dele
         if (m.shape == 3 && m.node >= 0) {
             canvas_.addText(innerX_, y_, T("Imported node. Each part keeps its file material unless you override it below."), Metrics::kSmallFont,
                             theme_.textDim, width_ - innerX_ - Metrics::kPad);
@@ -967,8 +1007,40 @@ class InspectorPanel {
         }
         checkField(T("Sound ear (audio listener)"), &c.soundEar);
         if (c.soundEar) slider(T("Master volume"), &c.earVolume, {0.f, 2.f});
+        cameraRenderLayers(c);
         postFx(c.post);
         endSection();
+    }
+
+    // RenderLayersGroups da camera: lista recolhivel de toggles definindo quais camadas esta camera enxerga.
+    void cameraRenderLayers(CameraComp& c) {
+        if (!ctx_.renderLayers || ctx_.renderLayers->layers.empty()) return;
+        const float top = y_;
+        const float w = width_ - innerX_ - Metrics::kPad;
+        tipAt(rect(innerX_, y_, w, Metrics::kRowH), T("RenderLayersGroups"));
+        Control& h = add(Kind::Header, rect(innerX_, y_, w, Metrics::kRowH), nextKey());
+        h.disabled = false;
+        h.onClick = [this] { camLayersOpen_ = !camLayersOpen_; };
+        canvas_.addSolid(innerX_, y_, w, Metrics::kRowH, headerColor_, Metrics::kZFill);
+        canvas_.addText(innerX_ + 8.f, y_ + 5.f, T("RenderLayersGroups"), Metrics::kFont, headingColor_, w - 30.f);
+        canvas_.addText(innerX_ + w - 12.f, y_ + 4.f, camLayersOpen_ ? "-" : "+", Metrics::kFont + 1.f, theme_.textDim, 12.f);
+        y_ += Metrics::kRowH + Metrics::kGap;
+        if (camLayersOpen_) {
+            canvas_.addText(innerX_ + 6.f, y_ + 3.f, T("Layers rendered by this camera"), Metrics::kSmallFont, theme_.textDim, w - 12.f);
+            y_ += Metrics::kRowH - 4.f;
+            for (const auto& l : ctx_.renderLayers->layers) {
+                if (l.id >= kMaxRenderLayers) continue;
+                const std::uint64_t bit = 1ull << l.id;
+                const bool on = (c.layerMask & bit) != 0;
+                const std::string lbl = l.name + " (id " + std::to_string(l.id) + ")";
+                check(lbl.c_str(), on, [&c, bit](bool v) {
+                    if (v) c.layerMask |= bit;
+                    else c.layerMask &= ~bit;
+                });
+            }
+        }
+        frames_.push_back(rect(innerX_ - 4.f, top, w + 8.f, y_ - top));
+        y_ += Metrics::kGap;
     }
 
     // Pos-processamento da camera: um subgrupo com o proprio cabecalho (estado no modelo, fechado no inicio).
@@ -1777,15 +1849,142 @@ class InspectorPanel {
         nextRow();
     }
 
-    // Secao Entity Manager (docs/planos/40): liga o caminho de GPU e ajusta tamanho minimo e LOD por tamanho na tela.
-    // O estado (proxies, grupos, caminho em uso) vem pronto em ctx_.emStatus. TOOL_EM=0 desliga o caminho de GPU sem mexer na cena.
+    // Secao Entity Manager: GPU-driven rendering, gerenciamento de RenderLayers e LOD Dissolve por camada/distancia.
     void entityManagerSection() {
         EntityManagerTag& em = *ctx_.emTag;
         if (!beginSection(im::Section::EntityManager, T("Entity Manager (GPU scene)"))) return;
         checkField(T("GPU-driven rendering"), &em.gpuDriven);
-        slider(T("Min size (px radius)"), &em.minPixels, {0.f, 8.f});
-        slider(T("LOD1 below (px radius)"), &em.lodPixels1, {0.f, 200.f});
-        slider(T("LOD2 below (px radius)"), &em.lodPixels2, {0.f, 100.f});
+
+        if (ctx_.renderLayers) {
+            RenderLayerRegistry& reg = *ctx_.renderLayers;
+            const float fullW = width_ - innerX_ - Metrics::kPad;
+            const auto saveLayers = [this] { if (hooks_.saveRenderLayers) hooks_.saveRenderLayers(); };
+
+            // --- Bloco 1: Gerenciamento de RenderLayers (nome + id + delete / create / delete all) ---
+            {
+                const float top = y_;
+                canvas_.addSolid(innerX_, y_, fullW, Metrics::kRowH, headerColor_, Metrics::kZFill);
+                canvas_.addText(innerX_ + 8.f, y_ + 5.f, T("Render Layers"), Metrics::kFont, headingColor_, fullW - 16.f);
+                y_ += Metrics::kRowH + Metrics::kGap;
+
+                const float delW = 58.f;
+                for (std::size_t i = 0; i < reg.layers.size(); ++i) {
+                    const RenderLayerDef& l = reg.layers[i];
+                    const std::uint32_t lid = l.id;
+                    const std::string line = "Layer: " + l.name + "   [id " + std::to_string(lid) + "]";
+                    canvas_.addText(innerX_ + 6.f, y_ + 5.f, line.c_str(), Metrics::kFont, theme_.text, fullW - delW - 14.f);
+                    if (lid != kDefaultRenderLayerId) {
+                        button(innerX_ + fullW - delW, T("Delete"), [this, &reg, lid, saveLayers] {
+                            if (reg.deleteLayer(lid)) { layerMsg_.clear(); saveLayers(); }
+                        }, delW);
+                    } else {
+                        canvas_.addText(innerX_ + fullW - delW + 6.f, y_ + 5.f, T("default"), Metrics::kSmallFont, theme_.textDim, delW - 6.f);
+                    }
+                    nextRow();
+                }
+
+                // Campo de nome + Create new layer
+                const float addW = 112.f;
+                const float inputW = std::max(60.f, fullW - addW - Metrics::kGap);
+                Control& tf = add(Kind::Text, rect(innerX_, y_, inputW, Metrics::kRowH), nextKey());
+                tf.text = newLayerBuf_;
+                tf.setText = [this](const std::string& s) { std::snprintf(newLayerBuf_, sizeof newLayerBuf_, "%s", s.c_str()); };
+                if (!editing(tf.key)) {
+                    canvas_.addSolid(innerX_, y_, inputW, Metrics::kRowH, fieldColor_, Metrics::kZField);
+                    const bool empty = newLayerBuf_[0] == '\0';
+                    canvas_.addText(innerX_ + 6.f, y_ + 5.f, empty ? T("New layer name...") : newLayerBuf_, Metrics::kFont,
+                                    empty ? theme_.textDim : theme_.text, inputW - 10.f);
+                }
+                button(innerX_ + inputW + Metrics::kGap, T("Create new layer"), [this, &reg, saveLayers] {
+                    const std::uint32_t nid = reg.createLayer(newLayerBuf_);
+                    if (nid != 0) {
+                        newLayerBuf_[0] = '\0';
+                        layerMsg_.clear();
+                        lodLayerOpen_[nid] = true;
+                        saveLayers();
+                    } else {
+                        layerMsg_ = std::string(T("Could not create layer (duplicate name or limit of 64)."));
+                    }
+                }, addW);
+                nextRow();
+
+                if (reg.layers.size() > 1) {
+                    button(innerX_, T("Delete all layers"), [this, &reg, saveLayers] {
+                        reg.deleteAllLayers();
+                        layerMsg_.clear();
+                        saveLayers();
+                    }, 124.f);
+                    nextRow();
+                }
+                if (!layerMsg_.empty()) {
+                    canvas_.addText(innerX_ + 6.f, y_ + 4.f, layerMsg_.c_str(), Metrics::kSmallFont, warnColor_, fullW - 12.f);
+                    nextRow();
+                }
+                frames_.push_back(rect(innerX_ - 4.f, top, fullW + 8.f, y_ - top));
+                y_ += Metrics::kGap + 2.f;
+            }
+
+            // --- Bloco 2: LOD DISSOLVE por camada (cards recolhiveis com slider de distancia + textbox % + delete) ---
+            canvas_.addText(innerX_ + 2.f, y_ + 4.f, T("LOD DISSOLVE"), Metrics::kFont, headingColor_, fullW - 4.f);
+            nextRow();
+
+            for (std::size_t li = 0; li < reg.layers.size(); ++li) {
+                RenderLayerDef& l = reg.layers[li];
+                const std::uint32_t lid = l.id;
+                if (lodLayerOpen_.find(lid) == lodLayerOpen_.end()) lodLayerOpen_[lid] = (lid == kDefaultRenderLayerId);
+                const bool open = lodLayerOpen_[lid];
+                const float top = y_;
+
+                const std::string title = "Layer: " + l.name + "  (id " + std::to_string(lid) + ")";
+                Control& h = add(Kind::Header, rect(innerX_, y_, fullW, Metrics::kRowH), nextKey());
+                h.disabled = false;
+                h.onClick = [this, lid] { lodLayerOpen_[lid] = !lodLayerOpen_[lid]; };
+                canvas_.addSolid(innerX_, y_, fullW, Metrics::kRowH, headerColor_, Metrics::kZFill);
+                canvas_.addText(innerX_ + 8.f, y_ + 5.f, title.c_str(), Metrics::kFont, headingColor_, fullW - 30.f);
+                canvas_.addText(innerX_ + fullW - 12.f, y_ + 4.f, open ? "-" : "+", Metrics::kFont + 1.f, theme_.textDim, 12.f);
+                y_ += Metrics::kRowH + Metrics::kGap;
+
+                if (open) {
+                    canvas_.addText(innerX_ + 6.f, y_ + 3.f, T("LOD Dissolve faces per distance:"), Metrics::kSmallFont, theme_.textDim, fullW - 12.f);
+                    y_ += Metrics::kRowH - 4.f;
+
+                    const float distW = 44.f, pctLblW = 48.f, pctW = 46.f, delW = 24.f;
+                    const float sliderW = std::max(44.f, fullW - distW - pctLblW - pctW - delW - 4.f * Metrics::kGap);
+                    for (std::size_t si = 0; si < l.lodStops.size(); ++si) {
+                        LodDissolveStop& st = l.lodStops[si];
+                        float rx = innerX_;
+                        // [30m] valor da distancia
+                        canvas_.addSolid(rx, y_, distW, Metrics::kRowH, fieldColor_, Metrics::kZField);
+                        canvas_.addText(rx + 4.f, y_ + 5.f, F("%.0fm", static_cast<double>(st.distance)), Metrics::kSmallFont + 1.f, theme_.text, distW - 6.f);
+                        rx += distW + Metrics::kGap;
+                        // Slider de distancia (0..500m)
+                        Control& sl = add(Kind::Slider, rect(rx, y_, sliderW, Metrics::kRowH), nextKey());
+                        sl.value = st.distance;
+                        sl.range = {0.f, 500.f};
+                        sl.setF = [&st, saveLayers](float v) { st.distance = std::clamp(v, 0.f, 2000.f); saveLayers(); };
+                        rx += sliderW + Metrics::kGap;
+                        // Rotulo "dissolve"
+                        canvas_.addText(rx, y_ + 5.f, "dissolve", Metrics::kSmallFont, theme_.textDim, pctLblW);
+                        rx += pctLblW + Metrics::kGap;
+                        // Textbox numerica de % dissolve (0..100%)
+                        numberCell(rx, pctW, 0, &st.dissolvePct, 0, {0.f, 100.f}, saveLayers);
+                        rx += pctW + Metrics::kGap;
+                        // Botao [X] deletar parada
+                        button(rx, "X", [&reg, lid, si, saveLayers] {
+                            if (reg.removeLodStop(lid, si)) saveLayers();
+                        }, delW);
+                        nextRow();
+                    }
+                    button(innerX_, T("+ Add distance"), [&reg, lid, saveLayers] {
+                        if (reg.addLodStop(lid)) saveLayers();
+                    }, 106.f);
+                    nextRow();
+                }
+                frames_.push_back(rect(innerX_ - 4.f, top, fullW + 8.f, y_ - top));
+                y_ += Metrics::kGap;
+            }
+        }
+
         if (!ctx_.emStatus.empty()) {
             canvas_.addText(innerX_, y_ + 5.f, ctx_.emStatus.c_str(), Metrics::kSmallFont + 1.f, theme_.textDim, width_ - innerX_ - Metrics::kPad);
             nextRow();
@@ -2280,6 +2479,10 @@ class InspectorPanel {
     bool renameFocus_ = false;
     int lastTagClick_ = -1;
     std::uint32_t lastTagClickMs_ = 0;
+    bool camLayersOpen_ = false;
+    std::unordered_map<std::uint32_t, bool> lodLayerOpen_;
+    char newLayerBuf_[40] = "";
+    std::string layerMsg_;
 
     color_popup::ColorPopup popup_{canvas_, overlay_};
 

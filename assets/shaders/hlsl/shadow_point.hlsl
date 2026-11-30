@@ -14,3 +14,15 @@ VSOut VSMain(float3 pos : ATTRIB0, uint iid : SV_InstanceID) {
   return o;
 }
 float PSMain(VSOut i) : SV_Target { return i.depth; }
+
+// Entity Manager (EM3): sombra pontual/spot indireta lendo do buffer persistente via VisIdx.
+struct EmInstanceData { float4x4 world; float4 baseColor; float4 mat; float4 texInfo; float4 emissive; float4 fogColor; float4 fogParams; };
+StructuredBuffer<EmInstanceData> EmInstances : register(t1);
+StructuredBuffer<uint> VisIdx : register(t2);
+VSOut VSMainEm(float3 pos : ATTRIB0, uint iid : SV_InstanceID) {
+  VSOut o;
+  float4x4 world = EmInstances[VisIdx[batchInfo.x + iid]].world;
+  o.clip = mul(lightViewProj, mul(world, float4(pos, 1.0)));
+  o.depth = o.clip.w;
+  return o;
+}

@@ -68,6 +68,12 @@ public:
   static ParallelPool& get() { static ParallelPool p; return p; }
   // Numero de threads que trabalham em um parallelFor (workers + thread chamadora).
   size_t threads() const { return workers_.size() + 1; }
+  // Limita temporariamente o numero de threads ativas (0 = todas; 1/2/4/8 para testes de determinismo multi-thread).
+  void setMaxActiveThreads(size_t n) noexcept { maxActiveThreads_.store(n, std::memory_order_release); }
+  size_t activeThreads() const noexcept {
+    const size_t cap = maxActiveThreads_.load(std::memory_order_acquire);
+    return cap == 0 ? threads() : std::min(threads(), cap);
+  }
 
   // Divide [0, n) em blocos e executa fn(begin, end) em paralelo. Abaixo de `grain` roda tudo na thread chamadora.
   // Nao chame run/parallelFor de dentro de fn: a chamada aninhada espera o pool e trava.
@@ -76,8 +82,9 @@ public:
     if (n == 0) return;
     const size_t safeGrain = std::max<size_t>(1, grain);
     const size_t maxChunks = n / safeGrain + (n % safeGrain != 0 ? 1 : 0);   // ceil(n / grain), sem overflow em n perto do maximo
-    const size_t chunks = std::min(threads() * kOversub, maxChunks);
-    if (threads() == 1 || chunks <= 1) { fn(size_t{0}, n); return; }
+    const size_t effThreads = activeThreads();
+    const size_t chunks = std::min(effThreads * kOversub, maxChunks);
+    if (effThreads <= 1 || chunks <= 1) { fn(size_t{0}, n); return; }
     std::lock_guard<std::mutex> serial(callM_); // uma chamada por vez (o editor chama so da thread principal)
     const size_t per = (n + chunks - 1) / chunks;
     std::function<void(size_t)> body = [&](size_t c) {
@@ -129,7 +136,7 @@ private:
   ParallelPool() {
     const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
     const unsigned n = std::min(hw, kMaxThreads) - 1;
-    for (unsigned i = 0; i < n; ++i) workers_.emplace_back([this] { loop(); });
+    for (unsigned i = 0; i < n; ++i) workers_.emplace_back([this, i] { loop(i); });
   }
 
   // Reivindica blocos do job aberto ate acabarem. Uma excecao de bloco e guardada e o job segue, para todos terminarem antes do relancamento.
@@ -150,16 +157,18 @@ private:
   }
 
   // Laco de cada worker: entra em cada epoca aberta uma vez, ajuda a drena-la; sem trabalho, gira kSpin e dorme.
-  void loop() {
+  void loop(unsigned workerIdx) {
     std::uint64_t lastEpoch = 0;   // ultima epoca aberta em que este worker entrou
     for (;;) {
       if (stop_.load(std::memory_order_acquire)) return;
       const std::uint64_t e = epoch_.load(std::memory_order_acquire);
       if ((e & 1u) && e != lastEpoch) {
         lastEpoch = e;
-        active_.fetch_add(1, std::memory_order_seq_cst);
-        if (epoch_.load(std::memory_order_seq_cst) == e) drain();   // epoca ainda aberta: o slot e valido
-        active_.fetch_sub(1, std::memory_order_seq_cst);
+        if (static_cast<size_t>(workerIdx) + 1 < activeThreads()) {
+          active_.fetch_add(1, std::memory_order_seq_cst);
+          if (epoch_.load(std::memory_order_seq_cst) == e) drain();   // epoca ainda aberta: o slot e valido
+          active_.fetch_sub(1, std::memory_order_seq_cst);
+        }
         continue;
       }
       // Sem job novo: em rajada, gira um pouco esperando a proxima epoca; depois (ou fora de rajada) dorme.
@@ -186,6 +195,7 @@ private:
   std::atomic<unsigned> sleepers_{0};            // workers dormindo (ou indo dormir) no cv_
   std::atomic<bool> stop_{false};
   std::atomic<bool> burst_{false};               // a chamada atual veio logo depois da anterior (workers podem girar)
+  std::atomic<size_t> maxActiveThreads_{0};      // 0 = usa todas as threads; >0 limita (ex.: determinismo 1/2/4/8)
   std::chrono::steady_clock::time_point lastEnd_{};    // (callM_) quando a ultima chamada terminou
   unsigned burstLen_ = 0;                        // (callM_) chamadas seguidas com intervalo curto
 };

@@ -757,6 +757,8 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   c.active = !w.has<ed_::Inactive>(e);
   c.locked = w.has<ed_::Locked>(e);
   c.name = w.get<ed_::Name>(e);
+  c.renderLayers = &ed.projSettings.renderLayers;
+  c.entityLayerId = ed.entityRenderLayer(e);
   if (ed.selectedUiElem.index >= 0) {   // elemento de UI selecionado: o Inspector mostra so as propriedades dele
     if (auto* cv = w.get<ed_::CanvasComp>(e)) {
       c.uiElem = &cv->items[ed.selectedUiElem.index];
@@ -769,7 +771,7 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   c.mesh = w.get<ed_::MeshRenderer>(e);
   c.overrides = w.get<ed_::PartOverrides>(e);
   if (c.mesh && c.mesh->shape == 3 && c.mesh->node >= 0) {   // no de modelo: nomes das partes
-    if (const auto* lm = ed.lib.model(c.mesh->model); lm && static_cast<size_t>(c.mesh->node) < lm->data.nodes.size()) {
+    if (const auto* lm = ed.lib.model(c.mesh->modelPath()); lm && static_cast<size_t>(c.mesh->node) < lm->data.nodes.size()) {
       for (int pi : lm->data.nodes[static_cast<size_t>(c.mesh->node)].parts) {
         c.parts.emplace_back(pi, lm->data.parts[static_cast<size_t>(pi)].name);
       }
@@ -850,6 +852,13 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
 editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
   editor::inspector_panel::Hooks h;
   h.assets = [&ed](ed_::AssetKind k) { return assetsOfKind(ed, k); };
+  h.setRenderLayer = [&ed](std::uint32_t layerId) {
+    if (ed.scene.world().alive(ed.selected)) ed.setEntityRenderLayer(ed.selected, layerId);
+  };
+  h.saveRenderLayers = [&ed] {
+    ed.sanitizeDeletedRenderLayers();
+    ed.projSettings.save(ed.project);
+  };
   h.assetChosen = [&ed](ed_::AssetKind, const std::string& rel) {
     if (!rel.empty()) ed.assignAsset(rel);
     ed.lib.invalidate(rel);
@@ -873,15 +882,15 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
     a.blend = mr->opacity < 1.f ? editor::material_asset::Blend::Alpha : editor::material_asset::Blend::Opaque;
     a.roughness = mr->roughness; a.metallic = mr->metallic;
     a.emissiveStrength = mr->emissionOn ? mr->emissiveIntensity : 0.f;
-    a.texture = mr->texture;
+    a.texture = mr->texturePath();
     // Campos avancados do objeto viram campos do material (clamped() prende as faixas ao salvar).
-    a.normalMap = mr->normalMap; a.normalStrength = mr->normalStrength; a.doubleSided = mr->doubleSided;
+    a.normalMap = mr->normalMapPath(); a.normalStrength = mr->normalStrength; a.doubleSided = mr->doubleSided;
     a.uvTiling[0] = mr->uvTiling[0]; a.uvTiling[1] = mr->uvTiling[1]; a.uvOffset[0] = mr->uvOffset[0]; a.uvOffset[1] = mr->uvOffset[1];
     a.alphaCutoff = mr->alphaCutoff;
     std::string err;
     if (!editor::material_asset::save(ed.project.root.string(), a, err)) { tool::logWarn("Could not save the material: " + err); return; }
     ed.materials.invalidate();
-    std::snprintf(mr->material, sizeof mr->material, "%s", editor::material_asset::sanitizeName(a.name).c_str());   // atribui o material criado
+    mr->setMaterialName(editor::material_asset::sanitizeName(a.name));   // atribui o material criado
     ed.statusLine = "Material saved: " + a.name;
   };
   h.previewSound = [&ed](const std::string& rel) { ed.previewSound(rel); };
@@ -1051,7 +1060,7 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
     tool::World& w = ed.scene.world();
     const auto* mr = w.get<ed_::MeshRenderer>(ed.selected);
     if (!mr) return;
-    const auto* lm = ed.lib.model(mr->model);
+    const auto* lm = ed.lib.model(mr->modelPath());
     if (!lm || pi < 0 || static_cast<size_t>(pi) >= lm->data.parts.size()) return;
     const auto& part = lm->data.parts[static_cast<size_t>(pi)];
     auto* po = w.get<ed_::PartOverrides>(ed.selected);
@@ -1567,13 +1576,13 @@ void drawSceneSui(Editor& ed, SDL_Renderer* sdl) {
 
 // Textura de uma camera do jogo: renderiza (ou reusa) e sobe para o SDL_Texture da celula.
 editor::sui::ViewImage updateGameTexture(Editor& ed, SDL_Renderer* sdl, std::size_t i, const tool::Camera& cam, const tool::PostFx& fx,
-                               int w, int h, int rw, int rh, bool soft, int& tw, int& th) {
+                               int w, int h, int rw, int rh, bool soft, int& tw, int& th, std::uint64_t layerMask = ~0ull) {
   tw = soft ? w : rw;
   th = soft ? h : rh;
   const bool reuse = ed.viewsIdle() && ed.gameTex[i].valid() && ed.gameTex[i].w == tw && ed.gameTex[i].h == th;
   if (!reuse) {
     ed.fsrOutW = soft && ed.fsr1Usable() ? w : 0; ed.fsrOutH = soft && ed.fsr1Usable() ? h : 0;   // FSR 1 (GPU), ver updateSceneTexture
-    const tool::u8* raw = ed.renderView(cam, rw, rh, false, editor::Zone::GameRender, &fx, i);
+    const tool::u8* raw = ed.renderView(cam, rw, rh, false, editor::Zone::GameRender, &fx, i, layerMask);
     ed.fsrOutW = ed.fsrOutH = 0;
     const tool::u8* pixels = soft ? ed.finishView(ed.gameUp[i], raw, ed.viewOutW, ed.viewOutH, w, h) : raw;
     ed.gameTex[i].upload(sdl, pixels, tw, th);
@@ -1595,7 +1604,7 @@ void buildGameCell(Editor& ed, SDL_Renderer* sdl, std::size_t i, tool::Entity e,
   const tool::Camera cam = ed.cameraFor(e);
   const tool::PostFx fx = tool::combinePostFx(ed.sceneInfo.render.post, c->post);
   int tw = 0, th = 0;
-  out.texture = updateGameTexture(ed, sdl, i, cam, fx, w, h, rw, rh, ed.softScaling() && !fixedRes, tw, th);
+  out.texture = updateGameTexture(ed, sdl, i, cam, fx, w, h, rw, rh, ed.softScaling() && !fixedRes, tw, th, c->layerMask);
   out.box = cell;
   out.texW = static_cast<float>(fixedRes ? rw : tw);
   out.texH = static_cast<float>(fixedRes ? rh : th);
@@ -4050,8 +4059,8 @@ static int runEditorMain(int argc, char** argv) {
           SDL_DestroySurface(shot);
         }
       }
-      ed.endRenderStatsFrame();
       zone.restart(editor::Zone::Present);
+      ed.endRenderStatsFrame();   // Flush + espera da GPU pertencem ao Present/GPU Wait, nao ao UI draw
       SDL_RenderPresent(renderer);
     }
     editor::frameInput().endFrame();   // bordas do quadro (pressed, clicked, roda) valem so aqui

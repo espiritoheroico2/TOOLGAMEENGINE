@@ -34,7 +34,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <deque>
+#include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -48,32 +51,68 @@ struct Name { char text[40] = "Object"; };
 // Posicao, rotacao (graus, X/Y/Z) e escala locais do objeto.
 struct Transform { float pos[3] = {0, 0, 0}, rot[3] = {0, 0, 0}, scale[3] = {1, 1, 1}; };
 
+// Pool global de strings internadas para caminhos frios do MeshRenderer (model, texture, material, normalMap).
+// Reduz sizeof(MeshRenderer) de 652 B para ~116 B (~5,6x menor; economiza >530 MB em 1M de entidades).
+// id == 0 significa "" (caminho rapido sem lock). Ponteiros devolvidos por c_str() sao estaveis (std::deque).
+struct MeshStringPool {
+  static MeshStringPool& instance() { static MeshStringPool p; return p; }
+  std::uint32_t intern(std::string_view s) {
+    if (s.empty()) return 0u;
+    if (s.size() > 159) s = s.substr(0, 159);
+    std::lock_guard<std::mutex> lk(mu_);
+    std::string key(s);
+    if (auto it = map_.find(key); it != map_.end()) return it->second;
+    const std::uint32_t id = static_cast<std::uint32_t>(items_.size()) + 1u;
+    items_.push_back(std::move(key));
+    map_.emplace(items_.back(), id);
+    return id;
+  }
+  const char* c_str(std::uint32_t id) const {
+    if (id == 0u) return "";
+    std::lock_guard<std::mutex> lk(mu_);
+    return id <= items_.size() ? items_[id - 1u].c_str() : "";
+  }
+private:
+  mutable std::mutex mu_;
+  std::deque<std::string> items_;
+  std::unordered_map<std::string, std::uint32_t> map_;
+};
+
 // Aparencia 3D do objeto: forma ou modelo, cor/PBR, textura, emissao, sombras e neblina.
 struct MeshRenderer {
   int shape = 0;
   float color[3] = {0.8f, 0.3f, 0.2f};
   float roughness = 0.5f, metallic = 0.f;
-  char model[160] = "";
-  char texture[160] = "";
-  char material[64] = "";   // nome do material (<projeto>/Materials/<nome>.json); vazio = sem material, usa os campos locais
+  std::uint32_t modelId = 0;       // caminho internado em MeshStringPool (0 = "")
+  std::uint32_t textureId = 0;     // caminho internado em MeshStringPool (0 = "")
+  std::uint32_t materialId = 0;    // nome do material internado em MeshStringPool (0 = "")
+  std::uint32_t normalMapId = 0;   // caminho do normal map internado em MeshStringPool (0 = "")
   bool castShadow = true, receiveShadow = true;
+  bool emissionOn = false;
+  bool fogOn = false;
+  bool doubleSided = false;             // desenha as duas faces
   int node = -1;
   float emissive[3] = {1.f, 1.f, 1.f};
   float emissiveIntensity = 0.f;
   float opacity = 1.f;
-  bool emissionOn = false;
-  bool fogOn = false;
   float fogColor[3] = {0.6f, 0.65f, 0.7f};
   float fogStart = 5.f, fogEnd = 50.f;
   float fogAmount = 1.f;
-  // Campos locais de material avancado (valem so sem material atribuido; com material, vem dele). Padroes = comportamento antigo.
-  char normalMap[160] = "";             // textura de normais (espaco tangente); vazio = sem
   float normalStrength = 1.f;           // 0..2
   float uvTiling[2] = {1.f, 1.f};       // repeticoes da UV (> 0)
   float uvOffset[2] = {0.f, 0.f};       // deslocamento da UV
   float alphaCutoff = 0.f;              // 0..1; > 0 descarta pixels transparentes (objeto com opacidade < 1)
-  bool doubleSided = false;             // desenha as duas faces
+
+  const char* modelPath() const { return MeshStringPool::instance().c_str(modelId); }
+  const char* texturePath() const { return MeshStringPool::instance().c_str(textureId); }
+  const char* materialName() const { return MeshStringPool::instance().c_str(materialId); }
+  const char* normalMapPath() const { return MeshStringPool::instance().c_str(normalMapId); }
+  void setModelPath(std::string_view s) { modelId = MeshStringPool::instance().intern(s); }
+  void setTexturePath(std::string_view s) { textureId = MeshStringPool::instance().intern(s); }
+  void setMaterialName(std::string_view s) { materialId = MeshStringPool::instance().intern(s.substr(0, 63)); }
+  void setNormalMapPath(std::string_view s) { normalMapId = MeshStringPool::instance().intern(s); }
 };
+static_assert(sizeof(MeshRenderer) <= 128, "MeshRenderer deve permanecer compacto (<= 128 B)");
 
 // Material trocado so em uma parte (indice) de um modelo importado.
 struct PartOverride {
@@ -100,14 +139,20 @@ struct GlobalLight {
   bool castShadow = true;
 };
 
-// Camera do jogo: campo de visao, planos, modo 2D ortografico, audio (soundEar) e pos-processamento proprio.
+// Camera do jogo: campo de visao, planos, modo 2D ortografico, audio (soundEar), mascara de RenderLayers e pos-processamento proprio.
 struct CameraComp {
   float fovDeg = 55.f, nearZ = 0.1f, farZ = 200.f;
   bool ortho2D = false;
   float orthoSize = 10.f;
   bool soundEar = false;
   float earVolume = 1.f;
+  std::uint64_t layerMask = ~0ull;   // bit N = RenderLayer id N visivel por esta camera (todas ligadas por padrao)
   tool::PostFx post;
+};
+
+// Camada de renderizacao do objeto (id em ProjectSettings::renderLayers; 0 = Default).
+struct RenderLayerComp {
+  std::uint32_t layerId = 0;
 };
 
 // Script (.js) anexado ao objeto.
@@ -587,13 +632,13 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
   if (auto* t = w.get<Transform>(e)) { Json o = Json::object(); o.set("pos", ser::vec(t->pos, 3)); o.set("rot", ser::vec(t->rot, 3)); o.set("scale", ser::vec(t->scale, 3)); j.set("transform", o); }
   if (auto* mr = w.get<MeshRenderer>(e)) {
     Json o = Json::object(); o.set("shape", mr->shape); o.set("color", ser::vec(mr->color, 3)); o.set("roughness", static_cast<double>(mr->roughness));
-    o.set("metallic", static_cast<double>(mr->metallic)); o.set("model", std::string(mr->model)); o.set("texture", std::string(mr->texture));
+    o.set("metallic", static_cast<double>(mr->metallic)); o.set("model", std::string(mr->modelPath())); o.set("texture", std::string(mr->texturePath()));
     o.set("castShadow", mr->castShadow); o.set("receiveShadow", mr->receiveShadow); o.set("node", mr->node);
     o.set("emissive", ser::vec(mr->emissive, 3)); o.set("emissiveIntensity", static_cast<double>(mr->emissiveIntensity)); o.set("emissionOn", mr->emissionOn); o.set("opacity", static_cast<double>(mr->opacity));
     o.set("fogOn", mr->fogOn); o.set("fogColor", ser::vec(mr->fogColor, 3)); o.set("fogStart", static_cast<double>(mr->fogStart)); o.set("fogEnd", static_cast<double>(mr->fogEnd)); o.set("fogAmount", static_cast<double>(mr->fogAmount));
-    if (mr->material[0]) o.set("material", std::string(mr->material));   // so quando ha material (cenas sem material ficam iguais)
+    if (mr->materialId != 0) o.set("material", std::string(mr->materialName()));   // so quando ha material (cenas sem material ficam iguais)
     // Campos avancados: so gravados quando diferem do padrao (cenas antigas ficam identicas).
-    if (mr->normalMap[0]) o.set("normalMap", std::string(mr->normalMap));
+    if (mr->normalMapId != 0) o.set("normalMap", std::string(mr->normalMapPath()));
     if (mr->normalStrength != 1.f) o.set("normalStrength", static_cast<double>(mr->normalStrength));
     if (mr->uvTiling[0] != 1.f || mr->uvTiling[1] != 1.f) o.set("uvTiling", ser::vec(mr->uvTiling, 2));
     if (mr->uvOffset[0] != 0.f || mr->uvOffset[1] != 0.f) o.set("uvOffset", ser::vec(mr->uvOffset, 2));
@@ -622,8 +667,12 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
   if (auto* c = w.get<CameraComp>(e)) {
     Json o = Json::object(); o.set("fov", static_cast<double>(c->fovDeg)); o.set("near", static_cast<double>(c->nearZ)); o.set("far", static_cast<double>(c->farZ));
     o.set("ortho2D", c->ortho2D); o.set("orthoSize", static_cast<double>(c->orthoSize));
-    o.set("soundEar", c->soundEar); o.set("earVolume", static_cast<double>(c->earVolume)); o.set("post", ser::postFx(c->post)); j.set("camera", o);
+    o.set("soundEar", c->soundEar); o.set("earVolume", static_cast<double>(c->earVolume));
+    o.set("layerMaskLo", static_cast<double>(static_cast<std::uint32_t>(c->layerMask & 0xffffffffull)));
+    o.set("layerMaskHi", static_cast<double>(static_cast<std::uint32_t>(c->layerMask >> 32)));
+    o.set("post", ser::postFx(c->post)); j.set("camera", o);
   }
+  if (auto* rl = w.get<RenderLayerComp>(e); rl && rl->layerId != 0) j.set("renderLayer", static_cast<double>(rl->layerId));
   if (auto* p = w.get<PhysicsComp>(e)) {
     Json o = Json::object(); o.set("body", p->body); o.set("collider", p->collider); o.set("mass", static_cast<double>(p->mass)); o.set("friction", static_cast<double>(p->friction));
     o.set("bounciness", static_cast<double>(p->bounciness)); o.set("linearDamping", static_cast<double>(p->linearDamping)); o.set("angularDamping", static_cast<double>(p->angularDamping));
@@ -710,7 +759,7 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
   if (j.has("transform")) { Transform t; const auto& o = j["transform"]; ser::readVec(o["pos"], t.pos, 3); ser::readVec(o["rot"], t.rot, 3); ser::readVec(o["scale"], t.scale, 3); w.add<Transform>(e, t); }
   if (j.has("mesh")) {
     MeshRenderer m; const auto& o = j["mesh"]; m.shape = static_cast<int>(o["shape"].asNumber(0)); ser::readVec(o["color"], m.color, 3);
-    m.roughness = ser::num(o, "roughness", 0.5f); m.metallic = ser::num(o, "metallic", 0.f); ser::copyStr(m.model, sizeof m.model, o["model"].asString()); ser::copyStr(m.texture, sizeof m.texture, o["texture"].asString());
+    m.roughness = ser::num(o, "roughness", 0.5f); m.metallic = ser::num(o, "metallic", 0.f); m.setModelPath(o["model"].asString()); m.setTexturePath(o["texture"].asString());
     m.castShadow = ser::flag(o, "castShadow", true); m.receiveShadow = ser::flag(o, "receiveShadow", true);
     m.node = static_cast<int>(o["node"].asNumber(-1));
     ser::readVec(o["emissive"], m.emissive, 3); m.emissiveIntensity = ser::num(o, "emissiveIntensity", 0.f);
@@ -719,8 +768,8 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
     m.fogOn = ser::flag(o, "fogOn", false); ser::readVec(o["fogColor"], m.fogColor, 3);
     m.fogStart = ser::num(o, "fogStart", 5.f); m.fogEnd = ser::num(o, "fogEnd", 50.f);
     m.fogAmount = ser::clampNum(o, "fogAmount", 1.f, 0.f, 1.f);
-    ser::copyStr(m.material, sizeof m.material, o["material"].asString());   // ausente = vazio
-    ser::copyStr(m.normalMap, sizeof m.normalMap, o["normalMap"].asString());
+    m.setMaterialName(o["material"].asString());   // ausente = vazio
+    m.setNormalMapPath(o["normalMap"].asString());
     m.normalStrength = ser::clampNum(o, "normalStrength", 1.f, 0.f, 2.f);
     ser::readVec(o["uvTiling"], m.uvTiling, 2); ser::readVec(o["uvOffset"], m.uvOffset, 2);
     for (float& t : m.uvTiling) if (!(t > 0.f)) t = 1.f;   // tiling precisa ser > 0
@@ -754,8 +803,17 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
     CameraComp c; const auto& o = j["camera"]; c.fovDeg = ser::num(o, "fov", c.fovDeg); c.nearZ = ser::num(o, "near", c.nearZ); c.farZ = ser::num(o, "far", c.farZ);
     c.ortho2D = ser::flag(o, "ortho2D", false); c.orthoSize = ser::num(o, "orthoSize", c.orthoSize);
     c.soundEar = ser::flag(o, "soundEar", false); c.earVolume = ser::num(o, "earVolume", 1.f);
+    if (o.has("layerMaskLo") || o.has("layerMaskHi")) {
+      const std::uint64_t lo = static_cast<std::uint32_t>(o["layerMaskLo"].asNumber(0xffffffffu));
+      const std::uint64_t hi = static_cast<std::uint32_t>(o["layerMaskHi"].asNumber(0xffffffffu));
+      c.layerMask = lo | (hi << 32);
+    }
     if (o.has("post")) c.post = ser::readPostFx(o["post"]);
     w.add<CameraComp>(e, c);
+  }
+  if (j.has("renderLayer") && j["renderLayer"].isNumber()) {
+    const int lid = std::clamp(static_cast<int>(j["renderLayer"].asNumber(0)), 0, 63);
+    w.add<RenderLayerComp>(e, RenderLayerComp{static_cast<std::uint32_t>(lid)});
   }
   if (j.has("physics")) {
     PhysicsComp p; const auto& o = j["physics"];

@@ -25,17 +25,22 @@ namespace tool::render {
 struct EmGroupGPU { f32 sphere[4]; u32 info[4]; u32 lodFirst[4]; u32 lodIndices[4]; i32 lodBase[4]; };
 struct EmFullPacket { u32 head[4]; InstanceGPU inst; };
 struct EmXformPacket { u32 head[4]; f32 world[16]; };
-struct EmCullCB { f32 planes[6][4]; f32 camPos[4]; f32 params[4]; u32 counts[4]; };
+struct EmCullCB { f32 planes[6][4]; f32 camPos[4]; f32 params[4]; u32 counts[4]; u32 layerMask[4]; f32 layerLod[64][4]; };
 struct EmScatterCB { u32 counts[4]; };
-static_assert(sizeof(EmGroupGPU) == 80 && sizeof(EmFullPacket) == 176 && sizeof(EmXformPacket) == 80 && sizeof(EmCullCB) == 144 && sizeof(EmScatterCB) == 16,
+static_assert(sizeof(EmGroupGPU) == 80 && sizeof(EmFullPacket) == 176 && sizeof(EmXformPacket) == 80 && sizeof(EmCullCB) == 1184 && sizeof(EmScatterCB) == 16,
               "layout dos buffers do Entity Manager na GPU");
 
-// Ajustes do culling por tamanho na tela e dos LODs (em pixels de RAIO projetado).
+// Ajustes do culling por tamanho na tela, mascara de RenderLayers e LOD Dissolve por distancia/camada.
 struct EmCullSettings {
   f32 minPixels = 0.5f;      // raio projetado menor que isto: o objeto some (menos de ~1 pixel)
   f32 lodPixels1 = 24.f;     // raio projetado menor que isto: LOD1
   f32 lodPixels2 = 8.f;      // idem: LOD2
   bool frustum = true;       // false: nao descarta por frustum (Settings: frustum culling desligado)
+  u64 layerMask = ~0ull;     // bits das RenderLayers visiveis nesta camera
+  f32 layerLod[64][4];       // por camada (0..63): {lod1Dist, lod2Dist, cullDist, 0}
+  EmCullSettings() {
+    for (int i = 0; i < 64; ++i) { layerLod[i][0] = 1e9f; layerLod[i][1] = 1e9f; layerLod[i][2] = 1e9f; layerLod[i][3] = 0.f; }
+  }
 };
 
 // Vista para o culling.
@@ -133,27 +138,34 @@ public:
     if (needBulk_ || up.rebuild || pending > kScatterMaxPerFrame) {
       bulkUpload(em, n);
       needBulk_ = false; bulkLast_ = true;
+      ++contentSerial_;
     } else if (pending > 0) {
       scatterFull(em, up.full);
       scatterXform(em, up.xform);
+      ++contentSerial_;
     }
     em.statsMutable().uploadBytes = bytesLast_;
     em.statsMutable().syncMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return true;
   }
 
-  // Reset dos args + culling por instancia. Fora de qualquer render pass. Depois disto Args/VisIdx valem para os draws indiretos.
-  bool cull(const EmView& v, const EmCullSettings& s) {
-    const f32 inside = s.frustum ? 0.f : 1e30f;   // frustum desligado: planos que nunca excluem (normal 0, distancia enorme)
+  // Reset dos args + culling por instancia. shadowMode = true (EM3): exige kProxyCastShadow e testa os 4 planos laterais.
+  bool cull(const EmView& v, const EmCullSettings& s, bool shadowMode = false) {
+    const f32 inside = (s.frustum || shadowMode) ? 0.f : 1e30f;   // frustum desligado: planos que nunca excluem
+    const bool usePlanes = shadowMode || s.frustum;
     if (!ready_ || count_ == 0 || groupCount_ == 0 || inst_.isNull() || vis_.isNull() || args_.isNull()) { culled_ = false; return false; }
     EmCullCB cb{};
     for (int p = 0; p < 6; ++p) {
-      cb.planes[p][0] = s.frustum ? v.frustum.p[p].n[0] : 0.f; cb.planes[p][1] = s.frustum ? v.frustum.p[p].n[1] : 0.f; cb.planes[p][2] = s.frustum ? v.frustum.p[p].n[2] : 0.f;
-      cb.planes[p][3] = s.frustum ? v.frustum.p[p].d : inside;
+      cb.planes[p][0] = usePlanes ? v.frustum.p[p].n[0] : 0.f; cb.planes[p][1] = usePlanes ? v.frustum.p[p].n[1] : 0.f; cb.planes[p][2] = usePlanes ? v.frustum.p[p].n[2] : 0.f;
+      cb.planes[p][3] = usePlanes ? v.frustum.p[p].d : inside;
     }
     cb.camPos[0] = v.eye[0]; cb.camPos[1] = v.eye[1]; cb.camPos[2] = v.eye[2];
     cb.params[0] = v.pxScale; cb.params[1] = s.minPixels; cb.params[2] = s.lodPixels1; cb.params[3] = s.lodPixels2;
-    cb.counts[0] = count_; cb.counts[1] = v.ortho ? 1u : 0u; cb.counts[2] = groupCount_;
+    cb.counts[0] = count_; cb.counts[1] = v.ortho ? 1u : 0u; cb.counts[2] = groupCount_; cb.counts[3] = shadowMode ? 1u : 0u;
+    cb.layerMask[0] = static_cast<u32>(s.layerMask & 0xffffffffull);
+    cb.layerMask[1] = static_cast<u32>(s.layerMask >> 32);
+    cb.layerMask[2] = 0u; cb.layerMask[3] = 0u;
+    std::memcpy(cb.layerLod, s.layerLod, sizeof cb.layerLod);
     dev_->updateBuffer(cullCb_, &cb, sizeof cb);
     {
       auto c = dev_->beginCommands();
@@ -180,11 +192,23 @@ public:
     culled_ = true;
     return true;
   }
+  // Zera um buffer de args indiretos externo (ex.: emOccArgs_ da oclusao Hi-Z) com indexCount/firstIndex/baseVertex de cada (grupo, LOD).
+  void resetArgs(rhi::BufferId dstArgs) {
+    if (!ready_ || groupCount_ == 0 || groups_.isNull() || dstArgs.isNull()) return;
+    auto c = dev_->beginCommands();
+    c->setPipeline(pipeReset_);
+    c->setUniform(0, cullCb_);
+    c->setStorage(0, groups_);
+    c->setStorageRW(0, dstArgs);
+    c->dispatch((groupCount_ * 3u + 63u) / 64u, 1, 1);
+    dev_->submit(*c);
+  }
   // O ultimo cull() deste quadro/vista rodou (Args/VisIdx validos para os draws indiretos e para readLodCounts).
   bool culledThisFrame() const { return culled_; }
 
   // ---- acesso para o desenho (GpuRenderer) ----
   rhi::BufferId instances() const { return inst_; }
+  rhi::BufferId groups() const { return groups_; }
   rhi::BufferId visible() const { return vis_; }
   rhi::BufferId args() const { return args_; }
   rhi::BufferId meshVertex(EmMeshId id) const { return id < meshes_.size() ? meshes_[id].vertex : kNullHandle; }
@@ -192,6 +216,7 @@ public:
   u32 instanceCount() const { return count_; }
   u32 groupCountGpu() const { return groupCount_; }
   u64 layoutSerial() const { return layoutSerial_; }   // sobe quando a tabela de grupos/malhas foi regravada (o desenho refaz o que depende dela)
+  u64 contentSerial() const { return contentSerial_; } // sobe quando instancias/transformacoes mudaram (invalida cache de point shadow)
 
   // ---- estatisticas do ultimo update ----
   u64 bytesLast() const { return bytesLast_; }
@@ -324,7 +349,8 @@ private:
     if (need <= cap && !buf.isNull()) return true;
     if (!buf.isNull()) dev_->destroy(buf);
     const u32 n = static_cast<u32>(std::max<size_t>(need, 1024));
-    buf = dev_->createBuffer({static_cast<size_t>(n) * stride, rhi::BufferUsage::Storage, true, static_cast<u32>(stride)}, nullptr);
+    // USAGE_DEFAULT (dynamic = false): evita consumir o DynamicHeapSize fixo do Vulkan em uploads grandes de scatter.
+    buf = dev_->createBuffer({static_cast<size_t>(n) * stride, rhi::BufferUsage::Storage, false, static_cast<u32>(stride)}, nullptr);
     cap = buf.isNull() ? 0 : n;
     return !buf.isNull();
   }
@@ -334,12 +360,14 @@ private:
       const size_t cnt = std::min(kScatterChunk, list.size() - at);
       if (!ensurePack(fullPack_, fullPackCap_, kScatterChunk, sizeof(EmFullPacket))) { needBulk_ = true; return; }
       packFull_.resize(cnt);
-      for (size_t k = 0; k < cnt; ++k) {
-        const u32 d = list[at + k];
-        EmFullPacket& p = packFull_[k];
-        p.head[0] = d; p.head[1] = em.groupAt(d); p.head[2] = em.flagsAt(d); p.head[3] = 0;
-        em.fillInstance(d, p.inst);
-      }
+      tool::parallelFor(cnt, 1024, [&](size_t b, size_t e) {
+        for (size_t k = b; k < e; ++k) {
+          const u32 d = list[at + k];
+          EmFullPacket& p = packFull_[k];
+          p.head[0] = d; p.head[1] = em.groupAt(d); p.head[2] = em.flagsAt(d); p.head[3] = 0;
+          em.fillInstance(d, p.inst);
+        }
+      });
       dev_->updateBuffer(fullPack_, packFull_.data(), cnt * sizeof(EmFullPacket));
       EmScatterCB cb{{static_cast<u32>(cnt), 0, 0, 0}};
       dev_->updateBuffer(scatterCb_, &cb, sizeof cb);
@@ -361,12 +389,14 @@ private:
       const size_t cnt = std::min(kScatterChunk, list.size() - at);
       if (!ensurePack(xformPack_, xformPackCap_, kScatterChunk, sizeof(EmXformPacket))) { needBulk_ = true; return; }
       packXform_.resize(cnt);
-      for (size_t k = 0; k < cnt; ++k) {
-        const u32 d = list[at + k];
-        EmXformPacket& p = packXform_[k];
-        p.head[0] = d; p.head[1] = p.head[2] = p.head[3] = 0;
-        em.fillWorld(d, p.world);
-      }
+      tool::parallelFor(cnt, 1024, [&](size_t b, size_t e) {
+        for (size_t k = b; k < e; ++k) {
+          const u32 d = list[at + k];
+          EmXformPacket& p = packXform_[k];
+          p.head[0] = d; p.head[1] = p.head[2] = p.head[3] = 0;
+          em.fillWorld(d, p.world);
+        }
+      });
       dev_->updateBuffer(xformPack_, packXform_.data(), cnt * sizeof(EmXformPacket));
       EmScatterCB cb{{static_cast<u32>(cnt), 0, 0, 0}};
       dev_->updateBuffer(scatterCb_, &cb, sizeof cb);
@@ -389,7 +419,7 @@ private:
   rhi::BufferId inst_, meta_, groups_, vis_, args_, fullPack_, xformPack_, cullCb_, scatterCb_;
   u32 instCap_ = 0, groupsCap_ = 0, visCap_ = 0, argsCap_ = 0, fullPackCap_ = 0, xformPackCap_ = 0;
   u32 count_ = 0, groupCount_ = 0;
-  u64 layoutSerial_ = 0, bytesLast_ = 0, failures_ = 0, emUid_ = 0;
+  u64 layoutSerial_ = 0, contentSerial_ = 0, bytesLast_ = 0, failures_ = 0, emUid_ = 0;
   u32 fullLast_ = 0, xformLast_ = 0;
   std::vector<MeshGpu> meshes_;
   std::vector<InstanceGPU> sliceInst_;

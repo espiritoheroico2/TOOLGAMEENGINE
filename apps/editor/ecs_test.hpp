@@ -36,9 +36,9 @@ inline bool Editor::pushRuntimeBody(tool::Entity e) {
   if (p->body == 1) Newtoon::SetMassFromShape(r, c, p->mass); else { r.inverseMass = 0.f; r.inverseInertiaLocal = {0, 0, 0}; r.isKinematic = (p->body == 2); }
   r.useGravity = p->useGravity; r.gravityScale = p->gravityScale; r.linearDamping = p->linearDamping; r.angularDamping = p->angularDamping;
   r.freezeRotation = p->freezeRotation; r.useCCD = p->ccd; r.overrideGravity = p->overrideGravity; r.gravity = {p->gravity[0], p->gravity[1], p->gravity[2]};
-  play.indexOf[e.index] = static_cast<uint32_t>(play.ents.size());
+  play.registerBodyHandle(e, static_cast<uint32_t>(play.ents.size()));
   play.ents.push_back(e); play.tf.push_back(nt); play.rb.push_back(r); play.col.push_back(c);
-  play.dead.push_back(0); play.culled.push_back(0);
+  play.dead.push_back(0); play.culled.push_back(0); play.wasSleeping.push_back(0);
   return true;
 }
 
@@ -122,13 +122,13 @@ inline void Editor::tickMovers(float dt) {
     gpuMotionTime_ += static_cast<double>(dt);
     if (gpuMotionLive_) return;
   }
-  scene.world().each<MoverComp, Transform>([&](tool::Entity, MoverComp& m, Transform& tr) {
+  scene.world().parallelEach<MoverComp, Transform>([dt](tool::Entity, MoverComp& m, Transform& tr) {
     m.t += dt;
     const float a = m.t * m.freq + m.phase;   // fase do caminho
     tr.pos[0] = m.base[0] + m.amp * std::sin(a);
     tr.pos[1] = m.base[1] + 0.5f * m.amp * std::sin(2.f * a);
     tr.pos[2] = m.base[2] + m.amp * std::cos(a);
-  });
+  }, 1024);
 }
 
 inline void Editor::startEcsTest(long long n, bool physics) {
@@ -215,6 +215,110 @@ inline tool::Camera benchCamera(float k, int frameIndex, bool orbit) {
   return c;
 }
 
+inline void Editor::startChunkTest(long long n) {
+  n = std::clamp<long long>(n, 1, 1000000);
+  auto& w = scene.world();
+  const double t0 = ecs_detail::nowSec();
+  tool::Entity call = findByName("ECScall");
+  if (!w.alive(call)) call = make("ECScall");
+  if (!playing) {
+    startPlay();   // Stop restaura a cena automaticamente, igual test ecs / test ecsf
+  }
+  const tool::Mat4 pm = worldMat(call);
+
+  // Semente realmente aleatoria a cada execucao (relogio de alta resolucao + contador).
+  static std::uint32_t runCounter = 0;
+  const std::uint64_t ticks = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+  std::uint32_t seed = static_cast<std::uint32_t>(ticks ^ (ticks >> 32)) ^ (++runCounter * 2654435761u) ^ static_cast<std::uint32_t>(n * 2246822519u);
+  // Estima o raio da area a partir de N blocos (~1.7 blocos visiveis por coluna em media).
+  const float estRadius = std::clamp(std::sqrt(static_cast<float>(n) * 0.65f) * 0.65f, 8.f, 260.f);
+  const int maxH = std::clamp(static_cast<int>(estRadius * 0.45f), 6, 26);
+  const MountainParams mp = makeRandomMountainParams(seed, estRadius, maxH);
+
+  // Reserva memoria na fisica antecipadamente (blocos estaticos imoveis).
+  play.ents.reserve(play.ents.size() + static_cast<size_t>(n));
+  play.tf.reserve(play.tf.size() + static_cast<size_t>(n));
+  play.rb.reserve(play.rb.size() + static_cast<size_t>(n));
+  play.col.reserve(play.col.size() + static_cast<size_t>(n));
+  play.dead.reserve(play.dead.size() + static_cast<size_t>(n));
+  play.culled.reserve(play.culled.size() + static_cast<size_t>(n));
+  play.wasSleeping.reserve(play.wasSleeping.size() + static_cast<size_t>(n));
+  play.indexOf.reserve(play.indexOf.size() + static_cast<size_t>(n));
+
+  long long spawned = 0;
+  int maxPeakSeen = 0;
+  const int maxRing = static_cast<int>(std::ceil(estRadius * 2.2f)) + 8;
+
+  auto spawnColumn = [&](int gx, int gz) {
+    if (spawned >= n) return;
+    const int h = mountainTerrainHeight(gx, gz, mp);
+    if (h > maxPeakSeen) maxPeakSeen = h;
+    // Gera 1 camada base em y=0 e apenas os blocos de superficie/encosta visiveis (evita blocos 100% enterrados).
+    const int nbMin = std::min({mountainTerrainHeight(gx + 1, gz, mp), mountainTerrainHeight(gx - 1, gz, mp),
+                                mountainTerrainHeight(gx, gz + 1, mp), mountainTerrainHeight(gx, gz - 1, mp)});
+    const int yStart = std::max(0, std::min(h, nbMin));
+    for (int y = yStart; y <= h && spawned < n; ++y) {
+      const tool::Entity b = w.create();
+      Name nm; std::snprintf(nm.text, sizeof nm.text, "block"); w.add<Name>(b, nm);
+      w.add<RenderLayerComp>(b, RenderLayerComp{kDefaultRenderLayerId});
+      Transform tr;
+      tr.pos[0] = static_cast<float>(gx) - pm.m[3][0];
+      tr.pos[1] = static_cast<float>(y) + 0.5f - pm.m[3][1];
+      tr.pos[2] = static_cast<float>(gz) - pm.m[3][2];
+      tr.scale[0] = tr.scale[1] = tr.scale[2] = 1.f;
+      w.add<Transform>(b, tr);
+
+      MeshRenderer mr;
+      mr.shape = 0;   // cubo: todos os blocos entram no MESMO grupo GPU-driven do Entity Manager!
+      mr.castShadow = true;
+      mr.roughness = 0.85f;
+      // Cor estratificada por altura + micro-variacao aleatoria por bloco
+      const float jitter = (ecs_detail::frand(seed) - 0.5f) * 0.08f;
+      if (y == h && h >= std::max(10, maxH - 4)) {
+        mr.color[0] = 0.90f + jitter; mr.color[1] = 0.93f + jitter; mr.color[2] = 0.96f + jitter;   // pico nevado
+      } else if (y == h && h >= std::max(6, maxH / 2)) {
+        mr.color[0] = 0.48f + jitter; mr.color[1] = 0.50f + jitter; mr.color[2] = 0.54f + jitter;   // rocha de montanha
+      } else if (y == h) {
+        mr.color[0] = 0.28f + jitter; mr.color[1] = 0.62f + jitter; mr.color[2] = 0.24f + jitter;   // grama
+      } else if (y >= h - 2) {
+        mr.color[0] = 0.48f + jitter; mr.color[1] = 0.34f + jitter; mr.color[2] = 0.20f + jitter;   // terra
+      } else {
+        mr.color[0] = 0.42f + jitter; mr.color[1] = 0.44f + jitter; mr.color[2] = 0.47f + jitter;   // pedra
+      }
+      for (int c = 0; c < 3; ++c) mr.color[c] = std::clamp(mr.color[c], 0.05f, 1.f);
+      w.add<MeshRenderer>(b, mr);
+      w.add<Parent>(b, Parent{call});
+
+      // Fisica estatica imovel (body = 0 -> inverseMass = 0 na Newtoon)
+      PhysicsComp ph;
+      ph.body = 0;       // Static (imovel)
+      ph.collider = 0;   // Box
+      w.add<PhysicsComp>(b, ph);
+      pushRuntimeBody(b);
+      ++spawned;
+    }
+  };
+
+  try {
+    // Expande em aneis quadrados a partir de (0, 0) para o terreno sempre nascer centrado na origem.
+    spawnColumn(0, 0);
+    for (int r = 1; r <= maxRing && spawned < n; ++r) {
+      for (int gx = -r; gx <= r && spawned < n; ++gx) { spawnColumn(gx, -r); spawnColumn(gx, r); }
+      for (int gz = -r + 1; gz <= r - 1 && spawned < n; ++gz) { spawnColumn(-r, gz); spawnColumn(r, gz); }
+    }
+  } catch (const std::bad_alloc&) {
+    tool::logWarn("test chunk: out of memory after " + std::to_string(spawned) + " blocks.");
+  }
+
+  if (sceneInfo.physics.enabled && !play.ents.empty()) {
+    play.world.Rebuild(play.tf, play.rb, play.col);
+    play.built = true;
+  }
+  const double ms = (ecs_detail::nowSec() - t0) * 1000.0;
+  tool::logInfo("test chunk: " + std::to_string(spawned) + " static ECS blocks (Entity Manager GPU-driven + static physics, max peak " +
+                std::to_string(maxPeakSeen) + "m) around (0,0,0) in " + std::to_string(static_cast<int>(ms)) + " ms.");
+}
+
 // Comandos digitados no Console. Mantenha simples: cada comando e uma linha.
 inline void runConsoleCommand(Editor& ed, const std::string& raw) {
   std::string c;
@@ -227,12 +331,26 @@ inline void runConsoleCommand(Editor& ed, const std::string& raw) {
   if (c == "help") {
     tool::logInfo("test ecs: N   -> N instancias SEM fisica, oscilando pelo espaco (filhas de ECScall; padrao 10000, maximo 1000000)");
     tool::logInfo("test ecsf: N  -> N esferas COM fisica, caindo e colidindo (filhas de ECScall; padrao 10000, maximo 1000000)");
+    tool::logInfo("test chunk: N -> N blocos ECS estaticos com fisica e montanhas aleatorias ao redor de (0,0,0) (padrao 2000, maximo 1000000)");
     tool::logInfo("clear         -> limpa o Console");
     tool::logInfo("scripts       -> verifica os scripts de todos os objetos da cena (erros e avisos com linha)");
     return;
   }
   if (c == "clear") { ed.console.clear(); ++ed.consoleSerial; return; }
   if (c == "scripts") { ed.checkAllScripts(); return; }
+  if (c.rfind("test chunk", 0) == 0) {
+    size_t i = 10;
+    while (i < c.size() && (std::isspace(static_cast<unsigned char>(c[i])) || c[i] == ':')) ++i;
+    long long n = 2000;
+    if (i < c.size()) {
+      if (!std::isdigit(static_cast<unsigned char>(c[i]))) { tool::logWarn("test chunk: use a number, e.g. 'test chunk: 2000'"); return; }
+      n = 0; for (; i < c.size() && std::isdigit(static_cast<unsigned char>(c[i])); ++i) n = std::min<long long>(n * 10 + (c[i] - '0'), 2000000);
+    }
+    if (n < 1) n = 1;
+    if (n > 1000000) { tool::logWarn("test chunk: maximum is 1000000; using 1000000."); n = 1000000; }
+    ed.startChunkTest(n);
+    return;
+  }
   // "test ecsf: N" = com fisica (esferas caindo); "test ecs: N" = sem fisica (instancias movendo no espaco).
   const bool withPhysics = c.rfind("test ecsf", 0) == 0;
   if (withPhysics || c.rfind("test ecs", 0) == 0) {

@@ -303,6 +303,7 @@ struct Editor {
   void tickSpawners(float dt);
   void tickMovers(float dt);   // "test ecs": move as instancias sem fisica (so Transform)
   void startEcsTest(long long n, bool physics = true);
+  void startChunkTest(long long n);
   void sendEvent(const std::string& target, const std::string& ev); void setActiveByName(const std::string& n, bool on);
   struct Bounds { tool::Vec3 center{}; float radius = 0.f; };
   struct BoundsEntry { size_t n = 0; const void* data = nullptr; tool::u32 revision = 0; Bounds b; };
@@ -716,8 +717,52 @@ struct Editor {
     tool::World& w = scene.world();
     tool::Entity e = w.create();
     Name n; std::snprintf(n.text, sizeof n.text, "%s", name); w.add<Name>(e, n);
+    w.add<RenderLayerComp>(e, RenderLayerComp{kDefaultRenderLayerId});
     if (withTransform) w.add<Transform>(e);
     return e;   // sem script: o script ToolObject so existe quando o usuario clica em "Add Script"
+  }
+  // Camada de renderizacao do objeto (0 = Default se nao existir ou se a camada foi apagada).
+  std::uint32_t entityRenderLayer(tool::Entity e) const {
+    const auto& cw = std::as_const(scene.world());
+    if (!cw.alive(e)) return kDefaultRenderLayerId;
+    const RenderLayerComp* rl = cw.get<RenderLayerComp>(e);
+    const std::uint32_t id = rl ? rl->layerId : kDefaultRenderLayerId;
+    return projSettings.renderLayers.findById(id) ? id : kDefaultRenderLayerId;
+  }
+  // Define a RenderLayer do objeto e propaga para TODOS os descendentes (filhos); mudar um filho NAO altera o pai.
+  void setEntityRenderLayer(tool::Entity e, std::uint32_t layerId) {
+    tool::World& w = scene.world();
+    if (!w.alive(e)) return;
+    if (!projSettings.renderLayers.findById(layerId)) layerId = kDefaultRenderLayerId;
+    auto applyOne = [&](tool::Entity t) {
+      if (auto* rl = w.get<RenderLayerComp>(t)) rl->layerId = layerId;
+      else w.add<RenderLayerComp>(t, RenderLayerComp{layerId});
+    };
+    // BFS pelos descendentes usando o vetor denso de Parent (evita ciclos e nao sobe para o pai).
+    std::vector<tool::Entity> queue{e};
+    applyOne(e);
+    for (std::size_t q = 0; q < queue.size(); ++q) {
+      const tool::Entity cur = queue[q];
+      const auto pv = std::as_const(w).denseView<Parent>();
+      for (std::size_t p = 0; p < pv.n; ++p) {
+        if (pv.data[p].e == cur) {
+          const tool::u32 ci = pv.idx[p];
+          if (!w.aliveIndex(ci)) continue;
+          const tool::Entity child{ci, w.generationAt(ci)};
+          if (std::find(queue.begin(), queue.end(), child) == queue.end()) {
+            applyOne(child);
+            queue.push_back(child);
+          }
+        }
+      }
+    }
+  }
+  // Apos apagar uma camada (ou todas), realoca objetos que apontavam para camada inexistente de volta para Default (0).
+  void sanitizeDeletedRenderLayers() {
+    tool::World& w = scene.world();
+    w.each<RenderLayerComp>([&](tool::Entity, RenderLayerComp& rl) {
+      if (!projSettings.renderLayers.findById(rl.layerId)) rl.layerId = kDefaultRenderLayerId;
+    });
   }
   // Script ToolObject: opcional. Criado sob demanda (botao "Add Script") como arquivo em Assets/Scripts.
   void attachScript(tool::Entity e) {
@@ -1121,7 +1166,7 @@ struct Editor {
     scene.world().eachRead<LightComp, Transform>([&](tool::Entity le, const LightComp& lc, const Transform&) { if (scene.world().has<Inactive>(le)) return; tool::Light l = lc.light; l.position = worldPos(le); if (lc.syncRot) l.direction = lightDir(le, lc); lights.push_back(l); }); // castShadow vem do inspector: as N luzes mais proximas recebem sombra (LightRig)
   }
   const tool::Mesh* meshOf(const MeshRenderer& mr, tool::Vec3* tint = nullptr) {
-    if (mr.shape == 3) return mr.node >= 0 ? lib.nodeMesh(mr.model, mr.node) : lib.mesh(mr.model, tint);
+    if (mr.shape == 3) return mr.node >= 0 ? lib.nodeMesh(mr.modelPath(), mr.node) : lib.mesh(mr.modelPath(), tint);
     switch (mr.shape) {
       case 1: return &sphere;
       case 2: return &plane;
@@ -1236,7 +1281,10 @@ struct Editor {
   // Renderiza a cena para um buffer RGBA w*h. `highlight` realca o objeto selecionado (so na janela Scene).
   // `zone` = onde contar o tempo no Profiler; `fx` = pos-processamento a aplicar na imagem pronta (nullptr = nenhum).
   const tool::u8* renderView(const tool::Camera& cam, int w, int h, bool highlight, Zone zone = Zone::SceneRender,
-                             const tool::PostFx* fx = nullptr, std::size_t gameGridSlot = 0) {
+                             const tool::PostFx* fx = nullptr, std::size_t gameGridSlot = 0, std::uint64_t layerMask = ~0ull) {
+    const std::uint64_t prevLayerMask = renderLayerMask_;
+    renderLayerMask_ = layerMask;
+    struct LayerMaskRestore { std::uint64_t& m; std::uint64_t prev; ~LayerMaskRestore() { m = prev; } } layerMaskGuard{renderLayerMask_, prevLayerMask};
     const tool::u8* out = nullptr;
     const int vi = zone == Zone::GameRender ? 1 : 0;                       // vista: 0 = Scene, 1 = Game
     tool::SoftRenderer& renderer = vi ? rendererGame : rendererScene;      // cada vista tem o seu renderizador CPU
@@ -1277,8 +1325,17 @@ struct Editor {
 private:
   // Isolamento vale so na vista Scene (vi == 0): o Game continua mostrando a cena toda. Ativo durante renderScene.
   bool renderIsolated_ = false;
-  // true se o objeto fica fora do isolamento nesta vista (nunca desenhado, nem sombra, nem oclusor).
-  bool hiddenInView(tool::Entity e) { return renderIsolated_ && hiddenByIsolation(e); }
+  // Mascara de RenderLayers ativa na vista atual (~0ull = todas; nas cameras de jogo vem de CameraComp::layerMask).
+  std::uint64_t renderLayerMask_ = ~0ull;
+  // true se o objeto fica fora do isolamento ou fora das RenderLayers visiveis nesta camera.
+  bool hiddenInView(tool::Entity e) {
+    if (renderIsolated_ && hiddenByIsolation(e)) return true;
+    if (renderLayerMask_ != ~0ull) {
+      const std::uint32_t lid = entityRenderLayer(e);
+      if (lid < kMaxRenderLayers && (renderLayerMask_ & (1ull << lid)) == 0) return true;
+    }
+    return false;
+  }
 
   // Emissao do objeto: cor x intensidade (linear). Vale para todas as partes de um modelo.
   // Sem "Enable emission" o objeto nao emite: nem cor extra nem brilho (bloom).
@@ -1304,8 +1361,8 @@ private:
     tool::Material m{{mr.color[0], mr.color[1], mr.color[2]}, mr.roughness, mr.metallic, mr.castShadow, mr.receiveShadow};
     m.emissive = emissionOf(mr); m.opacity = mr.opacity; applyFog(m, mr);
     // Com material atribuido (e encontrado) ele manda em cor, rugosidade, metalico, emissao e opacidade; sem ele, campos locais.
-    const material_asset::MaterialAsset* ma = mr.material[0]
-        ? static_cast<const material_asset::MaterialAsset*>(memoLookup(memo.mat, mr.material, [&]() -> const void* { return materials.find(matRoot_, mr.material); }))
+    const material_asset::MaterialAsset* ma = mr.materialId != 0
+        ? static_cast<const material_asset::MaterialAsset*>(memoLookup(memo.mat, mr.materialName(), [&]() -> const void* { return materials.find(matRoot_, mr.materialName()); }))
         : nullptr;
     // Campos avancados locais (normal map, UV, cutoff, dupla face); com material encontrado, applyMaterialAsset sobrepoe.
     m.normalStrength = mr.normalStrength; m.doubleSided = mr.doubleSided;
@@ -1313,7 +1370,7 @@ private:
     m.alphaCutoff = mr.alphaCutoff;
     if (ma) applyMaterialAsset(m, *ma);
     if (const char* tex = textureOf(mr, ma); tex[0]) m.albedoMap = static_cast<decltype(m.albedoMap)>(memoLookup(memo.tex, tex, [&]() -> const void* { return lib.texture(tex); }));
-    if (const char* nm = ma ? normalMapOf(ma) : mr.normalMap; nm[0]) m.normalMap = static_cast<decltype(m.normalMap)>(memoLookup(memo.nm, nm, [&]() -> const void* { return lib.texture(nm); }));   // normal map (nullptr se nao carregou)
+    if (const char* nm = ma ? normalMapOf(ma) : mr.normalMapPath(); nm[0]) m.normalMap = static_cast<decltype(m.normalMap)>(memoLookup(memo.nm, nm, [&]() -> const void* { return lib.texture(nm); }));   // normal map (nullptr se nao carregou)
     if (highlightSel && e == selected) m.albedo = m.albedo * 1.25f;
     return m;
   }
@@ -1373,7 +1430,7 @@ private:
     // no inspector sobrepoe o material do arquivo) ou o objeto inteiro (formas e modelos antigos).
     auto pieces = [&](tool::Entity e, const MeshRenderer& mr, auto&& fn) {
       if (mr.shape == 3 && mr.node >= 0) {
-        const auto* lm = lib.model(mr.model); if (!lm) return;
+        const auto* lm = lib.model(mr.modelPath()); if (!lm) return;
         if (static_cast<size_t>(mr.node) >= lm->data.nodes.size()) return;
         const PartOverrides* po = scene.world().get<PartOverrides>(e);
         for (int pi : lm->data.nodes[static_cast<size_t>(mr.node)].parts) {
@@ -1387,7 +1444,7 @@ private:
             m.albedo = {ov.color[0], ov.color[1], ov.color[2]}; m.roughness = ov.roughness; m.metallic = ov.metallic;
           }
           if (override && override->texture[0]) m.albedoMap = lib.texture(override->texture);
-          else if (mr.texture[0]) m.albedoMap = lib.texture(mr.texture);
+          else if (mr.textureId != 0) m.albedoMap = lib.texture(mr.texturePath());
           if (highlight && e == selected) m.albedo = m.albedo * 1.25f;
           fn(pickMesh(part.mesh, e, cam), m);
         }
@@ -1461,6 +1518,12 @@ private:
         tool::render::EmCullSettings ecs;
         if (const auto emd = std::as_const(scene.world()).denseView<EntityManagerTag>(); emd.n > 0) { ecs.minPixels = emd.data[0].minPixels; ecs.lodPixels1 = emd.data[0].lodPixels1; ecs.lodPixels2 = emd.data[0].lodPixels2; }
         ecs.frustum = doCull;
+        ecs.layerMask = renderLayerMask_;
+        std::array<LayerLodThresholds, kMaxRenderLayers> th{};
+        projSettings.renderLayers.fillGpuThresholds(th);
+        for (std::size_t li = 0; li < kMaxRenderLayers; ++li) {
+          ecs.layerLod[li][0] = th[li].lod1Dist; ecs.layerLod[li][1] = th[li].lod2Dist; ecs.layerLod[li][2] = th[li].cullDist; ecs.layerLod[li][3] = 0.f;
+        }
         gpu.setEntityCullSettings(ecs);
         gpu.setEntityManager(emStore_.get());
       } else gpu.setEntityManager(nullptr);
@@ -1473,10 +1536,10 @@ private:
     // economiza (medido com 2 objetos: HiZ = 0,49 ms de GPU e ~10 draws a mais por quadro para nao esconder nada).
     static constexpr std::size_t kOcclusionMinObjects = 64;
     const bool occWorth = std::as_const(scene.world()).storageCount<MeshRenderer>() >= kOcclusionMinObjects;   // O(1) (count<T> varre todas)
-    // Com o Entity Manager na vista, o buffer de oclusao da CPU nao vale (varreria os N objetos; o EM ainda nao usa HiZ: so frustum e tamanho).
-    const bool occWanted = sceneInfo.render.occlusionCull && sceneInfo.render.occlusionMode != "off" && !cam.ortho && !gpuMotionLive_ && !emLive_ && occWorth;
-    const bool occGpu = occWanted && sceneInfo.render.occlusionMode == "gpu" && apiActive != 0 && gpu.gpuOcclusionAvailable() && gpu.gpuCullActive();
-    const bool occCpu = occWanted && !occGpu;
+    // Com o Entity Manager na vista, o Hi-Z na GPU (EmOcclusionCS) roda direto no EM; a oclusao por CPU fica desligada.
+    const bool occWanted = sceneInfo.render.occlusionCull && sceneInfo.render.occlusionMode != "off" && !cam.ortho && !gpuMotionLive_ && occWorth;
+    const bool occGpu = occWanted && sceneInfo.render.occlusionMode == "gpu" && apiActive != 0 && gpu.gpuOcclusionAvailable() && (gpu.gpuCullActive() || emLive_);
+    const bool occCpu = occWanted && !occGpu && !emLive_;
     occlusionModeUsed = occGpu ? "gpu" : (occCpu ? "cpu" : "off");
     // Buffer de oclusao do quadro. Fica inativo (sem begin) se a oclusao estiver desligada ou for feita na GPU.
     tool::render::OcclusionBuffer occ;
@@ -1651,11 +1714,22 @@ private:
               if (!cw2.alive(e) || cw2.has<Inactive>(e) || hiddenInView(e)) continue;
               if (const MeshRenderer* mr = cw2.get<MeshRenderer>(e)) drawEntity(e, *mr);
             }
-            if (shadows || !lf.shadowLights.empty()) {
+            // EM3: sombras dos proxies do Entity Manager rodam 100% na GPU (sem emShadowList_ na CPU).
+            if ((shadows || !lf.shadowLights.empty()) && !gpu.entityManagerShadowsSupported()) {
+              tool::Material shadowOnlyMat{};
+              shadowOnlyMat.castShadow = true;
               for (const tool::Entity e : emShadowList_) {
                 if (!cw2.alive(e) || cw2.has<Inactive>(e) || hiddenInView(e)) continue;
-                if (const MeshRenderer* mr = cw2.get<MeshRenderer>(e))
-                  pieces(e, *mr, [&](const tool::Mesh& m, const tool::Material& mat) { if (skipCulled(e, m, *mr)) return; gpu.drawShadowOnly(m, worldMat(e), mat); });
+                if (const MeshRenderer* mr = cw2.get<MeshRenderer>(e)) {
+                  if (mr->shape != 3 || mr->node < 0) {
+                    if (const tool::Mesh* m = lodMeshOf(e, *mr, cam)) {
+                      const tool::Mesh& pm = pickMesh(*m, e, cam);
+                      if (!skipCulled(e, pm, *mr)) gpu.drawShadowOnly(pm, worldMat(e), shadowOnlyMat);
+                    }
+                  } else {
+                    pieces(e, *mr, [&](const tool::Mesh& m, const tool::Material& mat) { if (skipCulled(e, m, *mr)) return; gpu.drawShadowOnly(m, worldMat(e), mat); });
+                  }
+                }
               }
             }
           } else scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {

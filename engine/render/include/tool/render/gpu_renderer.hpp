@@ -247,8 +247,8 @@ public:
     pp.color = rhi::Format::RGBA16F; pp.cull = rhi::CullMode::Back;
     prePipe_ = dev.createPipeline(pp);
 
-    // Entity Manager (EM2): VS com instancia por indirecao (VisIdx) e o MESMO pixel shader; so Vulkan/D3D12 (precisa de compute + indirect).
-    emReady_ = false;
+    // Entity Manager (EM2/EM3): VS com instancia por indirecao (VisIdx) e o MESMO pixel shader; so Vulkan/D3D12 (precisa de compute + indirect).
+    emReady_ = false; emShadowReady_ = false;
     if (!gl && dev.supportsCompute() && dev.supportsIndirect()) {
       std::string emSrc;
       if (!loadHlsl(hlslDir, "entity_cull.hlsl", emSrc)) {
@@ -269,6 +269,18 @@ public:
           preEmPipe_ = dev.createPipeline(epp);
         }
         emReady_ = !pipeEm_.isNull() && !pipeEmDs_.isNull() && !preEmPipe_.isNull();
+        if (emReady_) {
+          rhi::ShaderDesc svem = svs; svem.entry = "VSMainEm"; svem.name = "shadow.vsem";
+          rhi::ShaderDesc pvem = pvs; pvem.entry = "VSMainEm"; pvem.name = "shadowpoint.vsem";
+          shVsEm_ = dev.createShader(svem); ptVsEm_ = dev.createShader(pvem);
+          if (!shVsEm_.isNull() && !ptVsEm_.isNull()) {
+            rhi::PipelineDesc esd = sd; esd.vs = shVsEm_; esd.name = "shadow_em"; esd.storageNames = {"EmInstances", "VisIdx"};
+            shEmPipe_ = dev.createPipeline(esd);
+            rhi::PipelineDesc epd = pd2; epd.vs = ptVsEm_; epd.name = "shadowpoint_em"; epd.storageNames = {"EmInstances", "VisIdx"};
+            ptEmPipe_ = dev.createPipeline(epd);
+          }
+          emShadowReady_ = !shEmPipe_.isNull() && !ptEmPipe_.isNull();
+        }
       }
       if (!emReady_) debug().report("TOOL-W148", Severity::Warning, "Entity Manager na GPU indisponivel; usando o caminho CPU");
     }
@@ -600,6 +612,7 @@ public:
   // Valido em Vulkan/D3D12 (precisa de compute + indirect); no OpenGL e sem suporte entityManagerSupported() e falso.
   // Sombras, emissao, transparencia e o destaque de selecao seguem pelo caminho da CPU (draw/drawShadowOnly).
   bool entityManagerSupported() const { return dev_ && emReady_; }
+  bool entityManagerShadowsSupported() const { return dev_ && emShadowReady_; }
   // Liga (em != nullptr) ou desliga o Entity Manager para os proximos end(). O ponteiro deve viver ate o fim do quadro.
   void setEntityManager(render::EntityManager* em) { em_ = em; }
   void setEntityCullSettings(const render::EmCullSettings& s) { emCull_ = s; }
@@ -751,10 +764,14 @@ public:
       tool::parallelFor(drawTotal, 256, [&](size_t b, size_t e) {
         for (size_t i = b; i < e; ++i) {
           const Draw& d = draws_[i];
+          if (d.shadowOnly) {
+            queueItems_[i] = {false, false, false, false, d.mat.castShadow && d.mesh->count > 0};
+            continue;
+          }
           const render::SphereBounds worldBounds = render::transformSphere(d.world.m, d.mesh->bounds);
           const bool cameraVisible = render::sphereInFrustum(cameraFrustum, worldBounds);
           const bool emissive = !(d.mat.emissive.x <= 0.f && d.mat.emissive.y <= 0.f && d.mat.emissive.z <= 0.f);
-          queueItems_[i] = {(gpuCull || cameraVisible) && !d.shadowOnly, false, cameraVisible && emissive && !d.shadowOnly, (!gpuCull || cameraVisible) && !d.shadowOnly, d.mat.castShadow && d.mesh->count > 0};
+          queueItems_[i] = {gpuCull || cameraVisible, false, cameraVisible && emissive, !gpuCull || cameraVisible, d.mat.castShadow && d.mesh->count > 0};
         }
       });
     }
@@ -778,20 +795,51 @@ public:
     for (const Draw& d : draws_) {
       if (d.mat.castShadow && d.mesh->count > 0) shadowCasters_.push_back(&d);
     }
+    shadowCasterBounds_.resize(shadowCasters_.size());
+    if (!shadowCasters_.empty() && ((shadowOn_ && !shadowSkip_) || pointOn_)) {
+      tool::parallelFor(shadowCasters_.size(), 512, [&](size_t b, size_t e) {
+        for (size_t i = b; i < e; ++i) {
+          const Draw* d = shadowCasters_[i];
+          shadowCasterBounds_[i] = render::transformSphere(d->world.m, d->mesh->bounds);
+        }
+      });
+    }
 
+    // ---- 0) Entity Manager: sobe so o que mudou ANTES das sombras (EM3 usa o mesmo buffer persistente em CSM, pontuais, prepasso e opaco) ----
+    emFrame_ = false; emDraws_ = 0; emUpdateFailed_ = false;
+    render::EmView emCamView{};
+    if (em_ && emReady_) {
+      { GpuZoneScope zone(dev_, "em_scatter"); emFrame_ = scene_.update(*em_); emUpdateFailed_ = !emFrame_; }
+      if (emFrame_) {
+        refreshEmGroupDraws();
+        emCamView.frustum = cameraFrustum;
+        emCamView.eye[0] = cam_.eye.x; emCamView.eye[1] = cam_.eye.y; emCamView.eye[2] = cam_.eye.z;
+        emCamView.ortho = cam_.ortho;
+        const Mat4 projEm = cam_.projection(static_cast<f32>(w_), static_cast<f32>(h_));
+        emCamView.pxScale = cam_.ortho ? static_cast<f32>(h_) / std::max(cam_.orthoHeight, 1e-3f) : 0.5f * static_cast<f32>(h_) * projEm.m[1][1];
+      }
+    }
+    const bool emShadows = emFrame_ && emShadowReady_;
+
+    std::array<render::Frustum, LightPrism::kMaxCsmCascades> csmFrustums{};
+    std::array<std::array<render::Frustum, kMaxPointShadowFaces>, kMaxPointShadowLights> pointFrustums{};
     std::array<std::array<bool, kMaxPointShadowFaces>, kMaxPointShadowLights> pointFaceDirty{};
     std::array<std::array<PointFaceSignature, kMaxPointShadowFaces>, kMaxPointShadowLights> pointFaceSignatures{};
     for (u32 k = 0; k < shadowCount_ && shadowOn_ && !shadowSkip_; ++k) {
-      const render::Frustum frustum = render::frustumFromViewProj(cascadeVp_[k].m, dev_->backend() != rhi::Backend::GLES);
-      buildShadowQueue(csmQueues_[k], frustum, true, shadowCasters_);
+      csmFrustums[k] = render::frustumFromViewProj(cascadeVp_[k].m, dev_->backend() != rhi::Backend::GLES);
+      buildShadowQueue(csmQueues_[k], csmFrustums[k], true, shadowCasters_);
     }
 
     for (u32 i = 0; i < pointCount_ && pointOn_; ++i) {
       for (u32 f = 0; f < pointFaces_[i]; ++f) {
-        const render::Frustum frustum = render::frustumFromViewProj(pointVp_[i][f].m, dev_->backend() != rhi::Backend::GLES);
+        pointFrustums[i][f] = render::frustumFromViewProj(pointVp_[i][f].m, dev_->backend() != rhi::Backend::GLES);
         ShadowQueue& queue = pointQueues_[i * kMaxPointShadowFaces + f];
-        buildShadowQueue(queue, frustum, false, shadowCasters_, false);
-        const PointFaceSignature signature = pointShadowFaceSignature(pointLights_[i], f, queue);
+        buildShadowQueue(queue, pointFrustums[i][f], false, shadowCasters_, false);
+        PointFaceSignature signature = pointShadowFaceSignature(pointLights_[i], f, queue);
+        if (emShadows) {
+          signature.casters = (signature.casters ^ scene_.contentSerial()) * 1099511628211ull;
+          signature.casters = (signature.casters ^ scene_.layoutSerial()) * 1099511628211ull;
+        }
         pointFaceSignatures[i][f] = signature;
         PointFaceCache& cache = pointFaceCache_[i][f];
         pointFaceDirty[i][f] = !cache.valid || !(cache.signature == signature);
@@ -827,23 +875,38 @@ public:
       render::PassTimer timer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::CsmShadow)]};
       GpuZoneScope gpuZone(dev_, "shadow");   // tempo de GPU (CSM + pontual somam no mesmo nome)
       for (u32 k = 0; k < shadowCount_; ++k) {
+        bool emSh = false;
+        if (emShadows) {
+          render::EmView shView = emCamView;
+          shView.frustum = csmFrustums[k];
+          emSh = scene_.cull(shView, emCull_, true);
+        }
         auto cl = dev_->beginCommands();
         cl->begin(shColor_[k], shDepth_, 1.f, 1.f, 1.f, 1.f);
-        cl->setPipeline(shPipe_);
         ShadowCB sc{};
         sc.lightViewProj = cascadeVp_[k];
         dev_->updateBuffer(shCb_, &sc, sizeof sc);
-        cl->setUniform(0, shCb_);
-        if (!shadowInstances_.empty()) cl->setStorage(0, shadowInstBuf_);
         const ShadowQueue& queue = csmQueues_[k];
-        for (const InstanceBatch& b : queue.plan.batches) {
-          BatchCB bc{};
-          bc.first = static_cast<u32>(queue.instanceBase + b.first);
-          uploadBatchCb(bc);
-          cl->setUniform(1, batchCb_);
-          const Draw& d = *queue.orderedDraws[b.first];
-          cl->setVertexBuffer(d.mesh->vertex); cl->setIndexBuffer(d.mesh->index);
-          recordDraw(*cl, render::RenderPassId::CsmShadow, d.mesh->count, b.count);
+        if (!queue.plan.batches.empty()) {
+          cl->setPipeline(shPipe_);
+          cl->setUniform(0, shCb_);
+          if (!shadowInstances_.empty()) cl->setStorage(0, shadowInstBuf_);
+          for (const InstanceBatch& b : queue.plan.batches) {
+            BatchCB bc{};
+            bc.first = static_cast<u32>(queue.instanceBase + b.first);
+            uploadBatchCb(bc);
+            cl->setUniform(1, batchCb_);
+            const Draw& d = *queue.orderedDraws[b.first];
+            cl->setVertexBuffer(d.mesh->vertex); cl->setIndexBuffer(d.mesh->index);
+            recordDraw(*cl, render::RenderPassId::CsmShadow, d.mesh->count, b.count);
+          }
+        }
+        if (emSh) {
+          cl->setPipeline(shEmPipe_);
+          cl->setUniform(0, shCb_);
+          cl->setStorage(0, scene_.instances());
+          cl->setStorage(1, scene_.visible());
+          recordEmDraws(*cl, render::RenderPassId::CsmShadow, false, -1, scene_.args());
         }
         cl->end(); dev_->submit(*cl);
       }
@@ -860,6 +923,12 @@ public:
       for (u32 i = 0; i < pointCount_; ++i) {
         for (u32 f = 0; f < pointFaces_[i]; ++f) {
           if (!pointFaceDirty[i][f]) continue;
+          bool emSh = false;
+          if (emShadows) {
+            render::EmView shView = emCamView;
+            shView.frustum = pointFrustums[i][f];
+            emSh = scene_.cull(shView, emCull_, true);
+          }
           const std::size_t errorsBefore = debug().count(Severity::Error);
           auto cl = dev_->beginCommands();
           if (!cl) {
@@ -874,21 +943,30 @@ public:
           cl->setPipeline(pointClearPipe_);
           cl->setVertexBuffer(fsVb_); cl->setIndexBuffer(fsIb_);
           recordDraw(*cl, render::RenderPassId::PointShadow, 3, 1);
-          cl->setPipeline(ptPipe_);
           ShadowCB sc{};
           sc.lightViewProj = pointVp_[i][f];
           dev_->updateBuffer(shCb_, &sc, sizeof sc);
-          cl->setUniform(0, shCb_);
-          if (!pointQueues_[i * kMaxPointShadowFaces + f].plan.batches.empty()) cl->setStorage(0, shadowInstBuf_);
           const ShadowQueue& queue = pointQueues_[i * kMaxPointShadowFaces + f];
-          for (const InstanceBatch& b : queue.plan.batches) {
-            BatchCB bc{};
-            bc.first = static_cast<u32>(queue.instanceBase + b.first);
-            uploadBatchCb(bc);
-            cl->setUniform(1, batchCb_);
-            const Draw& d = *queue.orderedDraws[b.first];
-            cl->setVertexBuffer(d.mesh->vertex); cl->setIndexBuffer(d.mesh->index);
-            recordDraw(*cl, render::RenderPassId::PointShadow, d.mesh->count, b.count);
+          if (!queue.plan.batches.empty()) {
+            cl->setPipeline(ptPipe_);
+            cl->setUniform(0, shCb_);
+            cl->setStorage(0, shadowInstBuf_);
+            for (const InstanceBatch& b : queue.plan.batches) {
+              BatchCB bc{};
+              bc.first = static_cast<u32>(queue.instanceBase + b.first);
+              uploadBatchCb(bc);
+              cl->setUniform(1, batchCb_);
+              const Draw& d = *queue.orderedDraws[b.first];
+              cl->setVertexBuffer(d.mesh->vertex); cl->setIndexBuffer(d.mesh->index);
+              recordDraw(*cl, render::RenderPassId::PointShadow, d.mesh->count, b.count);
+            }
+          }
+          if (emSh) {
+            cl->setPipeline(ptEmPipe_);
+            cl->setUniform(0, shCb_);
+            cl->setStorage(0, scene_.instances());
+            cl->setStorage(1, scene_.visible());
+            recordEmDraws(*cl, render::RenderPassId::PointShadow, false, -1, scene_.args());
           }
           cl->end();
           dev_->submit(*cl);
@@ -906,25 +984,24 @@ public:
       }
     }
 
-    // ---- 1d) Entity Manager: sobe so o que mudou, zera os args e faz culling (frustum + tamanho) + escolha de LOD. Tudo em compute, fora
-    // de qualquer render pass; o prepasso e o opaco abaixo desenham o resultado com drawIndexedIndirect por (grupo, LOD).
-    emFrame_ = false; emDraws_ = 0; emUpdateFailed_ = false;
-    if (em_ && emReady_) {
-      { GpuZoneScope zone(dev_, "em_scatter"); emFrame_ = scene_.update(*em_); emUpdateFailed_ = !emFrame_; }
-      if (emFrame_) {
-        GpuZoneScope zone(dev_, "cull");
-        render::EmView ev;
-        ev.frustum = cameraFrustum; ev.eye[0] = cam_.eye.x; ev.eye[1] = cam_.eye.y; ev.eye[2] = cam_.eye.z; ev.ortho = cam_.ortho;
-        const Mat4 projEm = cam_.projection(static_cast<f32>(w_), static_cast<f32>(h_));
-        ev.pxScale = cam_.ortho ? static_cast<f32>(h_) / std::max(cam_.orthoHeight, 1e-3f) : 0.5f * static_cast<f32>(h_) * projEm.m[1][1];
-        emFrame_ = scene_.cull(ev, emCull_);
-        if (emFrame_) refreshEmGroupDraws();
-      }
-    }
-
     // ---- 2) passe principal ----
     FrameCB fc; fc.viewProj = vp; fc.view = view; fc.camera[0] = cam_.eye.x; fc.camera[1] = cam_.eye.y; fc.camera[2] = cam_.eye.z;
     dev_->updateBuffer(frameCb_, &fc, sizeof fc);
+
+    // ---- 1d) Entity Manager: culling de camera (frustum + tamanho + LOD) e oclusao Hi-Z (EM) para prepasso e opaco ----
+    emOccFrame_ = false;
+    emDrawVis_ = scene_.visible();
+    emDrawArgs_ = scene_.args();
+    if (emFrame_) {
+      {
+        GpuZoneScope zone(dev_, "cull");
+        emFrame_ = scene_.cull(emCamView, emCull_, false);
+      }
+      if (emFrame_ && gpuOcc_ && occEmReady_ && !cam_.ortho) {
+        emOccFrame_ = runEmGpuOcclusion(view, cam_.projection(static_cast<f32>(w_), static_cast<f32>(h_)));
+        if (emOccFrame_) { emDrawVis_ = emOccVis_; emDrawArgs_ = emOccArgs_; }
+      }
+    }
 
     // ---- 1c) SSAO (e prepasso de profundidade tambem quando ha particulas com fade suave: "soft particles") ----
     bool softWanted = false;
@@ -961,12 +1038,12 @@ public:
         pl->setVertexBuffer(d.mesh->vertex); pl->setIndexBuffer(d.mesh->index);
         recordDraw(*pl, render::RenderPassId::Prepass, d.mesh->count, b.count);
       }
-      if (emFrame_) {   // Entity Manager: mesmas normais/profundidade, instancias por indirecao
+      if (emFrame_) {   // Entity Manager: mesmas normais/profundidade, instancias por indirecao (com Hi-Z se ativo)
         pl->setPipeline(preEmPipe_);
         pl->setUniform(0, frameCb_);
         pl->setStorage(0, scene_.instances());
-        pl->setStorage(1, scene_.visible());
-        recordEmDraws(*pl, render::RenderPassId::Prepass, false, -1);
+        pl->setStorage(1, emDrawVis_);
+        recordEmDraws(*pl, render::RenderPassId::Prepass, false, -1, emDrawArgs_);
       }
       pl->end(); dev_->submit(*pl);
       prepassTimer.stop();
@@ -1136,23 +1213,19 @@ public:
         if (sweep == 1 && !emHasDs_) break;
         bindScene(cl_.get(), sweep ? pipeEmDs_ : pipeEm_);
         cl_->setStorage(4, scene_.instances());
-        cl_->setStorage(5, scene_.visible());
-        recordEmDraws(*cl_, render::RenderPassId::Opaque, true, sweep);
+        cl_->setStorage(5, emDrawVis_);
+        recordEmDraws(*cl_, render::RenderPassId::Opaque, true, sweep, emDrawArgs_);
       }
     }
     cl_->end(); dev_->submit(*cl_); cl_.reset();
     opaqueTimer.stop();
     opaqueZone.stop();
 
-    // Passe de emissao: usa buffer dedicado (emiInstBuf_) para nao sobrescrever instBuf_ do passe opaco no mesmo frame
+    // Passe de emissao: prepara e sobe emiInstBuf_ (USAGE_DEFAULT) fora do render pass (Vulkan proibe CopyBuffer dentro de pass).
     if (bloomOn_ && !glow_.isNull()) {
       render::PassTimer emissionTimer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Emission)]};
-      auto gl = dev_->beginCommands();
-      gl->begin(glow_, kNullHandle, 0.f, 0.f, 0.f, 0.f);
+      bool emiReady = false;
       if (!emiPipe_.isNull()) {
-        gl->setTargets(glow_, depth_);
-        gl->setPipeline(emiPipe_);
-        gl->setUniform(0, frameCb_);
         planQueuedBatches(renderQueues_.emissive, emissionItemsScratch_, emissionPlan_, [&](u32 index) {
           const Draw& d = draws_[index];
           return BatchItem{reinterpret_cast<u64>(d.mesh), 0};
@@ -1169,17 +1242,25 @@ public:
         }
         if (!emiCpu_.empty() && ensureBuffer(emiInstBuf_, emiInstCap_, emiCpu_.size(), sizeof(InstanceGPU))) {
           dev_->updateBuffer(emiInstBuf_, emiCpu_.data(), emiCpu_.size() * sizeof(InstanceGPU));
-          gl->setStorage(0, emiInstBuf_);
-          for (const InstanceBatch& b : emissionPlan_.batches) {
-            BatchCB bc{};
-            bc.first = b.first;
-            uploadBatchCb(bc);
-            gl->setUniform(1, batchCb_);
-            const Draw& d = draws_[renderQueues_.emissive[emissionPlan_.order[b.first]]];
-            gl->setVertexBuffer(d.mesh->vertex);
-            gl->setIndexBuffer(d.mesh->index);
-            recordDraw(*gl, render::RenderPassId::Emission, d.mesh->count, b.count);
-          }
+          emiReady = true;
+        }
+      }
+      auto gl = dev_->beginCommands();
+      gl->begin(glow_, kNullHandle, 0.f, 0.f, 0.f, 0.f);
+      if (emiReady) {
+        gl->setTargets(glow_, depth_);
+        gl->setPipeline(emiPipe_);
+        gl->setUniform(0, frameCb_);
+        gl->setStorage(0, emiInstBuf_);
+        for (const InstanceBatch& b : emissionPlan_.batches) {
+          BatchCB bc{};
+          bc.first = b.first;
+          uploadBatchCb(bc);
+          gl->setUniform(1, batchCb_);
+          const Draw& d = draws_[renderQueues_.emissive[emissionPlan_.order[b.first]]];
+          gl->setVertexBuffer(d.mesh->vertex);
+          gl->setIndexBuffer(d.mesh->index);
+          recordDraw(*gl, render::RenderPassId::Emission, d.mesh->count, b.count);
         }
       }
       gl->end(); dev_->submit(*gl);
@@ -1336,7 +1417,7 @@ public:
   // Os shaders e pipelines da oclusao existem (backend com compute + indirect, nao GL).
   bool gpuOcclusionAvailable() const { return dev_ && occReady_; }
   // O ultimo quadro rodou o teste de oclusao na GPU.
-  bool gpuOcclusionUsedLastFrame() const { return gpuOccFrame_; }
+  bool gpuOcclusionUsedLastFrame() const { return gpuOccFrame_ || emOccFrame_; }
   // Le da GPU (espera o fim do quadro: so teste/bench) a posicao mundial (translacao da matriz) de cada instancia que o desenho
   // indireto final do passe opaco vai desenhar. Serve para conferir a oclusao objeto a objeto.
   bool readGpuVisiblePositions(std::vector<std::array<f32, 3>>& out) {
@@ -1430,10 +1511,11 @@ private:
     queue.plan.order.clear();
     queue.plan.batches.clear();
     queue.instanceBase = 0;
-    for (const Draw* d : casters) {
-      const render::SphereBounds worldBounds = render::transformSphere(d->world.m, d->mesh->bounds);
-      if (!render::sphereInFrustumSides(frustum, worldBounds)) continue;
-      shadowDrawsScratch_.push_back(d);
+    const size_t n = casters.size();
+    shadowDrawsScratch_.reserve(n);
+    for (size_t i = 0; i < n; ++i) {
+      if (!render::sphereInFrustumSides(frustum, shadowCasterBounds_[i])) continue;
+      shadowDrawsScratch_.push_back(casters[i]);
     }
     planQueuedBatches(shadowDrawsScratch_, shadowItemsScratch_, queue.plan, [](const Draw* d) {
       return BatchItem{reinterpret_cast<u64>(d->mesh), 0u};
@@ -1446,8 +1528,18 @@ private:
   }
 
   void appendShadowInstances(ShadowQueue& queue) {
-    queue.instanceBase = shadowInstances_.size();
-    for (const Draw* d : queue.orderedDraws) shadowInstances_.push_back({d->world});
+    const size_t base = shadowInstances_.size();
+    const size_t n = queue.orderedDraws.size();
+    queue.instanceBase = base;
+    if (n == 0) return;
+    shadowInstances_.resize(base + n);
+    if (n >= 2048) {
+      tool::parallelFor(n, 512, [&](size_t b, size_t e) {
+        for (size_t i = b; i < e; ++i) shadowInstances_[base + i] = {queue.orderedDraws[i]->world};
+      });
+    } else {
+      for (size_t i = 0; i < n; ++i) shadowInstances_[base + i] = {queue.orderedDraws[i]->world};
+    }
   }
 
   PointFaceSignature pointShadowFaceSignature(const ShadowLight& light, u32 face, const ShadowQueue& queue) const {
@@ -1703,15 +1795,15 @@ private:
     texs_.clear();
     if (!white_.isNull()) { dev_->destroy(white_); white_ = kNullHandle; }
     clearPersistentScene();
-    scene_.release(); em_ = nullptr; emReady_ = false; emFrame_ = false; emGroupDraw_.clear(); emGroupSerial_ = ~0ull;
-    for (auto* h : {&vsEm_, &preVsEm_, &pipeEm_, &pipeEmDs_, &preEmPipe_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
+    scene_.release(); em_ = nullptr; emReady_ = false; emShadowReady_ = false; emFrame_ = false; emGroupDraw_.clear(); emGroupSerial_ = ~0ull;
+    for (auto* h : {&vsEm_, &preVsEm_, &shVsEm_, &ptVsEm_, &pipeEm_, &pipeEmDs_, &preEmPipe_, &shEmPipe_, &ptEmPipe_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     for (auto* h : {&motionPipe_, &motionCs_, &motionCb_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     for (auto* h : {&cullPipe_, &cullCs_, &cullCb_, &cullBatchBuf_, &compactBuf_, &cullArgsBuf_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     cullBatchCap_ = compactCap_ = cullArgsCap_ = 0; gpuCullFrame_ = false;
-    for (auto* h : {&occVs_, &occPs_, &hizPs_, &occCs_, &occDepthPipe_, &hizPipe_, &occPipe_, &occCb_, &occBatchCb_, &occCompactBuf_, &occArgsBuf_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
+    for (auto* h : {&occVs_, &occPs_, &hizPs_, &occCs_, &occVsEm_, &occCsEm_, &occDepthPipe_, &occDepthEmPipe_, &hizPipe_, &occPipe_, &occEmPipe_, &occCb_, &occBatchCb_, &occCompactBuf_, &occArgsBuf_, &emOccVis_, &emOccArgs_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     for (auto& h : hizCb_) if (!h.isNull()) { dev_->destroy(h); h = kNullHandle; }
     for (auto& [k, s] : hizSets_) destroyHiz(s);
-    hizSets_.clear(); occCompactCap_ = occArgsCap_ = 0; occReady_ = false; gpuOccFrame_ = false; drawCompact_ = drawArgs_ = kNullHandle;
+    hizSets_.clear(); occCompactCap_ = occArgsCap_ = emOccVisCap_ = emOccArgsCap_ = 0; occReady_ = false; occEmReady_ = false; gpuOccFrame_ = false; emOccFrame_ = false; drawCompact_ = drawArgs_ = emDrawVis_ = emDrawArgs_ = kNullHandle;
     for (auto* h : {&frameCb_, &objCb_, &batchCb_, &instBuf_, &emiInstBuf_, &transInstBuf_, &shadowInstBuf_, &prepassInstBuf_, &shCb_, &csmCb_, &iblCb_, &pointCb_, &brdfTex_, &shDepth_, &pointDepth_, &pipe_, &shPipe_, &ptPipe_, &pointClearPipe_, &vs_, &ps_, &legacyVs_, &legacyPs_, &shVs_, &shPs_, &ptVs_, &ptPs_, &pointClearPs_,
                     &prePipe_, &ssaoPipe_, &blurPipe_, &fsVb_, &fsIb_, &ssaoCb_, &preVs_, &prePs_, &fsVs_, &ssaoPs_, &blurPs_,
                     &emiPipe_, &emiPs_, &transPipe_, &pipeDs_, &transPipeDs_, &bloomThrPipe_, &bloomBlurPipe_, &bloomCompPipe_, &bloomCbThr_, &bloomCbH_, &bloomCbV_, &bloomCbComp_, &bloomThrPs_, &bloomBlurPs_, &bloomCompPs_,
@@ -1751,19 +1843,19 @@ private:
   bool gpuCull_ = true, gpuCullFrame_ = false;
   // Oclusao GPU (HiZ): pipelines, buffers do estagio 2, piramides por tamanho de vista e os buffers que o passe opaco desenha
   // (drawCompact_/drawArgs_ = saida do frustum, ou do teste de oclusao quando ele rodou no quadro).
-  bool gpuOcc_ = false, gpuOccFrame_ = false, occReady_ = false;
-  rhi::ShaderId occVs_, occPs_, hizPs_, occCs_;
-  rhi::PipelineId occDepthPipe_, hizPipe_, occPipe_;
-  rhi::BufferId occCb_, occBatchCb_, hizCb_[kHizMaxLevels], occCompactBuf_, occArgsBuf_, drawCompact_, drawArgs_;
-  u32 occCompactCap_ = 0, occArgsCap_ = 0;
+  bool gpuOcc_ = false, gpuOccFrame_ = false, emOccFrame_ = false, occReady_ = false, occEmReady_ = false;
+  rhi::ShaderId occVs_, occPs_, hizPs_, occCs_, occVsEm_, occCsEm_;
+  rhi::PipelineId occDepthPipe_, occDepthEmPipe_, hizPipe_, occPipe_, occEmPipe_;
+  rhi::BufferId occCb_, occBatchCb_, hizCb_[kHizMaxLevels], occCompactBuf_, occArgsBuf_, emOccVis_, emOccArgs_, drawCompact_, drawArgs_, emDrawVis_, emDrawArgs_;
+  u32 occCompactCap_ = 0, occArgsCap_ = 0, emOccVisCap_ = 0, emOccArgsCap_ = 0;
   std::unordered_map<u64, HizSet> hizSets_;
   // Entity Manager (EM2): cena persistente na GPU (scene_), pipelines com VS por indirecao e o cache de texturas por grupo.
   render::GpuScene scene_;
   render::EntityManager* em_ = nullptr;
   render::EmCullSettings emCull_;
-  rhi::ShaderId vsEm_, preVsEm_;
-  rhi::PipelineId pipeEm_, pipeEmDs_, preEmPipe_;
-  bool emReady_ = false, emFrame_ = false, emHasDs_ = false, emUpdateFailed_ = false;
+  rhi::ShaderId vsEm_, preVsEm_, shVsEm_, ptVsEm_;
+  rhi::PipelineId pipeEm_, pipeEmDs_, preEmPipe_, shEmPipe_, ptEmPipe_;
+  bool emReady_ = false, emShadowReady_ = false, emFrame_ = false, emHasDs_ = false, emUpdateFailed_ = false;
   u32 emDraws_ = 0;
   struct EmGroupDraw { rhi::TextureId tex, ntex; bool ds = false; };
   std::vector<EmGroupDraw> emGroupDraw_;
@@ -1784,6 +1876,7 @@ private:
   std::array<ShadowQueue, LightPrism::kMaxCsmCascades> csmQueues_;
   std::array<ShadowQueue, kMaxPointShadowLights * kMaxPointShadowFaces> pointQueues_;
   std::vector<const Draw*> shadowCasters_, shadowDrawsScratch_;
+  std::vector<render::SphereBounds> shadowCasterBounds_;
   std::vector<render::RenderQueueItem> queueItems_;
   render::RenderQueues renderQueues_;
   std::vector<BatchItem> opaqueItemsScratch_, prepassItemsScratch_, emissionItemsScratch_, transparentItemsScratch_, shadowItemsScratch_;
@@ -1869,7 +1962,7 @@ private:
   }
 
   bool ensureBuffer(rhi::BufferId& buf, u32& cap, size_t required, size_t stride,
-                    rhi::BufferUsage usage = rhi::BufferUsage::Storage, bool dynamic = true) {
+                    rhi::BufferUsage usage = rhi::BufferUsage::Storage, bool dynamic = false) {
     if (required == 0) return true;
     if (required <= cap && !buf.isNull()) return true;
     u32 newCap = cap ? cap : 64u;
@@ -1903,7 +1996,7 @@ private:
   // Grava os draws indiretos do Entity Manager no pass aberto (pipeline e buffers de instancia ja ligados por quem chama).
   // dsFilter: -1 = todos; 0 = so face unica; 1 = so dupla face. withTex: liga albedo/normal do grupo (o prepasso nao usa).
   // Grupo sem instancias nao gera draw. O BatchCB.first de cada draw e o inicio da faixa (grupo, LOD) em VisIdx.
-  void recordEmDraws(rhi::ICommandList& c, render::RenderPassId pass, bool withTex, int dsFilter) {
+  void recordEmDraws(rhi::ICommandList& c, render::RenderPassId pass, bool withTex, int dsFilter, rhi::BufferId argsBuf) {
     const auto& groups = em_->groups();
     for (u32 g = 0; g < groups.size() && g < emGroupDraw_.size(); ++g) {
       const render::EmGroup& gr = groups[g];
@@ -1922,7 +2015,7 @@ private:
         bc.first = gr.rangeStart + l * gr.cap;
         uploadBatchCb(bc);
         c.setUniform(1, batchCb_);
-        c.drawIndexedIndirect(scene_.args(), (g * 3u + l) * static_cast<u32>(sizeof(rhi::DrawIndexedIndirectArgs)));
+        c.drawIndexedIndirect(argsBuf, (g * 3u + l) * static_cast<u32>(sizeof(rhi::DrawIndexedIndirectArgs)));
         stats_.passes[static_cast<std::size_t>(pass)].recordDraw(mr.lod[l].indexCount, gr.count);   // instanceCount real so a GPU sabe: limite superior
         if (pass == render::RenderPassId::Opaque) ++emDraws_;
       }
@@ -2004,6 +2097,21 @@ private:
     bool cbs = true;
     for (auto& b : hizCb_) { b = dev.createBuffer({sizeof(HizCB), rhi::BufferUsage::Uniform, true}, nullptr); cbs = cbs && !b.isNull(); }
     occReady_ = !occDepthPipe_.isNull() && !hizPipe_.isNull() && !occPipe_.isNull() && !occCb_.isNull() && !occBatchCb_.isNull() && cbs;
+    occEmReady_ = false;
+    if (occReady_) {
+      rhi::ShaderDesc ove = ov; ove.entry = "VSMainEm"; ove.name = "occluder.vsem";
+      rhi::ShaderDesc oce = oc; oce.entry = "EmOcclusionCullCS"; oce.name = "occlusion_cull_em.cs";
+      occVsEm_ = dev.createShader(ove); occCsEm_ = dev.createShader(oce);
+      if (!occVsEm_.isNull() && !occCsEm_.isNull()) {
+        rhi::PipelineDesc ode = od; ode.vs = occVsEm_; ode.name = "occluder_em"; ode.storageNames = {"EmInstances", "VisIdx"};
+        occDepthEmPipe_ = dev.createPipeline(ode);
+        rhi::PipelineDesc cde = cd; cde.cs = occCsEm_; cde.name = "occlusion_cull_em";
+        cde.storageNames = {"EmGroups", "SrcInstances", "VisIn"};
+        cde.storageRWNames = {"ArgsIn", "VisOut", "DrawArgs"};
+        occEmPipe_ = dev.createPipeline(cde);
+      }
+      occEmReady_ = !occDepthEmPipe_.isNull() && !occEmPipe_.isNull();
+    }
     if (!occReady_) debug().report("TOOL-W147", Severity::Warning, "pipelines da oclusao GPU indisponiveis; o editor usa a oclusao por CPU");
   }
 
@@ -2035,6 +2143,103 @@ private:
     for (u32 l = 0; l < kHizMaxLevels; ++l) if (!s.lvl[l].isNull()) { dev_->destroy(s.lvl[l]); s.lvl[l] = kNullHandle; }
     if (!s.depth.isNull()) { dev_->destroy(s.depth); s.depth = kNullHandle; }
     s.n = 0;
+  }
+
+  // Oclusao Hi-Z na GPU para o Entity Manager: 1) desenha oclusores (>= 8 px, <= 2048 tris) em lvl[0]; 2) reduz piramide Hi-Z;
+  // 3) EmOcclusionCullCS testa cada instancia visivel no frustum contra o Hi-Z e grava VisOut + DrawArgs (emOccVis_/emOccArgs_).
+  bool runEmGpuOcclusion(const Mat4& view, const Mat4& proj) {
+    constexpr u32 kOccluderMaxTris = 2048;
+    constexpr f32 kOccluderMinPx = 8.f;
+    if (!em_ || !occEmReady_) return false;
+    const auto& groups = em_->groups();
+    const u32 ng = static_cast<u32>(groups.size());
+    if (ng == 0 || ng * 3u > 65535u) return false;
+    u32 maxCap = 0;
+    bool hasOcc = false;
+    for (u32 g = 0; g < ng && g < emGroupDraw_.size(); ++g) {
+      const render::EmGroup& gr = groups[g];
+      if (gr.count == 0) continue;
+      maxCap = std::max(maxCap, gr.cap);
+      const render::EmMeshRecord& mr = em_->mesh(gr.mesh);
+      if (!emGroupDraw_[g].ds && mr.bounds.valid && mr.lod[0].indexCount / 3u <= kOccluderMaxTris) hasOcc = true;
+    }
+    if (!hasOcc || maxCap == 0 || (maxCap + 63u) / 64u > 65535u) return false;
+    HizSet* hz = ensureHiz();
+    if (!hz) return false;
+    const u32 vcap = std::max(1u, em_->visibleCapacity());
+    if (!ensureBuffer(emOccVis_, emOccVisCap_, vcap, sizeof(u32), rhi::BufferUsage::StorageRW, false) ||
+        !ensureBuffer(emOccArgs_, emOccArgsCap_, ng * 3u, sizeof(rhi::DrawIndexedIndirectArgs), rhi::BufferUsage::Indirect, false)) return false;
+    const u32 W = w_, H = h_;
+    const f32 pxScale = 0.5f * static_cast<f32>(H) * proj.m[1][1];
+    {   // 1) profundidade linear dos oclusores do EM
+      GpuZoneScope zone(dev_, "occ_depth");
+      auto cl = dev_->beginCommands();
+      cl->begin(hz->lvl[0], hz->depth, 1e30f, 0.f, 0.f, 0.f);
+      cl->setPipeline(occDepthEmPipe_);
+      cl->setUniform(0, frameCb_);
+      cl->setStorage(0, scene_.instances());
+      cl->setStorage(1, scene_.visible());
+      for (u32 g = 0; g < ng && g < emGroupDraw_.size(); ++g) {
+        const render::EmGroup& gr = groups[g];
+        if (gr.count == 0 || emGroupDraw_[g].ds) continue;
+        const render::EmMeshRecord& mr = em_->mesh(gr.mesh);
+        if (!mr.bounds.valid || mr.lod[0].indexCount / 3u > kOccluderMaxTris) continue;
+        const rhi::BufferId vb = scene_.meshVertex(gr.mesh), ib = scene_.meshIndex(gr.mesh);
+        if (vb.isNull() || ib.isNull()) continue;
+        cl->setVertexBuffer(vb); cl->setIndexBuffer(ib);
+        for (u32 l = 0; l < mr.lodCount; ++l) {
+          OccBatchCB ob{};
+          ob.first = gr.rangeStart + l * gr.cap;
+          ob.sphere[0] = mr.bounds.center[0]; ob.sphere[1] = mr.bounds.center[1]; ob.sphere[2] = mr.bounds.center[2]; ob.sphere[3] = mr.bounds.radius;
+          ob.params[0] = pxScale; ob.params[1] = kOccluderMinPx; ob.params[2] = cam_zNear_;
+          dev_->updateBuffer(occBatchCb_, &ob, sizeof ob);
+          cl->setUniform(1, occBatchCb_);
+          cl->drawIndexedIndirect(scene_.args(), (g * 3u + l) * static_cast<u32>(sizeof(rhi::DrawIndexedIndirectArgs)));
+        }
+      }
+      cl->end(); dev_->submit(*cl);
+    }
+    {   // 2) reducao da piramide Hi-Z (maximo 2x2 por nivel)
+      GpuZoneScope zone(dev_, "hiz");
+      u32 sw = W, sh = H;
+      for (u32 l = 1; l < hz->n; ++l) {
+        const u32 dw = std::max(1u, sw >> 1), dh = std::max(1u, sh >> 1);
+        HizCB hc{{sw, sh, dw, dh}};
+        dev_->updateBuffer(hizCb_[l], &hc, sizeof hc);
+        auto cl = dev_->beginCommands();
+        cl->begin(hz->lvl[l], kNullHandle, 1e30f, 0.f, 0.f, 0.f);
+        cl->setViewport(0, 0, dw, dh); cl->setScissor(0, 0, dw, dh);
+        cl->setPipeline(hizPipe_);
+        cl->setUniform(0, hizCb_[l]);
+        cl->setTexture(0, hz->lvl[l - 1]);
+        cl->setVertexBuffer(fsVb_); cl->setIndexBuffer(fsIb_);
+        cl->drawIndexed(3, 1);
+        cl->end(); dev_->submit(*cl);
+        sw = dw; sh = dh;
+      }
+    }
+    {   // 3) teste de oclusao no compute (EmOcclusionCullCS)
+      GpuZoneScope zone(dev_, "occlusion");
+      scene_.resetArgs(emOccArgs_);
+      OccCB oc{};
+      oc.view = view;
+      oc.proj[0] = proj.m[0][0]; oc.proj[1] = proj.m[1][1]; oc.proj[2] = cam_zNear_; oc.proj[3] = 1e-4f;
+      oc.screen[0] = static_cast<f32>(W); oc.screen[1] = static_cast<f32>(H); oc.screen[2] = static_cast<f32>(hz->n);
+      dev_->updateBuffer(occCb_, &oc, sizeof oc);
+      auto cs = dev_->beginCommands();
+      cs->setPipeline(occEmPipe_);
+      cs->setUniform(0, occCb_);
+      cs->setStorage(0, scene_.groups());
+      cs->setStorage(1, scene_.instances());
+      cs->setStorage(2, scene_.visible());
+      cs->setStorageRW(0, scene_.args());
+      cs->setStorageRW(1, emOccVis_);
+      cs->setStorageRW(2, emOccArgs_);
+      for (u32 l = 0; l < kHizMaxLevels; ++l) cs->setTexture(l, hz->lvl[std::min(l, hz->n - 1)]);
+      cs->dispatch((maxCap + 63u) / 64u, ng * 3u, 1);
+      dev_->submit(*cs);
+    }
+    return true;
   }
 
   // Oclusao por GPU. Fora de qualquer render pass; roda DEPOIS de runGpuCull (usa compactBuf_, cullArgsBuf_ e cullBatchBuf_ dele).

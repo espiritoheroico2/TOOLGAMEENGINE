@@ -67,7 +67,7 @@ inline void Editor::emSyncScene() {
     emStore_ = std::make_unique<tool::render::EntityManager>();
     emEntry_.clear(); emCpuList_.clear(); emShadowList_.clear(); emPrevSelected_ = {};
   }
-  const std::array<std::uint64_t, 11> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>(), cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<Inactive>(),
+  const std::array<std::uint64_t, 11> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<RenderLayerComp>() * 1099511628211ull), cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<Inactive>(),
                                              (static_cast<std::uint64_t>(selected.index) << 32) | selected.generation, lib.serial(), materials.serial(),
                                              meshSig ^ (static_cast<std::uint64_t>(lib.meshCount()) << 48), 1ull, cw.storageCount<Transform>()};
   if (emKeyValid_ && key == emKey_) return;   // cena parada: custo O(1)
@@ -98,6 +98,7 @@ inline void Editor::emSyncScene() {
       else en.candMr |= mrFlag;
     };
     const bool ok = cw.changedSince<MeshRenderer>(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); }) &&
+                    cw.changedSince<RenderLayerComp>(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); }) &&
                     cw.changedSince<Inactive>(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); }) &&
                     cw.entitiesChangedSince(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); });
     if (ok) for (const std::uint32_t d : wmDirty_) addCand(d, 0);
@@ -137,7 +138,8 @@ inline void Editor::emSyncScene() {
     const bool fresh = en.state == 0 || en.gen != gen;
     const bool selNow = i == selIdx && gen == selGen;
     const bool inactNow = cw.hasByIndex<Inactive>(i);                      // virou/deixou de ser inativo: muda de destino (estado 3)
-    if (fresh || (mrCheck && em_detail::hashBytes(&mr, sizeof(MeshRenderer)) != en.sigMr) || (selNow != (en.sel != 0)) || (inactNow != (en.state == 3))) { out.push_back({i, 1, {}}); return; }
+    const std::uint64_t curSig = em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ (static_cast<std::uint64_t>(entityRenderLayer(tool::Entity{i, gen})) * 1099511628211ull);
+    if (fresh || (mrCheck && curSig != en.sigMr) || (selNow != (en.sel != 0)) || (inactNow != (en.state == 3))) { out.push_back({i, 1, {}}); return; }
     if (en.state == 1) {   // proxy parado no MeshRenderer: a matriz de mundo mudou? (caminho quente: so 12 comparacoes de float, sem copiar)
       const std::uint32_t d = emr.denseIndex(en.h);
       if (d == tool::render::kEmNone) { out.push_back({i, 1, {}}); return; }
@@ -165,8 +167,8 @@ inline void Editor::emSyncScene() {
       classify(i, *mrp, en.candMr != 0, work);
     }
   } else {
-    // Completa: passada PARALELA sobre o vetor denso de MeshRenderer. Abaixo de ~64 mil objetos o pool nao compensa: roda na chamadora.
-    const std::size_t scanGrain = mv.n < 65536 ? std::max<std::size_t>(mv.n, 1) : 2048;
+    // Completa: passada PARALELA sobre o vetor denso de MeshRenderer. Abaixo de 4096 objetos roda na chamadora.
+    const std::size_t scanGrain = mv.n < 4096 ? std::max<std::size_t>(mv.n, 1) : 1024;
     tool::parallelFor(mv.n, scanGrain, [&](std::size_t b, std::size_t e) {
       static thread_local std::vector<Work> local;
       local.clear();
@@ -229,7 +231,8 @@ inline void Editor::emSyncScene() {
     if (state == 1) {
       const tool::render::EmMaterialId matId = emr.registerMaterial(tool::render::makeMaterialKey(mat));
       const tool::render::ProxyParams params = tool::render::makeProxyParams(mat);
-      const std::uint32_t flags = tool::render::kProxyVisible | (mat.castShadow ? tool::render::kProxyCastShadow : 0u);
+      const std::uint32_t lid = entityRenderLayer(e) & 63u;
+      const std::uint32_t flags = tool::render::kProxyVisible | (mat.castShadow ? tool::render::kProxyCastShadow : 0u) | (lid << 8);
       if (emr.alive(en.h)) {
         emr.setMeshMaterial(en.h, meshId, matId); emr.setParams(en.h, params, flags); emr.setWorld(en.h, w); ++emSync_.refreshed;
       } else {
@@ -242,7 +245,7 @@ inline void Editor::emSyncScene() {
     }
     if (state != 1 && !en.h.isNull()) { emr.remove(en.h); en.h = tool::kNullHandle; ++emSync_.removed; }
     en.state = state; en.gen = e.generation; en.sel = (e == selected) ? 1 : 0;
-    en.sigMr = em_detail::hashBytes(&mr, sizeof(MeshRenderer));
+    en.sigMr = em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ (static_cast<std::uint64_t>(entityRenderLayer(e)) * 1099511628211ull);
     if (state == 2 || oldState == 2 || en.casts != oldCasts || (state == 1) != (oldState == 1)) listsDirty = true;
   }
   emPrevSelected_ = selected;

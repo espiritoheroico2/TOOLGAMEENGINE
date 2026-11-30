@@ -43,7 +43,7 @@ inline void updateReferences(Editor& ed, const std::string& oldRel, const std::s
     if (s == oldRel) s = newRel;
     else if (s.size() > oldRel.size() && s.compare(0, oldRel.size(), oldRel) == 0 && s[oldRel.size()] == '/') s = newRel + s.substr(oldRel.size());
   };
-  ed.scene.world().each<MeshRenderer>([&](tool::Entity, MeshRenderer& m) { std::string s = m.model; fix(s); ser::copyStr(m.model, sizeof m.model, s); });
+  ed.scene.world().each<MeshRenderer>([&](tool::Entity, MeshRenderer& m) { std::string s = m.modelPath(); fix(s); m.setModelPath(s); });
   ed.scene.world().each<AudioSource>([&](tool::Entity, AudioSource& a) { std::string s = a.clip; fix(s); ser::copyStr(a.clip, sizeof a.clip, s); });
   for (auto& a : ed.sceneInfo.assets) fix(a);
   // outras cenas (texto): troca "<antigo>" e "<antigo>/..." entre aspas

@@ -94,7 +94,7 @@ inline const char* normalMapOf(const material_asset::MaterialAsset* a) { return 
 
 // Textura (caminho relativo ao projeto) a usar: a do material, ou a do MeshRenderer se o material nao tem. Pode ser vazia.
 inline const char* textureOf(const MeshRenderer& mr, const material_asset::MaterialAsset* a) {
-  return (a && !a->texture.empty()) ? a->texture.c_str() : mr.texture;
+  return (a && !a->texture.empty()) ? a->texture.c_str() : mr.texturePath();
 }
 
 } // namespace editor

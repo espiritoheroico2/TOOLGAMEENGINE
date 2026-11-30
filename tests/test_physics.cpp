@@ -30,7 +30,7 @@ TEST(newtoon_vector_physics_overrides_world_gravity) {
   CHECK(s.t[a].position.y < -4.f && std::fabs(s.t[a].position.x) < 1e-3f);
   CHECK(s.t[b].position.x > 5.f + 1.f && std::fabs(s.t[b].position.y) < 1e-3f);
   CHECK(std::fabs(s.t[z].position.y) < 1e-4f);
-  s.w.gravity = {0, 0, -5.f}; s.t[a].position = {}; s.r[a].velocity = {}; s.r[a].WakeUp(); s.run(1.f);
+  s.w.gravity = {0, 0, -5.f}; s.t[a].position = {}; s.r[a].velocity = {}; s.r[a].WakeUp(); s.w.NotifyBodyAwake(static_cast<Entity>(a)); s.run(1.f);
   CHECK(s.t[a].position.z < -2.f); // gravidade do mundo em qualquer eixo
 }
 
@@ -74,7 +74,7 @@ TEST(newtoon_events_enter_stay_exit_and_triggers) {
   bool enter = false, stay = false;
   for (int i = 0; i < 120; ++i) { s.w.Simulate(s.t, s.r, s.c, 1.f / 60.f); for (auto& e : s.w.GetCollisionEvents()) if (e.entityA == 0 || e.entityB == 0) { if (e.type == CollisionType::Enter) enter = true; if (e.type == CollisionType::Stay) stay = true; } s.w.ClearEvents(); }
   CHECK(enter); CHECK(stay);
-  s.t[ball].position = {5, 1.2f, 0}; s.r[ball].velocity = {}; s.r[ball].WakeUp();
+  s.t[ball].position = {5, 1.2f, 0}; s.r[ball].velocity = {}; s.r[ball].WakeUp(); s.w.NotifyBodyAwake(static_cast<Entity>(ball));
   bool trigEnter = false, exit = false; (void)exit;
   for (int i = 0; i < 30; ++i) { s.w.Simulate(s.t, s.r, s.c, 1.f / 60.f); for (auto& e : s.w.GetCollisionEvents()) if (e.trigger && e.type == CollisionType::Enter) trigEnter = true; s.w.ClearEvents(); }
   CHECK(trigEnter);
@@ -108,6 +108,7 @@ TEST(newtoon_idle_world_refreshes_externally_moved_shapes) {
   const size_t body = s.add({0, 0, 0}, ShapeType::Sphere, {}, 0.f);
   s.w.Rebuild(s.t, s.r, s.c);
   s.t[body].position = {3, 0, 0};
+  s.w.NotifyBodyDirty(static_cast<Entity>(body));
   s.w.Simulate(s.t, s.r, s.c, s.w.fixedDt);
 
   CHECK(s.w.stats.idleSteps == 1 && (s.w.stats.broadphaseBuilds + s.w.stats.broadphaseRefits) >= 1);

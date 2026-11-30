@@ -88,7 +88,7 @@ inline void Editor::startPhysics() {
     if (p.body == 1) Newtoon::SetMassFromShape(r, c, p.mass); else { r.inverseMass = 0.f; r.inverseInertiaLocal = {0, 0, 0}; r.isKinematic = (p.body == 2); }
     r.useGravity = p.useGravity; r.gravityScale = p.gravityScale; r.linearDamping = p.linearDamping; r.angularDamping = p.angularDamping;
     r.freezeRotation = p.freezeRotation; r.useCCD = p.ccd; r.overrideGravity = p.overrideGravity; r.gravity = {p.gravity[0], p.gravity[1], p.gravity[2]};
-    play.indexOf[e.index] = static_cast<uint32_t>(play.ents.size());
+    play.registerBodyHandle(e, static_cast<uint32_t>(play.ents.size()));
     play.ents.push_back(e); play.tf.push_back(nt); play.rb.push_back(r); play.col.push_back(c);
   });
   // Cada coluna vertical de blocos solidos vira uma caixa estatica. Isso conserva os vazios do chunk sem criar
@@ -130,7 +130,7 @@ inline void Editor::stepPlay(float dt) {
   if (!injectInput) sampler.sample(rawInput, !uiTyping);   // injectInput: os testes escrevem rawInput direto
   input.update(rawInput);
   auto schemeOf = [&](int player) { return static_cast<size_t>(std::clamp(player, 1, 8) - 1); };
-  auto bodyOf = [&](tool::Entity e) -> int { auto it = play.indexOf.find(e.index); return it == play.indexOf.end() || play.dead[it->second] ? -1 : static_cast<int>(it->second); };
+  auto bodyOf = [&](tool::Entity e) -> int { return play.resolveBody(e); };
   // 2) Tools
   const auto cams = principalCameras();
   w.each<ToolsComp, Transform>([&](tool::Entity e, ToolsComp& tl, Transform& t) {
@@ -148,17 +148,17 @@ inline void Editor::stepPlay(float dt) {
           const float h = it.a > 0.f ? it.a : 1.5f, v = std::sqrt(2.f * gm * h);
           const float cancel = Newtoon::Dot(rb->velocity, up); if (cancel < 0.f) rb->velocity -= up * cancel; // pulo sempre sai com a mesma altura
           rb->AddImpulse(up * (v / rb->inverseMass)); rb->grounded = false;
-          if (bi >= 0) play.wasSleeping[static_cast<size_t>(bi)] = 0;
+          if (bi >= 0) { play.wasSleeping[static_cast<size_t>(bi)] = 0; play.world.NotifyBodyAwake(static_cast<Newtoon::Entity>(bi)); }
         } break;
         case ToolKind::Move: { // action = eixo X, target = eixo Y (frente), a = velocidade (m/s), b = 1 vira para a direcao, mode 1 = relativo a camera
           const float ax = inputMap.axis(input, schemeOf(it.player), it.action), ay = inputMap.axis(input, schemeOf(it.player), it.target);
           float mx = ax, mz = -ay; const float len = std::sqrt(mx * mx + mz * mz); if (len > 1.f) { mx /= len; mz /= len; }
           if (it.mode == 1 && !cams.empty()) { if (auto* ct = w.get<Transform>(cams[0])) { const float camYaw = ct->rot[1] * kDeg2Rad, cs = std::cos(camYaw), sn = std::sin(camYaw); const float rx = mx * cs + mz * sn, rz = -mx * sn + mz * cs; mx = rx; mz = rz; } }
           const float speed = it.a > 0.f ? it.a : 5.f;
-          if (dyn) { const float k = std::min(1.f, 12.f * dt); rb->velocity.x += (mx * speed - rb->velocity.x) * k; rb->velocity.z += (mz * speed - rb->velocity.z) * k; if (len > 0.01f) { rb->WakeUp(); play.wasSleeping[static_cast<size_t>(bi)] = 0; } }
-          else { t.pos[0] += mx * speed * dt; t.pos[2] += mz * speed * dt; if (bi >= 0) { play.tf[static_cast<size_t>(bi)].position = {t.pos[0], t.pos[1], t.pos[2]}; } }
+          if (dyn) { const float k = std::min(1.f, 12.f * dt); rb->velocity.x += (mx * speed - rb->velocity.x) * k; rb->velocity.z += (mz * speed - rb->velocity.z) * k; if (len > 0.01f) { rb->WakeUp(); play.wasSleeping[static_cast<size_t>(bi)] = 0; play.world.NotifyBodyAwake(static_cast<Newtoon::Entity>(bi)); } }
+          else { t.pos[0] += mx * speed * dt; t.pos[2] += mz * speed * dt; if (bi >= 0) { play.tf[static_cast<size_t>(bi)].position = {t.pos[0], t.pos[1], t.pos[2]}; play.world.NotifyBodyDirty(static_cast<Newtoon::Entity>(bi)); } }
           if (it.b != 0.f && len > 0.1f) t.rot[1] = std::atan2(-mx, -mz) / kDeg2Rad;
-          if (it.b != 0.f && dyn && len > 0.1f) { play.tf[static_cast<size_t>(bi)].rotation = eulerToQuat(t.rot); rb->angularVelocity = {}; }
+          if (it.b != 0.f && dyn && len > 0.1f) { play.tf[static_cast<size_t>(bi)].rotation = eulerToQuat(t.rot); rb->angularVelocity = {}; play.world.NotifyBodyDirty(static_cast<Newtoon::Entity>(bi)); }
         } break;
         case ToolKind::FollowTarget: { // target = nome do objeto; (a,b,c) = deslocamento; d = suavizacao (0 = grude); mode 1 = tambem olha para o alvo
           tool::Entity tgt;
@@ -171,11 +171,11 @@ inline void Editor::stepPlay(float dt) {
           for (int a = 0; a < 3; ++a) t.pos[a] += (want[a] - t.pos[a]) * k;
           if (it.mode == 1) { const tool::Vec3 d = tool::normalize(tool::Vec3{tt->pos[0] - t.pos[0], tt->pos[1] - t.pos[1], tt->pos[2] - t.pos[2]});
             t.rot[0] = std::asin(std::clamp(d.y, -1.f, 1.f)) / kDeg2Rad; t.rot[1] = std::atan2(-d.x, -d.z) / kDeg2Rad; t.rot[2] = 0.f; }
-          if (bi >= 0 && !dyn) { play.tf[static_cast<size_t>(bi)].position = {t.pos[0], t.pos[1], t.pos[2]}; play.tf[static_cast<size_t>(bi)].rotation = eulerToQuat(t.rot); }
+          if (bi >= 0 && !dyn) { play.tf[static_cast<size_t>(bi)].position = {t.pos[0], t.pos[1], t.pos[2]}; play.tf[static_cast<size_t>(bi)].rotation = eulerToQuat(t.rot); play.world.NotifyBodyDirty(static_cast<Newtoon::Entity>(bi)); }
         } break;
         case ToolKind::Spin: { // (a,b,c) = graus por segundo em X/Y/Z
-          if (dyn) { rb->angularVelocity = {it.a * kDeg2Rad, it.b * kDeg2Rad, it.c * kDeg2Rad}; rb->WakeUp(); if (bi >= 0) play.wasSleeping[static_cast<size_t>(bi)] = 0; }
-          else { t.rot[0] += it.a * dt; t.rot[1] += it.b * dt; t.rot[2] += it.c * dt; if (bi >= 0) play.tf[static_cast<size_t>(bi)].rotation = eulerToQuat(t.rot); }
+          if (dyn) { rb->angularVelocity = {it.a * kDeg2Rad, it.b * kDeg2Rad, it.c * kDeg2Rad}; rb->WakeUp(); if (bi >= 0) { play.wasSleeping[static_cast<size_t>(bi)] = 0; play.world.NotifyBodyAwake(static_cast<Newtoon::Entity>(bi)); } }
+          else { t.rot[0] += it.a * dt; t.rot[1] += it.b * dt; t.rot[2] += it.c * dt; if (bi >= 0) { play.tf[static_cast<size_t>(bi)].rotation = eulerToQuat(t.rot); play.world.NotifyBodyDirty(static_cast<Newtoon::Entity>(bi)); } }
         } break;
         default: break; // OnCollision (abaixo, apos a fisica) e ScriptLib (ainda sem VM)
       }
@@ -247,17 +247,18 @@ inline void Editor::stepPlay(float dt) {
           else if (it.mode == 3 && play.rb[self].IsDynamic()) {
             play.rb[self].AddImpulse({0.f, (it.a > 0.f ? it.a : 5.f) / play.rb[self].inverseMass, 0.f}); // quica: a = velocidade vertical (m/s)
             play.wasSleeping[self] = 0;
+            play.world.NotifyBodyAwake(static_cast<Newtoon::Entity>(self));
           }
         }
       }
     }
     play.world.ClearEvents();
   }
-  // apaga o que foi pedido (os corpos ficam "mortos": longe do mundo e sem colisao)
+  // apaga o que foi pedido desativando o Collider e invalidando o PhysicsBodyHandle (sem mover para 1e7f, preservando a BVH4)
   for (tool::Entity d : play.destroyQueue) {
     if (!w.alive(d)) continue;
     const int bi = bodyOf(d);
-    if (bi >= 0) { auto& r = play.rb[static_cast<size_t>(bi)]; r = Newtoon::Rigidbody{}; r.inverseMass = 0.f; play.tf[static_cast<size_t>(bi)].position = {1e7f, 1e7f, 1e7f}; play.col[static_cast<size_t>(bi)].isTrigger = true; play.dead[static_cast<size_t>(bi)] = 1; }
+    if (bi >= 0) play.disableBody(d, static_cast<uint32_t>(bi));
     destroy(d);
   }
   play.destroyQueue.clear();

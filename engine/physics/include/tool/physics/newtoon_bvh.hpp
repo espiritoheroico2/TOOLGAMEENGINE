@@ -195,6 +195,7 @@ class BVH4 {
     nodes.clear();
     mortonItems_.clear();
     rejected_ = 0;
+    maxDepth_ = 0;
 
     Vec3 wMin{1e30f, 1e30f, 1e30f}, wMax{-1e30f, -1e30f, -1e30f};
     for (size_t i = 0; i < boxes.size(); ++i) {
@@ -204,59 +205,68 @@ class BVH4 {
       wMax = Max(wMax, boxes[i].max);
       mortonItems_.push_back({0, static_cast<Entity>(i)});
     }
-    if (mortonItems_.empty()) return;
-    if (mortonItems_.size() > kMaxEntities) { mortonItems_.clear(); throw std::length_error("BVH4::Build: entidades demais"); }
-
-    const Vec3 ext = wMax - wMin;
-    const Vec3 invExt{ext.x > 1e-6f ? 1.f / ext.x : 0.f, ext.y > 1e-6f ? 1.f / ext.y : 0.f, ext.z > 1e-6f ? 1.f / ext.z : 0.f};
-    for (auto& item : mortonItems_) {
-      const AABB& b = boxes[item.entity];
-      const Vec3 c = (b.min + b.max) * 0.5f;
-      item.key = (static_cast<uint64_t>(MortonCode3D(c, wMin, invExt)) << 32) | item.entity;
-    }
-    std::sort(mortonItems_.begin(), mortonItems_.end(), [](const MortonItem& a, const MortonItem& b) { return a.key < b.key; });
-
-    nodes.reserve(mortonItems_.size() / 2 + 4);
-    BuildRange(boxes, 0, mortonItems_.size());
-    // Mapas para o refit parcial: pai de cada no e no que guarda a folha de cada entidade (um passe O(nos)).
-    parent_.assign(nodes.size(), -1);
-    leafNode_.assign(boxes.size(), -1);
-    dirty_.assign(nodes.size(), 0);
-    for (size_t i = 0; i < nodes.size(); ++i) {
-      for (int k = 0; k < 4; ++k) {
-        const int32_t ch = nodes[i].child[k];
-        if (ch == BVH4Node::kEmpty) continue;
-        if (ch < 0) leafNode_[static_cast<size_t>(~ch)] = static_cast<int32_t>(i);
-        else parent_[static_cast<size_t>(ch)] = static_cast<int32_t>(i);
-      }
-    }
+    FinishBuild(boxes, wMin, wMax, true);
   }
 
-  // REFIT PARCIAL: atualiza so as folhas de `changed` (entidades cuja caixa mudou desde o ultimo Build/Refit) e os
-  // ancestrais delas. Custo O(mudados * profundidade) + uma varredura de flags, em vez de tocar as N caixas como o Refit
-  // completo (com 1M corpos quase todos parados isso e a diferenca entre ~9 ms e ~0,5 ms). O resultado e IDENTICO ao do
-  // Refit completo (mesmo min/max sobre os mesmos filhos), entao as consultas devolvem exatamente o mesmo.
-  // Retorna false se algo nao bate (caixa invalida, entidade fora da arvore): o chamador deve reconstruir com Build().
+  // Constroi a BVH4 apenas sobre um subconjunto de entidades (ex.: apenas estaticos, dinamicos ou cinematicos - WS-04),
+  // sem percorrer nem alocar leafNode_ de tamanho N quando `buildLeafMap == false`.
+  void BuildSubset(const std::vector<AABB>& boxes, const std::vector<char>& valid, const std::vector<Entity>& entities,
+                   bool buildLeafMap = true) {
+    if (valid.size() != boxes.size()) throw std::invalid_argument("BVH4::BuildSubset: valid e boxes devem ter o mesmo tamanho");
+    nodes.clear();
+    mortonItems_.clear();
+    rejected_ = 0;
+    maxDepth_ = 0;
+
+    Vec3 wMin{1e30f, 1e30f, 1e30f}, wMax{-1e30f, -1e30f, -1e30f};
+    mortonItems_.reserve(entities.size());
+    for (Entity e : entities) {
+      if (e >= boxes.size() || !valid[e]) continue;
+      if (!IsUsableBox(boxes[e])) { ++rejected_; continue; }
+      wMin = Min(wMin, boxes[e].min);
+      wMax = Max(wMax, boxes[e].max);
+      mortonItems_.push_back({0, e});
+    }
+    FinishBuild(boxes, wMin, wMax, buildLeafMap);
+  }
+
+  // REFIT PARCIAL TOPOLOGICO (WS-04): coleta e deduplica apenas os nos sujos (ancestrais das folhas em `changed`),
+  // ordena em ordem decrescente de indice (pre-ordem garante filho > pai) e recalcula somente os nos visitados,
+  // eliminando a varredura linear O(nodes.size()) sobre arvores de 1M corpos.
   bool RefitPartial(const std::vector<AABB>& boxes, const std::vector<char>& valid, const std::vector<Entity>& changed) {
     if (valid.size() != boxes.size() || nodes.empty() || parent_.size() != nodes.size() ||
         leafNode_.size() != boxes.size() || dirty_.size() != nodes.size()) return false;
+    if (changed.empty()) return true;
     rejected_ = 0;
+    dirtyList_.clear();
     for (const Entity e : changed) {
-      if (e >= boxes.size() || !valid[e] || !IsUsableBox(boxes[e])) { ++rejected_; return false; }
+      if (e >= boxes.size() || !valid[e] || !IsUsableBox(boxes[e])) {
+        ClearDirtyList();
+        ++rejected_;
+        return false;
+      }
       const int32_t nd = leafNode_[e];
-      if (nd < 0) return false;
+      if (nd < 0) {
+        ClearDirtyList();
+        return false;
+      }
       BVH4Node& n = nodes[static_cast<size_t>(nd)];
       int slot = -1;
       for (int k = 0; k < 4; ++k) if (n.child[k] == ~static_cast<int32_t>(e)) { slot = k; break; }
-      if (slot < 0) return false;
+      if (slot < 0) {
+        ClearDirtyList();
+        return false;
+      }
       SetChildBounds(n, slot, boxes[e]);
-      // Marca o no da folha e os ancestrais; para quando acha um ja marcado (os de cima tambem estao).
-      for (int32_t p = nd; p >= 0 && !dirty_[static_cast<size_t>(p)]; p = parent_[static_cast<size_t>(p)]) dirty_[static_cast<size_t>(p)] = 1;
+      for (int32_t p = nd; p >= 0 && !dirty_[static_cast<size_t>(p)]; p = parent_[static_cast<size_t>(p)]) {
+        dirty_[static_cast<size_t>(p)] = 1;
+        dirtyList_.push_back(p);
+      }
     }
-    // Varredura de tras para frente: filhos tem indice maior que o pai (pre-ordem), entao um no sujo so e recalculado
-    // depois que todos os filhos sujos dele ja atualizaram os slots que ele guarda.
-    for (size_t i = nodes.size(); i-- > 0;) {
-      if (!dirty_[i]) continue;
+    // Pre-ordem garante childIdx > parentIdx: ordenar decrescente processa todos os filhos sujos antes dos pais.
+    std::sort(dirtyList_.begin(), dirtyList_.end(), std::greater<int32_t>{});
+    for (const int32_t idx : dirtyList_) {
+      const size_t i = static_cast<size_t>(idx);
       dirty_[i] = 0;
       const BVH4Node& n = nodes[i];
       AABB total{{1e30f, 1e30f, 1e30f}, {-1e30f, -1e30f, -1e30f}};
@@ -268,8 +278,9 @@ class BVH4 {
       const int32_t p = parent_[i];
       if (p < 0) continue;   // raiz
       BVH4Node& pn = nodes[static_cast<size_t>(p)];
-      for (int k = 0; k < 4; ++k) if (pn.child[k] == static_cast<int32_t>(i)) { SetChildBounds(pn, k, total); break; }
+      for (int k = 0; k < 4; ++k) if (pn.child[k] == idx) { SetChildBounds(pn, k, total); break; }
     }
+    dirtyList_.clear();
     return true;
   }
 
@@ -313,8 +324,15 @@ class BVH4 {
     return true;
   }
 
-  bool Empty() const { return nodes.empty(); }
-  size_t RejectedCount() const { return rejected_; }
+  bool Empty() const noexcept { return nodes.empty(); }
+  size_t RejectedCount() const noexcept { return rejected_; }
+  int MaxDepth() const noexcept { return maxDepth_; }
+  size_t LeafCount() const noexcept { return leafCount_; }
+  size_t AllocatedBytes() const noexcept {
+    return nodes.capacity() * sizeof(BVH4Node) + mortonItems_.capacity() * sizeof(MortonItem) +
+           parent_.capacity() * sizeof(int32_t) + leafNode_.capacity() * sizeof(int32_t) +
+           dirty_.capacity() * sizeof(uint8_t) + dirtyList_.capacity() * sizeof(int32_t);
+  }
 
   template <class F>
   void Query(const AABB& q, F&& f) const {
@@ -419,7 +437,63 @@ class BVH4 {
     n.maxX[slot] = b.max.x; n.maxY[slot] = b.max.y; n.maxZ[slot] = b.max.z;
   }
 
-  AABB BuildRange(const std::vector<AABB>& boxes, size_t b, size_t e) {
+  void ClearDirtyList() noexcept {
+    for (int32_t idx : dirtyList_) dirty_[static_cast<size_t>(idx)] = 0;
+    dirtyList_.clear();
+  }
+
+  void FinishBuild(const std::vector<AABB>& boxes, const Vec3& wMin, const Vec3& wMax, bool buildLeafMap) {
+    leafCount_ = mortonItems_.size();
+    if (mortonItems_.empty()) {
+      parent_.clear();
+      if (!buildLeafMap) leafNode_.clear();
+      dirty_.clear();
+      return;
+    }
+    if (mortonItems_.size() > kMaxEntities) {
+      mortonItems_.clear();
+      leafCount_ = 0;
+      throw std::length_error("BVH4::Build: entidades demais");
+    }
+
+    const Vec3 ext = wMax - wMin;
+    const Vec3 invExt{ext.x > 1e-6f ? 1.f / ext.x : 0.f, ext.y > 1e-6f ? 1.f / ext.y : 0.f, ext.z > 1e-6f ? 1.f / ext.z : 0.f};
+    for (auto& item : mortonItems_) {
+      const AABB& b = boxes[item.entity];
+      const Vec3 c = (b.min + b.max) * 0.5f;
+      item.key = (static_cast<uint64_t>(MortonCode3D(c, wMin, invExt)) << 32) | item.entity;
+    }
+    std::sort(mortonItems_.begin(), mortonItems_.end(), [](const MortonItem& a, const MortonItem& b) { return a.key < b.key; });
+
+    nodes.reserve(mortonItems_.size() / 2 + 4);
+    BuildRange(boxes, 0, mortonItems_.size(), 1);
+    // Garantia formal da pilha em tempo de construcao (WS-04): em arvore 4-aria, DFS empilha no maximo 3 * maxDepth_ + 1 nos.
+    if (3 * maxDepth_ + 1 > kStack) {
+      nodes.clear();
+      leafCount_ = 0;
+      throw std::length_error("BVH4::Build: profundidade excede a pilha de travessia kStack");
+    }
+
+    parent_.assign(nodes.size(), -1);
+    dirty_.assign(nodes.size(), 0);
+    if (buildLeafMap) leafNode_.assign(boxes.size(), -1);
+    else leafNode_.clear();
+
+    for (size_t i = 0; i < nodes.size(); ++i) {
+      for (int k = 0; k < 4; ++k) {
+        const int32_t ch = nodes[i].child[k];
+        if (ch == BVH4Node::kEmpty) continue;
+        if (ch < 0) {
+          if (buildLeafMap) leafNode_[static_cast<size_t>(~ch)] = static_cast<int32_t>(i);
+        } else {
+          parent_[static_cast<size_t>(ch)] = static_cast<int32_t>(i);
+        }
+      }
+    }
+  }
+
+  AABB BuildRange(const std::vector<AABB>& boxes, size_t b, size_t e, int depth) {
+    if (depth > maxDepth_) maxDepth_ = depth;
     const int32_t idx = static_cast<int32_t>(nodes.size());
     nodes.emplace_back();
     const size_t count = e - b;
@@ -459,7 +533,7 @@ class BVH4 {
         total.max = Max(total.max, box.max);
       } else {
         const int32_t childIdx = static_cast<int32_t>(nodes.size());
-        const AABB box = BuildRange(boxes, cb, ce);
+        const AABB box = BuildRange(boxes, cb, ce, depth + 1);
         SetChildBounds(nodes[static_cast<size_t>(idx)], k, box);
         nodes[static_cast<size_t>(idx)].child[k] = childIdx;
         total.min = Min(total.min, box.min);
@@ -470,10 +544,12 @@ class BVH4 {
   }
 
   std::vector<MortonItem> mortonItems_;
-  std::vector<AABB> nodeBounds_;
   std::vector<int32_t> parent_, leafNode_;   // pai de cada no (-1 = raiz) e no da folha de cada entidade (-1 = fora)
   std::vector<uint8_t> dirty_;               // nos a recalcular no refit parcial
+  std::vector<int32_t> dirtyList_;           // lista compacta de nos sujos para refit topologico O(sujos log sujos)
   size_t rejected_ = 0;
+  size_t leafCount_ = 0;
+  int maxDepth_ = 0;
 };
 
 } // namespace Newtoon

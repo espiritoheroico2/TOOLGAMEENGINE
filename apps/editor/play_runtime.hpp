@@ -62,8 +62,11 @@ struct PlayRuntime {
   std::vector<Newtoon::Collider> col;
   std::vector<tool::Entity> ents;                  // indice do corpo -> entidade
   std::unordered_map<uint32_t, uint32_t> indexOf;  // entity.index -> indice do corpo
-  std::vector<char> dead;                          // corpo "apagado" durante o Play
-  std::vector<char> culled;                        // corpo parado pelo culling de simulacao
+  std::unordered_map<uint32_t, Newtoon::PhysicsBodyHandle> handleOf;  // entity.index -> PhysicsBodyHandle com geracao
+  std::vector<uint32_t> generations;               // geracao por slot fisico
+  std::vector<char> dead;                          // corpo desativado durante o Play
+  std::vector<char> culled;                        // corpo em LOD Dormant pelo raio de simulacao
+  std::vector<Newtoon::Vec3> savedVel, savedAngVel; // preserva velocidades ao entrar/sair do raio de simulacao (WS-05/4.1.E)
   std::vector<char> wasSleeping;                   // evita reescrever Transform de corpos ja dormindo
   size_t culledCount = 0;
   std::vector<tool::Entity> destroyQueue;
@@ -73,6 +76,46 @@ struct PlayRuntime {
   bool built = false;
 
   void clear() { *this = PlayRuntime{}; }
+
+  Newtoon::PhysicsBodyHandle registerBodyHandle(tool::Entity ent, uint32_t bodyIndex) {
+    if (generations.size() <= bodyIndex) generations.resize(static_cast<size_t>(bodyIndex) + 1, 1u);
+    const Newtoon::PhysicsBodyHandle h{bodyIndex, generations[bodyIndex]};
+    indexOf[ent.index] = bodyIndex;
+    handleOf[ent.index] = h;
+    return h;
+  }
+
+  int resolveBody(tool::Entity ent) const {
+    const auto hit = handleOf.find(ent.index);
+    if (hit != handleOf.end()) {
+      const Newtoon::PhysicsBodyHandle h = hit->second;
+      if (!h.IsValid() || h.index >= generations.size() || generations[h.index] != h.generation) return -1;
+      if (h.index < dead.size() && dead[h.index]) return -1;
+      return static_cast<int>(h.index);
+    }
+    const auto it = indexOf.find(ent.index);
+    if (it == indexOf.end() || (it->second < dead.size() && dead[it->second])) return -1;
+    return static_cast<int>(it->second);
+  }
+
+  // Desativa o corpo fisico limpamente via Collider::enabled = false + incremento de geracao do handle,
+  // SEM teletransportar para {1e7f, 1e7f, 1e7f} (o que destruia os 10 bits de precisao do MortonCode3D da BVH4).
+  void disableBody(tool::Entity ent, uint32_t bi) {
+    if (bi < rb.size()) {
+      rb[bi] = Newtoon::Rigidbody{};
+      rb[bi].inverseMass = 0.f;
+      rb[bi].isSleeping = true;
+    }
+    if (bi < col.size()) {
+      col[bi].enabled = false;
+      col[bi].isTrigger = true;
+    }
+    if (bi < dead.size()) dead[bi] = 1;
+    if (bi < generations.size()) ++generations[bi];
+    world.NotifyBodyChanged(bi);
+    indexOf.erase(ent.index);
+    handleOf.erase(ent.index);
+  }
 
   // Grava snapshot das poses atuais antes de avancar o tick de fisica.
   void capturePreviousTransforms() {
@@ -87,9 +130,14 @@ struct PlayRuntime {
     if (count == 0) return;
 
     if (radius > 0.f) {
+      if (savedVel.size() < count) {
+        savedVel.resize(count);
+        savedAngVel.resize(count);
+      }
       const float outR2 = radius * radius;
       const float inR2 = (radius * 0.9f) * (radius * 0.9f);
       std::atomic<size_t> totalCulled{0};
+      std::atomic<bool> anyWoke{false};
 
       tool::parallelFor(count, 512, [&](size_t b, size_t e) {
         size_t localCulled = 0;
@@ -105,33 +153,46 @@ struct PlayRuntime {
 
           if (!culled[i] && d2 > outR2) {
             culled[i] = 1;
+            savedVel[i] = rb[i].velocity;
+            savedAngVel[i] = rb[i].angularVelocity;
             rb[i].isSleeping = true;
-            rb[i].velocity = {};
-            rb[i].angularVelocity = {};
             ecsWorld.setSimulating(ent, false);
           } else if (culled[i] && d2 < inR2) {
             culled[i] = 0;
+            rb[i].velocity = savedVel[i];
+            rb[i].angularVelocity = savedAngVel[i];
             rb[i].WakeUp();
             if (i < wasSleeping.size()) wasSleeping[i] = 0;
             ecsWorld.setSimulating(ent, true);
+            anyWoke.store(true, std::memory_order_relaxed);
           }
           if (culled[i]) ++localCulled;
         }
         if (localCulled > 0) totalCulled.fetch_add(localCulled, std::memory_order_relaxed);
       });
-      culledCount = totalCulled.load(std::memory_order_relaxed);
-    } else if (culledCount > 0) {
-      tool::parallelFor(count, 512, [&](size_t b, size_t e) {
-        for (size_t i = b; i < e; ++i) {
-          if (culled[i]) {
-            culled[i] = 0;
-            rb[i].WakeUp();
-            if (i < wasSleeping.size()) wasSleeping[i] = 0;
-            const tool::Entity ent = ents[i];
-            if (ecsWorld.alive(ent)) ecsWorld.setSimulating(ent, true);
+      if (anyWoke.load(std::memory_order_relaxed)) {
+        for (size_t i = 0; i < count; ++i) {
+          if (!dead[i] && !culled[i] && rb[i].IsDynamic() && !rb[i].isSleeping) {
+            world.NotifyBodyAwake(static_cast<Newtoon::Entity>(i));
           }
         }
-      });
+      }
+      culledCount = totalCulled.load(std::memory_order_relaxed);
+    } else if (culledCount > 0) {
+      for (size_t i = 0; i < count; ++i) {
+        if (culled[i]) {
+          culled[i] = 0;
+          if (i < savedVel.size()) {
+            rb[i].velocity = savedVel[i];
+            rb[i].angularVelocity = savedAngVel[i];
+          }
+          rb[i].WakeUp();
+          world.NotifyBodyAwake(static_cast<Newtoon::Entity>(i));
+          if (i < wasSleeping.size()) wasSleeping[i] = 0;
+          const tool::Entity ent = ents[i];
+          if (ecsWorld.alive(ent)) ecsWorld.setSimulating(ent, true);
+        }
+      }
       culledCount = 0;
     }
   }

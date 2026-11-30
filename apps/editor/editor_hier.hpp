@@ -320,7 +320,7 @@ inline Editor::ValueSums Editor::valueSumsNow() {
       if (!cw.aliveIndex(i) || cw.dormantAt(i) || !cw.hasByIndex<Transform>(i)) continue;
       std::uint64_t h = (static_cast<std::uint64_t>(i) << 32) | cw.generationAt(i);
       h = worldsig::mix64(h ^ (static_cast<std::uint64_t>(static_cast<std::uint32_t>(mr.shape)) << 8) ^ (static_cast<std::uint64_t>(static_cast<std::uint32_t>(mr.node)) << 24));
-      if (mr.shape == 3) for (const char* c = mr.model; *c && c < mr.model + sizeof mr.model; ++c) h = (h ^ static_cast<unsigned char>(*c)) * 1099511628211ull;
+      if (mr.shape == 3) h = (h ^ mr.modelId) * 1099511628211ull;
       sum += h;
     }
     total.fetch_add(sum, std::memory_order_relaxed);
@@ -415,7 +415,7 @@ inline tool::Entity Editor::makeModel(const std::string& rel) {
   if (!lm || lm->data.nodes.empty()) {
     tool::Vec3 tint{0.8f, 0.8f, 0.8f};
     tool::Entity e = make(fs::path(rel).stem().string().c_str());
-    MeshRenderer m; m.shape = 3; ser::copyStr(m.model, sizeof m.model, rel);
+    MeshRenderer m; m.shape = 3; m.setModelPath(rel);
     if (lib.mesh(rel, &tint)) { m.color[0] = tint.x; m.color[1] = tint.y; m.color[2] = tint.z; }
     scene.world().add<MeshRenderer>(e, m);
     assignAsset(rel);
@@ -429,7 +429,7 @@ inline tool::Entity Editor::makeModel(const std::string& rel) {
     tool::Entity e = make(nodes[n].name.empty() ? "node" : nodes[n].name.c_str());
     if (auto* t = scene.world().get<Transform>(e)) decomposeTRS(nodes[n].local, t->pos, t->rot, t->scale);
     if (!nodes[n].parts.empty()) {
-      MeshRenderer m; m.shape = 3; m.node = static_cast<int>(n); ser::copyStr(m.model, sizeof m.model, rel);
+      MeshRenderer m; m.shape = 3; m.node = static_cast<int>(n); m.setModelPath(rel);
       const tool::Vec3& a = lm->data.parts[static_cast<size_t>(nodes[n].parts[0])].material.albedo;
       m.color[0] = a.x; m.color[1] = a.y; m.color[2] = a.z;
       scene.world().add<MeshRenderer>(e, m);

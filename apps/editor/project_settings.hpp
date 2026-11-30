@@ -11,6 +11,7 @@
 #pragma once
 #include "project.hpp"
 #include "project_engine_settings.hpp"
+#include "render_layers.hpp"
 
 #include <array>
 #include <string>
@@ -59,6 +60,8 @@ struct ProjectSettings {
   struct Info { std::string studio, country, city, version = "1.0.0.0", description, copyright, website; } info;
   // Configuracoes da engine e do usuario deste projeto (bloco "engine" do project.json).
   EngineSettings engine;
+  // Camadas de renderizacao e LOD Dissolve por camada (salvos em project.json).
+  RenderLayerRegistry renderLayers;
 
   // Uma string por campo obrigatorio que ainda falta (ou tem valor invalido). Vazio = pronto para exportar.
   std::vector<std::string> missingInfo() const {
@@ -123,6 +126,7 @@ struct ProjectSettings {
     in.set("description", info.description); in.set("copyright", info.copyright); in.set("website", info.website);
     j.set("editorInfo", in);
     j.set("engine", engine.toJson());
+    j.set("renderLayers", renderLayers.toJson());
     return j;
   }
   void fromJson(const tool::Json& j) {
@@ -143,6 +147,8 @@ struct ProjectSettings {
     ser::copyStr(exportPreset.appName, sizeof exportPreset.appName, ex["appName"].asString().empty() ? "MyGame" : ex["appName"].asString());
     exportPreset.compressAssets = ser::flag(ex, "compressAssets", true); exportPreset.stripEditorData = ser::flag(ex, "stripEditorData", true);
     engine = EngineSettings::fromJson(j["engine"]);
+    if (j.has("renderLayers")) renderLayers.fromJson(j["renderLayers"]);
+    else renderLayers.ensureDefault();
   }
   bool save(const Project& p) const { return writeTextFile(p.root / "project.json", toJson().dump()); }
   bool load(const Project& p) {
