@@ -24,6 +24,7 @@
 #include <array>
 #include <cmath>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <sstream>
 #include <unordered_map>
@@ -173,6 +174,7 @@ public:
     if (!lp) { debug().report("TOOL-E142", Severity::Error, "dispositivo Light Prism indisponivel (backend sem Diligent)"); return false; }
     dev_ = &dev; lp_ = std::move(lp);
     const std::string hlslDir = shaderDir + "/hlsl";
+    hlslDir_ = hlslDir;
     LightPrism::ClusterSystemDesc cd;
     cd.shaderDirectory = shaderDir + "/lightprism";
     clusters_ = std::make_unique<LightPrism::ClusterSystem>(cd);
@@ -1378,6 +1380,86 @@ public:
   void setBloom(bool on, f32 threshold, f32 strength) { bloomOn_ = on; bloomThr_ = threshold; bloomStr_ = strength; }
   void setAerialFog(const AerialFogSettings& f) { aerialFog_ = f; }
   bool reversedZ() const { return reversedZ_; }
+
+  // Escopo 06: pre-processamento em segundo plano (worker thread) + hot-reload atomico de pbr.hlsl / surface_common.hlsl.
+  bool requestPbrHotReload() {
+    if (!dev_ || dev_->backend() == rhi::Backend::GLES || hlslDir_.empty()) return false;
+    if (shaderReloadBusy_) return false;
+    shaderReloadBusy_ = true;
+    const std::string dir = hlslDir_;
+    shaderReloadFut_ = std::async(std::launch::async, [dir]() -> std::string {
+      std::string out;
+      if (!loadHlsl(dir, "pbr.hlsl", out)) return {};
+      return out;
+    });
+    return true;
+  }
+  // Retorna 0 = nada pronto, 1 = hot-reload aplicado com sucesso, -1 = erro de compilacao (mantem shaders anteriores intactos).
+  int pollPbrHotReload(std::string* msgOut = nullptr) {
+    if (!shaderReloadBusy_ || !shaderReloadFut_.valid()) return 0;
+    if (shaderReloadFut_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return 0;
+    shaderReloadBusy_ = false;
+    const std::string src = shaderReloadFut_.get();
+    if (!dev_ || src.empty()) {
+      if (msgOut) *msgOut = "Shader reload failed: could not read pbr.hlsl / surface_common.hlsl";
+      return -1;
+    }
+    const std::size_t errBefore = debug().count(Severity::Error);
+    rhi::ShaderDesc vs; vs.stage = rhi::ShaderStage::Vertex; vs.entry = "VSMain"; vs.name = "pbr.vs"; vs.source = src;
+    rhi::ShaderDesc ps; ps.stage = rhi::ShaderStage::Pixel; ps.entry = "PSMain"; ps.name = "pbr.ps"; ps.source = src;
+    rhi::ShaderDesc emi = ps; emi.entry = "EmissionPS"; emi.name = "pbr.emi";
+    const rhi::ShaderId nVs = dev_->createShader(vs);
+    const rhi::ShaderId nPs = dev_->createShader(ps);
+    const rhi::ShaderId nEmi = dev_->createShader(emi);
+    rhi::ShaderId nVsEm = kNullHandle;
+    if (emReady_) { rhi::ShaderDesc evs = vs; evs.entry = "VSMainEm"; evs.name = "pbr.vsem"; nVsEm = dev_->createShader(evs); }
+    auto drop = [&](rhi::ShaderId s) { if (!s.isNull()) dev_->destroy(s); };
+    auto dropP = [&](rhi::PipelineId p) { if (!p.isNull()) dev_->destroy(p); };
+    if (nVs.isNull() || nPs.isNull() || nEmi.isNull() || (emReady_ && nVsEm.isNull()) || debug().count(Severity::Error) > errBefore) {
+      drop(nVs); drop(nPs); drop(nEmi); drop(nVsEm);
+      if (msgOut) *msgOut = "Shader compile error (previous working shaders kept active; see Console)";
+      return -1;
+    }
+    rhi::PipelineDesc pd; pd.vs = nVs; pd.ps = nPs; pd.name = "pbr"; pd.depthReverse = reversedZ_;
+    pd.layout = {{3, 0}, {3, 12}, {2, 24}}; pd.vertexStride = 32;
+    pd.uniformNames = pbrUniformNames(); pd.textureNames = pbrTextureNames(normalSlot_); pd.storageNames = pbrStorageNames();
+    pd.color = colorFmt_;
+    const rhi::PipelineId nPipe = dev_->createPipeline(pd);
+    rhi::PipelineDesc dd = pd; dd.name = "pbr_ds"; dd.cull = rhi::CullMode::None;
+    const rhi::PipelineId nPipeDs = dev_->createPipeline(dd);
+    rhi::PipelineDesc td = pd; td.name = "transparent"; td.blend = true; td.depthWrite = false;
+    const rhi::PipelineId nTrans = dev_->createPipeline(td);
+    rhi::PipelineDesc tds = td; tds.name = "transparent_ds"; tds.cull = rhi::CullMode::None;
+    const rhi::PipelineId nTransDs = dev_->createPipeline(tds);
+    rhi::PipelineDesc ed; ed.vs = nVs; ed.ps = nEmi; ed.name = "emission"; ed.depthWrite = false; ed.depthTest = true; ed.depthReverse = reversedZ_;
+    ed.layout = pd.layout; ed.vertexStride = pd.vertexStride; ed.color = rhi::Format::RGBA16F;
+    ed.uniformNames = {"FrameBuffer", "BatchBuffer"}; ed.storageNames = {"Instances"};
+    const rhi::PipelineId nEmiPipe = dev_->createPipeline(ed);
+    rhi::PipelineId nPipeEm = kNullHandle, nPipeEmDs = kNullHandle;
+    if (emReady_) {
+      rhi::PipelineDesc ep = pd; ep.vs = nVsEm; ep.name = "pbr_em"; ep.storageNames = pbrStorageNames(); ep.storageNames.push_back("VisIdx");
+      nPipeEm = dev_->createPipeline(ep);
+      rhi::PipelineDesc eds = ep; eds.name = "pbr_em_ds"; eds.cull = rhi::CullMode::None;
+      nPipeEmDs = dev_->createPipeline(eds);
+    }
+    if (nPipe.isNull() || nTrans.isNull() || nEmiPipe.isNull() || (emReady_ && (nPipeEm.isNull() || nPipeEmDs.isNull()))) {
+      dropP(nPipe); dropP(nPipeDs); dropP(nTrans); dropP(nTransDs); dropP(nEmiPipe); dropP(nPipeEm); dropP(nPipeEmDs);
+      drop(nVs); drop(nPs); drop(nEmi); drop(nVsEm);
+      if (msgOut) *msgOut = "Pipeline creation error during shader hot-reload (previous shaders kept)";
+      return -1;
+    }
+    // Troca atomica: libera handles antigos e ativa os novos pipelines
+    dropP(pipe_); dropP(pipeDs_); dropP(transPipe_); dropP(transPipeDs_); dropP(emiPipe_);
+    drop(vs_); drop(ps_); drop(emiPs_);
+    pipe_ = nPipe; pipeDs_ = nPipeDs; transPipe_ = nTrans; transPipeDs_ = nTransDs; emiPipe_ = nEmiPipe;
+    vs_ = nVs; ps_ = nPs; emiPs_ = nEmi;
+    if (emReady_) {
+      dropP(pipeEm_); dropP(pipeEmDs_); drop(vsEm_);
+      pipeEm_ = nPipeEm; pipeEmDs_ = nPipeEmDs; vsEm_ = nVsEm;
+    }
+    if (msgOut) *msgOut = "Shader hot-reload OK (pbr.hlsl + surface_common.hlsl)";
+    return 1;
+  }
   // ---- FSR 1 (upscale na GPU) ----
   // Pede (on) que end() amplie a cena renderizada em w x h para outW x outH com EASU + RCAS (sharpness 0..1).
   // So vale se fsr1Available(); se o chamador pedir sem suporte, avisa UMA vez e a imagem sai no tamanho de render.
@@ -2392,6 +2474,9 @@ private:
   bool bloomOn_ = false; f32 bloomThr_ = 0.75f, bloomStr_ = 0.8f;
   bool reversedZ_ = false;
   AerialFogSettings aerialFog_{};
+  std::string hlslDir_;
+  bool shaderReloadBusy_ = false;
+  std::future<std::string> shaderReloadFut_;
   render::RenderViewStats stats_{};
   rhi::ShaderId bloomThrPs_, bloomBlurPs_, bloomCompPs_;
   rhi::PipelineId bloomThrPipe_, bloomBlurPipe_, bloomCompPipe_;

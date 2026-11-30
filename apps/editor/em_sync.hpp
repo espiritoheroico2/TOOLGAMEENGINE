@@ -52,8 +52,13 @@ inline void Editor::updateRegionStreaming(const tool::Vec3& focusPos) {
         const std::uint32_t i = cv.idx[p];
         if (w.aliveIndex(i) && w.dormantAt(i)) w.setDormant(tool::Entity{i, w.generationAt(i)}, false);
       }
+      const auto sv = std::as_const(w).denseView<SolidBodyComp>();
+      for (std::size_t p = 0; p < sv.n; ++p) {
+        const std::uint32_t i = sv.idx[p];
+        if (w.aliveIndex(i) && w.dormantAt(i)) w.setDormant(tool::Entity{i, w.generationAt(i)}, false);
+      }
       emStreamWasOn_ = false;
-      emStreamLoaded_ = mv.n + cv.n; emStreamUnloaded_ = 0;
+      emStreamLoaded_ = mv.n + cv.n + sv.n; emStreamUnloaded_ = 0;
       emStreamFocusRx_ = emStreamFocusRz_ = 0x7fffffff;
     }
     return;
@@ -66,7 +71,8 @@ inline void Editor::updateRegionStreaming(const tool::Vec3& focusPos) {
   const int frz = static_cast<int>(std::floor(focusPos.z / rSize));
   const auto mv = std::as_const(w).denseView<MeshRenderer>();
   const auto cv = std::as_const(w).denseView<VoxelChunk>();
-  const std::uint64_t sig = (static_cast<std::uint64_t>(mv.n + cv.n * 31u) << 32) ^ static_cast<std::uint64_t>(std::lround(rSize * 10.f)) ^
+  const auto sv = std::as_const(w).denseView<SolidBodyComp>();
+  const std::uint64_t sig = (static_cast<std::uint64_t>(mv.n + cv.n * 31u + sv.n * 131u) << 32) ^ static_cast<std::uint64_t>(std::lround(rSize * 10.f)) ^
                             (static_cast<std::uint64_t>(std::lround(loadR)) << 12) ^ (static_cast<std::uint64_t>(std::lround(unloadR)) << 22);
   if (emStreamWasOn_ && frx == emStreamFocusRx_ && frz == emStreamFocusRz_ && sig == emStreamSig_) return;
   emStreamWasOn_ = true;
@@ -95,6 +101,7 @@ inline void Editor::updateRegionStreaming(const tool::Vec3& focusPos) {
   };
   for (std::size_t p = 0; p < mv.n; ++p) evalEntity(mv.idx[p], 0.f);
   for (std::size_t p = 0; p < cv.n; ++p) evalEntity(cv.idx[p], cv.data[p].cell * kChunkSize * 0.5f);
+  for (std::size_t p = 0; p < sv.n; ++p) if (!w.hasByIndex<MeshRenderer>(sv.idx[p]) && !w.hasByIndex<VoxelChunk>(sv.idx[p])) evalEntity(sv.idx[p], 0.f);
   emStreamLoaded_ = loaded; emStreamUnloaded_ = unloaded;
 }
 
@@ -285,8 +292,23 @@ inline void Editor::emSyncScene() {
     tool::render::EmMeshId meshId = tool::render::kEmNone;
     if (cw.has<Inactive>(e)) state = 3;                              // inativo: nem o EM nem a CPU desenham
     else if (e == selected) state = 2;                               // selecionado: a CPU o desenha (destaque)
-    else if (mr.shape == 3 && mr.node >= 0) state = 2;               // no de modelo (varias partes/overrides): CPU
-    else if (const tool::Mesh* mesh = meshOf(mr)) {
+    else if (mr.shape == 3 && mr.node >= 0) {
+      // No de modelo 3D importado: se tem 1 unica parte opaca e sem PartOverrides, entra direto no EntityManager (GPU/LOD)!
+      const auto* lm = lib.model(mr.modelPath());
+      if (lm && static_cast<std::size_t>(mr.node) < lm->data.nodes.size() && !cw.hasByIndex<PartOverrides>(i)) {
+        const auto& np = lm->data.nodes[static_cast<std::size_t>(mr.node)].parts;
+        if (np.size() == 1) {
+          const tool::assets::ModelPart& part = lm->data.parts[static_cast<std::size_t>(np[0])];
+          mat = part.material;
+          mat.castShadow = mr.castShadow; mat.receiveShadow = mr.receiveShadow;
+          mat.emissive = emissionOf(mr); mat.opacity = mr.opacity; applyFog(mat, mr);
+          if (mr.textureId != 0) mat.albedoMap = lib.texture(mr.texturePath());
+          const bool emissive = mat.emissive.x > 0.f || mat.emissive.y > 0.f || mat.emissive.z > 0.f;
+          meshId = emr.registerMesh(part.mesh);
+          if (meshId != tool::render::kEmNone && mat.opacity >= 1.f && !emissive && tool::render::isAffineFinite(w)) state = 1;
+        }
+      }
+    } else if (const tool::Mesh* mesh = meshOf(mr)) {
       mat = materialFor(e, mr, memo, false);
       const tool::Vec3 em3 = mat.emissive;
       const bool emissive = em3.x > 0.f || em3.y > 0.f || em3.z > 0.f;

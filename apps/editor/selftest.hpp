@@ -1599,6 +1599,33 @@ inline int runSelfTest(const std::string& samplesDir) {
           "solidbody: dynamic sphere collides and rests on immovable SolidBody floor");
     ed.destroy(ballE); ed.destroy(floorE);
   }
+  // Escopo 06: Biblioteca de shaders basicos + empacotamento shaderMode + hot-reload em background
+  {
+    using namespace editor::material_asset;
+    check(isKnownShader("pbr") && isKnownShader("unlit") && isKnownShader("glossy") &&
+          isKnownShader("reflective") && isKnownShader("hologram") && isKnownShader("toon") && isKnownShader("emissive"),
+          "shaders: basic shader library exposes all 7 built-in modes");
+    tool::Material mat; mat.shaderMode = shaderModeOf("reflective");
+    const tool::render::ProxyParams pp = tool::render::makeProxyParams(mat);
+    check(static_cast<int>(pp.texInfo[2]) == 6,
+          "shaders: shaderMode packs cleanly into ProxyParams::texInfo[2] for GPU-driven EntityManager");
+    check(fs::exists("assets/shaders/hlsl/surface_common.hlsl") &&
+          fs::exists("assets/shaders/hlsl/library/reflective_mirror.hlsl") &&
+          fs::exists("assets/shaders/hlsl/library/glossy_clearcoat.hlsl") &&
+          fs::exists("assets/shaders/hlsl/library/emissive_glow.hlsl") &&
+          fs::exists("assets/shaders/hlsl/library/fresnel_hologram.hlsl") &&
+          fs::exists("assets/shaders/hlsl/library/toon_cel.hlsl"),
+          "shaders: surface_common.hlsl and all 5 library templates exist on disk");
+    if (ed.apiActive != 0) {
+      check(ed.gpu.requestPbrHotReload(), "shaders: async background PBR shader hot-reload starts cleanly");
+      int res = 0; std::string msg;
+      for (int spin = 0; spin < 200 && res == 0; ++spin) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        res = ed.gpu.pollPbrHotReload(&msg);
+      }
+      check(res == 1, "shaders: async PBR hot-reload compiles and swaps pipelines cleanly on GPU");
+    }
+  }
 
   fs::remove_all(tmp, ec);
   tool::Logger::get().setSink(nullptr);

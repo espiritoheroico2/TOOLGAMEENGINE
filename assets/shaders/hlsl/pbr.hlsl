@@ -10,6 +10,7 @@
 #define LP_ENABLE_POINT_SHADOWS // sombras de pontuais/spot da engine (lightprism/Common/PointShadow.hlsli)
 #include "../lightprism/Common/ClusterLighting.hlsli"
 #include "../lightprism/Common/Ibl.hlsli"
+#include "surface_common.hlsl"
 
 cbuffer FrameBuffer : register(b4) {
   float4x4 viewProj;
@@ -187,7 +188,9 @@ float4 PSMain(VSOut i) : SV_Target {
 
   float3 albedo = i.baseColor.rgb;
   float texA = 1.0f;
-  if (i.texInfo.z > 0.5) {
+  int shaderMode = int(floor(i.texInfo.z * 0.5f + 0.001f));
+  bool hasTex = (i.texInfo.z - float(shaderMode) * 2.0f) > 0.5f;
+  if (hasTex) {
     int2 tp = int2(clamp(int(frac(uv.x) * i.texInfo.x), 0, int(i.texInfo.x) - 1), clamp(int(frac(uv.y) * i.texInfo.y), 0, int(i.texInfo.y) - 1));
     float4 tex = AlbedoMap.Load(int3(tp, 0));
     albedo *= tex.rgb;
@@ -237,6 +240,24 @@ float4 PSMain(VSOut i) : SV_Target {
   // Luzes do sol, pontuais e spot: pelos clusters (e pelas cascatas do sol).
   color += EvaluateClusteredLights(s, i.worldPos, i.clip.xy, i.viewDepth, receive);
   color += i.emissive;   // emissao do proprio objeto: nao recebe AO nem sombra; o bloom usa o brilho depois do tone mapping
+  // Biblioteca de shaders basicos (surface_common.hlsl): 0=pbr, 1=unlit, 2=glossy, 3=reflective, 4=hologram, 5=toon, 6=emissive
+  if (shaderMode == 1) {
+    color = albedo + i.emissive;
+  } else if (shaderMode == 2) {
+    float3 sunL = Globals.hasSun != 0u ? -SunLight.direction : normalize(float3(0.4, 0.8, 0.3));
+    float3 sunC = Globals.hasSun != 0u ? SunLight.color * SunLight.intensity : float3(1.0, 1.0, 1.0);
+    color += ToolEvalGlossyClearcoat(N, s.V, sunL, sunC);
+  } else if (shaderMode == 3) {
+    color = color * 0.35 + ToolEvalReflectiveEnv(N, s.V, albedo, s.roughness);
+  } else if (shaderMode == 4) {
+    color = ToolEvalHologram(N, s.V, i.worldPos, albedo);
+  } else if (shaderMode == 5) {
+    float3 sunL = Globals.hasSun != 0u ? -SunLight.direction : normalize(float3(0.4, 0.8, 0.3));
+    float3 sunC = Globals.hasSun != 0u ? SunLight.color * SunLight.intensity : float3(1.0, 1.0, 1.0);
+    color = ToolEvalToonCel(N, s.V, sunL, sunC, albedo) * ao + i.emissive;
+  } else if (shaderMode == 6) {
+    color = ToolEvalEmissiveGlow(albedo, i.emissive);
+  }
   if (i.fogParams.z > 0.0) { // neblina por distancia: mistura com a cor da neblina, linear, antes do tone mapping
     float d = length(i.toCam);
     float f = saturate((d - i.fogParams.x) / max(i.fogParams.y - i.fogParams.x, 0.001)) * i.fogParams.z;

@@ -38,6 +38,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <string>
 #include <system_error>
@@ -65,7 +66,8 @@ class Panel {
   static constexpr float kMaxCodeFont = 28.f;
   static constexpr float kPad = 8.f;
   static constexpr float kBar = 32.f;
-  static constexpr float kRow = 18.f;           // altura minima da linha da lista
+  static constexpr float kRow = 24.f;           // altura minima da linha da lista (HIG desktop >= 24px)
+  std::function<void(const fs::path&)> onShaderSaved;  // callback de hot-reload ao salvar .hlsl/.glsl
   static constexpr float kMinListFont = 10.f;   // faixa do slider do tamanho do texto da lista (digitado vai de 4 a 200)
   static constexpr float kMaxListFont = 32.f;
   static constexpr float kDefaultListFont = 16.f;   // texto da lista maior que o antigo (12)
@@ -765,6 +767,17 @@ class Panel {
       files_.push_back({fs::relative(p, projectRoot_, e2).generic_string(), p});
       if (files_.size() >= kMaxFiles) break;
     }
+    // Inclui os shaders HLSL da engine (pbr.hlsl, surface_common.hlsl e biblioteca) para edicao + hot-reload ao vivo.
+    const fs::path shaderDir = fs::path("assets") / "shaders" / "hlsl";
+    if (fs::is_directory(shaderDir, ec)) {
+      fs::recursive_directory_iterator sit(shaderDir, fs::directory_options::skip_permission_denied, ec), send;
+      for (; !ec && sit != send; sit.increment(ec)) {
+        std::error_code e2;
+        if (!sit->is_regular_file(e2) || !isCodeFile(sit->path())) continue;
+        files_.push_back({std::string("[Shaders] ") + fs::relative(sit->path(), shaderDir, e2).generic_string(), sit->path()});
+        if (files_.size() >= kMaxFiles) break;
+      }
+    }
     std::sort(files_.begin(), files_.end(), [](const Entry& a, const Entry& b) { return a.rel < b.rel; });
   }
 
@@ -827,6 +840,10 @@ class Panel {
     if (isToolScript()) {
       issues_ = checkScriptSource(field_->Edit().Text(), files_[static_cast<std::size_t>(current_)].rel);
       issuesPending_ = false;
+    } else if (onShaderSaved) {
+      const fs::path& saved = files_[static_cast<std::size_t>(current_)].abs;
+      const std::string ext = saved.extension().string();
+      if (ext == ".hlsl" || ext == ".glsl") onShaderSaved(saved);
     }
   }
 

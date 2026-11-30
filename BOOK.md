@@ -1,6 +1,6 @@
 # Project Book — ToolEngine
 
-- **LAST_ID:** `#33`
+- **LAST_ID:** `#38`
 - **Repositório Público (GitHub):** Privado / Local (workspace `My game engine - TOOL ENGINE - EXPERIMENTAL`)
 - **Arquitetura Base:** ECS SoA com gerações + EntityManager GPU-Driven (Vulkan/D3D12) + Light Prism (CSM/Point/Spot/SSAO/Bloom) + Newtoon Physics (BVH4 + Graph Coloring) + SpriteUI 100% nativo (sem ImGui).
 - **Benchmark:** Minecraft (Chunks + Greedy Meshing) + Unreal Engine 5 (World Partition + HLOD + Nanite-style GPU Culling) + Decima Engine / Kojima (Hi-Z GPU Occlusion + Aerial Perspective / Height Fog).
@@ -9,8 +9,8 @@
 ---
 
 ## Pistas de Contexto Atuais (Breadcrumbs)
-- **Escopo Ativo:** Escopo 06 — Live Shader Editor + Compilação em background + Biblioteca de Shaders Básicos (`docs/planos/SHADERS_E_MATERIAIS.md`).
-- **Onde olhar primeiro:** `apps/editor/components.hpp#31`, `apps/editor/editor_play.hpp#32`, `apps/editor/inspector_panel.hpp#33`, `docs/planos/SHADERS_E_MATERIAIS.md`.
+- **Escopo Ativo:** Todos os 6 escopos planejados (01–06) concluídos! Próxima etapa sugerida: Material Editor dedicado (`.json` com sliders automáticos e preview ao vivo) ou Cubemap IBL a partir do Skybox.
+- **Onde olhar primeiro:** `assets/shaders/hlsl/surface_common.hlsl#34`, `assets/shaders/hlsl/pbr.hlsl#29`, `engine/render/include/tool/render/gpu_renderer.hpp#36`, `apps/editor/coding_panel.hpp#37`, `apps/editor/em_sync.hpp#38`.
 
 ---
 
@@ -42,6 +42,10 @@
 - `apps/editor/components.hpp#31` — `SolidBodyComp` leve (16 B, < 1/3 de `PhysicsComp`) com persistência JSON (`"solidBody"`).
 - `apps/editor/editor_play.hpp#32` — `SolidBodyComp` registrado direto na BVH4 estática da Newtoon (`inverseMass = 0`, sem simulação dinâmica) + `pushRuntimeBody`.
 - `apps/editor/inspector_panel.hpp#33` — Seção `SolidBody (Static Rigid)` + recurso `SolidBody` em `+ Add Resource` + status ao vivo do `EntityManager` (proxies, grupos GPU, chunks e áreas carregadas/descarregadas).
+- `assets/shaders/hlsl/surface_common.hlsl#34` + `assets/shaders/hlsl/library/*.hlsl#35` — Biblioteca de 7 modos de shader (`pbr`, `unlit`, `glossy`, `reflective`, `hologram`, `toon`, `emissive`) com templates editáveis.
+- `engine/render/include/tool/render/gpu_renderer.hpp#36` — `requestPbrHotReload` + `pollPbrHotReload`: pré-processamento em worker thread + troca atômica de pipelines (mantém shaders anteriores em caso de erro).
+- `apps/editor/coding_panel.hpp#37` — Live Shader Editor (lista `[Shaders]`, Ctrl+S dispara hot-reload assíncrono, linhas >= 24 px seguindo `apple-design` HIG).
+- `apps/editor/em_sync.hpp#38` — Nós de modelos 3D importados de parte única entram no `EntityManager` + Region Streaming cobre `SolidBodyComp`.
 
 ---
 
@@ -87,5 +91,15 @@
   - [x] `view_overlays.hpp#21` agrupa colisores `SolidBody` densos em células `8×8×8 m`.
   - [x] Inspector exibe status ao vivo do `EntityManager` (`proxies`, `GPU groups`, `chunks`, `Areas: loaded/unloaded`).
 
+### Escopo 06 — Live Shader Editor + Hot-Reload em Background + Biblioteca de Shaders Básicos + Cobertura 3D no `EntityManager` [CONCLUÍDO]
+- **Rota de Utilização:** `Coding -> [Shaders] surface_common.hlsl / pbr.hlsl / library/*.hlsl -> Editar + Ctrl+S -> requestPbrHotReload (worker thread) -> pollPbrHotReload (troca atômica de pipelines PBR/EM/Transparent/Emission)`.
+- **Critérios de Aceitação:**
+  - [x] Biblioteca de 7 shaders (`pbr`, `unlit`, `glossy`, `reflective`, `hologram`, `toon`, `emissive`) empacotada em `ProxyParams::texInfo[2]` (0 bytes extras, 100% compatível com `EntityManager` GPU-driven).
+  - [x] `surface_common.hlsl#34` + 5 templates em `assets/shaders/hlsl/library/#35`.
+  - [x] `requestPbrHotReload` / `pollPbrHotReload#36` com worker thread + troca atômica validada em Vulkan ao vivo.
+  - [x] `coding_panel.hpp#37` com lista `[Shaders]`, hot-reload no Ctrl+S e altura de linha ≥ 24 px (`apple-design` HIG).
+  - [x] Nós de modelos 3D importados (1 parte sem `PartOverrides`) e `SolidBodyComp` streaming integrados em `em_sync.hpp#38`.
+  - [x] Suites completas passando em Vulkan (`tool_tests` 262/262, `tool_physics_tests` 60/60, `ToolEditor --selftest --api vulkan` 405/405).
+
 ### Próximos Escopos na Fila
-- **Escopo 06:** Live Shader Editor + Compilação em background + Biblioteca de Shaders Básicos (`docs/planos/SHADERS_E_MATERIAIS.md`).
+- **Escopo 07 (opcional):** Cubemap IBL dinâmico a partir do Skybox (reflexo fiel à cena) + painel visual de Material Editor com sliders automáticos `@param`.

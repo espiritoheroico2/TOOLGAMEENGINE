@@ -1424,7 +1424,7 @@ private:
     m.normalStrength = mr.normalStrength; m.doubleSided = mr.doubleSided;
     m.uvTiling[0] = mr.uvTiling[0]; m.uvTiling[1] = mr.uvTiling[1]; m.uvOffset[0] = mr.uvOffset[0]; m.uvOffset[1] = mr.uvOffset[1];
     m.alphaCutoff = mr.alphaCutoff;
-    if (ma) applyMaterialAsset(m, *ma);
+    if (ma) { applyMaterialAsset(m, *ma); m.shaderMode = material_asset::shaderModeOf(ma->shader); }
     if (const char* tex = textureOf(mr, ma); tex[0]) m.albedoMap = static_cast<decltype(m.albedoMap)>(memoLookup(memo.tex, tex, [&]() -> const void* { return lib.texture(tex); }));
     if (const char* nm = ma ? normalMapOf(ma) : mr.normalMapPath(); nm[0]) m.normalMap = static_cast<decltype(m.normalMap)>(memoLookup(memo.nm, nm, [&]() -> const void* { return lib.texture(nm); }));   // normal map (nullptr se nao carregou)
     if (highlightSel && e == selected) m.albedo = m.albedo * 1.25f;

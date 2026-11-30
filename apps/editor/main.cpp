@@ -3431,7 +3431,15 @@ static int runEditorMain(int argc, char** argv) {
   std::unique_ptr<editor::inspector_panel::InspectorPanel> inspPanel;
   if (uiReady) inspPanel = std::make_unique<editor::inspector_panel::InspectorPanel>(uiText, uiRenderer);
   std::unique_ptr<editor::coding::Panel> codingPanel;
-  if (uiReady) codingPanel = std::make_unique<editor::coding::Panel>(uiText, uiRenderer);
+  if (uiReady) {
+    codingPanel = std::make_unique<editor::coding::Panel>(uiText, uiRenderer);
+    codingPanel->onShaderSaved = [&ed](const std::filesystem::path& p) {
+      if (ed.apiActive != 0 && ed.gpu.requestPbrHotReload()) {
+        ed.statusLine = "Compiling shader in background: " + p.filename().string() + "...";
+        tool::logInfo(ed.statusLine);
+      }
+    };
+  }
   std::unique_ptr<editor::script_window::Panel> scriptPanel;
   if (uiReady) scriptPanel = std::make_unique<editor::script_window::Panel>(uiText, uiRenderer);
   gScriptPanel = scriptPanel.get();
@@ -3852,6 +3860,12 @@ static int runEditorMain(int argc, char** argv) {
       if (hierPanel && hierPanel->consumeClose()) ed.showHierarchy = false;   // X da moldura
       if (hierPanel && hierPanel->consumeHelp()) editor::openHelp("hierarchy");   // ? da moldura
       applyHierarchyRequests(ed, requests);
+    }
+    if (ed.apiActive != 0) {
+      std::string shMsg;
+      const int sr = ed.gpu.pollPbrHotReload(&shMsg);
+      if (sr == 1) { ed.statusLine = shMsg; tool::logInfo(shMsg); }
+      else if (sr < 0) { ed.statusLine = shMsg; tool::logError(shMsg); }
     }
     if (codingPanel && onPass(editor::dock_host::Kind::Coding)) {   // moldura da janela Coding (SpriteUI): titulo, X, "?" e grip
       if (!codingPanel->chrome().draw(renderer, T("Coding"))) tool::logError(std::string("Coding frame render failed: ") + SDL_GetError());

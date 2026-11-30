@@ -34,8 +34,19 @@ struct MaterialAsset {
   float alphaCutoff = 0.f;                  // 0..1; > 0 descarta pixels com alfa menor (so vale em Blend::Alpha)
 };
 
-// True se o nome do shader esta na lista fixa (pbr, unlit).
-inline bool isKnownShader(const std::string& s) { return s == "pbr" || s == "unlit"; }
+// True se o nome do shader esta na biblioteca suportada (pbr, unlit, glossy, reflective, hologram, toon, emissive).
+inline bool isKnownShader(const std::string& s) {
+  return s == "pbr" || s == "unlit" || s == "glossy" || s == "reflective" || s == "hologram" || s == "toon" || s == "emissive";
+}
+inline tool::u8 shaderModeOf(const std::string& s) {
+  if (s == "unlit") return 1;
+  if (s == "glossy") return 2;
+  if (s == "reflective") return 3;
+  if (s == "hologram") return 4;
+  if (s == "toon") return 5;
+  if (s == "emissive") return 6;
+  return 0;
+}
 
 // Nome valido para arquivo: / \ : * ? " < > | e controles viram "_"; espacos/pontos das pontas somem; max 100;
 // vazio vira "material".

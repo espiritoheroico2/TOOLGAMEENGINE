@@ -204,6 +204,7 @@ struct Material { Vec3 albedo{0.8f, 0.8f, 0.8f}; f32 roughness = 0.5f; f32 metal
   f32 uvOffset[2] = {0.f, 0.f};            // deslocamento da UV
   f32 alphaCutoff = 0.f;                   // 0..1; > 0 descarta pixels com alfa menor (so passe Alpha)
   bool doubleSided = false;                // true: pipeline sem cull de faces
+  u8 shaderMode = 0;                       // 0=pbr, 1=unlit, 2=glossy, 3=reflective, 4=hologram, 5=toon, 6=emissive
 };
 
 // Camera: posicao, alvo, FOV vertical em radianos e planos de corte. Ortografica usa orthoHeight.

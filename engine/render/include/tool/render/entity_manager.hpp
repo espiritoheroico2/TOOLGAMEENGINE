@@ -99,7 +99,7 @@ inline ProxyParams makeProxyParams(const Material& m, f32 alpha = 1.f) {
   p.metallic = m.metallic; p.roughness = m.roughness; p.receiveShadow = m.receiveShadow ? 1.f : 0.f;
   const bool tex = textureUsable(m.albedoMap), nrm = textureUsable(m.normalMap);
   p.texInfo[0] = tex ? static_cast<f32>(m.albedoMap->w) : 0.f; p.texInfo[1] = tex ? static_cast<f32>(m.albedoMap->h) : 0.f;
-  p.texInfo[2] = tex ? 1.f : 0.f;
+  p.texInfo[2] = (tex ? 1.f : 0.f) + static_cast<f32>(m.shaderMode) * 2.f;
   p.pad = m.uvTiling[0]; p.texInfo[3] = m.uvTiling[1];
   p.emissive[0] = m.emissive.x; p.emissive[1] = m.emissive.y; p.emissive[2] = m.emissive.z; p.emissive[3] = m.uvOffset[0];
   p.fogColor[0] = m.fogColor.x; p.fogColor[1] = m.fogColor.y; p.fogColor[2] = m.fogColor.z; p.fogColor[3] = m.uvOffset[1];
