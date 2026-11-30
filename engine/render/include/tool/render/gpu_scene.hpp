@@ -93,11 +93,11 @@ public:
 
   void release() {
     if (!dev_) return;
-    for (MeshGpu& m : meshes_) freeMesh(m);
     meshes_.clear();
-    for (auto* h : {&inst_, &meta_, &groups_, &vis_, &args_, &fullPack_, &xformPack_, &cullCb_, &scatterCb_,
+    for (auto* h : {&megaVb_, &megaIb_, &inst_, &meta_, &groups_, &vis_, &args_, &fullPack_, &xformPack_, &cullCb_, &scatterCb_,
                     &pipeFull_, &pipeXform_, &pipeReset_, &pipeCull_, &shFull_, &shXform_, &shReset_, &shCull_})
       if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
+    megaVbCap_ = megaIbCap_ = 0; megaVbUsed_ = megaIbUsed_ = 0;
     instCap_ = groupsCap_ = visCap_ = argsCap_ = fullPackCap_ = xformPackCap_ = 0;
     count_ = groupCount_ = 0; ready_ = false; needBulk_ = true; layoutSerial_ = 0; emUid_ = 0;
     dev_ = nullptr;
@@ -110,15 +110,14 @@ public:
     const auto t0 = std::chrono::steady_clock::now();
     bytesLast_ = 0; fullLast_ = xformLast_ = 0; bulkLast_ = false;
     if (em.uid() != emUid_) {   // outro Entity Manager (cena nova): nada do que a GPU guardou vale
-      for (MeshGpu& m : meshes_) freeMesh(m);
-      meshes_.clear(); needBulk_ = true; layoutSerial_ = 0; groupCount_ = 0; emUid_ = em.uid();
+      meshes_.clear(); megaVbUsed_ = megaIbUsed_ = 0; needBulk_ = true; layoutSerial_ = 0; groupCount_ = 0; emUid_ = em.uid();
     }
     EmUpdates up;
     em.takeUpdates(up);
     if (up.rebuild || up.layoutChanged || up.meshesChanged) em.layout();
     const u32 n = em.size();
     count_ = n;
-    if (up.meshesChanged || meshes_.size() < em.meshCount()) uploadMeshes(em);
+    const bool meshesRebuilt = (up.meshesChanged || meshes_.size() != em.meshCount() || megaVb_.isNull()) ? uploadMeshes(em) : false;
     bool ok = true;
     // Capacidade de instancias: cresce com folga e obriga a regravar tudo (os buffers novos nascem vazios).
     if (n > instCap_) {
@@ -131,7 +130,7 @@ public:
       else { instCap_ = cap; needBulk_ = true; }
     }
     // Tabela de grupos, faixas de visiveis e args (tudo recalculado a cada quadro na GPU, entao so o tamanho importa).
-    if (ok && (up.layoutChanged || up.rebuild || up.meshesChanged || needBulk_ || groupCount_ != em.groupCount() || layoutSerial_ == 0)) ok = uploadGroups(em);
+    if (ok && (up.layoutChanged || up.rebuild || up.meshesChanged || meshesRebuilt || needBulk_ || groupCount_ != em.groupCount() || layoutSerial_ == 0)) ok = uploadGroups(em);
     if (ok && !ensureVisArgs(em)) ok = false;
     if (!ok) { needBulk_ = true; ++failures_; return false; }
     const size_t pending = up.full.size() + up.xform.size();
@@ -211,8 +210,11 @@ public:
   rhi::BufferId groups() const { return groups_; }
   rhi::BufferId visible() const { return vis_; }
   rhi::BufferId args() const { return args_; }
-  rhi::BufferId meshVertex(EmMeshId id) const { return id < meshes_.size() ? meshes_[id].vertex : kNullHandle; }
-  rhi::BufferId meshIndex(EmMeshId id) const { return id < meshes_.size() ? meshes_[id].index : kNullHandle; }
+  // Mega-Buffer Unificado: todas as malhas do EntityManager em 1 VB + 1 IB globais (baseVertex/firstIndex em EmGroupGPU).
+  rhi::BufferId megaVertex() const { return megaVb_; }
+  rhi::BufferId megaIndex() const { return megaIb_; }
+  rhi::BufferId meshVertex(EmMeshId id) const { return id < meshes_.size() ? megaVb_ : kNullHandle; }
+  rhi::BufferId meshIndex(EmMeshId id) const { return id < meshes_.size() ? megaIb_ : kNullHandle; }
   u32 instanceCount() const { return count_; }
   u32 groupCountGpu() const { return groupCount_; }
   u64 layoutSerial() const { return layoutSerial_; }   // sobe quando a tabela de grupos/malhas foi regravada (o desenho refaz o que depende dela)
@@ -241,37 +243,103 @@ public:
   }
 
 private:
-  struct MeshGpu { rhi::BufferId vertex, index; u32 version = 0; };
+  struct MeshGpu { i32 vertexOffset = 0; u32 indexOffset = 0; u32 version = 0; };
   static constexpr size_t kScatterChunk = 16384;          // entradas por dispatch de scatter (cada pacote cabe no heap dinamico)
   static constexpr size_t kScatterMaxPerFrame = 131072;   // acima disto, regrava tudo em fatias (menos pressao no heap dinamico)
 
-  void freeMesh(MeshGpu& m) {
-    if (!m.vertex.isNull()) dev_->destroy(m.vertex);
-    if (!m.index.isNull()) dev_->destroy(m.index);
-    m = MeshGpu{};
-  }
+  // Mega-Buffer Unificado com sub-alocador incremental (Escopo 01):
+  // - Malhas novas ou atualizadas que cabem na capacidade atual entram via updateBufferRange (zero rebuild do resto);
+  // - So realoca e compacta tudo quando a arena estoura (crescimento 1.5x amortizado O(1)).
+  bool uploadMeshes(const EntityManager& em) {
+    const u32 mc = em.meshCount();
+    if (mc == 0) { meshes_.clear(); megaVbUsed_ = megaIbUsed_ = 0; return false; }
+    bool anyDirty = meshes_.size() != mc || megaVb_.isNull() || megaIb_.isNull();
+    if (!anyDirty) {
+      for (u32 id = 0; id < mc; ++id) if (meshes_[id].version != em.mesh(id).version) { anyDirty = true; break; }
+    }
+    if (!anyDirty) return false;
 
-  // Cria/atualiza os vertex/index buffers das malhas combinadas cuja versao mudou. Formato de vertice igual ao do GpuRenderer
-  // (pos, normal, uv: 8 floats).
-  void uploadMeshes(const EntityManager& em) {
-    if (meshes_.size() < em.meshCount()) meshes_.resize(em.meshCount());
-    std::vector<f32> vb;
-    for (u32 id = 0; id < em.meshCount(); ++id) {
+    // Tenta caminho incremental (append na arena existente) se o Mega-Buffer ja existe e todas as malhas sujas cabem.
+    if (!megaVb_.isNull() && !megaIb_.isNull() && meshes_.size() <= mc) {
+      size_t addVerts = 0, addIdx = 0;
+      for (u32 id = 0; id < mc; ++id) {
+        if (id < meshes_.size() && meshes_[id].version == em.mesh(id).version) continue;
+        const Mesh& m = em.mesh(id).combined;
+        addVerts += m.pos.size(); addIdx += m.idx.size();
+      }
+      const size_t needVbBytes = (megaVbUsed_ + addVerts) * 8u * sizeof(f32);
+      const size_t needIbBytes = (megaIbUsed_ + addIdx) * sizeof(u32);
+      if (needVbBytes <= megaVbCap_ && needIbBytes <= megaIbCap_) {
+        if (meshes_.size() < mc) meshes_.resize(mc);
+        std::vector<f32> vb;
+        for (u32 id = 0; id < mc; ++id) {
+          const EmMeshRecord& r = em.mesh(id);
+          if (meshes_[id].version == r.version && r.version != 0) continue;
+          const Mesh& m = r.combined;
+          const i32 vOff = static_cast<i32>(megaVbUsed_);
+          const u32 iOff = static_cast<u32>(megaIbUsed_);
+          meshes_[id] = MeshGpu{vOff, iOff, r.version};
+          if (!m.pos.empty() && !m.idx.empty()) {
+            vb.clear(); vb.reserve(m.pos.size() * 8);
+            const bool uv = m.uv.size() == m.pos.size() * 2;
+            for (size_t i = 0; i < m.pos.size(); ++i)
+              vb.insert(vb.end(), {m.pos[i].x, m.pos[i].y, m.pos[i].z, m.normal[i].x, m.normal[i].y, m.normal[i].z, uv ? m.uv[2 * i] : 0.f, uv ? m.uv[2 * i + 1] : 0.f});
+            const size_t vBytes = vb.size() * sizeof(f32), iBytes = m.idx.size() * sizeof(u32);
+            dev_->updateBufferRange(megaVb_, megaVbUsed_ * 8u * sizeof(f32), vb.data(), vBytes);
+            dev_->updateBufferRange(megaIb_, megaIbUsed_ * sizeof(u32), m.idx.data(), iBytes);
+            megaVbUsed_ += m.pos.size();
+            megaIbUsed_ += m.idx.size();
+            bytesLast_ += vBytes + iBytes;
+          }
+        }
+        ++layoutSerial_;
+        return true;
+      }
+    }
+
+    // Compactacao / realocacao completa (primeira vez ou quando a arena cresceu alem da capacidade).
+    meshes_.assign(mc, MeshGpu{});
+    size_t totalVerts = 0, totalIdx = 0;
+    for (u32 id = 0; id < mc; ++id) {
+      const Mesh& m = em.mesh(id).combined;
+      totalVerts += m.pos.size();
+      totalIdx += m.idx.size();
+    }
+    if (totalVerts == 0 || totalIdx == 0) { megaVbUsed_ = megaIbUsed_ = 0; return false; }
+    std::vector<f32> vb; vb.reserve(totalVerts * 8);
+    std::vector<u32> ib; ib.reserve(totalIdx);
+    i32 vOff = 0; u32 iOff = 0;
+    for (u32 id = 0; id < mc; ++id) {
       const EmMeshRecord& r = em.mesh(id);
-      MeshGpu& g = meshes_[id];
-      if (!g.vertex.isNull() && g.version == r.version) continue;
-      freeMesh(g);
       const Mesh& m = r.combined;
-      vb.clear(); vb.reserve(m.pos.size() * 8);
+      meshes_[id] = MeshGpu{vOff, iOff, r.version};
       const bool uv = m.uv.size() == m.pos.size() * 2;
       for (size_t i = 0; i < m.pos.size(); ++i)
         vb.insert(vb.end(), {m.pos[i].x, m.pos[i].y, m.pos[i].z, m.normal[i].x, m.normal[i].y, m.normal[i].z, uv ? m.uv[2 * i] : 0.f, uv ? m.uv[2 * i + 1] : 0.f});
-      g.vertex = dev_->createBuffer({vb.size() * sizeof(f32), rhi::BufferUsage::Vertex, false}, vb.data());
-      g.index = dev_->createBuffer({m.idx.size() * sizeof(u32), rhi::BufferUsage::Index, false}, m.idx.data());
-      g.version = r.version;
-      bytesLast_ += vb.size() * sizeof(f32) + m.idx.size() * sizeof(u32);
+      ib.insert(ib.end(), m.idx.begin(), m.idx.end());
+      vOff += static_cast<i32>(m.pos.size());
+      iOff += static_cast<u32>(m.idx.size());
+    }
+    const size_t vbBytes = vb.size() * sizeof(f32), ibBytes = ib.size() * sizeof(u32);
+    if (vbBytes > megaVbCap_ || megaVb_.isNull()) {
+      if (!megaVb_.isNull()) dev_->destroy(megaVb_);
+      megaVbCap_ = std::max<size_t>(vbBytes + vbBytes / 2u, std::max<size_t>(megaVbCap_ + megaVbCap_ / 2u, 65536u));
+      megaVb_ = dev_->createBuffer({megaVbCap_, rhi::BufferUsage::Vertex, false}, nullptr);
+    }
+    if (ibBytes > megaIbCap_ || megaIb_.isNull()) {
+      if (!megaIb_.isNull()) dev_->destroy(megaIb_);
+      megaIbCap_ = std::max<size_t>(ibBytes + ibBytes / 2u, std::max<size_t>(megaIbCap_ + megaIbCap_ / 2u, 32768u));
+      megaIb_ = dev_->createBuffer({megaIbCap_, rhi::BufferUsage::Index, false}, nullptr);
+    }
+    if (!megaVb_.isNull() && !megaIb_.isNull()) {
+      dev_->updateBuffer(megaVb_, vb.data(), vbBytes);
+      dev_->updateBuffer(megaIb_, ib.data(), ibBytes);
+      megaVbUsed_ = totalVerts;
+      megaIbUsed_ = totalIdx;
+      bytesLast_ += vbBytes + ibBytes;
     }
     ++layoutSerial_;
+    return true;
   }
 
   bool uploadGroups(const EntityManager& em) {
@@ -289,13 +357,14 @@ private:
     for (u32 g = 0; g < ng; ++g) {
       const EmGroup& gr = em.groups()[g];
       const EmMeshRecord& mr = em.mesh(gr.mesh);
+      const MeshGpu mg = gr.mesh < meshes_.size() ? meshes_[gr.mesh] : MeshGpu{};
       EmGroupGPU& t = tab[g];
       t.sphere[0] = mr.bounds.center[0]; t.sphere[1] = mr.bounds.center[1]; t.sphere[2] = mr.bounds.center[2];
       t.sphere[3] = mr.bounds.valid ? mr.bounds.radius : -1.f;   // raio < 0 = bounds invalidos: nunca culla
       t.info[0] = gr.rangeStart; t.info[1] = gr.cap; t.info[2] = mr.lodCount; t.info[3] = 0;
       for (u32 l = 0; l < kEmMaxLods; ++l) {
         const EmMeshLod& ml = mr.lod[std::min(l, mr.lodCount - 1)];
-        t.lodFirst[l] = ml.firstIndex; t.lodIndices[l] = ml.indexCount; t.lodBase[l] = ml.baseVertex;
+        t.lodFirst[l] = mg.indexOffset + ml.firstIndex; t.lodIndices[l] = ml.indexCount; t.lodBase[l] = mg.vertexOffset + ml.baseVertex;
       }
       t.lodFirst[3] = t.lodIndices[3] = 0; t.lodBase[3] = 0;
     }
@@ -311,7 +380,7 @@ private:
     if (vcap > visCap_ || vis_.isNull()) {
       const u32 cap = std::max<u32>(vcap, visCap_ + visCap_ / 2u);
       if (!vis_.isNull()) dev_->destroy(vis_);
-      vis_ = dev_->createBuffer({static_cast<size_t>(cap) * 4u, rhi::BufferUsage::StorageRW, false, 4u}, nullptr);
+      vis_ = dev_->createBuffer({static_cast<size_t>(cap) * 4u, rhi::BufferUsage::StorageRW, false, 4u, true}, nullptr);
       if (vis_.isNull()) { visCap_ = 0; return false; }
       visCap_ = cap;
     }
@@ -416,6 +485,8 @@ private:
   bool ready_ = false, needBulk_ = true, culled_ = false, bulkLast_ = false;
   rhi::ShaderId shFull_, shXform_, shReset_, shCull_;
   rhi::PipelineId pipeFull_, pipeXform_, pipeReset_, pipeCull_;
+  rhi::BufferId megaVb_, megaIb_;
+  size_t megaVbCap_ = 0, megaIbCap_ = 0, megaVbUsed_ = 0, megaIbUsed_ = 0;
   rhi::BufferId inst_, meta_, groups_, vis_, args_, fullPack_, xformPack_, cullCb_, scatterCb_;
   u32 instCap_ = 0, groupsCap_ = 0, visCap_ = 0, argsCap_ = 0, fullPackCap_ = 0, xformPackCap_ = 0;
   u32 count_ = 0, groupCount_ = 0;

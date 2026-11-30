@@ -131,6 +131,7 @@ struct Context {
     std::string scriptStatus;            // status vindo do ScriptHost (so com Play)
     bool scriptRuntime = true;           // a build tem o runtime de script (QuickJS)
     PhysicsComp* physics = nullptr;      // fisica do objeto (nullptr: nao tem)
+    SolidBodyComp* solidBody = nullptr;  // corpo solido estatico leve (nullptr: nao tem)
     float worldGravity[3] = {0.f, -9.81f, 0.f};   // gravidade da cena (mostrada quando o objeto nao tem a sua)
     std::string playPhysics;             // velocidade e estado no Play (vazio fora do Play)
     ToolsComp* tools = nullptr;          // ferramentas prontas do objeto (nullptr: nao tem)
@@ -170,6 +171,7 @@ struct Hooks {
     std::function<void()> openScriptWindow;                        // abre a janela de edicao do script
     std::function<void()> reloadScripts;                           // reinicia os scripts da cena (durante o Play)
     std::function<void()> removePhysics;                           // tira a fisica do objeto
+    std::function<void()> removeSolidBody;                         // tira o SolidBody do objeto
     std::function<std::vector<std::string>(int, int)> actionNames; // acoes do Input Map: (jogador 1..8, tipo 0 botao / 1 eixo)
     std::function<void()> openToolsHelp;                           // "Help: JS library"
     std::function<void(std::size_t)> removeTool;                   // tira a ferramenta da lista do objeto
@@ -287,6 +289,7 @@ class InspectorPanel {
         if (ctx.audio) audio();
         if (ctx.emTag) entityManagerSection();
         if (ctx.physics) physics();
+        if (ctx.solidBody) solidBodySection();
         if (ctx.tools) tools();
         if (ctx.voxel) voxel();
         if (ctx.cv) canvasSection();
@@ -994,7 +997,7 @@ class InspectorPanel {
         if (c.ortho2D) numberRow(T("Visible height (world units)"), &c.orthoSize, 1, {0.5f, 500.f});
         else slider(T("Field of view"), &c.fovDeg, {10.f, 120.f});
         numberRow(T("Near"), &c.nearZ, 2, {0.01f, 10.f});
-        numberRow(T("Far"), &c.farZ, 1, {1.f, 5000.f});
+        numberRow(T("Far"), &c.farZ, 1, {1.f, 20000.f});
         check(T("Principal (active game camera)"), ctx_.principal, [this](bool on) { hooks_.setPrincipal(on); });
         if (ctx_.principal) {
             if (ctx_.principalCount >= 2) {
@@ -1131,6 +1134,22 @@ class InspectorPanel {
             nextRow();
         }
         button(ctrlX_, T("Remove Physics"), [this] { hooks_.removePhysics(); }, Metrics::kRemoveW);
+        nextRow();
+        endSection();
+    }
+
+    // SolidBody (Escopo 05): obstaculo rigido estatico leve (sem massa/velocidade/integracao dinamica).
+    void solidBodySection() {
+        SolidBodyComp& sb = *ctx_.solidBody;
+        if (!beginSection(im::Section::SolidBody, T("SolidBody (Static Rigid)"))) return;
+        drop(T("Collider"), tr({"Auto (from mesh)", "Box", "Sphere"}), static_cast<std::size_t>(std::clamp(sb.collider, 0, 2)),
+             [&sb](std::size_t i) { sb.collider = static_cast<int>(i); });
+        slider(T("Friction"), &sb.friction, {0.f, 2.f});
+        slider(T("Bounciness"), &sb.bounciness, {0.f, 1.f});
+        checkField(T("Trigger (detects, does not push)"), &sb.trigger);
+        checkField(T("Simplified hull (for 3D models)"), &sb.simplifiedHull);
+        checkField(T("View collision shape"), &sb.showCollider);
+        button(ctrlX_, T("Remove SolidBody"), [this] { if (hooks_.removeSolidBody) hooks_.removeSolidBody(); }, Metrics::kRemoveW);
         nextRow();
         endSection();
     }
@@ -1403,7 +1422,7 @@ class InspectorPanel {
         static const char* names[] = {
             "Physics body (Newtoon)", "Tool: Jump", "Tool: Move", "Tool: Follow Target", "Tool: Spin", "Tool: On Collision",
             "Tool: Script library", "Mesh (cube)", "Point Light", "Camera", "Audio Source", "ToolObject Script",
-            "Canvas (game UI)", "Voxel chunk (blocks)", "Tools (all)", "Global Light", "Particle FX"};
+            "Canvas (game UI)", "Voxel chunk (blocks)", "Tools (all)", "Global Light", "Particle FX", "SolidBody (static rigid)"};
         const std::size_t i = static_cast<std::size_t>(id);
         return i < std::size(names) ? names[i] : "";
     }
@@ -1853,7 +1872,18 @@ class InspectorPanel {
     void entityManagerSection() {
         EntityManagerTag& em = *ctx_.emTag;
         if (!beginSection(im::Section::EntityManager, T("Entity Manager (GPU scene)"))) return;
+        if (!ctx_.emStatus.empty()) {
+            canvas_.addText(innerX_, y_ + 5.f, ctx_.emStatus, Metrics::kSmallFont + 1.f, theme_.textDim, width_ - innerX_ - Metrics::kPad);
+            nextRow();
+        }
         checkField(T("GPU-driven rendering"), &em.gpuDriven);
+        checkField(T("Region streaming (Load/Unload)"), &em.streamingEnabled);
+        if (em.streamingEnabled) {
+            slider(T("Load radius (m)"), &em.loadRadius, {8.f, 500.f});
+            slider(T("Unload radius (m)"), &em.unloadRadius, {16.f, 600.f});
+            if (em.unloadRadius < em.loadRadius + 4.f) em.unloadRadius = em.loadRadius + 4.f;
+            slider(T("Region size (m)"), &em.regionSize, {8.f, 64.f});
+        }
 
         if (ctx_.renderLayers) {
             RenderLayerRegistry& reg = *ctx_.renderLayers;

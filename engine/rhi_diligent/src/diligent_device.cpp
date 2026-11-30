@@ -76,8 +76,11 @@ public:
   bool vsync_ = true;   // SyncInterval do Present: 1 espera o monitor; o editor desliga ao usar limite de FPS
   dl::RefCntAutoPtr<dl::ITexture> staging_;   // textura de leitura reaproveitada (readTexture)
   dl::Uint32 stagingW_ = 0, stagingH_ = 0; dl::TEXTURE_FORMAT stagingFmt_ = dl::TEX_FORMAT_UNKNOWN;
-  // Leitura assincrona (readTextureAsync): uma copia em voo por slot. O fence_ marca quando a GPU terminou a copia.
-  struct AsyncSlot { dl::RefCntAutoPtr<dl::ITexture> staging; dl::Uint64 value = 0; bool inFlight = false; u32 w = 0, h = 0; bool bgra = false; };
+  // Leitura assincrona (readTextureAsync): anel de 2 copias em voo por slot (evita pular 1 a cada 2 quadros quando a GPU
+  // ainda esta copiando o quadro anterior, mantendo a taxa visual da Scene/Game sincronizada com o FPS real).
+  static constexpr size_t kAsyncRing = 2;
+  struct AsyncBuf { dl::RefCntAutoPtr<dl::ITexture> staging; dl::Uint64 value = 0; bool inFlight = false; u32 w = 0, h = 0; bool bgra = false; };
+  struct AsyncSlot { AsyncBuf ring[kAsyncRing]; };
   std::vector<AsyncSlot> asyncSlots_;
   dl::RefCntAutoPtr<dl::IFence> fence_;
   dl::Uint64 fenceNext_ = 1;
@@ -125,8 +128,8 @@ public:
       bd.Mode = d.elementStride ? dl::BUFFER_MODE_STRUCTURED : dl::BUFFER_MODE_RAW;
       bd.ElementByteStride = d.elementStride;
       break;
-    case BufferUsage::StorageRW: // UAV + SRV: a GPU escreve em compute e pode ler depois como StructuredBuffer
-      bd.BindFlags = dl::BIND_UNORDERED_ACCESS | dl::BIND_SHADER_RESOURCE;
+    case BufferUsage::StorageRW: // UAV + SRV: a GPU escreve em compute e pode ler depois como StructuredBuffer (e opcionalmente VB slot 1)
+      bd.BindFlags = dl::BIND_UNORDERED_ACCESS | dl::BIND_SHADER_RESOURCE | (d.vertexBuffer ? dl::BIND_VERTEX_BUFFER : dl::BIND_NONE);
       bd.Mode = d.elementStride ? dl::BUFFER_MODE_STRUCTURED : dl::BUFFER_MODE_RAW;
       bd.ElementByteStride = d.elementStride;
       break;
@@ -253,7 +256,7 @@ public:
     gp.RasterizerDesc.FrontCounterClockwise = kind != Backend::GLES;
     gp.DepthStencilDesc.DepthEnable = d.depthTest;
     gp.DepthStencilDesc.DepthWriteEnable = d.depthWrite;
-    gp.DepthStencilDesc.DepthFunc = dl::COMPARISON_FUNC_LESS_EQUAL;
+    gp.DepthStencilDesc.DepthFunc = d.depthReverse ? dl::COMPARISON_FUNC_GREATER_EQUAL : dl::COMPARISON_FUNC_LESS_EQUAL;
     // Scissor sempre ligado, para o recorte por lote do SpriteUI funcionar. Quem chama precisa de um scissor definido
     // em begin()/beginKeep() (ver defineScissorDoAlvo): o Diligent nao o define em SetViewports.
     gp.RasterizerDesc.ScissorEnable = true;
@@ -276,6 +279,8 @@ public:
     std::vector<dl::LayoutElement> elems;
     for (u32 i = 0; i < d.layout.size(); ++i)
       elems.emplace_back(i, 0u, d.layout[i].components, dl::VT_FLOAT32, false, d.layout[i].offset, d.vertexStride);
+    if (d.instanceIndexSlot)
+      elems.emplace_back(static_cast<u32>(d.layout.size()), 1u, 1u, dl::VT_UINT32, false, 0u, 4u, dl::INPUT_ELEMENT_FREQUENCY_PER_INSTANCE, 1u);
     gp.InputLayout.LayoutElements = elems.data();
     gp.InputLayout.NumElements = static_cast<dl::Uint32>(elems.size());
     pci.pVS = vs; pci.pPS = ps;
@@ -324,6 +329,7 @@ public:
       ctx->UnmapBuffer(buf, dl::MAP_WRITE);
     } else if (buf->GetDesc().Usage == dl::USAGE_DEFAULT) {
       ctx->UpdateBuffer(buf, 0, static_cast<dl::Uint64>(size), data, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+      transitionAfterCopy(buf);
     } else {
       debug().report("TOOL-E134", Severity::Error, "updateBuffer em buffer imutavel");
     }
@@ -347,7 +353,20 @@ public:
     }
     if (usage != dl::USAGE_DEFAULT) { debug().report("TOOL-E134", Severity::Warning, "updateBufferRange em buffer imutavel"); return; }
     ctx->UpdateBuffer(buf, static_cast<dl::Uint64>(offset), static_cast<dl::Uint64>(size), data, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    transitionAfterCopy(buf);
     ++stats_.bufferUploads;
+  }
+
+  // Em Vulkan, barreiras de TRANSFER -> VERTEX/INDEX dentro de um RenderPass quebram/travam o pass; faz a transicao ja fora do pass.
+  void transitionAfterCopy(dl::IBuffer* buf) {
+    const auto bf = buf->GetDesc().BindFlags;
+    dl::RESOURCE_STATE dst = dl::RESOURCE_STATE_UNKNOWN;
+    if (bf & dl::BIND_VERTEX_BUFFER) dst = dl::RESOURCE_STATE_VERTEX_BUFFER;
+    else if (bf & dl::BIND_INDEX_BUFFER) dst = dl::RESOURCE_STATE_INDEX_BUFFER;
+    if (dst != dl::RESOURCE_STATE_UNKNOWN) {
+      dl::StateTransitionDesc st(buf, dl::RESOURCE_STATE_UNKNOWN, dst, dl::STATE_TRANSITION_FLAG_UPDATE_STATE);
+      ctx->TransitionResourceStates(1, &st);
+    }
   }
 
   // Cria uma DiligentCommands para gravar comandos neste dispositivo.
@@ -537,9 +556,24 @@ public:
     if (asyncSlots_.size() <= static_cast<size_t>(slot)) asyncSlots_.resize(static_cast<size_t>(slot) + 1);
     if (!fence_) device->CreateFence(dl::FenceDesc{}, &fence_);
     if (!fence_) return -1;
-    AsyncSlot& s = asyncSlots_[static_cast<size_t>(slot)];
+    AsyncSlot& slotObj = asyncSlots_[static_cast<size_t>(slot)];
     int result = 0;
-    if (s.inFlight && fence_->GetCompletedValue() >= s.value) { // a copia deste slot ja terminou: le sem esperar
+    const dl::Uint64 doneVal = fence_->GetCompletedValue();
+    // Escolhe a copia mais recente ja concluida no anel; libera copias mais antigas sem mapear duas vezes.
+    int bestIdx = -1;
+    dl::Uint64 bestVal = 0;
+    for (int i = 0; i < static_cast<int>(kAsyncRing); ++i) {
+      AsyncBuf& b = slotObj.ring[i];
+      if (b.inFlight && doneVal >= b.value) {
+        if (bestIdx < 0 || b.value > bestVal) { bestIdx = i; bestVal = b.value; }
+      }
+    }
+    if (bestIdx >= 0) {
+      for (int i = 0; i < static_cast<int>(kAsyncRing); ++i) {
+        AsyncBuf& b = slotObj.ring[i];
+        if (b.inFlight && doneVal >= b.value && i != bestIdx) b.inFlight = false;
+      }
+      AsyncBuf& s = slotObj.ring[bestIdx];
       dl::MappedTextureSubresource m;
       // GL: mapeia o PBO sem flag (a copia ja terminou pelo fence, entao nao espera); demais APIs: DO_NOT_WAIT.
       ctx->MapTextureSubresource(s.staging, 0, 0, dl::MAP_READ, kind == Backend::GLES ? dl::MAP_FLAG_NONE : dl::MAP_FLAG_DO_NOT_WAIT, nullptr, m);
@@ -556,7 +590,13 @@ public:
       }
       s.inFlight = false;
     }
-    if (s.inFlight) return result; // copia ainda em voo: nao toca no staging
+    // Procura um slot livre no anel para enfileirar a copia do quadro atual sem descartar quadros.
+    int freeIdx = -1;
+    for (int i = 0; i < static_cast<int>(kAsyncRing); ++i) {
+      if (!slotObj.ring[i].inFlight) { freeIdx = i; break; }
+    }
+    if (freeIdx < 0) return result;
+    AsyncBuf& s = slotObj.ring[freeIdx];
     dl::ITexture* tex = nullptr;
     if (auto* t0 = obj<dl::ITexture>(t, Kind::Texture)) tex = t0;
     else if (swapchain && t == backbufferHandle_) tex = swapchain->GetCurrentBackBufferRTV()->GetTexture();
@@ -706,7 +746,7 @@ public:
   // Liga a lista ao DiligentDevice que a criou.
   explicit DiligentCommands(DiligentDevice& d) : d_(d) {}
   // Define alvo de cor e profundidade, viewport e scissor no tamanho do alvo, e limpa cor e profundidade.
-  void begin(TextureId target, TextureId depth, f32 r, f32 g, f32 b, f32 a) override {
+  void begin(TextureId target, TextureId depth, f32 r, f32 g, f32 b, f32 a, f32 clearDepthVal = 1.f) override {
     if (open_) d_.err("begin() dentro de begin()");
     open_ = true;
     dl::ITextureView* rtv = nullptr; dl::ITextureView* dsv = nullptr;
@@ -728,7 +768,7 @@ public:
     defineScissorDoAlvo();
     const float clear[4] = {r, g, b, a};
     d_.ctx->ClearRenderTarget(rtv, clear, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    if (dsv) d_.ctx->ClearDepthStencil(dsv, dl::CLEAR_DEPTH_FLAG, 1.f, 0, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    if (dsv) d_.ctx->ClearDepthStencil(dsv, dl::CLEAR_DEPTH_FLAG, clearDepthVal, 0, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
   }
   // Abre a lista sem limpar o alvo. Resolve o alvo como begin() (inclusive o backbuffer) e define viewport,
   // scissor do alvo inteiro e o tamanho do alvo, que o recorte e setScissor usam.
@@ -791,6 +831,14 @@ public:
     d_.ctx->SetVertexBuffers(0, 1, bufs, off, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION, dl::SET_VERTEX_BUFFERS_FLAG_RESET);
     vb_ = true;
   }
+  // Liga o buffer de indices de instancia (slot 1, PER_INSTANCE) sem resetar o slot 0.
+  void setInstanceBuffer(BufferId b) override {
+    if (!check()) return;
+    auto* buf = d_.obj<dl::IBuffer>(b, DiligentDevice::Kind::Buffer);
+    if (!buf) { d_.err("instance buffer invalido"); return; }
+    dl::IBuffer* bufs[] = {buf}; dl::Uint64 off[] = {0};
+    d_.ctx->SetVertexBuffers(1, 1, bufs, off, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION, dl::SET_VERTEX_BUFFERS_FLAG_NONE);
+  }
   // Liga o index buffer (32 bits, offset 0) e marca ib_.
   void setIndexBuffer(BufferId b) override {
     if (!check()) return;
@@ -841,16 +889,31 @@ public:
     if (!pipe_ || !pipe_->compute || slot >= pipe_->storageRWNames.size()) { d_.err("setStorageRW: exige pipeline de compute e slot nomeado (PipelineDesc::storageRWNames)"); return; }
     auto* view = buf->GetDefaultView(dl::BUFFER_VIEW_UNORDERED_ACCESS);
     if (!view) { d_.err("setStorageRW: buffer sem UAV (use BufferUsage::StorageRW ou Indirect)"); return; }
-    if (auto* var = pipe_->srb->GetVariableByName(dl::SHADER_TYPE_COMPUTE, pipe_->storageRWNames[slot].c_str())) var->Set(view);
-    else d_.err("setStorageRW: nome nao encontrado no shader");
+    if (auto* var = pipe_->srb->GetVariableByName(dl::SHADER_TYPE_COMPUTE, pipe_->storageRWNames[slot].c_str())) {
+      var->Set(view);
+      const auto bf = buf->GetDesc().BindFlags;
+      if ((bf & (dl::BIND_VERTEX_BUFFER | dl::BIND_INDIRECT_DRAW_ARGS)) && uavPostCount_ < 4) uavPost_[uavPostCount_++] = buf;
+    } else d_.err("setStorageRW: nome nao encontrado no shader");
   }
   // Despacha o compute: o Commit com TRANSITION leva os UAVs/SRVs ao estado certo (barreira automatica).
+  // Em seguida, buffers UAV que serao usados como VERTEX_BUFFER ou INDIRECT_ARGUMENT sao transicionados JA fora de render pass (Vulkan).
   void dispatch(u32 gx, u32 gy, u32 gz) override {
     if (!d_.supportsCompute()) return; // sem suporte: no-op
     if (!pipe_ || !pipe_->compute) { d_.err("dispatch sem pipeline de compute"); return; }
     d_.ctx->CommitShaderResources(pipe_->srb, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     dl::DispatchComputeAttribs da; da.ThreadGroupCountX = gx; da.ThreadGroupCountY = gy; da.ThreadGroupCountZ = gz;
     d_.ctx->DispatchCompute(da);
+    if (uavPostCount_ > 0) {
+      dl::StateTransitionDesc st[4];
+      dl::Uint32 n = 0;
+      for (u32 i = 0; i < uavPostCount_; ++i) {
+        const auto bf = uavPost_[i]->GetDesc().BindFlags;
+        const dl::RESOURCE_STATE dst = (bf & dl::BIND_INDIRECT_DRAW_ARGS) ? dl::RESOURCE_STATE_INDIRECT_ARGUMENT : dl::RESOURCE_STATE_VERTEX_BUFFER;
+        st[n++] = dl::StateTransitionDesc(uavPost_[i], dl::RESOURCE_STATE_UNKNOWN, dst, dl::STATE_TRANSITION_FLAG_UPDATE_STATE);
+      }
+      d_.ctx->TransitionResourceStates(n, st);
+      uavPostCount_ = 0;
+    }
   }
   // Draw indexado com argumentos vindos de um buffer escrito pela GPU. O buffer passa de UAV para INDIRECT_ARGUMENT (TRANSITION).
   void drawIndexedIndirect(BufferId args, u32 offset) override {
@@ -866,6 +929,31 @@ public:
     ia.AttribsBufferStateTransitionMode = dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
     d_.ctx->DrawIndexedIndirect(ia);
     ++d_.stats_.draws; // triangulos desconhecidos na CPU (quem decide e a GPU)
+  }
+  // Multi-Draw indireto indexado: executa `drawCount` comandos contiguos em `args` numa unica chamada (quando o adaptador suporta).
+  void multiDrawIndexedIndirect(BufferId args, u32 offset, u32 drawCount) override {
+    if (drawCount == 0 || !d_.supportsIndirect()) return;
+    if (!check()) return;
+    if (!pipe_ || pipe_->compute || !vb_ || !ib_) { d_.err("multiDrawIndexedIndirect sem pipeline grafico/vertex/index buffer"); return; }
+    auto* buf = d_.obj<dl::IBuffer>(args, DiligentDevice::Kind::Buffer);
+    if (!buf) { d_.err("buffer de argumentos indiretos invalido"); return; }
+    d_.ctx->CommitShaderResources(pipe_->srb, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    // Teste diagnostico / seguranca: 1 draw indireto por chamada para isolar hang de MDI no driver Vulkan AMD.
+    const u32 maxPerCall = 1u;
+    u32 done = 0;
+    while (done < drawCount) {
+      const u32 batch = std::min(drawCount - done, maxPerCall);
+      dl::DrawIndexedIndirectAttribs ia;
+      ia.IndexType = dl::VT_UINT32; ia.pAttribsBuffer = buf;
+      ia.DrawArgsOffset = static_cast<dl::Uint64>(offset) + static_cast<dl::Uint64>(done) * sizeof(DrawIndexedIndirectArgs);
+      ia.DrawCount = batch;
+      ia.DrawArgsStride = static_cast<u32>(sizeof(DrawIndexedIndirectArgs));
+      ia.Flags = dl::DRAW_FLAG_NONE;
+      ia.AttribsBufferStateTransitionMode = dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+      d_.ctx->DrawIndexedIndirect(ia);
+      ++d_.stats_.draws;
+      done += batch;
+    }
   }
   // Viewport dentro do alvo atual, em pixels. Nao altera o scissor.
   void setViewport(u32 x, u32 y, u32 w, u32 h) override {
@@ -940,6 +1028,8 @@ private:
   dl::ITextureView* dsv_ = nullptr;
   u32 targetW_ = 0, targetH_ = 0; // tamanho do alvo do begin() atual
   DiligentDevice::PipelineData* pipe_ = nullptr;
+  dl::IBuffer* uavPost_[4] = {};
+  u32 uavPostCount_ = 0;
 };
 
 // Cria a DiligentCommands deste dispositivo.
@@ -1001,6 +1091,7 @@ std::unique_ptr<IDevice> createDiligentDevice(const DeviceInfo& info, std::strin
     ci.DynamicHeapPageSize = 1u << 20;
     ci.EnableValidation = info.validation;          // se as camadas nao estiverem instaladas, o Diligent avisa e segue sem elas
     ci.Features.TimestampQueries = dl::DEVICE_FEATURE_STATE_OPTIONAL; // tempo de GPU (so custa algo se setGpuTimers(true))
+    ci.Features.NativeMultiDraw = dl::DEVICE_FEATURE_STATE_OPTIONAL;  // habilita vkEnabledFeatures.multiDrawIndirect para MDI real
     if (!info.validation) debug().report("TOOL-I201", Severity::Info, "Vulkan sem validacao: erros do driver podem passar sem aviso (ligue em Configuracoes > Graficos)");
     dl::IDeviceContext* ctxs[1] = {};
     f->CreateDeviceAndContextsVk(ci, &dev->device, ctxs);

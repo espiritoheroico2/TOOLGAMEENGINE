@@ -15,6 +15,8 @@ cbuffer FrameBuffer : register(b4) {
   float4x4 viewProj;
   float4x4 view;        // mundo -> camera (profundidade de view para escolher a cascata)
   float3   cameraPos; float _pad0;
+  float4   aerialColor;  // rgb = cor do horizonte/espalhamento (linear), w = densidade exponencial (0 = desligado)
+  float4   aerialParams; // x = distancia inicial (m), y = altitude base (m), z = queda por altitude (1/m), w = opacidade max
 };
 #ifdef PBR_LEGACY_OBJECT
 cbuffer ObjectBuffer : register(b6) {
@@ -68,6 +70,8 @@ struct VSOut {
   nointerpolation float4 fogParams : TEXCOORD10;
   nointerpolation float4 uvXform   : TEXCOORD11; // material: x,y = tiling de UV; z,w = offset de UV (tiling 0 = 1, de instancias antigas)
   nointerpolation float2 normalInfo : TEXCOORD12; // material: x = forca do normal map (0 = sem mapa), y = alpha cutoff (0 = desligado)
+  nointerpolation float4 aerialColor : TEXCOORD13;  // perspectiva aerea global (do FrameBuffer no VS -> PS sem UBO extra)
+  nointerpolation float4 aerialParams : TEXCOORD14;
 };
 
 // Decodifica forca do normal map (0..2) e alpha cutoff (0..1) empacotados em UM float (sobra de fogParams.w):
@@ -121,6 +125,8 @@ VSOut VSMain(VSIn i) {
   o.fogParams = instanceFogParams;
   o.uvXform = instanceUvXform;
   o.normalInfo = UnpackNormalCutoff(instanceFogParams.w);
+  o.aerialColor = aerialColor;
+  o.aerialParams = aerialParams;
   return o;
 }
 
@@ -148,6 +154,8 @@ VSOut VSMainEm(VSIn i) {
   o.fogParams = d.fogParams;
   o.uvXform = float4(d._pad1, d.texInfo.w, d.emissive.w, d.fogColor.w);   // tiling xy, offset xy
   o.normalInfo = UnpackNormalCutoff(d.fogParams.w);
+  o.aerialColor = aerialColor;
+  o.aerialParams = aerialParams;
   return o;
 }
 #endif
@@ -233,6 +241,19 @@ float4 PSMain(VSOut i) : SV_Target {
     float d = length(i.toCam);
     float f = saturate((d - i.fogParams.x) / max(i.fogParams.y - i.fogParams.x, 0.001)) * i.fogParams.z;
     color = lerp(color, i.fogColor.rgb, f);
+  }
+  if (i.aerialColor.a > 0.0 && i.aerialParams.w > 0.0) { // Height Fog + Aerial Perspective global (estilo Decima/UE5)
+    float dist = length(i.toCam);
+    float dEff = max(dist - i.aerialParams.x, 0.0);
+    float hRel = max(i.worldPos.y - i.aerialParams.y, 0.0);
+    float hFactor = exp(-hRel * i.aerialParams.z);
+    float fogAmt = (1.0 - exp(-dEff * i.aerialColor.a * hFactor)) * i.aerialParams.w;
+    float3 fogCol = i.aerialColor.rgb;
+    if (Globals.hasSun != 0u) {
+      float sunAmt = pow(saturate(dot(-s.V, -SunLight.direction)), 8.0);
+      fogCol = lerp(fogCol, SunLight.color * 1.15, sunAmt * 0.35);
+    }
+    color = lerp(color, fogCol, saturate(fogAmt));
   }
   return float4(ToneMapACESFilm(color), i.baseColor.a);   // alfa so da cor do material (a mascara do ceu depende disso)
 }

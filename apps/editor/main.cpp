@@ -706,6 +706,36 @@ void applyAssetsActions(Editor& ed, editor::assetsui::Panel& panel, const std::v
         break;
       case A::Confirm: confirmAsset(ed, s); break;
       case A::Delete: deleteSelectedAsset(ed, s); break;
+      case A::Duplicate: {
+        if (s.selected.empty()) break;
+        const auto src = ed.project.resolve(s.selected);
+        std::error_code ec;
+        if (!std::filesystem::exists(src, ec)) { s.status = T("Item not found."); break; }
+        const auto dir = src.parent_path();
+        const std::string stem = src.stem().string(), ext = src.extension().string();
+        std::filesystem::path dst;
+        for (int n = 1; n < 1000; ++n) {
+          const std::string suf = n == 1 ? "_copy" : ("_copy" + std::to_string(n));
+          dst = dir / (stem + suf + ext);
+          if (!std::filesystem::exists(dst, ec)) break;
+        }
+        if (std::filesystem::is_directory(src, ec)) std::filesystem::copy(src, dst, std::filesystem::copy_options::recursive, ec);
+        else std::filesystem::copy_file(src, dst, ec);
+        if (ec) s.status = std::string(T("Copy failed: ")) + ec.message();
+        else {
+          const std::string relDst = std::filesystem::relative(dst, ed.project.root, ec).generic_string();
+          s.selected = relDst;
+          s.status = std::string(T("Copied: ")) + relDst;
+          ed_::touchAssets();
+        }
+        break;
+      }
+      case A::CopyPath:
+        if (!s.selected.empty()) {
+          SDL_SetClipboardText(s.selected.c_str());
+          s.status = std::string(T("Path copied: ")) + s.selected;
+        }
+        break;
       case A::SaveText: {
         const bool ok = ed_::writeTextFile(ed.project.resolve(s.textPath), s.text);
         s.status = ok ? "Saved." : "Failed to save.";
@@ -788,8 +818,11 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
     c.emTag = w.get<ed_::EntityManagerTag>(e);
     if (const auto* emp = ed.emStore_.get()) {
       const tool::render::EmStats st = emp->stats();
-      c.emStatus = std::string(ed.emLive_ ? "Active: " : "Idle (CPU list): ") + std::to_string(st.proxies) + " proxies, " + std::to_string(st.groups) + " groups, " +
-                   std::to_string(st.meshes) + " meshes, CPU list " + std::to_string(ed.emCpuList_.size());
+      c.emStatus = std::string(ed.emLive_ ? "Active: " : "Idle (CPU): ") + std::to_string(st.proxies) + " proxies, " + std::to_string(st.groups) + " GPU groups, " +
+                   std::to_string(ed.emChunks_.size()) + " chunks, CPU " + std::to_string(ed.emCpuList_.size());
+      if (c.emTag->streamingEnabled) {
+        c.emStatus += " | Areas: " + std::to_string(ed.emStreamLoaded_) + " loaded, " + std::to_string(ed.emStreamUnloaded_) + " unloaded";
+      }
     } else c.emStatus = "Not active (Vulkan/D3D12 only; TOOL_EM=0 disables)";
   }
   // Script: o componente, o caminho do arquivo e, durante o Play, o status vindo do ScriptHost.
@@ -811,6 +844,7 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   const auto addR = [&c](R r) { c.addable.push_back(static_cast<int>(r)); };
   const auto remR = [&c](R r) { c.removable.push_back(static_cast<int>(r)); };
   if (!w.has<ed_::PhysicsComp>(e)) addR(R::Physics); else remR(R::Physics);
+  if (!w.has<ed_::SolidBodyComp>(e)) addR(R::SolidBody); else remR(R::SolidBody);
   for (int k = 0; k < static_cast<int>(ed_::ToolKind::Count); ++k) addR(static_cast<R>(static_cast<int>(R::ToolJump) + k));
   if (w.has<ed_::ToolsComp>(e)) remR(R::ToolsAll);
   if (!w.has<ed_::MeshRenderer>(e)) addR(R::Mesh); else remR(R::Mesh);
@@ -829,6 +863,7 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   });
   // Fisica: o componente, a gravidade da cena e, no Play, a velocidade e o estado do corpo.
   c.physics = w.get<ed_::PhysicsComp>(e);
+  c.solidBody = w.get<ed_::SolidBodyComp>(e);
   for (int k = 0; k < 3; ++k) c.worldGravity[k] = static_cast<float>(ed.sceneInfo.physics.gravity[k]);
   if (ed.playing && ed.play.built) {
     auto it = ed.play.indexOf.find(e.index);
@@ -923,6 +958,7 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
   h.openScriptWindow = [&ed] { if (gScriptPanel) gScriptPanel->open(ed); };
   h.reloadScripts = [&ed] { ed.startScripts(); };
   h.removePhysics = [&ed] { ed.scene.world().remove<ed_::PhysicsComp>(ed.selected); };
+  h.removeSolidBody = [&ed] { ed.scene.world().remove<ed_::SolidBodyComp>(ed.selected); };
   h.actionNames = [&ed](int player, int kind) {   // lista do combo de acao (scheme do jogador)
     std::vector<std::string> out;
     const std::size_t si = static_cast<std::size_t>(std::clamp(player, 1, 8) - 1);
@@ -965,6 +1001,8 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
       ed_::PhysicsComp pc;
       if (auto* m = w.get<ed_::MeshRenderer>(sel)) if (m->shape == 2) pc.body = 0;
       w.add<ed_::PhysicsComp>(sel, pc);
+    } else if (r == R::SolidBody) {
+      w.add<ed_::SolidBodyComp>(sel, ed_::SolidBodyComp{});
     } else if (r == R::Mesh) {
       w.add<ed_::MeshRenderer>(sel, ed_::MeshRenderer{});
     } else if (r == R::PointLight) {
@@ -1014,6 +1052,7 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
     const tool::Entity sel = ed.selected;
     switch (static_cast<R>(id)) {
       case R::Physics: w.remove<ed_::PhysicsComp>(sel); break;
+      case R::SolidBody: w.remove<ed_::SolidBodyComp>(sel); break;
       case R::ToolsAll: w.remove<ed_::ToolsComp>(sel); break;
       case R::Mesh: w.remove<ed_::MeshRenderer>(sel); break;
       case R::PointLight: w.remove<ed_::LightComp>(sel); break;
@@ -1320,10 +1359,11 @@ void buildSceneValues(Editor& ed, const tool::Camera& cam, editor::sui::Box img,
   v.paused = ed.paused;
   v.freeFly = ed.freeFly;
   v.ctrlDown = editor::frameInput().ctrl;
-  v.showGrid = ed.showGridScene;
-  v.showGizmos = ed.showGizmos;
-  v.showCulled = ed.showCulled;
+  v.showGrid = ed.showGridScene && !ed.sceneGameMode;
+  v.showGizmos = ed.showGizmos && !ed.sceneGameMode;
+  v.showCulled = ed.showCulled && !ed.sceneGameMode;
   v.showPostFx = ed.showPostInScene;
+  v.gameMode = ed.sceneGameMode;
   v.showColliders = ed.sceneInfo.physics.drawColliders;   // botao "Ver collision shape" da barra flutuante
   v.gizmoMode = ed.gizmoMode;
   v.localSpace = ed.gizmoLocal;
@@ -1357,13 +1397,15 @@ void buildSceneValues(Editor& ed, const tool::Camera& cam, editor::sui::Box img,
   v.probe = [&ed, cam, img](vm::Pixel p) { return sceneProbe(ed, cam, img, p); };
   const vm::Projection proj = vm::Projection::make(cam, {img.x, img.y, img.w, img.h});
   vo::buildParticles(ed, cam, img, ed.selected, v.below);
-  if (ed.showGridScene) vo::buildGrid(cam, proj, v.grid);
-  if (ed.showCulled) vo::buildCulled(ed, proj, img, v.above);
-  if (ed.showGizmos) {
-    vo::buildSceneIcons(ed, proj, v.above);
-    vo::buildPhysics(ed, proj, v.above);
-  } else {
-    vo::buildPhysics(ed, proj, v.above, true);   // gizmos off: so os objetos com "Ver collision shape" proprio ligado
+  if (!ed.sceneGameMode) {
+    if (ed.showGridScene) vo::buildGrid(cam, proj, v.grid);
+    if (ed.showCulled) vo::buildCulled(ed, proj, img, v.above);
+    if (ed.showGizmos) {
+      vo::buildSceneIcons(ed, proj, v.above);
+      vo::buildPhysics(ed, proj, v.above);
+    } else {
+      vo::buildPhysics(ed, proj, v.above, true);   // gizmos off: so os objetos com "Ver collision shape" proprio ligado
+    }
   }
   gSceneValues = std::move(v);
 }
@@ -1405,6 +1447,7 @@ void applySceneRequests(Editor& ed, const scene_panel::Requests& r) {
   if (r.gizmos) ed.showGizmos = *r.gizmos;
   if (r.culled) ed.showCulled = *r.culled;
   if (r.postFx) ed.showPostInScene = *r.postFx;
+  if (r.gameMode) { ed.sceneGameMode = *r.gameMode; ed.sceneTex.w = 0; }
   if (r.colliders) { ed.sceneInfo.physics.drawColliders = *r.colliders; ed.settingsDirty = true; }   // marca a cena como modificada
   if (r.gizmoMode) ed.gizmoMode = *r.gizmoMode;
   if (r.localSpace) ed.gizmoLocal = *r.localSpace;
@@ -1551,10 +1594,33 @@ editor::sui::ViewImage updateSceneTexture(Editor& ed, SDL_Renderer* sdl, const t
   if (!reuse) {
     // FSR 1 (GPU): a imagem volta ja ampliada para w x h; viewOutW/H diz o tamanho real do buffer devolvido.
     ed.fsrOutW = soft && ed.fsr1Usable() ? w : 0; ed.fsrOutH = soft && ed.fsr1Usable() ? h : 0;
-    const tool::u8* raw = ed.renderView(cam, rw, rh, true, editor::Zone::SceneRender, ed.showPostInScene ? &ed.sceneInfo.render.post : nullptr);
+    tool::Camera useCam = cam;
+    std::uint64_t layerMask = ~0ull;
+    tool::PostFx gameFx = ed.sceneInfo.render.post;
+    const tool::PostFx* fxPtr = ed.showPostInScene ? &ed.sceneInfo.render.post : nullptr;
+    if (ed.sceneGameMode) {
+      const auto pcams = ed.principalCameras();
+      if (!pcams.empty()) {
+        if (const auto* cc = ed.scene.world().get<ed_::CameraComp>(pcams[0])) {
+          layerMask = cc->layerMask;
+          gameFx = tool::combinePostFx(ed.sceneInfo.render.post, cc->post);
+          const tool::Camera gc = ed.cameraFor(pcams[0]);
+          useCam.fovY = gc.fovY;
+          useCam.nearZ = gc.nearZ;
+          useCam.farZ = gc.farZ;
+        }
+      }
+      fxPtr = &gameFx;
+    }
+    const tool::u8* raw = ed.renderView(useCam, rw, rh, !ed.sceneGameMode, editor::Zone::SceneRender, fxPtr, 0, layerMask);
     ed.fsrOutW = ed.fsrOutH = 0;
-    const tool::u8* pixels = soft ? ed.finishView(ed.sceneUp, raw, ed.viewOutW, ed.viewOutH, w, h) : raw;
-    ed.sceneTex.upload(sdl, pixels, tw, th);   // SDL_Texture, ou textura dinamica do Diligent no modo UI GPU
+    if (!raw && !ed.lastGpuViewTex.isNull()) {
+      ed.sceneTex.attachGpu(ed.lastGpuViewTex, ed.viewOutW, ed.viewOutH);
+      tw = ed.viewOutW; th = ed.viewOutH;
+    } else if (raw) {
+      const tool::u8* pixels = soft ? ed.finishView(ed.sceneUp, raw, ed.viewOutW, ed.viewOutH, w, h) : raw;
+      ed.sceneTex.upload(sdl, pixels, tw, th);   // SDL_Texture, ou textura dinamica do Diligent no modo UI GPU
+    }
   }
   return ed.sceneTex.image(soft || ed.pixelFilter);   // filtro: vizinho mais proximo (pixel filter / ampliacao por software) ou linear
 }
@@ -1584,8 +1650,13 @@ editor::sui::ViewImage updateGameTexture(Editor& ed, SDL_Renderer* sdl, std::siz
     ed.fsrOutW = soft && ed.fsr1Usable() ? w : 0; ed.fsrOutH = soft && ed.fsr1Usable() ? h : 0;   // FSR 1 (GPU), ver updateSceneTexture
     const tool::u8* raw = ed.renderView(cam, rw, rh, false, editor::Zone::GameRender, &fx, i, layerMask);
     ed.fsrOutW = ed.fsrOutH = 0;
-    const tool::u8* pixels = soft ? ed.finishView(ed.gameUp[i], raw, ed.viewOutW, ed.viewOutH, w, h) : raw;
-    ed.gameTex[i].upload(sdl, pixels, tw, th);
+    if (!raw && !ed.lastGpuViewTex.isNull()) {
+      ed.gameTex[i].attachGpu(ed.lastGpuViewTex, ed.viewOutW, ed.viewOutH);
+      tw = ed.viewOutW; th = ed.viewOutH;
+    } else if (raw) {
+      const tool::u8* pixels = soft ? ed.finishView(ed.gameUp[i], raw, ed.viewOutW, ed.viewOutH, w, h) : raw;
+      ed.gameTex[i].upload(sdl, pixels, tw, th);
+    }
   }
   return ed.gameTex[i].image(soft || ed.pixelFilter);
 }
@@ -1820,6 +1891,7 @@ enum FormId : int {
     // Optimizing (300)
     kOptFps = 300, kOptChunkCache, kOptUiScale, kOptIdle, kOptSimplify, kOptSimplifyDist, kOptSimplifyAmount,
     kOptFsr, kOptFsrSharp,   // FSR 1 (upscale na GPU): 307 e 308 (dicas em settings_form::DefaultTip)
+    kOptGraphicsPreset,      // preset grafico global (Ultra Low .. Ultimate); nao altera RT nem FSR
     kOptFsr4, kOptFrameGen, kOptFsrQuality, kOptFsrCustomScale,   // FSR 4, frame generation, modo de qualidade e fator personalizado: 309 a 312
     // Language (400)
     kLangPack = 400, kLangReload, kLangExport,
@@ -1831,6 +1903,7 @@ enum FormId : int {
     kProjEditor = 600,
     // Lighting (700)
     kLitFrustum = 700, kLitOcclusion, kLitDrawDistance,
+    kLitAerialFog, kLitAerialDensity, kLitAerialStart, kLitAerialHeight, kLitAerialFalloff, kLitAerialMax,
     kLitSunR, kLitSunG, kLitSunB, kLitSunIntensity, kLitSunAzimuth, kLitSunElevation,
     kLitAmbR, kLitAmbG, kLitAmbB, kLitSunShadow, kLitSunA,
     kLitTier = 720, kLitCustom, kLitCascades, kLitShadowRes, kLitPcf, kLitMaxLightsCluster, kLitIndicesCluster, kLitAutoRadius,
@@ -1998,10 +2071,16 @@ static void fsrOutputSize(Editor& ed, int& w, int& h) {
     if (!ed.fixedRes(w, h)) { w = 1920; h = 1080; }
 }
 
-// Bloco "Upscaling FSR" (categoria Graphics and API, logo abaixo da escolha de API).
+// Bloco "Graphics preset" + "Upscaling FSR" (categoria Graphics and API, logo abaixo da escolha de API).
 void addFsrRows(Editor& ed, editor::settings_form::Rows& rows) {
     using namespace formrow;
     auto& r = ed.sceneInfo.render;
+    rows.push_back(Head(T("Graphics preset")));
+    rows.push_back(Drop(kOptGraphicsPreset, T("Preset"),
+                        {std::string(T("Ultra Low")), std::string(T("Low")), std::string(T("Standard")),
+                         std::string(T("High")), std::string(T("Ultra")), std::string(T("Ultimate"))},
+                        std::clamp(ed.graphicsPreset, 0, ::editor::kGraphicsPresetCount - 1)));
+    rows.push_back(Dim(T("Adjusts shadows, cascades, lights, SSAO, bloom, AA and scale at once. Keeps Ray Tracing and FSR unchanged.")));
     const bool fsr1Ok = ed.apiActive != 0 && ed.gpuDev && ed.gpu.fsr1Available();
     const bool fsr4Ok = ed.fsr4Supported();
     const bool fgOk = ed.frameGenSupported();
@@ -2127,7 +2206,15 @@ void addLightingRows(Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Check(kLitOcclusion, T("Occlusion culling (skip objects hidden behind big objects)"), r.occlusionCull));
     rows.push_back(Dim(T("Objects completely behind a large object from the camera are not drawn. Works with perspective cameras. Objects that cast shadows are always drawn.")));
     rows.push_back(Slide(kLitDrawDistance, T("Draw distance (0 = each camera's Far)"), r.drawDistance, 0.f, 20000.f));
-    rows.push_back(Dim(T("Objects farther than this are not drawn in the Scene and Game views. 0 = use the Far value of each camera. Very large values make distant objects flicker (depth precision).")));
+    rows.push_back(Dim(T("Objects farther than this are not drawn in Scene and Game views (Reversed-Z supports up to 20 km without z-fighting).")));
+    rows.push_back(Check(kLitAerialFog, T("Aerial Perspective / Height Fog (global atmospheric haze)"), r.aerialFog.enabled));
+    if (r.aerialFog.enabled) {
+        rows.push_back(Slide(kLitAerialDensity, T("Aerial density"), r.aerialFog.density, 0.f, 0.01f, false, F("%.4f", r.aerialFog.density)));
+        rows.push_back(Slide(kLitAerialStart, T("Aerial start distance (m)"), r.aerialFog.startDist, 0.f, 2000.f));
+        rows.push_back(Slide(kLitAerialHeight, T("Fog base height (m)"), r.aerialFog.heightBase, -200.f, 500.f));
+        rows.push_back(Slide(kLitAerialFalloff, T("Height falloff"), r.aerialFog.heightFalloff, 0.f, 0.1f, false, F("%.3f", r.aerialFog.heightFalloff)));
+        rows.push_back(Slide(kLitAerialMax, T("Max haze opacity"), r.aerialFog.maxOpacity, 0.f, 1.f));
+    }
 
     // Sol (Global Light): so existe se a cena tiver um GlobalLight.
     rows.push_back(Head(T("Sun (Global Light)")));
@@ -2368,6 +2455,12 @@ void applyFormRequest(Editor& ed, int id, float value, bool on, int index, const
         case kOptSimplifyDist: ed.simplifyDistance = ::editor::settings_model::ClampSimplifyDistance(value); ed.settingsDirty = true; break;
         case kOptSimplifyAmount: ed.simplifyAmount = ::editor::settings_model::ClampSimplifyAmount(value); ed.settingsDirty = true; break;
         case kOptFsr: r.fsr1 = on; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kOptGraphicsPreset:
+            ed.graphicsPreset = std::clamp(index, 0, ::editor::kGraphicsPresetCount - 1);
+            ::editor::applyGraphicsPreset(ed.graphicsPreset, r, ed.renderScale, ed.renderScaleSet, ed.aaMode);
+            ed.settingsDirty = true;
+            ed.requestFrame();
+            break;
         case kOptFsrSharp: r.fsrSharpness = std::clamp(value, 0.f, 1.f); ed.settingsDirty = true; ed.requestFrame(); break;
         case kOptFsr4: r.fsr4 = on; ed.fsr4NoteShown = false; ed.settingsDirty = true; ed.requestFrame(); break;
         case kOptFrameGen: r.frameGen = on; ed.settingsDirty = true; break;   // so guarda a escolha (ainda nao integrado)
@@ -2427,6 +2520,12 @@ void applyFormRequest(Editor& ed, int id, float value, bool on, int index, const
         case kLitFrustum: r.frustumCull = on; ed.settingsDirty = true; break;
         case kLitOcclusion: r.occlusionCull = on; ed.settingsDirty = true; break;
         case kLitDrawDistance: r.drawDistance = value; ed.settingsDirty = true; break;
+        case kLitAerialFog: r.aerialFog.enabled = on; ed.settingsDirty = true; break;
+        case kLitAerialDensity: r.aerialFog.density = std::clamp(value, 0.f, 0.05f); ed.settingsDirty = true; break;
+        case kLitAerialStart: r.aerialFog.startDist = std::clamp(value, 0.f, 5000.f); ed.settingsDirty = true; break;
+        case kLitAerialHeight: r.aerialFog.heightBase = std::clamp(value, -1000.f, 2000.f); ed.settingsDirty = true; break;
+        case kLitAerialFalloff: r.aerialFog.heightFalloff = std::clamp(value, 0.f, 0.5f); ed.settingsDirty = true; break;
+        case kLitAerialMax: r.aerialFog.maxOpacity = std::clamp(value, 0.f, 1.f); ed.settingsDirty = true; break;
         // Lighting: sol (so existe com um GlobalLight na cena)
         case kLitSunR: case kLitSunG: case kLitSunB: case kLitSunA: case kLitSunIntensity: case kLitSunAzimuth: case kLitSunElevation:
         case kLitAmbR: case kLitAmbG: case kLitAmbB: case kLitSunShadow: {

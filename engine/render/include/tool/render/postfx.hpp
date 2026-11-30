@@ -20,6 +20,17 @@
 
 namespace tool {
 
+// Height Fog + Aerial Perspective global (espalhamento atmosferico exponencial por distancia e altitude).
+struct AerialFogSettings {
+  bool enabled = false;
+  Vec3 color{0.58f, 0.72f, 0.90f};   // cor do horizonte / espalhamento atmosferico (linear)
+  f32 density = 0.0008f;             // densidade exponencial por metro
+  f32 startDist = 30.f;              // distancia minima antes de iniciar a neblina (m)
+  f32 heightBase = 0.f;              // altitude base de densidade maxima (m)
+  f32 heightFalloff = 0.015f;        // queda exponencial com a altitude (1/m)
+  f32 maxOpacity = 0.85f;            // teto de opacidade (0..1)
+};
+
 // Parametros de pos-processamento, globais ou locais de uma camera. Valores neutros: exposure 0, contrast 1, saturation 1.
 struct PostFx {
   bool enabled = false;

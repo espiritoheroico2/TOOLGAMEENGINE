@@ -64,8 +64,8 @@ struct DrawIndexedIndirectArgs { u32 indexCount = 0, instanceCount = 0, firstInd
 // Estagio do shader: vertex, pixel (fragment) ou compute.
 enum class ShaderStage : u8 { Vertex, Pixel, Compute };
 
-// Descricao de um buffer: tamanho em bytes, uso, se muda por quadro e stride (storage).
-struct BufferDesc { size_t size = 0; BufferUsage usage = BufferUsage::Vertex; bool dynamic = false; u32 elementStride = 0; };
+// Descricao de um buffer: tamanho em bytes, uso, se muda por quadro, stride (storage) e se tambem e vertex buffer (MDI).
+struct BufferDesc { size_t size = 0; BufferUsage usage = BufferUsage::Vertex; bool dynamic = false; u32 elementStride = 0; bool vertexBuffer = false; };
 // Descricao de uma textura 2D: dimensoes, niveis de mip, formato e se e alvo de renderizacao.
 // `storage` = a textura tambem pode ser escrita como UAV/imagem de armazenamento (ex.: saida de um upscaler externo como o FSR 4).
 struct TextureDesc { u32 width = 1, height = 1, mips = 1; Format format = Format::RGBA8; bool renderTarget = false; bool storage = false; };
@@ -78,7 +78,7 @@ struct VertexAttrib { u32 components = 3; u32 offset = 0; };
 // Estado fixo do pipeline grafico: shaders vs/ps, depth, blend, cull, layout de vertices e nomes dos slots.
 struct PipelineDesc {
   Handle vs, ps;
-  bool depthTest = true, depthWrite = true, blend = false;
+  bool depthTest = true, depthWrite = true, depthReverse = false, blend = false;
   // Blend premultiplicado (ONE, INV_SRC_ALPHA) para UI e sprites com cor ja multiplicada por alfa. Tem prioridade sobre `blend`.
   bool blendPremultiplied = false;
   // Blend aditivo (ONE, ONE): soma a cor do pixel ao alvo (fogo, brilho, particulas aditivas). Tem prioridade sobre os outros.
@@ -90,6 +90,8 @@ struct PipelineDesc {
   Format color = Format::RGBA8_SRGB, depth = Format::D32F;
   CullMode cull = CullMode::Back;
   std::vector<VertexAttrib> layout; u32 vertexStride = 0;
+  // Quando true, adiciona ATTRIB<layout.size()> no slot 1 (PER_INSTANCE, uint32) para Multi-Draw Indirect (VisIdx).
+  bool instanceIndexSlot = false;
   std::vector<std::string> uniformNames; // slot i -> nome do cbuffer no HLSL
   std::vector<std::string> textureNames; // slot i -> textura no shader de pixel; esta interface nao expoe sampler (Load/texelFetch = Nearest)
   std::vector<std::string> storageNames; // slot i -> nome de um StructuredBuffer somente leitura (SRV) em VS e PS (setStorage)
@@ -129,8 +131,8 @@ class ICommandList {
 public:
   // Destrutor virtual: a lista e destruida pela interface.
   virtual ~ICommandList() = default;
-  // Abre a lista limpando o alvo com a cor (r, g, b, a). Depth pode ser nulo.
-  virtual void begin(TextureId target, TextureId depth, f32 r, f32 g, f32 b, f32 a) = 0; // depth pode ser nulo
+  // Abre a lista limpando o alvo com a cor (r, g, b, a) e profundidade `clearDepthVal` (0.0 para Reversed-Z). Depth pode ser nulo.
+  virtual void begin(TextureId target, TextureId depth, f32 r, f32 g, f32 b, f32 a, f32 clearDepthVal = 1.f) = 0; // depth pode ser nulo
   // Troca o alvo sem limpar nada (para passes que reaproveitam a profundidade). depth pode ser nulo.
   virtual void setTargets(TextureId, TextureId) {}
   // Abre a lista SEM limpar o alvo (passes extras, como o transparente): equivale a begin() sem clear.
@@ -166,8 +168,14 @@ public:
   virtual void dispatch(u32 /*gx*/, u32 /*gy*/, u32 /*gz*/) {}
   // Liga o buffer (BufferUsage::StorageRW ou Indirect) como UAV ao slot de PipelineDesc::storageRWNames.
   virtual void setStorageRW(u32 /*slot*/, BufferId /*b*/) {}
+  // Liga o buffer de indices de instancia (slot 1, PER_INSTANCE, uint32) para Multi-Draw Indirect. Chamar apos setVertexBuffer.
+  virtual void setInstanceBuffer(BufferId /*b*/) {}
   // Desenho indireto indexado: os argumentos (DrawIndexedIndirectArgs) vem de `args` no byte `offset`, gravados pela GPU.
   virtual void drawIndexedIndirect(BufferId /*args*/, u32 /*offset*/) {}
+  // Multi-Draw indireto indexado: executa `drawCount` comandos contiguos em `args` a partir de `offset` (stride 20 B).
+  virtual void multiDrawIndexedIndirect(BufferId args, u32 offset, u32 drawCount) {
+    for (u32 i = 0; i < drawCount; ++i) drawIndexedIndirect(args, offset + i * static_cast<u32>(sizeof(DrawIndexedIndirectArgs)));
+  }
   // ---- Tempo de GPU (padrao: no-op; so tem efeito com IDevice::setGpuTimers(true) num backend com timestamps) ----
   // Marca o inicio de um intervalo de GPU com nome. Zonas com o mesmo nome no mesmo quadro somam. Podem aninhar.
   // O resultado sai em IDevice::gpuZoneMs(name) com ~2 quadros de atraso (leitura assincrona, nunca bloqueia).

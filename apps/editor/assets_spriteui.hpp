@@ -100,6 +100,7 @@ struct FrameInput {
   bool pointerDown = false;
   bool pointerPressed = false;
   bool pointerReleased = false;
+  bool rightPressed = false;
   bool windowFocused = true;
   double timeSeconds = 0.0;   // relogio para o duplo clique
   std::uint64_t frameId = 0;
@@ -119,7 +120,7 @@ class View {
  public:
   // O que o host deve fazer depois do quadro (subir pasta, importar, abrir, instanciar, apagar, salvar texto...).
   enum class Action {
-    None, Up, Crumb, Import, Open, Activate, Instantiate, Assign, Confirm, Delete, SaveText, CloseText, Help, Close
+    None, Up, Crumb, Import, Open, Activate, Instantiate, Assign, Confirm, Delete, Duplicate, CopyPath, SaveText, CloseText, Help, Close
   };
 
   View(AM::State& state, const sui::TextAtlasSet& text) : state_{state}, text_{text} { buildTree(); }
@@ -168,12 +169,48 @@ class View {
     applyVisuals();
 
     auto scene = bridge_.Extract(tree_);
+    bool ctxConsumed = false;
+    if (in.rightPressed && !state_.textOpen) {
+      ctxOpen_ = false;
+      for (int r = 0; r < kMaxRows && !ctxOpen_; ++r) {
+        for (int c = 0; c < kMaxCols && !ctxOpen_; ++c) {
+          const SU::Rect cr = nodeRect(cell_[r][c]);
+          if (in.pointerX >= cr.position.x && in.pointerX <= cr.position.x + cr.size.x &&
+              in.pointerY >= cr.position.y && in.pointerY <= cr.position.y + cr.size.y) {
+            const std::size_t v = cellVisible(r, c);
+            if (v != kNone && visible_[v] < state_.items.size()) {
+              pickedItem_ = visible_[v];
+              state_.selected = state_.items[pickedItem_].rel;
+              ctxOpen_ = true;
+              ctxPos_ = {in.pointerX, in.pointerY};
+            }
+          }
+        }
+      }
+      ctxConsumed = true;
+    } else if (ctxOpen_ && in.pointerPressed) {
+      const SU::Rect mr = contextMenuRect();
+      if (in.pointerX >= mr.position.x && in.pointerX <= mr.position.x + mr.size.x &&
+          in.pointerY >= mr.position.y && in.pointerY <= mr.position.y + mr.size.y) {
+        const int row = static_cast<int>((in.pointerY - mr.position.y - 4.f) / 24.f);
+        switch (row) {
+          case 0: actions.push_back(Action::Open); break;
+          case 1: AM::Begin(state_, AM::State::Mode::Rename); break;
+          case 2: actions.push_back(Action::Duplicate); break;
+          case 3: actions.push_back(Action::CopyPath); break;
+          case 4: AM::Begin(state_, AM::State::Mode::Delete); break;
+          default: break;
+        }
+        ctxConsumed = true;
+      }
+      ctxOpen_ = false;
+    }
     SU::Input::UIInputSnapshot input;
     input.pointerPositionLogical = {in.pointerX, in.pointerY};
     input.pointerDeltaLogical = {in.pointerX - lastX_, in.pointerY - lastY_};
-    input.primaryDown = in.pointerDown && !barUse;
-    input.primaryPressed = in.pointerPressed && !barUse;
-    input.primaryReleased = in.pointerReleased && !barUse;
+    input.primaryDown = in.pointerDown && !barUse && !ctxConsumed;
+    input.primaryPressed = in.pointerPressed && !barUse && !ctxConsumed;
+    input.primaryReleased = in.pointerReleased && !barUse && !ctxConsumed;
     input.windowFocused = in.windowFocused;
     input.frameId = in.frameId;
     lastX_ = in.pointerX;
@@ -212,6 +249,7 @@ class View {
     addFrame(extra, paint);
     addContent(extra, paint);
     addScrollbar(extra, paint);
+    if (ctxOpen_) addContextMenu(extra, paint, in.pointerX, in.pointerY);
     scene.renderItems.insert(scene.renderItems.end(), extra.begin(), extra.end());
     collectTips();   // depois do layout e da barra de rolagem: todos os retangulos ja estao prontos
     return extractor_.Build(in.frameId, scene.renderItems, nullptr, clips);
@@ -1248,7 +1286,46 @@ class View {
   double lastClickTime_ = -1e9;
   float lastX_ = 0.f, lastY_ = 0.f;
 
+  // Menu de contexto (botao direito em um arquivo/pasta): Open, Rename, Duplicate, Copy path, Delete.
+  SU::Rect contextMenuRect() const {
+    constexpr float kW = 152.f, kH = 5.f * 24.f + 8.f;
+    const SU::Rect fr = frame_.rect();
+    const float x = std::clamp(ctxPos_.x, fr.position.x + 4.f, std::max(fr.position.x + 4.f, fr.position.x + fr.size.x - kW - 4.f));
+    const float y = std::clamp(ctxPos_.y, fr.position.y + 4.f, std::max(fr.position.y + 4.f, fr.position.y + fr.size.y - kH - 4.f));
+    return {{x, y}, {kW, kH}};
+  }
+  void addContextMenu(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint, float mx, float my) {
+    const SU::Rect mr = contextMenuRect();
+    const auto solid = [&](SU::Rect r, const SU::Vec4& col, float z, float rad) {
+      SR::UIRenderItem it;
+      it.handle = panelHandle_;
+      it.layout.resolvedPosition = r.position; it.layout.resolvedSize = r.size;
+      it.tintPremultipliedLinear = col; it.zOrder = z; it.cornerRadius = rad;
+      it.textureSlice = SR::WhiteTextureSlice;
+      it.clipIndex = SR::NoClipIndex; it.paintOrder = paint++;
+      out.push_back(it);
+    };
+    solid(mr, panelColor_, 200.f, 5.f);
+    const char* labels[5] = {"Open", "Rename", "Duplicate", "Copy path", "Delete"};
+    for (int i = 0; i < 5; ++i) {
+      const SU::Rect rr{{mr.position.x + 4.f, mr.position.y + 4.f + static_cast<float>(i) * 24.f}, {mr.size.x - 8.f, 22.f}};
+      const bool hot = mx >= rr.position.x && mx <= rr.position.x + rr.size.x && my >= rr.position.y && my <= rr.position.y + rr.size.y;
+      if (hot) solid(rr, i == 4 ? colors_.buttonDanger : colors_.buttonHover, 201.f, 3.f);
+      const Shaped sh = fitShape(T(labels[i]), Theme::kFontSize, rr.size.x - 12.f);
+      if (!sh.utf8.empty()) {
+        SU::UILayoutRect box;
+        box.resolvedPosition = {rr.position.x + 8.f, rr.position.y + (rr.size.y - sh.layout.lineHeight) * 0.5f};
+        box.resolvedSize = {sh.layout.size.x, sh.layout.size.y};
+        auto items = ST::GenerateTextRenderItems(sh.layout, box, i == 4 ? Srgb(1.f, 0.65f, 0.65f) : colors_.text, sh.slice, SR::NoClipIndex, 202.f, paint, panelHandle_, 0u);
+        paint += items.size() + 1;
+        out.insert(out.end(), items.begin(), items.end());
+      }
+    }
+  }
+
   // Moldura: cores (SpriteUI, definidas em buildTree) e geometria padrao (window_frame::Frame).
+  bool ctxOpen_ = false;
+  SU::Vec2 ctxPos_{};
   SW::WindowFrameColors frameColors_{};
   window_frame::Frame frame_;
   std::optional<SU::Rect> dock_;

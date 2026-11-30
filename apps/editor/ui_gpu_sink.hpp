@@ -50,6 +50,9 @@ class UiGpuSink {
   virtual std::uint32_t createDynamic(int w, int h, const std::uint8_t* rgba) = 0;
   virtual void updateDynamic(std::uint32_t id, const std::uint8_t* rgba) = 0;
   virtual void destroyDynamic(std::uint32_t id) = 0;
+  // Zero-Copy Viewport (Escopo 02): anexa uma textura RHI ja existente na GPU (sem readback nem copia); nao e destruida pelo sink.
+  virtual std::uint32_t attachExternalTexture(std::uint64_t /*packedRhiTex*/, int /*w*/, int /*h*/) { return 0; }
+  virtual void updateExternalTexture(std::uint32_t /*id*/, std::uint64_t /*packedRhiTex*/, int /*w*/, int /*h*/) {}
   // Tamanho de uma textura dinamica (false se o id nao existe).
   virtual bool dynamicSize(std::uint32_t id, int& w, int& h) const = 0;
 

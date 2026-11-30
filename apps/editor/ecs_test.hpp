@@ -26,16 +26,20 @@ inline double nowSec() { return std::chrono::duration<double>(std::chrono::stead
 
 inline bool Editor::pushRuntimeBody(tool::Entity e) {
   auto& w = scene.world();
-  const PhysicsComp* p = w.get<PhysicsComp>(e); const Transform* t = w.get<Transform>(e);
-  if (!p || !t || w.has<Inactive>(e) || !sceneInfo.physics.enabled) return false;
+  const PhysicsComp* p = w.get<PhysicsComp>(e); const SolidBodyComp* sb = w.get<SolidBodyComp>(e); const Transform* t = w.get<Transform>(e);
+  if ((!p && !sb) || !t || w.has<Inactive>(e) || !sceneInfo.physics.enabled) return false;
   const tool::Mat4 wm = worldMat(e);
   Newtoon::Transform nt; nt.position = {wm.m[3][0], wm.m[3][1], wm.m[3][2]}; nt.rotation = eulerToQuat(t->rot);
-  Newtoon::Collider c = colliderFor(e); c.isTrigger = p->trigger;
+  Newtoon::Collider c = colliderFor(e); c.isTrigger = p ? p->trigger : sb->trigger;
   c.materialId = 0;   // material padrao (o teste nao precisa de material por objeto)
   Newtoon::Rigidbody r;
-  if (p->body == 1) Newtoon::SetMassFromShape(r, c, p->mass); else { r.inverseMass = 0.f; r.inverseInertiaLocal = {0, 0, 0}; r.isKinematic = (p->body == 2); }
-  r.useGravity = p->useGravity; r.gravityScale = p->gravityScale; r.linearDamping = p->linearDamping; r.angularDamping = p->angularDamping;
-  r.freezeRotation = p->freezeRotation; r.useCCD = p->ccd; r.overrideGravity = p->overrideGravity; r.gravity = {p->gravity[0], p->gravity[1], p->gravity[2]};
+  if (p) {
+    if (p->body == 1) Newtoon::SetMassFromShape(r, c, p->mass); else { r.inverseMass = 0.f; r.inverseInertiaLocal = {0, 0, 0}; r.isKinematic = (p->body == 2); }
+    r.useGravity = p->useGravity; r.gravityScale = p->gravityScale; r.linearDamping = p->linearDamping; r.angularDamping = p->angularDamping;
+    r.freezeRotation = p->freezeRotation; r.useCCD = p->ccd; r.overrideGravity = p->overrideGravity; r.gravity = {p->gravity[0], p->gravity[1], p->gravity[2]};
+  } else {
+    r.inverseMass = 0.f; r.inverseInertiaLocal = {0, 0, 0}; r.useGravity = false;
+  }
   play.registerBodyHandle(e, static_cast<uint32_t>(play.ents.size()));
   play.ents.push_back(e); play.tf.push_back(nt); play.rb.push_back(r); play.col.push_back(c);
   play.dead.push_back(0); play.culled.push_back(0); play.wasSleeping.push_back(0);
@@ -219,103 +223,68 @@ inline void Editor::startChunkTest(long long n) {
   n = std::clamp<long long>(n, 1, 1000000);
   auto& w = scene.world();
   const double t0 = ecs_detail::nowSec();
-  tool::Entity call = findByName("ECScall");
-  if (!w.alive(call)) call = make("ECScall");
   if (!playing) {
     startPlay();   // Stop restaura a cena automaticamente, igual test ecs / test ecsf
   }
-  const tool::Mat4 pm = worldMat(call);
 
   // Semente realmente aleatoria a cada execucao (relogio de alta resolucao + contador).
   static std::uint32_t runCounter = 0;
   const std::uint64_t ticks = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
-  std::uint32_t seed = static_cast<std::uint32_t>(ticks ^ (ticks >> 32)) ^ (++runCounter * 2654435761u) ^ static_cast<std::uint32_t>(n * 2246822519u);
-  // Estima o raio da area a partir de N blocos (~1.7 blocos visiveis por coluna em media).
-  const float estRadius = std::clamp(std::sqrt(static_cast<float>(n) * 0.65f) * 0.65f, 8.f, 260.f);
-  const int maxH = std::clamp(static_cast<int>(estRadius * 0.45f), 6, 26);
+  const std::uint32_t seed = static_cast<std::uint32_t>(ticks ^ (ticks >> 32)) ^ (++runCounter * 2654435761u) ^ static_cast<std::uint32_t>(n * 2246822519u);
+  // Estima o raio da area em blocos a partir de N blocos solidos (~5 blocos por coluna em media).
+  const float estRadius = std::clamp(std::sqrt(static_cast<float>(n) / 5.f) * 0.65f, 12.f, 240.f);
+  const int maxH = std::clamp(static_cast<int>(estRadius * 0.45f), 8, 28);
   const MountainParams mp = makeRandomMountainParams(seed, estRadius, maxH);
 
-  // Reserva memoria na fisica antecipadamente (blocos estaticos imoveis).
-  play.ents.reserve(play.ents.size() + static_cast<size_t>(n));
-  play.tf.reserve(play.tf.size() + static_cast<size_t>(n));
-  play.rb.reserve(play.rb.size() + static_cast<size_t>(n));
-  play.col.reserve(play.col.size() + static_cast<size_t>(n));
-  play.dead.reserve(play.dead.size() + static_cast<size_t>(n));
-  play.culled.reserve(play.culled.size() + static_cast<size_t>(n));
-  play.wasSleeping.reserve(play.wasSleeping.size() + static_cast<size_t>(n));
-  play.indexOf.reserve(play.indexOf.size() + static_cast<size_t>(n));
-
-  long long spawned = 0;
+  // Gera VoxelChunks reais (16x16x16 com Greedy Meshing + EntityManager GPU-driven + LOD0/1/2 + colunas estaticas).
+  // Muito mais leve em RAM e draw calls do que 1 entidade/rigidbody por bloco.
+  long long spawnedBlocks = 0;
+  int chunksCreated = 0;
   int maxPeakSeen = 0;
-  const int maxRing = static_cast<int>(std::ceil(estRadius * 2.2f)) + 8;
+  const int maxChunkRing = 12;
+  const int maxChunks = 256;
+  const int maxCy = (maxH >= kChunkSize) ? 1 : 0;
 
-  auto spawnColumn = [&](int gx, int gz) {
-    if (spawned >= n) return;
-    const int h = mountainTerrainHeight(gx, gz, mp);
-    if (h > maxPeakSeen) maxPeakSeen = h;
-    // Gera 1 camada base em y=0 e apenas os blocos de superficie/encosta visiveis (evita blocos 100% enterrados).
-    const int nbMin = std::min({mountainTerrainHeight(gx + 1, gz, mp), mountainTerrainHeight(gx - 1, gz, mp),
-                                mountainTerrainHeight(gx, gz + 1, mp), mountainTerrainHeight(gx, gz - 1, mp)});
-    const int yStart = std::max(0, std::min(h, nbMin));
-    for (int y = yStart; y <= h && spawned < n; ++y) {
-      const tool::Entity b = w.create();
-      Name nm; std::snprintf(nm.text, sizeof nm.text, "block"); w.add<Name>(b, nm);
-      w.add<RenderLayerComp>(b, RenderLayerComp{kDefaultRenderLayerId});
-      Transform tr;
-      tr.pos[0] = static_cast<float>(gx) - pm.m[3][0];
-      tr.pos[1] = static_cast<float>(y) + 0.5f - pm.m[3][1];
-      tr.pos[2] = static_cast<float>(gz) - pm.m[3][2];
-      tr.scale[0] = tr.scale[1] = tr.scale[2] = 1.f;
-      w.add<Transform>(b, tr);
-
-      MeshRenderer mr;
-      mr.shape = 0;   // cubo: todos os blocos entram no MESMO grupo GPU-driven do Entity Manager!
-      mr.castShadow = true;
-      mr.roughness = 0.85f;
-      // Cor estratificada por altura + micro-variacao aleatoria por bloco
-      const float jitter = (ecs_detail::frand(seed) - 0.5f) * 0.08f;
-      if (y == h && h >= std::max(10, maxH - 4)) {
-        mr.color[0] = 0.90f + jitter; mr.color[1] = 0.93f + jitter; mr.color[2] = 0.96f + jitter;   // pico nevado
-      } else if (y == h && h >= std::max(6, maxH / 2)) {
-        mr.color[0] = 0.48f + jitter; mr.color[1] = 0.50f + jitter; mr.color[2] = 0.54f + jitter;   // rocha de montanha
-      } else if (y == h) {
-        mr.color[0] = 0.28f + jitter; mr.color[1] = 0.62f + jitter; mr.color[2] = 0.24f + jitter;   // grama
-      } else if (y >= h - 2) {
-        mr.color[0] = 0.48f + jitter; mr.color[1] = 0.34f + jitter; mr.color[2] = 0.20f + jitter;   // terra
-      } else {
-        mr.color[0] = 0.42f + jitter; mr.color[1] = 0.44f + jitter; mr.color[2] = 0.47f + jitter;   // pedra
-      }
-      for (int c = 0; c < 3; ++c) mr.color[c] = std::clamp(mr.color[c], 0.05f, 1.f);
-      w.add<MeshRenderer>(b, mr);
-      w.add<Parent>(b, Parent{call});
-
-      // Fisica estatica imovel (body = 0 -> inverseMass = 0 na Newtoon)
-      PhysicsComp ph;
-      ph.body = 0;       // Static (imovel)
-      ph.collider = 0;   // Box
-      w.add<PhysicsComp>(b, ph);
-      pushRuntimeBody(b);
-      ++spawned;
+  auto spawnChunkCol = [&](int cx, int cz) {
+    if (spawnedBlocks >= n || chunksCreated >= maxChunks) return;
+    for (int cy = 0; cy <= maxCy && chunksCreated < maxChunks; ++cy) {
+      VoxelChunk vc;
+      const unsigned solid = fillMountainTerrain(vc, cx, cy, cz, mp, &maxPeakSeen);
+      if (solid == 0) continue;
+      const tool::Entity e = make("Chunk");
+      const float span = vc.cell * kChunkSize;
+      Transform* t = w.get<Transform>(e);
+      t->pos[0] = static_cast<float>(cx) * span;
+      t->pos[1] = static_cast<float>(cy) * span;
+      t->pos[2] = static_cast<float>(cz) * span;
+      w.add<VoxelChunk>(e, vc);
+      if (sceneInfo.physics.enabled) pushVoxelChunkPhysics(e, vc, *t);
+      spawnedBlocks += solid;
+      ++chunksCreated;
     }
   };
 
   try {
-    // Expande em aneis quadrados a partir de (0, 0) para o terreno sempre nascer centrado na origem.
-    spawnColumn(0, 0);
-    for (int r = 1; r <= maxRing && spawned < n; ++r) {
-      for (int gx = -r; gx <= r && spawned < n; ++gx) { spawnColumn(gx, -r); spawnColumn(gx, r); }
-      for (int gz = -r + 1; gz <= r - 1 && spawned < n; ++gz) { spawnColumn(-r, gz); spawnColumn(r, gz); }
+    // Expande em aneis quadrados de chunks a partir de (0, 0) para o terreno nascer centrado na origem.
+    spawnChunkCol(0, 0);
+    for (int r = 1; r <= maxChunkRing && spawnedBlocks < n && chunksCreated < maxChunks; ++r) {
+      for (int cx = -r; cx <= r && spawnedBlocks < n && chunksCreated < maxChunks; ++cx) { spawnChunkCol(cx, -r); spawnChunkCol(cx, r); }
+      for (int cz = -r + 1; cz <= r - 1 && spawnedBlocks < n && chunksCreated < maxChunks; ++cz) { spawnChunkCol(-r, cz); spawnChunkCol(r, cz); }
     }
   } catch (const std::bad_alloc&) {
-    tool::logWarn("test chunk: out of memory after " + std::to_string(spawned) + " blocks.");
+    tool::logWarn("test chunk: out of memory after " + std::to_string(chunksCreated) + " chunks (" + std::to_string(spawnedBlocks) + " blocks).");
   }
 
+  play.dead.resize(play.ents.size(), 0);
+  play.culled.resize(play.ents.size(), 0);
+  play.wasSleeping.resize(play.ents.size(), 0);
   if (sceneInfo.physics.enabled && !play.ents.empty()) {
     play.world.Rebuild(play.tf, play.rb, play.col);
     play.built = true;
   }
   const double ms = (ecs_detail::nowSec() - t0) * 1000.0;
-  tool::logInfo("test chunk: " + std::to_string(spawned) + " static ECS blocks (Entity Manager GPU-driven + static physics, max peak " +
+  tool::logInfo("test chunk: " + std::to_string(chunksCreated) + " VoxelChunks (" + std::to_string(spawnedBlocks) +
+                " blocks, Greedy Meshing + EntityManager GPU/LOD + merged static physics, max peak " +
                 std::to_string(maxPeakSeen) + "m) around (0,0,0) in " + std::to_string(static_cast<int>(ms)) + " ms.");
 }
 

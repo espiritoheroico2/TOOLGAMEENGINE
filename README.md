@@ -48,13 +48,12 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 ## Feito e falta fazer
 
 **Feito recentemente**
-- Barras de rolagem padronizadas.
-- Agrupamento de janelas soltando sobre a aba, o título ou o centro.
-- Cores que respeitam o tema.
-- Tamanho de fonte digitado livremente.
-- Popup de cor com alpha nas Configurações.
-- Pool de threads 5x mais rápido na física.
-- CPU do editor parado reduzida de 27% para menos de 1%.
+- **Entity Manager EM3 + Hi-Z GPU Occlusion + Mega-Buffer Unificado:** sombras CSM/Point/Spot 100% GPU-driven, oclusão Hi-Z em compute no `EntityManager` (`EmOcclusionCullCS`), Mega-Buffer com sub-alocador incremental (1 único VB/IB por passe) e `MeshRenderer` compactado de 652 B para 120 B (`-5,4×` RAM).
+- **Zero-Copy Viewport (`--ui-gpu`) + Anel de Readback Assíncrono (`kAsyncRing = 2`):** entrega direta da textura RHI para a UI Diligent sem cópia pela CPU quando 1 vista 3D está ativa, e fim do descarte alternado de quadros no caminho SDL.
+- **RenderLayers + LOD Dissolve por camada + `GameMode` na Scene:** camadas por projeto (`Default` id 0..63) com propagação pai→filho, `CameraComp::layerMask`, LOD Dissolve de simplificação de faces por camada e botão `GameMode` na barra flutuante da Scene.
+- **Presets Gráficos (`Ultra Low`..`Ultimate`) + Arraste numérico em Settings + Menu botão direito em Assets:** presets globais que preservam Ray Tracing e FSR, arraste com mouse nos campos numéricos de Settings, menu de contexto (Open/Rename/Duplicate/Copy path/Delete) na janela Assets e agrupamento de colisores estáticos (`View collision shape`) em células `8×8×8 m`.
+- **Dual Kawase Bloom com Karis Average + Dithering Triangular (IGN)** e **`test chunk: N`** (terreno procedural de montanhas com blocos estáticos ECS).
+- **Documentação:** `Engine Book.docx` atualizado (23 capítulos + 12 diagramas), `BOOK.md` (`/system-auto-builder`) e `docs/planos/SHADERS_E_MATERIAIS.md`.
 
 **Feito na versão 0.9** (detalhes em [`CHANGELOG.md`](docs/referencia/CHANGELOG.md))
 - Colisão convexa e LOD de colisão; cilindro; raycast único com BVH (3D e 2D).

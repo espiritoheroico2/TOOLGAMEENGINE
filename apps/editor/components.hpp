@@ -176,6 +176,17 @@ struct PhysicsComp {
   bool simplifiedHull = false;
 };
 
+// Corpo solido estatico leve (Escopo 05): sem massa, velocidade ou integracao dinamica.
+// Outros objetos colidem com ele na BVH4 estatica da Newtoon, mas ele nunca se move (~4x menor que PhysicsComp).
+struct SolidBodyComp {
+  int collider = 0;            // 0 = Auto, 1 = Box, 2 = Sphere
+  float friction = 0.5f;
+  float bounciness = 0.f;
+  bool trigger = false;
+  bool showCollider = false;
+  bool simplifiedHull = false;
+};
+
 // Tipos de "tool" (comportamento pronto) que um objeto pode ter.
 enum class ToolKind : int { Jump = 0, Move = 1, FollowTarget = 2, Spin = 3, OnCollision = 4, ScriptLib = 5, Count };
 // Uma tool configurada; a/b/c/d dependem do kind (valores numericos da tool).
@@ -255,7 +266,16 @@ struct Locked {};
 // Ajustes do Entity Manager (docs/planos/40): gpuDriven liga o caminho de GPU (cena persistente + culling/LOD em compute, so Vulkan/D3D12);
 // minPixels = raio projetado minimo (px) para um objeto ser desenhado; lodPixels1/2 = raio projetado (px) abaixo do qual usa o LOD1/LOD2.
 // Variavel de ambiente TOOL_EM=0 desliga o caminho de GPU (comparacao A/B) sem mexer na cena.
-struct EntityManagerTag { int version = 1; bool gpuDriven = true; float minPixels = 0.5f, lodPixels1 = 24.f, lodPixels2 = 8.f; };
+struct EntityManagerTag {
+  int version = 1;
+  bool gpuDriven = true;
+  float minPixels = 0.5f, lodPixels1 = 24.f, lodPixels2 = 8.f;
+  // Streaming espacial por regiao (estilo Minecraft 16x16 m): autoridade do EntityManager para carregar/descarregar objetos.
+  bool streamingEnabled = false;
+  float regionSize = 16.f;
+  float loadRadius = 80.f;
+  float unloadRadius = 110.f;
+};
 
 // Variavel de script marcada com "//[visible]" (M9): aparece no Inspector do objeto que tem o script.
 // O valor editado fica na cena (por objeto) e entra no codigo do script ao dar Play (ver script_vars.hpp).
@@ -681,6 +701,13 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
     if (p->simplifiedHull) o.set("simplified", true); // so grava quando ligado (cenas antigas ficam identicas)
     j.set("physics", o);
   }
+  if (auto* sb = w.get<SolidBodyComp>(e)) {
+    Json o = Json::object();
+    o.set("collider", sb->collider); o.set("friction", static_cast<double>(sb->friction)); o.set("bounciness", static_cast<double>(sb->bounciness));
+    o.set("trigger", sb->trigger); o.set("showCollider", sb->showCollider);
+    if (sb->simplifiedHull) o.set("simplified", true);
+    j.set("solidBody", o);
+  }
   if (auto* tl = w.get<ToolsComp>(e)) {
     Json arr = Json::array();
     for (int i = 0; i < tl->count && i < kMaxTools; ++i) {
@@ -702,6 +729,8 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
     if (const EntityManagerTag* emt = std::as_const(w).get<EntityManagerTag>(e)) {
       Json o = Json::object(); o.set("gpu", emt->gpuDriven); o.set("minPixels", static_cast<double>(emt->minPixels));
       o.set("lodPixels1", static_cast<double>(emt->lodPixels1)); o.set("lodPixels2", static_cast<double>(emt->lodPixels2));
+      o.set("streaming", emt->streamingEnabled); o.set("regionSize", static_cast<double>(emt->regionSize));
+      o.set("loadRadius", static_cast<double>(emt->loadRadius)); o.set("unloadRadius", static_cast<double>(emt->unloadRadius));
       j.set("entityManagerCfg", o);
     }
   }
@@ -827,6 +856,16 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
     ser::readVec(o["gravity"], p.gravity, 3); for (float& g : p.gravity) g = std::clamp(g, -1000.f, 1000.f);
     w.add<PhysicsComp>(e, p);
   }
+  if (j.has("solidBody")) {
+    SolidBodyComp sb; const auto& o = j["solidBody"];
+    sb.collider = std::clamp(static_cast<int>(o["collider"].asNumber(0)), 0, 2);
+    sb.friction = ser::clampNum(o, "friction", 0.5f, 0.f, 5.f);
+    sb.bounciness = ser::clampNum(o, "bounciness", 0.f, 0.f, 1.f);
+    sb.trigger = ser::flag(o, "trigger", false);
+    sb.showCollider = ser::flag(o, "showCollider", false);
+    sb.simplifiedHull = ser::flag(o, "simplified", false);
+    w.add<SolidBodyComp>(e, sb);
+  }
   if (j.has("tools")) {
     ToolsComp tl;
     for (auto& o : j["tools"].items()) {
@@ -855,6 +894,10 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
       emt.minPixels = std::clamp(ser::num(o, "minPixels", 0.5f), 0.f, 64.f);
       emt.lodPixels1 = std::clamp(ser::num(o, "lodPixels1", 24.f), 0.f, 4096.f);
       emt.lodPixels2 = std::clamp(ser::num(o, "lodPixels2", 8.f), 0.f, 4096.f);
+      emt.streamingEnabled = ser::flag(o, "streaming", false);
+      emt.regionSize = std::clamp(ser::num(o, "regionSize", 16.f), 4.f, 128.f);
+      emt.loadRadius = std::clamp(ser::num(o, "loadRadius", 80.f), 8.f, 2000.f);
+      emt.unloadRadius = std::clamp(ser::num(o, "unloadRadius", 110.f), emt.loadRadius + 4.f, 2500.f);
     }
     w.add<EntityManagerTag>(e, emt);
   }

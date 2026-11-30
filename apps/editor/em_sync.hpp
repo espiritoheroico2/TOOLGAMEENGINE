@@ -32,6 +32,72 @@ inline std::uint64_t hashBytes(const void* p, std::size_t bytes) {
 }
 }  // namespace em_detail
 
+// Autoridade de Streaming por Regiao do EntityManager (estilo Minecraft 16x16 m):
+// Carrega (dormant=false) regioes dentro de loadRadius e descarrega (dormant=true) regioes alem de unloadRadius.
+// Objetos descarregados saem da GPU, da simulacao ECS e das sombras, liberando desempenho sem perder dados.
+inline void Editor::updateRegionStreaming(const tool::Vec3& focusPos) {
+  auto& w = scene.world();
+  const auto dv = std::as_const(w).denseView<EntityManagerTag>();
+  const bool on = dv.n > 0 && dv.data[0].streamingEnabled;
+  if (!on) {
+    if (emStreamWasOn_) {
+      // Desligou o streaming: recarrega todos os MeshRenderer e VoxelChunk que estavam dormentes.
+      const auto mv = std::as_const(w).denseView<MeshRenderer>();
+      for (std::size_t p = 0; p < mv.n; ++p) {
+        const std::uint32_t i = mv.idx[p];
+        if (w.aliveIndex(i) && w.dormantAt(i)) w.setDormant(tool::Entity{i, w.generationAt(i)}, false);
+      }
+      const auto cv = std::as_const(w).denseView<VoxelChunk>();
+      for (std::size_t p = 0; p < cv.n; ++p) {
+        const std::uint32_t i = cv.idx[p];
+        if (w.aliveIndex(i) && w.dormantAt(i)) w.setDormant(tool::Entity{i, w.generationAt(i)}, false);
+      }
+      emStreamWasOn_ = false;
+      emStreamLoaded_ = mv.n + cv.n; emStreamUnloaded_ = 0;
+      emStreamFocusRx_ = emStreamFocusRz_ = 0x7fffffff;
+    }
+    return;
+  }
+  const EntityManagerTag& cfg = dv.data[0];
+  const float rSize = std::clamp(cfg.regionSize, 4.f, 128.f);
+  const float loadR = std::clamp(cfg.loadRadius, 8.f, 2000.f);
+  const float unloadR = std::max(loadR + 4.f, std::clamp(cfg.unloadRadius, 12.f, 2500.f));
+  const int frx = static_cast<int>(std::floor(focusPos.x / rSize));
+  const int frz = static_cast<int>(std::floor(focusPos.z / rSize));
+  const auto mv = std::as_const(w).denseView<MeshRenderer>();
+  const auto cv = std::as_const(w).denseView<VoxelChunk>();
+  const std::uint64_t sig = (static_cast<std::uint64_t>(mv.n + cv.n * 31u) << 32) ^ static_cast<std::uint64_t>(std::lround(rSize * 10.f)) ^
+                            (static_cast<std::uint64_t>(std::lround(loadR)) << 12) ^ (static_cast<std::uint64_t>(std::lround(unloadR)) << 22);
+  if (emStreamWasOn_ && frx == emStreamFocusRx_ && frz == emStreamFocusRz_ && sig == emStreamSig_) return;
+  emStreamWasOn_ = true;
+  emStreamFocusRx_ = frx; emStreamFocusRz_ = frz; emStreamSig_ = sig;
+
+  const float loadR2 = loadR * loadR, unloadR2 = unloadR * unloadR;
+  std::size_t loaded = 0, unloaded = 0;
+  auto evalEntity = [&](std::uint32_t i, float halfOffset) {
+    if (!w.aliveIndex(i)) return;
+    const tool::Entity e{i, w.generationAt(i)};
+    // Protege objetos de controle/camera/luz/selecionado: nunca sao descarregados pelo streaming de regioes.
+    if (e == selected || w.hasByIndex<CameraComp>(i) || w.hasByIndex<GlobalLight>(i) || w.hasByIndex<LightComp>(i) || w.hasByIndex<EntityManagerTag>(i)) {
+      if (w.dormantAt(i)) w.setDormant(e, false);
+      ++loaded; return;
+    }
+    const tool::Vec3 wp = worldPos(e);
+    const float rcx = (std::floor((wp.x + halfOffset) / rSize) + 0.5f) * rSize;
+    const float rcz = (std::floor((wp.z + halfOffset) / rSize) + 0.5f) * rSize;
+    const float dx = rcx - focusPos.x, dz = rcz - focusPos.z;
+    const float d2 = dx * dx + dz * dz;
+    const bool isDormant = w.dormantAt(i);
+    if (!isDormant && d2 > unloadR2) { w.setDormant(e, true); ++unloaded; }
+    else if (isDormant && d2 <= loadR2) { w.setDormant(e, false); ++loaded; }
+    else if (isDormant) ++unloaded;
+    else ++loaded;
+  };
+  for (std::size_t p = 0; p < mv.n; ++p) evalEntity(mv.idx[p], 0.f);
+  for (std::size_t p = 0; p < cv.n; ++p) evalEntity(cv.idx[p], cv.data[p].cell * kChunkSize * 0.5f);
+  emStreamLoaded_ = loaded; emStreamUnloaded_ = unloaded;
+}
+
 // TOOL_EM=0 desliga o caminho do Entity Manager (comparacao A/B); a opcao "gpu" do objeto Entity Manager tambem.
 inline bool Editor::emWantedByUser() {
   static const bool envOff = [] { const char* v = std::getenv("TOOL_EM"); return v && v[0] == '0'; }();
@@ -43,7 +109,7 @@ inline bool Editor::emWantedByUser() {
 // Descarta o Entity Manager e todo o estado de sincronizacao (nova cena, nova GPU): a proxima sincronizacao recria tudo.
 inline void Editor::emReset() {
   gpu.setEntityManager(nullptr);
-  emStore_.reset(); emEntry_.clear(); emCpuList_.clear(); emShadowList_.clear();
+  emStore_.reset(); emEntry_.clear(); emChunks_.clear(); emCpuList_.clear(); emShadowList_.clear();
   emKeyValid_ = false; emFailed_ = false; emPrevSelected_ = {};
 }
 
@@ -65,17 +131,17 @@ inline void Editor::emSyncScene() {
   const bool first = !emStore_;
   if (first) {
     emStore_ = std::make_unique<tool::render::EntityManager>();
-    emEntry_.clear(); emCpuList_.clear(); emShadowList_.clear(); emPrevSelected_ = {};
+    emEntry_.clear(); emChunks_.clear(); emCpuList_.clear(); emShadowList_.clear(); emPrevSelected_ = {};
   }
-  const std::array<std::uint64_t, 11> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<RenderLayerComp>() * 1099511628211ull), cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<Inactive>(),
+  const std::array<std::uint64_t, 12> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<RenderLayerComp>() * 1099511628211ull), cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<Inactive>(),
                                              (static_cast<std::uint64_t>(selected.index) << 32) | selected.generation, lib.serial(), materials.serial(),
-                                             meshSig ^ (static_cast<std::uint64_t>(lib.meshCount()) << 48), 1ull, cw.storageCount<Transform>()};
+                                             meshSig ^ (static_cast<std::uint64_t>(lib.meshCount()) << 48), 1ull, cw.storageCount<Transform>(), cw.epochOf<VoxelChunk>()};
   if (emKeyValid_ && key == emKey_) return;   // cena parada: custo O(1)
   // Os ponteiros de malha/textura guardados nos proxies ficam velhos se um asset saiu do cache ou uma malha interna mudou: recomeca limpo.
   const bool assetsChanged = emKeyValid_ && (key[6] != emKey_[6] || key[8] != emKey_[8]);
   if (assetsChanged) {
     emStore_ = std::make_unique<tool::render::EntityManager>();
-    emEntry_.clear(); emCpuList_.clear(); emShadowList_.clear();
+    emEntry_.clear(); emChunks_.clear(); emCpuList_.clear(); emShadowList_.clear();
   }
   tool::render::EntityManager& emr = *emStore_;
   matRoot_ = project.root.string();
@@ -138,8 +204,8 @@ inline void Editor::emSyncScene() {
     const bool fresh = en.state == 0 || en.gen != gen;
     const bool selNow = i == selIdx && gen == selGen;
     const bool inactNow = cw.hasByIndex<Inactive>(i);                      // virou/deixou de ser inativo: muda de destino (estado 3)
-    const std::uint64_t curSig = em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ (static_cast<std::uint64_t>(entityRenderLayer(tool::Entity{i, gen})) * 1099511628211ull);
-    if (fresh || (mrCheck && curSig != en.sigMr) || (selNow != (en.sel != 0)) || (inactNow != (en.state == 3))) { out.push_back({i, 1, {}}); return; }
+    const bool mrChanged = mrCheck && ((em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ (static_cast<std::uint64_t>(entityRenderLayer(tool::Entity{i, gen})) * 1099511628211ull)) != en.sigMr);
+    if (fresh || mrChanged || (selNow != (en.sel != 0)) || (inactNow != (en.state == 3))) { out.push_back({i, 1, {}}); return; }
     if (en.state == 1) {   // proxy parado no MeshRenderer: a matriz de mundo mudou? (caminho quente: so 12 comparacoes de float, sem copiar)
       const std::uint32_t d = emr.denseIndex(en.h);
       if (d == tool::render::kEmNone) { out.push_back({i, 1, {}}); return; }
@@ -250,6 +316,90 @@ inline void Editor::emSyncScene() {
   }
   emPrevSelected_ = selected;
   { const double ms = std::chrono::duration<double, std::milli>(Clock::now() - tApply0).count(); emSync_.applyMs += ms; if (!mrDirty) emSync_.cleanApplyMs += ms; }
+
+  // ---- Chunks de blocos (VoxelChunk) -> EntityManager (Mega-Buffer + GPU Culling + LOD0/1/2 + CSM GPU) ----
+  const auto cv = cw.denseView<VoxelChunk>();
+  if (cv.n > 0 || !emChunks_.empty()) {
+    std::map<std::array<int, 3>, const VoxelChunk*> grid;
+    for (std::size_t p = 0; p < cv.n; ++p) {
+      const std::uint32_t i = cv.idx[p];
+      if (!cw.aliveIndex(i) || cw.dormantAt(i) || cw.hasByIndex<Inactive>(i) || !cw.hasByIndex<Transform>(i)) continue;
+      const VoxelChunk& vc = cv.data[p];
+      const tool::Mat4 wm = worldMat(tool::Entity{i, cw.generationAt(i)});
+      const float s = vc.cell * kChunkSize;
+      if (s <= 0.f) continue;
+      const float px = wm.m[3][0] / s, py = wm.m[3][1] / s, pz = wm.m[3][2] / s;
+      const int gx = static_cast<int>(std::lround(px)), gy = static_cast<int>(std::lround(py)), gz = static_cast<int>(std::lround(pz));
+      if (std::fabs(px - gx) < 1e-3f && std::fabs(py - gy) < 1e-3f && std::fabs(pz - gz) < 1e-3f) grid[{gx, gy, gz}] = &vc;
+    }
+    if (++emChunkSeenStamp_ == 0) { for (auto& kv : emChunks_) kv.second.seen = 0; emChunkSeenStamp_ = 1; }
+    for (std::size_t p = 0; p < cv.n; ++p) {
+      const std::uint32_t i = cv.idx[p];
+      if (!cw.aliveIndex(i) || cw.dormantAt(i) || cw.hasByIndex<Inactive>(i) || !cw.hasByIndex<Transform>(i)) continue;
+      const tool::Entity ce{i, cw.generationAt(i)};
+      const VoxelChunk& vc = cv.data[p];
+      const tool::Mat4 wm = worldMat(ce);
+      const float s = vc.cell * kChunkSize;
+      ChunkNeighbors nb{};
+      if (s > 0.f) {
+        const int gx = static_cast<int>(std::lround(wm.m[3][0] / s)), gy = static_cast<int>(std::lround(wm.m[3][1] / s)), gz = static_cast<int>(std::lround(wm.m[3][2] / s));
+        auto neighborAt = [&](int dx, int dy, int dz) -> const VoxelChunk* { auto it = grid.find({gx + dx, gy + dy, gz + dz}); return it == grid.end() ? nullptr : it->second; };
+        nb = {neighborAt(1, 0, 0), neighborAt(-1, 0, 0), neighborAt(0, 1, 0), neighborAt(0, -1, 0), neighborAt(0, 0, 1), neighborAt(0, 0, -1)};
+      }
+      ChunkMeshes& cm = chunkMeshesOf(ce, vc, nb);
+      const std::uint64_t chunkSig = cm.stamp ^ em_detail::hashBytes(vc.palette, sizeof vc.palette);
+      const std::uint32_t lid = entityRenderLayer(ce) & 63u;
+      const bool affine = tool::render::isAffineFinite(wm);
+      const tool::render::Mat34 m34 = affine ? tool::render::toMat34(wm) : tool::render::Mat34{};
+      EmChunkEntry& en = emChunks_[i];
+      if (en.gen != ce.generation) {
+        for (auto& h : en.h) if (!h.isNull()) { emr.remove(h); h = tool::kNullHandle; ++emSync_.removed; }
+        en = EmChunkEntry{};
+        en.gen = ce.generation;
+      }
+      en.seen = emChunkSeenStamp_;
+      if (en.hasWorld && en.sig == chunkSig && en.layer == lid && affine) {
+        if (!(en.world == m34)) {
+          for (int t = 1; t < kBlockTypes; ++t) if (emr.alive(en.h[t]) && emr.setWorld34(en.h[t], m34)) ++emSync_.moved;
+          en.world = m34;
+        }
+        continue;
+      }
+      for (int t = 1; t < kBlockTypes; ++t) {
+        const tool::Mesh& m = cm.byType[t];
+        if (m.idx.empty() || !affine) {
+          if (!en.h[t].isNull()) { emr.remove(en.h[t]); en.h[t] = tool::kNullHandle; ++emSync_.removed; }
+          continue;
+        }
+        const tool::render::EmMeshId meshId = emr.registerMesh(m);
+        if (meshId == tool::render::kEmNone) {
+          if (!en.h[t].isNull()) { emr.remove(en.h[t]); en.h[t] = tool::kNullHandle; ++emSync_.removed; }
+          continue;
+        }
+        const tool::Material mat{{vc.palette[t][0], vc.palette[t][1], vc.palette[t][2]}, 0.8f, 0.f, true, true};
+        const tool::render::EmMaterialId matId = emr.registerMaterial(tool::render::makeMaterialKey(mat));
+        const tool::render::ProxyParams params = tool::render::makeProxyParams(mat);
+        const std::uint32_t flags = tool::render::kProxyVisible | tool::render::kProxyCastShadow | tool::render::kProxyStatic | (lid << 8);
+        if (emr.alive(en.h[t])) {
+          emr.setMeshMaterial(en.h[t], meshId, matId); emr.setParams(en.h[t], params, flags); emr.setWorld34(en.h[t], m34); ++emSync_.refreshed;
+        } else {
+          tool::render::EntityManager::ProxyDesc d;
+          d.mesh = meshId; d.material = matId; d.world = wm; d.params = params; d.flags = flags;
+          d.owner = (static_cast<std::uint64_t>(ce.generation) << 32) | i;
+          en.h[t] = emr.add(d); ++emSync_.added;
+        }
+      }
+      en.sig = chunkSig; en.layer = lid; en.world = m34; en.hasWorld = affine;
+    }
+    for (auto it = emChunks_.begin(); it != emChunks_.end(); ) {
+      if (it->second.seen != emChunkSeenStamp_) {
+        for (auto& h : it->second.h) if (!h.isNull()) { emr.remove(h); ++emSync_.removed; }
+        it = emChunks_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
 
   // ---- listas da CPU: so refeitas quando alguem entrou/saiu delas ----
   if (listsDirty) {

@@ -14,16 +14,17 @@ namespace editor {
 
 inline Newtoon::Collider Editor::colliderFor(tool::Entity e) {
   Newtoon::Collider c; auto& w = scene.world();
-  const Transform* t = w.get<Transform>(e); const PhysicsComp* p = w.get<PhysicsComp>(e); const MeshRenderer* m = w.get<MeshRenderer>(e);
+  const Transform* t = w.get<Transform>(e); const PhysicsComp* p = w.get<PhysicsComp>(e); const SolidBodyComp* sb = w.get<SolidBodyComp>(e); const MeshRenderer* m = w.get<MeshRenderer>(e);
   const float sx = t ? std::fabs(t->scale[0]) : 1.f, sy = t ? std::fabs(t->scale[1]) : 1.f, sz = t ? std::fabs(t->scale[2]) : 1.f;
-  int kind = p ? p->collider : 0;
+  int kind = p ? p->collider : (sb ? sb->collider : 0);
+  const bool useHull = p ? p->simplifiedHull : (sb && sb->simplifiedHull);
   if (kind == 0) kind = (m && m->shape == 1) ? 2 : 1;       // automatico: esfera -> esfera, o resto -> caixa
   if (kind == 2) { c.type = Newtoon::ShapeType::Sphere; c.radius = 0.5f * std::max({sx, sy, sz, 0.01f}); return c; }
   c.type = Newtoon::ShapeType::Box; c.extents = {0.5f * sx, 0.5f * sy, 0.5f * sz};
   if (m && m->shape == 2) { c.extents = {0.5f * sx, 0.25f, 0.5f * sz}; c.offset = {0.f, -0.25f, 0.f}; } // plano: laje fina cuja face de cima e o plano
   else if (m && m->shape == 3) if (const tool::Mesh* mesh = meshOf(*m); mesh && !mesh->pos.empty()) { // modelo: caixa envolvente da malha
     tool::Vec3 lo = mesh->pos[0], hi = lo;
-    if (p && p->simplifiedHull) {
+    if (useHull) {
       // Modo "Simplified hull": usa a capa simplificada (<= kDefaultHullMaxPoints pontos) guardada no cache por malha
       // (chave = ponteiro + numero de vertices), sem varrer todos os vertices a cada Play.
       // A narrowphase usa o casco de verdade (ShapeType::CustomConvex, SAT convexo): o Collider recebe o conjunto de
@@ -52,6 +53,29 @@ inline Newtoon::Collider Editor::colliderFor(tool::Entity e) {
   return c;
 }
 
+inline void Editor::pushVoxelChunkPhysics(tool::Entity e, const VoxelChunk& chunk, const Transform& t) {
+  if (chunk.cell <= 0.f) return;
+  const float cell = chunk.cell;
+  const Newtoon::Transform baseNt{{t.pos[0], t.pos[1], t.pos[2]}, eulerToQuat(t.rot)};
+  Newtoon::Rigidbody staticRb; staticRb.inverseMass = 0.f; staticRb.inverseInertiaLocal = {0, 0, 0};
+  for (int z = 0; z < kChunkSize; ++z) for (int x = 0; x < kChunkSize; ++x) {
+    int y = 0;
+    while (y < kChunkSize) {
+      while (y < kChunkSize && chunk.at(x, y, z) == 0) ++y;
+      if (y >= kChunkSize) break;
+      const int first = y;
+      while (y < kChunkSize && chunk.at(x, y, z) != 0) ++y;
+      const int count = y - first;
+      Newtoon::Collider c; c.type = Newtoon::ShapeType::Box;
+      c.extents = {cell * 0.5f * std::fabs(t.scale[0]), cell * count * 0.5f * std::fabs(t.scale[1]), cell * 0.5f * std::fabs(t.scale[2])};
+      c.offset = {(x + 0.5f) * cell * t.scale[0],
+                  (first + count * 0.5f) * cell * t.scale[1],
+                  (z + 0.5f) * cell * t.scale[2]};
+      play.ents.push_back(e); play.tf.push_back(baseNt); play.rb.push_back(staticRb); play.col.push_back(c);
+    }
+  }
+}
+
 inline void Editor::startPhysics() {
   play.built = false;
   auto& w = scene.world();
@@ -69,7 +93,7 @@ inline void Editor::startPhysics() {
   // (com milhares de contatos eram dezenas de milhares de eventos por passo, alocados e percorridos a toa).
   play.world.emitStayEvents = false;
 
-  const size_t estBodies = w.storageCount<PhysicsComp>();
+  const size_t estBodies = w.storageCount<PhysicsComp>() + w.storageCount<SolidBodyComp>();
   play.ents.reserve(estBodies);
   play.tf.reserve(estBodies);
   play.rb.reserve(estBodies);
@@ -91,30 +115,25 @@ inline void Editor::startPhysics() {
     play.registerBodyHandle(e, static_cast<uint32_t>(play.ents.size()));
     play.ents.push_back(e); play.tf.push_back(nt); play.rb.push_back(r); play.col.push_back(c);
   });
+  // Corpos solidos estaticos leves (SolidBodyComp): entram direto na BVH4 estatica (inverseMass = 0, sem simulacao dinamica).
+  w.each<SolidBodyComp, Transform>([&](tool::Entity e, SolidBodyComp& sb, Transform& t) {
+    if (w.has<Inactive>(e) || w.has<PhysicsComp>(e)) return;
+    const tool::Vec3 wp = worldPos(e);
+    Newtoon::Transform nt; nt.position = {wp.x, wp.y, wp.z}; nt.rotation = eulerToQuat(t.rot);
+    Newtoon::Collider c = colliderFor(e); c.isTrigger = sb.trigger;
+    uint16_t id = 0;
+    for (auto& m : mats) if (m.first.first == sb.friction && m.first.second == sb.bounciness) id = m.second;
+    if (id == 0) { Newtoon::PhysicsMaterial pm; pm.friction = sb.friction; pm.bounciness = sb.bounciness; play.world.materials.push_back(pm); id = static_cast<uint16_t>(play.world.materials.size() - 1); mats.push_back({{sb.friction, sb.bounciness}, id}); }
+    c.materialId = id;
+    Newtoon::Rigidbody staticRb; staticRb.inverseMass = 0.f; staticRb.inverseInertiaLocal = {0, 0, 0}; staticRb.useGravity = false;
+    play.registerBodyHandle(e, static_cast<uint32_t>(play.ents.size()));
+    play.ents.push_back(e); play.tf.push_back(nt); play.rb.push_back(staticRb); play.col.push_back(c);
+  });
   // Cada coluna vertical de blocos solidos vira uma caixa estatica. Isso conserva os vazios do chunk sem criar
   // um corpo por bloco; os indices duplicados em `play.ents` apontam de volta para o chunk dono.
   w.each<VoxelChunk, Transform>([&](tool::Entity e, VoxelChunk& chunk, Transform& t) {
     if (w.has<Inactive>(e) || chunk.cell <= 0.f) return;
-    const float cell = chunk.cell;
-    const Newtoon::Transform baseNt{ {t.pos[0], t.pos[1], t.pos[2]}, eulerToQuat(t.rot) };
-    Newtoon::Rigidbody staticRb; staticRb.inverseMass = 0.f; staticRb.inverseInertiaLocal = {0, 0, 0};
-
-    for (int z = 0; z < kChunkSize; ++z) for (int x = 0; x < kChunkSize; ++x) {
-      int y = 0;
-      while (y < kChunkSize) {
-        while (y < kChunkSize && chunk.at(x, y, z) == 0) ++y;
-        if (y >= kChunkSize) break;
-        const int first = y;
-        while (y < kChunkSize && chunk.at(x, y, z) != 0) ++y;
-        const int count = y - first;
-        Newtoon::Collider c; c.type = Newtoon::ShapeType::Box;
-        c.extents = {cell * 0.5f * std::fabs(t.scale[0]), cell * count * 0.5f * std::fabs(t.scale[1]), cell * 0.5f * std::fabs(t.scale[2])};
-        c.offset = {(x + 0.5f) * cell * t.scale[0],
-                    (first + count * 0.5f) * cell * t.scale[1],
-                    (z + 0.5f) * cell * t.scale[2]};
-        play.ents.push_back(e); play.tf.push_back(baseNt); play.rb.push_back(staticRb); play.col.push_back(c);
-      }
-    }
+    pushVoxelChunkPhysics(e, chunk, t);
   });
   play.dead.assign(play.ents.size(), 0);
   play.culled.assign(play.ents.size(), 0);

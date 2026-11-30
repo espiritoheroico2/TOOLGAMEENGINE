@@ -134,6 +134,7 @@ struct Values {
   float texW = 1.f, texH = 1.f;
   bool playing = false, paused = false, freeFly = false, ctrlDown = false;
   bool showGrid = false, showGizmos = false, showCulled = false, showPostFx = false;
+  bool gameMode = false;        // barra flutuante: camera da Scene usa recursos da camera de jogo (layers, culling, post-fx)
   bool showColliders = false;   // barra flutuante: "Ver collision shape" (sceneInfo.physics.drawColliders)
   int gizmoMode = 0;
   bool localSpace = false;   // Q: gizmo e arrasto seguem os eixos do objeto (false = eixos do mundo)
@@ -170,7 +171,7 @@ struct Values {
 // Pedidos ao Editor. Cada campo so vem preenchido quando algo mudou neste quadro.
 struct Requests {
   bool playToggle = false, pauseToggle = false, stepOnce = false, snapToContact = false;
-  std::optional<bool> grid, gizmos, culled, postFx, snapOn, localSpace;
+  std::optional<bool> grid, gizmos, culled, postFx, snapOn, localSpace, gameMode;
   std::optional<bool> colliders;   // novo valor de "Ver collision shape" (barra flutuante)
   std::optional<int> gizmoMode;
   std::optional<float> snapStep;
@@ -366,7 +367,7 @@ private:
   };
 
   // Botoes da barra e da barra flutuante. O id diz o que o clique faz.
-  enum class Btn : std::uint8_t { PlayStop, Pause, Step, Grid, Gizmos, Culled, PostFx, Colliders, Mode0, Mode1, Mode2, Magnet, Space, SnapContact, EditCanvas, AddPoint, RemovePoint, AddLine, DottedLine, RemoveLine };
+  enum class Btn : std::uint8_t { PlayStop, Pause, Step, Grid, Gizmos, Culled, PostFx, GameMode, Colliders, Mode0, Mode1, Mode2, Magnet, Space, SnapContact, EditCanvas, AddPoint, RemovePoint, AddLine, DottedLine, RemoveLine };
   // Botao da barra: caixa, acao e se esta habilitado.
   struct Button {
     sui::Box box;
@@ -618,6 +619,7 @@ private:
       case Btn::Gizmos: out.gizmos = !v.showGizmos; break;
       case Btn::Culled: out.culled = !v.showCulled; break;
       case Btn::PostFx: out.postFx = !v.showPostFx; break;
+      case Btn::GameMode: out.gameMode = !v.gameMode; break;
       case Btn::Colliders: out.colliders = !v.showColliders; break;
       case Btn::Mode0: out.gizmoMode = 0; break;
       case Btn::Mode1: out.gizmoMode = 1; break;
@@ -894,6 +896,8 @@ private:
     bar.text({valX, y + (kFloatH - kFont) * 0.5f}, val, kFont, kText);
     x = valX + painter_.measure(val, kFont) + 10.f;
     addButton(bar, x, by, kBtnH, T("Snap to contact"), Btn::SnapContact, false, v.sel.present && !v.sel.locked, 8.f);
+    x += 4.f;
+    addButton(bar, x, by, kBtnH, T("GameMode"), Btn::GameMode, v.gameMode, true, 8.f);
     const float right = x - 4.f + 8.f;
     floatRect_ = {x0, y, right - x0, kFloatH};
     floatDragHandle_ = {x0 + 2.f, y + 3.f, 18.f, kFloatH - 6.f};
@@ -931,6 +935,8 @@ private:
     std::snprintf(val, sizeof val, "%.2f m", static_cast<double>(v.snapStep));
     cursor += painter_.measure(val, kFont) + 10.f;
     addWidth(T("Snap to contact"), 8.f);
+    cursor += 4.f;
+    addWidth(T("GameMode"), 8.f);
     return cursor + 4.f;
   }
 

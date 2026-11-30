@@ -76,21 +76,40 @@ struct ViewTex {
   SDL_Texture* tex = nullptr;
   std::uint32_t gpu = 0, gen = 0;
   int w = 0, h = 0;
+  bool external = false;
   // true se ha uma imagem valida no backend atual (SDL ou GPU).
   bool valid() const {
     if (tex) return true;
     const sui::UiGpuSink* g = sui::ActiveUiGpu();
     return g && gpu != 0 && gen == g->generation();
   }
+  // Zero-Copy Viewport (Escopo 02): liga uma textura RHI diretamente na UI GPU sem copiar pixels pela CPU.
+  void attachGpu(tool::rhi::TextureId t, int nw, int nh) {
+    sui::UiGpuSink* g = sui::ActiveUiGpu();
+    if (!g || t.isNull() || nw <= 0 || nh <= 0) return;
+    if (tex) { SDL_DestroyTexture(tex); tex = nullptr; }
+    const std::uint64_t packed = static_cast<std::uint64_t>(t.index) | (static_cast<std::uint64_t>(t.generation) << 32);
+    const bool alive = gpu != 0 && gen == g->generation();
+    if (!alive || !external) {
+      if (alive) g->destroyDynamic(gpu);
+      gpu = g->attachExternalTexture(packed, nw, nh);
+      gen = g->generation();
+      external = true;
+    } else {
+      g->updateExternalTexture(gpu, packed, nw, nh);
+    }
+    w = nw; h = nh;
+  }
   // Garante a textura no tamanho pedido e sobe os pixels (RGBA8, nw*nh*4 bytes).
   void upload(SDL_Renderer* r, const tool::u8* pixels, int nw, int nh) {
     if (sui::UiGpuSink* g = sui::ActiveUiGpu()) {   // UI no Diligent: textura dinamica do backend
       if (tex) { SDL_DestroyTexture(tex); tex = nullptr; }
       const bool alive = gpu != 0 && gen == g->generation();
-      if (!alive || w != nw || h != nh) {
+      if (!alive || external || w != nw || h != nh) {
         if (alive) g->destroyDynamic(gpu);
         gpu = g->createDynamic(nw, nh, pixels);
         gen = g->generation();
+        external = false;
         w = nw; h = nh;
         return;   // createDynamic ja subiu os pixels
       }
@@ -211,7 +230,14 @@ struct Editor {
     std::vector<std::pair<uint64_t, uint64_t>> entries;
     entries.reserve(chunkCache_.size());
     for (const auto& [key, entry] : chunkCache_) entries.push_back({key, entry.lastUsed});
-    for (uint64_t key : chunkcache::leastRecent(std::move(entries), n)) chunkCache_.erase(key);
+    for (uint64_t key : chunkcache::leastRecent(std::move(entries), n)) {
+      if (emStore_) {
+        auto it = chunkCache_.find(key);
+        if (it != chunkCache_.end() && it->second.mesh)
+          for (const auto& m : it->second.mesh->byType) emStore_->forgetMeshSource(m);
+      }
+      chunkCache_.erase(key);
+    }
   }
   // A malha e refeita quando o proprio chunk OU um vizinho muda (o carimbo junta as revisoes de todos).
   ChunkMeshes& chunkMeshesOf(tool::Entity e, const VoxelChunk& c, const ChunkNeighbors& nb = ChunkNeighbors{}) {
@@ -257,6 +283,7 @@ struct Editor {
   tool::Vec3 target{0, 0.5f, 0};
   bool showGridScene = true, showGridGame = false, showGizmos = true;
   bool showPostInScene = true; // aplicar o pos-processamento GLOBAL tambem na janela Scene
+  bool sceneGameMode = false;  // Scene: usar culling/layers/post-fx da camera principal do jogo (sem grade/gizmos)
   tool::render::FrameRenderStats renderFrameStats;
   // Gizmo de transformacao (Scene): 0 = mover (W), 1 = rotacionar (E), 2 = escalar (R); espaco global/local nao e usado (eixos do mundo)
   int gizmoMode = 0;
@@ -300,6 +327,7 @@ struct Editor {
   void stopScripts() { scriptHost.close(); scriptDelayed.clear(); }
   // Teste de ECS (ecs_test.hpp): cria/atualiza o objeto ECScall com N esferas e da Play.
   bool pushRuntimeBody(tool::Entity e);   // corpo fisico para um objeto criado durante o Play (sem Rebuild)
+  void pushVoxelChunkPhysics(tool::Entity e, const VoxelChunk& chunk, const Transform& t);   // colunas solidas -> caixas estaticas Newtoon
   void tickSpawners(float dt);
   void tickMovers(float dt);   // "test ecs": move as instancias sem fisica (so Transform)
   void startEcsTest(long long n, bool physics = true);
@@ -422,12 +450,29 @@ struct Editor {
   std::unique_ptr<tool::render::EntityManager> emStore_;
   bool emLive_ = false;                            // este quadro/vista desenha pelo Entity Manager (so Vulkan/D3D12)
   bool emFailed_ = false;                          // a GPU falhou ao sincronizar: volta ao caminho da CPU ate recarregar a cena
+  // Streaming espacial por regiao (autoridade do EntityManager para carregar/descarregar objetos via dormancy).
+  bool emStreamWasOn_ = false;
+  int emStreamFocusRx_ = 0x7fffffff, emStreamFocusRz_ = 0x7fffffff;
+  std::uint64_t emStreamSig_ = 0;
+  std::size_t emStreamLoaded_ = 0, emStreamUnloaded_ = 0;
+  void updateRegionStreaming(const tool::Vec3& focusPos);
   // Por entidade (indexado por e.index): proxy, assinatura do MeshRenderer, geracao e destino (0 = nada, 1 = proxy do EM, 2 = lista da CPU, 3 = inativo).
   struct EmEntry { tool::render::ProxyHandle h = tool::kNullHandle; std::uint64_t sigMr = 0; std::uint32_t gen = ~0u, seen = 0, cand = 0; std::uint8_t state = 0, casts = 0, sel = 0, candMr = 0; };   // cand = carimbo de "ja candidato" (sincronizacao incremental)
   std::vector<EmEntry> emEntry_;
   std::vector<tool::Entity> emCpuList_;            // MeshRenderer que o EM NAO cobre (translucidos, emissivos, selecionado, no de modelo, sem malha): a CPU desenha
   std::vector<tool::Entity> emShadowList_;         // donos de proxy que projetam sombra: a CPU manda so a sombra (EM3 move isso para a GPU)
-  std::array<std::uint64_t, 11> emKey_{}; bool emKeyValid_ = false;   // versoes da ultima sincronizacao: igual = nada a fazer (O(1))
+  // Por entidade VoxelChunk: ate kBlockTypes-1 proxies no EntityManager (um por tipo de bloco nao vazio),
+  // entrando no Mega-Buffer, Hi-Z Occlusion, CSM GPU e geracao automatica de LOD0/LOD1/LOD2.
+  struct EmChunkEntry {
+    tool::render::ProxyHandle h[kBlockTypes] = {};
+    std::uint64_t sig = 0;
+    std::uint32_t gen = ~0u, seen = 0, layer = 0;
+    tool::render::Mat34 world{};
+    bool hasWorld = false;
+  };
+  std::unordered_map<std::uint32_t, EmChunkEntry> emChunks_;
+  std::uint32_t emChunkSeenStamp_ = 0;
+  std::array<std::uint64_t, 12> emKey_{}; bool emKeyValid_ = false;   // versoes da ultima sincronizacao: igual = nada a fazer (O(1))
   std::uint32_t emSeenStamp_ = 0;
   std::uint64_t emChangeMark_ = 0;                 // cursor do World::changeMark da ultima sincronizacao do EM (so o que mudou depois dele)
   std::uint32_t emCandStamp_ = 0;                  // carimbo de candidatos da sincronizacao incremental atual
@@ -443,6 +488,7 @@ struct Editor {
   // Upscaling e antialiasing POR SOFTWARE (CPU, tool/render/upscale.hpp), aplicados no tamanho da janela.
   // upscaleMode: 0 = desligado (SDL escala linear), 1 = bilinear, 2 = bicubic, 3 = Lanczos2. aaMode: 0 = desligado, 1 = FXAA.
   int upscaleMode = 2, aaMode = 0;
+  int graphicsPreset = 2; // 0 Ultra Low, 1 Low, 2 Standard, 3 High, 4 Ultra, 5 Ultimate
   std::vector<tool::u8> sceneUp, gameUp[2], aaScratch;
   // FSR 1 (GPU): quem chama renderView define fsrOutW/H (tamanho final da imagem; 0 = sem FSR). Depois de renderView,
   // viewOutW/H e o tamanho REAL do buffer devolvido: = fsrOutW/H se o FSR rodou; senao o tamanho de render (w x h).
@@ -536,6 +582,14 @@ struct Editor {
   };
   bool uiGpuWanted = false;               // opt-in: TOOL_UI_GPU=1 ou --ui-gpu
   bool uiGpuActive = false;               // a UI esta no Diligent agora (a janela principal pertence ao dispositivo)
+  tool::rhi::TextureId lastGpuViewTex{};  // Escopo 02: textura RHI final entregue sem readback quando Zero-Copy esta ativo
+  bool renderViewHasCpuPost_ = false;
+  bool canZeroCopyView(int vi) const {
+    if (!uiGpuActive || apiActive == 0 || softScaling() || renderViewHasCpuPost_) return false;
+    if (showScene && showGame) return false;   // com 2 vistas simultaneas, gpu.out_ e compartilhado: usa fallback seguro
+    if (sceneInfo.sky.enabled && !skyOnGpu_[vi]) return false;
+    return std::getenv("TOOL_DUMP") == nullptr;
+  }
   SDL_Window* mainWindow = nullptr;
   bool windowHadD3d12 = false;            // a janela principal ja recebeu uma swapchain D3D12 (ver applyApi)
   std::function<bool(UiPhase)> uiHook;
@@ -1114,9 +1168,9 @@ struct Editor {
     entry.keep = keep;
     return *entry.mesh;
   }
-  // Malha usada para desenhar: a original perto da camera; alem de simplifyDistance, a versao simplificada.
+  // Malha usada para desenhar: a original perto da camera; alem de simplifyDistance, a versao simplificada (desligada quando EM GPU esta ativo).
   const tool::Mesh& pickMesh(const tool::Mesh& m, tool::Entity e, const tool::Camera& cam) {
-    if (!simplifyFar) return m;
+    if (!simplifyFar || emLive_) return m;
     const tool::Mat4 wm = worldMat(e);
     const float dx = wm.m[3][0] - cam.eye.x, dy = wm.m[3][1] - cam.eye.y, dz = wm.m[3][2] - cam.eye.z;
     const float d = ::editor::settings_model::ClampSimplifyDistance(simplifyDistance);
@@ -1291,7 +1345,9 @@ struct Editor {
     viewOutW = w; viewOutH = h;   // renderScene troca por fsrOutW/H se o FSR 1 entregou a imagem ampliada
     {
       ZoneTimer zt(prof, zone);
+      renderViewHasCpuPost_ = (fx && fx->active());
       out = renderScene(cam, w, h, highlight, vi, gameGridSlot);
+      renderViewHasCpuPost_ = false;
     }
     // Tamanho real do buffer devolvido (o FSR 1 amplia na GPU antes da leitura).
     const int ow = viewOutW, oh = viewOutH;
@@ -1511,6 +1567,7 @@ private:
     // e o GpuRenderer faz scatter, culling por frustum + tamanho + LOD em compute e draw indireto. A vista Scene com isolamento ativo desenha a
     // cena filtrada pela CPU (o EM tem todos os objetos). OpenGL, modo CPU, --gpu-motion e TOOL_EM=0 ficam no caminho da lista da CPU.
     emLive_ = false;
+    updateRegionStreaming(cam.eye);
     if (apiActive != 0) {
       if (!gpuMotion && !emFailed_ && emWantedByUser() && gpu.entityManagerSupported() && !(renderIsolated_ && scene.world().alive(isolatedRoot))) {
         emSyncScene();
@@ -1522,7 +1579,7 @@ private:
         std::array<LayerLodThresholds, kMaxRenderLayers> th{};
         projSettings.renderLayers.fillGpuThresholds(th);
         for (std::size_t li = 0; li < kMaxRenderLayers; ++li) {
-          ecs.layerLod[li][0] = th[li].lod1Dist; ecs.layerLod[li][1] = th[li].lod2Dist; ecs.layerLod[li][2] = th[li].cullDist; ecs.layerLod[li][3] = 0.f;
+          ecs.layerLod[li][0] = th[li].lod1Dist; ecs.layerLod[li][1] = th[li].lod2Dist; ecs.layerLod[li][2] = th[li].cullDist; ecs.layerLod[li][3] = th[li].dissolveHighDist;
         }
         gpu.setEntityCullSettings(ecs);
         gpu.setEntityManager(emStore_.get());
@@ -1736,7 +1793,7 @@ private:
             if ((scene.world().has<Inactive>(e) || hiddenInView(e))) return;
             drawEntity(e, mr);
           });
-          drawChunks(gpu);
+          if (!emLive_) drawChunks(gpu);
         }
         submitFx(cam);   // particulas v2: quads do frame, desenhados pelo passe de particulas do GpuRenderer
         // Skybox na GPU (passe de tela cheia no GpuRenderer). Se o backend nao tem o passe, renderView aplica o da CPU.
@@ -1750,6 +1807,7 @@ private:
           skyOnGpu_[vi] = gpu.drawSkybox(sd);
         }
         gpu.setBloom(sceneInfo.render.lighting.bloom, sceneInfo.render.lighting.bloomThreshold, sceneInfo.render.lighting.bloomStrength);
+        gpu.setAerialFog(sceneInfo.render.aerialFog);
         gpu.end();
         if (emLive_) {
           if (gpu.entityManagerFailed()) {   // a GPU nao conseguiu sincronizar o EM: este quadro saiu sem os objetos dele; volta ao caminho da CPU
@@ -1769,6 +1827,17 @@ private:
         viewStats.backendSubmitCount = deviceStats.submitCount;
         viewStats.backendFlushCount = deviceStats.flushCount;
         renderFrameStats.views[static_cast<std::size_t>(vi)] = viewStats;
+        lastGpuViewTex = {};
+        if (canZeroCopyView(vi) && !gpu.outputTexture().isNull()) {
+          // Escopo 02 (Zero-Copy Viewport): entrega a textura RHI direto para a UI Diligent, pulando readbackAsync e upload CPU.
+          if (tool::debug().count(tool::Severity::Error) > errBefore) {
+            if (++gpuBadFrames >= 5) { applyApi(0); apiStatus = "Software (CPU) - the GPU reported errors in several frames in a row (see Console)"; gpuBadFrames = 0; }
+          } else gpuBadFrames = 0;
+          prof.counters.tris += tris; prof.counters.draws += draws; prof.counters.shadowCasters += casters;
+          viewOutW = ow; viewOutH = oh;
+          lastGpuViewTex = gpu.outputTexture();
+          return nullptr;
+        }
         tool::u32 rw = 0, rh = 0;
         // Leitura sem esperar a GPU: o quadro lido pode ser de 1 ou 2 quadros atras (ver readTextureAsync).
         int rd = 0;

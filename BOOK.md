@@ -1,0 +1,91 @@
+# Project Book — ToolEngine
+
+- **LAST_ID:** `#33`
+- **Repositório Público (GitHub):** Privado / Local (workspace `My game engine - TOOL ENGINE - EXPERIMENTAL`)
+- **Arquitetura Base:** ECS SoA com gerações + EntityManager GPU-Driven (Vulkan/D3D12) + Light Prism (CSM/Point/Spot/SSAO/Bloom) + Newtoon Physics (BVH4 + Graph Coloring) + SpriteUI 100% nativo (sem ImGui).
+- **Benchmark:** Minecraft (Chunks + Greedy Meshing) + Unreal Engine 5 (World Partition + HLOD + Nanite-style GPU Culling) + Decima Engine / Kojima (Hi-Z GPU Occlusion + Aerial Perspective / Height Fog).
+- **Documentação Complementar:** `Engine Book.docx` (23 capítulos + 12 diagramas PNG), `docs/planos/novas_tecnicas.md`, `docs/planos/SHADERS_E_MATERIAIS.md`, `docs/referencia/CHANGELOG.md`.
+
+---
+
+## Pistas de Contexto Atuais (Breadcrumbs)
+- **Escopo Ativo:** Escopo 06 — Live Shader Editor + Compilação em background + Biblioteca de Shaders Básicos (`docs/planos/SHADERS_E_MATERIAIS.md`).
+- **Onde olhar primeiro:** `apps/editor/components.hpp#31`, `apps/editor/editor_play.hpp#32`, `apps/editor/inspector_panel.hpp#33`, `docs/planos/SHADERS_E_MATERIAIS.md`.
+
+---
+
+## Índice Arquitetural Ativo
+- `engine/render/include/tool/render/entity_manager.hpp#1` — Dono SoA denso dos proxies opacos (`kEmMaxLods = 3`, `InstanceGPU` 160 B).
+  - `#1 > EntityManager::registerMesh#2` — Gera LOD0/1/2 (`SimplifyMesh`) em `EmMeshRecord::combined`.
+- `engine/render/include/tool/render/gpu_scene.hpp#3` — Espelho persistente na GPU + compute culling/scatter (`entity_cull.hlsl`).
+  - `#3 > GpuScene::uploadMeshes#4` — Mega-Buffer Unificado (`megaVb_`, `megaIb_`) com sub-alocador incremental (`updateBufferRange`).
+  - `#3 > GpuScene::cull#5` — Dispatch 2D em `EmCullCS` (suporta >4M instâncias; lê `EmCullCB` 1184 B).
+- `assets/shaders/hlsl/entity_cull.hlsl#6` — `EmScatterFullCS`, `EmScatterXformCS`, `EmResetCS`, `EmCullCS` (LOD Dissolve por simplificação de faces, sem apagar objetos).
+- `engine/render/include/tool/render/gpu_renderer.hpp#7` — Pipeline PBR/CSM/Point/SSAO/Bloom(Karis+IGN)/Hi-Z/EM sobre Diligent RHI.
+  - `#7 > GpuRenderer::recordEmDraws#8` — Bind único de `megaVertex()`/`megaIndex()` por passe; suporta Opaque, Prepass, CSM e PointShadow.
+  - `#7 > GpuRenderer::outputTexture#9` — Expõe `out_` para Zero-Copy Viewport na UI Diligent.
+- `engine/rhi_diligent/src/diligent_device.cpp#10` — Backend Diligent (Vulkan/D3D12/D3D11/OpenGL).
+  - `#10 > readTextureAsync#11` — Anel de 2 staging textures (`kAsyncRing = 2`) evitando descarte de 1 a cada 2 quadros.
+  - `#10 > transitionAfterCopy#12` — Transição imediata `COPY_DEST -> VERTEX/INDEX` fora de RenderPass (segurança Vulkan).
+- `apps/editor/ui_gpu_sink.hpp#13` + `apps/editor/ui_gpu_backend.hpp#14` — Backend de UI no Diligent; `attachExternalTexture#15` permite Zero-Copy Viewport.
+- `apps/editor/editor_state.hpp#16` — Estado central do editor, `ViewTex::attachGpu#17`, `canZeroCopyView#18`, `sceneGameMode#19`.
+- `apps/editor/render_layers.hpp#20` — RenderLayers por projeto (`Default` id 0..63), `CameraComp::layerMask` e LOD Dissolve por camada.
+- `apps/editor/view_overlays.hpp#21` — Overlays 2D; `buildPhysics` agrupa colisores estáticos em células `8×8×8 m` com culling.
+- `apps/editor/assets_spriteui.hpp#22` — Painel Assets com menu de contexto (botão direito: Open, Rename, Duplicate, Copy path, Delete).
+- `apps/editor/voxel.hpp#23` — 2D Greedy Meshing (`buildChunkMeshes`, redução de até 256× em superfícies planas) + geração multi-chunk de montanhas (`fillMountainTerrain`).
+- `apps/editor/em_sync.hpp#24` — Sincronização de `VoxelChunk` -> `EntityManager` (`emChunks_`) + Region Streaming 16×16 m (`updateRegionStreaming#25`) para `MeshRenderer` e `VoxelChunk`.
+- `apps/editor/ecs_test.hpp#26` — `startChunkTest` gera `VoxelChunk`s reais com Greedy Meshing, `EntityManager` GPU/LOD e colisores de coluna mesclados (`pushVoxelChunkPhysics`).
+- `engine/math/include/tool/math/math.hpp#27` — `Mat4::perspectiveReversedZ` e `Mat4::orthoReversedZ` (near `1.0` -> far `0.0`, precisão `float32` em 10–20 km).
+- `engine/rhi/include/tool/rhi/rhi.hpp#28` — `PipelineDesc::depthReverse` (`COMPARISON_FUNC_GREATER_EQUAL`) e `ICommandList::begin(..., clearDepthVal)`.
+- `assets/shaders/hlsl/pbr.hlsl#29` — `FrameBuffer` (176 B) + Height Fog / Aerial Perspective exponencial com espalhamento solar (sem UBO extra no PS: 8 UBOs preservados).
+- `engine/render/include/tool/render/postfx.hpp#30` — `AerialFogSettings` compartilhado entre `GpuRenderer` e `RenderSettings` (JSON + UI em `Settings > Lighting`).
+- `apps/editor/components.hpp#31` — `SolidBodyComp` leve (16 B, < 1/3 de `PhysicsComp`) com persistência JSON (`"solidBody"`).
+- `apps/editor/editor_play.hpp#32` — `SolidBodyComp` registrado direto na BVH4 estática da Newtoon (`inverseMass = 0`, sem simulação dinâmica) + `pushRuntimeBody`.
+- `apps/editor/inspector_panel.hpp#33` — Seção `SolidBody (Static Rigid)` + recurso `SolidBody` em `+ Add Resource` + status ao vivo do `EntityManager` (proxies, grupos GPU, chunks e áreas carregadas/descarregadas).
+
+---
+
+## Histórico de Escopos
+
+### Escopo 01 — Mega-Buffer Unificado + Sub-Alocador Incremental [CONCLUÍDO]
+- **Rota de Utilização:** `Registrar malhas no EntityManager -> Concatenar em 1 VB + 1 IB globais -> Sub-alocar novas malhas via updateBufferRange -> Bind único de VB/IB por passe`.
+- **Critérios de Aceitação:**
+  - [x] `megaVb_`/`megaIb_` com sub-alocador incremental em `gpu_scene.hpp#4`.
+  - [x] Bind único em `recordEmDraws#8` e `runEmGpuOcclusion`.
+  - [x] `test ecs: 10000` em 1280×720 Vulkan rodando 260 quadros em 1,06s (~245 FPS), 0 erros.
+- **Decisões / O que Evitar:**
+  - **Evitar ligar buffer `StorageRW` (`VisIdx`) no slot 1 de Vertex Buffer `PER_INSTANCE` em Vulkan AMD (RX 6500 XT):** causou travamento do driver (TDR em `vkWaitForFences`) ao redimensionar `VisIdx` no quadro 4. Manter `VisIdx` como SRV (`StructuredBuffer<uint>`) até migrar para `SV_DrawID` / `VK_KHR_shader_draw_parameters` nativo ou buffer dedicado.
+
+### Escopo 02 — Zero-Copy Viewport no Diligent UI (`UiGpuSink`) [CONCLUÍDO]
+- **Rota de Utilização:** `GpuRenderer renderiza out_ -> ViewTex::attachGpu anexa TextureId direto no UiGpuBackend -> UI desenha sem readbackAsync nem upload CPU`.
+- **Critérios de Aceitação:**
+  - [x] `attachExternalTexture#15` / `updateExternalTexture` em `ui_gpu_sink.hpp#13` e `ui_gpu_backend.hpp#14` com flag `owned = false`.
+  - [x] `canZeroCopyView#18` ativa automaticamente quando UI GPU está ligada e apenas 1 vista 3D renderiza no quadro (mantendo fallback seguro quando Scene e Game renderizam simultaneamente no mesmo `out_`).
+
+### Escopo 04 — Chunk Greedy Meshing + Chunks no `EntityManager` (LOD/GPU/Streaming) [CONCLUÍDO]
+- **Rota de Utilização:** `VoxelChunk -> buildChunkMeshes (2D Greedy Meshing por fatia) -> emSyncScene (emChunks_ registra em EntityManager -> Mega-Buffer + LOD0/LOD1/LOD2 + Hi-Z + CSM GPU) -> updateRegionStreaming (carrega/descarrega chunks por região)`.
+- **Critérios de Aceitação:**
+  - [x] 2D Greedy Meshing em `voxel.hpp#23` (chunk sólido `16³` cai de 1.536 para 6 quads — 256× menos triângulos; `meshRevision` monotônico para invalidar o `EntityManager` quando vizinhos mudam).
+  - [x] `VoxelChunk` roteado pelo `EntityManager` em `em_sync.hpp#24` (`if (!emLive_) drawChunks(gpu)` mantém fallback seguro para CPU/OpenGL/`TOOL_EM=0`), herdando Mega-Buffer, Hi-Z Occlusion, CSM GPU, RenderLayers e LOD0/1/2 automático (`SimplifyMesh`).
+  - [x] `updateRegionStreaming#25` também carrega/descarrega `VoxelChunk`s por região (estilo Minecraft).
+  - [x] `test chunk: N` (`ecs_test.hpp#26`) cria `VoxelChunk`s reais com colunas físicas estáticas mescladas (`pushVoxelChunkPhysics`), eliminando explosão de RAM e draw calls.
+  - [x] Suites completas passando em Vulkan (`tool_tests` 262/262, `tool_physics_tests` 60/60, `ToolEditor --selftest --api vulkan` 395/395).
+
+### Escopo 03 — Reversed-Z (`D32F`, clear `0.0`, `GREATER_EQUAL`) + Height Fog / Aerial Perspective [CONCLUÍDO]
+- **Rota de Utilização:** `Camera::projection(..., reversedZ) -> FrameCB (176 B) -> Pipelines com depthReverse=true (GREATER_EQUAL) + clearDepth=0.0 -> pbr.hlsl aplica Height Fog exponencial + espalhamento solar`.
+- **Critérios de Aceitação:**
+  - [x] `Mat4::perspectiveReversedZ` / `Mat4::orthoReversedZ` em `math.hpp#27` (near → `1.0`, far 20 km → `0.0`, separação garantida a 10 km em `float32`).
+  - [x] `PipelineDesc::depthReverse` e `begin(..., clearDepthVal)` em `rhi.hpp#28` / `diligent_device.cpp#10` aplicados nos passes de câmera principal (Vulkan/D3D12/D3D11), preservando `LESS_EQUAL` nos mapas de sombra (CSM/Point) e compatibilidade OpenGL/SoftRenderer.
+  - [x] `AerialFogSettings#30` com persistência JSON, controles em `Settings > Lighting` e shader `pbr.hlsl#29` mantendo 8 UBOs no Vulkan.
+  - [x] Suites completas passando em Vulkan (`tool_tests` 262/262, `tool_physics_tests` 60/60, `ToolEditor --selftest --api vulkan` 399/399).
+
+### Escopo 05 — `SolidBody` Leve + Visibilidade Universal do `EntityManager` [CONCLUÍDO]
+- **Rota de Utilização:** `Entidade com SolidBodyComp -> startPhysics / pushRuntimeBody -> Newtoon BVH4 estática (inverseMass=0) + view_overlays agrupados 8×8×8 m | EntityManager intercepta toda cena (MeshRenderer + VoxelChunk) -> grupos GPU + áreas de streaming`.
+- **Critérios de Aceitação:**
+  - [x] `SolidBodyComp#31` com footprint < 50% de `PhysicsComp`, save/load JSON, duplicação e Play/Stop.
+  - [x] Colisão real de esfera dinâmica sobre piso `SolidBody` validada no selftest Vulkan (`402/402`).
+  - [x] `view_overlays.hpp#21` agrupa colisores `SolidBody` densos em células `8×8×8 m`.
+  - [x] Inspector exibe status ao vivo do `EntityManager` (`proxies`, `GPU groups`, `chunks`, `Areas: loaded/unloaded`).
+
+### Próximos Escopos na Fila
+- **Escopo 06:** Live Shader Editor + Compilação em background + Biblioteca de Shaders Básicos (`docs/planos/SHADERS_E_MATERIAIS.md`).

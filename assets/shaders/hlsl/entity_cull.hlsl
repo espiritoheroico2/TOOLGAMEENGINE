@@ -106,11 +106,12 @@ void EmCullCS(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
     if (shadowMode && px < max(Params.y, 1.5)) return; // sombra: pula casters sub-pixel (< 1.5 px na tela)
     if (px < Params.w && g.info.z > 2u) lod = 2u;
     else if (px < Params.z && g.info.z > 1u) lod = 1u;
-    // LOD Dissolve por distancia da RenderLayer (Entity Manager): dissolve >= 99% descarta; >= 50% LOD2; >= 20% LOD1.
+    // LOD Dissolve por distancia da RenderLayer (Entity Manager): simplifica faces (LOD0 -> LOD1 -> LOD2) sem apagar o objeto.
     float4 ll = LayerLod[lid];
-    if (camDist >= ll.z) return;
-    if (camDist >= ll.y && g.info.z > 2u) lod = max(lod, 2u);
-    else if (camDist >= ll.x && g.info.z > 1u) lod = max(lod, 1u);
+    if (g.info.z > 1u) {
+      if (camDist >= ll.y && g.info.z > 2u) lod = max(lod, 2u);
+      else if (camDist >= ll.x) lod = max(lod, 1u);
+    }
     if (shadowMode && g.info.z > 1u) lod = min(lod + 1u, g.info.z - 1u); // sombra: desloca 1 nivel de LOD (PCF suaviza)
   }
   uint slot = 0u;

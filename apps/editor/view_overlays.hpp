@@ -28,7 +28,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 namespace editor::view_overlays {
@@ -402,23 +404,86 @@ inline void buildSceneIcons(Editor& ed, const vm::Projection& proj, view::ShapeL
 
 // Colisores: esfera = tres circulos, caixa = doze arestas. Cor pelo tipo de corpo (ou gatilho).
 // Desenha se (drawColliders global) OU (PhysicsComp::showCollider do objeto). onlyPerObject: ignora o global.
+// Otimizacao para cenas densas (test chunk / test ecsf):
+//   - colisores estaticos (body == 0) acima de 64 corpos sao agrupados por celula 8x8x8 m em 1 AABB por grupo;
+//   - colisores individuais respeitam culling de distancia/tela e limite de 512 por quadro para nunca travar a UI.
 inline void buildPhysics(Editor& ed, const vm::Projection& proj, view::ShapeList& out, bool onlyPerObject = false) {
   const bool drawAll = ed.sceneInfo.physics.drawColliders && !onlyPerObject;
   tool::World& w = ed.scene.world();
-  w.each<PhysicsComp, Transform>([&](tool::Entity e, PhysicsComp& p, Transform& t) {
-    if (!drawAll && !p.showCollider) return;   // filtro: global ligado ou toggle proprio do componente
+  const std::size_t totalPhys = w.storageCount<PhysicsComp>() + w.storageCount<SolidBodyComp>();
+  if (totalPhys == 0) return;
+  const bool groupStatic = drawAll && totalPhys > 64;
+  constexpr float kCellSize = 8.f;
+  constexpr int kMaxIndividual = 512;
+  const float maxDistSq = totalPhys > 512 ? (60.f * 60.f) : (250.f * 250.f);
+  const tool::Vec3 eye = ed.sceneCamera().eye;
+
+  struct GroupBox { float minX, minY, minZ, maxX, maxY, maxZ; };
+  std::unordered_map<std::uint64_t, GroupBox> staticGroups;
+  if (groupStatic) staticGroups.reserve(std::min<std::size_t>(totalPhys / 8 + 16, 2048));
+
+  auto packCell = [](int cx, int cy, int cz) -> std::uint64_t {
+    const std::uint64_t ux = static_cast<std::uint64_t>(cx + 0x100000) & 0x1FFFFFull;
+    const std::uint64_t uy = static_cast<std::uint64_t>(cy + 0x100000) & 0x1FFFFFull;
+    const std::uint64_t uz = static_cast<std::uint64_t>(cz + 0x100000) & 0x1FFFFFull;
+    return (ux << 42) | (uy << 21) | uz;
+  };
+  auto drawAabb = [&](float x0, float y0, float z0, float x1, float y1, float z1, view::Color col) {
+    const tool::Vec3 corner[8] = {
+      {x0, y0, z0}, {x1, y0, z0}, {x0, y1, z0}, {x1, y1, z0},
+      {x0, y0, z1}, {x1, y0, z1}, {x0, y1, z1}, {x1, y1, z1}
+    };
+    for (int i = 0; i < 8; ++i)
+      for (int b = 0; b < 3; ++b)
+        if (!(i & (1 << b))) axisSeg(proj, corner[i], corner[i | (1 << b)], col, 1.f, out);
+  };
+
+  int drawnIndividual = 0;
+  auto emitCollider = [&](tool::Entity e, const Transform& t, int bodyType, bool isTrigger, bool showCol) {
+    if (!drawAll && !showCol) return;   // filtro: global ligado ou toggle proprio do componente
+    if (w.has<Inactive>(e)) return;
+    const bool isSelected = (e == ed.selected);
+    const tool::Vec3 wp = ed.worldPos(e);
+    const float dx = wp.x - eye.x, dy = wp.y - eye.y, dz = wp.z - eye.z;
+    const float distSq = dx * dx + dy * dy + dz * dz;
+    if (!isSelected && !showCol && distSq > maxDistSq) return;
+
+    // Agrupa colisores estaticos (PhysicsComp body==0 ou SolidBodyComp) em 1 AABB por celula 8x8x8 m.
+    if (groupStatic && bodyType == 0 && !isTrigger && !isSelected && !showCol) {
+      const float hx = 0.5f * std::fabs(t.scale[0]), hy = 0.5f * std::fabs(t.scale[1]), hz = 0.5f * std::fabs(t.scale[2]);
+      const int cx = static_cast<int>(std::floor(wp.x / kCellSize));
+      const int cy = static_cast<int>(std::floor(wp.y / kCellSize));
+      const int cz = static_cast<int>(std::floor(wp.z / kCellSize));
+      const std::uint64_t key = packCell(cx, cy, cz);
+      auto it = staticGroups.find(key);
+      if (it == staticGroups.end()) {
+        staticGroups.emplace(key, GroupBox{wp.x - hx, wp.y - hy, wp.z - hz, wp.x + hx, wp.y + hy, wp.z + hz});
+      } else {
+        GroupBox& g = it->second;
+        g.minX = std::min(g.minX, wp.x - hx); g.minY = std::min(g.minY, wp.y - hy); g.minZ = std::min(g.minZ, wp.z - hz);
+        g.maxX = std::max(g.maxX, wp.x + hx); g.maxY = std::max(g.maxY, wp.y + hy); g.maxZ = std::max(g.maxZ, wp.z + hz);
+      }
+      return;
+    }
+
+    if (!isSelected && !showCol && drawnIndividual >= kMaxIndividual) return;
+    vm::Pixel sp{};
+    if (!isSelected && !proj.point(wp, sp)) return;   // atras da camera: nao desenha
+    ++drawnIndividual;
+
     const Newtoon::Collider c = ed.colliderFor(e);
     const Newtoon::Mat3 R = eulerToQuat(t.rot).ToMat3();
     const Newtoon::Vec3 off = R * c.offset;
-    const tool::Vec3 ctr{t.pos[0] + off.x, t.pos[1] + off.y, t.pos[2] + off.z};
-    const view::Color col = p.trigger ? view::Rgba(230, 90, 230, 200) : p.body == 0 ? view::Rgba(90, 160, 255, 170) : p.body == 2 ? view::Rgba(255, 210, 80, 200) : view::Rgba(110, 230, 120, 190);
+    const tool::Vec3 ctr{wp.x + off.x, wp.y + off.y, wp.z + off.z};
+    const view::Color col = isTrigger ? view::Rgba(230, 90, 230, 200) : bodyType == 0 ? view::Rgba(90, 160, 255, 170) : bodyType == 2 ? view::Rgba(255, 210, 80, 200) : view::Rgba(110, 230, 120, 190);
     if (c.type == Newtoon::ShapeType::Sphere) {
       const tool::Vec3 ax[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+      const int segs = totalPhys > 128 ? 12 : 24;
       for (int a = 0; a < 3; ++a) {
         const tool::Vec3 u = ax[(a + 1) % 3], q = ax[(a + 2) % 3];
         tool::Vec3 prev = ctr + u * c.radius;
-        for (int s = 1; s <= 24; ++s) {
-          const float an = static_cast<float>(s) * 6.2831853f / 24.f;
+        for (int s = 1; s <= segs; ++s) {
+          const float an = static_cast<float>(s) * 6.2831853f / static_cast<float>(segs);
           const tool::Vec3 cur = ctr + u * (std::cos(an) * c.radius) + q * (std::sin(an) * c.radius);
           axisSeg(proj, prev, cur, col, 1.f, out);
           prev = cur;
@@ -437,7 +502,22 @@ inline void buildPhysics(Editor& ed, const vm::Projection& proj, view::ShapeList
         if (!(i & (1 << b))) axisSeg(proj, corner[i], corner[i | (1 << b)], col, 1.f, out);
       }
     }
+  };
+  w.each<PhysicsComp, Transform>([&](tool::Entity e, PhysicsComp& p, Transform& t) {
+    emitCollider(e, t, p.body, p.trigger, p.showCollider);
   });
+  w.each<SolidBodyComp, Transform>([&](tool::Entity e, SolidBodyComp& sb, Transform& t) {
+    if (w.has<PhysicsComp>(e)) return;
+    emitCollider(e, t, 0, sb.trigger, sb.showCollider);
+  });
+
+  if (!staticGroups.empty()) {
+    const view::Color gcol = view::Rgba(90, 185, 255, 190);
+    for (const auto& kv : staticGroups) {
+      const GroupBox& g = kv.second;
+      drawAabb(g.minX, g.minY, g.minZ, g.maxX, g.maxY, g.maxZ, gcol);
+    }
+  }
 }
 
 }  // namespace editor::view_overlays

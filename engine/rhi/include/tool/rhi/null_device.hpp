@@ -111,7 +111,7 @@ private:
     // Liga a lista ao dispositivo que a criou.
     explicit Cmd(NullDevice& d) : d_(d) {}
     // Abre a lista. Valida alvo e profundidade. begin() dentro de begin() gera erro.
-    void begin(TextureId t, TextureId depth, f32, f32, f32, f32) override {
+    void begin(TextureId t, TextureId depth, f32, f32, f32, f32, f32 = 1.f) override {
       if (open_) d_.err("begin() dentro de begin()");
       open_ = true;
       if (!d_.valid(t, Kind::Texture)) d_.err("begin() com alvo invalido");

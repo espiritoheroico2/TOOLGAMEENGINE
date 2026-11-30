@@ -1190,23 +1190,29 @@ inline int runSelfTest(const std::string& samplesDir) {
     check(ed.sunRuntime == sun0, "pause: tick does nothing while paused"); ed.stopPlay(); check(!ed.paused, "pause: stopping Play clears the pause");
   }
 
-  { // chunks de blocos: faces visiveis, editar sobe a revisao, cache refeito, ida e volta na cena
+  { // chunks de blocos: Greedy Meshing 2D, editar sobe a revisao, cache refeito, EntityManager + LOD, ida e volta na cena
     VoxelChunk full; for (auto& b : full.blocks) b = 1;
     ChunkMeshes cmFull; buildChunkMeshes(full, cmFull);
-    check(cmFull.faces == 6 * 16 * 16 && cmFull.byType[1].idx.size() == static_cast<size_t>(6 * 16 * 16 * 6), "voxel: a solid 16^3 chunk exposes only its outer faces (1536)");
+    check(cmFull.faces == 6 && cmFull.byType[1].idx.size() == 36, "voxel: Greedy Meshing merges a solid 16^3 chunk into 6 outer quads (256x reduction)");
     VoxelChunk one; one.blocks[VoxelChunk::index(5, 5, 5)] = 2;
     ChunkMeshes cmOne; buildChunkMeshes(one, cmOne);
     check(cmOne.faces == 6 && cmOne.byType[2].pos.size() == 24, "voxel: a single block has 6 faces");
     VoxelChunk two; two.blocks[VoxelChunk::index(5, 5, 5)] = 2; two.blocks[VoxelChunk::index(6, 5, 5)] = 2;
     ChunkMeshes cmTwo; buildChunkMeshes(two, cmTwo);
-    check(cmTwo.faces == 10, "voxel: two touching blocks hide the face between them (10 faces)");
+    check(cmTwo.faces == 6, "voxel: Greedy Meshing merges two touching same-type blocks into 6 quads");
+    VoxelChunk diff; diff.blocks[VoxelChunk::index(5, 5, 5)] = 2; diff.blocks[VoxelChunk::index(6, 5, 5)] = 3;
+    ChunkMeshes cmDiff; buildChunkMeshes(diff, cmDiff);
+    check(cmDiff.faces == 10, "voxel: two touching blocks of different types hide internal face and stay separate (10 faces)");
     VoxelChunk rt; fillTerrain(rt, 2, -1);
     const unsigned r0 = rt.revision;
     check(setBlock(rt, 0, 15, 0, 4) && rt.revision == r0 + 1 && !setBlock(rt, 0, 15, 0, 4), "voxel: an edit bumps the revision once; the same value changes nothing");
     check(!setBlock(rt, 16, 0, 0, 1) && !setBlock(rt, 0, 0, 0, kBlockTypes), "voxel: out-of-range edits are refused");
     const tool::Entity ve = ed.scene.world().create();
+    ed.scene.world().add<Transform>(ve, Transform{});
     ed.scene.world().add<VoxelChunk>(ve, rt);
     check(ed.chunkMeshesOf(ve, rt).revision == rt.revision, "voxel: the mesh cache follows the chunk revision");
+    ed.emSyncScene();
+    check(ed.emStore_ && ed.emChunks_.find(ve.index) != ed.emChunks_.end(), "voxel: VoxelChunk registers proxies into EntityManager (GPU-driven + LOD)");
     VoxelChunk* live = ed.scene.world().get<VoxelChunk>(ve);
     setBlock(*live, 1, 15, 1, 6);
     check(ed.chunkMeshesOf(ve, *live).revision == live->revision, "voxel: the cache is rebuilt after an edit");
@@ -1487,6 +1493,111 @@ inline int runSelfTest(const std::string& samplesDir) {
         for (int y = 0; y < kChunkSize; ++y) if (mc.at(x, y, z) != 0) maxH = std::max(maxH, y);
       }
     check(baseSolid && maxH >= 3, "test chunk: mountain terrain guarantees base ground layer y=0 and multi-layer elevation");
+  }
+  // Presets graficos globais (Ultra Low..Ultimate): altera sombras/SSAO/bloom/luzes sem tocar em RT nem FSR; LOD dissolveHighDist
+  {
+    RenderSettings rs;
+    rs.lighting.rayTracing = true; rs.lighting.rtAo = true;
+    rs.fsr1 = true; rs.fsr4 = false; rs.fsrQuality = 2; rs.fsrSharpness = 0.75f;
+    float sc = 1.f; bool scSet = false; int aa = 0;
+    applyGraphicsPreset(0, rs, sc, scSet, aa); // Ultra Low
+    check(!rs.lighting.shadows && !rs.lighting.ssao && !rs.lighting.bloom && aa == 0,
+          "graphics presets: Ultra Low disables shadows, SSAO, bloom and AA");
+    check(rs.lighting.rayTracing && rs.lighting.rtAo && rs.fsr1 && rs.fsrQuality == 2 && std::fabs(rs.fsrSharpness - 0.75f) < 1e-4f && !scSet,
+          "graphics presets: preserves Ray Tracing, FSR flags and scale when FSR is active");
+    rs.fsr1 = false;
+    applyGraphicsPreset(5, rs, sc, scSet, aa); // Ultimate
+    check(rs.lighting.shadows && rs.lighting.csmCascades == 4 && rs.lighting.shadowMapResolution == 4096 && rs.lighting.ssao && rs.lighting.bloom && aa == 1 && scSet && sc == 1.f,
+          "graphics presets: Ultimate sets 4 cascades, 4096 shadows, SSAO, bloom, FXAA and 100% scale");
+    RenderLayerRegistry rl;
+    const LayerLodThresholds th = rl.thresholdsFor(0);
+    check(th.lod1Dist == 50.f && th.lod2Dist == 70.f && th.dissolveHighDist == 90.f,
+          "render layers: default stops map to lod1=50m, lod2=70m and dissolveHigh=90m");
+  }
+  // EntityManager Region Streaming (carregar/descarregar objetos por regiao 16x16 m com histerese)
+  {
+    tool::Entity emObj = ed.findByName("Entity Manager");
+    if (!ed.scene.world().alive(emObj)) { emObj = ed.make("Entity Manager"); ed.scene.world().add<EntityManagerTag>(emObj, EntityManagerTag{}); }
+    EntityManagerTag* tag = ed.scene.world().get<EntityManagerTag>(emObj);
+    const EntityManagerTag savedTag = *tag;
+    tool::Entity nearE = ed.make("StreamNear"), farE = ed.make("StreamFar");
+    ed.scene.world().add<MeshRenderer>(nearE, MeshRenderer{});
+    ed.scene.world().add<MeshRenderer>(farE, MeshRenderer{});
+    ed.scene.world().get<Transform>(nearE)->pos[0] = 5.f;
+    ed.scene.world().get<Transform>(farE)->pos[0] = 150.f;
+    tag->streamingEnabled = true; tag->regionSize = 16.f; tag->loadRadius = 40.f; tag->unloadRadius = 60.f;
+    ed.updateRegionStreaming({0.f, 0.f, 0.f});
+    check(!ed.scene.world().dormantAt(nearE.index) && ed.scene.world().dormantAt(farE.index),
+          "entity manager streaming: keeps near region loaded and unloads far region");
+    ed.updateRegionStreaming({150.f, 0.f, 0.f});
+    check(ed.scene.world().dormantAt(nearE.index) && !ed.scene.world().dormantAt(farE.index),
+          "entity manager streaming: reloads far region and unloads previous region when camera moves");
+    tag->streamingEnabled = false;
+    ed.updateRegionStreaming({150.f, 0.f, 0.f});
+    check(!ed.scene.world().dormantAt(nearE.index) && !ed.scene.world().dormantAt(farE.index),
+          "entity manager streaming: disabling streaming restores all unloaded objects");
+    *tag = savedTag;
+    ed.destroy(nearE); ed.destroy(farE);
+  }
+  // Escopo 03: Reversed-Z (precisao em 10-20 km) e Aerial Perspective / Height Fog (save/load JSON)
+  {
+    const tool::Mat4 pRev = tool::Mat4::perspectiveReversedZ(0.9f, 16.f / 9.f, 0.1f, 20000.f);
+    auto ndcZ = [&](float viewZ) {
+      const float cz = pRev.m[2][2] * viewZ + pRev.m[3][2];
+      const float cw = pRev.m[2][3] * viewZ + pRev.m[3][3];
+      return cz / cw;
+    };
+    const float zNear = ndcZ(-0.1f), zFar = ndcZ(-20000.f);
+    const float z10k = ndcZ(-10000.f), z10k1 = ndcZ(-10001.f);
+    check(std::fabs(zNear - 1.f) < 1e-5f && std::fabs(zFar) < 1e-5f,
+          "reversed-z: perspectiveReversedZ maps near->1.0 and far(20km)->0.0");
+    check(z10k > z10k1 && (z10k - z10k1) > 1e-10f,
+          "reversed-z: maintains float32 depth separation at 10km (no z-fighting)");
+    const tool::Mat4 oRev = tool::Mat4::orthoReversedZ(-10.f, 10.f, -10.f, 10.f, 0.1f, 1000.f);
+    check(std::fabs((oRev.m[2][2] * -0.1f + oRev.m[3][2]) - 1.f) < 1e-5f &&
+          std::fabs(oRev.m[2][2] * -1000.f + oRev.m[3][2]) < 1e-5f,
+          "reversed-z: orthoReversedZ maps near->1.0 and far->0.0");
+    RenderSettings afRs;
+    afRs.aerialFog.enabled = true;
+    afRs.aerialFog.color = {0.4f, 0.6f, 0.85f};
+    afRs.aerialFog.density = 0.0012f;
+    afRs.aerialFog.startDist = 50.f;
+    afRs.aerialFog.heightBase = 10.f;
+    afRs.aerialFog.heightFalloff = 0.02f;
+    afRs.aerialFog.maxOpacity = 0.9f;
+    const RenderSettings afBack = loadRenderSettings(saveRenderSettings(afRs));
+    check(afBack.aerialFog.enabled && std::fabs(afBack.aerialFog.density - 0.0012f) < 1e-6f &&
+          std::fabs(afBack.aerialFog.startDist - 50.f) < 1e-3f && std::fabs(afBack.aerialFog.heightBase - 10.f) < 1e-3f &&
+          std::fabs(afBack.aerialFog.heightFalloff - 0.02f) < 1e-5f && std::fabs(afBack.aerialFog.maxOpacity - 0.9f) < 1e-4f,
+          "aerial fog: Height Fog / Aerial Perspective settings survive JSON save/load");
+  }
+  // Escopo 05: SolidBody leve (tamanho menor que PhysicsComp, save/load JSON, colisao real contra corpo dinamico)
+  {
+    check(sizeof(SolidBodyComp) < sizeof(PhysicsComp) / 2,
+          "solidbody: SolidBodyComp is less than half the memory footprint of PhysicsComp");
+    tool::Entity floorE = ed.makeMesh("SolidFloor", 0, 0.f, 0.f, 0.f);
+    ed.scene.world().get<Transform>(floorE)->scale[0] = 10.f;
+    ed.scene.world().get<Transform>(floorE)->scale[2] = 10.f;
+    SolidBodyComp sb; sb.collider = 1; sb.friction = 0.7f; sb.bounciness = 0.2f; sb.simplifiedHull = true;
+    ed.scene.world().add<SolidBodyComp>(floorE, sb);
+    const tool::Entity cloneE = loadEntity(ed.scene, saveEntity(ed.scene, floorE));
+    const SolidBodyComp* sbBack = ed.scene.world().alive(cloneE) ? ed.scene.world().get<SolidBodyComp>(cloneE) : nullptr;
+    check(sbBack && sbBack->collider == 1 && std::fabs(sbBack->friction - 0.7f) < 1e-4f &&
+          std::fabs(sbBack->bounciness - 0.2f) < 1e-4f && sbBack->simplifiedHull,
+          "solidbody: SolidBodyComp survives JSON save/load round-trip");
+    if (ed.scene.world().alive(cloneE)) ed.destroy(cloneE);
+
+    tool::Entity ballE = ed.makeMesh("DropBall", 1, 0.f, 2.0f, 0.f);
+    PhysicsComp bp; bp.body = 1; bp.collider = 2; bp.mass = 1.f;
+    ed.scene.world().add<PhysicsComp>(ballE, bp);
+    ed.startPlay();
+    for (int f = 0; f < 90; ++f) ed.tick(1.0 / 60.0);
+    const float ballY = ed.scene.world().get<Transform>(ballE)->pos[1];
+    const float floorY = ed.scene.world().get<Transform>(floorE)->pos[1];
+    ed.stopPlay();
+    check(ballY > 0.5f && ballY < 1.5f && std::fabs(floorY) < 1e-4f,
+          "solidbody: dynamic sphere collides and rests on immovable SolidBody floor");
+    ed.destroy(ballE); ed.destroy(floorE);
   }
 
   fs::remove_all(tmp, ec);

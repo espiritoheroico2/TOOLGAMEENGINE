@@ -18,6 +18,7 @@
 
 #include "i18n.hpp"
 #include "color_popup.hpp"
+#include "drag_number.hpp"
 #include "framed_window.hpp"
 #include "free_values.hpp"
 #include "inspector_model.hpp"
@@ -677,6 +678,7 @@ class SettingsPanel {
         tip(Metrics::kPad, y, textWidth(), Metrics::kRowH,
             v.scaleLocked ? "While FSR is on, the render scale comes from the FSR quality mode. Turn FSR off to use the slider."
                           : "Multiplies the render resolution. Lower is faster, higher is sharper.");
+        scaleBox_ = rectOf(Metrics::kPad + labelW_ + controlW_ - Metrics::kValueW + 4.f, y, Metrics::kValueW - 4.f, Metrics::kRowH);
         drawValueBox(Elm::SliderValueText(scale_), y);
         y += Metrics::kRowH + Metrics::kGap;
         text(Metrics::kPad, y, T("Below 1.0 renders fewer pixels (faster); above 1.0 renders more pixels (sharper, slower)."),
@@ -1164,11 +1166,12 @@ class SettingsPanel {
     [[nodiscard]] bool isFocused(std::size_t i, std::size_t k) const { return focusSection_ == i && focusIndex_ == k; }
 
     // Campo de texto com foco, ou nullptr. Os sliders fixos de Appearance usam a secao kFixedSection.
-    [[nodiscard]] FormSlot* focusedSlot() {
-        if (focusSection_ == kFixedSection) return focusIndex_ < kFixedCount ? &fixed_[focusIndex_] : nullptr;
-        if (focusSection_ == npos || focusIndex_ >= formPool_[focusSection_].size()) return nullptr;
-        return formPool_[focusSection_][focusIndex_].get();
+    [[nodiscard]] FormSlot* slotAt(std::size_t sec, std::size_t idx) {
+        if (sec == kFixedSection) return idx < kFixedCount ? &fixed_[idx] : nullptr;
+        if (sec >= sm::kTabCount || idx >= formPool_[sec].size()) return nullptr;
+        return formPool_[sec][idx].get();
     }
+    [[nodiscard]] FormSlot* focusedSlot() { return slotAt(focusSection_, focusIndex_); }
 
     // Digitar o valor de um slider: o texto vira o valor do Slider (mesmos limites e passo do arraste) e so grava
     // quando o valor muda. Texto invalido nao muda nada.
@@ -1244,17 +1247,66 @@ class SettingsPanel {
         focusText(i, k, s);
     }
 
-    // Ponteiro de um slider (linha generica ou fixo): Down na caixa do valor abre a digitacao; o arraste de sempre
-    // continua na faixa. Devolve true se o slider consumiu o evento.
+    // Ponteiro de um slider (linha generica ou fixo): Down na caixa do valor inicia arraste numerico (arrastar altera o
+    // valor; clique sem arraste abre digitacao); o arraste de sempre continua na faixa.
     bool sliderPointer(std::size_t i, std::size_t k, FormSlot& s, Elm::PointerPhase phase, const SU::Vec2& p) {
         if (s.hidden) return false;   // slider de grupo de cor: quem responde e o seletor
         if (phase == Elm::PointerPhase::Down && !s.slider.states.disabled && contains(s.box, p)) {
-            focusSlider(i, k, s);
+            if (isFocused(i, k)) return true;
+            commitText();
+            const float cur = s.typedHi > s.typedLo ? s.modelValue : s.slider.Value();
+            numDrag_.Press(1u, p.x, cur);
+            dragSection_ = i;
+            dragIndex_ = k;
             return true;
         }
         const Elm::SliderEvents ev = s.slider.OnPointer(event(phase, p, s.slider.border));
         if (ev.valueChanged) sliderChanged(s);
         return ev.pressStarted || ev.valueChanged || ev.pressEnded;
+    }
+
+    // Atualiza o arraste numerico em curso (Move/Up sobre qualquer caixa de valor de slider em Settings).
+    bool handleNumDrag(Elm::PointerPhase phase, float localX) {
+        if (!numDrag_.Pending()) return false;
+        if (phase == Elm::PointerPhase::Move) {
+            const SDL_Keymod mod = SDL_GetModState();
+            const bool sh = (mod & SDL_KMOD_SHIFT) != 0, ct = (mod & SDL_KMOD_CTRL) != 0;
+            if (dragSection_ == kScaleSection) {
+                float nv = 0.f;
+                if (numDrag_.Move(localX, sh, ct, 2, scale_.range.minimum, scale_.range.maximum, nv)) {
+                    if (scale_.SetValue(nv)) pending_.push_back({sc::Field::RenderScale, 0, scale_.Value(), false});
+                }
+                return true;
+            }
+            FormSlot* s = slotAt(dragSection_, dragIndex_);
+            if (!s) { numDrag_.Cancel(); dragSection_ = dragIndex_ = npos; return false; }
+            const float lo = s->typedHi > s->typedLo ? s->typedLo : s->lo;
+            const float hi = s->typedHi > s->typedLo ? s->typedHi : s->hi;
+            const int dec = s->isInt ? 0 : (s->step >= 0.1f ? 1 : 2);
+            float nv = 0.f;
+            if (numDrag_.Move(localX, sh, ct, dec, lo, hi, nv)) {
+                if (s->isInt) nv = std::round(nv);
+                else if (s->step > 0.f) nv = std::clamp(std::round(nv / s->step) * s->step, lo, hi);
+                if (s->typedHi > s->typedLo) {
+                    s->modelValue = nv;
+                    s->slider.SetValue(std::clamp(nv, s->lo, s->hi));
+                    pending_.push_back(sc::Change{s->field, s->index, nv, false});
+                } else if (s->slider.SetValue(nv)) {
+                    sliderChanged(*s);
+                }
+            }
+            return true;
+        }
+        if (phase == Elm::PointerPhase::Up) {
+            const bool wasClick = numDrag_.Release();
+            const std::size_t ds = dragSection_, di = dragIndex_;
+            dragSection_ = dragIndex_ = npos;
+            if (wasClick && ds != kScaleSection) {
+                if (FormSlot* s = slotAt(ds, di)) focusSlider(ds, di, *s);
+            }
+            return true;
+        }
+        return false;
     }
 
     // Foco no campo de texto: o caret vai para o fim e o SDL passa a mandar o texto digitado.
@@ -1506,6 +1558,7 @@ class SettingsPanel {
     // Entrada unica do ponteiro (mover/apertar/soltar): fecha menus, trata abas, secoes, barra de rolagem e conteudo. true = consumiu.
     bool pointer(Elm::PointerPhase phase, float x, float y) {
         if (phase == Elm::PointerPhase::Move) hover_ = {x - rect_.x, y - rect_.y};   // hover: cabecalhos, combos, opcoes
+        if (handleNumDrag(phase, x - rect_.x)) return true;
         if (!inside(x, y)) {
             if (phase == Elm::PointerPhase::Down) {
                 closeAllDropdowns();
@@ -1542,6 +1595,7 @@ class SettingsPanel {
     // So entrega o Up aos controles: nao abre secoes, paletas nem passos, porque o clique nao foi nelas.
     void releasePointer(float x, float y) {
         const SU::Vec2 p{x - rect_.x, y - rect_.y};
+        if (handleNumDrag(Elm::PointerPhase::Up, p.x)) return;
         if (colorPopup_.isOpen()) colorPopup_.pointer(Elm::PointerPhase::Up, p, window_);
         if (appearanceSliderPointer(Elm::PointerPhase::Up, p)) return;
         if (formPointer(Elm::PointerPhase::Up, p)) return;
@@ -1646,6 +1700,13 @@ class SettingsPanel {
             if (radio.valueChanged) pending_.push_back({sc::Field::Api, sb::ReadApiRadio(apis_), 0.f, false});
             applyDropdown(resolution_, phase, p, sc::Field::ResMode);
             if (scaleEnabled_) {   // com o FSR ligado a escala e do FSR: o slider nao recebe o ponteiro
+                if (phase == Elm::PointerPhase::Down && contains(scaleBox_, p)) {
+                    commitText();
+                    numDrag_.Press(1u, p.x, scale_.Value());
+                    dragSection_ = kScaleSection;
+                    dragIndex_ = 0;
+                    return;
+                }
                 const Elm::SliderEvents slide = scale_.OnPointer(event(phase, p, scale_.border));
                 if (slide.valueChanged) pending_.push_back({sc::Field::RenderScale, 0, scale_.Value(), false});
             }
@@ -1792,9 +1853,13 @@ class SettingsPanel {
     // Sliders fixos (Appearance): raios e escala do texto. Cada um tem a caixa do valor digitavel. Ficam fora das
     // secoes de linhas; o foco deles usa a secao kFixedSection.
     static constexpr std::size_t kFixedSection = npos - 1;
+    static constexpr std::size_t kScaleSection = npos - 2;
     static constexpr std::size_t kFixedButtonRadius = 0, kFixedWindowRadius = 1, kFixedTextScale = 2;
     static constexpr std::size_t kFixedCount = 3;
     std::array<FormSlot, kFixedCount> fixed_;
+    SU::Rect scaleBox_{};
+    drag_number::DragNumber numDrag_;
+    std::size_t dragSection_ = npos, dragIndex_ = npos;
     std::array<sui::Box, editor::palette::kBaseCount> baseBtns_{};   // cores-base (botoes)
     sui::Box tokenPrev_{}, tokenNext_{};                             // lista avancada (< e >)
     std::vector<sui::Box> themeRows_;                                // arquivos de tema (clique aplica)

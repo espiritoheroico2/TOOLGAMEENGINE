@@ -259,6 +259,7 @@ struct RenderSettings {
   // medicao) ou "off". Vale so com occlusionCull ligado. Chave ausente = "gpu". Ver docs/planos/34_OCLUSAO_GPU.md.
   std::string occlusionMode = "gpu";
   float drawDistance = 0.f;        // distancia de desenho (0 = usa o Far de cada camera); vale para Scene e Game
+  tool::AerialFogSettings aerialFog; // Height Fog + Aerial Perspective global (espalhamento atmosferico)
   tool::PostFx post;               // vale para todas as cameras; cada camera pode somar/substituir com o seu (postfx.hpp)
   // FSR 1 (AMD, upscale na GPU: EASU + RCAS). So age com "Render scale" abaixo de 1 e API GPU (Vulkan/D3D). Chaves
   // ausentes na cena = estes padroes, entao cenas antigas abrem iguais (FSR desligado).
@@ -289,6 +290,58 @@ inline constexpr float kFsrQualityFactor[5] = {1.3f, 1.5f, 1.7f, 2.0f, 3.0f};
 // escala derivada do modo de qualidade; sem FSR vale o slider de Render scale.
 [[nodiscard]] inline float effectiveRenderScale(const RenderSettings& r, float sliderScale) {
   return (r.fsr1 || r.fsr4) ? fsrRenderScale(r) : sliderScale;
+}
+
+// Presets graficos globais (Settings > Graphics and API): ajusta sombras, luzes, SSAO, bloom, oclusao, AA e escala.
+// Nunca altera Ray Tracing nem FSR.
+inline constexpr int kGraphicsPresetCount = 6;
+inline void applyGraphicsPreset(int preset, RenderSettings& r, float& renderScale, bool& renderScaleSet, int& aaMode) {
+  const int p = std::clamp(preset, 0, kGraphicsPresetCount - 1);
+  auto& L = r.lighting;
+  L.custom = true;
+  r.frustumCull = true;
+  r.occlusionCull = true;
+  r.occlusionMode = "gpu";
+  float targetScale = 1.f;
+  switch (p) {
+    case 0: // Ultra Low
+      L.tier = 0; L.shadows = false; L.csmCascades = 1; L.shadowMapResolution = 512; L.pcfTaps = 1;
+      L.pointShadowLights = 0; L.pointShadowResolution = 128;
+      L.maxPointLights = 4; L.maxSpotLights = 2; L.shadowDistance = 40.f;
+      L.ssao = false; L.ssaoKernel = 8; L.bloom = false; aaMode = 0; targetScale = 0.65f;
+      break;
+    case 1: // Low
+      L.tier = 0; L.shadows = true; L.csmCascades = 1; L.shadowMapResolution = 512; L.pcfTaps = 1;
+      L.pointShadowLights = 0; L.pointShadowResolution = 256;
+      L.maxPointLights = 8; L.maxSpotLights = 4; L.shadowDistance = 60.f;
+      L.ssao = false; L.ssaoKernel = 8; L.bloom = false; aaMode = 0; targetScale = 0.80f;
+      break;
+    case 2: // Standard
+      L.tier = 1; L.shadows = true; L.csmCascades = 2; L.shadowMapResolution = 1024; L.pcfTaps = 4;
+      L.pointShadowLights = 1; L.pointShadowResolution = 256;
+      L.maxPointLights = 16; L.maxSpotLights = 8; L.shadowDistance = 90.f;
+      L.ssao = true; L.ssaoKernel = 8; L.bloom = true; aaMode = 1; targetScale = 1.f;
+      break;
+    case 3: // High
+      L.tier = 2; L.shadows = true; L.csmCascades = 3; L.shadowMapResolution = 2048; L.pcfTaps = 4;
+      L.pointShadowLights = 2; L.pointShadowResolution = 512;
+      L.maxPointLights = 32; L.maxSpotLights = 16; L.shadowDistance = 140.f;
+      L.ssao = true; L.ssaoKernel = 16; L.bloom = true; aaMode = 1; targetScale = 1.f;
+      break;
+    case 4: // Ultra
+      L.tier = 3; L.shadows = true; L.csmCascades = 4; L.shadowMapResolution = 2048; L.pcfTaps = 9;
+      L.pointShadowLights = 4; L.pointShadowResolution = 512;
+      L.maxPointLights = 64; L.maxSpotLights = 32; L.shadowDistance = 200.f;
+      L.ssao = true; L.ssaoKernel = 16; L.bloom = true; aaMode = 1; targetScale = 1.f;
+      break;
+    default: // 5: Ultimate
+      L.tier = 3; L.shadows = true; L.csmCascades = 4; L.shadowMapResolution = 4096; L.pcfTaps = 9;
+      L.pointShadowLights = 8; L.pointShadowResolution = 1024;
+      L.maxPointLights = 128; L.maxSpotLights = 64; L.shadowDistance = 300.f;
+      L.ssao = true; L.ssaoKernel = 32; L.bloom = true; aaMode = 1; targetScale = 1.f;
+      break;
+  }
+  if (!r.fsr1 && !r.fsr4) { renderScale = targetScale; renderScaleSet = true; }
 }
 
 // Fisica do MUNDO desta cena (Settings > Physics). `gravity` vale para todos os corpos, em QUALQUER eixo (x, y ou z);
@@ -422,6 +475,17 @@ inline tool::Json saveRenderSettings(const RenderSettings& r) {
   o.set("fsr1", r.fsr1); o.set("fsrSharpness", static_cast<double>(r.fsrSharpness));
   o.set("fsr4", r.fsr4); o.set("frameGen", r.frameGen); o.set("fsrQuality", r.fsrQuality);
   o.set("fsrCustomScale", static_cast<double>(r.fsrCustomScale));
+  {
+    tool::Json af = tool::Json::object();
+    af.set("enabled", r.aerialFog.enabled);
+    af.set("color", ser::vec(&r.aerialFog.color.x, 3));
+    af.set("density", static_cast<double>(r.aerialFog.density));
+    af.set("startDist", static_cast<double>(r.aerialFog.startDist));
+    af.set("heightBase", static_cast<double>(r.aerialFog.heightBase));
+    af.set("heightFalloff", static_cast<double>(r.aerialFog.heightFalloff));
+    af.set("maxOpacity", static_cast<double>(r.aerialFog.maxOpacity));
+    o.set("aerialFog", std::move(af));
+  }
   return o;
 }
 // Todo valor lido do arquivo e limitado a uma faixa segura (um .scene.json editado a mao nao pode travar o render).
@@ -446,6 +510,18 @@ inline RenderSettings loadRenderSettings(const tool::Json& o) {
   r.fsr4 = ser::flag(o, "fsr4", false); r.frameGen = ser::flag(o, "frameGen", false);
   r.fsrQuality = clampFsrQuality(static_cast<int>(ser::num(o, "fsrQuality", 1.f)));
   r.fsrCustomScale = ser::clampNum(o, "fsrCustomScale", 0.67f, 0.5f, 1.f);
+  if (o.has("aerialFog") && o["aerialFog"].isObject()) {
+    const auto& af = o["aerialFog"];
+    r.aerialFog.enabled = ser::flag(af, "enabled", false);
+    float col[3] = {r.aerialFog.color.x, r.aerialFog.color.y, r.aerialFog.color.z};
+    ser::readVec(af["color"], col, 3);
+    r.aerialFog.color = {std::clamp(col[0], 0.f, 1.f), std::clamp(col[1], 0.f, 1.f), std::clamp(col[2], 0.f, 1.f)};
+    r.aerialFog.density = ser::clampNum(af, "density", 0.0008f, 0.f, 0.05f);
+    r.aerialFog.startDist = ser::clampNum(af, "startDist", 30.f, 0.f, 5000.f);
+    r.aerialFog.heightBase = ser::clampNum(af, "heightBase", 0.f, -1000.f, 2000.f);
+    r.aerialFog.heightFalloff = ser::clampNum(af, "heightFalloff", 0.015f, 0.f, 0.5f);
+    r.aerialFog.maxOpacity = ser::clampNum(af, "maxOpacity", 0.85f, 0.f, 1.f);
+  }
   return r;
 }
 

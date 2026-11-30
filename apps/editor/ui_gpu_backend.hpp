@@ -96,9 +96,24 @@ class UiGpuBackend final : public UiGpuSink {
   void destroyDynamic(std::uint32_t id) override {
     const auto it = dynamic_.find(id);
     if (it == dynamic_.end()) return;
-    pendingDestroy_.push_back(it->second.id);   // so depois do flush: os desenhos gravados ainda podem referenciar a textura
+    if (it->second.owned) pendingDestroy_.push_back(it->second.id);   // so destroi se pertence ao sink (externas pertencem ao GpuRenderer)
     dynamic_.erase(it);
     for (View& v : views_) if (v.dyn == id) v.dyn = 0;
+  }
+  std::uint32_t attachExternalTexture(std::uint64_t packedRhiTex, int w, int h) override {
+    if (!ready_ || w <= 0 || h <= 0) return 0;
+    tool::rhi::TextureId t{static_cast<tool::u32>(packedRhiTex & 0xffffffffull), static_cast<tool::u32>(packedRhiTex >> 32)};
+    if (t.isNull()) return 0;
+    const std::uint32_t id = nextDynamic_++;
+    dynamic_[id] = Tex{t, w, h, true, false};
+    return id;
+  }
+  void updateExternalTexture(std::uint32_t id, std::uint64_t packedRhiTex, int w, int h) override {
+    const auto it = dynamic_.find(id);
+    if (it == dynamic_.end() || it->second.owned) return;
+    tool::rhi::TextureId t{static_cast<tool::u32>(packedRhiTex & 0xffffffffull), static_cast<tool::u32>(packedRhiTex >> 32)};
+    if (t.isNull()) return;
+    it->second.id = t; it->second.w = w; it->second.h = h;
   }
   bool dynamicSize(std::uint32_t id, int& w, int& h) const override {
     const auto it = dynamic_.find(id);
@@ -215,7 +230,7 @@ class UiGpuBackend final : public UiGpuSink {
   };
   static_assert(sizeof(Vtx) == 56, "Vtx deve bater com o layout do pipeline");
   struct Params { float viewport[2]; float padding[2]; };
-  struct Tex { tool::rhi::TextureId id; int w = 0, h = 0; bool linear = true; };
+  struct Tex { tool::rhi::TextureId id; int w = 0, h = 0; bool linear = true; bool owned = true; };
   struct View { std::uint32_t dyn = 0; bool linear = true; };
   struct Scissor {
     std::uint32_t x = 0, y = 0, w = 0, h = 0;
@@ -375,7 +390,7 @@ class UiGpuBackend final : public UiGpuSink {
   void release() {
     endFrame();
     for (auto& [k, t] : slices_) if (!t.id.isNull()) dev_.destroy(t.id);
-    for (auto& [k, t] : dynamic_) if (!t.id.isNull()) dev_.destroy(t.id);
+    for (auto& [k, t] : dynamic_) if (t.owned && !t.id.isNull()) dev_.destroy(t.id);
     slices_.clear();
     dynamic_.clear();
     for (tool::Handle* h : {&vb_, &ib_, &params_, &white_, &off_, &pipeBack_, &pipeOff_, &vs_, &ps_}) {

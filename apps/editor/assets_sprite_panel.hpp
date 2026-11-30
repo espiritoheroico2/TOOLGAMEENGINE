@@ -32,6 +32,13 @@ class Panel {
     if (!shown) return false;
     switch (e.type) {
       case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        if (e.button.button == SDL_BUTTON_RIGHT) {
+          x_ = e.button.x;
+          y_ = e.button.y;
+          if (!inside(x_, y_)) return false;
+          rightPressed_ = true;
+          return true;
+        }
         if (e.button.button != SDL_BUTTON_LEFT) return false;
         x_ = e.button.x;
         y_ = e.button.y;
@@ -95,10 +102,12 @@ class Panel {
     in.pointerDown = down_;
     in.pointerPressed = pressed_;
     in.pointerReleased = released_;
+    in.rightPressed = rightPressed_;
     in.timeSeconds = static_cast<double>(SDL_GetTicks()) / 1000.0;
     in.frameId = ++frame_;
     pressed_ = false;
     released_ = false;
+    rightPressed_ = false;
 
     const auto packet = view_.Frame(windowW, windowH, in, actions);
     if (!ToolEngine::SpriteUi::Rendering::IsFramePacketValid(packet)) return true;
@@ -118,7 +127,7 @@ class Panel {
   View view_;
   sui::SpriteUiSdlRenderer& sdl_;
   float x_ = 0.f, y_ = 0.f;
-  bool pressed_ = false, released_ = false, down_ = false, owned_ = false;
+  bool pressed_ = false, released_ = false, down_ = false, rightPressed_ = false, owned_ = false;
   int backspaces_ = 0;
   int enters_ = 0;
   int wheelRows_ = 0;

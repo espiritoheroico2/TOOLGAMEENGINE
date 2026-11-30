@@ -28,16 +28,18 @@ enum class Section : std::uint8_t {
     Resources,
     // Particulas (biblioteca): secao principal e subgrupos (emissor, velocidade, modulos, render, trajetoria e chao).
     ParticlesFx, FxEmitter, FxMotion, FxLife, FxRender, FxPath,
-    EntityManager   // ajustes do Entity Manager (so no objeto Entity Manager)
+    EntityManager,  // ajustes do Entity Manager (so no objeto Entity Manager)
+    SolidBody       // corpo solido estatico leve (Escopo 05)
 };
-inline constexpr std::size_t kSectionCount = 21;
+inline constexpr std::size_t kSectionCount = 22;
 
 // Recursos que o menu Add / Remove Resource adiciona e tira do objeto. As ferramentas tem uma entrada por tipo, na
 // mesma ordem de ToolKind (Jump, Move, Follow Target, Spin, On Collision, Script library).
 enum class Resource : std::uint8_t {
     Physics, ToolJump, ToolMove, ToolFollow, ToolSpin, ToolOnCollision, ToolScriptLib,
     Mesh, PointLight, Camera, Audio, Script, Canvas, Voxel, ToolsAll, GlobalLight,
-    ParticlesFx   // particulas (a ordem segue resourceLabel em inspector_panel.hpp)
+    ParticlesFx,    // particulas (a ordem segue resourceLabel em inspector_panel.hpp)
+    SolidBody       // corpo solido estatico leve
 };
 
 // Estado de aberto e fechado de cada secao.

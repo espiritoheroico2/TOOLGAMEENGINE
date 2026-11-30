@@ -77,11 +77,27 @@ struct Mat4 {
     r.m[3][2] = zn * zf / (zn - zf); r.m[3][3] = 0.f;
     return r;
   }
+  // Perspectiva Reversed-Z (near -> 1.0, far -> 0.0): distribui precisao float32 em grandes distancias (10-20 km sem z-fighting).
+  static Mat4 perspectiveReversedZ(f32 fovY, f32 aspect, f32 zn, f32 zf) {
+    const f32 f = 1.f / std::tan(fovY * 0.5f);
+    Mat4 r;
+    r.m[0][0] = f / aspect; r.m[1][1] = f;
+    r.m[2][2] = zn / (zf - zn); r.m[2][3] = -1.f;
+    r.m[3][2] = zf * zn / (zf - zn); r.m[3][3] = 0.f;
+    return r;
+  }
   // Projecao ortografica com volume (l, rgt, b, t, zn, zf).
   static Mat4 ortho(f32 l, f32 rgt, f32 b, f32 t, f32 zn, f32 zf) {
     Mat4 r;
     r.m[0][0] = 2.f / (rgt - l); r.m[1][1] = 2.f / (t - b); r.m[2][2] = 1.f / (zn - zf);
     r.m[3][0] = -(rgt + l) / (rgt - l); r.m[3][1] = -(t + b) / (t - b); r.m[3][2] = zn / (zn - zf);
+    return r;
+  }
+  // Projecao ortografica Reversed-Z (near -> 1.0, far -> 0.0).
+  static Mat4 orthoReversedZ(f32 l, f32 rgt, f32 b, f32 t, f32 zn, f32 zf) {
+    Mat4 r;
+    r.m[0][0] = 2.f / (rgt - l); r.m[1][1] = 2.f / (t - b); r.m[2][2] = 1.f / (zf - zn);
+    r.m[3][0] = -(rgt + l) / (rgt - l); r.m[3][1] = -(t + b) / (t - b); r.m[3][2] = zf / (zf - zn);
     return r;
   }
   // Matriz de camera que olha de eye para target, com 'up' como referencia vertical.

@@ -1,7 +1,28 @@
 # Changelog
 
 > Histórico de versões. Para o estado atual consolidado e o que fazer em seguida, veja
-> [`../../planos/00_ROADMAP.md`](../../planos/00_ROADMAP.md).
+> [`../../planos/00_ROADMAP.md`](../../planos/00_ROADMAP.md) e [`../../BOOK.md`](../../BOOK.md).
+
+## 0.9.1-beta — EM3 Sombras GPU, Hi-Z no EntityManager, Mega-Buffer, Zero-Copy Viewport, RenderLayers e Presets Gráficos
+
+**Render, GPU e Performance**
+- **Entity Manager EM3 (Sombras GPU-Driven):** CSM e Point/Spot Shadows rodam 100% na GPU via `VSMainEm` + `EmCullCS` (`shadowMode`), eliminando a lista CPU `emShadowList_`. `test ecs: 20000` em Vulkan (RX 6500 XT, 1280×720): ~40 FPS → **155 FPS**; 160k instâncias: `117 ms → 7,4 ms`.
+- **Hi-Z GPU Occlusion no Entity Manager (`EmOcclusionCullCS`):** oclusão em compute integrada ao `EntityManager` (0,015 ms de GPU).
+- **Mega-Buffer Unificado + Sub-Alocador Incremental (`GpuScene::uploadMeshes`):** todas as malhas do `EntityManager` em 1 único VB + 1 único IB globais com `updateBufferRange` incremental (1 bind VB/IB por passe).
+- **Zero-Copy Viewport (`UiGpuBackend::attachExternalTexture`):** com `--ui-gpu` ativo e 1 vista 3D, a textura final `GpuRenderer::outputTexture()` é exibida direto na UI Diligent sem readback nem upload CPU.
+- **Correção de fluidez no readback assíncrono (`kAsyncRing = 2`):** anel de 2 staging textures em `DiligentDevice::readTextureAsync`, eliminando a perda de 1 a cada 2 quadros no modo SDL.
+- **Dual Kawase Bloom com Karis Average + Dithering Triangular (IGN)** em `bloom.hlsl`.
+- **Compactação de `MeshRenderer` (`652 B → 120 B`, 5,43× menor)** com `MeshStringPool`, reduzindo ~104 MB de RAM em 160k entidades.
+
+**Editor, UX e Ferramentas**
+- **RenderLayers + LOD Dissolve por camada + `CameraComp::layerMask`:** camadas nomeadas (0..63, `Default` fixa no id 0) salvas em `project.json`, propagação pai→filho e simplificação de faces por distância/camada.
+- **Botão `GameMode` na barra flutuante da Scene:** pré-visualiza culling, `layerMask`, FOV e Post-FX da câmera principal do jogo na janela Scene.
+- **Presets Gráficos (`Ultra Low`, `Low`, `Standard`, `High`, `Ultra`, `Ultimate`)** em Settings > Graphics and API, ajustando sombras, cascatas, luzes, SSAO, bloom, AA e render scale sem alterar Ray Tracing nem FSR.
+- **Arraste numérico com o mouse (`DragNumber`)** em todos os campos numéricos de Settings.
+- **Menu de contexto (botão direito) na janela Assets:** `Open`, `Rename`, `Duplicate`, `Copy path` e `Delete`.
+- **Agrupamento de colisores estáticos (`View collision shape`):** cenas densas (>64 corpos) agrupam colisores estáticos em células `8×8×8 m` com culling de distância, eliminando travamentos na UI.
+- **`test chunk: N`:** geração procedural de montanhas e terrenos estáticos ECS com física Newtoon.
+- **Documentação:** `Engine Book.docx` (Capítulos 21–23 + 4 diagramas), `BOOK.md` (`/system-auto-builder`) e `docs/planos/SHADERS_E_MATERIAIS.md`.
 
 ## 0.9-beta — física convexa e raycast, culling em GPU, partículas v2, Canvas e Settings por categorias
 

@@ -17,20 +17,22 @@ namespace editor {
 // Malhas de um chunk, uma por tipo de bloco (cada tipo tem o seu material/cor).
 struct ChunkMeshes {
   tool::Mesh byType[kBlockTypes];
-  unsigned revision = 0;   // revisao do VoxelChunk usada na construcao
-  float cell = 0.f;        // tamanho do bloco usado na construcao
+  unsigned revision = 0;       // revisao do VoxelChunk usada na construcao
+  unsigned meshRevision = 0;   // contador monotonico: sobe em todo rebuild (inclusive por vizinho) para o EntityManager detectar
+  float cell = 0.f;            // tamanho do bloco usado na construcao
   bool built = false;
-  unsigned faces = 0;      // faces emitidas (estatistica e testes)
-  uint64_t stamp = 0;      // revisoes do proprio chunk e dos vizinhos na construcao (muda = refazer a malha)
+  unsigned faces = 0;          // quads emitidos apos Greedy Meshing (estatistica e testes)
+  uint64_t stamp = 0;          // revisoes do proprio chunk e dos vizinhos na construcao (muda = refazer a malha)
 };
 
 // Vizinhos nas 6 faces: +x, -x, +y, -y, +z, -z. nullptr = sem vizinho (a borda vira face visivel).
 using ChunkNeighbors = std::array<const VoxelChunk*, 6>;
 
-// Gera as faces visiveis de um chunk. Uma face so entra se o bloco do outro lado for ar. Esse bloco pode estar
-// dentro do chunk ou, na borda, no chunk vizinho (`nb`): sem vizinho, a borda conta como ar e a face aparece.
+// Gera as faces visiveis de um chunk com 2D Greedy Meshing por fatia:
+// mescla faces coplanares adjacentes do mesmo tipo de bloco em quads retangulares maximais (corta ~70-95% dos triangulos).
 inline void buildChunkMeshes(const VoxelChunk& c, ChunkMeshes& out, const ChunkNeighbors& nb = ChunkNeighbors{}) {
-  for (auto& m : out.byType) { m.pos.clear(); m.normal.clear(); m.idx.clear(); m.uv.clear(); m.revision = c.revision; }
+  ++out.meshRevision;
+  for (auto& m : out.byType) { m.pos.clear(); m.normal.clear(); m.idx.clear(); m.uv.clear(); m.revision = out.meshRevision; }
   out.faces = 0;
   const float s = c.cell;
   auto solidAt = [&](int x, int y, int z) -> bool {
@@ -41,35 +43,71 @@ inline void buildChunkMeshes(const VoxelChunk& c, ChunkMeshes& out, const ChunkN
     auto wrap = [](int v) { return v >= kChunkSize ? v - kChunkSize : v < 0 ? v + kChunkSize : v; };
     return o->at(wrap(x), wrap(y), wrap(z)) != 0;
   };
-  for (int y = 0; y < kChunkSize; ++y)
-    for (int z = 0; z < kChunkSize; ++z)
-      for (int x = 0; x < kChunkSize; ++x) {
-        const unsigned char t = c.at(x, y, z);
-        if (!t) continue;
-        tool::Mesh& m = out.byType[t];
-        for (int axis = 0; axis < 3; ++axis)
-          for (int side = -1; side <= 1; side += 2) {
-            int n[3] = {x, y, z}; n[axis] += side;
-            if (solidAt(n[0], n[1], n[2])) continue;   // vizinho solido (dentro ou no chunk ao lado): a face fica escondida
-            // Quad da face: eixo normal `axis` na borda (0 ou 1 do bloco), e os eixos u, v no plano da face.
-            const int u = (axis + 1) % 3, v = (axis + 2) % 3;
-            float nrm[3] = {0, 0, 0}; nrm[axis] = static_cast<float>(side);
-            const tool::Vec3 normal{nrm[0], nrm[1], nrm[2]};
-            const float base = static_cast<float>(side > 0 ? 1 : 0);
-            const float corners[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+  unsigned char mask[kChunkSize * kChunkSize];
+  for (int axis = 0; axis < 3; ++axis) {
+    const int u = (axis + 1) % 3, v = (axis + 2) % 3;
+    for (int side = -1; side <= 1; side += 2) {
+      float nrm[3] = {0, 0, 0}; nrm[axis] = static_cast<float>(side);
+      const tool::Vec3 normal{nrm[0], nrm[1], nrm[2]};
+      const int base = side > 0 ? 1 : 0;
+      for (int slice = 0; slice < kChunkSize; ++slice) {
+        int p[3]; p[axis] = slice;
+        bool any = false;
+        for (int j = 0; j < kChunkSize; ++j) {
+          p[v] = j;
+          for (int i = 0; i < kChunkSize; ++i) {
+            p[u] = i;
+            const unsigned char t = c.at(p[0], p[1], p[2]);
+            if (!t) { mask[j * kChunkSize + i] = 0; continue; }
+            int n[3] = {p[0], p[1], p[2]}; n[axis] += side;
+            const unsigned char exposed = solidAt(n[0], n[1], n[2]) ? 0 : t;
+            mask[j * kChunkSize + i] = exposed;
+            if (exposed) any = true;
+          }
+        }
+        if (!any) continue;
+        for (int j = 0; j < kChunkSize; ++j) {
+          for (int i = 0; i < kChunkSize; ++i) {
+            const unsigned char t = mask[j * kChunkSize + i];
+            if (!t) continue;
+            int w = 1;
+            while (i + w < kChunkSize && mask[j * kChunkSize + (i + w)] == t) ++w;
+            int h = 1;
+            while (j + h < kChunkSize) {
+              bool rowOk = true;
+              for (int k = 0; k < w; ++k) {
+                if (mask[(j + h) * kChunkSize + (i + k)] != t) { rowOk = false; break; }
+              }
+              if (!rowOk) break;
+              ++h;
+            }
+            for (int dj = 0; dj < h; ++dj)
+              for (int di = 0; di < w; ++di)
+                mask[(j + dj) * kChunkSize + (i + di)] = 0;
+            tool::Mesh& m = out.byType[t];
+            const float cu[4] = {static_cast<float>(i), static_cast<float>(i + w), static_cast<float>(i + w), static_cast<float>(i)};
+            const float cv[4] = {static_cast<float>(j), static_cast<float>(j), static_cast<float>(j + h), static_cast<float>(j + h)};
             tool::u32 vi[4];
             for (int k = 0; k < 4; ++k) {
-              float p[3] = {static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)};
-              p[axis] = (p[axis] + base) * s;
-              p[u] = (p[u] + corners[k][0]) * s;
-              p[v] = (p[v] + corners[k][1]) * s;
-              vi[k] = m.addVtx({p[0], p[1], p[2]}, normal);
+              float pos[3];
+              pos[axis] = static_cast<float>(slice + base) * s;
+              pos[u] = cu[k] * s;
+              pos[v] = cv[k] * s;
+              vi[k] = m.addVtx({pos[0], pos[1], pos[2]}, normal);
             }
-            m.addTri(vi[0], vi[1], vi[2]);
-            m.addTri(vi[0], vi[2], vi[3]);
+            if (side > 0) {
+              m.addTri(vi[0], vi[1], vi[2]);
+              m.addTri(vi[0], vi[2], vi[3]);
+            } else {
+              m.addTri(vi[0], vi[2], vi[1]);
+              m.addTri(vi[0], vi[3], vi[2]);
+            }
             ++out.faces;
           }
+        }
       }
+    }
+  }
   out.revision = c.revision; out.cell = c.cell; out.built = true;
 }
 
@@ -172,22 +210,33 @@ inline int mountainTerrainHeight(int gx, int gz, const MountainParams& mp) {
 inline int mountainTerrainHeight(int gx, int gz, std::uint32_t seed) {
   return mountainTerrainHeight(gx, gz, makeRandomMountainParams(seed, 28.f, kChunkSize - 1));
 }
-inline void fillMountainTerrain(VoxelChunk& c, int cx, int cz, std::uint32_t seed) {
-  const MountainParams mp = makeRandomMountainParams(seed, 28.f, kChunkSize - 1);
+inline unsigned fillMountainTerrain(VoxelChunk& c, int cx, int cy, int cz, const MountainParams& mp, int* maxPeakOut = nullptr) {
+  unsigned solid = 0;
+  const int baseY = cy * kChunkSize;
+  const int snowH = std::max(10, mp.maxHeight - 4);
+  const int rockH = std::max(6, mp.maxHeight / 2);
   for (int x = 0; x < kChunkSize; ++x)
     for (int z = 0; z < kChunkSize; ++z) {
       const int h = mountainTerrainHeight(cx * kChunkSize + x, cz * kChunkSize + z, mp);
+      if (maxPeakOut && h > *maxPeakOut) *maxPeakOut = h;
       for (int y = 0; y < kChunkSize; ++y) {
+        const int gy = baseY + y;
         unsigned char t = 0;
-        if (y <= h) {
-          if (y == h) t = (h >= 12) ? 7 : (h >= 8 ? 3 : 1);
-          else if (y >= h - 2) t = 2;
+        if (gy <= h) {
+          if (gy == h) t = (h >= snowH) ? 7 : (h >= rockH ? 3 : 1);
+          else if (gy >= h - 2) t = 2;
           else t = 3;
+          ++solid;
         }
         c.blocks[VoxelChunk::index(x, y, z)] = t;
       }
     }
   ++c.revision;
+  return solid;
+}
+inline void fillMountainTerrain(VoxelChunk& c, int cx, int cz, std::uint32_t seed) {
+  const MountainParams mp = makeRandomMountainParams(seed, 28.f, kChunkSize - 1);
+  fillMountainTerrain(c, cx, 0, cz, mp);
 }
 
 // Edita um bloco. Sobe a revisao: a malha e refeita na proxima vez que o chunk for desenhado.

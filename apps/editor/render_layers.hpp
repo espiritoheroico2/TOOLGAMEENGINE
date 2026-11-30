@@ -31,12 +31,12 @@ struct RenderLayerDef {
   }
 };
 
-// Resumo pronto para o shader da GPU (EmCullCB): distancias de transicao para LOD1, LOD2 e cull total.
+// Resumo pronto para o shader da GPU (EmCullCB): distancias de transicao para LOD1, LOD2, cull total e dissolve alto.
 struct LayerLodThresholds {
-  float lod1Dist = 1e9f;   // distancia (m) onde dissolve >= 20% -> troca para LOD1
-  float lod2Dist = 1e9f;   // distancia (m) onde dissolve >= 50% -> troca para LOD2
-  float cullDist = 1e9f;   // distancia (m) onde dissolve >= 99% -> descarta
-  float pad = 0.f;
+  float lod1Dist = 1e9f;         // distancia (m) onde dissolve >= 20% -> troca para LOD1 (ou dissolve 25% em malha 1-LOD)
+  float lod2Dist = 1e9f;         // distancia (m) onde dissolve >= 50% -> troca para LOD2 (ou dissolve 50% em malha 1-LOD)
+  float cullDist = 1e9f;         // distancia (m) onde dissolve >= 99% -> descarta 100%
+  float dissolveHighDist = 1e9f; // distancia (m) onde dissolve >= 80% -> dissolve 90% em malha 1-LOD
 };
 
 struct RenderLayerRegistry {
@@ -153,6 +153,7 @@ struct RenderLayerRegistry {
     std::sort(s.begin(), s.end(), [](const LodDissolveStop& a, const LodDissolveStop& b) { return a.distance < b.distance; });
     for (const auto& st : s) {
       if (st.dissolvePct >= 99.f && out.cullDist > 1e8f) out.cullDist = st.distance;
+      if (st.dissolvePct >= 80.f && out.dissolveHighDist > 1e8f) out.dissolveHighDist = st.distance;
       if (st.dissolvePct >= 50.f && out.lod2Dist > 1e8f) out.lod2Dist = st.distance;
       if (st.dissolvePct >= 20.f && out.lod1Dist > 1e8f) out.lod1Dist = st.distance;
     }
