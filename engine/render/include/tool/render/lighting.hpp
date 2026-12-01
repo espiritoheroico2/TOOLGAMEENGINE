@@ -290,6 +290,8 @@ public:
 
   // Ultimo quadro montado por build().
   const LightFrame& frame() const { return out_; }
+  // Libera os buffers de GPU mantidos dentro do LightingSystem (necessario antes de destruir ou trocar o IDevice).
+  void releaseGpu() { if (built_) rebuild(cfg_); }
   // Acesso ao LightingSystem da Light Prism (usado pelo renderizador para subir os buffers).
   LightPrism::LightingSystem& system() { return *sys_; }
   // FrameLightView do ultimo build(): ponteiros validos ate o proximo build (usado pelos clusters na GPU).

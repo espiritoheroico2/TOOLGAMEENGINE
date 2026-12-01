@@ -47,9 +47,9 @@ public:
   };
   Limits limits;
 
-  // Ignora os proximos `frames` quadros (carregamento de cena, primeira compilacao de shaders): esses picos nao sao
-  // o problema do usuario e disparariam avisos falsos logo ao abrir o projeto.
-  void quietFor(unsigned frames) { quiet_ = frames; }
+  // Ignora pelo menos uma janela completa do anel do Profiler (120 quadros) apos abertura de cena / compilacao inicial de shaders,
+  // evitando falsos positivos TOOL-W301/W302 causados pelo quadro 0 ainda presente no buffer circular.
+  void quietFor(unsigned frames) { quiet_ = std::max(quiet_, std::max(frames, 125u)); }
 
   // Chamar uma vez por quadro, depois de Present.
   void check(const FrameProfiler& p) {

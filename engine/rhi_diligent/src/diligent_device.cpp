@@ -95,14 +95,16 @@ public:
   // Com a swapchain na janela principal do editor (UI no Diligent), a troca de API cria a nova swapchain na MESMA janela logo
   // depois: se a anterior ainda estivesse viva (DXGI), o Vulkan falhava com ERROR_FORMAT_NOT_SUPPORTED.
   ~DiligentDevice() override {
-    if (ctx) { ctx->Flush(); ctx->WaitForIdle(); }
+    if (ctx) { ctx->Flush(); ctx->WaitForIdle(); ctx->InvalidateState(); }
+    for (auto& s : gpuSlots_) { s.samples.clear(); s.used = 0; }
+    externalNudge.Release();
     graveyard_.clear(); pipelines_.clear(); objs_.clear();
     staging_.Release(); asyncSlots_.clear(); fence_.Release(); frameFence_.Release();
     if (device) device->IdleGPU();
     swapchain.Release();
-    if (ctx) ctx->Flush();
-    if (device) device->ReleaseStaleResources(true);
+    if (ctx) { ctx->Flush(); ctx->WaitForIdle(); }
     ctx.Release();
+    if (device) { device->IdleGPU(); device->ReleaseStaleResources(true); }
     device.Release();
   }
 

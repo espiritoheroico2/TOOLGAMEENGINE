@@ -71,16 +71,16 @@ public:
     shReset_ = cs("EmResetCS", "em_reset.cs"); shCull_ = cs("EmCullCS", "em_cull.cs");
     if (shFull_.isNull() || shXform_.isNull() || shReset_.isNull() || shCull_.isNull()) { release(); return false; }
     rhi::PipelineDesc p; p.name = "em_scatter_full"; p.cs = shFull_;
-    p.uniformNames = {"EmScatterCB"}; p.storageNames = {"FullUpds"}; p.storageRWNames = {"Inst", "Meta"};
+    p.uniformNames = {"EmScatterCB"}; p.storageNames = {"FullUpds", "Groups"}; p.storageRWNames = {"Inst", "Meta", "Bounds"};
     pipeFull_ = dev.createPipeline(p);
     p = {}; p.name = "em_scatter_xform"; p.cs = shXform_;
-    p.uniformNames = {"EmScatterCB"}; p.storageNames = {"XformUpds"}; p.storageRWNames = {"Inst"};
+    p.uniformNames = {"EmScatterCB"}; p.storageNames = {"XformUpds", "Groups"}; p.storageRWNames = {"Inst", "Bounds"};
     pipeXform_ = dev.createPipeline(p);
     p = {}; p.name = "em_reset"; p.cs = shReset_;
     p.uniformNames = {"EmCullCB"}; p.storageNames = {"Groups"}; p.storageRWNames = {"Args"};
     pipeReset_ = dev.createPipeline(p);
     p = {}; p.name = "em_cull"; p.cs = shCull_;
-    p.uniformNames = {"EmCullCB"}; p.storageNames = {"InstRO", "MetaRO", "Groups"}; p.storageRWNames = {"Args", "VisIdx"};
+    p.uniformNames = {"EmCullCB"}; p.storageNames = {"BoundsRO", "MetaRO", "Groups"}; p.storageRWNames = {"Args", "VisIdx"};
     pipeCull_ = dev.createPipeline(p);
     cullCb_ = dev.createBuffer({sizeof(EmCullCB), rhi::BufferUsage::Uniform, true}, nullptr);
     scatterCb_ = dev.createBuffer({sizeof(EmScatterCB), rhi::BufferUsage::Uniform, true}, nullptr);
@@ -94,7 +94,7 @@ public:
   void release() {
     if (!dev_) return;
     meshes_.clear();
-    for (auto* h : {&megaVb_, &megaIb_, &inst_, &meta_, &groups_, &vis_, &args_, &fullPack_, &xformPack_, &cullCb_, &scatterCb_,
+    for (auto* h : {&megaVb_, &megaIb_, &inst_, &meta_, &bounds_, &groups_, &vis_, &args_, &fullPack_, &xformPack_, &cullCb_, &scatterCb_,
                     &pipeFull_, &pipeXform_, &pipeReset_, &pipeCull_, &shFull_, &shXform_, &shReset_, &shCull_})
       if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     megaVbCap_ = megaIbCap_ = 0; megaVbUsed_ = megaIbUsed_ = 0;
@@ -124,17 +124,19 @@ public:
       const u32 cap = std::max<u32>(1024u, n + n / 4u);
       if (!inst_.isNull()) dev_->destroy(inst_);
       if (!meta_.isNull()) dev_->destroy(meta_);
+      if (!bounds_.isNull()) dev_->destroy(bounds_);
       inst_ = dev_->createBuffer({static_cast<size_t>(cap) * sizeof(InstanceGPU), rhi::BufferUsage::StorageRW, false, static_cast<u32>(sizeof(InstanceGPU))}, nullptr);
       meta_ = dev_->createBuffer({static_cast<size_t>(cap) * 8u, rhi::BufferUsage::StorageRW, false, 8u}, nullptr);
-      if (inst_.isNull() || meta_.isNull()) { instCap_ = 0; needBulk_ = true; ok = false; }
+      bounds_ = dev_->createBuffer({static_cast<size_t>(cap) * 16u, rhi::BufferUsage::StorageRW, false, 16u}, nullptr);
+      if (inst_.isNull() || meta_.isNull() || bounds_.isNull()) { instCap_ = 0; needBulk_ = true; ok = false; }
       else { instCap_ = cap; needBulk_ = true; }
     }
-    // Tabela de grupos, faixas de visiveis e args (tudo recalculado a cada quadro na GPU, entao so o tamanho importa).
-    if (ok && (up.layoutChanged || up.rebuild || up.meshesChanged || meshesRebuilt || needBulk_ || groupCount_ != em.groupCount() || layoutSerial_ == 0)) ok = uploadGroups(em);
+    // Tabela de grupos so sobe quando grupos/malhas/layout realmente mudam (nao em up.rebuild puro de instancias).
+    if (ok && (up.layoutChanged || up.meshesChanged || meshesRebuilt || needBulk_ || groupCount_ != em.groupCount() || layoutSerial_ == 0)) ok = uploadGroups(em);
     if (ok && !ensureVisArgs(em)) ok = false;
     if (!ok) { needBulk_ = true; ++failures_; return false; }
     const size_t pending = up.full.size() + up.xform.size();
-    if (needBulk_ || up.rebuild || pending > kScatterMaxPerFrame) {
+    if (needBulk_ || meshesRebuilt || up.rebuild || up.full.size() > kScatterMaxPerFrame) {
       bulkUpload(em, n);
       needBulk_ = false; bulkLast_ = true;
       ++contentSerial_;
@@ -152,7 +154,7 @@ public:
   bool cull(const EmView& v, const EmCullSettings& s, bool shadowMode = false) {
     const f32 inside = (s.frustum || shadowMode) ? 0.f : 1e30f;   // frustum desligado: planos que nunca excluem
     const bool usePlanes = shadowMode || s.frustum;
-    if (!ready_ || count_ == 0 || groupCount_ == 0 || inst_.isNull() || vis_.isNull() || args_.isNull()) { culled_ = false; return false; }
+    if (!ready_ || count_ == 0 || groupCount_ == 0 || inst_.isNull() || bounds_.isNull() || vis_.isNull() || args_.isNull()) { culled_ = false; return false; }
     EmCullCB cb{};
     for (int p = 0; p < 6; ++p) {
       cb.planes[p][0] = usePlanes ? v.frustum.p[p].n[0] : 0.f; cb.planes[p][1] = usePlanes ? v.frustum.p[p].n[1] : 0.f; cb.planes[p][2] = usePlanes ? v.frustum.p[p].n[2] : 0.f;
@@ -166,6 +168,7 @@ public:
     cb.layerMask[2] = 0u; cb.layerMask[3] = 0u;
     std::memcpy(cb.layerLod, s.layerLod, sizeof cb.layerLod);
     dev_->updateBuffer(cullCb_, &cb, sizeof cb);
+    // Single-submit: EmResetCS + barreira automatica de estado + EmCullCS na mesma command list (metade dos submits por passe).
     {
       auto c = dev_->beginCommands();
       c->setPipeline(pipeReset_);
@@ -173,13 +176,9 @@ public:
       c->setStorage(0, groups_);
       c->setStorageRW(0, args_);
       c->dispatch((groupCount_ * 3u + 63u) / 64u, 1, 1);
-      dev_->submit(*c);
-    }
-    {
-      auto c = dev_->beginCommands();
       c->setPipeline(pipeCull_);
       c->setUniform(0, cullCb_);
-      c->setStorage(0, inst_);
+      c->setStorage(0, bounds_);
       c->setStorage(1, meta_);
       c->setStorage(2, groups_);
       c->setStorageRW(0, args_);
@@ -400,17 +399,21 @@ private:
     constexpr u32 kSlice = 65536;
     for (u32 first = 0; first < n; first += kSlice) {
       const u32 cnt = std::min(kSlice, n - first);
-      sliceInst_.resize(cnt); sliceMeta_.resize(cnt);
+      sliceInst_.resize(cnt); sliceMeta_.resize(cnt); sliceBounds_.resize(cnt);
       tool::parallelFor(cnt, 2048, [&](size_t b, size_t e) {
         for (size_t k = b; k < e; ++k) {
           const u32 d = first + static_cast<u32>(k);
           em.fillInstance(d, sliceInst_[k]);
           sliceMeta_[k] = {em.groupAt(d), em.flagsAt(d)};
+          const SphereBounds sb = em.sphereAt(d);
+          sliceBounds_[k] = sb.valid ? Bounds4{sb.center[0], sb.center[1], sb.center[2], sb.radius}
+                                     : Bounds4{0.f, 0.f, 0.f, -1.f};
         }
       });
       dev_->updateBufferRange(inst_, static_cast<size_t>(first) * sizeof(InstanceGPU), sliceInst_.data(), static_cast<size_t>(cnt) * sizeof(InstanceGPU));
       dev_->updateBufferRange(meta_, static_cast<size_t>(first) * 8u, sliceMeta_.data(), static_cast<size_t>(cnt) * 8u);
-      bytesLast_ += static_cast<u64>(cnt) * (sizeof(InstanceGPU) + 8u);
+      dev_->updateBufferRange(bounds_, static_cast<size_t>(first) * 16u, sliceBounds_.data(), static_cast<size_t>(cnt) * 16u);
+      bytesLast_ += static_cast<u64>(cnt) * (sizeof(InstanceGPU) + 8u + 16u);
     }
   }
 
@@ -444,8 +447,10 @@ private:
       c->setPipeline(pipeFull_);
       c->setUniform(0, scatterCb_);
       c->setStorage(0, fullPack_);
+      c->setStorage(1, groups_);
       c->setStorageRW(0, inst_);
       c->setStorageRW(1, meta_);
+      c->setStorageRW(2, bounds_);
       c->dispatch(static_cast<u32>((cnt + 63) / 64), 1, 1);
       dev_->submit(*c);
       bytesLast_ += cnt * sizeof(EmFullPacket);
@@ -462,7 +467,7 @@ private:
         for (size_t k = b; k < e; ++k) {
           const u32 d = list[at + k];
           EmXformPacket& p = packXform_[k];
-          p.head[0] = d; p.head[1] = p.head[2] = p.head[3] = 0;
+          p.head[0] = d; p.head[1] = em.groupAt(d); p.head[2] = p.head[3] = 0;
           em.fillWorld(d, p.world);
         }
       });
@@ -473,7 +478,9 @@ private:
       c->setPipeline(pipeXform_);
       c->setUniform(0, scatterCb_);
       c->setStorage(0, xformPack_);
+      c->setStorage(1, groups_);
       c->setStorageRW(0, inst_);
+      c->setStorageRW(1, bounds_);
       c->dispatch(static_cast<u32>((cnt + 63) / 64), 1, 1);
       dev_->submit(*c);
       bytesLast_ += cnt * sizeof(EmXformPacket);
@@ -487,7 +494,7 @@ private:
   rhi::PipelineId pipeFull_, pipeXform_, pipeReset_, pipeCull_;
   rhi::BufferId megaVb_, megaIb_;
   size_t megaVbCap_ = 0, megaIbCap_ = 0, megaVbUsed_ = 0, megaIbUsed_ = 0;
-  rhi::BufferId inst_, meta_, groups_, vis_, args_, fullPack_, xformPack_, cullCb_, scatterCb_;
+  rhi::BufferId inst_, meta_, bounds_, groups_, vis_, args_, fullPack_, xformPack_, cullCb_, scatterCb_;
   u32 instCap_ = 0, groupsCap_ = 0, visCap_ = 0, argsCap_ = 0, fullPackCap_ = 0, xformPackCap_ = 0;
   u32 count_ = 0, groupCount_ = 0;
   u64 layoutSerial_ = 0, contentSerial_ = 0, bytesLast_ = 0, failures_ = 0, emUid_ = 0;
@@ -495,7 +502,9 @@ private:
   std::vector<MeshGpu> meshes_;
   std::vector<InstanceGPU> sliceInst_;
   struct Meta2 { u32 group, flags; };
+  struct Bounds4 { f32 x, y, z, r; };
   std::vector<Meta2> sliceMeta_;
+  std::vector<Bounds4> sliceBounds_;
   std::vector<EmFullPacket> packFull_;
   std::vector<EmXformPacket> packXform_;
 };

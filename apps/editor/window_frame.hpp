@@ -37,7 +37,7 @@ struct Metrics {
   static constexpr float kMargin = 16.f;    // folga minima da borda da janela ao cabecalho
   static constexpr float kGripWidth = 14.f;
   static constexpr float kBottomGap = 40.f;  // primeira posicao: a janela fica acima da barra de status
-  static constexpr float kHelpSize = 18.f;   // diametro do circulo do "?"
+  static constexpr float kHelpSize = 22.f;   // diametro do circulo do "?" (HIG: alvo clicavel >= 24 px via margem)
   static constexpr float kHelpGap = 4.f;     // espaco entre o grip e o circulo, e entre o circulo e o titulo
   static constexpr float kResizeBand = 6.f;  // faixa (px) em volta da moldura que redimensiona
   static constexpr float kKeepGrab = 80.f;   // px visiveis de uma janela solta quase toda fora da area
@@ -136,7 +136,8 @@ class Frame {
       return Event::Minimize;
     }
     if (inside(helpRect(), p)) return Event::Help;
-    if (inside(gripRect(), p)) {
+    // HIG desktop: toda a barra de titulo vazia de uma janela flutuante arrasta a janela (nao so o grip de 14 px).
+    if (inside(gripRect(), p) || (!docked_ && inside(header(), p))) {
       dragging_ = true;
       grab_ = {p.x - pos_.x, p.y - pos_.y};
       return Event::DragStart;

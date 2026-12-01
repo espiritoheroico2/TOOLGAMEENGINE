@@ -193,3 +193,22 @@ TEST(scene_compiled_prefab_zero_overhead_spawn_and_pool) {
   CHECK(again.size() == 5 && s.dormantCount() == 0 && s.stats().reused == 5);
   CHECK(again[0].get<Hp>()->v == 99);
 }
+
+TEST(scene_dormant_ring_wrap_and_prefab_dedup) {
+  Quiet q; Scene s;
+  s.setPoolPolicy({100.0, 128, 256});
+  const CompiledPrefab single = PrefabBuilder{}.with<Pos>(Pos{7.f}).with<Hp>(Hp{50}).compile();
+  const CompiledPrefab dup = PrefabBuilder{}.with<Pos>(Pos{1.f}).with<Hp>(Hp{10}).with<Pos>(Pos{7.f}).with<Hp>(Hp{50}).compile();
+  CHECK(dup.ops.size() == 2 && dup.archetypeHash == single.archetypeHash);
+  auto batch = s.spawnBatch(dup, 40, 1.0);
+  CHECK(batch.size() == 40 && batch[0].get<Pos>()->x == 7.f && batch[0].get<Hp>()->v == 50);
+  // Recicla fora de ordem e em multiplas ondas para exercitar wrap-around e insertSorted do DormantRing
+  for (size_t i = 0; i < 40; ++i) s.recycle(batch[i], (i % 2 == 0) ? (10.0 + static_cast<double>(i)) : (2.0 + static_cast<double>(i)));
+  CHECK(s.dormantCount() == 40);
+  s.collectPool(25.0);   // expira apenas os que tem (25 - since) >= 100 -> nenhum ainda
+  CHECK(s.dormantCount() == 40);
+  s.collectPool(115.0);  // expira os mais antigos ate since <= 15.0
+  CHECK(s.dormantCount() < 40 && s.dormantCount() > 0);
+  auto wave2 = s.spawnBatch(dup, 50, 116.0);
+  CHECK(wave2.size() == 50 && s.dormantCount() == 0);
+}

@@ -150,6 +150,7 @@ inline EmMaterialKey makeMaterialKey(const Material& m) {
 struct EmGroup {
   EmMeshId mesh = kEmNone; EmMaterialId material = kEmNone;
   u32 count = 0, cap = 0, rangeStart = 0;
+  u32 singleDense = kEmNone;   // indice denso quando count == 1 (permite frustum skip O(1) na CPU para chunks/terrain tiles)
 };
 
 // Pacote de mudancas de um quadro. `full`/`xform` = indices densos a reenviar (inteiro / so a matriz). `rebuild` = mudou tanta
@@ -245,7 +246,9 @@ public:
     group_.push_back(g);
     flags_.push_back(d.flags); owner_.push_back(d.owner);
     dirty_.push_back(0);
-    ++groups_[g].count; ++meshes_[d.mesh].refs;
+    if (++groups_[g].count == 1u) groups_[g].singleDense = dense;
+    else groups_[g].singleDense = kEmNone;
+    ++meshes_[d.mesh].refs;
     growCap(g);
     markDirty(dense, kDirtyFull);
     ++stats_.added;
@@ -262,11 +265,15 @@ public:
   bool remove(ProxyHandle h) {
     if (!alive(h)) return false;
     const u32 d = slotDense_[h.index], last = static_cast<u32>(slotOf_.size()) - 1;
-    --groups_[group_[d]].count; --meshes_[mesh_[d]].refs;
+    const EmGroupId remG = group_[d];
+    if (--groups_[remG].count != 1u) groups_[remG].singleDense = kEmNone;
+    else if (groups_[remG].singleDense == d) groups_[remG].singleDense = kEmNone;
+    --meshes_[mesh_[d]].refs;
     slotDense_[h.index] = kEmNone; ++slotGen_[h.index]; freeSlots_.push_back(h.index);
     if (d != last) {
       world_[d] = world_[last]; params_[d] = params_[last]; mesh_[d] = mesh_[last]; mat_[d] = mat_[last];
       group_[d] = group_[last]; flags_[d] = flags_[last]; owner_[d] = owner_[last]; slotOf_[d] = slotOf_[last];
+      if (groups_[group_[d]].singleDense == last) groups_[group_[d]].singleDense = d;
       slotDense_[slotOf_[d]] = d;
       dirty_[d] = 0;                  // a marca antiga pertencia ao removido
       markDirty(d, kDirtyFull);       // o movido ocupa um indice novo na GPU
@@ -308,10 +315,14 @@ public:
     if (!alive(h) || mesh >= meshes_.size() || material >= materials_.size()) return false;
     const u32 d = slotDense_[h.index];
     if (mesh_[d] == mesh && mat_[d] == material) return false;
-    --groups_[group_[d]].count; --meshes_[mesh_[d]].refs;
+    --groups_[group_[d]].count; groups_[group_[d]].singleDense = kEmNone;
+    --meshes_[mesh_[d]].refs;
     mesh_[d] = mesh; mat_[d] = material;
     const EmGroupId g = groupFor(mesh, material);
-    group_[d] = g; ++groups_[g].count; ++meshes_[mesh].refs;
+    group_[d] = g;
+    if (++groups_[g].count == 1u) groups_[g].singleDense = d;
+    else groups_[g].singleDense = kEmNone;
+    ++meshes_[mesh].refs;
     growCap(g);
     markDirty(d, kDirtyFull);
     return true;
@@ -334,6 +345,13 @@ public:
   // Esfera no mundo, CALCULADA SOB DEMANDA (a mesma conta do culling da GPU, que a recalcula da matriz a cada quadro: nao ha coluna
   // guardada, assim mover um objeto nao paga a conta na CPU). Util para testes e consultas na CPU.
   SphereBounds sphereAt(u32 dense) const { const Mat4 w = toMat4(world_[dense]); return transformSphere(w.m, meshes_[mesh_[dense]].bounds); }
+  bool singleGroupSphere(u32 g, SphereBounds& out) const {
+    if (g >= groups_.size()) return false;
+    const EmGroup& gr = groups_[g];
+    if (gr.count != 1u || gr.singleDense >= slotOf_.size() || group_[gr.singleDense] != g) return false;
+    out = sphereAt(gr.singleDense);
+    return out.valid;
+  }
   const ProxyParams& paramsAt(u32 dense) const { return params_[dense]; }
   // Instancia completa de 160 B (mundo 4x4 + parametros): o que a GPU guarda por proxy.
   void fillInstance(u32 dense, InstanceGPU& out) const {
@@ -369,7 +387,13 @@ public:
     out.meshesChanged = meshesChanged_; meshesChanged_ = false;
     out.rebuild = rebuildAll_; rebuildAll_ = false;
     const size_t n = dirtyList_.size();
-    if (!out.rebuild && n > 4096 && n > size() / 2) out.rebuild = true;
+    // So dispara rebuild completo (184 B/instancia) quando mais da metade tem mudanca FULL (criacao/remocao/material);
+    // quando os objetos apenas se movem (kDirtyXform), envia apenas as matrizes via scatterXform (80 B/instancia, zero rebuild de grupos).
+    if (!out.rebuild && n > 4096 && n > size() / 2) {
+      size_t fullN = 0;
+      for (u32 d : dirtyList_) if (d < dirty_.size() && (dirty_[d] & kDirtyFull)) ++fullN;
+      if (fullN > 4096 && fullN > size() / 2) out.rebuild = true;
+    }
     if (out.rebuild) {
       std::fill(dirty_.begin(), dirty_.end(), u8{0}); dirtyList_.clear();
       ++stats_.rebuilds;

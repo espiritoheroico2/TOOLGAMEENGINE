@@ -390,10 +390,13 @@ struct Editor {
     std::unique_ptr<tool::particles::ParticleSystem> sys;
     tool::u32 cap = 0;                         // capacidade do pool com que o sistema foi criado
     uint32_t touched = 0;                      // ultimo fxFrame em que a entidade existia (limpeza)
+    bool effectSynced = false;                 // evita copiar std::vector<Module/Burst> todo quadro quando nada mudou
+    tool::Mat4 lastWm{};
     tool::particles::QuadBatch batch;          // quads do ultimo desenho (billboards da camera da vista)
     std::vector<tool::particles::QuadInstance> sorted;   // copia ordenada de tras para frente (alfa)
     tool::particles::QuadSortScratch scratch;
   };
+  std::vector<tool::particles::ParticleSystem*> fxUpdateBatch_;
   std::unordered_map<uint32_t, FxRuntime> fxRt;          // por indice de entidade
   uint32_t fxFrame = 0;
   bool fxRender = true;                                  // false: so simula, sem entregar quads ao renderer (medicao A/B)
@@ -539,8 +542,10 @@ struct Editor {
     (void)tool::fidelityfx::initVulkan(vh, 64, 64, 128, 128);
 #endif
   }
-  bool softScaling() const { return upscaleMode != 0 || aaMode != 0 || fsr1Usable(); }
-  // Converte a imagem renderizada (rw x rh) para a janela (w x h): upscaling + AA. Devolve o buffer final (w x h).
+  // Em todas as APIs de GPU (Vulkan, D3D12, D3D11 e OpenGL) o FXAA roda 100% na GPU (sem fallback de CPU).
+  bool gpuFxaaActive() const { return apiActive != 0 && aaMode == 1; }
+  bool softScaling() const { return upscaleMode != 0 || (aaMode != 0 && apiActive == 0) || fsr1Usable(); }
+  // Converte a imagem renderizada (rw x rh) para a janela (w x h): upscaling + AA (AA na CPU so no modo Software apiActive == 0).
   const tool::u8* finishView(std::vector<tool::u8>& dst, const tool::u8* src, int rw, int rh, int w, int h) {
     const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
     dst.resize(n);
@@ -550,7 +555,7 @@ struct Editor {
       ZoneTimer zt(prof, Zone::PostFx);
       tool::upscaleRgba(src, rw, rh, dst.data(), w, h, filters[std::clamp(upscaleMode, 0, 3)]);
     }
-    if (aaMode == 1) { ZoneTimer zt(prof, Zone::PostFx); tool::fxaaRgba(dst.data(), w, h, aaScratch); }
+    if (aaMode == 1 && apiActive == 0) { ZoneTimer zt(prof, Zone::PostFx); tool::fxaaRgba(dst.data(), w, h, aaScratch); }
     return dst.data();
   }
   // Resolucao do jogo (janela Game): 0 = acompanha a janela x escala; 1..4 = fixa (640x360, 1280x720, 1920x1080, 2560x1440); 5 = personalizada
@@ -618,8 +623,13 @@ struct Editor {
   // ---------------------------------------------------------------- API grafica
   void shutdownGpu() {
     if (uiHook && uiGpuActive) { uiHook(UiPhase::DetachGpu); uiGpuActive = false; }   // o backend de UI usa o dispositivo: sai antes
+    lastGpuViewTex = {};
     if (glCtx && gpuWin) SDL_GL_MakeCurrent(gpuWin, glCtx); // o OpenGL precisa do contexto ativo para liberar recursos
+    gpu.setEntityManager(nullptr);
+    emFailed_ = false;
+    gpuMotionKeyValid_ = false; gpuMotionBuildFailed_ = false;
     gpu.shutdown();  // libera recursos antes do dispositivo
+    lightRig.releaseGpu();   // solta os buffers Diligent do LightingSystem antes de destruir o dispositivo (evita vazar VkDevice)
 #if defined(TOOL_EDITOR_GPU)
     tool::fidelityfx::shutdown();   // o contexto FFX usa o VkDevice: cai antes do dispositivo
 #endif
@@ -633,6 +643,21 @@ struct Editor {
     }
     sigGpuValid = false;
     gpuBadFrames = 0;
+  }
+  std::string fallbackReason_;
+  void fallbackToCpu(const std::string& reason) {
+    gpuBadFrames = 0;
+    if (uiGpuActive) {
+      // Com UI no Diligent ativa, evita destruir uiGpu no meio da gravacao do quadro; aplica no inicio do proximo quadro.
+      fallbackReason_ = reason;
+      apiRequested = 0;
+      apiPending = 0;
+      apiPendingFrames = 1;
+      apiStatus = reason;
+      return;
+    }
+    applyApi(0);
+    apiStatus = reason;
   }
   void beginRenderStatsFrame() {
     renderFrameStats.beginFrame();
@@ -670,10 +695,13 @@ struct Editor {
     apiRequested = choice;
     apiChoice = choice;
     if (choice == 0) {
-      apiStatus = "Software (CPU)"; if (!renderScaleSet) renderScale = 0.5f;
+      apiStatus = fallbackReason_.empty() ? "Software (CPU)" : std::move(fallbackReason_);
+      fallbackReason_.clear();
+      if (!renderScaleSet) renderScale = 0.5f;
       if (uiHook && uiGpuWanted) uiHook(UiPhase::UseSdl);   // a janela volta ao SDL_Renderer (o modo CPU nao tem dispositivo)
       return;
     }
+    fallbackReason_.clear();
 #ifdef TOOL_EDITOR_GPU
     // UI no Diligent (so Windows por enquanto): o dispositivo nasce na janela principal, sem a janela oculta.
 #if defined(_WIN32)
@@ -788,32 +816,77 @@ struct Editor {
     const std::uint32_t id = rl ? rl->layerId : kDefaultRenderLayerId;
     return projSettings.renderLayers.findById(id) ? id : kDefaultRenderLayerId;
   }
-  // Define a RenderLayer do objeto e propaga para TODOS os descendentes (filhos); mudar um filho NAO altera o pai.
+  std::uint32_t subtreeVisitStamp_ = 0;
+  std::vector<std::uint32_t> subtreeVisited_;
+  // Coleta subarvore em ordem topologica em O(K) quando wmFirstChild_/wmNextSib_ estao sincronizados (ou 1 passada O(N_parent + K) caso contrario),
+  // com guarda de visitados O(1) contra qualquer ciclo corrompido em Parent.
+  void collectSubtree(tool::Entity root, std::vector<tool::Entity>& order, std::vector<int>* parentIdx = nullptr, bool skipEm = false) {
+    order.clear();
+    if (parentIdx) parentIdx->clear();
+    const tool::World& cw = scene.world();
+    if (!cw.alive(root)) return;
+    constexpr std::uint32_t kNone = ~0u;
+    const bool canUseWmIndex = wmIncValid_ && cw.epochOf<Parent>() == worldParEpoch_ && cw.structuralEpoch() == worldStructEpoch_;
+    std::vector<std::uint32_t> tmpFirst, tmpNext;
+    const std::uint32_t* firstChild = nullptr;
+    const std::uint32_t* nextSib = nullptr;
+    std::size_t firstCap = 0;
+    if (canUseWmIndex) {
+      firstChild = wmFirstChild_.data();
+      nextSib = wmNextSib_.data();
+      firstCap = wmFirstChild_.size();
+    } else {
+      const auto pv = cw.denseView<Parent>();
+      std::uint32_t maxIdx = root.index;
+      for (std::size_t p = 0; p < pv.n; ++p) maxIdx = std::max(maxIdx, std::max(pv.idx[p], pv.data[p].e.index));
+      firstCap = static_cast<std::size_t>(maxIdx) + 1u;
+      tmpFirst.assign(firstCap, kNone);
+      tmpNext.assign(firstCap, kNone);
+      for (std::size_t p = pv.n; p-- > 0;) {
+        const std::uint32_t ci = pv.idx[p];
+        const tool::Entity pe = pv.data[p].e;
+        if (!cw.aliveIndex(ci) || !cw.alive(pe) || ci == pe.index) continue;
+        tmpNext[ci] = tmpFirst[pe.index];
+        tmpFirst[pe.index] = ci;
+      }
+      firstChild = tmpFirst.data();
+      nextSib = tmpNext.data();
+    }
+    if (++subtreeVisitStamp_ == 0) { std::fill(subtreeVisited_.begin(), subtreeVisited_.end(), 0u); subtreeVisitStamp_ = 1; }
+    auto markVisited = [&](std::uint32_t idx) -> bool {
+      if (idx >= subtreeVisited_.size()) subtreeVisited_.resize(static_cast<std::size_t>(idx) + 64u, 0u);
+      if (subtreeVisited_[idx] == subtreeVisitStamp_) return false;
+      subtreeVisited_[idx] = subtreeVisitStamp_;
+      return true;
+    };
+    markVisited(root.index);
+    order.push_back(root);
+    if (parentIdx) parentIdx->push_back(-1);
+    for (std::size_t head = 0; head < order.size(); ++head) {
+      const tool::Entity cur = order[head];
+      if (cur.index >= firstCap) continue;
+      for (std::uint32_t ci = firstChild[cur.index]; ci != kNone; ci = nextSib[ci]) {
+        if (!cw.aliveIndex(ci)) continue;
+        const tool::Entity ch{ci, cw.generationAt(ci)};
+        const Parent* par = cw.getByIndex<Parent>(ci);
+        if (!par || par->e != cur) continue;
+        if (skipEm && cw.hasByIndex<EntityManagerTag>(ci)) continue;
+        if (!markVisited(ci)) continue;
+        order.push_back(ch);
+        if (parentIdx) parentIdx->push_back(static_cast<int>(head));
+      }
+    }
+  }
+  // Define a RenderLayer do objeto e propaga para TODOS os descendentes (filhos) em O(K); mudar um filho NAO altera o pai.
   void setEntityRenderLayer(tool::Entity e, std::uint32_t layerId) {
     tool::World& w = scene.world();
     if (!w.alive(e)) return;
     if (!projSettings.renderLayers.findById(layerId)) layerId = kDefaultRenderLayerId;
-    auto applyOne = [&](tool::Entity t) {
+    std::vector<tool::Entity> sub;
+    collectSubtree(e, sub);
+    for (tool::Entity t : sub) {
       if (auto* rl = w.get<RenderLayerComp>(t)) rl->layerId = layerId;
       else w.add<RenderLayerComp>(t, RenderLayerComp{layerId});
-    };
-    // BFS pelos descendentes usando o vetor denso de Parent (evita ciclos e nao sobe para o pai).
-    std::vector<tool::Entity> queue{e};
-    applyOne(e);
-    for (std::size_t q = 0; q < queue.size(); ++q) {
-      const tool::Entity cur = queue[q];
-      const auto pv = std::as_const(w).denseView<Parent>();
-      for (std::size_t p = 0; p < pv.n; ++p) {
-        if (pv.data[p].e == cur) {
-          const tool::u32 ci = pv.idx[p];
-          if (!w.aliveIndex(ci)) continue;
-          const tool::Entity child{ci, w.generationAt(ci)};
-          if (std::find(queue.begin(), queue.end(), child) == queue.end()) {
-            applyOne(child);
-            queue.push_back(child);
-          }
-        }
-      }
     }
   }
   // Apos apagar uma camada (ou todas), realoca objetos que apontavam para camada inexistente de volta para Default (0).
@@ -949,27 +1022,22 @@ struct Editor {
     return dst;
   }
 
-  tool::Entity duplicate(tool::Entity e) {
+  // Make Script Unique (Copy-on-Write): separa o script compartilhado criando copia propria em disco sob demanda.
+  void makeScriptUnique(tool::Entity e) { cloneScript(e); }
+
+  // shareScript = true (Flyweight / Copy-on-Write): compartilha o mesmo .tool.cpp sem duplicar arquivo em disco.
+  tool::Entity duplicate(tool::Entity e, bool shareScript = false) {
     if (isEntityManager(e)) { statusLine = "The Entity Manager cannot be duplicated."; return e; }   // um por cena
     tool::World& w = scene.world();
     if (!w.alive(e)) return {};
-    // Coleta subarvore em ordem topologica (pai antes de filhos) para clonar hierarquias completas.
-    std::vector<tool::Entity> order{e};
-    std::vector<int> parentIdx{-1};
-    for (std::size_t head = 0; head < order.size(); ++head) {
-      const tool::Entity cur = order[head];
-      w.eachRead<Parent>([&](tool::Entity ch, const Parent& p) {
-        if (p.e == cur && w.alive(ch) && !isEntityManager(ch)) {
-          order.push_back(ch);
-          parentIdx.push_back(static_cast<int>(head));
-        }
-      });
-    }
+    std::vector<tool::Entity> order;
+    std::vector<int> parentIdx;
+    collectSubtree(e, order, &parentIdx, true);
     const tool::Entity par = parentOf(e);
     std::vector<tool::Entity> clones(order.size());
     for (std::size_t i = 0; i < order.size(); ++i) clones[i] = cloneEntityBinary(w, order[i]);
     tool::Entity c = clones[0];
-    cloneScript(c);
+    if (!shareScript) cloneScript(c);
     if (auto* t = w.get<Transform>(c)) t->pos[0] += 0.5f;
     if (w.alive(par)) setParent(c, par, false);
     for (std::size_t i = 1; i < clones.size(); ++i) setParent(clones[i], clones[static_cast<std::size_t>(parentIdx[i])], false);
@@ -1627,7 +1695,8 @@ private:
     // Cena pequena (menos de kOcclusionMinObjects renderizaveis): sem oclusao. Montar o buffer/HiZ custa mais do que ele
     // economiza (medido com 2 objetos: HiZ = 0,49 ms de GPU e ~10 draws a mais por quadro para nao esconder nada).
     static constexpr std::size_t kOcclusionMinObjects = 64;
-    const bool occWorth = std::as_const(scene.world()).storageCount<MeshRenderer>() >= kOcclusionMinObjects;   // O(1) (count<T> varre todas)
+    const std::size_t occTotalRenderables = std::as_const(scene.world()).storageCount<MeshRenderer>() + (emStore_ ? emStore_->size() : 0u);
+    const bool occWorth = occTotalRenderables >= kOcclusionMinObjects;   // O(1) (inclui proxies de VoxelChunk e CrowdMass no EM)
     // Com o Entity Manager na vista, o Hi-Z na GPU (EmOcclusionCS) roda direto no EM; a oclusao por CPU fica desligada.
     const bool occWanted = sceneInfo.render.occlusionCull && sceneInfo.render.occlusionMode != "off" && !cam.ortho && !gpuMotionLive_ && occWorth;
     const bool occGpu = occWanted && sceneInfo.render.occlusionMode == "gpu" && apiActive != 0 && gpu.gpuOcclusionAvailable() && (gpu.gpuCullActive() || emLive_);
@@ -1777,7 +1846,7 @@ private:
       if (!gpu.setLighting(lightRig, view, proj, reGpu)) {
         // Light Prism nao conseguiu montar a iluminacao na GPU: a CPU desenha este quadro e os seguintes.
         const std::string why = gpu.lastError();
-        applyApi(0); apiStatus = "Software (CPU) - " + why;
+        fallbackToCpu("Software (CPU) - " + why);
       } else {
         if (shadows) { sigGpu = sigNow; sigGpuValid = true; if (gpu.shadowPassSkipped()) ++prof.counters.shadowReused; }
         if (depthGrid) {
@@ -1843,6 +1912,7 @@ private:
         }
         gpu.setBloom(sceneInfo.render.lighting.bloom, sceneInfo.render.lighting.bloomThreshold, sceneInfo.render.lighting.bloomStrength);
         gpu.setAerialFog(sceneInfo.render.aerialFog);
+        gpu.setFxaa(aaMode == 1);
         gpu.end();
         if (emLive_) {
           if (gpu.entityManagerFailed()) {   // a GPU nao conseguiu sincronizar o EM: este quadro saiu sem os objetos dele; volta ao caminho da CPU
@@ -1866,12 +1936,14 @@ private:
         if (canZeroCopyView(vi) && !gpu.outputTexture().isNull()) {
           // Escopo 02 (Zero-Copy Viewport): entrega a textura RHI direto para a UI Diligent, pulando readbackAsync e upload CPU.
           if (tool::debug().count(tool::Severity::Error) > errBefore) {
-            if (++gpuBadFrames >= 5) { applyApi(0); apiStatus = "Software (CPU) - the GPU reported errors in several frames in a row (see Console)"; gpuBadFrames = 0; }
+            if (++gpuBadFrames >= 5) fallbackToCpu("Software (CPU) - the GPU reported errors in several frames in a row (see Console)");
           } else gpuBadFrames = 0;
-          prof.counters.tris += tris; prof.counters.draws += draws; prof.counters.shadowCasters += casters;
-          viewOutW = ow; viewOutH = oh;
-          lastGpuViewTex = gpu.outputTexture();
-          return nullptr;
+          if (apiActive != 0) {
+            prof.counters.tris += tris; prof.counters.draws += draws; prof.counters.shadowCasters += casters;
+            viewOutW = ow; viewOutH = oh;
+            lastGpuViewTex = gpu.outputTexture();
+            return nullptr;
+          }
         }
         tool::u32 rw = 0, rh = 0;
         // Leitura sem esperar a GPU: o quadro lido pode ser de 1 ou 2 quadros atras (ver readTextureAsync).
@@ -1882,7 +1954,7 @@ private:
         }
         if (rd == 1) { gpuPixW[vi] = static_cast<int>(rw); gpuPixH[vi] = static_cast<int>(rh); }
         if (tool::debug().count(tool::Severity::Error) > errBefore) {
-          if (++gpuBadFrames >= 5) { applyApi(0); apiStatus = "Software (CPU) - the GPU reported errors in several frames in a row (see Console)"; gpuBadFrames = 0; }
+          if (++gpuBadFrames >= 5) fallbackToCpu("Software (CPU) - the GPU reported errors in several frames in a row (see Console)");
         } else gpuBadFrames = 0;
         // Resize: a leitura assincrona ainda traz o quadro do tamanho antigo. Antes isso caia na rasterizacao da CPU a cada passo
         // do arrasto (163 ms/quadro medido em --bench-resize = o "congelamento"). Agora reamostra o ultimo quadro da GPU (vizinho
@@ -1912,7 +1984,7 @@ private:
           return gpuPixels[vi].data();
         }
         // Sem quadro da GPU ainda (primeiros quadros ou tamanho mudou): este quadro sai pela CPU e a API continua.
-        if (apiActive != 0 && rd < 0) { applyApi(0); apiStatus = "Software (CPU) - GPU readback failed"; }
+        if (apiActive != 0 && rd < 0) fallbackToCpu("Software (CPU) - GPU readback failed");
       }
       tris = 0; draws = 0; casters = 0; // a CPU vai contar de novo
     }

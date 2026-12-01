@@ -23,7 +23,7 @@ struct GroupData {            // 80 B por grupo (EmGroup + malha), regravado so 
 };
 
 struct FullUpd { uint4 head; InstanceData inst; };    // head: x = indice da instancia, y = grupo, z = flags
-struct XformUpd { uint4 head; float4x4 world; };      // head: x = indice da instancia
+struct XformUpd { uint4 head; float4x4 world; };      // head: x = indice da instancia, y = grupo
 
 cbuffer EmScatterCB { uint4 ScatterCounts; };          // x = numero de entradas do pacote
 cbuffer EmCullCB {
@@ -37,13 +37,20 @@ cbuffer EmCullCB {
 
 StructuredBuffer<FullUpd> FullUpds;
 StructuredBuffer<XformUpd> XformUpds;
-RWStructuredBuffer<InstanceData> Inst;        // escrita no scatter
-StructuredBuffer<InstanceData> InstRO;        // leitura no culling
+RWStructuredBuffer<InstanceData> Inst;        // escrita no scatter (lido no VS/PS dos visiveis)
 RWStructuredBuffer<uint2> Meta;               // x = grupo, y = flags (bit 0 = desenhavel)
 StructuredBuffer<uint2> MetaRO;
+RWStructuredBuffer<float4> Bounds;            // esfera no mundo (16 B: xyz = centro, w = raio; w < 0 = bounds invalidos)
+StructuredBuffer<float4> BoundsRO;            // leitura no culling: 16 B em vez de InstRO inteiro (160 B)
 StructuredBuffer<GroupData> Groups;
 RWByteAddressBuffer Args;                     // DrawIndexedIndirectArgs de (grupo * 3 + lod), 20 B cada
 RWStructuredBuffer<uint> VisIdx;              // indices visiveis, faixa por (grupo, LOD)
+
+float4 PackWorldSphere(float4x4 w, float4 localSphere) {
+  float3 c; float r;
+  if (!WorldSphere(w, localSphere, c, r)) return float4(0.0, 0.0, 0.0, -1.0);
+  return float4(c, r);
+}
 
 [numthreads(64, 1, 1)]
 void EmScatterFullCS(uint3 dtid : SV_DispatchThreadID) {
@@ -52,6 +59,7 @@ void EmScatterFullCS(uint3 dtid : SV_DispatchThreadID) {
   FullUpd u = FullUpds[t];
   Inst[u.head.x] = u.inst;
   Meta[u.head.x] = uint2(u.head.y, u.head.z);
+  Bounds[u.head.x] = PackWorldSphere(u.inst.world, Groups[u.head.y].sphere);
 }
 
 [numthreads(64, 1, 1)]
@@ -60,6 +68,7 @@ void EmScatterXformCS(uint3 dtid : SV_DispatchThreadID) {
   if (t >= ScatterCounts.x) return;
   XformUpd u = XformUpds[t];
   Inst[u.head.x].world = u.world;
+  Bounds[u.head.x] = PackWorldSphere(u.world, Groups[u.head.y].sphere);
 }
 
 [numthreads(64, 1, 1)]
@@ -113,8 +122,10 @@ void EmCullCS(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
       if (!layerVis) visible = false;
       if (visible) {
         g = Groups[meta.x];
-        float3 c; float r;
-        if (WorldSphere(InstRO[i].world, g.sphere, c, r)) {
+        float4 ws = BoundsRO[i];
+        if (ws.w >= 0.0) {
+          float3 c = ws.xyz;
+          float r = ws.w;
           // Frustum: 6 planos na camera; 4 planos laterais na sombra (igual sphereInFrustumSides: caster atras do near ainda projeta).
           int nPlanes = shadowMode ? 4 : 6;
           for (int p = 0; p < nPlanes; ++p) {

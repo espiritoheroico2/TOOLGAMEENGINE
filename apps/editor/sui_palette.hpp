@@ -65,6 +65,12 @@ inline Rgb mixRgb(const Rgb& a, const Rgb& b, float t) {
   return Rgb{a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, 1.f};
 }
 
+// HIG / WCAG: escolhe texto escuro ou claro automaticamente para manter contraste >= 4.5:1 sobre destaque (ex.: amarelo High Contrast).
+inline Rgb textOn(const Rgb& bg) noexcept {
+  const float luma = 0.2126f * bg.r + 0.7152f * bg.g + 0.0722f * bg.b;
+  return luma > 0.45f ? Rgb{0.04f, 0.05f, 0.07f, 1.f} : Rgb{0.97f, 0.98f, 1.0f, 1.f};
+}
+
 // Recalcula os tokens a partir das cores-base (o erro fica como no preset). Usado ao trocar uma cor-base.
 inline void deriveTokens(Custom& c) {
   const Rgb& bg = c.base[0];

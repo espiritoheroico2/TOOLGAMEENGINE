@@ -76,6 +76,10 @@ vec4 _PSAlpha(VSOut i)
     vec4 param_1 = i.clip;
     float param_2 = i.depth;
     float a = (Shape(param) * i.col.w) * SoftFade(param_1, param_2);
+    if (a <= 0.002)
+    {
+        discard;
+    }
     vec3 param_3 = i.col.xyz;
     return vec4(SrgbToLinear(param_3), a);
 }

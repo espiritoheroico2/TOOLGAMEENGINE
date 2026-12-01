@@ -88,49 +88,80 @@ inline tool::Entity makeParticleObject(Editor& ed, int preset) {
 // efeito atual do componente (edicao ao vivo no Inspector) e processa Play/Pause/Stop/Burst.
 inline void Editor::updateFx(float dt) {
   tool::World& w = scene.world();
+  const tool::World& cw = std::as_const(w);
+  if (cw.storageCount<ParticleFxComp>() == 0) {
+    if (!fxRt.empty()) fxRt.clear();
+    return;
+  }
   dt = std::clamp(dt, 0.f, 0.1f);
   ++fxFrame;
-  bool animating = false;
-  w.each<ParticleFxComp>([&](tool::Entity e, ParticleFxComp& pc) {
+  const bool cacheWasActive = renderWorldMatCacheActive_;
+  renderWorldMatCacheActive_ = true;
+  beginWorldMatFrame();
+  struct RestoreWm { bool& flag; bool was; ~RestoreWm() { flag = was; } } restoreWm{renderWorldMatCacheActive_, cacheWasActive};
+
+  fxUpdateBatch_.clear();
+  w.eachRead<ParticleFxComp>([&](tool::Entity e, const ParticleFxComp& cpc) {
     FxRuntime& rt = fxRt[e.index];
     rt.touched = fxFrame;
-    if (!pc.ui.synced) fxPull(pc); else fxPush(pc);   // campos do Inspector <-> efeito
-    const tool::u32 cap = static_cast<tool::u32>(std::clamp(pc.maxParticles, 1, 1000000));
-    if (!rt.sys || rt.cap != cap) { rt.sys = std::make_unique<tool::particles::ParticleSystem>(pc.fx, cap); rt.cap = cap; }
-    // Comandos pendentes (Inspector, scripts, testes).
-    switch (pc.cmd) {
-      case 1: pc.playing = true; break;
-      case 2: pc.playing = false; break;
-      case 3: pc.playing = false; rt.sys->reset(); break;   // Stop: para e limpa tudo
-      case 4: rt.sys->burst(std::min<tool::u32>(cap, 500u)); break;
-      default: break;
-    }
-    pc.cmd = 0;
-    if (w.has<Inactive>(e)) return;
-    // Origem = posicao do objeto no mundo; o eixo do cone/velocidade acompanha a rotacao do objeto.
-    const tool::Mat4 wm = worldMat(e);
-    tool::particles::Effect eff = pc.fx;
-    const tool::Vec4 d4 = wm.mul({eff.init.dir[0], eff.init.dir[1], eff.init.dir[2], 0.f});
-    const tool::Vec3 dn = tool::normalize({d4.x, d4.y, d4.z});
-    if (tool::length(dn) > 0.5f) { eff.init.dir[0] = dn.x; eff.init.dir[1] = dn.y; eff.init.dir[2] = dn.z; }
-    // Trajetoria e redemoinho sao locais ao objeto: pontos e eixo giram (e escalam) junto com ele; o piso e fixo no mundo.
-    for (tool::particles::Module& m : eff.modules) {
-      if (m.kind == tool::particles::ModuleKind::Route) {
-        for (tool::u32 k = 0; k < m.routeCount && k < tool::particles::kMaxRoutePoints; ++k) {
-          const tool::Vec4 q = wm.mul({m.pts[k][0], m.pts[k][1], m.pts[k][2], 0.f});
-          m.pts[k][0] = q.x; m.pts[k][1] = q.y; m.pts[k][2] = q.z;
+    const bool needMut = !cpc.ui.synced || cpc.cmd != 0 || e == selected;
+    const ParticleFxComp* pRead = &cpc;
+    if (needMut) {
+      if (ParticleFxComp* pc = w.get<ParticleFxComp>(e)) {
+        if (!pc->ui.synced) { fxPull(*pc); rt.effectSynced = false; }
+        else if (e == selected) { fxPush(*pc); rt.effectSynced = false; }
+        const tool::u32 capMut = static_cast<tool::u32>(std::clamp(pc->maxParticles, 1, 1000000));
+        if (!rt.sys || rt.cap != capMut) { rt.sys = std::make_unique<tool::particles::ParticleSystem>(pc->fx, capMut); rt.cap = capMut; rt.effectSynced = false; }
+        switch (pc->cmd) {
+          case 1: pc->playing = true; break;
+          case 2: pc->playing = false; break;
+          case 3: pc->playing = false; rt.sys->reset(); break;
+          case 4: rt.sys->burst(std::min<tool::u32>(capMut, 500u)); break;
+          default: break;
         }
-      } else if (m.kind == tool::particles::ModuleKind::Swirl) {
-        const tool::Vec4 q = wm.mul({m.axis[0], m.axis[1], m.axis[2], 0.f});
-        const tool::Vec3 an = tool::normalize({q.x, q.y, q.z});
-        if (tool::length(an) > 0.5f) { m.axis[0] = an.x; m.axis[1] = an.y; m.axis[2] = an.z; }
+        pc->cmd = 0;
+        pRead = pc;
       }
     }
-    rt.sys->setEffect(eff);
-    rt.sys->setOrigin(wm.m[3][0], wm.m[3][1], wm.m[3][2]);
-    if (pc.playing) { rt.sys->update(dt); animating = true; }
+    const tool::u32 cap = static_cast<tool::u32>(std::clamp(pRead->maxParticles, 1, 1000000));
+    if (!rt.sys || rt.cap != cap) { rt.sys = std::make_unique<tool::particles::ParticleSystem>(pRead->fx, cap); rt.cap = cap; rt.effectSynced = false; }
+    if (cw.has<Inactive>(e)) return;
+    const tool::Mat4 wm = worldMat(e);
+    const bool wmChanged = !rt.effectSynced || std::memcmp(&wm, &rt.lastWm, sizeof wm) != 0;
+    if (wmChanged) {
+      rt.lastWm = wm;
+      rt.effectSynced = true;
+      tool::particles::Effect eff = pRead->fx;
+      const tool::Vec4 d4 = wm.mul({eff.init.dir[0], eff.init.dir[1], eff.init.dir[2], 0.f});
+      const tool::Vec3 dn = tool::normalize({d4.x, d4.y, d4.z});
+      if (tool::length(dn) > 0.5f) { eff.init.dir[0] = dn.x; eff.init.dir[1] = dn.y; eff.init.dir[2] = dn.z; }
+      for (tool::particles::Module& m : eff.modules) {
+        if (m.kind == tool::particles::ModuleKind::Route) {
+          for (tool::u32 k = 0; k < m.routeCount && k < tool::particles::kMaxRoutePoints; ++k) {
+            const tool::Vec4 q = wm.mul({m.pts[k][0], m.pts[k][1], m.pts[k][2], 0.f});
+            m.pts[k][0] = q.x; m.pts[k][1] = q.y; m.pts[k][2] = q.z;
+          }
+        } else if (m.kind == tool::particles::ModuleKind::Swirl) {
+          const tool::Vec4 q = wm.mul({m.axis[0], m.axis[1], m.axis[2], 0.f});
+          const tool::Vec3 an = tool::normalize({q.x, q.y, q.z});
+          if (tool::length(an) > 0.5f) { m.axis[0] = an.x; m.axis[1] = an.y; m.axis[2] = an.z; }
+        }
+      }
+      rt.sys->setEffect(eff);
+      rt.sys->setOrigin(wm.m[3][0], wm.m[3][1], wm.m[3][2]);
+    }
+    if (pRead->playing) fxUpdateBatch_.push_back(rt.sys.get());
   });
-  if (animating) fxAnimating = true;   // as vistas nao podem reaproveitar a imagem antiga enquanto ha particulas andando
+  if (!fxUpdateBatch_.empty()) {
+    fxAnimating = true;
+    if (fxUpdateBatch_.size() >= 4) {
+      tool::parallelFor(fxUpdateBatch_.size(), 4, [&](std::size_t b, std::size_t e) {
+        for (std::size_t i = b; i < e; ++i) fxUpdateBatch_[i]->update(dt, false);
+      });
+    } else {
+      for (auto* sys : fxUpdateBatch_) sys->update(dt, true);
+    }
+  }
   for (auto it = fxRt.begin(); it != fxRt.end();) { if (it->second.touched != fxFrame) it = fxRt.erase(it); else ++it; }
 }
 
@@ -140,34 +171,51 @@ inline void Editor::submitFx(const tool::Camera& cam) {
   fxQuadsLast = 0;
   if (!fxRender || fxRt.empty()) return;
   tool::World& w = scene.world();
+  const tool::World& cw = std::as_const(w);
   const tool::Vec3 fwd = tool::normalize(cam.target - cam.eye);
   const tool::Vec3 right = tool::normalize(tool::cross(fwd, cam.up));
   const tool::Vec3 upv = tool::cross(right, fwd);
   const tool::f32 R[3] = {right.x, right.y, right.z}, U[3] = {upv.x, upv.y, upv.z}, F[3] = {fwd.x, fwd.y, fwd.z};
   const tool::f32 eye[3] = {cam.eye.x, cam.eye.y, cam.eye.z};
-  w.each<ParticleFxComp>([&](tool::Entity e, ParticleFxComp& pc) {
-    if (w.has<Inactive>(e) || hiddenInView(e)) return;
+  struct FxDrawJob { FxRuntime* rt = nullptr; float z2d = 0.f; bool mode2D = false; };
+  std::vector<FxDrawJob> jobs;
+  jobs.reserve(fxRt.size());
+  w.eachRead<ParticleFxComp>([&](tool::Entity e, const ParticleFxComp& pc) {
+    if (cw.has<Inactive>(e) || hiddenInView(e)) return;
     auto it = fxRt.find(e.index);
     if (it == fxRt.end() || !it->second.sys || it->second.sys->alive() == 0) return;
-    FxRuntime& rt = it->second;
-    const tool::particles::QuadView view = pc.mode2D ? tool::particles::QuadView::plane2D(worldMat(e).m[3][2])
+    jobs.push_back({&it->second, pc.mode2D ? worldMat(e).m[3][2] : 0.f, pc.mode2D});
+  });
+  if (jobs.empty()) return;
+  auto buildOne = [&](FxDrawJob& jb) {
+    FxRuntime& rt = *jb.rt;
+    const tool::particles::QuadView view = jb.mode2D ? tool::particles::QuadView::plane2D(jb.z2d)
                                                      : tool::particles::QuadView::billboard(R, U, F);
     tool::particles::buildQuads(*rt.sys, view, rt.batch);
-    const std::vector<tool::particles::QuadInstance>* list = &rt.batch.quads;
-    if (rt.batch.shader == tool::particles::ShaderKind::Alpha && !pc.mode2D) {
+    if (rt.batch.shader == tool::particles::ShaderKind::Alpha && !jb.mode2D) {
       tool::particles::sortQuadsBackToFront(rt.batch.quads, eye, F, rt.sorted, rt.scratch);
-      list = &rt.sorted;
     }
-    if (list->empty()) return;
+  };
+  if (jobs.size() >= 8) {
+    tool::parallelFor(jobs.size(), 4, [&](std::size_t b, std::size_t e) {
+      for (std::size_t i = b; i < e; ++i) buildOne(jobs[i]);
+    });
+  } else {
+    for (FxDrawJob& jb : jobs) buildOne(jb);
+  }
+  for (const FxDrawJob& jb : jobs) {
+    const FxRuntime& rt = *jb.rt;
+    const auto* list = (rt.batch.shader == tool::particles::ShaderKind::Alpha && !jb.mode2D) ? &rt.sorted : &rt.batch.quads;
+    if (list->empty()) continue;
     static_assert(sizeof(tool::particles::QuadInstance) == sizeof(tool::ParticleQuadGPU), "layout do quad: biblioteca x renderer");
     tool::ParticleDraw d;
     d.quads = reinterpret_cast<const tool::ParticleQuadGPU*>(list->data());
     d.count = static_cast<tool::u32>(list->size());
     d.shader = rt.batch.shader == tool::particles::ShaderKind::Alpha ? 0u : rt.batch.shader == tool::particles::ShaderKind::Additive ? 1u : 2u;
-    d.emissive = rt.batch.emissive; d.soft = rt.batch.soft; d.is2D = pc.mode2D;
+    d.emissive = rt.batch.emissive; d.soft = rt.batch.soft; d.is2D = jb.mode2D;
     gpu.drawParticles(d);
     fxQuadsLast += d.count;
-  });
+  }
 }
 
 } // namespace editor

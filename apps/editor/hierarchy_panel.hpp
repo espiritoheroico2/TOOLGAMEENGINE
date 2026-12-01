@@ -102,7 +102,7 @@ struct Metrics {
     static constexpr float kToolbarH = 30.f;
     static constexpr float kToolbarBtnH = 22.f;
     static constexpr float kToolbarBtnFont = 11.f;
-    static constexpr float kRowH = 22.f;          // linha dos menus (Create e contexto)
+    static constexpr float kRowH = 26.f;          // linha dos menus (Create e contexto; HIG desktop >= 24 px)
     static constexpr float kListRowH = 28.f;      // linha da lista de objetos (era 22: maior para ler melhor)
     static constexpr float kListFont = 15.f;      // texto da lista de objetos (era 12)
     static constexpr float kIndent = 14.f;        // recuo por nivel da arvore
@@ -125,7 +125,7 @@ struct Metrics {
     static constexpr float kSubHoverZ = 0.977f;  // destaque da linha do submenu
     static constexpr float kSubTextZ = 0.98f;    // texto do submenu
     static constexpr float kFont = 12.f;
-    static constexpr float kSmallFont = 11.f;
+    static constexpr float kSmallFont = 12.f;
     static constexpr float kWheelRows = 3.f;      // linhas por giro da roda
     static constexpr std::uint64_t kDoubleClickMs = 400;
 };

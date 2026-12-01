@@ -3081,6 +3081,10 @@ static int runEditorMain(int argc, char** argv) {
   int maxFrames = 0; int startApi = -1; bool startPlaying = false, selfTest = false, playerMode = false;
   long long ecsCount = 0;   // --ecs N: benchmark de N esferas (ver abaixo)
   long long voxelCount = 0; // --voxel N: benchmark de N chunks de terreno (16x16x16 blocos cada)
+  long long terrainPlanes = 0, terrainTris = 0; // --terrain P:T: benchmark de P planes ECS de montanhas continuas (~T tris)
+  long long cloudsCount = 0; // --clouds N: benchmark de N nuvens volumetricas de particulas
+  long long crowdCount = 0;  // --crowd N: benchmark de N proxies GPU-only Tier::CrowdMass no EntityManager
+  int forceAa = -1;          // --aa off|fxaa: forca modo de AA na execucao atual
   int benchFrames = 300;    // --bench-frames N: quadros medidos apos aquecimento
   int benchWarmup = 60;     // --bench-warmup N: quadros descartados entre o fim do nascimento e o inicio da medicao
   bool benchNoOcclusion = false;   // --no-occlusion: desliga o occlusion culling da cena (comparacao A/B)
@@ -3104,6 +3108,13 @@ static int runEditorMain(int argc, char** argv) {
   bool ecsMover = false;
   for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--ecs-mover") == 0) { ecsCount = std::atoll(argv[i + 1]); ecsMover = true; }
   for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--voxel") == 0) voxelCount = std::atoll(argv[i + 1]);
+  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--terrain") == 0) {
+    long long tp = 0, tt = 0;
+    if (std::sscanf(argv[i + 1], "%lld:%lld", &tp, &tt) == 2 && tp > 0 && tt > 0) { terrainPlanes = tp; terrainTris = tt; }
+  }
+  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--clouds") == 0) cloudsCount = std::clamp<long long>(std::atoll(argv[i + 1]), 0, 100000);
+  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--crowd") == 0) crowdCount = std::clamp<long long>(std::atoll(argv[i + 1]), 0, 1000000);
+  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--aa") == 0) forceAa = std::strcmp(argv[i + 1], "fxaa") == 0 ? 1 : 0;
   for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--bench-frames") == 0) benchFrames = std::clamp(std::atoi(argv[i + 1]), 1, 10000);
   for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--bench-warmup") == 0) benchWarmup = std::clamp(std::atoi(argv[i + 1]), 0, 10000);
   for (int i = 1; i < argc; ++i) if (std::strcmp(argv[i], "--no-occlusion") == 0) benchNoOcclusion = true;
@@ -3115,7 +3126,7 @@ static int runEditorMain(int argc, char** argv) {
   // --bench-render WxH: o benchmark headless chama renderView (Game) a cada quadro; sem isso nada e desenhado (sem paineis).
   // Padrao 1280x720 com --instances; opt-in com --ecs. --bench-camera orbit: o olho gira 0,5 grau por quadro.
   int benchRenderW = 0, benchRenderH = 0; bool benchOrbit = false;
-  if (instanceCount > 0) { benchRenderW = 1280; benchRenderH = 720; }
+  if (instanceCount > 0 || terrainPlanes > 0 || cloudsCount > 0 || crowdCount > 0) { benchRenderW = 1280; benchRenderH = 720; }
   for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--bench-render") == 0) {
     int rw = 0, rh = 0;
     if (std::sscanf(argv[i + 1], "%dx%d", &rw, &rh) == 2 && rw >= 32 && rh >= 18) { benchRenderW = std::min(rw, 7680); benchRenderH = std::min(rh, 4320); }
@@ -3126,10 +3137,10 @@ static int runEditorMain(int argc, char** argv) {
   int benchResizeN = 0;
   for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--bench-resize") == 0) benchResizeN = std::clamp(std::atoi(argv[i + 1]), 0, 100000);
   for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--bench-camera") == 0) benchOrbit = std::strcmp(argv[i + 1], "orbit") == 0;
-  const bool headless = maxFrames > 0 || ecsCount > 0 || voxelCount > 0 || instanceCount > 0;   // sem dialogo de projeto, sem gravar cena/configuracoes
+  const bool headless = maxFrames > 0 || ecsCount > 0 || voxelCount > 0 || instanceCount > 0 || terrainPlanes > 0 || cloudsCount > 0 || crowdCount > 0;   // sem dialogo de projeto, sem gravar cena/configuracoes
   std::string projectArg;   // --project <pasta>: abre esse projeto direto, sem a janela de inicio
   for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--project") == 0) projectArg = argv[i + 1];
-  if ((ecsCount > 0 || voxelCount > 0 || mapSide > 0 || instanceCount > 0) && projectArg.empty()) { std::fprintf(stderr, "--ecs/--voxel/--instances precisam de --project <pasta de teste> (nao grava o projeto)\n"); return 1; }
+  if ((ecsCount > 0 || voxelCount > 0 || mapSide > 0 || instanceCount > 0 || terrainPlanes > 0 || cloudsCount > 0 || crowdCount > 0) && projectArg.empty()) { std::fprintf(stderr, "--ecs/--voxel/--instances/--terrain/--clouds/--crowd precisam de --project <pasta de teste> (nao grava o projeto)\n"); return 1; }
   for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--api") == 0) startApi = std::strcmp(argv[i + 1], "vulkan") == 0 ? 1 : std::strcmp(argv[i + 1], "opengl") == 0 ? 2 : std::strcmp(argv[i + 1], "d3d12") == 0 ? 3 : std::strcmp(argv[i + 1], "d3d11") == 0 ? 4 : 0;
   for (int i = 1; i < argc; ++i) { if (std::strcmp(argv[i], "--test-map") == 0) ed_::openTestMap(); }   // --test-map: captura de tela
   for (int i = 1; i < argc; ++i) { if (std::strcmp(argv[i], "--play") == 0) startPlaying = true; if (std::strcmp(argv[i], "--selftest") == 0) selfTest = true; if (std::strcmp(argv[i], "--player") == 0) playerMode = true; }
@@ -3171,7 +3182,7 @@ static int runEditorMain(int argc, char** argv) {
   // mainSdl = SDL_Renderer real da janela principal (nulo enquanto a janela pertence ao Diligent). `renderer` e o ponteiro que os
   // paineis recebem todo quadro: o real, ou um renderizador-fantasma (software, superficie 1x1) no modo UI GPU, para chamadas
   // SDL soltas (ex.: spriteui_diagnostics, que nao desenha no modo GPU) serem inofensivas.
-  SDL_Renderer* mainSdl = window ? createEditorRenderer(window, maxFrames > 0, uiGpuWanted) : nullptr;
+  SDL_Renderer* mainSdl = window ? createEditorRenderer(window, headless && !uiGpuWanted, uiGpuWanted) : nullptr;
   SDL_Renderer* renderer = mainSdl;
   if (!window || !renderer) { std::fprintf(stderr, "window/renderer: %s\n", SDL_GetError()); return 1; }
   SDL_SetRenderVSync(renderer, 0); // o limite so e ativado se o usuario selecionar VSync ou um FPS fixo
@@ -3329,7 +3340,11 @@ static int runEditorMain(int argc, char** argv) {
     const char* m = argv[i + 1];
     ed.sceneInfo.render.occlusionMode = (std::strcmp(m, "cpu") == 0 || std::strcmp(m, "off") == 0) ? m : "gpu";
   }
+  if (forceAa >= 0) ed.aaMode = forceAa;
   if (ecsCount > 0) ed.startEcsTest(ecsCount, !ecsMover);   // --ecs-mover: sem fisica
+  if (terrainPlanes > 0) ed.startTerrainTest(terrainPlanes, terrainTris);
+  if (cloudsCount > 0) ed.startCloudsTest(cloudsCount);
+  if (crowdCount > 0) ed.startCrowdTest(crowdCount);
   if (mapSide > 0) ed.generateChunkMap(mapSide);
   long long instancesMade = 0;
   if (instanceCount > 0) instancesMade = editor::createInstanceScene(ed, instanceCount, instanceShape);   // tudo antes do laco
@@ -3357,10 +3372,11 @@ static int runEditorMain(int argc, char** argv) {
   bool quit = false;
   int frame = 0, layoutFocus = 0;
   const Uint64 t0 = SDL_GetTicks();
-  const bool bench = ecsCount > 0 || voxelCount > 0 || instanceCount > 0;
+  const bool bench = ecsCount > 0 || voxelCount > 0 || instanceCount > 0 || terrainPlanes > 0 || cloudsCount > 0 || crowdCount > 0;
   int benchRenderFrame = 0;   // indice do quadro renderizado (da a posicao da camera em --bench-camera orbit)
   // Escala da distancia da camera: acompanha o lado da grade (1 = ~100 mil instancias); --ecs usa a area das esferas.
-  const float benchCamK = instanceCount > 0 ? std::max(0.1f, std::ceil(std::sqrt(static_cast<float>(instanceCount))) / 316.f) : 0.3f;
+  const long long scaleRef = instanceCount > 0 ? instanceCount : crowdCount;
+  const float benchCamK = scaleRef > 0 ? std::max(0.1f, std::ceil(std::sqrt(static_cast<float>(scaleRef))) / 316.f) : 0.3f;
   std::vector<double> benchMs;
   uint64_t benchUpload0 = 0;   // uploads do BatchCB no primeiro quadro medido
   std::array<double, static_cast<size_t>(editor::Zone::Count)> benchZoneMs{};
@@ -4227,8 +4243,8 @@ static int runEditorMain(int argc, char** argv) {
       bool armed = false;
       ed.scene.world().each<editor::SpawnerComp>([&](tool::Entity, editor::SpawnerComp& s) { if (s.armed) armed = true; });
       if (armed) benchArmed = true;
-      if (voxelCount > 0 && frame == 10) benchArmed = true;   // chunks nao tem nascimento: mede a partir do 10o quadro
-      if (instanceCount > 0) benchArmed = true;               // instancias sao criadas antes do laco: o aquecimento comeca ja
+      if ((voxelCount > 0 || terrainPlanes > 0 || cloudsCount > 0) && frame == 10) benchArmed = true;   // cenas diretas: mede a partir do 10o quadro
+      if (instanceCount > 0 || crowdCount > 0) benchArmed = true;               // instancias/crowd criadas antes do laco: o aquecimento comeca ja
       if (armed) {   // nascimento em andamento: conta quadros e tempo (fora da janela medida)
         if (benchSpawnFrames == 0) benchSpawnStartNs = frameStart;
         ++benchSpawnFrames; benchSpawnEndNs = SDL_GetTicksNS();
@@ -4257,16 +4273,34 @@ static int runEditorMain(int argc, char** argv) {
           if (benchCsv) { std::fclose(benchCsv); benchCsv = nullptr; }
           double sum = 0; for (double v : s) sum += v;
           const double nf = static_cast<double>(s.size());
+          const double meanMs = sum / nf;
+          double varSum = 0;
+          const double p50 = s[s.size() / 2];
+          size_t spikes2x = 0, over16ms = 0;
+          for (double v : s) {
+            const double d = v - meanMs;
+            varSum += d * d;
+            if (v > p50 * 2.0) ++spikes2x;
+            if (v > 16.667) ++over16ms;
+          }
+          const double jitterStdMs = std::sqrt(varSum / nf);
           const double p99 = s[std::min(s.size() - 1, s.size() * 99 / 100)];
-          const std::string benchWhat = ecsCount > 0 ? std::to_string(ecsCount) + " spheres" : instanceCount > 0 ? std::to_string(instancesMade) + " instances" : std::to_string(voxelCount) + " voxel chunks";
+          const std::string benchWhat = ecsCount > 0 ? std::to_string(ecsCount) + " spheres"
+                                      : instanceCount > 0 ? std::to_string(instancesMade) + " instances"
+                                      : crowdCount > 0 ? std::to_string(crowdCount) + " crowd proxies"
+                                      : terrainPlanes > 0 ? (std::to_string(terrainPlanes) + " terrain tiles (" + std::to_string(terrainTris) + " tris)")
+                                      : cloudsCount > 0 ? (std::to_string(cloudsCount) + " volumetric clouds")
+                                      : std::to_string(voxelCount) + " voxel chunks";
           std::printf("ECS bench: %s, %zu bodies, %zu frames\n", benchWhat.c_str(), ed.play.ents.size(), s.size());
-          if (benchRenderW > 0) std::printf("ECS bench: render %dx%d (Game view each frame), camera %s, api %s\n", benchRenderW, benchRenderH, benchOrbit ? "orbit" : "fixed", ed.apiStatus.c_str());
+          if (benchRenderW > 0) std::printf("ECS bench: render %dx%d (Game view each frame), camera %s, aa %s, api %s\n", benchRenderW, benchRenderH, benchOrbit ? "orbit" : "fixed", ed.aaMode == 1 ? "fxaa" : "off", ed.apiStatus.c_str());
           else std::printf("ECS bench: render off (headless without panels draws nothing; use --bench-render WxH)\n");
           std::printf("ECS bench: spawn %d frames, %.0f ms; warm-up %d frames; occlusion %s; game dt %s\n", benchSpawnFrames,
                       static_cast<double>(benchSpawnEndNs - benchSpawnStartNs) / 1e6, benchWarmup, ed.occlusionModeUsed,
                       benchDt > 0.0 ? (std::to_string(benchDt) + " s fixed").c_str() : "real time");
-          std::printf("ECS bench: avg %.2f ms (%.1f fps), p50 %.2f ms, p95 %.2f ms, p99 %.2f ms (1%% low %.1f fps), max %.2f ms\n", sum / nf, 1000.0 * nf / sum,
-                      s[s.size() / 2], s[s.size() * 95 / 100], p99, p99 > 0 ? 1000.0 / p99 : 0.0, s.back());
+          std::printf("ECS bench: avg %.2f ms (%.1f fps), p50 %.2f ms, p95 %.2f ms, p99 %.2f ms (1%% low %.1f fps), max %.2f ms\n", meanMs, 1000.0 * nf / sum,
+                      p50, s[s.size() * 95 / 100], p99, p99 > 0 ? 1000.0 / p99 : 0.0, s.back());
+          std::printf("ECS bench: stability: jitter stddev %.2f ms, p99/p50 %.2fx, spikes (>2x p50) %zu, frames >16.67ms %zu/%zu\n",
+                      jitterStdMs, p50 > 0.0 ? p99 / p50 : 1.0, spikes2x, over16ms, s.size());
           std::printf("ECS bench: zones, avg ms (indented zones are inside the zone above them; do not add them up)\n");
           for (int z = 0; z < static_cast<int>(editor::Zone::Count); ++z) std::printf("ECS bench:   %-40s %7.2f ms\n", editor::zoneName(static_cast<editor::Zone>(z)), benchZoneMs[static_cast<size_t>(z)] / nf);
           // Fisica: fases (ms por quadro, somando os passos) e estado no inicio/fim da janela. Contadores somam os passos do quadro.

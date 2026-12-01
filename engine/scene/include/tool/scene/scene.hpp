@@ -25,7 +25,9 @@ public:
     return *this;
   }
   template <class T, class... Args> Blueprint& with(Args... args) {
-    steps_.push_back({componentId<T>(), [=](World& w, Entity e) { w.add<T>(e, args...); }});
+    steps_.push_back({componentId<T>(),
+                      [=](World& w, Entity e) { w.add<T>(e, args...); },
+                      [](World& w, size_t extra) { w.reserveAdditional<T>(extra); }});
     hashDirty_ = true;
     return *this;
   }
@@ -33,6 +35,7 @@ public:
   struct Step {
     ComponentId id;
     std::function<void(World&, Entity)> apply;
+    void (*reserveAdditional)(World&, size_t) = nullptr;
   };
   const std::vector<Step>& steps() const { return steps_; }
   const TagMask& mask() const { return mask_; }
@@ -77,6 +80,7 @@ struct ComponentBlobOp {
   u32 offsetInBlob = 0;
   u32 size = 0;
   void (*emplaceCopy)(World&, Entity, const void* src) = nullptr;
+  void (*reserveAdditional)(World&, size_t extra) = nullptr;
 };
 
 struct CompiledPrefab {
@@ -95,6 +99,14 @@ public:
 
   template <class T> PrefabBuilder& with(const T& value = T{}) {
     static_assert(std::is_trivially_copyable_v<T>, "CompiledPrefab::with<T> requer tipo trivially copyable");
+    const ComponentId cid = componentId<T>();
+    // Deduplicacao: se o componente ja existe no builder, sobrescreve o blob no lugar (evita op duplicada e hash divergente).
+    for (const auto& existing : out_.ops) {
+      if (existing.id == cid) {
+        std::memcpy(out_.defaultBlob.data() + existing.offsetInBlob, &value, sizeof(T));
+        return *this;
+      }
+    }
     const size_t align = alignof(T);
     const size_t pad = (align - (out_.defaultBlob.size() % align)) % align;
     out_.defaultBlob.resize(out_.defaultBlob.size() + pad);
@@ -102,7 +114,7 @@ public:
     out_.defaultBlob.resize(out_.defaultBlob.size() + sizeof(T));
     std::memcpy(out_.defaultBlob.data() + off, &value, sizeof(T));
     ComponentBlobOp op;
-    op.id = componentId<T>();
+    op.id = cid;
     op.offsetInBlob = off;
     op.size = static_cast<u32>(sizeof(T));
     op.emplaceCopy = [](World& w, Entity e, const void* src) {
@@ -110,6 +122,7 @@ public:
       std::memcpy(&tmp, src, sizeof(T));
       w.add<T>(e, tmp);
     };
+    op.reserveAdditional = [](World& w, size_t extra) { w.reserveAdditional<T>(extra); };
     out_.ops.push_back(op);
     return *this;
   }
@@ -191,8 +204,7 @@ public:
     const u64 sig = bp.signatureHash();
     auto it = pool_.find(sig);
     if (it != pool_.end() && !it->second.empty()) {
-      Dormant dormant = it->second.back();
-      it->second.pop_back();
+      Dormant dormant = it->second.popBack();
       --dormantCount_;
 
       Entity e = world_.renew(dormant.entity);
@@ -217,7 +229,7 @@ public:
     return {this, e};
   }
 
-  // Spawn em lote: resolve o hash do Blueprint uma unica vez e reaproveita o pool em O(1).
+  // Spawn em lote: resolve o hash uma unica vez, pre-reserva os storages e reaproveita o DormantRing em O(1).
   std::vector<ToolObject> spawnBatch(const Blueprint& bp, size_t count, double now = 0) {
     std::vector<ToolObject> out;
     out.reserve(count);
@@ -226,10 +238,16 @@ public:
     keepScratch_.reserve(bp.steps().size());
     for (const auto& step : bp.steps()) keepScratch_.push_back(step.id);
     auto it = pool_.find(sig);
+    const size_t pooled = (it != pool_.end()) ? std::min(count, it->second.size()) : 0u;
+    const size_t fresh = count - pooled;
+    if (fresh > 0) {
+      world_.reserve(world_.liveCount() + dormantCount_ + fresh);
+      signatureByEntity_.reserve(signatureByEntity_.size() + fresh);
+      for (const auto& step : bp.steps()) if (step.reserveAdditional) step.reserveAdditional(world_, fresh);
+    }
     for (size_t i = 0; i < count; ++i) {
       if (it != pool_.end() && !it->second.empty()) {
-        Dormant dormant = it->second.back();
-        it->second.pop_back();
+        Dormant dormant = it->second.popBack();
         --dormantCount_;
         Entity e = world_.renew(dormant.entity);
         world_.resetTo(e, keepScratch_, bp.mask());
@@ -257,8 +275,7 @@ public:
     const u64 sig = cp.archetypeHash;
     auto it = pool_.find(sig);
     if (it != pool_.end() && !it->second.empty()) {
-      Dormant dormant = it->second.back();
-      it->second.pop_back();
+      Dormant dormant = it->second.popBack();
       --dormantCount_;
       Entity e = world_.renew(dormant.entity);
       keepScratch_.clear();
@@ -293,10 +310,16 @@ public:
     for (const auto& op : cp.ops) keepScratch_.push_back(op.id);
     const std::byte* base = cp.defaultBlob.data();
     auto it = pool_.find(sig);
+    const size_t pooled = (it != pool_.end()) ? std::min(count, it->second.size()) : 0u;
+    const size_t fresh = count - pooled;
+    if (fresh > 0) {
+      world_.reserve(world_.liveCount() + dormantCount_ + fresh);
+      signatureByEntity_.reserve(signatureByEntity_.size() + fresh);
+      for (const auto& op : cp.ops) if (op.reserveAdditional) op.reserveAdditional(world_, fresh);
+    }
     for (size_t i = 0; i < count; ++i) {
       if (it != pool_.end() && !it->second.empty()) {
-        Dormant dormant = it->second.back();
-        it->second.pop_back();
+        Dormant dormant = it->second.popBack();
         --dormantCount_;
         Entity e = world_.renew(dormant.entity);
         world_.resetTo(e, keepScratch_, cp.mask);
@@ -334,14 +357,7 @@ public:
 
     const Entity fresh = world_.renew(e);
     world_.setDormant(fresh, true);
-    auto& q = pool_[sig];
-    // Mantem ordenacao por tempo (caso tipico: now >= back().since em O(1)) para eviction O(1) em front().
-    if (q.empty() || now >= q.back().since) {
-      q.push_back({fresh, now});
-    } else {
-      auto pos = std::upper_bound(q.begin(), q.end(), now, [](double t, const Dormant& d) { return t < d.since; });
-      q.insert(pos, {fresh, now});
-    }
+    pool_[sig].insertSorted({fresh, now});
     ++dormantCount_;
     ++stats_.dormant;
   }
@@ -358,12 +374,10 @@ public:
   void collectPool(double now) {
     for (auto& [signature, entries] : pool_) {
       while (!entries.empty() && now - entries.front().since >= policy_.maxIdleSeconds) {
-        freeDormant(entries.front());
-        entries.pop_front();
+        freeDormant(entries.popFront());
       }
       while (entries.size() > policy_.maxPerSignature) {
-        freeDormant(entries.front());
-        entries.pop_front();
+        freeDormant(entries.popFront());
       }
     }
 
@@ -380,15 +394,13 @@ public:
 
       if (oldestSignature == 0) break;
       debug().report(diag::kPoolPressure, Severity::Warning, "limite total do pool excedido; apagando o mais antigo");
-      auto& entries = pool_[oldestSignature];
-      freeDormant(entries.front());
-      entries.pop_front();
+      freeDormant(pool_[oldestSignature].popFront());
     }
   }
 
   void flushPool() {
     for (auto& [signature, entries] : pool_) {
-      for (const auto& dormant : entries) freeDormant(dormant);
+      while (!entries.empty()) freeDormant(entries.popFront());
       entries.clear();
     }
   }
@@ -399,6 +411,57 @@ private:
   struct Dormant {
     Entity entity;
     double since;
+  };
+
+  // Ring buffer contiguo (potencia de 2): substitui std::deque<Dormant> que no MSVC aloca 1 bloco por elemento (sizeof == 16 B).
+  class DormantRing {
+  public:
+    bool empty() const { return size_ == 0; }
+    size_t size() const { return size_; }
+    const Dormant& front() const { return buf_[head_]; }
+    const Dormant& back() const { return buf_[(head_ + size_ - 1u) & (buf_.size() - 1u)]; }
+    void clear() { head_ = 0; size_ = 0; }
+
+    void pushBack(const Dormant& d) {
+      if (size_ == buf_.size()) grow();
+      buf_[(head_ + size_) & (buf_.size() - 1u)] = d;
+      ++size_;
+    }
+    Dormant popFront() {
+      const Dormant d = buf_[head_];
+      head_ = (head_ + 1u) & (buf_.size() - 1u);
+      --size_;
+      return d;
+    }
+    Dormant popBack() {
+      --size_;
+      return buf_[(head_ + size_) & (buf_.size() - 1u)];
+    }
+    void insertSorted(const Dormant& d) {
+      if (empty() || d.since >= back().since) { pushBack(d); return; }
+      if (size_ == buf_.size()) grow();
+      const size_t mask = buf_.size() - 1u;
+      size_t pos = size_;
+      while (pos > 0 && d.since < buf_[(head_ + pos - 1u) & mask].since) {
+        buf_[(head_ + pos) & mask] = buf_[(head_ + pos - 1u) & mask];
+        --pos;
+      }
+      buf_[(head_ + pos) & mask] = d;
+      ++size_;
+    }
+
+  private:
+    void grow() {
+      const size_t oldCap = buf_.size();
+      const size_t newCap = oldCap == 0 ? 16u : oldCap * 2u;
+      std::vector<Dormant> next(newCap);
+      const size_t mask = oldCap - 1u;
+      for (size_t i = 0; i < size_; ++i) next[i] = buf_[(head_ + i) & mask];
+      buf_.swap(next);
+      head_ = 0;
+    }
+    std::vector<Dormant> buf_;
+    size_t head_ = 0, size_ = 0;
   };
 
   void setEntitySig(u32 idx, u64 sig) {
@@ -425,7 +488,7 @@ private:
   EventBus events_;
   PoolPolicy policy_;
   PoolStats stats_;
-  std::unordered_map<u64, std::deque<Dormant>> pool_;
+  std::unordered_map<u64, DormantRing> pool_;
   std::vector<u64> signatureByEntity_;
   std::vector<ComponentId> keepScratch_;
   size_t dormantCount_ = 0;

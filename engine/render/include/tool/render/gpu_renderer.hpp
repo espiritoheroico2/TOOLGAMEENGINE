@@ -336,6 +336,25 @@ public:
       bloomCbComp_ = dev.createBuffer({sizeof(BloomCB), rhi::BufferUsage::Uniform, true}, nullptr);
     }
 
+    // FXAA na GPU (fxaa.hlsl em Vulkan/D3D12/D3D11 e fxaa.ps.430.glsl em OpenGL): 100% GPU sem fallback de CPU.
+    fxaaReady_ = false;
+    {
+      std::string fxaaSrc;
+      bool haveFxaa = false;
+      if (gl) { std::ifstream f(shaderDir + "/glsl/fxaa.ps.430.glsl", std::ios::binary); haveFxaa = static_cast<bool>(f); }
+      else haveFxaa = loadHlsl(hlslDir, "fxaa.hlsl", fxaaSrc);
+      if (haveFxaa) {
+        rhi::ShaderDesc fs; fs.stage = rhi::ShaderStage::Pixel; fs.source = fxaaSrc;
+        fs.name = "fxaa.ps"; fs.entry = "FxaaMain"; fxaaPs_ = mk(fs);
+        rhi::PipelineDesc fp; fp.vs = fsVs_; fp.ps = fxaaPs_; fp.name = "fxaa";
+        fp.layout = {{3, 0}}; fp.vertexStride = 12; fp.depth = rhi::Format::None;
+        fp.uniformNames = {"FxaaCB"}; fp.textureNames = {"Src"}; fp.color = colorFmt_; fp.cull = rhi::CullMode::None;
+        fxaaPipe_ = dev.createPipeline(fp);
+        fxaaCb_ = dev.createBuffer({16u, rhi::BufferUsage::Uniform, true}, nullptr);
+        fxaaReady_ = !fxaaPs_.isNull() && !fxaaPipe_.isNull() && !fxaaCb_.isNull();
+      }
+    }
+
     // Particulas (particles.hlsl; no OpenGL, os GLSL particles.*.430.glsl gerados por tools/shaders/build_glsl.py).
     // Opcional: sem o shader o renderer segue sem elas. Antes o OpenGL ficava sempre sem particulas (faltava o GLSL).
     partReady_ = false;
@@ -482,7 +501,8 @@ public:
     color_ = it->second.color; depth_ = it->second.depth; gbuf_ = it->second.gbuf; aoRaw_ = it->second.aoRaw; ao_ = it->second.ao;
     bloomA_ = it->second.bloomA; bloomB_ = it->second.bloomB; outFull_ = it->second.out; glow_ = it->second.glow;
     for (auto i = targets_.begin(); i != targets_.end();) {
-      if (frame_ - i->second.lastUse > 120) { destroyTarget(i->second); i = targets_.erase(i); }
+      const u64 age = frame_ - i->second.lastUse;
+      if (age > 120 || (targets_.size() > 3 && age >= 2)) { destroyTarget(i->second); i = targets_.erase(i); }
       else ++i;
     }
   }
@@ -922,7 +942,7 @@ public:
           cl->setUniform(0, shCb_);
           cl->setStorage(0, scene_.instances());
           cl->setStorage(1, scene_.visible());
-          recordEmDraws(*cl, render::RenderPassId::CsmShadow, false, -1, scene_.args());
+          recordEmDraws(*cl, render::RenderPassId::CsmShadow, false, -1, scene_.args(), &csmFrustums[k], true);
         }
         cl->end(); dev_->submit(*cl);
       }
@@ -982,7 +1002,7 @@ public:
             cl->setUniform(0, shCb_);
             cl->setStorage(0, scene_.instances());
             cl->setStorage(1, scene_.visible());
-            recordEmDraws(*cl, render::RenderPassId::PointShadow, false, -1, scene_.args());
+            recordEmDraws(*cl, render::RenderPassId::PointShadow, false, -1, scene_.args(), &pointFrustums[i][f], true);
           }
           cl->end();
           dev_->submit(*cl);
@@ -1022,7 +1042,7 @@ public:
         emFrame_ = scene_.cull(emCamView, emCull_, false);
       }
       if (emFrame_ && gpuOcc_ && occEmReady_ && !cam_.ortho) {
-        emOccFrame_ = runEmGpuOcclusion(view, cam_.projection(static_cast<f32>(w_), static_cast<f32>(h_)));
+        emOccFrame_ = runEmGpuOcclusion(view, cam_.projection(static_cast<f32>(w_), static_cast<f32>(h_)), emCamView.frustum);
         if (emOccFrame_) { emDrawVis_ = emOccVis_; emDrawArgs_ = emOccArgs_; }
       }
     }
@@ -1067,7 +1087,7 @@ public:
         pl->setUniform(0, frameCb_);
         pl->setStorage(0, scene_.instances());
         pl->setStorage(1, emDrawVis_);
-        recordEmDraws(*pl, render::RenderPassId::Prepass, false, -1, emDrawArgs_);
+        recordEmDraws(*pl, render::RenderPassId::Prepass, false, -1, emDrawArgs_, emCull_.frustum ? &cameraFrustum : nullptr, false);
       }
       pl->end(); dev_->submit(*pl);
       prepassTimer.stop();
@@ -1238,7 +1258,7 @@ public:
         bindScene(cl_.get(), sweep ? pipeEmDs_ : pipeEm_);
         cl_->setStorage(4, scene_.instances());
         cl_->setStorage(5, emDrawVis_);
-        recordEmDraws(*cl_, render::RenderPassId::Opaque, true, sweep, emDrawArgs_);
+        recordEmDraws(*cl_, render::RenderPassId::Opaque, true, sweep, emDrawArgs_, emCull_.frustum ? &cameraFrustum : nullptr, false);
       }
     }
     cl_->end(); dev_->submit(*cl_); cl_.reset();
@@ -1371,6 +1391,7 @@ public:
         if (!fsrWarned_) { fsrWarned_ = true; debug().report("TOOL-W144", Severity::Warning, "FSR 1 desligado: " + fsrWhy_); }
       }
     }
+    if (fxaaOn_ && fxaaReady_) { GpuZoneScope gpuZone(dev_, "fxaa"); runFxaa(); }
     releaseImports();
     drawCount_ = static_cast<u32>(opaquePlan_.batches.size()) + emDraws_;
   }
@@ -1378,6 +1399,8 @@ public:
   bool readback(std::vector<u8>& rgba, u32& w, u32& h) { return dev_ && dev_->readTexture(out_, rgba, w, h); }
   int readbackAsync(int slot, std::vector<u8>& rgba, u32& w, u32& h) { return dev_ ? dev_->readTextureAsync(out_, slot, rgba, w, h) : -1; }
   void setBloom(bool on, f32 threshold, f32 strength) { bloomOn_ = on; bloomThr_ = threshold; bloomStr_ = strength; }
+  void setFxaa(bool on) { fxaaOn_ = on; }
+  bool fxaaReady() const { return fxaaReady_; }
   void setAerialFog(const AerialFogSettings& f) { aerialFog_ = f; }
   bool reversedZ() const { return reversedZ_; }
 
@@ -1754,9 +1777,17 @@ private:
       auto c = dev_->beginCommands();
       c->beginKeep(color_, depth_);
       u32 first = 0;
-      for (const ParticleDraw& d : pdraws_) {
-        drawBatch(*c, d, first, d.shader == 0 ? partPipeAlpha_ : partPipeAdd_, false);
-        first += d.count; partDrawn_ += d.count;
+      for (size_t i = 0; i < pdraws_.size();) {
+        ParticleDraw merged = pdraws_[i];
+        size_t j = i + 1;
+        while (j < pdraws_.size() && pdraws_[j].shader == merged.shader && pdraws_[j].is2D == merged.is2D &&
+               std::fabs(pdraws_[j].soft - merged.soft) < 1e-5f) {
+          merged.count += pdraws_[j].count;
+          ++j;
+        }
+        drawBatch(*c, merged, first, merged.shader == 0 ? partPipeAlpha_ : partPipeAdd_, false);
+        first += merged.count; partDrawn_ += merged.count;
+        i = j;
       }
       c->end(); dev_->submit(*c);
     }
@@ -1766,12 +1797,45 @@ private:
       auto c = dev_->beginCommands();
       c->beginKeep(glow_, depth_);
       u32 first = 0;
-      for (const ParticleDraw& d : pdraws_) {
-        if (d.shader == 2 && d.emissive > 0.f) drawBatch(*c, d, first, partPipeGlow_, true);
-        first += d.count;
+      for (size_t i = 0; i < pdraws_.size();) {
+        if (!(pdraws_[i].shader == 2 && pdraws_[i].emissive > 0.f)) { first += pdraws_[i].count; ++i; continue; }
+        ParticleDraw merged = pdraws_[i];
+        size_t j = i + 1;
+        while (j < pdraws_.size() && pdraws_[j].shader == 2 && pdraws_[j].is2D == merged.is2D &&
+               std::fabs(pdraws_[j].soft - merged.soft) < 1e-5f && std::fabs(pdraws_[j].emissive - merged.emissive) < 1e-5f) {
+          merged.count += pdraws_[j].count;
+          ++j;
+        }
+        drawBatch(*c, merged, first, partPipeGlow_, true);
+        first += merged.count;
+        i = j;
       }
       c->end(); dev_->submit(*c);
     }
+  }
+
+  void runFxaa() {
+    const u32 ow = fsrActive_ ? fsrOutW_ : w_, oh = fsrActive_ ? fsrOutH_ : h_;
+    if (ow == 0 || oh == 0) return;
+    if (fxaaOut_.isNull() || fxaaW_ != ow || fxaaH_ != oh) {
+      if (!fxaaOut_.isNull()) dev_->destroy(fxaaOut_);
+      fxaaOut_ = dev_->createTexture({ow, oh, 1, colorFmt_, true}, nullptr);
+      fxaaW_ = ow; fxaaH_ = oh;
+    }
+    if (fxaaOut_.isNull()) return;
+    const f32 sizeInfo[4] = {static_cast<f32>(ow), static_cast<f32>(oh), 1.f / static_cast<f32>(ow), 1.f / static_cast<f32>(oh)};
+    dev_->updateBuffer(fxaaCb_, sizeInfo, sizeof sizeInfo);
+    auto c = dev_->beginCommands();
+    c->begin(fxaaOut_, kNullHandle, 0.f, 0.f, 0.f, 1.f);
+    c->setPipeline(fxaaPipe_);
+    c->setUniform(0, fxaaCb_);
+    c->setTexture(0, out_);
+    c->setVertexBuffer(fsVb_);
+    c->setIndexBuffer(fsIb_);
+    c->drawIndexed(3, 1);
+    c->end();
+    dev_->submit(*c);
+    out_ = fxaaOut_;
   }
 
   void runBloom() {
@@ -1915,8 +1979,10 @@ private:
                     &prePipe_, &ssaoPipe_, &blurPipe_, &fsVb_, &fsIb_, &ssaoCb_, &preVs_, &prePs_, &fsVs_, &ssaoPs_, &blurPs_,
                     &emiPipe_, &emiPs_, &transPipe_, &pipeDs_, &transPipeDs_, &bloomThrPipe_, &bloomBlurPipe_, &bloomCompPipe_, &bloomCbThr_, &bloomCbH_, &bloomCbV_, &bloomCbComp_, &bloomThrPs_, &bloomBlurPs_, &bloomCompPs_,
                     &partVs_, &partPsAlpha_, &partPsAdd_, &partPsGlow_, &partPipeAlpha_, &partPipeAdd_, &partPipeGlow_, &partVb_, &partIb_, &partCb_, &partBuf_,
+                    &fxaaPs_, &fxaaPipe_, &fxaaCb_, &fxaaOut_,
                     &skyPs_, &skyPipe_, &skyCb_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     partCap_ = 0; partReady_ = false; pdraws_.clear(); partCpu_.clear();
+    fxaaReady_ = false; fxaaW_ = 0; fxaaH_ = 0;
     skyReady_ = false; skyWanted_ = false;
     for (auto& t : shColor_) if (!t.isNull()) { dev_->destroy(t); t = kNullHandle; }
     for (auto& t : pointStrip_) if (!t.isNull()) { dev_->destroy(t); t = kNullHandle; }
@@ -2001,6 +2067,13 @@ private:
   rhi::BufferId partVb_, partIb_, partCb_, partBuf_;
   u32 partCap_ = 0, partDrawn_ = 0;
   bool partReady_ = false, partEnabled_ = true, softReady_ = false;
+  // FXAA na GPU (fxaa.hlsl)
+  rhi::ShaderId fxaaPs_;
+  rhi::PipelineId fxaaPipe_;
+  rhi::BufferId fxaaCb_;
+  rhi::TextureId fxaaOut_;
+  u32 fxaaW_ = 0, fxaaH_ = 0;
+  bool fxaaReady_ = false, fxaaOn_ = false;
   // Skybox na GPU (renderSkybox): shader, pipeline, constantes e o pedido do quadro (drawSkybox).
   rhi::ShaderId skyPs_;
   rhi::PipelineId skyPipe_;
@@ -2101,7 +2174,8 @@ private:
   }
 
   // Grava os draws indiretos do Entity Manager via Mega-Buffer Unificado (1 bind VB/IB por passe).
-  void recordEmDraws(rhi::ICommandList& c, render::RenderPassId pass, bool withTex, int dsFilter, rhi::BufferId argsBuf) {
+  void recordEmDraws(rhi::ICommandList& c, render::RenderPassId pass, bool withTex, int dsFilter, rhi::BufferId argsBuf,
+                     const render::Frustum* frustum = nullptr, bool shadowSides = false) {
     const rhi::BufferId vb = scene_.megaVertex(), ib = scene_.megaIndex();
     if (vb.isNull() || ib.isNull()) return;
     c.setVertexBuffer(vb); c.setIndexBuffer(ib);
@@ -2110,6 +2184,13 @@ private:
       const render::EmGroup& gr = groups[g];
       const EmGroupDraw& gd = emGroupDraw_[g];
       if (gr.count == 0 || (dsFilter >= 0 && (gd.ds ? 1 : 0) != dsFilter)) continue;
+      if (frustum && gr.count == 1u) {
+        render::SphereBounds gs;
+        if (em_->singleGroupSphere(g, gs)) {
+          const bool inFr = shadowSides ? render::sphereInFrustumSides(*frustum, gs) : render::sphereInFrustum(*frustum, gs);
+          if (!inFr) continue;
+        }
+      }
       const render::EmMeshRecord& mr = em_->mesh(gr.mesh);
       if (withTex) {
         c.setTexture(0, gd.tex.isNull() ? white_ : gd.tex);
@@ -2240,7 +2321,8 @@ private:
     }
     it->second.lastUse = frame_;
     for (auto i = hizSets_.begin(); i != hizSets_.end();) {
-      if (frame_ - i->second.lastUse > 120) { destroyHiz(i->second); i = hizSets_.erase(i); } else ++i;
+      const u64 age = frame_ - i->second.lastUse;
+      if (age > 120 || (hizSets_.size() > 3 && age >= 2)) { destroyHiz(i->second); i = hizSets_.erase(i); } else ++i;
     }
     return &it->second;
   }
@@ -2252,7 +2334,7 @@ private:
 
   // Oclusao Hi-Z na GPU para o Entity Manager: 1) desenha oclusores (>= 8 px, <= 2048 tris) em lvl[0]; 2) reduz piramide Hi-Z;
   // 3) EmOcclusionCullCS testa cada instancia visivel no frustum contra o Hi-Z e grava VisOut + DrawArgs (emOccVis_/emOccArgs_).
-  bool runEmGpuOcclusion(const Mat4& view, const Mat4& proj) {
+  bool runEmGpuOcclusion(const Mat4& view, const Mat4& proj, const render::Frustum& camFrustum) {
     constexpr u32 kOccluderMaxTris = 2048;
     constexpr f32 kOccluderMinPx = 8.f;
     if (!em_ || !occEmReady_) return false;
@@ -2290,6 +2372,10 @@ private:
         for (u32 g = 0; g < ng && g < emGroupDraw_.size(); ++g) {
           const render::EmGroup& gr = groups[g];
           if (gr.count == 0 || emGroupDraw_[g].ds) continue;
+          if (emCull_.frustum && gr.count == 1u) {
+            render::SphereBounds gs;
+            if (em_->singleGroupSphere(g, gs) && !render::sphereInFrustum(camFrustum, gs)) continue;
+          }
           const render::EmMeshRecord& mr = em_->mesh(gr.mesh);
           if (!mr.bounds.valid || mr.lod[0].indexCount / 3u > kOccluderMaxTris) continue;
           for (u32 l = 0; l < mr.lodCount; ++l) {

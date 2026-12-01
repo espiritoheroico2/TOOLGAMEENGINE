@@ -22,6 +22,8 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #if defined(_WIN32)
@@ -136,13 +138,37 @@ inline void parseMsvcError(const std::string& log, int& lineOut, std::string& ms
   msgOut = log.empty() ? "C++ script compilation failed" : log.substr(0, 240);
 }
 
+inline std::uint64_t scriptSourceHash(const std::string& source) {
+  std::uint64_t h = fnv1a64(source);
+  h ^= static_cast<std::uint64_t>(TOOL_SCRIPT_API_VERSION) * 0x9E3779B97F4A7C15ull;
+  return h ? h : 1ull;
+}
+
+#if defined(_WIN32)
+// Wrappers SEH puros (sem objetos C++ com destrutor na stack, exigencia C2712 do MSVC /EHsc):
+// impedem que null-deref ou divisao por zero num .tool.cpp derrube o Editor.
+__declspec(noinline) inline bool sehCallStart(ToolScriptStartFn fn, ToolScriptCtx* ctx, unsigned long* codeOut) noexcept {
+  __try { fn(ctx); return true; }
+  __except (EXCEPTION_EXECUTE_HANDLER) { if (codeOut) *codeOut = GetExceptionCode(); return false; }
+}
+__declspec(noinline) inline bool sehCallUpdate(ToolScriptUpdateFn fn, ToolScriptCtx* ctx, float dt, unsigned long* codeOut) noexcept {
+  __try { fn(ctx, dt); return true; }
+  __except (EXCEPTION_EXECUTE_HANDLER) { if (codeOut) *codeOut = GetExceptionCode(); return false; }
+}
+__declspec(noinline) inline bool sehCallEvent(ToolScriptEventFn fn, ToolScriptCtx* ctx, const char* ev, unsigned long* codeOut) noexcept {
+  __try { fn(ctx, ev); return true; }
+  __except (EXCEPTION_EXECUTE_HANDLER) { if (codeOut) *codeOut = GetExceptionCode(); return false; }
+}
+#endif
+
 inline bool compileCppToDll(const std::string& source, const std::string& cacheTag, std::filesystem::path& dllOut, int& errLine, std::string& errMsg) {
+  (void)cacheTag;   // chave pura pelo codigo-fonte + versao da ABI: N entidades com o mesmo script compilam 1 unica vez
   errLine = 0; errMsg.clear();
 #if defined(_WIN32)
   std::error_code ec;
   const std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "ToolEngine_CppScripts";
   std::filesystem::create_directories(cacheDir, ec);
-  const std::string key = hex64(fnv1a64(source + "|" + cacheTag));
+  const std::string key = hex64(scriptSourceHash(source));
   dllOut = cacheDir / ("script_" + key + ".dll");
   if (std::filesystem::exists(dllOut, ec) && std::filesystem::file_size(dllOut, ec) > 0) return true;
 
@@ -207,19 +233,37 @@ public:
   struct Entry {
     uint32_t entity = 0, gen = 0; std::string name, source; bool enabled = true;
   };
+  struct DllModule {
+#if defined(_WIN32)
+    HMODULE dll = nullptr;
+#endif
+    std::filesystem::path loadedDllPath;
+    ToolScriptStartFn fnStart = nullptr;
+    ToolScriptUpdateFn fnUpdate = nullptr;
+    ToolScriptEventFn fnEvent = nullptr;
+    DllModule() = default;
+    DllModule(const DllModule&) = delete;
+    DllModule& operator=(const DllModule&) = delete;
+    ~DllModule() {
+#if defined(_WIN32)
+      if (dll) { FreeLibrary(dll); dll = nullptr; }
+      std::error_code ec;
+      if (!loadedDllPath.empty() && loadedDllPath.filename().string().find("_run_") != std::string::npos) {
+        std::filesystem::remove(loadedDllPath, ec);
+      }
+#endif
+    }
+  };
   struct Inst {
     uint32_t entity = 0, gen = 0; std::string name; bool started = false, failed = false; std::string error;
     std::string phase;
     int errLine = 0, errCol = 0;
     ScriptHost* host = nullptr;
     ToolScriptCtx ctx{};
+    std::shared_ptr<DllModule> mod;
     ToolScriptStartFn fnStart = nullptr;
     ToolScriptUpdateFn fnUpdate = nullptr;
     ToolScriptEventFn fnEvent = nullptr;
-#if defined(_WIN32)
-    HMODULE dll = nullptr;
-#endif
-    std::filesystem::path loadedDllPath;
   };
 
   static constexpr bool compiledIn() { return true; }
@@ -254,6 +298,17 @@ public:
     auto in = std::make_unique<Inst>();
     in->entity = en.entity; in->gen = en.gen; in->name = en.name; in->host = this;
     in->phase = "compile";
+    const std::uint64_t codeHash = native_script_detail::scriptSourceHash(en.source);
+    auto cachedIt = dllCache_.find(codeHash);
+    if (cachedIt != dllCache_.end() && cachedIt->second) {
+      in->mod = cachedIt->second;
+      in->fnStart = in->mod->fnStart;
+      in->fnUpdate = in->mod->fnUpdate;
+      in->fnEvent = in->mod->fnEvent;
+      initCtx(*in);
+      insts_.push_back(std::move(in));
+      return true;
+    }
     std::filesystem::path dllPath;
     int errLine = 0; std::string errMsg;
     if (!native_script_detail::compileCppToDll(en.source, en.name, dllPath, errLine, errMsg)) {
@@ -262,49 +317,45 @@ public:
       insts_.push_back(std::move(in));
       return false;
     }
+    auto mod = std::make_shared<DllModule>();
 #if defined(_WIN32)
-    // Shadow-copy da DLL para permitir hot-reload mesmo com a DLL carregada no Play.
+    // 1 shadow-copy + 1 LoadLibraryW compartilhado por todas as entidades que usam o mesmo script compilado.
     std::error_code ec;
     const std::filesystem::path runDll = dllPath.parent_path() / (dllPath.stem().string() + "_run_" + std::to_string(++dllLoadSeq_) + ".dll");
     std::filesystem::copy_file(dllPath, runDll, std::filesystem::copy_options::overwrite_existing, ec);
     const std::filesystem::path loadPath = ec ? dllPath : runDll;
-    in->dll = LoadLibraryW(loadPath.wstring().c_str());
-    if (!in->dll) {
+    mod->dll = LoadLibraryW(loadPath.wstring().c_str());
+    if (!mod->dll) {
       in->failed = true; in->error = "LoadLibrary failed for native C++ script DLL";
       error(in.get(), "TOOL-C002", in->error);
       insts_.push_back(std::move(in));
       return false;
     }
-    in->loadedDllPath = loadPath;
-    in->fnStart = reinterpret_cast<ToolScriptStartFn>(GetProcAddress(in->dll, "ToolScript_Start"));
-    in->fnUpdate = reinterpret_cast<ToolScriptUpdateFn>(GetProcAddress(in->dll, "ToolScript_Update"));
-    in->fnEvent = reinterpret_cast<ToolScriptEventFn>(GetProcAddress(in->dll, "ToolScript_OnEvent"));
+    mod->loadedDllPath = loadPath;
+    mod->fnStart = reinterpret_cast<ToolScriptStartFn>(GetProcAddress(mod->dll, "ToolScript_Start"));
+    mod->fnUpdate = reinterpret_cast<ToolScriptUpdateFn>(GetProcAddress(mod->dll, "ToolScript_Update"));
+    mod->fnEvent = reinterpret_cast<ToolScriptEventFn>(GetProcAddress(mod->dll, "ToolScript_OnEvent"));
 #endif
+    dllCache_[codeHash] = mod;
+    in->mod = mod;
+    in->fnStart = mod->fnStart;
+    in->fnUpdate = mod->fnUpdate;
+    in->fnEvent = mod->fnEvent;
     initCtx(*in);
     insts_.push_back(std::move(in));
     return true;
   }
 
   void close() {
-#if defined(_WIN32)
-    std::error_code ec;
-    for (auto& in : insts_) {
-      if (in && in->dll) {
-        FreeLibrary(in->dll);
-        in->dll = nullptr;
-        if (!in->loadedDllPath.empty() && in->loadedDllPath.filename().string().find("_run_") != std::string::npos) {
-          std::filesystem::remove(in->loadedDllPath, ec);
-        }
-      }
-    }
-#endif
     insts_.clear();
+    dllCache_.clear();
     cmds.clear();
     warned_.clear();
     open_ = false;
   }
 
   bool isOpen() const { return open_; }
+  std::size_t loadedModuleCount() const { return dllCache_.size(); }
   std::vector<std::unique_ptr<Inst>>& instances() { return insts_; }
 
   std::string statusOf(uint32_t entity, uint32_t gen) const {
@@ -334,12 +385,28 @@ public:
     return true;
   }
 
+  void reportCrash(Inst& in, const char* fnName, unsigned long sehCode) {
+    char hex[32];
+    std::snprintf(hex, sizeof hex, "0x%08lX", sehCode);
+    in.failed = true;
+    in.error = std::string("native crash in ") + fnName + " (SEH exception " + hex + ")";
+    error(&in, "TOOL-C005", in.error);
+  }
+
   bool callStart(Inst& in) {
     if (in.failed) return false;
     in.started = true;
     if (!in.fnStart) return true;
     in.phase = "start";
+#if defined(_WIN32)
+    unsigned long sehCode = 0;
+    if (!native_script_detail::sehCallStart(in.fnStart, &in.ctx, &sehCode)) {
+      reportCrash(in, "ToolScript_Start", sehCode);
+      return false;
+    }
+#else
     in.fnStart(&in.ctx);
+#endif
     return !in.failed;
   }
 
@@ -347,7 +414,15 @@ public:
     if (in.failed) return false;
     if (!in.fnUpdate) return true;
     in.phase = "update";
+#if defined(_WIN32)
+    unsigned long sehCode = 0;
+    if (!native_script_detail::sehCallUpdate(in.fnUpdate, &in.ctx, dt, &sehCode)) {
+      reportCrash(in, "ToolScript_Update", sehCode);
+      return false;
+    }
+#else
     in.fnUpdate(&in.ctx, dt);
+#endif
     return !in.failed;
   }
 
@@ -355,33 +430,46 @@ public:
     if (in.failed) return false;
     if (!in.fnEvent) return true;
     in.phase = "OnEvent";
+#if defined(_WIN32)
+    unsigned long sehCode = 0;
+    if (!native_script_detail::sehCallEvent(in.fnEvent, &in.ctx, ev.c_str(), &sehCode)) {
+      reportCrash(in, "ToolScript_OnEvent", sehCode);
+      return false;
+    }
+#else
     in.fnEvent(&in.ctx, ev.c_str());
+#endif
     return !in.failed;
   }
 
-  // Compilacao em background ao salvar um .tool.cpp no painel Coding (nao trava o editor).
+  // Compilacao em background ao salvar um .tool.cpp no painel Coding (nao trava o editor; fila de 1 slot para Ctrl+S seguidos).
   bool requestBackgroundBuild(const std::string& source, const std::string& name) {
-    if (bgBusy_) return false;
-    bgBusy_ = true;
-    bgName_ = name;
-    bgFut_ = std::async(std::launch::async, [source, name]() -> BgResult {
-      BgResult r;
-      std::filesystem::path dll;
-      r.ok = native_script_detail::compileCppToDll(source, name, dll, r.errLine, r.errMsg);
-      return r;
-    });
+    if (bgBusy_) {
+      bgHasPending_ = true;
+      bgPendingSource_ = source;
+      bgPendingName_ = name;
+      return true;
+    }
+    launchBackgroundBuild(source, name);
     return true;
   }
   int pollBackgroundBuild(std::string* msgOut = nullptr) {
     if (!bgBusy_ || !bgFut_.valid()) return 0;
     if (bgFut_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return 0;
     bgBusy_ = false;
+    const std::string finishedName = bgName_;
     const BgResult r = bgFut_.get();
+    if (bgHasPending_) {
+      bgHasPending_ = false;
+      std::string nextSrc = std::move(bgPendingSource_);
+      std::string nextName = std::move(bgPendingName_);
+      launchBackgroundBuild(nextSrc, nextName);
+    }
     if (r.ok) {
-      if (msgOut) *msgOut = "C++ script compiled OK: " + bgName_ + " (ready for hot-reload)";
+      if (msgOut) *msgOut = "C++ script compiled OK: " + finishedName + " (ready for hot-reload)";
       return 1;
     }
-    if (msgOut) *msgOut = "C++ compile error [" + bgName_ + "]: " + r.errMsg;
+    if (msgOut) *msgOut = "C++ compile error [" + finishedName + "]: " + r.errMsg;
     return -1;
   }
 
@@ -418,14 +506,16 @@ private:
   static bool cbKeyDown(void* h, const char* k) {
     auto* in = static_cast<Inst*>(h);
     if (!in || !in->host || !k) return false;
-    const auto& v = in->host->input.held;
-    return std::find(v.begin(), v.end(), std::string(k)) != v.end();
+    const std::string_view key(k);
+    for (const std::string& s : in->host->input.held) if (s == key) return true;
+    return false;
   }
   static bool cbKeyPressed(void* h, const char* k) {
     auto* in = static_cast<Inst*>(h);
     if (!in || !in->host || !k) return false;
-    const auto& v = in->host->input.pressed;
-    return std::find(v.begin(), v.end(), std::string(k)) != v.end();
+    const std::string_view key(k);
+    for (const std::string& s : in->host->input.pressed) if (s == key) return true;
+    return false;
   }
   static void cbSendEvent(void* h, const char* target, const char* ev) {
     auto* in = static_cast<Inst*>(h);
@@ -501,12 +591,25 @@ private:
     in.ctx.spawnCopy = &cbSpawnCopy;
   }
 
+  void launchBackgroundBuild(const std::string& source, const std::string& name) {
+    bgBusy_ = true;
+    bgName_ = name;
+    bgFut_ = std::async(std::launch::async, [source, name]() -> BgResult {
+      BgResult r;
+      std::filesystem::path dll;
+      r.ok = native_script_detail::compileCppToDll(source, name, dll, r.errLine, r.errMsg);
+      return r;
+    });
+  }
+
   bool open_ = false;
   std::vector<std::unique_ptr<Inst>> insts_;
+  std::unordered_map<std::uint64_t, std::shared_ptr<DllModule>> dllCache_;
   std::set<std::string> warned_;
   uint64_t dllLoadSeq_ = 0;
   bool bgBusy_ = false;
-  std::string bgName_;
+  bool bgHasPending_ = false;
+  std::string bgName_, bgPendingName_, bgPendingSource_;
   std::future<BgResult> bgFut_;
 };
 

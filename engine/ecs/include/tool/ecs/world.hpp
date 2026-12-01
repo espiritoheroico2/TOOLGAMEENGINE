@@ -117,6 +117,19 @@ public:
 
   bool alive(Entity e) const { return ids_.alive(e); }
 
+  // Pre-reserva tabelas de entidades e componentes para evitar realocacoes em cascata durante spawnBatch.
+  void reserve(size_t totalEntities) {
+    tags_.reserve(totalEntities);
+    dormant_.reserve(totalEntities);
+    sim_.reserve(totalEntities);
+  }
+  template <class T> void reserveAdditional(size_t extra) {
+    if (extra == 0) return;
+    auto& st = storage<T>();
+    st.data.reserve(st.data.size() + extra);
+    st.denseIdx.reserve(st.denseIdx.size() + extra);
+  }
+
   bool destroy(Entity e) {
     if (!ids_.alive(e)) {
       debug().report(diag::kStaleHandle, Severity::Warning, "destroy() com handle obsoleto");

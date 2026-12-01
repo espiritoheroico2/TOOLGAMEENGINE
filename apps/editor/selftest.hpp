@@ -1680,6 +1680,109 @@ inline int runSelfTest(const std::string& samplesDir) {
           "test clouds: 400 creates 400 volumetric particle clouds (preset 'clouds') under ECScall and simulates cleanly");
     ed.stopPlay();
   }
+  // P0#1 + P1#4: LoadedDllCache compartilhado (1 DLL para N entidades), isolamento SEH contra crash C++, input zero-alloc,
+  // guarda contra ciclos corrompidos de Parent e duplicacao Copy-on-Write de scripts
+  {
+    if (ScriptHost::compiledIn()) {
+      ScriptHost host;
+      host.input.held = {"W", "Shift"};
+      host.input.pressed = {"Space"};
+      const std::string sharedSrc =
+          "#include \"tool/core/native_script_api.hpp\"\n"
+          "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) {\n"
+          "  if (ctx->keyDown(ctx->host, \"W\") && ctx->keyPressed(ctx->host, \"Space\")) ctx->pos[0] += 10.f * dt;\n"
+          "}\n";
+      for (uint32_t k = 0; k < 12; ++k) {
+        ScriptHost::Entry en; en.entity = k + 1; en.gen = 1; en.name = "Enemy_" + std::to_string(k); en.source = sharedSrc;
+        host.add(en);
+      }
+      bool allMoved = host.instances().size() == 12;
+      for (auto& inst : host.instances()) {
+        const float zero[3] = {0.f, 0.f, 0.f}, one[3] = {1.f, 1.f, 1.f};
+        host.pushTransform(*inst, zero, zero, one);
+        if (!host.callUpdate(*inst, 0.5f) || std::fabs(inst->ctx.pos[0] - 5.f) > 1e-4f) allMoved = false;
+      }
+      check(host.loadedModuleCount() == 1 && allMoved,
+            "script_host P0: 12 entities sharing identical C++ code compile/load 1 shared DLL and query zero-alloc input");
+#if defined(_WIN32)
+      ScriptHost crashHost;
+      ScriptHost::Entry badEn;
+      badEn.entity = 99; badEn.gen = 1; badEn.name = "NullDerefObj";
+      badEn.source =
+          "#include \"tool/core/native_script_api.hpp\"\n"
+          "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx*, float) {\n"
+          "  volatile int* p = nullptr; *p = 123;\n"
+          "}\n";
+      crashHost.add(badEn);
+      const bool survived = !crashHost.instances().empty() &&
+                            !crashHost.callUpdate(*crashHost.instances()[0], 0.016f) &&
+                            crashHost.instances()[0]->failed &&
+                            crashHost.instances()[0]->error.find("SEH exception") != std::string::npos;
+      check(survived, "script_host P0: SEH isolates native C++ access violation without crashing the Editor");
+#endif
+    }
+    // Guarda contra ciclo corrompido em Parent (A -> B -> A) + duplicate Copy-on-Write (shareScript = true)
+    tool::Entity cycA = ed.makeMesh("CycleA", 0, 0, 0, 0);
+    tool::Entity cycB = ed.makeMesh("CycleB", 0, 1, 0, 0);
+    ed.scene.world().add<Parent>(cycA, Parent{cycB});
+    ed.scene.world().add<Parent>(cycB, Parent{cycA});
+    ed.attachScript(cycA);
+    const std::string origScript = ed.scene.world().get<ScriptComp>(cycA)->path;
+    tool::Entity cycClone = ed.duplicate(cycA, true);
+    const bool cowShared = ed.scene.world().alive(cycClone) &&
+                           ed.scene.world().get<ScriptComp>(cycClone) &&
+                           std::string(ed.scene.world().get<ScriptComp>(cycClone)->path) == origScript;
+    ed.makeScriptUnique(cycClone);
+    const bool cowUnique = ed.scene.world().get<ScriptComp>(cycClone) &&
+                           std::string(ed.scene.world().get<ScriptComp>(cycClone)->path) != origScript;
+    ed.destroy(cycClone);
+    ed.destroy(cycA);
+    if (ed.scene.world().alive(cycB)) ed.destroy(cycB);
+    check(cowShared && cowUnique && !ed.scene.world().alive(cycA) && !ed.scene.world().alive(cycB),
+          "duplicate/destroy P1: O(K) subtree collector breaks Parent cycles safely and supports Copy-on-Write scripts");
+  }
+#ifdef TOOL_EDITOR_GPU
+  // FXAA 100% GPU (Vulkan, D3D12 e OpenGL, sem fallback de CPU) + transicoes ao vivo entre todas as APIs
+  {
+    const int savedApi = ed.apiActive, savedAa = ed.aaMode, savedUp = ed.upscaleMode;
+    const bool savedBloom = ed.sceneInfo.render.lighting.bloom;
+    ed.aaMode = 1;           // FXAA ligado
+    ed.upscaleMode = 0;      // sem upscale de CPU: garante zero fallback de FXAA na CPU
+    ed.sceneInfo.render.lighting.bloom = true;
+    tool::Entity cubeE = ed.makeMesh("ApiSwitchCube", 0, 0.f, 0.5f, 0.f);
+    tool::Entity ptE = ed.makePointLight();
+    const char* vd = SDL_GetCurrentVideoDriver();
+    const bool hasNativeWin = vd && std::strcmp(vd, "dummy") != 0;
+    const std::vector<int> seq = hasNativeWin ? std::vector<int>{1, 3, 2, 0, 1, 3, 2, 1}
+                                              : std::vector<int>{1, 3, 0, 1, 3, 1};
+    tool::Camera cam;
+    cam.eye = {3.f, 2.5f, 4.5f}; cam.target = {0.f, 0.5f, 0.f};
+    bool allTransitionsOk = true, allFxaaGpuOk = true, zeroGpuErrors = true;
+    for (int api : seq) {
+      const std::size_t errBefore = tool::debug().count(tool::Severity::Error);
+      ed.applyApi(api);
+      if (ed.apiActive != api) { allTransitionsOk = false; break; }
+      if (api != 0) {
+        if (!ed.gpu.fxaaReady() || !ed.gpuFxaaActive() || ed.softScaling()) allFxaaGpuOk = false;
+      }
+      const tool::u8* lastImg = nullptr;
+      for (int f = 0; f < 4; ++f) {
+        ed.beginRenderStatsFrame();
+        lastImg = ed.renderView(cam, 160, 96, false, Zone::GameRender, nullptr);
+        ed.endRenderStatsFrame();
+      }
+      if (!lastImg) allTransitionsOk = false;
+      if (tool::debug().count(tool::Severity::Error) > errBefore) zeroGpuErrors = false;
+    }
+    check(allTransitionsOk, "gpu api transitions: live cycle Vulkan <-> D3D12 <-> OpenGL <-> CPU recreates every backend cleanly");
+    check(allFxaaGpuOk, "gpu fxaa: fxaaReady() is active on Vulkan, D3D12 and OpenGL with zero CPU fallback");
+    check(zeroGpuErrors, "gpu api transitions + fxaa: zero RHI/shader/sampler errors across all API switches and frames");
+    ed.destroy(cubeE); ed.destroy(ptE);
+    ed.sceneInfo.render.lighting.bloom = savedBloom;
+    ed.aaMode = savedAa; ed.upscaleMode = savedUp;
+    if (ed.apiActive != savedApi) ed.applyApi(savedApi);
+  }
+#endif
 
   fs::remove_all(tmp, ec);
   tool::Logger::get().setSink(nullptr);

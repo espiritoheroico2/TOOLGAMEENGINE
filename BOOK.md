@@ -1,6 +1,6 @@
 # Project Book — ToolEngine
 
-- **LAST_ID:** `#49`
+- **LAST_ID:** `#58`
 - **Repositório Público (GitHub):** Privado / Local (workspace `My game engine - TOOL ENGINE - EXPERIMENTAL`)
 - **Arquitetura Base:** ECS SoA com gerações + EntityManager GPU-Driven (Vulkan/D3D12) + Light Prism (CSM/Point/Spot/SSAO/Bloom) + Newtoon Physics (BVH4 + Graph Coloring) + Scripting 100% C++ Nativo (DLL Hot-Reload, sem QuickJS) + SpriteUI 100% nativo (sem ImGui).
 - **Benchmark:** Minecraft (Chunks + Greedy Meshing) + Unreal Engine 5 (World Partition + HLOD + Nanite-style GPU Culling + C++ Live Coding) + Decima Engine / Kojima (Hi-Z GPU Occlusion + Aerial Perspective / Height Fog).
@@ -57,6 +57,14 @@
 - `engine/particles/include/tool/particles/presets.hpp#47` — Preset de partículas `"clouds"` (`kPresetClouds`, nuvens volumétricas suaves com vento brando e `turbulence.every = 4`).
 - `apps/editor/project.hpp#48` — `AssetLib::registerProceduralMesh` para registrar malhas procedurais em memória com integração automática no `EntityManager` (Mega-Buffer + LOD).
 - `apps/editor/ecs_test.hpp#49` — `test terrain: N:T` (planes ECS conectados sem emendas sob `ECScall`, geração paralela em `tool::parallelFor`, relevo fBM/ridged contínuo) e `test clouds: N` (nuvens volumétricas aleatórias no céu sob `ECScall`).
+- `assets/shaders/hlsl/fxaa.hlsl#50` + `assets/shaders/glsl/fxaa.ps.430.glsl` + `engine/render/include/tool/render/gpu_renderer.hpp#51` — FXAA 100% GPU sem `SamplerState` (`Load`/`texelFetch` + bilinear manual) em Vulkan, D3D12, D3D11 e OpenGL, sem fallback de CPU e preservando Zero-Copy Viewport.
+- `apps/editor/window_frame.hpp#52` + `hierarchy_panel.hpp` + `inspector_panel.hpp` + `sui_palette.hpp` — Melhorias HIG `/apple-design`: arraste em toda a barra de título flutuante, `kHelpSize = 22 px`, menus `kRowH = 26 px`, `kSmallFont = 12 px` e `palette::textOn()` (contraste WCAG ≥ 4.5:1).
+- `engine/render/include/tool/render/lighting.hpp#53` + `engine/rhi_diligent/src/diligent_device.cpp` + `apps/editor/editor_state.hpp` — `LightRig::releaseGpu()` soltando buffers Diligent do `LightingSystem` antes de destruir `IDevice`, `InvalidateState()` + limpeza de `gpuSlots_` no `~DiligentDevice()` e `fallbackToCpu` adiado em modo `--ui-gpu`, habilitando transições limpas em ciclo `Vulkan <-> D3D12 <-> OpenGL <-> CPU`.
+- `apps/editor/script_host.hpp#54` — Correções P0 de scripts C++20: chave de cache pura por `source + ABI`, `LoadedDllCache` compartilhado (`1 LoadLibraryW` para N entidades), isolamento SEH (`__try / __except` -> `TOOL-C005` sem derrubar o Editor), input zero-alloc (`std::string_view`) e fila de 1 slot (`bgPending_`).
+- `assets/shaders/hlsl/entity_cull.hlsl#55` + `engine/render/include/tool/render/gpu_scene.hpp` — Correção P0 de culling GPU: buffer `BoundsRO` dedicado de `16 B` (`float4 worldSphere`, atualizado em `EmScatterFullCS`/`EmScatterXformCS`/`bulkUpload`, reduzindo a banda de VRAM de `EmCullCS` em 7×: 168 B -> 24 B/entidade) + fusão de `EmResetCS` e `EmCullCS` em 1 único `submit()`.
+- `engine/scene/include/tool/scene/scene.hpp#56` + `engine/ecs/include/tool/ecs/world.hpp` — Correção P1 de pool/spawn: `DormantRing` contíguo em potência de 2 (eliminando o `std::deque<Dormant>` de 16 B no MSVC), `World::reserve`/`reserveAdditional` no topo de `spawnBatch` e deduplicação em `PrefabBuilder::with<T>()`.
+- `apps/editor/editor_state.hpp#57` + `apps/editor/editor_hier.hpp` — Correção P1 de hierarquia: `collectSubtree` em $O(K)$ (reusando `wmFirstChild_`/`wmNextSib_` ou 1 passada sobre `denseView<Parent>()`) com guarda de visitados contra ciclos e suporte Copy-on-Write (`duplicate(e, true)` + `makeScriptUnique`) em `duplicate()`, `setEntityRenderLayer()` e `destroy()`.
+- `apps/editor/fx_particles.hpp#58` + `engine/render/include/tool/render/gpu_renderer.hpp` + `entity_manager.hpp` + `perf_warnings.hpp` + `main.cpp` — Ajustes finos de estabilidade guiados por telemetria: simulação/ordenação paralela zero-alloc de múltiplos emissores + fusão de draws adjacentes em `renderParticles`, teto LRU de 3 resoluções em `targets_`/`hizSets_` durante resize, `singleGroupSphere` O(1) cortando draws/BatchCBs fora do frustum em chunks/terrain, separação `kDirtyXform` vs `kDirtyFull` evitando `rebuild` falso em cenas dinâmicas, e flags de benchmark `--terrain`, `--clouds`, `--crowd`, `--aa fxaa` com métricas `jitter stddev`, `p99/p50` e `spikes`.
 
 ---
 
