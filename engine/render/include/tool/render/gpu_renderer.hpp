@@ -213,7 +213,7 @@ public:
     rhi::PipelineDesc pd; pd.vs = vs_; pd.ps = ps_; pd.name = "pbr";
     pd.depthReverse = reversedZ_;
     pd.layout = {{3, 0}, {3, 12}, {2, 24}}; pd.vertexStride = 32;
-    normalSlot_ = !gl;   // normal map do material so no HLSL (ver pbrTextureNames)
+    normalSlot_ = true;   // NormalMap ja declarado e amostrado em HLSL e pbr.ps.430.glsl (paridade OpenGL/Vulkan/D3D12)   // normal map do material so no HLSL (ver pbrTextureNames)
     pd.uniformNames = pbrUniformNames(); pd.textureNames = pbrTextureNames(normalSlot_); pd.storageNames = pbrStorageNames();
     colorFmt_ = rhi::Format::RGBA8_SRGB;
     pd.color = colorFmt_;
@@ -758,7 +758,9 @@ public:
     if (!dev_ || !t || !t->valid() || t->id == 0) return white_;
     tw = static_cast<f32>(t->w); th = static_cast<f32>(t->h);
     if (auto it = texs_.find(t->id); it != texs_.end()) return it->second;
-    const rhi::TextureId id = dev_->createTexture({t->w, t->h, 1, rhi::Format::RGBA8, false}, t->rgba.data());
+    const rhi::TextureId id = t->hasBc1()
+        ? dev_->createTexture({t->w, t->h, 1, rhi::Format::BC1_UNORM, false}, t->bc1.data())
+        : dev_->createTexture({t->w, t->h, 1, rhi::Format::RGBA8, false}, t->rgba.data());
     if (id.isNull()) { tw = th = 0.f; return white_; }
     texs_[t->id] = id;
     return id;
@@ -2121,7 +2123,8 @@ private:
     oc.world = d.world;
     oc.color[0] = d.mat.albedo.x; oc.color[1] = d.mat.albedo.y; oc.color[2] = d.mat.albedo.z; oc.color[3] = alpha;
     oc.metallic = d.mat.metallic; oc.roughness = d.mat.roughness; oc.receiveShadow = d.mat.receiveShadow ? 1.f : 0.f;
-    oc.texInfo[0] = d.tw; oc.texInfo[1] = d.th; oc.texInfo[2] = d.tw > 0.f ? 1.f : 0.f;
+    oc.texInfo[0] = d.tw; oc.texInfo[1] = d.th;
+    oc.texInfo[2] = render::packShaderInfo(d.tw > 0.f, d.mat.shaderMode, d.mat.clearcoat, d.mat.transmission);
     // Material avancado nas sobras do layout de 160 B: tiling xy em pad/texInfo.w, offset xy em emissive.w/fogColor.w,
     // forca do normal map + alpha cutoff empacotados em fogParams.w (fillFog zera, entao grava depois dele).
     oc.pad = d.mat.uvTiling[0]; oc.texInfo[3] = d.mat.uvTiling[1];
@@ -2201,7 +2204,7 @@ private:
         bc.first = gr.rangeStart + l * gr.cap;
         uploadBatchCb(bc);
         c.setUniform(1, batchCb_);
-        c.drawIndexedIndirect(argsBuf, (g * 3u + l) * static_cast<u32>(sizeof(rhi::DrawIndexedIndirectArgs)));
+        c.drawIndexedIndirect(argsBuf, (g * render::kEmMaxLods + l) * static_cast<u32>(sizeof(rhi::DrawIndexedIndirectArgs)));
         stats_.passes[static_cast<std::size_t>(pass)].recordDraw(mr.lod[l].indexCount, gr.count);
         if (pass == render::RenderPassId::Opaque) ++emDraws_;
       }
@@ -2340,7 +2343,7 @@ private:
     if (!em_ || !occEmReady_) return false;
     const auto& groups = em_->groups();
     const u32 ng = static_cast<u32>(groups.size());
-    if (ng == 0 || ng * 3u > 65535u) return false;
+    if (ng == 0 || ng * render::kEmMaxLods > 65535u) return false;
     u32 maxCap = 0;
     bool hasOcc = false;
     for (u32 g = 0; g < ng && g < emGroupDraw_.size(); ++g) {
@@ -2355,7 +2358,7 @@ private:
     if (!hz) return false;
     const u32 vcap = std::max(1u, em_->visibleCapacity());
     if (!ensureBuffer(emOccVis_, emOccVisCap_, vcap, sizeof(u32), rhi::BufferUsage::StorageRW, false, true) ||
-        !ensureBuffer(emOccArgs_, emOccArgsCap_, ng * 3u, sizeof(rhi::DrawIndexedIndirectArgs), rhi::BufferUsage::Indirect, false)) return false;
+        !ensureBuffer(emOccArgs_, emOccArgsCap_, ng * render::kEmMaxLods, sizeof(rhi::DrawIndexedIndirectArgs), rhi::BufferUsage::Indirect, false)) return false;
     const u32 W = w_, H = h_;
     const f32 pxScale = 0.5f * static_cast<f32>(H) * proj.m[1][1];
     {   // 1) profundidade linear dos oclusores do EM
@@ -2385,7 +2388,7 @@ private:
             ob.params[0] = pxScale; ob.params[1] = kOccluderMinPx; ob.params[2] = cam_zNear_;
             dev_->updateBuffer(occBatchCb_, &ob, sizeof ob);
             cl->setUniform(1, occBatchCb_);
-            cl->drawIndexedIndirect(scene_.args(), (g * 3u + l) * static_cast<u32>(sizeof(rhi::DrawIndexedIndirectArgs)));
+            cl->drawIndexedIndirect(scene_.args(), (g * render::kEmMaxLods + l) * static_cast<u32>(sizeof(rhi::DrawIndexedIndirectArgs)));
           }
         }
       }
@@ -2428,7 +2431,7 @@ private:
       cs->setStorageRW(1, emOccVis_);
       cs->setStorageRW(2, emOccArgs_);
       for (u32 l = 0; l < kHizMaxLevels; ++l) cs->setTexture(l, hz->lvl[std::min(l, hz->n - 1)]);
-      cs->dispatch((maxCap + 63u) / 64u, ng * 3u, 1);
+      cs->dispatch((maxCap + 63u) / 64u, ng * render::kEmMaxLods, 1);
       dev_->submit(*cs);
     }
     return true;

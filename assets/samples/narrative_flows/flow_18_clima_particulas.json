@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "name": "18_clima_particulas",
+  "variables": {
+    "rainActive": {
+      "type": "number",
+      "value": 0
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "tm1",
+      "type": "timer",
+      "seconds": 30,
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "set1",
+      "type": "set",
+      "var": "rainActive",
+      "value": 1,
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "p1",
+      "type": "particle",
+      "preset": "rain",
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "a1",
+      "type": "audio",
+      "clip": "Assets/rain_loop.wav",
+      "x": 60,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "tm1",
+      "to": "set1"
+    },
+    {
+      "from": "set1",
+      "to": "p1"
+    },
+    {
+      "from": "p1",
+      "to": "a1"
+    }
+  ]
+}

@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "name": "01_porta_cartao",
+  "variables": {
+    "hasKeycard": {
+      "type": "number",
+      "value": 0
+    },
+    "doorOpen": {
+      "type": "number",
+      "value": 0
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "in1",
+      "type": "input",
+      "key": "E",
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "c1",
+      "type": "compare",
+      "var": "hasKeycard",
+      "op": ">=",
+      "value": 1,
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "b1",
+      "type": "branch",
+      "cond": "c1",
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "m1",
+      "type": "move",
+      "dx": 0,
+      "dy": 3,
+      "dz": 0,
+      "x": 60,
+      "y": 200
+    },
+    {
+      "id": "a1",
+      "type": "audio",
+      "clip": "Assets/door_open.wav",
+      "x": 280,
+      "y": 200
+    },
+    {
+      "id": "u1",
+      "type": "ui",
+      "element": "KeycardUI",
+      "text": "Porta aberta!",
+      "x": 500,
+      "y": 200
+    },
+    {
+      "id": "u2",
+      "type": "ui",
+      "element": "KeycardUI",
+      "text": "Precisa do cartao!",
+      "x": 720,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "in1",
+      "to": "b1"
+    },
+    {
+      "from": "b1",
+      "to": "m1",
+      "port": "then"
+    },
+    {
+      "from": "m1",
+      "to": "a1"
+    },
+    {
+      "from": "a1",
+      "to": "u1"
+    },
+    {
+      "from": "b1",
+      "to": "u2",
+      "port": "else"
+    }
+  ]
+}

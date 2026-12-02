@@ -49,13 +49,18 @@ struct ExportPreset {
   bool compressAssets = true, stripEditorData = true;
 };
 
+// Modo do projeto escolhido na criacao: 3D (completo), 2D (desativa recursos 3D pesados e trava camera 2D) ou Hibrido.
+enum class ProjectMode : int { Mode3D = 0, Mode2D = 1, Hybrid = 2 };
+
 struct ProjectSettings {
   std::vector<TagLink> links;
   ExportPreset exportPreset;
   // Editor de codigo externo para o botao "Edit external" dos scripts. Vazio = padrao da plataforma (Windows: notepad.exe). Executado SEM shell.
   char externalEditor[160] = "";
-  // Identificacao do projeto, escolhida na janela de inicio (nome e autor). Ficam em project.json.
+  // Identificacao do projeto, escolhida na janela de inicio (nome, autor e modo 3D/2D/Hibrido). Ficam em project.json.
   std::string projectName, author;
+  ProjectMode projectMode = ProjectMode::Mode3D;
+  bool enableNarrative = true;   // opcional na criacao do projeto: ativa ou oculta o Narrative Controller
   // "Editor info": dados do estudio e do jogo que vao para o pacote exportado (export.json).
   struct Info { std::string studio, country, city, version = "1.0.0.0", description, copyright, website; } info;
   // Configuracoes da engine e do usuario deste projeto (bloco "engine" do project.json).
@@ -121,6 +126,8 @@ struct ProjectSettings {
     ex.set("compressAssets", exportPreset.compressAssets); ex.set("stripEditorData", exportPreset.stripEditorData);
     j.set("exportPreset", ex); j.set("externalEditor", std::string(externalEditor));
     j.set("name", projectName); j.set("author", author);
+    j.set("projectMode", projectMode == ProjectMode::Mode2D ? "2d" : (projectMode == ProjectMode::Hybrid ? "hybrid" : "3d"));
+    j.set("enableNarrative", enableNarrative);
     Json in = Json::object();
     in.set("studio", info.studio); in.set("country", info.country); in.set("city", info.city); in.set("version", info.version);
     in.set("description", info.description); in.set("copyright", info.copyright); in.set("website", info.website);
@@ -136,6 +143,9 @@ struct ProjectSettings {
     ser::copyStr(externalEditor, sizeof externalEditor, j["externalEditor"].asString());
     projectName = j["name"].asString().substr(0, 100);
     author = j["author"].asString().substr(0, 100);
+    const std::string pm = j["projectMode"].asString();
+    projectMode = (pm == "2d") ? ProjectMode::Mode2D : ((pm == "hybrid") ? ProjectMode::Hybrid : ProjectMode::Mode3D);
+    enableNarrative = j["enableNarrative"].asBool(true);
     const auto& in = j["editorInfo"];
     info.studio = in["studio"].asString().substr(0, 100); info.country = in["country"].asString().substr(0, 100);
     info.city = in["city"].asString().substr(0, 100);
@@ -164,7 +174,8 @@ struct ProjectSettings {
 // Cria um projeto NOVO em <location>/<name>: pastas Assets/Scripts e Scenes e project.json (nome e autor).
 // Recusa nome invalido (safeName) e pasta que ja tem um projeto ou nao esta vazia. Retorna a raiz, ou vazio com `err`
 // preenchido com uma chave em ingles (a janela traduz com T()).
-inline fs::path createProjectFolder(const std::string& name, const std::string& author, const fs::path& location, std::string& err) {
+inline fs::path createProjectFolder(const std::string& name, const std::string& author, const fs::path& location, std::string& err,
+                                    ProjectMode mode = ProjectMode::Mode3D, bool enableNarrative = true) {
   std::error_code ec;
   if (!safeName(name)) { err = "Invalid project name."; return {}; }
   if (author.size() > 100 || author.find_first_of("\r\n\t") != std::string::npos) { err = "Invalid author name."; return {}; }
@@ -177,7 +188,7 @@ inline fs::path createProjectFolder(const std::string& name, const std::string& 
   if (ec) { err = "Could not create the folder."; return {}; }
   Project p; p.root = root;
   ProjectSettings ps;
-  ps.projectName = name; ps.author = author;
+  ps.projectName = name; ps.author = author; ps.projectMode = mode; ps.enableNarrative = enableNarrative;
   if (!ps.save(p)) { err = "Could not write project.json."; return {}; }
   return root;
 }

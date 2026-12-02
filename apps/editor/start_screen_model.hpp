@@ -47,6 +47,10 @@ class Model {
   [[nodiscard]] bool done() const { return done_; }
   [[nodiscard]] const fs::path& result() const { return result_; }
   [[nodiscard]] const std::string& clipboardOut() const { return clipboardOut_; }
+  [[nodiscard]] ProjectMode projectMode() const { return projectMode_; }
+  void SetProjectMode(ProjectMode m) { projectMode_ = m; }
+  [[nodiscard]] bool enableNarrative() const { return enableNarrative_; }
+  void SetEnableNarrative(bool on) { enableNarrative_ = on; }
 
   // Foco. Clicar num campo ou ir por Tab chama Focus.
   void Focus(Field f) {
@@ -99,7 +103,7 @@ class Model {
     std::string err;
     std::string loc = field(Field::Location).Text();
     if (loc.empty()) loc = defaultLocation;
-    const fs::path root = createProjectFolder(field(Field::Name).Text(), field(Field::Author).Text(), loc, err);
+    const fs::path root = createProjectFolder(field(Field::Name).Text(), field(Field::Author).Text(), loc, err, projectMode_, enableNarrative_);
     if (root.empty()) {
       error_ = err;
       return false;
@@ -172,6 +176,8 @@ class Model {
   std::string defaultLocation_;
   bool done_ = false;
   fs::path result_;
+  ProjectMode projectMode_ = ProjectMode::Mode3D;
+  bool enableNarrative_ = true;
 };
 
 } // namespace editor::start

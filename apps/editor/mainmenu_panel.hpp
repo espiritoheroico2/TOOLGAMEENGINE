@@ -59,7 +59,10 @@ public:
         bar_.SetMenus(std::move(menus));
     }
 
-    // Roteia mouse e teclado para a barra. true = o evento foi consumido pelo menu.
+    // Retorna true se algum menu suspenso (File, Edit, Window...) esta aberto neste instante.
+    [[nodiscard]] bool isOpen() const { return bar_.IsOpen(); }
+
+    // Roteia mouse e teclado para a barra. true = o evento foi consumido pelo menu (nada abaixo deve recebe-lo).
     bool handleEvent(const SDL_Event& event) {
         switch (event.type) {
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -68,6 +71,8 @@ public:
                 return onRelease(event.button.button, event.button.x, event.button.y);
             case SDL_EVENT_MOUSE_MOTION:
                 return onMove(event.motion.x, event.motion.y);
+            case SDL_EVENT_MOUSE_WHEEL:
+                return bar_.IsOpen();   // com menu aberto, a roda nao vaza para a Scene/paineis embaixo
             case SDL_EVENT_KEY_DOWN:
                 return onKey(event.key.key, event.key.repeat);
             default:
@@ -145,17 +150,19 @@ private:
     }
 
     // Clique esquerdo: botao da barra enfileira o comando; senao repassa ao MenuBar (abre/fecha menus).
+    // Se um menu estava aberto, o clique e SEMPRE consumido (evita clicar no painel embaixo ao fechar ou escolher item).
     bool onPress(std::uint8_t button, float x, float y) {
-        if (button != SDL_BUTTON_LEFT) return false;
+        const bool wasOpen = bar_.IsOpen();
+        if (button != SDL_BUTTON_LEFT) return wasOpen;
         if (const Button* hit = buttonAt(x, y)) {
             queue_.push_back(Request{hit->command, 0});
             return true;
         }
         const SW::MenuBarEvents events = bar_.PointerDown({x, y});
-        pointerCaptured_ = events.handled;
+        pointerCaptured_ = events.handled || wasOpen;
         applyEvents(events);
         if (!events.handled) barActive_ = false;
-        return events.handled;
+        return events.handled || wasOpen;
     }
 
     // Soltar o botao esquerdo: so conta se a barra capturou o clique; pode ativar o item sob o mouse.

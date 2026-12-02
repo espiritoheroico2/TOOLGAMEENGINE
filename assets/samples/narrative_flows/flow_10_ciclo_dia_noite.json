@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "name": "10_ciclo_dia_noite",
+  "variables": {
+    "hour": {
+      "type": "number",
+      "value": 6
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "tm1",
+      "type": "timer",
+      "seconds": 1,
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "add1",
+      "type": "add",
+      "var": "hour",
+      "value": 1,
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "c1",
+      "type": "compare",
+      "var": "hour",
+      "op": ">=",
+      "value": 18,
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "b1",
+      "type": "branch",
+      "cond": "c1",
+      "x": 60,
+      "y": 200
+    },
+    {
+      "id": "em1",
+      "type": "emit",
+      "event": "OnNightfall",
+      "x": 280,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "tm1",
+      "to": "add1"
+    },
+    {
+      "from": "add1",
+      "to": "b1"
+    },
+    {
+      "from": "b1",
+      "to": "em1",
+      "port": "then"
+    }
+  ]
+}

@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "name": "04_patrulha_inimigo",
+  "variables": {
+    "playerDist": {
+      "type": "number",
+      "value": 20
+    },
+    "alert": {
+      "type": "number",
+      "value": 0
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "up1",
+      "type": "update",
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "c1",
+      "type": "compare",
+      "var": "playerDist",
+      "op": "<",
+      "value": 10,
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "b1",
+      "type": "branch",
+      "cond": "c1",
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "set1",
+      "type": "set",
+      "var": "alert",
+      "value": 1,
+      "x": 60,
+      "y": 200
+    },
+    {
+      "id": "m1",
+      "type": "move",
+      "dx": 1,
+      "dy": 0,
+      "dz": 0,
+      "x": 280,
+      "y": 200
+    },
+    {
+      "id": "set2",
+      "type": "set",
+      "var": "alert",
+      "value": 0,
+      "x": 500,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "up1",
+      "to": "b1"
+    },
+    {
+      "from": "b1",
+      "to": "set1",
+      "port": "then"
+    },
+    {
+      "from": "set1",
+      "to": "m1"
+    },
+    {
+      "from": "b1",
+      "to": "set2",
+      "port": "else"
+    }
+  ]
+}

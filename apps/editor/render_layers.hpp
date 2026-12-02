@@ -129,7 +129,7 @@ struct RenderLayerRegistry {
     if (!l || l->lodStops.size() >= 16) return false;
     float nextDist = 30.f, nextPct = 0.f;
     if (!l->lodStops.empty()) {
-      nextDist = std::min(2000.f, l->lodStops.back().distance + 20.f);
+      nextDist = std::min(10000.f, l->lodStops.back().distance + 20.f);
       nextPct = std::min(100.f, l->lodStops.back().dissolvePct + 20.f);
     }
     l->lodStops.push_back({nextDist, nextPct});
@@ -205,7 +205,7 @@ struct RenderLayerRegistry {
         if (o["lodStops"].isArray()) {
           for (const auto& so : o["lodStops"].items()) {
             if (!so.isObject() || d.lodStops.size() >= 16) continue;
-            const float dist = std::clamp(so["distance"].isNumber() ? static_cast<float>(so["distance"].asNumber()) : 30.f, 0.f, 2000.f);
+            const float dist = std::clamp(so["distance"].isNumber() ? static_cast<float>(so["distance"].asNumber()) : 30.f, 0.f, 10000.f);
             const float pct = std::clamp(so["dissolve"].isNumber() ? static_cast<float>(so["dissolve"].asNumber()) : 0.f, 0.f, 100.f);
             d.lodStops.push_back({dist, pct});
           }

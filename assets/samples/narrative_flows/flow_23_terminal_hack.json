@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "name": "23_terminal_hack",
+  "variables": {
+    "hacked": {
+      "type": "number",
+      "value": 0
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "in1",
+      "type": "input",
+      "key": "E",
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "dl1",
+      "type": "delay",
+      "seconds": 2,
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "set1",
+      "type": "set",
+      "var": "hacked",
+      "value": 1,
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "mat1",
+      "type": "material",
+      "object": "Terminal",
+      "material": "ScreenGreen",
+      "x": 60,
+      "y": 200
+    },
+    {
+      "id": "em1",
+      "type": "emit",
+      "event": "OnHackDone",
+      "x": 280,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "in1",
+      "to": "dl1"
+    },
+    {
+      "from": "dl1",
+      "to": "set1"
+    },
+    {
+      "from": "set1",
+      "to": "mat1"
+    },
+    {
+      "from": "mat1",
+      "to": "em1"
+    }
+  ]
+}

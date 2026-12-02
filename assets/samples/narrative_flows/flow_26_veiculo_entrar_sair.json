@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "name": "26_veiculo_entrar_sair",
+  "variables": {
+    "inVehicle": {
+      "type": "number",
+      "value": 0
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "in1",
+      "type": "input",
+      "key": "F",
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "c1",
+      "type": "compare",
+      "var": "inVehicle",
+      "op": "==",
+      "value": 0,
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "b1",
+      "type": "branch",
+      "cond": "c1",
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "set1",
+      "type": "set",
+      "var": "inVehicle",
+      "value": 1,
+      "x": 60,
+      "y": 200
+    },
+    {
+      "id": "cam1",
+      "type": "camera",
+      "target": "CarCamera",
+      "x": 280,
+      "y": 200
+    },
+    {
+      "id": "set2",
+      "type": "set",
+      "var": "inVehicle",
+      "value": 0,
+      "x": 500,
+      "y": 200
+    },
+    {
+      "id": "cam2",
+      "type": "camera",
+      "target": "MainCamera",
+      "x": 720,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "in1",
+      "to": "b1"
+    },
+    {
+      "from": "b1",
+      "to": "set1",
+      "port": "then"
+    },
+    {
+      "from": "set1",
+      "to": "cam1"
+    },
+    {
+      "from": "b1",
+      "to": "set2",
+      "port": "else"
+    },
+    {
+      "from": "set2",
+      "to": "cam2"
+    }
+  ]
+}

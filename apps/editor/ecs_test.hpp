@@ -38,18 +38,66 @@ inline float valueNoise2D(float x, float z, std::uint32_t seed) {
   const float c = hash2D(ix, iz + 1, seed), d = hash2D(ix + 1, iz + 1, seed);
   return (a + (b - a) * ux) + ((c + (d - c) * ux) - (a + (b - a) * ux)) * uz;
 }
+inline float smoothstep01(float e0, float e1, float x) {
+  const float t = std::clamp((x - e0) / (e1 - e0), 0.f, 1.f);
+  return t * t * (3.f - 2.f * t);
+}
 inline float terrainHeight(float wx, float wz, std::uint32_t seed) {
-  // 4 oitavas fBM + picos alpinos altos (ridged) + vales profundos (-8m a +68m), padrao aleatorio por seed.
-  const float ox = static_cast<float>(seed & 1023u) * 1.37f;
-  const float oz = static_cast<float>((seed >> 10) & 1023u) * 1.73f;
-  const float n0 = valueNoise2D((wx + ox) * 0.015f, (wz + oz) * 0.015f, seed);
-  const float n1 = valueNoise2D((wx + ox) * 0.036f + 17.3f, (wz + oz) * 0.036f - 9.1f, seed ^ 0x9E3779B9u);
-  const float n2 = valueNoise2D((wx + ox) * 0.082f - 5.7f,  (wz + oz) * 0.082f + 23.4f, seed ^ 0x85EBCA6Bu);
-  const float n3 = valueNoise2D((wx + ox) * 0.19f  + 31.2f, (wz + oz) * 0.19f  + 11.8f, seed ^ 0xC2B2AE35u);
-  const float ridge0 = 1.f - std::fabs(n0 * 2.f - 1.f);
-  const float ridge1 = 1.f - std::fabs(n1 * 2.f - 1.f);
-  const float hills = (n0 * 0.50f + n1 * 0.28f + n2 * 0.14f + n3 * 0.08f) * 26.f - 8.f;
-  return hills + ridge0 * ridge0 * 40.f + ridge1 * ridge1 * 14.f;
+  // Cordilheira alpina esculpida (estilo Gaea/UE5): picos piramidais largos (Voronoi) + contrafortes erodidos + vales glaciais (-6m a +88m).
+  const float ox = static_cast<float>(seed & 1023u) * 2.13f;
+  const float oz = static_cast<float>((seed >> 10) & 1023u) * 2.47f;
+  const float x0 = wx + ox, z0 = wz + oz;
+  // Domain warp organico para que os vales e cristas curvem naturalmente.
+  const float wx1 = (valueNoise2D(x0 * 0.009f + 11.3f, z0 * 0.009f - 7.1f, seed ^ 0xA5A5A5A5u) - 0.5f) * 20.f;
+  const float wz1 = (valueNoise2D(x0 * 0.009f - 19.7f, z0 * 0.009f + 23.9f, seed ^ 0x5A5A5A5Au) - 0.5f) * 20.f;
+  const float px = x0 + wx1, pz = z0 + wz1;
+
+  // 1) Macicos piramidais largos por celula (cada celula de 76m forma um pico ou vale amplo, nunca paredes finas de labirinto).
+  const float invCell = 1.f / 76.f;
+  const float gx = px * invCell, gz = pz * invCell;
+  const int ix = static_cast<int>(std::floor(gx)), iz = static_cast<int>(std::floor(gz));
+  float peakField = 0.f;
+  for (int dz = -1; dz <= 1; ++dz) {
+    for (int dx = -1; dx <= 1; ++dx) {
+      const int cx = ix + dx, cz = iz + dz;
+      const float jx = static_cast<float>(cx) + 0.18f + hash2D(cx, cz, seed ^ 0x13579BDFu) * 0.64f;
+      const float jz = static_cast<float>(cz) + 0.18f + hash2D(cx, cz, seed ^ 0x2468ACE1u) * 0.64f;
+      const float d = std::sqrt((gx - jx) * (gx - jx) + (gz - jz) * (gz - jz));
+      const float h = 0.35f + hash2D(cx, cz, seed ^ 0x7F4A7C15u) * 0.65f;
+      const float cone = std::max(0.f, 1.f - d * 0.92f);
+      // Encosta concava-piramidal (base larga que afina em cume dramatico, sem parecer morro redondo).
+      const float m = std::pow(cone, 1.35f) * h;
+      if (m > peakField) peakField = m;
+    }
+  }
+
+  // 2) Contrafortes e cristas secundarias ponderados pela altitude do macico (erosao alpina real).
+  const float n0 = valueNoise2D(px * 0.016f + 3.1f,  pz * 0.016f - 4.7f,  seed ^ 0x9E3779B9u);
+  const float n1 = valueNoise2D(px * 0.038f - 14.2f, pz * 0.038f + 9.8f,  seed ^ 0x85EBCA6Bu);
+  const float n2 = valueNoise2D(px * 0.088f + 27.6f, pz * 0.088f - 18.4f, seed ^ 0xC2B2AE35u);
+  const float spur0 = 1.f - std::fabs(n0 * 2.f - 1.f);
+  const float spur1 = 1.f - std::fabs(n1 * 2.f - 1.f);
+  const float spurs = (spur0 * spur0 * 0.65f + spur1 * spur1 * 0.35f);
+
+  const float valley = (n0 * 0.65f + n1 * 0.35f) * 7.f - 5.5f;
+  const float mountain = peakField * (56.f + spurs * 32.f);
+  const float crag = (n2 - 0.5f) * 6.5f * smoothstep01(0.18f, 0.75f, peakField);
+  return valley + mountain + crag;
+}
+// Malha simples de grama: losango esticado de 4 pontas (4 vertices, 2 triangulos), ancorado em y = 0.
+inline tool::Mesh buildGrassBladeMesh() {
+  tool::Mesh m;
+  m.pos = {
+    { 0.00f, 0.00f, 0.00f},   // ponta inferior (fincada no chao)
+    {-0.16f, 0.38f, 0.00f},   // ponta esquerda
+    { 0.16f, 0.38f, 0.00f},   // ponta direita
+    { 0.00f, 1.18f, 0.00f}    // ponta superior esticada (visivel saindo do chao)
+  };
+  const tool::Vec3 n = tool::normalize({0.f, 0.55f, 0.83f});
+  m.normal = {n, n, n, n};
+  m.uv = {0.5f, 0.0f, 0.0f, 0.35f, 1.0f, 0.35f, 0.5f, 1.0f};
+  m.idx = {0, 1, 2, 2, 1, 3};
+  return m;
 }
 inline tool::Vec3 terrainNormal(float wx, float wz, std::uint32_t seed) {
   constexpr float eps = 0.25f;
@@ -120,6 +168,7 @@ inline bool Editor::pushRuntimeBody(tool::Entity e) {
 }
 
 inline void Editor::tickSpawners(float) {
+  tickProgressiveTests();
   if (!playing) return;
   auto& w = scene.world();
   std::vector<tool::Entity> spawners;
@@ -292,78 +341,91 @@ inline tool::Camera benchCamera(float k, int frameIndex, bool orbit) {
   return c;
 }
 
+inline void Editor::cancelProgressiveTests() {
+  terrainJob_.active = false;
+  cloudsJob_.active = false;
+  chunkJob_.active = false;
+  crowdJob_.active = false;
+}
+
+inline void Editor::clearGrassTest() {
+  if (emStore_ && !emGrass_.empty() && emGrassStoreUid_ == emStore_->uid()) {
+    for (const auto h : emGrass_) emStore_->remove(h);
+  }
+  emGrass_.clear();
+  grassData_.clear();
+  emGrassStoreUid_ = 0;
+}
+
+// Sincroniza grassData_ -> emStore_ (Tier::CrowdMass 100% GPU). Sobrevive a rebuilds do emStore_ (assetsChanged / troca de API).
+inline void Editor::syncGrassToEm() {
+  if (grassData_.empty() || !emStore_) return;
+  if (emGrassStoreUid_ != emStore_->uid()) {
+    emGrass_.clear();
+    emGrassStoreUid_ = emStore_->uid();
+  }
+  if (emGrass_.size() >= grassData_.size()) return;
+  if (grassBladeMesh_.pos.empty()) grassBladeMesh_ = ecs_detail::buildGrassBladeMesh();
+  tool::render::EmMaterialKey gk{};
+  gk.doubleSided = true;
+  const tool::render::EmMeshId mid = emStore_->registerMesh(grassBladeMesh_);
+  const tool::render::EmMaterialId matId = emStore_->registerMaterial(gk);
+  if (mid == tool::render::kEmNone) return;
+  const std::size_t startIdx = emGrass_.size();
+  emStore_->reserve(emStore_->size() + (grassData_.size() - startIdx));
+  emGrass_.reserve(grassData_.size());
+  tool::Material gmat{}; gmat.roughness = 0.82f; gmat.metallic = 0.f; gmat.doubleSided = true;
+  for (std::size_t i = startIdx; i < grassData_.size(); ++i) {
+    const GrassBladeInstance& g = grassData_[i];
+    const float cy = std::cos(g.yaw), sy = std::sin(g.yaw);
+    tool::render::EntityManager::ProxyDesc pd;
+    pd.mesh = mid; pd.material = matId;
+    pd.world = tool::Mat4::identity();
+    pd.world.m[0][0] =  cy * g.scale; pd.world.m[0][2] = -sy * g.scale;
+    pd.world.m[1][1] =  g.scale;
+    pd.world.m[2][0] =  sy * g.scale; pd.world.m[2][2] =  cy * g.scale;
+    pd.world.m[3][0] =  g.x; pd.world.m[3][1] = g.y; pd.world.m[3][2] = g.z;
+    gmat.albedo = {g.r, g.g, g.b};
+    pd.params = tool::render::makeProxyParams(gmat);
+    pd.flags = tool::render::kProxyVisible | tool::render::kProxyStatic;
+    pd.owner = 0x6AA5000000000000ull | static_cast<std::uint64_t>(i);
+    const auto h = emStore_->add(pd);
+    if (emStore_->alive(h)) emGrass_.push_back(h);
+  }
+}
+
 inline void Editor::startChunkTest(long long n) {
   n = std::clamp<long long>(n, 1, 1000000);
-  auto& w = scene.world();
-  const double t0 = ecs_detail::nowSec();
-  if (!playing) {
-    startPlay();   // Stop restaura a cena automaticamente, igual test ecs / test ecsf
-  }
+  if (!playing) startPlay();   // Stop restaura a cena automaticamente, igual test ecs / test ecsf
 
-  // Semente realmente aleatoria a cada execucao (relogio de alta resolucao + contador).
   static std::uint32_t runCounter = 0;
   const std::uint64_t ticks = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
   const std::uint32_t seed = static_cast<std::uint32_t>(ticks ^ (ticks >> 32)) ^ (++runCounter * 2654435761u) ^ static_cast<std::uint32_t>(n * 2246822519u);
-  // Estima o raio da area em blocos a partir de N blocos solidos (~5 blocos por coluna em media).
   const float estRadius = std::clamp(std::sqrt(static_cast<float>(n) / 5.f) * 0.65f, 12.f, 240.f);
   const int maxH = std::clamp(static_cast<int>(estRadius * 0.45f), 8, 28);
-  const MountainParams mp = makeRandomMountainParams(seed, estRadius, maxH);
 
-  // Gera VoxelChunks reais (16x16x16 com Greedy Meshing + EntityManager GPU-driven + LOD0/1/2 + colunas estaticas).
-  // Muito mais leve em RAM e draw calls do que 1 entidade/rigidbody por bloco.
-  long long spawnedBlocks = 0;
-  int chunksCreated = 0;
-  int maxPeakSeen = 0;
-  const int maxChunkRing = 12;
-  const int maxChunks = 256;
-  const int maxCy = (maxH >= kChunkSize) ? 1 : 0;
-
-  auto spawnChunkCol = [&](int cx, int cz) {
-    if (spawnedBlocks >= n || chunksCreated >= maxChunks) return;
-    for (int cy = 0; cy <= maxCy && chunksCreated < maxChunks; ++cy) {
-      VoxelChunk vc;
-      const unsigned solid = fillMountainTerrain(vc, cx, cy, cz, mp, &maxPeakSeen);
-      if (solid == 0) continue;
-      const tool::Entity e = make("Chunk");
-      const float span = vc.cell * kChunkSize;
-      Transform* t = w.get<Transform>(e);
-      t->pos[0] = static_cast<float>(cx) * span;
-      t->pos[1] = static_cast<float>(cy) * span;
-      t->pos[2] = static_cast<float>(cz) * span;
-      w.add<VoxelChunk>(e, vc);
-      if (sceneInfo.physics.enabled) pushVoxelChunkPhysics(e, vc, *t);
-      spawnedBlocks += solid;
-      ++chunksCreated;
-    }
-  };
-
-  try {
-    // Expande em aneis quadrados de chunks a partir de (0, 0) para o terreno nascer centrado na origem.
-    spawnChunkCol(0, 0);
-    for (int r = 1; r <= maxChunkRing && spawnedBlocks < n && chunksCreated < maxChunks; ++r) {
-      for (int cx = -r; cx <= r && spawnedBlocks < n && chunksCreated < maxChunks; ++cx) { spawnChunkCol(cx, -r); spawnChunkCol(cx, r); }
-      for (int cz = -r + 1; cz <= r - 1 && spawnedBlocks < n && chunksCreated < maxChunks; ++cz) { spawnChunkCol(-r, cz); spawnChunkCol(r, cz); }
-    }
-  } catch (const std::bad_alloc&) {
-    tool::logWarn("test chunk: out of memory after " + std::to_string(chunksCreated) + " chunks (" + std::to_string(spawnedBlocks) + " blocks).");
+  chunkJob_ = ChunkJob{};
+  chunkJob_.active = true;
+  chunkJob_.targetBlocks = n;
+  chunkJob_.maxChunks = 256;
+  chunkJob_.maxCy = (maxH >= kChunkSize) ? 1 : 0;
+  chunkJob_.mp = makeRandomMountainParams(seed, estRadius, maxH);
+  chunkJob_.startedAt = ecs_detail::nowSec();
+  chunkJob_.coords.reserve(625);
+  chunkJob_.coords.push_back({0, 0});
+  for (int r = 1; r <= 12; ++r) {
+    for (int cx = -r; cx <= r; ++cx) { chunkJob_.coords.push_back({cx, -r}); chunkJob_.coords.push_back({cx, r}); }
+    for (int cz = -r + 1; cz <= r - 1; ++cz) { chunkJob_.coords.push_back({-r, cz}); chunkJob_.coords.push_back({r, cz}); }
   }
-
-  play.dead.resize(play.ents.size(), 0);
-  play.culled.resize(play.ents.size(), 0);
-  play.wasSleeping.resize(play.ents.size(), 0);
-  if (sceneInfo.physics.enabled && !play.ents.empty()) {
-    play.world.Rebuild(play.tf, play.rb, play.col);
-    play.built = true;
-  }
-  const double ms = (ecs_detail::nowSec() - t0) * 1000.0;
-  tool::logInfo("test chunk: " + std::to_string(chunksCreated) + " VoxelChunks (" + std::to_string(spawnedBlocks) +
-                " blocks, Greedy Meshing + EntityManager GPU/LOD + merged static physics, max peak " +
-                std::to_string(maxPeakSeen) + "m) around (0,0,0) in " + std::to_string(static_cast<int>(ms)) + " ms.");
+  chunkJob_.perFrame = 4;
+  tool::logInfo("test chunk: generating up to " + std::to_string(n) + " blocks progressively (" +
+                std::to_string(chunkJob_.perFrame) + " columns/frame)...");
 }
 
 // Tier::CrowdMass (Plano Diretor Parte 3.4): registra N proxies direto no EntityManager GPU-Driven,
 // com 0 entidades ECS, 0 loop de CPU por quadro e 100% culling/LOD na GPU (EmCullCS + MultiDrawIndirect).
 inline void Editor::clearCrowdTest() {
+  crowdJob_.active = false;
   if (emStore_ && !emCrowd_.empty()) {
     for (const auto h : emCrowd_) emStore_->remove(h);
   }
@@ -375,63 +437,45 @@ inline void Editor::startCrowdTest(long long n) {
   if (n <= 0) { tool::logInfo("test crowd: cleared."); return; }
   if (!emStore_) emSyncScene();
   if (!emStore_) emStore_ = std::make_unique<tool::render::EntityManager>();
-  const double t0 = ecs_detail::nowSec();
-  const tool::render::EmMeshId mid = emStore_->registerMesh(sphere);
-  const tool::render::EmMaterialId matId = emStore_->registerMaterial(tool::render::EmMaterialKey{});
   const std::size_t count = static_cast<std::size_t>(n);
   emStore_->reserve(emStore_->size() + count);
   emCrowd_.reserve(count);
 
-  const float span = std::max(30.f, std::sqrt(static_cast<float>(n)) * 1.15f);
-  std::uint32_t seed = 0x51C0FFEEu;
-  tool::Material mat{};
-  mat.roughness = 0.45f;
-  mat.metallic = 0.05f;
-  try {
-    for (std::size_t i = 0; i < count; ++i) {
-      tool::render::EntityManager::ProxyDesc pd;
-      pd.mesh = mid;
-      pd.material = matId;
-      const float x = (ecs_detail::frand(seed) - 0.5f) * span;
-      const float y = 1.f + ecs_detail::frand(seed) * 18.f;
-      const float z = (ecs_detail::frand(seed) - 0.5f) * span;
-      const float sc = 0.28f + ecs_detail::frand(seed) * 0.32f;
-      pd.world = tool::Mat4::identity();
-      pd.world.m[0][0] = pd.world.m[1][1] = pd.world.m[2][2] = sc;
-      pd.world.m[3][0] = x; pd.world.m[3][1] = y; pd.world.m[3][2] = z;
-      mat.albedo = {0.25f + ecs_detail::frand(seed) * 0.75f,
-                    0.25f + ecs_detail::frand(seed) * 0.75f,
-                    0.25f + ecs_detail::frand(seed) * 0.75f};
-      pd.params = tool::render::makeProxyParams(mat);
-      pd.flags = tool::render::kProxyVisible | tool::render::kProxyStatic;
-      pd.owner = 0xC00D000000000000ull | static_cast<std::uint64_t>(i);
-      const auto h = emStore_->add(pd);
-      if (emStore_->alive(h)) emCrowd_.push_back(h);
-    }
-  } catch (const std::bad_alloc&) {
-    tool::logWarn("test crowd: out of memory after " + std::to_string(emCrowd_.size()) + " GPU proxies.");
-  }
-  const double ms = (ecs_detail::nowSec() - t0) * 1000.0;
-  tool::logInfo("test crowd: " + std::to_string(emCrowd_.size()) +
-                " Tier::CrowdMass proxies directly in EntityManager (0 ECS entities, 0 CPU/frame) in " +
-                std::to_string(static_cast<int>(ms)) + " ms. Use 'test crowd: 0' to clear.");
+  crowdJob_ = CrowdJob{};
+  crowdJob_.active = true;
+  crowdJob_.total = count;
+  crowdJob_.spawned = 0;
+  crowdJob_.perFrame = std::max<std::size_t>(2048, (count + 44u) / 45u);
+  crowdJob_.span = std::max(30.f, std::sqrt(static_cast<float>(n)) * 1.15f);
+  crowdJob_.seed = 0x51C0FFEEu;
+  crowdJob_.startedAt = ecs_detail::nowSec();
+  crowdJob_.meshId = emStore_->registerMesh(sphere);
+  crowdJob_.matId = emStore_->registerMaterial(tool::render::EmMaterialKey{});
+  tool::logInfo("test crowd: spawning " + std::to_string(count) + " Tier::CrowdMass GPU proxies progressively (" +
+                std::to_string(crowdJob_.perFrame) + "/frame)...");
 }
 
-// test terrain: <planes>:<triangles> — gera N planes ECS filhos de ECScall subdivididos para totalizar ~T triangulos,
-// com relevo continuo de montanhas/vales sem emendas (mesmo heightfield mundial nas bordas) e envio automatico ao EntityManager.
-inline void Editor::startTerrainTest(long long planes, long long totalTris) {
+// test terrain: <planes>:<triangles> e test terrain2: <planes>:<triangles>:<grassPerTile>
+// Gera N planes ECS filhos de ECScall progressivamente (sem travar o editor), com montanhas naturais largas sem emendas
+// e (em terrain2) grama em losango de 4 pontas via Tier::CrowdMass 100% GPU no EntityManager.
+inline void Editor::startTerrain2Test(long long planes, long long totalTris, long long grassPerTile) {
   planes = std::clamp<long long>(planes, 1, 4096);
   totalTris = std::clamp<long long>(totalTris, 2, 4000000);
-  // Garante ECScall antes e depois de startPlay() para que TODOS os tiles fiquem sempre filhos dele.
+  grassPerTile = std::clamp<long long>(grassPerTile, 0, 100000);
+  if (grassPerTile > 0 && planes * grassPerTile > 1000000) {
+    grassPerTile = std::max<long long>(1, 1000000 / planes);
+    tool::logWarn("test terrain2: total grass capped at 1,000,000 (" + std::to_string(grassPerTile) + " per tile).");
+  }
   if (!scene.world().alive(findByName("ECScall"))) make("ECScall");
   if (!playing) startPlay();
   auto& w = scene.world();
-  const double t0 = ecs_detail::nowSec();
   tool::Entity call = findByName("ECScall");
   if (!w.alive(call)) call = make("ECScall");
   if (auto* ct = w.get<Transform>(call)) { ct->pos[0] = ct->pos[1] = ct->pos[2] = 0.f; }
 
-  // Limpa TODOS os tiles antigos de terreno na cena (inclusive eventuais orfaos) antes de gerar os novos.
+  // Limpa tiles antigos e grama anterior antes de iniciar a geracao progressiva.
+  terrainJob_.active = false;
+  clearGrassTest();
   std::vector<tool::Entity> oldTiles;
   w.eachRead<Name>([&](tool::Entity e, const Name& nm) {
     if (std::strncmp(nm.text, "TerrainTile_", 12) == 0) oldTiles.push_back(e);
@@ -442,72 +486,61 @@ inline void Editor::startTerrainTest(long long planes, long long totalTris) {
   const std::uint32_t seed = static_cast<std::uint32_t>(
       std::chrono::steady_clock::now().time_since_epoch().count() & 0xFFFFFFFFull) ^ (++terrainRunSeq * 2654435761u);
 
-  const int cols = std::max(1, static_cast<int>(std::ceil(std::sqrt(static_cast<double>(planes)))));
-  const int rows = static_cast<int>((planes + cols - 1) / cols);
-  const double trisPerPlane = std::max(2.0, static_cast<double>(totalTris) / static_cast<double>(planes));
-  const int sub = std::clamp(static_cast<int>(std::llround(std::sqrt(trisPerPlane * 0.5))), 1, 256);
-  const float tileSize = 24.f;
-  const float gridOriginX = -0.5f * static_cast<float>(cols) * tileSize;
-  const float gridOriginZ = -0.5f * static_cast<float>(rows) * tileSize;
+  // Para terrenos grandes (>16 planes), agrupa blocos 4x4 em setores unicos: corta draw calls em ~16x (ex.: 1000 planes -> ~64 setores)
+  // mantendo a mesma area total, mesma contagem de triangulos e mesma quantidade total de grama!
+  const int pack = (planes > 16) ? 4 : 1;
+  const long long rawCols = std::max<long long>(1, static_cast<long long>(std::ceil(std::sqrt(static_cast<double>(planes)))));
+  const long long rawRows = (planes + rawCols - 1) / rawCols;
+  const int cols = std::max(1, static_cast<int>((rawCols + pack - 1) / pack));
+  const int rows = std::max(1, static_cast<int>((rawRows + pack - 1) / pack));
+  const std::size_t sectorCount = (pack == 1) ? static_cast<std::size_t>(planes)
+                                              : static_cast<std::size_t>(cols) * static_cast<std::size_t>(rows);
+  const double trisPerSector = std::max(2.0, static_cast<double>(totalTris) / static_cast<double>(sectorCount));
+  const int sub = std::clamp(static_cast<int>(std::llround(std::sqrt(trisPerSector * 0.5))), 1, 128);
+  const float tileSize = 24.f * static_cast<float>(pack);
+  const long long totalGrassWanted = grassPerTile * planes;
+  const long long grassPerSector = (grassPerTile > 0) ? std::max<long long>(1, totalGrassWanted / static_cast<long long>(sectorCount)) : 0;
 
-  // Gera as malhas dos planes em paralelo (todas as threads da CPU).
-  const std::size_t nPlanes = static_cast<std::size_t>(planes);
-  std::vector<tool::Mesh> meshes(nPlanes);
-  tool::parallelFor(nPlanes, 1, [&](std::size_t begin, std::size_t end) {
-    for (std::size_t k = begin; k < end; ++k) {
-      const int gx = static_cast<int>(k) % cols;
-      const int gz = static_cast<int>(k) / cols;
-      const float ox = gridOriginX + static_cast<float>(gx) * tileSize;
-      const float oz = gridOriginZ + static_cast<float>(gz) * tileSize;
-      meshes[k] = ecs_detail::buildTerrainTileMesh(ox, oz, tileSize, sub, seed);
-    }
-  });
+  terrainJob_ = TerrainJob{};
+  terrainJob_.active = true;
+  terrainJob_.cols = cols;
+  terrainJob_.rows = rows;
+  terrainJob_.sub = sub;
+  terrainJob_.total = sectorCount;
+  terrainJob_.next = 0;
+  terrainJob_.perFrame = std::clamp<std::size_t>((sectorCount + 59u) / 60u, 1u, 3u);   // suave sem stutter (~2ms/quadro)
+  terrainJob_.grassPerTile = grassPerSector;
+  terrainJob_.tileSize = tileSize;
+  terrainJob_.gridOriginX = -0.5f * static_cast<float>(cols) * tileSize;
+  terrainJob_.gridOriginZ = -0.5f * static_cast<float>(rows) * tileSize;
+  terrainJob_.seed = seed;
+  terrainJob_.grassSeed = seed ^ 0x6AA55123u;
+  terrainJob_.startedAt = ecs_detail::nowSec();
 
-  std::size_t actualTris = 0, actualVerts = 0;
-  for (std::size_t k = 0; k < nPlanes; ++k) {
-    const int gx = static_cast<int>(k) % cols;
-    const int gz = static_cast<int>(k) / cols;
-    const float ox = gridOriginX + static_cast<float>(gx) * tileSize;
-    const float oz = gridOriginZ + static_cast<float>(gz) * tileSize;
-    actualTris += meshes[k].idx.size() / 3u;
-    actualVerts += meshes[k].pos.size();
-    const std::string key = "__terrain/tile_" + std::to_string(k);
-    lib.registerProceduralMesh(key, std::move(meshes[k]), {0.36f, 0.52f, 0.30f});
-
-    const tool::Entity tile = w.create();
-    Name nm; std::snprintf(nm.text, sizeof nm.text, "TerrainTile_%zu", k);
-    w.add<Name>(tile, nm);
-    Transform tr; tr.pos[0] = ox; tr.pos[1] = 0.f; tr.pos[2] = oz;
-    w.add<Transform>(tile, tr);
-    MeshRenderer mr;
-    mr.shape = 3;
-    mr.node = -1;
-    mr.setModelPath(key);
-    mr.color[0] = 0.36f; mr.color[1] = 0.52f; mr.color[2] = 0.30f;
-    mr.roughness = 0.84f; mr.metallic = 0.f;
-    mr.castShadow = true;
-    w.add<MeshRenderer>(tile, mr);
-    setParent(tile, call, false);
+  if (grassPerSector > 0) {
+    if (grassBladeMesh_.pos.empty()) grassBladeMesh_ = ecs_detail::buildGrassBladeMesh();
+    grassData_.reserve(static_cast<std::size_t>(sectorCount) * static_cast<std::size_t>(grassPerSector));
   }
-  const double ms = (ecs_detail::nowSec() - t0) * 1000.0;
-  tool::logInfo("test terrain: " + std::to_string(nPlanes) + " seamless ECS planes (" +
-                std::to_string(sub) + "x" + std::to_string(sub) + " grid/tile, " +
-                std::to_string(actualTris) + " triangles, " + std::to_string(actualVerts) +
-                " verts, random alpine seed=" + std::to_string(seed) + ") under ECScall in " +
-                std::to_string(static_cast<int>(ms)) + " ms.");
+  tool::logInfo(std::string(grassPerSector > 0 ? "test terrain2: " : "test terrain: ") + std::to_string(sectorCount) +
+                " batched mountain sectors (from " + std::to_string(planes) + " planes, " +
+                std::to_string(sub) + "x" + std::to_string(sub) + " grid/sector" +
+                (grassPerSector > 0 ? (", " + std::to_string(grassPerSector * static_cast<long long>(sectorCount)) + " GPU grass total") : "") +
+                ") spawning smoothly...");
 }
 
-// test clouds: <N> — gera N nuvens volumetricas no ceu usando o preset de particulas "clouds", filhas de ECScall.
+inline void Editor::startTerrainTest(long long planes, long long totalTris) {
+  startTerrain2Test(planes, totalTris, 0);
+}
+
+// test clouds: <N> — gera N nuvens volumetricas no ceu progressivamente usando o preset "clouds", filhas de ECScall.
 inline void Editor::startCloudsTest(long long count) {
   count = std::clamp<long long>(count, 1, 5000);
   if (!scene.world().alive(findByName("ECScall"))) make("ECScall");
   if (!playing) startPlay();
   auto& w = scene.world();
-  const double t0 = ecs_detail::nowSec();
-  tool::Entity call = findByName("ECScall");
-  if (!w.alive(call)) call = make("ECScall");
+  if (!w.alive(findByName("ECScall"))) make("ECScall");
 
-  // Limpa TODAS as nuvens antigas na cena antes de gerar as novas.
+  cloudsJob_.active = false;
   std::vector<tool::Entity> oldClouds;
   w.eachRead<Name>([&](tool::Entity e, const Name& nm) {
     if (std::strncmp(nm.text, "Cloud_", 6) == 0) oldClouds.push_back(e);
@@ -516,44 +549,232 @@ inline void Editor::startCloudsTest(long long count) {
 
   const auto baseOpt = tool::particles::effectFromText(tool::particles::kPresetClouds);
   if (!baseOpt) { tool::logWarn("test clouds: preset 'clouds' unavailable."); return; }
-  const tool::particles::Effect baseFx = *baseOpt;
-  // Nuvens mais proximas (altitude 14..32m, cobertura densa) e maiores (escala 1.4x..3.6x).
-  const float skySpan = std::max(55.f, std::sqrt(static_cast<float>(count)) * 5.5f);
+
   static std::uint32_t cloudRunSeq = 0u;
-  std::uint32_t seed = 0xC10D5001u ^ (++cloudRunSeq * 2654435761u);
-  std::size_t totalBudget = 0;
+  cloudsJob_ = CloudsJob{};
+  cloudsJob_.active = true;
+  cloudsJob_.total = count;
+  cloudsJob_.spawned = 0;
+  cloudsJob_.perFrame = std::max<long long>(1, (count + 44) / 45);
+  cloudsJob_.skySpan = std::max(55.f, std::sqrt(static_cast<float>(count)) * 5.5f);
+  cloudsJob_.seed = 0xC10D5001u ^ (++cloudRunSeq * 2654435761u);
+  cloudsJob_.startedAt = ecs_detail::nowSec();
+  cloudsJob_.baseFx = *baseOpt;
+  tool::logInfo("test clouds: spawning " + std::to_string(count) + " volumetric clouds progressively (" +
+                std::to_string(cloudsJob_.perFrame) + "/frame)...");
+}
 
-  for (long long i = 0; i < count; ++i) {
-    const tool::Entity ce = w.create();
-    Name nm; std::snprintf(nm.text, sizeof nm.text, "Cloud_%lld", i);
-    w.add<Name>(ce, nm);
-    Transform tr;
-    tr.pos[0] = (ecs_detail::frand(seed) - 0.5f) * skySpan;
-    tr.pos[1] = 14.f + ecs_detail::frand(seed) * 18.f;
-    tr.pos[2] = (ecs_detail::frand(seed) - 0.5f) * skySpan;
-    w.add<Transform>(ce, tr);
-
-    const float scale = 1.4f + ecs_detail::frand(seed) * 2.2f;
-    ParticleFxComp pc;
-    pc.fx = baseFx;
-    pc.fx.emitter.seed = static_cast<tool::u32>(100 + i * 17);
-    pc.fx.emitter.boxHalf[0] *= scale;
-    pc.fx.emitter.boxHalf[1] *= (0.8f + scale * 0.35f);
-    pc.fx.emitter.boxHalf[2] *= scale;
-    pc.fx.init.sizeMin *= scale;
-    pc.fx.init.sizeMax *= scale;
-    pc.maxParticles = std::clamp(static_cast<int>(std::lround(6.f + scale * 3.f)), 6, 16);
-    pc.playing = true;
-    pc.cmd = 4;   // burst inicial: nuvens ja aparecem cheias no ceu no primeiro quadro
-    ser::copyStr(pc.file, sizeof pc.file, "Effects/clouds.json");
-    totalBudget += static_cast<std::size_t>(pc.maxParticles);
-    w.add<ParticleFxComp>(ce, pc);
-    setParent(ce, call, false);
+// Avanca todos os testes progressivos ativos (1 fatia por quadro para manter o editor fluido).
+inline void Editor::tickProgressiveTests() {
+  // 1) test crowd (Tier::CrowdMass — roda mesmo fora do Play)
+  if (crowdJob_.active) {
+    if (!emStore_) { crowdJob_.active = false; }
+    else {
+      const std::size_t batch = std::min(crowdJob_.perFrame, crowdJob_.total - crowdJob_.spawned);
+      tool::Material mat{}; mat.roughness = 0.45f; mat.metallic = 0.05f;
+      try {
+        for (std::size_t i = 0; i < batch; ++i) {
+          const std::size_t idx = crowdJob_.spawned + i;
+          tool::render::EntityManager::ProxyDesc pd;
+          pd.mesh = crowdJob_.meshId; pd.material = crowdJob_.matId;
+          const float x = (ecs_detail::frand(crowdJob_.seed) - 0.5f) * crowdJob_.span;
+          const float y = 1.f + ecs_detail::frand(crowdJob_.seed) * 18.f;
+          const float z = (ecs_detail::frand(crowdJob_.seed) - 0.5f) * crowdJob_.span;
+          const float sc = 0.28f + ecs_detail::frand(crowdJob_.seed) * 0.32f;
+          pd.world = tool::Mat4::identity();
+          pd.world.m[0][0] = pd.world.m[1][1] = pd.world.m[2][2] = sc;
+          pd.world.m[3][0] = x; pd.world.m[3][1] = y; pd.world.m[3][2] = z;
+          mat.albedo = {0.25f + ecs_detail::frand(crowdJob_.seed) * 0.75f,
+                        0.25f + ecs_detail::frand(crowdJob_.seed) * 0.75f,
+                        0.25f + ecs_detail::frand(crowdJob_.seed) * 0.75f};
+          pd.params = tool::render::makeProxyParams(mat);
+          pd.flags = tool::render::kProxyVisible | tool::render::kProxyStatic;
+          pd.owner = 0xC00D000000000000ull | static_cast<std::uint64_t>(idx);
+          const auto h = emStore_->add(pd);
+          if (emStore_->alive(h)) emCrowd_.push_back(h);
+        }
+        crowdJob_.spawned += batch;
+      } catch (const std::bad_alloc&) {
+        crowdJob_.active = false;
+        tool::logWarn("test crowd: out of memory after " + std::to_string(emCrowd_.size()) + " GPU proxies.");
+      }
+      if (crowdJob_.active && crowdJob_.spawned >= crowdJob_.total) {
+        crowdJob_.active = false;
+        const double ms = (ecs_detail::nowSec() - crowdJob_.startedAt) * 1000.0;
+        tool::logInfo("test crowd: " + std::to_string(emCrowd_.size()) +
+                      " Tier::CrowdMass proxies directly in EntityManager (0 ECS entities, 0 CPU/frame) in " +
+                      std::to_string(static_cast<int>(ms)) + " ms. Use 'test crowd: 0' to clear.");
+      }
+    }
   }
-  const double ms = (ecs_detail::nowSec() - t0) * 1000.0;
-  tool::logInfo("test clouds: " + std::to_string(count) + " volumetric particle clouds under ECScall (preset 'clouds', budget " +
-                std::to_string(totalBudget) + " puffs, sky span " + std::to_string(static_cast<int>(skySpan)) +
-                "m) in " + std::to_string(static_cast<int>(ms)) + " ms.");
+
+  if (!playing) return;
+  auto& w = scene.world();
+
+  // 2) test terrain / test terrain2 (setores paralelos + grama 4 pontas 100% GPU, com orcamento de tempo <= 2.5 ms/quadro)
+  if (terrainJob_.active) {
+    const double frameT0 = ecs_detail::nowSec();
+    tool::Entity call = findByName("ECScall");
+    if (!w.alive(call)) call = make("ECScall");
+    const std::size_t maxBatch = std::min(terrainJob_.perFrame, terrainJob_.total - terrainJob_.next);
+    std::size_t built = 0;
+    while (built < maxBatch) {
+      const std::size_t k = terrainJob_.next + built;
+      const int gx = static_cast<int>(k) % terrainJob_.cols;
+      const int gz = static_cast<int>(k) / terrainJob_.cols;
+      const float ox = terrainJob_.gridOriginX + static_cast<float>(gx) * terrainJob_.tileSize;
+      const float oz = terrainJob_.gridOriginZ + static_cast<float>(gz) * terrainJob_.tileSize;
+      tool::Mesh mesh = ecs_detail::buildTerrainTileMesh(ox, oz, terrainJob_.tileSize, terrainJob_.sub, terrainJob_.seed);
+      terrainJob_.actualTris += mesh.idx.size() / 3u;
+      terrainJob_.actualVerts += mesh.pos.size();
+      const std::string key = "__terrain/tile_" + std::to_string(k);
+      lib.registerProceduralMesh(key, std::move(mesh), {0.28f, 0.36f, 0.24f});
+
+      const tool::Entity tile = w.create();
+      Name nm; std::snprintf(nm.text, sizeof nm.text, "TerrainTile_%zu", k);
+      w.add<Name>(tile, nm);
+      Transform tr; tr.pos[0] = ox; tr.pos[1] = 0.f; tr.pos[2] = oz;
+      w.add<Transform>(tile, tr);
+      MeshRenderer mr;
+      mr.shape = 3; mr.node = -1;
+      mr.setModelPath(key);
+      mr.color[0] = 0.28f; mr.color[1] = 0.36f; mr.color[2] = 0.24f;
+      mr.roughness = 0.88f; mr.metallic = 0.f; mr.castShadow = true;
+      w.add<MeshRenderer>(tile, mr);
+      setParent(tile, call, false);
+
+      // Grama (test terrain2): losango de 4 pontas persistido em grassData_ -> syncGrassToEm() (100% GPU, sobrevive a rebuilds do EM).
+      if (terrainJob_.grassPerTile > 0) {
+        try {
+          for (long long gi = 0; gi < terrainJob_.grassPerTile; ++gi) {
+            const float wx = ox + ecs_detail::frand(terrainJob_.grassSeed) * terrainJob_.tileSize;
+            const float wz = oz + ecs_detail::frand(terrainJob_.grassSeed) * terrainJob_.tileSize;
+            const float wy = ecs_detail::terrainHeight(wx, wz, terrainJob_.seed) - 0.04f;
+            const float yaw = ecs_detail::frand(terrainJob_.grassSeed) * 6.2831853f;
+            const float sc = 0.80f + ecs_detail::frand(terrainJob_.grassSeed) * 0.85f;
+            const float tint = ecs_detail::frand(terrainJob_.grassSeed);
+            const float altBlend = std::clamp((wy - 22.f) * 0.018f, 0.f, 0.40f);
+            grassData_.push_back({wx, wy, wz, yaw, sc,
+                                  0.20f + tint * 0.16f + altBlend * 0.22f,
+                                  0.56f + tint * 0.26f - altBlend * 0.10f,
+                                  0.12f + tint * 0.08f});
+            ++terrainJob_.grassSpawned;
+          }
+        } catch (const std::bad_alloc&) {
+          tool::logWarn("test terrain2: out of memory after " + std::to_string(terrainJob_.grassSpawned) + " grass blades.");
+          terrainJob_.grassPerTile = 0;
+        }
+      }
+      ++built;
+      if (ecs_detail::nowSec() - frameT0 >= 0.0025) break;   // cede o quadro se passar de 2.5 ms (zero stutter)
+    }
+    syncGrassToEm();
+    terrainJob_.next += built;
+    if (terrainJob_.next >= terrainJob_.total) {
+      terrainJob_.active = false;
+      const double ms = (ecs_detail::nowSec() - terrainJob_.startedAt) * 1000.0;
+      tool::logInfo(std::string(terrainJob_.grassSpawned > 0 ? "test terrain2: " : "test terrain: ") +
+                    std::to_string(terrainJob_.total) + " seamless ECS planes (" +
+                    std::to_string(terrainJob_.sub) + "x" + std::to_string(terrainJob_.sub) + " grid/tile, " +
+                    std::to_string(terrainJob_.actualTris) + " triangles, " + std::to_string(terrainJob_.actualVerts) +
+                    " verts" + (terrainJob_.grassSpawned > 0 ? (", " + std::to_string(terrainJob_.grassSpawned) + " GPU grass blades") : "") +
+                    ", seed=" + std::to_string(terrainJob_.seed) + ") under ECScall in " +
+                    std::to_string(static_cast<int>(ms)) + " ms.");
+    }
+  }
+
+  // 3) test clouds
+  if (cloudsJob_.active) {
+    tool::Entity call = findByName("ECScall");
+    if (!w.alive(call)) call = make("ECScall");
+    const long long batch = std::min(cloudsJob_.perFrame, cloudsJob_.total - cloudsJob_.spawned);
+    for (long long j = 0; j < batch; ++j) {
+      const long long i = cloudsJob_.spawned + j;
+      const tool::Entity ce = w.create();
+      Name nm; std::snprintf(nm.text, sizeof nm.text, "Cloud_%lld", i);
+      w.add<Name>(ce, nm);
+      Transform tr;
+      tr.pos[0] = (ecs_detail::frand(cloudsJob_.seed) - 0.5f) * cloudsJob_.skySpan;
+      tr.pos[1] = 14.f + ecs_detail::frand(cloudsJob_.seed) * 18.f;
+      tr.pos[2] = (ecs_detail::frand(cloudsJob_.seed) - 0.5f) * cloudsJob_.skySpan;
+      w.add<Transform>(ce, tr);
+      const float scale = 1.4f + ecs_detail::frand(cloudsJob_.seed) * 2.2f;
+      ParticleFxComp pc;
+      pc.fx = cloudsJob_.baseFx;
+      pc.fx.emitter.seed = static_cast<tool::u32>(100 + i * 17);
+      pc.fx.emitter.boxHalf[0] *= scale;
+      pc.fx.emitter.boxHalf[1] *= (0.8f + scale * 0.35f);
+      pc.fx.emitter.boxHalf[2] *= scale;
+      pc.fx.init.sizeMin *= scale;
+      pc.fx.init.sizeMax *= scale;
+      pc.maxParticles = std::clamp(static_cast<int>(std::lround(6.f + scale * 3.f)), 6, 16);
+      pc.playing = true;
+      pc.cmd = 4;
+      ser::copyStr(pc.file, sizeof pc.file, "Effects/clouds.json");
+      cloudsJob_.totalBudget += static_cast<std::size_t>(pc.maxParticles);
+      w.add<ParticleFxComp>(ce, pc);
+      setParent(ce, call, false);
+    }
+    cloudsJob_.spawned += batch;
+    if (cloudsJob_.spawned >= cloudsJob_.total) {
+      cloudsJob_.active = false;
+      const double ms = (ecs_detail::nowSec() - cloudsJob_.startedAt) * 1000.0;
+      tool::logInfo("test clouds: " + std::to_string(cloudsJob_.total) + " volumetric particle clouds under ECScall (preset 'clouds', budget " +
+                    std::to_string(cloudsJob_.totalBudget) + " puffs, sky span " + std::to_string(static_cast<int>(cloudsJob_.skySpan)) +
+                    "m) in " + std::to_string(static_cast<int>(ms)) + " ms.");
+    }
+  }
+
+  // 4) test chunk
+  if (chunkJob_.active) {
+    const std::size_t endIdx = std::min(chunkJob_.coords.size(), chunkJob_.nextCoord + chunkJob_.perFrame);
+    bool addedAny = false;
+    try {
+      for (; chunkJob_.nextCoord < endIdx && chunkJob_.spawnedBlocks < chunkJob_.targetBlocks && chunkJob_.chunksCreated < chunkJob_.maxChunks; ++chunkJob_.nextCoord) {
+        const int cx = chunkJob_.coords[chunkJob_.nextCoord].first;
+        const int cz = chunkJob_.coords[chunkJob_.nextCoord].second;
+        for (int cy = 0; cy <= chunkJob_.maxCy && chunkJob_.chunksCreated < chunkJob_.maxChunks; ++cy) {
+          VoxelChunk vc;
+          const unsigned solid = fillMountainTerrain(vc, cx, cy, cz, chunkJob_.mp, &chunkJob_.maxPeakSeen);
+          if (solid == 0) continue;
+          const tool::Entity e = make("Chunk");
+          const float span = vc.cell * kChunkSize;
+          Transform* t = w.get<Transform>(e);
+          t->pos[0] = static_cast<float>(cx) * span;
+          t->pos[1] = static_cast<float>(cy) * span;
+          t->pos[2] = static_cast<float>(cz) * span;
+          w.add<VoxelChunk>(e, vc);
+          if (sceneInfo.physics.enabled) pushVoxelChunkPhysics(e, vc, *t);
+          chunkJob_.spawnedBlocks += solid;
+          ++chunkJob_.chunksCreated;
+          addedAny = true;
+        }
+      }
+    } catch (const std::bad_alloc&) {
+      chunkJob_.active = false;
+      tool::logWarn("test chunk: out of memory after " + std::to_string(chunkJob_.chunksCreated) + " chunks.");
+    }
+    if (addedAny) {
+      play.dead.resize(play.ents.size(), 0);
+      play.culled.resize(play.ents.size(), 0);
+      play.wasSleeping.resize(play.ents.size(), 0);
+      if (sceneInfo.physics.enabled && !play.ents.empty()) { play.world.Rebuild(play.tf, play.rb, play.col); play.built = true; }
+    }
+    if (chunkJob_.active && (chunkJob_.nextCoord >= chunkJob_.coords.size() || chunkJob_.spawnedBlocks >= chunkJob_.targetBlocks || chunkJob_.chunksCreated >= chunkJob_.maxChunks)) {
+      chunkJob_.active = false;
+      const double ms = (ecs_detail::nowSec() - chunkJob_.startedAt) * 1000.0;
+      tool::logInfo("test chunk: " + std::to_string(chunkJob_.chunksCreated) + " VoxelChunks (" + std::to_string(chunkJob_.spawnedBlocks) +
+                    " blocks, Greedy Meshing + EntityManager GPU/LOD + merged static physics, max peak " +
+                    std::to_string(chunkJob_.maxPeakSeen) + "m) around (0,0,0) in " + std::to_string(static_cast<int>(ms)) + " ms.");
+    }
+  }
+}
+
+inline void Editor::flushProgressiveTests() {
+  int guard = 0;
+  while ((terrainJob_.active || cloudsJob_.active || chunkJob_.active || crowdJob_.active) && guard++ < 4096) {
+    tickProgressiveTests();
+  }
 }
 
 // Comandos digitados no Console. Mantenha simples: cada comando e uma linha.
@@ -569,7 +790,8 @@ inline void runConsoleCommand(Editor& ed, const std::string& raw) {
     tool::logInfo("test ecs: N         -> N instancias SEM fisica, oscilando pelo espaco (filhas de ECScall; padrao 10000, maximo 1000000)");
     tool::logInfo("test ecsf: N        -> N esferas COM fisica, caindo e colidindo (filhas de ECScall; padrao 10000, maximo 1000000)");
     tool::logInfo("test chunk: N       -> N blocos ECS estaticos com fisica e montanhas aleatorias ao redor de (0,0,0) (padrao 2000, maximo 1000000)");
-    tool::logInfo("test terrain: N:T   -> N planes ECS conectados sem emendas sob ECScall divididos em ~T triangulos com montanhas (ex: test terrain: 10:4000)");
+    tool::logInfo("test terrain: N:T   -> N planes ECS conectados sem emendas sob ECScall divididos em ~T triangulos com montanhas naturais (ex: test terrain: 16:16000)");
+    tool::logInfo("test terrain2:N:T:G -> mesmo terreno + G gramas (losango 4 pontas) por tile via Tier::CrowdMass 100% GPU (ex: test terrain2: 16:16000:500)");
     tool::logInfo("test clouds: N      -> N nuvens volumetricas no ceu usando particulas (preset 'clouds') sob ECScall (ex: test clouds: 400)");
     tool::logInfo("test crowd: N       -> N proxies Tier::CrowdMass 100% GPU no EntityManager (0 entidades ECS, 0 CPU/quadro; 0 = limpar; maximo 1000000)");
     tool::logInfo("clear               -> limpa o Console");
@@ -578,6 +800,22 @@ inline void runConsoleCommand(Editor& ed, const std::string& raw) {
   }
   if (c == "clear") { ed.console.clear(); ++ed.consoleSerial; return; }
   if (c == "scripts") { ed.checkAllScripts(); return; }
+  if (c.rfind("test terrain2", 0) == 0) {
+    size_t i = 13;
+    auto skipSep = [&]() { while (i < c.size() && (std::isspace(static_cast<unsigned char>(c[i])) || c[i] == ':' || c[i] == ',' || c[i] == 'x')) ++i; };
+    auto readNum = [&](long long defVal) -> long long {
+      skipSep();
+      if (i >= c.size() || !std::isdigit(static_cast<unsigned char>(c[i]))) return defVal;
+      long long v = 0;
+      for (; i < c.size() && std::isdigit(static_cast<unsigned char>(c[i])); ++i) v = std::min<long long>(v * 10 + (c[i] - '0'), 10000000);
+      return v;
+    };
+    const long long planes = readNum(16);
+    const long long tris = readNum(16000);
+    const long long grass = readNum(500);
+    ed.startTerrain2Test(planes, tris, grass);
+    return;
+  }
   if (c.rfind("test terrain", 0) == 0) {
     size_t i = 12;
     auto skipSep = [&]() { while (i < c.size() && (std::isspace(static_cast<unsigned char>(c[i])) || c[i] == ':' || c[i] == ',' || c[i] == 'x')) ++i; };

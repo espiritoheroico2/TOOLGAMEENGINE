@@ -35,6 +35,7 @@ struct EmCullSettings {
   f32 minPixels = 0.5f;      // raio projetado menor que isto: o objeto some (menos de ~1 pixel)
   f32 lodPixels1 = 24.f;     // raio projetado menor que isto: LOD1
   f32 lodPixels2 = 8.f;      // idem: LOD2
+  f32 lodHeightScale = 1.f;  // compensa renderScale/FSR para que o LOD dependa da resolucao de tela, nao do target reduzido
   bool frustum = true;       // false: nao descarta por frustum (Settings: frustum culling desligado)
   u64 layerMask = ~0ull;     // bits das RenderLayers visiveis nesta camera
   f32 layerLod[64][4];       // por camada (0..63): {lod1Dist, lod2Dist, cullDist, 0}
@@ -161,7 +162,7 @@ public:
       cb.planes[p][3] = usePlanes ? v.frustum.p[p].d : inside;
     }
     cb.camPos[0] = v.eye[0]; cb.camPos[1] = v.eye[1]; cb.camPos[2] = v.eye[2];
-    cb.params[0] = v.pxScale; cb.params[1] = s.minPixels; cb.params[2] = s.lodPixels1; cb.params[3] = s.lodPixels2;
+    cb.params[0] = v.pxScale * std::max(1.f, s.lodHeightScale); cb.params[1] = s.minPixels; cb.params[2] = s.lodPixels1; cb.params[3] = s.lodPixels2;
     cb.counts[0] = count_; cb.counts[1] = v.ortho ? 1u : 0u; cb.counts[2] = groupCount_; cb.counts[3] = shadowMode ? 1u : 0u;
     cb.layerMask[0] = static_cast<u32>(s.layerMask & 0xffffffffull);
     cb.layerMask[1] = static_cast<u32>(s.layerMask >> 32);
@@ -175,7 +176,7 @@ public:
       c->setUniform(0, cullCb_);
       c->setStorage(0, groups_);
       c->setStorageRW(0, args_);
-      c->dispatch((groupCount_ * 3u + 63u) / 64u, 1, 1);
+      c->dispatch((groupCount_ * kEmMaxLods + 63u) / 64u, 1, 1);
       c->setPipeline(pipeCull_);
       c->setUniform(0, cullCb_);
       c->setStorage(0, bounds_);
@@ -198,7 +199,7 @@ public:
     c->setUniform(0, cullCb_);
     c->setStorage(0, groups_);
     c->setStorageRW(0, dstArgs);
-    c->dispatch((groupCount_ * 3u + 63u) / 64u, 1, 1);
+    c->dispatch((groupCount_ * kEmMaxLods + 63u) / 64u, 1, 1);
     dev_->submit(*c);
   }
   // O ultimo cull() deste quadro/vista rodou (Args/VisIdx validos para os draws indiretos e para readLodCounts).
@@ -228,14 +229,15 @@ public:
 
   // Le da GPU (SINCRONO: so teste/bench) a contagem de instancias que o ultimo culling mandou desenhar, por LOD.
   bool readLodCounts(u32 out[kEmMaxLods], u32& total) {
-    out[0] = out[1] = out[2] = 0; total = 0;
+    for (u32 l = 0; l < kEmMaxLods; ++l) out[l] = 0;
+    total = 0;
     if (!culled_ || args_.isNull()) return false;
     std::vector<u8> raw;
-    if (!dev_->readBuffer(args_, raw) || raw.size() < static_cast<size_t>(groupCount_) * 3u * sizeof(rhi::DrawIndexedIndirectArgs)) return false;
+    if (!dev_->readBuffer(args_, raw) || raw.size() < static_cast<size_t>(groupCount_) * kEmMaxLods * sizeof(rhi::DrawIndexedIndirectArgs)) return false;
     for (u32 g = 0; g < groupCount_; ++g)
       for (u32 l = 0; l < kEmMaxLods; ++l) {
         rhi::DrawIndexedIndirectArgs a{};
-        std::memcpy(&a, raw.data() + (static_cast<size_t>(g) * 3u + l) * sizeof a, sizeof a);
+        std::memcpy(&a, raw.data() + (static_cast<size_t>(g) * kEmMaxLods + l) * sizeof a, sizeof a);
         out[l] += a.instanceCount; total += a.instanceCount;
       }
     return true;
@@ -365,7 +367,6 @@ private:
         const EmMeshLod& ml = mr.lod[std::min(l, mr.lodCount - 1)];
         t.lodFirst[l] = mg.indexOffset + ml.firstIndex; t.lodIndices[l] = ml.indexCount; t.lodBase[l] = mg.vertexOffset + ml.baseVertex;
       }
-      t.lodFirst[3] = t.lodIndices[3] = 0; t.lodBase[3] = 0;
     }
     dev_->updateBuffer(groups_, tab.data(), tab.size() * sizeof(EmGroupGPU));
     bytesLast_ += tab.size() * sizeof(EmGroupGPU);
@@ -383,7 +384,7 @@ private:
       if (vis_.isNull()) { visCap_ = 0; return false; }
       visCap_ = cap;
     }
-    const u32 ac = std::max(1u, groupCount_ * 3u);
+    const u32 ac = std::max(1u, groupCount_ * kEmMaxLods);
     if (ac > argsCap_ || args_.isNull()) {
       const u32 cap = std::max<u32>(ac, argsCap_ + argsCap_ / 2u);
       if (!args_.isNull()) dev_->destroy(args_);

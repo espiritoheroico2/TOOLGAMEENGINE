@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "name": "27_oxigenio_submerso",
+  "variables": {
+    "underwater": {
+      "type": "number",
+      "value": 1
+    },
+    "oxygen": {
+      "type": "number",
+      "value": 100
+    },
+    "hp": {
+      "type": "number",
+      "value": 100
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "tm1",
+      "type": "timer",
+      "seconds": 1,
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "c1",
+      "type": "compare",
+      "var": "underwater",
+      "op": "==",
+      "value": 1,
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "b1",
+      "type": "branch",
+      "cond": "c1",
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "add1",
+      "type": "add",
+      "var": "oxygen",
+      "value": -5,
+      "x": 60,
+      "y": 200
+    },
+    {
+      "id": "ov1",
+      "type": "onvar",
+      "var": "oxygen",
+      "op": "<=",
+      "value": 0,
+      "x": 280,
+      "y": 200
+    },
+    {
+      "id": "d1",
+      "type": "damage",
+      "var": "hp",
+      "amount": 15,
+      "x": 500,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "tm1",
+      "to": "b1"
+    },
+    {
+      "from": "b1",
+      "to": "add1",
+      "port": "then"
+    },
+    {
+      "from": "ov1",
+      "to": "d1"
+    }
+  ]
+}

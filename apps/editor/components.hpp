@@ -91,6 +91,8 @@ struct MeshRenderer {
   bool emissionOn = false;
   bool fogOn = false;
   bool doubleSided = false;             // desenha as duas faces
+  std::uint8_t shaderMode = 0;          // 0=PBR, 1=Unlit, 2=Glossy, 3=Reflective, 4=Hologram, 5=Toon, 6=Emissive
+  std::uint8_t blendMode = 0;           // 0=Opaque, 1=Alpha Clip, 2=Transparent, 3=Additive
   int node = -1;
   float emissive[3] = {1.f, 1.f, 1.f};
   float emissiveIntensity = 0.f;
@@ -102,6 +104,8 @@ struct MeshRenderer {
   float uvTiling[2] = {1.f, 1.f};       // repeticoes da UV (> 0)
   float uvOffset[2] = {0.f, 0.f};       // deslocamento da UV
   float alphaCutoff = 0.f;              // 0..1; > 0 descarta pixels transparentes (objeto com opacidade < 1)
+  float clearcoat = 0.f;                // 0..1: verniz especular misturavel (estilo Blender Principled BSDF)
+  float transmission = 0.f;             // 0..1: vidro/transmissao misturavel (estilo Blender Principled BSDF)
 
   const char* modelPath() const { return MeshStringPool::instance().c_str(modelId); }
   const char* texturePath() const { return MeshStringPool::instance().c_str(textureId); }
@@ -128,6 +132,15 @@ struct Parent { tool::Entity e; };
 // Luz da cena; syncRot acompanha a rotacao do objeto e target e o nome do objeto mirado.
 struct LightComp { tool::Light light; bool syncRot = false; char target[40] = ""; };
 
+// Sonda de iluminacao / mapa de reflexo local (Light Probe / Reflection Probe para Light Prism GI + IBL).
+struct LightProbeComp {
+  float radius = 15.f;        // raio de influencia em metros
+  float intensity = 1.f;      // multiplicador de irradiancia / reflexo
+  int resolution = 64;        // resolucao de cada face do cubemap (32, 64, 128, 256)
+  bool autoBake = true;       // atualiza automaticamente ao carregar a cena
+  bool realtime = false;      // atualiza em tempo real (mais pesado)
+};
+
 // Sol da cena (luz direcional + ambiente); com dynamic o sol gira com o tempo de jogo.
 struct GlobalLight {
   float color[4] = {1.f, 0.95f, 0.85f, 1.f};   // RGBA: o quarto numero e o alfa (1 = opaco; dados antigos sem alfa carregam com 1)
@@ -141,7 +154,7 @@ struct GlobalLight {
 
 // Camera do jogo: campo de visao, planos, modo 2D ortografico, audio (soundEar), mascara de RenderLayers e pos-processamento proprio.
 struct CameraComp {
-  float fovDeg = 55.f, nearZ = 0.1f, farZ = 200.f;
+  float fovDeg = 55.f, nearZ = 0.1f, farZ = 5000.f;
   bool ortho2D = false;
   float orthoSize = 10.f;
   bool soundEar = false;
@@ -270,11 +283,11 @@ struct EntityManagerTag {
   int version = 1;
   bool gpuDriven = true;
   float minPixels = 0.5f, lodPixels1 = 24.f, lodPixels2 = 8.f;
-  // Streaming espacial por regiao (estilo Minecraft 16x16 m): autoridade do EntityManager para carregar/descarregar objetos.
+  // Streaming espacial por regiao: autoridade do EntityManager para carregar/descarregar objetos (suporta grandes horizontes).
   bool streamingEnabled = false;
-  float regionSize = 16.f;
-  float loadRadius = 80.f;
-  float unloadRadius = 110.f;
+  float regionSize = 64.f;
+  float loadRadius = 400.f;
+  float unloadRadius = 520.f;
 };
 
 // Variavel de script marcada com "//[visible]" (M9): aparece no Inspector do objeto que tem o script.
@@ -664,6 +677,10 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
     if (mr->uvOffset[0] != 0.f || mr->uvOffset[1] != 0.f) o.set("uvOffset", ser::vec(mr->uvOffset, 2));
     if (mr->alphaCutoff != 0.f) o.set("alphaCutoff", static_cast<double>(mr->alphaCutoff));
     if (mr->doubleSided) o.set("doubleSided", true);
+    if (mr->shaderMode != 0) o.set("shaderMode", static_cast<int>(mr->shaderMode));
+    if (mr->blendMode != 0) o.set("blendMode", static_cast<int>(mr->blendMode));
+    if (mr->clearcoat > 0.f) o.set("clearcoat", static_cast<double>(mr->clearcoat));
+    if (mr->transmission > 0.f) o.set("transmission", static_cast<double>(mr->transmission));
     j.set("mesh", o);
   }
   if (auto* po = w.get<PartOverrides>(e)) {
@@ -804,6 +821,10 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
     for (float& t : m.uvTiling) if (!(t > 0.f)) t = 1.f;   // tiling precisa ser > 0
     m.alphaCutoff = ser::clampNum(o, "alphaCutoff", 0.f, 0.f, 1.f);
     m.doubleSided = ser::flag(o, "doubleSided", false);
+    m.shaderMode = static_cast<std::uint8_t>(std::clamp(static_cast<int>(ser::num(o, "shaderMode", 0.f)), 0, 6));
+    m.blendMode = static_cast<std::uint8_t>(std::clamp(static_cast<int>(ser::num(o, "blendMode", 0.f)), 0, 3));
+    m.clearcoat = ser::clampNum(o, "clearcoat", 0.f, 0.f, 1.f);
+    m.transmission = ser::clampNum(o, "transmission", 0.f, 0.f, 1.f);
     if (m.shape < 0 || m.shape > 9) m.shape = 0;
     w.add<MeshRenderer>(e, m);
   }
@@ -895,9 +916,9 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
       emt.lodPixels1 = std::clamp(ser::num(o, "lodPixels1", 24.f), 0.f, 4096.f);
       emt.lodPixels2 = std::clamp(ser::num(o, "lodPixels2", 8.f), 0.f, 4096.f);
       emt.streamingEnabled = ser::flag(o, "streaming", false);
-      emt.regionSize = std::clamp(ser::num(o, "regionSize", 16.f), 4.f, 128.f);
-      emt.loadRadius = std::clamp(ser::num(o, "loadRadius", 80.f), 8.f, 2000.f);
-      emt.unloadRadius = std::clamp(ser::num(o, "unloadRadius", 110.f), emt.loadRadius + 4.f, 2500.f);
+      emt.regionSize = std::clamp(ser::num(o, "regionSize", 64.f), 4.f, 256.f);
+      emt.loadRadius = std::clamp(ser::num(o, "loadRadius", 400.f), 8.f, 10000.f);
+      emt.unloadRadius = std::clamp(ser::num(o, "unloadRadius", 520.f), emt.loadRadius + 4.f, 12000.f);
     }
     w.add<EntityManagerTag>(e, emt);
   }

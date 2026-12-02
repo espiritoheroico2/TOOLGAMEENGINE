@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "name": "19_loja_compra_item",
+  "variables": {
+    "gold": {
+      "type": "number",
+      "value": 100
+    },
+    "hasSword": {
+      "type": "number",
+      "value": 0
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "tr1",
+      "type": "trigger",
+      "event": "OnBuySword",
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "c1",
+      "type": "compare",
+      "var": "gold",
+      "op": ">=",
+      "value": 50,
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "b1",
+      "type": "branch",
+      "cond": "c1",
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "add1",
+      "type": "add",
+      "var": "gold",
+      "value": -50,
+      "x": 60,
+      "y": 200
+    },
+    {
+      "id": "set1",
+      "type": "set",
+      "var": "hasSword",
+      "value": 1,
+      "x": 280,
+      "y": 200
+    },
+    {
+      "id": "u1",
+      "type": "ui",
+      "element": "ShopUI",
+      "text": "Espada comprada!",
+      "x": 500,
+      "y": 200
+    },
+    {
+      "id": "u2",
+      "type": "ui",
+      "element": "ShopUI",
+      "text": "Ouro insuficiente!",
+      "x": 720,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "tr1",
+      "to": "b1"
+    },
+    {
+      "from": "b1",
+      "to": "add1",
+      "port": "then"
+    },
+    {
+      "from": "add1",
+      "to": "set1"
+    },
+    {
+      "from": "set1",
+      "to": "u1"
+    },
+    {
+      "from": "b1",
+      "to": "u2",
+      "port": "else"
+    }
+  ]
+}

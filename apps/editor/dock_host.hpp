@@ -159,9 +159,14 @@ class Host {
         w.wasOpen = false;
         continue;
       }
-      // Janela que acabou de abrir entra no grupo de abas (nao flutua por cima das outras). Flutuar e escolha do
-      // usuario, feita arrastando; uma janela que ja estava aberta e fora do dock continua onde esta.
-      if (!w.wasOpen && !model_.contains(w.id)) model_.attach(w.id, lastActive_);
+      // Janela que acabou de abrir entra no grupo de abas ativo e vira a aba selecionada (evita "janela fantasma"
+      // escondida atras de outra aba ou perdida fora da tela). Se ja estava no dock, apenas seleciona e traz a frente.
+      if (!w.wasOpen) {
+        if (!model_.contains(w.id)) model_.attach(w.id, lastActive_);
+        model_.select(w.id);
+        lastActive_ = w.id;
+        raise(w.id);
+      }
       w.wasOpen = true;
     }
     // Depois dos attach acima: no primeiro quadro, janelas abertas fora do layout salvo (ex.: Narrative Controller)
@@ -257,11 +262,11 @@ class Host {
     return c;
   }
 
-  // Overlay do dock: abas na barra da moldura, guia de encaixe durante o arraste e contorno da janela arrastada.
-  // Desenhado depois de todas as janelas. False so em falha do SDL.
-  bool overlay(SDL_Renderer* renderer) {
+  // Camada 1 do overlay do dock: APENAS as barras de abas das janelas acopladas (docked).
+  // Deve ser desenhada DEPOIS das janelas acopladas (pass 0) e ANTES das janelas flutuantes (pass 1),
+  // para que nenhuma aba do dock cubra a moldura de uma janela flutuante.
+  bool overlayDockedTabs(SDL_Renderer* renderer) {
     view::ShapeList shapes;
-    // Cores da barra de abas: da paleta em uso (trocar o tema repinta as abas no proximo quadro).
     const editor::theme_colors::Colors pal = editor::theme_colors::Active();
     auto col = [](const editor::palette::Rgb& x, float alpha = 1.f) { return view::rgbaF(x.r, x.g, x.b, alpha); };
     const view::Color stripFill = col(pal.headerActive), tabOn = col(editor::palette::mixRgb(pal.surface, pal.text, 0.12f)),
@@ -271,16 +276,13 @@ class Host {
       if (!c) continue;
       const std::vector<SU::UIHandle> tabs = model_.tabsOf(leaf.leaf);
       const float y = leaf.bounds.position.y;
-      // Limpa o nome da janela ativa na barra e pinta as abas no lugar dele.
       shapes.rectFilled({leaf.bounds.position.x, y}, {leaf.bounds.position.x + leaf.bounds.size.x - kCloseReserve, y + kHeaderH},
                         stripFill);
-      // O grip do cabecalho da janela ativa deixa de valer aqui: o desenho dele e apagado e cada aba tem o seu.
       for (const Window& w : windows_) {
         if (!(w.id == leaf.leaf) || !w.grip) continue;
         const SU::Rect g = w.grip();
         if (g.size.x > 0.f) shapes.rectFilled(px(g.position), px({g.position.x + g.size.x, g.position.y + g.size.y}), stripFill);
       }
-      // "?" da janela ativa: a barra cobre o do cabecalho, entao ele e redesenhado no mesmo lugar (o clique chega a moldura).
       const SU::Rect hr = helpRectOf(leaf.bounds);
       const view::Pixel hc{hr.position.x + hr.size.x * 0.5f, hr.position.y + hr.size.y * 0.5f};
       shapes.circleFilled(hc, hr.size.x * 0.5f, accent);
@@ -289,19 +291,15 @@ class Host {
         const float x = c->x(i);
         const float tw = c->w[i];
         const bool on = tabs[i] == leaf.leaf;
-        shapes.rectFilled({x, y}, {x + tw - 1.f, y + kHeaderH},
-                          on ? tabOn : tabOff);
+        shapes.rectFilled({x, y}, {x + tw - 1.f, y + kHeaderH}, on ? tabOn : tabOff);
         if (on) shapes.rectFilled({x, y + kHeaderH - 2.f}, {x + tw - 1.f, y + kHeaderH}, accent);
-        // Grip da aba: seis pontos (duas colunas, tres linhas), com folga de kTabPadX da borda da aba.
         const float gx = x + kTabPadX, gy = y + (kHeaderH - 12.f) * 0.5f;
-        for (int col = 0; col < 2; ++col) {
+        for (int colIdx = 0; colIdx < 2; ++colIdx) {
           for (int row = 0; row < 3; ++row) {
-            const float dx = gx + static_cast<float>(col) * 4.f, dy = gy + static_cast<float>(row) * 4.f;
+            const float dx = gx + static_cast<float>(colIdx) * 4.f, dy = gy + static_cast<float>(row) * 4.f;
             shapes.rectFilled({dx, dy}, {dx + 2.f, dy + 2.f}, dimC);
           }
         }
-        // Nome alinhado a esquerda, depois do grip, e X na faixa da direita; os dois no centro vertical da aba.
-        // O nome e cortado aqui (com "...") para nunca passar da sua faixa: largura 0 no desenho significa sem limite.
         const float midY = y + kHeaderH * 0.5f;
         const float nameX = x + kTabPadX + kTabGripW;
         const float nameW = std::max(0.f, tw - kTabOverhead);
@@ -310,14 +308,26 @@ class Host {
         shapes.textMiddle({x + tw - kTabPadX - kTabX * 0.5f, midY}, "X", kStripFont, dimC, true, kTabX);
       }
     }
+    if (shapes.shapes().empty()) return true;
+    const std::vector<SR::ClipRectGPU> clips{{0.f, 0.f, winW_, winH_}};
+    view::PaintList list;
+    list.owner = sui::handleFor(0);
+    painter_.append(shapes, 0u, list);
+    return view::drawPaintList(renderer, sdl_, extractor_, packet_, frameId_, clips, list);
+  }
+
+  // Camada 2 do overlay do dock: guia de encaixe (aba ou divisao lateral/topo/base), contorno da janela arrastada
+  // e destaque de redimensionamento. Desenhada por cima de TODAS as janelas (acopladas e flutuantes).
+  bool overlayDrag(SDL_Renderer* renderer) {
+    view::ShapeList shapes;
+    const editor::theme_colors::Colors pal = editor::theme_colors::Active();
+    auto col = [](const editor::palette::Rgb& x, float alpha = 1.f) { return view::rgbaF(x.r, x.g, x.b, alpha); };
     if (drag_.IsDragging()) {
-      // So o encaixe em aba tem guia: titulo/barra de abas ou centro da janela. Nas bordas nada e desenhado.
       const Drop d = dropAt(pointer_, activeWin_);
-      if (d.tab && d.zone.size.x > 0.f && d.zone.size.y > 0.f) {
+      if ((d.tab || d.split) && d.zone.size.x > 0.f && d.zone.size.y > 0.f) {
         shapes.rectFilled(px(d.zone.position), px({d.zone.position.x + d.zone.size.x, d.zone.position.y + d.zone.size.y}),
-                          col(pal.accent, 110.f / 255.f));
+                          col(pal.accent, 115.f / 255.f));
       }
-      // Contorno da janela que se move: segue o ponteiro, com o mesmo ponto de pegada do grip.
       const SU::Vec2 a{pointer_.x - grabOffset_.x, pointer_.y - grabOffset_.y};
       shapes.rectFilled(px(a), px({a.x + grabSize_.x, a.y + grabSize_.y}), col(pal.accent, 40.f / 255.f));
     }
@@ -328,6 +338,11 @@ class Host {
     list.owner = sui::handleFor(0);
     painter_.append(shapes, 0u, list);
     return view::drawPaintList(renderer, sdl_, extractor_, packet_, frameId_, clips, list);
+  }
+
+  // Compatibilidade: desenha as duas camadas em sequencia (usado por testes antigos).
+  bool overlay(SDL_Renderer* renderer) {
+    return overlayDockedTabs(renderer) && overlayDrag(renderer);
   }
 
   [[nodiscard]] const dock_layout::Model& model() const { return model_; }
@@ -403,13 +418,16 @@ class Host {
     return p.x >= r.position.x && p.x < r.position.x + r.size.x && p.y >= r.position.y && p.y < r.position.y + r.size.y;
   }
 
-  // Alvo do encaixe sob o ponto. So ha um jeito de juntar janelas: soltar no titulo/barra de abas da janela (faixa do
-  // cabecalho) ou no centro dela (miolo, metade da largura e da altura). As bordas nao dividem o dock: nao tem alvo.
+  // Alvo do encaixe sob o ponto:
+  // - Titulo/barra de abas ou miolo (centro 50%) -> junta como aba (d.tab = true).
+  // - Bordas externas (25% esquerda, direita, topo, base) -> divide a folha naquela direcao (d.split = true).
   struct Drop {
     bool overLeaf = false;   // o ponto esta sobre uma janela acoplada (visivel, sem janela solta por cima)
-    bool tab = false;        // ... e numa zona que junta em aba (titulo, barra de abas ou centro)
+    bool tab = false;        // zona que junta em aba (titulo, barra de abas ou centro)
+    bool split = false;      // zona de borda que divide a folha (esquerda, direita, cima, baixo)
+    SW::DockSlot splitSlot = SW::DockSlot::Center;
     SU::UIHandle leaf{};     // folha alvo (janela visivel dela)
-    SU::Rect zone{};         // zona do encaixe (para o destaque)
+    SU::Rect zone{};         // zona do encaixe (para o destaque visual durante o arraste)
   };
   // Descobre o alvo de encaixe sob o ponteiro durante o arraste (nada se uma janela solta cobre o ponto).
   [[nodiscard]] Drop dropAt(SU::Vec2 p, SU::UIHandle dragged) {
@@ -428,6 +446,29 @@ class Host {
       } else if (inside(center, p)) {
         d.tab = true;
         d.zone = center;
+      } else if (s.x > 0.f && s.y > 0.f) {
+        // Bordas externas: escolhe o lado mais proximo (normalizado pelas dimensoes da folha).
+        const float nx = (p.x - o.x) / s.x;
+        const float ny = (p.y - o.y) / s.y;
+        const float distLeft = nx;
+        const float distRight = 1.f - nx;
+        const float distTop = ny;
+        const float distBottom = 1.f - ny;
+        const float best = std::min({distLeft, distRight, distTop, distBottom});
+        d.split = true;
+        if (best == distLeft) {
+          d.splitSlot = SW::DockSlot::Left;
+          d.zone = {o, {s.x * 0.35f, s.y}};
+        } else if (best == distRight) {
+          d.splitSlot = SW::DockSlot::Right;
+          d.zone = {{o.x + s.x * 0.65f, o.y}, {s.x * 0.35f, s.y}};
+        } else if (best == distTop) {
+          d.splitSlot = SW::DockSlot::Top;
+          d.zone = {o, {s.x, s.y * 0.35f}};
+        } else {
+          d.splitSlot = SW::DockSlot::Bottom;
+          d.zone = {{o.x, o.y + s.y * 0.65f}, {s.x, s.y * 0.35f}};
+        }
       }
       break;
     }
@@ -574,9 +615,23 @@ class Host {
       r.targetLeaf = d.leaf;
       if (model_.contains(w->id)) model_.remove(w->id);     // sai da folha antiga antes de entrar na nova
       if (!model_.apply(w->id, r)) w->floatAt(at);          // alvo sumiu: a janela fica solta
-    } else if (d.overLeaf) {
-      // Borda de uma janela: nao divide o dock e nao junta. A acoplada continua onde estava; a solta muda de lugar.
-      if (!model_.contains(w->id)) w->floatAt(at);
+    } else if (d.split) {
+      // Divide a folha alvo na direcao escolhida (Esquerda/Direita/Topo/Base).
+      const std::vector<SU::UIHandle> mine = model_.tabsOf(d.leaf);
+      if (d.leaf == w->id && mine.size() < 2) return true;  // unica janela da folha: nao divide em si mesma
+      SU::UIHandle targetLeaf = d.leaf;
+      if (targetLeaf == w->id) {
+        // Tirando uma aba do proprio grupo para dividir ao lado: usa outra aba do grupo como ancora.
+        for (SU::UIHandle other : mine) {
+          if (!(other == w->id)) { targetLeaf = other; break; }
+        }
+      }
+      if (model_.contains(w->id)) model_.remove(w->id);
+      SW::DockDropResult r;
+      r.action = SW::DockAction::Dock;
+      r.targetLeaf = targetLeaf;
+      r.slot = d.splitSlot;
+      if (!model_.apply(w->id, r)) w->floatAt(at);
     } else {
       if (model_.contains(w->id)) model_.remove(w->id);     // fora de qualquer janela: flutua no ponto
       w->floatAt(at);

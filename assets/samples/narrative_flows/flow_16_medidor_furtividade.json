@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "name": "16_medidor_furtividade",
+  "variables": {
+    "detection": {
+      "type": "number",
+      "value": 0
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "ov1",
+      "type": "onvar",
+      "var": "detection",
+      "op": ">=",
+      "value": 100,
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "em1",
+      "type": "emit",
+      "event": "OnSpotted",
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "a1",
+      "type": "audio",
+      "clip": "Assets/alarm.wav",
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "u1",
+      "type": "ui",
+      "element": "StealthBar",
+      "text": "DETECTADO!",
+      "x": 60,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "ov1",
+      "to": "em1"
+    },
+    {
+      "from": "em1",
+      "to": "a1"
+    },
+    {
+      "from": "a1",
+      "to": "u1"
+    }
+  ]
+}

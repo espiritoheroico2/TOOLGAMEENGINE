@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "name": "30_gameover_restart",
+  "variables": {
+    "hp": {
+      "type": "number",
+      "value": 0
+    },
+    "score": {
+      "type": "number",
+      "value": 0
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "tr1",
+      "type": "trigger",
+      "event": "OnGameOver",
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "u1",
+      "type": "ui",
+      "element": "GameOverUI",
+      "text": "GAME OVER - Pressione R",
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "in1",
+      "type": "input",
+      "key": "R",
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "em1",
+      "type": "emit",
+      "event": "OnRestartScene",
+      "x": 60,
+      "y": 200
+    },
+    {
+      "id": "cl1",
+      "type": "cleanup",
+      "x": 280,
+      "y": 200
+    },
+    {
+      "id": "des1",
+      "type": "destroy",
+      "object": "TempFX",
+      "x": 500,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "tr1",
+      "to": "u1"
+    },
+    {
+      "from": "in1",
+      "to": "em1"
+    },
+    {
+      "from": "cl1",
+      "to": "des1"
+    }
+  ]
+}

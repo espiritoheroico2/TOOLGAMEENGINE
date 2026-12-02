@@ -56,7 +56,8 @@ inline double vdot(Vec3 a, Vec3 b) { return double(a.x) * b.x + double(a.y) * b.
 
 // Reduz as faces de `in` ate cerca de keepRatio * (faces originais), em (0, 1]. Devolve uma malha nova.
 // keepRatio >= 1 ou malha sem triangulos: devolve uma copia sem simplificar.
-inline Mesh SimplifyMesh(const Mesh& in, float keepRatio) {
+// hardAngleDeg: angulo diedro acima do qual arestas internas travam (padrao 60 graus; bordas abertas sempre travam).
+inline Mesh SimplifyMesh(const Mesh& in, float keepRatio, float hardAngleDeg = 60.f) {
     using namespace simplify_detail;
     if (in.idx.size() < 3 || in.pos.empty() || keepRatio >= 1.f) return in;
     const bool hasUv = in.uv.size() >= in.pos.size() * 2;
@@ -118,8 +119,8 @@ inline Mesh SimplifyMesh(const Mesh& in, float keepRatio) {
     std::vector<char> locked(nv, 0);
     for (const auto& [key, cnt] : edgeCount)
         if (cnt != 2) { locked[key >> 32] = 1; locked[key & 0xffffffffu] = 1; }
-    // Aresta de quina: as duas faces formam mais de ~35 graus. Os dois vertices dela ficam presos.
-    const double cosHard = std::cos(35.0 * 3.14159265358979 / 180.0);
+    // Aresta de quina: as duas faces formam mais de hardAngleDeg graus. Os dois vertices dela ficam presos.
+    const double cosHard = std::cos(double(std::clamp(hardAngleDeg, 10.f, 179.f)) * 3.14159265358979 / 180.0);
     for (std::uint32_t f = 0; f < tris.size(); ++f) {
         for (int c = 0; c < 3; ++c) {
             const std::uint32_t a = tris[f].v[c], b = tris[f].v[(c + 1) % 3];

@@ -59,10 +59,14 @@ inline void updateReferences(Editor& ed, const std::string& oldRel, const std::s
   ed.lib.clear();
 }
 
-inline bool insideAssets(const Editor& ed, const fs::path& p) {
+inline bool insideDir(const fs::path& p, const fs::path& dir) {
   std::error_code ec;
-  const fs::path rel = fs::weakly_canonical(p, ec).lexically_relative(fs::weakly_canonical(ed.project.assetsDir(), ec));
-  return !rel.empty() && *rel.begin() != "..";
+  const fs::path rel = fs::weakly_canonical(p, ec).lexically_relative(fs::weakly_canonical(dir, ec));
+  return !rel.empty() && rel != "." && *rel.begin() != "..";
+}
+
+inline bool insideAssets(const Editor& ed, const fs::path& p) {
+  return insideDir(p, ed.project.assetsDir()) || insideDir(p, ed.project.root / "Materials");
 }
 
 // Renomeia um arquivo/pasta dentro de Project/Assets e corrige todas as referencias. Retorna "" se deu certo, senao o erro.
@@ -84,14 +88,17 @@ inline std::string renameAsset(Editor& ed, const std::string& relOld, const std:
   return "";
 }
 
-// Apaga um arquivo/pasta de Project/Assets (confinado a essa pasta). Retorna "" se deu certo, senao o erro.
+// Apaga um arquivo/pasta de Project/Assets ou Project/Materials (nunca a pasta raiz). Retorna "" se deu certo, senao o erro.
 inline std::string deleteAsset(Editor& ed, const std::string& rel) {
   const fs::path p = ed.project.resolve(rel);
-  if (p.empty() || !insideAssets(ed, p) || fs::path(rel) == "Assets") return "Path outside the Assets folder";
+  if (p.empty() || !insideAssets(ed, p) || rel == "Assets" || rel == "Materials") return "Path outside the Assets/Materials folder";
   std::error_code ec;
+  const bool wasDir = fs::is_directory(p, ec);
   fs::remove_all(p, ec);
   touchAssets();
-  ed.lib.clear();
+  // Invalida apenas o arquivo apagado (evita travar a engine recarregando todos os assets/texturas da GPU).
+  if (wasDir) ed.lib.clear();
+  else ed.lib.invalidate(rel);
   if (ec) return "Delete failed: " + ec.message();
   ed.statusLine = "Deleted " + rel;
   return "";

@@ -32,7 +32,7 @@ cbuffer EmCullCB {
   float4 Params;              // x = pixels por unidade a distancia 1, y = raio minimo em pixels, z = LOD1 px, w = LOD2 px
   uint4 Counts;               // x = instancias, y = 1 se a camera e ortografica, z = grupos, w = 1 no passe de sombra (EM3)
   uint4 LayerMask;            // x = bits 0..31 das RenderLayers visiveis nesta camera, y = bits 32..63
-  float4 LayerLod[64];        // por RenderLayer (0..63): x = dist LOD1 (m), y = dist LOD2 (m), z = dist cull (m)
+  float4 LayerLod[64];        // por RenderLayer (0..63): x = dist LOD1 (m), y = dist LOD2 (m), z = reservado, w = dist LOD3 (m)
 };
 
 StructuredBuffer<FullUpd> FullUpds;
@@ -74,14 +74,14 @@ void EmScatterXformCS(uint3 dtid : SV_DispatchThreadID) {
 [numthreads(64, 1, 1)]
 void EmResetCS(uint3 dtid : SV_DispatchThreadID) {
   uint t = dtid.x;
-  if (t >= Counts.z * 3u) return;
-  uint g = t / 3u, l = t - g * 3u;
+  if (t >= Counts.z * 4u) return;
+  uint g = t >> 2u, l = t & 3u;
   GroupData gd = Groups[g];
   uint indexCount = 0u, first = 0u; int baseV = 0;
   if (l < gd.info.z) {
-    indexCount = l == 0u ? gd.lodIndices.x : (l == 1u ? gd.lodIndices.y : gd.lodIndices.z);
-    first = l == 0u ? gd.lodFirst.x : (l == 1u ? gd.lodFirst.y : gd.lodFirst.z);
-    baseV = l == 0u ? gd.lodBase.x : (l == 1u ? gd.lodBase.y : gd.lodBase.z);
+    indexCount = l == 0u ? gd.lodIndices.x : (l == 1u ? gd.lodIndices.y : (l == 2u ? gd.lodIndices.z : gd.lodIndices.w));
+    first = l == 0u ? gd.lodFirst.x : (l == 1u ? gd.lodFirst.y : (l == 2u ? gd.lodFirst.z : gd.lodFirst.w));
+    baseV = l == 0u ? gd.lodBase.x : (l == 1u ? gd.lodBase.y : (l == 2u ? gd.lodBase.z : gd.lodBase.w));
   }
   Args.Store4(t * 20u, uint4(indexCount, 0u, first, asuint(baseV)));
   Args.Store(t * 20u + 16u, 0u);
@@ -139,15 +139,19 @@ void EmCullCS(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
             if (!shadowMode && px < Params.y) visible = false;
             else if (shadowMode && px < max(Params.y, 1.5)) visible = false;
             if (visible) {
-              if (px < Params.w && g.info.z > 2u) lod = 2u;
+              // Selecao de LOD estilo Nanite por raio projetado em pixels (densidade constante na tela).
+              if (px < Params.w * 0.45 && g.info.z > 3u) lod = 3u;
+              else if (px < Params.w && g.info.z > 2u) lod = 2u;
               else if (px < Params.z && g.info.z > 1u) lod = 1u;
-              // LOD Dissolve por distancia da RenderLayer (Entity Manager): simplifica faces (LOD0 -> LOD1 -> LOD2) sem apagar o objeto.
+              // LOD Dissolve por distancia da RenderLayer: simplifica faces progressivamente (LOD0 -> LOD1 -> LOD2 -> LOD3) sem NUNCA apagar o objeto.
               float4 ll = LayerLod[lid];
               if (g.info.z > 1u) {
-                if (camDist >= ll.y && g.info.z > 2u) lod = max(lod, 2u);
+                if (camDist >= ll.w && g.info.z > 3u) lod = max(lod, 3u);
+                else if (camDist >= ll.y && g.info.z > 2u) lod = max(lod, 2u);
                 else if (camDist >= ll.x) lod = max(lod, 1u);
               }
-              if (shadowMode && g.info.z > 1u) lod = min(lod + 1u, g.info.z - 1u); // sombra: desloca 1 nivel de LOD (PCF suaviza)
+              // Sombra: so desloca +1 LOD em distancias muito longas (>180 m); de perto mantem o mesmo LOD da camera para evitar manchas de auto-sombra em montanhas.
+              if (shadowMode && camDist > 180.0 && g.info.z > 1u) lod = min(lod + 1u, g.info.z - 1u);
             }
           }
         }
@@ -156,7 +160,7 @@ void EmCullCS(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
   }
 
   // Compactacao em groupshared (ate 64x menos InterlockedAdd globais em Args para grupos densos).
-  uint bucket = visible ? (meta.x * 3u + lod) : 0xFFFFFFFFu;
+  uint bucket = visible ? (meta.x * 4u + lod) : 0xFFFFFFFFu;
   if (visible) InterlockedMin(gsBucket, bucket);
   GroupMemoryBarrierWithGroupSync();
 

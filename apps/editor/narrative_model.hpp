@@ -4,6 +4,7 @@
 // O mesmo .json e carregado pelo jogo. Posicoes dos nos ficam nos campos "x" e "y" de cada no (espaco do grafo).
 
 #include "tool/narrative/narrative.hpp"
+#include "narrative_codegen.hpp"
 
 #include <cstdio>
 #include <filesystem>
@@ -17,10 +18,14 @@ namespace editor {
 
 class NarrativeModel {
 public:
-  // Tipos de no que o menu "novo no" oferece, na ordem do menu.
+  // Tipos de no que o menu "novo no" oferece, na ordem do menu (blocos originais + contextos expandidos do Narrative Code).
   static const std::vector<std::string>& nodeTypes() {
-    static const std::vector<std::string> t{"start", "update", "create", "trigger", "onvar", "compare", "and", "or",
-                                            "not", "branch", "set", "add", "emit", "action", "delay", "savepoint", "loadpoint"};
+    static const std::vector<std::string> t{
+        "start", "update", "create", "trigger", "onvar", "input", "collision", "timer",
+        "compare", "and", "or", "not", "branch", "loop", "delay",
+        "set", "add", "emit", "action", "move", "spawn", "destroy",
+        "audio", "material", "particle", "ui", "camera", "damage", "dialogue", "quest",
+        "savepoint", "loadpoint", "cleanup"};
     return t;
   }
 
@@ -65,9 +70,21 @@ public:
     }
     std::error_code ec;
     std::filesystem::rename(tmp, path_, ec);
-    status_ = ec ? "failed to rename" : "saved to " + path_;
+    // Narrative Code: transpila automaticamente os blocos em codigo C++20 nativo (.tool.cpp) ao lado do grafo.
+    if (!ec) {
+      const auto stem = std::filesystem::path(path_).stem().string();
+      const auto tr = editor::narrative_code::transpile(graph_, stem.empty() ? "NarrativeGraph" : stem);
+      if (tr.ok) {
+        lastGeneratedCpp_ = tr.cppSource;
+        const auto cppPath = std::filesystem::path(path_).replace_extension(".tool.cpp");
+        (void)editor::narrative_code::writeGeneratedCpp(cppPath, tr);
+      }
+    }
+    status_ = ec ? "failed to rename" : "saved + generated C++ (.tool.cpp): " + path_;
     return !ec;
   }
+
+  [[nodiscard]] const std::string& lastGeneratedCpp() const { return lastGeneratedCpp_; }
 
   [[nodiscard]] const std::string& path() const { return path_; }
   [[nodiscard]] const std::string& status() const { return status_; }
@@ -249,7 +266,7 @@ public:
 
 private:
   tool::Json graph_;
-  std::string path_, status_, compileMsg_, sceneName_;
+  std::string path_, status_, compileMsg_, sceneName_, lastGeneratedCpp_;
   bool compileOk_ = false;
   std::vector<std::string> testLog_;
 };

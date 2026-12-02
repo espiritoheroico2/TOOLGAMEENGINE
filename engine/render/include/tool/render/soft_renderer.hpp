@@ -205,6 +205,8 @@ struct Material { Vec3 albedo{0.8f, 0.8f, 0.8f}; f32 roughness = 0.5f; f32 metal
   f32 alphaCutoff = 0.f;                   // 0..1; > 0 descarta pixels com alfa menor (so passe Alpha)
   bool doubleSided = false;                // true: pipeline sem cull de faces
   u8 shaderMode = 0;                       // 0=pbr, 1=unlit, 2=glossy, 3=reflective, 4=hologram, 5=toon, 6=emissive
+  f32 clearcoat = 0.f;                     // 0..1: verniz especular dieletrico estilo Blender Principled BSDF
+  f32 transmission = 0.f;                  // 0..1: transmissao/vidro com reflexo Fresnel estilo Blender Principled BSDF
 };
 
 // Camera: posicao, alvo, FOV vertical em radianos e planos de corte. Ortografica usa orthoHeight.
@@ -537,7 +539,10 @@ public:
   // Visibilidade (0..1) de um ponto pela face de uma luz pontual/spot: 3x3 PCF sobre o mapa da face. Viés em distancia
   // (ao longo da normal, contra acne) e constante (contra a propria superficie). Fora da face = iluminado.
   f32 faceVisibility(const ShadowLight& sl, size_t slotBase, Vec3 p, Vec3 n) const {
-    const Vec3 d = p - sl.position;
+    // Aplica o bias normal antes de escolher a face do cubemap para eliminar o quadrado branco na costura das faces.
+    const f32 dist0 = length(p - sl.position);
+    const Vec3 pb = p + n * (0.01f + 0.002f * dist0);
+    const Vec3 d = pb - sl.position;
     u32 f = 0;
     if (sl.type == LightType::Point) {
       const f32 ax = std::abs(d.x), ay = std::abs(d.y), az = std::abs(d.z);
@@ -546,12 +551,12 @@ public:
       else f = d.z > 0.f ? 4u : 5u;
     }
     if (f >= sl.faces) return 1.f;
-    const f32 dist = length(d);
-    const Vec3 pb = p + n * (0.01f + 0.002f * dist);
     const Vec4 c = sl.vp[f].mul({pb.x, pb.y, pb.z, 1});
     if (c.w <= sl.nearZ) return 1.f;
-    const f32 nx = c.x / c.w, ny = c.y / c.w;
-    if (std::abs(nx) > 1.f || std::abs(ny) > 1.f) return 1.f;
+    f32 nx = c.x / c.w, ny = c.y / c.w;
+    if (sl.type != LightType::Point && (std::abs(nx) > 1.f || std::abs(ny) > 1.f)) return 1.f;
+    nx = std::clamp(nx, -1.f, 1.f);
+    ny = std::clamp(ny, -1.f, 1.f);
     const int R = pointRes_;
     const int cx = static_cast<int>(std::lround((nx * 0.5f + 0.5f) * static_cast<f32>(R) - 0.5f));
     const int cy = static_cast<int>(std::lround((0.5f - ny * 0.5f) * static_cast<f32>(R) - 0.5f));

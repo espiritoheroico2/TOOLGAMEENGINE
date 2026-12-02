@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "name": "07_dialogo_npc_ramificado",
+  "variables": {
+    "reputation": {
+      "type": "number",
+      "value": 10
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "in1",
+      "type": "input",
+      "key": "E",
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "c1",
+      "type": "compare",
+      "var": "reputation",
+      "op": ">=",
+      "value": 5,
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "b1",
+      "type": "branch",
+      "cond": "c1",
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "d1",
+      "type": "dialogue",
+      "speaker": "Guia",
+      "text": "Bem-vindo, aliado!",
+      "x": 60,
+      "y": 200
+    },
+    {
+      "id": "d2",
+      "type": "dialogue",
+      "speaker": "Guia",
+      "text": "Nao confio em voce ainda.",
+      "x": 280,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "in1",
+      "to": "b1"
+    },
+    {
+      "from": "b1",
+      "to": "d1",
+      "port": "then"
+    },
+    {
+      "from": "b1",
+      "to": "d2",
+      "port": "else"
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # Project Book — ToolEngine
 
-- **LAST_ID:** `#58`
+- **LAST_ID:** `#65`
 - **Repositório Público (GitHub):** Privado / Local (workspace `My game engine - TOOL ENGINE - EXPERIMENTAL`)
 - **Arquitetura Base:** ECS SoA com gerações + EntityManager GPU-Driven (Vulkan/D3D12) + Light Prism (CSM/Point/Spot/SSAO/Bloom) + Newtoon Physics (BVH4 + Graph Coloring) + Scripting 100% C++ Nativo (DLL Hot-Reload, sem QuickJS) + SpriteUI 100% nativo (sem ImGui).
 - **Benchmark:** Minecraft (Chunks + Greedy Meshing) + Unreal Engine 5 (World Partition + HLOD + Nanite-style GPU Culling + C++ Live Coding) + Decima Engine / Kojima (Hi-Z GPU Occlusion + Aerial Perspective / Height Fog).
@@ -15,8 +15,15 @@
 ---
 
 ## Índice Arquitetural Ativo
-- `engine/render/include/tool/render/entity_manager.hpp#1` — Dono SoA denso dos proxies opacos (`kEmMaxLods = 3`, `InstanceGPU` 160 B).
-  - `#1 > EntityManager::registerMesh#2` — Gera LOD0/1/2 (`SimplifyMesh`) em `EmMeshRecord::combined`.
+- `engine/render/include/tool/render/entity_manager.hpp#1` — Dono SoA denso dos proxies opacos (`kEmMaxLods = 4`, `InstanceGPU` 160 B, cascata LOD0/1/2/3 estilo Nanite).
+  - `#1 > EntityManager::registerMesh#2` — Gera LOD0/1/2/3 (`SimplifyMesh` com travamento de bordas abertas e `hardAngleDeg` progressivo) em `EmMeshRecord::combined`.
+- `apps/editor/ecs_test.hpp#59` — Terreno montanhoso natural (Voronoi piramidal + contrafortes), setores 4x4 agrupados (>16 planes, 16x menos draw calls), `test terrain2: P:T:G` (grama 4 pontas persistente em `grassData_` via `Tier::CrowdMass` 100% GPU), e spawn progressivo com orçamento de 2.5 ms/quadro.
+- `apps/editor/project_settings.hpp#60` — Escopo 08: `ProjectMode` (`3D`/`2D`/`Hybrid`) no Novo Projeto + perfil leve 2D (`applyProjectModeDefaults`) + botão `3D`/`2D` ao lado do `Play` (`mainmenu_model.hpp`, `editor_state.hpp::sceneView2D`).
+- `assets/shaders/hlsl/pbr.hlsl#61` — Escopo 09: Materiais estilo Blender Principled BSDF misturáveis (`ShaderMode`, `BlendMode`, `Clearcoat`, `Transmission`, `Metallic`, `Roughness`, `Emission/Bloom`) empacotados em 19 bits de `texInfo[2]` (`packShaderInfo`) sem crescer `InstanceGPU` (160 B); corrigidas manchas de auto-sombra em `entity_cull.hlsl` (`camDist > 180.0`).
+- `engine/assets/include/tool/assets/obj.hpp#62` — Escopo 10: importador `.obj`/`.mtl` multi-material (Blender) integrado em `import.hpp`; `em_sync.hpp` (`emMultiParts_`) envia todos os submeshes opacos multi-material direto ao `EntityManager` GPU; paridade de API (D3D12 FSR4/FSR1 + OpenGL `NormalMap` e fix `texInfo.z` em `pbr.ps.430.glsl`).
+- `engine/render/include/tool/render/ntbc.hpp#63` — Escopo 11: codec NTBC (Neural Texture Block Compression, AMD GPUOpen: grade latente meia-resolução + MLP 4→12→6 → blocos nativos `BC1_UNORM` 8× menos VRAM + `BC4_UNORM`), suporte em `rhi.hpp`, `diligent_device.cpp`, `texture.hpp`, `gpu_renderer.hpp` e `tests/test_ntbc.cpp`.
+- `apps/editor/spriteui_host.hpp#64` — Estabilização crítica + UX + LightPrism prep: cache LRU por painel (`kMaxCacheSlots = 24`, tight bounding box em vez de 1920×1080 compartilhado), fim do click-through de menus (`main.cpp` + `mainmenu_panel.hpp`), docking livre por borda (`Left/Right/Top/Bottom`) + fim de janela fantasma + Z-order estrito (`dock_host.hpp` `overlayDockedTabs`/`overlayDrag`), câmera Scene (`dist` até 5000m, fix inversão horizontal `flyLook`, Transformation Camera Gizmo X/-X/Y/-Y/Z/-Z/Persp em `view_overlays.hpp`), Coding com árvore de pastas + syntax highlighting (`coding_panel.hpp`), Inspector estilo Unity/Unreal (`inspector_panel.hpp`), RHI `TextureCube`/`updateTextureFace` + `supportsRayTracing()` real (`rhi.hpp`, `diligent_device.cpp`) e fix de colisão `ProbeGrid.hlsli` (`b7`/`t19`).
+- `apps/editor/narrative_codegen.hpp#65` — Correção do quadrado branco da Point Light (`PointShadow.hlsli`, `pbr.ps.430.glsl`, `soft_renderer.hpp` — normal bias antes da face do cubemap), barras arredondadas padrão do Settings aplicadas no Inspector + dropdowns sem recorte sobre Settings, `LightProbeComp` (`+ Create > Light Probe` + Inspector + gizmo), gerador/exclusão de Normal Map (Sobel `.tga`) e exclusão de Material, `File > Save Project` / `Open Project`, popup modal reutilizável (`confirm_modal.hpp`: excluir Asset/Material, Nova Cena, Fechar Engine), exclusão rápida em Assets sem travar (`assets_panel.hpp`), Narrative opcional no Novo Projeto (`enableNarrative`), **Narrative Code** (transpilador C++20 em 6 fases inatas + 30 fluxos reais em `assets/samples/narrative_flows/` + `docs/NARRATIVE_30_FLUXOS.md`) e 3 protocolos automatizados de performance/regressão em `selftest.hpp`.
 - `engine/render/include/tool/render/gpu_scene.hpp#3` — Espelho persistente na GPU + compute culling/scatter (`entity_cull.hlsl`).
   - `#3 > GpuScene::uploadMeshes#4` — Mega-Buffer Unificado (`megaVb_`, `megaIb_`) com sub-alocador incremental (`updateBufferRange`).
   - `#3 > GpuScene::cull#5` — Dispatch 2D em `EmCullCS` (suporta >4M instâncias; lê `EmCullCB` 1184 B).

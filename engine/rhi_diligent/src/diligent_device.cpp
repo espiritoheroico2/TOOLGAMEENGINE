@@ -57,6 +57,8 @@ dl::TEXTURE_FORMAT toDl(Format f) {
   case Format::R32F: return dl::TEX_FORMAT_R32_FLOAT;
   case Format::D32F: return dl::TEX_FORMAT_D32_FLOAT;
   case Format::D24S8: return dl::TEX_FORMAT_D24_UNORM_S8_UINT;
+  case Format::BC1_UNORM: return dl::TEX_FORMAT_BC1_UNORM;
+  case Format::BC4_UNORM: return dl::TEX_FORMAT_BC4_UNORM;
   case Format::None: return dl::TEX_FORMAT_UNKNOWN;
   }
   return dl::TEX_FORMAT_UNKNOWN;
@@ -159,9 +161,10 @@ public:
   TextureId createTexture(const TextureDesc& d, const void* data) override {
     if (d.width == 0 || d.height == 0) { debug().report("TOOL-E131", Severity::Error, "textura com dimensao 0"); return kNullHandle; }
     dl::TextureDesc td;
-    td.Name = "tool texture";
-    td.Type = dl::RESOURCE_DIM_TEX_2D;
+    td.Name = d.isCube ? "tool cubemap" : "tool texture";
+    td.Type = d.isCube ? dl::RESOURCE_DIM_TEX_CUBE : dl::RESOURCE_DIM_TEX_2D;
     td.Width = d.width; td.Height = d.height; td.MipLevels = d.mips;
+    if (d.isCube) td.ArraySize = 6;
     td.Format = toDl(d.format);
     const bool isDepth = d.format == Format::D32F || d.format == Format::D24S8;
     if (td.Format == dl::TEX_FORMAT_UNKNOWN && !isDepth) { // formato que o Diligent nao conhece: cai para RGBA8 com aviso
@@ -172,10 +175,19 @@ public:
     if (d.storage && !isDepth) td.BindFlags |= dl::BIND_UNORDERED_ACCESS; // imagem de armazenamento (VK_IMAGE_USAGE_STORAGE_BIT)
     td.Usage = dl::USAGE_DEFAULT;
     if (d.renderTarget || isDepth) { td.ClearValue.Format = td.Format; if (isDepth) { td.ClearValue.DepthStencil.Depth = 1.f; } }
+    const bool isBc = d.format == Format::BC1_UNORM || d.format == Format::BC4_UNORM;
     dl::RefCntAutoPtr<dl::ITexture> t;
-    device->CreateTexture(td, nullptr, &t);
+    if (data && isBc) {
+      dl::TextureSubResData sub;
+      sub.pData = data;
+      sub.Stride = static_cast<dl::Uint64>((d.width + 3u) / 4u) * 8u;   // BC1/BC4: 8 bytes por bloco 4x4
+      dl::TextureData initData{&sub, 1};
+      device->CreateTexture(td, &initData, &t);
+    } else {
+      device->CreateTexture(td, nullptr, &t);
+    }
     if (!t) { debug().report("TOOL-E151", Severity::Error, "falha ao criar textura na GPU"); return kNullHandle; }
-    if (data && !isDepth && d.format == Format::RGBA8) { // dados iniciais: copia o nivel 0 (linhas de 4 bytes por pixel)
+    if (data && !isDepth && !isBc && d.format == Format::RGBA8) { // dados iniciais: copia o nivel 0 (linhas de 4 bytes por pixel)
       dl::Box box; box.MinX = 0; box.MaxX = d.width; box.MinY = 0; box.MaxY = d.height; box.MinZ = 0; box.MaxZ = 1;
       dl::TextureSubResData sub; sub.pData = data; sub.Stride = d.width * 4; sub.DepthStride = 0;
       ctx->UpdateTexture(t, 0, 0, box, sub, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
@@ -194,6 +206,17 @@ public:
     dl::Box box; box.MinX = 0; box.MaxX = w; box.MinY = 0; box.MaxY = h; box.MinZ = 0; box.MaxZ = 1;
     dl::TextureSubResData sub; sub.pData = rgba; sub.Stride = w * 4; sub.DepthStride = 0;
     ctx->UpdateTexture(tex, 0, 0, box, sub, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  }
+
+  // Atualiza uma face (0..5) e nivel de mip de uma TextureCube (IBL / mapas de reflexo / skybox).
+  void updateTextureFace(TextureId t, u32 face, u32 mip, const void* data, u32 w, u32 h, u32 bytesPerPixel = 4) override {
+    auto* tex = obj<dl::ITexture>(t, Kind::Texture);
+    if (!tex || !data || w == 0 || h == 0) return;
+    const auto& td = tex->GetDesc();
+    if (mip >= td.MipLevels || face >= td.ArraySize) return;
+    dl::Box box; box.MinX = 0; box.MaxX = w; box.MinY = 0; box.MaxY = h; box.MinZ = 0; box.MaxZ = 1;
+    dl::TextureSubResData sub; sub.pData = data; sub.Stride = w * bytesPerPixel; sub.DepthStride = 0;
+    ctx->UpdateTexture(tex, mip, face, box, sub, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
   }
 
   // Compila o shader a partir do HLSL (ou GLSL) em d.source. Bytecode pre-compilado ainda nao e suportado.
@@ -645,9 +668,11 @@ public:
   }
   // Draw indireto: Vulkan/D3D11/D3D12 sempre; GL so com compute (4.3 inclui indirect draw).
   bool supportsIndirect() const override { return supportsCompute(); }
-  // Ray tracing por GPU: sempre falso nesta fase. O dispositivo nao pede DeviceFeatures::RayTracing na criacao
-  // e o RHI ainda nao expoe RT (fase F1), entao nao ha o que usar mesmo que o driver tenha a extensao.
-  bool supportsRayTracing() const override { return false; }
+  // Ray tracing por GPU: consulta real do dispositivo (DXR Tier 1.1 no D3D12 / VK_KHR_ray_query no Vulkan).
+  bool supportsRayTracing() const override {
+    if (!device) return false;
+    return device->GetDeviceInfo().Features.RayTracing == dl::DEVICE_FEATURE_STATE_ENABLED;
+  }
 
   // Leitura sincrona de um buffer: copia para um buffer STAGING, espera a GPU e copia para a CPU.
   bool readBuffer(BufferId b, std::vector<u8>& out) override {
@@ -1095,6 +1120,7 @@ std::unique_ptr<IDevice> createDiligentDevice(const DeviceInfo& info, std::strin
     ci.EnableValidation = info.validation;          // se as camadas nao estiverem instaladas, o Diligent avisa e segue sem elas
     ci.Features.TimestampQueries = dl::DEVICE_FEATURE_STATE_OPTIONAL; // tempo de GPU (so custa algo se setGpuTimers(true))
     ci.Features.NativeMultiDraw = dl::DEVICE_FEATURE_STATE_OPTIONAL;  // habilita vkEnabledFeatures.multiDrawIndirect para MDI real
+    ci.Features.RayTracing = dl::DEVICE_FEATURE_STATE_OPTIONAL;       // habilita VK_KHR_ray_query / acceleration_structure quando a GPU suporta
     if (!info.validation) debug().report("TOOL-I201", Severity::Info, "Vulkan sem validacao: erros do driver podem passar sem aviso (ligue em Configuracoes > Graficos)");
     dl::IDeviceContext* ctxs[1] = {};
     f->CreateDeviceAndContextsVk(ci, &dev->device, ctxs);
@@ -1127,6 +1153,7 @@ std::unique_ptr<IDevice> createDiligentDevice(const DeviceInfo& info, std::strin
     dl::EngineD3D12CreateInfo ci;
     ci.EnableValidation = info.validation;   // o Diligent nao expoe tamanho total do heap dinamico no D3D12 (so o de pagina)
     ci.Features.TimestampQueries = dl::DEVICE_FEATURE_STATE_OPTIONAL; // tempo de GPU
+    ci.Features.RayTracing = dl::DEVICE_FEATURE_STATE_OPTIONAL;       // habilita DXR Tier 1.1 (RayQuery) quando a GPU suporta
     // Heap de descritores da GPU (CBV/SRV/UAV). O padrao do Diligent (16384 estaticos, 8192 dinamicos somando TODOS os
     // quadros em voo) ficou pequeno: com a CPU rapida (1 Flush por quadro, sem swapchain) o D3D12 esgotava a parte dinamica
     // e travava em ~300 quadros. 64k dinamicos = ~2 MB de VRAM (32 B por descritor). Com swapchain nao esgota; a folga fica.
@@ -1210,6 +1237,8 @@ unsigned vulkanFormat(IDevice& dev, TextureId t) {
   case dl::TEX_FORMAT_RGBA16_FLOAT: return 97;     // VK_FORMAT_R16G16B16A16_SFLOAT
   case dl::TEX_FORMAT_R32_FLOAT: return 100;       // VK_FORMAT_R32_SFLOAT
   case dl::TEX_FORMAT_D32_FLOAT: return 126;       // VK_FORMAT_D32_SFLOAT
+  case dl::TEX_FORMAT_BC1_UNORM: return 131;       // VK_FORMAT_BC1_RGB_UNORM_BLOCK
+  case dl::TEX_FORMAT_BC4_UNORM: return 139;       // VK_FORMAT_BC4_UNORM_BLOCK
   default: return 0;
   }
 }

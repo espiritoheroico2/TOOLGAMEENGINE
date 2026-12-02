@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "name": "05_checkpoint_save_load",
+  "variables": {
+    "checkpoint": {
+      "type": "number",
+      "value": 0
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "tr1",
+      "type": "trigger",
+      "event": "OnCheckpoint",
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "sp1",
+      "type": "savepoint",
+      "slot": 1,
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "u1",
+      "type": "ui",
+      "element": "SaveBanner",
+      "text": "Checkpoint salvo!",
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "in1",
+      "type": "input",
+      "key": "F9",
+      "x": 60,
+      "y": 200
+    },
+    {
+      "id": "lp1",
+      "type": "loadpoint",
+      "slot": 1,
+      "x": 280,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "tr1",
+      "to": "sp1"
+    },
+    {
+      "from": "sp1",
+      "to": "u1"
+    },
+    {
+      "from": "in1",
+      "to": "lp1"
+    }
+  ]
+}

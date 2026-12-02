@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "name": "25_portal_teleporte",
+  "variables": {
+    "teleports": {
+      "type": "number",
+      "value": 0
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "col1",
+      "type": "collision",
+      "event": "OnPortalEnter",
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "m1",
+      "type": "move",
+      "dx": 25,
+      "dy": 2,
+      "dz": -10,
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "p1",
+      "type": "particle",
+      "preset": "spark",
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "a1",
+      "type": "audio",
+      "clip": "Assets/warp.wav",
+      "x": 60,
+      "y": 200
+    },
+    {
+      "id": "add1",
+      "type": "add",
+      "var": "teleports",
+      "value": 1,
+      "x": 280,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "col1",
+      "to": "m1"
+    },
+    {
+      "from": "m1",
+      "to": "p1"
+    },
+    {
+      "from": "p1",
+      "to": "a1"
+    },
+    {
+      "from": "a1",
+      "to": "add1"
+    }
+  ]
+}

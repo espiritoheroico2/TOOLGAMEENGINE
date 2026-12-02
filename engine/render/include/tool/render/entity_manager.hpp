@@ -42,7 +42,7 @@ using EmMeshId = u32;                       // indice no registro de malhas
 using EmMaterialId = u32;                   // indice no registro de materiais
 using EmGroupId = u32;                      // indice do grupo (malha, material)
 inline constexpr u32 kEmNone = 0xFFFFFFFFu;
-inline constexpr u32 kEmMaxLods = 3;        // LOD0 + 2 simplificados
+inline constexpr u32 kEmMaxLods = 4;        // LOD0 + 3 simplificados (50%, 20%, 7% estilo Nanite por distancia)
 
 // Flags de um proxy (coluna `flags`).
 enum EmProxyFlags : u32 {
@@ -88,6 +88,13 @@ inline f32 packMaterialExtra(f32 normalStrength, f32 alphaCutoff) {
   auto q = [](f32 v01) { return static_cast<f32>(static_cast<int>(std::clamp(v01, 0.f, 1.f) * 1023.f + 0.5f)); };
   return q(normalStrength * 0.5f) * 1024.f + q(alphaCutoff);
 }
+// Empacota hasTex (1b) + shaderMode (4b) + clearcoat (7b: 0..127) + transmission (7b: 0..127) num float exato (19 bits < 24b mantissa).
+// Retrocompativel: quando clearcoat == 0 e transmission == 0, o valor e exatamente (hasTex ? 1 : 0) + shaderMode * 2.
+inline f32 packShaderInfo(bool hasTex, u8 shaderMode, f32 clearcoat = 0.f, f32 transmission = 0.f) {
+  const int cc = static_cast<int>(std::clamp(clearcoat, 0.f, 1.f) * 127.f + 0.5f);
+  const int tr = static_cast<int>(std::clamp(transmission, 0.f, 1.f) * 127.f + 0.5f);
+  return static_cast<f32>((hasTex ? 1 : 0) + static_cast<int>(shaderMode & 15u) * 2 + cc * 32 + tr * 4096);
+}
 // Textura de albedo/normal utilizavel (carregada e valida): a mesma regra do GpuRenderer::textureFor.
 inline bool textureUsable(const Texture* t) { return t && t->valid() && t->id != 0; }
 
@@ -99,7 +106,7 @@ inline ProxyParams makeProxyParams(const Material& m, f32 alpha = 1.f) {
   p.metallic = m.metallic; p.roughness = m.roughness; p.receiveShadow = m.receiveShadow ? 1.f : 0.f;
   const bool tex = textureUsable(m.albedoMap), nrm = textureUsable(m.normalMap);
   p.texInfo[0] = tex ? static_cast<f32>(m.albedoMap->w) : 0.f; p.texInfo[1] = tex ? static_cast<f32>(m.albedoMap->h) : 0.f;
-  p.texInfo[2] = (tex ? 1.f : 0.f) + static_cast<f32>(m.shaderMode) * 2.f;
+  p.texInfo[2] = packShaderInfo(tex, m.shaderMode, m.clearcoat, m.transmission);
   p.pad = m.uvTiling[0]; p.texInfo[3] = m.uvTiling[1];
   p.emissive[0] = m.emissive.x; p.emissive[1] = m.emissive.y; p.emissive[2] = m.emissive.z; p.emissive[3] = m.uvOffset[0];
   p.fogColor[0] = m.fogColor.x; p.fogColor[1] = m.fogColor.y; p.fogColor[2] = m.fogColor.z; p.fogColor[3] = m.uvOffset[1];
@@ -113,8 +120,8 @@ struct EmMeshLod { u32 firstIndex = 0, indexCount = 0; i32 baseVertex = 0; };
 
 // Ajustes da geracao de LOD. keep = fracao de triangulos que sobra (0..1).
 struct EmLodSettings {
-  f32 keep1 = 0.5f, keep2 = 0.2f;
-  u32 minTriangles = 48;        // malha com menos triangulos que isto fica com um nivel so
+  f32 keep1 = 0.50f, keep2 = 0.20f, keep3 = 0.07f;
+  u32 minTriangles = 24;        // malha com menos triangulos que isto fica com um nivel so
   u32 maxTriangles = 150000;    // acima disto nao simplifica (o custo da quadrica e alto): um nivel so
 };
 
@@ -167,7 +174,7 @@ struct EmStats {
   u32 proxies = 0, groups = 0, meshes = 0, materials = 0;
   u64 added = 0, removed = 0, updatesFull = 0, updatesXform = 0, rebuilds = 0;
   u64 uploadBytes = 0;        // bytes enviados a GPU no ultimo quadro (GpuScene)
-  u32 visibleLod[kEmMaxLods] = {0, 0, 0};   // distribuicao de LOD do ultimo quadro (so quando lida da GPU: bench/teste)
+  u32 visibleLod[kEmMaxLods] = {0, 0, 0, 0};   // distribuicao de LOD do ultimo quadro (so quando lida da GPU: bench/teste)
   double syncMs = 0, scatterMs = 0;
 };
 
@@ -490,13 +497,17 @@ private:
     const u32 tris = static_cast<u32>(m.idx.size() / 3);
     if (tris >= lodSettings_.minTriangles && tris <= lodSettings_.maxTriangles) {
       u32 prevTris = tris;
-      const f32 keeps[2] = {lodSettings_.keep1, lodSettings_.keep2};
-      for (int k = 0; k < 2; ++k) {
-        Mesh s = SimplifyMesh(m, keeps[k]);
+      const f32 keeps[3] = {lodSettings_.keep1, lodSettings_.keep2, lodSettings_.keep3};
+      const f32 hardDeg[3] = {60.f, 75.f, 95.f};   // relaxa quinas internas nos LODs distantes; bordas abertas continuam 100% travadas
+      Mesh prevMesh = m;
+      for (int k = 0; k < 3; ++k) {
+        const f32 relKeep = std::clamp((static_cast<f32>(tris) * keeps[k]) / static_cast<f32>(std::max(1u, prevTris)), 0.05f, 0.9f);
+        Mesh s = SimplifyMesh(prevMesh, relKeep, hardDeg[k]);
         const u32 st = static_cast<u32>(s.idx.size() / 3);
         if (st == 0 || s.normal.size() != s.pos.size() || st * 10u >= prevTris * 9u) break;   // quase nao simplificou (ou falhou): para a cadeia
         r.lod[r.lodCount++] = appendLod(r.combined, s, withUv);
         prevTris = st;
+        prevMesh = std::move(s);
       }
     }
     ++r.version;

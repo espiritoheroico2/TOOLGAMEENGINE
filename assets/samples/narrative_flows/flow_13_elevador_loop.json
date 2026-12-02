@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "name": "13_elevador_loop",
+  "variables": {
+    "floor": {
+      "type": "number",
+      "value": 0
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "tm1",
+      "type": "timer",
+      "seconds": 3,
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "c1",
+      "type": "compare",
+      "var": "floor",
+      "op": "==",
+      "value": 0,
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "b1",
+      "type": "branch",
+      "cond": "c1",
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "set1",
+      "type": "set",
+      "var": "floor",
+      "value": 1,
+      "x": 60,
+      "y": 200
+    },
+    {
+      "id": "m1",
+      "type": "move",
+      "dx": 0,
+      "dy": 6,
+      "dz": 0,
+      "x": 280,
+      "y": 200
+    },
+    {
+      "id": "set2",
+      "type": "set",
+      "var": "floor",
+      "value": 0,
+      "x": 500,
+      "y": 200
+    },
+    {
+      "id": "m2",
+      "type": "move",
+      "dx": 0,
+      "dy": 0,
+      "dz": 0,
+      "x": 720,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "tm1",
+      "to": "b1"
+    },
+    {
+      "from": "b1",
+      "to": "set1",
+      "port": "then"
+    },
+    {
+      "from": "set1",
+      "to": "m1"
+    },
+    {
+      "from": "b1",
+      "to": "set2",
+      "port": "else"
+    },
+    {
+      "from": "set2",
+      "to": "m2"
+    }
+  ]
+}

@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "name": "11_inventario_pocao",
+  "variables": {
+    "hp": {
+      "type": "number",
+      "value": 60
+    },
+    "potions": {
+      "type": "number",
+      "value": 2
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "in1",
+      "type": "input",
+      "key": "H",
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "c1",
+      "type": "compare",
+      "var": "potions",
+      "op": ">=",
+      "value": 1,
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "b1",
+      "type": "branch",
+      "cond": "c1",
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "add1",
+      "type": "add",
+      "var": "potions",
+      "value": -1,
+      "x": 60,
+      "y": 200
+    },
+    {
+      "id": "add2",
+      "type": "add",
+      "var": "hp",
+      "value": 40,
+      "x": 280,
+      "y": 200
+    },
+    {
+      "id": "a1",
+      "type": "audio",
+      "clip": "Assets/heal.wav",
+      "x": 500,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "in1",
+      "to": "b1"
+    },
+    {
+      "from": "b1",
+      "to": "add1",
+      "port": "then"
+    },
+    {
+      "from": "add1",
+      "to": "add2"
+    },
+    {
+      "from": "add2",
+      "to": "a1"
+    }
+  ]
+}

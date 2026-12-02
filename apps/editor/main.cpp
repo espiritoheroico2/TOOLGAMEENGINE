@@ -32,6 +32,8 @@ editor::script_window::Panel* gScriptPanel = nullptr;   // janela de script (Spr
 #include "test_map_panel.hpp"
 #include "console_model.hpp"
 #include "console_panel.hpp"
+#include "confirm_modal.hpp"
+editor::modal::ConfirmModal* gModal = nullptr;   // popup modal reutilizavel (confirmar exclusao, nova cena, fechar engine)
 #include "hierarchy_panel.hpp"
 #include "canvas_elems_model.hpp"
 #include "inspector_panel.hpp"
@@ -230,7 +232,7 @@ editor::hierarchy_panel::Source hierarchySource(Editor& ed) {
 }
 
 // Menu "+ Create": os objetos na ordem de editor::hierarchy_panel::kCreateLabels (10 = Particle, 11 = Particle (fire)).
-static_assert(editor::hierarchy_panel::kCreateCount == 12, "a lista do menu + Create mudou: confira createFromHierarchyMenu");
+static_assert(editor::hierarchy_panel::kCreateCount == 13, "a lista do menu + Create mudou: confira createFromHierarchyMenu");
 void createFromHierarchyMenu(Editor& ed, int kind) {
   switch (kind) {
     case 0: ed.selected = ed.make("Empty"); break;
@@ -245,6 +247,13 @@ void createFromHierarchyMenu(Editor& ed, int kind) {
     case 9: ed.selected = ed.makeCanvas(); break;
     case 10: case 11: {   // "Particle" (fumaca) e "Particle (fire)": objeto com ParticleFxComp ja com o preset (grava Effects/*.json se faltar)
       ed.selected = editor::fxlib::makeParticleObject(ed, kind == 10 ? 0 : 1);
+      break;
+    }
+    case 12: {   // "Light Probe": sonda de iluminacao e reflexo local (Light Prism)
+      tool::Entity lp = ed.make("Light Probe");
+      if (auto* t = ed.scene.world().get<ed_::Transform>(lp)) t->pos[1] = 2.f;
+      ed.scene.world().add<ed_::LightProbeComp>(lp, ed_::LightProbeComp{});
+      ed.selected = lp;
       break;
     }
     default: break;
@@ -521,18 +530,18 @@ void syncAssetsPanel(Editor& ed, editor::assetsui::Panel& panel) {
   static unsigned listedRev = ~0u;
   static double listedAt = -1e9;
   static std::filesystem::path kitRoot;
-  ed.project.ensure();
-  // Arquivos de apoio do VS Code: uma vez por raiz de projeto.
+  // Arquivos de apoio do VS Code + estrutura de pastas: uma vez por raiz de projeto (nunca por quadro!).
   if (kitRoot != ed.project.root) {
     kitRoot = ed.project.root;
+    ed.project.ensure();
     ed_::ensureScriptKit(kitRoot);
     ed_::writeVsCodeSnippets(kitRoot);
   }
-  std::error_code ec;
-  if (!std::filesystem::exists(ed.project.root / s.folder, ec)) s.folder = std::string(AM::kRoot);
   const double now = static_cast<double>(SDL_GetTicks()) / 1000.0;
   const bool stale = listedFolder != s.folder || listedRev != ed_::assetsRevision() || now - listedAt >= 2.0;
   if (stale) {
+    std::error_code ec;
+    if (!std::filesystem::exists(ed.project.root / s.folder, ec)) s.folder = std::string(AM::kRoot);
     listedFolder = s.folder;
     listedRev = ed_::assetsRevision();
     listedAt = now;
@@ -715,7 +724,20 @@ void applyAssetsActions(Editor& ed, editor::assetsui::Panel& panel, const std::v
         }
         break;
       case A::Confirm: confirmAsset(ed, s); break;
-      case A::Delete: deleteSelectedAsset(ed, s); break;
+      case A::Delete:
+        if (gModal && !s.selected.empty()) {
+          const std::string targetRel = s.selected;
+          gModal->openConfirm("Excluir arquivo?", "Excluir '" + targetRel + "' permanentemente?", "Excluir", "Cancelar",
+            [&ed, &panel, targetRel] {
+              auto& st = panel.model();
+              st.selected = targetRel;
+              deleteSelectedAsset(ed, st);
+              ed.requestFrame();
+            }, true);
+        } else {
+          deleteSelectedAsset(ed, s);
+        }
+        break;
       case A::Duplicate: {
         if (s.selected.empty()) break;
         const auto src = ed.project.resolve(s.selected);
@@ -818,6 +840,7 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
     }
   }
   c.light = w.get<ed_::LightComp>(e);
+  c.lightProbe = w.get<ed_::LightProbeComp>(e);
   c.global = w.get<ed_::GlobalLight>(e);
   c.camera = w.get<ed_::CameraComp>(e);
   c.principal = ed.isPrincipal(e);
@@ -859,7 +882,8 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   if (w.has<ed_::ToolsComp>(e)) remR(R::ToolsAll);
   if (!w.has<ed_::MeshRenderer>(e)) addR(R::Mesh); else remR(R::Mesh);
   if (!w.has<ed_::LightComp>(e)) addR(R::PointLight); else remR(R::PointLight);
-  if (w.has<ed_::GlobalLight>(e)) remR(R::GlobalLight);
+  if (!w.has<ed_::LightProbeComp>(e)) addR(R::LightProbe); else remR(R::LightProbe);
+  if (!w.has<ed_::GlobalLight>(e)) addR(R::GlobalLight); else remR(R::GlobalLight);
   if (!w.has<ed_::CameraComp>(e)) addR(R::Camera); else remR(R::Camera);
   if (!w.has<ed_::AudioSource>(e)) addR(R::Audio); else remR(R::Audio);
   if (!w.has<ed_::ParticleFxComp>(e)) addR(R::ParticlesFx); else remR(R::ParticlesFx);
@@ -951,6 +975,122 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
     if (on) w.tryAdd<ed_::Locked>(ed.selected, ed_::Locked{});
     else w.remove<ed_::Locked>(ed.selected);
   };
+  h.deleteMaterial = [&ed](const std::string& matName) {
+    if (matName.empty()) return;
+    auto doDelete = [&ed, matName] {
+      const std::string rel = "Materials/" + matName + ".json";
+      const std::filesystem::path p = ed.project.root / rel;
+      std::error_code ec;
+      std::filesystem::remove(p, ec);
+      if (auto* mr = ed.scene.world().get<ed_::MeshRenderer>(ed.selected)) {
+        if (std::string(mr->materialName()) == matName) mr->setMaterialName("");
+      }
+      editor::touchAssets();
+      ed.statusLine = ec ? ("Delete material failed: " + ec.message()) : ("Deleted material " + matName);
+      ed.requestFrame();
+    };
+    if (gModal) {
+      gModal->openConfirm("Excluir material?", "Excluir o material '" + matName + "'?", "Excluir", "Cancelar", doDelete, true);
+    } else {
+      doDelete();
+    }
+  };
+  h.generateNormalMap = [&ed] {
+    tool::World& w = ed.scene.world();
+    auto* mr = w.get<ed_::MeshRenderer>(ed.selected);
+    if (!mr) return;
+    std::string baseName = "object";
+    if (const auto* nm = w.get<ed_::Name>(ed.selected); nm && nm->text[0]) baseName = nm->text;
+    for (char& ch : baseName) {
+      if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')) ch = '_';
+    }
+    const tool::Texture* srcTex = (mr->textureId != 0) ? ed.lib.texture(mr->texturePath()) : nullptr;
+    const int W = (srcTex && srcTex->valid()) ? static_cast<int>(srcTex->w) : 128;
+    const int H = (srcTex && srcTex->valid()) ? static_cast<int>(srcTex->h) : 128;
+    std::vector<float> height(static_cast<std::size_t>(W) * static_cast<std::size_t>(H), 0.5f);
+    if (srcTex && srcTex->valid()) {
+      for (int y = 0; y < H; ++y) {
+        for (int x = 0; x < W; ++x) {
+          const std::size_t idx = (static_cast<std::size_t>(y) * static_cast<std::size_t>(W) + static_cast<std::size_t>(x)) * 4u;
+          const float r = srcTex->rgba[idx + 0] / 255.f;
+          const float g = srcTex->rgba[idx + 1] / 255.f;
+          const float b = srcTex->rgba[idx + 2] / 255.f;
+          height[static_cast<std::size_t>(y) * static_cast<std::size_t>(W) + static_cast<std::size_t>(x)] = 0.299f * r + 0.587f * g + 0.114f * b;
+        }
+      }
+    } else {
+      // Sem textura atribuida: gera relevo procedural suave a partir da geometria/rugosidade do objeto.
+      const float freq = 6.2831853f * (mr->shape == 2 ? 8.f : 4.f);
+      for (int y = 0; y < H; ++y) {
+        for (int x = 0; x < W; ++x) {
+          const float u = static_cast<float>(x) / static_cast<float>(W);
+          const float v = static_cast<float>(y) / static_cast<float>(H);
+          const float hval = 0.5f + 0.25f * std::sin(u * freq) * std::cos(v * freq)
+                           + 0.12f * std::sin((u + v) * freq * 2.f);
+          height[static_cast<std::size_t>(y) * static_cast<std::size_t>(W) + static_cast<std::size_t>(x)] = std::clamp(hval, 0.f, 1.f);
+        }
+      }
+    }
+    auto sampleH = [&](int x, int y) {
+      x = (x % W + W) % W;
+      y = (y % H + H) % H;
+      return height[static_cast<std::size_t>(y) * static_cast<std::size_t>(W) + static_cast<std::size_t>(x)];
+    };
+    const std::string rel = "Assets/" + baseName + "_normal.tga";
+    const std::filesystem::path dst = ed.project.root / rel;
+    std::error_code ec;
+    std::filesystem::create_directories(dst.parent_path(), ec);
+    std::ofstream f(dst, std::ios::binary | std::ios::trunc);
+    if (!f) { ed.statusLine = "Failed to write normal map"; return; }
+    unsigned char hdr[18] = {};
+    hdr[2] = 2; // uncompressed true-color TGA
+    hdr[12] = static_cast<unsigned char>(W & 0xFF);
+    hdr[13] = static_cast<unsigned char>((W >> 8) & 0xFF);
+    hdr[14] = static_cast<unsigned char>(H & 0xFF);
+    hdr[15] = static_cast<unsigned char>((H >> 8) & 0xFF);
+    hdr[16] = 24; // 24-bit BGR
+    hdr[17] = 0x20; // top-left origin
+    f.write(reinterpret_cast<const char*>(hdr), 18);
+    std::vector<unsigned char> bgr(static_cast<std::size_t>(W) * static_cast<std::size_t>(H) * 3u);
+    const float strength = 2.5f;
+    for (int y = 0; y < H; ++y) {
+      for (int x = 0; x < W; ++x) {
+        const float tl = sampleH(x - 1, y - 1), t = sampleH(x, y - 1), tr = sampleH(x + 1, y - 1);
+        const float l  = sampleH(x - 1, y),                             r = sampleH(x + 1, y);
+        const float bl = sampleH(x - 1, y + 1), b = sampleH(x, y + 1), br = sampleH(x + 1, y + 1);
+        const float dx = (tr + 2.f * r + br) - (tl + 2.f * l + bl);
+        const float dy = (bl + 2.f * b + br) - (tl + 2.f * t + tr);
+        float nx = -dx * strength, ny = -dy * strength, nz = 1.f;
+        const float len = std::sqrt(nx * nx + ny * ny + nz * nz);
+        if (len > 1e-6f) { nx /= len; ny /= len; nz /= len; }
+        const std::size_t o = (static_cast<std::size_t>(y) * static_cast<std::size_t>(W) + static_cast<std::size_t>(x)) * 3u;
+        bgr[o + 0] = static_cast<unsigned char>(std::clamp((nz * 0.5f + 0.5f) * 255.f, 0.f, 255.f)); // B = Z
+        bgr[o + 1] = static_cast<unsigned char>(std::clamp((ny * 0.5f + 0.5f) * 255.f, 0.f, 255.f)); // G = Y
+        bgr[o + 2] = static_cast<unsigned char>(std::clamp((nx * 0.5f + 0.5f) * 255.f, 0.f, 255.f)); // R = X
+      }
+    }
+    f.write(reinterpret_cast<const char*>(bgr.data()), static_cast<std::streamsize>(bgr.size()));
+    f.close();
+    ed.lib.invalidate(rel);
+    mr->setNormalMapPath(rel);
+    if (mr->normalStrength <= 0.01f) mr->normalStrength = 1.f;
+    editor::touchAssets();
+    ed.statusLine = "Generated normal map: " + rel;
+  };
+  h.deleteNormalMap = [&ed] {
+    auto* mr = ed.scene.world().get<ed_::MeshRenderer>(ed.selected);
+    if (!mr) return;
+    const std::string prev = mr->normalMapPath();
+    mr->setNormalMapPath("");
+    mr->normalStrength = 0.f;
+    if (!prev.empty() && prev.find("_normal.tga") != std::string::npos) {
+      std::error_code ec;
+      std::filesystem::remove(ed.project.root / prev, ec);
+      ed.lib.invalidate(prev);
+      editor::touchAssets();
+    }
+    ed.statusLine = "Normal map removed";
+  };
   h.setPrincipal = [&ed](bool on) { ed.setPrincipal(ed.selected, on); };
   h.setSplitVertical = [&ed](bool vertical) { ed.sceneInfo.splitVertical = vertical; };
   h.addTagNamed = [&ed](const std::string& name) {
@@ -1018,6 +1158,10 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
     } else if (r == R::PointLight) {
       tool::Light l; l.type = tool::LightType::Point; l.range = 12.f; l.intensity = 18.f; l.color = {1.f, 0.7f, 0.4f}; l.castShadow = true;
       w.add<ed_::LightComp>(sel, ed_::LightComp{l});
+    } else if (r == R::LightProbe) {
+      w.add<ed_::LightProbeComp>(sel, ed_::LightProbeComp{});
+    } else if (r == R::GlobalLight) {
+      w.add<ed_::GlobalLight>(sel, ed_::GlobalLight{});
     } else if (r == R::Camera) {
       w.add<ed_::CameraComp>(sel);
     } else if (r == R::Audio) {
@@ -1066,6 +1210,7 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
       case R::ToolsAll: w.remove<ed_::ToolsComp>(sel); break;
       case R::Mesh: w.remove<ed_::MeshRenderer>(sel); break;
       case R::PointLight: w.remove<ed_::LightComp>(sel); break;
+      case R::LightProbe: w.remove<ed_::LightProbeComp>(sel); break;
       case R::GlobalLight: w.remove<ed_::GlobalLight>(sel); break;
       case R::Camera: w.remove<ed_::CameraComp>(sel); break;
       case R::Audio:
@@ -1416,6 +1561,9 @@ void buildSceneValues(Editor& ed, const tool::Camera& cam, editor::sui::Box img,
     } else {
       vo::buildPhysics(ed, proj, v.above, true);   // gizmos off: so os objetos com "Ver collision shape" proprio ligado
     }
+    float gmx = 0.f, gmy = 0.f;
+    SDL_GetMouseState(&gmx, &gmy);
+    vo::buildCameraGizmo(cam, img, ed.sceneView2D, {gmx, gmy}, v.above);
   }
   gSceneValues = std::move(v);
 }
@@ -1556,18 +1704,41 @@ void sceneMenuKeys(Editor& ed) {
 
 // Teclado e navegacao da Scene. Alt = navegacao livre (WASD); fora dela, W/E/R/Q mudam o menu do gizmo e o botao
 // direito/meio movem a camera. Quem consome o clique no gizmo e o painel, entao aqui so vale fora do arrasto.
-void sceneKeysAndNavigation(Editor& ed, bool hovered) {
+void sceneKeysAndNavigation(Editor& ed, bool hovered, const tool::Camera& cam, editor::sui::Box img) {
   editor::FrameInput& in = editor::frameInput();
   const bool typing = in.typing;
   const bool focused = hovered;
   if (!typing && focused && in.pressed[SDL_SCANCODE_LALT]) { ed.toggleFreeFly(); ed.flyChanged = true; }
+  // Clique no gizmo de orientacao da camera (X/-X/Y/-Y/Z/-Z/Persp): alinha a camera instantaneamente.
+  if (hovered && !ed.sceneGameMode && in.clicked[0] && !gScenePanel->dragging()) {
+    float cmx = 0.f, cmy = 0.f;
+    SDL_GetMouseState(&cmx, &cmy);
+    const auto snap = vo::hitCameraGizmo(cam, img, {cmx, cmy});
+    if (snap != vo::CameraAxisSnap::None) {
+      constexpr float kHalfPi = 1.5707963f;
+      constexpr float kPi = 3.14159265f;
+      if (ed.freeFly) { ed.toggleFreeFly(); ed.flyChanged = true; }
+      switch (snap) {
+        case vo::CameraAxisSnap::PosX: ed.sceneView2D = false; ed.yaw =  kHalfPi; ed.pitch =  0.f;   break;
+        case vo::CameraAxisSnap::NegX: ed.sceneView2D = false; ed.yaw = -kHalfPi; ed.pitch =  0.f;   break;
+        case vo::CameraAxisSnap::PosY: ed.sceneView2D = false; ed.yaw =  0.f;     ed.pitch =  1.48f; break;
+        case vo::CameraAxisSnap::NegY: ed.sceneView2D = false; ed.yaw =  0.f;     ed.pitch = -1.48f; break;
+        case vo::CameraAxisSnap::PosZ: ed.sceneView2D = false; ed.yaw =  0.f;     ed.pitch =  0.f;   break;
+        case vo::CameraAxisSnap::NegZ: ed.sceneView2D = false; ed.yaw =  kPi;     ed.pitch =  0.f;   break;
+        case vo::CameraAxisSnap::Toggle2D: ed.sceneView2D = !ed.sceneView2D; break;
+        default: break;
+      }
+      ed.requestFrame();
+      return;
+    }
+  }
   if (ed.freeFly) {
     if (in.pressed[SDL_SCANCODE_ESCAPE]) { ed.toggleFreeFly(); ed.flyChanged = true; return; }
     ed.flyLook(ed.mouseDX, ed.mouseDY);
     ed.mouseDX = ed.mouseDY = 0.f;
     auto key = [&in](SDL_Scancode k) { return in.down(k) ? 1.f : 0.f; };
     ed.flyMove(in.dt, key(SDL_SCANCODE_W) - key(SDL_SCANCODE_S), key(SDL_SCANCODE_D) - key(SDL_SCANCODE_A), key(SDL_SCANCODE_E) - key(SDL_SCANCODE_Q), in.shift);
-    if (in.wheel != 0.f) ed.flySpeed = std::clamp(ed.flySpeed * (1.f + in.wheel * 0.15f), 0.5f, 80.f);
+    if (in.wheel != 0.f) ed.flySpeed = std::clamp(ed.flySpeed * (1.f + in.wheel * 0.15f), 0.5f, 500.f);
     return;
   }
   if (!typing && focused) sceneMenuKeys(ed);
@@ -1589,7 +1760,8 @@ void sceneKeysAndNavigation(Editor& ed, bool hovered) {
     const float k = ed.dist * 0.0016f;
     ed.target = ed.target - r * (in.mdx * k) + u * (in.mdy * k);
   }
-  ed.dist = std::clamp(ed.dist - in.wheel * ed.dist * 0.1f, 1.5f, 200.f);
+  // [AI-PARAM] Limite de afastamento da camera da Scene: 5000m (antes 200m impedia navegar terrenos grandes).
+  ed.dist = std::clamp(ed.dist - in.wheel * ed.dist * 0.1f, 0.5f, 5000.f);
 }
 
 // Textura da Scene: renderiza (ou reusa, com a cena ociosa) no tamanho da imagem.
@@ -1644,7 +1816,7 @@ void drawSceneSui(Editor& ed, SDL_Renderer* sdl) {
   gSceneRect = gScenePanel->prepare(static_cast<float>(winW), static_cast<float>(winH));
   const editor::sui::Box img = scene_panel::imageArea(gSceneRect);
   const tool::Camera cam = ed.sceneCamera();
-  sceneKeysAndNavigation(ed, gScenePanel->hovered());
+  sceneKeysAndNavigation(ed, gScenePanel->hovered(), cam, img);
   int tw = 0, th = 0;
   editor::sui::ViewImage tex = updateSceneTexture(ed, sdl, cam, std::clamp(static_cast<int>(img.w), 64, 1920), std::clamp(static_cast<int>(img.h), 64, 1080), tw, th);
   buildSceneValues(ed, cam, img, tex, tw, th);
@@ -1747,15 +1919,16 @@ void drawGameWindow(Editor& ed, SDL_Renderer* sdl, bool player) {
 
 // Depois do RenderDrawData: os paineis desenham por cima e devolvem os pedidos do quadro. Sem quadro (janela
 // fechada), o painel recebe Values vazio e so solta o estado.
-void drawViewPanels(Editor& ed, SDL_Renderer* sdl) {
+// Desenha Scene e/ou Game somente na passada correta (pass 0 = acoplada no dock, pass 1 = flutuante por cima de tudo).
+void drawViewPanelsPass(Editor& ed, SDL_Renderer* sdl, bool drawGame, bool drawScene) {
   const scene_panel::Values noScene;
   const game_panel::Values noGame;
-  if (gGamePanel) {   // Jogo primeiro: a janela Scene desenha por cima dela
+  if (drawGame && gGamePanel) {
     game_panel::Requests req;
     if (!gGamePanel->draw(sdl, gGameFrame ? gGameValues : noGame, req)) tool::logError(std::string("Game SpriteUI render failed: ") + SDL_GetError());
     applyGameRequests(ed, req);
   }
-  if (gScenePanel) {
+  if (drawScene && gScenePanel) {
     scene_panel::Requests req;
     if (!gScenePanel->draw(sdl, gSceneFrame ? gSceneValues : noScene, req)) tool::logError(std::string("Scene SpriteUI render failed: ") + SDL_GetError());
     applySceneRequests(ed, req);
@@ -1902,7 +2075,7 @@ enum FormId : int {
     kOptFps = 300, kOptChunkCache, kOptUiScale, kOptIdle, kOptSimplify, kOptSimplifyDist, kOptSimplifyAmount,
     kOptFsr, kOptFsrSharp,   // FSR 1 (upscale na GPU): 307 e 308 (dicas em settings_form::DefaultTip)
     kOptGraphicsPreset,      // preset grafico global (Ultra Low .. Ultimate); nao altera RT nem FSR
-    kOptFsr4, kOptFrameGen, kOptFsrQuality, kOptFsrCustomScale,   // FSR 4, frame generation, modo de qualidade e fator personalizado: 309 a 312
+    kOptFsr4, kOptFrameGen, kOptFsrQuality, kOptFsrCustomScale, kOptOccMode,   // FSR 4, frame generation, modo de qualidade, fator personalizado e modo de oclusao: 309 a 313
     // Language (400)
     kLangPack = 400, kLangReload, kLangExport,
     // Tags (500)
@@ -2098,11 +2271,11 @@ void addFsrRows(Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Toggle(kOptFsr, T("Upscaling FSR 1"), r.fsr1, fsr1Ok));
     if (!fsr1Ok) rows.push_back(Dim(T("FSR 1 is not available on this graphics API or GPU; the software upscaler is used instead.")));
     rows.push_back(Toggle(kOptFsr4, T("Upscaling FSR 4"), r.fsr4, fsr4Ok));
-    if (!fsr4Ok) {   // motivo: Vulkan nao ativo ou o texto de status da consulta real
-        rows.push_back(Dim(ed.apiActive == 0 || !ed.gpuDev ? std::string(T("FSR 4 needs the Vulkan graphics API."))
+    if (!fsr4Ok) {   // motivo: API nao suporta ou o texto de status da consulta real
+        rows.push_back(Dim(ed.apiActive == 0 || !ed.gpuDev ? std::string(T("FSR 4 needs Vulkan or Direct3D 12."))
                                                            : tool::fidelityfx::fsr4Status()));
     } else {
-        rows.push_back(Dim(T("FSR 4 enters the next step (motion vectors). Your choice is saved, but it is not applied yet.")));
+        rows.push_back(Dim(T("FSR 4 uses GPU EASU + RCAS sharpening now (temporal motion vectors arrive in a future update).")));
     }
     rows.push_back(Toggle(kOptFrameGen, T("Frame generation (FSR 3.1)"), r.frameGen, fgOk));
     if (!fgOk) rows.push_back(Dim(T("Frame generation is not integrated yet.")));
@@ -2113,7 +2286,7 @@ void addFsrRows(Editor& ed, editor::settings_form::Rows& rows) {
                         ::editor::clampFsrQuality(r.fsrQuality)));
     if (::editor::clampFsrQuality(r.fsrQuality) == ::editor::kFsrQualityCustom)
         rows.push_back(Slide(kOptFsrCustomScale, T("Custom render factor"), r.fsrCustomScale, 0.5f, 1.f, false, {}, true));
-    rows.push_back(Slide(kOptFsrSharp, T("Sharpness"), r.fsrSharpness, 0.f, 1.f, false, {}, fsr1Ok && r.fsr1));
+    rows.push_back(Slide(kOptFsrSharp, T("Sharpness"), r.fsrSharpness, 0.f, 1.f, false, {}, fsr1Ok && anyFsr));
     if (anyFsr) {   // resolucao de render resultante
         int ow = 0, oh = 0;
         fsrOutputSize(ed, ow, oh);
@@ -2132,9 +2305,25 @@ void addInterfaceExtraRows(Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Toggle(kOptIdle, T("Idle rendering"), ed.idleRendering));
 }
 
-// Linhas da categoria Quality (depois dos controles fixos): cache de malhas e simplificacao.
+// Linhas da categoria Quality (depois dos controles fixos): imagem, desempenho, culling, cache de malhas e simplificacao.
 void addOptimizingRows(Editor& ed, editor::settings_form::Rows& rows) {
     using namespace formrow;
+    const auto& r = ed.sceneInfo.render;
+    rows.push_back(Head(T("Image & Post-processing")));
+    rows.push_back(Toggle(kLitSsao, T("SSAO ambient occlusion"), r.lighting.ssao));
+    rows.push_back(Toggle(kLitBloom, T("Bloom glow"), r.lighting.bloom));
+    if (r.lighting.bloom) rows.push_back(Slide(kLitBloomStrength, T("Bloom strength"), r.lighting.bloomStrength, 0.f, 4.f));
+    rows.push_back(Toggle(kLitAerialFog, T("Aerial perspective / Height fog"), r.aerialFog.enabled));
+    if (r.aerialFog.enabled) {
+        rows.push_back(Slide(kLitAerialDensity, T("Fog density"), r.aerialFog.density, 0.f, 0.02f));
+        rows.push_back(Slide(kLitAerialStart, T("Fog start distance (m)"), r.aerialFog.startDist, 0.f, 2000.f));
+    }
+    rows.push_back(Head(T("Performance & Culling")));
+    rows.push_back(Toggle(kLitFrustum, T("Frustum culling"), r.frustumCull));
+    const int occIdx = (r.occlusionMode == "off" || !r.occlusionCull) ? 2 : (r.occlusionMode == "cpu" ? 1 : 0);
+    rows.push_back(Drop(kOptOccMode, T("Occlusion culling"),
+                        {std::string(T("GPU Hi-Z")), std::string(T("CPU software")), std::string(T("Off"))}, occIdx));
+    rows.push_back(Slide(kLitDrawDistance, T("Draw distance (m, 0 = auto 8 km)"), r.drawDistance, 0.f, 20000.f, true));
     rows.push_back(Head(T("Mesh cache")));
     rows.push_back(Slide(kOptChunkCache, T("Mesh chunk cache"), static_cast<float>(ed.chunkCacheMax),
                          static_cast<float>(::editor::settings_model::kChunkCacheMin), static_cast<float>(::editor::settings_model::kChunkCacheMax), true));
@@ -2143,7 +2332,6 @@ void addOptimizingRows(Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Slide(kOptSimplifyDist, T("Simplify beyond (m)"), ed.simplifyDistance,
                          ::editor::settings_model::kSimplifyDistanceMin, ::editor::settings_model::kSimplifyDistanceMax));
     rows.push_back(Slide(kOptSimplifyAmount, T("Faces removed"), ed.simplifyAmount, 0.f, ::editor::settings_model::kSimplifyAmountMax));
-    // (o bloco FSR agora fica em Graphics and API: addFsrRows)
 }
 
 // Linhas da secao Language (drawLanguageTab).
@@ -2476,6 +2664,11 @@ void applyFormRequest(Editor& ed, int id, float value, bool on, int index, const
         case kOptFrameGen: r.frameGen = on; ed.settingsDirty = true; break;   // so guarda a escolha (ainda nao integrado)
         case kOptFsrQuality: r.fsrQuality = ::editor::clampFsrQuality(index); ed.settingsDirty = true; ed.requestFrame(); break;
         case kOptFsrCustomScale: r.fsrCustomScale = std::clamp(value, 0.5f, 1.f); ed.settingsDirty = true; ed.requestFrame(); break;
+        case kOptOccMode:
+            if (index == 2) { r.occlusionCull = false; r.occlusionMode = "off"; }
+            else { r.occlusionCull = true; r.occlusionMode = (index == 1) ? "cpu" : "gpu"; }
+            ed.settingsDirty = true; ed.requestFrame();
+            break;
         // Language
         case kLangPack: {
             auto& i18n = editor::I18n::get();
@@ -2826,6 +3019,7 @@ editor::mainmenu::MenuState menuStateOf(Editor& ed) {
   editor::mainmenu::MenuState s;
   s.playing = ed.playing;
   s.paused = ed.paused;
+  s.scene2D = ed.sceneView2D;
   s.canUndo = ed.undoStack.canUndo();
   s.canRedo = ed.undoStack.canRedo();
   s.hierarchy = ed.showHierarchy;
@@ -2885,22 +3079,87 @@ bool toggleFromMenu(Editor& ed, editor::mainmenu::Command c) {
 }
 
 // Executa o pedido de um item ou botao da barra de menus.
-void applyMenuRequest(Editor& ed, bool& quit, const editor::mainmenu::Request& req) {
+// Troca o projeto aberto pelo diretorio escolhido em File > Open project...
+std::mutex gOpenProjectMutex;
+std::string gPendingOpenProject;
+
+void switchProject(Editor& ed, const std::string& folder) {
+  if (folder.empty()) return;
+  ed.saveScene();
+  ed.projSettings.save(ed.project);
+  std::error_code ec;
+  if (!std::filesystem::is_directory(folder, ec)) {
+    ed.statusLine = "Pasta de projeto invalida: " + folder;
+    return;
+  }
+  ed.project.root = std::filesystem::path(folder);
+  ed.project.ensure();
+  ed.projSettings.load(ed.project);
+  ed.applyProjectModeDefaults();
+  ed.showNarrative = ed.projSettings.enableNarrative;
+  ed.lib.clear();
+  ed.emReset();
+  ed.refreshScenes();
+  if (!ed.sceneList.empty()) ed.openScene(ed.sceneList.front());
+  else ed.openScene("Main");
+  editor::touchAssets();
+  ed.statusLine = "Projeto aberto: " + ed.project.root.filename().string();
+  ed.requestFrame();
+}
+
+void applyMenuRequest(Editor& ed, bool& quit, SDL_Window* win, bool allowModal, const editor::mainmenu::Request& req) {
   using C = editor::mainmenu::Command;
   if (toggleFromMenu(ed, req.command)) return;
   switch (req.command) {
     case C::NewScene:
-      ed.showScenes = true;
-      if (gScenesPanel) gScenesPanel->beginNew();
+      if (allowModal && gModal) {
+        gModal->openPrompt(win, "Nome da nova cena", "Digite o nome da nova cena:", "NovaCena", "Criar", "Cancelar",
+          [&ed](const std::string& rawName) {
+            std::string name = rawName;
+            while (!name.empty() && (name.front() == ' ' || name.front() == '\t')) name.erase(name.begin());
+            while (!name.empty() && (name.back() == ' ' || name.back() == '\t')) name.pop_back();
+            if (name.empty()) { ed.statusLine = "Nome da cena vazio."; return; }
+            if (ed.newScene(name)) {
+              ed.refreshScenes();
+              ed.statusLine = "Cena criada: " + name;
+            }
+            ed.requestFrame();
+          });
+      } else {
+        ed.showScenes = true;
+        if (gScenesPanel) gScenesPanel->beginNew();
+      }
       break;
     case C::SaveScene: ed.saveScene(); break;
+    case C::SaveProject:
+      ed.saveScene();
+      ed.projSettings.save(ed.project);
+      ed.settingsDirty = true;
+      ed.statusLine = "Projeto salvo com sucesso.";
+      tool::logInfo("Projeto salvo em " + ed.project.root.string());
+      break;
+    case C::OpenProject:
+      SDL_ShowOpenFolderDialog([](void*, const char* const* folders, int) {
+        if (folders && folders[0] && folders[0][0]) {
+          std::lock_guard<std::mutex> lk(gOpenProjectMutex);
+          gPendingOpenProject = folders[0];
+        }
+      }, nullptr, win, ed.project.root.string().c_str(), false);
+      break;
     case C::ImportAsset: SDL_ShowOpenFileDialog([](void*, const char* const* files, int) { if (files) for (; *files; ++files) editor::queueImport(*files); }, nullptr, nullptr, nullptr, 0, nullptr, true); break;
     case C::NewNarrative: ed.narrative.newGraph(); break;
     case C::SaveNarrative: ed.narrative.save(); break;
     case C::Settings: openSettings(ed, req.tab); break;
     case C::EditorInfo: ed.showEditorInfo = true; break;
     case C::ExportGame: ed.showExport = true; break;
-    case C::Quit: quit = true; break;
+    case C::Quit:
+      if (allowModal && gModal) {
+        gModal->openConfirm("Fechar a ToolEngine?", "Deseja realmente sair do editor?", "Sair", "Cancelar",
+                            [&quit] { quit = true; }, true);
+      } else {
+        quit = true;
+      }
+      break;
     case C::Undo: ed.undo(); break;
     case C::Redo: ed.redo(); break;
     case C::ResetLayout: ed.resetLayout = true; break;
@@ -2908,6 +3167,7 @@ void applyMenuRequest(Editor& ed, bool& quit, const editor::mainmenu::Request& r
     case C::Play: ed.startPlay(); break;
     case C::Stop: ed.stopPlay(); break;
     case C::Pause: ed.paused = !ed.paused; break;
+    case C::ToggleScene2D: ed.sceneView2D = !ed.sceneView2D; ed.requestFrame(); break;
     default: break;
   }
 }
@@ -3326,8 +3586,9 @@ static int runEditorMain(int argc, char** argv) {
     const bool exists = std::find(ed.sceneList.begin(), ed.sceneList.end(), want) != ed.sceneList.end();
     if (!want.empty() && exists && ed.openScene(want, false)) {}
     else if (!ed.sceneList.empty() && ed.openScene(ed.sceneList.front(), false)) {}
-    else { ed.sceneInfo.name = "Main"; ed.createDefaultContent(); ed.saveScene(); ed.undoReset(); }
+    else { ed.sceneInfo.name = "Main"; ed.createDefaultContent(); ed.applyProjectModeDefaults(); ed.saveScene(); ed.undoReset(); }
   }
+  ed.applyProjectModeDefaults();
   if (showInputMapAtStart) ed.showInputMap = true;
   if (showExportAtStart) ed.showExport = true;
   if (!narrativeFile.empty()) ed.narrative.open(narrativeFile);
@@ -3342,9 +3603,9 @@ static int runEditorMain(int argc, char** argv) {
   }
   if (forceAa >= 0) ed.aaMode = forceAa;
   if (ecsCount > 0) ed.startEcsTest(ecsCount, !ecsMover);   // --ecs-mover: sem fisica
-  if (terrainPlanes > 0) ed.startTerrainTest(terrainPlanes, terrainTris);
-  if (cloudsCount > 0) ed.startCloudsTest(cloudsCount);
-  if (crowdCount > 0) ed.startCrowdTest(crowdCount);
+  if (terrainPlanes > 0) { ed.startTerrainTest(terrainPlanes, terrainTris); ed.flushProgressiveTests(); }
+  if (cloudsCount > 0) { ed.startCloudsTest(cloudsCount); ed.flushProgressiveTests(); }
+  if (crowdCount > 0) { ed.startCrowdTest(crowdCount); ed.flushProgressiveTests(); }
   if (mapSide > 0) ed.generateChunkMap(mapSide);
   long long instancesMade = 0;
   if (instanceCount > 0) instancesMade = editor::createInstanceScene(ed, instanceCount, instanceShape);   // tudo antes do laco
@@ -3418,6 +3679,11 @@ static int runEditorMain(int argc, char** argv) {
   std::unique_ptr<editor::mainmenu::MainMenuPanel> menuPanel;
   if (uiReady) menuPanel = std::make_unique<editor::mainmenu::MainMenuPanel>(uiText, uiRenderer);
   const bool menuSpriteOn = menuPanel != nullptr;
+  std::unique_ptr<editor::modal::ConfirmModal> modalPanel;
+  if (uiReady) {
+    modalPanel = std::make_unique<editor::modal::ConfirmModal>(uiText, uiRenderer);
+    gModal = modalPanel.get();
+  }
   std::unique_ptr<editor::help::HelpPanel> helpPanel;
   if (uiReady) helpPanel = std::make_unique<editor::help::HelpPanel>(uiText, uiRenderer);
   std::unique_ptr<editor::testmap::TestMapPanel> testMapPanel;
@@ -3675,7 +3941,18 @@ static int runEditorMain(int argc, char** argv) {
       // Movimento do mouse sem botao (so passar por cima) nao conta como atividade: senao a cena nunca fica ociosa
       // e cada pixel de mouse refaz as duas vistas por 3 quadros. A interface continua redesenhando a cada quadro.
       if (!(e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state == 0 && !ed.freeFly)) ++nEvents;
-      // Docking primeiro: aba ou grip consumidos aqui nao chegam as janelas (o arraste e do host).
+      // Popup modal (confirmar exclusao, nova cena, fechar engine) consome TUDO antes do menu/dock/paineis.
+      if (gModal && gModal->isOpen() && gModal->handleEvent(e, window)) {
+        ed.requestFrame();
+        continue;
+      }
+      // Menu principal PRIMEIRO: qualquer clique/roda/tecla consumido pela barra ou por um menu suspenso aberto
+      // (File, Edit, Window, Interface, Options) para aqui imediatamente — nunca vaza para o dock ou janelas abaixo.
+      if (menuPanel && menuPanel->handleEvent(e)) {
+        ed.requestFrame();
+        continue;
+      }
+      // Docking em seguida: aba ou grip consumidos aqui nao chegam as janelas (o arraste e do host).
       const bool dockHandled = !playerMode && gDock && gDock->onEvent(e);
       const bool spriteUiHandled =
           spriteUiDiagnostics.handleEvent(e, ed.showSpriteUiDiagnostics);
@@ -3700,7 +3977,6 @@ static int runEditorMain(int argc, char** argv) {
       if (nodeResult.kind == editor::nodeui::Result::Kind::Exit) ed.isolatedRoot = tool::Entity{};
       if (nodeResult.kind != editor::nodeui::Result::Kind::None) ed.requestFrame();
       if (helpHandled || inputHandled || testMapAction != editor::testmap::Action::None || exportAction != editor::exportui::Action::None) ed.requestFrame();
-      const bool menuHandled = menuPanel && menuPanel->handleEvent(e);
       const bool consoleHandled = !dockHandled && consolePanel && consolePanel->handleEvent(e, dockShown(editor::dock_host::Kind::Console, ed.showConsole));
       const bool hierHandled = !dockHandled && hierPanel && dockShown(editor::dock_host::Kind::Hierarchy, ed.showHierarchy) && hierPanel->handleEvent(e);
       // Pontos cobertos por outro painel SpriteUI (ex.: lista de menu aberta) nao chegam ao Settings.
@@ -3721,8 +3997,8 @@ static int runEditorMain(int argc, char** argv) {
         if (pointerEvt && !narrativeMayReceive) narrativePanel->releaseKeyboard();
         else narHandled = !shortcutKey && narrativePanel->handleEvent(e);
       }
-      const bool setHandled = !dockHandled && settingsPanel && dockShown(editor::dock_host::Kind::Settings, ed.showSettings) && settingsMayReceive && !shortcutKey && settingsPanel->handleEvent(e);
       const bool inspHandled = !dockHandled && inspPanel && dockShown(editor::dock_host::Kind::Inspector, ed.showInspector) && inspPanel->handleEvent(e);
+      const bool setHandled = !dockHandled && !inspHandled && settingsPanel && dockShown(editor::dock_host::Kind::Settings, ed.showSettings) && settingsMayReceive && !shortcutKey && settingsPanel->handleEvent(e);
       const bool scrHandled = !dockHandled && gScriptPanel && gScriptPanel->handleEvent(e, ed);
       const bool codHandled = !dockHandled && codingPanel && dockShown(editor::dock_host::Kind::Coding, ed.showCoding) && codingPanel->handleEvent(e);
       const bool scnHandled = !dockHandled && scenesPanel && scenesPanel->handleEvent(e, dockShown(editor::dock_host::Kind::Scenes, ed.showScenes));
@@ -3742,7 +4018,15 @@ static int runEditorMain(int argc, char** argv) {
       }
       if (ed.logKeys && e.type == SDL_EVENT_TEXT_INPUT) tool::logInfo(std::string("[keys] text '") + (e.text.text ? e.text.text : "") + "'");
       if (e.type == SDL_EVENT_MOUSE_MOTION && ed.freeFly) { ed.mouseDX += e.motion.xrel; ed.mouseDY += e.motion.yrel; } // navegacao livre: mouse capturado
-      if (e.type == SDL_EVENT_QUIT || (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e.window.windowID == SDL_GetWindowID(window))) quit = true;
+      if (e.type == SDL_EVENT_QUIT || (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e.window.windowID == SDL_GetWindowID(window))) {
+        if (!headless && maxFrames <= 0 && !playerMode && gModal) {
+          gModal->openConfirm("Fechar a ToolEngine?", "Deseja realmente sair do editor?", "Sair", "Cancelar",
+                              [&quit] { quit = true; }, true);
+          ed.requestFrame();
+        } else {
+          quit = true;
+        }
+      }
       if (e.type == SDL_EVENT_DROP_FILE && e.drop.data) editor::queueImport(e.drop.data); // arrastar arquivos do sistema para a janela
     }
     ed.idleFrames = nEvents > 0 ? 0 : ed.idleFrames + 1;
@@ -3751,6 +4035,7 @@ static int runEditorMain(int argc, char** argv) {
     ed.scene.setClock(ed.time);
     ed.scene.collectPool(ed.time);
     ed.uiTyping = SDL_TextInputActive(window);
+    if (!ed.playing) ed.tickProgressiveTests();
     ed.tick(benchDt > 0.0 ? benchDt : static_cast<double>(tool::debug().lastFrameMs()) / 1000.0);
     ed.beginRenderStatsFrame();
     if (!ed.paused) {
@@ -3758,6 +4043,11 @@ static int runEditorMain(int argc, char** argv) {
       ed.updateFx(benchDt > 0.0 ? static_cast<float>(benchDt) : partDt);   // particulas v2 (no bench, passo fixo = reproduzivel)
     }
     editor::processImports(ed);
+    {
+      std::string nextProj;
+      { std::lock_guard<std::mutex> lk(gOpenProjectMutex); if (!gPendingOpenProject.empty()) nextProj.swap(gPendingOpenProject); }
+      if (!nextProj.empty()) switchProject(ed, nextProj);
+    }
     { // navegacao livre (Alt): o mouse fica preso na janela (modo relativo) e a UI ignora o mouse ate sair
       if (ed.flyChanged) {
         ed.flyChanged = false; ed.mouseDX = ed.mouseDY = 0.f;
@@ -3860,13 +4150,16 @@ static int runEditorMain(int argc, char** argv) {
       const auto bg = editor::palette::active().panel; SDL_SetRenderDrawColor(renderer, static_cast<Uint8>(bg.r * 255), static_cast<Uint8>(bg.g * 255), static_cast<Uint8>(bg.b * 255), 255);
       SDL_RenderClear(renderer);
     }
-    drawViewPanels(ed, renderer);   // Scene e Jogo em SpriteUI
     const double nowSec = static_cast<double>(SDL_GetTicksNS()) * 1e-9;
-    // Duas passadas: janelas acopladas primeiro, soltas por ultimo (uma soltra fica por cima do dock).
-    // Cada janela cai em uma so passada, entao roda uma vez. Overlays sem dock rodam na passada final.
+    // Duas passadas com Z-order estrito:
+    //   Pass 0: janelas acopladas (docked) + barras de abas do dock (overlayDockedTabs).
+    //   Pass 1: janelas flutuantes (SEMPRE acima de todas as janelas e abas acopladas).
+    //   Por ultimo (fora do loop): barra de status, barra de menus + dropdowns, guias de arraste e tooltips.
     for (int pass = 0; pass < 2; ++pass) {
     const bool floatPass = pass == 1;
     auto onPass = [&](editor::dock_host::Kind k) { return (gDock && gDock->floating(editor::dock_host::idOf(k))) == floatPass; };
+    drawViewPanelsPass(ed, renderer, playerMode ? !floatPass : onPass(editor::dock_host::Kind::Game),
+                       !playerMode && onPass(editor::dock_host::Kind::Scene));
     if (profPanel && onPass(editor::dock_host::Kind::Profiler)) {   // Profiler: moldura SpriteUI com o botao Exportar
       if (profPanel->consumeExportRequest()) profPanel->beginExport(nowSec);
       const bool profilerVisible = dockShown(editor::dock_host::Kind::Profiler, ed.showProfiler);
@@ -3943,6 +4236,7 @@ static int runEditorMain(int argc, char** argv) {
         ed.showAssets = false;
       } else {
         applyAssetsActions(ed, *assetsPanel, assetsActs);
+        if (!assetsActs.empty()) ed.requestFrame();   // garante repintura imediata ao clicar em Voltar / abrir pasta
         if (assetsPanel && tipLayer) {
           // Dicas do Assets: mesmo Tooltip global; so recebe o balao quem esta sob o ponteiro e nao coberto por outra janela.
           float amx = 0.f, amy = 0.f;
@@ -4071,15 +4365,6 @@ static int runEditorMain(int argc, char** argv) {
             imy < gInspectorVisible.y + gInspectorVisible.h) ed.requestFrame();
       }
     }
-    if (menuPanel && floatPass) {
-      std::vector<editor::mainmenu::Request> menuRequests;
-      menuPanel->setState(menuStateOf(ed), [](const char* text) { return T(text); });
-      if (!menuPanel->draw(renderer, window, editor::ui_style::barHeight(), menuRequests)) {
-        tool::logError(std::string("Menu bar SpriteUI render failed: ") + SDL_GetError());
-        menuPanel.reset();
-      }
-      for (const editor::mainmenu::Request& request : menuRequests) applyMenuRequest(ed, quit, request);
-    }
     if (consolePanel && onPass(editor::dock_host::Kind::Console)) {
       const editor::console_panel::Source source{ed.console, ed.consoleSerial, tool::debug().count(tool::Severity::Error),
                                                  tool::debug().count(tool::Severity::Warning)};
@@ -4126,15 +4411,27 @@ static int runEditorMain(int argc, char** argv) {
         if (exportPanel->chrome().consumeHelp()) editor::openHelp("export");
       }
     }
+    // Fim da passada 0 (docked): desenha as faixas de abas acopladas ANTES das janelas flutuantes (pass 1).
+    if (!floatPass && gDock && !playerMode) gDock->overlayDockedTabs(renderer);
     }
     exportRequested = false;
-    if (statusPanel) {   // por ultimo: a barra fica por cima do Profiler e da Ajuda (mesmo renderer, depois do RenderDrawData)
+    if (gScriptPanel && !gScriptPanel->render(renderer, window, ed, SDL_GetTicks() / 1000.0)) tool::logError(std::string("Script render failed: ") + SDL_GetError());   // janela flutuante: por cima das docadas
+    if (statusPanel) {   // barra de status na base
       int viewportW = 0, viewportH = 0;
       SDL_GetWindowSize(window, &viewportW, &viewportH);
       if (!statusPanel->draw(renderer, statusBarInfo(ed), [](const char* s) { return T(s); }, nowSec, static_cast<float>(viewportW), static_cast<float>(viewportH), editor::ui_style::barHeight())) {
         tool::logError(std::string("Status bar SpriteUI render failed: ") + SDL_GetError());
         statusPanel.reset();
       }
+    }
+    if (menuPanel) {   // barra de menus + menus suspensos: SEMPRE por cima de todas as janelas (acopladas e flutuantes)
+      std::vector<editor::mainmenu::Request> menuRequests;
+      menuPanel->setState(menuStateOf(ed), [](const char* text) { return T(text); });
+      if (!menuPanel->draw(renderer, window, editor::ui_style::barHeight(), menuRequests)) {
+        tool::logError(std::string("Menu bar SpriteUI render failed: ") + SDL_GetError());
+        menuPanel.reset();
+      }
+      for (const editor::mainmenu::Request& request : menuRequests) applyMenuRequest(ed, quit, window, !headless && maxFrames <= 0 && !playerMode, request);
     }
     if (!headless && !playerMode && ed.showSpriteUiDiagnostics) {
       const auto stats = ed.prof.stats();
@@ -4172,8 +4469,12 @@ static int runEditorMain(int argc, char** argv) {
       editor::tooltip::Tooltip* sceneTip = (scenesPanel && ed.showScenes) ? &scenesPanel->view().tooltip() : nullptr;   // so com a Scenes aberta (alvo antigo nao reaparece)
       if (!tipLayer->draw(renderer, static_cast<float>(tw), static_cast<float>(th), sceneTip)) tool::logError(std::string("Tooltip render failed: ") + SDL_GetError());
     }
-    if (gDock && !playerMode) gDock->overlay(renderer);   // faixas de abas e guias do arraste: por cima de tudo
-    if (gScriptPanel && !gScriptPanel->render(renderer, window, ed, SDL_GetTicks() / 1000.0)) tool::logError(std::string("Script render failed: ") + SDL_GetError());   // janela flutuante: por cima das docadas
+    if (gDock && !playerMode) gDock->overlayDrag(renderer);   // guias de encaixe/arraste e destaque de bordas: por cima de tudo
+    if (gModal && gModal->isOpen()) {   // popup modal de confirmacao / nova cena: camada mais alta do editor
+      int mw = 0, mh = 0;
+      SDL_GetWindowSize(window, &mw, &mh);
+      (void)gModal->draw(renderer, static_cast<float>(mw), static_cast<float>(mh));
+    }
     const bool wantShot = !screenshotPath.empty() && maxFrames > 0 && frame + 1 >= maxFrames;
     if (uiGpu) {   // UI no Diligent: um unico envio com a UI inteira; depois o Present da swapchain (dentro do endFrame do dispositivo)
       const auto bg = editor::palette::active().panel;

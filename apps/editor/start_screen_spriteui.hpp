@@ -232,6 +232,11 @@ class View {
     fields_[2] = tree_.Create(locRow, locField);
     browse_ = tree_.Create(locRow, buttonStyle(110.f));
     hint_ = tree_.Create(left, labelStyle(16.f));
+    const auto modeRow = tree_.Create(left, fullRow);
+    modeBtns_[0] = tree_.Create(modeRow, buttonStyle(64.f));
+    modeBtns_[1] = tree_.Create(modeRow, buttonStyle(64.f));
+    modeBtns_[2] = tree_.Create(modeRow, buttonStyle(78.f));
+    narrativeBtn_ = tree_.Create(modeRow, buttonStyle(128.f));
     const auto createRow = tree_.Create(left, fullRow);
     create_ = tree_.Create(createRow, buttonStyle(160.f));
 
@@ -272,8 +277,8 @@ class View {
     bridge_.SetVisual(panelHandle_, panelVisual);
   }
 
-  // Altura do corpo (campos a esquerda e logo a direita): 8 linhas com 7 espacos de 6 px.
-  static constexpr float kBodyHeight = 236.f;
+  // Altura do corpo (campos a esquerda e logo a direita): 9 linhas com 8 espacos de 6 px (inclui linha de modo 3D/2D/Hibrido).
+  static constexpr float kBodyHeight = 272.f;
   static constexpr float kGap = 8.f;
 
   // Altura total: padding, filhos (titulo, secao criar, corpo, divisor, secao abrir, linha abrir,
@@ -360,6 +365,11 @@ class View {
     const bool hoverBrowse = hovered_ == browse_;
     const bool hoverLast = hasLast_ && hovered_ == openLast_;
     setButton(browse_, hoverBrowse);
+    for (int mi = 0; mi < 3; ++mi) {
+      const bool active = static_cast<int>(model_.projectMode()) == mi;
+      setButton(modeBtns_[mi], active || hovered_ == modeBtns_[mi]);
+    }
+    setButton(narrativeBtn_, model_.enableNarrative() || hovered_ == narrativeBtn_);
     setButton(create_, hoverCreate);
     setButton(open_, hoverOpen);
     if (hasLast_) setButton(openLast_, hoverLast);
@@ -399,6 +409,10 @@ class View {
       return;
     }
     if (event.target == browse_) actions.push_back(Action::Browse);
+    else if (event.target == modeBtns_[0]) model_.SetProjectMode(ProjectMode::Mode3D);
+    else if (event.target == modeBtns_[1]) model_.SetProjectMode(ProjectMode::Mode2D);
+    else if (event.target == modeBtns_[2]) model_.SetProjectMode(ProjectMode::Hybrid);
+    else if (event.target == narrativeBtn_) model_.SetEnableNarrative(!model_.enableNarrative());
     else if (event.target == create_) actions.push_back(Action::Create);
     else if (event.target == open_) actions.push_back(Action::Open);
     else if (hasLast_ && event.target == openLast_) actions.push_back(Action::OpenLast);
@@ -502,6 +516,10 @@ class View {
 
     // Botoes: texto centralizado.
     centerText(browse_, shape(T("Browse..."), Theme::kFontSize), colors_.text, 0.9f, text);
+    centerText(modeBtns_[0], shape(T("3D"), Theme::kFontSize), colors_.text, 0.9f, text);
+    centerText(modeBtns_[1], shape(T("2D"), Theme::kFontSize), colors_.text, 0.9f, text);
+    centerText(modeBtns_[2], shape(T("Hybrid"), Theme::kFontSize), colors_.text, 0.9f, text);
+    centerText(narrativeBtn_, shape(model_.enableNarrative() ? "Narrative: ON" : "Narrative: OFF", Theme::kFontSize), colors_.text, 0.9f, text);
     centerText(create_, shape(T("Create project"), Theme::kFontSize), colors_.text, 0.9f, text);
     centerText(open_, shape(T("Open"), Theme::kFontSize), colors_.text, 0.9f, text);
     if (hasLast_) {
@@ -533,7 +551,7 @@ class View {
 
   SU::UIHandle panelHandle_{}, title_{}, sectionNew_{}, sectionOpen_{}, hint_{}, logo_{}, divider1_{};
   SU::UIHandle labels_[3]{}, fields_[kFieldCount]{};
-  SU::UIHandle browse_{}, create_{}, open_{}, openLast_{}, lastLabel_{}, error_{};
+  SU::UIHandle browse_{}, modeBtns_[3]{}, narrativeBtn_{}, create_{}, open_{}, openLast_{}, lastLabel_{}, error_{};
   bool hasLast_ = false;
   SU::UIHandle hovered_{};
   Shaped fieldText_[kFieldCount]{};

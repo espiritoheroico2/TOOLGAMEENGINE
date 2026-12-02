@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "name": "02_vida_dano_respawn",
+  "variables": {
+    "hp": {
+      "type": "number",
+      "value": 100
+    },
+    "deaths": {
+      "type": "number",
+      "value": 0
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "tr1",
+      "type": "trigger",
+      "event": "OnDamage",
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "d1",
+      "type": "damage",
+      "var": "hp",
+      "amount": 25,
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "ov1",
+      "type": "onvar",
+      "var": "hp",
+      "op": "<=",
+      "value": 0,
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "add1",
+      "type": "add",
+      "var": "deaths",
+      "value": 1,
+      "x": 60,
+      "y": 200
+    },
+    {
+      "id": "m1",
+      "type": "move",
+      "dx": 0,
+      "dy": 1,
+      "dz": 0,
+      "x": 280,
+      "y": 200
+    },
+    {
+      "id": "set1",
+      "type": "set",
+      "var": "hp",
+      "value": 100,
+      "x": 500,
+      "y": 200
+    },
+    {
+      "id": "em1",
+      "type": "emit",
+      "event": "OnRespawn",
+      "x": 720,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "tr1",
+      "to": "d1"
+    },
+    {
+      "from": "ov1",
+      "to": "add1"
+    },
+    {
+      "from": "add1",
+      "to": "m1"
+    },
+    {
+      "from": "m1",
+      "to": "set1"
+    },
+    {
+      "from": "set1",
+      "to": "em1"
+    }
+  ]
+}

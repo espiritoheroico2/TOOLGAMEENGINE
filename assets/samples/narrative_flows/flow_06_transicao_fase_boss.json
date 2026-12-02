@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "name": "06_transicao_fase_boss",
+  "variables": {
+    "bossHp": {
+      "type": "number",
+      "value": 1000
+    },
+    "phase": {
+      "type": "number",
+      "value": 1
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "ov1",
+      "type": "onvar",
+      "var": "bossHp",
+      "op": "<=",
+      "value": 500,
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "set1",
+      "type": "set",
+      "var": "phase",
+      "value": 2,
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "mat1",
+      "type": "material",
+      "object": "Boss",
+      "material": "BossRage",
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "p1",
+      "type": "particle",
+      "preset": "fire",
+      "x": 60,
+      "y": 200
+    },
+    {
+      "id": "a1",
+      "type": "audio",
+      "clip": "Assets/boss_p2.wav",
+      "x": 280,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "ov1",
+      "to": "set1"
+    },
+    {
+      "from": "set1",
+      "to": "mat1"
+    },
+    {
+      "from": "mat1",
+      "to": "p1"
+    },
+    {
+      "from": "p1",
+      "to": "a1"
+    }
+  ]
+}

@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "name": "24_barril_explosivo",
+  "variables": {
+    "barrelHp": {
+      "type": "number",
+      "value": 10
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "tr1",
+      "type": "trigger",
+      "event": "OnBarrelHit",
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "p1",
+      "type": "particle",
+      "preset": "fire",
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "a1",
+      "type": "audio",
+      "clip": "Assets/explosion.wav",
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "em1",
+      "type": "emit",
+      "event": "OnAreaDamage",
+      "x": 60,
+      "y": 200
+    },
+    {
+      "id": "des1",
+      "type": "destroy",
+      "object": "ExplosiveBarrel",
+      "x": 280,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "tr1",
+      "to": "p1"
+    },
+    {
+      "from": "p1",
+      "to": "a1"
+    },
+    {
+      "from": "a1",
+      "to": "em1"
+    },
+    {
+      "from": "em1",
+      "to": "des1"
+    }
+  ]
+}

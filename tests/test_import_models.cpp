@@ -130,6 +130,26 @@ TEST(audit_gltf_base64_and_budget) {
   CHECK(!base64Decode("A", out, 16));          // GLTF-04: 1 sexteto isolado recusado
 }
 
+TEST(import_obj_multi_material_blender) {
+  Quiet2 q;
+  CHECK(isModelExtension("casa.obj") && isModelExtension("CASA.OBJ"));
+  const std::string objText =
+      "o BlenderHouse\n"
+      "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n"
+      "v 0 1 0\nv 1 1 0\nv 0.5 2 0\n"
+      "usemtl WallMat\n"
+      "f 1 2 3 4\n"
+      "usemtl RoofMat\n"
+      "f 5 6 7\n";
+  std::vector<u8> bytes(objText.begin(), objText.end());
+  ImportResult r = importModelMemory(bytes, "");
+  CHECK(r.ok && r.model.format == "OBJ");
+  CHECK(r.model.parts.size() == 2);
+  CHECK(r.model.nodes.size() == 1 && r.model.nodes[0].parts.size() == 2);
+  CHECK(r.model.parts[0].name == "WallMat" && r.model.parts[0].mesh.idx.size() == 6); // quad -> 2 tris
+  CHECK(r.model.parts[1].name == "RoofMat" && r.model.parts[1].mesh.idx.size() == 3); // 1 tri
+}
+
 #ifdef TOOL_TEST_MINIAUDIO
 TEST(audio_decode_wav_and_mp3) {
   Quiet2 q;

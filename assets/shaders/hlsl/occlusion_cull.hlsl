@@ -108,7 +108,7 @@ void OcclusionCullCS(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
 }
 
 // Entity Manager: segundo estagio (Hi-Z) sobre os indices visiveis do frustum (VisIn -> VisOut, ArgsIn -> DrawArgs).
-// Dispatch 2D: gid.y = grupo * 3 + lod, gid.x * 64 + tid.x = indice dentro da faixa (grupo, LOD).
+// Dispatch 2D: gid.y = grupo * 4 + lod, gid.x * 64 + tid.x = indice dentro da faixa (grupo, LOD).
 struct EmGroupData {
   float4 sphere;
   uint4 info;        // x = rangeStart, y = cap, z = lodCount
@@ -126,7 +126,7 @@ void EmOcclusionCullCS(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
   uint i = gid.x * 64u + tid.x;
   uint visibleIn = ArgsIn.Load(gl * 20u + 4u);
   if (i >= visibleIn) return;
-  uint g = gl / 3u, l = gl - g * 3u;
+  uint g = gl >> 2u, l = gl & 3u;
   EmGroupData gd = EmGroups[g];
   uint base = gd.info.x + l * gd.info.y;
   uint instIdx = VisIn[base + i];

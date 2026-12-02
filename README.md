@@ -28,9 +28,12 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 - **ECS:** entidades com geração, consultas, simulação por distância e versão por componente para o cache de matrizes (`docs/planos/19`, `29`).
 - **Render com culling em GPU e FSR 1.0:** culling por computes, sombras, SSAO, bloom e upscale FSR 1.0 (FSR 4 em teste de suporte).
 - **Partículas v2:** biblioteca em `engine/particles` com formas de emissão, turbulência, empuxo e presets (smoke, fire, fluid), e objeto "Particles" no editor (`docs/planos/28`, `30`).
-- **Light Prism:** sistema de luzes da engine (`engine/render`, estudo em `docs/estudos/LIGHT_PRISM.md`).
-- **Materiais e Canvas:** materiais por objeto (cor, rugosidade, metálico, emissão, opacidade, neblina) e UI de jogo com Canvas.
-- **Suítes de testes:** `tests/` (núcleo) e `apps/editor/tests/` (editor), mais fuzzers em `fuzz/`.
+- **Light Prism:** sistema de luzes da engine (`engine/render`, estudo em `docs/estudos/LIGHT_PRISM.md`), com Light Probes, suporte RHI a `TextureCube` IBL, detecção real de Ray Tracing (DXR/VK) e sombras pontuais sem costura.
+- **Materiais PBR (Blender Principled BSDF) e NTBC:** materiais misturáveis (Clearcoat, Transmission, Metallic, Roughness, Emission/Bloom), importação `.obj`/`.mtl` multi-material, gerador de Normal Map no objeto e compressão neural **NTBC** (`BC1_UNORM`, 8× menos VRAM).
+- **Modos 3D, 2D e Híbrido + Canvas:** escolha na criação de projeto e botão `3D`/`2D` na barra superior, além de UI de jogo com Canvas.
+- **Narrative Controller + Narrative Code:** editor visual de grafos (opcional no projeto) com 33 tipos de blocos, **30 fluxos prontos** (`docs/NARRATIVE_30_FLUXOS.md`) e transpilação automática para C++20 nativo (`.tool.cpp`) em hierarquia inata de 6 fases.
+- **Editor moderno em SpriteUI:** docking livre por bordas, cache LRU por painel, popups modais de confirmação (exclusão, nova cena, saída), Transformation Camera Gizmo (`X/-X/Y/-Y/Z/-Z`), Coding com árvore de pastas + syntax highlighting e Inspector padronizado.
+- **Suítes de testes e 3 protocolos automatizados:** `tests/` (núcleo), `apps/editor/tests/` (editor), `ToolEditor --selftest` (com 3 protocolos consecutivos de performance/regressão) e fuzzers em `fuzz/`.
 
 ## Pontos fracos
 

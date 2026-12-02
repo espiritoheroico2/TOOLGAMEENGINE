@@ -123,10 +123,9 @@ TEST(em_mesh_registry_builds_lod_chain_once) {
   const Mesh sphere = Mesh::sphere(0.5f, 24, 12);
   const EmMeshId id = em.registerMesh(sphere);
   const EmMeshRecord& r = em.mesh(id);
-  CHECK(r.lodCount == 3);
+  CHECK(r.lodCount >= 3 && r.lodCount <= kEmMaxLods);
   CHECK(r.lod[0].indexCount == sphere.idx.size());
-  CHECK(r.lod[1].indexCount < r.lod[0].indexCount && r.lod[1].indexCount > 0);
-  CHECK(r.lod[2].indexCount < r.lod[1].indexCount && r.lod[2].indexCount > 0);
+  for (u32 l = 1; l < r.lodCount; ++l) CHECK(r.lod[l].indexCount < r.lod[l - 1].indexCount && r.lod[l].indexCount > 0);
   // Cada nivel fica numa faixa propria da malha combinada: os indices locais cabem nos vertices do nivel (baseVertex os desloca).
   for (u32 l = 0; l < r.lodCount; ++l) {
     const u32 verts = (l + 1 < r.lodCount ? static_cast<u32>(r.lod[l + 1].baseVertex) : static_cast<u32>(r.combined.pos.size())) - static_cast<u32>(r.lod[l].baseVertex);

@@ -391,6 +391,16 @@ inline void buildSceneIcons(Editor& ed, const vm::Projection& proj, view::ShapeL
     if (lc.light.type != tool::LightType::Point) axisSeg(proj, p, p + ed.lightDir(e, lc) * 1.5f, col, 1.5f, out);
     if (e == ed.selected && lc.light.type == tool::LightType::Point) circleXZ(proj, p, lc.light.range, view::Rgba(255, 190, 120, 90), out);
   });
+  w.each<LightProbeComp, Transform>([&](tool::Entity e, LightProbeComp& lp, Transform& t) {
+    const tool::Vec3 p{t.pos[0], t.pos[1], t.pos[2]};
+    const view::Color col = colorFor(e, view::Rgba(90, 215, 255));
+    vm::Pixel sp{};
+    if (proj.point(p, sp)) {
+      out.circleFilled(sp, 6.f, view::Rgba(80, 200, 255, 220));
+      out.circle(sp, 8.f, col, 1.5f);
+    }
+    if (e == ed.selected) circleXZ(proj, p, lp.radius, view::Rgba(90, 215, 255, 110), out);
+  });
   w.each<AudioSource, Transform>([&](tool::Entity e, AudioSource& a, Transform& t) {
     const tool::Vec3 p{t.pos[0], t.pos[1], t.pos[2]};
     const view::Color col = colorFor(e, view::Rgba(110, 210, 140));
@@ -518,6 +528,108 @@ inline void buildPhysics(Editor& ed, const vm::Projection& proj, view::ShapeList
       drawAabb(g.minX, g.minY, g.minZ, g.maxX, g.maxY, g.maxZ, gcol);
     }
   }
+}
+
+// ============================================================================
+// Transformation Camera Gizmo (estilo Unity ViewCube / Axis Orientation Gizmo)
+// Fica no canto superior direito da janela Scene. Clicar em X/-X/Y/-Y/Z/-Z alinha
+// a camera do editor naquele eixo; clicar no rotulo Persp/2D alterna 3D <-> 2D.
+// ============================================================================
+enum class CameraAxisSnap { None, PosX, NegX, PosY, NegY, PosZ, NegZ, Toggle2D };
+
+struct CameraGizmoAxis {
+  CameraAxisSnap snap;
+  tool::Vec3 dir;
+  const char* label;
+  view::Color color;
+  bool positive;
+  vm::Pixel screen;
+  float depth;
+};
+
+inline void computeCameraGizmoAxes(const tool::Camera& cam, sui::Box area,
+                                   vm::Pixel& center, float& radius,
+                                   std::array<CameraGizmoAxis, 6>& axes) {
+  radius = 32.f;
+  center = {area.x + area.w - 58.f, area.y + 56.f};
+  const tool::Vec3 fwd = tool::normalize(cam.target - cam.eye);
+  const tool::Vec3 right = tool::normalize(tool::cross(fwd, cam.up));
+  const tool::Vec3 up = tool::cross(right, fwd);
+  axes = {{
+      {CameraAxisSnap::PosX, { 1.f,  0.f,  0.f}, "X",  view::Rgba(235, 78, 78, 255),  true,  {}, 0.f},
+      {CameraAxisSnap::NegX, {-1.f,  0.f,  0.f}, "-X", view::Rgba(145, 55, 55, 210),  false, {}, 0.f},
+      {CameraAxisSnap::PosY, { 0.f,  1.f,  0.f}, "Y",  view::Rgba(92, 205, 92, 255),  true,  {}, 0.f},
+      {CameraAxisSnap::NegY, { 0.f, -1.f,  0.f}, "-Y", view::Rgba(55, 130, 55, 210),  false, {}, 0.f},
+      {CameraAxisSnap::PosZ, { 0.f,  0.f,  1.f}, "Z",  view::Rgba(78, 145, 245, 255), true,  {}, 0.f},
+      {CameraAxisSnap::NegZ, { 0.f,  0.f, -1.f}, "-Z", view::Rgba(50, 92, 155, 210),  false, {}, 0.f},
+  }};
+  for (auto& a : axes) {
+    const float sx = tool::dot(a.dir, right);
+    const float sy = tool::dot(a.dir, up);
+    a.depth = tool::dot(a.dir, fwd);
+    a.screen = {center.x + sx * radius, center.y - sy * radius};
+  }
+  // Ordena do mais distante para o mais proximo da camera (painter's algorithm).
+  std::sort(axes.begin(), axes.end(), [](const CameraGizmoAxis& a, const CameraGizmoAxis& b) {
+    return a.depth > b.depth;
+  });
+}
+
+// Hit-test do gizmo de camera: devolve qual eixo (ou botao Persp/2D) foi clicado.
+inline CameraAxisSnap hitCameraGizmo(const tool::Camera& cam, sui::Box area, vm::Pixel mouse) {
+  if (area.w < 140.f || area.h < 140.f) return CameraAxisSnap::None;
+  vm::Pixel center{};
+  float radius = 32.f;
+  std::array<CameraGizmoAxis, 6> axes{};
+  computeCameraGizmoAxes(cam, area, center, radius, axes);
+  // Testa do mais proximo para o mais distante (ordem reversa do desenho).
+  for (int i = 5; i >= 0; --i) {
+    const auto& a = axes[static_cast<std::size_t>(i)];
+    const float hitR = a.positive ? 12.f : 10.f;
+    if (std::hypot(mouse.x - a.screen.x, mouse.y - a.screen.y) <= hitR) return a.snap;
+  }
+  // Pilula Persp/2D logo abaixo do circulo.
+  const float pillY = center.y + radius + 14.f;
+  if (mouse.x >= center.x - 24.f && mouse.x <= center.x + 24.f &&
+      mouse.y >= pillY - 9.f && mouse.y <= pillY + 9.f) {
+    return CameraAxisSnap::Toggle2D;
+  }
+  return CameraAxisSnap::None;
+}
+
+// Desenha o gizmo de orientacao de camera (X, Y, Z, -X, -Y, -Z + rotulo Persp/2D) na Scene.
+inline void buildCameraGizmo(const tool::Camera& cam, sui::Box area, bool is2D, vm::Pixel mouse, view::ShapeList& out) {
+  if (area.w < 140.f || area.h < 140.f) return;
+  vm::Pixel center{};
+  float radius = 32.f;
+  std::array<CameraGizmoAxis, 6> axes{};
+  computeCameraGizmoAxes(cam, area, center, radius, axes);
+  const CameraAxisSnap hovered = hitCameraGizmo(cam, area, mouse);
+
+  // Fundo circular sutil para contraste sobre qualquer ceu ou terreno.
+  out.circleFilled(center, radius + 12.f, view::Rgba(18, 22, 30, 155));
+  out.circle(center, radius + 12.f, view::Rgba(110, 125, 150, 95), 1.f);
+
+  // Cubo/pivo central.
+  out.circleFilled(center, 6.f, view::Rgba(180, 190, 205, 220));
+
+  for (const auto& a : axes) {
+    const bool isHover = hovered == a.snap;
+    const float lineW = a.positive ? 2.4f : 1.4f;
+    out.line(center, a.screen, lineW, a.color);
+    const float knobR = a.positive ? (isHover ? 11.5f : 10.f) : (isHover ? 9.5f : 8.f);
+    out.circleFilled(a.screen, knobR, a.color);
+    if (isHover) out.circle(a.screen, knobR + 1.5f, view::Rgba(255, 255, 255, 240), 1.5f);
+    out.textMiddle(a.screen, a.label, a.positive ? 11.f : 9.5f,
+                   a.positive ? view::Rgba(255, 255, 255, 255) : view::Rgba(235, 240, 248, 225), true);
+  }
+
+  // Botao Persp / 2D abaixo do gizmo.
+  const float pillY = center.y + radius + 14.f;
+  const bool pillHover = hovered == CameraAxisSnap::Toggle2D;
+  out.rectFilled({center.x - 24.f, pillY - 9.f}, {center.x + 24.f, pillY + 9.f},
+                 pillHover ? view::Rgba(65, 110, 190, 220) : view::Rgba(22, 27, 36, 185));
+  out.textMiddle({center.x, pillY}, is2D ? "2D" : "Persp", 10.5f, view::Rgba(235, 240, 250, 240), true);
 }
 
 }  // namespace editor::view_overlays

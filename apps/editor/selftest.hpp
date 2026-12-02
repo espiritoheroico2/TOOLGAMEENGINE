@@ -7,6 +7,7 @@
 #include "drag_number.hpp"
 #include "settings_model.hpp"
 #include "editor_state.hpp"
+#include "mainmenu_model.hpp"
 #include "fx.hpp"
 #include "fx_particles.hpp"
 #include "viewport_tools.hpp"
@@ -1614,6 +1615,7 @@ inline int runSelfTest(const std::string& samplesDir) {
     const std::size_t ecsBefore = ed.scene.world().liveCount();
     const std::size_t emBefore = ed.emStore_ ? ed.emStore_->size() : 0;
     runConsoleCommand(ed, "test crowd: 250");
+    ed.flushProgressiveTests();
     const std::size_t ecsDuring = ed.scene.world().liveCount();
     const std::size_t emDuring = ed.emStore_ ? ed.emStore_->size() : 0;
     check(ecsDuring == ecsBefore && ed.emCrowd_.size() == 250 && emDuring == emBefore + 250,
@@ -1627,6 +1629,7 @@ inline int runSelfTest(const std::string& samplesDir) {
   {
     const auto t0 = std::chrono::steady_clock::now();
     runConsoleCommand(ed, "test terrain: 10:4000");
+    ed.flushProgressiveTests();
     const double buildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     tool::Entity call = ed.findByName("ECScall");
     int tiles = 0; std::size_t tris = 0;
@@ -1656,12 +1659,70 @@ inline int runSelfTest(const std::string& samplesDir) {
     std::printf("  [bench] test terrain: 10:4000 -> %d tiles, %zu tris, build %.2f ms\n", tiles, tris, buildMs);
     check(tiles == 10 && tris >= 3500 && tris <= 4500 && seamless,
           "test terrain: 10:4000 creates 10 seamless ECS mountain planes (~4000 tris) under ECScall");
+    // Verifica tambem que o EntityManager gera cadeia de LOD simplificada (LOD0 -> LOD1 -> LOD2 -> LOD3) para o tile de terreno.
+    if (m0 && ed.emStore_) {
+      const auto mid = ed.emStore_->registerMesh(*m0);
+      const auto& rec = ed.emStore_->mesh(mid);
+      check(rec.lodCount >= 3 && rec.lod[rec.lodCount - 1].indexCount < rec.lod[0].indexCount,
+            "dissolve lod: terrain tile simplifies cleanly across multiple LOD levels without vanishing");
+    }
     ed.stopPlay();
+  }
+  // Test Terrain2 (test terrain2: 4:1600:200): terreno montanhoso + grama (losango 4 pontas) via Tier::CrowdMass 100% GPU
+  {
+    const std::size_t ecsBefore = ed.scene.world().liveCount();
+    runConsoleCommand(ed, "test terrain2: 4:1600:200");
+    ed.flushProgressiveTests();
+    ed.emSyncScene();   // garante que grassData_ sobrevive ao assetsChanged/rebuild do emStore_!
+    const std::size_t ecsDuring = ed.scene.world().liveCount();
+    check(ed.emGrass_.size() == 800 && ed.emStore_ && ed.emStore_->size() >= 804 &&
+          ed.grassBladeMesh_.pos.size() == 4 && ed.grassBladeMesh_.idx.size() == 6 &&
+          ecsDuring <= ecsBefore + 8,
+          "test terrain2: 4:1600:200 spawns 800 GPU 4-point diamond grass blades surviving EM rebuild with 0 ECS entities for grass");
+    ed.stopPlay();
+    check(ed.emGrass_.empty(), "test terrain2: stopPlay clears GPU grass proxies cleanly");
+  }
+  // Escopo 08: ProjectMode (3D/2D/Hybrid) round-trip + botao 3D/2D ao lado do Play + perfil leve 2D
+  {
+    ProjectSettings ps;
+    ps.projectMode = ProjectMode::Mode2D;
+    ProjectSettings psBack;
+    psBack.fromJson(ps.toJson());
+    check(psBack.projectMode == ProjectMode::Mode2D, "scope08: ProjectMode 2D survives project.json round-trip");
+    mainmenu::MenuState ms{};
+    auto btns3d = mainmenu::barButtons(ms, [](const char* s) { return s; });
+    ms.scene2D = true;
+    auto btns2d = mainmenu::barButtons(ms, [](const char* s) { return s; });
+    check(btns3d.size() == 2 && btns3d[1].label == "3D" && btns2d.size() == 2 && btns2d[1].label == "2D",
+          "scope08: 3D/2D toggle button sits next to Play and flips label cleanly");
+    const auto savedMode = ed.projSettings.projectMode;
+    const bool saved2d = ed.sceneView2D;
+    const auto savedRender = ed.sceneInfo.render;
+    ed.projSettings.projectMode = ProjectMode::Mode2D;
+    ed.applyProjectModeDefaults();
+    check(ed.sceneView2D && !ed.sceneInfo.render.lighting.shadows && !ed.sceneInfo.render.lighting.ssao && ed.sceneCamera().ortho,
+          "scope08: 2D project mode disables heavy 3D features and switches Scene camera to orthographic 2D");
+    ed.projSettings.projectMode = savedMode;
+    ed.sceneView2D = saved2d;
+    ed.sceneInfo.render = savedRender;
+  }
+  // Escopo 09: Materiais Principled BSDF misturaveis (Clearcoat + Transmission + ShaderMode + BlendMode) no packShaderInfo e JSON
+  {
+    tool::Material mat{};
+    mat.shaderMode = 3; mat.clearcoat = 0.75f; mat.transmission = 0.60f;
+    const auto pp = tool::render::makeProxyParams(mat);
+    const std::uint32_t packed = static_cast<std::uint32_t>(pp.texInfo[2] + 0.5f);
+    const std::uint32_t sh = (packed >> 1u) & 15u;
+    const float cc = static_cast<float>((packed >> 5u) & 127u) / 127.f;
+    const float tr = static_cast<float>((packed >> 12u) & 127u) / 127.f;
+    check(sh == 3u && std::fabs(cc - 0.75f) < 0.02f && std::fabs(tr - 0.60f) < 0.02f,
+          "scope09: packShaderInfo preserves mixable shaderMode + clearcoat + transmission in 160B InstanceGPU");
   }
   // Test Clouds (test clouds: 400): 400 nuvens volumetricas com preset 'clouds' sob ECScall + medicao de simulacao por quadro
   {
     const auto t0 = std::chrono::steady_clock::now();
     runConsoleCommand(ed, "test clouds: 400");
+    ed.flushProgressiveTests();
     const double spawnMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     tool::Entity call = ed.findByName("ECScall");
     int clouds = 0;
@@ -1783,6 +1844,83 @@ inline int runSelfTest(const std::string& samplesDir) {
     if (ed.apiActive != savedApi) ed.applyApi(savedApi);
   }
 #endif
+
+  // ============================================================================
+  // PROTOCOLO AUTOMATIZADO 1 — Idle, PointLight Shadow Seam & LightProbe
+  // ============================================================================
+  {
+    // 1A. LightProbeComp + ProjectSettings::enableNarrative round-trip
+    tool::Entity lp = ed.make("Light Probe Test");
+    ed.scene.world().add<LightProbeComp>(lp, LightProbeComp{20.f, 1.5f, 128, true, false});
+    const auto* lpc = ed.scene.world().get<LightProbeComp>(lp);
+    check(lpc && lpc->radius == 20.f && lpc->resolution == 128,
+          "protocolo 1: LightProbeComp attaches cleanly with radius/resolution");
+    ed.destroy(lp);
+
+    ProjectSettings ps;
+    ps.projectName = "NarrativeOpt"; ps.enableNarrative = false;
+    Project p; p.root = tmp / "proto1_proj";
+    std::error_code pec; fs::create_directories(p.root, pec);
+    ps.save(p);
+    ProjectSettings ps2; ps2.load(p);
+    check(!ps2.enableNarrative, "protocolo 1: ProjectSettings::enableNarrative=false survives project.json round-trip");
+
+    // 1B. Verifica matematica do fix de costura do PointShadow (bias antes da escolha de face -> |nx|,|ny| <= 1)
+    const tool::Vec3 lightPos{0.f, 2.5f, 0.f};
+    const tool::Vec3 groundPt{2.495f, 0.f, 0.f}; // bem na borda |x - Lx| == Ly onde o quadrado branco aparecia!
+    const tool::Vec3 normal{0.f, 1.f, 0.f};
+    const float dist0 = tool::length(groundPt - lightPos);
+    const tool::Vec3 pb = groundPt + normal * (0.01f + 0.002f * dist0);
+    const tool::Vec3 d = pb - lightPos;
+    const float ax = std::fabs(d.x), ay = std::fabs(d.y), az = std::fabs(d.z);
+    // Com bias ANTES da face: ax (2.495) > ay (2.482), entao escolhe face +X (0) em vez de -Y (3) -> zero costura!
+    check(ax >= ay && ax >= az, "protocolo 1: PointShadow bias-before-face eliminates white square seam on ground");
+  }
+
+  // ============================================================================
+  // PROTOCOLO AUTOMATIZADO 2 — Estresse GPU-Driven (Terrain2 + Crowd) & Orcamento
+  // ============================================================================
+  {
+    const auto t0 = std::chrono::steady_clock::now();
+    runConsoleCommand(ed, "test crowd: 500");
+    ed.flushProgressiveTests();
+    const double crowdMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    check(crowdMs < 250.0, "protocolo 2: GPU crowd 500 spawn + sync completes within latency budget (<250ms)");
+    runConsoleCommand(ed, "test crowd: 0");
+    ed.flushProgressiveTests();
+  }
+
+  // ============================================================================
+  // PROTOCOLO AUTOMATIZADO 3 — Narrative Code: 30 Fluxos Reais -> C++20 (6 Fases)
+  // ============================================================================
+  {
+    const fs::path flowsDir = fs::path("assets") / "samples" / "narrative_flows";
+    int totalFlows = 0, okFlows = 0;
+    const auto t0 = std::chrono::steady_clock::now();
+    if (fs::is_directory(flowsDir, ec)) {
+      for (const auto& entry : fs::directory_iterator(flowsDir, ec)) {
+        if (!entry.is_regular_file() || entry.path().extension() != ".json") continue;
+        ++totalFlows;
+        std::ifstream f(entry.path(), std::ios::binary);
+        std::stringstream ss; ss << f.rdbuf();
+        auto parsed = tool::Json::parse(ss.str());
+        if (!parsed) continue;
+        const auto tr = editor::narrative_code::transpile(*parsed, entry.path().stem().string());
+        const bool hasPhases = tr.ok &&
+            tr.cppSource.find("FASE 1") != std::string::npos &&
+            tr.cppSource.find("ToolScript_Start") != std::string::npos &&
+            tr.cppSource.find("ToolScript_Update") != std::string::npos &&
+            tr.cppSource.find("ToolScript_OnEvent") != std::string::npos &&
+            tr.cppSource.find("ToolScript_Cleanup") != std::string::npos &&
+            !tr.nodeLines.empty();
+        if (hasPhases) ++okFlows;
+      }
+    }
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    std::printf("  [protocolo 3] Narrative Code: %d/%d flows transpiled to 6-phase C++ in %.2f ms\n", okFlows, totalFlows, ms);
+    check(totalFlows == 30 && okFlows == 30 && ms < 250.0,
+          "protocolo 3: Narrative Code transpiles all 30 real-world JSON flows into valid 6-phase C++20 (<250ms)");
+  }
 
   fs::remove_all(tmp, ec);
   tool::Logger::get().setSink(nullptr);

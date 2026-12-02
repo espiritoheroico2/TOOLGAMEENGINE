@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "name": "29_sequencia_tutorial",
+  "variables": {
+    "step": {
+      "type": "number",
+      "value": 1
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "u1",
+      "type": "ui",
+      "element": "TutorialHUD",
+      "text": "Use WASD para andar",
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "in1",
+      "type": "input",
+      "key": "W",
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "set1",
+      "type": "set",
+      "var": "step",
+      "value": 2,
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "u2",
+      "type": "ui",
+      "element": "TutorialHUD",
+      "text": "Agora pressione Espaco para pular!",
+      "x": 60,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "s1",
+      "to": "u1"
+    },
+    {
+      "from": "in1",
+      "to": "set1"
+    },
+    {
+      "from": "set1",
+      "to": "u2"
+    }
+  ]
+}

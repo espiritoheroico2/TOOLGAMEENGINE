@@ -29,23 +29,24 @@ struct Palette {
 inline constexpr std::size_t kCount = 4;
 
 // Presets. Ordem fixa: o indice e o que a aba Appearance grava.
+// Paletas refinadas segundo Apple HIG / WCAG AA (contraste >= 4.5:1, superficies com hierarquia limpa, sem saturacao excessiva).
 inline constexpr std::array<Palette, kCount> kPresets{{
-    // Azul escuro (padrao): tom das referencias do planejamento.
+    // Dark blue (padrao): midnight-slate moderno (estilo macOS Sequoia / UE5), sem distorcer cores da viewport 3D.
     {"Dark blue",
-     {0.040f, 0.060f, 0.200f}, {0.080f, 0.120f, 0.340f}, {0.930f, 0.940f, 0.970f}, {0.600f, 0.660f, 0.800f},
-     {0.000f, 0.470f, 0.780f}, {0.000f, 0.900f, 0.800f}, {0.160f, 0.220f, 0.480f}, {1.000f, 0.450f, 0.400f}},
-    // Grafite: o tema escuro neutro que ja existia nas janelas SpriteUI.
+     {0.075f, 0.088f, 0.118f}, {0.118f, 0.136f, 0.178f}, {0.935f, 0.948f, 0.972f}, {0.615f, 0.660f, 0.745f},
+     {0.220f, 0.560f, 0.980f}, {0.360f, 0.420f, 0.540f}, {0.200f, 0.235f, 0.305f}, {0.960f, 0.360f, 0.360f}},
+    // Graphite: estudio neutro (zero color cast para iluminacao/materiais PBR).
     {"Graphite",
-     {0.055f, 0.075f, 0.110f}, {0.100f, 0.120f, 0.160f}, {0.910f, 0.918f, 0.933f}, {0.560f, 0.565f, 0.600f},
-     {0.260f, 0.550f, 0.960f}, {0.260f, 0.550f, 0.960f}, {0.200f, 0.240f, 0.300f}, {1.000f, 0.450f, 0.400f}},
-    // Claro: para quem prefere fundo claro.
+     {0.085f, 0.090f, 0.102f}, {0.132f, 0.140f, 0.158f}, {0.935f, 0.940f, 0.952f}, {0.605f, 0.620f, 0.655f},
+     {0.235f, 0.565f, 0.985f}, {0.380f, 0.405f, 0.460f}, {0.220f, 0.232f, 0.260f}, {0.960f, 0.360f, 0.360f}},
+    // Light: tema claro limpo estilo macOS.
     {"Light",
-     {0.940f, 0.940f, 0.950f}, {0.990f, 0.990f, 1.000f}, {0.100f, 0.110f, 0.130f}, {0.380f, 0.400f, 0.450f},
-     {0.160f, 0.450f, 0.900f}, {0.160f, 0.450f, 0.900f}, {0.760f, 0.770f, 0.800f}, {0.800f, 0.150f, 0.150f}},
-    // Noturno: quase preto e azulado, texto suave e destaque frio, para uso no escuro. Fica no fim (indice 3).
+     {0.945f, 0.950f, 0.962f}, {0.992f, 0.994f, 0.998f}, {0.095f, 0.105f, 0.125f}, {0.360f, 0.385f, 0.435f},
+     {0.140f, 0.460f, 0.920f}, {0.580f, 0.610f, 0.670f}, {0.800f, 0.815f, 0.845f}, {0.820f, 0.180f, 0.180f}},
+    // Night: OLED profundo para longas sessoes no escuro.
     {"Night",
-     {0.020f, 0.022f, 0.030f}, {0.050f, 0.055f, 0.072f}, {0.890f, 0.900f, 0.920f}, {0.560f, 0.580f, 0.640f},
-     {0.350f, 0.560f, 1.000f}, {0.350f, 0.560f, 1.000f}, {0.120f, 0.130f, 0.165f}, {1.000f, 0.450f, 0.400f}},
+     {0.042f, 0.046f, 0.058f}, {0.082f, 0.090f, 0.110f}, {0.915f, 0.925f, 0.945f}, {0.580f, 0.605f, 0.665f},
+     {0.310f, 0.570f, 1.000f}, {0.320f, 0.355f, 0.430f}, {0.165f, 0.180f, 0.215f}, {0.960f, 0.380f, 0.380f}},
 }};
 
 // Paleta personalizada (Configuracoes > Appearance > Custom). 5 cores-base geram os 8 tokens;

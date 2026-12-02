@@ -51,7 +51,7 @@ inline Backend chooseBackend(Platform p, const std::vector<Backend>& available, 
 
 // Formatos de textura do RHI: cor (RGBA/BGRA), ponto flutuante e profundidade.
 // None = sem attachment de profundidade (PSO de passes so de cor, como o HiZ): sem isso o Diligent avisa que o DSV nao confere.
-enum class Format : u8 { RGBA8, RGBA8_SRGB, BGRA8, RGBA16F, R32F, D32F, D24S8, None };
+enum class Format : u8 { RGBA8, RGBA8_SRGB, BGRA8, RGBA16F, R32F, D32F, D24S8, BC1_UNORM, BC4_UNORM, None };
 // Descarte de faces: None, Back (padrao) ou Front.
 enum class CullMode : u8 { None, Back, Front };
 // Uso de um buffer: vertices, indices, uniform (cbuffer) ou storage (StructuredBuffer).
@@ -68,7 +68,8 @@ enum class ShaderStage : u8 { Vertex, Pixel, Compute };
 struct BufferDesc { size_t size = 0; BufferUsage usage = BufferUsage::Vertex; bool dynamic = false; u32 elementStride = 0; bool vertexBuffer = false; };
 // Descricao de uma textura 2D: dimensoes, niveis de mip, formato e se e alvo de renderizacao.
 // `storage` = a textura tambem pode ser escrita como UAV/imagem de armazenamento (ex.: saida de um upscaler externo como o FSR 4).
-struct TextureDesc { u32 width = 1, height = 1, mips = 1; Format format = Format::RGBA8; bool renderTarget = false; bool storage = false; };
+// `isCube` = TextureCube de 6 faces (+X,-X,+Y,-Y,+Z,-Z) para IBL / mapas de reflexo / skybox.
+struct TextureDesc { u32 width = 1, height = 1, mips = 1; Format format = Format::RGBA8; bool renderTarget = false; bool storage = false; bool isCube = false; };
 // `source` = HLSL (backends reais compilam para SPIR-V/GLSL/DXIL); `bytecode` = binario ja compilado (opcional).
 enum class ShaderLang : u8 { HLSL, GLSL };
 // Descricao de um shader: codigo HLSL/GLSL (ou bytecode), estagio e nome da funcao de entrada.
@@ -208,6 +209,9 @@ public:
   // devem ser as dimensoes da textura (outra dimensao e recusada com erro). Para texturas que mudam todo quadro (a UI do
   // editor sobe as vistas Scene/Game e os atlas por aqui). Padrao: no-op (Null).
   virtual void updateTexture(TextureId, const void* /*rgba*/, u32 /*w*/, u32 /*h*/) {}
+  // Atualiza uma face (0..5) e nivel de mip especificos de uma TextureCube (ou slice 0 de 2D).
+  // Usado por mapas de reflexo IBL / PMREM (LightPrism::BuildPrefilteredEnv) e skyboxes.
+  virtual void updateTextureFace(TextureId, u32 /*face*/, u32 /*mip*/, const void* /*data*/, u32 /*w*/, u32 /*h*/, u32 /*bytesPerPixel*/ = 4) {}
   // Escreve `size` bytes de data no inicio do buffer. size nao pode passar do tamanho do buffer.
   virtual void updateBuffer(BufferId b, const void* data, size_t size) = 0;
   // Escreve `size` bytes de data a partir do byte `offset` do buffer e preserva o resto do conteudo.

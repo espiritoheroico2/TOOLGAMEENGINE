@@ -4,6 +4,7 @@
 #pragma once
 #include "tool/assets/fbx.hpp"
 #include "tool/assets/gltf.hpp"
+#include "tool/assets/obj.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -15,7 +16,7 @@ namespace tool::assets {
 inline bool isModelExtension(const std::string& path) {
   std::string e = std::filesystem::path(path).extension().string();
   std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return e == ".glb" || e == ".gltf" || e == ".fbx";
+  return e == ".glb" || e == ".gltf" || e == ".fbx" || e == ".obj";
 }
 
 // Importa um modelo ja carregado em memoria, escolhendo o parser pelo conteudo (magic bytes).
@@ -29,7 +30,8 @@ inline ImportResult importModelMemory(const std::vector<u8>& bytes, const std::s
     if (c == '{') return importGltf(bytes, baseDir, opt);
     break;
   }
-  return failure("formato de modelo nao reconhecido (suportados: .glb, .gltf, .fbx binario)");
+  if (looksLikeObj(bytes)) return importObj(bytes, baseDir, opt);
+  return failure("formato de modelo nao reconhecido (suportados: .glb, .gltf, .fbx binario, .obj)");
 }
 
 // Le o arquivo do disco (respeitando ImportLimits::maxFileBytes) e importa. Erros voltam em ImportResult::error.

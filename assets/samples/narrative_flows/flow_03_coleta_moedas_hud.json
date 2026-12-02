@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "name": "03_coleta_moedas_hud",
+  "variables": {
+    "coins": {
+      "type": "number",
+      "value": 0
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "col1",
+      "type": "collision",
+      "event": "OnCoinPickup",
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "add1",
+      "type": "add",
+      "var": "coins",
+      "value": 1,
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "des1",
+      "type": "destroy",
+      "object": "Coin",
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "p1",
+      "type": "particle",
+      "preset": "spark",
+      "x": 60,
+      "y": 200
+    },
+    {
+      "id": "u1",
+      "type": "ui",
+      "element": "ScoreText",
+      "text": "Moeda coletada!",
+      "x": 280,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "col1",
+      "to": "add1"
+    },
+    {
+      "from": "add1",
+      "to": "des1"
+    },
+    {
+      "from": "des1",
+      "to": "p1"
+    },
+    {
+      "from": "p1",
+      "to": "u1"
+    }
+  ]
+}

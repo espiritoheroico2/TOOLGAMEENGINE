@@ -9,12 +9,13 @@
 #define LP_PROBE_GRID_HLSLI
 
 struct ProbeData { float4 irr[9]; float m1[16]; float m2[16]; };   // irr.w livre
-cbuffer ProbeGridCB : register(b8)
+// Registradores realocados para evitar colisao com LightGrid (t8) e respeitar limite de 8 UBOs no Vulkan (b0..b7).
+cbuffer ProbeGridCB : register(b7)
 {
     float3 probeOrigin; float probeSpacing;
     uint3 probeDim; uint probePad;
 };
-StructuredBuffer<ProbeData> g_Probes : register(t8);
+StructuredBuffer<ProbeData> g_Probes : register(t19);
 
 float3 ProbeEvalSh(ProbeData p, float3 n)
 {

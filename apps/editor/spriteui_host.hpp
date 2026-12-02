@@ -64,21 +64,21 @@ class SpriteUiSdlRenderer {
   void attachGpu(UiGpuSink* sink) {
     destroy();   // texturas SDL (se havia renderer) saem; as copias em CPU ficam
     gpu_ = sink;
-    cacheValid_ = false;
+    invalidateCache();
     if (!gpu_) return;
     if (glyphW_ > 0) gpu_->setSlice(1u, glyphW_, glyphH_, glyphRgba_.data(), true);
     if (iconsW_ > 0) gpu_->setSlice(kIconSlice, iconsW_, iconsH_, iconsRgba_.data(), true);
     if (!materialsRgba_.empty()) gpu_->setSlice(kMaterialSlice, kMaterialCols * kMaterialCell, kMaterialCols * kMaterialCell, materialsRgba_.data(), true);
     // texto por tamanho e vistas: recriados sob demanda / religados pelos paineis a cada quadro
   }
-  void detachGpu() { gpu_ = nullptr; cacheValid_ = false; }
+  void detachGpu() { gpu_ = nullptr; invalidateCache(); }
   [[nodiscard]] UiGpuSink* gpu() const { return gpu_; }
 
   // Sobe o atlas de glifos como textura RGBA (cor branca, alfa = cobertura).
   bool uploadAtlas(SDL_Renderer* renderer, const ST::TruetypeAtlas& atlas) {
     if (atlas_) SDL_DestroyTexture(atlas_);   // so o de glifos: o atlas de icones (uploadIcons) fica
     atlas_ = nullptr;
-    cacheValid_ = false;   // o conteudo do atlas mudou sem mudar o pacote: a imagem em cache nao serve mais
+    invalidateCache();   // o conteudo do atlas mudou sem mudar o pacote: as imagens em cache nao servem mais
     glyphW_ = glyphH_ = 0;
     glyphRgba_.clear();
     if (atlas.IsValid()) {
@@ -95,14 +95,14 @@ class SpriteUiSdlRenderer {
   // Conjunto de atlas por tamanho: as texturas sobem sob demanda, uma por slice de texto.
   void setTextSet(const TextAtlasSet* set) {
     textSet_ = set;
-    cacheValid_ = false;   // outro conjunto de fontes: a imagem em cache nao vale mais
+    invalidateCache();   // outro conjunto de fontes: as imagens em cache nao valem mais
   }
 
   // Sobe o atlas de icones (RGBA, ja com alfa) como segunda textura, usada pelo textureSlice kIconSlice.
   bool uploadIcons(SDL_Renderer* renderer, int width, int height, const std::uint8_t* rgba) {
     if (icons_) SDL_DestroyTexture(icons_);
     icons_ = nullptr;
-    cacheValid_ = false;   // icones novos: a imagem em cache precisa ser refeita
+    invalidateCache();   // icones novos: as imagens em cache precisam ser refeitas
     iconsW_ = iconsH_ = 0;
     iconsRgba_.clear();
     if (width <= 0 || height <= 0 || !rgba) return false;
@@ -142,39 +142,72 @@ class SpriteUiSdlRenderer {
     else views_[slot] = image.sdl;
   }
 
-  // Desenho com cache por painel: se o pacote e identico ao do quadro anterior (e a janela nao mudou de tamanho),
-  // a imagem ja pronta numa textura-alvo e so copiada para a tela, sem gerar vertices nem chamar SDL_RenderGeometry.
-  // Pacotes que leem texturas que mudam sem mudar o pacote (miniaturas de material e vistas Scene/Jogo) nao usam o
-  // cache: caem em drawDirect todo quadro. A ordem de desenho entre paineis nao muda: cada um copia no seu turno.
+  // Desenho com cache LRU por painel (ate kMaxCacheSlots paineis simultaneos, cada um com textura do tamanho exato
+  // da propria caixa em vez da tela inteira 1920x1080).
+  // [AI-PARAM] kMaxCacheSlots = 24 cobre todas as janelas do editor + barras + dock sem thrashing.
+  // Se o pacote e identico ao guardado no cache, apenas copia a textura pronta (0 tessellacao CPU, 0 troca de render target).
+  // Pacotes com textura viva (Scene, Game, miniaturas de material) desenham direto sem invalidar o cache dos outros paineis.
   bool draw(SDL_Renderer* renderer, const SR::FramePacket& packet) {
     if (gpu_) return drawGpu(packet);   // GPU: sem cache por painel (o custo e so gravar vertices; ver docs/planos/38, etapa 3e)
     if (!renderer) return false;
+    if (packet.batches.empty() || packet.instances.empty()) return true;
     if (usesLiveTexture(packet)) {
-      cacheValid_ = false;
       return drawDirect(renderer, packet);
     }
-    int w = 0, h = 0;
-    if (!SDL_GetRenderOutputSize(renderer, &w, &h) || w <= 0 || h <= 0) return drawDirect(renderer, packet);
-    const std::uint64_t key = hashPacket(packet, static_cast<std::uint64_t>(w) << 32 | static_cast<std::uint64_t>(h));
-    if (!cacheValid_ || key != cacheKey_ || !cacheTex_ || w != cacheW_ || h != cacheH_) {
-      if (!ensureCacheTexture(renderer, w, h)) return drawDirect(renderer, packet);
-      SDL_Texture* previous = SDL_GetRenderTarget(renderer);
-      SDL_SetRenderTarget(renderer, cacheTex_);
-      SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
-      SDL_RenderClear(renderer);
-      const bool ok = drawDirect(renderer, packet);   // desenho real, no alvo (nao na tela)
-      SDL_SetRenderTarget(renderer, previous);
-      cacheValid_ = ok;
-      cacheKey_ = key;
-      if (!ok) return false;
-      ++cacheMisses_;
-    } else {
-      ++cacheHits_;
+    int outW = 0, outH = 0;
+    if (!SDL_GetRenderOutputSize(renderer, &outW, &outH) || outW <= 0 || outH <= 0) return drawDirect(renderer, packet);
+    const std::uint64_t packetKey = hashPacket(packet, (static_cast<std::uint64_t>(outW) << 32) | static_cast<std::uint64_t>(outH));
+
+    // 1. Procura acerto exato no cache LRU (todos os paineis parados acertam aqui sem redesenhar nada).
+    for (CacheSlot& slot : cacheSlots_) {
+      if (slot.valid && slot.key == packetKey && slot.tex) {
+        slot.lastUsed = ++cacheUseTick_;
+        ++cacheHits_;
+        activeClipIndex_ = SR::NoClipIndex;
+        SDL_SetRenderClipRect(renderer, nullptr);
+        const SDL_FRect dst{static_cast<float>(slot.x), static_cast<float>(slot.y),
+                            static_cast<float>(slot.w), static_cast<float>(slot.h)};
+        return SDL_RenderTexture(renderer, slot.tex, nullptr, &dst);
+      }
     }
-    // Copia para a tela. A textura guarda cor ja multiplicada pelo alfa (ver ensureCacheTexture): mistura premultiplicada.
+
+    // 2. Erro de cache: calcula a caixa minima (tight bounding box) do painel para nao limpar/copiar a tela inteira.
+    int bx = 0, by = 0, bw = 0, bh = 0;
+    if (!computePacketBounds(packet, outW, outH, bx, by, bw, bh)) return true;
+
+    // Escolhe slot: primeiro um livre, depois um com mesma posicao/tamanho (mesmo painel que mudou), senao o LRU mais antigo.
+    CacheSlot* chosen = nullptr;
+    for (CacheSlot& slot : cacheSlots_) {
+      if (!slot.valid) { chosen = &slot; break; }
+      if (slot.x == bx && slot.y == by && slot.w == bw && slot.h == bh) { chosen = &slot; break; }
+    }
+    if (!chosen) {
+      chosen = &cacheSlots_[0];
+      for (CacheSlot& slot : cacheSlots_) {
+        if (slot.lastUsed < chosen->lastUsed) chosen = &slot;
+      }
+    }
+
+    if (!ensureSlotTexture(renderer, *chosen, bw, bh)) return drawDirect(renderer, packet);
+    SDL_Texture* previousTarget = SDL_GetRenderTarget(renderer);
+    SDL_SetRenderTarget(renderer, chosen->tex);
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
+    SDL_RenderClear(renderer);
+    const bool ok = drawDirectOffset(renderer, packet, -static_cast<float>(bx), -static_cast<float>(by));
+    SDL_SetRenderTarget(renderer, previousTarget);
+    chosen->valid = ok;
+    chosen->key = packetKey;
+    chosen->x = bx;
+    chosen->y = by;
+    chosen->lastUsed = ++cacheUseTick_;
+    if (!ok) return false;
+    ++cacheMisses_;
+
     activeClipIndex_ = SR::NoClipIndex;
     SDL_SetRenderClipRect(renderer, nullptr);
-    return SDL_RenderTexture(renderer, cacheTex_, nullptr, nullptr);
+    const SDL_FRect dst{static_cast<float>(bx), static_cast<float>(by),
+                        static_cast<float>(bw), static_cast<float>(bh)};
+    return SDL_RenderTexture(renderer, chosen->tex, nullptr, &dst);
   }
 
   // Contadores do cache (acertos e erros por quadro de painel): usados nos testes e para medir o ganho.
@@ -183,11 +216,15 @@ class SpriteUiSdlRenderer {
 
   // Desenho direto (sem cache): gera os vertices do pacote e envia lote por lote para o renderizador atual.
   bool drawDirect(SDL_Renderer* renderer, const SR::FramePacket& packet) {
+    return drawDirectOffset(renderer, packet, 0.f, 0.f);
+  }
+
+  bool drawDirectOffset(SDL_Renderer* renderer, const SR::FramePacket& packet, float offsetX, float offsetY) {
     if (gpu_) return drawGpu(packet);
     if (!renderer) return false;
     activeClipIndex_ = SR::NoClipIndex;
     for (const auto& batch : packet.batches) {
-      if (!setClip(renderer, packet, batch.clipIndex)) return false;
+      if (!setClip(renderer, packet, batch.clipIndex, offsetX, offsetY)) return false;
       vertices_.clear();
       indices_.clear();
       std::size_t vertexReserve = 0;
@@ -212,11 +249,11 @@ class SpriteUiSdlRenderer {
         const SDL_FColor color = sdlColor(inst);
         const bool textured = batch.textureSlice != SR::WhiteTextureSlice;
         if (isRounded(inst)) {
-          appendRoundedFan(inst, color, textured);
+          appendRoundedFan(inst, color, textured, offsetX, offsetY);
           continue;
         }
-        const SDL_FPoint p[4] = {transform(inst, 0.f, 0.f), transform(inst, 1.f, 0.f),
-                                 transform(inst, 1.f, 1.f), transform(inst, 0.f, 1.f)};
+        const SDL_FPoint p[4] = {transform(inst, 0.f, 0.f, offsetX, offsetY), transform(inst, 1.f, 0.f, offsetX, offsetY),
+                                 transform(inst, 1.f, 1.f, offsetX, offsetY), transform(inst, 0.f, 1.f, offsetX, offsetY)};
         const SDL_FPoint uv[4] = {uvAt(inst, 0.f, 0.f, textured), uvAt(inst, 1.f, 0.f, textured),
                                   uvAt(inst, 1.f, 1.f, textured), uvAt(inst, 0.f, 1.f, textured)};
         const int base = static_cast<int>(vertices_.size());
@@ -247,9 +284,10 @@ class SpriteUiSdlRenderer {
 
   // Libera as texturas SDL (as copias em CPU de glifos, icones e miniaturas ficam: ver attachGpu).
   void destroy() {
-    if (cacheTex_) SDL_DestroyTexture(cacheTex_);
-    cacheTex_ = nullptr;
-    cacheValid_ = false;
+    for (CacheSlot& slot : cacheSlots_) {
+      if (slot.tex) SDL_DestroyTexture(slot.tex);
+      slot = CacheSlot{};
+    }
     if (atlas_) SDL_DestroyTexture(atlas_);
     if (icons_) SDL_DestroyTexture(icons_);
     if (materials_) SDL_DestroyTexture(materials_);
@@ -264,6 +302,15 @@ class SpriteUiSdlRenderer {
   }
 
  private:
+  static constexpr std::size_t kMaxCacheSlots = 24;
+  struct CacheSlot {
+    SDL_Texture* tex = nullptr;
+    int x = 0, y = 0, w = 0, h = 0;
+    std::uint64_t key = 0;
+    std::uint64_t lastUsed = 0;
+    bool valid = false;
+  };
+
   // true se o pacote usa uma textura cujo conteudo muda sem mudar o pacote (miniatura de material ou vista de cena/jogo).
   static bool usesLiveTexture(const SR::FramePacket& packet) {
     for (const auto& batch : packet.batches) {
@@ -293,18 +340,50 @@ class SpriteUiSdlRenderer {
     return h;
   }
 
-  // Textura-alvo do cache, com o tamanho da saida. Mistura premultiplicada ao copiar para a tela: o desenho no alvo
-  // usa BLEND (cor*alfa somada ao destino), e isso produz cor ja premultiplicada.
-  bool ensureCacheTexture(SDL_Renderer* renderer, int w, int h) {
-    if (cacheTex_ && w == cacheW_ && h == cacheH_) return true;
-    if (cacheTex_) SDL_DestroyTexture(cacheTex_);
-    cacheTex_ = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, w, h);
-    cacheW_ = cacheH_ = 0;
-    cacheValid_ = false;
-    if (!cacheTex_) return false;
-    SDL_SetTextureBlendMode(cacheTex_, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
-    cacheW_ = w;
-    cacheH_ = h;
+  void invalidateCache() {
+    for (CacheSlot& slot : cacheSlots_) slot.valid = false;
+  }
+
+  // Calcula a caixa envolvente minima (em pixels da janela) de todas as instancias visiveis do pacote.
+  static bool computePacketBounds(const SR::FramePacket& packet, int outW, int outH, int& bx, int& by, int& bw, int& bh) {
+    float minX = static_cast<float>(outW), minY = static_cast<float>(outH);
+    float maxX = 0.f, maxY = 0.f;
+    bool any = false;
+    for (const auto& inst : packet.instances) {
+      if (inst.tint[3] <= 0.f) continue;
+      for (int c = 0; c < 4; ++c) {
+        const float u = (c == 1 || c == 2) ? 1.f : 0.f;
+        const float v = (c >= 2) ? 1.f : 0.f;
+        const SDL_FPoint pt = transform(inst, u, v, 0.f, 0.f);
+        minX = std::min(minX, pt.x);
+        minY = std::min(minY, pt.y);
+        maxX = std::max(maxX, pt.x);
+        maxY = std::max(maxY, pt.y);
+        any = true;
+      }
+    }
+    if (!any) return false;
+    // Margem de 2 px para bordas arredondadas / antialiasing.
+    const int x0 = std::clamp(static_cast<int>(std::floor(minX)) - 2, 0, outW);
+    const int y0 = std::clamp(static_cast<int>(std::floor(minY)) - 2, 0, outH);
+    const int x1 = std::clamp(static_cast<int>(std::ceil(maxX)) + 2, 0, outW);
+    const int y1 = std::clamp(static_cast<int>(std::ceil(maxY)) + 2, 0, outH);
+    if (x1 <= x0 || y1 <= y0) return false;
+    bx = x0; by = y0; bw = x1 - x0; bh = y1 - y0;
+    return true;
+  }
+
+  // Textura-alvo de um slot de cache, exatamente do tamanho do painel. Mistura premultiplicada ao copiar para a tela.
+  bool ensureSlotTexture(SDL_Renderer* renderer, CacheSlot& slot, int w, int h) {
+    if (slot.tex && w == slot.w && h == slot.h) return true;
+    if (slot.tex) SDL_DestroyTexture(slot.tex);
+    slot.tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, w, h);
+    slot.w = slot.h = 0;
+    slot.valid = false;
+    if (!slot.tex) return false;
+    SDL_SetTextureBlendMode(slot.tex, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
+    slot.w = w;
+    slot.h = h;
     return true;
   }
 
@@ -399,15 +478,15 @@ class SpriteUiSdlRenderer {
     return atlas_;
   }
 
-  bool setClip(SDL_Renderer* renderer, const SR::FramePacket& packet, std::uint32_t clipIndex) {
+  bool setClip(SDL_Renderer* renderer, const SR::FramePacket& packet, std::uint32_t clipIndex, float offsetX = 0.f, float offsetY = 0.f) {
     if (clipIndex == activeClipIndex_) return true;
     activeClipIndex_ = clipIndex;
     if (clipIndex == SR::NoClipIndex || clipIndex >= packet.clipRects.size()) return SDL_SetRenderClipRect(renderer, nullptr);
     const auto& clip = packet.clipRects[clipIndex];
-    const int left = static_cast<int>(std::floor(clip.minX));
-    const int top = static_cast<int>(std::floor(clip.minY));
-    const int right = static_cast<int>(std::ceil(clip.maxX));
-    const int bottom = static_cast<int>(std::ceil(clip.maxY));
+    const int left = static_cast<int>(std::floor(clip.minX + offsetX));
+    const int top = static_cast<int>(std::floor(clip.minY + offsetY));
+    const int right = static_cast<int>(std::ceil(clip.maxX + offsetX));
+    const int bottom = static_cast<int>(std::ceil(clip.maxY + offsetY));
     const SDL_Rect rect{left, top, std::max(0, right - left), std::max(0, bottom - top)};
     return SDL_SetRenderClipRect(renderer, &rect);
   }
@@ -419,7 +498,7 @@ class SpriteUiSdlRenderer {
     return (inst.resourceIds[3] & SR::FlagRoundedPanel) != 0u && inst.transformRow1[3] > 0.f;
   }
 
-  void appendRoundedFan(const SR::SpriteInstanceGPU& inst, SDL_FColor color, bool textured) {
+  void appendRoundedFan(const SR::SpriteInstanceGPU& inst, SDL_FColor color, bool textured, float offsetX = 0.f, float offsetY = 0.f) {
     const float width = std::hypot(inst.transformRow0[0], inst.transformRow1[0]);
     const float height = std::hypot(inst.transformRow0[1], inst.transformRow1[1]);
     if (!(width > 0.f) || !(height > 0.f)) return;
@@ -438,7 +517,7 @@ class SpriteUiSdlRenderer {
     };
     const int base = static_cast<int>(vertices_.size());
     const auto addVertex = [&](float u, float v) {
-      vertices_.push_back({transform(inst, u, v), color, uvAt(inst, u, v, textured)});
+      vertices_.push_back({transform(inst, u, v, offsetX, offsetY), color, uvAt(inst, u, v, textured)});
     };
     addVertex(0.5f, 0.5f);
     static const auto arc = [] {
@@ -466,11 +545,11 @@ class SpriteUiSdlRenderer {
     }
   }
 
-  static SDL_FPoint transform(const SR::SpriteInstanceGPU& inst, float u, float v) {
+  static SDL_FPoint transform(const SR::SpriteInstanceGPU& inst, float u, float v, float offsetX = 0.f, float offsetY = 0.f) {
     // Retangulo local [0,1]^2 -> tela: linha 0 = (m00, m01, tx), linha 1 = (m10, m11, ty).
     const float lx = u, ly = v;
-    return {inst.transformRow0[0] * lx + inst.transformRow0[1] * ly + inst.transformRow0[2],
-            inst.transformRow1[0] * lx + inst.transformRow1[1] * ly + inst.transformRow1[2]};
+    return {inst.transformRow0[0] * lx + inst.transformRow0[1] * ly + inst.transformRow0[2] + offsetX,
+            inst.transformRow1[0] * lx + inst.transformRow1[1] * ly + inst.transformRow1[2] + offsetY};
   }
 
   static SDL_FPoint uvAt(const SR::SpriteInstanceGPU& inst, float u, float v, bool textured) {
@@ -509,11 +588,9 @@ class SpriteUiSdlRenderer {
   std::uint32_t activeClipIndex_ = SR::NoClipIndex;
   std::vector<SDL_Vertex> vertices_;
   std::vector<int> indices_;
-  // Cache por painel: imagem do ultimo pacote, a chave (hash + tela) que a gerou e os contadores de acerto/erro.
-  SDL_Texture* cacheTex_ = nullptr;
-  int cacheW_ = 0, cacheH_ = 0;
-  std::uint64_t cacheKey_ = 0;
-  bool cacheValid_ = false;
+  // Cache LRU por painel: guarda ate kMaxCacheSlots paineis com textura do tamanho exato da propria caixa.
+  std::array<CacheSlot, kMaxCacheSlots> cacheSlots_{};
+  std::uint64_t cacheUseTick_ = 0;
   std::uint64_t cacheHits_ = 0, cacheMisses_ = 0;
 };
 

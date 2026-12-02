@@ -7,11 +7,11 @@
 namespace editor::ui_style {
 
 [[nodiscard]] inline float& buttonRadius() {
-  static float value = 3.f;
+  static float value = 6.f;
   return value;
 }
 [[nodiscard]] inline float& windowRadius() {
-  static float value = 6.f;
+  static float value = 10.f;
   return value;
 }
 // Escala que a SpriteUI le a cada quadro: texto do usuario x escala da interface (UI scale). Atualizada por refreshScale().
@@ -34,6 +34,6 @@ inline void refreshScale() { textScale() = textSetting() * interfaceFactor(); }
 // Tamanho de fonte da interface: o tamanho base vezes a escala do texto.
 [[nodiscard]] inline float uiFont(float base) { return base * textScale(); }
 // Altura da barra de menu e da barra de status (SpriteUI).
-[[nodiscard]] inline float barHeight() { return 28.f * textScale(); }
+[[nodiscard]] inline float barHeight() { return 32.f * textScale(); }
 
 }  // namespace editor::ui_style

@@ -38,7 +38,11 @@ float PointShadowTexel(uint slot, int2 p) {
 float PointShadowVisibility(uint slot, float3 worldPos, float3 N, float receive) {
     if (receive < 0.5) return 1.0;
     PointShadowLight L = PointShadows[slot];
-    float3 d = worldPos - L.posType.xyz;
+    // Aplica o normal bias ANTES de escolher a face do cubemap (evita que o bias empurre o ponto para fora da face
+    // de 90 graus e crie um quadrado/linha branca brilhante na borda das faces do Point Light).
+    float dist0 = length(worldPos - L.posType.xyz);
+    float3 pb = worldPos + N * (0.01 + 0.002 * dist0);
+    float3 d = pb - L.posType.xyz;
     uint f = 0u;
     if (L.posType.w < 0.5) {
         float3 a = abs(d);
@@ -47,12 +51,12 @@ float PointShadowVisibility(uint slot, float3 worldPos, float3 N, float receive)
         else                          f = d.z > 0.0 ? 4u : 5u;
     }
     if (f >= (uint)L.params.y) return 1.0;
-    float dist = length(d);
-    float3 pb = worldPos + N * (0.01 + 0.002 * dist);
     float4 c = mul(L.vp[f], float4(pb, 1.0));
     if (c.w <= L.params.x) return 1.0;
     float nx = c.x / c.w, ny = c.y / c.w;
-    if (abs(nx) > 1.0 || abs(ny) > 1.0) return 1.0;
+    if (L.posType.w >= 0.5 && (abs(nx) > 1.0 || abs(ny) > 1.0)) return 1.0; // spot light fora do cone
+    nx = clamp(nx, -1.0, 1.0);
+    ny = clamp(ny, -1.0, 1.0);
     int R = (int)L.params.z;
     int cx = clamp((int)round((nx * 0.5 + 0.5) * R - 0.5), 0, R - 1);
     int cy = clamp((int)round((0.5 - ny * 0.5) * R - 0.5), 0, R - 1);

@@ -110,6 +110,7 @@ struct Context {
     PartOverrides* overrides = nullptr;
     std::vector<std::pair<int, std::string>> parts;   // (indice da parte, nome) do no importado do modelo
     LightComp* light = nullptr;
+    LightProbeComp* lightProbe = nullptr;
     GlobalLight* global = nullptr;
     CameraComp* camera = nullptr;
     bool principal = false;
@@ -187,7 +188,10 @@ struct Hooks {
     std::function<void(int)> removeResource;                       // tira um recurso (im::Resource)
     std::function<std::vector<std::string>()> materialNames;       // materiais do projeto (<projeto>/Materials)
     std::function<int(const std::string&)> materialFlags;          // 1 = nao encontrado, 2 = mistura aditiva, 4 = shader unlit
-    std::function<void()> materialFromObject;                      // "Create from object": salva os campos do MeshRenderer como material e o atribui
+    std::function<void()> materialFromObject;
+    std::function<void(const std::string&)> deleteMaterial;
+    std::function<void()> generateNormalMap;
+    std::function<void()> deleteNormalMap;                      // "Create from object": salva os campos do MeshRenderer como material e o atribui
     std::function<void(std::uint32_t)> setRenderLayer;             // define a RenderLayer do objeto e propaga para filhos
     std::function<void()> saveRenderLayers;                        // grava project.json e limpa camadas removidas nos objetos
 };
@@ -195,13 +199,13 @@ struct Hooks {
 // Metricas do painel, em pixels logicos.
 struct Metrics {
     static constexpr float kPad = sui::kPanelPadding;
-    static constexpr float kIndent = 12.f;
-    static constexpr float kHeadH = 24.f;
+    static constexpr float kIndent = 10.f;
+    static constexpr float kHeadH = 34.f;          // barras arredondadas padrao igual ao Settings (34px + circulo +/-)
     static constexpr float kRowH = 24.f;
-    static constexpr float kGap = 4.f;
+    static constexpr float kGap = 6.f;             // respiro visual entre linhas e cards
     static constexpr float kFont = 12.f;
     static constexpr float kSmallFont = 12.f;
-    static constexpr float kLabelMax = 118.f;
+    static constexpr float kLabelMax = 124.f;
     static constexpr float kSwatchW = 56.f;
     static constexpr float kValueW = 58.f;
     static constexpr float kCheckBox = 18.f;
@@ -211,7 +215,7 @@ struct Metrics {
     static constexpr float kEditW = 110.f;       // "Edit script", "Reload scripts"
     static constexpr float kExternalW = 120.f;   // "Edit external"
     static constexpr float kRemoveW = 140.f;     // "Remove Physics"
-    static constexpr float kAxisW = 14.f;
+    static constexpr float kAxisW = 18.f;        // badge colorido X / Y / Z estilo Unreal/Unity
     static constexpr float kPopupW = 232.f;
     static constexpr float kPopupH = 210.f;
     static constexpr float kZFrame = 0.10f;
@@ -284,6 +288,7 @@ class InspectorPanel {
         if (ctx.transform) transform();
         if (ctx.mesh) mesh();
         if (ctx.light) light();
+        if (ctx.lightProbe) lightProbeSection();
         if (ctx.global) global();
         if (ctx.camera) camera();
         if (ctx.audio) audio();
@@ -344,11 +349,16 @@ class InspectorPanel {
         shown_ = shown && visible.w > 0.f && visible.h > 0.f;   // sem objeto, o proprio bloco mostra o aviso
         if (!shown_) return true;
         const float localTop = visible_.y - origin_.y;
-        const SU::Rect window{{0.f, localTop}, {width_, visible_.h}};
+        // Permite que listas suspensas (+ Add Resource, materiais, etc.) se estendam alem da borda inferior
+        // do Inspector sem serem cortadas pela janela Settings embaixo.
+        const SU::Rect window{{0.f, localTop}, {width_, 4096.f}};
         for (Control& c : controls_) {
             if (c.kind == Kind::Drop) drops_[c.key].Layout(window);
         }
-        std::vector<SR::ClipRectGPU> clips{{visible_.x, visible_.y, visible_.x + visible_.w, visible_.y + visible_.h}};
+        std::vector<SR::ClipRectGPU> clips{
+            {visible_.x, visible_.y, visible_.x + visible_.w, visible_.y + visible_.h},
+            {0.f, 0.f, 8192.f, 8192.f}   // clip 1: viewport inteiro para popups e listas suspensas
+        };
         const SU::UIHandle owner = sui::handleFor(0);
         std::vector<SR::UIRenderItem> items;
         std::uint64_t paint = 1;
@@ -362,12 +372,12 @@ class InspectorPanel {
         for (const Control& c : controls_) appendControl(items, paint, c, clips);
         for (const Control& c : controls_) {
             if (c.kind == Kind::Drop && drops_[c.key].control.open) {
-                append(items, paint, Elm::BuildDropdownPopupItems(drops_[c.key], dropdownStyle_, 0u, Metrics::kZPopup, paint));
+                append(items, paint, Elm::BuildDropdownPopupItems(drops_[c.key], dropdownStyle_, 1u, Metrics::kZPopup, paint));
                 dropdownRowTexts(drops_[c.key]);
             }
         }
         if (popup_.isOpen()) appendPopup(items, paint);
-        overlay_.appendItems(items, origin_.x, origin_.y, 0.f, visible_.y, visible_.y + visible_.h, owner, 0u, paint);
+        overlay_.appendItems(items, origin_.x, origin_.y, 0.f, -1e6f, 1e6f, owner, 1u, paint);
 
         packet_ = extractor_.Build(++frameId_, items, nullptr, clips);
         if (!SR::IsFramePacketValid(packet_)) return true;
@@ -415,6 +425,7 @@ class InspectorPanel {
             return true;
         }
         if (e.type == SDL_EVENT_MOUSE_MOTION) {
+            hoverLocal_ = {e.motion.x - origin_.x, e.motion.y - origin_.y};
             if (bar_.pointerMove(e.motion.x - origin_.x, e.motion.y - origin_.y, scrollY_)) clampScroll();
             if (bar_.dragging()) return true;
         }
@@ -531,21 +542,37 @@ class InspectorPanel {
         canvas_.addText(innerX_, y + 5.f, text, Metrics::kFont, theme_.text, labelW_ - 6.f);
     }
 
-    // Grupo com cabecalho clicavel. Retorna true quando a secao esta aberta (o conteudo entra).
+    // Barra arredondada padrao do editor (identica as barras lindas do Settings):
+    // retangulo arredondado com destaque azul ao passar o mouse + circulo 22x22 com +/- vetorial a direita.
+    void drawAccordionBar(float x, float y, float w, float h, const char* title, bool isOpen) {
+        const bool hot = hoverLocal_.x >= x && hoverLocal_.x < x + w && hoverLocal_.y >= y && hoverLocal_.y < y + h;
+        const float radius = std::max(8.f, editor::ui_style::buttonRadius());
+        canvas_.addSolid(x, y, w, h, hot ? theme_.accent : theme_.surface, Metrics::kZFill, radius);
+        const float fontSz = h >= 32.f ? (Metrics::kFont + 2.f) : (Metrics::kFont + 1.f);
+        canvas_.addText(x + 12.f, y + (h - fontSz) * 0.5f - 1.f, title, fontSz, theme_.text, w - 48.f);
+        const float cx = x + w - 18.f;
+        const float cy = y + h * 0.5f;
+        const float cr = h >= 32.f ? 11.f : 9.f;
+        const SU::Vec4 circleBg = hot ? theme_.text : sui::PaletteColor(palette::mixRgb(palette::active().surface, palette::active().text, 0.08f));
+        const SU::Vec4 signCol = hot ? theme_.surface : theme_.text;
+        canvas_.addSolid(cx - cr, cy - cr, cr * 2.f, cr * 2.f, circleBg, Metrics::kZFill + 0.02f, cr);
+        canvas_.addSolid(cx - 5.5f, cy - 1.3f, 11.f, 2.6f, signCol, Metrics::kZFill + 0.03f);
+        if (!isOpen) canvas_.addSolid(cx - 1.3f, cy - 5.5f, 2.6f, 11.f, signCol, Metrics::kZFill + 0.03f);
+    }
+
+    // Grupo com cabecalho clicavel no padrao arredondado do Settings.
     bool beginSection(im::Section s, const char* title) {
         const float top = y_;
         const float w = width_ - 2.f * Metrics::kPad;
+        const bool isOpen = expanders_.IsOpen(s);
         tipAt(rect(Metrics::kPad, y_, w, Metrics::kHeadH), title);   // dica do cabecalho da secao
         Control& c = add(Kind::Header, rect(Metrics::kPad, y_, w, Metrics::kHeadH), nextKey());
         c.section = s;
         c.disabled = false;   // abrir e fechar vale mesmo com o objeto travado
         c.onClick = [this, s] { expanders_.Toggle(s); };
-        canvas_.addSolid(Metrics::kPad, y_, w, Metrics::kHeadH, headerColor_, Metrics::kZFill);
-        canvas_.addText(Metrics::kPad + 8.f, y_ + 5.f, title, Metrics::kFont + 1.f, headingColor_, w - 32.f);
-        canvas_.addText(width_ - Metrics::kPad - 14.f, y_ + 4.f, expanders_.IsOpen(s) ? "-" : "+", Metrics::kFont + 1.f, theme_.textDim, 12.f);
+        drawAccordionBar(Metrics::kPad, y_, w, Metrics::kHeadH, title, isOpen);
         y_ += Metrics::kHeadH;
-        if (!expanders_.IsOpen(s)) {
-            frames_.push_back(rect(Metrics::kPad, top, w, Metrics::kHeadH));
+        if (!isOpen) {
             y_ += Metrics::kGap;
             return false;
         }
@@ -554,9 +581,9 @@ class InspectorPanel {
         return true;
     }
 
-    // Fecha o grupo: guarda a moldura de fundo da secao e afasta a proxima.
+    // Fecha o grupo: guarda a moldura de fundo da secao e separa visualmente do proximo componente.
     void endSection() {
-        frames_.push_back(rect(Metrics::kPad, groupTop_, width_ - 2.f * Metrics::kPad, y_ - groupTop_ + Metrics::kGap));
+        frames_.push_back(rect(Metrics::kPad, groupTop_, width_ - 2.f * Metrics::kPad, y_ - groupTop_ + Metrics::kGap * 0.5f));
         y_ += Metrics::kGap * 2.f;
     }
 
@@ -596,7 +623,9 @@ class InspectorPanel {
         const float bx = x + (axis != 0 ? Metrics::kAxisW : 0.f);
         if (axis != 0) {
             const char letter[2] = {axis, 0};
-            canvas_.addText(x + 2.f, y_ + 5.f, letter, Metrics::kFont, axisColor(axis), Metrics::kAxisW);
+            // Badge colorido estilo Unreal/Unity (Vermelho X, Verde Y, Azul Z) com letra branca.
+            canvas_.addSolid(x, y_, Metrics::kAxisW, Metrics::kRowH, axisColor(axis), Metrics::kZField);
+            canvas_.addText(x + 5.f, y_ + 5.f, letter, Metrics::kFont, sui::Srgb(1.f, 1.f, 1.f), Metrics::kAxisW - 4.f);
         }
         Control& c = add(Kind::Num, rect(bx, y_, w - (bx - x), Metrics::kRowH), nextKey());
         c.value = *target;
@@ -826,9 +855,15 @@ class InspectorPanel {
         drop(T("Material"), std::move(options), selected, [&m, list](std::size_t i) {
             m.setMaterialName(i == 0 || i >= list.size() ? std::string() : list[i]);
         });
-        button(ctrlX_, T("Create from object"), [this] { if (hooks_.materialFromObject) hooks_.materialFromObject(); }, Metrics::kButtonW + 30.f);
+        button(ctrlX_, T("Create from object"), [this] { if (hooks_.materialFromObject) hooks_.materialFromObject(); }, Metrics::kButtonW + 24.f);
         tipKey_ = "Clear material";   // "Clear" tambem existe no Voxel: id proprio da dica
-        button(ctrlX_ + Metrics::kButtonW + 36.f, T("Clear"), [&m] { m.setMaterialName(""); }, 60.f);
+        button(ctrlX_ + Metrics::kButtonW + 30.f, T("Clear"), [&m] { m.setMaterialName(""); }, 54.f);
+        if (m.materialId != 0 && hooks_.deleteMaterial) {
+            const std::string matToDel = m.materialName();
+            button(ctrlX_ + Metrics::kButtonW + 88.f, T("Delete"), [this, matToDel] {
+                if (hooks_.deleteMaterial) hooks_.deleteMaterial(matToDel);
+            }, 58.f);
+        }
         nextRow();
         if (m.materialId == 0) return;
         const int flags = hooks_.materialFlags ? hooks_.materialFlags(m.materialName()) : 0;
@@ -838,8 +873,6 @@ class InspectorPanel {
         };
         if (flags & 1) note("Material not found: using this object's own values.");
         else note("Values come from the material.");
-        if (flags & 2) note("Additive blend is drawn as alpha blend.");
-        if (flags & 4) note("Unlit shader is drawn as pbr.");
     }
 
     // Campos de material avancado do objeto: normal map, forca, tiling/offset de UV, alpha cutoff e dupla face.
@@ -848,6 +881,12 @@ class InspectorPanel {
         const bool prevDisabled = disabled_;
         disabled_ = prevDisabled || hasMat;   // todos os controles abaixo ficam cinzas com material
         assetRowStr(T("Normal map"), editor::AssetKind::Image, m.normalMapPath(), [&m](const std::string& s) { m.setNormalMapPath(s); });
+        // Gerar normal map a partir do modelo/textura do objeto ou excluir o normal map atual.
+        button(ctrlX_, T("Generate normal"), [this] { if (hooks_.generateNormalMap) hooks_.generateNormalMap(); }, Metrics::kButtonW + 18.f);
+        if (m.normalMapId != 0) {
+            button(ctrlX_ + Metrics::kButtonW + 24.f, T("Delete"), [this] { if (hooks_.deleteNormalMap) hooks_.deleteNormalMap(); }, 60.f);
+        }
+        nextRow();
         slider(T("Normal strength"), &m.normalStrength, {0.f, 2.f}, m.normalMapId != 0);
         // Tiling (> 0) e offset: dois campos numericos por linha (U e V).
         const float cell = (ctrlW_ - Metrics::kGap) / 2.f;
@@ -889,8 +928,21 @@ class InspectorPanel {
             partsRows();
         } else {
             swatch(T("Color"), m.color, !hasMat);
+            drop(T("Shader"), tr({"PBR (Principled)", "Unlit", "Glossy", "Reflective", "Hologram", "Toon", "Emissive"}),
+                 static_cast<std::size_t>(std::clamp<int>(m.shaderMode, 0, 6)),
+                 [&m](std::size_t i) { m.shaderMode = static_cast<std::uint8_t>(i); });
+            drop(T("Blend mode"), tr({"Opaque", "Alpha Clip (Cutout)", "Transparent", "Additive"}),
+                 static_cast<std::size_t>(std::clamp<int>(m.blendMode, 0, 3)),
+                 [&m](std::size_t i) {
+                     m.blendMode = static_cast<std::uint8_t>(i);
+                     if (i == 0) { m.opacity = 1.f; m.alphaCutoff = 0.f; }
+                     else if (i == 1) { m.opacity = 1.f; if (m.alphaCutoff <= 0.f) m.alphaCutoff = 0.5f; }
+                     else if (i == 2) { if (m.opacity >= 0.99f) m.opacity = 0.5f; }
+                 });
             slider(T("Roughness"), &m.roughness, {0.05f, 1.f}, !hasMat);
             slider(T("Metallic"), &m.metallic, {0.f, 1.f}, !hasMat);
+            slider(T("Clearcoat"), &m.clearcoat, {0.f, 1.f}, !hasMat);
+            slider(T("Transmission (Glass)"), &m.transmission, {0.f, 1.f}, !hasMat);
         }
         slider(T("Opacity"), &m.opacity, {0.f, 1.f}, !hasMat);
         advancedMaterialRows(m, hasMat);
@@ -997,7 +1049,7 @@ class InspectorPanel {
         if (c.ortho2D) numberRow(T("Visible height (world units)"), &c.orthoSize, 1, {0.5f, 500.f});
         else slider(T("Field of view"), &c.fovDeg, {10.f, 120.f});
         numberRow(T("Near"), &c.nearZ, 2, {0.01f, 10.f});
-        numberRow(T("Far"), &c.farZ, 1, {1.f, 20000.f});
+        numberRow(T("Far"), &c.farZ, 1, {1.f, 50000.f});
         check(T("Principal (active game camera)"), ctx_.principal, [this](bool on) { hooks_.setPrincipal(on); });
         if (ctx_.principal) {
             if (ctx_.principalCount >= 2) {
@@ -1422,7 +1474,7 @@ class InspectorPanel {
         static const char* names[] = {
             "Physics body (Newtoon)", "Tool: Jump", "Tool: Move", "Tool: Follow Target", "Tool: Spin", "Tool: On Collision",
             "Tool: Script library", "Mesh (cube)", "Point Light", "Camera", "Audio Source", "ToolObject Script",
-            "Canvas (game UI)", "Voxel chunk (blocks)", "Tools (all)", "Global Light", "Particle FX", "SolidBody (static rigid)"};
+            "Canvas (game UI)", "Voxel chunk (blocks)", "Tools (all)", "Global Light", "Particle FX", "SolidBody (static rigid)", "Light Probe"};
         const std::size_t i = static_cast<std::size_t>(id);
         return i < std::size(names) ? names[i] : "";
     }
@@ -1879,10 +1931,10 @@ class InspectorPanel {
         checkField(T("GPU-driven rendering"), &em.gpuDriven);
         checkField(T("Region streaming (Load/Unload)"), &em.streamingEnabled);
         if (em.streamingEnabled) {
-            slider(T("Load radius (m)"), &em.loadRadius, {8.f, 500.f});
-            slider(T("Unload radius (m)"), &em.unloadRadius, {16.f, 600.f});
+            slider(T("Load radius (m)"), &em.loadRadius, {8.f, 5000.f});
+            slider(T("Unload radius (m)"), &em.unloadRadius, {16.f, 6000.f});
             if (em.unloadRadius < em.loadRadius + 4.f) em.unloadRadius = em.loadRadius + 4.f;
-            slider(T("Region size (m)"), &em.regionSize, {8.f, 64.f});
+            slider(T("Region size (m)"), &em.regionSize, {8.f, 256.f});
         }
 
         if (ctx_.renderLayers) {
@@ -2019,6 +2071,24 @@ class InspectorPanel {
             canvas_.addText(innerX_, y_ + 5.f, ctx_.emStatus.c_str(), Metrics::kSmallFont + 1.f, theme_.textDim, width_ - innerX_ - Metrics::kPad);
             nextRow();
         }
+        endSection();
+    }
+
+    // Secao Light Probe: sonda de iluminacao e reflexo local (Light Prism GI + IBL).
+    void lightProbeSection() {
+        LightProbeComp& lp = *ctx_.lightProbe;
+        if (!beginSection(im::Section::LightProbe, T("Light Probe"))) return;
+        slider(T("Radius"), &lp.radius, {1.f, 200.f});
+        slider(T("Intensity"), &lp.intensity, {0.f, 5.f});
+        const int resOpts[4] = {32, 64, 128, 256};
+        std::size_t resIdx = 1;
+        for (std::size_t i = 0; i < 4; ++i) if (lp.resolution == resOpts[i]) resIdx = i;
+        drop(T("Resolution"), {"32", "64", "128", "256"}, resIdx, [&lp](std::size_t i) {
+            const int v[4] = {32, 64, 128, 256};
+            if (i < 4) lp.resolution = v[i];
+        });
+        checkField(T("Auto bake"), &lp.autoBake);
+        checkField(T("Realtime"), &lp.realtime);
         endSection();
     }
 
@@ -2186,10 +2256,23 @@ class InspectorPanel {
 
     // ------------------------------------------------------------------ eventos
     // Ponteiro: Down e Up/Move com captura. Fora da janela visivel, um Down fecha listas e campo.
+    bool hasOpenPopup() const {
+        if (popup_.isOpen()) return true;
+        for (const auto& [k, dd] : drops_) if (dd.control.open) return true;
+        return false;
+    }
+
     bool pointer(Elm::PointerPhase phase, float x, float y, SDL_WindowID windowId) {
         SDL_Window* window = SDL_GetWindowFromID(windowId);
         const SU::Vec2 p{x - origin_.x, y - origin_.y};
-        const bool inWindow = sui::Box{visible_.x, visible_.y, visible_.w, visible_.h}.contains(x, y);
+        bool inWindow = sui::Box{visible_.x, visible_.y, visible_.w, visible_.h}.contains(x, y);
+        // Se uma lista suspensa ou seletor de cor estiver aberto e se estender alem do Inspector (ex.: sobre o Settings),
+        // permite clicar nos itens do popup normalmente.
+        if (!inWindow && hasOpenPopup()) {
+            for (const auto& [k, dd] : drops_) {
+                if (dd.control.open && contains(dd.Popup(), p)) { inWindow = true; break; }
+            }
+        }
         if (phase == Elm::PointerPhase::Down) {
             if (!inWindow) {   // clique fora do bloco: fecha listas e o campo em edicao
                 closePopups();
@@ -2526,6 +2609,7 @@ class InspectorPanel {
     Elm::CheckboxStyle checkStyle_{};
     Elm::DropdownStyle dropdownStyle_{};
     Elm::ButtonStyle buttonStyle_{};
+    SU::Vec2 hoverLocal_{-1e6f, -1e6f};
 };
 
 }  // namespace editor::inspector_panel

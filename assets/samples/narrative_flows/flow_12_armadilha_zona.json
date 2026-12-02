@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "name": "12_armadilha_zona",
+  "variables": {
+    "hp": {
+      "type": "number",
+      "value": 100
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "col1",
+      "type": "collision",
+      "event": "OnTrapEnter",
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "d1",
+      "type": "damage",
+      "var": "hp",
+      "amount": 35,
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "a1",
+      "type": "audio",
+      "clip": "Assets/spikes.wav",
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "p1",
+      "type": "particle",
+      "preset": "spark",
+      "x": 60,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "col1",
+      "to": "d1"
+    },
+    {
+      "from": "d1",
+      "to": "a1"
+    },
+    {
+      "from": "a1",
+      "to": "p1"
+    }
+  ]
+}

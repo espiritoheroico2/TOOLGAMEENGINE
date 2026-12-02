@@ -64,9 +64,9 @@ inline void Editor::updateRegionStreaming(const tool::Vec3& focusPos) {
     return;
   }
   const EntityManagerTag& cfg = dv.data[0];
-  const float rSize = std::clamp(cfg.regionSize, 4.f, 128.f);
-  const float loadR = std::clamp(cfg.loadRadius, 8.f, 2000.f);
-  const float unloadR = std::max(loadR + 4.f, std::clamp(cfg.unloadRadius, 12.f, 2500.f));
+  const float rSize = std::clamp(cfg.regionSize, 4.f, 256.f);
+  const float loadR = std::clamp(cfg.loadRadius, 8.f, 10000.f);
+  const float unloadR = std::max(loadR + 4.f, std::clamp(cfg.unloadRadius, 12.f, 12000.f));
   const int frx = static_cast<int>(std::floor(focusPos.x / rSize));
   const int frz = static_cast<int>(std::floor(focusPos.z / rSize));
   const auto mv = std::as_const(w).denseView<MeshRenderer>();
@@ -116,7 +116,7 @@ inline bool Editor::emWantedByUser() {
 // Descarta o Entity Manager e todo o estado de sincronizacao (nova cena, nova GPU): a proxima sincronizacao recria tudo.
 inline void Editor::emReset() {
   gpu.setEntityManager(nullptr);
-  emStore_.reset(); emEntry_.clear(); emChunks_.clear(); emCrowd_.clear(); emCpuList_.clear(); emShadowList_.clear();
+  emStore_.reset(); emEntry_.clear(); emMultiParts_.clear(); emChunks_.clear(); emCrowd_.clear(); emGrass_.clear(); emGrassStoreUid_ = 0; emCpuList_.clear(); emShadowList_.clear();
   emKeyValid_ = false; emFailed_ = false; emPrevSelected_ = {};
 }
 
@@ -143,12 +143,12 @@ inline void Editor::emSyncScene() {
   const std::array<std::uint64_t, 12> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<RenderLayerComp>() * 1099511628211ull), cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<Inactive>(),
                                              (static_cast<std::uint64_t>(selected.index) << 32) | selected.generation, lib.serial(), materials.serial(),
                                              meshSig ^ (static_cast<std::uint64_t>(lib.meshCount()) << 48), 1ull, cw.storageCount<Transform>(), cw.epochOf<VoxelChunk>()};
-  if (emKeyValid_ && key == emKey_) return;   // cena parada: custo O(1)
+  if (emKeyValid_ && key == emKey_) { syncGrassToEm(); return; }   // cena parada: custo O(1)
   // Os ponteiros de malha/textura guardados nos proxies ficam velhos se um asset saiu do cache ou uma malha interna mudou: recomeca limpo.
   const bool assetsChanged = emKeyValid_ && (key[6] != emKey_[6] || key[8] != emKey_[8]);
   if (assetsChanged) {
     emStore_ = std::make_unique<tool::render::EntityManager>();
-    emEntry_.clear(); emChunks_.clear(); emCpuList_.clear(); emShadowList_.clear();
+    emEntry_.clear(); emMultiParts_.clear(); emChunks_.clear(); emGrass_.clear(); emGrassStoreUid_ = 0; emCpuList_.clear(); emShadowList_.clear();
   }
   tool::render::EntityManager& emr = *emStore_;
   matRoot_ = project.root.string();
@@ -267,6 +267,10 @@ inline void Editor::emSyncScene() {
   for (std::uint32_t i : gone) {
     EmEntry& en = emEntry_[i];
     if (!en.h.isNull()) { emr.remove(en.h); ++emSync_.removed; }
+    if (auto mp = emMultiParts_.find(static_cast<std::uint32_t>(i)); mp != emMultiParts_.end()) {
+      for (const auto eh : mp->second) { emr.remove(eh); ++emSync_.removed; }
+      emMultiParts_.erase(mp);
+    }
     if (en.state == 2 || en.casts) listsDirty = true;
     en = EmEntry{};
   }
@@ -275,7 +279,12 @@ inline void Editor::emSyncScene() {
     const std::uint32_t i = wk.idx;
     if (wk.kind == 2) {   // so a matriz (ja calculada): sem tocar em mais nada
       EmEntry& en2 = emEntry_[i];
-      if (en2.state == 1 && emr.setWorld34(en2.h, wk.m)) ++emSync_.moved;
+      if (en2.state == 1) {
+        if (emr.setWorld34(en2.h, wk.m)) ++emSync_.moved;
+        if (auto mp = emMultiParts_.find(i); mp != emMultiParts_.end()) {
+          for (const auto eh : mp->second) emr.setWorld34(eh, wk.m);
+        }
+      }
       continue;
     }
     if (!cw.aliveIndex(i)) continue;
@@ -285,27 +294,44 @@ inline void Editor::emSyncScene() {
     const MeshRenderer& mr = *mrp;
     EmEntry& en = emEntry_[i];
     const tool::Mat4 w = worldMat(e);
-    if (en.gen != e.generation && !en.h.isNull()) { emr.remove(en.h); en.h = tool::kNullHandle; }   // indice reaproveitado por outra entidade
+    if (en.gen != e.generation && !en.h.isNull()) {
+      emr.remove(en.h); en.h = tool::kNullHandle;
+      if (auto mp = emMultiParts_.find(i); mp != emMultiParts_.end()) {
+        for (const auto eh : mp->second) emr.remove(eh);
+        emMultiParts_.erase(mp);
+      }
+    }   // indice reaproveitado por outra entidade
     const std::uint8_t oldState = en.state; const std::uint8_t oldCasts = en.casts;
     std::uint8_t state = 2;
     tool::Material mat;
     tool::render::EmMeshId meshId = tool::render::kEmNone;
+    struct SubPartSpec { tool::render::EmMeshId mesh = tool::render::kEmNone; tool::Material mat; };
+    std::vector<SubPartSpec> extraSpecs;
     if (cw.has<Inactive>(e)) state = 3;                              // inativo: nem o EM nem a CPU desenham
     else if (e == selected) state = 2;                               // selecionado: a CPU o desenha (destaque)
     else if (mr.shape == 3 && mr.node >= 0) {
-      // No de modelo 3D importado: se tem 1 unica parte opaca e sem PartOverrides, entra direto no EntityManager (GPU/LOD)!
+      // No de modelo 3D importado (1 ou N materiais/submeshes do Blender): envia TODOS os submeshes opacos direto ao EntityManager GPU!
       const auto* lm = lib.model(mr.modelPath());
-      if (lm && static_cast<std::size_t>(mr.node) < lm->data.nodes.size() && !cw.hasByIndex<PartOverrides>(i)) {
+      if (lm && static_cast<std::size_t>(mr.node) < lm->data.nodes.size() && !cw.hasByIndex<PartOverrides>(i) && tool::render::isAffineFinite(w)) {
         const auto& np = lm->data.nodes[static_cast<std::size_t>(mr.node)].parts;
-        if (np.size() == 1) {
-          const tool::assets::ModelPart& part = lm->data.parts[static_cast<std::size_t>(np[0])];
-          mat = part.material;
-          mat.castShadow = mr.castShadow; mat.receiveShadow = mr.receiveShadow;
-          mat.emissive = emissionOf(mr); mat.opacity = mr.opacity; applyFog(mat, mr);
-          if (mr.textureId != 0) mat.albedoMap = lib.texture(mr.texturePath());
-          const bool emissive = mat.emissive.x > 0.f || mat.emissive.y > 0.f || mat.emissive.z > 0.f;
-          meshId = emr.registerMesh(part.mesh);
-          if (meshId != tool::render::kEmNone && mat.opacity >= 1.f && !emissive && tool::render::isAffineFinite(w)) state = 1;
+        if (!np.empty()) {
+          bool allOk = true;
+          for (std::size_t pi = 0; pi < np.size(); ++pi) {
+            const tool::assets::ModelPart& part = lm->data.parts[static_cast<std::size_t>(np[pi])];
+            tool::Material pm = part.material;
+            pm.castShadow = mr.castShadow; pm.receiveShadow = mr.receiveShadow;
+            const tool::Vec3 emAdd = emissionOf(mr);
+            pm.emissive = {pm.emissive.x + emAdd.x, pm.emissive.y + emAdd.y, pm.emissive.z + emAdd.z};
+            pm.opacity = std::min(pm.opacity, mr.opacity);
+            applyFog(pm, mr);
+            if (mr.textureId != 0 && !pm.albedoMap) pm.albedoMap = lib.texture(mr.texturePath());
+            const bool emissive = pm.emissive.x > 0.f || pm.emissive.y > 0.f || pm.emissive.z > 0.f;
+            const tool::render::EmMeshId pmid = emr.registerMesh(part.mesh);
+            if (pmid == tool::render::kEmNone || pm.opacity < 1.f || emissive) { allOk = false; break; }
+            if (pi == 0) { meshId = pmid; mat = pm; }
+            else extraSpecs.push_back({pmid, pm});
+          }
+          if (allOk && meshId != tool::render::kEmNone) state = 1;
         }
       }
     } else if (const tool::Mesh* mesh = meshOf(mr)) {
@@ -330,8 +356,36 @@ inline void Editor::emSyncScene() {
         if (en.h.isNull()) state = 2;
       }
       en.casts = mat.castShadow ? 1 : 0;
+      // Submeshes extras (modelos multi-material): atualiza ou recria handles em emMultiParts_[i].
+      if (state == 1 && !extraSpecs.empty()) {
+        auto& vec = emMultiParts_[i];
+        while (vec.size() > extraSpecs.size()) { emr.remove(vec.back()); vec.pop_back(); ++emSync_.removed; }
+        vec.resize(extraSpecs.size(), tool::kNullHandle);
+        for (std::size_t ei = 0; ei < extraSpecs.size(); ++ei) {
+          const tool::render::EmMaterialId ematId = emr.registerMaterial(tool::render::makeMaterialKey(extraSpecs[ei].mat));
+          const tool::render::ProxyParams eparams = tool::render::makeProxyParams(extraSpecs[ei].mat);
+          const std::uint32_t eflags = tool::render::kProxyVisible | (extraSpecs[ei].mat.castShadow ? tool::render::kProxyCastShadow : 0u) | (lid << 8);
+          if (emr.alive(vec[ei])) {
+            emr.setMeshMaterial(vec[ei], extraSpecs[ei].mesh, ematId); emr.setParams(vec[ei], eparams, eflags); emr.setWorld(vec[ei], w);
+          } else {
+            tool::render::EntityManager::ProxyDesc d;
+            d.mesh = extraSpecs[ei].mesh; d.material = ematId; d.world = w; d.params = eparams; d.flags = eflags;
+            d.owner = (static_cast<std::uint64_t>(e.generation) << 32) | i;
+            vec[ei] = emr.add(d); ++emSync_.added;
+          }
+        }
+      } else if (auto mp = emMultiParts_.find(i); mp != emMultiParts_.end()) {
+        for (const auto eh : mp->second) { emr.remove(eh); ++emSync_.removed; }
+        emMultiParts_.erase(mp);
+      }
     }
     if (state != 1 && !en.h.isNull()) { emr.remove(en.h); en.h = tool::kNullHandle; ++emSync_.removed; }
+    if (state != 1) {
+      if (auto mp = emMultiParts_.find(i); mp != emMultiParts_.end()) {
+        for (const auto eh : mp->second) { emr.remove(eh); ++emSync_.removed; }
+        emMultiParts_.erase(mp);
+      }
+    }
     en.state = state; en.gen = e.generation; en.sel = (e == selected) ? 1 : 0;
     en.sigMr = em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ (static_cast<std::uint64_t>(entityRenderLayer(e)) * 1099511628211ull);
     if (state == 2 || oldState == 2 || en.casts != oldCasts || (state == 1) != (oldState == 1)) listsDirty = true;
@@ -437,6 +491,7 @@ inline void Editor::emSyncScene() {
   wmDirty_.clear(); wmDirtyAll_ = false;
   emChangeMark_ = mark;
   emKey_ = key; emKeyValid_ = true;
+  syncGrassToEm();
   ++emSync_.syncs;
   emSync_.lastMs = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
   emSync_.totalMs += emSync_.lastMs;

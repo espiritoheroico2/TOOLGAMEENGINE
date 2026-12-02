@@ -696,7 +696,7 @@ class View {
     const bool selFolderOrScene = hasSel && (sel->dir || sel->kind == AssetKind::Scene || sel->kind == AssetKind::Text);
     const bool selAddable = hasSel && (sel->kind == AssetKind::Model || sel->kind == AssetKind::Audio);
 
-    paintButton(up_, idle && state_.folder != AM::kRoot, colors_.button);
+    paintButton(up_, text || (idle && state_.folder != AM::kRoot), colors_.button);
     for (std::size_t i = 0; i < Theme::kMaxCrumbs; ++i) {
       const bool shown = crumbFirst_ + i < crumbs_.size();
       paintButton(crumb_[i], shown && idle, colors_.button);
@@ -796,7 +796,7 @@ class View {
 
     if (!isEnabled(event.target)) return;
     if (event.target == up_) {
-      actions.push_back(Action::Up);
+      actions.push_back(state_.textOpen ? Action::CloseText : Action::Up);
       return;
     }
     for (std::size_t i = 0; i < Theme::kMaxCrumbs; ++i) {

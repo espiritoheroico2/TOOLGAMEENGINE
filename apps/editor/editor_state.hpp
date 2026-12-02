@@ -333,9 +333,15 @@ struct Editor {
   void startEcsTest(long long n, bool physics = true);
   void startChunkTest(long long n);
   void startTerrainTest(long long planes, long long totalTris);
+  void startTerrain2Test(long long planes, long long totalTris, long long grassPerTile);
   void startCloudsTest(long long count);
   void startCrowdTest(long long n);
   void clearCrowdTest();
+  void clearGrassTest();
+  void syncGrassToEm();
+  void tickProgressiveTests();
+  void flushProgressiveTests();
+  void cancelProgressiveTests();
   void sendEvent(const std::string& target, const std::string& ev); void setActiveByName(const std::string& n, bool on);
   struct Bounds { tool::Vec3 center{}; float radius = 0.f; };
   struct BoundsEntry { size_t n = 0; const void* data = nullptr; tool::u32 revision = 0; Bounds b; };
@@ -466,6 +472,7 @@ struct Editor {
   // Por entidade (indexado por e.index): proxy, assinatura do MeshRenderer, geracao e destino (0 = nada, 1 = proxy do EM, 2 = lista da CPU, 3 = inativo).
   struct EmEntry { tool::render::ProxyHandle h = tool::kNullHandle; std::uint64_t sigMr = 0; std::uint32_t gen = ~0u, seen = 0, cand = 0; std::uint8_t state = 0, casts = 0, sel = 0, candMr = 0; };   // cand = carimbo de "ja candidato" (sincronizacao incremental)
   std::vector<EmEntry> emEntry_;
+  std::unordered_map<std::uint32_t, std::vector<tool::render::ProxyHandle>> emMultiParts_;   // submeshes extras (parte 1..N-1) de modelos multi-material no EM GPU
   std::vector<tool::Entity> emCpuList_;            // MeshRenderer que o EM NAO cobre (translucidos, emissivos, selecionado, no de modelo, sem malha): a CPU desenha
   std::vector<tool::Entity> emShadowList_;         // donos de proxy que projetam sombra: a CPU manda so a sombra (EM3 move isso para a GPU)
   // Por entidade VoxelChunk: ate kBlockTypes-1 proxies no EntityManager (um por tipo de bloco nao vazio),
@@ -479,6 +486,50 @@ struct Editor {
   };
   std::unordered_map<std::uint32_t, EmChunkEntry> emChunks_;
   std::vector<tool::render::ProxyHandle> emCrowd_;   // Tier::CrowdMass (proxies 100% GPU no EntityManager, custo 0 de ECS/CPU)
+  std::vector<tool::render::ProxyHandle> emGrass_;   // Tier::CrowdMass de grama (test terrain2: losango 4 pontas 100% GPU)
+  struct GrassBladeInstance { float x, y, z, yaw, scale, r, g, b; };
+  std::vector<GrassBladeInstance> grassData_;        // fonte persistente da grama: sobrevive a rebuild do emStore_ (assetsChanged/troca de API)
+  std::uint64_t emGrassStoreUid_ = 0;                // uid do emStore_ onde emGrass_ foi registrado
+  tool::Mesh grassBladeMesh_;                        // malha estatica da grama (4 vertices, 2 tris, dupla face)
+  struct TerrainJob {
+    bool active = false;
+    int cols = 0, rows = 0, sub = 1;
+    std::size_t total = 0, next = 0, perFrame = 1;
+    std::size_t actualTris = 0, actualVerts = 0, grassSpawned = 0;
+    long long grassPerTile = 0;
+    float tileSize = 24.f, gridOriginX = 0.f, gridOriginZ = 0.f;
+    std::uint32_t seed = 0, grassSeed = 0;
+    double startedAt = 0.0;
+    tool::render::EmMeshId grassMeshId = tool::render::kEmNone;
+    tool::render::EmMaterialId grassMatId = tool::render::kEmNone;
+  } terrainJob_;
+  struct CloudsJob {
+    bool active = false;
+    long long total = 0, spawned = 0, perFrame = 1;
+    std::size_t totalBudget = 0;
+    float skySpan = 60.f;
+    std::uint32_t seed = 0;
+    double startedAt = 0.0;
+    tool::particles::Effect baseFx{};
+  } cloudsJob_;
+  struct ChunkJob {
+    bool active = false;
+    long long targetBlocks = 0, spawnedBlocks = 0;
+    int maxChunks = 256, maxCy = 0, chunksCreated = 0, maxPeakSeen = 0;
+    std::size_t nextCoord = 0, perFrame = 4;
+    std::vector<std::pair<int, int>> coords;
+    MountainParams mp{};
+    double startedAt = 0.0;
+  } chunkJob_;
+  struct CrowdJob {
+    bool active = false;
+    std::size_t total = 0, spawned = 0, perFrame = 2048;
+    float span = 30.f;
+    std::uint32_t seed = 0x51C0FFEEu;
+    double startedAt = 0.0;
+    tool::render::EmMeshId meshId = tool::render::kEmNone;
+    tool::render::EmMaterialId matId = tool::render::kEmNone;
+  } crowdJob_;
   std::uint32_t emChunkSeenStamp_ = 0;
   std::array<std::uint64_t, 12> emKey_{}; bool emKeyValid_ = false;   // versoes da ultima sincronizacao: igual = nada a fazer (O(1))
   std::uint32_t emSeenStamp_ = 0;
@@ -502,12 +553,14 @@ struct Editor {
   // viewOutW/H e o tamanho REAL do buffer devolvido: = fsrOutW/H se o FSR rodou; senao o tamanho de render (w x h).
   int fsrOutW = 0, fsrOutH = 0, viewOutW = 0, viewOutH = 0;
   bool fsrUnavailableWarned = false;   // o aviso "FSR 1 indisponivel" sai uma unica vez
-  // O FSR 1 vale para esta vista: ligado na cena, API GPU ativa e o renderer GPU o suporta.
-  bool fsr1Usable() const { return sceneInfo.render.fsr1 && apiActive != 0 && gpuDev && gpu.fsr1Available(); }
-  // FSR 4: o driver/GPU suporta (consulta real do modulo fidelityfx, feita uma vez ao criar o dispositivo Vulkan).
+  // O FSR 1 (EASU + RCAS na GPU) vale para esta vista: ligado via FSR 1 ou como fallback real do FSR 4 enquanto motion vectors nao entram.
+  bool fsr1Usable() const { return (sceneInfo.render.fsr1 || (sceneInfo.render.fsr4 && fsr4Supported())) && apiActive != 0 && gpuDev && gpu.fsr1Available(); }
+  // FSR 4: Vulkan (consulta real do driver FidelityFX) ou D3D12 (paridade via GPU EASU+RCAS enquanto motion vectors/initDx12 entram).
   bool fsr4Supported() const {
 #if defined(TOOL_EDITOR_GPU)
-    return apiActive != 0 && gpuDev && tool::fidelityfx::supportsFsr4();
+    if (apiActive == 0 || !gpuDev) return false;
+    if (gpuDev->backend() == tool::rhi::Backend::D3D12) return gpu.fsr1Available();
+    return tool::fidelityfx::supportsFsr4();
 #else
     return false;
 #endif
@@ -520,14 +573,13 @@ struct Editor {
     return false;
 #endif
   }
-  // Algum FSR esta controlando a escala de render (FSR 1 usavel ou FSR 4 escolhido e suportado): o slider de Render
-  // scale fica desabilitado e vale a escala derivada do modo de qualidade.
-  bool fsrControlsScale() const { return fsr1Usable() || (sceneInfo.render.fsr4 && fsr4Supported()); }
+  // Algum FSR esta controlando a escala de render somente quando ha upscaler GPU ativo (nunca reduz resolucao sem upscale!).
+  bool fsrControlsScale() const { return fsr1Usable(); }
   // Escala de render efetiva: o UNICO lugar que decide entre o slider e o FSR (usa effectiveRenderScale de project.hpp).
   float renderScaleNow() const {
     RenderSettings r = sceneInfo.render;
     r.fsr1 = fsr1Usable();
-    r.fsr4 = r.fsr4 && fsr4Supported();
+    r.fsr4 = false;
     return effectiveRenderScale(r, renderScale);
   }
   bool fsr4NoteShown = false;   // o aviso "FSR 4 ainda nao e aplicado" sai uma unica vez no console
@@ -544,7 +596,8 @@ struct Editor {
   }
   // Em todas as APIs de GPU (Vulkan, D3D12, D3D11 e OpenGL) o FXAA roda 100% na GPU (sem fallback de CPU).
   bool gpuFxaaActive() const { return apiActive != 0 && aaMode == 1; }
-  bool softScaling() const { return upscaleMode != 0 || (aaMode != 0 && apiActive == 0) || fsr1Usable(); }
+  // Em modo GPU, escala/AA rodam na GPU (zero-copy + FSR/FXAA GPU); software scaling so no modo Software (CPU) ou quando FSR GPU esta ativo.
+  bool softScaling() const { return apiActive == 0 ? (upscaleMode != 0 || aaMode != 0) : fsr1Usable(); }
   // Converte a imagem renderizada (rw x rh) para a janela (w x h): upscaling + AA (AA na CPU so no modo Software apiActive == 0).
   const tool::u8* finishView(std::vector<tool::u8>& dst, const tool::u8* src, int rw, int rh, int w, int h) {
     const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
@@ -1213,8 +1266,29 @@ struct Editor {
   tool::Vec3 flyForward() const { return {std::sin(flyYaw) * std::cos(flyPitch) * -1.f, std::sin(flyPitch), -std::cos(flyYaw) * std::cos(flyPitch)}; }
   // Distancia de desenho da cena (Settings > Lighting and shadows): sobrescreve o Far de cada camera quando > 0.
   tool::Camera withDrawDistance(tool::Camera c) const { if (sceneInfo.render.drawDistance > 0.f) c.farZ = sceneInfo.render.drawDistance; return c; }
+  bool sceneView2D = false;   // alternancia rapida 3D <-> 2D (botao ao lado do Play; camera ortografica frontal)
+  // Aplica o perfil leve quando o projeto foi criado no modo 2D (desativa recursos 3D pesados e liga camera 2D).
+  void applyProjectModeDefaults() {
+    if (projSettings.projectMode != ProjectMode::Mode2D) return;
+    sceneView2D = true;
+    sceneInfo.render.lighting.shadows = false;
+    sceneInfo.render.lighting.ssao = false;
+    sceneInfo.render.occlusionCull = false;
+    sceneInfo.render.occlusionMode = "off";
+    sceneInfo.render.lighting.bloom = false;
+    sceneInfo.render.aerialFog.enabled = false;
+    scene.world().each<CameraComp>([](tool::Entity, CameraComp& c) { c.ortho2D = true; });
+  }
   tool::Camera sceneCamera() const {
-    tool::Camera cam; cam.farZ = sceneInfo.render.drawDistance > 0.f ? sceneInfo.render.drawDistance : 500.f;
+    tool::Camera cam; cam.farZ = sceneInfo.render.drawDistance > 0.f ? sceneInfo.render.drawDistance : 8000.f;
+    if (sceneView2D) {
+      cam.ortho = true;
+      cam.orthoHeight = std::max(1.f, dist * 0.85f);
+      cam.target = {target.x, target.y, 0.f};
+      cam.eye = {target.x, target.y, 50.f};
+      cam.up = {0.f, 1.f, 0.f};
+      return cam;
+    }
     if (freeFly) { cam.eye = flyPos; cam.target = flyPos + flyForward(); return cam; }
     cam.target = target;
     cam.eye = {target.x + dist * std::cos(pitch) * std::sin(yaw), target.y + dist * std::sin(pitch), target.z + dist * std::cos(pitch) * std::cos(yaw)};
@@ -1235,7 +1309,8 @@ struct Editor {
       freeFly = false;
     }
   }
-  void flyLook(float dx, float dy) { flyYaw += dx * 0.003f; flyPitch = std::clamp(flyPitch - dy * 0.003f, -1.5f, 1.5f); }
+  // Navegacao livre (Alt): dx positivo (mouse para direita) gira para direita (diminui flyYaw, pois flyForward usa -sin(flyYaw)).
+  void flyLook(float dx, float dy) { flyYaw -= dx * 0.003f; flyPitch = std::clamp(flyPitch - dy * 0.003f, -1.5f, 1.5f); }
   void flyMove(float dt, float fwd, float right, float up, bool fast) {
     const tool::Vec3 f = flyForward(), r = tool::normalize(tool::cross(f, {0, 1, 0}));
     const float v = flySpeed * (fast ? 3.f : 1.f) * dt;
@@ -1523,10 +1598,16 @@ private:
     const material_asset::MaterialAsset* ma = mr.materialId != 0
         ? static_cast<const material_asset::MaterialAsset*>(memoLookup(memo.mat, mr.materialName(), [&]() -> const void* { return materials.find(matRoot_, mr.materialName()); }))
         : nullptr;
-    // Campos avancados locais (normal map, UV, cutoff, dupla face); com material encontrado, applyMaterialAsset sobrepoe.
+    // Campos avancados locais (normal map, UV, cutoff, dupla face, Blender BSDF); com material encontrado, applyMaterialAsset sobrepoe.
     m.normalStrength = mr.normalStrength; m.doubleSided = mr.doubleSided;
     m.uvTiling[0] = mr.uvTiling[0]; m.uvTiling[1] = mr.uvTiling[1]; m.uvOffset[0] = mr.uvOffset[0]; m.uvOffset[1] = mr.uvOffset[1];
     m.alphaCutoff = mr.alphaCutoff;
+    m.shaderMode = mr.shaderMode;
+    m.clearcoat = std::clamp(mr.clearcoat, 0.f, 1.f);
+    m.transmission = std::clamp(mr.transmission, 0.f, 1.f);
+    if (mr.blendMode == 1 && m.alphaCutoff <= 0.f) m.alphaCutoff = 0.5f;
+    if (mr.blendMode == 2 && m.opacity >= 0.999f) m.opacity = 0.5f;
+    if (m.transmission > 0.01f && m.opacity >= 0.999f) m.opacity = 0.96f;
     if (ma) { applyMaterialAsset(m, *ma); m.shaderMode = material_asset::shaderModeOf(ma->shader); }
     if (const char* tex = textureOf(mr, ma); tex[0]) m.albedoMap = static_cast<decltype(m.albedoMap)>(memoLookup(memo.tex, tex, [&]() -> const void* { return lib.texture(tex); }));
     if (const char* nm = ma ? normalMapOf(ma) : mr.normalMapPath(); nm[0]) m.normalMap = static_cast<decltype(m.normalMap)>(memoLookup(memo.nm, nm, [&]() -> const void* { return lib.texture(nm); }));   // normal map (nullptr se nao carregou)
@@ -1677,6 +1758,7 @@ private:
         emLive_ = true;
         tool::render::EmCullSettings ecs;
         if (const auto emd = std::as_const(scene.world()).denseView<EntityManagerTag>(); emd.n > 0) { ecs.minPixels = emd.data[0].minPixels; ecs.lodPixels1 = emd.data[0].lodPixels1; ecs.lodPixels2 = emd.data[0].lodPixels2; }
+        ecs.lodHeightScale = 1.f / std::max(0.25f, renderScaleNow());
         ecs.frustum = doCull;
         ecs.layerMask = renderLayerMask_;
         std::array<LayerLodThresholds, kMaxRenderLayers> th{};
@@ -1700,7 +1782,7 @@ private:
     // Com o Entity Manager na vista, o Hi-Z na GPU (EmOcclusionCS) roda direto no EM; a oclusao por CPU fica desligada.
     const bool occWanted = sceneInfo.render.occlusionCull && sceneInfo.render.occlusionMode != "off" && !cam.ortho && !gpuMotionLive_ && occWorth;
     const bool occGpu = occWanted && sceneInfo.render.occlusionMode == "gpu" && apiActive != 0 && gpu.gpuOcclusionAvailable() && (gpu.gpuCullActive() || emLive_);
-    const bool occCpu = occWanted && !occGpu && !emLive_;
+    const bool occCpu = occWanted && !occGpu && !emLive_ && (apiActive == 0 || sceneInfo.render.occlusionMode == "cpu");
     occlusionModeUsed = occGpu ? "gpu" : (occCpu ? "cpu" : "off");
     // Buffer de oclusao do quadro. Fica inativo (sem begin) se a oclusao estiver desligada ou for feita na GPU.
     tool::render::OcclusionBuffer occ;
@@ -1834,7 +1916,7 @@ private:
         fsrUnavailableWarned = true;
         tool::debug().report("TOOL-W144", tool::Severity::Warning, "FSR 1 desligado: " + (gpu.fsr1Why().empty() ? std::string("sem suporte neste backend") : gpu.fsr1Why()));
       }
-      const bool fsrWant = sceneInfo.render.fsr1 && (fsrOutW > w || fsrOutH > h);
+      const bool fsrWant = fsr1Usable() && (fsrOutW > w || fsrOutH > h);
       if (sceneInfo.render.fsr4 && !fsr4NoteShown) {   // FSR 4 so guarda a escolha: sem motion vectors no renderer ainda
         fsr4NoteShown = true;
         tool::debug().report("TOOL-W145", tool::Severity::Warning, "FSR 4 escolhido, mas ainda nao e aplicado: entra na proxima etapa (motion vectors). O render usa a escala do modo de qualidade.");
@@ -2129,6 +2211,8 @@ public:
     startScripts();
   }
   void stopPlay() {
+    cancelProgressiveTests();
+    clearGrassTest();
     narrRun.reset();
     stopScripts();
     playing = false; paused = false; stepOnce = false; sunRuntime = 0.f;

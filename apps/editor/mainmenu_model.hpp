@@ -21,6 +21,8 @@ enum class Command : std::uint8_t {
   None,
   NewScene,
   SaveScene,
+  SaveProject,
+  OpenProject,
   ImportAsset,
   NewNarrative,
   SaveNarrative,
@@ -55,6 +57,7 @@ enum class Command : std::uint8_t {
   Play,
   Stop,
   Pause,
+  ToggleScene2D,
 };
 
 struct Request {
@@ -66,6 +69,7 @@ struct Request {
 struct MenuState {
   bool playing = false;
   bool paused = false;
+  bool scene2D = false;
   bool canUndo = false;
   bool canRedo = false;
   bool hierarchy = false;
@@ -129,6 +133,8 @@ inline const std::vector<MenuDef>& definitions() {
       {"File",
        {{"New scene...", "", Command::NewScene, 0},
         {"Save scene", "Ctrl+S", Command::SaveScene, 0},
+        {"Save project", "", Command::SaveProject, 0},
+        {"Open project...", "", Command::OpenProject, 0},
         {"Import asset...", "", Command::ImportAsset, 0},
         {nullptr, nullptr, Command::None, 0},
         {"New narrative graph", "", Command::NewNarrative, 0},
@@ -250,11 +256,12 @@ inline Request requestAt(std::size_t menu, std::size_t item) {
   return Request{def.command, def.tab};
 }
 
-// Botoes da faixa, depois dos menus: Play (ou Parar) e, com o jogo rodando, Pausa (ou Continuar).
+// Botoes da faixa, depois dos menus: Play (ou Parar), Pausa (se rodando) e troca rapida 3D/2D da cena.
 inline std::vector<BarButton> barButtons(const MenuState& state, Translate tr) {
   std::vector<BarButton> out;
   out.push_back(BarButton{state.playing ? Command::Stop : Command::Play, tr(state.playing ? "Stop" : "Play")});
   if (state.playing) out.push_back(BarButton{Command::Pause, tr(state.paused ? "Resume" : "Pause")});
+  out.push_back(BarButton{Command::ToggleScene2D, state.scene2D ? "2D" : "3D"});
   return out;
 }
 

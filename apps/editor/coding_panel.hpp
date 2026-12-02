@@ -39,8 +39,11 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
+#include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -236,9 +239,19 @@ class Panel {
     fs::path abs;
   };
 
+  // Linha exibida na lista de codigos (modo Pastas ou modo Lista plana).
+  struct ListRow {
+    bool isFolder = false;
+    bool collapsed = false;
+    int depth = 0;
+    int fileIndex = -1;     // valido quando !isFolder
+    std::string folderKey;  // valido quando isFolder
+    std::string label;
+  };
+
   // Retangulos de cada parte da janela, recalculados a cada quadro em layoutAll.
   struct Layout {
-    SU::Rect save, toggle, slider, sizeBox, list, listHead, listSlider, listBox, pane, gutter, editor, diagnostics;
+    SU::Rect save, viewMode, toggle, slider, sizeBox, list, listHead, listSlider, listBox, pane, gutter, editor, diagnostics;
     float sizeLabelX = 0.f;
     bool listShown = false;
   };
@@ -306,24 +319,66 @@ class Panel {
   // Altura de uma linha da lista: acompanha o tamanho do texto (nunca menor que kRow).
   float rowH() const { return std::max(kRow, editor::ui_style::uiFont(listFont_) * 1.5f); }
 
-  float listContentH() const { return static_cast<float>(files_.size()) * rowH(); }
+  // Reconstroi as linhas visiveis (modo pastas expansivel estilo Hierarchy ou lista plana).
+  void rebuildVisibleRows() {
+    visibleRows_.clear();
+    if (!folderView_) {
+      visibleRows_.reserve(files_.size());
+      for (std::size_t i = 0; i < files_.size(); ++i) {
+        visibleRows_.push_back(ListRow{false, false, 0, static_cast<int>(i), {}, files_[i].rel});
+      }
+      return;
+    }
+    // Agrupa arquivos pela pasta pai (ex.: "Scripts", "[Shaders]", ou "." para raiz).
+    std::map<std::string, std::vector<int>> byFolder;
+    for (std::size_t i = 0; i < files_.size(); ++i) {
+      const std::string& rel = files_[i].rel;
+      std::string folder = ".";
+      if (rel.rfind("[Shaders] ", 0) == 0) {
+        folder = "[Shaders]";
+      } else if (const auto slash = rel.rfind('/'); slash != std::string::npos) {
+        folder = rel.substr(0, slash);
+      }
+      byFolder[folder].push_back(static_cast<int>(i));
+    }
+    for (const auto& [folder, indices] : byFolder) {
+      const bool isCollapsed = collapsedFolders_.count(folder) > 0;
+      visibleRows_.push_back(ListRow{true, isCollapsed, 0, -1, folder, folder});
+      if (isCollapsed) continue;
+      for (int idx : indices) {
+        const std::string& rel = files_[static_cast<std::size_t>(idx)].rel;
+        std::string name = rel;
+        if (rel.rfind("[Shaders] ", 0) == 0) {
+          name = rel.substr(10);
+        } else if (const auto slash = rel.rfind('/'); slash != std::string::npos) {
+          name = rel.substr(slash + 1);
+        }
+        visibleRows_.push_back(ListRow{false, false, 1, idx, {}, std::move(name)});
+      }
+    }
+  }
+
+  float listContentH() const { return static_cast<float>(visibleRows_.size()) * rowH(); }
 
   // Rolagem maxima da lista de arquivos (0 se cabe).
   float maxListScroll() const {
-    return std::max(0.f, static_cast<float>(files_.size()) * rowH() - layout_.list.size.y);
+    return std::max(0.f, static_cast<float>(visibleRows_.size()) * rowH() - layout_.list.size.y);
   }
 
+  std::string viewModeLabel() const { return std::string(folderView_ ? T("Folders") : T("Flat")); }
   std::string toggleLabel() const { return std::string(listShown_ ? T("Hide list") : T("Show list")); }
   std::string listLabel() const { return std::string(T("List size")); }
   std::string sizeLabel() const { return std::string(T("Code size")) + ": " + std::to_string(static_cast<int>(codeFont_)); }
 
-  // Divide a area da janela entre barra (Save, nome, slider de tamanho, mostrar lista), lista, editor e diagnosticos.
+  // Divide a area da janela entre barra (Save, nome, slider de tamanho, Pastas/Lista, mostrar lista), lista, editor e diagnosticos.
   void layoutAll(const sui::Box& b) {
     layout_ = Layout{};
     layout_.save = rect(b.x + kPad, b.y + 4.f, 56.f, kBar - 8.f);
     const float tw = textWidth(toggleLabel()) + 16.f;
     layout_.toggle = rect(b.x + b.w - kPad - tw, b.y + 4.f, tw, kBar - 8.f);
-    layout_.sizeBox = rect(layout_.toggle.position.x - 12.f - kBoxW, b.y + 5.f, kBoxW, kBar - 10.f);   // campo numerico do tamanho do codigo
+    const float vw = textWidth(viewModeLabel()) + 16.f;
+    layout_.viewMode = rect(layout_.toggle.position.x - 6.f - vw, b.y + 4.f, vw, kBar - 8.f);
+    layout_.sizeBox = rect(layout_.viewMode.position.x - 10.f - kBoxW, b.y + 5.f, kBoxW, kBar - 10.f);   // campo numerico do tamanho do codigo
     const float sliderRight = layout_.sizeBox.position.x - 6.f;
     layout_.slider = rect(sliderRight - kSliderW, b.y + 8.f, kSliderW, kBar - 16.f);
     layout_.sizeLabelX = layout_.slider.position.x - 8.f - textWidth(sizeLabel());
@@ -382,6 +437,7 @@ class Panel {
                    {layout_.pane.position.x, b.y + b.h}, ink_.border, 0.f);
     }
     button(s, layout_.save, T("Save"));
+    button(s, layout_.viewMode, viewModeLabel());
     button(s, layout_.toggle, toggleLabel());
 
     const float nameX = layout_.save.position.x + layout_.save.size.x + kPad;
@@ -438,7 +494,7 @@ class Panel {
     return rect(l.position.x, l.position.y + static_cast<float>(i) * rowH() - listScroll_, l.size.x, rowH());
   }
 
-  // Desenha a lista de arquivos (ou a mensagem de vazio), destacando o aberto.
+  // Desenha a lista de arquivos (em pastas colapsaveis estilo Hierarchy ou lista plana), destacando o aberto.
   void buildList(view::ShapeList& s) {
     if (!layout_.listShown) return;
     const SU::Rect l = layout_.list;
@@ -448,20 +504,29 @@ class Panel {
              l.size.x - 2.f * kPad);
       return;
     }
-    const float maxW = l.size.x - 2.f * kPad;
-    for (std::size_t i = 0; i < files_.size(); ++i) {
+    const float lf = editor::ui_style::uiFont(listFont_);
+    for (std::size_t i = 0; i < visibleRows_.size(); ++i) {
+      const ListRow& row = visibleRows_[i];
       const SU::Rect r = rowRect(i);
       if (r.position.y + r.size.y < l.position.y || r.position.y > l.position.y + l.size.y) continue;
-      const bool selected = static_cast<int>(i) == current_;
+      const bool selected = !row.isFolder && row.fileIndex == current_;
       const bool hover = inside(r, px_, py_);
       if (selected) {
         s.rectFilled({r.position.x, r.position.y}, {r.position.x + r.size.x, r.position.y + r.size.y}, ink_.rowSel, 0.f);
       } else if (hover) {
         s.rectFilled({r.position.x, r.position.y}, {r.position.x + r.size.x, r.position.y + r.size.y}, ink_.rowHover, 0.f);
       }
-      const float lf = editor::ui_style::uiFont(listFont_);
-      s.text({r.position.x + kPad, r.position.y + (r.size.y - lf) * 0.5f - 1.f}, files_[i].rel, lf,
-             selected ? ink_.text : ink_.dim, false, maxW);
+      const float indent = static_cast<float>(row.depth) * 14.f;
+      const float textX = r.position.x + kPad + indent;
+      const float maxW = std::max(10.f, l.size.x - 2.f * kPad - indent - ui_scrollbar::kWidth);
+      if (row.isFolder) {
+        const std::string display = std::string(row.collapsed ? "+ " : "- ") + row.label;
+        s.text({textX, r.position.y + (r.size.y - lf) * 0.5f - 1.f}, display, lf,
+               view::rgbaF(0.92f, 0.78f, 0.38f, 1.f), false, maxW);
+      } else {
+        s.text({textX, r.position.y + (r.size.y - lf) * 0.5f - 1.f}, row.label, lf,
+               selected ? ink_.text : ink_.dim, false, maxW);
+      }
     }
     // Barra de rolagem unica do editor (ui_scrollbar.hpp).
     for (const ui_scrollbar::Quad& q : bar_.quads(palette::active(), listScroll_)) {
@@ -533,15 +598,159 @@ class Panel {
     }
   }
 
-  // Itens do campo (fundo ja pintado; aqui texto, selecao e caret), recortados pelo editor.
+  // ---------- Syntax Highlighting (coloracao de codigo em C++/JS/HLSL/GLSL) ----------
+  enum class Tok : std::uint8_t { Default = 0, Keyword, Type, Function, String, Comment, Number, Preproc };
+
+  static bool isIdentStart(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+  }
+  static bool isIdentChar(char c) {
+    return isIdentStart(c) || (c >= '0' && c <= '9');
+  }
+
+  // Classifica cada byte do texto em um token de sintaxe (executado somente quando o codigo muda).
+  void ensureSyntaxTokens() {
+    const std::string& src = field_->Edit().Text();
+    if (!syntaxDirty_ && syntaxTokens_.size() == src.size()) return;
+    syntaxDirty_ = false;
+    syntaxTokens_.assign(src.size(), static_cast<std::uint8_t>(Tok::Default));
+    const std::size_t n = src.size();
+    auto fill = [&](std::size_t a, std::size_t b, Tok t) {
+      const auto v = static_cast<std::uint8_t>(t);
+      for (std::size_t k = a; k < b && k < n; ++k) syntaxTokens_[k] = v;
+    };
+    static const char* const kKeywords[] = {
+        "if", "else", "for", "while", "do", "switch", "case", "default", "break", "continue", "return",
+        "class", "struct", "enum", "union", "namespace", "using", "typedef", "template", "typename",
+        "public", "private", "protected", "virtual", "override", "final", "const", "constexpr", "static",
+        "inline", "extern", "auto", "void", "new", "delete", "this", "true", "false", "nullptr", "null",
+        "function", "let", "var", "export", "import", "from", "async", "await", "try", "catch", "throw",
+        "in", "out", "inout", "uniform", "cbuffer", "register", "discard"};
+    static const char* const kTypes[] = {
+        "int", "uint", "float", "double", "bool", "char", "short", "long", "unsigned", "signed", "size_t",
+        "int32_t", "uint32_t", "int64_t", "uint64_t", "uint8_t", "string", "vector", "map", "array",
+        "float2", "float3", "float4", "float4x4", "float3x3", "int2", "int3", "int4", "uint2", "uint3", "uint4",
+        "vec2", "vec3", "vec4", "mat3", "mat4", "Texture2D", "TextureCube", "SamplerState", "StructuredBuffer",
+        "Vec2", "Vec3", "Vec4", "Mat4", "Entity", "Transform", "Camera", "Mesh", "MeshRenderer", "Color"};
+
+    std::size_t i = 0;
+    while (i < n) {
+      const char c = src[i];
+      // Comentario de linha //
+      if (c == '/' && i + 1 < n && src[i + 1] == '/') {
+        const std::size_t start = i;
+        while (i < n && src[i] != '\n') ++i;
+        fill(start, i, Tok::Comment);
+        continue;
+      }
+      // Comentario de bloco /* ... */
+      if (c == '/' && i + 1 < n && src[i + 1] == '*') {
+        const std::size_t start = i;
+        i += 2;
+        while (i + 1 < n && !(src[i] == '*' && src[i + 1] == '/')) ++i;
+        i = std::min(n, i + 2);
+        fill(start, i, Tok::Comment);
+        continue;
+      }
+      // Strings "..." ou '...'
+      if (c == '"' || c == '\'') {
+        const char q = c;
+        const std::size_t start = i++;
+        while (i < n && src[i] != q && src[i] != '\n') {
+          if (src[i] == '\\' && i + 1 < n) ++i;
+          ++i;
+        }
+        if (i < n && src[i] == q) ++i;
+        fill(start, i, Tok::String);
+        continue;
+      }
+      // Diretiva de pre-processador (#include, #define, #pragma...)
+      if (c == '#') {
+        const std::size_t start = i++;
+        while (i < n && isIdentChar(src[i])) ++i;
+        fill(start, i, Tok::Preproc);
+        continue;
+      }
+      // Numeros (inteiros, floats, hex 0x...)
+      if ((c >= '0' && c <= '9') && (i == 0 || !isIdentChar(src[i - 1]))) {
+        const std::size_t start = i++;
+        while (i < n && (isIdentChar(src[i]) || src[i] == '.')) ++i;
+        fill(start, i, Tok::Number);
+        continue;
+      }
+      // Identificadores: palavra-chave, tipo, chamada de funcao ou variavel
+      if (isIdentStart(c)) {
+        const std::size_t start = i++;
+        while (i < n && isIdentChar(src[i])) ++i;
+        const std::string_view word(src.data() + start, i - start);
+        Tok kind = Tok::Default;
+        for (const char* kw : kKeywords) if (word == kw) { kind = Tok::Keyword; break; }
+        if (kind == Tok::Default) {
+          for (const char* ty : kTypes) if (word == ty) { kind = Tok::Type; break; }
+        }
+        if (kind == Tok::Default) {
+          std::size_t j = i;
+          while (j < n && (src[j] == ' ' || src[j] == '\t')) ++j;
+          if (j < n && src[j] == '(') kind = Tok::Function;
+        }
+        if (kind != Tok::Default) fill(start, i, kind);
+        continue;
+      }
+      ++i;
+    }
+  }
+
+  SU::Vec4 syntaxColor(Tok tok) const {
+    switch (tok) {
+      case Tok::Keyword:  return sui::PaletteColor({0.78f, 0.53f, 0.86f, 1.f});   // lilas (if, for, return, class...)
+      case Tok::Type:     return sui::PaletteColor({0.31f, 0.79f, 0.69f, 1.f});   // ciano-verde (float, vec3, Entity...)
+      case Tok::Function: return sui::PaletteColor({0.88f, 0.86f, 0.56f, 1.f});   // amarelo suave (funcoes)
+      case Tok::String:   return sui::PaletteColor({0.86f, 0.58f, 0.45f, 1.f});   // pessego ("strings")
+      case Tok::Comment:  return sui::PaletteColor({0.45f, 0.67f, 0.40f, 1.f});   // verde comentario (// ...)
+      case Tok::Number:   return sui::PaletteColor({0.71f, 0.84f, 0.65f, 1.f});   // menta claro (numeros)
+      case Tok::Preproc:  return sui::PaletteColor({0.42f, 0.68f, 0.94f, 1.f});   // azul claro (#include, #define)
+      default:            return style_.text;
+    }
+  }
+
+  // Itens do campo (fundo ja pintado; aqui texto colorido por sintaxe, selecao e caret), recortados pelo editor.
   void buildFieldItems() {
+    ensureSyntaxTokens();
     const ST::TextLayoutResult layout = fieldLayout();
     const ST::TextLayoutResult placeholder = layoutPlain("", codeFont_);
     Elm::TextTarget target;
     target.textureSlice = text_.sliceFor(codeFont_);
     target.paintOrder = paintList_.paint;
     const SU::Rect content = field_->ContentRect();
-    const auto items = Elm::BuildTextFieldItems(*field_, style_, layout, placeholder, content, target, kClipEditor);
+    auto items = Elm::BuildTextFieldItems(*field_, style_, layout, placeholder, content, target, kClipEditor);
+
+    // Aplica as cores de sintaxe diretamente nos glifos visiveis (zero draw calls extras!).
+    if (!field_->Edit().Text().empty() && !syntaxTokens_.empty()) {
+      const float scroll = field_->ScrollY();
+      const float viewH = content.size.y;
+      std::vector<std::uint32_t> visibleOffsets;
+      visibleOffsets.reserve(items.size());
+      for (const ST::TextLine& line : layout.lines) {
+        if (line.y + line.height < scroll) continue;
+        if (line.y > scroll + viewH) break;
+        for (std::size_t q = 0; q < line.quadCount; ++q) {
+          const ST::GlyphQuad& quad = layout.quads[line.firstQuad + q];
+          if (quad.bounds.size.x <= 0.f || quad.bounds.size.y <= 0.f) continue;
+          visibleOffsets.push_back(quad.clusterByteOffset);
+        }
+      }
+      std::size_t glyphIdx = 0;
+      for (auto& item : items) {
+        if (item.textureSlice != target.textureSlice) continue;
+        if (glyphIdx >= visibleOffsets.size()) break;
+        const std::uint32_t off = visibleOffsets[glyphIdx++];
+        if (off < syntaxTokens_.size()) {
+          const Tok tok = static_cast<Tok>(syntaxTokens_[off]);
+          if (tok != Tok::Default) item.tintPremultipliedLinear = syntaxColor(tok);
+        }
+      }
+    }
+
     paintList_.items.insert(paintList_.items.end(), items.begin(), items.end());
     paintList_.paint += items.size() + 1;
   }
@@ -555,6 +764,12 @@ class Panel {
       return false;
     }
     if (inside(layout_.save, x, y)) { save(); return true; }
+    if (inside(layout_.viewMode, x, y)) {
+      folderView_ = !folderView_;
+      rebuildVisibleRows();
+      listScroll_ = std::clamp(listScroll_, 0.f, maxListScroll());
+      return true;
+    }
     if (inside(layout_.toggle, x, y)) { listShown_ = !listShown_; return true; }
     if (sizeEdit_ != 0 && !inside(sizeEdit_ == 1 ? layout_.sizeBox : layout_.listBox, x, y)) commitSizeEdit();   // clicar fora confirma
     if (inside(layout_.sizeBox, x, y)) { beginSizeEdit(1); return true; }
@@ -575,9 +790,17 @@ class Panel {
     }
     if (layout_.listShown && inside(layout_.list, x, y)) {
       const float rel = (y - layout_.list.position.y + listScroll_) / rowH();
-      if (rel >= 0.f && static_cast<std::size_t>(rel) < files_.size()) {
-        open(static_cast<std::size_t>(rel));
-        focus(true);
+      if (rel >= 0.f && static_cast<std::size_t>(rel) < visibleRows_.size()) {
+        const ListRow& row = visibleRows_[static_cast<std::size_t>(rel)];
+        if (row.isFolder) {
+          if (collapsedFolders_.count(row.folderKey) > 0) collapsedFolders_.erase(row.folderKey);
+          else collapsedFolders_.insert(row.folderKey);
+          rebuildVisibleRows();
+          listScroll_ = std::clamp(listScroll_, 0.f, maxListScroll());
+        } else if (row.fileIndex >= 0 && static_cast<std::size_t>(row.fileIndex) < files_.size()) {
+          open(static_cast<std::size_t>(row.fileIndex));
+          focus(true);
+        }
       }
       return true;
     }
@@ -718,6 +941,7 @@ class Panel {
   // Marca o arquivo como alterado e, se for script, agenda a nova checagem de diagnosticos.
   void edited() {
     dirty_ = true;
+    syntaxDirty_ = true;
     if (isToolScript()) {
       issuesPending_ = true;
       issuesChangedAt_ = SDL_GetTicks() / 1000.0;
@@ -745,6 +969,7 @@ class Panel {
   void setText(const std::string& text, std::size_t cursor) {
     field_->Edit() = Wd::TextEditState(text, true);
     field_->Edit().MoveCaretTo(cursor);
+    syntaxDirty_ = true;
   }
 
   // ---------- Arquivos ----------
@@ -780,6 +1005,7 @@ class Panel {
       }
     }
     std::sort(files_.begin(), files_.end(), [](const Entry& a, const Entry& b) { return a.rel < b.rel; });
+    rebuildVisibleRows();
   }
 
   // Pastas ignoradas ao procurar codigo (ocultas, build, third_party, node_modules...).
@@ -882,6 +1108,11 @@ class Panel {
   double issuesChangedAt_ = -10.0;
   std::vector<ScriptIssue> issues_;
   bool focused_ = false, dragging_ = false, listShown_ = true;
+  bool folderView_ = true;                      // true = visualizacao em pastas colapsaveis; false = lista plana
+  std::set<std::string> collapsedFolders_;      // pastas fechadas no modo arvore
+  std::vector<ListRow> visibleRows_;            // linhas visiveis na barra lateral
+  std::vector<std::uint8_t> syntaxTokens_;      // cache de token por byte do codigo aberto
+  bool syntaxDirty_ = true;                     // true quando o texto mudou e precisa re-tokenizar
   int sliding_ = 0;   // slider em arraste: 0 = nenhum, 1 = codigo, 2 = lista
   ui_scrollbar::Scrollbar bar_;
   float listScroll_ = 0.f;

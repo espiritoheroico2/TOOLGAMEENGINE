@@ -540,7 +540,9 @@ float PointShadowVisibility(uint slot, vec3 worldPos, vec3 N, float receive)
     L.vp[3] = spvWorkaroundRowMajor(_1055.PointShadows[slot]).vp[3];
     L.vp[4] = spvWorkaroundRowMajor(_1055.PointShadows[slot]).vp[4];
     L.vp[5] = spvWorkaroundRowMajor(_1055.PointShadows[slot]).vp[5];
-    vec3 d = worldPos - L.posType.xyz;
+    float dist0 = length(worldPos - L.posType.xyz);
+    vec3 pb = worldPos + (N * (0.00999999977648258209228515625 + (0.00200000009499490261077880859375 * dist0)));
+    vec3 d = pb - L.posType.xyz;
     uint f = 0u;
     if (L.posType.w < 0.5)
     {
@@ -565,8 +567,6 @@ float PointShadowVisibility(uint slot, vec3 worldPos, vec3 N, float receive)
     {
         return 1.0;
     }
-    float dist = length(d);
-    vec3 pb = worldPos + (N * (0.00999999977648258209228515625 + (0.00200000009499490261077880859375 * dist)));
     vec4 c = vec4(pb, 1.0) * L.vp[f];
     if (c.w <= L.params.x)
     {
@@ -574,10 +574,12 @@ float PointShadowVisibility(uint slot, vec3 worldPos, vec3 N, float receive)
     }
     float nx = c.x / c.w;
     float ny = c.y / c.w;
-    if ((abs(nx) > 1.0) || (abs(ny) > 1.0))
+    if ((L.posType.w >= 0.5) && ((abs(nx) > 1.0) || (abs(ny) > 1.0)))
     {
         return 1.0;
     }
+    nx = clamp(nx, -1.0, 1.0);
+    ny = clamp(ny, -1.0, 1.0);
     int R = int(L.params.z);
     int cx = clamp(int(roundEven((((nx * 0.5) + 0.5) * float(R)) - 0.5)), 0, R - 1);
     int cy = clamp(int(roundEven(((0.5 - (ny * 0.5)) * float(R)) - 0.5)), 0, R - 1);
@@ -759,7 +761,7 @@ vec4 _PSMain(VSOut i)
     vec2 duv2 = dFdy(uv);
     vec3 albedo = i.baseColor.xyz;
     float texA = 1.0;
-    if (i.texInfo.z > 0.5)
+    if ((uint(max(i.texInfo.z, 0.0) + 0.5) & 1u) != 0u)
     {
         ivec2 tp = ivec2(clamp(int(fract(uv.x) * i.texInfo.x), 0, int(i.texInfo.x) - 1), clamp(int(fract(uv.y) * i.texInfo.y), 0, int(i.texInfo.y) - 1));
         vec4 tex = texelFetch(AlbedoMap, ivec3(tp, 0).xy, ivec3(tp, 0).z);

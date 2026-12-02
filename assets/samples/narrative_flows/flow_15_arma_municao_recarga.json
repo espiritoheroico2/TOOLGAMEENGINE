@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "name": "15_arma_municao_recarga",
+  "variables": {
+    "ammo": {
+      "type": "number",
+      "value": 30
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "in1",
+      "type": "input",
+      "key": "Space",
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "c1",
+      "type": "compare",
+      "var": "ammo",
+      "op": ">",
+      "value": 0,
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "b1",
+      "type": "branch",
+      "cond": "c1",
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "add1",
+      "type": "add",
+      "var": "ammo",
+      "value": -1,
+      "x": 60,
+      "y": 200
+    },
+    {
+      "id": "p1",
+      "type": "particle",
+      "preset": "fire",
+      "x": 280,
+      "y": 200
+    },
+    {
+      "id": "in2",
+      "type": "input",
+      "key": "R",
+      "x": 500,
+      "y": 200
+    },
+    {
+      "id": "set1",
+      "type": "set",
+      "var": "ammo",
+      "value": 30,
+      "x": 720,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "in1",
+      "to": "b1"
+    },
+    {
+      "from": "b1",
+      "to": "add1",
+      "port": "then"
+    },
+    {
+      "from": "add1",
+      "to": "p1"
+    },
+    {
+      "from": "in2",
+      "to": "set1"
+    }
+  ]
+}

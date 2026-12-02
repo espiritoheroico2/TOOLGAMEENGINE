@@ -188,8 +188,12 @@ float4 PSMain(VSOut i) : SV_Target {
 
   float3 albedo = i.baseColor.rgb;
   float texA = 1.0f;
-  int shaderMode = int(floor(i.texInfo.z * 0.5f + 0.001f));
-  bool hasTex = (i.texInfo.z - float(shaderMode) * 2.0f) > 0.5f;
+  // Desempacota packShaderInfo: bit0=hasTex, bits1..4=shaderMode, bits5..11=clearcoat (0..127), bits12..18=transmission (0..127).
+  uint packedInfo = uint(max(i.texInfo.z, 0.0f) + 0.5f);
+  bool hasTex = (packedInfo & 1u) != 0u;
+  int shaderMode = int((packedInfo >> 1u) & 15u);
+  float clearcoat = float((packedInfo >> 5u) & 127u) / 127.0f;
+  float transmission = float((packedInfo >> 12u) & 127u) / 127.0f;
   if (hasTex) {
     int2 tp = int2(clamp(int(frac(uv.x) * i.texInfo.x), 0, int(i.texInfo.x) - 1), clamp(int(frac(uv.y) * i.texInfo.y), 0, int(i.texInfo.y) - 1));
     float4 tex = AlbedoMap.Load(int3(tp, 0));
@@ -258,6 +262,22 @@ float4 PSMain(VSOut i) : SV_Target {
   } else if (shaderMode == 6) {
     color = ToolEvalEmissiveGlow(albedo, i.emissive);
   }
+  // Camadas misturaveis estilo Blender Principled BSDF: Clearcoat (verniz) + Transmission (vidro/refracao) combinaveis com qualquer shaderMode.
+  float outAlpha = i.baseColor.a;
+  if (clearcoat > 0.004f) {
+    float3 sunL = Globals.hasSun != 0u ? -SunLight.direction : normalize(float3(0.4, 0.8, 0.3));
+    float3 sunC = Globals.hasSun != 0u ? SunLight.color * SunLight.intensity : float3(1.0, 1.0, 1.0);
+    float3 coatSpec = ToolEvalGlossyClearcoat(N, s.V, sunL, sunC);
+    float fresnelCoat = 0.04 + 0.96 * pow(1.0 - NoV, 5.0);
+    float3 coatEnv = ToolEvalReflectiveEnv(N, s.V, float3(1.0, 1.0, 1.0), 0.06) * fresnelCoat * 0.55;
+    color += (coatSpec + coatEnv) * clearcoat;
+  }
+  if (transmission > 0.004f) {
+    float fresnelGlass = 0.04 + 0.96 * pow(1.0 - NoV, 5.0);
+    float3 glassEnv = ToolEvalReflectiveEnv(N, s.V, lerp(albedo, float3(1.0, 1.0, 1.0), fresnelGlass), max(s.roughness * 0.5, 0.04));
+    color = lerp(color, glassEnv * 0.85 + color * 0.35, transmission);
+    outAlpha = lerp(outAlpha, clamp(fresnelGlass * 0.85 + 0.14, 0.14, 0.96), transmission);
+  }
   if (i.fogParams.z > 0.0) { // neblina por distancia: mistura com a cor da neblina, linear, antes do tone mapping
     float d = length(i.toCam);
     float f = saturate((d - i.fogParams.x) / max(i.fogParams.y - i.fogParams.x, 0.001)) * i.fogParams.z;
@@ -276,7 +296,7 @@ float4 PSMain(VSOut i) : SV_Target {
     }
     color = lerp(color, fogCol, saturate(fogAmt));
   }
-  return float4(ToneMapACESFilm(color), i.baseColor.a);   // alfa so da cor do material (a mascara do ceu depende disso)
+  return float4(ToneMapACESFilm(color), outAlpha);   // alfa do material / transmissao (a mascara do ceu depende disso)
 }
 
 // Passe de emissao (bloom): so a radiancia emissiva do objeto, sem luz nem tone mapping. Usa o mesmo VS do PBR, para a

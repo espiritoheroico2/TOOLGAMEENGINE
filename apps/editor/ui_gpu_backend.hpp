@@ -377,9 +377,11 @@ class UiGpuBackend final : public UiGpuSink {
       cl->setVertexBuffer(vb_);
       cl->setIndexBuffer(ib_);
       cl->setUniform(0, params_);
+      Scissor lastSc{-1, -1, -1, -1};
+      tool::rhi::TextureId lastTex{};
       for (const Draw& d : draws_) {
-        cl->setScissor(d.sc.x, d.sc.y, d.sc.w, d.sc.h);
-        cl->setTexture(0, d.tex);
+        if (!(d.sc == lastSc)) { cl->setScissor(d.sc.x, d.sc.y, d.sc.w, d.sc.h); lastSc = d.sc; }
+        if (d.tex != lastTex) { cl->setTexture(0, d.tex); lastTex = d.tex; }
         cl->drawIndexedRange(d.first, d.count, 1);
       }
     }

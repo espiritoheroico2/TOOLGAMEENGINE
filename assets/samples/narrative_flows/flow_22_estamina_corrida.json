@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "name": "22_estamina_corrida",
+  "variables": {
+    "stamina": {
+      "type": "number",
+      "value": 100
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "in1",
+      "type": "input",
+      "key": "LShift",
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "c1",
+      "type": "compare",
+      "var": "stamina",
+      "op": ">",
+      "value": 5,
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "b1",
+      "type": "branch",
+      "cond": "c1",
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "add1",
+      "type": "add",
+      "var": "stamina",
+      "value": -10,
+      "x": 60,
+      "y": 200
+    },
+    {
+      "id": "tm1",
+      "type": "timer",
+      "seconds": 1,
+      "x": 280,
+      "y": 200
+    },
+    {
+      "id": "add2",
+      "type": "add",
+      "var": "stamina",
+      "value": 5,
+      "x": 500,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "in1",
+      "to": "b1"
+    },
+    {
+      "from": "b1",
+      "to": "add1",
+      "port": "then"
+    },
+    {
+      "from": "tm1",
+      "to": "add2"
+    }
+  ]
+}

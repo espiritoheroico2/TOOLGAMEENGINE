@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "name": "17_cutscene_troca_camera",
+  "variables": {
+    "inCutscene": {
+      "type": "number",
+      "value": 0
+    }
+  },
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "tr1",
+      "type": "trigger",
+      "event": "OnCutsceneStart",
+      "x": 280,
+      "y": 60
+    },
+    {
+      "id": "cam1",
+      "type": "camera",
+      "target": "CutsceneCamera",
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "d1",
+      "type": "dialogue",
+      "speaker": "Narrador",
+      "text": "A porta antiga desperta...",
+      "x": 720,
+      "y": 60
+    },
+    {
+      "id": "dl1",
+      "type": "delay",
+      "seconds": 4,
+      "x": 60,
+      "y": 200
+    },
+    {
+      "id": "cam2",
+      "type": "camera",
+      "target": "MainCamera",
+      "x": 280,
+      "y": 200
+    }
+  ],
+  "links": [
+    {
+      "from": "tr1",
+      "to": "cam1"
+    },
+    {
+      "from": "cam1",
+      "to": "d1"
+    },
+    {
+      "from": "d1",
+      "to": "dl1"
+    },
+    {
+      "from": "dl1",
+      "to": "cam2"
+    }
+  ]
+}

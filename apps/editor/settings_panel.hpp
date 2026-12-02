@@ -701,7 +701,7 @@ class SettingsPanel {
     float layoutGpu(const Values& v, float y) {
         heading(y, T("Anti-aliasing and filtering"));
         y += Metrics::kHeadingH;
-        controlRow(aa_, y, T("Anti-aliasing (software)"), "Smooths jagged edges. FXAA is a fast screen filter.");
+        controlRow(aa_, y, T("Anti-aliasing (FXAA GPU)"), "Smooths jagged edges on the GPU (Vulkan, D3D12, OpenGL).");
         y += Metrics::kRowH + Metrics::kGap;
         checkRow(pixel_, y, T("Sharp pixels when enlarging (no smoothing)"), "Keeps hard pixel edges when the image is enlarged, good for pixel art.", v.pixelFilter);
         y += Metrics::kRowH + Metrics::kGap;
