@@ -1,7 +1,9 @@
 // Testes de elementos da janela Scenes (SpriteUI): lista, botoes, campo de nome, assets, X, grip e clique fora.
 // Nao abre janela: chama View::Frame com ponteiro sintetico. Fonte vem de EDITOR_FONT_PATH (CMake). Roda como
 // Editor.ScenesView.
+#include "test_summary.hpp"
 #include "scenes_model.hpp"
+#include "test_summary.hpp"
 #include "scenes_ops.hpp"
 #include "scenes_spriteui.hpp"
 #include "sui_panel.hpp"
@@ -331,6 +333,5 @@ int main() {
     fs::remove_all(proj.root, ec);
   }
 
-  std::printf("%s (%d falha(s))\n", gFailures == 0 ? "TODOS OS TESTES PASSARAM" : "HA FALHAS", gFailures);
-  return gFailures == 0 ? 0 : 1;
+  return editor::tests::finish(gFailures);
 }

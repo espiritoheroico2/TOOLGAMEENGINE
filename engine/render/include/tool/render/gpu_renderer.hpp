@@ -12,6 +12,7 @@
 #include "tool/render/render_stats.hpp"
 #include "tool/render/postfx.hpp"
 #include "tool/render/soft_renderer.hpp"
+#include "tool/render/probe_atlas.hpp"
 #include "tool/rhi/rhi.hpp"
 
 #include "LightPrism/Backends/DiligentDevice.hpp"
@@ -147,9 +148,11 @@ inline const std::vector<std::string>& pbrUniformNames() {
 // Slot 11 ("NormalMap", normal map do material) so existe nos backends que compilam o HLSL; o GLSL 430 pre-gerado (OpenGL)
 // ainda nao tem esse mapa, entao la o nome fica de fora e o material ignora normal map/tiling/cutoff.
 inline constexpr u32 kNormalMapSlot = 11;
+// Slot 12 ("ProbeAtlas", sonda de reflexo do plano 43 escopo 2): atlas 2D 3 x 2 faces do cubemap, lido com Load no shader.
+inline constexpr u32 kProbeAtlasSlot = 12;
 inline const std::vector<std::string>& pbrTextureNames(bool withNormalMap = false) {
   static const std::vector<std::string> n = {"AlbedoMap", "CsmMap0", "CsmMap1", "CsmMap2", "CsmMap3", "PointShadowMap0", "PointShadowMap1", "PointShadowMap2", "PointShadowMap3", "AoMap", "IblBrdfLut"};
-  static const std::vector<std::string> nn = [] { auto v = n; v.push_back("NormalMap"); return v; }();
+  static const std::vector<std::string> nn = [] { auto v = n; v.push_back("NormalMap"); v.push_back("ProbeAtlas"); return v; }();
   return withNormalMap ? nn : n;
 }
 
@@ -470,12 +473,32 @@ public:
       brdfTex_ = dev.createTexture({lut.size, lut.size, 1, rhi::Format::RGBA8, false}, px.data());
     }
 
+    {
+      // Atlas da sonda comeca preto (1 pixel por face): sem sonda a reflexo soma zero.
+      // Atlas em tamanho fixo (kFaceSize): criado aqui, fora de quadro, e so atualizado depois (updateTexture).
+      const std::vector<u8> black(static_cast<std::size_t>(tool::render::probe::kCols * tool::render::probe::kFaceSize) * (tool::render::probe::kRows * tool::render::probe::kFaceSize) * 4, 0);
+      probeAtlas_ = dev.createTexture({tool::render::probe::kCols * tool::render::probe::kFaceSize, tool::render::probe::kRows * tool::render::probe::kFaceSize, 1, rhi::Format::RGBA8, false}, black.data());
+    }
+
     pointCb_ = dev.createBuffer({sizeof(PointShadowGPU), rhi::BufferUsage::Uniform, true}, nullptr);
     if (prePipe_.isNull() || ssaoPipe_.isNull() || blurPipe_.isNull() || pointClearPipe_.isNull() || fsVb_.isNull() || fsIb_.isNull() || ssaoCb_.isNull() || pipe_.isNull() || transPipe_.isNull() || legacyVs_.isNull() || legacyPs_.isNull() || shPipe_.isNull() || ptPipe_.isNull() || frameCb_.isNull() || objCb_.isNull() || batchCb_.isNull() || shCb_.isNull() || csmCb_.isNull() || iblCb_.isNull() || pointCb_.isNull()) { release(); return false; }
     ensureShadowTargets(1024);
     ensurePointTargets(64);
     resize(w, h);
     return !color_.isNull();
+  }
+
+  // Atualiza o atlas da sonda de reflexo: rgba = (kCols * kFaceSize) x (kRows * kFaceSize) pixels RGBA8, montados pelo editor.
+  // A textura e a mesma sempre (updateTexture); nao e criada nem destruida no meio da sessao.
+  bool setProbeAtlas(const u8* rgba) {
+    if (!dev_ || !rgba || probeAtlas_.isNull()) return false;
+    dev_->updateTexture(probeAtlas_, rgba, tool::render::probe::kCols * tool::render::probe::kFaceSize, tool::render::probe::kRows * tool::render::probe::kFaceSize);
+    return true;
+  }
+  // Atlas preto: a sonda nao reflete nada.
+  void clearProbeAtlas() {
+    const std::vector<u8> black(static_cast<std::size_t>(tool::render::probe::kCols * tool::render::probe::kFaceSize) * (tool::render::probe::kRows * tool::render::probe::kFaceSize) * 4, 0);
+    setProbeAtlas(black.data());
   }
 
   void resize(u32 w, u32 h) {
@@ -930,10 +953,7 @@ public:
           cl->setUniform(0, shCb_);
           if (!shadowInstances_.empty()) cl->setStorage(0, shadowInstBuf_);
           for (const InstanceBatch& b : queue.plan.batches) {
-            BatchCB bc{};
-            bc.first = static_cast<u32>(queue.instanceBase + b.first);
-            uploadBatchCb(bc);
-            cl->setUniform(1, batchCb_);
+            bindBatch(*cl, static_cast<u32>(queue.instanceBase + b.first));
             const Draw& d = *queue.orderedDraws[b.first];
             cl->setVertexBuffer(d.mesh->vertex); cl->setIndexBuffer(d.mesh->index);
             recordDraw(*cl, render::RenderPassId::CsmShadow, d.mesh->count, b.count);
@@ -990,10 +1010,7 @@ public:
             cl->setUniform(0, shCb_);
             cl->setStorage(0, shadowInstBuf_);
             for (const InstanceBatch& b : queue.plan.batches) {
-              BatchCB bc{};
-              bc.first = static_cast<u32>(queue.instanceBase + b.first);
-              uploadBatchCb(bc);
-              cl->setUniform(1, batchCb_);
+              bindBatch(*cl, static_cast<u32>(queue.instanceBase + b.first));
               const Draw& d = *queue.orderedDraws[b.first];
               cl->setVertexBuffer(d.mesh->vertex); cl->setIndexBuffer(d.mesh->index);
               recordDraw(*cl, render::RenderPassId::PointShadow, d.mesh->count, b.count);
@@ -1076,10 +1093,7 @@ public:
       pl->setUniform(0, frameCb_);
       if (!prepassCpu_.empty()) pl->setStorage(0, prepassInstBuf_);
       for (const InstanceBatch& b : prepassPlan_.batches) {
-        BatchCB bc{};
-        bc.first = b.first;
-        uploadBatchCb(bc);
-        pl->setUniform(1, batchCb_);
+        bindBatch(*pl, b.first);
         const Draw& d = draws_[renderQueues_.prepass[prepassPlan_.order[b.first]]];
         pl->setVertexBuffer(d.mesh->vertex); pl->setIndexBuffer(d.mesh->index);
         recordDraw(*pl, render::RenderPassId::Prepass, d.mesh->count, b.count);
@@ -1146,6 +1160,7 @@ public:
       for (u32 i = 0; i < 4; ++i) c->setTexture(5 + i, pointStrip_[i < pointCount_ ? i : 0]);
       c->setTexture(9, ao_);
       c->setTexture(10, brdfTex_);
+      c->setTexture(kProbeAtlasSlot, probeAtlas_);
     };
 
     render::PassTimer opaqueTimer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Opaque)]};
@@ -1200,10 +1215,7 @@ public:
     u32 batchIndex = 0;
     rhi::PipelineId curPipe = pipe_;   // pipeline ligado agora (pipe_ ou a variante dupla face)
     for (const InstanceBatch& b : opaquePlan_.batches) {
-      BatchCB bc{};
-      bc.first = b.first;
-      uploadBatchCb(bc);
-      cl_->setUniform(1, batchCb_);
+      bindBatch(*cl_, b.first);
       const Draw& d = draws_[renderQueues_.opaque[opaquePlan_.order[b.first]]];
       // Dupla face: troca para o pipeline sem cull (rebind da cena) quando o lote pede; volta ao normal no lote seguinte.
       {
@@ -1235,10 +1247,7 @@ public:
       for (size_t pbi = 0; pbi < persistBatches_.size(); ++pbi) {
         const PersistBatch& pb = persistBatches_[pbi];
         const GpuMesh& g = upload(*pb.mesh);
-        BatchCB bc{};
-        bc.first = pb.first;
-        uploadBatchCb(bc);
-        cl_->setUniform(1, batchCb_);
+        bindBatch(*cl_, pb.first);
         const rhi::PipelineId want = (pb.doubleSided && !pipeDs_.isNull()) ? pipeDs_ : pipe_;
         if (want != curPipe) {
           curPipe = want;
@@ -1299,10 +1308,7 @@ public:
         gl->setUniform(0, frameCb_);
         gl->setStorage(0, emiInstBuf_);
         for (const InstanceBatch& b : emissionPlan_.batches) {
-          BatchCB bc{};
-          bc.first = b.first;
-          uploadBatchCb(bc);
-          gl->setUniform(1, batchCb_);
+          bindBatch(*gl, b.first);
           const Draw& d = draws_[renderQueues_.emissive[emissionPlan_.order[b.first]]];
           gl->setVertexBuffer(d.mesh->vertex);
           gl->setIndexBuffer(d.mesh->index);
@@ -1352,10 +1358,7 @@ public:
       if (!transCpu_.empty()) tl->setStorage(4, transInstBuf_);
       rhi::PipelineId curTrans = transPipe_;
       for (const InstanceBatch& b : transparentPlan_.batches) {
-        BatchCB bc{};
-        bc.first = b.first;
-        uploadBatchCb(bc);
-        tl->setUniform(1, batchCb_);
+        bindBatch(*tl, b.first);
         const Draw& d = tdraws_[transparentPlan_.order[b.first]];
         {   // dupla face: pipeline transparente sem cull (rebind da cena quando o lote muda)
           const rhi::PipelineId want = (d.mat.doubleSided && !transPipeDs_.isNull()) ? transPipeDs_ : transPipe_;
@@ -1592,6 +1595,8 @@ public:
 private:
   // Envia o BatchCB de um lote e conta o upload (medido pelo bench).
   void uploadBatchCb(const BatchCB& bc) { dev_->updateBuffer(batchCb_, &bc, sizeof bc); ++batchCbUploads_; }
+  // Liga um lote: envia o BatchCB com o primeiro indice da faixa e aponta o slot 1 para ele (par usado em todo passe).
+  void bindBatch(rhi::ICommandList& commands, u32 first) { BatchCB bc{}; bc.first = first; uploadBatchCb(bc); commands.setUniform(1, batchCb_); }
   void recordDraw(rhi::ICommandList& commands, render::RenderPassId pass, u32 indexCount, u32 instances) {
     commands.drawIndexed(indexCount, instances);
     stats_.passes[static_cast<std::size_t>(pass)].recordDraw(indexCount, instances);
@@ -1977,7 +1982,7 @@ private:
     for (auto& h : hizCb_) if (!h.isNull()) { dev_->destroy(h); h = kNullHandle; }
     for (auto& [k, s] : hizSets_) destroyHiz(s);
     hizSets_.clear(); occCompactCap_ = occArgsCap_ = emOccVisCap_ = emOccArgsCap_ = 0; occReady_ = false; occEmReady_ = false; gpuOccFrame_ = false; emOccFrame_ = false; drawCompact_ = drawArgs_ = emDrawVis_ = emDrawArgs_ = kNullHandle;
-    for (auto* h : {&frameCb_, &objCb_, &batchCb_, &instBuf_, &emiInstBuf_, &transInstBuf_, &shadowInstBuf_, &prepassInstBuf_, &shCb_, &csmCb_, &iblCb_, &pointCb_, &brdfTex_, &shDepth_, &pointDepth_, &pipe_, &shPipe_, &ptPipe_, &pointClearPipe_, &vs_, &ps_, &legacyVs_, &legacyPs_, &shVs_, &shPs_, &ptVs_, &ptPs_, &pointClearPs_,
+    for (auto* h : {&frameCb_, &objCb_, &batchCb_, &instBuf_, &emiInstBuf_, &transInstBuf_, &shadowInstBuf_, &prepassInstBuf_, &shCb_, &csmCb_, &iblCb_, &pointCb_, &brdfTex_, &probeAtlas_, &shDepth_, &pointDepth_, &pipe_, &shPipe_, &ptPipe_, &pointClearPipe_, &vs_, &ps_, &legacyVs_, &legacyPs_, &shVs_, &shPs_, &ptVs_, &ptPs_, &pointClearPs_,
                     &prePipe_, &ssaoPipe_, &blurPipe_, &fsVb_, &fsIb_, &ssaoCb_, &preVs_, &prePs_, &fsVs_, &ssaoPs_, &blurPs_,
                     &emiPipe_, &emiPs_, &transPipe_, &pipeDs_, &transPipeDs_, &bloomThrPipe_, &bloomBlurPipe_, &bloomCompPipe_, &bloomCbThr_, &bloomCbH_, &bloomCbV_, &bloomCbComp_, &bloomThrPs_, &bloomBlurPs_, &bloomCompPs_,
                     &partVs_, &partPsAlpha_, &partPsAdd_, &partPsGlow_, &partPipeAlpha_, &partPipeAdd_, &partPipeGlow_, &partVb_, &partIb_, &partCb_, &partBuf_,
@@ -2058,6 +2063,7 @@ private:
   BatchPlan opaquePlan_, prepassPlan_, emissionPlan_, transparentPlan_;
   std::vector<ShadowInstanceGPU> shadowInstances_;
   rhi::TextureId brdfTex_;
+  rhi::TextureId probeAtlas_;   // atlas 3 x 2 faces da sonda de reflexo (ver setProbeAtlas)
   rhi::TextureId pointStrip_[kMaxPointShadowLights], pointDepth_;
   u32 pointW_ = 0, pointCount_ = 0, pointRes_ = 512;
   bool pointOn_ = false, ssaoOn_ = false;
@@ -2200,10 +2206,7 @@ private:
         if (normalSlot_) c.setTexture(kNormalMapSlot, gd.ntex.isNull() ? white_ : gd.ntex);
       }
       for (u32 l = 0; l < mr.lodCount; ++l) {
-        BatchCB bc{};
-        bc.first = gr.rangeStart + l * gr.cap;
-        uploadBatchCb(bc);
-        c.setUniform(1, batchCb_);
+        bindBatch(c, gr.rangeStart + l * gr.cap);
         c.drawIndexedIndirect(argsBuf, (g * render::kEmMaxLods + l) * static_cast<u32>(sizeof(rhi::DrawIndexedIndirectArgs)));
         stats_.passes[static_cast<std::size_t>(pass)].recordDraw(mr.lod[l].indexCount, gr.count);
         if (pass == render::RenderPassId::Opaque) ++emDraws_;

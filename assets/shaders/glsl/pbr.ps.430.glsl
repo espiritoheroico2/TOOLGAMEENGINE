@@ -242,6 +242,7 @@ uniform sampler2D PointShadowMap0;
 uniform sampler2D PointShadowMap1;
 uniform sampler2D PointShadowMap2;
 uniform sampler2D PointShadowMap3;
+uniform sampler2D ProbeAtlas;   // sonda de reflexo: atlas 3 x 2 faces (plano 43 escopo 2), texelFetch, igual ao hlsl/pbr.hlsl
 
 layout(location = 0) in vec3 i_worldPos;
 layout(location = 1) in vec3 i_normal;
@@ -282,6 +283,32 @@ float IblDominantDirFactor(float roughness)
     float a = roughness * roughness;
     float s = clamp(1.0 - a, 0.0, 1.0);
     return s * (sqrt(s) + a);
+}
+
+// Sonda de reflexo (mesma conta de probe_atlas.hpp / ProbeReflection do hlsl): face pelo maior produto escalar, texel do atlas.
+const vec3 kProbeFwd[6] = vec3[6](vec3(1, 0, 0), vec3(-1, 0, 0), vec3(0, 1, 0), vec3(0, -1, 0), vec3(0, 0, 1), vec3(0, 0, -1));
+const vec3 kProbeUp[6] = vec3[6](vec3(0, 1, 0), vec3(0, 1, 0), vec3(0, 0, -1), vec3(0, 0, 1), vec3(0, 1, 0), vec3(0, 1, 0));
+vec3 ProbeReflection(vec3 d, float roughness)
+{
+    ivec2 sz = textureSize(ProbeAtlas, 0);
+    int S = sz.x / 3;
+    if (S <= 0) return vec3(0.0);
+    int f = 0;
+    float bestDot = -1e30;
+    for (int k = 0; k < 6; ++k)
+    {
+        float q = dot(d, kProbeFwd[k]);
+        if (q > bestDot) { bestDot = q; f = k; }
+    }
+    vec3 fw = kProbeFwd[f], up = kProbeUp[f];
+    vec3 rt = cross(fw, up);
+    float z = dot(d, fw);
+    float x = z > 1e-8 ? dot(d, rt) / z : 0.0;
+    float y = z > 1e-8 ? dot(d, up) / z : 0.0;
+    float u = clamp(0.5 + 0.5 * x, 0.0, 0.99999);
+    float v = clamp(0.5 - 0.5 * y, 0.0, 0.99999);
+    ivec2 p = ivec2((f % 3) * S + int(u * float(S)), (f / 3) * S + int(v * float(S)));
+    return texelFetch(ProbeAtlas, p, 0).rgb * clamp(1.0 - roughness, 0.0, 1.0);
 }
 
 vec3 IblEvaluateIrradiance(vec3 n)
@@ -810,7 +837,7 @@ vec4 _PSMain(VSOut i)
     vec3 R = normalize(mix(N, (N * (2.0 * dot(N, s.V))) - s.V, vec3(IblDominantDirFactor(param_2))));
     vec3 param_3 = N;
     vec3 param_4 = R;
-    vec3 ambient = ((kD * albedo) * IblEvaluateIrradiance(param_3)) + (Fss * IblEvaluateIrradiance(param_4));
+    vec3 ambient = ((kD * albedo) * IblEvaluateIrradiance(param_3)) + (Fss * (IblEvaluateIrradiance(param_4) + ProbeReflection(param_4, param_2)));
     vec3 color = ambient * ao;
     SurfaceData param_5 = s;
     vec3 param_6 = i.worldPos;

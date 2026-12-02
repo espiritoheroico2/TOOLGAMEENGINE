@@ -1,13 +1,13 @@
 # 14 — Limpeza do repositório
 
-Lista de arquivos que podem sair do repositório, com o motivo e o estado. Atualização (rodada de pequenas tarefas, ver `41_TAREFAS_PEQUENAS.md`): `build_log.txt` e `git add.txt` foram apagados da árvore de trabalho e os `ProfilerExport_20261124_*` foram movidos da raiz para `docs/diag/`. As remoções ainda aparecem como alteração no git até o commit.
+Lista de arquivos que podem sair do repositório, com o motivo e o estado. Atualização (rodada de pequenas tarefas, ver `41_TAREFAS_PEQUENAS.md`): `build_log.txt` e `git add.txt` foram apagados da árvore de trabalho e os `exportacoes/ProfilerExport_20261124_*` foram movidos da raiz para `docs/diag/`. As remoções ainda aparecem como alteração no git até o commit.
 
 ## Remover (gerados ou sobras, sem uso no build)
 
 | Arquivo | Tamanho | Motivo | Ação proposta |
 |---|---|---|---|
 | `build_log.txt` | ~316 KB | Log de build. Já está no `.gitignore`, mas foi versionado no commit `95e598c`. | `git rm --cached build_log.txt` e apagar o arquivo |
-| `ProfilerExport_20261124_223916_160.csv` e `.md` (raiz) | ~2,5 mil linhas | Exportação de Profiler na raiz. A cópia útil de referência fica em `docs/diag/`. | Apagar da raiz |
+| `exportacoes/ProfilerExport_20261124_223916_160.csv` e `.md` (raiz) | ~2,5 mil linhas | Exportação de Profiler na raiz. A cópia útil de referência fica em `docs/diag/`. | Apagar da raiz |
 | `git add.txt` | 23 bytes | Saída de comando colada por engano (conteúdo: `third_party/LightPrism/`). | Apagar |
 
 ## Revisar antes de remover

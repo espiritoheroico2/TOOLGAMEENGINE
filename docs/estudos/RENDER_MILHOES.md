@@ -54,7 +54,7 @@ Origem: medição informada para este estudo. Data e comando exatos não estão 
 
 ## 2. Etapas E0 a E7
 
-Regra comum a todas: medir antes e depois na mesma máquina e cena; separar CPU e GPU; manter o caminho CPU-only funcionando (regra 7 de `../engineering/00_ROADMAP_EXECUCAO.md`); a etapa só fecha com o gate cumprido. Se um gate falhar, registrar como experimento rejeitado em vez de seguir.
+Regra comum a todas: medir antes e depois na mesma máquina e cena; separar CPU e GPU; manter o caminho CPU-only funcionando (regra 7 de `../engineering/arquivo/00_ROADMAP_EXECUCAO.md`); a etapa só fecha com o gate cumprido. Se um gate falhar, registrar como experimento rejeitado em vez de seguir.
 
 | Etapa | Trabalho | Gate |
 |---|---|---|

@@ -14,6 +14,7 @@
 //   Custo: parado = 0; mover K objetos = uma passada paralela de N comparacoes de matriz + K atualizacoes; editar o MeshRenderer de qualquer
 //   objeto = uma passada paralela de N hashes (so no quadro da edicao).
 #pragma once
+#include "dev_flags.hpp"
 #include "editor_state.hpp"
 #include "tool/core/parallel.hpp"
 
@@ -107,8 +108,7 @@ inline void Editor::updateRegionStreaming(const tool::Vec3& focusPos) {
 
 // TOOL_EM=0 desliga o caminho do Entity Manager (comparacao A/B); a opcao "gpu" do objeto Entity Manager tambem.
 inline bool Editor::emWantedByUser() {
-  static const bool envOff = [] { const char* v = std::getenv("TOOL_EM"); return v && v[0] == '0'; }();
-  if (envOff) return false;
+  if (devFlags().emOff) return false;
   const auto dv = std::as_const(scene.world()).denseView<EntityManagerTag>();
   return dv.n == 0 || dv.data[0].gpuDriven;
 }

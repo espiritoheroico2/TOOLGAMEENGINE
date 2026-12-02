@@ -7,7 +7,9 @@
 #include "script_complete.hpp"
 
 
+#include <chrono>
 #include <mutex>
+#include <thread>
 
 namespace editor {
 
@@ -94,12 +96,24 @@ inline std::string deleteAsset(Editor& ed, const std::string& rel) {
   if (p.empty() || !insideAssets(ed, p) || rel == "Assets" || rel == "Materials") return "Path outside the Assets/Materials folder";
   std::error_code ec;
   const bool wasDir = fs::is_directory(p, ec);
-  fs::remove_all(p, ec);
+  // Windows nao apaga arquivo somente-leitura, e antivirus ou indexador seguram o arquivo por instantes:
+  // tira o atributo de leitura e tenta de novo com uma pausa curta antes de desistir.
+  for (int tentativa = 0; tentativa < 4 && fs::exists(p, ec); ++tentativa) {
+    if (tentativa > 0) std::this_thread::sleep_for(std::chrono::milliseconds(80 * tentativa));
+    std::error_code pec;
+    if (wasDir) {
+      for (auto it = fs::recursive_directory_iterator(p, pec); !pec && it != fs::recursive_directory_iterator(); it.increment(pec))
+        fs::permissions(it->path(), fs::perms::owner_write, fs::perm_options::add, pec);
+    }
+    fs::permissions(p, fs::perms::owner_write, fs::perm_options::add, pec);
+    ec.clear();
+    fs::remove_all(p, ec);
+  }
   touchAssets();
   // Invalida apenas o arquivo apagado (evita travar a engine recarregando todos os assets/texturas da GPU).
   if (wasDir) ed.lib.clear();
   else ed.lib.invalidate(rel);
-  if (ec) return "Delete failed: " + ec.message();
+  if (fs::exists(p, ec)) return "Delete failed: '" + rel + "' is still in use or protected" + (ec ? " (" + ec.message() + ")" : std::string());
   ed.statusLine = "Deleted " + rel;
   return "";
 }

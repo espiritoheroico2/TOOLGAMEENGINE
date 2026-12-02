@@ -1,7 +1,9 @@
 // Input Map, Export, Help e Test map na moldura padrao e no dock: registro no host, cabecalho de 30 px, grip,
 // borda que redimensiona, "?" e X. Sem janela: so geometria e SDL_Event; o SDL carrega so para o renderizador.
 // Roda no ctest como Editor.FramedWindows.
+#include "test_summary.hpp"
 #include "dock_host.hpp"
+#include "test_summary.hpp"
 #include "export_panel.hpp"
 #include "help_panel.hpp"
 #include "input_map_panel.hpp"
@@ -118,6 +120,5 @@ int main() {
   CheckWindow("Help", host, Kind::Help, help.chrome(), helpOpen, editor::help::kStartWidth, editor::help::kStartHeight);
   CheckWindow("Test map", host, Kind::TestMap, testMap.chrome(), testMapOpen, editor::testmap::kWidth, 380.f);
 
-  std::printf("%s (%d falhas)\n", gFailures == 0 ? "TODOS OS TESTES PASSARAM" : "HOUVE FALHAS", gFailures);
-  return gFailures == 0 ? 0 : 1;
+  return editor::tests::finish(gFailures);
 }

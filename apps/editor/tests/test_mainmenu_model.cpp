@@ -44,15 +44,15 @@ void TestSeparatorsAndShortcuts() {
   const MenuSpec& file = menus[0];
   CHECK(file.items[1].label == "Save scene");
   CHECK(file.items[1].shortcut == "Ctrl+S");
-  CHECK(file.items[3].separator);
-  CHECK(file.items[6].separator);
-  CHECK(menus[2].items[16].shortcut == "F1");
+  CHECK(file.items[5].separator);  // separador depois de "Import asset..."
+  CHECK(file.items[8].separator);  // separador depois de "Save graph"
+  CHECK(menus[2].items[17].shortcut == "F1");  // "Sprite Editor" entrou antes de "Help"
 }
 
 void TestRequestsFollowTheRows() {
   current = "TestRequestsFollowTheRows";
   CHECK(editor::mainmenu::requestAt(0, 1).command == Command::SaveScene);
-  CHECK(editor::mainmenu::requestAt(0, 3).command == Command::None);   // separador
+  CHECK(editor::mainmenu::requestAt(0, 5).command == Command::None);   // separador
   CHECK(editor::mainmenu::requestAt(0, 99).command == Command::None);  // fora de faixa
   CHECK(editor::mainmenu::requestAt(9, 0).command == Command::None);   // menu inexistente
   CHECK(editor::mainmenu::requestAt(4, 6).command == Command::Settings);
@@ -98,12 +98,13 @@ void TestBarButtonsFollowPlayState() {
   current = "TestBarButtonsFollowPlayState";
   MenuState state;
   auto buttons = editor::mainmenu::barButtons(state, Identity);
-  CHECK(buttons.size() == 1);
+  CHECK(buttons.size() == 2);  // Play + alternancia 2D/3D
   CHECK(buttons[0].command == Command::Play);
   CHECK(buttons[0].label == "Play");
+  CHECK(buttons[1].command == Command::ToggleScene2D);
   state.playing = true;
   buttons = editor::mainmenu::barButtons(state, Identity);
-  CHECK(buttons.size() == 2);
+  CHECK(buttons.size() == 3);
   CHECK(buttons[0].command == Command::Stop);
   CHECK(buttons[1].command == Command::Pause);
   CHECK(buttons[1].label == "Pause");

@@ -38,7 +38,7 @@ Preset `editor-gpu` builds DiligentCore (vendored clone in `third_party/Diligent
 
 ## Build time - medidas e decisões
 
-`main.cpp` e vendored QuickJS sao os maiores traduções; SDL3 também custa bastante em builds frescos.
+`main.cpp` e os scripts C++ sao as maiores traduções; SDL3 também custa bastante em builds frescos. (O QuickJS foi removido.)
 Medidas anteriores em Linux/Ninja mostraram que uma configuração Release podia levar 150 s, enquanto
 uma diretoria sem tipo de build foi aproximadamente 45 s em ambiente de duas núcleos. Estes números
 são referências do ambiente medido, não metas garantidas em Windows/MSVC.

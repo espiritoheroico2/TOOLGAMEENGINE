@@ -3,6 +3,176 @@
 > Histórico de versões. Para o estado atual consolidado e o que fazer em seguida, veja
 > [`../../planos/00_ROADMAP.md`](../../planos/00_ROADMAP.md) e [`../../BOOK.md`](../../BOOK.md).
 
+## 1.0.0 — Organização para a versão 1.0
+
+- Versão do projeto passou a ser 1.0.0 em `CMakeLists.txt`, `README.md` e nos roteiros (`docs/planos/00_ROADMAP.md`,
+  `docs/engineering/00_ROADMAP_EXECUCAO.md`). Antes: 0.9.0 no CMake e 0.7.19-beta no roteiro.
+- Nova lista do que falta para a 1.0, separada em bloqueios, parciais, depois da 1.0 e decisões:
+  `docs/planos/00_PENDENCIAS_1_0.md`.
+- Script library removida do editor (ver seção abaixo).
+- Proposta de organização de pastas e documentos está na mesma lista (seção 5); nada foi movido ainda.
+
+## Não lançado — Benchmark da cena aberta e medição de draw calls
+
+- Novo `--bench-scene` no `tool_editor`: mede a cena do projeto aberto, sem criar objetos de teste. Não grava o projeto.
+  Uso: `ToolEditor.exe --project <pasta> --bench-scene --bench-frames 300 --bench-warmup 60 --bench-render 1280x720`.
+- Medição (Vulkan, RX 6500 XT, 1280x720): cena do usuário 240 FPS, 2 draws, 4 uploads de BatchCB por quadro.
+  Benchmark ECS (1000 esferas): SSAO desligado 185 FPS, SSAO ligado 169, bloom + pós-efeito 165.
+- Conclusão: o upload do BatchCB por lote não é gargalo mensurável; não foi feito cache de BatchCB.
+- Refatoração (`untangle-codebase`, `apps/editor/main.cpp`): os laços de leitura de flags viraram dois helpers.
+  `argValue` (flag com valor, devolve o último) cobre 33 leituras, incluindo `--script`, `--terrain`, `--bench-render`
+  e `--occlusion-mode`. `hasFlag` (flag de presença) cobre 8. Restam 2 laços de várias flags na mesma linha (`--test-map`,
+  `--play`). Verificado: `--bench-scene`, `--ecs`, smoke com `--lang pt-BR` e ctest 78/78.
+- Auditoria de `apps/editor/inspector_panel.hpp` (2703 linhas, 89 métodos): nenhum método sem uso. Os de 2 referências
+  são chamados uma vez. Sem alteração de código nesta rodada; a redução do arquivo pede testes visuais do Inspector.
+- Auditoria de `apps/editor/editor_state.hpp` (2391 linhas, 119 métodos): removidos três métodos sem uso,
+  `spawnEnemy`, `enemyBlueprint` e `defaultScale`. O contador `created` continua (usado em `main.cpp`). Build Release,
+  ctest 78/78 e benchmark da cena do usuário ok. Os demais métodos com 2 referências ainda não foram revisados.
+- Plano 44, item 1: os 8 pares "BatchCB + upload + setUniform" de `gpu_renderer.hpp` viraram `bindBatch(commands, first)`.
+  Verificado: ctest 78/78; uploads do BatchCB iguais aos de antes (4,0 por quadro na cena do usuário; 25,0 no ECS).
+- Plano 44, item 3: rótulos do Profiler separados. "GPU draw calls (all views)" é o draw do backend (soma das views);
+  "scene objects drawn" é a contagem de objetos de cena pela CPU, que não são draws. Antes, "draw calls" e "GPU draws"
+  mostravam o mesmo valor com nomes diferentes. ctest 78/78.
+- Plano 44, item 8 (primeiro corte): a leitura das flags de benchmark, cena de teste, captura e projeto saiu de
+  `runEditorMain` para `apps/editor/bench_cli.hpp` (`editor::bench_cli::parse`, sem efeitos colaterais). Os helpers
+  `argValue` e `hasFlag` foram para `apps/editor/cli_args.hpp`. `main.cpp` ficou com 4968 linhas (era 5014).
+  Continuam em `main.cpp` as flags com efeito (`--script`, `--test-map`, `--play`, `--selftest`, `--help-topic`,
+  `--palette`). Verificado: ctest 78/78; `--ecs` sem `--project` sai com 1; `--script` inexistente sai com 2;
+  benchmarks ECS e cena do usuário com uploads iguais (25,0 e 4,0).
+  Pendente do item 8: separar o laço de quadro e a inicialização de `runEditorMain`, que ainda tem cerca de 1200 linhas.
+  Selftest completo (Vulkan, build atual): `editor selftest: 443 checks, 0 failed`. Linha de base antes do laço de quadro.
+- Plano 44, itens 4 e 5 (primeiro corte): `assets/lang/pt-BR.json` e `es.json` tinham 4 chaves repetidas dentro do mesmo
+  objeto (`Close`, e três tooltips). O JSON usa a última ocorrência; as primeiras foram removidas, e o conteúdo
+  efetivo ficou igual (verificado). Documentos de estado atual corrigidos: `COMPILAR.md` (QuickJS removido),
+  `ERROS_SCRIPT.md` (TOOL-S001 vem do compilador MSVC ou do verificador do editor) e o comentário de
+  `script_check.hpp`. Histórico (CHANGELOG, estudos, planos antigos) não foi reescrito. Ctest 78/78; smoke em pt-BR, es e en.
+- `apps/editor/help_content.hpp` (janela Help): o tópico "Script API" foi reescrito em C++ nativo (`ToolScriptCtx`,
+  `ToolScript_Start/Update/OnEvent`, comandos com `host`, exemplo e erro TOOL-S001). Os textos "Add Script" agora dizem
+  `.tool.cpp`; a janela Script e o runtime deixaram de citar QuickJS. Build completo e ctest 78/78 depois da troca.
+- Help: todos os exemplos em JavaScript foram trocados por C++ nativo. O tópico "Scripts: examples (C++)" tem 53
+  exemplos (EN e PT, código compartilhado); os tutoriais "Tutorial: make an FPS game" e "Tutorial: doors that open
+  with E" também estão em C++. As notas "versão em script não disponível" viraram referências ao C++. Exemplos que a
+  API nativa ainda não cobre foram removidos ou adaptados: `addComponent`/`removeComponent`, parâmetros de shader,
+  envio para tags, envio para o Narrative e botão do mouse (o exemplo de clique usa a tecla C; o de arrastar usa Shift).
+  O tópico "Shared code (Script library)" passou a dizer que bibliotecas `.js` não funcionam com scripts C++ ainda.
+  Ferramenta Script library removida (decisão do usuário): saiu do enum `ToolKind`, do menu Add/Remove Resource, do
+  Inspector, do tópico de ajuda "jslib" e dos textos pt-BR/es. Projetos salvos com esse tipo de ferramenta ignoram a
+  entrada ao carregar (antes ela virava On Collision por causa do clamp). Os arquivos `.js` já criados em
+  `Assets/Scripts/Libs` continuam no projeto; o editor não os usa mais.
+- Selftest: novo check "help: N C++ script examples compile" compila cada bloco C++ dos tópicos `script_examples` e
+  `tutorial_*` com `ScriptHost::compileCheck`. Os checks antigos de snippets e do verificador JS deixaram de usar
+  "function": o JSON de snippets do VS Code agora tem `scope: cpp` e é gerado dos mesmos exemplos C++.
+  Resultado: selftest 443 checks, 0 falhas (Vulkan); ctest Editor 78/78.
+- Observação de comportamento: scripts com o mesmo código compartilham uma DLL (cache por hash do código). Estado
+  de cada objeto nos exemplos fica em array indexado por `ctx->entityIndex`.
+- Testes: `ctest -R Editor\.` com build Release: 78 de 78 passaram.
+- Auditoria de tamanho (L4): `third_party/DiligentCore` (427 MB, fora do git pelo `.gitignore`), `third_party/fidelityfx/bin`
+  (157 MB, DLLs usadas em tempo de execução pelo FSR 4, não podem sair). Nenhuma remoção segura feita nesta rodada.
+- Quebra por passe (view Game, cena do usuário, último quadro): 8 draws no backend, 10 trocas de pipeline, 13 uploads
+  de buffer. Passes: prepass 2, SSAO 1, SSAO blur 1, opaco 2, partículas 1, skybox 1. `--bench-scene` agora imprime esta
+  quebra por view e passe.
+- Com a view Scene ativa (`TOOL_BENCH_IMGHASH=1 TOOL_BENCH_SCENEVIEW=1`, só para contagem, sem tempo válido): 14 draws
+  no backend, 19 trocas de pipeline e 25 uploads de buffer por quadro. Os 14 draws são 6 de sombra CSM, 2 prepass,
+  2 SSAO, 2 opaco, 1 partículas e 1 skybox. Esse é o total que bate com os 25 do pedido (uploads de buffer, não draws).
+  Cada view tem o seu delta de draws (`editor_state.hpp:2142-2150`). O "draw calls" do Profiler soma as views
+  validas do quadro (`main.cpp:1417`, `backendTotal()`), então com Game e Scene ativas o número seria 28, não 14.
+  A sombra CSM (6 draws) roda em cada view. O reuso existente (`gpu_renderer.hpp:565`, `shadowSkip_`) guarda um so
+  `sigGpu`/`shadowValid_`: com Game e Scene alternando, a assinatura nunca bate e a sombra e refeita. Compartilhar um
+  unico mapa entre views estaria errado, porque as cascatas (`cascadeVp_`) dependem da camera de cada view. Para
+  reusar de verdade e preciso um mapa e uma assinatura por view (mais memoria de sombra).
+
+## Não lançado — Verificação dos testes do editor (MainMenuModel e WindowFrame)
+
+- `Editor.MainMenuModel`: índices do menu Window e do menu File atualizados para o menu atual (item "Sprite Editor" e
+  botão 2D/3D na barra). 51 checks, 0 falhas.
+- `Editor.WindowFrame`: janela solta agora é arrastada pela barra de título inteira (HIG), e o teste foi ajustado a
+  isso. 0 falhas.
+- `Editor.DockHost`: 42 de 42. Decisão de desenho: soltar na borda de uma folha divide o dock naquela direção (o código
+  já fazia isso); o cabeçalho de `dock_host.hpp` foi atualizado e a sequência de testes foi reescrita para seguir a
+  divisão. Titulo, barra de abas e centro continuam juntando como aba.
+- `Editor.*` (ctest): 77 de 77 passaram após a build Release completa.
+- Seleção 2D (escopo 8): o clique na vista ortográfica usava raio com origem no olho da câmera, o que deslocava a seleção.
+  Agora, com câmera ortográfica, os raios são paralelos e partem do plano visível (`orthoHeight`). Coberto por um check
+  no selftest ("ortho ray: pixel maps to the visible plane").
+- Escopo 7 (A3), fatiamento por alfa: `apps/editor/sprite_slicing.hpp` acha as regioes opacas conectadas pelos 4
+  vizinhos (teste `Editor.SpriteSlicing`, 9 de 9). Integrado ao Sprite Editor: botao Alpha mostra as regioes, o clique
+  escolhe uma e grava o retangulo normalizado no `SpriteRenderer` (`useUvRect`, `uvRect`, com serializacao JSON). A UV
+  do frame por alfa cobre espelho e a grade continua valendo quando o modo esta desligado. Limite: mexer em Cols/Rows
+  ou escolher celula volta para a grade; o Inspector ainda nao mostra o frame por alfa.
+  Pendente do escopo 7: 9-slice e linha do tempo de clips.
+- Sprite: frame por alfa no Sprite Editor (botao Alpha). Grava `useUvRect` e `uvRect` no SpriteRenderer, com JSON.
+- Sprite: "Generate image" no Inspector. Dois prompts (largura e altura, padrao em Settings > Project > Sprite, 64 x 64)
+  criam `Assets/Textures/sprite_N.png` transparente. Encoder PNG sem dependencias em `image_io.cpp`.
+- Inspector: listas suspensas (ex.: + Add Resource) saem numa passada final, por cima de todas as janelas. Antes, uma
+  janela Settings flutuante deixava a lista transparente. O estilo da lista segue o tema.
+- Auditoria do plano 43: a lista de nodes do Narrative com busca e rolagem (D1) já estava implementada; o plano foi
+  corrigido. O painel de Coding já tem slider de tamanho de fonte (J4, parte de Coding).
+
+## Não lançado — Escopo 1 do plano 43 (exclusão de assets e remoção do QuickJS)
+
+- **Exclusão de assets:** o erro de apagar agora aparece na janela Assets (antes era apagado logo em seguida pelo `AM::Finish`). Arquivos somente-leitura perdem o atributo antes de apagar, e a remoção é repetida algumas vezes para travas curtas do Windows. Teste `delete removes a read-only file` no selftest.
+- **QuickJS:** removido `third_party/quickjs-ng` (nenhum alvo do CMake o usava) e a entrada no `LEIA-ME-THIRDPARTY.txt`. Mensagens de runtime de script sem menção a QuickJS.
+- **Pendente:** textos de ajuda (`help_content.hpp`) e `script_kit.hpp` ainda citam QuickJS; o `compiledIn()` de `ScriptHost` é sempre verdadeiro, então o aviso de "sem runtime" é código morto.
+
+## Não lançado — Escopo 8 do plano 43 (cena 2D: grade e projeção)
+
+- **Bug corrigido:** `vm::Projection::make` sempre usava perspectiva, então na vista 2D (câmera ortográfica) o overlay (grade, ícones, gizmo) ficava desalinhado da imagem. Agora usa `Camera::projection`, que trata a ortográfica.
+- **Grade 2D:** `buildGrid2D` desenha a grade no plano XY com passo em potência de 10 pela altura visível, e os eixos X e Y. A grade 3D (XZ) continua para a vista em perspectiva.
+- **Gizmo 2D:** arrastar na vista 2D não altera Z (a profundidade do objeto fica).
+- **Limitações:** a seta de Z ainda aparece no gizmo 2D; a vista 2D não desliga as sombras de cenas 3D que não são do modo de projeto 2D; a cena 2D não tem seleção por quadrante próprio.
+- **Selftest:** 439 checks, 0 falhas (dois testes novos da grade e da projeção ortográfica).
+
+## Não lançado — Escopo 7 do plano 43, fatia 1 (Sprite Editor e folha de sprites)
+
+- **Folha de sprites:** `SpriteRenderer` ganhou colunas, linhas e frame (`sliceCols`, `sliceRows`, `sliceIndex`). O quad mostra só a célula escolhida: a UV usa `tiling` e `offset` (o mesmo mecanismo do espelho), então não há geometria extra. O JSON grava esses campos só quando há folha.
+- **Janela Sprite Editor** (`apps/editor/sprite_editor_panel.hpp`): registrada no dock (`Kind::SpriteEditor`, no fim do enum) e aberta pelo menu Window > Sprite Editor. Mostra a imagem do sprite selecionado em Conter, com a grade da folha e o frame escolhido em destaque.
+- **Ações:** clique numa célula escolhe o frame; com o botão Pivô ligado, o clique na célula define o pivô dela. Botões Colunas e Linhas (-/+) mudam a grade. Mudanças passam por `syncSpriteMesh`.
+- **Inspector:** colunas, linhas e frame nos sliders da seção Sprite.
+- **Limitações desta fatia:** sem fatiamento por alfa, sem 9-slice e sem linha do tempo de clips (ficam para as próximas fatias do escopo 7). A janela não foi vista na tela. A imagem vem do cache de imagens dos canvas, que só carrega PNG e JPEG.
+- **Selftest:** 437 checks, 0 falhas (seção 1C ganhou o teste da célula 5 de uma folha 4 x 2 com espelho).
+
+## Não lançado — Escopo 6 do plano 43 (SpriteRenderer e objeto Sprite)
+
+- **Componente `SpriteRenderer`** (`apps/editor/components.hpp`): imagem do projeto, cor RGBA (o alfa é a opacidade), espelho X e Y, pivô (0..1) e ordem. Salvo no JSON em um bloco `sprite`.
+- **Desenho:** o sprite é um quad no plano XY, desenhado pelo caminho de malha que já existe. Um `MeshRenderer` derivado (shape 10 = `kSpriteShape`) é mantido por `syncSpriteMesh`, chamado ao criar, carregar ou editar o sprite. O espelho vira UV negativa; o pivô é guardado em `node` (que só modelos usam) e gera um quad por pivô (`spriteMeshOf`).
+- **Criação:** item "Sprite" no menu + Create (objeto na origem com sprite).
+- **Inspector:** seção "Sprite" com imagem, cor (quatro controles deslizantes por enquanto; o color picker é do escopo 10), espelho, pivô e ordem. O `MeshRenderer` derivado não aparece como malha no Inspector e não pode ser adicionado ou removido sozinho.
+- **Limitações:** a ordem é guardada mas ainda não muda o desenho (a ordenação 2D vem com a cena 2D, escopo 8); o desenho não foi visto na tela; o `MeshRenderer` derivado é recriado a partir do sprite, então editar a malha de um sprite não persiste.
+- **Selftest:** 436 checks, 0 falhas (seção 1C: criação, espelho, pivô, ida e volta pelo JSON).
+
+## Não lançado — Escopo 3 do plano 43, fatia 2 (seleção e overlay do Mesh Editor)
+
+- **Overlay:** o host projeta os vértices (modo Vértice), as arestas únicas (modo Aresta) ou os centros dos triângulos (modo Face) para a imagem isolada, com o mesmo ajuste Conter da imagem. Os marcadores são desenhados pelo painel: pontos ou linhas, com cor de destaque para o selecionado.
+- **Seleção:** clique na malha escolhe o elemento mais próximo (até 8 px); Ctrl ou Shift alterna; clique no vazio limpa. A seleção é uma lista de flags por modo, indexada pelo id do elemento, e é zerada quando o objeto selecionado muda.
+- **Arestas únicas:** `uniqueEdges` gera cada aresta uma vez, mesmo quando compartilhada por dois triângulos; o resultado fica em cache até a malha mudar (revisão, ponteiro ou contagem de triângulos).
+- **Limite:** malha com mais de 20000 vértices, triângulos ou arestas desliga o overlay e mostra um aviso no canto da janela.
+- **Testes:** `editor_mesh_overlay_tests` (`Editor.MeshOverlay`) cobre arestas únicas, distância ao segmento e escolha do clique.
+- **Limitações:** a seleção ainda não tem operações (cortar, extrudar, etc.), e o overlay não foi visto na tela. A textura continua sem cache.
+- **Selftest:** 431 checks, 0 falhas.
+
+## Não lançado — Escopo 3 do plano 43, fatia 1 (janela Mesh Editor)
+
+- **Janela Mesh Editor** (`apps/editor/mesh_editor_panel.hpp`): registrada no dock (`Kind::MeshEditor`, no fim do enum para não mudar os ids salvos), aberta pelo menu "Edit Mesh" (flag `showEditMesh`, que antes era só placeholder).
+- **Vista isolada:** a malha do objeto selecionado (`MeshRenderer`) é renderizada com `isolatedRoot` (só a subárvore do objeto entra na vista), com câmera orbital do editor (arraste com botão direito ou do meio; roda do mouse para zoom).
+- **Barra:** modos Vértice, Aresta e Face (só trocam o modo; a seleção e as operações entram nas próximas fatias).
+- **Limitações desta fatia:** a textura é renderizada a cada quadro com a janela aberta (sem cache); a janela não foi verificada por screenshot (o controle de tela não reconhece o executável); sem edição de vértices ainda.
+- **Selftest:** 431 checks, 0 falhas.
+
+## Não lançado — Escopo 2 do plano 43 (sonda de reflexo)
+
+- **Atlas 3 x 2 faces** (`engine/render/include/tool/render/probe_atlas.hpp`): o cubemap vira um atlas 2D, lido com `Load`/`texelFetch` no `pbr.hlsl` (`t20`, slot 12 `ProbeAtlas`) e no `pbr.ps.430.glsl`. A reflexo soma no termo especular do ambiente; sem sonda o atlas e preto e nada muda. Testes em `tests/test_probe_atlas.cpp` conferem a face e o texel contra a projecao real da camera.
+- **Captura:** uma face por quadro (`captureProbeFace`), com atlas de tamanho fixo `kFaceSize = 128`. O atlas e atualizado com `updateTexture`. Botao "Capturar sonda" no Inspector (Light Probe). A sonda mais proxima dentro do raio e escolhida a cada quadro.
+- **Limitações:** `resolution` acima de 128 e limitado a 128; o caminho CPU (Software) nao usa a sonda; uma captura parcial mistura faces antigas e novas ate completar as 6. Sem compressao do atlas (BC1 seria 1/8 do tamanho, para um futuro com muitas sondas).
+- **Nota (bug resolvido):** criar uma textura nova no meio da sessao (`createTexture` com dados, apos `destroy`) travava o selftest Vulkan. A solucao foi atlas criado na inicializacao e so atualizado depois.
+- **Selftest:** 431 checks, 0 falhas (inclui a captura completa da sonda de teste com pixels).
+- **Pendente:** verificar por screenshot a orientacao das faces (linha 0 no topo) e o efeito visual numa cena real.
+
+## Não lançado — Escopos 4 e 5 do plano 43
+
+- **Narrative, menu de criar nó:** mostra no máximo 12 tipos por vez, com campo de busca (ícone de lupa, digitação filtra sem diferenciar maiúsculas), rolagem pela roda do mouse e barra de rolagem. Enter cria o primeiro tipo que casa. Filtro em `NarrativeModel::filterNodeTypes` com teste em `test_narrative_model.cpp` (33/33).
+- **Ciclo dia/noite:** `GlobalLight` ganhou `dayHours` (loop do relógio, padrão 24 h), `secondsPerHour` (segundos reais por hora do jogo, padrão 60) e `skyKeys` (pontos `{hora, cor RGB}`). A cor do sol interpola entre os pontos e dá a volta na meia-noite. O campo `speed` (deg/s) foi substituído; cenas antigas carregam com os valores padrão. Inspector ganhou os campos e a lista de cores com botões Adicionar/Remover. Selftest: 429 checks, 0 falhas.
+- **Não verificado visualmente:** o menu do Narrative e o Inspector do ciclo foram validados só por teste de modelo e selftest, não por captura de tela.
+
 ## 0.9.1-beta — EM3 Sombras GPU, Hi-Z no EntityManager, Mega-Buffer, Zero-Copy Viewport, RenderLayers e Presets Gráficos
 
 **Render, GPU e Performance**

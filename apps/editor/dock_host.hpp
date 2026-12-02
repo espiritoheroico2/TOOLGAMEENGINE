@@ -4,7 +4,8 @@
 //  - o registro das janelas acopláveis (o host fala com cada uma por funcoes);
 //  - o layout padrao, montado quando o dock esta vazio;
 //  - o arraste do grip: o DockDragController so detecta o arraste; ao soltar, o host decide (dropAt). Soltar no titulo,
-//    na barra de abas ou no centro de uma janela a junta como aba; nas bordas nada acontece; fora das janelas, flutua;
+//    na barra de abas ou no centro de uma janela a junta como aba; nas bordas divide a folha naquela direcao; fora das
+//    janelas, flutua;
 //  - a faixa de abas e a guia de encaixe, desenhadas por cima de tudo (overlay).
 // Quando o grip e pressionado, o host consome o clique: a janela nao inicia o proprio arraste. Assim a janela
 // flutuante so muda de lugar ao soltar (floatAt), e a acoplada continua no dock ate o encaixe.
@@ -45,7 +46,8 @@ namespace view = editor::view;
 inline view::Pixel px(SU::Vec2 v) { return view::Pixel{v.x, v.y}; }
 
 // Janelas SpriteUI acopláveis. Os ids sao estaveis: o modelo de dock os guarda.
-enum class Kind : std::uint32_t { Hierarchy, Scene, Game, Scenes, Assets, Console, Profiler, Inspector, Settings, Coding, Narrative, InputMap, Export, Help, TestMap, Node };
+// MeshEditor e SpriteEditor vao por ultimo: os ids das outras janelas (idOf) e os layouts salvos continuam iguais.
+enum class Kind : std::uint32_t { Hierarchy, Scene, Game, Scenes, Assets, Console, Profiler, Inspector, Settings, Coding, Narrative, InputMap, Export, Help, TestMap, Node, MeshEditor, SpriteEditor };
 inline SU::UIHandle idOf(Kind k) { return SU::UIHandle{0xE0000010u + static_cast<std::uint32_t>(k), 1u}; }
 
 inline constexpr float kStripFont = 12.f;

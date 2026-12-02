@@ -1,7 +1,9 @@
 // Regras puras de usabilidade (usability_hints.hpp): estado vazio da Hierarchy e do Inspector, botoes bloqueados,
 // motivo de acoes bloqueadas em Scenes e Export, e confirmacao em dois cliques. Sem janela.
 // Roda como Editor.UsabilityHints.
+#include "test_summary.hpp"
 #include "usability_hints.hpp"
+#include "test_summary.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -67,6 +69,5 @@ int main() {
   Check(!arm.Armed(8), "Touch no outro botao tira a armacao");
   Check(!arm.Armed(U::ConfirmArm::kNone), "kNone nunca fica armado");
 
-  std::printf("%s\n", gFailures == 0 ? "TUDO OK" : "HA FALHAS");
-  return gFailures == 0 ? 0 : 1;
+  return editor::tests::finish(gFailures);
 }

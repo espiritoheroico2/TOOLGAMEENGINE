@@ -196,7 +196,7 @@ inline void Editor::stepPlay(float dt) {
           if (dyn) { rb->angularVelocity = {it.a * kDeg2Rad, it.b * kDeg2Rad, it.c * kDeg2Rad}; rb->WakeUp(); if (bi >= 0) { play.wasSleeping[static_cast<size_t>(bi)] = 0; play.world.NotifyBodyAwake(static_cast<Newtoon::Entity>(bi)); } }
           else { t.rot[0] += it.a * dt; t.rot[1] += it.b * dt; t.rot[2] += it.c * dt; if (bi >= 0) { play.tf[static_cast<size_t>(bi)].rotation = eulerToQuat(t.rot); play.world.NotifyBodyDirty(static_cast<Newtoon::Entity>(bi)); } }
         } break;
-        default: break; // OnCollision (abaixo, apos a fisica) e ScriptLib (ainda sem VM)
+        default: break; // OnCollision (abaixo, apos a fisica)
       }
     }
   });

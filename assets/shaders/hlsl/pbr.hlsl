@@ -47,6 +47,33 @@ cbuffer BatchBuffer : register(b6) {
   uint4 batchInfo;
 };
 #endif
+// Sonda de reflexo (plano 43, escopo 2): cubemap guardado como atlas 3 x 2 faces (coluna f % 3, linha f / 3), sem sampler.
+// Mesma conta de engine/render/include/tool/render/probe_atlas.hpp (atlasTexel): o teste tests/test_probe_atlas.cpp confere.
+Texture2D<float4> ProbeAtlas : register(t20);
+static const float3 kProbeFwd[6] = {float3(1, 0, 0), float3(-1, 0, 0), float3(0, 1, 0), float3(0, -1, 0), float3(0, 0, 1), float3(0, 0, -1)};
+static const float3 kProbeUp[6]  = {float3(0, 1, 0), float3(0, 1, 0), float3(0, 0, -1), float3(0, 0, 1), float3(0, 1, 0), float3(0, 1, 0)};
+// Cor refletida pela sonda na direcao d (sem mips: a rugosidade so atenua). Sem sonda, o atlas e preto e a soma e zero.
+float3 ProbeReflection(float3 d, float roughness) {
+  uint aw, ah;
+  ProbeAtlas.GetDimensions(aw, ah);
+  uint S = aw / 3u;
+  if (S == 0u) return float3(0, 0, 0);
+  uint f = 0u;
+  float bestDot = -1e30f;
+  [unroll] for (uint k = 0u; k < 6u; ++k) {
+    float q = dot(d, kProbeFwd[k]);
+    if (q > bestDot) { bestDot = q; f = k; }
+  }
+  float3 fw = kProbeFwd[f], up = kProbeUp[f];
+  float3 rt = cross(fw, up);
+  float z = dot(d, fw);
+  float x = z > 1e-8f ? dot(d, rt) / z : 0.f;
+  float y = z > 1e-8f ? dot(d, up) / z : 0.f;
+  float u = clamp(0.5f + 0.5f * x, 0.f, 0.99999f);
+  float v = clamp(0.5f - 0.5f * y, 0.f, 0.99999f);
+  int2 p = int2((f % 3u) * S + (uint)(u * (float)S), (f / 3u) * S + (uint)(v * (float)S));
+  return ProbeAtlas.Load(int3(p, 0)).rgb * saturate(1.0f - roughness);
+}
 Texture2D AlbedoMap : register(t0);
 Texture2D NormalMap : register(t18); // mapa de normais em espaco tangente (material); so lido quando a forca (normalStrength) > 0. Load, sem sampler
 Texture2D<float> AoMap : register(t14); // SSAO (ssao.hlsl): 1 = sem oclusao; so afeta a luz ambiente, como na Light Prism  // Load, sem sampler: amostragem "mais proximo" com repeticao
@@ -239,7 +266,8 @@ float4 PSMain(VSOut i) : SV_Target {
   float3 Fss = F0 * ab.x + ab.y;
   float3 kD = (1.0f - min(Fss, 1.0f)) * (1.0f - metal);     // energia que nao vira especular
   float3 R = normalize(lerp(N, N * (2.0f * dot(N, s.V)) - s.V, IblDominantDirFactor(s.roughness)));
-  float3 ambient = kD * albedo * IblEvaluateIrradiance(N) + Fss * IblEvaluateIrradiance(R);
+  // Reflexo da sonda (cubemap capturado): soma por cima do IBL; sem sonda o atlas e preto e nao muda nada.
+  float3 ambient = kD * albedo * IblEvaluateIrradiance(N) + Fss * (IblEvaluateIrradiance(R) + ProbeReflection(R, s.roughness));
   float3 color = ambient * ao;
   // Luzes do sol, pontuais e spot: pelos clusters (e pelas cascatas do sol).
   color += EvaluateClusteredLights(s, i.worldPos, i.clip.xy, i.viewDepth, receive);

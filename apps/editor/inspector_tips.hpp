@@ -286,7 +286,6 @@ inline const char* Lookup(std::string_view id) {
         {"Entry Remove", "Deletes this entry."},
         {"+ Add entry", "Adds a new entry to the end of the list."},
         // Ferramentas
-        {"Help: JS library", "Opens the help page of the scripting library."},
         {"Remove", "Removes this item (tool, tag or entry) from the object."},
         {"Enabled", "Turns this tool on or off."},
         {"Player (controller map)", "Which player's controls (Input Map) this tool listens to."},
@@ -306,7 +305,6 @@ inline const char* Lookup(std::string_view id) {
         {"Degrees / second (X Y Z)", "Spin speed on each axis, in degrees per second."},
         {"Only objects with tag", "Reacts only to objects that have this tag. Empty reacts to any object."},
         {"Bounce speed (m/s)", "Speed given to this object when it bounces."},
-        {"Library file", "Path of the script library file this tool runs."},
         {"Edit external", "Opens the script file in your code editor."},
         // Script
         {"Help: script examples", "Opens the page with script examples."},

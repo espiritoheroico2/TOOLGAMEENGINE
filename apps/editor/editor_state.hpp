@@ -8,6 +8,7 @@
 //      ferramentas da Scene permanecem como sobreposicoes projetadas.
 #pragma once
 #include "components.hpp"
+#include "dev_flags.hpp"
 #include "voxel.hpp"
 #include "chunk_cache.hpp"
 #include "game_grid.hpp"
@@ -44,8 +45,8 @@
 #include "settings_model.hpp"
 #ifdef TOOL_EDITOR_GPU
 #include "tool/rhi/diligent_device.hpp"
-#include "tool/fidelityfx/fidelityfx.hpp"   // FSR 4 / frame generation (consulta de suporte)
 #endif
+#include "fsr_support.hpp"   // FSR 4 (ponte para o modulo FidelityFX; so o fsr_support.hpp toca no SDK)
 #include "tool/rhi/null_device.hpp"
 #include "tool/scene/scene.hpp"
 
@@ -165,6 +166,21 @@ struct Editor {
   bool showHierarchy = true, showInspector = true, showConsole = true, showProfiler = true, showScene = true, showGame = true;
   bool showEditMesh = false, showPaintMesh = false;   // janelas de recursos futuros (so aviso de "em desenvolvimento")
   bool showAssets = true, showScenes = true, showCoding = true, showNarrative = true, showSettings = true, showInputMap = false;
+  // Mesh Editor (plano 43, escopo 3): a flag showEditMesh abre a janela; a camera orbital e o modo sao do editor.
+  float meshYaw = 0.6f, meshPitch = 0.35f, meshDist = 3.f;
+  int meshMode = 0;   // 0 = vertice, 1 = aresta, 2 = face
+  // Sprite Editor (plano 43, escopo 7): janela da folha do sprite selecionado; o modo Pivo e do editor.
+  bool showSpriteEditor = false;
+  bool spritePivotMode = false;
+  bool spriteAlphaMode = false;   // Sprite Editor: mostra as regioes opacas da imagem (fatiamento por alfa) em vez da grade
+  // Selecao da malha (fatia 2): uma lista de flags por modo, indexada pelo id do elemento; dona = objeto selecionado.
+  tool::Entity meshSelOwner{};
+  std::vector<std::uint8_t> meshSel[3];
+  // Arestas unicas da malha em cache, refeitas quando a malha, a revisao ou a contagem mudam.
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> meshEdges;
+  const tool::Mesh* meshEdgesOf = nullptr;
+  tool::u32 meshEdgesRev = 0;
+  std::size_t meshEdgesTris = 0;
   bool showSpriteUiDiagnostics = false;
   bool showNode = false;   // janela Node (edicao individual)
   // Isolamento da janela Node: objeto raiz cuja subarvore e a unica desenhada/clicavel na Scene (vazio = sem isolamento).
@@ -206,6 +222,7 @@ struct Editor {
   editor::game_grid::GameGrid gameGrid[2];                              // uma malha por camera do Game dividido
   tool::LightRig lightRig;       // Light Prism: luzes, clusters, cascatas e ambiente (um quadro para CPU e GPU)
   tool::Mesh cube = tool::Mesh::cube(0.5f), sphere = tool::Mesh::sphere(0.5f), plane = tool::Mesh::plane(0.5f);
+  std::map<std::pair<int, int>, tool::Mesh> spriteMeshes_;   // quads de sprite por pivo (ver spriteMeshOf)
   // Nivel de detalhe: esfera de baixa resolucao (8x5 = ~80 triangulos contra ~576) para objetos longe da camera.
   tool::Mesh sphereFar = tool::Mesh::sphere(0.5f, 8, 5);
   // Malhas dos chunks de blocos, por entidade. Refeitas so quando a revisao do chunk muda.
@@ -278,7 +295,7 @@ struct Editor {
 
   tool::Mesh cylinder = tool::Mesh::cylinder(0.5f, 1.f), cone = tool::Mesh::cone(0.5f, 1.f), capsule = tool::Mesh::capsule(0.35f, 1.f),
            wheel = tool::Mesh::wheel(), triPrism = tool::Mesh::prism(3, 0.5f, 1.f), hexPrism = tool::Mesh::prism(6, 0.5f, 1.f); // formas extras (shape 4..9)
-  ViewTex sceneTex, gameTex[2];
+  ViewTex sceneTex, gameTex[2], meshTex;
   float yaw = 0.6f, pitch = 0.35f, dist = 9.f;
   tool::Vec3 target{0, 0.5f, 0};
   bool showGridScene = true, showGridGame = false, showGizmos = true;
@@ -425,7 +442,13 @@ struct Editor {
   bool uiTyping = false;                      // a UI esta recebendo texto: o jogo nao le o teclado
   PlayRuntime play;                           // fisica + estado do Play (so durante o Play)
   void applyInputMap() { inputMap.apply(input); }
-  float sunRuntime = 0.f;
+  float sunRuntime = 0.f;   // horas do jogo decorridas desde o Play (o relogio do sol faz o loop em dayHours)
+  // Sondas de reflexo (plano 43, escopo 2): uma entrada por LightProbeComp, com o atlas RGBA8 (3 x 2 faces) e o progresso.
+  struct ProbeBake { tool::Entity e{}; tool::u32 nextFace = 0; bool complete = false; std::vector<tool::u8> atlas; };
+  std::vector<ProbeBake> probeBakes_;
+  int probeUploaded_ = -2;                 // indice da sonda que esta no atlas da GPU (-1 = preto; -2 = desconhecido)
+  bool probeBaking_ = false;               // true durante a captura: renderScene nao escolhe sonda nem captura outra
+  bool probeStepDone_ = false;             // uma face por quadro: reseta em beginRenderStatsFrame
   tool::Mixer mixer;
 #if defined(TOOL_HAS_MINIAUDIO)
   std::unique_ptr<tool::MiniaudioDevice> audioDev;
@@ -560,7 +583,7 @@ struct Editor {
 #if defined(TOOL_EDITOR_GPU)
     if (apiActive == 0 || !gpuDev) return false;
     if (gpuDev->backend() == tool::rhi::Backend::D3D12) return gpu.fsr1Available();
-    return tool::fidelityfx::supportsFsr4();
+    return fsrSupport.fsr4Ready();
 #else
     return false;
 #endif
@@ -568,7 +591,7 @@ struct Editor {
   // Frame generation (FSR 3.1): ainda nao consultado/integrado, entao sempre false.
   bool frameGenSupported() const {
 #if defined(TOOL_EDITOR_GPU)
-    return tool::fidelityfx::supportsFrameGen();
+    return fsrSupport.frameGenReady();
 #else
     return false;
 #endif
@@ -584,16 +607,8 @@ struct Editor {
   }
   bool fsr4NoteShown = false;   // o aviso "FSR 4 ainda nao e aplicado" sai uma unica vez no console
   // Consulta o suporte ao FSR 4 uma vez por dispositivo Vulkan (initVulkan cria o contexto e consulta o driver).
-  void probeFsr4() {
-#if defined(TOOL_EDITOR_GPU)
-    if (!gpuDev || gpuDev->backend() != tool::rhi::Backend::Vulkan) return;
-    tool::rhi::VulkanNative vn;
-    if (!tool::rhi::vulkanNative(*gpuDev, vn)) return;
-    tool::fidelityfx::VulkanHandles vh;
-    vh.instance = vn.instance; vh.physicalDevice = vn.physicalDevice; vh.device = vn.device;
-    (void)tool::fidelityfx::initVulkan(vh, 64, 64, 128, 128);
-#endif
-  }
+  FsrSupport fsrSupport;   // estado do FSR 4 (consulta do driver, contexto, status)
+  void probeFsr4() { if (gpuDev) fsrSupport.probe(*gpuDev); }
   // Em todas as APIs de GPU (Vulkan, D3D12, D3D11 e OpenGL) o FXAA roda 100% na GPU (sem fallback de CPU).
   bool gpuFxaaActive() const { return apiActive != 0 && aaMode == 1; }
   // Em modo GPU, escala/AA rodam na GPU (zero-copy + FSR/FXAA GPU); software scaling so no modo Software (CPU) ou quando FSR GPU esta ativo.
@@ -630,7 +645,6 @@ struct Editor {
   int gpuBadFrames = 0;
   // Tamanho fixo escolhido (retorna false se o modo e "acompanha a janela").
   bool fixedRes(int& w, int& h) const { return ::editor::settings_model::FixedGameSize(resMode, customW, customH, w, h); }
-  float defaultScale() const { return ::editor::settings_model::DefaultRenderScale(apiActive == 0); }
   std::string apiStatus = "Software (CPU)";
   std::unique_ptr<tool::rhi::IDevice> gpuDev;
   tool::GpuRenderer gpu;
@@ -651,7 +665,7 @@ struct Editor {
     if (!uiGpuActive || apiActive == 0 || softScaling() || renderViewHasCpuPost_) return false;
     if (showScene && showGame) return false;   // com 2 vistas simultaneas, gpu.out_ e compartilhado: usa fallback seguro
     if (sceneInfo.sky.enabled && !skyOnGpu_[vi]) return false;
-    return std::getenv("TOOL_DUMP") == nullptr;
+    return !devFlags().dump;
   }
   SDL_Window* mainWindow = nullptr;
   bool windowHadD3d12 = false;            // a janela principal ja recebeu uma swapchain D3D12 (ver applyApi)
@@ -683,9 +697,7 @@ struct Editor {
     gpuMotionKeyValid_ = false; gpuMotionBuildFailed_ = false;
     gpu.shutdown();  // libera recursos antes do dispositivo
     lightRig.releaseGpu();   // solta os buffers Diligent do LightingSystem antes de destruir o dispositivo (evita vazar VkDevice)
-#if defined(TOOL_EDITOR_GPU)
-    tool::fidelityfx::shutdown();   // o contexto FFX usa o VkDevice: cai antes do dispositivo
-#endif
+    fsrSupport.release();   // o contexto FFX usa o VkDevice: cai antes do dispositivo
     gpuDev.reset();
     if (glCtx) { SDL_GL_DestroyContext(glCtx); glCtx = nullptr; }
     if (gpuWin) { SDL_DestroyWindow(gpuWin); gpuWin = nullptr; }
@@ -713,6 +725,7 @@ struct Editor {
     apiStatus = reason;
   }
   void beginRenderStatsFrame() {
+    probeStepDone_ = false;   // libera um passo de captura de sonda neste quadro
     renderFrameStats.beginFrame();
     if (gpuDev) gpuDev->beginFrame();
   }
@@ -773,7 +786,7 @@ struct Editor {
     // Falha do dispositivo: a janela precisa de um SDL_Renderer de novo (no modo UI GPU ela foi entregue ao Diligent).
     const auto failToSdl = [&] { if (uiHook && uiGpuWanted) uiHook(UiPhase::UseSdl); };
     tool::rhi::DeviceInfo info; info.width = 640; info.height = 360;
-    info.validation = std::getenv("TOOL_GPU_VALIDATION") != nullptr; // depuracao: TOOL_GPU_VALIDATION=1 liga as camadas de validacao (mais lento)
+    info.validation = devFlags().gpuValidation; // depuracao: TOOL_GPU_VALIDATION liga as camadas de validacao (mais lento)
     info.backend = choice == 1 ? tool::rhi::Backend::Vulkan
                   : choice == 2 ? tool::rhi::Backend::GLES
                   : choice == 3 ? tool::rhi::Backend::D3D12
@@ -825,7 +838,7 @@ struct Editor {
 #endif
     }
     std::string err;
-    { const char* gt = std::getenv("TOOL_GPU_TIMERS"); info.gpuTimers = gt && gt[0] == '1'; } // tempo de GPU por passe (docs/planos/33_TEMPO_GPU.md)
+    info.gpuTimers = devFlags().gpuTimers; // tempo de GPU por passe (docs/planos/33_TEMPO_GPU.md)
     gpuDev = tool::rhi::createDiligentDevice(info, &err);
     if (!gpuDev || !gpu.init(*gpuDev, tool::rhi::createLightPrismDevice(*gpuDev), "assets/shaders", 640, 360)) {
       apiStatus = "FAILED (" + (err.empty() ? std::string("shaders/pipeline") : err) + "): using CPU";
@@ -985,6 +998,14 @@ struct Editor {
     MeshRenderer m; m.shape = shape; scene.world().add<MeshRenderer>(e, m);
     return e;
   }
+  // Objeto Sprite (plano 43, escopo 6): objeto com SpriteRenderer e o MeshRenderer derivado que o desenha.
+  tool::Entity makeSprite(const char* name, float x, float y, float z) {
+    tool::Entity e = make(name);
+    auto* t = scene.world().get<Transform>(e); t->pos[0] = x; t->pos[1] = y; t->pos[2] = z;
+    scene.world().add<SpriteRenderer>(e, SpriteRenderer{});
+    syncSpriteMesh(scene.world(), e);
+    return e;
+  }
   tool::Entity makeCamera(bool principal) {
     tool::Entity e = make(principal ? "Main Camera" : "Camera");
     auto* t = scene.world().get<Transform>(e); t->pos[1] = 2.5f; t->pos[2] = 7.f; t->rot[0] = -15.f;
@@ -1109,20 +1130,6 @@ struct Editor {
   void bakeWorld(tool::Entity e);                   // grava o transform de mundo no local e solta do pai
   tool::Camera cameraFor(tool::Entity e);           // camera do renderizador a partir do objeto (considera os pais)
 
-  tool::Blueprint enemyBlueprint() {
-    tool::Blueprint bp; bp.tag(scene.tag("enemy")).with<Transform>().with<Name>().with<MeshRenderer>();
-    return bp;
-  }
-  void spawnEnemy() {
-    auto o = scene.spawn(enemyBlueprint(), time);
-    ++created;
-    std::snprintf(scene.world().get<Name>(o.entity())->text, sizeof(Name::text), "Enemy %d", created);
-    auto* t = scene.world().get<Transform>(o.entity()); t->pos[0] = static_cast<float>((created % 5) - 2) * 1.6f; t->pos[1] = 0.5f; t->pos[2] = static_cast<float>((created / 5) % 3) * -1.6f;
-    auto* m = scene.world().get<MeshRenderer>(o.entity()); m->shape = created % 2; m->color[0] = 0.3f + 0.15f * static_cast<float>(created % 5); m->color[1] = 0.8f - 0.1f * static_cast<float>(created % 4);
-    selected = o.entity();
-    if (playing) onCreated(o.entity(), "Enemy");
-  }
-
   // Cena nova padrao: chao, sol, camera Principal e um cubo.
   void createDefaultContent() {
     sceneInfo.sky.enabled = true;   // cena nova: skybox de montanhas e mar (cenas antigas continuam como estavam)
@@ -1180,7 +1187,7 @@ struct Editor {
         if (!config_preset::load(presetFile, info, perr)) tool::logWarn("Scene config ignored: " + perr);
       }
     }
-    sceneInfo = info; selected = {};
+    sceneInfo = info; selected = {}; clearProbeBakes();
     scriptVarsStamp_.clear();
     ensureEntityManager();   // cena antiga (sem Entity Manager) ganha um ao abrir
     preloadSceneAssets();
@@ -1212,7 +1219,7 @@ struct Editor {
     if (fs::exists(project.scenePath(name))) { statusLine = "A scene with this name already exists"; return false; }
     if (!sceneInfo.name.empty()) saveScene();
     clearScene(scene); scriptVarsStamp_.clear();
-    sceneInfo = SceneFile{}; sceneInfo.name = name;
+    sceneInfo = SceneFile{}; sceneInfo.name = name; clearProbeBakes();
     createDefaultContent();
     ensureSceneCode(); openSceneNarrative();
     undoReset();
@@ -1397,6 +1404,24 @@ struct Editor {
     });
     scene.world().eachRead<LightComp, Transform>([&](tool::Entity le, const LightComp& lc, const Transform&) { if (scene.world().has<Inactive>(le)) return; tool::Light l = lc.light; l.position = worldPos(le); if (lc.syncRot) l.direction = lightDir(le, lc); lights.push_back(l); }); // castShadow vem do inspector: as N luzes mais proximas recebem sombra (LightRig)
   }
+  // Quad de sprite (shape 10) no plano XY, com o pivo em `pivot` (0..1). Tamanho 1 x 1 como o cubo. Um quad por pivo
+  // (chave com 3 casas): std::map mantem os ponteiros validos enquanto o editor vive.
+  const tool::Mesh* spriteMeshOf(int packedPivot) {
+    const int px = (packedPivot >> 8) & 255, py = packedPivot & 255;   // 0..255 (ver syncSpriteMesh)
+    auto [it, fresh] = spriteMeshes_.try_emplace(std::pair<int, int>{px, py});
+    if (fresh) {
+      const float fx = px / 255.f, fy = py / 255.f;
+      const float x0 = -fx, x1 = 1.f - fx, y0 = -fy, y1 = 1.f - fy;
+      tool::Mesh& q = it->second;
+      q.pos = {{x0, y0, 0.f}, {x1, y0, 0.f}, {x1, y1, 0.f}, {x0, y1, 0.f}};
+      q.normal = {{0.f, 0.f, 1.f}, {0.f, 0.f, 1.f}, {0.f, 0.f, 1.f}, {0.f, 0.f, 1.f}};
+      q.uv = {0.f, 1.f, 1.f, 1.f, 1.f, 0.f, 0.f, 0.f};   // origem da imagem no canto superior esquerdo
+      q.idx = {0, 1, 2, 0, 2, 3};
+      q.revision = 1;
+    }
+    return &it->second;
+  }
+
   const tool::Mesh* meshOf(const MeshRenderer& mr, tool::Vec3* tint = nullptr) {
     if (mr.shape == 3) return mr.node >= 0 ? lib.nodeMesh(mr.modelPath(), mr.node) : lib.mesh(mr.modelPath(), tint);
     switch (mr.shape) {
@@ -1408,6 +1433,7 @@ struct Editor {
       case 7: return &wheel;
       case 8: return &triPrism;
       case 9: return &hexPrism;
+      case kSpriteShape: return spriteMeshOf(mr.node);
       default: return &cube;
     }
   }
@@ -1512,11 +1538,104 @@ struct Editor {
 
   // Renderiza a cena para um buffer RGBA w*h. `highlight` realca o objeto selecionado (so na janela Scene).
   // `zone` = onde contar o tempo no Profiler; `fx` = pos-processamento a aplicar na imagem pronta (nullptr = nenhum).
+  // ---- Sondas de reflexo (plano 43, escopo 2) ----
+  // Uma entrada por sonda. A captura anda uma face por quadro (nextFace); o atlas vai para a GPU com updateTexture (sem criar
+  // textura no meio da sessao). So entra na selecao depois de as 6 faces estarem prontas (complete).
+  // Cena nova ou aberta: as capturas antigas nao valem mais.
+  void clearProbeBakes() { probeBakes_.clear(); probeUploaded_ = -2; }
+
+  bool hasProbeBake(tool::Entity e) const {
+    return std::any_of(probeBakes_.begin(), probeBakes_.end(), [e](const ProbeBake& pb) { return pb.e == e; });
+  }
+
+  // Pede a captura completa da sonda (6 faces, uma por quadro). O atlas antigo continua valendo ate cada face ser trocada.
+  bool bakeLightProbe(tool::Entity e) {
+    namespace probe = tool::render::probe;
+    if (!scene.world().has<LightProbeComp>(e)) return false;
+    for (ProbeBake& pb : probeBakes_) if (pb.e == e) { pb.nextFace = 0; return true; }
+    const std::size_t n = static_cast<std::size_t>(probe::kCols * probe::kFaceSize) * (probe::kRows * probe::kFaceSize) * 4;
+    probeBakes_.push_back(ProbeBake{e, 0, false, std::vector<tool::u8>(n, 0)});
+    return true;
+  }
+
+  // Captura UMA face da primeira sonda pendente (chamado uma vez por quadro). Custo: um renderScene de face_size x face_size.
+  void captureProbeFace() {
+    namespace probe = tool::render::probe;
+    if (probeBaking_) return;
+    std::size_t idx = probeBakes_.size();
+    for (std::size_t i = 0; i < probeBakes_.size(); ++i)
+      if (probeBakes_[i].nextFace < probe::kFaces) { idx = i; break; }
+    if (idx == probeBakes_.size()) return;
+    ProbeBake& pb = probeBakes_[idx];
+    if (!scene.world().has<LightProbeComp>(pb.e)) { pb.nextFace = probe::kFaces; return; }   // entidade removida
+    const tool::u32 f = pb.nextFace;
+    const std::size_t sz = probe::kFaceSize;
+    const std::size_t faceBytes = sz * sz * 4;
+    const std::size_t rowBytes = sz * probe::kCols * 4;   // uma linha do atlas: 3 faces lado a lado
+    // Restaura o estado do editor ao sair: a captura usa todas as camadas e sem grade do jogo.
+    struct BakeState {
+      bool& baking; bool& grid; bool gridPrev; std::uint64_t& mask; std::uint64_t maskPrev;
+      ~BakeState() { baking = false; grid = gridPrev; mask = maskPrev; }
+    };
+    probeBaking_ = true;
+    BakeState st{probeBaking_, showGridGame, showGridGame, renderLayerMask_, renderLayerMask_};
+    renderLayerMask_ = ~0ull;
+    showGridGame = false;
+    const tool::Camera cam = probe::faceCamera(worldPos(pb.e), f, 0.05f, 200.f);
+    const int S = static_cast<int>(sz);
+    const tool::u8* pix = renderScene(cam, S, S, false, 1, 0);
+    std::vector<tool::u8> face;
+    bool ok = true;
+    if (apiActive != 0) {
+      tool::u32 rw = 0, rh = 0;
+      ok = gpu.readback(face, rw, rh) && rw == static_cast<tool::u32>(S) && rh == static_cast<tool::u32>(S);
+    } else if (pix) {
+      face.assign(pix, pix + faceBytes);
+    } else {
+      ok = false;
+    }
+    ok = ok && face.size() == faceBytes;
+    if (!ok) { tool::logWarn("Light Probe: a captura de uma face falhou (ver o console)"); pb.nextFace = probe::kFaces; return; }
+    const std::size_t ox = (f % probe::kCols) * sz * 4, oy = (f / probe::kCols) * sz;
+    for (std::size_t y = 0; y < sz; ++y)
+      std::copy_n(face.data() + y * sz * 4, sz * 4, pb.atlas.data() + (oy + y) * rowBytes + ox);
+    ++pb.nextFace;
+    if (pb.nextFace == probe::kFaces) { pb.complete = true; probeUploaded_ = -2; }   // atlas pronto: a selecao reenvia
+    else if (probeUploaded_ == static_cast<int>(idx)) gpu.setProbeAtlas(pb.atlas.data());   // sonda ativa: mostra a face nova
+  }
+
+  // Sonda do quadro: a mais proxima da camera dentro do raio de influencia (so as completas). O atlas so vai para a GPU quando a escolha muda.
+  void selectActiveProbe(tool::Vec3 eye) {
+    int best = -1;
+    float bestD = 0.f;
+    for (std::size_t i = 0; i < probeBakes_.size(); ++i) {
+      const ProbeBake& pb = probeBakes_[i];
+      if (!pb.complete || !scene.world().has<LightProbeComp>(pb.e)) continue;
+      const float d = tool::length(worldPos(pb.e) - eye);
+      if (d > scene.world().get<LightProbeComp>(pb.e)->radius) continue;
+      if (best < 0 || d < bestD) { best = static_cast<int>(i); bestD = d; }
+    }
+    if (best == probeUploaded_) return;
+    probeUploaded_ = best;
+    if (best < 0) gpu.clearProbeAtlas();
+    else gpu.setProbeAtlas(probeBakes_[static_cast<std::size_t>(best)].atlas.data());
+  }
+
+  // Probes "Auto bake" sem entrada nesta cena: entram na fila uma vez (a captura e feita pelo quadro).
+  void bakeAutoProbes() {
+    std::vector<tool::Entity> todo;
+    scene.world().each<LightProbeComp, Transform>([&](tool::Entity e, LightProbeComp& lp, Transform&) {
+      if (lp.autoBake && !hasProbeBake(e)) todo.push_back(e);
+    });
+    for (tool::Entity e : todo) bakeLightProbe(e);
+  }
+
   const tool::u8* renderView(const tool::Camera& cam, int w, int h, bool highlight, Zone zone = Zone::SceneRender,
                              const tool::PostFx* fx = nullptr, std::size_t gameGridSlot = 0, std::uint64_t layerMask = ~0ull) {
     const std::uint64_t prevLayerMask = renderLayerMask_;
     renderLayerMask_ = layerMask;
     struct LayerMaskRestore { std::uint64_t& m; std::uint64_t prev; ~LayerMaskRestore() { m = prev; } } layerMaskGuard{renderLayerMask_, prevLayerMask};
+    if (!probeBaking_ && !probeStepDone_) { probeStepDone_ = true; bakeAutoProbes(); captureProbeFace(); }   // um passo de captura por quadro, antes da vista
     const tool::u8* out = nullptr;
     const int vi = zone == Zone::GameRender ? 1 : 0;                       // vista: 0 = Scene, 1 = Game
     tool::SoftRenderer& renderer = vi ? rendererGame : rendererScene;      // cada vista tem o seu renderizador CPU
@@ -1923,6 +2042,7 @@ private:
       }
       gpu.setFsr1(fsrWant, sceneInfo.render.fsrSharpness, static_cast<tool::u32>(fsrOutW), static_cast<tool::u32>(fsrOutH));
       gpu.setGpuOcclusion(occGpu);   // HiZ no compute de culling (so vale se o culling GPU rodar no quadro)
+      if (!probeBaking_) selectActiveProbe(cam.eye);   // sonda mais proxima da camera (so envia a GPU quando troca)
       gpu.begin(cam, {0.02f, 0.025f, 0.035f}, bgAlpha);
       const bool reGpu = shadows && sigGpuValid && sigGpu == sigNow;
       if (!gpu.setLighting(lightRig, view, proj, reGpu)) {
@@ -1984,9 +2104,8 @@ private:
         submitFx(cam);   // particulas v2: quads do frame, desenhados pelo passe de particulas do GpuRenderer
         // Skybox na GPU (passe de tela cheia no GpuRenderer). Se o backend nao tem o passe, renderView aplica o da CPU.
         skyOnGpu_[vi] = false;
-        // TOOL_SKY_CPU=1: forca o skybox antigo da CPU (comparacao A/B de imagem e de tempo com o da GPU).
-        static const bool skyCpuForced = std::getenv("TOOL_SKY_CPU") != nullptr;
-        if (sceneInfo.sky.enabled && !cam.ortho && gpu.skyboxAvailable() && !skyCpuForced) {
+        // TOOL_SKY_CPU: forca o skybox antigo da CPU (comparacao A/B de imagem e de tempo com o da GPU).
+        if (sceneInfo.sky.enabled && !cam.ortho && gpu.skyboxAvailable() && !devFlags().skyCpu) {
           tool::SkyboxDraw sd;
           for (int i = 0; i < 4; ++i) sd.solid[i] = sceneInfo.sky.solid[i];
           for (size_t i = 0; i < 6; ++i) if (sceneInfo.sky.face[i][0]) sd.faces[i] = lib.texture(sceneInfo.sky.face[i]);   // cache no AssetLib
@@ -2056,7 +2175,7 @@ private:
         }
         const bool haveFrame = rd >= 0 && gpuPixW[vi] == ow && gpuPixH[vi] == oh && !gpuPixels[vi].empty();
         if (apiActive != 0 && haveFrame) {
-          if (std::getenv("TOOL_DUMP")) { // depuracao: media de brilho do quadro (para comparar APIs sem olhar a tela)
+          if (devFlags().dump) { // depuracao: media de brilho do quadro (para comparar APIs sem olhar a tela)
             const auto& gp = gpuPixels[vi];
             unsigned long long sum = 0; for (size_t i = 0; i < gp.size(); i += 4) sum += gp[i] + gp[i + 1] + gp[i + 2];
             std::fprintf(stderr, "GPU frame mean brightness: %.1f\n", static_cast<double>(sum) / (static_cast<double>(gp.size()) / 4.0 * 3.0));
@@ -2229,9 +2348,10 @@ public:
   void tick(double dt) {
     if (!playing) return;
     if (paused) { if (!stepOnce) return; stepOnce = false; dt = 1.0 / 60.0; }
-    float speed = 0.f;
-    scene.world().each<GlobalLight>([&](tool::Entity, GlobalLight& g) { if (speed == 0.f && g.dynamic) speed = g.speed; });
-    sunRuntime += speed * static_cast<float>(dt);
+    // Relogio do sol: horas do jogo por segundo real = 1 / secondsPerHour do primeiro Global Light dinamico.
+    float hoursPerSec = 0.f;
+    scene.world().each<GlobalLight>([&](tool::Entity, GlobalLight& g) { if (hoursPerSec == 0.f && g.dynamic && g.secondsPerHour > 0.f) hoursPerSec = 1.f / g.secondsPerHour; });
+    sunRuntime += hoursPerSec * static_cast<float>(dt);
     // Eventos de UI embutidos: "add_<var>" soma 1 a variavel, "sub_<var>" subtrai 1, "reset_<var>" zera. Narrative/scripts leem os mesmos eventos/variaveis.
     for (const std::string& ev : uiEvents) {
       if (ev.rfind("add_", 0) == 0) vars[ev.substr(4)] += 1.f; else if (ev.rfind("sub_", 0) == 0) vars[ev.substr(4)] -= 1.f; else if (ev.rfind("reset_", 0) == 0) vars[ev.substr(6)] = 0.f;

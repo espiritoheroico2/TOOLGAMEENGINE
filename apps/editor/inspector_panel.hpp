@@ -111,6 +111,7 @@ struct Context {
     std::vector<std::pair<int, std::string>> parts;   // (indice da parte, nome) do no importado do modelo
     LightComp* light = nullptr;
     LightProbeComp* lightProbe = nullptr;
+    SpriteRenderer* sprite = nullptr;
     GlobalLight* global = nullptr;
     CameraComp* camera = nullptr;
     bool principal = false;
@@ -171,10 +172,12 @@ struct Hooks {
     std::function<void(const std::string&)> openScriptExternal;    // abre o arquivo no editor de codigo
     std::function<void()> openScriptWindow;                        // abre a janela de edicao do script
     std::function<void()> reloadScripts;                           // reinicia os scripts da cena (durante o Play)
+    std::function<void()> bakeProbe;                               // refaz a captura da sonda de reflexo do objeto selecionado
+    std::function<void()> generateSpriteImage;                     // Sprite > Generate image: cria o PNG transparente e aponta o sprite para ele
+    std::function<void()> syncSprite;                              // refaz o MeshRenderer derivado do sprite (depois de editar o SpriteRenderer)
     std::function<void()> removePhysics;                           // tira a fisica do objeto
     std::function<void()> removeSolidBody;                         // tira o SolidBody do objeto
     std::function<std::vector<std::string>(int, int)> actionNames; // acoes do Input Map: (jogador 1..8, tipo 0 botao / 1 eixo)
-    std::function<void()> openToolsHelp;                           // "Help: JS library"
     std::function<void(std::size_t)> removeTool;                   // tira a ferramenta da lista do objeto
     std::function<void(int, int, int, int)> voxelPaint;            // pinta um bloco: x, camada, z, tipo do pincel
     std::function<void()> voxelFill;                               // preenche o terreno
@@ -289,6 +292,7 @@ class InspectorPanel {
         if (ctx.mesh) mesh();
         if (ctx.light) light();
         if (ctx.lightProbe) lightProbeSection();
+        if (ctx.sprite) spriteSection();
         if (ctx.global) global();
         if (ctx.camera) camera();
         if (ctx.audio) audio();
@@ -337,6 +341,14 @@ class InspectorPanel {
       fieldDisabled_ = sui::PaletteColor(palette::mixRgb(t.panel, t.field, 0.5f));
       selectionColor_ = sui::PaletteColor(t.selection);
       swatchBorder_ = sui::PaletteColor(t.border);
+      // Listas suspensas no tema em uso (antes ficavam com as cores padrao da biblioteca). O popup e opaco.
+      dropdownStyle_.popup = sui::PaletteColor(t.panel);
+      dropdownStyle_.popup.w = 1.f;
+      dropdownStyle_.popupBorder = sui::PaletteColor(t.border);
+      dropdownStyle_.button = sui::PaletteColor(t.btn);
+      dropdownStyle_.selectedRow = sui::PaletteColor(t.selection);
+      dropdownStyle_.highlight = sui::PaletteColor(t.accent);
+      dropdownStyle_.chevron = sui::PaletteColor(t.text);
     }
 
     // Desenha o bloco. origin = canto superior esquerdo do bloco na tela; visible = area de recorte (corpo da moldura)
@@ -370,6 +382,21 @@ class InspectorPanel {
         }
         canvas_.appendItems(items, origin_.x, origin_.y, 0.f, visible_.y, visible_.y + visible_.h, owner, 0u, paint);
         for (const Control& c : controls_) appendControl(items, paint, c, clips);
+
+        packet_ = extractor_.Build(++frameId_, items, nullptr, clips);
+        if (!SR::IsFramePacketValid(packet_)) return true;
+        return sdl_.draw(renderer, packet_);
+    }
+
+    // Listas abertas e seletor de cor: desenhados por ultimo no quadro (drawPopups), por cima de TODAS as janelas.
+    // Sem isso, uma janela flutuante (ex.: Settings) cobria a lista de um Inspector acoplado e a deixava transparente.
+    bool drawPopups(SDL_Renderer* renderer) {
+        if (!shown_ || !hasOpenPopup()) return true;
+        const std::vector<SR::ClipRectGPU> clips{{0.f, 0.f, 8192.f, 8192.f}};
+        const SU::UIHandle owner = sui::handleFor(0);
+        std::vector<SR::UIRenderItem> items;
+        std::uint64_t paint = 1;
+        overlay_.clear();   // as linhas de texto das listas abertas entram so neste desenho
         for (const Control& c : controls_) {
             if (c.kind == Kind::Drop && drops_[c.key].control.open) {
                 append(items, paint, Elm::BuildDropdownPopupItems(drops_[c.key], dropdownStyle_, 1u, Metrics::kZPopup, paint));
@@ -378,7 +405,6 @@ class InspectorPanel {
         }
         if (popup_.isOpen()) appendPopup(items, paint);
         overlay_.appendItems(items, origin_.x, origin_.y, 0.f, -1e6f, 1e6f, owner, 1u, paint);
-
         packet_ = extractor_.Build(++frameId_, items, nullptr, clips);
         if (!SR::IsFramePacketValid(packet_)) return true;
         return sdl_.draw(renderer, packet_);
@@ -1035,7 +1061,20 @@ class InspectorPanel {
         swatch(T("Ambient light"), g.ambient);
         checkField(T("Sun casts shadows"), &g.castShadow);
         checkField(T("Dynamic (day/night cycle while playing)"), &g.dynamic);
-        if (g.dynamic) slider(T("Speed (deg/s)"), &g.speed, {0.f, 360.f});
+        if (g.dynamic) {
+            numberRow(T("Day loop (hours)"), &g.dayHours, 1, {0.5f, 240.f});
+            numberRow(T("Real seconds per hour"), &g.secondsPerHour, 1, {0.1f, 3600.f});
+            // Pontos de cor do ciclo: cada um fixa a cor do sol em uma hora; entre eles a cor e interpolada.
+            for (std::size_t i = 0; i < g.skyKeys.size(); ++i) {
+                SkyKey& k = g.skyKeys[i];
+                swatch(T("Sky color"), k.color);
+                numberRow(T("Hour"), &k.hour, 1, {0.f, g.dayHours});
+                button(innerX_, T("Remove sky color"), [&g, i] { g.skyKeys.erase(g.skyKeys.begin() + static_cast<std::ptrdiff_t>(i)); });
+                nextRow();
+            }
+            button(innerX_, T("Add sky color"), [&g] { SkyKey k; k.hour = g.dayHours * 0.5f; std::copy(g.color, g.color + 3, k.color); g.skyKeys.push_back(k); });
+            nextRow();
+        }
         canvas_.addText(innerX_, y_, T("Only the first Global Light in the scene is used."), Metrics::kSmallFont, theme_.textDim, width_ - innerX_ - Metrics::kPad);
         nextRow();
         endSection();
@@ -1473,8 +1512,9 @@ class InspectorPanel {
     static const char* resourceLabel(int id) {
         static const char* names[] = {
             "Physics body (Newtoon)", "Tool: Jump", "Tool: Move", "Tool: Follow Target", "Tool: Spin", "Tool: On Collision",
-            "Tool: Script library", "Mesh (cube)", "Point Light", "Camera", "Audio Source", "ToolObject Script",
-            "Canvas (game UI)", "Voxel chunk (blocks)", "Tools (all)", "Global Light", "Particle FX", "SolidBody (static rigid)", "Light Probe"};
+            "Mesh (cube)", "Point Light", "Camera", "Audio Source", "ToolObject Script",
+            "Canvas (game UI)", "Voxel chunk (blocks)", "Tools (all)", "Global Light", "Particle FX", "SolidBody (static rigid)", "Light Probe",
+            "Sprite"};
         const std::size_t i = static_cast<std::size_t>(id);
         return i < std::size(names) ? names[i] : "";
     }
@@ -1698,14 +1738,12 @@ class InspectorPanel {
         });
     }
 
-    // Ferramentas prontas do objeto (Jump, Move, Follow Target, Spin, On Collision, Script library). Cada uma tem um
+    // Ferramentas prontas do objeto (Jump, Move, Follow Target, Spin, On Collision). Cada uma tem um
     // titulo com Remove, o Enabled e os campos do tipo. A lista aberta e fixa (sem recolher por ferramenta).
     void tools() {
         ToolsComp& tl = *ctx_.tools;
         if (!beginSection(im::Section::Tools, T("Tools"))) return;
-        button(innerX_, T("Help: JS library"), [this] { hooks_.openToolsHelp(); }, Metrics::kHelpW);
-        nextRow();
-        static const char* names[] = {"Jump", "Move", "Follow Target", "Spin", "On Collision", "Script library"};
+        static const char* names[] = {"Jump", "Move", "Follow Target", "Spin", "On Collision"};
         for (int i = 0; i < tl.count && i < kMaxTools; ++i) {
             ToolItem& it = tl.items[i];
             const std::size_t idx = static_cast<std::size_t>(i);
@@ -1749,17 +1787,6 @@ class InspectorPanel {
                                         warnColor_, width_ - innerX_ - Metrics::kPad);
                         nextRow();
                     }
-                    break;
-                case ToolKind::ScriptLib:
-                    textRow(T("Library file"), it.action, sizeof it.action);
-                    if (it.action[0]) {
-                        button(ctrlX_, T("Edit external"), [this, path = std::string(it.action)] { hooks_.openScriptExternal(path); },
-                               Metrics::kExternalW);
-                        nextRow();
-                    }
-                    canvas_.addText(innerX_, y_, T("Runs once the script runtime exists."), Metrics::kSmallFont, theme_.textDim,
-                                    width_ - innerX_ - Metrics::kPad);
-                    nextRow();
                     break;
                 default:
                     break;
@@ -1809,7 +1836,7 @@ class InspectorPanel {
             nextRow();
         }
         if (!ctx_.scriptRuntime) {
-            canvas_.addText(innerX_, y_ + 5.f, T("This build has no script runtime (QuickJS is off)."), Metrics::kSmallFont + 1.f, warnColor_,
+            canvas_.addText(innerX_, y_ + 5.f, T("This build has no script runtime."), Metrics::kSmallFont + 1.f, warnColor_,
                             width_ - innerX_ - Metrics::kPad);
             nextRow();
         }
@@ -2089,6 +2116,53 @@ class InspectorPanel {
         });
         checkField(T("Auto bake"), &lp.autoBake);
         checkField(T("Realtime"), &lp.realtime);
+        button(innerX_, T("Bake probe"), [this] { if (hooks_.bakeProbe) hooks_.bakeProbe(); }, Metrics::kButtonW + 24.f);
+        nextRow();
+        endSection();
+    }
+
+    // Secao Sprite (plano 43, escopo 6): imagem do projeto, cor RGBA (alfa = opacidade), espelho, pivo e ordem.
+    // Qualquer mudanca chama hooks_.syncSprite, que refaz o MeshRenderer derivado; sem mudanca, nada e refeito.
+    void spriteSection() {
+        SpriteRenderer& s = *ctx_.sprite;
+        if (!beginSection(im::Section::SpriteRenderer, T("Sprite"))) return;
+        const float before[4] = {s.color[0], s.color[1], s.color[2], s.color[3]};
+        const float pivotBefore[2] = {s.pivot[0], s.pivot[1]};
+        const bool flipBefore[2] = {s.flipX, s.flipY};
+        const int orderBefore = s.order;
+        const int sliceBefore[3] = {s.sliceCols, s.sliceRows, s.sliceIndex};
+        char image[256] = "";
+        std::snprintf(image, sizeof image, "%s", s.texturePath());
+        const std::string imageBefore = image;
+        assetRow(T("Image"), editor::AssetKind::Image, image, sizeof image);
+        if (imageBefore != image) s.setTexturePath(image);
+        slider(T("Red"), &s.color[0], {0.f, 1.f});
+        slider(T("Green"), &s.color[1], {0.f, 1.f});
+        slider(T("Blue"), &s.color[2], {0.f, 1.f});
+        slider(T("Alpha"), &s.color[3], {0.f, 1.f});
+        checkField(T("Flip X"), &s.flipX);
+        checkField(T("Flip Y"), &s.flipY);
+        slider(T("Pivot X"), &s.pivot[0], {0.f, 1.f});
+        slider(T("Pivot Y"), &s.pivot[1], {0.f, 1.f});
+        float order = static_cast<float>(s.order);
+        slider(T("Order"), &order, {-100.f, 100.f});
+        s.order = static_cast<int>(std::lround(order));
+        // Folha de sprites: colunas e linhas (1 a 64) e o frame da celula (0 a colunas x linhas - 1).
+        float cols = static_cast<float>(s.sliceCols), rows = static_cast<float>(s.sliceRows);
+        slider(T("Columns"), &cols, {1.f, 64.f});
+        slider(T("Rows"), &rows, {1.f, 64.f});
+        s.sliceCols = std::clamp(static_cast<int>(std::lround(cols)), 1, 64);
+        s.sliceRows = std::clamp(static_cast<int>(std::lround(rows)), 1, 64);
+        float frame = static_cast<float>(s.sliceIndex);
+        slider(T("Frame"), &frame, {0.f, static_cast<float>(std::max(1, s.sliceCols * s.sliceRows - 1))});   // max > 0 mesmo com 1 celula
+        s.sliceIndex = std::clamp(static_cast<int>(std::lround(frame)), 0, s.sliceCols * s.sliceRows - 1);
+        button(ctrlX_, T("Generate image"), [this] { if (hooks_.generateSpriteImage) hooks_.generateSpriteImage(); }, Metrics::kButtonW + 40.f);
+        nextRow();
+        const bool changed = before[0] != s.color[0] || before[1] != s.color[1] || before[2] != s.color[2] || before[3] != s.color[3] ||
+                             pivotBefore[0] != s.pivot[0] || pivotBefore[1] != s.pivot[1] || flipBefore[0] != s.flipX || flipBefore[1] != s.flipY ||
+                             orderBefore != s.order || imageBefore != image || sliceBefore[0] != s.sliceCols || sliceBefore[1] != s.sliceRows ||
+                             sliceBefore[2] != s.sliceIndex;
+        if (changed && hooks_.syncSprite) hooks_.syncSprite();
         endSection();
     }
 

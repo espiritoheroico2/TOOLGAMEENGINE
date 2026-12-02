@@ -2,7 +2,7 @@
 
 O profiler confirma que o problema principal não é quantidade de draw calls nem falta de potência da GPU. O gargalo está principalmente na preparação da cena e na física executadas de forma síncrona na thread principal.
 
-Fonte: `ProfilerExport_20261123_021344_777.md`
+Fonte: `exportacoes/ProfilerExport_20261123_021344_777.md`
 
 ### Métricas principais
 

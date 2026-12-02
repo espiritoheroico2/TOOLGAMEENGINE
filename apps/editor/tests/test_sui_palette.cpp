@@ -1,6 +1,8 @@
 // Testes da paleta da SpriteUI (sui_palette.hpp): padrao, fallback de indice e contraste do texto.
 // Contraste pela formula WCAG 2.x: texto principal >= 4.5:1 sobre fundo e superficie; texto de rotulo >= 3:1.
+#include "test_summary.hpp"
 #include "sui_palette.hpp"
+#include "test_summary.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -63,6 +65,5 @@ int main() {
     Check(Contrast(p.textDim, p.panel) >= 3.0 && Contrast(p.textDim, p.surface) >= 3.0, dim.c_str());
   }
 
-  std::printf("%s (%d falha(s))\n", gFailures == 0 ? "TODOS OS TESTES PASSARAM" : "HA FALHAS", gFailures);
-  return gFailures == 0 ? 0 : 1;
+  return editor::tests::finish(gFailures);
 }

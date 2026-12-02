@@ -13,12 +13,12 @@ Legenda de estado: feito, pulado (motivo), grande demais (fica para depois).
 | 2 | Mover docs antigos do SpriteUI para `third_party/SpriteUi/docs/arquivo/` (V3, V4.2, mapa V4.2 e os 2 grandes da raiz) | 39 item 5 | P | feito; `IMPLEMENTATION_STATUS.md` ficou (o README o cita como atual) |
 | 3 | Apagar `git add.txt` (saída de comando colada) | 14 | P | feito |
 | 4 | Apagar `build_log.txt` (log gerado pelos scripts de build, já no `.gitignore`) | 14 | P | feito |
-| 5 | Tirar `ProfilerExport_20261124_*` da raiz (movido para `docs/diag/`) | 14 | P | feito |
+| 5 | Tirar `exportacoes/ProfilerExport_20261124_*` da raiz (movido para `docs/diag/`) | 14 | P | feito |
 | 6 | Traduzir ao pt-BR e ao es os textos dos painéis SpriteUI (98 chaves em cada arquivo) | 04 (Settings/idioma), 18 | P | feito; JSON validado |
 | 7 | Texto "Not available in this version yet" traduzido (Settings) | 04 §1 | P | feito (dentro do item 6) |
 | 8 | Atualizar `docs/planos/14_LIMPEZA_DO_REPOSITORIO.md` com o estado real | 14 | P | feito |
 | 9 | Atualizar `docs/planos/39_...md` itens 1 e 5 como feitos | 39 | P | feito |
-| 10 | Nota sobre `Xmind-Bold.ttf` removido em `05_REMOVER_IMGUI.md` | 05 | P | feito |
+| 10 | Nota sobre `Xmind-Bold.ttf` removido em `arquivo/05_REMOVER_IMGUI.md` | 05 | P | feito |
 | 11 | `docs/00_INDICE.md`: listar os planos 12 a 41 (estava parado no 11) | 00_INDICE | P | feito |
 | 12 | `third_party/SpriteUi/README.md` e `docs/THIRD_PARTY.md` refletem os arquivos movidos/removidos | 39 | P | feito |
 | 13 | Entrada "Pequenas correções" no `CHANGELOG.md` | pedido | P | feito |

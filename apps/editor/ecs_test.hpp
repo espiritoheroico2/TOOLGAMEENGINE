@@ -6,6 +6,7 @@
 // Use "test ECS: 100000" para mais; o limite e 1.000.000 de esferas (a memoria cresce ~1 KB por esfera).
 #pragma once
 
+#include "dev_flags.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cctype>
@@ -195,10 +196,9 @@ inline void Editor::tickSpawners(float) {
       MeshRenderer mr; mr.shape = 1;
       // As esferas projetam sombra (como em qualquer objeto da cena): o teste mede o custo real, com sombras ligadas.
       // Para medir sem sombras, desmarque "Cast shadows" no MeshRenderer ou use a cena de --instances.
-      // TOOL_MOVER_NOSHADOW=1 (so medicao A/B do --gpu-motion): as esferas nao projetam sombra, nos dois caminhos, porque a cena persistente
-      // ainda nao entra no passe de sombras. Sem a variavel nada muda.
-      static const bool noShadow = std::getenv("TOOL_MOVER_NOSHADOW") != nullptr;
-      mr.castShadow = !noShadow;
+      // TOOL_MOVER_NOSHADOW (so medicao A/B do --gpu-motion): as esferas nao projetam sombra, nos dois caminhos, porque a cena
+      // persistente ainda nao entra no passe de sombras. Sem a variavel nada muda.
+      mr.castShadow = !devFlags().moverNoShadow;
       mr.color[0] = 0.3f + ecs_detail::frand(sp->seed) * 0.7f; mr.color[1] = 0.3f + ecs_detail::frand(sp->seed) * 0.7f; mr.color[2] = 0.3f + ecs_detail::frand(sp->seed) * 0.7f;
       mr.roughness = 0.4f;
       w.add<MeshRenderer>(s, mr);

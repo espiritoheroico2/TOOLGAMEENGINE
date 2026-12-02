@@ -3,6 +3,7 @@
 // Roda no ctest como Editor.DockHost.
 #include "dock_host.hpp"
 
+#include <algorithm>
 #include <cstdio>
 
 namespace {
@@ -205,49 +206,50 @@ int main() {
       Check(h2.model().tabsOf(idA).size() == 3, "a folha volta a ter tres abas");
       Check(h2.model().contains(idA) && h2.model().contains(idC), "as outras abas continuam no dock");
     }
-    {
-      // Solta numa borda da janela: nao divide o dock nem junta (so titulo, barra de abas e centro juntam).
-      const auto cells = h2.tabCells(h2.model().leaves().front());
-      const SU::Rect leaf = h2.model().leaves().front().bounds;
-      const SU::UIHandle lastTabId = h2.model().tabsOf(idA).back();
-      const float tx = cells->x(2) + dh::kTabGripW * 0.5f, ty = leaf.position.y + dh::kHeaderH * 0.5f;
-      Check(h2.onEvent(Button(true, tx, ty)), "grip da terceira aba consome o clique");
+    // Folha que contem a aba `tab`. Quando uma borda divide o dock, o grupo de idA pode mudar de folha.
+    auto leafOfTab = [&](SU::UIHandle tab) {
+      for (const auto& l : h2.model().leaves()) {
+        const std::vector<SU::UIHandle> t = h2.model().tabsOf(l.leaf);
+        if (std::find(t.begin(), t.end(), tab) != t.end()) return l;
+      }
+      return h2.model().leaves().front();
+    };
+    // Arranca a aba `t` pela grip (ela vira janela solta). Funciona em qualquer folha: usa a posicao dela na barra.
+    auto floatTab = [&](SU::UIHandle t) {
+      const auto leaf = leafOfTab(t);
+      const std::vector<SU::UIHandle> tabs = h2.model().tabsOf(leaf.leaf);
+      const std::size_t i = static_cast<std::size_t>(std::find(tabs.begin(), tabs.end(), t) - tabs.begin());
+      const auto cells = h2.tabCells(leaf);
+      const float tx = cells->x(i) + dh::kTabGripW * 0.5f, ty = leaf.bounds.position.y + dh::kHeaderH * 0.5f;
+      (void)h2.onEvent(Button(true, tx, ty));
       (void)h2.onEvent(Motion(tx + 40.f, 850.f, true));
       (void)h2.onEvent(Button(false, tx + 40.f, 850.f));
       h2.beginFrame(area, kWinW, kWinH);
-            Check(h2.floating(lastTabId), "outra aba solta tambem flutua");
-      const SU::Rect g = (lastTabId == idC ? wc : wb).frame.gripRect();
-      const float px = g.position.x + g.size.x * 0.5f, py = g.position.y + g.size.y * 0.5f;
-      const SU::Rect lf = h2.model().leaves().front().bounds;
-      const float ex = lf.position.x + 6.f, ey = lf.position.y + lf.size.y * 0.5f;
-      (void)h2.onEvent(Button(true, px, py));
-      (void)h2.onEvent(Motion(ex, ey, true));
-      (void)h2.onEvent(Button(false, ex, ey));
-      h2.beginFrame(area, kWinW, kWinH);
-      Check(!h2.model().contains(lastTabId) && h2.floating(lastTabId), "janela solta, solta na borda de outra, continua solta");
-      Check(h2.model().leaves().size() == 1 && h2.model().tabsOf(idA).size() == 2, "borda nao divide o dock nem junta");
-
-      // Solta no titulo (cabecalho) da janela acoplada: entra como aba.
-      W& fw = lastTabId == idC ? wc : wb;
-      const SU::Rect lf2 = h2.model().leaves().front().bounds;
-      dragTo(fw, lf2.position.x + lf2.size.x * 0.9f, lf2.position.y + kHeaderHalf);
-      Check(h2.model().contains(lastTabId) && h2.model().tabsOf(idA).size() == 3, "janela solta, solta no titulo de outra, vira aba");
+      return t;
+    };
+    auto floatLastTab = [&]() { return floatTab(h2.model().tabsOf(idA).back()); };
+    {
+      // Janela solta no centro do dock volta como aba (teste acima); agora ela flutua de novo e volta pelo titulo.
+      const SU::UIHandle t = floatLastTab();
+      Check(h2.floating(t), "outra aba solta tambem flutua");
+      W& fw = t == idC ? wc : wb;
+      const SU::Rect gA = leafOfTab(idA).bounds;
+      dragTo(fw, gA.position.x + gA.size.x * 0.9f, gA.position.y + kHeaderHalf);
+      Check(h2.model().contains(t) && h2.model().tabsOf(idA).size() == 3, "janela solta, solta no titulo de outra, vira aba");
     }
     {
-      // Aba acoplada solta na borda do proprio grupo: nada muda (nao divide).
-      const auto cells = h2.tabCells(h2.model().leaves().front());
-      const SU::Rect lf = h2.model().leaves().front().bounds;
-      const float tx = cells->x(1) + dh::kTabGripW * 0.5f, ty = lf.position.y + kHeaderHalf;
-      (void)h2.onEvent(Button(true, tx, ty));
-      (void)h2.onEvent(Motion(lf.position.x + 6.f, lf.position.y + lf.size.y * 0.5f, true));
-      (void)h2.onEvent(Button(false, lf.position.x + 6.f, lf.position.y + lf.size.y * 0.5f));
-      h2.beginFrame(area, kWinW, kWinH);
-      Check(h2.model().leaves().size() == 1 && h2.model().tabsOf(idA).size() == 3, "aba acoplada solta na borda: nada muda");
+      // Janela solta na borda esquerda da folha: divide o dock e a janela vira uma folha nova.
+      const SU::UIHandle t = floatLastTab();
+      W& fw = t == idC ? wc : wb;
+      const SU::Rect gA = leafOfTab(idA).bounds;
+      dragTo(fw, gA.position.x + 6.f, gA.position.y + gA.size.y * 0.5f);
+      Check(h2.model().contains(t) && h2.model().leaves().size() == 2, "borda: divide a folha e a janela vira folha nova");
+      Check(h2.model().tabsOf(idA).size() == 2, "a folha original mantem as outras duas abas");
     }
     {
       // A barra de abas continua trocando a aba ativa pelo clique no nome.
-      const auto cells = h2.tabCells(h2.model().leaves().front());
-      const SU::Rect lf = h2.model().leaves().front().bounds;
+      const SU::Rect lf = leafOfTab(idA).bounds;
+      const auto cells = h2.tabCells(leafOfTab(idA));
       const std::vector<SU::UIHandle> tabs = h2.model().tabsOf(idA);
       const float tx = cells->x(0) + dh::kTabPadX + dh::kTabGripW + 4.f, ty = lf.position.y + kHeaderHalf;
       (void)h2.onEvent(Button(true, tx, ty));
@@ -255,19 +257,15 @@ int main() {
       Check(h2.model().active(tabs[0]), "clicar no nome da primeira aba a ativa");
     }
     {
-      // Janela solta no centro de uma janela acoplada com abas: junta ao grupo (sem a regra das bordas).
-      const SU::Rect lf = h2.model().leaves().front().bounds;
-      const SU::UIHandle lastTabId = h2.model().tabsOf(idA).back();
-      // Solta de novo a ultima aba, longe, e devolve no centro.
-      const auto cells = h2.tabCells(h2.model().leaves().front());
-      const float tx = cells->x(2) + dh::kTabGripW * 0.5f, ty = lf.position.y + kHeaderHalf;
-      (void)h2.onEvent(Button(true, tx, ty));
-      (void)h2.onEvent(Motion(tx + 40.f, 850.f, true));
-      (void)h2.onEvent(Button(false, tx + 40.f, 850.f));
-      h2.beginFrame(area, kWinW, kWinH);
-      Check(h2.floating(lastTabId), "aba arrastada para fora flutua de novo");
-      dragTo(lastTabId == idC ? wc : (lastTabId == idB ? wb : wa), lf.position.x + lf.size.x * 0.5f, lf.position.y + lf.size.y * 0.5f);
-      Check(h2.model().contains(lastTabId) && h2.model().tabsOf(idA).size() == 3, "solta no centro: volta ao grupo como aba");
+      // Janela solta no centro da folha de idA: junta ao grupo como aba. A janela e a que a divisao da borda separou.
+      const std::vector<SU::UIHandle> grupo = h2.model().tabsOf(idA);
+      const bool cNaFolhaNova = h2.model().contains(idC) && std::find(grupo.begin(), grupo.end(), idC) == grupo.end();
+      const SU::UIHandle t = floatTab(cNaFolhaNova ? idC : idB);
+      Check(h2.floating(t), "aba arrastada para fora flutua de novo");
+      W& fw = t == idC ? wc : (t == idB ? wb : wa);
+      const SU::Rect gA = leafOfTab(idA).bounds;
+      dragTo(fw, gA.position.x + gA.size.x * 0.5f, gA.position.y + gA.size.y * 0.5f);
+      Check(h2.model().contains(t) && h2.model().tabsOf(idA).size() == 3, "solta no centro: volta ao grupo como aba");
     }
   }
 

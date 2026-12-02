@@ -99,6 +99,11 @@ struct Ray { tool::Vec3 o, d; };
 inline Ray rayFromScreen(const tool::Camera& c, Px org, Px size, Px mouse) {
   const float nx = ((mouse.x - org.x) / size.x) * 2.f - 1.f, ny = 1.f - ((mouse.y - org.y) / size.y) * 2.f;
   const tool::Vec3 f = tool::normalize(c.target - c.eye), r = tool::normalize(tool::cross(f, c.up)), u = tool::cross(r, f);
+  if (c.ortho) {
+    // Ortografica (vista 2D): raios paralelos ao eixo da camera; a origem anda pela area visivel (orthoHeight de altura).
+    const float hh = c.orthoHeight * 0.5f, hw = hh * (size.x / size.y);
+    return {c.eye + r * (nx * hw) + u * (ny * hh), f};
+  }
   const float th = std::tan(c.fovY * 0.5f), asp = size.x / size.y;
   return {c.eye, tool::normalize(f + r * (nx * th * asp) + u * (ny * th))};
 }

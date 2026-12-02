@@ -45,7 +45,7 @@ inline void Editor::startScripts() {
   scriptDelayed.clear();
   std::vector<ScriptHost::Entry> list;
   scene.world().each<ScriptComp>([&](tool::Entity e, ScriptComp&) { list.push_back(scriptEntryFor(e)); });
-  if (!list.empty() && !ScriptHost::compiledIn()) tool::logWarn("This build has no script runtime (TOOL_WITH_QUICKJS is off): scripts will not run.");
+  if (!list.empty() && !ScriptHost::compiledIn()) tool::logWarn("This build has no script runtime: scripts will not run.");
   // position("Nome"): le o Transform do objeto no momento da chamada (sem copia extra).
   scriptHost.lookup = [this](const std::string& n, float out[3]) {
     const tool::Entity t = findByName(n);

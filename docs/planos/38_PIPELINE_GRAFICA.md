@@ -195,7 +195,7 @@ Descartados no caminho:
 
 ### Item aberto (estabilidade, futuro): picos no D3D12
 
-O export do usuário (`ProfilerExport_20261128_150949_062.md`, D3D12, cena pequena) mostra:
+O export do usuário (`exportacoes/ProfilerExport_20261128_150949_062.md`, D3D12, cena pequena) mostra:
 
 - ~199 fps de média;
 - 1% low de ~60 fps, com p99 entre 16 e 17 ms e máximo de 20 ms.

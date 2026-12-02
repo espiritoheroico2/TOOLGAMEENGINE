@@ -13,6 +13,7 @@
 #include "project_engine_settings.hpp"
 #include "render_layers.hpp"
 
+#include <algorithm>
 #include <array>
 #include <string>
 #include <vector>
@@ -61,6 +62,8 @@ struct ProjectSettings {
   std::string projectName, author;
   ProjectMode projectMode = ProjectMode::Mode3D;
   bool enableNarrative = true;   // opcional na criacao do projeto: ativa ou oculta o Narrative Controller
+  // Tamanho padrao da imagem nova do Sprite (Gerar imagem no Inspector): 64 x 64, de 1 a 8192 pixels por lado.
+  int spriteNewW = 64, spriteNewH = 64;
   // "Editor info": dados do estudio e do jogo que vao para o pacote exportado (export.json).
   struct Info { std::string studio, country, city, version = "1.0.0.0", description, copyright, website; } info;
   // Configuracoes da engine e do usuario deste projeto (bloco "engine" do project.json).
@@ -128,6 +131,7 @@ struct ProjectSettings {
     j.set("name", projectName); j.set("author", author);
     j.set("projectMode", projectMode == ProjectMode::Mode2D ? "2d" : (projectMode == ProjectMode::Hybrid ? "hybrid" : "3d"));
     j.set("enableNarrative", enableNarrative);
+    j.set("spriteNewW", spriteNewW); j.set("spriteNewH", spriteNewH);
     Json in = Json::object();
     in.set("studio", info.studio); in.set("country", info.country); in.set("city", info.city); in.set("version", info.version);
     in.set("description", info.description); in.set("copyright", info.copyright); in.set("website", info.website);
@@ -146,6 +150,8 @@ struct ProjectSettings {
     const std::string pm = j["projectMode"].asString();
     projectMode = (pm == "2d") ? ProjectMode::Mode2D : ((pm == "hybrid") ? ProjectMode::Hybrid : ProjectMode::Mode3D);
     enableNarrative = j["enableNarrative"].asBool(true);
+    spriteNewW = std::clamp(static_cast<int>(j["spriteNewW"].asNumber(64.0)), 1, 8192);
+    spriteNewH = std::clamp(static_cast<int>(j["spriteNewH"].asNumber(64.0)), 1, 8192);
     const auto& in = j["editorInfo"];
     info.studio = in["studio"].asString().substr(0, 100); info.country = in["country"].asString().substr(0, 100);
     info.city = in["city"].asString().substr(0, 100);

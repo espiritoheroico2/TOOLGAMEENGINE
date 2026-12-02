@@ -1,0 +1,90 @@
+# Pendências para a versão 1.0.0
+
+Documento de referência da versão 1.0.0 (CMake, README e roteiro já apontam para ela). Ele não substitui o roteiro
+(`00_ROADMAP.md`) nem o checklist (`00_CHECKLIST.md`): reúne o que ainda falta para considerar a engine 1.0 e diz,
+para cada item, se ele depende de teste em máquina real, de decisão sua ou de trabalho de código.
+
+Contagem no checklist: 135 feitos, 23 parciais, 73 pendentes. O roteiro lista 9 itens pendentes na Fase A e outros em
+cada módulo.
+
+## 1. Bloqueiam a 1.0 (validação que só a sua máquina faz)
+
+- Build Windows/MSVC em máquina limpa (sem a pasta `out/` existente): o build incremental e o selftest passam nesta
+  máquina, mas um build do zero ainda não foi medido.
+- D3D12 e D3D11: compilar e executar com driver real (T7, T11). Hoje só Vulkan (lavapipe) foi testado.
+- OpenGL: validar texturas, bloom, sombra pontual, neblina e emissão em GPU real. Iluminação em GLSL ainda cai para a CPU.
+- Troca de API em janela interativa (T9).
+- SpriteUI: validar em GPU real e o docking em janela real (T13, Fase C).
+- Menu e Settings roteados: teste visual de que a lista aberta bloqueia cliques atrás dela.
+- Teste ECS com janela: `test ECS: 10000` e cargas maiores, confirmando que o editor não fecha (T12).
+- Profiler: aparência final da seção Priority e exportação Markdown em uso real. GPU % ainda não medido (T10).
+- Texturas: mipmaps, bilinear e sRGB não estão fechados.
+- Física ECS com objetos desenhados (hoje medida sem renderização visível).
+- Remoção de ImGui por etapas (Fase C do roteiro): ainda há janelas no sistema antigo.
+
+## 2. Parciais que a 1.0 precisa fechar
+
+- Inspector: copiar e remover componente; seções de Física, Ferramentas e Script ainda no formato antigo.
+- Propriedades de shader expostas aos scripts (hoje só `setColor`).
+- Um contexto de script por arquivo (hoje um por objeto; o cache por código faz objetos com o mesmo script compartilhar DLL).
+- Colisão: a k-DOP existe, mas a narrowphase só usa caixa e esfera. Colisores exatos de cilindro, cone, cápsula e prismas
+  seguem como caixa envolvente.
+- Chunks de voxel: seleção no viewport e sombra em mundos grandes pendentes; undo de paint/fill/clear aguarda validação.
+- Nome e autor do projeto editáveis pela aba Project; versão do executável no Windows.
+- Gravação atômica de cenas (`.tmp` + rename) e exportação com manifesto.
+- Verificador de scripts no editor: implementado, aguarda validação visual.
+
+## 3. Recursos previstos para depois da 1.0 (não bloqueiam)
+
+- Render: zero-copy e readback assíncrono; FXAA/nitidez e bloom na GPU; FSR com compute e vetores de movimento;
+  culling por oclusão; Light Prism (Rt/Bvh, VSM, SDF, probes, PRT, SSR, CascadeCache, MemoryBudget).
+- 2D e UI: Sprite Editor (desativado por padrão), TextArea, fontes do projeto (`.ttf`), FreeType e HarfBuzz, DataGrid,
+  UI no mundo 3D, configurações 2D no Newtoon (travar eixo Z, colisores 2D).
+- Partículas: gravidade e quique, sub-emissores, fraturamento, áudio espacial. Compute e indirect draw dependem do RHI.
+- Animação e skins (o importador ignora hoje); mapas embutidos por parte.
+- Plataformas: Android, WebGL e UWP, só depois dos backends principais.
+- ECS: `World::each` sem cópia, índice por tag, arquétipos/chunks, lote de instancing.
+
+## 4. Decisões que dependem de você
+
+1. **Script library** foi removida (decisão já tomada). Arquivos `.js` antigos em `Assets/Scripts/Libs` continuam nos projetos.
+2. **Testes**: os que nunca falham devem ficar desativados e ser executados numa varredura completa. A forma é um rótulo
+   do CTest (`full`): a execução padrão usa `-LE full` e a varredura usa `ctest` sem filtro ou `-L full`. Falta classificar
+   quais testes entram nesse rótulo; isso depende de ler os executáveis de teste (ver seção 6).
+3. **Projetos de exemplo**: `Projeto/` (versionado, com arquivos `.js` antigos) e `Project/` (ignorado pelo git, sem
+   versionamento). Manter, arquivar ou apagar?
+4. **`Engine Book.docx`** (ignorado pelo git, 774 KB) e **`enginebook.docx`** (versionado, 20 KB): qual é o livro oficial?
+
+## 5. Organização de pastas e documentos (aplicada)
+
+Feito nesta etapa:
+- Apagados: `git add.txt` (anotação solta) e `CODAR.MD` (o roteiro já dizia que foi removido).
+- Apagada a pasta `build/` (6,4 GB): era só a saída dos presets do CMake (`build/editor`, `build/full` etc.) e
+  é recriada pelo próximo build. A pasta `out/` foi mantida, porque é o diretório de build usado nos testes.
+- Movidos para `docs/planos/arquivo/`: `05_REMOVER_IMGUI.md` e `06_REMOCAO_IMGUI_CONCLUIDA.md` (remoção do ImGui
+  concluída) e `00_ROADMAP_EXECUCAO.md` (era o plano de outra branch e de outro repositório, `work/architecture-improvements-2026-11`,
+  e estava duplicado em `docs/engineering/`). Links de `00_INDICE.md`, `11`, `13`, `41` e `RENDER_MILHOES` foram corrigidos.
+- Movidos para `docs/diag/exportacoes/`: os três arquivos `ProfilerExport_*`. Os links de `14`, `32`, `38`, `41` e
+  `diagnosticoprofiler.md` foram atualizados.
+
+Não feito, de propósito:
+- `BOOK.md` continua na raiz. Ele é um livro de projeto com contador de IDs (`LAST_ID`), e não um roteiro duplicado.
+  Consolidá-lo no roteiro exige revisar os 23 KB de conteúdo, o que não cabe nesta etapa sem decisão sua.
+- `docs/planos/36_MIGRACAO_PARTICULAS.md` continua em `docs/planos/`: é citado pelo código (`engine/particles/.../legacy.hpp`)
+  e pelo README.
+- Os demais planos "concluídos" ou em planejamento continuam em `docs/planos/`, porque o roteiro e o README citam
+  vários deles. Arquivá-los é uma segunda etapa, com revisão de links.
+
+## 6. Testes desativados: o que falta fazer
+
+- Classificar os executáveis de teste: `tests/CMakeLists.txt` tem 10 executáveis com `add_test`, `apps/editor/CMakeLists.txt`
+  tem cerca de 78 testes do editor, e há ainda os testes de Particles, Canvas e Physics.
+- Para cada um, responder: ele pode falhar com um bug real? Se não, ele vai para `full`. Se depende de detalhes internos,
+  reescrever para testar comportamento antes de decidir.
+- A varredura completa precisa de um alvo ou de um preset que rode `selftest` (443 checks) e `ctest` sem filtro.
+
+## 7. Verificação antes de declarar 1.0
+
+Pelos critérios do roteiro (seção 7): build relevante, testes verdes, teste visual registrado onde há interface ou GPU,
+medição antes e depois para qualquer número de desempenho, e changelog e checklist atualizados. Itens não verificados
+ficam escritos como pendentes, sem linguagem de sucesso.

@@ -1,7 +1,9 @@
 // Modelo da janela Scenes (scenes_model.hpp): ordem e marca da cena atual, acoes validas por selecao, nome de cena
 // (valido, repetido, com barra), lista de assets da cena (so modelo ou som, sem repetir) e o campo de nome.
 // Sem janela. Roda como Editor.ScenesModel.
+#include "test_summary.hpp"
 #include "scenes_model.hpp"
+#include "test_summary.hpp"
 
 #include <cstdio>
 #include <vector>
@@ -70,6 +72,5 @@ int main() {
   SM::FinishName(d);
   Check(d.mode == SM::NameMode::None, "cancelar a confirmacao volta ao normal");
 
-  std::printf("%s (%d falha(s))\n", gFailures == 0 ? "TODOS OS TESTES PASSARAM" : "HA FALHAS", gFailures);
-  return gFailures == 0 ? 0 : 1;
+  return editor::tests::finish(gFailures);
 }

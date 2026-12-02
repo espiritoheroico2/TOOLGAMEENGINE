@@ -1,6 +1,8 @@
 // Teste da secao Tags do Inspector (inspector_panel.hpp): a secao entra no bloco e ocupa altura.
 // Sem janela: prepare() so monta os controles. Fonte vem de EDITOR_FONT_PATH (CMake). Roda como Editor.InspectorTags.
+#include "test_summary.hpp"
 #include "inspector_panel.hpp"
+#include "test_summary.hpp"
 #include "sui_panel.hpp"
 
 #include <cstdio>
@@ -172,6 +174,5 @@ int main() {
   Check(hEmpty > hNoObject, "com objeto, a secao Resources aparece (mais altura que o aviso sem objeto)");
 
   (void)removed;   // o clique no botao Remove e testado a mao (coordenadas dependem do layout)
-  std::printf("%s (%d falha(s))\n", gFailures == 0 ? "TODOS OS TESTES PASSARAM" : "HA FALHAS", gFailures);
-  return gFailures == 0 ? 0 : 1;
+  return editor::tests::finish(gFailures);
 }

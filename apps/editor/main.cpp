@@ -4,6 +4,8 @@
 // O estado esta em editor_state.hpp; Assets/Scenes em assets_panel.hpp; componentes em components.hpp.
 // Uso: tool_editor [--frames N] [--api vulkan|opengl|d3d12|d3d11] [--bench-frames N] [--bench-warmup N] [--bench-dt S] [--no-occlusion] [--lang pt-BR] [--tab N] [--play] [--screenshot-tab ...]
 //   (N > 0 roda sem interacao e sai; usado nos testes automaticos)
+#include "dev_flags.hpp"
+#include "bench_report.hpp"
 #include "assets_panel.hpp"
 #include <cctype>
 #include "editor_state.hpp"
@@ -32,6 +34,7 @@ editor::script_window::Panel* gScriptPanel = nullptr;   // janela de script (Spr
 #include "test_map_panel.hpp"
 #include "console_model.hpp"
 #include "console_panel.hpp"
+#include "bench_cli.hpp"
 #include "confirm_modal.hpp"
 editor::modal::ConfirmModal* gModal = nullptr;   // popup modal reutilizavel (confirmar exclusao, nova cena, fechar engine)
 #include "hierarchy_panel.hpp"
@@ -54,6 +57,8 @@ editor::modal::ConfirmModal* gModal = nullptr;   // popup modal reutilizavel (co
 #include "canvas_division.hpp"
 #include "canvas_regions.hpp"
 #include "game_view_panel.hpp"
+#include "mesh_editor_panel.hpp"
+#include "sprite_editor_panel.hpp"
 #include "dock_host.hpp"
 #include "input_script.hpp"
 #include "view_overlays.hpp"
@@ -232,7 +237,7 @@ editor::hierarchy_panel::Source hierarchySource(Editor& ed) {
 }
 
 // Menu "+ Create": os objetos na ordem de editor::hierarchy_panel::kCreateLabels (10 = Particle, 11 = Particle (fire)).
-static_assert(editor::hierarchy_panel::kCreateCount == 13, "a lista do menu + Create mudou: confira createFromHierarchyMenu");
+static_assert(editor::hierarchy_panel::kCreateCount == 14, "a lista do menu + Create mudou: confira createFromHierarchyMenu");
 void createFromHierarchyMenu(Editor& ed, int kind) {
   switch (kind) {
     case 0: ed.selected = ed.make("Empty"); break;
@@ -256,6 +261,7 @@ void createFromHierarchyMenu(Editor& ed, int kind) {
       ed.selected = lp;
       break;
     }
+    case 13: ed.selected = ed.makeSprite("Sprite", 0, 0.5f, 0); break;   // "Sprite": objeto 2D com SpriteRenderer (escopo 6)
     default: break;
   }
 }
@@ -668,8 +674,8 @@ void deleteSelectedAsset(Editor& ed, editor::assets_model::State& s) {
   const std::string rel = s.selected;
   const std::string err = ed_::deleteAsset(ed, rel);
   if (!err.empty()) {
+    AM::Finish(s);   // Finish limpa o status: o erro so pode ser gravado depois dele, senao nunca aparece
     s.status = err;
-    AM::Finish(s);
     return;
   }
   s.selected = AM::AfterDelete(s.selected, rel);
@@ -841,6 +847,8 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   }
   c.light = w.get<ed_::LightComp>(e);
   c.lightProbe = w.get<ed_::LightProbeComp>(e);
+  c.sprite = w.get<ed_::SpriteRenderer>(e);
+  if (c.sprite) c.mesh = nullptr;   // sprite: o MeshRenderer derivado nao aparece como malha no Inspector
   c.global = w.get<ed_::GlobalLight>(e);
   c.camera = w.get<ed_::CameraComp>(e);
   c.principal = ed.isPrincipal(e);
@@ -880,7 +888,11 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   if (!w.has<ed_::SolidBodyComp>(e)) addR(R::SolidBody); else remR(R::SolidBody);
   for (int k = 0; k < static_cast<int>(ed_::ToolKind::Count); ++k) addR(static_cast<R>(static_cast<int>(R::ToolJump) + k));
   if (w.has<ed_::ToolsComp>(e)) remR(R::ToolsAll);
-  if (!w.has<ed_::MeshRenderer>(e)) addR(R::Mesh); else remR(R::Mesh);
+  // Sprite: o MeshRenderer dele e derivado (ver syncSpriteMesh), entao nao e oferecido para adicionar ou remover.
+  if (w.has<ed_::SpriteRenderer>(e)) { /* sem Mesh */ }
+  else if (!w.has<ed_::MeshRenderer>(e)) addR(R::Mesh);
+  else remR(R::Mesh);
+  if (!w.has<ed_::SpriteRenderer>(e)) addR(R::SpriteRenderer); else remR(R::SpriteRenderer);
   if (!w.has<ed_::LightComp>(e)) addR(R::PointLight); else remR(R::PointLight);
   if (!w.has<ed_::LightProbeComp>(e)) addR(R::LightProbe); else remR(R::LightProbe);
   if (!w.has<ed_::GlobalLight>(e)) addR(R::GlobalLight); else remR(R::GlobalLight);
@@ -918,6 +930,60 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
 }
 
 // Acoes com efeito fora do objeto.
+// Gerar imagem do Sprite (Inspector > Sprite > Generate image): cria Assets/Textures/sprite_N.png transparente e
+// aponta o SpriteRenderer selecionado para ela. Largura e altura vem de dois prompts (padrao: Project > Sprite).
+namespace {
+int parseSpriteSide(const std::string& text, int fallback) {
+  try {
+    const long v = std::stol(text);
+    return static_cast<int>(std::clamp(v, 1L, 8192L));
+  } catch (...) {
+    return fallback;
+  }
+}
+
+void createSpriteImage(Editor& ed, int w, int h) {
+  auto& world = ed.scene.world();
+  const tool::Entity sel = ed.selected;
+  ed_::SpriteRenderer* sp = world.alive(sel) ? world.get<ed_::SpriteRenderer>(sel) : nullptr;
+  if (!sp) { ed.statusLine = "Select an object with a sprite to edit."; return; }
+  namespace fs = std::filesystem;
+  const fs::path dir = ed.project.root / "Assets" / "Textures";
+  std::error_code ec;
+  fs::create_directories(dir, ec);
+  std::string name;
+  for (int n = 1;; ++n) {
+    name = "sprite_" + std::to_string(n) + ".png";
+    if (!fs::exists(dir / name, ec)) break;
+  }
+  std::string err;
+  if (!editor::writeTransparentPng((dir / name).string(), w, h, &err)) {
+    ed.statusLine = "Could not create the image: " + err;
+    return;
+  }
+  sp->setTexturePath("Assets/Textures/" + name);
+  ed_::syncSpriteMesh(world, sel);
+  ed.statusLine = "Image created: Assets/Textures/" + name + " (" + std::to_string(w) + " x " + std::to_string(h) + ")";
+  ed.requestFrame();
+}
+
+// Dois prompts seguidos (largura, depois altura) com o padrao do projeto; Enter confirma, Cancelar sai.
+void openSpriteImagePrompts(Editor& ed) {
+  if (!gModal) return;
+  if (!ed.scene.world().alive(ed.selected) || !ed.scene.world().has<ed_::SpriteRenderer>(ed.selected)) {
+    ed.statusLine = "Select an object with a sprite to edit.";
+    return;
+  }
+  SDL_Window* win = SDL_GetKeyboardFocus();
+  gModal->openPrompt(win, T("Generate image"), T("Width (px):"), std::to_string(ed.projSettings.spriteNewW), T("Next"), T("Cancel"),
+    [&ed, win](const std::string& wText) {
+      const int w = parseSpriteSide(wText, ed.projSettings.spriteNewW);
+      gModal->openPrompt(win, T("Generate image"), T("Height (px):"), std::to_string(ed.projSettings.spriteNewH), T("Create"), T("Cancel"),
+        [&ed, w](const std::string& hText) { createSpriteImage(ed, w, parseSpriteSide(hText, ed.projSettings.spriteNewH)); });
+    });
+}
+} // namespace
+
 editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
   editor::inspector_panel::Hooks h;
   h.assets = [&ed](ed_::AssetKind k) { return assetsOfKind(ed, k); };
@@ -995,6 +1061,7 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
       doDelete();
     }
   };
+  h.generateSpriteImage = [&ed] { openSpriteImagePrompts(ed); };
   h.generateNormalMap = [&ed] {
     tool::World& w = ed.scene.world();
     auto* mr = w.get<ed_::MeshRenderer>(ed.selected);
@@ -1107,6 +1174,8 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
   h.openScriptExternal = [&ed](const std::string& rel) { editor::openInExternalEditor(ed, rel); };
   h.openScriptWindow = [&ed] { if (gScriptPanel) gScriptPanel->open(ed); };
   h.reloadScripts = [&ed] { ed.startScripts(); };
+  h.bakeProbe = [&ed] { ed.bakeLightProbe(ed.selected); };
+  h.syncSprite = [&ed] { ed_::syncSpriteMesh(ed.scene.world(), ed.selected); };
   h.removePhysics = [&ed] { ed.scene.world().remove<ed_::PhysicsComp>(ed.selected); };
   h.removeSolidBody = [&ed] { ed.scene.world().remove<ed_::SolidBodyComp>(ed.selected); };
   h.actionNames = [&ed](int player, int kind) {   // lista do combo de acao (scheme do jogador)
@@ -1119,7 +1188,6 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
     }
     return out;
   };
-  h.openToolsHelp = [] { editor::openHelp("jslib"); };
   h.voxelPaint = [&ed](int x, int layer, int z, int brush) {   // cada acao discreta no grid cria um passo de undo
     ed.undoTick(true);
     if (auto* vc = ed.scene.world().get<ed_::VoxelChunk>(ed.selected)) editor::setBlock(*vc, x, layer, z, static_cast<unsigned char>(brush));
@@ -1160,6 +1228,9 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
       w.add<ed_::LightComp>(sel, ed_::LightComp{l});
     } else if (r == R::LightProbe) {
       w.add<ed_::LightProbeComp>(sel, ed_::LightProbeComp{});
+    } else if (r == R::SpriteRenderer) {
+      w.add<ed_::SpriteRenderer>(sel, ed_::SpriteRenderer{});
+      ed_::syncSpriteMesh(w, sel);
     } else if (r == R::GlobalLight) {
       w.add<ed_::GlobalLight>(sel, ed_::GlobalLight{});
     } else if (r == R::Camera) {
@@ -1179,7 +1250,7 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
     } else if (r == R::Voxel) {
       ed_::VoxelChunk vc; editor::fillTerrain(vc, 0, 0);
       w.add<ed_::VoxelChunk>(sel, vc);
-    } else if (static_cast<int>(r) >= static_cast<int>(R::ToolJump) && static_cast<int>(r) <= static_cast<int>(R::ToolScriptLib)) {
+    } else if (static_cast<int>(r) >= static_cast<int>(R::ToolJump) && static_cast<int>(r) <= static_cast<int>(R::ToolOnCollision)) {
       const int k = static_cast<int>(r) - static_cast<int>(R::ToolJump);   // tipo da ferramenta (ToolKind)
       auto* tl = w.get<ed_::ToolsComp>(sel);
       if (!tl) { w.add<ed_::ToolsComp>(sel, ed_::ToolsComp{}); tl = w.get<ed_::ToolsComp>(sel); }
@@ -1191,13 +1262,6 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
       if (k == 1) { std::snprintf(it.action, sizeof it.action, "%s", "moveX"); std::snprintf(it.target, sizeof it.target, "%s", "moveY"); it.a = 5.f; it.b = 1.f; }
       if (k == 2) { it.b = 4.f; it.c = 8.f; it.d = 6.f; it.mode = 1; }
       if (k == 3) it.b = 90.f;
-      if (k == 5) {   // cria um arquivo de biblioteca no projeto
-        static int n = 0;
-        const std::string rel = "Assets/Scripts/Libs/Lib" + std::to_string(++n + static_cast<int>(ed.created)) + ".js";
-        if (editor::scriptPathOk(ed.project, rel) &&
-            editor::writeScript(ed.project, rel, "// Library for this object. Functions here become part of its code once the script runtime is on.\nexport function hello(obj) {\n  console.log(\"hello from a library\", obj.name);\n}\n"))
-          std::snprintf(it.action, sizeof it.action, "%s", rel.c_str());
-      }
     }
   };
   h.removeResource = [&ed](int id) {   // regras do menu "- Remove Resource"
@@ -1211,6 +1275,10 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
       case R::Mesh: w.remove<ed_::MeshRenderer>(sel); break;
       case R::PointLight: w.remove<ed_::LightComp>(sel); break;
       case R::LightProbe: w.remove<ed_::LightProbeComp>(sel); break;
+      case R::SpriteRenderer:   // tira o sprite e o MeshRenderer derivado (so quando ele e do sprite)
+        w.remove<ed_::SpriteRenderer>(sel);
+        if (const auto* mr = w.get<ed_::MeshRenderer>(sel); mr && mr->shape == ed_::kSpriteShape) w.remove<ed_::MeshRenderer>(sel);
+        break;
       case R::GlobalLight: w.remove<ed_::GlobalLight>(sel); break;
       case R::Camera: w.remove<ed_::CameraComp>(sel); break;
       case R::Audio:
@@ -1392,6 +1460,12 @@ editor::scene_view_panel::ScenePanel* gScenePanel = nullptr;   // dono: main (un
 editor::game_view_panel::GamePanel* gGamePanel = nullptr;
 bool gSceneFrame = false;   // a janela Scene foi desenhada neste quadro
 bool gGameFrame = false;
+editor::mesh_editor_panel::MeshEditorPanel* gMeshPanel = nullptr;   // dono: main (unique_ptr); Mesh Editor (escopo 3)
+bool gMeshFrame = false;                                            // a janela Mesh Editor tem Values neste quadro
+editor::sprite_editor_panel::SpriteEditorPanel* gSpritePanel = nullptr;   // dono: main (unique_ptr); Sprite Editor (escopo 7)
+bool gSpriteFrame = false;                                          // a janela Sprite Editor tem Values neste quadro
+editor::sprite_editor_panel::Values gSpriteValues;
+editor::mesh_editor_panel::Values gMeshValues;
 editor::dock_host::Host* gDock = nullptr;   // dono: main (unique_ptr); docking das janelas SpriteUI
 // Janela visivel: o host decide (aberta e aba ativa, ou flutuante). Sem host, vale a flag do Editor.
 bool dockShown(editor::dock_host::Kind k, bool open) { return gDock ? gDock->visible(editor::dock_host::idOf(k), open) : open; }
@@ -1428,7 +1502,7 @@ editor::sui::Box gGameRect;
 scene_panel::Values gSceneValues;   // montado no quadro, desenhado em drawViewPanels
 game_panel::Values gGameValues;
 
-void beginViewsFrame() { gSceneFrame = gGameFrame = false; }
+void beginViewsFrame() { gSceneFrame = gGameFrame = gMeshFrame = gSpriteFrame = false; }
 
 // Entidade <-> id de 64 bits (o painel so guarda o id).
 std::uint64_t packEntity(tool::Entity e) { return (static_cast<std::uint64_t>(e.index) << 32) | e.generation; }
@@ -1553,7 +1627,10 @@ void buildSceneValues(Editor& ed, const tool::Camera& cam, editor::sui::Box img,
   const vm::Projection proj = vm::Projection::make(cam, {img.x, img.y, img.w, img.h});
   vo::buildParticles(ed, cam, img, ed.selected, v.below);
   if (!ed.sceneGameMode) {
-    if (ed.showGridScene) vo::buildGrid(cam, proj, v.grid);
+    if (ed.showGridScene) {   // cena 2D: grade no plano XY; 3D: grade no chao (XZ)
+      if (ed.sceneView2D) vo::buildGrid2D(cam, proj, v.grid);
+      else vo::buildGrid(cam, proj, v.grid);
+    }
     if (ed.showCulled) vo::buildCulled(ed, proj, img, v.above);
     if (ed.showGizmos) {
       vo::buildSceneIcons(ed, proj, v.above);
@@ -1672,7 +1749,7 @@ void applySceneRequests(Editor& ed, const scene_panel::Requests& r) {
   if (w.alive(ed.selected)) {
     if (auto* t = w.get<ed_::Transform>(ed.selected)) {
       for (std::size_t i = 0; i < 3; ++i) {
-        if (r.pos) t->pos[i] = (*r.pos)[i];
+        if (r.pos && !(ed.sceneView2D && i == 2)) t->pos[i] = (*r.pos)[i];   // cena 2D: o gizmo nao mexe em Z (a profundidade fica)
         if (r.rot) t->rot[i] = (*r.rot)[i];
         if (r.scale) t->scale[i] = (*r.scale)[i];
       }
@@ -1909,6 +1986,282 @@ void drawGameSui(Editor& ed, SDL_Renderer* sdl, bool player) {
   gGameValues = std::move(v);
 }
 
+// Mesh Editor (plano 43, escopo 3): a malha do objeto selecionado isolada (so a subarvore dele entra na vista), vista pela
+// camera orbital do editor. A textura e renderizada a cada quadro com a janela aberta (sem cache: custo de uma vista extra).
+editor::sui::ViewImage updateMeshTexture(Editor& ed, SDL_Renderer* sdl, const tool::Camera& cam, int w, int h, int& tw, int& th) {
+  const bool soft = ed.apiActive == 0;
+  tw = w; th = h;
+  ed.fsrOutW = ed.fsrOutH = 0;
+  const tool::u8* raw = nullptr;
+  {
+    // Isolamento como na janela Node: o isolatedRoot volta ao valor anterior ao sair (mesmo com retorno antecipado).
+    struct IsoRestore { tool::Entity& root; tool::Entity prev; ~IsoRestore() { root = prev; } } iso{ed.isolatedRoot, ed.isolatedRoot};
+    ed.isolatedRoot = ed.selected;
+    raw = ed.renderView(cam, w, h, false, editor::Zone::SceneRender, nullptr);
+  }
+  if (!raw && !ed.lastGpuViewTex.isNull()) {
+    ed.meshTex.attachGpu(ed.lastGpuViewTex, ed.viewOutW, ed.viewOutH);
+    tw = ed.viewOutW; th = ed.viewOutH;
+  } else if (raw) {
+    const tool::u8* pixels = soft ? ed.finishView(ed.sceneUp, raw, ed.viewOutW, ed.viewOutH, w, h) : raw;
+    ed.meshTex.upload(sdl, pixels, tw, th);
+  }
+  return ed.meshTex.image(soft || ed.pixelFilter);
+}
+
+// Overlay da malha (escopo 3, fatia 2): vertices, arestas ou faces projetadas na imagem isolada e a selecao guardada por
+// modo. Elementos acima de kMeshOverlayMax desligam o overlay (o desenho de muitos marcadores pesa na UI).
+constexpr std::size_t kMeshOverlayMax = 20000;
+
+// Arestas unicas da malha, em cache por (ponteiro, revisao, quantidade de triangulos).
+const std::vector<std::pair<tool::u32, tool::u32>>& meshEdgesOf(Editor& ed, const tool::Mesh& m) {
+  const std::size_t tris = m.idx.size() / 3;
+  if (ed.meshEdgesOf != &m || ed.meshEdgesRev != m.revision || ed.meshEdgesTris != tris) {
+    ed.meshEdges = editor::mesh_editor_panel::uniqueEdges(m.idx);
+    ed.meshEdgesOf = &m;
+    ed.meshEdgesRev = m.revision;
+    ed.meshEdgesTris = tris;
+  }
+  return ed.meshEdges;
+}
+
+// Preenche v.px/pxB/ids/sel do modo atual. Os pontos sao mapeados pelo ajuste Conter da imagem dentro do corpo (body).
+void buildMeshOverlay(Editor& ed, tool::Entity sel, const tool::Camera& cam, int w, int h, const editor::sui::Box& body, editor::mesh_editor_panel::Values& v) {
+  using Pixel = editor::scene_view_model::Pixel;
+  if (ed.meshSelOwner != sel) {   // outro objeto: a selecao antiga nao vale mais
+    ed.meshSelOwner = sel;
+    for (auto& f : ed.meshSel) f.clear();
+  }
+  const ed_::MeshRenderer* mr = ed.scene.world().get<ed_::MeshRenderer>(sel);
+  const tool::Mesh* mesh = mr ? ed.meshOf(*mr) : nullptr;
+  if (!mesh) return;
+  const std::size_t verts = mesh->pos.size(), tris = mesh->idx.size() / 3;
+  if (verts > kMeshOverlayMax || tris > kMeshOverlayMax) { v.note = T("Overlay off: mesh has more than 20000 elements"); return; }
+  const int mode = std::clamp(v.mode, 0, 2);
+  const std::vector<std::pair<tool::u32, tool::u32>>* edges = mode == 1 ? &meshEdgesOf(ed, *mesh) : nullptr;
+  if (edges && edges->size() > kMeshOverlayMax) { v.note = T("Overlay off: mesh has more than 20000 elements"); return; }
+  const std::size_t total = mode == 0 ? verts : mode == 1 ? edges->size() : tris;
+
+  // Ajuste Conter: a imagem (texW x texH) fica centralizada no corpo, na escala que cabe.
+  const float s = std::min(body.w / v.texW, body.h / v.texH);
+  const float ox = body.x + (body.w - v.texW * s) * 0.5f, oy = body.y + (body.h - v.texH * s) * 0.5f;
+  const tool::Mat4 vp = cam.projection(static_cast<float>(w), static_cast<float>(h)) * tool::Mat4::lookAt(cam.eye, cam.target, cam.up);
+  const tool::Mat4 m = vp * ed.worldMat(sel);
+  auto toWin = [&](tool::Vec3 p, Pixel& out) {
+    const tool::Vec4 c = m.mul({p.x, p.y, p.z, 1.f});
+    if (c.w <= 0.f) return false;
+    out = {ox + (c.x / c.w * 0.5f + 0.5f) * v.texW * s, oy + (1.f - (c.y / c.w * 0.5f + 0.5f)) * v.texH * s};
+    return out.x >= body.x && out.x <= body.x + body.w && out.y >= body.y && out.y <= body.y + body.h;
+  };
+
+  auto& flags = ed.meshSel[static_cast<std::size_t>(mode)];
+  if (flags.size() != total) flags.resize(total, 0);
+  Pixel a{}, b{};
+  if (mode == 0) {
+    for (std::size_t i = 0; i < verts; ++i)
+      if (toWin(mesh->pos[i], a)) { v.px.push_back(a); v.ids.push_back(static_cast<std::uint32_t>(i)); }
+  } else if (mode == 1) {
+    for (std::size_t k = 0; k < edges->size(); ++k) {
+      const auto [ia, ib] = (*edges)[k];
+      if (toWin(mesh->pos[ia], a) && toWin(mesh->pos[ib], b)) { v.px.push_back(a); v.pxB.push_back(b); v.ids.push_back(static_cast<std::uint32_t>(k)); }
+    }
+  } else {
+    for (std::size_t t = 0; t < tris; ++t) {
+      const tool::Vec3 c = (mesh->pos[mesh->idx[t * 3]] + mesh->pos[mesh->idx[t * 3 + 1]] + mesh->pos[mesh->idx[t * 3 + 2]]) * (1.f / 3.f);
+      if (toWin(c, a)) { v.px.push_back(a); v.ids.push_back(static_cast<std::uint32_t>(t)); }
+    }
+  }
+  v.sel.resize(v.ids.size());
+  for (std::size_t i = 0; i < v.ids.size(); ++i) v.sel[i] = flags[v.ids[i]];
+}
+
+void drawMeshSui(Editor& ed, SDL_Renderer* sdl) {
+  int winW = 0, winH = 0;
+  SDL_GetWindowSize(editor::sui::UiWindowOf(sdl), &winW, &winH);
+  if (winW <= 0 || winH <= 0) return;
+  gMeshFrame = true;
+  const editor::sui::Box body = gMeshPanel->prepare(static_cast<float>(winW), static_cast<float>(winH));
+  editor::mesh_editor_panel::Values v;
+  v.shown = true;
+  v.mode = ed.meshMode;
+  const tool::Entity sel = ed.selected;
+  if (!ed.scene.world().alive(sel) || !ed.scene.world().has<ed_::MeshRenderer>(sel)) {
+    v.message = T("Select an object with a mesh to edit.");
+  } else if (body.w >= 1.f && body.h >= 1.f) {
+    // Camera orbital em volta da origem do objeto (yaw/pitch/distancia do editor).
+    const tool::Vec3 c = ed.worldPos(sel);
+    const float cp = std::cos(ed.meshPitch), sp = std::sin(ed.meshPitch), d = ed.meshDist;
+    tool::Camera cam;
+    cam.target = c;
+    cam.eye = {c.x + std::sin(ed.meshYaw) * cp * d, c.y + sp * d, c.z + std::cos(ed.meshYaw) * cp * d};
+    cam.up = {0.f, 1.f, 0.f};
+    cam.nearZ = 0.05f;
+    cam.farZ = 500.f;
+    int tw = 0, th = 0;
+    const int w = std::clamp(static_cast<int>(body.w), 64, 1920), h = std::clamp(static_cast<int>(body.h), 64, 1080);
+    v.image = updateMeshTexture(ed, sdl, cam, w, h, tw, th);
+    v.texW = static_cast<float>(tw);
+    v.texH = static_cast<float>(th);
+    v.hasMesh = static_cast<bool>(v.image);
+    if (v.hasMesh) buildMeshOverlay(ed, sel, cam, w, h, body, v);
+  }
+  gMeshValues = std::move(v);
+}
+
+// Pedidos do Mesh Editor: troca de modo, orbita, zoom, o X da moldura (fecha a janela e a flag) e a selecao por clique.
+// Clique sem Ctrl/Shift substitui a selecao; no vazio limpa; Ctrl/Shift alterna o elemento.
+void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r) {
+  if (r.setMode >= 0 && r.setMode < editor::mesh_editor_panel::kModeCount) ed.meshMode = r.setMode;
+  ed.meshYaw += r.orbitX * 0.01f;
+  ed.meshPitch = std::clamp(ed.meshPitch + r.orbitY * 0.01f, -1.5f, 1.5f);
+  ed.meshDist = std::clamp(ed.meshDist * std::pow(0.9f, r.zoom), 0.3f, 200.f);
+  if (r.select) {
+    auto& f = ed.meshSel[static_cast<std::size_t>(std::clamp(ed.meshMode, 0, 2))];
+    if (!r.selectAdd) std::fill(f.begin(), f.end(), std::uint8_t{0});
+    if (r.selectIndex >= 0 && static_cast<std::size_t>(r.selectIndex) < f.size()) {
+      auto& s = f[static_cast<std::size_t>(r.selectIndex)];
+      s = r.selectAdd ? static_cast<std::uint8_t>(s ^ 1) : std::uint8_t{1};
+    }
+  }
+  if (r.close) ed.showEditMesh = false;
+}
+
+void drawMeshWindow(Editor& ed, SDL_Renderer* sdl) {
+  if (gMeshPanel) drawMeshSui(ed, sdl);
+}
+
+// Desenha o Mesh Editor na passada do dock em que ele esta (acoplado ou flutuante); fora dela, nao toca no painel.
+void drawMeshPass(Editor& ed, SDL_Renderer* sdl, bool onThisPass) {
+  if (!gMeshPanel || !onThisPass) return;
+  const editor::mesh_editor_panel::Values none;
+  editor::mesh_editor_panel::Requests req;
+  if (!gMeshPanel->draw(sdl, gMeshFrame ? gMeshValues : none, req)) tool::logError(std::string("Mesh Editor SpriteUI render failed: ") + SDL_GetError());
+  applyMeshRequests(ed, req);
+}
+
+// Fatiamento por alfa do Sprite Editor (escopo 7, A3): regioes opacas da imagem do sprite. Limite de opacidade 128 e
+// area minima de 4 pixels (descarta pixel solto). Cache pelo caminho da imagem: so recalcula quando ela muda.
+constexpr std::uint8_t kSpriteAlphaThreshold = 128;
+constexpr int kSpriteMinRegion = 4;
+std::vector<editor::sprite_slicing::Rect> gSpriteRegions;
+std::string gSpriteRegionsPath;
+
+void refreshSpriteRegions(const tool::Texture& t, const char* path) {
+  if (gSpriteRegionsPath == path) return;
+  gSpriteRegions = editor::sprite_slicing::alphaSlices(t.rgba, static_cast<int>(t.w), static_cast<int>(t.h), kSpriteAlphaThreshold, kSpriteMinRegion);
+  gSpriteRegionsPath = path;
+}
+
+// Indice da regiao que e o frame atual do sprite (-1 se o frame e uma celula da grade ou nenhuma regiao bate).
+int frameRegionOf(const ed_::SpriteRenderer& sp, const tool::Texture& t) {
+  if (!sp.useUvRect || t.w == 0 || t.h == 0) return -1;
+  const float w = static_cast<float>(t.w), h = static_cast<float>(t.h);
+  for (std::size_t i = 0; i < gSpriteRegions.size(); ++i) {
+    const auto& r = gSpriteRegions[i];
+    const float eps = 1e-4f;
+    if (std::fabs(sp.uvRect[0] - r.x / w) < eps && std::fabs(sp.uvRect[1] - r.y / h) < eps &&
+        std::fabs(sp.uvRect[2] - (r.x + r.w) / w) < eps && std::fabs(sp.uvRect[3] - (r.y + r.h) / h) < eps)
+      return static_cast<int>(i);
+  }
+  return -1;
+}
+
+// Sprite Editor (plano 43, escopo 7): a imagem do sprite selecionado com a grade da folha. A imagem vem do cache de
+// imagens do projeto (o mesmo dos canvas); o painel devolve escolha de celula, pivo, botoes e o X.
+void drawSpriteSui(Editor& ed, SDL_Renderer* sdl) {
+  int winW = 0, winH = 0;
+  SDL_GetWindowSize(editor::sui::UiWindowOf(sdl), &winW, &winH);
+  if (winW <= 0 || winH <= 0) return;
+  gSpriteFrame = true;
+  gSpritePanel->prepare(static_cast<float>(winW), static_cast<float>(winH));
+  editor::sprite_editor_panel::Values v;
+  v.shown = true;
+  v.pivotMode = ed.spritePivotMode;
+  v.alphaMode = ed.spriteAlphaMode;
+  const tool::Entity sel = ed.selected;
+  const ed_::SpriteRenderer* sp = ed.scene.world().alive(sel) ? ed.scene.world().get<ed_::SpriteRenderer>(sel) : nullptr;
+  if (!sp) {
+    v.message = T("Select an object with a sprite to edit.");
+  } else {
+    v.cols = sp->sliceCols; v.rows = sp->sliceRows; v.frame = sp->sliceIndex;
+    v.pivotX = sp->pivot[0]; v.pivotY = sp->pivot[1];
+    editor::view_overlays::bindCanvasImageLoader();
+    SDL_Texture* tex = sp->texturePath()[0] ? editor::view::ImageCache::get().texture(sdl, sp->texturePath()) : nullptr;
+    if (tex) {
+      float tw = 0.f, th = 0.f;
+      SDL_GetTextureSize(tex, &tw, &th);
+      v.image = tex; v.texW = tw; v.texH = th; v.hasSprite = true;
+      if (v.alphaMode) {   // regioes opacas: os pixels vem do cache de texturas do projeto (mesma imagem do SDL)
+        if (const tool::Texture* px = ed.lib.texture(sp->texturePath())) {
+          refreshSpriteRegions(*px, sp->texturePath());
+          v.regions = &gSpriteRegions;
+          v.frameRegion = frameRegionOf(*sp, *px);
+        }
+      }
+    } else {
+      v.message = T("Sprite without image: choose an image in the Inspector.");
+    }
+  }
+  gSpriteValues = std::move(v);
+}
+
+// Pedidos do Sprite Editor: botoes (Pivo, colunas e linhas), celula escolhida, pivo novo e o X da moldura.
+// Qualquer mudanca no sprite refaz o MeshRenderer derivado (syncSpriteMesh).
+void applySpriteRequests(Editor& ed, const editor::sprite_editor_panel::Requests& r) {
+  using A = editor::sprite_editor_panel::Action;
+  if (r.action == A::TogglePivot) ed.spritePivotMode = !ed.spritePivotMode;
+  if (r.action == A::ToggleAlpha) ed.spriteAlphaMode = !ed.spriteAlphaMode;
+  if (r.close) ed.showSpriteEditor = false;
+  const tool::Entity sel = ed.selected;
+  auto& w = ed.scene.world();
+  ed_::SpriteRenderer* sp = w.alive(sel) ? w.get<ed_::SpriteRenderer>(sel) : nullptr;
+  if (!sp) return;
+  bool changed = false;
+  switch (r.action) {
+    case A::ColsMinus: case A::ColsPlus: {
+      sp->sliceCols = std::clamp(sp->sliceCols + (r.action == A::ColsPlus ? 1 : -1), 1, 64);
+      sp->useUvRect = false;   // mexer na grade volta ao modo de grade
+      changed = true;
+      break;
+    }
+    case A::RowsMinus: case A::RowsPlus: {
+      sp->sliceRows = std::clamp(sp->sliceRows + (r.action == A::RowsPlus ? 1 : -1), 1, 64);
+      sp->useUvRect = false;
+      changed = true;
+      break;
+    }
+    default: break;
+  }
+  if (changed) sp->sliceIndex = std::clamp(sp->sliceIndex, 0, sp->sliceCols * sp->sliceRows - 1);
+  if (r.pickFrame >= 0 && r.pickFrame < sp->sliceCols * sp->sliceRows) { sp->sliceIndex = r.pickFrame; sp->useUvRect = false; changed = true; }
+  // Clique numa regiao do modo Alfa: o frame vira o retangulo normalizado dela (0..1 da imagem).
+  if (r.pickRegion >= 0 && static_cast<std::size_t>(r.pickRegion) < gSpriteRegions.size()) {
+    if (const tool::Texture* px = ed.lib.texture(sp->texturePath())) {
+      const auto& reg = gSpriteRegions[static_cast<std::size_t>(r.pickRegion)];
+      const float fw = static_cast<float>(px->w), fh = static_cast<float>(px->h);
+      sp->useUvRect = true;
+      sp->uvRect[0] = reg.x / fw; sp->uvRect[1] = reg.y / fh;
+      sp->uvRect[2] = (reg.x + reg.w) / fw; sp->uvRect[3] = (reg.y + reg.h) / fh;
+      changed = true;
+    }
+  }
+  if (r.setPivot) { sp->pivot[0] = r.pivotX; sp->pivot[1] = r.pivotY; changed = true; }
+  if (changed) ed_::syncSpriteMesh(w, sel);
+}
+
+void drawSpriteWindow(Editor& ed, SDL_Renderer* sdl) {
+  if (gSpritePanel) drawSpriteSui(ed, sdl);
+}
+
+// Desenha o Sprite Editor na passada do dock em que ele esta; fora dela, nao toca no painel.
+void drawSpritePass(Editor& ed, SDL_Renderer* sdl, bool onThisPass) {
+  if (!gSpritePanel || !onThisPass) return;
+  const editor::sprite_editor_panel::Values none;
+  editor::sprite_editor_panel::Requests req;
+  if (!gSpritePanel->draw(sdl, gSpriteFrame ? gSpriteValues : none, req)) tool::logError(std::string("Sprite Editor SpriteUI render failed: ") + SDL_GetError());
+  applySpriteRequests(ed, req);
+}
+
 // Na build SpriteUI, a janela so existe com o painel (a fonte carregou). Sem fonte, nada e desenhado.
 void drawSceneWindow(Editor& ed, SDL_Renderer* sdl) {
   if (gScenePanel) drawSceneSui(ed, sdl);
@@ -1939,7 +2292,9 @@ void drawViewPanelsPass(Editor& ed, SDL_Renderer* sdl, bool drawGame, bool drawS
 bool forwardViewEvent(const SDL_Event& e, bool sceneShown, bool gameShown) {
   const bool sceneFrame = sceneShown && gScenePanel && gScenePanel->handleEvent(e);
   const bool gameFrame = gameShown && gGamePanel && gGamePanel->handleEvent(e);
-  return sceneFrame || gameFrame;
+  const bool meshFrame = gMeshPanel && gMeshPanel->visible() && gMeshPanel->handleEvent(e);
+  const bool spriteFrame = gSpritePanel && gSpritePanel->visible() && gSpritePanel->handleEvent(e);
+  return sceneFrame || gameFrame || meshFrame || spriteFrame;
 }
 
 
@@ -2084,6 +2439,7 @@ enum FormId : int {
     kTagRenameBase = 2000,                     // 2000 + indice da tag: Rename
     // Project (600)
     kProjEditor = 600,
+    kProjSpriteW = 610, kProjSpriteH,   // tamanho padrao da imagem nova do Sprite (Project > Sprite)
     // Lighting (700)
     kLitFrustum = 700, kLitOcclusion, kLitDrawDistance,
     kLitAerialFog, kLitAerialDensity, kLitAerialStart, kLitAerialHeight, kLitAerialFalloff, kLitAerialMax,
@@ -2273,7 +2629,7 @@ void addFsrRows(Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Toggle(kOptFsr4, T("Upscaling FSR 4"), r.fsr4, fsr4Ok));
     if (!fsr4Ok) {   // motivo: API nao suporta ou o texto de status da consulta real
         rows.push_back(Dim(ed.apiActive == 0 || !ed.gpuDev ? std::string(T("FSR 4 needs Vulkan or Direct3D 12."))
-                                                           : tool::fidelityfx::fsr4Status()));
+                                                           : ed.fsrSupport.status()));
     } else {
         rows.push_back(Dim(T("FSR 4 uses GPU EASU + RCAS sharpening now (temporal motion vectors arrive in a future update).")));
     }
@@ -2577,6 +2933,10 @@ void addProjectRows(Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Dim(T("Examples: code   |   notepad++.exe   |   C:\\Program Files\\Notepad++\\notepad++.exe. Run directly, never through a shell.")));
     rows.push_back(Head(T("Export")));
     rows.push_back(Dim(T("Fill in File > Editor info, then use File > Export game.")));
+    rows.push_back(Head(T("Sprite")));
+    rows.push_back(Slide(kProjSpriteW, T("New image width"), static_cast<float>(ed.projSettings.spriteNewW), 1.f, 8192.f, true));
+    rows.push_back(Slide(kProjSpriteH, T("New image height"), static_cast<float>(ed.projSettings.spriteNewH), 1.f, 8192.f, true));
+    rows.push_back(Dim(T("Default size of the image created by Sprite > Generate image (pixels).")));
 }
 
 // Aplica um pedido de linha (settings_form.hpp) no Editor: grava o valor do controle.
@@ -2690,6 +3050,14 @@ void applyFormRequest(Editor& ed, int id, float value, bool on, int index, const
             break;
         }
         // Project
+        case kProjSpriteW:
+            ed.projSettings.spriteNewW = std::clamp(static_cast<int>(value + 0.5f), 1, 8192);
+            ed.projSettings.save(ed.project);
+            break;
+        case kProjSpriteH:
+            ed.projSettings.spriteNewH = std::clamp(static_cast<int>(value + 0.5f), 1, 8192);
+            ed.projSettings.save(ed.project);
+            break;
         case kProjEditor:
             ed_::ser::copyStr(ed.projSettings.externalEditor, sizeof ed.projSettings.externalEditor, text);
             ed.projSettings.save(ed.project);
@@ -3027,6 +3395,7 @@ editor::mainmenu::MenuState menuStateOf(Editor& ed) {
   s.console = ed.showConsole;
   s.profiler = ed.showProfiler;
   s.editMesh = ed.showEditMesh;
+  s.spriteEditor = ed.showSpriteEditor;
   s.paintMesh = ed.showPaintMesh;
   s.scene = ed.showScene;
   s.game = ed.showGame;
@@ -3057,6 +3426,7 @@ bool toggleFromMenu(Editor& ed, editor::mainmenu::Command c) {
     case C::ToggleConsole: flag = &ed.showConsole; break;
     case C::ToggleProfiler: flag = &ed.showProfiler; break;
     case C::ToggleEditMesh: flag = &ed.showEditMesh; break;
+    case C::ToggleSpriteEditor: flag = &ed.showSpriteEditor; break;
     case C::TogglePaintMesh: flag = &ed.showPaintMesh; break;
     case C::ToggleScene: flag = &ed.showScene; break;
     case C::ToggleGame: flag = &ed.showGame; break;
@@ -3264,8 +3634,7 @@ SDL_Renderer* createEditorRenderer(SDL_Window* window, bool forceSoftware, bool 
   if (!window) return nullptr;
   // TOOL_UI_DRIVER tem prioridade ate sobre o modo headless (--frames usa software): serve para capturar a interface com o
   // driver real do SDL e compara-la com a UI desenhada pelo Diligent.
-  const char* forcedDriver = std::getenv("TOOL_UI_DRIVER");
-  if (forceSoftware && !(forcedDriver && *forcedDriver)) return SDL_CreateRenderer(window, "software");
+  if (forceSoftware && editor::devFlags().uiDriver.empty()) return SDL_CreateRenderer(window, "software");
 #if defined(_WIN32)
   static constexpr const char* kPreferred[] = {"direct3d11", "direct3d12", "opengl", "opengles2"};
 #else
@@ -3279,8 +3648,8 @@ SDL_Renderer* createEditorRenderer(SDL_Window* window, bool forceSoftware, bool 
   };
   // TOOL_UI_DRIVER=<driver do SDL> (direct3d11, direct3d12, vulkan, opengl...): testa a interface em outro driver
   // (medicao da disputa entre a API da interface e a da cena, docs/planos/38). Se falhar, segue a lista normal.
-  if (const char* forced = std::getenv("TOOL_UI_DRIVER"); forced && *forced) {
-    if (SDL_Renderer* renderer = accept(forced)) return renderer;
+  if (!editor::devFlags().uiDriver.empty()) {
+    if (SDL_Renderer* renderer = accept(editor::devFlags().uiDriver.c_str())) return renderer;
   }
   for (const char* driver : kPreferred) {
     if (SDL_Renderer* renderer = accept(driver)) return renderer;
@@ -3338,90 +3707,47 @@ int main(int argc, char** argv) {
 }
 
 static int runEditorMain(int argc, char** argv) {
-  int maxFrames = 0; int startApi = -1; bool startPlaying = false, selfTest = false, playerMode = false;
-  long long ecsCount = 0;   // --ecs N: benchmark de N esferas (ver abaixo)
-  long long voxelCount = 0; // --voxel N: benchmark de N chunks de terreno (16x16x16 blocos cada)
-  long long terrainPlanes = 0, terrainTris = 0; // --terrain P:T: benchmark de P planes ECS de montanhas continuas (~T tris)
-  long long cloudsCount = 0; // --clouds N: benchmark de N nuvens volumetricas de particulas
-  long long crowdCount = 0;  // --crowd N: benchmark de N proxies GPU-only Tier::CrowdMass no EntityManager
-  int forceAa = -1;          // --aa off|fxaa: forca modo de AA na execucao atual
-  int benchFrames = 300;    // --bench-frames N: quadros medidos apos aquecimento
-  int benchWarmup = 60;     // --bench-warmup N: quadros descartados entre o fim do nascimento e o inicio da medicao
-  bool benchNoOcclusion = false;   // --no-occlusion: desliga o occlusion culling da cena (comparacao A/B)
-  // --bench-dt S: cada quadro avanca S segundos de jogo, qualquer que seja o tempo real (reproduzivel; 1/60 = 0.016667).
-  // Sem ele o jogo usa o tempo real do quadro: num quadro headless de 1 ms a fisica so da um passo a cada ~16 quadros.
-  double benchDt = 0.0;
-  int mapSide = 0;          // --map N: mapa de N x N chunks de terreno, centrado na origem (ver Criar > Test map of chunks)
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--map") == 0) mapSide = std::atoi(argv[i + 1]);
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--frames") == 0) maxFrames = std::atoi(argv[i + 1]);
-  // --screenshot <arquivo.ppm> (com --frames N): grava o ultimo quadro, antes de apresentar. Headless, sem GPU.
-  std::string screenshotPath;
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--screenshot") == 0) screenshotPath = argv[i + 1];
+  bool startPlaying = false, selfTest = false, playerMode = false;
+  // Opcoes de linha de comando (bench_cli.hpp): leitura pura, sem efeitos colaterais.
+  const editor::bench_cli::Options bo = editor::bench_cli::parse(argc, argv);
+  int maxFrames = bo.maxFrames;
+  long long ecsCount = bo.ecsCount, voxelCount = bo.voxelCount, terrainPlanes = bo.terrainPlanes, terrainTris = bo.terrainTris;
+  long long cloudsCount = bo.cloudsCount, crowdCount = bo.crowdCount, instanceCount = bo.instanceCount;
+  bool ecsMover = bo.ecsMover, benchNoOcclusion = bo.benchNoOcclusion, benchOrbit = bo.benchOrbit, benchScene = bo.benchScene;
+  int forceAa = bo.forceAa, benchFrames = bo.benchFrames, benchWarmup = bo.benchWarmup, instanceShape = bo.instanceShape;
+  double benchDt = bo.benchDt;
+  int benchRenderW = bo.benchRenderW, benchRenderH = bo.benchRenderH, benchResizeN = bo.benchResizeN;
+  int mapSide = bo.mapSide;
+  std::string screenshotPath = bo.screenshotPath, projectArg = bo.projectArg;
+  int startApi = bo.startApi;   // --api: o editor pode trocar depois (ver applyStartApi)
+
   // --script <roteiro>: eventos de mouse por quadro (input_script.hpp). O tempo de cada quadro vai para o stderr.
   std::unique_ptr<editor::input_script::Player> scriptPlayer;
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--script") == 0) {
+  if (const char* v_ = argValue(argc, argv, "--script")) {
     scriptPlayer = std::make_unique<editor::input_script::Player>();
-    if (!scriptPlayer->load(argv[i + 1])) { std::fprintf(stderr, "script: nao abriu %s\n", argv[i + 1]); return 2; }
+    if (!scriptPlayer->load(v_)) { std::fprintf(stderr, "script: nao abriu %s\n", v_); return 2; }
   }
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--ecs") == 0) ecsCount = std::atoll(argv[i + 1]);
-  // --ecs-mover N: igual ao console "test ecs: N" (instancias SEM fisica que oscilam via MoverComp); mesma saida do --ecs.
-  bool ecsMover = false;
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--ecs-mover") == 0) { ecsCount = std::atoll(argv[i + 1]); ecsMover = true; }
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--voxel") == 0) voxelCount = std::atoll(argv[i + 1]);
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--terrain") == 0) {
-    long long tp = 0, tt = 0;
-    if (std::sscanf(argv[i + 1], "%lld:%lld", &tp, &tt) == 2 && tp > 0 && tt > 0) { terrainPlanes = tp; terrainTris = tt; }
-  }
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--clouds") == 0) cloudsCount = std::clamp<long long>(std::atoll(argv[i + 1]), 0, 100000);
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--crowd") == 0) crowdCount = std::clamp<long long>(std::atoll(argv[i + 1]), 0, 1000000);
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--aa") == 0) forceAa = std::strcmp(argv[i + 1], "fxaa") == 0 ? 1 : 0;
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--bench-frames") == 0) benchFrames = std::clamp(std::atoi(argv[i + 1]), 1, 10000);
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--bench-warmup") == 0) benchWarmup = std::clamp(std::atoi(argv[i + 1]), 0, 10000);
-  for (int i = 1; i < argc; ++i) if (std::strcmp(argv[i], "--no-occlusion") == 0) benchNoOcclusion = true;
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--bench-dt") == 0) benchDt = std::clamp(std::atof(argv[i + 1]), 0.0, 0.25);
-  // --instances N: cena de escala so para o RENDER (N entidades planas, sem fisica); --instance-mesh cube|sphere.
-  long long instanceCount = 0; int instanceShape = 0;
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--instances") == 0) instanceCount = std::clamp<long long>(std::atoll(argv[i + 1]), 0, 1000000);
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--instance-mesh") == 0) instanceShape = std::strcmp(argv[i + 1], "sphere") == 0 ? 1 : 0;
-  // --bench-render WxH: o benchmark headless chama renderView (Game) a cada quadro; sem isso nada e desenhado (sem paineis).
-  // Padrao 1280x720 com --instances; opt-in com --ecs. --bench-camera orbit: o olho gira 0,5 grau por quadro.
-  int benchRenderW = 0, benchRenderH = 0; bool benchOrbit = false;
-  if (instanceCount > 0 || terrainPlanes > 0 || cloudsCount > 0 || crowdCount > 0) { benchRenderW = 1280; benchRenderH = 720; }
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--bench-render") == 0) {
-    int rw = 0, rh = 0;
-    if (std::sscanf(argv[i + 1], "%dx%d", &rw, &rh) == 2 && rw >= 32 && rh >= 18) { benchRenderW = std::min(rw, 7680); benchRenderH = std::min(rh, 4320); }
-    else std::fprintf(stderr, "--bench-render: use WxH (ex.: 1280x720)\n");
-  }
-  // --bench-resize N: so de teste. Varia o tamanho renderizado a cada quadro (N tamanhos distintos, como arrastar a borda de um painel)
-  // para medir o custo de recriar os alvos da GPU a cada resize.
-  int benchResizeN = 0;
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--bench-resize") == 0) benchResizeN = std::clamp(std::atoi(argv[i + 1]), 0, 100000);
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--bench-camera") == 0) benchOrbit = std::strcmp(argv[i + 1], "orbit") == 0;
-  const bool headless = maxFrames > 0 || ecsCount > 0 || voxelCount > 0 || instanceCount > 0 || terrainPlanes > 0 || cloudsCount > 0 || crowdCount > 0;   // sem dialogo de projeto, sem gravar cena/configuracoes
-  std::string projectArg;   // --project <pasta>: abre esse projeto direto, sem a janela de inicio
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--project") == 0) projectArg = argv[i + 1];
+  const bool headless = maxFrames > 0 || ecsCount > 0 || voxelCount > 0 || instanceCount > 0 || terrainPlanes > 0 || cloudsCount > 0 || crowdCount > 0 || benchScene;   // sem dialogo de projeto, sem gravar cena/configuracoes
   if ((ecsCount > 0 || voxelCount > 0 || mapSide > 0 || instanceCount > 0 || terrainPlanes > 0 || cloudsCount > 0 || crowdCount > 0) && projectArg.empty()) { std::fprintf(stderr, "--ecs/--voxel/--instances/--terrain/--clouds/--crowd precisam de --project <pasta de teste> (nao grava o projeto)\n"); return 1; }
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--api") == 0) startApi = std::strcmp(argv[i + 1], "vulkan") == 0 ? 1 : std::strcmp(argv[i + 1], "opengl") == 0 ? 2 : std::strcmp(argv[i + 1], "d3d12") == 0 ? 3 : std::strcmp(argv[i + 1], "d3d11") == 0 ? 4 : 0;
   for (int i = 1; i < argc; ++i) { if (std::strcmp(argv[i], "--test-map") == 0) ed_::openTestMap(); }   // --test-map: captura de tela
   for (int i = 1; i < argc; ++i) { if (std::strcmp(argv[i], "--play") == 0) startPlaying = true; if (std::strcmp(argv[i], "--selftest") == 0) selfTest = true; if (std::strcmp(argv[i], "--player") == 0) playerMode = true; }
   bool openScriptAtStart = false;   // --edit-script: abre a janela de script do objeto selecionado (capturas)
-  for (int i = 1; i < argc; ++i) if (std::strcmp(argv[i], "--edit-script") == 0) openScriptAtStart = true;
+  if (hasFlag(argc, argv, "--edit-script")) openScriptAtStart = true;
   std::string startLang, startTheme, startScene, focusWin, selectName; int startTab = -1; bool showInputMapAtStart = false; bool showExportAtStart = false; std::string narrativeFile;
-  for (int i = 1; i + 1 < argc; ++i) {
-    if (std::strcmp(argv[i], "--lang") == 0) startLang = argv[i + 1];
-    if (std::strcmp(argv[i], "--theme") == 0) startTheme = argv[i + 1];
-    if (std::strcmp(argv[i], "--palette") == 0) editor::palette::activeIndex() = static_cast<std::size_t>(std::atoi(argv[i + 1]));   // captura: paleta de Appearance pelo indice
-    if (std::strcmp(argv[i], "--tab") == 0) startTab = std::atoi(argv[i + 1]);
-    if (std::strcmp(argv[i], "--scene") == 0) startScene = argv[i + 1];
-    if (std::strcmp(argv[i], "--focus") == 0) focusWin = argv[i + 1];   // para capturas de tela: traz uma janela (hier, game, assets...) para frente
-    if (std::strcmp(argv[i], "--select") == 0) selectName = argv[i + 1]; // seleciona um objeto pelo nome
-    if (std::strcmp(argv[i], "--help-topic") == 0) editor::openHelp(argv[i + 1]); // capturas de tela: abre a janela Help neste topico
-    if (std::strcmp(argv[i], "--show-inputmap") == 0) showInputMapAtStart = true;
-    if (std::strcmp(argv[i], "--show-export") == 0) showExportAtStart = true;   // captura: abre Export game
-    if (std::strcmp(argv[i], "--narrative") == 0) narrativeFile = argv[i + 1];   // abre um grafo no Narrative Controller (capturas de tela)
-  }
-  if (selfTest && !std::getenv("SDL_VIDEODRIVER")) SDL_setenv_unsafe("SDL_VIDEODRIVER", "dummy", 1);
-  if (maxFrames > 0 && startApi != 2 && !std::getenv("SDL_VIDEODRIVER")) SDL_setenv_unsafe("SDL_VIDEODRIVER", "dummy", 1);
+  if (const char* v_ = argValue(argc, argv, "--lang")) startLang = v_;
+  if (const char* v_ = argValue(argc, argv, "--theme")) startTheme = v_;
+  if (const char* v_ = argValue(argc, argv, "--palette")) editor::palette::activeIndex() = static_cast<std::size_t>(std::atoi(v_));   // captura: paleta de Appearance pelo indice
+  if (const char* v_ = argValue(argc, argv, "--tab")) startTab = std::atoi(v_);
+  if (const char* v_ = argValue(argc, argv, "--scene")) startScene = v_;
+  if (const char* v_ = argValue(argc, argv, "--focus")) focusWin = v_;   // para capturas de tela: traz uma janela (hier, game, assets...) para frente
+  if (const char* v_ = argValue(argc, argv, "--select")) selectName = v_; // seleciona um objeto pelo nome
+  if (const char* v_ = argValue(argc, argv, "--help-topic")) editor::openHelp(v_); // capturas de tela: abre a janela Help neste topico
+  if (const char* v_ = argValue(argc, argv, "--show-inputmap")) showInputMapAtStart = true;
+  if (const char* v_ = argValue(argc, argv, "--show-export")) showExportAtStart = true;   // captura: abre Export game
+  if (const char* v_ = argValue(argc, argv, "--narrative")) narrativeFile = v_;   // abre um grafo no Narrative Controller (capturas de tela)
+  // Sem janela (autoteste ou medicao com quadros fixos): driver de video "dummy", se o usuario nao escolheu outro.
+  const bool noWindow = selfTest || (maxFrames > 0 && startApi != 2);
+  if (noWindow && !std::getenv("SDL_VIDEODRIVER")) SDL_setenv_unsafe("SDL_VIDEODRIVER", "dummy", 1);
 
   if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) { std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
   enterProjectRoot();
@@ -3430,8 +3756,8 @@ static int runEditorMain(int argc, char** argv) {
   // UI no Diligent (docs/planos/38, etapa 3): opt-in por enquanto (TOOL_UI_GPU=1 ou --ui-gpu). Precisa de janela real (HWND) e
   // vale so com uma API de GPU ativa; com a CPU (apiActive == 0), falha da GPU ou driver de video "dummy", o caminho SDL de sempre.
   bool uiGpuWanted = false;
-  if (const char* e = std::getenv("TOOL_UI_GPU"); e && e[0] == '1') uiGpuWanted = true;
-  for (int i = 1; i < argc; ++i) if (std::strcmp(argv[i], "--ui-gpu") == 0) uiGpuWanted = true;
+  if (editor::devFlags().uiGpu) uiGpuWanted = true;
+  if (hasFlag(argc, argv, "--ui-gpu")) uiGpuWanted = true;
 #if !defined(_WIN32)
   uiGpuWanted = false;   // por enquanto so Windows (swapchain pelo HWND)
 #endif
@@ -3496,11 +3822,11 @@ static int runEditorMain(int argc, char** argv) {
     return false;
   };
   // --no-gpu-cull: desliga o culling de frustum por compute (so para comparar A/B no bench; o caminho CPU volta a valer).
-  for (int i = 1; i < argc; ++i) if (std::strcmp(argv[i], "--no-gpu-cull") == 0) ed.gpuCullEnabled = false;
-  for (int i = 1; i < argc; ++i) if (std::strcmp(argv[i], "--gpu-cull-drop-cpu-frustum") == 0) ed.gpuCullKeepCpuFrustum = false;
+  if (hasFlag(argc, argv, "--no-gpu-cull")) ed.gpuCullEnabled = false;
+  if (hasFlag(argc, argv, "--gpu-cull-drop-cpu-frustum")) ed.gpuCullKeepCpuFrustum = false;
   // --gpu-motion (experimento, docs/planos/31): cena opaca persistente na GPU; movimento dos MoverComp calculado no compute; draw indireto.
   // Exige Vulkan/D3D12. Sem a flag o caminho de sempre. Para comparar imagem/tempo use TOOL_MOVER_NOSHADOW=1 nos dois lados.
-  for (int i = 1; i < argc; ++i) if (std::strcmp(argv[i], "--gpu-motion") == 0) ed.gpuMotion = true;
+  if (hasFlag(argc, argv, "--gpu-motion")) ed.gpuMotion = true;
   editor::I18n::get().scan("assets/lang");
   editor::I18n::get().select(editor::kDefaultLanguage);   // ingles sem configuracao salva
   ed.theme.scan("assets/themes");
@@ -3597,8 +3923,8 @@ static int runEditorMain(int argc, char** argv) {
   // e imprime media, p50, p95 e maximo. Sai sozinho ao fim de benchFrames quadros medidos.
   if (benchNoOcclusion) ed.sceneInfo.render.occlusionCull = false;   // so nesta execucao (headless nao grava a cena)
   // --occlusion-mode gpu|cpu|off: modo de oclusao so nesta execucao (comparacao A/B; docs/planos/34_OCLUSAO_GPU.md).
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--occlusion-mode") == 0) {
-    const char* m = argv[i + 1];
+  if (const char* v_ = argValue(argc, argv, "--occlusion-mode")) {
+    const char* m = v_;
     ed.sceneInfo.render.occlusionMode = (std::strcmp(m, "cpu") == 0 || std::strcmp(m, "off") == 0) ? m : "gpu";
   }
   if (forceAa >= 0) ed.aaMode = forceAa;
@@ -3612,8 +3938,8 @@ static int runEditorMain(int argc, char** argv) {
   // --fx-bench N: um emissor de particulas v2 (preset de fumaca, N particulas vivas e paradas em numero, vida longa) no centro da cena.
   // --fx-norender: simula mas NAO entrega os quads ao renderer (mede o custo do passe de particulas: compare com e sem).
   long long fxBench = 0;
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], "--fx-bench") == 0) fxBench = std::clamp<long long>(std::atoll(argv[i + 1]), 0, 1000000);
-  for (int i = 1; i < argc; ++i) if (std::strcmp(argv[i], "--fx-norender") == 0) ed.fxRender = false;
+  if (const char* v_ = argValue(argc, argv, "--fx-bench")) fxBench = std::clamp<long long>(std::atoll(v_), 0, 1000000);
+  if (hasFlag(argc, argv, "--fx-norender")) ed.fxRender = false;
   if (fxBench > 0) {
     tool::Entity fe = ed.make("FxBench");
     ed_::ParticleFxComp& pf = ed.scene.world().add<ed_::ParticleFxComp>(fe);
@@ -3633,7 +3959,7 @@ static int runEditorMain(int argc, char** argv) {
   bool quit = false;
   int frame = 0, layoutFocus = 0;
   const Uint64 t0 = SDL_GetTicks();
-  const bool bench = ecsCount > 0 || voxelCount > 0 || instanceCount > 0 || terrainPlanes > 0 || cloudsCount > 0 || crowdCount > 0;
+  const bool bench = ecsCount > 0 || voxelCount > 0 || instanceCount > 0 || terrainPlanes > 0 || cloudsCount > 0 || crowdCount > 0 || benchScene;
   int benchRenderFrame = 0;   // indice do quadro renderizado (da a posicao da camera em --bench-camera orbit)
   // Escala da distancia da camera: acompanha o lado da grade (1 = ~100 mil instancias); --ecs usa a area das esferas.
   const long long scaleRef = instanceCount > 0 ? instanceCount : crowdCount;
@@ -3648,15 +3974,11 @@ static int runEditorMain(int argc, char** argv) {
   // Estado fisico no primeiro e no ultimo quadro medido QUE DEU PASSO (quadro sem passo zera os contadores).
   Newtoon::PhysicsWorld::Stats benchPhysStart{}, benchPhysEnd{};
   bool benchPhysHaveStart = false;
-  struct BenchPhysSum {
-    double integrate = 0, prepare = 0, broad = 0, narrow = 0, solver = 0, ccd = 0, finish = 0;
-    double steps = 0, awake = 0, pairs = 0, contacts = 0;
-    int stepLimitFrames = 0;
-  } benchPhys;
+  BenchPhysSum benchPhys;
   // TOOL_BENCH_CSV=<arquivo>: grava cada quadro medido (ms total e de cada zona) para achar a origem dos picos.
   std::FILE* benchCsv = nullptr;
-  if (const char* csvPath = std::getenv("TOOL_BENCH_CSV")) {
-    benchCsv = std::fopen(csvPath, "w");
+  if (!editor::devFlags().benchCsv.empty()) {
+    benchCsv = std::fopen(editor::devFlags().benchCsv.c_str(), "w");
     if (benchCsv) { std::fprintf(benchCsv, "frame,total_ms"); for (int z = 0; z < static_cast<int>(editor::Zone::Count); ++z) std::fprintf(benchCsv, ",z%d", z); std::fprintf(benchCsv, ",phys_steps,phys_awake,phys_pairs,phys_contacts,phys_colors\n"); }
   }
   bool benchArmed = false;
@@ -3765,6 +4087,12 @@ static int runEditorMain(int argc, char** argv) {
   if (fontReady) gamePanel = std::make_unique<editor::game_view_panel::GamePanel>(uiText, uiRenderer);
   gScenePanel = scenePanel.get();
   gGamePanel = gamePanel.get();
+  std::unique_ptr<editor::mesh_editor_panel::MeshEditorPanel> meshPanel;
+  if (fontReady) meshPanel = std::make_unique<editor::mesh_editor_panel::MeshEditorPanel>(uiText, uiRenderer);
+  gMeshPanel = meshPanel.get();
+  std::unique_ptr<editor::sprite_editor_panel::SpriteEditorPanel> spritePanel;
+  if (fontReady) spritePanel = std::make_unique<editor::sprite_editor_panel::SpriteEditorPanel>(uiText, uiRenderer);
+  gSpritePanel = spritePanel.get();
   std::unique_ptr<editor::dock_host::Host> dockOwner;   // antes do laço: destruido antes dos paineis
   if (uiReady) {   // docking: as janelas SpriteUI acopláveis; o host decide area, aba e encaixe
     using editor::dock_host::Kind;
@@ -3773,6 +4101,8 @@ static int runEditorMain(int argc, char** argv) {
     addDockWindow(*dockOwner, Kind::Hierarchy, [] { return std::string(T("Hierarchy")); }, [&ed]() -> bool& { return ed.showHierarchy; }, [&] { return hierPanel.get(); });
     addDockWindow(*dockOwner, Kind::Scene, [] { return std::string(T("Scene")); }, [&ed]() -> bool& { return ed.showScene; }, [&] { return scenePanel.get(); });
     addDockWindow(*dockOwner, Kind::Game, [] { return std::string(T("Game")); }, [&ed]() -> bool& { return ed.showGame; }, [&] { return gamePanel.get(); });
+    addDockWindow(*dockOwner, Kind::MeshEditor, [] { return std::string(T("Mesh Editor")); }, [&ed]() -> bool& { return ed.showEditMesh; }, [&] { return meshPanel.get(); });
+    addDockWindow(*dockOwner, Kind::SpriteEditor, [] { return std::string(T("Sprite Editor")); }, [&ed]() -> bool& { return ed.showSpriteEditor; }, [&] { return spritePanel.get(); });
     addDockWindow(*dockOwner, Kind::Scenes, [] { return std::string(T("Scenes")); }, [&ed]() -> bool& { return ed.showScenes; }, [&] { return scenesPanel ? &scenesPanel->view() : nullptr; });
     addDockWindow(*dockOwner, Kind::Assets, [] { return std::string(T("Assets")); }, [&ed]() -> bool& { return ed.showAssets; }, [&] { return assetsPanel ? &assetsPanel->view() : nullptr; });
     addDockWindow(*dockOwner, Kind::Console, [] { return std::string(T("Console")); }, [&ed]() -> bool& { return ed.showConsole; }, [&] { return consolePanel.get(); });
@@ -4095,6 +4425,8 @@ static int runEditorMain(int argc, char** argv) {
       ed.resetLayout = false;
       if (dockShown(editor::dock_host::Kind::Scene, ed.showScene)) drawSceneWindow(ed, renderer);
       if (dockShown(editor::dock_host::Kind::Game, ed.showGame)) drawGameWindow(ed, renderer, false);
+      if (dockShown(editor::dock_host::Kind::MeshEditor, ed.showEditMesh)) drawMeshWindow(ed, renderer);
+      if (dockShown(editor::dock_host::Kind::SpriteEditor, ed.showSpriteEditor)) drawSpriteWindow(ed, renderer);
     }
     if (bench && benchRenderW > 0) {   // sem paineis ninguem pede a imagem: o benchmark renderiza uma vista Game por quadro
       const tool::Camera bc = editor::benchCamera(benchCamK, benchRenderFrame++, benchOrbit);
@@ -4102,14 +4434,15 @@ static int runEditorMain(int argc, char** argv) {
       if (benchResizeN > 0) { const int k = (benchRenderFrame - 1) % benchResizeN; bw = std::max(32, benchRenderW - k * 3); bh = std::max(18, benchRenderH - k * 2); }
       const tool::u8* gameImg = ed.renderView(bc, bw, bh, false, editor::Zone::GameRender, &ed.sceneInfo.render.post);
       // TOOL_BENCH_SYNC=1: espera a GPU acabar o quadro (leitura sincrona de um buffer pequeno) para o tempo incluir a GPU, nao so a CPU.
-      static const bool benchSyncGpu = std::getenv("TOOL_BENCH_SYNC") != nullptr;
+      const bool benchSyncGpu = editor::devFlags().benchSync;
       if (benchSyncGpu && ed.apiActive != 0) ed.gpu.benchSync();
       // TOOL_BENCH_IMGHASH=1: hash FNV-1a de cada imagem (Game e, com TOOL_BENCH_SCENEVIEW=1, tambem Scene com camera diferente)
       // acumulado nos quadros medidos, para provar "mesma imagem" entre variantes. Fora da medicao de tempo normal.
-      static const bool imgHash = std::getenv("TOOL_BENCH_IMGHASH") != nullptr, sceneToo = std::getenv("TOOL_BENCH_SCENEVIEW") != nullptr;
+      const bool imgHash = editor::devFlags().benchImgHash, sceneToo = editor::devFlags().benchSceneView;
       // (a ordem importa: imgDump e dumpPpm vem logo abaixo, antes do uso)
       // TOOL_BENCH_IMGDUMP=<prefixo>: grava o ULTIMO quadro medido (Game e Scene) em <prefixo>_game.ppm / _scene.ppm para comparar pixels (cmp).
-      static const char* imgDump = std::getenv("TOOL_BENCH_IMGDUMP");
+      const std::string imgDumpPrefix = editor::devFlags().benchImgDump;   // vazio = sem gravacao
+      const char* imgDump = imgDumpPrefix.empty() ? nullptr : imgDumpPrefix.c_str();
       auto dumpPpm = [&](const std::string& path, const tool::u8* img) {
         if (FILE* f = std::fopen(path.c_str(), "wb")) {
           std::fprintf(f, "P6\n%d %d\n255\n", bw, bh);
@@ -4160,6 +4493,8 @@ static int runEditorMain(int argc, char** argv) {
     auto onPass = [&](editor::dock_host::Kind k) { return (gDock && gDock->floating(editor::dock_host::idOf(k))) == floatPass; };
     drawViewPanelsPass(ed, renderer, playerMode ? !floatPass : onPass(editor::dock_host::Kind::Game),
                        !playerMode && onPass(editor::dock_host::Kind::Scene));
+    drawMeshPass(ed, renderer, onPass(editor::dock_host::Kind::MeshEditor));
+    drawSpritePass(ed, renderer, onPass(editor::dock_host::Kind::SpriteEditor));
     if (profPanel && onPass(editor::dock_host::Kind::Profiler)) {   // Profiler: moldura SpriteUI com o botao Exportar
       if (profPanel->consumeExportRequest()) profPanel->beginExport(nowSec);
       const bool profilerVisible = dockShown(editor::dock_host::Kind::Profiler, ed.showProfiler);
@@ -4470,6 +4805,9 @@ static int runEditorMain(int argc, char** argv) {
       if (!tipLayer->draw(renderer, static_cast<float>(tw), static_cast<float>(th), sceneTip)) tool::logError(std::string("Tooltip render failed: ") + SDL_GetError());
     }
     if (gDock && !playerMode) gDock->overlayDrag(renderer);   // guias de encaixe/arraste e destaque de bordas: por cima de tudo
+    if (inspPanel && !playerMode) {   // listas suspensas e seletor de cor do Inspector: acima de todas as janelas
+      if (!inspPanel->drawPopups(renderer)) tool::logError(std::string("Inspector popup render failed: ") + SDL_GetError());
+    }
     if (gModal && gModal->isOpen()) {   // popup modal de confirmacao / nova cena: camada mais alta do editor
       int mw = 0, mh = 0;
       SDL_GetWindowSize(window, &mw, &mh);
@@ -4546,6 +4884,7 @@ static int runEditorMain(int argc, char** argv) {
       if (armed) benchArmed = true;
       if ((voxelCount > 0 || terrainPlanes > 0 || cloudsCount > 0) && frame == 10) benchArmed = true;   // cenas diretas: mede a partir do 10o quadro
       if (instanceCount > 0 || crowdCount > 0) benchArmed = true;               // instancias/crowd criadas antes do laco: o aquecimento comeca ja
+      if (benchScene && frame == 1) benchArmed = true;                          // --bench-scene: a cena ja esta montada, o aquecimento comeca no 1o quadro
       if (armed) {   // nascimento em andamento: conta quadros e tempo (fora da janela medida)
         if (benchSpawnFrames == 0) benchSpawnStartNs = frameStart;
         ++benchSpawnFrames; benchSpawnEndNs = SDL_GetTicksNS();
@@ -4570,110 +4909,24 @@ static int runEditorMain(int argc, char** argv) {
           std::fprintf(benchCsv, ",%d,%d,%d,%d,%d\n", ps.steps, ps.awake, ps.pairs, ps.contacts, ps.colorsUsed);
         }
         if (benchMs.size() >= static_cast<size_t>(benchFrames)) {
-          std::vector<double> s = benchMs; std::sort(s.begin(), s.end());
           if (benchCsv) { std::fclose(benchCsv); benchCsv = nullptr; }
-          double sum = 0; for (double v : s) sum += v;
-          const double nf = static_cast<double>(s.size());
-          const double meanMs = sum / nf;
-          double varSum = 0;
-          const double p50 = s[s.size() / 2];
-          size_t spikes2x = 0, over16ms = 0;
-          for (double v : s) {
-            const double d = v - meanMs;
-            varSum += d * d;
-            if (v > p50 * 2.0) ++spikes2x;
-            if (v > 16.667) ++over16ms;
-          }
-          const double jitterStdMs = std::sqrt(varSum / nf);
-          const double p99 = s[std::min(s.size() - 1, s.size() * 99 / 100)];
-          const std::string benchWhat = ecsCount > 0 ? std::to_string(ecsCount) + " spheres"
-                                      : instanceCount > 0 ? std::to_string(instancesMade) + " instances"
-                                      : crowdCount > 0 ? std::to_string(crowdCount) + " crowd proxies"
-                                      : terrainPlanes > 0 ? (std::to_string(terrainPlanes) + " terrain tiles (" + std::to_string(terrainTris) + " tris)")
-                                      : cloudsCount > 0 ? (std::to_string(cloudsCount) + " volumetric clouds")
-                                      : std::to_string(voxelCount) + " voxel chunks";
-          std::printf("ECS bench: %s, %zu bodies, %zu frames\n", benchWhat.c_str(), ed.play.ents.size(), s.size());
-          if (benchRenderW > 0) std::printf("ECS bench: render %dx%d (Game view each frame), camera %s, aa %s, api %s\n", benchRenderW, benchRenderH, benchOrbit ? "orbit" : "fixed", ed.aaMode == 1 ? "fxaa" : "off", ed.apiStatus.c_str());
-          else std::printf("ECS bench: render off (headless without panels draws nothing; use --bench-render WxH)\n");
-          std::printf("ECS bench: spawn %d frames, %.0f ms; warm-up %d frames; occlusion %s; game dt %s\n", benchSpawnFrames,
-                      static_cast<double>(benchSpawnEndNs - benchSpawnStartNs) / 1e6, benchWarmup, ed.occlusionModeUsed,
-                      benchDt > 0.0 ? (std::to_string(benchDt) + " s fixed").c_str() : "real time");
-          std::printf("ECS bench: avg %.2f ms (%.1f fps), p50 %.2f ms, p95 %.2f ms, p99 %.2f ms (1%% low %.1f fps), max %.2f ms\n", meanMs, 1000.0 * nf / sum,
-                      p50, s[s.size() * 95 / 100], p99, p99 > 0 ? 1000.0 / p99 : 0.0, s.back());
-          std::printf("ECS bench: stability: jitter stddev %.2f ms, p99/p50 %.2fx, spikes (>2x p50) %zu, frames >16.67ms %zu/%zu\n",
-                      jitterStdMs, p50 > 0.0 ? p99 / p50 : 1.0, spikes2x, over16ms, s.size());
-          std::printf("ECS bench: zones, avg ms (indented zones are inside the zone above them; do not add them up)\n");
-          for (int z = 0; z < static_cast<int>(editor::Zone::Count); ++z) std::printf("ECS bench:   %-40s %7.2f ms\n", editor::zoneName(static_cast<editor::Zone>(z)), benchZoneMs[static_cast<size_t>(z)] / nf);
-          // Fisica: fases (ms por quadro, somando os passos) e estado no inicio/fim da janela. Contadores somam os passos do quadro.
-          std::printf("ECS bench: physics phases, avg ms/frame: integrate %.2f, prepare %.2f, broadphase %.2f, narrowphase %.2f, solver %.2f, ccd %.2f, finish %.2f\n",
-                      benchPhys.integrate / nf, benchPhys.prepare / nf, benchPhys.broad / nf, benchPhys.narrow / nf, benchPhys.solver / nf, benchPhys.ccd / nf, benchPhys.finish / nf);
-          const double ns = benchPhys.steps > 0 ? benchPhys.steps : 1.0;
-          const double physMs = benchPhys.integrate + benchPhys.prepare + benchPhys.broad + benchPhys.narrow + benchPhys.solver + benchPhys.ccd + benchPhys.finish;
-          std::printf("ECS bench: physics steps: %.0f in %zu frames (%.2f per frame), %.2f ms per step; frames over the step limit %d\n",
-                      benchPhys.steps, s.size(), benchPhys.steps / nf, physMs / ns, benchPhys.stepLimitFrames);
-          std::printf("ECS bench: physics per step, avg: awake %.0f, pairs %.0f, contacts %.0f\n",
-                      benchPhys.awake / ns, benchPhys.pairs / ns, benchPhys.contacts / ns);
-          const auto& pe = benchPhysEnd;
-          std::printf("ECS bench: physics start -> end: steps %d -> %d, awake %d -> %d, pairs %d -> %d, contacts %d -> %d, colors %d -> %d, largest bucket %d -> %d\n",
-                      benchPhysStart.steps, pe.steps, benchPhysStart.awake, pe.awake, benchPhysStart.pairs, pe.pairs, benchPhysStart.contacts, pe.contacts,
-                      benchPhysStart.colorsUsed, pe.colorsUsed, benchPhysStart.largestColorBucket, pe.largestColorBucket);
-          std::printf("ECS bench:   last frame: %llu draws, %llu triangles, %llu culled\n", static_cast<unsigned long long>(ed.prof.last.draws), static_cast<unsigned long long>(ed.prof.last.tris), static_cast<unsigned long long>(ed.prof.last.culled));
-          if (fxBench > 0) { size_t fxAlive = 0; for (auto& [k, rt] : ed.fxRt) if (rt.sys) fxAlive += rt.sys->alive();
-            std::printf("ECS bench:   particles v2: %zu alive, %llu quads submitted last view, render %s, pass available %s, drawn on GPU last frame %u\n", fxAlive,
-                        static_cast<unsigned long long>(ed.fxQuadsLast), ed.fxRender ? "on" : "off", ed.gpu.particlesAvailable() ? "yes" : "no", ed.gpu.particlesDrawn()); }
-          // Zonas de tempo de GPU (so com TOOL_GPU_TIMERS=1): media por zona sobre os quadros medidos. Nao imprime nada se desligado.
-          if (!benchGpuZones.empty()) {
-            std::printf("ECS bench: GPU zones, avg ms (occ_depth + hiz + occlusion = oclusao GPU; cull = frustum)\n");
-            for (const auto& z : benchGpuZones) std::printf("ECS bench:   gpu %-14s %7.3f ms\n", z.first.c_str(), z.second.first / std::max(1, z.second.second));
-          }
-          std::printf("ECS bench:   occlusion mode %s (requested %s), GPU occlusion ran last frame: %s\n", ed.occlusionModeUsed, ed.sceneInfo.render.occlusionMode.c_str(), ed.gpu.gpuOcclusionUsedLastFrame() ? "yes" : "no");
-          // Culling GPU: instancias visiveis segundo a GPU (readback sincrono, so aqui) x visiveis pelo frustum da CPU do renderer.
-          { tool::u32 gpuVis = 0;
-            if (ed.gpu.gpuCullUsedLastFrame() && ed.gpu.readGpuVisibleCount(gpuVis))
-              std::printf("ECS bench:   GPU frustum culling: ON, visible on GPU %u, visible by CPU frustum (same list) %u, editor frustum on GPU %s\n", gpuVis, ed.gpu.cpuVisibleOpaque(), ed.gpuFrustumActive ? "yes" : "no");
-            else
-              std::printf("ECS bench:   GPU frustum culling: OFF (CPU path)\n"); }
-          // Memoria ao fim da medicao: working set e memoria PRIVADA (pico do processo), mais o tamanho dos componentes.
-          std::printf("ECS bench:   RAM working set %.0f MB, private peak %.0f MB, sizeof(MeshRenderer) %zu B, sizeof(Transform) %zu B\n", editor::processMemoryMB(), editor::processPrivatePeakMB(), sizeof(editor::MeshRenderer), sizeof(editor::Transform));
-          // Versao por API: reconstrucoes do cache de matrizes e falhas de cache de worldMat() em toda a execucao (de ~%d quadros) e versoes finais.
-          std::printf("ECS bench:   world-matrix cache: %llu updates (%llu incremental, %llu matrices recomputed incrementally), %u misses in %d frames; versions tf %llu par %llu mr %llu struct %llu\n",
-                      ed.worldMatRebuilds_, ed.worldMatIncremental_, ed.worldMatIncRecomputed_, ed.worldMatMisses_.load(), frame, static_cast<unsigned long long>(ed.scene.world().epochOf<editor::Transform>()),
-                      static_cast<unsigned long long>(ed.scene.world().epochOf<editor::Parent>()), static_cast<unsigned long long>(ed.scene.world().epochOf<editor::MeshRenderer>()),
-                      static_cast<unsigned long long>(ed.scene.world().structuralEpoch()));
-          std::printf("ECS bench:   world-matrix incremental gave up: Transform-bulk %llu, Parent-bulk %llu, entity-bulk %llu, too-many %llu, budget %llu\n", ed.wmFail_[0], ed.wmFail_[1], ed.wmFail_[2], ed.wmFail_[3], ed.wmFail_[4]);
-          std::printf("ECS bench:   gpu-motion: requested %s, live %s, persistent objects %u in %u batches, builds %llu (scene writes %llu, %.1f MB last), per-frame CPU->GPU bytes %llu, CPU-drawn list %zu\n",
-                      ed.gpuMotion ? "yes" : "no", ed.gpuMotionLive_ ? "yes" : "no", ed.gpu.persistentCount(), ed.gpu.persistentBatches(), ed.gpuMotionBuilds_,
-                      static_cast<unsigned long long>(ed.gpu.persistentBuilds()), static_cast<double>(ed.gpu.persistentBuildBytes()) / (1024.0 * 1024.0),
-                      static_cast<unsigned long long>(ed.gpu.persistentFrameBytes()), ed.gpuCpuList_.size());
-          // Entity Manager (docs/planos/40): estado da sincronizacao CPU (por versao) e o que a GPU recebeu/desenhou no ultimo quadro.
-          { const tool::render::EntityManager* emp = ed.emStore_.get();
-            const auto& ess = ed.emSync_;
-            if (emp) {
-              const tool::render::EmStats est = emp->stats();
-              auto& sc = ed.gpu.entityScene();
-              tool::u32 lodv[3] = {0, 0, 0}, vis = 0;
-              const bool haveLod = ed.gpu.entityManagerUsedLastFrame() && sc.culledThisFrame() && sc.readLodCounts(lodv, vis);
-              std::printf("ECS bench:   entity-manager: requested %s, live %s, proxies %u, groups %u, meshes %u, materials %u, cpu-list %zu, shadow-list %zu\n", ed.emWantedByUser() ? "yes" : "no", ed.emLive_ ? "yes" : "no",
-                          est.proxies, est.groups, est.meshes, est.materials, ed.emCpuList_.size(), ed.emShadowList_.size());
-              std::printf("ECS bench:   entity-manager: CPU sync %llu runs (added %llu, removed %llu, moved %llu, refreshed %llu), last %.2f ms, total %.1f ms (scan %.1f, apply %.1f, MeshRenderer-hash scans %llu; without hash: %llu syncs, scan %.1f, apply %.1f); incremental syncs %llu (%llu candidates), full syncs %llu; EM rebuilds %llu, dirty full %llu, dirty xform %llu\n",
-                          static_cast<unsigned long long>(ess.syncs), static_cast<unsigned long long>(ess.added), static_cast<unsigned long long>(ess.removed), static_cast<unsigned long long>(ess.moved),
-                          static_cast<unsigned long long>(ess.refreshed), ess.lastMs, ess.totalMs, ess.scanMs, ess.applyMs, static_cast<unsigned long long>(ess.mrDirtySyncs), static_cast<unsigned long long>(ess.cleanSyncs), ess.cleanScanMs, ess.cleanApplyMs, static_cast<unsigned long long>(ess.incSyncs), static_cast<unsigned long long>(ess.candidates), static_cast<unsigned long long>(ess.fullSyncs), static_cast<unsigned long long>(est.rebuilds), static_cast<unsigned long long>(est.updatesFull), static_cast<unsigned long long>(est.updatesXform));
-              std::printf("ECS bench:   entity-manager GPU: last frame upload %llu B (full %u, xform %u, bulk %s), indirect draws %u, drawn instances %u (LOD0 %u, LOD1 %u, LOD2 %u)%s\n",
-                          static_cast<unsigned long long>(sc.bytesLast()), sc.fullLast(), sc.xformLast(), sc.bulkLast() ? "yes" : "no", ed.gpu.entityDraws(), vis, lodv[0], lodv[1], lodv[2], haveLod ? "" : " [not read]");
-            } else std::printf("ECS bench:   entity-manager: not created (requested %s)\n", ed.emWantedByUser() ? "yes" : "no");
-          }
-          if (std::getenv("TOOL_BENCH_IMGHASH")) std::printf("ECS bench:   image hash game %016llx scene %016llx\n", static_cast<unsigned long long>(benchImgHashGame), static_cast<unsigned long long>(benchImgHashScene));
-          { size_t renderables = 0;
-            ed.scene.world().each<editor::MeshRenderer, editor::Transform>([&](tool::Entity e, editor::MeshRenderer&, editor::Transform&) { if (!ed.scene.world().has<editor::Inactive>(e)) ++renderables; });
-            std::printf("ECS bench:   renderable entities: %zu\n", renderables); }
-          // Log para verificacao automatica: uploads do BatchCB por quadro e estado do culling de clusters.
-          const double uploadsPerFrame = s.size() > 1 ? static_cast<double>(ed.gpu.batchCbUploads() - benchUpload0) / static_cast<double>(s.size() - 1) : 0.0;
-          std::printf("ECS bench:   BatchCB uploads/frame %.1f (total %llu)\n", uploadsPerFrame, static_cast<unsigned long long>(ed.gpu.batchCbUploads()));
-          LightPrism::ClusterStats cs;
-          if (ed.gpu.clusters() && ed.gpu.clusters()->ReadbackStats(cs) && cs.valid)
-            std::printf("ECS bench:   clusters requested %llu / max %u, overflow %s\n", static_cast<unsigned long long>(cs.requestedIndices), cs.maxIndices, cs.overflow ? "sim" : "nao");
-          else
-            std::printf("ECS bench:   clusters sem dados (modo CPU imediato ou GPU ainda nao terminou)\n");
+          BenchRun run;   // dados da janela medida; o relatorio e impresso em bench_report.hpp
+          run.what = ecsCount > 0 ? std::to_string(ecsCount) + " spheres"
+                   : instanceCount > 0 ? std::to_string(instancesMade) + " instances"
+                   : crowdCount > 0 ? std::to_string(crowdCount) + " crowd proxies"
+                   : terrainPlanes > 0 ? (std::to_string(terrainPlanes) + " terrain tiles (" + std::to_string(terrainTris) + " tris)")
+                   : cloudsCount > 0 ? (std::to_string(cloudsCount) + " volumetric clouds")
+                   : std::to_string(voxelCount) + " voxel chunks";
+          run.ms = benchMs;
+          run.zoneMs = benchZoneMs;
+          run.gpuZones = benchGpuZones;
+          run.phys = benchPhys;
+          run.physStart = benchPhysStart;
+          run.physEnd = benchPhysEnd;   // ultimo estado com passos dentro da janela medida
+          run.spawnFrames = benchSpawnFrames; run.spawnStartNs = benchSpawnStartNs; run.spawnEndNs = benchSpawnEndNs;
+          run.warmup = benchWarmup; run.dt = benchDt; run.frames = frame; run.uploadStart = benchUpload0;
+          run.renderW = benchRenderW; run.renderH = benchRenderH; run.orbit = benchOrbit; run.fxBench = fxBench;
+          printBenchReport(run, ed);
           quit = true;
         }
       }

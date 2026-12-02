@@ -30,18 +30,20 @@ enum class Section : std::uint8_t {
     ParticlesFx, FxEmitter, FxMotion, FxLife, FxRender, FxPath,
     EntityManager,  // ajustes do Entity Manager (so no objeto Entity Manager)
     SolidBody,      // corpo solido estatico leve (Escopo 05)
-    LightProbe      // sonda de iluminacao e reflexo local (Light Prism)
+    LightProbe,     // sonda de iluminacao e reflexo local (Light Prism)
+    SpriteRenderer  // sprite 2D: imagem, cor, espelho, pivo e ordem (plano 43, escopo 6)
 };
-inline constexpr std::size_t kSectionCount = 23;
+inline constexpr std::size_t kSectionCount = 24;
 
 // Recursos que o menu Add / Remove Resource adiciona e tira do objeto. As ferramentas tem uma entrada por tipo, na
-// mesma ordem de ToolKind (Jump, Move, Follow Target, Spin, On Collision, Script library).
+// mesma ordem de ToolKind (Jump, Move, Follow Target, Spin, On Collision).
 enum class Resource : std::uint8_t {
-    Physics, ToolJump, ToolMove, ToolFollow, ToolSpin, ToolOnCollision, ToolScriptLib,
+    Physics, ToolJump, ToolMove, ToolFollow, ToolSpin, ToolOnCollision,
     Mesh, PointLight, Camera, Audio, Script, Canvas, Voxel, ToolsAll, GlobalLight,
     ParticlesFx,    // particulas (a ordem segue resourceLabel em inspector_panel.hpp)
     SolidBody,      // corpo solido estatico leve
-    LightProbe      // sonda de iluminacao / mapa de reflexo
+    LightProbe,     // sonda de iluminacao / mapa de reflexo
+    SpriteRenderer  // sprite 2D (imagem e cor)
 };
 
 // Estado de aberto e fechado de cada secao.

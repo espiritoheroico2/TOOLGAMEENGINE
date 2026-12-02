@@ -9,7 +9,9 @@
 ---
 
 ## Pistas de Contexto Atuais (Breadcrumbs)
-- **Escopo Ativo:** Escopos 01–07 concluídos (QuickJS removido; scripts 100% C++ nativos `.tool.cpp` com compilação MSVC em background e Hot-Reload de DLL). Próxima etapa sugerida: Material Editor visual (`.json` + sliders `@param`) ou Cubemap IBL dinâmico a partir do Skybox.
+- **Escopo Ativo:** Escopo 1 do plano 43 concluído (exclusão de assets com erro visível e atributo somente-leitura; QuickJS removido de `third_party/`). Selftest Vulkan: 423 checks, 0 falhas. Próximo: escopo 2, Light Probe no LightPrism (`docs/planos/43_PEDIDO_FORMALIZADO.md`).
+- **Achados da auditoria:** Mesh Editor e Paint Mesh são só flags sem janela (`editor_state.hpp:167`); `LightProbeComp` não tem consumidor no motor; `deleteAsset` falha sem causa confirmada (`assets_panel.hpp`); `third_party/quickjs-ng` ainda está no repositório.
+- **Escopos 01–07 concluídos** (QuickJS removido do uso; scripts 100% C++ nativos `.tool.cpp` com compilação MSVC em background e Hot-Reload de DLL).
 - **Onde olhar primeiro:** `engine/core/include/tool/core/native_script_api.hpp#39`, `apps/editor/script_host.hpp#40`, `apps/editor/coding_panel.hpp#37`, `apps/editor/em_sync.hpp#38`.
 
 ---
@@ -76,6 +78,17 @@
 ---
 
 ## Histórico de Escopos
+
+### Escopo 12 — Pedido formalizado e auditoria de pendências [EM ANDAMENTO]
+- **Rota de Utilização:** `Pedido do usuário -> requisitos rastreáveis (docs/planos/43) -> auditoria no código -> Portão 1 (ordem e benchmark) -> escopos 13+`.
+- **Critérios de Aceitação:**
+  - [x] Pedido transformado em requisitos A a L em `docs/planos/43_PEDIDO_FORMALIZADO.md`.
+  - [x] Pendências verificadas no código (Mesh Editor, Light Probe, exclusão de assets, ray tracing, QuickJS).
+  - [ ] Aprovação do Portão 1.
+- **Pesquisas de Apoio (Modo IA):** não realizadas ainda; o Portão 1 inclui os benchmarks propostos (Construct 3, Blender, Unity, Godot, Unreal, Decima).
+- **Decisões / O que Evitar:**
+  - Placeholders de janela (`showEditMesh`, `showPaintMesh`) escondem trabalho não feito: o item de menu aparece como se existisse.
+  - `LightProbeComp` foi criado no editor antes do consumidor no motor; não criar mais componentes sem o caminho de renderização.
 
 ### Escopo 01 — Mega-Buffer Unificado + Sub-Alocador Incremental [CONCLUÍDO]
 - **Rota de Utilização:** `Registrar malhas no EntityManager -> Concatenar em 1 VB + 1 IB globais -> Sub-alocar novas malhas via updateBufferRange -> Bind único de VB/IB por passe`.

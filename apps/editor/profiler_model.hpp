@@ -156,8 +156,8 @@ class ProfilerModel {
     }
     {
       Row& r = beginRow(RowKind::Cells); r.emphasis = true;
-      cell(r, tr("draw calls"), static_cast<double>(ex.gpuDraws), 0, 6);
-      cell(r, tr("objects drawn"), static_cast<double>(prof.last.draws), 0, 6);
+      cell(r, tr("GPU draw calls (all views)"), static_cast<double>(ex.gpuDraws), 0, 6);   // soma dos draws do backend de todas as views
+      cell(r, tr("scene objects drawn"), static_cast<double>(prof.last.draws), 0, 6);   // objetos de cena contados pela CPU (nao sao draws)
       cell(r, tr("triangles"), static_cast<double>(prof.last.tris), 0, 10);
     }
     {
@@ -234,7 +234,7 @@ class ProfilerModel {
       Row& r = beginRow(RowKind::Cells);
       cell(r, tr("views"), static_cast<double>(c.views), 0, 2);
       cell(r, tr("pixels M"), static_cast<double>(c.pixels) / 1e6, 2, 6);
-      cell(r, tr("objects drawn"), static_cast<double>(c.draws), 0, 5);
+      cell(r, tr("scene objects drawn"), static_cast<double>(c.draws), 0, 5);   // mesmo contador de objetos de cena acima
     }
     {
       Row& r = beginRow(RowKind::Cells);
@@ -272,7 +272,7 @@ class ProfilerModel {
         text(line);
       };
       Row& r = beginRow(RowKind::Cells);
-      cell(r, tr("GPU draws"), static_cast<double>(ex.gpuDraws), 0, 6);
+      cell(r, tr("GPU draw calls (all views)"), static_cast<double>(ex.gpuDraws), 0, 6);   // mesmo valor da secao de cima
       cell(r, tr("GPU triangles"), static_cast<double>(ex.gpuTriangles), 0, 9);
       cell(r, tr("uploads"), static_cast<double>(ex.gpuUploads), 0, 5);
       cell(r, tr("switches"), static_cast<double>(ex.gpuPipelineSwitches), 0, 5);

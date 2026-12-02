@@ -37,6 +37,7 @@ enum class Command : std::uint8_t {
   ToggleConsole,
   ToggleProfiler,
   ToggleEditMesh,
+  ToggleSpriteEditor,
   TogglePaintMesh,
   ToggleScene,
   ToggleGame,
@@ -77,6 +78,7 @@ struct MenuState {
   bool console = false;
   bool profiler = false;
   bool editMesh = false;
+  bool spriteEditor = false;
   bool paintMesh = false;
   bool scene = false;
   bool game = false;
@@ -151,6 +153,7 @@ inline const std::vector<MenuDef>& definitions() {
         {"Console", "", Command::ToggleConsole, 0},
         {"Profiler", "", Command::ToggleProfiler, 0},
         {"Edit Mesh", "", Command::ToggleEditMesh, 0},
+        {"Sprite Editor", "", Command::ToggleSpriteEditor, 0},
         {"Paint Mesh", "", Command::TogglePaintMesh, 0},
         {"Scene", "", Command::ToggleScene, 0},
         {"Game", "", Command::ToggleGame, 0},
@@ -194,6 +197,7 @@ inline std::optional<bool> toggleValue(const MenuState& s, Command c) {
     case Command::ToggleConsole: return s.console;
     case Command::ToggleProfiler: return s.profiler;
     case Command::ToggleEditMesh: return s.editMesh;
+    case Command::ToggleSpriteEditor: return s.spriteEditor;
     case Command::TogglePaintMesh: return s.paintMesh;
     case Command::ToggleScene: return s.scene;
     case Command::ToggleGame: return s.game;

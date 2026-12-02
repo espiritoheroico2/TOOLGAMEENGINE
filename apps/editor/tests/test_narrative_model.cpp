@@ -87,6 +87,11 @@ int main() {
   CHECK(!m.testLog().empty());
   CHECK(m.testLog()[0].find("fluxo") != std::string::npos || m.testLog()[0].rfind("ERROR", 0) == 0);
 
+  // Busca do menu de criar no: sem texto mostra todos; com texto filtra sem diferenciar maiusculas.
+  CHECK(NarrativeModel::filterNodeTypes("").size() == NarrativeModel::nodeTypes().size());
+  CHECK(NarrativeModel::filterNodeTypes("PART") == std::vector<std::string>{"particle"});
+  CHECK(NarrativeModel::filterNodeTypes("zzz").empty());
+
   std::printf("%d/%d checks passed\n", run - failed, run);
   return failed == 0 ? 0 : 1;
 }

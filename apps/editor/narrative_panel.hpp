@@ -88,7 +88,16 @@ public:
         pointerMove(x, y);
         return true;
       }
+      case SDL_EVENT_MOUSE_WHEEL:   // rolagem do menu de criar no enquanto ele estiver aberto
+        if (!menu_) return false;
+        menuScroll_ = std::clamp(menuScroll_ - static_cast<int>(e.wheel.y), 0, std::max(0, static_cast<int>(filteredTypes().size()) - kMenuRows));
+        return true;
       case SDL_EVENT_TEXT_INPUT:
+        if (menu_ && keyboardOwned_ && focus_ == Focus::None && e.text.text) {   // a digitacao vai para a busca do menu
+          menuFilter_ += e.text.text;
+          menuScroll_ = 0;
+          return true;
+        }
         if (!keyboardOwned_ || focus_ == Focus::None || !e.text.text) return false;
         buffer_ += e.text.text;
         return true;
@@ -465,19 +474,41 @@ private:
     return false;
   }
 
-  // Menu de criar no (clique direito no fundo do grafo).
+  // Tipos de no que casam com a busca do menu (sem diferenciar maiusculas). Vazia = todos.
+  std::vector<std::string> filteredTypes() const { return NarrativeModel::filterNodeTypes(menuFilter_); }
+
+  // Menu de criar no (clique direito no fundo do grafo). Mostra no maximo kMenuRows linhas, com busca e rolagem.
   void drawMenu() {
-    const auto& types = NarrativeModel::nodeTypes();
-    const float mw = 150.f, rowH = 20.f;
-    const float mh = rowH * static_cast<float>(types.size()) + 8.f;
+    const std::vector<std::string> types = filteredTypes();
+    const float mw = 170.f, rowH = 20.f, headH = 24.f;
+    const int total = static_cast<int>(types.size());
+    const int maxScroll = std::max(0, total - kMenuRows);
+    menuScroll_ = std::clamp(menuScroll_, 0, maxScroll);
+    const int shown = std::min(total, kMenuRows);
+    const float mh = headH + rowH * static_cast<float>(shown) + 8.f;
     const sui::Box m{menuAt_.x, menuAt_.y, mw, mh};
     graphCanvas_.addSolid(m.x, m.y, m.w, m.h, theme_.surface, 0.6f, 4.f);
-    for (std::size_t i = 0; i < types.size(); ++i) {
-      const float ry = m.y + 4.f + rowH * static_cast<float>(i);
+    // Campo de busca com icone de lupa (anel + cabo, desenhados com retangulos e uma linha).
+    const float sx = m.x + 6.f, sy = m.y + 5.f;
+    graphCanvas_.addSolid(sx + 2.f, sy + 1.f, 9.f, 9.f, theme_.textDim, 0.9f, 4.5f);
+    graphCanvas_.addSolid(sx + 4.f, sy + 3.f, 5.f, 5.f, theme_.surface, 1.f, 2.5f);
+    graphCanvas_.addLine(sx + 10.f, sy + 10.f, sx + 14.f, sy + 14.f, 1.5f, theme_.textDim, 0.9f);
+    if (menuFilter_.empty()) graphCanvas_.addText(sx + 18.f, sy + 3.f, "Buscar no...", kFontSize, theme_.textDim, mw - 30.f);
+    else graphCanvas_.addText(sx + 18.f, sy + 3.f, menuFilter_, kFontSize, theme_.text, mw - 30.f);
+    for (int i = 0; i < shown; ++i) {
+      const std::size_t idx = static_cast<std::size_t>(i + menuScroll_);
+      const float ry = m.y + headH + rowH * static_cast<float>(i);
       const sui::Box row{m.x + 2.f, ry, mw - 4.f, rowH};
       if (mouseIn(row)) graphCanvas_.addSolid(row.x, row.y, row.w, row.h, theme_.accent, 0.62f, 3.f);
-      graphCanvas_.addText(row.x + 6.f, row.y + 4.f, types[i], kFontSize, theme_.text, mw - 12.f);
-      hits_.push_back({row, Hit::MenuItem, types[i], i, ""});
+      graphCanvas_.addText(row.x + 6.f, row.y + 4.f, types[idx], kFontSize, theme_.text, mw - 12.f);
+      hits_.push_back({row, Hit::MenuItem, types[idx], idx, ""});
+    }
+    // Barra de rolagem fina, so quando a lista nao cabe.
+    if (maxScroll > 0) {
+      const float trackH = rowH * static_cast<float>(shown);
+      const float thumbH = std::max(12.f, trackH * static_cast<float>(shown) / static_cast<float>(total));
+      const float thumbY = m.y + headH + (trackH - thumbH) * static_cast<float>(menuScroll_) / static_cast<float>(maxScroll);
+      graphCanvas_.addSolid(m.x + m.w - 5.f, thumbY, 3.f, thumbH, theme_.textDim, 0.7f, 1.5f);
     }
     hits_.push_back({m, Hit::Canvas, "menu", 0, ""});   // dentro do menu nao clica no grafo
   }
@@ -606,6 +637,8 @@ private:
     } else if (hit->kind == Hit::Canvas) {
       menu_ = true;
       menuAt_ = {x, y};
+      menuFilter_.clear();
+      menuScroll_ = 0;
     }
   }
 
@@ -626,9 +659,19 @@ private:
       }
       return true;   // com campo em edicao, a janela consome as teclas (setas etc.)
     }
-    if (key == SDLK_ESCAPE && menu_) {
-      closeMenu();
-      return true;
+    if (menu_) {   // com o menu aberto, a busca recebe Backspace; Enter cria o primeiro tipo que casa
+      if (key == SDLK_ESCAPE) { closeMenu(); return true; }
+      if (key == SDLK_BACKSPACE) { popUtf8(menuFilter_); menuScroll_ = 0; return true; }
+      if (key == SDLK_RETURN || key == SDLK_KP_ENTER) {
+        const std::vector<std::string> types = filteredTypes();
+        if (!types.empty()) {
+          const SU::Vec2 g = graphPoint(menuAt_.x, menuAt_.y);
+          const int idx = model_.addNode(types.front(), g.x, g.y);
+          if (idx >= 0) selectNode(static_cast<std::size_t>(idx));
+        }
+        closeMenu();
+        return true;
+      }
     }
     if (key == SDLK_DELETE && selectedIndex() >= 0) {
       model_.removeNode(static_cast<std::size_t>(selectedIndex()));
@@ -729,7 +772,7 @@ private:
     if (const tool::Json* nodes = const_cast<NarrativeModel&>(model_).nodeList(); nodes && index < nodes->items().size())
       selectedId_ = nodes->items()[index]["id"].asString();
   }
-  void closeMenu() { menu_ = false; }
+  void closeMenu() { menu_ = false; menuFilter_.clear(); menuScroll_ = 0; }
 
   int selectedIndex() const {
     const tool::Json* nodes = const_cast<NarrativeModel&>(model_).nodeList();
@@ -824,6 +867,9 @@ private:
   SU::Vec2 cursor_{0.f, 0.f}, menuAt_{0.f, 0.f};
   float grabX_ = 0.f, grabY_ = 0.f, lastX_ = -1.f, lastY_ = -1.f;
   bool menu_ = false;
+  static constexpr int kMenuRows = 12;   // linhas visiveis do menu de criar no; o resto rola
+  std::string menuFilter_;               // texto digitado na busca do menu
+  int menuScroll_ = 0;                   // primeira linha visivel do menu (rolagem)
   bool textInputOn_ = false;
   bool keyboardOwned_ = false;   // o ultimo clique foi nesta janela: teclado e digitacao vem para ela
 

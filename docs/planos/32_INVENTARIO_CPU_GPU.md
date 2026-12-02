@@ -52,7 +52,7 @@ Nota sobre o que mudou desde o plano 19: a versao atual da assinatura de sombra 
 - Tempo: NAO ha timestamp de GPU no engine. Busca em `engine/` e `apps/` por `QueryPool`, `TIMESTAMP`, `BeginQuery` e `EndQuery` nao achou nada fora de `third_party/`.
 - Existe `engine/render/include/tool/render/gpu_timing_ring.hpp`, um anel de tempos com latencia, mas nenhum backend grava nele. So aparece em `tests/test_render_helpers.cpp:93-112`.
 - O backend Diligent (em `third_party/DiligentCore`) ja tem `QUERY_TYPE_TIMESTAMP` e `QUERY_TYPE_DURATION` (`QueryBase.hpp`). Falta expor isso no `engine/rhi` e `engine/rhi_diligent`.
-- Documentos que registram a pendencia: `docs/planos/02_RENDER_DRAW_CALLS.md` secoes 5.4 e 5.5 (planejado), `docs/planos/00_CHECKLIST.md:36` (T10, nao marcado) e `00_ROADMAP.md:186`. O profiler marca "GPU % is not measured yet" em `docs/diag/ProfilerExport_*.md`.
+- Documentos que registram a pendencia: `docs/planos/02_RENDER_DRAW_CALLS.md` secoes 5.4 e 5.5 (planejado), `docs/planos/00_CHECKLIST.md:36` (T10, nao marcado) e `00_ROADMAP.md:186`. O profiler marca "GPU % is not measured yet" em `docs/diag/exportacoes/ProfilerExport_*.md`.
 - A zona "GPU render/submit" do profiler mede tempo de CPU em volta das chamadas (`editor_state.hpp:1362`), nao tempo de GPU.
 
 **Alternativa no Windows: contadores "GPU Engine".**

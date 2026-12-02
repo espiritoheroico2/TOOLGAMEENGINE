@@ -2,6 +2,7 @@
 // Exercita o que o editor faz com cenas, assets, cameras, audio e luz global, numa pasta de projeto TEMPORARIA
 // (nunca toca no seu Project/). Retorna 0 se tudo passou. Rodado pelo ctest como "editor_selftest".
 #pragma once
+#include "dev_flags.hpp"
 #include "assets_panel.hpp"
 #include "color_popup.hpp"
 #include "drag_number.hpp"
@@ -11,6 +12,7 @@
 #include "fx.hpp"
 #include "fx_particles.hpp"
 #include "viewport_tools.hpp"
+#include "view_overlays.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -366,7 +368,7 @@ inline int runSelfTest(const std::string& samplesDir) {
     bool allOpaque = true; for (size_t i = 3; i < img.size(); i += 4) allOpaque = allOpaque && img[i] == 255;
     check(allOpaque, "skybox fills every background pixel (alpha 255 after the pass)");
   }
-  if (const char* dump = std::getenv("TOOL_SKY_DUMP")) { // depuracao: grava uma imagem da cena (PPM) para conferir o skybox
+  if (!devFlags().skyDump.empty()) { const char* dump = devFlags().skyDump.c_str(); // depuracao: grava uma imagem da cena (PPM) para conferir o skybox
     ed.sceneInfo.sky.enabled = true;
     const auto pcs = ed.principalCameras();
     if (!pcs.empty()) {
@@ -504,6 +506,13 @@ inline int runSelfTest(const std::string& samplesDir) {
   check(!renameAsset(ed, "../x", "y").empty(), "rename outside Assets is rejected");
   check(deleteAsset(ed, "Assets/piramide.gltf").empty() && !fs::exists(tmp / "Assets" / "piramide.gltf"), "delete an asset");
   check(!deleteAsset(ed, "Scenes/Main.scene.json").empty() && fs::exists(tmp / "Scenes" / "Main.scene.json"), "delete cannot leave Assets");
+  // Arquivo somente-leitura (causa comum no Windows) precisa ser apagado mesmo assim.
+  {
+    const fs::path ro = tmp / "Assets" / "somente_leitura.txt";
+    std::ofstream(ro) << "x";
+    fs::permissions(ro, fs::perms::owner_read, fs::perm_options::replace);
+    check(deleteAsset(ed, "Assets/somente_leitura.txt").empty() && !fs::exists(ro), "delete removes a read-only file");
+  }
 
   // --- audio em Play + ouvido da camera
   ed.scene.world().get<AudioSource>(a)->playOnStart = true;
@@ -513,12 +522,33 @@ inline int runSelfTest(const std::string& samplesDir) {
   check(ed.mixer.activeVoices() == 0, "Stop silences it");
 
   // --- luz global dinamica
-  GlobalLight g; g.dynamic = true; g.speed = 90.f;
-  const tool::Light l0 = sunLight(g, 0.f), l1 = sunLight(g, 90.f);
+  GlobalLight g; g.dynamic = true; g.dayHours = 24.f;
+  const tool::Light l0 = sunLight(g, 0.f), l1 = sunLight(g, 6.f);
   check(std::fabs(l0.direction.x - l1.direction.x) > 0.05f || std::fabs(l0.direction.z - l1.direction.z) > 0.05f, "dynamic Global Light changes direction over time");
+  check(std::fabs(sunLight(g, 30.f).direction.x - l1.direction.x) < 1e-5f, "the sun clock loops every dayHours (30 h = 6 h)");
   g.dynamic = false;
   const tool::Light s0 = sunLight(g, 0.f), s1 = sunLight(g, 500.f);
   check(std::fabs(s0.direction.x - s1.direction.x) < 1e-6f, "static Global Light does not move");
+
+  // Ciclo de cor: pontos 12 h (amarelo), 18 h (laranja), 22 h (azul escuro); entre eles interpola, passando da meia-noite.
+  GlobalLight cg; cg.dynamic = true; cg.dayHours = 24.f;
+  cg.skyKeys = {SkyKey{12.f, {1.f, 1.f, 0.f}}, SkyKey{18.f, {1.f, 0.5f, 0.f}}, SkyKey{22.f, {0.2f, 0.2f, 0.6f}}};
+  check(std::fabs(sunLight(cg, 12.f).color.y - 1.f) < 1e-5f && std::fabs(sunLight(cg, 12.f).color.z) < 1e-5f, "sky color at 12 h is the yellow point");
+  check(std::fabs(sunLight(cg, 15.f).color.y - 0.75f) < 1e-4f, "sky color between 12 h and 18 h is interpolated");
+  check(std::fabs(sunLight(cg, 2.f).color.x - (0.2f + 0.8f * 4.f / 14.f)) < 1e-4f, "sky color wraps around midnight (22 h -> 12 h)");
+  cg.dynamic = false;
+  check(std::fabs(sunLight(cg, 15.f).color.y - cg.color[1]) < 1e-6f, "static sun ignores sky color points");
+  // Os pontos de cor e o relogio sobrevivem ao salvar e carregar a cena.
+  {
+    tool::Entity gl = ed.make("Sol teste");
+    cg.dynamic = true;
+    ed.scene.world().add<GlobalLight>(gl, cg);
+    const tool::Entity back = loadEntity(ed.scene, saveEntity(ed.scene, gl));
+    const GlobalLight* gb = ed.scene.world().get<GlobalLight>(back);
+    check(gb && gb->skyKeys.size() == 3 && gb->dayHours == 24.f && std::fabs(gb->skyKeys[1].color[1] - 0.5f) < 1e-6f, "sky color points and day loop survive save and load");
+    ed.scene.world().destroy(back);   // sem isso o Sol de teste viraria a luz "primeira" das checagens seguintes
+    ed.scene.world().destroy(gl);
+  }
   check(s0.direction.y < 0.f, "sun light travels downwards");
 
   // --- duplicar objeto (Prototype Binario preserva a subarvore completa e rejeita handle obsoleto)
@@ -639,7 +669,14 @@ inline int runSelfTest(const std::string& samplesDir) {
     ed.scene.world().get<Transform>(ra)->scale[0] = 0.1f; ed.scene.world().get<Transform>(ra)->pos[0] = 41.f;
     check(pickByRay(ed, ray) == rb, "ray pick respects scale/position (misses the moved object, hits the one behind)");
     ed.scene.world().get<Transform>(rb)->rot[1] = 45.f; check(pickByRay(ed, ray) == rb, "ray pick works with rotated objects");
-    const auto farRay = rayFromScreen(rc, {0, 0}, {200, 100}, {2, 2}); check(!ed.scene.world().alive(pickByRay(ed, farRay)), "ray pick returns nothing on empty space"); }
+    const auto farRay = rayFromScreen(rc, {0, 0}, {200, 100}, {2, 2}); check(!ed.scene.world().alive(pickByRay(ed, farRay)), "ray pick returns nothing on empty space");
+    // Vista 2D (ortografica): camera em z=+10 olhando -Z (direita = +X). O pixel no quarto superior direito, com altura 10,
+    // cai em x=5, y=2.5 no plano z=0.
+    tool::Camera oc; oc.ortho = true; oc.orthoHeight = 10.f; oc.eye = {0, 0, 10.f}; oc.target = {0, 0, 0}; oc.up = {0, 1.f, 0};
+    const auto oray = rayFromScreen(oc, {0, 0}, {200, 100}, {150, 25});
+    const float ot = (0.f - oray.o.z) / oray.d.z;
+    check(std::fabs(oray.o.x + oray.d.x * ot - 5.f) < 1e-3f && std::fabs(oray.o.y + oray.d.y * ot - 2.5f) < 1e-3f,
+          "ortho ray: pixel maps to the visible plane, not to the eye"); }
 
   // ---- fisica Newtoon + Tools + Input Map no Play
   { float r[3] = {25.f, -40.f, 70.f}, back[3]; const Newtoon::Quat q = eulerToQuat(r); quatToEuler(q, back);
@@ -727,6 +764,28 @@ inline int runSelfTest(const std::string& samplesDir) {
       ScriptHost host; ScriptHost::Entry en; en.name = "Cubo"; en.source = std::string(scriptTemplate("Cubo")); en.enabled = true; host.open({en});
       check(!host.instances().empty() && (host.callStart(*host.instances()[0]), host.callUpdate(*host.instances()[0], 0.016f), !host.instances()[0]->failed), "template: native C++ script compiles to DLL and runs (ToolScript_Start/Update)");
     }
+    if (ScriptHost::compiledIn()) { // exemplos do topico "Scripts: examples (C++)" da ajuda: cada bloco de codigo compila
+      std::vector<std::string> blocks; bool inCode = false; std::string cur;
+      for (const HelpTopic& ht : helpTopics()) {
+        if (std::strcmp(ht.id, "script_examples") != 0 && std::strncmp(ht.id, "tutorial_", 9) != 0) continue;
+        const std::string body = ht.bodyEn;
+        size_t pos = 0;
+        while (pos < body.size()) {
+          size_t nl = body.find('\n', pos); if (nl == std::string::npos) nl = body.size();
+          const std::string line = body.substr(pos, nl - pos);
+          if (line.rfind("```", 0) == 0) { if (inCode) { blocks.push_back(cur); cur.clear(); } inCode = !inCode; }
+          else if (inCode) cur += line + "\n";
+          pos = nl + 1;
+        }
+      }
+      int total = 0, bad = 0; std::string firstErr;
+      for (const std::string& b : blocks) {
+        if (b.find("ToolScript_") == std::string::npos) continue;
+        ++total; int ln = 0, col = 0; std::string msg;
+        if (!ScriptHost::compileCheck(b, "exemplo", ln, col, msg)) { ++bad; if (firstErr.empty()) firstErr = "linha " + std::to_string(ln) + ": " + msg; }
+      }
+      check(total >= 40 && bad == 0, ("help: " + std::to_string(total) + " C++ script examples compile" + (bad ? " (first error: " + firstErr + ")" : std::string())).c_str());
+    }
     { // autocomplete do VS Code: o toolengine.d.ts declara TODA global que o runtime registra, e os snippets vem dos exemplos
       const std::string dts = editor::scriptkit_detail::kDts;
       const char* globals[] = {"send", "setActive", "instantiate", "destroy", "addComponent", "removeComponent",
@@ -742,7 +801,7 @@ inline int runSelfTest(const std::string& samplesDir) {
       const std::string snip = editor::snippetsJson();
       size_t snipCount = 0;
       for (size_t p = snip.find("\"prefix\""); p != std::string::npos; p = snip.find("\"prefix\"", p + 1)) ++snipCount;
-      check(snipCount >= 12 && snip.find("export function update") != std::string::npos && snip.find("input.down(") != std::string::npos,
+      check(snipCount >= 12 && snip.find("ToolScript_Update") != std::string::npos && snip.find("keyDown(") != std::string::npos,
             ("snippets: " + std::to_string(snipCount) + " snippets from the tested examples").c_str());
       { // editor de script: autocomplete (palavra, sugestoes, troca) e snippets vindos dos exemplos do Help
         using namespace editor;
@@ -762,8 +821,8 @@ inline int runSelfTest(const std::string& samplesDir) {
         check(ins.text == "aXb" && ins.cursor == 2, "snippets: inserted at the cursor");
         const auto snips = scriptSnippets();
         check(snips.size() >= 50 && snips.front().n == 1 && !snips.front().title.empty(), ("snippets: " + std::to_string(snips.size()) + " from the Help examples (numbered, titled)").c_str());
-        bool allHaveFn = true; for (const Snippet& sn : snips) if (sn.code.find("function") == std::string::npos) allHaveFn = false;
-        check(allHaveFn, "snippets: every one contains a script function");
+        bool allHaveFn = true; for (const Snippet& sn : snips) if (sn.code.find("ToolScript_") == std::string::npos) allHaveFn = false;
+        check(allHaveFn, "snippets: every one contains a C++ script entry point");
         const std::string js = snippetsJson();
         check(js.front() == '{' && js.find("\"prefix\": \"tool53\"") != std::string::npos && js.find("\\n") == std::string::npos,
               "snippets: the VS Code JSON has every example with its prefix (no raw newlines inside strings)");
@@ -793,25 +852,6 @@ inline int runSelfTest(const std::string& samplesDir) {
       check(has(checkScriptSource("let x = 1;\n", "Cubo"), "TOOL-S003"), "check: a script without start/update/OnEventTrigger is warned (S003)");
       check(has(checkScriptSource("export function update(obj, dt) {\n  naoExiste(obj);\n}\n", "Cubo"), "TOOL-S004"), "check: a call to an undeclared function is reported");
       check(!has(checkScriptSource("export function update(obj, dt) {\n  const f = (a) => a + 1;\n  debug.console(f(2));\n}\n", "Cubo"), "TOOL-S004"), "check: declared functions and parameters are not reported");
-      // os exemplos do Help nao podem ter erro (senao o verificador acusaria codigo que roda)
-      int checkedEx = 0, badEx = 0; std::string badExMsg;
-      for (const HelpTopic& t : helpTopics()) {
-        if (std::string(t.id) != "api" && std::string(t.id) != "script_examples" && std::string(t.id).rfind("tutorial_", 0) != 0) continue;
-        const std::string body = t.bodyEn; size_t p0 = 0; bool inCode = false; std::string code;
-        while (p0 < body.size()) {
-          size_t e = body.find('\n', p0); if (e == std::string::npos) e = body.size();
-          const std::string line = body.substr(p0, e - p0); p0 = e + 1;
-          if (line.rfind("```", 0) == 0) {
-            if (!inCode) { inCode = true; code.clear(); }
-            else { inCode = false; if (code.find("function") != std::string::npos) {
-              ++checkedEx; const auto v = checkScriptSource(code, "Ex");
-              if (errors(v) > 0) { ++badEx; if (badExMsg.empty()) badExMsg = msgOf(v, "TOOL-S001") + msgOf(v, "TOOL-S004") + msgOf(v, "TOOL-S007") + msgOf(v, "TOOL-S008"); } } }
-            continue;
-          }
-          if (inCode) code += line + "\n";
-        }
-      }
-      check(checkedEx >= 12 && badEx == 0, ("check: the Help examples have no errors (" + std::to_string(checkedEx) + " checked" + (badExMsg.empty() ? std::string() : ", first: " + badExMsg) + ")").c_str());
       if (ScriptHost::compiledIn()) { // C++ nativo: aviso de alvo ausente, NaN ignorado, comando setPosition enfileirado
         auto runOne = [&](const char* code, ScriptHost& host, ScriptHost::Inst*& out) {
           ScriptHost::Entry en; en.name = "Cubo"; en.source = code; en.enabled = true;
@@ -1187,7 +1227,7 @@ inline int runSelfTest(const std::string& samplesDir) {
     tool::Entity mv = ed.makeVoxel("Chunk", 1, 0, false);
     check(ed.scene.world().get<Transform>(mv)->pos[0] == 16.f * ed.scene.world().get<VoxelChunk>(mv)->cell, "voxel: chunk (1,0) sits one chunk span to the right");
     // Imagem de conferencia (so com TOOL_VOXEL_SHOT=<arquivo.ppm>): 3x3 chunks de terreno vistos pela camera.
-    if (const char* shotPath = std::getenv("TOOL_VOXEL_SHOT")) {
+    if (!devFlags().voxelShot.empty()) { const char* shotPath = devFlags().voxelShot.c_str();
       std::vector<tool::Entity> grid;
       for (int cz = 0; cz < 3; ++cz) for (int cx = 0; cx < 3; ++cx) grid.push_back(ed.makeVoxel("Chunk", cx, cz, true));
       tool::Camera cam; cam.eye = {16, 16, 40}; cam.target = {16, 4, 16}; cam.up = {0, 1, 0}; cam.fovY = 0.9f; cam.nearZ = 0.1f; cam.farZ = 300.f;
@@ -1706,6 +1746,21 @@ inline int runSelfTest(const std::string& samplesDir) {
     ed.sceneView2D = saved2d;
     ed.sceneInfo.render = savedRender;
   }
+  // Escopo 8 (plano 43): a cena 2D tem grade no plano XY, e a projecao do overlay e ortografica (acompanha a imagem).
+  {
+    const bool saved2d = ed.sceneView2D;
+    ed.sceneView2D = true;
+    const tool::Camera c2 = ed.sceneCamera();
+    const editor::scene_view_model::Projection p2 = editor::scene_view_model::Projection::make(c2, {0.f, 0.f, 800.f, 600.f});
+    editor::view::ShapeList g2;
+    editor::view_overlays::buildGrid2D(c2, p2, g2);
+    check(c2.ortho && g2.shapes().size() > 40, "escopo 8: cena 2D tem grade no plano XY com linhas");
+    editor::scene_view_model::Pixel q0{}, q1{};
+    const bool onScreen = p2.segment({c2.target.x - 1.f, c2.target.y, 0.f}, {c2.target.x + 1.f, c2.target.y, 0.f}, q0, q1);
+    check(onScreen && std::fabs((q0.x + q1.x) * 0.5f - 400.f) < 2.f, "escopo 8: projecao ortografica centraliza o alvo na tela");
+    ed.sceneView2D = saved2d;
+  }
+
   // Escopo 09: Materiais Principled BSDF misturaveis (Clearcoat + Transmission + ShaderMode + BlendMode) no packShaderInfo e JSON
   {
     tool::Material mat{};
@@ -1856,6 +1911,75 @@ inline int runSelfTest(const std::string& samplesDir) {
     check(lpc && lpc->radius == 20.f && lpc->resolution == 128,
           "protocolo 1: LightProbeComp attaches cleanly with radius/resolution");
     ed.destroy(lp);
+
+    // 1B. Captura de sonda: uma face por quadro; em 10 quadros a sonda fica completa e o atlas recebe pixels (o pulso extra cobre
+    // uma entrada antiga de sonda apagada, que so consome um passo).
+    {
+      tool::Entity pe = ed.make("Probe Capture Test");
+      ed.scene.world().add<LightProbeComp>(pe, LightProbeComp{20.f, 1.f, 64, true, false});
+      tool::Camera pc; pc.eye = {0.f, 1.f, 6.f}; pc.target = {0.f, 1.f, 0.f};
+      for (int f = 0; f < 10; ++f) { ed.beginRenderStatsFrame(); ed.renderView(pc, 160, 96, false, Zone::GameRender, nullptr); ed.endRenderStatsFrame(); }
+      bool complete = false, hasPixels = false;
+      for (const auto& b : ed.probeBakes_) if (b.e == pe) { complete = b.complete; for (tool::u8 v : b.atlas) if (v) { hasPixels = true; break; } }
+      check(complete, "probe capture: one face per frame completes all 6 faces of the probe atlas");
+      check(hasPixels, "probe capture: the baked atlas holds rendered pixels");
+      ed.destroy(pe);
+    }
+
+    // 1C. Sprite (escopo 6): SpriteRenderer desenha pelo MeshRenderer derivado (shape 10, quad no plano XY); o espelho vira
+    // UV negativa, o pivo muda o quad, e o objeto volta igual pelo JSON (o MeshRenderer derivado nao e salvo).
+    {
+      tool::Entity sp = ed.makeSprite("Sprite Test", 1.f, 2.f, 0.f);
+      auto& sw = ed.scene.world();
+      const SpriteRenderer* srp = sw.get<SpriteRenderer>(sp);
+      const MeshRenderer* smr = sw.get<MeshRenderer>(sp);
+      check(srp && smr && smr->shape == kSpriteShape && smr->blendMode == 2 && smr->shaderMode == 1 && !smr->castShadow,
+            "escopo 6: makeSprite cria SpriteRenderer e MeshRenderer derivado (quad, transparente, unlit, sem sombra)");
+      if (SpriteRenderer* s2 = sw.get<SpriteRenderer>(sp)) { s2->flipX = true; s2->pivot[0] = 0.f; s2->setTexturePath("Assets/Textures/sprite_test.png"); }
+      syncSpriteMesh(sw, sp);
+      smr = sw.get<MeshRenderer>(sp);
+      check(smr && smr->uvTiling[0] == -1.f && smr->uvOffset[0] == 1.f && (smr->node >> 8) == 0 &&
+                std::string(smr->texturePath()) == "Assets/Textures/sprite_test.png",
+            "escopo 6: flip, pivo e imagem chegam ao MeshRenderer derivado");
+      const tool::Mesh* q = smr ? ed.meshOf(*smr) : nullptr;
+      check(q && q->pos.size() == 4 && q->idx.size() == 6 && std::fabs(q->pos[0].x) < 1e-6f && std::fabs(q->pos[1].x - 1.f) < 1e-6f,
+            "escopo 6: quad com pivo x=0 vai de 0 a 1 no eixo X");
+      // Folha 4 x 2 na celula 5 (coluna 1, linha 1), com espelho em X ligado: a UV cobre u 0.25..0.5 invertido e v 0.5..1.
+      if (SpriteRenderer* s3 = sw.get<SpriteRenderer>(sp)) { s3->sliceCols = 4; s3->sliceRows = 2; s3->sliceIndex = 5; }
+      syncSpriteMesh(sw, sp);
+      const MeshRenderer* fm = sw.get<MeshRenderer>(sp);
+      check(fm && std::fabs(fm->uvTiling[0] + 0.25f) < 1e-6f && std::fabs(fm->uvOffset[0] - 0.5f) < 1e-6f &&
+                std::fabs(fm->uvTiling[1] - 0.5f) < 1e-6f && std::fabs(fm->uvOffset[1] - 0.5f) < 1e-6f,
+            "escopo 7: a celula 5 de uma folha 4 x 2 mapeia a UV certa, com o espelho em X");
+      const tool::Json js = saveEntity(ed.scene, sp);
+      check(js.has("sprite") && !js.has("mesh"), "escopo 6: o JSON tem o bloco sprite e nao o MeshRenderer derivado");
+      const tool::Entity back = loadEntity(ed.scene, js);
+      const SpriteRenderer* bs = sw.get<SpriteRenderer>(back);
+      const MeshRenderer* bm = sw.get<MeshRenderer>(back);
+      check(bs && bs->flipX && !bs->flipY && std::string(bs->texturePath()) == "Assets/Textures/sprite_test.png" && bm && bm->shape == kSpriteShape &&
+                bs->sliceCols == 4 && bs->sliceRows == 2 && bs->sliceIndex == 5,
+            "escopo 6: ida e volta pelo JSON preserva o sprite (com a folha) e refaz o MeshRenderer derivado");
+      // Frame por alfa (A3): o retangulo (0.5, 0) a (1, 0.5) vale direto na UV; espelhado em X, o inicio vai para a borda direita.
+      if (SpriteRenderer* s4 = sw.get<SpriteRenderer>(sp)) { s4->useUvRect = true; s4->uvRect[0] = 0.5f; s4->uvRect[1] = 0.f; s4->uvRect[2] = 1.f; s4->uvRect[3] = 0.5f; s4->flipX = false; }
+      syncSpriteMesh(sw, sp);
+      const MeshRenderer* rm = sw.get<MeshRenderer>(sp);
+      check(rm && std::fabs(rm->uvTiling[0] - 0.5f) < 1e-6f && std::fabs(rm->uvOffset[0] - 0.5f) < 1e-6f &&
+                std::fabs(rm->uvTiling[1] - 0.5f) < 1e-6f && std::fabs(rm->uvOffset[1] - 0.f) < 1e-6f,
+            "escopo 7: frame por alfa vira UV do retangulo, sem espelho");
+      if (SpriteRenderer* s5 = sw.get<SpriteRenderer>(sp)) s5->flipX = true;
+      syncSpriteMesh(sw, sp);
+      const MeshRenderer* rmf = sw.get<MeshRenderer>(sp);
+      check(rmf && std::fabs(rmf->uvTiling[0] + 0.5f) < 1e-6f && std::fabs(rmf->uvOffset[0] - 1.f) < 1e-6f,
+            "escopo 7: frame por alfa espelhado comeca pela borda direita");
+      const tool::Json jsAlpha = saveEntity(ed.scene, sp);
+      const tool::Entity backAlpha = loadEntity(ed.scene, jsAlpha);
+      const SpriteRenderer* ba = sw.get<SpriteRenderer>(backAlpha);
+      check(ba && ba->useUvRect && std::fabs(ba->uvRect[0] - 0.5f) < 1e-6f && std::fabs(ba->uvRect[3] - 0.5f) < 1e-6f,
+            "escopo 7: o frame por alfa sobrevive ao JSON");
+      ed.destroy(backAlpha);
+      ed.destroy(back);
+      ed.destroy(sp);
+    }
 
     ProjectSettings ps;
     ps.projectName = "NarrativeOpt"; ps.enableNarrative = false;

@@ -2,7 +2,7 @@
 
 Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado inteiramente com SpriteUI (sem Dear ImGui). A estrutura do repositório foi pensada para o **Visual Studio Code**, e o núcleo e os testes compilam sem dependências externas.
 
-> **Status:** versão 0.9 beta · Autor: João Vitor Dias da Silva
+> **Status:** versão 1.0.0 · Autor: João Vitor Dias da Silva
 
 ## Capturas de tela
 

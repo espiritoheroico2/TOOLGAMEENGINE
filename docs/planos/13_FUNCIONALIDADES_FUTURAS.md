@@ -2,7 +2,7 @@
 
 Nove funcionalidades pedidas pelo usuário. Nenhuma está implementada. Cada item diz o que existe hoje (conferido no código em 2026-11-27) e o que falta. Prioridade: P0 bloqueia outras; P1 próximo ciclo; P2 depois.
 
-Documentos relacionados: `07_UI_DE_JOGO.md`, `08_PARTICULAS.md`, `09_TEXTURAS_E_MATERIAIS.md`, `../estudos/RENDER_MILHOES.md`, `../engineering/00_ROADMAP_EXECUCAO.md`.
+Documentos relacionados: `07_UI_DE_JOGO.md`, `08_PARTICULAS.md`, `09_TEXTURAS_E_MATERIAIS.md`, `../estudos/RENDER_MILHOES.md`, `../engineering/arquivo/00_ROADMAP_EXECUCAO.md`.
 
 ## Concluídas (fora da lista a-i)
 
@@ -49,7 +49,7 @@ Ordem sugerida: b, d, h (pequenas, destravam o resto) → a, c, e, g → f, i.
 
 **O que muda na engine.**
 - `components.hpp`: campo `font[160]` em `UiElem` e no `CanvasComp` (fonte padrão do canvas); serialização em `saveEntity`/`loadEntity` com valor padrão vazio (cenas antigas continuam abrindo).
-- `text_atlas_set.hpp`: mapa fonte → bytes → atlas por tamanho, com orçamento de memória e despejo (o contrato de atlas e despejo é a Etapa 3 de `../engineering/00_ROADMAP_EXECUCAO.md`).
+- `text_atlas_set.hpp`: mapa fonte → bytes → atlas por tamanho, com orçamento de memória e despejo (o contrato de atlas e despejo é a Etapa 3 de `../engineering/arquivo/00_ROADMAP_EXECUCAO.md`).
 - `inspector_panel.hpp`: seletor de fonte e botão "Procurar fonte" (mesmo padrão de `assetRow`).
 - `project_paths.hpp` e importador (`queueImport`): pasta de fontes e cópia do arquivo.
 - Exportador (`export.hpp`): incluir as fontes usadas no pacote.

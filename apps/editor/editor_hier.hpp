@@ -8,6 +8,7 @@
 //   - Fisica: ao dar Play, objetos com Parent e corpo fisico sao soltos do pai mantendo o mundo (o Play e restaurado ao parar).
 // Custo: objetos sem pai nao pagam nada alem de um teste `has<Parent>`.
 #pragma once
+#include "dev_flags.hpp"
 #include "editor_state.hpp"
 
 #include <atomic>
@@ -230,8 +231,7 @@ inline void Editor::beginWorldMatFrame() {
   worldTxEpoch_ = te; worldParEpoch_ = pe; worldStructEpoch_ = se;
   ++worldMatRebuilds_;
   // TOOL_INC=0 desliga a atualizacao incremental (comparacao A/B: cache completo e sincronizacao completa do EM a cada mudanca).
-  static const bool incOff = [] { const char* v = std::getenv("TOOL_INC"); return v && v[0] == '0'; }();
-  if (!incOff && worldMatBuilt_ && wmIncValid_ && !gpuMotionAll && wmUpdateIncremental()) {
+  if (!devFlags().incOff && worldMatBuilt_ && wmIncValid_ && !gpuMotionAll && wmUpdateIncremental()) {
     ++worldMatIncremental_;
     wmChangeMark_ = mark;
     return;

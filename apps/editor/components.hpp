@@ -132,6 +132,30 @@ struct Parent { tool::Entity e; };
 // Luz da cena; syncRot acompanha a rotacao do objeto e target e o nome do objeto mirado.
 struct LightComp { tool::Light light; bool syncRot = false; char target[40] = ""; };
 
+// Sprite 2D (plano 43, escopo 6): imagem inteira de um arquivo do projeto, com cor RGBA (alfa = opacidade), espelho
+// em X e Y, pivo e ordem de desenho. O objeto e desenhado por um MeshRenderer derivado (shape 10, quad no plano XY),
+// mantido por syncSpriteMesh(): quem altera o SpriteRenderer deve chamar essa funcao.
+struct SpriteRenderer {
+  std::uint32_t textureId = 0;     // caminho da imagem internado em MeshStringPool (0 = sem imagem)
+  float color[4] = {1.f, 1.f, 1.f, 1.f};   // RGBA: o alfa multiplica a imagem
+  bool flipX = false, flipY = false;
+  float pivot[2] = {0.5f, 0.5f};   // 0..1; 0.5 = centro
+  int order = 0;                   // ordem de desenho (maior fica na frente); ainda nao usada pelo renderizador 3D
+  // Folha de sprites (escopo 7): a imagem e cortada em colunas x linhas e o quad mostra so a celula `sliceIndex`
+  // (0 = canto superior esquerdo, lendo da esquerda para a direita). 1 x 1 = a imagem inteira.
+  int sliceCols = 1, sliceRows = 1, sliceIndex = 0;
+  // Frame por alfa (escopo 7, A3): retangulo normalizado 0..1 da imagem (u0, v0, u1, v1; origem no canto superior
+  // esquerdo). Quando useUvRect e true, substitui a grade (sliceCols, sliceRows e sliceIndex nao valem).
+  bool useUvRect = false;
+  float uvRect[4] = {0.f, 0.f, 1.f, 1.f};
+
+  const char* texturePath() const { return MeshStringPool::instance().c_str(textureId); }
+  void setTexturePath(std::string_view s) { textureId = MeshStringPool::instance().intern(s); }
+};
+
+// Shape do quad de sprite no MeshRenderer derivado (0..9 sao as formas primitivas e os modelos).
+inline constexpr int kSpriteShape = 10;
+
 // Sonda de iluminacao / mapa de reflexo local (Light Probe / Reflection Probe para Light Prism GI + IBL).
 struct LightProbeComp {
   float radius = 15.f;        // raio de influencia em metros
@@ -141,14 +165,23 @@ struct LightProbeComp {
   bool realtime = false;      // atualiza em tempo real (mais pesado)
 };
 
-// Sol da cena (luz direcional + ambiente); com dynamic o sol gira com o tempo de jogo.
+// Ponto do ciclo dia/noite: na hora `hour` (0 a dayHours) a luz do sol tem esta cor RGB. Entre dois pontos a cor e interpolada.
+struct SkyKey {
+  float hour = 12.f;
+  float color[3] = {1.f, 0.95f, 0.85f};
+};
+
+// Sol da cena (luz direcional + ambiente); com dynamic o sol gira com o relogio do jogo.
+// O relogio anda `secondsPerHour` segundos reais por hora do jogo e volta a zero a cada `dayHours` horas.
 struct GlobalLight {
   float color[4] = {1.f, 0.95f, 0.85f, 1.f};   // RGBA: o quarto numero e o alfa (1 = opaco; dados antigos sem alfa carregam com 1)
   float intensity = 2.2f;
   float azimuth = 35.f, elevation = 55.f;
   float ambient[3] = {0.03f, 0.03f, 0.04f};
   bool dynamic = false;
-  float speed = 10.f;
+  float dayHours = 24.f;            // horas do jogo em um ciclo completo (loop do relogio)
+  float secondsPerHour = 60.f;      // segundos reais que equivalem a uma hora do jogo (24 h com 60 s = 24 min)
+  std::vector<SkyKey> skyKeys;      // cores da luz em horarios especificos; vazio = usa `color` o tempo todo
   bool castShadow = true;
 };
 
@@ -201,7 +234,7 @@ struct SolidBodyComp {
 };
 
 // Tipos de "tool" (comportamento pronto) que um objeto pode ter.
-enum class ToolKind : int { Jump = 0, Move = 1, FollowTarget = 2, Spin = 3, OnCollision = 4, ScriptLib = 5, Count };
+enum class ToolKind : int { Jump = 0, Move = 1, FollowTarget = 2, Spin = 3, OnCollision = 4, Count };
 // Uma tool configurada; a/b/c/d dependem do kind (valores numericos da tool).
 struct ToolItem {
   int kind = 0; bool enabled = true;
@@ -483,17 +516,43 @@ inline tool::Vec3 sunDirection(float azimuthDeg, float elevationDeg) {
   return tool::normalize({-std::cos(el) * std::sin(az), -std::sin(el), -std::cos(el) * std::cos(az)});
 }
 
-// Luz direcional do sol; no modo dinamico o azimute gira e a elevacao oscila com runtimeDeg, e a intensidade cai perto do horizonte.
-inline tool::Light sunLight(const GlobalLight& g, float runtimeDeg) {
+// Cor da luz do sol na hora `hour` do ciclo. Interpola linearmente entre o ponto anterior e o seguinte,
+// dando a volta na meia-noite. Sem pontos, devolve a cor base `fallback` (RGB).
+inline tool::Vec3 skyColorAt(const std::vector<SkyKey>& keys, const float* fallback, float hour, float dayHours) {
+  if (keys.empty() || dayHours <= 0.f) return {fallback[0], fallback[1], fallback[2]};
+  // a: ultimo ponto com hora <= hour (ou o de hora maior, vindo da noite anterior); b: o proximo (ou o de hora menor).
+  const SkyKey* a = nullptr; const SkyKey* b = nullptr; const SkyKey* lastKey = &keys[0]; const SkyKey* firstKey = &keys[0];
+  for (const SkyKey& k : keys) {
+    if (k.hour <= hour && (!a || k.hour > a->hour)) a = &k;
+    if (k.hour > hour && (!b || k.hour < b->hour)) b = &k;
+    if (k.hour > lastKey->hour) lastKey = &k;
+    if (k.hour < firstKey->hour) firstKey = &k;
+  }
+  if (!a) a = lastKey;
+  if (!b) b = firstKey;
+  if (a == b) return {a->color[0], a->color[1], a->color[2]};
+  float span = b->hour - a->hour; if (span <= 0.f) span += dayHours;
+  float off = hour - a->hour; if (off < 0.f) off += dayHours;
+  const float t = std::clamp(off / span, 0.f, 1.f);
+  return {a->color[0] + (b->color[0] - a->color[0]) * t, a->color[1] + (b->color[1] - a->color[1]) * t, a->color[2] + (b->color[2] - a->color[2]) * t};
+}
+
+// Luz direcional do sol. `clockHours` e a hora atual do relogio (0 a dayHours). No modo dinamico o azimute gira
+// com o relogio, a elevacao oscila, a intensidade cai perto do horizonte e a cor segue os pontos de skyKeys.
+inline tool::Light sunLight(const GlobalLight& g, float clockHours) {
   tool::Light l; l.type = tool::LightType::Directional;
-  const float az = g.azimuth + (g.dynamic ? runtimeDeg : 0.f);
+  const float dayH = g.dayHours > 0.f ? g.dayHours : 24.f;
+  const float clock = std::fmod(std::max(clockHours, 0.f), dayH);
+  const float deg = 360.f * clock / dayH;            // uma volta de azimute por ciclo
+  const float az = g.azimuth + (g.dynamic ? deg : 0.f);
   float el = g.elevation, k = 1.f;
   if (g.dynamic) {
-    el = 15.f + 60.f * std::sin(runtimeDeg * kDeg2Rad * 0.5f + g.elevation * kDeg2Rad);
+    el = 15.f + 60.f * std::sin(deg * kDeg2Rad * 0.5f + g.elevation * kDeg2Rad);
     k = std::clamp((el + 5.f) / 20.f, 0.f, 1.f);
   }
   l.direction = sunDirection(az, el);
-  l.color = {g.color[0], g.color[1], g.color[2]};
+  const tool::Vec3 c = g.dynamic ? skyColorAt(g.skyKeys, g.color, clock, dayH) : tool::Vec3{g.color[0], g.color[1], g.color[2]};
+  l.color = c;
   l.intensity = g.intensity * k;
   l.castShadow = g.castShadow;
   return l;
@@ -652,6 +711,47 @@ inline void stampNew(UiElem& e, const CanvasComp& c) {
   e.z = top + 1;
 }
 
+// Sprite: deixa o MeshRenderer derivado igual ao SpriteRenderer (quad XY, textura, cor, alfa, espelho e pivo).
+// Chamar ao criar, carregar ou editar o SpriteRenderer. O MeshRenderer nao e salvo para sprites: e refeito ao carregar.
+inline void syncSpriteMesh(tool::World& w, tool::Entity e) {
+  const SpriteRenderer* s = w.get<SpriteRenderer>(e);
+  if (!s) return;
+  MeshRenderer m;
+  m.shape = kSpriteShape;
+  m.color[0] = s->color[0]; m.color[1] = s->color[1]; m.color[2] = s->color[2];
+  m.opacity = std::clamp(s->color[3], 0.f, 1.f);
+  m.roughness = 1.f; m.metallic = 0.f;
+  m.shaderMode = 1;                    // Unlit: sprite nao recebe sombreamento
+  m.blendMode = 2;                     // transparente: a alfa da imagem e da cor vale
+  m.castShadow = false; m.receiveShadow = false; m.doubleSided = true;
+  m.setTexturePath(s->texturePath());
+  // UV do material = uv * tiling + offset. A celula (c, r) de uma folha cols x rows vai de c/cols a (c+1)/cols; espelhada,
+  // o sentido inverte (tiling negativo e offset na borda direita/inferior). Sem folha (1 x 1), vale o espelho puro.
+  if (s->useUvRect) {
+    // Frame por alfa: o retangulo (u0..u1, v0..v1) vale direto; espelhado, o inicio passa a ser a borda oposta.
+    const float du = s->uvRect[2] - s->uvRect[0], dv = s->uvRect[3] - s->uvRect[1];
+    m.uvTiling[0] = s->flipX ? -du : du;
+    m.uvTiling[1] = s->flipY ? -dv : dv;
+    m.uvOffset[0] = s->flipX ? s->uvRect[2] : s->uvRect[0];
+    m.uvOffset[1] = s->flipY ? s->uvRect[3] : s->uvRect[1];
+  } else {
+    const int cols = std::clamp(s->sliceCols, 1, 64), rows = std::clamp(s->sliceRows, 1, 64);
+    const int idx = std::clamp(s->sliceIndex, 0, cols * rows - 1);
+    const int c = idx % cols, r = idx / cols;
+    const float su = 1.f / static_cast<float>(cols), sv = 1.f / static_cast<float>(rows);
+    m.uvTiling[0] = s->flipX ? -su : su;
+    m.uvTiling[1] = s->flipY ? -sv : sv;
+    m.uvOffset[0] = s->flipX ? static_cast<float>(c + 1) * su : static_cast<float>(c) * su;
+    m.uvOffset[1] = s->flipY ? static_cast<float>(r + 1) * sv : static_cast<float>(r) * sv;
+  }
+  // Pivo empacotado em `node` (so modelos usam node; sprite nao): x << 8 | y, cada um 0..255 = 0..1 (128 = centro).
+  const int px = static_cast<int>(std::lround(std::clamp(s->pivot[0], 0.f, 1.f) * 255.f));
+  const int py = static_cast<int>(std::lround(std::clamp(s->pivot[1], 0.f, 1.f) * 255.f));
+  m.node = (px << 8) | py;
+  if (MeshRenderer* cur = w.get<MeshRenderer>(e)) *cur = m;
+  else w.add<MeshRenderer>(e, m);
+}
+
 // Objeto -> JSON: nome, tags e cada componente que ele tem (um bloco por componente).
 inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
   using tool::Json;
@@ -663,7 +763,7 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
   for (tool::TagId i = 0; i < sc.tags().size(); ++i) if (m.test(i)) tags.push(std::string(sc.tags().name(i)));
   j.set("tags", tags);
   if (auto* t = w.get<Transform>(e)) { Json o = Json::object(); o.set("pos", ser::vec(t->pos, 3)); o.set("rot", ser::vec(t->rot, 3)); o.set("scale", ser::vec(t->scale, 3)); j.set("transform", o); }
-  if (auto* mr = w.get<MeshRenderer>(e)) {
+  if (auto* mr = w.get<MeshRenderer>(e); mr && !w.has<SpriteRenderer>(e)) {   // sprite: o MeshRenderer e derivado, nao salvo
     Json o = Json::object(); o.set("shape", mr->shape); o.set("color", ser::vec(mr->color, 3)); o.set("roughness", static_cast<double>(mr->roughness));
     o.set("metallic", static_cast<double>(mr->metallic)); o.set("model", std::string(mr->modelPath())); o.set("texture", std::string(mr->texturePath()));
     o.set("castShadow", mr->castShadow); o.set("receiveShadow", mr->receiveShadow); o.set("node", mr->node);
@@ -683,6 +783,15 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
     if (mr->transmission > 0.f) o.set("transmission", static_cast<double>(mr->transmission));
     j.set("mesh", o);
   }
+  if (auto* sp = w.get<SpriteRenderer>(e)) {
+    Json o = Json::object(); o.set("texture", std::string(sp->texturePath())); o.set("color", ser::vec(sp->color, 4));
+    o.set("flipX", sp->flipX); o.set("flipY", sp->flipY); o.set("pivot", ser::vec(sp->pivot, 2)); o.set("order", sp->order);
+    if (sp->sliceCols != 1 || sp->sliceRows != 1 || sp->sliceIndex != 0) {   // so quando ha folha (cenas antigas ficam iguais)
+      o.set("sliceCols", sp->sliceCols); o.set("sliceRows", sp->sliceRows); o.set("sliceIndex", sp->sliceIndex);
+    }
+    if (sp->useUvRect) { o.set("useUvRect", true); o.set("uvRect", ser::vec(sp->uvRect, 4)); }
+    j.set("sprite", o);
+  }
   if (auto* po = w.get<PartOverrides>(e)) {
     Json arr = Json::array();
     for (const PartOverride& it : po->items) {
@@ -699,7 +808,11 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
   }
   if (auto* g = w.get<GlobalLight>(e)) {
     Json o = Json::object(); o.set("color", ser::vec(g->color, 4)); o.set("intensity", static_cast<double>(g->intensity)); o.set("azimuth", static_cast<double>(g->azimuth));
-    o.set("elevation", static_cast<double>(g->elevation)); o.set("ambient", ser::vec(g->ambient, 3)); o.set("dynamic", g->dynamic); o.set("speed", static_cast<double>(g->speed)); o.set("castShadow", g->castShadow); j.set("globalLight", o);
+    o.set("elevation", static_cast<double>(g->elevation)); o.set("ambient", ser::vec(g->ambient, 3)); o.set("dynamic", g->dynamic); o.set("dayHours", static_cast<double>(g->dayHours)); o.set("secondsPerHour", static_cast<double>(g->secondsPerHour));
+    Json keys = Json::array();   // pontos de cor do ciclo: {hour, color[3]}
+    for (const SkyKey& k : g->skyKeys) { Json kk = Json::object(); kk.set("hour", static_cast<double>(k.hour)); kk.set("color", ser::vec(k.color, 3)); keys.push(kk); }
+    o.set("skyKeys", keys);
+    o.set("castShadow", g->castShadow); j.set("globalLight", o);
   }
   if (auto* c = w.get<CameraComp>(e)) {
     Json o = Json::object(); o.set("fov", static_cast<double>(c->fovDeg)); o.set("near", static_cast<double>(c->nearZ)); o.set("far", static_cast<double>(c->farZ));
@@ -828,6 +941,26 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
     if (m.shape < 0 || m.shape > 9) m.shape = 0;
     w.add<MeshRenderer>(e, m);
   }
+  if (j.has("sprite")) {
+    SpriteRenderer sp; const auto& o = j["sprite"];
+    sp.setTexturePath(o["texture"].asString());
+    ser::readVec(o["color"], sp.color, 4);
+    for (float& c : sp.color) c = std::clamp(c, 0.f, 1.f);
+    sp.flipX = ser::flag(o, "flipX", false); sp.flipY = ser::flag(o, "flipY", false);
+    ser::readVec(o["pivot"], sp.pivot, 2);
+    for (float& p : sp.pivot) p = std::clamp(p, 0.f, 1.f);
+    sp.order = static_cast<int>(o["order"].asNumber(0));
+    sp.sliceCols = std::clamp(static_cast<int>(o["sliceCols"].asNumber(1)), 1, 64);
+    sp.sliceRows = std::clamp(static_cast<int>(o["sliceRows"].asNumber(1)), 1, 64);
+    sp.sliceIndex = std::clamp(static_cast<int>(o["sliceIndex"].asNumber(0)), 0, sp.sliceCols * sp.sliceRows - 1);
+    sp.useUvRect = ser::flag(o, "useUvRect", false);
+    if (o.has("uvRect")) {
+      ser::readVec(o["uvRect"], sp.uvRect, 4);
+      for (float& f : sp.uvRect) f = std::clamp(f, 0.f, 1.f);
+    }
+    w.add<SpriteRenderer>(e, sp);
+    syncSpriteMesh(w, e);
+  }
   if (j.has("partMaterials")) {
     PartOverrides po;
     for (const auto& o : j["partMaterials"].items()) {
@@ -847,7 +980,14 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
   if (j.has("globalLight")) {
     GlobalLight g; const auto& o = j["globalLight"]; ser::readRgba(o["color"], g.color); g.intensity = ser::num(o, "intensity", g.intensity);
     g.azimuth = ser::num(o, "azimuth", g.azimuth); g.elevation = ser::num(o, "elevation", g.elevation); ser::readVec(o["ambient"], g.ambient, 3);
-    g.dynamic = ser::flag(o, "dynamic", false); g.speed = ser::num(o, "speed", g.speed); g.castShadow = ser::flag(o, "castShadow", true); w.add<GlobalLight>(e, g);
+    g.dynamic = ser::flag(o, "dynamic", false);
+    g.dayHours = ser::clampNum(o, "dayHours", 24.f, 0.5f, 240.f);
+    g.secondsPerHour = ser::clampNum(o, "secondsPerHour", 60.f, 0.1f, 3600.f);
+    if (o.has("skyKeys")) for (const auto& it : o["skyKeys"].items()) {   // cores do ciclo; pontos sem cor valida ficam de fora
+      SkyKey k; k.hour = ser::clampNum(it, "hour", 12.f, 0.f, 240.f); ser::readVec(it["color"], k.color, 3);
+      g.skyKeys.push_back(k);
+    }
+    g.castShadow = ser::flag(o, "castShadow", true); w.add<GlobalLight>(e, g);
   }
   if (j.has("camera")) {
     CameraComp c; const auto& o = j["camera"]; c.fovDeg = ser::num(o, "fov", c.fovDeg); c.nearZ = ser::num(o, "near", c.nearZ); c.farZ = ser::num(o, "far", c.farZ);
@@ -891,8 +1031,10 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
     ToolsComp tl;
     for (auto& o : j["tools"].items()) {
       if (tl.count >= kMaxTools || !o.isObject()) break;
+      const int kind = static_cast<int>(o["kind"].asNumber(0));
+      if (kind < 0 || kind >= static_cast<int>(ToolKind::Count)) continue;   // ferramenta removida (ex.: Script library)
       ToolItem& t = tl.items[tl.count++];
-      t.kind = std::clamp(static_cast<int>(o["kind"].asNumber(0)), 0, static_cast<int>(ToolKind::Count) - 1); t.enabled = ser::flag(o, "enabled", true);
+      t.kind = kind; t.enabled = ser::flag(o, "enabled", true);
       ser::copyStr(t.action, sizeof t.action, o["action"].asString()); ser::copyStr(t.target, sizeof t.target, o["target"].asString());
       t.a = ser::clampNum(o, "a", 0.f, -1e6f, 1e6f); t.b = ser::clampNum(o, "b", 0.f, -1e6f, 1e6f); t.c = ser::clampNum(o, "c", 0.f, -1e6f, 1e6f); t.d = ser::clampNum(o, "d", 0.f, -1e6f, 1e6f);
       t.player = std::clamp(static_cast<int>(o["player"].asNumber(1)), 1, 8); t.mode = std::clamp(static_cast<int>(o["mode"].asNumber(0)), 0, 3);

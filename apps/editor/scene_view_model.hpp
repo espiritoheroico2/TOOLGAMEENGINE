@@ -44,7 +44,8 @@ public:
   static Projection make(const tool::Camera& cam, Area area) {
     Projection p;
     p.area_ = area;
-    p.vp_ = tool::Mat4::perspective(cam.fovY, area.w / area.h, cam.nearZ, cam.farZ) * tool::Mat4::lookAt(cam.eye, cam.target, cam.up);
+    // cam.projection trata a camera ortografica (cena 2D) e a perspectiva igual a imagem renderizada: o overlay acompanha a imagem.
+    p.vp_ = cam.projection(area.w, area.h, false) * tool::Mat4::lookAt(cam.eye, cam.target, cam.up);
     return p;
   }
 

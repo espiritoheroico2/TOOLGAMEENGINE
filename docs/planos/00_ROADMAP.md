@@ -1,7 +1,7 @@
 # Roteiro consolidado do ToolEngine
 
 Ultima atualizacao: 2026-11-22
-Versao de referencia: `0.7.19-beta (em andamento)`
+Versao de referencia: `1.0.0`
 Branch de trabalho nesta revisao: `main`
 
 Este documento e a fonte resumida para decidir o que fazer a seguir. Ele consolida os antigos documentos

@@ -2,7 +2,8 @@
 // ao salvar, ao dar Play e pelo botao "Verificar scripts" do Console.
 //
 // Dois niveis:
-//   1. Sintaxe: o QuickJS compila o codigo SEM executar (erro com linha e coluna).   Codigo TOOL-S001.
+//   1. Sintaxe: scripts C++ (.tool.cpp) passam pelo compilador MSVC, sem executar (erro com linha e coluna);
+//      snippets antigos passam por um verificador de expressoes do proprio editor.   Codigo TOOL-S001.
 //   2. Regras de uso: um tokenizador le o codigo (sem comentarios nem texto entre aspas) e acusa os erros
 //      que costumam fazer um objeto "nao funcionar" sem mensagem: obj.position (nao existe), class, this,
 //      console.log, nome de funcao digitado errado (com sugestao), numero errado de argumentos, tecla invalida.

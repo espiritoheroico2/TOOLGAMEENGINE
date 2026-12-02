@@ -6,8 +6,10 @@
 #include "tool/narrative/narrative.hpp"
 #include "narrative_codegen.hpp"
 
+#include <cctype>
 #include <cstdio>
 #include <filesystem>
+#include <string_view>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -27,6 +29,15 @@ public:
         "audio", "material", "particle", "ui", "camera", "damage", "dialogue", "quest",
         "savepoint", "loadpoint", "cleanup"};
     return t;
+  }
+
+  // Tipos de no cujo nome contem `query` (sem diferenciar maiusculas). Query vazia devolve todos.
+  static std::vector<std::string> filterNodeTypes(std::string_view query) {
+    std::string f(query);
+    for (char& ch : f) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    std::vector<std::string> out;
+    for (const std::string& t : nodeTypes()) if (f.empty() || t.find(f) != std::string::npos) out.push_back(t);
+    return out;
   }
 
   NarrativeModel() { newGraph(); }

@@ -1,7 +1,9 @@
 // Cache de layout de texto do Canvas (sui_panel.hpp): o caminho com cache tem de dar exatamente o texto cortado e as
 // larguras do calculo direto (laco linear antigo), invalidar ao mudar a escala/atlas e respeitar o limite de entradas.
 // Inclui um microbenchmark simples (nao e o quadro do editor). Fonte vem de EDITOR_FONT_PATH (CMake).
+#include "test_summary.hpp"
 #include "sui_panel.hpp"
+#include "test_summary.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -242,6 +244,5 @@ int main() {
     Check(msNew < msOld, "microbench: com cache mais rapido");
   }
 
-  std::printf("%s (%d falhas)\n", gFailures == 0 ? "TODOS OK" : "COM FALHAS", gFailures);
-  return gFailures == 0 ? 0 : 1;
+  return editor::tests::finish(gFailures);
 }

@@ -1,7 +1,9 @@
 // Testes de elementos da janela Editor info (SpriteUI): X, grip, campo, botao Save e contagem de batches.
 // Padrao para as demais janelas: cada elemento tem um teste que clica e confere a acao ou o estado.
 // Nao abre janela: chama View::Frame com ponteiro sintetico. Fonte vem de EDITOR_FONT_PATH (CMake).
+#include "test_summary.hpp"
 #include "editor_info_spriteui.hpp"
+#include "test_summary.hpp"
 #include "project_settings.hpp"
 
 #include <cstdio>
@@ -139,6 +141,5 @@ int main() {
   // 6. Clique fora de tudo nao dispara acao.
   Check(Click(view, 5.f, 5.f, id).empty(), "clique fora da janela nao dispara acao");
 
-  std::printf("%s (%d falha(s))\n", gFailures == 0 ? "TODOS OS TESTES PASSARAM" : "HA FALHAS", gFailures);
-  return gFailures == 0 ? 0 : 1;
+  return editor::tests::finish(gFailures);
 }

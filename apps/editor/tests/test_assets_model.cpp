@@ -1,6 +1,8 @@
 // Modelo da janela Assets (assets_model.hpp): migalhas e subir, ordem e filtro, acoes por tipo (duplo clique e menu),
 // nome de cena, validacao, e a selecao depois de renomear ou apagar. Sem janela. Roda como Editor.AssetsModel.
+#include "test_summary.hpp"
 #include "assets_model.hpp"
+#include "test_summary.hpp"
 
 #include <cstdio>
 #include <vector>
@@ -82,6 +84,5 @@ int main() {
   Check(AM::ClampIconSize(10.f) == 48.f && AM::ClampIconSize(500.f) == 140.f, "tamanho do icone entre 48 e 140");
   Check(AM::Columns(400.f, 84.f, 8.f) == 4 && AM::Columns(10.f, 84.f, 8.f) == 1, "colunas do grid (pelo menos 1)");
 
-  std::printf("%s (%d falha(s))\n", gFailures == 0 ? "TODOS OS TESTES PASSARAM" : "HA FALHAS", gFailures);
-  return gFailures == 0 ? 0 : 1;
+  return editor::tests::finish(gFailures);
 }

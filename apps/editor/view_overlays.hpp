@@ -349,6 +349,26 @@ inline void buildGrid(const tool::Camera& cam, const vm::Projection& proj, view:
   labelAt(proj, {0, 0, 6.4f}, "Z", view::Rgba(100, 140, 255, 255), out);
 }
 
+// Grade da cena 2D (plano 43, escopo 8): linhas no plano XY (z = 0), com passo em potencia de 10 pela altura visivel
+// da camera ortografica, e os eixos X (vermelho) e Y (verde). A grade de 3D (XZ) nao serve vista de cima.
+inline void buildGrid2D(const tool::Camera& cam, const vm::Projection& proj, view::ShapeList& out) {
+  const float h = std::max(1.f, cam.orthoHeight);
+  const float s = std::max(0.001f, std::pow(10.f, std::floor(std::log10(h / 10.f))));   // ~10 a 100 linhas na altura visivel
+  const float cx = std::round(cam.target.x / s) * s, cy = std::round(cam.target.y / s) * s;
+  const float reach = h * 1.2f;
+  const int n = std::min(200, static_cast<int>(std::ceil(reach / s)));
+  for (int k = -n; k <= n; ++k) {
+    const float off = static_cast<float>(k) * s;
+    const bool major = k % 5 == 0;
+    const int alpha = major ? 70 : 34;
+    vm::Pixel a{}, b{};
+    if (proj.segment({cx - reach, cy + off, 0.f}, {cx + reach, cy + off, 0.f}, a, b)) out.line(a, b, 1.f, view::Rgba(200, 200, 215, alpha));
+    if (proj.segment({cx + off, cy - reach, 0.f}, {cx + off, cy + reach, 0.f}, a, b)) out.line(a, b, 1.f, view::Rgba(200, 200, 215, alpha));
+  }
+  axisSeg(proj, {0, 0, 0}, {1.e4f, 0, 0}, view::Rgba(230, 70, 70, 190), 1.6f, out);
+  axisSeg(proj, {0, 0, 0}, {0, 1.e4f, 0}, view::Rgba(80, 220, 90, 190), 1.6f, out);
+}
+
 // Circulo no plano XZ (24 lados).
 inline void circleXZ(const vm::Projection& proj, tool::Vec3 c, float r, view::Color col, view::ShapeList& out) {
   constexpr int kSides = 24;

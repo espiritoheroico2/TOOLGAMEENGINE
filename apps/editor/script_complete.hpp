@@ -135,7 +135,7 @@ inline TextEdit insertAt(const std::string& text, size_t cursor, const std::stri
 // Snippet = um exemplo do Help (aba "script_examples"): numero, titulo e codigo.
 struct Snippet { int n = 0; std::string title, code; };
 
-// Exemplos do Help com `function` no codigo (os mesmos que o selftest roda). Titulo vem do "# N. Titulo" acima.
+// Exemplos do Help com ToolScript_ no codigo (os mesmos que o selftest compila). Titulo vem do "# N. Titulo" acima.
 inline std::vector<Snippet> scriptSnippets() {
   std::vector<Snippet> out;
   for (const HelpTopic& t : helpTopics()) {
@@ -149,7 +149,7 @@ inline std::vector<Snippet> scriptSnippets() {
       if (line.rfind("```", 0) == 0) {
         if (!inCode) { inCode = true; code.clear(); continue; }
         inCode = false;
-        if (code.find("function") != std::string::npos) {
+        if (code.find("ToolScript_") != std::string::npos) {
           Snippet s; s.n = headingNo; s.title = title; s.code = code;
           while (!s.code.empty() && s.code.back() == '\n') s.code.pop_back();
           out.push_back(s);
@@ -192,7 +192,7 @@ inline std::string snippetsJson() {
     const Snippet& s = snips[i];
     out += "  \"ToolEngine example " + std::to_string(s.n) + ": " + esc(s.title) + "\": {\n";
     out += "    \"prefix\": \"tool" + std::to_string(s.n) + "\",\n";
-    out += "    \"scope\": \"javascript\",\n";
+    out += "    \"scope\": \"cpp\",\n";
     out += "    \"description\": \"" + esc(s.title) + "\",\n";
     out += "    \"body\": [\n";
     size_t p = 0; bool first = true;

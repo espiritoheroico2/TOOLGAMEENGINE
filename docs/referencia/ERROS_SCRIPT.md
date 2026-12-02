@@ -1,4 +1,4 @@
-# Erros de script (ToolObject, QuickJS)
+# Erros de script (ToolObject, C++ nativo)
 
 Como o editor verifica e mostra erros dos scripts, e o que cada codigo quer dizer.
 
@@ -19,7 +19,7 @@ No Console, clique numa linha que comeca com `[Nome]` para selecionar o objeto. 
 
 | Codigo | Nivel | Significado | Exemplo de correcao |
 |---|---|---|---|
-| TOOL-S001 | erro | Sintaxe invalida: o script nao compila. A linha e a coluna vem do QuickJS. | Feche o parenteses, a chave ou a aspa indicada |
+| TOOL-S001 | erro | Sintaxe invalida: o script nao compila. Em C++ (.tool.cpp) a linha e a coluna vem do compilador MSVC; em snippets antigos, do verificador do editor. | Feche o parenteses, a chave ou a aspa indicada |
 | TOOL-S002 | erro | Erro durante start, update ou OnEventTrigger. O script para; o resto do jogo continua. | Veja a linha no Console |
 | TOOL-S003 | aviso | Nenhuma das funcoes de entrada existe: o objeto nao faz nada. | `export function update(obj, dt) { }` |
 | TOOL-S004 | erro ou aviso | Nome, argumento ou tecla invalidos (funcao desconhecida, numero errado de argumentos, `console.log`, tecla `"w"`). | `setPosition("Cubo", x, y, z)` tem 4 argumentos |

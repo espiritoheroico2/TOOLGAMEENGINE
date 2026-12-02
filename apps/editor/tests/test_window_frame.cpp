@@ -1,5 +1,6 @@
 // Testes da moldura do Console (window_frame.hpp): posicao, X, arraste pelo grip e limites da janela.
 // Sem janela e sem SDL. Roda no ctest como Editor.ConsoleFrame.
+#include "test_summary.hpp"
 #include "window_frame.hpp"
 
 #include <cstdio>
@@ -82,7 +83,9 @@ int main() {
     f.place(1280.f, 800.f);
     const auto title = f.titleRect();
     const SU_Vec2 onTitle{title.position.x + title.size.x * 0.7f, title.position.y + title.size.y * 0.5f};
-    Check(f.pointerDown(onTitle) == wf::Event::None && !f.dragging(), "titulo fora do grip: nao arrasta");
+    // Janela solta: toda a barra de titulo vazia arrasta (HIG), mesmo fora do grip.
+    Check(f.pointerDown(onTitle) == wf::Event::DragStart && f.dragging(), "titulo de janela solta: arrasta");
+    f.pointerUp();
     const auto content = f.content();
     Check(f.pointerDown(Center(content)) == wf::Event::None && !f.dragging(), "conteudo: clique nao arrasta nem fecha");
   }
@@ -194,6 +197,5 @@ int main() {
 
   }
 
-  std::printf("%s (%d falha(s))\n", gFailures == 0 ? "TODOS OS TESTES PASSARAM" : "HA FALHAS", gFailures);
-  return gFailures == 0 ? 0 : 1;
+  return editor::tests::finish(gFailures);
 }

@@ -235,6 +235,21 @@ if(TOOL_WITH_SPRITEUI)
   endif()
   add_test(NAME Editor.ScenesView COMMAND editor_scenes_view_tests)
 
+  # Overlay do Mesh Editor (mesh_editor_panel.hpp): arestas unicas, distancia ao segmento e escolha do clique. Sem janela.
+  add_executable(editor_mesh_overlay_tests tests/test_mesh_editor_overlay.cpp)
+  target_include_directories(editor_mesh_overlay_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_compile_definitions(editor_mesh_overlay_tests PRIVATE EDITOR_FONT_PATH="${CMAKE_SOURCE_DIR}/assets/fonts/Xmind-Regular.ttf")
+  target_link_libraries(editor_mesh_overlay_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool::canvas tool::scene tool::render tool::narrative tool::physics tool::input tool::rhi tool::audio tool::assets tool::pack tool::mod)
+  if(TOOL_WITH_MINIAUDIO)
+    target_link_libraries(editor_mesh_overlay_tests PRIVATE tool::audio_miniaudio)
+  endif()
+  add_test(NAME Editor.MeshOverlay COMMAND editor_mesh_overlay_tests)
+
+  # Fatiamento por alfa do Sprite Editor (sprite_slicing.hpp): funcao pura, sem SDL nem janela.
+  add_executable(editor_sprite_slicing_tests tests/test_sprite_slicing.cpp)
+  target_include_directories(editor_sprite_slicing_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  add_test(NAME Editor.SpriteSlicing COMMAND editor_sprite_slicing_tests)
+
   # Cores da janela Scenes: paleta (Dark blue e Light), sem branco fixo.
   add_executable(editor_scenes_colors_tests tests/test_scenes_colors.cpp)
   target_include_directories(editor_scenes_colors_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
