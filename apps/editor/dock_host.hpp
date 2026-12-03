@@ -454,16 +454,22 @@ class Host {
       d.overLeaf = true;
       d.leaf = leaf.leaf;
       const SU::Vec2 s = leaf.bounds.size, o = leaf.bounds.position;
-      // Agrupar em abas: soltar na faixa de abas/titulo da janela (ou no titulo de uma janela solta, acima). O miolo
-      // da janela nao agrupa: ali so vale a divisao pela borda mais proxima.
+      // Agrupar em abas: soltar na faixa de abas/titulo da janela (ou no titulo de uma janela solta, acima) ou no
+      // miolo (centro 50% da folha). As bordas externas (25% de cada lado) dividem a folha pelo lado mais proximo.
       const SU::Rect header{o, {s.x, std::min(kHeaderH, s.y)}};
       if (inside(header, p)) {
         d.tab = true;
         d.zone = header;
       } else if (s.x > 0.f && s.y > 0.f) {
-        // Bordas externas: escolhe o lado mais proximo (normalizado pelas dimensoes da folha).
+        // Normalizado pelas dimensoes da folha: 0 = borda esquerda/topo, 1 = direita/base.
         const float nx = (p.x - o.x) / s.x;
         const float ny = (p.y - o.y) / s.y;
+        if (nx >= 0.25f && nx <= 0.75f && ny >= 0.25f && ny <= 0.75f) {
+          d.tab = true;
+          d.zone = {{o.x + s.x * 0.25f, o.y + s.y * 0.25f}, {s.x * 0.5f, s.y * 0.5f}};
+          break;
+        }
+        // Bordas externas: escolhe o lado mais proximo.
         const float distLeft = nx;
         const float distRight = 1.f - nx;
         const float distTop = ny;

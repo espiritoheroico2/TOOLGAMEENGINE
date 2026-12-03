@@ -220,6 +220,7 @@ int main() {
       const std::vector<SU::UIHandle> tabs = h2.model().tabsOf(leaf.leaf);
       const std::size_t i = static_cast<std::size_t>(std::find(tabs.begin(), tabs.end(), t) - tabs.begin());
       const auto cells = h2.tabCells(leaf);
+      if (!cells) return t;   // folha sem faixa de abas (uma janela so): nada a arrancar; a verificacao acima falha
       const float tx = cells->x(i) + dh::kTabGripW * 0.5f, ty = leaf.bounds.position.y + dh::kHeaderH * 0.5f;
       (void)h2.onEvent(Button(true, tx, ty));
       (void)h2.onEvent(Motion(tx + 40.f, 850.f, true));
@@ -259,9 +260,19 @@ int main() {
     {
       // Janela solta no centro da folha de idA: junta ao grupo como aba. A janela e a que a divisao da borda separou.
       const std::vector<SU::UIHandle> grupo = h2.model().tabsOf(idA);
-      const bool cNaFolhaNova = h2.model().contains(idC) && std::find(grupo.begin(), grupo.end(), idC) == grupo.end();
-      const SU::UIHandle t = floatTab(cNaFolhaNova ? idC : idB);
-      Check(h2.floating(t), "aba arrastada para fora flutua de novo");
+      // A janela separada pela borda (fora do grupo) esta numa folha de uma aba so: nao tem faixa de abas, entao e
+      // arrastada pelo grip do proprio quadro. A que ficou no grupo e a outra.
+      const SU::UIHandle t = std::find(grupo.begin(), grupo.end(), idC) == grupo.end() ? idC : idB;
+      {
+        W& fo = t == idC ? wc : wb;
+        const SU::Rect g = fo.frame.gripRect();
+        const float gx = g.position.x + g.size.x * 0.5f, gy = g.position.y + g.size.y * 0.5f;
+        (void)h2.onEvent(Button(true, gx, gy));
+        (void)h2.onEvent(Motion(gx + 40.f, 850.f, true));
+        (void)h2.onEvent(Button(false, gx + 40.f, 850.f));
+        h2.beginFrame(area, kWinW, kWinH);
+      }
+      Check(h2.floating(t), "janela separada pela borda flutua de novo ao ser arrastada");
       W& fw = t == idC ? wc : (t == idB ? wb : wa);
       const SU::Rect gA = leafOfTab(idA).bounds;
       dragTo(fw, gA.position.x + gA.size.x * 0.5f, gA.position.y + gA.size.y * 0.5f);

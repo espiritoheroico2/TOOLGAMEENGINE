@@ -37,19 +37,22 @@ TEST(canvas_scale_grows_and_shrinks_with_screen) {
 }
 
 TEST(canvas_element_scale_grows_from_center) {
-  Layout l;                       // ancora no centro, 200x100, sem deslocamento: retangulo x=400, y=350
+  // Ancora no centro da tela (0.5, 0.5) e canto superior esquerdo do retangulo no ponto da ancora, como no
+  // cabecalho de canvas_layout.hpp: x = 500, y = 400, 200x100. O centro do retangulo e (600, 450).
+  Layout l;
   l.width = 200.f;
   l.height = 100.f;
   Rect r = Compute(l, {1000.f, 800.f}, {1000.f, 800.f});
-  CHECK(Near(r.x, 400.f) && Near(r.y, 350.f));
-  l.scale = 2.f;                  // cresce 2x a partir do centro: o centro (500, 400) continua no mesmo lugar
+  CHECK(Near(r.x, 500.f) && Near(r.y, 400.f));
+  l.scale = 2.f;                  // cresce 2x a partir do centro: o centro (600, 450) continua no mesmo lugar
   r = Compute(l, {1000.f, 800.f}, {1000.f, 800.f});
   CHECK(Near(r.w, 400.f) && Near(r.h, 200.f));
-  CHECK(Near(r.x + r.w * 0.5f, 500.f) && Near(r.y + r.h * 0.5f, 400.f));
+  CHECK(Near(r.x, 400.f) && Near(r.y, 350.f));
+  CHECK(Near(r.x + r.w * 0.5f, 600.f) && Near(r.y + r.h * 0.5f, 450.f));
   l.scale = 0.5f;                 // encolhe 2x, mesmo centro
   r = Compute(l, {1000.f, 800.f}, {1000.f, 800.f});
   CHECK(Near(r.w, 100.f) && Near(r.h, 50.f));
-  CHECK(Near(r.x + r.w * 0.5f, 500.f) && Near(r.y + r.h * 0.5f, 400.f));
+  CHECK(Near(r.x + r.w * 0.5f, 600.f) && Near(r.y + r.h * 0.5f, 450.f));
   l.scale = 0.f;                  // escala invalida vira 1
   r = Compute(l, {1000.f, 800.f}, {1000.f, 800.f});
   CHECK(Near(r.w, 200.f) && Near(r.h, 100.f));
