@@ -234,6 +234,16 @@ public:
     textures_[rel] = std::move(t);
     return out;
   }
+  // Esquece a textura de um caminho (depois de gravar a imagem): a proxima consulta recarrega do disco. O serial sobe
+  // para o Entity Manager refazer os ponteiros, e o aviso de GPU sai pelo mesmo caminho do cache.
+  void reloadTexture(const std::string& rel) {
+    if (auto it = textures_.find(rel); it != textures_.end()) {
+      if (onTextureForget && it->second) onTextureForget(it->second->id);
+      textures_.erase(it);
+      ++serial_;
+    }
+    failedTex_.erase(rel);
+  }
   size_t meshCount() const { return models_.size(); }
   // Sobe quando um asset sai do cache (malha/textura recarregada ou descartada): ponteiros guardados antes ficam velhos.
   // O Entity Manager (em_sync.hpp) refaz tudo quando isto muda.
@@ -434,6 +444,7 @@ inline tool::Json saveLightingSettings(const tool::LightingSettings& s) {
   o.set("pointShadowLights", static_cast<double>(s.pointShadowLights)); o.set("pointShadowResolution", static_cast<double>(s.pointShadowResolution));
   o.set("ssao", s.ssao); o.set("ssaoKernel", static_cast<double>(s.ssaoKernel)); o.set("ssaoRadius", static_cast<double>(s.ssaoRadius));
   o.set("ssaoBias", static_cast<double>(s.ssaoBias)); o.set("ssaoPower", static_cast<double>(s.ssaoPower));
+  o.set("ssr", s.ssr); o.set("ssrStrength", static_cast<double>(s.ssrStrength));   // reflexo por tela (SSR)
   o.set("rayTracing", s.rayTracing); o.set("rtAo", s.rtAo); o.set("rtAoRays", static_cast<double>(s.rtAoRays)); o.set("rtAoRadius", static_cast<double>(s.rtAoRadius));
   o.set("bloom", s.bloom); o.set("bloomThreshold", static_cast<double>(s.bloomThreshold)); o.set("bloomStrength", static_cast<double>(s.bloomStrength));
   o.set("ambientIntensity", static_cast<double>(s.ambientIntensity)); o.set("preExposure", static_cast<double>(s.preExposure));
@@ -460,6 +471,8 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.ssaoRadius = ser::clampNum(o, "ssaoRadius", 0.5f, 0.01f, 5.f);
   s.ssaoBias = ser::clampNum(o, "ssaoBias", 0.025f, 0.f, 0.5f);
   s.ssaoPower = ser::clampNum(o, "ssaoPower", 1.f, 0.1f, 4.f);
+  s.ssr = ser::flag(o, "ssr", false);   // projeto antigo sem o campo: SSR desligado (padrao do usuario)
+  s.ssrStrength = ser::clampNum(o, "ssrStrength", 1.f, 0.f, 1.f);
   s.rayTracing = ser::flag(o, "rayTracing", true);
   s.rtAo = ser::flag(o, "rtAo", false);
   s.rtAoRays = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "rtAoRays", 16.f)), 1, 64));
@@ -468,7 +481,7 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.bloomThreshold = ser::clampNum(o, "bloomThreshold", 0.75f, 0.f, 1.f);
   s.bloomStrength = ser::clampNum(o, "bloomStrength", 0.8f, 0.f, 4.f);
   s.splitLambda = ser::clampNum(o, "splitLambda", 0.7f, 0.f, 1.f);
-  s.shadowDistance = ser::clampNum(o, "shadowDistance", 0.f, 0.f, 5000.f);
+  s.shadowDistance = ser::clampNum(o, "shadowDistance", 100.f, 0.f, 5000.f);   // projeto sem o campo: 100 m (padrao novo)
   s.blendFraction = ser::clampNum(o, "blendFraction", 0.1f, 0.f, 0.5f);
   s.casterExtension = ser::clampNum(o, "casterExtension", 60.f, 0.f, 1000.f);
   s.depthBias = ser::clampNum(o, "depthBias", 0.05f, 0.f, 5.f);
@@ -538,9 +551,19 @@ inline RenderSettings loadRenderSettings(const tool::Json& o) {
 }
 
 // Grava texto (cria as pastas se faltar); true se escreveu sem erro.
+// Grava em <arquivo>.tmp e troca pelo destino (rename). Uma falha no meio nao deixa o arquivo real pela metade.
 inline bool writeTextFile(const fs::path& p, const std::string& text) {
   std::error_code ec; fs::create_directories(p.parent_path(), ec);
-  std::ofstream f(p, std::ios::binary | std::ios::trunc); f << text; return static_cast<bool>(f);
+  fs::path tmp = p; tmp += ".tmp";
+  {
+    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+    f << text;
+    f.flush();
+    if (!f) { fs::remove(tmp, ec); return false; }
+  }
+  fs::rename(tmp, p, ec);   // no Windows, std::filesystem::rename substitui o destino existente
+  if (ec) { fs::remove(tmp, ec); return false; }
+  return true;
 }
 // Le um arquivo de texto inteiro; recusa arquivos acima de maxBytes (padrao 8 MB). true se leu.
 inline bool readTextFile(const fs::path& p, std::string& out, size_t maxBytes = 8u << 20) {

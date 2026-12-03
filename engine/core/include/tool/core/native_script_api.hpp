@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define TOOL_SCRIPT_API_VERSION 1u
+#define TOOL_SCRIPT_API_VERSION 2u
 
 #if defined(_WIN32)
   #define TOOL_SCRIPT_EXPORT __declspec(dllexport)
@@ -45,6 +45,8 @@ typedef struct ToolScriptCtx {
   void (*setColor)(void* host, const char* target, float r, float g, float b);
   bool (*lookupPos)(void* host, const char* target, float outPos[3]);
   void (*spawnCopy)(void* host, const char* source, const char* newName, const float* pos3);
+  // Propriedades do material do objeto: "roughness", "metallic", "emissive" (intensidade) e "opacity". Outros nomes sao recusados.
+  void (*setMaterialValue)(void* host, const char* target, const char* prop, float value);
 } ToolScriptCtx;
 
 typedef void (*ToolScriptStartFn)(ToolScriptCtx* ctx);

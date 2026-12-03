@@ -184,8 +184,7 @@ public:
 
     std::string src;
     if (!loadHlsl(hlslDir, "pbr.hlsl", src)) { debug().report("TOOL-E140", Severity::Error, "nao achei pbr.hlsl em " + hlslDir); release(); return false; }
-    std::string legacySrc;
-    if (!loadHlsl(hlslDir, "pbr_object.hlsl", legacySrc)) { debug().report("TOOL-E140", Severity::Error, "nao achei pbr_object.hlsl em " + hlslDir); release(); return false; }
+    // pbr_object.hlsl (pipeline legado) nao e mais compilado na abertura: nenhum pipeline o usava (~365 ms de compilacao medidos).
     std::string sh;
     if (!loadHlsl(hlslDir, "shadow.hlsl", sh)) { debug().report("TOOL-E140", Severity::Error, "nao achei shadow.hlsl em " + hlslDir); release(); return false; }
     std::string ssaoSrc, prepassSrc;
@@ -209,9 +208,6 @@ public:
     rhi::ShaderDesc vs; vs.stage = rhi::ShaderStage::Vertex; vs.entry = "VSMain"; vs.name = "pbr.vs"; vs.source = src;
     rhi::ShaderDesc ps; ps.stage = rhi::ShaderStage::Pixel; ps.entry = "PSMain"; ps.name = "pbr.ps"; ps.source = src;
     vs_ = mk(vs); ps_ = mk(ps);
-    rhi::ShaderDesc legacyVs; legacyVs.stage = rhi::ShaderStage::Vertex; legacyVs.entry = "VSMain"; legacyVs.name = "pbr_object.vs"; legacyVs.source = legacySrc;
-    rhi::ShaderDesc legacyPs; legacyPs.stage = rhi::ShaderStage::Pixel; legacyPs.entry = "PSMain"; legacyPs.name = "pbr_object.ps"; legacyPs.source = legacySrc;
-    legacyVs_ = mk(legacyVs); legacyPs_ = mk(legacyPs);
     reversedZ_ = !gl;   // Reversed-Z (near 1.0 -> far 0.0, GREATER_EQUAL) em Vulkan/D3D12/D3D11 para 10-20 km sem z-fighting
     rhi::PipelineDesc pd; pd.vs = vs_; pd.ps = ps_; pd.name = "pbr";
     pd.depthReverse = reversedZ_;
@@ -337,6 +333,25 @@ public:
       bloomCbH_ = dev.createBuffer({sizeof(BloomCB), rhi::BufferUsage::Uniform, true}, nullptr);
       bloomCbV_ = dev.createBuffer({sizeof(BloomCB), rhi::BufferUsage::Uniform, true}, nullptr);
       bloomCbComp_ = dev.createBuffer({sizeof(BloomCB), rhi::BufferUsage::Uniform, true}, nullptr);
+    }
+
+    // SSR (reflexo por tela, ssr.hlsl): passe de tela cheia entre as particulas e o bloom. Usa o VS do SSAO (mesmo
+    // triangulo). Se o arquivo ou o pipeline falhar, o SSR fica desligado e o resto da engine segue igual.
+    ssrReady_ = false;
+    {
+      std::string ssrSrc;
+      if (loadHlsl(hlslDir, "ssr.hlsl", ssrSrc)) {
+        rhi::ShaderDesc ssrDesc = fsv; ssrDesc.stage = rhi::ShaderStage::Pixel; ssrDesc.entry = "SsrMain";
+        ssrDesc.name = "ssr.ps"; ssrDesc.source = ssrSrc;
+        ssrPs_ = mk(ssrDesc);
+        rhi::PipelineDesc rp; rp.vs = fsVs_; rp.ps = ssrPs_; rp.name = "ssr"; rp.layout = {{3, 0}}; rp.vertexStride = 12;
+        rp.depth = rhi::Format::None;   // tela cheia sem profundidade, como o bloom
+        rp.uniformNames = {"SsrCB"}; rp.textureNames = {"GBuf", "Src"}; rp.color = colorFmt_; rp.cull = rhi::CullMode::None;
+        ssrPipe_ = dev.createPipeline(rp);
+        ssrCb_ = dev.createBuffer({sizeof(SsrGPU), rhi::BufferUsage::Uniform, true}, nullptr);
+        ssrReady_ = !ssrPs_.isNull() && !ssrPipe_.isNull() && !ssrCb_.isNull();
+      }
+      if (!ssrReady_) debug().report("TOOL-W150", Severity::Warning, "SSR indisponivel (ssr.hlsl nao carregou ou o pipeline falhou); reflexo desligado");
     }
 
     // FXAA na GPU (fxaa.hlsl em Vulkan/D3D12/D3D11 e fxaa.ps.430.glsl em OpenGL): 100% GPU sem fallback de CPU.
@@ -481,7 +496,7 @@ public:
     }
 
     pointCb_ = dev.createBuffer({sizeof(PointShadowGPU), rhi::BufferUsage::Uniform, true}, nullptr);
-    if (prePipe_.isNull() || ssaoPipe_.isNull() || blurPipe_.isNull() || pointClearPipe_.isNull() || fsVb_.isNull() || fsIb_.isNull() || ssaoCb_.isNull() || pipe_.isNull() || transPipe_.isNull() || legacyVs_.isNull() || legacyPs_.isNull() || shPipe_.isNull() || ptPipe_.isNull() || frameCb_.isNull() || objCb_.isNull() || batchCb_.isNull() || shCb_.isNull() || csmCb_.isNull() || iblCb_.isNull() || pointCb_.isNull()) { release(); return false; }
+    if (prePipe_.isNull() || ssaoPipe_.isNull() || blurPipe_.isNull() || pointClearPipe_.isNull() || fsVb_.isNull() || fsIb_.isNull() || ssaoCb_.isNull() || pipe_.isNull() || transPipe_.isNull() || shPipe_.isNull() || ptPipe_.isNull() || frameCb_.isNull() || objCb_.isNull() || batchCb_.isNull() || shCb_.isNull() || csmCb_.isNull() || iblCb_.isNull() || pointCb_.isNull()) { release(); return false; }
     ensureShadowTargets(1024);
     ensurePointTargets(64);
     resize(w, h);
@@ -518,11 +533,12 @@ public:
       t.bloomB = dev_->createTexture({hw, hh, 1, rhi::Format::RGBA16F, true}, nullptr);
       t.out = dev_->createTexture({w_, h_, 1, colorFmt_, true}, nullptr);
       t.glow = dev_->createTexture({w_, h_, 1, rhi::Format::RGBA16F, true}, nullptr);
+      t.ssr = dev_->createTexture({w_, h_, 1, colorFmt_, true}, nullptr);   // saida do SSR (cor da cena + reflexo)
       it = targets_.emplace(key, t).first;
     }
     it->second.lastUse = frame_;
     color_ = it->second.color; depth_ = it->second.depth; gbuf_ = it->second.gbuf; aoRaw_ = it->second.aoRaw; ao_ = it->second.ao;
-    bloomA_ = it->second.bloomA; bloomB_ = it->second.bloomB; outFull_ = it->second.out; glow_ = it->second.glow;
+    bloomA_ = it->second.bloomA; bloomB_ = it->second.bloomB; outFull_ = it->second.out; glow_ = it->second.glow; ssr_ = it->second.ssr;
     for (auto i = targets_.begin(); i != targets_.end();) {
       const u64 age = frame_ - i->second.lastUse;
       if (age > 120 || (targets_.size() > 3 && age >= 2)) { destroyTarget(i->second); i = targets_.erase(i); }
@@ -587,6 +603,16 @@ public:
     const LightPrism::Ibl::IblGPU ibl = LightPrism::Ibl::MakeIblGPU(fr.ambient, 1.0f, 1);
     dev_->updateBuffer(iblCb_, &ibl, sizeof(ibl));
 
+    ssrOn_ = fr.ssrOn && ssrReady_;
+    if (ssrOn_) {   // parametros do SSR deste quadro (a projecao vem da camera, como no SSAO)
+      SsrGPU sg{};
+      sg.proj00 = proj.m[0][0]; sg.proj11 = proj.m[1][1];
+      sg.invW = 1.f / static_cast<float>(w_); sg.invH = 1.f / static_cast<float>(h_);
+      sg.w = w_; sg.h = h_;
+      sg.steps = std::clamp<u32>(fr.ssrSteps, 1u, 64u);
+      sg.maxDist = fr.ssrMaxDist; sg.thickness = fr.ssrThickness; sg.strength = fr.ssrStrength;
+      dev_->updateBuffer(ssrCb_, &sg, sizeof sg);
+    }
     ssaoOn_ = fr.ssaoOn;
     if (ssaoOn_) {
       float proj4[4][4];
@@ -650,6 +676,25 @@ public:
     GpuMesh& g = upload(m);
     if (g.index.isNull()) return;
     addDraw(makeDraw(&g, world, mat));
+  }
+
+  // Varias instancias da mesma malha de uma vez (lote). A malha e a textura sao resolvidas uma vez; cada instancia
+  // recebe a sua matriz (worlds), a sua cor (albedo) e, se emissive nao for nullptr, a sua emissao. O resto do material
+  // vem de `base`. Mesmo resultado de chamar draw() para cada instancia, com menos trabalho por instancia.
+  void drawMany(const Mesh& m, const Mat4* worlds, const Vec3* albedo, const Vec3* emissive, std::size_t n, const Material& base) {
+    if (!open_ || n == 0) return;
+    GpuMesh& g = upload(m);
+    if (g.index.isNull()) return;
+    const Draw tmpl = makeDraw(&g, Mat4{}, base);
+    std::vector<Draw>& q = base.opacity < 1.f ? tdraws_ : draws_;
+    q.reserve(q.size() + n);
+    for (std::size_t i = 0; i < n; ++i) {
+      Draw d = tmpl;
+      d.world = worlds[i];
+      d.mat.albedo = albedo[i];
+      if (emissive) d.mat.emissive = emissive[i];
+      q.push_back(std::move(d));
+    }
   }
 
   // Objeto do Entity Manager que projeta sombra: entra SO nas listas de sombra (CSM e pontual). O desenho opaco e o prepasso dele
@@ -832,7 +877,8 @@ public:
           const render::SphereBounds worldBounds = render::transformSphere(d.world.m, d.mesh->bounds);
           const bool cameraVisible = render::sphereInFrustum(cameraFrustum, worldBounds);
           const bool emissive = !(d.mat.emissive.x <= 0.f && d.mat.emissive.y <= 0.f && d.mat.emissive.z <= 0.f);
-          queueItems_[i] = {gpuCull || cameraVisible, false, cameraVisible && emissive, !gpuCull || cameraVisible, d.mat.castShadow && d.mesh->count > 0};
+          // skipDepthPrepass tira o objeto do prepasso (SSAO e soft) sem tirar do desenho opaco.
+          queueItems_[i] = {gpuCull || cameraVisible, false, cameraVisible && emissive, (!gpuCull || cameraVisible) && !d.mat.skipDepthPrepass, d.mat.castShadow && d.mesh->count > 0};
         }
       });
     }
@@ -1071,7 +1117,7 @@ public:
     for (const ParticleDraw& pd : pdraws_) softWanted = softWanted || pd.soft > 0.f;
     softWanted = softWanted && !gbuf_.isNull();
     softReady_ = false;
-    if (ssaoOn_ || softWanted) {
+    if (ssaoOn_ || softWanted || ssrOn_) {   // o SSR tambem precisa do GBuf (normal e profundidade) deste quadro
       planQueuedBatches(renderQueues_.prepass, prepassItemsScratch_, prepassPlan_, [&](u32 index) {
         return BatchItem{reinterpret_cast<u64>(draws_[index].mesh), 0u};
       }, 4096);
@@ -1382,7 +1428,10 @@ public:
     partDrawn_ = 0;
     if (!pdraws_.empty() && partReady_ && partEnabled_) { GpuZoneScope gpuZone(dev_, "particles"); renderParticles(); }
 
-    out_ = color_;
+    // SSR: reflexo por tela sobre a cor ja desenhada. Entrada do bloom e do FXAA = a saida do SSR (ou a cor, sem SSR).
+    postIn_ = color_;
+    if (ssrOn_ && softReady_ && !ssr_.isNull()) { GpuZoneScope gpuZone(dev_, "ssr"); runSsr(); postIn_ = ssr_; }
+    out_ = postIn_;
     if (bloomOn_ && !bloomA_.isNull() && !bloomThrPipe_.isNull()) { { GpuZoneScope gpuZone(dev_, "bloom"); runBloom(); } out_ = outFull_; }
     // FSR 1: amplia a imagem renderizada (w_ x h_) para o tamanho de saida pedido; a leitura (readback) passa a vir dela.
     fsrActive_ = false;
@@ -1613,7 +1662,7 @@ private:
   struct ShadowQueue { BatchPlan plan; std::vector<const Draw*> orderedDraws; size_t instanceBase = 0; };
   struct PointFaceSignature { u64 light = 0, casters = 0; bool operator==(const PointFaceSignature&) const = default; };
   struct PointFaceCache { PointFaceSignature signature{}; bool valid = false, targetResetPending = false, renderFailed = false; };
-  struct Target { rhi::TextureId color, depth, gbuf, aoRaw, ao, bloomA, bloomB, out, glow; u64 lastUse = 0; };
+  struct Target { rhi::TextureId color, depth, gbuf, aoRaw, ao, bloomA, bloomB, out, glow, ssr; u64 lastUse = 0; };
   struct Imports { rhi::BufferId points, spots, globals, sun, grid, cells, indices; };
 
   static Mat4 toTool(const LightPrism::Mat4& m) { Mat4 r; for (int c = 0; c < 4; ++c) for (int k = 0; k < 4; ++k) r.m[c][k] = m.m[k][c]; return r; }
@@ -1845,6 +1894,20 @@ private:
     out_ = fxaaOut_;
   }
 
+  // Passe do SSR: le a cor (color_) e o GBuf do prepasso, e escreve em ssr_ a cena com o reflexo por cima.
+  void runSsr() {
+    render::PassTimer ssrTimer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Ssr)]};
+    auto c = dev_->beginCommands();
+    c->begin(ssr_, kNullHandle, 0.f, 0.f, 0.f, 0.f);
+    c->setPipeline(ssrPipe_);
+    c->setUniform(0, ssrCb_);
+    c->setTexture(0, gbuf_);
+    c->setTexture(1, color_);
+    c->setVertexBuffer(fsVb_); c->setIndexBuffer(fsIb_);
+    recordDraw(*c, render::RenderPassId::Ssr, 3, 1);
+    c->end(); dev_->submit(*c);
+  }
+
   void runBloom() {
     BloomCB base{};
     base.srcSize[0] = static_cast<f32>(w_); base.srcSize[1] = static_cast<f32>(h_);
@@ -1884,7 +1947,7 @@ private:
       render::PassTimer timer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::BloomComposite)]};
       auto c = dev_->beginCommands();
       c->begin(outFull_, kNullHandle, 0.f, 0.f, 0.f, 1.f);
-      c->setPipeline(bloomCompPipe_); c->setUniform(0, bloomCbComp_); c->setTexture(0, color_); c->setTexture(1, bloomA_);
+      c->setPipeline(bloomCompPipe_); c->setUniform(0, bloomCbComp_); c->setTexture(0, postIn_); c->setTexture(1, bloomA_);
       fullscreen(*c, render::RenderPassId::BloomComposite); c->end(); dev_->submit(*c);
     }
   }
@@ -1968,7 +2031,7 @@ private:
     for (auto& [k, g] : dyn_) freeMesh(g);
     dyn_.clear();
     for (auto& [k, t] : targets_) destroyTarget(t);
-    targets_.clear(); color_ = depth_ = bloomA_ = bloomB_ = outFull_ = out_ = glow_ = kNullHandle;
+    targets_.clear(); color_ = depth_ = bloomA_ = bloomB_ = outFull_ = out_ = glow_ = ssr_ = postIn_ = kNullHandle;
     for (auto& [k, t] : texs_) dev_->destroy(t);
     texs_.clear();
     if (!white_.isNull()) { dev_->destroy(white_); white_ = kNullHandle; }
@@ -1982,7 +2045,7 @@ private:
     for (auto& h : hizCb_) if (!h.isNull()) { dev_->destroy(h); h = kNullHandle; }
     for (auto& [k, s] : hizSets_) destroyHiz(s);
     hizSets_.clear(); occCompactCap_ = occArgsCap_ = emOccVisCap_ = emOccArgsCap_ = 0; occReady_ = false; occEmReady_ = false; gpuOccFrame_ = false; emOccFrame_ = false; drawCompact_ = drawArgs_ = emDrawVis_ = emDrawArgs_ = kNullHandle;
-    for (auto* h : {&frameCb_, &objCb_, &batchCb_, &instBuf_, &emiInstBuf_, &transInstBuf_, &shadowInstBuf_, &prepassInstBuf_, &shCb_, &csmCb_, &iblCb_, &pointCb_, &brdfTex_, &probeAtlas_, &shDepth_, &pointDepth_, &pipe_, &shPipe_, &ptPipe_, &pointClearPipe_, &vs_, &ps_, &legacyVs_, &legacyPs_, &shVs_, &shPs_, &ptVs_, &ptPs_, &pointClearPs_,
+    for (auto* h : {&ssrCb_, &ssrPipe_, &ssrPs_, &frameCb_, &objCb_, &batchCb_, &instBuf_, &emiInstBuf_, &transInstBuf_, &shadowInstBuf_, &prepassInstBuf_, &shCb_, &csmCb_, &iblCb_, &pointCb_, &brdfTex_, &probeAtlas_, &shDepth_, &pointDepth_, &pipe_, &shPipe_, &ptPipe_, &pointClearPipe_, &vs_, &ps_, &legacyVs_, &legacyPs_, &shVs_, &shPs_, &ptVs_, &ptPs_, &pointClearPs_,
                     &prePipe_, &ssaoPipe_, &blurPipe_, &fsVb_, &fsIb_, &ssaoCb_, &preVs_, &prePs_, &fsVs_, &ssaoPs_, &blurPs_,
                     &emiPipe_, &emiPs_, &transPipe_, &pipeDs_, &transPipeDs_, &bloomThrPipe_, &bloomBlurPipe_, &bloomCompPipe_, &bloomCbThr_, &bloomCbH_, &bloomCbV_, &bloomCbComp_, &bloomThrPs_, &bloomBlurPs_, &bloomCompPs_,
                     &partVs_, &partPsAlpha_, &partPsAdd_, &partPsGlow_, &partPipeAlpha_, &partPipeAdd_, &partPipeGlow_, &partVb_, &partIb_, &partCb_, &partBuf_,
@@ -2067,6 +2130,20 @@ private:
   rhi::TextureId pointStrip_[kMaxPointShadowLights], pointDepth_;
   u32 pointW_ = 0, pointCount_ = 0, pointRes_ = 512;
   bool pointOn_ = false, ssaoOn_ = false;
+  // SSR: ligado neste quadro, e se o pipeline do ssr.hlsl existe (sem ele o reflexo fica desligado).
+  bool ssrOn_ = false, ssrReady_ = false;
+  // Parametros do SSR por quadro: 48 bytes, mesmo layout do cbuffer SsrCB de ssr.hlsl (linhas de 16 bytes).
+  struct SsrGPU {
+    float proj00, proj11;      // P00 e P11 da projecao
+    float invW, invH;          // 1 / tamanho da imagem
+    u32 w, h, steps;           // tamanho e passos do raio
+    float maxDist;             // alcance do raio, metros de view
+    float thickness, strength; // espessura aceita e intensidade maxima
+    float pad[2];
+  };
+  rhi::ShaderId ssrPs_;
+  rhi::PipelineId ssrPipe_;
+  rhi::BufferId ssrCb_;
   // Particulas: pedidos do quadro, copia de juncao, shaders/pipelines e buffers (quads, quad unitario, indices, cbuffer).
   std::vector<ParticleDraw> pdraws_;
   std::vector<ParticleQuadGPU> partCpu_;
@@ -2559,6 +2636,7 @@ private:
   rhi::PipelineId pipeDs_, transPipeDs_;   // variantes sem cull (material dupla face); nulas = cai no pipeline normal
   bool normalSlot_ = false;                // pipeline tem o slot kNormalMapSlot (normal map)
   rhi::TextureId color_, depth_, gbuf_, aoRaw_, ao_;
+  rhi::TextureId ssr_, postIn_;   // ssr_: saida do SSR; postIn_: entrada do bloom e do FXAA (cor ou ssr_)
   rhi::TextureId glow_;
   rhi::ShaderId emiPs_; rhi::PipelineId emiPipe_;
   rhi::TextureId bloomA_, bloomB_, outFull_;
@@ -2573,7 +2651,7 @@ private:
   rhi::ShaderId bloomThrPs_, bloomBlurPs_, bloomCompPs_;
   rhi::PipelineId bloomThrPipe_, bloomBlurPipe_, bloomCompPipe_;
   rhi::BufferId bloomCbThr_, bloomCbH_, bloomCbV_, bloomCbComp_;
-  void destroyTarget(Target& t) { dev_->destroy(t.glow); dev_->destroy(t.color); dev_->destroy(t.depth); dev_->destroy(t.gbuf); dev_->destroy(t.aoRaw); dev_->destroy(t.ao); dev_->destroy(t.bloomA); dev_->destroy(t.bloomB); dev_->destroy(t.out); }
+  void destroyTarget(Target& t) { dev_->destroy(t.ssr); dev_->destroy(t.glow); dev_->destroy(t.color); dev_->destroy(t.depth); dev_->destroy(t.gbuf); dev_->destroy(t.aoRaw); dev_->destroy(t.ao); dev_->destroy(t.bloomA); dev_->destroy(t.bloomB); dev_->destroy(t.out); }
   rhi::Format colorFmt_ = rhi::Format::RGBA8_SRGB;
   std::unordered_map<u64, Target> targets_;
   u64 frame_ = 0;

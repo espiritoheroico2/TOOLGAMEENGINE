@@ -10,10 +10,13 @@
 //   handleEvent: guarda cliques, arraste (botao direito ou do meio = orbita) e roda do mouse para o proximo draw.
 //   draw:        desenha a moldura, a barra, a imagem (Conter) e devolve os pedidos do quadro.
 
+#include "panel_frame.hpp"
 #include "window_palette.hpp"
 #include "theme_colors.hpp"
 #include "i18n.hpp"
 #include "scene_view_model.hpp"
+#include "tool_icons.hpp"
+#include "toolbar_row.hpp"
 #include "spriteui_host.hpp"
 #include "sui_panel.hpp"
 #include "view_painter.hpp"
@@ -67,7 +70,12 @@ struct Values {
   std::vector<vm::Pixel> px, pxB;
   std::vector<std::uint32_t> ids;
   std::vector<std::uint8_t> sel;
+  // Botoes de operacao: habilitados pelo host (extrudar exige face selecionada; desfazer/refazer exigem historico).
+  bool canExtrude = false, canUndo = false, canRedo = false;
 };
+
+// Operacoes da barra (Requests::action). Extrudir, desfazer, refazer e salvar.
+inline constexpr int kActExtrude = 0, kActUndo = 1, kActRedo = 2, kActSave = 3;
 
 // Pedidos que o painel devolve ao host: troca de modo, orbita (pixels), zoom (passos da roda), moldura (X e ?) e pick.
 struct Requests {
@@ -78,6 +86,7 @@ struct Requests {
   bool select = false;                     // clique na malha: escolhe selectIndex (-1 = clique no vazio)
   int selectIndex = -1;                    // id do elemento (Values::ids) sob o clique
   bool selectAdd = false;                  // Ctrl ou Shift: alterna o elemento em vez de substituir a selecao
+  int action = -1;                         // kActExtrude..kActSave: botao da barra clicado neste quadro (-1 = nenhum)
 };
 
 // Arestas unicas (a < b) de uma lista de triangulos: uma aresta compartilhada por dois triangulos aparece uma vez.
@@ -138,6 +147,8 @@ public:
           if (frameDown(e.button.x, e.button.y)) return true;
           pressedMode_ = modeAt(e.button.x, e.button.y);
           if (pressedMode_ >= 0) return true;
+          pressedAction_ = actionAt(e.button.x, e.button.y);
+          if (pressedAction_ >= 0) return true;
           // Clique na area da malha: vira pick se o ponteiro nao andar (ver SDL_EVENT_MOUSE_BUTTON_UP).
           leftInBody_ = body_.contains(e.button.x, e.button.y);
           pressAt_ = {e.button.x, e.button.y};
@@ -149,6 +160,11 @@ public:
         if (e.button.button == SDL_BUTTON_LEFT && pressedMode_ >= 0) {
           if (modeAt(e.button.x, e.button.y) == pressedMode_) pendingMode_ = pressedMode_;
           pressedMode_ = -1;
+          return true;
+        }
+        if (e.button.button == SDL_BUTTON_LEFT && pressedAction_ >= 0) {
+          if (actionAt(e.button.x, e.button.y) == pressedAction_) pendingAction_ = pressedAction_;
+          pressedAction_ = -1;
           return true;
         }
         if (e.button.button == SDL_BUTTON_LEFT && leftInBody_) {
@@ -198,7 +214,7 @@ public:
 
   // Desenha a moldura, a barra e a imagem. Os pedidos do quadro saem em `out`.
   bool draw(SDL_Renderer* renderer, const Values& v, Requests& out) {
-    refreshPalette();
+    pf_.colors.refresh();
     out.close = closeRequested_;
     out.help = helpRequested_;
     closeRequested_ = helpRequested_ = false;
@@ -207,6 +223,7 @@ public:
       orbiting_ = leftInBody_ = pendingPick_ = false;
       pendingOrbitX_ = pendingOrbitY_ = pendingZoom_ = 0.f;
       pendingMode_ = pressedMode_ = -1;
+      pendingAction_ = pressedAction_ = -1;
       frame_.reset();
       return true;
     }
@@ -214,6 +231,8 @@ public:
     pendingOrbitX_ = pendingOrbitY_ = pendingZoom_ = 0.f;
     out.setMode = pendingMode_;
     pendingMode_ = -1;
+    out.action = pendingAction_;
+    pendingAction_ = -1;
     if (pendingPick_) {   // o pick usa os pontos deste quadro (o host projetou a malha antes de chamar draw)
       pendingPick_ = false;
       out.select = true;
@@ -225,53 +244,37 @@ public:
     const sui::Box rect = rect_;
     const bool framed = frame_.placed();
     const sui::Box bar{rect.x, rect.y, rect.w, kToolbarH};
-    std::vector<SR::ClipRectGPU> clips{{rect.x, rect.y, rect.x + rect.w, rect.y + rect.h}, {body_.x, body_.y, body_.x + body_.w, body_.y + body_.h}};
-    if (framed) {   // o clip 0 cobre a moldura inteira: o cabecalho tambem aparece
-      const ToolEngine::SpriteUi::Rect f = frame_.rect();
-      clips[0] = {f.position.x, f.position.y, f.position.x + f.size.x, f.position.y + f.size.y};
-    }
-    view::PaintList list;
-    list.owner = sui::handleFor(0);
+    const ToolEngine::SpriteUi::Rect fr = frame_.rect();
+    pf_.begin(rect, body_, framed ? &fr : nullptr, sui::handleFor(0));
+    auto& clips = pf_.clips;
+    auto& list = pf_.list;
+    view::ShapeList& chrome = pf_.chrome;
     if (framed) {
       ToolEngine::SpriteUi::Widgets::WindowFrameState st;
       st.active = true;
       st.dragging = frame_.dragging();
       st.docked = frame_.docked();
-      frameColors_ = editor::window_palette::Standard();
-      auto frameItems = ToolEngine::SpriteUi::Widgets::BuildWindowFrameItems(list.owner, frame_.rect(), frame_.metrics(), st, frameColors_, -2.f, list.paint);
+      auto frameItems = ToolEngine::SpriteUi::Widgets::BuildWindowFrameItems(list.owner, frame_.rect(), frame_.metrics(), st, pf_.colors.frame, -2.f, list.paint);
       list.paint += frameItems.size() + 1;
       list.items.insert(list.items.end(), frameItems.begin(), frameItems.end());
     }
-    list.items.push_back(sui::Canvas::solidItem(rect.x, rect.y, rect.w, rect.h, view::premultiplied(kPanelFill), 0.f, list.owner, 0u, list.paint++));
+    list.items.push_back(sui::Canvas::solidItem(rect.x, rect.y, rect.w, rect.h, view::premultiplied(pf_.colors.panel), 0.f, list.owner, 0u, list.paint++));
     if (v.hasMesh && v.image && body_.w >= 1.f && body_.h >= 1.f) {
       sdl_.setView(kMeshSlot, v.image);
       appendImage(v, list);
     }
-    view::ShapeList chrome;
     buildToolbar(v, bar, chrome);
     buildOverlay(v, chrome);
     if (!v.hasMesh && !v.message.empty()) {
-      chrome.text({body_.x + body_.w * 0.5f, body_.y + body_.h * 0.5f - 8.f}, v.message, kFont, kTextDim, true, body_.w - 24.f);
+      chrome.text({body_.x + body_.w * 0.5f, body_.y + body_.h * 0.5f - 8.f}, v.message, kFont, pf_.colors.textDim, true, body_.w - 24.f);
     }
-    if (!v.note.empty()) chrome.text({body_.x + kPad, body_.y + body_.h - kFont - 6.f}, v.note, kFont, kTextDim, false, body_.w - 2.f * kPad);
+    if (!v.note.empty()) chrome.text({body_.x + kPad, body_.y + body_.h - kFont - 6.f}, v.note, kFont, pf_.colors.textDim, false, body_.w - 2.f * kPad);
     if (framed) buildHeader(chrome);
     painter_.append(chrome, 0u, list);
     return view::drawPaintList(renderer, sdl_, extractor_, packet_, frameId_, clips, list);
   }
 
 private:
-  // Cores da paleta em uso (theme_colors.hpp), refeitas no inicio de draw(): trocar o tema repinta a janela.
-  void refreshPalette() {
-    const editor::theme_colors::Colors t = editor::theme_colors::Active();
-    auto c = [](const editor::palette::Rgb& x) { return view::rgbaF(x.r, x.g, x.b, x.a); };
-    kPanelFill = c(editor::theme_colors::WithAlpha(t.panel, 250.f / 255.f));
-    kButtonFill = c(t.btn);
-    kButtonOn = c(t.btnOn);
-    kText = c(t.text);
-    kTextDim = c(t.textDim);
-    kAccent = c(t.accent);
-  }
-
   // Marcadores do overlay: vertices e centros de face como pontos; arestas como linhas. Selecionado = cor de destaque.
   void buildOverlay(const Values& v, view::ShapeList& out) const {
     if (!v.hasMesh) return;
@@ -311,6 +314,12 @@ private:
       if (b.box.contains(x, y)) return b.mode;
     return -1;
   }
+  // Operacao sob o ponto (ou -1); so botoes habilitados no ultimo draw respondem.
+  [[nodiscard]] int actionAt(float x, float y) const {
+    for (const ActionButton& b : actions_)
+      if (b.enabled && b.box.contains(x, y)) return b.action;
+    return -1;
+  }
 
   // Titulo em negrito (duas passadas), circulo do "?" e grip (2 colunas x 3 pontos).
   void buildHeader(view::ShapeList& out) {
@@ -318,35 +327,40 @@ private:
     const ToolEngine::SpriteUi::Rect grip = frame_.gripRect();
     const ToolEngine::SpriteUi::Rect help = frame_.helpRect();
     const editor::scene_view_model::Pixel hc{help.position.x + help.size.x * 0.5f, help.position.y + help.size.y * 0.5f};
-    out.circleFilled(hc, help.size.x * 0.5f, kAccent);
-    out.text({hc.x, hc.y - kFont * 0.62f}, "?", kFont, kText, true);
+    out.circleFilled(hc, help.size.x * 0.5f, pf_.colors.accent);
+    out.text({hc.x, hc.y - kFont * 0.62f}, "?", kFont, pf_.colors.text, true);
     const float tx = frame_.titleTextX();
     const float ty = head.position.y + (head.size.y - kTitleFont) * 0.5f;
-    out.text({tx, ty}, editor::T("Mesh Editor"), kTitleFont, kText);
-    out.text({tx + 0.7f, ty}, editor::T("Mesh Editor"), kTitleFont, kText);
+    out.text({tx, ty}, editor::T("Mesh Editor"), kTitleFont, pf_.colors.text);
+    out.text({tx + 0.7f, ty}, editor::T("Mesh Editor"), kTitleFont, pf_.colors.text);
     const float cx = grip.position.x + grip.size.x * 0.5f, cy = grip.position.y + grip.size.y * 0.5f;
     for (int c = 0; c < 2; ++c) {
       for (int r = 0; r < 3; ++r) {
         const editor::scene_view_model::Pixel a{cx - 3.f + 4.f * static_cast<float>(c), cy - 4.f + 4.f * static_cast<float>(r)};
-        out.rectFilled(a, {a.x + 2.f, a.y + 2.f}, kTextDim);
+        out.rectFilled(a, {a.x + 2.f, a.y + 2.f}, pf_.colors.textDim);
       }
     }
   }
 
-  // Barra: os tres modos de selecao; o ativo fica destacado.
+  // Barra: os tres modos de selecao (icone + texto; o ativo fica destacado) e, depois de um separador, as
+  // ferramentas de modelagem do plano 45 que ainda nao estao ligadas. Essas aparecem em cinza e nao respondem ao clique.
   void buildToolbar(const Values& v, const sui::Box& bar, view::ShapeList& out) {
     modes_.clear();
-    float x = bar.x + kPad;
-    const float y = bar.y + (bar.h - kBtnH) * 0.5f;
+    toolbar_row::ToolbarRow row{out, painter_, bar.x + kPad, bar.y + (bar.h - kBtnH) * 0.5f, {pf_.colors.button, pf_.colors.buttonOn, pf_.colors.text, pf_.colors.textDim}};
+    const tool_icons::Icon modeIcons[kModeCount] = {tool_icons::Icon::Vertex, tool_icons::Icon::Edge, tool_icons::Icon::Face};
     const char* labels[kModeCount] = {"Vertex", "Edge", "Face"};
-    for (int m = 0; m < kModeCount; ++m) {
-      const std::string label = editor::T(labels[m]);
-      const float w = painter_.measure(label, kFont) + 18.f;
-      const sui::Box b{x, y, w, kBtnH};
-      out.rectFilled({b.x, b.y}, {b.x + b.w, b.y + b.h}, v.mode == m ? kButtonOn : kButtonFill, 4.f);
-      out.text({b.x + b.w * 0.5f, b.y + (b.h - kFont) * 0.5f}, label, kFont, kText, true);
-      modes_.push_back({b, m});
-      x += w + 4.f;
+    for (int m = 0; m < kModeCount; ++m) modes_.push_back({row.iconButton(labels[m], modeIcons[m], {.active = v.mode == m}), m});
+    // Operacoes (D01): extrudir, desfazer, refazer e salvar. Desabilitado = cinza e nao responde ao clique.
+    // Mover e cortar continuam fora da 1.0 (plano 45).
+    row.separator();
+    actions_.clear();
+    const tool_icons::Icon acts[] = {tool_icons::Icon::Extrude, tool_icons::Icon::Undo, tool_icons::Icon::Redo, tool_icons::Icon::Save};
+    const char* actLabels[] = {"Extrude", "Undo", "Redo", "Save"};
+    const bool enabled[] = {v.canExtrude, v.canUndo, v.canRedo, v.hasMesh};
+    const int ids[] = {kActExtrude, kActUndo, kActRedo, kActSave};
+    for (int i = 0; i < 4; ++i) {
+      const sui::Box box = row.iconButton(actLabels[i], acts[i], {.dim = !enabled[i]});
+      actions_.push_back({box, ids[i], enabled[i]});
     }
   }
 
@@ -356,13 +370,7 @@ private:
     int mode = 0;
   };
 
-  // Cores (atualizadas por refreshPalette).
-  inline static view::Color kPanelFill = view::Rgba(14, 19, 28, 250);
-  inline static view::Color kButtonFill = view::Rgba(33, 41, 54);
-  inline static view::Color kButtonOn = view::Rgba(51, 92, 133);
-  inline static view::Color kText = view::Rgba(233, 234, 238);
-  inline static view::Color kTextDim = view::Rgba(143, 144, 153);
-  inline static view::Color kAccent = view::Rgba(64, 102, 178);
+  // Cores do tema: pf_.colors (panel_frame.hpp), refeitas so quando a paleta muda.
   // Marcadores do overlay (cores fixas: destacam a malha nos dois temas).
   inline static view::Color kDot = view::Rgba(200, 205, 215, 255);
   inline static view::Color kEdge = view::Rgba(170, 200, 235, 200);
@@ -374,7 +382,7 @@ private:
   sui::Box body_{};
   bool visible_ = false;
   window_frame::Frame frame_;
-  ToolEngine::SpriteUi::Widgets::WindowFrameColors frameColors_{};
+  panel_frame::PanelFrame pf_;   // recortes, lista de pintura, formas e cores (reaproveitados entre quadros)
   std::optional<ToolEngine::SpriteUi::Rect> dock_;
   bool closeRequested_ = false;
   bool helpRequested_ = false;
@@ -382,6 +390,8 @@ private:
   float pendingOrbitX_ = 0.f, pendingOrbitY_ = 0.f, pendingZoom_ = 0.f;
   int pendingMode_ = -1;
   int pressedMode_ = -1;
+  int pendingAction_ = -1;
+  int pressedAction_ = -1;
   bool leftInBody_ = false;          // o botao esquerdo foi pressionado sobre a malha (candidato a clique)
   bool pendingPick_ = false;         // clique confirmado: o proximo draw escolhe o elemento
   bool pickAdd_ = false;
@@ -389,6 +399,12 @@ private:
   vm::Pixel pickAt_{};
   vm::Pixel mouse_{};
   std::vector<ModeButton> modes_;
+  struct ActionButton {
+    sui::Box box;
+    int action = -1;
+    bool enabled = true;
+  };
+  std::vector<ActionButton> actions_;
 
   view::ShapePainter painter_;
   sui::SpriteUiSdlRenderer& sdl_;

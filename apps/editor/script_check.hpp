@@ -137,6 +137,7 @@ inline const std::vector<ApiFn>& apiFns() {
     {"setPosition", 4, 4, "setPosition(target, x, y, z)"},
     {"setRotation", 4, 4, "setRotation(target, x, y, z)"},
     {"setColor", 4, 4, "setColor(target, r, g, b)"},
+    {"setMaterialValue", 3, 3, "setMaterialValue(target, prop, value)"},
     {"position", 1, 1, "position(name)"},
   };
   return fns;
@@ -146,7 +147,7 @@ inline const std::vector<ApiFn>& apiFns() {
 inline const std::set<std::string>& knownGlobals() {
   static const std::set<std::string> g = {
     "send", "setActive", "instantiate", "destroy", "addComponent", "removeComponent", "setPosition", "setRotation",
-    "setColor", "position", "input", "debug", "time", "vec3", "Math", "JSON", "Number", "String", "Boolean", "Array",
+    "setColor", "setMaterialValue", "position", "input", "debug", "time", "vec3", "Math", "JSON", "Number", "String", "Boolean", "Array",
     "Object", "Date", "RegExp", "Error", "TypeError", "RangeError", "Symbol", "Map", "Set", "Promise", "parseInt",
     "parseFloat", "isNaN", "isFinite", "undefined", "NaN", "Infinity", "globalThis"};
   return g;

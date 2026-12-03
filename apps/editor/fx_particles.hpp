@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -177,14 +178,14 @@ inline void Editor::submitFx(const tool::Camera& cam) {
   const tool::Vec3 upv = tool::cross(right, fwd);
   const tool::f32 R[3] = {right.x, right.y, right.z}, U[3] = {upv.x, upv.y, upv.z}, F[3] = {fwd.x, fwd.y, fwd.z};
   const tool::f32 eye[3] = {cam.eye.x, cam.eye.y, cam.eye.z};
-  struct FxDrawJob { FxRuntime* rt = nullptr; float z2d = 0.f; bool mode2D = false; };
+  struct FxDrawJob { FxRuntime* rt = nullptr; float z2d = 0.f; bool mode2D = false; tool::particles::MeshKind mesh = tool::particles::MeshKind::Sprite; };
   std::vector<FxDrawJob> jobs;
   jobs.reserve(fxRt.size());
   w.eachRead<ParticleFxComp>([&](tool::Entity e, const ParticleFxComp& pc) {
     if (cw.has<Inactive>(e) || hiddenInView(e)) return;
     auto it = fxRt.find(e.index);
     if (it == fxRt.end() || !it->second.sys || it->second.sys->alive() == 0) return;
-    jobs.push_back({&it->second, pc.mode2D ? worldMat(e).m[3][2] : 0.f, pc.mode2D});
+    jobs.push_back({&it->second, pc.mode2D ? worldMat(e).m[3][2] : 0.f, pc.mode2D, pc.fx.mesh});
   });
   if (jobs.empty()) return;
   auto buildOne = [&](FxDrawJob& jb) {
@@ -203,8 +204,41 @@ inline void Editor::submitFx(const tool::Camera& cam) {
   } else {
     for (FxDrawJob& jb : jobs) buildOne(jb);
   }
+  // Teto de desenhos de malha por efeito e quadro: cada particula em malha e um draw proprio (ainda sem instancia).
+  constexpr std::size_t kMeshParticleMax = 4096;
   for (const FxDrawJob& jb : jobs) {
     const FxRuntime& rt = *jb.rt;
+    // Particulas em malha (cubo ou esfera, so no modo 3D): cada quad vira uma malha com escala = tamanho e cor = albedo.
+    // O alfa da cor nao entra (a malha desenha opaca); o modo 2D continua com sprite.
+    if (jb.mesh != tool::particles::MeshKind::Sprite && !jb.mode2D) {
+      // Lote: uma chamada por efeito (malha e textura resolvidas uma vez), com matriz, cor e emissao de cada particula.
+      const tool::Mesh& shape = jb.mesh == tool::particles::MeshKind::Cube ? cube : sphere;
+      const std::size_t n = std::min<std::size_t>(rt.batch.quads.size(), kMeshParticleMax);
+      std::vector<tool::Mat4> worlds(n);
+      std::vector<tool::Vec3> albedo(n), emissive(n);
+      const bool bloom = rt.batch.shader == tool::particles::ShaderKind::Bloom;
+      for (std::size_t i = 0; i < n; ++i) {
+        const tool::particles::QuadInstance& q = rt.batch.quads[i];
+        tool::Mat4& world = worlds[i];   // identidade, depois escala uniforme e translacao (coluna m[3] = posicao)
+        world.m[0][0] = world.m[1][1] = world.m[2][2] = q.size;
+        world.m[3][0] = q.cx; world.m[3][1] = q.cy; world.m[3][2] = q.cz;
+        albedo[i] = {static_cast<tool::f32>(q.color & 0xffu) / 255.f, static_cast<tool::f32>((q.color >> 8) & 0xffu) / 255.f,
+                     static_cast<tool::f32>((q.color >> 16) & 0xffu) / 255.f};
+        // Material: lit = false faz a malha brilhar com a propria cor; bloom tambem brilha, com o ganho do efeito.
+        if (!rt.batch.lit) emissive[i] = albedo[i];
+        else if (bloom) emissive[i] = {albedo[i].x * rt.batch.emissive, albedo[i].y * rt.batch.emissive, albedo[i].z * rt.batch.emissive};
+        else emissive[i] = {0.f, 0.f, 0.f};
+      }
+      tool::Material base;
+      base.castShadow = false;   // particulas nao projetam sombra (custo alto e pouco visivel)
+      // Nem entram no prepasso de profundidade (SSAO/soft): so o desenho opaco. TOOL_FX_MESH_PREPASS=1 (diagnostico, para
+      // comparar o ambiente-oclusao antes e depois) volta ao comportamento anterior, com as malhas no prepasso.
+      static const bool meshInPrepass = std::getenv("TOOL_FX_MESH_PREPASS") != nullptr;
+      base.skipDepthPrepass = !meshInPrepass;
+      if (n > 0) gpu.drawMany(shape, worlds.data(), albedo.data(), emissive.data(), n, base);
+      fxQuadsLast += n;
+      continue;
+    }
     const auto* list = (rt.batch.shader == tool::particles::ShaderKind::Alpha && !jb.mode2D) ? &rt.sorted : &rt.batch.quads;
     if (list->empty()) continue;
     static_assert(sizeof(tool::particles::QuadInstance) == sizeof(tool::ParticleQuadGPU), "layout do quad: biblioteca x renderer");

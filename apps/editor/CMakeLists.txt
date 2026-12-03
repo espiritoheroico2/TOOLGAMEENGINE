@@ -1,4 +1,8 @@
 add_executable(tool_editor main.cpp image_io.cpp)
+# Versao e metadados do .exe (Windows). O .rc so entra no build do MSVC/Windows.
+if(WIN32)
+  target_sources(tool_editor PRIVATE tool_editor.rc)
+endif()
 target_include_directories(tool_editor PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
 target_link_libraries(tool_editor PRIVATE tool::scene tool::canvas tool::render tool::narrative tool::physics tool::input tool::rhi tool::audio tool::assets tool::pack tool::mod tool::particles SDL3::SDL3-static)
 if(TOOL_WITH_MINIAUDIO)

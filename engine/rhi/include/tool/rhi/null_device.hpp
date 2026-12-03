@@ -105,7 +105,7 @@ private:
   bool valid(Handle h, Kind k) const { auto it = kind_.find(h.index); return ids_.alive(h) && it != kind_.end() && it->second == k; }
 
   // Lista de comandos do NullDevice: valida cada chamada entre begin() e end().
-  // Atenção: setTargets() e setStorage() nao sao sobrescritos aqui, entao nao sao validados.
+  // setTargets() e setStorage() tambem sao validados (falha 16 do doc 01).
   class Cmd final : public ICommandList {
   public:
     // Liga a lista ao dispositivo que a criou.
@@ -142,6 +142,15 @@ private:
     void setUniform(u32, BufferId b) override { if (check() && !d_.valid(b, Kind::Buffer)) d_.err("uniform buffer invalido"); }
     // Valida a textura (o slot nao e checado aqui).
     void setTexture(u32, TextureId t) override { if (check() && !d_.valid(t, Kind::Texture)) d_.err("textura invalida"); }
+    // Valida os alvos de cor e profundidade (profundidade nula = sem alvo de profundidade).
+    void setTargets(TextureId t, TextureId depth) override {
+      if (!check()) return;
+      if (!d_.valid(t, Kind::Texture)) d_.err("setTargets com alvo invalido");
+      hasDepth_ = !depth.isNull();
+      if (hasDepth_ && !d_.valid(depth, Kind::Texture)) d_.err("setTargets com profundidade invalida");
+    }
+    // Valida o buffer de armazenamento do slot.
+    void setStorage(u32, BufferId b) override { if (check() && !d_.valid(b, Kind::Buffer)) d_.err("storage buffer invalido"); }
     // So verifica o estado da lista. O viewport nao e validado.
     void setViewport(u32, u32, u32, u32) override { check(); }
     // Conta um draw e seus triangulos (n/3 * instancias), se pipeline e buffers estao ligados.

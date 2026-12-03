@@ -107,6 +107,8 @@ public:
   // Acrescenta as formas de outra lista, no fim (ordem de pintura preservada).
   void append(const ShapeList& other) { shapes_.insert(shapes_.end(), other.shapes_.begin(), other.shapes_.end()); }
   [[nodiscard]] const std::vector<Shape>& shapes() const { return shapes_; }
+  // Esvazia mantendo a capacidade (lista reaproveitada entre quadros).
+  void clear() { shapes_.clear(); }
 
 private:
   void add(Shape s) { shapes_.push_back(std::move(s)); }

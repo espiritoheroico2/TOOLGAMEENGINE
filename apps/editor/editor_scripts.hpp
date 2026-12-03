@@ -28,6 +28,7 @@ inline ScriptHost::Entry Editor::scriptEntryFor(tool::Entity e) {
   en.enabled = sc && sc->enabled;
   if (en.enabled) {
     const std::string sp(sc->path);
+    en.path = sp;
     if (sp.size() >= 3 && sp.compare(sp.size() - 3, 3, ".js") == 0) {
       en.enabled = false;
       tool::logWarn("[" + en.name + "] Script JS legado ignorado (" + sp + "): converta para C++ (.tool.cpp).");
@@ -227,6 +228,17 @@ inline void Editor::applyScriptCmds() {
           const tool::Entity t = findByName(c.a);
           if (!w.alive(t)) break;
           if (MeshRenderer* mr = scene.object(t).component<MeshRenderer>()) for (int i = 0; i < 3; ++i) mr->color[i] = std::clamp(c.v[i], 0.f, 1.f);
+          break;
+        }
+        case K::SetMat: {   // setMaterialValue: so as propriedades aceitas pelo host (ver cbSetMat)
+          const tool::Entity t = findByName(c.a);
+          if (!w.alive(t)) break;
+          MeshRenderer* mr = scene.object(t).component<MeshRenderer>();
+          if (!mr) break;
+          if (c.b == "roughness") mr->roughness = std::clamp(c.v[0], 0.f, 1.f);
+          else if (c.b == "metallic") mr->metallic = std::clamp(c.v[0], 0.f, 1.f);
+          else if (c.b == "emissive") mr->emissiveIntensity = std::max(0.f, c.v[0]);
+          else if (c.b == "opacity") mr->opacity = std::clamp(c.v[0], 0.f, 1.f);
           break;
         }
       }

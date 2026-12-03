@@ -18,8 +18,37 @@ inline Newtoon::Collider Editor::colliderFor(tool::Entity e) {
   const float sx = t ? std::fabs(t->scale[0]) : 1.f, sy = t ? std::fabs(t->scale[1]) : 1.f, sz = t ? std::fabs(t->scale[2]) : 1.f;
   int kind = p ? p->collider : (sb ? sb->collider : 0);
   const bool useHull = p ? p->simplifiedHull : (sb && sb->simplifiedHull);
+  const bool automatic = kind == 0;                          // modo automatico (o usuario nao escolheu a forma)
   if (kind == 0) kind = (m && m->shape == 1) ? 2 : 1;       // automatico: esfera -> esfera, o resto -> caixa
   if (kind == 2) { c.type = Newtoon::ShapeType::Sphere; c.radius = 0.5f * std::max({sx, sy, sz, 0.01f}); return c; }
+  // Automatico (C05): formas primitivas deixam de virar caixa. Cilindro usa o colisor de cilindro do motor; cone, capsula
+  // e prismas (convexos) usam o casco convexo da propria malha. A roda (nao convexa) continua em caixa.
+  if (automatic && m && (m->shape == 4 || m->shape == 5 || m->shape == 6 || m->shape == 8 || m->shape == 9)) {
+    if (m->shape == 4) {   // cilindro: raio 0.5 e altura 1 na malha; escala uniforme no plano XZ (usa o maior dos dois)
+      c.type = Newtoon::ShapeType::Cylinder;
+      c.radius = 0.5f * std::max(sx, sz);
+      c.halfHeight = 0.5f * sy;
+      c.extents = {c.radius, c.halfHeight, c.radius};
+      return c;
+    }
+    if (const tool::Mesh* mesh = meshOf(*m); mesh && !mesh->pos.empty()) {
+      auto lods = Newtoon::GlobalHullCache().GetLods(mesh, mesh->pos.size(), play.world.collisionLod, [&] {
+        std::vector<Newtoon::Vec3> pts; pts.reserve(mesh->pos.size());
+        for (auto& v : mesh->pos) pts.push_back({v.x, v.y, v.z});
+        return pts;
+      });
+      const Newtoon::ConvexHull* hull = lods ? lods->Max() : nullptr;
+      if (hull && !hull->Empty() && hull->Solid()) {
+        c.type = Newtoon::ShapeType::CustomConvex; c.hull = hull; c.hullLods = lods.get();
+        c.hullScale = {sx, sy, sz};
+        const auto& b = hull->bounds;
+        c.extents = {0.5f * (b.max.x - b.min.x) * sx, 0.5f * (b.max.y - b.min.y) * sy, 0.5f * (b.max.z - b.min.z) * sz};
+        c.offset = {0.5f * (b.max.x + b.min.x) * sx, 0.5f * (b.max.y + b.min.y) * sy, 0.5f * (b.max.z + b.min.z) * sz};
+        c.extents.x = std::max(c.extents.x, 0.005f); c.extents.y = std::max(c.extents.y, 0.005f); c.extents.z = std::max(c.extents.z, 0.005f);
+        return c;
+      }
+    }
+  }
   c.type = Newtoon::ShapeType::Box; c.extents = {0.5f * sx, 0.5f * sy, 0.5f * sz};
   if (m && m->shape == 2) { c.extents = {0.5f * sx, 0.25f, 0.5f * sz}; c.offset = {0.f, -0.25f, 0.f}; } // plano: laje fina cuja face de cima e o plano
   else if (m && m->shape == 3) if (const tool::Mesh* mesh = meshOf(*m); mesh && !mesh->pos.empty()) { // modelo: caixa envolvente da malha

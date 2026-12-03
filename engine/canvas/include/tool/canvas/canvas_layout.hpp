@@ -9,12 +9,15 @@
 //   - Layout: ancora (fracao da tela, 0 a 1), deslocamento e tamanho em pixels de referencia.
 //   - Resize::Follow: o tamanho em pixels fica fixo; so a posicao acompanha a ancora ao mudar a resolucao.
 //   - Resize::Scale: o canvas encolhe ou cresce com a tela (fator = tela / referencia, por eixo).
+//   - Scale (escala do elemento): multiplica o tamanho por um fator a partir do centro do retangulo. Fica de fora
+//     do modo Resize: serve para animar um elemento crescendo e diminuindo sem mexer na ancora nem no tamanho base.
 //   - Cache: guarda o retangulo calculado. Refresh so recalcula quando o layout, a tela ou a referencia mudam,
 //     e devolve false quando o retangulo ja estava valido (o custo por quadro de um canvas parado e uma comparacao).
 //
 // Exemplo: um popup com ancora no centro (0.5, 0.5), deslocamento (10, 0) e 200x100 px de referencia. Na tela de
 // 1000x800 (a referencia), o retangulo e x=510, y=400, 200x100. Trocando para 2000x1600 em modo Scale, ele vira
-// x=1010, y=800, 400x200; em modo Follow, continua 200x100 em x=1010, y=800.
+// x=1010, y=800, 400x200; em modo Follow, continua 200x100 em x=1010, y=800. Com scale = 2 na tela de referencia,
+// o retangulo vira 400x200 e cresce a partir do centro: x=410, y=350.
 
 #include <cstdint>
 
@@ -46,6 +49,7 @@ struct Layout {
   float offsetX = 0.f, offsetY = 0.f;     // deslocamento a partir da ancora, em pixels de referencia
   float width = 320.f, height = 240.f;    // tamanho em pixels de referencia
   Resize resize = Resize::Follow;
+  float scale = 1.f;                      // escala do elemento, a partir do centro (1 = tamanho normal)
 };
 
 struct Style {
@@ -66,16 +70,22 @@ struct Style {
   const float sx = ScaleFactor(screen.w, ref.w, l.resize);
   const float sy = ScaleFactor(screen.h, ref.h, l.resize);
   Rect r;
+  const float w = l.width * sx;
+  const float h = l.height * sy;
   r.x = l.anchorX * screen.w + l.offsetX * sx;
   r.y = l.anchorY * screen.h + l.offsetY * sy;
-  r.w = l.width * sx;
-  r.h = l.height * sy;
+  // Escala a partir do centro: o canto sobe e desce na mesma medida em que o tamanho muda.
+  const float k = l.scale > 0.f ? l.scale : 1.f;   // escala invalida (zero ou negativa) vira 1
+  r.w = w * k;
+  r.h = h * k;
+  r.x += (w - r.w) * 0.5f;
+  r.y += (h - r.h) * 0.5f;
   return r;
 }
 
 [[nodiscard]] inline bool SameLayout(const Layout& a, const Layout& b) noexcept {
   return a.anchorX == b.anchorX && a.anchorY == b.anchorY && a.offsetX == b.offsetX && a.offsetY == b.offsetY &&
-         a.width == b.width && a.height == b.height && a.resize == b.resize;
+         a.width == b.width && a.height == b.height && a.resize == b.resize && a.scale == b.scale;
 }
 
 [[nodiscard]] inline bool SameScreen(Screen a, Screen b) noexcept { return a.w == b.w && a.h == b.h; }

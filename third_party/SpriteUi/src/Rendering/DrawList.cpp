@@ -123,6 +123,17 @@ void RenderExtractor::BuildInto(
     std::span<const ClipRectGPU> clipRects,
     RenderExtractionScratch* scratch) const
 {
+    BuildInto(packet, frameId, std::span<const UIRenderItem>(items.data(), items.size()), outStats, clipRects, scratch);
+}
+
+void RenderExtractor::BuildInto(
+    FramePacket& packet,
+    std::uint64_t frameId,
+    std::span<const UIRenderItem> items,
+    ExtractionStats* outStats,
+    std::span<const ClipRectGPU> clipRects,
+    RenderExtractionScratch* scratch) const
+{
     packet.frameId = frameId;
     packet.instances.clear();
     packet.batches.clear();

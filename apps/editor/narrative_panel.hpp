@@ -19,6 +19,7 @@
 #include "sui_panel.hpp"
 #include "spriteui_host.hpp"
 #include "text_atlas_set.hpp"
+#include "ui_scrollbar.hpp"
 #include "ui_style.hpp"
 
 #include "SpriteUi/Rendering/DrawList.hpp"
@@ -503,12 +504,12 @@ private:
       graphCanvas_.addText(row.x + 6.f, row.y + 4.f, types[idx], kFontSize, theme_.text, mw - 12.f);
       hits_.push_back({row, Hit::MenuItem, types[idx], idx, ""});
     }
-    // Barra de rolagem fina, so quando a lista nao cabe.
+    // Barra de rolagem do editor (ui_scrollbar.hpp), so quando a lista nao cabe. Mesma largura e geometria das demais.
     if (maxScroll > 0) {
-      const float trackH = rowH * static_cast<float>(shown);
-      const float thumbH = std::max(12.f, trackH * static_cast<float>(shown) / static_cast<float>(total));
-      const float thumbY = m.y + headH + (trackH - thumbH) * static_cast<float>(menuScroll_) / static_cast<float>(maxScroll);
-      graphCanvas_.addSolid(m.x + m.w - 5.f, thumbY, 3.f, thumbH, theme_.textDim, 0.7f, 1.5f);
+      const ui_scrollbar::Rect track{m.x + m.w - ui_scrollbar::kWidth - 2.f, m.y + headH, ui_scrollbar::kWidth, rowH * static_cast<float>(shown)};
+      const ui_scrollbar::Rect t = ui_scrollbar::thumbRect(track, static_cast<float>(total), static_cast<float>(shown), static_cast<float>(menuScroll_));
+      graphCanvas_.addSolid(track.x, track.y, track.w, track.h, theme_.textDim, 0.18f, 3.f);
+      graphCanvas_.addSolid(t.x + 1.f, t.y + 1.f, t.w - 2.f, t.h - 2.f, theme_.textDim, 0.55f, 3.f);
     }
     hits_.push_back({m, Hit::Canvas, "menu", 0, ""});   // dentro do menu nao clica no grafo
   }

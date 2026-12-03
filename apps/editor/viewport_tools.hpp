@@ -133,20 +133,22 @@ inline tool::Entity pickByRay(Editor& ed, const Ray& ray) {
     if (ed.hiddenByIsolation(e)) return;   // Node: fora do isolamento nao se seleciona na Scene
     const tool::Mat4 wm = ed.worldMat(e); const tool::Vec3 P{wm.m[3][0], wm.m[3][1], wm.m[3][2]};
     auto* m = w.get<MeshRenderer>(e);
+    const auto* vc = w.get<VoxelChunk>(e);   // chunk de voxel sem malha: a caixa do pedaco (origem no canto, ver voxel.hpp)
     float hit = -1.f;
-    if (!m) { hit = raySphere(ray, P, 0.35f); }
-    else if (m->shape != 2) {
+    if (!m && !vc) { hit = raySphere(ray, P, 0.35f); }
+    else if (!m || m->shape != 2) {
       // raio -> espaco local: inverso da matriz de MUNDO (vale para objetos com pai)
       const tool::Mat4 inv = inverseAffine(wm);
       auto pt = [&](tool::Vec3 v) { const tool::Vec4 q = inv.mul({v.x, v.y, v.z, 1.f}); return tool::Vec3{q.x, q.y, q.z}; };
       auto dir = [&](tool::Vec3 v) { const tool::Vec4 q = inv.mul({v.x, v.y, v.z, 0.f}); return tool::Vec3{q.x, q.y, q.z}; };
       const Ray lr{pt(ray.o), dir(ray.d)}; // t e o mesmo no espaco local (direcao nao normalizada de proposito)
-      if (m->shape == 1) {
+      if (m && m->shape == 1) {
         const float a = tool::dot(lr.d, lr.d), b = tool::dot(lr.o, lr.d), c = tool::dot(lr.o, lr.o) - 0.25f, disc = b * b - a * c;
         if (disc >= 0.f && a > 1e-12f) { const float s = std::sqrt(disc); const float t0 = (-b - s) / a; hit = t0 >= 0.f ? t0 : ((-b + s) / a >= 0.f ? 0.f : -1.f); }
       } else {
         tool::Vec3 lo{-0.5f, -0.5f, -0.5f}, hi{0.5f, 0.5f, 0.5f};
-        if (m->shape == 3) if (const tool::Mesh* mesh = ed.meshOf(*m); mesh && !mesh->pos.empty()) {
+        if (!m) { const float span = static_cast<float>(kChunkSize) * vc->cell; lo = {0.f, 0.f, 0.f}; hi = {span, span, span}; }
+        if (m && m->shape == 3) if (const tool::Mesh* mesh = ed.meshOf(*m); mesh && !mesh->pos.empty()) {
           lo = hi = mesh->pos[0];
           for (auto& p : mesh->pos) { lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)}; hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)}; }
         }

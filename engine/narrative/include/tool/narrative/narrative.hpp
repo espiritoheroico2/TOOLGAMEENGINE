@@ -296,13 +296,19 @@ public:
   }
 
   // Avanca tempo: retoma fluxos em espera.
-  // Atenção: run(t) guarda referencia para threads_[i]. Se a execucao muda uma variavel observada, observe -> tryStart faz push_back em threads_ e a referencia pode ficar invalida.
+  // run() pode empilhar fluxos novos em threads_ (push_back), entao nao guarda referencia para o item: roda uma copia
+  // e devolve pelo indice (falha 2 do doc 01).
   void update(double dt) {
     for (size_t i = 0; i < threads_.size();) {
-      Thread& t = threads_[i];
-      if (t.wait > 0) { t.wait -= dt; if (t.wait > 0) { ++i; continue; } t.wait = 0; }
+      if (threads_[i].wait > 0) {
+        threads_[i].wait -= dt;
+        if (threads_[i].wait > 0) { ++i; continue; }
+        threads_[i].wait = 0;
+      }
+      Thread t = threads_[i];
       run(t);
-      if (t.done) threads_.erase(threads_.begin() + static_cast<std::ptrdiff_t>(i)); else ++i;
+      threads_[i] = t;
+      if (threads_[i].done) threads_.erase(threads_.begin() + static_cast<std::ptrdiff_t>(i)); else ++i;
     }
   }
   // Quantos fluxos estao em execucao (ativos ou em espera).

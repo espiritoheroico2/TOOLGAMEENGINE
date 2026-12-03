@@ -19,6 +19,8 @@ constexpr SDL_GamepadButton kButtonMap[] = {
 static_assert(sizeof(kButtonMap) / sizeof(kButtonMap[0]) == static_cast<size_t>(PadButton::Count));
 constexpr SDL_GamepadAxis kAxisMap[] = {SDL_GAMEPAD_AXIS_LEFTX,  SDL_GAMEPAD_AXIS_LEFTY,        SDL_GAMEPAD_AXIS_RIGHTX,
                                         SDL_GAMEPAD_AXIS_RIGHTY, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER};
+// Quantas SdlWindow vivas chamaram SDL_Init (ver ~SdlWindow).
+int gLiveSdlWindows = 0;
 } // namespace
 
 // Estado interno (pimpl): janela SDL, gamepads abertos por slot e os ids deles.
@@ -27,6 +29,7 @@ struct SdlWindow::Impl {
   SDL_Gamepad* pads[kMaxPads] = {};
   SDL_JoystickID padIds[kMaxPads] = {};
   bool open = true;
+  bool sdlUp = false;   // esta janela chamou SDL_Init com sucesso (e precisa chamar SDL_Quit ao sair)
 };
 
 // Inicializa SDL (video e gamepad), cria a janela e marca ok_ se deu certo.
@@ -35,19 +38,21 @@ SdlWindow::SdlWindow(const WindowDesc& d) : impl_(new Impl) {
     ok_ = false;
     return;
   }
+  impl_->sdlUp = true;
+  ++gLiveSdlWindows;
   SDL_WindowFlags flags = 0;
   if (d.resizable) flags |= SDL_WINDOW_RESIZABLE;
   impl_->window = SDL_CreateWindow(d.title.c_str(), static_cast<int>(d.width), static_cast<int>(d.height), flags);
   ok_ = impl_->window != nullptr;
 }
 
-// Fecha os gamepads, destroi a janela e chama SDL_Quit().
-// Atenção: SDL_Quit() afeta qualquer outra SdlWindow aberta ao mesmo tempo.
+// Fecha os gamepads e destroi a janela. SDL_Quit() so roda quando a ultima SdlWindow viva sai: antes, fechar uma
+// janela derrubava as outras abertas ao mesmo tempo (falha 19 do doc 01).
 SdlWindow::~SdlWindow() {
   for (auto* p : impl_->pads)
     if (p) SDL_CloseGamepad(p);
   if (impl_->window) SDL_DestroyWindow(impl_->window);
-  SDL_Quit();
+  if (impl_->sdlUp && --gLiveSdlWindows == 0) SDL_Quit();
   delete impl_;
 }
 

@@ -3,6 +3,7 @@
 // (nunca toca no seu Project/). Retorna 0 se tudo passou. Rodado pelo ctest como "editor_selftest".
 #pragma once
 #include "dev_flags.hpp"
+#include "mesh_edit.hpp"
 #include "assets_panel.hpp"
 #include "color_popup.hpp"
 #include "drag_number.hpp"
@@ -945,6 +946,34 @@ inline int runSelfTest(const std::string& samplesDir) {
     }
     const tool::Entity wheelE = ed.makeMesh("Roda", 7, 0, 0, 0);
     check(ed.meshOf(*ed.scene.world().get<MeshRenderer>(wheelE)) == &ed.wheel, "primitives: shape 7 (wheel) maps to its mesh");
+    // C05: colisor automatico das primitivas. Cilindro = colisor de cilindro; cone e capsula = casco convexo; cubo = caixa.
+    const tool::Entity cylE = ed.makeMesh("ColCil", 4, 0, 0, 0), coneE = ed.makeMesh("ColCone", 5, 0, 0, 0);
+    const tool::Entity capE = ed.makeMesh("ColCap", 6, 0, 0, 0), cubeE = ed.makeMesh("ColCube", 0, 0, 0, 0);
+    check(ed.colliderFor(cylE).type == Newtoon::ShapeType::Cylinder, "collider: cylinder primitive uses the cylinder collider");
+    check(ed.colliderFor(coneE).type == Newtoon::ShapeType::CustomConvex && ed.colliderFor(capE).type == Newtoon::ShapeType::CustomConvex,
+          "collider: cone and capsule primitives use their convex hull");
+    check(ed.colliderFor(cubeE).type == Newtoon::ShapeType::Box, "collider: cube primitive keeps the box collider");
+  { // Mesh Editor (D01): extrude de uma face do cubo. 3 vertices novos, 6 triangulos de parede, paredes para fora
+    tool::Mesh m = tool::Mesh::cube(0.5f);
+    const std::size_t v0 = m.pos.size(), t0 = m.idx.size() / 3;
+    const tool::u32 rev0 = m.revision;
+    std::vector<std::uint8_t> none(t0, 0);
+    check(!editor::mesh_edit::extrudeFaces(m, none, 0.25f), "mesh edit: extrude without a selected face does nothing");
+    std::vector<std::uint8_t> one(t0, 0);
+    one[0] = 1;
+    const bool ok = editor::mesh_edit::extrudeFaces(m, one, 0.25f);
+    check(ok && m.pos.size() == v0 + 3 && m.idx.size() / 3 == t0 + 6, "mesh edit: extrude one face adds 3 vertices and 6 wall triangles");
+    bool outward = true;
+    for (std::size_t t = t0; t < t0 + 6; ++t) {
+      const tool::Vec3 n = editor::mesh_edit::triangleNormal(m.pos[m.idx[t * 3]], m.pos[m.idx[t * 3 + 1]], m.pos[m.idx[t * 3 + 2]]);
+      const tool::Vec3 c = (m.pos[m.idx[t * 3]] + m.pos[m.idx[t * 3 + 1]] + m.pos[m.idx[t * 3 + 2]]) * (1.f / 3.f);
+      if (n.x * c.x + n.y * c.y + n.z * c.z < -1e-6f) outward = false;   // o centro do cubo e a origem
+    }
+    check(outward, "mesh edit: wall triangles face outwards");
+    check(m.normal.size() == m.pos.size() && m.revision == rev0 + 1u, "mesh edit: normals rebuilt and revision bumped");
+    const std::string obj = editor::mesh_edit::toObj(m);
+    check(obj.find("\nf ") != std::string::npos && obj.find("\nvn ") != std::string::npos, "mesh edit: OBJ text has faces and normals");
+  }
   }
   { // bloco padrao da cena no Narrative: um unico bloco fixo com o nome da cena, que acompanha a renomeacao
     editor::NarrativeModel np;

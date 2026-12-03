@@ -148,6 +148,8 @@ struct Context {
     ParticleFxComp* particlesFx = nullptr;   // particulas (biblioteca) do objeto (nullptr: nao tem)
     std::vector<int> addable;            // recursos (im::Resource) que o objeto ainda pode receber
     std::vector<int> removable;          // recursos (im::Resource) que o objeto tem
+    std::vector<int> copyable;           // recursos que o objeto tem e podem ser copiados (dados puros)
+    int pasteId = -1;                    // recurso copiado que cabe neste objeto (-1: nada para colar)
 };
 
 // Acoes com efeito fora do objeto (o Editor, no main.cpp).
@@ -189,6 +191,8 @@ struct Hooks {
     std::function<void()> fxSave;                                  // particulas: salva o efeito no arquivo
     std::function<void(int)> addResource;                          // adiciona um recurso (im::Resource)
     std::function<void(int)> removeResource;                       // tira um recurso (im::Resource)
+    std::function<void(int)> copyResource;                         // copia um recurso (im::Resource) para a area de transferencia
+    std::function<void()> pasteResource;                           // cola o recurso copiado neste objeto
     std::function<std::vector<std::string>()> materialNames;       // materiais do projeto (<projeto>/Materials)
     std::function<int(const std::string&)> materialFlags;          // 1 = nao encontrado, 2 = mistura aditiva, 4 = shader unlit
     std::function<void()> materialFromObject;
@@ -404,7 +408,8 @@ class InspectorPanel {
             }
         }
         if (popup_.isOpen()) appendPopup(items, paint);
-        overlay_.appendItems(items, origin_.x, origin_.y, 0.f, -1e6f, 1e6f, owner, 1u, paint);
+        // Clip 0: a unica faixa desta lista (clips acima). O indice 1 nao existe aqui e fazia o texto das opcoes sumir.
+        overlay_.appendItems(items, origin_.x, origin_.y, 0.f, -1e6f, 1e6f, owner, 0u, paint);
         packet_ = extractor_.Build(++frameId_, items, nullptr, clips);
         if (!SR::IsFramePacketValid(packet_)) return true;
         return sdl_.draw(renderer, packet_);
@@ -617,7 +622,9 @@ class InspectorPanel {
 
     // Deslizante: limites do modelo; o valor vem do objeto. Arrastar grava na hora; o campo ao lado aceita um numero
     // digitado (Enter ou sair do campo confirma, com o mesmo limite do deslizante; Esc cancela).
-    void slider(const char* text, float* target, im::Range range, bool enabled = true) {
+    // `typed`: limites do valor digitado no campo ao lado (vazio = os do deslizante). O deslizante continua em `range`;
+    // quem digita um valor fora dele nao e cortado, como pedido para tamanhos de fonte.
+    void slider(const char* text, float* target, im::Range range, bool enabled = true, im::Range typed = {}) {
         label(y_, text);
         tipRow(text);   // dica da linha
         const float sw = ctrlW_ - Metrics::kValueW;
@@ -633,7 +640,7 @@ class InspectorPanel {
         v.sliderValue = true;
         v.value = *target;
         v.decimals = 2;
-        v.range = range;
+        v.range = typed.max > typed.min ? typed : range;
         v.text = im::FormatNumber(*target, 2);
         v.setF = [target](float x) { *target = x; };
         if (!editing(v.key)) {
@@ -1543,6 +1550,22 @@ class InspectorPanel {
             if (i > 0 && i - 1 < removeIds.size()) hooks_.removeResource(removeIds[i - 1]);
         }, !ctx_.removable.empty());
         nextRow();
+        // Copiar e colar componentes de dados (luz, sonda, camera, particulas): so os que nao dependem de estado do motor.
+        std::vector<std::string> copy{T("(choose)")};
+        std::vector<int> copyIds;
+        for (int id : ctx_.copyable) {
+            copy.emplace_back(T(resourceLabel(id)));
+            copyIds.push_back(id);
+        }
+        drop(T("Copy component"), std::move(copy), 0, [this, copyIds](std::size_t i) {
+            if (i > 0 && i - 1 < copyIds.size()) hooks_.copyResource(copyIds[i - 1]);
+        }, !ctx_.copyable.empty());
+        nextRow();
+        if (ctx_.pasteId >= 0) {
+            const std::string paste = std::string(T("Paste component")) + ": " + T(resourceLabel(ctx_.pasteId));
+            button(ctrlX_, paste.c_str(), [this] { hooks_.pasteResource(); }, Metrics::kRemoveW + 60.f);
+            nextRow();
+        }
         canvas_.addText(innerX_, y_, T("Coming in a future update (locked): Textures / Normal map, Material (.tmat) and custom shader, Point light shadows, Compress as NTC, Ray tracing (DXR)."),
                         Metrics::kSmallFont, theme_.textDim, width_ - innerX_ - Metrics::kPad);
         nextRow();
@@ -1579,6 +1602,8 @@ class InspectorPanel {
         numberRow(T("Offset Y"), &ui.layout.offsetY, 0, {-1e5f, 1e5f});
         numberRow(T("Canvas width"), &ui.layout.width, 0, {1.f, 1e5f});
         numberRow(T("Canvas height"), &ui.layout.height, 0, {1.f, 1e5f});
+        // Escala do elemento a partir do centro (1 = normal). Campo livre: aceita valores fora do slider.
+        numberRow(T("Scale"), &ui.layout.scale, 2, {0.01f, 100.f});
         drop(T("Resize"), tr({"Follow anchor (fixed size)", "Scale with camera"}),
              ui.layout.resize == tool::canvas::Resize::Scale ? 1u : 0u, [&ui](std::size_t i) {
                  ui.layout.resize = i == 1 ? tool::canvas::Resize::Scale : tool::canvas::Resize::Follow;
@@ -1674,7 +1699,7 @@ class InspectorPanel {
         slider(T("Corner radius"), &it.radius, {0.f, 200.f});
         swatch(T("Color"), it.color);
         slider(T("Color opacity"), &it.color[3], {0.f, 1.f});
-        if (isText || isButton || kind == static_cast<int>(UiKind::Window)) slider(T("Font size"), &it.fontScale, {0.3f, 8.f});
+        if (isText || isButton || kind == static_cast<int>(UiKind::Window)) slider(T("Font size"), &it.fontScale, {0.3f, 8.f}, true, {0.05f, 50.f});
         if (isText) numberRow(T("Wrap width (px, 0 = none)"), &it.wrapWidth, 0, {0.f, 1e5f});
         if (isImage) {
             uiImageRow(T("Image (png/jpg)"), it.image, sizeof it.image);

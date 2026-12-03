@@ -85,6 +85,9 @@ declare function setPosition(target: string, x: number, y: number, z: number): v
 declare function setRotation(target: string, x: number, y: number, z: number): void;
 declare function setColor(target: string, r: number, g: number, b: number): void;
 
+/** Propriedade do material: "roughness", "metallic", "emissive" (intensidade) ou "opacity". */
+declare function setMaterialValue(target: string, prop: string, value: number): void;
+
 /** Adiciona ou remove um componente. Nao e possivel trocar corpo de fisica durante o Play. */
 declare function addComponent(target: string, type: ToolComponent): void;
 declare function removeComponent(target: string, type: ToolComponent): void;

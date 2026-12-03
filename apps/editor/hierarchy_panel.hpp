@@ -103,8 +103,8 @@ struct Metrics {
     static constexpr float kToolbarBtnH = 22.f;
     static constexpr float kToolbarBtnFont = 11.f;
     static constexpr float kRowH = 26.f;          // linha dos menus (Create e contexto; HIG desktop >= 24 px)
-    static constexpr float kListRowH = 28.f;      // linha da lista de objetos (era 22: maior para ler melhor)
-    static constexpr float kListFont = 15.f;      // texto da lista de objetos (era 12)
+    static constexpr float kListRowH = 34.f;      // linha da lista de objetos (22, depois 28; agora 34 para ler melhor)
+    static constexpr float kListFont = 17.f;      // texto da lista de objetos (12, depois 15; agora 17)
     static constexpr float kIndent = 14.f;        // recuo por nivel da arvore
     static constexpr float kPad = sui::kPanelPadding;
     static constexpr float kExpander = 12.f;      // area do sinal + / -
@@ -117,6 +117,8 @@ struct Metrics {
     static constexpr float kMenuW = 200.f;
     static constexpr float kContextMenuW = 190.f;
     static constexpr float kSubMenuW = 150.f;     // submenu "Add element" (tipos de elemento de UI)
+    static constexpr int kMenuVisibleRows = 10;   // linhas visiveis do menu Create; o resto rola com a barra
+    static constexpr float kMenuScrollW = ui_scrollbar::kWidth;   // largura da barra de rolagem do menu Create (padrao unico)
     static constexpr float kMenuZ = 0.95f;       // fundo do menu: acima de linhas, selecao e texto da lista
     static constexpr float kMenuHoverZ = 0.955f; // destaque da linha: acima do fundo do menu
     static constexpr float kMenuTextZ = 0.97f;   // texto do menu: acima do fundo e do destaque
@@ -213,6 +215,11 @@ class HierarchyPanel {
                 return onUp(e.button.x, e.button.y);
             case SDL_EVENT_MOUSE_WHEEL:
                 if (!contains(e.wheel.mouse_x, e.wheel.mouse_y)) return false;
+                if (menuOpen_ && menuBox().contains(e.wheel.mouse_x - rect_.x, e.wheel.mouse_y - rect_.y)) {
+                    // Roda do mouse sobre o menu Create: rola a lista de tipos, sem mexer na lista da janela.
+                    menuFirst_ = std::clamp(menuFirst_ - static_cast<int>(e.wheel.y), 0, maxMenuFirst());
+                    return true;
+                }
                 scrollBy(-e.wheel.y * Metrics::kListRowH * Metrics::kWheelRows);
                 return true;
             case SDL_EVENT_KEY_DOWN:
@@ -251,6 +258,7 @@ class HierarchyPanel {
         chrome_.setFontScale(textScale);
         visible_ = visible;
         window_ = window;
+        menuItems_.clear();   // o menu deste quadro e refeito abaixo (drawMenus o desenha depois de todas as janelas)
         if (!visible) return true;
         int winW = 0, winH = 0;
         SDL_GetWindowSize(window, &winW, &winH);
@@ -287,10 +295,22 @@ class HierarchyPanel {
         toolbar_.appendItems(items, rect_.x, rect_.y, 0.f, rect_.y, rect_.y + rect_.h, owner, 0u, paint);
         list_.appendItems(items, rect_.x, rect_.y, 0.f, list.y + rect_.y, list.y + rect_.y + list.h, owner, 1u, paint);
         appendIcons(items, paint);
-        overlay_.appendItems(items, rect_.x, rect_.y, 0.f, rect_.y, rect_.y + rect_.h, owner, 0u, paint);
-        subOverlay_.appendItems(items, rect_.x, rect_.y, 0.f, rect_.y, rect_.y + rect_.h, owner, 0u, paint);
+        // Menu (overlay): sai deste pacote e vai para menuItems_, desenhado por drawMenus por ultimo no quadro.
+        // Sem isso, janelas desenhadas depois (ex.: Scene) cobriam o menu Create e os submenus.
+        overlay_.appendItems(menuItems_, rect_.x, rect_.y, 0.f, -1e6f, 1e6f, owner, 0u, paint);
+        subOverlay_.appendItems(menuItems_, rect_.x, rect_.y, 0.f, -1e6f, 1e6f, owner, 0u, paint);
 
         packet_ = extractor_.Build(++frameId_, items, nullptr, clips);
+        if (!SR::IsFramePacketValid(packet_)) return true;
+        return sdl_.draw(renderer, packet_);
+    }
+
+    // Desenha o menu deste quadro (Create e submenus) por cima de todas as janelas. Chamar depois de todos os paineis.
+    bool drawMenus(SDL_Renderer* renderer) {
+        if (!visible_ || menuItems_.empty()) return true;
+        const std::vector<SR::ClipRectGPU> clips{{0.f, 0.f, 8192.f, 8192.f}};   // clip 0: a janela inteira, o menu pode sair do painel
+        packet_ = extractor_.Build(++frameId_, menuItems_, nullptr, clips);
+        menuItems_.clear();
         if (!SR::IsFramePacketValid(packet_)) return true;
         return sdl_.draw(renderer, packet_);
     }
@@ -345,7 +365,7 @@ class HierarchyPanel {
         const float lx = x - rect_.x;
         const float ly = y - rect_.y;
         if (!menu.contains(lx, ly)) return -1;
-        const int index = static_cast<int>((ly - menu.y) / Metrics::kRowH);
+        const int index = menuFirst_ + static_cast<int>((ly - menu.y) / Metrics::kRowH);
         return index < kMenuRows ? index : -1;
     }
 
@@ -386,14 +406,18 @@ class HierarchyPanel {
             for (std::size_t i = 0; i < contextItems_.size(); ++i) if (contextItems_[i].cmd == kCtxAddElem) at = static_cast<int>(i);
             rowY = parent.y + Metrics::kRowH * static_cast<float>(at);
         }
-        float x = parent.x + parent.w;
-        if (x + w > rect_.w) x = std::max(0.f, parent.x - w);
+        // Sempre abre para a direita do item que o chamou (abrir para a esquerda causava sobreposicao com o menu pai).
+        const float x = parent.x + parent.w;
         return {x, std::clamp(rowY, 0.f, std::max(0.f, rect_.h - h)), w, h};
     }
+
+    // Maior valor de menuFirst_: quantas linhas ficam fora da janela visivel do menu Create.
+    [[nodiscard]] int maxMenuFirst() const { return std::max(0, kMenuRows - Metrics::kMenuVisibleRows); }
 
     // Fecha os menus (Create, contexto e submenu).
     void closeMenus() {
         menuOpen_ = false;
+        menuFirst_ = 0;
         contextOpen_ = false;
         subOpen_ = 0;
         hoverSub_ = -1;
@@ -401,7 +425,8 @@ class HierarchyPanel {
 
     // Caixa do menu Create, presa dentro da janela.
     [[nodiscard]] sui::Box menuBox() const {
-        const float h = std::min(Metrics::kRowH * kMenuRows + 8.f, std::max(0.f, rect_.h - Metrics::kToolbarH - 8.f));
+        const float rows = static_cast<float>(std::min(kMenuRows, Metrics::kMenuVisibleRows));
+        const float h = std::min(Metrics::kRowH * rows + 8.f, std::max(0.f, rect_.h - Metrics::kToolbarH - 8.f));
         const float w = std::min(Metrics::kMenuW, std::max(120.f, rect_.w - Metrics::kPad));
         return {std::clamp(createX_, 0.f, std::max(0.f, rect_.w - w)),
                 Metrics::kToolbarH, w, h};
@@ -502,7 +527,7 @@ class HierarchyPanel {
             return true;
         }
         switch (buttonAt(x, y)) {
-            case Button::Create: menuOpen_ = true; hoverCreateItem_ = -1; return true;
+            case Button::Create: menuOpen_ = true; menuFirst_ = 0; hoverCreateItem_ = -1; return true;
             case Button::Duplicate:
                 if (model_.Selected() != hm::NoId) pending_.push_back(Action{Act::Duplicate, model_.Selected()});
                 return true;
@@ -1068,14 +1093,25 @@ class HierarchyPanel {
         if (menuOpen_) {
             const sui::Box menu = menuBox();
             overlay_.addSolid(menu.x, menu.y, menu.w, menu.h, colors_.menu, Metrics::kMenuZ);
-            for (int i = 0; i < kMenuRows; ++i) {
-                const float y = menu.y + static_cast<float>(i) * Metrics::kRowH;
+            // So as linhas a partir de menuFirst_ cabem na caixa; o resto aparece ao rolar.
+            const int visible = std::min(kMenuRows, Metrics::kMenuVisibleRows);
+            for (int r = 0; r < visible; ++r) {
+                const int i = menuFirst_ + r;
+                const float y = menu.y + static_cast<float>(r) * Metrics::kRowH;
                 if (i == hoverCreateItem_) {
-                    overlay_.addSolid(menu.x + 2.f, y + 1.f, menu.w - 4.f, Metrics::kRowH - 2.f, colors_.rowHover, Metrics::kMenuHoverZ);
+                    overlay_.addSolid(menu.x + 2.f, y + 1.f, menu.w - 4.f - Metrics::kMenuScrollW, Metrics::kRowH - 2.f, colors_.rowHover, Metrics::kMenuHoverZ);
                 }
                 const float textY = y + (Metrics::kRowH - overlay_.lineHeight(Metrics::kFont)) * 0.5f;
                 const std::string text = i < kCreateCount ? std::string(T(kCreateLabels[i])) : std::string(T("Canvas element")) + "  >";
-                overlay_.addText(menu.x + Metrics::kPad, textY, text, Metrics::kFont, theme_.text, menu.w - 2.f * Metrics::kPad);
+                overlay_.addText(menu.x + Metrics::kPad, textY, text, Metrics::kFont, theme_.text, menu.w - 2.f * Metrics::kPad - Metrics::kMenuScrollW);
+            }
+            // Barra de rolagem do menu (so quando ha mais itens que linhas visiveis).
+            if (kMenuRows > visible) {
+                const float trackX = menu.x + menu.w - Metrics::kMenuScrollW - 2.f;
+                const float thumbH = std::max(20.f, menu.h * static_cast<float>(visible) / static_cast<float>(kMenuRows));
+                const float thumbY = menu.y + (menu.h - thumbH) * static_cast<float>(menuFirst_) / static_cast<float>(maxMenuFirst());
+                overlay_.addSolid(trackX, menu.y + 2.f, Metrics::kMenuScrollW, menu.h - 4.f, colors_.field, Metrics::kMenuHoverZ);
+                overlay_.addSolid(trackX, thumbY, Metrics::kMenuScrollW, thumbH, colors_.scroll, Metrics::kMenuHoverZ);
             }
         }
         if (contextOpen_) {
@@ -1129,6 +1165,7 @@ class HierarchyPanel {
     hm::HierarchyModel model_;
     Dd::DragDropControl drag_;
     cm::LineEdit rename_;
+    std::vector<SR::UIRenderItem> menuItems_;   // menu do quadro, desenhado por drawMenus (por cima de todas as janelas)
     SR::RenderExtractor extractor_;
     SR::FramePacket packet_;
     std::uint64_t frameId_ = 0;
@@ -1158,6 +1195,7 @@ class HierarchyPanel {
     float contextY_ = 0.f;
     int hoverContextItem_ = -1;
     std::vector<CtxItem> contextItems_;   // itens do menu de contexto aberto
+    int menuFirst_ = 0;                   // primeiro item visivel do menu Create (rolagem)
     int subOpen_ = 0;                     // submenu de tipos: 0 fechado, 1 do menu de contexto, 2 do Create
     int hoverSub_ = -1;
     bool focused_ = false;

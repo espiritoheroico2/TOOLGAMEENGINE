@@ -71,7 +71,6 @@ struct Theme {
   static constexpr float kWidth = 420.f;          // largura inicial recomendada (px)
   static constexpr float kPad = sui::kPanelPadding; // margem lateral do conteudo
   static constexpr float kScrollLane = 12.f;      // reserva a direita da lista para a barra de rolagem
-  static constexpr float kScrollW = 4.f;
   static constexpr float kHeadingFont = 14.f;
   static constexpr float kFont = 12.f;
   static constexpr float kSmallFont = 11.f;

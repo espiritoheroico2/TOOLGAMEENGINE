@@ -42,6 +42,7 @@ JOBS = [
     ("bloom.hlsl", "frag", "BloomBlur", "bloom.blur"),
     ("bloom.hlsl", "frag", "BloomComposite", "bloom.comp"),
     ("fxaa.hlsl", "frag", "FxaaMain", "fxaa.ps"),
+    ("ssr.hlsl", "frag", "SsrMain", "ssr.ps"),   # reflexo por tela (o VS e o do SSAO)
     ("spriteui.hlsl", "vert", "VSMain", "spriteui.vs"),
     ("spriteui.hlsl", "frag", "PSMain", "spriteui.ps"),
     # UI do editor desenhada pelo Diligent (apps/editor/ui_gpu_backend.hpp)

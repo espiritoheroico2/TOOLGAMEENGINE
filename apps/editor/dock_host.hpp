@@ -430,11 +430,25 @@ class Host {
     SW::DockSlot splitSlot = SW::DockSlot::Center;
     SU::UIHandle leaf{};     // folha alvo (janela visivel dela)
     SU::Rect zone{};         // zona do encaixe (para o destaque visual durante o arraste)
+    SU::UIHandle floatTarget{};  // janela solta cujo titulo recebe o arraste: ela entra no dock e junta a aba
   };
   // Descobre o alvo de encaixe sob o ponteiro durante o arraste (nada se uma janela solta cobre o ponto).
   [[nodiscard]] Drop dropAt(SU::Vec2 p, SU::UIHandle dragged) {
     Drop d;
-    if (floatingAt(p, dragged)) return d;   // janela solta por cima: o dock por baixo nao e alvo
+    if (const std::optional<SU::UIHandle> ft = floatTargetAt(p, dragged)) {
+      // Soltar no titulo de uma janela solta: as duas viram abas do mesmo grupo.
+      const Window* fw = find(*ft);
+      const std::optional<SU::Rect> f = fw ? fw->frame() : std::nullopt;
+      if (!f) return d;
+      const SU::Rect title{f->position, {f->size.x, std::min(kHeaderH, f->size.y)}};
+      if (inside(title, p)) {
+        d.tab = true;
+        d.leaf = *ft;
+        d.floatTarget = *ft;
+        d.zone = title;
+      }
+      return d;
+    }
     for (const SW::DockLeafRect& leaf : model_.leaves()) {
       if (!inside(leaf.bounds, p)) continue;
       d.overLeaf = true;
@@ -481,15 +495,18 @@ class Host {
   // que estao por baixo dela nao recebem o clique. Sem isto, uma janela solta sobre a faixa de abas nao podia ser
   // arrastada de volta (o clique pegava a aba de baixo) e, sem arraste, nao havia como acopla-la de novo.
   // `except`: janela ignorada (a que esta sendo arrastada nao cobre o proprio alvo).
-  [[nodiscard]] bool floatingAt(SU::Vec2 p, SU::UIHandle except = {}) {
+  [[nodiscard]] bool floatingAt(SU::Vec2 p, SU::UIHandle except = {}) { return floatTargetAt(p, except).has_value(); }
+
+  // Janela solta (mais por cima) sob o ponto, ou nada. Usada pelo encaixe: soltar no titulo dela junta as duas em abas.
+  [[nodiscard]] std::optional<SU::UIHandle> floatTargetAt(SU::Vec2 p, SU::UIHandle except = {}) {
     for (Window* wp : hitOrder()) {
       const Window& w = *wp;
       if (w.id == except) continue;
       if (!w.open() || !visibleNow(w) || model_.contains(w.id)) continue;
       const std::optional<SU::Rect> f = w.frame();
-      if (f && inside(*f, p)) return true;
+      if (f && inside(*f, p)) return w.id;
     }
-    return false;
+    return std::nullopt;
   }
 
   // Clique: faixa de abas troca a aba ativa; grip inicia o gesto de arraste. Devolve true se consumiu o clique.
@@ -609,6 +626,8 @@ class Host {
     if (!w) return true;
     const SU::Vec2 at{p.x - grabOffset_.x, p.y - grabOffset_.y};
     const Drop d = dropAt(p, w->id);
+    // A janela solta que recebeu o arraste entra no dock antes da aba, para o grupo existir.
+    if (d.floatTarget.IsValid() && !model_.contains(d.floatTarget)) (void)model_.attach(d.floatTarget, {});
     if (d.tab) {
       const std::vector<SU::UIHandle> mine = model_.tabsOf(d.leaf);
       if (d.leaf == w->id || std::find(mine.begin(), mine.end(), w->id) != mine.end()) return true;   // soltou no proprio grupo

@@ -9,6 +9,7 @@
 #pragma once
 #include "components.hpp"
 #include "dev_flags.hpp"
+#include "sprite_paint.hpp"   // pintura do Sprite Editor (copia em memoria e gravacao PNG)
 #include "voxel.hpp"
 #include "chunk_cache.hpp"
 #include "game_grid.hpp"
@@ -173,9 +174,15 @@ struct Editor {
   bool showSpriteEditor = false;
   bool spritePivotMode = false;
   bool spriteAlphaMode = false;   // Sprite Editor: mostra as regioes opacas da imagem (fatiamento por alfa) em vez da grade
+  bool spritePaintMode = false;   // Sprite Editor: modo de pintura (pincel, borracha, balde) sobre a copia da imagem
+  sprite_paint::State spritePaint;   // copia editavel da imagem do sprite (apps/editor/sprite_paint.hpp)
   // Selecao da malha (fatia 2): uma lista de flags por modo, indexada pelo id do elemento; dona = objeto selecionado.
   tool::Entity meshSelOwner{};
   std::vector<std::uint8_t> meshSel[3];
+  // Historico do Mesh Editor por objeto (chave = indice da entidade): cada operacao grava um OBJ em Meshes/edit/ e
+  // o historico guarda os caminhos. Desfazer/refazer apenas mudam `at` e o modelo do MeshRenderer.
+  struct MeshHistory { std::vector<std::string> files; std::size_t at = 0; };
+  std::map<std::uint32_t, MeshHistory> meshHist;
   // Arestas unicas da malha em cache, refeitas quando a malha, a revisao ou a contagem mudam.
   std::vector<std::pair<std::uint32_t, std::uint32_t>> meshEdges;
   const tool::Mesh* meshEdgesOf = nullptr;
@@ -565,7 +572,8 @@ struct Editor {
   void emSyncScene();                              // registra/remove/atualiza proxies das entidades que mudaram (em_sync.hpp)
   bool emWantedByUser();                           // TOOL_EM e a opcao do objeto Entity Manager
   int apiPendingFrames = 0;           // quadros desenhados com o aviso "Trocando" antes de aplicar
-  float renderScale = 0.5f;
+  // Escala padrao 1.0 (modo Standard): 0.5 renderizava a cena pela metade e deixava sombras e AO borrados em projeto novo.
+  float renderScale = 1.f;
   bool renderScaleSet = false; // o usuario mexeu na escala: nao sobrescrever ao trocar de API
   // Upscaling e antialiasing POR SOFTWARE (CPU, tool/render/upscale.hpp), aplicados no tamanho da janela.
   // upscaleMode: 0 = desligado (SDL escala linear), 1 = bilinear, 2 = bicubic, 3 = Lanczos2. aaMode: 0 = desligado, 1 = FXAA.

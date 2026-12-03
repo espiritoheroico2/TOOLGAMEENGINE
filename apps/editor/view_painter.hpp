@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -97,6 +98,23 @@ public:
     }
     gpuMap_[path] = e;
     return e;
+  }
+
+  // Atualiza a imagem de um caminho depois de uma edicao (pintura do Sprite Editor). Se a textura SDL ja existe e o
+  // tamanho bate, reenvia os pixels; senao esquece a entrada para ser recarregada na proxima consulta. A entrada GPU
+  // tambem sai, para o backend Diligent recarregar.
+  void replace(SDL_Renderer* renderer, const std::string& path, const std::vector<std::uint8_t>& rgba, int w, int h) {
+    gpuMap_.erase(path);
+    auto it = map_.find(path);
+    if (it == map_.end()) return;
+    SDL_Texture* tex = it->second.tex;
+    if (tex && renderer == owner_) {
+      float tw = 0.f, th = 0.f;
+      SDL_GetTextureSize(tex, &tw, &th);
+      if (static_cast<int>(tw) == w && static_cast<int>(th) == h && SDL_UpdateTexture(tex, nullptr, rgba.data(), w * 4)) return;
+    }
+    if (tex) SDL_DestroyTexture(tex);
+    map_.erase(it);
   }
 
   // Textura da imagem, ou nullptr (arquivo ausente, formato ruim ou sem decodificador): o chamador desenha o placeholder.
@@ -279,8 +297,9 @@ inline bool drawItemRange(SDL_Renderer* renderer, sui::SpriteUiSdlRenderer& sdl,
                           std::uint64_t& frameId, const std::vector<SR::ClipRectGPU>& clips, const std::vector<SR::UIRenderItem>& items,
                           std::size_t from, std::size_t to) {
   if (from >= to) return true;
-  const std::vector<SR::UIRenderItem> part(items.begin() + static_cast<std::ptrdiff_t>(from), items.begin() + static_cast<std::ptrdiff_t>(to));
-  packet = extractor.Build(++frameId, part, nullptr, clips);
+  // Sem copia: o trecho e uma janela sobre `items`; o pacote reaproveita a capacidade e o rascunho de ordenacao e unico (sem concorrencia).
+  static thread_local SR::RenderExtractionScratch scratch;
+  extractor.BuildInto(packet, ++frameId, std::span<const SR::UIRenderItem>(items.data() + from, to - from), nullptr, clips, &scratch);
   if (!SR::IsFramePacketValid(packet)) return true;
   return sdl.draw(renderer, packet);
 }

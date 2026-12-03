@@ -48,27 +48,34 @@ float CsmSampleCascade(uint k, float3 worldPos, float3 N) {
     float2 t = float2(clip.x * 0.5f + 0.5f, 0.5f - clip.y * 0.5f) * size;
     int maxIdx = int(size) - 1;
 
+    // Filtro PCF com pesos (imita o filtro bilinear do hardware que a referencia usa, sem SamplerComparisonState):
+    // 4 taps = media bilinear de 2x2 texels; 9 taps = B-spline 3x3 (soma dos pesos = 1). Bordas suaves em vez de escada.
     float lit = 0.0f;
-    float n = 1.0f;
+    float2 tt = t - 0.5f;
     if (Csm.pcfTaps >= 9u) {
-        n = 9.0f;
-        [unroll] for (int j = -1; j <= 1; ++j)
-            [unroll] for (int i = -1; i <= 1; ++i) {
-                int2 q = clamp(int2(floor(t + float2(i, j))), int2(0, 0), int2(maxIdx, maxIdx));
-                lit += depth <= CsmTexel(k, q) ? 1.0f : 0.0f;
+        float2 c = floor(tt + 0.5f);
+        float2 f = tt - c;                         // f em [-0.5, 0.5)
+        float wx[3] = { 0.5f * (0.5f - f.x) * (0.5f - f.x), 0.75f - f.x * f.x, 0.5f * (0.5f + f.x) * (0.5f + f.x) };
+        float wy[3] = { 0.5f * (0.5f - f.y) * (0.5f - f.y), 0.75f - f.y * f.y, 0.5f * (0.5f + f.y) * (0.5f + f.y) };
+        [unroll] for (int j = 0; j < 3; ++j)
+            [unroll] for (int i = 0; i < 3; ++i) {
+                int2 q = clamp(int2(c) + int2(i - 1, j - 1), int2(0, 0), int2(maxIdx, maxIdx));
+                lit += wx[i] * wy[j] * (depth <= CsmTexel(k, q) ? 1.0f : 0.0f);
             }
     } else if (Csm.pcfTaps >= 4u) {
-        n = 4.0f;
+        float2 base = floor(tt);
+        float2 f = tt - base;                      // f em [0, 1)
         [unroll] for (int j = 0; j < 2; ++j)
             [unroll] for (int i = 0; i < 2; ++i) {
-                int2 q = clamp(int2(floor(t + (float2(i, j) - 0.5f))), int2(0, 0), int2(maxIdx, maxIdx));
-                lit += depth <= CsmTexel(k, q) ? 1.0f : 0.0f;
+                int2 q = clamp(int2(base) + int2(i, j), int2(0, 0), int2(maxIdx, maxIdx));
+                float w = (i == 0 ? 1.0f - f.x : f.x) * (j == 0 ? 1.0f - f.y : f.y);
+                lit += w * (depth <= CsmTexel(k, q) ? 1.0f : 0.0f);
             }
     } else {
         int2 q = clamp(int2(floor(t)), int2(0, 0), int2(maxIdx, maxIdx));
         lit = depth <= CsmTexel(k, q) ? 1.0f : 0.0f;
     }
-    return lit / n;
+    return lit;
 }
 
 // viewDepth = -viewPos.z. Fora do alcance das sombras (ou desligadas): 1.

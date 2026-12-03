@@ -412,21 +412,23 @@ float CsmSampleCascade(uint k, vec3 worldPos, vec3 N)
     float size = _662.Csm.shadowMapSize;
     vec2 t = vec2((clip.x * 0.5) + 0.5, 0.5 - (clip.y * 0.5)) * size;
     int maxIdx = int(size) - 1;
+    // Filtro PCF com pesos (mesmo do Shadow.hlsli): 4 taps = bilinear 2x2; 9 taps = B-spline 3x3 (pesos somam 1).
     float lit = 0.0;
-    float n = 1.0;
+    vec2 tt = t - vec2(0.5);
     if (_662.Csm.pcfTaps >= 9u)
     {
-        n = 9.0;
-        SPIRV_CROSS_UNROLL
-        for (int j = -1; j <= 1; j++)
+        vec2 c = floor(tt + vec2(0.5));
+        vec2 f = tt - c;
+        float wx[3] = float[3](0.5 * (0.5 - f.x) * (0.5 - f.x), 0.75 - f.x * f.x, 0.5 * (0.5 + f.x) * (0.5 + f.x));
+        float wy[3] = float[3](0.5 * (0.5 - f.y) * (0.5 - f.y), 0.75 - f.y * f.y, 0.5 * (0.5 + f.y) * (0.5 + f.y));
+        for (int j = 0; j < 3; j++)
         {
-            SPIRV_CROSS_UNROLL
-            for (int i = -1; i <= 1; i++)
+            for (int i = 0; i < 3; i++)
             {
-                ivec2 q = clamp(ivec2(floor(t + vec2(float(i), float(j)))), ivec2(0), ivec2(maxIdx));
+                ivec2 q = clamp(ivec2(c) + ivec2(i - 1, j - 1), ivec2(0), ivec2(maxIdx));
                 uint param = k;
                 ivec2 param_1 = q;
-                lit += float(depth <= CsmTexel(param, param_1));
+                lit += (wx[i] * wy[j]) * float(depth <= CsmTexel(param, param_1));
             }
         }
     }
@@ -434,17 +436,17 @@ float CsmSampleCascade(uint k, vec3 worldPos, vec3 N)
     {
         if (_662.Csm.pcfTaps >= 4u)
         {
-            n = 4.0;
-            SPIRV_CROSS_UNROLL
+            vec2 base = floor(tt);
+            vec2 f = tt - base;
             for (int j_1 = 0; j_1 < 2; j_1++)
             {
-                SPIRV_CROSS_UNROLL
                 for (int i_1 = 0; i_1 < 2; i_1++)
                 {
-                    ivec2 q_1 = clamp(ivec2(floor(t + (vec2(float(i_1), float(j_1)) - vec2(0.5)))), ivec2(0), ivec2(maxIdx));
+                    ivec2 q_1 = clamp(ivec2(base) + ivec2(i_1, j_1), ivec2(0), ivec2(maxIdx));
+                    float w = ((i_1 == 0) ? (1.0 - f.x) : f.x) * ((j_1 == 0) ? (1.0 - f.y) : f.y);
                     uint param_2 = k;
                     ivec2 param_3 = q_1;
-                    lit += float(depth <= CsmTexel(param_2, param_3));
+                    lit += w * float(depth <= CsmTexel(param_2, param_3));
                 }
             }
         }
@@ -456,7 +458,7 @@ float CsmSampleCascade(uint k, vec3 worldPos, vec3 N)
             lit = float(depth <= CsmTexel(param_4, param_5));
         }
     }
-    return lit / n;
+    return lit;
 }
 
 float CsmVisibility(vec3 worldPos, vec3 N, float viewDepth)

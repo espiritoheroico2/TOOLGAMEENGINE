@@ -10,6 +10,7 @@
 //   handleEvent: guarda cliques na barra e no corpo para o proximo draw.
 //   draw:        desenha a moldura, a barra, a imagem com a grade e devolve os pedidos do quadro.
 
+#include "panel_frame.hpp"
 #include "window_palette.hpp"
 #include "theme_colors.hpp"
 #include "i18n.hpp"
@@ -17,6 +18,8 @@
 #include "spriteui_host.hpp"
 #include "sui_panel.hpp"
 #include "sprite_slicing.hpp"
+#include "tool_icons.hpp"
+#include "toolbar_row.hpp"
 #include "view_painter.hpp"
 #include "view_shapes.hpp"
 #include "window_frame.hpp"
@@ -27,6 +30,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -50,7 +54,8 @@ inline constexpr float kTitleFont = 12.f;
 inline constexpr std::uint32_t kSpriteSlot = 4;
 
 // Botoes da barra. Cada clique vira uma acao no Requests.
-enum class Action : std::uint8_t { None, TogglePivot, ToggleAlpha, ColsMinus, ColsPlus, RowsMinus, RowsPlus };
+enum class Action : std::uint8_t { None, TogglePivot, ToggleAlpha, ColsMinus, ColsPlus, RowsMinus, RowsPlus,
+                                   TogglePaint, PaintBrush, PaintEraser, PaintFill, PaintSave };
 
 // Dados do quadro que o host passa ao painel (nada e guardado entre quadros).
 struct Values {
@@ -65,9 +70,12 @@ struct Values {
   const std::vector<sprite_slicing::Rect>* regions = nullptr;  // regioes opacas da imagem (so no modo Alfa)
   int frameRegion = -1;                    // regiao que e o frame atual do sprite (-1 = nenhuma)
   std::string message;                     // sem sprite: aviso no centro
+  bool paintMode = false;                  // modo de pintura ligado: o corpo vira tela de pintura
+  int paintTool = 0;                       // 0 = pincel, 1 = borracha, 2 = balde (sprite_paint::Tool)
 };
 
 // Pedidos ao host: botao da barra, celula escolhida (frame) ou pivo novo (dentro da celula), e o X da moldura.
+// No modo de pintura, o traco vem como inicio (paintBegin), pontos em pixels da imagem (paintPts) e fim (paintEnd).
 struct Requests {
   Action action = Action::None;
   int pickFrame = -1;                      // celula clicada (fora do modo Pivo)
@@ -75,6 +83,8 @@ struct Requests {
   bool setPivot = false;                   // clique no modo Pivo: pivo novo em pivotX/pivotY
   float pivotX = 0.5f, pivotY = 0.5f;
   bool close = false, help = false;
+  bool paintBegin = false, paintEnd = false;
+  std::vector<std::pair<int, int>> paintPts;   // pixels da imagem (x, y), na ordem do traco
 };
 
 class SpriteEditorPanel {
@@ -88,17 +98,29 @@ public:
     switch (e.type) {
       case SDL_EVENT_MOUSE_MOTION:
         mouse_ = {e.motion.x, e.motion.y};
+        if (strokeDown_) strokeScreen_.push_back(mouse_);   // arraste do traco de pintura
         break;
       case SDL_EVENT_MOUSE_BUTTON_DOWN:
         if (e.button.button == SDL_BUTTON_LEFT) {
           if (frameDown(e.button.x, e.button.y)) return true;
           pressedAction_ = actionAt(e.button.x, e.button.y);
           if (pressedAction_ != Action::None) return true;
+          if (paintMode_ && body_.contains(e.button.x, e.button.y)) {   // inicio de um traco de pintura
+            strokeDown_ = true;
+            strokeBeginPending_ = true;
+            strokeScreen_.push_back({e.button.x, e.button.y});
+            return true;
+          }
           leftInBody_ = body_.contains(e.button.x, e.button.y);
           pressAt_ = {e.button.x, e.button.y};
         }
         break;
       case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (e.button.button == SDL_BUTTON_LEFT && strokeDown_) {   // fim do traco
+          strokeDown_ = false;
+          strokeEndPending_ = true;
+          return true;
+        }
         if (e.button.button == SDL_BUTTON_LEFT && pressedAction_ != Action::None) {
           if (actionAt(e.button.x, e.button.y) == pressedAction_) pendingAction_ = pressedAction_;
           pressedAction_ = Action::None;
@@ -143,19 +165,33 @@ public:
 
   // Desenha a moldura, a barra, a imagem com a grade e o marcador do pivo. Os pedidos do quadro saem em `out`.
   bool draw(SDL_Renderer* renderer, const Values& v, Requests& out) {
-    refreshPalette();
+    pf_.colors.refresh();
     out.close = closeRequested_;
     out.help = helpRequested_;
     closeRequested_ = helpRequested_ = false;
     visible_ = v.shown;
+    paintMode_ = v.paintMode && v.hasSprite;
     if (!visible_) {
       pendingAction_ = pressedAction_ = Action::None;
       pendingClick_ = leftInBody_ = false;
+      strokeDown_ = strokeBeginPending_ = strokeEndPending_ = false;
+      strokeScreen_.clear();
       frame_.reset();
       return true;
     }
     out.action = pendingAction_;
     pendingAction_ = Action::None;
+    // Traco de pintura: pontos da tela viram pixels da imagem (mesma projecao do desenho: Conter, centralizada).
+    out.paintBegin = std::exchange(strokeBeginPending_, false);
+    out.paintEnd = std::exchange(strokeEndPending_, false);
+    if (!strokeScreen_.empty()) {
+      const sui::Box img = imageBox(body_, v.texW, v.texH);
+      for (const vm::Pixel& p : strokeScreen_) {
+        const float u = (p.x - img.x) / std::max(1.f, img.w) * v.texW, t = (p.y - img.y) / std::max(1.f, img.h) * v.texH;
+        out.paintPts.push_back({static_cast<int>(std::floor(u)), static_cast<int>(std::floor(t))});
+      }
+      strokeScreen_.clear();
+    }
     if (pendingClick_) {   // o clique usa a imagem deste quadro (o host so aplica o pedido depois)
       pendingClick_ = false;
       resolveClick(v, out);
@@ -164,36 +200,32 @@ public:
     const sui::Box rect = rect_;
     const bool framed = frame_.placed();
     const sui::Box bar{rect.x, rect.y, rect.w, kToolbarH};
-    std::vector<SR::ClipRectGPU> clips{{rect.x, rect.y, rect.x + rect.w, rect.y + rect.h}, {body_.x, body_.y, body_.x + body_.w, body_.y + body_.h}};
-    if (framed) {   // o clip 0 cobre a moldura inteira: o cabecalho tambem aparece
-      const ToolEngine::SpriteUi::Rect f = frame_.rect();
-      clips[0] = {f.position.x, f.position.y, f.position.x + f.size.x, f.position.y + f.size.y};
-    }
-    view::PaintList list;
-    list.owner = sui::handleFor(0);
+    const ToolEngine::SpriteUi::Rect fr = frame_.rect();
+    pf_.begin(rect, body_, framed ? &fr : nullptr, sui::handleFor(0));
+    auto& clips = pf_.clips;
+    auto& list = pf_.list;
+    view::ShapeList& chrome = pf_.chrome;
     if (framed) {
       ToolEngine::SpriteUi::Widgets::WindowFrameState st;
       st.active = true;
       st.dragging = frame_.dragging();
       st.docked = frame_.docked();
-      frameColors_ = editor::window_palette::Standard();
-      auto frameItems = ToolEngine::SpriteUi::Widgets::BuildWindowFrameItems(list.owner, frame_.rect(), frame_.metrics(), st, frameColors_, -2.f, list.paint);
+      auto frameItems = ToolEngine::SpriteUi::Widgets::BuildWindowFrameItems(list.owner, frame_.rect(), frame_.metrics(), st, pf_.colors.frame, -2.f, list.paint);
       list.paint += frameItems.size() + 1;
       list.items.insert(list.items.end(), frameItems.begin(), frameItems.end());
     }
-    list.items.push_back(sui::Canvas::solidItem(rect.x, rect.y, rect.w, rect.h, view::premultiplied(kPanelFill), 0.f, list.owner, 0u, list.paint++));
+    list.items.push_back(sui::Canvas::solidItem(rect.x, rect.y, rect.w, rect.h, view::premultiplied(pf_.colors.panel), 0.f, list.owner, 0u, list.paint++));
     if (v.hasSprite && v.image && body_.w >= 1.f && body_.h >= 1.f) {
       sdl_.setView(kSpriteSlot, v.image);
       appendImage(v, list);
     }
-    view::ShapeList chrome;
     buildToolbar(v, bar, chrome);
     if (v.hasSprite) {
       if (v.alphaMode && v.regions) buildRegions(v, chrome);
       else buildGrid(v, chrome);
     }
     if (!v.hasSprite && !v.message.empty()) {
-      chrome.text({body_.x + body_.w * 0.5f, body_.y + body_.h * 0.5f - 8.f}, v.message, kFont, kTextDim, true, body_.w - 24.f);
+      chrome.text({body_.x + body_.w * 0.5f, body_.y + body_.h * 0.5f - 8.f}, v.message, kFont, pf_.colors.textDim, true, body_.w - 24.f);
     }
     if (framed) buildHeader(chrome);
     painter_.append(chrome, 0u, list);
@@ -208,18 +240,6 @@ public:
   }
 
 private:
-  // Cores da paleta em uso (theme_colors.hpp), refeitas no inicio de draw(): trocar o tema repinta a janela.
-  void refreshPalette() {
-    const editor::theme_colors::Colors t = editor::theme_colors::Active();
-    auto c = [](const editor::palette::Rgb& x) { return view::rgbaF(x.r, x.g, x.b, x.a); };
-    kPanelFill = c(editor::theme_colors::WithAlpha(t.panel, 250.f / 255.f));
-    kButtonFill = c(t.btn);
-    kButtonOn = c(t.btnOn);
-    kText = c(t.text);
-    kTextDim = c(t.textDim);
-    kAccent = c(t.accent);
-  }
-
   // Imagem da folha no corpo: Conter (letterbox) pelo elemento Image da biblioteca.
   void appendImage(const Values& v, view::PaintList& list) const {
     Elm::ImageSource src;
@@ -313,17 +333,17 @@ private:
     const ToolEngine::SpriteUi::Rect grip = frame_.gripRect();
     const ToolEngine::SpriteUi::Rect help = frame_.helpRect();
     const editor::scene_view_model::Pixel hc{help.position.x + help.size.x * 0.5f, help.position.y + help.size.y * 0.5f};
-    out.circleFilled(hc, help.size.x * 0.5f, kAccent);
-    out.text({hc.x, hc.y - kFont * 0.62f}, "?", kFont, kText, true);
+    out.circleFilled(hc, help.size.x * 0.5f, pf_.colors.accent);
+    out.text({hc.x, hc.y - kFont * 0.62f}, "?", kFont, pf_.colors.text, true);
     const float tx = frame_.titleTextX();
     const float ty = head.position.y + (head.size.y - kTitleFont) * 0.5f;
-    out.text({tx, ty}, editor::T("Sprite Editor"), kTitleFont, kText);
-    out.text({tx + 0.7f, ty}, editor::T("Sprite Editor"), kTitleFont, kText);
+    out.text({tx, ty}, editor::T("Sprite Editor"), kTitleFont, pf_.colors.text);
+    out.text({tx + 0.7f, ty}, editor::T("Sprite Editor"), kTitleFont, pf_.colors.text);
     const float cx = grip.position.x + grip.size.x * 0.5f, cy = grip.position.y + grip.size.y * 0.5f;
     for (int c = 0; c < 2; ++c) {
       for (int r = 0; r < 3; ++r) {
         const editor::scene_view_model::Pixel a{cx - 3.f + 4.f * static_cast<float>(c), cy - 4.f + 4.f * static_cast<float>(r)};
-        out.rectFilled(a, {a.x + 2.f, a.y + 2.f}, kTextDim);
+        out.rectFilled(a, {a.x + 2.f, a.y + 2.f}, pf_.colors.textDim);
       }
     }
   }
@@ -331,25 +351,37 @@ private:
   // Barra: Pivo (liga/desliga o modo), Colunas -/+ e Linhas -/+, com o tamanho da grade no meio.
   void buildToolbar(const Values& v, const sui::Box& bar, view::ShapeList& out) {
     buttons_.clear();
-    float x = bar.x + kPad;
     const float y = bar.y + (bar.h - kBtnH) * 0.5f;
-    auto button = [&](const char* label, Action a, bool on) {
-      const std::string text = editor::T(label);
-      const float w = painter_.measure(text, kFont) + 18.f;
-      const sui::Box b{x, y, w, kBtnH};
-      out.rectFilled({b.x, b.y}, {b.x + b.w, b.y + b.h}, on ? kButtonOn : kButtonFill, 4.f);
-      out.text({b.x + b.w * 0.5f, b.y + (b.h - kFont) * 0.5f}, text, kFont, kText, true);
-      buttons_.push_back({b, a});
-      x += w + 4.f;
+    toolbar_row::ToolbarRow row{out, painter_, bar.x + kPad, y, {pf_.colors.button, pf_.colors.buttonOn, pf_.colors.text, pf_.colors.textDim}};
+    // Botao com icone a esquerda e texto. Action::None = rotulo sem clique.
+    auto button = [&](const char* label, tool_icons::Icon icon, Action a, bool on) {
+      const sui::Box b = row.iconButton(label, icon, {.active = on});
+      if (a != Action::None) buttons_.push_back({b, a});
     };
-    button("Pivot", Action::TogglePivot, v.pivotMode);
-    button("Alpha", Action::ToggleAlpha, v.alphaMode);
-    button("Cols -", Action::ColsMinus, false);
-    button("Cols +", Action::ColsPlus, false);
-    button("Rows -", Action::RowsMinus, false);
-    button("Rows +", Action::RowsPlus, false);
+    button("Pivot", tool_icons::Icon::Pivot, Action::TogglePivot, v.pivotMode);
+    button("Alpha", tool_icons::Icon::Alpha, Action::ToggleAlpha, v.alphaMode);
+    button("Cols", tool_icons::Icon::Columns, Action::None, false);
+    button("-", tool_icons::Icon::Minus, Action::ColsMinus, false);
+    button("+", tool_icons::Icon::Plus, Action::ColsPlus, false);
+    button("Rows", tool_icons::Icon::Rows, Action::None, false);
+    button("-", tool_icons::Icon::Minus, Action::RowsMinus, false);
+    button("+", tool_icons::Icon::Plus, Action::RowsPlus, false);
+    row.separator();
+    // Pintura: o botao Paint liga o modo; ligado, mostra pincel, borracha, balde e gravar (PNG no projeto).
+    button("Paint", tool_icons::Icon::Paint, Action::TogglePaint, v.paintMode);
+    if (v.paintMode) {
+      button("Brush", tool_icons::Icon::Paint, Action::PaintBrush, v.paintTool == 0);
+      button("Eraser", tool_icons::Icon::Eraser, Action::PaintEraser, v.paintTool == 1);
+      button("Fill", tool_icons::Icon::Fill, Action::PaintFill, v.paintTool == 2);
+      button("Save", tool_icons::Icon::Save, Action::PaintSave, false);
+    }
+    // Ferramentas em breve (plano 45): recorte e colisor. Cinza, sem acao, para mostrar o que vem.
+    row.separator();
+    const tool_icons::Icon soon[] = {tool_icons::Icon::Crop, tool_icons::Icon::Collider};
+    const char* soonLabels[] = {"Crop", "Collider"};
+    for (int i = 0; i < 2; ++i) row.iconButton(soonLabels[i], soon[i], {.dim = true});
     const std::string grid = std::to_string(v.cols) + " x " + std::to_string(v.rows) + "  #" + std::to_string(v.frame);
-    out.text({x + 6.f, y + (kBtnH - kFont) * 0.5f}, grid, kFont, kTextDim);
+    out.text({row.x() + 6.f, y + (kBtnH - kFont) * 0.5f}, grid, kFont, pf_.colors.textDim);
   }
 
   // Botao da barra e a acao dele.
@@ -358,13 +390,7 @@ private:
     Action action = Action::None;
   };
 
-  // Cores (atualizadas por refreshPalette). Marcadores da grade e do pivo sao fixos (destacam nos dois temas).
-  inline static view::Color kPanelFill = view::Rgba(14, 19, 28, 250);
-  inline static view::Color kButtonFill = view::Rgba(33, 41, 54);
-  inline static view::Color kButtonOn = view::Rgba(51, 92, 133);
-  inline static view::Color kText = view::Rgba(233, 234, 238);
-  inline static view::Color kTextDim = view::Rgba(143, 144, 153);
-  inline static view::Color kAccent = view::Rgba(64, 102, 178);
+  // Cores do tema: pf_.colors (panel_frame.hpp), refeitas so quando a paleta muda. Marcadores da grade e do pivo sao fixos (destacam nos dois temas).
   inline static view::Color kGrid = view::Rgba(120, 200, 255, 170);
   inline static view::Color kFrame = view::Rgba(255, 200, 40, 60);
   inline static view::Color kPivot = view::Rgba(255, 90, 90, 255);
@@ -375,7 +401,7 @@ private:
   sui::Box body_{};
   bool visible_ = false;
   window_frame::Frame frame_;
-  ToolEngine::SpriteUi::Widgets::WindowFrameColors frameColors_{};
+  panel_frame::PanelFrame pf_;   // recortes, lista de pintura, formas e cores (reaproveitados entre quadros)
   std::optional<ToolEngine::SpriteUi::Rect> dock_;
   bool closeRequested_ = false;
   bool helpRequested_ = false;
@@ -383,6 +409,11 @@ private:
   Action pressedAction_ = Action::None;
   bool leftInBody_ = false;        // o botao esquerdo foi pressionado sobre a imagem (candidato a clique)
   bool pendingClick_ = false;      // clique confirmado: o proximo draw resolve a celula ou o pivo
+  bool paintMode_ = false;         // modo de pintura do ultimo quadro (o clique no corpo vira traco)
+  bool strokeDown_ = false;        // traco em andamento (botao esquerdo preso)
+  bool strokeBeginPending_ = false;
+  bool strokeEndPending_ = false;
+  std::vector<vm::Pixel> strokeScreen_;   // pontos da tela do traco desde o ultimo draw
   vm::Pixel pressAt_{};
   vm::Pixel clickAt_{};
   vm::Pixel mouse_{};

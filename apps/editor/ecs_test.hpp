@@ -168,6 +168,30 @@ inline bool Editor::pushRuntimeBody(tool::Entity e) {
   return true;
 }
 
+// Leva um ponto do mundo para coordenadas locais de um pai com matriz afim `pm` (coluna-maior: pm.m[coluna][linha]).
+// local = A^-1 * (mundo - t), onde A e a parte 3x3 e t a translacao. Devolve a escala de volume do pai (cbrt |det A|),
+// para a escala da filha acompanhar o pai. Pai degenerado (det ~ 0): devolve o deslocamento sem rotacao e escala 1.
+inline float worldToParentLocal(const tool::Mat4& pm, const float world[3], float out[3]) {
+  const float a00 = pm.m[0][0], a01 = pm.m[1][0], a02 = pm.m[2][0];   // linha 0 de A
+  const float a10 = pm.m[0][1], a11 = pm.m[1][1], a12 = pm.m[2][1];   // linha 1
+  const float a20 = pm.m[0][2], a21 = pm.m[1][2], a22 = pm.m[2][2];   // linha 2
+  const float d[3] = {world[0] - pm.m[3][0], world[1] - pm.m[3][1], world[2] - pm.m[3][2]};
+  // Cofatores (C_ij); inversa = adj / det, com adj[i][j] = C_ji.
+  const float C00 = a11 * a22 - a12 * a21, C01 = a12 * a20 - a10 * a22, C02 = a10 * a21 - a11 * a20;
+  const float C10 = a02 * a21 - a01 * a22, C11 = a00 * a22 - a02 * a20, C12 = a01 * a20 - a00 * a21;
+  const float C20 = a01 * a12 - a02 * a11, C21 = a02 * a10 - a00 * a12, C22 = a00 * a11 - a01 * a10;
+  const float det = a00 * C00 + a01 * C01 + a02 * C02;
+  if (std::fabs(det) < 1e-12f) {
+    out[0] = d[0]; out[1] = d[1]; out[2] = d[2];
+    return 1.f;
+  }
+  const float inv = 1.f / det;
+  out[0] = inv * (C00 * d[0] + C10 * d[1] + C20 * d[2]);
+  out[1] = inv * (C01 * d[0] + C11 * d[1] + C21 * d[2]);
+  out[2] = inv * (C02 * d[0] + C12 * d[1] + C22 * d[2]);
+  return std::cbrt(std::fabs(det));
+}
+
 inline void Editor::tickSpawners(float) {
   tickProgressiveTests();
   if (!playing) return;
@@ -189,9 +213,14 @@ inline void Editor::tickSpawners(float) {
       const float x = (ecs_detail::frand(sp->seed) - 0.5f) * sp->area, z = (ecs_detail::frand(sp->seed) - 0.5f) * sp->area;
       const float y = sp->height + ecs_detail::frand(sp->seed) * 4.f;   // cada esfera nasce em uma altura um pouco diferente
       const float sc = 0.3f + ecs_detail::frand(sp->seed) * 0.3f;
-      // posicao no mundo -> local do ECScall (o ECScall nao gira; a escala dele e 1 por padrao)
-      tr.pos[0] = x - pm.m[3][0]; tr.pos[1] = y - pm.m[3][1]; tr.pos[2] = z - pm.m[3][2];
-      tr.scale[0] = tr.scale[1] = tr.scale[2] = sc;
+      // Posicao desejada no mundo -> local do ECScall. Antes so se subtraia a translacao: com o ECScall girado ou
+      // escalado, a esfera nascia fora da area dele (por isso "as vezes"). Agora usa a inversa da matriz do pai.
+      const float worldP[3] = {x, y, z};
+      float localP[3];
+      const float parentScale = worldToParentLocal(pm, worldP, localP);
+      tr.pos[0] = localP[0]; tr.pos[1] = localP[1]; tr.pos[2] = localP[2];
+      const float localSc = sc / parentScale;   // a escala do pai entra na escala da esfera
+      tr.scale[0] = tr.scale[1] = tr.scale[2] = localSc;
       w.add<Transform>(s, tr);
       MeshRenderer mr; mr.shape = 1;
       // As esferas projetam sombra (como em qualquer objeto da cena): o teste mede o custo real, com sombras ligadas.

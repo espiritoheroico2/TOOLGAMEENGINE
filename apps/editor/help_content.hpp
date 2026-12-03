@@ -367,6 +367,7 @@ Each one is declared as extern "C" TOOL_SCRIPT_EXPORT and receives the context p
 - setPosition(host, target, x, y, z) / setRotation(host, target, x, y, z) / setColor(host, target, r, g, b)
 - lookupPos(host, target, outPos): returns true and fills outPos when the object exists
 - spawnCopy(host, source, newName, pos3): copy of the object source, named newName, at pos3
+- setMaterialValue(host, target, prop, value): prop = roughness, metallic, emissive (intensity) or opacity
 # Example
 ```
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) {
@@ -396,6 +397,7 @@ Cada uma e declarada como extern "C" TOOL_SCRIPT_EXPORT e recebe o ponteiro de c
 - setPosition(host, alvo, x, y, z) / setRotation(host, alvo, x, y, z) / setColor(host, alvo, r, g, b)
 - lookupPos(host, alvo, outPos): devolve true e preenche outPos quando o objeto existe
 - spawnCopy(host, origem, novoNome, pos3): copia do objeto origem, com nome novoNome, na posicao pos3
+- setMaterialValue(host, alvo, propriedade, valor): propriedade = roughness, metallic, emissive (intensidade) ou opacity
 # Exemplo
 ```
 extern "C" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) {

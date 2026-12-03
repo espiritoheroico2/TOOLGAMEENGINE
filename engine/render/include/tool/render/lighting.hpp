@@ -59,7 +59,7 @@ struct LightingSettings {
   u32 shadowMapResolution = 2048;       // por cascata, potencia de 2
   u32 pcfTaps = 4;                      // 1, 4 ou 9
   f32 splitLambda = 0.7f;               // 0 = divisao uniforme, 1 = logaritmica
-  f32 shadowDistance = 0.f;             // metros; 0 = ate o far da camera
+  f32 shadowDistance = 100.f;           // metros; 0 = ate o far da camera (0 deixava as sombras de projeto novo ruins)
   f32 blendFraction = 0.1f;             // fade entre cascatas (fracao da cascata)
   f32 casterExtension = 60.f;           // metros alem da esfera, na direcao da luz, para incluir quem projeta sombra
   f32 depthBias = 0.05f;                // metros
@@ -75,6 +75,12 @@ struct LightingSettings {
   f32 ssaoRadius = 0.5f;                // metros
   f32 ssaoBias = 0.025f;                // metros (mais o biasPerMeter da Light Prism)
   f32 ssaoPower = 1.f;                  // contraste: ao = ao^power
+  // SSR = reflexo por tela (ssr.hlsl): so superficies visiveis na tela, com a cor ja desenhada. Liga com o prepasso.
+  bool ssr = false;
+  f32 ssrStrength = 1.f;                // 0..1: intensidade maxima do reflexo (o Fresnel escala por angulo; 0.6 deixava fraco)
+  u32 ssrSteps = 32;                    // passos do raio (1..64)
+  f32 ssrMaxDist = 40.f;                // metros: alcance do raio
+  f32 ssrThickness = 0.5f;              // metros: espessura aceita para um acerto
   // Ray tracing (CPU): oclusao ambiente por raios reais (BVH da LightPrism) no lugar do SSAO. So o renderizador de software;
   // sombras do sol e objetos de voxel ainda nao sao ray traced.
   bool rayTracing = true;                // mestre global: false desativa a construcao e o uso de efeitos RT
@@ -166,8 +172,15 @@ struct LightFrame {
   LightPrism::Ibl::Sh9 ambient{};       // irradiancia da luz ambiente (E/pi, convoluida): multiplicar por albedo
   u32 droppedLights = 0;                // luzes descartadas pelo orcamento
   std::vector<ShadowLight> shadowLights; // luzes pontuais/spot com sombra (engine, fora da LightPrism)
+  // Ligacao por indice (falha 18 do doc 01): pointShadowOf[i] e o indice em shadowLights da luz points[i] (-1 = sem
+  // sombra). Feita uma vez no build, com cada ShadowLight usada no maximo uma vez, para luzes na mesma posicao.
+  std::vector<int> pointShadowOf;
+  std::vector<int> spotShadowOf;
   bool ssaoOn = false;                   // SSAO ligado neste quadro (LightingSettings::ssao)
   LightPrism::Ssao::SsaoConfig ssao{};
+  bool ssrOn = false;                    // SSR ligado neste quadro (LightingSettings::ssr)
+  f32 ssrStrength = 1.f, ssrMaxDist = 40.f, ssrThickness = 0.5f;
+  u32 ssrSteps = 32;
   u32 pointShadowResolution = 512;
   bool shadows() const { return csm.gpu.cascadeCount > 0; }
 };
@@ -263,6 +276,8 @@ public:
     out_.sun = v.sun; out_.hasSun = haveSun && v.sun.intensity > 0.f;
     out_.globals = v.globals; out_.droppedLights = v.droppedLights;
     out_.ssaoOn = cfg_.ssao; out_.ssao = makeSsaoConfig(cfg_);
+    out_.ssrOn = cfg_.ssr; out_.ssrStrength = cfg_.ssrStrength; out_.ssrMaxDist = cfg_.ssrMaxDist;
+    out_.ssrThickness = cfg_.ssrThickness; out_.ssrSteps = cfg_.ssrSteps;
     lastView_ = v;
 
     // Sombras: so o sol que projeta, com a camera vinda da view e da projecao (a LightPrism so precisa de P00/P11).
@@ -277,6 +292,8 @@ public:
     out_.shadowLights.clear();
     out_.pointShadowResolution = cfg_.pointShadowResolution;
     if (cfg_.pointShadowLights > 0) buildPointShadows(lights, cameraPos);
+    mapShadowLights(out_.points, LightType::Point, out_.pointShadowOf);
+    mapShadowLights(out_.spots, LightType::Spot, out_.spotShadowOf);
 
     // Ambiente: luz uniforme de cor `ambient` vira SH9 de irradiancia (E/pi) pela propria LightPrism. Recalcula so
     // quando a cor muda (ProjectToSh integra o ceu inteiro).
@@ -307,6 +324,23 @@ public:
   }
 
 private:
+  // Liga cada luz da LightPrism (points/spots, na ordem dela) a sua ShadowLight. Casa pela posicao e pelo tipo, mas cada
+  // ShadowLight so e usada uma vez: duas luzes na mesma posicao pegam cada uma o seu mapa de sombra.
+  template <class GpuLight>
+  void mapShadowLights(const std::vector<GpuLight>& ls, LightType type, std::vector<int>& out) {
+    out.assign(ls.size(), -1);
+    std::vector<bool> used(out_.shadowLights.size(), false);
+    for (size_t i = 0; i < ls.size(); ++i)
+      for (size_t j = 0; j < out_.shadowLights.size(); ++j) {
+        const ShadowLight& sl = out_.shadowLights[j];
+        if (used[j] || sl.type != type) continue;
+        const f32 dx = sl.position.x - ls[i].position.x, dy = sl.position.y - ls[i].position.y, dz = sl.position.z - ls[i].position.z;
+        if (dx * dx + dy * dy + dz * dz > 1e-8f) continue;
+        out[i] = static_cast<int>(j); used[j] = true;
+        break;
+      }
+  }
+
   // Monta as faces de cada luz com sombra. Ordem das faces = a de SoftRenderer::shade() (eixo dominante).
   void buildPointShadows(const std::vector<Light>& lights, const Vec3& cameraPos) {
     std::vector<const Light*> cand;

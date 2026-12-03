@@ -7,8 +7,10 @@
 // Layout: um painel centralizado com titulo, campos (nome, autor, pasta, abrir), botoes e uma area do logo.
 // Campos usam TextEditState (start_screen_model.hpp): caret, selecao e texto sao desenhados aqui.
 #include "i18n.hpp"
+#include "sui_panel.hpp"        // sui::PaletteColor
 #include "spriteui_host.hpp"
 #include "start_screen_model.hpp"
+#include "theme_colors.hpp"     // cores da paleta em uso
 
 #include "SpriteUi/Input/InputRouter.hpp"
 #include "SpriteUi/Layout/LayoutBridge.hpp"
@@ -54,22 +56,28 @@ inline SU::Vec4 Srgb(float r, float g, float b, float a = 1.f) {
   return SR::SrgbStraightToLinearPremultiplied({r, g, b, a});
 }
 
-// Fundo e cores do tema escuro.
+// Cores da tela inicial, derivadas da paleta em uso (theme_colors.hpp) para trocar de tema junto com o editor.
+// A tela e desenhada antes de qualquer janela, entao le a paleta ativa a cada quadro.
 struct Colors {
-  SU::Vec4 background = Srgb(0.094f, 0.094f, 0.106f);
-  SU::Vec4 panel = Srgb(0.125f, 0.125f, 0.137f);
-  SU::Vec4 field = Srgb(0.165f, 0.165f, 0.176f);
-  SU::Vec4 fieldFocus = Srgb(0.196f, 0.196f, 0.216f);
-  SU::Vec4 button = Srgb(0.200f, 0.345f, 0.588f);
-  SU::Vec4 buttonHover = Srgb(0.263f, 0.420f, 0.690f);
-  SU::Vec4 buttonDisabled = Srgb(0.200f, 0.200f, 0.220f);
-  SU::Vec4 text = Srgb(0.910f, 0.918f, 0.933f);
-  SU::Vec4 textDim = Srgb(0.560f, 0.565f, 0.600f);
-  SU::Vec4 selection = Srgb(0.245f, 0.420f, 0.690f, 0.75f);
-  SU::Vec4 caret = Srgb(0.930f, 0.930f, 0.950f);
-  SU::Vec4 divider = Srgb(0.240f, 0.240f, 0.260f);
-  SU::Vec4 border = Srgb(0.320f, 0.320f, 0.345f);
-  SU::Vec4 error = Srgb(1.000f, 0.450f, 0.450f);
+  SU::Vec4 background, panel, field, fieldFocus, button, buttonHover, buttonDisabled;
+  SU::Vec4 text, textDim, selection, caret, divider, border, error;
+  Colors() {
+    const editor::theme_colors::Colors t = editor::theme_colors::Active();
+    background = sui::PaletteColor(t.panel);
+    panel = sui::PaletteColor(t.surface);
+    field = sui::PaletteColor(t.field);
+    fieldFocus = sui::PaletteColor(t.fieldFocus);
+    button = sui::PaletteColor(t.btnOn);
+    buttonHover = sui::PaletteColor(palette::mixRgb(t.btnOn, t.text, 0.10f));
+    buttonDisabled = sui::PaletteColor(t.btn);
+    text = sui::PaletteColor(t.text);
+    textDim = sui::PaletteColor(t.textDim);
+    selection = sui::PaletteColor(t.selection);
+    caret = sui::PaletteColor(t.caret);
+    divider = sui::PaletteColor(palette::mixRgb(t.panel, t.border, 0.5f));
+    border = sui::PaletteColor(t.border);
+    error = sui::PaletteColor(t.error);
+  }
 };
 
 // Ponteiro e teclado do quadro, ja lidos do SDL pelo host.

@@ -58,6 +58,7 @@ editor::modal::ConfirmModal* gModal = nullptr;   // popup modal reutilizavel (co
 #include "canvas_regions.hpp"
 #include "game_view_panel.hpp"
 #include "mesh_editor_panel.hpp"
+#include "mesh_edit.hpp"
 #include "sprite_editor_panel.hpp"
 #include "dock_host.hpp"
 #include "input_script.hpp"
@@ -810,6 +811,67 @@ bool gProfilerExportActive = false;
 std::string gProfilerExportStatus;
 
 // Dados do objeto selecionado para o painel. Os ponteiros valem neste quadro.
+// Copiar e colar componentes de dados (Inspector > Resources > Copy component / Paste component). So componentes
+// sem estado do motor entram: Mesh, Sprite, Physics, SolidBody e Canvas dependem de sincronizacao, e Audio tem voz,
+// Script tem arquivo por objeto e Global Light e unico na cena.
+namespace {
+struct CompClipboard {
+  int id = -1;                    // im::Resource do componente copiado (-1: vazio)
+  std::shared_ptr<void> data;     // copia do componente
+};
+CompClipboard gCompClip;
+
+using CopyResource = editor::inspector_model::Resource;
+[[nodiscard]] bool isCopyableResource(CopyResource r) {
+  return r == CopyResource::PointLight || r == CopyResource::LightProbe || r == CopyResource::Camera || r == CopyResource::ParticlesFx;
+}
+template <class T> bool hasComp(tool::World& w, tool::Entity e) { return w.has<T>(e); }
+template <class T> std::shared_ptr<void> captureComp(tool::World& w, tool::Entity e) {
+  const T* p = w.get<T>(e);
+  return p ? std::make_shared<T>(*p) : nullptr;
+}
+template <class T> void putComp(tool::World& w, tool::Entity e, const void* v) {
+  const T& src = *static_cast<const T*>(v);
+  if (T* p = w.get<T>(e)) *p = src; else w.add<T>(e, src);
+}
+// Tem o componente do recurso? (so para os copiaveis)
+[[nodiscard]] bool hasCopyable(tool::World& w, tool::Entity e, CopyResource r) {
+  switch (r) {
+    case CopyResource::PointLight: return hasComp<ed_::LightComp>(w, e);
+    case CopyResource::LightProbe: return hasComp<ed_::LightProbeComp>(w, e);
+    case CopyResource::Camera: return hasComp<ed_::CameraComp>(w, e);
+    case CopyResource::ParticlesFx: return hasComp<ed_::ParticleFxComp>(w, e);
+    default: return false;
+  }
+}
+// Copia o componente do objeto para a area de transferencia (true se havia o componente).
+bool copyResourceFrom(tool::World& w, tool::Entity e, int id) {
+  const auto r = static_cast<CopyResource>(id);
+  if (!isCopyableResource(r) || !hasCopyable(w, e, r)) return false;
+  switch (r) {
+    case CopyResource::PointLight: gCompClip.data = captureComp<ed_::LightComp>(w, e); break;
+    case CopyResource::LightProbe: gCompClip.data = captureComp<ed_::LightProbeComp>(w, e); break;
+    case CopyResource::Camera: gCompClip.data = captureComp<ed_::CameraComp>(w, e); break;
+    case CopyResource::ParticlesFx: gCompClip.data = captureComp<ed_::ParticleFxComp>(w, e); break;
+    default: return false;
+  }
+  gCompClip.id = id;
+  return gCompClip.data != nullptr;
+}
+// Cola a area de transferencia no objeto (cria o componente ou sobrescreve o que ja existe).
+bool pasteResourceInto(tool::World& w, tool::Entity e) {
+  if (gCompClip.id < 0 || !gCompClip.data) return false;
+  switch (static_cast<CopyResource>(gCompClip.id)) {
+    case CopyResource::PointLight: putComp<ed_::LightComp>(w, e, gCompClip.data.get()); break;
+    case CopyResource::LightProbe: putComp<ed_::LightProbeComp>(w, e, gCompClip.data.get()); break;
+    case CopyResource::Camera: putComp<ed_::CameraComp>(w, e, gCompClip.data.get()); break;
+    case CopyResource::ParticlesFx: putComp<ed_::ParticleFxComp>(w, e, gCompClip.data.get()); break;
+    default: return false;
+  }
+  return true;
+}
+} // namespace
+
 editor::inspector_panel::Context inspectorContext(Editor& ed) {
   editor::inspector_panel::Context c;
   syncUiElemSelection(ed);
@@ -902,6 +964,13 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   if (!w.has<ed_::ScriptComp>(e)) addR(R::Script); else remR(R::Script);
   if (!w.has<ed_::CanvasComp>(e)) addR(R::Canvas); else remR(R::Canvas);
   if (!w.has<ed_::VoxelChunk>(e)) addR(R::Voxel); else remR(R::Voxel);
+  for (CopyResource r : {CopyResource::PointLight, CopyResource::LightProbe, CopyResource::Camera, CopyResource::ParticlesFx}) {
+    if (hasCopyable(w, e, r)) c.copyable.push_back(static_cast<int>(r));
+  }
+  // Colar: so se o copiado ainda nao existe no objeto (colar sobre um existente sobrescreveria; o usuario remove antes).
+  if (gCompClip.id >= 0 && !hasCopyable(w, e, static_cast<CopyResource>(gCompClip.id))) {
+    c.pasteId = gCompClip.id;
+  }
   // Canvas (UI de jogo) do objeto e os nomes das cameras da cena (a escolha de onde o canvas aparece).
   c.cv = w.get<ed_::CanvasComp>(e);
   w.each<ed_::CameraComp>([&](tool::Entity ce, ed_::CameraComp&) {
@@ -1263,6 +1332,13 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
       if (k == 2) { it.b = 4.f; it.c = 8.f; it.d = 6.f; it.mode = 1; }
       if (k == 3) it.b = 90.f;
     }
+  };
+  h.copyResource = [&ed](int id) {
+    if (!copyResourceFrom(ed.scene.world(), ed.selected, id)) ed.statusLine = "Nothing copied: this component cannot be copied.";
+    else ed.statusLine = "Component copied. Select another object and use Paste component.";
+  };
+  h.pasteResource = [&ed] {
+    if (pasteResourceInto(ed.scene.world(), ed.selected)) ed.statusLine = "Component pasted.";
   };
   h.removeResource = [&ed](int id) {   // regras do menu "- Remove Resource"
     using R = editor::inspector_model::Resource;
@@ -2104,14 +2180,103 @@ void drawMeshSui(Editor& ed, SDL_Renderer* sdl) {
     v.texH = static_cast<float>(th);
     v.hasMesh = static_cast<bool>(v.image);
     if (v.hasMesh) buildMeshOverlay(ed, sel, cam, w, h, body, v);
+    // Botoes da barra: extrudir pede face selecionada no modo Face; desfazer/refazer seguem o historico do objeto.
+    if (const auto hit = ed.meshHist.find(sel.index); hit != ed.meshHist.end()) {
+      v.canUndo = hit->second.at > 0;
+      v.canRedo = hit->second.at + 1 < hit->second.files.size();
+    }
+    v.canExtrude = v.hasMesh && v.mode == 2 && std::any_of(ed.meshSel[2].begin(), ed.meshSel[2].end(), [](std::uint8_t f) { return f != 0; });
   }
   gMeshValues = std::move(v);
 }
 
 // Pedidos do Mesh Editor: troca de modo, orbita, zoom, o X da moldura (fecha a janela e a flag) e a selecao por clique.
 // Clique sem Ctrl/Shift substitui a selecao; no vazio limpa; Ctrl/Shift alterna o elemento.
+// Operacoes de malha (D01): extrudir, desfazer, refazer e salvar. Cada operacao grava um OBJ novo em Meshes/edit/ e
+// aponta o MeshRenderer para ele (o caminho ja e o do modelo importado). Ver editor::mesh_edit e meshHist.
+constexpr float kMeshExtrudeStep = 0.25f;   // unidades da malha (antes da escala do objeto)
+
+std::string meshEditRel(tool::Entity e, std::size_t n) {
+  return "Meshes/edit/e" + std::to_string(e.index) + "g" + std::to_string(e.generation) + "_" + std::to_string(n) + ".obj";
+}
+
+void setMeshModel(Editor& ed, tool::Entity e, const std::string& rel) {
+  auto* mr = ed.scene.world().get<ed_::MeshRenderer>(e);
+  if (!mr) return;
+  mr->shape = 3;   // modelo importado: a malha vem do arquivo do historico
+  mr->node = -1;
+  mr->setModelPath(rel);
+}
+
+// Garante o historico do objeto: a primeira operacao grava a malha atual (primitiva ou importada) como base.
+bool meshEditEnsureBase(Editor& ed, tool::Entity e) {
+  auto& h = ed.meshHist[e.index];
+  if (!h.files.empty()) return true;
+  auto* mr = ed.scene.world().get<ed_::MeshRenderer>(e);
+  if (!mr) return false;
+  if (mr->shape == 3 && mr->node >= 0) { ed.statusLine = "Mesh Editor: edit a whole model, not one part of it."; return false; }
+  const tool::Mesh* cur = ed.meshOf(*mr);
+  if (!cur || cur->pos.empty()) return false;
+  const std::string rel = meshEditRel(e, 0);
+  if (!ed_::writeTextFile(ed.project.resolve(rel), editor::mesh_edit::toObj(*cur))) { ed.statusLine = "Mesh Editor: could not write " + rel; return false; }
+  h.files.push_back(rel);
+  h.at = 0;
+  return true;
+}
+
+// Grava `next` como novo passo do historico (descarta o que estava para refazer) e mostra o novo modelo.
+bool meshEditCommit(Editor& ed, tool::Entity e, const tool::Mesh& next) {
+  auto& h = ed.meshHist[e.index];
+  h.files.resize(h.at + 1);
+  const std::string rel = meshEditRel(e, h.files.size());
+  if (!ed_::writeTextFile(ed.project.resolve(rel), editor::mesh_edit::toObj(next))) { ed.statusLine = "Mesh Editor: could not write " + rel; return false; }
+  h.files.push_back(rel);
+  h.at = h.files.size() - 1;
+  setMeshModel(ed, e, rel);
+  return true;
+}
+
+void meshExtrude(Editor& ed) {
+  const tool::Entity e = ed.selected;
+  auto* mr = ed.scene.world().alive(e) ? ed.scene.world().get<ed_::MeshRenderer>(e) : nullptr;
+  if (!mr) return;
+  if (!meshEditEnsureBase(ed, e)) return;
+  const tool::Mesh* cur = ed.meshOf(*mr);
+  if (!cur) return;
+  tool::Mesh next = *cur;   // copia: a malha do cache nao muda
+  if (!editor::mesh_edit::extrudeFaces(next, ed.meshSel[editor::mesh_editor_panel::kModeCount - 1], kMeshExtrudeStep)) {
+    ed.statusLine = "Mesh Editor: select faces (Face mode) to extrude.";
+    return;
+  }
+  if (meshEditCommit(ed, e, next)) ed.statusLine = "Mesh Editor: faces extruded.";
+}
+
+// Desfazer (dir < 0) ou refazer (dir > 0): troca o modelo entre os arquivos do historico.
+void meshStep(Editor& ed, int dir) {
+  const tool::Entity e = ed.selected;
+  auto it = ed.meshHist.find(e.index);
+  if (it == ed.meshHist.end() || !ed.scene.world().alive(e)) return;
+  auto& h = it->second;
+  if (h.files.empty()) return;
+  if (dir < 0) { if (h.at == 0) return; --h.at; }
+  else { if (h.at + 1 >= h.files.size()) return; ++h.at; }
+  setMeshModel(ed, e, h.files[h.at]);
+}
+
+void meshSave(Editor& ed) {
+  ed.saveScene();
+  ed.statusLine = "Mesh Editor: scene saved with the mesh.";
+}
+
 void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r) {
   if (r.setMode >= 0 && r.setMode < editor::mesh_editor_panel::kModeCount) ed.meshMode = r.setMode;
+  switch (r.action) {
+    case editor::mesh_editor_panel::kActExtrude: meshExtrude(ed); break;
+    case editor::mesh_editor_panel::kActUndo: meshStep(ed, -1); break;
+    case editor::mesh_editor_panel::kActRedo: meshStep(ed, 1); break;
+    case editor::mesh_editor_panel::kActSave: meshSave(ed); break;
+    default: break;
+  }
   ed.meshYaw += r.orbitX * 0.01f;
   ed.meshPitch = std::clamp(ed.meshPitch + r.orbitY * 0.01f, -1.5f, 1.5f);
   ed.meshDist = std::clamp(ed.meshDist * std::pow(0.9f, r.zoom), 0.3f, 200.f);
@@ -2178,6 +2343,8 @@ void drawSpriteSui(Editor& ed, SDL_Renderer* sdl) {
   v.shown = true;
   v.pivotMode = ed.spritePivotMode;
   v.alphaMode = ed.spriteAlphaMode;
+  v.paintMode = ed.spritePaintMode;
+  v.paintTool = static_cast<int>(ed.spritePaint.tool);
   const tool::Entity sel = ed.selected;
   const ed_::SpriteRenderer* sp = ed.scene.world().alive(sel) ? ed.scene.world().get<ed_::SpriteRenderer>(sel) : nullptr;
   if (!sp) {
@@ -2186,7 +2353,9 @@ void drawSpriteSui(Editor& ed, SDL_Renderer* sdl) {
     v.cols = sp->sliceCols; v.rows = sp->sliceRows; v.frame = sp->sliceIndex;
     v.pivotX = sp->pivot[0]; v.pivotY = sp->pivot[1];
     editor::view_overlays::bindCanvasImageLoader();
-    SDL_Texture* tex = sp->texturePath()[0] ? editor::view::ImageCache::get().texture(sdl, sp->texturePath()) : nullptr;
+    // O caminho salvo e relativo ao projeto: resolve antes de abrir (sem isso o arquivo nao e achado e o painel diz "sem imagem").
+    const std::string texFull = editor::view_overlays::canvasImagePathOf(ed, sp->texturePath());
+    SDL_Texture* tex = sp->texturePath()[0] ? editor::view::ImageCache::get().texture(sdl, texFull) : nullptr;
     if (tex) {
       float tw = 0.f, th = 0.f;
       SDL_GetTextureSize(tex, &tw, &th);
@@ -2207,8 +2376,56 @@ void drawSpriteSui(Editor& ed, SDL_Renderer* sdl) {
 
 // Pedidos do Sprite Editor: botoes (Pivo, colunas e linhas), celula escolhida, pivo novo e o X da moldura.
 // Qualquer mudanca no sprite refaz o MeshRenderer derivado (syncSpriteMesh).
-void applySpriteRequests(Editor& ed, const editor::sprite_editor_panel::Requests& r) {
+// Pintura do Sprite Editor: a copia em memoria recebe o traco (pincel e borracha, ligados por segmentos) ou o balde
+// no primeiro ponto do clique. O fim do traco reenvia a imagem para o cache de texturas; Gravar salva o PNG no projeto.
+void applySpritePaint(Editor& ed, SDL_Renderer* sdl, const editor::sprite_editor_panel::Requests& r) {
   using A = editor::sprite_editor_panel::Action;
+  namespace sp_ = editor::sprite_paint;
+  if (r.action == A::TogglePaint) ed.spritePaintMode = !ed.spritePaintMode;
+  if (r.action == A::PaintBrush) ed.spritePaint.tool = sp_::Tool::Brush;
+  if (r.action == A::PaintEraser) ed.spritePaint.tool = sp_::Tool::Eraser;
+  if (r.action == A::PaintFill) ed.spritePaint.tool = sp_::Tool::Fill;
+  const tool::Entity sel = ed.selected;
+  auto& w = ed.scene.world();
+  const ed_::SpriteRenderer* spr = w.alive(sel) ? w.get<ed_::SpriteRenderer>(sel) : nullptr;
+  if (r.paintBegin && spr) {   // inicio do traco: a copia parte da imagem do projeto (se ainda nao e a mesma)
+    const std::string rel = spr->texturePath();
+    if (const tool::Texture* px = ed.lib.texture(rel)) sp_::begin(ed.spritePaint, rel, static_cast<int>(px->w), static_cast<int>(px->h), px->rgba);
+    ed.spritePaint.lastX = ed.spritePaint.lastY = -1;
+  }
+  const bool sameImage = spr && ed.spritePaint.path == spr->texturePath() && !ed.spritePaint.rgba.empty();
+  if (sameImage && ed.spritePaintMode) {
+    for (std::size_t i = 0; i < r.paintPts.size(); ++i) {
+      const int x = r.paintPts[i].first, y = r.paintPts[i].second;
+      if (ed.spritePaint.tool == sp_::Tool::Fill) { if (r.paintBegin && i == 0) sp_::fill(ed.spritePaint, x, y); continue; }
+      if (ed.spritePaint.lastX < 0) sp_::strokeSegment(ed.spritePaint, x, y, x, y);
+      else sp_::strokeSegment(ed.spritePaint, ed.spritePaint.lastX, ed.spritePaint.lastY, x, y);
+      ed.spritePaint.lastX = x; ed.spritePaint.lastY = y;
+    }
+  }
+  if (r.paintEnd) {
+    ed.spritePaint.lastX = ed.spritePaint.lastY = -1;
+    if (sameImage && ed.spritePaint.dirty) {   // o SpriteUI mostra a copia editada ja no fim do traco
+      const std::string full = editor::view_overlays::canvasImagePathOf(ed, ed.spritePaint.path.c_str());
+      editor::view::ImageCache::get().replace(sdl, full, ed.spritePaint.rgba, ed.spritePaint.w, ed.spritePaint.h);
+    }
+  }
+  if (r.action == A::PaintSave && sameImage) {
+    const std::string full = editor::view_overlays::canvasImagePathOf(ed, ed.spritePaint.path.c_str());
+    if (sp_::savePng(full, ed.spritePaint)) {
+      ed.spritePaint.dirty = false;
+      ed.lib.reloadTexture(ed.spritePaint.path);   // o projeto recarrega do disco na proxima consulta
+      editor::view::ImageCache::get().replace(sdl, full, ed.spritePaint.rgba, ed.spritePaint.w, ed.spritePaint.h);
+      ed.statusLine = "Image saved: " + ed.spritePaint.path; tool::logInfo(ed.statusLine);
+    } else {
+      ed.statusLine = "Image save failed: " + ed.spritePaint.path; tool::logError(ed.statusLine);
+    }
+  }
+}
+
+void applySpriteRequests(Editor& ed, SDL_Renderer* sdl, const editor::sprite_editor_panel::Requests& r) {
+  using A = editor::sprite_editor_panel::Action;
+  applySpritePaint(ed, sdl, r);
   if (r.action == A::TogglePivot) ed.spritePivotMode = !ed.spritePivotMode;
   if (r.action == A::ToggleAlpha) ed.spriteAlphaMode = !ed.spriteAlphaMode;
   if (r.close) ed.showSpriteEditor = false;
@@ -2259,7 +2476,7 @@ void drawSpritePass(Editor& ed, SDL_Renderer* sdl, bool onThisPass) {
   const editor::sprite_editor_panel::Values none;
   editor::sprite_editor_panel::Requests req;
   if (!gSpritePanel->draw(sdl, gSpriteFrame ? gSpriteValues : none, req)) tool::logError(std::string("Sprite Editor SpriteUI render failed: ") + SDL_GetError());
-  applySpriteRequests(ed, req);
+  applySpriteRequests(ed, sdl, req);
 }
 
 // Na build SpriteUI, a janela so existe com o painel (a fonte carregou). Sem fonte, nada e desenhado.
@@ -2450,6 +2667,7 @@ enum FormId : int {
     kLitShadows = 740, kLitShadowDistance, kLitSplitLambda, kLitBlend, kLitCasterExt, kLitDepthBias, kLitNormalBias, kLitSnap,
     kLitPointShadowLights = 750, kLitPointShadowRes,
     kLitSsao = 760, kLitSsaoKernel, kLitSsaoRadius, kLitSsaoBias, kLitSsaoPower,
+    kLitSsr = 860, kLitSsrStrength,   // reflexo por tela (SSR)
     kLitRayTracing = 770, kLitRtAo, kLitRtAoRays, kLitRtAoRadius,
     kLitBloom = 780, kLitBloomStrength,
     kLitAmbient = 790, kLitPreExposure,
@@ -2844,6 +3062,9 @@ void addLightingRows(Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Slide(kLitSsaoRadius, T("AO radius (m)"), L.ssaoRadius, 0.05f, 3.f, false, {}, L.ssao));
     rows.push_back(Slide(kLitSsaoBias, T("AO bias (m)"), L.ssaoBias, 0.f, 0.2f, false, {}, L.ssao));
     rows.push_back(Slide(kLitSsaoPower, T("AO power (contrast)"), L.ssaoPower, 0.1f, 4.f, false, {}, L.ssao));
+    // SSR (reflexo por tela): precisa do prepasso; a forca vale so quando ligado.
+    rows.push_back(Check(kLitSsr, T("Screen-space reflections (SSR)"), L.ssr));
+    rows.push_back(Slide(kLitSsrStrength, T("SSR strength"), L.ssrStrength, 0.f, 1.f, false, {}, L.ssr));
     // Ray tracing (CPU).
     rows.push_back(Check(kLitRayTracing, T("Enable ray tracing"), L.rayTracing));
     rows.push_back(Dim(T("Master switch for CPU ray tracing. Disabling it skips BVH construction and ray-traced effects.")));
@@ -3147,6 +3368,8 @@ void applyFormRequest(Editor& ed, int id, float value, bool on, int index, const
         case kLitSsaoRadius: L.ssaoRadius = value; ed.settingsDirty = true; break;
         case kLitSsaoBias: L.ssaoBias = value; ed.settingsDirty = true; break;
         case kLitSsaoPower: L.ssaoPower = value; ed.settingsDirty = true; break;
+        case kLitSsr: L.ssr = on; ed.settingsDirty = true; break;
+        case kLitSsrStrength: L.ssrStrength = value; ed.settingsDirty = true; break;
         case kLitRayTracing: L.rayTracing = on; ed.settingsDirty = true; break;
         case kLitRtAo: L.rtAo = on; ed.settingsDirty = true; break;
         case kLitRtAoRays: L.rtAoRays = u32v(value); ed.settingsDirty = true; break;
@@ -3749,7 +3972,9 @@ static int runEditorMain(int argc, char** argv) {
   const bool noWindow = selfTest || (maxFrames > 0 && startApi != 2);
   if (noWindow && !std::getenv("SDL_VIDEODRIVER")) SDL_setenv_unsafe("SDL_VIDEODRIVER", "dummy", 1);
 
-  if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) { std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
+  // Gamepad (SDL_INIT_GAMEPAD) custa ~300 ms de enumeracao de dispositivos: entra so depois do primeiro quadro (ver o laco).
+  // O autoteste nao desenha quadros, entao ele inicia tudo aqui.
+  if (!SDL_Init(selfTest ? (SDL_INIT_VIDEO | SDL_INIT_GAMEPAD) : SDL_INIT_VIDEO)) { std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
   enterProjectRoot();
   if (selfTest) { const int rc = editor::runSelfTest("assets/samples"); SDL_Quit(); return rc; } // sem janela
   SDL_Window* window = SDL_CreateWindow("ToolEngine Editor", 1600, 900, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
@@ -3948,7 +4173,13 @@ static int runEditorMain(int argc, char** argv) {
     pf.fx.emitter.boxHalf[0] = 10.f; pf.fx.emitter.boxHalf[1] = 4.f; pf.fx.emitter.boxHalf[2] = 8.f;
     pf.fx.init.lifeMin = pf.fx.init.lifeMax = 100000.f;   // nenhuma morre durante a medicao: N vivas e constante
     pf.fx.init.sizeMin = 0.15f; pf.fx.init.sizeMax = 0.25f;
-    std::fprintf(stdout, "fx bench: %lld particles (smoke preset, alpha shader, turbulence every %u frame)\n", fxBench, 1u);
+    // --fx-mesh cube|sphere: mesma cena com malhas em vez de quads (medicao do passe de malhas de particula).
+    if (const char* m_ = argValue(argc, argv, "--fx-mesh")) {
+      if (std::strcmp(m_, "cube") == 0) pf.fx.mesh = tool::particles::MeshKind::Cube;
+      else if (std::strcmp(m_, "sphere") == 0) pf.fx.mesh = tool::particles::MeshKind::Sphere;
+    }
+    std::fprintf(stdout, "fx bench: %lld particles (smoke preset, alpha shader, turbulence every %u frame, mesh %s)\n", fxBench, 1u,
+                 pf.fx.mesh == tool::particles::MeshKind::Cube ? "cube" : pf.fx.mesh == tool::particles::MeshKind::Sphere ? "sphere" : "sprite");
   }
   if (voxelCount > 0) {   // chunks em grade quadrada, todos com terreno
     const long long side = static_cast<long long>(std::ceil(std::sqrt(static_cast<double>(voxelCount))));
@@ -3956,6 +4187,7 @@ static int runEditorMain(int argc, char** argv) {
   }
   if (!selectName.empty()) ed.scene.world().eachEntity([&](tool::Entity e) { auto* n = ed.scene.world().get<editor::Name>(e); if (n && selectName == n->text) ed.selected = e; });
 
+  bool gamepadStarted = selfTest;   // o subsistema de gamepad sobe depois do primeiro quadro (ver SDL_Init acima)
   bool quit = false;
   int frame = 0, layoutFocus = 0;
   const Uint64 t0 = SDL_GetTicks();
@@ -4805,6 +5037,9 @@ static int runEditorMain(int argc, char** argv) {
       if (!tipLayer->draw(renderer, static_cast<float>(tw), static_cast<float>(th), sceneTip)) tool::logError(std::string("Tooltip render failed: ") + SDL_GetError());
     }
     if (gDock && !playerMode) gDock->overlayDrag(renderer);   // guias de encaixe/arraste e destaque de bordas: por cima de tudo
+    if (hierPanel && !playerMode) {   // menu Create do Hierarchy e submenus: acima de todas as janelas (nao cortados pela Scene)
+      if (!hierPanel->drawMenus(renderer)) tool::logError(std::string("Hierarchy menu render failed: ") + SDL_GetError());
+    }
     if (inspPanel && !playerMode) {   // listas suspensas e seletor de cor do Inspector: acima de todas as janelas
       if (!inspPanel->drawPopups(renderer)) tool::logError(std::string("Inspector popup render failed: ") + SDL_GetError());
     }
@@ -4877,6 +5112,7 @@ static int runEditorMain(int argc, char** argv) {
         ed.prof.addWait(std::chrono::duration<float, std::milli>(editor::FrameProfiler::Clock::now() - waitStart).count());
       }
     }
+    if (!gamepadStarted) { gamepadStarted = true; if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) tool::logWarn(std::string("SDL gamepad: ") + SDL_GetError()); }
     ++frame; if (maxFrames > 0 && frame >= maxFrames) quit = true;
     if (bench) {
       bool armed = false;

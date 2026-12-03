@@ -105,6 +105,15 @@ public:
         std::span<const ClipRectGPU> clipRects = {},
         RenderExtractionScratch* scratch = nullptr) const;
 
+    // Mesma coisa para um trecho de itens (sem copiar para um vetor). Os itens devem viver ate o fim da chamada.
+    void BuildInto(
+        FramePacket& packet,
+        std::uint64_t frameId,
+        std::span<const UIRenderItem> items,
+        ExtractionStats* stats = nullptr,
+        std::span<const ClipRectGPU> clipRects = {},
+        RenderExtractionScratch* scratch = nullptr) const;
+
     [[nodiscard]] FramePacket Build(
         std::uint64_t frameId,
         const std::vector<UIRenderItem>& items,

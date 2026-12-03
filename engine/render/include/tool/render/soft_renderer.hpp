@@ -195,7 +195,9 @@ struct Mesh {
 
 // castShadow / receiveShadow: por objeto, independentes (ver lighting.hpp).
 // emissive: radiancia linear emitida pelo objeto (cor x intensidade); nao e iluminada, so soma na cor (e o bloom usa o brilho).
-struct Material { Vec3 albedo{0.8f, 0.8f, 0.8f}; f32 roughness = 0.5f; f32 metallic = 0.f; bool castShadow = true, receiveShadow = true; const Texture* albedoMap = nullptr; Vec3 emissive{0.f, 0.f, 0.f}; f32 opacity = 1.f; /* <1: passe transparente (mistura) */
+struct Material { Vec3 albedo{0.8f, 0.8f, 0.8f}; f32 roughness = 0.5f; f32 metallic = 0.f; bool castShadow = true, receiveShadow = true;
+  const Texture* albedoMap = nullptr; Vec3 emissive{0.f, 0.f, 0.f}; f32 opacity = 1.f; /* <1: passe transparente (mistura) */
+  bool skipDepthPrepass = false;   // true: o objeto nao entra no prepasso de profundidade/normal (SSAO e soft); so o desenho opaco (usado por particulas em malha)
   Vec3 fogColor{0.6f, 0.65f, 0.7f}; f32 fogStart = 5.f, fogEnd = 50.f, fogAmount = 0.f; /* neblina por distancia; 0 = sem */
   // Campos de material avancado (so o GpuRenderer usa; o renderer por software ignora). Padroes = comportamento antigo.
   const Texture* normalMap = nullptr;      // mapa de normais em espaco tangente; nullptr = sem
@@ -572,17 +574,14 @@ public:
     return static_cast<f32>(lit) / static_cast<f32>(tot);
   }
 
-  // Visibilidade de uma luz pontual/spot do quadro, achada pela posicao (a LightPrism guarda a mesma posicao).
-  f32 pointShadowFor(LightType type, const LightPrism::Vec3& lpos, Vec3 p, Vec3 n) const {
+  // Visibilidade da luz pontual/spot `lightIndex` (indice em lf_.points ou lf_.spots), ligada a sua ShadowLight pelo
+  // indice feito em LightingSystem::build (sem busca por posicao).
+  f32 pointShadowFor(LightType type, size_t lightIndex, Vec3 p, Vec3 n) const {
     if (!pointOn_) return 1.f;
-    for (size_t i = 0; i < lf_.shadowLights.size(); ++i) {
-      const ShadowLight& sl = lf_.shadowLights[i];
-      if (sl.type != type) continue;
-      const Vec3 d{sl.position.x - lpos.x, sl.position.y - lpos.y, sl.position.z - lpos.z};
-      if (dot(d, d) > 1e-8f) continue;
-      return faceVisibility(sl, i * kMaxPointShadowFaces, p, n);
-    }
-    return 1.f;
+    const std::vector<int>& map = type == LightType::Point ? lf_.pointShadowOf : lf_.spotShadowOf;
+    if (lightIndex >= map.size() || map[lightIndex] < 0) return 1.f;
+    const size_t i = static_cast<size_t>(map[lightIndex]);
+    return faceVisibility(lf_.shadowLights[i], i * kMaxPointShadowFaces, p, n);
   }
 
   // Passe de profundidade do sol: uma profundidade por cascata. Cada thread preenche uma faixa de linhas (sem disputa).
@@ -696,8 +695,8 @@ private:
     LightPrism::Vec3 amb{kD.x * alb.x * dif.x + Fss.x * spc.x, kD.y * alb.y * dif.y + Fss.y * spc.y, kD.z * alb.z * dif.z + Fss.z * spc.z};
     LightPrism::Vec3 col{0.f, 0.f, 0.f};                                                                       // luz direta
     // Luzes pontuais/spot: a BRDF e a janela da LightPrism; a sombra (quando a luz projeta) multiplica a contribuicao.
-    for (const auto& l : lf_.points) col = col + R::EvaluatePointLight(l, s, P) * (m.receiveShadow ? pointShadowFor(LightType::Point, l.position, p, n) : 1.f);
-    for (const auto& l : lf_.spots) col = col + R::EvaluateSpotLight(l, s, P) * (m.receiveShadow ? pointShadowFor(LightType::Spot, l.position, p, n) : 1.f);
+    for (size_t k = 0; k < lf_.points.size(); ++k) col = col + R::EvaluatePointLight(lf_.points[k], s, P) * (m.receiveShadow ? pointShadowFor(LightType::Point, k, p, n) : 1.f);
+    for (size_t k = 0; k < lf_.spots.size(); ++k) col = col + R::EvaluateSpotLight(lf_.spots[k], s, P) * (m.receiveShadow ? pointShadowFor(LightType::Spot, k, p, n) : 1.f);
     if (lf_.hasSun) {
       f32 vis = 1.f;
       if (shadowOn_ && m.receiveShadow) {

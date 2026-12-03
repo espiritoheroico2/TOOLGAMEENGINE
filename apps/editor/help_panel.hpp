@@ -52,7 +52,6 @@ inline constexpr float kCodeInset = 8.f;
 inline constexpr float kBulletIndent = 14.f;
 inline constexpr float kButtonH = 22.f;
 inline constexpr float kButtonPad = 10.f;
-inline constexpr float kScrollW = 6.f;
 inline constexpr float kWheelStep = 40.f;
 
 // Cores que a janela Help usa alem das do sui::Theme.

@@ -676,7 +676,7 @@ inline void readItems(const tool::Json& arr, CanvasComp& c) {
     it.z = static_cast<int>(q["z"].asNumber(static_cast<double>(c.count - 1)));
     float r[4] = {it.x, it.y, it.w, it.h}; ser::readVec(q["rect"], r, 4);
     it.x = std::clamp(r[0], -2.f, 3.f); it.y = std::clamp(r[1], -2.f, 3.f); it.w = std::clamp(r[2], 0.f, 4.f); it.h = std::clamp(r[3], 0.f, 4.f);
-    ser::readVec(q["color"], it.color, 4); it.maxValue = ser::clampNum(q, "max", 100.f, 0.0001f, 1e9f); it.fontScale = ser::clampNum(q, "font", 1.f, 0.3f, 8.f);
+    ser::readVec(q["color"], it.color, 4); it.maxValue = ser::clampNum(q, "max", 100.f, 0.0001f, 1e9f); it.fontScale = ser::clampNum(q, "font", 1.f, 0.05f, 50.f);
     // Arquivo antigo sem o campo: mantem o visual de antes (Panel 4 px, Button 6 px, demais 0).
     const float legacy = it.kind == static_cast<int>(UiKind::Panel) ? 4.f : it.kind == static_cast<int>(UiKind::Button) ? 6.f : 0.f;
     it.radius = ser::clampNum(q, "radius", legacy, 0.f, 1e4f);
@@ -885,6 +885,7 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
     o.set("ox", static_cast<double>(L.offsetX)); o.set("oy", static_cast<double>(L.offsetY));
     o.set("w", static_cast<double>(L.width)); o.set("h", static_cast<double>(L.height));
     o.set("resize", std::string(L.resize == tool::canvas::Resize::Scale ? "scale" : "follow"));
+    o.set("elem_scale", static_cast<double>(L.scale));   // escala do elemento (animacao de crescer e diminuir)
     o.set("radius", static_cast<double>(S.radius)); o.set("border_width", static_cast<double>(S.borderWidth));
     o.set("bg", ser::vec(c->bg, 4)); o.set("bc", ser::vec(c->edge, 4));
     o.set("camera", std::string(c->camera)); o.set("visible", c->visible); o.set("scene", c->showInScene);
@@ -1101,6 +1102,7 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
     c.layout.offsetX = ser::clampNum(o, "ox", 0.f, -1e5f, 1e5f); c.layout.offsetY = ser::clampNum(o, "oy", 0.f, -1e5f, 1e5f);
     c.layout.width = ser::clampNum(o, "w", 320.f, 1.f, 1e5f); c.layout.height = ser::clampNum(o, "h", 240.f, 1.f, 1e5f);
     c.layout.resize = o["resize"].asString() == "scale" ? tool::canvas::Resize::Scale : tool::canvas::Resize::Follow;
+    c.layout.scale = ser::clampNum(o, "elem_scale", 1.f, 0.01f, 100.f);   // cenas antigas sem o campo ficam em 1
     c.style.radius = ser::clampNum(o, "radius", 0.f, 0.f, 1e4f); c.style.borderWidth = ser::clampNum(o, "border_width", 0.f, 0.f, 1000.f);
     ser::readVec(o["bg"], c.bg, 4); ser::readVec(o["bc"], c.edge, 4);
     ser::copyStr(c.camera, sizeof c.camera, o["camera"].asString()); c.visible = ser::flag(o, "visible", true);

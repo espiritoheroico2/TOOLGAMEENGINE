@@ -88,3 +88,41 @@ Não feito, de propósito:
 Pelos critérios do roteiro (seção 7): build relevante, testes verdes, teste visual registrado onde há interface ou GPU,
 medição antes e depois para qualquer número de desempenho, e changelog e checklist atualizados. Itens não verificados
 ficam escritos como pendentes, sem linguagem de sucesso.
+
+## 8. Pedidos novos (features futuras, ainda não implementadas)
+
+Estes pedidos foram registrados nesta etapa. Nenhum deles tem código escrito ainda; cada um precisa de leitura do código atual antes de virar tarefa.
+
+**Interface e fontes**
+- Fontes do usuário: colocar arquivos `.ttf` na pasta do projeto e escolher a fonte em elementos de texto e no canvas, com botão "Browse font".
+- Slider de tamanho de fonte sem limite fixo: um campo numérico ao lado do slider aceita qualquer valor.
+- Lista de Hierarchy com linhas maiores; lista de código (painel esquerdo, janela Coding) com slider de tamanho de texto, igual ao da direita.
+- Padronizar barras de rolagem e janelas, para que tenham a mesma aparência em todos os painéis.
+- Corrigir janelas e barras que não trocam de cor ao mudar o tema.
+- Agrupar janelas em abas: arrastar uma janela para a barra de abas ou para o título de outra janela deve agrupar. Hoje é preciso soltar no centro, o que não faz sentido.
+
+**Imagem e escala na UI**
+- Imagem no canvas e na UI, e troca de um botão por imagem (depende de `ImageButton` do SpriteUI, já existente).
+- Parâmetro de escala em todos os elementos, para animações de crescer e diminuir.
+
+**Cor**
+- Color picker em todas as seleções de cor, incluindo as da janela Settings (a cor do sol ainda usa barras).
+- Mais cores e canal alfa para transparência, base para materiais.
+
+**Cena 2D e tutorial**
+- Opção de criar cena 2D, sem carregar os recursos de 3D, com gizmos e grade adaptados.
+- Subagente que descreve, passo a passo, o fluxo de criação de um jogo (exemplo: Pong) e depois monta o Pong na engine, em 2D e em 3D.
+
+**Sistema de partículas (remodelagem completa)**
+- Biblioteca nativa própria, com ECS e orientada a dados, capaz de emitir milhões de partículas sem gargalo.
+- Simular fumaça, nuvens, faíscas e fluidos; receber meshes e shaders.
+- Primeiro passo: partículas com meshes simples; depois, materiais e shaders na engine.
+
+**Renderização e física (estudo em segundo plano)**
+- Continuar o estudo de renderização de milhões de meshes.
+- Estudo de otimização de física para aliviar a CPU: interpolar objetos lentos e tratar rigidbodies como grupos de dados conjuntos.
+
+**Qualidade do código**
+- Todo código novo deve ter comentários em português, sem acentos.
+- Testes de stress ficam para uma bateria própria, depois do núcleo das implementações.
+- Enxugar a engine: remover código não usado, arquivos repetidos e arquivos pesados, e reduzir a lógica onde possível.

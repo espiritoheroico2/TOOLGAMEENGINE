@@ -14,6 +14,7 @@ enum class RenderPassId : std::uint8_t {
   Prepass,
   Ssao,
   SsaoBlur,
+  Ssr,           // reflexo por tela (ssr.hlsl), depois das particulas e antes do bloom
   Opaque,
   Emission,
   Transparent,
@@ -42,6 +43,7 @@ inline const char* renderPassName(RenderPassId pass) {
     case RenderPassId::Prepass: return "Depth/normal prepass";
     case RenderPassId::Ssao: return "SSAO";
     case RenderPassId::SsaoBlur: return "SSAO blur";
+    case RenderPassId::Ssr: return "SSR";
     case RenderPassId::Opaque: return "Opaque";
     case RenderPassId::Emission: return "Emission";
     case RenderPassId::Transparent: return "Transparent";

@@ -49,9 +49,20 @@ struct QuadBatch {
   ShaderKind shader = ShaderKind::Alpha;
   f32 emissive = 0;
   f32 soft = 0;                          // distancia do fade suave perto de superficies (m); 0 = desligado
+  bool lit = true;                       // material: false = a malha brilha com a propria cor (so as malhas usam isto)
   std::vector<QuadInstance> quads;       // um por particula viva, chunks em sequencia
   std::vector<u32> chunkOffset;          // primeiro quad de cada chunk (tamanho = chunks + 1)
 };
+
+// Multiplica canal a canal duas cores RGBA8 (R no byte baixo). Com b = branco (255 em tudo) devolve a propria a.
+inline u32 mulRgba(u32 a, u32 b) {
+  u32 out = 0;
+  for (int k = 0; k < 4; ++k) {
+    const u32 ca = (a >> (8 * k)) & 0xffu, cb = (b >> (8 * k)) & 0xffu;
+    out |= ((ca * cb + 127u) / 255u) << (8 * k);
+  }
+  return out;
+}
 
 // Preenche `out` (nao escreve alem de c.count itens) com os quads do chunk.
 inline void buildChunkQuads(const Chunk& c, const Effect& fx, const QuadView& view, QuadInstance* out) {
@@ -63,7 +74,7 @@ inline void buildChunkQuads(const Chunk& c, const Effect& fx, const QuadView& vi
     q.cx = c.px[i]; q.cy = c.py[i]; q.cz = flat ? z : c.pz[i];
     q.size = c.size[i];
     q.rot = c.rot[i];
-    const u32 col = c.color[i];
+    const u32 col = mulRgba(c.color[i], fx.tint);   // material: tint multiplica a cor da particula (branco nao muda)
     const f32 a = std::min(1.0f, std::max(0.0f, c.alpha[i]));
     const u32 a8 = static_cast<u32>(static_cast<f32>(col >> 24) * a + 0.5f);
     q.color = (col & 0x00FFFFFFu) | (a8 << 24);
@@ -80,6 +91,7 @@ inline void buildQuads(const ParticleSystem& s, const QuadView& view, QuadBatch&
   batch.shader = s.effect().shader;
   batch.emissive = s.effect().emissive;
   batch.soft = s.effect().soft;
+  batch.lit = s.effect().lit;
   batch.chunkOffset.assign(static_cast<size_t>(nc) + 1, 0);
   for (u32 c = 0; c < nc; ++c) batch.chunkOffset[c + 1] = batch.chunkOffset[c] + pool.chunk(c).count;
   batch.quads.resize(batch.chunkOffset[nc]);

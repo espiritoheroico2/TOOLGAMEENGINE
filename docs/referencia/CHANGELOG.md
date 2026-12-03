@@ -5,6 +5,22 @@
 
 ## 1.0.0 — Organização para a versão 1.0
 
+- Ajustes de UI: soltar uma janela no titulo de outra janela solta junta as duas em abas; scrollbars do Narrative e do menu Create na largura padrao; campo de tamanho de fonte aceita valores fora do slider (0,05 a 50); linha do Hierarchy maior (34 px, fonte 17).
+- Mesh Editor: extrude de faces selecionadas (`apps/editor/mesh_edit.hpp`), desfazer/refazer por histórico de arquivos e salvar como OBJ. Selftest com 451 checks, 0 falhas; CTest do editor 78/78.
+
+- Correções da fase 1 do backlog ([`47_BACKLOG_CONSOLIDADO.md`](../planos/47_BACKLOG_CONSOLIDADO.md)): reinício do fluxo de
+  narrativa sem referência inválida (C11); `NullDevice` valida `setTargets`/`setStorage` (C12); `SDL_Quit` só na última
+  janela (C13); CRC em tabela thread-safe (C14); sombra de luz pontual/spot ligada por índice (C15); gravação atômica
+  (`.tmp` + rename) em `writeTextFile` (C09); recurso de versão do `ToolEditor.exe` (C08).
+- Fisica: colisor automatico de cilindro, cone, capsula e prismas deixa de ser caixa (C05 parcial; selftest com 446 checks).
+- Viewport: chunk de voxel sem malha pode ser selecionado pelo raio (caixa do pedaco; C06 parcial).
+- Scripts: o modulo de cada script e chaveado por arquivo e codigo (C04 parcial); dois arquivos com o mesmo texto nao compartilham estado.
+- Scripts: `setMaterialValue(alvo, propriedade, valor)` para roughness, metallic, emissive e opacity (C03 parcial; ABI da API de script sobe para 2).
+- Inspector > Resources: copiar e colar componentes de luz, sonda, camera e particulas (C01 parcial).
+- Abertura do editor cerca de 18% mais rápida (medição de processo, sem janela): gamepad sobe após o primeiro quadro,
+  e shaders legados `pbr_object` não são mais compilados.
+- Verificação: build `tool_editor` Release, selftest 443 checks / 0 falhas, CTest `Editor\.` 78/78.
+
 - Versão do projeto passou a ser 1.0.0 em `CMakeLists.txt`, `README.md` e nos roteiros (`docs/planos/00_ROADMAP.md`,
   `docs/engineering/00_ROADMAP_EXECUCAO.md`). Antes: 0.9.0 no CMake e 0.7.19-beta no roteiro.
 - Nova lista do que falta para a 1.0, separada em bloqueios, parciais, depois da 1.0 e decisões:

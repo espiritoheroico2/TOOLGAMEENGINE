@@ -126,7 +126,6 @@ struct Metrics {
     static constexpr float kSmallFont = 13.f;
     static constexpr float kStepW = 26.f;     // botoes - e + dos tamanhos personalizados
     static constexpr float kValueW = 56.f;    // espaco do valor ao lado do deslizante
-    static constexpr float kScrollW = 8.f;    // largura da barra de rolagem do conteudo
     static constexpr float kWheelStep = 40.f; // pixels por tique da roda do mouse
     static constexpr int kCustomStep = 16;    // passo para largura e altura
     static constexpr float kPopupTextZ = 0.97f;

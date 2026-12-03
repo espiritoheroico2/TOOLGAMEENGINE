@@ -223,7 +223,7 @@ inline bool compileCppToDll(const std::string& source, const std::string& cacheT
 
 class ScriptHost {
 public:
-  enum class CmdKind { Send, SetActive, Instantiate, Destroy, AddComp, RemoveComp, SetPos, SetRot, SetColor };
+  enum class CmdKind { Send, SetActive, Instantiate, Destroy, AddComp, RemoveComp, SetPos, SetRot, SetColor, SetMat };
   struct Cmd {
     CmdKind kind; std::string a, b; bool flag = false; float delay = 0.f; float v[3] = {0.f, 0.f, 0.f};
   };
@@ -232,6 +232,7 @@ public:
   };
   struct Entry {
     uint32_t entity = 0, gen = 0; std::string name, source; bool enabled = true;
+    std::string path;   // arquivo do script: junto com o codigo, define o modulo (contexto) que e compartilhado
   };
   struct DllModule {
 #if defined(_WIN32)
@@ -298,7 +299,8 @@ public:
     auto in = std::make_unique<Inst>();
     in->entity = en.entity; in->gen = en.gen; in->name = en.name; in->host = this;
     in->phase = "compile";
-    const std::uint64_t codeHash = native_script_detail::scriptSourceHash(en.source);
+    // Um modulo (DLL, com seu estado estatico) por arquivo e codigo: dois arquivos com o mesmo texto nao dividem estado.
+    const std::uint64_t codeHash = native_script_detail::scriptSourceHash(en.path + '\n' + en.source);
     auto cachedIt = dllCache_.find(codeHash);
     if (cachedIt != dllCache_.end() && cachedIt->second) {
       in->mod = cachedIt->second;
@@ -555,6 +557,19 @@ private:
     Cmd c{CmdKind::SetColor, target, ""}; c.v[0] = r; c.v[1] = g; c.v[2] = b;
     in->host->cmds.push_back(std::move(c));
   }
+  // Propriedade do material (roughness, metallic, emissive, opacity). Nome desconhecido e recusado com aviso.
+  static void cbSetMat(void* h, const char* target, const char* prop, float value) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !target || !prop) return;
+    const std::string p = prop;
+    if (p != "roughness" && p != "metallic" && p != "emissive" && p != "opacity") {
+      in->host->warn(in, "TOOL-S006", "setMaterialValue: propriedade '" + p + "' nao existe (use roughness, metallic, emissive ou opacity)");
+      return;
+    }
+    if (!in->host->checkTarget(in, target, "setMaterialValue")) return;
+    Cmd c{CmdKind::SetMat, target, p}; c.v[0] = value;
+    in->host->cmds.push_back(std::move(c));
+  }
   static bool cbLookupPos(void* h, const char* target, float outPos[3]) {
     auto* in = static_cast<Inst*>(h);
     if (!in || !in->host || !in->host->lookup || !target || !outPos) return false;
@@ -589,6 +604,7 @@ private:
     in.ctx.setColor = &cbSetColor;
     in.ctx.lookupPos = &cbLookupPos;
     in.ctx.spawnCopy = &cbSpawnCopy;
+    in.ctx.setMaterialValue = &cbSetMat;
   }
 
   void launchBackgroundBuild(const std::string& source, const std::string& name) {

@@ -626,3 +626,42 @@ TEST(particles_legacy_conversion) {
   for (const Module& m : both.fx.modules) { if (m.kind == ModuleKind::Swirl) hasSwirl = true; if (m.kind == ModuleKind::Route) hasRoute = true; }
   CHECK(hasRoute && !hasSwirl);
 }
+
+// (N07, passo 1) Malha da particula: sprite por padrao; cube e sphere se pedidos; nome desconhecido e rejeitado;
+// ida e volta sem perda. Sprite nao grava a chave, para efeitos antigos continuarem iguais.
+TEST(particles_mesh_kind_json) {
+  auto plain = effectFromText(R"({"name":"poeira"})");
+  CHECK(plain.has_value() && plain->mesh == MeshKind::Sprite);
+  auto cube = effectFromText(R"({"name":"detritos","mesh":"cube"})");
+  CHECK(cube.has_value() && cube->mesh == MeshKind::Cube);
+  auto sph = effectFromText(R"({"name":"bolhas","mesh":"sphere"})");
+  CHECK(sph.has_value() && sph->mesh == MeshKind::Sphere);
+  CHECK(!effectFromText(R"({"mesh":"torus"})").has_value());   // malha desconhecida: falha fechada
+  Effect fx;
+  fx.mesh = MeshKind::Sphere;
+  const Effect back = *effectFromText(effectToJson(fx).dump());
+  CHECK(back.mesh == MeshKind::Sphere);
+  const auto spriteJson = effectToJson(Effect{});
+  CHECK(!spriteJson.has("mesh"));
+}
+
+// (N07, material) Bloco "mat": tint e lit sao lidos, o tint multiplica a cor dos quads (branco nao muda nada), a
+// ida e volta preserva os dois, e o padrao nao grava o bloco.
+TEST(particles_material_tint_and_lit) {
+  auto fx = effectFromText(R"({"mat":{"tint":[1,0.5,0,1],"lit":false}})");
+  CHECK(fx.has_value() && !fx->lit && fx->tint != 0xFFFFFFFFu);
+  CHECK(!effectFromText(R"({"mat":5})").has_value());   // bloco que nao e objeto: falha fechada
+  // Quad com cor branca recebe o tint: R fica 255, G ~127, B 0.
+  const u32 white = 0xFFFFFFFFu;
+  const u32 mixed = tool::particles::mulRgba(white, fx->tint);
+  const u32 g = (mixed >> 8) & 0xffu;
+  CHECK((mixed & 0xffu) == 255u && g >= 127u && g <= 129u);   // meio verde: ~128
+  CHECK(((mixed >> 16) & 0xffu) == 0u);
+  // Branco nao muda a cor.
+  CHECK(tool::particles::mulRgba(0x336699FFu, white) == 0x336699FFu);
+  // Ida e volta.
+  const Effect back = *effectFromText(effectToJson(*fx).dump());
+  CHECK(back.tint == fx->tint && !back.lit);
+  // Padrao: nao grava o bloco.
+  CHECK(!effectToJson(Effect{}).has("mat"));
+}

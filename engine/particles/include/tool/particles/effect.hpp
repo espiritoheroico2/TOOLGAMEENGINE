@@ -26,10 +26,20 @@ namespace tool::particles {
 // Shader do efeito (nomes fixos no JSON): "additive", "alpha", "bloom". A biblioteca so carrega e expoe; o renderer desenha.
 enum class ShaderKind : u8 { Alpha, Additive, Bloom };
 
+// Malha de cada particula. Sprite = quad virado para a camera (o padrao, o que ja existia). Cube e Sphere sao
+// malhas simples geradas pela engine: a particula vira um objeto 3D pequeno, com a mesma posicao, cor e escala.
+// Esta biblioteca so guarda a escolha; o renderer escolhe a malha a desenhar.
+enum class MeshKind : u8 { Sprite, Cube, Sphere };
+
 // Efeito de particulas (dado puro, sem estado de execucao).
 struct Effect {
   std::string name;
   ShaderKind shader = ShaderKind::Alpha;
+  MeshKind mesh = MeshKind::Sprite;   // malha de cada particula (JSON "mesh": "sprite" | "cube" | "sphere")
+  // Material da particula (bloco "mat" no JSON): tint multiplica a cor de cada particula (RGBA8, branco = sem efeito);
+  // lit = false faz a malha brilhar com a propria cor (sem luz). Ambos sao aplicados na montagem dos quads, nao no init.
+  u32 tint = 0xFFFFFFFFu;
+  bool lit = true;
   f32 emissive = 0;     // ganho de emissivo para o pos-processo de bloom (>= 0)
   u32 material = 0;     // indice do material do efeito (copiado para cada quad)
   f32 soft = 0;         // distancia (m) do fade suave perto de superficies ("soft particles"); 0 = desligado
@@ -96,12 +106,25 @@ inline std::optional<Effect> effectFromJson(const Json& j) {
   if (!(fx.emissive >= 0 && fx.emissive <= 1000)) return std::nullopt;   // tambem rejeita NaN
   fx.soft = detail::num(j["soft"], 0);
   if (!(fx.soft >= 0 && fx.soft <= 100)) return std::nullopt;            // distancia do fade suave: 0..100 m
+  if (j.has("mat")) {   // material: tint e lit (o blend e a emissao continuam em shader e emissive, para arquivos antigos)
+    const Json& mt = j["mat"];
+    if (!mt.isObject()) return std::nullopt;
+    if (mt.has("tint")) fx.tint = detail::color(mt["tint"], fx.tint);
+    fx.lit = mt["lit"].asBool(fx.lit);
+  }
   if (j.has("form")) {
     const double fm = j["form"].asNumber(0);
     if (!(fm >= 0 && fm <= 6)) return std::nullopt;
     fx.form = static_cast<u32>(fm);
   }
   if (j["material"].isNumber()) fx.material = static_cast<u32>(std::max(0.0, j["material"].asNumber()));
+  if (j.has("mesh")) {   // malha da particula: nome desconhecido falha fechado, como shader e forma
+    const std::string& m = j["mesh"].asString();
+    if (m == "sprite") fx.mesh = MeshKind::Sprite;
+    else if (m == "cube") fx.mesh = MeshKind::Cube;
+    else if (m == "sphere") fx.mesh = MeshKind::Sphere;
+    else return std::nullopt;
+  }
   for (const Json& b : em["bursts"].items())
     fx.emitter.bursts.push_back({detail::num(b["time"], 0), static_cast<u32>(std::max(0.0, b["count"].asNumber()))});
   const Json& in = j["init"];
@@ -210,6 +233,15 @@ inline Json effectToJson(const Effect& fx) {
   j.set("material", static_cast<double>(fx.material));
   j.set("soft", static_cast<double>(fx.soft));
   if (fx.form != 0) j.set("form", static_cast<double>(fx.form));
+  if (fx.mesh != MeshKind::Sprite) j.set("mesh", fx.mesh == MeshKind::Cube ? "cube" : "sphere");
+  if (fx.tint != 0xFFFFFFFFu || !fx.lit) {   // bloco "mat" so quando sai do padrao
+    Json tint = Json::array();
+    for (int k = 0; k < 4; ++k) tint.push(static_cast<double>((fx.tint >> (8 * k)) & 0xffu) / 255.0);
+    Json mt = Json::object();
+    mt.set("tint", tint);
+    mt.set("lit", fx.lit);
+    j.set("mat", mt);
+  }
   Json em = Json::object();
   em.set("rate", static_cast<double>(fx.emitter.rate));
   static const char* kShapes[] = {"point", "sphere", "box", "cone", "disc", "line"};

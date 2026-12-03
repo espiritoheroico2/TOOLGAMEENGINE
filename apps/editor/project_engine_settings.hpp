@@ -12,7 +12,8 @@ struct EngineSettings {
     float uiScale = 1.25f;
     int renderer = 0;
     int graphicsApi = 0;
-    float renderScale = 0.5f;
+    // Escala padrao 1.0 (resolucao cheia), igual ao modo Standard; 0.5 deixava a cena borrada em projeto novo.
+    float renderScale = 1.f;
     int fpsLimit = 4;
 
     tool::Json toJson() const {

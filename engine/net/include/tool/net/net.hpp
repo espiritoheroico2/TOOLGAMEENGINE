@@ -30,12 +30,18 @@ inline constexpr const char* kTooBig = "TOOL-E222";
 } // namespace code
 
 // CRC-32 (IEEE, polinomio 0xEDB88320) usado para detectar pacotes corrompidos.
-// Atenção: a tabela de CRC e preenchida na primeira chamada sem sincronizacao; chamadas simultaneas em threads diferentes sao uma corrida.
+// A tabela e montada uma unica vez pelo construtor de um static local (inicializacao thread-safe em C++11), para que
+// chamadas simultaneas de threads diferentes nao corram (falha 21 do doc 01).
 inline u32 crc32(const u8* d, size_t n) {
-  static u32 table[256]; static bool init = false;
-  if (!init) { for (u32 i = 0; i < 256; ++i) { u32 c = i; for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1; table[i] = c; } init = true; }
+  struct Table {
+    u32 v[256];
+    Table() {
+      for (u32 i = 0; i < 256; ++i) { u32 c = i; for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1; v[i] = c; }
+    }
+  };
+  static const Table table;
   u32 c = 0xFFFFFFFFu;
-  for (size_t i = 0; i < n; ++i) c = table[(c ^ d[i]) & 0xFF] ^ (c >> 8);
+  for (size_t i = 0; i < n; ++i) c = table.v[(c ^ d[i]) & 0xFF] ^ (c >> 8);
   return c ^ 0xFFFFFFFFu;
 }
 
