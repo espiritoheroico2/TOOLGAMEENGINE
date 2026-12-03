@@ -190,3 +190,45 @@ Prioridade P1 bloqueia o Pong nas duas versões. P2 bloqueia a versão 2D ou dei
 - Não confirmei se `sceneView2D` é salvo dentro da cena (passo 2).
 - Não confirmei o colisor de `Sprite` (lacuna 11) nem a dependência de MSVC no jogo exportado (lacuna 12).
 - Não alterei nenhum arquivo de código-fonte nem `Projeto Final/Scenes/Main.scene.json`. Nada foi commitado.
+
+---
+
+## 6. Estado depois da implementacao (2026-12-03)
+
+Sessao de implementacao. O que foi feito, na ordem:
+
+```mermaid
+flowchart TD
+    A["1. Tipo de cena 2D<br/>SceneFile::twoD, sceneType 2d/3d no JSON"] --> B["2. Perfil 2D ao abrir/criar<br/>sem malhas 3D, sem sombra/SSAO/bloom/nevoa/skybox, camera ortografica"]
+    B --> C["3. Gizmo 2D<br/>move/escala em XY, rotacao so em Z"]
+    C --> D["4. Projeto de teste Pong 2D<br/>scratch/pong_2d: project.json + Scenes/Pong.scene.json"]
+    D --> E["5. Scripts<br/>PongBall (movimento, rebote, ponto) e PongPaddle (W/S, setas)"]
+    E --> F["6. Verificacao --frames 240<br/>abre a cena, sem erro"]
+    F --> G["7. Play com scripts<br/>NAO VERIFICADO"]
+    G --> H["8. Pong 3D (scratch/pong_3d)<br/>mesmos scripts no plano XZ<br/>NAO RODADO"]
+```
+
+### O que ficou pronto
+- **Tipo de cena 2D:** `SceneFile::twoD` (`apps/editor/project.hpp`), gravado como `"sceneType": "2d"` ou `"3d"`. Cena antiga abre como 3D.
+- **Perfil 2D** (`applyScene2DProfile`, `apps/editor/editor_state.hpp`): desliga sombra, SSAO, oclusao, bloom, nevoa e skybox; cameras viram ortograficas. Ao abrir, malhas 3D (`.glb`, `.fbx` etc.) nao sao carregadas (`preloadSceneAssets`).
+- **Criar cena:** `newScene(nome, twoD)` cria cena 2D sem chao 3D nem luz global (`createDefaultContent2D`). Projeto 2D cria cenas novas em 2D.
+- **Botao 2D/3D:** troca o tipo da cena e grava no arquivo (`setSceneType2D`).
+- **Gizmo 2D** (`apps/editor/main.cpp`): move e escala nao mexem em Z; rotacao so muda Z.
+- **Selftest:** 6 checks novos de cena 2D. Rodado no build CPU-only: 467 checks, 0 falhas. Build com GPU (`editor-gpu-dx12`) compilou; o selftest nao foi repetido nele.
+
+### O que falta ou nao foi verificado
+- **Lacuna de fisica 2D:** a fisica 2D (`PhysicsWorld2D`) ainda nao esta ligada ao Play (ver lacunas 1 a 4 da secao 4). O Pong 2D foi feito com movimento e colisao em script, sem fisica.
+- **Lacuna de texto de UI:** o placar nao aparece na tela. O texto de UI nao muda em Play (lacuna 2); o placar vai para o console.
+- **Pong 2D com Play:** o projeto abre com `--frames 240` sem erro (log: `Scene opened: Pong`), mas os scripts so rodam no Play. Nao verificado.
+- **Pong 3D:** projeto criado em `scratch/pong_3d/`, nao rodado.
+- **Luzes na cena 2D:** a entidade de luz continua existindo; so o pipeline de luz e sombra e desligado.
+- **Pivo de sprite no gizmo:** nao implementado.
+- **Projetos de teste** (`scratch/`) nao estao commitados.
+
+### Como o Pong 2D foi montado (passos executados)
+1. Projeto `scratch/pong_2d/project.json` com `projectMode: "2d"`.
+2. Cena `Scenes/Pong.scene.json` com `sceneType: "2d"`: camera ortografica (Principal), paddles `PaddleL`/`PaddleR` em x = -9 e +9, bola `Ball`, paredes `WallTop`/`WallBottom` em y = +-6.25.
+3. Scripts em `Scripts/`: `PongBall.tool.cpp` (bola, rebote, ponto, saque com Espaco) e `PongPaddle.tool.cpp` (raquete, limitada ao campo).
+4. Rodar: `ToolEditor.exe --project <pasta> --frames 240 --api vulkan`.
+
+O Pong 3D usa os mesmos scripts, trocando o eixo Y pelo Z. A altura Y fica fixa.
