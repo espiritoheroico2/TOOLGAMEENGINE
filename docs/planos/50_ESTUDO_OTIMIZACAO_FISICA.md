@@ -1,6 +1,6 @@
 # 50 — Estudo de otimização da física (Newtoon)
 
-Data: 2026-12-03. Escopo: estudo e plano. Nenhum arquivo de código foi alterado, nenhuma cena foi tocada e nada foi commitado. Este documento não mede tempo novo; as medições citadas vêm de `12_OTIMIZACAO_FISICA_ECS.md` (2 núcleos, 2026-11-24).
+Data: 2026-12-03. Escopo: estudo e plano, com uma primeira passada na seção 8 (testes e medição; a faixa lenta foi removida, ver 8.6). Nenhuma cena foi tocada e nada foi commitado. As medições das seções 2 e 8 vêm de execuções novas; a seção 2 cita `12_OTIMIZACAO_FISICA_ECS.md` (2 núcleos, 2026-11-24).
 
 Caminhos abaixo são relativos à raiz do repositório. Linhas referem-se aos arquivos atuais.
 
@@ -202,3 +202,94 @@ Testes novos sugeridos:
 - O gargalo mais concreto é o solver (~51%), seguido da broad-phase (~26%). Ambos já são otimizados; ganhos futuros são incrementais e exigem medição.
 - A lacuna de maior valor para o pedido do dono é G3: faixa de lentidão por ilha, que hoje não existe. Ela tem risco de jitter e tunelamento, e precisa de teste específico.
 - Recomendação: começar pela fase 0 (medição com os quatro cenários e a tabela) e só então a fase 1.
+
+## 8. Primeira passada medida (2026-12-03)
+
+Atualização: esta passada adicionou testes e um benchmark. **Nenhum código de simulação (`engine/physics/include`) foi alterado**, então o "depois" é igual ao "antes" para a física.
+
+### 8.1 Opções que o estudo já propunha (seções 2.2 e 3)
+
+- G1: solver de contatos (~51%): menos iterações em ilhas estáveis, ou pular ilhas sem movimento (fase 2).
+- G2: broad-phase (~26%): medir `BVH::Query` isolado, consultar só pares `i < j` (fase 4).
+- G3: faixa de lentidão por ilha, com integração a cada K passos ou sono antecipado (fase 1). Maior ganho previsto para o pedido.
+- G4: `SimulationLodConfig` ligado de forma controlada (fase 5).
+- G5: dados persistentes em SoA, sem cópia por passo (fase 3).
+- G6: buffer `localPts` reutilizável por thread (fase 5).
+- G7: interpolação copiar só o que mudou; culling do editor sem varredura O(N) (fase 5).
+- G8: verificar interpolação de corpo movido externamente sem `NotifyBodyDirty` (fase 6).
+
+### 8.2 O que já existe no motor (verificado nesta passada)
+
+- Sono: corpo dinâmico abaixo de `sleepThreshold` (0,05 m/s) por 0,5 s dorme; ilhas com Union-Find (`UpdateIslandsAndSleepDense`, `newtoon_world.hpp`).
+- Corpo dormindo sai da integração e do solver (`activeIndices_`, passo 7 de integração pula `isSleeping`).
+- Acordar por contato: corpo dormindo que toca corpo ativo recebe `WakeUp` (`newtoon_world.hpp`, ~1313).
+- Interpolação de render: `GetInterpolatedTransforms` com `Alpha()` entre `prevPoses_` (estado antes do último passo) e o atual. Alpha é limitado a [0, 1].
+
+Conclusão: o item "sono e interpolação" do pedido já estava implementado. Esta passada o fixou com testes. A lacuna real é G3 (faixa intermediária para corpos lentos, acima de 0,05 m/s e abaixo de 0,25 m/s), que **não foi implementada**.
+
+### 8.3 Testes novos (`tests/test_newtoon_sleep_interp.cpp`, no alvo `tool_physics_tests`)
+
+| Teste | O que garante |
+|---|---|
+| `newtoon_sleeping_body_does_not_move` | Caixa dormindo fica na mesma posição e rotação por 2 s |
+| `newtoon_sleeping_body_wakes_on_contact` | Esfera que cai sobre caixa dormindo a acorda e a desloca (>1 mm) |
+| `newtoon_interpolation_stays_between_two_simulated_states` | Com alpha 0,5, a pose de render é o ponto médio entre os dois últimos estados (tolerância 2 mm) e alpha fica em [0, 1] |
+
+Resultado: `tool_physics_tests` em Release, **63 testes, 0 falhas**.
+
+Não escrito: teste de "grupo igual ao não agrupado", porque grupos de rigidbody não foram implementados (ver 8.5).
+
+### 8.4 Medição (`tests/physics_boxes_bench.cpp`, alvo `tool_physics_boxes_bench`)
+
+Cena: N caixas (1 m) em grade de 20 colunas, 1,1 m de espaçamento, caindo sobre chão estático. 30 passos de aquecimento, 600 passos medidos, passo fixo 1/60 s. Release, mesma máquina, duas execuções por tamanho. Núcleos desta máquina não foram registrados nesta passada.
+
+| Corpos | Execução | Média/passo | p95 | Pior passo | Acordados no fim | Hash do estado final |
+|---:|---|---:|---:|---:|---:|---|
+| 1000 | 1 | 5,88 ms | 12,84 ms | 22,05 ms | 771 | 0c1b562672bf6897 |
+| 1000 | 2 | 6,30 ms | 12,48 ms | 20,89 ms | 771 | 0c1b562672bf6897 |
+| 3000 | 1 | 15,58 ms | 37,54 ms | 177,8 ms | 2683 | b7acbd1aaecd8c92 |
+| 3000 | 2 | 15,54 ms | 29,40 ms | 100,1 ms | 2683 | b7acbd1aaecd8c92 |
+
+Leitura honesta:
+- A variação de média entre execuções é de 1 a 7%. A do p95 em 3000 corpos chega a 28%, e o pior passo varia quase 2×. Os números de pior passo são ruído de máquina compartilhada e não devem ser comparados entre si sem repetição.
+- O hash é idêntico entre execuções, então o estado final é determinístico nesta cena.
+- Em 10 s de cena, 771 de 1000 e 2683 de 3000 corpos continuam acordados. Isso confirma G3: a pilha não dorme porque pequenas velocidades acima de 0,05 m/s se mantêm, e esses corpos seguem no caminho quente.
+- Ganho desta passada: **zero no tempo de simulação**. Nada na física mudou.
+
+### 8.5 O que não foi feito (e por quê)
+
+1. **Faixa intermediária por ilha (G3)**: não implementada. Mudaria o estado final e exige a fase 1 completa, com os testes de jitter, tunelamento e corpo preso no ar listados na seção 3. Próximo passo recomendado.
+2. **Rigidbody groups** (pedido 3): não implementados. O pedido condiciona grupos a uma fase 2 concluída, e a fase de faixa lenta ainda não existe. Grupos com dado compartilhado também mexem na API `rb` (fase 3).
+3. **Teste de equivalência de grupo**: depende do item 2.
+4. **Medição de corpos lentos (cenário c) e de culling do editor (cenário d)**: só o cenário (a) foi medido. Os cenários b, c e d ficam para a fase 0 completa.
+5. **Benchmark em mais núcleos**: não medido.
+
+### 8.6 Faixa lenta (G3): implementada e depois removida
+
+- A faixa lenta (`enableSlowBand`, `slowBandDiv`) foi implementada, depois removida no escopo A do doc 51, porque mudava o estado final com dt por corpo, dava judder de render e não atuava em pilhas (771 → 758 acordados na cena de 1000 caixas, e a pilha de caixas nunca entrava na faixa).
+- O estado de repouso por ilha que a substitui está em [51_DESIGN_FAIXA_LENTA_FISICA.md](51_DESIGN_FAIXA_LENTA_FISICA.md), ainda não implementado.
+- Após a remoção: 64 testes de `tool_physics_tests` passam (Release) e o hash da cena de 1000 caixas volta a `0c1b562672bf6897`, igual à linha de base da seção 8.4.
+
+## 9. Estado atual e pendências (2026-12-03)
+
+Resumo do que foi feito depois da seção 8. Detalhes e números em [51_DESIGN_FAIXA_LENTA_FISICA.md](51_DESIGN_FAIXA_LENTA_FISICA.md).
+
+**Feito**
+- Testes de sono, acordar por contato e interpolação (`tests/test_newtoon_sleep_interp.cpp`), incluindo teste de estado de repouso.
+- Bench de caixas caindo (`tests/physics_boxes_bench.cpp`), com tempo por fase e por sub-fase do solver.
+- Faixa lenta (G3) implementada e depois removida (seção 8.6).
+- Medição de sub-fases do solver e do hibrido (doc 51, seções 9.1 e 9.3).
+- Medição de redução de iterações (doc 51, seção 9.2), sem mudar o padrão.
+- Medição da coloração contra o empacotamento SIMD (doc 51, seção 9.4).
+
+**Resultado de desempenho até aqui:** nenhum ganho de tempo de simulação foi entregue. A única mudança de código de física (G3) foi removida. Os ganhos medidos são de conhecimento, não de velocidade.
+
+**Pendências**
+1. Grupos de rigidbody (item 3 do pedido original): não implementados.
+2. Teste de equivalência de grupo: depende do item 1.
+3. Redução de custo real do solver: o alvo é o empacotamento SIMD (~15% do passo em 1000 caixas) e as iterações AoSoA (~25%). Nenhum dos dois foi implementado.
+4. Estado de repouso por ilha (doc 51, escopos C e D): não implementado. O escopo C foi revisto depois da medição.
+5. Selftest em Vulkan não foi rodado depois das últimas mudanças. O último resultado completo é de antes da faixa lenta.
+6. Cenas B, C e D da fase 0, e medição com mais núcleos: não feitas.
+7. Opção de faixa lenta no editor (Settings > Physics): não feita. A opção existe só no código.
+

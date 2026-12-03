@@ -53,6 +53,8 @@ class PhysicsWorld {
   struct Stats {
     int bodies = 0, awake = 0, pairs = 0, contacts = 0, steps = 0, idleSteps = 0, broadphaseBuilds = 0, broadphaseRefits = 0;
     int islands = 0, warmStartedContacts = 0;
+    // Escopo B (doc 51): corpos dinamicos acordados, abaixo do limiar de velocidade, com timer de sono correndo.
+    int restingBodies = 0;
     int sanitizedBodies = 0;
     size_t droppedEvents = 0;
     bool hitStepLimit = false;
@@ -60,6 +62,10 @@ class PhysicsWorld {
     bool contractError = false;
     int colorsUsed = 0, largestColorBucket = 0, fallbackContacts = 0;
     float integrateMs = 0.f, prepareMs = 0.f, broadphaseMs = 0.f, narrowphaseMs = 0.f, solverMs = 0.f, ccdMs = 0.f, finishMs = 0.f;
+    // Sub-fases do solver (so medicao, doc 51 secao 9): somam dentro de solverMs.
+    float solverBuildMs = 0.f, solverPreMs = 0.f, solverWarmMs = 0.f, solverIterMs = 0.f, solverPostMs = 0.f;
+    // Overhead dentro de SolveIslandsHybrid (so medicao, doc 51 secao 9.3).
+    float hybridSetupMs = 0.f, hybridSmallMs = 0.f, hybridColorMs = 0.f, hybridBatchMs = 0.f, hybridAoSoAMs = 0.f, hybridFlushMs = 0.f;
   } stats;
 
   const std::string& LastError() const noexcept { return lastError_; }
@@ -1338,14 +1344,25 @@ class PhysicsWorld {
       frameStamp_ = 1;
     }
 
+    // Cronometro proprio para as sub-fases (nao mexe em `mark`, que pertence a lap()).
+    auto subMark = std::chrono::steady_clock::now();
+    auto subLap = [&subMark](float& acc) {
+      const auto now = std::chrono::steady_clock::now();
+      acc += std::chrono::duration<float, std::milli>(now - subMark).count();
+      subMark = now;
+    };
     if (!contacts_.empty()) {
       BuildSolverStorage(rb, n);
+      subLap(stats.solverBuildMs);
       PreSolveDense(tf, dt);
+      subLap(stats.solverPreMs);
       if (enableWarmStarting) ApplyWarmStartDense();
+      subLap(stats.solverWarmMs);
 
       // WS-05/4.1.D: Agendamento hibrido por ilhas (ilhas pequenas rodam TODAS as iteracoes em 1 unica barreira
       // paralela residentes em cache L1; ilhas grandes usam Graph Coloring + ContactSimdBatch4 AoSoA SSE2).
       SolveIslandsHybrid(rb);
+      subLap(stats.solverIterMs);
 
       nextWarmCache_.clear();
       nextWarmPts_.clear();
@@ -1367,6 +1384,7 @@ class PhysicsWorld {
                 [](const WarmEntry& x, const WarmEntry& y) { return x.key < y.key; });
       warmCache_.swap(nextWarmCache_);
       warmPts_.swap(nextWarmPts_);
+      subLap(stats.solverPostMs);
     } else {
       warmCache_.clear();
       warmPts_.clear();
@@ -2441,6 +2459,15 @@ class PhysicsWorld {
     stats.largestColorBucket = 0;
     stats.fallbackContacts = 0;
 
+    // Cronometro das sub-fases do hibrido (so medicao).
+    auto hMark = std::chrono::steady_clock::now();
+    auto hLap = [&hMark](float& acc) {
+      const auto now = std::chrono::steady_clock::now();
+      acc += std::chrono::duration<float, std::milli>(now - hMark).count();
+      hMark = now;
+    };
+    hLap(stats.hybridSetupMs);
+
     // 1) Ilhas independentes pequenas: 1 UNICA barreira paralela para TODAS as iteracoes (residente em L1!)
     if (!smallIslands_.empty()) {
       stats.colorsUsed = 1;
@@ -2460,10 +2487,13 @@ class PhysicsWorld {
       });
     }
 
+    hLap(stats.hybridSmallMs);
+
     // 2) Ilhas grandes (> 128 contatos): Graph Coloring + ContactSimdBatch4 AoSoA SSE2
     const bool hasLarge = !largeIslandContacts_.empty();
     if (hasLarge) {
       colorGraph_.BuildDenseSubset(contacts_, largeIslandContacts_, firstDynamicSlot_, solverCount);
+      hLap(stats.hybridColorMs);
       stats.fallbackContacts = static_cast<int>(colorGraph_.buckets[ConstraintColorGraph::kMaxColors - 1].size());
       int largeColors = 0;
       for (const auto& bucket : colorGraph_.buckets) {
@@ -2474,12 +2504,15 @@ class PhysicsWorld {
       stats.colorsUsed = std::max(stats.colorsUsed, largeColors);
 
       BuildSimdBatches();
+      hLap(stats.hybridBatchMs);
       for (int it = 0; it < solverIterations; ++it) {
         SolveContactsColoredAoSoA();
       }
+      hLap(stats.hybridAoSoAMs);
     }
 
     FlushSimdImpulsesAndBodies(rb, hasLarge);
+    hLap(stats.hybridFlushMs);
   }
 
   // Union-Find denso sobre activeIndices_ (O(ativos + pares) em memoria e tempo, sem vetores O(N)).
@@ -2558,9 +2591,9 @@ class PhysicsWorld {
       }
     }
 
-    std::atomic<int> awakeTotal{0};
+    std::atomic<int> awakeTotal{0}, restingTotal{0};
     JobSystem::Get().ParallelFor(activeCount, 1024, [&](size_t b, size_t e) {
-      int awake = 0;
+      int awake = 0, resting = 0;
       for (size_t k = b; k < e; ++k) {
         const Entity i = activeIndices_[k];
         Rigidbody& r = rb[i];
@@ -2570,14 +2603,18 @@ class PhysicsWorld {
         if (islandAwake_[root]) {
           r.isSleeping = false;
           ++awake;
+          // Acordado mas com timer de sono correndo = repouso antes de dormir (so observa, nao altera a fisica).
+          if (r.sleepTimer > 0.f) ++resting;
         } else {
           r.isSleeping = true;
           r.velocity = r.angularVelocity = {};
         }
       }
       awakeTotal.fetch_add(awake, std::memory_order_relaxed);
+      restingTotal.fetch_add(resting, std::memory_order_relaxed);
     });
     stats.awake += awakeTotal.load(std::memory_order_relaxed);
+    stats.restingBodies = restingTotal.load(std::memory_order_relaxed);
     stats.islands = islandCount;
   }
 
