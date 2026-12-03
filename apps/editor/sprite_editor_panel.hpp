@@ -759,7 +759,7 @@ private:
 
     rightContentH_ = std::max(0.f, y - yStart);
     rightScroll_ = ui_scrollbar::clampScroll(rightScroll_, rightContentH_, rightViewH_);
-    rightScrollBar_.layout({r.x + r.w - ui_scrollbar::kWidth - 2.f, viewTop, ui_scrollbar::kWidth, rightViewH_},
+    rightScrollBar_.layout({r.x + r.w - ui_scrollbar::kWidth - ui_scrollbar::kInset, viewTop, ui_scrollbar::kWidth, rightViewH_},
                            rightContentH_, rightViewH_);
     for (const auto& q : rightScrollBar_.quads(palette::active(), rightScroll_)) {
       if (q.rect.w > 0.f && q.rect.h > 0.f) {

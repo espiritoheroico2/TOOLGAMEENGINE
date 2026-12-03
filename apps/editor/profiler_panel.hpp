@@ -645,7 +645,7 @@ class ProfilerPanel {
   // Barra de rolagem unica do editor (ui_scrollbar.hpp): sempre no lugar, por quadro.
   void appendFrameDecorations(std::vector<SR::UIRenderItem>& out, std::uint32_t listClip) {
     const SU::Rect list = nodeRect(list_);
-    bar_.layout({list.position.x + list.size.x - ui_scrollbar::kWidth - 1.f, list.position.y, ui_scrollbar::kWidth, viewportH_},
+    bar_.layout({list.position.x + list.size.x - ui_scrollbar::kWidth - ui_scrollbar::kInset, list.position.y, ui_scrollbar::kWidth, viewportH_},
                 contentH_, viewportH_);
     for (const ui_scrollbar::Quad& q : bar_.quads(palette::active(), scroll_)) {
       if (q.rect.w <= 0.f || q.rect.h <= 0.f) continue;

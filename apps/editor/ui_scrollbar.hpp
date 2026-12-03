@@ -22,6 +22,9 @@ namespace editor::ui_scrollbar {
 inline constexpr float kWidth = 8.f;           // largura do trilho (e da zona de clique)
 inline constexpr float kMinThumb = 24.f;       // menor comprimento do polegar
 inline constexpr float kPageFraction = 0.9f;   // clique no trilho rola 90% da altura visivel
+// Recuo padrao da barra em relacao a borda direita do painel (ou da lista). Todos os paineis usam este valor,
+// para a barra ficar na mesma posicao em todas as janelas (antes havia 1 px e 2 px espalhados).
+inline constexpr float kInset = 2.f;
 
 // Retangulo em pixels (x, y = canto superior esquerdo), proprio deste modulo para nao depender do SpriteUI.
 struct Rect {

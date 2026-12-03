@@ -331,7 +331,7 @@ class InspectorPanel {
     // Coordenadas locais do canvas.
     void addScrollbar() {
         const float top = visible_.y - origin_.y;
-        bar_.layout({width_ - ui_scrollbar::kWidth - 1.f, top, ui_scrollbar::kWidth, visible_.h}, contentH_, visible_.h);
+        bar_.layout({width_ - ui_scrollbar::kWidth - ui_scrollbar::kInset, top, ui_scrollbar::kWidth, visible_.h}, contentH_, visible_.h);
         for (const ui_scrollbar::Quad& q : bar_.quads(palette::active(), scrollY_)) {
             if (q.rect.w > 0.f && q.rect.h > 0.f) canvas_.addSolid(q.rect.x, q.rect.y, q.rect.w, q.rect.h, sui::PaletteColor(q.color), Metrics::kZField);
         }
