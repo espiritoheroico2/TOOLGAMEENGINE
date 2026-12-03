@@ -14,6 +14,7 @@
 #include "fx_particles.hpp"
 #include "viewport_tools.hpp"
 #include "view_overlays.hpp"
+#include "canvas_elems_model.hpp"   // N02: Add de elementos Image e Button (testes de imagem do canvas)
 
 #include <cmath>
 #include <cstdint>
@@ -927,6 +928,34 @@ inline int runSelfTest(const std::string& samplesDir) {
     w.each<CanvasComp>([&](tool::Entity, CanvasComp& uc) { if (uc.count == 1 && std::string(uc.items[0].action) == "health") okUi = true; }); w.each<ParticleFxComp>([&](tool::Entity, ParticleFxComp& pq) { if (pq.maxParticles == 50) okFx = true; });
     check(okUi && okFx, "ui + particles survive save/load");
     ed.fxRt.clear();
+  }
+  { // N02: elemento Image e Button com imagem de fundo: tipo, caminho, JSON ida e volta e forma entregue ao pintor
+    CanvasComp c = FullCanvas(); int sel = canvas_elems::kNone;
+    const int img = canvas_elems::Add(c, static_cast<int>(UiKind::Image), sel);
+    check(img == 0 && std::string(canvas_elems::KindName(c.items[0].kind)) == "Image", "image: Add cria um elemento do tipo Image");
+    check(std::fabs(c.items[0].w - 0.12f) < 1e-6f && std::fabs(c.items[0].h - 0.2f) < 1e-6f, "image: tamanho padrao 0.12 x 0.2 (fracao do canvas)");
+    ser::copyStr(c.items[img].image, sizeof c.items[img].image, "Assets/logo.png");
+    c.items[img].preserveAspect = true;
+    const int btn = canvas_elems::Add(c, static_cast<int>(UiKind::Button), sel);
+    ser::copyStr(c.items[btn].image, sizeof c.items[btn].image, "Assets/botao.png");   // botao com imagem de fundo
+    c.items[btn].color[3] = 0.5f;
+    const tool::Json arr = itemsJson(c);
+    CanvasComp back = FullCanvas(); back.count = 0; readItems(arr, back);
+    check(back.count == 2 && back.items[0].kind == static_cast<int>(UiKind::Image) && back.items[1].kind == static_cast<int>(UiKind::Button),
+          "image json: tipos Image e Button sobrevivem ao salvar e ler");
+    check(std::string(back.items[0].image) == "Assets/logo.png" && back.items[0].preserveAspect, "image json: caminho da imagem e preserveAspect ida e volta");
+    check(std::string(back.items[1].image) == "Assets/botao.png" && std::fabs(back.items[1].color[3] - 0.5f) < 1e-4f, "button image json: imagem de fundo e opacidade ida e volta");
+    // Arquivo antigo: elemento Image sem os campos novos (imagem e preserveAspect) continua sem imagem.
+    const auto oldJson = tool::Json::parse("[{\"kind\":4,\"rect\":[0.1,0.1,0.2,0.2]}]");
+    CanvasComp old = FullCanvas(); old.count = 0;
+    if (oldJson) readItems(*oldJson, old);
+    check(oldJson && old.count == 1 && old.items[0].image[0] == 0 && !old.items[0].preserveAspect, "image json: arquivo antigo sem imagem fica sem imagem");
+    editor::view::ShapeList shapes;
+    canvas_paint::drawImageBox(shapes, editor::view::Pixel{0.f, 0.f}, editor::view::Pixel{100.f, 50.f}, "/abs/Assets/botao.png",
+                               editor::view::Rgba(255, 255, 255, 255), true);
+    const auto& sl = shapes.shapes();
+    check(sl.size() == 1 && sl[0].kind == editor::view::ShapeKind::Image && sl[0].text == "/abs/Assets/botao.png" && sl[0].fit,
+          "image shape: o caminho e o encaixe (preserveAspect) chegam ao pintor");
   }
   { // formas 3D extras: indices validos, normais unitarias e faces viradas para fora (ver Mesh::addTri)
     const tool::Mesh shapes[] = {tool::Mesh::cylinder(), tool::Mesh::cone(), tool::Mesh::capsule(), tool::Mesh::wheel(), tool::Mesh::prism(3), tool::Mesh::prism(6)};
