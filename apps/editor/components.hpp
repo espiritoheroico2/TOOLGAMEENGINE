@@ -23,6 +23,7 @@
 #include "tool/core/json.hpp"
 #include "tool/core/parallel.hpp"
 #include "tool/math/math.hpp"
+#include "tool/render/planar_mirror.hpp"
 #include "tool/particles/effect.hpp"
 #include "tool/particles/legacy.hpp"
 #include "tool/particles/presets.hpp"
@@ -168,6 +169,19 @@ struct LightProbeComp {
   bool boxProjection = true;
   float boxHalf[3] = {4.f, 4.f, 4.f};   // meia-medida da sala em metros (X, Y, Z)
 };
+
+// Espelho planar (docs/planos/54): a superficie plana deste objeto mostra a cena refletida. A presenca do componente liga
+// o espelho. O objeto deve ser um plano (a normal e o eixo Y local). Sem o componente, a malha e desenhada como antes.
+struct PlanarMirrorComp {
+  float strength = 1.f;      // 0..1: quanto da imagem refletida aparece por cima do plano
+  float resScale = 0.5f;     // escala da imagem refletida em relacao a tela (0.25..1)
+  float cullRadius = 30.f;   // raio em volta do espelho: so objetos dentro dele entram no reflexo (metros)
+  float maxDist = 200.f;     // distancia da camera em que o reflexo some por completo (metros)
+};
+// Converte o componente nas configuracoes que o renderizador le (o espelho esta ligado por estar presente).
+inline tool::render::mirror::Settings mirrorSettingsOf(const PlanarMirrorComp& m) {
+  return {true, m.strength, m.resScale, m.cullRadius, m.maxDist};
+}
 
 // Ponto do ciclo dia/noite: na hora `hour` (0 a dayHours) a luz do sol tem esta cor RGB. Entre dois pontos a cor e interpolada.
 struct SkyKey {
@@ -860,6 +874,12 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
     o.set("boxHalf", half);
     j.set("lightProbe", o);
   }
+  if (auto* pm = w.get<PlanarMirrorComp>(e)) {   // espelho planar: configuracao vai para a cena
+    Json o = Json::object();
+    o.set("strength", static_cast<double>(pm->strength)); o.set("resScale", static_cast<double>(pm->resScale));
+    o.set("cullRadius", static_cast<double>(pm->cullRadius)); o.set("maxDist", static_cast<double>(pm->maxDist));
+    j.set("planarMirror", o);
+  }
   if (auto* sc2 = w.get<ScriptComp>(e)) { Json o = Json::object(); o.set("path", std::string(sc2->path)); o.set("enabled", sc2->enabled); j.set("script", o); }
   if (auto* a = w.get<AudioSource>(e)) {
     Json o = Json::object(); o.set("clip", std::string(a->clip)); o.set("volume", static_cast<double>(a->volume)); o.set("loop", a->loop); o.set("playOnStart", a->playOnStart);
@@ -1068,6 +1088,14 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
       ++k;
     }
     w.add<LightProbeComp>(e, lp);
+  }
+  if (j.has("planarMirror")) {   // espelho planar: valores limitados a faixas seguras
+    const auto& o = j["planarMirror"]; PlanarMirrorComp pm;
+    pm.strength = std::clamp(static_cast<float>(o["strength"].asNumber(pm.strength)), 0.f, 1.f);
+    pm.resScale = std::clamp(static_cast<float>(o["resScale"].asNumber(pm.resScale)), 0.25f, 1.f);
+    pm.cullRadius = std::clamp(static_cast<float>(o["cullRadius"].asNumber(pm.cullRadius)), 0.5f, 1000.f);
+    pm.maxDist = std::clamp(static_cast<float>(o["maxDist"].asNumber(pm.maxDist)), 1.f, 5000.f);
+    w.add<PlanarMirrorComp>(e, pm);
   }
   if (j.has("script")) { ScriptComp sc2; const auto& o = j["script"]; ser::copyStr(sc2.path, sizeof sc2.path, o["path"].asString()); sc2.enabled = ser::flag(o, "enabled", true); w.add<ScriptComp>(e, sc2); }
   if (j.has("audio")) {

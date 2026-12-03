@@ -27,6 +27,21 @@ find_package(Threads REQUIRED)
 target_link_libraries(tool_physics INTERFACE Threads::Threads)
 tool_module(particles DEPS tool_core) # Particulas (pool SoA em chunks, emissor, modulos, efeitos JSON): so cabecalhos
 target_link_libraries(tool_particles INTERFACE Threads::Threads)
+# Particulas ECS (biblioteca nova, fase 1; ver docs/planos/55_PARTICULAS_ECS.md): pool SoA, emissor como componente,
+# modulos de dados, budget, backend CPU com parallelFor. Ainda NAO esta ligada ao editor (ParticleFx continua sendo o do editor).
+add_library(tool_particles_ecs STATIC
+  particles_ecs/src/types.cpp
+  particles_ecs/src/pool.cpp
+  particles_ecs/src/material.cpp
+  particles_ecs/src/mesh.cpp
+  particles_ecs/src/emitter.cpp
+  particles_ecs/src/cpu_backend.cpp
+  particles_ecs/src/world.cpp)
+target_include_directories(tool_particles_ecs PUBLIC particles_ecs/include)
+target_link_libraries(tool_particles_ecs PUBLIC tool_core PRIVATE tool_warnings)
+find_package(Threads REQUIRED)
+target_link_libraries(tool_particles_ecs PUBLIC Threads::Threads)
+add_library(tool::particles_ecs ALIAS tool_particles_ecs)
 tool_module(rhi DEPS tool_debug)
 
 # FidelityFX opcional (FSR 4 / frame generation): so entra se third_party/fidelityfx/include/ffx_api.hpp existir.

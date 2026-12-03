@@ -15,6 +15,9 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 ![Vista Scene durante o Play](docs/imagens/play_scene_console.png)
 *Vista Scene com o Play rodando, grade e gizmos, e o Console com os avisos de desempenho.*
 
+![Espelho planar no chão](docs/imagens/espelho_planar_ultra.png)
+*Espelho planar: o cubo aparece refletido no chão (preset Ultra). Partículas ainda não entram no reflexo.*
+
 ![Renderização 3D com sombras](docs/imagens/render_3d_sombras.png)
 *Renderização 3D: centenas de esferas com sombras e iluminação do Light Prism.*
 
@@ -40,7 +43,8 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 - 1 milhão de objetos ainda não é possível na GPU: estoura o heap dinâmico do Vulkan.
 - O sistema antigo de partículas (`ParticleComp`) foi removido (F5 do plano 0.9): cenas antigas são convertidas para `ParticleFxComp` ao abrir (`docs/planos/36_MIGRACAO_PARTICULAS.md`).
 - O passe de partículas v2 não existe em OpenGL.
-- Ainda não há cena 2D.
+- Ainda não há cena 2D dedicada (grid e gizmos 2D), nem fontes e imagens escolhíveis pelo usuário. Ver `docs/planos/48_PEDIDOS_NOVOS_RECURSOS.md`.
+- Espelho planar: partículas não entram no reflexo, o chão escurece com força 1.0, e cenas com espelho desligam a cena persistente e o Entity Manager (`docs/planos/54`, seção 3A).
 - Ainda não há sistema de assets de material e shader.
 - A fonte é fixa: apenas uma fonte disponível.
 - O occlusion culling da vista Scene roda na CPU (a versão em GPU está em desenvolvimento).

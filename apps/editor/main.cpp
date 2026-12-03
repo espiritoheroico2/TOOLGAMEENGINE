@@ -909,6 +909,7 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   }
   c.light = w.get<ed_::LightComp>(e);
   c.lightProbe = w.get<ed_::LightProbeComp>(e);
+  c.planarMirror = w.get<ed_::PlanarMirrorComp>(e);
   c.sprite = w.get<ed_::SpriteRenderer>(e);
   if (c.sprite) c.mesh = nullptr;   // sprite: o MeshRenderer derivado nao aparece como malha no Inspector
   c.global = w.get<ed_::GlobalLight>(e);
@@ -1244,6 +1245,7 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
   h.openScriptWindow = [&ed] { if (gScriptPanel) gScriptPanel->open(ed); };
   h.reloadScripts = [&ed] { ed.startScripts(); };
   h.bakeProbe = [&ed] { ed.bakeLightProbe(ed.selected); };
+  h.setPlanarMirror = [&ed](bool on) { ed.setPlanarMirror(ed.selected, on); };
   h.syncSprite = [&ed] { ed_::syncSpriteMesh(ed.scene.world(), ed.selected); };
   h.removePhysics = [&ed] { ed.scene.world().remove<ed_::PhysicsComp>(ed.selected); };
   h.removeSolidBody = [&ed] { ed.scene.world().remove<ed_::SolidBodyComp>(ed.selected); };
@@ -4475,6 +4477,11 @@ static int runEditorMain(int argc, char** argv) {
     else { ed.sceneInfo.name = "Main"; ed.createDefaultContent(); ed.applyProjectModeDefaults(); ed.saveScene(); ed.undoReset(); }
   }
   ed.applyProjectModeDefaults();
+  // --preset N (so para teste visual): aplica o preset grafico a cena que acabou de abrir. Nao grava nada.
+  if (bo.graphicsPreset >= 0) {
+    ed.graphicsPreset = std::clamp(bo.graphicsPreset, 0, ::editor::kGraphicsPresetCount - 1);
+    ::editor::applyGraphicsPreset(ed.graphicsPreset, ed.sceneInfo.render, ed.renderScale, ed.renderScaleSet, ed.aaMode);
+  }
   if (showInputMapAtStart) ed.showInputMap = true;
   if (showExportAtStart) ed.showExport = true;
   if (!narrativeFile.empty()) ed.narrative.open(narrativeFile);

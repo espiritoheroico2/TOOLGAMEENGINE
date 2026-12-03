@@ -111,6 +111,7 @@ struct Context {
     std::vector<std::pair<int, std::string>> parts;   // (indice da parte, nome) do no importado do modelo
     LightComp* light = nullptr;
     LightProbeComp* lightProbe = nullptr;
+    PlanarMirrorComp* planarMirror = nullptr;   // espelho planar do objeto (secao de malha)
     SpriteRenderer* sprite = nullptr;
     GlobalLight* global = nullptr;
     CameraComp* camera = nullptr;
@@ -175,6 +176,7 @@ struct Hooks {
     std::function<void()> openScriptWindow;                        // abre a janela de edicao do script
     std::function<void()> reloadScripts;                           // reinicia os scripts da cena (durante o Play)
     std::function<void()> bakeProbe;                               // refaz a captura da sonda de reflexo do objeto selecionado
+    std::function<void(bool)> setPlanarMirror;                     // liga/desliga o espelho planar do objeto selecionado
     std::function<void()> generateSpriteImage;                     // Sprite > Generate image: cria o PNG transparente e aponta o sprite para ele
     std::function<void()> syncSprite;                              // refaz o MeshRenderer derivado do sprite (depois de editar o SpriteRenderer)
     std::function<void()> removePhysics;                           // tira a fisica do objeto
@@ -935,6 +937,19 @@ class InspectorPanel {
         nextRow();
         slider(T("Alpha cutoff"), &m.alphaCutoff, {0.f, 1.f});
         checkField(T("Double sided"), &m.doubleSided);
+        // Espelho planar (docs/planos/54): liga/desliga pelo hook (adiciona ou tira o componente); os valores editam o componente.
+        {
+            bool mirrorOn = ctx_.planarMirror != nullptr;
+            const bool wasOn = mirrorOn;
+            checkField(T("Planar mirror"), &mirrorOn);
+            if (mirrorOn != wasOn && hooks_.setPlanarMirror) hooks_.setPlanarMirror(mirrorOn);
+            if (ctx_.planarMirror) {
+                slider(T("Mirror strength"), &ctx_.planarMirror->strength, {0.f, 1.f});
+                slider(T("Mirror resolution"), &ctx_.planarMirror->resScale, {0.25f, 1.f});
+                slider(T("Mirror cull radius (m)"), &ctx_.planarMirror->cullRadius, {0.5f, 200.f});
+                slider(T("Mirror max distance (m)"), &ctx_.planarMirror->maxDist, {1.f, 1000.f});
+            }
+        }
         disabled_ = prevDisabled;
     }
 

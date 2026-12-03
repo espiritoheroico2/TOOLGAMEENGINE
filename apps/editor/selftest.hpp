@@ -1131,6 +1131,18 @@ inline int runSelfTest(const std::string& samplesDir) {
     runConsoleCommand(ed, "help");
     runConsoleCommand(ed, "xyz");
     check(!ed.playing, "console: unknown command does nothing");
+    // "preset: N" troca o preset grafico (e o valor fora da faixa e recusado sem mudar nada).
+    const int presetBefore = ed.graphicsPreset;
+    runConsoleCommand(ed, "preset: 4");
+    check(ed.graphicsPreset == 4, "console: 'preset: 4' selects Ultra");
+    runConsoleCommand(ed, "preset: 9");
+    check(ed.graphicsPreset == 4, "console: 'preset: 9' is refused and keeps the preset");
+    runConsoleCommand(ed, "preset: 0");
+    check(ed.graphicsPreset == 0, "console: 'preset: 0' selects Ultra Low");
+    runConsoleCommand(ed, "preset: 2");
+    check(ed.graphicsPreset == 2, "console: 'preset: 2' selects Standard");
+    ed.graphicsPreset = presetBefore;
+    ::editor::applyGraphicsPreset(ed.graphicsPreset, ed.sceneInfo.render, ed.renderScale, ed.renderScaleSet, ed.aaMode);
   }
   { // F4: "Particle" no menu + Create da Hierarquia cria um objeto com ParticleFxComp (fumaca) e "Particle (fire)" o de fogo
     tool::World& w = ed.scene.world();
@@ -2004,6 +2016,30 @@ inline int runSelfTest(const std::string& samplesDir) {
     check(lpc && lpc->radius == 20.f && lpc->resolution == 128,
           "protocolo 1: LightProbeComp attaches cleanly with radius/resolution");
     ed.destroy(lp);
+
+    // 1A-3. Espelho planar (docs/planos/54): plano a partir da matriz, camera espelhada, lado da frente e raio do reflexo.
+    {
+      namespace mir = tool::render::mirror;
+      tool::Mat4 world;                             // identidade, deslocada para x = 2: o plano passa por (2,0,0), normal +Y
+      world.m[3][0] = 2.f;
+      const mir::Plane pl = mir::planeOf(world);
+      check(pl.point.x == 2.f && pl.normal.y == 1.f, "mirror: plane takes the object origin and its local Y as normal");
+      const tool::Vec3 rp = mir::reflectPoint({3.f, 4.f, 5.f}, pl);   // plano y = 0: a reflexao troca o sinal de y
+      check(std::fabs(rp.x - 3.f) < 1e-5f && std::fabs(rp.y + 4.f) < 1e-5f && std::fabs(rp.z - 5.f) < 1e-5f,
+            "mirror: reflecting a point across the plane flips its height");
+      const mir::MirroredCamera mcam = mir::mirroredCamera({0.f, 3.f, 0.f}, {0.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, pl);
+      check(std::fabs(mcam.eye.y + 3.f) < 1e-5f && std::fabs(mcam.up.y + 1.f) < 1e-5f,
+            "mirror: mirrored camera sits behind the plane and its up vector is flipped");
+      check(mir::cameraSeesFront({0.f, 3.f, 0.f}, pl) && !mir::cameraSeesFront({0.f, -3.f, 0.f}, pl),
+            "mirror: the reflection is only seen from the normal side");
+      check(mir::receivesReflection({2.f, 1.f, 0.f}, pl, 5.f), "mirror: object in front and inside the radius is reflected");
+      check(!mir::receivesReflection({2.f, -1.f, 0.f}, pl, 5.f), "mirror: object behind the plane is never reflected");
+      check(!mir::receivesReflection({2.f, 9.f, 0.f}, pl, 5.f), "mirror: object outside the cull radius is skipped");
+      check(!mir::receivesReflection({2.f, 0.f, 0.f}, pl, 5.f), "mirror: the mirror itself (on the plane) is excluded");
+      const PlanarMirrorComp defaultMirror{};
+      check(mirrorSettingsOf(defaultMirror).on && mirrorSettingsOf(defaultMirror).resScale == 0.5f,
+            "mirror: a component with defaults turns the mirror on at half resolution");
+    }
 
     // 1A-2. Sonda com caixa de projecao (parallax): boxProjection e boxHalf sobrevivem a salvar e carregar a cena.
     {

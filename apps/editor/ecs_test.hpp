@@ -823,12 +823,35 @@ inline void runConsoleCommand(Editor& ed, const std::string& raw) {
     tool::logInfo("test terrain2:N:T:G -> mesmo terreno + G gramas (losango 4 pontas) por tile via Tier::CrowdMass 100% GPU (ex: test terrain2: 16:16000:500)");
     tool::logInfo("test clouds: N      -> N nuvens volumetricas no ceu usando particulas (preset 'clouds') sob ECScall (ex: test clouds: 400)");
     tool::logInfo("test crowd: N       -> N proxies Tier::CrowdMass 100% GPU no EntityManager (0 entidades ECS, 0 CPU/quadro; 0 = limpar; maximo 1000000)");
+    tool::logInfo("preset: N           -> troca o preset grafico da cena (0 Ultra Low, 1 Low, 2 Standard, 3 High, 4 Ultra, 5 Ultimate)");
     tool::logInfo("clear               -> limpa o Console");
     tool::logInfo("scripts             -> verifica os scripts de todos os objetos da cena (erros e avisos com linha)");
     return;
   }
   if (c == "clear") { ed.console.clear(); ++ed.consoleSerial; return; }
   if (c == "scripts") { ed.checkAllScripts(); return; }
+  // "preset: N": troca o preset grafico da cena aberta (0 Ultra Low .. 5 Ultimate), igual ao menu Preset. Serve para testes visuais.
+  if (c.rfind("preset", 0) == 0) {
+    size_t i = 6;
+    while (i < c.size() && (std::isspace(static_cast<unsigned char>(c[i])) || c[i] == ':' || c[i] == '=')) ++i;
+    if (i >= c.size() || !std::isdigit(static_cast<unsigned char>(c[i]))) {
+      tool::logWarn("preset: use a number from 0 to " + std::to_string(::editor::kGraphicsPresetCount - 1) + " (0 Ultra Low, 1 Low, 2 Standard, 3 High, 4 Ultra, 5 Ultimate)");
+      return;
+    }
+    long long n = 0;
+    for (; i < c.size() && std::isdigit(static_cast<unsigned char>(c[i])); ++i) n = std::min<long long>(n * 10 + (c[i] - '0'), 1000);
+    if (n >= ::editor::kGraphicsPresetCount) {
+      tool::logWarn("preset: " + std::to_string(n) + " does not exist; the range is 0 to " + std::to_string(::editor::kGraphicsPresetCount - 1) + ".");
+      return;
+    }
+    ed.graphicsPreset = static_cast<int>(n);
+    ::editor::applyGraphicsPreset(ed.graphicsPreset, ed.sceneInfo.render, ed.renderScale, ed.renderScaleSet, ed.aaMode);
+    ed.settingsDirty = true;
+    ed.requestFrame();
+    static const char* const kNames[] = {"Ultra Low", "Low", "Standard", "High", "Ultra", "Ultimate"};
+    tool::logInfo("preset: " + std::to_string(n) + " (" + kNames[n] + ")");
+    return;
+  }
   if (c.rfind("test terrain2", 0) == 0) {
     size_t i = 13;
     auto skipSep = [&]() { while (i < c.size() && (std::isspace(static_cast<unsigned char>(c[i])) || c[i] == ':' || c[i] == ',' || c[i] == 'x')) ++i; };

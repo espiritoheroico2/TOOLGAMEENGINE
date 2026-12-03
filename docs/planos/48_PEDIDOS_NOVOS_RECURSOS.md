@@ -2,6 +2,23 @@
 
 > Lista dos pedidos feitos depois do fechamento da Fase 2. Estado em 2026-12-02. Ver tambem [`47_BACKLOG_CONSOLIDADO.md`](47_BACKLOG_CONSOLIDADO.md).
 
+## Estado da rodada de 2026-12-03 (verificado no codigo)
+
+| Pedido | Estado | Evidencia / proximo passo |
+|---|---|---|
+| Espelho planar (reflexo em parede e chao) | Feito, com limites | `PlanarMirrorComp`, `mirror.hlsl`, doc 54 secao 3A. Falta: particulas no reflexo, escurecimento do chao, OpenGL/D3D12 visuais. |
+| Preset grafico nos testes | Feito | Flag `--preset N` (so teste visual, nao grava). |
+| Escala nos elementos (animacao) | Feito parcial | Campo `scale` no Canvas (N03). Escala individual dentro do canvas ainda falta. |
+| Color picker com alfa em todas as cores | Parcial | `color_popup.hpp` ja tem alfa, mas a cor do sol nas Configuracoes ainda usa barras RGB (`main.cpp`, `kLitSunR/G/B`). Pendente: trocar por esse seletor. |
+| Cena 2D (grid e gizmos 2D) | Nao existe | `project.hpp` nao tem tipo de cena 2D. Pendente, com o fluxo do Pong (doc 49). |
+| Imagem no canvas e na UI, botao com imagem, fontes do projeto | Nao existe | Pendente. Precisa de um componente de imagem e de um seletor de fonte com a pasta do projeto. |
+| Slider de tamanho na lista de Coding e Hierarchy maior | Pendente | Ver U-itens acima. |
+| Agente que cria o Pong em 2D e 3D | Pendente | Doc 49. |
+| Sistema de particulas novo (ECS, dados, milhoes, materiais e shaders) | Pendente | Plano novo a fazer; o atual e o v2 do doc 36. |
+| Otimizacao de fisica (interpolacao, grupos de rigidbody) | Estudo existe | Doc 50 (`ESTUDO_OTIMIZACAO_FISICA`). Implementacao pendente. |
+| Milhoes de meshes | Em andamento | Doc 42. O espelho planar desliga o caminho da cena persistente enquanto houver espelho. |
+| Comentar todo o codigo novo | Feito no codigo desta rodada | Comentarios em PT-BR nas funcoes novas (espelho, `--preset`). |
+
 ## Feito
 
 | Item | O que foi feito |

@@ -36,6 +36,7 @@ struct Options {
   bool benchScene = false;               // --bench-scene
   std::string projectArg;                // --project <pasta>
   int startApi = -1;                     // --api vulkan|opengl|d3d12|d3d11 (-1: escolhe o editor)
+  int graphicsPreset = -1;               // --preset 0..5: preset grafico aplicado a cena aberta (-1: o padrao do editor, Standard)
 };
 
 // Le as flags. A unica saida visivel e a mensagem de --bench-render com formato invalido.
@@ -77,6 +78,7 @@ inline Options parse(int argc, char** argv) {
   // --bench-scene: mede a cena aberta como esta (sem criar objetos de teste); headless, so le o projeto e nao grava nada.
   if (hasFlag(argc, argv, "--bench-scene")) o.benchScene = true;
   if (const char* v_ = argValue(argc, argv, "--project")) o.projectArg = v_;   // --project <pasta>: abre esse projeto direto
+  if (const char* v_ = argValue(argc, argv, "--preset")) o.graphicsPreset = std::atoi(v_);   // --preset N: teste visual com outro preset
   if (const char* v_ = argValue(argc, argv, "--api")) o.startApi = std::strcmp(v_, "vulkan") == 0 ? 1 : std::strcmp(v_, "opengl") == 0 ? 2 : std::strcmp(v_, "d3d12") == 0 ? 3 : std::strcmp(v_, "d3d11") == 0 ? 4 : 0;
   return o;
 }

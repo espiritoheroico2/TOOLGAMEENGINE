@@ -1576,6 +1576,14 @@ struct Editor {
   }
 
   // Pede a captura completa da sonda (6 faces, uma por quadro). O atlas antigo continua valendo ate cada face ser trocada.
+  // Liga ou desliga o espelho planar de um objeto com malha (docs/planos/54). Ligar cria o componente com os padroes.
+  void setPlanarMirror(tool::Entity e, bool on) {
+    if (!scene.world().has<MeshRenderer>(e)) return;
+    if (on) { if (!scene.world().has<PlanarMirrorComp>(e)) scene.world().add<PlanarMirrorComp>(e, PlanarMirrorComp{}); }
+    else if (scene.world().has<PlanarMirrorComp>(e)) scene.world().remove<PlanarMirrorComp>(e);
+    requestFrame();
+  }
+
   bool bakeLightProbe(tool::Entity e) {
     namespace probe = tool::render::probe;
     if (!scene.world().has<LightProbeComp>(e)) return false;
@@ -1866,7 +1874,9 @@ private:
     // --gpu-motion: cena persistente na GPU. Regrava (O(N), so quando algo ESTRUTURAL muda: criacao/destruicao, troca de malha/material,
     // Transform/Parent editados, selecao) e, nos quadros estaveis, so envia o tempo uniforme. As entidades que entram ficam marcadas
     // em gpuDriven_ e os lacos por objeto abaixo (oclusao e lista de desenho) as pulam, ou sao pulados por inteiro quando todas entraram.
-    if (gpuMotion && apiActive != 0 && gpu.persistentSupported()) {
+    // Espelho planar na cena: o reflexo so enxerga a lista de desenho da CPU, entao a cena persistente e o EM saem deste quadro.
+    const bool mirrorsInScene = std::as_const(scene.world()).count<PlanarMirrorComp>() > 0;
+    if (gpuMotion && apiActive != 0 && gpu.persistentSupported() && !mirrorsInScene) {
       const auto& cw = std::as_const(scene.world());
       const std::array<std::uint64_t, 9> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>(), playing ? 0ull : cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<MoverComp>(),
                                                 cw.epochOf<Inactive>(), (static_cast<std::uint64_t>(selected.index) << 32) | selected.generation,
@@ -1915,7 +1925,7 @@ private:
     emLive_ = false;
     updateRegionStreaming(cam.eye);
     if (apiActive != 0) {
-      if (!gpuMotion && !emFailed_ && emWantedByUser() && gpu.entityManagerSupported() && !(renderIsolated_ && scene.world().alive(isolatedRoot))) {
+      if (!gpuMotion && !mirrorsInScene && !emFailed_ && emWantedByUser() && gpu.entityManagerSupported() && !(renderIsolated_ && scene.world().alive(isolatedRoot))) {
         emSyncScene();
         emLive_ = true;
         tool::render::EmCullSettings ecs;
@@ -2103,7 +2113,7 @@ private:
         {
           ZoneTimer drawListTimer(prof, Zone::DrawList);
           auto drawEntity = [&](tool::Entity e, const MeshRenderer& mr) {
-            pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) { if (skipCulled(e, m, mr)) return; count(m, mat); gpu.draw(m, worldMat(e), mat); });
+            pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) { if (skipCulled(e, m, mr)) return; count(m, mat); if (const PlanarMirrorComp* pm = scene.world().get<PlanarMirrorComp>(e)) gpu.drawMirror(m, worldMat(e), mat, mirrorSettingsOf(*pm)); else gpu.draw(m, worldMat(e), mat); });
           };
           if (gpuMotionLive_) {
             // Cena persistente valendo: a CPU so percorre a lista dos que a GPU nao cobre (poucos), nao as N entidades.
