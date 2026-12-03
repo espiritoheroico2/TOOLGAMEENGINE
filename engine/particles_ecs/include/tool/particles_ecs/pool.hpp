@@ -31,6 +31,9 @@ struct ParticlePool {
   // Mata todas as linhas (a memoria continua alocada para reuso).
   void clear() { n_ = 0; }
 
+  // Define quantas linhas estao vivas (usado pelo backend GPU, que compacta na GPU e informa o resultado).
+  void setAlive(u32 n) { n_ = n < cap_ ? n : cap_; }
+
   // Memoria ocupada pelos vetores, em bytes.
   size_t memoryBytes() const;
 
@@ -40,6 +43,7 @@ struct ParticlePool {
   std::vector<f32> age, life;       // idade e vida total, em segundos
   std::vector<f32> size0;           // tamanho no nascimento (base para as curvas de vida)
   std::vector<f32> size;            // tamanho atual (o que o renderizador desenha)
+  std::vector<f32> stretch;         // comprimento do rastro (faiscas); 0 quando o modulo Stretch nao existe
   std::vector<u32> color;           // cor RGBA8 atual
 
 private:

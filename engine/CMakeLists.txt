@@ -36,12 +36,18 @@ add_library(tool_particles_ecs STATIC
   particles_ecs/src/mesh.cpp
   particles_ecs/src/emitter.cpp
   particles_ecs/src/cpu_backend.cpp
-  particles_ecs/src/world.cpp)
+  particles_ecs/src/world.cpp
+  particles_ecs/src/fields.cpp)
 target_include_directories(tool_particles_ecs PUBLIC particles_ecs/include)
 target_link_libraries(tool_particles_ecs PUBLIC tool_core PRIVATE tool_warnings)
 find_package(Threads REQUIRED)
 target_link_libraries(tool_particles_ecs PUBLIC Threads::Threads)
 add_library(tool::particles_ecs ALIAS tool_particles_ecs)
+# Backend GPU (compute pelo RHI): biblioteca separada; so usa os cabecalhos do RHI, o dispositivo vem do chamador.
+add_library(tool_particles_ecs_gpu STATIC particles_ecs/gpu/src/gpu_backend.cpp)
+target_include_directories(tool_particles_ecs_gpu PUBLIC particles_ecs/gpu/include)
+target_link_libraries(tool_particles_ecs_gpu PUBLIC tool::particles_ecs tool_rhi)
+add_library(tool::particles_ecs_gpu ALIAS tool_particles_ecs_gpu)
 tool_module(rhi DEPS tool_debug)
 
 # FidelityFX opcional (FSR 4 / frame generation): so entra se third_party/fidelityfx/include/ffx_api.hpp existir.

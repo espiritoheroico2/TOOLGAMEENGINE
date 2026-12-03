@@ -17,6 +17,7 @@ ParticlePool::ParticlePool(u32 capacity) : cap_(capacity), n_(0) {
   life.assign(cap_, 0.0f);
   size0.assign(cap_, 0.0f);
   size.assign(cap_, 0.0f);
+  stretch.assign(cap_, 0.0f);
   color.assign(cap_, 0u);
 }
 
@@ -44,9 +45,9 @@ u32 ParticlePool::compactDead() {
   return removed;
 }
 
-// Bytes por linha: 10 atributos f32 + 1 u32 = 44 bytes.
+// Bytes por linha: 11 atributos f32 + 1 u32 = 48 bytes.
 size_t ParticlePool::memoryBytes() const {
-  return static_cast<size_t>(cap_) * 11u * sizeof(u32);
+  return static_cast<size_t>(cap_) * 12u * sizeof(u32);
 }
 
 // Copia todos os atributos de uma linha para outra.
@@ -54,7 +55,7 @@ void ParticlePool::copyRow(u32 dst, u32 src) {
   px[dst] = px[src]; py[dst] = py[src]; pz[dst] = pz[src];
   vx[dst] = vx[src]; vy[dst] = vy[src]; vz[dst] = vz[src];
   age[dst] = age[src]; life[dst] = life[src];
-  size0[dst] = size0[src]; size[dst] = size[src];
+  size0[dst] = size0[src]; size[dst] = size[src]; stretch[dst] = stretch[src];
   color[dst] = color[src];
 }
 

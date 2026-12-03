@@ -135,6 +135,7 @@ void ParticleWorld::collectDraws(const std::function<void(const DrawBatch&)>& si
     b.py = e.pool.py.data();
     b.pz = e.pool.pz.data();
     b.size = e.pool.size.data();
+    b.stretch = e.pool.stretch.data();
     b.color = e.pool.color.data();
     sink(b);
   }

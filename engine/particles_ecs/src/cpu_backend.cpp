@@ -9,6 +9,7 @@
 #include <cmath>
 
 #include "tool/core/parallel.hpp"
+#include "tool/particles_ecs/fields.hpp"
 
 namespace tool::particles_ecs {
 
@@ -133,6 +134,7 @@ void CpuBackend::spawn(EmitterComponent& e, u32 count) {
   f32* life = p.life.data();
   f32* size0 = p.size0.data();
   f32* size = p.size.data();
+  f32* stretch = p.stretch.data();
   u32* color = p.color.data();
 
   tool::parallelFor(count, kGrain, [&](size_t b, size_t end) {
@@ -172,6 +174,7 @@ void CpuBackend::spawn(EmitterComponent& e, u32 count) {
       const f32 sz = s.sizeMin + sizeSpan * unitAt(h, 10);
       size0[row] = sz;
       size[row] = sz;
+      stretch[row] = 0.0f;   // linha reaproveitada: o rastro comeca zerado
       color[row] = s.color;
     }
   });
@@ -183,12 +186,24 @@ void CpuBackend::simulate(EmitterComponent& e, f32 dt) {
   const u32 n = p.alive();
   if (n == 0 || !(dt > 0.0f)) return;
 
-  std::atomic<u32> dead{0};
   const std::vector<ModuleDesc>& mods = e.desc.modules;
+
+  // Campos que mudam a velocidade (fluido e ruido) rodam antes da integracao; sao serias sobre a pool.
+  for (const ModuleDesc& m : mods) {
+    if (m.kind == ModuleKind::Fluid) fields::fluidStep(p, m, dt);
+    else if (m.kind == ModuleKind::Noise) fields::noiseStep(p, m, dt);
+  }
+
+  std::atomic<u32> dead{0};
   tool::parallelFor(n, kGrain, [&](size_t b, size_t end) {
     const u32 d = integrateRows(mods, p, b, end, dt);
     if (d > 0) dead.fetch_add(d, std::memory_order_relaxed);
   });
+
+  // Rastro das faiscas usa a velocidade ja integrada deste passo.
+  for (const ModuleDesc& m : mods) {
+    if (m.kind == ModuleKind::Stretch) fields::stretchStep(p, m.stretchFactor);
+  }
 
   // Sem nenhuma morta, a compactacao (que e serial) nao roda: o caso comum com vida longa custa so a integracao.
   if (dead.load(std::memory_order_relaxed) > 0) e.killed += p.compactDead();
