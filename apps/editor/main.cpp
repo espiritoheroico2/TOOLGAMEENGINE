@@ -2208,6 +2208,21 @@ void drawMeshSui(Editor& ed, SDL_Renderer* sdl) {
         v.bounds = editor::mesh_edit::selectionBounds(*mesh, vmask);
         v.selEdgesLen = editor::mesh_edit::selectedEdgesLength(*mesh, edges, ed.meshSel[1]);
         ed.meshMaterials.syncFaces(mesh->idx.size() / 3);
+        // P3a: gizmo no pivo da selecao (so com vertices selecionados). A area da imagem usa o ajuste Conter, como o overlay.
+        if (v.hasMesh && std::any_of(vmask.begin(), vmask.end(), [](std::uint8_t f) { return f != 0; })) {
+          namespace sv = editor::scene_view_model;
+          const tool::Mat4 wm = ed.worldMat(sel);
+          const tool::Vec3 piv = wm.transformPoint(editor::mesh_edit::computePivot(*mesh, vmask, static_cast<editor::mesh_edit::PivotMode>(ed.meshPivotMode)));
+          const float fit = std::min(body.w / v.texW, body.h / v.texH);
+          v.gizmoOk = true;
+          v.gizmoMode = ed.meshGizmoMode;
+          v.gizmoLocal = ed.gizmoLocal;
+          v.gizmo.origin = piv;
+          v.gizmo.len = sv::axisLength(piv, cam.eye);
+          v.gizmo.axes = ed.gizmoLocal ? sv::localAxes(wm) : sv::worldAxes();
+          v.cam = cam;
+          v.area = {body.x + (body.w - v.texW * fit) * 0.5f, body.y + (body.h - v.texH * fit) * 0.5f, v.texW * fit, v.texH * fit};
+        }
       }
     }
   }
@@ -2220,46 +2235,7 @@ void drawMeshSui(Editor& ed, SDL_Renderer* sdl) {
 // aponta o MeshRenderer para ele (o caminho ja e o do modelo importado). Ver editor::mesh_edit e meshHist.
 constexpr float kMeshExtrudeStep = 0.25f;   // unidades da malha (antes da escala do objeto)
 
-std::string meshEditRel(tool::Entity e, std::size_t n) {
-  return "Meshes/edit/e" + std::to_string(e.index) + "g" + std::to_string(e.generation) + "_" + std::to_string(n) + ".obj";
-}
-
-void setMeshModel(Editor& ed, tool::Entity e, const std::string& rel) {
-  auto* mr = ed.scene.world().get<ed_::MeshRenderer>(e);
-  if (!mr) return;
-  mr->shape = 3;   // modelo importado: a malha vem do arquivo do historico
-  mr->node = -1;
-  mr->setModelPath(rel);
-}
-
-// Garante o historico do objeto: a primeira operacao grava a malha atual (primitiva ou importada) como base.
-bool meshEditEnsureBase(Editor& ed, tool::Entity e) {
-  auto& h = ed.meshHist[e.index];
-  if (!h.files.empty()) return true;
-  auto* mr = ed.scene.world().get<ed_::MeshRenderer>(e);
-  if (!mr) return false;
-  if (mr->shape == 3 && mr->node >= 0) { ed.statusLine = "Mesh Editor: edit a whole model, not one part of it."; return false; }
-  const tool::Mesh* cur = ed.meshOf(*mr);
-  if (!cur || cur->pos.empty()) return false;
-  const std::string rel = meshEditRel(e, 0);
-  if (!ed_::writeTextFile(ed.project.resolve(rel), editor::mesh_edit::toObj(*cur))) { ed.statusLine = "Mesh Editor: could not write " + rel; return false; }
-  h.files.push_back(rel);
-  h.at = 0;
-  return true;
-}
-
-// Grava `next` como novo passo do historico (descarta o que estava para refazer) e mostra o novo modelo.
-bool meshEditCommit(Editor& ed, tool::Entity e, const tool::Mesh& next) {
-  auto& h = ed.meshHist[e.index];
-  h.files.resize(h.at + 1);
-  const std::string rel = meshEditRel(e, h.files.size());
-  if (!ed_::writeTextFile(ed.project.resolve(rel), editor::mesh_edit::toObj(next))) { ed.statusLine = "Mesh Editor: could not write " + rel; return false; }
-  h.files.push_back(rel);
-  h.at = h.files.size() - 1;
-  setMeshModel(ed, e, rel);
-  return true;
-}
-
+// (meshEditRel, setMeshModel, meshEditEnsureBase, meshEditCommit e meshStep foram para editor_state.hpp: P3a, para o selftest.)
 void meshExtrude(Editor& ed) {
   const tool::Entity e = ed.selected;
   auto* mr = ed.scene.world().alive(e) ? ed.scene.world().get<ed_::MeshRenderer>(e) : nullptr;
@@ -2273,18 +2249,6 @@ void meshExtrude(Editor& ed) {
     return;
   }
   if (meshEditCommit(ed, e, next)) ed.statusLine = "Mesh Editor: faces extruded.";
-}
-
-// Desfazer (dir < 0) ou refazer (dir > 0): troca o modelo entre os arquivos do historico.
-void meshStep(Editor& ed, int dir) {
-  const tool::Entity e = ed.selected;
-  auto it = ed.meshHist.find(e.index);
-  if (it == ed.meshHist.end() || !ed.scene.world().alive(e)) return;
-  auto& h = it->second;
-  if (h.files.empty()) return;
-  if (dir < 0) { if (h.at == 0) return; --h.at; }
-  else { if (h.at + 1 >= h.files.size()) return; ++h.at; }
-  setMeshModel(ed, e, h.files[h.at]);
 }
 
 void meshSave(Editor& ed) {
@@ -2305,10 +2269,38 @@ void meshMutate(Editor& ed, const char* okMsg, const char* failMsg, Fn&& fn) {
   if (meshEditCommit(ed, e, next) && okMsg) ed.statusLine = okMsg;
 }
 
+// P3a: caixa de selecao e arrasto do gizmo. O arrasto mexe numa previa em memoria e grava UM passo de historico ao soltar.
+void applyMeshGizmo(Editor& ed, const editor::mesh_editor_panel::Requests& r, int mode) {
+  namespace sv = editor::scene_view_model;
+  namespace me = editor::mesh_edit;
+  if (r.box) me::applyBoxOp(ed.meshSel[mode], r.boxIds, r.boxOp);   // caixa: ids resolvidos pelo painel
+  if (ed.meshDrag.active && ed.meshDragEntity != ed.selected) editor::meshGizmoEnd(ed, false);   // trocou de objeto: descarta
+  if (r.gizmoPhase == 1) {   // inicio: copia a malha e monta o arrasto com a selecao atual
+    const auto* mr = ed.scene.world().alive(ed.selected) ? ed.scene.world().get<ed_::MeshRenderer>(ed.selected) : nullptr;
+    const tool::Mesh* cur = mr ? ed.meshOf(*mr) : nullptr;
+    if (cur) {
+      auto vmask = me::selectedVertexMask(*cur, mode, ed.meshSel[mode], meshEdgesOf(ed, *cur));
+      editor::meshGizmoBegin(ed, ed.selected, std::move(vmask), static_cast<sv::Mode>(std::clamp(r.gizmoMode, 0, 2)),
+                             static_cast<sv::Handle>(r.gizmoHandle), r.gizmoStartMouse, r.gizmo, r.gizmoEye, r.gizmoLocal);
+    }
+  }
+  if (r.gizmoPhase >= 1 && ed.meshDrag.active) {   // quadro de arrasto: recalcula a previa (ima com Ctrl ou botao Snap)
+    sv::DragFrame f;
+    f.mouse = r.gizmoMouse;
+    f.snap = r.gizmoCtrl || ed.meshSnapOn;
+    f.snapStep = 0.25f;
+    f.proj = r.gizmoProj;
+    editor::meshGizmoUpdate(ed, f);
+  }
+  if (r.gizmoEnd == 3) { if (editor::meshGizmoEnd(ed, true)) ed.statusLine = "Mesh Editor: gizmo edit applied."; }
+  else if (r.gizmoEnd == 4) editor::meshGizmoEnd(ed, false);   // Esc/botao direito/janela fechada: sem passo de historico
+}
+
 void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r) {
   namespace mp = editor::mesh_editor_panel;
   namespace me = editor::mesh_edit;
   if (r.setMode >= 0 && r.setMode < mp::kModeCount) ed.meshMode = r.setMode;
+  applyMeshGizmo(ed, r, std::clamp(ed.meshMode, 0, 2));
   if (r.selectMatSlot >= 0 && static_cast<std::size_t>(r.selectMatSlot) < ed.meshMaterials.slots.size())
     ed.meshActiveMatSlot = r.selectMatSlot;
 
@@ -2448,6 +2440,9 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r)
         return me::deleteLooseGeometry(m) > 0;
       });
       break;
+    case mp::kActGizmoMove: ed.meshGizmoMode = 0; break;     // G/R/S e os botoes do trilho escolhem o modo do gizmo
+    case mp::kActGizmoRotate: ed.meshGizmoMode = 1; break;
+    case mp::kActGizmoScale: ed.meshGizmoMode = 2; break;
     case mp::kActToggleSnap: ed.meshSnapOn = !ed.meshSnapOn; break;
     case mp::kActCycleMirrorAxis: ed.meshMirrorAxis = ed.meshMirrorAxis >= 2 ? -1 : ed.meshMirrorAxis + 1; break;
     case mp::kActCyclePivot: ed.meshPivotMode = (ed.meshPivotMode + 1) % 3; break;

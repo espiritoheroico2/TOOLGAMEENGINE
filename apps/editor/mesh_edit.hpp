@@ -6,6 +6,7 @@
 //
 // Convencao: as faces sao triangulos (idx[3t..3t+2]) em sentido anti-horario visto de fora.
 
+#include "scene_view_model.hpp"   // P3a: gizmo da Scene reaproveitado no Mesh Editor (Projection, hitTest, dragEdit)
 #include "tool/render/mesh_simplify.hpp"
 #include "tool/render/soft_renderer.hpp"
 
@@ -360,6 +361,175 @@ inline bool scaleVertices(tool::Mesh& m, const std::vector<std::uint8_t>& vertMa
   if (!moved) return false;
   recomputeNormals(m);
   ++m.revision;
+  return true;
+}
+
+// --- P3a: caixa de selecao e arrasto de gizmo (puros: sem SDL, sem Editor) ---
+
+// Retangulo da caixa de selecao em pixels, normalizado (x0 <= x1 e y0 <= y1).
+struct BoxRect { float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f; };
+
+// Monta o retangulo a partir de dois cantos quaisquer (o arrasto pode ir em qualquer direcao).
+inline BoxRect makeBox(float ax, float ay, float bx, float by) {
+  return {std::min(ax, bx), std::min(ay, by), std::max(ax, bx), std::max(ay, by)};
+}
+
+// Ponto dentro do retangulo (bordas incluidas).
+inline bool boxContains(const BoxRect& b, float x, float y) { return x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1; }
+
+// Ids dentro da caixa. `px` e o ponto do elemento (vertice, centroide da face) ou a ponta A da aresta; `pxB` so existe no
+// modo aresta (mesmo tamanho de `px`) e a aresta so entra se as DUAS pontas estao dentro. `P` tem membros x e y.
+template <class P>
+inline std::vector<std::uint32_t> boxSelectIds(const std::vector<P>& px, const std::vector<P>& pxB,
+                                               const std::vector<std::uint32_t>& ids, const BoxRect& box) {
+  std::vector<std::uint32_t> hits;
+  const bool segments = pxB.size() == px.size();   // modo aresta: duas pontas por elemento
+  for (std::size_t i = 0; i < px.size() && i < ids.size(); ++i) {
+    if (!boxContains(box, px[i].x, px[i].y)) continue;                  // ponta A (ou o ponto) fora: ignora
+    if (segments && !boxContains(box, pxB[i].x, pxB[i].y)) continue;    // ponta B fora: a aresta nao entra
+    hits.push_back(ids[i]);
+  }
+  return hits;
+}
+
+// Aplica os ids da caixa na selecao: op 0 = substitui, 1 = soma (Shift), 2 = subtrai (Ctrl).
+inline void applyBoxOp(std::vector<std::uint8_t>& sel, const std::vector<std::uint32_t>& hits, int op) {
+  if (op == 0) std::fill(sel.begin(), sel.end(), std::uint8_t{0});   // substituir: limpa tudo antes
+  for (const std::uint32_t id : hits) {
+    if (id >= sel.size()) continue;                                   // id fora da lista: ignora
+    sel[id] = op == 2 ? std::uint8_t{0} : std::uint8_t{1};            // subtrai apaga, os demais marcam
+  }
+}
+
+// Gira os vertices da mascara em torno de um eixo qualquer (Rodrigues, mao direita) passando pelo pivo.
+inline bool rotateVerticesAxis(tool::Mesh& m, const std::vector<std::uint8_t>& mask, tool::Vec3 axis, float angleDeg,
+                               const tool::Vec3& pivot) {
+  const float len = vecLen(axis);
+  if (len < 1e-8f || std::fabs(angleDeg) < 1e-6f) return false;   // eixo nulo ou angulo zero: nada a fazer
+  const tool::Vec3 k = vecScale(axis, 1.f / len);
+  const float rad = angleDeg * 3.14159265358979323846f / 180.f, c = std::cos(rad), s = std::sin(rad);
+  bool moved = false;
+  for (std::size_t i = 0; i < m.pos.size() && i < mask.size(); ++i) {
+    if (!mask[i]) continue;
+    const tool::Vec3 p = vecSub(m.pos[i], pivot);
+    const tool::Vec3 kxp{k.y * p.z - k.z * p.y, k.z * p.x - k.x * p.z, k.x * p.y - k.y * p.x};   // k x p
+    const float kdp = vecDot(k, p);
+    // Formula de Rodrigues: p c + (k x p) s + k (k.p) (1 - c).
+    m.pos[i] = vecAdd(pivot, vecAdd(vecAdd(vecScale(p, c), vecScale(kxp, s)), vecScale(k, kdp * (1.f - c))));
+    moved = true;
+  }
+  if (!moved) return false;
+  recomputeNormals(m);
+  ++m.revision;
+  return true;
+}
+
+// Escala os vertices da mascara so ao longo de um eixo (fator 1 nao muda nada), em torno do pivo.
+inline bool scaleVerticesAlong(tool::Mesh& m, const std::vector<std::uint8_t>& mask, tool::Vec3 axis, float factor,
+                               const tool::Vec3& pivot) {
+  const float len = vecLen(axis);
+  if (len < 1e-8f) return false;   // eixo nulo
+  const tool::Vec3 k = vecScale(axis, 1.f / len);
+  bool moved = false;
+  for (std::size_t i = 0; i < m.pos.size() && i < mask.size(); ++i) {
+    if (!mask[i]) continue;
+    const tool::Vec3 p = vecSub(m.pos[i], pivot);
+    m.pos[i] = vecAdd(m.pos[i], vecScale(k, vecDot(k, p) * (factor - 1.f)));   // so a parte do eixo muda
+    moved = true;
+  }
+  if (!moved) return false;
+  recomputeNormals(m);
+  ++m.revision;
+  return true;
+}
+
+// Sessao de arrasto do gizmo: guarda a malha original e a malha de previa (so em memoria). Nada grava historico aqui.
+struct GizmoDrag {
+  bool active = false;                // ha um arrasto em andamento
+  bool changed = false;               // a previa ja difere da original (so entao o fim grava um passo)
+  tool::Mesh base;                    // malha no inicio do arrasto (nao muda)
+  tool::Mesh preview;                 // malha com o arrasto aplicado (o host mostra esta)
+  std::vector<std::uint8_t> mask;     // vertices movidos
+  tool::Vec3 pivotLocal{};            // pivo no espaco da malha
+  tool::Mat4 world{}, worldInv{};     // matriz do objeto e a inversa (mundo <-> malha)
+  scene_view_model::DragStart start{};
+  int mirrorAxis = -1;                // espelho so vale ao mover
+};
+
+// Revisao unica para a previa: o cache da GPU/sombras compara (endereco, revisao); sem isso um arrasto novo repetiria valores.
+inline std::uint32_t nextPreviewRevision() {
+  static std::uint32_t seq = 0x40000000u;   // faixa alta: nao colide com revisoes normais de malha
+  return ++seq;
+}
+
+// Comeca o arrasto. `mask` = vertices da selecao; false se a mascara esta vazia (nada para mover).
+inline bool gizmoBegin(GizmoDrag& d, const tool::Mesh& cur, std::vector<std::uint8_t> mask, tool::Vec3 pivotLocal,
+                       const tool::Mat4& world, const tool::Mat4& worldInv, scene_view_model::Mode mode,
+                       scene_view_model::Handle handle, scene_view_model::Pixel mouse0, const scene_view_model::Gizmo& g,
+                       tool::Vec3 eye, bool localAxes, int mirrorAxis) {
+  d = GizmoDrag{};
+  if (std::none_of(mask.begin(), mask.end(), [](std::uint8_t f) { return f != 0; })) return false;   // sem selecao
+  d.base = cur;
+  d.preview = cur;
+  d.mask = std::move(mask);
+  d.pivotLocal = pivotLocal;
+  d.world = world;
+  d.worldInv = worldInv;
+  d.mirrorAxis = mirrorAxis;
+  const tool::Vec3 pw = world.transformPoint(pivotLocal);   // pivo no mundo: onde o gizmo aparece
+  scene_view_model::DragStart& s = d.start;
+  s.mode = mode;
+  s.handle = handle;
+  s.pos = {pw.x, pw.y, pw.z};      // o "objeto" do dragEdit e o pivo
+  s.rot = {0.f, 0.f, 0.f};         // girar: o resultado e o angulo do arrasto
+  s.scale = {1.f, 1.f, 1.f};       // escalar: o resultado e o fator do arrasto
+  s.mouse0 = mouse0;
+  s.startWorld = pw;
+  s.angle0 = std::atan2(mouse0.y - g.center.y, mouse0.x - g.center.x);
+  s.gizmo = g;
+  s.gizmo.origin = pw;
+  s.eye = eye;
+  s.hasParent = false;
+  s.worldAxes = !localAxes;
+  d.active = true;
+  return true;
+}
+
+// Direcao do mundo convertida para o espaco da malha (sem translacao), normalizada.
+inline tool::Vec3 worldDirToMesh(const GizmoDrag& d, tool::Vec3 dir) {
+  const tool::Vec4 l = d.worldInv.mul({dir.x, dir.y, dir.z, 0.f});
+  return tool::normalize({l.x, l.y, l.z});
+}
+
+// Um quadro do arrasto: sempre recalcula a previa a partir da malha original (sem erro acumulado). true se mudou.
+inline bool gizmoUpdate(GizmoDrag& d, const scene_view_model::DragFrame& f) {
+  if (!d.active) return false;
+  const scene_view_model::DragResult r = scene_view_model::dragEdit(d.start, f);
+  if (!r.changed) return false;
+  d.preview.pos = d.base.pos;          // volta ao inicio do arrasto
+  d.preview.normal = d.base.normal;
+  const int a = static_cast<int>(d.start.handle);
+  bool ok = false;
+  if (d.start.mode == scene_view_model::Mode::Move) {
+    // r.pos - start.pos = deslocamento no mundo (vale com eixo do mundo e local); vira deslocamento na malha.
+    const tool::Vec3 dw{r.pos[0] - d.start.pos[0], r.pos[1] - d.start.pos[1], r.pos[2] - d.start.pos[2]};
+    const tool::Vec4 dl = d.worldInv.mul({dw.x, dw.y, dw.z, 0.f});
+    // Ima ja foi aplicado pelo dragEdit (f.snap): aqui o passo de ima e 0 para nao arredondar duas vezes.
+    ok = translateVertices(d.preview, d.mask, {dl.x, dl.y, dl.z}, 0.f, d.mirrorAxis);
+  } else if (d.start.mode == scene_view_model::Mode::Rotate && a >= 0 && a < 3) {
+    // O anel de girar fica no mundo: o eixo do mundo vira eixo da malha.
+    ok = rotateVerticesAxis(d.preview, d.mask, worldDirToMesh(d, scene_view_model::axisOf(a)), r.rot[static_cast<std::size_t>(a)], d.pivotLocal);
+  } else if (d.start.mode == scene_view_model::Mode::Scale) {
+    if (d.start.handle == scene_view_model::Handle::Center) {
+      ok = scaleVertices(d.preview, d.mask, {r.scale[0], r.scale[0], r.scale[0]}, d.pivotLocal);   // uniforme
+    } else if (a >= 0 && a < 3) {
+      const tool::Vec3 axisW = d.start.gizmo.axes[static_cast<std::size_t>(a)];   // eixo do gizmo (mundo ou local)
+      ok = scaleVerticesAlong(d.preview, d.mask, worldDirToMesh(d, axisW), r.scale[static_cast<std::size_t>(a)], d.pivotLocal);
+    }
+  }
+  if (!ok) { d.preview.pos = d.base.pos; d.preview.normal = d.base.normal; return false; }
+  d.preview.revision = nextPreviewRevision();   // cache da GPU enxerga a geometria nova
+  d.changed = true;
   return true;
 }
 

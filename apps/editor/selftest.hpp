@@ -4,6 +4,7 @@
 #pragma once
 #include "dev_flags.hpp"
 #include "mesh_edit.hpp"
+#include "selftest_p3a.hpp"   // P3a: autoteste da caixa de selecao e do gizmo do Mesh Editor
 #include "assets_panel.hpp"
 #include "color_popup.hpp"
 #include "drag_number.hpp"
@@ -28,6 +29,7 @@
 #include "narrative_model.hpp"
 #include "export.hpp"
 #include "spriteui_diagnostics.hpp"
+#include "selftest_p1.hpp"   // P1 (plano 56): efeitos de camera no PostFx
 #include <algorithm>
 
 namespace editor {
@@ -2205,6 +2207,9 @@ inline int runSelfTest(const std::string& samplesDir) {
     check(totalFlows == 30 && okFlows == 30 && ms < 250.0,
           "protocolo 3: Narrative Code transpiles all 30 real-world JSON flows into valid 6-phase C++20 (<250ms)");
   }
+
+  runP3aChecks(ed, check);   // P3a: caixa de selecao e gizmo do Mesh Editor (selftest_p3a.hpp)
+  runP1Checks(ed, check);   // P1: aberracao cromatica, granulado, filtro de cor, P&B e mira (CPU e GPU)
 
   fs::remove_all(tmp, ec);
   tool::Logger::get().setSink(nullptr);

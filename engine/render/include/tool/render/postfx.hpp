@@ -43,10 +43,76 @@ struct PostFx {
   float vignetteSize = 0.75f;// raio (0..1.5) onde a vinheta comeca
   float sharpen = 0.f;       // 0..1: nitidez
   bool additive = true;      // so para o LOCAL: true = soma ao global; false = substitui
+  // ---- Efeitos de camera (plano 56, P1). Todos desligados por padrao: com os padroes abaixo a imagem sai igual a antes.
+  float chromatic = 0.f;         // aberracao cromatica: forca 0..1 (0 = desligada)
+  float chromaticOffset = 4.f;   // aberracao cromatica: deslocamento maximo em pixels na borda da imagem (0..32); real = forca * deslocamento
+  float grain = 0.f;             // granulado de filme: quantidade 0..1 (0 = desligado)
+  int grainSize = 1;             // granulado: tamanho do grao em pixels (1..8)
+  int grainSeed = 0;             // granulado: semente fixa (0..65535); mudar por quadro anima o grao (CPU e GPU usam o mesmo hash)
+  float filterColor[3] = {1.f, 1.f, 1.f};  // filtro de cor: cor RGB multiplicada na imagem (0..1 por canal)
+  float filterStrength = 0.f;    // filtro de cor: forca 0..1 (0 = desligado)
+  float bw = 0.f;                // preto e branco: quanto misturar o cinza (0 = cor original, 1 = totalmente P&B)
+  int crossStyle = 0;            // mira: 0 = desligada, 1 = cruz, 2 = ponto, 3 = circulo, 4 = cruz com ponto
+  float crossSize = 8.f;         // mira: comprimento do braco (cruz) ou raio do anel (circulo), em pixels (0..256)
+  float crossThickness = 2.f;    // mira: espessura em pixels (1..32); no ponto e o diametro
+  float crossGap = 3.f;          // mira: vao entre o centro e o inicio dos bracos da cruz, em pixels (0..256)
+  float crossColor[3] = {1.f, 1.f, 1.f};  // mira: cor RGB (0..1 por canal, no espaco da imagem final)
+  float crossAlpha = 1.f;        // mira: opacidade 0..1
+  // true se algum dos efeitos novos esta ligado (usa os valores brutos; NaN conta como desligado)
+  bool newFxActive() const {
+    return (chromatic > 1e-3f && chromaticOffset > 1e-3f) || grain > 1e-3f || filterStrength > 1e-3f || bw > 1e-3f || (crossStyle > 0 && crossAlpha > 1e-3f);
+  }
   bool active() const {
-    return enabled && (std::abs(exposure) > 1e-3f || std::abs(contrast - 1.f) > 1e-3f || std::abs(saturation - 1.f) > 1e-3f || tintStrength > 1e-3f || vignette > 1e-3f || sharpen > 1e-3f);
+    return enabled && (std::abs(exposure) > 1e-3f || std::abs(contrast - 1.f) > 1e-3f || std::abs(saturation - 1.f) > 1e-3f || tintStrength > 1e-3f || vignette > 1e-3f || sharpen > 1e-3f || newFxActive());
+  }
+  // Copia com os campos NOVOS limitados a faixas seguras (NaN vira o valor desligado). Os campos antigos ficam como estao.
+  PostFx clamped() const {
+    PostFx r = *this;                                                    // parte da copia exata
+    auto cf = [](float v, float lo, float hi) { return !(v >= lo) ? lo : (v > hi ? hi : v); };   // limita; NaN cai no minimo
+    auto ci = [](int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); };             // limita inteiro
+    r.chromatic = cf(chromatic, 0.f, 1.f);                               // forca da aberracao: 0..1
+    r.chromaticOffset = cf(chromaticOffset, 0.f, 32.f);                  // deslocamento maximo: 0..32 px
+    r.grain = cf(grain, 0.f, 1.f);                                       // granulado: 0..1
+    r.grainSize = ci(grainSize, 1, 8);                                   // tamanho do grao: 1..8 px
+    r.grainSeed = ci(grainSeed, 0, 65535);                               // semente: cabe exata num float
+    for (int i = 0; i < 3; ++i) { r.filterColor[i] = cf(filterColor[i], 0.f, 1.f); r.crossColor[i] = cf(crossColor[i], 0.f, 1.f); }  // cores 0..1
+    r.filterStrength = cf(filterStrength, 0.f, 1.f);                     // forca do filtro: 0..1
+    r.bw = cf(bw, 0.f, 1.f);                                             // mistura P&B: 0..1
+    r.crossStyle = ci(crossStyle, 0, 4);                                 // estilo da mira: 0..4
+    r.crossSize = cf(crossSize, 0.f, 256.f);                             // tamanho da mira: 0..256 px
+    r.crossThickness = cf(crossThickness, 1.f, 32.f);                    // espessura da mira: 1..32 px
+    r.crossGap = cf(crossGap, 0.f, 256.f);                               // vao da mira: 0..256 px
+    r.crossAlpha = cf(crossAlpha, 0.f, 1.f);                             // opacidade da mira: 0..1
+    return r;                                                            // devolve a copia segura
   }
 };
+
+// Hash PCG de 32 bits (inteiro puro, igual ao do postfx.hlsl): mesma entrada = mesmo numero na CPU e na GPU.
+inline unsigned postFxPcg(unsigned v) {
+  const unsigned state = v * 747796405u + 2891336453u;                                       // passo do gerador congruencial
+  const unsigned word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;            // embaralha os bits
+  return (word >> 22u) ^ word;                                                               // saida final do PCG
+}
+// Hash do granulado para a celula (cx, cy) e a semente: tres PCG encadeados.
+inline unsigned postFxGrainHash(unsigned cx, unsigned cy, unsigned seed) { return postFxPcg(cx + postFxPcg(cy + postFxPcg(seed))); }
+// Ruido do granulado em [-0.5, 0.5): usa os 24 bits altos do hash (exatos em float).
+inline float postFxGrainNoise(unsigned cx, unsigned cy, unsigned seed) { return static_cast<float>(postFxGrainHash(cx, cy, seed) >> 8) * (1.f / 16777216.f) - 0.5f; }
+// Amplitude maxima do granulado (fracao de 0..1) quando grain = 1: o ruido vai de -0.2 a +0.2.
+inline constexpr float kPostFxGrainAmp = 0.4f;
+
+// A mira cobre o ponto (dx, dy) (em pixels, relativo ao centro da imagem)? Mesma conta do postfx.hlsl. Bordas duras, sem suavizacao.
+inline bool postFxReticleHit(int style, float dx, float dy, float size, float thick, float gap) {
+  const float half = thick * 0.5f, ax = std::abs(dx), ay = std::abs(dy), d2 = dx * dx + dy * dy;   // meia espessura, |dx|, |dy| e distancia ao quadrado
+  const bool cross = (ay <= half && ax >= gap && ax <= gap + size) || (ax <= half && ay >= gap && ay <= gap + size);   // dois bracos (horizontal e vertical)
+  const bool dot = d2 <= half * half;                                                              // disco central de diametro = espessura
+  const float rin = std::max(0.f, size - half), rout = size + half;                                // raios interno e externo do anel
+  const bool ring = d2 >= rin * rin && d2 <= rout * rout;                                          // anel (circulo) de raio = tamanho
+  if (style == 1) return cross;                                                                    // 1 = cruz
+  if (style == 2) return dot;                                                                      // 2 = ponto
+  if (style == 3) return ring;                                                                     // 3 = circulo
+  if (style == 4) return cross || dot;                                                             // 4 = cruz com ponto
+  return false;                                                                                    // 0 ou invalido = sem mira
+}
 
 // Resultado final para uma camera: global + local (ver cabecalho).
 inline PostFx combinePostFx(const PostFx& global, const PostFx& local) {
@@ -61,12 +127,27 @@ inline PostFx combinePostFx(const PostFx& global, const PostFx& local) {
   }
   r.vignette = std::max(global.vignette, local.vignette); r.vignetteSize = std::min(global.vignetteSize, local.vignetteSize);
   r.sharpen = std::min(1.f, global.sharpen + local.sharpen);
+  // efeitos de camera: aberracao, granulado e P&B ficam com o maior; filtro e mira: o local vence se estiver ligado
+  r.chromatic = std::max(global.chromatic, local.chromatic);                       // aberracao: forca maior
+  r.chromaticOffset = std::max(global.chromaticOffset, local.chromaticOffset);     // aberracao: deslocamento maior
+  if (local.grain > global.grain) { r.grain = local.grain; r.grainSize = local.grainSize; r.grainSeed = local.grainSeed; }   // granulado: vence o mais forte (com seu tamanho e semente)
+  r.bw = std::max(global.bw, local.bw);                                            // P&B: mistura maior
+  if (local.filterStrength > 0.f) {                                                // filtro: o local ligado substitui o global
+    r.filterStrength = local.filterStrength;                                       // forca do filtro local
+    for (int i = 0; i < 3; ++i) r.filterColor[i] = local.filterColor[i];           // cor do filtro local
+  }
+  if (local.crossStyle > 0) {                                                      // mira: a local ligada substitui a global
+    r.crossStyle = local.crossStyle; r.crossSize = local.crossSize; r.crossThickness = local.crossThickness;   // forma da mira local
+    r.crossGap = local.crossGap; r.crossAlpha = local.crossAlpha;                                              // vao e opacidade da mira local
+    for (int i = 0; i < 3; ++i) r.crossColor[i] = local.crossColor[i];             // cor da mira local
+  }
   return r;
 }
 
 // Tudo em inteiros (ponto fixo) e numa unica passada: LUT (exposicao+contraste) -> matriz 3x3 (saturacao*tint) -> vinheta por tabela.
 // As faixas de linhas rodam no pool de threads persistente (tool::parallelFor). A nitidez usa so 3 linhas de buffer por faixa (sem copiar a imagem).
-inline void applyPostFx(u8* rgba, int w, int h, const PostFx& fx) {
+inline void applyPostFx(u8* rgba, int w, int h, const PostFx& fxIn) {
+  const PostFx fx = fxIn.clamped();   // campos novos limitados a faixas seguras (NaN vira desligado)
   if (!rgba || w < 2 || h < 2 || !fx.active()) return;
   u8 lut[256];
   const float gain = std::exp2(fx.exposure);
@@ -75,16 +156,33 @@ inline void applyPostFx(u8* rgba, int w, int h, const PostFx& fx) {
     v = (v - 0.5f) * fx.contrast + 0.5f;
     lut[i] = static_cast<u8>(std::clamp(v, 0.f, 1.f) * 255.f + 0.5f);
   }
-  const bool doSat = std::abs(fx.saturation - 1.f) > 1e-3f, doTint = fx.tintStrength > 1e-3f, doVig = fx.vignette > 1e-3f, doMat = doSat || doTint;
-  // matriz de cor Q12: out_c = tint_c * ((1-s)*luma + s*c)
+  const bool doSat = std::abs(fx.saturation - 1.f) > 1e-3f, doTint = fx.tintStrength > 1e-3f, doVig = fx.vignette > 1e-3f;
+  const bool doFilter = fx.filterStrength > 1e-3f, doBw = fx.bw > 1e-3f;                                 // filtro de cor e preto e branco ligados?
+  const bool doChroma = fx.chromatic > 1e-3f && fx.chromaticOffset > 1e-3f;                              // aberracao cromatica ligada?
+  const bool doGrain = fx.grain > 1e-3f, doCross = fx.crossStyle > 0 && fx.crossAlpha > 1e-3f;           // granulado e mira ligados?
+  const bool doMat = doSat || doTint || doFilter || doBw;                                                // tudo que e linear nos canais entra na mesma matriz
+  // matriz de cor Q12: out_c = tint_c * ((1-s)*luma + s*c); depois filtro (multiplica por canal) e P&B (mistura com o cinza)
   int M[3][3] = {};
   if (doMat) {
     const float wl[3] = {0.299f, 0.587f, 0.114f}, s = fx.saturation, k = fx.tintStrength;
+    float A[3][3], fm[3], B[3][3];                                                                       // A = saturacao*tint, fm = filtro, B = P&B
     for (int c = 0; c < 3; ++c) {
       const float tc = doTint ? (1.f - k + fx.tint[c] * k) : 1.f;
-      for (int j = 0; j < 3; ++j) M[c][j] = static_cast<int>(std::lround(tc * ((1.f - s) * wl[j] + (j == c ? s : 0.f)) * 4096.f));
+      for (int j = 0; j < 3; ++j) A[c][j] = tc * ((1.f - s) * wl[j] + (j == c ? s : 0.f));
+      fm[c] = doFilter ? (1.f - fx.filterStrength + fx.filterColor[c] * fx.filterStrength) : 1.f;      // fator do filtro de cor no canal c
+      for (int j = 0; j < 3; ++j) B[c][j] = (j == c ? 1.f - fx.bw : 0.f) + fx.bw * wl[j];              // lerp(cor, luma, bw) como matriz
     }
+    for (int c = 0; c < 3; ++c)
+      for (int j = 0; j < 3; ++j) {
+        float acc = 0.f;                                                                                 // M = B * diag(fm) * A
+        for (int m = 0; m < 3; ++m) acc += B[c][m] * fm[m] * A[m][j];                                    // soma do produto de matrizes
+        M[c][j] = static_cast<int>(std::lround(acc * 4096.f));                                           // converte para ponto fixo Q12
+      }
   }
+  // aberracao cromatica: precisa ler a imagem ORIGINAL em outros pixels, entao guarda uma copia (so quando ligada)
+  std::vector<u8> chromaSrc;
+  if (doChroma) chromaSrc.assign(rgba, rgba + static_cast<size_t>(w) * static_cast<size_t>(h) * 4);   // copia da imagem de entrada
+  const float chromaShift = fx.chromatic * fx.chromaticOffset;                                         // deslocamento maximo em pixels (na borda)
   // vinheta: fator Q12 por r^2 quantizado (1024 passos entre a borda interna e a externa); r^2 = dx2[x] + dy2 em Q16
   std::vector<int> dx2(static_cast<size_t>(w)); int vlut[1025];
   const float v0 = fx.vignetteSize * fx.vignetteSize, v1 = v0 + 1.2f;
@@ -101,6 +199,14 @@ inline void applyPostFx(u8* rgba, int w, int h, const PostFx& fx) {
       u8* p = rgba + y * static_cast<size_t>(w) * 4;
       for (int x = 0; x < w; ++x, p += 4) {
         int r = lut[p[0]], g = lut[p[1]], b = lut[p[2]];
+        if (doChroma) {
+          const float nx = (static_cast<float>(x) + 0.5f) / static_cast<float>(w) * 2.f - 1.f;          // posicao normalizada -1..1 (x)
+          const int ox = static_cast<int>(std::floor(nx * chromaShift + 0.5f)), oy = static_cast<int>(std::floor(ny * chromaShift + 0.5f));   // deslocamento em pixels, para fora do centro
+          const int xr = std::clamp(x + ox, 0, w - 1), yr = std::clamp(static_cast<int>(y) + oy, 0, h - 1);   // pixel de onde o vermelho vem
+          const int xb = std::clamp(x - ox, 0, w - 1), yb = std::clamp(static_cast<int>(y) - oy, 0, h - 1);   // pixel de onde o azul vem (lado oposto)
+          r = lut[chromaSrc[(static_cast<size_t>(yr) * static_cast<size_t>(w) + static_cast<size_t>(xr)) * 4 + 0]];   // vermelho deslocado para fora
+          b = lut[chromaSrc[(static_cast<size_t>(yb) * static_cast<size_t>(w) + static_cast<size_t>(xb)) * 4 + 2]];   // azul deslocado para dentro
+        }
         if (doMat) {
           const int nr = (M[0][0] * r + M[0][1] * g + M[0][2] * b) >> 12, ng = (M[1][0] * r + M[1][1] * g + M[1][2] * b) >> 12, nb = (M[2][0] * r + M[2][1] * g + M[2][2] * b) >> 12;
           r = nr; g = ng; b = nb;
@@ -147,6 +253,37 @@ inline void applyPostFx(u8* rgba, int w, int h, const PostFx& fx) {
         }
       }
     });
+  }
+  // granulado: ruido monocromatico por celula (pixel / tamanho do grao), depois da nitidez; mesmo hash e mesma conta do postfx.hlsl
+  if (doGrain) {
+    const unsigned gs = static_cast<unsigned>(fx.grainSize), seed = static_cast<unsigned>(fx.grainSeed);   // tamanho da celula e semente
+    const float amp = fx.grain * kPostFxGrainAmp * 255.f;                                                  // amplitude em unidades de byte
+    parallelFor(static_cast<size_t>(h), grain, [&](size_t y0, size_t y1) {
+      for (size_t y = y0; y < y1; ++y) {
+        u8* p = rgba + y * static_cast<size_t>(w) * 4;                                                     // inicio da linha
+        for (int x = 0; x < w; ++x, p += 4) {
+          const float d = postFxGrainNoise(static_cast<unsigned>(x) / gs, static_cast<unsigned>(y) / gs, seed) * amp;   // variacao deste pixel (bytes)
+          for (int c = 0; c < 3; ++c) p[c] = static_cast<u8>(std::clamp(static_cast<int>(std::lround(static_cast<float>(p[c]) + d)), 0, 255));   // soma e limita
+        }
+      }
+    });
+  }
+  // mira (reticulo): por ultimo, nada a borra. So varre o quadrado que contem a mira (pequeno), sem paralelismo.
+  if (doCross) {
+    const float cx = static_cast<float>(w) * 0.5f, cy = static_cast<float>(h) * 0.5f;                      // centro da imagem em pixels
+    const float reach = fx.crossGap + fx.crossSize + fx.crossThickness + 1.f;                              // alcance maximo da mira a partir do centro
+    const int xa = std::max(0, static_cast<int>(std::floor(cx - reach))), xb = std::min(w - 1, static_cast<int>(std::ceil(cx + reach)));   // faixa de colunas
+    const int ya = std::max(0, static_cast<int>(std::floor(cy - reach))), yb = std::min(h - 1, static_cast<int>(std::ceil(cy + reach)));   // faixa de linhas
+    const int al = static_cast<int>(std::lround(fx.crossAlpha * 256.f));                                   // opacidade em Q8
+    int col[3];                                                                                            // cor da mira em bytes
+    for (int c = 0; c < 3; ++c) col[c] = static_cast<int>(std::lround(fx.crossColor[c] * 255.f));          // converte 0..1 para 0..255
+    for (int y = ya; y <= yb; ++y) {
+      u8* p = rgba + (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(xa)) * 4;      // primeiro pixel da faixa
+      for (int x = xa; x <= xb; ++x, p += 4) {
+        if (!postFxReticleHit(fx.crossStyle, static_cast<float>(x) + 0.5f - cx, static_cast<float>(y) + 0.5f - cy, fx.crossSize, fx.crossThickness, fx.crossGap)) continue;   // fora da mira
+        for (int c = 0; c < 3; ++c) p[c] = static_cast<u8>(std::clamp(p[c] + (((col[c] - p[c]) * al) >> 8), 0, 255));   // mistura a cor da mira pela opacidade
+      }
+    }
   }
 }
 

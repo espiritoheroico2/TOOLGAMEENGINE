@@ -120,6 +120,12 @@ inline constexpr int kActMatAddSlot = 51;
 inline constexpr int kActMatAssign = 52;
 inline constexpr int kActMatSelect = 53;
 inline constexpr int kActApplyTransform = 54;
+// P3a: o trilho esquerdo escolhe o modo do gizmo (G/R/S); os passos fixos continuam na aba Props (kActMovePos etc.).
+inline constexpr int kActGizmoMove = 55;
+inline constexpr int kActGizmoRotate = 56;
+inline constexpr int kActGizmoScale = 57;
+// Distancia (pixels) acima da qual o arrasto no vazio vira caixa de selecao (abaixo disso e um clique).
+inline constexpr float kDragThreshold = 4.f;
 
 // Registro unico de ferramentas do Mesh Editor (plano 53, secao 4 item 2).
 inline const std::vector<tool_shell::ToolSpec>& toolRegistry() {
@@ -140,9 +146,9 @@ inline const std::vector<tool_shell::ToolSpec>& toolRegistry() {
     // Esquerda: Manipulacao (Selecao, Transformacao, Topologia, Limpeza)
     {kActSelectAll,       Z::Left, "Sel",   "Select All",   I(tool_icons::Icon::SelectAll), "A",      K::Manipulation, true},
     {kActSelectInvert,    Z::Left, "Sel",   "Invert",       I(tool_icons::Icon::Invert),    "Ctrl+I", K::Manipulation, true},
-    {kActMovePos,         Z::Left, "Xform", "Move +",       I(tool_icons::Icon::Move),      "G",      K::Manipulation, true},
-    {kActRotatePos,       Z::Left, "Xform", "Rotate 15",    I(tool_icons::Icon::Rotate),    "R",      K::Manipulation, true},
-    {kActScaleUp,         Z::Left, "Xform", "Scale +",      I(tool_icons::Icon::Scale),     "S",      K::Manipulation, true},
+    {kActGizmoMove,       Z::Left, "Xform", "Move",         I(tool_icons::Icon::Move),      "G",      K::Manipulation, true},
+    {kActGizmoRotate,     Z::Left, "Xform", "Rotate",       I(tool_icons::Icon::Rotate),    "R",      K::Manipulation, true},
+    {kActGizmoScale,      Z::Left, "Xform", "Scale",        I(tool_icons::Icon::Scale),     "S",      K::Manipulation, true},
     {kActExtrude,         Z::Left, "Topo",  "Extrude",      I(tool_icons::Icon::Extrude),   "E",      K::Manipulation, true},
     {kActInset,           Z::Left, "Topo",  "Inset",        I(tool_icons::Icon::Crop),      "I",      K::Manipulation, true},
     {kActBevel,           Z::Left, "Topo",  "Bevel",        I(tool_icons::Icon::Cut),       "Ctrl+B", K::Manipulation, true},
@@ -185,6 +191,13 @@ struct Values {
   const std::vector<mesh_edit::Modifier>* modifiers = nullptr;
   const mesh_edit::MaterialTable* materials = nullptr;
   int activeMatSlot = 0;
+  // P3a: gizmo da selecao. `gizmo` traz origem (pivo no mundo), comprimento e eixos; `cam` e `area` projetam na janela.
+  bool gizmoOk = false;                  // ha selecao e o pivo esta na frente da camera
+  int gizmoMode = 0;                     // 0 = mover, 1 = girar, 2 = escalar
+  bool gizmoLocal = false;               // eixos do objeto (Local) em vez do mundo
+  vm::Gizmo gizmo{};
+  tool::Camera cam{};
+  vm::Area area{};                       // retangulo da imagem da malha na janela (mesma conta do overlay)
 };
 
 // Pedidos que o painel devolve ao host.
@@ -198,7 +211,29 @@ struct Requests {
   bool selectAdd = false;
   int action = -1;
   int selectMatSlot = -1;
+  // P3a: caixa de selecao resolvida (ids dos elementos dentro do retangulo) e a operacao: 0 substitui, 1 soma, 2 subtrai.
+  bool box = false;
+  std::vector<std::uint32_t> boxIds;
+  int boxOp = 0;
+  // P3a: arrasto do gizmo. gizmoPhase: 0 nada, 1 inicio, 2 atualiza. gizmoEnd: 0 nada, 3 soltou (grava), 4 cancelou.
+  // O inicio ja traz o mouse atual: o host comeca e atualiza no mesmo quadro.
+  int gizmoPhase = 0;
+  int gizmoEnd = 0;
+  int gizmoHandle = -1;                  // alca (vm::Handle) sob o mouse no inicio
+  vm::Pixel gizmoStartMouse{}, gizmoMouse{};
+  vm::Gizmo gizmo{};                     // gizmo (com centro na tela) no inicio do arrasto
+  vm::Projection gizmoProj{};            // projecao congelada no inicio do arrasto
+  tool::Vec3 gizmoEye{};
+  bool gizmoCtrl = false;                // Ctrl segurado: liga o ima
+  int gizmoMode = 0;
+  bool gizmoLocal = false;
 };
+
+// Arrasto acima do limiar vira caixa de selecao; ate o limiar (inclusive) e clique de selecao (sem caixa e sem historico).
+inline bool isBoxDrag(float dx, float dy) { return dx * dx + dy * dy > kDragThreshold * kDragThreshold; }
+
+// Operacao da caixa pelos modificadores: Ctrl subtrai (2), Shift soma (1), nenhum substitui (0).
+inline int boxOpFor(bool ctrl, bool shift) { return ctrl ? 2 : (shift ? 1 : 0); }
 
 // Arestas unicas (a < b) de uma lista de triangulos: uma aresta compartilhada por dois triangulos aparece uma vez.
 inline std::vector<std::pair<std::uint32_t, std::uint32_t>> uniqueEdges(const std::vector<std::uint32_t>& idx) {
@@ -255,6 +290,10 @@ public:
   bool handleEvent(const SDL_Event& e) {
     switch (e.type) {
       case SDL_EVENT_KEY_DOWN:
+        if (visible_ && gest_ != Gest::None && e.key.key == SDLK_ESCAPE) {   // Esc cancela o arrasto do gizmo ou a caixa
+          cancelGesture();
+          return true;
+        }
         if (visible_ && rect_.contains(mouse_.x, mouse_.y)) {
           // Teclas 1, 2, 3 trocam modo Vertice / Aresta / Face (padrao Blender).
           if (e.key.key == SDLK_1) { pendingMode_ = 0; return true; }
@@ -273,6 +312,9 @@ public:
         mouse_ = {e.motion.x, e.motion.y};
         if (rightScrollBar_.pointerMove(mouse_.x, mouse_.y, rightScroll_)) return true;
         if (orbiting_) { pendingOrbitX_ += e.motion.xrel; pendingOrbitY_ += e.motion.yrel; }
+        if (gest_ == Gest::Gizmo) gizmoMovePending_ = true;                 // gizmo: o host recalcula a previa neste quadro
+        else if (gest_ == Gest::None && leftInBody_ && isBoxDrag(mouse_.x - pressAt_.x, mouse_.y - pressAt_.y))
+          gest_ = Gest::Box;                                                // passou do limiar fora do gizmo: vira caixa
         break;
       case SDL_EVENT_MOUSE_BUTTON_DOWN:
         if (e.button.button == SDL_BUTTON_LEFT) {
@@ -301,7 +343,20 @@ public:
           if (pressedAction_ >= 0) return true;
           leftInBody_ = body_.contains(e.button.x, e.button.y);
           pressAt_ = {e.button.x, e.button.y};
+          if (leftInBody_ && gz_.ok) {   // apertou sobre uma alca do gizmo: comeca o arrasto do gizmo (nao e clique nem caixa)
+            const vm::Handle hot = vm::hitTest(gz_.proj, gz_.g, vm::Mode{static_cast<std::uint8_t>(gz_.mode)}, pressAt_);
+            if (hot != vm::Handle::None) {
+              gest_ = Gest::Gizmo;
+              gzDrag_ = gz_;                      // congela gizmo e projecao do inicio
+              gizmoHandle_ = static_cast<int>(hot);
+              gizmoStartMouse_ = pressAt_;
+              gizmoStartPending_ = true;
+              leftInBody_ = false;
+              return true;
+            }
+          }
         } else if (e.button.button == SDL_BUTTON_RIGHT || e.button.button == SDL_BUTTON_MIDDLE) {
+          if (gest_ != Gest::None) { cancelGesture(); return true; }   // botao direito durante o arrasto cancela
           if (body_.contains(e.button.x, e.button.y)) { orbiting_ = true; return true; }
         }
         break;
@@ -318,10 +373,26 @@ public:
             pressedAction_ = -1;
             return true;
           }
+          if (gest_ == Gest::Gizmo) {   // soltou o gizmo: ultima atualizacao e fim (o host grava um unico passo)
+            mouse_ = {e.button.x, e.button.y};
+            gizmoMovePending_ = true;
+            gizmoEndPending_ = 3;
+            gest_ = Gest::None;
+            return true;
+          }
+          if (gest_ == Gest::Box) {     // soltou a caixa: o ponto final decide o retangulo, os modificadores a operacao
+            const SDL_Keymod mods = SDL_GetModState();
+            boxRect_ = mesh_edit::makeBox(pressAt_.x, pressAt_.y, e.button.x, e.button.y);
+            boxOp_ = boxOpFor((mods & SDL_KMOD_CTRL) != 0, (mods & SDL_KMOD_SHIFT) != 0);
+            pendingBox_ = true;
+            gest_ = Gest::None;
+            leftInBody_ = false;
+            return true;
+          }
           if (leftInBody_) {
             leftInBody_ = false;
             const float dx = e.button.x - pressAt_.x, dy = e.button.y - pressAt_.y;
-            if (dx * dx + dy * dy <= 16.f) {
+            if (!isBoxDrag(dx, dy)) {
               pendingPick_ = true;
               pickAt_ = {e.button.x, e.button.y};
               pickAdd_ = (SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_SHIFT)) != 0;
@@ -369,6 +440,11 @@ public:
     closeRequested_ = helpRequested_ = false;
     visible_ = v.shown;
     if (!visible_) {
+      if (gest_ == Gest::Gizmo) out.gizmoEnd = 4;   // janela fechada no meio do arrasto: o host descarta a previa
+      gest_ = Gest::None;
+      gizmoStartPending_ = gizmoMovePending_ = pendingBox_ = false;
+      gizmoEndPending_ = 0;
+      gz_ = {};
       orbiting_ = leftInBody_ = pendingPick_ = false;
       pendingOrbitX_ = pendingOrbitY_ = pendingZoom_ = 0.f;
       pendingMode_ = pressedMode_ = -1;
@@ -384,6 +460,44 @@ public:
     out.action = pendingAction_;
     pendingAction_ = -1;
     out.selectMatSlot = std::exchange(pendingMatSlot_, -1);
+    // Gizmo da selecao: guarda o do quadro para o proximo clique (hitTest no handleEvent).
+    gz_ = {};
+    if (v.hasMesh && v.gizmoOk) {
+      gz_.g = v.gizmo;
+      gz_.proj = vm::Projection::make(v.cam, v.area);
+      gz_.ok = gz_.proj.point(gz_.g.origin, gz_.g.center);   // atras da camera: sem gizmo
+      gz_.mode = std::clamp(v.gizmoMode, 0, 2);
+      gz_.local = v.gizmoLocal;
+      gz_.eye = v.cam.eye;
+    }
+    // Arrasto do gizmo: inicio/atualizacao e fim viram pedidos. O gizmo e a projecao sao os congelados no inicio.
+    if (gizmoStartPending_ || gizmoMovePending_ || gizmoEndPending_ != 0) {
+      out.gizmoPhase = gizmoStartPending_ ? 1 : (gizmoMovePending_ ? 2 : 0);
+      out.gizmoEnd = gizmoEndPending_;
+      out.gizmoHandle = gizmoHandle_;
+      out.gizmoStartMouse = gizmoStartMouse_;
+      out.gizmoMouse = mouse_;
+      out.gizmo = gzDrag_.g;
+      out.gizmoProj = gzDrag_.proj;
+      out.gizmoEye = gzDrag_.eye;
+      out.gizmoMode = gzDrag_.mode;
+      out.gizmoLocal = gzDrag_.local;
+      out.gizmoCtrl = (SDL_GetModState() & SDL_KMOD_CTRL) != 0;
+      gizmoStartPending_ = gizmoMovePending_ = false;
+      gizmoEndPending_ = 0;
+    }
+    // Caixa de selecao solta: resolve os ids dentro do retangulo (preso ao corpo da viewport).
+    if (pendingBox_) {
+      pendingBox_ = false;
+      if (v.hasMesh) {
+        mesh_edit::BoxRect r = boxRect_;
+        r.x0 = std::max(r.x0, body_.x); r.y0 = std::max(r.y0, body_.y);
+        r.x1 = std::min(r.x1, body_.x + body_.w); r.y1 = std::min(r.y1, body_.y + body_.h);
+        out.box = true;
+        out.boxOp = boxOp_;
+        out.boxIds = mesh_edit::boxSelectIds(v.px, v.pxB, v.ids, r);
+      }
+    }
     if (pendingPick_) {
       pendingPick_ = false;
       out.select = true;
@@ -463,6 +577,9 @@ private:
     if (act == kActToggleWireframe) return v.wireframe;
     if (act == kActToggleXRay) return v.xray;
     if (act == kActToggleUvChecker) return v.uvChecker;
+    if (act == kActGizmoMove) return v.gizmoMode == 0;     // P3a: botao do modo ativo do gizmo fica aceso
+    if (act == kActGizmoRotate) return v.gizmoMode == 1;
+    if (act == kActGizmoScale) return v.gizmoMode == 2;
     return false;
   }
 
@@ -587,6 +704,8 @@ private:
         smallButton(out, cx, y, bw, 22.f, "Scale -", kActScaleDown, false, v.hasMesh);
         smallButton(out, cx + bw + 4.f, y, bw, 22.f, "Scale +", kActScaleUp, false, v.hasMesh);
       }
+      y += 26.f;
+      if (vis(y, 22.f)) smallButton(out, cx, y, cw, 22.f, "Rotate 15", kActRotatePos, false, v.hasMesh);   // passo fixo (o gizmo e o arrasto)
       y += 26.f;
       static constexpr const char* kPivNames[3] = {"Pivot: Median", "Pivot: Cursor 3D", "Pivot: Indiv"};
       static constexpr const char* kMirNames[4] = {"Mirror: Off", "Mirror: X", "Mirror: Y", "Mirror: Z"};
@@ -778,6 +897,68 @@ private:
       if (lines) out.line(v.px[i], v.pxB[i], on ? 2.5f : (v.wireframe ? 1.4f : 1.f), on ? kSelEdge : kEdge);
       else out.circleFilled(v.px[i], on ? 4.f : 2.5f, on ? (v.mode == 2 ? kSelFace : kSelVert) : kDot);
     }
+    if (v.gizmoOk) addGizmo(v, out);
+    if (gest_ == Gest::Box) addBox(out);
+  }
+
+  // Retangulo da caixa de selecao em andamento: preenchimento translucido e borda.
+  void addBox(view::ShapeList& out) const {
+    const mesh_edit::BoxRect r = mesh_edit::makeBox(pressAt_.x, pressAt_.y, mouse_.x, mouse_.y);
+    out.rectFilled({r.x0, r.y0}, {r.x1, r.y1}, view::Rgba(90, 150, 255, 40), 0.f);
+    const view::Color edge = view::Rgba(120, 175, 255, 230);
+    out.line({r.x0, r.y0}, {r.x1, r.y0}, 1.f, edge);   // topo
+    out.line({r.x1, r.y0}, {r.x1, r.y1}, 1.f, edge);   // direita
+    out.line({r.x1, r.y1}, {r.x0, r.y1}, 1.f, edge);   // base
+    out.line({r.x0, r.y1}, {r.x0, r.y0}, 1.f, edge);   // esquerda
+  }
+
+  // Cor da alca: realce amarelo se destacada, senao vermelho/verde/azul por eixo (como na janela Scene).
+  static view::Color handleColor(vm::Handle h, bool hi) {
+    if (hi) return view::Rgba(255, 235, 120, 255);
+    switch (h) {
+      case vm::Handle::X: return view::Rgba(235, 70, 70, 255);
+      case vm::Handle::Y: return view::Rgba(90, 220, 90, 255);
+      case vm::Handle::Z: return view::Rgba(80, 120, 245, 255);
+      default: return view::Rgba(230, 230, 230, 255);
+    }
+  }
+
+  // Gizmo no pivo da selecao: tracos do modelo da Scene (vm::strokes), pontas de seta/quadrado e o centro.
+  void addGizmo(const Values& v, view::ShapeList& out) const {
+    const vm::Projection proj = vm::Projection::make(v.cam, v.area);
+    vm::Gizmo g = v.gizmo;
+    if (!proj.point(g.origin, g.center)) return;   // pivo atras da camera
+    const vm::Mode mode = static_cast<vm::Mode>(std::clamp(v.gizmoMode, 0, 2));
+    vm::Handle shown = vm::Handle::None;           // alca destacada: a arrastada ou a que esta sob o mouse
+    if (gest_ == Gest::Gizmo) shown = static_cast<vm::Handle>(gizmoHandle_);
+    else if (gest_ == Gest::None && body_.contains(mouse_.x, mouse_.y)) shown = vm::hitTest(proj, g, mode, mouse_);
+    for (const vm::Stroke& s : vm::strokes(proj, g, mode, shown)) out.line(s.a, s.b, s.highlighted ? 3.5f : 2.5f, handleColor(s.handle, s.highlighted));
+    if (mode != vm::Mode::Rotate) {
+      for (int i = 0; i < 3; ++i) {
+        vm::Pixel tip{};
+        if (!proj.point(g.origin + g.axes[static_cast<std::size_t>(i)] * g.len, tip)) continue;
+        const vm::Handle h = static_cast<vm::Handle>(i);
+        const view::Color col = handleColor(h, shown == h);
+        if (mode == vm::Mode::Move) {   // mover: seta em V na ponta
+          const float dx = tip.x - g.center.x, dy = tip.y - g.center.y, l = std::max(1.f, std::hypot(dx, dy));
+          const float ux = dx / l, uy = dy / l;
+          const vm::Pixel back{tip.x - ux * 10.f, tip.y - uy * 10.f};
+          out.line(tip, {back.x - uy * 5.f, back.y + ux * 5.f}, 2.5f, col);
+          out.line(tip, {back.x + uy * 5.f, back.y - ux * 5.f}, 2.5f, col);
+        } else {                         // escalar: quadrado na ponta
+          out.rectFilled({tip.x - 5.f, tip.y - 5.f}, {tip.x + 5.f, tip.y + 5.f}, col, 0.f);
+        }
+      }
+    }
+    const view::Color c = mode == vm::Mode::Scale && shown == vm::Handle::Center ? view::Rgba(255, 235, 120, 255) : view::Rgba(255, 255, 255, 220);
+    out.rectFilled({g.center.x - 3.f, g.center.y - 3.f}, {g.center.x + 3.f, g.center.y + 3.f}, c, 0.f);   // centro (escala uniforme)
+  }
+
+  // Cancela caixa ou arrasto do gizmo (Esc ou botao direito): o host descarta a previa sem gravar.
+  void cancelGesture() {
+    if (gest_ == Gest::Gizmo) { gizmoEndPending_ = 4; gizmoStartPending_ = gizmoMovePending_ = false; }
+    gest_ = Gest::None;
+    leftInBody_ = false;
   }
 
   void appendImage(const Values& v, view::PaintList& list) const {
@@ -867,6 +1048,27 @@ private:
   int pressedAction_ = -1;
   int pendingMatSlot_ = -1;
   bool leftInBody_ = false;
+  // P3a: gesto do botao esquerdo no corpo: nada, arrasto do gizmo ou caixa de selecao.
+  enum class Gest : std::uint8_t { None, Gizmo, Box };
+  // Copia do gizmo do quadro (para o hitTest do clique) com projecao, modo e eixos.
+  struct GizmoCache {
+    bool ok = false;
+    vm::Gizmo g{};
+    vm::Projection proj{};
+    int mode = 0;
+    bool local = false;
+    tool::Vec3 eye{};
+  };
+  Gest gest_ = Gest::None;
+  GizmoCache gz_{};                     // gizmo do ultimo quadro
+  GizmoCache gzDrag_{};                 // gizmo congelado no inicio do arrasto
+  int gizmoHandle_ = -1;
+  vm::Pixel gizmoStartMouse_{};
+  bool gizmoStartPending_ = false, gizmoMovePending_ = false;
+  int gizmoEndPending_ = 0;             // 0 nada, 3 soltou, 4 cancelou
+  bool pendingBox_ = false;
+  mesh_edit::BoxRect boxRect_{};
+  int boxOp_ = 0;
   bool pendingPick_ = false;
   bool pickAdd_ = false;
   vm::Pixel pressAt_{};

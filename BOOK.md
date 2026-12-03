@@ -1,6 +1,6 @@
 # Project Book — ToolEngine
 
-- **LAST_ID:** `#72`
+- **LAST_ID:** `#81`
 - **Repositório Público (GitHub):** https://github.com/espiritoheroico2/TOOLGAMEENGINE
 - **Arquitetura Base:** ECS SoA com gerações + EntityManager GPU-Driven (Vulkan/D3D12) + Light Prism (CSM/Point/Spot/SSAO/Bloom) + Newtoon Physics (BVH4 + Graph Coloring) + Scripting 100% C++ Nativo (DLL Hot-Reload, sem QuickJS) + SpriteUI 100% nativo (sem ImGui).
 - **Benchmark:** Minecraft (Chunks + Greedy Meshing) + Unreal Engine 5 (World Partition + HLOD + Nanite-style GPU Culling + C++ Live Coding) + Decima Engine / Kojima (Hi-Z GPU Occlusion + Aerial Perspective / Height Fog).
@@ -9,7 +9,8 @@
 ---
 
 ## Pistas de Contexto Atuais (Breadcrumbs)
-- **Escopo Ativo:** Escopo 13 concluído — Plano 53 (Casca 4-zonas + Registro único de ferramentas + UI/Ícones + Sprite Editor 1.0 + Mesh Editor 1.0 com Undo/Redo). Validação: 5/5 CTest (`Editor.ToolEditorShell`, `Editor.SpriteSlicing`, `Editor.SpriteEditor10`, `Editor.MeshOverlay`, `Editor.MeshEditor10`) + `ToolEditor --selftest` (`463 checks, 0 failed`).
+- **Escopo Ativo:** Escopo 14 — integração unificada em `main` + vistoria de arquitetura (somente leitura). Commits desta rodada: `a5e8503` (espelho planar, `preset:`, biblioteca ECS de partículas) e `307690f` (cena 2D). Pendentes de validação e commit: P3a (gizmos do Mesh Editor, 507 checks) e P1 (pós-efeitos, junto com P3a no build).
+- **Anterior:** Escopo 13 concluído — Plano 53 (Casca 4-zonas + Registro único de ferramentas + UI/Ícones + Sprite Editor 1.0 + Mesh Editor 1.0 com Undo/Redo). Validação: 5/5 CTest (`Editor.ToolEditorShell`, `Editor.SpriteSlicing`, `Editor.SpriteEditor10`, `Editor.MeshOverlay`, `Editor.MeshEditor10`) + `ToolEditor --selftest` (`463 checks, 0 failed`).
 - **Onde olhar primeiro:** `apps/editor/tool_editor_shell.hpp#66`, `apps/editor/tool_icons.hpp#67`, `apps/editor/sprite_slicing.hpp#68`, `apps/editor/sprite_paint.hpp#69`, `apps/editor/sprite_editor_panel.hpp#70`, `apps/editor/mesh_edit.hpp#71`, `apps/editor/mesh_editor_panel.hpp#72`.
 
 ---
@@ -82,7 +83,54 @@
 
 ---
 
+## Índice Arquitetural Ativo (rodada 14)
+- `engine/particles_ecs/include/tool/particles_ecs/world.hpp#73` — Biblioteca ECS de partículas, fase 1 (SoA, pool, emissores; `tests/test_particles_ecs.cpp`). Merge de `claude/epic-khorana-58826f` em `a5e8503`.
+- `apps/editor/ecs_test.hpp#74` > `runConsoleCommand#74` — Console: `preset: N` (0..5) troca o preset gráfico da cena aberta. Selftest: 4 checagens.
+- `apps/editor/components.hpp#75` > `PlanarMirrorComp#75` — Componente de espelho planar (força, resolução, raio, distância), salvo como `planarMirror`.
+- `engine/render/include/tool/render/planar_mirror.hpp#76` — Matemática pura do espelho (plano, câmera refletida, filtro de objetos).
+- `engine/render/include/tool/render/gpu_renderer.hpp#77` > `renderMirrorPass#77` — Passe que renderiza a cena vista pelo espelho; `mirror.hlsl` faz a composição.
+- `apps/editor/editor_state.hpp#78` > `mirrorsInScene#78` — Com espelho na cena, a cena persistente e o Entity Manager saem do quadro (o reflexo só lê a lista da CPU).
+- `apps/editor/project.hpp#79` > `SceneFile::twoD#79` — Tipo de cena 2D (`sceneType 2d/3d`), perfil 2D e câmera ortográfica. Commit `307690f`.
+- `apps/editor/mesh_edit.hpp#80` > `GizmoDrag#80` — Sessão de gizmo e caixa de seleção do Mesh Editor (P3a). Não commitado.
+- `engine/render/include/tool/render/postfx.hpp#81` — Pós-efeitos de câmera (aberração, grão, filtro, P&B, mira), CPU e GPU (P1). Não commitado.
+
+---
+
 ## Histórico de Escopos
+
+### Escopo 14 — Integração unificada + vistoria de arquitetura [EM ANDAMENTO]
+- **Rota de Utilização:** `Subagentes isolados (worktree) -> patch revisado -> git apply --3way --check -> aplicar no main -> build Release -> selftest Vulkan -> commit só com aprovação`
+- **Critérios de Aceitação:**
+  - [x] Biblioteca de partículas ECS unida (`a5e8503`).
+  - [x] Cena 2D unida e commitada (`307690f`), selftest 483/0 (Vulkan).
+  - [x] P3a e P1 no mesmo build Release: selftest Vulkan 575 checks, 0 failed (2 execuções). P3a sozinho deu 507/0 em OpenGL e D3D12 e 1 falha não reproduzida em uma execução Vulkan.
+  - [ ] P3a + P1 commitados (aguardando aprovação do usuário).
+  - [ ] P4.0 (capacidade de RT, `--rt-caps`) analisado: patch salvo, não aplicado; checagem que falhou ainda não identificada.
+  - [x] Vistoria de arquitetura (somente leitura): relatório em `docs/planos/57_VISTORIA_ARQUITETURA.md`. Top problemas: (1) parâmetro de pós-efeito toca 7+ lugares; (2) cada shader existe em HLSL e GLSL; (3) `kOccluderMaxTris` definido 3 vezes; (4) save/load de configurações escrito à mão 2 vezes; (5) menu Create acoplado por índice; (6) nomes da API de script em 4+ listas; (7) `help_content.hpp` duplica amostras em inglês e português; (8) `Editor` com ~110 membros e `main.cpp` com 5535 linhas; (9) `runSelfTest` com ~2180 linhas; (10) `getenv` proibido em `dev_flags.hpp` mas usado em `fx_particles.hpp`. Special cases: 27. Dead code: 20+ símbolos sem referência.
+  - [x] `selftest.hpp` marcado como resolvido no índice (`git add`), sem marcadores de conflito.
+  - [ ] UI (`ui-pack`, N01 fontes, N02 imagens) e física (`physics-opt`, pausada): não unidas, sem build.
+
+#### Network Graph (rodada de integração)
+```mermaid
+flowchart LR
+  W1[P1 postfx#81] --> M[main]
+  W2[P3a gizmos#80] --> M
+  W3[P4.0 rt-caps] -. aguarda .-> M
+  W4[cena 2D#79] -->|commit 307690f| M
+  W5[particles ECS#73] -->|commit a5e8503| M
+```
+
+#### Etapas Executadas e Caminhos `#ID`
+- `project.hpp#79 > SceneFile::twoD#79 > sceneType 2d/3d` (commit `307690f`)
+- `ecs_test.hpp#74 > runConsoleCommand#74 > preset: N` (commit `a5e8503`)
+- `mesh_edit.hpp#80 > GizmoDrag#80 > arrasto em previa com um passo de desfazer` (P3a, no working tree)
+- `postfx.hpp#81 > combinePostFx > ordem: cromatica, grade, filtro, P&B, vinheta, nitidez, grao, mira` (P1, no working tree)
+
+#### Decisões / O que Evitar
+- Worktree com caminho longo falha no FileTracker (FTK1011): os agentes compilaram via `subst` e junções em `third_party`. Remover com `subst X: /D` e apagar as junções depois do uso.
+- Juntar sempre com `git apply --3way --check` antes; conflito só em includes e chamadas (P1 x P3a em `selftest.hpp`, resolvido mantendo as duas chamadas).
+- Subagentes deixam processos (nós MSBuild, selftests): encerrar com TaskStop e conferir a lista de processos antes de dar o trabalho por fechado.
+- Uma execução do selftest deu 1 falha não reproduzida: não ignorar; procurar a checagem quando reaparecer.
 
 ### Escopo 13 — Plano 53: Casca 4-Zonas, UI/Ícones, Sprite Editor 1.0 e Mesh Editor 1.0 [CONCLUÍDO]
 - **Rota de Utilização:** `Casca 4-zonas + ToolRegistry + UndoStack -> Núcleo/Painel Sprite Editor 1.0 (fatiamento, pivô, colisor, pintura RGBA, camadas, validação, JSON, undo) -> Núcleo/Painel Mesh Editor 1.0 (seleção, transformação, topologia, limpeza, modificadores, UV, materiais, diagnóstico, OBJ/glTF, undo) -> CTest + ToolEditor --selftest`.

@@ -413,7 +413,7 @@ public:
         fp.layout = {{3, 0}}; fp.vertexStride = 12; fp.depth = rhi::Format::None;
         fp.uniformNames = {"PostFxCB"}; fp.textureNames = {"Src"}; fp.color = colorFmt_; fp.cull = rhi::CullMode::None;
         postFxPipe_ = dev.createPipeline(fp);
-        postFxCb_ = dev.createBuffer({64u, rhi::BufferUsage::Uniform, true}, nullptr);
+        postFxCb_ = dev.createBuffer({160u, rhi::BufferUsage::Uniform, true}, nullptr);   // 10 x float4: grade + aberracao, filtro, P&B e mira
         postFxReady_ = !postFxPs_.isNull() && !postFxPipe_.isNull() && !postFxCb_.isNull();
       }
     }
@@ -1982,14 +1982,22 @@ private:
       postFxW_ = ow; postFxH_ = oh;
     }
     if (postFxOut_.isNull()) return false;
-    const PostFx& fx = postFx_;
+    const PostFx fx = postFx_.clamped();   // campos novos limitados a faixas seguras (mesma regra da CPU)
     const bool doSat = std::abs(fx.saturation - 1.f) > 1e-3f, doTint = fx.tintStrength > 1e-3f, doVig = fx.vignette > 1e-3f;
     const f32 v0 = fx.vignetteSize * fx.vignetteSize;
-    const f32 cb[16] = {
+    const bool doChroma = fx.chromatic > 1e-3f && fx.chromaticOffset > 1e-3f;   // aberracao ligada?
+    const bool doCross = fx.crossStyle > 0 && fx.crossAlpha > 1e-3f;            // mira ligada?
+    const f32 cb[40] = {
       static_cast<f32>(ow), static_cast<f32>(oh), 1.f / static_cast<f32>(ow), 1.f / static_cast<f32>(oh),
       std::exp2(fx.exposure), fx.contrast, doSat ? fx.saturation : 1.f, doTint ? fx.tintStrength : 0.f,
       fx.tint[0], fx.tint[1], fx.tint[2], doVig ? fx.vignette : 0.f,
-      v0, 1.f / 1.2f, fx.sharpen > 1e-3f ? fx.sharpen * 0.8f : 0.f, 0.f};
+      v0, 1.f / 1.2f, fx.sharpen > 1e-3f ? fx.sharpen * 0.8f : 0.f, 0.f,
+      doChroma ? fx.chromatic * fx.chromaticOffset : 0.f, fx.grain > 1e-3f ? fx.grain : 0.f, static_cast<f32>(fx.grainSize), static_cast<f32>(fx.grainSeed),   // Chroma: deslocamento px, granulado, tamanho, semente
+      fx.filterColor[0], fx.filterColor[1], fx.filterColor[2], fx.filterStrength > 1e-3f ? fx.filterStrength : 0.f,   // Filter: cor e forca
+      fx.bw > 1e-3f ? fx.bw : 0.f, doCross ? static_cast<f32>(fx.crossStyle) : 0.f, fx.crossSize, fx.crossThickness,   // BwCross: P&B, estilo, tamanho, espessura
+      fx.crossGap, doCross ? fx.crossAlpha : 0.f, 0.f, 0.f,                                                          // CrossA: vao, opacidade
+      fx.crossColor[0], fx.crossColor[1], fx.crossColor[2], 0.f,                                                     // CrossCol: cor da mira
+      0.f, 0.f, 0.f, 0.f};                                                                                          // Pad: reservado
     dev_->updateBuffer(postFxCb_, cb, sizeof cb);
     auto c = dev_->beginCommands();
     c->begin(postFxOut_, kNullHandle, 0.f, 0.f, 0.f, 1.f);

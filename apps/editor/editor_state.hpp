@@ -197,6 +197,12 @@ struct Editor {
   // o historico guarda os caminhos. Desfazer/refazer apenas mudam `at` e o modelo do MeshRenderer.
   struct MeshHistory { std::vector<std::string> files; std::size_t at = 0; };
   std::map<std::uint32_t, MeshHistory> meshHist;
+  // P3a: gizmo do Mesh Editor. Modo (0 mover, 1 girar, 2 escalar) e sessao de arrasto com a malha de previa em memoria.
+  int meshGizmoMode = 0;
+  mesh_edit::GizmoDrag meshDrag;
+  tool::Entity meshDragEntity{};                       // objeto que esta sendo arrastado
+  const MeshRenderer* meshPreviewFor = nullptr; // MeshRenderer que enxerga a previa (so comparado, nunca lido)
+  bool meshPreviewOn = false;                          // meshOf devolve a previa enquanto o arrasto mudou a malha
   // Arestas unicas da malha em cache, refeitas quando a malha, a revisao ou a contagem mudam.
   std::vector<std::pair<std::uint32_t, std::uint32_t>> meshEdges;
   const tool::Mesh* meshEdgesOf = nullptr;
@@ -1475,6 +1481,7 @@ struct Editor {
   }
 
   const tool::Mesh* meshOf(const MeshRenderer& mr, tool::Vec3* tint = nullptr) {
+    if (meshPreviewOn && &mr == meshPreviewFor) return &meshDrag.preview;   // P3a: durante o arrasto do gizmo, mostra a previa
     if (mr.shape == 3) return mr.node >= 0 ? lib.nodeMesh(mr.modelPath(), mr.node) : lib.mesh(mr.modelPath(), tint);
     switch (mr.shape) {
       case 1: return &sphere;
@@ -2455,3 +2462,98 @@ public:
 #include "scene_logic.hpp"
 #include "editor_scripts.hpp"
 #include "ecs_test.hpp"
+
+// --- Mesh Editor: historico em arquivos e arrasto do gizmo (P3a). Ficam aqui (e nao no main.cpp) para o selftest alcancar. ---
+namespace editor {
+
+// Caminho relativo do passo `n` do historico do objeto `e`.
+inline std::string meshEditRel(tool::Entity e, std::size_t n) {
+  return "Meshes/edit/e" + std::to_string(e.index) + "g" + std::to_string(e.generation) + "_" + std::to_string(n) + ".obj";
+}
+
+// Aponta o MeshRenderer para um OBJ do historico (modelo importado).
+inline void setMeshModel(Editor& ed, tool::Entity e, const std::string& rel) {
+  auto* mr = ed.scene.world().get<MeshRenderer>(e);
+  if (!mr) return;
+  mr->shape = 3;   // modelo importado: a malha vem do arquivo do historico
+  mr->node = -1;
+  mr->setModelPath(rel);
+}
+
+// Garante o historico do objeto: a primeira operacao grava a malha atual (primitiva ou importada) como base.
+inline bool meshEditEnsureBase(Editor& ed, tool::Entity e) {
+  auto& h = ed.meshHist[e.index];
+  if (!h.files.empty()) return true;
+  auto* mr = ed.scene.world().get<MeshRenderer>(e);
+  if (!mr) return false;
+  if (mr->shape == 3 && mr->node >= 0) { ed.statusLine = "Mesh Editor: edit a whole model, not one part of it."; return false; }
+  const tool::Mesh* cur = ed.meshOf(*mr);
+  if (!cur || cur->pos.empty()) return false;
+  const std::string rel = meshEditRel(e, 0);
+  if (!writeTextFile(ed.project.resolve(rel), mesh_edit::toObj(*cur))) { ed.statusLine = "Mesh Editor: could not write " + rel; return false; }
+  h.files.push_back(rel);
+  h.at = 0;
+  return true;
+}
+
+// Grava `next` como novo passo do historico (descarta o que estava para refazer) e mostra o novo modelo.
+inline bool meshEditCommit(Editor& ed, tool::Entity e, const tool::Mesh& next) {
+  auto& h = ed.meshHist[e.index];
+  h.files.resize(h.at + 1);
+  const std::string rel = meshEditRel(e, h.files.size());
+  if (!writeTextFile(ed.project.resolve(rel), mesh_edit::toObj(next))) { ed.statusLine = "Mesh Editor: could not write " + rel; return false; }
+  h.files.push_back(rel);
+  h.at = h.files.size() - 1;
+  setMeshModel(ed, e, rel);
+  return true;
+}
+
+// Desfazer (dir < 0) ou refazer (dir > 0): troca o modelo entre os arquivos do historico.
+inline void meshStep(Editor& ed, int dir) {
+  const tool::Entity e = ed.selected;
+  auto it = ed.meshHist.find(e.index);
+  if (it == ed.meshHist.end() || !ed.scene.world().alive(e)) return;
+  auto& h = it->second;
+  if (h.files.empty()) return;
+  if (dir < 0) { if (h.at == 0) return; --h.at; }
+  else { if (h.at + 1 >= h.files.size()) return; ++h.at; }
+  setMeshModel(ed, e, h.files[h.at]);
+}
+
+// Comeca o arrasto do gizmo no objeto `e`. `mask` = vertices da selecao (ja convertida do modo atual). Nao grava nada.
+inline bool meshGizmoBegin(Editor& ed, tool::Entity e, std::vector<std::uint8_t> mask, scene_view_model::Mode mode,
+                           scene_view_model::Handle handle, scene_view_model::Pixel mouse0, const scene_view_model::Gizmo& g,
+                           tool::Vec3 eye, bool localAxes) {
+  ed.meshPreviewOn = false;   // a malha lida abaixo e a real, nao uma previa antiga
+  auto* mr = ed.scene.world().alive(e) ? ed.scene.world().get<MeshRenderer>(e) : nullptr;
+  const tool::Mesh* cur = mr ? ed.meshOf(*mr) : nullptr;
+  if (!cur || cur->pos.empty()) return false;
+  const tool::Vec3 piv = mesh_edit::computePivot(*cur, mask, static_cast<mesh_edit::PivotMode>(ed.meshPivotMode));
+  const tool::Mat4 world = ed.worldMat(e);
+  if (!mesh_edit::gizmoBegin(ed.meshDrag, *cur, std::move(mask), piv, world, inverseAffine(world), mode, handle, mouse0, g, eye,
+                             localAxes, ed.meshMirrorAxis))
+    return false;
+  ed.meshDragEntity = e;
+  ed.meshPreviewFor = mr;
+  return true;
+}
+
+// Um quadro do arrasto: atualiza a previa em memoria (sem arquivo, sem historico).
+inline void meshGizmoUpdate(Editor& ed, const scene_view_model::DragFrame& f) {
+  if (!ed.meshDrag.active) return;
+  if (mesh_edit::gizmoUpdate(ed.meshDrag, f)) ed.meshPreviewOn = true;
+}
+
+// Fim do arrasto. commit = soltou o botao (grava UM passo se a malha mudou); senao descarta a previa. true se gravou.
+inline bool meshGizmoEnd(Editor& ed, bool commit) {
+  if (!ed.meshDrag.active) return false;
+  ed.meshDrag.active = false;
+  ed.meshPreviewOn = false;   // a partir daqui meshOf volta a malha real
+  const bool had = commit && ed.meshDrag.changed;
+  ed.meshPreviewFor = nullptr;
+  if (!had) return false;     // clique sem mover ou cancelado: nenhum arquivo, nenhum passo de Undo
+  if (!meshEditEnsureBase(ed, ed.meshDragEntity)) return false;
+  return meshEditCommit(ed, ed.meshDragEntity, ed.meshDrag.preview);
+}
+
+} // namespace editor
