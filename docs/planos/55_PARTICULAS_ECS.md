@@ -23,6 +23,7 @@ Biblioteca nova: `engine/particles_ecs` (alvo CMake `tool::particles_ecs`). Não
 | Mundo | `world.hpp`, `src/world.cpp` | Dono dos componentes (slots com geração), budget, passo, lotes de desenho. |
 | Material e shader | `material.hpp`, `src/material.cpp` | `Material`, `MaterialLibrary`, `ShaderRegistry` (gancho por nome). |
 | Malhas | `mesh.hpp`, `src/mesh.cpp` | `MeshData`, `MeshLibrary` com `quad`, `cube` e `sphere` embutidas. |
+| JSON | `json_io.hpp` | Leitura e gravação de `EmitterDesc`, `SpawnDesc`, `ModuleDesc` e `Material` (seção 1.5). |
 
 Regras de modelagem:
 
@@ -66,7 +67,19 @@ de +Y (`coneDeg`; 180 = todas as direções, amostragem uniforme na esfera).
 - A integração é elemento a elemento; a compactação é serial e só roda quando há mortas.
 - Teste de determinismo: duas execuções com 50 mil partículas, em várias threads, dão posições idênticas bit a bit.
 
-### 1.5 Material e gancho de shader
+### 1.5 JSON dos descritores
+
+`include/tool/particles_ecs/json_io.hpp` (só cabeçalho, usa `tool::Json`). Funções `toJson` e `fromJson`
+para `ModuleDesc`, `SpawnDesc`, `EmitterDesc` e `Material`, mais `emitterFromText` e `materialFromText`.
+
+- Modulo: `"kind"` = `gravity`, `drag`, `size_over_life` ou `color_over_life`; só os parâmetros do tipo são gravados.
+- Forma: `point`, `sphere` ou `box`.
+- Ids de malha, material e textura: número; `kNone` vira `-1`.
+- Semente: texto decimal (u64 não cabe com exatidão em double).
+- Campo ausente usa o padrão da struct; tipo desconhecido de módulo ou forma cai no padrão.
+- Teste de ida e volta: **pendente** (ver seção 4).
+
+### 1.6 Material e gancho de shader
 
 - `Material`: `name`, `color[4]` (RGBA 0..1), `alpha`, `textureSlot` (`kNone` = sem textura), `shader` (nome).
 - `ShaderRegistry`: `add(nome, gancho)` e `find(nome)`. O gancho é `void (*)(const Material&, void* ctx)`:
@@ -167,29 +180,34 @@ e orçamento de memória da GPU (44 bytes por partícula + buffers de vizinhanç
 
 - Textura real (hoje só o `textureSlot` numérico), amostragem e atlas de sprite.
 - Material compartilhado entre emissores (hoje cada emissor guarda o id; o material já é compartilhado por id).
-- Leitura e gravação de `Material`, `MeshData` e `EmitterDesc` em JSON (a fase 1 só tem o modelo em memória).
+- Leitura e gravação de `MeshData` em JSON ou em arquivo de malha (a fase 1 grava `Material` e `EmitterDesc`, ver seção 1.5).
 
 ---
 
 ## 4. O que falta (lista)
 
-Fase 1 (pendências conhecidas):
+Estado final das pendências da fase 1. "Feito" = código escrito; "Pendente" = não feito, com o motivo.
 
-1. **Leitura e gravação JSON** dos descritores (`EmitterDesc`, `Material`) para o editor e os arquivos de cena. Não feito.
-2. **Renderização de verdade:** nenhum renderizador consome `collectDraws` ainda. A ligação com `GpuRenderer::drawMany`
-   fica para a integração (ver seção 5).
-3. **Compactação serial:** `compactDead` é O(n) e serial. Com muitas mortas por passo (ex.: 1 milhão morrendo juntos)
-   pode virar o gargalo. Medir antes de paralelizar (prefixo por bloco).
-4. **Integração de Euler explícita:** adequada para os efeitos atuais; para nuvens e fluidos pode ser preciso subpasso.
-5. **Memória reservada:** cada emissor reserva a pool inteira na criação (44 bytes × `maxParticles`), mesmo com
-   poucas vivas. Um pool de crescimento sob demanda economizaria memória, ao custo de realocação.
-6. **Testes de paralelismo com mais threads:** o teste de determinismo usa 50 mil partículas (vários blocos). Não
-   há teste com `setMaxActiveThreads` variando.
-7. **Medições além de 1 milhão:** o teste mede só 1 milhão, uma máquina, uma carga. Falta medir com ColorOverLife
-   e SizeOverLife em todas, e com mortas em massa.
-8. **Build completo do alvo `tool_tests`** não foi rodado nesta sessão (o worktree não tem `third_party/DiligentCore`,
-   então a configuração foi feita com `TOOL_WITH_DILIGENT=OFF` e `TOOL_WITH_EDITOR=OFF`). Só o alvo novo foi compilado e testado.
-9. **Fase 2 inteira** (seção 3): nenhum código.
+| # | Item | Estado | Observação |
+|---|---|---|---|
+| 1 | Leitura e gravação JSON de `EmitterDesc`, `SpawnDesc`, `ModuleDesc` e `Material` | Feito (código); teste **pendente** | `include/tool/particles_ecs/json_io.hpp`. Sem teste de ida e volta nesta etapa; sem compilação desta etapa. |
+| 2 | Renderização: consumir `collectDraws` (`DrawBatch`) | Pendente | Depende de `GpuRenderer::drawMany` e do editor; fora do escopo da fase 1 (ver seção 5). |
+| 3 | Compactação serial (`compactDead`) | Pendente | Precisa medir o caso de muitas mortas no mesmo passo antes de paralelizar (prefixo por bloco). |
+| 4 | Integração de Euler explícita | Mantido | Adequada aos efeitos atuais; subpasso fica para nuvens e fluidos (fase 2). |
+| 5 | Memória reservada por emissor (44 B × `maxParticles`) | Pendente | Crescimento sob demanda troca memória por realocação; decisão de desenho, não feita. |
+| 6 | Teste de paralelismo com `setMaxActiveThreads` variando | Pendente (teste) | O teste de determinismo usa 50 mil partículas, em vários blocos. |
+| 7 | Medições além de 1 milhão (ColorOverLife e SizeOverLife em todas, mortas em massa) | Pendente (teste) | Só 1 milhão, uma máquina, uma carga. |
+| 8 | Build completo de `tool_tests` e `ToolEditor.exe --selftest` | Pendente | O worktree não tem `third_party/DiligentCore`; só o alvo novo foi compilado e testado. |
+| 9 | Fase 2 (fluidos, nuvens, faíscas, GPU) | Fora da fase 1 | Só documento (seção 3). |
+
+**Testes pendentes desta etapa (escritos aqui por instrução, não implementados nem executados):**
+
+- Ida e volta JSON: `Json` → `EmitterDesc` → `Json` sem diferença, incluindo semente acima de 2^53 e ids `kNone` (-1).
+- Campo ausente no JSON recebe o padrão da struct; nome de módulo desconhecido cai em gravidade.
+- Texto JSON inválido em `emitterFromText` e `materialFromText` devolve `nullopt`.
+
+**Compilação:** `json_io.hpp` foi escrito sem compilar, por instrução de não rodar testes. Um build do alvo
+`tool_particles_ecs_tests` é a primeira verificação necessária.
 
 ---
 
@@ -199,7 +217,7 @@ Fase 1 (pendências conhecidas):
 - Ponto de encaixe sugerido, quando for a hora: o editor cria um `ParticleWorld` por efeito que usa a nova biblioteca,
   mapeia `Effect::mesh` para `MeshLibrary` e `Effect` `mat` para `Material`, e consome `collectDraws` no lugar de
   `submitFx`. O caminho atual de 4096 desenhos por efeito e quadro vira um lote por emissor, com `drawMany` por malha.
-- Antes disso: JSON (pendência 1) e um renderizador que aceite `DrawBatch` (pendência 2).
+- Antes disso: validar o JSON (pendência 1, teste pendente) e um renderizador que aceite `DrawBatch` (pendência 2).
 - Para `engine/CMakeLists.txt`: `tool_particles_ecs` é biblioteca estática com `PUBLIC` em `tool_core` e `Threads`.
   O `tests/CMakeLists.txt` ganhou o executável `tool_particles_ecs_tests` com `add_test(ParticlesEcs.Core)`.
 
