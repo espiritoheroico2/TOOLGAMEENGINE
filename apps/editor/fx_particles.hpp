@@ -238,7 +238,7 @@ inline void Editor::submitFx(const tool::Camera& cam) {
       base.castShadow = false;   // particulas nao projetam sombra (custo alto e pouco visivel)
       // Nem entram no prepasso de profundidade (SSAO/soft): so o desenho opaco. TOOL_FX_MESH_PREPASS=1 (diagnostico, para
       // comparar o ambiente-oclusao antes e depois) volta ao comportamento anterior, com as malhas no prepasso.
-      static const bool meshInPrepass = std::getenv("TOOL_FX_MESH_PREPASS") != nullptr;
+      static const bool meshInPrepass = editor::devFlags().fxMeshPrepass;   // le a flag so em devFlags() (regra do dev_flags.hpp)
       base.skipDepthPrepass = !meshInPrepass;
       if (n > 0) gpu.drawMany(shape, worlds.data(), albedo.data(), emissive.data(), n, base);
       fxQuadsLast += n;

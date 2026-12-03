@@ -1993,7 +1993,6 @@ private:
     if (occCpu) {   // cena persistente valendo: sem buffer de oclusao na CPU (a GPU recorta por frustum)
       ZoneTimer occlusionTimer(prof, Zone::ScenePrepOcclusion);
       // Oclusores: triangulos de todos os objetos visiveis. Malhas muito densas ficam de fora (custo por quadro).
-      constexpr size_t kOccluderMaxTris = 2048;
       // Oclusor com raio projetado menor que isto (em pixels) nao esconde nada util: nao entra no buffer. Com
       // milhares de objetos pequenos, rasterizar todos custava ~25 ms por quadro. Erra so para o lado seguro
       // (menos oclusao, nunca esconder algo visivel): a distancia usada e a do centro menos o raio.
@@ -2004,7 +2003,7 @@ private:
       scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
         if ((scene.world().has<Inactive>(e) || hiddenInView(e))) return;
         const tool::Mesh* m = lodMeshOf(e, mr, cam);
-        if (!m || m->idx.size() / 3 > kOccluderMaxTris) return;
+        if (!m || m->idx.size() / 3 > tool::render::kOccluderMaxTris) return;   // limite unico definido em occlusion.hpp
         const tool::Mat4 wm = worldMat(e);
         // Esfera envolvente no mundo: serve para o frustum e para o tamanho projetado.
         const Bounds b = meshBounds(*m);

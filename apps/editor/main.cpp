@@ -4286,8 +4286,8 @@ static int runEditorMain(int argc, char** argv) {
   }
   const bool headless = maxFrames > 0 || ecsCount > 0 || voxelCount > 0 || instanceCount > 0 || terrainPlanes > 0 || cloudsCount > 0 || crowdCount > 0 || benchScene;   // sem dialogo de projeto, sem gravar cena/configuracoes
   if ((ecsCount > 0 || voxelCount > 0 || mapSide > 0 || instanceCount > 0 || terrainPlanes > 0 || cloudsCount > 0 || crowdCount > 0) && projectArg.empty()) { std::fprintf(stderr, "--ecs/--voxel/--instances/--terrain/--clouds/--crowd precisam de --project <pasta de teste> (nao grava o projeto)\n"); return 1; }
-  for (int i = 1; i < argc; ++i) { if (std::strcmp(argv[i], "--test-map") == 0) ed_::openTestMap(); }   // --test-map: captura de tela
-  for (int i = 1; i < argc; ++i) { if (std::strcmp(argv[i], "--play") == 0) startPlaying = true; if (std::strcmp(argv[i], "--selftest") == 0) selfTest = true; if (std::strcmp(argv[i], "--player") == 0) playerMode = true; }
+  if (hasFlag(argc, argv, "--test-map")) ed_::openTestMap();   // --test-map: captura de tela
+  if (hasFlag(argc, argv, "--play")) startPlaying = true; if (hasFlag(argc, argv, "--selftest")) selfTest = true; if (hasFlag(argc, argv, "--player")) playerMode = true;   // hasFlag (cli_args.hpp) faz o mesmo laco por argv
   bool openScriptAtStart = false;   // --edit-script: abre a janela de script do objeto selecionado (capturas)
   if (hasFlag(argc, argv, "--edit-script")) openScriptAtStart = true;
   std::string startLang, startTheme, startScene, focusWin, selectName; int startTab = -1; bool showInputMapAtStart = false; bool showExportAtStart = false; std::string narrativeFile;

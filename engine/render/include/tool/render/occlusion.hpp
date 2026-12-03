@@ -25,6 +25,9 @@
 
 namespace tool::render {
 
+// Limite unico de triangulos para uma malha virar oclusor (CPU e GPU usam o mesmo valor; malhas mais densas custam caro por quadro).
+inline constexpr tool::u32 kOccluderMaxTris = 2048;
+
 // Buffer de oclusao por software (ver o cabecalho): grade grossa de profundidade e teste de caixa envolvente.
 class OcclusionBuffer {
 public:

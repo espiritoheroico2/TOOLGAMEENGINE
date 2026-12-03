@@ -23,6 +23,7 @@ struct DevFlags {
   bool moverNoShadow = false;  // TOOL_MOVER_NOSHADOW: esferas sem sombra (A/B do --gpu-motion)
   bool incOff = false;         // TOOL_INC=0: desliga a atualizacao incremental (cache de matrizes e sync do EM)
   bool emOff = false;          // TOOL_EM=0: desliga o caminho do Entity Manager
+  bool fxMeshPrepass = false;   // TOOL_FX_MESH_PREPASS: particulas de malha tambem entram no prepasso de profundidade (diagnostico)
   std::string uiDriver;        // TOOL_UI_DRIVER=<driver do SDL>: testa a interface em outro driver
   std::string skyDump;         // TOOL_SKY_DUMP=<arquivo.ppm>: grava uma imagem do skybox para conferir
   std::string voxelShot;       // TOOL_VOXEL_SHOT=<arquivo.ppm>: imagem de conferencia dos chunks de voxel
@@ -51,6 +52,7 @@ inline DevFlags readDevFlags() {
   f.moverNoShadow = envRaw("TOOL_MOVER_NOSHADOW") != nullptr;
   if (const char* v = envRaw("TOOL_INC")) f.incOff = v[0] == '0';
   if (const char* v = envRaw("TOOL_EM")) f.emOff = v[0] == '0';
+  f.fxMeshPrepass = envRaw("TOOL_FX_MESH_PREPASS") != nullptr;   // "set": basta a variavel existir (mesma regra de antes)
   if (const char* v = envRaw("TOOL_UI_DRIVER")) f.uiDriver = v;
   if (const char* v = envRaw("TOOL_SKY_DUMP")) f.skyDump = v;
   if (const char* v = envRaw("TOOL_VOXEL_SHOT")) f.voxelShot = v;

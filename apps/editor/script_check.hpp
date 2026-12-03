@@ -145,11 +145,17 @@ inline const std::vector<ApiFn>& apiFns() {
 
 // Nomes que podem ser chamados sem declaracao no script (API + builtins do JavaScript usados em scripts).
 inline const std::set<std::string>& knownGlobals() {
-  static const std::set<std::string> g = {
-    "send", "setActive", "instantiate", "destroy", "addComponent", "removeComponent", "setPosition", "setRotation",
-    "setColor", "setMaterialValue", "position", "input", "debug", "time", "vec3", "Math", "JSON", "Number", "String", "Boolean", "Array",
-    "Object", "Date", "RegExp", "Error", "TypeError", "RangeError", "Symbol", "Map", "Set", "Promise", "parseInt",
-    "parseFloat", "isNaN", "isFinite", "undefined", "NaN", "Infinity", "globalThis"};
+  // Inicializada por uma lambda: monta um conjunto mutavel e o devolve, assim o objeto estatico final continua const (sem const_cast).
+  static const std::set<std::string> g = [] {
+    // Builtins do JavaScript e globais do host que nao sao funcoes da API (a lista das funcoes da API NAO e repetida aqui).
+    std::set<std::string> s = {
+      "input", "debug", "time", "vec3", "Math", "JSON", "Number", "String", "Boolean", "Array",
+      "Object", "Date", "RegExp", "Error", "TypeError", "RangeError", "Symbol", "Map", "Set", "Promise", "parseInt",
+      "parseFloat", "isNaN", "isFinite", "undefined", "NaN", "Infinity", "globalThis"};
+    // Funcoes da API: vem de apiFns() (fonte unica), entao uma funcao nova so precisa ser declarada la.
+    for (const ApiFn& f : apiFns()) s.insert(f.name);
+    return s;
+  }();
   return g;
 }
 

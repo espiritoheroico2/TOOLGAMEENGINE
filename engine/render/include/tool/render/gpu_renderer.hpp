@@ -10,6 +10,7 @@
 #include "tool/render/frustum_cull.hpp"
 #include "tool/render/fsr1.hpp"
 #include "tool/render/render_stats.hpp"
+#include "tool/render/occlusion.hpp"   // define kOccluderMaxTris (limite unico de triangulos do oclusor)
 #include "tool/render/postfx.hpp"
 #include "tool/render/soft_renderer.hpp"
 #include "tool/render/probe_atlas.hpp"
@@ -38,6 +39,7 @@ using render::BatchPlan;
 using render::InstanceBatch;
 using render::InstanceGPU;
 using render::planInstanceBatches;
+using render::kOccluderMaxTris;   // traz o limite unico de oclusor para o namespace tool (antes havia copias locais)
 
 inline bool loadHlslRec(const std::string& dir, const std::string& file, std::string& out, std::set<std::string>& seen, int depth) {
   if (depth > 12) return false;
@@ -2675,7 +2677,6 @@ private:
   // Oclusao Hi-Z na GPU para o Entity Manager: 1) desenha oclusores (>= 8 px, <= 2048 tris) em lvl[0]; 2) reduz piramide Hi-Z;
   // 3) EmOcclusionCullCS testa cada instancia visivel no frustum contra o Hi-Z e grava VisOut + DrawArgs (emOccVis_/emOccArgs_).
   bool runEmGpuOcclusion(const Mat4& view, const Mat4& proj, const render::Frustum& camFrustum) {
-    constexpr u32 kOccluderMaxTris = 2048;
     constexpr f32 kOccluderMinPx = 8.f;
     if (!em_ || !occEmReady_) return false;
     const auto& groups = em_->groups();
@@ -2782,7 +2783,6 @@ private:
   // CONSERVADOR: lote de dupla face, malha densa (> kOccluderMaxTris) e bounds invalidos nao sao oclusores; o teste do compute
   // deixa visivel tudo que for duvidoso (ver occlusion_cull.hlsl). Nunca esconde um objeto visivel.
   bool runGpuOcclusion(size_t opaqueCount, const Mat4& view, const Mat4& proj) {
-    constexpr u32 kOccluderMaxTris = 2048;   // igual ao da CPU (editor_state.hpp)
     constexpr f32 kOccluderMinPx = 8.f;      // idem: raio projetado minimo para um objeto ser oclusor
     const size_t nb = opaquePlan_.batches.size();
     if (nb == 0 || opaqueCount == 0) return false;
