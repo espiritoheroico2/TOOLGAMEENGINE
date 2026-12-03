@@ -367,7 +367,7 @@ class InspectorPanel {
         const float localTop = visible_.y - origin_.y;
         // Permite que listas suspensas (+ Add Resource, materiais, etc.) se estendam alem da borda inferior
         // do Inspector sem serem cortadas pela janela Settings embaixo.
-        const SU::Rect window{{0.f, localTop}, {width_, 4096.f}};
+        const SU::Rect window = dropWindow();
         for (Control& c : controls_) {
             if (c.kind == Kind::Drop) drops_[c.key].Layout(window);
         }
@@ -2079,6 +2079,21 @@ class InspectorPanel {
                 y_ += Metrics::kRowH + Metrics::kGap;
 
                 if (open) {
+                    // Reflexo SSR desta camada: duas caixas lado a lado (recebe reflexo / aparece em reflexos). Gravam ao clicar.
+                    {
+                        const float half = fullW * 0.5f;
+                        Control& r1 = add(Kind::Check, rect(innerX_, y_, half, Metrics::kRowH), nextKey());
+                        r1.checked = l.reflects;
+                        r1.setB = [&l, saveLayers](bool on) { l.reflects = on; saveLayers(); };
+                        canvas_.addText(innerX_ + Metrics::kCheckBox + Metrics::kCheckGap, y_ + 5.f, T("Receives reflections"), Metrics::kSmallFont, theme_.text,
+                                        half - Metrics::kCheckBox - Metrics::kCheckGap);
+                        Control& r2 = add(Kind::Check, rect(innerX_ + half, y_, half, Metrics::kRowH), nextKey());
+                        r2.checked = l.visibleInReflections;
+                        r2.setB = [&l, saveLayers](bool on) { l.visibleInReflections = on; saveLayers(); };
+                        canvas_.addText(innerX_ + half + Metrics::kCheckBox + Metrics::kCheckGap, y_ + 5.f, T("Shows in reflections"), Metrics::kSmallFont,
+                                        theme_.text, half - Metrics::kCheckBox - Metrics::kCheckGap);
+                        nextRow();
+                    }
                     canvas_.addText(innerX_ + 6.f, y_ + 3.f, T("LOD Dissolve faces per distance:"), Metrics::kSmallFont, theme_.textDim, fullW - 12.f);
                     y_ += Metrics::kRowH - 4.f;
 
@@ -2141,6 +2156,10 @@ class InspectorPanel {
         });
         checkField(T("Auto bake"), &lp.autoBake);
         checkField(T("Realtime"), &lp.realtime);
+        checkField(T("Box projection (parallax)"), &lp.boxProjection);
+        slider(T("Room half X (m)"), &lp.boxHalf[0], {0.5f, 100.f});
+        slider(T("Room half Y (m)"), &lp.boxHalf[1], {0.5f, 100.f});
+        slider(T("Room half Z (m)"), &lp.boxHalf[2], {0.5f, 100.f});
         button(innerX_, T("Bake probe"), [this] { if (hooks_.bakeProbe) hooks_.bakeProbe(); }, Metrics::kButtonW + 24.f);
         nextRow();
         endSection();
@@ -2521,7 +2540,7 @@ class InspectorPanel {
     // Aplica o ponteiro a uma lista (dropdown): abrir, escolher uma opcao ou fechar.
     void applyDrop(Control& c, Elm::PointerPhase phase, SU::Vec2 p) {
         Elm::Dropdown& dd = drops_[c.key];
-        const SU::Rect window{{0.f, visible_.y - origin_.y}, {width_, visible_.h}};
+        const SU::Rect window = dropWindow();   // mesma janela do Layout: a lista clicada e a lista desenhada tem que ser a mesma
         const bool onList = dd.control.open && contains(dd.Popup(), p);
         Elm::DropdownEvents ev;
         if (onList) {
@@ -2535,6 +2554,13 @@ class InspectorPanel {
             }
         }
         if (ev.valueChanged && c.setIndex) c.setIndex(dd.control.selectedIndex);
+    }
+
+    // Janela onde as listas suspensas podem aparecer: do topo visivel do corpo ate a borda de baixo do quadro.
+    // Usada igual no Layout (desenho) e no clique, senao a lista aberta e a lista clicada ficam em lugares diferentes.
+    [[nodiscard]] SU::Rect dropWindow() const {
+        const float localTop = visible_.y - origin_.y;
+        return SU::Rect{{0.f, localTop}, {width_, 4096.f}};
     }
 
     // Monta o evento de ponteiro relativo a caixa do controle.

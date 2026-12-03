@@ -88,12 +88,21 @@ inline f32 packMaterialExtra(f32 normalStrength, f32 alphaCutoff) {
   auto q = [](f32 v01) { return static_cast<f32>(static_cast<int>(std::clamp(v01, 0.f, 1.f) * 1023.f + 0.5f)); };
   return q(normalStrength * 0.5f) * 1024.f + q(alphaCutoff);
 }
-// Empacota hasTex (1b) + shaderMode (4b) + clearcoat (7b: 0..127) + transmission (7b: 0..127) num float exato (19 bits < 24b mantissa).
-// Retrocompativel: quando clearcoat == 0 e transmission == 0, o valor e exatamente (hasTex ? 1 : 0) + shaderMode * 2.
-inline f32 packShaderInfo(bool hasTex, u8 shaderMode, f32 clearcoat = 0.f, f32 transmission = 0.f) {
+// Empacota hasTex (1b) + shaderMode (4b) + clearcoat (7b: 0..127) + transmission (7b: 0..127) + bits de reflexo SSR (2b) num float
+// exato (21 bits < 24b mantissa). Os bits de reflexo ficam em 19..20 (kReflShift): o pbr.hlsl so le ate o bit 18 e os ignora.
+// `reflBits` (bit0 = recebe reflexo, bit1 = aparece em reflexos): padrao 3 = objeto comum, que reflete e aparece nos reflexos.
+inline constexpr u32 kProxyReflShift = 19u;
+inline f32 packShaderInfo(bool hasTex, u8 shaderMode, f32 clearcoat = 0.f, f32 transmission = 0.f, u32 reflBits = 3u) {
   const int cc = static_cast<int>(std::clamp(clearcoat, 0.f, 1.f) * 127.f + 0.5f);
   const int tr = static_cast<int>(std::clamp(transmission, 0.f, 1.f) * 127.f + 0.5f);
-  return static_cast<f32>((hasTex ? 1 : 0) + static_cast<int>(shaderMode & 15u) * 2 + cc * 32 + tr * 4096);
+  const int rb = static_cast<int>((reflBits & 3u) << kProxyReflShift);
+  return static_cast<f32>((hasTex ? 1 : 0) + static_cast<int>(shaderMode & 15u) * 2 + cc * 32 + tr * 4096 + rb);
+}
+// Troca so os bits de reflexo de um proxy ja empacotado (texInfo.z), sem mexer no resto. Usado pelo EM por camada.
+inline void setProxyReflectionBits(ProxyParams& p, u32 reflBits) {
+  const u32 v = static_cast<u32>(p.texInfo[2] + 0.5f);
+  const u32 low = v & ((1u << kProxyReflShift) - 1u);
+  p.texInfo[2] = static_cast<f32>(low | ((reflBits & 3u) << kProxyReflShift));
 }
 // Textura de albedo/normal utilizavel (carregada e valida): a mesma regra do GpuRenderer::textureFor.
 inline bool textureUsable(const Texture* t) { return t && t->valid() && t->id != 0; }

@@ -19,6 +19,7 @@ struct DevFlags {
   bool gpuTimers = false;      // TOOL_GPU_TIMERS=1: tempo de GPU por passe (docs/planos/33_TEMPO_GPU.md)
   bool uiGpu = false;          // TOOL_UI_GPU=1: desenha a interface pelo Diligent (equivale a --ui-gpu)
   bool skyCpu = false;         // TOOL_SKY_CPU: forca o skybox antigo da CPU (comparacao com o da GPU)
+  bool postFxCpu = false;      // TOOL_POSTFX_CPU: pos-processamento (exposicao, vinheta...) na CPU em vez da GPU (comparacao A/B)
   bool moverNoShadow = false;  // TOOL_MOVER_NOSHADOW: esferas sem sombra (A/B do --gpu-motion)
   bool incOff = false;         // TOOL_INC=0: desliga a atualizacao incremental (cache de matrizes e sync do EM)
   bool emOff = false;          // TOOL_EM=0: desliga o caminho do Entity Manager
@@ -46,6 +47,7 @@ inline DevFlags readDevFlags() {
   if (const char* v = envRaw("TOOL_GPU_TIMERS")) f.gpuTimers = v[0] == '1';
   if (const char* v = envRaw("TOOL_UI_GPU")) f.uiGpu = v[0] == '1';
   f.skyCpu = envRaw("TOOL_SKY_CPU") != nullptr;
+  f.postFxCpu = envRaw("TOOL_POSTFX_CPU") != nullptr;
   f.moverNoShadow = envRaw("TOOL_MOVER_NOSHADOW") != nullptr;
   if (const char* v = envRaw("TOOL_INC")) f.incOff = v[0] == '0';
   if (const char* v = envRaw("TOOL_EM")) f.emOff = v[0] == '0';

@@ -165,13 +165,13 @@ struct Editor {
 
   // janelas
   bool showHierarchy = true, showInspector = true, showConsole = true, showProfiler = true, showScene = true, showGame = true;
-  bool showEditMesh = false, showPaintMesh = false;   // janelas de recursos futuros (so aviso de "em desenvolvimento")
+  bool showEditMesh = true, showPaintMesh = false;   // janelas de recursos futuros (so aviso de "em desenvolvimento")
   bool showAssets = true, showScenes = true, showCoding = true, showNarrative = true, showSettings = true, showInputMap = false;
   // Mesh Editor (plano 43, escopo 3): a flag showEditMesh abre a janela; a camera orbital e o modo sao do editor.
   float meshYaw = 0.6f, meshPitch = 0.35f, meshDist = 3.f;
   int meshMode = 0;   // 0 = vertice, 1 = aresta, 2 = face
   // Sprite Editor (plano 43, escopo 7): janela da folha do sprite selecionado; o modo Pivo e do editor.
-  bool showSpriteEditor = false;
+  bool showSpriteEditor = true;   // padrao: aberto, junto de Game/Scene (ver buildDefault do dock)
   bool spritePivotMode = false;
   bool spriteAlphaMode = false;   // Sprite Editor: mostra as regioes opacas da imagem (fatiamento por alfa) em vez da grade
   bool spritePaintMode = false;   // Sprite Editor: modo de pintura (pincel, borracha, balde) sobre a copia da imagem
@@ -669,6 +669,11 @@ struct Editor {
   bool uiGpuActive = false;               // a UI esta no Diligent agora (a janela principal pertence ao dispositivo)
   tool::rhi::TextureId lastGpuViewTex{};  // Escopo 02: textura RHI final entregue sem readback quando Zero-Copy esta ativo
   bool renderViewHasCpuPost_ = false;
+  // Pos-processamento de imagem (exposicao, vinheta...) na GPU: renderView guarda o fx do pedido; renderScene o entrega ao GpuRenderer
+  // antes de end(); gpuPostDone_ diz que a imagem devolvida ja saiu com ele aplicado (a CPU, applyPostFx, so roda sem isso).
+  const tool::PostFx* pendingFx_ = nullptr;
+  bool gpuPostDone_ = false;
+  bool gpuPostPossible() const { return apiActive != 0 && gpu.postFxReady() && !devFlags().postFxCpu; }
   bool canZeroCopyView(int vi) const {
     if (!uiGpuActive || apiActive == 0 || softScaling() || renderViewHasCpuPost_) return false;
     if (showScene && showGame) return false;   // com 2 vistas simultaneas, gpu.out_ e compartilhado: usa fallback seguro
@@ -1623,10 +1628,22 @@ struct Editor {
       if (d > scene.world().get<LightProbeComp>(pb.e)->radius) continue;
       if (best < 0 || d < bestD) { best = static_cast<int>(i); bestD = d; }
     }
+    applyProbeVolume(best);   // o volume (centro, sala, parallax) muda na hora que a inspector muda: sem trocar o atlas
     if (best == probeUploaded_) return;
     probeUploaded_ = best;
     if (best < 0) gpu.clearProbeAtlas();
     else gpu.setProbeAtlas(probeBakes_[static_cast<std::size_t>(best)].atlas.data());
+  }
+
+  // Envia a GPU o volume da sonda escolhida (centro, meia-medida da sala e parallax). Sem sonda, o parallax fica desligado.
+  void applyProbeVolume(int best) {
+    if (best < 0) { const float z[3] = {0.f, 0.f, 0.f}, one[3] = {1.f, 1.f, 1.f}; gpu.setProbeVolume(z, one, false); return; }
+    const ProbeBake& pb = probeBakes_[static_cast<std::size_t>(best)];
+    const LightProbeComp* lp = scene.world().get<LightProbeComp>(pb.e);
+    if (!lp) return;
+    const tool::Vec3 c = worldPos(pb.e);
+    const float center[3] = {c.x, c.y, c.z};
+    gpu.setProbeVolume(center, lp->boxHalf, lp->boxProjection);
   }
 
   // Probes "Auto bake" sem entrada nesta cena: entram na fila uma vez (a captura e feita pelo quadro).
@@ -1650,9 +1667,13 @@ struct Editor {
     viewOutW = w; viewOutH = h;   // renderScene troca por fsrOutW/H se o FSR 1 entregou a imagem ampliada
     {
       ZoneTimer zt(prof, zone);
-      renderViewHasCpuPost_ = (fx && fx->active());
+      pendingFx_ = (fx && fx->active()) ? fx : nullptr;
+      gpuPostDone_ = false;
+      // Sem GPU de pos-processamento (Software ou shader ausente), o zero-copy fica desligado: a CPU precisa da imagem.
+      renderViewHasCpuPost_ = pendingFx_ && !gpuPostPossible();
       out = renderScene(cam, w, h, highlight, vi, gameGridSlot);
       renderViewHasCpuPost_ = false;
+      pendingFx_ = nullptr;
     }
     // Tamanho real do buffer devolvido (o FSR 1 amplia na GPU antes da leitura).
     const int ow = viewOutW, oh = viewOutH;
@@ -1674,7 +1695,7 @@ struct Editor {
       tool::applyGlowRgba8(px, static_cast<unsigned>(w), static_cast<unsigned>(h), renderer.glowLinear(), L.bloomStrength); // so o que emite brilha
       out = px;
     }
-    if (out && fx && fx->active()) {
+    if (out && fx && fx->active() && !(gpuPostDone_ && apiActive != 0 && out == gpuPixels[vi].data())) {
       ZoneTimer zt(prof, Zone::PostFx);
       tool::u8* px = (apiActive != 0 && out == gpuPixels[vi].data()) ? gpuPixels[vi].data() : renderer.pixelsMutable();
       tool::applyPostFx(px, ow, oh, *fx);
@@ -2122,7 +2143,10 @@ private:
         gpu.setBloom(sceneInfo.render.lighting.bloom, sceneInfo.render.lighting.bloomThreshold, sceneInfo.render.lighting.bloomStrength);
         gpu.setAerialFog(sceneInfo.render.aerialFog);
         gpu.setFxaa(aaMode == 1);
+        // Pos-processamento na GPU: so se o ceu tambem ja foi desenhado la (o da CPU entra DEPOIS do pos-processamento no caminho da CPU).
+        gpu.setPostFx((pendingFx_ && gpuPostPossible() && (skyOnGpu_[vi] || !sceneInfo.sky.enabled || cam.ortho)) ? *pendingFx_ : tool::PostFx{});
         gpu.end();
+        gpuPostDone_ = gpu.postFxApplied();
         if (emLive_) {
           if (gpu.entityManagerFailed()) {   // a GPU nao conseguiu sincronizar o EM: este quadro saiu sem os objetos dele; volta ao caminho da CPU
             emFailed_ = true;

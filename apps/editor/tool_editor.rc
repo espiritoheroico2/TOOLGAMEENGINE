@@ -1,0 +1,31 @@
+// Recurso de versao do ToolEditor.exe (Windows): aparece em Propriedades > Detalhes do executavel.
+// Mantenha a versao igual a project(ToolEngine VERSION ...) do CMakeLists.txt raiz (1.0.0).
+#include <winver.h>
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION     1,0,0,0
+ PRODUCTVERSION  1,0,0,0
+ FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+ FILEFLAGS       0
+ FILEOS          VOS__WINDOWS32
+ FILETYPE        VFT_APP
+ FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "ToolEngine"
+            VALUE "FileDescription",  "ToolEngine Editor"
+            VALUE "FileVersion",      "1.0.0.0"
+            VALUE "InternalName",     "ToolEditor"
+            VALUE "OriginalFilename", "ToolEditor.exe"
+            VALUE "ProductName",      "ToolEngine"
+            VALUE "ProductVersion",   "1.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

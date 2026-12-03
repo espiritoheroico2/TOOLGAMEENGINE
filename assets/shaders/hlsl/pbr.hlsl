@@ -18,6 +18,8 @@ cbuffer FrameBuffer : register(b4) {
   float3   cameraPos; float _pad0;
   float4   aerialColor;  // rgb = cor do horizonte/espalhamento (linear), w = densidade exponencial (0 = desligado)
   float4   aerialParams; // x = distancia inicial (m), y = altitude base (m), z = queda por altitude (1/m), w = opacidade max
+  float4   probeCenter;  // sonda ativa: xyz = centro (mundo); w = 1 quando a projecao em caixa (parallax) esta ligada
+  float4   probeHalf;    // sonda ativa: xyz = meia-medida da sala (mundo)
 };
 #ifdef PBR_LEGACY_OBJECT
 cbuffer ObjectBuffer : register(b6) {
@@ -52,6 +54,16 @@ cbuffer BatchBuffer : register(b6) {
 Texture2D<float4> ProbeAtlas : register(t20);
 static const float3 kProbeFwd[6] = {float3(1, 0, 0), float3(-1, 0, 0), float3(0, 1, 0), float3(0, -1, 0), float3(0, 0, 1), float3(0, 0, -1)};
 static const float3 kProbeUp[6]  = {float3(0, 1, 0), float3(0, 1, 0), float3(0, 0, -1), float3(0, 0, 1), float3(0, 1, 0), float3(0, 1, 0)};
+// Projecao em caixa (parallax): o raio de reflexo sai de p, bate na caixa da sala e a consulta ao cubemap usa a direcao
+// do ponto de impacto a partir do centro da sonda. Sem isso, o reflexo parece vir do infinito e desliza ao mover a camera.
+// c e h (centro e meia-medida da sala) chegam do VS por nointerpolation: o PS nao le o FrameBuffer (limite de UBO).
+float3 ProbeBoxDir(float3 p, float3 d, float3 c, float3 h) {
+  float3 dd = float3(abs(d.x) < 1e-5f ? 1e-5f : d.x, abs(d.y) < 1e-5f ? 1e-5f : d.y, abs(d.z) < 1e-5f ? 1e-5f : d.z);
+  float3 bmin = c - h, bmax = c + h;
+  float3 tfar = max((bmin - p) / dd, (bmax - p) / dd);
+  float t = max(min(min(tfar.x, tfar.y), tfar.z), 0.0f);
+  return p + d * t - c;
+}
 // Cor refletida pela sonda na direcao d (sem mips: a rugosidade so atenua). Sem sonda, o atlas e preto e a soma e zero.
 float3 ProbeReflection(float3 d, float roughness) {
   uint aw, ah;
@@ -100,6 +112,8 @@ struct VSOut {
   nointerpolation float2 normalInfo : TEXCOORD12; // material: x = forca do normal map (0 = sem mapa), y = alpha cutoff (0 = desligado)
   nointerpolation float4 aerialColor : TEXCOORD13;  // perspectiva aerea global (do FrameBuffer no VS -> PS sem UBO extra)
   nointerpolation float4 aerialParams : TEXCOORD14;
+  nointerpolation float4 probeC : TEXCOORD15;   // sonda ativa: xyz = centro, w = parallax ligado (do FrameBuffer no VS)
+  nointerpolation float4 probeH : TEXCOORD16;   // sonda ativa: xyz = meia-medida da sala
 };
 
 // Decodifica forca do normal map (0..2) e alpha cutoff (0..1) empacotados em UM float (sobra de fogParams.w):
@@ -109,6 +123,14 @@ float2 UnpackNormalCutoff(float packed) {
   float sq = floor(v / 1024.0f);
   float cq = v - sq * 1024.0f;
   return float2(sq * (2.0f / 1023.0f), cq * (1.0f / 1023.0f));
+}
+
+// Normal de mundo correta mesmo com escala nao uniforme: usa a transposta da inversa (cofatores das linhas da matriz 3x3).
+// Multiplicar pela propria matriz (o que o codigo fazia) inclina as normais de caixas esticadas: reflexo e luz saem "tortos".
+float3 WorldNormal(float3x3 M, float3 n) {
+  float3 r0 = M[0], r1 = M[1], r2 = M[2];
+  float3 c = float3(dot(cross(r1, r2), n), dot(cross(r2, r0), n), dot(cross(r0, r1), n));
+  return normalize(c) * (dot(r0, cross(r1, r2)) < 0.0 ? -1.0 : 1.0);   // espelhamento (det < 0) inverte o lado
 }
 
 VSOut VSMain(VSIn i) {
@@ -140,7 +162,7 @@ VSOut VSMain(VSIn i) {
 #endif
   float4 wp = mul(instanceWorld, float4(i.pos, 1.0));
   o.worldPos = wp.xyz;
-  o.normal = normalize(mul((float3x3)instanceWorld, i.normal));
+  o.normal = WorldNormal((float3x3)instanceWorld, i.normal);
   o.uv = i.uv;
   o.clip = mul(viewProj, wp);
   o.toCam = cameraPos - wp.xyz;
@@ -155,6 +177,7 @@ VSOut VSMain(VSIn i) {
   o.normalInfo = UnpackNormalCutoff(instanceFogParams.w);
   o.aerialColor = aerialColor;
   o.aerialParams = aerialParams;
+  o.probeC = probeCenter; o.probeH = probeHalf;
   return o;
 }
 
@@ -169,7 +192,7 @@ VSOut VSMainEm(VSIn i) {
   float4x4 instanceWorld = d.world;
   float4 wp = mul(instanceWorld, float4(i.pos, 1.0));
   o.worldPos = wp.xyz;
-  o.normal = normalize(mul((float3x3)instanceWorld, i.normal));
+  o.normal = WorldNormal((float3x3)instanceWorld, i.normal);
   o.uv = i.uv;
   o.clip = mul(viewProj, wp);
   o.toCam = cameraPos - wp.xyz;
@@ -184,6 +207,7 @@ VSOut VSMainEm(VSIn i) {
   o.normalInfo = UnpackNormalCutoff(d.fogParams.w);
   o.aerialColor = aerialColor;
   o.aerialParams = aerialParams;
+  o.probeC = probeCenter; o.probeH = probeHalf;
   return o;
 }
 #endif
@@ -267,7 +291,8 @@ float4 PSMain(VSOut i) : SV_Target {
   float3 kD = (1.0f - min(Fss, 1.0f)) * (1.0f - metal);     // energia que nao vira especular
   float3 R = normalize(lerp(N, N * (2.0f * dot(N, s.V)) - s.V, IblDominantDirFactor(s.roughness)));
   // Reflexo da sonda (cubemap capturado): soma por cima do IBL; sem sonda o atlas e preto e nao muda nada.
-  float3 ambient = kD * albedo * IblEvaluateIrradiance(N) + Fss * (IblEvaluateIrradiance(R) + ProbeReflection(R, s.roughness));
+  float3 Rp = i.probeC.w > 0.5f ? ProbeBoxDir(i.worldPos, R, i.probeC.xyz, i.probeH.xyz) : R;   // parallax: direcao corrigida pela sala
+  float3 ambient = kD * albedo * IblEvaluateIrradiance(N) + Fss * (IblEvaluateIrradiance(R) + ProbeReflection(Rp, s.roughness));
   float3 color = ambient * ao;
   // Luzes do sol, pontuais e spot: pelos clusters (e pelas cascatas do sol).
   color += EvaluateClusteredLights(s, i.worldPos, i.clip.xy, i.viewDepth, receive);

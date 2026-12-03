@@ -1489,6 +1489,17 @@ inline int runSelfTest(const std::string& samplesDir) {
     const tool::Json saved = reg.toJson();
     RenderLayerRegistry loaded; loaded.fromJson(saved);
     check(loaded.layers.size() == 3 && loaded.idByName("Props") == idProps, "render layers: JSON round-trip preserves layers and ids");
+    // Selecao de camadas para o SSR: bits de reflexo por camada, gravados no JSON e empacotados no proxy (texInfo.z, bits 19..20).
+    reg.findById(idProps)->reflects = false;
+    check(reg.reflectionBitsOf(idProps) == kReflBitVisible && reg.reflectionBitsOf(idChars) == kReflBitsAll, "ssr layers: bits per layer (receives / shows in reflections)");
+    RenderLayerRegistry reflLoaded; reflLoaded.fromJson(reg.toJson());
+    check(reflLoaded.reflectionBitsOf(idProps) == kReflBitVisible && reflLoaded.reflectionBitsOf(99) == kReflBitsAll, "ssr layers: reflection flags survive JSON; unknown layer = both bits");
+    tool::render::ProxyParams rp; rp.texInfo[2] = tool::render::packShaderInfo(true, 5, 0.5f, 0.25f, 1u);
+    tool::render::setProxyReflectionBits(rp, kReflBitVisible);
+    const std::uint32_t packed = static_cast<std::uint32_t>(rp.texInfo[2]);
+    check(((packed >> tool::render::kProxyReflShift) & 3u) == kReflBitVisible && (packed & 1u) == 1u && ((packed >> 1u) & 15u) == 5u,
+          "ssr layers: reflection bits in texInfo.z keep hasTex and shaderMode intact");
+    reg.findById(idProps)->reflects = true;
     // Propagacao na hierarquia: pai -> filhos/netos; filho -> NAO muda o pai.
     tool::Entity p = ed.make("RL_Parent"), c = ed.make("RL_Child"), gc = ed.make("RL_Grandchild");
     ed.setParent(c, p); ed.setParent(gc, c);
@@ -1637,7 +1648,8 @@ inline int runSelfTest(const std::string& samplesDir) {
           "shaders: basic shader library exposes all 7 built-in modes");
     tool::Material mat; mat.shaderMode = shaderModeOf("reflective");
     const tool::render::ProxyParams pp = tool::render::makeProxyParams(mat);
-    check(static_cast<int>(pp.texInfo[2]) == 6,
+    // Os bits 0..18 seguem o layout antigo (shaderMode = 6 para "reflective"); os bits 19..20 sao os de reflexo SSR (padrao 3).
+    check((static_cast<int>(pp.texInfo[2]) & ((1 << 19) - 1)) == 6 && ((static_cast<unsigned>(pp.texInfo[2]) >> 19) & 3u) == 3u,
           "shaders: shaderMode packs cleanly into ProxyParams::texInfo[2] for GPU-driven EntityManager");
     check(fs::exists("assets/shaders/hlsl/surface_common.hlsl") &&
           fs::exists("assets/shaders/hlsl/library/reflective_mirror.hlsl") &&
@@ -1940,6 +1952,20 @@ inline int runSelfTest(const std::string& samplesDir) {
     check(lpc && lpc->radius == 20.f && lpc->resolution == 128,
           "protocolo 1: LightProbeComp attaches cleanly with radius/resolution");
     ed.destroy(lp);
+
+    // 1A-2. Sonda com caixa de projecao (parallax): boxProjection e boxHalf sobrevivem a salvar e carregar a cena.
+    {
+      tool::Entity bp = ed.make("Probe Box Test");
+      LightProbeComp bpc{};
+      bpc.boxProjection = false; bpc.boxHalf[0] = 7.f; bpc.boxHalf[1] = 2.5f; bpc.boxHalf[2] = 9.f;
+      ed.scene.world().add<LightProbeComp>(bp, bpc);
+      tool::Entity bq = loadEntity(ed.scene, saveEntity(ed.scene, bp));
+      const auto* q = ed.scene.world().get<LightProbeComp>(bq);
+      check(q && !q->boxProjection && q->boxHalf[0] == 7.f && q->boxHalf[1] == 2.5f && q->boxHalf[2] == 9.f,
+            "protocolo 1: LightProbeComp box projection and half sizes survive save/load");
+      ed.destroy(bq);
+      ed.destroy(bp);
+    }
 
     // 1B. Captura de sonda: uma face por quadro; em 10 quadros a sonda fica completa e o atlas recebe pixels (o pulso extra cobre
     // uma entrada antiga de sonda apagada, que so consome um passo).

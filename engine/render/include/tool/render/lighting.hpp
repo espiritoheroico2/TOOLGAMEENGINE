@@ -78,7 +78,7 @@ struct LightingSettings {
   // SSR = reflexo por tela (ssr.hlsl): so superficies visiveis na tela, com a cor ja desenhada. Liga com o prepasso.
   bool ssr = false;
   f32 ssrStrength = 1.f;                // 0..1: intensidade maxima do reflexo (o Fresnel escala por angulo; 0.6 deixava fraco)
-  u32 ssrSteps = 32;                    // passos do raio (1..64)
+  u32 ssrSteps = 64;                    // passos do raio (1..64): 32 pulava paredes finas em angulos rasos
   f32 ssrMaxDist = 40.f;                // metros: alcance do raio
   f32 ssrThickness = 0.5f;              // metros: espessura aceita para um acerto
   // Ray tracing (CPU): oclusao ambiente por raios reais (BVH da LightPrism) no lugar do SSAO. So o renderizador de software;
@@ -180,7 +180,7 @@ struct LightFrame {
   LightPrism::Ssao::SsaoConfig ssao{};
   bool ssrOn = false;                    // SSR ligado neste quadro (LightingSettings::ssr)
   f32 ssrStrength = 1.f, ssrMaxDist = 40.f, ssrThickness = 0.5f;
-  u32 ssrSteps = 32;
+  u32 ssrSteps = 64;
   u32 pointShadowResolution = 512;
   bool shadows() const { return csm.gpu.cascadeCount > 0; }
 };

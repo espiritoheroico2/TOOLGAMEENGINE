@@ -71,10 +71,14 @@ struct FrameCB {
   f32 camera[3]; f32 pad = 0;
   f32 aerialColor[4] = {0.f, 0.f, 0.f, 0.f};   // rgb = cor linear, w = density (0 = desligado)
   f32 aerialParams[4] = {0.f, 0.f, 0.f, 0.f};  // x = startDist, y = heightBase, z = heightFalloff, w = maxOpacity
+  f32 probeCenter[4] = {0.f, 0.f, 0.f, 0.f};   // sonda ativa: xyz = centro (mundo), w = 1 quando a projecao em caixa (parallax) esta ligada
+  f32 probeHalf[4] = {0.f, 0.f, 0.f, 0.f};     // sonda ativa: xyz = meia-medida da sala (mundo)
 };
 struct ObjectCB { Mat4 world; f32 color[4]; f32 metallic, roughness, receiveShadow, pad; f32 texInfo[4]; f32 emissive[4]; f32 fogColor[4]; f32 fogParams[4]; };
 struct ShadowCB { Mat4 lightViewProj; };
 struct ShadowInstanceGPU { Mat4 world; };
+// Instancia do prepasso (80 B): matriz de mundo + (metalico, rugosidade, -, -), lido por prepass.hlsl para gravar o material no GBuf.
+struct PrepassInstanceGPU { Mat4 world; f32 mat[4]; };
 struct BatchCB { u32 first; u32 pad[3]; };
 struct BloomCB { f32 srcSize[2]; f32 haloSize[2]; f32 dir[2]; f32 threshold, strength; };
 // Culling GPU (frustum_cull.hlsl): planos do frustum e descritor de lote (32 B, igual a CullBatch do HLSL).
@@ -95,7 +99,7 @@ inline constexpr u32 kHizMaxLevels = 12;
 // no compute com Texture2D.Load (setTexture em pipeline de compute). Ver docs/planos/34_OCLUSAO_GPU.md.
 struct HizSet { rhi::TextureId lvl[kHizMaxLevels], depth; u32 n = 0; u64 lastUse = 0; };
 static_assert(sizeof(OccBatchCB) == 48 && sizeof(OccCB) == 96 && sizeof(HizCB) == 16, "layout dos cbuffers da oclusao GPU");
-static_assert(sizeof(FrameCB) == 176 && sizeof(ObjectCB) == 160 && sizeof(ShadowCB) == 64 && sizeof(ShadowInstanceGPU) == 64 && sizeof(BatchCB) == 16 && sizeof(BloomCB) == 32, "layout de cbuffer");
+static_assert(sizeof(FrameCB) == 208 && sizeof(ObjectCB) == 160 && sizeof(ShadowCB) == 64 && sizeof(ShadowInstanceGPU) == 64 && sizeof(BatchCB) == 16 && sizeof(BloomCB) == 32, "layout de cbuffer");
 static_assert(sizeof(InstanceGPU) == sizeof(ObjectCB), "layout de instancia deve bater com ObjectCB");
 
 // Particulas (particles.hlsl): um quad por particula (igual a tool::particles::QuadInstance, 32 B) e o pedido de desenho.
@@ -373,6 +377,26 @@ public:
       }
     }
 
+    // Pos-processamento na GPU (postfx.hlsl / postfx.ps.430.glsl): exposicao, contraste, saturacao, tint, vinheta e nitidez
+    // num passe de tela cheia depois do FXAA. Sem o shader, o editor continua com applyPostFx da CPU.
+    postFxReady_ = false;
+    {
+      std::string pfSrc;
+      bool havePf = false;
+      if (gl) { std::ifstream f(shaderDir + "/glsl/postfx.ps.430.glsl", std::ios::binary); havePf = static_cast<bool>(f); }
+      else havePf = loadHlsl(hlslDir, "postfx.hlsl", pfSrc);
+      if (havePf) {
+        rhi::ShaderDesc fs; fs.stage = rhi::ShaderStage::Pixel; fs.source = pfSrc;
+        fs.name = "postfx.ps"; fs.entry = "PostFxMain"; postFxPs_ = mk(fs);
+        rhi::PipelineDesc fp; fp.vs = fsVs_; fp.ps = postFxPs_; fp.name = "postfx";
+        fp.layout = {{3, 0}}; fp.vertexStride = 12; fp.depth = rhi::Format::None;
+        fp.uniformNames = {"PostFxCB"}; fp.textureNames = {"Src"}; fp.color = colorFmt_; fp.cull = rhi::CullMode::None;
+        postFxPipe_ = dev.createPipeline(fp);
+        postFxCb_ = dev.createBuffer({64u, rhi::BufferUsage::Uniform, true}, nullptr);
+        postFxReady_ = !postFxPs_.isNull() && !postFxPipe_.isNull() && !postFxCb_.isNull();
+      }
+    }
+
     // Particulas (particles.hlsl; no OpenGL, os GLSL particles.*.430.glsl gerados por tools/shaders/build_glsl.py).
     // Opcional: sem o shader o renderer segue sem elas. Antes o OpenGL ficava sempre sem particulas (faltava o GLSL).
     partReady_ = false;
@@ -511,6 +535,11 @@ public:
     return true;
   }
   // Atlas preto: a sonda nao reflete nada.
+  // Volume da sonda ativa para a projecao em caixa do reflexo: centro, meia-medida da sala e liga/desliga. Vai no FrameCB a cada quadro.
+  void setProbeVolume(const f32 center[3], const f32 half[3], bool on) {
+    for (int k = 0; k < 3; ++k) { probeVolCenter_[k] = center[k]; probeVolHalf_[k] = half[k]; }
+    probeVolOn_ = on;
+  }
   void clearProbeAtlas() {
     const std::vector<u8> black(static_cast<std::size_t>(tool::render::probe::kCols * tool::render::probe::kFaceSize) * (tool::render::probe::kRows * tool::render::probe::kFaceSize) * 4, 0);
     setProbeAtlas(black.data());
@@ -1088,6 +1117,8 @@ public:
     // ---- 2) passe principal ----
     FrameCB fc{};
     fc.viewProj = vp; fc.view = view; fc.camera[0] = cam_.eye.x; fc.camera[1] = cam_.eye.y; fc.camera[2] = cam_.eye.z;
+    for (int k = 0; k < 3; ++k) { fc.probeCenter[k] = probeVolCenter_[k]; fc.probeHalf[k] = probeVolHalf_[k]; }
+    fc.probeCenter[3] = probeVolOn_ ? 1.f : 0.f;
     if (aerialFog_.enabled && aerialFog_.density > 0.f && aerialFog_.maxOpacity > 0.f) {
       fc.aerialColor[0] = aerialFog_.color.x; fc.aerialColor[1] = aerialFog_.color.y; fc.aerialColor[2] = aerialFog_.color.z;
       fc.aerialColor[3] = aerialFog_.density;
@@ -1125,14 +1156,18 @@ public:
       if (!prepassCpu_.empty()) {
         tool::parallelFor(prepassCpu_.size(), 256, [&](size_t b, size_t e) {
           for (size_t i = b; i < e; ++i) {
-            prepassCpu_[i].world = draws_[renderQueues_.prepass[prepassPlan_.order[i]]].world;
+            const Draw& d = draws_[renderQueues_.prepass[prepassPlan_.order[i]]];
+            prepassCpu_[i].world = d.world;
+            prepassCpu_[i].mat[0] = d.mat.metallic; prepassCpu_[i].mat[1] = d.mat.roughness;
+            prepassCpu_[i].mat[2] = 3.f; prepassCpu_[i].mat[3] = 0.f;   // caminho legado sem camadas: recebe e aparece nos reflexos
           }
         });
-        if (ensureBuffer(prepassInstBuf_, prepassInstCap_, prepassCpu_.size(), sizeof(ShadowInstanceGPU))) {
-          dev_->updateBuffer(prepassInstBuf_, prepassCpu_.data(), prepassCpu_.size() * sizeof(ShadowInstanceGPU));
+        if (ensureBuffer(prepassInstBuf_, prepassInstCap_, prepassCpu_.size(), sizeof(PrepassInstanceGPU))) {
+          dev_->updateBuffer(prepassInstBuf_, prepassCpu_.data(), prepassCpu_.size() * sizeof(PrepassInstanceGPU));
         }
       }
       render::PassTimer prepassTimer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Prepass)]};
+      GpuZoneScope prepassGpuZone(dev_, "prepass");   // tempo de GPU do prepasso (medicao da fase 0 do plano 48)
       auto pl = dev_->beginCommands();
       pl->begin(gbuf_, depth_, 0.f, 0.f, 0.f, 0.f, depthClear);
       pl->setPipeline(prePipe_);
@@ -1446,6 +1481,8 @@ public:
       }
     }
     if (fxaaOn_ && fxaaReady_) { GpuZoneScope gpuZone(dev_, "fxaa"); runFxaa(); }
+    postFxApplied_ = false;
+    if (postFxOn_ && postFxReady_) { GpuZoneScope gpuZone(dev_, "Post-processing"); postFxApplied_ = runPostFx(); }
     releaseImports();
     drawCount_ = static_cast<u32>(opaquePlan_.batches.size()) + emDraws_;
   }
@@ -1455,6 +1492,10 @@ public:
   void setBloom(bool on, f32 threshold, f32 strength) { bloomOn_ = on; bloomThr_ = threshold; bloomStr_ = strength; }
   void setFxaa(bool on) { fxaaOn_ = on; }
   bool fxaaReady() const { return fxaaReady_; }
+  // Pos-processamento de imagem na GPU (mesma matematica de applyPostFx). Vale so para o proximo end(); passe PostFx inativo para desligar.
+  void setPostFx(const PostFx& fx) { postFxOn_ = fx.active(); postFx_ = fx; }
+  bool postFxReady() const { return postFxReady_; }
+  bool postFxApplied() const { return postFxApplied_; }   // o ultimo end() ja aplicou o pos-processamento na imagem entregue
   void setAerialFog(const AerialFogSettings& f) { aerialFog_ = f; }
   bool reversedZ() const { return reversedZ_; }
 
@@ -1894,6 +1935,39 @@ private:
     out_ = fxaaOut_;
   }
 
+  // Pos-processamento na GPU: le out_ (depois do FXAA) e escreve em postFxOut_. Devolve true se o passe rodou.
+  bool runPostFx() {
+    const u32 ow = fsrActive_ ? fsrOutW_ : w_, oh = fsrActive_ ? fsrOutH_ : h_;
+    if (ow == 0 || oh == 0 || out_.isNull()) return false;
+    if (postFxOut_.isNull() || postFxW_ != ow || postFxH_ != oh) {
+      if (!postFxOut_.isNull()) dev_->destroy(postFxOut_);
+      postFxOut_ = dev_->createTexture({ow, oh, 1, colorFmt_, true}, nullptr);
+      postFxW_ = ow; postFxH_ = oh;
+    }
+    if (postFxOut_.isNull()) return false;
+    const PostFx& fx = postFx_;
+    const bool doSat = std::abs(fx.saturation - 1.f) > 1e-3f, doTint = fx.tintStrength > 1e-3f, doVig = fx.vignette > 1e-3f;
+    const f32 v0 = fx.vignetteSize * fx.vignetteSize;
+    const f32 cb[16] = {
+      static_cast<f32>(ow), static_cast<f32>(oh), 1.f / static_cast<f32>(ow), 1.f / static_cast<f32>(oh),
+      std::exp2(fx.exposure), fx.contrast, doSat ? fx.saturation : 1.f, doTint ? fx.tintStrength : 0.f,
+      fx.tint[0], fx.tint[1], fx.tint[2], doVig ? fx.vignette : 0.f,
+      v0, 1.f / 1.2f, fx.sharpen > 1e-3f ? fx.sharpen * 0.8f : 0.f, 0.f};
+    dev_->updateBuffer(postFxCb_, cb, sizeof cb);
+    auto c = dev_->beginCommands();
+    c->begin(postFxOut_, kNullHandle, 0.f, 0.f, 0.f, 1.f);
+    c->setPipeline(postFxPipe_);
+    c->setUniform(0, postFxCb_);
+    c->setTexture(0, out_);
+    c->setVertexBuffer(fsVb_);
+    c->setIndexBuffer(fsIb_);
+    c->drawIndexed(3, 1);
+    c->end();
+    dev_->submit(*c);
+    out_ = postFxOut_;
+    return true;
+  }
+
   // Passe do SSR: le a cor (color_) e o GBuf do prepasso, e escreve em ssr_ a cena com o reflexo por cima.
   void runSsr() {
     render::PassTimer ssrTimer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Ssr)]};
@@ -2049,10 +2123,11 @@ private:
                     &prePipe_, &ssaoPipe_, &blurPipe_, &fsVb_, &fsIb_, &ssaoCb_, &preVs_, &prePs_, &fsVs_, &ssaoPs_, &blurPs_,
                     &emiPipe_, &emiPs_, &transPipe_, &pipeDs_, &transPipeDs_, &bloomThrPipe_, &bloomBlurPipe_, &bloomCompPipe_, &bloomCbThr_, &bloomCbH_, &bloomCbV_, &bloomCbComp_, &bloomThrPs_, &bloomBlurPs_, &bloomCompPs_,
                     &partVs_, &partPsAlpha_, &partPsAdd_, &partPsGlow_, &partPipeAlpha_, &partPipeAdd_, &partPipeGlow_, &partVb_, &partIb_, &partCb_, &partBuf_,
-                    &fxaaPs_, &fxaaPipe_, &fxaaCb_, &fxaaOut_,
+                    &fxaaPs_, &fxaaPipe_, &fxaaCb_, &fxaaOut_, &postFxPs_, &postFxPipe_, &postFxCb_, &postFxOut_,
                     &skyPs_, &skyPipe_, &skyCb_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     partCap_ = 0; partReady_ = false; pdraws_.clear(); partCpu_.clear();
     fxaaReady_ = false; fxaaW_ = 0; fxaaH_ = 0;
+    postFxReady_ = false; postFxOn_ = false; postFxApplied_ = false; postFxW_ = 0; postFxH_ = 0;
     skyReady_ = false; skyWanted_ = false;
     for (auto& t : shColor_) if (!t.isNull()) { dev_->destroy(t); t = kNullHandle; }
     for (auto& t : pointStrip_) if (!t.isNull()) { dev_->destroy(t); t = kNullHandle; }
@@ -2115,7 +2190,7 @@ private:
   u64 persistBuildBytes_ = 0, persistBuilds_ = 0;
   u32 cpuVisibleOpaque_ = 0;
   std::vector<InstanceGPU> instCpu_, emiCpu_, transCpu_;
-  std::vector<ShadowInstanceGPU> prepassCpu_;
+  std::vector<PrepassInstanceGPU> prepassCpu_;
   std::array<ShadowQueue, LightPrism::kMaxCsmCascades> csmQueues_;
   std::array<ShadowQueue, kMaxPointShadowLights * kMaxPointShadowFaces> pointQueues_;
   std::vector<const Draw*> shadowCasters_, shadowDrawsScratch_;
@@ -2126,6 +2201,8 @@ private:
   BatchPlan opaquePlan_, prepassPlan_, emissionPlan_, transparentPlan_;
   std::vector<ShadowInstanceGPU> shadowInstances_;
   rhi::TextureId brdfTex_;
+  f32 probeVolCenter_[3] = {0.f, 0.f, 0.f}, probeVolHalf_[3] = {1.f, 1.f, 1.f};   // volume da sonda ativa (ver setProbeVolume)
+  bool probeVolOn_ = false;
   rhi::TextureId probeAtlas_;   // atlas 3 x 2 faces da sonda de reflexo (ver setProbeAtlas)
   rhi::TextureId pointStrip_[kMaxPointShadowLights], pointDepth_;
   u32 pointW_ = 0, pointCount_ = 0, pointRes_ = 512;
@@ -2159,6 +2236,14 @@ private:
   rhi::TextureId fxaaOut_;
   u32 fxaaW_ = 0, fxaaH_ = 0;
   bool fxaaReady_ = false, fxaaOn_ = false;
+  // Pos-processamento de imagem na GPU (postfx.hlsl)
+  rhi::ShaderId postFxPs_;
+  rhi::PipelineId postFxPipe_;
+  rhi::BufferId postFxCb_;
+  rhi::TextureId postFxOut_;
+  u32 postFxW_ = 0, postFxH_ = 0;
+  bool postFxReady_ = false, postFxOn_ = false, postFxApplied_ = false;
+  PostFx postFx_;
   // Skybox na GPU (renderSkybox): shader, pipeline, constantes e o pedido do quadro (drawSkybox).
   rhi::ShaderId skyPs_;
   rhi::PipelineId skyPipe_;

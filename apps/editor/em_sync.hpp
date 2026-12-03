@@ -142,7 +142,7 @@ inline void Editor::emSyncScene() {
   }
   const std::array<std::uint64_t, 12> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<RenderLayerComp>() * 1099511628211ull), cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<Inactive>(),
                                              (static_cast<std::uint64_t>(selected.index) << 32) | selected.generation, lib.serial(), materials.serial(),
-                                             meshSig ^ (static_cast<std::uint64_t>(lib.meshCount()) << 48), 1ull, cw.storageCount<Transform>(), cw.epochOf<VoxelChunk>()};
+                                             meshSig ^ (static_cast<std::uint64_t>(lib.meshCount()) << 48), projSettings.renderLayers.reflectionSignature(), cw.storageCount<Transform>(), cw.epochOf<VoxelChunk>()};
   if (emKeyValid_ && key == emKey_) { syncGrassToEm(); return; }   // cena parada: custo O(1)
   // Os ponteiros de malha/textura guardados nos proxies ficam velhos se um asset saiu do cache ou uma malha interna mudou: recomeca limpo.
   const bool assetsChanged = emKeyValid_ && (key[6] != emKey_[6] || key[8] != emKey_[8]);
@@ -159,7 +159,9 @@ inline void Editor::emSyncScene() {
   // descendentes). Completa = primeira vez, assets mudaram, matrizes reconstruidas por inteiro, ou escrita em massa/cursor velho.
   tool::World& wmut = scene.world();
   const std::uint64_t mark = wmut.changeMark();   // carimbo ANTES de olhar: o que mudar depois entra na proxima sincronizacao
-  bool incremental = !first && emKeyValid_ && !assetsChanged && !wmDirtyAll_;
+  // Trocar os bits de reflexo de uma camada (key[9]) vale para todos os objetos dela: sincronizacao completa.
+  const bool reflChanged = emKeyValid_ && key[9] != emKey_[9];
+  bool incremental = !first && emKeyValid_ && !assetsChanged && !wmDirtyAll_ && !reflChanged;
   bool bulkFallback = false;                      // consulta de mudanca nao enumeravel (escrita em massa / cursor velho): hash completo do MeshRenderer
   emCandScratch_.clear();
   if (incremental) {
@@ -179,7 +181,7 @@ inline void Editor::emSyncScene() {
     if (!ok || emCandScratch_.size() > maxCand) { incremental = false; bulkFallback = !ok; }
   }
   // O que invalida o MeshRenderer de TODOS (so no modo completo): versao dele, estrutura, Inactive, selecao, assets.
-  const bool mrDirty = !incremental && (bulkFallback || first || !emKeyValid_ || key[0] != emKey_[0] || key[1] != emKey_[1] || key[4] != emKey_[4] || key[5] != emKey_[5] ||
+  const bool mrDirty = !incremental && (bulkFallback || first || !emKeyValid_ || reflChanged || key[0] != emKey_[0] || key[1] != emKey_[1] || key[4] != emKey_[4] || key[5] != emKey_[5] ||
                                         key[6] != emKey_[6] || key[7] != emKey_[7] || key[8] != emKey_[8]);
 
   const auto mv = cw.denseView<MeshRenderer>();
@@ -205,13 +207,18 @@ inline void Editor::emSyncScene() {
   const std::uint32_t selIdx = selected.index, selGen = selected.generation;
   // Classifica UMA entidade (usada pelas duas formas de passada): precisa de reclassificacao (kind 1) ou so da matriz (kind 2)?
   // mrCheck = o MeshRenderer pode ter mudado (compara o hash dos bytes com o do proxy).
+  // Assinatura da camada de um objeto: id + bits de reflexo. Trocar os bits de reflexo da camada re-classifica os proxies dela.
+  const auto layerSig = [&](tool::Entity e) -> std::uint64_t {
+    const std::uint32_t lid = entityRenderLayer(e);
+    return (static_cast<std::uint64_t>(lid) | (static_cast<std::uint64_t>(projSettings.renderLayers.reflectionBitsOf(lid)) << 8)) * 1099511628211ull;
+  };
   const auto classify = [&](std::uint32_t i, const MeshRenderer& mr, bool mrCheck, std::vector<Work>& out) {
     EmEntry& en = emEntry_[i];
     const std::uint32_t gen = cw.generationAt(i);
     const bool fresh = en.state == 0 || en.gen != gen;
     const bool selNow = i == selIdx && gen == selGen;
     const bool inactNow = cw.hasByIndex<Inactive>(i);                      // virou/deixou de ser inativo: muda de destino (estado 3)
-    const bool mrChanged = mrCheck && ((em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ (static_cast<std::uint64_t>(entityRenderLayer(tool::Entity{i, gen})) * 1099511628211ull)) != en.sigMr);
+    const bool mrChanged = mrCheck && ((em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ layerSig(tool::Entity{i, gen})) != en.sigMr);
     if (fresh || mrChanged || (selNow != (en.sel != 0)) || (inactNow != (en.state == 3))) { out.push_back({i, 1, {}}); return; }
     if (en.state == 1) {   // proxy parado no MeshRenderer: a matriz de mundo mudou? (caminho quente: so 12 comparacoes de float, sem copiar)
       const std::uint32_t d = emr.denseIndex(en.h);
@@ -344,8 +351,10 @@ inline void Editor::emSyncScene() {
     en.casts = 0;
     if (state == 1) {
       const tool::render::EmMaterialId matId = emr.registerMaterial(tool::render::makeMaterialKey(mat));
-      const tool::render::ProxyParams params = tool::render::makeProxyParams(mat);
       const std::uint32_t lid = entityRenderLayer(e) & 63u;
+      // Bits de reflexo da camada (SSR) vao para o proxy: o prepasso os grava no GBuf (ver prepass.hlsl).
+      tool::render::ProxyParams params = tool::render::makeProxyParams(mat);
+      tool::render::setProxyReflectionBits(params, projSettings.renderLayers.reflectionBitsOf(lid));
       const std::uint32_t flags = tool::render::kProxyVisible | (mat.castShadow ? tool::render::kProxyCastShadow : 0u) | (lid << 8);
       if (emr.alive(en.h)) {
         emr.setMeshMaterial(en.h, meshId, matId); emr.setParams(en.h, params, flags); emr.setWorld(en.h, w); ++emSync_.refreshed;
@@ -363,7 +372,8 @@ inline void Editor::emSyncScene() {
         vec.resize(extraSpecs.size(), tool::kNullHandle);
         for (std::size_t ei = 0; ei < extraSpecs.size(); ++ei) {
           const tool::render::EmMaterialId ematId = emr.registerMaterial(tool::render::makeMaterialKey(extraSpecs[ei].mat));
-          const tool::render::ProxyParams eparams = tool::render::makeProxyParams(extraSpecs[ei].mat);
+          tool::render::ProxyParams eparams = tool::render::makeProxyParams(extraSpecs[ei].mat);
+          tool::render::setProxyReflectionBits(eparams, projSettings.renderLayers.reflectionBitsOf(lid));
           const std::uint32_t eflags = tool::render::kProxyVisible | (extraSpecs[ei].mat.castShadow ? tool::render::kProxyCastShadow : 0u) | (lid << 8);
           if (emr.alive(vec[ei])) {
             emr.setMeshMaterial(vec[ei], extraSpecs[ei].mesh, ematId); emr.setParams(vec[ei], eparams, eflags); emr.setWorld(vec[ei], w);
@@ -387,7 +397,7 @@ inline void Editor::emSyncScene() {
       }
     }
     en.state = state; en.gen = e.generation; en.sel = (e == selected) ? 1 : 0;
-    en.sigMr = em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ (static_cast<std::uint64_t>(entityRenderLayer(e)) * 1099511628211ull);
+    en.sigMr = em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ layerSig(e);
     if (state == 2 || oldState == 2 || en.casts != oldCasts || (state == 1) != (oldState == 1)) listsDirty = true;
   }
   emPrevSelected_ = selected;
@@ -425,6 +435,8 @@ inline void Editor::emSyncScene() {
       ChunkMeshes& cm = chunkMeshesOf(ce, vc, nb);
       const std::uint64_t chunkSig = cm.stamp ^ em_detail::hashBytes(vc.palette, sizeof vc.palette);
       const std::uint32_t lid = entityRenderLayer(ce) & 63u;
+      const std::uint32_t reflBits = projSettings.renderLayers.reflectionBitsOf(lid);
+      const std::uint32_t lkey = lid | (reflBits << 8);   // identidade da camada para o cache do bloco (muda com os bits de reflexo)
       const bool affine = tool::render::isAffineFinite(wm);
       const tool::render::Mat34 m34 = affine ? tool::render::toMat34(wm) : tool::render::Mat34{};
       EmChunkEntry& en = emChunks_[i];
@@ -434,7 +446,7 @@ inline void Editor::emSyncScene() {
         en.gen = ce.generation;
       }
       en.seen = emChunkSeenStamp_;
-      if (en.hasWorld && en.sig == chunkSig && en.layer == lid && affine) {
+      if (en.hasWorld && en.sig == chunkSig && en.layer == lkey && affine) {
         if (!(en.world == m34)) {
           for (int t = 1; t < kBlockTypes; ++t) if (emr.alive(en.h[t]) && emr.setWorld34(en.h[t], m34)) ++emSync_.moved;
           en.world = m34;
@@ -454,7 +466,8 @@ inline void Editor::emSyncScene() {
         }
         const tool::Material mat{{vc.palette[t][0], vc.palette[t][1], vc.palette[t][2]}, 0.8f, 0.f, true, true};
         const tool::render::EmMaterialId matId = emr.registerMaterial(tool::render::makeMaterialKey(mat));
-        const tool::render::ProxyParams params = tool::render::makeProxyParams(mat);
+        tool::render::ProxyParams params = tool::render::makeProxyParams(mat);
+        tool::render::setProxyReflectionBits(params, reflBits);
         const std::uint32_t flags = tool::render::kProxyVisible | tool::render::kProxyCastShadow | tool::render::kProxyStatic | (lid << 8);
         if (emr.alive(en.h[t])) {
           emr.setMeshMaterial(en.h[t], meshId, matId); emr.setParams(en.h[t], params, flags); emr.setWorld34(en.h[t], m34); ++emSync_.refreshed;
@@ -465,7 +478,7 @@ inline void Editor::emSyncScene() {
           en.h[t] = emr.add(d); ++emSync_.added;
         }
       }
-      en.sig = chunkSig; en.layer = lid; en.world = m34; en.hasWorld = affine;
+      en.sig = chunkSig; en.layer = lkey; en.world = m34; en.hasWorld = affine;
     }
     for (auto it = emChunks_.begin(); it != emChunks_.end(); ) {
       if (it->second.seen != emChunkSeenStamp_) {

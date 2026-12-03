@@ -74,12 +74,12 @@ void TestWindowItemsShowCheckState() {
   MenuState state;
   state.hierarchy = true;
   auto menus = editor::mainmenu::buildMenus(state, Identity);
-  CHECK(menus[2].items[0].label == "[x] Hierarchy");
-  CHECK(menus[2].items[1].label == "[ ] Inspector");
+  CHECK(menus[2].items[0].label == "Hierarchy" && menus[2].items[0].checked == std::optional<bool>(true));
+  CHECK(menus[2].items[1].label == "Inspector" && menus[2].items[1].checked == std::optional<bool>(false));
   CHECK(editor::mainmenu::requestAt(2, 0).command == Command::ToggleHierarchy);
   state.lockInterface = true;
   menus = editor::mainmenu::buildMenus(state, Identity);
-  CHECK(menus[3].items[0].label == "[x] Lock interface");
+  CHECK(menus[3].items[0].label == "Lock interface" && menus[3].items[0].checked == std::optional<bool>(true));
 }
 
 void TestUndoRedoDisabledWhilePlaying() {

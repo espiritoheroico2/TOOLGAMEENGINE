@@ -8,6 +8,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -43,10 +44,13 @@ public:
         state_ = state;
         translate_ = translate;
         std::vector<SW::MenuBarEntry> menus;
+        checks_.clear();
         for (const MenuSpec& menu : buildMenus(state_, translate_)) {
             SW::MenuBarEntry entry;
             entry.label = menu.title;
+            checks_.emplace_back();
             for (const ItemSpec& item : menu.items) {
+                checks_.back().push_back(item.checked);
                 SW::MenuItem menuItem;
                 menuItem.label = item.label;
                 menuItem.shortcut = item.shortcut;
@@ -264,9 +268,20 @@ private:
                                             ? 0.0f
                                             : canvas_.layout(items[i].shortcut, kFontSize).size.x + kRowPadding;
             const SU::Vec4 textColor = items[i].disabled ? theme_.textDim : theme_.text;
-            canvas_.addText(row.position.x + kRowPadding,
+            // Item marcavel: caixa de verificacao (contorno, fundo e marca preenchida quando ligado) antes do nome.
+            float textX = row.position.x + kRowPadding;
+            const std::optional<bool> checked = menuIndex < checks_.size() && i < checks_[menuIndex].size() ? checks_[menuIndex][i] : std::nullopt;
+            if (checked) {
+                const float box = std::round(lineHeight * 0.72f);
+                const float bx = textX, by = row.position.y + (row.size.y - box) * 0.5f;
+                canvas_.addSolid(bx, by, box, box, theme_.textDim, 0.45f);
+                canvas_.addSolid(bx + 1.0f, by + 1.0f, box - 2.0f, box - 2.0f, style_.popup, 0.46f);
+                if (*checked) canvas_.addSolid(bx + 3.0f, by + 3.0f, box - 6.0f, box - 6.0f, style_.highlight, 0.47f);
+                textX += box + 8.0f;
+            }
+            canvas_.addText(textX,
                             row.position.y + (row.size.y - lineHeight) * 0.5f,
-                            items[i].label, kFontSize, textColor, row.size.x - 2.0f * kRowPadding - shortcutWidth);
+                            items[i].label, kFontSize, textColor, row.size.x - (textX - row.position.x) - kRowPadding - shortcutWidth);
             if (shortcutWidth > 0.0f) {
                 canvas_.addText(row.position.x + row.size.x - kRowPadding,
                                 row.position.y + (row.size.y - lineHeight) * 0.5f,
@@ -304,6 +319,7 @@ private:
     Style style_;
     SW::MenuBar bar_;
     MenuState state_;
+    std::vector<std::vector<std::optional<bool>>> checks_;   // estado marcavel de cada item de cada menu (paralelo a bar_.Menus())
     Translate translate_ = [](const char* text) { return text; };
     float barHeight_ = 0.0f;
     bool pointerCaptured_ = false;

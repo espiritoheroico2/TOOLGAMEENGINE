@@ -163,6 +163,10 @@ struct LightProbeComp {
   int resolution = 64;        // resolucao de cada face do cubemap (32, 64, 128, 256)
   bool autoBake = true;       // atualiza automaticamente ao carregar a cena
   bool realtime = false;      // atualiza em tempo real (mais pesado)
+  // Projecao em caixa (parallax): a sala em volta da sonda. O reflexo e consultado no ponto em que o raio bate nesta caixa,
+  // assim ele acompanha a geometria ao mover a camera. Desligado: o reflexo e tratado como vindo do infinito.
+  bool boxProjection = true;
+  float boxHalf[3] = {4.f, 4.f, 4.f};   // meia-medida da sala em metros (X, Y, Z)
 };
 
 // Ponto do ciclo dia/noite: na hora `hour` (0 a dayHours) a luz do sol tem esta cor RGB. Entre dois pontos a cor e interpolada.
@@ -847,6 +851,15 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
     }
     j.set("tools", arr);
   }
+  if (auto* lp = w.get<LightProbeComp>(e)) {
+    Json o = Json::object();
+    o.set("radius", static_cast<double>(lp->radius)); o.set("intensity", static_cast<double>(lp->intensity)); o.set("resolution", static_cast<double>(lp->resolution));
+    o.set("autoBake", lp->autoBake); o.set("realtime", lp->realtime); o.set("boxProjection", lp->boxProjection);
+    Json half = Json::array();
+    for (float v : lp->boxHalf) half.push(Json(static_cast<double>(v)));
+    o.set("boxHalf", half);
+    j.set("lightProbe", o);
+  }
   if (auto* sc2 = w.get<ScriptComp>(e)) { Json o = Json::object(); o.set("path", std::string(sc2->path)); o.set("enabled", sc2->enabled); j.set("script", o); }
   if (auto* a = w.get<AudioSource>(e)) {
     Json o = Json::object(); o.set("clip", std::string(a->clip)); o.set("volume", static_cast<double>(a->volume)); o.set("loop", a->loop); o.set("playOnStart", a->playOnStart);
@@ -1041,6 +1054,20 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
       t.player = std::clamp(static_cast<int>(o["player"].asNumber(1)), 1, 8); t.mode = std::clamp(static_cast<int>(o["mode"].asNumber(0)), 0, 3);
     }
     w.add<ToolsComp>(e, tl);
+  }
+  if (j.has("lightProbe")) {   // sonda de reflexo: a configuracao vai para a cena (o atlas baked nao; ele e refeito ao abrir)
+    const auto& o = j["lightProbe"]; LightProbeComp lp;
+    lp.radius = static_cast<float>(o["radius"].asNumber(lp.radius)); lp.intensity = static_cast<float>(o["intensity"].asNumber(lp.intensity));
+    lp.resolution = static_cast<int>(o["resolution"].asNumber(lp.resolution));
+    lp.autoBake = ser::flag(o, "autoBake", lp.autoBake); lp.realtime = ser::flag(o, "realtime", lp.realtime);
+    lp.boxProjection = ser::flag(o, "boxProjection", lp.boxProjection);
+    int k = 0;
+    for (const auto& v : o["boxHalf"].items()) {
+      if (k >= 3) break;
+      lp.boxHalf[k] = static_cast<float>(v.asNumber(lp.boxHalf[k]));
+      ++k;
+    }
+    w.add<LightProbeComp>(e, lp);
   }
   if (j.has("script")) { ScriptComp sc2; const auto& o = j["script"]; ser::copyStr(sc2.path, sizeof sc2.path, o["path"].asString()); sc2.enabled = ser::flag(o, "enabled", true); w.add<ScriptComp>(e, sc2); }
   if (j.has("audio")) {

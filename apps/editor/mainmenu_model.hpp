@@ -99,10 +99,11 @@ struct MenuState {
 };
 
 struct ItemSpec {
-  std::string label;      // ja traduzido; itens de janela trazem "[x] " ou "[ ] " antes do nome
+  std::string label;      // ja traduzido (sem marca de estado; ela fica em checked)
   std::string shortcut;   // ex.: "Ctrl+S"; vazio = sem atalho
   bool separator = false;
   bool disabled = false;
+  std::optional<bool> checked;   // itens marcaveis (janelas e opcoes): nullopt = item comum; a caixa e desenhada pelo painel
 };
 
 struct MenuSpec {
@@ -231,7 +232,8 @@ inline ItemSpec itemFor(const MenuState& s, const Def& def, Translate tr) {
     return item;
   }
   const std::optional<bool> on = toggleValue(s, def.command);
-  item.label = on ? std::string(*on ? "[x] " : "[ ] ") + tr(def.label) : std::string(tr(def.label));
+  item.label = std::string(tr(def.label));
+  item.checked = on;
   item.shortcut = def.shortcut;
   item.disabled = isDisabled(s, def.command);
   return item;

@@ -1,7 +1,7 @@
 // SSAO em espaco de tela, portado do compute da Light Prism (shaders/PostProcess/Ssao.compute.hlsl) para pixel shader,
 // porque o RHI da engine nao tem compute. Mesmo algoritmo, mesmas constantes (SsaoGPU, 576 bytes):
 //   SsaoMain : AO bruto (GBuf -> RawAo)        SsaoBlur : bilateral 4x4 (RawAo + GBuf -> Ao)
-// GBuf (RGBA16F, do prepass): xyz = normal de view, w = distancia linear de view (0 = sem geometria).
+// GBuf (RGBA16F, do prepass): xy = normal de view em octaedro, z = material (aqui nao usado), w = distancia linear de view (0 = sem geometria).
 // Diferenca: a profundidade ja vem linear do prepasso (a Light Prism linearizava o depth buffer reverso-Z).
 cbuffer SsaoCB : register(b4) {
   float4 Kernel[32];
@@ -20,6 +20,13 @@ VSOut VSMain(float3 pos : ATTRIB0) { VSOut o; o.clip = float4(pos, 1.0); return 
 
 static const float PI = 3.14159265359;
 float LinearDepth(int2 p) { return GBuf.Load(int3(p, 0)).w; }
+// Decodifica a normal de view do octaedro gravado pelo prepasso (xy em [0,1] -> [-1,1]).
+float3 OctDecode(float2 e) {
+  float3 n = float3(e, 1.0 - abs(e.x) - abs(e.y));
+  if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * float2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+  return normalize(n);
+}
+float3 GBufNormal(int2 p) { return OctDecode(GBuf.Load(int3(p, 0)).xy * 2.0 - 1.0); }
 float3 ViewPos(int2 p, float d) {
   float2 ndc = (float2(p) + 0.5) * InvSize * 2.0 - 1.0;
   ndc.y = -ndc.y;
@@ -36,7 +43,7 @@ float SsaoMain(VSOut i) : SV_Target {
   float d = LinearDepth(p);
   if (d <= 0.0) return 1.0;
   float3 pv = ViewPos(p, d);
-  float3 N = normalize(GBuf.Load(int3(p, 0)).xyz);
+  float3 N = GBufNormal(p);
   float3 up = abs(N.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0);
   float3 t0 = normalize(cross(up, N));
   float3 b0 = cross(N, t0);

@@ -454,14 +454,12 @@ class Host {
       d.overLeaf = true;
       d.leaf = leaf.leaf;
       const SU::Vec2 s = leaf.bounds.size, o = leaf.bounds.position;
+      // Agrupar em abas: soltar na faixa de abas/titulo da janela (ou no titulo de uma janela solta, acima). O miolo
+      // da janela nao agrupa: ali so vale a divisao pela borda mais proxima.
       const SU::Rect header{o, {s.x, std::min(kHeaderH, s.y)}};
-      const SU::Rect center{{o.x + s.x * 0.25f, o.y + s.y * 0.25f}, {s.x * 0.5f, s.y * 0.5f}};
       if (inside(header, p)) {
         d.tab = true;
         d.zone = header;
-      } else if (inside(center, p)) {
-        d.tab = true;
-        d.zone = center;
       } else if (s.x > 0.f && s.y > 0.f) {
         // Bordas externas: escolhe o lado mais proximo (normalizado pelas dimensoes da folha).
         const float nx = (p.x - o.x) / s.x;
@@ -801,6 +799,8 @@ class Host {
     if (has(Kind::Console)) model_.split(idOf(Kind::Scene), SW::DockSlot::Bottom, dock_layout::kBottomRatio, idOf(Kind::Console));
     tabInto(Kind::Scene, Kind::Game, has);
     tabInto(Kind::Scene, Kind::Coding, has);
+    tabInto(Kind::Scene, Kind::MeshEditor, has);     // Mesh Editor e Sprite Editor abrem como abas de Scene (padrao do dono)
+    tabInto(Kind::Scene, Kind::SpriteEditor, has);
     tabInto(Kind::Console, Kind::Profiler, has);
     tabInto(Kind::Console, Kind::Assets, has);
     // A ultima aba adicionada fica ativa; o padrao abre Scene e Console (a primeira de cada grupo).

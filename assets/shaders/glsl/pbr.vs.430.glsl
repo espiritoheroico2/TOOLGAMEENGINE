@@ -3,32 +3,6 @@
 #extension GL_ARB_shader_draw_parameters : enable
 #endif
 
-struct VSIn
-{
-    vec3 pos;
-    vec3 normal;
-    vec2 uv;
-    uint iid;
-};
-
-struct VSOut
-{
-    vec4 clip;
-    vec3 worldPos;
-    vec3 normal;
-    vec2 uv;
-    vec3 toCam;
-    float viewDepth;
-    vec4 baseColor;
-    vec4 material;
-    vec4 texInfo;
-    vec3 emissive;
-    vec4 fogColor;
-    vec4 fogParams;
-    vec4 uvXform;
-    vec2 normalInfo;
-};
-
 struct InstanceData
 {
     mat4 world;
@@ -43,111 +17,6 @@ struct InstanceData
     vec4 fogParams;
 };
 
-struct PointLight
-{
-    vec3 position;
-    float radius;
-    vec3 color;
-    float intensity;
-    uint flags;
-    uint layerMask;
-    uint shadowIndex;
-    float cullRadius;
-};
-
-struct SpotLight
-{
-    vec3 position;
-    float radius;
-    vec3 color;
-    float intensity;
-    vec3 direction;
-    float spotScale;
-    float spotOffset;
-    uint flags;
-    uint layerMask;
-    uint shadowIndex;
-};
-
-struct DirectionalLight
-{
-    vec3 direction;
-    float intensity;
-    vec3 color;
-    uint flags;
-};
-
-struct GlobalLighting
-{
-    uint numPointLights;
-    uint numSpotLights;
-    uint hasSun;
-    uint qualityFlags;
-    vec3 cameraPosition;
-    float preExposure;
-};
-
-struct CsmCascade
-{
-    mat4 viewProj;
-    float splitNear;
-    float splitFar;
-    float texelWorldSize;
-    float depthRange;
-};
-
-struct CsmData
-{
-    CsmCascade cascades[4];
-    uint cascadeCount;
-    float shadowMapSize;
-    float depthBias;
-    float normalBias;
-    float blendFraction;
-    uint pcfTaps;
-    vec2 _pad;
-};
-
-struct PointShadowLight
-{
-    vec4 posType;
-    vec4 params;
-    mat4 vp[6];
-};
-
-struct ClusterGrid
-{
-    uint gridX;
-    uint gridY;
-    uint gridZ;
-    uint tileSizePx;
-    float zNear;
-    float zFar;
-    float sliceScale;
-    float sliceBias;
-    vec2 projScale;
-    vec2 screenSize;
-    uint numPointLights;
-    uint numSpotLights;
-    uint maxLightsPerCluster;
-    uint maxIndices;
-};
-
-struct ClusterCell
-{
-    uint offset;
-    uint count;
-};
-
-struct IblData
-{
-    vec4 sh[9];
-    float intensity;
-    float specularMaxMip;
-    uint flags;
-    float _pad;
-};
-
 layout(binding = 17, std430) readonly buffer Instances
 {
     layout(row_major) InstanceData _data[];
@@ -156,7 +25,7 @@ layout(binding = 17, std430) readonly buffer Instances
 layout(binding = 6, std140) uniform BatchBuffer
 {
     uvec4 batchInfo;
-} _61;
+} _113;
 
 layout(binding = 4, std140) uniform FrameBuffer
 {
@@ -164,61 +33,11 @@ layout(binding = 4, std140) uniform FrameBuffer
     layout(row_major) mat4 view;
     vec3 cameraPos;
     float _pad0;
-} _179;
-
-layout(binding = 1, std430) readonly buffer PointLightsBuffer
-{
-    PointLight _data[];
-} PointLightsBuffer_1;
-
-layout(binding = 2, std430) readonly buffer SpotLightsBuffer
-{
-    SpotLight _data[];
-} SpotLightsBuffer_1;
-
-layout(binding = 1, std140) uniform SunLightCB
-{
-    DirectionalLight SunLight;
-} _313;
-
-layout(binding = 0, std140) uniform GlobalLightCB
-{
-    GlobalLighting Globals;
-} _317;
-
-layout(binding = 2, std140) uniform CsmCB
-{
-    CsmData Csm;
-} _324;
-
-layout(binding = 7, std140) uniform PointShadowCB
-{
-    uint pointShadowCount;
-    uint _pointShadowPad0;
-    uint _pointShadowPad1;
-    uint _pointShadowPad2;
-    layout(row_major) PointShadowLight PointShadows[4];
-} _337;
-
-layout(binding = 5, std140) uniform ClusterGridCB
-{
-    ClusterGrid ClusterGridData;
-} _345;
-
-layout(binding = 8, std430) readonly buffer LightGrid
-{
-    ClusterCell _data[];
-} LightGrid_1;
-
-layout(binding = 9, std430) readonly buffer LightIndexList
-{
-    uint _data[];
-} LightIndexList_1;
-
-layout(binding = 3, std140) uniform IblCB
-{
-    IblData Ibl;
-} _360;
+    vec4 aerialColor;
+    vec4 aerialParams;
+    vec4 probeCenter;
+    vec4 probeHalf;
+} _227;
 
 layout(location = 0) in vec3 i_pos;
 layout(location = 1) in vec3 i_normal;
@@ -241,84 +60,42 @@ layout(location = 9) flat out vec4 _entryPointOutput_fogColor;
 layout(location = 10) flat out vec4 _entryPointOutput_fogParams;
 layout(location = 11) flat out vec4 _entryPointOutput_uvXform;
 layout(location = 12) flat out vec2 _entryPointOutput_normalInfo;
+layout(location = 13) flat out vec4 _entryPointOutput_aerialColor;
+layout(location = 14) flat out vec4 _entryPointOutput_aerialParams;
+layout(location = 15) flat out vec4 _entryPointOutput_probeC;
+layout(location = 16) flat out vec4 _entryPointOutput_probeH;
 
 mat4 spvWorkaroundRowMajor(mat4 wrap) { return wrap; }
 
-vec2 UnpackNormalCutoff(float _packed)
-{
-    float v = floor(_packed + 0.5);
-    float sq = floor(v / 1024.0);
-    float cq = v - (sq * 1024.0);
-    return vec2(sq * 0.00195503421127796173095703125, cq * 0.000977517105638980865478515625);
-}
-
-VSOut _VSMain(VSIn i)
-{
-    uint _70 = _61.batchInfo.x + i.iid;
-    InstanceData d;
-    d.world = Instances_1._data[_70].world;
-    d.baseColor = Instances_1._data[_70].baseColor;
-    d.metallic = Instances_1._data[_70].metallic;
-    d.roughness = Instances_1._data[_70].roughness;
-    d.receiveShadow = Instances_1._data[_70].receiveShadow;
-    d._pad1 = Instances_1._data[_70]._pad1;
-    d.texInfo = Instances_1._data[_70].texInfo;
-    d.emissive = Instances_1._data[_70].emissive;
-    d.fogColor = Instances_1._data[_70].fogColor;
-    d.fogParams = Instances_1._data[_70].fogParams;
-    mat4 instanceWorld = d.world;
-    vec4 instanceBaseColor = d.baseColor;
-    float instanceMetallic = d.metallic;
-    float instanceRoughness = d.roughness;
-    float instanceReceiveShadow = d.receiveShadow;
-    vec4 instanceTexInfo = d.texInfo;
-    vec4 instanceEmissive = d.emissive;
-    vec4 instanceFogColor = d.fogColor;
-    vec4 instanceFogParams = d.fogParams;
-    vec4 instanceUvXform = vec4(d._pad1, d.texInfo.w, d.emissive.w, d.fogColor.w);
-    vec4 wp = vec4(i.pos, 1.0) * instanceWorld;
-    VSOut o;
-    o.worldPos = wp.xyz;
-    o.normal = normalize(i.normal * mat3(instanceWorld[0].xyz, instanceWorld[1].xyz, instanceWorld[2].xyz));
-    o.uv = i.uv;
-    o.clip = wp * spvWorkaroundRowMajor(_179.viewProj);
-    o.toCam = _179.cameraPos - wp.xyz;
-    o.viewDepth = -(wp * spvWorkaroundRowMajor(_179.view)).z;
-    o.baseColor = instanceBaseColor;
-    o.material = vec4(instanceMetallic, instanceRoughness, instanceReceiveShadow, 0.0);
-    o.texInfo = instanceTexInfo;
-    o.emissive = instanceEmissive.xyz;
-    o.fogColor = instanceFogColor;
-    o.fogParams = instanceFogParams;
-    o.uvXform = instanceUvXform;
-    float param = instanceFogParams.w;
-    o.normalInfo = UnpackNormalCutoff(param);
-    return o;
-}
-
 void main_inner()
 {
-    VSIn i;
-    i.pos = i_pos;
-    i.normal = i_normal;
-    i.uv = i_uv;
-    i.iid = uint((gl_InstanceID + SPIRV_Cross_BaseInstance));
-    VSIn param = i;
-    VSOut flattenTemp = _VSMain(param);
-    gl_Position = flattenTemp.clip;
-    _entryPointOutput_worldPos = flattenTemp.worldPos;
-    _entryPointOutput_normal = flattenTemp.normal;
-    _entryPointOutput_uv = flattenTemp.uv;
-    _entryPointOutput_toCam = flattenTemp.toCam;
-    _entryPointOutput_viewDepth = flattenTemp.viewDepth;
-    _entryPointOutput_baseColor = flattenTemp.baseColor;
-    _entryPointOutput_material = flattenTemp.material;
-    _entryPointOutput_texInfo = flattenTemp.texInfo;
-    _entryPointOutput_emissive = flattenTemp.emissive;
-    _entryPointOutput_fogColor = flattenTemp.fogColor;
-    _entryPointOutput_fogParams = flattenTemp.fogParams;
-    _entryPointOutput_uvXform = flattenTemp.uvXform;
-    _entryPointOutput_normalInfo = flattenTemp.normalInfo;
+    uint _481 = _113.batchInfo.x + uint((gl_InstanceID + SPIRV_Cross_BaseInstance));
+    vec4 _674 = Instances_1._data[_481].texInfo;
+    vec4 _675 = Instances_1._data[_481].emissive;
+    vec4 _676 = Instances_1._data[_481].fogColor;
+    vec4 _468 = Instances_1._data[_481].fogParams;
+    vec4 _538 = vec4(i_pos, 1.0) * Instances_1._data[_481].world;
+    mat3 _472 = mat3(Instances_1._data[_481].world[0].xyz, Instances_1._data[_481].world[1].xyz, Instances_1._data[_481].world[2].xyz);
+    float _655 = floor(_468.w + 0.5);
+    float _658 = floor(_655 * 0.0009765625);
+    gl_Position = _538 * spvWorkaroundRowMajor(_227.viewProj);
+    _entryPointOutput_worldPos = _538.xyz;
+    _entryPointOutput_normal = normalize(vec3(dot(cross(_472[1], _472[2]), i_normal), dot(cross(_472[2], _472[0]), i_normal), dot(cross(_472[0], _472[1]), i_normal))) * ((dot(_472[0], cross(_472[1], _472[2])) < 0.0) ? (-1.0) : 1.0);
+    _entryPointOutput_uv = i_uv;
+    _entryPointOutput_toCam = _227.cameraPos - _538.xyz;
+    _entryPointOutput_viewDepth = -(_538 * spvWorkaroundRowMajor(_227.view)).z;
+    _entryPointOutput_baseColor = Instances_1._data[_481].baseColor;
+    _entryPointOutput_material = vec4(Instances_1._data[_481].metallic, Instances_1._data[_481].roughness, Instances_1._data[_481].receiveShadow, 0.0);
+    _entryPointOutput_texInfo = Instances_1._data[_481].texInfo;
+    _entryPointOutput_emissive = Instances_1._data[_481].emissive.xyz;
+    _entryPointOutput_fogColor = Instances_1._data[_481].fogColor;
+    _entryPointOutput_fogParams = Instances_1._data[_481].fogParams;
+    _entryPointOutput_uvXform = vec4(Instances_1._data[_481]._pad1, _674.w, _675.w, _676.w);
+    _entryPointOutput_normalInfo = vec2(_658 * 0.00195503421127796173095703125, (_655 - (_658 * 1024.0)) * 0.000977517105638980865478515625);
+    _entryPointOutput_aerialColor = _227.aerialColor;
+    _entryPointOutput_aerialParams = _227.aerialParams;
+    _entryPointOutput_probeC = _227.probeCenter;
+    _entryPointOutput_probeH = _227.probeHalf;
 }
 
 

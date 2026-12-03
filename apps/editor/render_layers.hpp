@@ -21,10 +21,21 @@ struct LodDissolveStop {
   float dissolvePct = 0.f;    // percentual de dissolve de faces (0..100%)
 };
 
+// Bits de reflexo de uma camada (SSR), na mesma ordem do GBuf e do texInfo.z do proxy: bit0 = recebe reflexo, bit1 = aparece em reflexos.
+constexpr std::uint32_t kReflBitReceives = 1u;
+constexpr std::uint32_t kReflBitVisible = 2u;
+constexpr std::uint32_t kReflBitsAll = kReflBitReceives | kReflBitVisible;
+
 struct RenderLayerDef {
   std::uint32_t id = 0;
   std::string name = "Default";
   std::vector<LodDissolveStop> lodStops;
+  bool reflects = true;              // o SSR calcula reflexo nos pixels desta camada (desligado: sem reflexo nela)
+  bool visibleInReflections = true;  // objetos desta camada aparecem nos reflexos dos outros (desligado: o raio os atravessa)
+
+  std::uint32_t reflectionBits() const {
+    return (reflects ? kReflBitReceives : 0u) | (visibleInReflections ? kReflBitVisible : 0u);
+  }
 
   static std::vector<LodDissolveStop> defaultStops() {
     return {{30.f, 0.f}, {50.f, 25.f}, {70.f, 50.f}, {90.f, 90.f}};
@@ -79,6 +90,17 @@ struct RenderLayerRegistry {
   std::string nameOf(std::uint32_t id) const {
     const RenderLayerDef* l = findById(id);
     return l ? l->name : std::string("Default");
+  }
+  // Bits de reflexo da camada (id desconhecido = camada Default: reflete e aparece nos reflexos).
+  std::uint32_t reflectionBitsOf(std::uint32_t id) const {
+    const RenderLayerDef* l = findById(id);
+    return l ? l->reflectionBits() : kReflBitsAll;
+  }
+  // Assinatura dos bits de reflexo de todas as camadas: muda quando qualquer um muda (invalida os proxies do EM).
+  std::uint64_t reflectionSignature() const {
+    std::uint64_t h = 1469598103934665603ull;
+    for (const auto& l : layers) h = (h ^ ((static_cast<std::uint64_t>(l.id) << 2) | l.reflectionBits())) * 1099511628211ull;
+    return h;
   }
   std::size_t indexOfId(std::uint32_t id) const {
     for (std::size_t i = 0; i < layers.size(); ++i) if (layers[i].id == id) return i;
@@ -175,6 +197,8 @@ struct RenderLayerRegistry {
       Json o = Json::object();
       o.set("id", static_cast<double>(l.id));
       o.set("name", l.name);
+      o.set("reflects", l.reflects);
+      o.set("visibleInReflections", l.visibleInReflections);
       Json stops = Json::array();
       for (const auto& s : l.lodStops) {
         Json so = Json::object();
@@ -202,6 +226,8 @@ struct RenderLayerRegistry {
         RenderLayerDef d;
         d.id = static_cast<std::uint32_t>(rawId);
         d.name = std::move(nm);
+        d.reflects = o["reflects"].asBool(true);                          // ausente (projeto antigo) = reflete
+        d.visibleInReflections = o["visibleInReflections"].asBool(true);  // ausente = aparece nos reflexos
         if (o["lodStops"].isArray()) {
           for (const auto& so : o["lodStops"].items()) {
             if (!so.isObject() || d.lodStops.size() >= 16) continue;
