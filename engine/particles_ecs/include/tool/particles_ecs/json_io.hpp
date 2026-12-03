@@ -57,6 +57,9 @@ inline const char* moduleKindName(ModuleKind k) {
     case ModuleKind::Drag: return "drag";
     case ModuleKind::SizeOverLife: return "size_over_life";
     case ModuleKind::ColorOverLife: return "color_over_life";
+    case ModuleKind::Noise: return "noise";
+    case ModuleKind::Stretch: return "stretch";
+    case ModuleKind::Fluid: return "fluid";
   }
   return "gravity";
 }
@@ -65,6 +68,9 @@ inline ModuleKind moduleKindFrom(const std::string& s) {
   if (s == "drag") return ModuleKind::Drag;
   if (s == "size_over_life") return ModuleKind::SizeOverLife;
   if (s == "color_over_life") return ModuleKind::ColorOverLife;
+  if (s == "noise") return ModuleKind::Noise;
+  if (s == "stretch") return ModuleKind::Stretch;
+  if (s == "fluid") return ModuleKind::Fluid;
   return ModuleKind::Gravity;
 }
 
@@ -99,6 +105,18 @@ inline Json toJson(const ModuleDesc& m) {
       o.set("color_start", Json(static_cast<double>(m.colorStart)));
       o.set("color_end", Json(static_cast<double>(m.colorEnd)));
       break;
+    case ModuleKind::Noise:
+      o.set("amp", Json(static_cast<double>(m.amp)));
+      o.set("freq", Json(static_cast<double>(m.freq)));
+      o.set("noise_seed", Json(std::to_string(m.noiseSeed)));   // texto: u64 completo
+      break;
+    case ModuleKind::Stretch: o.set("stretch_factor", Json(static_cast<double>(m.stretchFactor))); break;
+    case ModuleKind::Fluid:
+      o.set("radius", Json(static_cast<double>(m.fluidRadius)));
+      o.set("stiffness", Json(static_cast<double>(m.stiffness)));
+      o.set("rest_density", Json(static_cast<double>(m.restDensity)));
+      o.set("viscosity", Json(static_cast<double>(m.viscosity)));
+      break;
   }
   return o;
 }
@@ -112,6 +130,21 @@ inline ModuleDesc moduleFromJson(const Json& j) {
   m.sizeEnd = static_cast<f32>(num(j, "size_end", m.sizeEnd));
   m.colorStart = color(j, "color_start", m.colorStart);
   m.colorEnd = color(j, "color_end", m.colorEnd);
+  m.amp = static_cast<f32>(num(j, "amp", m.amp));
+  m.freq = static_cast<f32>(num(j, "freq", m.freq));
+  const std::string seed = str(j, "noise_seed", "");
+  if (!seed.empty()) {
+    try {
+      m.noiseSeed = std::stoull(seed);
+    } catch (...) {
+      m.noiseSeed = ModuleDesc{}.noiseSeed;   // texto invalido mantem o padrao
+    }
+  }
+  m.stretchFactor = static_cast<f32>(num(j, "stretch_factor", m.stretchFactor));
+  m.fluidRadius = static_cast<f32>(num(j, "radius", m.fluidRadius));
+  m.stiffness = static_cast<f32>(num(j, "stiffness", m.stiffness));
+  m.restDensity = static_cast<f32>(num(j, "rest_density", m.restDensity));
+  m.viscosity = static_cast<f32>(num(j, "viscosity", m.viscosity));
   return m;
 }
 

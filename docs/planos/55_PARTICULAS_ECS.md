@@ -2,7 +2,7 @@
 
 Pedido N07 do `48_PEDIDOS_NOVOS_RECURSOS.md`: sistema de partículas refeito, nativo, orientado a dados e ECS, com
 milhões de partículas, fluidos, fumaça, nuvens e faíscas, aceitando malhas e shaders. Este plano cobre a
-**fase 1** (implementada nesta sessão) e descreve a **fase 2** (só documento).
+**fase 1** (biblioteca, testes e medição) e a **fase 2** (faíscas, nuvens e fluido em CPU; caminho GPU por compute implementado e testado contra a CPU).
 
 Biblioteca nova: `engine/particles_ecs` (alvo CMake `tool::particles_ecs`). Não substitui `engine/particles`
 (ParticleFx v2, que o editor ainda usa; ver "Nota de integração").
@@ -23,12 +23,13 @@ Biblioteca nova: `engine/particles_ecs` (alvo CMake `tool::particles_ecs`). Não
 | Mundo | `world.hpp`, `src/world.cpp` | Dono dos componentes (slots com geração), budget, passo, lotes de desenho. |
 | Material e shader | `material.hpp`, `src/material.cpp` | `Material`, `MaterialLibrary`, `ShaderRegistry` (gancho por nome). |
 | Malhas | `mesh.hpp`, `src/mesh.cpp` | `MeshData`, `MeshLibrary` com `quad`, `cube` e `sphere` embutidas. |
+| Campos (fase 2) | `fields.hpp`, `src/fields.cpp` | Módulos `Noise` (ruído), `Stretch` (rastro) e `Fluid` (SPH), sobre a pool. |
 | JSON | `json_io.hpp` | Leitura e gravação de `EmitterDesc`, `SpawnDesc`, `ModuleDesc` e `Material` (seção 1.5). |
 
 Regras de modelagem:
 
 - **Sem objeto por partícula.** A única coisa que cresce com o número de partículas são os vetores da pool
-  (11 arrays: `px py pz vx vy vz age life size0 size color`; 44 bytes por partícula).
+  (12 arrays: `px py pz vx vy vz age life size0 size stretch color`; 48 bytes por partícula).
 - **Emissor = componente ECS.** O `ParticleWorld` guarda os emissores em slots. O `EmitterHandle` tem índice e
   geração; ao destruir, a geração sobe e o handle antigo deixa de valer (`valid()` devolve falso).
 - **Partículas = linhas da pool do emissor.** As linhas vivas ficam densas em `[0, alive())`. Morrer é sair dessa
@@ -38,7 +39,7 @@ Regras de modelagem:
 - **Malha e material por emissor.** Cada emissor aponta para uma malha e um material da biblioteca. O mundo não
   desenha: `collectDraws` entrega um `DrawBatch` por emissor (ponteiros SoA, contagem viva, ids de malha e material).
 
-### 1.2 Módulos (fase 1)
+### 1.2 Módulos
 
 | Tipo | Efeito | Parâmetros |
 |---|---|---|
@@ -46,6 +47,9 @@ Regras de modelagem:
 | `Drag` | reduz a velocidade a cada segundo | `drag` (fração por segundo, 0..1) |
 | `SizeOverLife` | tamanho = tamanho do nascimento × lerp(início, fim, idade/vida) | `sizeStart`, `sizeEnd` |
 | `ColorOverLife` | cor = lerp(início, fim, idade/vida), canal a canal | `colorStart`, `colorEnd` (RGBA8) |
+| `Noise` (fase 2) | soma à velocidade um ruído de valor determinista (nuvens) | `amp`, `freq`, `noiseSeed` |
+| `Stretch` (fase 2) | rastro = fator × velocidade (faíscas) | `stretchFactor` |
+| `Fluid` (fase 2) | SPH: densidade, pressão e viscosidade entre vizinhos | `fluidRadius`, `stiffness`, `restDensity`, `viscosity` |
 
 Formas de nascimento: `Point`, `Sphere` (uniforme no volume), `Box` (uniforme no volume). Direção: cone em torno
 de +Y (`coneDeg`; 180 = todas as direções, amostragem uniforme na esfera).
@@ -77,7 +81,10 @@ para `ModuleDesc`, `SpawnDesc`, `EmitterDesc` e `Material`, mais `emitterFromTex
 - Ids de malha, material e textura: número; `kNone` vira `-1`.
 - Semente: texto decimal (u64 não cabe com exatidão em double).
 - Campo ausente usa o padrão da struct; tipo desconhecido de módulo ou forma cai no padrão.
-- Teste de ida e volta: **pendente** (ver seção 4).
+- Teste de ida e volta: feito (`particles_ecs_json_round_trip`).
+- Custo: só ao carregar e salvar um descritor. Não entra no passo de simulação, então não muda o desempenho por quadro.
+- Utilidade: permite definir emissores em arquivo (orientado a dados). Nenhum código de jogo ou editor usa isto ainda;
+  se nada consumir o JSON, a alternativa mais enxuta é remover o cabeçalho até a integração existir.
 
 ### 1.6 Material e gancho de shader
 
@@ -107,7 +114,20 @@ Arquivo: `tests/test_particles_ecs.cpp`. Executável: `tool_particles_ecs_tests`
 | `particles_ecs_draw_batches` | Um lote por emissor com partículas, contagem viva, malha e material do emissor. |
 | `particles_ecs_million_step_time_budget` | 1.000.000 de partículas: nascimento + medição de 20 passos estáveis, orçamento de 16,67 ms (enforçado em Release). |
 
-Resultado da última execução (Release): **12 testes, 0 falhas**.
+| `particles_ecs_json_round_trip` | Ida e volta de `EmitterDesc` e `Material` em JSON; semente acima de 2^53; `kNone` preservado; texto inválido recusado. |
+| `particles_ecs_json_defaults_and_unknown_kind` | Campo ausente usa o padrão da struct; módulo de tipo desconhecido cai em gravidade. |
+| `particles_ecs_thread_count_determinism` | Mesmo cenário com 1 thread e com todas: mesmas posições e mesmas mortes (150 mil partículas, vida variada, com compactação). |
+| `particles_ecs_compaction_keeps_order` | Compactação remove só as mortas e mantém a ordem das sobreviventes. |
+
+| `particles_ecs_stretch_follows_speed` | Faíscas: rastro = fator × velocidade, exposto no lote de desenho (fase 2). |
+| `particles_ecs_value_noise_and_noise_module` | Ruído determinista em [0,1], sensível à semente; módulo Noise limitado por amp × dt (fase 2). |
+| `particles_ecs_fluid_repels_and_ignores_isolated` | SPH: par próximo se afasta de forma simétrica; partícula isolada não recebe força (fase 2). |
+| `particles_gpu_matches_cpu_over_steps` (executável `tool_particles_gpu_tests`) | GPU e CPU iguais por 30 passos com nascimentos e mortes (fase 2, GPU). |
+| `particles_gpu_falls_back_to_cpu_exactly` (executável `tool_particles_gpu_tests`) | Módulo sem versão GPU: recuo para a CPU, resultado idêntico bit a bit (fase 2, GPU). |
+
+Resultado da última execução (Release): **19 testes, 0 falhas**. Os três de fase 2 foram escritos antes do código e
+viram vermelho (arquivo `fields.hpp` ausente) antes da implementação. Os três últimos da fase 1 (JSON de defaults,
+determinismo entre threads, compactação) passaram de imediato, porque descrevem comportamento que já existia.
 
 ### 2.1 Medição de 1 milhão de partículas
 
@@ -130,51 +150,71 @@ Build de Debug: o teste roda e imprime o tempo, mas não falha por orçamento (o
 
 ---
 
-## 3. Fase 2 (somente projeto; nada implementado)
+## 3. Fase 2 (módulos em CPU e caminho GPU implementados)
 
-Objetivo: fluidos, nuvens e faíscas como **módulos** sobre o mesmo modelo de dados, e um caminho de GPU com o
-mesmo layout SoA. Ordem sugerida: faíscas → nuvens → fluidos → GPU.
+Implementado: faíscas (`Stretch`), nuvens (`Noise`) e fluido SPH (`Fluid`), todos como módulos sobre a mesma pool,
+com testes; caminho GPU na seção 3.4. Não implementado: o módulo de colisão com plano (fica para quando houver cena que precise).
 
-### 3.1 Faíscas (módulo `Spark`)
+### 3.1 Faíscas (módulo `Stretch`)
 
-- Partículas curtas (vida 0,1 a 0,6 s), velocidade alta, cor quente que esfria com a idade (`ColorOverLife` já cobre).
-- Novo atributo `stretch`: a malha de faísca é alongada na direção da velocidade (escala ao longo de `v`).
-- Gravidade + arrasto de ar (já existem). Opcional: colisão simples com plano (`Plane` module, uma comparação por linha).
-- Renderização: malha `quad` alongada, ou sprite em linha no renderizador.
+- Atributo novo `stretch` na pool (4 bytes por partícula). `stretchStep` grava `fator × |velocidade|` depois da integração.
+- `DrawBatch::stretch` entrega o valor ao renderizador; a malha alongada na direção da velocidade é trabalho do renderizador (pendente).
+- Teste: `particles_ecs_stretch_follows_speed` (velocidade 2, fator 0,5 → rastro 1,0).
 
-### 3.2 Nuvens (módulo `Cloud`)
+### 3.2 Nuvens (módulo `Noise`)
 
-- Densidade por ruído (fBm) amostrado na posição de cada partícula: novo módulo `NoiseDisplacement`
-  (`amp`, `freq`, `seed`), que empurra a velocidade com um campo de ruído determinístico.
-- Muitas partículas grandes e de alfa baixo; ordenação por profundidade só se o renderizador precisar (custo alto).
-- Forma: `Sphere` ou `Box` de nascimento grande; `SizeOverLife` crescendo devagar.
-- Sombreamento: fora do escopo deste módulo; o material recebe um shader de nuvem pelo `ShaderRegistry`.
+- `valueNoise3`: ruído de valor 3D em [0, 1], vértices com hash determinista, interpolação com suavização 3t² − 2t³.
+- `noiseStep` soma à velocidade `2 × amp × (ruído − 0,5) × dt` em cada eixo; amostras deslocadas para os eixos não correlacionarem.
+- Teste: `particles_ecs_value_noise_and_noise_module` (determinismo, faixa, amp 0 não mexe, amp 5 limita a 0,5 por passo).
+- Forma e sombreamento de nuvem (grande, alfa baixo, crescimento lento) são configuração de emissor e material, não código novo.
 
-### 3.3 Fluidos (módulo `Fluid`)
+### 3.3 Fluido (módulo `Fluid`)
 
-- SPH-lite: cada partícula guarda densidade e pressão (novos atributos). Vizinhança por **grade espacial hash**
-  (célula = raio de influência), reconstruída por passo com contagem + prefixo.
-- Forças: pressão, viscosidade e gravidade, integradas com o mesmo `integrateRows` (ou kernel próprio).
-- Custo: dominado pela busca de vizinhos. Para 1 milhão, só faz sentido na GPU (ver 3.4).
-- Limite honesto: SPH em CPU passa de ~100 mil partículas com folga de quadro; acima disso, GPU.
+- SPH com núcleos de Müller: poly6 para densidade, spiky para o gradiente de pressão, laplaciano de viscosidade.
+- Pressão `p = max(0, k (ρ − ρ0))`: nunca puxa, só empurra. Vizinhos por grade de células de tamanho `h`, ordenada por chave.
+- Pares coincidentes são ignorados (sem direção). Aceleração divide por `ρ_i`.
+- `fluidStep` roda antes da integração. Dois passes por partícula: densidade, depois forças (aceleração em vetor à parte, para não ler velocidades já atualizadas).
+- Teste: `particles_ecs_fluid_repels_and_ignores_isolated` (par próximo se afasta, simétrico; partícula isolada não recebe força).
+- Shortcut: busca de vizinhos serial, com vetores temporários por passo. Upgrade: grade reutilizada e paralelismo quando passar de ~100 mil partículas. **Não medido em escala.**
 
-### 3.4 Caminho de GPU (`ISimBackend` = `gpu-compute`)
+### 3.4 Caminho de GPU (`ISimBackend` = `gpu-compute`): implementado e testado
 
-A interface `ISimBackend` já separa "nascer" e "simular". A versão GPU implementa as mesmas duas funções:
+Biblioteca `tool_particles_ecs_gpu` (`engine/particles_ecs/gpu/`), sobre a interface do RHI (`tool::rhi`, backend Diligent/Vulkan).
+Só é compilada com `TOOL_WITH_DILIGENT=ON`.
 
-1. **Dados:** cada vetor da pool vira um storage buffer (SSBO) com o mesmo layout SoA. Upload só na criação
-   e quando o emissor muda de forma; o resto fica na GPU.
-2. **Nascimento:** compute shader com o mesmo hash (`mix64` de `seed ^ mix64(índice)`), então CPU e GPU dão o
-   mesmo resultado para o mesmo índice global.
-3. **Simulação:** um dispatch por módulo (mesma ordem da lista), mais um kernel de integração e de contagem de mortas.
-4. **Compactação na GPU:** contagem de mortas por grupo, prefixo (scan) e escrita estável. O contador de vivas
-   fica num buffer de 4 bytes.
-5. **Desenho sem leitura:** o desenho instanciado usa o buffer de posições/tamanho/cor e um **draw indireto** com
-   o contador de vivas. Nada volta à CPU por quadro. `DrawBatch` passa a carregar handles de buffer, não ponteiros.
-6. **Budget:** o mesmo `ParticleWorld` e as mesmas contas de budget; a pool da GPU tem a capacidade reservada na criação.
+- **Layout:** cada conjunto (A/B) é um buffer de `uint` com os 12 atributos em blocos de `cap` (atributo `a` em `[a·cap, (a+1)·cap)`);
+  floats são guardados com `asuint`/`asfloat`. Um buffer por conjunto mantém cada kernel com no máximo 6 buffers de
+  armazenamento, porque o RHI usa variáveis dinâmicas e o Vulkan deste dispositivo aceita 8 por estágio.
+- **Nascimento:** a CPU sorteia as linhas novas (mesmo hash, mesmo resultado) e só essas linhas sobem para a GPU.
+- **Passo:** (1) kernel `integrate` (forças, posição, idade, curvas de vida, rastro, na mesma ordem da CPU);
+  (2) kernel `flags` (vivas = idade < vida); (3) kernel `scan` por grupo de 256 linhas; (4) a CPU lê as somas dos
+  grupos (leitura pequena) e calcula os deslocamentos; (5) kernel `scatter` copia as vivas do conjunto A para o B, na
+  mesma ordem. Compactação estável, igual à da CPU.
+- **Recuo para a CPU:** fluido, ruído e mais de um módulo do mesmo tipo de campo fazem o emissor baixar o estado,
+  simular na CPU e subir de volta. Resultado idêntico, custo alto. Shortcut: um módulo de fluido na GPU exige
+  kernel próprio com vizinhança (`shortcut: recuo caro por passo, quando houver cena com fluido na GPU`).
+- **Sincronização:** um passo espera a GPU terminar (`readBuffer`). Shortcut: a leitura das somas bloqueia o passo;
+  upgrade é um scan hierárquico inteiro na GPU, sem leitura.
 
-Pontos de atenção: sincronização (barreira entre módulos), escrita concorrente na compactação (scan resolve),
-e orçamento de memória da GPU (44 bytes por partícula + buffers de vizinhança para fluidos).
+**Testes** (`tests/test_particles_gpu.cpp`, executável `tool_particles_gpu_tests`, `ParticlesGpu.Core`):
+
+| Teste | O que prova |
+|---|---|
+| `particles_gpu_matches_cpu_over_steps` | 30 passos com gravidade, arrasto, tamanho, cor e rastro; rajadas no passo 0 e no 15 (testa o upload do nascimento); 50 mil de capacidade. GPU e CPU têm o mesmo número de vivas e de mortes (mortes > 0) e as mesmas linhas (posição, velocidade, idade, tamanho, rastro com tolerância 1e-3; cor com ±1 por canal). |
+| `particles_gpu_falls_back_to_cpu_exactly` | Fluido na cena: o backend recua para a CPU e o resultado fica idêntico bit a bit (`memcmp`). |
+
+Resultado da última execução (Release, Vulkan offscreen 64×64, adaptador local): **2 testes, 0 falhas**.
+
+**Como o teste foi possível (e o que atrasou):**
+- O `DiligentCore` está no projeto; o worktree recebeu um junction `third_party/DiligentCore` (ignorado pelo git).
+- Primeiro erro real: o HLSL usava `out` como nome de variável (palavra reservada); corrigido.
+- Segundo erro real: o kernel `scatter` tinha 28 buffers, acima do limite de 8 do dispositivo; corrigido pelo layout de um buffer por conjunto.
+- Erro de ambiente: no caminho longo do worktree (`out\_deps\...` dentro de `.claude\worktrees\epic-khorana-58826f`), o MSBuild
+  do Diligent falha ao criar arquivos `.tlog` (`FTK1011`). Solução usada: diretório de build curto (`C:/tp`) com
+  `-DTOOL_BUILD_TESTS=ON -DTOOL_WITH_DILIGENT=ON -DTOOL_WITH_EDITOR=OFF`.
+
+**Não medido:** tempo do passo na GPU (só correção). Os números de 1 milhão da seção 2.1 são da CPU. Medir a GPU
+fica como pendência (item 11).
 
 ### 3.5 Estado de Material e shader (fase 2)
 
@@ -190,24 +230,22 @@ Estado final das pendências da fase 1. "Feito" = código escrito; "Pendente" = 
 
 | # | Item | Estado | Observação |
 |---|---|---|---|
-| 1 | Leitura e gravação JSON de `EmitterDesc`, `SpawnDesc`, `ModuleDesc` e `Material` | Feito (código); teste **pendente** | `include/tool/particles_ecs/json_io.hpp`. Sem teste de ida e volta nesta etapa; sem compilação desta etapa. |
+| 1 | Leitura e gravação JSON de `EmitterDesc`, `SpawnDesc`, `ModuleDesc` e `Material` | Feito; compilado; teste de ida e volta passa | `include/tool/particles_ecs/json_io.hpp`. Teste `particles_ecs_json_round_trip`. Os casos de campo ausente e nome de módulo desconhecido ainda não têm teste. |
 | 2 | Renderização: consumir `collectDraws` (`DrawBatch`) | Pendente | Depende de `GpuRenderer::drawMany` e do editor; fora do escopo da fase 1 (ver seção 5). |
 | 3 | Compactação serial (`compactDead`) | Pendente | Precisa medir o caso de muitas mortas no mesmo passo antes de paralelizar (prefixo por bloco). |
-| 4 | Integração de Euler explícita | Mantido | Adequada aos efeitos atuais; subpasso fica para nuvens e fluidos (fase 2). |
-| 5 | Memória reservada por emissor (44 B × `maxParticles`) | Pendente | Crescimento sob demanda troca memória por realocação; decisão de desenho, não feita. |
-| 6 | Teste de paralelismo com `setMaxActiveThreads` variando | Pendente (teste) | O teste de determinismo usa 50 mil partículas, em vários blocos. |
+| 4 | Integração de Euler explícita | Mantido | Adequada aos efeitos atuais; o fluido SPH usa o mesmo passo fixo, sem subpasso. |
+| 5 | Memória reservada por emissor (48 B × `maxParticles`) | Pendente | Crescimento sob demanda troca memória por realocação; decisão de desenho, não feita. |
+| 6 | Teste de paralelismo com `setMaxActiveThreads` variando | Feito | `particles_ecs_thread_count_determinism`: 1 thread × todas, mesmas posições e mortes. |
 | 7 | Medições além de 1 milhão (ColorOverLife e SizeOverLife em todas, mortas em massa) | Pendente (teste) | Só 1 milhão, uma máquina, uma carga. |
 | 8 | Build completo de `tool_tests` e `ToolEditor.exe --selftest` | Pendente | O worktree não tem `third_party/DiligentCore`; só o alvo novo foi compilado e testado. |
-| 9 | Fase 2 (fluidos, nuvens, faíscas, GPU) | Fora da fase 1 | Só documento (seção 3). |
+| 9 | Fase 2: faíscas, nuvens e fluido em CPU | Feito (com testes) | Seção 3. Medição de fluido em escala: pendente. |
+| 10 | Caminho GPU (compute) | Feito (testado) | Seção 3.4. 2 testes de GPU, 0 falhas. Sem medição de tempo na GPU. |
+| 11 | Medição de tempo do passo na GPU (1 milhão) e do recuo de fluido | Pendente | Precisa de um benchmark no `tool_particles_gpu_tests` ou executável próprio; não feito. |
 
-**Testes pendentes desta etapa (escritos aqui por instrução, não implementados nem executados):**
+**Feito nesta etapa:** caminho GPU por compute (seção 3.4), com os dois testes de GPU passando contra o Vulkan local; testes de campo ausente e módulo desconhecido (`particles_ecs_json_defaults_and_unknown_kind`).
 
-- Ida e volta JSON: `Json` → `EmitterDesc` → `Json` sem diferença, incluindo semente acima de 2^53 e ids `kNone` (-1).
-- Campo ausente no JSON recebe o padrão da struct; nome de módulo desconhecido cai em gravidade.
-- Texto JSON inválido em `emitterFromText` e `materialFromText` devolve `nullopt`.
-
-**Compilação:** `json_io.hpp` foi escrito sem compilar, por instrução de não rodar testes. Um build do alvo
-`tool_particles_ecs_tests` é a primeira verificação necessária.
+**Feito antes:** `particles_ecs_json_round_trip` cobre a ida e volta de `EmitterDesc` e `Material`, semente
+acima de 2^53, id `kNone`, e texto inválido recusado. Compilado em Release sem avisos; 13 testes, 0 falhas.
 
 ---
 
@@ -217,7 +255,7 @@ Estado final das pendências da fase 1. "Feito" = código escrito; "Pendente" = 
 - Ponto de encaixe sugerido, quando for a hora: o editor cria um `ParticleWorld` por efeito que usa a nova biblioteca,
   mapeia `Effect::mesh` para `MeshLibrary` e `Effect` `mat` para `Material`, e consome `collectDraws` no lugar de
   `submitFx`. O caminho atual de 4096 desenhos por efeito e quadro vira um lote por emissor, com `drawMany` por malha.
-- Antes disso: validar o JSON (pendência 1, teste pendente) e um renderizador que aceite `DrawBatch` (pendência 2).
+- Antes disso: um renderizador que aceite `DrawBatch` (pendência 2). O JSON já tem testes (pendência 1).
 - Para `engine/CMakeLists.txt`: `tool_particles_ecs` é biblioteca estática com `PUBLIC` em `tool_core` e `Threads`.
   O `tests/CMakeLists.txt` ganhou o executável `tool_particles_ecs_tests` com `add_test(ParticlesEcs.Core)`.
 

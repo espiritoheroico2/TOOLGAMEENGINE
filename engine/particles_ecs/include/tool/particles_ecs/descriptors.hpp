@@ -14,6 +14,9 @@ enum class ModuleKind : u8 {
   Drag,            // reduz a velocidade a cada segundo (drag = fracao perdida por segundo, 0..1)
   SizeOverLife,    // tamanho = tamanho do nascimento * lerp(sizeStart, sizeEnd, idade/vida)
   ColorOverLife,   // cor = lerp(colorStart, colorEnd, idade/vida), canal a canal
+  Noise,           // nuvens: soma a velocidade um campo de ruido de valor (amp, freq, noiseSeed)
+  Stretch,         // faiscas: rastro = stretchFactor * |velocidade| (vai para o lote de desenho)
+  Fluid,           // fluido: SPH (fluidRadius, stiffness, restDensity, viscosity); vizinhos na mesma pool
 };
 
 // Modulo: uma etapa de simulacao com seus parametros.
@@ -24,6 +27,13 @@ struct ModuleDesc {
   f32 sizeStart = 1.0f, sizeEnd = 1.0f;         // SizeOverLife: multiplicadores no nascimento e na morte
   u32 colorStart = packRgba8(255, 255, 255, 255);  // ColorOverLife: RGBA8 no nascimento
   u32 colorEnd = packRgba8(255, 255, 255, 0);      // ColorOverLife: RGBA8 na morte
+  f32 amp = 0.0f, freq = 1.0f;                  // Noise: intensidade (m/s2) e frequencia espacial
+  u64 noiseSeed = 1;                            // Noise: semente do campo
+  f32 stretchFactor = 0.0f;                     // Stretch: comprimento do rastro por unidade de velocidade
+  f32 fluidRadius = 1.0f;                       // Fluid: raio de suavizacao h (so vizinhos a menos de h contam)
+  f32 stiffness = 1.0f;                         // Fluid: rigidez k em p = k (rho - rho0)
+  f32 restDensity = 0.0f;                       // Fluid: densidade de repouso rho0
+  f32 viscosity = 0.0f;                         // Fluid: viscosidade (0 = sem atrito entre vizinhos)
 };
 
 // Forma de onde as particulas nascem.

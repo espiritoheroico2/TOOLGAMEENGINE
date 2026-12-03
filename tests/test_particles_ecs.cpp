@@ -10,6 +10,9 @@
 #include "test.hpp"
 #include "tool/particles_ecs/material.hpp"
 #include "tool/particles_ecs/mesh.hpp"
+#include "tool/core/parallel.hpp"
+#include "tool/particles_ecs/fields.hpp"
+#include "tool/particles_ecs/json_io.hpp"
 #include "tool/particles_ecs/world.hpp"
 
 using namespace tool::particles_ecs;
@@ -266,6 +269,169 @@ TEST(particles_ecs_draw_batches) {
   CHECK(count == 30);
   CHECK(mesh == 1);
   CHECK(material == 2);
+}
+
+// (13) JSON: ida e volta de EmitterDesc e Material gera o mesmo texto; semente grande e id kNone preservados;
+// texto invalido e recusado.
+TEST(particles_ecs_json_round_trip) {
+  EmitterDesc d = basicDesc(512, 30.0f, 2.0f);
+  d.spawn.shape = EmitShape::Sphere;
+  d.spawn.radius = 1.5f;
+  d.spawn.seed = 18446744073709551557ull;   // acima de 2^53: exige texto no JSON
+  d.spawn.color = packRgba8(10, 20, 30, 40);
+  ModuleDesc g;
+  g.kind = ModuleKind::Gravity;
+  d.modules.push_back(g);
+  ModuleDesc c;
+  c.kind = ModuleKind::ColorOverLife;
+  c.colorStart = packRgba8(255, 0, 0, 255);
+  c.colorEnd = packRgba8(0, 0, 255, 0);
+  d.modules.push_back(c);
+  d.mesh = 1;
+  d.material = kNone;
+  const std::string text = json_io::toJson(d).dump();
+  const auto back = json_io::emitterFromText(text);
+  CHECK(back.has_value());
+  CHECK(back.has_value() && json_io::toJson(*back).dump() == text);
+  CHECK(back.has_value() && back->spawn.seed == d.spawn.seed);
+  CHECK(back.has_value() && back->material == kNone);
+  CHECK(!json_io::emitterFromText("{ nao e json"));
+
+  Material m;
+  m.name = "smoke";
+  m.textureSlot = 3;
+  m.shader = "particle_unlit";
+  const auto mb = json_io::materialFromText(json_io::toJson(m).dump());
+  CHECK(mb.has_value() && mb->name == "smoke" && mb->textureSlot == 3 && mb->shader == "particle_unlit");
+}
+
+// (14) JSON: campo ausente usa o padrao da struct; modulo de tipo desconhecido cai em gravidade, nao recusa o arquivo.
+TEST(particles_ecs_json_defaults_and_unknown_kind) {
+  const auto d = json_io::emitterFromText(R"({"spawn":{"rate":5},"modules":[{"kind":"nope"},{"kind":"drag","drag":0.5}]})");
+  CHECK(d.has_value());
+  CHECK(d.has_value() && d->spawn.rate == 5.0f);
+  CHECK(d.has_value() && d->spawn.maxParticles == SpawnDesc{}.maxParticles);
+  CHECK(d.has_value() && d->modules.size() == 2);
+  CHECK(d.has_value() && d->modules.size() == 2 && d->modules[0].kind == ModuleKind::Gravity);
+  CHECK(d.has_value() && d->modules.size() == 2 && d->modules[1].kind == ModuleKind::Drag && d->modules[1].drag == 0.5f);
+}
+
+// (15) Paralelismo: o mesmo cenario com 1 thread e com o padrao da engine gera as mesmas posicoes e as mesmas mortes.
+// Usa vida variada, para ter mortes e compactacao no meio do caminho.
+TEST(particles_ecs_thread_count_determinism) {
+  auto run = [](size_t threads, std::vector<f32>& px, u64& killed) {
+    tool::ParallelPool::get().setMaxActiveThreads(threads);
+    ParticleWorld world(200000);
+    EmitterDesc d = basicDesc(200000, 0.0f, 1.0f);
+    d.spawn.lifeMin = 0.05f;
+    d.spawn.lifeMax = 0.5f;
+    d.spawn.shape = EmitShape::Sphere;
+    d.spawn.radius = 3.0f;
+    d.spawn.speedMin = 1.0f;
+    d.spawn.speedMax = 4.0f;
+    d.spawn.seed = 99;
+    ModuleDesc g;
+    g.kind = ModuleKind::Gravity;
+    d.modules.push_back(g);
+    EmitterHandle h = world.create(d);
+    world.burst(h, 150000);
+    for (int i = 0; i < 10; ++i) world.step(1.0f / 60.0f);
+    const EmitterComponent* e = world.get(h);
+    px.assign(e->pool.px.begin(), e->pool.px.begin() + e->pool.alive());
+    killed = e->killed;
+  };
+  std::vector<f32> serial, parallel;
+  u64 killedSerial = 0, killedParallel = 0;
+  run(1, serial, killedSerial);
+  run(0, parallel, killedParallel);   // 0 = todas as threads
+  tool::ParallelPool::get().setMaxActiveThreads(0);
+  CHECK(killedSerial > 0);            // o cenario de fato mata particulas
+  CHECK(killedSerial == killedParallel);
+  CHECK(serial.size() == parallel.size() && std::memcmp(serial.data(), parallel.data(), serial.size() * sizeof(f32)) == 0);
+}
+
+// (16) Compactacao: as sobreviventes mantem a ordem relativa e as mortas saem; a contagem bate.
+TEST(particles_ecs_compaction_keeps_order) {
+  ParticlePool pool(8);
+  const u32 first = pool.append(6);
+  for (u32 i = 0; i < 6; ++i) {
+    pool.px[first + i] = static_cast<f32>(i);
+    pool.life[first + i] = 1.0f;
+    pool.age[first + i] = (i == 1 || i == 3 || i == 4) ? 2.0f : 0.5f;   // 1, 3 e 4 morrem
+  }
+  CHECK(pool.compactDead() == 3);
+  CHECK(pool.alive() == 3);
+  CHECK(pool.px[0] == 0.0f && pool.px[1] == 2.0f && pool.px[2] == 5.0f);
+}
+
+// (17) Faiscas: o modulo Stretch grava o rastro = fator * |velocidade|, e o lote de desenho o entrega.
+TEST(particles_ecs_stretch_follows_speed) {
+  ParticleWorld world(10);
+  EmitterDesc d = basicDesc(10);
+  d.spawn.speedMin = d.spawn.speedMax = 2.0f;
+  d.spawn.coneDeg = 0.0f;   // direcao fixa em +Y
+  ModuleDesc s;
+  s.kind = ModuleKind::Stretch;
+  s.stretchFactor = 0.5f;
+  d.modules.push_back(s);
+  EmitterHandle h = world.create(d);
+  world.burst(h, 1);
+  world.step(0.01f);
+  const EmitterComponent* e = world.get(h);
+  CHECK(e != nullptr && e->pool.alive() == 1);
+  CHECK(e != nullptr && near(e->pool.stretch[0], 1.0, 1e-4));
+  const f32* seen = nullptr;
+  world.collectDraws([&](const DrawBatch& b) { seen = b.stretch; });
+  CHECK(seen != nullptr);
+}
+
+// (18) Nuvens: ruido determinista em [0,1], sensivel a semente; o modulo Noise muda a velocidade limitada por amp*dt.
+TEST(particles_ecs_value_noise_and_noise_module) {
+  bool anyDiff = false;
+  for (int i = 0; i < 20; ++i) {
+    const f32 x = 0.37f * static_cast<f32>(i), y = 1.1f * static_cast<f32>(i), z = -0.6f * static_cast<f32>(i);
+    const f32 a = fields::valueNoise3(x, y, z, 3);
+    CHECK(a == fields::valueNoise3(x, y, z, 3));   // mesma entrada, mesma saida
+    CHECK(a >= 0.0f && a <= 1.0f);
+    if (a != fields::valueNoise3(x, y, z, 4)) anyDiff = true;
+  }
+  CHECK(anyDiff);
+
+  ParticlePool pool(4);
+  pool.append(2);
+  pool.px[0] = 0.3f; pool.px[1] = 7.1f;
+  ModuleDesc off;
+  off.kind = ModuleKind::Noise;
+  off.amp = 0.0f;
+  fields::noiseStep(pool, off, 0.1f);
+  CHECK(pool.vx[0] == 0.0f && pool.vy[0] == 0.0f && pool.vz[0] == 0.0f);
+  ModuleDesc on;
+  on.kind = ModuleKind::Noise;
+  on.amp = 5.0f;
+  on.freq = 1.0f;
+  fields::noiseStep(pool, on, 0.1f);
+  const bool moved = pool.vx[0] != 0.0f || pool.vy[0] != 0.0f || pool.vz[0] != 0.0f;
+  CHECK(moved);
+  CHECK(std::fabs(pool.vx[0]) <= 0.5f + 1e-5f && std::fabs(pool.vy[0]) <= 0.5f + 1e-5f && std::fabs(pool.vz[0]) <= 0.5f + 1e-5f);
+}
+
+// (19) Fluido (SPH): duas particulas proximas se afastam (pressao > 0); particulas isoladas nao recebem forca.
+TEST(particles_ecs_fluid_repels_and_ignores_isolated) {
+  ParticlePool pool(8);
+  pool.append(3);
+  for (u32 i = 0; i < 3; ++i) { pool.vx[i] = pool.vy[i] = pool.vz[i] = 0.0f; pool.py[i] = pool.pz[i] = 0.0f; }
+  pool.px[0] = 0.0f; pool.px[1] = 0.2f; pool.px[2] = 50.0f;   // 0 e 1 proximas; 2 isolada
+  ModuleDesc f;
+  f.kind = ModuleKind::Fluid;
+  f.fluidRadius = 1.0f;
+  f.stiffness = 10.0f;
+  f.restDensity = 0.0f;
+  f.viscosity = 0.0f;
+  fields::fluidStep(pool, f, 0.01f);
+  CHECK(pool.vx[0] < 0.0f);     // empurrada para longe de 1
+  CHECK(pool.vx[1] > 0.0f);     // empurrada para longe de 0
+  CHECK(std::fabs(pool.vx[0] + pool.vx[1]) < 1e-4f);   // simetrico
+  CHECK(pool.vx[2] == 0.0f && pool.vy[2] == 0.0f && pool.vz[2] == 0.0f);
 }
 
 // (12) Milhao de particulas: cria 1.000.000 de uma vez e mede o passo com modulos tipicos (gravidade, arrasto, tamanho e cor).
