@@ -82,6 +82,10 @@ public:
   }
 
   bool load(const std::string& path) {
+    // Tema e um JSON pequeno: arquivos acima de 1 MB sao recusados antes de ler.
+    std::error_code ec;
+    const auto sz = std::filesystem::file_size(path, ec);
+    if (ec || sz > (1u << 20)) return false;
     std::ifstream f(path, std::ios::binary);
     if (!f) return false;
     std::stringstream ss; ss << f.rdbuf();

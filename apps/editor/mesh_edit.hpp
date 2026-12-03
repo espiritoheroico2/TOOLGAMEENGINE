@@ -1,18 +1,27 @@
 #pragma once
 
-// Operacoes de malha do Mesh Editor (plano 43, B3; decisao D01 do backlog): extrudar faces selecionadas, recalcular
-// normais e gravar a malha em OBJ. Sem SDL e sem estado: o host guarda o historico (desfazer/refazer) em arquivos.
+// Operacoes puras do Mesh Editor (plano 53, secao 1 — todos os 48 itens 1.0).
+// Sem SDL e sem estado de UI: recebe `tool::Mesh`, vetores de selecao/materiais e parametros numericos,
+// devolvendo resultado deterministico para testes unitarios, selftest e pilha de Undo/Redo.
 //
-// Convencao: as faces do Mesh Editor sao os triangulos (idx[3t..3t+2]), com a frente em sentido anti-horario
-// visto de fora (ver a checagem de "faces viradas para fora" no selftest).
+// Convencao: as faces sao triangulos (idx[3t..3t+2]) em sentido anti-horario visto de fora.
 
+#include "tool/render/mesh_simplify.hpp"
 #include "tool/render/soft_renderer.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <limits>
 #include <map>
+#include <queue>
+#include <set>
+#include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace editor::mesh_edit {
@@ -23,7 +32,17 @@ inline tool::Vec3 triangleNormal(const tool::Vec3& a, const tool::Vec3& b, const
   return {u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x};
 }
 
-// Normais por vertice: media das normais das faces que tocam o vertice (ponderada pela area, pelo modulo do produto).
+inline float vecLen(const tool::Vec3& v) { return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z); }
+inline float vecDot(const tool::Vec3& a, const tool::Vec3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+inline tool::Vec3 vecSub(const tool::Vec3& a, const tool::Vec3& b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+inline tool::Vec3 vecAdd(const tool::Vec3& a, const tool::Vec3& b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+inline tool::Vec3 vecScale(const tool::Vec3& a, float s) { return {a.x * s, a.y * s, a.z * s}; }
+
+inline std::uint64_t edgeKey(std::uint32_t a, std::uint32_t b) {
+  return a < b ? (std::uint64_t{a} << 32) | b : (std::uint64_t{b} << 32) | a;
+}
+
+// Normais por vertice: media das normais das faces que tocam o vertice (ponderada pela area).
 inline void recomputeNormals(tool::Mesh& m) {
   m.normal.assign(m.pos.size(), tool::Vec3{0.f, 0.f, 0.f});
   for (std::size_t t = 0; t + 2 < m.idx.size(); t += 3) {
@@ -33,15 +52,320 @@ inline void recomputeNormals(tool::Mesh& m) {
     for (std::uint32_t i : {i0, i1, i2}) { m.normal[i].x += n.x; m.normal[i].y += n.y; m.normal[i].z += n.z; }
   }
   for (tool::Vec3& n : m.normal) {
-    const float len = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+    const float len = vecLen(n);
     if (len > 1e-12f) { n.x /= len; n.y /= len; n.z /= len; } else { n = {0.f, 1.f, 0.f}; }
   }
 }
 
-// Extrude das faces (triangulos) marcadas em `sel` (um byte por triangulo, 1 = selecionado) por `distance` ao longo
-// da normal media de cada vertice da regiao. Os triangulos selecionados passam a usar vertices novos no topo; as
-// bordas da regiao ganham paredes de dois triangulos. Devolve false (sem mudar m) se nao ha face selecionada,
-// a distancia e zero ou os indices estao fora do limite.
+// --- 1.9 Slots de Material (#77, #78, #79, #80, #82) ---
+
+struct MaterialSlot {
+  std::string name = "Default";
+  std::string materialPath;                // caminho do material do projeto (PBR / Light Prism)
+  float baseColor[4] = {0.8f, 0.8f, 0.85f, 1.f};
+};
+
+struct MaterialTable {
+  std::vector<MaterialSlot> slots{MaterialSlot{}};
+  std::vector<std::uint16_t> faceSlot;     // indice do slot por triangulo
+
+  void syncFaces(std::size_t triCount) {
+    if (slots.empty()) slots.push_back(MaterialSlot{});
+    if (faceSlot.size() != triCount) faceSlot.resize(triCount, 0);
+  }
+};
+
+// Atribui `slotIndex` as faces selecionadas (#78).
+inline bool assignMaterialToSelected(MaterialTable& mt, std::size_t triCount,
+                                     const std::vector<std::uint8_t>& faceSel, std::uint16_t slotIndex) {
+  mt.syncFaces(triCount);
+  if (slotIndex >= mt.slots.size()) return false;
+  bool changed = false;
+  for (std::size_t t = 0; t < triCount && t < faceSel.size(); ++t) {
+    if (faceSel[t]) { mt.faceSlot[t] = slotIndex; changed = true; }
+  }
+  return changed;
+}
+
+// Seleciona todas as faces que usam `slotIndex` (#2 e #79).
+inline void selectByMaterialSlot(const MaterialTable& mt, std::size_t triCount,
+                                 std::uint16_t slotIndex, std::vector<std::uint8_t>& faceSel) {
+  faceSel.assign(triCount, 0);
+  for (std::size_t t = 0; t < triCount && t < mt.faceSlot.size(); ++t) {
+    if (mt.faceSlot[t] == slotIndex) faceSel[t] = 1;
+  }
+}
+
+// --- 1.1 Selecao (#1, #2, #3, #5, #7, #8) ---
+
+inline void selectAll(std::vector<std::uint8_t>& sel, std::size_t total) { sel.assign(total, 1); }
+inline void selectNone(std::vector<std::uint8_t>& sel, std::size_t total) { sel.assign(total, 0); }
+inline void selectInvert(std::vector<std::uint8_t>& sel, std::size_t total) {
+  if (sel.size() != total) sel.resize(total, 0);
+  for (std::uint8_t& f : sel) f = f ? 0 : 1;
+}
+
+// Expande selecao de vertices para toda a componente conectada por arestas (#3).
+inline void selectLinkedVertices(const tool::Mesh& m, std::vector<std::uint8_t>& vertSel) {
+  const std::size_t n = m.pos.size();
+  if (vertSel.size() != n) vertSel.resize(n, 0);
+  std::vector<std::vector<std::uint32_t>> adj(n);
+  for (std::size_t t = 0; t + 2 < m.idx.size(); t += 3) {
+    const std::uint32_t a = m.idx[t], b = m.idx[t + 1], c = m.idx[t + 2];
+    if (a >= n || b >= n || c >= n) continue;
+    adj[a].push_back(b); adj[a].push_back(c);
+    adj[b].push_back(a); adj[b].push_back(c);
+    adj[c].push_back(a); adj[c].push_back(b);
+  }
+  std::queue<std::uint32_t> q;
+  for (std::size_t i = 0; i < n; ++i) if (vertSel[i]) q.push(static_cast<std::uint32_t>(i));
+  while (!q.empty()) {
+    const std::uint32_t u = q.front(); q.pop();
+    for (std::uint32_t v : adj[u]) {
+      if (!vertSel[v]) { vertSel[v] = 1; q.push(v); }
+    }
+  }
+}
+
+// Crescer selecao de vertices em 1 anel de vizinhos (#5).
+inline void selectMoreVertices(const tool::Mesh& m, std::vector<std::uint8_t>& vertSel) {
+  const std::size_t n = m.pos.size();
+  if (vertSel.size() != n) vertSel.resize(n, 0);
+  std::vector<std::uint8_t> next = vertSel;
+  for (std::size_t t = 0; t + 2 < m.idx.size(); t += 3) {
+    const std::uint32_t v[3] = {m.idx[t], m.idx[t + 1], m.idx[t + 2]};
+    if (v[0] >= n || v[1] >= n || v[2] >= n) continue;
+    if (vertSel[v[0]] || vertSel[v[1]] || vertSel[v[2]]) {
+      next[v[0]] = next[v[1]] = next[v[2]] = 1;
+    }
+  }
+  vertSel = std::move(next);
+}
+
+// Encolher selecao de vertices: remove vertices da borda (que tem vizinho nao selecionado) (#5).
+inline void selectLessVertices(const tool::Mesh& m, std::vector<std::uint8_t>& vertSel) {
+  const std::size_t n = m.pos.size();
+  if (vertSel.size() != n) vertSel.resize(n, 0);
+  std::vector<std::uint8_t> next = vertSel;
+  for (std::size_t t = 0; t + 2 < m.idx.size(); t += 3) {
+    const std::uint32_t v[3] = {m.idx[t], m.idx[t + 1], m.idx[t + 2]};
+    if (v[0] >= n || v[1] >= n || v[2] >= n) continue;
+    if (!vertSel[v[0]] || !vertSel[v[1]] || !vertSel[v[2]]) {
+      next[v[0]] = next[v[1]] = next[v[2]] = 0;
+    }
+  }
+  vertSel = std::move(next);
+}
+
+// Selecao por anel/laco de arestas a partir de uma aresta semente: segue a aresta vizinha mais colinear (#7).
+inline void selectEdgeLoop(const tool::Mesh& m,
+                           const std::vector<std::pair<std::uint32_t, std::uint32_t>>& edges,
+                           std::size_t seedEdge, std::vector<std::uint8_t>& edgeSel,
+                           float minCosAngle = 0.65f) {
+  if (seedEdge >= edges.size()) return;
+  if (edgeSel.size() != edges.size()) edgeSel.resize(edges.size(), 0);
+  edgeSel[seedEdge] = 1;
+
+  // Mapa vertice -> arestas incidentes.
+  std::vector<std::vector<std::size_t>> inc(m.pos.size());
+  for (std::size_t e = 0; e < edges.size(); ++e) {
+    if (edges[e].first < m.pos.size()) inc[edges[e].first].push_back(e);
+    if (edges[e].second < m.pos.size()) inc[edges[e].second].push_back(e);
+  }
+  auto walk = [&](std::uint32_t prevV, std::uint32_t curV) {
+    for (std::size_t step = 0; step < edges.size(); ++step) {
+      tool::Vec3 dir = vecSub(m.pos[curV], m.pos[prevV]);
+      const float dl = vecLen(dir);
+      if (dl < 1e-6f) break;
+      dir = vecScale(dir, 1.f / dl);
+      std::size_t bestE = edges.size();
+      std::uint32_t bestNext = curV;
+      float bestCos = minCosAngle;
+      for (std::size_t e : inc[curV]) {
+        if (edgeSel[e]) continue;
+        const std::uint32_t other = edges[e].first == curV ? edges[e].second : edges[e].first;
+        tool::Vec3 d2 = vecSub(m.pos[other], m.pos[curV]);
+        const float l2 = vecLen(d2);
+        if (l2 < 1e-6f) continue;
+        const float c = vecDot(dir, vecScale(d2, 1.f / l2));
+        if (c > bestCos) { bestCos = c; bestE = e; bestNext = other; }
+      }
+      if (bestE >= edges.size()) break;
+      edgeSel[bestE] = 1;
+      prevV = curV;
+      curV = bestNext;
+    }
+  };
+  walk(edges[seedEdge].first, edges[seedEdge].second);
+  walk(edges[seedEdge].second, edges[seedEdge].first);
+}
+
+// Ocultar (H), mostrar tudo (Alt+H) e isolar selecao (#8).
+inline void hideSelected(const std::vector<std::uint8_t>& sel, std::vector<std::uint8_t>& hidden) {
+  if (hidden.size() < sel.size()) hidden.resize(sel.size(), 0);
+  for (std::size_t i = 0; i < sel.size(); ++i) if (sel[i]) hidden[i] = 1;
+}
+inline void unhideAll(std::vector<std::uint8_t>& hidden) { std::fill(hidden.begin(), hidden.end(), std::uint8_t{0}); }
+inline void isolateSelected(const std::vector<std::uint8_t>& sel, std::vector<std::uint8_t>& hidden) {
+  hidden.resize(sel.size(), 0);
+  for (std::size_t i = 0; i < sel.size(); ++i) hidden[i] = sel[i] ? 0 : 1;
+}
+
+// Converte selecao de qualquer modo (0=vert, 1=edge, 2=face) em mascara de vertices.
+inline std::vector<std::uint8_t> selectedVertexMask(const tool::Mesh& m, int mode,
+                                                    const std::vector<std::uint8_t>& sel,
+                                                    const std::vector<std::pair<std::uint32_t, std::uint32_t>>& edges = {}) {
+  std::vector<std::uint8_t> mask(m.pos.size(), 0);
+  if (mode == 0) {
+    for (std::size_t i = 0; i < m.pos.size() && i < sel.size(); ++i) mask[i] = sel[i] ? 1 : 0;
+  } else if (mode == 1) {
+    for (std::size_t e = 0; e < edges.size() && e < sel.size(); ++e) {
+      if (!sel[e]) continue;
+      if (edges[e].first < mask.size()) mask[edges[e].first] = 1;
+      if (edges[e].second < mask.size()) mask[edges[e].second] = 1;
+    }
+  } else {
+    const std::size_t tris = m.idx.size() / 3;
+    for (std::size_t t = 0; t < tris && t < sel.size(); ++t) {
+      if (!sel[t]) continue;
+      for (int k = 0; k < 3; ++k) {
+        const std::uint32_t vi = m.idx[t * 3 + k];
+        if (vi < mask.size()) mask[vi] = 1;
+      }
+    }
+  }
+  return mask;
+}
+
+// --- 1.2 Transformacao (#9, #10, #11, #12, #16) ---
+
+enum class PivotMode : std::uint8_t { Median = 0, Cursor3D = 1, IndividualOrigins = 2 };
+
+inline tool::Vec3 computePivot(const tool::Mesh& m, const std::vector<std::uint8_t>& vertMask,
+                               PivotMode mode, const tool::Vec3& cursor3D = {0.f, 0.f, 0.f}) {
+  if (mode == PivotMode::Cursor3D) return cursor3D;
+  tool::Vec3 sum{0.f, 0.f, 0.f};
+  std::size_t cnt = 0;
+  for (std::size_t i = 0; i < m.pos.size() && i < vertMask.size(); ++i) {
+    if (!vertMask[i]) continue;
+    sum = vecAdd(sum, m.pos[i]);
+    ++cnt;
+  }
+  return cnt > 0 ? vecScale(sum, 1.f / static_cast<float>(cnt)) : tool::Vec3{0.f, 0.f, 0.f};
+}
+
+// Snap por grade/incremento (#12).
+inline float snapValue(float v, float step) {
+  if (step <= 1e-6f) return v;
+  return std::round(v / step) * step;
+}
+
+// Snap de um ponto ao vertice nao selecionado mais proximo dentro de `maxDist` (#12).
+inline tool::Vec3 snapToNearestVertex(const tool::Mesh& m, const std::vector<std::uint8_t>& ignoreMask,
+                                      const tool::Vec3& p, float maxDist) {
+  tool::Vec3 best = p;
+  float bestD2 = maxDist * maxDist;
+  for (std::size_t i = 0; i < m.pos.size(); ++i) {
+    if (i < ignoreMask.size() && ignoreMask[i]) continue;
+    const tool::Vec3 d = vecSub(m.pos[i], p);
+    const float d2 = vecDot(d, d);
+    if (d2 < bestD2) { bestD2 = d2; best = m.pos[i]; }
+  }
+  return best;
+}
+
+// Acha o vertice espelhado no eixo escolhido (0=X, 1=Y, 2=Z) dentro de uma tolerancia (#16).
+inline int findMirroredVertex(const tool::Mesh& m, std::size_t vi, int axis, float eps = 1e-3f) {
+  if (vi >= m.pos.size() || axis < 0 || axis > 2) return -1;
+  tool::Vec3 target = m.pos[vi];
+  if (axis == 0) target.x = -target.x;
+  else if (axis == 1) target.y = -target.y;
+  else target.z = -target.z;
+  const float eps2 = eps * eps;
+  for (std::size_t i = 0; i < m.pos.size(); ++i) {
+    if (i == vi) continue;
+    const tool::Vec3 d = vecSub(m.pos[i], target);
+    if (vecDot(d, d) <= eps2) return static_cast<int>(i);
+  }
+  return -1;
+}
+
+// Transladar vertices selecionados com suporte a snap e espelho por eixo (#9, #10, #12, #16).
+inline bool translateVertices(tool::Mesh& m, const std::vector<std::uint8_t>& vertMask,
+                              tool::Vec3 delta, float snapStep = 0.f, int mirrorAxis = -1) {
+  if (snapStep > 0.f) {
+    delta.x = snapValue(delta.x, snapStep);
+    delta.y = snapValue(delta.y, snapStep);
+    delta.z = snapValue(delta.z, snapStep);
+  }
+  if (std::fabs(delta.x) < 1e-7f && std::fabs(delta.y) < 1e-7f && std::fabs(delta.z) < 1e-7f) return false;
+  std::vector<std::pair<std::size_t, tool::Vec3>> moves;
+  std::vector<std::uint8_t> touched(m.pos.size(), 0);
+  for (std::size_t i = 0; i < m.pos.size() && i < vertMask.size(); ++i) {
+    if (!vertMask[i]) continue;
+    moves.push_back({i, delta});
+    touched[i] = 1;
+    if (mirrorAxis >= 0 && mirrorAxis <= 2) {
+      const int mi = findMirroredVertex(m, i, mirrorAxis);
+      if (mi >= 0 && !touched[static_cast<std::size_t>(mi)] && !vertMask[static_cast<std::size_t>(mi)]) {
+        tool::Vec3 md = delta;
+        if (mirrorAxis == 0) md.x = -md.x;
+        else if (mirrorAxis == 1) md.y = -md.y;
+        else md.z = -md.z;
+        moves.push_back({static_cast<std::size_t>(mi), md});
+        touched[static_cast<std::size_t>(mi)] = 1;
+      }
+    }
+  }
+  if (moves.empty()) return false;
+  for (const auto& [vi, d] : moves) m.pos[vi] = vecAdd(m.pos[vi], d);
+  recomputeNormals(m);
+  ++m.revision;
+  return true;
+}
+
+// Girar vertices selecionados em torno de um eixo (0=X, 1=Y, 2=Z) e pivo (#9, #10, #11).
+inline bool rotateVertices(tool::Mesh& m, const std::vector<std::uint8_t>& vertMask,
+                           int axis, float angleDeg, const tool::Vec3& pivot) {
+  if (std::fabs(angleDeg) < 1e-6f || axis < 0 || axis > 2) return false;
+  const float rad = angleDeg * 3.14159265358979323846f / 180.f;
+  const float c = std::cos(rad), s = std::sin(rad);
+  bool moved = false;
+  for (std::size_t i = 0; i < m.pos.size() && i < vertMask.size(); ++i) {
+    if (!vertMask[i]) continue;
+    tool::Vec3 p = vecSub(m.pos[i], pivot);
+    tool::Vec3 r = p;
+    if (axis == 0) { r.y = p.y * c - p.z * s; r.z = p.y * s + p.z * c; }
+    else if (axis == 1) { r.x = p.x * c + p.z * s; r.z = -p.x * s + p.z * c; }
+    else { r.x = p.x * c - p.y * s; r.y = p.x * s + p.y * c; }
+    m.pos[i] = vecAdd(r, pivot);
+    moved = true;
+  }
+  if (!moved) return false;
+  recomputeNormals(m);
+  ++m.revision;
+  return true;
+}
+
+// Escalar vertices selecionados em torno do pivo (#9, #10, #11).
+inline bool scaleVertices(tool::Mesh& m, const std::vector<std::uint8_t>& vertMask,
+                          const tool::Vec3& factor, const tool::Vec3& pivot) {
+  bool moved = false;
+  for (std::size_t i = 0; i < m.pos.size() && i < vertMask.size(); ++i) {
+    if (!vertMask[i]) continue;
+    const tool::Vec3 p = vecSub(m.pos[i], pivot);
+    m.pos[i] = {pivot.x + p.x * factor.x, pivot.y + p.y * factor.y, pivot.z + p.z * factor.z};
+    moved = true;
+  }
+  if (!moved) return false;
+  recomputeNormals(m);
+  ++m.revision;
+  return true;
+}
+
+// --- 1.3 Topologia (#17, #19, #20, #21, #24, #26, #30) ---
+
+// Extrude das faces selecionadas (#17).
 inline bool extrudeFaces(tool::Mesh& m, const std::vector<std::uint8_t>& sel, float distance) {
   const std::size_t tris = m.idx.size() / 3;
   if (distance == 0.f || !std::isfinite(distance) || sel.size() < tris) return false;
@@ -51,7 +375,6 @@ inline bool extrudeFaces(tool::Mesh& m, const std::vector<std::uint8_t>& sel, fl
   for (std::size_t t : picked)
     for (std::size_t k = 0; k < 3; ++k) if (m.idx[t * 3 + k] >= m.pos.size()) return false;
 
-  // Normal media por vertice da regiao (so as faces selecionadas contam).
   std::map<std::uint32_t, tool::Vec3> avg;
   for (std::size_t t : picked) {
     const tool::Vec3 n = triangleNormal(m.pos[m.idx[t * 3]], m.pos[m.idx[t * 3 + 1]], m.pos[m.idx[t * 3 + 2]]);
@@ -60,37 +383,771 @@ inline bool extrudeFaces(tool::Mesh& m, const std::vector<std::uint8_t>& sel, fl
       a.x += n.x; a.y += n.y; a.z += n.z;
     }
   }
-  // Vertice novo para cada vertice da regiao, deslocado pela normal media (normalizada).
   std::map<std::uint32_t, std::uint32_t> copyOf;
   for (auto& [v, n] : avg) {
-    const float len = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
-    tool::Vec3 dir = len > 1e-12f ? tool::Vec3{n.x / len, n.y / len, n.z / len} : tool::Vec3{0.f, 1.f, 0.f};
+    const float len = vecLen(n);
+    const tool::Vec3 dir = len > 1e-12f ? vecScale(n, 1.f / len) : tool::Vec3{0.f, 1.f, 0.f};
     const tool::Vec3 p = m.pos[v];
     copyOf[v] = static_cast<std::uint32_t>(m.pos.size());
     m.pos.push_back({p.x + dir.x * distance, p.y + dir.y * distance, p.z + dir.z * distance});
   }
-  // Arestas direcionadas da regiao (a->b na ordem do triangulo). Aresta sem a oposta na regiao e borda: gera parede.
   std::map<std::pair<std::uint32_t, std::uint32_t>, int> directed;
   for (std::size_t t : picked)
     for (std::size_t k = 0; k < 3; ++k) directed[{m.idx[t * 3 + k], m.idx[t * 3 + (k + 1) % 3]}]++;
   std::vector<std::uint32_t> walls;
   for (const auto& [e, count] : directed) {
-    if (directed.count({e.second, e.first})) continue;   // aresta interna (vizinhos na regiao)
+    if (directed.count({e.second, e.first})) continue;
     const std::uint32_t a = e.first, b = e.second, a2 = copyOf[a], b2 = copyOf[b];
-    // Parede (a, b, b') e (a, b', a'): normal para fora da regiao quando a face e anti-horaria por fora.
     walls.insert(walls.end(), {a, b, b2, a, b2, a2});
   }
-  // Os triangulos selecionados passam a usar os vertices de cima.
   for (std::size_t t : picked)
     for (std::size_t k = 0; k < 3; ++k) m.idx[t * 3 + k] = copyOf[m.idx[t * 3 + k]];
   m.idx.insert(m.idx.end(), walls.begin(), walls.end());
-  m.uv.clear();   // as coordenadas de textura nao acompanham o extrude; a malha volta a usar a UV padrao
+  m.uv.clear();
   recomputeNormals(m);
   ++m.revision;
   return true;
 }
 
-// Texto OBJ da malha (v, vn e f com indices 1-based). Usa as normais da malha. Vale para importObj.
+// Inset (#19): cria anel interno de faces nas faces selecionadas com fator `thickness` (0..0.95) e `depth`.
+inline bool insetFaces(tool::Mesh& m, const std::vector<std::uint8_t>& sel, float thickness, float depth = 0.f) {
+  const std::size_t tris = m.idx.size() / 3;
+  if (thickness <= 0.f || thickness >= 0.98f || sel.size() < tris) return false;
+  std::vector<std::size_t> picked;
+  for (std::size_t t = 0; t < tris; ++t) if (sel[t]) picked.push_back(t);
+  if (picked.empty()) return false;
+
+  // Centroide e normal media da regiao para encolher o anel interno de forma uniforme.
+  tool::Vec3 center{0.f, 0.f, 0.f}, avgN{0.f, 0.f, 0.f};
+  std::set<std::uint32_t> verts;
+  for (std::size_t t : picked) {
+    const tool::Vec3 n = triangleNormal(m.pos[m.idx[t * 3]], m.pos[m.idx[t * 3 + 1]], m.pos[m.idx[t * 3 + 2]]);
+    avgN = vecAdd(avgN, n);
+    for (int k = 0; k < 3; ++k) verts.insert(m.idx[t * 3 + k]);
+  }
+  for (std::uint32_t v : verts) center = vecAdd(center, m.pos[v]);
+  center = vecScale(center, 1.f / static_cast<float>(verts.size()));
+  const float nl = vecLen(avgN);
+  const tool::Vec3 dir = nl > 1e-12f ? vecScale(avgN, 1.f / nl) : tool::Vec3{0.f, 1.f, 0.f};
+
+  std::map<std::uint32_t, std::uint32_t> inner;
+  for (std::uint32_t v : verts) {
+    const tool::Vec3 p = m.pos[v];
+    tool::Vec3 q{
+      p.x + (center.x - p.x) * thickness + dir.x * depth,
+      p.y + (center.y - p.y) * thickness + dir.y * depth,
+      p.z + (center.z - p.z) * thickness + dir.z * depth
+    };
+    inner[v] = static_cast<std::uint32_t>(m.pos.size());
+    m.pos.push_back(q);
+  }
+  std::map<std::pair<std::uint32_t, std::uint32_t>, int> directed;
+  for (std::size_t t : picked)
+    for (int k = 0; k < 3; ++k) directed[{m.idx[t * 3 + k], m.idx[t * 3 + (k + 1) % 3]}]++;
+  std::vector<std::uint32_t> ring;
+  for (const auto& [e, count] : directed) {
+    if (directed.count({e.second, e.first})) continue;
+    const std::uint32_t a = e.first, b = e.second, a2 = inner[a], b2 = inner[b];
+    ring.insert(ring.end(), {a, b, b2, a, b2, a2});
+  }
+  for (std::size_t t : picked)
+    for (int k = 0; k < 3; ++k) m.idx[t * 3 + k] = inner[m.idx[t * 3 + k]];
+  m.idx.insert(m.idx.end(), ring.begin(), ring.end());
+  m.uv.clear();
+  recomputeNormals(m);
+  ++m.revision;
+  return true;
+}
+
+// Subdividir (#24): divide cada triangulo selecionado em 4 sub-triangulos (1->4) nos pontos medios das arestas.
+inline bool subdivideFaces(tool::Mesh& m, const std::vector<std::uint8_t>& sel, float smooth = 0.f) {
+  const std::size_t tris = m.idx.size() / 3;
+  if (sel.size() < tris) return false;
+  bool any = false;
+  for (std::size_t t = 0; t < tris; ++t) if (sel[t]) { any = true; break; }
+  if (!any) return false;
+  if (m.normal.size() != m.pos.size()) recomputeNormals(m);
+
+  std::map<std::uint64_t, std::uint32_t> midCache;
+  auto midpoint = [&](std::uint32_t a, std::uint32_t b) {
+    const std::uint64_t key = edgeKey(a, b);
+    if (auto it = midCache.find(key); it != midCache.end()) return it->second;
+    tool::Vec3 p = vecScale(vecAdd(m.pos[a], m.pos[b]), 0.5f);
+    if (smooth > 0.f) {
+      tool::Vec3 n = vecAdd(m.normal[a], m.normal[b]);
+      const float nl = vecLen(n);
+      if (nl > 1e-6f) {
+        const float edgeLen = vecLen(vecSub(m.pos[b], m.pos[a]));
+        p = vecAdd(p, vecScale(n, (smooth * 0.1f * edgeLen) / nl));
+      }
+    }
+    const std::uint32_t id = static_cast<std::uint32_t>(m.pos.size());
+    m.pos.push_back(p);
+    midCache[key] = id;
+    return id;
+  };
+
+  std::vector<std::uint32_t> newIdx;
+  newIdx.reserve(m.idx.size() * 2);
+  for (std::size_t t = 0; t < tris; ++t) {
+    const std::uint32_t a = m.idx[t * 3], b = m.idx[t * 3 + 1], c = m.idx[t * 3 + 2];
+    if (!sel[t]) {
+      newIdx.insert(newIdx.end(), {a, b, c});
+    } else {
+      const std::uint32_t ab = midpoint(a, b), bc = midpoint(b, c), ca = midpoint(c, a);
+      newIdx.insert(newIdx.end(), {a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca});
+    }
+  }
+  m.idx = std::move(newIdx);
+  m.uv.clear();
+  recomputeNormals(m);
+  ++m.revision;
+  return true;
+}
+
+// Bevel (#20): chanfra os vertices das arestas selecionadas, gerando faces de chanfro com `segments` (1..4).
+inline bool bevelEdges(tool::Mesh& m, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& edges,
+                       const std::vector<std::uint8_t>& edgeSel, float width, int segments = 1) {
+  if (width <= 0.f || edges.empty() || edgeSel.size() < edges.size()) return false;
+  const int segs = std::clamp(segments, 1, 4);
+  std::set<std::uint32_t> pickedVerts;
+  for (std::size_t e = 0; e < edges.size(); ++e) {
+    if (!edgeSel[e]) continue;
+    pickedVerts.insert(edges[e].first);
+    pickedVerts.insert(edges[e].second);
+  }
+  if (pickedVerts.empty()) return false;
+
+  // Para cada vertice selecionado, cria vertices chanfrados recuados ao longo das arestas conectadas.
+  const std::size_t origTris = m.idx.size() / 3;
+  std::vector<std::uint32_t> outIdx;
+  outIdx.reserve(m.idx.size() * 2);
+  std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> cornerVert;
+  auto chamferPoint = [&](std::uint32_t v, std::uint32_t toward) {
+    if (auto it = cornerVert.find({v, toward}); it != cornerVert.end()) return it->second;
+    const tool::Vec3 d = vecSub(m.pos[toward], m.pos[v]);
+    const float len = vecLen(d);
+    const float f = len > 1e-6f ? std::min(0.45f, width / len) : 0.f;
+    const std::uint32_t id = static_cast<std::uint32_t>(m.pos.size());
+    m.pos.push_back(vecAdd(m.pos[v], vecScale(d, f)));
+    cornerVert[{v, toward}] = id;
+    return id;
+  };
+
+  for (std::size_t t = 0; t < origTris; ++t) {
+    std::uint32_t v[3] = {m.idx[t * 3], m.idx[t * 3 + 1], m.idx[t * 3 + 2]};
+    std::vector<std::uint32_t> poly;
+    for (int k = 0; k < 3; ++k) {
+      const std::uint32_t cur = v[k], prev = v[(k + 2) % 3], next = v[(k + 1) % 3];
+      if (pickedVerts.count(cur)) {
+        const std::uint32_t p0 = chamferPoint(cur, prev);
+        const std::uint32_t p1 = chamferPoint(cur, next);
+        poly.push_back(p0);
+        for (int s = 1; s < segs; ++s) {
+          const float u = static_cast<float>(s) / static_cast<float>(segs);
+          const tool::Vec3 ip{
+            m.pos[p0].x * (1.f - u) + m.pos[p1].x * u,
+            m.pos[p0].y * (1.f - u) + m.pos[p1].y * u,
+            m.pos[p0].z * (1.f - u) + m.pos[p1].z * u,
+          };
+          const std::uint32_t mid = static_cast<std::uint32_t>(m.pos.size());
+          m.pos.push_back(ip);
+          poly.push_back(mid);
+        }
+        poly.push_back(p1);
+      } else {
+        poly.push_back(cur);
+      }
+    }
+    for (std::size_t i = 1; i + 1 < poly.size(); ++i) {
+      outIdx.insert(outIdx.end(), {poly[0], poly[i], poly[i + 1]});
+    }
+  }
+  m.idx = std::move(outIdx);
+  m.uv.clear();
+  recomputeNormals(m);
+  ++m.revision;
+  return true;
+}
+
+// Loop cut com deslize (#21): corta a malha por um plano ortogonal ao eixo (0=X, 1=Y, 2=Z) deslocado por `slide` [-0.95..0.95].
+inline bool loopCutByPlane(tool::Mesh& m, int axis, float slide = 0.f) {
+  if (m.pos.empty() || m.idx.size() < 3 || axis < 0 || axis > 2) return false;
+  auto coord = [&](const tool::Vec3& p) { return axis == 0 ? p.x : (axis == 1 ? p.y : p.z); };
+  float lo = coord(m.pos[0]), hi = lo;
+  for (const auto& p : m.pos) { lo = std::min(lo, coord(p)); hi = std::max(hi, coord(p)); }
+  if (hi - lo < 1e-6f) return false;
+  const float cut = (lo + hi) * 0.5f + std::clamp(slide, -0.95f, 0.95f) * (hi - lo) * 0.5f;
+
+  std::map<std::uint64_t, std::uint32_t> splitCache;
+  auto intersect = [&](std::uint32_t a, std::uint32_t b) {
+    const std::uint64_t key = edgeKey(a, b);
+    if (auto it = splitCache.find(key); it != splitCache.end()) return it->second;
+    const float da = coord(m.pos[a]) - cut, db = coord(m.pos[b]) - cut;
+    const float t = std::clamp(da / (da - db), 0.f, 1.f);
+    const tool::Vec3 p{
+      m.pos[a].x + (m.pos[b].x - m.pos[a].x) * t,
+      m.pos[a].y + (m.pos[b].y - m.pos[a].y) * t,
+      m.pos[a].z + (m.pos[b].z - m.pos[a].z) * t,
+    };
+    const std::uint32_t id = static_cast<std::uint32_t>(m.pos.size());
+    m.pos.push_back(p);
+    splitCache[key] = id;
+    return id;
+  };
+
+  std::vector<std::uint32_t> outIdx;
+  outIdx.reserve(m.idx.size() * 2);
+  bool didCut = false;
+  for (std::size_t t = 0; t + 2 < m.idx.size(); t += 3) {
+    const std::uint32_t v[3] = {m.idx[t], m.idx[t + 1], m.idx[t + 2]};
+    const float d[3] = {coord(m.pos[v[0]]) - cut, coord(m.pos[v[1]]) - cut, coord(m.pos[v[2]]) - cut};
+    int posIdx[3], negIdx[3], np = 0, nn = 0;
+    for (int k = 0; k < 3; ++k) { if (d[k] >= 0.f) posIdx[np++] = k; else negIdx[nn++] = k; }
+    if (np == 0 || nn == 0) {
+      outIdx.insert(outIdx.end(), {v[0], v[1], v[2]});
+      continue;
+    }
+    didCut = true;
+    // Um vertice de um lado (solo) e dois do outro (a, b preservando orientacao).
+    const int soloK = np == 1 ? posIdx[0] : negIdx[0];
+    const std::uint32_t s0 = v[soloK], a = v[(soloK + 1) % 3], b = v[(soloK + 2) % 3];
+    const std::uint32_t sa = intersect(s0, a), sb = intersect(s0, b);
+    outIdx.insert(outIdx.end(), {s0, sa, sb, sa, a, b, sa, b, sb});
+  }
+  if (!didCut) return false;
+  m.idx = std::move(outIdx);
+  m.uv.clear();
+  recomputeNormals(m);
+  ++m.revision;
+  return true;
+}
+
+// Preencher buraco (#26): detecta arestas de borda aberta (usadas por apenas 1 triangulo) e fecha cada laço com leque.
+inline bool fillHoles(tool::Mesh& m) {
+  std::map<std::pair<std::uint32_t, std::uint32_t>, int> directed;
+  for (std::size_t t = 0; t + 2 < m.idx.size(); t += 3)
+    for (int k = 0; k < 3; ++k) directed[{m.idx[t + k], m.idx[t + (k + 1) % 3]}]++;
+
+  // Aresta aberta (a->b sem b->a): para manter a normal para fora, o buraco e percorrido no sentido inverso (b->a).
+  std::map<std::uint32_t, std::uint32_t> nextBorder;
+  for (const auto& [e, cnt] : directed) {
+    if (cnt == 1 && !directed.count({e.second, e.first})) nextBorder[e.second] = e.first;
+  }
+  if (nextBorder.empty()) return false;
+
+  std::set<std::uint32_t> visited;
+  bool filled = false;
+  for (const auto& [start, _] : nextBorder) {
+    if (visited.count(start)) continue;
+    std::vector<std::uint32_t> loop;
+    std::uint32_t cur = start;
+    while (nextBorder.count(cur) && !visited.count(cur)) {
+      visited.insert(cur);
+      loop.push_back(cur);
+      cur = nextBorder[cur];
+    }
+    if (loop.size() < 3) continue;
+    tool::Vec3 center{0.f, 0.f, 0.f};
+    for (std::uint32_t v : loop) center = vecAdd(center, m.pos[v]);
+    center = vecScale(center, 1.f / static_cast<float>(loop.size()));
+    const std::uint32_t cid = static_cast<std::uint32_t>(m.pos.size());
+    m.pos.push_back(center);
+    for (std::size_t i = 0; i < loop.size(); ++i) {
+      m.idx.insert(m.idx.end(), {loop[i], loop[(i + 1) % loop.size()], cid});
+    }
+    filled = true;
+  }
+  if (!filled) return false;
+  m.uv.clear();
+  recomputeNormals(m);
+  ++m.revision;
+  return true;
+}
+
+// Deslizar vertice ao longo da aresta vizinha (#30): move `vert` em direcao a um vizinho por `factor` [0..1].
+inline bool slideVertex(tool::Mesh& m, std::uint32_t vert, std::uint32_t targetNeighbor, float factor) {
+  if (vert >= m.pos.size() || targetNeighbor >= m.pos.size() || vert == targetNeighbor) return false;
+  const float f = std::clamp(factor, -0.95f, 0.95f);
+  const tool::Vec3 d = vecSub(m.pos[targetNeighbor], m.pos[vert]);
+  m.pos[vert] = vecAdd(m.pos[vert], vecScale(d, f));
+  recomputeNormals(m);
+  ++m.revision;
+  return true;
+}
+
+// --- 1.4 Mescla e Limpeza (#31, #32, #33, #34, #35, #36, #37, #39) ---
+
+// Remove vertices nao referenciados por nenhum triangulo (#39).
+inline std::size_t deleteLooseGeometry(tool::Mesh& m) {
+  std::vector<std::uint8_t> used(m.pos.size(), 0);
+  for (std::uint32_t vi : m.idx) if (vi < used.size()) used[vi] = 1;
+  std::vector<std::uint32_t> remap(m.pos.size(), 0);
+  std::vector<tool::Vec3> npos;
+  std::vector<float> nuv;
+  const bool hasUv = m.uv.size() == m.pos.size() * 2;
+  std::size_t removed = 0;
+  for (std::size_t i = 0; i < m.pos.size(); ++i) {
+    if (!used[i]) { ++removed; continue; }
+    remap[i] = static_cast<std::uint32_t>(npos.size());
+    npos.push_back(m.pos[i]);
+    if (hasUv) { nuv.push_back(m.uv[i * 2]); nuv.push_back(m.uv[i * 2 + 1]); }
+  }
+  if (removed == 0) return 0;
+  m.pos = std::move(npos);
+  if (hasUv) m.uv = std::move(nuv);
+  for (std::uint32_t& vi : m.idx) vi = remap[vi];
+  recomputeNormals(m);
+  ++m.revision;
+  return removed;
+}
+
+// Mesclar vertices selecionados: no centro, no ultimo ou colapsar (#31).
+enum class MergeMode : std::uint8_t { Center = 0, Last = 1, Collapse = 2 };
+
+inline bool mergeVertices(tool::Mesh& m, const std::vector<std::uint8_t>& vertMask, MergeMode mode) {
+  std::vector<std::uint32_t> picked;
+  for (std::size_t i = 0; i < m.pos.size() && i < vertMask.size(); ++i)
+    if (vertMask[i]) picked.push_back(static_cast<std::uint32_t>(i));
+  if (picked.size() < 2) return false;
+
+  tool::Vec3 target{0.f, 0.f, 0.f};
+  if (mode == MergeMode::Last) {
+    target = m.pos[picked.back()];
+  } else {
+    for (std::uint32_t v : picked) target = vecAdd(target, m.pos[v]);
+    target = vecScale(target, 1.f / static_cast<float>(picked.size()));
+  }
+  const std::uint32_t keep = mode == MergeMode::Last ? picked.back() : picked.front();
+  m.pos[keep] = target;
+
+  std::vector<std::uint32_t> remap(m.pos.size());
+  for (std::size_t i = 0; i < m.pos.size(); ++i) remap[i] = static_cast<std::uint32_t>(i);
+  for (std::uint32_t v : picked) remap[v] = keep;
+
+  std::vector<std::uint32_t> cleanIdx;
+  cleanIdx.reserve(m.idx.size());
+  for (std::size_t t = 0; t + 2 < m.idx.size(); t += 3) {
+    const std::uint32_t a = remap[m.idx[t]], b = remap[m.idx[t + 1]], c = remap[m.idx[t + 2]];
+    if (a == b || b == c || c == a) continue;
+    cleanIdx.insert(cleanIdx.end(), {a, b, c});
+  }
+  m.idx = std::move(cleanIdx);
+  deleteLooseGeometry(m);
+  recomputeNormals(m);
+  ++m.revision;
+  return true;
+}
+
+// Remover duplicados por distancia (#32): une vertices a menos de `tolerance`.
+inline std::size_t removeDoubles(tool::Mesh& m, float tolerance = 1e-4f) {
+  if (m.pos.size() < 2 || tolerance <= 0.f) return 0;
+  const float tol2 = tolerance * tolerance;
+  std::vector<std::uint32_t> remap(m.pos.size());
+  std::size_t merged = 0;
+  for (std::size_t i = 0; i < m.pos.size(); ++i) {
+    remap[i] = static_cast<std::uint32_t>(i);
+    for (std::size_t j = 0; j < i; ++j) {
+      if (remap[j] != j) continue;
+      const tool::Vec3 d = vecSub(m.pos[i], m.pos[j]);
+      if (vecDot(d, d) <= tol2) { remap[i] = static_cast<std::uint32_t>(j); ++merged; break; }
+    }
+  }
+  if (merged == 0) return 0;
+  std::vector<std::uint32_t> cleanIdx;
+  for (std::size_t t = 0; t + 2 < m.idx.size(); t += 3) {
+    const std::uint32_t a = remap[m.idx[t]], b = remap[m.idx[t + 1]], c = remap[m.idx[t + 2]];
+    if (a == b || b == c || c == a) continue;
+    cleanIdx.insert(cleanIdx.end(), {a, b, c});
+  }
+  m.idx = std::move(cleanIdx);
+  deleteLooseGeometry(m);
+  recomputeNormals(m);
+  ++m.revision;
+  return merged;
+}
+
+// Deletar por tipo (#34): Vertices, Edges, Faces ou OnlyFaces (mantem vertices).
+enum class DeleteKind : std::uint8_t { Vertices = 0, Faces = 1, OnlyFaces = 2 };
+
+inline bool deleteByType(tool::Mesh& m, DeleteKind kind, const std::vector<std::uint8_t>& mask) {
+  std::vector<std::uint32_t> kept;
+  kept.reserve(m.idx.size());
+  const std::size_t tris = m.idx.size() / 3;
+  bool changed = false;
+  for (std::size_t t = 0; t < tris; ++t) {
+    const std::uint32_t a = m.idx[t * 3], b = m.idx[t * 3 + 1], c = m.idx[t * 3 + 2];
+    bool drop = false;
+    if (kind == DeleteKind::Vertices) {
+      drop = (a < mask.size() && mask[a]) || (b < mask.size() && mask[b]) || (c < mask.size() && mask[c]);
+    } else {
+      drop = t < mask.size() && mask[t] != 0;
+    }
+    if (drop) changed = true;
+    else kept.insert(kept.end(), {a, b, c});
+  }
+  if (!changed) return false;
+  m.idx = std::move(kept);
+  if (kind != DeleteKind::OnlyFaces) deleteLooseGeometry(m);
+  recomputeNormals(m);
+  ++m.revision;
+  return true;
+}
+
+// Dissolver vertices (#33): remove os vertices selecionados e fecha o contorno aberto criado no lugar.
+inline bool dissolveVertices(tool::Mesh& m, const std::vector<std::uint8_t>& vertMask) {
+  if (!deleteByType(m, DeleteKind::Vertices, vertMask)) return false;
+  fillHoles(m);
+  return true;
+}
+
+// Inverter normais das faces selecionadas (#36).
+inline bool flipSelectedNormals(tool::Mesh& m, const std::vector<std::uint8_t>& faceSel) {
+  const std::size_t tris = m.idx.size() / 3;
+  bool changed = false;
+  for (std::size_t t = 0; t < tris && t < faceSel.size(); ++t) {
+    if (!faceSel[t]) continue;
+    std::swap(m.idx[t * 3 + 1], m.idx[t * 3 + 2]);
+    changed = true;
+  }
+  if (!changed) return false;
+  recomputeNormals(m);
+  ++m.revision;
+  return true;
+}
+
+// Recalcular normais para fora de forma consistente (#35).
+// Usa volume assinado (ou direcao a partir do centroide) para orientar faces para fora.
+inline bool recalculateNormalsOutward(tool::Mesh& m) {
+  const std::size_t tris = m.idx.size() / 3;
+  if (tris == 0 || m.pos.empty()) return false;
+  tool::Vec3 center{0.f, 0.f, 0.f};
+  for (const auto& p : m.pos) center = vecAdd(center, p);
+  center = vecScale(center, 1.f / static_cast<float>(m.pos.size()));
+  bool flippedAny = false;
+  for (std::size_t t = 0; t < tris; ++t) {
+    const tool::Vec3 a = m.pos[m.idx[t * 3]], b = m.pos[m.idx[t * 3 + 1]], c = m.pos[m.idx[t * 3 + 2]];
+    const tool::Vec3 n = triangleNormal(a, b, c);
+    const tool::Vec3 fc = vecScale(vecAdd(vecAdd(a, b), c), 1.f / 3.f);
+    if (vecDot(n, vecSub(fc, center)) < 0.f) {
+      std::swap(m.idx[t * 3 + 1], m.idx[t * 3 + 2]);
+      flippedAny = true;
+    }
+  }
+  recomputeNormals(m);
+  ++m.revision;
+  return flippedAny || !m.normal.empty();
+}
+
+// Sombreamento plano por face (#37): descompartilha vertices por triangulo para quinas nitidas.
+inline bool shadeFlat(tool::Mesh& m) {
+  const std::size_t tris = m.idx.size() / 3;
+  if (tris == 0) return false;
+  const bool hasUv = m.uv.size() == m.pos.size() * 2;
+  std::vector<tool::Vec3> npos, nnrm;
+  std::vector<float> nuv;
+  std::vector<std::uint32_t> nidx;
+  npos.reserve(tris * 3); nnrm.reserve(tris * 3); nidx.reserve(tris * 3);
+  for (std::size_t t = 0; t < tris; ++t) {
+    const std::uint32_t i0 = m.idx[t * 3], i1 = m.idx[t * 3 + 1], i2 = m.idx[t * 3 + 2];
+    tool::Vec3 n = triangleNormal(m.pos[i0], m.pos[i1], m.pos[i2]);
+    const float l = vecLen(n);
+    n = l > 1e-12f ? vecScale(n, 1.f / l) : tool::Vec3{0.f, 1.f, 0.f};
+    for (std::uint32_t vi : {i0, i1, i2}) {
+      nidx.push_back(static_cast<std::uint32_t>(npos.size()));
+      npos.push_back(m.pos[vi]);
+      nnrm.push_back(n);
+      if (hasUv) { nuv.push_back(m.uv[vi * 2]); nuv.push_back(m.uv[vi * 2 + 1]); }
+    }
+  }
+  m.pos = std::move(npos);
+  m.normal = std::move(nnrm);
+  if (hasUv) m.uv = std::move(nuv);
+  m.idx = std::move(nidx);
+  ++m.revision;
+  return true;
+}
+
+// Sombreamento liso (#37): solda vertices coincidentes e calcula normais medias suaves.
+inline bool shadeSmooth(tool::Mesh& m) {
+  if (m.pos.empty()) return false;
+  removeDoubles(m, 1e-5f);
+  recomputeNormals(m);
+  ++m.revision;
+  return true;
+}
+
+// --- 1.5 Modificadores nao destrutivos (#40 Mirror, #45 Decimate, #47 Triangulate) ---
+
+enum class ModifierKind : std::uint8_t { Mirror = 0, Decimate = 1, Triangulate = 2 };
+
+struct Modifier {
+  ModifierKind kind = ModifierKind::Mirror;
+  bool enabled = true;
+  int mirrorAxis = 0;         // 0=X, 1=Y, 2=Z
+  float decimateRatio = 0.5f; // keepRatio em (0.05..1.0]
+};
+
+// Modificador Mirror (#40): espelha a malha no eixo escolhido invertendo o winding para manter normais para fora.
+inline tool::Mesh applyMirrorModifier(const tool::Mesh& in, int axis = 0) {
+  tool::Mesh out = in;
+  const std::uint32_t baseV = static_cast<std::uint32_t>(in.pos.size());
+  for (tool::Vec3 p : in.pos) {
+    if (axis == 0) p.x = -p.x;
+    else if (axis == 1) p.y = -p.y;
+    else p.z = -p.z;
+    out.pos.push_back(p);
+  }
+  if (in.uv.size() == in.pos.size() * 2) {
+    out.uv.insert(out.uv.end(), in.uv.begin(), in.uv.end());
+  }
+  for (std::size_t t = 0; t + 2 < in.idx.size(); t += 3) {
+    out.idx.push_back(baseV + in.idx[t]);
+    out.idx.push_back(baseV + in.idx[t + 2]); // inverte winding para compensar determinante -1
+    out.idx.push_back(baseV + in.idx[t + 1]);
+  }
+  recomputeNormals(out);
+  ++out.revision;
+  return out;
+}
+
+// Modificador Decimate (#45): reutiliza o simplificador quadrico nativo da engine (tool::render::SimplifyMesh).
+inline tool::Mesh applyDecimateModifier(const tool::Mesh& in, float keepRatio) {
+  tool::Mesh out = tool::render::SimplifyMesh(in, std::clamp(keepRatio, 0.05f, 1.f), 60.f);
+  ++out.revision;
+  return out;
+}
+
+// Modificador Triangulate (#47): garante lista limpa de triangulos validos para exportacao a engine.
+inline tool::Mesh applyTriangulateModifier(const tool::Mesh& in) {
+  tool::Mesh out = in;
+  std::vector<std::uint32_t> clean;
+  clean.reserve(in.idx.size());
+  for (std::size_t t = 0; t + 2 < in.idx.size(); t += 3) {
+    const std::uint32_t a = in.idx[t], b = in.idx[t + 1], c = in.idx[t + 2];
+    if (a >= in.pos.size() || b >= in.pos.size() || c >= in.pos.size()) continue;
+    if (a == b || b == c || c == a) continue;
+    clean.insert(clean.end(), {a, b, c});
+  }
+  out.idx = std::move(clean);
+  recomputeNormals(out);
+  ++out.revision;
+  return out;
+}
+
+// Avalia uma pilha nao destrutiva de modificadores sobre a malha base sem alterar a original.
+inline tool::Mesh evaluateModifiers(const tool::Mesh& base, const std::vector<Modifier>& stack) {
+  tool::Mesh cur = base;
+  for (const Modifier& mod : stack) {
+    if (!mod.enabled) continue;
+    if (mod.kind == ModifierKind::Mirror) cur = applyMirrorModifier(cur, mod.mirrorAxis);
+    else if (mod.kind == ModifierKind::Decimate) cur = applyDecimateModifier(cur, mod.decimateRatio);
+    else if (mod.kind == ModifierKind::Triangulate) cur = applyTriangulateModifier(cur);
+  }
+  return cur;
+}
+
+// --- 1.6 Medicao e Referencia (#53 e #56) ---
+
+struct Bounds {
+  tool::Vec3 min{0.f, 0.f, 0.f};
+  tool::Vec3 max{0.f, 0.f, 0.f};
+  tool::Vec3 size{0.f, 0.f, 0.f};
+  tool::Vec3 center{0.f, 0.f, 0.f};
+  bool valid = false;
+};
+
+// Caixa delimitadora da selecao (ou da malha inteira se nada estiver selecionado) (#56).
+inline Bounds selectionBounds(const tool::Mesh& m, const std::vector<std::uint8_t>& vertMask = {}) {
+  Bounds b;
+  if (m.pos.empty()) return b;
+  bool anySel = false;
+  for (std::size_t i = 0; i < vertMask.size() && i < m.pos.size(); ++i) if (vertMask[i]) { anySel = true; break; }
+  float minX = std::numeric_limits<float>::max(), minY = minX, minZ = minX;
+  float maxX = -minX, maxY = -minX, maxZ = -minX;
+  for (std::size_t i = 0; i < m.pos.size(); ++i) {
+    if (anySel && (i >= vertMask.size() || !vertMask[i])) continue;
+    const auto& p = m.pos[i];
+    minX = std::min(minX, p.x); minY = std::min(minY, p.y); minZ = std::min(minZ, p.z);
+    maxX = std::max(maxX, p.x); maxY = std::max(maxY, p.y); maxZ = std::max(maxZ, p.z);
+    b.valid = true;
+  }
+  if (!b.valid) return b;
+  b.min = {minX, minY, minZ};
+  b.max = {maxX, maxY, maxZ};
+  b.size = {maxX - minX, maxY - minY, maxZ - minZ};
+  b.center = {(minX + maxX) * 0.5f, (minY + maxY) * 0.5f, (minZ + maxZ) * 0.5f};
+  return b;
+}
+
+// Comprimento somado das arestas selecionadas (#53).
+inline float selectedEdgesLength(const tool::Mesh& m,
+                                 const std::vector<std::pair<std::uint32_t, std::uint32_t>>& edges,
+                                 const std::vector<std::uint8_t>& edgeSel) {
+  float total = 0.f;
+  for (std::size_t e = 0; e < edges.size() && e < edgeSel.size(); ++e) {
+    if (!edgeSel[e]) continue;
+    if (edges[e].first < m.pos.size() && edges[e].second < m.pos.size()) {
+      total += vecLen(vecSub(m.pos[edges[e].second], m.pos[edges[e].first]));
+    }
+  }
+  return total;
+}
+
+// --- 1.7 Vistas ortograficas e Enquadramento (#58 e #62) ---
+
+enum class ViewPreset : std::uint8_t { Persp = 0, Front = 1, Right = 2, Top = 3 };
+
+inline void viewPresetAngles(ViewPreset p, float& yaw, float& pitch) {
+  switch (p) {
+    case ViewPreset::Front: yaw = 0.f; pitch = 0.f; break;
+    case ViewPreset::Right: yaw = 1.5707963f; pitch = 0.f; break;
+    case ViewPreset::Top:   yaw = 0.f; pitch = 1.48f; break;
+    default:                yaw = 0.6f; pitch = 0.35f; break;
+  }
+}
+
+// Distancia recomendada para enquadrar a caixa delimitadora na viewport (#62).
+inline float frameDistanceForBounds(const Bounds& b) {
+  if (!b.valid) return 3.f;
+  const float radius = std::max(0.15f, vecLen(b.size) * 0.5f);
+  return std::clamp(radius * 2.6f, 0.6f, 200.f);
+}
+
+// --- 1.8 UV (#74 Xadrez de checagem e #76 Editor UV com transformacao) ---
+
+// Gera textura xadrez RGBA8 (size x size) para inspecionar distorcao de UV (#74).
+inline std::vector<std::uint8_t> generateUvCheckerRgba(int size = 64, int tile = 8) {
+  const int s = std::max(8, size), t = std::max(1, tile);
+  std::vector<std::uint8_t> out(static_cast<std::size_t>(s) * s * 4, 255);
+  for (int y = 0; y < s; ++y) {
+    for (int x = 0; x < s; ++x) {
+      const bool dark = (((x / t) + (y / t)) & 1) != 0;
+      const std::uint8_t v = dark ? 64 : 220;
+      const std::size_t i = (static_cast<std::size_t>(y) * s + x) * 4;
+      out[i] = v; out[i + 1] = v; out[i + 2] = dark ? 80 : 230; out[i + 3] = 255;
+    }
+  }
+  return out;
+}
+
+// Garante UVs iniciais (projecao planar simples) se a malha ainda nao tiver UVs.
+inline void ensureUvs(tool::Mesh& m) {
+  if (m.uv.size() == m.pos.size() * 2) return;
+  m.uv.resize(m.pos.size() * 2, 0.f);
+  const Bounds b = selectionBounds(m);
+  const float sx = std::max(1e-4f, b.size.x), sy = std::max(1e-4f, b.size.y);
+  for (std::size_t i = 0; i < m.pos.size(); ++i) {
+    m.uv[i * 2] = (m.pos[i].x - b.min.x) / sx;
+    m.uv[i * 2 + 1] = (m.pos[i].y - b.min.y) / sy;
+  }
+}
+
+// Transformar UVs selecionadas (ou todas se nenhuma marcada): mover, girar e escalar (#76).
+inline bool transformUvs(tool::Mesh& m, const std::vector<std::uint8_t>& vertMask,
+                         float du, float dv, float angleDeg, float scaleU, float scaleV) {
+  if (m.pos.empty()) return false;
+  ensureUvs(m);
+  bool anySel = false;
+  for (std::size_t i = 0; i < vertMask.size() && i < m.pos.size(); ++i) if (vertMask[i]) { anySel = true; break; }
+  float cu = 0.f, cv = 0.f;
+  std::size_t cnt = 0;
+  for (std::size_t i = 0; i < m.pos.size(); ++i) {
+    if (anySel && (i >= vertMask.size() || !vertMask[i])) continue;
+    cu += m.uv[i * 2]; cv += m.uv[i * 2 + 1]; ++cnt;
+  }
+  if (cnt == 0) return false;
+  cu /= static_cast<float>(cnt); cv /= static_cast<float>(cnt);
+  const float rad = angleDeg * 3.14159265358979323846f / 180.f;
+  const float cs = std::cos(rad), sn = std::sin(rad);
+  for (std::size_t i = 0; i < m.pos.size(); ++i) {
+    if (anySel && (i >= vertMask.size() || !vertMask[i])) continue;
+    const float u0 = (m.uv[i * 2] - cu) * scaleU;
+    const float v0 = (m.uv[i * 2 + 1] - cv) * scaleV;
+    m.uv[i * 2] = cu + (u0 * cs - v0 * sn) + du;
+    m.uv[i * 2 + 1] = cv + (u0 * sn + v0 * cs) + dv;
+  }
+  ++m.revision;
+  return true;
+}
+
+// --- 1.12 Diagnostico (#98 e #99) ---
+
+struct MeshStats {
+  std::size_t vertices = 0, edges = 0, faces = 0;
+  std::size_t selVertices = 0, selEdges = 0, selFaces = 0;
+};
+
+inline MeshStats computeStats(const tool::Mesh& m,
+                              const std::vector<std::pair<std::uint32_t, std::uint32_t>>& edges,
+                              const std::vector<std::uint8_t>& selV,
+                              const std::vector<std::uint8_t>& selE,
+                              const std::vector<std::uint8_t>& selF) {
+  MeshStats s;
+  s.vertices = m.pos.size();
+  s.edges = edges.size();
+  s.faces = m.idx.size() / 3;
+  for (std::uint8_t f : selV) if (f) ++s.selVertices;
+  for (std::uint8_t f : selE) if (f) ++s.selEdges;
+  for (std::uint8_t f : selF) if (f) ++s.selFaces;
+  return s;
+}
+
+struct MeshDiagnostics {
+  std::size_t nonManifoldEdges = 0;  // arestas usadas por > 2 faces
+  std::size_t boundaryEdges = 0;     // arestas abertas (1 face)
+  std::size_t degenerateFaces = 0;   // area ~0 ou indices repetidos
+  std::size_t looseVertices = 0;     // vertices sem nenhuma face
+};
+
+inline MeshDiagnostics diagnoseMesh(const tool::Mesh& m) {
+  MeshDiagnostics d;
+  std::map<std::uint64_t, int> edgeUse;
+  std::vector<std::uint8_t> used(m.pos.size(), 0);
+  const std::size_t tris = m.idx.size() / 3;
+  for (std::size_t t = 0; t < tris; ++t) {
+    const std::uint32_t a = m.idx[t * 3], b = m.idx[t * 3 + 1], c = m.idx[t * 3 + 2];
+    if (a >= m.pos.size() || b >= m.pos.size() || c >= m.pos.size() || a == b || b == c || c == a) {
+      ++d.degenerateFaces;
+      continue;
+    }
+    used[a] = used[b] = used[c] = 1;
+    if (vecLen(triangleNormal(m.pos[a], m.pos[b], m.pos[c])) < 1e-8f) ++d.degenerateFaces;
+    edgeUse[edgeKey(a, b)]++;
+    edgeUse[edgeKey(b, c)]++;
+    edgeUse[edgeKey(c, a)]++;
+  }
+  for (const auto& [_, cnt] : edgeUse) {
+    if (cnt > 2) ++d.nonManifoldEdges;
+    else if (cnt == 1) ++d.boundaryEdges;
+  }
+  for (std::uint8_t u : used) if (!u) ++d.looseVertices;
+  return d;
+}
+
+// --- 1.11 Importacao e Exportacao (#93 OBJ, #94 glTF 2.0, #96 Aplicar transformacao) ---
+
+// Aplica escala e rotacao (Euler XYZ em graus) diretamente na geometria antes de exportar (#96).
+inline tool::Mesh applyTransformToMesh(const tool::Mesh& in, const tool::Vec3& scale, const tool::Vec3& rotDeg) {
+  tool::Mesh out = in;
+  const float rx = rotDeg.x * 3.14159265358979323846f / 180.f;
+  const float ry = rotDeg.y * 3.14159265358979323846f / 180.f;
+  const float rz = rotDeg.z * 3.14159265358979323846f / 180.f;
+  const float cx = std::cos(rx), sx = std::sin(rx);
+  const float cy = std::cos(ry), sy = std::sin(ry);
+  const float cz = std::cos(rz), sz = std::sin(rz);
+  for (tool::Vec3& p : out.pos) {
+    p = {p.x * scale.x, p.y * scale.y, p.z * scale.z};
+    tool::Vec3 a{p.x, p.y * cx - p.z * sx, p.y * sx + p.z * cx};
+    tool::Vec3 b{a.x * cy + a.z * sy, a.y, -a.x * sy + a.z * cy};
+    p = {b.x * cz - b.y * sz, b.x * sz + b.y * cz, b.z};
+  }
+  recomputeNormals(out);
+  ++out.revision;
+  return out;
+}
+
+// Texto OBJ da malha (v, vt, vn e f 1-based) (#93).
 inline std::string toObj(const tool::Mesh& m) {
   std::string out = "# ToolEngine Mesh Editor\n";
   char buf[160];
@@ -110,6 +1167,99 @@ inline std::string toObj(const tool::Mesh& m) {
     out += buf;
   }
   return out;
+}
+
+// Importacao OBJ simples (v e f com triangulacao em leque para quads/poligonos) (#93).
+inline bool fromObj(const std::string& text, tool::Mesh& out) {
+  tool::Mesh m;
+  std::istringstream is(text);
+  std::string line;
+  while (std::getline(is, line)) {
+    std::istringstream ls(line);
+    std::string tag;
+    ls >> tag;
+    if (tag == "v") {
+      tool::Vec3 p{};
+      if (ls >> p.x >> p.y >> p.z) m.pos.push_back(p);
+    } else if (tag == "f") {
+      std::vector<std::uint32_t> poly;
+      std::string tok;
+      while (ls >> tok) {
+        const std::size_t sl = tok.find('/');
+        const int idx = std::atoi((sl == std::string::npos ? tok : tok.substr(0, sl)).c_str());
+        if (idx > 0 && static_cast<std::size_t>(idx) <= m.pos.size()) poly.push_back(static_cast<std::uint32_t>(idx - 1));
+      }
+      for (std::size_t i = 1; i + 1 < poly.size(); ++i) m.idx.insert(m.idx.end(), {poly[0], poly[i], poly[i + 1]});
+    }
+  }
+  if (m.pos.empty() || m.idx.empty()) return false;
+  recomputeNormals(m);
+  ++m.revision;
+  out = std::move(m);
+  return true;
+}
+
+// Codificacao Base64 minima para embutir o buffer binario no glTF 2.0 sem dependencias.
+inline std::string base64Encode(const std::uint8_t* data, std::size_t len) {
+  static constexpr char kTab[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  out.reserve(((len + 2) / 3) * 4);
+  for (std::size_t i = 0; i < len; i += 3) {
+    const std::uint32_t v = (static_cast<std::uint32_t>(data[i]) << 16)
+        | (i + 1 < len ? (static_cast<std::uint32_t>(data[i + 1]) << 8) : 0u)
+        | (i + 2 < len ? static_cast<std::uint32_t>(data[i + 2]) : 0u);
+    out.push_back(kTab[(v >> 18) & 63]);
+    out.push_back(kTab[(v >> 12) & 63]);
+    out.push_back(i + 1 < len ? kTab[(v >> 6) & 63] : '=');
+    out.push_back(i + 2 < len ? kTab[v & 63] : '=');
+  }
+  return out;
+}
+
+// Exporta a malha em glTF 2.0 autocontido (JSON + data URI base64 com POSITION, NORMAL e INDICES) (#94).
+inline std::string toGltf(const tool::Mesh& m, const std::string& meshName = "EditedMesh") {
+  if (m.pos.empty() || m.idx.empty()) return {};
+  tool::Mesh src = m;
+  if (src.normal.size() != src.pos.size()) recomputeNormals(src);
+  const Bounds b = selectionBounds(src);
+
+  std::vector<std::uint8_t> bin;
+  auto appendBytes = [&](const void* ptr, std::size_t bytes) {
+    const auto* p = static_cast<const std::uint8_t*>(ptr);
+    bin.insert(bin.end(), p, p + bytes);
+  };
+  const std::size_t posOff = 0;
+  const std::size_t posBytes = src.pos.size() * sizeof(float) * 3;
+  for (const auto& p : src.pos) { float v[3] = {p.x, p.y, p.z}; appendBytes(v, sizeof(v)); }
+  const std::size_t nrmOff = bin.size();
+  const std::size_t nrmBytes = src.normal.size() * sizeof(float) * 3;
+  for (const auto& n : src.normal) { float v[3] = {n.x, n.y, n.z}; appendBytes(v, sizeof(v)); }
+  const std::size_t idxOff = bin.size();
+  const std::size_t idxBytes = src.idx.size() * sizeof(std::uint32_t);
+  appendBytes(src.idx.data(), idxBytes);
+
+  std::ostringstream os;
+  os << "{\n"
+     << "  \"asset\": {\"version\": \"2.0\", \"generator\": \"ToolEngine Mesh Editor\"},\n"
+     << "  \"scene\": 0,\n"
+     << "  \"scenes\": [{\"nodes\": [0]}],\n"
+     << "  \"nodes\": [{\"mesh\": 0, \"name\": \"" << meshName << "\"}],\n"
+     << "  \"meshes\": [{\"name\": \"" << meshName << "\", \"primitives\": [{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1}, \"indices\": 2}]}],\n"
+     << "  \"buffers\": [{\"byteLength\": " << bin.size() << ", \"uri\": \"data:application/octet-stream;base64,"
+     << base64Encode(bin.data(), bin.size()) << "\"}],\n"
+     << "  \"bufferViews\": [\n"
+     << "    {\"buffer\": 0, \"byteOffset\": " << posOff << ", \"byteLength\": " << posBytes << ", \"target\": 34962},\n"
+     << "    {\"buffer\": 0, \"byteOffset\": " << nrmOff << ", \"byteLength\": " << nrmBytes << ", \"target\": 34962},\n"
+     << "    {\"buffer\": 0, \"byteOffset\": " << idxOff << ", \"byteLength\": " << idxBytes << ", \"target\": 34963}\n"
+     << "  ],\n"
+     << "  \"accessors\": [\n"
+     << "    {\"bufferView\": 0, \"componentType\": 5126, \"count\": " << src.pos.size() << ", \"type\": \"VEC3\", \"min\": ["
+     << b.min.x << ", " << b.min.y << ", " << b.min.z << "], \"max\": [" << b.max.x << ", " << b.max.y << ", " << b.max.z << "]},\n"
+     << "    {\"bufferView\": 1, \"componentType\": 5126, \"count\": " << src.normal.size() << ", \"type\": \"VEC3\"},\n"
+     << "    {\"bufferView\": 2, \"componentType\": 5125, \"count\": " << src.idx.size() << ", \"type\": \"SCALAR\"}\n"
+     << "  ]\n"
+     << "}\n";
+  return os.str();
 }
 
 } // namespace editor::mesh_edit

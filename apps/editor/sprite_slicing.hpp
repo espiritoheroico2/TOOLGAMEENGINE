@@ -1,22 +1,63 @@
 #pragma once
 
-// Fatiamento por alfa do Sprite Editor (plano 43, escopo 7, A3). Funcao pura, sem SDL: acha as regioes opacas da imagem
-// (pixels com alfa acima do limite, conectados pelos 4 vizinhos) e devolve a caixa de cada uma. Assim a folha pode ter
-// frames irregulares, sem grade. Entrada: RGBA8 linha a linha de cima para baixo (como tool::Texture::rgba).
+// Fatiamento, selecao, pivo, colisor 2D, validacao e exportacao JSON do Sprite Editor (plano 53, secao 2, itens 1.0).
+// Modulo puro (sem SDL e sem SpriteUI): roda direto nos testes unitarios (Editor.SpriteSlicing / Editor.SpriteEditor10)
+// e no selftest com verificacao de Undo/Redo.
+
+#include "tool_editor_shell.hpp"
+
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <algorithm>
+#include <cstdio>
+#include <sstream>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace editor::sprite_slicing {
 
+// Retangulo em pixels inteiros (canto superior esquerdo + tamanho).
 struct Rect {
-  int x = 0, y = 0, w = 0, h = 0;   // canto superior esquerdo e tamanho em pixels
+  int x = 0, y = 0, w = 0, h = 0;
+  bool operator==(const Rect& o) const = default;
 };
 
-// Regioes opacas conectadas. Descarta regioes com menos de minArea pixels (ruido). Retorna as caixas ordenadas por
+// Forma fisica 2D associada a um recorte (plano 53, 2.4 #34/#36/#38/#39).
+enum class ColliderKind : std::uint8_t { None = 0, Box = 1, Circle = 2 };
+
+struct Collider2D {
+  ColliderKind kind = ColliderKind::None;
+  float offsetX = 0.f, offsetY = 0.f;  // deslocamento relativo ao centro do recorte (em pixels)
+  float width = 0.f, height = 0.f;     // usado em Box
+  float radius = 0.f;                  // usado em Circle
+  bool operator==(const Collider2D& o) const = default;
+};
+
+// Recorte completo da folha de sprites (geometria, nome, pivo, colisor e selecao).
+struct SpriteSlice {
+  Rect rect{};
+  std::string name;
+  float pivotX = 0.5f, pivotY = 0.5f;  // normalizado [0..1] dentro de `rect`
+  Collider2D collider{};
+  bool selected = false;
+  bool operator==(const SpriteSlice& o) const = default;
+};
+
+// Aviso de validacao da folha (plano 53, 2.13 #98/#99).
+struct SliceWarning {
+  enum class Kind : std::uint8_t { Overlap, Empty };
+  Kind kind = Kind::Empty;
+  int sliceA = -1;
+  int sliceB = -1;  // usado apenas em Overlap
+};
+
+// Regioes opacas conectadas (fatiamento por transparencia, #12).
+// Descarta regioes com menos de minArea pixels (ruido). Retorna as caixas ordenadas por
 // linha (y) e depois por coluna (x) do canto superior esquerdo. Tamanho invalido do buffer: lista vazia.
-inline std::vector<Rect> alphaSlices(const std::vector<std::uint8_t>& rgba, int w, int h, std::uint8_t threshold, int minArea) {
+inline std::vector<Rect> alphaSlices(const std::vector<std::uint8_t>& rgba, int w, int h,
+                                     std::uint8_t threshold, int minArea) {
   std::vector<Rect> out;
   if (w <= 0 || h <= 0) return out;
   const std::size_t count = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
@@ -59,4 +100,394 @@ inline std::vector<Rect> alphaSlices(const std::vector<std::uint8_t>& rgba, int 
   return out;
 }
 
-}  // namespace editor::sprite_slicing
+// Encaixa coordenadas flutuantes para pixels inteiros dentro da imagem (#18).
+inline Rect snapRectToPixel(float x, float y, float w, float h, int imgW, int imgH) {
+  const int ix = std::clamp(static_cast<int>(std::lround(x)), 0, std::max(0, imgW - 1));
+  const int iy = std::clamp(static_cast<int>(std::lround(y)), 0, std::max(0, imgH - 1));
+  const int iw = std::clamp(static_cast<int>(std::lround(w)), 1, std::max(1, imgW - ix));
+  const int ih = std::clamp(static_cast<int>(std::lround(h)), 1, std::max(1, imgH - iy));
+  return {ix, iy, iw, ih};
+}
+
+// Fatiar por tamanho fixo de celula com offset e padding (#9 e #11).
+inline std::vector<Rect> sliceByCellSize(int imgW, int imgH, int cellW, int cellH,
+                                         int offsetX = 0, int offsetY = 0,
+                                         int padX = 0, int padY = 0) {
+  std::vector<Rect> out;
+  if (imgW <= 0 || imgH <= 0 || cellW <= 0 || cellH <= 0) return out;
+  const int ox = std::max(0, offsetX), oy = std::max(0, offsetY);
+  const int px = std::max(0, padX), py = std::max(0, padY);
+  for (int y = oy; y + cellH <= imgH; y += cellH + py) {
+    for (int x = ox; x + cellW <= imgW; x += cellW + px) {
+      out.push_back({x, y, cellW, cellH});
+    }
+  }
+  return out;
+}
+
+// Fatiar por numero de colunas e linhas com offset e padding (#10 e #11).
+inline std::vector<Rect> sliceByGridCount(int imgW, int imgH, int cols, int rows,
+                                          int offsetX = 0, int offsetY = 0,
+                                          int padX = 0, int padY = 0) {
+  std::vector<Rect> out;
+  if (imgW <= 0 || imgH <= 0 || cols <= 0 || rows <= 0) return out;
+  const int ox = std::max(0, offsetX), oy = std::max(0, offsetY);
+  const int px = std::max(0, padX), py = std::max(0, padY);
+  const int availW = imgW - ox - px * (cols - 1);
+  const int availH = imgH - oy - py * (rows - 1);
+  if (availW < cols || availH < rows) return out;
+  const int cw = availW / cols;
+  const int ch = availH / rows;
+  for (int r = 0; r < rows; ++r) {
+    for (int c = 0; c < cols; ++c) {
+      out.push_back({ox + c * (cw + px), oy + r * (ch + py), cw, ch});
+    }
+  }
+  return out;
+}
+
+// Intersecao positiva entre dois retangulos (usado em selecao por regiao e aviso de sobreposicao).
+inline bool rectsOverlap(const Rect& a, const Rect& b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+// Verifica se um recorte possui ao menos um pixel com alfa > threshold.
+inline bool sliceHasOpaquePixel(const Rect& r, const std::vector<std::uint8_t>& rgba,
+                                int imgW, int imgH, std::uint8_t threshold = 0) {
+  if (imgW <= 0 || imgH <= 0 || rgba.size() != static_cast<std::size_t>(imgW) * imgH * 4) return false;
+  const int x0 = std::clamp(r.x, 0, imgW), x1 = std::clamp(r.x + r.w, 0, imgW);
+  const int y0 = std::clamp(r.y, 0, imgH), y1 = std::clamp(r.y + r.h, 0, imgH);
+  for (int y = y0; y < y1; ++y) {
+    for (int x = x0; x < x1; ++x) {
+      if (rgba[(static_cast<std::size_t>(y) * imgW + x) * 4 + 3] > threshold) return true;
+    }
+  }
+  return false;
+}
+
+// Conversoes de pivo entre normalizado [0..1] e pixels dentro do recorte (#26).
+inline std::pair<float, float> pivotToPixels(const SpriteSlice& s) {
+  return {s.pivotX * static_cast<float>(s.rect.w), s.pivotY * static_cast<float>(s.rect.h)};
+}
+
+inline void setPivotFromPixels(SpriteSlice& s, float px, float py) {
+  if (s.rect.w > 0) s.pivotX = std::clamp(px / static_cast<float>(s.rect.w), 0.f, 1.f);
+  if (s.rect.h > 0) s.pivotY = std::clamp(py / static_cast<float>(s.rect.h), 0.f, 1.f);
+}
+
+// Encaixa o pivo no pixel inteiro mais proximo dentro do recorte (#23).
+inline void snapPivotToPixel(SpriteSlice& s) {
+  if (s.rect.w > 0) s.pivotX = std::round(s.pivotX * static_cast<float>(s.rect.w)) / static_cast<float>(s.rect.w);
+  if (s.rect.h > 0) s.pivotY = std::round(s.pivotY * static_cast<float>(s.rect.h)) / static_cast<float>(s.rect.h);
+}
+
+// Pivo em 9 posicoes (0..8: TL, T, TR, L, C, R, BL, B, BR) (#21).
+inline void setPivotPreset9(SpriteSlice& s, int preset) {
+  const int p = std::clamp(preset, 0, 8);
+  const float vals[3] = {0.f, 0.5f, 1.f};
+  s.pivotX = vals[p % 3];
+  s.pivotY = vals[p / 3];
+}
+
+// Ajusta colisor em caixa ou circulo ao tamanho atual do recorte (#34).
+inline void fitCollider(SpriteSlice& s, ColliderKind kind) {
+  s.collider.kind = kind;
+  if (kind == ColliderKind::Box) {
+    s.collider.width = static_cast<float>(std::max(1, s.rect.w));
+    s.collider.height = static_cast<float>(std::max(1, s.rect.h));
+    s.collider.radius = 0.f;
+  } else if (kind == ColliderKind::Circle) {
+    s.collider.radius = 0.5f * static_cast<float>(std::min(std::max(1, s.rect.w), std::max(1, s.rect.h)));
+    s.collider.width = 0.f;
+    s.collider.height = 0.f;
+  } else {
+    s.collider.width = s.collider.height = s.collider.radius = 0.f;
+  }
+}
+
+// Escapa string simples para JSON sem depender de biblioteca externa.
+inline std::string jsonEscape(const std::string& in) {
+  std::string out;
+  out.reserve(in.size() + 4);
+  for (char c : in) {
+    if (c == '"' || c == '\\') out.push_back('\\');
+    out.push_back(c);
+  }
+  return out;
+}
+
+// Exporta recortes, pivos e colisores 2D para o formato JSON da engine (#39 e #97).
+inline std::string exportSpriteJson(const std::vector<SpriteSlice>& slices, const std::string& imagePath,
+                                    int texW, int texH) {
+  std::ostringstream os;
+  os << "{\n";
+  os << "  \"image\": \"" << jsonEscape(imagePath) << "\",\n";
+  os << "  \"width\": " << texW << ",\n";
+  os << "  \"height\": " << texH << ",\n";
+  os << "  \"sprites\": [\n";
+  for (std::size_t i = 0; i < slices.size(); ++i) {
+    const auto& s = slices[i];
+    const char* ck = s.collider.kind == ColliderKind::Box ? "box"
+                   : s.collider.kind == ColliderKind::Circle ? "circle" : "none";
+    os << "    {\"name\": \"" << jsonEscape(s.name.empty() ? ("sprite_" + std::to_string(i)) : s.name) << "\", "
+       << "\"rect\": [" << s.rect.x << ", " << s.rect.y << ", " << s.rect.w << ", " << s.rect.h << "], "
+       << "\"pivot\": [" << s.pivotX << ", " << s.pivotY << "], "
+       << "\"collider\": {\"type\": \"" << ck << "\", \"offset\": [" << s.collider.offsetX << ", " << s.collider.offsetY
+       << "], \"size\": [" << s.collider.width << ", " << s.collider.height << "], \"radius\": " << s.collider.radius << "}}";
+    if (i + 1 < slices.size()) os << ",";
+    os << "\n";
+  }
+  os << "  ]\n";
+  os << "}\n";
+  return os.str();
+}
+
+// Documento editavel de recortes da folha com pilha completa de Undo/Redo (plano 53, secao 4 item 3).
+struct SpriteSheetDoc {
+  std::string imagePath;
+  int texW = 0, texH = 0;
+  std::vector<SpriteSlice> slices;
+  int activeIndex = -1;
+  bool snapPixel = true;
+  bool pivotInPixels = false;
+  tool_shell::UndoStack<std::vector<SpriteSlice>> history{64};
+
+  void pushUndo() { history.push(slices); }
+  [[nodiscard]] bool canUndo() const { return history.canUndo(); }
+  [[nodiscard]] bool canRedo() const { return history.canRedo(); }
+
+  bool undo() {
+    if (!history.undo(slices)) return false;
+    clampActive();
+    return true;
+  }
+
+  bool redo() {
+    if (!history.redo(slices)) return false;
+    clampActive();
+    return true;
+  }
+
+  void clampActive() {
+    if (slices.empty()) activeIndex = -1;
+    else activeIndex = std::clamp(activeIndex, 0, static_cast<int>(slices.size()) - 1);
+  }
+
+  // Substitui a lista de recortes a partir de retangulos (grade ou alfa) registrando undo.
+  void setFromRects(const std::vector<Rect>& rects, const std::string& prefix = "sprite") {
+    pushUndo();
+    slices.clear();
+    slices.reserve(rects.size());
+    for (std::size_t i = 0; i < rects.size(); ++i) {
+      SpriteSlice s;
+      s.rect = rects[i];
+      char num[16];
+      std::snprintf(num, sizeof(num), "_%02zu", i + 1);
+      s.name = prefix + num;
+      slices.push_back(std::move(s));
+    }
+    activeIndex = slices.empty() ? -1 : 0;
+    if (activeIndex >= 0) slices[0].selected = true;
+  }
+
+  // Selecao simples ou multipla (Ctrl alterna, Shift seleciona faixa) (#1 e #2).
+  void selectIndex(int idx, bool ctrl, bool shift) {
+    if (idx < 0 || idx >= static_cast<int>(slices.size())) {
+      if (!ctrl && !shift) {
+        for (auto& s : slices) s.selected = false;
+        activeIndex = -1;
+      }
+      return;
+    }
+    if (shift && activeIndex >= 0 && activeIndex < static_cast<int>(slices.size())) {
+      const int lo = std::min(activeIndex, idx), hi = std::max(activeIndex, idx);
+      for (int i = lo; i <= hi; ++i) slices[static_cast<std::size_t>(i)].selected = true;
+    } else if (ctrl) {
+      slices[static_cast<std::size_t>(idx)].selected = !slices[static_cast<std::size_t>(idx)].selected;
+    } else {
+      for (auto& s : slices) s.selected = false;
+      slices[static_cast<std::size_t>(idx)].selected = true;
+    }
+    activeIndex = idx;
+  }
+
+  // Seleciona todos os recortes que tocam o retangulo arrastado (#3).
+  void selectInRect(const Rect& area, bool additive) {
+    if (!additive) {
+      for (auto& s : slices) s.selected = false;
+    }
+    int last = -1;
+    for (std::size_t i = 0; i < slices.size(); ++i) {
+      if (rectsOverlap(slices[i].rect, area)) {
+        slices[i].selected = true;
+        last = static_cast<int>(i);
+      }
+    }
+    if (last >= 0) activeIndex = last;
+  }
+
+  // Selecionar todos os recortes (#4).
+  void selectAll() {
+    for (auto& s : slices) s.selected = true;
+    if (!slices.empty() && activeIndex < 0) activeIndex = 0;
+  }
+
+  // Adiciona um recorte manual desenhado com o mouse (#14).
+  int addManualSlice(Rect r, const std::string& name = "") {
+    if (r.w <= 0 || r.h <= 0) return -1;
+    if (texW > 0 && texH > 0) {
+      r = snapRectToPixel(static_cast<float>(r.x), static_cast<float>(r.y),
+                          static_cast<float>(r.w), static_cast<float>(r.h), texW, texH);
+    }
+    pushUndo();
+    for (auto& s : slices) s.selected = false;
+    SpriteSlice ns;
+    ns.rect = r;
+    ns.name = name.empty() ? ("slice_" + std::to_string(slices.size() + 1)) : name;
+    ns.selected = true;
+    slices.push_back(std::move(ns));
+    activeIndex = static_cast<int>(slices.size()) - 1;
+    return activeIndex;
+  }
+
+  // Move todos os recortes selecionados juntos, mantendo dentro da imagem (#6).
+  bool moveSelected(int dx, int dy) {
+    if (dx == 0 && dy == 0) return false;
+    bool any = false;
+    for (const auto& s : slices) if (s.selected) { any = true; break; }
+    if (!any) return false;
+    pushUndo();
+    for (auto& s : slices) {
+      if (!s.selected) continue;
+      s.rect.x += dx;
+      s.rect.y += dy;
+      if (texW > 0) s.rect.x = std::clamp(s.rect.x, 0, std::max(0, texW - s.rect.w));
+      if (texH > 0) s.rect.y = std::clamp(s.rect.y, 0, std::max(0, texH - s.rect.h));
+    }
+    return true;
+  }
+
+  // Duplica os recortes selecionados com pequeno deslocamento (#17).
+  bool duplicateSelected(int offsetPx = 4) {
+    std::vector<SpriteSlice> copies;
+    for (const auto& s : slices) {
+      if (!s.selected) continue;
+      SpriteSlice c = s;
+      c.rect.x = texW > 0 ? std::clamp(c.rect.x + offsetPx, 0, std::max(0, texW - c.rect.w)) : c.rect.x + offsetPx;
+      c.rect.y = texH > 0 ? std::clamp(c.rect.y + offsetPx, 0, std::max(0, texH - c.rect.h)) : c.rect.y + offsetPx;
+      c.name += "_copy";
+      copies.push_back(std::move(c));
+    }
+    if (copies.empty()) return false;
+    pushUndo();
+    for (auto& s : slices) s.selected = false;
+    for (auto& c : copies) {
+      c.selected = true;
+      slices.push_back(std::move(c));
+    }
+    activeIndex = static_cast<int>(slices.size()) - 1;
+    return true;
+  }
+
+  // Nomeia e numera em lote os recortes selecionados (ou todos se nenhum selecionado) (#20).
+  bool batchRename(const std::string& prefix, int startIndex = 1) {
+    if (slices.empty() || prefix.empty()) return false;
+    bool anySel = false;
+    for (const auto& s : slices) if (s.selected) { anySel = true; break; }
+    pushUndo();
+    int num = startIndex;
+    for (auto& s : slices) {
+      if (anySel && !s.selected) continue;
+      char buf[24];
+      std::snprintf(buf, sizeof(buf), "_%02d", num++);
+      s.name = prefix + buf;
+    }
+    return true;
+  }
+
+  // Aplica pivo de 9 posicoes ao recorte ativo ou aos selecionados (#21 e #23).
+  bool applyPivotPreset(int preset) {
+    bool any = false;
+    for (const auto& s : slices) if (s.selected) { any = true; break; }
+    if (!any && (activeIndex < 0 || activeIndex >= static_cast<int>(slices.size()))) return false;
+    pushUndo();
+    for (std::size_t i = 0; i < slices.size(); ++i) {
+      if (any ? !slices[i].selected : static_cast<int>(i) != activeIndex) continue;
+      setPivotPreset9(slices[i], preset);
+      if (snapPixel) snapPivotToPixel(slices[i]);
+    }
+    return true;
+  }
+
+  // Copia o pivo do recorte ativo para todos os recortes selecionados (#25).
+  bool copyPivotToSelected() {
+    if (activeIndex < 0 || activeIndex >= static_cast<int>(slices.size())) return false;
+    const float px = slices[static_cast<std::size_t>(activeIndex)].pivotX;
+    const float py = slices[static_cast<std::size_t>(activeIndex)].pivotY;
+    pushUndo();
+    for (auto& s : slices) {
+      if (!s.selected) continue;
+      s.pivotX = px;
+      s.pivotY = py;
+      if (snapPixel) snapPivotToPixel(s);
+    }
+    return true;
+  }
+
+  // Configura colisor caixa/circulo e deslocamento nos recortes selecionados (#34 e #36).
+  bool applyColliderToSelected(ColliderKind kind, float offsetX = 0.f, float offsetY = 0.f) {
+    bool any = false;
+    for (const auto& s : slices) if (s.selected) { any = true; break; }
+    if (!any && (activeIndex < 0 || activeIndex >= static_cast<int>(slices.size()))) return false;
+    pushUndo();
+    for (std::size_t i = 0; i < slices.size(); ++i) {
+      if (any ? !slices[i].selected : static_cast<int>(i) != activeIndex) continue;
+      fitCollider(slices[i], kind);
+      slices[i].collider.offsetX = offsetX;
+      slices[i].collider.offsetY = offsetY;
+    }
+    return true;
+  }
+
+  // Ajusta todos os recortes quando a imagem da folha e recortada (#83).
+  bool adjustForImageCrop(const Rect& cropRect) {
+    if (cropRect.w <= 0 || cropRect.h <= 0) return false;
+    pushUndo();
+    std::vector<SpriteSlice> kept;
+    for (auto s : slices) {
+      const int x0 = std::max(s.rect.x, cropRect.x) - cropRect.x;
+      const int y0 = std::max(s.rect.y, cropRect.y) - cropRect.y;
+      const int x1 = std::min(s.rect.x + s.rect.w, cropRect.x + cropRect.w) - cropRect.x;
+      const int y1 = std::min(s.rect.y + s.rect.h, cropRect.y + cropRect.h) - cropRect.y;
+      if (x1 > x0 && y1 > y0) {
+        s.rect = {x0, y0, x1 - x0, y1 - y0};
+        kept.push_back(std::move(s));
+      }
+    }
+    slices = std::move(kept);
+    texW = cropRect.w;
+    texH = cropRect.h;
+    clampActive();
+    return true;
+  }
+
+  // Valida recortes sobrepostos (#98) e recortes vazios sem pixel opaco (#99).
+  [[nodiscard]] std::vector<SliceWarning> validate(const std::vector<std::uint8_t>& rgba,
+                                                   int imgW, int imgH,
+                                                   std::uint8_t alphaThreshold = 0) const {
+    std::vector<SliceWarning> out;
+    for (std::size_t i = 0; i < slices.size(); ++i) {
+      if (!rgba.empty() && !sliceHasOpaquePixel(slices[i].rect, rgba, imgW, imgH, alphaThreshold)) {
+        out.push_back({SliceWarning::Kind::Empty, static_cast<int>(i), -1});
+      }
+      for (std::size_t j = i + 1; j < slices.size(); ++j) {
+        if (rectsOverlap(slices[i].rect, slices[j].rect)) {
+          out.push_back({SliceWarning::Kind::Overlap, static_cast<int>(i), static_cast<int>(j)});
+        }
+      }
+    }
+    return out;
+  }
+};
+
+} // namespace editor::sprite_slicing

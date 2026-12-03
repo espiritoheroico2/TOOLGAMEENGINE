@@ -1908,8 +1908,8 @@ void sceneKeysAndNavigation(Editor& ed, bool hovered, const tool::Camera& cam, e
     ed.pitch = std::clamp(ed.pitch + in.mdy * 0.008f, -1.5f, 1.5f);
   }
   if (navMid && in.held[1]) {
-    const tool::Camera cam = ed.sceneCamera();
-    const tool::Vec3 f = tool::normalize(cam.target - cam.eye), r = tool::normalize(tool::cross(f, {0, 1, 0})), u = tool::cross(r, f);
+    const tool::Camera sceneCam = ed.sceneCamera();
+    const tool::Vec3 f = tool::normalize(sceneCam.target - sceneCam.eye), r = tool::normalize(tool::cross(f, {0, 1, 0})), u = tool::cross(r, f);
     const float k = ed.dist * 0.0016f;
     ed.target = ed.target - r * (in.mdx * k) + u * (in.mdy * k);
   }
@@ -2180,12 +2180,32 @@ void drawMeshSui(Editor& ed, SDL_Renderer* sdl) {
     v.texH = static_cast<float>(th);
     v.hasMesh = static_cast<bool>(v.image);
     if (v.hasMesh) buildMeshOverlay(ed, sel, cam, w, h, body, v);
-    // Botoes da barra: extrudir pede face selecionada no modo Face; desfazer/refazer seguem o historico do objeto.
+    // Botoes da barra e paineis 1.0 (plano 53): estatisticas, diagnostico, limites, modificadores e materiais.
     if (const auto hit = ed.meshHist.find(sel.index); hit != ed.meshHist.end()) {
       v.canUndo = hit->second.at > 0;
       v.canRedo = hit->second.at + 1 < hit->second.files.size();
     }
     v.canExtrude = v.hasMesh && v.mode == 2 && std::any_of(ed.meshSel[2].begin(), ed.meshSel[2].end(), [](std::uint8_t f) { return f != 0; });
+    v.snapOn = ed.meshSnapOn;
+    v.wireframe = ed.meshWireframe;
+    v.xray = ed.meshXRay;
+    v.uvChecker = ed.meshUvChecker;
+    v.mirrorAxis = ed.meshMirrorAxis;
+    v.pivotMode = ed.meshPivotMode;
+    v.modifiers = &ed.meshModifiers;
+    v.materials = &ed.meshMaterials;
+    v.activeMatSlot = ed.meshActiveMatSlot;
+    if (const ed_::MeshRenderer* mr = ed.scene.world().get<ed_::MeshRenderer>(sel)) {
+      if (const tool::Mesh* mesh = ed.meshOf(*mr)) {
+        const auto& edges = meshEdgesOf(ed, *mesh);
+        v.stats = editor::mesh_edit::computeStats(*mesh, edges, ed.meshSel[0], ed.meshSel[1], ed.meshSel[2]);
+        v.diag = editor::mesh_edit::diagnoseMesh(*mesh);
+        const auto vmask = editor::mesh_edit::selectedVertexMask(*mesh, ed.meshMode, ed.meshSel[std::clamp(ed.meshMode, 0, 2)], edges);
+        v.bounds = editor::mesh_edit::selectionBounds(*mesh, vmask);
+        v.selEdgesLen = editor::mesh_edit::selectedEdgesLength(*mesh, edges, ed.meshSel[1]);
+        ed.meshMaterials.syncFaces(mesh->idx.size() / 3);
+      }
+    }
   }
   gMeshValues = std::move(v);
 }
@@ -2268,20 +2288,235 @@ void meshSave(Editor& ed) {
   ed.statusLine = "Mesh Editor: scene saved with the mesh.";
 }
 
+// Helper generico para aplicar uma mutacao na malha selecionada registrando Undo no historico.
+template <typename Fn>
+void meshMutate(Editor& ed, const char* okMsg, const char* failMsg, Fn&& fn) {
+  const tool::Entity e = ed.selected;
+  auto* mr = ed.scene.world().alive(e) ? ed.scene.world().get<ed_::MeshRenderer>(e) : nullptr;
+  if (!mr || !meshEditEnsureBase(ed, e)) return;
+  const tool::Mesh* cur = ed.meshOf(*mr);
+  if (!cur) return;
+  tool::Mesh next = *cur;
+  if (!fn(next)) { if (failMsg) ed.statusLine = failMsg; return; }
+  if (meshEditCommit(ed, e, next) && okMsg) ed.statusLine = okMsg;
+}
+
 void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r) {
-  if (r.setMode >= 0 && r.setMode < editor::mesh_editor_panel::kModeCount) ed.meshMode = r.setMode;
+  namespace mp = editor::mesh_editor_panel;
+  namespace me = editor::mesh_edit;
+  if (r.setMode >= 0 && r.setMode < mp::kModeCount) ed.meshMode = r.setMode;
+  if (r.selectMatSlot >= 0 && static_cast<std::size_t>(r.selectMatSlot) < ed.meshMaterials.slots.size())
+    ed.meshActiveMatSlot = r.selectMatSlot;
+
+  const tool::Entity sel = ed.selected;
+  const auto* mr = ed.scene.world().alive(sel) ? ed.scene.world().get<ed_::MeshRenderer>(sel) : nullptr;
+  const tool::Mesh* curMesh = mr ? ed.meshOf(*mr) : nullptr;
+  const int mode = std::clamp(ed.meshMode, 0, 2);
+
   switch (r.action) {
-    case editor::mesh_editor_panel::kActExtrude: meshExtrude(ed); break;
-    case editor::mesh_editor_panel::kActUndo: meshStep(ed, -1); break;
-    case editor::mesh_editor_panel::kActRedo: meshStep(ed, 1); break;
-    case editor::mesh_editor_panel::kActSave: meshSave(ed); break;
+    case mp::kActExtrude: meshExtrude(ed); break;
+    case mp::kActUndo: meshStep(ed, -1); break;
+    case mp::kActRedo: meshStep(ed, 1); break;
+    case mp::kActSave: meshSave(ed); break;
+    case mp::kActExportObj:
+      if (curMesh) {
+        const std::string rel = "Meshes/export_mesh.obj";
+        ed_::writeTextFile(ed.project.resolve(rel), me::toObj(*curMesh));
+        ed.statusLine = "Mesh Editor: exported " + rel;
+      }
+      break;
+    case mp::kActExportGltf:
+      if (curMesh) {
+        const std::string rel = "Meshes/export_mesh.gltf";
+        ed_::writeTextFile(ed.project.resolve(rel), me::toGltf(*curMesh));
+        ed.statusLine = "Mesh Editor: exported " + rel;
+      }
+      break;
+    case mp::kActSelectAll:
+      if (curMesh) {
+        const std::size_t total = mode == 0 ? curMesh->pos.size() : mode == 1 ? meshEdgesOf(ed, *curMesh).size() : curMesh->idx.size() / 3;
+        me::selectAll(ed.meshSel[mode], total);
+      }
+      break;
+    case mp::kActSelectNone:
+      if (curMesh) {
+        const std::size_t total = mode == 0 ? curMesh->pos.size() : mode == 1 ? meshEdgesOf(ed, *curMesh).size() : curMesh->idx.size() / 3;
+        me::selectNone(ed.meshSel[mode], total);
+      }
+      break;
+    case mp::kActSelectInvert:
+      if (curMesh) {
+        const std::size_t total = mode == 0 ? curMesh->pos.size() : mode == 1 ? meshEdgesOf(ed, *curMesh).size() : curMesh->idx.size() / 3;
+        me::selectInvert(ed.meshSel[mode], total);
+      }
+      break;
+    case mp::kActSelectLinked:
+      if (curMesh) me::selectLinkedVertices(*curMesh, ed.meshSel[0]);
+      break;
+    case mp::kActSelectMore:
+      if (curMesh) me::selectMoreVertices(*curMesh, ed.meshSel[0]);
+      break;
+    case mp::kActSelectLess:
+      if (curMesh) me::selectLessVertices(*curMesh, ed.meshSel[0]);
+      break;
+    case mp::kActMovePos: case mp::kActMoveNeg:
+      meshMutate(ed, "Mesh Editor: moved selection.", nullptr, [&](tool::Mesh& m) {
+        const auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], meshEdgesOf(ed, m));
+        const float step = (r.action == mp::kActMovePos ? 0.2f : -0.2f);
+        return me::translateVertices(m, vmask, {0.f, step, 0.f}, ed.meshSnapOn ? 0.25f : 0.f, ed.meshMirrorAxis);
+      });
+      break;
+    case mp::kActRotatePos:
+      meshMutate(ed, "Mesh Editor: rotated selection 15 deg.", nullptr, [&](tool::Mesh& m) {
+        const auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], meshEdgesOf(ed, m));
+        const tool::Vec3 piv = me::computePivot(m, vmask, static_cast<me::PivotMode>(ed.meshPivotMode));
+        return me::rotateVertices(m, vmask, 1, 15.f, piv);
+      });
+      break;
+    case mp::kActScaleUp: case mp::kActScaleDown:
+      meshMutate(ed, "Mesh Editor: scaled selection.", nullptr, [&](tool::Mesh& m) {
+        const auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], meshEdgesOf(ed, m));
+        const tool::Vec3 piv = me::computePivot(m, vmask, static_cast<me::PivotMode>(ed.meshPivotMode));
+        const float f = r.action == mp::kActScaleUp ? 1.15f : 0.87f;
+        return me::scaleVertices(m, vmask, {f, f, f}, piv);
+      });
+      break;
+    case mp::kActInset:
+      meshMutate(ed, "Mesh Editor: inset faces.", "Mesh Editor: select faces to inset.", [&](tool::Mesh& m) {
+        return me::insetFaces(m, ed.meshSel[2], 0.25f, 0.f);
+      });
+      break;
+    case mp::kActBevel:
+      meshMutate(ed, "Mesh Editor: beveled edges.", "Mesh Editor: select edges to bevel.", [&](tool::Mesh& m) {
+        return me::bevelEdges(m, meshEdgesOf(ed, m), ed.meshSel[1], 0.1f, 1);
+      });
+      break;
+    case mp::kActLoopCut:
+      meshMutate(ed, "Mesh Editor: loop cut applied.", nullptr, [&](tool::Mesh& m) {
+        return me::loopCutByPlane(m, 1, 0.f);
+      });
+      break;
+    case mp::kActSubdivide:
+      meshMutate(ed, "Mesh Editor: subdivided faces.", "Mesh Editor: select faces to subdivide.", [&](tool::Mesh& m) {
+        return me::subdivideFaces(m, ed.meshSel[2], 0.f);
+      });
+      break;
+    case mp::kActFillHoles:
+      meshMutate(ed, "Mesh Editor: filled holes.", "Mesh Editor: no open holes found.", [&](tool::Mesh& m) {
+        return me::fillHoles(m);
+      });
+      break;
+    case mp::kActMergeCenter:
+      meshMutate(ed, "Mesh Editor: merged vertices.", "Mesh Editor: select 2+ vertices to merge.", [&](tool::Mesh& m) {
+        const auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], meshEdgesOf(ed, m));
+        return me::mergeVertices(m, vmask, me::MergeMode::Center);
+      });
+      break;
+    case mp::kActRemoveDoubles:
+      meshMutate(ed, "Mesh Editor: removed duplicate vertices.", "Mesh Editor: no duplicates found.", [&](tool::Mesh& m) {
+        return me::removeDoubles(m, 1e-4f) > 0;
+      });
+      break;
+    case mp::kActDeleteFaces:
+      meshMutate(ed, "Mesh Editor: deleted selection.", nullptr, [&](tool::Mesh& m) {
+        if (mode == 0) return me::deleteByType(m, me::DeleteKind::Vertices, ed.meshSel[0]);
+        return me::deleteByType(m, me::DeleteKind::Faces, ed.meshSel[2]);
+      });
+      break;
+    case mp::kActRecalcNormals:
+      meshMutate(ed, "Mesh Editor: normals recalculated outwards.", nullptr, [&](tool::Mesh& m) {
+        return me::recalculateNormalsOutward(m);
+      });
+      break;
+    case mp::kActFlipNormals:
+      meshMutate(ed, "Mesh Editor: flipped selected normals.", "Mesh Editor: select faces to flip.", [&](tool::Mesh& m) {
+        return me::flipSelectedNormals(m, ed.meshSel[2]);
+      });
+      break;
+    case mp::kActShadeSmooth:
+      meshMutate(ed, "Mesh Editor: shade smooth.", nullptr, [&](tool::Mesh& m) { return me::shadeSmooth(m); });
+      break;
+    case mp::kActShadeFlat:
+      meshMutate(ed, "Mesh Editor: shade flat.", nullptr, [&](tool::Mesh& m) { return me::shadeFlat(m); });
+      break;
+    case mp::kActDeleteLoose:
+      meshMutate(ed, "Mesh Editor: loose geometry removed.", "Mesh Editor: no loose vertices.", [&](tool::Mesh& m) {
+        return me::deleteLooseGeometry(m) > 0;
+      });
+      break;
+    case mp::kActToggleSnap: ed.meshSnapOn = !ed.meshSnapOn; break;
+    case mp::kActCycleMirrorAxis: ed.meshMirrorAxis = ed.meshMirrorAxis >= 2 ? -1 : ed.meshMirrorAxis + 1; break;
+    case mp::kActCyclePivot: ed.meshPivotMode = (ed.meshPivotMode + 1) % 3; break;
+    case mp::kActToggleWireframe: ed.meshWireframe = !ed.meshWireframe; break;
+    case mp::kActToggleXRay: ed.meshXRay = !ed.meshXRay; break;
+    case mp::kActToggleUvChecker: ed.meshUvChecker = !ed.meshUvChecker; break;
+    case mp::kActViewFront: me::viewPresetAngles(me::ViewPreset::Front, ed.meshYaw, ed.meshPitch); break;
+    case mp::kActViewRight: me::viewPresetAngles(me::ViewPreset::Right, ed.meshYaw, ed.meshPitch); break;
+    case mp::kActViewTop: me::viewPresetAngles(me::ViewPreset::Top, ed.meshYaw, ed.meshPitch); break;
+    case mp::kActFrameSel:
+      if (curMesh) {
+        const auto vmask = me::selectedVertexMask(*curMesh, mode, ed.meshSel[mode], meshEdgesOf(ed, *curMesh));
+        ed.meshDist = me::frameDistanceForBounds(me::selectionBounds(*curMesh, vmask));
+      }
+      break;
+    case mp::kActModAddMirror: ed.meshModifiers.push_back({me::ModifierKind::Mirror, true, 0, 0.5f}); break;
+    case mp::kActModAddDecimate: ed.meshModifiers.push_back({me::ModifierKind::Decimate, true, 0, 0.5f}); break;
+    case mp::kActModAddTriangulate: ed.meshModifiers.push_back({me::ModifierKind::Triangulate, true, 0, 1.f}); break;
+    case mp::kActModClear: ed.meshModifiers.clear(); break;
+    case mp::kActModApplyAll:
+      meshMutate(ed, "Mesh Editor: applied modifiers.", nullptr, [&](tool::Mesh& m) {
+        if (ed.meshModifiers.empty()) return false;
+        m = me::evaluateModifiers(m, ed.meshModifiers);
+        ed.meshModifiers.clear();
+        return true;
+      });
+      break;
+    case mp::kActUvRotate90:
+      meshMutate(ed, "Mesh Editor: rotated UVs 90 deg.", nullptr, [&](tool::Mesh& m) {
+        const auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], meshEdgesOf(ed, m));
+        return me::transformUvs(m, vmask, 0.f, 0.f, 90.f, 1.f, 1.f);
+      });
+      break;
+    case mp::kActUvScaleUp:
+      meshMutate(ed, "Mesh Editor: scaled UVs.", nullptr, [&](tool::Mesh& m) {
+        const auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], meshEdgesOf(ed, m));
+        return me::transformUvs(m, vmask, 0.f, 0.f, 0.f, 1.25f, 1.25f);
+      });
+      break;
+    case mp::kActMatAddSlot: {
+      me::MaterialSlot slot;
+      slot.name = "Mat " + std::to_string(ed.meshMaterials.slots.size());
+      const float hue = static_cast<float>((ed.meshMaterials.slots.size() * 67) % 360) / 360.f;
+      slot.baseColor[0] = 0.45f + 0.45f * std::fabs(std::sin(hue * 6.28f));
+      slot.baseColor[1] = 0.45f + 0.45f * std::fabs(std::sin((hue + 0.33f) * 6.28f));
+      slot.baseColor[2] = 0.45f + 0.45f * std::fabs(std::sin((hue + 0.66f) * 6.28f));
+      ed.meshMaterials.slots.push_back(std::move(slot));
+      ed.meshActiveMatSlot = static_cast<int>(ed.meshMaterials.slots.size()) - 1;
+      break;
+    }
+    case mp::kActMatAssign:
+      if (curMesh) me::assignMaterialToSelected(ed.meshMaterials, curMesh->idx.size() / 3, ed.meshSel[2], static_cast<std::uint16_t>(std::max(0, ed.meshActiveMatSlot)));
+      break;
+    case mp::kActMatSelect:
+      if (curMesh) me::selectByMaterialSlot(ed.meshMaterials, curMesh->idx.size() / 3, static_cast<std::uint16_t>(std::max(0, ed.meshActiveMatSlot)), ed.meshSel[2]);
+      break;
+    case mp::kActApplyTransform:
+      meshMutate(ed, "Mesh Editor: applied object transform.", nullptr, [&](tool::Mesh& m) {
+        auto* tr = ed.scene.world().get<ed_::Transform>(sel);
+        if (!tr) return false;
+        m = me::applyTransformToMesh(m, {tr->scale[0], tr->scale[1], tr->scale[2]}, {tr->rot[0], tr->rot[1], tr->rot[2]});
+        tr->scale[0] = tr->scale[1] = tr->scale[2] = 1.f;
+        tr->rot[0] = tr->rot[1] = tr->rot[2] = 0.f;
+        return true;
+      });
+      break;
     default: break;
   }
   ed.meshYaw += r.orbitX * 0.01f;
   ed.meshPitch = std::clamp(ed.meshPitch + r.orbitY * 0.01f, -1.5f, 1.5f);
   ed.meshDist = std::clamp(ed.meshDist * std::pow(0.9f, r.zoom), 0.3f, 200.f);
   if (r.select) {
-    auto& f = ed.meshSel[static_cast<std::size_t>(std::clamp(ed.meshMode, 0, 2))];
+    auto& f = ed.meshSel[static_cast<std::size_t>(mode)];
     if (!r.selectAdd) std::fill(f.begin(), f.end(), std::uint8_t{0});
     if (r.selectIndex >= 0 && static_cast<std::size_t>(r.selectIndex) < f.size()) {
       auto& s = f[static_cast<std::size_t>(r.selectIndex)];
@@ -2345,6 +2580,18 @@ void drawSpriteSui(Editor& ed, SDL_Renderer* sdl) {
   v.alphaMode = ed.spriteAlphaMode;
   v.paintMode = ed.spritePaintMode;
   v.paintTool = static_cast<int>(ed.spritePaint.tool);
+  v.brushRound = ed.spritePaint.shape == editor::sprite_paint::BrushShape::Round;
+  v.brushSize = ed.spritePaint.size;
+  v.fillTolerance = ed.spritePaint.fillTolerance;
+  for (int c = 0; c < 4; ++c) v.paintColor[c] = ed.spritePaint.color[c];
+  v.snapPixel = ed.spriteSheet.snapPixel;
+  v.pivotInPixels = ed.spriteSheet.pivotInPixels;
+  v.sheet = &ed.spriteSheet;
+  v.warnings = &ed.spriteWarnings;
+  v.layers = &ed.spritePaint.layers;
+  v.activeLayer = ed.spritePaint.activeLayer;
+  v.canUndo = ed.spritePaintMode ? editor::sprite_paint::canUndo(ed.spritePaint) : ed.spriteSheet.canUndo();
+  v.canRedo = ed.spritePaintMode ? editor::sprite_paint::canRedo(ed.spritePaint) : ed.spriteSheet.canRedo();
   const tool::Entity sel = ed.selected;
   const ed_::SpriteRenderer* sp = ed.scene.world().alive(sel) ? ed.scene.world().get<ed_::SpriteRenderer>(sel) : nullptr;
   if (!sp) {
@@ -2353,15 +2600,26 @@ void drawSpriteSui(Editor& ed, SDL_Renderer* sdl) {
     v.cols = sp->sliceCols; v.rows = sp->sliceRows; v.frame = sp->sliceIndex;
     v.pivotX = sp->pivot[0]; v.pivotY = sp->pivot[1];
     editor::view_overlays::bindCanvasImageLoader();
-    // O caminho salvo e relativo ao projeto: resolve antes de abrir (sem isso o arquivo nao e achado e o painel diz "sem imagem").
     const std::string texFull = editor::view_overlays::canvasImagePathOf(ed, sp->texturePath());
     SDL_Texture* tex = sp->texturePath()[0] ? editor::view::ImageCache::get().texture(sdl, texFull) : nullptr;
     if (tex) {
       float tw = 0.f, th = 0.f;
       SDL_GetTextureSize(tex, &tw, &th);
       v.image = tex; v.texW = tw; v.texH = th; v.hasSprite = true;
-      if (v.alphaMode) {   // regioes opacas: os pixels vem do cache de texturas do projeto (mesma imagem do SDL)
-        if (const tool::Texture* px = ed.lib.texture(sp->texturePath())) {
+      if (const tool::Texture* px = ed.lib.texture(sp->texturePath())) {
+        // Sincroniza documento de recortes e camadas quando muda a textura do sprite.
+        if (ed.spriteSheet.imagePath != sp->texturePath() || ed.spriteSheet.slices.empty()) {
+          ed.spriteSheet.imagePath = sp->texturePath();
+          ed.spriteSheet.texW = static_cast<int>(px->w);
+          ed.spriteSheet.texH = static_cast<int>(px->h);
+          ed.spriteSheet.history.clear();
+          const auto rects = editor::sprite_slicing::sliceByGridCount(static_cast<int>(px->w), static_cast<int>(px->h), sp->sliceCols, sp->sliceRows);
+          ed.spriteSheet.setFromRects(rects, "sprite");
+          ed.spriteSheet.history.clear();
+        }
+        editor::sprite_paint::begin(ed.spritePaint, sp->texturePath(), static_cast<int>(px->w), static_cast<int>(px->h), px->rgba);
+        ed.spriteWarnings = ed.spriteSheet.validate(ed.spritePaint.rgba, ed.spritePaint.w, ed.spritePaint.h);
+        if (v.alphaMode) {
           refreshSpriteRegions(*px, sp->texturePath());
           v.regions = &gSpriteRegions;
           v.frameRegion = frameRegionOf(*sp, *px);
@@ -2374,29 +2632,44 @@ void drawSpriteSui(Editor& ed, SDL_Renderer* sdl) {
   gSpriteValues = std::move(v);
 }
 
-// Pedidos do Sprite Editor: botoes (Pivo, colunas e linhas), celula escolhida, pivo novo e o X da moldura.
-// Qualquer mudanca no sprite refaz o MeshRenderer derivado (syncSpriteMesh).
-// Pintura do Sprite Editor: a copia em memoria recebe o traco (pincel e borracha, ligados por segmentos) ou o balde
-// no primeiro ponto do clique. O fim do traco reenvia a imagem para o cache de texturas; Gravar salva o PNG no projeto.
+// Pintura, cor com alfa, camadas, ajustes e Undo/Redo do Sprite Editor (plano 53, itens 1.0).
 void applySpritePaint(Editor& ed, SDL_Renderer* sdl, const editor::sprite_editor_panel::Requests& r) {
   using A = editor::sprite_editor_panel::Action;
   namespace sp_ = editor::sprite_paint;
   if (r.action == A::TogglePaint) ed.spritePaintMode = !ed.spritePaintMode;
-  if (r.action == A::PaintBrush) ed.spritePaint.tool = sp_::Tool::Brush;
-  if (r.action == A::PaintEraser) ed.spritePaint.tool = sp_::Tool::Eraser;
-  if (r.action == A::PaintFill) ed.spritePaint.tool = sp_::Tool::Fill;
+  if (r.action == A::PaintPencil) { ed.spritePaintMode = true; ed.spritePaint.tool = sp_::Tool::Pencil; }
+  if (r.action == A::PaintBrush) { ed.spritePaintMode = true; ed.spritePaint.tool = sp_::Tool::Brush; }
+  if (r.action == A::PaintEraser) { ed.spritePaintMode = true; ed.spritePaint.tool = sp_::Tool::Eraser; }
+  if (r.action == A::PaintFill) { ed.spritePaintMode = true; ed.spritePaint.tool = sp_::Tool::Fill; }
+  if (r.action == A::PaintEyedropper) { ed.spritePaintMode = true; ed.spritePaint.tool = sp_::Tool::Eyedropper; }
+  if (r.action == A::ToggleBrushShape)
+    ed.spritePaint.shape = ed.spritePaint.shape == sp_::BrushShape::Square ? sp_::BrushShape::Round : sp_::BrushShape::Square;
+  if (r.action == A::BrushSizeMinus) ed.spritePaint.size = std::clamp(ed.spritePaint.size - 1, 1, 32);
+  if (r.action == A::BrushSizePlus) ed.spritePaint.size = std::clamp(ed.spritePaint.size + 1, 1, 32);
+  if (r.action == A::FillTolMinus) ed.spritePaint.fillTolerance = std::clamp(ed.spritePaint.fillTolerance - 8, 0, 255);
+  if (r.action == A::FillTolPlus) ed.spritePaint.fillTolerance = std::clamp(ed.spritePaint.fillTolerance + 8, 0, 255);
+  if (r.setColor) { for (int c = 0; c < 4; ++c) ed.spritePaint.color[c] = r.color[c]; }
+
   const tool::Entity sel = ed.selected;
   auto& w = ed.scene.world();
   const ed_::SpriteRenderer* spr = w.alive(sel) ? w.get<ed_::SpriteRenderer>(sel) : nullptr;
-  if (r.paintBegin && spr) {   // inicio do traco: a copia parte da imagem do projeto (se ainda nao e a mesma)
+  if (r.paintBegin && spr) {
     const std::string rel = spr->texturePath();
     if (const tool::Texture* px = ed.lib.texture(rel)) sp_::begin(ed.spritePaint, rel, static_cast<int>(px->w), static_cast<int>(px->h), px->rgba);
+    if (ed.spritePaint.tool != sp_::Tool::Eyedropper) sp_::pushUndo(ed.spritePaint); // snapshot antes do traco para Ctrl+Z
     ed.spritePaint.lastX = ed.spritePaint.lastY = -1;
   }
   const bool sameImage = spr && ed.spritePaint.path == spr->texturePath() && !ed.spritePaint.rgba.empty();
+  auto refreshPreview = [&]() {
+    if (!sameImage) return;
+    const std::string full = editor::view_overlays::canvasImagePathOf(ed, ed.spritePaint.path.c_str());
+    editor::view::ImageCache::get().replace(sdl, full, ed.spritePaint.rgba, ed.spritePaint.w, ed.spritePaint.h);
+  };
+
   if (sameImage && ed.spritePaintMode) {
     for (std::size_t i = 0; i < r.paintPts.size(); ++i) {
       const int x = r.paintPts[i].first, y = r.paintPts[i].second;
+      if (ed.spritePaint.tool == sp_::Tool::Eyedropper) { sp_::eyedropper(ed.spritePaint, x, y); continue; }
       if (ed.spritePaint.tool == sp_::Tool::Fill) { if (r.paintBegin && i == 0) sp_::fill(ed.spritePaint, x, y); continue; }
       if (ed.spritePaint.lastX < 0) sp_::strokeSegment(ed.spritePaint, x, y, x, y);
       else sp_::strokeSegment(ed.spritePaint, ed.spritePaint.lastX, ed.spritePaint.lastY, x, y);
@@ -2405,16 +2678,42 @@ void applySpritePaint(Editor& ed, SDL_Renderer* sdl, const editor::sprite_editor
   }
   if (r.paintEnd) {
     ed.spritePaint.lastX = ed.spritePaint.lastY = -1;
-    if (sameImage && ed.spritePaint.dirty) {   // o SpriteUI mostra a copia editada ja no fim do traco
-      const std::string full = editor::view_overlays::canvasImagePathOf(ed, ed.spritePaint.path.c_str());
-      editor::view::ImageCache::get().replace(sdl, full, ed.spritePaint.rgba, ed.spritePaint.w, ed.spritePaint.h);
+    if (sameImage && ed.spritePaint.dirty) refreshPreview();
+  }
+  if (r.selectLayer >= 0 && r.selectLayer < static_cast<int>(ed.spritePaint.layers.size())) ed.spritePaint.activeLayer = r.selectLayer;
+  if (r.toggleLayerVis >= 0 && r.toggleLayerVis < static_cast<int>(ed.spritePaint.layers.size())) {
+    const bool curV = ed.spritePaint.layers[static_cast<std::size_t>(r.toggleLayerVis)].visible;
+    if (sp_::setLayerVisible(ed.spritePaint, r.toggleLayerVis, !curV)) refreshPreview();
+  }
+  if (sameImage) {
+    if (r.action == A::LayerAdd) { sp_::addLayer(ed.spritePaint); refreshPreview(); }
+    if (r.action == A::LayerRemove && sp_::removeLayer(ed.spritePaint, ed.spritePaint.activeLayer)) refreshPreview();
+    if (r.action == A::LayerMergeDown && sp_::mergeLayerDown(ed.spritePaint, ed.spritePaint.activeLayer)) refreshPreview();
+    if (r.action == A::LayerFlatten && sp_::flattenLayers(ed.spritePaint)) refreshPreview();
+    if (r.action == A::LayerOpMinus || r.action == A::LayerOpPlus) {
+      const int ai = ed.spritePaint.activeLayer;
+      if (ai >= 0 && ai < static_cast<int>(ed.spritePaint.layers.size())) {
+        const float op = ed.spritePaint.layers[static_cast<std::size_t>(ai)].opacity + (r.action == A::LayerOpPlus ? 0.1f : -0.1f);
+        if (sp_::setLayerOpacity(ed.spritePaint, ai, op)) refreshPreview();
+      }
     }
+    if (r.action == A::ResizeHalf && sp_::resizeNearest(ed.spritePaint, std::max(1, ed.spritePaint.w / 2), std::max(1, ed.spritePaint.h / 2))) refreshPreview();
+    if (r.action == A::ResizeDouble && sp_::resizeNearest(ed.spritePaint, std::min(4096, ed.spritePaint.w * 2), std::min(4096, ed.spritePaint.h * 2))) refreshPreview();
+    if (r.action == A::CropToSlice && ed.spriteSheet.activeIndex >= 0 && ed.spriteSheet.activeIndex < static_cast<int>(ed.spriteSheet.slices.size())) {
+      const auto rc = ed.spriteSheet.slices[static_cast<std::size_t>(ed.spriteSheet.activeIndex)].rect;
+      if (sp_::cropImage(ed.spritePaint, rc.x, rc.y, rc.w, rc.h)) {
+        ed.spriteSheet.adjustForImageCrop(rc);
+        refreshPreview();
+      }
+    }
+    if (r.action == A::Undo && ed.spritePaintMode && sp_::undo(ed.spritePaint)) refreshPreview();
+    if (r.action == A::Redo && ed.spritePaintMode && sp_::redo(ed.spritePaint)) refreshPreview();
   }
   if (r.action == A::PaintSave && sameImage) {
     const std::string full = editor::view_overlays::canvasImagePathOf(ed, ed.spritePaint.path.c_str());
     if (sp_::savePng(full, ed.spritePaint)) {
       ed.spritePaint.dirty = false;
-      ed.lib.reloadTexture(ed.spritePaint.path);   // o projeto recarrega do disco na proxima consulta
+      ed.lib.reloadTexture(ed.spritePaint.path);
       editor::view::ImageCache::get().replace(sdl, full, ed.spritePaint.rgba, ed.spritePaint.w, ed.spritePaint.h);
       ed.statusLine = "Image saved: " + ed.spritePaint.path; tool::logInfo(ed.statusLine);
     } else {
@@ -2426,24 +2725,60 @@ void applySpritePaint(Editor& ed, SDL_Renderer* sdl, const editor::sprite_editor
 void applySpriteRequests(Editor& ed, SDL_Renderer* sdl, const editor::sprite_editor_panel::Requests& r) {
   using A = editor::sprite_editor_panel::Action;
   applySpritePaint(ed, sdl, r);
+  if (r.action == A::ModeSelect) { ed.spritePivotMode = false; ed.spritePaintMode = false; }
   if (r.action == A::TogglePivot) ed.spritePivotMode = !ed.spritePivotMode;
   if (r.action == A::ToggleAlpha) ed.spriteAlphaMode = !ed.spriteAlphaMode;
+  if (r.action == A::ToggleSnapPixel) ed.spriteSheet.snapPixel = !ed.spriteSheet.snapPixel;
+  if (r.action == A::TogglePivotUnits) ed.spriteSheet.pivotInPixels = !ed.spriteSheet.pivotInPixels;
+  if (r.action == A::SelectAllSlices) ed.spriteSheet.selectAll();
+  if (r.action == A::DuplicateSlice) ed.spriteSheet.duplicateSelected();
+  if (r.action == A::BatchRename) ed.spriteSheet.batchRename("sprite", 1);
+  if (r.action == A::PivotCopyAll) ed.spriteSheet.copyPivotToSelected();
+  if (r.action == A::Undo && !ed.spritePaintMode) ed.spriteSheet.undo();
+  if (r.action == A::Redo && !ed.spritePaintMode) ed.spriteSheet.redo();
+  if (r.pickSlice >= 0) ed.spriteSheet.selectIndex(r.pickSlice, r.pickMultiCtrl, r.pickMultiShift);
+  if (r.action == A::ColliderNone) ed.spriteSheet.applyColliderToSelected(editor::sprite_slicing::ColliderKind::None);
+  if (r.action == A::ColliderBox) ed.spriteSheet.applyColliderToSelected(editor::sprite_slicing::ColliderKind::Box);
+  if (r.action == A::ColliderCircle) ed.spriteSheet.applyColliderToSelected(editor::sprite_slicing::ColliderKind::Circle);
+  if (r.action == A::ColliderOffXMinus || r.action == A::ColliderOffXPlus || r.action == A::ColliderOffYMinus || r.action == A::ColliderOffYPlus) {
+    if (ed.spriteSheet.activeIndex >= 0 && ed.spriteSheet.activeIndex < static_cast<int>(ed.spriteSheet.slices.size())) {
+      const auto& c = ed.spriteSheet.slices[static_cast<std::size_t>(ed.spriteSheet.activeIndex)].collider;
+      const float dx = r.action == A::ColliderOffXPlus ? 2.f : (r.action == A::ColliderOffXMinus ? -2.f : 0.f);
+      const float dy = r.action == A::ColliderOffYPlus ? 2.f : (r.action == A::ColliderOffYMinus ? -2.f : 0.f);
+      ed.spriteSheet.applyColliderToSelected(c.kind, c.offsetX + dx, c.offsetY + dy);
+    }
+  }
+  if (r.action == A::ExportJson && !ed.spriteSheet.imagePath.empty()) {
+    const std::string rel = ed.spriteSheet.imagePath + ".sprite.json";
+    ed_::writeTextFile(ed.project.resolve(rel),
+                       editor::sprite_slicing::exportSpriteJson(ed.spriteSheet.slices, ed.spriteSheet.imagePath, ed.spriteSheet.texW, ed.spriteSheet.texH));
+    ed.statusLine = "Sprite JSON exported: " + rel;
+  }
   if (r.close) ed.showSpriteEditor = false;
   const tool::Entity sel = ed.selected;
   auto& w = ed.scene.world();
   ed_::SpriteRenderer* sp = w.alive(sel) ? w.get<ed_::SpriteRenderer>(sel) : nullptr;
   if (!sp) return;
   bool changed = false;
+  if (r.pivotPreset >= 0 && r.pivotPreset <= 8) {
+    ed.spriteSheet.applyPivotPreset(r.pivotPreset);
+    const float vals[3] = {0.f, 0.5f, 1.f};
+    sp->pivot[0] = vals[r.pivotPreset % 3];
+    sp->pivot[1] = vals[r.pivotPreset / 3];
+    changed = true;
+  }
   switch (r.action) {
     case A::ColsMinus: case A::ColsPlus: {
       sp->sliceCols = std::clamp(sp->sliceCols + (r.action == A::ColsPlus ? 1 : -1), 1, 64);
-      sp->useUvRect = false;   // mexer na grade volta ao modo de grade
+      sp->useUvRect = false;
+      ed.spriteSheet.setFromRects(editor::sprite_slicing::sliceByGridCount(ed.spriteSheet.texW, ed.spriteSheet.texH, sp->sliceCols, sp->sliceRows));
       changed = true;
       break;
     }
     case A::RowsMinus: case A::RowsPlus: {
       sp->sliceRows = std::clamp(sp->sliceRows + (r.action == A::RowsPlus ? 1 : -1), 1, 64);
       sp->useUvRect = false;
+      ed.spriteSheet.setFromRects(editor::sprite_slicing::sliceByGridCount(ed.spriteSheet.texW, ed.spriteSheet.texH, sp->sliceCols, sp->sliceRows));
       changed = true;
       break;
     }
@@ -4189,7 +4524,7 @@ static int runEditorMain(int argc, char** argv) {
 
   bool gamepadStarted = selfTest;   // o subsistema de gamepad sobe depois do primeiro quadro (ver SDL_Init acima)
   bool quit = false;
-  int frame = 0, layoutFocus = 0;
+  int frame = 0;
   const Uint64 t0 = SDL_GetTicks();
   const bool bench = ecsCount > 0 || voxelCount > 0 || instanceCount > 0 || terrainPlanes > 0 || cloudsCount > 0 || crowdCount > 0 || benchScene;
   int benchRenderFrame = 0;   // indice do quadro renderizado (da a posicao da camera em --bench-camera orbit)
@@ -4367,7 +4702,7 @@ static int runEditorMain(int argc, char** argv) {
         PollSig sig;
         sig.console = ed.consoleSerial; sig.assetsRev = editor::assetsRevision(); sig.loads = ed.sceneLoads;
         sig.entities = ed.scene.world().liveCount();
-        sig.errors = tool::debug().count(tool::Severity::Error); sig.warnings = tool::debug().count(tool::Severity::Warning);
+        sig.errors = static_cast<int>(tool::debug().count(tool::Severity::Error)); sig.warnings = static_cast<int>(tool::debug().count(tool::Severity::Warning));
         { std::lock_guard lk(editor::importMutex()); sig.imports = !editor::importQueue().empty(); }   // dialogo de arquivos responde em outra thread
         sig.status = ed.statusLine;
         if (!(sig == lastPollSig)) { lastPollSig = sig; ed.requestFrame(); }
@@ -4516,9 +4851,9 @@ static int runEditorMain(int argc, char** argv) {
       }
       // Docking em seguida: aba ou grip consumidos aqui nao chegam as janelas (o arraste e do host).
       const bool dockHandled = !playerMode && gDock && gDock->onEvent(e);
-      const bool spriteUiHandled =
+      [[maybe_unused]] const bool spriteUiHandled =
           spriteUiDiagnostics.handleEvent(e, ed.showSpriteUiDiagnostics);
-      const bool profHandled = !dockHandled && profPanel && profPanel->handleEvent(e, dockShown(editor::dock_host::Kind::Profiler, ed.showProfiler));
+      [[maybe_unused]] const bool profHandled = !dockHandled && profPanel && profPanel->handleEvent(e, dockShown(editor::dock_host::Kind::Profiler, ed.showProfiler));
       // Help, Test map, Input Map e Export: moldura padrao no dock. Clique e roda so chegam a quem esta por cima
       // (roteador); mover e soltar seguem sempre (arraste de barra e de trilho). Qualquer uso pede um quadro novo.
       auto framedMayReceive = [&](editor::dock_host::Kind k) {
@@ -4539,8 +4874,8 @@ static int runEditorMain(int argc, char** argv) {
       if (nodeResult.kind == editor::nodeui::Result::Kind::Exit) ed.isolatedRoot = tool::Entity{};
       if (nodeResult.kind != editor::nodeui::Result::Kind::None) ed.requestFrame();
       if (helpHandled || inputHandled || testMapAction != editor::testmap::Action::None || exportAction != editor::exportui::Action::None) ed.requestFrame();
-      const bool consoleHandled = !dockHandled && consolePanel && consolePanel->handleEvent(e, dockShown(editor::dock_host::Kind::Console, ed.showConsole));
-      const bool hierHandled = !dockHandled && hierPanel && dockShown(editor::dock_host::Kind::Hierarchy, ed.showHierarchy) && hierPanel->handleEvent(e);
+      [[maybe_unused]] const bool consoleHandled = !dockHandled && consolePanel && consolePanel->handleEvent(e, dockShown(editor::dock_host::Kind::Console, ed.showConsole));
+      [[maybe_unused]] const bool hierHandled = !dockHandled && hierPanel && dockShown(editor::dock_host::Kind::Hierarchy, ed.showHierarchy) && hierPanel->handleEvent(e);
       // Pontos cobertos por outro painel SpriteUI (ex.: lista de menu aberta) nao chegam ao Settings.
       const bool pointerEvt = isPointerEvent(e);
       const float ptrX = pointerEvt ? pointerX(e) : 0.f;
@@ -4551,7 +4886,7 @@ static int runEditorMain(int argc, char** argv) {
       // sempre: sem campo em foco, o painel devolve false e o evento segue.
       const bool shortcutKey = e.type == SDL_EVENT_KEY_DOWN && (e.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) != 0;
       // Editor info (janela flutuante): recebe teclado e ponteiro enquanto esta aberta e ativa o campo clicado.
-      const bool eiHandled = !dockHandled && editorInfoPanel && ed.showEditorInfo && editorInfoPanel->handleEvent(e, true);
+      [[maybe_unused]] const bool eiHandled = !dockHandled && editorInfoPanel && ed.showEditorInfo && editorInfoPanel->handleEvent(e, true);
       // Narrative vem antes dos outros: um clique em outra janela solta o teclado dele (releaseKeyboard).
       bool narHandled = false;
       if (!dockHandled && narrativePanel && dockShown(editor::dock_host::Kind::Narrative, ed.showNarrative)) {
@@ -4560,12 +4895,12 @@ static int runEditorMain(int argc, char** argv) {
         else narHandled = !shortcutKey && narrativePanel->handleEvent(e);
       }
       const bool inspHandled = !dockHandled && inspPanel && dockShown(editor::dock_host::Kind::Inspector, ed.showInspector) && inspPanel->handleEvent(e);
-      const bool setHandled = !dockHandled && !inspHandled && settingsPanel && dockShown(editor::dock_host::Kind::Settings, ed.showSettings) && settingsMayReceive && !shortcutKey && settingsPanel->handleEvent(e);
-      const bool scrHandled = !dockHandled && gScriptPanel && gScriptPanel->handleEvent(e, ed);
-      const bool codHandled = !dockHandled && codingPanel && dockShown(editor::dock_host::Kind::Coding, ed.showCoding) && codingPanel->handleEvent(e);
-      const bool scnHandled = !dockHandled && scenesPanel && scenesPanel->handleEvent(e, dockShown(editor::dock_host::Kind::Scenes, ed.showScenes));
-      const bool asstHandled = !dockHandled && assetsPanel && assetsPanel->handleEvent(e, dockShown(editor::dock_host::Kind::Assets, ed.showAssets));
-      const bool sceneFrameHandled = !dockHandled && forwardViewEvent(e, dockShown(editor::dock_host::Kind::Scene, ed.showScene), dockShown(editor::dock_host::Kind::Game, ed.showGame));   // Scene e Jogo veem o evento; a moldura da Scene consome o clique
+      [[maybe_unused]] const bool setHandled = !dockHandled && !inspHandled && settingsPanel && dockShown(editor::dock_host::Kind::Settings, ed.showSettings) && settingsMayReceive && !shortcutKey && settingsPanel->handleEvent(e);
+      [[maybe_unused]] const bool scrHandled = !dockHandled && gScriptPanel && gScriptPanel->handleEvent(e, ed);
+      [[maybe_unused]] const bool codHandled = !dockHandled && codingPanel && dockShown(editor::dock_host::Kind::Coding, ed.showCoding) && codingPanel->handleEvent(e);
+      [[maybe_unused]] const bool scnHandled = !dockHandled && scenesPanel && scenesPanel->handleEvent(e, dockShown(editor::dock_host::Kind::Scenes, ed.showScenes));
+      [[maybe_unused]] const bool asstHandled = !dockHandled && assetsPanel && assetsPanel->handleEvent(e, dockShown(editor::dock_host::Kind::Assets, ed.showAssets));
+      [[maybe_unused]] const bool sceneFrameHandled = !dockHandled && forwardViewEvent(e, dockShown(editor::dock_host::Kind::Scene, ed.showScene), dockShown(editor::dock_host::Kind::Game, ed.showGame));   // Scene e Jogo veem o evento; a moldura da Scene consome o clique
 
       if (ed.logKeys && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP))
         tool::logInfo(std::string("[keys] ") + (e.type == SDL_EVENT_KEY_DOWN ? "down " : "up ") + SDL_GetKeyName(e.key.key) + (e.key.repeat ? " (repeat)" : "") + (SDL_TextInputActive(window) ? " [text field]" : ""));

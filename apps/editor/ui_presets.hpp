@@ -130,6 +130,10 @@ inline bool SavePreset(const std::filesystem::path& dir, const UiPreset& p) {
 
 // Le um preset de um arquivo. nullopt se o arquivo nao existir ou o JSON estiver quebrado.
 inline std::optional<UiPreset> LoadPreset(const std::filesystem::path& file) {
+    // Preset e um JSON pequeno: arquivos acima de 1 MB sao recusados antes de ler.
+    std::error_code ec;
+    const auto sz = std::filesystem::file_size(file, ec);
+    if (ec || sz > (1u << 20)) return std::nullopt;
     std::ifstream f(file, std::ios::binary);
     if (!f) return std::nullopt;
     std::stringstream ss;

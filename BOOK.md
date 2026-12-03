@@ -1,7 +1,7 @@
 # Project Book — ToolEngine
 
-- **LAST_ID:** `#65`
-- **Repositório Público (GitHub):** Privado / Local (workspace `My game engine - TOOL ENGINE - EXPERIMENTAL`)
+- **LAST_ID:** `#72`
+- **Repositório Público (GitHub):** https://github.com/espiritoheroico2/TOOLGAMEENGINE
 - **Arquitetura Base:** ECS SoA com gerações + EntityManager GPU-Driven (Vulkan/D3D12) + Light Prism (CSM/Point/Spot/SSAO/Bloom) + Newtoon Physics (BVH4 + Graph Coloring) + Scripting 100% C++ Nativo (DLL Hot-Reload, sem QuickJS) + SpriteUI 100% nativo (sem ImGui).
 - **Benchmark:** Minecraft (Chunks + Greedy Meshing) + Unreal Engine 5 (World Partition + HLOD + Nanite-style GPU Culling + C++ Live Coding) + Decima Engine / Kojima (Hi-Z GPU Occlusion + Aerial Perspective / Height Fog).
 - **Documentação Complementar:** `Engine Book.docx` (23 capítulos + 12 diagramas PNG), `docs/planos/novas_tecnicas.md`, `docs/planos/SHADERS_E_MATERIAIS.md`, `docs/referencia/CHANGELOG.md`.
@@ -9,10 +9,8 @@
 ---
 
 ## Pistas de Contexto Atuais (Breadcrumbs)
-- **Escopo Ativo:** Escopo 1 do plano 43 concluído (exclusão de assets com erro visível e atributo somente-leitura; QuickJS removido de `third_party/`). Selftest Vulkan: 423 checks, 0 falhas. Próximo: escopo 2, Light Probe no LightPrism (`docs/planos/43_PEDIDO_FORMALIZADO.md`).
-- **Achados da auditoria:** Mesh Editor e Paint Mesh são só flags sem janela (`editor_state.hpp:167`); `LightProbeComp` não tem consumidor no motor; `deleteAsset` falha sem causa confirmada (`assets_panel.hpp`); `third_party/quickjs-ng` ainda está no repositório.
-- **Escopos 01–07 concluídos** (QuickJS removido do uso; scripts 100% C++ nativos `.tool.cpp` com compilação MSVC em background e Hot-Reload de DLL).
-- **Onde olhar primeiro:** `engine/core/include/tool/core/native_script_api.hpp#39`, `apps/editor/script_host.hpp#40`, `apps/editor/coding_panel.hpp#37`, `apps/editor/em_sync.hpp#38`.
+- **Escopo Ativo:** Escopo 13 concluído — Plano 53 (Casca 4-zonas + Registro único de ferramentas + UI/Ícones + Sprite Editor 1.0 + Mesh Editor 1.0 com Undo/Redo). Validação: 5/5 CTest (`Editor.ToolEditorShell`, `Editor.SpriteSlicing`, `Editor.SpriteEditor10`, `Editor.MeshOverlay`, `Editor.MeshEditor10`) + `ToolEditor --selftest` (`463 checks, 0 failed`).
+- **Onde olhar primeiro:** `apps/editor/tool_editor_shell.hpp#66`, `apps/editor/tool_icons.hpp#67`, `apps/editor/sprite_slicing.hpp#68`, `apps/editor/sprite_paint.hpp#69`, `apps/editor/sprite_editor_panel.hpp#70`, `apps/editor/mesh_edit.hpp#71`, `apps/editor/mesh_editor_panel.hpp#72`.
 
 ---
 
@@ -74,10 +72,47 @@
 - `engine/scene/include/tool/scene/scene.hpp#56` + `engine/ecs/include/tool/ecs/world.hpp` — Correção P1 de pool/spawn: `DormantRing` contíguo em potência de 2 (eliminando o `std::deque<Dormant>` de 16 B no MSVC), `World::reserve`/`reserveAdditional` no topo de `spawnBatch` e deduplicação em `PrefabBuilder::with<T>()`.
 - `apps/editor/editor_state.hpp#57` + `apps/editor/editor_hier.hpp` — Correção P1 de hierarquia: `collectSubtree` em $O(K)$ (reusando `wmFirstChild_`/`wmNextSib_` ou 1 passada sobre `denseView<Parent>()`) com guarda de visitados contra ciclos e suporte Copy-on-Write (`duplicate(e, true)` + `makeScriptUnique`) em `duplicate()`, `setEntityRenderLayer()` e `destroy()`.
 - `apps/editor/fx_particles.hpp#58` + `engine/render/include/tool/render/gpu_renderer.hpp` + `entity_manager.hpp` + `perf_warnings.hpp` + `main.cpp` — Ajustes finos de estabilidade guiados por telemetria: simulação/ordenação paralela zero-alloc de múltiplos emissores + fusão de draws adjacentes em `renderParticles`, teto LRU de 3 resoluções em `targets_`/`hizSets_` durante resize, `singleGroupSphere` O(1) cortando draws/BatchCBs fora do frustum em chunks/terrain, separação `kDirtyXform` vs `kDirtyFull` evitando `rebuild` falso em cenas dinâmicas, e flags de benchmark `--terrain`, `--clouds`, `--crowd`, `--aa fxaa` com métricas `jitter stddev`, `p99/p50` e `spikes`.
+- `apps/editor/tool_editor_shell.hpp#66` — Fundação 4-zonas (Topo, Esquerda, Centro, Direita, Inferior recolhível), registro único de ferramentas por dados (`ToolSpec`, `toolsInZone`, `matchToolShortcut`, `formatTooltip`, `validateRegistry`) e pilha genérica `UndoStack<T>` (64 passos).
+- `apps/editor/tool_icons.hpp#67` — Reforma completa dos ícones vetoriais proporcionais (45 ícones: `Save`, `Paint`, `Eyedropper`, `Eraser`, `Fill`, `Cut`, `Layers`, `Snap`, `Select`, `Extrude`, `Mirror`, `Subdivide`, `Merge`, `Normals`, `Wireframe`, `XRay`, `Camera`, `UV`, `Material`, `Stats`, `Duplicate`, `Export`, `ChevronUp/Down`).
+- `apps/editor/sprite_slicing.hpp#68` — Núcleo puro 1.0 do Sprite Editor (`SpriteSheetDoc` com Undo/Redo, grade por célula/cols-rows/offset/padding, alfa, retângulo manual, seleção múltipla Ctrl/Shift/região/todos, mover/duplicar/nomear em lote, pivô 9 posições/snap/px-norm/copiar, colisor 2D caixa/círculo + offset, avisos de sobreposição/vazio, ajuste de crop e exportação JSON).
+- `apps/editor/sprite_paint.hpp#69` — Pintura 1.0 do Sprite Editor com camadas (`Layer` visibilidade/opacidade/mesclar/achatar), lápis 1 px, pincel quadrado/redondo, borracha, balde com tolerância, conta-gotas RGBA com alfa, crop, resize nearest, PNG e Undo/Redo por traço/operação.
+- `apps/editor/sprite_editor_panel.hpp#70` — Painel SpriteUI 4-zonas do Sprite Editor com registro único, atalhos de teclado, abas à direita (`Slice/Pivot/Col/Layers/Warn` + `ui_scrollbar.hpp`), painel inferior recolhível com seletor de cor RGBA + swatches, viewport escura contrastada, hover e tooltips.
+- `apps/editor/mesh_edit.hpp#71` — Núcleo puro 1.0 do Mesh Editor: seleção (`all/none/invert/linked/more/less/loop/hide/isolate/material`), transformação (`translate/rotate/scale/pivot/snap/mirror`), topologia (`extrude/inset/bevel/loopCut/subdivide/fillHoles/slideVertex`), limpeza (`merge/removeDoubles/dissolve/deleteByType/recalcNormals/flipNormals/shadeSmoothFlat/deleteLoose`), modificadores não destrutivos (`Mirror`, `Decimate` via `SimplifyMesh`, `Triangulate`), medição, vistas, UV (`checker/transform`), materiais, diagnóstico e IO (`OBJ` ler/gravar, `glTF 2.0` base64, aplicar transformação).
+- `apps/editor/mesh_editor_panel.hpp#72` — Painel SpriteUI 4-zonas do Mesh Editor com registro único, atalhos (`1/2/3`, `E`, `I`, `Ctrl+B`, `Ctrl+R`, `M`, `Ctrl+Z/Y`), trilho esquerdo `28×28`, abas à direita (`Props/Mod/UV/Mat/Stats` + `ui_scrollbar.hpp`), painel inferior recolhível (`UV Checker`) e viewport contrastada com pílula de estatísticas/diagnóstico.
 
 ---
 
 ## Histórico de Escopos
+
+### Escopo 13 — Plano 53: Casca 4-Zonas, UI/Ícones, Sprite Editor 1.0 e Mesh Editor 1.0 [CONCLUÍDO]
+- **Rota de Utilização:** `Casca 4-zonas + ToolRegistry + UndoStack -> Núcleo/Painel Sprite Editor 1.0 (fatiamento, pivô, colisor, pintura RGBA, camadas, validação, JSON, undo) -> Núcleo/Painel Mesh Editor 1.0 (seleção, transformação, topologia, limpeza, modificadores, UV, materiais, diagnóstico, OBJ/glTF, undo) -> CTest + ToolEditor --selftest`.
+- **Critérios de Aceitação:**
+  - [x] Plano `docs/planos/53_PLANO_FERRAMENTAS_MESH_E_SPRITE_EDITOR.md` refinado com Seção 6 (rotas, escopos atômicos, Network Graph e Seção 6.5 de melhoria de UI/ícones).
+  - [x] Casca 4-zonas (`tool_editor_shell.hpp#66`) + reforma de 45 ícones vetoriais (`tool_icons.hpp#67`) + superfície contrastada (`panel_frame.hpp::viewportBg`/`border`).
+  - [x] Sprite Editor 1.0 (`sprite_slicing.hpp#68`, `sprite_paint.hpp#69`, `sprite_editor_panel.hpp#70`) e Mesh Editor 1.0 (`mesh_edit.hpp#71`, `mesh_editor_panel.hpp#72`) integrados em `editor_state.hpp` e `main.cpp`.
+  - [x] Validação real: 5/5 suítes CTest (`Editor.ToolEditorShell`, `Editor.SpriteSlicing`, `Editor.SpriteEditor10`, `Editor.MeshOverlay`, `Editor.MeshEditor10`) + `ToolEditor --selftest` (`463 checks, 0 failed`).
+- #### Network Graph
+```mermaid
+flowchart LR
+  A[tool_editor_shell.hpp#66] --> C[sprite_slicing.hpp#68]
+  A --> D[sprite_paint.hpp#69]
+  A --> E[sprite_editor_panel.hpp#70]
+  A --> G[mesh_editor_panel.hpp#72]
+  B[tool_icons.hpp#67] --> E
+  B --> G
+  C --> E
+  D --> E
+  F[mesh_edit.hpp#71] --> G
+```
+- #### Etapas Executadas e Caminhos `#ID`
+  - `tool_editor_shell.hpp#66 > computeLayout / ToolSpec / matchToolShortcut / UndoStack` — fundação compartilhada sem SDL.
+  - `tool_icons.hpp#67 > drawIcon` — 45 ícones vetoriais proporcionais com contraste `col` + `soft`.
+  - `sprite_slicing.hpp#68 + sprite_paint.hpp#69 + sprite_editor_panel.hpp#70` — 40 recursos 1.0 + layout 4-zonas + seletor RGBA + Undo/Redo.
+  - `mesh_edit.hpp#71 + mesh_editor_panel.hpp#72` — 48 recursos 1.0 + layout 4-zonas + modificadores (`SimplifyMesh`) + OBJ/glTF + Undo/Redo.
+- #### Decisões / O que Evitar
+  - `view::Color` é `uint32_t` empacotado (não struct `.r/.g/.b/.a`) e `palette::Rgb` usa floats `0..1` (`view::rgbaF`).
+  - Passar `/nr:false` ao `cmake --build` evita bloqueios de nós MSBuild reutilizados em `main.obj` no Windows.
+  - Evitar manter abas antigas de `main.cpp` abertas no editor durante edições para não sobrescrever o arquivo com buffer desatualizado.
 
 ### Escopo 12 — Pedido formalizado e auditoria de pendências [EM ANDAMENTO]
 - **Rota de Utilização:** `Pedido do usuário -> requisitos rastreáveis (docs/planos/43) -> auditoria no código -> Portão 1 (ordem e benchmark) -> escopos 13+`.

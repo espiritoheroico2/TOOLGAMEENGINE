@@ -43,6 +43,9 @@ public:
     if (!std::filesystem::exists(dir, ec)) return;
     for (auto& e : std::filesystem::directory_iterator(dir, ec)) {
       if (e.path().extension() != ".json") continue;
+      std::error_code szEc;   // pacote de idioma acima de 2 MB e ignorado
+      const auto szBytes = std::filesystem::file_size(e.path(), szEc);
+      if (szEc || szBytes > (2u << 20)) continue;
       std::ifstream f(e.path(), std::ios::binary);
       std::stringstream ss; ss << f.rdbuf();
       auto j = tool::Json::parse(ss.str());
@@ -61,6 +64,9 @@ public:
       table_.clear();
       code_ = p.code;
       if (p.path.empty()) return true;
+      std::error_code szEc;   // pacote acima de 2 MB e recusado antes de ler
+      const auto szBytes = std::filesystem::file_size(p.path, szEc);
+      if (szEc || szBytes > (2u << 20)) return false;
       std::ifstream f(p.path, std::ios::binary);
       std::stringstream ss; ss << f.rdbuf();
       auto j = tool::Json::parse(ss.str());

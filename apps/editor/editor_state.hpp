@@ -9,7 +9,9 @@
 #pragma once
 #include "components.hpp"
 #include "dev_flags.hpp"
-#include "sprite_paint.hpp"   // pintura do Sprite Editor (copia em memoria e gravacao PNG)
+#include "sprite_paint.hpp"   // pintura do Sprite Editor (copia em memoria, camadas, undo e gravacao PNG)
+#include "sprite_slicing.hpp" // recortes, pivo, colisor 2D, validacao e JSON do Sprite Editor (plano 53)
+#include "mesh_edit.hpp"      // operacoes 1.0 de malha, modificadores, UV, materiais e diagnostico (plano 53)
 #include "voxel.hpp"
 #include "chunk_cache.hpp"
 #include "game_grid.hpp"
@@ -170,12 +172,24 @@ struct Editor {
   // Mesh Editor (plano 43, escopo 3): a flag showEditMesh abre a janela; a camera orbital e o modo sao do editor.
   float meshYaw = 0.6f, meshPitch = 0.35f, meshDist = 3.f;
   int meshMode = 0;   // 0 = vertice, 1 = aresta, 2 = face
-  // Sprite Editor (plano 43, escopo 7): janela da folha do sprite selecionado; o modo Pivo e do editor.
+  // Sprite Editor (plano 53): folha, recortes, pivo, colisor 2D, pintura com camadas e undo.
   bool showSpriteEditor = true;   // padrao: aberto, junto de Game/Scene (ver buildDefault do dock)
   bool spritePivotMode = false;
   bool spriteAlphaMode = false;   // Sprite Editor: mostra as regioes opacas da imagem (fatiamento por alfa) em vez da grade
-  bool spritePaintMode = false;   // Sprite Editor: modo de pintura (pincel, borracha, balde) sobre a copia da imagem
-  sprite_paint::State spritePaint;   // copia editavel da imagem do sprite (apps/editor/sprite_paint.hpp)
+  bool spritePaintMode = false;   // Sprite Editor: modo de pintura (lapis, pincel, borracha, balde, conta-gotas)
+  sprite_paint::State spritePaint;
+  sprite_slicing::SpriteSheetDoc spriteSheet;
+  std::vector<sprite_slicing::SliceWarning> spriteWarnings;
+  // Mesh Editor 1.0 (plano 53): snap, wireframe, raio-X, UV checker, espelho, pivo, modificadores e slots de material.
+  bool meshSnapOn = false;
+  bool meshWireframe = false;
+  bool meshXRay = false;
+  bool meshUvChecker = false;
+  int meshMirrorAxis = -1;        // -1=Off, 0=X, 1=Y, 2=Z
+  int meshPivotMode = 0;          // 0=Median, 1=Cursor3D, 2=IndividualOrigins
+  int meshActiveMatSlot = 0;
+  std::vector<mesh_edit::Modifier> meshModifiers;
+  mesh_edit::MaterialTable meshMaterials;
   // Selecao da malha (fatia 2): uma lista de flags por modo, indexada pelo id do elemento; dona = objeto selecionado.
   tool::Entity meshSelOwner{};
   std::vector<std::uint8_t> meshSel[3];

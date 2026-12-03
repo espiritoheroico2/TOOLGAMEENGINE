@@ -21,6 +21,8 @@ namespace editor::panel_frame {
 // qualquer token novo muda o hash), entao nao depende de alguem incrementar uma geracao ao trocar o tema.
 struct UiColors {
   view::Color panel = view::Rgba(14, 19, 28, 250);
+  view::Color viewportBg = view::Rgba(9, 13, 20, 255);
+  view::Color border = view::Rgba(56, 64, 78, 200);
   view::Color button = view::Rgba(33, 41, 54);
   view::Color buttonOn = view::Rgba(51, 92, 133);
   view::Color text = view::Rgba(233, 234, 238);
@@ -37,6 +39,8 @@ struct UiColors {
     const theme_colors::Colors t = theme_colors::From(p);
     auto c = [](const palette::Rgb& x) { return view::rgbaF(x.r, x.g, x.b, x.a); };
     panel = c(theme_colors::WithAlpha(t.panel, 250.f / 255.f));
+    viewportBg = view::rgbaF(std::max(0.f, t.panel.r - 0.045f), std::max(0.f, t.panel.g - 0.045f), std::max(0.f, t.panel.b - 0.045f), 1.f);
+    border = view::rgbaF(std::min(1.f, t.btn.r + 0.08f), std::min(1.f, t.btn.g + 0.08f), std::min(1.f, t.btn.b + 0.08f), 0.78f);
     button = c(t.btn);
     buttonOn = c(t.btnOn);
     text = c(t.text);

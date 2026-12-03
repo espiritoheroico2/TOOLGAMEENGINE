@@ -377,8 +377,13 @@ public:
   }
   // Le um save do arquivo e aplica com load(). Retorna false se falhar.
   bool loadFromFile(const std::string& path) {
-    std::ifstream f(path, std::ios::binary); if (!f) return false;
-    std::string s((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    constexpr std::streamoff kMaxBytes = 16ll << 20;   // save acima de 16 MB e recusado (limite de seguranca)
+    std::ifstream f(path, std::ios::binary | std::ios::ate); if (!f) return false;
+    const std::streamoff sz = f.tellg();
+    if (sz < 0 || sz > kMaxBytes) return false;
+    f.seekg(0);
+    std::string s(static_cast<size_t>(sz), '\0');
+    f.read(s.data(), sz); if (!f) return false;
     auto j = Json::parse(s);
     return j && load(*j);
   }

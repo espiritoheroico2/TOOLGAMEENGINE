@@ -304,13 +304,18 @@ inline Json effectToJson(const Effect& fx) {
   return j;
 }
 
-// Carrega um efeito de um arquivo .json.
+// Carrega um efeito de um arquivo .json. Recusa arquivos acima de 4 MB antes de ler (limite de seguranca).
 inline std::optional<Effect> loadEffectFile(const std::string& path) {
-  std::ifstream f(path, std::ios::binary);
+  constexpr std::streamoff kMaxBytes = 4ll << 20;
+  std::ifstream f(path, std::ios::binary | std::ios::ate);
   if (!f) return std::nullopt;
-  std::stringstream ss;
-  ss << f.rdbuf();
-  return effectFromText(ss.str());
+  const std::streamoff sz = f.tellg();
+  if (sz < 0 || sz > kMaxBytes) return std::nullopt;
+  f.seekg(0);
+  std::string text(static_cast<size_t>(sz), '\0');
+  f.read(text.data(), sz);
+  if (!f) return std::nullopt;
+  return effectFromText(text);
 }
 
 } // namespace tool::particles

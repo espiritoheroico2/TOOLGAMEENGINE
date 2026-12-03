@@ -57,6 +57,10 @@ public:
   }
 
   bool open(const std::string& path) {
+    // Grafo acima de 8 MB e recusado antes de ler (mesmo limite dos textos do projeto).
+    std::error_code ec;
+    const auto sz = std::filesystem::file_size(path, ec);
+    if (ec || sz > (8u << 20)) { status_ = "could not open " + path; return false; }
     std::ifstream f(path, std::ios::binary);
     if (!f) { status_ = "could not open " + path; return false; }
     std::stringstream ss;

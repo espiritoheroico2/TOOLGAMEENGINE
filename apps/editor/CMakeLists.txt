@@ -254,6 +254,23 @@ if(TOOL_WITH_SPRITEUI)
   target_include_directories(editor_sprite_slicing_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   add_test(NAME Editor.SpriteSlicing COMMAND editor_sprite_slicing_tests)
 
+  # Casca 4-zonas, registro unico de ferramentas e UndoStack (tool_editor_shell.hpp, plano 53).
+  add_executable(editor_tool_shell_tests tests/test_tool_editor_shell.cpp)
+  target_include_directories(editor_tool_shell_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  add_test(NAME Editor.ToolEditorShell COMMAND editor_tool_shell_tests)
+
+  # Sprite Editor 1.0 (sprite_slicing.hpp + sprite_paint.hpp, plano 53): fatiamento, pivo, colisor, pintura, camadas e Undo.
+  add_executable(editor_sprite_editor_10_tests tests/test_sprite_editor_10.cpp)
+  target_include_directories(editor_sprite_editor_10_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  add_test(NAME Editor.SpriteEditor10 COMMAND editor_sprite_editor_10_tests)
+
+  # Mesh Editor 1.0 (mesh_edit.hpp + mesh_editor_panel.hpp, plano 53): selecao, topologia, modificadores, UV, materiais e IO.
+  add_executable(editor_mesh_editor_10_tests tests/test_mesh_editor_10.cpp)
+  target_include_directories(editor_mesh_editor_10_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_compile_definitions(editor_mesh_editor_10_tests PRIVATE EDITOR_FONT_PATH="${CMAKE_SOURCE_DIR}/assets/fonts/Xmind-Regular.ttf")
+  target_link_libraries(editor_mesh_editor_10_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool::canvas tool::scene tool::render tool::narrative tool::physics tool::input tool::rhi tool::audio tool::assets tool::pack tool::mod)
+  add_test(NAME Editor.MeshEditor10 COMMAND editor_mesh_editor_10_tests)
+
   # Cores da janela Scenes: paleta (Dark blue e Light), sem branco fixo.
   add_executable(editor_scenes_colors_tests tests/test_scenes_colors.cpp)
   target_include_directories(editor_scenes_colors_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

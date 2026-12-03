@@ -1,5 +1,7 @@
 # 45 - Pesquisa: ferramentas de modelagem, pintura/sprite e interface
 
+> **Atualizado:** as seções 1 e 2 (Mesh Editor e Sprite Editor) foram substituídas pelo plano 53 (100 recursos por editor, layout obrigatório e prompt de implementação). A seção 3 (interface) continua válida.
+
 Pesquisa para os itens A3 (Sprite Editor) e B1 a B9 (Mesh Editor) do plano 43. Cada recurso tem prioridade:
 **1.0** (entra na versão 1.0.0), **pós-1.0** (planejado), ou **depois** (fora do escopo atual).
 

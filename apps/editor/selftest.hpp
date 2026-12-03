@@ -974,6 +974,58 @@ inline int runSelfTest(const std::string& samplesDir) {
     const std::string obj = editor::mesh_edit::toObj(m);
     check(obj.find("\nf ") != std::string::npos && obj.find("\nvn ") != std::string::npos, "mesh edit: OBJ text has faces and normals");
   }
+  { // Plano 53: casca 4-zonas + Sprite Editor 1.0 + Mesh Editor 1.0 (operacao -> verificacao -> undo)
+    const auto layOpen = editor::tool_shell::computeLayout({0.f, 0.f, 900.f, 600.f}, true);
+    const auto layClosed = editor::tool_shell::computeLayout({0.f, 0.f, 900.f, 600.f}, false);
+    check(layOpen.showLeft && layOpen.showRight && layOpen.bottomOpen && layClosed.viewport.h > layOpen.viewport.h,
+          "plan 53 shell: 4-zone layout computes and collapsible bottom panel restores viewport height");
+
+    // Sprite Editor 1.0: fatiamento + pivo + colisor + pintura com alfa + camadas + undo.
+    editor::sprite_slicing::SpriteSheetDoc doc;
+    doc.texW = 32; doc.texH = 32;
+    doc.setFromRects(editor::sprite_slicing::sliceByGridCount(32, 32, 2, 2), "hero");
+    const std::size_t n0 = doc.slices.size();
+    doc.duplicateSelected(2);
+    check(doc.slices.size() == n0 + 1 && doc.undo() && doc.slices.size() == n0,
+          "plan 53 sprite: duplicate slice + undo restores slice count");
+    doc.applyColliderToSelected(editor::sprite_slicing::ColliderKind::Box, 1.f, 0.f);
+    check(doc.slices[0].collider.kind == editor::sprite_slicing::ColliderKind::Box &&
+          editor::sprite_slicing::exportSpriteJson(doc.slices, "a.png", 32, 32).find("\"collider\"") != std::string::npos &&
+          doc.undo() && doc.slices[0].collider.kind == editor::sprite_slicing::ColliderKind::None,
+          "plan 53 sprite: 2D collider + JSON export + undo");
+
+    editor::sprite_paint::State sp;
+    std::vector<std::uint8_t> blank(8 * 8 * 4, 0);
+    editor::sprite_paint::begin(sp, "st.png", 8, 8, blank);
+    sp.tool = editor::sprite_paint::Tool::Pencil;
+    sp.color[0] = 180; sp.color[1] = 90; sp.color[2] = 40; sp.color[3] = 200;
+    editor::sprite_paint::pushUndo(sp);
+    editor::sprite_paint::strokeSegment(sp, 1, 1, 2, 1);
+    check(sp.rgba[(1 * 8 + 1) * 4 + 3] == 200 && editor::sprite_paint::undo(sp) && sp.rgba[(1 * 8 + 1) * 4 + 3] == 0,
+          "plan 53 sprite paint: pixel stroke with alpha + undo");
+    editor::sprite_paint::addLayer(sp, "L2");
+    check(sp.layers.size() == 2 && editor::sprite_paint::flattenLayers(sp) && sp.layers.size() == 1 &&
+          editor::sprite_paint::undo(sp) && sp.layers.size() == 2,
+          "plan 53 sprite layers: add + flatten + undo");
+
+    // Mesh Editor 1.0: inset + loop cut + modificadores + glTF + undo.
+    tool::Mesh cm = tool::Mesh::cube(0.5f);
+    const std::size_t ct0 = cm.idx.size() / 3;
+    editor::tool_shell::UndoStack<tool::Mesh> mUndo(16);
+    std::vector<std::uint8_t> f0(ct0, 0); f0[0] = 1;
+    mUndo.push(cm);
+    const bool inOk = editor::mesh_edit::insetFaces(cm, f0, 0.25f);
+    check(inOk && cm.idx.size() / 3 == ct0 + 6 && mUndo.undo(cm) && cm.idx.size() / 3 == ct0,
+          "plan 53 mesh: inset faces + undo");
+    mUndo.push(cm);
+    const bool lcOk = editor::mesh_edit::loopCutByPlane(cm, 1, 0.f);
+    check(lcOk && cm.idx.size() / 3 > ct0 && mUndo.undo(cm) && cm.idx.size() / 3 == ct0,
+          "plan 53 mesh: loop cut + undo");
+    const tool::Mesh mir = editor::mesh_edit::evaluateModifiers(cm, {{editor::mesh_edit::ModifierKind::Mirror, true, 0, 1.f}});
+    check(mir.idx.size() == cm.idx.size() * 2 &&
+          editor::mesh_edit::toGltf(cm).find("\"version\": \"2.0\"") != std::string::npos,
+          "plan 53 mesh: non-destructive Mirror modifier + glTF 2.0 export");
+  }
   }
   { // bloco padrao da cena no Narrative: um unico bloco fixo com o nome da cena, que acompanha a renomeacao
     editor::NarrativeModel np;

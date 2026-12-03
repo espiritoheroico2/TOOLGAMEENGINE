@@ -38,6 +38,11 @@ inline void ensurePresetFiles(const Editor& ed) {
 inline bool loadFile(Editor& ed, ParticleFxComp& pc, const std::string& rel) {
   const std::filesystem::path p = effectPath(ed, rel);
   if (p.empty()) { tool::logWarn("Particulas: caminho de efeito invalido: '" + rel + "' (use Effects/<nome>.json dentro do projeto)."); return false; }
+  // Efeito acima de 4 MB e recusado antes de ser lido (limite de seguranca).
+  std::error_code ec;
+  const auto sz = std::filesystem::file_size(p, ec);
+  if (ec) { tool::logWarn("Particulas: nao achei o efeito '" + rel + "'."); return false; }
+  if (sz > (4u << 20)) { tool::logWarn("Particulas: efeito '" + rel + "' maior que 4 MB; mantido o efeito atual."); return false; }
   std::ifstream f(p, std::ios::binary);
   if (!f) { tool::logWarn("Particulas: nao achei o efeito '" + rel + "'."); return false; }
   std::stringstream ss; ss << f.rdbuf();

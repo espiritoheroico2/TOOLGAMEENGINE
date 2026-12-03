@@ -1,140 +1,375 @@
 #pragma once
 
-// Icones vetoriais das janelas de modelagem e de sprite (Mesh Editor e Sprite Editor). Cada icone e desenhado
-// com as primitivas de view_shapes.hpp dentro de uma caixa quadrada, entao nao depende de imagens externas nem
-// de licenca de terceiros. A decisao sobre um atlas de icones (plano 45, secao 3) continua pendente; quando ela
-// for tomada, este arquivo vira o ponto unico de troca.
-//
-// Como funciona: drawIcon(out, kind, box, color) acrescenta os traços do icone na lista de formas `out`.
-// O icone e centrado na caixa e ocupa cerca de 60% do lado menor, para sobrar margem no botao.
+// Icones vetoriais das janelas de modelagem e de sprite (Mesh Editor e Sprite Editor — plano 53, secao 6.5).
+// Cada icone e desenhado com proporcoes opticas balanceadas usando as primitivas de view_shapes.hpp dentro de
+// uma caixa quadrada (legivel em 16..28 px), sem depender de imagens externas nem licencas de terceiros.
+// Este arquivo continua sendo o ponto unico de troca caso o projeto adote um atlas de icones no futuro.
 
 #include "scene_view_model.hpp"
 #include "sui_panel.hpp"
 #include "view_shapes.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace editor::tool_icons {
 
 namespace view = editor::view;
 
-// Icones usados nas barras. Os de "em breve" ficam na barra desligados (ver mesh_editor_panel.hpp).
 enum class Icon : unsigned char {
-  Vertex,   // ponto: modo vertice
-  Edge,     // segmento com dois extremos: modo aresta
-  Face,     // triangulo: modo face
-  Pivot,    // alvo: pivo do sprite
-  Alpha,    // tabuleiro: regioes por alfa
-  Columns,  // grade vertical: colunas
-  Rows,     // grade horizontal: linhas
-  Plus,     // mais
-  Minus,    // menos
-  Move,     // setas cruzadas: mover (em breve)
-  Extrude,  // quadrado com seta para cima: extrudar
-  Cut,      // tesoura simplificada: cortar (em breve)
-  Undo,     // seta para a esquerda: desfazer
-  Redo,     // seta para a direita: refazer
-  Crop,     // cantos de recorte: recortar sprite (em breve)
-  Paint,    // pincel: pintar (em breve)
-  Collider, // retangulo tracejado: colisor (em breve)
-  Eraser,   // bloco inclinado: borracha
-  Fill,     // balde: triangulo com gota
-  Save,     // disquete simplificado: gravar
+  Vertex,      // vertice: cubo leve com ponto de vertice em destaque
+  Edge,        // aresta: segmento inclinado com nos nas pontas
+  Face,        // face: losango/quad preenchido com contorno limpo
+  Pivot,       // alvo de precisao com mira cruzada
+  Alpha,       // tabuleiro 2x2 nitido de transparencia
+  Columns,     // tres colunas verticais dentro de moldura
+  Rows,        // tres linhas horizontais dentro de moldura
+  Plus,        // sinal de soma equilibrado
+  Minus,       // sinal de subtracao equilibrado
+  Move,        // setas ortogonais nas 4 direcoes
+  Extrude,     // base + face elevada + seta de extrusao
+  Cut,         // tesoura com laminas cruzadas e aneis
+  Undo,        // seta de retorno em arco para a esquerda
+  Redo,        // seta de avanco em arco para a direita
+  Crop,        // cantos entrelacados de recorte
+  Paint,       // pincel artistico com cabo diagonal, virola e ponta
+  Collider,    // caixa tracejada de colisao 2D/3D
+  Eraser,      // borracha chanfrada em duas secoes + linha base
+  Fill,        // balde de tinta inclinado com gota caindo
+  Save,        // disquete classico com moldura, aba metalica e etiqueta
+  Select,      // ponteiro de seta limpo
+  SelectAll,   // moldura com cantos marcados e centro destacado
+  Invert,      // circulo/quadrado dividido meio cheio, meio vazio
+  Rotate,      // arco circular com ponta de seta
+  Scale,       // caixa base + seta diagonal para canto expandido
+  Grid,        // grade 3x3 regular
+  Snap,        // ima em U com polos destacados
+  Eyedropper,  // conta-gotas com bulbo, colar e ponta fina
+  Pencil,      // lapis chanfrado com ponta afiada
+  Layers,      // tres planos isometricos empilhados
+  Mirror,      // eixo tracejado com metades espelhadas
+  Subdivide,   // quadrado dividido em 4 celulas com no central
+  Merge,       // quatro setas convergindo para o ponto central
+  Delete,      // lixeira/X limpo de exclusao
+  Normals,     // plano base com vetor normal apontando para cima
+  Wireframe,   // cubo aramado com arestas frontais e internas
+  XRay,        // dois planos sobrepostos em transparencia
+  Camera,      // corpo de camera + lente triangular
+  UV,          // grade UV 2x2 em xadrez com moldura
+  Material,    // esfera com brilho especular deslocado
+  Stats,       // grafico de 3 barras crescentes com base
+  Duplicate,   // cartao traseiro em contorno + cartao frontal preenchido
+  Export,      // bandeja inferior + seta apontando para fora
+  ChevronUp,   // seta limpa para cima (expandir)
+  ChevronDown, // seta limpa para baixo (recolher)
 };
+
+// Desenha um contorno retangular com quatro segmentos nitidos.
+inline void strokeRect(view::ShapeList& out, editor::scene_view_model::Pixel a,
+                       editor::scene_view_model::Pixel b, float th, view::Color col) {
+  out.line({a.x, a.y}, {b.x, a.y}, th, col);
+  out.line({b.x, a.y}, {b.x, b.y}, th, col);
+  out.line({b.x, b.y}, {a.x, b.y}, th, col);
+  out.line({a.x, b.y}, {a.x, a.y}, th, col);
+}
 
 // Desenha o icone `kind` centrado em `box`, com a cor `col`.
 inline void drawIcon(view::ShapeList& out, Icon kind, const sui::Box& box, view::Color col) {
   const float cx = box.x + box.w * 0.5f, cy = box.y + box.h * 0.5f;
-  const float s = std::min(box.w, box.h) * 0.3f;   // meio tamanho do icone
+  const float s = std::min(box.w, box.h) * 0.34f; // ocupa ~68% da caixa para melhor leitura
   auto P = [&](float dx, float dy) { return editor::scene_view_model::Pixel{cx + dx * s, cy + dy * s}; };
-  const float th = std::max(1.f, s * 0.22f);
+  const float th = std::max(1.25f, s * 0.2f);
+  const int cr = static_cast<int>(col & 0xffu), cg = static_cast<int>((col >> 8) & 0xffu);
+  const int cb = static_cast<int>((col >> 16) & 0xffu), ca = static_cast<int>((col >> 24) & 0xffu);
+  const view::Color soft = view::Rgba(cr, cg, cb, static_cast<int>(ca * 0.45f));
+
   switch (kind) {
     case Icon::Vertex:
-      out.circleFilled(P(0, 0), s * 0.55f, col);
+      strokeRect(out, P(-0.75f, -0.75f), P(0.75f, 0.75f), th * 0.85f, soft);
+      out.circleFilled(P(-0.75f, -0.75f), s * 0.28f, col);
+      out.circleFilled(P(0.75f, -0.75f), s * 0.28f, col);
+      out.circleFilled(P(0.75f, 0.75f), s * 0.28f, col);
+      out.circleFilled(P(-0.75f, 0.75f), s * 0.28f, col);
       break;
     case Icon::Edge:
-      out.line(P(-1, 0.6f), P(1, -0.6f), th, col);
-      out.circleFilled(P(-1, 0.6f), s * 0.3f, col);
-      out.circleFilled(P(1, -0.6f), s * 0.3f, col);
+      out.line(P(-0.85f, 0.65f), P(0.85f, -0.65f), th * 1.25f, col);
+      out.circleFilled(P(-0.85f, 0.65f), s * 0.26f, col);
+      out.circleFilled(P(0.85f, -0.65f), s * 0.26f, col);
       break;
     case Icon::Face:
-      out.line(P(-1, 0.8f), P(1, 0.8f), th, col);
-      out.line(P(1, 0.8f), P(0, -1), th, col);
-      out.line(P(0, -1), P(-1, 0.8f), th, col);
+      out.rectFilled(P(-0.72f, -0.72f), P(0.72f, 0.72f), soft, 1.5f);
+      strokeRect(out, P(-0.72f, -0.72f), P(0.72f, 0.72f), th * 1.15f, col);
       break;
     case Icon::Pivot:
-      out.circle(P(0, 0), s * 0.95f, col, th);
-      out.circleFilled(P(0, 0), s * 0.3f, col);
+      out.circle(P(0, 0), s * 0.72f, col, th);
+      out.line(P(-1.05f, 0), P(-0.42f, 0), th, col);
+      out.line(P(0.42f, 0), P(1.05f, 0), th, col);
+      out.line(P(0, -1.05f), P(0, -0.42f), th, col);
+      out.line(P(0, 0.42f), P(0, 1.05f), th, col);
+      out.circleFilled(P(0, 0), s * 0.24f, col);
       break;
     case Icon::Alpha:
-      out.rectFilled(P(-1, -1), P(0, 0), col);
-      out.rectFilled(P(0, 0), P(1, 1), col);
-      out.rectFilled(P(-1, -1), P(-0.5f, -0.5f), col);
+      strokeRect(out, P(-0.9f, -0.9f), P(0.9f, 0.9f), th * 0.85f, soft);
+      out.rectFilled(P(-0.9f, -0.9f), P(0, 0), col);
+      out.rectFilled(P(0, 0), P(0.9f, 0.9f), col);
       break;
     case Icon::Columns:
-      for (int i = -1; i <= 1; ++i) out.line(P(static_cast<float>(i) * 0.5f, -1), P(static_cast<float>(i) * 0.5f, 1), th, col);
+      strokeRect(out, P(-0.9f, -0.85f), P(0.9f, 0.85f), th * 0.9f, col);
+      out.line(P(-0.3f, -0.85f), P(-0.3f, 0.85f), th, col);
+      out.line(P(0.3f, -0.85f), P(0.3f, 0.85f), th, col);
       break;
     case Icon::Rows:
-      for (int i = -1; i <= 1; ++i) out.line(P(-1, static_cast<float>(i) * 0.5f), P(1, static_cast<float>(i) * 0.5f), th, col);
+      strokeRect(out, P(-0.85f, -0.9f), P(0.85f, 0.9f), th * 0.9f, col);
+      out.line(P(-0.85f, -0.3f), P(0.85f, -0.3f), th, col);
+      out.line(P(-0.85f, 0.3f), P(0.85f, 0.3f), th, col);
       break;
     case Icon::Plus:
-      out.line(P(-1, 0), P(1, 0), th, col);
-      out.line(P(0, -1), P(0, 1), th, col);
+      out.line(P(-0.75f, 0), P(0.75f, 0), th * 1.2f, col);
+      out.line(P(0, -0.75f), P(0, 0.75f), th * 1.2f, col);
       break;
     case Icon::Minus:
-      out.line(P(-1, 0), P(1, 0), th, col);
+      out.line(P(-0.75f, 0), P(0.75f, 0), th * 1.2f, col);
       break;
     case Icon::Move:
-      out.line(P(-1, 0), P(1, 0), th, col);
-      out.line(P(0, -1), P(0, 1), th, col);
-      out.circleFilled(P(1, 0), s * 0.25f, col);
-      out.circleFilled(P(0, -1), s * 0.25f, col);
+      out.line(P(-0.9f, 0), P(0.9f, 0), th, col);
+      out.line(P(0, -0.9f), P(0, 0.9f), th, col);
+      // Pontas das 4 setas
+      out.line(P(0.9f, 0), P(0.55f, -0.32f), th, col);
+      out.line(P(0.9f, 0), P(0.55f, 0.32f), th, col);
+      out.line(P(-0.9f, 0), P(-0.55f, -0.32f), th, col);
+      out.line(P(-0.9f, 0), P(-0.55f, 0.32f), th, col);
+      out.line(P(0, -0.9f), P(-0.32f, -0.55f), th, col);
+      out.line(P(0, -0.9f), P(0.32f, -0.55f), th, col);
+      out.line(P(0, 0.9f), P(-0.32f, 0.55f), th, col);
+      out.line(P(0, 0.9f), P(0.32f, 0.55f), th, col);
       break;
     case Icon::Extrude:
-      out.rectFilled(P(-1, 0.2f), P(1, 1), col);
-      out.line(P(0, -1), P(0, -0.2f), th, col);
+      out.rectFilled(P(-0.85f, 0.25f), P(0.85f, 0.92f), soft, 1.f);
+      strokeRect(out, P(-0.85f, 0.25f), P(0.85f, 0.92f), th, col);
+      out.line(P(0, 0.2f), P(0, -0.9f), th * 1.2f, col);
+      out.line(P(0, -0.9f), P(-0.42f, -0.45f), th * 1.1f, col);
+      out.line(P(0, -0.9f), P(0.42f, -0.45f), th * 1.1f, col);
       break;
     case Icon::Cut:
-      out.line(P(-1, -1), P(1, 1), th, col);
-      out.line(P(-1, 1), P(1, -1), th, col);
+      out.circle(P(-0.6f, 0.62f), s * 0.32f, col, th);
+      out.circle(P(0.6f, 0.62f), s * 0.32f, col, th);
+      out.line(P(-0.35f, 0.35f), P(0.75f, -0.88f), th * 1.1f, col);
+      out.line(P(0.35f, 0.35f), P(-0.75f, -0.88f), th * 1.1f, col);
       break;
     case Icon::Undo:
-      out.line(P(-1, 0), P(1, 0), th, col);
-      out.line(P(-1, 0), P(-0.4f, -0.6f), th, col);
-      out.line(P(-1, 0), P(-0.4f, 0.6f), th, col);
+      out.line(P(-0.85f, -0.2f), P(0.35f, -0.2f), th * 1.15f, col);
+      out.line(P(0.35f, -0.2f), P(0.75f, 0.15f), th * 1.15f, col);
+      out.line(P(0.75f, 0.15f), P(0.75f, 0.55f), th * 1.15f, col);
+      out.line(P(0.75f, 0.55f), P(0.15f, 0.8f), th * 1.15f, col);
+      out.line(P(-0.85f, -0.2f), P(-0.35f, -0.7f), th * 1.15f, col);
+      out.line(P(-0.85f, -0.2f), P(-0.35f, 0.3f), th * 1.15f, col);
       break;
     case Icon::Redo:
-      out.line(P(-1, 0), P(1, 0), th, col);
-      out.line(P(1, 0), P(0.4f, -0.6f), th, col);
-      out.line(P(1, 0), P(0.4f, 0.6f), th, col);
+      out.line(P(0.85f, -0.2f), P(-0.35f, -0.2f), th * 1.15f, col);
+      out.line(P(-0.35f, -0.2f), P(-0.75f, 0.15f), th * 1.15f, col);
+      out.line(P(-0.75f, 0.15f), P(-0.75f, 0.55f), th * 1.15f, col);
+      out.line(P(-0.75f, 0.55f), P(-0.15f, 0.8f), th * 1.15f, col);
+      out.line(P(0.85f, -0.2f), P(0.35f, -0.7f), th * 1.15f, col);
+      out.line(P(0.85f, -0.2f), P(0.35f, 0.3f), th * 1.15f, col);
       break;
     case Icon::Crop:
-      out.line(P(-1, -0.4f), P(-0.4f, -0.4f), th, col);
-      out.line(P(-0.4f, -0.4f), P(-0.4f, -1), th, col);
-      out.line(P(0.4f, 0.4f), P(1, 0.4f), th, col);
-      out.line(P(0.4f, 0.4f), P(0.4f, 1), th, col);
+      out.line(P(-0.55f, -0.95f), P(-0.55f, 0.55f), th * 1.1f, col);
+      out.line(P(-0.55f, 0.55f), P(0.95f, 0.55f), th * 1.1f, col);
+      out.line(P(-0.95f, -0.55f), P(0.55f, -0.55f), th * 1.1f, col);
+      out.line(P(0.55f, -0.55f), P(0.55f, 0.95f), th * 1.1f, col);
       break;
     case Icon::Paint:
-      out.line(P(-1, 1), P(0.2f, -0.2f), th * 1.5f, col);
-      out.circleFilled(P(0.6f, -0.6f), s * 0.4f, col);
+      // Cabo diagonal + virola + ponta arredondada de cerdas
+      out.line(P(0.88f, -0.88f), P(0.05f, -0.05f), th * 1.6f, col);
+      out.line(P(-0.1f, 0.1f), P(0.18f, -0.18f), th * 1.9f, soft);
+      out.circleFilled(P(-0.38f, 0.38f), s * 0.34f, col);
+      out.line(P(-0.38f, 0.38f), P(-0.88f, 0.82f), th * 1.2f, col);
       break;
     case Icon::Collider:
-      out.circle(P(0, 0), s * 0.95f, col, th);
+      // Cantos de caixa de colisao + centro circular suave
+      out.line(P(-0.9f, -0.9f), P(-0.35f, -0.9f), th * 1.1f, col);
+      out.line(P(-0.9f, -0.9f), P(-0.9f, -0.35f), th * 1.1f, col);
+      out.line(P(0.9f, -0.9f), P(0.35f, -0.9f), th * 1.1f, col);
+      out.line(P(0.9f, -0.9f), P(0.9f, -0.35f), th * 1.1f, col);
+      out.line(P(-0.9f, 0.9f), P(-0.35f, 0.9f), th * 1.1f, col);
+      out.line(P(-0.9f, 0.9f), P(-0.9f, 0.35f), th * 1.1f, col);
+      out.line(P(0.9f, 0.9f), P(0.35f, 0.9f), th * 1.1f, col);
+      out.line(P(0.9f, 0.9f), P(0.9f, 0.35f), th * 1.1f, col);
+      out.circle(P(0, 0), s * 0.42f, soft, th);
       break;
     case Icon::Eraser:
-      out.line(P(-1, 0.6f), P(0.2f, -0.6f), th * 2.f, col);
-      out.line(P(-0.2f, 1), P(1, 1), th, col);
+      out.line(P(-0.8f, 0.45f), P(0.1f, -0.65f), th * 2.2f, col);
+      out.line(P(-0.25f, 0.72f), P(0.65f, -0.38f), th * 1.2f, col);
+      out.line(P(0.1f, -0.65f), P(0.65f, -0.38f), th * 1.2f, col);
+      out.line(P(-0.8f, 0.82f), P(0.9f, 0.82f), th, soft);
       break;
     case Icon::Fill:
-      out.line(P(-1, 0), P(0, -1), th, col);
-      out.line(P(0, -1), P(1, 0), th, col);
-      out.line(P(1, 0), P(0, 1), th, col);
-      out.line(P(0, 1), P(-1, 0), th, col);
-      out.circleFilled(P(1, 1), s * 0.35f, col);
+      // Balde inclinado + gota a direita
+      out.line(P(-0.85f, 0.05f), P(-0.1f, -0.78f), th * 1.2f, col);
+      out.line(P(-0.1f, -0.78f), P(0.62f, -0.05f), th * 1.2f, col);
+      out.line(P(0.62f, -0.05f), P(-0.12f, 0.78f), th * 1.2f, col);
+      out.line(P(-0.12f, 0.78f), P(-0.85f, 0.05f), th * 1.2f, col);
+      out.line(P(-0.38f, -0.45f), P(-0.38f, -0.9f), th, soft);
+      out.circleFilled(P(0.75f, 0.58f), s * 0.28f, col);
+      out.line(P(0.75f, 0.2f), P(0.75f, 0.55f), th, col);
       break;
     case Icon::Save:
-      out.rectFilled(P(-1, -1), P(1, 1), col);
-      out.rectFilled(P(-0.5f, -1), P(0.5f, -0.2f), col);
+      // Moldura de disquete com canto chanfrado, aba superior e etiqueta inferior
+      out.line(P(-0.88f, -0.88f), P(0.55f, -0.88f), th * 1.1f, col);
+      out.line(P(0.55f, -0.88f), P(0.88f, -0.55f), th * 1.1f, col);
+      out.line(P(0.88f, -0.55f), P(0.88f, 0.88f), th * 1.1f, col);
+      out.line(P(0.88f, 0.88f), P(-0.88f, 0.88f), th * 1.1f, col);
+      out.line(P(-0.88f, 0.88f), P(-0.88f, -0.88f), th * 1.1f, col);
+      out.rectFilled(P(-0.48f, -0.85f), P(0.32f, -0.25f), col, 1.f);
+      out.rectFilled(P(-0.55f, 0.15f), P(0.55f, 0.82f), soft, 1.f);
+      break;
+    case Icon::Select:
+      out.line(P(-0.58f, -0.92f), P(-0.58f, 0.72f), th * 1.25f, col);
+      out.line(P(-0.58f, -0.92f), P(0.72f, 0.2f), th * 1.25f, col);
+      out.line(P(-0.58f, 0.72f), P(-0.02f, 0.24f), th * 1.15f, col);
+      out.line(P(-0.02f, 0.24f), P(0.72f, 0.2f), th * 1.15f, col);
+      out.line(P(0.05f, 0.28f), P(0.42f, 0.92f), th * 1.25f, col);
+      break;
+    case Icon::SelectAll:
+      strokeRect(out, P(-0.9f, -0.9f), P(0.9f, 0.9f), th, soft);
+      out.rectFilled(P(-0.48f, -0.48f), P(0.48f, 0.48f), col, 1.5f);
+      break;
+    case Icon::Invert:
+      strokeRect(out, P(-0.85f, -0.85f), P(0.85f, 0.85f), th, col);
+      out.rectFilled(P(-0.85f, -0.85f), P(0.f, 0.85f), col);
+      break;
+    case Icon::Rotate:
+      out.circle(P(0, 0), s * 0.78f, col, th * 1.1f);
+      out.line(P(0.78f, 0), P(0.45f, -0.42f), th * 1.1f, col);
+      out.line(P(0.78f, 0), P(1.05f, -0.35f), th * 1.1f, col);
+      break;
+    case Icon::Scale:
+      strokeRect(out, P(-0.9f, -0.15f), P(0.15f, 0.9f), th, soft);
+      out.rectFilled(P(0.18f, -0.9f), P(0.9f, -0.18f), col, 1.f);
+      out.line(P(-0.35f, 0.35f), P(0.52f, -0.52f), th * 1.15f, col);
+      break;
+    case Icon::Grid:
+      strokeRect(out, P(-0.85f, -0.85f), P(0.85f, 0.85f), th, col);
+      out.line(P(-0.28f, -0.85f), P(-0.28f, 0.85f), th * 0.9f, soft);
+      out.line(P(0.28f, -0.85f), P(0.28f, 0.85f), th * 0.9f, soft);
+      out.line(P(-0.85f, -0.28f), P(0.85f, -0.28f), th * 0.9f, soft);
+      out.line(P(-0.85f, 0.28f), P(0.85f, 0.28f), th * 0.9f, soft);
+      break;
+    case Icon::Snap:
+      // Ima em U com polos destacados no topo
+      out.line(P(-0.68f, -0.35f), P(-0.68f, 0.45f), th * 1.45f, col);
+      out.line(P(0.68f, -0.35f), P(0.68f, 0.45f), th * 1.45f, col);
+      out.line(P(-0.68f, 0.45f), P(-0.3f, 0.82f), th * 1.45f, col);
+      out.line(P(-0.3f, 0.82f), P(0.3f, 0.82f), th * 1.45f, col);
+      out.line(P(0.3f, 0.82f), P(0.68f, 0.45f), th * 1.45f, col);
+      out.rectFilled(P(-0.86f, -0.88f), P(-0.48f, -0.4f), col, 1.f);
+      out.rectFilled(P(0.48f, -0.88f), P(0.86f, -0.4f), col, 1.f);
+      break;
+    case Icon::Eyedropper:
+      out.circleFilled(P(0.66f, -0.66f), s * 0.34f, col);
+      out.line(P(0.05f, -0.45f), P(0.45f, -0.05f), th * 1.4f, col);
+      out.line(P(0.22f, -0.22f), P(-0.68f, 0.68f), th * 1.35f, col);
+      out.line(P(-0.68f, 0.68f), P(-0.92f, 0.92f), th, col);
+      break;
+    case Icon::Pencil:
+      out.line(P(-0.55f, 0.55f), P(0.68f, -0.68f), th * 1.5f, col);
+      out.line(P(0.48f, -0.88f), P(0.88f, -0.48f), th * 1.1f, soft);
+      out.line(P(-0.55f, 0.55f), P(-0.92f, 0.92f), th, col);
+      out.circleFilled(P(-0.88f, 0.88f), s * 0.16f, col);
+      break;
+    case Icon::Layers:
+      // Tres planos isometricos empilhados
+      for (int i = 0; i < 3; ++i) {
+        const float dy = -0.45f + static_cast<float>(i) * 0.45f;
+        const view::Color c = i == 0 ? col : soft;
+        out.line(P(0, dy - 0.32f), P(0.9f, dy), th * 1.05f, c);
+        out.line(P(0.9f, dy), P(0, dy + 0.32f), th * 1.05f, c);
+        out.line(P(0, dy + 0.32f), P(-0.9f, dy), th * 1.05f, c);
+        out.line(P(-0.9f, dy), P(0, dy - 0.32f), th * 1.05f, c);
+      }
+      break;
+    case Icon::Mirror:
+      out.line(P(0, -0.95f), P(0, 0.95f), th, soft);
+      out.rectFilled(P(-0.92f, -0.55f), P(-0.22f, 0.55f), col, 1.5f);
+      strokeRect(out, P(0.22f, -0.55f), P(0.92f, 0.55f), th, col);
+      break;
+    case Icon::Subdivide:
+      strokeRect(out, P(-0.85f, -0.85f), P(0.85f, 0.85f), th, col);
+      out.line(P(0, -0.85f), P(0, 0.85f), th, col);
+      out.line(P(-0.85f, 0), P(0.85f, 0), th, col);
+      out.circleFilled(P(0, 0), s * 0.22f, col);
+      break;
+    case Icon::Merge:
+      out.line(P(-0.88f, -0.88f), P(-0.22f, -0.22f), th * 1.1f, col);
+      out.line(P(0.88f, -0.88f), P(0.22f, -0.22f), th * 1.1f, col);
+      out.line(P(-0.88f, 0.88f), P(-0.22f, 0.22f), th * 1.1f, col);
+      out.line(P(0.88f, 0.88f), P(0.22f, 0.22f), th * 1.1f, col);
+      out.circleFilled(P(0, 0), s * 0.34f, col);
+      break;
+    case Icon::Delete:
+      out.line(P(-0.72f, -0.72f), P(0.72f, 0.72f), th * 1.35f, col);
+      out.line(P(0.72f, -0.72f), P(-0.72f, 0.72f), th * 1.35f, col);
+      break;
+    case Icon::Normals:
+      out.line(P(-0.92f, 0.65f), P(0.92f, 0.65f), th * 1.25f, soft);
+      out.line(P(0, 0.65f), P(0, -0.88f), th * 1.25f, col);
+      out.line(P(0, -0.88f), P(-0.42f, -0.38f), th * 1.15f, col);
+      out.line(P(0, -0.88f), P(0.42f, -0.38f), th * 1.15f, col);
+      break;
+    case Icon::Wireframe:
+      strokeRect(out, P(-0.88f, -0.45f), P(0.45f, 0.88f), th, col);
+      strokeRect(out, P(-0.45f, -0.88f), P(0.88f, 0.45f), th * 0.9f, soft);
+      out.line(P(-0.88f, -0.45f), P(-0.45f, -0.88f), th * 0.9f, col);
+      out.line(P(0.45f, -0.45f), P(0.88f, -0.88f), th * 0.9f, col);
+      out.line(P(0.45f, 0.88f), P(0.88f, 0.45f), th * 0.9f, col);
+      break;
+    case Icon::XRay:
+      out.rectFilled(P(-0.88f, -0.88f), P(0.32f, 0.32f), soft, 1.5f);
+      strokeRect(out, P(-0.88f, -0.88f), P(0.32f, 0.32f), th, col);
+      strokeRect(out, P(-0.32f, -0.32f), P(0.88f, 0.88f), th, col);
+      break;
+    case Icon::Camera:
+      out.rectFilled(P(-0.92f, -0.52f), P(0.38f, 0.52f), soft, 2.f);
+      strokeRect(out, P(-0.92f, -0.52f), P(0.38f, 0.52f), th, col);
+      out.line(P(0.38f, 0), P(0.95f, -0.48f), th * 1.1f, col);
+      out.line(P(0.95f, -0.48f), P(0.95f, 0.48f), th * 1.1f, col);
+      out.line(P(0.95f, 0.48f), P(0.38f, 0), th * 1.1f, col);
+      break;
+    case Icon::UV:
+      strokeRect(out, P(-0.88f, -0.88f), P(0.88f, 0.88f), th, col);
+      out.rectFilled(P(-0.88f, -0.88f), P(0, 0), col);
+      out.rectFilled(P(0, 0), P(0.88f, 0.88f), col);
+      break;
+    case Icon::Material:
+      out.circle(P(0, 0), s * 0.86f, col, th * 1.1f);
+      out.circleFilled(P(-0.28f, -0.28f), s * 0.28f, col);
+      out.circle(P(0, 0), s * 0.52f, soft, th * 0.8f);
+      break;
+    case Icon::Stats:
+      out.line(P(-0.95f, 0.85f), P(0.95f, 0.85f), th, soft);
+      out.rectFilled(P(-0.82f, 0.15f), P(-0.36f, 0.82f), col, 1.f);
+      out.rectFilled(P(-0.22f, -0.32f), P(0.24f, 0.82f), col, 1.f);
+      out.rectFilled(P(0.38f, -0.82f), P(0.84f, 0.82f), col, 1.f);
+      break;
+    case Icon::Duplicate:
+      strokeRect(out, P(-0.88f, -0.88f), P(0.3f, 0.3f), th, soft);
+      out.rectFilled(P(-0.28f, -0.28f), P(0.88f, 0.88f), col, 1.5f);
+      break;
+    case Icon::Export:
+      out.line(P(-0.88f, 0.22f), P(-0.88f, 0.88f), th * 1.1f, col);
+      out.line(P(-0.88f, 0.88f), P(0.88f, 0.88f), th * 1.1f, col);
+      out.line(P(0.88f, 0.88f), P(0.88f, 0.22f), th * 1.1f, col);
+      out.line(P(0, 0.45f), P(0, -0.88f), th * 1.2f, col);
+      out.line(P(0, -0.88f), P(-0.42f, -0.42f), th * 1.15f, col);
+      out.line(P(0, -0.88f), P(0.42f, -0.42f), th * 1.15f, col);
+      break;
+    case Icon::ChevronUp:
+      out.line(P(-0.68f, 0.28f), P(0, -0.38f), th * 1.25f, col);
+      out.line(P(0, -0.38f), P(0.68f, 0.28f), th * 1.25f, col);
+      break;
+    case Icon::ChevronDown:
+      out.line(P(-0.68f, -0.28f), P(0, 0.38f), th * 1.25f, col);
+      out.line(P(0, 0.38f), P(0.68f, -0.28f), th * 1.25f, col);
       break;
   }
 }
