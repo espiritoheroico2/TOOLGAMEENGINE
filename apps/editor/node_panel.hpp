@@ -210,7 +210,7 @@ class Panel {
     barCanvas_.appendItems(items, body_.x, body_.y, 0.f, body_.y, listTop, owner, 0u, paint);
     listCanvas_.appendItems(items, body_.x, listTop, scroll_, listTop, body_.y + body_.h, owner, 1u, paint);
     // Barra de rolagem unica do editor (ui_scrollbar.hpp): so aparece quando a lista passa da area.
-    bar_.layout({body_.x + body_.w - ui_scrollbar::kWidth - 2.f, listTop, ui_scrollbar::kWidth, listH()}, contentH_, listH());
+    bar_.layout({body_.x + body_.w - ui_scrollbar::kWidth - ui_scrollbar::kInset, listTop, ui_scrollbar::kWidth, listH()}, contentH_, listH());
     for (const ui_scrollbar::Quad& q : bar_.quads(palette::active(), scroll_)) {
       if (q.rect.w > 0.f && q.rect.h > 0.f) items.push_back(sui::Canvas::solidItem(q.rect.x, q.rect.y, q.rect.w, q.rect.h, sui::PaletteColor(q.color), 0.8f, owner, 0u, paint++));
     }

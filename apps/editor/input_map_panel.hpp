@@ -550,7 +550,7 @@ class Panel {
     std::uint64_t paint = 1;
     body_.appendItems(items, panel_.x, panel_.y, scroll_, panel_.y, panel_.y + panel_.h, owner, 0u, paint);
     // Barra de rolagem unica do editor (ui_scrollbar.hpp).
-    bar_.layout({panel_.x + panel_.w - ui_scrollbar::kWidth - 2.f, panel_.y, ui_scrollbar::kWidth, viewH_}, contentH_, viewH_);
+    bar_.layout({panel_.x + panel_.w - ui_scrollbar::kWidth - ui_scrollbar::kInset, panel_.y, ui_scrollbar::kWidth, viewH_}, contentH_, viewH_);
     for (const ui_scrollbar::Quad& q : bar_.quads(palette::active(), scroll_)) {
       if (q.rect.w > 0.f && q.rect.h > 0.f) items.push_back(sui::Canvas::solidItem(q.rect.x, q.rect.y, q.rect.w, q.rect.h, sui::PaletteColor(q.color), 0.8f, owner, 0u, paint++));
     }

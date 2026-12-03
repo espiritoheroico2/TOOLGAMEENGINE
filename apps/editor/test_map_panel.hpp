@@ -206,7 +206,7 @@ class TestMapPanel {
     canvas_.appendItems(items, body_.x, body_.y, scroll_, body_.y, body_.y + body_.h, owner, 0u, paint);
     appendSlider(items, side, owner, paint);
     // Barra de rolagem unica do editor (ui_scrollbar.hpp): so aparece quando o conteudo passa do corpo.
-    bar_.layout({body_.x + body_.w - ui_scrollbar::kWidth - 2.f, body_.y, ui_scrollbar::kWidth, body_.h}, contentH_, body_.h);
+    bar_.layout({body_.x + body_.w - ui_scrollbar::kWidth - ui_scrollbar::kInset, body_.y, ui_scrollbar::kWidth, body_.h}, contentH_, body_.h);
     for (const ui_scrollbar::Quad& q : bar_.quads(palette::active(), scroll_)) {
       if (q.rect.w > 0.f && q.rect.h > 0.f) items.push_back(sui::Canvas::solidItem(q.rect.x, q.rect.y, q.rect.w, q.rect.h, sui::PaletteColor(q.color), 0.8f, owner, 0u, paint++));
     }
