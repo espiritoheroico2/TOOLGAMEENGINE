@@ -21,10 +21,14 @@ add_test(NAME tool_tests COMMAND tool_tests)
 add_executable(tool_newtoon_scale_test newtoon_scale_test.cpp)
 target_link_libraries(tool_newtoon_scale_test PRIVATE tool::physics)
 
+# Bench de N caixas caindo (doc 50, fase 0): sem add_test (rodar manualmente em Release).
+add_executable(tool_physics_boxes_bench physics_boxes_bench.cpp)
+target_link_libraries(tool_physics_boxes_bench PRIVATE tool::physics)
+
 # Fisica Newtoon (2D e 3D): executavel proprio, para validar a fisica sem depender do tool_tests (que tem o SpriteUI).
 add_executable(tool_physics_tests main.cpp test_newtoon_jobs.cpp test_newtoon_bvh.cpp test_newtoon_advanced.cpp
   test_newtoon_2d.cpp test_newtoon_module_smoke.cpp test_newtoon_hull.cpp test_newtoon_convex.cpp
-  test_newtoon_raycast.cpp test_newtoon_cylinder.cpp)
+  test_newtoon_raycast.cpp test_newtoon_cylinder.cpp test_newtoon_sleep_interp.cpp)
 target_link_libraries(tool_physics_tests PRIVATE tool::physics)
 add_test(NAME tool_physics_tests COMMAND tool_physics_tests)
 
