@@ -404,6 +404,9 @@ struct SceneFile {
   std::string narrative; // grafo do Narrative Controller desta cena (relativo ao projeto), ex.: Assets/Narrative/Main.narr.json
   std::string script;    // codigo da cena (.js) que chama o Narrative Controller
   std::string presetPath; // arquivo de configuracao (JSON, render + fisica) desta cena; vazio = padrao do jogo
+  // Tipo da cena: false = 3D (completa); true = 2D (plano XY, camera ortografica, sem sombras/luzes/skybox 3D e sem malhas 3D ao abrir).
+  // Gravado no JSON como "sceneType": "2d" ou "3d". Cena antiga (sem a chave) abre como 3D.
+  bool twoD = false;
 };
 
 // Fisica da cena -> JSON (par de loadPhysicsSettings).
@@ -599,6 +602,7 @@ inline bool saveSceneFile(const Project& proj, tool::Scene& sc, const SceneFile&
   j.set("assets", as); j.set("render", saveRenderSettings(info.render)); j.set("physics", savePhysicsSettings(info.physics));
   j.set("narrative", info.narrative); j.set("script", info.script);
   j.set("presetPath", info.presetPath);   // config personalizada da cena (vazio = padrao do jogo)
+  j.set("sceneType", info.twoD ? "2d" : "3d");   // tipo da cena: 2D ou 3D (ver SceneFile::twoD)
   j.set("entities", saveAllEntities(sc));
   return writeTextFile(proj.scenePath(info.name), j.dump());
 }
@@ -629,6 +633,7 @@ inline bool loadSceneFile(const Project& proj, tool::Scene& sc, const std::strin
   info.narrative = (*j)["narrative"].asString(); info.script = (*j)["script"].asString();
   if (info.narrative.size() > 160 || info.script.size() > 160) { info.narrative.clear(); info.script.clear(); } // entrada nao confiavel
   info.presetPath = (*j)["presetPath"].asString();   // chave ausente (cena antiga) = vazio = padrao do jogo
+  info.twoD = (*j)["sceneType"].asString() == "2d";   // chave ausente (cena antiga) = 3D
   loadAllEntities(sc, (*j)["entities"]);
   return true;
 }

@@ -1158,7 +1158,36 @@ struct Editor {
   tool::Camera cameraFor(tool::Entity e);           // camera do renderizador a partir do objeto (considera os pais)
 
   // Cena nova padrao: chao, sol, camera Principal e um cubo.
+  // Conteudo inicial de uma cena 2D: camera ortografica no plano XY e a UI de exemplo. Sem chao 3D, sem luz global,
+  // sem skybox e sem particulas 3D (essas partes so pesam numa cena 3D).
+  void createDefaultContent2D() {
+    makeCamera(true);   // camera Principal (criada antes do perfil, que a deixa ortografica)
+    applyScene2DProfile();
+    selected = {};
+    ensureEntityManager();
+  }
+  // Perfil de cena 2D: liga a vista 2D do editor e desliga os recursos 3D pesados (sombra, SSAO, oclusao, bloom, nevoa, skybox).
+  // Cameras viram ortograficas. Valores ficam em sceneInfo (gravados no salvar), como o perfil 2D do projeto.
+  void applyScene2DProfile() {
+    sceneView2D = true;
+    sceneInfo.render.lighting.shadows = false;
+    sceneInfo.render.lighting.ssao = false;
+    sceneInfo.render.occlusionCull = false;
+    sceneInfo.render.occlusionMode = "off";
+    sceneInfo.render.lighting.bloom = false;
+    sceneInfo.render.aerialFog.enabled = false;
+    sceneInfo.sky.enabled = false;
+    scene.world().each<CameraComp>([](tool::Entity, CameraComp& c) { c.ortho2D = true; });
+  }
+  // Troca o tipo da cena aberta (botao 2D/3D da barra). Ao ligar 2D aplica o perfil leve; ao desligar so volta a vista 3D.
+  void setSceneType2D(bool on) {
+    sceneInfo.twoD = on;
+    if (on) applyScene2DProfile();
+    else sceneView2D = false;
+    statusLine = on ? "Scene type: 2D (saved with the scene)" : "Scene type: 3D (saved with the scene)";
+  }
   void createDefaultContent() {
+    if (sceneInfo.twoD) { createDefaultContent2D(); return; }   // cena 2D: so camera ortografica e UI (ver createDefaultContent2D)
     sceneInfo.sky.enabled = true;   // cena nova: skybox de montanhas e mar (cenas antigas continuam como estavam)
     tool::Entity g = makeMesh("Ground", 2, 0, 0, 0);
     scene.world().get<Transform>(g)->scale[0] = scene.world().get<Transform>(g)->scale[2] = 14.f;
@@ -1195,6 +1224,7 @@ struct Editor {
   void preloadSceneAssets() {
     for (auto& a : sceneInfo.assets) {
       const auto k = tool::assets::isModelExtension(a) ? 1 : tool::isAudioExtension(fs::path(a).extension().string()) ? 2 : 0;
+      if (k == 1 && sceneInfo.twoD) continue;   // cena 2D: malhas 3D (pesadas) nao sao carregadas ao abrir
       if (k == 1) lib.mesh(a); else if (k == 2) lib.sound(a);
     }
   }
@@ -1241,12 +1271,13 @@ struct Editor {
     statusLine = ok ? "Scene config set: " + name : "Failed to save scene";
     return ok;
   }
-  bool newScene(const std::string& name) {
+  // Cria uma cena nova. twoD = true cria cena 2D (conteudo leve, camera ortografica); padrao 3D.
+  bool newScene(const std::string& name, bool twoD = false) {
     if (!safeName(name)) { statusLine = "Invalid scene name"; return false; }
     if (fs::exists(project.scenePath(name))) { statusLine = "A scene with this name already exists"; return false; }
     if (!sceneInfo.name.empty()) saveScene();
     clearScene(scene); scriptVarsStamp_.clear();
-    sceneInfo = SceneFile{}; sceneInfo.name = name; clearProbeBakes();
+    sceneInfo = SceneFile{}; sceneInfo.name = name; sceneInfo.twoD = twoD; clearProbeBakes();
     createDefaultContent();
     ensureSceneCode(); openSceneNarrative();
     undoReset();
@@ -1302,16 +1333,10 @@ struct Editor {
   tool::Camera withDrawDistance(tool::Camera c) const { if (sceneInfo.render.drawDistance > 0.f) c.farZ = sceneInfo.render.drawDistance; return c; }
   bool sceneView2D = false;   // alternancia rapida 3D <-> 2D (botao ao lado do Play; camera ortografica frontal)
   // Aplica o perfil leve quando o projeto foi criado no modo 2D (desativa recursos 3D pesados e liga camera 2D).
+  // Tambem vale para cena marcada como 2D (sceneInfo.twoD), mesmo num projeto 3D.
   void applyProjectModeDefaults() {
-    if (projSettings.projectMode != ProjectMode::Mode2D) return;
-    sceneView2D = true;
-    sceneInfo.render.lighting.shadows = false;
-    sceneInfo.render.lighting.ssao = false;
-    sceneInfo.render.occlusionCull = false;
-    sceneInfo.render.occlusionMode = "off";
-    sceneInfo.render.lighting.bloom = false;
-    sceneInfo.render.aerialFog.enabled = false;
-    scene.world().each<CameraComp>([](tool::Entity, CameraComp& c) { c.ortho2D = true; });
+    if (projSettings.projectMode != ProjectMode::Mode2D && !sceneInfo.twoD) return;
+    applyScene2DProfile();
   }
   tool::Camera sceneCamera() const {
     tool::Camera cam; cam.farZ = sceneInfo.render.drawDistance > 0.f ? sceneInfo.render.drawDistance : 8000.f;

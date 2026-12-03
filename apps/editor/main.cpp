@@ -1827,9 +1827,11 @@ void applySceneRequests(Editor& ed, const scene_panel::Requests& r) {
   if (w.alive(ed.selected)) {
     if (auto* t = w.get<ed_::Transform>(ed.selected)) {
       for (std::size_t i = 0; i < 3; ++i) {
-        if (r.pos && !(ed.sceneView2D && i == 2)) t->pos[i] = (*r.pos)[i];   // cena 2D: o gizmo nao mexe em Z (a profundidade fica)
-        if (r.rot) t->rot[i] = (*r.rot)[i];
-        if (r.scale) t->scale[i] = (*r.scale)[i];
+        // Cena 2D: o gizmo trabalha no plano XY. Move e escala nao mexem em Z (a profundidade fica);
+        // rotacao so muda Z (gira o sprite no plano, em volta do eixo perpendicular a tela).
+        if (r.pos && !(ed.sceneView2D && i == 2)) t->pos[i] = (*r.pos)[i];
+        if (r.rot && (!ed.sceneView2D || i == 2)) t->rot[i] = (*r.rot)[i];
+        if (r.scale && !(ed.sceneView2D && i == 2)) t->scale[i] = (*r.scale)[i];
       }
     }
   }
@@ -4049,7 +4051,7 @@ void applyMenuRequest(Editor& ed, bool& quit, SDL_Window* win, bool allowModal, 
             while (!name.empty() && (name.front() == ' ' || name.front() == '\t')) name.erase(name.begin());
             while (!name.empty() && (name.back() == ' ' || name.back() == '\t')) name.pop_back();
             if (name.empty()) { ed.statusLine = "Nome da cena vazio."; return; }
-            if (ed.newScene(name)) {
+            if (ed.newScene(name, ed.projSettings.projectMode == editor::ProjectMode::Mode2D)) {   // projeto 2D: cena nova ja nasce 2D
               ed.refreshScenes();
               ed.statusLine = "Cena criada: " + name;
             }
@@ -4097,7 +4099,7 @@ void applyMenuRequest(Editor& ed, bool& quit, SDL_Window* win, bool allowModal, 
     case C::Play: ed.startPlay(); break;
     case C::Stop: ed.stopPlay(); break;
     case C::Pause: ed.paused = !ed.paused; break;
-    case C::ToggleScene2D: ed.sceneView2D = !ed.sceneView2D; ed.requestFrame(); break;
+    case C::ToggleScene2D: ed.setSceneType2D(!ed.sceneView2D); ed.saveScene(); ed.requestFrame(); break;   // o botao 2D/3D troca o TIPO da cena e grava no arquivo
     default: break;
   }
 }

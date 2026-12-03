@@ -393,6 +393,23 @@ inline int runSelfTest(const std::string& samplesDir) {
   check(ed.project.listScenes().size() == 2, "both scenes are listed");
   ed.openScene("Main");
 
+  // --- tipo de cena 2D (plano XY): cena nova 2D nao traz chao, skybox nem sombra; a camera e ortografica; o tipo e gravado
+  check(ed.newScene("Scene2D", true), "create a 2D scene");
+  check(ed.sceneInfo.twoD && ed.sceneView2D && ed.sceneCamera().ortho, "2D scene: type flag, 2D view and orthographic camera");
+  {
+    bool has3dGround = false;
+    ed.scene.world().eachEntity([&](tool::Entity e) { auto* n = ed.scene.world().get<Name>(e); if (n && std::string(n->text) == "Ground") has3dGround = true; });
+    check(!has3dGround && !ed.sceneInfo.sky.enabled && !ed.sceneInfo.render.lighting.shadows, "2D scene: no 3D ground, no skybox, no shadows");
+  }
+  check(ed.openScene("Main") && ed.openScene("Scene2D"), "2D scene survives save and reopen");
+  check(ed.sceneInfo.twoD && ed.sceneView2D, "2D scene type is read back from Scenes/*.scene.json (sceneType 2d)");
+  ed.setSceneType2D(false);
+  ed.saveScene();
+  check(ed.openScene("Main") && ed.openScene("Scene2D") && !ed.sceneInfo.twoD, "switching the type back to 3D is saved with the scene");
+  ed.setSceneType2D(true);
+  check(ed.sceneInfo.twoD && ed.sceneView2D && ed.sceneCamera().ortho, "toggling 2D on applies the 2D profile again");
+  ed.openScene("Main");
+
   // --- importar / modelos / audio
   for (const char* f : {"cubo.glb", "piramide.gltf", "caixa.fbx", "bip.wav", "tom.mp3"}) queueImport(samplesDir + "/" + f);
   ui().folder = "Assets";
