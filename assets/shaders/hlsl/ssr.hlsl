@@ -25,8 +25,10 @@ cbuffer SsrCB : register(b4) {
   uint2  Size;             // largura e altura em pixels
   uint   Steps;            // amostras ao longo do raio na tela (no maximo 64)
   float  MaxDist;          // distancia maxima do raio, em metros de view
-  float  Thickness;        // espessura fixa aceita para um acerto, em metros (somada a 2% da profundidade)
+  float  Thickness;        // espessura fixa aceita para um acerto, em metros (somada a 1.5% da profundidade)
   float  Strength;         // intensidade maxima do reflexo (0..1)
+  float  RoughCutoff;      // rugosidade maxima do SSR (0.15..1.0)
+  float  Blur;             // suavizacao 5-tap do reflexo (0..1)
 };
 Texture2D<float4> GBuf : register(t0);
 Texture2D<float4> Src  : register(t1);
@@ -94,8 +96,9 @@ float4 SsrMain(VSOut i) : SV_Target {
   // Fresnel de Schlick com F0 de dieletrico (0.04) ou de metal (1.0). Sem albedo no GBuf, o metal reflete tudo.
   float F0 = lerp(0.04, 1.0, metal);
   float fresnel = F0 + (1.0 - F0) * pow(1.0 - NdotV, 5.0);
-  // Superficie rugosa espalha a luz: o reflexo some aos poucos a partir de rugosidade ~0.25 (sem isso o chao repete a cena inteira).
-  float glossy = 1.0 - SmoothStep01((rough - 0.25) / 0.6);
+  // Superficie rugosa espalha a luz: o reflexo some suavemente acima de RoughCutoff para evitar ruido em paredes foscas.
+  float span = max(0.05, RoughCutoff - 0.15);
+  float glossy = 1.0 - SmoothStep01((rough - 0.15) / span);
   float weight = fresnel * glossy * Strength;
   if (weight <= 0.0001) return float4(base, 1.0);
 
@@ -108,16 +111,16 @@ float4 SsrMain(VSOut i) : SV_Target {
     float3 tu = normalize(cross(abs(N.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0), N));
     float3 tv = cross(N, tu);
     float rr = sqrt(u1), aa = 6.2831853 * u2;
-    float3 cone = R0 + (tu * cos(aa) + tv * sin(aa)) * rr * rough * rough;
+    float3 cone = R0 + (tu * cos(aa) + tv * sin(aa)) * rr * (rough * rough * 0.45);
     cone = normalize(cone);
     if (dot(cone, N) > 0.05) R = cone;   // abaixo da superficie: fica com o espelho
   }
   // Empurra a origem um pouco para fora da superficie (proporcional a profundidade), para o raio nao acertar a si mesmo.
-  float3 start = pv + N * (0.01 + 0.003 * d);
+  float3 start = pv + N * (0.015 + 0.004 * d);
 
   // Alcance do raio: MaxDist, mas sem passar do plano proximo da camera (la a projecao nao existe).
   float tMax = MaxDist;
-  if (R.z > 0.0) tMax = min(tMax, (-0.05 - start.z) / R.z);
+  if (R.z > 0.0) tMax = min(tMax, (-0.15 - start.z) / R.z);
   if (tMax <= 0.0) return float4(base, 1.0);
   float3 end = start + R * tMax;
 
@@ -142,7 +145,7 @@ float4 SsrMain(VSOut i) : SV_Target {
     int2 hp; float rayD, sd;
     if (!Probe(s0, s1, iz0, iz1, t, hp, rayD, sd)) break;   // saiu da tela
     if (sd <= 0.0) { prevT = t; continue; }                  // sem geometria nesse pixel
-    if (rayD > sd && rayD < sd + Thickness + 0.02 * sd) {
+    if (rayD > sd && rayD < sd + Thickness + 0.015 * sd) {
       // Primeiro acerto: bisseccao entre o ultimo passo sem acerto e este, para achar a borda do objeto.
       float lo = prevT, hi = t;
       [unroll] for (uint b = 0; b < 6; ++b) {
@@ -167,5 +170,14 @@ float4 SsrMain(VSOut i) : SV_Target {
   float edge = SmoothStep01(min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) * 10.0);
   float reach = 1.0 - SmoothStep01((hitT - 0.6) / 0.4);
   float3 hitCol = Src.Load(int3(hitP, 0)).rgb;
+  if (rough > 0.08 && Blur > 0.01) {
+    int2 maxP = int2(Size) - 1;
+    float3 cL = Src.Load(int3(clamp(hitP + int2(-1, 0), int2(0, 0), maxP), 0)).rgb;
+    float3 cR = Src.Load(int3(clamp(hitP + int2( 1, 0), int2(0, 0), maxP), 0)).rgb;
+    float3 cU = Src.Load(int3(clamp(hitP + int2( 0,-1), int2(0, 0), maxP), 0)).rgb;
+    float3 cD = Src.Load(int3(clamp(hitP + int2( 0, 1), int2(0, 0), maxP), 0)).rgb;
+    float blurW = saturate((rough - 0.08) * 2.5) * saturate(Blur);
+    hitCol = lerp(hitCol, (hitCol + cL + cR + cU + cD) * 0.2, blurW);
+  }
   return float4(lerp(base, hitCol, weight * edge * reach), 1.0);
 }

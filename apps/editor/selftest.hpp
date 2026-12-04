@@ -2606,6 +2606,70 @@ inline int runSelfTest(const std::string& samplesDir) {
 
   runP3aChecks(ed, check);   // P3a: caixa de selecao e gizmo do Mesh Editor (selftest_p3a.hpp)
   runP1Checks(ed, check);   // P1: aberracao cromatica, granulado, filtro de cor, P&B e mira (CPU e GPU)
+  { // Escopo 19D: selecao de face inteira coplanar e contorno da area selecionada no Mesh Editor
+    const tool::Mesh cube = tool::Mesh::cube(1.f);
+    const auto group = editor::mesh_edit::coplanarFaceGroup(cube, 0);
+    check(group.size() == 2, "mesh editor: coplanarFaceGroup selects both triangles of a cube quad face");
+    std::vector<std::uint8_t> fmask(cube.idx.size() / 3, 0);
+    for (std::size_t t : group) fmask[t] = 1;
+    const auto bEdges = editor::mesh_edit::selectionBoundaryEdges(cube, fmask);
+    check(bEdges.size() == 4, "mesh editor: selectionBoundaryEdges returns 4 perimeter edges for a selected quad face");
+  }
+  { // SSP & RCI: Shader Graph nodes (evaluate + HLSL/GLSL + JSON) + MeshRenderer round-trip + packShaderInfo bit 21
+    editor::shader_graph::Graph sg;
+    const int cId = sg.add(editor::shader_graph::Op::Constant, "c");
+    const int sspId = sg.add(editor::shader_graph::Op::Ssp, "ssp");
+    const int rciId = sg.add(editor::shader_graph::Op::Rci, "rci");
+    const int outId = sg.add(editor::shader_graph::Op::Output, "out");
+    sg.nodes[static_cast<std::size_t>(cId)].value = {0.8f, 0.7f, 0.6f};
+    sg.nodes[static_cast<std::size_t>(sspId)].in[0] = cId;
+    sg.nodes[static_cast<std::size_t>(sspId)].param[0] = 0.65f;
+    sg.nodes[static_cast<std::size_t>(sspId)].param[1] = 0.8f;
+    sg.nodes[static_cast<std::size_t>(rciId)].in[0] = cId;
+    sg.nodes[static_cast<std::size_t>(rciId)].value = {0.8f, 0.2f, 0.2f};
+    sg.nodes[static_cast<std::size_t>(rciId)].param[0] = 0.5f;
+    sg.nodes[static_cast<std::size_t>(outId)].in[0] = sspId;
+    sg.nodes[static_cast<std::size_t>(outId)].in[1] = rciId;
+    std::vector<std::string> errs;
+    check(editor::shader_graph::validate(sg, errs), "shader graph: SSP and RCI graph validates");
+    const auto res = editor::shader_graph::evaluate(sg, {0.5f, 0.5f, 0.f});
+    check(res.albedo[0] > 0.f && res.emissive[0] > 0.f, "shader graph: SSP and RCI nodes evaluate non-zero color");
+    const std::string hlsl = editor::shader_graph::generate(sg, true);
+    const std::string glsl = editor::shader_graph::generate(sg, false);
+    check(hlsl.find("lerp(") != std::string::npos, "shader graph: SSP HLSL codegen succeeds");
+    check(glsl.find("mix(") != std::string::npos && glsl.find("0.175") != std::string::npos,
+          "shader graph: RCI GLSL codegen succeeds");
+    const auto sg2 = editor::shader_graph::fromJson(editor::shader_graph::toJson(sg));
+    check(sg2.nodes.size() == sg.nodes.size() &&
+          sg2.nodes[static_cast<std::size_t>(sspId)].op == editor::shader_graph::Op::Ssp &&
+          sg2.nodes[static_cast<std::size_t>(rciId)].op == editor::shader_graph::Op::Rci,
+          "shader graph: SSP and RCI JSON round-trip");
+
+    const tool::Entity e1 = ed.make("ssp_rci_test", true);
+    MeshRenderer mr1;
+    mr1.sspEnabled = true;
+    mr1.rciEnabled = true;
+    mr1.rciDistance = 12.5f;
+    mr1.rciIntensity = 1.6f;
+    mr1.rciLayerMask = (1ull << 2) | (1ull << 5);
+    ed.scene.world().add<MeshRenderer>(e1, mr1);
+    SssLocalComp sl1;
+    sl1.curve.enabled = true;
+    sl1.curve.wrap = 0.72f;
+    ed.scene.world().add<SssLocalComp>(e1, sl1);
+    const tool::Entity e2 = loadEntity(ed.scene, saveEntity(ed.scene, e1));
+    const auto* mr2 = ed.scene.world().get<MeshRenderer>(e2);
+    const auto* sl2 = ed.scene.world().get<SssLocalComp>(e2);
+    check(mr2 && mr2->sspEnabled && mr2->rciEnabled && std::abs(mr2->rciDistance - 12.5f) < 1e-3f &&
+              std::abs(mr2->rciIntensity - 1.6f) < 1e-3f && mr2->rciLayerMask == ((1ull << 2) | (1ull << 5)),
+          "MeshRenderer: sspEnabled, rciEnabled, rciDistance, rciIntensity and rciLayerMask JSON round-trip");
+    check(sl2 && sl2->curve.enabled && std::abs(sl2->curve.wrap - 0.72f) < 1e-3f,
+          "SssLocalComp: local SSP curve JSON round-trip");
+    check(settings_model::kTabCount == 13, "settings_model: 13 reorganized Settings categories");
+    const float packed = tool::render::packShaderInfo(false, 0, 0.f, 0.f, 3u, true);
+    const std::uint32_t bits = static_cast<std::uint32_t>(packed + 0.5f);
+    check((bits & (1u << 21)) != 0u, "packShaderInfo: sspEnabled sets bit 21");
+  }
 
   fs::remove_all(tmp, ec);
   tool::Logger::get().setSink(nullptr);

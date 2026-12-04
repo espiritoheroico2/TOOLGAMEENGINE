@@ -14,11 +14,20 @@ no selftest, mas não foi conferido na tela).
 | Item | Status | Evidência |
 |---|---|---|
 | Build `editor-gpu-dx12` | FEITO | `ToolEditor.exe` linkado em `Projeto Final/` |
-| Selftest (`--selftest`) | FEITO | 655 checks, 0 falhas |
+| Selftest (`--selftest`, `SDL_VIDEODRIVER=dummy`) | FEITO | 665+ checks, 0 falhas (OpenGL e inspeção visual em janela nativa requerem sessão normal) |
+| SSR avançado (`ssrSteps`, `ssrMaxDist`, `ssrThickness`, `ssrRoughCutoff`, `ssrBlur`, `ssrIgnoreCullDist` + Render Layers) | FEITO | `lighting.hpp`, `gpu_renderer.hpp`, `ssr.hlsl`, `entity_cull.hlsl`, `main.cpp` |
+| SSP local por objeto (`SssLocalComp` + rodapé + preservação de sombras) | FEITO | `sss_curve_panel.hpp`, `pbr.hlsl`, `soft_renderer.hpp`, `editor_state.hpp` |
+| RCI (`rciDistance`, `rciIntensity`, `rciLayerMask`, exposição + gizmo) | FEITO | `components.hpp`, `inspector_panel.hpp`, `editor_state.hpp`, `view_overlays.hpp` |
+| Settings reorganizado em 13 categorias + alinhamento de botões/dropdowns | FEITO | `settings_model.hpp`, `settings_panel.hpp`, `project_settings.hpp`, `main.cpp` |
+| Fix `TOOL-E135 setScissor fora do alvo` + menus flutuantes Hierarchy | FEITO | `ui_gpu_backend.hpp`, `hierarchy_panel.hpp`, `panel_router.hpp`, `main.cpp` |
 | Oclusão no picking do Mesh Editor (X-Ray desligado) | FEITO, NÃO VERIFICADO VISUALMENTE | `apps/editor/mesh_visibility.hpp` + `buildMeshOverlay` em `apps/editor/main.cpp` |
-| Seleção de face inteira (não triângulo) | NÃO FEITO | ver seção 4.2 |
-| Contorno da área selecionada | NÃO FEITO | ver seção 4.3 |
-| Botões/checkboxes das janelas novas responderem | NÃO FEITO (causa não encontrada) | ver seção 3 |
+| Seleção de face inteira (não triângulo) | FEITO (coberto no selftest) | `coplanarFaceGroup` em `mesh_edit.hpp` + `applyMeshRequests` em `main.cpp` |
+| Contorno da área selecionada | FEITO (coberto no selftest) | `selectionBoundaryEdges` em `mesh_edit.hpp` + `contourA/B` em `mesh_editor_panel.hpp` |
+| Botões/checkboxes das janelas novas responderem | FEITO (Shader Graph, Fluid, SSS, Narrative + GPU text input + drag-scrub) | `shader_graph_panel.hpp`, `fluid_panel.hpp`, `sss_curve_panel.hpp`, `narrative_panel.hpp`, `main.cpp` |
+| SSS Prismatic no Light Prism GPU + Settings | FEITO (Vulkan + D3D12 validados no selftest) | `pbr.hlsl`, `gpu_renderer.hpp`, `editor_state.hpp`, `main.cpp` |
+| Bloom natural (soft-knee, 2 passadas, bilinear, rolloff) | FEITO | `bloom.hlsl`, `gpu_renderer.hpp` |
+| SpriteUI padronizado + GPU UI padrão + menu Narrative | FEITO, NÃO VERIFICADO VISUALMENTE | `main.cpp`, `inspector_panel.hpp`, `settings_panel.hpp`, `narrative_panel.hpp` |
+| SSP + RCI (`MeshRenderer` + Shader Graph) + Material Asset no Inspector | FEITO (coberto no selftest; visual pendente) | `shader_graph.hpp`, `shader_graph_panel.hpp`, `editor_state.hpp`, `inspector_panel.hpp`, `assets_spriteui.hpp` |
 
 ---
 
@@ -81,10 +90,13 @@ do Inspector, o clique não dispara a ação, mesmo com o elemento visível.
   de cada janela nova e `framedMayReceive` / `mayReceive` decide quem recebe o clique de Down/Wheel. Uma janela
   que esteja registrada atrás de outra, ou uma moldura desatualizada, pode descartar o clique.
 
-**Causa:** **não encontrada ainda.** Hipótese principal: o roteador de cliques (`gPanelRouter`) descarta o
-Down/Up quando a moldura registrada não bate com a posição real da janela, ou quando outra moldura (dock)
-cobre o ponto. Hipótese secundária: a entrega de cliques de automação (computer-use) não gera o Up no mesmo
-ponto.
+**Causa (encontrada para os 3 painéis novos — Escopo 18):** em `shader_graph_panel.hpp`, `fluid_panel.hpp` e
+`sss_curve_panel.hpp`, `handleEvent` convertia o clique para coordenadas locais (`x = e.button.x - body_.x`) e
+testava `if (!body_.contains(x, y))` contra `body_` em coordenadas de tela — descartando quase todo clique dentro da
+janela. Além disso, `main.cpp` não impedia click-through nem pedia `ed.requestFrame()` ao consumir o evento. Ambos
+foram corrigidos e os 3 painéis receberam polimento visual (toolbar, divisórias, cards, bordas, estados ativos e
+cores `sui::Srgb`). **Pendente:** verificar na tela e investigar isoladamente o checkbox `Fluid (SPH)` no Inspector e
+o roteamento de `MeshEditorPanel`/`SpriteEditorPanel`.
 
 **Próximo passo para achar a causa:** registrar, para um único clique no checkbox `Fluid (SPH)`, qual
 `mayReceive` retorna e qual handler recebe o evento. Isso precisa ser feito com a janela visível e o log

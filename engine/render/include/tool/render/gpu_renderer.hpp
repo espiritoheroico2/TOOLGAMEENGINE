@@ -77,6 +77,9 @@ struct FrameCB {
   f32 aerialParams[4] = {0.f, 0.f, 0.f, 0.f};  // x = startDist, y = heightBase, z = heightFalloff, w = maxOpacity
   f32 probeCenter[4] = {0.f, 0.f, 0.f, 0.f};   // sonda ativa: xyz = centro (mundo), w = 1 quando a projecao em caixa (parallax) esta ligada
   f32 probeHalf[4] = {0.f, 0.f, 0.f, 0.f};     // sonda ativa: xyz = meia-medida da sala (mundo)
+  f32 sssShadow[4] = {0.25f, 0.18f, 0.35f, 0.3f};    // SSS Prismatic: rgb = sombra, w = wrap (0..1)
+  f32 sssNeutral[4] = {0.7f, 0.6f, 0.55f, 1.f};      // SSS Prismatic: rgb = neutro, w = strength (0..1)
+  f32 sssHighlight[4] = {1.f, 0.95f, 0.8f, 0.f};     // SSS Prismatic: rgb = highlight, w = enabled (0/1)
 };
 struct ObjectCB { Mat4 world; f32 color[4]; f32 metallic, roughness, receiveShadow, pad; f32 texInfo[4]; f32 emissive[4]; f32 fogColor[4]; f32 fogParams[4]; };
 struct ShadowCB { Mat4 lightViewProj; };
@@ -103,7 +106,7 @@ inline constexpr u32 kHizMaxLevels = 12;
 // no compute com Texture2D.Load (setTexture em pipeline de compute). Ver docs/planos/34_OCLUSAO_GPU.md.
 struct HizSet { rhi::TextureId lvl[kHizMaxLevels], depth; u32 n = 0; u64 lastUse = 0; };
 static_assert(sizeof(OccBatchCB) == 48 && sizeof(OccCB) == 96 && sizeof(HizCB) == 16, "layout dos cbuffers da oclusao GPU");
-static_assert(sizeof(FrameCB) == 208 && sizeof(ObjectCB) == 160 && sizeof(ShadowCB) == 64 && sizeof(ShadowInstanceGPU) == 64 && sizeof(BatchCB) == 16 && sizeof(BloomCB) == 32, "layout de cbuffer");
+static_assert(sizeof(FrameCB) == 256 && sizeof(ObjectCB) == 160 && sizeof(ShadowCB) == 64 && sizeof(ShadowInstanceGPU) == 64 && sizeof(BatchCB) == 16 && sizeof(BloomCB) == 32, "layout de cbuffer");
 static_assert(sizeof(InstanceGPU) == sizeof(ObjectCB), "layout de instancia deve bater com ObjectCB");
 
 // Particulas (particles.hlsl): um quad por particula (igual a tool::particles::QuadInstance, 32 B) e o pedido de desenho.
@@ -664,6 +667,7 @@ public:
       sg.w = w_; sg.h = h_;
       sg.steps = std::clamp<u32>(fr.ssrSteps, 1u, 64u);
       sg.maxDist = fr.ssrMaxDist; sg.thickness = fr.ssrThickness; sg.strength = fr.ssrStrength;
+      sg.roughCutoff = fr.ssrRoughCutoff; sg.blur = fr.ssrBlur;
       dev_->updateBuffer(ssrCb_, &sg, sizeof sg);
     }
     ssaoOn_ = fr.ssaoOn;
@@ -1189,6 +1193,11 @@ public:
       fc.aerialParams[0] = aerialFog_.startDist; fc.aerialParams[1] = aerialFog_.heightBase;
       fc.aerialParams[2] = aerialFog_.heightFalloff; fc.aerialParams[3] = std::clamp(aerialFog_.maxOpacity, 0.f, 1.f);
     }
+    for (int k = 0; k < 4; ++k) {
+      fc.sssShadow[k] = sssShadow_[k];
+      fc.sssNeutral[k] = sssNeutral_[k];
+      fc.sssHighlight[k] = sssHighlight_[k];
+    }
     dev_->updateBuffer(frameCb_, &fc, sizeof fc);
     const f32 depthClear = reversedZ_ ? 0.f : 1.f;
 
@@ -1566,6 +1575,11 @@ public:
   bool postFxReady() const { return postFxReady_; }
   bool postFxApplied() const { return postFxApplied_; }   // o ultimo end() ja aplicou o pos-processamento na imagem entregue
   void setAerialFog(const AerialFogSettings& f) { aerialFog_ = f; }
+  void setSssPrismatic(bool enabled, Vec3 shadow, Vec3 neutral, Vec3 highlight, f32 wrap, f32 strength) {
+    sssShadow_[0] = shadow.x; sssShadow_[1] = shadow.y; sssShadow_[2] = shadow.z; sssShadow_[3] = std::clamp(wrap, 0.f, 1.f);
+    sssNeutral_[0] = neutral.x; sssNeutral_[1] = neutral.y; sssNeutral_[2] = neutral.z; sssNeutral_[3] = std::clamp(strength, 0.f, 1.f);
+    sssHighlight_[0] = highlight.x; sssHighlight_[1] = highlight.y; sssHighlight_[2] = highlight.z; sssHighlight_[3] = enabled ? 1.f : 0.f;
+  }
   bool reversedZ() const { return reversedZ_; }
 
   // Escopo 06: pre-processamento em segundo plano (worker thread) + hot-reload atomico de pbr.hlsl / surface_common.hlsl.
@@ -2294,6 +2308,21 @@ private:
       c->setPipeline(bloomBlurPipe_); c->setUniform(0, bloomCbV_); c->setTexture(0, bloomB_);
       fullscreen(*c, render::RenderPassId::BloomBlurV); c->end(); dev_->submit(*c);
     }
+    // Segunda passada de blur mais ampla (passo 2 px): espalhamento atmosferico suave sem novas texturas.
+    {
+      BloomCB hz2 = base; hz2.dir[0] = 2.f; hz2.dir[1] = 0.f;
+      BloomCB vt2 = base; vt2.dir[0] = 0.f; vt2.dir[1] = 2.f;
+      dev_->updateBuffer(bloomCbH_, &hz2, sizeof hz2);
+      dev_->updateBuffer(bloomCbV_, &vt2, sizeof vt2);
+      auto c1 = dev_->beginCommands();
+      c1->begin(bloomB_, kNullHandle, 0.f, 0.f, 0.f, 1.f);
+      c1->setPipeline(bloomBlurPipe_); c1->setUniform(0, bloomCbH_); c1->setTexture(0, bloomA_);
+      fullscreen(*c1, render::RenderPassId::BloomBlurH); c1->end(); dev_->submit(*c1);
+      auto c2 = dev_->beginCommands();
+      c2->begin(bloomA_, kNullHandle, 0.f, 0.f, 0.f, 1.f);
+      c2->setPipeline(bloomBlurPipe_); c2->setUniform(0, bloomCbV_); c2->setTexture(0, bloomB_);
+      fullscreen(*c2, render::RenderPassId::BloomBlurV); c2->end(); dev_->submit(*c2);
+    }
     {
       render::PassTimer timer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::BloomComposite)]};
       auto c = dev_->beginCommands();
@@ -2516,7 +2545,7 @@ private:
     u32 w, h, steps;           // tamanho e passos do raio
     float maxDist;             // alcance do raio, metros de view
     float thickness, strength; // espessura aceita e intensidade maxima
-    float pad[2];
+    float roughCutoff, blur;   // rugosidade de corte e suavizacao 5-tap
   };
   rhi::ShaderId ssrPs_;
   rhi::PipelineId ssrPipe_;
@@ -2592,7 +2621,7 @@ private:
     oc.color[0] = d.mat.albedo.x; oc.color[1] = d.mat.albedo.y; oc.color[2] = d.mat.albedo.z; oc.color[3] = alpha;
     oc.metallic = d.mat.metallic; oc.roughness = d.mat.roughness; oc.receiveShadow = d.mat.receiveShadow ? 1.f : 0.f;
     oc.texInfo[0] = d.tw; oc.texInfo[1] = d.th;
-    oc.texInfo[2] = render::packShaderInfo(d.tw > 0.f, d.mat.shaderMode, d.mat.clearcoat, d.mat.transmission);
+    oc.texInfo[2] = render::packShaderInfo(d.tw > 0.f, d.mat.shaderMode, d.mat.clearcoat, d.mat.transmission, 3u, d.mat.sspEnabled);
     // Material avancado nas sobras do layout de 160 B: tiling xy em pad/texInfo.w, offset xy em emissive.w/fogColor.w,
     // forca do normal map + alpha cutoff empacotados em fogParams.w (fillFog zera, entao grava depois dele).
     oc.pad = d.mat.uvTiling[0]; oc.texInfo[3] = d.mat.uvTiling[1];
@@ -3028,6 +3057,9 @@ private:
   bool bloomOn_ = false; f32 bloomThr_ = 0.75f, bloomStr_ = 0.8f;
   bool reversedZ_ = false;
   AerialFogSettings aerialFog_{};
+  f32 sssShadow_[4] = {0.25f, 0.18f, 0.35f, 0.3f};
+  f32 sssNeutral_[4] = {0.7f, 0.6f, 0.55f, 1.f};
+  f32 sssHighlight_[4] = {1.f, 0.95f, 0.8f, 0.f};
   std::string hlslDir_;
   bool shaderReloadBusy_ = false;
   std::future<std::string> shaderReloadFut_;

@@ -52,6 +52,11 @@ using Rows = std::vector<Row>;
     if (id >= 210 && id <= 216) return "Sets the world gravity to this ready-made value.";
     if (id >= 1000 && id < 2000) return "Removes this tag link.";
     if (id >= 2000 && id < 3000) return "Renames this tag.";
+    if (id >= 3000 && id < 3100) return "Enables receiving screen-space reflections (SSR) on objects in this Render Layer.";
+    if (id >= 3100 && id < 3200) return "Includes objects in this Render Layer in screen-space reflections (SSR).";
+    if (id >= 3200 && id < 3300) return "Volume multiplier for this audio channel (0..2).";
+    if (id >= 3300 && id < 3400) return "Mute or unmute this audio channel.";
+    if (id >= 3400 && id < 3500) return "Remove this audio channel.";
     switch (id) {
         // Presets de configuracao (topo de Settings)
         case 50: return "Opens a file browser to load a configuration file (.json) and apply it to the current scene.";
@@ -93,6 +98,8 @@ using Rows = std::vector<Row>;
         case 310: return "Frame generation (FSR 3.1) creates extra frames. It is not integrated yet.";
         case 311: return "How much FSR enlarges the image. A higher factor renders fewer pixels (faster) and enlarges more. It sets the render scale while FSR is on.";
         case 312: return "Render size as a fraction of the output size (0.5 to 1.0) for the Custom FSR mode.";
+        case 313: return "Applies a balanced graphics preset (Ultra Low to Ultimate) for shadows, SSAO, bloom and AA.";
+        case 314: return "Chooses how hidden objects are culled: GPU Hi-Z, CPU rasterizer or Off.";
         // Language
         case 400: return "Chooses the language of the editor interface.";
         case 401: return "Reads the language files from disk again, to see edits without restarting.";
@@ -109,12 +116,15 @@ using Rows = std::vector<Row>;
         case 700: return "Skips objects that are outside the camera view.";
         case 701: return "Skips objects hidden behind large objects.";
         case 702: return "Objects farther than this are not drawn. 0 uses each camera's Far value.";
-        case 703: case 704: case 705: case 713: return "Color of the sun light.";
-        case 706: return "Brightness of the sun light.";
-        case 707: return "Compass direction the sun comes from, in degrees.";
-        case 708: return "Height of the sun above the horizon, in degrees.";
+        case 703: return "Enables exponential height fog and atmospheric perspective in 3D.";
+        case 704: return "Density of the global atmospheric fog.";
+        case 705: return "Distance from the camera where the atmospheric fog starts.";
+        case 706: return "Base altitude (Y) of the height fog.";
+        case 707: return "How quickly the fog thins out with altitude.";
+        case 708: return "Maximum opacity of the atmospheric fog (0..1).";
         case 709: case 710: case 711: return "Color of the ambient light that reaches everything.";
         case 712: return "Makes the sun cast shadows.";
+        case 713: return "Sun color alpha.";
         case 720: return "Quality preset for the lighting. Custom lets you set every value.";
         case 721: return "Enables manual control of the lighting values below.";
         case 722: return "Number of shadow cascades. More cascades give sharper shadows near the camera.";
@@ -158,6 +168,34 @@ using Rows = std::vector<Row>;
         case 809: return "How far the darkening reaches into the screen.";
         case 810: return "Makes the image look crisper.";
         case 811: return "Restores every post-processing value to its default.";
+        case 855: return "Number of raymarch steps per pixel for SSR (higher = fewer gaps, slower).";
+        case 856: return "Maximum ray distance in meters for SSR reflections.";
+        case 857: return "Surface thickness threshold (m) for SSR hits (lower prevents thin-wall smearing).";
+        case 858: return "Maximum surface roughness where SSR reflections appear (lower hides noise on matte walls).";
+        case 859: return "5-tap neighborhood smoothing strength on rough SSR reflections (0 = sharp, 1 = smooth).";
+        case 860: return "Enables Screen-Space Reflections (SSR) on glossy and metallic surfaces.";
+        case 861: return "Intensity of screen-space reflections (0..1).";
+        case 862: return "Distance around the camera (m) where frustum culling is ignored so nearby reflected objects stay complete (0 = off).";
+        case 863: return "Expand or collapse Render Layers that receive screen-space reflections.";
+        case 864: return "Expand or collapse Render Layers that appear in screen-space reflections.";
+        case 865: return "Applies the stylized 3-tone Subsurface Prismatic (SSP) curve globally in Light Prism.";
+        case 866: return "Opens the Subsurface Prismatic curve editor window.";
+        case 880: case 881: case 882: return "Background clear color of the 2D scene view.";
+        // Sound
+        case 890: return "Audio sample format used by the engine mixer.";
+        case 891: return "Switch between Stereo and Mono audio output.";
+        case 892: return "Audio output profile tuned for Headset, Speakers or TV.";
+        case 893: return "Name of the new audio channel to create.";
+        case 894: return "Creates a new audio channel with the given name.";
+        // Export Settings
+        case 910: return "Target platform for the exported standalone game.";
+        case 911: return "Executable and bundle name for the exported game.";
+        case 912: return "Compresses packaged assets to reduce export size.";
+        case 913: return "Removes editor-only metadata from the exported build.";
+        case 914: return "Opens the Export Game window to build and package.";
+        // Platform Settings
+        case 920: return "Enables asynchronous DirectStorage asset streaming on supported Windows hardware.";
+        case 921: return "Caches compiled GPU shader pipelines on disk for faster startup.";
         default: return nullptr;
     }
 }

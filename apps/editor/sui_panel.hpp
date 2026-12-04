@@ -217,7 +217,8 @@ class Canvas {
         continue;
       }
       SU::UILayoutRect box;
-      box.resolvedPosition = {originX + p.x, sy};
+      // Arredonda a origem do texto para pixel inteiro: evita artefatos/borrao no atlas rasterizado por tamanho.
+      box.resolvedPosition = {std::round(originX + p.x), std::round(sy)};
       box.resolvedSize = {p.w, p.h};
       auto items = ST::GenerateTextRenderItems(*texts_[p.text], box, p.color, p.slice, clip, p.z, paint, owner, 0u);
       paint += items.size() + 1;

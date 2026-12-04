@@ -1569,4 +1569,84 @@ inline std::string toGltf(const tool::Mesh& m, const std::string& meshName = "Ed
   return os.str();
 }
 
+// Agrupa todos os triangulos coplanares conectados por aresta a partir de `seedTri` (ex.: face quadrada de um cubo).
+// Mantem os indices de triangulo para compatibilidade com extrude/inset/subdivide/materiais.
+inline std::vector<std::size_t> coplanarFaceGroup(const tool::Mesh& m, std::size_t seedTri, float cosTol = 0.999f) {
+  const std::size_t tris = m.idx.size() / 3;
+  if (seedTri >= tris) return {};
+  auto triNormal = [&](std::size_t t) -> tool::Vec3 {
+    const tool::Vec3& p0 = m.pos[m.idx[t * 3]];
+    const tool::Vec3& p1 = m.pos[m.idx[t * 3 + 1]];
+    const tool::Vec3& p2 = m.pos[m.idx[t * 3 + 2]];
+    const tool::Vec3 e1 = vecSub(p1, p0), e2 = vecSub(p2, p0);
+    const tool::Vec3 cr{e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z, e1.x * e2.y - e1.y * e2.x};
+    const float len = std::sqrt(cr.x * cr.x + cr.y * cr.y + cr.z * cr.z);
+    return len > 1e-6f ? vecScale(cr, 1.f / len) : tool::Vec3{0.f, 0.f, 0.f};
+  };
+  const tool::Vec3 n0 = triNormal(seedTri);
+  const float n0Len2 = n0.x * n0.x + n0.y * n0.y + n0.z * n0.z;
+  if (n0Len2 < 0.5f) return {seedTri};
+
+  auto edgeKey = [](std::uint32_t a, std::uint32_t b) -> std::uint64_t {
+    if (a > b) std::swap(a, b);
+    return (static_cast<std::uint64_t>(a) << 32) | b;
+  };
+  std::unordered_map<std::uint64_t, std::vector<std::size_t>> adj;
+  adj.reserve(tris * 2);
+  for (std::size_t t = 0; t < tris; ++t) {
+    const std::uint32_t i0 = m.idx[t * 3], i1 = m.idx[t * 3 + 1], i2 = m.idx[t * 3 + 2];
+    adj[edgeKey(i0, i1)].push_back(t);
+    adj[edgeKey(i1, i2)].push_back(t);
+    adj[edgeKey(i2, i0)].push_back(t);
+  }
+  std::vector<std::uint8_t> vis(tris, 0);
+  std::vector<std::size_t> out;
+  std::vector<std::size_t> q{seedTri};
+  vis[seedTri] = 1;
+  while (!q.empty()) {
+    const std::size_t cur = q.back();
+    q.pop_back();
+    out.push_back(cur);
+    const std::uint32_t v[3] = {m.idx[cur * 3], m.idx[cur * 3 + 1], m.idx[cur * 3 + 2]};
+    for (int k = 0; k < 3; ++k) {
+      const auto it = adj.find(edgeKey(v[k], v[(k + 1) % 3]));
+      if (it == adj.end()) continue;
+      for (std::size_t nb : it->second) {
+        if (vis[nb]) continue;
+        const tool::Vec3 nn = triNormal(nb);
+        if (n0.x * nn.x + n0.y * nn.y + n0.z * nn.z >= cosTol) {
+          vis[nb] = 1;
+          q.push_back(nb);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// Arestas de contorno da area selecionada no modo Face: arestas compartilhadas por exatamente 1 triangulo selecionado.
+inline std::vector<std::pair<std::uint32_t, std::uint32_t>> selectionBoundaryEdges(
+    const tool::Mesh& m, const std::vector<std::uint8_t>& faceMask) {
+  const std::size_t tris = std::min(m.idx.size() / 3, faceMask.size());
+  std::unordered_map<std::uint64_t, std::uint32_t> counts;
+  counts.reserve(tris * 2);
+  auto edgeKey = [](std::uint32_t a, std::uint32_t b) -> std::uint64_t {
+    if (a > b) std::swap(a, b);
+    return (static_cast<std::uint64_t>(a) << 32) | b;
+  };
+  for (std::size_t t = 0; t < tris; ++t) {
+    if (!faceMask[t]) continue;
+    const std::uint32_t i0 = m.idx[t * 3], i1 = m.idx[t * 3 + 1], i2 = m.idx[t * 3 + 2];
+    ++counts[edgeKey(i0, i1)];
+    ++counts[edgeKey(i1, i2)];
+    ++counts[edgeKey(i2, i0)];
+  }
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> out;
+  out.reserve(counts.size());
+  for (const auto& [k, c] : counts) {
+    if (c == 1u) out.emplace_back(static_cast<std::uint32_t>(k >> 32), static_cast<std::uint32_t>(k & 0xFFFFFFFFu));
+  }
+  return out;
+}
+
 } // namespace editor::mesh_edit

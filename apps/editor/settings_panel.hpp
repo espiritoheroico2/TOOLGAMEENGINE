@@ -445,8 +445,9 @@ class SettingsPanel {
     // Cabecalho de uma secao (clicavel; realca no hover).
     void drawHeader(std::size_t i, float y, float w) {
         const bool hot = headers_[i].contains(hover_.x, hover_.y);
-        canvas_.addSolid(Metrics::kPad, y, w, Metrics::kHeaderH, hot ? theme_.accent : theme_.surface, 0.2f,
-                         editor::ui_style::buttonRadius());
+        const float r = editor::ui_style::buttonRadius();
+        canvas_.addSolid(Metrics::kPad - 1.f, y - 1.f, w + 2.f, Metrics::kHeaderH + 2.f, hot ? theme_.accent : theme_.divider, 0.18f, r + 1.f);
+        canvas_.addSolid(Metrics::kPad, y, w, Metrics::kHeaderH, hot ? theme_.accent : theme_.surface, 0.2f, r);
         canvas_.addText(Metrics::kPad + 10.f, y + 7.f, std::string(T(sm::kTabNames[i])), Metrics::kFont + 1.f, theme_.text,
                         w - 56.f);
         // Botao redondo de 22 px com o sinal de recolher (-) ou expandir (+): visivel e facil de acertar.
@@ -608,8 +609,10 @@ class SettingsPanel {
         const SU::Rect box = rectOf(vx, y, vw, Metrics::kRowH);
         s.box = box;
         s.shown = shown;
-        canvas_.addSolid(box.position.x, box.position.y, box.size.x, box.size.y, focused ? theme_.surface : btnColor_, 0.2f,
-                         editor::ui_style::buttonRadius());
+        const float r = std::max(3.f, editor::ui_style::buttonRadius());
+        canvas_.addSolid(box.position.x - 1.f, box.position.y - 1.f, box.size.x + 2.f, box.size.y + 2.f,
+                         focused ? theme_.accent : theme_.divider, 0.19f, r + 1.f);
+        canvas_.addSolid(box.position.x, box.position.y, box.size.x, box.size.y, focused ? theme_.surface : btnColor_, 0.2f, r);
         if (!focused) {
             canvas_.addText(box.position.x + 6.f, y + 5.f, shown, Metrics::kFont, theme_.textDim, vw - 8.f);
             return;
@@ -1080,10 +1083,17 @@ class SettingsPanel {
                 return y + Metrics::kRowH * 0.5f;
             case RowKind::Button: {
                 s.button.states.disabled = !row.enabled;
-                s.button.cornerRadius = editor::ui_style::buttonRadius();
+                const float r = editor::ui_style::buttonRadius();
+                s.button.cornerRadius = r;
                 s.button.border = rectOf(x, y, controlW_, Metrics::kRowH);
+                const bool hot = row.enabled && contains(s.button.border, hover_);
+                canvas_.addSolid(x - 1.f, y - 1.f, controlW_ + 2.f, Metrics::kRowH + 2.f,
+                                 hot ? theme_.accent : theme_.divider, 0.18f, r + 1.f);
+                const float pad = 8.f;
+                const float maxW = std::max(10.f, controlW_ - 2.f * pad);
                 const float tw = canvas_.layout(row.label, Metrics::kFont).size.x;
-                canvas_.addText(x + (controlW_ - tw) * 0.5f, y + 6.f, row.label, Metrics::kFont, ink, controlW_);
+                const float tx = tw <= maxW ? x + (controlW_ - tw) * 0.5f : x + pad;
+                canvas_.addText(tx, y + 6.f, row.label, Metrics::kFont, ink, maxW);
                 return y + Metrics::kRowH + Metrics::kGap;
             }
             case RowKind::Text: {
@@ -1095,8 +1105,11 @@ class SettingsPanel {
                 s.known = row.text;
                 const std::string& shown = s.edit.Text();
                 canvas_.addText(Metrics::kPad, y + 6.f, row.label, Metrics::kFont, ink, labelW_ - 6.f);
+                const float r = std::max(3.f, editor::ui_style::buttonRadius());
+                canvas_.addSolid(s.box.position.x - 1.f, s.box.position.y - 1.f, s.box.size.x + 2.f, s.box.size.y + 2.f,
+                                 focused ? theme_.accent : theme_.divider, 0.19f, r + 1.f);
                 canvas_.addSolid(s.box.position.x, s.box.position.y, s.box.size.x, s.box.size.y, focused ? theme_.surface : btnColor_,
-                                 0.2f, editor::ui_style::buttonRadius());
+                                 0.2f, r);
                 canvas_.addText(s.box.position.x + 8.f, y + 6.f, shown, Metrics::kFont, ink, s.box.size.x - 16.f);
                 if (focused) {   // caret no fim do texto ate o caret (medido com a fonte do canvas)
                     const float cx = s.box.position.x + 8.f + canvas_.layout(shown.substr(0, s.edit.Caret()), Metrics::kFont).size.x;
@@ -1135,6 +1148,10 @@ class SettingsPanel {
                 s.dropdown.control.disabled = !row.enabled;
                 s.dropdown.states.disabled = !row.enabled;
                 s.dropdown.border = rectOf(x, y, controlW_, Metrics::kRowH);
+                const bool hot = row.enabled && (s.dropdown.control.open || contains(s.dropdown.border, hover_));
+                const float r = std::max(3.f, editor::ui_style::buttonRadius());
+                canvas_.addSolid(x - 1.f, y - 1.f, controlW_ + 2.f, Metrics::kRowH + 2.f,
+                                 hot ? theme_.accent : theme_.divider, 0.19f, r + 1.f);
                 canvas_.addText(Metrics::kPad, y + 6.f, row.label, Metrics::kFont, ink, labelW_ - 6.f);
                 dropdownValue(s.dropdown);
                 return y + Metrics::kRowH + Metrics::kGap;

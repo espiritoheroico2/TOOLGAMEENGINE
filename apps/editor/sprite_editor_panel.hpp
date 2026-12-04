@@ -226,10 +226,16 @@ public:
           rightScroll_ = ui_scrollbar::clampScroll(rightScroll_ - e.wheel.y * 28.f, rightContentH_, rightViewH_);
           return true;
         }
+        if (visible_ && body_.contains(mouse_.x, mouse_.y)) {
+          zoom_ = std::clamp(zoom_ * (e.wheel.y > 0.f ? 1.15f : (1.f / 1.15f)), 0.25f, 8.f);
+          return true;
+        }
         break;
       case SDL_EVENT_MOUSE_BUTTON_DOWN:
         if (e.button.button == SDL_BUTTON_LEFT) {
           if (frameDown(e.button.x, e.button.y)) return true;
+          if (zoomInBox_.contains(e.button.x, e.button.y)) { zoom_ = std::clamp(zoom_ * 1.25f, 0.25f, 8.f); return true; }
+          if (zoomOutBox_.contains(e.button.x, e.button.y)) { zoom_ = std::clamp(zoom_ / 1.25f, 0.25f, 8.f); return true; }
           if (rightScrollBar_.pointerDown(e.button.x, e.button.y, rightScroll_)) return true;
           // Clique no cabecalho do painel inferior recolhe/expande a faixa de pintura e cor.
           if (layout_.bottomHeader.contains(e.button.x, e.button.y)) {
@@ -388,7 +394,7 @@ public:
     out.paintBegin = std::exchange(strokeBeginPending_, false);
     out.paintEnd = std::exchange(strokeEndPending_, false);
     if (!strokeScreen_.empty()) {
-      const sui::Box img = imageBox(body_, v.texW, v.texH);
+      const sui::Box img = imageBox(body_, v.texW, v.texH, zoom_);
       for (const vm::Pixel& p : strokeScreen_) {
         const float u = (p.x - img.x) / std::max(1.f, img.w) * v.texW;
         const float t = (p.y - img.y) / std::max(1.f, img.h) * v.texH;
@@ -461,8 +467,8 @@ public:
     return view::drawPaintList(renderer, sdl_, extractor_, packet_, frameId_, clips, list);
   }
 
-  [[nodiscard]] static sui::Box imageBox(const sui::Box& body, float texW, float texH) {
-    const float s = std::min(body.w / std::max(1.f, texW), body.h / std::max(1.f, texH));
+  [[nodiscard]] static sui::Box imageBox(const sui::Box& body, float texW, float texH, float zoom = 1.f) {
+    const float s = std::min(body.w / std::max(1.f, texW), body.h / std::max(1.f, texH)) * std::clamp(zoom, 0.25f, 8.f);
     const float w = texW * s, h = texH * s;
     return {body.x + (body.w - w) * 0.5f, body.y + (body.h - h) * 0.5f, w, h};
   }
@@ -536,10 +542,22 @@ private:
       if (en) buttons_.push_back({b, a});
       if (b.contains(mouse_.x, mouse_.y)) hoverTooltip_ = tool_shell::formatTooltip(editor::T(spec->label), *spec);
     }
-    const std::string status = std::to_string(v.cols) + "x" + std::to_string(v.rows) + " #" + std::to_string(v.frame);
-    if (row.x() + 60.f < bar.x + bar.w) {
+    const std::string status = std::to_string(v.cols) + "x" + std::to_string(v.rows) + " #" + std::to_string(v.frame)
+                             + " " + std::to_string(static_cast<int>(std::round(zoom_ * 100.f))) + "%";
+    if (row.x() + 120.f < bar.x + bar.w) {
       out.text({row.x() + 8.f, y + (kBtnH - kFont) * 0.5f}, status, kFont, pf_.colors.textDim);
     }
+    // Botoes de zoom (- / +) no canto direito da barra superior.
+    zoomOutBox_ = {bar.x + bar.w - 56.f, y, 24.f, kBtnH};
+    zoomInBox_ = {bar.x + bar.w - 28.f, y, 24.f, kBtnH};
+    auto drawZoomBtn = [&](const sui::Box& b, const char* lbl) {
+      const bool hot = b.contains(mouse_.x, mouse_.y);
+      out.rectFilled({b.x - 1.f, b.y - 1.f}, {b.x + b.w + 1.f, b.y + b.h + 1.f}, pf_.colors.border, 5.f);
+      out.rectFilled({b.x, b.y}, {b.x + b.w, b.y + b.h}, hot ? pf_.colors.buttonOn : pf_.colors.button, 4.f);
+      out.text({b.x + b.w * 0.5f, b.y + (b.h - kFont) * 0.5f}, lbl, kFont, pf_.colors.text, true);
+    };
+    drawZoomBtn(zoomOutBox_, "-");
+    drawZoomBtn(zoomInBox_, "+");
   }
 
   // Barra lateral esquerda: apenas ferramentas de manipulacao (botoes 28x28, indicador ativo, hover e tooltip).
@@ -860,7 +878,7 @@ private:
 
   // Grade, recortes do documento, pivo em cruz (#27) e preview de colisor 2D (#38).
   void buildGridAndDoc(const Values& v, view::ShapeList& out) const {
-    const sui::Box img = imageBox(body_, v.texW, v.texH);
+    const sui::Box img = imageBox(body_, v.texW, v.texH, zoom_);
     const float cw = img.w / static_cast<float>(std::max(1, v.cols));
     const float ch = img.h / static_cast<float>(std::max(1, v.rows));
     for (int c = 0; c <= v.cols; ++c) out.line({img.x + cw * c, img.y}, {img.x + cw * c, img.y + img.h}, 1.f, kGrid);
@@ -911,7 +929,7 @@ private:
   }
 
   void buildRegions(const Values& v, view::ShapeList& out) const {
-    const sui::Box img = imageBox(body_, v.texW, v.texH);
+    const sui::Box img = imageBox(body_, v.texW, v.texH, zoom_);
     const float sx = img.w / std::max(1.f, v.texW), sy = img.h / std::max(1.f, v.texH);
     for (std::size_t i = 0; i < v.regions->size(); ++i) {
       const sprite_slicing::Rect& r = (*v.regions)[i];
@@ -942,7 +960,7 @@ private:
 
   void resolveClick(const Values& v, Requests& out) {
     if (!v.hasSprite) return;
-    const sui::Box img = imageBox(body_, v.texW, v.texH);
+    const sui::Box img = imageBox(body_, v.texW, v.texH, zoom_);
     const float x = clickAt_.x, y = clickAt_.y;
     if (x < img.x || x > img.x + img.w || y < img.y || y > img.y + img.h) return;
     if (v.alphaMode && v.regions) { resolveRegionClick(v, img, out); return; }
@@ -1054,6 +1072,8 @@ private:
   std::vector<LayerButton> layerButtons_;
   std::vector<SliceRowButton> sliceRowButtons_;
   std::vector<SwatchButton> swatches_;
+  sui::Box zoomOutBox_{}, zoomInBox_{};
+  float zoom_ = 1.f;
 
   view::ShapePainter painter_;
   sui::SpriteUiSdlRenderer& sdl_;

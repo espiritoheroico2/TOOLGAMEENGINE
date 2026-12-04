@@ -20,6 +20,9 @@ cbuffer FrameBuffer : register(b4) {
   float4   aerialParams; // x = distancia inicial (m), y = altitude base (m), z = queda por altitude (1/m), w = opacidade max
   float4   probeCenter;  // sonda ativa: xyz = centro (mundo); w = 1 quando a projecao em caixa (parallax) esta ligada
   float4   probeHalf;    // sonda ativa: xyz = meia-medida da sala (mundo)
+  float4   sssShadow;    // SSS Prismatic: rgb = sombra, w = wrap (0..1)
+  float4   sssNeutral;   // SSS Prismatic: rgb = neutro, w = strength (0..1)
+  float4   sssHighlight; // SSS Prismatic: rgb = highlight, w = enabled (0/1)
 };
 #ifdef PBR_LEGACY_OBJECT
 cbuffer ObjectBuffer : register(b6) {
@@ -114,6 +117,9 @@ struct VSOut {
   nointerpolation float4 aerialParams : TEXCOORD14;
   nointerpolation float4 probeC : TEXCOORD15;   // sonda ativa: xyz = centro, w = parallax ligado (do FrameBuffer no VS)
   nointerpolation float4 probeH : TEXCOORD16;   // sonda ativa: xyz = meia-medida da sala
+  nointerpolation float4 sssS   : TEXCOORD17;   // SSS Prismatic: rgb = sombra, w = wrap
+  nointerpolation float4 sssN   : TEXCOORD18;   // SSS Prismatic: rgb = neutro, w = strength
+  nointerpolation float4 sssH   : TEXCOORD19;   // SSS Prismatic: rgb = highlight, w = enabled
 };
 
 // Decodifica forca do normal map (0..2) e alpha cutoff (0..1) empacotados em UM float (sobra de fogParams.w):
@@ -178,6 +184,7 @@ VSOut VSMain(VSIn i) {
   o.aerialColor = aerialColor;
   o.aerialParams = aerialParams;
   o.probeC = probeCenter; o.probeH = probeHalf;
+  o.sssS = sssShadow; o.sssN = sssNeutral; o.sssH = sssHighlight;
   return o;
 }
 
@@ -208,6 +215,7 @@ VSOut VSMainEm(VSIn i) {
   o.aerialColor = aerialColor;
   o.aerialParams = aerialParams;
   o.probeC = probeCenter; o.probeH = probeHalf;
+  o.sssS = sssShadow; o.sssN = sssNeutral; o.sssH = sssHighlight;
   return o;
 }
 #endif
@@ -245,6 +253,7 @@ float4 PSMain(VSOut i) : SV_Target {
   int shaderMode = int((packedInfo >> 1u) & 15u);
   float clearcoat = float((packedInfo >> 5u) & 127u) / 127.0f;
   float transmission = float((packedInfo >> 12u) & 127u) / 127.0f;
+  bool objSsp = (packedInfo & (1u << 21u)) != 0u;
   if (hasTex) {
     int2 tp = int2(clamp(int(frac(uv.x) * i.texInfo.x), 0, int(i.texInfo.x) - 1), clamp(int(frac(uv.y) * i.texInfo.y), 0, int(i.texInfo.y) - 1));
     float4 tex = AlbedoMap.Load(int3(tp, 0));
@@ -296,6 +305,20 @@ float4 PSMain(VSOut i) : SV_Target {
   float3 color = ambient * ao;
   // Luzes do sol, pontuais e spot: pelos clusters (e pelas cascatas do sol).
   color += EvaluateClusteredLights(s, i.worldPos, i.clip.xy, i.viewDepth, receive);
+  // Subsurface Prismatic (ajuste fino de cor por curva de 3 tons preservando sombras, luzes e especular).
+  if ((i.sssH.w > 0.5f || objSsp) && shaderMode == 0 && i.sssN.w > 0.001f) {
+    float3 sunL = Globals.hasSun != 0u ? -SunLight.direction : normalize(float3(0.4, 0.8, 0.3));
+    float3 sunC = Globals.hasSun != 0u ? SunLight.color * SunLight.intensity : float3(1.0, 1.0, 1.0);
+    float lum = dot(color, float3(0.2126f, 0.7152f, 0.0722f));
+    float litRef = max(dot(albedo * sunC, float3(0.2126f, 0.7152f, 0.0722f)), 0.05f);
+    float wrap = saturate(i.sssS.w);
+    float ndotlWrap = saturate((dot(N, sunL) + wrap) / (1.0f + wrap));
+    float t = saturate(min(ndotlWrap, saturate(lum / litRef) + wrap * 0.15f));
+    float3 tone = t < 0.5f ? lerp(i.sssS.rgb, i.sssN.rgb, t * 2.0f) : lerp(i.sssN.rgb, i.sssH.rgb, (t - 0.5f) * 2.0f);
+    float toneLum = max(dot(tone, float3(0.2126f, 0.7152f, 0.0722f)), 0.15f);
+    float3 graded = color * (tone / toneLum);
+    color = lerp(color, graded, saturate(i.sssN.w) * (1.0f - metal));
+  }
   color += i.emissive;   // emissao do proprio objeto: nao recebe AO nem sombra; o bloom usa o brilho depois do tone mapping
   // Biblioteca de shaders basicos (surface_common.hlsl): 0=pbr, 1=unlit, 2=glossy, 3=reflective, 4=hologram, 5=toon, 6=emissive
   if (shaderMode == 1) {

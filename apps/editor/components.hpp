@@ -23,6 +23,7 @@
 #include "tool/canvas/canvas_layout.hpp"
 #include "tool/core/json.hpp"
 #include "shader_graph.hpp"   // grafo de nos: shader por particula e material
+#include "sss_prismatic.hpp"
 #include "tool/core/parallel.hpp"
 #include "tool/math/math.hpp"
 #include "tool/render/planar_mirror.hpp"
@@ -94,6 +95,8 @@ struct MeshRenderer {
   bool emissionOn = false;
   bool fogOn = false;
   bool doubleSided = false;             // desenha as duas faces
+  bool sspEnabled = false;              // ativa Subsurface Prismatic (curva de 3 tons) neste objeto
+  bool rciEnabled = false;              // ativa Receive Color Influence (tint local leve de objetos iluminados proximos)
   std::uint8_t shaderMode = 0;          // 0=PBR, 1=Unlit, 2=Glossy, 3=Reflective, 4=Hologram, 5=Toon, 6=Emissive
   std::uint8_t blendMode = 0;           // 0=Opaque, 1=Alpha Clip, 2=Transparent, 3=Additive
   int node = -1;
@@ -109,6 +112,9 @@ struct MeshRenderer {
   float alphaCutoff = 0.f;              // 0..1; > 0 descarta pixels transparentes (objeto com opacidade < 1)
   float clearcoat = 0.f;                // 0..1: verniz especular misturavel (estilo Blender Principled BSDF)
   float transmission = 0.f;             // 0..1: vidro/transmissao misturavel (estilo Blender Principled BSDF)
+  float rciDistance = 4.5f;             // raio (m) para receber influencia de cor local (RCI)
+  float rciIntensity = 1.f;             // intensidade da influencia de cor local (0..2)
+  std::uint64_t rciLayerMask = ~0ull;   // mascara de RenderLayers dos objetos que influenciam a cor (RCI)
 
   const char* modelPath() const { return MeshStringPool::instance().c_str(modelId); }
   const char* texturePath() const { return MeshStringPool::instance().c_str(textureId); }
@@ -119,9 +125,9 @@ struct MeshRenderer {
   void setMaterialName(std::string_view s) { materialId = MeshStringPool::instance().intern(s.substr(0, 63)); }
   void setNormalMapPath(std::string_view s) { normalMapId = MeshStringPool::instance().intern(s); }
 };
-// Limite subiu de 128 para 136 B: emissao e neblina passaram a RGBA (+8 B). Ainda compacto; as flags (bool) ficam
+// Limite subiu para 152 B: rciDistance + rciLayerMask (+12 B). Ainda compacto; as flags (bool) ficam
 // separadas porque agrupa-las em bits mudaria todo o codigo que le essas flags.
-static_assert(sizeof(MeshRenderer) <= 136, "MeshRenderer deve permanecer compacto (<= 136 B)");
+static_assert(sizeof(MeshRenderer) <= 160, "MeshRenderer deve permanecer compacto (<= 160 B)");
 
 // Material trocado so em uma parte (indice) de um modelo importado.
 struct PartOverride {
@@ -237,6 +243,11 @@ struct CameraComp {
 // Camada de renderizacao do objeto (id em ProjectSettings::renderLayers; 0 = Default).
 struct RenderLayerComp {
   std::uint32_t layerId = 0;
+};
+
+// Curva SSP local de um objeto (anexada quando o usuario edita a curva SSP do objeto no MeshRenderer).
+struct SssLocalComp {
+  sss::Curve curve;
 };
 
 // Script (.js) anexado ao objeto.
@@ -852,6 +863,11 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
     if (mr->blendMode != 0) o.set("blendMode", static_cast<int>(mr->blendMode));
     if (mr->clearcoat > 0.f) o.set("clearcoat", static_cast<double>(mr->clearcoat));
     if (mr->transmission > 0.f) o.set("transmission", static_cast<double>(mr->transmission));
+    if (mr->sspEnabled) o.set("sspEnabled", true);
+    if (mr->rciEnabled) o.set("rciEnabled", true);
+    if (std::abs(mr->rciDistance - 4.5f) > 1e-4f) o.set("rciDistance", static_cast<double>(mr->rciDistance));
+    if (std::abs(mr->rciIntensity - 1.f) > 1e-4f) o.set("rciIntensity", static_cast<double>(mr->rciIntensity));
+    if (mr->rciLayerMask != ~0ull) o.set("rciLayerMask", std::to_string(mr->rciLayerMask));
     j.set("mesh", o);
   }
   if (auto* sp = w.get<SpriteRenderer>(e)) {
@@ -905,6 +921,17 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
     o.set("post", ser::postFx(c->post)); j.set("camera", o);
   }
   if (auto* rl = w.get<RenderLayerComp>(e); rl && rl->layerId != 0) j.set("renderLayer", static_cast<double>(rl->layerId));
+  if (auto* sl = w.get<SssLocalComp>(e)) {
+    Json o = Json::object();
+    auto v3 = [&](const sss::V3& v) { float a[3] = {v.x, v.y, v.z}; return ser::vec(a, 3); };
+    o.set("enabled", sl->curve.enabled);
+    o.set("shadow", v3(sl->curve.shadow));
+    o.set("neutral", v3(sl->curve.neutral));
+    o.set("highlight", v3(sl->curve.highlight));
+    o.set("wrap", static_cast<double>(sl->curve.wrap));
+    o.set("strength", static_cast<double>(sl->curve.strength));
+    j.set("sssLocal", o);
+  }
   if (auto* p = w.get<PhysicsComp>(e)) {
     Json o = Json::object(); o.set("body", p->body); o.set("collider", p->collider); o.set("mass", static_cast<double>(p->mass)); o.set("friction", static_cast<double>(p->friction));
     o.set("bounciness", static_cast<double>(p->bounciness)); o.set("linearDamping", static_cast<double>(p->linearDamping)); o.set("angularDamping", static_cast<double>(p->angularDamping));
@@ -1046,6 +1073,17 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
     m.blendMode = static_cast<std::uint8_t>(std::clamp(static_cast<int>(ser::num(o, "blendMode", 0.f)), 0, 3));
     m.clearcoat = ser::clampNum(o, "clearcoat", 0.f, 0.f, 1.f);
     m.transmission = ser::clampNum(o, "transmission", 0.f, 0.f, 1.f);
+    m.sspEnabled = ser::flag(o, "sspEnabled", false);
+    m.rciEnabled = ser::flag(o, "rciEnabled", false);
+    m.rciDistance = ser::clampNum(o, "rciDistance", 4.5f, 0.1f, 50.f);
+    m.rciIntensity = ser::clampNum(o, "rciIntensity", 1.f, 0.f, 2.f);
+    if (o.has("rciLayerMask")) {
+      if (o["rciLayerMask"].isString()) {
+        m.rciLayerMask = std::strtoull(o["rciLayerMask"].asString().c_str(), nullptr, 10);
+      } else if (o["rciLayerMask"].isNumber()) {
+        m.rciLayerMask = static_cast<std::uint64_t>(o["rciLayerMask"].asNumber(0.0));
+      }
+    }
     if (m.shape < 0 || m.shape > 9) m.shape = 0;
     w.add<MeshRenderer>(e, m);
   }
@@ -1131,6 +1169,22 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
   if (j.has("renderLayer") && j["renderLayer"].isNumber()) {
     const int lid = std::clamp(static_cast<int>(j["renderLayer"].asNumber(0)), 0, 63);
     w.add<RenderLayerComp>(e, RenderLayerComp{static_cast<std::uint32_t>(lid)});
+  }
+  if (j.has("sssLocal") && j["sssLocal"].isObject()) {
+    SssLocalComp sl;
+    const auto& o = j["sssLocal"];
+    sl.curve.enabled = ser::flag(o, "enabled", true);
+    auto readV3 = [&](const char* k, sss::V3& dst) {
+      float a[3] = {dst.x, dst.y, dst.z};
+      ser::readVec(o[k], a, 3);
+      dst = {std::clamp(a[0], 0.f, 1.f), std::clamp(a[1], 0.f, 1.f), std::clamp(a[2], 0.f, 1.f)};
+    };
+    readV3("shadow", sl.curve.shadow);
+    readV3("neutral", sl.curve.neutral);
+    readV3("highlight", sl.curve.highlight);
+    sl.curve.wrap = ser::clampNum(o, "wrap", 0.3f, 0.f, 1.f);
+    sl.curve.strength = ser::clampNum(o, "strength", 1.f, 0.f, 1.f);
+    w.add<SssLocalComp>(e, sl);
   }
   if (j.has("physics")) {
     PhysicsComp p; const auto& o = j["physics"];

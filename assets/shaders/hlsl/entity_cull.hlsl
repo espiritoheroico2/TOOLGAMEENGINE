@@ -126,18 +126,23 @@ void EmCullCS(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
         if (ws.w >= 0.0) {
           float3 c = ws.xyz;
           float r = ws.w;
+          float camDist = max(length(c - CamPos.xyz), 1e-3);
+          bool keepNearSsr = (!shadowMode && CamPos.w > 0.0 && camDist <= CamPos.w);
           // Frustum: 6 planos na camera; 4 planos laterais na sombra (igual sphereInFrustumSides: caster atras do near ainda projeta).
-          int nPlanes = shadowMode ? 4 : 6;
-          for (int p = 0; p < nPlanes; ++p) {
-            float dist = dot(Planes[p].xyz, c) + Planes[p].w;
-            if (dist < -r - max(1e-5, r * 1e-5)) { visible = false; break; }
+          if (!keepNearSsr) {
+            int nPlanes = shadowMode ? 4 : 6;
+            for (int p = 0; p < nPlanes; ++p) {
+              float dist = dot(Planes[p].xyz, c) + Planes[p].w;
+              if (dist < -r - max(1e-5, r * 1e-5)) { visible = false; break; }
+            }
           }
           if (visible) {
-            float camDist = max(length(c - CamPos.xyz), 1e-3);
             // Raio projetado em pixels (perspectiva: r * 0,5H*P11 / distancia; ortografica: r * H / alturaOrtografica).
             float px = Counts.y != 0u ? r * Params.x : r * Params.x / camDist;
-            if (!shadowMode && px < Params.y) visible = false;
-            else if (shadowMode && px < max(Params.y, 1.5)) visible = false;
+            if (!keepNearSsr) {
+              if (!shadowMode && px < Params.y) visible = false;
+              else if (shadowMode && px < max(Params.y, 1.5)) visible = false;
+            }
             if (visible) {
               // Selecao de LOD estilo Nanite por raio projetado em pixels (densidade constante na tela).
               if (px < Params.w * 0.45 && g.info.z > 3u) lod = 3u;

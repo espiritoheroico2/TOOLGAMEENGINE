@@ -209,6 +209,7 @@ struct Material { Vec3 albedo{0.8f, 0.8f, 0.8f}; f32 roughness = 0.5f; f32 metal
   u8 shaderMode = 0;                       // 0=pbr, 1=unlit, 2=glossy, 3=reflective, 4=hologram, 5=toon, 6=emissive
   f32 clearcoat = 0.f;                     // 0..1: verniz especular dieletrico estilo Blender Principled BSDF
   f32 transmission = 0.f;                  // 0..1: transmissao/vidro com reflexo Fresnel estilo Blender Principled BSDF
+  bool sspEnabled = false;                 // true: aplica Subsurface Prismatic (curva de 3 tons) neste objeto
 };
 
 // Camera: posicao, alvo, FOV vertical em radianos e planos de corte. Ortografica usa orthoHeight.
@@ -707,6 +708,25 @@ private:
       }
       col = col + R::EvaluateDirectionalLight(lf_.sun, s) * vis;
     }
+    // Subsurface Prismatic (ajuste fino de cor por curva de 3 tons preservando sombras e luzes).
+    if ((sssOn_ || m.sspEnabled) && m.shaderMode == 0 && sssStrength_ > 0.001f) {
+      const LightPrism::Vec3 sunL = lf_.hasSun ? LightPrism::Vec3{-lf_.sun.direction.x, -lf_.sun.direction.y, -lf_.sun.direction.z}
+                                               : LightPrism::Vec3{0.424264f, 0.848528f, 0.318198f};
+      const LightPrism::Vec3 sunC = lf_.hasSun ? LightPrism::Vec3{lf_.sun.color.x * lf_.sun.intensity, lf_.sun.color.y * lf_.sun.intensity, lf_.sun.color.z * lf_.sun.intensity}
+                                               : LightPrism::Vec3{1.f, 1.f, 1.f};
+      const f32 lum = 0.2126f * col.x + 0.7152f * col.y + 0.0722f * col.z;
+      const f32 litRef = std::max(0.2126f * alb.x * sunC.x + 0.7152f * alb.y * sunC.y + 0.0722f * alb.z * sunC.z, 0.05f);
+      const f32 ndotl = s.N.x * sunL.x + s.N.y * sunL.y + s.N.z * sunL.z;
+      const f32 w = std::clamp(sssWrap_, 0.f, 1.f);
+      const f32 ndotlWrap = std::clamp((ndotl + w) / (1.f + w), 0.f, 1.f);
+      const f32 t = std::clamp(std::min(ndotlWrap, std::clamp(lum / litRef, 0.f, 1.f) + w * 0.15f), 0.f, 1.f);
+      auto mix3 = [](const Vec3& a, const Vec3& b, f32 u) { return Vec3{a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u, a.z + (b.z - a.z) * u}; };
+      const Vec3 tone = t < 0.5f ? mix3(sssShadow_, sssNeutral_, t * 2.f) : mix3(sssNeutral_, sssHighlight_, (t - 0.5f) * 2.f);
+      const f32 toneLum = std::max(0.2126f * tone.x + 0.7152f * tone.y + 0.0722f * tone.z, 0.15f);
+      const f32 k = std::clamp(sssStrength_, 0.f, 1.f) * (1.f - m.metallic);
+      const LightPrism::Vec3 graded{col.x * (tone.x / toneLum), col.y * (tone.y / toneLum), col.z * (tone.z / toneLum)};
+      col = col * (1.f - k) + graded * k;
+    }
     col = col + LightPrism::Vec3{m.emissive.x, m.emissive.y, m.emissive.z};   // emissao do proprio objeto (sem sombra nem AO)
     if (m.fogAmount > 0.f) { // neblina: (1-f)*(direta + ambiente*AO) + f*cor; a parte do ambiente e escalada aqui (o AO vem depois)
       const f32 d = length(p - cam_.eye);
@@ -826,6 +846,16 @@ private:
   mutable std::vector<f32> faceMap_[kMaxPointShadowLights * kMaxPointShadowFaces];
   // Triangulos de face pendentes de rasterizacao, por slot.
   mutable std::vector<FaceTri> faceTris_[kMaxPointShadowLights * kMaxPointShadowFaces];
+  // Subsurface Prismatic (paridade CPU com GPU).
+  bool sssOn_ = false;
+  Vec3 sssShadow_{0.25f, 0.18f, 0.35f}, sssNeutral_{0.7f, 0.6f, 0.55f}, sssHighlight_{1.f, 0.95f, 0.8f};
+  f32 sssWrap_ = 0.3f, sssStrength_ = 1.f;
+ public:
+  void setSssPrismatic(bool on, Vec3 shadow, Vec3 neutral, Vec3 highlight, f32 wrap, f32 strength) {
+    sssOn_ = on; sssShadow_ = shadow; sssNeutral_ = neutral; sssHighlight_ = highlight;
+    sssWrap_ = std::clamp(wrap, 0.f, 1.f); sssStrength_ = std::clamp(strength, 0.f, 1.f);
+  }
+ private:
 };
 
 } // namespace tool

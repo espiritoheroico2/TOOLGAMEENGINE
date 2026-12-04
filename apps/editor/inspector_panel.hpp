@@ -31,6 +31,7 @@
 #include "drag_number.hpp"
 
 #include "components.hpp"
+#include "material_asset.hpp"
 #include "render_layers.hpp"
 #include "canvas_elems_model.hpp"
 #include "framed_window.hpp"
@@ -133,6 +134,8 @@ struct Context {
     ScriptComp* script = nullptr;        // script do objeto (nullptr: nao tem)
     std::string scriptPath;              // caminho relativo do script ("" se nao tem arquivo)
     bool playing = false;                // Play ligado: mostra o status do script
+    material_asset::MaterialAsset* materialAsset = nullptr;   // material selecionado no Assets
+    std::string materialAssetPath;
     std::string scriptStatus;            // status vindo do ScriptHost (so com Play)
     bool scriptRuntime = true;           // a build tem o runtime de script (QuickJS)
     PhysicsComp* physics = nullptr;      // fisica do objeto (nullptr: nao tem)
@@ -181,6 +184,7 @@ struct Hooks {
     std::function<void()> bakeProbe;                               // refaz a captura da sonda de reflexo do objeto selecionado
     std::function<void(bool)> setPlanarMirror;                     // liga/desliga o espelho planar do objeto selecionado
     std::function<void(bool)> setImportFix;                        // liga/desliga o ajuste de pivo e eixos do objeto selecionado
+    std::function<void()> editLocalSss;                            // abre a janela SSP para editar a curva local do objeto
     std::function<void()> addMeshSlot;                             // cria o multimaterial (2 slots) ou adiciona um slot
     std::function<void()> removeMeshSlot;                          // remove o ultimo slot extra (faces dele voltam ao slot 0)
     std::function<void()> syncMeshSlots;                           // um slot mudou de material: manda o Mesh Editor recarregar
@@ -210,6 +214,7 @@ struct Hooks {
     std::function<void()> deleteNormalMap;                      // "Create from object": salva os campos do MeshRenderer como material e o atribui
     std::function<void(std::uint32_t)> setRenderLayer;             // define a RenderLayer do objeto e propaga para filhos
     std::function<void()> saveRenderLayers;                        // grava project.json e limpa camadas removidas nos objetos
+    std::function<void()> saveMaterialAsset;                       // grava o material editado no Inspector
 };
 
 // Metricas do painel, em pixels logicos.
@@ -278,6 +283,12 @@ class InspectorPanel {
         disabled_ = ctx.locked;
         y_ = Metrics::kPad - scrollY_;   // a rolagem sobe o conteudo; o recorte do corpo esconde o que sai
         if (!ctx.hasObject) {
+            if (ctx.materialAsset) {
+                materialAssetSection();
+                contentH_ = y_ + scrollY_ + Metrics::kPad;
+                addScrollbar();
+                return y_ + Metrics::kPad;
+            }
             closePopups();
             // Estado vazio com orientacao (antes: "no object selected", sem dizer como selecionar).
             y_ += canvas_.addParagraph(Metrics::kPad, y_, T(editor::usability::InspectorEmptyText()), Metrics::kFont, theme_.textDim,
@@ -627,6 +638,14 @@ class InspectorPanel {
         y_ += Metrics::kGap * 2.f;
     }
 
+    // Caixa padronizada de campo de texto/numero (borda sutil + cantos arredondados + realce no hover).
+    void drawFieldBox(float x, float y, float w, float h, bool disabled, bool hot = false) {
+        const float r = std::max(3.f, editor::ui_style::buttonRadius());
+        const SU::Vec4 rim = (!disabled && hot) ? theme_.accent : theme_.divider;
+        canvas_.addSolid(x - 1.f, y - 1.f, w + 2.f, h + 2.f, rim, Metrics::kZField - 0.01f, r + 1.f);
+        canvas_.addSolid(x, y, w, h, disabled ? fieldDisabled_ : fieldColor_, Metrics::kZField, r);
+    }
+
     void nextRow() { y_ += Metrics::kRowH + Metrics::kGap; }
 
     // Deslizante: limites do modelo; o valor vem do objeto. Arrastar grava na hora; o campo ao lado aceita um numero
@@ -653,8 +672,9 @@ class InspectorPanel {
         v.text = im::FormatNumber(*target, 2);
         v.setF = [target](float x) { *target = x; };
         if (!editing(v.key)) {
-            canvas_.addSolid(vx, y_, vw, Metrics::kRowH, v.disabled ? fieldDisabled_ : fieldColor_, Metrics::kZField);
-            canvas_.addText(vx + 4.f, y_ + 5.f, v.text, Metrics::kFont, v.disabled ? theme_.textDim : theme_.text, vw - 8.f);
+            const bool hot = !v.disabled && hoverLocal_.x >= vx && hoverLocal_.x < vx + vw && hoverLocal_.y >= y_ && hoverLocal_.y < y_ + Metrics::kRowH;
+            drawFieldBox(vx, y_, vw, Metrics::kRowH, v.disabled, hot);
+            canvas_.addText(vx + 5.f, y_ + 5.f, v.text, Metrics::kFont, v.disabled ? theme_.textDim : theme_.text, vw - 10.f);
             dragOutline(v.key, vx, y_, vw, Metrics::kRowH);
         }
         nextRow();
@@ -678,8 +698,12 @@ class InspectorPanel {
             *target = v;
             if (changed) changed();   // quem depende do valor (ex.: tamanho do bloco) reage aqui
         };
-        if (!editing(c.key)) canvas_.addSolid(bx, y_, w - (bx - x), Metrics::kRowH, c.disabled ? fieldDisabled_ : fieldColor_, Metrics::kZField);
-        if (!editing(c.key)) canvas_.addText(bx + 6.f, y_ + 5.f, c.text, Metrics::kFont, c.disabled ? theme_.textDim : theme_.text, w - (bx - x) - 10.f);
+        if (!editing(c.key)) {
+            const float cw = w - (bx - x);
+            const bool hot = !c.disabled && hoverLocal_.x >= bx && hoverLocal_.x < bx + cw && hoverLocal_.y >= y_ && hoverLocal_.y < y_ + Metrics::kRowH;
+            drawFieldBox(bx, y_, cw, Metrics::kRowH, c.disabled, hot);
+            canvas_.addText(bx + 6.f, y_ + 5.f, c.text, Metrics::kFont, c.disabled ? theme_.textDim : theme_.text, cw - 10.f);
+        }
         dragOutline(c.key, bx, y_, w - (bx - x), Metrics::kRowH);
     }
 
@@ -708,7 +732,8 @@ class InspectorPanel {
             if (im::ParseTime(s, maxHours, out)) *hours = out;
         };
         if (!editing(c.key)) {
-            canvas_.addSolid(ctrlX_, y_, ctrlW_, Metrics::kRowH, fieldColor_, Metrics::kZField);
+            const bool hot = hoverLocal_.x >= ctrlX_ && hoverLocal_.x < ctrlX_ + ctrlW_ && hoverLocal_.y >= y_ && hoverLocal_.y < y_ + Metrics::kRowH;
+            drawFieldBox(ctrlX_, y_, ctrlW_, Metrics::kRowH, false, hot);
             canvas_.addText(ctrlX_ + 6.f, y_ + 5.f, c.text, Metrics::kFont, theme_.text, ctrlW_ - 10.f);
         }
         nextRow();
@@ -980,60 +1005,142 @@ class InspectorPanel {
         disabled_ = prevDisabled;
     }
 
-    // Secao Mesh Renderer: forma/modelo, material, textura, emissao, neblina, sombras e materiais por parte.
+    // Editor de Material selecionado no painel Assets (todas as propriedades editaveis ao vivo).
+    void materialAssetSection() {
+        material_asset::MaterialAsset& ma = *ctx_.materialAsset;
+        if (!beginSection(im::Section::MaterialAsset, T("Material Asset"))) return;
+        canvas_.addText(innerX_, y_ + 2.f, ctx_.materialAssetPath, Metrics::kSmallFont, theme_.textDim, width_ - innerX_ - Metrics::kPad);
+        nextRow();
+        auto saveNow = [this] { if (hooks_.saveMaterialAsset) hooks_.saveMaterialAsset(); };
+        swatch(T("Color"), ma.albedo, true, &ma.albedo[3]);
+        static const char* const kShaders[] = {"pbr", "unlit", "glossy", "reflective", "hologram", "toon", "emissive"};
+        std::size_t shIdx = 0;
+        for (std::size_t i = 0; i < 7; ++i) if (ma.shader == kShaders[i]) shIdx = i;
+        drop(T("Shader"), tr({"PBR (Principled)", "Unlit", "Glossy", "Reflective", "Hologram", "Toon", "Emissive"}), shIdx,
+             [&ma, saveNow](std::size_t i) { ma.shader = kShaders[std::min<std::size_t>(i, 6)]; saveNow(); });
+        drop(T("Blend mode"), tr({"Opaque", "Alpha", "Additive"}), static_cast<std::size_t>(ma.blend),
+             [&ma, saveNow](std::size_t i) { ma.blend = static_cast<material_asset::Blend>(std::min<std::size_t>(i, 2)); saveNow(); });
+        slider(T("Roughness"), &ma.roughness, {0.05f, 1.f});
+        slider(T("Metallic"), &ma.metallic, {0.f, 1.f});
+        assetRowStr(T("Texture"), editor::AssetKind::Image, ma.texture.c_str(), [&ma, saveNow](const std::string& s) { ma.texture = s; saveNow(); });
+        assetRowStr(T("Normal map"), editor::AssetKind::Image, ma.normalMap.c_str(), [&ma, saveNow](const std::string& s) { ma.normalMap = s; saveNow(); });
+        slider(T("Normal strength"), &ma.normalStrength, {0.f, 2.f}, !ma.normalMap.empty());
+        const float cell = (ctrlW_ - Metrics::kGap) / 2.f;
+        label(y_, T("UV tiling"));
+        tipRow(T("UV tiling"));
+        numberCell(ctrlX_, cell, 'U', &ma.uvTiling[0], 2, {0.01f, 1000.f}, saveNow);
+        numberCell(ctrlX_ + cell + Metrics::kGap, cell, 'V', &ma.uvTiling[1], 2, {0.01f, 1000.f}, saveNow);
+        nextRow();
+        label(y_, T("UV offset"));
+        tipRow(T("UV offset"));
+        numberCell(ctrlX_, cell, 'U', &ma.uvOffset[0], 2, {-1000.f, 1000.f}, saveNow);
+        numberCell(ctrlX_ + cell + Metrics::kGap, cell, 'V', &ma.uvOffset[1], 2, {-1000.f, 1000.f}, saveNow);
+        nextRow();
+        slider(T("Alpha cutoff"), &ma.alphaCutoff, {0.f, 1.f});
+        check(T("Double sided"), ma.doubleSided, [&ma, saveNow](bool on) { ma.doubleSided = on; saveNow(); });
+        swatch(T("Emission color"), ma.emissive, true, &ma.emissive[3]);
+        slider(T("Emission intensity"), &ma.emissiveStrength, {0.f, 50.f});
+        endSection();
+    }
+
+    // Secao Mesh Renderer organizada em 4 subgrupos recolhiveis (Malha/Material, Superficie, Iluminacao/Efeitos, Pivo/Eixos).
     void mesh() {
         MeshRenderer& m = *ctx_.mesh;
         if (!beginSection(im::Section::MeshRenderer, T("Mesh Renderer"))) return;
-        drop(T("Shape"), tr({"Cube", "Sphere", "Plane", "Model", "Cylinder", "Cone", "Capsule", "Wheel", "Triangle prism", "Hexagon prism"}),
-             static_cast<std::size_t>(std::clamp(m.shape, 0, 9)), [&m](std::size_t i) { m.shape = static_cast<int>(i); });
-        if (m.shape == 3) {
-            assetRowStr(T("Model file"), editor::AssetKind::Model, m.modelPath(), [&m](const std::string& s) { m.setModelPath(s); });
-            if (m.modelId == 0) {
-                canvas_.addText(ctrlX_, y_ + 2.f, T("Import a .glb/.gltf/.fbx in Assets and pick it here."), Metrics::kSmallFont, theme_.textDim, ctrlW_);
+        const bool hasMat = m.materialId != 0;   // com material, cor/rugosidade/metalico/opacidade vem dele
+        float top = 0.f;
+        if (sub(im::Section::MeshSubMat, T("Mesh & Material"), top)) {
+            drop(T("Shape"), tr({"Cube", "Sphere", "Plane", "Model", "Cylinder", "Cone", "Capsule", "Wheel", "Triangle prism", "Hexagon prism"}),
+                 static_cast<std::size_t>(std::clamp(m.shape, 0, 9)), [&m](std::size_t i) { m.shape = static_cast<int>(i); });
+            if (m.shape == 3) {
+                assetRowStr(T("Model file"), editor::AssetKind::Model, m.modelPath(), [&m](const std::string& s) { m.setModelPath(s); });
+                if (m.modelId == 0) {
+                    canvas_.addText(ctrlX_, y_ + 2.f, T("Import a .glb/.gltf/.fbx in Assets and pick it here."), Metrics::kSmallFont, theme_.textDim, ctrlW_);
+                    nextRow();
+                }
+            }
+            assetRowStr(T("Texture"), editor::AssetKind::Image, m.texturePath(), [&m](const std::string& s) { m.setTexturePath(s); });
+            materialRows(m);
+            if (m.shape == 3 && m.node >= 0) {
+                canvas_.addText(innerX_, y_, T("Imported node. Each part keeps its file material unless you override it below."), Metrics::kSmallFont,
+                                theme_.textDim, width_ - innerX_ - Metrics::kPad);
+                nextRow();
+                partsRows();
+            }
+            meshSlotRows();
+        }
+        endSub(top);
+
+        if (sub(im::Section::MeshSubSurface, T("Surface & Shader"), top)) {
+            if (!(m.shape == 3 && m.node >= 0)) {
+                swatch(T("Color"), m.color, !hasMat, &m.opacity);
+                drop(T("Shader"), tr({"PBR (Principled)", "Unlit", "Glossy", "Reflective", "Hologram", "Toon", "Emissive"}),
+                     static_cast<std::size_t>(std::clamp<int>(m.shaderMode, 0, 6)),
+                     [&m](std::size_t i) { m.shaderMode = static_cast<std::uint8_t>(i); });
+                drop(T("Blend mode"), tr({"Opaque", "Alpha Clip (Cutout)", "Transparent", "Additive"}),
+                     static_cast<std::size_t>(std::clamp<int>(m.blendMode, 0, 3)),
+                     [&m](std::size_t i) {
+                         m.blendMode = static_cast<std::uint8_t>(i);
+                         if (i == 0) { m.opacity = 1.f; m.alphaCutoff = 0.f; }
+                         else if (i == 1) { m.opacity = 1.f; if (m.alphaCutoff <= 0.f) m.alphaCutoff = 0.5f; }
+                         else if (i == 2) { if (m.opacity >= 0.99f) m.opacity = 0.5f; }
+                     });
+                slider(T("Roughness"), &m.roughness, {0.05f, 1.f}, !hasMat);
+                slider(T("Metallic"), &m.metallic, {0.f, 1.f}, !hasMat);
+                slider(T("Clearcoat"), &m.clearcoat, {0.f, 1.f}, !hasMat);
+                slider(T("Transmission (Glass)"), &m.transmission, {0.f, 1.f}, !hasMat);
+            }
+            slider(T("Opacity"), &m.opacity, {0.f, 1.f}, !hasMat);
+            advancedMaterialRows(m, hasMat);
+        }
+        endSub(top);
+
+        if (sub(im::Section::MeshSubLighting, T("Lighting & Effects"), top)) {
+            checkField(T("Subsurface Prismatic (SSP)"), &m.sspEnabled);
+            if (m.sspEnabled && hooks_.editLocalSss) {
+                label(y_, T("SSP curve"));
+                tipRow(T("SSP curve"));
+                button(ctrlX_, T("Edit curve"), hooks_.editLocalSss, ctrlW_);
                 nextRow();
             }
+            checkField(T("Receive Color Influence (RCI)"), &m.rciEnabled);
+            if (m.rciEnabled) {
+                slider(T("RCI distance"), &m.rciDistance, {0.1f, 50.f});
+                slider(T("RCI intensity"), &m.rciIntensity, {0.f, 2.f});
+                label(y_, T("RCI render layers"));
+                tipRow(T("RCI render layers"));
+                button(ctrlX_, rciLayersOpen_ ? T("Hide layers") : T("Filter layers"), [this] { rciLayersOpen_ = !rciLayersOpen_; }, ctrlW_);
+                nextRow();
+                if (rciLayersOpen_ && ctx_.renderLayers) {
+                    for (const auto& l : ctx_.renderLayers->layers) {
+                        if (l.id >= kMaxRenderLayers) continue;
+                        const std::uint64_t bit = 1ull << l.id;
+                        const bool on = (m.rciLayerMask & bit) != 0;
+                        const std::string lbl = l.name + " (id " + std::to_string(l.id) + ")";
+                        check(lbl.c_str(), on, [&m, bit](bool v) {
+                            if (v) m.rciLayerMask |= bit;
+                            else m.rciLayerMask &= ~bit;
+                        });
+                    }
+                }
+            }
+            checkField(T("Cast shadow"), &m.castShadow);
+            checkField(T("Receive shadow"), &m.receiveShadow);
+            checkField(T("Enable emission"), &m.emissionOn);
+            swatch(T("Emission color"), m.emissive, m.emissionOn, &m.emissive[3]);
+            slider(T("Emission intensity"), &m.emissiveIntensity, {0.f, 50.f}, m.emissionOn);
+            checkField(T("Enable fog"), &m.fogOn);
+            swatch(T("Fog color"), m.fogColor, m.fogOn, &m.fogColor[3]);
+            slider(T("Fog amount"), &m.fogAmount, {0.f, 1.f}, m.fogOn);
+            slider(T("Fog start"), &m.fogStart, {0.f, 1000.f}, m.fogOn);
+            slider(T("Fog end"), &m.fogEnd, {0.f, 1000.f}, m.fogOn);
         }
-        assetRowStr(T("Texture"), editor::AssetKind::Image, m.texturePath(), [&m](const std::string& s) { m.setTexturePath(s); });
-        materialRows(m);
-        const bool hasMat = m.materialId != 0;   // com material, cor/rugosidade/metalico/opacidade vem dele
-        if (m.shape == 3 && m.node >= 0) {
-            canvas_.addText(innerX_, y_, T("Imported node. Each part keeps its file material unless you override it below."), Metrics::kSmallFont,
-                            theme_.textDim, width_ - innerX_ - Metrics::kPad);
-            nextRow();
-            partsRows();
-        } else {
-            // O alfa do seletor e o proprio campo Opacity (mesmo valor): um so controle de transparencia do objeto.
-            swatch(T("Color"), m.color, !hasMat, &m.opacity);
-            drop(T("Shader"), tr({"PBR (Principled)", "Unlit", "Glossy", "Reflective", "Hologram", "Toon", "Emissive"}),
-                 static_cast<std::size_t>(std::clamp<int>(m.shaderMode, 0, 6)),
-                 [&m](std::size_t i) { m.shaderMode = static_cast<std::uint8_t>(i); });
-            drop(T("Blend mode"), tr({"Opaque", "Alpha Clip (Cutout)", "Transparent", "Additive"}),
-                 static_cast<std::size_t>(std::clamp<int>(m.blendMode, 0, 3)),
-                 [&m](std::size_t i) {
-                     m.blendMode = static_cast<std::uint8_t>(i);
-                     if (i == 0) { m.opacity = 1.f; m.alphaCutoff = 0.f; }
-                     else if (i == 1) { m.opacity = 1.f; if (m.alphaCutoff <= 0.f) m.alphaCutoff = 0.5f; }
-                     else if (i == 2) { if (m.opacity >= 0.99f) m.opacity = 0.5f; }
-                 });
-            slider(T("Roughness"), &m.roughness, {0.05f, 1.f}, !hasMat);
-            slider(T("Metallic"), &m.metallic, {0.f, 1.f}, !hasMat);
-            slider(T("Clearcoat"), &m.clearcoat, {0.f, 1.f}, !hasMat);
-            slider(T("Transmission (Glass)"), &m.transmission, {0.f, 1.f}, !hasMat);
+        endSub(top);
+
+        if (sub(im::Section::MeshSubPivot, T("Pivot & Axes"), top)) {
+            meshImportFixRows();
         }
-        slider(T("Opacity"), &m.opacity, {0.f, 1.f}, !hasMat);
-        advancedMaterialRows(m, hasMat);
-        checkField(T("Enable emission"), &m.emissionOn);
-        swatch(T("Emission color"), m.emissive, m.emissionOn, &m.emissive[3]);
-        slider(T("Emission intensity"), &m.emissiveIntensity, {0.f, 50.f}, m.emissionOn);
-        checkField(T("Enable fog"), &m.fogOn);
-        swatch(T("Fog color"), m.fogColor, m.fogOn, &m.fogColor[3]);
-        slider(T("Fog amount"), &m.fogAmount, {0.f, 1.f}, m.fogOn);
-        slider(T("Fog start"), &m.fogStart, {0.f, 1000.f}, m.fogOn);
-        slider(T("Fog end"), &m.fogEnd, {0.f, 1000.f}, m.fogOn);
-        checkField(T("Cast shadow"), &m.castShadow);
-        checkField(T("Receive shadow"), &m.receiveShadow);
-        meshSlotRows();
-        meshImportFixRows();
+        endSub(top);
         endSection();
     }
 
@@ -2795,6 +2902,7 @@ class InspectorPanel {
     std::uint32_t keySeq_ = 1;
     bool disabled_ = false;
     unsigned lastObject_ = 0;
+    bool rciLayersOpen_ = false;
     char newTag_[48] = "";        // campo "New tag" (buffer do componente; sobrevive entre quadros)
     std::string tagMsg_;          // aviso da secao Tags (limite de tags)
     int voxelBrush_ = 1;          // pincel do voxel (0 = apagar); guardado entre quadros

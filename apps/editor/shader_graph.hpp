@@ -33,6 +33,8 @@ enum class Op : int {
   Output = 8,     // saida do material (5 entradas, ver kOutAlbedo...)
   ParticleColor = 9,   // cor da particula (RGB, 0..1); so tem valor no grafo de particula
   ParticleTemp = 10,   // "temp" da particula (0..1, a vida/temperatura que o emissor guarda); so no grafo de particula
+  Ssp = 11,            // Subsurface Prismatic (curva de 3 tons: sombra, neutro, highlight, wrap, forca)
+  Rci = 12,            // Receive Color Influence (tint local leve de objetos iluminados proximos)
 };
 
 // Entradas da saida (indice em in[]).
@@ -48,6 +50,10 @@ struct Node {
   int in[5] = {-1, -1, -1, -1, -1};   // ids de outros nos (indice no grafo); -1 = nao ligado
   std::string name;             // rotulo mostrado na janela
   float x = 40.f, y = 40.f;     // posicao do no no canvas da janela (so layout; nao muda o resultado)
+  V3 sssShadow{0.25f, 0.18f, 0.35f};
+  V3 sssNeutral{0.7f, 0.6f, 0.55f};
+  V3 sssHighlight{1.f, 0.95f, 0.8f};
+  bool expanded = false;        // SSP: alterna entre quadrado compacto e painel expandido com todos os controles
 };
 
 struct Graph {
@@ -76,7 +82,7 @@ struct Graph {
 inline int arity(Op op) {
   switch (op) {
     case Op::Constant: case Op::Uv: case Op::Time: case Op::ParticleColor: case Op::ParticleTemp: return 0;
-    case Op::Sine: case Op::Clamp: return 1;
+    case Op::Sine: case Op::Clamp: case Op::Ssp: case Op::Rci: return 1;
     case Op::Multiply: case Op::Add: return 2;
     case Op::Mix: return 3;
     case Op::Output: return 5;
@@ -97,6 +103,8 @@ inline const char* opName(Op op) {
     case Op::Output: return "Material Output";
     case Op::ParticleColor: return "Particle Color";
     case Op::ParticleTemp: return "Particle Temp";
+    case Op::Ssp: return "Subsurface (SSP)";
+    case Op::Rci: return "RCI (Color Influence)";
   }
   return "?";
 }
@@ -193,6 +201,25 @@ inline Result evaluate(const Graph& g, const Context& cx) {
       case Op::Mix: { const V3 a = in(0), b = in(1), t = in(2); for (int c = 0; c < 3; ++c) o[c] = a[c] + (b[c] - a[c]) * t[0]; break; }
       case Op::Sine: { const V3 a = in(0); for (int c = 0; c < 3; ++c) o[c] = std::sin(a[c]); break; }
       case Op::Clamp: { const V3 a = in(0); for (int c = 0; c < 3; ++c) o[c] = std::clamp(a[c], n.param[0], n.param[1]); break; }
+      case Op::Ssp: {
+        const V3 a = in(0);
+        const float wrap = std::clamp(n.param[0], 0.f, 1.f);
+        const float strength = std::clamp(n.param[1], 0.f, 1.f);
+        const float t = std::clamp((cx.u + wrap) / (1.f + wrap), 0.f, 1.f);
+        V3 tone{};
+        for (int c = 0; c < 3; ++c) {
+          tone[c] = t < 0.5f ? (n.sssShadow[c] + (n.sssNeutral[c] - n.sssShadow[c]) * (t * 2.f))
+                             : (n.sssNeutral[c] + (n.sssHighlight[c] - n.sssNeutral[c]) * ((t - 0.5f) * 2.f));
+          o[c] = a[c] * (1.f - strength + strength * tone[c]);
+        }
+        break;
+      }
+      case Op::Rci: {
+        const V3 a = in(0);
+        const float st = std::clamp(n.param[0], 0.f, 1.f);
+        for (int c = 0; c < 3; ++c) o[c] = a[c] + n.value[c] * st * 0.35f;
+        break;
+      }
       case Op::Output: break;
     }
     val[static_cast<std::size_t>(i)] = o;
@@ -248,6 +275,20 @@ inline std::string generate(const Graph& g, bool hlsl) {
       case Op::Mix: s += LERP + "(" + a + ", " + b + ", " + c + ".x)"; break;
       case Op::Sine: s += "sin(" + a + ")"; break;
       case Op::Clamp: s += "clamp(" + a + ", " + V + "(" + num(n.param[0]) + "), " + V + "(" + num(n.param[1]) + "))"; break;
+      case Op::Ssp: {
+        const std::string t = "clamp((uv.x + " + num(std::clamp(n.param[0], 0.f, 1.f)) + ") / " + num(1.f + std::clamp(n.param[0], 0.f, 1.f)) + ", 0.0, 1.0)";
+        const std::string sh = V + "(" + num(n.sssShadow[0]) + ", " + num(n.sssShadow[1]) + ", " + num(n.sssShadow[2]) + ")";
+        const std::string ne = V + "(" + num(n.sssNeutral[0]) + ", " + num(n.sssNeutral[1]) + ", " + num(n.sssNeutral[2]) + ")";
+        const std::string hi = V + "(" + num(n.sssHighlight[0]) + ", " + num(n.sssHighlight[1]) + ", " + num(n.sssHighlight[2]) + ")";
+        const std::string tone = "(" + t + " < 0.5 ? " + LERP + "(" + sh + ", " + ne + ", " + t + " * 2.0) : " + LERP + "(" + ne + ", " + hi + ", (" + t + " - 0.5) * 2.0))";
+        s += LERP + "(" + a + ", " + a + " * " + tone + ", " + num(std::clamp(n.param[1], 0.f, 1.f)) + ")";
+        break;
+      }
+      case Op::Rci: {
+        const std::string tint = V + "(" + num(n.value[0]) + ", " + num(n.value[1]) + ", " + num(n.value[2]) + ")";
+        s += a + " + " + tint + " * " + num(std::clamp(n.param[0], 0.f, 1.f) * 0.35f);
+        break;
+      }
       case Op::Output: break;
     }
     s += ";\n";
@@ -284,6 +325,13 @@ inline tool::Json toJson(const Graph& g) {
     o.set("in", links);
     o.set("x", static_cast<double>(n.x));
     o.set("y", static_cast<double>(n.y));
+    if (n.op == Op::Ssp) {
+      auto arr3 = [&](const V3& vv) { tool::Json a = tool::Json::array(); for (float f : vv) a.push(static_cast<double>(f)); return a; };
+      o.set("sssShadow", arr3(n.sssShadow));
+      o.set("sssNeutral", arr3(n.sssNeutral));
+      o.set("sssHighlight", arr3(n.sssHighlight));
+      o.set("expanded", n.expanded);
+    }
     nodes.push(o);
   }
   root.set("version", 1);
@@ -299,7 +347,7 @@ inline Graph fromJson(const tool::Json& root) {
     const tool::Json& o = root["nodes"].items()[i];
     Node n;
     const int op = static_cast<int>(o["op"].asNumber(0.0));
-    n.op = (op < 0 || op > static_cast<int>(Op::Output)) ? Op::Constant : static_cast<Op>(op);
+    n.op = (op < 0 || op > static_cast<int>(Op::Rci)) ? Op::Constant : static_cast<Op>(op);
     n.name = o["name"].asString();
     const auto& vals = o["value"].items();
     for (std::size_t c = 0; c < 3 && c < vals.size(); ++c) n.value[c] = static_cast<float>(vals[c].asNumber(0.0));
@@ -307,6 +355,16 @@ inline Graph fromJson(const tool::Json& root) {
     n.param[1] = static_cast<float>(o["max"].asNumber(1.0));
     n.x = static_cast<float>(o["x"].asNumber(40.0));
     n.y = static_cast<float>(o["y"].asNumber(40.0));
+    if (n.op == Op::Ssp) {
+      auto rd3 = [&](const char* k, V3& dst) {
+        const auto& it = o[k].items();
+        for (std::size_t c = 0; c < 3 && c < it.size(); ++c) dst[c] = static_cast<float>(it[c].asNumber(dst[c]));
+      };
+      rd3("sssShadow", n.sssShadow);
+      rd3("sssNeutral", n.sssNeutral);
+      rd3("sssHighlight", n.sssHighlight);
+      n.expanded = o["expanded"].asBool(false);
+    }
     const auto& links = o["in"].items();
     for (std::size_t k = 0; k < 5 && k < links.size(); ++k) {
       const int src = static_cast<int>(links[k].asNumber(-1.0));

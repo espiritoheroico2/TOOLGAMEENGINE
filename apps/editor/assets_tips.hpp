@@ -21,6 +21,7 @@ inline const char* Lookup(std::string_view id) {
         {"import", "Copies files from your computer into the current folder. You can also drop them onto the editor window."},
         {"newFolder", "Creates a new folder inside the current folder. Type a name and confirm."},
         {"newFile", "Creates a new empty text file inside the current folder. Type a name and confirm."},
+        {"newMaterial", "Creates a new material file inside the current folder and opens it in the Inspector."},
         {"viewList", "Shows the files as a list with type and size."},
         {"viewIcons", "Shows the files as big icons. Materials show a preview picture."},
         {"search", "Type to filter the files of this folder by name."},

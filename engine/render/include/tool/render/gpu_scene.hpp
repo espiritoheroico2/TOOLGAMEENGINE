@@ -37,6 +37,7 @@ struct EmCullSettings {
   f32 lodPixels2 = 8.f;      // idem: LOD2
   f32 lodHeightScale = 1.f;  // compensa renderScale/FSR para que o LOD dependa da resolucao de tela, nao do target reduzido
   bool frustum = true;       // false: nao descarta por frustum (Settings: frustum culling desligado)
+  f32 ignoreCullDist = 0.f;  // metros: distancia ao redor da camera que ignora frustum culling (SSR)
   u64 layerMask = ~0ull;     // bits das RenderLayers visiveis nesta camera
   f32 layerLod[64][4];       // por camada (0..63): {lod1Dist, lod2Dist, cullDist, 0}
   EmCullSettings() {
@@ -161,7 +162,7 @@ public:
       cb.planes[p][0] = usePlanes ? v.frustum.p[p].n[0] : 0.f; cb.planes[p][1] = usePlanes ? v.frustum.p[p].n[1] : 0.f; cb.planes[p][2] = usePlanes ? v.frustum.p[p].n[2] : 0.f;
       cb.planes[p][3] = usePlanes ? v.frustum.p[p].d : inside;
     }
-    cb.camPos[0] = v.eye[0]; cb.camPos[1] = v.eye[1]; cb.camPos[2] = v.eye[2];
+    cb.camPos[0] = v.eye[0]; cb.camPos[1] = v.eye[1]; cb.camPos[2] = v.eye[2]; cb.camPos[3] = s.ignoreCullDist;
     cb.params[0] = v.pxScale * std::max(1.f, s.lodHeightScale); cb.params[1] = s.minPixels; cb.params[2] = s.lodPixels1; cb.params[3] = s.lodPixels2;
     cb.counts[0] = count_; cb.counts[1] = v.ortho ? 1u : 0u; cb.counts[2] = groupCount_; cb.counts[3] = shadowMode ? 1u : 0u;
     cb.layerMask[0] = static_cast<u32>(s.layerMask & 0xffffffffull);

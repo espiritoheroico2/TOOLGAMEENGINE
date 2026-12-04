@@ -55,14 +55,25 @@ public:
     if (!chrome_.visible()) return false;
     switch (e.type) {
       case SDL_EVENT_MOUSE_BUTTON_DOWN: {
-        if (e.button.button != SDL_BUTTON_LEFT && e.button.button != SDL_BUTTON_RIGHT) return false;
+        if (e.button.button != SDL_BUTTON_LEFT && e.button.button != SDL_BUTTON_RIGHT && e.button.button != SDL_BUTTON_MIDDLE) return false;
         const sui::Box body = body_;
-        const float x = e.button.x - body.x, y = e.button.y - body.y;
-        if (!body.contains(x, y)) {
+        // body_ esta em coordenadas de tela; validar o clique na tela antes de converter para local.
+        if (!body.contains(e.button.x, e.button.y)) {
           releaseKeyboard();
           return false;
         }
+        const float x = e.button.x - body.x, y = e.button.y - body.y;
         keyboardOwned_ = true;   // clique dentro: teclas e digitacao vao para esta janela
+        if (e.button.button == SDL_BUTTON_MIDDLE) {
+          if (graphBox_.contains(x, y)) {
+            drag_ = Drag::Pan;
+            grabX_ = x;
+            grabY_ = y;
+            midPan_ = true;
+            return true;
+          }
+          return false;
+        }
         if (e.button.button == SDL_BUTTON_RIGHT) {
           rightClick(x, y);
           return true;
@@ -72,6 +83,11 @@ public:
         return true;
       }
       case SDL_EVENT_MOUSE_BUTTON_UP: {
+        if (e.button.button == SDL_BUTTON_MIDDLE && midPan_) {
+          midPan_ = false;
+          drag_ = Drag::None;
+          return true;
+        }
         if (e.button.button != SDL_BUTTON_LEFT) return false;
         if (!capture_.up()) return false;
         pointerUp(e.button.x - body_.x, e.button.y - body_.y);
@@ -81,6 +97,11 @@ public:
         const float x = e.motion.x - body_.x, y = e.motion.y - body_.y;
         lastX_ = x;
         lastY_ = y;
+        if (midPan_) {
+          if ((e.motion.state & SDL_BUTTON_MMASK) == 0) { midPan_ = false; drag_ = Drag::None; return true; }
+          pointerMove(x, y);
+          return true;
+        }
         if (capture_.move((e.motion.state & SDL_BUTTON_LMASK) != 0)) {   // botao solto sem Up: solta o arraste
           pointerUp(x, y);
           return true;
@@ -89,10 +110,18 @@ public:
         pointerMove(x, y);
         return true;
       }
-      case SDL_EVENT_MOUSE_WHEEL:   // rolagem do menu de criar no enquanto ele estiver aberto
-        if (!menu_) return false;
-        menuScroll_ = std::clamp(menuScroll_ - static_cast<int>(e.wheel.y), 0, std::max(0, static_cast<int>(filteredTypes().size()) - kMenuRows));
-        return true;
+      case SDL_EVENT_MOUSE_WHEEL: {   // rolagem do menu ou zoom na area do grafo
+        if (menu_) {
+          menuScroll_ = std::clamp(menuScroll_ - static_cast<int>(e.wheel.y), 0, std::max(0, static_cast<int>(filteredTypes().size()) - kMenuRows));
+          return true;
+        }
+        const float mx = e.wheel.mouse_x - body_.x, my = e.wheel.mouse_y - body_.y;
+        if (graphBox_.contains(mx, my)) {
+          applyZoom(e.wheel.y > 0.f ? 1.15f : (1.f / 1.15f));
+          return true;
+        }
+        return false;
+      }
       case SDL_EVENT_TEXT_INPUT:
         if (menu_ && keyboardOwned_ && focus_ == Focus::None && e.text.text) {   // a digitacao vai para a busca do menu
           menuFilter_ += e.text.text;
@@ -125,7 +154,7 @@ public:
     const sui::Box body = chrome_.prepare(winW, winH, kWindowW, kWindowH);
     if (body.w <= 0.f || body.h <= 0.f) return true;   // minimizada
     body_ = body;
-    if (SDL_Window* win = renderer ? sui::UiWindowOf(renderer) : nullptr; win && (focus_ != Focus::None) != textInputOn_) {
+    if (SDL_Window* win = sui::UiWindowOf(renderer); win && (focus_ != Focus::None) != textInputOn_) {
       if (focus_ != Focus::None) SDL_StartTextInput(win);
       else SDL_StopTextInput(win);
       textInputOn_ = focus_ != Focus::None;
@@ -239,6 +268,24 @@ private:
     drawLinks();
     drawLinkPreview();
     if (menu_) drawMenu();
+    // Botoes de zoom (- / +) no canto superior direito da area de nodes.
+    {
+      const float zx = graphBox_.x + graphBox_.w - 98.f, zy = graphBox_.y + 8.f;
+      graphButton(zx, zy, 24.f, 22.f, "-", "zoom_out");
+      const std::string pct = std::to_string(static_cast<int>(std::round(zoom_ * 100.f))) + "%";
+      graphCanvas_.setTextZ(0.76f);
+      graphCanvas_.addText(zx + 27.f, zy + 4.f, pct, kFontSize, theme_.textDim, 38.f);
+      graphButton(zx + 66.f, zy, 24.f, 22.f, "+", "zoom_in");
+    }
+  }
+
+  void graphButton(float x, float y, float w, float h, const std::string& label, const std::string& key) {
+    const bool hot = mouseIn({x, y, w, h});
+    graphCanvas_.addSolid(x - 1.f, y - 1.f, w + 2.f, h + 2.f, hot ? theme_.accent : theme_.divider, 0.74f, 5.f);
+    graphCanvas_.addSolid(x, y, w, h, hot ? theme_.accent : theme_.panel, 0.75f, 4.f);
+    graphCanvas_.setTextZ(0.76f);
+    graphCanvas_.addText(x + 8.f, y + 3.f, label, kFontSize, theme_.text, w - 8.f);
+    hits_.push_back({{x, y, w, h}, Hit::Button, key, 0, ""});
   }
 
   // Campo focado? Variaveis e propriedades guardam o nome da chave em focusKey_.
@@ -341,23 +388,24 @@ private:
     return fy + 34.f;
   }
 
-  // Grade de fundo: linhas finas a cada kGridStep, deslocadas pelo pan para acompanhar o grafo.
+  // Grade de fundo: linhas finas a cada kGridStep * zoom_, deslocadas pelo pan.
   void drawGrid() {
     const SU::Vec4 c = theme_.divider;
     const SU::Vec4 line{c.x * 0.45f, c.y * 0.45f, c.z * 0.45f, c.w * 0.45f};
+    const float step = std::max(8.f, kGridStep * zoom_);
     const float x0 = graphBox_.x, y0 = graphBox_.y, x1 = x0 + graphBox_.w, y1 = y0 + graphBox_.h;
-    const float ox = std::fmod(pan_.x, kGridStep), oy = std::fmod(pan_.y, kGridStep);
-    for (float x = x0 + (ox < 0.f ? ox + kGridStep : ox); x < x1; x += kGridStep) graphCanvas_.addLine(x, y0, x, y1, 1.f, line, 0.12f);
-    for (float y = y0 + (oy < 0.f ? oy + kGridStep : oy); y < y1; y += kGridStep) graphCanvas_.addLine(x0, y, x1, y, 1.f, line, 0.12f);
+    const float ox = std::fmod(pan_.x, step), oy = std::fmod(pan_.y, step);
+    for (float x = x0 + (ox < 0.f ? ox + step : ox); x < x1; x += step) graphCanvas_.addLine(x, y0, x, y1, 1.f, line, 0.12f);
+    for (float y = y0 + (oy < 0.f ? oy + step : oy); y < y1; y += step) graphCanvas_.addLine(x0, y, x1, y, 1.f, line, 0.12f);
   }
 
   // Ponto de conexao de uma porta. O mesmo centro serve para o circulo, a area de clique e o inicio/fim do cabo.
   // "in" fica na borda esquerda; "out", "then" e "else" ficam na borda direita.
   SU::Vec2 portCenter(const sui::Box& b, const std::string& port) const {
-    if (port == "in") return {b.x, b.y + kPortY};
-    if (port == "then") return {b.x + b.w, b.y + kThenY};
-    if (port == "else") return {b.x + b.w, b.y + kElseY};
-    return {b.x + b.w, b.y + kPortY};
+    if (port == "in") return {b.x, b.y + kPortY * zoom_};
+    if (port == "then") return {b.x + b.w, b.y + kThenY * zoom_};
+    if (port == "else") return {b.x + b.w, b.y + kElseY * zoom_};
+    return {b.x + b.w, b.y + kPortY * zoom_};
   }
   void portSquare(SU::Vec2 c, SU::Vec4 color, float z) {
     graphCanvas_.addSolid(c.x - kPort * 0.5f, c.y - kPort * 0.5f, kPort, kPort, color, z, kPort * 0.5f);
@@ -377,22 +425,25 @@ private:
       const std::string type = nd["type"].asString(), id = nd["id"].asString();
       const bool selected = id == selectedId_;
       const float z = 0.2f + 0.002f * static_cast<float>(i % 200);
+      const float titleH = kTitleH * zoom_;
       graphCanvas_.addSolid(b.x - 1.f, b.y - 1.f, b.w + 2.f, b.h + 2.f, selected ? theme_.accent : theme_.textDim, z, 6.f);
       graphCanvas_.addSolid(b.x, b.y, b.w, b.h, theme_.panel, z + 0.001f, 6.f);
-      graphCanvas_.addSolid(b.x, b.y, b.w, kTitleH, theme_.surface, z + 0.001f, 6.f);
+      graphCanvas_.addSolid(b.x, b.y, b.w, titleH, theme_.surface, z + 0.001f, 6.f);
       // Alca: seis pontinhos (3 linhas de 2) no inicio da barra de titulo.
       for (int r = 0; r < 3; ++r)
         for (int c = 0; c < 2; ++c)
-          graphCanvas_.addSolid(b.x + 6.f + static_cast<float>(c) * 4.f, b.y + 6.f + static_cast<float>(r) * 4.f, 2.f, 2.f,
+          graphCanvas_.addSolid(b.x + 6.f * zoom_ + static_cast<float>(c) * 4.f * zoom_, b.y + 6.f * zoom_ + static_cast<float>(r) * 4.f * zoom_, 2.f * zoom_, 2.f * zoom_,
                                 theme_.textDim, z + 0.0015f, 0.f);
       graphCanvas_.setTextZ(z + 0.0015f);
       const bool pinned = nd.has("pinned");
-      graphCanvas_.addText(b.x + kGripW, b.y + 4.f, pinned ? "Scene: " + nd["label"].asString() : type + " [" + id + "]", kFontSize,
-                           theme_.text, kNodeW - kGripW - 6.f);
-      graphCanvas_.addText(b.x + 6.f, b.y + kTitleH + 4.f, detailOf(nd), kFontSize, theme_.textDim, kNodeW - 12.f);
+      const float nf = std::max(8.f, kFontSize * zoom_);
+      graphCanvas_.addText(b.x + kGripW * zoom_, b.y + 4.f * zoom_, pinned ? "Scene: " + nd["label"].asString() : type + " [" + id + "]", nf,
+                           theme_.text, std::max(10.f, b.w - (kGripW + 6.f) * zoom_));
+      graphCanvas_.addText(b.x + 6.f * zoom_, b.y + titleH + 4.f * zoom_, detailOf(nd), nf, theme_.textDim, std::max(10.f, b.w - 12.f * zoom_));
 
       hits_.push_back({b, Hit::Node, id, i, ""});
-      hits_.push_back({{b.x, b.y, kGripW, kTitleH}, Hit::Grip, id, i, ""});
+      // Toda a barra de titulo arrasta o no (evita precisar acertar so nos 18 px dos pontinhos).
+      hits_.push_back({{b.x, b.y, b.w, titleH}, Hit::Grip, id, i, ""});
 
       const bool isTrigger = type == "trigger" || type == "onvar" || type == "start" || type == "update" || type == "create";
       const bool isCond = type == "compare" || type == "and" || type == "or" || type == "not";
@@ -488,28 +539,32 @@ private:
     const int shown = std::min(total, kMenuRows);
     const float mh = headH + rowH * static_cast<float>(shown) + 8.f;
     const sui::Box m{menuAt_.x, menuAt_.y, mw, mh};
+    // Contorno sutil ao redor do menu de contexto (padrao do Shader Graph).
+    graphCanvas_.addSolid(m.x - 1.f, m.y - 1.f, m.w + 2.f, m.h + 2.f, theme_.divider, 0.59f, 5.f);
     graphCanvas_.addSolid(m.x, m.y, m.w, m.h, theme_.surface, 0.6f, 4.f);
     // Campo de busca com icone de lupa (anel + cabo, desenhados com retangulos e uma linha).
     const float sx = m.x + 6.f, sy = m.y + 5.f;
-    graphCanvas_.addSolid(sx + 2.f, sy + 1.f, 9.f, 9.f, theme_.textDim, 0.9f, 4.5f);
-    graphCanvas_.addSolid(sx + 4.f, sy + 3.f, 5.f, 5.f, theme_.surface, 1.f, 2.5f);
-    graphCanvas_.addLine(sx + 10.f, sy + 10.f, sx + 14.f, sy + 14.f, 1.5f, theme_.textDim, 0.9f);
+    graphCanvas_.addSolid(sx + 2.f, sy + 1.f, 9.f, 9.f, theme_.textDim, 0.65f, 4.5f);
+    graphCanvas_.addSolid(sx + 4.f, sy + 3.f, 5.f, 5.f, theme_.surface, 0.66f, 2.5f);
+    graphCanvas_.addLine(sx + 10.f, sy + 10.f, sx + 14.f, sy + 14.f, 1.5f, theme_.textDim, 0.65f);
+    graphCanvas_.setTextZ(0.65f);
     if (menuFilter_.empty()) graphCanvas_.addText(sx + 18.f, sy + 3.f, "Buscar no...", kFontSize, theme_.textDim, mw - 30.f);
     else graphCanvas_.addText(sx + 18.f, sy + 3.f, menuFilter_, kFontSize, theme_.text, mw - 30.f);
     for (int i = 0; i < shown; ++i) {
       const std::size_t idx = static_cast<std::size_t>(i + menuScroll_);
       const float ry = m.y + headH + rowH * static_cast<float>(i);
-      const sui::Box row{m.x + 2.f, ry, mw - 4.f, rowH};
+      const sui::Box row{m.x + 2.f, ry, mw - (maxScroll > 0 ? ui_scrollbar::kWidth + 6.f : 4.f), rowH};
       if (mouseIn(row)) graphCanvas_.addSolid(row.x, row.y, row.w, row.h, theme_.accent, 0.62f, 3.f);
-      graphCanvas_.addText(row.x + 6.f, row.y + 4.f, types[idx], kFontSize, theme_.text, mw - 12.f);
+      graphCanvas_.setTextZ(0.64f);
+      graphCanvas_.addText(row.x + 6.f, row.y + 4.f, types[idx], kFontSize, theme_.text, row.w - 10.f);
       hits_.push_back({row, Hit::MenuItem, types[idx], idx, ""});
     }
-    // Barra de rolagem do editor (ui_scrollbar.hpp), so quando a lista nao cabe. Mesma largura e geometria das demais.
+    // Barra de rolagem do editor (ui_scrollbar.hpp) acima do fundo do menu (z > 0.6).
     if (maxScroll > 0) {
       const ui_scrollbar::Rect track{m.x + m.w - ui_scrollbar::kWidth - ui_scrollbar::kInset, m.y + headH, ui_scrollbar::kWidth, rowH * static_cast<float>(shown)};
       const ui_scrollbar::Rect t = ui_scrollbar::thumbRect(track, static_cast<float>(total), static_cast<float>(shown), static_cast<float>(menuScroll_));
-      graphCanvas_.addSolid(track.x, track.y, track.w, track.h, theme_.textDim, 0.18f, 3.f);
-      graphCanvas_.addSolid(t.x + 1.f, t.y + 1.f, t.w - 2.f, t.h - 2.f, theme_.textDim, 0.55f, 3.f);
+      graphCanvas_.addSolid(track.x, track.y, track.w, track.h, theme_.panel, 0.62f, 3.f);
+      graphCanvas_.addSolid(t.x + 1.f, t.y + 1.f, t.w - 2.f, t.h - 2.f, theme_.textDim, 0.65f, 3.f);
     }
     hits_.push_back({m, Hit::Canvas, "menu", 0, ""});   // dentro do menu nao clica no grafo
   }
@@ -537,7 +592,9 @@ private:
     switch (hit->kind) {
       case Hit::Button: {
         commitFocus();
-        buttonAction(hit->key);
+        if (hit->key == "zoom_in") applyZoom(1.2f);
+        else if (hit->key == "zoom_out") applyZoom(1.f / 1.2f);
+        else buttonAction(hit->key);
         break;
       }
       case Hit::VarRemove:
@@ -594,7 +651,7 @@ private:
 
   void pointerMove(float x, float y) {
     if (drag_ == Drag::Node) {
-      const float dx = x - grabX_, dy = y - grabY_;
+      const float dx = (x - grabX_) / zoom_, dy = (y - grabY_) / zoom_;
       grabX_ = x;
       grabY_ = y;
       if (const tool::Json* nodes = const_cast<NarrativeModel&>(model_).nodeList(); nodes && dragIdx_ < nodes->items().size()) {
@@ -783,9 +840,19 @@ private:
 
   sui::Box nodeBox(const tool::Json& nd) const {
     const float nx = static_cast<float>(nd["x"].asNumber(40.0)), ny = static_cast<float>(nd["y"].asNumber(40.0));
-    return {graphBox_.x + pan_.x + static_cast<float>(nx), graphBox_.y + pan_.y + static_cast<float>(ny), kNodeW, kNodeH};
+    return {graphBox_.x + pan_.x + nx * zoom_, graphBox_.y + pan_.y + ny * zoom_, kNodeW * zoom_, kNodeH * zoom_};
   }
-  SU::Vec2 graphPoint(float x, float y) const { return {x - graphBox_.x - pan_.x, y - graphBox_.y - pan_.y}; }
+  SU::Vec2 graphPoint(float x, float y) const { return {(x - graphBox_.x - pan_.x) / zoom_, (y - graphBox_.y - pan_.y) / zoom_}; }
+
+  void applyZoom(float factor) {
+    const float next = std::clamp(zoom_ * factor, 0.35f, 2.5f);
+    if (std::abs(next - zoom_) < 1e-4f) return;
+    const float cx = graphBox_.w * 0.5f, cy = graphBox_.h * 0.5f;
+    const float ratio = next / zoom_;
+    pan_.x = cx - (cx - pan_.x) * ratio;
+    pan_.y = cy - (cy - pan_.y) * ratio;
+    zoom_ = next;
+  }
 
   // Alvo de cima que contem o ponto, entre os tipos pedidos (ordem de prioridade: o primeiro tipo da lista vence).
   const HitItem* topHit(float x, float y, std::initializer_list<Hit> kinds) const {
@@ -853,6 +920,8 @@ private:
   sui::Box body_{};
   sui::Box graphBox_{};
   SU::Vec2 pan_{0.f, 0.f};
+  float zoom_ = 1.f;
+  bool midPan_ = false;
   std::vector<HitItem> hits_;
   struct Curve {
     std::size_t index = 0;

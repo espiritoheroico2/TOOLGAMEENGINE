@@ -176,6 +176,9 @@ struct Editor {
   ::editor::shader_graph::Graph shaderGraph;
   ::editor::fluid::Sim fluidSim;
   ::editor::sss::Curve sssCurve;
+  std::string selectedMaterialPath;   // material selecionado no Assets para edicao no Inspector
+  std::string selectedMaterialLoadedPath;
+  material_asset::MaterialAsset selectedMaterialAsset;
   std::unique_ptr<tool::rhi::IDevice> device = tool::rhi::createNullDevice();
 
   // janelas
@@ -1913,6 +1916,7 @@ private:
     m.uvTiling[0] = mr.uvTiling[0]; m.uvTiling[1] = mr.uvTiling[1]; m.uvOffset[0] = mr.uvOffset[0]; m.uvOffset[1] = mr.uvOffset[1];
     m.alphaCutoff = mr.alphaCutoff;
     m.shaderMode = mr.shaderMode;
+    m.sspEnabled = mr.sspEnabled;
     m.clearcoat = std::clamp(mr.clearcoat, 0.f, 1.f);
     m.transmission = std::clamp(mr.transmission, 0.f, 1.f);
     if (mr.blendMode == 1 && m.alphaCutoff <= 0.f) m.alphaCutoff = 0.5f;
@@ -1978,7 +1982,80 @@ private:
     // Resolucao de assets por quadro SEM lookup de string por objeto (ver materialFor/MaterialMemo): vale so dentro desta
     // preparacao de vista (nenhum asset e recarregado no meio dela), entao nao ha resultado velho.
     MaterialMemo memo;
-    auto material = [&](tool::Entity e, const MeshRenderer& mr) { return materialFor(e, mr, memo, highlight); };
+    // RCI (Receive Color Influence): tint local leve da cor de objetos proximos expostos a luz no albedo (sem emissao, sem bloom, preserva sombras).
+    auto rciTintFor = [&](tool::Entity target, const MeshRenderer& targetMr) -> tool::Vec3 {
+      const Transform* tt = scene.world().get<Transform>(target);
+      if (!tt) return {0.f, 0.f, 0.f};
+      const float inten = std::clamp(targetMr.rciIntensity, 0.f, 2.f);
+      if (inten <= 1e-4f) return {0.f, 0.f, 0.f};
+      const tool::Vec3 tp{tt->pos[0], tt->pos[1], tt->pos[2]};
+      float sunLit = 0.f;
+      for (const tool::Light& l : lights) {
+        if (l.type == tool::LightType::Directional) sunLit = std::max(sunLit, l.intensity);
+      }
+      const float ambLit = std::max({ambient.x, ambient.y, ambient.z});
+      const float radius = std::clamp(targetMr.rciDistance, 0.1f, 50.f);
+      const float r2 = radius * radius;
+      tool::Vec3 acc{0.f, 0.f, 0.f};
+      float totalW = 0.f;
+      scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity other, const MeshRenderer& om, const Transform& ot) {
+        if (other == target || scene.world().has<Inactive>(other)) return;
+        const auto* ol = scene.world().get<RenderLayerComp>(other);
+        const std::uint32_t lid = ol ? std::min<std::uint32_t>(ol->layerId, 63u) : 0u;
+        if ((targetMr.rciLayerMask & (1ull << lid)) == 0) return;
+        const float dx = ot.pos[0] - tp.x, dy = ot.pos[1] - tp.y, dz = ot.pos[2] - tp.z;
+        const float d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 >= r2) return;
+        // Exposicao: so objetos que realmente recebem luz (sol, ambiente ou ponto/spot) transferem cor.
+        float lit = std::min(1.f, sunLit * 0.5f + ambLit * 0.35f);
+        for (const tool::Light& l : lights) {
+          if (l.type == tool::LightType::Directional) continue;
+          const float lx = ot.pos[0] - l.position.x, ly = ot.pos[1] - l.position.y, lz = ot.pos[2] - l.position.z;
+          const float ld2 = lx * lx + ly * ly + lz * lz;
+          if (ld2 < l.range * l.range) {
+            const float att = 1.f - std::sqrt(ld2) / std::max(0.01f, l.range);
+            lit = std::min(1.f, lit + l.intensity * att * 0.4f);
+          }
+        }
+        if (lit <= 0.02f) return;
+        const float falloff = 1.f - std::sqrt(d2) / radius;
+        const float w = falloff * falloff * lit * 0.22f * inten;
+        acc.x += om.color[0] * w; acc.y += om.color[1] * w; acc.z += om.color[2] * w;
+        totalW += w;
+      });
+      if (totalW <= 1e-4f) return {0.f, 0.f, 0.f};
+      const float maxTint = std::min(0.32f, 0.22f * inten);
+      const float scale = std::min(maxTint, totalW) / totalW;
+      return {acc.x * scale, acc.y * scale, acc.z * scale};
+    };
+    auto material = [&](tool::Entity e, const MeshRenderer& mr) {
+      tool::Material m = materialFor(e, mr, memo, highlight);
+      if (mr.sspEnabled) {
+        if (const auto* sl = scene.world().get<SssLocalComp>(e); sl && sl->curve.enabled) {
+          const sss::V3 tone = sss::toneAt(sl->curve, 0.5f + 0.25f * sl->curve.wrap);
+          const float toneLum = std::max(0.2126f * tone.x + 0.7152f * tone.y + 0.0722f * tone.z, 0.15f);
+          const float k = std::clamp(sl->curve.strength, 0.f, 1.f) * (1.f - m.metallic);
+          m.albedo = {
+            std::clamp(m.albedo.x * ((1.f - k) + k * (tone.x / toneLum)), 0.f, 1.f),
+            std::clamp(m.albedo.y * ((1.f - k) + k * (tone.y / toneLum)), 0.f, 1.f),
+            std::clamp(m.albedo.z * ((1.f - k) + k * (tone.z / toneLum)), 0.f, 1.f)
+          };
+        }
+      }
+      if (mr.rciEnabled) {
+        const tool::Vec3 tint = rciTintFor(e, mr);
+        const float strength = std::min(0.35f, std::max({tint.x, tint.y, tint.z}));
+        if (strength > 1e-4f) {
+          const tool::Vec3 norm{tint.x / strength, tint.y / strength, tint.z / strength};
+          m.albedo = {
+            std::clamp(m.albedo.x * (1.f - strength * 0.65f) + norm.x * strength * 0.65f, 0.f, 1.f),
+            std::clamp(m.albedo.y * (1.f - strength * 0.65f) + norm.y * strength * 0.65f, 0.f, 1.f),
+            std::clamp(m.albedo.z * (1.f - strength * 0.65f) + norm.z * strength * 0.65f, 0.f, 1.f)
+          };
+        }
+      }
+      return m;
+    };
     // Pedacos desenhados por um objeto: um por parte (no de modelo, cada parte com o seu material; a cor editada
     // no inspector sobrepoe o material do arquivo) ou o objeto inteiro (formas e modelos antigos).
     auto pieces = [&](tool::Entity e, const MeshRenderer& mr, auto&& fn) {
@@ -2086,11 +2163,24 @@ private:
         if (const auto emd = std::as_const(scene.world()).denseView<EntityManagerTag>(); emd.n > 0) { ecs.minPixels = emd.data[0].minPixels; ecs.lodPixels1 = emd.data[0].lodPixels1; ecs.lodPixels2 = emd.data[0].lodPixels2; }
         ecs.lodHeightScale = 1.f / std::max(0.25f, renderScaleNow());
         ecs.frustum = doCull;
+        ecs.ignoreCullDist = sceneInfo.render.lighting.ssr ? sceneInfo.render.lighting.ssrIgnoreCullDist : 0.f;
         ecs.layerMask = renderLayerMask_;
         std::array<LayerLodThresholds, kMaxRenderLayers> th{};
         projSettings.renderLayers.fillGpuThresholds(th);
         for (std::size_t li = 0; li < kMaxRenderLayers; ++li) {
           ecs.layerLod[li][0] = th[li].lod1Dist; ecs.layerLod[li][1] = th[li].lod2Dist; ecs.layerLod[li][2] = th[li].cullDist; ecs.layerLod[li][3] = th[li].dissolveHighDist;
+        }
+        if (simplifyFar) {
+          const float d1 = std::max(1.f, simplifyDistance);
+          const float d2 = d1 + (1.f - std::clamp(simplifyAmount, 0.f, 0.9f)) * 40.f;
+          const float d3 = d2 + 20.f;
+          ecs.lodPixels1 = std::max(ecs.lodPixels1, 24.f + simplifyAmount * 48.f);
+          ecs.lodPixels2 = std::max(ecs.lodPixels2, 8.f + simplifyAmount * 24.f);
+          for (std::size_t li = 0; li < kMaxRenderLayers; ++li) {
+            ecs.layerLod[li][0] = std::min(ecs.layerLod[li][0], d1);
+            ecs.layerLod[li][1] = std::min(ecs.layerLod[li][1], d2);
+            ecs.layerLod[li][3] = std::min(ecs.layerLod[li][3], d3);
+          }
         }
         gpu.setEntityCullSettings(ecs);
         gpu.setEntityManager(emStore_.get());
@@ -2321,6 +2411,14 @@ private:
         }
         gpu.setBloom(sceneInfo.render.lighting.bloom && !cam.ortho, sceneInfo.render.lighting.bloomThreshold, sceneInfo.render.lighting.bloomStrength);   // camera 2D: sem bloom
         gpu.setAerialFog(sceneInfo.render.aerialFog);
+        const SssLocalComp* selSss = scene.world().alive(selected) ? scene.world().get<SssLocalComp>(selected) : nullptr;
+        const bool useSelSss = !sssCurve.enabled && selSss && selSss->curve.enabled;
+        const auto& sc = useSelSss ? selSss->curve : sssCurve;
+        gpu.setSssPrismatic(sc.enabled && !cam.ortho,
+                            {sc.shadow.x, sc.shadow.y, sc.shadow.z},
+                            {sc.neutral.x, sc.neutral.y, sc.neutral.z},
+                            {sc.highlight.x, sc.highlight.y, sc.highlight.z},
+                            sc.wrap, sc.strength);
         gpu.setFxaa(aaMode == 1);
         // Pos-processamento na GPU: so se o ceu tambem ja foi desenhado la (o da CPU entra DEPOIS do pos-processamento no caminho da CPU).
         gpu.setPostFx((pendingFx_ && gpuPostPossible() && (skyOnGpu_[vi] || !sceneInfo.sky.enabled || cam.ortho)) ? *pendingFx_ : tool::PostFx{});
@@ -2409,6 +2507,13 @@ private:
     const bool reCpu = shadows && sigCpuValid[vi] && sigCpu[vi] == sigNow;
     const bool rePoint = pointShadows && psigCpuValid[vi] && psigCpu[vi] == psigNow;
     renderer.setLighting(lf, reCpu, rePoint);
+    const SssLocalComp* selSssCpu = scene.world().alive(selected) ? scene.world().get<SssLocalComp>(selected) : nullptr;
+    const auto& scCpu = (!sssCurve.enabled && selSssCpu && selSssCpu->curve.enabled) ? selSssCpu->curve : sssCurve;
+    renderer.setSssPrismatic(scCpu.enabled && !cam.ortho,
+                             {scCpu.shadow.x, scCpu.shadow.y, scCpu.shadow.z},
+                             {scCpu.neutral.x, scCpu.neutral.y, scCpu.neutral.z},
+                             {scCpu.highlight.x, scCpu.highlight.y, scCpu.highlight.z},
+                             scCpu.wrap, scCpu.strength);
     if (shadows) { sigCpu[vi] = sigNow; sigCpuValid[vi] = true; if (renderer.shadowPassSkipped()) ++prof.counters.shadowReused; }
     if (pointShadows) { psigCpu[vi] = psigNow; psigCpuValid[vi] = true; } else psigCpuValid[vi] = false;
     if (depthGrid) {

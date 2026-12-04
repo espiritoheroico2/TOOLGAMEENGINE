@@ -33,9 +33,14 @@ enum class Section : std::uint8_t {
     SolidBody,      // corpo solido estatico leve (Escopo 05)
     LightProbe,     // sonda de iluminacao e reflexo local (Light Prism)
     SpriteRenderer, // sprite 2D: imagem, cor, espelho, pivo e ordem (plano 43, escopo 6)
-    RigidBody2D     // corpo rigido 2D (plano XY): forma, massa, gravidade propria e giro (Escopo A/B do rigidbody 2D)
+    RigidBody2D,    // corpo rigido 2D (plano XY): forma, massa, gravidade propria e giro (Escopo A/B do rigidbody 2D)
+    MaterialAsset,  // editor de material selecionado no Assets
+    MeshSubMat,     // MeshRenderer subgrupo: malha e material
+    MeshSubSurface, // MeshRenderer subgrupo: superficie, PBR, shader e normal/UV
+    MeshSubLighting,// MeshRenderer subgrupo: emissao, neblina, sombras, SSP e RCI
+    MeshSubPivot    // MeshRenderer subgrupo: pivo e eixos
 };
-inline constexpr std::size_t kSectionCount = 25;
+inline constexpr std::size_t kSectionCount = 30;
 
 // Recursos que o menu Add / Remove Resource adiciona e tira do objeto. As ferramentas tem uma entrada por tipo, na
 // mesma ordem de ToolKind (Jump, Move, Follow Target, Spin, On Collision).

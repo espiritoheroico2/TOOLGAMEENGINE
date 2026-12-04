@@ -174,6 +174,7 @@ struct Values {
   std::string message;
   std::string note;
   std::vector<vm::Pixel> px, pxB;
+  std::vector<vm::Pixel> contourA, contourB;   // contorno da area selecionada no modo Face
   std::vector<std::uint32_t> ids;
   std::vector<std::uint8_t> sel;
   bool canExtrude = false, canUndo = false, canRedo = false;
@@ -319,6 +320,8 @@ public:
       case SDL_EVENT_MOUSE_BUTTON_DOWN:
         if (e.button.button == SDL_BUTTON_LEFT) {
           if (frameDown(e.button.x, e.button.y)) return true;
+          if (zoomInBox_.contains(e.button.x, e.button.y)) { pendingZoom_ += 2.f; return true; }
+          if (zoomOutBox_.contains(e.button.x, e.button.y)) { pendingZoom_ -= 2.f; return true; }
           if (rightScrollBar_.pointerDown(e.button.x, e.button.y, rightScroll_)) return true;
           if (layout_.bottomHeader.contains(e.button.x, e.button.y)) {
             bottomOpen_ = !bottomOpen_;
@@ -613,7 +616,7 @@ private:
     const auto topTools = tool_shell::toolsInZone(reg.data(), reg.size(), tool_shell::Zone::Top);
     const char* prevGroup = nullptr;
     for (const tool_shell::ToolSpec* spec : topTools) {
-      if (row.x() > bar.x + bar.w - 64.f) break;
+      if (row.x() > bar.x + bar.w - 116.f) break;
       if (prevGroup && std::string_view(prevGroup) != spec->group) row.separator();
       prevGroup = spec->group;
       const bool en = spec->implemented && isActionEnabled(v, spec->id);
@@ -622,6 +625,17 @@ private:
       actions_.push_back({b, spec->id, en});
       if (b.contains(mouse_.x, mouse_.y)) hoverTooltip_ = tool_shell::formatTooltip(editor::T(spec->label), *spec);
     }
+    // Botoes de zoom (- / +) no canto direito da barra superior.
+    zoomOutBox_ = {bar.x + bar.w - 56.f, y, 24.f, kBtnH};
+    zoomInBox_ = {bar.x + bar.w - 28.f, y, 24.f, kBtnH};
+    auto drawZoomBtn = [&](const sui::Box& b, const char* lbl) {
+      const bool hot = b.contains(mouse_.x, mouse_.y);
+      out.rectFilled({b.x - 1.f, b.y - 1.f}, {b.x + b.w + 1.f, b.y + b.h + 1.f}, pf_.colors.border, 5.f);
+      out.rectFilled({b.x, b.y}, {b.x + b.w, b.y + b.h}, hot ? pf_.colors.buttonOn : pf_.colors.button, 4.f);
+      out.text({b.x + b.w * 0.5f, b.y + (b.h - kFont) * 0.5f}, lbl, kFont, pf_.colors.text, true);
+    };
+    drawZoomBtn(zoomOutBox_, "-");
+    drawZoomBtn(zoomInBox_, "+");
   }
 
   // Esquerda: trilho vertical de manipulacao (botoes 28x28, indicador ativo, hover e tooltip com atalho).
@@ -897,6 +911,9 @@ private:
       if (lines) out.line(v.px[i], v.pxB[i], on ? 2.5f : (v.wireframe ? 1.4f : 1.f), on ? kSelEdge : kEdge);
       else out.circleFilled(v.px[i], on ? 4.f : 2.5f, on ? (v.mode == 2 ? kSelFace : kSelVert) : kDot);
     }
+    // Contorno visivel ao redor da area selecionada (arestas de borda das faces selecionadas).
+    const std::size_t nc = std::min(v.contourA.size(), v.contourB.size());
+    for (std::size_t i = 0; i < nc; ++i) out.line(v.contourA[i], v.contourB[i], 2.5f, kSelFace);
     if (v.gizmoOk) addGizmo(v, out);
     if (gest_ == Gest::Box) addBox(out);
   }
@@ -1080,6 +1097,7 @@ private:
   std::vector<ActionButton> actions_;
   std::vector<TabButton> tabButtons_;
   std::vector<MatSlotButton> matSlotButtons_;
+  sui::Box zoomOutBox_{}, zoomInBox_{};
 
   view::ShapePainter painter_;
   sui::SpriteUiSdlRenderer& sdl_;

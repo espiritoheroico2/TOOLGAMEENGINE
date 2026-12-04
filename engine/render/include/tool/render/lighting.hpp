@@ -80,7 +80,10 @@ struct LightingSettings {
   f32 ssrStrength = 1.f;                // 0..1: intensidade maxima do reflexo (o Fresnel escala por angulo; 0.6 deixava fraco)
   u32 ssrSteps = 64;                    // passos do raio (1..64): 32 pulava paredes finas em angulos rasos
   f32 ssrMaxDist = 40.f;                // metros: alcance do raio
-  f32 ssrThickness = 0.5f;              // metros: espessura aceita para um acerto
+  f32 ssrThickness = 0.14f;              // metros: espessura aceita para um acerto (evita vazamento em paredes finas)
+  f32 ssrRoughCutoff = 0.55f;           // rugosidade maxima onde o SSR aparece (0.15..1.0)
+  f32 ssrBlur = 1.f;                    // suavizacao 5-tap do reflexo (0 = nitido/granulado, 1 = suave)
+  f32 ssrIgnoreCullDist = 0.f;          // metros: objetos ate esta distancia ignoram frustum culling (reflexos completos perto da camera; 0 = off)
   // Ray tracing (CPU): oclusao ambiente por raios reais (BVH da LightPrism) no lugar do SSAO. So o renderizador de software;
   // sombras do sol e objetos de voxel ainda nao sao ray traced.
   bool rayTracing = true;                // mestre global: false desativa a construcao e o uso de efeitos RT
@@ -179,7 +182,8 @@ struct LightFrame {
   bool ssaoOn = false;                   // SSAO ligado neste quadro (LightingSettings::ssao)
   LightPrism::Ssao::SsaoConfig ssao{};
   bool ssrOn = false;                    // SSR ligado neste quadro (LightingSettings::ssr)
-  f32 ssrStrength = 1.f, ssrMaxDist = 40.f, ssrThickness = 0.5f;
+  f32 ssrStrength = 1.f, ssrMaxDist = 40.f, ssrThickness = 0.14f;
+  f32 ssrRoughCutoff = 0.55f, ssrBlur = 1.f;
   u32 ssrSteps = 64;
   u32 pointShadowResolution = 512;
   bool shadows() const { return csm.gpu.cascadeCount > 0; }
@@ -278,6 +282,7 @@ public:
     out_.ssaoOn = cfg_.ssao; out_.ssao = makeSsaoConfig(cfg_);
     out_.ssrOn = cfg_.ssr; out_.ssrStrength = cfg_.ssrStrength; out_.ssrMaxDist = cfg_.ssrMaxDist;
     out_.ssrThickness = cfg_.ssrThickness; out_.ssrSteps = cfg_.ssrSteps;
+    out_.ssrRoughCutoff = cfg_.ssrRoughCutoff; out_.ssrBlur = cfg_.ssrBlur;
     lastView_ = v;
 
     // Sombras: so o sol que projeta, com a camera vinda da view e da projecao (a LightPrism so precisa de P00/P11).

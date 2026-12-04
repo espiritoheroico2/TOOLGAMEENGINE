@@ -289,13 +289,20 @@ class UiGpuBackend final : public UiGpuSink {
     return scissorForClip(&packet.clipRects[clipIndex], out);
   }
   bool scissorForClip(const SR::ClipRectGPU* clip, Scissor& out) const {
-    if (!clip) { out = Scissor{0, 0, static_cast<std::uint32_t>(pxW_), static_cast<std::uint32_t>(pxH_)}; return true; }
-    const float x0 = std::clamp(std::floor(std::floor(clip->minX) * scaleX_), 0.f, static_cast<float>(pxW_));
-    const float y0 = std::clamp(std::floor(std::floor(clip->minY) * scaleY_), 0.f, static_cast<float>(pxH_));
-    const float x1 = std::clamp(std::ceil(std::ceil(clip->maxX) * scaleX_), 0.f, static_cast<float>(pxW_));
-    const float y1 = std::clamp(std::ceil(std::ceil(clip->maxY) * scaleY_), 0.f, static_cast<float>(pxH_));
-    if (!(x1 > x0) || !(y1 > y0)) return false;
-    out = Scissor{static_cast<std::uint32_t>(x0), static_cast<std::uint32_t>(y0), static_cast<std::uint32_t>(x1 - x0), static_cast<std::uint32_t>(y1 - y0)};
+    const int maxW = swapW_ > 0 ? std::min(pxW_, swapW_) : pxW_;
+    const int maxH = swapH_ > 0 ? std::min(pxH_, swapH_) : pxH_;
+    if (maxW <= 0 || maxH <= 0) return false;
+    if (!clip) { out = Scissor{0, 0, static_cast<std::uint32_t>(maxW), static_cast<std::uint32_t>(maxH)}; return true; }
+    const float x0 = std::clamp(std::floor(std::floor(clip->minX) * scaleX_), 0.f, static_cast<float>(maxW));
+    const float y0 = std::clamp(std::floor(std::floor(clip->minY) * scaleY_), 0.f, static_cast<float>(maxH));
+    const float x1 = std::clamp(std::ceil(std::ceil(clip->maxX) * scaleX_), 0.f, static_cast<float>(maxW));
+    const float y1 = std::clamp(std::ceil(std::ceil(clip->maxY) * scaleY_), 0.f, static_cast<float>(maxH));
+    const std::uint32_t ix0 = static_cast<std::uint32_t>(x0);
+    const std::uint32_t iy0 = static_cast<std::uint32_t>(y0);
+    const std::uint32_t ix1 = static_cast<std::uint32_t>(x1);
+    const std::uint32_t iy1 = static_cast<std::uint32_t>(y1);
+    if (ix1 <= ix0 || iy1 <= iy0) return false;
+    out = Scissor{ix0, iy0, ix1 - ix0, iy1 - iy0};
     return true;
   }
 

@@ -222,12 +222,12 @@ class HierarchyPanel {
             case SDL_EVENT_MOUSE_BUTTON_UP:
                 return onUp(e.button.x, e.button.y);
             case SDL_EVENT_MOUSE_WHEEL:
-                if (!contains(e.wheel.mouse_x, e.wheel.mouse_y)) return false;
                 if (menuOpen_ && menuBox().contains(e.wheel.mouse_x - rect_.x, e.wheel.mouse_y - rect_.y)) {
                     // Roda do mouse sobre o menu Create: rola a lista de tipos, sem mexer na lista da janela.
                     menuFirst_ = std::clamp(menuFirst_ - static_cast<int>(e.wheel.y), 0, maxMenuFirst());
                     return true;
                 }
+                if (!contains(e.wheel.mouse_x, e.wheel.mouse_y)) return false;
                 scrollBy(-e.wheel.y * rowH() * Metrics::kWheelRows);
                 return true;
             case SDL_EVENT_KEY_DOWN:
@@ -321,6 +321,16 @@ class HierarchyPanel {
         menuItems_.clear();
         if (!SR::IsFramePacketValid(packet_)) return true;
         return sdl_.draw(renderer, packet_);
+    }
+
+    // true se ha algum menu flutuante aberto (+ Create, contexto ou submenu).
+    [[nodiscard]] bool hasOpenMenu() const { return visible_ && (menuOpen_ || contextOpen_ || subOpen_ != 0); }
+    [[nodiscard]] bool inAnyMenu(float x, float y) const {
+        if (!visible_) return false;
+        const float lx = x - rect_.x, ly = y - rect_.y;
+        return (subOpen_ != 0 && subMenuBox().contains(lx, ly)) ||
+               (contextOpen_ && contextMenuBox().contains(lx, ly)) ||
+               (menuOpen_ && menuBox().contains(lx, ly));
     }
 
     // true se o mouse esta sobre o campo de renomear (cursor de texto).
@@ -445,11 +455,11 @@ class HierarchyPanel {
         hoverSub_ = -1;
     }
 
-    // Caixa do menu Create, presa dentro da janela.
+    // Caixa do menu Create (pode sair abaixo do painel: drawMenus usa recorte da janela inteira).
     [[nodiscard]] sui::Box menuBox() const {
         const float rows = static_cast<float>(std::min(kMenuRows, Metrics::kMenuVisibleRows));
-        const float h = std::min(Metrics::kRowH * rows + 8.f, std::max(0.f, rect_.h - Metrics::kToolbarH - 8.f));
-        const float w = std::min(Metrics::kMenuW, std::max(120.f, rect_.w - Metrics::kPad));
+        const float h = Metrics::kRowH * rows + 8.f;
+        const float w = std::min(Metrics::kMenuW, std::max(160.f, rect_.w - Metrics::kPad));
         return {std::clamp(createX_, 0.f, std::max(0.f, rect_.w - w)),
                 Metrics::kToolbarH, w, h};
     }
@@ -500,24 +510,7 @@ class HierarchyPanel {
 
     // ---------- Clique, arraste e teclado ----------
     bool onDown(float x, float y, std::uint64_t ticks) {
-        if (!contains(x, y)) {
-            focused_ = false;
-            if (renaming_) commitRename();
-            closeMenus();
-            return false;
-        }
-        focused_ = true;
-        if (renaming_ && !renameField().contains(x - rect_.x, y - rect_.y)) commitRename();
-        if (bar_.pointerDown(x - rect_.x, y - rect_.y, scrollY_)) {   // barra de rolagem unica: polegar arrasta, trilho pagina
-            clampScroll();
-            return true;
-        }
-        if (renaming_) {
-            moveRenameCaret(x, y);
-            renameDragging_ = true;
-            return true;
-        }
-        if (subOpen_ != 0) {   // submenu de tipos: escolher um adiciona o elemento (Create: ao canvas selecionado)
+        if (subOpen_ != 0) {   // submenu de tipos: pode sair da moldura do painel
             const int sub = subItemAt(x, y);
             if (sub >= 0) {
                 pending_.push_back(Action{Act::AddElem, subOpen_ == 1 ? contextTarget_ : hm::NoId, hm::NoId, sub, {}});
@@ -533,8 +526,11 @@ class HierarchyPanel {
                 return true;
             }
             closeMenus();
-            if (item >= 0) applyContextAction(contextItems_[static_cast<std::size_t>(item)].cmd);
-            else return onDown(x, y, ticks);
+            if (item >= 0) {
+                applyContextAction(contextItems_[static_cast<std::size_t>(item)].cmd);
+                return true;
+            }
+            if (!contains(x, y)) { focused_ = false; return false; }
             return true;
         }
         if (menuOpen_) {
@@ -545,7 +541,28 @@ class HierarchyPanel {
             }
             closeMenus();
             hoverCreateItem_ = -1;
-            if (item >= 0) pending_.push_back(Action{Act::Create, hm::NoId, hm::NoId, item, {}});
+            if (item >= 0) {
+                pending_.push_back(Action{Act::Create, hm::NoId, hm::NoId, item, {}});
+                return true;
+            }
+            if (!contains(x, y)) { focused_ = false; return false; }
+            return true;
+        }
+        if (!contains(x, y)) {
+            focused_ = false;
+            if (renaming_) commitRename();
+            closeMenus();
+            return false;
+        }
+        focused_ = true;
+        if (renaming_ && !renameField().contains(x - rect_.x, y - rect_.y)) commitRename();
+        if (bar_.pointerDown(x - rect_.x, y - rect_.y, scrollY_)) {   // barra de rolagem unica: polegar arrasta, trilho pagina
+            clampScroll();
+            return true;
+        }
+        if (renaming_) {
+            moveRenameCaret(x, y);
+            renameDragging_ = true;
             return true;
         }
         if (scaleBox().contains(x - rect_.x, y - rect_.y)) {   // slider de texto: o clique ja ajusta, e o arraste segue
@@ -669,7 +686,7 @@ class HierarchyPanel {
             if (over >= 0) subOpen_ = contextItems_[static_cast<std::size_t>(over)].cmd == kCtxAddElem ? 1 : (subOpen_ == 1 ? 0 : subOpen_);
             if (over >= 0 || subItemAt(x, y) < 0) hoverContextItem_ = over;
         }
-        return dragging || contains(x, y);
+        return dragging || contains(x, y) || inAnyMenu(x, y);
     }
 
     // Soltar o botao: encerra arrasto (barra, selecao de texto ou linha) e aplica o resultado.
@@ -680,7 +697,7 @@ class HierarchyPanel {
             renameDragging_ = false;
             return true;
         }
-        if (drag_.Phase() == Dd::DragPhase::Idle) return contains(x, y);
+        if (drag_.Phase() == Dd::DragPhase::Idle) return contains(x, y) || inAnyMenu(x, y);
         const auto result = drag_.PointerUp(SU::Vec2{x - rect_.x, y - rect_.y}, buildTargets());
         if (result) dropOn(*result);
         return true;
@@ -1128,16 +1145,18 @@ class HierarchyPanel {
     // Menu "+ Create": so existe com o botao aberto. Fica acima da lista (canvas proprio).
     void buildOverlay() {
         overlay_.clear();
+        const SU::Vec4 menuHoverCol{theme_.accent.x, theme_.accent.y, theme_.accent.z, 0.32f};
         if (menuOpen_) {
             const sui::Box menu = menuBox();
-            overlay_.addSolid(menu.x, menu.y, menu.w, menu.h, colors_.menu, Metrics::kMenuZ);
+            overlay_.addSolid(menu.x - 1.f, menu.y - 1.f, menu.w + 2.f, menu.h + 2.f, theme_.divider, Metrics::kMenuZ - 0.002f, 4.f);
+            overlay_.addSolid(menu.x, menu.y, menu.w, menu.h, colors_.menu, Metrics::kMenuZ, 3.f);
             // So as linhas a partir de menuFirst_ cabem na caixa; o resto aparece ao rolar.
             const int visible = std::min(kMenuRows, Metrics::kMenuVisibleRows);
             for (int r = 0; r < visible; ++r) {
                 const int i = menuFirst_ + r;
                 const float y = menu.y + static_cast<float>(r) * Metrics::kRowH;
                 if (i == hoverCreateItem_) {
-                    overlay_.addSolid(menu.x + 2.f, y + 1.f, menu.w - 4.f - Metrics::kMenuScrollW, Metrics::kRowH - 2.f, colors_.rowHover, Metrics::kMenuHoverZ);
+                    overlay_.addSolid(menu.x + 2.f, y + 1.f, menu.w - 4.f - Metrics::kMenuScrollW, Metrics::kRowH - 2.f, menuHoverCol, Metrics::kMenuHoverZ, 3.f);
                 }
                 const float textY = y + (Metrics::kRowH - overlay_.lineHeight(Metrics::kFont)) * 0.5f;
                 const std::string text = i < kCreateCount ? std::string(T(kCreateLabels[i])) : std::string(T("Canvas element")) + "  >";
@@ -1154,12 +1173,13 @@ class HierarchyPanel {
         }
         if (contextOpen_) {
             const sui::Box menu = contextMenuBox();
-            overlay_.addSolid(menu.x, menu.y, menu.w, menu.h, colors_.menu, Metrics::kMenuZ);
+            overlay_.addSolid(menu.x - 1.f, menu.y - 1.f, menu.w + 2.f, menu.h + 2.f, theme_.divider, Metrics::kMenuZ - 0.002f, 4.f);
+            overlay_.addSolid(menu.x, menu.y, menu.w, menu.h, colors_.menu, Metrics::kMenuZ, 3.f);
             for (int i = 0; i < static_cast<int>(contextItems_.size()); ++i) {
                 const CtxItem& it = contextItems_[static_cast<std::size_t>(i)];
                 const float y = menu.y + static_cast<float>(i) * Metrics::kRowH;
                 if (i == hoverContextItem_) {
-                    overlay_.addSolid(menu.x + 2.f, y + 1.f, menu.w - 4.f, Metrics::kRowH - 2.f, colors_.rowHover, Metrics::kMenuHoverZ);
+                    overlay_.addSolid(menu.x + 2.f, y + 1.f, menu.w - 4.f, Metrics::kRowH - 2.f, menuHoverCol, Metrics::kMenuHoverZ, 3.f);
                 }
                 const float textY = y + (Metrics::kRowH - overlay_.lineHeight(Metrics::kFont)) * 0.5f;
                 const std::string text = std::string(T(it.label)) + (it.cmd == kCtxAddElem ? "  >" : "");
@@ -1169,11 +1189,12 @@ class HierarchyPanel {
         subOverlay_.clear();
         if (subOpen_ != 0 && (menuOpen_ || contextOpen_)) {   // submenu com os tipos de elemento de UI (canvas proprio)
             const sui::Box sub = subMenuBox();
-            subOverlay_.addSolid(sub.x, sub.y, sub.w, sub.h, colors_.menu, Metrics::kSubZ);
+            subOverlay_.addSolid(sub.x - 1.f, sub.y - 1.f, sub.w + 2.f, sub.h + 2.f, theme_.divider, Metrics::kSubZ - 0.002f, 4.f);
+            subOverlay_.addSolid(sub.x, sub.y, sub.w, sub.h, colors_.menu, Metrics::kSubZ, 3.f);
             for (int i = 0; i < hm::kElemKindCount; ++i) {
                 const float y = sub.y + static_cast<float>(i) * Metrics::kRowH;
                 if (i == hoverSub_) {
-                    subOverlay_.addSolid(sub.x + 2.f, y + 1.f, sub.w - 4.f, Metrics::kRowH - 2.f, colors_.rowHover, Metrics::kSubHoverZ);
+                    subOverlay_.addSolid(sub.x + 2.f, y + 1.f, sub.w - 4.f, Metrics::kRowH - 2.f, menuHoverCol, Metrics::kSubHoverZ, 3.f);
                 }
                 const float textY = y + (Metrics::kRowH - subOverlay_.lineHeight(Metrics::kFont)) * 0.5f;
                 subOverlay_.addText(sub.x + Metrics::kPad, textY, T(hm::kElemKindNames[i]), Metrics::kFont, theme_.text,

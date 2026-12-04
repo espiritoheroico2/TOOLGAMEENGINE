@@ -50,6 +50,24 @@ struct ExportPreset {
   bool compressAssets = true, stripEditorData = true;
 };
 
+struct AudioChannelDef {
+  std::string name = "Master";
+  float volume = 1.f;
+  bool muted = false;
+};
+
+struct AudioSettings {
+  int format = 0;       // 0 = PCM 32-bit Float, 1 = PCM 16-bit, 2 = Compressed (Vorbis/Opus)
+  bool stereo = true;   // true = Stereo, false = Mono
+  int outputMode = 0;   // 0 = Headset, 1 = Speakers, 2 = TV
+  std::vector<AudioChannelDef> channels{{"Master", 1.f, false}, {"SFX", 1.f, false}, {"Music", 0.8f, false}};
+};
+
+struct PlatformSettings {
+  bool directStorage = true;
+  bool shaderCache = true;
+};
+
 // Modo do projeto escolhido na criacao: 3D (completo), 2D (desativa recursos 3D pesados e trava camera 2D) ou Hibrido.
 enum class ProjectMode : int { Mode3D = 0, Mode2D = 1, Hybrid = 2 };
 
@@ -68,6 +86,8 @@ struct ProjectSettings {
   struct Info { std::string studio, country, city, version = "1.0.0.0", description, copyright, website; } info;
   // Configuracoes da engine e do usuario deste projeto (bloco "engine" do project.json).
   EngineSettings engine;
+  AudioSettings audio;
+  PlatformSettings platform;
   // Camadas de renderizacao e LOD Dissolve por camada (salvos em project.json).
   RenderLayerRegistry renderLayers;
 
@@ -138,6 +158,28 @@ struct ProjectSettings {
     j.set("editorInfo", in);
     j.set("engine", engine.toJson());
     j.set("renderLayers", renderLayers.toJson());
+    {
+      Json au = Json::object();
+      au.set("format", audio.format);
+      au.set("stereo", audio.stereo);
+      au.set("outputMode", audio.outputMode);
+      Json chs = Json::array();
+      for (const auto& c : audio.channels) {
+        Json co = Json::object();
+        co.set("name", c.name);
+        co.set("volume", static_cast<double>(c.volume));
+        co.set("muted", c.muted);
+        chs.push(co);
+      }
+      au.set("channels", chs);
+      j.set("audioSettings", au);
+    }
+    {
+      Json pl = Json::object();
+      pl.set("directStorage", platform.directStorage);
+      pl.set("shaderCache", platform.shaderCache);
+      j.set("platformSettings", pl);
+    }
     return j;
   }
   void fromJson(const tool::Json& j) {
@@ -165,6 +207,28 @@ struct ProjectSettings {
     engine = EngineSettings::fromJson(j["engine"]);
     if (j.has("renderLayers")) renderLayers.fromJson(j["renderLayers"]);
     else renderLayers.ensureDefault();
+    if (j.has("audioSettings") && j["audioSettings"].isObject()) {
+      const auto& au = j["audioSettings"];
+      audio.format = std::clamp(static_cast<int>(ser::num(au, "format", 0.f)), 0, 2);
+      audio.stereo = ser::flag(au, "stereo", true);
+      audio.outputMode = std::clamp(static_cast<int>(ser::num(au, "outputMode", 0.f)), 0, 2);
+      if (au["channels"].isArray() && !au["channels"].items().empty()) {
+        audio.channels.clear();
+        for (const auto& co : au["channels"].items()) {
+          if (!co.isObject() || audio.channels.size() >= 16) continue;
+          AudioChannelDef c;
+          c.name = co["name"].asString().empty() ? "Channel" : co["name"].asString().substr(0, 32);
+          c.volume = ser::clampNum(co, "volume", 1.f, 0.f, 2.f);
+          c.muted = ser::flag(co, "muted", false);
+          audio.channels.push_back(std::move(c));
+        }
+      }
+    }
+    if (j.has("platformSettings") && j["platformSettings"].isObject()) {
+      const auto& pl = j["platformSettings"];
+      platform.directStorage = ser::flag(pl, "directStorage", true);
+      platform.shaderCache = ser::flag(pl, "shaderCache", true);
+    }
   }
   bool save(const Project& p) const { return writeTextFile(p.root / "project.json", toJson().dump()); }
   bool load(const Project& p) {

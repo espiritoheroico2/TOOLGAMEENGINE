@@ -588,6 +588,21 @@ void syncAssetsPanel(Editor& ed, editor::assetsui::Panel& panel) {
   }
   ed_::ui().folder = s.folder;       // importacoes (processImports) usam a pasta desta janela
   ed_::ui().selected = s.selected;    // a janela Scenes oferece Assign para o item selecionado
+  // Clicar em um material no Assets abre todas as suas configuracoes no Inspector.
+  static std::string lastPickedAsset;
+  if (s.selected != lastPickedAsset) {
+    lastPickedAsset = s.selected;
+    auto isMatFile = [](const std::string& p) {
+      return (p.rfind("Materials/", 0) == 0 && p.size() > 5 && p.compare(p.size() - 5, 5, ".json") == 0) ||
+             (p.size() > 9 && p.compare(p.size() - 9, 9, ".mat.json") == 0);
+    };
+    if (isMatFile(s.selected)) {
+      ed.selectedMaterialPath = s.selected;
+      ed.selectedMaterialLoadedPath.clear();
+      ed.selected = tool::Entity{};
+      ed.requestFrame();
+    }
+  }
 }
 
 // Item da pasta atual pelo caminho relativo (nullptr se nao existe).
@@ -737,6 +752,7 @@ void applyAssetsActions(Editor& ed, editor::assetsui::Panel& panel, const std::v
         break;
       case A::Confirm: confirmAsset(ed, s); break;
       case A::Delete:
+        AM::Finish(s);   // garante que nenhum botao da barra fique bloqueado em modo inline
         if (gModal && !s.selected.empty()) {
           const std::string targetRel = s.selected;
           gModal->openConfirm("Excluir arquivo?", "Excluir '" + targetRel + "' permanentemente?", "Excluir", "Cancelar",
@@ -746,6 +762,7 @@ void applyAssetsActions(Editor& ed, editor::assetsui::Panel& panel, const std::v
               deleteSelectedAsset(ed, st);
               ed.requestFrame();
             }, true);
+          ed.requestFrame();   // exibe o popup no quadro imediato sem esperar novo movimento do mouse
         } else {
           deleteSelectedAsset(ed, s);
         }
@@ -799,6 +816,37 @@ void applyAssetsActions(Editor& ed, editor::assetsui::Panel& panel, const std::v
         s.textOpen = false;
         AM::Finish(s);
         break;
+      case A::NewMaterial: {
+        std::error_code ec;
+        const std::filesystem::path dir = ed.project.root / s.folder;
+        std::filesystem::create_directories(dir, ec);
+        const bool inMatFolder = s.folder == "Materials" || s.folder.rfind("Materials/", 0) == 0;
+        const std::string ext = inMatFolder ? ".json" : ".mat.json";
+        std::filesystem::path dst;
+        std::string matName;
+        for (int n = 1; n < 1000; ++n) {
+          matName = n == 1 ? "NewMaterial" : ("NewMaterial_" + std::to_string(n));
+          dst = dir / (matName + ext);
+          if (!std::filesystem::exists(dst, ec)) break;
+        }
+        editor::material_asset::MaterialAsset ma;
+        ma.name = matName;
+        std::string err;
+        if (editor::material_asset::save(dst.string(), ma, err)) {
+          ed_::touchAssets();
+          const std::string rel = ed.project.relative(dst);
+          s.selected = rel;
+          ed.selectedMaterialPath = rel;
+          ed.selectedMaterialAsset = ma;
+          ed.selectedMaterialLoadedPath = rel;
+          ed.selected = tool::Entity{};
+          s.status = std::string(T("Created material: ")) + rel;
+          ed.requestFrame();
+        } else {
+          s.status = err;
+        }
+        break;
+      }
       default: break;
     }
   }
@@ -882,7 +930,26 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   syncUiElemSelection(ed);
   tool::World& w = ed.scene.world();
   c.hasObject = w.alive(ed.selected);
-  if (!c.hasObject) return c;
+  if (c.hasObject) {
+    ed.selectedMaterialPath.clear();
+  } else {
+    if (!ed.selectedMaterialPath.empty()) {
+      if (ed.selectedMaterialLoadedPath != ed.selectedMaterialPath) {
+        std::string err;
+        if (editor::material_asset::load(ed.project.resolve(ed.selectedMaterialPath).string(), ed.selectedMaterialAsset, err)) {
+          ed.selectedMaterialLoadedPath = ed.selectedMaterialPath;
+        } else {
+          ed.selectedMaterialPath.clear();
+          ed.selectedMaterialLoadedPath.clear();
+        }
+      }
+      if (!ed.selectedMaterialPath.empty()) {
+        c.materialAsset = &ed.selectedMaterialAsset;
+        c.materialAssetPath = ed.selectedMaterialPath;
+      }
+    }
+    return c;
+  }
   const tool::Entity e = ed.selected;
   if (!ed.playing) ed.refreshScriptVars(e);   // M9: variaveis [visible] do script (antes de pegar os outros ponteiros)
   c.scriptVars = w.get<ed_::ScriptVars>(e);
@@ -1280,6 +1347,14 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
   };
   h.syncMeshSlots = [&ed] { ed.meshMatOwner = tool::Entity{}; ed.requestFrame(); };
   h.syncSprite = [&ed] { ed_::syncSpriteMesh(ed.scene.world(), ed.selected); };
+  h.saveMaterialAsset = [&ed] {
+    if (ed.selectedMaterialPath.empty()) return;
+    std::string err;
+    if (editor::material_asset::save(ed.project.resolve(ed.selectedMaterialPath).string(), ed.selectedMaterialAsset, err)) {
+      ed.materials.poll(ed.project.root.string());
+      ed.requestFrame();
+    }
+  };
   h.removePhysics = [&ed] { ed.scene.world().remove<ed_::PhysicsComp>(ed.selected); };
   h.removeSolidBody = [&ed] { ed.scene.world().remove<ed_::SolidBodyComp>(ed.selected); };
   h.actionNames = [&ed](int player, int kind) {   // lista do combo de acao (scheme do jogador)
@@ -2200,6 +2275,20 @@ void buildMeshOverlay(Editor& ed, tool::Entity sel, const tool::Camera& cam, int
       const tool::Vec3 c = (mesh->pos[mesh->idx[t * 3]] + mesh->pos[mesh->idx[t * 3 + 1]] + mesh->pos[mesh->idx[t * 3 + 2]]) * (1.f / 3.f);
       if (toWin(c, a)) { v.px.push_back(a); v.ids.push_back(static_cast<std::uint32_t>(t)); }
     }
+    // Contorno da area selecionada: projeta as arestas de borda dos triangulos selecionados.
+    auto toWinNoOcc = [&](tool::Vec3 p, Pixel& out) {
+      const tool::Vec4 c = m.mul({p.x, p.y, p.z, 1.f});
+      if (c.w <= 0.f) return false;
+      out = {ox + (c.x / c.w * 0.5f + 0.5f) * v.texW * s, oy + (1.f - (c.y / c.w * 0.5f + 0.5f)) * v.texH * s};
+      return out.x >= body.x && out.x <= body.x + body.w && out.y >= body.y && out.y <= body.y + body.h;
+    };
+    const auto boundary = editor::mesh_edit::selectionBoundaryEdges(*mesh, flags);
+    for (const auto& [ia, ib] : boundary) {
+      if (toWinNoOcc(mesh->pos[ia], a) && toWinNoOcc(mesh->pos[ib], b)) {
+        v.contourA.push_back(a);
+        v.contourB.push_back(b);
+      }
+    }
   }
   v.sel.resize(v.ids.size());
   for (std::size_t i = 0; i < v.ids.size(); ++i) v.sel[i] = flags[v.ids[i]];
@@ -2608,8 +2697,15 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r)
     auto& f = ed.meshSel[static_cast<std::size_t>(mode)];
     if (!r.selectAdd) std::fill(f.begin(), f.end(), std::uint8_t{0});
     if (r.selectIndex >= 0 && static_cast<std::size_t>(r.selectIndex) < f.size()) {
-      auto& s = f[static_cast<std::size_t>(r.selectIndex)];
-      s = r.selectAdd ? static_cast<std::uint8_t>(s ^ 1) : std::uint8_t{1};
+      const std::uint8_t nextVal = r.selectAdd ? static_cast<std::uint8_t>(f[static_cast<std::size_t>(r.selectIndex)] ^ 1) : std::uint8_t{1};
+      if (mode == 2 && curMesh) {
+        // Modo Face: seleciona/desmarca toda a face logica coplanar conectada por aresta.
+        for (std::size_t t : me::coplanarFaceGroup(*curMesh, static_cast<std::size_t>(r.selectIndex))) {
+          if (t < f.size()) f[t] = nextVal;
+        }
+      } else {
+        f[static_cast<std::size_t>(r.selectIndex)] = nextVal;
+      }
     }
   }
   if (r.close) ed.showEditMesh = false;
@@ -3091,14 +3187,23 @@ enum FormId : int {
     kLitShadows = 740, kLitShadowDistance, kLitSplitLambda, kLitBlend, kLitCasterExt, kLitDepthBias, kLitNormalBias, kLitSnap,
     kLitPointShadowLights = 750, kLitPointShadowRes,
     kLitSsao = 760, kLitSsaoKernel, kLitSsaoRadius, kLitSsaoBias, kLitSsaoPower,
-    kLitSsr = 860, kLitSsrStrength,   // reflexo por tela (SSR)
+    kLitSsrSteps = 855, kLitSsrMaxDist, kLitSsrThickness, kLitSsrRoughCutoff, kLitSsrBlur,
+    kLitSsr = 860, kLitSsrStrength, kLitSsrIgnoreCullDist, kLitSsrRecvToggle, kLitSsrEmitToggle,   // reflexo por tela (SSR)
+    kLitSssPrismatic = 865, kLitSssOpen,   // Subsurface Prismatic (curva de 3 tons no Light Prism)
     kLitRayTracing = 770, kLitRtAo, kLitRtAoRays, kLitRtAoRadius,
     kLitBloom = 780, kLitBloomStrength,
     kLitAmbient = 790, kLitPreExposure,
     kLitPostEnabled = 800, kLitPostExposure, kLitPostContrast, kLitPostSaturation, kLitPostTintR, kLitPostTintG,
     kLitPostTintB, kLitPostTintStrength, kLitPostVignette, kLitPostVignetteSize, kLitPostSharpen, kLitPostReset,
     kBg2dR = 880, kBg2dG, kBg2dB,   // cor de fundo da cena 2D (sceneInfo.background), so aparece em cena 2D
+    kSndFormat = 890, kSndStereo, kSndMode, kSndNewName, kSndAdd,
+    kExpPlatform = 910, kExpAppName, kExpCompress, kExpStrip, kExpOpenWindow,
+    kPlatDirectStorage = 920, kPlatShaderCache,
+    kLitSsrRecvBase = 3000, kLitSsrEmitBase = 3100,   // RenderLayers no SSR (id 0..63)
+    kSndVolBase = 3200, kSndMuteBase = 3300, kSndDelBase = 3400,
 };
+bool gSsrRecvOpen = false, gSsrEmitOpen = false;
+std::string gSndNewChannelName = "Voice";
 
 // Estado da aba Tags (alias digitado, alvo, renomeacao, mensagem).
 struct TagsFormState {
@@ -3304,29 +3409,20 @@ void addInterfaceExtraRows(Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Toggle(kOptIdle, T("Idle rendering"), ed.idleRendering));
 }
 
-// Linhas da categoria Quality (depois dos controles fixos): imagem, desempenho, culling, cache de malhas e simplificacao.
+// Linhas da categoria Optimization: culling, Hi-Z, buffers/cache e simplificacao de malhas.
 void addOptimizingRows(Editor& ed, editor::settings_form::Rows& rows) {
     using namespace formrow;
     const auto& r = ed.sceneInfo.render;
-    rows.push_back(Head(T("Image & Post-processing")));
-    rows.push_back(Toggle(kLitSsao, T("SSAO ambient occlusion"), r.lighting.ssao));
-    rows.push_back(Toggle(kLitBloom, T("Bloom glow"), r.lighting.bloom));
-    if (r.lighting.bloom) rows.push_back(Slide(kLitBloomStrength, T("Bloom strength"), r.lighting.bloomStrength, 0.f, 4.f));
-    rows.push_back(Toggle(kLitAerialFog, T("Aerial perspective / Height fog"), r.aerialFog.enabled));
-    if (r.aerialFog.enabled) {
-        rows.push_back(Slide(kLitAerialDensity, T("Fog density"), r.aerialFog.density, 0.f, 0.02f));
-        rows.push_back(Slide(kLitAerialStart, T("Fog start distance (m)"), r.aerialFog.startDist, 0.f, 2000.f));
-    }
     rows.push_back(Head(T("Performance & Culling")));
     rows.push_back(Toggle(kLitFrustum, T("Frustum culling"), r.frustumCull));
     const int occIdx = (r.occlusionMode == "off" || !r.occlusionCull) ? 2 : (r.occlusionMode == "cpu" ? 1 : 0);
-    rows.push_back(Drop(kOptOccMode, T("Occlusion culling"),
+    rows.push_back(Drop(kOptOccMode, T("Occlusion culling (Hi-Z / CPU)"),
                         {std::string(T("GPU Hi-Z")), std::string(T("CPU software")), std::string(T("Off"))}, occIdx));
     rows.push_back(Slide(kLitDrawDistance, T("Draw distance (m, 0 = auto 8 km)"), r.drawDistance, 0.f, 20000.f, true));
-    rows.push_back(Head(T("Mesh cache")));
+    rows.push_back(Head(T("Buffers & Mesh Cache")));
     rows.push_back(Slide(kOptChunkCache, T("Mesh chunk cache"), static_cast<float>(ed.chunkCacheMax),
                          static_cast<float>(::editor::settings_model::kChunkCacheMin), static_cast<float>(::editor::settings_model::kChunkCacheMax), true));
-    rows.push_back(Head(T("Mesh simplification")));
+    rows.push_back(Head(T("Mesh simplification (LOD & ECS)")));
     rows.push_back(Check(kOptSimplify, T("Simplify distant meshes"), ed.simplifyFar));
     rows.push_back(Slide(kOptSimplifyDist, T("Simplify beyond (m)"), ed.simplifyDistance,
                          ::editor::settings_model::kSimplifyDistanceMin, ::editor::settings_model::kSimplifyDistanceMax));
@@ -3399,20 +3495,6 @@ void addLightingRows(Editor& ed, editor::settings_form::Rows& rows) {
     auto& L = r.lighting;
     auto u32f = [](tool::u32 v) { return static_cast<float>(v); };
     rows.push_back(Dim(F("These settings belong to the scene '%s' and are saved with it.", ed.sceneInfo.name.c_str())));
-    rows.push_back(Check(kLitFrustum, T("Frustum culling (skip objects outside the camera view)"), r.frustumCull));
-    rows.push_back(Check(kLitOcclusion, T("Occlusion culling (skip objects hidden behind big objects)"), r.occlusionCull));
-    rows.push_back(Dim(T("Objects completely behind a large object from the camera are not drawn. Works with perspective cameras. Objects that cast shadows are always drawn.")));
-    rows.push_back(Slide(kLitDrawDistance, T("Draw distance (0 = each camera's Far)"), r.drawDistance, 0.f, 20000.f));
-    rows.push_back(Dim(T("Objects farther than this are not drawn in Scene and Game views (Reversed-Z supports up to 20 km without z-fighting).")));
-    rows.push_back(Check(kLitAerialFog, T("Aerial Perspective / Height Fog (global atmospheric haze)"), r.aerialFog.enabled));
-    if (r.aerialFog.enabled) {
-        rows.push_back(Slide(kLitAerialDensity, T("Aerial density"), r.aerialFog.density, 0.f, 0.01f, false, F("%.4f", r.aerialFog.density)));
-        rows.push_back(Slide(kLitAerialStart, T("Aerial start distance (m)"), r.aerialFog.startDist, 0.f, 2000.f));
-        rows.push_back(Slide(kLitAerialHeight, T("Fog base height (m)"), r.aerialFog.heightBase, -200.f, 500.f));
-        rows.push_back(Slide(kLitAerialFalloff, T("Height falloff"), r.aerialFog.heightFalloff, 0.f, 0.1f, false, F("%.3f", r.aerialFog.heightFalloff)));
-        rows.push_back(Slide(kLitAerialMax, T("Max haze opacity"), r.aerialFog.maxOpacity, 0.f, 1.f));
-    }
-
     // Fundo da cena 2D: cor RGB (o seletor com alfa do grupo de cor abre ao clicar). So existe em cena 2D.
     if (ed.sceneInfo.twoD) {
         rows.push_back(Head(T("Background (2D scene)")));
@@ -3426,7 +3508,6 @@ void addLightingRows(Editor& ed, editor::settings_form::Rows& rows) {
         rows.push_back(Slide(kLitSunR, channel("Light color", "R"), g->color[0], 0.f, 1.f));
         rows.push_back(Slide(kLitSunG, channel("Light color", "G"), g->color[1], 0.f, 1.f));
         rows.push_back(Slide(kLitSunB, channel("Light color", "B"), g->color[2], 0.f, 1.f));
-        // Quarta linha (A) faz a cor do sol virar um color picker com alfa (padrao de todas as cores da engine).
         rows.push_back(Slide(kLitSunA, channel("Light color", "A"), g->color[3], 0.f, 1.f));
         rows.push_back(Slide(kLitSunIntensity, T("Intensity"), g->intensity, 0.f, 20.f));
         rows.push_back(Slide(kLitSunAzimuth, T("Direction (azimuth)"), g->azimuth, 0.f, 360.f, false, F("%.0f deg", g->azimuth)));
@@ -3439,15 +3520,8 @@ void addLightingRows(Editor& ed, editor::settings_form::Rows& rows) {
 
     // Light Prism: qualidade (preset ou custom).
     rows.push_back(Head(T("Light Prism: quality")));
-    rows.push_back(Dim(T("The lighting of the engine (lights, clusters, shadows and ambient) is computed by the Light Prism library, on the CPU and on the GPU.")));
     rows.push_back(Drop(kLitTier, T("Quality preset"), {std::string(T("Mobile")), std::string(T("Low")), std::string(T("Medium")), std::string(T("High"))}, L.tier));
     rows.push_back(Check(kLitCustom, T("Custom values (override the preset)"), L.custom));
-    if (!L.custom) {
-        const auto q = tool::makeQuality(L);
-        rows.push_back(Dim(F("Preset: %u shadow cascades, %u px per cascade, %u PCF taps, %u lights per cluster",
-                             static_cast<unsigned>(q.csmCascades), static_cast<unsigned>(q.shadowMapResolution),
-                             static_cast<unsigned>(q.pcfTaps), static_cast<unsigned>(q.maxLightsPerCluster))));
-    }
     rows.push_back(Slide(kLitCascades, T("Shadow cascades"), u32f(L.csmCascades), 1.f, 4.f, true, {}, L.custom));
     {
         const int qi = L.shadowMapResolution <= 512 ? 0 : L.shadowMapResolution <= 1024 ? 1 : L.shadowMapResolution <= 2048 ? 2 : 3;
@@ -3465,14 +3539,11 @@ void addLightingRows(Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Slide(kLitIndicesCluster, T("Light indices per cluster"), u32f(L.indicesPerCluster), 1.f, 64.f, true, {}, L.custom));
     rows.push_back(Slide(kLitAutoRadius, T("Auto radius cutoff"), L.autoRadiusCutoff, 0.f, 0.2f, false, {}, L.custom));
 
-    // Orcamento de luzes (sempre editavel).
     rows.push_back(Head(T("Light budget")));
     rows.push_back(Slide(kLitMaxPoint, T("Max point lights"), u32f(L.maxPointLights), 1.f, 16384.f, true));
     rows.push_back(Slide(kLitMaxSpot, T("Max spot lights"), u32f(L.maxSpotLights), 1.f, 4096.f, true));
-    rows.push_back(Dim(T("Lights beyond the budget are dropped (the scene reports how many in Profiler > Rendering).")));
 
-    // Sombras do sol (cascatas).
-    rows.push_back(Head(T("Shadows (sun cascades)")));
+    rows.push_back(Head(T("Shadows (sun cascades & point/spot)")));
     rows.push_back(Check(kLitShadows, T("Enable shadows"), L.shadows));
     rows.push_back(Slide(kLitShadowDistance, T("Max shadow distance (m, 0 = camera far)"), L.shadowDistance, 0.f, 500.f, false, {}, L.shadows));
     rows.push_back(Slide(kLitSplitLambda, T("Cascade split (0 uniform - 1 logarithmic)"), L.splitLambda, 0.f, 1.f, false, {}, L.shadows));
@@ -3481,45 +3552,79 @@ void addLightingRows(Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Slide(kLitDepthBias, T("Depth bias (m)"), L.depthBias, 0.f, 0.5f, false, {}, L.shadows));
     rows.push_back(Slide(kLitNormalBias, T("Normal bias (texels)"), L.normalBias, 0.f, 4.f, false, {}, L.shadows));
     rows.push_back(Check(kLitSnap, T("Snap to texels (stable shadows, no shimmer)"), L.snapToTexels, L.shadows));
-    // Sombras de luzes pontuais/spot: feitas pela engine (a Light Prism so tem CSM do sol).
     rows.push_back(Slide(kLitPointShadowLights, T("Point and spot shadow lights"), u32f(L.pointShadowLights), 0.f, 4.f, true));
     {
         const int pi = L.pointShadowResolution <= 128 ? 0 : L.pointShadowResolution <= 256 ? 1 : L.pointShadowResolution <= 512 ? 2 : 3;
-        rows.push_back(Drop(kLitPointShadowRes, T("Point/spot shadow resolution (per face)"),
-                            {"128", "256", "512", "1024"}, pi));
+        rows.push_back(Drop(kLitPointShadowRes, T("Point/spot shadow resolution (per face)"), {"128", "256", "512", "1024"}, pi));
     }
-    rows.push_back(Dim(T("Point and spot shadows: CPU and GPU (Vulkan, D3D12). OpenGL uses the CPU renderer.")));
-    // SSAO (Light Prism Post/Ssao).
+    rows.push_back(Head(T("Ambient and exposure")));
+    rows.push_back(Slide(kLitAmbient, T("Ambient intensity"), L.ambientIntensity, 0.f, 4.f));
+    rows.push_back(Slide(kLitPreExposure, T("Pre-exposure"), L.preExposure, 0.1f, 4.f));
+}
+
+// Categoria Advanced Light: Ray Tracing, SSR, SSAO, RCI e SSP.
+void addAdvancedLightRows(Editor& ed, editor::settings_form::Rows& rows) {
+    using namespace formrow;
+    auto& L = ed.sceneInfo.render.lighting;
+    auto u32f = [](tool::u32 v) { return static_cast<float>(v); };
+    rows.push_back(Head(T("Screen-Space Reflections (SSR)")));
+    rows.push_back(Check(kLitSsr, T("Screen-space reflections (SSR)"), L.ssr));
+    rows.push_back(Slide(kLitSsrStrength, T("SSR strength"), L.ssrStrength, 0.f, 1.f, false, {}, L.ssr));
+    rows.push_back(Slide(kLitSsrSteps, T("SSR ray steps (quality)"), u32f(L.ssrSteps), 4.f, 64.f, true, {}, L.ssr));
+    rows.push_back(Slide(kLitSsrMaxDist, T("SSR max distance (m)"), L.ssrMaxDist, 1.f, 200.f, false, {}, L.ssr));
+    rows.push_back(Slide(kLitSsrThickness, T("SSR thickness (m)"), L.ssrThickness, 0.01f, 1.5f, false, {}, L.ssr));
+    rows.push_back(Slide(kLitSsrRoughCutoff, T("SSR roughness cutoff"), L.ssrRoughCutoff, 0.15f, 1.f, false, {}, L.ssr));
+    rows.push_back(Slide(kLitSsrBlur, T("SSR smoothing (denoise)"), L.ssrBlur, 0.f, 1.f, false, {}, L.ssr));
+    rows.push_back(Slide(kLitSsrIgnoreCullDist, T("Ignore culling distance (m)"), L.ssrIgnoreCullDist, 0.f, 200.f, false, {}, L.ssr));
+    if (L.ssr) {
+      rows.push_back(Btn(kLitSsrRecvToggle, gSsrRecvOpen ? T("[-] Receive SSR - Render Layers") : T("[+] Receive SSR - Render Layers")));
+      if (gSsrRecvOpen) {
+        for (const auto& rl : ed.projSettings.renderLayers.layers) {
+          if (rl.id >= editor::kMaxRenderLayers) continue;
+          rows.push_back(Check(kLitSsrRecvBase + static_cast<int>(rl.id), rl.name + " (id " + std::to_string(rl.id) + ")", rl.reflects));
+        }
+      }
+      rows.push_back(Btn(kLitSsrEmitToggle, gSsrEmitOpen ? T("[-] Emit SSR - Render Layers") : T("[+] Emit SSR - Render Layers")));
+      if (gSsrEmitOpen) {
+        for (const auto& rl : ed.projSettings.renderLayers.layers) {
+          if (rl.id >= editor::kMaxRenderLayers) continue;
+          rows.push_back(Check(kLitSsrEmitBase + static_cast<int>(rl.id), rl.name + " (id " + std::to_string(rl.id) + ")", rl.visibleInReflections));
+        }
+      }
+    }
+    rows.push_back(Head(T("Ambient Occlusion (SSAO)")));
     rows.push_back(Check(kLitSsao, T("Ambient occlusion (SSAO)"), L.ssao));
     rows.push_back(Slide(kLitSsaoKernel, T("AO kernel samples"), u32f(L.ssaoKernel), 1.f, 32.f, true, {}, L.ssao));
     rows.push_back(Slide(kLitSsaoRadius, T("AO radius (m)"), L.ssaoRadius, 0.05f, 3.f, false, {}, L.ssao));
     rows.push_back(Slide(kLitSsaoBias, T("AO bias (m)"), L.ssaoBias, 0.f, 0.2f, false, {}, L.ssao));
     rows.push_back(Slide(kLitSsaoPower, T("AO power (contrast)"), L.ssaoPower, 0.1f, 4.f, false, {}, L.ssao));
-    // SSR (reflexo por tela): precisa do prepasso; a forca vale so quando ligado.
-    rows.push_back(Check(kLitSsr, T("Screen-space reflections (SSR)"), L.ssr));
-    rows.push_back(Slide(kLitSsrStrength, T("SSR strength"), L.ssrStrength, 0.f, 1.f, false, {}, L.ssr));
-    // Ray tracing (CPU).
+    rows.push_back(Head(T("Subsurface Prismatic (SSP) & RCI")));
+    rows.push_back(Check(kLitSssPrismatic, T("Subsurface Prismatic (stylized SSS)"), ed.sssCurve.enabled));
+    rows.push_back(Btn(kLitSssOpen, T("Edit Subsurface curve")));
+    rows.push_back(Dim(T("RCI (Receive Color Influence) is configured per object in Inspector > MeshRenderer > Lighting & Effects.")));
+    rows.push_back(Head(T("Ray Tracing (CPU)")));
     rows.push_back(Check(kLitRayTracing, T("Enable ray tracing"), L.rayTracing));
-    rows.push_back(Dim(T("Master switch for CPU ray tracing. Disabling it skips BVH construction and ray-traced effects.")));
     rows.push_back(Check(kLitRtAo, T("Ray-traced ambient occlusion (CPU)"), L.rtAo, L.rayTracing));
-    rows.push_back(Dim(T("Casts real rays from each visible surface to find occluders. Replaces the SSAO above. Software renderer only (the GPU keeps the SSAO); sun shadows and voxels are not ray traced yet.")));
     rows.push_back(Slide(kLitRtAoRays, T("RT AO rays per pixel"), u32f(L.rtAoRays), 1.f, 64.f, true, {}, L.rayTracing && L.rtAo));
     rows.push_back(Slide(kLitRtAoRadius, T("RT AO radius (m)"), L.rtAoRadius, 0.05f, 5.f, false, {}, L.rayTracing && L.rtAo));
-    // Bloom.
-    rows.push_back(Check(kLitBloom, T("Bloom (glow of emissive objects)"), L.bloom));
-    rows.push_back(Dim(T("Only objects with Enable emission glow (Inspector > Emission). Other bright surfaces do not bloom. GPU and software renderer.")));
-    rows.push_back(Slide(kLitBloomStrength, T("Bloom strength"), L.bloomStrength, 0.f, 4.f, false, {}, L.bloom));
-    // Ambiente e exposicao.
-    rows.push_back(Head(T("Ambient and exposure")));
-    rows.push_back(Slide(kLitAmbient, T("Ambient intensity"), L.ambientIntensity, 0.f, 4.f));
-    rows.push_back(Slide(kLitPreExposure, T("Pre-exposure"), L.preExposure, 0.1f, 4.f));
-    rows.push_back(Dim(T("Each object chooses Cast shadow / Receive shadow in the Inspector. The sun and the nearest point/spot lights that have Cast shadow on cast shadows. Lower quality = more FPS.")));
 }
 
-// Linhas de pos-processamento global (categoria Quality, depois dos controles fixos): so mostra os controles com o efeito ligado.
+// Linhas de pos-processamento global (categoria Post Processing): Bloom, Fog e PostFx.
 void addPostRows(Editor& ed, editor::settings_form::Rows& rows) {
     using namespace formrow;
     auto& r = ed.sceneInfo.render;
+    auto& L = r.lighting;
+    rows.push_back(Head(T("Bloom & Atmospheric Fog")));
+    rows.push_back(Check(kLitBloom, T("Bloom (glow of emissive objects)"), L.bloom));
+    rows.push_back(Slide(kLitBloomStrength, T("Bloom strength"), L.bloomStrength, 0.f, 4.f, false, {}, L.bloom));
+    rows.push_back(Check(kLitAerialFog, T("Aerial Perspective / Height Fog"), r.aerialFog.enabled));
+    if (r.aerialFog.enabled) {
+        rows.push_back(Slide(kLitAerialDensity, T("Aerial density"), r.aerialFog.density, 0.f, 0.01f, false, F("%.4f", r.aerialFog.density)));
+        rows.push_back(Slide(kLitAerialStart, T("Aerial start distance (m)"), r.aerialFog.startDist, 0.f, 2000.f));
+        rows.push_back(Slide(kLitAerialHeight, T("Fog base height (m)"), r.aerialFog.heightBase, -200.f, 500.f));
+        rows.push_back(Slide(kLitAerialFalloff, T("Height falloff"), r.aerialFog.heightFalloff, 0.f, 0.1f, false, F("%.3f", r.aerialFog.heightFalloff)));
+        rows.push_back(Slide(kLitAerialMax, T("Max haze opacity"), r.aerialFog.maxOpacity, 0.f, 1.f));
+    }
     rows.push_back(Head(T("Global post-processing")));
     const tool::PostFx& p = r.post;
     rows.push_back(Check(kLitPostEnabled, T("Enable post-processing"), p.enabled));
@@ -3537,6 +3642,46 @@ void addPostRows(Editor& ed, editor::settings_form::Rows& rows) {
         rows.push_back(Btn(kLitPostReset, T("Reset effect")));
     }
     rows.push_back(Dim(T("Applies to every camera. A camera can add to it or replace it (Inspector > Camera).")));
+}
+
+void addSoundRows(Editor& ed, editor::settings_form::Rows& rows) {
+    using namespace formrow;
+    const auto& au = ed.projSettings.audio;
+    rows.push_back(Head(T("Audio Output")));
+    rows.push_back(Drop(kSndFormat, T("Audio format"), {T("PCM 32-bit Float"), T("PCM 16-bit"), T("Compressed (Vorbis/Opus)")}, au.format));
+    rows.push_back(Check(kSndStereo, T("Stereo output (off = Mono)"), au.stereo));
+    rows.push_back(Drop(kSndMode, T("Listening mode"), {T("Headset"), T("Speakers"), T("TV")}, au.outputMode));
+    rows.push_back(Head(T("Audio Channels")));
+    for (std::size_t i = 0; i < au.channels.size(); ++i) {
+        const auto& c = au.channels[i];
+        rows.push_back(Slide(kSndVolBase + static_cast<int>(i), c.name + " " + T("volume"), c.volume, 0.f, 2.f));
+        rows.push_back(Check(kSndMuteBase + static_cast<int>(i), T("Mute ") + c.name, c.muted));
+        if (i > 0) rows.push_back(Btn(kSndDelBase + static_cast<int>(i), T("Delete ") + c.name));
+    }
+    rows.push_back(Txt(kSndNewName, T("New channel name"), gSndNewChannelName));
+    rows.push_back(Btn(kSndAdd, T("Create audio channel")));
+}
+
+void addExportRows(Editor& ed, editor::settings_form::Rows& rows) {
+    using namespace formrow;
+    const auto& ex = ed.projSettings.exportPreset;
+    std::vector<std::string> plats;
+    for (const auto* p : editor::kExportPlatforms) plats.emplace_back(p);
+    rows.push_back(Head(T("Export Preset")));
+    rows.push_back(Drop(kExpPlatform, T("Target platform"), std::move(plats), ex.platform));
+    rows.push_back(Txt(kExpAppName, T("Executable name"), std::string(ex.appName)));
+    rows.push_back(Check(kExpCompress, T("Compress assets"), ex.compressAssets));
+    rows.push_back(Check(kExpStrip, T("Strip editor data"), ex.stripEditorData));
+    rows.push_back(Btn(kExpOpenWindow, T("Open Export Game window")));
+}
+
+void addPlatformRows(Editor& ed, editor::settings_form::Rows& rows) {
+    using namespace formrow;
+    const auto& pl = ed.projSettings.platform;
+    rows.push_back(Head(T("Platform & Runtime Storage")));
+    rows.push_back(Check(kPlatDirectStorage, T("DirectStorage streaming"), pl.directStorage));
+    rows.push_back(Check(kPlatShaderCache, T("Persistent GPU shader cache"), pl.shaderCache));
+    rows.push_back(Dim(T("Saved in project.json for runtime and exported builds.")));
 }
 
 // Linhas da secao Tags. Tags internas, ligacoes, criar ligacao, tags do projeto e renomeacao.
@@ -3798,20 +3943,30 @@ void applyFormRequest(Editor& ed, int id, float value, bool on, int index, const
         case kLitSnap: L.snapToTexels = on; ed.settingsDirty = true; break;
         case kLitPointShadowLights: L.pointShadowLights = u32v(value); ed.settingsDirty = true; break;
         case kLitPointShadowRes: L.pointShadowResolution = 128u << ::editor::settings_model::ClampChoice(index, 4); ed.settingsDirty = true; break;
-        // Lighting: SSAO, ray tracing, bloom, ambiente
-        case kLitSsao: L.ssao = on; ed.settingsDirty = true; break;
-        case kLitSsaoKernel: L.ssaoKernel = u32v(value); ed.settingsDirty = true; break;
-        case kLitSsaoRadius: L.ssaoRadius = value; ed.settingsDirty = true; break;
-        case kLitSsaoBias: L.ssaoBias = value; ed.settingsDirty = true; break;
-        case kLitSsaoPower: L.ssaoPower = value; ed.settingsDirty = true; break;
-        case kLitSsr: L.ssr = on; ed.settingsDirty = true; break;
-        case kLitSsrStrength: L.ssrStrength = value; ed.settingsDirty = true; break;
-        case kLitRayTracing: L.rayTracing = on; ed.settingsDirty = true; break;
-        case kLitRtAo: L.rtAo = on; ed.settingsDirty = true; break;
-        case kLitRtAoRays: L.rtAoRays = u32v(value); ed.settingsDirty = true; break;
-        case kLitRtAoRadius: L.rtAoRadius = value; ed.settingsDirty = true; break;
-        case kLitBloom: L.bloom = on; ed.settingsDirty = true; break;
-        case kLitBloomStrength: L.bloomStrength = value; ed.settingsDirty = true; break;
+        // Lighting: SSAO, ray tracing, bloom, ambiente (sempre pede novo quadro para refletir na vista)
+        case kLitSsao: L.ssao = on; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitSsaoKernel: L.ssaoKernel = u32v(value); ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitSsaoRadius: L.ssaoRadius = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitSsaoBias: L.ssaoBias = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitSsaoPower: L.ssaoPower = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitSsrSteps: L.ssrSteps = u32v(value); ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitSsrMaxDist: L.ssrMaxDist = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitSsrThickness: L.ssrThickness = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitSsrRoughCutoff: L.ssrRoughCutoff = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitSsrBlur: L.ssrBlur = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitSsr: L.ssr = on; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitSsrStrength: L.ssrStrength = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitSsrIgnoreCullDist: L.ssrIgnoreCullDist = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitSsrRecvToggle: gSsrRecvOpen = !gSsrRecvOpen; ed.requestFrame(); break;
+        case kLitSsrEmitToggle: gSsrEmitOpen = !gSsrEmitOpen; ed.requestFrame(); break;
+        case kLitSssPrismatic: ed.sssCurve.enabled = on; ed.requestFrame(); break;
+        case kLitSssOpen: ed.showSssCurve = true; ed.requestFrame(); break;
+        case kLitRayTracing: L.rayTracing = on; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitRtAo: L.rtAo = on; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitRtAoRays: L.rtAoRays = u32v(value); ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitRtAoRadius: L.rtAoRadius = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitBloom: L.bloom = on; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitBloomStrength: L.bloomStrength = value; ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitAmbient: L.ambientIntensity = value; ed.settingsDirty = true; break;
         case kLitPreExposure: L.preExposure = value; ed.settingsDirty = true; break;
         // Lighting: pos-processamento global
@@ -3835,6 +3990,64 @@ void applyFormRequest(Editor& ed, int id, float value, bool on, int index, const
             break;
         }
         default:
+            if (id >= kSndVolBase && id < kSndVolBase + 32) {
+              const std::size_t idx = static_cast<std::size_t>(id - kSndVolBase);
+              if (idx < ed.projSettings.audio.channels.size()) {
+                ed.projSettings.audio.channels[idx].volume = value;
+                ed.projSettings.save(ed.project);
+              }
+              break;
+            }
+            if (id >= kSndMuteBase && id < kSndMuteBase + 32) {
+              const std::size_t idx = static_cast<std::size_t>(id - kSndMuteBase);
+              if (idx < ed.projSettings.audio.channels.size()) {
+                ed.projSettings.audio.channels[idx].muted = on;
+                ed.projSettings.save(ed.project);
+              }
+              break;
+            }
+            if (id >= kSndDelBase && id < kSndDelBase + 32) {
+              const std::size_t idx = static_cast<std::size_t>(id - kSndDelBase);
+              if (idx > 0 && idx < ed.projSettings.audio.channels.size()) {
+                ed.projSettings.audio.channels.erase(ed.projSettings.audio.channels.begin() + static_cast<std::ptrdiff_t>(idx));
+                ed.projSettings.save(ed.project);
+              }
+              break;
+            }
+            if (id == kSndFormat) { ed.projSettings.audio.format = std::clamp(index, 0, 2); ed.projSettings.save(ed.project); break; }
+            if (id == kSndStereo) { ed.projSettings.audio.stereo = on; ed.projSettings.save(ed.project); break; }
+            if (id == kSndMode) { ed.projSettings.audio.outputMode = std::clamp(index, 0, 2); ed.projSettings.save(ed.project); break; }
+            if (id == kSndNewName) { gSndNewChannelName = text; break; }
+            if (id == kSndAdd) {
+              if (!gSndNewChannelName.empty() && ed.projSettings.audio.channels.size() < 16) {
+                ed.projSettings.audio.channels.push_back({gSndNewChannelName.substr(0, 32), 1.f, false});
+                ed.projSettings.save(ed.project);
+              }
+              break;
+            }
+            if (id == kExpPlatform) { ed.projSettings.exportPreset.platform = std::clamp(index, 0, static_cast<int>(editor::kExportPlatforms.size()) - 1); ed.projSettings.save(ed.project); break; }
+            if (id == kExpAppName) { editor::ser::copyStr(ed.projSettings.exportPreset.appName, sizeof ed.projSettings.exportPreset.appName, text.empty() ? "MyGame" : text); ed.projSettings.save(ed.project); break; }
+            if (id == kExpCompress) { ed.projSettings.exportPreset.compressAssets = on; ed.projSettings.save(ed.project); break; }
+            if (id == kExpStrip) { ed.projSettings.exportPreset.stripEditorData = on; ed.projSettings.save(ed.project); break; }
+            if (id == kExpOpenWindow) { ed.showExport = true; ed.requestFrame(); break; }
+            if (id == kPlatDirectStorage) { ed.projSettings.platform.directStorage = on; ed.projSettings.save(ed.project); break; }
+            if (id == kPlatShaderCache) { ed.projSettings.platform.shaderCache = on; ed.projSettings.save(ed.project); break; }
+            if (id >= kLitSsrRecvBase && id < kLitSsrRecvBase + static_cast<int>(editor::kMaxRenderLayers)) {
+              if (auto* rl = ed.projSettings.renderLayers.findById(static_cast<std::uint32_t>(id - kLitSsrRecvBase))) {
+                rl->reflects = on;
+                ed.projSettings.save(ed.project);
+                ed.requestFrame();
+              }
+              break;
+            }
+            if (id >= kLitSsrEmitBase && id < kLitSsrEmitBase + static_cast<int>(editor::kMaxRenderLayers)) {
+              if (auto* rl = ed.projSettings.renderLayers.findById(static_cast<std::uint32_t>(id - kLitSsrEmitBase))) {
+                rl->visibleInReflections = on;
+                ed.projSettings.save(ed.project);
+                ed.requestFrame();
+              }
+              break;
+            }
             // Ids com faixa de itens (Remove link, Rename, sombra de cor do sol etc.) tratados abaixo.
             if (id >= kTagRemoveBase && id < kTagRemoveBase + 1000) {
                 const std::size_t i = static_cast<std::size_t>(id - kTagRemoveBase);
@@ -3892,20 +4105,26 @@ editor::settings_panel::Values settingsValues(Editor& ed) {
   v.apiBuilt = settingsApiBuilt();
   v.apiStatus = F("Active API: %s", ed.apiStatus.c_str());
   // Cada dominio tem sua própria seção; física não fica misturada com a API gráfica.
-  namespace smod = ::editor::settings_model;   // categorias: Graphics and API, Quality, Lighting, Physics, Interface, Language, Project
-  v.form[smod::kTabGraphics] = [&] { editor::settings_form::Rows rows; addFsrRows(ed, rows); return rows; }();   // bloco FSR (abaixo da API)
-  v.form[smod::kTabQuality] = [&] { editor::settings_form::Rows rows; addOptimizingRows(ed, rows); addPostRows(ed, rows); return rows; }();
+  namespace smod = ::editor::settings_model;
+  v.form[smod::kTabGraphics] = {};
+  v.form[smod::kTabQuality] = {};
   v.form[smod::kTabLighting] = [&] { editor::settings_form::Rows rows; addLightingRows(ed, rows); return rows; }();
+  v.form[smod::kTabAdvancedLight] = [&] { editor::settings_form::Rows rows; addAdvancedLightRows(ed, rows); return rows; }();
+  v.form[smod::kTabPost] = [&] { editor::settings_form::Rows rows; addPostRows(ed, rows); return rows; }();
+  v.form[smod::kTabOptimization] = [&] { editor::settings_form::Rows rows; addFsrRows(ed, rows); addOptimizingRows(ed, rows); return rows; }();
   v.form[smod::kTabPhysics] = [&] { editor::settings_form::Rows rows; addPhysicsRows(ed, rows); return rows; }();
-  v.form[smod::kTabInterface] = [&] {   // presets no topo; escala da interface e idle depois dos temas (mesma lista de linhas)
+  v.form[smod::kTabSound] = [&] { editor::settings_form::Rows rows; addSoundRows(ed, rows); return rows; }();
+  v.form[smod::kTabInterface] = [&] {
     editor::settings_form::Rows rows; addConfigRows(ed, rows); addInterfaceExtraRows(ed, rows); return rows; }();
   v.form[smod::kTabLanguage] = [&] { editor::settings_form::Rows rows; addLanguageRows(ed, rows); return rows; }();
   {
-    editor::settings_form::Rows& g = v.form[smod::kTabProject];   // cena (grade, split, skybox, audio), tags e editor externo
+    editor::settings_form::Rows& g = v.form[smod::kTabProject];
     addGameRows(ed, g);
     addTagsRows(ed, g);
     addProjectRows(ed, g);
   }
+  v.form[smod::kTabExport] = [&] { editor::settings_form::Rows rows; addExportRows(ed, rows); return rows; }();
+  v.form[smod::kTabPlatform] = [&] { editor::settings_form::Rows rows; addPlatformRows(ed, rows); return rows; }();
   v.resMode = ed.resMode;
   v.customW = ed.customW;
   v.customH = ed.customH;
@@ -4433,14 +4652,15 @@ static int runEditorMain(int argc, char** argv) {
   enterProjectRoot();
   if (selfTest) { const int rc = editor::runSelfTest("assets/samples"); SDL_Quit(); return rc; } // sem janela
   SDL_Window* window = SDL_CreateWindow("ToolEngine Editor", 1600, 900, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
-  // UI no Diligent (docs/planos/38, etapa 3): opt-in por enquanto (TOOL_UI_GPU=1 ou --ui-gpu). Precisa de janela real (HWND) e
-  // vale so com uma API de GPU ativa; com a CPU (apiActive == 0), falha da GPU ou driver de video "dummy", o caminho SDL de sempre.
-  bool uiGpuWanted = false;
+  // UI no Diligent: ativa automaticamente no Windows quando ha GPU ativa (evita custo de software SDL).
+  // Use --ui-sdl ou modo CPU para voltar ao renderizador SDL.
+#if defined(_WIN32)
+  bool uiGpuWanted = !headless && !hasFlag(argc, argv, "--ui-sdl");
+#else
+  bool uiGpuWanted = false;   // por enquanto so Windows (swapchain pelo HWND)
+#endif
   if (editor::devFlags().uiGpu) uiGpuWanted = true;
   if (hasFlag(argc, argv, "--ui-gpu")) uiGpuWanted = true;
-#if !defined(_WIN32)
-  uiGpuWanted = false;   // por enquanto so Windows (swapchain pelo HWND)
-#endif
   if (uiGpuWanted) {
     const char* vd = SDL_GetCurrentVideoDriver();
     if (!vd || std::strcmp(vd, "dummy") == 0) { std::fprintf(stderr, "--ui-gpu: o driver de video 'dummy' nao tem janela nativa; usando a UI no SDL\n"); uiGpuWanted = false; }
@@ -4778,6 +4998,7 @@ static int runEditorMain(int argc, char** argv) {
   std::unique_ptr<editor::ShaderGraphPanel> shaderGraphPanel;
   std::unique_ptr<editor::FluidPanel> fluidPanel;
   std::unique_ptr<editor::SssCurvePanel> sssPanel;
+  tool::Entity sssLocalTarget{};
   if (uiReady) {
     shaderGraphPanel = std::make_unique<editor::ShaderGraphPanel>(uiText, uiRenderer, ed.shaderGraph);
     fluidPanel = std::make_unique<editor::FluidPanel>(uiText, uiRenderer, ed.fluidSim);
@@ -4908,6 +5129,15 @@ static int runEditorMain(int argc, char** argv) {
         gPanelRouter.add(pr::kMenuBarHandle, {pb.x, pb.y, pb.w, pb.h}, ToolEngine::SpriteUi::UILayer::Popup);
       }
     }
+    if (hierPanel && dockShown(editor::dock_host::Kind::Hierarchy, ed.showHierarchy)) {
+      const auto hr = hierPanel->frameRect();
+      gPanelRouter.add(pr::kHierarchyHandle, {hr.position.x, hr.position.y, hr.size.x, hr.size.y}, ToolEngine::SpriteUi::UILayer::Docked);
+      if (hierPanel->hasOpenMenu()) {
+        int hsw = 0, hsh = 0;
+        SDL_GetWindowSize(window, &hsw, &hsh);
+        gPanelRouter.add(pr::kHierarchyHandle, {0.f, 0.f, static_cast<float>(hsw), static_cast<float>(hsh)}, ToolEngine::SpriteUi::UILayer::Popup);
+      }
+    }
     if (settingsPanel && ed.showSettings && gSettingsFrame)
       gPanelRouter.add(pr::kSettingsHandle, {gSettingsRect.x, gSettingsRect.y, gSettingsRect.w, gSettingsRect.h},
                        ToolEngine::SpriteUi::UILayer::Docked);
@@ -5005,6 +5235,13 @@ static int runEditorMain(int argc, char** argv) {
         ed.requestFrame();
         continue;
       }
+      // Menu flutuante aberto na Hierarchy (+ Create / contexto / submenu): consome eventos antes de qualquer janela abaixo.
+      if (hierPanel && hierPanel->hasOpenMenu() && dockShown(editor::dock_host::Kind::Hierarchy, ed.showHierarchy)) {
+        if (hierPanel->handleEvent(e)) {
+          ed.requestFrame();
+          continue;
+        }
+      }
       // Docking em seguida: aba ou grip consumidos aqui nao chegam as janelas (o arraste e do host).
       const bool dockHandled = !playerMode && gDock && gDock->onEvent(e);
       [[maybe_unused]] const bool spriteUiHandled =
@@ -5050,26 +5287,39 @@ static int runEditorMain(int argc, char** argv) {
         if (pointerEvt && !narrativeMayReceive) narrativePanel->releaseKeyboard();
         else narHandled = !shortcutKey && narrativePanel->handleEvent(e);
       }
-      // Janelas novas: o clique fora da moldura solta o teclado; dentro, a janela recebe o evento.
+      // Janelas novas: o clique fora da moldura solta o teclado; dentro, a janela recebe e consome o evento sem vazar para tras.
+      bool newPanelHandled = false;
       if (!dockHandled && shaderGraphPanel && dockShown(editor::dock_host::Kind::ShaderGraph, ed.showShaderGraph)) {
         if (pointerEvt && !gPanelRouter.mayReceive(pr::kShaderGraphHandle, ptrX, ptrY)) shaderGraphPanel->releaseKeyboard();
-        else if (!shortcutKey) shaderGraphPanel->handleEvent(e);
+        else if (!shortcutKey && shaderGraphPanel->handleEvent(e)) newPanelHandled = true;
       }
-      if (!dockHandled && fluidPanel && dockShown(editor::dock_host::Kind::Fluid, ed.showFluid)) {
+      if (!dockHandled && !newPanelHandled && fluidPanel && dockShown(editor::dock_host::Kind::Fluid, ed.showFluid)) {
         if (pointerEvt && !gPanelRouter.mayReceive(pr::kFluidHandle, ptrX, ptrY)) fluidPanel->releaseKeyboard();
-        else if (!shortcutKey) fluidPanel->handleEvent(e);
+        else if (!shortcutKey && fluidPanel->handleEvent(e)) newPanelHandled = true;
       }
-      if (!dockHandled && sssPanel && dockShown(editor::dock_host::Kind::SssCurve, ed.showSssCurve)) {
+      if (!dockHandled && !newPanelHandled && sssPanel && dockShown(editor::dock_host::Kind::SssCurve, ed.showSssCurve)) {
+        if (sssPanel->isLocal() && ed.scene.world().alive(sssLocalTarget)) {
+          if (auto* sl = ed.scene.world().get<ed_::SssLocalComp>(sssLocalTarget)) sssPanel->rebindLocal(&sl->curve);
+        }
         if (pointerEvt && !gPanelRouter.mayReceive(pr::kSssCurveHandle, ptrX, ptrY)) sssPanel->releaseKeyboard();
-        else if (!shortcutKey) sssPanel->handleEvent(e);
+        else if (!shortcutKey && sssPanel->handleEvent(e)) { newPanelHandled = true; ed.requestFrame(); }
       }
-      const bool inspHandled = !dockHandled && inspPanel && dockShown(editor::dock_host::Kind::Inspector, ed.showInspector) && inspPanel->handleEvent(e);
-      [[maybe_unused]] const bool setHandled = !dockHandled && !inspHandled && settingsPanel && dockShown(editor::dock_host::Kind::Settings, ed.showSettings) && settingsMayReceive && !shortcutKey && settingsPanel->handleEvent(e);
-      [[maybe_unused]] const bool scrHandled = !dockHandled && gScriptPanel && gScriptPanel->handleEvent(e, ed);
-      [[maybe_unused]] const bool codHandled = !dockHandled && codingPanel && dockShown(editor::dock_host::Kind::Coding, ed.showCoding) && codingPanel->handleEvent(e);
-      [[maybe_unused]] const bool scnHandled = !dockHandled && scenesPanel && scenesPanel->handleEvent(e, dockShown(editor::dock_host::Kind::Scenes, ed.showScenes));
-      [[maybe_unused]] const bool asstHandled = !dockHandled && assetsPanel && assetsPanel->handleEvent(e, dockShown(editor::dock_host::Kind::Assets, ed.showAssets));
-      [[maybe_unused]] const bool sceneFrameHandled = !dockHandled && forwardViewEvent(e, dockShown(editor::dock_host::Kind::Scene, ed.showScene), dockShown(editor::dock_host::Kind::Game, ed.showGame));   // Scene e Jogo veem o evento; a moldura da Scene consome o clique
+      if (newPanelHandled) ed.requestFrame();
+      const bool inspHandled = !dockHandled && !hierHandled && !newPanelHandled && inspPanel && dockShown(editor::dock_host::Kind::Inspector, ed.showInspector) && inspPanel->handleEvent(e);
+      if (inspHandled && !ed.selectedMaterialPath.empty() && !ed.scene.world().alive(ed.selected) &&
+          (e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_KEY_DOWN)) {
+        std::string err;
+        if (editor::material_asset::save(ed.project.resolve(ed.selectedMaterialPath).string(), ed.selectedMaterialAsset, err)) {
+          ed.materials.poll(ed.project.root.string());
+        }
+      }
+      [[maybe_unused]] const bool setHandled = !dockHandled && !hierHandled && !newPanelHandled && !inspHandled && settingsPanel && dockShown(editor::dock_host::Kind::Settings, ed.showSettings) && settingsMayReceive && !shortcutKey && settingsPanel->handleEvent(e);
+      [[maybe_unused]] const bool scrHandled = !dockHandled && !hierHandled && !newPanelHandled && gScriptPanel && gScriptPanel->handleEvent(e, ed);
+      [[maybe_unused]] const bool codHandled = !dockHandled && !hierHandled && !newPanelHandled && codingPanel && dockShown(editor::dock_host::Kind::Coding, ed.showCoding) && codingPanel->handleEvent(e);
+      [[maybe_unused]] const bool scnHandled = !dockHandled && !hierHandled && !newPanelHandled && scenesPanel && scenesPanel->handleEvent(e, dockShown(editor::dock_host::Kind::Scenes, ed.showScenes));
+      [[maybe_unused]] const bool asstHandled = !dockHandled && !hierHandled && !newPanelHandled && assetsPanel && assetsPanel->handleEvent(e, dockShown(editor::dock_host::Kind::Assets, ed.showAssets));
+      const bool uiConsumedClick = hierHandled || inspHandled || setHandled || scrHandled || codHandled || scnHandled || asstHandled || consoleHandled || profHandled;
+      [[maybe_unused]] const bool sceneFrameHandled = !dockHandled && !newPanelHandled && !uiConsumedClick && forwardViewEvent(e, dockShown(editor::dock_host::Kind::Scene, ed.showScene), dockShown(editor::dock_host::Kind::Game, ed.showGame));   // Scene e Jogo veem o evento; a moldura da Scene consome o clique
 
       if (ed.logKeys && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP))
         tool::logInfo(std::string("[keys] ") + (e.type == SDL_EVENT_KEY_DOWN ? "down " : "up ") + SDL_GetKeyName(e.key.key) + (e.key.repeat ? " (repeat)" : "") + (SDL_TextInputActive(window) ? " [text field]" : ""));
@@ -5154,7 +5404,26 @@ static int runEditorMain(int argc, char** argv) {
         gInspectorOrigin = gInspectorBody;
         gInspectorVisible = gInspectorBody;
         gInspectorFrame = gInspectorBody.h > 0.f;
-        if (inspPanel && gInspectorFrame) inspPanel->prepare(inspectorContext(ed), inspectorHooks(ed), gInspectorBody.w);   // monta os controles do quadro
+        if (inspPanel && gInspectorFrame) {
+          auto hooks = inspectorHooks(ed);
+          hooks.editLocalSss = [&] {
+            if (!sssPanel || !ed.scene.world().alive(ed.selected)) return;
+            auto* sl = ed.scene.world().get<ed_::SssLocalComp>(ed.selected);
+            if (!sl) {
+              ed_::SssLocalComp init;
+              init.curve = ed.sssCurve;
+              init.curve.enabled = true;
+              ed.scene.world().add<ed_::SssLocalComp>(ed.selected, init);
+              sl = ed.scene.world().get<ed_::SssLocalComp>(ed.selected);
+            }
+            const auto* nm = ed.scene.world().get<ed_::Name>(ed.selected);
+            sssLocalTarget = ed.selected;
+            sssPanel->editLocal(&sl->curve, (nm && nm->text[0] != '\0') ? std::string(nm->text) : std::string("Object"));
+            ed.showSssCurve = true;
+            ed.requestFrame();
+          };
+          inspPanel->prepare(inspectorContext(ed), std::move(hooks), gInspectorBody.w);   // monta os controles do quadro
+        }
         gSettingsRect = gSettingsBody;
         gSettingsFrame = gSettingsBody.h > 0.f;
       }
@@ -5279,13 +5548,17 @@ static int runEditorMain(int argc, char** argv) {
       if (sr == 1) { ed.statusLine = shMsg; tool::logInfo(shMsg); }
       else if (sr < 0) { ed.statusLine = shMsg; tool::logError(shMsg); }
     }
-    if (codingPanel && onPass(editor::dock_host::Kind::Coding)) {   // moldura da janela Coding (SpriteUI): titulo, X, "?" e grip
-      if (!codingPanel->chrome().draw(renderer, T("Coding"))) tool::logError(std::string("Coding frame render failed: ") + SDL_GetError());
-      if (codingPanel->chrome().consumeClose()) ed.showCoding = false;
-      if (codingPanel->chrome().consumeHelp()) editor::openHelp("script");
-      if (dockShown(editor::dock_host::Kind::Coding, ed.showCoding) &&
-          !codingPanel->drawBody(renderer, gCodingBody, ed.project.root)) {
-        tool::logError(std::string("Coding render failed: ") + SDL_GetError());
+    if (codingPanel && onPass(editor::dock_host::Kind::Coding)) {   // suspenso quando oculto/aba inativa
+      const bool codingVisible = dockShown(editor::dock_host::Kind::Coding, ed.showCoding);
+      if (codingVisible) {
+        if (!codingPanel->chrome().draw(renderer, T("Coding"))) tool::logError(std::string("Coding frame render failed: ") + SDL_GetError());
+        if (codingPanel->chrome().consumeClose()) ed.showCoding = false;
+        if (codingPanel->chrome().consumeHelp()) editor::openHelp("script");
+        if (!codingPanel->drawBody(renderer, gCodingBody, ed.project.root)) {
+          tool::logError(std::string("Coding render failed: ") + SDL_GetError());
+        }
+      } else if (codingPanel->chrome().visible()) {
+        codingPanel->chrome().hide();
       }
     }
     if (assetsPanel && onPass(editor::dock_host::Kind::Assets) && dockShown(editor::dock_host::Kind::Assets, ed.showAssets)) {   // Assets: janela SpriteUI flutuante (lista, grade, acoes e texto)
@@ -5342,63 +5615,96 @@ static int runEditorMain(int argc, char** argv) {
         if (scenesPanel->needsFrame() || !scenesActs.empty()) ed.requestFrame();   // clique muda o modelo apos o desenho: mostra o resultado
       }
     }
-    if (narrativePanel && onPass(editor::dock_host::Kind::Narrative)) {   // Narrative Controller (SpriteUI): moldura, grafo, variaveis e propriedades
-      int nw = 0, nh = 0;
-      SDL_GetWindowSize(window, &nw, &nh);
-      if (!narrativePanel->draw(renderer, static_cast<float>(nw), static_cast<float>(nh), dockShown(editor::dock_host::Kind::Narrative, ed.showNarrative))) tool::logError(std::string("Narrative render failed: ") + SDL_GetError());
-      if (narrativePanel->chrome().consumeClose()) ed.showNarrative = false;
-      if (narrativePanel->chrome().consumeHelp()) editor::openHelp("narrative");
+    if (narrativePanel && onPass(editor::dock_host::Kind::Narrative)) {   // suspenso quando oculto/aba inativa
+      const bool shown = dockShown(editor::dock_host::Kind::Narrative, ed.showNarrative);
+      if (shown) {
+        int nw = 0, nh = 0;
+        SDL_GetWindowSize(window, &nw, &nh);
+        if (!narrativePanel->draw(renderer, static_cast<float>(nw), static_cast<float>(nh), true)) tool::logError(std::string("Narrative render failed: ") + SDL_GetError());
+        if (narrativePanel->chrome().consumeClose()) ed.showNarrative = false;
+        if (narrativePanel->chrome().consumeHelp()) editor::openHelp("narrative");
+      } else if (narrativePanel->chrome().visible()) {
+        narrativePanel->chrome().hide();
+      }
     }
-    if (shaderGraphPanel && onPass(editor::dock_host::Kind::ShaderGraph)) {   // Shader Graph (SpriteUI): canvas de nos, previa e exportacao
-      int nw = 0, nh = 0;
-      SDL_GetWindowSize(window, &nw, &nh);
-      shaderGraphPanel->setBaseDir(ed.project.root.string());
-      if (!shaderGraphPanel->draw(renderer, static_cast<float>(nw), static_cast<float>(nh), dockShown(editor::dock_host::Kind::ShaderGraph, ed.showShaderGraph))) tool::logError(std::string("Shader Graph render failed: ") + SDL_GetError());
-      if (shaderGraphPanel->chrome().consumeClose()) ed.showShaderGraph = false;
-      if (shaderGraphPanel->chrome().consumeHelp()) editor::openHelp("shadergraph");
+    if (shaderGraphPanel && onPass(editor::dock_host::Kind::ShaderGraph)) {   // suspenso quando oculto/aba inativa
+      const bool shown = dockShown(editor::dock_host::Kind::ShaderGraph, ed.showShaderGraph);
+      if (shown) {
+        int nw = 0, nh = 0;
+        SDL_GetWindowSize(window, &nw, &nh);
+        shaderGraphPanel->setBaseDir(ed.project.root.string());
+        if (!shaderGraphPanel->draw(renderer, static_cast<float>(nw), static_cast<float>(nh), true)) tool::logError(std::string("Shader Graph render failed: ") + SDL_GetError());
+        if (shaderGraphPanel->chrome().consumeClose()) ed.showShaderGraph = false;
+        if (shaderGraphPanel->chrome().consumeHelp()) editor::openHelp("shadergraph");
+      } else if (shaderGraphPanel->chrome().visible()) {
+        shaderGraphPanel->chrome().hide();
+      }
     }
-    if (fluidPanel && onPass(editor::dock_host::Kind::Fluid)) {   // Fluid Mechanics (SpriteUI): emissores, parametros e visao de cima
-      // Play da janela: a simulacao anda com o tempo real (limitado a 50 ms) e o quadro continua sendo pedido enquanto roda.
+    if (fluidPanel && onPass(editor::dock_host::Kind::Fluid)) {   // suspenso quando oculto/aba inativa
+      const bool shown = dockShown(editor::dock_host::Kind::Fluid, ed.showFluid);
       static Uint64 fluidLast = SDL_GetTicksNS();
       const Uint64 fluidNow = SDL_GetTicksNS();
-      if (ed.showFluid) fluidPanel->tick(static_cast<float>(std::min<double>(0.05, static_cast<double>(fluidNow - fluidLast) * 1e-9)));
+      if (shown) {
+        fluidPanel->tick(static_cast<float>(std::min<double>(0.05, static_cast<double>(fluidNow - fluidLast) * 1e-9)));
+        if (fluidPanel->running()) ed.requestFrame();
+        int nw = 0, nh = 0;
+        SDL_GetWindowSize(window, &nw, &nh);
+        if (!fluidPanel->draw(renderer, static_cast<float>(nw), static_cast<float>(nh), true)) tool::logError(std::string("Fluid render failed: ") + SDL_GetError());
+        if (fluidPanel->chrome().consumeClose()) ed.showFluid = false;
+        if (fluidPanel->chrome().consumeHelp()) editor::openHelp("fluid");
+      } else if (fluidPanel->chrome().visible()) {
+        fluidPanel->chrome().hide();
+      }
       fluidLast = fluidNow;
-      if (ed.showFluid && fluidPanel->running()) ed.requestFrame();
-      int nw = 0, nh = 0;
-      SDL_GetWindowSize(window, &nw, &nh);
-      if (!fluidPanel->draw(renderer, static_cast<float>(nw), static_cast<float>(nh), dockShown(editor::dock_host::Kind::Fluid, ed.showFluid))) tool::logError(std::string("Fluid render failed: ") + SDL_GetError());
-      if (fluidPanel->chrome().consumeClose()) ed.showFluid = false;
-      if (fluidPanel->chrome().consumeHelp()) editor::openHelp("fluid");
     }
-    if (sssPanel && onPass(editor::dock_host::Kind::SssCurve)) {   // Subsurface Prismatic (SpriteUI): curva de tres tons
-      int nw = 0, nh = 0;
-      SDL_GetWindowSize(window, &nw, &nh);
-      if (!sssPanel->draw(renderer, static_cast<float>(nw), static_cast<float>(nh), dockShown(editor::dock_host::Kind::SssCurve, ed.showSssCurve))) tool::logError(std::string("Subsurface render failed: ") + SDL_GetError());
-      if (sssPanel->chrome().consumeClose()) ed.showSssCurve = false;
-      if (sssPanel->chrome().consumeHelp()) editor::openHelp("sss");
+    if (sssPanel && onPass(editor::dock_host::Kind::SssCurve)) {   // suspenso quando oculto/aba inativa
+      if (sssPanel->isLocal() && !ed.scene.world().alive(sssLocalTarget)) {
+        sssPanel->editWorld();
+        sssLocalTarget = tool::Entity{};
+      }
+      const bool shown = dockShown(editor::dock_host::Kind::SssCurve, ed.showSssCurve);
+      if (shown) {
+        int nw = 0, nh = 0;
+        SDL_GetWindowSize(window, &nw, &nh);
+        if (!sssPanel->draw(renderer, static_cast<float>(nw), static_cast<float>(nh), true)) tool::logError(std::string("Subsurface render failed: ") + SDL_GetError());
+        if (sssPanel->chrome().consumeClose()) ed.showSssCurve = false;
+        if (sssPanel->chrome().consumeHelp()) editor::openHelp("sss");
+      } else if (sssPanel->chrome().visible()) {
+        sssPanel->chrome().hide();
+      }
     }
-    if (helpPanel && onPass(editor::dock_host::Kind::Help)) {   // Help na moldura padrao; o "?" e F1 abrem o topico em helpState().pending
+    if (helpPanel && onPass(editor::dock_host::Kind::Help)) {   // suspenso quando oculto/aba inativa
       editor::HelpState& help = editor::helpState();
       if (!help.pending.empty()) {
         helpPanel->openTopic(help.pending);
         help.pending.clear();
       }
-      if (!helpPanel->draw(renderer, window, dockShown(editor::dock_host::Kind::Help, help.open), editor::helpLanguage())) {
-        tool::logError(std::string("Help SpriteUI render failed: ") + SDL_GetError());
-        helpPanel.reset();
-      } else {
-        if (helpPanel->chrome().consumeClose()) help.open = false;
-        if (helpPanel->chrome().consumeHelp()) helpPanel->openTopic("start");   // a propria Help: o "?" volta ao topico geral
+      const bool shown = dockShown(editor::dock_host::Kind::Help, help.open);
+      if (shown) {
+        if (!helpPanel->draw(renderer, window, true, editor::helpLanguage())) {
+          tool::logError(std::string("Help SpriteUI render failed: ") + SDL_GetError());
+          helpPanel.reset();
+        } else {
+          if (helpPanel->chrome().consumeClose()) help.open = false;
+          if (helpPanel->chrome().consumeHelp()) helpPanel->openTopic("start");   // a propria Help: o "?" volta ao topico geral
+        }
+      } else if (helpPanel->chrome().visible()) {
+        helpPanel->chrome().hide();
       }
     }
-    if (testMapPanel && onPass(editor::dock_host::Kind::TestMap)) {   // Test map na moldura padrao (nao ha topico proprio: "?" abre o geral)
+    if (testMapPanel && onPass(editor::dock_host::Kind::TestMap)) {   // suspenso quando oculto/aba inativa
       editor::TestMapState& testMap = editor::testMapState();
-      if (!testMapPanel->draw(renderer, window, dockShown(editor::dock_host::Kind::TestMap, testMap.open), testMap.side, editor::I18n::get().code())) {
-        tool::logError(std::string("Test map SpriteUI render failed: ") + SDL_GetError());
-        testMapPanel.reset();
-      } else {
-        if (testMapPanel->chrome().consumeClose()) testMap.open = false;
-        if (testMapPanel->chrome().consumeHelp()) editor::openHelp("start");
+      const bool shown = dockShown(editor::dock_host::Kind::TestMap, testMap.open);
+      if (shown) {
+        if (!testMapPanel->draw(renderer, window, true, testMap.side, editor::I18n::get().code())) {
+          tool::logError(std::string("Test map SpriteUI render failed: ") + SDL_GetError());
+          testMapPanel.reset();
+        } else {
+          if (testMapPanel->chrome().consumeClose()) testMap.open = false;
+          if (testMapPanel->chrome().consumeHelp()) editor::openHelp("start");
+        }
+      } else if (testMapPanel->chrome().visible()) {
+        testMapPanel->chrome().hide();
       }
       if (testMapGenerate) {
         testMapGenerate = false;

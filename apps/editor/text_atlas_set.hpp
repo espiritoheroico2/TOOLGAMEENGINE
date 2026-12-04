@@ -103,6 +103,7 @@ class TextAtlasSet {
     // Tamanho da pagina cresce com o tamanho do glifo: 512 ate 20 px, 1024 ate 40 px, 2048 acima.
     cfg.atlasWidth = px <= 20 ? 512u : (px <= 40 ? 1024u : 2048u);
     cfg.atlasHeight = cfg.atlasWidth;
+    cfg.padding = 2u;           // margem de 2 px evita sangramento de glifo vizinho no filtro bilinear
     cfg.coverageGamma = 0.5f;   // mesmo ajuste do atlas padrao (SDL mistura em sRGB)
     cfg.firstCodepoint = 0x20;
     cfg.lastCodepoint = 0x17F;

@@ -60,13 +60,21 @@ public:
     switch (e.type) {
       case SDL_EVENT_MOUSE_BUTTON_DOWN: {
         if (e.button.button != SDL_BUTTON_LEFT) return false;
-        const float x = e.button.x - body_.x, y = e.button.y - body_.y;
-        if (!body_.contains(x, y)) {
+        // body_ esta em coordenadas de tela; validar o clique na tela antes de converter para local.
+        if (!body_.contains(e.button.x, e.button.y)) {
           releaseKeyboard();
           return false;
         }
+        const float x = e.button.x - body_.x, y = e.button.y - body_.y;
         keyboardOwned_ = true;
         pointerDown(x, y);
+        capture_.down();
+        return true;
+      }
+      case SDL_EVENT_MOUSE_BUTTON_UP: {
+        if (e.button.button != SDL_BUTTON_LEFT) return false;
+        if (!capture_.up()) return false;
+        pointerUp();
         return true;
       }
       case SDL_EVENT_MOUSE_WHEEL: {   // rolagem da lista de emissores quando o mouse esta sobre ela
@@ -77,6 +85,14 @@ public:
       case SDL_EVENT_MOUSE_MOTION:
         lastX_ = e.motion.x - body_.x;
         lastY_ = e.motion.y - body_.y;
+        if (capture_.move((e.motion.state & SDL_BUTTON_LMASK) != 0)) {
+          pointerUp();
+          return true;
+        }
+        if (capture_.active() && scrubPending_) {
+          scrubMove(lastX_);
+          return true;
+        }
         return false;
       case SDL_EVENT_TEXT_INPUT:
         if (!keyboardOwned_ || focus_ == Focus::None || !e.text.text) return false;
@@ -104,7 +120,7 @@ public:
     const sui::Box body = chrome_.prepare(winW, winH, kWindowW, kWindowH);
     if (body.w <= 0.f || body.h <= 0.f) return true;
     body_ = body;
-    if (SDL_Window* win = renderer ? sui::UiWindowOf(renderer) : nullptr; win && (focus_ != Focus::None) != textInputOn_) {
+    if (SDL_Window* win = sui::UiWindowOf(renderer); win && (focus_ != Focus::None) != textInputOn_) {
       if (focus_ != Focus::None) SDL_StartTextInput(win);
       else SDL_StopTextInput(win);
       textInputOn_ = focus_ != Focus::None;
@@ -154,19 +170,25 @@ private:
     const float W = body.w, H = body.h;
     const SU::Vec4 text = theme_.text, dim = theme_.textDim;
 
-    button(pad, pad, 66.f, 24.f, running_ ? editor::T("Pause") : editor::T("Play"), "play");
+    // Faixa superior da barra de ferramentas + divisorias das colunas.
+    canvas_.addSolid(0.f, 0.f, W, kToolbarH, theme_.surface, 0.05f, 0.f);
+    canvas_.addLine(0.f, kToolbarH, W, kToolbarH, 1.f, theme_.divider, 0.15f);
+    canvas_.addLine(kLeftW - 1.f, kToolbarH, kLeftW - 1.f, H, 1.f, theme_.divider, 0.15f);
+    canvas_.addLine(W - kRightW, kToolbarH, W - kRightW, H, 1.f, theme_.divider, 0.15f);
+
+    button(pad, pad, 66.f, 24.f, running_ ? editor::T("Pause") : editor::T("Play"), "play", running_);
     button(pad + 72.f, pad, 66.f, 24.f, editor::T("Step"), "step");
     button(pad + 144.f, pad, 66.f, 24.f, editor::T("Reset"), "reset");
-    button(pad + 216.f, pad, 90.f, 24.f, editor::T("+ Emitter"), "add");
-    canvas_.addText(W - 210.f, pad + 6.f, std::to_string(sim_.alive()) + " / " + std::to_string(sim_.cfg.capacity) + " " + editor::T("particles"), kFontSize, dim, 200.f);
+    button(pad + 216.f, pad, 92.f, 24.f, editor::T("+ Emitter"), "add");
+    canvas_.addText(W - 210.f, pad + 5.f, std::to_string(sim_.alive()) + " / " + std::to_string(sim_.cfg.capacity) + " " + editor::T("particles"), kFontSize, dim, 200.f);
 
     // Esquerda: emissores (rolagem por clique nos botoes e pela roda do mouse).
-    float y = kToolbarH + 22.f;
+    float y = kToolbarH + 10.f;
     canvas_.addText(pad, y, editor::T("Emitters"), kLabelSize, text, kLeftW - pad);
     y += 22.f;
     const float listBottom = H - pad;
     const std::size_t total = sim_.emitters.size();
-    emitterScroll_ = std::min(emitterScroll_, static_cast<int>(total) - 1);
+    emitterScroll_ = total == 0 ? 0 : std::clamp(emitterScroll_, 0, static_cast<int>(total) - 1);
     for (std::size_t i = static_cast<std::size_t>(emitterScroll_); i < total && y < listBottom - 60.f; ++i) {
       y = emitterBlock(pad, y, i);
     }
@@ -174,7 +196,7 @@ private:
 
     // Direita: parametros do fluido.
     const float rx = W - kRightW + pad, rw = kRightW - 2 * pad;
-    float py = kToolbarH + 22.f;
+    float py = kToolbarH + 10.f;
     canvas_.addText(rx, py, editor::T("Fluid"), kLabelSize, text, rw);
     py += 24.f;
     py = numberField(rx, py, rw, editor::T("smoothing radius h"), "h");
@@ -185,34 +207,41 @@ private:
     py = numberField(rx, py, rw, editor::T("bounce"), "bounce");
     py = numberField(rx, py, rw, editor::T("capacity"), "capacity");
     py += 8.f;
-    canvas_.addText(rx, py, editor::T("Box min / max (XZ, Y)"), kFontSize, dim, rw);
-    py += 18.f;
+    canvas_.addLine(rx, py - 4.f, rx + rw, py - 4.f, 1.f, theme_.divider, 0.15f);
+    canvas_.addText(rx, py + 2.f, editor::T("Box min / max (XZ, Y)"), kFontSize, dim, rw);
+    py += 20.f;
     canvas_.addText(rx, py, panel_common::numberText(sim_.cfg.boxMin.x) + " .. " + panel_common::numberText(sim_.cfg.boxMax.x) + "  x", kFontSize, dim, rw);
     py += 16.f;
     canvas_.addText(rx, py, panel_common::numberText(sim_.cfg.boxMin.y) + " .. " + panel_common::numberText(sim_.cfg.boxMax.y) + "  y", kFontSize, dim, rw);
 
-    // Centro: visao de cima.
-    viewBox_ = {kLeftW, kToolbarH + 22.f, std::max(10.f, W - kLeftW - kRightW), std::max(10.f, H - kToolbarH - 30.f)};
-    viewCanvas_.addSolid(viewBox_.x, viewBox_.y, viewBox_.w, viewBox_.h, theme_.surface, 0.1f, 0.f);
+    // Centro: visao de cima com moldura limpa.
+    viewBox_ = {kLeftW + 4.f, kToolbarH + 6.f, std::max(10.f, W - kLeftW - kRightW - 8.f), std::max(10.f, H - kToolbarH - 12.f)};
+    canvas_.addSolid(viewBox_.x - 1.f, viewBox_.y - 1.f, viewBox_.w + 2.f, viewBox_.h + 2.f, theme_.divider, 0.08f, 4.f);
+    viewCanvas_.addSolid(viewBox_.x, viewBox_.y, viewBox_.w, viewBox_.h, theme_.surface, 0.1f, 3.f);
     drawView();
     hits_.push_back({viewBox_, Hit::Canvas, ""});
   }
 
-  // Um emissor: cabecalho (ligar, remover) e quatro linhas de campos (taxa/vida, velocidade/espalhamento, posicao).
+  // Um emissor: card arredondado com cabecalho (ligar, remover) e quatro linhas de campos.
   float emitterBlock(float x, float y, std::size_t i) {
     const float w = kLeftW - 16.f;
+    const float cardH = 24.f + 4.f * 34.f + 10.f;
+    canvas_.addSolid(x - 1.f, y - 1.f, w + 2.f, cardH + 2.f, theme_.divider, 0.12f, 6.f);
+    canvas_.addSolid(x, y, w, cardH, theme_.surface, 0.14f, 5.f);
+    const float ix = x + 6.f, iw = w - 12.f;
+    float cy = y + 6.f;
     const fl::Emitter& e = sim_.emitters[i];
     const std::string idx = "e" + std::to_string(i) + ".";
-    canvas_.addText(x, y + 4.f, std::string(editor::T("Emitter")) + " " + std::to_string(i + 1), kFontSize, theme_.accent, 110.f);
-    smallButton(x + w - 118.f, y, 56.f, 20.f, e.on ? editor::T("On") : editor::T("Off"), "toggle:" + std::to_string(i));
-    smallButton(x + w - 56.f, y, 56.f, 20.f, editor::T("Remove"), "remove:" + std::to_string(i));
-    y += 24.f;
-    const float half = (w - 6.f) * 0.5f;
-    y = pairRow(x, y, half, editor::T("rate"), idx + "rate", editor::T("life"), idx + "life");
-    y = pairRow(x, y, half, editor::T("speed"), idx + "speed", editor::T("spread"), idx + "spread");
-    y = pairRow(x, y, half, editor::T("pos X"), idx + "x", editor::T("pos Y"), idx + "y");
-    y = pairRow(x, y, half, editor::T("pos Z"), idx + "z", "", "");
-    return y + 6.f;
+    canvas_.addText(ix, cy + 3.f, std::string(editor::T("Emitter")) + " " + std::to_string(i + 1), kFontSize, theme_.accent, 90.f);
+    smallButton(ix + iw - 106.f, cy, 48.f, 20.f, e.on ? editor::T("On") : editor::T("Off"), "toggle:" + std::to_string(i), e.on, false);
+    smallButton(ix + iw - 54.f, cy, 54.f, 20.f, editor::T("Remove"), "remove:" + std::to_string(i), false, true);
+    cy += 24.f;
+    const float half = (iw - 6.f) * 0.5f;
+    cy = pairRow(ix, cy, half, editor::T("rate"), idx + "rate", editor::T("life"), idx + "life");
+    cy = pairRow(ix, cy, half, editor::T("speed"), idx + "speed", editor::T("spread"), idx + "spread");
+    cy = pairRow(ix, cy, half, editor::T("pos X"), idx + "x", editor::T("pos Y"), idx + "y");
+    cy = pairRow(ix, cy, half, editor::T("pos Z"), idx + "z", "", "");
+    return y + cardH + 8.f;
   }
 
   // Duas caixas numericas lado a lado (a segunda pode estar vazia). Devolve a linha de baixo.
@@ -233,49 +262,64 @@ private:
     canvas_.addText(x, y, label, kFontSize, theme_.textDim, w);
     const float fy = y + 14.f;
     const bool focused = focus_ == Focus::Field && focusKey_ == key;
-    canvas_.addSolid(x, fy, w, 20.f, focused ? theme_.accent : theme_.surface, 0.3f, 4.f);
+    canvas_.addSolid(x - 1.f, fy - 1.f, w + 2.f, 22.f, focused ? theme_.accent : theme_.divider, 0.28f, 5.f);
+    canvas_.addSolid(x, fy, w, 20.f, theme_.panel, 0.3f, 4.f);
     std::string shown = focused ? buffer_ + "|" : panel_common::numberText(read(key));
     canvas_.addText(x + 6.f, fy + 3.f, shown, kFontSize, theme_.text, w - 12.f);
     hits_.push_back({{x, fy, w, 20.f}, Hit::Field, key});
   }
 
-  void button(float x, float y, float w, float h, const std::string& label, const std::string& key) {
+  void button(float x, float y, float w, float h, const std::string& label, const std::string& key, bool active = false) {
     const bool hot = mouseIn({x, y, w, h});
-    canvas_.addSolid(x, y, w, h, hot ? theme_.accent : theme_.surface, 0.3f, 4.f);
-    canvas_.addText(x + 6.f, y + (h - 14.f) * 0.5f, label, kFontSize, theme_.text, w - 12.f);
+    canvas_.addSolid(x - 1.f, y - 1.f, w + 2.f, h + 2.f, (hot || active) ? theme_.accent : theme_.divider, 0.28f, 5.f);
+    canvas_.addSolid(x, y, w, h, (hot || active) ? theme_.accent : theme_.panel, 0.3f, 4.f);
+    canvas_.addText(x + 7.f, y + (h - 14.f) * 0.5f, label, kFontSize, theme_.text, w - 14.f);
     hits_.push_back({{x, y, w, h}, Hit::Button, key});
   }
-  void smallButton(float x, float y, float w, float h, const std::string& label, const std::string& key) {
+  void smallButton(float x, float y, float w, float h, const std::string& label, const std::string& key, bool active = false, bool danger = false) {
     const bool hot = mouseIn({x, y, w, h});
-    canvas_.addSolid(x, y, w, h, hot ? theme_.accent : theme_.surface, 0.3f, 3.f);
+    const SU::Vec4 border = (hot || active) ? (danger ? theme_.error : theme_.accent) : theme_.divider;
+    const SU::Vec4 fill = (hot || active) ? (danger ? theme_.error : theme_.accent) : theme_.panel;
+    canvas_.addSolid(x - 1.f, y - 1.f, w + 2.f, h + 2.f, border, 0.28f, 4.f);
+    canvas_.addSolid(x, y, w, h, fill, 0.3f, 3.f);
     canvas_.addText(x + 5.f, y + 3.f, label, kFontSize, theme_.text, w - 8.f);
     const bool isRemove = key.rfind("remove:", 0) == 0;
     hits_.push_back({{x, y, w, h}, isRemove ? Hit::Remove : Hit::Toggle, key});
   }
 
-  // Visao de cima: caixa de colisao e particulas (XZ). Cor pela velocidade: parado = azul, rapido = quente.
+  // Visao de cima: caixa de colisao, grade de referencia e particulas (XZ). Cor pela velocidade: parado = azul, rapido = quente.
   void drawView() {
     const float bx0 = sim_.cfg.boxMin.x, bx1 = sim_.cfg.boxMax.x, bz0 = sim_.cfg.boxMin.z, bz1 = sim_.cfg.boxMax.z;
     const float spanX = std::max(1e-3f, bx1 - bx0), spanZ = std::max(1e-3f, bz1 - bz0);
-    const float sx = viewBox_.w / spanX, sz = viewBox_.h / spanZ;
+    const float pad = 16.f;
+    const float sx = std::max(1.f, viewBox_.w - 2.f * pad) / spanX, sz = std::max(1.f, viewBox_.h - 2.f * pad) / spanZ;
     const float s = std::min(sx, sz);   // escala uniforme: a caixa nunca fica distorcida
-    const float ox = viewBox_.x + (viewBox_.w - spanX * s) * 0.5f, oz = viewBox_.y + (viewBox_.h - spanZ * s) * 0.5f;
-    viewCanvas_.addLine(ox, oz, ox + spanX * s, oz, 1.5f, theme_.accent, 0.15f);
-    viewCanvas_.addLine(ox, oz + spanZ * s, ox + spanX * s, oz + spanZ * s, 1.5f, theme_.accent, 0.15f);
-    viewCanvas_.addLine(ox, oz, ox, oz + spanZ * s, 1.5f, theme_.accent, 0.15f);
-    viewCanvas_.addLine(ox + spanX * s, oz, ox + spanX * s, oz + spanZ * s, 1.5f, theme_.accent, 0.15f);
-    // Emissores: pequeno X no ponto de emissao.
+    const float bw = spanX * s, bh = spanZ * s;
+    const float ox = viewBox_.x + (viewBox_.w - bw) * 0.5f, oz = viewBox_.y + (viewBox_.h - bh) * 0.5f;
+    // Grade interna 4x4 dentro da caixa de colisao.
+    const SU::Vec4 gridCol{theme_.divider.x * 0.45f, theme_.divider.y * 0.45f, theme_.divider.z * 0.45f, theme_.divider.w * 0.45f};
+    for (int i = 1; i < 4; ++i) {
+      const float t = static_cast<float>(i) * 0.25f;
+      viewCanvas_.addLine(ox + bw * t, oz, ox + bw * t, oz + bh, 1.f, gridCol, 0.12f);
+      viewCanvas_.addLine(ox, oz + bh * t, ox + bw, oz + bh * t, 1.f, gridCol, 0.12f);
+    }
+    viewCanvas_.addLine(ox, oz, ox + bw, oz, 1.5f, theme_.accent, 0.15f);
+    viewCanvas_.addLine(ox, oz + bh, ox + bw, oz + bh, 1.5f, theme_.accent, 0.15f);
+    viewCanvas_.addLine(ox, oz, ox, oz + bh, 1.5f, theme_.accent, 0.15f);
+    viewCanvas_.addLine(ox + bw, oz, ox + bw, oz + bh, 1.5f, theme_.accent, 0.15f);
+    // Emissores: marcador circular com anel de destaque.
     for (const fl::Emitter& e : sim_.emitters) {
       const float px = ox + (e.pos.x - bx0) * s, pz = oz + (e.pos.z - bz0) * s;
-      viewCanvas_.addSolid(px - 3.f, pz - 3.f, 6.f, 6.f, e.on ? theme_.accent : theme_.textDim, 0.4f, 3.f);
+      viewCanvas_.addSolid(px - 5.f, pz - 5.f, 10.f, 10.f, theme_.text, 0.38f, 5.f);
+      viewCanvas_.addSolid(px - 3.5f, pz - 3.5f, 7.f, 7.f, e.on ? theme_.accent : theme_.textDim, 0.4f, 3.5f);
     }
-    // Particulas: cada uma e um quadradinho; cor pela velocidade (lenta = azul, rapida = laranja).
+    // Particulas: gotas arredondadas com cor sRGB pela velocidade (lenta = azul, rapida = quente).
     for (const fl::Particle& q : sim_.ps) {
       if (q.life <= 0.f) continue;
       const float px = ox + (q.p.x - bx0) * s, pz = oz + (q.p.z - bz0) * s;
       const float speed = std::min(1.f, std::sqrt(fl::dot(q.v, q.v)) * 0.2f);
-      const SU::Vec4 c{0.35f + 0.6f * speed, 0.55f - 0.2f * speed, 0.95f - 0.6f * speed, 1.f};
-      viewCanvas_.addSolid(px - 1.5f, pz - 1.5f, 3.f, 3.f, c, 0.25f, 0.f);
+      const SU::Vec4 c = sui::Srgb(0.25f + 0.7f * speed, 0.58f - 0.18f * speed, 0.96f - 0.65f * speed, 1.f);
+      viewCanvas_.addSolid(px - 2.f, pz - 2.f, 4.f, 4.f, c, 0.25f, 2.f);
     }
   }
 
@@ -334,9 +378,12 @@ private:
         break;
       case Hit::Field:
         commitFocus();
-        focus_ = Focus::Field;
-        focusKey_ = hit->key;
-        buffer_ = panel_common::numberText(read(hit->key));
+        // Arrastar o mouse altera o valor; clique simples abre edicao de texto ao soltar.
+        scrubPending_ = true;
+        scrubMoved_ = false;
+        scrubKey_ = hit->key;
+        scrubStartX_ = x;
+        scrubStartVal_ = read(hit->key);
         break;
       case Hit::Toggle: {
         commitFocus();
@@ -368,17 +415,47 @@ private:
     }
   }
 
+  void scrubMove(float x) {
+    const float dx = x - scrubStartX_;
+    if (!scrubMoved_ && std::abs(dx) >= 3.f) scrubMoved_ = true;
+    if (!scrubMoved_) return;
+    const bool fine = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+    const float baseStep = scrubKey_ == "capacity" ? 10.f
+                         : (scrubKey_ == "bounce" || scrubKey_ == "h") ? 0.005f
+                         : std::max(0.01f, std::abs(scrubStartVal_) * 0.01f);
+    writeValue(scrubKey_, scrubStartVal_ + dx * baseStep * (fine ? 0.1f : 1.f));
+  }
+
+  void pointerUp() {
+    if (!scrubPending_) return;
+    const bool clickOnly = !scrubMoved_;
+    const std::string key = scrubKey_;
+    scrubPending_ = false;
+    scrubMoved_ = false;
+    scrubKey_.clear();
+    if (clickOnly) {
+      focus_ = Focus::Field;
+      focusKey_ = key;
+      buffer_ = panel_common::numberText(read(key));
+    }
+  }
+
+  void writeValue(const std::string& key, float v) {
+    if (float* p = slot(key)) {
+      clampField(key, v);
+      *p = v;
+    } else if (key == "capacity") {
+      sim_.cfg.capacity = static_cast<std::size_t>(std::max(1.f, v));
+      if (sim_.ps.size() > sim_.cfg.capacity) sim_.ps.resize(sim_.cfg.capacity);
+    }
+  }
+
   // Aplica o texto digitado e sai do foco. Valor invalido vira 0 (strtod) e e cortado pela faixa do campo.
   void commitFocus() {
     if (focus_ == Focus::None) return;
-    if (float* p = slot(focusKey_)) {
-      float v = static_cast<float>(std::strtod(buffer_.c_str(), nullptr));
-      clampField(focusKey_, v);
-      *p = v;
-    } else if (focusKey_ == "capacity") {
-      sim_.cfg.capacity = static_cast<std::size_t>(std::max(1.0, std::strtod(buffer_.c_str(), nullptr)));
-      if (sim_.ps.size() > sim_.cfg.capacity) sim_.ps.resize(sim_.cfg.capacity);
-    }
+    std::string s = buffer_;
+    for (char& ch : s) if (ch == ',') ch = '.';
+    writeValue(focusKey_, static_cast<float>(std::strtod(s.c_str(), nullptr)));
     focus_ = Focus::None;
     focusKey_.clear();
     buffer_.clear();
@@ -437,6 +514,10 @@ private:
   sui::Box body_{};
   sui::Box viewBox_{};
   std::vector<HitItem> hits_;
+  pointer_capture::PointerCapture capture_;
+  bool scrubPending_ = false, scrubMoved_ = false;
+  std::string scrubKey_;
+  float scrubStartX_ = 0.f, scrubStartVal_ = 0.f;
   bool running_ = false;       // Play: a simulacao anda a cada quadro
   int emitterScroll_ = 0;      // primeiro emissor visivel na lista
   float lastX_ = -1.f, lastY_ = -1.f;

@@ -451,6 +451,10 @@ inline tool::Json saveLightingSettings(const tool::LightingSettings& s) {
   o.set("ssao", s.ssao); o.set("ssaoKernel", static_cast<double>(s.ssaoKernel)); o.set("ssaoRadius", static_cast<double>(s.ssaoRadius));
   o.set("ssaoBias", static_cast<double>(s.ssaoBias)); o.set("ssaoPower", static_cast<double>(s.ssaoPower));
   o.set("ssr", s.ssr); o.set("ssrStrength", static_cast<double>(s.ssrStrength));   // reflexo por tela (SSR)
+  o.set("ssrSteps", static_cast<double>(s.ssrSteps)); o.set("ssrMaxDist", static_cast<double>(s.ssrMaxDist));
+  o.set("ssrThickness", static_cast<double>(s.ssrThickness)); o.set("ssrRoughCutoff", static_cast<double>(s.ssrRoughCutoff));
+  o.set("ssrBlur", static_cast<double>(s.ssrBlur));
+  o.set("ssrIgnoreCullDist", static_cast<double>(s.ssrIgnoreCullDist));
   o.set("rayTracing", s.rayTracing); o.set("rtAo", s.rtAo); o.set("rtAoRays", static_cast<double>(s.rtAoRays)); o.set("rtAoRadius", static_cast<double>(s.rtAoRadius));
   o.set("bloom", s.bloom); o.set("bloomThreshold", static_cast<double>(s.bloomThreshold)); o.set("bloomStrength", static_cast<double>(s.bloomStrength));
   o.set("ambientIntensity", static_cast<double>(s.ambientIntensity)); o.set("preExposure", static_cast<double>(s.preExposure));
@@ -479,6 +483,12 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.ssaoPower = ser::clampNum(o, "ssaoPower", 1.f, 0.1f, 4.f);
   s.ssr = ser::flag(o, "ssr", false);   // projeto antigo sem o campo: SSR desligado (padrao do usuario)
   s.ssrStrength = ser::clampNum(o, "ssrStrength", 1.f, 0.f, 1.f);
+  s.ssrSteps = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "ssrSteps", 64.f)), 1, 64));
+  s.ssrMaxDist = ser::clampNum(o, "ssrMaxDist", 40.f, 1.f, 200.f);
+  s.ssrThickness = ser::clampNum(o, "ssrThickness", 0.14f, 0.01f, 1.5f);
+  s.ssrRoughCutoff = ser::clampNum(o, "ssrRoughCutoff", 0.55f, 0.15f, 1.f);
+  s.ssrBlur = ser::clampNum(o, "ssrBlur", 1.f, 0.f, 1.f);
+  s.ssrIgnoreCullDist = ser::clampNum(o, "ssrIgnoreCullDist", 0.f, 0.f, 200.f);
   s.rayTracing = ser::flag(o, "rayTracing", true);
   s.rtAo = ser::flag(o, "rtAo", false);
   s.rtAoRays = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "rtAoRays", 16.f)), 1, 64));

@@ -454,6 +454,16 @@ inline void buildSceneIcons(Editor& ed, const vm::Projection& proj, view::ShapeL
       circleXZ(proj, p, a.maxDistance, view::Rgba(110, 210, 140, 60), out);
     }
   });
+  if (ed.scene.world().alive(ed.selected)) {
+    if (const auto* mr = std::as_const(w).get<MeshRenderer>(ed.selected)) {
+      if (mr->rciEnabled) {
+        if (const auto* tr = std::as_const(w).get<Transform>(ed.selected)) {
+          const tool::Vec3 p{tr->pos[0], tr->pos[1], tr->pos[2]};
+          circleXZ(proj, p, std::clamp(mr->rciDistance, 0.1f, 50.f), view::Rgba(255, 165, 95, 140), out);
+        }
+      }
+    }
+  }
 }
 
 // Colisores: esfera = tres circulos, caixa = doze arestas. Cor pelo tipo de corpo (ou gatilho).

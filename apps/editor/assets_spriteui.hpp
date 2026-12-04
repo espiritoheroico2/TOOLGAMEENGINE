@@ -120,7 +120,7 @@ class View {
  public:
   // O que o host deve fazer depois do quadro (subir pasta, importar, abrir, instanciar, apagar, salvar texto...).
   enum class Action {
-    None, Up, Crumb, Import, Open, Activate, Instantiate, Assign, Confirm, Delete, Duplicate, CopyPath, SaveText, CloseText, Help, Close
+    None, Up, Crumb, Import, Open, Activate, Instantiate, Assign, Confirm, Delete, Duplicate, CopyPath, SaveText, CloseText, Help, Close, NewMaterial
   };
 
   View(AM::State& state, const sui::TextAtlasSet& text) : state_{state}, text_{text} { buildTree(); }
@@ -198,7 +198,7 @@ class View {
           case 1: AM::Begin(state_, AM::State::Mode::Rename); break;
           case 2: actions.push_back(Action::Duplicate); break;
           case 3: actions.push_back(Action::CopyPath); break;
-          case 4: AM::Begin(state_, AM::State::Mode::Delete); break;
+          case 4: actions.push_back(Action::Delete); break;   // abre o popup modal direto sem travar a barra em Mode::Delete
           default: break;
         }
         ctxConsumed = true;
@@ -371,7 +371,11 @@ class View {
       case AssetKind::Audio: return "itemAudio";
       case AssetKind::Scene: return "itemScene";
       case AssetKind::Image: return "itemImage";
-      case AssetKind::Text: return it.rel.rfind("Materials/", 0) == 0 ? "itemMaterial" : "itemText";
+      case AssetKind::Text: {
+        const bool isMat = it.rel.rfind("Materials/", 0) == 0 ||
+                           (it.rel.size() >= 9 && it.rel.compare(it.rel.size() - 9, 9, ".mat.json") == 0);
+        return isMat ? "itemMaterial" : "itemText";
+      }
       default: return "itemFile";
     }
   }
@@ -388,6 +392,7 @@ class View {
     addTip(nodeRect(import_), "import");
     addTip(nodeRect(newFolder_), "newFolder");
     addTip(nodeRect(newFile_), "newFile");
+    addTip(nodeRect(newMaterial_), "newMaterial");
     addTip(nodeRect(list_), "viewList");
     addTip(nodeRect(icons_), "viewIcons");
     addTip(nodeRect(filter_), "search");
@@ -487,6 +492,7 @@ class View {
     import_ = tree_.Create(toolRow, buttonStyle(Theme::kToolWidth));
     newFolder_ = tree_.Create(toolRow, buttonStyle(Theme::kToolWidth));
     newFile_ = tree_.Create(toolRow, buttonStyle(Theme::kToolWidth));
+    newMaterial_ = tree_.Create(toolRow, buttonStyle(Theme::kToolWidth));
     list_ = tree_.Create(toolRow, buttonStyle(Theme::kViewIconWidth));
     icons_ = tree_.Create(toolRow, buttonStyle(Theme::kViewIconWidth));
 
@@ -704,6 +710,7 @@ class View {
     paintButton(import_, idle, colors_.button);
     paintButton(newFolder_, idle, colors_.button);
     paintButton(newFile_, idle, colors_.button);
+    paintButton(newMaterial_, idle, colors_.button);
     paintButton(list_, idle, state_.iconView ? colors_.button : colors_.buttonActive);
     paintButton(icons_, idle, state_.iconView ? colors_.buttonActive : colors_.button);
 
@@ -817,6 +824,10 @@ class View {
       AM::Begin(state_, AM::State::Mode::NewFile, std::string(AM::kDefaultFileName));
       return;
     }
+    if (event.target == newMaterial_) {
+      actions.push_back(Action::NewMaterial);
+      return;
+    }
     if (event.target == list_) {
       state_.iconView = false;
       state_.scroll = 0;
@@ -847,8 +858,8 @@ class View {
       }
       return;
     }
-    if (event.target == delete_) {   // apagar pede confirmacao antes
-      AM::Begin(state_, AM::State::Mode::Delete);
+    if (event.target == delete_) {   // abre o popup modal de confirmacao diretamente (evita dupla confirmacao e botoes travados)
+      if (!state_.selected.empty()) actions.push_back(Action::Delete);
       return;
     }
     if (event.target == confirm_) {
@@ -1018,6 +1029,7 @@ class View {
     button(import_, T("Import..."));
     button(newFolder_, T("New folder"));
     button(newFile_, T("New text file"));
+    button(newMaterial_, T("New material"));
     // Icones de modo de exibicao: quadrado com 3 linhas (lista) e quadrado com uma pasta (icones).
     {
       const SU::Vec4 ink = colors_.text;
@@ -1267,7 +1279,7 @@ class View {
   SU::Input::UIEventRouter router_;
   SR::RenderExtractor extractor_;
 
-  SU::UIHandle panelHandle_{}, up_{}, crumb_[Theme::kMaxCrumbs]{}, import_{}, newFolder_{}, newFile_{}, list_{}, icons_{};
+  SU::UIHandle panelHandle_{}, up_{}, crumb_[Theme::kMaxCrumbs]{}, import_{}, newFolder_{}, newFile_{}, newMaterial_{}, list_{}, icons_{};
   ui_scrollbar::Scrollbar bar_;
   SU::UIHandle filter_{}, grid_{}, row_[kMaxRows]{}, cell_[kMaxRows][kMaxCols]{};
   SU::UIHandle open_{}, add_{}, assign_{}, rename_{}, delete_{}, nameField_{}, confirm_{}, cancel_{}, status_{};

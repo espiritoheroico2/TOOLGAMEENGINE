@@ -1,6 +1,6 @@
 # Project Book — ToolEngine
 
-- **LAST_ID:** `#81`
+- **LAST_ID:** `#97`
 - **Repositório Público (GitHub):** https://github.com/espiritoheroico2/TOOLGAMEENGINE
 - **Arquitetura Base:** ECS SoA com gerações + EntityManager GPU-Driven (Vulkan/D3D12) + Light Prism (CSM/Point/Spot/SSAO/Bloom) + Newtoon Physics (BVH4 + Graph Coloring) + Scripting 100% C++ Nativo (DLL Hot-Reload, sem QuickJS) + SpriteUI 100% nativo (sem ImGui).
 - **Benchmark:** Minecraft (Chunks + Greedy Meshing) + Unreal Engine 5 (World Partition + HLOD + Nanite-style GPU Culling + C++ Live Coding) + Decima Engine / Kojima (Hi-Z GPU Occlusion + Aerial Perspective / Height Fog).
@@ -9,9 +9,11 @@
 ---
 
 ## Pistas de Contexto Atuais (Breadcrumbs)
-- **Escopo Ativo:** Escopo 14 — integração unificada em `main` + vistoria de arquitetura (somente leitura). Commits desta rodada: `a5e8503` (espelho planar, `preset:`, biblioteca ECS de partículas) e `307690f` (cena 2D). Pendentes de validação e commit: P3a (gizmos do Mesh Editor, 507 checks) e P1 (pós-efeitos, junto com P3a no build).
-- **Anterior:** Escopo 13 concluído — Plano 53 (Casca 4-zonas + Registro único de ferramentas + UI/Ícones + Sprite Editor 1.0 + Mesh Editor 1.0 com Undo/Redo). Validação: 5/5 CTest (`Editor.ToolEditorShell`, `Editor.SpriteSlicing`, `Editor.SpriteEditor10`, `Editor.MeshOverlay`, `Editor.MeshEditor10`) + `ToolEditor --selftest` (`463 checks, 0 failed`).
-- **Onde olhar primeiro:** `apps/editor/tool_editor_shell.hpp#66`, `apps/editor/tool_icons.hpp#67`, `apps/editor/sprite_slicing.hpp#68`, `apps/editor/sprite_paint.hpp#69`, `apps/editor/sprite_editor_panel.hpp#70`, `apps/editor/mesh_edit.hpp#71`, `apps/editor/mesh_editor_panel.hpp#72`.
+- **Escopo Ativo:** Correções finais de SSR (parâmetros avançados `ssrSteps`, `ssrMaxDist`, `ssrThickness`, `ssrRoughCutoff`, `ssrBlur`, `ssrIgnoreCullDist`, filtro 5-tap e `[Receive SSR]`/`[Emit SSR]` Render Layers), SSP local por objeto (`SssLocalComp` + `rebindLocal` + tint preservando sombras), RCI (`rciDistance`, `rciIntensity`, `rciLayerMask`, ponderação por exposição e gizmo na Scene), `Simplify distant meshes` ativo no ECS/EM2, fix de scissor `TOOL-E135` em `ui_gpu_backend.hpp`, fix de menus flutuantes da Hierarchy e reorganização completa do Settings em **13 categorias** (`Sound`, `Export Settings`, `Platform Settings`, `Advanced Light`, `Post Processing`, `Optimization`, etc.) com botões/bordas corrigidos.
+- **Limitações / Decisões (O que evitar):**
+  - `--selftest` roda headless com `SDL_VIDEODRIVER=dummy` e `SDL_AUDIODRIVER=dummy` (OpenGL e interação visual de janela nativa precisam de verificação manual com `ToolEditor.exe`).
+  - No SSR puramente screen-space, silhuetas cinzas atrás de objetos na frente de paredes ocorrem quando o objeto em primeiro plano oclui a parede no G-Buffer (o raio não encontra a parede atrás e devolve o chão sem reflexo), e faces totalmente ocultas não existem no G-Buffer de camada única.
+- **Onde olhar primeiro:** `apps/editor/settings_model.hpp#97`, `assets/shaders/hlsl/ssr.hlsl#97`, `apps/editor/editor_state.hpp#97`, `apps/editor/sss_curve_panel.hpp#97`.
 
 ---
 
@@ -93,10 +95,53 @@
 - `apps/editor/project.hpp#79` > `SceneFile::twoD#79` — Tipo de cena 2D (`sceneType 2d/3d`), perfil 2D e câmera ortográfica. Commit `307690f`.
 - `apps/editor/mesh_edit.hpp#80` > `GizmoDrag#80` — Sessão de gizmo e caixa de seleção do Mesh Editor (P3a). Commit `aafea6a`.
 - `engine/render/include/tool/render/postfx.hpp#81` — Pós-efeitos de câmera (aberração, grão, filtro, P&B, mira), CPU e GPU (P1). Commit `aafea6a`.
+- `#44 > loop de eventos janelas novas#82` — `newPanelHandled` bloqueia vazamento de cliques de `ShaderGraphPanel`, `FluidPanel` e `SssCurvePanel` para painéis atrás e chama `ed.requestFrame()`.
+- `apps/editor/shader_graph_panel.hpp#83` > `handleEvent + draw#86` — Hit-test em coordenadas de tela (`body.contains(e.button.x, e.button.y)`), barra de título inteira arrasta o nó, toolbar/divisórias/botões com borda + sRGB correto.
+- `apps/editor/fluid_panel.hpp#84` > `handleEvent + draw#87` — Hit-test em coordenadas de tela, clamp seguro de `emitterScroll_` (`total == 0`), cards arredondados por emissor, estado ativo Play/On, grade 4×4 e partículas sRGB arredondadas.
+- `apps/editor/sss_curve_panel.hpp#85` > `handleEvent + draw#88` — Hit-test em coordenadas de tela, cards por tom com swatch vivo sRGB, estado ativo `Enabled`, gráfico/faixa/terminador emoldurados e destaque no hover das alças.
+- `#71 > coplanarFaceGroup + selectionBoundaryEdges#89` — Seleção de face coplanar inteira (BFS por aresta compartilhada + normal) e arestas de contorno da área selecionada no Mesh Editor.
+- `apps/editor/narrative_panel.hpp#90` — Hit-test em tela (`body.contains(e.button.x, e.button.y)`), `sui::UiWindowOf(renderer)` para texto em modo GPU e grip na largura inteira da barra de título.
+- `assets/shaders/hlsl/bloom.hlsl#91` + `#7 > runBloom` — Soft-knee threshold, compressão suave de picos, blur gaussiano 13 taps em 2 passadas (1 px + 2 px), upsample bilinear manual e filmic rolloff.
+- `#61 > SSS Prismatic GPU#92` + `#7 > FrameCB (256 B)` — Curva de 3 tons (`sssShadow`/`sssNeutral`/`sssHighlight`) via `FrameBuffer` + `nointerpolation TEXCOORD17..19` (0 UBOs extras) + toggle em `Settings > Lighting`.
+- `#22 > exclusão direta Assets#93` — Botão e menu de contexto `Delete` emitem `Action::Delete` direto + `AM::Finish(s)` + `ed.requestFrame()` ao abrir `ConfirmModal`.
+- `apps/editor/text_atlas_set.hpp#94` + `apps/editor/sui_panel.hpp#95` — `cfg.padding = 2u` no atlas TrueType e pixel-snap `std::round` na origem de texto em `Canvas::appendItems`.
 
 ---
 
 ## Histórico de Escopos
+
+### Escopos 19A–20 — UX/Input, Artefatos de Texto, Suspensão de Painéis, Bloom Natural, Mesh Editor Face+Contorno e SSS Prismatic GPU [CONCLUÍDO]
+- **Rota de Utilização:** `Arrastar campos numéricos / editar cores no Shader Graph em modo GPU / arrastar nós no Narrative e Shader Graph / excluir asset sem atraso / selecionar face inteira com contorno no Mesh Editor / ativar SSS Prismatic no Light Prism e Bloom natural`
+- **Critérios de Aceitação:**
+  - [x] `sui::UiWindowOf(renderer)` sem guarda `renderer ?` em `ShaderGraphPanel`, `FluidPanel`, `SssCurvePanel` e `NarrativePanel` (ativa `SDL_StartTextInput` em modo `--ui-gpu`, corrigindo edição de cores/números).
+  - [x] Drag-to-scrub (arrastar horizontalmente com Shift para precisão fina; clique simples edita texto; vírgula aceita como decimal) nos campos numéricos de `ShaderGraphPanel`, `FluidPanel` e `SssCurvePanel`.
+  - [x] `NarrativePanel`: hit-test em coordenadas de tela + grip na largura inteira do título.
+  - [x] Artefatos de texto: `cfg.padding = 2u` em `text_atlas_set.hpp` + `std::round` em `sui_panel.hpp::appendItems`.
+  - [x] Exclusão de Assets: `Action::Delete` direto sem travar barra em `Mode::Delete` + `AM::Finish(s)` + `ed.requestFrame()`.
+  - [x] Suspensão de janelas ocultas/abas inativas em `main.cpp` (`Coding`, `Narrative`, `ShaderGraph`, `Fluid`, `SssCurve`, `Help`, `TestMap`).
+  - [x] Bloom natural em `bloom.hlsl` + `gpu_renderer.hpp::runBloom()` e `ed.requestFrame()` nos controles de Lighting (`SSAO`/`SSR`/`RT`/`Bloom`).
+  - [x] Mesh Editor: `coplanarFaceGroup` + `selectionBoundaryEdges` + desenho de contorno no overlay (`mesh_edit.hpp`, `mesh_editor_panel.hpp`, `main.cpp`).
+  - [x] SSS Prismatic integrado ao Light Prism GPU (`pbr.hlsl`, `gpu_renderer.hpp`, `editor_state.hpp`) e `Settings > Lighting`.
+  - [x] Build `editor-gpu-dx12` ok e `ToolEditor.exe --selftest`: **657 checks, 0 failed**.
+- **Decisões / O que Evitar:**
+  - Em modo `--ui-gpu`, `SDL_Renderer* renderer` é `nullptr`; sempre chamar `sui::UiWindowOf(renderer)` diretamente (ele devolve a janela GPU quando `renderer == nullptr`), nunca `renderer ? sui::UiWindowOf(renderer) : nullptr`.
+  - `FrameBuffer` (`b4`) no `pbr.hlsl` continua lido apenas no VS e repassado por `nointerpolation` para manter o teto de 8 UBOs dinâmicos no Vulkan.
+
+### Escopo 18 — Cliques, Roteamento e Polimento Visual dos 3 Novos Painéis [CONCLUÍDO]
+- **Rota de Utilização:** `Window > Shader Graph / Fluid Mechanics / Subsurface Prismatic -> clicar em botões, campos, nós/emissores e alças -> ação executa sem vazar clique para painéis atrás -> visual coeso com o tema ativo`
+- **Critérios de Aceitação:**
+  - [x] Hit-test corrigido para coordenadas de tela (`body_.contains(e.button.x, e.button.y)`) em `shader_graph_panel.hpp`, `fluid_panel.hpp` e `sss_curve_panel.hpp`.
+  - [x] Propagação bloqueada (`newPanelHandled`) e `ed.requestFrame()` adicionado em `main.cpp`.
+  - [x] Visual polido (faixa de toolbar, divisórias, bordas, cards, estados ativos/perigo, cores `sui::Srgb`).
+  - [x] Build `editor-gpu-dx12` ok e `ToolEditor.exe --selftest` (`655 checks, 0 failed`).
+- **Etapas Executadas e Caminhos `#ID`:**
+  - `apps/editor/shader_graph_panel.hpp#83 > #86`: corrigido `body.contains(e.button.x, e.button.y)`, grip de título na largura toda do nó, toolbar/divisórias/botões/campos com borda e `sui::Srgb`.
+  - `apps/editor/fluid_panel.hpp#84 > #87`: corrigido `body_.contains(e.button.x, e.button.y)` e underflow de `emitterScroll_` com 0 emissores; cards de emissor, grade 4×4 na visão XZ e botões com estado ativo/perigo.
+  - `apps/editor/sss_curve_panel.hpp#85 > #88`: corrigido `body_.contains(e.button.x, e.button.y)`; cards de tom com swatch vivo `sui::Srgb`, gráfico/strip/terminador emoldurados e highlight de hover nas alças.
+  - `#44 > #82`: `newPanelHandled` impede click-through para Inspector/Settings/Scene/Game e solicita novo quadro.
+- **Decisões / O que Evitar:**
+  - `sui::Box body_` retornado por `chrome_.prepare(...)` está sempre em coordenadas de **tela**; nunca chamar `body_.contains(localX, localY)`.
+  - Sempre usar `sui::Srgb(...)` (linear premultiplied) ao desenhar amostras de cor, partículas ou gradientes no `sui::Canvas` para manter consistência com `sui::Theme`.
 
 ### Escopo 17 — Shader Graph, pivô/eixos, multimaterial, Fluid mechanics e SSS prismatic [PARCIAL]
 - **Desenho aprovado (pelo pedido de execução contínua):** `docs/superpowers/specs/2026-12-04-shader-graph-pivot-fluid-sss-design.md`, com abordagens, escolhas e ordem das seis entregas.
