@@ -39,12 +39,16 @@ int main() {
   // Ida e volta.
   ma::MaterialAsset m;
   m.name = "Ouro"; m.albedo[0] = 0.9f; m.albedo[1] = 0.7f; m.albedo[2] = 0.2f; m.albedo[3] = 0.5f;
-  m.roughness = 0.3f; m.metallic = 1.f; m.emissive[1] = 0.25f; m.emissiveStrength = 2.5f;
+  m.roughness = 0.3f; m.metallic = 1.f; m.emissive[1] = 0.25f; m.emissive[3] = 0.4f; m.emissiveStrength = 2.5f;
   m.texture = "Textures/ouro.png"; m.blend = ma::Blend::Additive; m.shader = "unlit"; m.doubleSided = true;
   ma::MaterialAsset r;
   CHECK(ma::fromJson(ma::toJson(m), r, err) && err.empty());
   CHECK(r.name == "Ouro" && r.albedo[0] == 0.9f && r.albedo[3] == 0.5f && r.roughness == 0.3f && r.metallic == 1.f);
   CHECK(r.emissive[1] == 0.25f && r.emissiveStrength == 2.5f && r.texture == "Textures/ouro.png");
+  // Alfa da emissao (RGBA): sobrevive ao salvar; arquivo antigo so com RGB carrega com alfa 1.
+  CHECK(r.emissive[3] == 0.4f);
+  ma::MaterialAsset oldEm; std::string errOldEm;
+  CHECK(ma::fromJson("{\"emissive\":[0.1,0.2,0.3]}", oldEm, errOldEm) && oldEm.emissive[3] == 1.f && oldEm.emissive[1] == 0.2f);
   CHECK(r.blend == ma::Blend::Additive && r.shader == "unlit" && r.doubleSided);
 
   // Chave ausente = padrao; shader desconhecido vira pbr com aviso; JSON invalido = false.

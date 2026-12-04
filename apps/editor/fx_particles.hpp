@@ -88,15 +88,44 @@ inline tool::Entity makeParticleObject(Editor& ed, int preset) {
   return e;
 }
 
+// Quads do fluido: cada particula viva vira um quad (billboard) no proprio ponto. Cor pela velocidade (azul parado,
+// branco rapido) e alfa que some nos ultimos 0.25 s de vida. Tamanho = meio raio do kernel, para as particulas se tocarem.
+// O Light Prism desenha esses quads pelo mesmo caminho das outras particulas.
+inline void buildFluidQuads(const fluid::Sim& s, std::vector<tool::particles::QuadInstance>& out) {
+  out.clear();
+  out.reserve(s.alive());
+  const float size = std::max(s.cfg.h * 0.5f, 1e-3f);
+  auto byte = [](float f) { return static_cast<tool::u32>(std::clamp(f, 0.f, 1.f) * 255.f + 0.5f); };
+  for (const fluid::Particle& q : s.ps) {
+    if (q.life <= 0.f) continue;
+    const float speed = std::sqrt(fluid::dot(q.v, q.v));
+    const float t = std::clamp(speed / 6.f, 0.f, 1.f);          // 6 m/s ou mais = branco
+    const float a = std::clamp(q.life / 0.25f, 0.f, 1.f) * 0.9f;   // some no fim da vida
+    tool::particles::QuadInstance qi{};
+    qi.cx = q.p.x; qi.cy = q.p.y; qi.cz = q.p.z;
+    qi.size = size;
+    qi.rot = 0.f;
+    qi.color = byte(0.25f + 0.75f * t) | (byte(0.55f + 0.45f * t) << 8) | (byte(1.f) << 16) | (byte(a) << 24);
+    qi.material = 0;
+    qi.temp = t;
+    out.push_back(qi);
+  }
+}
+
 } // namespace fxlib
 
-// Avanca todos os sistemas de particulas v2 da cena. Cria o sistema na primeira vez (ou quando a capacidade muda), aplica o
-// efeito atual do componente (edicao ao vivo no Inspector) e processa Play/Pause/Stop/Burst.
+// Avanca todos os sistemas de particulas v2 e ECS (useEcs) da cena. Cria o sistema na primeira vez (ou quando a capacidade/modo muda),
+// aplica o efeito atual do componente (edicao ao vivo no Inspector) e processa Play/Pause/Stop/Burst.
 inline void Editor::updateFx(float dt) {
   tool::World& w = scene.world();
   const tool::World& cw = std::as_const(w);
   if (cw.storageCount<ParticleFxComp>() == 0) {
-    if (!fxRt.empty()) fxRt.clear();
+    if (!fxRt.empty()) {
+      if (fxEcsWorld) {
+        for (auto& [k, rt] : fxRt) if (rt.usingEcs) fxEcsWorld->destroy(rt.ecsHandle);
+      }
+      fxRt.clear();
+    }
     return;
   }
   dt = std::clamp(dt, 0.f, 0.1f);
@@ -106,9 +135,15 @@ inline void Editor::updateFx(float dt) {
   beginWorldMatFrame();
   struct RestoreWm { bool& flag; bool was; ~RestoreWm() { flag = was; } } restoreWm{renderWorldMatCacheActive_, cacheWasActive};
 
+  bool anyEcsPlaying = false;
   fxUpdateBatch_.clear();
   w.eachRead<ParticleFxComp>([&](tool::Entity e, const ParticleFxComp& cpc) {
     FxRuntime& rt = fxRt[e.index];
+    if (rt.gen != e.generation) {
+      if (rt.usingEcs && fxEcsWorld) fxEcsWorld->destroy(rt.ecsHandle);
+      rt = FxRuntime{};
+      rt.gen = e.generation;
+    }
     rt.touched = fxFrame;
     const bool needMut = !cpc.ui.synced || cpc.cmd != 0 || e == selected;
     const ParticleFxComp* pRead = &cpc;
@@ -116,22 +151,119 @@ inline void Editor::updateFx(float dt) {
       if (ParticleFxComp* pc = w.get<ParticleFxComp>(e)) {
         if (!pc->ui.synced) { fxPull(*pc); rt.effectSynced = false; }
         else if (e == selected) { fxPush(*pc); rt.effectSynced = false; }
-        const tool::u32 capMut = static_cast<tool::u32>(std::clamp(pc->maxParticles, 1, 1000000));
-        if (!rt.sys || rt.cap != capMut) { rt.sys = std::make_unique<tool::particles::ParticleSystem>(pc->fx, capMut); rt.cap = capMut; rt.effectSynced = false; }
+        pRead = pc;
+      }
+    }
+    const tool::u32 cap = static_cast<tool::u32>(std::clamp(pRead->maxParticles, 1, 1000000));
+    const bool inactive = cw.has<Inactive>(e);
+
+    // Fluido: a simulacao SPH substitui o efeito desta entidade. Play/Pause/Stop valem para o fluido tambem.
+    if (pRead->fluid) {
+      if (rt.usingEcs && fxEcsWorld) fxEcsWorld->destroy(rt.ecsHandle);
+      rt.ecsHandle = {};
+      rt.usingEcs = false;
+      rt.sys.reset();
+      rt.effectSynced = false;
+      if (needMut) {
+        if (ParticleFxComp* pc = w.get<ParticleFxComp>(e)) {
+          if (pc->cmd == 1) pc->playing = true;
+          else if (pc->cmd == 2) pc->playing = false;
+          else if (pc->cmd == 3) { pc->playing = false; if (rt.fluidSim) rt.fluidSim->ps.clear(); }
+          pc->cmd = 0;   // Burst (4) nao se aplica ao fluido: o pedido e consumido sem efeito
+          pRead = pc;
+        }
+      }
+      if (!rt.fluidSim) {
+        rt.fluidSim = std::make_unique<fluid::Sim>();
+        rt.fluidSim->emitters.emplace_back();
+      }
+      fluid::Sim& fs = *rt.fluidSim;
+      fs.cfg.capacity = cap;
+      const tool::Mat4 wmF = worldMat(e);
+      fs.emitters.front().pos = {wmF.m[3][0], wmF.m[3][1], wmF.m[3][2]};
+      fs.emitters.front().on = pRead->playing && !inactive;
+      if (fs.emitters.front().on) {
+        fs.step(dt);
+        fxAnimating = true;
+      }
+      return;
+    }
+    if (rt.fluidSim) rt.fluidSim.reset();   // saiu do modo fluido: volta ao efeito normal
+
+    if (pRead->useEcs) {
+      fxEcsSyncBackend();
+      if (!rt.usingEcs || rt.cap != cap || !fxEcsWorld->valid(rt.ecsHandle)) {
+        rt.sys.reset();
+        if (rt.usingEcs && fxEcsWorld->valid(rt.ecsHandle)) fxEcsWorld->destroy(rt.ecsHandle);
+        const tool::Mat4 wm0 = worldMat(e);
+        auto desc = tool::particles_ecs::emitterDescFromEffect(pRead->fx, cap, {wm0.m[3][0], wm0.m[3][1], wm0.m[3][2]});
+        rt.ecsHandle = fxEcsWorld->create(std::move(desc));
+        rt.usingEcs = fxEcsWorld->valid(rt.ecsHandle);
+        rt.cap = cap;
+        rt.effectSynced = false;
+      }
+      if (rt.usingEcs) {
+        auto* ec = fxEcsWorld->get(rt.ecsHandle);
+        if (needMut) {
+          if (ParticleFxComp* pc = w.get<ParticleFxComp>(e)) {
+            switch (pc->cmd) {
+              case 1: pc->playing = true; break;
+              case 2: pc->playing = false; break;
+              case 3:
+                pc->playing = false;
+                if (ec) {
+                  fxEcsWorld->destroy(rt.ecsHandle);
+                  const tool::Mat4 wm0 = worldMat(e);
+                  rt.ecsHandle = fxEcsWorld->create(tool::particles_ecs::emitterDescFromEffect(pc->fx, cap, {wm0.m[3][0], wm0.m[3][1], wm0.m[3][2]}));
+                  ec = fxEcsWorld->get(rt.ecsHandle);
+                }
+                break;
+              case 4: fxEcsWorld->burst(rt.ecsHandle, std::min<tool::u32>(cap, 500u)); break;
+              default: break;
+            }
+            pc->cmd = 0;
+            pRead = pc;
+          }
+        }
+        if (ec) {
+          if (inactive) {
+            ec->enabled = false;
+            return;
+          }
+          const tool::Mat4 wm = worldMat(e);
+          const bool wmChanged = !rt.effectSynced || std::memcmp(&wm, &rt.lastWm, sizeof wm) != 0;
+          if (wmChanged) {
+            rt.lastWm = wm;
+            rt.effectSynced = true;
+            ec->desc = tool::particles_ecs::emitterDescFromEffect(pRead->fx, cap, {wm.m[3][0], wm.m[3][1], wm.m[3][2]});
+          }
+          ec->enabled = pRead->playing;
+          if (ec->enabled) anyEcsPlaying = true;
+        }
+        return;
+      }
+    } else if (rt.usingEcs) {
+      if (fxEcsWorld) fxEcsWorld->destroy(rt.ecsHandle);
+      rt.ecsHandle = {};
+      rt.usingEcs = false;
+      rt.effectSynced = false;
+    }
+
+    if (!rt.sys || rt.cap != cap) { rt.sys = std::make_unique<tool::particles::ParticleSystem>(pRead->fx, cap); rt.cap = cap; rt.effectSynced = false; }
+    if (needMut) {
+      if (ParticleFxComp* pc = w.get<ParticleFxComp>(e)) {
         switch (pc->cmd) {
           case 1: pc->playing = true; break;
           case 2: pc->playing = false; break;
           case 3: pc->playing = false; rt.sys->reset(); break;
-          case 4: rt.sys->burst(std::min<tool::u32>(capMut, 500u)); break;
+          case 4: rt.sys->burst(std::min<tool::u32>(cap, 500u)); break;
           default: break;
         }
         pc->cmd = 0;
         pRead = pc;
       }
     }
-    const tool::u32 cap = static_cast<tool::u32>(std::clamp(pRead->maxParticles, 1, 1000000));
-    if (!rt.sys || rt.cap != cap) { rt.sys = std::make_unique<tool::particles::ParticleSystem>(pRead->fx, cap); rt.cap = cap; rt.effectSynced = false; }
-    if (cw.has<Inactive>(e)) return;
+    if (inactive) return;
     const tool::Mat4 wm = worldMat(e);
     const bool wmChanged = !rt.effectSynced || std::memcmp(&wm, &rt.lastWm, sizeof wm) != 0;
     if (wmChanged) {
@@ -158,6 +290,10 @@ inline void Editor::updateFx(float dt) {
     }
     if (pRead->playing) fxUpdateBatch_.push_back(rt.sys.get());
   });
+  if (anyEcsPlaying && fxEcsWorld) {
+    fxAnimating = true;
+    fxEcsWorld->step(dt);
+  }
   if (!fxUpdateBatch_.empty()) {
     fxAnimating = true;
     if (fxUpdateBatch_.size() >= 4) {
@@ -168,11 +304,36 @@ inline void Editor::updateFx(float dt) {
       for (auto* sys : fxUpdateBatch_) sys->update(dt, true);
     }
   }
-  for (auto it = fxRt.begin(); it != fxRt.end();) { if (it->second.touched != fxFrame) it = fxRt.erase(it); else ++it; }
+  for (auto it = fxRt.begin(); it != fxRt.end();) {
+    if (it->second.touched != fxFrame) {
+      if (it->second.usingEcs && fxEcsWorld) fxEcsWorld->destroy(it->second.ecsHandle);
+      it = fxRt.erase(it);
+    } else {
+      ++it;
+    }
+  }
 }
 
 // Entrega ao GpuRenderer os quads das particulas v2 desta vista (billboards virados para `cam`; 2D no plano do objeto).
 // Alfa: ordena de tras para frente (aproximado, em baldes); aditivo e bloom nao precisam de ordem.
+// Shader por particula: o grafo recolore cada quad (o antigo "dot"). A cor do quad entra como ParticleColor, o temp como
+// ParticleTemp; a saida dá a cor (albedo) e a opacidade, que multiplica o alfa original. Grafo invalido = nao mexe em nada.
+// Limite: e um shader por particula (no vertice do quad), nao por pixel; o por pixel precisa do shader na GPU.
+inline void applyParticleGraph(std::vector<tool::particles::QuadInstance>& quads, const shader_graph::Graph& g) {
+  std::vector<std::string> errs;
+  if (!shader_graph::validate(g, errs)) return;
+  auto byte = [](float f) { return static_cast<tool::u32>(std::clamp(f, 0.f, 1.f) * 255.f + 0.5f); };
+  for (tool::particles::QuadInstance& q : quads) {
+    shader_graph::Context cx;
+    cx.particleColor = {static_cast<float>(q.color & 0xffu) / 255.f, static_cast<float>((q.color >> 8) & 0xffu) / 255.f,
+                        static_cast<float>((q.color >> 16) & 0xffu) / 255.f};
+    cx.particleTemp = q.temp;
+    const shader_graph::Result r = shader_graph::evaluate(g, cx);
+    const float alpha = static_cast<float>((q.color >> 24) & 0xffu) / 255.f;
+    q.color = byte(r.albedo[0]) | (byte(r.albedo[1]) << 8) | (byte(r.albedo[2]) << 16) | (byte(alpha * r.opacity) << 24);
+  }
+}
+
 inline void Editor::submitFx(const tool::Camera& cam) {
   fxQuadsLast = 0;
   if (!fxRender || fxRt.empty()) return;
@@ -183,23 +344,69 @@ inline void Editor::submitFx(const tool::Camera& cam) {
   const tool::Vec3 upv = tool::cross(right, fwd);
   const tool::f32 R[3] = {right.x, right.y, right.z}, U[3] = {upv.x, upv.y, upv.z}, F[3] = {fwd.x, fwd.y, fwd.z};
   const tool::f32 eye[3] = {cam.eye.x, cam.eye.y, cam.eye.z};
-  struct FxDrawJob { FxRuntime* rt = nullptr; float z2d = 0.f; bool mode2D = false; tool::particles::MeshKind mesh = tool::particles::MeshKind::Sprite; };
+  struct FxDrawJob {
+    FxRuntime* rt = nullptr;
+    const ParticleFxComp* pc = nullptr;
+    float z2d = 0.f;
+    bool mode2D = false;
+    tool::particles::MeshKind mesh = tool::particles::MeshKind::Sprite;
+  };
   std::vector<FxDrawJob> jobs;
   jobs.reserve(fxRt.size());
   w.eachRead<ParticleFxComp>([&](tool::Entity e, const ParticleFxComp& pc) {
     if (cw.has<Inactive>(e) || hiddenInView(e)) return;
     auto it = fxRt.find(e.index);
-    if (it == fxRt.end() || !it->second.sys || it->second.sys->alive() == 0) return;
-    jobs.push_back({&it->second, pc.mode2D ? worldMat(e).m[3][2] : 0.f, pc.mode2D, pc.fx.mesh});
+    if (it == fxRt.end() || fxRuntimeAlive(it->second) == 0) return;
+    jobs.push_back({&it->second, &pc, pc.mode2D ? worldMat(e).m[3][2] : 0.f, pc.mode2D, pc.fx.mesh});
   });
   if (jobs.empty()) return;
+
+  for (FxDrawJob& jb : jobs) {
+    if (jb.rt->usingEcs && fxEcsWorld) {
+      if (auto* ec = fxEcsWorld->get(jb.rt->ecsHandle)) {
+#if defined(TOOL_EDITOR_GPU)
+        if (fxEcsGpu) fxEcsGpu->syncToCpu(*ec);
+#else
+        (void)ec;
+#endif
+      }
+    }
+  }
+
   auto buildOne = [&](FxDrawJob& jb) {
     FxRuntime& rt = *jb.rt;
     const tool::particles::QuadView view = jb.mode2D ? tool::particles::QuadView::plane2D(jb.z2d)
                                                      : tool::particles::QuadView::billboard(R, U, F);
-    tool::particles::buildQuads(*rt.sys, view, rt.batch);
+    if (rt.fluidSim) {
+      // Fluido: quads da simulacao; alfa normal (ordenado de tras para frente, como as outras particulas).
+      fxlib::buildFluidQuads(*rt.fluidSim, rt.batch.quads);
+      rt.batch.chunkOffset.clear();
+      rt.batch.shader = tool::particles::ShaderKind::Alpha;
+      rt.batch.emissive = 0.f;
+      rt.batch.soft = 0.f;
+      rt.batch.lit = true;
+    } else if (rt.usingEcs && fxEcsWorld) {
+      const auto* ec = fxEcsWorld->get(rt.ecsHandle);
+      if (!ec || ec->pool.alive() == 0) { rt.batch.quads.clear(); return; }
+      if (jb.mesh != tool::particles::MeshKind::Sprite && !jb.mode2D) return;
+      tool::particles_ecs::DrawBatch db;
+      db.count = ec->pool.alive();
+      db.px = ec->pool.px.data(); db.py = ec->pool.py.data(); db.pz = ec->pool.pz.data();
+      db.size = ec->pool.size.data(); db.stretch = ec->pool.stretch.data(); db.color = ec->pool.color.data();
+      tool::particles_ecs::buildQuadsFromBatch(db, jb.pc->fx, view, rt.batch, false);
+    } else if (rt.sys) {
+      tool::particles::buildQuads(*rt.sys, view, rt.batch);
+    } else {
+      rt.batch.quads.clear();
+      return;
+    }
     if (rt.batch.shader == tool::particles::ShaderKind::Alpha && !jb.mode2D) {
       tool::particles::sortQuadsBackToFront(rt.batch.quads, eye, F, rt.sorted, rt.scratch);
+    }
+    // Shader por particula: recolore os quads com o grafo (depois da ordenacao; so muda cor e alfa, nao a posicao).
+    if (jb.pc->useShaderGraph) {
+      applyParticleGraph(rt.batch.quads, jb.pc->graph);
+      if (rt.batch.shader == tool::particles::ShaderKind::Alpha && !jb.mode2D) applyParticleGraph(rt.sorted, jb.pc->graph);
     }
   };
   if (jobs.size() >= 8) {
@@ -209,15 +416,31 @@ inline void Editor::submitFx(const tool::Camera& cam) {
   } else {
     for (FxDrawJob& jb : jobs) buildOne(jb);
   }
-  // Teto de desenhos de malha por efeito e quadro: cada particula em malha e um draw proprio (ainda sem instancia).
+  // Teto de desenhos de malha por efeito e quadro: emissores ECS consomem DrawBatch direto via drawParticleEcsMeshes.
   constexpr std::size_t kMeshParticleMax = 4096;
+  static const bool meshInPrepass = editor::devFlags().fxMeshPrepass;   // le a flag so em devFlags() (regra do dev_flags.hpp)
   for (const FxDrawJob& jb : jobs) {
     const FxRuntime& rt = *jb.rt;
     // Particulas em malha (cubo ou esfera, so no modo 3D): cada quad vira uma malha com escala = tamanho e cor = albedo.
     // O alfa da cor nao entra (a malha desenha opaca); o modo 2D continua com sprite.
     if (jb.mesh != tool::particles::MeshKind::Sprite && !jb.mode2D) {
-      // Lote: uma chamada por efeito (malha e textura resolvidas uma vez), com matriz, cor e emissao de cada particula.
       const tool::Mesh& shape = jb.mesh == tool::particles::MeshKind::Cube ? cube : sphere;
+      tool::Material base;
+      base.castShadow = false;   // particulas nao projetam sombra (custo alto e pouco visivel)
+      base.skipDepthPrepass = !meshInPrepass;
+      if (rt.usingEcs && fxEcsWorld) {
+        const auto* ec = fxEcsWorld->get(rt.ecsHandle);
+        if (ec && ec->pool.alive() > 0) {
+          tool::particles_ecs::DrawBatch db;
+          db.count = ec->pool.alive();
+          db.px = ec->pool.px.data(); db.py = ec->pool.py.data(); db.pz = ec->pool.pz.data();
+          db.size = ec->pool.size.data(); db.stretch = ec->pool.stretch.data(); db.color = ec->pool.color.data();
+          const bool bloom = jb.pc->fx.shader == tool::particles::ShaderKind::Bloom;
+          gpu.drawParticleEcsMeshes(db, shape, base, jb.pc->fx.lit, bloom, jb.pc->fx.emissive);
+          fxQuadsLast += std::min<std::size_t>(db.count, 65536u);
+        }
+        continue;
+      }
       const std::size_t n = std::min<std::size_t>(rt.batch.quads.size(), kMeshParticleMax);
       std::vector<tool::Mat4> worlds(n);
       std::vector<tool::Vec3> albedo(n), emissive(n);
@@ -234,12 +457,6 @@ inline void Editor::submitFx(const tool::Camera& cam) {
         else if (bloom) emissive[i] = {albedo[i].x * rt.batch.emissive, albedo[i].y * rt.batch.emissive, albedo[i].z * rt.batch.emissive};
         else emissive[i] = {0.f, 0.f, 0.f};
       }
-      tool::Material base;
-      base.castShadow = false;   // particulas nao projetam sombra (custo alto e pouco visivel)
-      // Nem entram no prepasso de profundidade (SSAO/soft): so o desenho opaco. TOOL_FX_MESH_PREPASS=1 (diagnostico, para
-      // comparar o ambiente-oclusao antes e depois) volta ao comportamento anterior, com as malhas no prepasso.
-      static const bool meshInPrepass = editor::devFlags().fxMeshPrepass;   // le a flag so em devFlags() (regra do dev_flags.hpp)
-      base.skipDepthPrepass = !meshInPrepass;
       if (n > 0) gpu.drawMany(shape, worlds.data(), albedo.data(), emissive.data(), n, base);
       fxQuadsLast += n;
       continue;

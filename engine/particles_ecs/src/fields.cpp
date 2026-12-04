@@ -29,11 +29,29 @@ inline f32 latticeValue(i32 ix, i32 iy, i32 iz, u64 seed) {
   return static_cast<f32>((h >> 40) * (1.0 / 16777215.0));
 }
 
-// Chave de celula para a grade de vizinhos: 21 bits por eixo, com deslocamento para aceitar negativos.
+// Converte coordenada escalar para indice de celula inteiro com protecao contra NaN/Inf/estouro de i64.
+inline i64 cellCoord(f32 v, f32 invH) {
+  const double scaled = static_cast<double>(v) * static_cast<double>(invH);
+  if (!std::isfinite(scaled)) return 0;
+  const double c = std::clamp(std::floor(scaled), -1.0e15, 1.0e15);
+  return static_cast<i64>(c);
+}
+
+// Chave de celula para a grade de vizinhos: 21 bits mascarados por eixo (sem transbordar nos eixos vizinhos).
 inline u64 cellKey(i64 cx, i64 cy, i64 cz) {
   constexpr i64 kBias = 1 << 20;
-  return (static_cast<u64>(cx + kBias) << 42) | (static_cast<u64>(cy + kBias) << 21) | static_cast<u64>(cz + kBias);
+  constexpr u64 kMask21 = 0x1FFFFFull;
+  const u64 ux = static_cast<u64>(cx + kBias) & kMask21;
+  const u64 uy = static_cast<u64>(cy + kBias) & kMask21;
+  const u64 uz = static_cast<u64>(cz + kBias) & kMask21;
+  return (ux << 42) | (uy << 21) | uz;
 }
+
+struct FluidScratch {
+  std::vector<std::pair<u64, u32>> grid;
+  std::vector<i64> cx, cy, cz;
+  std::vector<f32> rho, pressure, ax, ay, az;
+};
 
 }  // namespace
 
@@ -78,32 +96,42 @@ void stretchStep(ParticlePool& p, f32 factor) {
 }
 
 // SPH em duas passadas sobre as mesmas posicoes: primeiro densidade e pressao, depois forcas.
-// As aceleracoes vao para um vetor a parte, para nenhuma particula ver velocidades ja atualizadas.
+// Reutiliza buffers thread_local para evitar alocacoes no heap a cada passo.
 void fluidStep(ParticlePool& p, const ModuleDesc& m, f32 dt) {
   const u32 n = p.alive();
   const f32 h = m.fluidRadius;
-  if (n < 2 || !(h > 0.0f)) return;
+  if (n < 2 || !(h > 0.0f) || !std::isfinite(h)) return;
+  const f32 invH = 1.0f / h;
   const f32 h2 = h * h;
 
+  thread_local FluidScratch s;
+  s.grid.resize(n);
+  s.cx.resize(n);
+  s.cy.resize(n);
+  s.cz.resize(n);
+  s.rho.resize(n);
+  s.pressure.resize(n);
+  s.ax.assign(n, 0.0f);
+  s.ay.assign(n, 0.0f);
+  s.az.assign(n, 0.0f);
+
   // Grade: cada particula vai para a celula de tamanho h; a lista ordenada permite achar cada celula por busca binaria.
-  std::vector<std::pair<u64, u32>> grid(n);
   for (u32 i = 0; i < n; ++i) {
-    grid[i] = {cellKey(static_cast<i64>(std::floor(p.px[i] / h)), static_cast<i64>(std::floor(p.py[i] / h)),
-                       static_cast<i64>(std::floor(p.pz[i] / h))), i};
+    const i64 ix = cellCoord(p.px[i], invH), iy = cellCoord(p.py[i], invH), iz = cellCoord(p.pz[i], invH);
+    s.cx[i] = ix; s.cy[i] = iy; s.cz[i] = iz;
+    s.grid[i] = {cellKey(ix, iy, iz), i};
   }
-  std::sort(grid.begin(), grid.end());
+  std::sort(s.grid.begin(), s.grid.end());
 
   // Visita os vizinhos de i (celulas 3x3x3 em volta da propria) chamando f(j) para cada j != i.
   auto forEachNeighbor = [&](u32 i, auto&& f) {
-    const i64 cx = static_cast<i64>(std::floor(p.px[i] / h));
-    const i64 cy = static_cast<i64>(std::floor(p.py[i] / h));
-    const i64 cz = static_cast<i64>(std::floor(p.pz[i] / h));
+    const i64 cx = s.cx[i], cy = s.cy[i], cz = s.cz[i];
     for (i64 dx = -1; dx <= 1; ++dx)
       for (i64 dy = -1; dy <= 1; ++dy)
         for (i64 dz = -1; dz <= 1; ++dz) {
           const u64 key = cellKey(cx + dx, cy + dy, cz + dz);
-          auto it = std::lower_bound(grid.begin(), grid.end(), std::make_pair(key, u32{0}));
-          for (; it != grid.end() && it->first == key; ++it) {
+          auto it = std::lower_bound(s.grid.begin(), s.grid.end(), std::make_pair(key, u32{0}));
+          for (; it != s.grid.end() && it->first == key; ++it) {
             if (it->second != i) f(it->second);
           }
         }
@@ -112,7 +140,6 @@ void fluidStep(ParticlePool& p, const ModuleDesc& m, f32 dt) {
   // Densidade: poly6 = 315 / (64 pi h^9) * (h^2 - r^2)^3, contando a propria particula (r = 0).
   const f32 poly6 = 315.0f / (64.0f * kPi * h2 * h2 * h2 * h2 * h);
   const f32 spikyK = 45.0f / (kPi * h2 * h2 * h2);   // 45 / (pi h^6): modulo do gradiente spiky = spikyK (h - r)^2
-  std::vector<f32> rho(n);
   for (u32 i = 0; i < n; ++i) {
     f32 r = poly6 * h2 * h2 * h2;
     forEachNeighbor(i, [&](u32 j) {
@@ -120,15 +147,13 @@ void fluidStep(ParticlePool& p, const ModuleDesc& m, f32 dt) {
       const f32 r2 = dx * dx + dy * dy + dz * dz;
       if (r2 < h2) r += poly6 * (h2 - r2) * (h2 - r2) * (h2 - r2);
     });
-    rho[i] = r;
+    s.rho[i] = r;
   }
 
   // Pressao: p = k (rho - rho0), nunca negativa (a superficie nao puxa; so empurra).
-  std::vector<f32> pressure(n);
-  for (u32 i = 0; i < n; ++i) pressure[i] = std::max(0.0f, m.stiffness * (rho[i] - m.restDensity));
+  for (u32 i = 0; i < n; ++i) s.pressure[i] = std::max(0.0f, m.stiffness * (s.rho[i] - m.restDensity));
 
   // Aceleracao: pressao (repulsao) mais viscosidade (alinha a velocidade dos vizinhos). Divide por rho_i.
-  std::vector<f32> ax(n, 0.0f), ay(n, 0.0f), az(n, 0.0f);
   for (u32 i = 0; i < n; ++i) {
     f32 fx = 0.0f, fy = 0.0f, fz = 0.0f;
     forEachNeighbor(i, [&](u32 j) {
@@ -137,25 +162,25 @@ void fluidStep(ParticlePool& p, const ModuleDesc& m, f32 dt) {
       if (!(r2 < h2) || r2 < 1e-12f) return;   // fora do raio, ou coincidentes: sem direcao, sem forca
       const f32 r = std::sqrt(r2);
       const f32 d = h - r;
-      const f32 pres = (pressure[i] + pressure[j]) / (2.0f * rho[j]) * spikyK * d * d / r;
+      const f32 pres = (s.pressure[i] + s.pressure[j]) / (2.0f * s.rho[j]) * spikyK * d * d / r;
       fx += pres * dx;
       fy += pres * dy;
       fz += pres * dz;
       if (m.viscosity != 0.0f) {
-        const f32 visc = m.viscosity * spikyK * d / rho[j];
+        const f32 visc = m.viscosity * spikyK * d / s.rho[j];
         fx += visc * (p.vx[j] - p.vx[i]);
         fy += visc * (p.vy[j] - p.vy[i]);
         fz += visc * (p.vz[j] - p.vz[i]);
       }
     });
-    ax[i] = fx / rho[i];
-    ay[i] = fy / rho[i];
-    az[i] = fz / rho[i];
+    s.ax[i] = fx / s.rho[i];
+    s.ay[i] = fy / s.rho[i];
+    s.az[i] = fz / s.rho[i];
   }
   for (u32 i = 0; i < n; ++i) {
-    p.vx[i] += ax[i] * dt;
-    p.vy[i] += ay[i] * dt;
-    p.vz[i] += az[i] * dt;
+    p.vx[i] += s.ax[i] * dt;
+    p.vy[i] += s.ay[i] * dt;
+    p.vz[i] += s.az[i] * dt;
   }
 }
 

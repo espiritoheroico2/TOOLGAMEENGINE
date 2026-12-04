@@ -44,6 +44,9 @@ editor::modal::ConfirmModal* gModal = nullptr;   // popup modal reutilizavel (co
 #include "scenes_panel.hpp"
 #include "scenes_ops.hpp"
 #include "narrative_panel.hpp"
+#include "shader_graph_panel.hpp"
+#include "fluid_panel.hpp"
+#include "sss_curve_panel.hpp"
 #include "editor_info_panel.hpp"
 #include "assets_sprite_panel.hpp"
 #include "material_preview.hpp"
@@ -59,6 +62,7 @@ editor::modal::ConfirmModal* gModal = nullptr;   // popup modal reutilizavel (co
 #include "game_view_panel.hpp"
 #include "mesh_editor_panel.hpp"
 #include "mesh_edit.hpp"
+#include "mesh_visibility.hpp"
 #include "sprite_editor_panel.hpp"
 #include "dock_host.hpp"
 #include "input_script.hpp"
@@ -238,7 +242,7 @@ editor::hierarchy_panel::Source hierarchySource(Editor& ed) {
 }
 
 // Menu "+ Create": os objetos na ordem de editor::hierarchy_panel::kCreateLabels (10 = Particle, 11 = Particle (fire)).
-static_assert(editor::hierarchy_panel::kCreateCount == 14, "a lista do menu + Create mudou: confira createFromHierarchyMenu");
+static_assert(editor::hierarchy_panel::kCreateCount == 15, "a lista do menu + Create mudou: confira createFromHierarchyMenu");
 void createFromHierarchyMenu(Editor& ed, int kind) {
   switch (kind) {
     case 0: ed.selected = ed.make("Empty"); break;
@@ -251,6 +255,7 @@ void createFromHierarchyMenu(Editor& ed, int kind) {
     case 7: ed.selected = ed.makePointLight(); break;
     case 8: ed.selected = ed.makeAudio(""); break;
     case 9: ed.selected = ed.makeCanvas(); break;
+    case 14: ed.selected = ed.makeCamera2D(); break;   // Camera 2D: ortografica, sem luz/sombra/SSAO/bloom (ver render)
     case 10: case 11: {   // "Particle" (fumaca) e "Particle (fire)": objeto com ParticleFxComp ja com o preset (grava Effects/*.json se faltar)
       ed.selected = editor::fxlib::makeParticleObject(ed, kind == 10 ? 0 : 1);
       break;
@@ -900,6 +905,8 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   c.transform = w.get<ed_::Transform>(e);
   c.mesh = w.get<ed_::MeshRenderer>(e);
   c.overrides = w.get<ed_::PartOverrides>(e);
+  c.importFix = w.get<ed_::MeshImportFix>(e);
+  c.meshSlots = w.get<ed_::MeshSlotsComp>(e);
   if (c.mesh && c.mesh->shape == 3 && c.mesh->node >= 0) {   // no de modelo: nomes das partes
     if (const auto* lm = ed.lib.model(c.mesh->modelPath()); lm && static_cast<size_t>(c.mesh->node) < lm->data.nodes.size()) {
       for (int pi : lm->data.nodes[static_cast<size_t>(c.mesh->node)].parts) {
@@ -949,6 +956,7 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   const auto remR = [&c](R r) { c.removable.push_back(static_cast<int>(r)); };
   if (!w.has<ed_::PhysicsComp>(e)) addR(R::Physics); else remR(R::Physics);
   if (!w.has<ed_::SolidBodyComp>(e)) addR(R::SolidBody); else remR(R::SolidBody);
+  if (!w.has<ed_::RigidBody2DComp>(e)) addR(R::RigidBody2D); else remR(R::RigidBody2D);
   for (int k = 0; k < static_cast<int>(ed_::ToolKind::Count); ++k) addR(static_cast<R>(static_cast<int>(R::ToolJump) + k));
   if (w.has<ed_::ToolsComp>(e)) remR(R::ToolsAll);
   // Sprite: o MeshRenderer dele e derivado (ver syncSpriteMesh), entao nao e oferecido para adicionar ou remover.
@@ -980,6 +988,7 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   // Fisica: o componente, a gravidade da cena e, no Play, a velocidade e o estado do corpo.
   c.physics = w.get<ed_::PhysicsComp>(e);
   c.solidBody = w.get<ed_::SolidBodyComp>(e);
+  c.rigid2d = w.get<ed_::RigidBody2DComp>(e);
   for (int k = 0; k < 3; ++k) c.worldGravity[k] = static_cast<float>(ed.sceneInfo.physics.gravity[k]);
   if (ed.playing && ed.play.built) {
     auto it = ed.play.indexOf.find(e.index);
@@ -1083,6 +1092,7 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
     if (const auto* nm = w.get<ed_::Name>(ed.selected)) a.name = nm->text;
     if (a.name.empty()) a.name = "Material";
     for (int i = 0; i < 3; ++i) { a.albedo[i] = mr->color[i]; a.emissive[i] = mr->emissive[i]; }
+    a.emissive[3] = mr->emissive[3];   // alfa da emissao do objeto segue para o material
     a.albedo[3] = mr->opacity;
     a.blend = mr->opacity < 1.f ? editor::material_asset::Blend::Alpha : editor::material_asset::Blend::Opaque;
     a.roughness = mr->roughness; a.metallic = mr->metallic;
@@ -1246,6 +1256,29 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
   h.reloadScripts = [&ed] { ed.startScripts(); };
   h.bakeProbe = [&ed] { ed.bakeLightProbe(ed.selected); };
   h.setPlanarMirror = [&ed](bool on) { ed.setPlanarMirror(ed.selected, on); };
+  h.setImportFix = [&ed](bool on) { ed.setImportFix(ed.selected, on); };
+  // Multimaterial: criar (2 slots, o do objeto e um extra), adicionar ou remover slots do objeto selecionado.
+  // Zerar meshMatOwner faz o Mesh Editor recarregar a tabela do objeto na proxima vez.
+  h.addMeshSlot = [&ed] {
+    tool::World& w = ed.scene.world();
+    if (!w.alive(ed.selected) || !w.has<ed_::MeshRenderer>(ed.selected)) return;
+    auto* ms = w.get<ed_::MeshSlotsComp>(ed.selected);
+    if (!ms) ms = w.tryAdd<ed_::MeshSlotsComp>(ed.selected, ed_::MeshSlotsComp{});
+    if (!ms) return;
+    if (ms->materials.empty()) ms->materials.push_back(std::string());   // slot 0 = material do objeto
+    ms->materials.push_back(std::string());
+    ed.meshMatOwner = tool::Entity{};
+    ed.requestFrame();
+  };
+  h.removeMeshSlot = [&ed] {
+    auto* ms = ed.scene.world().get<ed_::MeshSlotsComp>(ed.selected);
+    if (!ms || ms->materials.size() <= 1) return;
+    ms->materials.pop_back();   // faces que estavam no slot removido voltam ao slot 0
+    for (std::uint16_t& f : ms->faceSlot) if (f >= ms->materials.size()) f = 0;
+    ed.meshMatOwner = tool::Entity{};
+    ed.requestFrame();
+  };
+  h.syncMeshSlots = [&ed] { ed.meshMatOwner = tool::Entity{}; ed.requestFrame(); };
   h.syncSprite = [&ed] { ed_::syncSpriteMesh(ed.scene.world(), ed.selected); };
   h.removePhysics = [&ed] { ed.scene.world().remove<ed_::PhysicsComp>(ed.selected); };
   h.removeSolidBody = [&ed] { ed.scene.world().remove<ed_::SolidBodyComp>(ed.selected); };
@@ -1292,6 +1325,8 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
       w.add<ed_::PhysicsComp>(sel, pc);
     } else if (r == R::SolidBody) {
       w.add<ed_::SolidBodyComp>(sel, ed_::SolidBodyComp{});
+    } else if (r == R::RigidBody2D) {
+      w.add<ed_::RigidBody2DComp>(sel, ed_::RigidBody2DComp{});   // caixa 0.5 x 0.5, massa 1 (padrao do componente)
     } else if (r == R::Mesh) {
       w.add<ed_::MeshRenderer>(sel, ed_::MeshRenderer{});
     } else if (r == R::PointLight) {
@@ -1349,6 +1384,7 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
     switch (static_cast<R>(id)) {
       case R::Physics: w.remove<ed_::PhysicsComp>(sel); break;
       case R::SolidBody: w.remove<ed_::SolidBodyComp>(sel); break;
+      case R::RigidBody2D: w.remove<ed_::RigidBody2DComp>(sel); break;
       case R::ToolsAll: w.remove<ed_::ToolsComp>(sel); break;
       case R::Mesh: w.remove<ed_::MeshRenderer>(sel); break;
       case R::PointLight: w.remove<ed_::LightComp>(sel); break;
@@ -2022,7 +2058,8 @@ void buildGameCell(Editor& ed, SDL_Renderer* sdl, std::size_t i, tool::Entity e,
   const gm::Rect img = fixedRes ? gm::letterbox(cell, static_cast<float>(rw), static_cast<float>(rh)) : cell;
   const editor::sui::Box imgBox{img.x, img.y, img.w, img.h};
   vo::buildParticles(ed, cam, imgBox, tool::Entity{}, out.overlay);
-  vo::buildUi(ed, e, imgBox, ed.playing, gGamePanel->hoverHit(i), gGamePanel->pressedHit(i), out);
+  // Hover e pressionado dos botoes valem sempre (padrao do elemento); a acao so dispara durante o Play (game_view_panel.hpp).
+  vo::buildUi(ed, e, imgBox, true, gGamePanel->hoverHit(i), gGamePanel->pressedHit(i), out);
 }
 
 void drawGameSui(Editor& ed, SDL_Renderer* sdl, bool player) {
@@ -2127,9 +2164,22 @@ void buildMeshOverlay(Editor& ed, tool::Entity sel, const tool::Camera& cam, int
   const float ox = body.x + (body.w - v.texW * s) * 0.5f, oy = body.y + (body.h - v.texH * s) * 0.5f;
   const tool::Mat4 vp = cam.projection(static_cast<float>(w), static_cast<float>(h)) * tool::Mat4::lookAt(cam.eye, cam.target, cam.up);
   const tool::Mat4 m = vp * ed.worldMat(sel);
+  // X-Ray desligado: so entra no overlay o que nao esta escondido pela superficie da frente.
+  // Com X-Ray ligado a grade de profundidade nao e construida e todo elemento continua pickable.
+  const bool occlude = !v.xray;
+  editor::mesh_visibility::DepthGrid depth;
+  if (occlude) {
+    std::vector<editor::mesh_visibility::Clip> clip(verts);
+    for (std::size_t i = 0; i < verts; ++i) {
+      const tool::Vec4 c = m.mul({mesh->pos[i].x, mesh->pos[i].y, mesh->pos[i].z, 1.f});
+      clip[i] = {c.x, c.y, c.z, c.w};
+    }
+    depth.build(std::max(2, static_cast<int>(v.texW) / 2), std::max(2, static_cast<int>(v.texH) / 2), clip, mesh->idx);
+  }
   auto toWin = [&](tool::Vec3 p, Pixel& out) {
     const tool::Vec4 c = m.mul({p.x, p.y, p.z, 1.f});
     if (c.w <= 0.f) return false;
+    if (occlude && !depth.visible({c.x, c.y, c.z, c.w})) return false;
     out = {ox + (c.x / c.w * 0.5f + 0.5f) * v.texW * s, oy + (1.f - (c.y / c.w * 0.5f + 0.5f)) * v.texH * s};
     return out.x >= body.x && out.x <= body.x + body.w && out.y >= body.y && out.y <= body.y + body.h;
   };
@@ -2296,6 +2346,43 @@ void applyMeshGizmo(Editor& ed, const editor::mesh_editor_panel::Requests& r, in
   else if (r.gizmoEnd == 4) editor::meshGizmoEnd(ed, false);   // Esc/botao direito/janela fechada: sem passo de historico
 }
 
+// Multimaterial: a tabela do Mesh Editor espelha os slots do objeto selecionado (MeshSlotsComp).
+// Trocar de objeto recarrega a tabela e as faces; os nomes dos materiais sao relidos a cada pedido (o inspector pode mudar).
+void loadMeshSlots(Editor& ed, tool::Entity sel) {
+  namespace me = editor::mesh_edit;
+  tool::World& w = ed.scene.world();
+  const auto* ms = w.alive(sel) ? w.get<ed_::MeshSlotsComp>(sel) : nullptr;
+  if (!(ed.meshMatOwner == sel)) {   // troca de objeto: a tabela volta ao que o objeto tem salvo
+    ed.meshMaterials = me::MaterialTable{};
+    ed.meshMaterials.faceSlot = ms ? ms->faceSlot : std::vector<std::uint16_t>{};
+    ed.meshMatOwner = sel;
+  }
+  if (!ms) return;
+  auto& slots = ed.meshMaterials.slots;
+  slots.resize(ms->materials.size());
+  for (std::size_t i = 0; i < slots.size(); ++i) {
+    slots[i].materialPath = ms->materials[i];
+    if (slots[i].name.empty() || slots[i].name == "Default") slots[i].name = "Slot " + std::to_string(i);
+  }
+}
+
+// Grava no objeto os slots e as faces da tabela do Mesh Editor (depois de "+Slot" ou "Assign").
+void storeMeshSlots(Editor& ed) {
+  tool::World& w = ed.scene.world();
+  if (!w.alive(ed.meshMatOwner)) return;
+  auto* ms = w.get<ed_::MeshSlotsComp>(ed.meshMatOwner);
+  if (!ms) {
+    if (ed.meshMaterials.slots.size() <= 1) return;   // um material so: nao cria componente
+    ms = w.tryAdd<ed_::MeshSlotsComp>(ed.meshMatOwner, ed_::MeshSlotsComp{});
+    if (!ms) return;
+  }
+  ms->materials.clear();
+  for (const auto& s : ed.meshMaterials.slots) ms->materials.push_back(s.materialPath);
+  if (ms->materials.empty()) ms->materials.push_back(std::string());
+  ms->faceSlot = ed.meshMaterials.faceSlot;
+  ed.requestFrame();
+}
+
 void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r) {
   namespace mp = editor::mesh_editor_panel;
   namespace me = editor::mesh_edit;
@@ -2305,6 +2392,7 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r)
     ed.meshActiveMatSlot = r.selectMatSlot;
 
   const tool::Entity sel = ed.selected;
+  loadMeshSlots(ed, sel);
   const auto* mr = ed.scene.world().alive(sel) ? ed.scene.world().get<ed_::MeshRenderer>(sel) : nullptr;
   const tool::Mesh* curMesh = mr ? ed.meshOf(*mr) : nullptr;
   const int mode = std::clamp(ed.meshMode, 0, 2);
@@ -2491,10 +2579,12 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r)
       slot.baseColor[2] = 0.45f + 0.45f * std::fabs(std::sin((hue + 0.66f) * 6.28f));
       ed.meshMaterials.slots.push_back(std::move(slot));
       ed.meshActiveMatSlot = static_cast<int>(ed.meshMaterials.slots.size()) - 1;
+      storeMeshSlots(ed);
       break;
     }
     case mp::kActMatAssign:
       if (curMesh) me::assignMaterialToSelected(ed.meshMaterials, curMesh->idx.size() / 3, ed.meshSel[2], static_cast<std::uint16_t>(std::max(0, ed.meshActiveMatSlot)));
+      storeMeshSlots(ed);
       break;
     case mp::kActMatSelect:
       if (curMesh) me::selectByMaterialSlot(ed.meshMaterials, curMesh->idx.size() / 3, static_cast<std::uint16_t>(std::max(0, ed.meshActiveMatSlot)), ed.meshSel[2]);
@@ -3007,6 +3097,7 @@ enum FormId : int {
     kLitAmbient = 790, kLitPreExposure,
     kLitPostEnabled = 800, kLitPostExposure, kLitPostContrast, kLitPostSaturation, kLitPostTintR, kLitPostTintG,
     kLitPostTintB, kLitPostTintStrength, kLitPostVignette, kLitPostVignetteSize, kLitPostSharpen, kLitPostReset,
+    kBg2dR = 880, kBg2dG, kBg2dB,   // cor de fundo da cena 2D (sceneInfo.background), so aparece em cena 2D
 };
 
 // Estado da aba Tags (alias digitado, alvo, renomeacao, mensagem).
@@ -3322,13 +3413,21 @@ void addLightingRows(Editor& ed, editor::settings_form::Rows& rows) {
         rows.push_back(Slide(kLitAerialMax, T("Max haze opacity"), r.aerialFog.maxOpacity, 0.f, 1.f));
     }
 
+    // Fundo da cena 2D: cor RGB (o seletor com alfa do grupo de cor abre ao clicar). So existe em cena 2D.
+    if (ed.sceneInfo.twoD) {
+        rows.push_back(Head(T("Background (2D scene)")));
+        rows.push_back(Slide(kBg2dR, channel("Background color", "R"), ed.sceneInfo.background[0], 0.f, 1.f));
+        rows.push_back(Slide(kBg2dG, channel("Background color", "G"), ed.sceneInfo.background[1], 0.f, 1.f));
+        rows.push_back(Slide(kBg2dB, channel("Background color", "B"), ed.sceneInfo.background[2], 0.f, 1.f));
+    }
     // Sol (Global Light): so existe se a cena tiver um GlobalLight.
     rows.push_back(Head(T("Sun (Global Light)")));
     if (const ed_::GlobalLight* g = settingsSunLight(ed)) {
         rows.push_back(Slide(kLitSunR, channel("Light color", "R"), g->color[0], 0.f, 1.f));
         rows.push_back(Slide(kLitSunG, channel("Light color", "G"), g->color[1], 0.f, 1.f));
         rows.push_back(Slide(kLitSunB, channel("Light color", "B"), g->color[2], 0.f, 1.f));
-        // Sem linha de alfa: sunLight() nao usa o alfa da cor do Sol (tirado da tela por nao ter efeito).
+        // Quarta linha (A) faz a cor do sol virar um color picker com alfa (padrao de todas as cores da engine).
+        rows.push_back(Slide(kLitSunA, channel("Light color", "A"), g->color[3], 0.f, 1.f));
         rows.push_back(Slide(kLitSunIntensity, T("Intensity"), g->intensity, 0.f, 20.f));
         rows.push_back(Slide(kLitSunAzimuth, T("Direction (azimuth)"), g->azimuth, 0.f, 360.f, false, F("%.0f deg", g->azimuth)));
         rows.push_back(Slide(kLitSunElevation, T("Height (elevation)"), g->elevation, -10.f, 90.f, false, F("%.0f deg", g->elevation)));
@@ -3652,6 +3751,9 @@ void applyFormRequest(Editor& ed, int id, float value, bool on, int index, const
         case kLitAerialHeight: r.aerialFog.heightBase = std::clamp(value, -1000.f, 2000.f); ed.settingsDirty = true; break;
         case kLitAerialFalloff: r.aerialFog.heightFalloff = std::clamp(value, 0.f, 0.5f); ed.settingsDirty = true; break;
         case kLitAerialMax: r.aerialFog.maxOpacity = std::clamp(value, 0.f, 1.f); ed.settingsDirty = true; break;
+        // Fundo da cena 2D (RGB 0..1): a cor e usada como limpeza da vista em cena 2D (ver editor_state.hpp)
+        case kBg2dR: case kBg2dG: case kBg2dB:
+            ed.sceneInfo.background[id - kBg2dR] = std::clamp(value, 0.f, 1.f); ed.settingsDirty = true; break;
         // Lighting: sol (so existe com um GlobalLight na cena)
         case kLitSunR: case kLitSunG: case kLitSunB: case kLitSunA: case kLitSunIntensity: case kLitSunAzimuth: case kLitSunElevation:
         case kLitAmbR: case kLitAmbG: case kLitAmbB: case kLitSunShadow: {
@@ -3961,6 +4063,9 @@ editor::mainmenu::MenuState menuStateOf(Editor& ed) {
   s.coding = ed.showCoding;
   s.settings = ed.showSettings;
   s.narrative = ed.showNarrative;
+  s.shaderGraph = ed.showShaderGraph;
+  s.fluid = ed.showFluid;
+  s.sssCurve = ed.showSssCurve;
   s.inputMap = ed.showInputMap;
   s.node = ed.showNode;
   s.spriteUiDiagnostics = ed.showSpriteUiDiagnostics;
@@ -3992,6 +4097,9 @@ bool toggleFromMenu(Editor& ed, editor::mainmenu::Command c) {
     case C::ToggleCoding: flag = &ed.showCoding; break;
     case C::ToggleSettings: flag = &ed.showSettings; break;
     case C::ToggleNarrative: flag = &ed.showNarrative; break;
+    case C::ToggleShaderGraph: flag = &ed.showShaderGraph; break;
+    case C::ToggleFluid: flag = &ed.showFluid; break;
+    case C::ToggleSssCurve: flag = &ed.showSssCurve; break;
     case C::ToggleInputMap: flag = &ed.showInputMap; break;
     case C::ToggleNode: flag = &ed.showNode; ed.isolatedRoot = tool::Entity{}; break;   // Window > Node abre/fecha sem isolamento
     case C::ToggleSpriteUiDiagnostics: flag = &ed.showSpriteUiDiagnostics; break;
@@ -4121,6 +4229,8 @@ void saveSettings(Editor& ed) {
     for (std::size_t k = 0; k < 13; ++k) { const editor::palette::Rgb& col = k < 5 ? c.base[k] : c.token[k - 5]; pc.push(col.r); pc.push(col.g); pc.push(col.b); }
     j.set("paletteCustom", pc); }
   j.set("lockInterface", ed.lockInterface); j.set("dockWithShift", ed.dockWithShift);
+  j.set("hierarchyTextScale", static_cast<double>(ed.hierarchyTextScale));   // slider de texto da Hierarchy
+  j.set("codeFontSize", static_cast<double>(ed.codeFontSize)); j.set("listFontSize", static_cast<double>(ed.listFontSize));   // Coding
   j.set("dockLockV2", true); j.set("dockLockV3", true);
   j.set("renderScaleSet", ed.renderScaleSet); if (ed.renderScaleSet) j.set("renderScale", static_cast<double>(ed.renderScale));
   j.set("lastScene", ed.sceneInfo.name);
@@ -4170,6 +4280,9 @@ int loadSettings(Editor& ed, std::string& lastScene, std::string& lastProject) {
           ? editor::ser::flag(*j, "lockInterface", false)
           : false;
       ed.dockWithShift = editor::ser::flag(*j, "dockWithShift", false);
+      // Ausente (arquivo antigo): escala padrao 1.0. A faixa e prendida pelo proprio painel ao aplicar.
+      ed.hierarchyTextScale = editor::hierarchy_text_scale::clampScale(editor::ser::num(*j, "hierarchyTextScale", 1.f));
+      ed.codeFontSize = editor::ser::num(*j, "codeFontSize", 0.f); ed.listFontSize = editor::ser::num(*j, "listFontSize", 0.f);   // 0 = padrao
       if (editor::ser::flag(*j, "renderScaleSet", false)) { ed.renderScaleSet = true; ed.renderScale = std::clamp(editor::ser::num(*j, "renderScale", 1.f), 0.25f, 2.f); }
       if ((*j)["graphicsApi"].isNumber()) api = static_cast<int>(editor::ser::num(*j, "graphicsApi", 0.f));   // ausente: -1 (auto)
       lastScene = (*j)["lastScene"].asString(); lastProject = (*j)["lastProject"].asString();
@@ -4619,6 +4732,7 @@ static int runEditorMain(int argc, char** argv) {
   if (uiReady && !spriteTextCursor) tool::logWarn(std::string("Could not create text cursor: ") + SDL_GetError());
   std::unique_ptr<editor::hierarchy_panel::HierarchyPanel> hierPanel;
   if (uiReady) hierPanel = std::make_unique<editor::hierarchy_panel::HierarchyPanel>(uiText, uiRenderer);
+  if (hierPanel) hierPanel->setTextScale(ed.hierarchyTextScale);   // aplica a escala salva da Hierarchy
   std::unique_ptr<editor::settings_panel::SettingsPanel> settingsPanel;
   if (uiReady) settingsPanel = std::make_unique<editor::settings_panel::SettingsPanel>(uiText, uiRenderer);
   std::unique_ptr<editor::inspector_panel::InspectorPanel> inspPanel;
@@ -4638,6 +4752,10 @@ static int runEditorMain(int argc, char** argv) {
         tool::logInfo(ed.statusLine);
       }
     };
+    // Aplica os tamanhos salvos do Coding (0 = padrao do painel) e guarda o valor em uso.
+    if (ed.codeFontSize > 0.f) codingPanel->setFontSize(ed.codeFontSize);
+    if (ed.listFontSize > 0.f) codingPanel->setListFontSize(ed.listFontSize);
+    ed.codeFontSize = codingPanel->fontSize(); ed.listFontSize = codingPanel->listFontSize();
   }
   std::unique_ptr<editor::script_window::Panel> scriptPanel;
   if (uiReady) scriptPanel = std::make_unique<editor::script_window::Panel>(uiText, uiRenderer);
@@ -4655,6 +4773,16 @@ static int runEditorMain(int argc, char** argv) {
   if (uiReady) tipLayer = std::make_unique<TooltipLayer>(uiText, uiRenderer);
   std::unique_ptr<editor::NarrativePanel> narrativePanel;   // Narrative Controller em SpriteUI (dados: ed.narrative)
   if (uiReady) narrativePanel = std::make_unique<editor::NarrativePanel>(uiText, uiRenderer, ed.narrative);
+  // Janelas novas em SpriteUI: Shader Graph (grafo inicial cinza -> saida), Fluid Mechanics (simulacao) e Subsurface Prismatic (curvas).
+  ed.shaderGraph = editor::ShaderGraphPanel::defaultGraph();
+  std::unique_ptr<editor::ShaderGraphPanel> shaderGraphPanel;
+  std::unique_ptr<editor::FluidPanel> fluidPanel;
+  std::unique_ptr<editor::SssCurvePanel> sssPanel;
+  if (uiReady) {
+    shaderGraphPanel = std::make_unique<editor::ShaderGraphPanel>(uiText, uiRenderer, ed.shaderGraph);
+    fluidPanel = std::make_unique<editor::FluidPanel>(uiText, uiRenderer, ed.fluidSim);
+    sssPanel = std::make_unique<editor::SssCurvePanel>(uiText, uiRenderer, ed.sssCurve);
+  }
   std::unique_ptr<editor::infoui::Panel> editorInfoPanel;   // Editor info em SpriteUI (rascunho em editor_info_model.hpp)
   if (uiReady) editorInfoPanel = std::make_unique<editor::infoui::Panel>(uiText, uiRenderer);
   bool editorInfoWasOpen = false;
@@ -4690,6 +4818,9 @@ static int runEditorMain(int argc, char** argv) {
     addDockWindow(*dockOwner, Kind::Settings, [] { return std::string(T("Settings")); }, [&ed]() -> bool& { return ed.showSettings; }, [&] { return settingsPanel ? &settingsPanel->chrome() : nullptr; });
     addDockWindow(*dockOwner, Kind::Coding, [] { return std::string(T("Coding")); }, [&ed]() -> bool& { return ed.showCoding; }, [&] { return codingPanel ? &codingPanel->chrome() : nullptr; });
     addDockWindow(*dockOwner, Kind::Narrative, [] { return std::string(T("Narrative Controller")); }, [&ed]() -> bool& { return ed.showNarrative; }, [&] { return narrativePanel ? &narrativePanel->chrome() : nullptr; });
+    addDockWindow(*dockOwner, Kind::ShaderGraph, [] { return std::string(T("Shader Graph")); }, [&ed]() -> bool& { return ed.showShaderGraph; }, [&] { return shaderGraphPanel ? &shaderGraphPanel->chrome() : nullptr; });
+    addDockWindow(*dockOwner, Kind::Fluid, [] { return std::string(T("Fluid Mechanics")); }, [&ed]() -> bool& { return ed.showFluid; }, [&] { return fluidPanel ? &fluidPanel->chrome() : nullptr; });
+    addDockWindow(*dockOwner, Kind::SssCurve, [] { return std::string(T("Subsurface Prismatic")); }, [&ed]() -> bool& { return ed.showSssCurve; }, [&] { return sssPanel ? &sssPanel->chrome() : nullptr; });
     addDockWindow(*dockOwner, Kind::InputMap, [] { return std::string(T("Input Map")); }, [&ed]() -> bool& { return ed.showInputMap; }, [&] { return inputPanel ? &inputPanel->chrome() : nullptr; });
     addDockWindow(*dockOwner, Kind::Export, [] { return std::string(T("Export game")); }, [&ed]() -> bool& { return ed.showExport; }, [&] { return exportPanel ? &exportPanel->chrome() : nullptr; });
     addDockWindow(*dockOwner, Kind::Help, [] { return std::string(T("Help")); }, []() -> bool& { return editor::helpState().open; }, [&] { return helpPanel ? &helpPanel->chrome() : nullptr; });
@@ -4798,6 +4929,19 @@ static int runEditorMain(int argc, char** argv) {
       const auto nr = narrativePanel->chrome().frameRect();
       gPanelRouter.add(pr::kNarrativeHandle, {nr.position.x, nr.position.y, nr.size.x, nr.size.y}, ToolEngine::SpriteUi::UILayer::Docked);
     }
+    // Janelas novas: moldura no roteador (um clique dentro dela nao chega as janelas de baixo).
+    if (shaderGraphPanel && ed.showShaderGraph && shaderGraphPanel->chrome().visible() && !shaderGraphPanel->chrome().minimized()) {
+      const auto r = shaderGraphPanel->chrome().frameRect();
+      gPanelRouter.add(pr::kShaderGraphHandle, {r.position.x, r.position.y, r.size.x, r.size.y}, ToolEngine::SpriteUi::UILayer::Docked);
+    }
+    if (fluidPanel && ed.showFluid && fluidPanel->chrome().visible() && !fluidPanel->chrome().minimized()) {
+      const auto r = fluidPanel->chrome().frameRect();
+      gPanelRouter.add(pr::kFluidHandle, {r.position.x, r.position.y, r.size.x, r.size.y}, ToolEngine::SpriteUi::UILayer::Docked);
+    }
+    if (sssPanel && ed.showSssCurve && sssPanel->chrome().visible() && !sssPanel->chrome().minimized()) {
+      const auto r = sssPanel->chrome().frameRect();
+      gPanelRouter.add(pr::kSssCurveHandle, {r.position.x, r.position.y, r.size.x, r.size.y}, ToolEngine::SpriteUi::UILayer::Docked);
+    }
     // Input Map, Export, Help e Test map: moldura padrao; cada uma cobre o ponteiro com o proprio id do dock.
     auto routeFramed = [&](editor::framed::Chrome* c, editor::dock_host::Kind k, bool open) {
       if (!c || !open || !c->visible() || c->minimized()) return;
@@ -4905,6 +5049,19 @@ static int runEditorMain(int argc, char** argv) {
         const bool narrativeMayReceive = !pointerEvt || gPanelRouter.mayReceive(pr::kNarrativeHandle, ptrX, ptrY);
         if (pointerEvt && !narrativeMayReceive) narrativePanel->releaseKeyboard();
         else narHandled = !shortcutKey && narrativePanel->handleEvent(e);
+      }
+      // Janelas novas: o clique fora da moldura solta o teclado; dentro, a janela recebe o evento.
+      if (!dockHandled && shaderGraphPanel && dockShown(editor::dock_host::Kind::ShaderGraph, ed.showShaderGraph)) {
+        if (pointerEvt && !gPanelRouter.mayReceive(pr::kShaderGraphHandle, ptrX, ptrY)) shaderGraphPanel->releaseKeyboard();
+        else if (!shortcutKey) shaderGraphPanel->handleEvent(e);
+      }
+      if (!dockHandled && fluidPanel && dockShown(editor::dock_host::Kind::Fluid, ed.showFluid)) {
+        if (pointerEvt && !gPanelRouter.mayReceive(pr::kFluidHandle, ptrX, ptrY)) fluidPanel->releaseKeyboard();
+        else if (!shortcutKey) fluidPanel->handleEvent(e);
+      }
+      if (!dockHandled && sssPanel && dockShown(editor::dock_host::Kind::SssCurve, ed.showSssCurve)) {
+        if (pointerEvt && !gPanelRouter.mayReceive(pr::kSssCurveHandle, ptrX, ptrY)) sssPanel->releaseKeyboard();
+        else if (!shortcutKey) sssPanel->handleEvent(e);
       }
       const bool inspHandled = !dockHandled && inspPanel && dockShown(editor::dock_host::Kind::Inspector, ed.showInspector) && inspPanel->handleEvent(e);
       [[maybe_unused]] const bool setHandled = !dockHandled && !inspHandled && settingsPanel && dockShown(editor::dock_host::Kind::Settings, ed.showSettings) && settingsMayReceive && !shortcutKey && settingsPanel->handleEvent(e);
@@ -5051,6 +5208,12 @@ static int runEditorMain(int argc, char** argv) {
       ed.prof.add(editor::Zone::Hierarchy, std::max(0.f, total - inner));
     }
     zone.restart(editor::Zone::Ui);
+    // Slider de texto da Hierarchy mudou: guarda a escala no Editor e marca para gravar ao soltar o mouse.
+    if (hierPanel && hierPanel->textScale() != ed.hierarchyTextScale) { ed.hierarchyTextScale = hierPanel->textScale(); ed.settingsDirty = true; }
+    if (codingPanel) {   // tamanhos do Coding (slider da lista e do codigo): mesma regra
+      if (codingPanel->fontSize() != ed.codeFontSize) { ed.codeFontSize = codingPanel->fontSize(); ed.settingsDirty = true; }
+      if (codingPanel->listFontSize() != ed.listFontSize) { ed.listFontSize = codingPanel->listFontSize(); ed.settingsDirty = true; }
+    }
     if (!headless && !playerMode && (ed.themeDirty || ed.langDirty || ed.settingsDirty) && !mouseHeld) { saveSettings(ed); ed.themeDirty = ed.langDirty = ed.settingsDirty = false; }
 
     if (uiGpu) {   // UI no Diligent: comeca a gravar o quadro (o fundo e limpo no flush, junto com o desenho)
@@ -5185,6 +5348,34 @@ static int runEditorMain(int argc, char** argv) {
       if (!narrativePanel->draw(renderer, static_cast<float>(nw), static_cast<float>(nh), dockShown(editor::dock_host::Kind::Narrative, ed.showNarrative))) tool::logError(std::string("Narrative render failed: ") + SDL_GetError());
       if (narrativePanel->chrome().consumeClose()) ed.showNarrative = false;
       if (narrativePanel->chrome().consumeHelp()) editor::openHelp("narrative");
+    }
+    if (shaderGraphPanel && onPass(editor::dock_host::Kind::ShaderGraph)) {   // Shader Graph (SpriteUI): canvas de nos, previa e exportacao
+      int nw = 0, nh = 0;
+      SDL_GetWindowSize(window, &nw, &nh);
+      shaderGraphPanel->setBaseDir(ed.project.root.string());
+      if (!shaderGraphPanel->draw(renderer, static_cast<float>(nw), static_cast<float>(nh), dockShown(editor::dock_host::Kind::ShaderGraph, ed.showShaderGraph))) tool::logError(std::string("Shader Graph render failed: ") + SDL_GetError());
+      if (shaderGraphPanel->chrome().consumeClose()) ed.showShaderGraph = false;
+      if (shaderGraphPanel->chrome().consumeHelp()) editor::openHelp("shadergraph");
+    }
+    if (fluidPanel && onPass(editor::dock_host::Kind::Fluid)) {   // Fluid Mechanics (SpriteUI): emissores, parametros e visao de cima
+      // Play da janela: a simulacao anda com o tempo real (limitado a 50 ms) e o quadro continua sendo pedido enquanto roda.
+      static Uint64 fluidLast = SDL_GetTicksNS();
+      const Uint64 fluidNow = SDL_GetTicksNS();
+      if (ed.showFluid) fluidPanel->tick(static_cast<float>(std::min<double>(0.05, static_cast<double>(fluidNow - fluidLast) * 1e-9)));
+      fluidLast = fluidNow;
+      if (ed.showFluid && fluidPanel->running()) ed.requestFrame();
+      int nw = 0, nh = 0;
+      SDL_GetWindowSize(window, &nw, &nh);
+      if (!fluidPanel->draw(renderer, static_cast<float>(nw), static_cast<float>(nh), dockShown(editor::dock_host::Kind::Fluid, ed.showFluid))) tool::logError(std::string("Fluid render failed: ") + SDL_GetError());
+      if (fluidPanel->chrome().consumeClose()) ed.showFluid = false;
+      if (fluidPanel->chrome().consumeHelp()) editor::openHelp("fluid");
+    }
+    if (sssPanel && onPass(editor::dock_host::Kind::SssCurve)) {   // Subsurface Prismatic (SpriteUI): curva de tres tons
+      int nw = 0, nh = 0;
+      SDL_GetWindowSize(window, &nw, &nh);
+      if (!sssPanel->draw(renderer, static_cast<float>(nw), static_cast<float>(nh), dockShown(editor::dock_host::Kind::SssCurve, ed.showSssCurve))) tool::logError(std::string("Subsurface render failed: ") + SDL_GetError());
+      if (sssPanel->chrome().consumeClose()) ed.showSssCurve = false;
+      if (sssPanel->chrome().consumeHelp()) editor::openHelp("sss");
     }
     if (helpPanel && onPass(editor::dock_host::Kind::Help)) {   // Help na moldura padrao; o "?" e F1 abrem o topico em helpState().pending
       editor::HelpState& help = editor::helpState();

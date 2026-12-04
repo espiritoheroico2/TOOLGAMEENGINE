@@ -3,6 +3,7 @@
 // (nunca toca no seu Project/). Retorna 0 se tudo passou. Rodado pelo ctest como "editor_selftest".
 #pragma once
 #include "dev_flags.hpp"
+#include "hierarchy_text_scale.hpp"   // slider de texto da Hierarchy (funcoes puras, testadas aqui)
 #include "mesh_edit.hpp"
 #include "selftest_p3a.hpp"   // P3a: autoteste da caixa de selecao e do gizmo do Mesh Editor
 #include "assets_panel.hpp"
@@ -10,6 +11,9 @@
 #include "drag_number.hpp"
 #include "settings_model.hpp"
 #include "editor_state.hpp"
+#include "shader_graph.hpp"   // grafo de nos do material: avaliacao, validacao e codigo HLSL/GLSL
+#include "fluid_mechanics.hpp"   // Fluid mechanics: emissores e fluido SPH
+#include "sss_prismatic.hpp"     // subsurface prismatic: curva de tres tons e embrulho da luz
 #include "mainmenu_model.hpp"
 #include "fx.hpp"
 #include "fx_particles.hpp"
@@ -398,6 +402,18 @@ inline int runSelfTest(const std::string& samplesDir) {
 
   // --- tipo de cena 2D (plano XY): cena nova 2D nao traz chao, skybox nem sombra; a camera e ortografica; o tipo e gravado
   check(ed.newScene("Scene2D", true), "create a 2D scene");
+  // Cena 2D nova tem fundo branco (a limpeza da vista vem de sceneInfo.background).
+  check(ed.sceneInfo.background[0] == 1.f && ed.sceneInfo.background[1] == 1.f && ed.sceneInfo.background[2] == 1.f, "2D scene: background is white by default");
+  { // cena 2D nova traz o exemplo: chao estatico (massa 0) e jogador dinamico, ambos com corpo rigido 2D
+    int bodies = 0, statics = 0;
+    ed.scene.world().each<RigidBody2DComp>([&](tool::Entity, RigidBody2DComp& rb) { ++bodies; if (rb.mass == 0.f) ++statics; });
+    check(bodies == 2 && statics == 1, "2D scene: new scene starts with a static ground and a dynamic player");
+  }
+  {   // Camera 2D: ortografica, marcada com ortho2D e com o nome "Camera 2D"; traz o filho Audio Listener.
+    const tool::Entity cam2d = ed.makeCamera2D();
+    const CameraComp* c2 = ed.scene.world().get<CameraComp>(cam2d);
+    check(c2 && c2->ortho2D, "Camera 2D: created with ortho2D set");
+  }
   check(ed.sceneInfo.twoD && ed.sceneView2D && ed.sceneCamera().ortho, "2D scene: type flag, 2D view and orthographic camera");
   {
     bool has3dGround = false;
@@ -469,6 +485,20 @@ inline int runSelfTest(const std::string& samplesDir) {
     const MeshRenderer* fz = ed.scene.world().get<MeshRenderer>(fo);
     check(fz && !fz->fogOn && fz->fogAmount == 1.f, "old scene without fog stays without fog; amount is clamped to 0..1");
   }
+  { // alfa das cores de emissao e de neblina (color picker padrao): sobrevive a salvar; cena antiga (so RGB) carrega com alfa 1
+    tool::Entity ae = ed.make("AlphaColorTest", true);
+    MeshRenderer ar; ar.emissive[3] = 0.35f; ar.fogColor[3] = 0.6f;
+    ed.scene.world().add<MeshRenderer>(ae, ar);
+    tool::Entity al = loadEntity(ed.scene, saveEntity(ed.scene, ae));
+    const MeshRenderer* ag = ed.scene.world().get<MeshRenderer>(al);
+    check(ag && std::abs(ag->emissive[3] - 0.35f) < 1e-4f && std::abs(ag->fogColor[3] - 0.6f) < 1e-4f,
+          "emission and fog colors keep their alpha through save and load");
+    tool::Json oldRgb = saveEntity(ed.scene, ae);
+    { tool::Json mesh = oldRgb["mesh"]; mesh.erase("emissive"); mesh.erase("fogColor"); oldRgb.set("mesh", mesh); }
+    tool::Entity ao = loadEntity(ed.scene, oldRgb);
+    const MeshRenderer* az = ed.scene.world().get<MeshRenderer>(ao);
+    check(az && az->emissive[3] == 1.f && az->fogColor[3] == 1.f, "old scene with RGB-only emission and fog loads with alpha 1");
+  }
   { // SpriteUI diagnostics: logica do painel sem janela (layout, clique, fechar, Escape, janela minimizada)
     editor::SpriteUiDiagnostics d;
     bool vis = true;
@@ -513,6 +543,22 @@ inline int runSelfTest(const std::string& samplesDir) {
     check(d.update(100, 60, {0.f, 0.f, false}, vis, 60.f, 1.f, 0.5f) && d.hasPacket(), "spriteui: janela pequena ainda gera pacote");
     check(d.update(0, 0, {0.f, 0.f, false}, vis, 60.f, 1.f, 0.5f) && vis && !d.hasPacket(), "spriteui: janela minimizada (0x0) nao fecha o painel");
   }
+  { // alfa da cor da luz e do tint do pos-processamento (color picker padrao): sobrevive a salvar; cena antiga carrega com alfa 1
+    tool::Entity ae = ed.make("LightAlphaTest", true);
+    tool::Light la; la.type = tool::LightType::Point;
+    LightComp lac{la}; lac.colorAlpha = 0.4f;
+    ed.scene.world().add<LightComp>(ae, lac);
+    const LightComp* lab = ed.scene.world().get<LightComp>(loadEntity(ed.scene, saveEntity(ed.scene, ae)));
+    check(lab && std::abs(lab->colorAlpha - 0.4f) < 1e-4f, "point light color alpha survives save and load");
+    tool::Json oldLight = saveEntity(ed.scene, ae);
+    { tool::Json lo = oldLight["light"]; lo.erase("colorAlpha"); oldLight.set("light", lo); }
+    const LightComp* lao = ed.scene.world().get<LightComp>(loadEntity(ed.scene, oldLight));
+    check(lao && lao->colorAlpha == 1.f, "old light without alpha loads with alpha 1");
+    tool::PostFx tp; tp.tint[3] = 0.3f;
+    check(std::abs(ser::readPostFx(ser::postFx(tp)).tint[3] - 0.3f) < 1e-4f, "post-process tint alpha survives save and load");
+    tool::Json oldPost = ser::postFx(tp); { tool::Json tint = tool::Json::array(); tint.push(1.0); tint.push(1.0); tint.push(1.0); oldPost.set("tint", tint); }
+    check(ser::readPostFx(oldPost).tint[3] == 1.f, "old post-process tint without alpha loads with alpha 1");
+  }
   { // luz pontual com sombra: o flag tem que sobreviver ao salvar/carregar (antes o editor o zerava)
     tool::Entity le = ed.make("ShadowLightTest", true);
     tool::Light lt; lt.type = tool::LightType::Point; lt.castShadow = true; ed.scene.world().add<LightComp>(le, LightComp{lt});
@@ -553,7 +599,29 @@ inline int runSelfTest(const std::string& samplesDir) {
 
   // Ciclo de cor: pontos 12 h (amarelo), 18 h (laranja), 22 h (azul escuro); entre eles interpola, passando da meia-noite.
   GlobalLight cg; cg.dynamic = true; cg.dayHours = 24.f;
-  cg.skyKeys = {SkyKey{12.f, {1.f, 1.f, 0.f}}, SkyKey{18.f, {1.f, 0.5f, 0.f}}, SkyKey{22.f, {0.2f, 0.2f, 0.6f}}};
+  cg.skyKeys = {SkyKey{12.f, {1.f, 1.f, 0.f, 1.f}}, SkyKey{18.f, {1.f, 0.5f, 0.f, 1.f}}, SkyKey{22.f, {0.2f, 0.2f, 0.6f, 1.f}}};
+  // Hora do ponto de cor em HH:MM (8 h = 08:00; 13.5 h = 13:30; minutos arredondados).
+  check(editor::inspector_model::TimeText(8.f) == "08:00" && editor::inspector_model::TimeText(13.5f) == "13:30" &&
+            editor::inspector_model::TimeText(0.5f) == "00:30" && editor::inspector_model::TimeText(23.75f) == "23:45",
+        "sun color time: hours are shown as HH:MM");
+  // HH:MM digitado volta a horas decimais; texto invalido nao escreve nada; passa do limite do dia e prendido.
+  {
+    float h = -1.f;
+    const bool okA = editor::inspector_model::ParseTime("08:00", 24.f, h) && std::fabs(h - 8.f) < 1e-5f;
+    const bool okB = editor::inspector_model::ParseTime(" 13:30 ", 24.f, h) && std::fabs(h - 13.5f) < 1e-5f;
+    const bool okC = editor::inspector_model::ParseTime("9:05", 24.f, h) && std::fabs(h - 9.0833f) < 1e-3f;
+    float keep = 7.f;
+    const bool rejD = !editor::inspector_model::ParseTime("25:00", 24.f, keep) && keep == 7.f;
+    const bool rejE = !editor::inspector_model::ParseTime("abc", 24.f, keep) && keep == 7.f;
+    const bool rejF = !editor::inspector_model::ParseTime("12:60", 24.f, keep) && keep == 7.f;
+    const bool rejG = !editor::inspector_model::ParseTime("", 24.f, keep) && keep == 7.f;
+    float clamped = 0.f;
+    const bool clampH = editor::inspector_model::ParseTime("18:00", 12.f, clamped) && std::fabs(clamped - 12.f) < 1e-5f;
+    check(okA && okB && okC && rejD && rejE && rejF && rejG && clampH,
+          "sun color time: HH:MM typed is parsed, invalid text is refused, and the value is clamped to the day");
+  }
+  // Cor de horario com alfa (padrao de todo color picker): ponto novo e opaco; o alfa sobrevive a salvar e carregar.
+  check(SkyKey{}.color[3] == 1.f, "sky color: a new time point is opaque (alpha 1)");
   check(std::fabs(sunLight(cg, 12.f).color.y - 1.f) < 1e-5f && std::fabs(sunLight(cg, 12.f).color.z) < 1e-5f, "sky color at 12 h is the yellow point");
   check(std::fabs(sunLight(cg, 15.f).color.y - 0.75f) < 1e-4f, "sky color between 12 h and 18 h is interpolated");
   check(std::fabs(sunLight(cg, 2.f).color.x - (0.2f + 0.8f * 4.f / 14.f)) < 1e-4f, "sky color wraps around midnight (22 h -> 12 h)");
@@ -563,10 +631,12 @@ inline int runSelfTest(const std::string& samplesDir) {
   {
     tool::Entity gl = ed.make("Sol teste");
     cg.dynamic = true;
+    cg.skyKeys[1].color[3] = 0.25f;   // alfa de um ponto de horario
     ed.scene.world().add<GlobalLight>(gl, cg);
     const tool::Entity back = loadEntity(ed.scene, saveEntity(ed.scene, gl));
     const GlobalLight* gb = ed.scene.world().get<GlobalLight>(back);
     check(gb && gb->skyKeys.size() == 3 && gb->dayHours == 24.f && std::fabs(gb->skyKeys[1].color[1] - 0.5f) < 1e-6f, "sky color points and day loop survive save and load");
+    check(gb && std::fabs(gb->skyKeys[1].color[3] - 0.25f) < 1e-6f, "sky color alpha survives save and load");
     ed.scene.world().destroy(back);   // sem isso o Sol de teste viraria a luz "primeira" das checagens seguintes
     ed.scene.world().destroy(gl);
   }
@@ -724,6 +794,39 @@ inline int runSelfTest(const std::string& samplesDir) {
         ed.stopPlay();
     check(std::fabs(yOf("PCube") - 3.f) < 1e-4f && yOf("PBomb") > 0.f, "stopping Play restores the scene (positions and deleted objects)");
     ed.injectInput = false; }
+  // --- Corpo rigido 2D (RigidBody2DComp, Escopo A): uma caixa solta cai sobre um chao 2D estatico (massa 0) e para
+  // em cima dele; o Stop devolve a posicao original (o Play mexe nos Transforms, o snapshot desfaz).
+  { auto& w = ed.scene.world();
+    tool::Entity chao = ed.makeMesh("Chao2D", 0, 0.f, 0.f, 0.f);
+    { RigidBody2DComp rc; rc.mass = 0.f; rc.halfExtents[0] = 5.f; rc.halfExtents[1] = 0.5f; w.add<RigidBody2DComp>(chao, rc); }
+    tool::Entity caixa = ed.makeMesh("Caixa2D", 0, 0.f, 3.f, 0.f);
+    { RigidBody2DComp rc; rc.mass = 1.f; rc.halfExtents[0] = 0.5f; rc.halfExtents[1] = 0.5f; w.add<RigidBody2DComp>(caixa, rc); }
+    ed.injectInput = true;
+    ed.startPlay();
+    auto yOfE = [&](tool::Entity e) { return w.get<Transform>(e)->pos[1]; };
+    for (int i = 0; i < 180; ++i) ed.stepPlay(1.f / 60.f);
+    check(yOfE(caixa) < 2.f && std::fabs(yOfE(caixa) - 1.f) < 0.1f, "2D rigidbody: box falls and rests on the static 2D ground (Play)");
+    check(std::fabs(yOfE(chao)) < 1e-4f, "2D rigidbody: static ground (mass 0) does not move");
+    ed.stopPlay();   // o Stop recria as entidades a partir do snapshot: a caixa e procurada pelo nome
+    float yDepois = -99.f;
+    ed.scene.world().each<Name>([&](tool::Entity e, Name& n) { if (std::string(n.text) == "Caixa2D") yDepois = ed.scene.world().get<Transform>(e)->pos[1]; });
+    check(std::fabs(yDepois - 3.f) < 1e-4f, "2D rigidbody: stopping Play restores the box position");
+    ed.injectInput = false; }
+  { // Escopo B: duplicar um objeto com corpo 2D copia os valores do componente (cloneEntityBinary).
+    auto& w = ed.scene.world();
+    const tool::Entity orig = ed.makeMesh("Dup2D", 0, 0.f, 0.f, 0.f);
+    { RigidBody2DComp rc; rc.mass = 2.f; rc.halfExtents[0] = 1.f; rc.halfExtents[1] = 2.f; rc.shape = 1; rc.radius = 0.75f; w.add<RigidBody2DComp>(orig, rc); }
+    const tool::Entity cp = ed.duplicate(orig);
+    const RigidBody2DComp* c2 = ed.scene.world().alive(cp) ? ed.scene.world().get<RigidBody2DComp>(cp) : nullptr;
+    check(c2 && c2->mass == 2.f && c2->halfExtents[1] == 2.f && c2->shape == 1 && c2->radius == 0.75f, "2D rigidbody: duplicate keeps the component values");
+  }
+  { // Slider da Hierarchy: escala do texto da lista limitada a [0.8, 2.0]; o slider mapeia posicao 0..1 para essa faixa.
+    namespace hts = editor::hierarchy_text_scale;
+    check(hts::clampScale(5.f) == 2.f && hts::clampScale(0.1f) == 0.8f && hts::clampScale(1.f) == 1.f, "hierarchy slider: text scale is limited to 0.8..2.0");
+    check(hts::scaleFromSlider(-3.f) == 0.8f && hts::scaleFromSlider(9.f) == 2.f, "hierarchy slider: positions outside the track are clamped");
+    check(std::fabs(hts::scaleFromSlider(hts::sliderPos(1.5f)) - 1.5f) < 1e-5f && hts::sliderPos(0.8f) == 0.f && hts::sliderPos(2.f) == 1.f,
+          "hierarchy slider: position and scale convert both ways");
+  }
   { InputMap im = InputMap::defaults(); tool::InputSystem in; im.apply(in); tool::RawInput raw; raw.keys[7] = true; in.update(raw);
     check(im.axis(in, 0, "moveX") > 0.9f && !im.down(in, 0, "jump"), "input map: key axis (D = +X) works");
     raw = tool::RawInput{}; raw.pads[0].connected = true; raw.pads[0].buttons[0] = true; raw.pads[0].axes[1] = -1.f; in.update(raw);
@@ -947,6 +1050,209 @@ inline int runSelfTest(const std::string& samplesDir) {
     w.each<CanvasComp>([&](tool::Entity, CanvasComp& uc) { if (uc.count == 1 && std::string(uc.items[0].action) == "health") okUi = true; }); w.each<ParticleFxComp>([&](tool::Entity, ParticleFxComp& pq) { if (pq.maxParticles == 50) okFx = true; });
     check(okUi && okFx, "ui + particles survive save/load");
     ed.fxRt.clear();
+  }
+  { // JSON ida e volta de meshSlots (nomes e faces) e meshFix (pivo, rotacao e espelho) na cena
+    tool::Entity se = ed.make("SlotsFixRoundTrip", true);
+    MeshRenderer smr; ed.scene.world().add<MeshRenderer>(se, smr);
+    MeshSlotsComp sms; sms.materials = {std::string(), std::string("Materials/red.mat")}; sms.faceSlot = {0, 1, 1};
+    ed.scene.world().add<MeshSlotsComp>(se, sms);
+    MeshImportFix sfx; sfx.pivot[0] = 1.f; sfx.pivot[1] = 2.f; sfx.pivot[2] = 3.f; sfx.flip[1] = -1.f;
+    ed.scene.world().add<MeshImportFix>(se, sfx);
+    tool::Entity sb = loadEntity(ed.scene, saveEntity(ed.scene, se));
+    const auto* rms = ed.scene.world().get<MeshSlotsComp>(sb);
+    check(rms && rms->materials.size() == 2 && rms->materials[1] == "Materials/red.mat" && rms->materials[0].empty() &&
+              rms->faceSlot.size() == 3 && rms->faceSlot[1] == 1 && rms->faceSlot[0] == 0, "multi-material: slot names and face slots survive save and load");
+    const auto* rfx = ed.scene.world().get<MeshImportFix>(sb);
+    check(rfx && std::abs(rfx->pivot[2] - 3.f) < 1e-6f && rfx->flip[1] == -1.f && rfx->flip[0] == 1.f, "import fix: pivot and mirror survive save and load");
+    tool::Entity plain = ed.make("NoSlotsScene", true);
+    ed.scene.world().add<MeshRenderer>(plain, MeshRenderer{});
+    tool::Entity pb = loadEntity(ed.scene, saveEntity(ed.scene, plain));
+    check(!ed.scene.world().get<MeshSlotsComp>(pb) && !ed.scene.world().get<MeshImportFix>(pb), "old objects without slots or fix load with nothing added");
+  }
+  { // Fluid mechanics (SPH): emissao pela taxa, gravidade, colisao com a caixa, vida, teto da pool e determinismo
+    namespace fm = editor::fluid;
+    fm::Sim s;
+    s.cfg.boxMin = {-2.f, 0.f, -2.f}; s.cfg.boxMax = {2.f, 4.f, 2.f};
+    fm::Emitter e0; e0.pos = {0.f, 3.f, 0.f}; e0.rate = 100.f; e0.life = 5.f; e0.speed = 0.f; e0.spread = 0.f;
+    s.emitters.push_back(e0);
+    for (int i = 0; i < 10; ++i) s.step(0.1f);
+    check(s.alive() >= 99 && s.alive() <= 101, "fluid: an emitter at 100/s makes about 100 particles in 1 s");
+    // Gravidade e chao: com o emissor ligado por muito tempo, nenhuma particula atravessa o chao e todas ficam finitas
+    for (int i = 0; i < 300; ++i) s.step(0.01f);
+    bool finite = true, aboveFloor = true;
+    for (const fm::Particle& q : s.ps) {
+      if (q.life <= 0.f) continue;
+      if (!std::isfinite(q.p.x) || !std::isfinite(q.p.y) || !std::isfinite(q.p.z)) finite = false;
+      if (q.p.y < s.cfg.boxMin.y - 1e-4f) aboveFloor = false;
+    }
+    check(finite && aboveFloor, "fluid: particles stay finite and never fall through the floor");
+    // Gravidade: sem velocidade inicial, a particula cai (y diminui)
+    fm::Sim g; fm::Emitter ge; ge.pos = {0.f, 3.f, 0.f}; ge.rate = 10.f; ge.life = 10.f; ge.speed = 0.f; ge.spread = 0.f;
+    g.emitters.push_back(ge);
+    g.step(0.1f); g.step(0.1f); g.step(0.1f);
+    float lowest = 1e9f; for (const fm::Particle& q : g.ps) if (q.life > 0.f) lowest = std::min(lowest, q.p.y);
+    check(g.alive() > 0 && lowest < 3.f, "fluid: gravity pulls particles down from the emitter");
+    // Vida: sem emissao, as particulas morrem quando a vida acaba (0.5 s de vida, 1 s de simulacao)
+    fm::Sim l; fm::Emitter le; le.pos = {0.f, 1.f, 0.f}; le.rate = 20.f; le.life = 0.5f; le.speed = 0.f;
+    l.emitters.push_back(le); l.step(0.1f); l.emitters[0].on = false;
+    for (int i = 0; i < 10; ++i) l.step(0.1f);
+    check(l.alive() == 0, "fluid: particles die when their life ends and the emitter is off");
+    // Teto da pool: capacidade 50 com taxa alta nunca passa do teto
+    fm::Sim c; c.cfg.capacity = 50; fm::Emitter ce; ce.rate = 1000.f; ce.life = 10.f; c.emitters.push_back(ce);
+    for (int i = 0; i < 5; ++i) c.step(0.1f);
+    check(c.ps.size() <= 50, "fluid: the pool never grows past its capacity");
+    // Varios emissores: somam as taxas; cada um cria as suas particulas
+    fm::Sim m; fm::Emitter a1, a2; a1.rate = 30.f; a2.rate = 70.f; a1.life = a2.life = 10.f; m.emitters = {a1, a2};
+    m.step(1.f);
+    check(m.alive() >= 99 && m.alive() <= 101, "fluid: two emitters at 30/s and 70/s make about 100 particles in 1 s");
+    // Determinismo: duas simulacoes iguais dao o mesmo resultado (sem sorteio)
+    fm::Sim d1, d2; fm::Emitter de; de.pos = {0.f, 2.f, 0.f}; de.rate = 60.f; de.life = 4.f; de.spread = 25.f; de.speed = 1.f;
+    d1.emitters = {de}; d2.emitters = {de};
+    for (int i = 0; i < 40; ++i) { d1.step(0.02f); d2.step(0.02f); }
+    bool same = d1.ps.size() == d2.ps.size();
+    for (std::size_t i = 0; same && i < d1.ps.size(); ++i) same = d1.ps[i].p.y == d2.ps[i].p.y && d1.ps[i].p.x == d2.ps[i].p.x;
+    check(same, "fluid: the same emitters and settings give the same particles (deterministic)");
+    // Densidade: com um monte de particulas, a densidade e positiva onde ha vizinhos (o SPH esta ligado)
+    bool dens = false; for (const fm::Particle& q : s.ps) if (q.life > 0.f && q.density > 0.f) { dens = true; break; }
+    check(dens, "fluid: SPH density is computed for the particles (neighbour search works)");
+  }
+  { // Subsurface prismatic: curva de tres tons (sombra, neutro, highlight) e embrulho da luz difusa
+    namespace ss = editor::sss;
+    const ss::V3 alb{1.f, 0.5f, 0.25f};
+    ss::Curve off;   // desligado: difuso comum
+    const ss::V3 dOff = ss::shade(off, alb, 0.5f);
+    check(std::abs(dOff.x - 0.5f) < 1e-6f && std::abs(dOff.y - 0.25f) < 1e-6f && std::abs(dOff.z - 0.125f) < 1e-6f &&
+              ss::shade(off, alb, -1.f).x == 0.f, "subsurface prismatic: off = plain diffuse (albedo x max(N.L,0))");
+    ss::Curve on; on.enabled = true; on.wrap = 0.f; on.strength = 1.f;
+    const ss::V3 hi = ss::shade(on, ss::V3{1.f, 1.f, 1.f}, 1.f), sh = ss::shade(on, ss::V3{1.f, 1.f, 1.f}, -1.f), mid = ss::shade(on, ss::V3{1.f, 1.f, 1.f}, 0.5f);
+    check(std::abs(hi.x - on.highlight.x) < 1e-6f && std::abs(hi.z - on.highlight.z) < 1e-6f, "subsurface prismatic: full light gives the highlight tone");
+    check(std::abs(sh.x - on.shadow.x) < 1e-6f && std::abs(sh.y - on.shadow.y) < 1e-6f, "subsurface prismatic: no light gives the shadow tone");
+    check(std::abs(mid.x - on.neutral.x) < 1e-6f && std::abs(mid.y - on.neutral.y) < 1e-6f, "subsurface prismatic: half light gives the neutral tone");
+    ss::Curve wrap1 = on; wrap1.wrap = 1.f;
+    check(ss::shade(wrap1, ss::V3{1.f, 1.f, 1.f}, -0.5f).x > ss::shade(on, ss::V3{1.f, 1.f, 1.f}, -0.5f).x,
+          "subsurface prismatic: wrap lets light pass beyond the terminator");
+    ss::Curve half = on; half.strength = 0.f;
+    check(std::abs(ss::shade(half, alb, 0.5f).x - 0.5f) < 1e-6f, "subsurface prismatic: strength 0 falls back to plain diffuse");
+  }
+  { // Shader Graph: avaliacao (preview), validacao (saida unica, ciclo, entradas), codigo HLSL e GLSL
+    namespace sg = editor::shader_graph;
+    sg::Graph g;
+    const int uvN = g.add(sg::Op::Uv, "UV");
+    const int colN = g.add(sg::Op::Constant, "Color");
+    g.nodes[static_cast<std::size_t>(colN)].value = {0.5f, 1.f, 0.f};
+    const int mulN = g.add(sg::Op::Multiply, "Multiply");
+    g.nodes[static_cast<std::size_t>(mulN)].in[0] = uvN;
+    g.nodes[static_cast<std::size_t>(mulN)].in[1] = colN;
+    const int outN = g.add(sg::Op::Output, "Material Output");
+    g.nodes[static_cast<std::size_t>(outN)].in[sg::kOutAlbedo] = mulN;
+    std::vector<std::string> errs;
+    check(sg::validate(g, errs) && errs.empty(), "shader graph: a UV x color graph with one output is valid");
+    const sg::Result r = sg::evaluate(g, sg::Context{0.4f, 0.6f, 0.f, {0.f, 0.f, 0.f}, 0.f});
+    check(std::abs(r.albedo[0] - 0.2f) < 1e-6f && std::abs(r.albedo[1] - 0.6f) < 1e-6f && std::abs(r.albedo[2]) < 1e-6f,
+          "shader graph: preview evaluates UV x color at the point (0.4, 0.6)");
+    const std::string hlsl = sg::generate(g, true), glsl = sg::generate(g, false);
+    check(hlsl.find("float3 n2 = n0 * n1;") != std::string::npos && hlsl.find("albedo = n2;") != std::string::npos &&
+              hlsl.find("void ShaderGraphMain(") != std::string::npos, "shader graph: HLSL output multiplies the inputs in dependency order");
+    check(glsl.find("vec3 n2 = n0 * n1;") != std::string::npos && glsl.find("void shaderGraphMain(") != std::string::npos,
+          "shader graph: GLSL output uses vec3 and shaderGraphMain");
+    // Ciclo: o Add depende de si mesmo -> invalido, e a geracao devolve vazio (nao gera codigo quebrado)
+    sg::Graph loop = g;
+    const int addN = loop.add(sg::Op::Add, "Add");
+    loop.nodes[static_cast<std::size_t>(addN)].in[0] = addN;
+    loop.nodes[static_cast<std::size_t>(addN)].in[1] = uvN;
+    loop.nodes[static_cast<std::size_t>(outN)].in[sg::kOutRoughness] = addN;
+    check(!sg::validate(loop, errs) && sg::generate(loop, true).empty(), "shader graph: a loop is rejected and no code is generated");
+    // Entrada obrigatoria sem ligacao (Multiply com um lado vazio) e grafo sem saida sao invalidos
+    sg::Graph open = g;
+    open.nodes[static_cast<std::size_t>(mulN)].in[1] = -1;
+    check(!sg::validate(open, errs) && !errs.empty(), "shader graph: a missing input on a math node is reported");
+    sg::Graph noOut; noOut.add(sg::Op::Constant, "Color");
+    check(!sg::validate(noOut, errs), "shader graph: a graph without a Material Output is invalid");
+    // Saida sem ligacao usa o padrao do material (cinza 0.8, rugosidade 0.5, opacidade 1)
+    sg::Graph empty; const int o2 = empty.add(sg::Op::Output, "Material Output"); (void)o2;
+    const sg::Result d = sg::evaluate(empty, sg::Context{});
+    check(std::abs(d.albedo[0] - 0.8f) < 1e-6f && std::abs(d.roughness - 0.5f) < 1e-6f && std::abs(d.opacity - 1.f) < 1e-6f,
+          "shader graph: unconnected outputs use the material defaults");
+    // Mix e Time: mistura com t = seno(tempo)=0 devolve a primeira cor; Clamp limita a faixa
+    sg::Graph mix; const int ta = mix.add(sg::Op::Time, "Time"); const int sn = mix.add(sg::Op::Sine, "Sine");
+    mix.nodes[static_cast<std::size_t>(sn)].in[0] = ta;
+    const int ca = mix.add(sg::Op::Constant, "A"), cb = mix.add(sg::Op::Constant, "B");
+    mix.nodes[static_cast<std::size_t>(ca)].value = {0.f, 0.f, 0.f};
+    mix.nodes[static_cast<std::size_t>(cb)].value = {1.f, 1.f, 1.f};
+    const int mx = mix.add(sg::Op::Mix, "Mix");
+    mix.nodes[static_cast<std::size_t>(mx)].in[0] = ca; mix.nodes[static_cast<std::size_t>(mx)].in[1] = cb; mix.nodes[static_cast<std::size_t>(mx)].in[2] = sn;
+    const int cl = mix.add(sg::Op::Clamp, "Clamp");
+    mix.nodes[static_cast<std::size_t>(cl)].in[0] = mx; mix.nodes[static_cast<std::size_t>(cl)].param[0] = 0.2f; mix.nodes[static_cast<std::size_t>(cl)].param[1] = 0.7f;
+    const int mo = mix.add(sg::Op::Output, "Material Output");
+    mix.nodes[static_cast<std::size_t>(mo)].in[sg::kOutAlbedo] = cl;
+    const sg::Result mr = sg::evaluate(mix, sg::Context{});
+    check(std::abs(mr.albedo[0] - 0.2f) < 1e-6f, "shader graph: Mix at sin(0)=0 gives the first colour, then Clamp limits it to 0.2");
+    check(sg::generate(mix, false).find("mix(") != std::string::npos && sg::generate(mix, true).find("lerp(") != std::string::npos,
+          "shader graph: Mix becomes lerp in HLSL and mix in GLSL");
+    // Janela: apagar um no solta as ligacoes que apontavam para ele e desce os ids depois dele; a posicao vai no JSON.
+    {
+      sg::Graph del = mix;   // no 'cl' (Clamp) recebe 'mx' (Mix); apagar 'mx' deve soltar a entrada do Clamp
+      del.removeNode(mx);
+      check(del.nodes[static_cast<std::size_t>(cl - 1)].in[0] == -1, "shader graph window: deleting a node unplugs the inputs that pointed to it");
+      check(del.nodes.size() == mix.nodes.size() - 1 && del.outputId() == static_cast<int>(mix.nodes.size()) - 2, "shader graph window: ids after the deleted node move down by one");
+      sg::Graph moved = mix;
+      moved.nodes[static_cast<std::size_t>(ta)].x = 123.f;
+      moved.nodes[static_cast<std::size_t>(ta)].y = 45.f;
+      const sg::Graph back = sg::fromJson(*tool::Json::parse(sg::toJson(moved).dump()));
+      check(back.nodes[static_cast<std::size_t>(ta)].x == 123.f && back.nodes[static_cast<std::size_t>(ta)].y == 45.f, "shader graph window: node position survives the JSON round trip");
+    }
+    // Particula: a cor da particula entra no grafo (cor x 0.5 = albedo); o temp tambem e uma entrada
+    sg::Graph pg; const int pc = pg.add(sg::Op::ParticleColor, "Particle Color"); const int half = pg.add(sg::Op::Constant, "Half");
+    pg.nodes[static_cast<std::size_t>(half)].value = {0.5f, 0.5f, 0.5f};
+    const int pm = pg.add(sg::Op::Multiply, "Multiply"); pg.nodes[static_cast<std::size_t>(pm)].in[0] = pc; pg.nodes[static_cast<std::size_t>(pm)].in[1] = half;
+    const int po = pg.add(sg::Op::Output, "Material Output"); pg.nodes[static_cast<std::size_t>(po)].in[sg::kOutAlbedo] = pm;
+    const sg::Result pr = sg::evaluate(pg, sg::Context{0.f, 0.f, 0.f, {1.f, 0.5f, 0.25f}, 0.f});
+    check(std::abs(pr.albedo[0] - 0.5f) < 1e-6f && std::abs(pr.albedo[1] - 0.25f) < 1e-6f && std::abs(pr.albedo[2] - 0.125f) < 1e-6f,
+          "shader graph: a particle's colour is an input of the graph (colour x 0.5)");
+    check(sg::generate(pg, true).find("particleColor") != std::string::npos, "shader graph: the generated shader reads particleColor");
+    // Salvar e carregar: o grafo volta igual (o codigo gerado e o mesmo antes e depois do JSON)
+    const sg::Graph back = sg::fromJson(sg::toJson(mix));
+    check(back.nodes.size() == mix.nodes.size() && sg::generate(back, true) == sg::generate(mix, true) && sg::validate(back, errs),
+          "shader graph: the graph survives JSON save and load with the same generated code");
+  }
+  { // multimaterial por faces: a malha separa-se em um pedaco por slot; slot fora da faixa cai no slot 0; vertices sao os mesmos
+    const tool::Mesh cube = tool::Mesh::cube(0.5f);
+    const std::size_t tris = cube.idx.size() / 3;   // 12 triangulos
+    std::vector<std::uint16_t> faces(tris, 0);
+    for (std::size_t t = 0; t < tris / 2; ++t) faces[t] = 1;   // 6 no slot 1
+    faces[0] = 9;                                              // fora da faixa (2 slots): volta ao slot 0 -> 5 no slot 1
+    const auto parts = editor::mesh_slots::split(cube, faces, 2, 0x40000000u);
+    std::size_t n0 = 0, n1 = 0;
+    for (const auto& p : parts) { if (p.slot == 0) n0 += p.mesh.idx.size() / 3; else n1 += p.mesh.idx.size() / 3; }
+    check(parts.size() == 2 && n0 == 7 && n1 == 5 && parts[0].mesh.pos.size() == cube.pos.size(), "multi-material: faces split by slot, out-of-range slot falls back to 0");
+    check(parts[0].mesh.revision != parts[1].mesh.revision, "multi-material: each slot part has its own geometry revision");
+  }
+  { // pivo e eixos do objeto (MeshImportFix): o padrao nao muda nada; o pivo leva a origem da malha; o espelho inverte o eixo
+    const tool::Vec4 p{1.f, 2.f, 3.f, 1.f};
+    const tool::Vec4 same = importFixMatrix(MeshImportFix{}).mul(p);
+    check(same.x == 1.f && same.y == 2.f && same.z == 3.f, "import fix: default leaves the mesh untouched");
+    MeshImportFix fx; fx.pivot[0] = 1.f; fx.flip[1] = -1.f;
+    // (1,2,3) menos o pivo (1,0,0) = (0,2,3); depois espelho em Y = (0,-2,3)
+    const tool::Vec4 q = importFixMatrix(fx).mul(p);
+    check(std::abs(q.x) < 1e-6f && std::abs(q.y + 2.f) < 1e-6f && std::abs(q.z - 3.f) < 1e-6f, "import fix: pivot moves the origin and flip inverts the axis");
+  }
+  { // escala do elemento do canvas (animacao de crescer e diminuir): a caixa cresce a partir do centro; JSON ida e volta;
+    // cena antiga (sem o campo) fica em 1; valor invalido (0, negativo) volta para 1
+    using editor::ui_element_scale::scaledBox;
+    const auto eb = scaledBox(0.1f, 0.1f, 0.2f, 0.1f, 2.f);
+    // Centro original (0.2, 0.15): a caixa dobrada vira x = 0.0 (0.2 - 0.2) e y = 0.05 (0.15 - 0.1).
+    check(std::abs(eb.x - 0.f) < 1e-6f && std::abs(eb.y - 0.05f) < 1e-6f && std::abs(eb.w - 0.4f) < 1e-6f && std::abs(eb.h - 0.2f) < 1e-6f,
+          "element scale: the box grows from its center");
+    check(editor::ui_element_scale::clampScale(0.f) == 1.f && editor::ui_element_scale::clampScale(-3.f) == 1.f &&
+              editor::ui_element_scale::clampScale(1000.f) == 100.f, "element scale: invalid values fall back to 1; the range is 0.01..100");
+    CanvasComp sc = FullCanvas(); UiElem& se = sc.items[sc.count++]; se.scale = 1.5f;
+    const tool::Json sj = itemsJson(sc);
+    CanvasComp sback; readItems(sj, sback);
+    check(sback.count == 1 && std::abs(sback.items[0].scale - 1.5f) < 1e-6f, "element scale survives save and load");
+    tool::Json oldEl = sj.items()[0]; oldEl.erase("scale");
+    tool::Json oldArr = tool::Json::array(); oldArr.push(oldEl);
+    CanvasComp sold; readItems(oldArr, sold);
+    check(sold.count == 1 && sold.items[0].scale == 1.f, "old canvas element without scale loads with scale 1");
   }
   { // N02: elemento Image e Button com imagem de fundo: tipo, caminho, JSON ida e volta e forma entregue ao pintor
     CanvasComp c = FullCanvas(); int sel = canvas_elems::kNone;
@@ -1295,6 +1601,20 @@ inline int runSelfTest(const std::string& samplesDir) {
     check(back && back->maxParticles == 1234 && back->mode2D && back->fx.shader == tool::particles::ShaderKind::Bloom &&
               fxmod::find(back->fx, tool::particles::ModuleKind::Turbulence)->every == 3,
           "particle fx: the component survives save and load (shader, 2D mode, pool size, turbulence rate)");
+    // Fluido no componente: a flag vai na cena, e o sistema de fluido gera quads (uma particula viva = um quad).
+    pf.fluid = true;
+    const tool::Json fluidSaved = saveEntity(ed.scene, fe);
+    const tool::Entity fe4 = loadEntity(ed.scene, fluidSaved);
+    check(w.has<ParticleFxComp>(fe4) && w.get<ParticleFxComp>(fe4)->fluid, "particle fluid: the fluid flag survives save and load");
+    {
+      fluid::Sim fs;
+      fs.emitters.push_back(fluid::Emitter{});
+      fs.emitters[0].rate = 200.f;
+      for (int k = 0; k < 30; ++k) fs.step(1.f / 60.f);
+      std::vector<tool::particles::QuadInstance> quads;
+      fxlib::buildFluidQuads(fs, quads);
+      check(!quads.empty() && quads.size() == fs.alive(), "particle fluid: each live fluid particle becomes one quad");
+    }
     tool::Json old = tool::Json::object(); old.set("name", "Velho"); old.set("particles", tool::Json::object());
     const tool::Entity fe3 = loadEntity(ed.scene, old);
     check(w.has<ParticleFxComp>(fe3) && w.get<ParticleFxComp>(fe3)->maxParticles == 200 && std::fabs(w.get<ParticleFxComp>(fe3)->fx.emitter.rate - 40.f) < 1e-4f,
@@ -1358,11 +1678,25 @@ inline int runSelfTest(const std::string& samplesDir) {
     VoxelChunk* live = ed.scene.world().get<VoxelChunk>(ve);
     setBlock(*live, 1, 15, 1, 6);
     check(ed.chunkMeshesOf(ve, *live).revision == live->revision, "voxel: the cache is rebuilt after an edit");
+    live->palette[6][3] = 0.5f;   // alfa da cor do tipo 6 (color picker padrao): tem que sobreviver ao salvar
     const VoxelChunk expect = *live;   // copia por valor: carregar a cena pode realocar os componentes
     const tool::Entity back = loadEntity(ed.scene, saveEntity(ed.scene, ve));
     const VoxelChunk* bv = ed.scene.world().alive(back) ? ed.scene.world().get<VoxelChunk>(back) : nullptr;
     check(bv && std::memcmp(bv->blocks, expect.blocks, sizeof expect.blocks) == 0, "voxel: blocks survive a scene save/load (RLE round trip)");
     check(bv && bv->palette[6][0] == expect.palette[6][0] && bv->cell == expect.cell, "voxel: palette and block size survive a save/load");
+    check(bv && std::abs(bv->palette[6][3] - 0.5f) < 1e-4f && bv->palette[1][3] == 1.f, "voxel: palette alpha survives a save/load (new blocks are opaque)");
+    { // cena antiga: paleta so com RGB (8 tipos x 3) carrega cada cor no tipo certo, com alfa 1
+      tool::Json oldV = saveEntity(ed.scene, ve);
+      tool::Json vo = oldV["voxels"];
+      tool::Json pal = tool::Json::array();
+      for (int t = 0; t < kBlockTypes; ++t) for (int c = 0; c < 3; ++c) pal.push(static_cast<double>(expect.palette[t][c]));
+      vo.set("palette", pal); oldV.set("voxels", vo);
+      const tool::Entity ob = loadEntity(ed.scene, oldV);
+      const VoxelChunk* ov = ed.scene.world().alive(ob) ? ed.scene.world().get<VoxelChunk>(ob) : nullptr;
+      check(ov && std::abs(ov->palette[6][0] - expect.palette[6][0]) < 1e-5f && std::abs(ov->palette[6][2] - expect.palette[6][2]) < 1e-5f &&
+                ov->palette[6][3] == 1.f && std::abs(ov->palette[2][1] - expect.palette[2][1]) < 1e-5f,
+            "voxel: old RGB-only palette loads each color in its block type, with alpha 1");
+    }
     clearChunk(rt);
     check(solidCount(rt) == 0, "voxel: clear empties the chunk");
     tool::Entity mv = ed.makeVoxel("Chunk", 1, 0, false);
@@ -2084,9 +2418,42 @@ inline int runSelfTest(const std::string& samplesDir) {
       check(!mir::receivesReflection({2.f, -1.f, 0.f}, pl, 5.f), "mirror: object behind the plane is never reflected");
       check(!mir::receivesReflection({2.f, 9.f, 0.f}, pl, 5.f), "mirror: object outside the cull radius is skipped");
       check(!mir::receivesReflection({2.f, 0.f, 0.f}, pl, 5.f), "mirror: the mirror itself (on the plane) is excluded");
+      check(mir::receivesReflection({2.f, 0.f, 0.f}, pl, 5.f, 0.5f), "mirror: object with pivot on the plane and positive vertical extent is reflected");
       const PlanarMirrorComp defaultMirror{};
       check(mirrorSettingsOf(defaultMirror).on && mirrorSettingsOf(defaultMirror).resScale == 0.5f,
             "mirror: a component with defaults turns the mirror on at half resolution");
+      // Verifica que espelho na cena NAO desliga o EntityManager na vista principal e que ParticleFxComp::useEcs simula/renderiza/serializa.
+      {
+        tool::Entity me = ed.makeMesh("MirrorFloorTest", 2, 0.f, 0.f, 0.f);
+        ed.scene.world().add<PlanarMirrorComp>(me, PlanarMirrorComp{});
+        tool::Entity boxOnFloor = ed.makeMesh("BoxOnMirrorTest", 0, 0.f, 0.f, 0.f);
+        tool::Entity ecsFx = ed.make("EcsParticleTest");
+        ParticleFxComp pfc{};
+        pfc.useEcs = true;
+        pfc.maxParticles = 256;
+        pfc.fx.emitter.rate = 600.f;
+        ed.scene.world().add<ParticleFxComp>(ecsFx, pfc);
+        for (int s = 0; s < 4; ++s) ed.updateFx(1.f / 60.f);
+        const auto fit = ed.fxRt.find(ecsFx.index);
+        check(fit != ed.fxRt.end() && fit->second.usingEcs && ed.fxRuntimeAlive(fit->second) > 0,
+              "particles_ecs: ParticleFxComp with useEcs=true spawns and simulates in Editor::fxEcsWorld");
+        const tool::Json fxJson = saveEntity(ed.scene, ecsFx);
+        const tool::Entity ecsFxLoaded = loadEntity(ed.scene, fxJson);
+        const auto* loadedComp = ed.scene.world().get<ParticleFxComp>(ecsFxLoaded);
+        check(loadedComp && loadedComp->useEcs, "particles_ecs: useEcs round-trips through entity JSON");
+        tool::Camera mcamTest; mcamTest.eye = {0.f, 2.5f, 6.f}; mcamTest.target = {0.f, 0.5f, 0.f};
+        ed.beginRenderStatsFrame();
+        ed.renderView(mcamTest, 160, 96, false, Zone::GameRender, nullptr);
+        ed.endRenderStatsFrame();
+        if (ed.apiActive != 0 && ed.emWantedByUser() && ed.gpu.entityManagerSupported()) {
+          check(ed.emLive_, "mirror: EntityManager stays active even when PlanarMirrorComp exists in scene");
+        }
+        ed.destroy(ecsFxLoaded);
+        ed.destroy(ecsFx);
+        ed.destroy(boxOnFloor);
+        ed.destroy(me);
+        ed.updateFx(1.f / 60.f);
+      }
     }
 
     // 1A-2. Sonda com caixa de projecao (parallax): boxProjection e boxHalf sobrevivem a salvar e carregar a cena.

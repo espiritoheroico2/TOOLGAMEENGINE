@@ -140,7 +140,7 @@ inline void Editor::emSyncScene() {
     emStore_ = std::make_unique<tool::render::EntityManager>();
     emEntry_.clear(); emChunks_.clear(); emCpuList_.clear(); emShadowList_.clear(); emPrevSelected_ = {};
   }
-  const std::array<std::uint64_t, 12> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<RenderLayerComp>() * 1099511628211ull), cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<Inactive>(),
+  const std::array<std::uint64_t, 12> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<RenderLayerComp>() * 1099511628211ull) ^ (cw.epochOf<PlanarMirrorComp>() * 0x9E3779B97F4A7C15ull), cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<Inactive>(),
                                              (static_cast<std::uint64_t>(selected.index) << 32) | selected.generation, lib.serial(), materials.serial(),
                                              meshSig ^ (static_cast<std::uint64_t>(lib.meshCount()) << 48), projSettings.renderLayers.reflectionSignature(), cw.storageCount<Transform>(), cw.epochOf<VoxelChunk>()};
   if (emKeyValid_ && key == emKey_) { syncGrassToEm(); return; }   // cena parada: custo O(1)
@@ -174,6 +174,7 @@ inline void Editor::emSyncScene() {
     };
     const bool ok = cw.changedSince<MeshRenderer>(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); }) &&
                     cw.changedSince<RenderLayerComp>(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); }) &&
+                    cw.changedSince<PlanarMirrorComp>(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); }) &&
                     cw.changedSince<Inactive>(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); }) &&
                     cw.entitiesChangedSince(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); });
     if (ok) for (const std::uint32_t d : wmDirty_) addCand(d, 0);
@@ -218,8 +219,10 @@ inline void Editor::emSyncScene() {
     const bool fresh = en.state == 0 || en.gen != gen;
     const bool selNow = i == selIdx && gen == selGen;
     const bool inactNow = cw.hasByIndex<Inactive>(i);                      // virou/deixou de ser inativo: muda de destino (estado 3)
-    const bool mrChanged = mrCheck && ((em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ layerSig(tool::Entity{i, gen})) != en.sigMr);
-    if (fresh || mrChanged || (selNow != (en.sel != 0)) || (inactNow != (en.state == 3))) { out.push_back({i, 1, {}}); return; }
+    const bool mirrorNow = cw.hasByIndex<PlanarMirrorComp>(i);             // espelho planar fica na emCpuList_ (drawMirror) sem desligar o EM
+    const std::uint64_t mirrorBit = mirrorNow ? 0x517CC1B727220A95ull : 0ull;
+    const bool mrChanged = mrCheck && (((em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ layerSig(tool::Entity{i, gen}) ^ mirrorBit)) != en.sigMr);
+    if (fresh || mrChanged || (selNow != (en.sel != 0)) || (inactNow != (en.state == 3)) || (mirrorNow && en.state == 1)) { out.push_back({i, 1, {}}); return; }
     if (en.state == 1) {   // proxy parado no MeshRenderer: a matriz de mundo mudou? (caminho quente: so 12 comparacoes de float, sem copiar)
       const std::uint32_t d = emr.denseIndex(en.h);
       if (d == tool::render::kEmNone) { out.push_back({i, 1, {}}); return; }
@@ -315,7 +318,8 @@ inline void Editor::emSyncScene() {
     struct SubPartSpec { tool::render::EmMeshId mesh = tool::render::kEmNone; tool::Material mat; };
     std::vector<SubPartSpec> extraSpecs;
     if (cw.has<Inactive>(e)) state = 3;                              // inativo: nem o EM nem a CPU desenham
-    else if (e == selected) state = 2;                               // selecionado: a CPU o desenha (destaque)
+    // Selecionado, espelho planar ou com ajuste de pivo/eixos: a CPU desenha (a GPU do EM nao conhece o ajuste da matriz).
+    else if (e == selected || cw.hasByIndex<PlanarMirrorComp>(i) || cw.hasByIndex<MeshImportFix>(i)) state = 2;
     else if (mr.shape == 3 && mr.node >= 0) {
       // No de modelo 3D importado (1 ou N materiais/submeshes do Blender): envia TODOS os submeshes opacos direto ao EntityManager GPU!
       const auto* lm = lib.model(mr.modelPath());
@@ -397,7 +401,7 @@ inline void Editor::emSyncScene() {
       }
     }
     en.state = state; en.gen = e.generation; en.sel = (e == selected) ? 1 : 0;
-    en.sigMr = em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ layerSig(e);
+    en.sigMr = em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ layerSig(e) ^ (cw.hasByIndex<PlanarMirrorComp>(i) ? 0x517CC1B727220A95ull : 0ull);
     if (state == 2 || oldState == 2 || en.casts != oldCasts || (state == 1) != (oldState == 1)) listsDirty = true;
   }
   emPrevSelected_ = selected;

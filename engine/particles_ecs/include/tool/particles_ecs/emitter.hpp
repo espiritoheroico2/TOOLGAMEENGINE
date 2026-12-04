@@ -20,6 +20,7 @@ struct EmitterComponent {
   u64 spawned = 0;                 // contador: particulas criadas
   u64 dropped = 0;                 // contador: particulas pedidas e nao criadas (teto ou budget)
   u64 killed = 0;                  // contador: particulas removidas por fim de vida
+  u64 uid = 0;                     // identificador unico monotonico (evita colisao ABA de ponteiro no GpuBackend)
   bool enabled = true;             // emissor desligado nao emite nem simula
 };
 

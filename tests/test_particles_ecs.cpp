@@ -12,6 +12,7 @@
 #include "tool/particles_ecs/mesh.hpp"
 #include "tool/core/parallel.hpp"
 #include "tool/particles_ecs/fields.hpp"
+#include "tool/particles_ecs/bridge.hpp"
 #include "tool/particles_ecs/json_io.hpp"
 #include "tool/particles_ecs/world.hpp"
 
@@ -432,6 +433,76 @@ TEST(particles_ecs_fluid_repels_and_ignores_isolated) {
   CHECK(pool.vx[1] > 0.0f);     // empurrada para longe de 0
   CHECK(std::fabs(pool.vx[0] + pool.vx[1]) < 1e-4f);   // simetrico
   CHECK(pool.vx[2] == 0.0f && pool.vy[2] == 0.0f && pool.vz[2] == 0.0f);
+}
+
+// (20) Fluido em coordenadas extremas (> 2^20 e negativas) + NaN: cellKey mascarado em 21 bits nao vaza entre eixos.
+TEST(particles_ecs_fluid_extreme_coordinates_and_nan) {
+  ParticlePool pool(8);
+  pool.append(4);
+  for (u32 i = 0; i < 4; ++i) { pool.vx[i] = pool.vy[i] = pool.vz[i] = 0.0f; }
+  // 0 e 1 vizinhas muito alem de 2^20 (1.048.576) e negativas em Y; 2 distante; 3 com NaN.
+  pool.px[0] = 3.0e6f;        pool.py[0] = -3.0e6f; pool.pz[0] = 2.5e6f;
+  pool.px[1] = 3.0e6f + 0.2f; pool.py[1] = -3.0e6f; pool.pz[1] = 2.5e6f;
+  pool.px[2] = -4.0e6f;       pool.py[2] = 4.0e6f;  pool.pz[2] = -4.0e6f;
+  pool.px[3] = std::numeric_limits<f32>::quiet_NaN(); pool.py[3] = 0.0f; pool.pz[3] = 0.0f;
+  ModuleDesc f;
+  f.kind = ModuleKind::Fluid;
+  f.fluidRadius = 1.0f;
+  f.stiffness = 10.0f;
+  for (int step = 0; step < 3; ++step) fields::fluidStep(pool, f, 0.01f);
+  CHECK(pool.vx[0] < 0.0f && pool.vx[1] > 0.0f);
+  CHECK(std::fabs(pool.vx[0] + pool.vx[1]) < 1e-3f);
+  CHECK(pool.vx[2] == 0.0f && pool.vy[2] == 0.0f && pool.vz[2] == 0.0f);
+}
+
+// (21) Ciclo de vida do backend: destroy, setBackend e ~ParticleWorld notificam release/syncToCpu; uid unico por emissor.
+TEST(particles_ecs_backend_release_and_uid) {
+  struct SpyBackend final : ISimBackend {
+    u32 releases = 0, syncs = 0;
+    u64 lastReleasedUid = 0;
+    const char* name() const override { return "spy"; }
+    void spawn(EmitterComponent& e, u32 count) override { cpuBackend().spawn(e, count); }
+    void simulate(EmitterComponent& e, f32 dt) override { cpuBackend().simulate(e, dt); }
+    void syncToCpu(EmitterComponent&) override { ++syncs; }
+    void release(const EmitterComponent& e) override { ++releases; lastReleasedUid = e.uid; }
+  } spy;
+  u64 uid1 = 0, uid2 = 0;
+  {
+    ParticleWorld world(1000, &spy);
+    const EmitterHandle h1 = world.create(basicDesc(100));
+    uid1 = world.get(h1)->uid;
+    world.burst(h1, 5);
+    world.step(0.016f);
+    world.collectDraws([](const DrawBatch&) {});
+    CHECK(spy.syncs == 1);
+    world.destroy(h1);
+    CHECK(spy.releases == 1 && spy.lastReleasedUid == uid1);
+    const EmitterHandle h2 = world.create(basicDesc(200));
+    uid2 = world.get(h2)->uid;
+    CHECK(uid1 != 0 && uid2 != 0 && uid1 != uid2);
+  }
+  CHECK(spy.releases == 2 && spy.lastReleasedUid == uid2);   // ~ParticleWorld liberou h2
+}
+
+// (22) Ponte Effect -> EmitterDesc -> DrawBatch -> QuadBatch conecta engine/particles e engine/particles_ecs.
+TEST(particles_ecs_bridge_effect_and_quads) {
+  tool::particles::Effect fx;
+  fx.emitter.rate = 0.0f;
+  fx.emitter.shape = tool::particles::EmitShape::Sphere;
+  fx.emitter.radius = 1.5f;
+  fx.init.lifeMin = fx.init.lifeMax = 2.0f;
+  fx.init.sizeMin = fx.init.sizeMax = 0.5f;
+  fx.form = 5u;   // Streak -> Stretch automatico
+  ParticleWorld world(500);
+  const EmitterHandle h = world.create(emitterDescFromEffect(fx, 100, {1.0f, 2.0f, 3.0f}));
+  world.burst(h, 25);
+  world.step(0.016f);
+  tool::particles::QuadBatch qb;
+  const f32 r[3] = {1, 0, 0}, u[3] = {0, 1, 0}, fw[3] = {0, 0, -1};
+  world.collectDraws([&](const DrawBatch& b) {
+    buildQuadsFromBatch(b, fx, tool::particles::QuadView::billboard(r, u, fw), qb);
+  });
+  CHECK(qb.quads.size() == 25);
 }
 
 // (12) Milhao de particulas: cria 1.000.000 de uma vez e mede o passo com modulos tipicos (gravidade, arrasto, tamanho e cor).

@@ -8,11 +8,13 @@
 //     5) kernel copia as vivas do conjunto A para o B, na mesma ordem. A ordem e a mesma da compactacao da CPU.
 //   - modulos sem versao GPU (fluido, ruido, mais de um modulo do mesmo tipo de campo): o emissor recua para a CPU
 //     (baixa o estado, simula na CPU, sobe de volta). O resultado e o mesmo, mas custa caro.
-// Sincronizacao: um passo espera a GPU terminar (readBuffer). Otimizacao pendente: scan hierarquico na GPU, sem leitura.
+// Sincronizacao: simulate() so envia os comandos; a contagem de vivas e lida em endStep() (fim do passo do mundo),
+// com uma unica espera da GPU por quadro. Otimizacao pendente: scan hierarquico na GPU, sem leitura da CPU.
 #pragma once
 #include <array>
 #include <memory>
 #include <unordered_map>
+#include <vector>
 
 #include "tool/particles_ecs/backend.hpp"
 #include "tool/rhi/rhi.hpp"
@@ -33,11 +35,14 @@ public:
 
   void spawn(EmitterComponent& e, u32 count) override;
   void simulate(EmitterComponent& e, f32 dt) override;
+  void syncToCpu(EmitterComponent& e) override;
+  // Le as contagens pendentes de todos os emissores simulados neste passo (uma espera da GPU no total).
+  void endStep() override;
 
   // Copia o estado da GPU (linhas vivas) para o pool da CPU, para leitura. Devolve falso se nao houver estado do emissor.
   bool download(EmitterComponent& e);
-  // Libera os buffers do emissor. Chame antes de destruir o emissor no mundo (o destrutor libera tudo de qualquer forma).
-  void release(const EmitterComponent& e);
+  // Libera os buffers do emissor (chamado automaticamente por ParticleWorld::destroy e ~ParticleWorld).
+  void release(const EmitterComponent& e) override;
 
 private:
   struct Kernels;
@@ -49,10 +54,13 @@ private:
   void upload(State& s, const EmitterComponent& e, u32 first, u32 count);
   // Caminho de recuo: baixa, simula na CPU e sobe de volta.
   void simulateOnCpu(State& s, EmitterComponent& e, f32 dt);
+  // Le a contagem viva pendente de um emissor (se houver) e atualiza o pool e o estado.
+  void resolvePending(State& s);
 
   tool::rhi::IDevice& dev_;
   std::unique_ptr<Kernels> k_;
-  std::unordered_map<const EmitterComponent*, std::unique_ptr<State>> states_;
+  std::unordered_map<u64, std::unique_ptr<State>> states_;
+  std::vector<u64> pending_;   // uids (e.uid) com contagem ainda nao lida neste passo
 };
 
 } // namespace tool::particles_ecs

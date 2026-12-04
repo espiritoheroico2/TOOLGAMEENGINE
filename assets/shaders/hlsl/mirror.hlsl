@@ -46,12 +46,13 @@ float4 MirrorMain(VSOut i) : SV_Target {
   if (any(uv < 0.0) || any(uv > 1.0) || i.refl.w <= 0.0) return float4(0.0, 0.0, 0.0, 0.0);
   // Pixel dentro da imagem (uv = 1 cairia na coluna/linha de fora sem o clamp).
   int2 px = clamp(int2(uv * params.zw), int2(0, 0), int2(params.zw) - 1);
-  float3 refl = ReflTex.Load(int3(px, 0)).rgb;
+  float4 refl = ReflTex.Load(int3(px, 0));
   // Some perto do limite de distancia (80% a 100% do maxDist).
   float dist = length(i.wpos - eyeFade.xyz);
   float fade = 1.0 - smoothstep(0.8 * eyeFade.w, eyeFade.w, dist);
   // Some nas bordas da imagem refletida (10% finais de cada borda).
   float edge = saturate(min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) * 10.0);
-  float a = saturate(params.x) * fade * edge;
-  return float4(refl, a);
+  // refl.a mascara o fundo vazio quando nao ha skybox, evitando escurecer o plano onde nao ha geometria refletida.
+  float a = saturate(params.x) * saturate(refl.a) * fade * edge;
+  return float4(refl.rgb, a);
 }

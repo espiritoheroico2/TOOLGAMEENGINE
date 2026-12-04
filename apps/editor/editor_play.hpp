@@ -105,6 +105,49 @@ inline void Editor::pushVoxelChunkPhysics(tool::Entity e, const VoxelChunk& chun
   }
 }
 
+// Corpos rigidos 2D (Escopo A): monta o PhysicsWorld2D do Play com um corpo por objeto que tem RigidBody2DComp.
+// Gravidade e passo fixo vem de Settings > Physics (o plano 2D usa so X e Y da gravidade).
+inline void buildPhysics2D(tool::World& w, Physics2DRuntime& p2, const PhysicsSettings& ps) {
+  p2 = Physics2DRuntime{};
+  p2.world = std::make_unique<Newtoon::PhysicsWorld2D>();
+  p2.world->gravity = {ps.gravity[0], ps.gravity[1]};
+  p2.world->fixedDt = 1.f / static_cast<float>(ps.stepHz);
+  p2.world->solverIterations = ps.solverIterations;
+  w.each<RigidBody2DComp, Transform>([&](tool::Entity e, RigidBody2DComp& r, Transform& t) {
+    if (w.has<Inactive>(e)) return;
+    Newtoon::Transform2D tf;
+    tf.position = {t.pos[0], t.pos[1]};
+    tf.rotation = t.rot[2] * kDeg2Rad;                       // rot[2] e o giro em torno do Z (graus), igual a tela 2D
+    tf.scale = {std::fabs(t.scale[0]), std::fabs(t.scale[1])};
+    Newtoon::Collider2D c;
+    c.type = r.shape == 1 ? Newtoon::ShapeType2D::Circle : Newtoon::ShapeType2D::Box;
+    c.halfExtents = {r.halfExtents[0], r.halfExtents[1]};
+    c.radius = r.radius;
+    Newtoon::Rigidbody2D b;
+    Newtoon::SetMassFromShape2D(b, c, r.mass);               // mass 0 = estatico (inverseMass 0)
+    b.gravityScale = r.gravityScale; b.linearDamping = r.linearDamping; b.freezeRotation = r.freezeRotation;
+    p2.ents.push_back(e); p2.tf.push_back(tf); p2.rb.push_back(b); p2.col.push_back(c);
+  });
+  p2.built = ps.enabled && !p2.ents.empty();
+}
+
+// Passo 2D do quadro: simula no passo fixo e grava a pose de render (interpolada) nos Transforms (x, y e giro Z).
+// O Z do objeto nao muda: a fisica 2D so atua no plano XY.
+inline void stepPhysics2D(tool::World& w, Physics2DRuntime& p2, float dt) {
+  if (!p2.built || !p2.world) return;
+  p2.world->Simulate(p2.tf, p2.rb, p2.col, dt);
+  p2.world->GetInterpolatedTransforms(p2.tf, p2.renderTf);
+  const bool interp = p2.world->enableInterpolation;
+  for (size_t i = 0; i < p2.ents.size(); ++i) {
+    if (!w.alive(p2.ents[i])) continue;
+    Transform* t = w.get<Transform>(p2.ents[i]);
+    if (!t) continue;
+    const Newtoon::Transform2D& pose = interp ? p2.renderTf[i] : p2.tf[i];
+    t->pos[0] = pose.position.x; t->pos[1] = pose.position.y;
+    t->rot[2] = pose.rotation / kDeg2Rad;
+  }
+}
+
 inline void Editor::startPhysics() {
   play.built = false;
   auto& w = scene.world();
@@ -169,6 +212,7 @@ inline void Editor::startPhysics() {
   play.wasSleeping.assign(play.ents.size(), 0);
   play.culledCount = 0;
   if (!play.ents.empty() && ps.enabled) { play.world.Rebuild(play.tf, play.rb, play.col); play.built = true; }
+  buildPhysics2D(w, play.phys2d, ps);
 }
 
 inline void Editor::stepPlay(float dt) {
@@ -229,7 +273,8 @@ inline void Editor::stepPlay(float dt) {
       }
     }
   });
-  // 3) fisica
+  // 3) fisica (2D primeiro: corpos RigidBody2DComp; depois o mundo 3D)
+  stepPhysics2D(w, play.phys2d, dt);
   if (play.built) {
     // Apenas corpos cinematicos precisam acompanhar continuamente o Transform do editor;
     // corpos estaticos puros (incluindo colunas de VoxelChunk) nao mudam de pose por quadro.

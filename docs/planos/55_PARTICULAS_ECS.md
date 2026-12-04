@@ -193,8 +193,9 @@ Só é compilada com `TOOL_WITH_DILIGENT=ON`.
 - **Recuo para a CPU:** fluido, ruído e mais de um módulo do mesmo tipo de campo fazem o emissor baixar o estado,
   simular na CPU e subir de volta. Resultado idêntico, custo alto. Shortcut: um módulo de fluido na GPU exige
   kernel próprio com vizinhança (`shortcut: recuo caro por passo, quando houver cena com fluido na GPU`).
-- **Sincronização:** um passo espera a GPU terminar (`readBuffer`). Shortcut: a leitura das somas bloqueia o passo;
-  upgrade é um scan hierárquico inteiro na GPU, sem leitura.
+- **Sincronização:** cada emissor envia seus comandos sem esperar; a contagem viva é lida uma vez por passo, em
+  `endStep()`, depois de enviar todos. Shortcut: essa leitura ainda espera a GPU (uma vez por quadro); upgrade é um
+  scan hierárquico inteiro na GPU, sem leitura, para o `spawn` da CPU não depender da contagem.
 
 **Testes** (`tests/test_particles_gpu.cpp`, executável `tool_particles_gpu_tests`, `ParticlesGpu.Core`):
 

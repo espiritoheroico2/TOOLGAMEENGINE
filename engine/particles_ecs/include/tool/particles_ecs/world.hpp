@@ -41,6 +41,14 @@ public:
   // Cria o mundo com um budget total de particulas (soma das capacidades dos emissores).
   // `backend` = nullptr usa o backend da CPU.
   explicit ParticleWorld(u32 totalBudget, ISimBackend* backend = nullptr);
+  ~ParticleWorld();
+  ParticleWorld(const ParticleWorld&) = delete;
+  ParticleWorld& operator=(const ParticleWorld&) = delete;
+  ParticleWorld(ParticleWorld&& other) noexcept;
+  ParticleWorld& operator=(ParticleWorld&& other) noexcept;
+
+  // Troca o backend de simulacao em tempo de execucao (sincroniza para CPU e solta recursos do backend anterior).
+  void setBackend(ISimBackend* backend);
 
   // Cria um emissor. Devolve handle invalido (hasSlot() falso) se a capacidade dele nao couber no budget.
   EmitterHandle create(EmitterDesc desc);

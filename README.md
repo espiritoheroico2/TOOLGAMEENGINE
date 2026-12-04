@@ -55,6 +55,14 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 ## Feito e falta fazer
 
 **Feito recentemente**
+- **Pivô e eixos por objeto:** qualquer objeto com malha ganha "Fix pivot and axes" no inspector (pivô X/Y/Z, rotação X/Y/Z, espelho por eixo). Corrige um asset importado com Y invertido ou pivô errado, sem mexer no arquivo.
+- **Multimaterial por faces (estilo Blender):** um objeto aceita vários materiais; cada face aponta para um slot (atribuído no Mesh Editor com +Slot, Assign e Select).
+- **Cena 2D com exemplo e fundo configurável:** cena 2D nova já nasce com um chão estático e um jogador dinâmico (corpos rígidos 2D); a cor de fundo da cena 2D agora aparece nas Configurações.
+- **Escala de elementos do Canvas:** cada elemento cresce e diminui a partir do centro (texto e quebra de linha acompanham); útil para animar.
+- **Color picker com alfa em todas as cores:** sol, luz de ponto, emissão, névoa, tint do pós-processamento, cor do material, pincel de voxel e cor do objeto usam o mesmo seletor com canal de alfa.
+- **Horário do sol em HH:MM:** cada ponto de cor do dia se edita em horas e minutos.
+- **Tamanhos guardados:** escala de texto da Hierarchy e tamanhos do painel Coding são lembrados ao reabrir o editor.
+- **Rigidbody 2D:** corpo rígido 2D com forma, massa, gravidade própria e giro, simulado no Play.
 - **Entity Manager EM3 + Hi-Z GPU Occlusion + Mega-Buffer Unificado:** sombras CSM/Point/Spot 100% GPU-driven, oclusão Hi-Z em compute no `EntityManager` (`EmOcclusionCullCS`), Mega-Buffer com sub-alocador incremental (1 único VB/IB por passe) e `MeshRenderer` compactado de 652 B para 120 B (`-5,4×` RAM).
 - **Zero-Copy Viewport (`--ui-gpu`) + Anel de Readback Assíncrono (`kAsyncRing = 2`):** entrega direta da textura RHI para a UI Diligent sem cópia pela CPU quando 1 vista 3D está ativa, e fim do descarte alternado de quadros no caminho SDL.
 - **RenderLayers + LOD Dissolve por camada + `GameMode` na Scene:** camadas por projeto (`Default` id 0..63) com propagação pai→filho, `CameraComp::layerMask`, LOD Dissolve de simplificação de faces por camada e botão `GameMode` na barra flutuante da Scene.
@@ -80,9 +88,9 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 
 | Prioridade | Itens |
 |---|---|
-| P0 | Tamanho de fonte sem teto fixo; escala em todo elemento de Canvas/UI; color picker único com alpha |
-| P1 | Fontes do projeto (N01); shader como asset |
-| P2 | Biblioteca de partículas nova; shaders como assets; projeto de exemplo Pong (2D e 3D) |
+| P0 | Verificação visual dos seletores com alfa e dos campos novos (ainda não vistos em janela real) |
+| P1 | Fontes do projeto (N01); imagens em botões; shader como asset; alfa com efeito na imagem (sol, luz, emissão, névoa, tint) |
+| P2 | Biblioteca de partículas nova; projeto de exemplo Pong (2D e 3D) |
 
 ## Como abrir
 1. Instale: VS Code, CMake >= 3.25, um compilador (GCC/Clang/MSVC).

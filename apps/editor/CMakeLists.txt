@@ -17,7 +17,7 @@ if(MSVC)
 endif()
 # Scripts 100% C++ nativos com hot-reload por DLL (QuickJS removido).
 if(TOOL_WITH_DILIGENT)
-  target_link_libraries(tool_editor PRIVATE tool::rhi_diligent tool::fidelityfx)   # fidelityfx: consulta de suporte ao FSR 4
+  target_link_libraries(tool_editor PRIVATE tool::rhi_diligent tool::particles_ecs_gpu tool::fidelityfx)   # fidelityfx: consulta de suporte ao FSR 4
   target_compile_definitions(tool_editor PRIVATE TOOL_EDITOR_GPU=1)
 endif()
 if(TOOL_WITH_SPRITEUI)

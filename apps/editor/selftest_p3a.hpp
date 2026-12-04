@@ -70,10 +70,10 @@ inline void runP3aChecks(Editor& ed, Check&& check) {
     sv::Gizmo g;
     g.origin = {0.f, 0.f, 0.f};
     g.len = sv::axisLength(g.origin, cam.eye);
-    proj.point(g.origin, g.center);
+    (void)proj.point(g.origin, g.center);
     sv::Pixel tipX{}, tipY{};
-    proj.point({g.len, 0.f, 0.f}, tipX);
-    proj.point({0.f, g.len, 0.f}, tipY);
+    (void)proj.point({g.len, 0.f, 0.f}, tipX);
+    (void)proj.point({0.f, g.len, 0.f}, tipY);
     check(sv::hitTest(proj, g, sv::Mode::Move, tipX) == sv::Handle::X, "P3a gizmo: the X handle is hit at the axis tip");
 
     // Selecao vazia: nao ha o que mover.
@@ -136,6 +136,55 @@ inline void runP3aChecks(Editor& ed, Check&& check) {
     check(sc == &ed.meshDrag.preview && closeTo(std::fabs(sc->pos[corner].x), 0.8f), "P3a gizmo: center handle scales the selection uniformly about the pivot");
     meshGizmoEnd(ed, false);
     check(hit->second.files.size() == 2, "P3a gizmo: only the move drag created a history step");
+
+    // Selecao parcial: normais incrementais ao vivo batem exatamente com recomputeNormals completo.
+    std::vector<std::uint8_t> partial(base.pos.size(), 0);
+    partial[0] = 1;
+    if (base.pos.size() > 1) partial[1] = 1;
+    check(meshGizmoBegin(ed, e, partial, sv::Mode::Move, sv::Handle::Y, g.center, g, cam.eye, false), "P3a gizmo: partial selection drag starts");
+    f.mouse = {g.center.x + (tipY.x - g.center.x) * 0.5f, g.center.y + (tipY.y - g.center.y) * 0.5f};
+    meshGizmoUpdate(ed, f);
+    tool::Mesh expected = ed.meshDrag.preview;
+    me::recomputeNormals(expected);
+    bool normExact = ed.meshDrag.preview.normal.size() == expected.normal.size();
+    for (std::size_t i = 0; normExact && i < expected.normal.size(); ++i) {
+      normExact = closeTo(ed.meshDrag.preview.normal[i].x, expected.normal[i].x, 1e-4f) &&
+                  closeTo(ed.meshDrag.preview.normal[i].y, expected.normal[i].y, 1e-4f) &&
+                  closeTo(ed.meshDrag.preview.normal[i].z, expected.normal[i].z, 1e-4f);
+    }
+    check(normExact, "P3a gizmo: incremental dirty-triangle normals match full recomputeNormals");
+    meshGizmoEnd(ed, false);
+
+    // Malha densa (> kLiveNormalMaxTris): adia recomputeNormals durante gizmoUpdate e finaliza em gizmoFinish.
+    {
+      tool::Mesh dense;
+      const std::size_t tris = me::kLiveNormalMaxTris + 64;
+      dense.pos.resize(tris * 3);
+      dense.idx.resize(tris * 3);
+      for (std::size_t t = 0; t < tris; ++t) {
+        const float ox = static_cast<float>(t) * 0.01f;
+        dense.pos[t * 3 + 0] = {ox, 0.f, 0.f};
+        dense.pos[t * 3 + 1] = {ox + 0.005f, 0.f, 0.01f};
+        dense.pos[t * 3 + 2] = {ox + 0.01f, 0.f, 0.f};
+        dense.idx[t * 3 + 0] = static_cast<std::uint32_t>(t * 3 + 0);
+        dense.idx[t * 3 + 1] = static_cast<std::uint32_t>(t * 3 + 1);
+        dense.idx[t * 3 + 2] = static_cast<std::uint32_t>(t * 3 + 2);
+      }
+      me::recomputeNormals(dense);
+      me::GizmoDrag dd;
+      std::vector<std::uint8_t> denseAll(dense.pos.size(), 1);
+      const tool::Mat4 id{};
+      check(me::gizmoBegin(dd, dense, std::move(denseAll), {0.f, 0.f, 0.f}, id, id, sv::Mode::Rotate, sv::Handle::X,
+                           {g.center.x + 100.f, g.center.y}, g, cam.eye, false, -1),
+            "P3a dense gizmo: rotate drag begins on >16k-tri mesh");
+      f.mouse = {g.center.x, g.center.y + 100.f};
+      check(me::gizmoUpdate(dd, f) && dd.normalsDeferred,
+            "P3a dense gizmo: >16k dirty triangles defer full recomputeNormals during mouse move");
+      me::gizmoFinish(dd);
+      check(!dd.normalsDeferred && std::fabs(dd.preview.normal[0].y) < 0.5f,
+            "P3a dense gizmo: gizmoFinish recomputes final normals once on release");
+    }
+    ed.destroy(e);
   }
 }
 

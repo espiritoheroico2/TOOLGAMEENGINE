@@ -171,3 +171,53 @@ TEST(particles_gpu_falls_back_to_cpu_exactly) {
   CHECK(std::memcmp(ce->pool.px.data(), ge->pool.px.data(), ce->pool.alive() * sizeof(f32)) == 0);
   CHECK(std::memcmp(ce->pool.vy.data(), ge->pool.vy.data(), ce->pool.alive() * sizeof(f32)) == 0);
 }
+
+// (3) collectDraws sincroniza automaticamente da GPU, destroy+create nao sofre ABA e blockScan cobre > 256 grupos (> 65536 particulas).
+TEST(particles_gpu_collect_draws_destroy_reuse_and_multiblock_scan) {
+  std::string err;
+  auto dev = makeDevice(err);
+  CHECK(dev != nullptr);
+  if (!dev) return;
+  GpuBackend gpu(*dev);
+  CHECK(gpu.ready());
+
+  ParticleWorld cpuWorld(100000);
+  ParticleWorld gpuWorld(100000, &gpu);
+
+  // Primeiro emissor pequeno: destroi e recria um emissor maior (70.000 > 65.536 = 256 grupos de scan).
+  EmitterDesc small = fullDesc();
+  small.spawn.maxParticles = 256;
+  const EmitterHandle hOld = gpuWorld.create(small);
+  gpuWorld.burst(hOld, 200);
+  gpuWorld.step(kDt);
+  gpuWorld.destroy(hOld);
+
+  EmitterDesc big = fullDesc();
+  big.spawn.maxParticles = 80000;
+  const EmitterHandle hc = cpuWorld.create(big);
+  const EmitterHandle hg = gpuWorld.create(big);
+  CHECK(cpuWorld.valid(hc) && gpuWorld.valid(hg));
+  cpuWorld.burst(hc, 70000);
+  gpuWorld.burst(hg, 70000);
+
+  // Passos iniciais (< lifeMin = 0.1s -> caminho rapido sem readback) + passos com mortes (> 0.1s -> blockScan multi-chunk).
+  for (int s = 0; s < 12; ++s) {
+    cpuWorld.step(kDt);
+    gpuWorld.step(kDt);
+  }
+
+  // Sem chamar gpu.download() manualmente: collectDraws deve sincronizar e devolver posicoes/contagem identicas a CPU!
+  u32 gpuDrawCount = 0, cpuDrawCount = 0;
+  f32 gpuPx0 = 0.0f, cpuPx0 = 0.0f, gpuPyLast = 0.0f, cpuPyLast = 0.0f;
+  cpuWorld.collectDraws([&](const DrawBatch& b) {
+    cpuDrawCount = b.count;
+    if (b.count > 0) { cpuPx0 = b.px[0]; cpuPyLast = b.py[b.count - 1]; }
+  });
+  gpuWorld.collectDraws([&](const DrawBatch& b) {
+    gpuDrawCount = b.count;
+    if (b.count > 0) { gpuPx0 = b.px[0]; gpuPyLast = b.py[b.count - 1]; }
+  });
+  CHECK(gpuDrawCount > 0 && gpuDrawCount < 70000);   // houve mortes e compactacao acima de 256 grupos
+  CHECK(gpuDrawCount == cpuDrawCount);
+  CHECK(near(gpuPx0, cpuPx0, 1e-3f) && near(gpuPyLast, cpuPyLast, 1e-3f));
+}

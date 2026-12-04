@@ -1,0 +1,181 @@
+# 56 - Documento de execução: o que não funciona, propostas e pendências
+
+Este documento lista, em um lugar só, o que está quebrado ou incompleto, o que cada janela nova deveria fazer,
+as causas já encontradas e a ordem sugerida para executar. Serve de guia para a próxima rodada de trabalho.
+
+Legenda de status: **FEITO** (implementado e verificado no código/selftest), **PARCIAL** (existe, mas não
+funciona como o pedido), **NÃO FEITO** (ainda não iniciado), **NÃO VERIFICADO VISUALMENTE** (compila e passa
+no selftest, mas não foi conferido na tela).
+
+---
+
+## 1. Estado verificado em 2026-12-04
+
+| Item | Status | Evidência |
+|---|---|---|
+| Build `editor-gpu-dx12` | FEITO | `ToolEditor.exe` linkado em `Projeto Final/` |
+| Selftest (`--selftest`) | FEITO | 655 checks, 0 falhas |
+| Oclusão no picking do Mesh Editor (X-Ray desligado) | FEITO, NÃO VERIFICADO VISUALMENTE | `apps/editor/mesh_visibility.hpp` + `buildMeshOverlay` em `apps/editor/main.cpp` |
+| Seleção de face inteira (não triângulo) | NÃO FEITO | ver seção 4.2 |
+| Contorno da área selecionada | NÃO FEITO | ver seção 4.3 |
+| Botões/checkboxes das janelas novas responderem | NÃO FEITO (causa não encontrada) | ver seção 3 |
+
+---
+
+## 2. Janelas novas: propostas originais
+
+### 2.1 Shader Graph (inspirado em Blender e Unity)
+- **Proposta:** janela de nodes para montar shaders, com visualização do resultado em tempo real.
+- **Deve funcionar:** criar/conectar/remover nodes; pré-visualização atualizada ao mudar um node; exportar o grafo
+  para código HLSL ou GLSL e aplicar o shader a um objeto.
+- **Situação:** a janela abre e mostra botões, mas os botões não respondem ao clique.
+
+### 2.2 Fluid Mechanics (sistema tipo Niagara, com vários emissores)
+- **Proposta:** simulação de fluido SPH (partículas de fluido) integrada ao sistema de partículas atual, com
+  emissores, suporte a shader por partícula e desenho de qualidade no Light Prism.
+- **Deve funcionar:** marcar um `ParticleFxComp` como fluido (`Fluid (SPH)` no Inspector); o emissor gera
+  partículas de fluido; a simulação roda quando o modo play está ativo e o resultado aparece na cena.
+- **Situação:**
+  - Integração ao `ParticleFxComp` feita (flag `fluid`, serialização, `buildFluidQuads`), coberta pelo selftest.
+  - **Não confirmado visualmente.**
+  - A janela Fluid Mechanics mostra botões que não respondem.
+  - O checkbox `Fluid (SPH)` no Inspector não alterna ao clicar (ver seção 3).
+
+### 2.3 Subsurface Prismatic (SSS estilizado no Light Prism)
+- **Proposta:** curva de três tons (sombra, neutro, highlight) que mistura as cores de luz e sombra, configurável
+  por material quando ativada no Settings, no estilo "Curves" de editores de imagem. Mais tarde, SSS matemático.
+- **Deve funcionar:** editar os pontos da curva; ver a prévia; a curva ajustar o tom do material; ativar/desativar
+  no Settings; cada material ganhar a opção de curva quando ativo.
+- **Situação:**
+  - Strip, prévia e alças da curva **FEITO** e verificados por captura: as alças ficam dentro da área do gráfico
+    (`plotInset()` em `apps/editor/sss_curve_panel.hpp`).
+  - Botões e checkbox de ativação ainda não respondem ao clique (seção 3).
+  - Integração completa com os shaders CPU/GPU do Light Prism: **NÃO FEITO**.
+
+### 2.4 Mesh Editor
+- **Pedido:** ao selecionar, o X-Ray desligado não deve mostrar nem permitir selecionar elementos atrás da malha.
+  Selecionar uma face deve selecionar a face inteira (não só um triângulo), com contorno visível da área.
+- **Situação:** oclusão corrigida (seção 4.1). Face inteira e contorno **NÃO FEITOS** (seções 4.2 e 4.3).
+  Botões da barra também sofrem do problema de clique da seção 3.
+
+### 2.5 Sprite Editor
+- **Situação:** o usuário relatou os mesmos botões que não respondem. Ainda não investigado separadamente; a causa
+  provável é a mesma da seção 3 (roteamento de ponteiro/controles do SpriteUi).
+
+---
+
+## 3. Botões e checkboxes que não respondem (problema geral)
+
+**Sintoma:** em Shader Graph, Fluid, Subsurface, Mesh Editor e Sprite Editor, e também no checkbox `Fluid (SPH)`
+do Inspector, o clique não dispara a ação, mesmo com o elemento visível.
+
+**O que foi verificado:**
+- A lógica do `Elm::Checkbox` e do `PressGesture` (`third_party/SpriteUi/src/Elements/Checkbox.cpp`,
+  `PressGesture.cpp`) está correta: Down dentro da caixa inicia o gesto; Up dentro da caixa com o mesmo
+  `pointerId` dispara o clique.
+- O caminho do Inspector (`inspector_panel.hpp`: `handleEvent` → `pointer` → `routePointer` → `Kind::Check`)
+  foi lido e está consistente.
+- Em uma execução, os eventos Down/Up chegaram à caixa com o ponto correto. Em outra execução, os cliques nem
+  chegaram ao Inspector. Os logs de depuração foram removidos.
+- O roteador de janelas está em `apps/editor/main.cpp` (~4919–5057): `gPanelRouter.add(...)` registra a moldura
+  de cada janela nova e `framedMayReceive` / `mayReceive` decide quem recebe o clique de Down/Wheel. Uma janela
+  que esteja registrada atrás de outra, ou uma moldura desatualizada, pode descartar o clique.
+
+**Causa:** **não encontrada ainda.** Hipótese principal: o roteador de cliques (`gPanelRouter`) descarta o
+Down/Up quando a moldura registrada não bate com a posição real da janela, ou quando outra moldura (dock)
+cobre o ponto. Hipótese secundária: a entrega de cliques de automação (computer-use) não gera o Up no mesmo
+ponto.
+
+**Próximo passo para achar a causa:** registrar, para um único clique no checkbox `Fluid (SPH)`, qual
+`mayReceive` retorna e qual handler recebe o evento. Isso precisa ser feito com a janela visível e o log
+temporário removido depois.
+
+---
+
+## 4. Mesh Editor: detalhes
+
+### 4.1 Oclusão com X-Ray desligado — FEITO (verificar na tela)
+- **Causa:** `buildMeshOverlay` projetava todos os vértices, arestas e centros de triângulo sem teste de
+  profundidade. O X-Ray só alterava o estado do botão, não o picking.
+- **Correção:** `apps/editor/mesh_visibility.hpp` rasteriza os triângulos numa grade de meia resolução guardando o
+  maior `1/w` por célula (1/w é afim em coordenadas de tela). Um elemento só entra no overlay se não estiver atrás
+  da superfície mais próxima. Com X-Ray ligado, a grade não é construída.
+- **Verificar:** abrir um cubo, X-Ray desligado, clicar em um vértice da face de trás: não deve selecionar.
+
+### 4.2 Seleção de face inteira — NÃO FEITO
+- **Causa:** a seleção é por triângulo (`ed.meshSel[2]`). Uma face quadrada é dois triângulos, então só um deles é
+  selecionado.
+- **Proposta:** agrupar triângulos coplanares e conectados por aresta (mesma normal) em uma "face lógica" e
+  selecionar o grupo inteiro no modo face. Os índices de triângulo continuam existindo para as operações de
+  `mesh_edit.hpp`.
+
+### 4.3 Contorno da área selecionada — NÃO FEITO
+- **Causa:** o modo face desenha só um ponto no centróide de cada triângulo. Não há desenho de contorno.
+- **Proposta:** desenhar a borda das arestas que separam um triângulo selecionado de um não selecionado, em cor
+  de seleção, para o modo face e o modo triângulo.
+
+---
+
+## 5. Padronização de UI (pedido do usuário)
+
+O usuário pediu que a implementação da UI seja padronizada para evitar esses erros. Itens:
+
+1. **Um único caminho de clique** para todas as janelas do editor (SpriteUi, dock, Inspector, janelas novas).
+   Hoje cada janela tem o seu.
+2. **Scrollbars padronizadas:** ainda há barras diferentes entre janelas. Usar um componente único.
+3. **Cores que acompanham o tema:** algumas barras e janelas não mudam de cor ao trocar o tema.
+4. **Checkboxes e botões com estilo único** (`CheckboxStyle` / cores do tema), sem cores fixas por janela.
+
+---
+
+## 6. Pedidos grandes ainda pendentes
+
+Estado de cada pedido. Nenhum destes está concluído nesta rodada.
+
+| Pedido | Status |
+|---|---|
+| Screenshots das features | NÃO FEITO |
+| Pivot e eixos de objetos importados (Inspector) | NÃO FEITO |
+| Multimaterial por face no MeshRenderer | NÃO FEITO |
+| Editor de grafo de partículas (UI) | NÃO FEITO |
+| Fluido → componente de partícula e desenho no Light Prism | PARCIAL (componente feito, não visual) |
+| SSS por material com curva e toggle no Settings | PARCIAL (janela existe, botões não respondem) |
+| SSS no shader CPU/GPU do Light Prism | NÃO FEITO |
+| Fontes: adicionar na pasta do projeto, botão Browse, campo de tamanho livre ao lado do slider | NÃO FEITO |
+| Hierarchy e lista do Coding com fonte maior e slider | NÃO FEITO |
+| Imagem em canvas e UI, botão como imagem | NÃO FEITO |
+| Parâmetro de escala nos elementos (animações) | NÃO FEITO |
+| Cena 2D (gizmos e grid próprios) | NÃO FEITO |
+| Agente que cria o diagrama do fluxo e o Pong (2D e 3D) | NÃO FEITO |
+| Particle System remodelado (ECS, dados, meshes e materiais) | NÃO FEITO |
+| Color picker com alpha em Settings (substituir barras da cor do sol) | NÃO FEITO |
+| Comentários em todo o código | PARCIAL |
+| README com prints, pontos fortes e fracos | NÃO FEITO |
+| Limpeza de arquivos não usados, duplicados e pesados | NÃO FEITO |
+| Renderização de milhões de meshes | EM SEGUNDO PLANO, NÃO FEITO |
+| Estudo de otimização de física (interpolação, agrupamento de rigidbody) | NÃO FEITO |
+| Dock: arrastar janela sobre a barra de abas ou o título de outra para agrupar | NÃO FEITO |
+| Scrollbars padronizadas e cores que acompanham o tema | NÃO FEITO |
+| Testes densos: separar em bateria própria, depois do núcleo | NÃO FEITO |
+
+---
+
+## 7. Ordem sugerida de execução
+
+1. **Cliques (seção 3).** Sem isso, Shader Graph, Fluid, Subsurface, Mesh Editor e Sprite Editor não são
+   usáveis. É o bloqueio principal.
+2. **Padronização de UI (seção 5).** Fazer junto com o item 1, para não corrigir a mesma coisa em cada janela.
+3. **Mesh Editor: face inteira e contorno (seções 4.2 e 4.3).**
+4. **Verificação visual** de Fluid, Subsurface, Mesh Editor (oclusão) e checkbox do Inspector, com captura de tela.
+5. **Pedidos da seção 6**, por área: UI/fontes/escala → Cena 2D → Particle System → SSS no Light Prism → Settings
+   (color picker) → física → dock.
+6. **Limpeza, comentários, README e baterias de teste**, ao final.
+
+---
+
+## 8. Como conferir
+
+- Build: `cmake --build --preset editor-gpu-dx12 -j 8` na raiz do repositório. Feche o editor antes (LNK1104).
+- Selftest: na pasta `Projeto Final`, com `SDL_VIDEODRIVER=dummy` e `SDL_AUDIODRIVER=dummy`, rodar
+  `ToolEditor.exe --selftest`. Esperado: 0 falhas.
+- Visual: abrir o editor, clicar nos botões de cada janela nova e registrar se a ação acontece.

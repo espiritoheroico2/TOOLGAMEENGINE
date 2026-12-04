@@ -108,6 +108,8 @@ struct Context {
     Transform* transform = nullptr;
     MeshRenderer* mesh = nullptr;
     PartOverrides* overrides = nullptr;
+    MeshImportFix* importFix = nullptr;   // pivo e eixos do objeto (null = ajuste desligado)
+    MeshSlotsComp* meshSlots = nullptr;   // multimaterial por faces do objeto (null = um material so)
     std::vector<std::pair<int, std::string>> parts;   // (indice da parte, nome) do no importado do modelo
     LightComp* light = nullptr;
     LightProbeComp* lightProbe = nullptr;
@@ -135,6 +137,7 @@ struct Context {
     bool scriptRuntime = true;           // a build tem o runtime de script (QuickJS)
     PhysicsComp* physics = nullptr;      // fisica do objeto (nullptr: nao tem)
     SolidBodyComp* solidBody = nullptr;  // corpo solido estatico leve (nullptr: nao tem)
+    RigidBody2DComp* rigid2d = nullptr;  // corpo rigido 2D (nullptr: nao tem)
     float worldGravity[3] = {0.f, -9.81f, 0.f};   // gravidade da cena (mostrada quando o objeto nao tem a sua)
     std::string playPhysics;             // velocidade e estado no Play (vazio fora do Play)
     ToolsComp* tools = nullptr;          // ferramentas prontas do objeto (nullptr: nao tem)
@@ -177,6 +180,10 @@ struct Hooks {
     std::function<void()> reloadScripts;                           // reinicia os scripts da cena (durante o Play)
     std::function<void()> bakeProbe;                               // refaz a captura da sonda de reflexo do objeto selecionado
     std::function<void(bool)> setPlanarMirror;                     // liga/desliga o espelho planar do objeto selecionado
+    std::function<void(bool)> setImportFix;                        // liga/desliga o ajuste de pivo e eixos do objeto selecionado
+    std::function<void()> addMeshSlot;                             // cria o multimaterial (2 slots) ou adiciona um slot
+    std::function<void()> removeMeshSlot;                          // remove o ultimo slot extra (faces dele voltam ao slot 0)
+    std::function<void()> syncMeshSlots;                           // um slot mudou de material: manda o Mesh Editor recarregar
     std::function<void()> generateSpriteImage;                     // Sprite > Generate image: cria o PNG transparente e aponta o sprite para ele
     std::function<void()> syncSprite;                              // refaz o MeshRenderer derivado do sprite (depois de editar o SpriteRenderer)
     std::function<void()> removePhysics;                           // tira a fisica do objeto
@@ -305,6 +312,7 @@ class InspectorPanel {
         if (ctx.emTag) entityManagerSection();
         if (ctx.physics) physics();
         if (ctx.solidBody) solidBodySection();
+        if (ctx.rigid2d) rigidBody2dSection();
         if (ctx.tools) tools();
         if (ctx.voxel) voxel();
         if (ctx.cv) canvasSection();
@@ -366,7 +374,6 @@ class InspectorPanel {
         visible_ = visible;
         shown_ = shown && visible.w > 0.f && visible.h > 0.f;   // sem objeto, o proprio bloco mostra o aviso
         if (!shown_) return true;
-        const float localTop = visible_.y - origin_.y;
         // Permite que listas suspensas (+ Add Resource, materiais, etc.) se estendam alem da borda inferior
         // do Inspector sem serem cortadas pela janela Settings embaixo.
         const SU::Rect window = dropWindow();
@@ -688,6 +695,25 @@ class InspectorPanel {
         nextRow();
     }
 
+    // Hora do dia em HH:MM num campo de texto (pontos de cor do sol). Cada tecla que forma um horario valido grava as
+    // horas no objeto (ex.: "08:0" ja vale 8 h); texto incompleto ou invalido mantem o valor anterior. Ao sair da
+    // edicao o campo volta ao formato HH:MM canonico. Sem buffer guardado: o proprio valor e a fonte da verdade.
+    void timeRow(const char* text, float* hours, float maxHours) {
+        label(y_, text);
+        tipRow(text);   // dica da linha
+        Control& c = add(Kind::Text, rect(ctrlX_, y_, ctrlW_, Metrics::kRowH), nextKey());
+        c.text = im::TimeText(*hours);
+        c.setText = [hours, maxHours](const std::string& s) {
+            float out = 0.f;
+            if (im::ParseTime(s, maxHours, out)) *hours = out;
+        };
+        if (!editing(c.key)) {
+            canvas_.addSolid(ctrlX_, y_, ctrlW_, Metrics::kRowH, fieldColor_, Metrics::kZField);
+            canvas_.addText(ctrlX_ + 6.f, y_ + 5.f, c.text, Metrics::kFont, theme_.text, ctrlW_ - 10.f);
+        }
+        nextRow();
+    }
+
     // Numero sozinho na linha (near, far, ortho size).
     void numberRow(const char* text, float* target, int decimals, im::Range range = {-1e9f, 1e9f}, std::function<void()> changed = {}) {
         label(y_, text);
@@ -729,13 +755,14 @@ class InspectorPanel {
     }
 
     // Amostra de cor (abre o seletor) com o HEX ao lado.
-    void swatch(const char* text, float* rgb, bool enabled = true) {
+    // alpha (opcional): ponteiro do canal de transparencia (0 a 1). Com ele, o seletor mostra a faixa de alfa.
+    void swatch(const char* text, float* rgb, bool enabled = true, float* alpha = nullptr) {
         label(y_, text);
         tipRow(text);   // dica da linha
         Control& c = add(Kind::Swatch, rect(ctrlX_, y_, Metrics::kSwatchW, Metrics::kRowH), nextKey());
         c.disabled = disabled_ || !enabled;
         c.rgb = rgb;
-        c.onClick = [this, rgb, key = c.key] { openPicker(key, rgb); };
+        c.onClick = [this, rgb, alpha, key = c.key] { openPicker(key, rgb, alpha); };
         canvas_.addSolid(ctrlX_, y_, Metrics::kSwatchW, Metrics::kRowH, swatchBorder_, Metrics::kZFill);
         canvas_.addSolid(ctrlX_ + 1.f, y_ + 1.f, Metrics::kSwatchW - 2.f, Metrics::kRowH - 2.f, sui::Srgb(rgb[0], rgb[1], rgb[2]), Metrics::kZFill + 0.01f);
         canvas_.addText(ctrlX_ + Metrics::kSwatchW + 6.f, y_ + 5.f, im::HexText(rgb), Metrics::kSmallFont + 1.f, theme_.textDim, 80.f);
@@ -975,7 +1002,8 @@ class InspectorPanel {
             nextRow();
             partsRows();
         } else {
-            swatch(T("Color"), m.color, !hasMat);
+            // O alfa do seletor e o proprio campo Opacity (mesmo valor): um so controle de transparencia do objeto.
+            swatch(T("Color"), m.color, !hasMat, &m.opacity);
             drop(T("Shader"), tr({"PBR (Principled)", "Unlit", "Glossy", "Reflective", "Hologram", "Toon", "Emissive"}),
                  static_cast<std::size_t>(std::clamp<int>(m.shaderMode, 0, 6)),
                  [&m](std::size_t i) { m.shaderMode = static_cast<std::uint8_t>(i); });
@@ -995,16 +1023,73 @@ class InspectorPanel {
         slider(T("Opacity"), &m.opacity, {0.f, 1.f}, !hasMat);
         advancedMaterialRows(m, hasMat);
         checkField(T("Enable emission"), &m.emissionOn);
-        swatch(T("Emission color"), m.emissive, m.emissionOn);
+        swatch(T("Emission color"), m.emissive, m.emissionOn, &m.emissive[3]);
         slider(T("Emission intensity"), &m.emissiveIntensity, {0.f, 50.f}, m.emissionOn);
         checkField(T("Enable fog"), &m.fogOn);
-        swatch(T("Fog color"), m.fogColor, m.fogOn);
+        swatch(T("Fog color"), m.fogColor, m.fogOn, &m.fogColor[3]);
         slider(T("Fog amount"), &m.fogAmount, {0.f, 1.f}, m.fogOn);
         slider(T("Fog start"), &m.fogStart, {0.f, 1000.f}, m.fogOn);
         slider(T("Fog end"), &m.fogEnd, {0.f, 1000.f}, m.fogOn);
         checkField(T("Cast shadow"), &m.castShadow);
         checkField(T("Receive shadow"), &m.receiveShadow);
+        meshSlotRows();
+        meshImportFixRows();
         endSection();
+    }
+
+    // Multimaterial por faces (estilo Blender): o slot 0 e o material do proprio objeto (acima); cada slot extra tem um material.
+    // As faces de cada slot sao atribuidas no Mesh Editor (+Slot, Assign, Select). Os botoes so criam e removem slots.
+    void meshSlotRows() {
+        MeshSlotsComp* ms = ctx_.meshSlots;
+        if (!ms) {
+            button(ctrlX_, T("Add material slot"), [this] { if (hooks_.addMeshSlot) hooks_.addMeshSlot(); }, Metrics::kButtonW + 60.f);
+            nextRow();
+            return;
+        }
+        canvas_.addText(innerX_, y_, T("Slot 0 is the object material above. Assign faces to slots in the Mesh Editor."), Metrics::kSmallFont,
+                        theme_.textDim, width_ - innerX_ - Metrics::kPad);
+        nextRow();
+        // Opcoes: "(object)" (vazio = material do objeto) e os materiais do projeto.
+        std::vector<std::string> options{T("(object)")};
+        if (hooks_.materialNames) for (const std::string& n : hooks_.materialNames()) options.push_back(n);
+        for (std::size_t i = 1; i < ms->materials.size(); ++i) {
+            std::size_t cur = 0;
+            for (std::size_t k = 1; k < options.size(); ++k) if (options[k] == ms->materials[i]) cur = k;
+            // Rotulos fixos (ponteiros validos): ate 8 slots tem rotulo proprio; acima disso usa o ultimo.
+            static const char* const kSlotLabels[] = {"Slot 1 material", "Slot 2 material", "Slot 3 material", "Slot 4 material",
+                                                       "Slot 5 material", "Slot 6 material", "Slot 7 material", "Slot 8 material"};
+            const char* label = kSlotLabels[std::min<std::size_t>(i - 1, 7)];
+            drop(label, options, cur, [this, ms, i, options](std::size_t k) {
+                ms->materials[i] = k == 0 ? std::string() : options[k];
+                if (hooks_.syncMeshSlots) hooks_.syncMeshSlots();
+            });
+        }
+        button(ctrlX_, T("Add slot"), [this] { if (hooks_.addMeshSlot) hooks_.addMeshSlot(); }, Metrics::kButtonW);
+        if (ms->materials.size() > 1) button(ctrlX_ + Metrics::kButtonW + 6.f, T("Remove last slot"), [this] { if (hooks_.removeMeshSlot) hooks_.removeMeshSlot(); }, Metrics::kButtonW + 60.f);
+        nextRow();
+    }
+
+    // Pivo e eixos do objeto (qualquer objeto com malha, importado ou primitivo). O ajuste nao muda o arquivo do asset:
+    // ele corrige so este objeto, no desenho. Ligar cria o componente com os padroes (sem efeito ate mexer).
+    void meshImportFixRows() {
+        bool on = ctx_.importFix != nullptr;
+        const bool wasOn = on;
+        checkField(T("Fix pivot and axes"), &on);
+        if (on != wasOn && hooks_.setImportFix) hooks_.setImportFix(on);
+        if (!ctx_.importFix) return;
+        MeshImportFix& f = *ctx_.importFix;
+        numberRow(T("Pivot X"), &f.pivot[0], 3, {-1e4f, 1e4f});
+        numberRow(T("Pivot Y"), &f.pivot[1], 3, {-1e4f, 1e4f});
+        numberRow(T("Pivot Z"), &f.pivot[2], 3, {-1e4f, 1e4f});
+        numberRow(T("Rotate X (deg)"), &f.rot[0], 1, {-360.f, 360.f});
+        numberRow(T("Rotate Y (deg)"), &f.rot[1], 1, {-360.f, 360.f});
+        numberRow(T("Rotate Z (deg)"), &f.rot[2], 1, {-360.f, 360.f});
+        // Espelho: marca = eixo invertido (valor -1). Grava direto no componente ao mudar.
+        bool fx = f.flip[0] < 0.f, fy = f.flip[1] < 0.f, fz = f.flip[2] < 0.f;
+        checkField(T("Flip X"), &fx);
+        checkField(T("Flip Y (Y upside down)"), &fy);
+        checkField(T("Flip Z"), &fz);
+        f.flip[0] = fx ? -1.f : 1.f; f.flip[1] = fy ? -1.f : 1.f; f.flip[2] = fz ? -1.f : 1.f;
     }
 
     // Partes de um modelo importado: cada parte pode ter o seu material (sobreposto ao do arquivo).
@@ -1058,7 +1143,7 @@ class InspectorPanel {
         if (!beginSection(im::Section::Light, T("Light source"))) return;
         drop(T("Type"), tr({"Directional", "Point", "Spot"}), static_cast<std::size_t>(std::clamp(static_cast<int>(lc.light.type), 0, 2)),
              [&lc](std::size_t i) { lc.light.type = static_cast<tool::LightType>(i); });
-        swatch(T("Light color"), &lc.light.color.x);
+        swatch(T("Light color"), &lc.light.color.x, true, &lc.colorAlpha);   // seletor com alfa (so armazenado)
         slider(T("Intensity"), &lc.light.intensity, {0.f, 200.f});
         slider(T("Range"), &lc.light.range, {0.1f, 200.f});
         checkField(T("Sync rotation with Transform"), &lc.syncRot);
@@ -1076,7 +1161,7 @@ class InspectorPanel {
     void global() {
         GlobalLight& g = *ctx_.global;
         if (!beginSection(im::Section::GlobalLight, T("Global Light (sun)"))) return;
-        swatch(T("Light color"), g.color);
+        swatch(T("Light color"), g.color, true, &g.color[3]);   // color picker padrao com alfa
         slider(T("Intensity"), &g.intensity, {0.f, 20.f});
         slider(T("Direction (azimuth)"), &g.azimuth, {0.f, 360.f});
         slider(T("Height (elevation)"), &g.elevation, {-10.f, 90.f});
@@ -1084,17 +1169,18 @@ class InspectorPanel {
         checkField(T("Sun casts shadows"), &g.castShadow);
         checkField(T("Dynamic (day/night cycle while playing)"), &g.dynamic);
         if (g.dynamic) {
-            numberRow(T("Day loop (hours)"), &g.dayHours, 1, {0.5f, 240.f});
+            numberRow(T("Hours per day"), &g.dayHours, 1, {0.5f, 240.f});
             numberRow(T("Real seconds per hour"), &g.secondsPerHour, 1, {0.1f, 3600.f});
-            // Pontos de cor do ciclo: cada um fixa a cor do sol em uma hora; entre eles a cor e interpolada.
+            // Pontos de cor do ciclo: cada um fixa a cor (com alfa) do sol em uma hora; entre eles a cor e interpolada (fade).
             for (std::size_t i = 0; i < g.skyKeys.size(); ++i) {
                 SkyKey& k = g.skyKeys[i];
-                swatch(T("Sky color"), k.color);
-                numberRow(T("Hour"), &k.hour, 1, {0.f, g.dayHours});
-                button(innerX_, T("Remove sky color"), [&g, i] { g.skyKeys.erase(g.skyKeys.begin() + static_cast<std::ptrdiff_t>(i)); });
+                swatch(T("Color"), k.color, true, &k.color[3]);
+                // Hora do ponto de cor, editavel em HH:MM (digitado grava; a faixa vai de 00:00 ate o fim do dia).
+                timeRow(T("in time"), &k.hour, g.dayHours);
+                button(innerX_, T("Remove"), [&g, i] { g.skyKeys.erase(g.skyKeys.begin() + static_cast<std::ptrdiff_t>(i)); });
                 nextRow();
             }
-            button(innerX_, T("Add sky color"), [&g] { SkyKey k; k.hour = g.dayHours * 0.5f; std::copy(g.color, g.color + 3, k.color); g.skyKeys.push_back(k); });
+            button(innerX_, T("Add sun color"), [&g] { SkyKey k; k.hour = g.dayHours * 0.5f; std::copy(g.color, g.color + 4, k.color); g.skyKeys.push_back(k); });
             nextRow();
         }
         canvas_.addText(innerX_, y_, T("Only the first Global Light in the scene is used."), Metrics::kSmallFont, theme_.textDim, width_ - innerX_ - Metrics::kPad);
@@ -1180,7 +1266,7 @@ class InspectorPanel {
                 slider(T("Exposure (EV)"), &p.exposure, {-3.f, 3.f});
                 slider(T("Contrast"), &p.contrast, {0.5f, 1.8f});
                 slider(T("Saturation"), &p.saturation, {0.f, 2.f});
-                swatch(T("Tint color"), p.tint);
+                swatch(T("Tint color"), p.tint, true, &p.tint[3]);
                 slider(T("Tint strength"), &p.tintStrength, {0.f, 1.f});
                 slider(T("Vignette"), &p.vignette, {0.f, 1.f});
                 if (p.vignette > 0.f) slider(T("Vignette size"), &p.vignetteSize, {0.2f, 1.4f});
@@ -1267,6 +1353,27 @@ class InspectorPanel {
         endSection();
     }
 
+    // Rigidbody 2D (Escopo B): forma (caixa ou circulo), massa (0 = estatico), gravidade propria e giro, no plano XY.
+    void rigidBody2dSection() {
+        RigidBody2DComp& r = *ctx_.rigid2d;
+        if (!beginSection(im::Section::RigidBody2D, T("Rigidbody 2D (plane XY)"))) return;
+        drop(T("Shape"), tr({"Box", "Circle"}), static_cast<std::size_t>(std::clamp(r.shape, 0, 1)),
+             [&r](std::size_t i) { r.shape = static_cast<int>(i); });
+        if (r.shape == 0) {
+            slider(T("Half width"), &r.halfExtents[0], {0.005f, 20.f});
+            slider(T("Half height"), &r.halfExtents[1], {0.005f, 20.f});
+        } else {
+            slider(T("Radius"), &r.radius, {0.005f, 20.f});
+        }
+        slider(T("Mass (0 = static)"), &r.mass, {0.f, 100.f});
+        slider(T("Gravity scale"), &r.gravityScale, {-2.f, 3.f});
+        slider(T("Linear damping"), &r.linearDamping, {0.f, 2.f});
+        checkField(T("Freeze rotation"), &r.freezeRotation);
+        button(ctrlX_, T("Remove Rigidbody 2D"), [this] { if (hooks_.removeResource) hooks_.removeResource(static_cast<int>(im::Resource::RigidBody2D)); }, Metrics::kRemoveW);
+        nextRow();
+        endSection();
+    }
+
     // Voxel (blocos do objeto): tamanho do bloco, pincel com cor, Fill terrain e Clear, a camada (y) e a grade 16x16
     // da camada. Cada celula da grade pinta um bloco na camada escolhida. Fill, Clear e pintar ja mudam a revisao.
     void voxel() {
@@ -1282,7 +1389,7 @@ class InspectorPanel {
         for (const char* n : brushNames) brushes.push_back(T(n));
         drop(T("Brush"), brushes, static_cast<std::size_t>(std::clamp(voxelBrush_, 0, kBlockTypes - 1)),
              [this](std::size_t i) { voxelBrush_ = static_cast<int>(i); });
-        if (voxelBrush_ > 0) swatch(T("Brush color"), vc.palette[voxelBrush_]);
+        if (voxelBrush_ > 0) swatch(T("Brush color"), vc.palette[voxelBrush_], true, &vc.palette[voxelBrush_][3]);
         button(innerX_, T("Fill terrain"), [this] { hooks_.voxelFill(); }, Metrics::kButtonW);
         tipKey_ = "Clear chunk";   // id proprio da dica (o rotulo "Clear" se repete)
         button(innerX_ + Metrics::kButtonW + Metrics::kGap, T("Clear"), [this] { hooks_.voxelClear(); }, Metrics::kButtonW);
@@ -1374,6 +1481,8 @@ class InspectorPanel {
         button(innerX_ + 182.f, T("Preset: fluid"), [this] { hooks_.fxPreset(2); }, 90.f);
         nextRow();
         checkField(T("2D mode (XY plane)"), &p.mode2D);
+        checkField(T("Fluid (SPH)"), &p.fluid);   // fluido: simulacao SPH no lugar do efeito
+        checkField(T("ECS Pool (SoA / GPU Compute)"), &p.useEcs);
         intRow(T("Pool size (max alive)"), &p.maxParticles, 1, 1000000);
 
         float top = 0.f;
@@ -1536,7 +1645,7 @@ class InspectorPanel {
             "Physics body (Newtoon)", "Tool: Jump", "Tool: Move", "Tool: Follow Target", "Tool: Spin", "Tool: On Collision",
             "Mesh (cube)", "Point Light", "Camera", "Audio Source", "ToolObject Script",
             "Canvas (game UI)", "Voxel chunk (blocks)", "Tools (all)", "Global Light", "Particle FX", "SolidBody (static rigid)", "Light Probe",
-            "Sprite"};
+            "Sprite", "Rigidbody 2D"};
         const std::size_t i = static_cast<std::size_t>(id);
         return i < std::size(names) ? names[i] : "";
     }
@@ -1711,6 +1820,8 @@ class InspectorPanel {
         slider(T("Position Y (anchor)"), &it.y, {0.f, 1.f});
         slider(T("Width"), &it.w, {0.f, 1.f});
         slider(T("Height"), &it.h, {0.f, 1.f});
+        // Escala a partir do centro (1 = normal; animacao de crescer e diminuir). Campo livre: aceita fora do slider.
+        numberRow(T("Scale"), &it.scale, 2, {0.01f, 100.f});
         slider(T("Corner radius"), &it.radius, {0.f, 200.f});
         swatch(T("Color"), it.color);
         slider(T("Color opacity"), &it.color[3], {0.f, 1.f});
@@ -1954,7 +2065,7 @@ class InspectorPanel {
     // Clique no nome da tag: dois cliques seguidos (ate 400 ms) comecam a renomear.
     void onTagNameClick(std::size_t i, bool builtin) {
         if (disabled_ || builtin) return;
-        const std::uint32_t now = SDL_GetTicks();
+        const std::uint32_t now = static_cast<std::uint32_t>(SDL_GetTicks());
         const bool twice = lastTagClick_ == static_cast<int>(i) && now - lastTagClickMs_ < 400u;
         lastTagClick_ = static_cast<int>(i);
         lastTagClickMs_ = now;
@@ -2344,12 +2455,12 @@ class InspectorPanel {
 
     // ------------------------------------------------------------------ seletor de cor
     // O seletor e o popup compartilhado (color_popup.hpp): aqui so abre na amostra e entrega o desenho e o ponteiro.
-    void openPicker(std::uint32_t key, float* rgb) {
+    void openPicker(std::uint32_t key, float* rgb, float* alpha = nullptr) {
         closePopups();
         // Fica abaixo da amostra, sem sair da largura do bloco.
         const SU::Rect sw = swatchBox(key);
         const float x = std::min(sw.position.x, std::max(0.f, width_ - Metrics::kPopupW - 2.f));
-        popup_.open(key, rgb, rect(x, sw.position.y + sw.size.y + 4.f, Metrics::kPopupW, Metrics::kPopupH));
+        popup_.open(key, rgb, rect(x, sw.position.y + sw.size.y + 4.f, Metrics::kPopupW, Metrics::kPopupH), alpha);
     }
 
     // Caixa da amostra de cor com essa chave (para ancorar o popup de cor).
@@ -2746,7 +2857,14 @@ class InspectorPanel {
 
     Elm::PanelStyle frameStyle_{};
     Elm::SliderStyle sliderStyle_{};
-    Elm::CheckboxStyle checkStyle_{};
+    // Estilo das caixas de marcar: o padrao do SpriteUI (fundo quase igual ao do painel) somia com a caixa.
+    // Aqui a caixa desmarcada ganha um cinza claro e a marcada usa o azul do editor, para aparecer no tema escuro.
+    Elm::CheckboxStyle checkStyle_ = [] {
+        Elm::CheckboxStyle s;
+        s.boxBackground = SU::Vec4{0.26f, 0.28f, 0.34f, 1.f};
+        s.checkedBackground = SU::Vec4{0.20f, 0.48f, 0.82f, 1.f};
+        return s;
+    }();
     Elm::DropdownStyle dropdownStyle_{};
     Elm::ButtonStyle buttonStyle_{};
     SU::Vec2 hoverLocal_{-1e6f, -1e6f};

@@ -679,11 +679,11 @@ inline void Editor::tickProgressiveTests() {
             const float wx = ox + ecs_detail::frand(terrainJob_.grassSeed) * terrainJob_.tileSize;
             const float wz = oz + ecs_detail::frand(terrainJob_.grassSeed) * terrainJob_.tileSize;
             const float wy = ecs_detail::terrainHeight(wx, wz, terrainJob_.seed) - 0.04f;
-            const float yaw = ecs_detail::frand(terrainJob_.grassSeed) * 6.2831853f;
+            const float yawRad = ecs_detail::frand(terrainJob_.grassSeed) * 6.2831853f;
             const float sc = 0.80f + ecs_detail::frand(terrainJob_.grassSeed) * 0.85f;
             const float tint = ecs_detail::frand(terrainJob_.grassSeed);
             const float altBlend = std::clamp((wy - 22.f) * 0.018f, 0.f, 0.40f);
-            grassData_.push_back({wx, wy, wz, yaw, sc,
+            grassData_.push_back({wx, wy, wz, yawRad, sc,
                                   0.20f + tint * 0.16f + altBlend * 0.22f,
                                   0.56f + tint * 0.26f - altBlend * 0.10f,
                                   0.12f + tint * 0.08f});

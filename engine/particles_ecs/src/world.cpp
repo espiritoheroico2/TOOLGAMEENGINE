@@ -30,6 +30,55 @@ EmitterDesc sanitize(EmitterDesc d) {
 ParticleWorld::ParticleWorld(u32 totalBudget, ISimBackend* backend)
     : budget_(totalBudget), backend_(backend != nullptr ? backend : &cpuBackend()) {}
 
+ParticleWorld::~ParticleWorld() {
+  if (backend_ != nullptr) {
+    for (Slot& slot : slots_) {
+      if (slot.used && slot.comp) backend_->release(*slot.comp);
+    }
+  }
+}
+
+ParticleWorld::ParticleWorld(ParticleWorld&& other) noexcept
+    : slots_(std::move(other.slots_)),
+      freeSlots_(std::move(other.freeSlots_)),
+      budget_(other.budget_),
+      reserved_(other.reserved_),
+      spawnBudget_(other.spawnBudget_),
+      backend_(other.backend_) {
+  other.reserved_ = 0;
+}
+
+ParticleWorld& ParticleWorld::operator=(ParticleWorld&& other) noexcept {
+  if (this == &other) return *this;
+  if (backend_ != nullptr) {
+    for (Slot& slot : slots_) {
+      if (slot.used && slot.comp) backend_->release(*slot.comp);
+    }
+  }
+  slots_ = std::move(other.slots_);
+  freeSlots_ = std::move(other.freeSlots_);
+  budget_ = other.budget_;
+  reserved_ = other.reserved_;
+  spawnBudget_ = other.spawnBudget_;
+  backend_ = other.backend_;
+  other.reserved_ = 0;
+  return *this;
+}
+
+void ParticleWorld::setBackend(ISimBackend* backend) {
+  ISimBackend* next = backend != nullptr ? backend : &cpuBackend();
+  if (next == backend_) return;
+  if (backend_ != nullptr) {
+    for (Slot& slot : slots_) {
+      if (slot.used && slot.comp) {
+        backend_->syncToCpu(*slot.comp);
+        backend_->release(*slot.comp);
+      }
+    }
+  }
+  backend_ = next;
+}
+
 // Reserva a capacidade do emissor no budget. Sem budget suficiente, devolve handle invalido e nada e criado.
 EmitterHandle ParticleWorld::create(EmitterDesc desc) {
   desc = sanitize(std::move(desc));
@@ -59,6 +108,7 @@ EmitterHandle ParticleWorld::create(EmitterDesc desc) {
 void ParticleWorld::destroy(EmitterHandle h) {
   if (!valid(h)) return;
   Slot& slot = slots_[h.index];
+  if (slot.comp && backend_ != nullptr) backend_->release(*slot.comp);
   reserved_ -= slot.comp->pool.capacity();
   slot.comp.reset();
   slot.used = false;
@@ -118,14 +168,18 @@ void ParticleWorld::step(f32 dt) {
     }
     backend_->simulate(e, dt);
   }
+  // Fecha o passo: o backend le de uma vez as contagens pendentes (GPU) antes de o quadro seguir.
+  backend_->endStep();
 }
 
 // Um lote por emissor com particulas vivas. Os ponteiros valem so durante a chamada do sink.
 void ParticleWorld::collectDraws(const std::function<void(const DrawBatch&)>& sink) const {
   if (!sink) return;
   for (const Slot& slot : slots_) {
-    if (!slot.used) continue;
-    const EmitterComponent& e = *slot.comp;
+    if (!slot.used || !slot.comp) continue;
+    EmitterComponent& e = *slot.comp;
+    if (e.pool.alive() == 0) continue;
+    if (backend_ != nullptr) backend_->syncToCpu(e);
     if (e.pool.alive() == 0) continue;
     DrawBatch b;
     b.mesh = e.desc.mesh;

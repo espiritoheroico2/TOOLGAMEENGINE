@@ -12,10 +12,14 @@
 #include "sprite_paint.hpp"   // pintura do Sprite Editor (copia em memoria, camadas, undo e gravacao PNG)
 #include "sprite_slicing.hpp" // recortes, pivo, colisor 2D, validacao e JSON do Sprite Editor (plano 53)
 #include "mesh_edit.hpp"      // operacoes 1.0 de malha, modificadores, UV, materiais e diagnostico (plano 53)
+#include "mesh_slots.hpp"     // multimaterial por faces: separa a malha em um pedaco por slot de material
 #include "voxel.hpp"
 #include "chunk_cache.hpp"
 #include "game_grid.hpp"
 #include "narrative_model.hpp"
+#include "shader_graph.hpp"
+#include "fluid_mechanics.hpp"
+#include "sss_prismatic.hpp"
 #include "node_model.hpp"
 #include "profiler.hpp"
 #include "perf_warnings.hpp"
@@ -34,6 +38,10 @@
 #include "undo.hpp"
 #include "tool/audio/decode.hpp"
 #include "tool/particles/quads.hpp"   // particulas v2: sistema CPU + quads de billboard
+#include "tool/particles_ecs/bridge.hpp"
+#if defined(TOOL_EDITOR_GPU)
+#include "tool/particles_ecs/gpu_backend.hpp"
+#endif
 #if defined(TOOL_HAS_MINIAUDIO)
 #include "tool/audio/miniaudio_device.hpp"
 #endif
@@ -163,12 +171,18 @@ struct Editor {
   std::uint64_t consoleSerial = 0;   // cresce a cada mudanca no log (o painel SpriteUI refaz a lista so nesse caso)
   std::vector<float> frameHistory = std::vector<float>(120, 0.f);
   ::editor::NarrativeModel narrative;   // dados do Narrative (a janela SpriteUI le e altera este modelo)
+  // Janelas novas (dados): grafo do Shader Graph, simulacao do Fluid Mechanics e a curva do Subsurface Prismatic.
+  // As janelas SpriteUI leem e alteram estes dados; a simulacao so anda quando o Play da janela Fluid esta ligado.
+  ::editor::shader_graph::Graph shaderGraph;
+  ::editor::fluid::Sim fluidSim;
+  ::editor::sss::Curve sssCurve;
   std::unique_ptr<tool::rhi::IDevice> device = tool::rhi::createNullDevice();
 
   // janelas
   bool showHierarchy = true, showInspector = true, showConsole = true, showProfiler = true, showScene = true, showGame = true;
   bool showEditMesh = true, showPaintMesh = false;   // janelas de recursos futuros (so aviso de "em desenvolvimento")
   bool showAssets = true, showScenes = true, showCoding = true, showNarrative = true, showSettings = true, showInputMap = false;
+  bool showShaderGraph = false, showFluid = false, showSssCurve = false;   // janelas novas: fechadas ao abrir o editor
   // Mesh Editor (plano 43, escopo 3): a flag showEditMesh abre a janela; a camera orbital e o modo sao do editor.
   float meshYaw = 0.6f, meshPitch = 0.35f, meshDist = 3.f;
   int meshMode = 0;   // 0 = vertice, 1 = aresta, 2 = face
@@ -190,6 +204,7 @@ struct Editor {
   int meshActiveMatSlot = 0;
   std::vector<mesh_edit::Modifier> meshModifiers;
   mesh_edit::MaterialTable meshMaterials;
+  tool::Entity meshMatOwner{};   // objeto cujos slots de material estao carregados em meshMaterials (troca = recarrega)
   // Selecao da malha (fatia 2): uma lista de flags por modo, indexada pelo id do elemento; dona = objeto selecionado.
   tool::Entity meshSelOwner{};
   std::vector<std::uint8_t> meshSel[3];
@@ -227,6 +242,9 @@ struct Editor {
   bool resetLayout = false;
   unsigned sceneLoads = 0;          // conta aberturas de cena: os avisos de desempenho esperam o carregamento acabar
   bool lockInterface = false;  // A interface inicia destravada; o usuario pode trava-la pelo menu Interface.
+  float hierarchyTextScale = 1.f;  // escala do texto da lista da Hierarchy (slider da barra); gravada em editor_settings.json
+  float codeFontSize = 0.f;        // tamanho do codigo no painel Coding; 0 = padrao do painel (gravado em editor_settings.json)
+  float listFontSize = 0.f;        // tamanho do texto da lista de arquivos do Coding; 0 = padrao do painel
   bool dockWithShift = false;  // encaixar/desencaixar janelas so segurando Shift (evita encaixes acidentais)
   bool showCulled = false;     // Scene: mostra em vermelho os objetos que a camera de jogo nao desenha
   bool logKeys = false;        // depuracao: escreve no Console cada tecla e texto digitado
@@ -401,6 +419,26 @@ struct Editor {
   // vale ENTRE quadros e vistas enquanto elas nao mudarem. Exatas para qualquer caminho de escrita (nao dependem de API).
   // VERSOES vistas na ultima construcao do cache (World::epochOf / structuralEpoch): sem mudanca = cache valido, custo O(1).
   std::uint64_t worldTxEpoch_ = 0, worldParEpoch_ = 0, worldStructEpoch_ = 0; bool worldMatBuilt_ = false;
+  // Cache dos pedacos de multimaterial por objeto (chave = indice da entidade). So e usado na thread de desenho.
+  struct SlotCacheEntry {
+    const tool::Mesh* src = nullptr;
+    std::uint32_t srcRevision = 0;
+    std::size_t slots = 0;
+    std::vector<std::uint16_t> faces;
+    std::vector<mesh_slots::SlotPart> parts;
+  };
+  std::map<std::uint32_t, SlotCacheEntry> slotCache_;
+  std::uint32_t slotRevision_ = 0x40000000u;   // base das revisoes dos pedacos (longe das revisoes das malhas comuns)
+  // Pedacos de um objeto com varios slots; refaz so quando a malha, a revisao ou as faces mudam.
+  const std::vector<mesh_slots::SlotPart>& slotPartsOf(tool::Entity e, const tool::Mesh& base, const MeshSlotsComp& ms) {
+    SlotCacheEntry& en = slotCache_[e.index];
+    if (en.src != &base || en.srcRevision != base.revision || en.slots != ms.materials.size() || en.faces != ms.faceSlot) {
+      en.src = &base; en.srcRevision = base.revision; en.slots = ms.materials.size(); en.faces = ms.faceSlot;
+      en.parts = mesh_slots::split(base, ms.faceSlot, ms.materials.size(), slotRevision_);
+      slotRevision_ += static_cast<std::uint32_t>(ms.materials.size()) + 1u;
+    }
+    return en.parts;
+  }
   std::atomic<unsigned> worldMatMisses_{0};   // falhas de cache em worldMat() desde o ultimo zerar (o bench imprime por quadro)
   unsigned long long worldMatRebuilds_ = 0;   // quantas vezes o cache foi atualizado (completo ou incremental; versao mudou)
   unsigned long long worldMatMissTotal_ = 0;  // soma das falhas de cache (antes de zerar a cada vista)
@@ -438,7 +476,12 @@ struct Editor {
   // updateFx avanca a simulacao; submitFx entrega os quads ao GpuRenderer (ver fx_particles.hpp).
   struct FxRuntime {
     std::unique_ptr<tool::particles::ParticleSystem> sys;
+    // Fluido (ParticleFxComp::fluid): simulacao SPH da entidade; quando existe, substitui o sistema de efeito.
+    std::unique_ptr<fluid::Sim> fluidSim;
+    tool::particles_ecs::EmitterHandle ecsHandle{};   // handle no ParticleWorld quando ParticleFxComp::useEcs = true
+    bool usingEcs = false;
     tool::u32 cap = 0;                         // capacidade do pool com que o sistema foi criado
+    uint32_t gen = 0;                          // geracao da entidade dona deste slot
     uint32_t touched = 0;                      // ultimo fxFrame em que a entidade existia (limpeza)
     bool effectSynced = false;                 // evita copiar std::vector<Module/Burst> todo quadro quando nada mudou
     tool::Mat4 lastWm{};
@@ -676,6 +719,41 @@ struct Editor {
   std::string apiStatus = "Software (CPU)";
   std::unique_ptr<tool::rhi::IDevice> gpuDev;
   tool::GpuRenderer gpu;
+  static constexpr tool::u32 kFxEcsWorldBudget = 4000000u;
+#if defined(TOOL_EDITOR_GPU)
+  std::unique_ptr<tool::particles_ecs::GpuBackend> fxEcsGpu;   // declarado apos gpuDev (destruido antes dele)
+#endif
+  std::unique_ptr<tool::particles_ecs::ParticleWorld> fxEcsWorld;   // declarado apos fxEcsGpu (solta buffers antes do backend)
+
+  void fxEcsReleaseGpu() {
+#if defined(TOOL_EDITOR_GPU)
+    if (fxEcsWorld) fxEcsWorld->setBackend(&tool::particles_ecs::cpuBackend());
+    fxEcsGpu.reset();
+#endif
+  }
+
+  void fxEcsSyncBackend() {
+    if (!fxEcsWorld) fxEcsWorld = std::make_unique<tool::particles_ecs::ParticleWorld>(kFxEcsWorldBudget);
+#if defined(TOOL_EDITOR_GPU)
+    if (apiActive != 0 && gpuDev && gpuDev->supportsCompute()) {
+      if (!fxEcsGpu) fxEcsGpu = std::make_unique<tool::particles_ecs::GpuBackend>(*gpuDev);
+      if (fxEcsGpu && fxEcsGpu->ready()) {
+        fxEcsWorld->setBackend(fxEcsGpu.get());
+        return;
+      }
+    }
+    fxEcsWorld->setBackend(&tool::particles_ecs::cpuBackend());
+#endif
+  }
+
+  std::size_t fxRuntimeAlive(const FxRuntime& rt) const {
+    if (rt.usingEcs && fxEcsWorld) {
+      if (const auto* ec = fxEcsWorld->get(rt.ecsHandle)) return ec->pool.alive();
+      return 0;
+    }
+    if (rt.fluidSim) return rt.fluidSim->alive();   // fluido: as particulas vivas da simulacao SPH
+    return rt.sys ? rt.sys->alive() : 0;
+  }
   SDL_Window* gpuWin = nullptr;
   // ---- Interface desenhada pelo Diligent (docs/planos/38, etapa 3): o dispositivo da GPU usa a janela principal e
   // apresenta a UI; o SDL_Renderer sai. O main liga uiHook para criar/destruir o backend junto com o dispositivo.
@@ -731,6 +809,7 @@ struct Editor {
     gpu.shutdown();  // libera recursos antes do dispositivo
     lightRig.releaseGpu();   // solta os buffers Diligent do LightingSystem antes de destruir o dispositivo (evita vazar VkDevice)
     fsrSupport.release();   // o contexto FFX usa o VkDevice: cai antes do dispositivo
+    fxEcsReleaseGpu();      // baixa estado e solta buffers de compute de particulas ECS antes de destruir o dispositivo
     gpuDev.reset();
     if (glCtx) { SDL_GL_DestroyContext(glCtx); glCtx = nullptr; }
     if (gpuWin) { SDL_DestroyWindow(gpuWin); gpuWin = nullptr; }
@@ -1044,6 +1123,17 @@ struct Editor {
     auto* t = scene.world().get<Transform>(e); t->pos[1] = 2.5f; t->pos[2] = 7.f; t->rot[0] = -15.f;
     scene.world().add<CameraComp>(e);
     if (principal) { scene.world().addTag(e, scene.tag("Principal")); scene.world().get<CameraComp>(e)->soundEar = true; }
+    // Toda camera (3D ou 2D) nasce com um filho "Audio Listener" na mesma posicao: o ouvido de audio acompanha a camera.
+    tool::Entity ear = make("Audio Listener");
+    scene.world().add<Parent>(ear, Parent{e});
+    return e;
+  }
+  // Camera 2D: camera ortografica de jogo (CameraComp::ortho2D). O render da vista dela pula iluminacao 3D
+  // (sombra, SSAO, bloom) mesmo com a cena em 3D; sprites, particulas e SpriteUI continuam.
+  tool::Entity makeCamera2D() {
+    tool::Entity e = makeCamera(false);
+    scene.world().get<CameraComp>(e)->ortho2D = true;
+    if (auto* n = scene.world().get<Name>(e)) std::snprintf(n->text, sizeof n->text, "%s", "Camera 2D");
     return e;
   }
   tool::Entity makeCanvas() { tool::Entity e = make("Canvas"); scene.world().add<CanvasComp>(e, FullCanvas()); return e; }
@@ -1120,9 +1210,9 @@ struct Editor {
       using T = decltype(tag);
       if (const T* p = std::as_const(w).get<T>(src)) w.add<T>(dst, *p);
     };
-    copy(Name{}); copy(Transform{}); copy(MeshRenderer{}); copy(PartOverrides{});
+    copy(Name{}); copy(Transform{}); copy(MeshRenderer{}); copy(PartOverrides{}); copy(MeshImportFix{}); copy(MeshSlotsComp{});
     copy(LightComp{}); copy(GlobalLight{}); copy(CameraComp{}); copy(RenderLayerComp{});
-    copy(PhysicsComp{}); copy(SolidBodyComp{}); copy(ToolsComp{}); copy(ScriptComp{});
+    copy(PhysicsComp{}); copy(SolidBodyComp{}); copy(RigidBody2DComp{}); copy(ToolsComp{}); copy(ScriptComp{});
     copy(AudioSource{}); copy(Inactive{}); copy(Locked{}); copy(ScriptVars{});
     copy(VoxelChunk{}); copy(CanvasComp{}); copy(ParticleFxComp{});
     if (auto* a = w.get<AudioSource>(dst)) a->voice = {};   // zera voz ativa de runtime
@@ -1155,6 +1245,7 @@ struct Editor {
   tool::Entity parentOf(tool::Entity e);            // pai valido ou {}
   tool::Mat4 worldMatWalk(tool::Entity e);          // matriz de mundo sem cache (sobe a cadeia de pais)
   tool::Mat4 worldMat(tool::Entity e);              // matriz de mundo (compoe os pais; sem pai = a propria)
+  tool::Mat4 drawMat(tool::Entity e);               // matriz de desenho da malha: worldMat(e) * ajuste de pivo/eixos (MeshImportFix)
   tool::Vec3 worldPos(tool::Entity e);
   bool findNamed(const std::string& name, tool::Entity& out);  // primeiro objeto com esse nome (Name)
   tool::Vec3 lightDir(tool::Entity le, const LightComp& lc);   // direcao efetiva: sincronizada com o Transform ou a propria
@@ -1169,6 +1260,15 @@ struct Editor {
   void createDefaultContent2D() {
     makeCamera(true);   // camera Principal (criada antes do perfil, que a deixa ortografica)
     applyScene2DProfile();
+    // Exemplo minimo: um chao escuro (corpo rigido 2D estatico, massa 0) e um jogador quadrado (dinamico) que cai sobre ele.
+    // Serve de ponto de partida: Play mostra a queda; o usuario troca ou apaga os dois.
+    const tool::Entity ground = makeSprite("Floor", 0.f, -3.f, 0.f);
+    scene.world().get<Transform>(ground)->scale[0] = 12.f;
+    if (auto* gs = scene.world().get<SpriteRenderer>(ground)) { gs->color[0] = gs->color[1] = gs->color[2] = 0.2f; }
+    { RigidBody2DComp gb; gb.mass = 0.f; scene.world().add<RigidBody2DComp>(ground, gb); }
+    const tool::Entity player = makeSprite("Player", 0.f, 2.f, 0.f);
+    if (auto* ps = scene.world().get<SpriteRenderer>(player)) { ps->color[0] = 0.2f; ps->color[1] = 0.5f; ps->color[2] = 0.95f; }
+    { RigidBody2DComp pb; pb.mass = 1.f; scene.world().add<RigidBody2DComp>(player, pb); }
     selected = {};
     ensureEntityManager();
   }
@@ -1284,6 +1384,7 @@ struct Editor {
     if (!sceneInfo.name.empty()) saveScene();
     clearScene(scene); scriptVarsStamp_.clear();
     sceneInfo = SceneFile{}; sceneInfo.name = name; sceneInfo.twoD = twoD; clearProbeBakes();
+    if (twoD) sceneInfo.background[0] = sceneInfo.background[1] = sceneInfo.background[2] = 1.f;   // cena 2D nova: fundo branco
     createDefaultContent();
     ensureSceneCode(); openSceneNarrative();
     undoReset();
@@ -1615,6 +1716,13 @@ struct Editor {
     else if (scene.world().has<PlanarMirrorComp>(e)) scene.world().remove<PlanarMirrorComp>(e);
     requestFrame();
   }
+  // Liga ou desliga o ajuste de pivo e eixos (MeshImportFix) de um objeto com malha. Ligar cria com os padroes (sem efeito no desenho).
+  void setImportFix(tool::Entity e, bool on) {
+    if (!scene.world().has<MeshRenderer>(e)) return;
+    if (on) { if (!scene.world().has<MeshImportFix>(e)) scene.world().add<MeshImportFix>(e, MeshImportFix{}); }
+    else if (scene.world().has<MeshImportFix>(e)) scene.world().remove<MeshImportFix>(e);
+    requestFrame();
+  }
 
   bool bakeLightProbe(tool::Entity e) {
     namespace probe = tool::render::probe;
@@ -1742,7 +1850,7 @@ struct Editor {
       out = px;
     }
     // Bloom da CPU (o da GPU roda dentro do GpuRenderer, em end()). Depois do ceu e antes do pos-processamento.
-    if (out && sceneInfo.render.lighting.bloom && !(apiActive != 0 && out == gpuPixels[vi].data())) {
+    if (out && sceneInfo.render.lighting.bloom && !cam.ortho && !(apiActive != 0 && out == gpuPixels[vi].data())) {   // camera 2D: sem bloom
       ZoneTimer zt(prof, Zone::PostFx);
       const tool::LightingSettings& L = sceneInfo.render.lighting;
       tool::u8* px = renderer.pixelsMutable();
@@ -1841,7 +1949,10 @@ private:
     collectLights(lights, ambient, &sunIdx);
     // Light Prism: um unico quadro de iluminacao (luzes, ambiente e cascatas de sombra do sol) para CPU e GPU.
     // As cascatas usam a mesma view/projecao da camera que os renderizadores.
-    lightRig.configure(sceneInfo.render.lighting);
+    // Camera 2D (cam.ortho) nao usa sombra, SSAO nem bloom: a configuracao desta vista sai desligada, sem mudar a cena.
+    tool::LightingSettings lightCfg = sceneInfo.render.lighting;
+    if (cam.ortho) { lightCfg.shadows = false; lightCfg.ssao = false; lightCfg.bloom = false; }
+    lightRig.configure(lightCfg);
     const tool::Mat4 view = tool::Mat4::lookAt(cam.eye, cam.target, cam.up);
     const tool::Mat4 proj = cam.projection(static_cast<tool::f32>(w), static_cast<tool::f32>(h));
     const tool::LightFrame& lf = lightRig.build(lights, ambient, cam.eye, view, proj.m[0][0], proj.m[1][1], cam.nearZ, cam.farZ);
@@ -1892,6 +2003,18 @@ private:
         }
         return;
       }
+      // Multimaterial por faces (estilo Blender): a malha vira um pedaco por slot, cada um com o material do seu slot.
+      // Slot com nome vazio usa o material do proprio objeto. Os pedacos ficam em cache (slotPartsOf).
+      if (const MeshSlotsComp* ms = scene.world().get<MeshSlotsComp>(e); ms && ms->materials.size() > 1) {
+        if (const tool::Mesh* base = lodMeshOf(e, mr, cam)) {
+          for (const mesh_slots::SlotPart& sp : slotPartsOf(e, pickMesh(*base, e, cam), *ms)) {
+            MeshRenderer slotMr = mr;
+            if (sp.slot < ms->materials.size() && !ms->materials[sp.slot].empty()) slotMr.setMaterialName(ms->materials[sp.slot]);
+            fn(sp.mesh, material(e, slotMr));
+          }
+        }
+        return;
+      }
       if (const tool::Mesh* m = lodMeshOf(e, mr, cam)) fn(pickMesh(*m, e, cam), material(e, mr));
     };
     // Frustum culling: pula objetos fora da visao. Oclusao: pula objetos inteiramente atras de objetos grandes
@@ -1906,24 +2029,23 @@ private:
     // --gpu-motion: cena persistente na GPU. Regrava (O(N), so quando algo ESTRUTURAL muda: criacao/destruicao, troca de malha/material,
     // Transform/Parent editados, selecao) e, nos quadros estaveis, so envia o tempo uniforme. As entidades que entram ficam marcadas
     // em gpuDriven_ e os lacos por objeto abaixo (oclusao e lista de desenho) as pulam, ou sao pulados por inteiro quando todas entraram.
-    // Espelho planar na cena: o reflexo so enxerga a lista de desenho da CPU, entao a cena persistente e o EM saem deste quadro.
-    const bool mirrorsInScene = std::as_const(scene.world()).count<PlanarMirrorComp>() > 0;
-    if (gpuMotion && apiActive != 0 && gpu.persistentSupported() && !mirrorsInScene) {
+    // Espelho planar na cena: apenas o proprio objeto espelho fica em gpuCpuList_/emCpuList_ (drawMirror), mantendo --gpu-motion e EntityManager ativos!
+    if (gpuMotion && apiActive != 0 && gpu.persistentSupported()) {
       const auto& cw = std::as_const(scene.world());
-      const std::array<std::uint64_t, 9> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>(), playing ? 0ull : cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<MoverComp>(),
+      const std::array<std::uint64_t, 9> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<PlanarMirrorComp>() * 0x9E3779B97F4A7C15ull), playing ? 0ull : cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<MoverComp>(),
                                                 cw.epochOf<Inactive>(), (static_cast<std::uint64_t>(selected.index) << 32) | selected.generation,
                                                 highlight ? 1ull : 0ull, static_cast<std::uint64_t>(vi)};
       if (!gpuMotionKeyValid_ || key != gpuMotionKey_ || (gpuMotionLive_ && !gpu.persistentReady())) {
         std::vector<tool::GpuRenderer::PersistentItem> items;
         items.reserve(cw.count<MeshRenderer>());
         gpuCpuList_.clear();
-        // Quem a cena persistente ainda NAO cobre fica na lista da CPU: translucidos, selecionado em destaque, quem projeta sombra
+        // Quem a cena persistente ainda NAO cobre fica na lista da CPU: translucidos, espelhos planares, selecionado em destaque, quem projeta sombra
         // (o passe de sombras so le os Draw da CPU) e quem emite (passe de emissao/bloom). O resto vai para a GPU.
         const bool shadowPasses = shadows || !lf.shadowLights.empty();
         scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform& tr) {
           if (cw.has<Inactive>(e) || hiddenInView(e)) return;
           const tool::Vec3 em = emissionOf(mr);
-          if (mr.opacity < 1.f || (highlight && e == selected) || (mr.castShadow && shadowPasses) || em.x > 0.f || em.y > 0.f || em.z > 0.f) { gpuCpuList_.push_back(e); return; }
+          if (mr.opacity < 1.f || cw.has<PlanarMirrorComp>(e) || cw.has<MeshImportFix>(e) || (highlight && e == selected) || (mr.castShadow && shadowPasses) || em.x > 0.f || em.y > 0.f || em.z > 0.f) { gpuCpuList_.push_back(e); return; }
           tool::Mat4 wm = worldMat(e);
           float motion[4] = {0.f, 0.f, 0.f, 0.f};
           if (const MoverComp* mv = cw.get<MoverComp>(e)) {
@@ -1957,7 +2079,7 @@ private:
     emLive_ = false;
     updateRegionStreaming(cam.eye);
     if (apiActive != 0) {
-      if (!gpuMotion && !mirrorsInScene && !emFailed_ && emWantedByUser() && gpu.entityManagerSupported() && !(renderIsolated_ && scene.world().alive(isolatedRoot))) {
+      if (!gpuMotion && !emFailed_ && emWantedByUser() && gpu.entityManagerSupported() && !(renderIsolated_ && scene.world().alive(isolatedRoot))) {
         emSyncScene();
         emLive_ = true;
         tool::render::EmCullSettings ecs;
@@ -2127,7 +2249,9 @@ private:
       gpu.setFsr1(fsrWant, sceneInfo.render.fsrSharpness, static_cast<tool::u32>(fsrOutW), static_cast<tool::u32>(fsrOutH));
       gpu.setGpuOcclusion(occGpu);   // HiZ no compute de culling (so vale se o culling GPU rodar no quadro)
       if (!probeBaking_) selectActiveProbe(cam.eye);   // sonda mais proxima da camera (so envia a GPU quando troca)
-      gpu.begin(cam, {0.02f, 0.025f, 0.035f}, bgAlpha);
+      // Cena 2D usa a cor de fundo da cena; 3D mantem a cor escura de antes.
+      const tool::Vec3 clearGpu = sceneInfo.twoD ? tool::Vec3{sceneInfo.background[0], sceneInfo.background[1], sceneInfo.background[2]} : tool::Vec3{0.02f, 0.025f, 0.035f};
+      gpu.begin(cam, clearGpu, bgAlpha);
       const bool reGpu = shadows && sigGpuValid && sigGpu == sigNow;
       if (!gpu.setLighting(lightRig, view, proj, reGpu)) {
         // Light Prism nao conseguiu montar a iluminacao na GPU: a CPU desenha este quadro e os seguintes.
@@ -2144,7 +2268,7 @@ private:
         {
           ZoneTimer drawListTimer(prof, Zone::DrawList);
           auto drawEntity = [&](tool::Entity e, const MeshRenderer& mr) {
-            pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) { if (skipCulled(e, m, mr)) return; count(m, mat); if (const PlanarMirrorComp* pm = scene.world().get<PlanarMirrorComp>(e)) gpu.drawMirror(m, worldMat(e), mat, mirrorSettingsOf(*pm)); else gpu.draw(m, worldMat(e), mat); });
+            pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) { if (skipCulled(e, m, mr)) return; count(m, mat); if (const PlanarMirrorComp* pm = scene.world().get<PlanarMirrorComp>(e)) gpu.drawMirror(m, drawMat(e), mat, mirrorSettingsOf(*pm)); else gpu.draw(m, drawMat(e), mat); });
           };
           if (gpuMotionLive_) {
             // Cena persistente valendo: a CPU so percorre a lista dos que a GPU nao cobre (poucos), nao as N entidades.
@@ -2171,10 +2295,10 @@ private:
                   if (mr->shape != 3 || mr->node < 0) {
                     if (const tool::Mesh* m = lodMeshOf(e, *mr, cam)) {
                       const tool::Mesh& pm = pickMesh(*m, e, cam);
-                      if (!skipCulled(e, pm, *mr)) gpu.drawShadowOnly(pm, worldMat(e), shadowOnlyMat);
+                      if (!skipCulled(e, pm, *mr)) gpu.drawShadowOnly(pm, drawMat(e), shadowOnlyMat);
                     }
                   } else {
-                    pieces(e, *mr, [&](const tool::Mesh& m, const tool::Material& mat) { if (skipCulled(e, m, *mr)) return; gpu.drawShadowOnly(m, worldMat(e), mat); });
+                    pieces(e, *mr, [&](const tool::Mesh& m, const tool::Material& mat) { if (skipCulled(e, m, *mr)) return; gpu.drawShadowOnly(m, drawMat(e), mat); });
                   }
                 }
               }
@@ -2195,7 +2319,7 @@ private:
           for (size_t i = 0; i < 6; ++i) if (sceneInfo.sky.face[i][0]) sd.faces[i] = lib.texture(sceneInfo.sky.face[i]);   // cache no AssetLib
           skyOnGpu_[vi] = gpu.drawSkybox(sd);
         }
-        gpu.setBloom(sceneInfo.render.lighting.bloom, sceneInfo.render.lighting.bloomThreshold, sceneInfo.render.lighting.bloomStrength);
+        gpu.setBloom(sceneInfo.render.lighting.bloom && !cam.ortho, sceneInfo.render.lighting.bloomThreshold, sceneInfo.render.lighting.bloomStrength);   // camera 2D: sem bloom
         gpu.setAerialFog(sceneInfo.render.aerialFog);
         gpu.setFxaa(aaMode == 1);
         // Pos-processamento na GPU: so se o ceu tambem ja foi desenhado la (o da CPU entra DEPOIS do pos-processamento no caminho da CPU).
@@ -2279,7 +2403,9 @@ private:
     ZoneTimer cpuTimer(prof, Zone::CpuRender);
     // Um renderizador e uma assinatura de sombra por vista: Scene e Game nao apagam o shadow map uma da outra.
     if (static_cast<int>(renderer.width()) != w || static_cast<int>(renderer.height()) != h) renderer.resize(static_cast<tool::u32>(w), static_cast<tool::u32>(h));
-    renderer.begin(cam, {0.08f, 0.09f, 0.11f}, bgAlpha);
+    // Cena 2D usa a cor de fundo da cena; 3D mantem a cor escura de antes.
+    const tool::Vec3 clearSw = sceneInfo.twoD ? tool::Vec3{sceneInfo.background[0], sceneInfo.background[1], sceneInfo.background[2]} : tool::Vec3{0.08f, 0.09f, 0.11f};
+    renderer.begin(cam, clearSw, bgAlpha);
     const bool reCpu = shadows && sigCpuValid[vi] && sigCpu[vi] == sigNow;
     const bool rePoint = pointShadows && psigCpuValid[vi] && psigCpu[vi] == psigNow;
     renderer.setLighting(lf, reCpu, rePoint);
@@ -2295,7 +2421,7 @@ private:
       ZoneTimer drawListTimer(prof, Zone::DrawList);
       scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
         if ((scene.world().has<Inactive>(e) || hiddenInView(e))) return;
-        pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) { if (skipCulled(e, m, mr)) return; count(m, mat); renderer.draw(m, worldMat(e), mat); });
+        pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) { if (skipCulled(e, m, mr)) return; count(m, mat); renderer.draw(m, drawMat(e), mat); });
       });
       drawChunks(renderer);
     }
@@ -2310,7 +2436,7 @@ private:
           if ((scene.world().has<Inactive>(e) || hiddenInView(e))) return;
           const tool::Mesh* m = meshOf(mr);
           if (!m) return;
-          const tool::Mat4 wm = worldMat(e);
+          const tool::Mat4 wm = drawMat(e);   // a BVH precisa dos triangulos ja corrigidos (pivo/eixos)
           for (size_t i = 0; i + 2 < m->idx.size(); i += 3) {
             const tool::Vec3 a = wm.transformPoint(m->pos[m->idx[i]]), b = wm.transformPoint(m->pos[m->idx[i + 1]]), c = wm.transformPoint(m->pos[m->idx[i + 2]]);
             rtTris.push_back({{a.x, a.y, a.z}, {b.x, b.y, b.z}, {c.x, c.y, c.z}});
@@ -2402,6 +2528,7 @@ public:
     bool logic = false;
     scene.world().each<PhysicsComp>([&](tool::Entity, PhysicsComp&) { logic = true; });
     scene.world().each<ToolsComp>([&](tool::Entity, ToolsComp&) { logic = true; });
+    scene.world().each<RigidBody2DComp>([&](tool::Entity, RigidBody2DComp&) { logic = true; });   // o corpo 2D move o Transform: Stop restaura
     scene.world().each<SpawnerComp>([&](tool::Entity, SpawnerComp&) { logic = true; });   // o Stop precisa desfazer as esferas criadas
     if (logic) { /* snapshot abaixo cobre o bake */ }
     play.clear(); vars.clear(); uiEvents.clear();
@@ -2551,6 +2678,7 @@ inline bool meshGizmoEnd(Editor& ed, bool commit) {
   const bool had = commit && ed.meshDrag.changed;
   ed.meshPreviewFor = nullptr;
   if (!had) return false;     // clique sem mover ou cancelado: nenhum arquivo, nenhum passo de Undo
+  mesh_edit::gizmoFinish(ed.meshDrag);
   if (!meshEditEnsureBase(ed, ed.meshDragEntity)) return false;
   return meshEditCommit(ed, ed.meshDragEntity, ed.meshDrag.preview);
 }

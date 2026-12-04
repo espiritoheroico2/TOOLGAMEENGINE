@@ -443,13 +443,24 @@ inline bool scaleVerticesAlong(tool::Mesh& m, const std::vector<std::uint8_t>& m
   return true;
 }
 
-// Sessao de arrasto do gizmo: guarda a malha original e a malha de previa (so em memoria). Nada grava historico aqui.
+// Teto de triangulos sujos para recalculo incremental ao vivo durante o arrasto do gizmo; acima disso (ex.: girar/escalar
+// uma malha densa inteira), as normais sao adiadas e recalculadas uma unica vez em gizmoFinish() ao soltar o mouse.
+inline constexpr std::size_t kLiveNormalMaxTris = 16384;
+
+// Sessao de arrasto do gizmo: guarda a malha original, a previa em memoria e os subconjuntos afetados pre-calculados.
 struct GizmoDrag {
   bool active = false;                // ha um arrasto em andamento
   bool changed = false;               // a previa ja difere da original (so entao o fim grava um passo)
+  bool normalsDeferred = false;       // normais adiadas em malha densa ate soltar o gizmo (gizmoFinish)
   tool::Mesh base;                    // malha no inicio do arrasto (nao muda)
   tool::Mesh preview;                 // malha com o arrasto aplicado (o host mostra esta)
   std::vector<std::uint8_t> mask;     // vertices movidos
+  std::vector<std::uint32_t> selVerts;                                // indices com mask[i] != 0
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> mirrorPairs;   // pares (selIdx, mirIdx) pre-calculados no inicio
+  std::vector<std::uint32_t> touchedVerts;                            // uniao de selVerts e mirIdx
+  std::vector<std::uint32_t> dirtyTris;                               // triangulos cuja normal muda durante o arrasto
+  std::vector<std::uint32_t> dirtyVerts;                              // vertices pertencentes a dirtyTris
+  std::vector<tool::Vec3> baseDirtyNormals;                           // soma de normais dos triangulos estaticos em dirtyVerts
   tool::Vec3 pivotLocal{};            // pivo no espaco da malha
   tool::Mat4 world{}, worldInv{};     // matriz do objeto e a inversa (mundo <-> malha)
   scene_view_model::DragStart start{};
@@ -468,14 +479,74 @@ inline bool gizmoBegin(GizmoDrag& d, const tool::Mesh& cur, std::vector<std::uin
                        scene_view_model::Handle handle, scene_view_model::Pixel mouse0, const scene_view_model::Gizmo& g,
                        tool::Vec3 eye, bool localAxes, int mirrorAxis) {
   d = GizmoDrag{};
-  if (std::none_of(mask.begin(), mask.end(), [](std::uint8_t f) { return f != 0; })) return false;   // sem selecao
+  const std::size_t n = cur.pos.size();
+  for (std::size_t i = 0; i < n && i < mask.size(); ++i) {
+    if (mask[i]) d.selVerts.push_back(static_cast<std::uint32_t>(i));
+  }
+  if (d.selVerts.empty()) return false;   // sem selecao
   d.base = cur;
-  d.preview = cur;
+  if (d.base.normal.size() != n) recomputeNormals(d.base);
+  d.preview = d.base;
   d.mask = std::move(mask);
   d.pivotLocal = pivotLocal;
   d.world = world;
   d.worldInv = worldInv;
   d.mirrorAxis = mirrorAxis;
+
+  // Pre-calcula uma unica vez os vertices tocados (incluindo espelho por eixo em Move) e os triangulos afetados.
+  std::vector<std::uint8_t> touchedMask(n, 0);
+  d.touchedVerts = d.selVerts;
+  for (std::uint32_t vi : d.selVerts) touchedMask[vi] = 1;
+  if (mode == scene_view_model::Mode::Move && mirrorAxis >= 0 && mirrorAxis <= 2) {
+    for (std::uint32_t vi : d.selVerts) {
+      const int mi = findMirroredVertex(d.base, vi, mirrorAxis);
+      if (mi >= 0 && !touchedMask[static_cast<std::size_t>(mi)]) {
+        touchedMask[static_cast<std::size_t>(mi)] = 1;
+        d.mirrorPairs.push_back({vi, static_cast<std::uint32_t>(mi)});
+        d.touchedVerts.push_back(static_cast<std::uint32_t>(mi));
+      }
+    }
+  }
+
+  const bool fullUniformScale = (mode == scene_view_model::Mode::Scale && handle == scene_view_model::Handle::Center && d.touchedVerts.size() == n);
+  const bool rigidInteriorMove = (mode == scene_view_model::Mode::Move && d.mirrorPairs.empty());
+  const std::size_t triCount = d.base.idx.size() / 3;
+  if (!fullUniformScale) {
+    for (std::size_t t = 0; t < triCount; ++t) {
+      const std::uint32_t i0 = d.base.idx[t * 3], i1 = d.base.idx[t * 3 + 1], i2 = d.base.idx[t * 3 + 2];
+      if (i0 >= n || i1 >= n || i2 >= n) continue;
+      const int tc = int(touchedMask[i0]) + int(touchedMask[i1]) + int(touchedMask[i2]);
+      if (tc == 0 || (rigidInteriorMove && tc == 3)) continue;
+      d.dirtyTris.push_back(static_cast<std::uint32_t>(t));
+    }
+  }
+  if (!d.dirtyTris.empty() && d.dirtyTris.size() <= kLiveNormalMaxTris) {
+    std::vector<std::uint8_t> isDirtyTri(triCount, 0);
+    std::vector<int> vertSlot(n, -1);
+    for (std::uint32_t t : d.dirtyTris) {
+      isDirtyTri[t] = 1;
+      for (int k = 0; k < 3; ++k) {
+        const std::uint32_t v = d.base.idx[static_cast<std::size_t>(t) * 3 + k];
+        if (vertSlot[v] < 0) {
+          vertSlot[v] = static_cast<int>(d.dirtyVerts.size());
+          d.dirtyVerts.push_back(v);
+        }
+      }
+    }
+    d.baseDirtyNormals.assign(d.dirtyVerts.size(), tool::Vec3{0.f, 0.f, 0.f});
+    for (std::size_t t = 0; t < triCount; ++t) {
+      if (isDirtyTri[t]) continue;
+      const std::uint32_t i0 = d.base.idx[t * 3], i1 = d.base.idx[t * 3 + 1], i2 = d.base.idx[t * 3 + 2];
+      if (i0 >= n || i1 >= n || i2 >= n) continue;
+      const int s0 = vertSlot[i0], s1 = vertSlot[i1], s2 = vertSlot[i2];
+      if (s0 < 0 && s1 < 0 && s2 < 0) continue;
+      const tool::Vec3 tn = triangleNormal(d.base.pos[i0], d.base.pos[i1], d.base.pos[i2]);
+      if (s0 >= 0) d.baseDirtyNormals[static_cast<std::size_t>(s0)] = vecAdd(d.baseDirtyNormals[static_cast<std::size_t>(s0)], tn);
+      if (s1 >= 0) d.baseDirtyNormals[static_cast<std::size_t>(s1)] = vecAdd(d.baseDirtyNormals[static_cast<std::size_t>(s1)], tn);
+      if (s2 >= 0) d.baseDirtyNormals[static_cast<std::size_t>(s2)] = vecAdd(d.baseDirtyNormals[static_cast<std::size_t>(s2)], tn);
+    }
+  }
+
   const tool::Vec3 pw = world.transformPoint(pivotLocal);   // pivo no mundo: onde o gizmo aparece
   scene_view_model::DragStart& s = d.start;
   s.mode = mode;
@@ -501,36 +572,102 @@ inline tool::Vec3 worldDirToMesh(const GizmoDrag& d, tool::Vec3 dir) {
   return tool::normalize({l.x, l.y, l.z});
 }
 
-// Um quadro do arrasto: sempre recalcula a previa a partir da malha original (sem erro acumulado). true se mudou.
+// Um quadro do arrasto: atualiza apenas os vertices tocados e as normais sujas (sem revarrer malhas densas).
 inline bool gizmoUpdate(GizmoDrag& d, const scene_view_model::DragFrame& f) {
   if (!d.active) return false;
   const scene_view_model::DragResult r = scene_view_model::dragEdit(d.start, f);
   if (!r.changed) return false;
-  d.preview.pos = d.base.pos;          // volta ao inicio do arrasto
-  d.preview.normal = d.base.normal;
   const int a = static_cast<int>(d.start.handle);
   bool ok = false;
   if (d.start.mode == scene_view_model::Mode::Move) {
-    // r.pos - start.pos = deslocamento no mundo (vale com eixo do mundo e local); vira deslocamento na malha.
     const tool::Vec3 dw{r.pos[0] - d.start.pos[0], r.pos[1] - d.start.pos[1], r.pos[2] - d.start.pos[2]};
-    const tool::Vec4 dl = d.worldInv.mul({dw.x, dw.y, dw.z, 0.f});
-    // Ima ja foi aplicado pelo dragEdit (f.snap): aqui o passo de ima e 0 para nao arredondar duas vezes.
-    ok = translateVertices(d.preview, d.mask, {dl.x, dl.y, dl.z}, 0.f, d.mirrorAxis);
+    const tool::Vec4 dl4 = d.worldInv.mul({dw.x, dw.y, dw.z, 0.f});
+    const tool::Vec3 dl{dl4.x, dl4.y, dl4.z};
+    if (std::fabs(dl.x) >= 1e-7f || std::fabs(dl.y) >= 1e-7f || std::fabs(dl.z) >= 1e-7f) {
+      for (std::uint32_t vi : d.selVerts) d.preview.pos[vi] = vecAdd(d.base.pos[vi], dl);
+      if (!d.mirrorPairs.empty()) {
+        tool::Vec3 md = dl;
+        if (d.mirrorAxis == 0) md.x = -md.x;
+        else if (d.mirrorAxis == 1) md.y = -md.y;
+        else md.z = -md.z;
+        for (const auto& [vi, mi] : d.mirrorPairs) {
+          (void)vi;
+          d.preview.pos[mi] = vecAdd(d.base.pos[mi], md);
+        }
+      }
+      ok = true;
+    }
   } else if (d.start.mode == scene_view_model::Mode::Rotate && a >= 0 && a < 3) {
-    // O anel de girar fica no mundo: o eixo do mundo vira eixo da malha.
-    ok = rotateVerticesAxis(d.preview, d.mask, worldDirToMesh(d, scene_view_model::axisOf(a)), r.rot[static_cast<std::size_t>(a)], d.pivotLocal);
+    const tool::Vec3 axis = worldDirToMesh(d, scene_view_model::axisOf(a));
+    const float angleDeg = r.rot[static_cast<std::size_t>(a)];
+    const float len = vecLen(axis);
+    if (len >= 1e-8f && std::fabs(angleDeg) >= 1e-6f) {
+      const tool::Vec3 k = vecScale(axis, 1.f / len);
+      const float rad = angleDeg * 3.14159265358979323846f / 180.f, c = std::cos(rad), s = std::sin(rad);
+      for (std::uint32_t vi : d.selVerts) {
+        const tool::Vec3 p = vecSub(d.base.pos[vi], d.pivotLocal);
+        const tool::Vec3 kxp{k.y * p.z - k.z * p.y, k.z * p.x - k.x * p.z, k.x * p.y - k.y * p.x};
+        const float kdp = vecDot(k, p);
+        d.preview.pos[vi] = vecAdd(d.pivotLocal, vecAdd(vecAdd(vecScale(p, c), vecScale(kxp, s)), vecScale(k, kdp * (1.f - c))));
+      }
+      ok = true;
+    }
   } else if (d.start.mode == scene_view_model::Mode::Scale) {
     if (d.start.handle == scene_view_model::Handle::Center) {
-      ok = scaleVertices(d.preview, d.mask, {r.scale[0], r.scale[0], r.scale[0]}, d.pivotLocal);   // uniforme
+      const float sf = r.scale[0];
+      for (std::uint32_t vi : d.selVerts) {
+        const tool::Vec3 p = vecSub(d.base.pos[vi], d.pivotLocal);
+        d.preview.pos[vi] = {d.pivotLocal.x + p.x * sf, d.pivotLocal.y + p.y * sf, d.pivotLocal.z + p.z * sf};
+      }
+      ok = true;
     } else if (a >= 0 && a < 3) {
-      const tool::Vec3 axisW = d.start.gizmo.axes[static_cast<std::size_t>(a)];   // eixo do gizmo (mundo ou local)
-      ok = scaleVerticesAlong(d.preview, d.mask, worldDirToMesh(d, axisW), r.scale[static_cast<std::size_t>(a)], d.pivotLocal);
+      const tool::Vec3 axis = worldDirToMesh(d, d.start.gizmo.axes[static_cast<std::size_t>(a)]);
+      const float len = vecLen(axis);
+      if (len >= 1e-8f) {
+        const tool::Vec3 k = vecScale(axis, 1.f / len);
+        const float factor = r.scale[static_cast<std::size_t>(a)];
+        for (std::uint32_t vi : d.selVerts) {
+          const tool::Vec3 p = vecSub(d.base.pos[vi], d.pivotLocal);
+          d.preview.pos[vi] = vecAdd(d.base.pos[vi], vecScale(k, vecDot(k, p) * (factor - 1.f)));
+        }
+        ok = true;
+      }
     }
   }
-  if (!ok) { d.preview.pos = d.base.pos; d.preview.normal = d.base.normal; return false; }
+  if (!ok) {
+    for (std::uint32_t vi : d.touchedVerts) d.preview.pos[vi] = d.base.pos[vi];
+    return false;
+  }
+  if (!d.dirtyTris.empty()) {
+    if (d.dirtyTris.size() <= kLiveNormalMaxTris) {
+      for (std::size_t k = 0; k < d.dirtyVerts.size(); ++k) d.preview.normal[d.dirtyVerts[k]] = d.baseDirtyNormals[k];
+      for (std::uint32_t t : d.dirtyTris) {
+        const std::size_t baseIdx = static_cast<std::size_t>(t) * 3;
+        const std::uint32_t i0 = d.preview.idx[baseIdx], i1 = d.preview.idx[baseIdx + 1], i2 = d.preview.idx[baseIdx + 2];
+        const tool::Vec3 tn = triangleNormal(d.preview.pos[i0], d.preview.pos[i1], d.preview.pos[i2]);
+        for (std::uint32_t vi : {i0, i1, i2}) d.preview.normal[vi] = vecAdd(d.preview.normal[vi], tn);
+      }
+      for (std::uint32_t vi : d.dirtyVerts) {
+        tool::Vec3& n = d.preview.normal[vi];
+        const float l = vecLen(n);
+        if (l > 1e-12f) { n.x /= l; n.y /= l; n.z /= l; } else { n = {0.f, 1.f, 0.f}; }
+      }
+    } else {
+      d.normalsDeferred = true;
+    }
+  }
   d.preview.revision = nextPreviewRevision();   // cache da GPU enxerga a geometria nova
   d.changed = true;
   return true;
+}
+
+// Finaliza normais eventualmente adiadas em malhas densas antes de gravar a edicao no commit do gizmo.
+inline void gizmoFinish(GizmoDrag& d) {
+  if (d.changed && d.normalsDeferred) {
+    recomputeNormals(d.preview);
+    d.preview.revision = nextPreviewRevision();
+    d.normalsDeferred = false;
+  }
 }
 
 // --- 1.3 Topologia (#17, #19, #20, #21, #24, #26, #30) ---

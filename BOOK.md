@@ -98,6 +98,110 @@
 
 ## Histórico de Escopos
 
+### Escopo 17 — Shader Graph, pivô/eixos, multimaterial, Fluid mechanics e SSS prismatic [PARCIAL]
+- **Desenho aprovado (pelo pedido de execução contínua):** `docs/superpowers/specs/2026-12-04-shader-graph-pivot-fluid-sss-design.md`, com abordagens, escolhas e ordem das seis entregas.
+- **Feito — pivô e eixos por objeto:** componente `MeshImportFix` (pivô, rotação em graus e espelho por eixo) em `components.hpp`; matriz de desenho `drawMat()` = mundo × ajuste (`editor_hier.hpp`), usada nos caminhos de desenho, sombra e BVH de ray tracing; hierarquia, seleção e gizmo continuam em `worldMat()`. Inspector: "Fix pivot and axes" aparece em qualquer objeto com Mesh Renderer, com Pivot X/Y/Z, Rotate X/Y/Z e Flip X/Y/Z. Objeto com ajuste sai do caminho da GPU (EM e movimento em lote), porque a GPU não conhece a correção. Salvo como `meshFix` na cena; cena antiga não muda. O ajuste não altera o arquivo do asset.
+- **Validação:** selftest 586 checks, 0 falhas (novos: padrão não muda nada; pivô move a origem e espelho inverte o eixo). Ainda sem teste de ida e volta do JSON de `meshFix`.
+- **Não verificado:** o painel no inspector e o efeito visual não foram vistos em janela real (driver dummy).
+- **Feito — multimaterial por faces (estilo Blender):** componente `MeshSlotsComp` (nome do material de cada slot e slot de cada triângulo), salvo como `meshSlots`; o desenho separa a malha em um pedaço por slot (`mesh_slots.hpp`, com cache por malha/revisão/faces em `slotPartsOf`), e cada pedaço usa o material do seu slot (slot vazio = material do objeto). O Mesh Editor já tinha `+Slot`, `Assign` e `Select` por faces; agora a tabela é carregada do objeto selecionado e gravada de volta ao criar slot ou atribuir faces. O inspector ganha "Add material slot", seletor de material por slot, "Add slot" e "Remove last slot".
+- **Validação do multimaterial:** selftest 588 checks, 0 falhas (novos: separação por slot com slot fora da faixa caindo no 0; revisão própria por pedaço).
+- **Não verificado do multimaterial:** o fluxo completo (selecionar faces no Mesh Editor, atribuir, ver cores diferentes na tela) e o JSON ida e volta de `meshSlots` e `meshFix` ainda não têm teste.
+- **Feito — Shader Graph (núcleo):** `apps/editor/shader_graph.hpp`: grafo de nós (Color, UV, Time, Multiply, Add, Mix, Sine, Clamp, Material Output e, para partículas, Particle Color e Particle Temp); validação (uma saída, sem ciclo, entradas ligadas); avaliação CPU (preview); geração de HLSL e GLSL; salvar e carregar em JSON. Testes: 15 checks.
+- **Feito — partícula com shader:** o grafo recolore cada quad (o antigo "dot") com a cor e o temp da partícula, e a saída dá cor e opacidade (`applyParticleGraph` em `fx_particles.hpp`). Salvo em `particlesFx` quando ligado. Limite: é shader por partícula (no vértice do quad), não por pixel; o por pixel precisa do shader na GPU.
+- **Feito — Fluid mechanics (núcleo):** `apps/editor/fluid_mechanics.hpp`: emissores (taxa, vida, velocidade, cone), várias partículas numa mesma simulação SPH (densidade e pressão com grade espacial, viscosidade, gravidade, colisão com a caixa), teto de pool e simulação determinística. Testes: 8 checks.
+- **Feito — Subsurface prismatic (núcleo):** `apps/editor/sss_prismatic.hpp`: curva de três tons (sombra, neutro, highlight), embrulho (wrap) da luz difusa e força; desligado = difuso comum. Testes: 6 checks.
+- **Janelas SpriteUI (feito):** `shader_graph_panel.hpp` (canvas de nós com ligação por arraste, menu de criar nó, propriedades, erros, previa 8x8 avaliada ao vivo, Open/Save em `Materials/*.shadergraph.json`, exportar HLSL/GLSL ao lado do arquivo); `fluid_panel.hpp` (lista de emissores com liga/remove e campos, Play/Pause/Step/Reset, parâmetros do SPH, visão de cima colorida pela velocidade); `sss_curve_panel.hpp` (três tons com RGB, alças arrastáveis, faixa de cores e prévia do terminador, wrap e strength). Abrem em Window > Shader Graph / Fluid Mechanics / Subsurface Prismatic. Campos numéricos: clique, digite, Enter. Selftest: 653 checks, 0 falhas (DX12).
+- **Não feito nesta rodada (integração restante):** (a) o editor de partículas para escolher o grafo; (b) a ligação do Fluid com o componente de partículas e o desenho pelo Light Prism; (c) a curva de tons por material e a opção nas Configurações (hoje a curva é global, na janela); (d) a aplicação do SSS prismático no shader do Light Prism (CPU e GPU) — a conta existe e é testada, mas o desenho ainda não a usa; (e) verificação visual: as janelas foram compiladas e testadas por código, mas não foram vistas rodando (o driver dummy não desenha a interface).
+- **Pendente nesta escopo (antigo, mantido para referência):** (3) Shader Graph com geração HLSL/GLSL e preview; (4) partícula com shader no lugar do dot; (5) Fluid mechanics (emissores estilo Niagara); (6) SSS prismatic com curva de tons por material. Cada um é uma entrega grande e deve ter teste antes de código.
+
+### Escopo 16 — Fila autônoma (fácil e média) [PARCIAL]
+- **Feito:** (1) cor de fundo da cena 2D nas Configurações (três canais, vira color picker com alfa; `kBg2dR..B` em main.cpp); (2) cena 2D nova traz um exemplo mínimo: chão estático `Floor` e jogador dinâmico `Player` (corpos rígidos 2D); (3) avisos de build fora do selftest corrigidos (C4244, C4245, C4834, C4838, C4189, C4457, C4458 e parte de C4456/C4100); (4) README: "Feito recentemente", tabela de prioridades e escopo atualizados.
+- **Já existia (verificado, nada a fazer):** listener de áudio é filho automático de toda câmera (`makeCamera`); grade e gizmos 2D; hover e pressionado nos botões do Canvas; imagem em Image e Button.
+- **Pendente nesta fila:** (a) avisos C4456 restantes (27, quase todos sombreamento de nomes dentro de `selftest.hpp`, e um em `gpu_renderer.hpp`); (b) Pong 2D e 3D (exige script nativo e controle de teclado, sem verificação visual aqui); (c) fontes do projeto (N01 está numa branch separada, não mesclada); (d) comentários em todo o código (escopo grande, não feito); (e) enxugar a engine: a remoção de `out/` (diretório de build antigo, ignorado pelo git) e `build_log.txt` foi negada pelo classificador de ações; ficou para decisão sua.
+- **Validação:** build sem erros; selftest 584 checks, 0 falhas (uma rodada teve o check de tempo do Narrative <250 ms falhando; nas duas repetições passou); ctest 84 de 84.
+- **Não verificado:** o fundo 2D nas Configurações, o exemplo do chão e do jogador e a queda no Play não foram vistos em janela real (driver dummy).
+
+### Escopo 15.8 — Escala dos elementos do canvas [CONCLUÍDO]
+- **Rota de Utilização:** `Canvas > elemento (filho) > Scale` (campo livre, 0.01 a 100) -> o elemento cresce e diminui a partir do centro, com texto e quebra de linha no mesmo fator; útil para animar.
+- **Feito:** campo `UiElem.scale` (components.hpp, salvo como `scale`; cena antiga carrega com 1); conta em `ui_element_scale.hpp` (função pura: `clampScale`, `scaledBox`); o desenho e o acerto de clique usam a mesma caixa (view_overlays.hpp, `drawCanvas`); campo "Scale" no inspector do elemento.
+- **Validação:** selftest 583 checks, 0 falhas (novos: caixa cresce a partir do centro, faixa e valor inválido, ida e volta no JSON, cena antiga com escala 1); ctest 84 de 84.
+- **Não verificado:** a aparência e o acerto de clique do elemento escalado não foram vistos na tela (driver dummy).
+- **Pendente:** o `Scale` do próprio Canvas já existia (layout do engine, `canvas_layout.hpp`); não mudou nesta rodada.
+
+### Escopo 15.7 — Cor do sol por horário com alfa (parcial) [PARCIAL]
+- **Rota de Utilização:** `Global Light (sun) -> Dynamic -> Hours per day -> Add sun color -> cor (com alfa) in time [hora] -> Remove`
+- **Já existia:** pontos de cor por hora (`SkyKey`), interpolação entre pontos (fade, passando da meia-noite), `dayHours` ("Hours per day") e os botões de adicionar e remover.
+- **Feito:** `SkyKey.color` passa a RGBA (alfa 1 por padrão; dados antigos carregam com alfa 1); salva e lê o alfa; o inspector usa o color picker com alfa na cor do sol e em cada ponto; o rótulo "Day loop" virou "Hours per day"; botão "Add sun color" copia a cor atual com alfa.
+- **Validação:** build sem erros; selftest 569 checks, 0 falhas (novos: alfa padrão do ponto, alfa sobrevive a salvar e carregar).
+- **Hora HH:MM (feito):** `TimeText` formata e `ParseTime` lê HH:MM (inspector_model.hpp). Cada ponto de cor tem o campo de hora em HH:MM editável (`timeRow` em inspector_panel.hpp): cada tecla que forma um horário válido grava a hora (ex.: "08:0" já vale 8 h); texto inválido ou incompleto mantém o valor anterior; o horário é prendido no fim do dia.
+- **Settings do sol (feito):** a cor do sol na janela Settings virou color picker com alfa: a linha "Light color (A)" faz o grupo (R, G, B, A) abrir o seletor de cor (mecanismo `colorGroupSize` em settings_panel.hpp).
+- **Validação:** build sem erros; selftest 571 checks, 0 falhas (novos: "HH:MM typed is parsed, invalid text is refused, and the value is clamped to the day"). Sem janela real: o campo de hora e o seletor de cor do Settings não foram vistos desenhados (driver dummy).
+- **Cor do objeto (feito):** o color picker da cor do MeshRenderer usa o campo `opacity` como alfa (decisão do usuário: um só controle de transparência; o campo Opacity continua o mesmo valor).
+- **Alfa nas cores restantes (feito, parcial):** cor de emissão e cor de névoa do MeshRenderer passam a RGBA com color picker e alfa (dados antigos carregam com alfa 1). Sem efeito na imagem por enquanto, como o sol. O limite de tamanho do MeshRenderer subiu de 128 para 136 B (static_assert em components.hpp).
+- **Validação:** build sem erros; selftest 573 checks, 0 falhas (novos: alfa de emissão e névoa sobrevive a salvar; cena antiga carrega com alfa 1).
+- **Luz de ponto e tint (feito):** a cor da luz (`LightComp.colorAlpha`, guardada no componente do editor, sem tocar no `tool::Light` do engine) e o tint do pós-processamento (`tool::PostFx.tint`, agora RGBA no engine; mistura de posts também mistura o alfa) ganham color picker com alfa. Dados antigos carregam com alfa 1.
+- **Validação (feito):** selftest 577 checks, 0 falhas. ctest completo: 83 de 84 passaram; `Editor.SuiTextCache` falhou numa rodada e passou ao rodar isolado (instabilidade, não investigada a fundo).
+- **Paleta de voxel (feito):** a cor de cada tipo de bloco (`VoxelChunk.palette`) vira RGBA; o seletor "Brush color" tem alfa. A leitura é feita por tipo, então cenas antigas (só RGB) carregam certo, com alfa 1.
+- **Validação (feito):** selftest 579 checks, 0 falhas. ctest completo: 84 de 84 passaram.
+- **Cor do material (feito):** o albedo do material já era RGBA (o alfa vira `opacity` do objeto ao salvar). Agora a emissão do material (`material_asset.hpp`) também é RGBA; o alfa da emissão do objeto segue para o material (main.cpp). Arquivo antigo, só RGB, carrega com alfa 1 (teste em tests/test_material_asset.cpp).
+- **Validação (feito):** selftest 579 checks, 0 falhas; ctest completo 84 de 84.
+- **Pendente:** (1) o alfa da luz, do sol, de emissão, de névoa, do tint, da paleta de voxel e da emissão do material não tem efeito na imagem (de propósito, por enquanto); (2) verificação visual do campo HH:MM e dos seletores no Settings, no objeto, na luz, no pós-processamento, no pincel de voxel e no material.
+
+### Escopo 15.6 — Slider de texto da Hierarchy [CONCLUÍDO]
+- **Rota de Utilização:** `barra do topo da Hierarchy -> slider "Text" (0.8x a 2.0x) -> linhas e fonte da lista mudam de tamanho`
+- **Feito:** escala do texto em `HierarchyPanel` (`textScale_`), com `rowH()` e `listFont()` no lugar das constantes da lista (rolagem, clique e desenho); slider desenhado a direita da barra e tratado no mouse (clique e arraste em onDown/onMotion/onUp). Faixa e conversao em `hierarchy_text_scale.hpp` (funcoes puras, testadas no selftest).
+- **Validação:** build sem erros; selftest 567 checks, 0 falhas (3 novos de faixa e conversao). O teste de faixa foi escrito antes do cabeçalho; sem janela real não foi visto o desenho nem o arraste.
+- **Persistência (feito):** a escala fica em `Editor::hierarchyTextScale` e é gravada em `editor_settings.json` (chave `hierarchyTextScale`, junto das outras opções de interface). Ao abrir, o painel recebe o valor salvo; arquivos antigos usam 1.0. A gravação segue o fluxo existente (ao soltar o mouse).
+- **Coding (feito):** os dois tamanhos do painel Coding (código e lista de arquivos) também são gravados em `editor_settings.json` (`codeFontSize`, `listFontSize`; 0 = padrão do painel) e reaplicados ao abrir.
+- **Validação:** build sem erros; selftest 571 checks, 0 falhas. A gravação e a releitura do arquivo não têm teste automatizado; não foram conferidas em execução real.
+- **Decisões / O que evitar:** a preferência fica em editor_settings.json (mesmo lugar das outras opções de UI), não em Settings.
+
+### Escopo 15.5 — Rigidbody 2D [A: CONCLUÍDO | B: CONCLUÍDO]
+- **Escopo B (feito):** seção "Rigidbody 2D (plane XY)" no inspector (forma caixa/círculo, meia largura/altura ou raio, massa com 0 = estático, escala de gravidade, amortecimento linear, congelar rotação, botão Remove). Entrada "Rigidbody 2D" no `+ Add Resource` e no `- Remove Resource` (inspector_model.hpp, no fim das enumerações; inspector_panel.hpp; main.cpp). Duplicar copia o componente (editor_state.hpp, `cloneEntityBinary`).
+- **Validação B:** build sem erros; selftest 564 checks, 0 falhas (novo: "duplicate keeps the component values", que falhou antes da cópia). A seção do inspector não foi vista em janela real (driver dummy).
+- **Pendente B:** verificação visual do inspector e do menu com janela real.
+- **Escopo A (feito):** `RigidBody2DComp` (components.hpp; forma caixa/círculo, halfExtents, radius, mass, gravityScale, linearDamping, freezeRotation; JSON `rigidbody2d`). No Play, `Physics2DRuntime` (play_runtime.hpp) guarda um `PhysicsWorld2D` próprio (em `unique_ptr`, pois o mundo 2D tem mutex/atomic). `buildPhysics2D` e `stepPhysics2D` (editor_play.hpp) montam e simulam os corpos e gravam x, y e giro Z nos Transforms. `startPlay` tira snapshot quando há corpo 2D (editor_state.hpp), então o Stop restaura a cena.
+- **Validação:** build sem erros; selftest 563 checks, 0 falhas. Novos: "box falls and rests on the static 2D ground", "static ground does not move", "stopping Play restores the box position". O teste falhou antes da implementação por erro de compilação (tipo inexistente), não por asserção.
+- **Pendente geral:** corpos 2D não colidem com corpos 3D (de propósito). Sem visual check com janela real.
+- **Decisões / O que evitar:** não ligar o 2D ao motor 3D (outro custo); corpos 2D ficam fora da BVH 3D.
+
+### Escopo 15.4 — Câmera 2D nativa (parcial) [CONCLUÍDO, parcial]
+- **Rota de Utilização:** `+ Create > Camera 2D -> vista ortográfica -> sombra/SSAO/bloom desligados nessa vista -> sprites e partículas aparecem`
+- **Feito:** `Camera 2D` no menu (hierarchy_panel.hpp, índice 14, kCreateCount = 15); `makeCamera2D()` (editor_state.hpp); a configuração de luz da vista sai sem sombra/SSAO/bloom quando `cam.ortho` (sem mudar a cena); bloom CPU e GPU desligados nessa vista.
+- **Validação:** build sem erros; selftest 560 checks, 0 falhas (incluindo "Camera 2D: created with ortho2D set").
+- **Pendente:** pular o cálculo de luz por completo nessa vista (exige verificação visual de sprites sem luz); caminho de render dedicado e mais leve; rigidbody 2D; follow target 2D.
+- **Decisões / O que evitar:** não remover a luz da vista sem verificar visualmente que o sprite não escurece.
+
+### Escopo 15.2 — Hover e pressionado nos botões do Canvas [CONCLUÍDO, parcial]
+- **Rota de Utilização:** `Canvas com Button -> passar o mouse (cor clareia) -> pressionar (cor escurece) -> soltar (ação só no Play)`
+- **Feito:** `game_view_panel.hpp` (hover e pressionado valem fora do Play; a ação só dispara com `playing`); `main.cpp` passa `true` ao `buildUi`.
+- **Validação:** build `tool_editor` sem erros; selftest 559 checks, 0 falhas.
+- **Pendente:** botões da própria interface do editor (confirm_modal, painéis) ainda não têm o mesmo padrão; é outro escopo.
+- **Decisões / O que evitar:** o clique só pode disparar `uiActions` com `playing`; senão aciona ações na edição.
+
+### Escopo 15.3 — Documento de console interativo [CONCLUÍDO]
+- **Feito:** `docs/planos/61_CONSOLE_INTERATIVO.md` (resposta: é possível; arquitetura; segurança; fases).
+
+### Escopo 15.1 — Fundo branco em cena 2D [CONCLUÍDO]
+- **Rota de Utilização:** `Criar cena 2D -> fundo branco -> salvar/abrir mantém a cor`
+- **Feito:** `SceneFile::background` (project.hpp, salvo como "background"); cena 2D nova ou antiga sem a chave = branco; `editor_state.hpp` usa a cor nas duas chamadas de limpeza só em cena 2D (3D inalterado).
+- **Validação:** build `tool_editor` Release sem erros; selftest 559 checks, 0 falhas (incluindo "2D scene: background is white by default").
+- **Decisões / O que evitar:** cor da cena 3D continua fixa (não lida do arquivo) de propósito; expor a cor na UI de Settings fica para depois.
+
+### Escopo 15 — Triagem dos pedidos de 2026-12-03 (análise, sem código) [EM ANDAMENTO]
+- **Rota de Utilização:** `Build log (ok) -> análise de configuração -> atividades por dificuldade -> Portão 1 e 3 (aprovação) -> implementação por escopo`
+- **Build:** `Projeto Final/ToolEditor.exe` gerado sem erros; avisos C4456/C4100/C4834 (sombreamento e retorno ignorado) e C4743 (ABI do Diligent/glslang) são pendências de limpeza, não bloqueiam.
+- **Achados de configuração:**
+  - Fundo preto em cena 2D: `editor_state.hpp` (`gpu.begin(cam, {0.02,0.025,0.035}, bgAlpha)` e `renderer.begin(cam, {0.08,0.09,0.11}, bgAlpha)`) fixa a cor de limpeza escura. `applyScene2DProfile()` desliga `sky.enabled`, então a cor escura aparece. Não há campo de cor de fundo na cena.
+  - Demora ao iniciar: não medido. Hipóteses a confirmar com o profiler: carga de assets/fontes e inicialização do Diligent/SpriteUI em `main.cpp`.
+- **Atividades (por dificuldade):**
+  - **Fácil:** cor de fundo da cena (branca por padrão em 2D) como campo de `sceneInfo`; liga o fundo ao `begin()`. Botões com estados hover/pressed no elemento padrão. Audio listener filho automático em câmeras. Limpeza dos avisos de build.
+  - **Média:** câmera 2D nativa (ortográfica, só sprites/shaders/partículas/SpriteUI); rigidbody 2D; grid e gizmos 2D (plano cartesiano) com troca automática ao mudar de câmera; follow target 2D; sprite de exemplo na cena 2D nova (chão branco e player quadrado) com partícula; importar imagem no sprite editor e imagem em botões; prévias na janela Assets; correção de salvar ao alternar 2D/3D; cor do sol em color picker.
+  - **Difícil:** ferramentas de desenho no sprite editor; mesh editor (culling e seleção de faces com gizmo ao redor da face); gizmos respeitando hierarquia; ray tracing (continuação); investigação de queda de FPS e de atualizações de desempenho deixadas de fora; carregamento lento.
+- **Decisões / O que evitar:**
+  - Não alterar o clear de cor sem campo na cena: o valor escuro está fixo em duas chamadas e só pode mudar nelas.
+  - Não mexer em ray tracing e desempenho antes de medir: sem profiler o ganho é chute.
+
 ### Escopo 14 — Integração unificada + vistoria de arquitetura [EM ANDAMENTO]
 - **Rota de Utilização:** `Subagentes isolados (worktree) -> patch revisado -> git apply --3way --check -> aplicar no main -> build Release -> selftest Vulkan -> commit só com aprovação`
 - **Critérios de Aceitação:**

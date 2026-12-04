@@ -468,16 +468,16 @@ class View {
       } else {
         clipNow = SR::NoClipIndex;
       }
-      const auto& state = model_.field(field);
-      if (model_.hasFocus(field) && state.HasSelection()) {
-        const auto [begin, end] = state.SelectionRange();
+      const auto& fstate = model_.field(field);
+      if (model_.hasFocus(field) && fstate.HasSelection()) {
+        const auto [begin, end] = fstate.SelectionRange();
         const SU::Rect a = ST::GetCaretRect(s.layout, static_cast<std::uint32_t>(begin));
         const SU::Rect c = ST::GetCaretRect(s.layout, static_cast<std::uint32_t>(end));
         solid(handle, {{origin.x + a.position.x, origin.y}, {c.position.x - a.position.x, s.layout.lineHeight}},
               colors_.selection, 0.5f);
       }
       if (model_.hasFocus(field)) {
-        const SU::Rect caret = ST::GetCaretRect(s.layout, static_cast<std::uint32_t>(state.Caret()));
+        const SU::Rect caret = ST::GetCaretRect(s.layout, static_cast<std::uint32_t>(fstate.Caret()));
         solid(handle, {{origin.x + caret.position.x, origin.y}, {1.5f, s.layout.lineHeight}}, colors_.caret, 0.6f);
       }
       text(handle, s, origin, colors_.text, 0.9f);

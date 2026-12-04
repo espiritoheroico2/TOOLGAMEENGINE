@@ -39,7 +39,7 @@ add_library(tool_particles_ecs STATIC
   particles_ecs/src/world.cpp
   particles_ecs/src/fields.cpp)
 target_include_directories(tool_particles_ecs PUBLIC particles_ecs/include)
-target_link_libraries(tool_particles_ecs PUBLIC tool_core PRIVATE tool_warnings)
+target_link_libraries(tool_particles_ecs PUBLIC tool_core tool_particles PRIVATE tool_warnings)
 find_package(Threads REQUIRED)
 target_link_libraries(tool_particles_ecs PUBLIC Threads::Threads)
 add_library(tool::particles_ecs ALIAS tool_particles_ecs)
@@ -75,7 +75,7 @@ add_library(tool::fidelityfx ALIAS tool_fidelityfx)
 add_executable(tool_fidelityfx_probe fidelityfx/src/probe.cpp)
 target_link_libraries(tool_fidelityfx_probe PRIVATE tool_fidelityfx)
 # tool_particles entra aqui porque o editor (componentes e Inspector, que quase todos os testes do editor incluem) usa a biblioteca de particulas.
-tool_module(render DEPS tool_math tool_rhi tool_particles LightPrism::LightPrism) # iluminacao: Light Prism (CPU; a ponte GPU fica em rhi_diligent)
+tool_module(render DEPS tool_math tool_rhi tool_particles tool_particles_ecs LightPrism::LightPrism) # iluminacao: Light Prism (CPU; a ponte GPU fica em rhi_diligent)
 tool_module(narrative DEPS tool_debug)
 tool_module(mod DEPS tool_debug)
 tool_module(net DEPS tool_debug)

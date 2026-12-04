@@ -5,6 +5,7 @@
 #include "tool/particles_ecs/gpu_backend.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -15,8 +16,6 @@ namespace {
 
 // Atributos da pool, na ordem usada pelo buffer do conjunto: 0..10 = f32, 11 = cor u32.
 constexpr u32 kAttrCount = 12;
-constexpr u32 kColorAttr = 11;
-const char* const kAttrNames[kAttrCount] = {"Px", "Py", "Pz", "Vx", "Vy", "Vz", "Age", "Life", "Size0", "Size", "Stretch", "Color"};
 // Linhas por grupo do scan e threads por grupo dos kernels de linha.
 constexpr u32 kScanGroup = 256;
 constexpr u32 kLineGroup = 64;
@@ -27,10 +26,10 @@ enum ParU : u32 { kN = 0, kFlags = 1, kColStart = 2, kColEnd = 3, kCap = 4, kPar
 // Bits de kFlags.
 constexpr u32 kHasGravity = 1u, kHasDrag = 2u, kDragFirst = 4u, kHasSize = 8u, kHasColor = 16u, kHasStretch = 32u;
 
-// Cabecalho comum: parametros escalares, sempre em buffers RW (sem cbuffer, para o mesmo caminho de upload).
+// Cabecalho comum: parametros escalares lidos como SRV (StructuredBuffer) para garantir barreiras automaticas no RHI.
 const char* const kParams = R"(
-RWStructuredBuffer<float> ParF;
-RWStructuredBuffer<uint> ParU;
+StructuredBuffer<float> ParF;
+StructuredBuffer<uint> ParU;
 )";
 
 // Integracao: mesma ordem da CPU (forcas na ordem da lista, posicao, idade, curvas de vida, rastro).
@@ -87,9 +86,9 @@ void main(uint3 id : SV_DispatchThreadID) {
 
 // Marca as vivas: age < life (a CPU mata quando age >= life; o NaN cai no mesmo lado).
 const char* const kFlagsSource = R"(
-RWStructuredBuffer<uint> Attr;
+StructuredBuffer<uint> Attr;
+StructuredBuffer<uint> ParU;
 RWStructuredBuffer<uint> Keep;
-RWStructuredBuffer<uint> ParU;
 [numthreads(64, 1, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
   uint i = id.x;
@@ -103,10 +102,10 @@ void main(uint3 id : SV_DispatchThreadID) {
 
 // Scan exclusivo dentro de cada grupo de 256 (Hillis-Steele) e soma de cada grupo (BlockSum).
 const char* const kScanSource = R"(
-RWStructuredBuffer<uint> Keep;
+StructuredBuffer<uint> Keep;
+StructuredBuffer<uint> ParU;
 RWStructuredBuffer<uint> Off;
 RWStructuredBuffer<uint> BlockSum;
-RWStructuredBuffer<uint> ParU;
 groupshared uint sh[256];
 [numthreads(256, 1, 1)]
 void main(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
@@ -115,7 +114,7 @@ void main(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
   uint x = (i < n) ? Keep[i] : 0u;
   sh[tid.x] = x;
   GroupMemoryBarrierWithGroupSync();
-  for (uint off = 1u; off < 256u; off <<= 1u) {
+  [unroll] for (uint off = 1u; off < 256u; off <<= 1u) {
     uint t = (tid.x >= off) ? sh[tid.x - off] : 0u;
     GroupMemoryBarrierWithGroupSync();
     sh[tid.x] += t;
@@ -127,14 +126,44 @@ void main(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
 }
 )";
 
+// Scan hierarquico de BlockSum -> BlockOff + Sync[0] (total de vivas) 100% na GPU, sem stall no meio do passo.
+const char* const kBlockScanSource = R"(
+StructuredBuffer<uint> BlockSum;
+StructuredBuffer<uint> ParU;
+RWStructuredBuffer<uint> BlockOff;
+RWStructuredBuffer<uint> Sync;
+groupshared uint sh[256];
+[numthreads(256, 1, 1)]
+void main(uint3 tid : SV_GroupThreadID) {
+  uint numGroups = (ParU[0] + 255u) >> 8;
+  uint carry = 0u;
+  for (uint base = 0u; base < numGroups; base += 256u) {
+    uint idx = base + tid.x;
+    uint x = (idx < numGroups) ? BlockSum[idx] : 0u;
+    sh[tid.x] = x;
+    GroupMemoryBarrierWithGroupSync();
+    [unroll] for (uint off = 1u; off < 256u; off <<= 1u) {
+      uint t = (tid.x >= off) ? sh[tid.x - off] : 0u;
+      GroupMemoryBarrierWithGroupSync();
+      sh[tid.x] += t;
+      GroupMemoryBarrierWithGroupSync();
+    }
+    if (idx < numGroups) BlockOff[idx] = carry + sh[tid.x] - x;
+    carry += sh[255];
+    GroupMemoryBarrierWithGroupSync();
+  }
+  if (tid.x == 0u) Sync[0] = carry;
+}
+)";
+
 // Compactacao: copia as vivas do conjunto de origem (SAttr) para o de destino (DAttr), na mesma ordem.
 const char* const kScatterSource = R"(
-RWStructuredBuffer<uint> SAttr;
+StructuredBuffer<uint> SAttr;
+StructuredBuffer<uint> Keep;
+StructuredBuffer<uint> Off;
+StructuredBuffer<uint> BlockOff;
+StructuredBuffer<uint> ParU;
 RWStructuredBuffer<uint> DAttr;
-RWStructuredBuffer<uint> Keep;
-RWStructuredBuffer<uint> Off;
-RWStructuredBuffer<uint> BlockOff;
-RWStructuredBuffer<uint> ParU;
 [numthreads(64, 1, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
   uint i = id.x;
@@ -148,11 +177,12 @@ void main(uint3 id : SV_DispatchThreadID) {
 
 // Buffer RW de `count` elementos de 4 bytes.
 tool::rhi::BufferId makeBuffer(tool::rhi::IDevice& dev, size_t count) {
-  return dev.createBuffer({count * 4, tool::rhi::BufferUsage::StorageRW, false, 4}, nullptr);
+  return dev.createBuffer({std::max<size_t>(1, count) * 4, tool::rhi::BufferUsage::StorageRW, false, 4}, nullptr);
 }
 
-// Pipeline de compute a partir de HLSL; `rw` lista os buffers na ordem dos slots (setStorageRW).
-tool::rhi::PipelineId makePso(tool::rhi::IDevice& dev, const char* name, const std::string& src, std::vector<std::string> rw) {
+// Pipeline de compute a partir de HLSL; `ro` = setStorage (SRV) e `rw` = setStorageRW (UAV).
+tool::rhi::PipelineId makePso(tool::rhi::IDevice& dev, const char* name, const std::string& src,
+                              std::vector<std::string> ro, std::vector<std::string> rw) {
   tool::rhi::ShaderDesc sd;
   sd.lang = tool::rhi::ShaderLang::HLSL;
   sd.stage = tool::rhi::ShaderStage::Compute;
@@ -164,8 +194,11 @@ tool::rhi::PipelineId makePso(tool::rhi::IDevice& dev, const char* name, const s
   tool::rhi::PipelineDesc pd;
   pd.cs = cs;
   pd.name = name;
+  pd.storageNames = std::move(ro);
   pd.storageRWNames = std::move(rw);
-  return dev.createPipeline(pd);
+  const tool::rhi::PipelineId pso = dev.createPipeline(pd);
+  dev.destroy(cs);
+  return pso;
 }
 
 // Ponteiro para o vetor de um atributo da pool (para upload).
@@ -191,30 +224,58 @@ void* attrDataMut(ParticlePool& p, u32 a) {
   return const_cast<void*>(attrData(p, a));
 }
 
+// Reexamina faixa de idade maxima e vida minima de uma pool na CPU (quando populada fora da GPU).
+void scanAgeLifeBounds(const ParticlePool& p, u32 n, f32& maxAge, f32& minLife) {
+  if (n == 0) {
+    maxAge = 0.0f;
+    minLife = 1.0e30f;
+    return;
+  }
+  maxAge = 0.0f;
+  minLife = 1.0e30f;
+  for (u32 i = 0; i < n; ++i) {
+    const f32 a = p.age[i], l = p.life[i];
+    if (!std::isfinite(a) || !std::isfinite(l) || l <= 0.0f) {
+      minLife = 0.0f;
+      return;
+    }
+    if (a > maxAge) maxAge = a;
+    if (l < minLife) minLife = l;
+  }
+}
+
 }  // namespace
 
 // Pipelines do backend: um por kernel.
 struct GpuBackend::Kernels {
-  tool::rhi::PipelineId integrate, flags, scan, scatter;
+  tool::rhi::PipelineId integrate, flags, scan, blockScan, scatter;
   bool ok = false;
 };
 
 // Buffers de um emissor: dois conjuntos (A/B), cada um com os 12 atributos num buffer, auxiliares e parametros.
 struct GpuBackend::State {
-  u32 cap = 0;     // capacidade da pool (cada atributo ocupa cap posicoes no buffer do conjunto)
-  u32 alive = 0;   // linhas vivas (espelha o pool da CPU)
-  u32 cur = 0;     // conjunto atual (0 = A, 1 = B)
+  u32 cap = 0;          // capacidade da pool (cada atributo ocupa cap posicoes no buffer do conjunto)
+  u32 alive = 0;        // linhas vivas (espelha o pool da CPU)
+  u32 cur = 0;          // conjunto atual (0 = A, 1 = B)
+  bool cpuDirty = false; // estado na GPU avancou desde o ultimo download para a CPU
+  f32 maxAge = 0.0f;    // limite superior da idade das particulas vivas (evita compactacao/readback antes da 1a morte)
+  f32 minLife = 1.0e30f; // menor vida atribuida as particulas vivas
   std::array<tool::rhi::BufferId, 2> set;   // set[c]: kAttrCount * cap uint
   tool::rhi::BufferId keep, off, blockSum, blockOff, parF, parU, sync;
+  // Contagem viva ainda nao lida (preenchida por simulate, consumida por resolvePending). null = nada pendente.
+  EmitterComponent* pendingEm = nullptr;
+  u32 pendingN = 0;     // vivas antes do passo (limite superior da leitura)
+  f32 pendingDt = 0.0f; // passo de tempo do envelhecimento
 };
 
 GpuBackend::GpuBackend(tool::rhi::IDevice& dev) : dev_(dev), k_(std::make_unique<Kernels>()) {
   if (!dev_.supportsCompute()) return;
-  k_->integrate = makePso(dev_, "particles_integrate", integrateSource(), {"Attr", "ParF", "ParU"});
-  k_->flags = makePso(dev_, "particles_flags", kFlagsSource, {"Attr", "Keep", "ParU"});
-  k_->scan = makePso(dev_, "particles_scan", kScanSource, {"Keep", "Off", "BlockSum", "ParU"});
-  k_->scatter = makePso(dev_, "particles_scatter", kScatterSource, {"SAttr", "DAttr", "Keep", "Off", "BlockOff", "ParU"});
-  k_->ok = !k_->integrate.isNull() && !k_->flags.isNull() && !k_->scan.isNull() && !k_->scatter.isNull();
+  k_->integrate = makePso(dev_, "particles_integrate", integrateSource(), {"ParF", "ParU"}, {"Attr"});
+  k_->flags = makePso(dev_, "particles_flags", kFlagsSource, {"Attr", "ParU"}, {"Keep"});
+  k_->scan = makePso(dev_, "particles_scan", kScanSource, {"Keep", "ParU"}, {"Off", "BlockSum"});
+  k_->blockScan = makePso(dev_, "particles_block_scan", kBlockScanSource, {"BlockSum", "ParU"}, {"BlockOff", "Sync"});
+  k_->scatter = makePso(dev_, "particles_scatter", kScatterSource, {"SAttr", "Keep", "Off", "BlockOff", "ParU"}, {"DAttr"});
+  k_->ok = !k_->integrate.isNull() && !k_->flags.isNull() && !k_->scan.isNull() && !k_->blockScan.isNull() && !k_->scatter.isNull();
 }
 
 GpuBackend::~GpuBackend() {
@@ -225,7 +286,7 @@ GpuBackend::~GpuBackend() {
   }
   states_.clear();
   if (k_) {
-    for (auto p : {k_->integrate, k_->flags, k_->scan, k_->scatter}) {
+    for (auto p : {k_->integrate, k_->flags, k_->scan, k_->blockScan, k_->scatter}) {
       if (!p.isNull()) dev_.destroy(p);
     }
   }
@@ -235,13 +296,16 @@ bool GpuBackend::ready() const {
   return k_ && k_->ok && dev_.supportsCompute();
 }
 
-// Cria o estado do emissor na primeira vez, com buffers para a capacidade inteira da pool. Linhas ja vivas sobem.
+// Cria o estado do emissor na primeira vez (chaveado por e.uid, imune a reuso de endereco ABA).
 GpuBackend::State& GpuBackend::stateFor(EmitterComponent& e) {
-  auto it = states_.find(&e);
-  if (it != states_.end()) return *it->second;
+  auto it = states_.find(e.uid);
+  if (it != states_.end()) {
+    if (it->second->cap == e.pool.capacity()) return *it->second;
+    release(e);
+  }
   auto st = std::make_unique<State>();
   State& s = *st;
-  s.cap = e.pool.capacity();
+  s.cap = std::max<u32>(1u, e.pool.capacity());
   for (auto& conj : s.set) conj = makeBuffer(dev_, static_cast<size_t>(kAttrCount) * s.cap);
   const size_t groups = (static_cast<size_t>(s.cap) + kScanGroup - 1) / kScanGroup;
   s.keep = makeBuffer(dev_, s.cap);
@@ -252,9 +316,13 @@ GpuBackend::State& GpuBackend::stateFor(EmitterComponent& e) {
   s.parU = dev_.createBuffer({kParUCount * 4, tool::rhi::BufferUsage::StorageRW, false, 4}, nullptr);
   s.sync = makeBuffer(dev_, 1);
   s.alive = 0;
-  auto& ref = *states_.emplace(&e, std::move(st)).first->second;
-  if (e.pool.alive() > 0) upload(ref, e, 0, e.pool.alive());
+  auto& ref = *states_.emplace(e.uid, std::move(st)).first->second;
+  if (e.pool.alive() > 0) {
+    upload(ref, e, 0, e.pool.alive());
+    scanAgeLifeBounds(e.pool, e.pool.alive(), ref.maxAge, ref.minLife);
+  }
   ref.alive = e.pool.alive();
+  ref.cpuDirty = false;
   return ref;
 }
 
@@ -275,10 +343,17 @@ void GpuBackend::spawn(EmitterComponent& e, u32 count) {
     return;
   }
   State& s = stateFor(e);
+  if (s.alive == 0) {
+    s.maxAge = 0.0f;
+    s.minLife = 1.0e30f;
+  }
   const u32 first = e.pool.alive();
   cpuBackend().spawn(e, count);
   upload(s, e, first, count);
   s.alive = e.pool.alive();
+  const f32 lmin = std::min(e.desc.spawn.lifeMin, e.desc.spawn.lifeMax);
+  if (!(lmin > 0.0f) || !std::isfinite(lmin)) s.minLife = 0.0f;
+  else s.minLife = std::min(s.minLife, lmin);
 }
 
 // Simulacao na GPU. Modulos sem versao GPU (ou repetidos) vao para o recuo na CPU.
@@ -288,6 +363,7 @@ void GpuBackend::simulate(EmitterComponent& e, f32 dt) {
     return;
   }
   State& s = stateFor(e);
+  resolvePending(s);   // garante que s.alive esteja atual mesmo que o chamador nao tenha chamado endStep()
   const u32 n = s.alive;
   if (n == 0 || !(dt > 0.0f)) return;
 
@@ -351,91 +427,145 @@ void GpuBackend::simulate(EmitterComponent& e, f32 dt) {
   const tool::rhi::BufferId A = s.set[s.cur];
   const tool::rhi::BufferId B = s.set[1 - s.cur];
 
-  // Passo 1: integra, marca as vivas e faz o scan dos grupos.
+  // Caminho rapido sem compactacao nem readback: nenhuma particula viva pode atingir sua vida neste passo.
+  if (std::isfinite(dt) && s.maxAge + dt * 1.001f + 1.0e-6f < s.minLife) {
+    auto cl = dev_.beginCommands();
+    cl->setPipeline(k_->integrate);
+    cl->setStorage(0, s.parF);
+    cl->setStorage(1, s.parU);
+    cl->setStorageRW(0, A);
+    cl->dispatch(lineGroups, 1, 1);
+    dev_.submit(*cl);
+    s.maxAge += dt;
+    s.cpuDirty = true;
+    return;
+  }
+
+  // Pipeline unico na GPU (1 command list, 0 stall intermediario): integrate -> flags -> scan -> blockScan -> scatter.
   {
     auto cl = dev_.beginCommands();
     cl->setPipeline(k_->integrate);
+    cl->setStorage(0, s.parF);
+    cl->setStorage(1, s.parU);
     cl->setStorageRW(0, A);
-    cl->setStorageRW(1, s.parF);
-    cl->setStorageRW(2, s.parU);
     cl->dispatch(lineGroups, 1, 1);
+
     cl->setPipeline(k_->flags);
-    cl->setStorageRW(0, A);
-    cl->setStorageRW(1, s.keep);
-    cl->setStorageRW(2, s.parU);
-    cl->dispatch(lineGroups, 1, 1);
-    cl->setPipeline(k_->scan);
+    cl->setStorage(0, A);
+    cl->setStorage(1, s.parU);
     cl->setStorageRW(0, s.keep);
-    cl->setStorageRW(1, s.off);
-    cl->setStorageRW(2, s.blockSum);
-    cl->setStorageRW(3, s.parU);
+    cl->dispatch(lineGroups, 1, 1);
+
+    cl->setPipeline(k_->scan);
+    cl->setStorage(0, s.keep);
+    cl->setStorage(1, s.parU);
+    cl->setStorageRW(0, s.off);
+    cl->setStorageRW(1, s.blockSum);
     cl->dispatch(groups, 1, 1);
-    dev_.submit(*cl);
-  }
 
-  // Leitura pequena: a soma de cada grupo. Com ela, a CPU calcula o deslocamento de cada grupo e o total de vivas.
-  std::vector<u8> raw;
-  dev_.readBuffer(s.blockSum, raw);
-  std::vector<u32> blockOff(groups, 0);
-  u32 newAlive = 0;
-  for (u32 g = 0; g < groups; ++g) {
-    u32 sum = 0;
-    if ((g + 1) * 4 <= raw.size()) std::memcpy(&sum, raw.data() + static_cast<size_t>(g) * 4, sizeof sum);
-    blockOff[g] = newAlive;
-    newAlive += sum;
-  }
-  if (groups > 0) dev_.updateBufferRange(s.blockOff, 0, blockOff.data(), static_cast<size_t>(groups) * 4);
+    cl->setPipeline(k_->blockScan);
+    cl->setStorage(0, s.blockSum);
+    cl->setStorage(1, s.parU);
+    cl->setStorageRW(0, s.blockOff);
+    cl->setStorageRW(1, s.sync);
+    cl->dispatch(1, 1, 1);
 
-  // Passo 2: copia as vivas do conjunto atual para o outro, na mesma ordem.
-  {
-    auto cl = dev_.beginCommands();
     cl->setPipeline(k_->scatter);
-    cl->setStorageRW(0, A);
-    cl->setStorageRW(1, B);
-    cl->setStorageRW(2, s.keep);
-    cl->setStorageRW(3, s.off);
-    cl->setStorageRW(4, s.blockOff);
-    cl->setStorageRW(5, s.parU);
+    cl->setStorage(0, A);
+    cl->setStorage(1, s.keep);
+    cl->setStorage(2, s.off);
+    cl->setStorage(3, s.blockOff);
+    cl->setStorage(4, s.parU);
+    cl->setStorageRW(0, B);
     cl->dispatch(lineGroups, 1, 1);
     dev_.submit(*cl);
   }
-  // Espera a GPU terminar antes de reusar os parametros no proximo passo.
-  std::vector<u8> sink;
-  dev_.readBuffer(s.sync, sink);
 
+  // A contagem viva (Sync[0], gravada pelo blockScan) so e lida em endStep(), junto com os outros emissores do passo.
+  // Assim a GPU recebe todos os comandos antes da unica espera do quadro.
   s.cur = 1 - s.cur;
+  s.pendingEm = &e;
+  s.pendingN = n;
+  s.pendingDt = dt;
+  pending_.push_back(e.uid);
+}
+
+// Le a contagem pendente de um emissor (uma leitura de 4 bytes) e atualiza o pool, o contador de mortas e os limites de idade.
+void GpuBackend::resolvePending(State& s) {
+  if (s.pendingEm == nullptr) return;
+  EmitterComponent& e = *s.pendingEm;
+  const u32 n = s.pendingN;
+  const f32 dt = s.pendingDt;
+  s.pendingEm = nullptr;
+
+  std::vector<u8> syncRaw;
+  dev_.readBuffer(s.sync, syncRaw);
+  u32 newAlive = 0;
+  if (syncRaw.size() >= sizeof(u32)) std::memcpy(&newAlive, syncRaw.data(), sizeof newAlive);
+  newAlive = std::min(newAlive, n);
+
   s.alive = newAlive;
   e.pool.setAlive(newAlive);
   e.killed += n - newAlive;
+  if (newAlive == 0) {
+    s.maxAge = 0.0f;
+    s.minLife = 1.0e30f;
+    s.cpuDirty = false;
+  } else {
+    s.maxAge += dt;
+    s.cpuDirty = true;
+  }
 }
 
-// Recuo: sobe o estado GPU para o pool da CPU, simula na CPU e sobe de volta o resultado.
+// Fim do passo do mundo: resolve as contagens pendentes de todos os emissores simulados (uma espera de GPU no quadro).
+void GpuBackend::endStep() {
+  for (u64 uid : pending_) {
+    auto it = states_.find(uid);
+    if (it != states_.end()) resolvePending(*it->second);
+  }
+  pending_.clear();
+}
+
+// Recuo: sincroniza da GPU (so se sujo), simula na CPU e sobe de volta o resultado.
 void GpuBackend::simulateOnCpu(State& s, EmitterComponent& e, f32 dt) {
-  download(e);
+  if (s.cpuDirty) download(e);
   cpuBackend().simulate(e, dt);
   s.alive = e.pool.alive();
+  scanAgeLifeBounds(e.pool, s.alive, s.maxAge, s.minLife);
   upload(s, e, 0, s.alive);
+  s.cpuDirty = false;
+}
+
+void GpuBackend::syncToCpu(EmitterComponent& e) {
+  auto it = states_.find(e.uid);
+  if (it == states_.end()) return;
+  resolvePending(*it->second);
+  if (it->second->cpuDirty) download(e);
 }
 
 // Le as linhas vivas de cada atributo da GPU para o pool da CPU (um so buffer lido por conjunto).
 bool GpuBackend::download(EmitterComponent& e) {
-  auto it = states_.find(&e);
+  auto it = states_.find(e.uid);
   if (it == states_.end()) return false;
   State& s = *it->second;
+  resolvePending(s);   // a contagem tem de estar resolvida antes de copiar as linhas vivas
   e.pool.setAlive(s.alive);
-  std::vector<u8> raw;
-  dev_.readBuffer(s.set[s.cur], raw);
-  const size_t bytes = static_cast<size_t>(s.alive) * 4;
-  for (u32 a = 0; a < kAttrCount; ++a) {
-    const size_t off = static_cast<size_t>(a) * s.cap * 4;   // bloco do atributo a dentro do buffer
-    if (off + bytes <= raw.size() && bytes > 0) std::memcpy(attrDataMut(e.pool, a), raw.data() + off, bytes);
+  if (s.alive > 0) {
+    std::vector<u8> raw;
+    dev_.readBuffer(s.set[s.cur], raw);
+    const size_t bytes = static_cast<size_t>(s.alive) * 4;
+    for (u32 a = 0; a < kAttrCount; ++a) {
+      const size_t off = static_cast<size_t>(a) * s.cap * 4;   // bloco do atributo a dentro do buffer
+      if (off + bytes <= raw.size()) std::memcpy(attrDataMut(e.pool, a), raw.data() + off, bytes);
+    }
   }
+  s.cpuDirty = false;
   return true;
 }
 
 // Libera os buffers do emissor e remove o estado.
 void GpuBackend::release(const EmitterComponent& e) {
-  auto it = states_.find(&e);
+  auto it = states_.find(e.uid);
   if (it == states_.end()) return;
   State& s = *it->second;
   for (auto h : s.set) dev_.destroy(h);

@@ -18,9 +18,11 @@
 #include "canvas_regions.hpp"
 #include "free_values.hpp"
 #include "ui_ids.hpp"
+#include "ui_element_scale.hpp"
 #include "tool/audio/audio.hpp"
 #include "tool/canvas/canvas_layout.hpp"
 #include "tool/core/json.hpp"
+#include "shader_graph.hpp"   // grafo de nos: shader por particula e material
 #include "tool/core/parallel.hpp"
 #include "tool/math/math.hpp"
 #include "tool/render/planar_mirror.hpp"
@@ -95,10 +97,10 @@ struct MeshRenderer {
   std::uint8_t shaderMode = 0;          // 0=PBR, 1=Unlit, 2=Glossy, 3=Reflective, 4=Hologram, 5=Toon, 6=Emissive
   std::uint8_t blendMode = 0;           // 0=Opaque, 1=Alpha Clip, 2=Transparent, 3=Additive
   int node = -1;
-  float emissive[3] = {1.f, 1.f, 1.f};
+  float emissive[4] = {1.f, 1.f, 1.f, 1.f};   // RGBA: o alfa segue o color picker padrao (sem efeito na imagem por enquanto)
   float emissiveIntensity = 0.f;
   float opacity = 1.f;
-  float fogColor[3] = {0.6f, 0.65f, 0.7f};
+  float fogColor[4] = {0.6f, 0.65f, 0.7f, 1.f};   // RGBA: o alfa segue o color picker padrao (sem efeito na imagem por enquanto)
   float fogStart = 5.f, fogEnd = 50.f;
   float fogAmount = 1.f;
   float normalStrength = 1.f;           // 0..2
@@ -117,7 +119,9 @@ struct MeshRenderer {
   void setMaterialName(std::string_view s) { materialId = MeshStringPool::instance().intern(s.substr(0, 63)); }
   void setNormalMapPath(std::string_view s) { normalMapId = MeshStringPool::instance().intern(s); }
 };
-static_assert(sizeof(MeshRenderer) <= 128, "MeshRenderer deve permanecer compacto (<= 128 B)");
+// Limite subiu de 128 para 136 B: emissao e neblina passaram a RGBA (+8 B). Ainda compacto; as flags (bool) ficam
+// separadas porque agrupa-las em bits mudaria todo o codigo que le essas flags.
+static_assert(sizeof(MeshRenderer) <= 136, "MeshRenderer deve permanecer compacto (<= 136 B)");
 
 // Material trocado so em uma parte (indice) de um modelo importado.
 struct PartOverride {
@@ -128,10 +132,25 @@ struct PartOverride {
 };
 // Lista de PartOverride de um objeto.
 struct PartOverrides { std::vector<PartOverride> items; };
+// Multimaterial por faces (estilo Blender): materials[i] e o material do slot i ("" = material do proprio objeto);
+// faceSlot[t] e o slot do triangulo t (faltando = slot 0). So existe no objeto quando ele tem mais de um slot.
+struct MeshSlotsComp {
+  std::vector<std::string> materials{std::string()};
+  std::vector<std::uint16_t> faceSlot;
+};
+// Ajuste de importacao por objeto: corrige pivo e eixos de uma malha sem mexer no arquivo do asset.
+// A malha e tratada como F = Rotacao(rot) * Espelho(flip) * Translacao(-pivot) antes da matriz do objeto.
+// So existe no objeto quando o usuario ativa; os valores padrao (pivot 0, rot 0, flip 1) nao mudam nada.
+struct MeshImportFix {
+  float pivot[3] = {0.f, 0.f, 0.f};   // deslocamento do pivo em unidades locais (a malha anda por -pivot)
+  float rot[3] = {0.f, 0.f, 0.f};     // rotacao da malha em graus (X, Y, Z), aplicada depois do espelho
+  float flip[3] = {1.f, 1.f, 1.f};    // espelho por eixo: -1 inverte o eixo (ex.: Y invertido vira -1)
+};
 // Pai na hierarquia (so existe se o objeto tem pai).
 struct Parent { tool::Entity e; };
 // Luz da cena; syncRot acompanha a rotacao do objeto e target e o nome do objeto mirado.
-struct LightComp { tool::Light light; bool syncRot = false; char target[40] = ""; };
+// colorAlpha: alfa da cor da luz (color picker padrao). So e armazenado; o render ainda nao usa o alfa da luz.
+struct LightComp { tool::Light light; bool syncRot = false; char target[40] = ""; float colorAlpha = 1.f; };
 
 // Sprite 2D (plano 43, escopo 6): imagem inteira de um arquivo do projeto, com cor RGBA (alfa = opacidade), espelho
 // em X e Y, pivo e ordem de desenho. O objeto e desenhado por um MeshRenderer derivado (shape 10, quad no plano XY),
@@ -183,10 +202,11 @@ inline tool::render::mirror::Settings mirrorSettingsOf(const PlanarMirrorComp& m
   return {true, m.strength, m.resScale, m.cullRadius, m.maxDist};
 }
 
-// Ponto do ciclo dia/noite: na hora `hour` (0 a dayHours) a luz do sol tem esta cor RGB. Entre dois pontos a cor e interpolada.
+// Ponto do ciclo dia/noite: na hora `hour` (0 a dayHours) a luz do sol tem esta cor RGBA. Entre dois pontos a cor e interpolada.
+// O alfa (1 = opaco) e editado pelo color picker padrao; a luz usa so o RGB (o alfa fica para materiais e nevoa).
 struct SkyKey {
   float hour = 12.f;
-  float color[3] = {1.f, 0.95f, 0.85f};
+  float color[4] = {1.f, 0.95f, 0.85f, 1.f};
 };
 
 // Sol da cena (luz direcional + ambiente); com dynamic o sol gira com o relogio do jogo.
@@ -251,6 +271,19 @@ struct SolidBodyComp {
   bool simplifiedHull = false;
 };
 
+// Corpo rigido 2D (Escopo A): simulado pelo PhysicsWorld2D no Play, no plano XY (o Z do objeto nao entra na fisica).
+// mass = 0 -> estatico (chao, parede). shape 0 = caixa (halfExtents, multiplicado pela escala do objeto), 1 = circulo (radius).
+// Corpos 2D tem mundo proprio (Physics2DRuntime em play_runtime.hpp): nao entram na BVH 3D.
+struct RigidBody2DComp {
+  int shape = 0;
+  float halfExtents[2] = {0.5f, 0.5f};
+  float radius = 0.5f;
+  float mass = 1.f;
+  float gravityScale = 1.f;
+  float linearDamping = 0.02f;
+  bool freezeRotation = false;
+};
+
 // Tipos de "tool" (comportamento pronto) que um objeto pode ter.
 enum class ToolKind : int { Jump = 0, Move = 1, FollowTarget = 2, Spin = 3, OnCollision = 4, Count };
 // Uma tool configurada; a/b/c/d dependem do kind (valores numericos da tool).
@@ -285,6 +318,7 @@ struct UiElem {
   char action[40] = "";
   float maxValue = 100.f;
   float fontScale = 1.f;
+  float scale = 1.f;          // escala do elemento a partir do centro (animacao de crescer e diminuir); 1 = normal
   float radius = 0.f; // raio do canto em pixels de projeto (0 = quadrado); limitado a metade do menor lado ao desenhar
   char name[64] = "";         // nome do elemento (so para a Hierarchy e o Inspector)
   char image[96] = "";        // imagem PNG/JPEG do projeto (caminho relativo); vazio = sem imagem. Image e Button usam
@@ -364,8 +398,9 @@ constexpr int kBlockTypes = 8;
 struct VoxelChunk {
   unsigned char blocks[kChunkBlocks] = {};
   float cell = 1.f;
-  float palette[kBlockTypes][3] = {{0, 0, 0}, {0.45f, 0.72f, 0.30f}, {0.52f, 0.37f, 0.22f}, {0.52f, 0.53f, 0.55f},
-                                   {0.86f, 0.80f, 0.55f}, {0.30f, 0.55f, 0.85f}, {0.80f, 0.25f, 0.22f}, {0.95f, 0.95f, 0.95f}};
+  // Cor de cada tipo de bloco em RGBA (o alfa segue o color picker padrao; so armazenado por enquanto).
+  float palette[kBlockTypes][4] = {{0, 0, 0, 1}, {0.45f, 0.72f, 0.30f, 1}, {0.52f, 0.37f, 0.22f, 1}, {0.52f, 0.53f, 0.55f, 1},
+                                   {0.86f, 0.80f, 0.55f, 1}, {0.30f, 0.55f, 0.85f, 1}, {0.80f, 0.25f, 0.22f, 1}, {0.95f, 0.95f, 0.95f, 1}};
   unsigned revision = 1;  // Contador de edicao: o renderizador compara para saber se refaz a malha.
   // Indice linear de (x, y, z) em blocks[].
   static int index(int x, int y, int z) { return (y * kChunkSize + z) * kChunkSize + x; }
@@ -434,8 +469,15 @@ struct ParticleFxComp {
   char file[160] = "Effects/smoke.json";   // arquivo de origem (relativo ao projeto); vazio = efeito feito a mao
   bool playing = true;                      // simulando e emitindo (Pause = false)
   bool mode2D = false;                      // quads no plano XY do objeto (2D) em vez de billboards virados para a camera (3D)
+  bool useEcs = false;                      // true = simula no ParticleWorld SoA/GPU (tool::particles_ecs)
   int maxParticles = 4000;                  // capacidade do pool deste objeto (1 a 1.000.000)
   int cmd = 0;                              // pedido pendente (consumido por Editor::updateFx): 1 Play, 2 Pause, 3 Stop (limpa), 4 Burst
+  // Shader por particula (substitui o "dot" padrao): o grafo recolore cada quad (cor e opacidade) com a cor e o temp da particula.
+  bool useShaderGraph = false;
+  shader_graph::Graph graph;
+  // Fluido (fluid_mechanics.hpp): liga a simulacao SPH no lugar do efeito. As particulas do fluido viram quads
+  // e seguem o mesmo caminho de desenho (Light Prism). Desligado = efeito normal, sem custo extra.
+  bool fluid = false;
   // Campos que o Inspector edita por ponteiro estavel e que NAO existem assim no efeito (cores sao RGBA8 la; `every` e u32):
   // fxPull copia efeito -> ui (quando !synced) e fxPush copia ui -> efeito (todo quadro, em Editor::updateFx). Nao serializado.
   struct Ui { float start[3] = {1.f, 1.f, 1.f}, from[3] = {1.f, 1.f, 1.f}, to[3] = {1.f, 1.f, 1.f}, mid1[3] = {1.f, 1.f, 1.f}, mid2[3] = {1.f, 1.f, 1.f}; int every = 1; bool synced = false; } ui;
@@ -502,6 +544,16 @@ struct AudioSource {
 inline tool::Mat4 worldMatrix(const Transform& t) {
   return tool::Mat4::translation({t.pos[0], t.pos[1], t.pos[2]}) * tool::Mat4::rotationY(t.rot[1] * kDeg2Rad) * tool::Mat4::rotationX(t.rot[0] * kDeg2Rad) *
          tool::Mat4::rotationZ(t.rot[2] * kDeg2Rad) * tool::Mat4::scale({t.scale[0], t.scale[1], t.scale[2]});
+}
+
+// Matriz do ajuste de importacao: primeiro move o pivo para a origem, depois espelha e por fim rotaciona os eixos.
+// Retorna a identidade quando o ajuste e o padrao (assim o desenho nao muda nada).
+inline tool::Mat4 importFixMatrix(const MeshImportFix& f) {
+  const bool identity = f.pivot[0] == 0.f && f.pivot[1] == 0.f && f.pivot[2] == 0.f && f.rot[0] == 0.f && f.rot[1] == 0.f &&
+                        f.rot[2] == 0.f && f.flip[0] == 1.f && f.flip[1] == 1.f && f.flip[2] == 1.f;
+  if (identity) return tool::Mat4::identity();
+  const tool::Mat4 rot = tool::Mat4::rotationY(f.rot[1] * kDeg2Rad) * tool::Mat4::rotationX(f.rot[0] * kDeg2Rad) * tool::Mat4::rotationZ(f.rot[2] * kDeg2Rad);
+  return rot * tool::Mat4::scale({f.flip[0], f.flip[1], f.flip[2]}) * tool::Mat4::translation({-f.pivot[0], -f.pivot[1], -f.pivot[2]});
 }
 
 // Direcao "para frente" (-Z) do objeto, sem escala nem posicao.
@@ -596,7 +648,7 @@ inline float clampNum(const tool::Json& j, const char* k, float d, float lo, flo
 inline tool::Json postFx(const tool::PostFx& p) {
   tool::Json o = tool::Json::object();
   o.set("enabled", p.enabled); o.set("exposure", static_cast<double>(p.exposure)); o.set("contrast", static_cast<double>(p.contrast)); o.set("saturation", static_cast<double>(p.saturation));
-  o.set("tint", vec(p.tint, 3)); o.set("tintStrength", static_cast<double>(p.tintStrength)); o.set("vignette", static_cast<double>(p.vignette));
+  o.set("tint", vec(p.tint, 4)); o.set("tintStrength", static_cast<double>(p.tintStrength)); o.set("vignette", static_cast<double>(p.vignette));
   o.set("vignetteSize", static_cast<double>(p.vignetteSize)); o.set("sharpen", static_cast<double>(p.sharpen)); o.set("additive", p.additive);
   return o;
 }
@@ -604,7 +656,7 @@ inline tool::Json postFx(const tool::PostFx& p) {
 inline tool::PostFx readPostFx(const tool::Json& o) {
   tool::PostFx p;
   p.enabled = flag(o, "enabled", false); p.exposure = clampNum(o, "exposure", 0.f, -5.f, 5.f); p.contrast = clampNum(o, "contrast", 1.f, 0.2f, 3.f);
-  p.saturation = clampNum(o, "saturation", 1.f, 0.f, 3.f); readVec(o["tint"], p.tint, 3); for (float& t : p.tint) t = std::clamp(t, 0.f, 1.f);
+  p.saturation = clampNum(o, "saturation", 1.f, 0.f, 3.f); readVec(o["tint"], p.tint, 4); for (float& t : p.tint) t = std::clamp(t, 0.f, 1.f);
   p.tintStrength = clampNum(o, "tintStrength", 0.f, 0.f, 1.f); p.vignette = clampNum(o, "vignette", 0.f, 0.f, 1.f);
   p.vignetteSize = clampNum(o, "vignetteSize", 0.75f, 0.1f, 1.5f); p.sharpen = clampNum(o, "sharpen", 0.f, 0.f, 1.f); p.additive = flag(o, "additive", true);
   return p;
@@ -621,7 +673,7 @@ inline tool::Json itemsJson(const CanvasComp& c) {
     q.set("kind", it.kind); q.set("text", std::string(it.text)); q.set("action", std::string(it.action));
     q.set("id", std::string(it.id)); q.set("region", static_cast<double>(it.region)); q.set("z", static_cast<double>(it.z));
     q.set("rect", ser::vec(&it.x, 4)); q.set("color", ser::vec(it.color, 4));
-    q.set("max", static_cast<double>(it.maxValue)); q.set("font", static_cast<double>(it.fontScale));
+    q.set("max", static_cast<double>(it.maxValue)); q.set("font", static_cast<double>(it.fontScale)); q.set("scale", static_cast<double>(it.scale));
     q.set("radius", static_cast<double>(it.radius));
     q.set("name", std::string(it.name)); q.set("image", std::string(it.image));
     q.set("preserveAspect", it.preserveAspect);
@@ -695,6 +747,7 @@ inline void readItems(const tool::Json& arr, CanvasComp& c) {
     float r[4] = {it.x, it.y, it.w, it.h}; ser::readVec(q["rect"], r, 4);
     it.x = std::clamp(r[0], -2.f, 3.f); it.y = std::clamp(r[1], -2.f, 3.f); it.w = std::clamp(r[2], 0.f, 4.f); it.h = std::clamp(r[3], 0.f, 4.f);
     ser::readVec(q["color"], it.color, 4); it.maxValue = ser::clampNum(q, "max", 100.f, 0.0001f, 1e9f); it.fontScale = ser::clampNum(q, "font", 1.f, 0.05f, 50.f);
+    it.scale = editor::ui_element_scale::clampScale(static_cast<float>(q["scale"].asNumber(1.0)));   // cena antiga: 1
     // Arquivo antigo sem o campo: mantem o visual de antes (Panel 4 px, Button 6 px, demais 0).
     const float legacy = it.kind == static_cast<int>(UiKind::Panel) ? 4.f : it.kind == static_cast<int>(UiKind::Button) ? 6.f : 0.f;
     it.radius = ser::clampNum(q, "radius", legacy, 0.f, 1e4f);
@@ -708,7 +761,7 @@ inline void readItems(const tool::Json& arr, CanvasComp& c) {
     it.shadow = ser::flag(sh, "on", false);
     it.shadowX = ser::clampNum(sh, "x", 2.f, -200.f, 200.f); it.shadowY = ser::clampNum(sh, "y", 2.f, -200.f, 200.f);
     it.shadowBlur = ser::clampNum(sh, "blur", 0.f, 0.f, 100.f);
-    ser::readVec(sh["color"], it.shadowColor, 4); for (float& c : it.shadowColor) c = std::clamp(c, 0.f, 1.f);
+    ser::readVec(sh["color"], it.shadowColor, 4); for (float& ch : it.shadowColor) ch = std::clamp(ch, 0.f, 1.f);
     it.wrapWidth = ser::clampNum(q, "wrap", 0.f, 0.f, 1e5f);
     it.rows = std::clamp(static_cast<int>(ser::num(q, "rows", 3.f)), 1, 16); it.cols = std::clamp(static_cast<int>(ser::num(q, "cols", 4.f)), 1, 16);
     it.entryCount = 0;
@@ -785,8 +838,8 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
     Json o = Json::object(); o.set("shape", mr->shape); o.set("color", ser::vec(mr->color, 3)); o.set("roughness", static_cast<double>(mr->roughness));
     o.set("metallic", static_cast<double>(mr->metallic)); o.set("model", std::string(mr->modelPath())); o.set("texture", std::string(mr->texturePath()));
     o.set("castShadow", mr->castShadow); o.set("receiveShadow", mr->receiveShadow); o.set("node", mr->node);
-    o.set("emissive", ser::vec(mr->emissive, 3)); o.set("emissiveIntensity", static_cast<double>(mr->emissiveIntensity)); o.set("emissionOn", mr->emissionOn); o.set("opacity", static_cast<double>(mr->opacity));
-    o.set("fogOn", mr->fogOn); o.set("fogColor", ser::vec(mr->fogColor, 3)); o.set("fogStart", static_cast<double>(mr->fogStart)); o.set("fogEnd", static_cast<double>(mr->fogEnd)); o.set("fogAmount", static_cast<double>(mr->fogAmount));
+    o.set("emissive", ser::vec(mr->emissive, 4)); o.set("emissiveIntensity", static_cast<double>(mr->emissiveIntensity)); o.set("emissionOn", mr->emissionOn); o.set("opacity", static_cast<double>(mr->opacity));
+    o.set("fogOn", mr->fogOn); o.set("fogColor", ser::vec(mr->fogColor, 4)); o.set("fogStart", static_cast<double>(mr->fogStart)); o.set("fogEnd", static_cast<double>(mr->fogEnd)); o.set("fogAmount", static_cast<double>(mr->fogAmount));
     if (mr->materialId != 0) o.set("material", std::string(mr->materialName()));   // so quando ha material (cenas sem material ficam iguais)
     // Campos avancados: so gravados quando diferem do padrao (cenas antigas ficam identicas).
     if (mr->normalMapId != 0) o.set("normalMap", std::string(mr->normalMapPath()));
@@ -819,16 +872,27 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
     }
     j.set("partMaterials", arr);
   }
+  if (auto* ms = w.get<MeshSlotsComp>(e)) {   // multimaterial: nomes dos slots + slot de cada face
+    Json o = Json::object(); Json names = Json::array(); Json faces = Json::array();
+    for (const std::string& n : ms->materials) names.push(n);
+    for (std::uint16_t f : ms->faceSlot) faces.push(static_cast<int>(f));
+    o.set("materials", names); o.set("faces", faces);
+    j.set("meshSlots", o);
+  }
+  if (auto* fx = w.get<MeshImportFix>(e)) {   // ajuste de pivo/eixos do objeto (so existe quando ativado)
+    Json o = Json::object(); o.set("pivot", ser::vec(fx->pivot, 3)); o.set("rot", ser::vec(fx->rot, 3)); o.set("flip", ser::vec(fx->flip, 3));
+    j.set("meshFix", o);
+  }
   if (auto* lc = w.get<LightComp>(e)) {
     Json o = Json::object(); const tool::Light& l = lc->light;
     o.set("type", static_cast<int>(l.type)); o.set("color", ser::vec(&l.color.x, 3)); o.set("intensity", static_cast<double>(l.intensity)); o.set("range", static_cast<double>(l.range));
-    o.set("direction", ser::vec(&l.direction.x, 3)); o.set("castShadow", l.castShadow); o.set("syncRot", lc->syncRot); o.set("target", std::string(lc->target)); j.set("light", o);
+    o.set("direction", ser::vec(&l.direction.x, 3)); o.set("castShadow", l.castShadow); o.set("syncRot", lc->syncRot); o.set("target", std::string(lc->target)); o.set("colorAlpha", static_cast<double>(lc->colorAlpha)); j.set("light", o);
   }
   if (auto* g = w.get<GlobalLight>(e)) {
     Json o = Json::object(); o.set("color", ser::vec(g->color, 4)); o.set("intensity", static_cast<double>(g->intensity)); o.set("azimuth", static_cast<double>(g->azimuth));
     o.set("elevation", static_cast<double>(g->elevation)); o.set("ambient", ser::vec(g->ambient, 3)); o.set("dynamic", g->dynamic); o.set("dayHours", static_cast<double>(g->dayHours)); o.set("secondsPerHour", static_cast<double>(g->secondsPerHour));
     Json keys = Json::array();   // pontos de cor do ciclo: {hour, color[3]}
-    for (const SkyKey& k : g->skyKeys) { Json kk = Json::object(); kk.set("hour", static_cast<double>(k.hour)); kk.set("color", ser::vec(k.color, 3)); keys.push(kk); }
+    for (const SkyKey& k : g->skyKeys) { Json kk = Json::object(); kk.set("hour", static_cast<double>(k.hour)); kk.set("color", ser::vec(k.color, 4)); keys.push(kk); }
     o.set("skyKeys", keys);
     o.set("castShadow", g->castShadow); j.set("globalLight", o);
   }
@@ -855,6 +919,13 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
     o.set("trigger", sb->trigger); o.set("showCollider", sb->showCollider);
     if (sb->simplifiedHull) o.set("simplified", true);
     j.set("solidBody", o);
+  }
+  if (auto* rb2 = w.get<RigidBody2DComp>(e)) {   // corpo 2D: so grava as chaves relevantes (todas com valor padrao na leitura)
+    Json o = Json::object();
+    o.set("shape", rb2->shape); o.set("halfExtents", ser::vec(rb2->halfExtents, 2)); o.set("radius", static_cast<double>(rb2->radius));
+    o.set("mass", static_cast<double>(rb2->mass)); o.set("gravityScale", static_cast<double>(rb2->gravityScale));
+    o.set("linearDamping", static_cast<double>(rb2->linearDamping)); o.set("freezeRotation", rb2->freezeRotation);
+    j.set("rigidbody2d", o);
   }
   if (auto* tl = w.get<ToolsComp>(e)) {
     Json arr = Json::array();
@@ -907,7 +978,7 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
     j.set("scriptVars", arr);
   }
   if (auto* vc = w.get<VoxelChunk>(e)) {
-    Json o = Json::object(); o.set("cell", static_cast<double>(vc->cell)); o.set("palette", ser::vec(&vc->palette[0][0], kBlockTypes * 3));
+    Json o = Json::object(); o.set("cell", static_cast<double>(vc->cell)); o.set("palette", ser::vec(&vc->palette[0][0], kBlockTypes * 4));
     Json rle = Json::array();
     for (int i = 0; i < kChunkBlocks;) { const unsigned char v = vc->blocks[i]; int n = 1; while (i + n < kChunkBlocks && vc->blocks[i + n] == v) ++n; rle.push(static_cast<int>(v)); rle.push(n); i += n; }
     o.set("rle", rle); j.set("voxels", o);
@@ -937,7 +1008,10 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
   }
   if (auto* p = w.get<ParticleFxComp>(e)) {   // particulas: o efeito vai inteiro na cena (formato da biblioteca)
     Json o = Json::object(); o.set("file", std::string(p->file)); o.set("playing", p->playing); o.set("mode2D", p->mode2D);
+    if (p->useEcs) o.set("ecs", true);
     o.set("max", p->maxParticles); o.set("effect", tool::particles::effectToJson(p->fx));
+    if (p->useShaderGraph) { o.set("shaderGraph", true); o.set("graph", shader_graph::toJson(p->graph)); }   // so quando ligado
+    if (p->fluid) o.set("fluid", true);   // so quando ligado
     j.set("particlesFx", o);
   }
   return j;
@@ -955,10 +1029,10 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
     m.roughness = ser::num(o, "roughness", 0.5f); m.metallic = ser::num(o, "metallic", 0.f); m.setModelPath(o["model"].asString()); m.setTexturePath(o["texture"].asString());
     m.castShadow = ser::flag(o, "castShadow", true); m.receiveShadow = ser::flag(o, "receiveShadow", true);
     m.node = static_cast<int>(o["node"].asNumber(-1));
-    ser::readVec(o["emissive"], m.emissive, 3); m.emissiveIntensity = ser::num(o, "emissiveIntensity", 0.f);
+    ser::readVec(o["emissive"], m.emissive, 4); m.emissiveIntensity = ser::num(o, "emissiveIntensity", 0.f);
     m.opacity = ser::clampNum(o, "opacity", 1.f, 0.f, 1.f);
     m.emissionOn = o.has("emissionOn") ? ser::flag(o, "emissionOn", false) : m.emissiveIntensity > 0.f;
-    m.fogOn = ser::flag(o, "fogOn", false); ser::readVec(o["fogColor"], m.fogColor, 3);
+    m.fogOn = ser::flag(o, "fogOn", false); ser::readVec(o["fogColor"], m.fogColor, 4);
     m.fogStart = ser::num(o, "fogStart", 5.f); m.fogEnd = ser::num(o, "fogEnd", 50.f);
     m.fogAmount = ser::clampNum(o, "fogAmount", 1.f, 0.f, 1.f);
     m.setMaterialName(o["material"].asString());   // ausente = vazio
@@ -1005,10 +1079,29 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
     }
     w.add<PartOverrides>(e, po);
   }
+  if (j.has("meshSlots")) {   // cenas antigas nao tem a chave: nada e criado
+    const auto& o = j["meshSlots"];
+    MeshSlotsComp ms;
+    ms.materials.clear();
+    for (const auto& n : o["materials"].items()) ms.materials.push_back(n.asString());
+    if (ms.materials.empty()) ms.materials.push_back(std::string());
+    for (const auto& f : o["faces"].items()) {
+      const double v = f.asNumber(0.0);
+      ms.faceSlot.push_back(static_cast<std::uint16_t>(v < 0.0 ? 0.0 : (v > 65535.0 ? 0.0 : v)));
+    }
+    w.add<MeshSlotsComp>(e, ms);
+  }
+  if (j.has("meshFix")) {   // cenas antigas nao tem a chave: nada e criado
+    const auto& o = j["meshFix"];
+    MeshImportFix fx;
+    ser::readVec(o["pivot"], fx.pivot, 3); ser::readVec(o["rot"], fx.rot, 3); ser::readVec(o["flip"], fx.flip, 3);
+    for (float& f : fx.flip) f = (f < 0.f) ? -1.f : 1.f;   // espelho so vale -1 ou 1 (evita escala acidental)
+    w.add<MeshImportFix>(e, fx);
+  }
   if (j.has("light")) {
     tool::Light l; const auto& o = j["light"]; const int ty = static_cast<int>(o["type"].asNumber(1)); l.type = static_cast<tool::LightType>(ty < 0 || ty > 2 ? 1 : ty);
     ser::readVec(o["color"], &l.color.x, 3); l.intensity = ser::num(o, "intensity", 1.f); l.range = ser::num(o, "range", 10.f); ser::readVec(o["direction"], &l.direction.x, 3); l.castShadow = ser::flag(o, "castShadow", false);
-    LightComp lcomp{l}; lcomp.syncRot = ser::flag(o, "syncRot", false); ser::copyStr(lcomp.target, sizeof lcomp.target, o["target"].asString());
+    LightComp lcomp{l}; lcomp.syncRot = ser::flag(o, "syncRot", false); lcomp.colorAlpha = ser::clampNum(o, "colorAlpha", 1.f, 0.f, 1.f); ser::copyStr(lcomp.target, sizeof lcomp.target, o["target"].asString());
     w.add<LightComp>(e, lcomp);
   }
   if (j.has("globalLight")) {
@@ -1018,7 +1111,7 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
     g.dayHours = ser::clampNum(o, "dayHours", 24.f, 0.5f, 240.f);
     g.secondsPerHour = ser::clampNum(o, "secondsPerHour", 60.f, 0.1f, 3600.f);
     if (o.has("skyKeys")) for (const auto& it : o["skyKeys"].items()) {   // cores do ciclo; pontos sem cor valida ficam de fora
-      SkyKey k; k.hour = ser::clampNum(it, "hour", 12.f, 0.f, 240.f); ser::readVec(it["color"], k.color, 3);
+      SkyKey k; k.hour = ser::clampNum(it, "hour", 12.f, 0.f, 240.f); ser::readRgba(it["color"], k.color);   // dados antigos sem alfa: alfa 1
       g.skyKeys.push_back(k);
     }
     g.castShadow = ser::flag(o, "castShadow", true); w.add<GlobalLight>(e, g);
@@ -1060,6 +1153,18 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
     sb.showCollider = ser::flag(o, "showCollider", false);
     sb.simplifiedHull = ser::flag(o, "simplified", false);
     w.add<SolidBodyComp>(e, sb);
+  }
+  if (j.has("rigidbody2d")) {
+    RigidBody2DComp rb2; const auto& o = j["rigidbody2d"];
+    rb2.shape = std::clamp(static_cast<int>(o["shape"].asNumber(0)), 0, 1);
+    ser::readVec(o["halfExtents"], rb2.halfExtents, 2);
+    for (float& h : rb2.halfExtents) h = std::clamp(h, 0.005f, 1000.f);
+    rb2.radius = ser::clampNum(o, "radius", 0.5f, 0.005f, 1000.f);
+    rb2.mass = ser::clampNum(o, "mass", 1.f, 0.f, 100000.f);
+    rb2.gravityScale = ser::clampNum(o, "gravityScale", 1.f, -10.f, 10.f);
+    rb2.linearDamping = ser::clampNum(o, "linearDamping", 0.02f, 0.f, 10.f);
+    rb2.freezeRotation = ser::flag(o, "freezeRotation", false);
+    w.add<RigidBody2DComp>(e, rb2);
   }
   if (j.has("tools")) {
     ToolsComp tl;
@@ -1136,12 +1241,24 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
   }
   if (j.has("voxels")) {
     VoxelChunk vc; const auto& o = j["voxels"]; vc.cell = ser::clampNum(o, "cell", 1.f, 0.01f, 100.f);
-    ser::readVec(o["palette"], &vc.palette[0][0], kBlockTypes * 3);
+    // Paleta: cenas novas gravam RGBA por tipo (kBlockTypes * 4); antigas, so RGB (kBlockTypes * 3). Le por tipo, para
+    // que o formato antigo nao desloque as cores; sem alfa gravado, o alfa fica 1.
+    {
+      const auto& pal = o["palette"].items();
+      const std::size_t stride = pal.size() >= static_cast<std::size_t>(kBlockTypes) * 4 ? 4 : 3;
+      for (int t = 0; t < kBlockTypes; ++t) {
+        for (int c = 0; c < 3; ++c) {
+          const std::size_t idx = static_cast<std::size_t>(t) * stride + static_cast<std::size_t>(c);
+          if (idx < pal.size()) vc.palette[t][c] = static_cast<float>(pal[idx].asNumber(vc.palette[t][c]));
+        }
+        if (stride == 4) vc.palette[t][3] = static_cast<float>(pal[static_cast<std::size_t>(t) * 4 + 3].asNumber(1.0));
+      }
+    }
     int pos = 0; const auto& runs = o["rle"].items();
     for (size_t k = 0; k + 1 < runs.size() && pos < kChunkBlocks; k += 2) {
       const int v = std::clamp(static_cast<int>(runs[k].asNumber(0)), 0, kBlockTypes - 1);
-      const int n = std::clamp(static_cast<int>(runs[k + 1].asNumber(0)), 0, kChunkBlocks - pos);
-      for (int q = 0; q < n; ++q) vc.blocks[pos++] = static_cast<unsigned char>(v);
+      const int cnt = std::clamp(static_cast<int>(runs[k + 1].asNumber(0)), 0, kChunkBlocks - pos);
+      for (int q = 0; q < cnt; ++q) vc.blocks[pos++] = static_cast<unsigned char>(v);
     }
     w.add<VoxelChunk>(e, vc);
   }
@@ -1198,11 +1315,14 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
   if (j.has("particlesFx")) {   // particulas v2; efeito invalido na cena: aviso e fica o padrao (fumaca)
     ParticleFxComp p; const auto& o = j["particlesFx"];
     ser::copyStr(p.file, sizeof p.file, o["file"].asString()); p.playing = ser::flag(o, "playing", true); p.mode2D = ser::flag(o, "mode2D", false);
+    p.useEcs = ser::flag(o, "ecs", false);
     p.maxParticles = std::clamp(static_cast<int>(o["max"].asNumber(4000)), 1, 1000000);
     if (o.has("effect")) {
       if (auto fx = tool::particles::effectFromJson(o["effect"])) p.fx = std::move(*fx);
       else tool::logWarn("Particulas: efeito invalido na cena (formato/modulo/valor desconhecido); usando o padrao.");
     }
+    if (ser::flag(o, "shaderGraph", false) && o.has("graph")) { p.useShaderGraph = true; p.graph = shader_graph::fromJson(o["graph"]); }
+    p.fluid = ser::flag(o, "fluid", false);
     w.add<ParticleFxComp>(e, std::move(p));
   }
   return e;

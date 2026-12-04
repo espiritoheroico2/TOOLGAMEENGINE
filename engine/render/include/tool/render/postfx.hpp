@@ -37,7 +37,7 @@ struct PostFx {
   float exposure = 0.f;      // em "stops" (EV): +1 dobra o brilho
   float contrast = 1.f;      // 1 = igual
   float saturation = 1.f;    // 0 = preto e branco; 1 = igual; 2 = vivo
-  float tint[3] = {1.f, 1.f, 1.f};
+  float tint[4] = {1.f, 1.f, 1.f, 1.f};   // RGBA: o alfa segue o color picker padrao (sem efeito na imagem por enquanto)
   float tintStrength = 0.f;  // 0..1: quanto misturar a cor de tint
   float vignette = 0.f;      // 0..1: escurece os cantos
   float vignetteSize = 0.75f;// raio (0..1.5) onde a vinheta comeca
@@ -122,7 +122,7 @@ inline PostFx combinePostFx(const PostFx& global, const PostFx& local) {
   r.exposure += local.exposure; r.contrast *= local.contrast; r.saturation *= local.saturation;
   if (local.tintStrength > 0.f) {
     const float a = local.tintStrength / std::max(1e-3f, local.tintStrength + global.tintStrength);
-    for (int i = 0; i < 3; ++i) r.tint[i] = global.tint[i] * (1.f - a) + local.tint[i] * a;
+    for (int i = 0; i < 4; ++i) r.tint[i] = global.tint[i] * (1.f - a) + local.tint[i] * a;
     r.tintStrength = std::min(1.f, global.tintStrength + local.tintStrength);
   }
   r.vignette = std::max(global.vignette, local.vignette); r.vignetteSize = std::min(global.vignetteSize, local.vignetteSize);

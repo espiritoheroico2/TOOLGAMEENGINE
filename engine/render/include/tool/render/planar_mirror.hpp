@@ -57,11 +57,14 @@ inline bool cameraSeesFront(Vec3 eye, const Plane& pl) {
 }
 
 // Um objeto entra no reflexo se estiver do lado da normal (na frente do espelho) e dentro do raio do espelho.
-// Objetos atras do plano ficam de fora: eles nao aparecem no espelho.
-inline bool receivesReflection(Vec3 objPos, const Plane& pl, f32 radius) {
+// `objExtent` e a meia-extensao do objeto projetada ao longo da normal do plano (0 para um ponto ou plano sem espessura):
+// objetos apoiados sobre o espelho (pivo y = 0, corpo estendido para cima) entram no reflexo, enquanto o proprio plano
+// (espessura 0 na normal) e objetos atras do plano ficam de fora.
+inline bool receivesReflection(Vec3 objPos, const Plane& pl, f32 radius, f32 objExtent = 0.f) {
   const Vec3 d = objPos - pl.point;
-  if (dot(d, pl.normal) <= 0.f) return false;
-  return dot(d, d) <= radius * radius;
+  if (dot(d, pl.normal) + objExtent <= 1e-4f) return false;
+  const f32 reach = radius + objExtent;
+  return dot(d, d) <= reach * reach;
 }
 
 }  // namespace tool::render::mirror

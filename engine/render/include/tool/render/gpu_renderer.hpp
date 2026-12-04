@@ -15,6 +15,7 @@
 #include "tool/render/soft_renderer.hpp"
 #include "tool/render/probe_atlas.hpp"
 #include "tool/render/planar_mirror.hpp"
+#include "tool/particles_ecs/world.hpp"
 #include "tool/rhi/rhi.hpp"
 
 #include "LightPrism/Backends/DiligentDevice.hpp"
@@ -737,13 +738,42 @@ public:
     if (!open_) return;
     GpuMesh& g = upload(m);
     if (g.index.isNull()) return;
+    const u32 drawIdx = mat.opacity < 1.f ? ~0u : static_cast<u32>(draws_.size());
     addDraw(makeDraw(&g, world, mat));
-    if (s.on && mirrorReady_ && mirrors_.size() < kMaxMirrors) mirrors_.push_back({&g, world, s});
+    if (s.on && mirrorReady_ && mirrors_.size() < kMaxMirrors) mirrors_.push_back({&g, world, s, drawIdx});
   }
 
   // Varias instancias da mesma malha de uma vez (lote). A malha e a textura sao resolvidas uma vez; cada instancia
   // recebe a sua matriz (worlds), a sua cor (albedo) e, se emissive nao for nullptr, a sua emissao. O resto do material
   // vem de `base`. Mesmo resultado de chamar draw() para cada instancia, com menos trabalho por instancia.
+  // Consome um DrawBatch SoA de tool::particles_ecs como instancias 3D (Cube/Sphere/malha customizada) via drawMany,
+  // reaproveitando buffers temporarios e aplicando alongamento vertical quando Stretch > 0.
+  void drawParticleEcsMeshes(const particles_ecs::DrawBatch& b, const Mesh& shape, const Material& base,
+                             bool lit, bool bloom, f32 emissiveGain, std::size_t maxCount = 65536) {
+    if (!open_ || b.count == 0) return;
+    const std::size_t n = std::min<std::size_t>(b.count, maxCount);
+    ecsPartWorlds_.resize(n);
+    ecsPartAlbedo_.resize(n);
+    ecsPartEmissive_.resize(n);
+    for (std::size_t i = 0; i < n; ++i) {
+      Mat4 w{};
+      const f32 sz = b.size[i];
+      const f32 sy = b.stretch ? std::max(sz, sz + b.stretch[i]) : sz;
+      w.m[0][0] = sz; w.m[1][1] = sy; w.m[2][2] = sz;
+      w.m[3][0] = b.px[i]; w.m[3][1] = b.py[i]; w.m[3][2] = b.pz[i];
+      ecsPartWorlds_[i] = w;
+      const u32 col = b.color[i];
+      const Vec3 alb{static_cast<f32>(col & 0xffu) / 255.f,
+                     static_cast<f32>((col >> 8) & 0xffu) / 255.f,
+                     static_cast<f32>((col >> 16) & 0xffu) / 255.f};
+      ecsPartAlbedo_[i] = alb;
+      if (!lit) ecsPartEmissive_[i] = alb;
+      else if (bloom) ecsPartEmissive_[i] = {alb.x * emissiveGain, alb.y * emissiveGain, alb.z * emissiveGain};
+      else ecsPartEmissive_[i] = {0.f, 0.f, 0.f};
+    }
+    drawMany(shape, ecsPartWorlds_.data(), ecsPartAlbedo_.data(), ecsPartEmissive_.data(), n, base);
+  }
+
   void drawMany(const Mesh& m, const Mat4* worlds, const Vec3* albedo, const Vec3* emissive, std::size_t n, const Material& base) {
     if (!open_ || n == 0) return;
     GpuMesh& g = upload(m);
@@ -1320,7 +1350,7 @@ public:
     drawCompact_ = gpuOccFrame_ ? occCompactBuf_ : compactBuf_;
     drawArgs_ = gpuOccFrame_ ? occArgsBuf_ : cullArgsBuf_;
 
-    renderMirrorPass(fc, opaqueCount, bindScene);   // espelhos: a cena vista pela camera espelhada (antes do opaco)
+    renderMirrorPass(fc, opaqueCount, cameraFrustum, emCamView, bindScene);   // espelhos: a cena vista pela camera espelhada (antes do opaco)
     GpuZoneScope opaqueZone(dev_, "opaque");
     cl_ = dev_->beginCommands();
     cl_->begin(color_, depth_, clear_.x, clear_.y, clear_.z, clearAlpha_, depthClear);
@@ -1731,7 +1761,7 @@ private:
     stats_.passes[static_cast<std::size_t>(pass)].recordDraw(indexCount, instances);
   }
 
-  struct GpuMesh { rhi::BufferId vertex, index; u32 count = 0; const void* posKey = nullptr; size_t nVert = 0, nIdx = 0, vCap = 0, iCap = 0; u64 lastUse = 0; u32 rev = 0; bool dynamic = false; render::SphereBounds bounds; };
+  struct GpuMesh { rhi::BufferId vertex, index; u32 count = 0; const void* posKey = nullptr; size_t nVert = 0, nIdx = 0, vCap = 0, iCap = 0; u64 lastUse = 0; u32 rev = 0; bool dynamic = false; render::SphereBounds bounds; Vec3 halfExtents{}; };
   struct Draw { const GpuMesh* mesh; Mat4 world; Material mat; rhi::TextureId tex; f32 tw, th; rhi::TextureId ntex; bool shadowOnly = false; /* entra so na lista de sombra: o Entity Manager desenha o opaco */ };
   // Chave de lote de textura: albedo (32 bits) + normal map (31 bits) + dupla face (1 bit). Instancias com chaves diferentes
   // nunca entram no mesmo lote (a textura/pipeline mudam por lote).
@@ -1747,7 +1777,8 @@ private:
 
   static Mat4 toTool(const LightPrism::Mat4& m) { Mat4 r; for (int c = 0; c < 4; ++c) for (int k = 0; k < 4; ++k) r.m[c][k] = m.m[k][c]; return r; }
 
-  static render::SphereBounds meshSphere(const Mesh& m) {
+  static render::SphereBounds meshSphere(const Mesh& m, Vec3* outHalfExtents = nullptr) {
+    if (outHalfExtents) *outHalfExtents = {};
     if (m.pos.empty()) return {};
     Vec3 lo = m.pos.front(), hi = m.pos.front();
     auto finite = [](Vec3 p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z); };
@@ -1765,6 +1796,7 @@ private:
     }
     const f32 radius = std::sqrt(radius2);
     if (!finite(center) || !std::isfinite(radius)) return {};
+    if (outHalfExtents) *outHalfExtents = {(hi.x - lo.x) * 0.5f, (hi.y - lo.y) * 0.5f, (hi.z - lo.z) * 0.5f};
     return {{center.x, center.y, center.z}, radius, true};
   }
 
@@ -1846,21 +1878,22 @@ private:
   // no alvo de brilho, que o bloom da engine borra e compoe.
   // Passe do skybox (ver skybox.hlsl): um triangulo de tela cheia sobre color_, blend "por baixo", sem profundidade.
   // Base da camera = a do applySkybox da CPU (frente, direita = frente x up, cima = direita x frente).
-  void renderSkybox() {
+  // Passe do skybox para qualquer alvo e camera (principal ou espelho planar): blend "por baixo" sobre alfa 0.
+  void renderSkyboxTo(rhi::TextureId target, u32 targetW, u32 targetH, const Camera& cam) {
     render::PassTimer timer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Skybox)]};
     auto unit = [](Vec3 v) { const f32 l = std::sqrt(dot(v, v)); return l > 0.f ? Vec3{v.x / l, v.y / l, v.z / l} : Vec3{0.f, 0.f, -1.f}; };
     auto crs = [](Vec3 a, Vec3 b) { return Vec3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; };
-    const Vec3 f = unit(cam_.target - cam_.eye);
-    const Vec3 r = unit(crs(f, cam_.up));
+    const Vec3 f = unit(cam.target - cam.eye);
+    const Vec3 r = unit(crs(f, cam.up));
     const Vec3 u = crs(r, f);
     SkyCB cb{};
-    cb.fwd[0] = f.x; cb.fwd[1] = f.y; cb.fwd[2] = f.z; cb.fwd[3] = std::tan(cam_.fovY * 0.5f);
-    cb.right[0] = r.x; cb.right[1] = r.y; cb.right[2] = r.z; cb.right[3] = static_cast<f32>(w_) / static_cast<f32>(std::max(1u, h_));
+    cb.fwd[0] = f.x; cb.fwd[1] = f.y; cb.fwd[2] = f.z; cb.fwd[3] = std::tan(cam.fovY * 0.5f);
+    cb.right[0] = r.x; cb.right[1] = r.y; cb.right[2] = r.z; cb.right[3] = static_cast<f32>(targetW) / static_cast<f32>(std::max(1u, targetH));
     cb.up[0] = u.x; cb.up[1] = u.y; cb.up[2] = u.z;
     for (int i = 0; i < 4; ++i) cb.solid[i] = std::clamp(sky_.solid[i], 0.f, 1.f);
     // A CPU arredonda a cor solida para byte (x * 255 + 0,5): o mesmo aqui, para o byte final bater.
     for (int i = 0; i < 3; ++i) cb.solid[i] = std::floor(cb.solid[i] * 255.f + 0.5f) / 255.f;
-    cb.size[0] = static_cast<f32>(w_); cb.size[1] = static_cast<f32>(h_);
+    cb.size[0] = static_cast<f32>(targetW); cb.size[1] = static_cast<f32>(targetH);
     rhi::TextureId faces[6];
     for (int i = 0; i < 6; ++i) {
       f32 tw = 0.f, th = 0.f;
@@ -1872,7 +1905,7 @@ private:
     }
     dev_->updateBuffer(skyCb_, &cb, sizeof cb);
     auto c = dev_->beginCommands();
-    c->beginKeep(color_, kNullHandle);
+    c->beginKeep(target, kNullHandle);
     c->setPipeline(skyPipe_);
     c->setUniform(0, skyCb_);
     for (u32 i = 0; i < 6; ++i) c->setTexture(i, faces[i]);
@@ -1880,6 +1913,8 @@ private:
     recordDraw(*c, render::RenderPassId::Skybox, 3, 1);
     c->end(); dev_->submit(*c);
   }
+
+  void renderSkybox() { renderSkyboxTo(color_, w_, h_, cam_); }
 
   void renderParticles() {
     render::PassTimer timer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Particles)]};
@@ -2030,45 +2065,103 @@ private:
     if (mirrorCb_[i].isNull()) mirrorCb_[i] = dev_->createBuffer({sizeof(MirrorGPU), rhi::BufferUsage::Uniform, true}, nullptr);
   }
 
-  // Passe de espelhos (antes do opaco). Para cada espelho de frente para a camera: renderiza a cena opaca vista pela
-  // camera espelhada, no alvo do espelho. Entram so as instancias na frente do plano e dentro do raio (cullRadius).
-  // Sem culling de costas: a camera espelhada ve o mundo do outro lado, entao as faces de tras aparecem no reflexo.
+  // Passe de espelhos (antes do opaco). Para cada espelho ativo, visivel, dentro de maxDist e de frente para a camera:
+  // renderiza no alvo do espelho tanto a lista da CPU quanto o Entity Manager / cena persistente (GPU) e o Skybox.
   template <class BindScene>
-  void renderMirrorPass(const FrameCB& base, size_t opaqueCount, BindScene&& bindScene) {
+  void renderMirrorPass(const FrameCB& base, size_t opaqueCount, const render::Frustum& mainFrustum,
+                        const render::EmView& mainEmView, BindScene&& bindScene) {
     for (u32 i = 0; i < kMaxMirrors; ++i) mirrorActive_[i] = false;
-    if (!mirrorReady_ || mirrors_.empty() || opaqueCount == 0 || opaquePlan_.batches.empty() || pipeDs_.isNull()) return;
+    const bool mirrorSky = skyWanted_ && skyReady_ && !cam_.ortho;
+    const bool hasEm = emFrame_ && !pipeEmDs_.isNull();
+    const bool hasPersist = persistFrame_ && !pipeDs_.isNull();
+    const bool hasCpuOpaque = opaqueCount > 0 && !opaquePlan_.batches.empty() && !pipeDs_.isNull();
+    if (!mirrorReady_ || mirrors_.empty() || (!hasCpuOpaque && !hasEm && !hasPersist && !mirrorSky)) return;
     struct Run { u32 first, count; const Draw* d; };
+    bool anyEmCull = false, anyPersistCull = false;
     for (size_t mi = 0; mi < mirrors_.size() && mi < kMaxMirrors; ++mi) {
       const MirrorDraw& md = mirrors_[mi];
+      if (!md.s.on || md.s.strength <= 0.f || md.s.maxDist <= 0.f) continue;
+      // Descarta espelhos inteiramente alem de maxDist (onde fade = 0 em mirror.hlsl).
+      if (md.mesh && md.mesh->bounds.valid) {
+        const Vec3 mc = md.world.transformPoint({md.mesh->bounds.center[0], md.mesh->bounds.center[1], md.mesh->bounds.center[2]});
+        const f32 msc = std::max({length(Vec3{md.world.m[0][0], md.world.m[0][1], md.world.m[0][2]}),
+                                  length(Vec3{md.world.m[1][0], md.world.m[1][1], md.world.m[1][2]}),
+                                  length(Vec3{md.world.m[2][0], md.world.m[2][1], md.world.m[2][2]})});
+        if (length(cam_.eye - mc) - md.mesh->bounds.radius * msc >= md.s.maxDist) continue;
+      }
       const u32 i = static_cast<u32>(mi);
       const render::mirror::Plane pl = render::mirror::planeOf(md.world);
       if (!render::mirror::cameraSeesFront(cam_.eye, pl)) continue;   // camera atras do espelho: sem imagem a mostrar
-      // Filtro por instancia: so as que estao na frente do plano e dentro do raio. Vira uma lista propria deste espelho.
+
+      // Filtro por instancia da CPU: usa centro da malha e meia-extensao projetada na normal (inclui objetos apoiados em y = 0)
+      // e exclui o proprio objeto do espelho (md.drawIndex).
       std::vector<InstanceGPU> sel;
       std::vector<Run> runs;
-      for (const InstanceBatch& b : opaquePlan_.batches) {
-        const u32 start = static_cast<u32>(sel.size());
-        const Draw* first = nullptr;
-        for (u32 k = b.first; k < b.first + b.count; ++k) {
-          const Draw& d = draws_[renderQueues_.opaque[opaquePlan_.order[k]]];
-          const Vec3 at{d.world.m[3][0], d.world.m[3][1], d.world.m[3][2]};
-          if (!render::mirror::receivesReflection(at, pl, md.s.cullRadius)) continue;
-          sel.push_back(instCpu_[k]);
-          if (!first) first = &d;
+      if (hasCpuOpaque) {
+        for (const InstanceBatch& b : opaquePlan_.batches) {
+          const u32 start = static_cast<u32>(sel.size());
+          const Draw* first = nullptr;
+          for (u32 k = b.first; k < b.first + b.count; ++k) {
+            const u32 drawIdx = renderQueues_.opaque[opaquePlan_.order[k]];
+            if (drawIdx == md.drawIndex) continue;
+            const Draw& d = draws_[drawIdx];
+            Vec3 at{d.world.m[3][0], d.world.m[3][1], d.world.m[3][2]};
+            f32 extN = 0.f;
+            if (d.mesh && d.mesh->bounds.valid) {
+              at = d.world.transformPoint({d.mesh->bounds.center[0], d.mesh->bounds.center[1], d.mesh->bounds.center[2]});
+              const Vec3 he = d.mesh->halfExtents;
+              extN = std::fabs(dot(Vec3{d.world.m[0][0], d.world.m[0][1], d.world.m[0][2]}, pl.normal)) * he.x +
+                     std::fabs(dot(Vec3{d.world.m[1][0], d.world.m[1][1], d.world.m[1][2]}, pl.normal)) * he.y +
+                     std::fabs(dot(Vec3{d.world.m[2][0], d.world.m[2][1], d.world.m[2][2]}, pl.normal)) * he.z;
+            }
+            if (!render::mirror::receivesReflection(at, pl, md.s.cullRadius, extN)) continue;
+            sel.push_back(instCpu_[k]);
+            if (!first) first = &d;
+          }
+          if (first) runs.push_back({start, static_cast<u32>(sel.size()) - start, first});
         }
-        if (first) runs.push_back({start, static_cast<u32>(sel.size()) - start, first});
       }
-      if (runs.empty()) continue;   // ninguem na frente do espelho dentro do raio: o plano fica com a propria cor
+      if (runs.empty() && !hasEm && !hasPersist && !mirrorSky) continue;
       ensureMirrorTargets(i, md.s.resScale);
-      if (!ensureBuffer(mirrorInstBuf_[i], mirrorInstCap_[i], sel.size(), sizeof(InstanceGPU))) continue;
-      dev_->updateBuffer(mirrorInstBuf_[i], sel.data(), sel.size() * sizeof(InstanceGPU));
+      if (!runs.empty()) {
+        if (!ensureBuffer(mirrorInstBuf_[i], mirrorInstCap_[i], sel.size(), sizeof(InstanceGPU))) runs.clear();
+        else dev_->updateBuffer(mirrorInstBuf_[i], sel.data(), sel.size() * sizeof(InstanceGPU));
+      }
 
       const render::mirror::MirroredCamera rc = render::mirror::mirroredCamera(cam_.eye, cam_.target, cam_.up, pl);
       Camera mc = cam_;
       mc.eye = rc.eye; mc.target = rc.target; mc.up = rc.up;
+      if (md.s.cullRadius > 0.f) mc.farZ = std::min(mc.farZ, std::max(mc.nearZ + 0.1f, length(mc.eye - pl.point) + md.s.cullRadius));
       const Mat4 mview = Mat4::lookAt(mc.eye, mc.target, mc.up);
       const Mat4 mproj = mc.projection(static_cast<f32>(reflW_[i]), static_cast<f32>(reflH_[i]), reversedZ_);
       mirrorVp_[i] = mproj * mview;
+
+      // Frustum da camera espelhada recortado pelo proprio plano do espelho (descarta objetos atras do espelho na GPU).
+      render::Frustum mFrustum{};
+      bool emMir = false, persistMir = false;
+      if (hasEm || hasPersist) {
+        const Mat4 mvpFr = reversedZ_ ? (mc.projection(static_cast<f32>(reflW_[i]), static_cast<f32>(reflH_[i]), false) * mview) : mirrorVp_[i];
+        mFrustum = render::frustumFromViewProj(mvpFr.m, dev_->backend() != rhi::Backend::GLES);
+        mFrustum.p[4] = {{pl.normal.x, pl.normal.y, pl.normal.z}, -dot(pl.normal, pl.point) - 1e-4f};
+        if (hasEm) {
+          render::EmView mv = mainEmView;
+          mv.frustum = mFrustum;
+          mv.eye[0] = mc.eye.x; mv.eye[1] = mc.eye.y; mv.eye[2] = mc.eye.z;
+          mv.ortho = mc.ortho;
+          const Mat4 projStd = mc.projection(static_cast<f32>(reflW_[i]), static_cast<f32>(reflH_[i]), false);
+          mv.pxScale = mc.ortho ? static_cast<f32>(reflH_[i]) / std::max(mc.orthoHeight, 1e-3f) : 0.5f * static_cast<f32>(reflH_[i]) * projStd.m[1][1];
+          render::EmCullSettings mCull = emCull_;
+          mCull.frustum = true;
+          emMir = scene_.cull(mv, mCull, false);
+          anyEmCull = true;
+        }
+        if (hasPersist) {
+          persistMir = runPersistCull(mFrustum);
+          anyPersistCull = true;
+        }
+      }
+      if (runs.empty() && !emMir && !persistMir && !mirrorSky) continue;
+
       FrameCB mfc = base;   // mesmas luzes, sombras e sondas do quadro; so a camera muda
       mfc.viewProj = mirrorVp_[i]; mfc.view = mview;
       mfc.camera[0] = mc.eye.x; mfc.camera[1] = mc.eye.y; mfc.camera[2] = mc.eye.z;
@@ -2076,20 +2169,51 @@ private:
 
       const f32 depthClear = reversedZ_ ? 0.f : 1.f;
       auto c = dev_->beginCommands();
-      c->begin(reflColor_[i], reflDepth_[i], clear_.x, clear_.y, clear_.z, clearAlpha_, depthClear);
-      bindScene(c.get(), pipeDs_);                 // pipeline sem cull (dupla face): o reflexo inverte o sentido das faces
-      c->setUniform(0, mirrorFrameCb_[i]);         // a camera espelhada substitui o frame deste passe
-      c->setStorage(4, mirrorInstBuf_[i]);
-      for (const Run& r : runs) {
-        bindBatch(*c, r.first);
-        c->setTexture(0, r.d->tex.isNull() ? white_ : r.d->tex);
-        if (normalSlot_) c->setTexture(kNormalMapSlot, r.d->ntex.isNull() ? white_ : r.d->ntex);
-        c->setVertexBuffer(r.d->mesh->vertex); c->setIndexBuffer(r.d->mesh->index);
-        c->drawIndexed(r.d->mesh->count, r.count);
+      // Limpa com alfa 0: o skybox refletido preenche apenas o fundo (blendUnder) e mirror.hlsl mascara o vazio quando nao ha skybox.
+      c->begin(reflColor_[i], reflDepth_[i], clear_.x, clear_.y, clear_.z, 0.f, depthClear);
+      if (!runs.empty()) {
+        bindScene(c.get(), pipeDs_);                 // pipeline sem cull (dupla face): o reflexo inverte o sentido das faces
+        c->setTexture(9, white_);                    // ao_ e da camera principal (outra vista/resolucao): usa AO neutro no reflexo
+        c->setUniform(0, mirrorFrameCb_[i]);
+        c->setStorage(4, mirrorInstBuf_[i]);
+        for (const Run& r : runs) {
+          bindBatch(*c, r.first);
+          c->setTexture(0, r.d->tex.isNull() ? white_ : r.d->tex);
+          if (normalSlot_) c->setTexture(kNormalMapSlot, r.d->ntex.isNull() ? white_ : r.d->ntex);
+          c->setVertexBuffer(r.d->mesh->vertex); c->setIndexBuffer(r.d->mesh->index);
+          c->drawIndexed(r.d->mesh->count, r.count);
+        }
+      }
+      if (persistMir) {
+        bindScene(c.get(), pipeDs_);
+        c->setTexture(9, white_);
+        c->setUniform(0, mirrorFrameCb_[i]);
+        c->setStorage(4, persistCompact_);
+        for (size_t pbi = 0; pbi < persistBatches_.size(); ++pbi) {
+          const PersistBatch& pb = persistBatches_[pbi];
+          const GpuMesh& g = upload(*pb.mesh);
+          bindBatch(*c, pb.first);
+          c->setTexture(0, pb.tex.isNull() ? white_ : pb.tex);
+          if (normalSlot_) c->setTexture(kNormalMapSlot, pb.ntex.isNull() ? white_ : pb.ntex);
+          c->setVertexBuffer(g.vertex); c->setIndexBuffer(g.index);
+          c->drawIndexedIndirect(persistArgs_, static_cast<u32>(pbi * sizeof(rhi::DrawIndexedIndirectArgs)));
+        }
+      }
+      if (emMir) {
+        bindScene(c.get(), pipeEmDs_);
+        c->setTexture(9, white_);
+        c->setUniform(0, mirrorFrameCb_[i]);
+        c->setStorage(4, scene_.instances());
+        c->setStorage(5, scene_.visible());
+        recordEmDraws(*c, render::RenderPassId::Opaque, true, -1, scene_.args(), &mFrustum, false);
       }
       c->end(); dev_->submit(*c);
+      if (mirrorSky) renderSkyboxTo(reflColor_[i], reflW_[i], reflH_[i], mc);
       mirrorActive_[i] = true;
     }
+    // Restaura buffers de culling da camera principal quando algum espelho usou os mesmos buffers na GPU.
+    if (anyEmCull) scene_.cull(mainEmView, emCull_, false);
+    if (anyPersistCull) runPersistCull(mainFrustum);
   }
 
   // Composicao dos espelhos renderizados neste quadro: a imagem refletida sobre o plano, pelo alfa do mirror.hlsl.
@@ -2195,7 +2319,7 @@ private:
     g.count = static_cast<u32>(m.idx.size());
     g.posKey = m.pos.data(); g.nVert = m.pos.size(); g.nIdx = m.idx.size(); g.rev = m.revision;
     g.vCap = packBuf_.size() * sizeof(f32); g.iCap = m.idx.size() * sizeof(u32);
-    g.bounds = meshSphere(m);
+    g.bounds = meshSphere(m, &g.halfExtents);
     return g;
   }
 
@@ -2218,7 +2342,7 @@ private:
     if (ib) dev_->updateBuffer(g.index, m.idx.data(), ib);
     g.count = static_cast<u32>(m.idx.size());
     g.posKey = m.pos.data(); g.nVert = m.pos.size(); g.nIdx = m.idx.size(); g.rev = m.revision; g.dynamic = true;
-    g.bounds = meshSphere(m);
+    g.bounds = meshSphere(m, &g.halfExtents);
     return g;
   }
 
@@ -2349,6 +2473,8 @@ private:
   u64 persistBuildBytes_ = 0, persistBuilds_ = 0;
   u32 cpuVisibleOpaque_ = 0;
   std::vector<InstanceGPU> instCpu_, emiCpu_, transCpu_;
+  std::vector<Mat4> ecsPartWorlds_;
+  std::vector<Vec3> ecsPartAlbedo_, ecsPartEmissive_;
   std::vector<PrepassInstanceGPU> prepassCpu_;
   std::array<ShadowQueue, LightPrism::kMaxCsmCascades> csmQueues_;
   std::array<ShadowQueue, kMaxPointShadowLights * kMaxPointShadowFaces> pointQueues_;
@@ -2370,7 +2496,7 @@ private:
   bool ssrOn_ = false, ssrReady_ = false;
   // ---- Espelho planar (docs/planos/54) ----
   static constexpr u32 kMaxMirrors = 4;   // espelhos por quadro: cada um renderiza a cena de novo, na sua escala
-  struct MirrorDraw { const GpuMesh* mesh = nullptr; Mat4 world; render::mirror::Settings s; };
+  struct MirrorDraw { const GpuMesh* mesh = nullptr; Mat4 world; render::mirror::Settings s; u32 drawIndex = ~0u; };
   struct MirrorGPU { Mat4 world, vp, reflVp; f32 params[4]; f32 eyeFade[4]; };   // igual ao cbuffer MirrorCB de mirror.hlsl
   static_assert(sizeof(MirrorGPU) == 224, "layout do cbuffer MirrorCB");
   std::vector<MirrorDraw> mirrors_;

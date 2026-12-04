@@ -25,6 +25,7 @@
 #include "theme_colors.hpp"
 #include "console_model.hpp"   // LineEdit: o campo de renomear usa o mesmo editor de linha do Console
 #include "hierarchy_model.hpp"
+#include "hierarchy_text_scale.hpp"
 #include "ui_scrollbar.hpp"
 #include "i18n.hpp"
 #include "image_io.hpp"
@@ -94,7 +95,7 @@ struct Source {
 // Itens do menu "+ Create", na ordem exibida. O main.cpp cria o objeto pelo indice.
 inline constexpr const char* kCreateLabels[] = {"Empty object", "Cube", "Sphere", "Plane", "Camera",
                                                 "Main Camera (Principal)", "Global Light", "Point Light", "Audio Source", "Canvas",
-                                                "Particle", "Particle (fire)", "Light Probe", "Sprite"};
+                                                "Particle", "Particle (fire)", "Light Probe", "Sprite", "Camera 2D"};
 inline constexpr int kCreateCount = static_cast<int>(sizeof(kCreateLabels) / sizeof(kCreateLabels[0]));   // a lista e a unica fonte
 
 // Medidas fixas da janela (alturas de linha, recuos, fontes e camadas Z dos menus).
@@ -181,6 +182,13 @@ class HierarchyPanel {
     HierarchyPanel(const HierarchyPanel&) = delete;
     HierarchyPanel& operator=(const HierarchyPanel&) = delete;
 
+    // Escala do texto da lista (slider da barra). O host le para gravar em editor_settings.json e escreve ao abrir o editor.
+    [[nodiscard]] float textScale() const { return textScale_; }
+    void setTextScale(float s) {
+        textScale_ = hierarchy_text_scale::clampScale(s);
+        clampScroll();
+    }
+
     // Pedido do X da moldura (lido e zerado pelo host).
     bool consumeClose() {
         const bool v = closeRequested_;
@@ -220,7 +228,7 @@ class HierarchyPanel {
                     menuFirst_ = std::clamp(menuFirst_ - static_cast<int>(e.wheel.y), 0, maxMenuFirst());
                     return true;
                 }
-                scrollBy(-e.wheel.y * Metrics::kListRowH * Metrics::kWheelRows);
+                scrollBy(-e.wheel.y * rowH() * Metrics::kWheelRows);
                 return true;
             case SDL_EVENT_KEY_DOWN:
                 return onKey(e.key.key, static_cast<SDL_Keymod>(e.key.mod));
@@ -327,10 +335,24 @@ class HierarchyPanel {
         return {0.f, Metrics::kToolbarH, rect_.w - Metrics::kScrollLane, rect_.h - Metrics::kToolbarH};
     }
     // Y da linha na janela, ja descontada a rolagem.
-    [[nodiscard]] float rowTop(std::size_t row) const {
-        return Metrics::kToolbarH + static_cast<float>(row) * Metrics::kListRowH - scrollY_;
+    // Altura da linha e fonte da lista: escaladas pelo slider da barra do topo (1.0 = Metrics).
+    [[nodiscard]] float rowH() const { return Metrics::kListRowH * textScale_; }
+    [[nodiscard]] float listFont() const { return Metrics::kListFont * textScale_; }
+    // Caixa do slider de texto na barra do topo (coordenadas locais da janela), a direita dos botoes.
+    [[nodiscard]] sui::Box scaleBox() const {
+        return {rect_.w - kScaleBoxW - Metrics::kPad, 0.f, kScaleBoxW, Metrics::kToolbarH};
     }
-    [[nodiscard]] float contentH() const { return static_cast<float>(model_.RowCount()) * Metrics::kListRowH; }
+    // Posiciona o slider pela posicao do mouse e reajusta a rolagem (a lista muda de altura).
+    void setScaleFromX(float x) {
+        const sui::Box sb = scaleBox();
+        const float trackX = sb.x + kScaleLabelW, trackW = sb.w - kScaleLabelW;
+        textScale_ = hierarchy_text_scale::scaleFromSlider((x - rect_.x - trackX) / trackW);
+        clampScroll();
+    }
+    [[nodiscard]] float rowTop(std::size_t row) const {
+        return Metrics::kToolbarH + static_cast<float>(row) * rowH() - scrollY_;
+    }
+    [[nodiscard]] float contentH() const { return static_cast<float>(model_.RowCount()) * rowH(); }
     [[nodiscard]] float maxScroll() const { return std::max(0.f, contentH() - listBox().h); }
     void clampScroll() { scrollY_ = std::clamp(scrollY_, 0.f, maxScroll()); }
     // Rola a lista e prende a rolagem nos limites.
@@ -345,7 +367,7 @@ class HierarchyPanel {
         const float lx = x - rect_.x;
         const float ly = y - rect_.y;
         if (!listBox().contains(lx, ly)) return npos;
-        const std::size_t row = static_cast<std::size_t>((ly - Metrics::kToolbarH + scrollY_) / Metrics::kListRowH);
+        const std::size_t row = static_cast<std::size_t>((ly - Metrics::kToolbarH + scrollY_) / rowH());
         return row < model_.RowCount() ? row : npos;
     }
 
@@ -461,8 +483,8 @@ class HierarchyPanel {
         const hm::Id id = model_.Selected();
         for (std::size_t row = 0; row < model_.RowCount(); ++row) {
             if (model_.IdOfRow(row) != id) continue;
-            const float top = static_cast<float>(row) * Metrics::kListRowH;
-            const float bottom = top + Metrics::kListRowH;
+            const float top = static_cast<float>(row) * rowH();
+            const float bottom = top + rowH();
             if (top < scrollY_) scrollY_ = top;
             if (bottom > scrollY_ + listBox().h) scrollY_ = bottom - listBox().h;
             clampScroll();
@@ -524,6 +546,11 @@ class HierarchyPanel {
             closeMenus();
             hoverCreateItem_ = -1;
             if (item >= 0) pending_.push_back(Action{Act::Create, hm::NoId, hm::NoId, item, {}});
+            return true;
+        }
+        if (scaleBox().contains(x - rect_.x, y - rect_.y)) {   // slider de texto: o clique ja ajusta, e o arraste segue
+            scaleDrag_ = true;
+            setScaleFromX(x);
             return true;
         }
         switch (buttonAt(x, y)) {
@@ -620,6 +647,7 @@ class HierarchyPanel {
 
     // Mouse movendo: arrasto da barra de rolagem, selecao de texto da renomeacao e hover/arraste de linhas.
     bool onMotion(float x, float y) {
+        if (scaleDrag_) { setScaleFromX(x); return true; }   // arraste do slider de texto segue o mouse
         if (bar_.pointerMove(x - rect_.x, y - rect_.y, scrollY_)) clampScroll();
         if (bar_.dragging()) return true;   // o arraste segue com o mouse fora da lista
         if (renameDragging_ && renaming_) {
@@ -646,6 +674,7 @@ class HierarchyPanel {
 
     // Soltar o botao: encerra arrasto (barra, selecao de texto ou linha) e aplica o resultado.
     bool onUp(float x, float y) {
+        if (scaleDrag_) { scaleDrag_ = false; return true; }
         if (bar_.pointerUp()) return true;
         if (renameDragging_) {
             renameDragging_ = false;
@@ -675,14 +704,14 @@ class HierarchyPanel {
         targets.push_back({sui::handleFor(0), {{0.f, Metrics::kToolbarH}, {list.w, list.h}}, "hier-entity"});
         const auto range = visibleRange();
         for (std::size_t row = range.first; row < range.first + range.count; ++row) {
-            targets.push_back({sui::handleFor(static_cast<std::uint32_t>(row + 1)), {{0.f, rowTop(row)}, {list.w, Metrics::kListRowH}}, "hier-entity"});
+            targets.push_back({sui::handleFor(static_cast<std::uint32_t>(row + 1)), {{0.f, rowTop(row)}, {list.w, rowH()}}, "hier-entity"});
         }
         return targets;
     }
 
     // Faixa de linhas realmente visiveis (so essas sao montadas).
     [[nodiscard]] hm::RowRange visibleRange() const {
-        return hm::VisibleRange(model_.RowCount(), scrollY_, Metrics::kListRowH, listBox().h);
+        return hm::VisibleRange(model_.RowCount(), scrollY_, rowH(), listBox().h);
     }
 
     // Teclas: durante renomear vao para o campo; senao setas/Enter navegam a arvore, F2 renomeia e Esc cancela arrasto e menus.
@@ -786,7 +815,7 @@ class HierarchyPanel {
     // Move o cursor/selecao do campo de renomear para o ponto do mouse.
     void moveRenameCaret(float x, float y) {
         const sui::Box field = renameField();
-        const ST::TextLayoutResult layout = list_.layout(rename_.text(), Metrics::kListFont);
+        const ST::TextLayoutResult layout = list_.layout(rename_.text(), listFont());
         const std::size_t caret = ST::FindInsertionOffset(layout, {std::max(0.f, x - rect_.x - field.x),
                                                                   std::max(0.f, y - rect_.y - field.y)});
         rename_.moveCaretTo(caret, renameDragging_);
@@ -797,7 +826,7 @@ class HierarchyPanel {
         const std::size_t row = findRow(renameId_);
         if (row == npos) return {};
         const float x = static_cast<float>(model_.DepthOfRow(row)) * Metrics::kIndent + Metrics::kPad + labelOffset();
-        return {x, rowTop(row) + 2.f, listBox().w - x - Metrics::kToggle * 2.f - Metrics::kPad * 2.f, Metrics::kListRowH - 4.f};
+        return {x, rowTop(row) + 2.f, listBox().w - x - Metrics::kToggle * 2.f - Metrics::kPad * 2.f, rowH() - 4.f};
     }
 
     // Linha do objeto com esse id (npos se nao aparece).
@@ -997,7 +1026,16 @@ class HierarchyPanel {
         float x = addButton(Button::Create, T("+ Create"), createX_, state.create);
         x = addButton(Button::Duplicate, T("Duplicate"), x, state.duplicate);
         (void)addButton(Button::Delete, T("Delete"), x, state.remove);
-    }
+        // Slider de texto (a direita da barra): rotulo "Text", trilho e polegar na posicao da escala atual.
+        const sui::Box sb = scaleBox();
+        const float mid = sb.y + sb.h * 0.5f;
+        const float trackX = sb.x + kScaleLabelW, trackW = sb.w - kScaleLabelW;
+        const float textY = mid - toolbar_.lineHeight(Metrics::kToolbarBtnFont) * 0.5f;
+        toolbar_.addText(sb.x, textY, T("Text"), Metrics::kToolbarBtnFont, theme_.textDim, kScaleLabelW - 4.f);
+        toolbar_.addSolid(trackX, mid - 2.f, trackW, 4.f, colors_.btn, 0.2f);
+        const float knobX = trackX + hierarchy_text_scale::sliderPos(textScale_) * trackW;
+        toolbar_.addSolid(knobX - 4.f, mid - 8.f, 8.f, 16.f, colors_.toggleOn, 0.21f);
+    }   // o clique no slider e tratado em onDown (scaleBox), antes dos botoes
 
     // Desenha um botao da barra e devolve o X do proximo. Bloqueado = texto apagado; mouse em cima = fundo de hover.
     float addButton(Button which, const char* label, float x, bool enabled = true) {
@@ -1033,28 +1071,28 @@ class HierarchyPanel {
         if (!item) return;
         const bool selected = id == model_.Selected();
         const float rowX = static_cast<float>(model_.DepthOfRow(row)) * Metrics::kIndent;
-        if (selected) list_.addSolid(0.f, y, list.w, Metrics::kListRowH, colors_.rowSel, 0.15f);
-        else if (row == hoverRow_) list_.addSolid(0.f, y, list.w, Metrics::kListRowH, colors_.rowHover, 0.15f);
+        if (selected) list_.addSolid(0.f, y, list.w, rowH(), colors_.rowSel, 0.15f);
+        else if (row == hoverRow_) list_.addSolid(0.f, y, list.w, rowH(), colors_.rowHover, 0.15f);
         if (drag_.Phase() == Dd::DragPhase::Dragging && drag_.HoveredTarget() && drag_.HoveredTarget()->index == row + 1) {
-            list_.addSolid(0.f, y, list.w, Metrics::kListRowH, colors_.dropOn, 0.16f);
+            list_.addSolid(0.f, y, list.w, rowH(), colors_.dropOn, 0.16f);
         }
-        const float textY = y + (Metrics::kListRowH - list_.lineHeight(Metrics::kListFont)) * 0.5f;
+        const float textY = y + (rowH() - list_.lineHeight(listFont())) * 0.5f;
         const float expanderX = rowX + Metrics::kPad;
         if (model_.RowHasChildren(row)) {
-            list_.addText(expanderX, textY, model_.RowExpanded(row) ? "-" : "+", Metrics::kListFont, theme_.text, Metrics::kExpander);
+            list_.addText(expanderX, textY, model_.RowExpanded(row) ? "-" : "+", listFont(), theme_.text, Metrics::kExpander);
         }
         const float iconX = expanderX + Metrics::kExpander + 4.f;
-        const float iconY = y + (Metrics::kListRowH - Metrics::kIcon) * 0.5f;
+        const float iconY = y + (rowH() - Metrics::kIcon) * 0.5f;
         addKindIcon(iconX, iconY, item->kind);
         const float labelX = iconX + Metrics::kIcon + 6.f;
         const float lockX = list.w - Metrics::kToggle - Metrics::kPad;
         const bool isElem = item->kind == hm::Kind::Element;   // linha de acesso a elemento de UI: sem olho nem cadeado
         const float labelW = (isElem ? list.w - Metrics::kPad : lockX - Metrics::kToggleGap - Metrics::kToggle - Metrics::kPad) - labelX;
         const bool editing = renaming_ && id == renameId_;
-        if (!editing) list_.addText(labelX, textY, item->label, Metrics::kListFont, item->hidden ? theme_.textDim : theme_.text, labelW);
+        if (!editing) list_.addText(labelX, textY, item->label, listFont(), item->hidden ? theme_.textDim : theme_.text, labelW);
         if (editing) addRenameText(labelX, y);
         if (isElem) return;
-        const float toggleY = y + (Metrics::kListRowH - Metrics::kToggle) * 0.5f;
+        const float toggleY = y + (rowH() - Metrics::kToggle) * 0.5f;
         const float eyeX = lockX - Metrics::kToggle - Metrics::kToggleGap;
         addIcon(eyeX, toggleY, Metrics::kToggle, kEyeCell, item->hidden ? colors_.toggleOff : colors_.toggleOn);
         addIcon(lockX, toggleY, Metrics::kToggle, kLockCell, item->locked ? colors_.lockOn : colors_.toggleOff);
@@ -1064,9 +1102,9 @@ class HierarchyPanel {
     void addRenameText(float labelX, float y) {
         const sui::Box field = renameField();
         list_.addSolid(field.x, field.y, field.w, field.h, colors_.field, 0.3f);
-        const float textY = y + (Metrics::kListRowH - list_.lineHeight(Metrics::kListFont)) * 0.5f;
+        const float textY = y + (rowH() - list_.lineHeight(listFont())) * 0.5f;
         const std::string& text = rename_.text();
-        const ST::TextLayoutResult layout = list_.layout(text, Metrics::kListFont);
+        const ST::TextLayoutResult layout = list_.layout(text, listFont());
         if (rename_.hasSelection()) {
             const auto [begin, end] = rename_.selectionRange();
             const float firstX = ST::GetCaretRect(layout, static_cast<std::uint32_t>(begin)).position.x;
@@ -1074,9 +1112,9 @@ class HierarchyPanel {
             list_.addSolid(labelX + std::min(firstX, lastX), textY, std::abs(lastX - firstX), layout.lineHeight, colors_.rowSel,
                            0.4f);
         }
-        list_.addText(labelX, textY, text, Metrics::kListFont, theme_.text, field.w);
+        list_.addText(labelX, textY, text, listFont(), theme_.text, field.w);
         const float caretX = labelX + ST::GetCaretRect(layout, static_cast<std::uint32_t>(rename_.caret())).position.x;
-        list_.addSolid(caretX, y + 4.f, 1.f, Metrics::kListRowH - 8.f, colors_.caret, 0.4f);
+        list_.addSolid(caretX, y + 4.f, 1.f, rowH() - 8.f, colors_.caret, 0.4f);
     }
 
     // Barra de rolagem unica do editor (ui_scrollbar.hpp), na faixa reservada a direita da lista.
@@ -1184,6 +1222,10 @@ class HierarchyPanel {
     float scrollY_ = 0.f;
     ui_scrollbar::Scrollbar bar_;
     std::size_t hoverRow_ = npos;
+    static constexpr float kScaleBoxW = 150.f;   // largura do slider de texto (rotulo + trilho)
+    static constexpr float kScaleLabelW = 40.f;  // parte do slider reservada ao rotulo "Text"
+    float textScale_ = hierarchy_text_scale::kDefault;   // escala do texto e da linha da lista (slider da barra)
+    bool scaleDrag_ = false;                      // o arraste do slider esta em curso
     Button hoverButton_ = Button::None;   // botao da barra sob o mouse (fundo de hover)
     std::vector<std::pair<sui::Box, Button>> buttons_;
     float createX_ = 0.f;

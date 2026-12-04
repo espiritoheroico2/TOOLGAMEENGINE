@@ -103,7 +103,7 @@ inline void printBenchReport(const BenchRun& r, editor::Editor& ed) {
                   static_cast<unsigned long long>(ps.drawCalls), static_cast<unsigned long long>(ps.instances));
     }
   }
-  if (r.fxBench > 0) { size_t fxAlive = 0; for (auto& [k, rt] : ed.fxRt) if (rt.sys) fxAlive += rt.sys->alive();
+  if (r.fxBench > 0) { size_t fxAlive = 0; for (auto& [k, rt] : ed.fxRt) fxAlive += ed.fxRuntimeAlive(rt);
     std::printf("ECS bench:   particles v2: %zu alive, %llu quads submitted last view, render %s, pass available %s, drawn on GPU last frame %u\n", fxAlive,
                 static_cast<unsigned long long>(ed.fxQuadsLast), ed.fxRender ? "on" : "off", ed.gpu.particlesAvailable() ? "yes" : "no", ed.gpu.particlesDrawn()); }
   // Zonas de tempo de GPU (so com TOOL_GPU_TIMERS=1): media por zona sobre os quadros medidos. Nao imprime nada se desligado.

@@ -23,6 +23,9 @@ inline constexpr SU::UIHandle kScenesHandle{0xE0000003u, 1u};
 inline constexpr SU::UIHandle kAssetsHandle{0xE0000004u, 1u};
 inline constexpr SU::UIHandle kCodingHandle{0xE0000005u, 1u};
 inline constexpr SU::UIHandle kNarrativeHandle{0xE0000006u, 1u};
+inline constexpr SU::UIHandle kShaderGraphHandle{0xE0000007u, 1u};   // Shader Graph (janela SpriteUI)
+inline constexpr SU::UIHandle kFluidHandle{0xE0000008u, 1u};        // Fluid Mechanics (janela SpriteUI)
+inline constexpr SU::UIHandle kSssCurveHandle{0xE0000009u, 1u};     // Subsurface Prismatic: curvas (janela SpriteUI)
 
 struct Area {
   float x = 0.f, y = 0.f, w = 0.f, h = 0.f;

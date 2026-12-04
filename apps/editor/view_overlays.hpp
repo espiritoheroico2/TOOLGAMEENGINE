@@ -18,6 +18,7 @@
 #include "canvas_edit.hpp"
 #include "canvas_paint.hpp"
 #include "canvas_widgets.hpp"
+#include "ui_element_scale.hpp"
 #include "image_io.hpp"
 #include "view_painter.hpp"
 #include "editor_state.hpp"
@@ -95,7 +96,27 @@ inline void buildParticles(Editor& ed, const tool::Camera& cam, sui::Box area, t
     w.each<ParticleFxComp>([&](tool::Entity e, ParticleFxComp& pc) {
       if (w.has<Inactive>(e)) return;
       auto fit = ed.fxRt.find(e.index);
-      if (fit == ed.fxRt.end() || !fit->second.sys) return;
+      if (fit == ed.fxRt.end()) return;
+      if (fit->second.usingEcs && ed.fxEcsWorld) {
+        const auto* ec = ed.fxEcsWorld->get(fit->second.ecsHandle);
+        if (!ec || ec->pool.alive() == 0) return;
+        const auto& ep = ec->pool;
+        const tool::u32 strideEcs = std::max<tool::u32>(1u, ep.alive() / 3000u);
+        for (tool::u32 i = 0; i < ep.alive(); i += strideEcs) {
+          const tool::Vec3 p{ep.px[i], ep.py[i], pc.mode2D ? 0.f : ep.pz[i]};
+          vm::Pixel s{}, sr{};
+          if (!toScr(p, s) || !toScr(p + right * (ep.size[i] * 0.5f), sr)) continue;
+          const float r = std::max(1.f, std::hypot(sr.x - s.x, sr.y - s.y));
+          if (s.x + r < area.x || s.x - r > area.x + area.w || s.y + r < area.y || s.y - r > area.y + area.h) continue;
+          const tool::u32 col = ep.color[i];
+          const float a = static_cast<float>(col >> 24) / 255.f;
+          if (a <= 0.01f) continue;
+          const float cr = static_cast<float>(col & 255u) / 255.f, cg = static_cast<float>((col >> 8) & 255u) / 255.f, cb = static_cast<float>((col >> 16) & 255u) / 255.f;
+          out.circleFilled(s, r, view::rgbaF(cr, cg, cb, a * 0.6f));
+        }
+        return;
+      }
+      if (!fit->second.sys) return;
       const auto& pool = fit->second.sys->pool();
       const tool::u32 stride = std::max<tool::u32>(1u, pool.alive() / 3000u);
       tool::u32 k = 0;
@@ -186,10 +207,13 @@ inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool in
   std::stable_sort(order.begin(), order.end(), [&cv](int p, int q) { return cv.items[p].z < cv.items[q].z; });
   for (int i : order) {
     UiElem& it = cv.items[i];
-    const vm::Pixel a{r.x + it.x * r.w, r.y + it.y * r.h};
-    const vm::Pixel b{a.x + it.w * r.w, a.y + it.h * r.h};
+    // Escala do elemento: a caixa cresce a partir do centro; texto e quebra de linha acompanham o mesmo fator.
+    const float sc = editor::ui_element_scale::clampScale(it.scale);
+    const auto eb = editor::ui_element_scale::scaledBox(it.x, it.y, it.w, it.h, sc);
+    const vm::Pixel a{r.x + eb.x * r.w, r.y + eb.y * r.h};
+    const vm::Pixel b{a.x + eb.w * r.w, a.y + eb.h * r.h};
     const std::string txt = uiFormat(ed, it.text);
-    const float fs = kUiFont * it.fontScale * std::max(0.5f, r.h / 600.f);
+    const float fs = kUiFont * it.fontScale * std::max(0.5f, r.h / 600.f) * sc;
     const view::Color col = canvas_paint::shapeColor(it.color);
     auto label = [&](view::Color c) { out.text({(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f - fs * 0.5f}, txt, fs, c, true, b.x - a.x); };
     // Sombra do elemento: deslocamento e blur em pixels de projeto, escalados para a tela.
@@ -205,9 +229,9 @@ inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool in
     switch (kind) {
       case UiKind::Text:
         if (it.wrapWidth > 0.f) {
-          auto putWrapped = [&](vm::Pixel at, view::Color c) { out.textWrapped(at, txt, fs, c, it.wrapWidth * k); };
+          auto putWrapped = [&](vm::Pixel at, view::Color c) { out.textWrapped(at, txt, fs, c, it.wrapWidth * k * sc); };
           canvas_paint::drawShadowText(a, sh, putWrapped);
-          out.textWrapped(a, txt, fs, col, it.wrapWidth * k);
+          out.textWrapped(a, txt, fs, col, it.wrapWidth * k * sc);
         } else {
           canvas_paint::drawShadowText(a, sh, [&](vm::Pixel at, view::Color c) { out.text(at, txt, fs, c); });
           out.text(a, txt, fs, col);

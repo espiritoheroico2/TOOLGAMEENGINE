@@ -78,6 +78,8 @@ public:
   bool vsync_ = true;   // SyncInterval do Present: 1 espera o monitor; o editor desliga ao usar limite de FPS
   dl::RefCntAutoPtr<dl::ITexture> staging_;   // textura de leitura reaproveitada (readTexture)
   dl::Uint32 stagingW_ = 0, stagingH_ = 0; dl::TEXTURE_FORMAT stagingFmt_ = dl::TEX_FORMAT_UNKNOWN;
+  dl::RefCntAutoPtr<dl::IBuffer> readBufStaging_;   // buffer de leitura reaproveitado (readBuffer)
+  dl::Uint64 readBufStagingCap_ = 0;
   // Leitura assincrona (readTextureAsync): anel de 2 copias em voo por slot (evita pular 1 a cada 2 quadros quando a GPU
   // ainda esta copiando o quadro anterior, mantendo a taxa visual da Scene/Game sincronizada com o FPS real).
   static constexpr size_t kAsyncRing = 2;
@@ -101,7 +103,7 @@ public:
     for (auto& s : gpuSlots_) { s.samples.clear(); s.used = 0; }
     externalNudge.Release();
     graveyard_.clear(); pipelines_.clear(); objs_.clear();
-    staging_.Release(); asyncSlots_.clear(); fence_.Release(); frameFence_.Release();
+    staging_.Release(); readBufStaging_.Release(); readBufStagingCap_ = 0; asyncSlots_.clear(); fence_.Release(); frameFence_.Release();
     if (device) device->IdleGPU();
     swapchain.Release();
     if (ctx) { ctx->Flush(); ctx->WaitForIdle(); }
@@ -674,24 +676,27 @@ public:
     return device->GetDeviceInfo().Features.RayTracing == dl::DEVICE_FEATURE_STATE_ENABLED;
   }
 
-  // Leitura sincrona de um buffer: copia para um buffer STAGING, espera a GPU e copia para a CPU.
+  // Leitura sincrona de um buffer: copia para um buffer STAGING reaproveitado, espera a GPU e copia para a CPU.
   bool readBuffer(BufferId b, std::vector<u8>& out) override {
     auto* buf = obj<dl::IBuffer>(b, Kind::Buffer);
     if (!buf) return false;
     const dl::Uint64 size = buf->GetDesc().Size;
-    dl::BufferDesc sd; sd.Name = "tool readback buffer"; sd.Size = size;
-    sd.Usage = dl::USAGE_STAGING; sd.BindFlags = dl::BIND_NONE; sd.CPUAccessFlags = dl::CPU_ACCESS_READ;
-    dl::RefCntAutoPtr<dl::IBuffer> st;
-    device->CreateBuffer(sd, nullptr, &st);
-    if (!st) return false;
-    ctx->CopyBuffer(buf, 0, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION, st, 0, size, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    if (!readBufStaging_ || readBufStagingCap_ < size) {
+      dl::BufferDesc sd; sd.Name = "tool readback buffer"; sd.Size = std::max<dl::Uint64>(size, 4096);
+      sd.Usage = dl::USAGE_STAGING; sd.BindFlags = dl::BIND_NONE; sd.CPUAccessFlags = dl::CPU_ACCESS_READ;
+      readBufStaging_.Release();
+      device->CreateBuffer(sd, nullptr, &readBufStaging_);
+      readBufStagingCap_ = readBufStaging_ ? sd.Size : 0;
+    }
+    if (!readBufStaging_) return false;
+    ctx->CopyBuffer(buf, 0, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION, readBufStaging_, 0, size, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     ctx->WaitForIdle(); // WaitForIdle envia (Flush) os comandos pendentes e espera
     dl::PVoid p = nullptr;
-    ctx->MapBuffer(st, dl::MAP_READ, kind == Backend::GLES ? dl::MAP_FLAG_NONE : dl::MAP_FLAG_DO_NOT_WAIT, p);
+    ctx->MapBuffer(readBufStaging_, dl::MAP_READ, kind == Backend::GLES ? dl::MAP_FLAG_NONE : dl::MAP_FLAG_DO_NOT_WAIT, p);
     if (!p) return false;
     out.resize(static_cast<size_t>(size));
     std::memcpy(out.data(), p, static_cast<size_t>(size));
-    ctx->UnmapBuffer(st, dl::MAP_READ);
+    ctx->UnmapBuffer(readBufStaging_, dl::MAP_READ);
     return true;
   }
   // Dados do pipeline do handle, ou nulo.

@@ -5,10 +5,12 @@
 #include "tool/core/parallel.hpp"
 #include "tool/ecs/world.hpp"
 #include "tool/physics/newtoon.hpp"
+#include "tool/physics/newtoon_2d.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <memory>
 #include <unordered_map>
 #include <vector>
 
@@ -53,8 +55,22 @@ inline Newtoon::Quat slerpQuat(const Newtoon::Quat& a, Newtoon::Quat b, float t)
   return Newtoon::Quat{a.x * s0 + b.x * s1, a.y * s0 + b.y * s1, a.z * s0 + b.z * s1, a.w * s0 + b.w * s1}.Normalized();
 }
 
+// Mundo 2D do Play (corpos com RigidBody2DComp). Separado do mundo 3D: nao usa BVH 3D nem colisao com corpos 3D.
+// Cada corpo i liga-se a entidade ents[i]; a pose 2D vai para Transform.pos[0..1] e a rotacao para rot[2] (graus).
+// O mundo fica em unique_ptr: PhysicsWorld2D tem mutex/atomic (nao copiavel), e PlayRuntime precisa de atribuicao (clear()).
+struct Physics2DRuntime {
+  std::unique_ptr<Newtoon::PhysicsWorld2D> world;
+  std::vector<Newtoon::Transform2D> tf;        // pose real de cada corpo (passo fixo)
+  std::vector<Newtoon::Transform2D> renderTf;  // pose interpolada para desenhar; reutilizado a cada quadro
+  std::vector<Newtoon::Rigidbody2D> rb;
+  std::vector<Newtoon::Collider2D> col;
+  std::vector<tool::Entity> ents;
+  bool built = false;
+};
+
 struct PlayRuntime {
   Newtoon::PhysicsWorld world;
+  Physics2DRuntime phys2d;                         // corpos 2D do Play (Escopo A do rigidbody 2D)
   std::vector<Newtoon::Transform> prevTf;          // pose no inicio do tick fixo anterior (para interpolacao visual)
   std::vector<Newtoon::Transform> tf;
   std::vector<Newtoon::Transform> renderTf;        // poses interpoladas de render (GetInterpolatedTransforms); reutilizado a cada quadro

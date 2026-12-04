@@ -782,7 +782,7 @@ private:
   }
 
   sui::Box nodeBox(const tool::Json& nd) const {
-    const float nx = nd["x"].asNumber(40.0), ny = nd["y"].asNumber(40.0);
+    const float nx = static_cast<float>(nd["x"].asNumber(40.0)), ny = static_cast<float>(nd["y"].asNumber(40.0));
     return {graphBox_.x + pan_.x + static_cast<float>(nx), graphBox_.y + pan_.y + static_cast<float>(ny), kNodeW, kNodeH};
   }
   SU::Vec2 graphPoint(float x, float y) const { return {x - graphBox_.x - pan_.x, y - graphBox_.y - pan_.y}; }

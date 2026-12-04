@@ -162,7 +162,7 @@ class Panel {
           return true;
         }
         if (inside(editorBox_, e.wheel.mouse_x, e.wheel.mouse_y)) {
-          field_->Wheel(-e.wheel.y * codeFont_ * 3.f);
+          (void)field_->Wheel(-e.wheel.y * codeFont_ * 3.f);
           return true;
         }
         return false;
@@ -924,7 +924,7 @@ class Panel {
   // Seta para cima/baixo: move o cursor uma linha e mantem ele visivel.
   void moveVertical(int dir, bool shift) {
     const ST::TextLayoutResult layout = fieldLayout();
-    if (dir < 0) field_->MoveUp(layout, shift); else field_->MoveDown(layout, shift);
+    if (dir < 0) (void)field_->MoveUp(layout, shift); else (void)field_->MoveDown(layout, shift);
     field_->KeepCaretVisible(fieldLayout(), contentSize(), style_);
   }
 

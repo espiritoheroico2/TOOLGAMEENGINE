@@ -21,6 +21,15 @@ public:
 
   // Avanca a simulacao do emissor em dt segundos: modulos, integracao, envelhecimento e remocao das mortas.
   virtual void simulate(EmitterComponent& e, f32 dt) = 0;
+
+  // Garante que os vetores da pool na CPU reflitam o estado vivo atual antes de ler (ex.: collectDraws).
+  virtual void syncToCpu(EmitterComponent&) {}
+
+  // Libera recursos externos associados ao emissor (ex.: buffers na GPU ao destruir o emissor).
+  virtual void release(const EmitterComponent&) {}
+
+  // Fim do passo do mundo: o backend pode ler de uma vez os resultados pendentes (1 espera por quadro, nao 1 por emissor).
+  virtual void endStep() {}
 };
 
 // Backend da CPU. Divide as linhas em blocos e usa tool::parallelFor (pool de threads da engine).

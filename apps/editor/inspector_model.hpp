@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -31,9 +32,10 @@ enum class Section : std::uint8_t {
     EntityManager,  // ajustes do Entity Manager (so no objeto Entity Manager)
     SolidBody,      // corpo solido estatico leve (Escopo 05)
     LightProbe,     // sonda de iluminacao e reflexo local (Light Prism)
-    SpriteRenderer  // sprite 2D: imagem, cor, espelho, pivo e ordem (plano 43, escopo 6)
+    SpriteRenderer, // sprite 2D: imagem, cor, espelho, pivo e ordem (plano 43, escopo 6)
+    RigidBody2D     // corpo rigido 2D (plano XY): forma, massa, gravidade propria e giro (Escopo A/B do rigidbody 2D)
 };
-inline constexpr std::size_t kSectionCount = 24;
+inline constexpr std::size_t kSectionCount = 25;
 
 // Recursos que o menu Add / Remove Resource adiciona e tira do objeto. As ferramentas tem uma entrada por tipo, na
 // mesma ordem de ToolKind (Jump, Move, Follow Target, Spin, On Collision).
@@ -43,7 +45,8 @@ enum class Resource : std::uint8_t {
     ParticlesFx,    // particulas (a ordem segue resourceLabel em inspector_panel.hpp)
     SolidBody,      // corpo solido estatico leve
     LightProbe,     // sonda de iluminacao / mapa de reflexo
-    SpriteRenderer  // sprite 2D (imagem e cor)
+    SpriteRenderer, // sprite 2D (imagem e cor)
+    RigidBody2D     // corpo rigido 2D (fim da lista: os valores antigos nao mudam)
 };
 
 // Estado de aberto e fechado de cada secao.
@@ -127,6 +130,40 @@ struct Range {
 }
 
 // Texto HEX de uma cor de 0 a 1: "#RRGGBB" em maiusculas. Valores fora da faixa sao prendidos.
+// Hora do dia em HH:MM (horas decimais, minutos arredondados): 8.0 -> "08:00", 13.5 -> "13:30".
+[[nodiscard]] inline std::string TimeText(float hours) {
+    const long total = std::lround(std::max(hours, 0.f) * 60.f);
+    char buf[12];
+    std::snprintf(buf, sizeof buf, "%02ld:%02ld", total / 60, total % 60);
+    return buf;
+}
+
+// Le um horario digitado "HH:MM" (ou "H:MM", espacos nas pontas) e devolve horas decimais. Hora 0..23 e minuto 0..59;
+// fora disso, texto vazio ou sem ":" a entrada e recusada e out nao muda. O resultado e prendido em [0, maxHours]
+// (o dia configurado), como um campo numerico.
+[[nodiscard]] inline bool ParseTime(std::string_view text, float maxHours, float& out) {
+    while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.remove_prefix(1);
+    while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) text.remove_suffix(1);
+    const std::size_t colon = text.find(':');
+    if (colon == std::string_view::npos || colon == 0 || colon + 1 >= text.size()) return false;
+    const auto readInt = [](std::string_view part, long& value) {
+        if (part.empty() || part.size() > 2) return false;
+        long v = 0;
+        for (char c : part) {
+            if (c < '0' || c > '9') return false;
+            v = v * 10 + (c - '0');
+        }
+        value = v;
+        return true;
+    };
+    long hh = 0, mm = 0;
+    if (!readInt(text.substr(0, colon), hh) || !readInt(text.substr(colon + 1), mm)) return false;
+    if (hh > 23 || mm > 59) return false;
+    const float hours = static_cast<float>(hh) + static_cast<float>(mm) / 60.f;
+    out = std::clamp(hours, 0.f, std::max(maxHours, 0.f));
+    return true;
+}
+
 [[nodiscard]] inline std::string HexText(const float rgb[3]) {
     char buf[12];
     const auto channel = [](float c) {

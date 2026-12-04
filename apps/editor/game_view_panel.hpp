@@ -236,14 +236,14 @@ private:
     }
     if (ev.kind == In::Kind::Down) {
       if (buttonAt(p, out)) return;
-      if (!v.playing) return;
+      // Pressionado vale fora do Play (feedback visual do botao); a acao so dispara durante o Play (abaixo).
       if (const auto hit = hitAt(v, p)) pressed_ = hit;
       return;
     }
     // Up: clique completo = soltar dentro do mesmo botao que foi apertado.
     if (pressed_) {
       const auto hit = hitAt(v, p);
-      if (hit && *hit == *pressed_) out.uiActions.push_back(v.cells[pressed_->first].hits[pressed_->second].action);
+      if (v.playing && hit && *hit == *pressed_) out.uiActions.push_back(v.cells[pressed_->first].hits[pressed_->second].action);
       pressed_.reset();
     }
   }
@@ -274,11 +274,10 @@ private:
     return std::nullopt;
   }
 
-  // Atualiza qual elemento da UI do jogo esta sob o mouse (so durante o Play).
+  // Atualiza qual elemento da UI do jogo esta sob o mouse. Vale tambem fora do Play (cor de hover do botao).
   void updateHover(const Values& v, vm::Pixel p) {
     hoverCell_ = static_cast<std::size_t>(-1);
     hoverIndex_ = -1;
-    if (!v.playing) return;
     if (const auto hit = hitAt(v, p)) {
       hoverCell_ = hit->first;
       hoverIndex_ = static_cast<int>(hit->second);

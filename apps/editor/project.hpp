@@ -404,6 +404,9 @@ struct SceneFile {
   std::string narrative; // grafo do Narrative Controller desta cena (relativo ao projeto), ex.: Assets/Narrative/Main.narr.json
   std::string script;    // codigo da cena (.js) que chama o Narrative Controller
   std::string presetPath; // arquivo de configuracao (JSON, render + fisica) desta cena; vazio = padrao do jogo
+  // Cor de fundo (RGB 0..1) usada como limpeza da vista em cenas 2D. Cena 2D nova ou sem a chave "background" = branco;
+  // cena 3D mantem a cor escura fixa do editor (nao lida daqui).
+  float background[3] = {0.08f, 0.09f, 0.11f};
   // Tipo da cena: false = 3D (completa); true = 2D (plano XY, camera ortografica, sem sombras/luzes/skybox 3D e sem malhas 3D ao abrir).
   // Gravado no JSON como "sceneType": "2d" ou "3d". Cena antiga (sem a chave) abre como 3D.
   bool twoD = false;
@@ -603,6 +606,7 @@ inline bool saveSceneFile(const Project& proj, tool::Scene& sc, const SceneFile&
   j.set("narrative", info.narrative); j.set("script", info.script);
   j.set("presetPath", info.presetPath);   // config personalizada da cena (vazio = padrao do jogo)
   j.set("sceneType", info.twoD ? "2d" : "3d");   // tipo da cena: 2D ou 3D (ver SceneFile::twoD)
+  j.set("background", ser::vec(info.background, 3));   // cor de fundo da cena 2D (ver SceneFile::background)
   j.set("entities", saveAllEntities(sc));
   return writeTextFile(proj.scenePath(info.name), j.dump());
 }
@@ -634,6 +638,9 @@ inline bool loadSceneFile(const Project& proj, tool::Scene& sc, const std::strin
   if (info.narrative.size() > 160 || info.script.size() > 160) { info.narrative.clear(); info.script.clear(); } // entrada nao confiavel
   info.presetPath = (*j)["presetPath"].asString();   // chave ausente (cena antiga) = vazio = padrao do jogo
   info.twoD = (*j)["sceneType"].asString() == "2d";   // chave ausente (cena antiga) = 3D
+  // Cor de fundo: se a chave existe, le; senao, cena 2D antiga recebe branco (o padrao novo) e 3D mantem a cor escura.
+  if (j->has("background")) ser::readVec((*j)["background"], info.background, 3);
+  else if (info.twoD) info.background[0] = info.background[1] = info.background[2] = 1.f;
   loadAllEntities(sc, (*j)["entities"]);
   return true;
 }

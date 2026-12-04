@@ -68,6 +68,14 @@ inline tool::Mat4 Editor::worldMatWalk(tool::Entity e) {
 // Com o cache ativo (durante renderScene) esta funcao e SOMENTE LEITURA: acerto devolve a matriz pre-calculada em
 // beginWorldMatFrame (todos os niveis); erro (entidade criada depois, sem Transform, adormecida) calcula sem gravar.
 // Nada de resize/escrita aqui: seguro para chamar de varias threads enquanto beginWorldMatFrame nao roda.
+// Matriz usada so para DESENHAR a malha: aplica o ajuste de pivo/eixos do objeto (MeshImportFix) por cima da matriz de mundo.
+// A hierarquia, a selecao e o gizmo seguem usando worldMat(), entao o ajuste nao muda os filhos nem o ponto do gizmo.
+inline tool::Mat4 Editor::drawMat(tool::Entity e) {
+  const tool::Mat4 w = worldMat(e);
+  const auto* fx = scene.world().get<MeshImportFix>(e);
+  return fx ? w * importFixMatrix(*fx) : w;
+}
+
 inline tool::Mat4 Editor::worldMat(tool::Entity e) {
   if (renderWorldMatCacheActive_) {
     const std::size_t slotIdx = static_cast<std::size_t>(e.index);

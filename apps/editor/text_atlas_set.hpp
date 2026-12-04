@@ -107,7 +107,7 @@ class TextAtlasSet {
     cfg.firstCodepoint = 0x20;
     cfg.lastCodepoint = 0x17F;
     ST::TruetypeAtlas out;
-    ST::BuildTruetypeAtlas(bytes_, cfg, out);
+    (void)ST::BuildTruetypeAtlas(bytes_, cfg, out);
     return out;
   }
 

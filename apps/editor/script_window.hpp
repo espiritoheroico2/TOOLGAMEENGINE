@@ -130,7 +130,7 @@ class Panel {
         return false;
       case SDL_EVENT_MOUSE_WHEEL:
         if (inside(editorBox_, e.wheel.mouse_x, e.wheel.mouse_y)) {
-          field_->Wheel(-e.wheel.y * editor::ui_style::uiFont(kFont) * 3.f);
+          (void)field_->Wheel(-e.wheel.y * editor::ui_style::uiFont(kFont) * 3.f);
           return true;
         }
         return false;
@@ -284,7 +284,7 @@ class Panel {
   bool showComplete() const { return showAll_ || completionWord(field_->Edit().Text(), field_->Edit().Caret()).size() >= 2; }
 
   // ---------- Pintura ----------
-  void buildBody(Editor& ed, const sui::Box& b) {
+  void buildBody(Editor&, const sui::Box& b) {
     view::ShapeList shapes;
     const float top = b.y + kPad;
     // Botoes.
@@ -498,7 +498,7 @@ class Panel {
 
   void moveVertical(int dir, bool shift) {
     const ST::TextLayoutResult layout = fieldLayout();
-    if (dir < 0) field_->MoveUp(layout, shift); else field_->MoveDown(layout, shift);
+    if (dir < 0) (void)field_->MoveUp(layout, shift); else (void)field_->MoveDown(layout, shift);
     field_->KeepCaretVisible(fieldLayout(), contentSize(), style_);
   }
 

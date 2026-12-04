@@ -21,7 +21,7 @@ struct MaterialAsset {
   float albedo[4] = {1.f, 1.f, 1.f, 1.f};   // RGBA; o alfa e usado na mistura
   float roughness = 0.5f;                   // 0..1
   float metallic = 0.f;                     // 0..1
-  float emissive[3] = {0.f, 0.f, 0.f};
+  float emissive[4] = {0.f, 0.f, 0.f, 1.f};   // RGBA; o alfa e so armazenado (a emissao soma RGB)
   float emissiveStrength = 0.f;             // >= 0
   std::string texture;                      // relativo ao projeto; vazio = sem textura
   Blend blend = Blend::Opaque;
@@ -77,6 +77,7 @@ inline MaterialAsset clamped(MaterialAsset m) {
   for (float& a : m.albedo) a = c01(a);
   m.roughness = c01(m.roughness);
   m.metallic = c01(m.metallic);
+  m.emissive[3] = c01(m.emissive[3]);
   m.emissiveStrength = (m.emissiveStrength != m.emissiveStrength) ? 0.f : std::max(0.f, m.emissiveStrength);
   if (!isKnownShader(m.shader)) m.shader = "pbr";
   // Campos novos: forca 0..2, tiling > 0 (invalido/NaN/<=0 vira 1), offset finito, cutoff 0..1.
@@ -100,7 +101,7 @@ inline bool fromJson(const std::string& text, MaterialAsset& out, std::string& e
   m.roughness = static_cast<float>((*j)["roughness"].asNumber(m.roughness));
   m.metallic = static_cast<float>((*j)["metallic"].asNumber(m.metallic));
   const auto& em = (*j)["emissive"].items();
-  for (size_t i = 0; i < 3 && i < em.size(); ++i) m.emissive[i] = static_cast<float>(em[i].asNumber(m.emissive[i]));
+  for (size_t i = 0; i < 4 && i < em.size(); ++i) m.emissive[i] = static_cast<float>(em[i].asNumber(m.emissive[i]));   // RGB antigo: alfa fica 1
   m.emissiveStrength = static_cast<float>((*j)["emissiveStrength"].asNumber(m.emissiveStrength));
   if (j->has("texture")) m.texture = (*j)["texture"].asString();
   if (j->has("blend")) {
