@@ -1,6 +1,6 @@
 ==============================================================================
  ToolEngine - HOW TO BUILD AND RUN THE EDITOR  (v0.2.3-beta)
- (Versao em portugues: COMO_COMPILAR.txt)
+ (Versao em portugues: docs/referencia/COMPILAR.md)
 ==============================================================================
 
 WHAT YOU GET

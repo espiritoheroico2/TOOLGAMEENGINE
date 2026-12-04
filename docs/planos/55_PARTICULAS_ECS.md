@@ -1,6 +1,6 @@
 # 55 - Biblioteca de partículas ECS (N07)
 
-Pedido N07 do `48_PEDIDOS_NOVOS_RECURSOS.md`: sistema de partículas refeito, nativo, orientado a dados e ECS, com
+Pedido N07 do `58_PEDIDOS_NOVOS_RECURSOS.md`: sistema de partículas refeito, nativo, orientado a dados e ECS, com
 milhões de partículas, fluidos, fumaça, nuvens e faíscas, aceitando malhas e shaders. Este plano cobre a
 **fase 1** (biblioteca, testes e medição) e a **fase 2** (faíscas, nuvens e fluido em CPU; caminho GPU por compute implementado e testado contra a CPU).
 

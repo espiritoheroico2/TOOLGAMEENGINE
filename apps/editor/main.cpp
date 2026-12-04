@@ -4223,15 +4223,23 @@ SDL_Renderer* createEditorRenderer(SDL_Window* window, bool forceSoftware, bool 
 
 } // namespace
 
-// O editor le assets/ (shaders, idiomas, temas) por caminho relativo. Para funcionar com dois cliques no .exe
-// (ou pelo Visual Studio), procuramos a raiz do projeto: pasta atual -> pastas acima do executavel -> pasta
-// de origem gravada na compilacao (TOOL_SOURCE_DIR). Ao achar, ela vira a pasta de trabalho.
+// O editor le assets/ (shaders, idiomas, temas) por caminho relativo e grava Project/, editor_settings.json e
+// editor_theme.json na pasta de trabalho. Por isso a pasta de trabalho e SEMPRE a pasta de execucao do editor
+// ("Projeto Final/", que o CMake preenche com assets/), e nunca a raiz do repositorio. Ordem de procura:
+//   1. pasta do executavel (dois cliques no .exe e build_editor);
+//   2. "Projeto Final/" dentro da pasta de origem gravada na compilacao (TOOL_SOURCE_DIR), para o F5 do Visual Studio;
+//   3. pasta atual, pastas acima do executavel e a propria raiz de origem (so como ultimo recurso, para builds antigos).
 void enterProjectRoot() {
   namespace fs = std::filesystem;
   std::error_code ec;
   auto isRoot = [&](const fs::path& p) { return fs::exists(p / "assets" / "shaders" / "hlsl" / "pbr.hlsl", ec); };
+  const char* base = SDL_GetBasePath();
+  if (base && isRoot(fs::path(base))) { fs::current_path(fs::path(base), ec); return; }
+#ifdef TOOL_SOURCE_DIR
+  if (isRoot(fs::path(TOOL_SOURCE_DIR) / "Projeto Final")) { fs::current_path(fs::path(TOOL_SOURCE_DIR) / "Projeto Final", ec); return; }
+#endif
   if (isRoot(fs::current_path(ec))) return;
-  if (const char* base = SDL_GetBasePath()) {
+  if (base) {
     fs::path p = fs::path(base);
     for (int i = 0; i < 8 && !p.empty(); ++i, p = p.parent_path()) {
       if (isRoot(p)) { fs::current_path(p, ec); return; }

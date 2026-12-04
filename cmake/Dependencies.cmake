@@ -5,7 +5,7 @@
 # Opcoes (PADRAO = o que o editor precisa):
 #   TOOL_WITH_SDL3 / TOOL_WITH_MINIAUDIO / TOOL_WITH_EDITOR  ligados
 #   TOOL_WITH_DILIGENT (GPU: Vulkan/OpenGL)  DESLIGADO por padrao: e opcional, baixa ~200 MB e demora; o editor
-#                      funciona completo com o renderizador em CPU. Veja HOW_TO_BUILD.txt para liga-lo.
+#                      funciona completo com o renderizador em CPU. Veja docs/referencia/COMPILAR.md para liga-lo.
 # Os presets dev/test/release/asan desligam tudo isso (compilacao so do nucleo, em segundos).
 include(FetchContent)
 set(FETCHCONTENT_QUIET ON)

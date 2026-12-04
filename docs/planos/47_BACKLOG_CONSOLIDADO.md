@@ -220,7 +220,7 @@ Criterio de pronto:
 
 ### Fase 5 - Pedidos novos (detalhes no plano 48)
 
-Pedidos feitos depois do fechamento da Fase 2. Detalhes e estado de cada item em [`48_PEDIDOS_NOVOS_RECURSOS.md`](48_PEDIDOS_NOVOS_RECURSOS.md).
+Pedidos feitos depois do fechamento da Fase 2. Detalhes e estado de cada item em [`58_PEDIDOS_NOVOS_RECURSOS.md`](58_PEDIDOS_NOVOS_RECURSOS.md).
 - Ajustes de UI: U01 (agrupar em abas), U02 (scrollbars), U03 (cores do tema), U04 (Hierarchy), U05 (Coding), U06 (fonte livre). Parcial em U01 a U03; U04 e U06 feitos; U05 ja existia.
 - Recursos: N01 fontes do projeto, N02 imagens no canvas e na UI, N03 escala nos elementos, N04 cena 2D, N05 Pong com subagente de fluxo, N06 color picker com alfa, N07 sistema de particulas, N08 milhoes de meshes, N09 estudo de fisica, N10 comentarios em todo o codigo, N11 limpeza da engine, N12 README.
 - Criterio de pronto: cada item com plano proprio ou atualizacao no plano 48, teste automatizado quando for funcional, e a bateria de testes de desempenho e interface feita depois do nucleo.

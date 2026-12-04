@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build and run the editor (Linux/macOS).  Usage: ./build_editor.sh [--gpu] [--no-run]
 # No internet, git or Ninja needed: all third-party sources are in third_party/.
-# --gpu needs third_party/DiligentCore (not shipped; see HOW_TO_BUILD.txt).
+# --gpu needs third_party/DiligentCore (not shipped; see docs/referencia/COMPILAR.md).
 set -uo pipefail
 cd "$(dirname "$0")"
 PRESET=editor; RUN=1

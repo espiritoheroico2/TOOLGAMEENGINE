@@ -36,14 +36,14 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 - **Modos 3D, 2D e Híbrido + Canvas:** escolha na criação de projeto e botão `3D`/`2D` na barra superior, além de UI de jogo com Canvas.
 - **Narrative Controller + Narrative Code:** editor visual de grafos (opcional no projeto) com 33 tipos de blocos, **30 fluxos prontos** (`docs/NARRATIVE_30_FLUXOS.md`) e transpilação automática para C++20 nativo (`.tool.cpp`) em hierarquia inata de 6 fases.
 - **Editor moderno em SpriteUI:** docking livre por bordas, cache LRU por painel, popups modais de confirmação (exclusão, nova cena, saída), Transformation Camera Gizmo (`X/-X/Y/-Y/Z/-Z`), Coding com árvore de pastas + syntax highlighting e Inspector padronizado.
-- **Suítes de testes e 3 protocolos automatizados:** `tests/` (núcleo), `apps/editor/tests/` (editor), `ToolEditor --selftest` (com 3 protocolos consecutivos de performance/regressão) e fuzzers em `fuzz/`.
+- **Suítes de testes e 3 protocolos automatizados:** `tests/` (núcleo), `apps/editor/tests/` (editor), `ToolEditor --selftest` (com 3 protocolos consecutivos de performance/regressão) e fuzzers em `tests/fuzz/`.
 
 ## Pontos fracos
 
 - 1 milhão de objetos ainda não é possível na GPU: estoura o heap dinâmico do Vulkan.
 - O sistema antigo de partículas (`ParticleComp`) foi removido (F5 do plano 0.9): cenas antigas são convertidas para `ParticleFxComp` ao abrir (`docs/planos/36_MIGRACAO_PARTICULAS.md`).
 - O passe de partículas v2 não existe em OpenGL.
-- Cena 2D existe (tipo de cena, grade e gizmo 2D), mas ainda falta o pivô do sprite no gizmo, a ordenação 2D e a validação visual. Fontes escolhíveis pelo usuário ainda não (N01 em andamento). Imagens no canvas e na UI já existem. Ver `docs/planos/48_PEDIDOS_NOVOS_RECURSOS.md`.
+- Cena 2D existe (tipo de cena, grade e gizmo 2D), mas ainda falta o pivô do sprite no gizmo, a ordenação 2D e a validação visual. Fontes escolhíveis pelo usuário ainda não (N01 em andamento). Imagens no canvas e na UI já existem. Ver `docs/planos/58_PEDIDOS_NOVOS_RECURSOS.md`.
 - Espelho planar: partículas não entram no reflexo, o chão escurece com força 1.0, e cenas com espelho desligam a cena persistente e o Entity Manager (`docs/planos/54`, seção 3A).
 - Assets de material existem (`material_asset.hpp`); shader como asset ainda não.
 - A fonte é fixa: apenas uma fonte disponível.
@@ -94,8 +94,8 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 ## Abrir o editor (caminho direto)
 - Windows: dois cliques em `build_editor.bat` (qualquer Visual Studio recente com "Desenvolvimento para desktop com C++"). Linux/macOS: `./build_editor.sh`.
 - O editor inteiro é desenhado com SpriteUI (sem Dear ImGui). A tela inicial (criar/abrir projeto) também.
-- Sem Git, Ninja ou internet para o build legado (dependências embutidas em `third_party/`). O painel experimental SpriteUI é habilitado por padrão e é obtido pelo CMake; para build offline, configure com `-DTOOL_WITH_SPRITEUI=OFF`. Passo a passo: `COMO_COMPILAR.txt` / `HOW_TO_BUILD.txt`.
-- Build com GPU: `build_editor.bat gpu` (Windows) ou `./build_editor.sh --gpu` (Linux); precisa clonar `third_party/DiligentCore` (veja `HOW_TO_BUILD.txt`); a primeira vez leva ~12 min.
+- Sem Git, Ninja ou internet para o build legado (dependências embutidas em `third_party/`). O painel experimental SpriteUI é habilitado por padrão e é obtido pelo CMake; para build offline, configure com `-DTOOL_WITH_SPRITEUI=OFF`. Passo a passo: `docs/referencia/COMPILAR.md`.
+- Build com GPU: `build_editor.bat gpu` (Windows) ou `./build_editor.sh --gpu` (Linux); precisa clonar `third_party/DiligentCore` (veja `docs/referencia/COMPILAR.md`); a primeira vez leva ~12 min.
 
 ## Linha de comando (núcleo e testes)
 ```
@@ -114,10 +114,11 @@ engine/scene    Scene, ToolObject, Blueprint, DeleteAndReuse (pool)
 engine/input, platform, audio   entrada/gamepad, janela, mixer de áudio
 engine/math, rhi, render        matemática, interface de GPU, iluminação, SoftRenderer (CPU)
 engine/narrative, mod, net, pack   Controlador Narrativo, ModTool, NetTool, pacotes .tpak
-apps/editor     editor (SpriteUI, preset editor)   fuzz/  fuzzers   tools/  compilador de shaders   assets/shaders/hlsl e glsl
+apps/editor     editor (SpriteUI, preset editor)   tests/fuzz/  fuzzers   tools/  compilador de shaders   assets/shaders/hlsl e glsl
 apps/sandbox    jogo de teste
-tests           testes automatizados (sem dependências)
-docs/           planos, estudos e referência
+tests           testes automatizados (sem dependências); tests/fuzz = fuzzers
+samples         projetos de exemplo (samples/Projeto); projetos de teste do editor ficam em "Projeto Final/Project"
+docs/           planos, estudos, referência e imagens (docs/imagens)
 ```
 Dependências apontam sempre para baixo: scene → events/ecs → debug → core.
 
@@ -127,6 +128,6 @@ Dependências apontam sempre para baixo: scene → events/ecs → debug → core
 - [`docs/estudos/RENDER_MILHOES.md`](docs/estudos/RENDER_MILHOES.md): caminho para renderizar milhões de objetos.
 - [`docs/estudos/FISICA_OTIMIZACAO.md`](docs/estudos/FISICA_OTIMIZACAO.md): otimização da física.
 - [`docs/planos/14_LIMPEZA_DO_REPOSITORIO.md`](docs/planos/14_LIMPEZA_DO_REPOSITORIO.md): limpeza do repositório.
-- [`COMO_COMPILAR.txt`](COMO_COMPILAR.txt) / [`HOW_TO_BUILD.txt`](HOW_TO_BUILD.txt): passo a passo de compilação.
+- [`docs/referencia/COMPILAR.md`](docs/referencia/COMPILAR.md): guia de compilação (presets, testes e passo a passo); versão em inglês em `docs/referencia/HOW_TO_BUILD_EN.txt`.
 - [`docs/referencia/CHANGELOG.md`](docs/referencia/CHANGELOG.md): histórico de mudanças.
 - [`docs/planos/00_ROADMAP.md`](docs/planos/00_ROADMAP.md): ordem recomendada de implementação.
