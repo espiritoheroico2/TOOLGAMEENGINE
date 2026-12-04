@@ -91,8 +91,8 @@
 - `engine/render/include/tool/render/gpu_renderer.hpp#77` > `renderMirrorPass#77` — Passe que renderiza a cena vista pelo espelho; `mirror.hlsl` faz a composição.
 - `apps/editor/editor_state.hpp#78` > `mirrorsInScene#78` — Com espelho na cena, a cena persistente e o Entity Manager saem do quadro (o reflexo só lê a lista da CPU).
 - `apps/editor/project.hpp#79` > `SceneFile::twoD#79` — Tipo de cena 2D (`sceneType 2d/3d`), perfil 2D e câmera ortográfica. Commit `307690f`.
-- `apps/editor/mesh_edit.hpp#80` > `GizmoDrag#80` — Sessão de gizmo e caixa de seleção do Mesh Editor (P3a). Não commitado.
-- `engine/render/include/tool/render/postfx.hpp#81` — Pós-efeitos de câmera (aberração, grão, filtro, P&B, mira), CPU e GPU (P1). Não commitado.
+- `apps/editor/mesh_edit.hpp#80` > `GizmoDrag#80` — Sessão de gizmo e caixa de seleção do Mesh Editor (P3a). Commit `aafea6a`.
+- `engine/render/include/tool/render/postfx.hpp#81` — Pós-efeitos de câmera (aberração, grão, filtro, P&B, mira), CPU e GPU (P1). Commit `aafea6a`.
 
 ---
 
@@ -104,11 +104,12 @@
   - [x] Biblioteca de partículas ECS unida (`a5e8503`).
   - [x] Cena 2D unida e commitada (`307690f`), selftest 483/0 (Vulkan).
   - [x] P3a e P1 no mesmo build Release: selftest Vulkan 575 checks, 0 failed (2 execuções). P3a sozinho deu 507/0 em OpenGL e D3D12 e 1 falha não reproduzida em uma execução Vulkan.
-  - [ ] P3a + P1 commitados (aguardando aprovação do usuário).
+  - [x] P3a + P1 commitados (`aafea6a`).
   - [ ] P4.0 (capacidade de RT, `--rt-caps`) analisado: patch salvo, não aplicado; checagem que falhou ainda não identificada.
   - [x] Vistoria de arquitetura (somente leitura): relatório em `docs/planos/57_VISTORIA_ARQUITETURA.md`. Top problemas: (1) parâmetro de pós-efeito toca 7+ lugares; (2) cada shader existe em HLSL e GLSL; (3) `kOccluderMaxTris` definido 3 vezes; (4) save/load de configurações escrito à mão 2 vezes; (5) menu Create acoplado por índice; (6) nomes da API de script em 4+ listas; (7) `help_content.hpp` duplica amostras em inglês e português; (8) `Editor` com ~110 membros e `main.cpp` com 5535 linhas; (9) `runSelfTest` com ~2180 linhas; (10) `getenv` proibido em `dev_flags.hpp` mas usado em `fx_particles.hpp`. Special cases: 27. Dead code: 20+ símbolos sem referência.
   - [x] `selftest.hpp` marcado como resolvido no índice (`git add`), sem marcadores de conflito.
-  - [ ] UI (`ui-pack`, N01 fontes, N02 imagens) e física (`physics-opt`, pausada): não unidas, sem build.
+  - [x] UI (`e0dd42a`, unida em `ffed844`), física (`03db397`, unida em `112a12e`) e testes do N02 (`9a9860e`, unidos em `8a38e59`).
+  - [ ] N01 (fontes do projeto): WIP em `claude/optimistic-shamir-c11104` (`8323ade`), sem build nem merge.
 
 #### Network Graph (rodada de integração)
 ```mermaid

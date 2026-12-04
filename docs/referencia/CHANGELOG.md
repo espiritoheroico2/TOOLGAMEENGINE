@@ -3,6 +3,23 @@
 > Histórico de versões. Para o estado atual consolidado e o que fazer em seguida, veja
 > [`../../planos/00_ROADMAP.md`](../../planos/00_ROADMAP.md) e [`../../BOOK.md`](../../BOOK.md).
 
+## Não lançado — 2026-12-01 a 2026-12-03 (espelho, 2D, partículas ECS, Mesh Editor, revisão de arquitetura)
+
+- **Espelho planar** (`a5e8503`): componente `PlanarMirrorComp` (JSON `planarMirror`), câmera refletida (`planar_mirror.hpp`), passe de espelho no `GpuRenderer` e composição por `mirror.hlsl`. Com espelho na cena, o caminho de cena persistente na GPU (`--gpu-motion`) e o Entity Manager ficam desligados, porque desenhavam o chão fora da lista da CPU. Limite: a verificação visual em OpenGL e D3D12 não foi feita, e partículas e escurecimento do chão não aparecem no reflexo.
+- **Presets por console** (`a5e8503`): comando `preset: N` (0 a 5) e flag `--preset` no `tool_editor`, com checks no selftest.
+- **Cena 2D** (`307690f`, `2bc3705`): tipo de cena `2d` em `SceneFile::twoD`, câmera ortográfica, grade 2D e gizmo no plano XY. Os documentos 48 e 49 registram o estado e o fluxo do Pong (diagrama no plano 49, seção 6).
+- **Mesh Editor** (`aafea6a`): gizmos de mover, girar e escalar sobre a seleção, seleção por caixa e botão "Rotate 15". Cada arraste vira um passo de desfazer.
+- **Pós-efeitos de câmera** (`aafea6a`): `combinePostFx` junta os parâmetros de vários volumes; o CPU e a GPU usam o mesmo hash PCG.
+- **Biblioteca de partículas ECS** (`engine/particles_ecs`, `3b3d059`, `e60cfdd`, `fd47c0c`): fase 1 com pool SoA, emissores, backend CPU, JSON dos descritores e testes de determinismo. Fase 2 com fluido SPH, nuvens (ruído de valor), faíscas com rastro e backend GPU por compute. Os testes passam (19 da CPU; 2 de GPU contra o Vulkan local). **Ainda não está no editor**: o editor usa `engine/particles`. Falta a integração e a medição de tempo na GPU (ver `docs/planos/55_PARTICULAS_ECS.md`).
+- **Imagem no canvas e na UI** (`9a9860e`): testes do elemento `Image` e do botão com imagem de fundo (tipo, caminho, ida e volta pelo JSON e forma entregue ao pintor). O elemento já existia em `main`; o que faltava era a cobertura de teste.
+- **Física** (`03db397`): medição do solver e do estado de repouso (`Stats::restingBodies`, só observador, sem mudar a física), bench de caixas e dois testes de sono e interpolação. A faixa lenta de passo adaptativo foi removida do motor porque não ganhava tempo; o registro está em `docs/planos/50_ESTUDO_OTIMIZACAO_FISICA.md`, seção 8.6. Hash da cena de 1000 caixas inalterado (`0c1b562672bf6897`); 65 testes de física passam em Release.
+- **Pacote de UI do editor** (`e0dd42a`): scrollbars com recuo único (`kInset` em `ui_scrollbar.hpp`) e relatório de estado da UI. A padronização de cores entre janelas e a troca de tema em todas as barras continuam pendentes.
+- **Dock** (`3ea7d1d`): soltar uma janela no miolo central (50%) de uma folha agora a junta como aba, como a documentação já previa. Antes só as bordas dividiam a folha, e um teste de agrupamento falhava.
+- **Canvas** (`3ea7d1d`): o teste de escala a partir do centro usava uma ancora centralizada que contradizia o contrato do cabeçalho; o teste foi corrigido, e o código não mudou.
+- **Auditoria de arquitetura** (`8dc85ce`): itens 3, 6, 7 e 10 aplicados: `kOccluderMaxTris` definido uma vez; nomes de scripts vindos de `apiFns()`; textos de exemplo da ajuda em constantes; flags de ambiente lidas uma vez em `dev_flags`. O item 4 (salvar e carregar configurações) não foi feito.
+- **Verificação** (3ea7d1d): selftest do editor 582 checks, 0 falhas em Vulkan, OpenGL e D3D12. Todos os executáveis de teste de `out/bin/Release` rodaram: 104, com 102 passando antes das correções de 3ea7d1d, que corrigiram as duas falhas restantes (canvas e dock).
+- **Limpeza do repositório**: branches locais e remotas já contidas em `main` foram apagadas. `submain` (35 commits fora da `main`) continua no lugar, sem decisão.
+
 ## 1.0.0 — Organização para a versão 1.0
 
 - Ajustes de UI: soltar uma janela no titulo de outra janela solta junta as duas em abas; scrollbars do Narrative e do menu Create na largura padrao; campo de tamanho de fonte aceita valores fora do slider (0,05 a 50); linha do Hierarchy maior (34 px, fonte 17).

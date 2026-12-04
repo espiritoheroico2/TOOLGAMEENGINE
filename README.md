@@ -31,7 +31,7 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 - **ECS:** entidades com geração, consultas, simulação por distância e versão por componente para o cache de matrizes (`docs/planos/19`, `29`).
 - **Render com culling em GPU e FSR 1.0:** culling por computes, sombras, SSAO, bloom e upscale FSR 1.0 (FSR 4 em teste de suporte).
 - **Partículas v2:** biblioteca em `engine/particles` com formas de emissão, turbulência, empuxo e presets (smoke, fire, fluid), e objeto "Particles" no editor (`docs/planos/28`, `30`).
-- **Light Prism:** sistema de luzes da engine (`engine/render`, estudo em `docs/estudos/LIGHT_PRISM.md`), com Light Probes, suporte RHI a `TextureCube` IBL, detecção real de Ray Tracing (DXR/VK) e sombras pontuais sem costura.
+- **Light Prism:** sistema de luzes da engine (`engine/render`, estudo em `docs/estudos/LIGHT_PRISM.md`), com Light Probes, suporte RHI a `TextureCube` IBL, detecção de Ray Tracing (DXR/VK) na RHI, ainda sem UI nem CLI e sombras pontuais sem costura.
 - **Materiais PBR (Blender Principled BSDF) e NTBC:** materiais misturáveis (Clearcoat, Transmission, Metallic, Roughness, Emission/Bloom), importação `.obj`/`.mtl` multi-material, gerador de Normal Map no objeto e compressão neural **NTBC** (`BC1_UNORM`, 8× menos VRAM).
 - **Modos 3D, 2D e Híbrido + Canvas:** escolha na criação de projeto e botão `3D`/`2D` na barra superior, além de UI de jogo com Canvas.
 - **Narrative Controller + Narrative Code:** editor visual de grafos (opcional no projeto) com 33 tipos de blocos, **30 fluxos prontos** (`docs/NARRATIVE_30_FLUXOS.md`) e transpilação automática para C++20 nativo (`.tool.cpp`) em hierarquia inata de 6 fases.
@@ -43,9 +43,9 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 - 1 milhão de objetos ainda não é possível na GPU: estoura o heap dinâmico do Vulkan.
 - O sistema antigo de partículas (`ParticleComp`) foi removido (F5 do plano 0.9): cenas antigas são convertidas para `ParticleFxComp` ao abrir (`docs/planos/36_MIGRACAO_PARTICULAS.md`).
 - O passe de partículas v2 não existe em OpenGL.
-- Ainda não há cena 2D dedicada (grid e gizmos 2D), nem fontes e imagens escolhíveis pelo usuário. Ver `docs/planos/48_PEDIDOS_NOVOS_RECURSOS.md`.
+- Cena 2D existe (tipo de cena, grade e gizmo 2D), mas ainda falta o pivô do sprite no gizmo, a ordenação 2D e a validação visual. Fontes escolhíveis pelo usuário ainda não (N01 em andamento). Imagens no canvas e na UI já existem. Ver `docs/planos/48_PEDIDOS_NOVOS_RECURSOS.md`.
 - Espelho planar: partículas não entram no reflexo, o chão escurece com força 1.0, e cenas com espelho desligam a cena persistente e o Entity Manager (`docs/planos/54`, seção 3A).
-- Ainda não há sistema de assets de material e shader.
+- Assets de material existem (`material_asset.hpp`); shader como asset ainda não.
 - A fonte é fixa: apenas uma fonte disponível.
 - O occlusion culling da vista Scene roda na CPU (a versão em GPU está em desenvolvimento).
 - 1 milhão de objetos ainda não é possível: a medição de 100 mil objetos em movimento deu 221 ms por quadro (`docs/planos/19`).
@@ -81,7 +81,7 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 | Prioridade | Itens |
 |---|---|
 | P0 | Tamanho de fonte sem teto fixo; escala em todo elemento de Canvas/UI; color picker único com alpha |
-| P1 | Fontes do projeto; imagens no Canvas/UI e botão com textura; cena 2D; materiais como assets |
+| P1 | Fontes do projeto (N01); shader como asset |
 | P2 | Biblioteca de partículas nova; shaders como assets; projeto de exemplo Pong (2D e 3D) |
 
 ## Como abrir

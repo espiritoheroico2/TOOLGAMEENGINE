@@ -1,6 +1,6 @@
 # Roteiro consolidado do ToolEngine
 
-Ultima atualizacao: 2026-11-22
+Ultima atualizacao: 2026-12-03 (estado verificado no codigo; ver a secao "Estado verificado" do `00_CHECKLIST.md`)
 Versao de referencia: `1.0.0`
 Branch de trabalho nesta revisao: `main`
 
@@ -383,7 +383,7 @@ Detalhes: `../estudos/RUNTIME_CODIGO.md` e `../estudos/JS_VS_CPP.md`.
 - Textura por parte tem override manual no Inspector; mapas embutidos no importador, mipmaps e sRGB seguem pendentes.
 - Canal alpha no mesh; "use object as light"; bloom mais forte e skybox.
 - Cache do skybox enquanto a camera nao muda.
-- Grid/gizmos 2D adaptados a camera ortografica (hoje usam a projecao perspectiva).
+- Grid/gizmos 2D: grade ortografica existe; falta validacao visual e pivo do sprite no gizmo.
 - Culling por oclusao.
 - FSR com compute e vetores de movimento.
 - Sombras pontuais ja implementadas; fechar paridade OpenGL e teste visual.

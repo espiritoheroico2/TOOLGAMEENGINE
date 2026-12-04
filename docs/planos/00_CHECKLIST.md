@@ -19,6 +19,66 @@ Legenda: [x] feito · [~] parcial · [ ] pendente. Versões em `../referencia/CH
 - [ ] Janela solta acima das encaixadas e barra de titulo sempre visivel: validar em janela real (depende da migracao das janelas)
 - [ ] Remocao do ImGui por etapas (ROADMAP, Fase C)
 
+## Estado verificado (2026-12-03)
+
+Conferido no codigo e no `git log` de `main` (`3ea7d1d`). Marcas: **[x]** feito com codigo ligado ao editor ou engine;
+**[~]** parcial; **[c]** so codigo (nao ligado a UI, CLI ou ao editor); **[ ]** pendente. Testes que cobrem o item
+aparecem quando foram localizados; "sem teste localizado" nao quer dizer que o item esta errado.
+
+### Engine e renderizacao
+- [x] Espelho planar: passe, composicao e camera refletida (`a5e8503`). Limites: particulas nao aparecem no reflexo; chao escurece com forca 1.0; sem teste visual.
+- [x] Sombras CSM, pontuais e spot; Hi-Z no Entity Manager e culling em GPU (`EM3`).
+- [~] Culling por oclusao da vista Scene roda na CPU; a versao em GPU existe no Entity Manager (`OcclusionCullCS`).
+- [x] Escala por elemento de canvas (`Layout.scale`, `canvas_layout.hpp`), exposta no Inspector. Escala do canvas inteiro nao existe.
+- [x] Image em canvas e UI: tipo `Image`, campo `image`, fundo de botao, adicionado pela Hierarquia (`9a9860e` e anteriores).
+- [x] Exportacao Windows x64 e Linux x64 (codigo; build Linux nao verificado).
+- [ ] Ray tracing: `RtTier`, `--rt-caps` e `TOOL_RT_TIER` nao existem. Plano em `56_RAYTRACING_POS_EFEITOS_E_GIZMOS.md`.
+- [c] Ray tracing: deteccao de DXR/VK na RHI (`rhi.hpp`, `diligent_device.cpp`), sem UI nem CLI.
+- [ ] Ray tracing: nucleo Light Prism (BVH de RT e efeitos).
+- [~] Post-FX: motor completo (cromatica, grao, filtro, P&B, mira; `combinePostFx`), mas o painel expoe so enabled, exposure, contrast, saturation, tint, vignette e sharpen.
+
+### Cena 2D
+- [x] Tipo de cena 2D, camera ortografica e criacao de cena (`307690f`).
+- [~] Grade e gizmo 2D: ramo ortografico em `game_grid.hpp`. Falta pivo do sprite no gizmo, ordenacao 2D e validacao visual.
+- [x] Modos de projeto 3D, 2D e Hybrid.
+
+### Mesh Editor
+- [x] Gizmo de mover, girar e escalar com sessao de arraste (`GizmoDrag`, `aafea6a`).
+- [x] Rotacao de 15 graus, extrude e salvar OBJ.
+- [c] Selecao por caixa (`boxSelectIds`): a funcao existe, mas nao esta ligada a UI.
+
+### Particulas
+- [x] Editor usa a biblioteca `engine/particles` (emissores, formas, turbulencia, presets).
+- [c] `engine/particles_ecs`: pool, emissor, campos (fluido, nuvens, faiscas), backend CPU, backend GPU por compute e `json_io`. Nao ha nenhum include no editor. Testes: 19 da CPU e 2 de GPU.
+- [ ] Integracao do `particles_ecs` no editor e medicao de tempo na GPU (`55_PARTICULAS_ECS.md`).
+
+### Fisica (newtoon)
+- [x] Sono e interpolacao (`newtoon_2d.hpp`, `newtoon_world.hpp`); 65 testes de fisica em Release.
+- [x] Agrupamento por ilha (`enableIslands`, `SolveIslandsHybrid`) existe no codigo. Os docs nao citam isso.
+- [c] `Stats.restingBodies`: so observador, sem leitor em `apps/`.
+- [x] Faixa lenta de passo adaptativo removida (`03db397`); motivo em `50_ESTUDO_OTIMIZACAO_FISICA.md`, secao 8.6.
+- [ ] Escopo C do estudo (estado de ilha para reduzir iteracoes): pendente; ver `51_DESIGN_FAIXA_LENTA_FISICA.md`.
+
+### Scripts
+- [x] `setMaterialValue` (`editor_scripts.hpp`), com verificador e ajuda.
+- [~] Versao da ABI e biblioteca de scripts: a ABI existe em `script_host.hpp`, sem constante localizada.
+
+### Editor e interface
+- [x] Presets graficos 0 a 5, menu e `--preset`; console `preset: N` (`a5e8503`).
+- [x] Color picker com canal alpha (`color_popup.hpp`), usado no Inspector e em Settings.
+- [x] Scrollbars com recuo unico (`kInset`, `e0dd42a`).
+- [~] Migracao SpriteUI: Scene e Game ainda em host ImGui; demais janelas tambem.
+- [ ] Cor do sol nas configuracoes: sem alteracao localizada em `settings_model` nem `settings_panel`.
+- [ ] Fontes do projeto (`.ttf` na pasta do projeto, escolha por elemento): nao existe em `main`; WIP em `claude/optimistic-shamir-c11104` (N01).
+- [~] Tema: cores fixas em amostra (`coding_panel.hpp`, cores de sintaxe, provavelmente intencionais). Revisao completa pendente.
+- [x] Narrativa com 30 fluxos de exemplo (`NARRATIVE_30_FLUXOS.md`).
+
+### Testes e verificacao (2026-12-03)
+- [x] Build Release de todos os alvos: 0 erros.
+- [x] 104 executaveis de teste rodados: 102 passaram antes das correcoes de `3ea7d1d`; as duas falhas (canvas e dock) foram corrigidas.
+- [x] Selftest do editor: 582 checks, 0 falhas em Vulkan, OpenGL e D3D12 (`3ea7d1d`).
+- [~] Teste de tempo de particulas (`ParticlesEcs.Core`, limite de 16,67 ms) e watchdog de debug (`test_debug.cpp`) podem falhar sob carga.
+
 ## Feito
 
 ### 0.7.19-beta (em andamento: janelas, roteamento e estabilidade do teste ECS)
@@ -244,7 +304,7 @@ Legenda: [x] feito · [~] parcial · [ ] pendente. Versões em `../referencia/CH
 - [ ] Shaders por objeto (`.tmat`)
 - [x] Skybox com imagens (6 slots, 0.7.7)
 - [ ] Cache da imagem do skybox enquanto a câmera não muda
-- [ ] Grid e gizmos adaptados à câmera 2D (hoje usam a projeção perspectiva)
+- [~] Grid e gizmos adaptados à câmera 2D: grade ortográfica existe (`game_grid.hpp`); falta validação visual e pivô do gizmo
 - [ ] Culling por oclusão, além do frustum
 - [ ] Apresentação direta da GPU sem readback (zero-copy) — maior custo de sincronização restante
 - [ ] FSR e outras técnicas (exigem compute e vetores de movimento)
@@ -262,7 +322,7 @@ Legenda: [x] feito · [~] parcial · [ ] pendente. Versões em `../referencia/CH
 - [ ] Migracao do resto do editor de ImGui para SpriteUI
 - [ ] Teste do botao Browse e do encaixe (docking) em janela real
 - [ ] Fontes `.ttf` importadas para o projeto e escolha de fonte da UI
-- [ ] Imagens na UI — agora possivel (texturas prontas)
+- [x] Imagens na UI: elemento `Image` e fundo de botão (`9a9860e`)
 - [ ] Aninhamento de elementos de UI
 
 ### Partículas (do documento de referência)
