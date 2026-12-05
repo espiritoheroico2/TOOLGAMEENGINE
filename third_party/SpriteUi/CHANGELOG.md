@@ -35,6 +35,8 @@ Notable changes to SpriteUI are documented here. This project has not published 
 - Added SDL3 finger down/motion/up/cancel translation into logical pointer snapshots, including synthesized touch-mouse filtering and simultaneous-contact tests.
 - Added the `fotos/LOGO.png` image to the visualizer's featured-ad card through an optional Windows Imaging Component PNG loader; headless tests assert the image pixels render.
 - Added a public API reference entry page and an optional Doxygen generation target (`SPRITEUI_BUILD_DOCS`).
+- Added a `RenderExtractor::BuildInto` overload that takes a `std::span` of render items, so a sub-range of a frame's items can be extracted without copying into a vector.
+- Moved the ToolEngine RHI adapter to `adapters/toolengine` (header-only, optional `SPRITEUI_WITH_TOOLENGINE_RHI`); the core does not include any engine header.
 
 ### Fixed
 
