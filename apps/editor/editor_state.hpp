@@ -1,4 +1,4 @@
-﻿// ToolEngine Editor - estado central do editor (cena, projeto, renderizacao, audio) sem nenhum codigo de janela.
+// ToolEngine Editor - estado central do editor (cena, projeto, renderizacao, audio) sem nenhum codigo de janela.
 // As janelas (main.cpp, assets_panel.hpp) so leem e alteram este objeto.
 //
 // COMO O EDITOR DESENHA UM QUADRO
@@ -1578,6 +1578,29 @@ struct Editor {
       lights.push_back(l); ambient = {g.ambient[0], g.ambient[1], g.ambient[2]};
     });
     scene.world().eachRead<LightComp, Transform>([&](tool::Entity le, const LightComp& lc, const Transform&) { if (scene.world().has<Inactive>(le)) return; tool::Light l = lc.light; l.position = worldPos(le); if (lc.syncRot) l.direction = lightDir(le, lc); lights.push_back(l); }); // castShadow vem do inspector: as N luzes mais proximas recebem sombra (LightRig)
+    // Luzes emitidas por sistemas de particulas (ex.: fogo/faiscas) com ruido multi-oitava para movimento organico.
+    const double nowSec = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    scene.world().eachRead<ParticleFxComp, Transform>([&](tool::Entity pe, const ParticleFxComp& pf, const Transform&) {
+      if (!pf.emitLight || !pf.playing || pf.lightIntensity <= 0.f || scene.world().has<Inactive>(pe)) return;
+      const double seed = static_cast<double>(pe.index) * 1.73205 + 0.37;
+      const double t = nowSec * static_cast<double>(std::max(0.1f, pf.lightNoiseSpeed)) + seed;
+      const float n1 = static_cast<float>(std::sin(t) * 0.55 + std::sin(t * 2.17 + 1.3) * 0.30 + std::sin(t * 4.63 + 2.9) * 0.15);
+      const float amp = std::clamp(pf.lightNoise, 0.f, 1.f);
+      const float mult = std::max(0.05f, 1.f + n1 * amp);
+      const float jit = std::clamp(pf.lightJitter, 0.f, 2.f);
+      const float jx = static_cast<float>(std::sin(t * 1.41 + 0.7)) * jit;
+      const float jy = static_cast<float>(std::sin(t * 2.09 + 2.1)) * jit * 0.6f;
+      const float jz = static_cast<float>(std::cos(t * 1.73 + 1.1)) * jit;
+      tool::Vec3 wp = worldPos(pe);
+      tool::Light l;
+      l.type = tool::LightType::Point;
+      l.position = {wp.x + jx, wp.y + jy, wp.z + jz};
+      l.color = {pf.lightColor[0], pf.lightColor[1], pf.lightColor[2]};
+      l.intensity = pf.lightIntensity * mult;
+      l.range = std::max(0.1f, pf.lightRange * (0.9f + 0.1f * mult));
+      l.castShadow = pf.lightCastShadow;
+      lights.push_back(l);
+    });
   }
   // Quad de sprite (shape 10) no plano XY, com o pivo em `pivot` (0..1). Tamanho 1 x 1 como o cubo. Um quad por pivo
   // (chave com 3 casas): std::map mantem os ponteiros validos enquanto o editor vive.
@@ -1629,8 +1652,13 @@ struct Editor {
     std::uint64_t hs = 1469598103934665603ull;
     auto mixu = [&](std::uint64_t v) { hs ^= v; hs *= 1099511628211ull; };
     auto mixf = [&](float f) { std::uint32_t b; std::memcpy(&b, &f, 4); mixu(b); };
+    const std::uint64_t rtMask = sceneInfo.render.lighting.rtLayerMask;
+    mixu(rtMask);
     scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
       if ((scene.world().has<Inactive>(e) || hiddenInView(e))) return;
+      const auto* rl = scene.world().get<RenderLayerComp>(e);
+      const std::uint32_t lid = rl ? std::min<std::uint32_t>(rl->layerId, 63u) : 0u;
+      if ((rtMask & (1ull << lid)) == 0ull) return;
       const tool::Mesh* m = meshOf(mr); if (!m) return;
       mixu(e.index); mixu(e.generation); mixu(reinterpret_cast<std::uintptr_t>(m));
       mixu(m->revision); mixu(m->pos.size()); mixu(m->idx.size());
@@ -2372,6 +2400,51 @@ private:
       // Cena 2D usa a cor de fundo da cena; 3D mantem a cor escura de antes.
       const tool::Vec3 clearGpu = sceneInfo.twoD ? tool::Vec3{sceneInfo.background[0], sceneInfo.background[1], sceneInfo.background[2]} : tool::Vec3{0.02f, 0.025f, 0.035f};
       gpu.begin(cam, clearGpu, bgAlpha);
+      // Light Prism GPU BVH: sobe a BVH da cena para a GPU quando o usuario escolhe Light Prism (1), Hibrido (3) ou Auto sem DXR.
+      {
+        const tool::LightingSettings& lset = sceneInfo.render.lighting;
+        const bool anyRtFx = lset.rayTracing && (lset.rtShadows || lset.rtLocalShadows || lset.rtReflections || lset.rtGi || lset.rtAo);
+        const bool wantLpGpu = anyRtFx && (lset.rtBackend == 1 || lset.rtBackend == 3 || (lset.rtBackend == 0 && (!gpuDev || !gpuDev->supportsRayTracing())));
+        if (wantLpGpu && gpu.rtLightPrismReady()) {
+          const std::uint64_t sig = rtSignature();
+          if (!rtBvh_ || sig != rtSig_) {
+            std::vector<LightPrism::Rt::Triangle> rtTris;
+            rtTriInfo_.clear();
+            scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
+              if (scene.world().has<Inactive>(e) || hiddenInView(e)) return;
+              const auto* rl = scene.world().get<RenderLayerComp>(e);
+              const std::uint32_t lid = rl ? std::min<std::uint32_t>(rl->layerId, 63u) : 0u;
+              if ((lset.rtLayerMask & (1ull << lid)) == 0ull) return;
+              const tool::Mat4 wm = drawMat(e);
+              pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) {
+                for (size_t i = 0; i + 2 < m.idx.size(); i += 3) {
+                  const tool::Vec3 a = wm.transformPoint(m.pos[m.idx[i]]), b = wm.transformPoint(m.pos[m.idx[i + 1]]), c = wm.transformPoint(m.pos[m.idx[i + 2]]);
+                  rtTris.push_back({{a.x, a.y, a.z}, {b.x, b.y, b.z}, {c.x, c.y, c.z}});
+                  const float ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
+                  LightPrism::Vec3 nrm{uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx};
+                  const float nl = std::sqrt(nrm.x * nrm.x + nrm.y * nrm.y + nrm.z * nrm.z);
+                  if (nl > 1e-12f) nrm = {nrm.x / nl, nrm.y / nl, nrm.z / nl};
+                  rtTriInfo_.push_back({{mat.albedo.x, mat.albedo.y, mat.albedo.z}, nrm, {mat.emissive.x, mat.emissive.y, mat.emissive.z}});
+                }
+              });
+            });
+            rtBvh_ = std::make_unique<LightPrism::Rt::Bvh>();
+            rtHave_ = !rtTris.empty();
+            if (rtHave_) rtBvh_->Build(rtTris);
+            rtSig_ = sig;
+          }
+          if (rtHave_ && rtBvh_) {
+            const LightPrism::Rt::FlatBvh flat = LightPrism::Rt::ExportFlat(*rtBvh_);
+            std::vector<tool::RtInstInfo> leafMats(flat.triIndex.size());
+            for (size_t k = 0; k < flat.triIndex.size(); ++k) {
+              const auto& ti = rtTriInfo_[flat.triIndex[k]];
+              leafMats[k].albedoRough[0] = ti.albedo.x; leafMats[k].albedoRough[1] = ti.albedo.y; leafMats[k].albedoRough[2] = ti.albedo.z; leafMats[k].albedoRough[3] = 0.5f;
+              leafMats[k].emissiveMetal[0] = ti.emit.x; leafMats[k].emissiveMetal[1] = ti.emit.y; leafMats[k].emissiveMetal[2] = ti.emit.z; leafMats[k].emissiveMetal[3] = 0.f;
+            }
+            gpu.setLightPrismBvh(flat, leafMats, sig);
+          }
+        }
+      }
       const bool reGpu = shadows && sigGpuValid && sigGpu == sigNow;
       if (!gpu.setLighting(lightRig, view, proj, reGpu)) {
         // Light Prism nao conseguiu montar a iluminacao na GPU: a CPU desenha este quadro e os seguintes.
@@ -2568,7 +2641,7 @@ private:
     // Ray tracing (CPU): BVH da LightPrism com os triangulos dos objetos visiveis (voxels de fora, por enquanto), e a cor base,
     // normal e emissao de cada triangulo (para o ponto atingido pelo raio). Vive ate o pixels() abaixo, que conclui o desenho e aplica os efeitos.
     const tool::LightingSettings& lset = sceneInfo.render.lighting;
-    const bool rtFxOn = lset.rayTracing && (lset.rtShadows || lset.rtReflections || lset.rtGi);
+    const bool rtFxOn = lset.rayTracing && (lset.rtShadows || lset.rtLocalShadows || lset.rtReflections || lset.rtGi);
     if (lset.rayTracing && (lset.rtAo || rtFxOn)) {
       const std::uint64_t sig = rtSignature();
       if (!rtBvh_ || sig != rtSig_) {
@@ -2576,6 +2649,9 @@ private:
         rtTriInfo_.clear();
         scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
           if ((scene.world().has<Inactive>(e) || hiddenInView(e))) return;
+          const auto* rl = scene.world().get<RenderLayerComp>(e);
+          const std::uint32_t lid = rl ? std::min<std::uint32_t>(rl->layerId, 63u) : 0u;
+          if ((lset.rtLayerMask & (1ull << lid)) == 0ull) return;
           const tool::Mat4 wm = drawMat(e);   // a BVH precisa dos triangulos ja corrigidos (pivo/eixos)
           pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) {
             for (size_t i = 0; i + 2 < m.idx.size(); i += 3) {
@@ -2600,8 +2676,10 @@ private:
     renderer.setRayTracedAo(rtHave_ && lset.rtAo ? rtBvh_.get() : nullptr, rtCfg);
     // Sombra do sol, reflexos e GI por raios: a mesma BVH, com a configuracao do Settings.
     tool::RtEffects fx;
-    fx.shadows = lset.rtShadows; fx.reflections = lset.rtReflections; fx.gi = lset.rtGi;
+    fx.shadows = lset.rtShadows; fx.localShadows = lset.rtLocalShadows; fx.reflections = lset.rtReflections; fx.gi = lset.rtGi;
     fx.shadow.maxDistance = lset.rtShadowDistance;
+    fx.shadow.coneHalfAngle = lset.rtShadowSoftness;
+    fx.shadow.samples = lset.rtShadowSamples;
     fx.reflDistance = lset.rtReflectionDistance;
     fx.giRays = lset.rtGiRays; fx.giDistance = lset.rtGiDistance;
     renderer.setRayTracingFx(rtHave_ && rtFxOn ? rtBvh_.get() : nullptr, fx, &rtTriInfo_);

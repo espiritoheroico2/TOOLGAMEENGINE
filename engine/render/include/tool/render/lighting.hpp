@@ -87,11 +87,19 @@ struct LightingSettings {
   // Ray tracing (CPU): oclusao ambiente por raios reais (BVH da LightPrism) no lugar do SSAO. So o renderizador de software;
   // sombras do sol e objetos de voxel ainda nao sao ray traced.
   bool rayTracing = true;                // mestre global: false desativa a construcao e o uso de efeitos RT
+  int rtBackend = 0;                     // 0 = Auto (DXR -> Light Prism GPU), 1 = Light Prism (GPU BVH), 2 = GPU DXR / RayQuery, 3 = Hybrid (DXR + Light Prism)
+  int rtScale = 0;                       // 0 = Full (100%), 1 = Half (50% - 4x faster), 2 = Quarter (25% - 16x faster)
+  bool rtDenoise = true;                 // filtro matematico bilateral (depth + normal edge-aware)
+  f32 rtDenoiseStrength = 0.85f;         // 0..1: forca do denoiser bilateral
   bool rtAo = false;
   u32 rtAoRays = 16;                    // raios por pixel (1..64)
-  // Efeitos por raios (CPU): sombra do sol, reflexos e iluminacao indireta (GI). Desligados por padrao (custo de CPU).
+  // Efeitos por raios: sombra do sol, sombras locais, reflexos e iluminacao indireta (GI).
   bool rtShadows = false;               // sombra do sol por raio (no lugar da sombra por cascata)
+  bool rtLocalShadows = false;          // sombras locais (Point/Spot) por ray tracing (Light Prism BVH)
   f32 rtShadowDistance = 60.f;          // metros: oclusores alem disso nao projetam sombra
+  f32 rtShadowSoftness = 0.02f;         // radianos: cone de penumbra para sombra suave do sol (0 = dura)
+  u32 rtShadowSamples = 1;              // amostras por pixel para sombra suave do sol (1..8)
+  u64 rtLayerMask = ~0ull;              // mascara de RenderLayers que participam do ray tracing
   bool rtReflections = false;           // reflexo especular por raio (superficies lisas e metalicas)
   f32 rtReflectionDistance = 50.f;      // metros: alcance do raio de reflexo
   bool rtGi = false;                    // luz indireta por raios (rebatimento difuso do sol, emissivos e ceu)
@@ -191,6 +199,23 @@ struct LightFrame {
   LightPrism::Ssao::SsaoConfig ssao{};
   bool ssrOn = false;                    // SSR ligado neste quadro (LightingSettings::ssr)
   bool rtShadows = false;                // sombra do sol por raio na GPU neste quadro (LightingSettings::rtShadows)
+  bool rtLocalShadows = false;
+  bool rtLocalShadowsGpu = false;        // sombras locais (Point/Spot) por raio na GPU
+  bool rtReflections = false;            // reflexos por raio na GPU (D3D12 DXR / Vulkan RayQuery)
+  f32 rtReflectionDistance = 50.f;       // metros: alcance do raio de reflexo na GPU
+  bool rtAo = false;                     // oclusao ambiente por raio na GPU
+  u32 rtAoRays = 16;
+  f32 rtAoRadius = 0.6f;
+  bool rtGi = false;                     // iluminacao global por raio na GPU
+  u32 rtGiRays = 4;
+  f32 rtGiDistance = 8.f;
+  f32 rtShadowSoftness = 0.02f;          // radianos: penumbra suave do sol na GPU
+  u32 rtShadowSamples = 1;               // amostras por pixel para sombra suave do sol (1..8)
+  int rtBackend = 0;                     // 0 = Auto, 1 = Light Prism GPU BVH, 2 = GPU DXR, 3 = Hybrid (DXR + Light Prism)
+  int rtScale = 0;                       // 0 = Full, 1 = Half (4x), 2 = Quarter (16x)
+  bool rtDenoise = true;
+  f32 rtDenoiseStrength = 0.85f;
+  u64 rtLayerMask = ~0ull;
   f32 rtShadowDistance = 60.f;           // metros: oclusores alem disso nao projetam sombra (raio da GPU)
   Vec3 sunToward{0.f, 1.f, 0.f};         // direcao unitaria da superficie ate o sol (oposta a direcao da luz); so vale com hasSun
   f32 ssrStrength = 1.f, ssrMaxDist = 40.f, ssrThickness = 0.14f;
@@ -292,7 +317,19 @@ public:
     if (haveSun) out_.sunToward = Vec3{-sunDir.x, -sunDir.y, -sunDir.z};
     out_.globals = v.globals; out_.droppedLights = v.droppedLights;
     out_.ssaoOn = cfg_.ssao; out_.ssao = makeSsaoConfig(cfg_);
-    out_.rtShadows = cfg_.rayTracing && cfg_.rtShadows; out_.rtShadowDistance = cfg_.rtShadowDistance; out_.ssrOn = cfg_.ssr; out_.ssrStrength = cfg_.ssrStrength; out_.ssrMaxDist = cfg_.ssrMaxDist;
+    const bool rtOn = cfg_.rayTracing;
+    out_.rtBackend = std::clamp(cfg_.rtBackend, 0, 3);
+    out_.rtScale = std::clamp(cfg_.rtScale, 0, 2);
+    out_.rtDenoise = cfg_.rtDenoise;
+    out_.rtDenoiseStrength = std::clamp(cfg_.rtDenoiseStrength, 0.f, 1.f);
+    out_.rtShadows = rtOn && cfg_.rtShadows; out_.rtLocalShadows = rtOn && cfg_.rtLocalShadows;
+    out_.rtLocalShadowsGpu = rtOn && cfg_.rtLocalShadows;
+    out_.rtReflections = rtOn && cfg_.rtReflections; out_.rtReflectionDistance = cfg_.rtReflectionDistance;
+    out_.rtAo = rtOn && cfg_.rtAo; out_.rtAoRays = cfg_.rtAoRays; out_.rtAoRadius = cfg_.rtAoRadius;
+    out_.rtGi = rtOn && cfg_.rtGi; out_.rtGiRays = cfg_.rtGiRays; out_.rtGiDistance = cfg_.rtGiDistance;
+    out_.rtShadowSoftness = cfg_.rtShadowSoftness; out_.rtShadowSamples = cfg_.rtShadowSamples;
+    out_.rtLayerMask = cfg_.rtLayerMask;
+    out_.rtShadowDistance = cfg_.rtShadowDistance; out_.ssrOn = cfg_.ssr; out_.ssrStrength = cfg_.ssrStrength; out_.ssrMaxDist = cfg_.ssrMaxDist;
     out_.ssrThickness = cfg_.ssrThickness; out_.ssrSteps = cfg_.ssrSteps;
     out_.ssrRoughCutoff = cfg_.ssrRoughCutoff; out_.ssrBlur = cfg_.ssrBlur;
     lastView_ = v;

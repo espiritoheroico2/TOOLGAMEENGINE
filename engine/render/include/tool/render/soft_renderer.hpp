@@ -233,7 +233,7 @@ struct Camera {
 struct RtTriInfo { LightPrism::Vec3 albedo, normal, emit; };
 // Efeitos de ray tracing ligados por configuracao: sombra do sol, reflexos e iluminacao indireta (GI por raios).
 struct RtEffects {
-  bool shadows = false, reflections = false, gi = false;
+  bool shadows = false, localShadows = false, reflections = false, gi = false;
   LightPrism::Rt::RtShadowConfig shadow{};   // sombra do sol: limite de distancia e cone (sombra suave)
   f32 reflDistance = 50.f;                   // metros: alcance do raio de reflexo
   u32 giRays = 4;                            // raios de iluminacao indireta por pixel
@@ -807,7 +807,7 @@ private:
         put(i, direct_[i] + amb_[i] * ao_[i]);
       }
     });
-    if (rtFxBvh_ && rtTris_ && (rtFx_.shadows || rtFx_.reflections || rtFx_.gi)) {
+    if (rtFxBvh_ && rtTris_ && (rtFx_.shadows || rtFx_.localShadows || rtFx_.reflections || rtFx_.gi)) {
       // Efeitos por raios: cada pixel recebe a diferenca (sombra, reflexo, GI) sobre a imagem ja montada acima. Cada pixel so
       // le o BVH e escreve o seu proprio pixel, entao o resultado nao depende das threads.
       parallelRange(n, [&](size_t b, size_t e) {
@@ -850,6 +850,45 @@ private:
       const float vis = LightPrism::Rt::RtSunVisibility(*rtFxBvh_, P, N, L, rtFx_.shadow, static_cast<uint32_t>(i));
       const float dv = vis - sunVis_[i];   // o direto ja tem a visibilidade das cascatas: troca so a diferenca
       d = d + LightPrism::Vec3{sun_[i].x * dv, sun_[i].y * dv, sun_[i].z * dv};
+    }
+    if (rtFx_.localShadows) {
+      // Sombras locais (Point/Spot) via BVH da LightPrism com saida antecipada (Occluded).
+      const float nm = 1.f - metal_[i];
+      for (const auto& pl : lf_.points) {
+        if (pl.intensity <= 0.f || pl.radius <= 0.f) continue;
+        const LightPrism::Vec3 toL{pl.position.x - P.x, pl.position.y - P.y, pl.position.z - P.z};
+        const float d2 = toL.x * toL.x + toL.y * toL.y + toL.z * toL.z;
+        if (d2 <= 1e-6f || d2 >= pl.radius * pl.radius) continue;
+        const float dist = std::sqrt(d2);
+        const float ndl = (N.x * toL.x + N.y * toL.y + N.z * toL.z) / dist;
+        if (ndl <= 0.f) continue;
+        if (LightPrism::Rt::RtLocalVisibility(*rtFxBvh_, P, N, pl.position, pl.radius) < 0.5f) {
+          const float r = dist / pl.radius;
+          const float win = std::max(0.f, 1.f - r * r * r * r);
+          const float att = (win * win) / std::max(d2, 0.01f);
+          const float k = ndl * att * pl.intensity * nm / LightPrism::kPi;
+          d = d - LightPrism::Vec3{alb_[i].x * pl.color.x * k, alb_[i].y * pl.color.y * k, alb_[i].z * pl.color.z * k};
+        }
+      }
+      for (const auto& sl : lf_.spots) {
+        if (sl.intensity <= 0.f || sl.radius <= 0.f) continue;
+        const LightPrism::Vec3 toL{sl.position.x - P.x, sl.position.y - P.y, sl.position.z - P.z};
+        const float d2 = toL.x * toL.x + toL.y * toL.y + toL.z * toL.z;
+        if (d2 <= 1e-6f || d2 >= sl.radius * sl.radius) continue;
+        const float dist = std::sqrt(d2);
+        const float ndl = (N.x * toL.x + N.y * toL.y + N.z * toL.z) / dist;
+        if (ndl <= 0.f) continue;
+        const float cd = -(toL.x * sl.direction.x + toL.y * sl.direction.y + toL.z * sl.direction.z) / dist;
+        const float sa = std::clamp(cd * sl.spotScale + sl.spotOffset, 0.f, 1.f);
+        if (sa <= 0.f) continue;
+        if (LightPrism::Rt::RtLocalVisibility(*rtFxBvh_, P, N, sl.position, sl.radius) < 0.5f) {
+          const float r = dist / sl.radius;
+          const float win = std::max(0.f, 1.f - r * r * r * r);
+          const float att = (win * win) * (sa * sa) / std::max(d2, 0.01f);
+          const float k = ndl * att * sl.intensity * nm / LightPrism::kPi;
+          d = d - LightPrism::Vec3{alb_[i].x * sl.color.x * k, alb_[i].y * sl.color.y * k, alb_[i].z * sl.color.z * k};
+        }
+      }
     }
     if (rtFx_.reflections && metal_[i] + rough_[i] < 1.5f) {
       // Reflexo especular: raio espelhado a partir da camera; o ponto atingido da a cor refletida.

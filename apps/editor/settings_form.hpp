@@ -57,6 +57,7 @@ using Rows = std::vector<Row>;
     if (id >= 3200 && id < 3300) return "Volume multiplier for this audio channel (0..2).";
     if (id >= 3300 && id < 3400) return "Mute or unmute this audio channel.";
     if (id >= 3400 && id < 3500) return "Remove this audio channel.";
+    if (id >= 3700 && id < 3800) return "Include objects in this Render Layer in Ray Tracing (Light Prism BVH & GPU DXR TLAS).";
     switch (id) {
         // Presets de configuracao (topo de Settings)
         case 50: return "Opens a file browser to load a configuration file (.json) and apply it to the current scene.";
@@ -150,7 +151,19 @@ using Rows = std::vector<Row>;
         case 762: return "Reach of the occlusion effect, in meters.";
         case 763: return "Reduces false darkening on flat surfaces.";
         case 764: return "Strength of the occlusion darkening.";
-        case 770: return "Uses ray tracing for lighting effects.";
+        case 770: return "Master switch for Ray Tracing (Light Prism BVH & GPU DXR / Vulkan RayQuery).";
+        case 3600: return "Replaces cascaded sun shadows with ray-traced sun shadows (GPU DXR/Vulkan & Light Prism).";
+        case 3601: return "Maximum distance in meters for ray-traced sun shadow occluders.";
+        case 3602: return "Enables ray-traced specular reflections (Light Prism BVH).";
+        case 3603: return "Maximum ray distance in meters for ray-traced reflections.";
+        case 3604: return "Enables ray-traced indirect global illumination (Light Prism BVH).";
+        case 3605: return "Number of GI bounce rays per pixel.";
+        case 3606: return "Maximum ray distance in meters for GI bounces.";
+        case 3607: return "Choose Ray Tracing backend: Auto (GPU DXR + Light Prism), Light Prism BVH only, or GPU DXR/Vulkan RayQuery.";
+        case 3608: return "Enables ray-traced shadows for local Point and Spot lights (Light Prism BVH with early-exit occlusion).";
+        case 3609: return "Cone half-angle (rad) for soft ray-traced sun shadows (0 = sharp, >0 = soft penumbra).";
+        case 3610: return "Samples per pixel for soft ray-traced sun shadows (1..8).";
+        case 3611: return "Expand or collapse Render Layers included in Ray Tracing.";
         case 771: return "Computes ambient occlusion with rays on the CPU.";
         case 772: return "Rays per pixel for ray-traced occlusion. More is smoother and slower.";
         case 773: return "Reach of the ray-traced occlusion, in meters.";

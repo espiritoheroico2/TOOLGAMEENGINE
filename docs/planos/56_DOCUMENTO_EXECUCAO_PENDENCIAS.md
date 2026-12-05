@@ -9,12 +9,19 @@ no selftest, mas não foi conferido na tela).
 
 ---
 
-## 1. Estado verificado em 2026-12-04
+## 1. Estado verificado em 2026-12-05
 
 | Item | Status | Evidência |
 |---|---|---|
 | Build `editor-gpu-dx12` | FEITO | `ToolEditor.exe` linkado em `Projeto Final/` |
-| Selftest (`--selftest`, `SDL_VIDEODRIVER=dummy`) | FEITO | 665+ checks, 0 falhas (OpenGL e inspeção visual em janela nativa requerem sessão normal) |
+| Selftest (`--selftest`, `SDL_VIDEODRIVER=dummy`) | FEITO | **693 checks, 0 falhas** (D3D12 + Vulkan validados headless; OpenGL e inspeção visual em janela nativa requerem sessão normal) |
+| GPU Ray Tracing completo (D3D12 DXR 1.1 + Vulkan `VK_KHR_ray_query`) | FEITO (coberto no selftest; visual pendente) | `sunvis.hlsl` (penumbra suave), `rt_refl.hlsl` (Reflexos híbridos + GI + AO + Sombras Locais Point/Spot), `gpu_renderer.hpp` (TLAS com `draws_` + `EntityManager`) |
+| Light Prism RT na GPU (BVH compute sem DXR) + Modo Híbrido (DXR + Light Prism) | FEITO (coberto no selftest; visual pendente) | `rt_lightprism.hlsl`, `setLightPrismBvh()`, 4 modos em `rtBackend` (`Auto`, `Light Prism GPU BVH`, `DXR/RayQuery`, `Hybrid DXR+LightPrism`) |
+| Controle de desempenho RT: Escala de Resolução + Denoiser Bilateral + Cache de TLAS | FEITO (coberto no selftest; visual pendente) | `rtScale` (Full/Half 4×/Quarter 16×), `rtDenoise` + `rtDenoiseStrength` (filtro 3×3 depth+normal edge-aware em `rt_refl_comp.hlsl`), `tlasSig_` e `lpBvhSig_` |
+| Filtro de Render Layers no Ray Tracing (`rtLayerMask`) | FEITO | `lighting.hpp`, `gpu_renderer.hpp`, `editor_state.hpp`, `main.cpp`, `project.hpp` |
+| Luz dinâmica em Partículas com ruído/flicker (fogo/chamas) | FEITO (coberto no selftest) | `ParticleFxComp` (`components.hpp`), `collectLights()` (`editor_state.hpp`), `inspector_panel.hpp` |
+| Fix vazamento de scroll da janela Settings para a câmera Scene | FEITO | `apps/editor/main.cpp` (subtrai `e.wheel.y` quando UI consome scroll) |
+| Auditoria GPU: Light Probes (0 draw calls 3D) e EntityManager (lotes automáticos) | FEITO | `view_overlays.hpp`, `gpu_renderer.hpp` (`IblCB`), `em_sync.hpp` (todos os opacos/modelos/voxels em grupos GPU) |
 | SSR avançado (`ssrSteps`, `ssrMaxDist`, `ssrThickness`, `ssrRoughCutoff`, `ssrBlur`, `ssrIgnoreCullDist` + Render Layers) | FEITO | `lighting.hpp`, `gpu_renderer.hpp`, `ssr.hlsl`, `entity_cull.hlsl`, `main.cpp` |
 | SSP local por objeto (`SssLocalComp` + rodapé + preservação de sombras) | FEITO | `sss_curve_panel.hpp`, `pbr.hlsl`, `soft_renderer.hpp`, `editor_state.hpp` |
 | RCI (`rciDistance`, `rciIntensity`, `rciLayerMask`, exposição + gizmo) | FEITO | `components.hpp`, `inspector_panel.hpp`, `editor_state.hpp`, `view_overlays.hpp` |
@@ -28,6 +35,40 @@ no selftest, mas não foi conferido na tela).
 | Bloom natural (soft-knee, 2 passadas, bilinear, rolloff) | FEITO | `bloom.hlsl`, `gpu_renderer.hpp` |
 | SpriteUI padronizado + GPU UI padrão + menu Narrative | FEITO, NÃO VERIFICADO VISUALMENTE | `main.cpp`, `inspector_panel.hpp`, `settings_panel.hpp`, `narrative_panel.hpp` |
 | SSP + RCI (`MeshRenderer` + Shader Graph) + Material Asset no Inspector | FEITO (coberto no selftest; visual pendente) | `shader_graph.hpp`, `shader_graph_panel.hpp`, `editor_state.hpp`, `inspector_panel.hpp`, `assets_spriteui.hpp` |
+
+---
+
+## 1.5 Processos e Pipelines Implementados (Ray Tracing, Iluminação e Lotes GPU)
+
+### Fluxo de Ray Tracing na GPU (`D3D12` e `Vulkan`)
+1. **Construção de Aceleração:**
+   - **DXR / Vulkan RayQuery:** `GpuRenderer::buildSunAccel()` coleta `draws_` e proxies visíveis do `EntityManager` filtrados por `rtLayerMask`, monta `tlas_` e `rtInstBuf_` (albedo, roughness, emissive, metallic). Em cenas estáticas, o hash `tlasSig_` evita reconstruir o TLAS a cada quadro.
+   - **Light Prism GPU BVH:** `editor_state.hpp` constrói `LightPrism::Rt::Bvh` (SAH binned) quando `rtSignature()` muda, exporta `FlatBvh` com materiais reordenados por `flat.triIndex` e chama `gpu.setLightPrismBvh()` (com cache `lpBvhSig_`).
+2. **Roteamento de Backends (`Settings > Advanced Light > RT backend`):**
+   - `0 = Auto`: usa DXR/RayQuery se a GPU suportar; caso contrário cai automaticamente para **Light Prism GPU BVH**.
+   - `1 = Light Prism (GPU BVH)`: executa `rt_lightprism.hlsl` (compute padrão sem DXR — funciona em D3D12, Vulkan e D3D11).
+   - `2 = GPU DXR / Vulkan RayQuery`: executa `sunvis.hlsl` + `rt_refl.hlsl` via SM 6.5 DXC.
+   - `3 = Hybrid (DXR + Light Prism)`: **trabalham juntos no mesmo quadro** — DXR calcula Sombra do Sol (`sunvis.hlsl`) e Reflexos (`rt_refl.hlsl`, bit 0) enquanto Light Prism GPU BVH calcula GI, AO e Sombras Locais (`rt_lightprism.hlsl`, bits 1|2|3).
+3. **Resolução Escalável + Denoiser Matemático Bilateral:**
+   - O compute de RT despacha em `(rtW, rtH)` conforme `rtScale` (`Full 100%`, `Half 50%` = 4× menos raios, `Quarter 25%` = 16× menos raios).
+   - `rt_refl_comp.hlsl` executa filtro bilateral 3×3 ponderado por espaço, profundidade e normal do `GBuf` full-res, removendo ruído Monte Carlo sem borrar bordas e fazendo upsampling limpo. Quando `RT Reflections` está desligado e `SSR` ligado, o passe RT escreve em `outFull_` e o SSR lê `outFull_` → `ssr_` (sem colisão com o Bloom).
+4. **Luz Dinâmica em Partículas (`ParticleFxComp`):**
+   - Em `collectLights()`, emissores ativos com `emitLight = true` geram uma luz pontual modulada por ruído multi-oitava contínuo (`lightNoise`, `lightNoiseSpeed`) e micro-deslocamento posicional (`lightJitter`), simulando chamas e faíscas orgânicas.
+5. **Lotes GPU (`EntityManager`) e Light Probes:**
+   - Todo objeto opaco criado na cena (primitivas, modelos 3D multi-material e `VoxelChunk`) entra automaticamente em grupos `(meshId, materialId)` no `EntityManager` (Mega-Buffer + culling GPU + MDI). Ficam na lista CPU instanciada apenas translúcidos, emissivos, espelhos planares, `MeshImportFix`/`PartOverrides` e o objeto selecionado.
+   - Light Probes custam 0 draw calls 3D (coeficientes SH9 enviados em `IblCB` e gizmos agrupados no lote único de overlay 2D).
+
+---
+
+## 1.6 O que ainda falta no Ray Tracing e Otimizações Futuras
+
+| Pendência | Prioridade | Detalhe |
+|---|---|---|
+| Denoiser Temporal (SVGF / Reprojeção com Motion Vectors) | Alta | Hoje o denoiser bilateral é espacial (single-frame 3×3). Com motion vectors no G-Buffer, GI pode cair para 1 raio/pixel e AO para 2 raios/pixel com estabilidade temporal. |
+| `Bvh::Refit` dinâmico na Light Prism | Média | Quando apenas transformações mudam (sem trocar topologia), usar `Bvh::Refit()` em vez de `Bvh::Build()` completo para reduzir tempo de CPU em cenas dinâmicas. |
+| Cache de BLAS por `EmMeshId` em `buildSunAccel()` | Média | Evitar consultar `upload(mr.combined)` por proxy quando há dezenas de milhares de instâncias no `EntityManager`. |
+| Textura/UV na face oculta do fallback RT | Baixa | Hoje o fallback fora da tela/backface usa `albedo` + `emissive` + sol RT + ambiente (sem amostrar textura UV ou luzes pontuais na face oculta, para evitar bindless). |
+| Inspeção visual em janela real (D3D12, Vulkan e OpenGL) | Alta | Validar visualmente reflexos RT, GI, AO, sombras locais, modo Híbrido, Half/Quarter-res + denoiser, e flicker de fogo em sessão gráfica nativa. |
 
 ---
 
@@ -189,5 +230,5 @@ Estado de cada pedido. Nenhum destes está concluído nesta rodada.
 
 - Build: `cmake --build --preset editor-gpu-dx12 -j 8` na raiz do repositório. Feche o editor antes (LNK1104).
 - Selftest: na pasta `Projeto Final`, com `SDL_VIDEODRIVER=dummy` e `SDL_AUDIODRIVER=dummy`, rodar
-  `ToolEditor.exe --selftest`. Esperado: 0 falhas.
-- Visual: abrir o editor, clicar nos botões de cada janela nova e registrar se a ação acontece.
+  `ToolEditor.exe --selftest`. Esperado: **693 checks, 0 falhas**.
+- Visual: abrir o editor em janela real, testar `Settings > Advanced Light` (DXR, Light Prism GPU BVH, Hybrid, Half/Quarter res, Bilateral Denoiser), testar `Particle Light` em um emissor de fogo e validar os botões das janelas novas.

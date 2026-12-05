@@ -1,4 +1,4 @@
-﻿// ToolEngine Editor - autoteste sem janela: tool_editor --selftest
+// ToolEngine Editor - autoteste sem janela: tool_editor --selftest
 // Exercita o que o editor faz com cenas, assets, cameras, audio e luz global, numa pasta de projeto TEMPORARIA
 // (nunca toca no seu Project/). Retorna 0 se tudo passou. Rodado pelo ctest como "editor_selftest".
 #pragma once
@@ -3037,6 +3037,119 @@ void main() {
     const float packed = tool::render::packShaderInfo(false, 0, 0.f, 0.f, 3u, true);
     const std::uint32_t bits = static_cast<std::uint32_t>(packed + 0.5f);
     check((bits & (1u << 21)) != 0u, "packShaderInfo: sspEnabled sets bit 21");
+  }
+  { // Ray Tracing: Light Prism RtLocalVisibility + LightingSettings RT options JSON round-trip
+    std::vector<LightPrism::Rt::Triangle> tris;
+    tris.push_back({{-1.f, 1.f, -1.f}, {1.f, 1.f, -1.f}, {1.f, 1.f, 1.f}});
+    tris.push_back({{-1.f, 1.f, -1.f}, {1.f, 1.f, 1.f}, {-1.f, 1.f, 1.f}});
+    LightPrism::Rt::Bvh bvh;
+    bvh.Build(tris);
+    const float blocked = LightPrism::Rt::RtLocalVisibility(bvh, {0.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 2.f, 0.f}, 5.f);
+    const float clear = LightPrism::Rt::RtLocalVisibility(bvh, {0.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {3.f, 2.f, 0.f}, 10.f);
+    check(blocked < 0.5f && clear > 0.5f, "LightPrism RT: RtLocalVisibility detects blocked vs clear local light");
+    tool::LightingSettings ls;
+    ls.rtBackend = 2; ls.rtLocalShadows = true; ls.rtShadowSoftness = 0.06f; ls.rtShadowSamples = 4;
+    ls.rtLayerMask = (1ull << 0) | (1ull << 3);
+    const auto ls2 = loadLightingSettings(saveLightingSettings(ls));
+    check(ls2.rtBackend == 2 && ls2.rtLocalShadows && std::abs(ls2.rtShadowSoftness - 0.06f) < 1e-3f &&
+              ls2.rtShadowSamples == 4 && ls2.rtLayerMask == ((1ull << 0) | (1ull << 3)),
+          "LightingSettings: rtBackend, rtLocalShadows, rtShadowSoftness, rtShadowSamples and rtLayerMask JSON round-trip");
+    // GPU RT Reflections (D3D12 + Vulkan): compila rt_refl.hlsl + rt_refl_comp.hlsl e dispara 1 quadro com TLAS + RtInst.
+    for (auto bk : {tool::rhi::Backend::D3D12, tool::rhi::Backend::Vulkan}) {
+      const char* tag = bk == tool::rhi::Backend::D3D12 ? "D3D12" : "Vulkan";
+      tool::rhi::DeviceInfo di; di.backend = bk; di.width = 64; di.height = 64;
+      auto dev = tool::rhi::createDiligentDevice(di);
+      if (!dev || !dev->supportsRayTracing()) {
+        std::printf("  skip: GPU RT reflections (%s sem suporte a ray tracing)\n", tag);
+        continue;
+      }
+      tool::GpuRenderer gr;
+      const bool okInit = gr.init(*dev, tool::rhi::createLightPrismDevice(*dev), "assets/shaders", 64, 64);
+      check(okInit && gr.rtReflectionsReady(), (std::string("GPU RT reflections (") + tag + "): rt_refl.hlsl + rt_refl_comp.hlsl compilam e criam pipeline").c_str());
+      if (okInit && gr.rtReflectionsReady()) {
+        tool::LightingSettings rls;
+        rls.rayTracing = true; rls.rtBackend = 0;
+        rls.rtShadows = true; rls.rtShadowSoftness = 0.04f; rls.rtShadowSamples = 4;
+        rls.rtReflections = true; rls.rtReflectionDistance = 40.f;
+        rls.rtAo = true; rls.rtAoRays = 4; rls.rtAoRadius = 1.f;
+        rls.rtGi = true; rls.rtGiRays = 2; rls.rtGiDistance = 10.f;
+        rls.rtLocalShadows = true;
+        tool::LightRig rig; rig.configure(rls);
+        tool::Camera cam; cam.eye = {0.f, 2.f, 5.f}; cam.target = {0.f, 0.5f, 0.f};
+        const tool::Mat4 vm = tool::Mat4::lookAt(cam.eye, cam.target, cam.up);
+        const tool::Mat4 pm = cam.projection(64.f, 64.f, false);
+        std::vector<tool::Light> lights;
+        tool::Light sun; sun.type = tool::LightType::Directional; sun.direction = {0.3f, -1.f, 0.2f}; sun.intensity = 2.f;
+        lights.push_back(sun);
+        tool::Light pt; pt.type = tool::LightType::Point; pt.position = {2.f, 2.f, 1.f}; pt.range = 10.f; pt.intensity = 4.f; pt.color = {1.f, 0.8f, 0.5f};
+        lights.push_back(pt);
+        (void)rig.build(lights, {0.3f, 0.4f, 0.5f}, cam.eye, vm, pm.m[0][0], pm.m[1][1], cam.nearZ, cam.farZ);
+        gr.begin(cam, {0.2f, 0.3f, 0.4f});
+        gr.setLighting(rig, vm, pm, false);
+        tool::Material floorMat; floorMat.albedo = {0.7f, 0.7f, 0.7f}; floorMat.roughness = 0.05f; floorMat.metallic = 0.8f;
+        tool::Material boxMat; boxMat.albedo = {0.9f, 0.2f, 0.2f}; boxMat.roughness = 0.4f;
+        gr.draw(ed.plane, tool::Mat4::identity(), floorMat);
+        gr.draw(ed.cube, tool::Mat4::translation({0.f, 1.f, 0.f}), boxMat);
+        gr.end();
+        check(gr.sunShadowActive() && gr.rtReflectionsActive(), (std::string("GPU RT completo (") + tag + "): SunSoft + Reflections + GI + AO + LocalShadows executam via RayQuery").c_str());
+
+        // Light Prism GPU BVH (rtBackend=1, Half res + Denoiser bilateral) + Modo Hibrido (rtBackend=3: DXR + Light Prism)
+        if (gr.rtLightPrismReady()) {
+          std::vector<LightPrism::Rt::Triangle> btris;
+          btris.push_back({{-5.f, 0.f, -5.f}, {5.f, 0.f, -5.f}, {5.f, 0.f, 5.f}});
+          btris.push_back({{-5.f, 0.f, -5.f}, {5.f, 0.f, 5.f}, {-5.f, 0.f, 5.f}});
+          btris.push_back({{-0.5f, 0.5f, -0.5f}, {0.5f, 0.5f, -0.5f}, {0.5f, 1.5f, -0.5f}});
+          LightPrism::Rt::Bvh lbvh; lbvh.Build(btris);
+          const LightPrism::Rt::FlatBvh lflat = LightPrism::Rt::ExportFlat(lbvh);
+          std::vector<tool::RtInstInfo> lmats(lflat.triIndex.size());
+          for (auto& m : lmats) { m.albedoRough[0] = 0.8f; m.albedoRough[1] = 0.3f; m.albedoRough[2] = 0.2f; m.albedoRough[3] = 0.4f; }
+          gr.setLightPrismBvh(lflat, lmats, 12345ull);
+
+          rls.rtBackend = 1; rls.rtScale = 1; rls.rtDenoise = true; rls.rtDenoiseStrength = 0.9f;
+          rig.configure(rls);
+          (void)rig.build(lights, {0.3f, 0.4f, 0.5f}, cam.eye, vm, pm.m[0][0], pm.m[1][1], cam.nearZ, cam.farZ);
+          gr.begin(cam, {0.2f, 0.3f, 0.4f});
+          gr.setLighting(rig, vm, pm, false);
+          gr.draw(ed.plane, tool::Mat4::identity(), floorMat);
+          gr.draw(ed.cube, tool::Mat4::translation({0.f, 1.f, 0.f}), boxMat);
+          gr.end();
+          check(gr.rtLightPrismActive(), (std::string("Light Prism GPU BVH (") + tag + "): Half-res + Denoiser bilateral executa na GPU").c_str());
+
+          rls.rtBackend = 3; rls.rtScale = 0;
+          rig.configure(rls);
+          (void)rig.build(lights, {0.3f, 0.4f, 0.5f}, cam.eye, vm, pm.m[0][0], pm.m[1][1], cam.nearZ, cam.farZ);
+          gr.begin(cam, {0.2f, 0.3f, 0.4f});
+          gr.setLighting(rig, vm, pm, false);
+          gr.draw(ed.plane, tool::Mat4::identity(), floorMat);
+          gr.draw(ed.cube, tool::Mat4::translation({0.f, 1.f, 0.f}), boxMat);
+          gr.end();
+          check(gr.sunShadowActive() && gr.rtReflectionsActive() && gr.rtLightPrismActive(),
+                (std::string("GPU RT Hibrido (") + tag + "): DXR (Sol+Reflexo) e Light Prism (GI+AO+Local) rodam juntos").c_str());
+        }
+      }
+      gr.shutdown();
+    }
+    // Particle Light (flicker/noise) round-trip + collectLights
+    {
+      tool::Entity pe = ed.scene.world().create();
+      ed.scene.world().add<Name>(pe, Name{"FireLightTest"});
+      ed.scene.world().add<Transform>(pe, Transform{{1.f, 2.f, 3.f}});
+      ParticleFxComp pf;
+      pf.emitLight = true; pf.lightIntensity = 5.f; pf.lightRange = 12.f; pf.lightNoise = 0.4f; pf.lightNoiseSpeed = 9.f; pf.lightJitter = 0.2f;
+      ed.scene.world().add<ParticleFxComp>(pe, pf);
+      const tool::Json pj = saveEntity(ed.scene, pe);
+      tool::Entity pe2 = loadEntity(ed.scene, pj);
+      const auto* pf2 = ed.scene.world().get<ParticleFxComp>(pe2);
+      check(pf2 && pf2->emitLight && std::abs(pf2->lightIntensity - 5.f) < 1e-3f && std::abs(pf2->lightNoise - 0.4f) < 1e-3f && std::abs(pf2->lightJitter - 0.2f) < 1e-3f,
+            "ParticleFxComp: emitLight + flicker noise JSON round-trip");
+      std::vector<tool::Light> colL; tool::Vec3 amb{};
+      ed.collectLights(colL, amb);
+      bool foundPt = false;
+      for (const auto& l : colL) if (l.type == tool::LightType::Point && l.range > 8.f) foundPt = true;
+      check(foundPt, "ParticleFxComp: collectLights emite luz dinamica com ruido de flicker");
+      ed.scene.world().destroy(pe2);
+      ed.scene.world().destroy(pe);
+    }
   }
 
   fs::remove_all(tmp, ec);

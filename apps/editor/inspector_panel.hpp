@@ -1708,6 +1708,20 @@ class InspectorPanel {
         }
         endSub(top);
 
+        // Luz emitida pelas particulas com ruido de flicker/movimento (ideal para fogo, tochas e faiscas).
+        canvas_.addText(innerX_, y_, T("Particle Light (Flicker / Noise)"), Metrics::kFont, theme_.accent, width_ - innerX_ - Metrics::kPad);
+        nextRow();
+        checkField(T("Emit dynamic light"), &p.emitLight);
+        if (p.emitLight) {
+            swatch(T("Light color"), p.lightColor);
+            slider(T("Light intensity"), &p.lightIntensity, {0.f, 20.f});
+            slider(T("Light range (m)"), &p.lightRange, {0.5f, 50.f});
+            slider(T("Flicker noise"), &p.lightNoise, {0.f, 1.f});
+            slider(T("Flicker speed (Hz)"), &p.lightNoiseSpeed, {0.5f, 30.f});
+            slider(T("Position jitter (m)"), &p.lightJitter, {0.f, 1.f});
+            checkField(T("Cast shadows"), &p.lightCastShadow);
+        }
+
         if (sub(im::Section::FxRender, T("FX rendering"), top)) {
             drop(T("Blend shader"), tr({"Alpha (sorted)", "Additive", "Bloom (additive + glow)"}),
                  static_cast<std::size_t>(std::clamp(static_cast<int>(fx.shader), 0, 2)),

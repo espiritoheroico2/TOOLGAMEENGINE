@@ -3197,6 +3197,7 @@ enum FormId : int {
     kLitSssPrismatic = 865, kLitSssOpen,   // Subsurface Prismatic (curva de 3 tons no Light Prism)
     kLitRayTracing = 770, kLitRtAo, kLitRtAoRays, kLitRtAoRadius,
     kLitRtShadows = 3600, kLitRtShadowDist, kLitRtRefl, kLitRtReflDist, kLitRtGi, kLitRtGiRays, kLitRtGiDist,   // ray tracing: sombra, reflexo, GI
+    kLitRtBackend, kLitRtScale, kLitRtDenoise, kLitRtDenoiseStr, kLitRtLocalShadows, kLitRtShadowSoft, kLitRtShadowSamples, kLitRtLayerToggle,
     kLitBloom = 780, kLitBloomStrength,
     kLitAmbient = 790, kLitPreExposure,
     kLitPostEnabled = 800, kLitPostExposure, kLitPostContrast, kLitPostSaturation, kLitPostTintR, kLitPostTintG,
@@ -3207,8 +3208,9 @@ enum FormId : int {
     kPlatDirectStorage = 920, kPlatShaderCache,
     kLitSsrRecvBase = 3000, kLitSsrEmitBase = 3100,   // RenderLayers no SSR (id 0..63)
     kSndVolBase = 3200, kSndMuteBase = 3300, kSndDelBase = 3400,
+    kLitRtLayerBase = 3700,   // RenderLayers no Ray Tracing (id 0..63)
 };
-bool gSsrRecvOpen = false, gSsrEmitOpen = false;
+bool gSsrRecvOpen = false, gSsrEmitOpen = false, gRtLayersOpen = false;
 std::string gSndNewChannelName = "Voice";
 
 // Estado da aba Tags (alias digitado, alvo, renomeacao, mensagem).
@@ -3607,15 +3609,31 @@ void addAdvancedLightRows(Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Head(T("Subsurface Prismatic (SSP)")));
     rows.push_back(Check(kLitSssPrismatic, T("Subsurface Prismatic (stylized SSS)"), ed.sssCurve.enabled));
     rows.push_back(Btn(kLitSssOpen, T("Edit Subsurface curve")));
-    rows.push_back(Head(T("Ray Tracing (CPU)")));
+    rows.push_back(Head(T("Ray Tracing (Light Prism & GPU DXR)")));
     rows.push_back(Check(kLitRayTracing, T("Enable ray tracing"), L.rayTracing));
-    rows.push_back(Check(kLitRtAo, T("Ray-traced ambient occlusion (CPU)"), L.rtAo, L.rayTracing));
+    rows.push_back(Drop(kLitRtBackend, T("RT backend"), {T("Auto (DXR -> Light Prism GPU)"), T("Light Prism (GPU BVH)"), T("GPU DXR / Vulkan RayQuery"), T("Hybrid (DXR + Light Prism)")}, L.rtBackend, L.rayTracing));
+    rows.push_back(Drop(kLitRtScale, T("RT resolution scale"), {T("Full (100%)"), T("Half (50% - 4x faster)"), T("Quarter (25% - 16x faster)")}, L.rtScale, L.rayTracing));
+    rows.push_back(Check(kLitRtDenoise, T("RT bilateral denoiser (edge-aware)"), L.rtDenoise, L.rayTracing));
+    rows.push_back(Slide(kLitRtDenoiseStr, T("RT denoiser strength"), L.rtDenoiseStrength, 0.f, 1.f, false, {}, L.rayTracing && L.rtDenoise));
+    if (L.rayTracing) {
+      rows.push_back(Btn(kLitRtLayerToggle, gRtLayersOpen ? T("[-] Ray Tracing - Render Layers") : T("[+] Ray Tracing - Render Layers")));
+      if (gRtLayersOpen) {
+        for (const auto& rl : ed.projSettings.renderLayers.layers) {
+          if (rl.id >= editor::kMaxRenderLayers) continue;
+          const bool on = (L.rtLayerMask & (1ull << rl.id)) != 0ull;
+          rows.push_back(Check(kLitRtLayerBase + static_cast<int>(rl.id), rl.name + " (id " + std::to_string(rl.id) + ")", on));
+        }
+      }
+    }
+    rows.push_back(Check(kLitRtShadows, T("Ray-traced sun shadows (GPU & Light Prism)"), L.rtShadows, L.rayTracing));
+    rows.push_back(Slide(kLitRtShadowDist, T("RT shadow distance (m)"), L.rtShadowDistance, 1.f, 200.f, false, {}, L.rayTracing && L.rtShadows));
+    rows.push_back(Slide(kLitRtShadowSoft, T("RT shadow softness (rad)"), L.rtShadowSoftness, 0.f, 0.15f, false, {}, L.rayTracing && L.rtShadows));
+    rows.push_back(Slide(kLitRtShadowSamples, T("RT shadow samples"), u32f(L.rtShadowSamples), 1.f, 8.f, true, {}, L.rayTracing && L.rtShadows));
+    rows.push_back(Check(kLitRtLocalShadows, T("Ray-traced local shadows (Point/Spot)"), L.rtLocalShadows, L.rayTracing));
+    rows.push_back(Check(kLitRtAo, T("Ray-traced ambient occlusion (Light Prism)"), L.rtAo, L.rayTracing));
     rows.push_back(Slide(kLitRtAoRays, T("RT AO rays per pixel"), u32f(L.rtAoRays), 1.f, 64.f, true, {}, L.rayTracing && L.rtAo));
     rows.push_back(Slide(kLitRtAoRadius, T("RT AO radius (m)"), L.rtAoRadius, 0.05f, 5.f, false, {}, L.rayTracing && L.rtAo));
-    rows.push_back(Dim(T("Ray-traced shadows, reflections and GI run on the CPU renderer (Software). The GPU path is not ready yet.")));
-    rows.push_back(Check(kLitRtShadows, T("Ray-traced sun shadows"), L.rtShadows, L.rayTracing));
-    rows.push_back(Slide(kLitRtShadowDist, T("RT shadow distance (m)"), L.rtShadowDistance, 1.f, 200.f, false, {}, L.rayTracing && L.rtShadows));
-    rows.push_back(Check(kLitRtRefl, T("Ray-traced reflections"), L.rtReflections, L.rayTracing));
+    rows.push_back(Check(kLitRtRefl, T("Ray-traced reflections (Light Prism)"), L.rtReflections, L.rayTracing));
     rows.push_back(Slide(kLitRtReflDist, T("RT reflection distance (m)"), L.rtReflectionDistance, 1.f, 200.f, false, {}, L.rayTracing && L.rtReflections));
     rows.push_back(Check(kLitRtGi, T("Ray-traced illumination (GI)"), L.rtGi, L.rayTracing));
     rows.push_back(Slide(kLitRtGiRays, T("RT GI rays per pixel"), u32f(L.rtGiRays), 1.f, 16.f, true, {}, L.rayTracing && L.rtGi));
@@ -3985,6 +4003,14 @@ void applyFormRequest(Editor& ed, int id, float value, bool on, int index, const
         case kLitRtGi: L.rtGi = on; ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitRtGiRays: L.rtGiRays = u32v(value); ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitRtGiDist: L.rtGiDistance = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitRtBackend: L.rtBackend = std::clamp(index, 0, 3); ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitRtScale: L.rtScale = std::clamp(index, 0, 2); ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitRtDenoise: L.rtDenoise = on; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitRtDenoiseStr: L.rtDenoiseStrength = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitRtLocalShadows: L.rtLocalShadows = on; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitRtShadowSoft: L.rtShadowSoftness = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitRtShadowSamples: L.rtShadowSamples = u32v(value); ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitRtLayerToggle: gRtLayersOpen = !gRtLayersOpen; ed.requestFrame(); break;
         case kLitBloom: L.bloom = on; ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitBloomStrength: L.bloomStrength = value; ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitAmbient: L.ambientIntensity = value; ed.settingsDirty = true; break;
@@ -4052,6 +4078,14 @@ void applyFormRequest(Editor& ed, int id, float value, bool on, int index, const
             if (id == kExpOpenWindow) { ed.showExport = true; ed.requestFrame(); break; }
             if (id == kPlatDirectStorage) { ed.projSettings.platform.directStorage = on; ed.projSettings.save(ed.project); break; }
             if (id == kPlatShaderCache) { ed.projSettings.platform.shaderCache = on; ed.projSettings.save(ed.project); break; }
+            if (id >= kLitRtLayerBase && id < kLitRtLayerBase + static_cast<int>(editor::kMaxRenderLayers)) {
+              const std::uint64_t bit = 1ull << static_cast<std::uint32_t>(id - kLitRtLayerBase);
+              if (on) L.rtLayerMask |= bit;
+              else L.rtLayerMask &= ~bit;
+              ed.settingsDirty = true;
+              ed.requestFrame();
+              break;
+            }
             if (id >= kLitSsrRecvBase && id < kLitSsrRecvBase + static_cast<int>(editor::kMaxRenderLayers)) {
               if (auto* rl = ed.projSettings.renderLayers.findById(static_cast<std::uint32_t>(id - kLitSsrRecvBase))) {
                 rl->reflects = on;
@@ -5250,18 +5284,21 @@ static int runEditorMain(int argc, char** argv) {
       if (!(e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state == 0 && !ed.freeFly)) ++nEvents;
       // Popup modal (confirmar exclusao, nova cena, fechar engine) consome TUDO antes do menu/dock/paineis.
       if (gModal && gModal->isOpen() && gModal->handleEvent(e, window)) {
+        if (e.type == SDL_EVENT_MOUSE_WHEEL) editor::frameInput().wheel -= e.wheel.y;
         ed.requestFrame();
         continue;
       }
       // Menu principal PRIMEIRO: qualquer clique/roda/tecla consumido pela barra ou por um menu suspenso aberto
       // (File, Edit, Window, Interface, Options) para aqui imediatamente — nunca vaza para o dock ou janelas abaixo.
       if (menuPanel && menuPanel->handleEvent(e)) {
+        if (e.type == SDL_EVENT_MOUSE_WHEEL) editor::frameInput().wheel -= e.wheel.y;
         ed.requestFrame();
         continue;
       }
       // Menu flutuante aberto na Hierarchy (+ Create / contexto / submenu): consome eventos antes de qualquer janela abaixo.
       if (hierPanel && hierPanel->hasOpenMenu() && dockShown(editor::dock_host::Kind::Hierarchy, ed.showHierarchy)) {
         if (hierPanel->handleEvent(e)) {
+          if (e.type == SDL_EVENT_MOUSE_WHEEL) editor::frameInput().wheel -= e.wheel.y;
           ed.requestFrame();
           continue;
         }
@@ -5343,6 +5380,9 @@ static int runEditorMain(int argc, char** argv) {
       [[maybe_unused]] const bool scnHandled = !dockHandled && !hierHandled && !newPanelHandled && scenesPanel && scenesPanel->handleEvent(e, dockShown(editor::dock_host::Kind::Scenes, ed.showScenes));
       [[maybe_unused]] const bool asstHandled = !dockHandled && !hierHandled && !newPanelHandled && assetsPanel && assetsPanel->handleEvent(e, dockShown(editor::dock_host::Kind::Assets, ed.showAssets));
       const bool uiConsumedClick = hierHandled || inspHandled || setHandled || scrHandled || codHandled || scnHandled || asstHandled || consoleHandled || profHandled;
+      if (e.type == SDL_EVENT_MOUSE_WHEEL && (dockHandled || newPanelHandled || narHandled || uiConsumedClick || helpHandled || inputHandled || eiHandled)) {
+        editor::frameInput().wheel -= e.wheel.y;
+      }
       [[maybe_unused]] const bool sceneFrameHandled = !dockHandled && !newPanelHandled && !uiConsumedClick && forwardViewEvent(e, dockShown(editor::dock_host::Kind::Scene, ed.showScene), dockShown(editor::dock_host::Kind::Game, ed.showGame));   // Scene e Jogo veem o evento; a moldura da Scene consome o clique
 
       if (ed.logKeys && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP))

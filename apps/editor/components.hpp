@@ -499,6 +499,15 @@ struct ParticleFxComp {
   // Fluido (fluid_mechanics.hpp): liga a simulacao SPH no lugar do efeito. As particulas do fluido viram quads
   // e seguem o mesmo caminho de desenho (Light Prism). Desligado = efeito normal, sem custo extra.
   bool fluid = false;
+  // Luz emitida pelas particulas (ex.: fogo, tocha, faiscas) com ruido organico de flicker e micro-movimento.
+  bool emitLight = false;
+  float lightColor[3] = {1.f, 0.55f, 0.18f};
+  float lightIntensity = 3.5f;
+  float lightRange = 8.f;
+  float lightNoise = 0.35f;        // 0..1: amplitude da variacao de brilho (flicker)
+  float lightNoiseSpeed = 7.f;     // Hz: velocidade da oscilacao organica da chama
+  float lightJitter = 0.12f;       // metros: deslocamento irregular da fonte de luz para simular movimento
+  bool lightCastShadow = false;
   // Campos que o Inspector edita por ponteiro estavel e que NAO existem assim no efeito (cores sao RGBA8 la; `every` e u32):
   // fxPull copia efeito -> ui (quando !synced) e fxPush copia ui -> efeito (todo quadro, em Editor::updateFx). Nao serializado.
   struct Ui { float start[3] = {1.f, 1.f, 1.f}, from[3] = {1.f, 1.f, 1.f}, to[3] = {1.f, 1.f, 1.f}, mid1[3] = {1.f, 1.f, 1.f}, mid2[3] = {1.f, 1.f, 1.f}; int every = 1; bool synced = false; } ui;
@@ -1047,6 +1056,16 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
     o.set("max", p->maxParticles); o.set("effect", tool::particles::effectToJson(p->fx));
     if (p->useShaderGraph) { o.set("shaderGraph", true); o.set("graph", shader_graph::toJson(p->graph)); }   // so quando ligado
     if (p->fluid) o.set("fluid", true);   // so quando ligado
+    if (p->emitLight) {
+      o.set("emitLight", true);
+      o.set("lightColor", ser::vec(p->lightColor, 3));
+      o.set("lightIntensity", static_cast<double>(p->lightIntensity));
+      o.set("lightRange", static_cast<double>(p->lightRange));
+      o.set("lightNoise", static_cast<double>(p->lightNoise));
+      o.set("lightNoiseSpeed", static_cast<double>(p->lightNoiseSpeed));
+      o.set("lightJitter", static_cast<double>(p->lightJitter));
+      if (p->lightCastShadow) o.set("lightCastShadow", true);
+    }
     j.set("particlesFx", o);
   }
   return j;
@@ -1377,6 +1396,14 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
     }
     if (ser::flag(o, "shaderGraph", false) && o.has("graph")) { p.useShaderGraph = true; p.graph = shader_graph::fromJson(o["graph"]); }
     p.fluid = ser::flag(o, "fluid", false);
+    p.emitLight = ser::flag(o, "emitLight", false);
+    if (o.has("lightColor")) ser::readVec(o["lightColor"], p.lightColor, 3);
+    p.lightIntensity = ser::clampNum(o, "lightIntensity", 3.5f, 0.f, 50.f);
+    p.lightRange = ser::clampNum(o, "lightRange", 8.f, 0.1f, 200.f);
+    p.lightNoise = ser::clampNum(o, "lightNoise", 0.35f, 0.f, 1.f);
+    p.lightNoiseSpeed = ser::clampNum(o, "lightNoiseSpeed", 7.f, 0.1f, 40.f);
+    p.lightJitter = ser::clampNum(o, "lightJitter", 0.12f, 0.f, 2.f);
+    p.lightCastShadow = ser::flag(o, "lightCastShadow", false);
     w.add<ParticleFxComp>(e, std::move(p));
   }
   return e;

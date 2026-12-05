@@ -3,6 +3,15 @@
 > Histórico de versões. Para o estado atual consolidado e o que fazer em seguida, veja
 > [`../../planos/00_ROADMAP.md`](../../planos/00_ROADMAP.md) e [`../../BOOK.md`](../../BOOK.md).
 
+## Não lançado — 2026-12-05 (Ray Tracing GPU/Light Prism + Híbrido, Denoiser Bilateral, Luz em Partículas)
+
+- **Ray Tracing GPU completo (D3D12 DXR 1.1 + Vulkan `VK_KHR_ray_query`)**: `buildSunAccel()` passou a incluir proxies visíveis do `EntityManager` com filtro por Render Layer (`rtLayerMask`) e cache de assinatura (`tlasSig_`). `sunvis.hlsl` ganhou penumbra suave (`rtShadowSoftness`, `rtShadowSamples`), e `rt_refl.hlsl` executa Reflexos híbridos (com fallback em espaço de mundo para faces ocultas/fora da tela), GI (1 rebatimento), AO e Sombras Locais (Point/Spot) na GPU.
+- **Light Prism RT na GPU + Modo Híbrido**: `rt_lightprism.hlsl` percorre o `FlatBvh` da Light Prism em compute shader padrão (sem exigir hardware DXR), com upload sob demanda via `setLightPrismBvh()` e cache `lpBvhSig_`. `Settings > Advanced Light > RT backend` oferece 4 modos: `Auto`, `Light Prism (GPU BVH)`, `GPU DXR / Vulkan RayQuery` e `Hybrid (DXR + Light Prism)`.
+- **Desempenho e redução de ruído no RT**: adicionados `RT resolution scale` (`Full`, `Half` 4× menos raios, `Quarter` 16× menos raios) e denoiser matemático bilateral edge-aware (3×3 ponderado por profundidade + normal do `GBuf` em `rt_refl_comp.hlsl`).
+- **Luz dinâmica em partículas (`ParticleFxComp`)**: opção `Particle Light (Flicker / Noise)` no Inspector e emissão em `collectLights()` com ruído multi-oitava de brilho e micro-deslocamento posicional para fogo/chamas.
+- **UX Settings**: corrigido o vazamento de scroll da janela `Settings` para a câmera da cena.
+- **Verificação**: build `editor-gpu-dx12` concluído e `ToolEditor.exe --selftest` com **693 checks, 0 falhas** (incluindo DXR completo, Light Prism GPU BVH e Híbrido em D3D12 e Vulkan).
+
 ## Não lançado — 2026-12-01 a 2026-12-03 (espelho, 2D, partículas ECS, Mesh Editor, revisão de arquitetura)
 
 - **Espelho planar** (`a5e8503`): componente `PlanarMirrorComp` (JSON `planarMirror`), câmera refletida (`planar_mirror.hpp`), passe de espelho no `GpuRenderer` e composição por `mirror.hlsl`. Com espelho na cena, o caminho de cena persistente na GPU (`--gpu-motion`) e o Entity Manager ficam desligados, porque desenhavam o chão fora da lista da CPU. Limite: a verificação visual em OpenGL e D3D12 não foi feita, e partículas e escurecimento do chão não aparecem no reflexo.

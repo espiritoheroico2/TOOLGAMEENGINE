@@ -1,0 +1,351 @@
+// ToolEngine - RtLightPrism: Ray Tracing na GPU via BVH da Light Prism (compute padrao, SEM precisar de DXR/RayQuery).
+// Funciona em D3D12, Vulkan e D3D11 (qualquer GPU com compute), sozinho (rtBackend=1) ou em modo Hibrido com DXR (rtBackend=3).
+// Suporta resolucao escalavel (Full/Half/Quarter) e os 5 efeitos:
+//   bit 0: Reflexos hibridos | bit 1: GI | bit 2: AO | bit 3: Sombras Locais (Point/Spot) | bit 4: Sombra do Sol (penumbra suave)
+
+cbuffer RtReflCB : register(b0) {
+  float4 eye;         // xyz = camera mundo, w = flags (bit 0=refl, 1=gi, 2=ao, 3=localShadows, 4=sunShadows)
+  float4 right;       // xyz = direita mundo, w = Proj00
+  float4 up;          // xyz = cima mundo, w = Proj11
+  float4 fwd;         // xyz = frente mundo, w = reflMaxDist
+  float4 sunDir;      // xyz = direcao ao sol, w = intensidade do sol
+  float4 sunColor;    // xyz = cor do sol, w = hasSun
+  float4 skyColor;    // xyz = cor base do ceu/ambiente, w = reflStrength
+  float4 sizeParams;  // x = fullW, y = fullH, z = roughCutoff, w = denoiseStrength
+  float4 aoGiParams;  // x = aoRays, y = aoRadius, z = giRays, w = giDist
+  float4 lightParams; // x = localLightCount, y = rtW, z = rtH, w = denoiseOn (1/0)
+};
+
+struct LpBvhNode {
+  float3 bmin; uint leftOrFirst;
+  float3 bmax; uint count;
+};
+
+struct RtInstInfo {
+  float4 albedoRough;   // rgb = albedo linear, w = roughness
+  float4 emissiveMetal; // rgb = emissive linear, w = metallic
+};
+
+struct RtLocalLight {
+  float4 posRadius;
+  float4 colorIntensity;
+  float4 dirScale;
+  float4 spotOffsetPad;
+};
+
+struct RtPixelOut {
+  float4 refl; // rgb = cor refletida, a = peso (0..1)
+  float4 giAo; // rgb = GI aditivo - sombra local, a = fator AO * sombra do sol (0..1)
+};
+
+Texture2D<float4> GBuf : register(t0);
+Texture2D<float4> Src  : register(t1);
+StructuredBuffer<LpBvhNode> BvhNodes : register(t2);
+StructuredBuffer<float4> BvhVerts : register(t3);
+StructuredBuffer<RtInstInfo> BvhTriMat : register(t4);
+StructuredBuffer<RtLocalLight> RtLights : register(t5);
+RWStructuredBuffer<RtPixelOut> RtReflOut : register(u0);
+
+#define LP_STACK 64
+
+float SmoothStep01(float t) { t = saturate(t); return t * t * (3.0 - 2.0 * t); }
+
+float3 OctDecode(float2 e) {
+  float3 n = float3(e, 1.0 - abs(e.x) - abs(e.y));
+  if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * float2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+  return normalize(n);
+}
+
+float Ign(float2 p) { return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715)))); }
+
+float3 ViewPos(int2 p, float d) {
+  float2 ndc = (float2(p) + 0.5) / sizeParams.xy * 2.0 - 1.0;
+  ndc.y = -ndc.y;
+  return float3(ndc.x * d / right.w, ndc.y * d / up.w, -d);
+}
+
+void BuildBasis(float3 N, out float3 T, out float3 B) {
+  const float3 upRef = abs(N.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+  T = normalize(cross(upRef, N));
+  B = cross(N, T);
+}
+
+float3 CosineHemisphere(uint s, uint n, float rot, float3 N, float3 T, float3 B) {
+  const float u1 = (float(s) + 0.5) / float(n);
+  const float a = float(s) * 2.39996323 + rot;
+  const float r = sqrt(u1);
+  const float z = sqrt(max(0.0, 1.0 - u1));
+  return normalize(T * (r * cos(a)) + B * (r * sin(a)) + N * z);
+}
+
+float3 BvhInvDir(float3 d) {
+  return float3(abs(d.x) > 1e-8 ? 1.0 / d.x : 1e30, abs(d.y) > 1e-8 ? 1.0 / d.y : 1e30, abs(d.z) > 1e-8 ? 1.0 / d.z : 1e30);
+}
+
+float BvhSlabNear(LpBvhNode n, float3 o, float3 inv, float tMin, float tMax) {
+  float3 ta = (n.bmin - o) * inv;
+  float3 tb = (n.bmax - o) * inv;
+  float3 lo = min(ta, tb);
+  float3 hi = max(ta, tb) * 1.0000004;
+  float t0 = max(tMin, max(lo.x, max(lo.y, lo.z)));
+  float t1 = min(tMax, min(hi.x, min(hi.y, hi.z)));
+  return t0 <= t1 ? t0 : 1e38;
+}
+
+float BvhTri(uint tri, float3 o, float3 dir, float tMin, float tMax) {
+  float3 v0 = BvhVerts[tri * 3u + 0u].xyz;
+  float3 v1 = BvhVerts[tri * 3u + 1u].xyz;
+  float3 v2 = BvhVerts[tri * 3u + 2u].xyz;
+  float3 e1 = v1 - v0, e2 = v2 - v0;
+  float3 p = cross(dir, e2);
+  float det = dot(e1, p);
+  if (abs(det) < 1e-12) return -1.0;
+  float inv = 1.0 / det;
+  float3 s = o - v0;
+  float u = dot(s, p) * inv;
+  if (u < -1e-5 || u > 1.0 + 1e-5) return -1.0;
+  float3 q = cross(s, e1);
+  float v = dot(dir, q) * inv;
+  if (v < -1e-5 || u + v > 1.0 + 1e-5) return -1.0;
+  float t = dot(e2, q) * inv;
+  return (t < tMin || t > tMax) ? -1.0 : t;
+}
+
+bool BvhIntersect(float3 o, float3 dir, float tMin, float tMax, out float hitT, out uint hitTri) {
+  hitT = tMax; hitTri = 0u;
+  bool foundAny = false;
+  float3 inv = BvhInvDir(dir);
+  if (BvhSlabNear(BvhNodes[0], o, inv, tMin, hitT) > hitT) return false;
+  uint stack[LP_STACK]; float stackT[LP_STACK]; uint sp = 0u;
+  uint cur = 0u;
+  [loop] for (uint iter = 0u; iter < 512u; ++iter) {
+    LpBvhNode n = BvhNodes[cur];
+    bool popNext = true;
+    if (n.count > 0u) {
+      for (uint i = 0u; i < n.count; ++i) {
+        float t = BvhTri(n.leftOrFirst + i, o, dir, tMin, hitT);
+        if (t >= 0.0) { hitT = t; hitTri = n.leftOrFirst + i; foundAny = true; }
+      }
+    } else {
+      uint c0 = n.leftOrFirst, c1 = c0 + 1u;
+      float ta = BvhSlabNear(BvhNodes[c0], o, inv, tMin, hitT);
+      float tb = BvhSlabNear(BvhNodes[c1], o, inv, tMin, hitT);
+      bool ha = ta <= hitT, hb = tb <= hitT;
+      if (ha && hb) {
+        bool aFirst = ta <= tb;
+        if (sp < LP_STACK) { stack[sp] = aFirst ? c1 : c0; stackT[sp] = aFirst ? tb : ta; ++sp; }
+        cur = aFirst ? c0 : c1; popNext = false;
+      } else if (ha || hb) { cur = ha ? c0 : c1; popNext = false; }
+    }
+    if (popNext) {
+      bool ok = false;
+      while (sp > 0u && !ok) { --sp; if (stackT[sp] <= hitT) { cur = stack[sp]; ok = true; } }
+      if (!ok) break;
+    }
+  }
+  return foundAny;
+}
+
+bool BvhOccluded(float3 o, float3 dir, float tMin, float tMax) {
+  float3 inv = BvhInvDir(dir);
+  if (BvhSlabNear(BvhNodes[0], o, inv, tMin, tMax) > tMax) return false;
+  uint stack[LP_STACK]; uint sp = 0u;
+  uint cur = 0u;
+  [loop] for (uint iter = 0u; iter < 512u; ++iter) {
+    LpBvhNode n = BvhNodes[cur];
+    bool popNext = true;
+    if (n.count > 0u) {
+      for (uint i = 0u; i < n.count; ++i)
+        if (BvhTri(n.leftOrFirst + i, o, dir, tMin, tMax) >= 0.0) return true;
+    } else {
+      uint c0 = n.leftOrFirst, c1 = c0 + 1u;
+      float ta = BvhSlabNear(BvhNodes[c0], o, inv, tMin, tMax);
+      float tb = BvhSlabNear(BvhNodes[c1], o, inv, tMin, tMax);
+      bool ha = ta <= tMax, hb = tb <= tMax;
+      if (ha && hb) {
+        bool aFirst = ta <= tb;
+        if (sp < LP_STACK) stack[sp++] = aFirst ? c1 : c0;
+        cur = aFirst ? c0 : c1; popNext = false;
+      } else if (ha || hb) { cur = ha ? c0 : c1; popNext = false; }
+    }
+    if (popNext) {
+      if (sp == 0u) return false;
+      cur = stack[--sp];
+    }
+  }
+  return false;
+}
+
+[numthreads(8, 8, 1)]
+void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
+  const uint rtW = (uint)lightParams.y, rtH = (uint)lightParams.z;
+  if (id.x >= rtW || id.y >= rtH) return;
+  const uint idx = id.y * rtW + id.x;
+
+  RtPixelOut o;
+  o.refl = float4(0.0, 0.0, 0.0, 0.0);
+  o.giAo = float4(0.0, 0.0, 0.0, 1.0);
+
+  const int2 fullP = min(int2((float2(id.xy) + 0.5) * (sizeParams.xy / lightParams.yz)), int2(sizeParams.xy) - 1);
+  const float4 g = GBuf.Load(int3(fullP, 0));
+  if (g.w <= 0.0) { RtReflOut[idx] = o; return; }
+
+  const uint flags = (uint)(eye.w + 0.5);
+  const uint zb = uint(g.z + 0.5);
+  const uint reflBits = (zb >> 6u) & 3u;
+  const float rough = float(zb & 15u) / 15.0;
+  const float metal = float((zb >> 4u) & 3u) / 3.0;
+  const float d = g.w;
+  const float3 pv = ViewPos(fullP, d);
+  const float3 P = eye.xyz + right.xyz * pv.x + up.xyz * pv.y + fwd.xyz * d;
+  const float3 nv = OctDecode(g.xy * 2.0 - 1.0);
+  const float3 N = normalize(right.xyz * nv.x + up.xyz * nv.y - fwd.xyz * nv.z);
+  const float3 origin = P + N * (0.025 + d * 0.0012);
+  const float rot = Ign(float2(id.xy)) * 6.2831853;
+  float3 T, B;
+  BuildBasis(N, T, B);
+
+  // 1) Reflexos via Light Prism BVH (bit 0)
+  if ((flags & 1u) != 0u && (reflBits & 1u) != 0u) {
+    const float3 V = normalize(eye.xyz - P);
+    const float NdotV = saturate(dot(N, V));
+    const float F0 = lerp(0.04, 1.0, metal);
+    const float fresnel = F0 + (1.0 - F0) * pow(1.0 - NdotV, 5.0);
+    const float span = max(0.05, sizeParams.z - 0.15);
+    const float glossy = 1.0 - SmoothStep01((rough - 0.15) / span);
+    const float weight = fresnel * glossy * skyColor.w;
+    if (weight > 0.001) {
+      float3 R0 = reflect(-V, N);
+      float3 R = R0;
+      if (rough > 0.02) {
+        const float u1 = Ign(float2(id.xy) + 0.5);
+        const float u2 = Ign(float2(id.yx) + 31.7);
+        const float rr = sqrt(u1), aa = 6.2831853 * u2;
+        const float3 cone = normalize(R0 + (T * cos(aa) + B * sin(aa)) * rr * (rough * rough * 0.45));
+        if (dot(cone, N) > 0.05) R = cone;
+      }
+      float hitT; uint hitTri;
+      if (BvhIntersect(origin, R, 0.003, max(1.0, fwd.w), hitT, hitTri)) {
+        const float3 hitP = origin + R * hitT;
+        float3 hitCol = float3(0.0, 0.0, 0.0);
+        bool usedScreen = false;
+        const float3 rel = hitP - eye.xyz;
+        const float vz = dot(rel, fwd.xyz);
+        if (vz > 0.1) {
+          const float vx = dot(rel, right.xyz);
+          const float vy = dot(rel, up.xyz);
+          const float2 ndc = float2(vx * right.w, vy * up.w) / vz;
+          const float2 sp = float2((ndc.x * 0.5 + 0.5) * sizeParams.x, (0.5 - ndc.y * 0.5) * sizeParams.y);
+          if (sp.x >= 0.0 && sp.x < sizeParams.x && sp.y >= 0.0 && sp.y < sizeParams.y) {
+            const int2 hp = int2(sp);
+            const float4 gh = GBuf.Load(int3(hp, 0));
+            if (gh.w > 0.0 && abs(gh.w - vz) < (0.12 + 0.03 * vz)) {
+              const float3 nhv = OctDecode(gh.xy * 2.0 - 1.0);
+              const float3 Nh = normalize(right.xyz * nhv.x + up.xyz * nhv.y - fwd.xyz * nhv.z);
+              if (dot(Nh, R) < 0.15) { hitCol = Src.Load(int3(hp, 0)).rgb; usedScreen = true; }
+            }
+          }
+        }
+        if (!usedScreen) {
+          const RtInstInfo info = BvhTriMat[hitTri];
+          const float3 hitN = normalize(lerp(-R, float3(0.0, 1.0, 0.0), 0.35));
+          float sunVis = 1.0;
+          if (sunColor.w > 0.5 && dot(hitN, sunDir.xyz) > 0.0)
+            sunVis = BvhOccluded(hitP + hitN * 0.03, sunDir.xyz, 0.003, max(1.0, fwd.w)) ? 0.0 : 1.0;
+          const float ndl = max(0.0, dot(hitN, sunDir.xyz));
+          const float3 direct = (sunColor.w > 0.5) ? (info.albedoRough.rgb * sunColor.rgb * (sunDir.w * ndl * sunVis / 3.14159265)) : float3(0,0,0);
+          const float3 ambient = info.albedoRough.rgb * skyColor.rgb * (0.35 + 0.25 * max(0.0, hitN.y));
+          hitCol = direct + ambient + info.emissiveMetal.rgb;
+        }
+        const float reach = 1.0 - SmoothStep01((hitT / max(1.0, fwd.w) - 0.75) / 0.25);
+        o.refl = float4(hitCol, weight * reach);
+      } else {
+        const float3 skyCol = skyColor.rgb * lerp(0.55, 1.15, saturate(R.y * 0.5 + 0.5));
+        o.refl = float4(skyCol, weight * 0.55);
+      }
+    }
+  }
+
+  // 2) Iluminacao Global via Light Prism BVH (bit 1)
+  if ((flags & 2u) != 0u) {
+    const uint nGi = clamp((uint)(aoGiParams.z + 0.5), 1u, 16u);
+    const float giDist = max(0.5, aoGiParams.w);
+    float3 giSum = float3(0.0, 0.0, 0.0);
+    [loop] for (uint s = 0u; s < nGi; ++s) {
+      const float3 dir = CosineHemisphere(s, nGi, rot + 1.17, N, T, B);
+      float hitT; uint hitTri;
+      if (BvhIntersect(origin, dir, 0.005, giDist, hitT, hitTri)) {
+        const float3 hitP = origin + dir * hitT;
+        const RtInstInfo info = BvhTriMat[hitTri];
+        const float3 hitN = normalize(lerp(-dir, float3(0.0, 1.0, 0.0), 0.35));
+        float sunVis = 1.0;
+        if (sunColor.w > 0.5 && dot(hitN, sunDir.xyz) > 0.0)
+          sunVis = BvhOccluded(hitP + hitN * 0.03, sunDir.xyz, 0.003, giDist * 2.0) ? 0.0 : 1.0;
+        const float ndl = max(0.0, dot(hitN, sunDir.xyz));
+        const float3 direct = (sunColor.w > 0.5) ? (info.albedoRough.rgb * sunColor.rgb * (sunDir.w * ndl * sunVis / 3.14159265)) : float3(0,0,0);
+        const float3 amb = info.albedoRough.rgb * skyColor.rgb * 0.25;
+        const float att = 1.0 - SmoothStep01(hitT / giDist);
+        giSum += (direct + amb + info.emissiveMetal.rgb) * att;
+      } else {
+        giSum += skyColor.rgb * 0.18;
+      }
+    }
+    o.giAo.rgb += (giSum / float(nGi)) * (0.45 * (1.0 - metal * 0.6));
+  }
+
+  // 3) Oclusao Ambiente via Light Prism BVH (bit 2)
+  if ((flags & 4u) != 0u) {
+    const uint nAo = clamp((uint)(aoGiParams.x + 0.5), 1u, 32u);
+    const float aoR = max(0.05, aoGiParams.y);
+    float occ = 0.0;
+    [loop] for (uint s = 0u; s < nAo; ++s) {
+      const float3 dir = CosineHemisphere(s, nAo, rot + 2.71, N, T, B);
+      if (BvhOccluded(origin, dir, 0.005, aoR)) occ += 1.0;
+    }
+    o.giAo.a *= (1.0 - (occ / float(nAo)) * 0.72);
+  }
+
+  // 4) Sombras Locais via Light Prism BVH (bit 3)
+  if ((flags & 8u) != 0u) {
+    const uint nLights = min((uint)(lightParams.x + 0.5), 32u);
+    const float3 base = Src.Load(int3(fullP, 0)).rgb;
+    float3 shadowSub = float3(0.0, 0.0, 0.0);
+    [loop] for (uint li = 0u; li < nLights; ++li) {
+      const RtLocalLight L = RtLights[li];
+      const float rad = L.posRadius.w;
+      const float inten = L.colorIntensity.w;
+      if (rad <= 0.0 || inten <= 0.0) continue;
+      const float3 toL = L.posRadius.xyz - P;
+      const float d2 = dot(toL, toL);
+      if (d2 <= 1e-5 || d2 >= rad * rad) continue;
+      const float dist = sqrt(d2);
+      const float3 ldir = toL / dist;
+      const float ndl = dot(N, ldir);
+      if (ndl <= 0.0) continue;
+      float spotAtt = 1.0;
+      if (L.dirScale.w > 0.0) {
+        const float cd = dot(-ldir, L.dirScale.xyz);
+        const float sa = saturate(cd * L.dirScale.w + L.spotOffsetPad.x);
+        if (sa <= 0.0) continue;
+        spotAtt = sa * sa;
+      }
+      if (BvhOccluded(origin, ldir, 0.005, max(0.01, dist - 0.04))) {
+        const float rr = dist / rad;
+        const float win = max(0.0, 1.0 - rr * rr * rr * rr);
+        const float att = (win * win) * spotAtt / max(d2, 0.01);
+        const float3 contrib = L.colorIntensity.rgb * (inten * ndl * att / 3.14159265);
+        shadowSub += min(base * 0.88, contrib * 0.75);
+      }
+    }
+    o.giAo.rgb -= shadowSub;
+  }
+
+  // 5) Sombra do Sol via Light Prism BVH (bit 4: quando nao ha DXR ou modo Light Prism puro)
+  if ((flags & 16u) != 0u && sunColor.w > 0.5 && dot(N, sunDir.xyz) > 0.0) {
+    if (BvhOccluded(origin, sunDir.xyz, 0.005, max(1.0, fwd.w))) {
+      o.giAo.a *= 0.35;
+    }
+  }
+
+  RtReflOut[idx] = o;
+}

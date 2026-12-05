@@ -20,6 +20,7 @@
 
 #include "LightPrism/Backends/DiligentDevice.hpp"
 #include "LightPrism/Cluster/ClusterSystem.hpp"
+#include "LightPrism/Rt/Bvh.hpp"
 
 #include <cstring>
 #include <filesystem>
@@ -118,6 +119,12 @@ struct PartCB { u32 first, is2D, pad[2]; f32 soft[4]; };
 // Visibilidade do sol por raio (sunvis.hlsl, SunCB): eixos da camera, direcao do sol, tamanho/projecao e parametros do raio.
 struct SunVisCB { f32 eye[4], right[4], up[4], fwd[4], sunTo[4], size[4], params[4]; };
 static_assert(sizeof(SunVisCB) == 112, "layout do SunCB na GPU");
+// Passe unificado de RT na GPU (rt_refl.hlsl): Reflexos + GI + AO + Sombras Locais (D3D12 DXR 1.1 e Vulkan RayQuery).
+struct RtReflCB { f32 eye[4], right[4], up[4], fwd[4], sunDir[4], sunColor[4], skyColor[4], sizeParams[4], aoGiParams[4], lightParams[4]; };
+struct RtInstInfo { f32 albedoRough[4], emissiveMetal[4]; };
+struct RtLocalLight { f32 posRadius[4], colorIntensity[4], dirScale[4], spotOffsetPad[4]; };
+struct RtPixelOut { f32 refl[4], giAo[4]; };
+static_assert(sizeof(RtReflCB) == 160 && sizeof(RtInstInfo) == 32 && sizeof(RtLocalLight) == 64 && sizeof(RtPixelOut) == 32, "layout do RtRefl na GPU");
 static_assert(sizeof(ParticleQuadGPU) == 32 && sizeof(PartCB) == 32, "layout das particulas na GPU");
 
 // Constantes do skybox (skybox.hlsl, cbuffer SkyCB). Base da camera igual a do applySkybox da CPU.
@@ -552,6 +559,69 @@ public:
       }
       sunVisReady_ = !sunVisCs_.isNull() && !sunVisPipe_.isNull() && !sunVisCb_.isNull() && !sunVisCopyPipe_.isNull();
       if (!sunVisReady_) debug().report("TOOL-W152", Severity::Warning, "sombra do sol por raio indisponivel (sunvis.hlsl nao carregou ou o pipeline falhou)");
+
+      // Reflexos/GI/AO/Sombras Locais por raio na GPU (rt_refl.hlsl + rt_refl_comp.hlsl): DXC SM 6.5 para D3D12 e Vulkan.
+      rtReflReady_ = false;
+      std::string rrSrc;
+      if (loadHlsl(hlslDir, "rt_refl.hlsl", rrSrc)) {
+        rhi::ShaderDesc rrs; rrs.stage = rhi::ShaderStage::Compute; rrs.entry = "RtReflCS"; rrs.name = "rt_refl.cs"; rrs.source = rrSrc;
+        rrs.rayQuery = true;
+        rtReflCs_ = dev.createShader(rrs);
+        if (!rtReflCs_.isNull()) {
+          rhi::PipelineDesc rrp; rrp.cs = rtReflCs_; rrp.name = "rt_refl";
+          rrp.uniformNames = {"RtReflCB"}; rrp.textureNames = {"GBuf", "Src"}; rrp.storageNames = {"RtInst", "RtLights"};
+          rrp.storageRWNames = {"RtReflOut"}; rrp.accelNames = {"SceneTlas"};
+          rtReflPipe_ = dev.createPipeline(rrp);
+        }
+        rtReflCb_ = dev.createBuffer({sizeof(RtReflCB), rhi::BufferUsage::Uniform, true}, nullptr);
+        std::string rrcSrc;
+        if (loadHlsl(hlslDir, "rt_refl_comp.hlsl", rrcSrc)) {
+          rhi::ShaderDesc rrc; rrc.stage = rhi::ShaderStage::Pixel; rrc.entry = "RtReflCompPS"; rrc.name = "rt_refl_comp.ps"; rrc.source = rrcSrc;
+          rtReflCompPs_ = dev.createShader(rrc);
+        }
+        if (!rtReflCompPs_.isNull()) {
+          rhi::PipelineDesc rcpd; rcpd.vs = fsVs_; rcpd.ps = rtReflCompPs_; rcpd.name = "rt_refl_comp";
+          rcpd.layout = {{3, 0}}; rcpd.vertexStride = 12; rcpd.depth = rhi::Format::None;
+          rcpd.uniformNames = {"RtReflCB"}; rcpd.textureNames = {"Src", "GBuf"}; rcpd.storageNames = {"RtReflSrc"};
+          rcpd.color = colorFmt_; rcpd.cull = rhi::CullMode::None;
+          rtReflCompPipe_ = dev.createPipeline(rcpd);
+        }
+      }
+      rtReflReady_ = !rtReflCs_.isNull() && !rtReflPipe_.isNull() && !rtReflCb_.isNull() && !rtReflCompPipe_.isNull();
+      if (!rtReflReady_) debug().report("TOOL-W153", Severity::Warning, "reflexos por raio na GPU indisponiveis (rt_refl.hlsl nao carregou ou o pipeline falhou)");
+    }
+
+    // Light Prism GPU BVH (rt_lightprism.hlsl): compute padrao SEM DXR/RayQuery. Funciona em D3D12, Vulkan e D3D11.
+    lpRtReady_ = false;
+    if (!gl && dev.supportsCompute()) {
+      std::string lpSrc;
+      if (loadHlsl(hlslDir, "rt_lightprism.hlsl", lpSrc)) {
+        rhi::ShaderDesc lps; lps.stage = rhi::ShaderStage::Compute; lps.entry = "RtLightPrismCS"; lps.name = "rt_lightprism.cs"; lps.source = lpSrc;
+        lpRtCs_ = dev.createShader(lps);
+        if (!lpRtCs_.isNull()) {
+          rhi::PipelineDesc lpp; lpp.cs = lpRtCs_; lpp.name = "rt_lightprism";
+          lpp.uniformNames = {"RtReflCB"}; lpp.textureNames = {"GBuf", "Src"};
+          lpp.storageNames = {"BvhNodes", "BvhVerts", "BvhTriMat", "RtLights"};
+          lpp.storageRWNames = {"RtReflOut"};
+          lpRtPipe_ = dev.createPipeline(lpp);
+        }
+        if (rtReflCb_.isNull()) rtReflCb_ = dev.createBuffer({sizeof(RtReflCB), rhi::BufferUsage::Uniform, true}, nullptr);
+        if (rtReflCompPipe_.isNull()) {
+          std::string rrcSrc;
+          if (loadHlsl(hlslDir, "rt_refl_comp.hlsl", rrcSrc)) {
+            rhi::ShaderDesc rrc; rrc.stage = rhi::ShaderStage::Pixel; rrc.entry = "RtReflCompPS"; rrc.name = "rt_refl_comp.ps"; rrc.source = rrcSrc;
+            rtReflCompPs_ = dev.createShader(rrc);
+          }
+          if (!rtReflCompPs_.isNull()) {
+            rhi::PipelineDesc rcpd; rcpd.vs = fsVs_; rcpd.ps = rtReflCompPs_; rcpd.name = "rt_refl_comp";
+            rcpd.layout = {{3, 0}}; rcpd.vertexStride = 12; rcpd.depth = rhi::Format::None;
+            rcpd.uniformNames = {"RtReflCB"}; rcpd.textureNames = {"Src", "GBuf"}; rcpd.storageNames = {"RtReflSrc"};
+            rcpd.color = colorFmt_; rcpd.cull = rhi::CullMode::None;
+            rtReflCompPipe_ = dev.createPipeline(rcpd);
+          }
+        }
+      }
+      lpRtReady_ = !lpRtCs_.isNull() && !lpRtPipe_.isNull() && !rtReflCb_.isNull() && !rtReflCompPipe_.isNull();
     }
 
     static const float fsTri[9] = {-1.f, -1.f, 0.f, 3.f, -1.f, 0.f, -1.f, 3.f, 0.f};
@@ -685,8 +755,53 @@ public:
     const LightPrism::Ibl::IblGPU ibl = LightPrism::Ibl::MakeIblGPU(ambientSh, 1.0f, 1);
     dev_->updateBuffer(iblCb_, &ibl, sizeof(ibl));
 
+    rtBackend_ = std::clamp(fr.rtBackend, 0, 3);
+    rtScale_ = std::clamp(fr.rtScale, 0, 2);
+    rtDenoise_ = fr.rtDenoise;
+    rtDenoiseStrength_ = std::clamp(fr.rtDenoiseStrength, 0.f, 1.f);
     rtSun_ = fr.rtShadows;   // sombra do sol por raio na GPU (TLAS por quadro em end())
+    rtSunSoftness_ = std::max(0.f, fr.rtShadowSoftness);
+    rtSunSamples_ = std::clamp<u32>(fr.rtShadowSamples, 1u, 8u);
+    rtRefl_ = fr.rtReflections;
+    rtReflMaxDist_ = std::max(1.f, fr.rtReflectionDistance);
+    rtReflStrength_ = fr.ssrStrength;
+    rtReflRoughCutoff_ = fr.ssrRoughCutoff;
+    rtReflBlur_ = fr.ssrBlur;
+    rtAo_ = fr.rtAo; rtAoRays_ = std::clamp<u32>(fr.rtAoRays, 1u, 32u); rtAoRadius_ = std::max(0.05f, fr.rtAoRadius);
+    rtGi_ = fr.rtGi; rtGiRays_ = std::clamp<u32>(fr.rtGiRays, 1u, 16u); rtGiDist_ = std::max(0.5f, fr.rtGiDistance);
+    rtLocalShadows_ = fr.rtLocalShadowsGpu;
+    rtSunHas_ = fr.hasSun;
+    rtSunColor_ = {fr.sun.color.x, fr.sun.color.y, fr.sun.color.z};
+    rtSunIntensity_ = fr.sun.intensity;
+    rtSkyColor_ = {std::max(0.06f, ambientSh.c[0].x * 0.56f), std::max(0.06f, ambientSh.c[0].y * 0.56f), std::max(0.06f, ambientSh.c[0].z * 0.56f)};
+    rtLayerMask_ = fr.rtLayerMask;
     sunTo_ = fr.sunToward; sunMaxDist_ = fr.rtShadowDistance;
+    rtLightsCpu_.clear();
+    if (rtLocalShadows_) {
+      for (const auto& pl : fr.points) {
+        if (rtLightsCpu_.size() >= 32) break;
+        if (pl.intensity <= 0.f || pl.radius <= 0.f) continue;
+        RtLocalLight l{};
+        l.posRadius[0] = pl.position.x; l.posRadius[1] = pl.position.y; l.posRadius[2] = pl.position.z; l.posRadius[3] = pl.radius;
+        l.colorIntensity[0] = pl.color.x; l.colorIntensity[1] = pl.color.y; l.colorIntensity[2] = pl.color.z; l.colorIntensity[3] = pl.intensity;
+        rtLightsCpu_.push_back(l);
+      }
+      for (const auto& sl : fr.spots) {
+        if (rtLightsCpu_.size() >= 32) break;
+        if (sl.intensity <= 0.f || sl.radius <= 0.f) continue;
+        RtLocalLight l{};
+        l.posRadius[0] = sl.position.x; l.posRadius[1] = sl.position.y; l.posRadius[2] = sl.position.z; l.posRadius[3] = sl.radius;
+        l.colorIntensity[0] = sl.color.x; l.colorIntensity[1] = sl.color.y; l.colorIntensity[2] = sl.color.z; l.colorIntensity[3] = sl.intensity;
+        l.dirScale[0] = sl.direction.x; l.dirScale[1] = sl.direction.y; l.dirScale[2] = sl.direction.z; l.dirScale[3] = std::max(1e-4f, sl.spotScale);
+        l.spotOffsetPad[0] = sl.spotOffset;
+        rtLightsCpu_.push_back(l);
+      }
+    }
+    rtLocalLightCount_ = static_cast<u32>(rtLightsCpu_.size());
+    if (rtLightsCpu_.empty()) rtLightsCpu_.push_back(RtLocalLight{});   // garante SRV valido mesmo com 0 luzes locais
+    if ((rtRefl_ || rtGi_ || rtAo_ || rtLocalShadows_ || rtSun_) && ensureBuffer(rtLightsBuf_, rtLightsCap_, rtLightsCpu_.size(), sizeof(RtLocalLight))) {
+      dev_->updateBuffer(rtLightsBuf_, rtLightsCpu_.data(), rtLightsCpu_.size() * sizeof(RtLocalLight));
+    }
     ssrOn_ = fr.ssrOn && ssrReady_;
     if (ssrOn_) {   // parametros do SSR deste quadro (a projecao vem da camera, como no SSAO)
       SsrGPU sg{};
@@ -713,6 +828,35 @@ public:
   bool shadowPassSkipped() const { return shadowSkip_; }
   // Sombra do sol por raio ativa no ultimo quadro (TLAS montado e visibilidade gravada); usado pelo selftest.
   bool sunShadowActive() const { return sunVisActive_; }
+  bool rtReflectionsActive() const { return rtReflActive_; }
+  bool rtReflectionsReady() const { return rtReflReady_; }
+  bool rtLightPrismReady() const { return lpRtReady_; }
+  bool rtLightPrismActive() const { return lpRtActive_; }
+
+  // Envia o FlatBvh da Light Prism para a GPU (so reenvia quando `sig` muda: custo 0 em cena estatica).
+  void setLightPrismBvh(const LightPrism::Rt::FlatBvh& flat, const std::vector<RtInstInfo>& triMats, u64 sig) {
+    if (!dev_ || !lpRtReady_) { lpBvhValid_ = false; return; }
+    if (flat.Empty() || flat.verts.size() < 9 || triMats.empty()) { lpBvhValid_ = false; lpBvhSig_ = 0; return; }
+    if (lpBvhValid_ && lpBvhSig_ == sig) return;
+    const size_t nVerts = flat.verts.size() / 3;
+    std::vector<f32> verts4(nVerts * 4, 0.f);
+    for (size_t i = 0; i < nVerts; ++i) {
+      verts4[i * 4 + 0] = flat.verts[i * 3 + 0];
+      verts4[i * 4 + 1] = flat.verts[i * 3 + 1];
+      verts4[i * 4 + 2] = flat.verts[i * 3 + 2];
+    }
+    const bool okN = ensureBuffer(lpBvhNodes_, lpBvhNodesCap_, flat.nodes.size(), sizeof(LightPrism::Rt::BvhNode));
+    const bool okV = ensureBuffer(lpBvhVerts_, lpBvhVertsCap_, nVerts, sizeof(f32) * 4);
+    const bool okM = ensureBuffer(lpBvhMats_, lpBvhMatsCap_, triMats.size(), sizeof(RtInstInfo));
+    if (okN && okV && okM) {
+      dev_->updateBuffer(lpBvhNodes_, flat.nodes.data(), flat.nodes.size() * sizeof(LightPrism::Rt::BvhNode));
+      dev_->updateBuffer(lpBvhVerts_, verts4.data(), verts4.size() * sizeof(f32));
+      dev_->updateBuffer(lpBvhMats_, triMats.data(), triMats.size() * sizeof(RtInstInfo));
+      lpBvhValid_ = true; lpBvhSig_ = sig;
+    } else {
+      lpBvhValid_ = false; lpBvhSig_ = 0;
+    }
+  }
   bool shadowsActive() const { return shadowOn_; }
 
   void begin(const Camera& cam, Vec3 clear = {0.02f, 0.025f, 0.035f}, f32 clearAlpha = 1.f) {
@@ -1039,9 +1183,6 @@ public:
       });
     }
 
-    // ---- TLAS do sol (sombra por raio): so quando ligado; o passo de sombra por raio o consome nesta mesma passagem.
-    buildSunAccel();
-
     // ---- 0) Entity Manager: sobe so o que mudou ANTES das sombras (EM3 usa o mesmo buffer persistente em CSM, pontuais, prepasso e opaco) ----
     emFrame_ = false; emDraws_ = 0; emUpdateFailed_ = false;
     render::EmView emCamView{};
@@ -1056,6 +1197,8 @@ public:
         emCamView.pxScale = cam_.ortho ? static_cast<f32>(h_) / std::max(cam_.orthoHeight, 1e-3f) : 0.5f * static_cast<f32>(h_) * projEm.m[1][1];
       }
     }
+    // ---- TLAS do sol (sombra por raio): inclui draws_ e proxies do Entity Manager (filtrado por rtLayerMask_) ----
+    buildSunAccel();
     const bool emShadows = emFrame_ && emShadowReady_;
 
     std::array<render::Frustum, LightPrism::kMaxCsmCascades> csmFrustums{};
@@ -1218,8 +1361,9 @@ public:
     // ---- 2) passe principal ----
     FrameCB fc{};
     fc.viewProj = vp; fc.view = view; fc.camera[0] = cam_.eye.x; fc.camera[1] = cam_.eye.y; fc.camera[2] = cam_.eye.z;
-    // Sombra do sol por raio neste quadro: o prepasso e o despacho de sunvis rodam (ver o bloco 1c) e o pbr usa o mapa.
-    sunVisActive_ = rtSun_ && sunVisReady_ && !tlas_.isNull() && !cam_.ortho && !gbuf_.isNull();
+    // Sombra do sol por raio neste quadro (DXR/RayQuery): so roda quando o backend escolhido usa DXR (Auto/DXR/Hybrid).
+    const bool dxrSunAllowed = (rtBackend_ != 1) && sunVisReady_ && !tlas_.isNull();
+    sunVisActive_ = rtSun_ && dxrSunAllowed && !cam_.ortho && !gbuf_.isNull();
     fc.sunRt = sunVisActive_ ? 1.f : 0.f;
     if (aerialFog_.enabled && aerialFog_.density > 0.f && aerialFog_.maxOpacity > 0.f) {
       fc.aerialColor[0] = aerialFog_.color.x; fc.aerialColor[1] = aerialFog_.color.y; fc.aerialColor[2] = aerialFog_.color.z;
@@ -1254,10 +1398,17 @@ public:
     bool softWanted = false;
     for (const ParticleDraw& pd : pdraws_) softWanted = softWanted || pd.soft > 0.f;
     softWanted = softWanted && !gbuf_.isNull();
-    // Sombra do sol por raio: precisa do GBuf deste quadro (o prepasso roda por causa dela) e do TLAS de buildSunAccel.
-    const bool sunVisWanted = rtSun_ && sunVisReady_ && !tlas_.isNull() && !cam_.ortho && !gbuf_.isNull();
+    // Roteamento dos backends de RT na GPU: Auto (DXR -> Light Prism GPU), Light Prism GPU BVH, DXR/Vulkan RayQuery, ou Hybrid (DXR + Light Prism).
+    const bool dxrScreenAvail = (rtBackend_ != 1) && dev_->supportsRayTracing() && rtReflReady_ && !tlas_.isNull() && !rtInstBuf_.isNull();
+    const bool lpScreenAvail = lpRtReady_ && lpBvhValid_ && !lpBvhNodes_.isNull() && !lpBvhVerts_.isNull() && !lpBvhMats_.isNull();
+    const bool useHybrid = (rtBackend_ == 3) && dxrScreenAvail && lpScreenAvail;
+    const bool useDxr = !useHybrid && (rtBackend_ == 2 || (rtBackend_ == 0 && dxrScreenAvail)) && dxrScreenAvail;
+    const bool useLp = !useHybrid && !useDxr && (rtBackend_ == 1 || rtBackend_ == 0) && lpScreenAvail;
+    const bool anyScreenRtEffect = rtRefl_ || rtGi_ || rtAo_ || (rtLocalShadows_ && rtLocalLightCount_ > 0) || (useLp && rtSun_);
+    const bool sunVisWanted = sunVisActive_;
+    const bool rtScreenWanted = anyScreenRtEffect && (useHybrid || useDxr || useLp) && !rtLightsBuf_.isNull() && !cam_.ortho && !gbuf_.isNull() && !ssr_.isNull();
     softReady_ = false;
-    if (ssaoOn_ || softWanted || ssrOn_ || sunVisWanted) {   // o SSR tambem precisa do GBuf (normal e profundidade) deste quadro
+    if (ssaoOn_ || softWanted || ssrOn_ || sunVisWanted || rtScreenWanted) {   // o SSR e o RT tambem precisam do GBuf deste quadro
       planQueuedBatches(renderQueues_.prepass, prepassItemsScratch_, prepassPlan_, [&](u32 index) {
         return BatchItem{reinterpret_cast<u64>(draws_[index].mesh), 0u};
       }, 4096);
@@ -1573,11 +1724,54 @@ public:
 
     // Passe de particulas: depois do opaco e do transparente, antes do bloom (o brilho das particulas entra no halo).
     partDrawn_ = 0;
-    // SSR antes das particulas: o reflexo le so a cena opaca, a transparente e o ceu, sem as particulas (antes elas
-    // eram refletidas no chao como pintura). Com SSR ligado, as particulas sao desenhadas sobre a saida dele (partTarget_).
-    const bool ssrNow = ssrOn_ && softReady_ && !ssr_.isNull();
-    if (ssrNow) { GpuZoneScope gpuZone(dev_, "ssr"); runSsr(); }
-    partTarget_ = ssrNow ? ssr_ : color_;
+    // Passe unificado de RT (DXR, Light Prism GPU BVH ou Hibrido DXR+LightPrism) + denoiser bilateral + SSR antes das particulas.
+    rtReflActive_ = false; lpRtActive_ = false;
+    const bool rtScreenNow = rtScreenWanted && softReady_;
+    const bool ssrNow = !rtRefl_ && ssrOn_ && softReady_ && !ssr_.isNull();
+    if (rtScreenNow && useHybrid) {
+      // Modo Hibrido: DXR trata Reflexos (bit 0) e Sombra do Sol; Light Prism GPU BVH trata GI + AO + Sombras Locais (bits 1|2|3).
+      const u32 dxrFlags = rtRefl_ ? 1u : 0u;
+      const u32 lpFlags = (rtGi_ ? 2u : 0u) | (rtAo_ ? 4u : 0u) | ((rtLocalShadows_ && rtLocalLightCount_ > 0) ? 8u : 0u);
+      rhi::TextureId curSrc = color_;
+      if (dxrFlags != 0u && lpFlags != 0u && !outFull_.isNull()) {
+        { GpuZoneScope gpuZone(dev_, "rt_dxr_refl"); dispatchRtPass(view, curSrc, outFull_, false, dxrFlags); rtReflActive_ = true; }
+        { GpuZoneScope gpuZone(dev_, "rt_lp_giao"); dispatchRtPass(view, outFull_, ssr_, true, lpFlags); lpRtActive_ = true; }
+        partTarget_ = ssr_;
+      } else if (dxrFlags != 0u) {
+        { GpuZoneScope gpuZone(dev_, "rt_dxr_refl"); dispatchRtPass(view, curSrc, ssr_, false, dxrFlags); rtReflActive_ = true; }
+        partTarget_ = ssr_;
+      } else if (lpFlags != 0u) {
+        if (ssrNow && !outFull_.isNull()) {
+          { GpuZoneScope gpuZone(dev_, "rt_lp_giao"); dispatchRtPass(view, curSrc, outFull_, true, lpFlags); lpRtActive_ = true; }
+          { GpuZoneScope gpuZone(dev_, "ssr"); runSsr(outFull_); }
+        } else {
+          { GpuZoneScope gpuZone(dev_, "rt_lp_giao"); dispatchRtPass(view, curSrc, ssr_, true, lpFlags); lpRtActive_ = true; }
+        }
+        partTarget_ = ssr_;
+      } else if (ssrNow) {
+        { GpuZoneScope gpuZone(dev_, "ssr"); runSsr(color_); }
+        partTarget_ = ssr_;
+      } else {
+        partTarget_ = color_;
+      }
+    } else if (rtScreenNow) {
+      const bool lp = useLp;
+      u32 flags = (rtRefl_ ? 1u : 0u) | (rtGi_ ? 2u : 0u) | (rtAo_ ? 4u : 0u) | ((rtLocalShadows_ && rtLocalLightCount_ > 0) ? 8u : 0u);
+      if (lp && rtSun_) flags |= 16u;
+      if (ssrNow && !outFull_.isNull()) {
+        { GpuZoneScope gpuZone(dev_, lp ? "rt_lightprism" : "rt_screen"); dispatchRtPass(view, color_, outFull_, lp, flags); if (lp) lpRtActive_ = true; else rtReflActive_ = true; }
+        { GpuZoneScope gpuZone(dev_, "ssr"); runSsr(outFull_); }
+        partTarget_ = ssr_;
+      } else {
+        { GpuZoneScope gpuZone(dev_, lp ? "rt_lightprism" : "rt_screen"); dispatchRtPass(view, color_, ssr_, lp, flags); if (lp) lpRtActive_ = true; else rtReflActive_ = true; }
+        partTarget_ = ssr_;
+      }
+    } else if (ssrNow) {
+      { GpuZoneScope gpuZone(dev_, "ssr"); runSsr(color_); }
+      partTarget_ = ssr_;
+    } else {
+      partTarget_ = color_;
+    }
     if (!pdraws_.empty() && partReady_ && partEnabled_) { GpuZoneScope gpuZone(dev_, "particles"); renderParticles(); }
     // Entrada do bloom e do FXAA = o alvo com as particulas (a saida do SSR, ou a cor, sem SSR).
     postIn_ = partTarget_;
@@ -1941,8 +2135,12 @@ private:
   // mundo. O `userId` da instancia e o indice do Draw em draws_ (o passo de sombra o usa para achar o objeto). Malhas dinamicas
   // ficam de fora (o BLAS seria refeito a cada quadro). Liga so com fr.rtShadows (rtSun_); sem isso o TLAS e liberado.
   void buildSunAccel() {
-    if (!rtSun_ || !dev_->supportsRayTracing()) { releaseSunAccel(); return; }
+    const bool anyRt = (rtBackend_ != 1) && (rtSun_ || rtRefl_ || rtGi_ || rtAo_ || rtLocalShadows_);
+    if (!anyRt || !dev_->supportsRayTracing()) { releaseSunAccel(); return; }
     accelInst_.clear();
+    rtInstCpu_.clear();
+    u64 sig = 1469598103934665603ull ^ rtLayerMask_;
+    auto mix = [&](u64 v) { sig = (sig ^ v) * 1099511628211ull; };
     for (size_t i = 0; i < draws_.size(); ++i) {
       const Draw& d = draws_[i];
       if (d.mesh->dynamic || d.mesh->count == 0) continue;
@@ -1950,18 +2148,57 @@ private:
       if (blas.isNull()) continue;
       rhi::AccelInstance inst;
       inst.blas = blas;
-      // Mat4 e coluna-maior (m[coluna][linha]); a matriz 3x4 do RHI e linha-maior, sem a ultima linha.
       for (int r = 0; r < 3; ++r) for (int c = 0; c < 4; ++c) inst.transform[r * 4 + c] = d.world.m[c][r];
-      inst.userId = static_cast<u32>(i);
+      inst.userId = static_cast<u32>(rtInstCpu_.size());
+      mix(blas.index); mix(static_cast<u64>(std::lround(inst.transform[3] * 100.f))); mix(static_cast<u64>(std::lround(inst.transform[7] * 100.f))); mix(static_cast<u64>(std::lround(inst.transform[11] * 100.f)));
       accelInst_.push_back(inst);
+      RtInstInfo info{};
+      info.albedoRough[0] = d.mat.albedo.x; info.albedoRough[1] = d.mat.albedo.y; info.albedoRough[2] = d.mat.albedo.z; info.albedoRough[3] = d.mat.roughness;
+      info.emissiveMetal[0] = d.mat.emissive.x; info.emissiveMetal[1] = d.mat.emissive.y; info.emissiveMetal[2] = d.mat.emissive.z; info.emissiveMetal[3] = d.mat.metallic;
+      rtInstCpu_.push_back(info);
+    }
+    if (emFrame_ && em_) {
+      const u32 nEm = em_->size();
+      const bool needNonCasters = rtRefl_ || rtGi_ || rtAo_;
+      for (u32 p = 0; p < nEm; ++p) {
+        const u32 fl = em_->flagsAt(p);
+        if ((fl & render::kProxyVisible) == 0u) continue;
+        if (!needNonCasters && (fl & render::kProxyCastShadow) == 0u) continue;
+        const u32 lid = (fl >> 8u) & 63u;
+        if ((rtLayerMask_ & (1ull << lid)) == 0ull) continue;
+        const render::EmMeshRecord& mr = em_->mesh(em_->meshAt(p));
+        if (mr.combined.pos.size() < 3 || mr.combined.idx.size() < 3) continue;
+        const GpuMesh& gm = upload(mr.combined);
+        const rhi::AccelId blas = ensureBlas(gm);
+        if (blas.isNull()) continue;
+        rhi::AccelInstance inst;
+        inst.blas = blas;
+        const render::Mat34& wm = em_->worldAt(p);
+        for (int r = 0; r < 3; ++r) for (int c = 0; c < 4; ++c) inst.transform[r * 4 + c] = wm.c[c][r];
+        inst.userId = static_cast<u32>(rtInstCpu_.size());
+        mix(blas.index); mix(static_cast<u64>(std::lround(inst.transform[3] * 100.f))); mix(static_cast<u64>(std::lround(inst.transform[7] * 100.f))); mix(static_cast<u64>(std::lround(inst.transform[11] * 100.f)));
+        accelInst_.push_back(inst);
+        const render::ProxyParams& pr = em_->paramsAt(p);
+        RtInstInfo info{};
+        info.albedoRough[0] = pr.color[0]; info.albedoRough[1] = pr.color[1]; info.albedoRough[2] = pr.color[2]; info.albedoRough[3] = pr.roughness;
+        info.emissiveMetal[0] = pr.emissive[0]; info.emissiveMetal[1] = pr.emissive[1]; info.emissiveMetal[2] = pr.emissive[2]; info.emissiveMetal[3] = pr.metallic;
+        rtInstCpu_.push_back(info);
+      }
     }
     if (accelInst_.empty()) { releaseSunAccel(); return; }
+    mix(accelInst_.size());
     const u32 n = static_cast<u32>(accelInst_.size());
-    // O TLAS reaproveitado tem capacidade fixa (MaxInstanceCount): se a cena cresceu, recria.
-    if (!tlas_.isNull() && tlasCap_ < n) releaseSunAccel();
-    if (tlas_.isNull()) tlasCap_ = n;
-    tlas_ = dev_->buildTlas(accelInst_.data(), n, tlas_);
-    if (tlas_.isNull()) tlasCap_ = 0;
+    // Otimizacao: em cena estatica (mesma assinatura de instancias e matrizes), evita reconstruir o TLAS a cada quadro.
+    if (tlas_.isNull() || tlasCap_ < n || tlasSig_ != sig) {
+      if (!tlas_.isNull() && tlasCap_ < n) releaseSunAccel();
+      if (tlas_.isNull()) tlasCap_ = n;
+      tlas_ = dev_->buildTlas(accelInst_.data(), n, tlas_);
+      if (tlas_.isNull()) { tlasCap_ = 0; tlasSig_ = 0; return; }
+      tlasSig_ = sig;
+    }
+    if ((rtRefl_ || rtGi_ || rtAo_ || rtLocalShadows_) && ensureBuffer(rtInstBuf_, rtInstCap_, rtInstCpu_.size(), sizeof(RtInstInfo))) {
+      dev_->updateBuffer(rtInstBuf_, rtInstCpu_.data(), rtInstCpu_.size() * sizeof(RtInstInfo));
+    }
   }
 
   // Passo 3 da sombra por raio: grava a visibilidade do sol por pixel em sunVisBuf_ (1 = iluminado, 0 = na sombra), com o GBuf
@@ -1979,7 +2216,7 @@ private:
     cb.eye[0] = cam_.eye.x; cb.eye[1] = cam_.eye.y; cb.eye[2] = cam_.eye.z;
     cb.sunTo[0] = sunTo_.x; cb.sunTo[1] = sunTo_.y; cb.sunTo[2] = sunTo_.z;
     cb.size[0] = static_cast<f32>(w_); cb.size[1] = static_cast<f32>(h_); cb.size[2] = projNoRev.m[0][0]; cb.size[3] = projNoRev.m[1][1];
-    cb.params[0] = sunMaxDist_; cb.params[1] = 1.f;
+    cb.params[0] = sunMaxDist_; cb.params[1] = 1.f; cb.params[2] = rtSunSoftness_; cb.params[3] = static_cast<f32>(rtSunSamples_);
     dev_->updateBuffer(sunVisCb_, &cb, sizeof cb);
     auto cl = dev_->beginCommands();
     cl->setPipeline(sunVisPipe_);
@@ -2005,6 +2242,70 @@ private:
     cp->setVertexBuffer(fsVb_); cp->setIndexBuffer(fsIb_);
     cp->drawIndexed(3, 1);
     cp->end(); dev_->submit(*cp);
+  }
+
+  // Passe unificado de RT na GPU (useLightPrism=false -> DXR/RayQuery; useLightPrism=true -> Light Prism GPU BVH).
+  // Suporta escala de resolucao (Full/Half/Quarter) e denoiser matematico bilateral (depth + normal edge-aware).
+  void dispatchRtPass(const Mat4& view, rhi::TextureId srcTex, rhi::TextureId dstTex, bool useLightPrism, u32 flags) {
+    const u32 div = (rtScale_ == 2) ? 4u : ((rtScale_ == 1) ? 2u : 1u);
+    const u32 rtW = std::max(1u, (w_ + div - 1u) / div);
+    const u32 rtH = std::max(1u, (h_ + div - 1u) / div);
+    if (!ensureBuffer(rtReflBuf_, rtReflCap_, static_cast<size_t>(rtW) * rtH, sizeof(RtPixelOut), rhi::BufferUsage::StorageRW, false)) return;
+    const Mat4 projNoRev = cam_.projection(static_cast<f32>(w_), static_cast<f32>(h_), false);
+    RtReflCB cb{};
+    for (int k = 0; k < 3; ++k) {
+      cb.right[k] = view.m[k][0];
+      cb.up[k] = view.m[k][1];
+      cb.fwd[k] = -view.m[k][2];
+    }
+    cb.eye[0] = cam_.eye.x; cb.eye[1] = cam_.eye.y; cb.eye[2] = cam_.eye.z; cb.eye[3] = static_cast<f32>(flags);
+    cb.right[3] = projNoRev.m[0][0];
+    cb.up[3] = projNoRev.m[1][1];
+    cb.fwd[3] = rtReflMaxDist_;
+    cb.sunDir[0] = sunTo_.x; cb.sunDir[1] = sunTo_.y; cb.sunDir[2] = sunTo_.z; cb.sunDir[3] = rtSunIntensity_;
+    cb.sunColor[0] = rtSunColor_.x; cb.sunColor[1] = rtSunColor_.y; cb.sunColor[2] = rtSunColor_.z; cb.sunColor[3] = rtSunHas_ ? 1.f : 0.f;
+    cb.skyColor[0] = rtSkyColor_.x; cb.skyColor[1] = rtSkyColor_.y; cb.skyColor[2] = rtSkyColor_.z; cb.skyColor[3] = rtReflStrength_;
+    cb.sizeParams[0] = static_cast<f32>(w_); cb.sizeParams[1] = static_cast<f32>(h_);
+    cb.sizeParams[2] = rtReflRoughCutoff_; cb.sizeParams[3] = rtDenoiseStrength_;
+    cb.aoGiParams[0] = static_cast<f32>(rtAoRays_); cb.aoGiParams[1] = rtAoRadius_;
+    cb.aoGiParams[2] = static_cast<f32>(rtGiRays_); cb.aoGiParams[3] = rtGiDist_;
+    cb.lightParams[0] = static_cast<f32>(rtLocalLightCount_);
+    cb.lightParams[1] = static_cast<f32>(rtW);
+    cb.lightParams[2] = static_cast<f32>(rtH);
+    cb.lightParams[3] = rtDenoise_ ? 1.f : 0.f;
+    dev_->updateBuffer(rtReflCb_, &cb, sizeof cb);
+    auto cl = dev_->beginCommands();
+    if (useLightPrism) {
+      cl->setPipeline(lpRtPipe_);
+      cl->setUniform(0, rtReflCb_);
+      cl->setTexture(0, gbuf_);
+      cl->setTexture(1, srcTex);
+      cl->setStorage(0, lpBvhNodes_);
+      cl->setStorage(1, lpBvhVerts_);
+      cl->setStorage(2, lpBvhMats_);
+      cl->setStorage(3, rtLightsBuf_);
+      cl->setStorageRW(0, rtReflBuf_);
+    } else {
+      cl->setPipeline(rtReflPipe_);
+      cl->setUniform(0, rtReflCb_);
+      cl->setTexture(0, gbuf_);
+      cl->setTexture(1, srcTex);
+      cl->setStorage(0, rtInstBuf_);
+      cl->setStorage(1, rtLightsBuf_);
+      cl->setStorageRW(0, rtReflBuf_);
+      cl->setAccel(0, tlas_);
+    }
+    cl->dispatch((rtW + 7u) / 8u, (rtH + 7u) / 8u, 1);
+
+    cl->begin(dstTex, kNullHandle, 0.f, 0.f, 0.f, 1.f);
+    cl->setPipeline(rtReflCompPipe_);
+    cl->setUniform(0, rtReflCb_);
+    cl->setTexture(0, srcTex);
+    cl->setTexture(1, gbuf_);
+    cl->setStorage(0, rtReflBuf_);
+    cl->setVertexBuffer(fsVb_); cl->setIndexBuffer(fsIb_);
+    recordDraw(*cl, render::RenderPassId::Ssr, 3, 1);
+    cl->end(); dev_->submit(*cl);
   }
 
   void releaseSunAccel() {
@@ -2386,14 +2687,14 @@ private:
     c->end(); dev_->submit(*c);
   }
 
-  void runSsr() {
+  void runSsr(rhi::TextureId srcTex) {
     render::PassTimer ssrTimer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Ssr)]};
     auto c = dev_->beginCommands();
     c->begin(ssr_, kNullHandle, 0.f, 0.f, 0.f, 0.f);
     c->setPipeline(ssrPipe_);
     c->setUniform(0, ssrCb_);
     c->setTexture(0, gbuf_);
-    c->setTexture(1, color_);
+    c->setTexture(1, srcTex);
     c->setVertexBuffer(fsVb_); c->setIndexBuffer(fsIb_);
     recordDraw(*c, render::RenderPassId::Ssr, 3, 1);
     c->end(); dev_->submit(*c);
@@ -2564,9 +2865,14 @@ private:
                     &emiPipe_, &emiPs_, &transPipe_, &pipeDs_, &transPipeDs_, &bloomThrPipe_, &bloomBlurPipe_, &bloomCompPipe_, &bloomCbThr_, &bloomCbH_, &bloomCbV_, &bloomCbComp_, &bloomThrPs_, &bloomBlurPs_, &bloomCompPs_,
                     &partVs_, &partPsAlpha_, &partPsAdd_, &partPsGlow_, &partPipeAlpha_, &partPipeAdd_, &partPipeGlow_, &partVb_, &partIb_, &partCb_, &partBuf_,
                     &fxaaPs_, &fxaaPipe_, &fxaaCb_, &fxaaOut_, &postFxPs_, &postFxPipe_, &postFxCb_, &postFxOut_,
-                    &skyPs_, &skyPipe_, &skyCb_, &sunVisCs_, &sunVisPipe_, &sunVisCb_, &sunVisBuf_, &sunVisCopyPs_, &sunVisCopyPipe_, &sunVisTex_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
-    sunVisReady_ = false; sunVisCap_ = 0; sunTo_ = {0.f, 1.f, 0.f}; sunMaxDist_ = 60.f;
+                    &skyPs_, &skyPipe_, &skyCb_, &sunVisCs_, &sunVisPipe_, &sunVisCb_, &sunVisBuf_, &sunVisCopyPs_, &sunVisCopyPipe_, &sunVisTex_,
+                    &rtReflCs_, &rtReflPipe_, &rtReflCb_, &rtReflBuf_, &rtReflCompPs_, &rtReflCompPipe_, &rtInstBuf_, &rtLightsBuf_,
+                    &lpRtCs_, &lpRtPipe_, &lpBvhNodes_, &lpBvhVerts_, &lpBvhMats_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
+    sunVisReady_ = false; sunVisCap_ = 0; sunTo_ = {0.f, 1.f, 0.f}; sunMaxDist_ = 60.f; rtSunSoftness_ = 0.02f; rtSunSamples_ = 1;
     sunVisTexW_ = sunVisTexH_ = 0; sunVisActive_ = false;
+    rtReflReady_ = false; rtReflActive_ = false; lpRtReady_ = false; lpRtActive_ = false; lpBvhValid_ = false; lpBvhSig_ = 0; tlasSig_ = 0;
+    rtRefl_ = false; rtAo_ = false; rtGi_ = false; rtLocalShadows_ = false;
+    rtReflCap_ = 0; rtInstCap_ = 0; rtLightsCap_ = 0; lpBvhNodesCap_ = lpBvhVertsCap_ = lpBvhMatsCap_ = 0; rtLocalLightCount_ = 0; rtInstCpu_.clear(); rtLightsCpu_.clear();
     partCap_ = 0; partReady_ = false; pdraws_.clear(); partCpu_.clear();
     fxaaReady_ = false; fxaaW_ = 0; fxaaH_ = 0;
     postFxReady_ = false; postFxOn_ = false; postFxApplied_ = false; postFxW_ = 0; postFxH_ = 0;
@@ -2587,6 +2893,7 @@ private:
   u32 tlasCap_ = 0;
   std::vector<rhi::AccelInstance> accelInst_;
   bool rtSun_ = false;
+  u64 rtLayerMask_ = ~0ull;
   // Visibilidade do sol por pixel (sunvis.hlsl): pipeline de compute, buffer de saida (um f32 por pixel) e o estado do quadro.
   rhi::ShaderId sunVisCs_;
   rhi::PipelineId sunVisPipe_;
@@ -2600,6 +2907,24 @@ private:
   bool sunVisActive_ = false;           // o quadro atual usa a visibilidade por raio (ver end())
   Vec3 sunTo_{0.f, 1.f, 0.f};   // direcao da superficie ate o sol (do LightFrame)
   f32 sunMaxDist_ = 60.f;       // alcance do raio de sombra em metros (do LightFrame)
+  // Passe unificado de RT na GPU (DXR/RayQuery + Light Prism GPU BVH + Hibrido + Denoiser Bilateral + Escala de Resolucao).
+  bool rtRefl_ = false, rtReflReady_ = false, rtReflActive_ = false, rtSunHas_ = false;
+  bool lpRtReady_ = false, lpRtActive_ = false, lpBvhValid_ = false;
+  bool rtAo_ = false, rtGi_ = false, rtLocalShadows_ = false, rtDenoise_ = true;
+  int rtBackend_ = 0, rtScale_ = 0;
+  u32 rtAoRays_ = 16, rtGiRays_ = 4, rtSunSamples_ = 1, rtLocalLightCount_ = 0;
+  f32 rtReflMaxDist_ = 50.f, rtReflStrength_ = 1.f, rtReflRoughCutoff_ = 0.55f, rtReflBlur_ = 1.f, rtSunIntensity_ = 1.f;
+  f32 rtAoRadius_ = 0.6f, rtGiDist_ = 8.f, rtSunSoftness_ = 0.02f, rtDenoiseStrength_ = 0.85f;
+  Vec3 rtSunColor_{1.f, 1.f, 1.f}, rtSkyColor_{0.25f, 0.35f, 0.5f};
+  std::vector<RtInstInfo> rtInstCpu_;
+  std::vector<RtLocalLight> rtLightsCpu_;
+  rhi::BufferId rtInstBuf_, rtLightsBuf_, rtReflCb_, rtReflBuf_;
+  rhi::BufferId lpBvhNodes_, lpBvhVerts_, lpBvhMats_;
+  u32 rtInstCap_ = 0, rtLightsCap_ = 0, rtReflCap_ = 0;
+  u32 lpBvhNodesCap_ = 0, lpBvhVertsCap_ = 0, lpBvhMatsCap_ = 0;
+  u64 lpBvhSig_ = 0, tlasSig_ = 0;
+  rhi::ShaderId rtReflCs_, rtReflCompPs_, lpRtCs_;
+  rhi::PipelineId rtReflPipe_, rtReflCompPipe_, lpRtPipe_;
   // FSR 1: passe, pedido do chamador e estado (disponivel / ativo no ultimo quadro / aviso ja dado).
   render::Fsr1Pass fsr_;
   bool fsrOk_ = false, fsrWant_ = false, fsrActive_ = false, fsrWarned_ = false;

@@ -291,12 +291,28 @@ aparecem quando foram localizados; "sem teste localizado" nao quer dizer que o i
 - [x] Opções de split e skybox salvas na cena
 - [x] Testes: 131 checks no selftest do editor, 131 testes na engine, ctest 4/4
 
+### 2026-12-04 a 2026-12-05 — Ray Tracing (DXR + Light Prism GPU BVH + Híbrido), Denoiser, SSR/SSP/RCI e Partículas
+- [x] Ray Tracing GPU completo em **D3D12 (DXR 1.1)** e **Vulkan (`VK_KHR_ray_query`)**: sombras suaves do sol (`sunvis.hlsl`), reflexos híbridos com fallback de face oculta/fora da tela, GI (1 rebatimento), AO e sombras locais (Point/Spot) em `rt_refl.hlsl`
+- [x] **Light Prism RT na GPU** (`rt_lightprism.hlsl`): travessia do `FlatBvh` em compute padrão (sem exigir hardware DXR) + **Modo Híbrido (`DXR + Light Prism`)** trabalhando juntos no mesmo quadro
+- [x] Controle de desempenho e qualidade RT: `RT backend` (4 modos), `RT resolution scale` (Full / Half 4× / Quarter 16×), **Denoiser matemático bilateral edge-aware** (3×3 depth+normal em `rt_refl_comp.hlsl`), filtro de Render Layers (`rtLayerMask`) e cache de TLAS/BVH (`tlasSig_` / `lpBvhSig_`)
+- [x] Luz dinâmica em partículas (`ParticleFxComp`: `emitLight`, cor, intensidade, alcance, ruído de flicker, velocidade e micro-deslocamento posicional para fogo/chamas)
+- [x] SSR avançado (steps, maxDist, thickness, roughCutoff, blur, ignoreCullDist + Render Layers Receive/Emit), SSP local por objeto (`SssLocalComp`) e RCI (distância, intensidade, gizmo, filtro de camadas)
+- [x] Janela `Settings` reorganizada em 13 categorias + correção do vazamento de scroll para a câmera da cena
+- [x] Auditoria GPU concluída: Light Probes com 0 draw calls 3D (`IblCB` + overlay em lote único) e objetos opacos da cena agrupados automaticamente em lotes GPU no `EntityManager`
+- [x] Testes: `ToolEditor.exe --selftest` com **693 checks, 0 falhas** (D3D12 + Vulkan)
+
 ## Pendente
+
+### Ray Tracing e Otimizações
+- [ ] Denoiser temporal (SVGF / reprojeção com motion vectors) para reduzir ruído em movimento com 1–2 raios/pixel
+- [ ] `Bvh::Refit()` dinâmico na Light Prism em vez de rebuild completo quando apenas transformações mudam
+- [ ] Cache de BLAS por `EmMeshId` em `buildSunAccel()` para cenas com dezenas de milhares de instâncias
+- [ ] Validação visual interativa em janela real (D3D12, Vulkan e OpenGL) dos modos DXR, Light Prism GPU BVH, Híbrido e Particle Light
 
 ### Renderização
 - [ ] Readback assíncrono com anel de staging (principal custo que sobrou; ver 03_DESEMPENHO_EDITOR.md, etapa 2)
 - [ ] Apresentação sem cópia para a CPU (zero-copy, etapa 3 do plano)
-- [ ] FXAA e nitidez na GPU (etapa 4 do plano)
+- [x] FXAA e nitidez na GPU (`fxaa.hlsl` + `postfx.hlsl`)
 - [ ] Opção de validação em Settings > Graphics (hoje só variável de ambiente)
 - [~] Texturas no OpenGL/GLES: a textura nao chega ao shader (cinza no teste). Investigar o binding de `AlbedoMap` no Diligent GLES; hoje fica desligada com aviso
 - [ ] Filtragem bilinear/mipmaps nas texturas (hoje "mais proximo")
@@ -305,10 +321,9 @@ aparecem quando foram localizados; "sem teste localizado" nao quer dizer que o i
 - [x] Skybox com imagens (6 slots, 0.7.7)
 - [ ] Cache da imagem do skybox enquanto a câmera não muda
 - [~] Grid e gizmos adaptados à câmera 2D: grade ortográfica existe (`game_grid.hpp`); falta validação visual e pivô do gizmo
-- [ ] Culling por oclusão, além do frustum
-- [ ] Apresentação direta da GPU sem readback (zero-copy) — maior custo de sincronização restante
-- [ ] FSR e outras técnicas (exigem compute e vetores de movimento)
-- [ ] Sombras de luz pontual
+- [x] Culling por oclusão Hi-Z na GPU (`hiz_reduce.hlsl` + `occlusion_cull.hlsl`)
+- [~] FSR: FSR 1 (EASU + RCAS) ativo na GPU; FSR 4 pendente de motion vectors
+- [x] Sombras de luz pontual e spot (shadow maps + RT local shadows na GPU e Light Prism)
 - [ ] Avaliação das amostras do DirectX (documento de análise)
 
 ### 2D
