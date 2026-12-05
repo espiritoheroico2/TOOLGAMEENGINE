@@ -2,7 +2,6 @@
 // ParallelFor divide [0,n) em blocos; abaixo do `grain` roda no proprio thread (sem custo de sincronizacao).
 #pragma once
 #include "newtoon_types.hpp"
-#include "tool/core/parallel.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -11,10 +10,12 @@
 #include <cstdint>
 #include <exception>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <queue>
 #include <stdexcept>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 namespace Newtoon {
@@ -192,19 +193,51 @@ class ConstraintColorGraph {
   std::vector<uint64_t> bitsets_;
 };
 
+// Backend de paralelismo injetavel. A Newtoon nao sabe de threads: quem usa a biblioteca escolhe o executor
+// (a engine instala o seu pool persistente; sem nada instalado, o padrao e serial e continua correto).
+//   forBlocks: executa body(ctx, b, e) em blocos disjuntos de [0, n), com blocos de tamanho >= grain.
+//              Deve propagar excecoes lancadas pelo corpo para quem chamou.
+//   workers:   numero de threads extras disponiveis (0 = tudo roda no chamador).
+struct ParallelBackend {
+  void (*forBlocks)(void* state, size_t n, size_t grain, void (*body)(void* ctx, size_t b, size_t e), void* ctx);
+  size_t (*workers)(void* state);
+  void* state;
+};
+
+namespace detail {
+inline void SerialForBlocks(void*, size_t n, size_t, void (*body)(void*, size_t, size_t), void* ctx) {
+  if (n) body(ctx, 0, n);
+}
+inline size_t SerialWorkers(void*) { return 0; }
+}  // namespace detail
+
+// Backend ativo (global do processo). Trocar entre quadros e responsabilidade de quem chama.
+inline ParallelBackend& ActiveParallelBackend() {
+  static ParallelBackend backend{&detail::SerialForBlocks, &detail::SerialWorkers, nullptr};
+  return backend;
+}
+inline void SetParallelBackend(const ParallelBackend& backend) { ActiveParallelBackend() = backend; }
+
 class JobSystem {
  public:
   static JobSystem& Get() {
     static JobSystem js;
     return js;
   }
-  size_t WorkerCount() const { return tool::ParallelPool::get().threads() - 1; }
+  size_t WorkerCount() const {
+    const ParallelBackend& b = ActiveParallelBackend();
+    return b.workers(b.state);
+  }
 
   template <class F>
   void ParallelFor(size_t n, size_t grain, F&& fn) {
     if (n == 0) return;
     if (grain == 0) throw std::invalid_argument("JobSystem::ParallelFor: grain deve ser > 0");
-    tool::parallelFor(n, grain, std::forward<F>(fn));
+    using Fn = std::remove_reference_t<F>;
+    // Ponte sem alocacao: o corpo e chamado por ponteiro para o functor original (vive ate o fim da chamada).
+    auto thunk = [](void* c, size_t b, size_t e) { (*static_cast<Fn*>(c))(b, e); };
+    const ParallelBackend& b = ActiveParallelBackend();
+    b.forBlocks(b.state, n, grain, thunk, const_cast<void*>(static_cast<const void*>(std::addressof(fn))));
   }
 
   JobSystem(const JobSystem&) = delete;

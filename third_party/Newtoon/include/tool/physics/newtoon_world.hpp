@@ -124,7 +124,7 @@ class PhysicsWorld {
       out = current;
       return;
     }
-    tool::parallelFor(n, 4096, [&](size_t b, size_t e) {
+    JobSystem::Get().ParallelFor(n, 4096, [&](size_t b, size_t e) {
       for (size_t i = b; i < e; ++i) {
         const Pose& p = prevPoses_[i];
         const Transform& c = current[i];

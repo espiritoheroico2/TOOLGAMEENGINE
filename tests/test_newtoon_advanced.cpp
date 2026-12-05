@@ -1,6 +1,7 @@
 // Recursos avancados do Newtoon: matematica SIMD, pool de threads (tool::parallelFor), warm starting, ilhas,
 // interpolacao de render, XPBD, BVH4 com Morton e Wide-SIMD/Soft Step.
 #include "test.hpp"
+#include "tool/core/parallel.hpp"
 #include "tool/physics/newtoon.hpp"
 #include "tool/physics/newtoon_modules.hpp"
 #include <cmath>

@@ -22,9 +22,12 @@ tool_module(input DEPS tool_core)
 tool_module(platform DEPS tool_input tool_debug)
 tool_module(audio DEPS tool_debug)
 tool_module(math DEPS tool_core)
-tool_module(physics DEPS tool_core) # Newtoon Physics (MIT, autoria do dono da engine): so cabecalhos
+tool_module(physics DEPS tool_core) # Newtoon Physics: a biblioteca esta em third_party/Newtoon (so cabecalhos)
 find_package(Threads REQUIRED)
 target_link_libraries(tool_physics INTERFACE Threads::Threads)
+# A engine so acrescenta o adaptador de threads (tool::parallelFor), que se instala sozinho antes de main().
+target_include_directories(tool_physics INTERFACE ${CMAKE_SOURCE_DIR}/third_party/Newtoon/include)
+target_sources(tool_physics INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/physics/src/newtoon_engine.cpp)
 tool_module(particles DEPS tool_core) # Particulas (pool SoA em chunks, emissor, modulos, efeitos JSON): so cabecalhos
 target_link_libraries(tool_particles INTERFACE Threads::Threads)
 # Particulas ECS (biblioteca nova, fase 1; ver docs/planos/55_PARTICULAS_ECS.md): pool SoA, emissor como componente,

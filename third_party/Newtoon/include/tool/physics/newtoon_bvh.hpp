@@ -4,7 +4,7 @@
 #pragma once
 #include "newtoon_types.hpp"
 
-#include "tool/core/parallel.hpp"
+#include "newtoon_jobs.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -292,7 +292,7 @@ class BVH4 {
     if (valid.size() != boxes.size() || nodes.empty() || parent_.size() != nodes.size()) return false;
     rejected_ = 0;
     std::atomic<bool> bad{false};
-    tool::parallelFor(nodes.size(), 2048, [&](size_t b, size_t e) {
+    JobSystem::Get().ParallelFor(nodes.size(), 2048, [&](size_t b, size_t e) {
       for (size_t i = b; i < e; ++i) {
         BVH4Node& n = nodes[i];
         for (int k = 0; k < 4; ++k) {

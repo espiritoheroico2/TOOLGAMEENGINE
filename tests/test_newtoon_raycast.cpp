@@ -1,6 +1,7 @@
 // Testes do raycast unico do Newtoon (3D com BVH e 2D com BVH): formas, equivalencia com a forca bruta, RaycastAll,
 // filtros (camada, gatilho, entidade, face de tras) e medicao de tempo (impressa, sem limite).
 #include "test.hpp"
+#include "tool/core/parallel.hpp"
 #include "tool/physics/newtoon.hpp"
 #include "tool/physics/newtoon_2d.hpp"
 
