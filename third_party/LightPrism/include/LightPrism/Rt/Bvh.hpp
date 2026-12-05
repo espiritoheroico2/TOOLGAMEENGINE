@@ -5,7 +5,7 @@
 //   - nós de 32 bytes, filhos ADJACENTES (um índice por nó interno), folhas com até 4 triângulos;
 //   - dois construtores: SAH binned (melhor traversal; geometria estática) e LBVH de Karras com códigos de Morton
 //     (construção O(n log n) paralelizável, ideal para geometria dinâmica);
-//   - travessia ordenada (filho mais próximo primeiro), pilha de 64 entradas, poda por `tMax`;
+//   - travessia ordenada (filho mais próximo primeiro), pilha de 128 entradas, poda por `tMax`;
 //   - LIMITE DE DISTÂNCIA: `Ray::tMax` poda subárvores inteiras; para AO e sombras de contato custa uma fração de um raio infinito;
 //   - Refit (recalcula caixas, mesma topologia) para malhas deformadas/movidas.
 // O mesmo layout de nó vai para um StructuredBuffer na GPU (shaders/Rt/Bvh.hlsli).

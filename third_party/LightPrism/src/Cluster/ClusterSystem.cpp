@@ -58,6 +58,9 @@ struct ClusterSystem::Impl {
 
     // Stats do modo CPU (imediatos)
     ClusterStats cpuStats{};
+    // Verdadeiro quando o ultimo Execute GPU veio sem luzes locais (fast-path): nao ha copia Stats->readback nesse quadro,
+    // entao o readback teria o valor antigo. Sem esta flag o ajuste adaptativo nunca veria a cena vazia e nao encolheria.
+    bool gpuStatsEmpty = false;
     ClusterCullResult cpuResult; // reaproveitado entre frames
 
     void ResetDevice(const IGraphicsDevice* dev) {
@@ -278,6 +281,7 @@ struct ClusterSystem::Impl {
 
         // Fast-path: cena sem luzes locais (apenas luz direcional/ambiente) -> pula os 5 dispatches de compute.
         if (total == 0) {
+            gpuStatsEmpty = true;
             // Ja zerado com capacidade suficiente: nada a enviar (o LightGrid so e escrito pela GPU no caminho com luzes,
             // que desliga zeroGridUploaded).
             if (!zeroGridUploaded || zeroGridClusters < clusters) {
@@ -292,6 +296,7 @@ struct ClusterSystem::Impl {
             return true;
         }
         zeroGridUploaded = false;
+        gpuStatsEmpty = false;
 
         if (!viewCB->Update(&cam.view, sizeof(Mat4)))
             return Fail("falha ao atualizar viewCB de cluster");
@@ -394,6 +399,11 @@ bool ClusterSystem::ReadbackStats(ClusterStats& out) const {
     if (s.active == ClusterMode::Cpu) {
         out = s.cpuStats;
         return out.valid;
+    }
+    if (s.gpuStatsEmpty) {   // cena sem luzes locais no ultimo quadro: 0 indices pedidos, sem overflow
+        out.valid = true;
+        out.maxIndices = s.grid.maxIndices;
+        return true;
     }
     if (!s.readback) return false;
     uint32_t v = 0;
