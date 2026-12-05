@@ -1837,6 +1837,242 @@ void main() {
     }
   }
 
+  // F1b do ray tracing: os passos que a sombra do sol do renderer usa (vertices de 32 bytes com posicao no inicio, TLAS com
+  // capacidade maior que o numero de instancias, reconstrucao com menos instancias e ray query com ACCEPT_FIRST_HIT).
+  {
+    tool::rhi::DeviceInfo di;
+    di.backend = tool::rhi::Backend::D3D12;
+    di.width = 64; di.height = 64;
+    auto gpu = tool::rhi::createDiligentDevice(di);
+    if (gpu && gpu->supportsRayTracing()) {
+      const float corners[24] = {-.5f, -.5f, -.5f, .5f, -.5f, -.5f, .5f, .5f, -.5f, -.5f, .5f, -.5f,
+                                 -.5f, -.5f, .5f,  .5f, -.5f, .5f,  .5f, .5f, .5f,  -.5f, .5f, .5f};
+      float verts[64] = {};   // 8 vertices x 8 floats: posicao, normal (zero), uv (zero)
+      for (int i = 0; i < 8; ++i) for (int k = 0; k < 3; ++k) verts[i * 8 + k] = corners[i * 3 + k];
+      const std::uint32_t idx[36] = {0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
+                                     2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6, 5, 0, 4, 7, 0, 7, 3};
+      tool::rhi::BufferDesc vd; vd.size = sizeof(verts); vd.usage = tool::rhi::BufferUsage::Vertex; vd.rayTracing = true;
+      tool::rhi::BufferDesc id; id.size = sizeof(idx); id.usage = tool::rhi::BufferUsage::Index; id.rayTracing = true;
+      const tool::rhi::BufferId vb = gpu->createBuffer(vd, verts);
+      const tool::rhi::BufferId ib = gpu->createBuffer(id, idx);
+      tool::rhi::AccelGeometry geo;
+      geo.vertices = vb; geo.vertexStride = 32; geo.vertexCount = 8; geo.indices = ib; geo.indexCount = 36;
+      const tool::rhi::AccelId blas = gpu->buildBlas(geo);
+      // Instancia com translacao em x (matriz 3x4 linha-maior: translacao nos indices 3, 7 e 11).
+      auto place = [](tool::rhi::AccelInstance& in, tool::rhi::AccelId b, float x, std::uint32_t id2) {
+        in = tool::rhi::AccelInstance{};
+        in.blas = b; in.userId = id2;
+        in.transform[0] = in.transform[5] = in.transform[10] = 1.f;
+        in.transform[3] = x;
+      };
+      tool::rhi::AccelInstance four[4];
+      place(four[0], blas, 100.f, 0); place(four[1], blas, 0.f, 1); place(four[2], blas, 110.f, 2); place(four[3], blas, 120.f, 3);
+      const tool::rhi::AccelId tlas = gpu->buildTlas(four, 4);
+      tool::rhi::AccelInstance two[2];
+      place(two[0], blas, 100.f, 0); place(two[1], blas, 0.f, 1);
+      const tool::rhi::AccelId again = gpu->buildTlas(two, 2, tlas);   // menos instancias que a capacidade
+      const char* rq = R"(
+RaytracingAccelerationStructure Scene;
+RWStructuredBuffer<float> Out;
+[numthreads(1, 1, 1)]
+void main() {
+  RayDesc r; r.Origin = float3(0, 0, -5); r.Direction = float3(0, 0, 1); r.TMin = 0.001; r.TMax = 100.0;
+  RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
+  q.TraceRayInline(Scene, RAY_FLAG_NONE, 0xFF, r);
+  while (q.Proceed()) { }
+  Out[0] = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 1.0 : 0.0;
+  Out[1] = q.CommittedRayT();
+  Out[2] = (float)q.CommittedInstanceID();
+}
+)";
+      tool::rhi::ShaderDesc rsd; rsd.stage = tool::rhi::ShaderStage::Compute; rsd.entry = "main"; rsd.name = "ray_query_test_f1b";
+      rsd.source = rq; rsd.rayQuery = true;
+      const tool::rhi::ShaderId rcs = gpu->createShader(rsd);
+      tool::rhi::PipelineDesc rpd; rpd.cs = rcs; rpd.name = "ray_query_test_f1b"; rpd.accelNames = {"Scene"}; rpd.storageRWNames = {"Out"};
+      const tool::rhi::PipelineId rpso = rcs.isNull() ? tool::rhi::PipelineId{} : gpu->createPipeline(rpd);
+      tool::rhi::BufferDesc od; od.size = 16; od.usage = tool::rhi::BufferUsage::StorageRW; od.elementStride = 4;
+      const tool::rhi::BufferId outBuf = gpu->createBuffer(od, nullptr);
+      if (!rpso.isNull() && !outBuf.isNull() && !tlas.isNull()) {
+        auto cl = gpu->beginCommands();
+        cl->setPipeline(rpso);
+        cl->setAccel(0, tlas);
+        cl->setStorageRW(0, outBuf);
+        cl->dispatch(1, 1, 1);
+        gpu->submit(*cl);
+      }
+      std::vector<std::uint8_t> raw;
+      const bool rqOk = !rpso.isNull() && gpu->readBuffer(outBuf, raw) && raw.size() >= 12;
+      float res[3] = {0.f, 0.f, 0.f};
+      if (rqOk) std::memcpy(res, raw.data(), sizeof res);
+      check(!again.isNull() && rqOk && res[0] == 1.f && res[2] == 1.f && res[1] > 4.4f && res[1] < 4.6f,
+            "ray tracing F1b: vertices de 32 bytes e TLAS reconstruido com menos instancias acertam a instancia 1 (t ~ 4,5)");
+      gpu->destroyAccel(tlas);
+      gpu->destroyAccel(blas);
+      gpu->destroy(ib);
+      gpu->destroy(vb);
+    }
+  }
+
+  // F1c do ray tracing: isola os dois fatores do F1b. Cada variante e um TLAS novo (sem reconstrucao) ou reconstruido com menos
+  // instancias, com vertices de 12 ou 32 bytes. Mostra qual combinacao acerta.
+  {
+    tool::rhi::DeviceInfo di;
+    di.backend = tool::rhi::Backend::D3D12;
+    di.width = 64; di.height = 64;
+    auto gpu = tool::rhi::createDiligentDevice(di);
+    if (gpu && gpu->supportsRayTracing()) {
+      const float corners[24] = {-.5f, -.5f, -.5f, .5f, -.5f, -.5f, .5f, .5f, -.5f, -.5f, .5f, -.5f,
+                                 -.5f, -.5f, .5f,  .5f, -.5f, .5f,  .5f, .5f, .5f,  -.5f, .5f, .5f};
+      const std::uint32_t idx[36] = {0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
+                                     2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6, 5, 0, 4, 7, 0, 7, 3};
+      const char* rq = R"(
+RaytracingAccelerationStructure Scene;
+RWStructuredBuffer<float> Out;
+[numthreads(1, 1, 1)]
+void main() {
+  RayDesc r; r.Origin = float3(0, 0, -5); r.Direction = float3(0, 0, 1); r.TMin = 0.001; r.TMax = 100.0;
+  RayQuery<RAY_FLAG_NONE> q;
+  q.TraceRayInline(Scene, RAY_FLAG_NONE, 0xFF, r);
+  while (q.Proceed()) { }
+  Out[0] = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 1.0 : 0.0;
+  Out[1] = q.CommittedRayT();
+  Out[2] = (float)q.CommittedInstanceID();
+}
+)";
+      tool::rhi::ShaderDesc rsd; rsd.stage = tool::rhi::ShaderStage::Compute; rsd.entry = "main"; rsd.name = "ray_query_test_f1c";
+      rsd.source = rq; rsd.rayQuery = true;
+      const tool::rhi::ShaderId rcs = gpu->createShader(rsd);
+      tool::rhi::PipelineDesc rpd; rpd.cs = rcs; rpd.name = "ray_query_test_f1c"; rpd.accelNames = {"Scene"}; rpd.storageRWNames = {"Out"};
+      const tool::rhi::PipelineId rpso = rcs.isNull() ? tool::rhi::PipelineId{} : gpu->createPipeline(rpd);
+      auto place = [](tool::rhi::AccelInstance& in, tool::rhi::AccelId b, float x, std::uint32_t id2) {
+        in = tool::rhi::AccelInstance{};
+        in.blas = b; in.userId = id2;
+        in.transform[0] = in.transform[5] = in.transform[10] = 1.f;
+        in.transform[3] = x;
+      };
+      // Roda uma variante: stride dos vertices, e se o TLAS e reconstruido (reuse) ou novo. Devolve {acertou, t, instancia}.
+      auto variant = [&](std::uint32_t stride, bool reuse, const char* label) -> std::array<float, 3> {
+        const size_t floatsPerVertex = stride / 4;
+        std::vector<float> verts(8 * floatsPerVertex, 0.f);
+        for (int i = 0; i < 8; ++i) for (int k = 0; k < 3; ++k) verts[i * floatsPerVertex + k] = corners[i * 3 + k];
+        tool::rhi::BufferDesc vd; vd.size = verts.size() * sizeof(float); vd.usage = tool::rhi::BufferUsage::Vertex; vd.rayTracing = true;
+        tool::rhi::BufferDesc id; id.size = sizeof(idx); id.usage = tool::rhi::BufferUsage::Index; id.rayTracing = true;
+        const tool::rhi::BufferId vb = gpu->createBuffer(vd, verts.data());
+        const tool::rhi::BufferId ib = gpu->createBuffer(id, idx);
+        tool::rhi::AccelGeometry geo;
+        geo.vertices = vb; geo.vertexStride = stride; geo.vertexCount = 8; geo.indices = ib; geo.indexCount = 36;
+        const tool::rhi::AccelId blas = gpu->buildBlas(geo);
+        tool::rhi::AccelInstance four[4];
+        place(four[0], blas, 100.f, 0); tool::rhi::AccelId blasB = gpu->buildBlas(geo); place(four[1], blasB, 0.f, 1); place(four[2], blas, 110.f, 2); place(four[3], blas, 120.f, 3);
+        tool::rhi::AccelId tlas = gpu->buildTlas(four, 4);
+        tool::rhi::AccelInstance two[2];
+        place(two[0], blas, 100.f, 0); place(two[1], blasB, 0.f, 1);
+        if (reuse) tlas = gpu->buildTlas(two, 2, tlas);
+        else tlas = gpu->buildTlas(two, 2);
+        tool::rhi::BufferDesc od; od.size = 16; od.usage = tool::rhi::BufferUsage::StorageRW; od.elementStride = 4;
+        const tool::rhi::BufferId outBuf = gpu->createBuffer(od, nullptr);
+        if (!rpso.isNull() && !outBuf.isNull() && !tlas.isNull()) {
+          auto cl = gpu->beginCommands();
+          cl->setPipeline(rpso); cl->setAccel(0, tlas); cl->setStorageRW(0, outBuf);
+          cl->dispatch(1, 1, 1);
+          gpu->submit(*cl);
+        }
+        std::vector<std::uint8_t> raw;
+        std::array<float, 3> res{0.f, 0.f, 0.f};
+        if (!rpso.isNull() && gpu->readBuffer(outBuf, raw) && raw.size() >= 12) std::memcpy(res.data(), raw.data(), sizeof res);
+        std::printf("  info: F1c %s stride=%u reuse=%d -> hit=%.0f t=%.3f inst=%.0f\n", label, stride, reuse ? 1 : 0, res[0], res[1], res[2]);
+        gpu->destroyAccel(tlas); gpu->destroyAccel(blas); gpu->destroy(ib); gpu->destroy(vb);
+        return res;
+      };
+      const auto a = variant(12, false, "novo");
+      const auto b = variant(12, true, "reconstruido");
+      const auto c = variant(32, false, "novo");
+      const auto d = variant(32, true, "reconstruido");
+      check(a[0] == 1.f && a[2] == 1.f, "ray tracing F1c: stride 12, TLAS novo acerta a instancia 1");
+      check(b[0] == 1.f && b[2] == 1.f, "ray tracing F1c: stride 12, TLAS reconstruido com menos instancias acerta a instancia 1");
+      check(c[0] == 1.f && c[2] == 1.f, "ray tracing F1c: stride 32, TLAS novo acerta a instancia 1");
+      check(d[0] == 1.f && d[2] == 1.f, "ray tracing F1c: stride 32, TLAS reconstruido acerta a instancia 1");
+    }
+  }
+
+  // F1d do ray tracing (diagnostico): mesmo cubo do F1, em sequencia no mesmo dispositivo. P1 = uma instancia, primeiro
+  // dispatch; P2 = o mesmo TLAS, segundo dispatch; P3 = TLAS novo com duas instancias do mesmo BLAS. Mostra se o estado
+  // acumulado (dispatches anteriores ou TLAS anteriores) faz o ray query errar.
+  {
+    tool::rhi::DeviceInfo di;
+    di.backend = tool::rhi::Backend::D3D12;
+    di.width = 64; di.height = 64;
+    auto gpu = tool::rhi::createDiligentDevice(di);
+    if (gpu && gpu->supportsRayTracing()) {
+      const float corners[24] = {-.5f, -.5f, -.5f, .5f, -.5f, -.5f, .5f, .5f, -.5f, -.5f, .5f, -.5f,
+                                 -.5f, -.5f, .5f,  .5f, -.5f, .5f,  .5f, .5f, .5f,  -.5f, .5f, .5f};
+      const std::uint32_t idx[36] = {0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
+                                     2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6, 5, 0, 4, 7, 0, 7, 3};
+      tool::rhi::BufferDesc vd; vd.size = sizeof(corners); vd.usage = tool::rhi::BufferUsage::Vertex; vd.rayTracing = true;
+      tool::rhi::BufferDesc id; id.size = sizeof(idx); id.usage = tool::rhi::BufferUsage::Index; id.rayTracing = true;
+      const tool::rhi::BufferId vb = gpu->createBuffer(vd, corners);
+      const tool::rhi::BufferId ib = gpu->createBuffer(id, idx);
+      tool::rhi::AccelGeometry geo;
+      geo.vertices = vb; geo.vertexStride = 12; geo.vertexCount = 8; geo.indices = ib; geo.indexCount = 36;
+      const tool::rhi::AccelId blas = gpu->buildBlas(geo);
+      const char* rq = R"(
+RaytracingAccelerationStructure Scene;
+RWStructuredBuffer<float> Out;
+[numthreads(1, 1, 1)]
+void main() {
+  RayDesc r; r.Origin = float3(0, 0, -5); r.Direction = float3(0, 0, 1); r.TMin = 0.001; r.TMax = 100.0;
+  RayQuery<RAY_FLAG_NONE> q;
+  q.TraceRayInline(Scene, RAY_FLAG_NONE, 0xFF, r);
+  while (q.Proceed()) { }
+  Out[0] = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 1.0 : 0.0;
+  Out[1] = q.CommittedRayT();
+  Out[2] = (float)q.CommittedInstanceID();
+}
+)";
+      tool::rhi::ShaderDesc rsd; rsd.stage = tool::rhi::ShaderStage::Compute; rsd.entry = "main"; rsd.name = "ray_query_test_f1d";
+      rsd.source = rq; rsd.rayQuery = true;
+      const tool::rhi::ShaderId rcs = gpu->createShader(rsd);
+      tool::rhi::PipelineDesc rpd; rpd.cs = rcs; rpd.name = "ray_query_test_f1d"; rpd.accelNames = {"Scene"}; rpd.storageRWNames = {"Out"};
+      const tool::rhi::PipelineId rpso = rcs.isNull() ? tool::rhi::PipelineId{} : gpu->createPipeline(rpd);
+      auto probe = [&](tool::rhi::AccelId tl, const char* label) -> std::array<float, 3> {
+        tool::rhi::BufferDesc od; od.size = 16; od.usage = tool::rhi::BufferUsage::StorageRW; od.elementStride = 4;
+        const tool::rhi::BufferId outBuf = gpu->createBuffer(od, nullptr);
+        if (!rpso.isNull() && !outBuf.isNull() && !tl.isNull()) {
+          auto cl = gpu->beginCommands();
+          cl->setPipeline(rpso); cl->setAccel(0, tl); cl->setStorageRW(0, outBuf);
+          cl->dispatch(1, 1, 1);
+          gpu->submit(*cl);
+        }
+        std::vector<std::uint8_t> raw;
+        std::array<float, 3> res{0.f, 0.f, 0.f};
+        if (!rpso.isNull() && gpu->readBuffer(outBuf, raw) && raw.size() >= 12) std::memcpy(res.data(), raw.data(), sizeof res);
+        std::printf("  info: F1d %s -> hit=%.0f t=%.3f inst=%.0f (tlas nulo=%d, saida lida=%d)\n", label, res[0], res[1], res[2], tl.isNull() ? 1 : 0, raw.size() >= 12 ? 1 : 0);
+        gpu->destroy(outBuf);
+        return res;
+      };
+      tool::rhi::AccelInstance one{};
+      one.blas = blas; one.userId = 1; one.transform[0] = one.transform[5] = one.transform[10] = 1.f;
+      const tool::rhi::AccelId tlas1 = gpu->buildTlas(&one, 1);
+      const auto p1 = probe(tlas1, "P1 uma instancia, primeiro dispatch");
+      const auto p2 = probe(tlas1, "P2 mesmo TLAS, segundo dispatch");
+      tool::rhi::AccelInstance two[2]{};
+      two[0].blas = blas; two[0].userId = 0; two[0].transform[0] = two[0].transform[5] = two[0].transform[10] = 1.f; two[0].transform[3] = 100.f;
+      two[1].blas = blas; two[1].userId = 1; two[1].transform[0] = two[1].transform[5] = two[1].transform[10] = 1.f;
+      const tool::rhi::AccelId tlas2 = gpu->buildTlas(two, 2);
+      const auto p3 = probe(tlas2, "P3 TLAS novo, duas instancias do mesmo BLAS");
+      // P4: mesma cena com a instancia da origem na posicao 0 (a longe fica na 1). Se acertar, so a instancia 1 falha.
+      tool::rhi::AccelInstance swapped[2]{};
+      swapped[0].blas = blas; swapped[0].userId = 1; swapped[0].transform[0] = swapped[0].transform[5] = swapped[0].transform[10] = 1.f;
+      swapped[1].blas = blas; swapped[1].userId = 0; swapped[1].transform[0] = swapped[1].transform[5] = swapped[1].transform[10] = 1.f; swapped[1].transform[3] = 100.f;
+      const tool::rhi::AccelId tlas3 = gpu->buildTlas(swapped, 2);
+      const auto p4 = probe(tlas3, "P4 origem na posicao 0, longe na 1");
+      std::printf("  info: F1d P4 resultado: %s\n", p4[0] == 1.f ? "acertou" : "errou");
+      check(p1[0] == 1.f, "ray tracing F1d: P1 (uma instancia) acerta");
+      check(p2[0] == 1.f, "ray tracing F1d: P2 (segundo dispatch, mesmo TLAS) acerta");
+      check(p3[0] == 1.f && p3[2] == 1.f, "ray tracing F1d: P3 (duas instancias, mesmo BLAS) acerta a instancia 1");
+    }
+  }
+
   { // escala de render efetiva: com FSR vale 1/fator do modo de qualidade; sem FSR vale o slider
     RenderSettings r; r.fsrQuality = 1;   // Quality = 1.5x
     check(std::fabs(effectiveRenderScale(r, 0.8f) - 0.8f) < 1e-6f, "effective render scale: no FSR uses the slider");
@@ -2454,7 +2690,12 @@ void main() {
         ed.endRenderStatsFrame();
       }
       if (!lastImg) allTransitionsOk = false;
-      if (tool::debug().count(tool::Severity::Error) > errBefore) zeroGpuErrors = false;
+      if (tool::debug().count(tool::Severity::Error) > errBefore) {
+        zeroGpuErrors = false;
+        // Diagnostico: mostra os erros registrados nesta troca de API (codigo e mensagem).
+        for (const auto& dg : tool::debug().history())
+          if (dg.severity == tool::Severity::Error) std::printf("  diag: API %d -> %s %s\n", api, dg.code.c_str(), dg.message.c_str());
+      }
     }
     check(allTransitionsOk, "gpu api transitions: live cycle Vulkan <-> D3D12 <-> OpenGL <-> CPU recreates every backend cleanly");
     check(allFxaaGpuOk, "gpu fxaa: fxaaReady() is active on Vulkan, D3D12 and OpenGL with zero CPU fallback");
@@ -2464,6 +2705,58 @@ void main() {
     ed.aaMode = savedAa; ed.upscaleMode = savedUp;
     if (ed.apiActive != savedApi) ed.applyApi(savedApi);
   }
+#endif
+#ifdef TOOL_EDITOR_GPU
+  // Sombra do sol por raio na GPU (sunvis + pbr): um bloco sobre o chao tem que escurecer a imagem. Referencia: sem sombra
+  // alguma (shadows e rtShadows desligados). Com a sombra por raio: shadows ligado e rtShadows ligado, so o raio projeta a sombra.
+  // So roda no D3D12 com ray tracing; em outros backends o check nao se aplica.
+  const int savedApiRt = ed.apiActive;
+  // indice de apiName: 0 = CPU, 1 = Vulkan, 2 = OpenGL, 3 = Direct3D 12. A sombra por raio roda no D3D12 e no Vulkan.
+  constexpr int kApisRt[] = {3, 1};
+  for (const int kApi : kApisRt) {
+  if (ed.apiActive != kApi) ed.applyApi(kApi);
+  const tool::rhi::Backend wantBackend = kApi == 3 ? tool::rhi::Backend::D3D12 : tool::rhi::Backend::Vulkan;
+  if (ed.gpuDev && ed.gpuDev->backend() == wantBackend && ed.gpuDev->supportsRayTracing()) {
+    auto& L = ed.sceneInfo.render.lighting;
+    const bool savedRt = L.rtShadows, savedShadows = L.shadows, savedRay = L.rayTracing;
+    L.rayTracing = true;
+    tool::Entity lightE = ed.makeGlobalLight();
+    tool::Entity ground = ed.makeMesh("RtSunGround", 0, 0.f, -1.f, 0.f);
+    tool::Entity block = ed.makeMesh("RtSunBlock", 0, 0.f, 1.f, 0.f);
+    {
+      Transform* gt = ed.scene.world().get<Transform>(ground);
+      gt->scale[0] = 12.f; gt->scale[1] = 0.2f; gt->scale[2] = 12.f;
+    }
+    tool::Camera cam;
+    cam.eye = {4.f, 4.f, 6.f}; cam.target = {0.f, 0.f, 0.f};
+    // Renderiza alguns quadros (o BLAS e o TLAS entram no primeiro) e soma os bytes do ultimo.
+    auto frameSum = [&](bool shadows, bool rt) {
+      L.shadows = shadows; L.rtShadows = rt;
+      unsigned long long s = 0;
+      for (int f = 0; f < 3; ++f) {
+        const tool::u8* p = ed.renderView(cam, 160, 96, false, Zone::GameRender, nullptr);
+        s = 0;
+        for (int i = 0; i < 160 * 96 * 4; ++i) s += p[i];
+      }
+      return s;
+    };
+    const unsigned long long sNoShadow = frameSum(false, false);
+    const unsigned long long sRtShadow = frameSum(true, true);
+    // A visibilidade por raio precisa estar ativa neste quadro: sem isso a sombra das cascatas escurece a cena e o check
+    // passaria sem o raio funcionar (fallback silencioso).
+    const bool rayActive = ed.gpu.sunShadowActive();
+    const unsigned long long margin = 160ull * 96 * 4 / 200;   // 0,5% da soma: acima do ruido de ponto flutuante
+    const unsigned long long sCsm = frameSum(true, false);
+    (void)sCsm;
+    if (kApi == 3)
+      check(rayActive && sRtShadow + margin < sNoShadow, "gpu RT sun shadow (D3D12): the ray-traced visibility is active and darkens the frame");
+    else
+      check(rayActive && sRtShadow + margin < sNoShadow, "gpu RT sun shadow (Vulkan): the ray-traced visibility is active and darkens the frame");
+    ed.destroy(block); ed.destroy(ground); ed.destroy(lightE);
+    L.shadows = savedShadows; L.rtShadows = savedRt; L.rayTracing = savedRay;
+  }
+  }
+  if (ed.apiActive != savedApiRt) ed.applyApi(savedApiRt);
 #endif
 
   // ============================================================================

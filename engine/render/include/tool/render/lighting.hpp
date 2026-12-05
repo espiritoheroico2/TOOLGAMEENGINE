@@ -190,6 +190,9 @@ struct LightFrame {
   bool ssaoOn = false;                   // SSAO ligado neste quadro (LightingSettings::ssao)
   LightPrism::Ssao::SsaoConfig ssao{};
   bool ssrOn = false;                    // SSR ligado neste quadro (LightingSettings::ssr)
+  bool rtShadows = false;                // sombra do sol por raio na GPU neste quadro (LightingSettings::rtShadows)
+  f32 rtShadowDistance = 60.f;           // metros: oclusores alem disso nao projetam sombra (raio da GPU)
+  Vec3 sunToward{0.f, 1.f, 0.f};         // direcao unitaria da superficie ate o sol (oposta a direcao da luz); so vale com hasSun
   f32 ssrStrength = 1.f, ssrMaxDist = 40.f, ssrThickness = 0.14f;
   f32 ssrRoughCutoff = 0.55f, ssrBlur = 1.f;
   u32 ssrSteps = 64;
@@ -286,9 +289,10 @@ public:
     out_.points.assign(v.points, v.points + v.pointCount);
     out_.spots.assign(v.spots, v.spots + v.spotCount);
     out_.sun = v.sun; out_.hasSun = haveSun && v.sun.intensity > 0.f;
+    if (haveSun) out_.sunToward = Vec3{-sunDir.x, -sunDir.y, -sunDir.z};
     out_.globals = v.globals; out_.droppedLights = v.droppedLights;
     out_.ssaoOn = cfg_.ssao; out_.ssao = makeSsaoConfig(cfg_);
-    out_.ssrOn = cfg_.ssr; out_.ssrStrength = cfg_.ssrStrength; out_.ssrMaxDist = cfg_.ssrMaxDist;
+    out_.rtShadows = cfg_.rayTracing && cfg_.rtShadows; out_.rtShadowDistance = cfg_.rtShadowDistance; out_.ssrOn = cfg_.ssr; out_.ssrStrength = cfg_.ssrStrength; out_.ssrMaxDist = cfg_.ssrMaxDist;
     out_.ssrThickness = cfg_.ssrThickness; out_.ssrSteps = cfg_.ssrSteps;
     out_.ssrRoughCutoff = cfg_.ssrRoughCutoff; out_.ssrBlur = cfg_.ssrBlur;
     lastView_ = v;

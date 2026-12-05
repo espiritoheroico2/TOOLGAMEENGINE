@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <unordered_map>
 #include <utility>
 
 #include "LightPrism/Util.hpp"
@@ -138,8 +139,13 @@ struct ClusterSystem::Impl {
         return true;
     }
 
+    // Chave da vista: tamanho da tela. Scene e Game do editor alternam tamanhos no mesmo quadro, entao o orcamento e as
+    // estatisticas sao guardados por vista (senao a vista A ajusta o orcamento com dados da vista B).
+    static uint64_t ViewKey(const ClusterCamera& c) { return (uint64_t(c.screenWidth) << 32) | uint64_t(c.screenHeight); }
+
     void UpdateGrid(const ClusterCamera& cam, uint32_t np, uint32_t ns) {
         if (!haveGrid || !SameCamera(cam, lastCamera)) {
+            budgetOverride = viewBudgets[ViewKey(cam)];   // orcamento aprendido para ESTA vista (0 = padrao)
             ClusterGridDesc d;
             d.screenWidth = cam.screenWidth; d.screenHeight = cam.screenHeight;
             d.tileSizePx = desc.tileSizePx; d.zSlices = desc.zSlices;
@@ -161,10 +167,16 @@ struct ClusterSystem::Impl {
 
     uint32_t budgetOverride = 0;   // maxIndices escolhido pelo ajuste adaptativo (0 = padrão)
     uint32_t calmFrames = 0;
+    std::unordered_map<uint64_t, uint32_t> viewBudgets;   // budgetOverride por vista (ViewKey)
+    uint64_t lastViewKey = 0;                             // vista que gerou as estatisticas do ultimo Execute
+    bool haveLastView = false;
 
     // Chamado no começo de Execute, depois de UpdateGrid: ajusta grid.maxIndices com base nas estatísticas do frame anterior.
-    void AdaptBudget(const ClusterSystem& self) {
-        if (!desc.adaptiveIndexBudget || !haveGrid) return;
+    // As estatisticas so valem para a mesma vista: se a vista mudou desde o ultimo Execute, elas sao de outra tela e nao entram.
+    void AdaptBudget(const ClusterSystem& self, uint64_t key) {
+        const bool statsSameView = haveLastView && lastViewKey == key;
+        lastViewKey = key; haveLastView = true;
+        if (!statsSameView || !desc.adaptiveIndexBudget || !haveGrid) return;
         ClusterStats st;
         if (!self.ReadbackStats(st) || !st.valid) return;
         const uint32_t clusters = ClusterCount(grid);
@@ -182,7 +194,7 @@ struct ClusterSystem::Impl {
         } else {
             calmFrames = 0;
         }
-        if (target != grid.maxIndices) { grid.maxIndices = uint32_t(target); budgetOverride = grid.maxIndices; }
+        if (target != grid.maxIndices) { grid.maxIndices = uint32_t(target); budgetOverride = grid.maxIndices; viewBudgets[key] = budgetOverride; }
     }
 
     bool Fail(const std::string& msg) { lastError = msg; return false; }
@@ -352,7 +364,7 @@ bool ClusterSystem::Execute(IGraphicsDevice& dev, const LightingSystem& lights, 
     }
 
     s.UpdateGrid(cam, view.pointCount, view.spotCount);
-    s.AdaptBudget(*this);
+    s.AdaptBudget(*this, Impl::ViewKey(cam));
     if (!s.EnsureBuffers(dev, view.pointCount + view.spotCount)) return s.Fail("falha ao criar buffers de cluster");
 
     return s.active == ClusterMode::Gpu ? s.RunGpu(dev, lights, view, cam) : s.RunCpu(dev, view, cam);

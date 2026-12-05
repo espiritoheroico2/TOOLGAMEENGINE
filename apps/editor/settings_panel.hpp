@@ -102,6 +102,7 @@ struct Values {
     int shadowQuality = 0;   // indice (0 a 3), ja convertido pelo main.cpp
     bool rayTracing = true;
     bool rtAo = false;
+    bool rtShadows = false;       // sombra do sol por raio na GPU
     bool gpuRayTracing = false;   // o dispositivo grafico ativo suporta ray tracing por GPU (so para a linha de status)
     std::string adapter;
     std::string pixelsLine;
@@ -712,13 +713,18 @@ class SettingsPanel {
         checkRow(shadows_, y, T("Enable shadows"), "Turns shadows on or off. Shadows cost performance.", v.shadows);
         y += Metrics::kRowH + Metrics::kGap;
         // A qualidade (resolucao) do mapa de sombra fica so em "Lighting and shadows" (Light Prism).
-        checkRow(rayTracing_, y, T("Enable ray tracing"), "Today it only affects CPU AO (slow). GPU ray tracing is not available yet.", v.rayTracing);
+        checkRow(rayTracing_, y, T("Enable ray tracing"), "Master switch for ray tracing: CPU ambient occlusion and GPU sun shadows.", v.rayTracing);
         y += Metrics::kRowH + Metrics::kGap;
         // Linha de status (so texto): mostra o estado real do ray tracing na GPU.
         text(Metrics::kPad, y, T(sm::RayTracingGpuStatusKey(v.gpuRayTracing)), Metrics::kSmallFont, textWidth());
         y += Metrics::kTextH + Metrics::kGap;
         checkRow(rtAo_, y, T("Ray-traced ambient occlusion (CPU)"), "Darkens corners and creases using rays computed on the CPU. Needs ray tracing.",
                  v.rayTracing && v.rtAo, v.rayTracing);
+        y += Metrics::kRowH + Metrics::kGap;
+        // Sombra do sol por raio na GPU (RayQuery em D3D12 via DXR e em Vulkan via SPIR-V): precisa do ray tracing ligado
+        // e de um dispositivo grafico com suporte (gpuRayTracing). Fica desabilitada caso contrario.
+        checkRow(rtShadowsGpu_, y, T("Ray-traced sun shadows (GPU)"), "Sun shadows traced on the GPU, replacing the cascaded shadow maps. Needs ray tracing and a DirectX 12 or Vulkan GPU with ray query.",
+                 v.rayTracing && v.rtShadows, v.rayTracing && v.gpuRayTracing);
         y += Metrics::kRowH + Metrics::kGap + 4.f;
         for (const std::string* line : {&v.adapter, &v.pixelsLine, &v.gpuErrorLine, &v.gpuStatsLine}) {
             text(Metrics::kPad, y, *line, Metrics::kFont, textWidth());
@@ -902,6 +908,7 @@ class SettingsPanel {
         sb::SyncCheckbox(shadows_, v.shadows);
         sb::SyncCheckbox(rayTracing_, v.rayTracing);
         sb::SyncCheckbox(rtAo_, v.rayTracing && v.rtAo);
+        sb::SyncCheckbox(rtShadowsGpu_, v.rayTracing && v.rtShadows);
         rayTracingEnabled_ = v.rayTracing;
         scaleEnabled_ = v.resMode == 0 && !v.scaleLocked;   // so vale com a resolucao de janela e sem FSR mandando na escala
         scale_.states.disabled = !scaleEnabled_;
@@ -1735,6 +1742,7 @@ class SettingsPanel {
             applyCheck(shadows_, phase, p, sc::Field::Shadows);
             applyCheck(rayTracing_, phase, p, sc::Field::RayTracing);
             if (rayTracingEnabled_) applyCheck(rtAo_, phase, p, sc::Field::RtAo);
+            if (rayTracingEnabled_) applyCheck(rtShadowsGpu_, phase, p, sc::Field::RtShadows);
         }
     }
 
@@ -1889,6 +1897,7 @@ class SettingsPanel {
     Elm::Checkbox shadows_;
     Elm::Checkbox rayTracing_;
     Elm::Checkbox rtAo_;
+    Elm::Checkbox rtShadowsGpu_;
 
     Elm::TabBarStyle tabStyle_;
     SU::Vec2 hover_{-1.f, -1.f};   // ultima posicao do ponteiro (coordenadas da janela), para o hover

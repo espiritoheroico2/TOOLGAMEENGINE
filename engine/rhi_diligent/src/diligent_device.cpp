@@ -59,6 +59,8 @@ dl::TEXTURE_FORMAT toDl(Format f) {
   case Format::D24S8: return dl::TEX_FORMAT_D24_UNORM_S8_UINT;
   case Format::BC1_UNORM: return dl::TEX_FORMAT_BC1_UNORM;
   case Format::BC4_UNORM: return dl::TEX_FORMAT_BC4_UNORM;
+  case Format::R8: return dl::TEX_FORMAT_R8_UNORM;
+  case Format::R11G11B10F: return dl::TEX_FORMAT_R11G11B10_FLOAT;
   case Format::None: return dl::TEX_FORMAT_UNKNOWN;
   }
   return dl::TEX_FORMAT_UNKNOWN;
@@ -492,6 +494,8 @@ public:
     td.PrimitiveCount = tri.MaxPrimitiveCount;
     td.pIndexBuffer = ri;
     td.IndexType = tri.IndexType;
+    // Opaco: sem isso o RayQuery so reporta o candidato e nao confirma o hit (CommittedStatus = nada), mesmo com a geometria certa.
+    td.Flags = dl::RAYTRACING_GEOMETRY_FLAG_OPAQUE;
     dl::BuildBLASAttribs ba;
     ba.pBLAS = blas;
     ba.BLASTransitionMode = dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
@@ -512,10 +516,14 @@ public:
   AccelId buildTlas(const AccelInstance* inst, u32 count, AccelId reuse) override {
     if (!supportsRayTracing() || !inst || count == 0) return kNullHandle;
     std::vector<dl::TLASBuildInstanceData> data(count);
+    // O Diligent (D3D12) localiza cada instancia pelo nome (GetInstanceDesc(InstanceName)): nomes iguais fazem todas as
+    // instancias caírem na mesma entrada e as outras serem sobrescritas. Por isso cada uma recebe um nome proprio.
+    std::vector<std::string> names(count);
     for (u32 i = 0; i < count; ++i) {
       auto* blas = obj<dl::IBottomLevelAS>(inst[i].blas, Kind::Blas);
       if (!blas) { debug().report("TOOL-E162", Severity::Error, "instancia do TLAS com BLAS invalido"); return kNullHandle; }
-      data[i].InstanceName = "tool inst";
+      names[i] = "tool inst " + std::to_string(i);
+      data[i].InstanceName = names[i].c_str();
       data[i].pBLAS = blas;
       // Matriz 3x4 linha-maior (mesma ordem de InstanceMatrix::data[3][4] do Diligent).
       std::memcpy(data[i].Transform.data, inst[i].transform, sizeof(float) * 12);
@@ -1279,6 +1287,9 @@ std::unique_ptr<IDevice> createDiligentDevice(const DeviceInfo& info, std::strin
     ci.Features.TimestampQueries = dl::DEVICE_FEATURE_STATE_OPTIONAL; // tempo de GPU (so custa algo se setGpuTimers(true))
     ci.Features.NativeMultiDraw = dl::DEVICE_FEATURE_STATE_OPTIONAL;  // habilita vkEnabledFeatures.multiDrawIndirect para MDI real
     ci.Features.RayTracing = dl::DEVICE_FEATURE_STATE_OPTIONAL;       // habilita VK_KHR_ray_query / acceleration_structure quando a GPU suporta
+    // Vulkan precisa de um DXC com codegen SPIR-V (ray query). O dxcompiler.dll do D3D12 so gera DXIL.
+    // spv_dxcompiler.dll e o nome que o Diligent usa para a copia do Vulkan SDK; sem ela o glslang nao aceita RayQuery.
+    ci.pDxCompilerPath = "spv_dxcompiler.dll";
     if (!info.validation) debug().report("TOOL-I201", Severity::Info, "Vulkan sem validacao: erros do driver podem passar sem aviso (ligue em Configuracoes > Graficos)");
     dl::IDeviceContext* ctxs[1] = {};
     f->CreateDeviceAndContextsVk(ci, &dev->device, ctxs);
@@ -1400,6 +1411,8 @@ unsigned vulkanFormat(IDevice& dev, TextureId t) {
   case dl::TEX_FORMAT_D32_FLOAT: return 126;       // VK_FORMAT_D32_SFLOAT
   case dl::TEX_FORMAT_BC1_UNORM: return 131;       // VK_FORMAT_BC1_RGB_UNORM_BLOCK
   case dl::TEX_FORMAT_BC4_UNORM: return 139;       // VK_FORMAT_BC4_UNORM_BLOCK
+  case dl::TEX_FORMAT_R8_UNORM: return 9;         // VK_FORMAT_R8_UNORM
+  case dl::TEX_FORMAT_R11G11B10_FLOAT: return 122; // VK_FORMAT_B10G11R11_UFLOAT_PACK32
   default: return 0;
   }
 }

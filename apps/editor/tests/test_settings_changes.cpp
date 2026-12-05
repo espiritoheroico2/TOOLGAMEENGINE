@@ -35,6 +35,7 @@ struct RecordingTarget {
   bool shadows = false;
   bool rayTracing = true;
   bool rtAo = false;
+  bool rtShadows = false;
   int chunkCacheMax = -1;
   float interfaceScale = -1.f;
   float buttonRadius = -1.f, windowRadius = -1.f, textScale = -1.f;
@@ -62,6 +63,7 @@ struct RecordingTarget {
   void setShadows(bool on) { shadows = on; ++calls; }
   void setRayTracing(bool on) { rayTracing = on; ++calls; }
   void setRtAo(bool on) { rtAo = on; ++calls; }
+  void setRtShadows(bool on) { rtShadows = on; ++calls; }
   void setShadowQuality(int i) { shadowQuality = i; ++calls; }
   void setChunkCacheMax(int i) { chunkCacheMax = i; ++calls; }
   void setInterfaceScale(float s) { interfaceScale = s; ++calls; }

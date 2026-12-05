@@ -496,6 +496,7 @@ class Host {
     return d;
   }
 
+ public:
   // Ha uma janela solta (flutuante, desenhada) sob o ponto? Ela fica por cima do dock: a faixa de abas e as divisorias
   // que estao por baixo dela nao recebem o clique. Sem isto, uma janela solta sobre a faixa de abas nao podia ser
   // arrastada de volta (o clique pegava a aba de baixo) e, sem arraste, nao havia como acopla-la de novo.
@@ -513,6 +514,8 @@ class Host {
     }
     return std::nullopt;
   }
+
+ private:
 
   // Clique: faixa de abas troca a aba ativa; grip inicia o gesto de arraste. Devolve true se consumiu o clique.
   bool pressed(SU::Vec2 p) {

@@ -72,7 +72,7 @@ inline bool loadHlsl(const std::string& dir, const std::string& file, std::strin
 struct FrameCB {
   Mat4 viewProj;
   Mat4 view;
-  f32 camera[3]; f32 pad = 0;
+  f32 camera[3]; f32 sunRt = 0;   // 1 = a sombra do sol vem do mapa por raio (SunVisMap) neste quadro (pbr.hlsl: sunRt)
   f32 aerialColor[4] = {0.f, 0.f, 0.f, 0.f};   // rgb = cor linear, w = density (0 = desligado)
   f32 aerialParams[4] = {0.f, 0.f, 0.f, 0.f};  // x = startDist, y = heightBase, z = heightFalloff, w = maxOpacity
   f32 probeCenter[4] = {0.f, 0.f, 0.f, 0.f};   // reservado (antes: volume da sonda de reflexo, removido com o reflexo)
@@ -115,6 +115,9 @@ struct ParticleQuadGPU { f32 c[3]; f32 size; f32 rot; u32 color; u32 material; f
 // shader: 0 = alfa (quads ja ordenados de tras para frente), 1 = aditivo, 2 = bloom (aditivo + brilho para o bloom).
 struct ParticleDraw { const ParticleQuadGPU* quads = nullptr; u32 count = 0; u32 shader = 0; f32 emissive = 0; f32 soft = 0; bool is2D = false; };
 struct PartCB { u32 first, is2D, pad[2]; f32 soft[4]; };
+// Visibilidade do sol por raio (sunvis.hlsl, SunCB): eixos da camera, direcao do sol, tamanho/projecao e parametros do raio.
+struct SunVisCB { f32 eye[4], right[4], up[4], fwd[4], sunTo[4], size[4], params[4]; };
+static_assert(sizeof(SunVisCB) == 112, "layout do SunCB na GPU");
 static_assert(sizeof(ParticleQuadGPU) == 32 && sizeof(PartCB) == 32, "layout das particulas na GPU");
 
 // Constantes do skybox (skybox.hlsl, cbuffer SkyCB). Base da camera igual a do applySkybox da CPU.
@@ -159,9 +162,12 @@ inline const std::vector<std::string>& pbrUniformNames() {
 // Slot 11 ("NormalMap", normal map do material) so existe nos backends que compilam o HLSL; o GLSL 430 pre-gerado (OpenGL)
 // ainda nao tem esse mapa, entao la o nome fica de fora e o material ignora normal map/tiling/cutoff.
 inline constexpr u32 kNormalMapSlot = 11;
+// Slot 13 ("SunVisMap", visibilidade do sol por raio, R32F): so existe no caminho HLSL (mesmo caso do normal map). Sem o efeito
+// ligado, o slot recebe uma textura branca e o pbr usa as cascatas.
+inline constexpr u32 kSunVisMapSlot = 13;
 inline const std::vector<std::string>& pbrTextureNames(bool withNormalMap = false) {
   static const std::vector<std::string> n = {"AlbedoMap", "CsmMap0", "CsmMap1", "CsmMap2", "CsmMap3", "PointShadowMap0", "PointShadowMap1", "PointShadowMap2", "PointShadowMap3", "AoMap", "IblBrdfLut"};
-  static const std::vector<std::string> nn = [] { auto v = n; v.push_back("NormalMap"); v.push_back("ProbeAtlas"); return v; }();
+  static const std::vector<std::string> nn = [] { auto v = n; v.push_back("NormalMap"); v.push_back("ProbeAtlas"); v.push_back("SunVisMap"); return v; }();
   return withNormalMap ? nn : n;
 }
 
@@ -318,7 +324,7 @@ public:
 
     rhi::PipelineDesc sp; sp.vs = fsVs_; sp.ps = ssaoPs_; sp.name = "ssao"; sp.layout = {{3, 0}}; sp.vertexStride = 12;
     sp.depth = rhi::Format::None;   // passe de tela cheia sem profundidade (o blur herda)
-    sp.uniformNames = {"SsaoCB"}; sp.textureNames = {"GBuf"}; sp.color = rhi::Format::R32F; sp.cull = rhi::CullMode::None;
+    sp.uniformNames = {"SsaoCB"}; sp.textureNames = {"GBuf"}; sp.color = rhi::Format::R8; sp.cull = rhi::CullMode::None;   // AO em 1 canal (0..1)
     ssaoPipe_ = dev.createPipeline(sp);
     rhi::PipelineDesc bp = sp; bp.ps = blurPs_; bp.name = "ssaoblur"; bp.textureNames = {"GBuf", "RawAo"};
     blurPipe_ = dev.createPipeline(bp);
@@ -442,7 +448,7 @@ public:
         q.color = colorFmt_;
         q.ps = partPsAlpha_; q.blend = true; partPipeAlpha_ = dev.createPipeline(q);
         q.ps = partPsAdd_; q.blend = false; q.blendAdditive = true; q.name = "particles_add"; partPipeAdd_ = dev.createPipeline(q);
-        q.ps = partPsGlow_; q.color = rhi::Format::RGBA16F; q.name = "particles_glow"; partPipeGlow_ = dev.createPipeline(q);
+        q.ps = partPsGlow_; q.color = rhi::Format::R11G11B10F; q.name = "particles_glow"; partPipeGlow_ = dev.createPipeline(q);
         static const float qv[12] = {-1.f, -1.f, 0.f, 1.f, -1.f, 0.f, 1.f, 1.f, 0.f, -1.f, 1.f, 0.f};
         static const u32 qi[6] = {0, 1, 2, 0, 2, 3};
         partVb_ = dev.createBuffer({sizeof qv, rhi::BufferUsage::Vertex, false}, qv);
@@ -515,6 +521,39 @@ public:
       if (!fsrOk_) fsrWhy_ = fsr_.whyNot();
     } else fsrWhy_ = "OpenGL nao tem o FSR 1";
 
+    // Visibilidade do sol por raio (sunvis.hlsl, passo 3). So D3D12: o RayQuery precisa do DXC, e no Vulkan o Diligent compila HLSL
+    // com glslang, que nao aceita RaytracingAccelerationStructure (falha de compilacao medida no selftest). Sem ele fica desligada.
+    sunVisReady_ = false;
+    // Ray query (sombra do sol) compila com DXC em D3D12 e Vulkan (SPIR-V); o glslang nao aceita RaytracingAccelerationStructure.
+    if ((dev.backend() == rhi::Backend::D3D12 || dev.backend() == rhi::Backend::Vulkan) && dev.supportsCompute() && dev.supportsRayTracing()) {
+      std::string svSrc;
+      if (loadHlsl(hlslDir, "sunvis.hlsl", svSrc)) {
+        rhi::ShaderDesc sv; sv.stage = rhi::ShaderStage::Compute; sv.entry = "SunVisCS"; sv.name = "sunvis.cs"; sv.source = svSrc;
+        sv.rayQuery = true;   // RayQuery exige SM 6.5 (DXC)
+        sunVisCs_ = dev.createShader(sv);
+        if (!sunVisCs_.isNull()) {
+          rhi::PipelineDesc svp; svp.cs = sunVisCs_; svp.name = "sunvis";
+          svp.uniformNames = {"SunCB"}; svp.textureNames = {"GBuf"}; svp.storageRWNames = {"SunVis"}; svp.accelNames = {"SunTlas"};
+          sunVisPipe_ = dev.createPipeline(svp);
+        }
+        sunVisCb_ = dev.createBuffer({sizeof(SunVisCB), rhi::BufferUsage::Uniform, true}, nullptr);
+        // Passo de copia: buffer -> textura R32F (SunVisMap no pbr). Tela cheia com o VS do SSAO.
+        std::string cpSrc;   // copia em arquivo proprio (sunvis_copy.hlsl): o PS nao carrega os recursos da compute
+        if (loadHlsl(hlslDir, "sunvis_copy.hlsl", cpSrc)) {
+          rhi::ShaderDesc cps; cps.stage = rhi::ShaderStage::Pixel; cps.entry = "SunVisCopyPS"; cps.name = "sunvis.copy.ps"; cps.source = cpSrc;
+          sunVisCopyPs_ = dev.createShader(cps);
+        }
+        if (!sunVisCopyPs_.isNull()) {
+          rhi::PipelineDesc cpd; cpd.vs = fsVs_; cpd.ps = sunVisCopyPs_; cpd.name = "sunvis_copy";
+          cpd.layout = {{3, 0}}; cpd.vertexStride = 12; cpd.depth = rhi::Format::None;
+          cpd.uniformNames = {"SunCB"}; cpd.storageNames = {"SunVisSrc"}; cpd.color = rhi::Format::R8; cpd.cull = rhi::CullMode::None;
+          sunVisCopyPipe_ = dev.createPipeline(cpd);
+        }
+      }
+      sunVisReady_ = !sunVisCs_.isNull() && !sunVisPipe_.isNull() && !sunVisCb_.isNull() && !sunVisCopyPipe_.isNull();
+      if (!sunVisReady_) debug().report("TOOL-W152", Severity::Warning, "sombra do sol por raio indisponivel (sunvis.hlsl nao carregou ou o pipeline falhou)");
+    }
+
     static const float fsTri[9] = {-1.f, -1.f, 0.f, 3.f, -1.f, 0.f, -1.f, 3.f, 0.f};
     static const u32 fsIdx[3] = {0, 1, 2};
     fsVb_ = dev.createBuffer({sizeof fsTri, rhi::BufferUsage::Vertex, false}, fsTri);
@@ -563,13 +602,13 @@ public:
       t.color = dev_->createTexture({w_, h_, 1, colorFmt_, true}, nullptr);
       t.depth = dev_->createTexture({w_, h_, 1, rhi::Format::D32F, true}, nullptr);
       t.gbuf = dev_->createTexture({w_, h_, 1, rhi::Format::RGBA16F, true}, nullptr);
-      t.aoRaw = dev_->createTexture({w_, h_, 1, rhi::Format::R32F, true}, nullptr);
-      t.ao = dev_->createTexture({w_, h_, 1, rhi::Format::R32F, true}, nullptr);
+      t.aoRaw = dev_->createTexture({w_, h_, 1, rhi::Format::R8, true}, nullptr);
+      t.ao = dev_->createTexture({w_, h_, 1, rhi::Format::R8, true}, nullptr);
       const u32 hw = std::max(1u, w_ / 2), hh = std::max(1u, h_ / 2);
       t.bloomA = dev_->createTexture({hw, hh, 1, rhi::Format::RGBA16F, true}, nullptr);
       t.bloomB = dev_->createTexture({hw, hh, 1, rhi::Format::RGBA16F, true}, nullptr);
       t.out = dev_->createTexture({w_, h_, 1, colorFmt_, true}, nullptr);
-      t.glow = dev_->createTexture({w_, h_, 1, rhi::Format::RGBA16F, true}, nullptr);
+      t.glow = dev_->createTexture({w_, h_, 1, rhi::Format::R11G11B10F, true}, nullptr);
       t.ssr = dev_->createTexture({w_, h_, 1, colorFmt_, true}, nullptr);   // saida do SSR (cor da cena + reflexo)
       it = targets_.emplace(key, t).first;
     }
@@ -646,6 +685,8 @@ public:
     const LightPrism::Ibl::IblGPU ibl = LightPrism::Ibl::MakeIblGPU(ambientSh, 1.0f, 1);
     dev_->updateBuffer(iblCb_, &ibl, sizeof(ibl));
 
+    rtSun_ = fr.rtShadows;   // sombra do sol por raio na GPU (TLAS por quadro em end())
+    sunTo_ = fr.sunToward; sunMaxDist_ = fr.rtShadowDistance;
     ssrOn_ = fr.ssrOn && ssrReady_;
     if (ssrOn_) {   // parametros do SSR deste quadro (a projecao vem da camera, como no SSAO)
       SsrGPU sg{};
@@ -670,6 +711,8 @@ public:
 
   const std::string& lastError() const { return lastError_; }
   bool shadowPassSkipped() const { return shadowSkip_; }
+  // Sombra do sol por raio ativa no ultimo quadro (TLAS montado e visibilidade gravada); usado pelo selftest.
+  bool sunShadowActive() const { return sunVisActive_; }
   bool shadowsActive() const { return shadowOn_; }
 
   void begin(const Camera& cam, Vec3 clear = {0.02f, 0.025f, 0.035f}, f32 clearAlpha = 1.f) {
@@ -996,6 +1039,9 @@ public:
       });
     }
 
+    // ---- TLAS do sol (sombra por raio): so quando ligado; o passo de sombra por raio o consome nesta mesma passagem.
+    buildSunAccel();
+
     // ---- 0) Entity Manager: sobe so o que mudou ANTES das sombras (EM3 usa o mesmo buffer persistente em CSM, pontuais, prepasso e opaco) ----
     emFrame_ = false; emDraws_ = 0; emUpdateFailed_ = false;
     render::EmView emCamView{};
@@ -1172,6 +1218,9 @@ public:
     // ---- 2) passe principal ----
     FrameCB fc{};
     fc.viewProj = vp; fc.view = view; fc.camera[0] = cam_.eye.x; fc.camera[1] = cam_.eye.y; fc.camera[2] = cam_.eye.z;
+    // Sombra do sol por raio neste quadro: o prepasso e o despacho de sunvis rodam (ver o bloco 1c) e o pbr usa o mapa.
+    sunVisActive_ = rtSun_ && sunVisReady_ && !tlas_.isNull() && !cam_.ortho && !gbuf_.isNull();
+    fc.sunRt = sunVisActive_ ? 1.f : 0.f;
     if (aerialFog_.enabled && aerialFog_.density > 0.f && aerialFog_.maxOpacity > 0.f) {
       fc.aerialColor[0] = aerialFog_.color.x; fc.aerialColor[1] = aerialFog_.color.y; fc.aerialColor[2] = aerialFog_.color.z;
       fc.aerialColor[3] = aerialFog_.density;
@@ -1205,8 +1254,10 @@ public:
     bool softWanted = false;
     for (const ParticleDraw& pd : pdraws_) softWanted = softWanted || pd.soft > 0.f;
     softWanted = softWanted && !gbuf_.isNull();
+    // Sombra do sol por raio: precisa do GBuf deste quadro (o prepasso roda por causa dela) e do TLAS de buildSunAccel.
+    const bool sunVisWanted = rtSun_ && sunVisReady_ && !tlas_.isNull() && !cam_.ortho && !gbuf_.isNull();
     softReady_ = false;
-    if (ssaoOn_ || softWanted || ssrOn_) {   // o SSR tambem precisa do GBuf (normal e profundidade) deste quadro
+    if (ssaoOn_ || softWanted || ssrOn_ || sunVisWanted) {   // o SSR tambem precisa do GBuf (normal e profundidade) deste quadro
       planQueuedBatches(renderQueues_.prepass, prepassItemsScratch_, prepassPlan_, [&](u32 index) {
         return BatchItem{reinterpret_cast<u64>(draws_[index].mesh), 0u};
       }, 4096);
@@ -1247,6 +1298,7 @@ public:
       pl->end(); dev_->submit(*pl);
       prepassTimer.stop();
       softReady_ = true;   // GBuf (w = profundidade linear de view) vale neste quadro
+      if (sunVisWanted) dispatchSunVis(view);   // visibilidade do sol por raio, logo apos o prepasso
 
       if (ssaoOn_) {
       render::PassTimer ssaoTimer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Ssao)]};
@@ -1299,6 +1351,7 @@ public:
       for (u32 i = 0; i < 4; ++i) c->setTexture(5 + i, pointStrip_[i < pointCount_ ? i : 0]);
       c->setTexture(9, ao_);
       c->setTexture(10, brdfTex_);
+      if (normalSlot_) c->setTexture(kSunVisMapSlot, sunVisActive_ ? sunVisTex_ : white_);
     };
 
     render::PassTimer opaqueTimer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Opaque)]};
@@ -1759,7 +1812,8 @@ private:
     stats_.passes[static_cast<std::size_t>(pass)].recordDraw(indexCount, instances);
   }
 
-  struct GpuMesh { rhi::BufferId vertex, index; u32 count = 0; const void* posKey = nullptr; size_t nVert = 0, nIdx = 0, vCap = 0, iCap = 0; u64 lastUse = 0; u32 rev = 0; bool dynamic = false; render::SphereBounds bounds; Vec3 halfExtents{}; };
+  // blas e mutavel: e construido sob demanda (ensureBlas) a partir de um Draw, que guarda a malha como const.
+  struct GpuMesh { rhi::BufferId vertex, index; mutable rhi::AccelId blas; u32 count = 0; const void* posKey = nullptr; size_t nVert = 0, nIdx = 0, vCap = 0, iCap = 0; u64 lastUse = 0; u32 rev = 0; bool dynamic = false; render::SphereBounds bounds; Vec3 halfExtents{}; };
   struct Draw { const GpuMesh* mesh; Mat4 world; Material mat; rhi::TextureId tex; f32 tw, th; rhi::TextureId ntex; bool shadowOnly = false; /* entra so na lista de sombra: o Entity Manager desenha o opaco */ };
   // Chave de lote de textura: albedo (32 bits) + normal map (31 bits) + dupla face (1 bit). Instancias com chaves diferentes
   // nunca entram no mesmo lote (a textura/pipeline mudam por lote).
@@ -1868,7 +1922,94 @@ private:
   void freeMesh(GpuMesh& g) {
     if (!g.vertex.isNull()) dev_->destroy(g.vertex);
     if (!g.index.isNull()) dev_->destroy(g.index);
+    dev_->destroyAccel(g.blas);
     const u64 lu = g.lastUse; g = GpuMesh{}; g.lastUse = lu;
+  }
+
+  // BLAS da malha estatica para ray tracing (sombra por ray query). Constroi uma vez por upload e espera a GPU (uso pontual).
+  // Malhas dinamicas (dynamicSlot) nao entram: o BLAS seria refeito a cada quadro. Sem suporte a RT, nao faz nada.
+  rhi::AccelId ensureBlas(const GpuMesh& g) const {
+    if (!g.blas.isNull() || g.dynamic || g.vertex.isNull() || !dev_->supportsRayTracing() || g.nVert < 3) return g.blas;
+    rhi::AccelGeometry geo;
+    geo.vertices = g.vertex; geo.vertexStride = 32u; geo.vertexCount = static_cast<u32>(g.nVert);   // 8 floats por vertice: posicao no inicio
+    geo.indices = g.index; geo.indexCount = static_cast<u32>(g.nIdx); geo.indices16 = false;
+    g.blas = dev_->buildBlas(geo);
+    return g.blas;
+  }
+
+  // TLAS do sol (passo 2 da sombra por raio na GPU): uma instancia por malha estatica desenhada neste quadro, com a matriz de
+  // mundo. O `userId` da instancia e o indice do Draw em draws_ (o passo de sombra o usa para achar o objeto). Malhas dinamicas
+  // ficam de fora (o BLAS seria refeito a cada quadro). Liga so com fr.rtShadows (rtSun_); sem isso o TLAS e liberado.
+  void buildSunAccel() {
+    if (!rtSun_ || !dev_->supportsRayTracing()) { releaseSunAccel(); return; }
+    accelInst_.clear();
+    for (size_t i = 0; i < draws_.size(); ++i) {
+      const Draw& d = draws_[i];
+      if (d.mesh->dynamic || d.mesh->count == 0) continue;
+      const rhi::AccelId blas = ensureBlas(*d.mesh);
+      if (blas.isNull()) continue;
+      rhi::AccelInstance inst;
+      inst.blas = blas;
+      // Mat4 e coluna-maior (m[coluna][linha]); a matriz 3x4 do RHI e linha-maior, sem a ultima linha.
+      for (int r = 0; r < 3; ++r) for (int c = 0; c < 4; ++c) inst.transform[r * 4 + c] = d.world.m[c][r];
+      inst.userId = static_cast<u32>(i);
+      accelInst_.push_back(inst);
+    }
+    if (accelInst_.empty()) { releaseSunAccel(); return; }
+    const u32 n = static_cast<u32>(accelInst_.size());
+    // O TLAS reaproveitado tem capacidade fixa (MaxInstanceCount): se a cena cresceu, recria.
+    if (!tlas_.isNull() && tlasCap_ < n) releaseSunAccel();
+    if (tlas_.isNull()) tlasCap_ = n;
+    tlas_ = dev_->buildTlas(accelInst_.data(), n, tlas_);
+    if (tlas_.isNull()) tlasCap_ = 0;
+  }
+
+  // Passo 3 da sombra por raio: grava a visibilidade do sol por pixel em sunVisBuf_ (1 = iluminado, 0 = na sombra), com o GBuf
+  // deste quadro (prepasso) e o TLAS de buildSunAccel. A camera vem da matriz de vista: eixos nas linhas 0..2 (lookAt).
+  // Chamada logo depois do prepasso; so com perspectiva (a reconstrucao da posicao nao vale para ortografica).
+  void dispatchSunVis(const Mat4& view) {
+    if (!ensureBuffer(sunVisBuf_, sunVisCap_, static_cast<size_t>(w_) * h_, sizeof(f32), rhi::BufferUsage::StorageRW, false)) return;
+    const Mat4 projNoRev = cam_.projection(static_cast<f32>(w_), static_cast<f32>(h_), false);   // Proj00/Proj11 nao mudam com o Reversed-Z
+    SunVisCB cb{};
+    for (int k = 0; k < 3; ++k) {
+      cb.right[k] = view.m[k][0];
+      cb.up[k] = view.m[k][1];
+      cb.fwd[k] = -view.m[k][2];   // a linha 2 da vista aponta para tras da camera
+    }
+    cb.eye[0] = cam_.eye.x; cb.eye[1] = cam_.eye.y; cb.eye[2] = cam_.eye.z;
+    cb.sunTo[0] = sunTo_.x; cb.sunTo[1] = sunTo_.y; cb.sunTo[2] = sunTo_.z;
+    cb.size[0] = static_cast<f32>(w_); cb.size[1] = static_cast<f32>(h_); cb.size[2] = projNoRev.m[0][0]; cb.size[3] = projNoRev.m[1][1];
+    cb.params[0] = sunMaxDist_; cb.params[1] = 1.f;
+    dev_->updateBuffer(sunVisCb_, &cb, sizeof cb);
+    auto cl = dev_->beginCommands();
+    cl->setPipeline(sunVisPipe_);
+    cl->setUniform(0, sunVisCb_);
+    cl->setTexture(0, gbuf_);
+    cl->setStorageRW(0, sunVisBuf_);
+    cl->setAccel(0, tlas_);
+    cl->dispatch((w_ + 7u) / 8u, (h_ + 7u) / 8u, 1);
+
+    // Copia o buffer para a textura R32F (SunVisMap). Recria a textura quando a resolucao muda.
+    // Mesma lista da compute: o buffer vai de UAV (escrita) para SRV (leitura) com a transicao dentro da lista. Em listas
+    // separadas a copia lia o buffer antes da compute terminar (medido: a sombra nao aparecia no pbr).
+    if (sunVisTexW_ != w_ || sunVisTexH_ != h_) {
+      if (!sunVisTex_.isNull()) dev_->destroy(sunVisTex_);
+      sunVisTex_ = dev_->createTexture({w_, h_, 1, rhi::Format::R8, true}, nullptr);
+      sunVisTexW_ = w_; sunVisTexH_ = h_;
+    }
+    auto& cp = cl;
+    cp->begin(sunVisTex_, kNullHandle, 1.f, 1.f, 1.f, 1.f);
+    cp->setPipeline(sunVisCopyPipe_);
+    cp->setUniform(0, sunVisCb_);
+    cp->setStorage(0, sunVisBuf_);
+    cp->setVertexBuffer(fsVb_); cp->setIndexBuffer(fsIb_);
+    cp->drawIndexed(3, 1);
+    cp->end(); dev_->submit(*cp);
+  }
+
+  void releaseSunAccel() {
+    if (!tlas_.isNull() && dev_) dev_->destroyAccel(tlas_);
+    tlas_ = kNullHandle; tlasCap_ = 0;
   }
 
   // Desenha os lotes de particulas pedidos no quadro. Teste de profundidade ligado e escrita desligada (nao tapam nada que
@@ -2161,6 +2302,7 @@ private:
       if (runs.empty() && !emMir && !persistMir && !mirrorSky) continue;
 
       FrameCB mfc = base;   // mesmas luzes, sombras e sondas do quadro; so a camera muda
+      mfc.sunRt = 0.f;      // o espelho usa as cascatas: o mapa por raio e do quadro principal (outra camera e resolucao)
       mfc.viewProj = mirrorVp_[i]; mfc.view = mview;
       mfc.camera[0] = mc.eye.x; mfc.camera[1] = mc.eye.y; mfc.camera[2] = mc.eye.z;
       dev_->updateBuffer(mirrorFrameCb_[i], &mfc, sizeof mfc);
@@ -2327,8 +2469,10 @@ private:
     if (!g.vertex.isNull() && g.posKey == m.pos.data() && g.nVert == m.pos.size() && g.nIdx == m.idx.size() && g.rev == m.revision) return g;
     freeMesh(g);
     packVertices(m, packBuf_);
-    g.vertex = dev_->createBuffer({packBuf_.size() * sizeof(f32), rhi::BufferUsage::Vertex, false}, packBuf_.data());
-    g.index = dev_->createBuffer({m.idx.size() * sizeof(u32), rhi::BufferUsage::Index, false}, m.idx.data());
+    // Buffers estaticos ja nascem com BIND_RAY_TRACING quando a GPU tem ray tracing: o BLAS (ensureBlas) usa esses mesmos buffers.
+    const bool rt = dev_->supportsRayTracing();
+    g.vertex = dev_->createBuffer({packBuf_.size() * sizeof(f32), rhi::BufferUsage::Vertex, false, 0u, false, rt}, packBuf_.data());
+    g.index = dev_->createBuffer({m.idx.size() * sizeof(u32), rhi::BufferUsage::Index, false, 0u, false, rt}, m.idx.data());
     g.count = static_cast<u32>(m.idx.size());
     g.posKey = m.pos.data(); g.nVert = m.pos.size(); g.nIdx = m.idx.size(); g.rev = m.revision;
     g.vCap = packBuf_.size() * sizeof(f32); g.iCap = m.idx.size() * sizeof(u32);
@@ -2420,7 +2564,9 @@ private:
                     &emiPipe_, &emiPs_, &transPipe_, &pipeDs_, &transPipeDs_, &bloomThrPipe_, &bloomBlurPipe_, &bloomCompPipe_, &bloomCbThr_, &bloomCbH_, &bloomCbV_, &bloomCbComp_, &bloomThrPs_, &bloomBlurPs_, &bloomCompPs_,
                     &partVs_, &partPsAlpha_, &partPsAdd_, &partPsGlow_, &partPipeAlpha_, &partPipeAdd_, &partPipeGlow_, &partVb_, &partIb_, &partCb_, &partBuf_,
                     &fxaaPs_, &fxaaPipe_, &fxaaCb_, &fxaaOut_, &postFxPs_, &postFxPipe_, &postFxCb_, &postFxOut_,
-                    &skyPs_, &skyPipe_, &skyCb_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
+                    &skyPs_, &skyPipe_, &skyCb_, &sunVisCs_, &sunVisPipe_, &sunVisCb_, &sunVisBuf_, &sunVisCopyPs_, &sunVisCopyPipe_, &sunVisTex_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
+    sunVisReady_ = false; sunVisCap_ = 0; sunTo_ = {0.f, 1.f, 0.f}; sunMaxDist_ = 60.f;
+    sunVisTexW_ = sunVisTexH_ = 0; sunVisActive_ = false;
     partCap_ = 0; partReady_ = false; pdraws_.clear(); partCpu_.clear();
     fxaaReady_ = false; fxaaW_ = 0; fxaaH_ = 0;
     postFxReady_ = false; postFxOn_ = false; postFxApplied_ = false; postFxW_ = 0; postFxH_ = 0;
@@ -2431,10 +2577,29 @@ private:
     instCap_ = 0; emiInstCap_ = 0; transInstCap_ = 0; shadowInstCap_ = 0; prepassInstCap_ = 0;
     instCpu_.clear(); emiCpu_.clear(); transCpu_.clear();
     clusters_.reset(); lp_.reset();
+    releaseSunAccel(); accelInst_.clear(); rtSun_ = false;
     shW_ = 0; shRes_ = 0; shadowCount_ = 0; shadowValid_ = false; draws_.clear(); dev_ = nullptr;
   }
 
   rhi::IDevice* dev_ = nullptr;
+  // Sombra do sol por raio (GPU): TLAS do quadro, capacidade dele, instancias montadas e se o quadro pediu o efeito.
+  rhi::AccelId tlas_ = kNullHandle;
+  u32 tlasCap_ = 0;
+  std::vector<rhi::AccelInstance> accelInst_;
+  bool rtSun_ = false;
+  // Visibilidade do sol por pixel (sunvis.hlsl): pipeline de compute, buffer de saida (um f32 por pixel) e o estado do quadro.
+  rhi::ShaderId sunVisCs_;
+  rhi::PipelineId sunVisPipe_;
+  rhi::BufferId sunVisCb_, sunVisBuf_;
+  u32 sunVisCap_ = 0;
+  bool sunVisReady_ = false;
+  rhi::ShaderId sunVisCopyPs_;          // passo de copia (buffer -> R32F)
+  rhi::PipelineId sunVisCopyPipe_;
+  rhi::TextureId sunVisTex_;            // SunVisMap: visibilidade por pixel na resolucao da tela
+  u32 sunVisTexW_ = 0, sunVisTexH_ = 0;
+  bool sunVisActive_ = false;           // o quadro atual usa a visibilidade por raio (ver end())
+  Vec3 sunTo_{0.f, 1.f, 0.f};   // direcao da superficie ate o sol (do LightFrame)
+  f32 sunMaxDist_ = 60.f;       // alcance do raio de sombra em metros (do LightFrame)
   // FSR 1: passe, pedido do chamador e estado (disponivel / ativo no ultimo quadro / aviso ja dado).
   render::Fsr1Pass fsr_;
   bool fsrOk_ = false, fsrWant_ = false, fsrActive_ = false, fsrWarned_ = false;

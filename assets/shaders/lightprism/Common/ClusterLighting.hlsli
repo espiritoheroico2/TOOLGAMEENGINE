@@ -30,7 +30,7 @@ float3 EvaluateClusteredLights(SurfaceData s, float3 worldPos, float2 pixelPos, 
     if (Globals.hasSun != 0u) {
         float3 sun = EvaluateDirectionalLight(SunLight, s);
 #ifdef LP_ENABLE_CSM
-        sun *= receiveShadow > 0.5 ? CsmVisibility(worldPos, s.N, viewDepth) : 1.0f;
+        sun *= receiveShadow > 0.5 ? SunShadowVisibility(worldPos, s.N, viewDepth, pixelPos) : 1.0f;
 #endif
         total += sun;
     }

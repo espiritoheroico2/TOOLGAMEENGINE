@@ -15,7 +15,7 @@
 cbuffer FrameBuffer : register(b4) {
   float4x4 viewProj;
   float4x4 view;        // mundo -> camera (profundidade de view para escolher a cascata)
-  float3   cameraPos; float _pad0;
+  float3   cameraPos; float sunRt;   // sunRt = 1 quando a sombra do sol vem do mapa por raio (SunVisMap) neste quadro
   float4   aerialColor;  // rgb = cor do horizonte/espalhamento (linear), w = densidade exponencial (0 = desligado)
   float4   aerialParams; // x = distancia inicial (m), y = altitude base (m), z = queda por altitude (1/m), w = opacidade max
   float4   probeCenter;  // sonda ativa: xyz = centro (mundo); w = 1 quando a projecao em caixa (parallax) esta ligada
@@ -81,6 +81,7 @@ struct VSOut {
   nointerpolation float4 sssS   : TEXCOORD17;   // SSS Prismatic: rgb = sombra, w = wrap
   nointerpolation float4 sssN   : TEXCOORD18;   // SSS Prismatic: rgb = neutro, w = strength
   nointerpolation float4 sssH   : TEXCOORD19;   // SSS Prismatic: rgb = highlight, w = enabled
+  nointerpolation float sunFromRt : TEXCOORD20; // 1 = sombra do sol pelo mapa por raio (sunRt do FrameBuffer, lido no VS: o PS nao le b4)
 };
 
 // Decodifica forca do normal map (0..2) e alpha cutoff (0..1) empacotados em UM float (sobra de fogParams.w):
@@ -146,6 +147,7 @@ VSOut VSMain(VSIn i) {
   o.aerialParams = aerialParams;
 
   o.sssS = sssShadow; o.sssN = sssNeutral; o.sssH = sssHighlight;
+  o.sunFromRt = sunRt;
   return o;
 }
 
@@ -177,6 +179,7 @@ VSOut VSMainEm(VSIn i) {
   o.aerialParams = aerialParams;
 
   o.sssS = sssShadow; o.sssN = sssNeutral; o.sssH = sssHighlight;
+  o.sunFromRt = sunRt;
   return o;
 }
 #endif
@@ -265,6 +268,7 @@ float4 PSMain(VSOut i) : SV_Target {
   float3 ambient = kD * albedo * IblEvaluateIrradiance(N) + Fss * IblEvaluateIrradiance(R);
   float3 color = ambient * ao;
   // Luzes do sol, pontuais e spot: pelos clusters (e pelas cascatas do sol).
+  gSunFromRt = i.sunFromRt;   // o sol usa a visibilidade por raio neste quadro (ver SunShadowVisibility)
   color += EvaluateClusteredLights(s, i.worldPos, i.clip.xy, i.viewDepth, receive);
   // Subsurface Prismatic (ajuste fino de cor por curva de 3 tons preservando sombras, luzes e especular).
   if ((i.sssH.w > 0.5f || objSsp) && shaderMode == 0 && i.sssN.w > 0.001f) {

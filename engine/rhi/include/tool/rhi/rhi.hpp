@@ -51,7 +51,8 @@ inline Backend chooseBackend(Platform p, const std::vector<Backend>& available, 
 
 // Formatos de textura do RHI: cor (RGBA/BGRA), ponto flutuante e profundidade.
 // None = sem attachment de profundidade (PSO de passes so de cor, como o HiZ): sem isso o Diligent avisa que o DSV nao confere.
-enum class Format : u8 { RGBA8, RGBA8_SRGB, BGRA8, RGBA16F, R32F, D32F, D24S8, BC1_UNORM, BC4_UNORM, None };
+// R8 (1 canal, 0..1) e R11G11B10F (HDR sem alfa, 4 bytes) existem para reduzir banda: AO, visibilidade do sol e glow.
+enum class Format : u8 { RGBA8, RGBA8_SRGB, BGRA8, RGBA16F, R32F, D32F, D24S8, BC1_UNORM, BC4_UNORM, R8, R11G11B10F, None };
 // Descarte de faces: None, Back (padrao) ou Front.
 enum class CullMode : u8 { None, Back, Front };
 // Uso de um buffer: vertices, indices, uniform (cbuffer) ou storage (StructuredBuffer).

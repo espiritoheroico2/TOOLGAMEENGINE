@@ -8,7 +8,7 @@
 #ifndef LP_RT_BVH_HLSLI
 #define LP_RT_BVH_HLSLI
 
-#define LP_BVH_STACK 64
+#define LP_BVH_STACK 128   // mesma profundidade maxima da travessia C++ (kStackSize em Bvh.cpp)
 
 struct BvhNode {
     float3 bmin; uint leftOrFirst;   // interno: filho esquerdo (direito = +1); folha: primeiro triângulo

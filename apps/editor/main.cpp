@@ -2084,7 +2084,12 @@ void drawSceneSui(Editor& ed, SDL_Renderer* sdl) {
   gSceneRect = gScenePanel->prepare(static_cast<float>(winW), static_cast<float>(winH));
   const editor::sui::Box img = scene_panel::imageArea(gSceneRect);
   const tool::Camera cam = ed.sceneCamera();
-  sceneKeysAndNavigation(ed, gScenePanel->hovered(), cam, img);
+  // A Scene so e "sob o mouse" se nenhuma outra janela solta cobre o ponteiro. Sem isso, rolar uma barra de uma janela
+  // por cima da cena tambem dava zoom na camera (a roda ficava acumulada para a navegacao da Scene).
+  float mouseX = 0.f, mouseY = 0.f;
+  SDL_GetMouseState(&mouseX, &mouseY);
+  const bool coveredByWindow = gDock && gDock->floatingAt({mouseX, mouseY}, editor::dock_host::idOf(editor::dock_host::Kind::Scene));
+  sceneKeysAndNavigation(ed, gScenePanel->hovered() && !coveredByWindow, cam, img);
   int tw = 0, th = 0;
   editor::sui::ViewImage tex = updateSceneTexture(ed, sdl, cam, std::clamp(static_cast<int>(img.w), 64, 1920), std::clamp(static_cast<int>(img.h), 64, 1080), tw, th);
   buildSceneValues(ed, cam, img, tex, tw, th);
@@ -4157,6 +4162,7 @@ editor::settings_panel::Values settingsValues(Editor& ed) {
   v.shadowQuality = ::editor::settings_model::ShadowQualityIndex(L.shadowMapResolution);
   v.rayTracing = L.rayTracing;
   v.rtAo = L.rtAo;
+  v.rtShadows = L.rtShadows;
   v.gpuRayTracing = ed.gpuDev && ed.gpuDev->supportsRayTracing();   // consulta barata (um booleano), so para o texto de status
   v.adapter = F("Adapter: %s", ed.gpuDev ? ed.gpuDev->deviceName().c_str() : "(software renderer)");
   v.pixelsLine = F("Pixels per frame: %.2f M (all views)", static_cast<double>(ed.prof.last.pixels) / 1e6);
@@ -4233,6 +4239,7 @@ struct SettingsEditorTarget {
   void setShadows(bool on) { ed.sceneInfo.render.lighting.shadows = on; ed.settingsDirty = true; }
   void setRayTracing(bool on) { ed.sceneInfo.render.lighting.rayTracing = on; ed.settingsDirty = true; }
   void setRtAo(bool on) { ed.sceneInfo.render.lighting.rtAo = on; ed.settingsDirty = true; }
+  void setRtShadows(bool on) { ed.sceneInfo.render.lighting.rtShadows = on; ed.settingsDirty = true; }
   void setShadowQuality(int i) {
     auto& L = ed.sceneInfo.render.lighting;
     L.shadowMapResolution = ::editor::settings_model::ShadowResolution(i);
