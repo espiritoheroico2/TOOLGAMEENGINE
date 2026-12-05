@@ -181,7 +181,7 @@ struct Hooks {
     std::function<void(const std::string&)> openScriptExternal;    // abre o arquivo no editor de codigo
     std::function<void()> openScriptWindow;                        // abre a janela de edicao do script
     std::function<void()> reloadScripts;                           // reinicia os scripts da cena (durante o Play)
-    std::function<void()> bakeProbe;                               // refaz a captura da sonda de reflexo do objeto selecionado
+    std::function<void()> bakeProbe;                               // refaz a captura da luz indireta da sonda do objeto selecionado
     std::function<void(bool)> setPlanarMirror;                     // liga/desliga o espelho planar do objeto selecionado
     std::function<void(bool)> setImportFix;                        // liga/desliga o ajuste de pivo e eixos do objeto selecionado
     std::function<void()> editLocalSss;                            // abre a janela SSP para editar a curva local do objeto
@@ -1103,27 +1103,6 @@ class InspectorPanel {
                 button(ctrlX_, T("Edit curve"), hooks_.editLocalSss, ctrlW_);
                 nextRow();
             }
-            checkField(T("Receive Color Influence (RCI)"), &m.rciEnabled);
-            if (m.rciEnabled) {
-                slider(T("RCI distance"), &m.rciDistance, {0.1f, 50.f});
-                slider(T("RCI intensity"), &m.rciIntensity, {0.f, 2.f});
-                label(y_, T("RCI render layers"));
-                tipRow(T("RCI render layers"));
-                button(ctrlX_, rciLayersOpen_ ? T("Hide layers") : T("Filter layers"), [this] { rciLayersOpen_ = !rciLayersOpen_; }, ctrlW_);
-                nextRow();
-                if (rciLayersOpen_ && ctx_.renderLayers) {
-                    for (const auto& l : ctx_.renderLayers->layers) {
-                        if (l.id >= kMaxRenderLayers) continue;
-                        const std::uint64_t bit = 1ull << l.id;
-                        const bool on = (m.rciLayerMask & bit) != 0;
-                        const std::string lbl = l.name + " (id " + std::to_string(l.id) + ")";
-                        check(lbl.c_str(), on, [&m, bit](bool v) {
-                            if (v) m.rciLayerMask |= bit;
-                            else m.rciLayerMask &= ~bit;
-                        });
-                    }
-                }
-            }
             checkField(T("Cast shadow"), &m.castShadow);
             checkField(T("Receive shadow"), &m.receiveShadow);
             checkField(T("Enable emission"), &m.emissionOn);
@@ -1751,7 +1730,7 @@ class InspectorPanel {
         static const char* names[] = {
             "Physics body (Newtoon)", "Tool: Jump", "Tool: Move", "Tool: Follow Target", "Tool: Spin", "Tool: On Collision",
             "Mesh (cube)", "Point Light", "Camera", "Audio Source", "ToolObject Script",
-            "Canvas (game UI)", "Voxel chunk (blocks)", "Tools (all)", "Global Light", "Particle FX", "SolidBody (static rigid)", "Light Probe",
+            "Canvas (game UI)", "Voxel chunk (blocks)", "Tools (all)", "Global Light", "Particle FX", "SolidBody (static rigid)", "Indirect Light Probe",
             "Sprite", "Rigidbody 2D"};
         const std::size_t i = static_cast<std::size_t>(id);
         return i < std::size(names) ? names[i] : "";
@@ -2374,12 +2353,27 @@ class InspectorPanel {
         endSection();
     }
 
-    // Secao Light Probe: sonda de iluminacao e reflexo local (Light Prism GI + IBL).
+    // Secao Indirect Light Probe: captura a cena ao redor e aplica a luz indireta difusa (SH9) dentro do raio. Sem reflexos.
     void lightProbeSection() {
         LightProbeComp& lp = *ctx_.lightProbe;
-        if (!beginSection(im::Section::LightProbe, T("Light Probe"))) return;
-        slider(T("Radius"), &lp.radius, {1.f, 200.f});
-        slider(T("Intensity"), &lp.intensity, {0.f, 5.f});
+        if (!beginSection(im::Section::LightProbe, T("Indirect Light Probe"))) return;
+        // Forma da area da sonda: esfera (raio) ou caixa (meias-medidas em X, Y e Z).
+        {
+            std::size_t shapeIdx = lp.shape == 1 ? 1 : 0;
+            drop(T("Shape"), tr({"Sphere", "Box"}), shapeIdx, [&lp](std::size_t i) { lp.shape = i == 1 ? 1 : 0; });
+        }
+        if (lp.shape == 0) slider(T("Radius"), &lp.radius, {1.f, 200.f});
+        else {
+            slider(T("Box half X (m)"), &lp.boxHalf[0], {0.5f, 200.f});
+            slider(T("Box half Y (m)"), &lp.boxHalf[1], {0.5f, 200.f});
+            slider(T("Box half Z (m)"), &lp.boxHalf[2], {0.5f, 200.f});
+        }
+        slider(T("Indirect intensity"), &lp.intensity, {0.f, 5.f});
+        slider(T("Transition (m)"), &lp.transition, {0.f, 50.f});   // faixa em que a luz entra e sai gradualmente
+        checkField(T("Occlusion (walls block the probe)"), &lp.occlusion);
+        slider(T("Occlusion fade (s)"), &lp.occlusionFade, {0.f, 5.f});   // tempo para a luz sumir/voltar ao cruzar uma parede
+        checkField(T("Bloom inside the radius"), &lp.bloom);
+        slider(T("Exposure inside radius (EV)"), &lp.insideExposure, {-4.f, 4.f});   // EV so com a camera dentro do raio
         const int resOpts[4] = {32, 64, 128, 256};
         std::size_t resIdx = 1;
         for (std::size_t i = 0; i < 4; ++i) if (lp.resolution == resOpts[i]) resIdx = i;
@@ -2389,11 +2383,7 @@ class InspectorPanel {
         });
         checkField(T("Auto bake"), &lp.autoBake);
         checkField(T("Realtime"), &lp.realtime);
-        checkField(T("Box projection (parallax)"), &lp.boxProjection);
-        slider(T("Room half X (m)"), &lp.boxHalf[0], {0.5f, 100.f});
-        slider(T("Room half Y (m)"), &lp.boxHalf[1], {0.5f, 100.f});
-        slider(T("Room half Z (m)"), &lp.boxHalf[2], {0.5f, 100.f});
-        button(innerX_, T("Bake probe"), [this] { if (hooks_.bakeProbe) hooks_.bakeProbe(); }, Metrics::kButtonW + 24.f);
+        button(innerX_, T("Bake indirect light"), [this] { if (hooks_.bakeProbe) hooks_.bakeProbe(); }, Metrics::kButtonW + 24.f);
         nextRow();
         endSection();
     }
@@ -2902,7 +2892,6 @@ class InspectorPanel {
     std::uint32_t keySeq_ = 1;
     bool disabled_ = false;
     unsigned lastObject_ = 0;
-    bool rciLayersOpen_ = false;
     char newTag_[48] = "";        // campo "New tag" (buffer do componente; sobrevive entre quadros)
     std::string tagMsg_;          // aviso da secao Tags (limite de tags)
     int voxelBrush_ = 1;          // pincel do voxel (0 = apagar); guardado entre quadros

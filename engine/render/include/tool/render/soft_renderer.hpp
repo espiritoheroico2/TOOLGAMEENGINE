@@ -228,6 +228,18 @@ struct Camera {
 };
 
 // Rasterizador em CPU: desenha triangulos, sombras, AO e transparencia em uma imagem RGBA8. Ordem de uso: begin, setLighting, draw e pixels.
+// Ray tracing por efeitos (CPU): por triangulo do BVH, a cor base, a normal e a emissao no mundo. O indice e o mesmo do BVH
+// (Hit::tri). Usado para dar cor ao ponto atingido pelo raio (reflexo e luz indireta).
+struct RtTriInfo { LightPrism::Vec3 albedo, normal, emit; };
+// Efeitos de ray tracing ligados por configuracao: sombra do sol, reflexos e iluminacao indireta (GI por raios).
+struct RtEffects {
+  bool shadows = false, reflections = false, gi = false;
+  LightPrism::Rt::RtShadowConfig shadow{};   // sombra do sol: limite de distancia e cone (sombra suave)
+  f32 reflDistance = 50.f;                   // metros: alcance do raio de reflexo
+  u32 giRays = 4;                            // raios de iluminacao indireta por pixel
+  f32 giDistance = 8.f;                      // metros: alcance dos raios de GI
+};
+
 class SoftRenderer {
 public:
   // Cria o renderizador com a resolucao inicial (320 x 180 por padrao).
@@ -240,6 +252,7 @@ public:
     color_.assign(n * 4, 0); depth_.assign(n, 1.f);
     tdepth_.assign(n, 1.f); tCovered_.assign(n, 0); tDirect_.assign(n, Vec3{}); tAmb_.assign(n, Vec3{}); tAlpha_.assign(n, 0.f);
     direct_.assign(n, Vec3{}); amb_.assign(n, Vec3{}); emit_.assign(n, Vec3{}); covered_.assign(n, 0); glow_.assign(n * 3, 0.f);
+    sun_.assign(n, LightPrism::Vec3{}); sunVis_.assign(n, 1.f); alb_.assign(n, LightPrism::Vec3{}); metal_.assign(n, 0.f); rough_.assign(n, 1.f); env_.assign(n, LightPrism::Vec3{});
     depthV_.assign(n, 0.f); nrmV_.assign(n, LightPrism::Vec3{}); ao_.assign(n, 1.f);
     posW_.assign(n, LightPrism::Vec3{}); nrmW_.assign(n, LightPrism::Vec3{});
   }
@@ -286,6 +299,11 @@ public:
   // Ray tracing (CPU): com `bvh` (triangulos do mundo), a oclusao ambiente vem de raios reais no lugar do SSAO.
   // O BVH precisa viver ate pixels(). nullptr = volta ao SSAO. Defina antes de ler os pixels de cada quadro.
   void setRayTracedAo(const LightPrism::Rt::Bvh* bvh, const LightPrism::Rt::RtAoConfig& cfg) { rtBvh_ = bvh; rtAo_ = cfg; }
+  // Efeitos de ray tracing (sombra do sol, reflexo, GI): precisam do BVH e dos dados por triangulo. bvh = nullptr desliga tudo.
+  // Vale ate o proximo quadro; o BVH e o vetor tris devem viver ate pixels().
+  void setRayTracingFx(const LightPrism::Rt::Bvh* bvh, const RtEffects& fx, const std::vector<RtTriInfo>* tris) {
+    rtFxBvh_ = bvh; rtFx_ = fx; rtTris_ = tris;
+  }
 
   // pointReuse = true: luzes pontuais/spot e casters iguais ao quadro anterior (a camera nao entra aqui): os mapas de
   // face sao mantidos e nada e rasterizado de novo. O chamador garante a igualdade (assinatura).
@@ -668,7 +686,9 @@ private:
 
   // Sombreamento: BRDF PBR da LightPrism (Reference::EvaluateBRDF) para cada luz do quadro, sombra do sol por cascatas
   // (Reference::CsmVisibility) e luz ambiente como irradiancia SH9 (Ibl::EvalSh). O tonemap fica em put().
-  struct Lit { Vec3 direct, amb; Vec3 emit; }; // emit: emissao do material (so ela alimenta o brilho/bloom)
+  // emit: emissao do material (so ela alimenta o brilho/bloom). sun/sunVis: parte do sol (sem sombra) e a visibilidade da sombra
+  // por cascata que ja entrou em `direct`; o ray tracing troca essa visibilidade. alb/metal/rough/env: dados para os reflexos e a GI.
+  struct Lit { Vec3 direct, amb; Vec3 emit; LightPrism::Vec3 sun{}; f32 sunVis = 1.f; LightPrism::Vec3 alb{}; f32 metal = 0.f, rough = 1.f; LightPrism::Vec3 env{}; };
   Lit shade(Vec3 p, Vec3 n, const Material& m) const {
     namespace R = LightPrism::Reference;
     const Vec3 V = normalize(cam_.eye - p);
@@ -695,6 +715,9 @@ private:
     const LightPrism::Vec3 spc = LightPrism::Ibl::EvalSh(lf_.ambient, Rd);
     LightPrism::Vec3 amb{kD.x * alb.x * dif.x + Fss.x * spc.x, kD.y * alb.y * dif.y + Fss.y * spc.y, kD.z * alb.z * dif.z + Fss.z * spc.z};
     LightPrism::Vec3 col{0.f, 0.f, 0.f};                                                                       // luz direta
+    LightPrism::Vec3 sunRaw{0.f, 0.f, 0.f};   // sol sem sombra (guardado para o ray tracing trocar a visibilidade)
+    f32 sunVis = 1.f;
+    const LightPrism::Vec3 envSpec{Fss.x * spc.x, Fss.y * spc.y, Fss.z * spc.z};   // parte especular do ambiente (o RT troca nos reflexos)
     // Luzes pontuais/spot: a BRDF e a janela da LightPrism; a sombra (quando a luz projeta) multiplica a contribuicao.
     for (size_t k = 0; k < lf_.points.size(); ++k) col = col + R::EvaluatePointLight(lf_.points[k], s, P) * (m.receiveShadow ? pointShadowFor(LightType::Point, k, p, n) : 1.f);
     for (size_t k = 0; k < lf_.spots.size(); ++k) col = col + R::EvaluateSpotLight(lf_.spots[k], s, P) * (m.receiveShadow ? pointShadowFor(LightType::Spot, k, p, n) : 1.f);
@@ -706,7 +729,9 @@ private:
         const f32 viewDepth = -LightRig::lp(view_.transformPoint(p)).z;
         vis = R::CsmVisibility(lf_.csm.gpu, maps, P, s.N, viewDepth);
       }
-      col = col + R::EvaluateDirectionalLight(lf_.sun, s) * vis;
+      sunRaw = R::EvaluateDirectionalLight(lf_.sun, s);
+      sunVis = vis;
+      col = col + sunRaw * vis;
     }
     // Subsurface Prismatic (ajuste fino de cor por curva de 3 tons preservando sombras e luzes).
     if ((sssOn_ || m.sspEnabled) && m.shaderMode == 0 && sssStrength_ > 0.001f) {
@@ -732,9 +757,10 @@ private:
       const f32 d = length(p - cam_.eye);
       const f32 f = std::clamp((d - m.fogStart) / std::max(m.fogEnd - m.fogStart, 0.001f), 0.f, 1.f) * m.fogAmount;
       const LightPrism::Vec3 fc{m.fogColor.x, m.fogColor.y, m.fogColor.z};
-      col = col * (1.f - f) + fc * f; amb = amb * (1.f - f);
+      col = col * (1.f - f) + fc * f; amb = amb * (1.f - f); sunRaw = sunRaw * (1.f - f);
+      return {{col.x, col.y, col.z}, {amb.x, amb.y, amb.z}, m.emissive, sunRaw, sunVis, alb, m.metallic, m.roughness, envSpec * (1.f - f)};
     }
-    return {{col.x, col.y, col.z}, {amb.x, amb.y, amb.z}, m.emissive};
+    return {{col.x, col.y, col.z}, {amb.x, amb.y, amb.z}, m.emissive, sunRaw, sunVis, alb, m.metallic, m.roughness, envSpec};
   }
   // Guarda o pixel vencedor: luz direta, luz ambiente, distancia de view e normal de view (para o SSAO).
   // Pixel de um triangulo: opaco vai para o buffer principal; transparente vai para a camada de mistura.
@@ -745,6 +771,7 @@ private:
   // Grava o pixel vencedor (luz, emissao, profundidade e normal de view) para o AO e o resolve.
   void store(size_t i, Lit c, Vec3 wp, Vec3 n) const {
     direct_[i] = c.direct; amb_[i] = c.amb; emit_[i] = c.emit; covered_[i] = 1; glowDirty_ = true;
+    sun_[i] = c.sun; sunVis_[i] = c.sunVis; alb_[i] = c.alb; metal_[i] = c.metal; rough_[i] = c.rough; env_[i] = c.env;
     posW_[i] = {wp.x, wp.y, wp.z}; nrmW_[i] = {n.x, n.y, n.z};
     const Vec4 vp = view_.mul({wp.x, wp.y, wp.z, 1});
     depthV_[i] = -vp.z;
@@ -780,6 +807,101 @@ private:
         put(i, direct_[i] + amb_[i] * ao_[i]);
       }
     });
+    if (rtFxBvh_ && rtTris_ && (rtFx_.shadows || rtFx_.reflections || rtFx_.gi)) {
+      // Efeitos por raios: cada pixel recebe a diferenca (sombra, reflexo, GI) sobre a imagem ja montada acima. Cada pixel so
+      // le o BVH e escreve o seu proprio pixel, entao o resultado nao depende das threads.
+      parallelRange(n, [&](size_t b, size_t e) {
+        for (size_t i = b; i < e; ++i) {
+          if (!covered_[i]) continue;
+          const LightPrism::Vec3 d = rtDelta(i);
+          if (d.x == 0.f && d.y == 0.f && d.z == 0.f) continue;
+          put(i, direct_[i] + amb_[i] * ao_[i] + Vec3{d.x, d.y, d.z});
+        }
+      });
+    }
+  }
+  // Cor de um ponto atingido por um raio: albedo x (sol sem sombra ou com sombra, se pedido) + ambiente difuso + emissao.
+  // Usa a mesma conta difusa do shade (albedo x irradiancia do ambiente). `shadowed` = true faz um raio de sombra no ponto.
+  LightPrism::Vec3 rtHitRadiance(u32 tri, LightPrism::Vec3 p, LightPrism::Vec3 nrm, bool shadowed) const {
+    const RtTriInfo& t = (*rtTris_)[tri];
+    LightPrism::Vec3 rad{t.emit.x, t.emit.y, t.emit.z};
+    const LightPrism::Vec3 dif = LightPrism::Ibl::EvalSh(lf_.ambient, nrm);
+    rad = rad + LightPrism::Vec3{t.albedo.x * dif.x, t.albedo.y * dif.y, t.albedo.z * dif.z};
+    if (lf_.hasSun) {
+      const LightPrism::Vec3 L{-lf_.sun.direction.x, -lf_.sun.direction.y, -lf_.sun.direction.z};
+      const float ndl = std::max(0.f, nrm.x * L.x + nrm.y * L.y + nrm.z * L.z);
+      if (ndl > 0.f) {
+        const float vis = shadowed ? LightPrism::Rt::RtSunVisibility(*rtFxBvh_, p, nrm, L, rtFx_.shadow) : 1.f;
+        const float k = ndl * vis / LightPrism::kPi;
+        rad = rad + LightPrism::Vec3{t.albedo.x * lf_.sun.color.x * lf_.sun.intensity * k, t.albedo.y * lf_.sun.color.y * lf_.sun.intensity * k,
+                                     t.albedo.z * lf_.sun.color.z * lf_.sun.intensity * k};
+      }
+    }
+    return rad;
+  }
+  // Diferenca de cor do pixel i por ray tracing: troca a sombra do sol, substitui o reflexo especular do ambiente pelo que o raio
+  // ve, e soma a luz indireta (GI) que vem de superficies atingidas pelos raios de rebatimento.
+  LightPrism::Vec3 rtDelta(size_t i) const {
+    LightPrism::Vec3 d{0.f, 0.f, 0.f};
+    const LightPrism::Vec3 P = posW_[i], N = nrmW_[i];
+    const LightPrism::Vec3 eye = LightRig::lp(cam_.eye);
+    if (rtFx_.shadows && lf_.hasSun) {
+      const LightPrism::Vec3 L{-lf_.sun.direction.x, -lf_.sun.direction.y, -lf_.sun.direction.z};
+      const float vis = LightPrism::Rt::RtSunVisibility(*rtFxBvh_, P, N, L, rtFx_.shadow, static_cast<uint32_t>(i));
+      const float dv = vis - sunVis_[i];   // o direto ja tem a visibilidade das cascatas: troca so a diferenca
+      d = d + LightPrism::Vec3{sun_[i].x * dv, sun_[i].y * dv, sun_[i].z * dv};
+    }
+    if (rtFx_.reflections && metal_[i] + rough_[i] < 1.5f) {
+      // Reflexo especular: raio espelhado a partir da camera; o ponto atingido da a cor refletida.
+      const LightPrism::Vec3 Vd{eye.x - P.x, eye.y - P.y, eye.z - P.z};
+      const float vl = std::max(1e-6f, std::sqrt(Vd.x * Vd.x + Vd.y * Vd.y + Vd.z * Vd.z));
+      const LightPrism::Vec3 V{Vd.x / vl, Vd.y / vl, Vd.z / vl};
+      const float ndv = std::max(1e-4f, N.x * V.x + N.y * V.y + N.z * V.z);
+      const LightPrism::Vec3 R{2.f * ndv * N.x - V.x, 2.f * ndv * N.y - V.y, 2.f * ndv * N.z - V.z};
+      LightPrism::Rt::Ray ray;
+      ray.origin = P + N * 2e-3f; ray.dir = R; ray.tMax = rtFx_.reflDistance;
+      LightPrism::Rt::Hit h;
+      // Rugosidade apaga o reflexo do raio (a superficie fosca nao reflete nitido): peso 1 em espelho, 0 em rugoso.
+      const float wr = std::clamp(1.f - rough_[i] * 1.5f, 0.f, 1.f);
+      if (wr > 0.f && rtFxBvh_->Intersect(ray, h)) {
+        LightPrism::Vec3 hn = (*rtTris_)[h.tri].normal;
+        if (hn.x * R.x + hn.y * R.y + hn.z * R.z > 0.f) hn = {-hn.x, -hn.y, -hn.z};   // normal voltada para o raio
+        const LightPrism::Vec3 hp{P.x + R.x * h.t, P.y + R.y * h.t, P.z + R.z * h.t};
+        const LightPrism::Vec3 hit = rtHitRadiance(h.tri, hp, hn, true);
+        // Fresnel de Schlick com a cor de reflexo (F0) do material, o mesmo do shade.
+        const float fr = std::pow(1.f - ndv, 5.f);
+        const LightPrism::Vec3 F0{0.04f + (alb_[i].x - 0.04f) * metal_[i], 0.04f + (alb_[i].y - 0.04f) * metal_[i], 0.04f + (alb_[i].z - 0.04f) * metal_[i]};
+        const LightPrism::Vec3 F{F0.x + (1.f - F0.x) * fr, F0.y + (1.f - F0.y) * fr, F0.z + (1.f - F0.z) * fr};
+        d = d + LightPrism::Vec3{wr * (F.x * hit.x - env_[i].x), wr * (F.y * hit.y - env_[i].y), wr * (F.z * hit.z - env_[i].z)};
+      }
+    }
+    if (rtFx_.gi && rtFx_.giRays > 0) {
+      // Iluminacao indireta: raios cosseno em volta da normal; cada um pega a cor do que atinge (ou o ceu, se nada atinge).
+      LightPrism::Vec3 t, b;
+      LightPrism::Rt::detail::Basis(N, t, b);
+      const float rot = LightPrism::Rt::detail::PixelRotation(static_cast<uint32_t>(i));
+      LightPrism::Vec3 acc{0.f, 0.f, 0.f};
+      for (u32 k = 0; k < rtFx_.giRays; ++k) {
+        const float u1 = std::fmod((float(k) + 0.5f) / float(rtFx_.giRays) + rot, 1.0f), u2 = LightPrism::Rt::detail::RadicalInverse(k);
+        const float phi = 2.f * LightPrism::kPi * u1, sq = std::sqrt(u2), ct = std::sqrt(1.f - u2);
+        LightPrism::Vec3 dir{t.x * sq * std::cos(phi) + b.x * sq * std::sin(phi) + N.x * ct, t.y * sq * std::cos(phi) + b.y * sq * std::sin(phi) + N.y * ct,
+                             t.z * sq * std::cos(phi) + b.z * sq * std::sin(phi) + N.z * ct};
+        LightPrism::Rt::Ray ray;
+        ray.origin = P + N * 2e-3f; ray.dir = dir; ray.tMax = rtFx_.giDistance;
+        LightPrism::Rt::Hit h;
+        if (rtFxBvh_->Intersect(ray, h)) {
+          LightPrism::Vec3 hn = (*rtTris_)[h.tri].normal;
+          if (hn.x * dir.x + hn.y * dir.y + hn.z * dir.z > 0.f) hn = {-hn.x, -hn.y, -hn.z};
+          const LightPrism::Vec3 hp{P.x + dir.x * h.t, P.y + dir.y * h.t, P.z + dir.z * h.t};
+          acc = acc + rtHitRadiance(h.tri, hp, hn, false);
+        } else {
+          acc = acc + LightPrism::Ibl::EvalSh(lf_.ambient, dir);   // o ceu que o raio ve
+        }
+      }
+      const float inv = 1.f / float(rtFx_.giRays);
+      d = d + LightPrism::Vec3{alb_[i].x * acc.x * inv, alb_[i].y * acc.y * inv, alb_[i].z * acc.z * inv};
+    }
+    return d;
   }
   // Tonemap ACES + sRGB exato (Reference::TonemapToSRGB, o mesmo do HLSL). A exposicao ja esta nas intensidades.
   void put(size_t i, Vec3 c) const {
@@ -822,6 +944,11 @@ private:
   mutable std::vector<ShadowTri> shadowTris_[LightPrism::kMaxCsmCascades];
   // Buffers do pixel vencedor (ver store/resolve): luz direta e ambiente em linear, profundidade e normal de view.
   mutable std::vector<Vec3> direct_, amb_, emit_;
+  // Por pixel, para o ray tracing: sol sem sombra, visibilidade do sol usada, cor base, metal, rugosidade e ambiente especular.
+  mutable std::vector<LightPrism::Vec3> sun_, alb_, env_;
+  mutable std::vector<f32> sunVis_, metal_, rough_;
+  // Efeitos de ray tracing (CPU): BVH, configuracao e dados por triangulo. Nao sao donos.
+  const LightPrism::Rt::Bvh* rtFxBvh_ = nullptr; RtEffects rtFx_{}; const std::vector<RtTriInfo>* rtTris_ = nullptr;
   mutable std::vector<f32> glow_;                  // emissao do pixel vencedor, RGB linear (ver glowLinear)
   mutable bool glowDirty_ = false;
   // 1 = pixel tem geometria opaca neste quadro.

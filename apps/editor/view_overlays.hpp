@@ -394,11 +394,23 @@ inline void buildGrid2D(const tool::Camera& cam, const vm::Projection& proj, vie
 }
 
 // Circulo no plano XZ (24 lados).
-inline void circleXZ(const vm::Projection& proj, tool::Vec3 c, float r, view::Color col, view::ShapeList& out) {
-  constexpr int kSides = 24;
+inline void circleXZ(const vm::Projection& proj, tool::Vec3 c, float r, view::Color col, view::ShapeList& out, float thickness = 1.f) {
+  constexpr int kSides = 48;
   for (int i = 0; i < kSides; ++i) {
     const float a0 = 6.2831853f * static_cast<float>(i) / kSides, a1 = 6.2831853f * static_cast<float>(i + 1) / kSides;
-    axisSeg(proj, {c.x + r * std::cos(a0), c.y, c.z + r * std::sin(a0)}, {c.x + r * std::cos(a1), c.y, c.z + r * std::sin(a1)}, col, 1.f, out);
+    axisSeg(proj, {c.x + r * std::cos(a0), c.y, c.z + r * std::sin(a0)}, {c.x + r * std::cos(a1), c.y, c.z + r * std::sin(a1)}, col, thickness, out);
+  }
+}
+
+// Caixa de meias-medidas (hx, hy, hz) centrada em c: 12 arestas (usada pelo gizmo da sonda em forma de caixa).
+inline void wireBoxAt(const vm::Projection& proj, tool::Vec3 c, float hx, float hy, float hz, view::Color col, view::ShapeList& out, float thickness) {
+  const tool::Vec3 k[8] = {{-hx, -hy, -hz}, {hx, -hy, -hz}, {hx, -hy, hz}, {-hx, -hy, hz},
+                           {-hx, hy, -hz}, {hx, hy, -hz}, {hx, hy, hz}, {-hx, hy, hz}};
+  static const int e[12][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6}, {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+  for (const auto& ed : e) {
+    const tool::Vec3 a{c.x + k[ed[0]].x, c.y + k[ed[0]].y, c.z + k[ed[0]].z};
+    const tool::Vec3 b{c.x + k[ed[1]].x, c.y + k[ed[1]].y, c.z + k[ed[1]].z};
+    axisSeg(proj, a, b, col, thickness, out);
   }
 }
 
@@ -443,7 +455,22 @@ inline void buildSceneIcons(Editor& ed, const vm::Projection& proj, view::ShapeL
       out.circleFilled(sp, 6.f, view::Rgba(80, 200, 255, 220));
       out.circle(sp, 8.f, col, 1.5f);
     }
-    if (e == ed.selected) circleXZ(proj, p, lp.radius, view::Rgba(90, 215, 255, 110), out);
+    // Area da sonda: esfera (raio grosso, faixa de transicao e um circulo de alcance) ou caixa (arestas e faixa interna).
+    if (e == ed.selected) {
+      if (lp.shape == 0) {
+        circleXZ(proj, p, lp.radius, view::Rgba(90, 215, 255, 200), out, 4.f);
+        if (lp.transition > 0.05f && lp.transition < lp.radius)
+          circleXZ(proj, p, lp.radius - lp.transition, view::Rgba(90, 215, 255, 110), out, 2.f);
+        circleXZ(proj, p, lp.radius * 2.f, view::Rgba(90, 215, 255, 60), out, 1.5f);
+      } else {
+        // Caixa: 12 arestas da caixa alinhada ao mundo; a faixa de transicao aparece como uma caixa menor (dentro).
+        const view::Color bc = view::Rgba(90, 215, 255, 200), ic = view::Rgba(90, 215, 255, 110);
+        const float hx = lp.boxHalf[0], hy = lp.boxHalf[1], hz = lp.boxHalf[2];
+        wireBoxAt(proj, p, hx, hy, hz, bc, out, 4.f);
+        const float tx = std::max(0.f, hx - lp.transition), ty = std::max(0.f, hy - lp.transition), tz = std::max(0.f, hz - lp.transition);
+        if (lp.transition > 0.05f && tx > 0.f && ty > 0.f && tz > 0.f) wireBoxAt(proj, p, tx, ty, tz, ic, out, 2.f);
+      }
+    }
   });
   w.each<AudioSource, Transform>([&](tool::Entity e, AudioSource& a, Transform& t) {
     const tool::Vec3 p{t.pos[0], t.pos[1], t.pos[2]};
@@ -454,16 +481,6 @@ inline void buildSceneIcons(Editor& ed, const vm::Projection& proj, view::ShapeL
       circleXZ(proj, p, a.maxDistance, view::Rgba(110, 210, 140, 60), out);
     }
   });
-  if (ed.scene.world().alive(ed.selected)) {
-    if (const auto* mr = std::as_const(w).get<MeshRenderer>(ed.selected)) {
-      if (mr->rciEnabled) {
-        if (const auto* tr = std::as_const(w).get<Transform>(ed.selected)) {
-          const tool::Vec3 p{tr->pos[0], tr->pos[1], tr->pos[2]};
-          circleXZ(proj, p, std::clamp(mr->rciDistance, 0.1f, 50.f), view::Rgba(255, 165, 95, 140), out);
-        }
-      }
-    }
-  }
 }
 
 // Colisores: esfera = tres circulos, caixa = doze arestas. Cor pelo tipo de corpo (ou gatilho).

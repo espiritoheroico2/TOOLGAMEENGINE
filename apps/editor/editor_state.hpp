@@ -1,4 +1,4 @@
-// ToolEngine Editor - estado central do editor (cena, projeto, renderizacao, audio) sem nenhum codigo de janela.
+﻿// ToolEngine Editor - estado central do editor (cena, projeto, renderizacao, audio) sem nenhum codigo de janela.
 // As janelas (main.cpp, assets_panel.hpp) so leem e alteram este objeto.
 //
 // COMO O EDITOR DESENHA UM QUADRO
@@ -7,6 +7,7 @@
 //   3. A imagem vira uma textura SDL e a SpriteUI a mostra (elemento Image). O grid do Game e geometria 3D com teste de profundidade;
 //      ferramentas da Scene permanecem como sobreposicoes projetadas.
 #pragma once
+#include <chrono>
 #include "components.hpp"
 #include "dev_flags.hpp"
 #include "sprite_paint.hpp"   // pintura do Sprite Editor (copia em memoria, camadas, undo e gravacao PNG)
@@ -473,6 +474,8 @@ struct Editor {
   tool::Vec3 casterHashCamEye_{};   // olho da camera para a qual casterHashFrame_ foi calculado
   std::unique_ptr<LightPrism::Rt::Bvh> rtBvh_;                         // BVH da cena para o RT AO (CPU); refeito so se a cena mudou
   std::uint64_t rtSig_ = 0; bool rtHave_ = false;
+  // Dados por triangulo do BVH (cor base, normal e emissao) para os efeitos RT: mesma ordem dos triangulos do BVH.
+  std::vector<tool::RtTriInfo> rtTriInfo_;
   std::uint64_t psigCpu[2] = {0, 0}; bool psigCpuValid[2] = {false, false};   // assinatura das sombras de pontual/spot (CPU), por vista (0 = Scene, 1 = Game)
  std::vector<std::string> uiEvents;
   // Particulas (biblioteca tool::particles, componente ParticleFxComp): sistema CPU por entidade + quads do ultimo quadro.
@@ -517,9 +520,10 @@ struct Editor {
   void applyInputMap() { inputMap.apply(input); }
   float sunRuntime = 0.f;   // horas do jogo decorridas desde o Play (o relogio do sol faz o loop em dayHours)
   // Sondas de reflexo (plano 43, escopo 2): uma entrada por LightProbeComp, com o atlas RGBA8 (3 x 2 faces) e o progresso.
-  struct ProbeBake { tool::Entity e{}; tool::u32 nextFace = 0; bool complete = false; std::vector<tool::u8> atlas; };
+  // sh = luz indireta da sonda (SH9 de irradiancia, E/pi) calculada do atlas quando a captura termina.
+  struct ProbeBake { tool::Entity e{}; tool::u32 nextFace = 0; bool complete = false; std::vector<tool::u8> atlas; LightPrism::Ibl::Sh9 sh{};
+    tool::u32 failures = 0; };   // falhas seguidas de leitura da face (a sonda tenta de novo nos quadros seguintes)
   std::vector<ProbeBake> probeBakes_;
-  int probeUploaded_ = -2;                 // indice da sonda que esta no atlas da GPU (-1 = preto; -2 = desconhecido)
   bool probeBaking_ = false;               // true durante a captura: renderScene nao escolhe sonda nem captura outra
   bool probeStepDone_ = false;             // uma face por quadro: reseta em beginRenderStatsFrame
   tool::Mixer mixer;
@@ -773,6 +777,15 @@ struct Editor {
   // Pos-processamento de imagem (exposicao, vinheta...) na GPU: renderView guarda o fx do pedido; renderScene o entrega ao GpuRenderer
   // antes de end(); gpuPostDone_ diz que a imagem devolvida ja saiu com ele aplicado (a CPU, applyPostFx, so roda sem isso).
   const tool::PostFx* pendingFx_ = nullptr;
+  // Indirect Light Probe: exposicao interna (EV) e peso do bloom da sonda ativa neste quadro (ver selectActiveProbe).
+  float probeExposureEv_ = 0.f, probeBloomW_ = 0.f;
+  // Transicao temporal da oclusao: fator 0..1 (0 = parede bloqueando) que sobe/desce no tempo e o instante do quadro anterior.
+  float probeOccFactor_ = 1.f;
+  std::chrono::steady_clock::time_point probeOccLast_{};
+  bool probeOccInit_ = false;
+  // Caixa (AABB local) de cada malha para o teste de oclusao da sonda; revisao e contagem detectam mudanca de malha.
+  struct ProbeAabb { tool::u32 revision = 0; std::size_t count = 0; tool::Vec3 lo{}, hi{}; };
+  std::unordered_map<const tool::Mesh*, ProbeAabb> probeAabbCache_;
   bool gpuPostDone_ = false;
   bool gpuPostPossible() const { return apiActive != 0 && gpu.postFxReady() && !devFlags().postFxCpu; }
   bool canZeroCopyView(int vi) const {
@@ -1181,7 +1194,7 @@ struct Editor {
     (void)ensureEntityManagerScript(project);
     return em;
   }
-  // [visible] (M9): relê o script do objeto e atualiza as variaveis do Inspector (so reanalisa se o arquivo mudou).
+  // [visible] (M9): relÃª o script do objeto e atualiza as variaveis do Inspector (so reanalisa se o arquivo mudou).
   // Devolve o componente (nullptr se o objeto nao tem script ou o script nao declara variaveis).
   ScriptVars* refreshScriptVars(tool::Entity e) {
     tool::World& w = scene.world();
@@ -1623,6 +1636,9 @@ struct Editor {
       mixu(m->revision); mixu(m->pos.size()); mixu(m->idx.size());
       const tool::Mat4 wm = worldMat(e);
       for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) mixf(wm.m[c][r]);
+      // Cor, emissao e material tambem entram: o RT le a cor base de cada triangulo.
+      for (int c = 0; c < 3; ++c) { mixf(mr.color[c]); mixf(mr.emissive[c]); }
+      mixf(mr.roughness); mixf(mr.metallic); mixu(static_cast<std::uint64_t>(mr.shaderMode));
     });
     return hs;
   }
@@ -1705,7 +1721,7 @@ struct Editor {
   // Uma entrada por sonda. A captura anda uma face por quadro (nextFace); o atlas vai para a GPU com updateTexture (sem criar
   // textura no meio da sessao). So entra na selecao depois de as 6 faces estarem prontas (complete).
   // Cena nova ou aberta: as capturas antigas nao valem mais.
-  void clearProbeBakes() { probeBakes_.clear(); probeUploaded_ = -2; }
+  void clearProbeBakes() { probeBakes_.clear(); }
 
   bool hasProbeBake(tool::Entity e) const {
     return std::any_of(probeBakes_.begin(), probeBakes_.end(), [e](const ProbeBake& pb) { return pb.e == e; });
@@ -1761,54 +1777,118 @@ struct Editor {
     showGridGame = false;
     const tool::Camera cam = probe::faceCamera(worldPos(pb.e), f, 0.05f, 200.f);
     const int S = static_cast<int>(sz);
+    // Abordagem: a face e desenhada pelo renderizador por software (CPU), que devolve os pixels na mesma chamada. Antes a
+    // face saia da GPU por leitura (readback), e essa leitura falhava na vista do editor. A API fica desligada so durante esta
+    // captura (o RAII restaura no fim), e a CPU nao usa a sonda (probeBaking_), entao a face nao depende de estado da GPU.
+    struct ApiOff { int& a; int prev; ~ApiOff() { a = prev; } } apiOff{apiActive, apiActive};
+    apiActive = 0;
     const tool::u8* pix = renderScene(cam, S, S, false, 1, 0);
-    std::vector<tool::u8> face;
-    bool ok = true;
-    if (apiActive != 0) {
-      tool::u32 rw = 0, rh = 0;
-      ok = gpu.readback(face, rw, rh) && rw == static_cast<tool::u32>(S) && rh == static_cast<tool::u32>(S);
-    } else if (pix) {
-      face.assign(pix, pix + faceBytes);
-    } else {
-      ok = false;
+    if (!pix) {
+      if (++pb.failures < 30) return;   // tenta de novo nos proximos quadros
+      tool::logWarn("Light Probe: a captura de uma face falhou 30 vezes seguidas (o renderizador por software nao devolveu imagem), sonda desativada");
+      pb.nextFace = probe::kFaces;
+      return;
     }
-    ok = ok && face.size() == faceBytes;
-    if (!ok) { tool::logWarn("Light Probe: a captura de uma face falhou (ver o console)"); pb.nextFace = probe::kFaces; return; }
+    const std::vector<tool::u8> face(pix, pix + faceBytes);
+    pb.failures = 0;
     const std::size_t ox = (f % probe::kCols) * sz * 4, oy = (f / probe::kCols) * sz;
     for (std::size_t y = 0; y < sz; ++y)
       std::copy_n(face.data() + y * sz * 4, sz * 4, pb.atlas.data() + (oy + y) * rowBytes + ox);
     ++pb.nextFace;
-    if (pb.nextFace == probe::kFaces) { pb.complete = true; probeUploaded_ = -2; }   // atlas pronto: a selecao reenvia
-    else if (probeUploaded_ == static_cast<int>(idx)) gpu.setProbeAtlas(pb.atlas.data());   // sonda ativa: mostra a face nova
+    // Atlas pronto: a luz indireta (SH9) e calculada uma vez; o atlas fica so como fonte dessa integracao.
+    if (pb.nextFace == probe::kFaces) { pb.complete = true; pb.sh = probe::indirectFromAtlas(pb.atlas.data(), probe::kFaceSize); }
   }
 
   // Sonda do quadro: a mais proxima da camera dentro do raio de influencia (so as completas). O atlas so vai para a GPU quando a escolha muda.
+  // Oclusao da sonda: a luz indireta so entra se nenhuma parede cortar o caminho entre a camera e o centro da sonda.
+  // As paredes sao as caixas (AABB no mundo) das malhas da cena; a propria sonda e as caixas que contem a camera ou o centro
+  // da sonda sao ignoradas. Aproximacao barata: uma caixa por objeto, sem teste triangulo a triangulo.
+  bool probeLineBlocked(tool::Vec3 a, tool::Vec3 b, tool::Entity self) {
+    const tool::Vec3 d{b.x - a.x, b.y - a.y, b.z - a.z};
+    bool blocked = false;
+    scene.world().each<MeshRenderer, Transform>([&](tool::Entity e, MeshRenderer& mr, Transform&) {
+      if (blocked || e == self || mr.shape == kSpriteShape) return;
+      const tool::Mesh* m = meshOf(mr);
+      if (!m || m->pos.empty()) return;
+      tool::Vec3 lo{}, hi{};
+      auto& cache = probeAabbCache_[m];
+      if (cache.revision != m->revision || cache.count != m->pos.size()) {
+        lo = hi = m->pos[0];
+        for (const tool::Vec3& p : m->pos) {
+          lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+          hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+        }
+        cache = {m->revision, m->pos.size(), lo, hi};
+      }
+      lo = cache.lo; hi = cache.hi;
+      // Caixa local -> mundo: os 8 cantos transformados e a caixa que os envolve (conservadora para objetos girados).
+      const tool::Mat4 M = worldMat(e);
+      tool::Vec3 wlo{1e30f, 1e30f, 1e30f}, whi{-1e30f, -1e30f, -1e30f};
+      for (int k = 0; k < 8; ++k) {
+        const tool::Vec3 c{(k & 1) ? hi.x : lo.x, (k & 2) ? hi.y : lo.y, (k & 4) ? hi.z : lo.z};
+        const tool::Vec3 w = M.transformPoint(c);
+        wlo = {std::min(wlo.x, w.x), std::min(wlo.y, w.y), std::min(wlo.z, w.z)};
+        whi = {std::max(whi.x, w.x), std::max(whi.y, w.y), std::max(whi.z, w.z)};
+      }
+      auto inside = [&](tool::Vec3 p) { return p.x >= wlo.x && p.x <= whi.x && p.y >= wlo.y && p.y <= whi.y && p.z >= wlo.z && p.z <= whi.z; };
+      if (inside(a) || inside(b)) return;   // a camera ou a sonda dentro da caixa: nao conta como parede
+      // Teste segmento x caixa (slabs) para t em (0, 1).
+      float t0 = 0.f, t1 = 1.f;
+      const float o[3] = {a.x, a.y, a.z}, dd[3] = {d.x, d.y, d.z}, mn[3] = {wlo.x, wlo.y, wlo.z}, mx[3] = {whi.x, whi.y, whi.z};
+      for (int k = 0; k < 3; ++k) {
+        if (std::fabs(dd[k]) < 1e-9f) { if (o[k] < mn[k] || o[k] > mx[k]) return; continue; }
+        float ta = (mn[k] - o[k]) / dd[k], tb = (mx[k] - o[k]) / dd[k];
+        if (ta > tb) std::swap(ta, tb);
+        t0 = std::max(t0, ta); t1 = std::min(t1, tb);
+        if (t0 > t1) return;
+      }
+      if (t0 > 0.f && t0 < 1.f) blocked = true;
+    });
+    return blocked;
+  }
+
+  // Sonda de luz indireta ativa para a camera. Dentro do raio a luz indireta tem peso que sobe na faixa de transicao (Transition),
+  // e a oclusao (parede entre a camera e a sonda) nao corta a luz de uma vez: o fator de oclusao vai a 0 em occlusionFade segundos
+  // (e volta a 1 do mesmo jeito quando a camera sai da parede), como ao cruzar uma parede. O peso final multiplica a luz indireta e
+  // a exposicao interna (insideExposure). Escolhe a sonda com menor distancia relativa ao raio. Fora do raio nada e aplicado.
   void selectActiveProbe(tool::Vec3 eye) {
     int best = -1;
-    float bestD = 0.f;
+    float bestSdf = 0.f;
     for (std::size_t i = 0; i < probeBakes_.size(); ++i) {
       const ProbeBake& pb = probeBakes_[i];
       if (!pb.complete || !scene.world().has<LightProbeComp>(pb.e)) continue;
-      const float d = tool::length(worldPos(pb.e) - eye);
-      if (d > scene.world().get<LightProbeComp>(pb.e)->radius) continue;
-      if (best < 0 || d < bestD) { best = static_cast<int>(i); bestD = d; }
+      const tool::Vec3 c = worldPos(pb.e);
+      const float q[3] = {eye.x - c.x, eye.y - c.y, eye.z - c.z};
+      const float sdf = probeSignedDistance(*scene.world().get<LightProbeComp>(pb.e), q);
+      if (sdf > 0.f) continue;   // so dentro da area da sonda (esfera ou caixa)
+      if (best < 0 || sdf < bestSdf) { best = static_cast<int>(i); bestSdf = sdf; }
     }
-    applyProbeVolume(best);   // o volume (centro, sala, parallax) muda na hora que a inspector muda: sem trocar o atlas
-    if (best == probeUploaded_) return;
-    probeUploaded_ = best;
-    if (best < 0) gpu.clearProbeAtlas();
-    else gpu.setProbeAtlas(probeBakes_[static_cast<std::size_t>(best)].atlas.data());
-  }
-
-  // Envia a GPU o volume da sonda escolhida (centro, meia-medida da sala e parallax). Sem sonda, o parallax fica desligado.
-  void applyProbeVolume(int best) {
-    if (best < 0) { const float z[3] = {0.f, 0.f, 0.f}, one[3] = {1.f, 1.f, 1.f}; gpu.setProbeVolume(z, one, false); return; }
+    // Dt do quadro para a transicao temporal: limitado a 0.1 s para que um quadro longo nao pule a transicao.
+    const auto now = std::chrono::steady_clock::now();
+    float dt = probeOccInit_ ? std::chrono::duration<float>(now - probeOccLast_).count() : 0.f;
+    dt = std::clamp(dt, 0.f, 0.1f);
+    probeOccLast_ = now; probeOccInit_ = true;
+    probeExposureEv_ = 0.f; probeBloomW_ = 0.f;
+    if (best < 0) { probeOccFactor_ = 1.f; gpu.setIndirectProbe(false, LightPrism::Ibl::Sh9{}, 0.f); return; }
     const ProbeBake& pb = probeBakes_[static_cast<std::size_t>(best)];
     const LightProbeComp* lp = scene.world().get<LightProbeComp>(pb.e);
-    if (!lp) return;
-    const tool::Vec3 c = worldPos(pb.e);
-    const float center[3] = {c.x, c.y, c.z};
-    gpu.setProbeVolume(center, lp->boxHalf, lp->boxProjection);
+    const float tr = std::max(lp->transition, 1e-3f);
+    // Peso espacial: 1 a partir de `transition` metros para dentro da borda (esfera ou caixa), 0 na borda.
+    const float spatial = std::clamp(-bestSdf / tr, 0.f, 1.f);
+    // Oclusao com transicao no tempo: o alvo e 0 com parede no caminho, 1 sem parede (ou sem oclusao ligada).
+    const bool blocked = lp->occlusion && spatial > 0.f && probeLineBlocked(eye, worldPos(pb.e), pb.e);
+    const float target = blocked ? 0.f : 1.f;
+    const float fade = std::max(lp->occlusionFade, 1e-3f);
+    const float step = dt / fade;
+    if (probeOccFactor_ < target) probeOccFactor_ = std::min(target, probeOccFactor_ + step);
+    else probeOccFactor_ = std::max(target, probeOccFactor_ - step);
+    const float weight = spatial * probeOccFactor_;
+    if (weight <= 0.f) { gpu.setIndirectProbe(false, LightPrism::Ibl::Sh9{}, 0.f); return; }
+    LightPrism::Ibl::Sh9 sh = pb.sh;   // a intensidade da sonda multiplica a luz indireta
+    for (auto& c : sh.c) { c.x *= lp->intensity; c.y *= lp->intensity; c.z *= lp->intensity; }
+    gpu.setIndirectProbe(true, sh, weight);
+    if (lp->bloom) probeBloomW_ = weight;                       // bloom da sonda: segue o peso (ver renderScene)
+    probeExposureEv_ = lp->insideExposure * weight;               // EV interna: entra e sai junto com o peso
   }
 
   // Probes "Auto bake" sem entrada nesta cena: entram na fila uma vez (a captura e feita pelo quadro).
@@ -1825,6 +1905,14 @@ struct Editor {
     const std::uint64_t prevLayerMask = renderLayerMask_;
     renderLayerMask_ = layerMask;
     struct LayerMaskRestore { std::uint64_t& m; std::uint64_t prev; ~LayerMaskRestore() { m = prev; } } layerMaskGuard{renderLayerMask_, prevLayerMask};
+    // Exposicao externa da sonda (EV): soma no pos-processamento desta vista. Copia local: o fx da cena nao muda.
+    tool::PostFx probeFx;
+    if (std::abs(probeExposureEv_) > 1e-4f) {
+      if (fx) probeFx = *fx;
+      probeFx.enabled = true;
+      probeFx.exposure += probeExposureEv_;
+      fx = &probeFx;
+    }
     if (!probeBaking_ && !probeStepDone_) { probeStepDone_ = true; bakeAutoProbes(); captureProbeFace(); }   // um passo de captura por quadro, antes da vista
     const tool::u8* out = nullptr;
     const int vi = zone == Zone::GameRender ? 1 : 0;                       // vista: 0 = Scene, 1 = Game
@@ -1982,52 +2070,6 @@ private:
     // Resolucao de assets por quadro SEM lookup de string por objeto (ver materialFor/MaterialMemo): vale so dentro desta
     // preparacao de vista (nenhum asset e recarregado no meio dela), entao nao ha resultado velho.
     MaterialMemo memo;
-    // RCI (Receive Color Influence): tint local leve da cor de objetos proximos expostos a luz no albedo (sem emissao, sem bloom, preserva sombras).
-    auto rciTintFor = [&](tool::Entity target, const MeshRenderer& targetMr) -> tool::Vec3 {
-      const Transform* tt = scene.world().get<Transform>(target);
-      if (!tt) return {0.f, 0.f, 0.f};
-      const float inten = std::clamp(targetMr.rciIntensity, 0.f, 2.f);
-      if (inten <= 1e-4f) return {0.f, 0.f, 0.f};
-      const tool::Vec3 tp{tt->pos[0], tt->pos[1], tt->pos[2]};
-      float sunLit = 0.f;
-      for (const tool::Light& l : lights) {
-        if (l.type == tool::LightType::Directional) sunLit = std::max(sunLit, l.intensity);
-      }
-      const float ambLit = std::max({ambient.x, ambient.y, ambient.z});
-      const float radius = std::clamp(targetMr.rciDistance, 0.1f, 50.f);
-      const float r2 = radius * radius;
-      tool::Vec3 acc{0.f, 0.f, 0.f};
-      float totalW = 0.f;
-      scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity other, const MeshRenderer& om, const Transform& ot) {
-        if (other == target || scene.world().has<Inactive>(other)) return;
-        const auto* ol = scene.world().get<RenderLayerComp>(other);
-        const std::uint32_t lid = ol ? std::min<std::uint32_t>(ol->layerId, 63u) : 0u;
-        if ((targetMr.rciLayerMask & (1ull << lid)) == 0) return;
-        const float dx = ot.pos[0] - tp.x, dy = ot.pos[1] - tp.y, dz = ot.pos[2] - tp.z;
-        const float d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 >= r2) return;
-        // Exposicao: so objetos que realmente recebem luz (sol, ambiente ou ponto/spot) transferem cor.
-        float lit = std::min(1.f, sunLit * 0.5f + ambLit * 0.35f);
-        for (const tool::Light& l : lights) {
-          if (l.type == tool::LightType::Directional) continue;
-          const float lx = ot.pos[0] - l.position.x, ly = ot.pos[1] - l.position.y, lz = ot.pos[2] - l.position.z;
-          const float ld2 = lx * lx + ly * ly + lz * lz;
-          if (ld2 < l.range * l.range) {
-            const float att = 1.f - std::sqrt(ld2) / std::max(0.01f, l.range);
-            lit = std::min(1.f, lit + l.intensity * att * 0.4f);
-          }
-        }
-        if (lit <= 0.02f) return;
-        const float falloff = 1.f - std::sqrt(d2) / radius;
-        const float w = falloff * falloff * lit * 0.22f * inten;
-        acc.x += om.color[0] * w; acc.y += om.color[1] * w; acc.z += om.color[2] * w;
-        totalW += w;
-      });
-      if (totalW <= 1e-4f) return {0.f, 0.f, 0.f};
-      const float maxTint = std::min(0.32f, 0.22f * inten);
-      const float scale = std::min(maxTint, totalW) / totalW;
-      return {acc.x * scale, acc.y * scale, acc.z * scale};
-    };
     auto material = [&](tool::Entity e, const MeshRenderer& mr) {
       tool::Material m = materialFor(e, mr, memo, highlight);
       if (mr.sspEnabled) {
@@ -2039,18 +2081,6 @@ private:
             std::clamp(m.albedo.x * ((1.f - k) + k * (tone.x / toneLum)), 0.f, 1.f),
             std::clamp(m.albedo.y * ((1.f - k) + k * (tone.y / toneLum)), 0.f, 1.f),
             std::clamp(m.albedo.z * ((1.f - k) + k * (tone.z / toneLum)), 0.f, 1.f)
-          };
-        }
-      }
-      if (mr.rciEnabled) {
-        const tool::Vec3 tint = rciTintFor(e, mr);
-        const float strength = std::min(0.35f, std::max({tint.x, tint.y, tint.z}));
-        if (strength > 1e-4f) {
-          const tool::Vec3 norm{tint.x / strength, tint.y / strength, tint.z / strength};
-          m.albedo = {
-            std::clamp(m.albedo.x * (1.f - strength * 0.65f) + norm.x * strength * 0.65f, 0.f, 1.f),
-            std::clamp(m.albedo.y * (1.f - strength * 0.65f) + norm.y * strength * 0.65f, 0.f, 1.f),
-            std::clamp(m.albedo.z * (1.f - strength * 0.65f) + norm.z * strength * 0.65f, 0.f, 1.f)
           };
         }
       }
@@ -2409,7 +2439,12 @@ private:
           for (size_t i = 0; i < 6; ++i) if (sceneInfo.sky.face[i][0]) sd.faces[i] = lib.texture(sceneInfo.sky.face[i]);   // cache no AssetLib
           skyOnGpu_[vi] = gpu.drawSkybox(sd);
         }
-        gpu.setBloom(sceneInfo.render.lighting.bloom && !cam.ortho, sceneInfo.render.lighting.bloomThreshold, sceneInfo.render.lighting.bloomStrength);   // camera 2D: sem bloom
+        // Bloom: o da cena, ou o da sonda (com peso) quando a camera esta dentro de uma sonda que ligou o bloom.
+        const bool probeBloom = probeBloomW_ > 1e-3f && !cam.ortho;
+        const float sceneBloom = sceneInfo.render.lighting.bloom ? sceneInfo.render.lighting.bloomStrength : 0.f;
+        // Forca do bloom da sonda: a da cena quando ela esta ligada, senao 0.5 (sem controle proprio; so o liga/desliga da sonda).
+        const float bloomStr = probeBloom ? std::max(sceneBloom, 0.5f * probeBloomW_) : sceneInfo.render.lighting.bloomStrength;
+        gpu.setBloom((sceneInfo.render.lighting.bloom || probeBloom) && !cam.ortho, sceneInfo.render.lighting.bloomThreshold, bloomStr);   // camera 2D: sem bloom
         gpu.setAerialFog(sceneInfo.render.aerialFog);
         const SssLocalComp* selSss = scene.world().alive(selected) ? scene.world().get<SssLocalComp>(selected) : nullptr;
         const bool useSelSss = !sssCurve.enabled && selSss && selSss->curve.enabled;
@@ -2530,31 +2565,46 @@ private:
       });
       drawChunks(renderer);
     }
-    // Ray tracing (CPU): BVH da LightPrism com os triangulos dos objetos visiveis (voxels de fora, por enquanto).
-    // Vive ate o pixels() abaixo, que conclui o desenho e aplica a oclusao.
+    // Ray tracing (CPU): BVH da LightPrism com os triangulos dos objetos visiveis (voxels de fora, por enquanto), e a cor base,
+    // normal e emissao de cada triangulo (para o ponto atingido pelo raio). Vive ate o pixels() abaixo, que conclui o desenho e aplica os efeitos.
     const tool::LightingSettings& lset = sceneInfo.render.lighting;
-    if (lset.rayTracing && lset.rtAo) {
+    const bool rtFxOn = lset.rayTracing && (lset.rtShadows || lset.rtReflections || lset.rtGi);
+    if (lset.rayTracing && (lset.rtAo || rtFxOn)) {
       const std::uint64_t sig = rtSignature();
       if (!rtBvh_ || sig != rtSig_) {
         std::vector<LightPrism::Rt::Triangle> rtTris;
+        rtTriInfo_.clear();
         scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
           if ((scene.world().has<Inactive>(e) || hiddenInView(e))) return;
-          const tool::Mesh* m = meshOf(mr);
-          if (!m) return;
           const tool::Mat4 wm = drawMat(e);   // a BVH precisa dos triangulos ja corrigidos (pivo/eixos)
-          for (size_t i = 0; i + 2 < m->idx.size(); i += 3) {
-            const tool::Vec3 a = wm.transformPoint(m->pos[m->idx[i]]), b = wm.transformPoint(m->pos[m->idx[i + 1]]), c = wm.transformPoint(m->pos[m->idx[i + 2]]);
-            rtTris.push_back({{a.x, a.y, a.z}, {b.x, b.y, b.z}, {c.x, c.y, c.z}});
-          }
+          pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) {
+            for (size_t i = 0; i + 2 < m.idx.size(); i += 3) {
+              const tool::Vec3 a = wm.transformPoint(m.pos[m.idx[i]]), b = wm.transformPoint(m.pos[m.idx[i + 1]]), c = wm.transformPoint(m.pos[m.idx[i + 2]]);
+              rtTris.push_back({{a.x, a.y, a.z}, {b.x, b.y, b.z}, {c.x, c.y, c.z}});
+              // Normal geometrica (produto vetorial das arestas) e cor base do material da peca.
+              const float ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
+              LightPrism::Vec3 nrm{uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx};
+              const float nl = std::sqrt(nrm.x * nrm.x + nrm.y * nrm.y + nrm.z * nrm.z);
+              if (nl > 1e-12f) nrm = {nrm.x / nl, nrm.y / nl, nrm.z / nl};
+              rtTriInfo_.push_back({{mat.albedo.x, mat.albedo.y, mat.albedo.z}, nrm, {mat.emissive.x, mat.emissive.y, mat.emissive.z}});
+            }
+          });
         });
         rtBvh_ = std::make_unique<LightPrism::Rt::Bvh>();
         rtHave_ = !rtTris.empty();
         if (rtHave_) rtBvh_->Build(rtTris);
         rtSig_ = sig;
       }
-    } else { rtBvh_.reset(); rtHave_ = false; rtSig_ = 0; }
+    } else { rtBvh_.reset(); rtHave_ = false; rtSig_ = 0; rtTriInfo_.clear(); }
     LightPrism::Rt::RtAoConfig rtCfg; rtCfg.rays = lset.rtAoRays; rtCfg.radius = lset.rtAoRadius;
-    renderer.setRayTracedAo(rtHave_ ? rtBvh_.get() : nullptr, rtCfg);
+    renderer.setRayTracedAo(rtHave_ && lset.rtAo ? rtBvh_.get() : nullptr, rtCfg);
+    // Sombra do sol, reflexos e GI por raios: a mesma BVH, com a configuracao do Settings.
+    tool::RtEffects fx;
+    fx.shadows = lset.rtShadows; fx.reflections = lset.rtReflections; fx.gi = lset.rtGi;
+    fx.shadow.maxDistance = lset.rtShadowDistance;
+    fx.reflDistance = lset.rtReflectionDistance;
+    fx.giRays = lset.rtGiRays; fx.giDistance = lset.rtGiDistance;
+    renderer.setRayTracingFx(rtHave_ && rtFxOn ? rtBvh_.get() : nullptr, fx, &rtTriInfo_);
     prof.counters.tris += tris; prof.counters.draws += draws; prof.counters.shadowCasters += casters; prof.counters.shadowTris += renderer.shadowTriangles();
     return renderer.pixels();
   }

@@ -1,4 +1,4 @@
-// ToolEngine Editor - autoteste sem janela: tool_editor --selftest
+﻿// ToolEngine Editor - autoteste sem janela: tool_editor --selftest
 // Exercita o que o editor faz com cenas, assets, cameras, audio e luz global, numa pasta de projeto TEMPORARIA
 // (nunca toca no seu Project/). Retorna 0 se tudo passou. Rodado pelo ctest como "editor_selftest".
 #pragma once
@@ -1756,6 +1756,85 @@ inline int runSelfTest(const std::string& samplesDir) {
             std::strstr(::editor::settings_model::RayTracingGpuStatusKey(true), "unavailable") == nullptr,
             "ray tracing: status text is 'unavailable' when the device has no RT");
     }
+    // F1 do ray tracing: um BLAS (cubo unitario) e um TLAS com ele, num dispositivo D3D12 real. Sem dispositivo ou sem RT, o teste
+    // e pulado (com aviso), para o selftest continuar valendo em maquinas sem a GPU adequada.
+    {
+      tool::rhi::DeviceInfo di;
+      di.backend = tool::rhi::Backend::D3D12;
+      di.width = 64; di.height = 64;
+      auto gpu = tool::rhi::createDiligentDevice(di);
+      if (!gpu || !gpu->supportsRayTracing()) {
+        std::printf("  skip: ray tracing BLAS/TLAS (dispositivo D3D12 com RT indisponivel)\n");
+      } else {
+        // Cubo de lado 1: 8 vertices float3 (stride 12) e 12 triangulos com indices u32.
+        const float verts[24] = {-.5f, -.5f, -.5f, .5f, -.5f, -.5f, .5f, .5f, -.5f, -.5f, .5f, -.5f,
+                                 -.5f, -.5f, .5f,  .5f, -.5f, .5f,  .5f, .5f, .5f,  -.5f, .5f, .5f};
+        const std::uint32_t idx[36] = {0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
+                                       2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6, 5, 0, 4, 7, 0, 7, 3};
+        tool::rhi::BufferDesc vd; vd.size = sizeof(verts); vd.usage = tool::rhi::BufferUsage::Vertex; vd.rayTracing = true;
+        tool::rhi::BufferDesc id; id.size = sizeof(idx); id.usage = tool::rhi::BufferUsage::Index; id.rayTracing = true;
+        const tool::rhi::BufferId vb = gpu->createBuffer(vd, verts);
+        const tool::rhi::BufferId ib = gpu->createBuffer(id, idx);
+        tool::rhi::AccelGeometry geo;
+        geo.vertices = vb; geo.vertexStride = 12; geo.vertexCount = 8; geo.indices = ib; geo.indexCount = 36;
+        const tool::rhi::AccelId blas = gpu->buildBlas(geo);
+        tool::rhi::AccelInstance inst;
+        inst.blas = blas; inst.userId = 7;
+        const tool::rhi::AccelId tlas = gpu->buildTlas(&inst, 1);
+        check(!blas.isNull() && !tlas.isNull(), "ray tracing F1: BLAS e TLAS do cubo sao criados na GPU");
+        // Reconstruir o mesmo TLAS (cena com transformacao mutavel) devolve o mesmo handle.
+        inst.transform[3] = 2.f;
+        const tool::rhi::AccelId again = gpu->buildTlas(&inst, 1, tlas);
+        check(!again.isNull() && again.index == tlas.index, "ray tracing F1: reconstruir o TLAS reaproveita o handle");
+        // Ray query no compute: o raio em x=0 atinge o cubo (instancia com id 7, t ~ 4,5); o raio em x=5 passa ao lado.
+        inst.transform[3] = 0.f;
+        gpu->buildTlas(&inst, 1, tlas);
+        const char* rq = R"(
+RaytracingAccelerationStructure Scene;
+RWStructuredBuffer<float> Out;
+[numthreads(1, 1, 1)]
+void main() {
+  RayDesc r; r.Origin = float3(0, 0, -5); r.Direction = float3(0, 0, 1); r.TMin = 0.001; r.TMax = 100.0;
+  RayQuery<RAY_FLAG_NONE> q;
+  q.TraceRayInline(Scene, RAY_FLAG_NONE, 0xFF, r);
+  while (q.Proceed()) { }
+  Out[0] = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 1.0 : 0.0;
+  Out[1] = q.CommittedRayT();
+  Out[2] = (float)q.CommittedInstanceID();
+  RayDesc m; m.Origin = float3(5, 0, -5); m.Direction = float3(0, 0, 1); m.TMin = 0.001; m.TMax = 100.0;
+  RayQuery<RAY_FLAG_NONE> q2;
+  q2.TraceRayInline(Scene, RAY_FLAG_NONE, 0xFF, m);
+  while (q2.Proceed()) { }
+  Out[3] = q2.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 1.0 : 0.0;
+}
+)";
+        tool::rhi::ShaderDesc rsd; rsd.stage = tool::rhi::ShaderStage::Compute; rsd.entry = "main"; rsd.name = "ray_query_test";
+        rsd.source = rq; rsd.rayQuery = true;
+        const tool::rhi::ShaderId rcs = gpu->createShader(rsd);
+        tool::rhi::PipelineDesc rpd; rpd.cs = rcs; rpd.name = "ray_query_test"; rpd.accelNames = {"Scene"}; rpd.storageRWNames = {"Out"};
+        const tool::rhi::PipelineId rpso = rcs.isNull() ? tool::rhi::PipelineId{} : gpu->createPipeline(rpd);
+        tool::rhi::BufferDesc od; od.size = 16; od.usage = tool::rhi::BufferUsage::StorageRW; od.elementStride = 4;
+        const tool::rhi::BufferId outBuf = gpu->createBuffer(od, nullptr);
+        if (!rpso.isNull() && !outBuf.isNull()) {
+          auto cl = gpu->beginCommands();
+          cl->setPipeline(rpso);
+          cl->setAccel(0, tlas);
+          cl->setStorageRW(0, outBuf);
+          cl->dispatch(1, 1, 1);
+          gpu->submit(*cl);
+        }
+        std::vector<std::uint8_t> raw;
+        const bool rqOk = !rpso.isNull() && gpu->readBuffer(outBuf, raw) && raw.size() >= 16;
+        float res[4] = {0.f, 0.f, 0.f, 0.f};
+        if (rqOk) std::memcpy(res, raw.data(), sizeof res);
+        check(rqOk && res[0] == 1.f && res[1] > 4.4f && res[1] < 4.6f && res[2] == 7.f && res[3] == 0.f,
+              "ray tracing F1: ray query acerta o cubo (t ~ 4,5, instancia 7) e erra o raio ao lado");
+        gpu->destroyAccel(tlas);
+        gpu->destroyAccel(blas);
+        gpu->destroy(ib);
+        gpu->destroy(vb);
+      }
+    }
   }
 
   { // escala de render efetiva: com FSR vale 1/fator do modo de qualidade; sem FSR vale o slider
@@ -2388,7 +2467,7 @@ inline int runSelfTest(const std::string& samplesDir) {
 #endif
 
   // ============================================================================
-  // PROTOCOLO AUTOMATIZADO 1 — Idle, PointLight Shadow Seam & LightProbe
+  // PROTOCOLO AUTOMATIZADO 1 â€” Idle, PointLight Shadow Seam & LightProbe
   // ============================================================================
   {
     // 1A. LightProbeComp + ProjectSettings::enableNarrative round-trip
@@ -2456,18 +2535,27 @@ inline int runSelfTest(const std::string& samplesDir) {
       }
     }
 
-    // 1A-2. Sonda com caixa de projecao (parallax): boxProjection e boxHalf sobrevivem a salvar e carregar a cena.
+    // 1A-2. Indirect Light Probe: radius e intensity sobrevivem a salvar e carregar a cena.
     {
-      tool::Entity bp = ed.make("Probe Box Test");
+      tool::Entity bp = ed.make("Indirect Light Probe Test");
       LightProbeComp bpc{};
-      bpc.boxProjection = false; bpc.boxHalf[0] = 7.f; bpc.boxHalf[1] = 2.5f; bpc.boxHalf[2] = 9.f;
+      bpc.radius = 7.f; bpc.intensity = 2.5f; bpc.insideExposure = 1.5f; bpc.occlusionFade = 0.8f; bpc.shape = 1; bpc.boxHalf[0] = 4.f; bpc.boxHalf[2] = 9.f;
       ed.scene.world().add<LightProbeComp>(bp, bpc);
       tool::Entity bq = loadEntity(ed.scene, saveEntity(ed.scene, bp));
       const auto* q = ed.scene.world().get<LightProbeComp>(bq);
-      check(q && !q->boxProjection && q->boxHalf[0] == 7.f && q->boxHalf[1] == 2.5f && q->boxHalf[2] == 9.f,
-            "protocolo 1: LightProbeComp box projection and half sizes survive save/load");
+      check(q && q->radius == 7.f && q->intensity == 2.5f && q->insideExposure == 1.5f && q->occlusionFade == 0.8f && q->shape == 1 && q->boxHalf[2] == 9.f,
+            "protocolo 1: Indirect Light Probe radius, intensity, inside exposure and occlusion fade survive save/load");
       ed.destroy(bq);
       ed.destroy(bp);
+      // Forma da sonda: esfera de raio 2 e caixa de meias-medidas (4, 1, 3) - sinal certo dentro, na borda e fora.
+      LightProbeComp sph; sph.shape = 0; sph.radius = 2.f;
+      LightProbeComp box; box.shape = 1; box.boxHalf[0] = 4.f; box.boxHalf[1] = 1.f; box.boxHalf[2] = 3.f;
+      const float in1[3] = {1.f, 0.f, 0.f}, edge[3] = {2.f, 0.f, 0.f}, out1[3] = {5.f, 0.f, 0.f}, corner[3] = {4.f, 1.f, 3.f}, bedge[3] = {4.f, 0.f, 0.f};
+      check(probeSignedDistance(sph, in1) < 0.f && std::abs(probeSignedDistance(sph, edge)) < 1e-5f && probeSignedDistance(sph, out1) > 0.f,
+            "light probe: sphere signed distance is negative inside, zero on the edge, positive outside");
+      check(probeSignedDistance(box, in1) < 0.f && std::abs(probeSignedDistance(box, bedge)) < 1e-5f && probeSignedDistance(box, out1) > 0.f &&
+            std::abs(probeSignedDistance(box, corner)) < 1e-5f,
+            "light probe: box signed distance is negative inside, zero on the faces and corners, positive outside");
     }
 
     // 1B. Captura de sonda: uma face por quadro; em 10 quadros a sonda fica completa e o atlas recebe pixels (o pulso extra cobre
@@ -2560,7 +2648,7 @@ inline int runSelfTest(const std::string& samplesDir) {
   }
 
   // ============================================================================
-  // PROTOCOLO AUTOMATIZADO 2 — Estresse GPU-Driven (Terrain2 + Crowd) & Orcamento
+  // PROTOCOLO AUTOMATIZADO 2 â€” Estresse GPU-Driven (Terrain2 + Crowd) & Orcamento
   // ============================================================================
   {
     const auto t0 = std::chrono::steady_clock::now();
@@ -2573,7 +2661,7 @@ inline int runSelfTest(const std::string& samplesDir) {
   }
 
   // ============================================================================
-  // PROTOCOLO AUTOMATIZADO 3 — Narrative Code: 30 Fluxos Reais -> C++20 (6 Fases)
+  // PROTOCOLO AUTOMATIZADO 3 â€” Narrative Code: 30 Fluxos Reais -> C++20 (6 Fases)
   // ============================================================================
   {
     const fs::path flowsDir = fs::path("assets") / "samples" / "narrative_flows";
@@ -2615,43 +2703,32 @@ inline int runSelfTest(const std::string& samplesDir) {
     const auto bEdges = editor::mesh_edit::selectionBoundaryEdges(cube, fmask);
     check(bEdges.size() == 4, "mesh editor: selectionBoundaryEdges returns 4 perimeter edges for a selected quad face");
   }
-  { // SSP & RCI: Shader Graph nodes (evaluate + HLSL/GLSL + JSON) + MeshRenderer round-trip + packShaderInfo bit 21
+  { // SSP: Shader Graph node (evaluate + HLSL/GLSL + JSON) + MeshRenderer round-trip + packShaderInfo bit 21
     editor::shader_graph::Graph sg;
     const int cId = sg.add(editor::shader_graph::Op::Constant, "c");
     const int sspId = sg.add(editor::shader_graph::Op::Ssp, "ssp");
-    const int rciId = sg.add(editor::shader_graph::Op::Rci, "rci");
     const int outId = sg.add(editor::shader_graph::Op::Output, "out");
     sg.nodes[static_cast<std::size_t>(cId)].value = {0.8f, 0.7f, 0.6f};
     sg.nodes[static_cast<std::size_t>(sspId)].in[0] = cId;
     sg.nodes[static_cast<std::size_t>(sspId)].param[0] = 0.65f;
     sg.nodes[static_cast<std::size_t>(sspId)].param[1] = 0.8f;
-    sg.nodes[static_cast<std::size_t>(rciId)].in[0] = cId;
-    sg.nodes[static_cast<std::size_t>(rciId)].value = {0.8f, 0.2f, 0.2f};
-    sg.nodes[static_cast<std::size_t>(rciId)].param[0] = 0.5f;
     sg.nodes[static_cast<std::size_t>(outId)].in[0] = sspId;
-    sg.nodes[static_cast<std::size_t>(outId)].in[1] = rciId;
     std::vector<std::string> errs;
-    check(editor::shader_graph::validate(sg, errs), "shader graph: SSP and RCI graph validates");
+    check(editor::shader_graph::validate(sg, errs), "shader graph: SSP graph validates");
     const auto res = editor::shader_graph::evaluate(sg, {0.5f, 0.5f, 0.f});
-    check(res.albedo[0] > 0.f && res.emissive[0] > 0.f, "shader graph: SSP and RCI nodes evaluate non-zero color");
+    check(res.albedo[0] > 0.f, "shader graph: SSP node evaluates non-zero color");
     const std::string hlsl = editor::shader_graph::generate(sg, true);
     const std::string glsl = editor::shader_graph::generate(sg, false);
     check(hlsl.find("lerp(") != std::string::npos, "shader graph: SSP HLSL codegen succeeds");
-    check(glsl.find("mix(") != std::string::npos && glsl.find("0.175") != std::string::npos,
-          "shader graph: RCI GLSL codegen succeeds");
+    check(glsl.find("mix(") != std::string::npos, "shader graph: SSP GLSL codegen succeeds");
     const auto sg2 = editor::shader_graph::fromJson(editor::shader_graph::toJson(sg));
     check(sg2.nodes.size() == sg.nodes.size() &&
-          sg2.nodes[static_cast<std::size_t>(sspId)].op == editor::shader_graph::Op::Ssp &&
-          sg2.nodes[static_cast<std::size_t>(rciId)].op == editor::shader_graph::Op::Rci,
-          "shader graph: SSP and RCI JSON round-trip");
+          sg2.nodes[static_cast<std::size_t>(sspId)].op == editor::shader_graph::Op::Ssp,
+          "shader graph: SSP JSON round-trip");
 
-    const tool::Entity e1 = ed.make("ssp_rci_test", true);
+    const tool::Entity e1 = ed.make("ssp_test", true);
     MeshRenderer mr1;
     mr1.sspEnabled = true;
-    mr1.rciEnabled = true;
-    mr1.rciDistance = 12.5f;
-    mr1.rciIntensity = 1.6f;
-    mr1.rciLayerMask = (1ull << 2) | (1ull << 5);
     ed.scene.world().add<MeshRenderer>(e1, mr1);
     SssLocalComp sl1;
     sl1.curve.enabled = true;
@@ -2660,9 +2737,7 @@ inline int runSelfTest(const std::string& samplesDir) {
     const tool::Entity e2 = loadEntity(ed.scene, saveEntity(ed.scene, e1));
     const auto* mr2 = ed.scene.world().get<MeshRenderer>(e2);
     const auto* sl2 = ed.scene.world().get<SssLocalComp>(e2);
-    check(mr2 && mr2->sspEnabled && mr2->rciEnabled && std::abs(mr2->rciDistance - 12.5f) < 1e-3f &&
-              std::abs(mr2->rciIntensity - 1.6f) < 1e-3f && mr2->rciLayerMask == ((1ull << 2) | (1ull << 5)),
-          "MeshRenderer: sspEnabled, rciEnabled, rciDistance, rciIntensity and rciLayerMask JSON round-trip");
+    check(mr2 && mr2->sspEnabled, "MeshRenderer: sspEnabled JSON round-trip");
     check(sl2 && sl2->curve.enabled && std::abs(sl2->curve.wrap - 0.72f) < 1e-3f,
           "SssLocalComp: local SSP curve JSON round-trip");
     check(settings_model::kTabCount == 13, "settings_model: 13 reorganized Settings categories");

@@ -335,6 +335,7 @@ inline void Editor::emSyncScene() {
             pm.emissive = {pm.emissive.x + emAdd.x, pm.emissive.y + emAdd.y, pm.emissive.z + emAdd.z};
             pm.opacity = std::min(pm.opacity, mr.opacity);
             applyFog(pm, mr);
+            pm.sspEnabled = mr.sspEnabled;   // flags por objeto (bit 21 do texInfo.z) nas partes de modelo
             if (mr.textureId != 0 && !pm.albedoMap) pm.albedoMap = lib.texture(mr.texturePath());
             const bool emissive = pm.emissive.x > 0.f || pm.emissive.y > 0.f || pm.emissive.z > 0.f;
             const tool::render::EmMeshId pmid = emr.registerMesh(part.mesh);

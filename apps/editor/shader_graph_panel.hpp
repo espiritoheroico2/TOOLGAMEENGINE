@@ -233,7 +233,7 @@ private:
   static const std::vector<sg::Op>& addable() {
     static const std::vector<sg::Op> ops{sg::Op::Constant, sg::Op::Uv, sg::Op::Time, sg::Op::Multiply, sg::Op::Add,
                                          sg::Op::Mix, sg::Op::Sine, sg::Op::Clamp, sg::Op::ParticleColor, sg::Op::ParticleTemp,
-                                         sg::Op::Ssp, sg::Op::Rci};
+                                         sg::Op::Ssp};
     return ops;
   }
 
@@ -288,8 +288,7 @@ private:
       canvas_.addText(rx, py, sg::opName(nd.op), kFontSize, theme_.accent, rw);
       py += 20.f;
       py = field(rx, py, rw, "name", editor::T("name"), nd.name, Focus::Name, "name");
-      if (nd.op == sg::Op::Constant || nd.op == sg::Op::Rci) {
-        if (nd.op == sg::Op::Rci) py = field(rx, py, rw, "min", editor::T("strength (0..1)"), panel_common::numberText(nd.param[0]), Focus::Num, "min");
+      if (nd.op == sg::Op::Constant) {
         const char* chan[] = {"r", "g", "b"};
         const char* labels[] = {"R", "G", "B"};
         for (std::size_t c = 0; c < 3; ++c) py = field(rx, py, rw, chan[c], labels[c], panel_common::numberText(nd.value[c]), Focus::Num, chan[c]);
@@ -505,7 +504,7 @@ private:
       const std::string title = nd.op == sg::Op::Output ? std::string("Output") : (nd.name.empty() ? sg::opName(nd.op) : nd.name);
       graphCanvas_.addText(b.x + kGripW * zoom_, b.y + 4.f * zoom_, title, std::max(8.f, kFontSize * zoom_), theme_.text, std::max(10.f, b.w - (kGripW + 6.f) * zoom_));
       graphCanvas_.setTextZ(z + 0.0015f);
-      if (nd.op == sg::Op::Constant || nd.op == sg::Op::Rci)
+      if (nd.op == sg::Op::Constant)
         graphCanvas_.addSolid(b.x + 6.f * zoom_, b.y + titleH + 4.f * zoom_, std::max(4.f, b.w - 12.f * zoom_), 10.f * zoom_,
                               sui::Srgb(std::clamp(nd.value[0], 0.f, 1.f), std::clamp(nd.value[1], 0.f, 1.f), std::clamp(nd.value[2], 0.f, 1.f), 1.f),
                               z + 0.0015f, 3.f);
@@ -834,7 +833,7 @@ private:
     if (key == "r") nd.value[0] = std::clamp(v, 0.f, 1.f);
     else if (key == "g") nd.value[1] = std::clamp(v, 0.f, 1.f);
     else if (key == "b") nd.value[2] = std::clamp(v, 0.f, 1.f);
-    else if (key == "min") nd.param[0] = (nd.op == sg::Op::Ssp || nd.op == sg::Op::Rci) ? std::clamp(v, 0.f, 1.f) : v;
+    else if (key == "min") nd.param[0] = (nd.op == sg::Op::Ssp) ? std::clamp(v, 0.f, 1.f) : v;
     else if (key == "max") nd.param[1] = (nd.op == sg::Op::Ssp) ? std::clamp(v, 0.f, 1.f) : v;
     else if (key == "sr") nd.sssShadow[0] = std::clamp(v, 0.f, 1.f);
     else if (key == "sg") nd.sssShadow[1] = std::clamp(v, 0.f, 1.f);
@@ -877,7 +876,6 @@ private:
     nd.x = at.x;
     nd.y = at.y;
     if (op == sg::Op::Ssp) { nd.param[0] = 0.3f; nd.param[1] = 1.f; }
-    if (op == sg::Op::Rci) { nd.value = {0.25f, 0.12f, 0.10f}; nd.param[0] = 0.5f; }
     selected_ = id;
     revalidate();
   }

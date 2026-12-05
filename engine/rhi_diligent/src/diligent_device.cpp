@@ -144,6 +144,7 @@ public:
       bd.Mode = dl::BUFFER_MODE_RAW;
       break;
     }
+    if (d.rayTracing) bd.BindFlags |= dl::BIND_RAY_TRACING;   // fonte de BLAS: dispensa a copia em buildBlas
     const bool gpuWritable = d.usage == BufferUsage::StorageRW || d.usage == BufferUsage::Indirect;
     if (gpuWritable) bd.Usage = dl::USAGE_DEFAULT; // UAV nao aceita IMMUTABLE nem DYNAMIC; dados iniciais sao copiados na criacao
     else if (d.dynamic || d.usage == BufferUsage::Uniform) { bd.Usage = dl::USAGE_DYNAMIC; bd.CPUAccessFlags = dl::CPU_ACCESS_WRITE; }
@@ -234,6 +235,10 @@ public:
     ci.SourceLength = d.source.size();
     ci.SourceLanguage = glsl ? dl::SHADER_SOURCE_LANGUAGE_GLSL_VERBATIM : dl::SHADER_SOURCE_LANGUAGE_HLSL;
     ci.ShaderCompiler = dl::SHADER_COMPILER_DEFAULT;
+    if (d.rayQuery) {   // RayQuery precisa de SM 6.5 (DXR 1.1) e so o DXC compila isso (o FXC para em SM 5.1)
+      ci.HLSLVersion.Major = 6; ci.HLSLVersion.Minor = 5;
+      ci.ShaderCompiler = dl::SHADER_COMPILER_DXC;
+    }
     dl::RefCntAutoPtr<dl::IShader> s;
     device->CreateShader(ci, &s);
     if (!s) { debug().report("TOOL-E152", Severity::Error, "falha ao compilar shader '" + d.name + "' (" + d.entry + ")"); return kNullHandle; }
@@ -262,6 +267,7 @@ public:
       cpso->CreateShaderResourceBinding(&pd.srb, true);
       pd.compute = true;
       pd.uniformNames = d.uniformNames; pd.storageNames = d.storageNames; pd.storageRWNames = d.storageRWNames;
+      pd.accelNames = d.accelNames;
       pd.textureNames = d.textureNames;   // texturas lidas no compute (SRV, Texture2D.Load): usadas pela piramide HiZ
       pipelines_[h.index] = std::move(pd);
       return h;
@@ -418,6 +424,144 @@ public:
   // Antes de apresentar, envia os comandos pendentes do contexto imediato (copias de buffer, destroys adiados).
   // Sem isso o Diligent acusa TOOL-E150 em todo quadro: o antigo WaitForIdle de destroy() fazia esse Flush por acaso.
   void endFrame() override { present(); frameActive_ = false; }   // o Flush unico do quadro fica em present()
+
+  // ---- ray tracing por GPU: estruturas de aceleracao (fase F1) ----
+  // Buffer de uso interno do ray tracing: BIND_RAY_TRACING (exigido pelo Diligent para geometria e escala) + `extra`. Sem dados iniciais.
+  dl::RefCntAutoPtr<dl::IBuffer> rtBuffer(size_t size, dl::BIND_FLAGS extra) {
+    dl::BufferDesc bd;
+    bd.Name = "tool rt buffer";
+    bd.Size = size;
+    bd.BindFlags = dl::BIND_RAY_TRACING | extra;
+    bd.Usage = dl::USAGE_DEFAULT;
+    dl::RefCntAutoPtr<dl::IBuffer> b;
+    device->CreateBuffer(bd, nullptr, &b);
+    return b;
+  }
+  // Copia um buffer do renderer para um buffer de ray tracing (o BLAS so aceita buffers com BIND_RAY_TRACING).
+  dl::RefCntAutoPtr<dl::IBuffer> rtCopy(dl::IBuffer* src, dl::BIND_FLAGS extra) {
+    const size_t size = static_cast<size_t>(src->GetDesc().Size);
+    auto dst = rtBuffer(size, extra);
+    if (!dst) return dst;
+    ctx->CopyBuffer(src, 0, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION, dst, 0, size, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    return dst;
+  }
+
+  // BLAS: constroi uma geometria de triangulos a partir dos buffers do renderer. Espera a GPU terminar a construcao
+  // (uso pontual: geometria estatica). Devolve nulo se o dispositivo nao suporta ray tracing ou se algo falhar.
+  AccelId buildBlas(const AccelGeometry& g) override {
+    if (!supportsRayTracing()) return kNullHandle;
+    auto* vb = obj<dl::IBuffer>(g.vertices, Kind::Buffer);
+    if (!vb || g.vertexStride < 12 || g.vertexCount < 3) { debug().report("TOOL-E160", Severity::Error, "BLAS sem vertices validos"); return kNullHandle; }
+    dl::IBuffer* ib = nullptr;
+    if (g.indexCount) {
+      ib = obj<dl::IBuffer>(g.indices, Kind::Buffer);
+      if (!ib) { debug().report("TOOL-E160", Severity::Error, "BLAS com indices invalidos"); return kNullHandle; }
+    }
+    // Buffers criados com BufferDesc::rayTracing ja servem ao BLAS; os outros sao copiados para um buffer com BIND_RAY_TRACING.
+    const bool vbRt = (vb->GetDesc().BindFlags & dl::BIND_RAY_TRACING) != 0;
+    const bool ibRt = !ib || (ib->GetDesc().BindFlags & dl::BIND_RAY_TRACING) != 0;
+    auto rv = vbRt ? dl::RefCntAutoPtr<dl::IBuffer>(vb) : rtCopy(vb, dl::BIND_NONE);
+    auto ri = !ib ? dl::RefCntAutoPtr<dl::IBuffer>{} : ibRt ? dl::RefCntAutoPtr<dl::IBuffer>(ib) : rtCopy(ib, dl::BIND_NONE);
+    if (!rv || (ib && !ri)) { debug().report("TOOL-E160", Severity::Error, "falha ao copiar geometria para o BLAS"); return kNullHandle; }
+
+    dl::BLASTriangleDesc tri;
+    tri.GeometryName = "tool";
+    tri.VertexValueType = dl::VT_FLOAT32;
+    tri.VertexComponentCount = 3;
+    tri.MaxVertexCount = g.vertexCount;
+    tri.MaxPrimitiveCount = g.indexCount ? g.indexCount / 3 : g.vertexCount / 3;
+    tri.IndexType = ib ? (g.indices16 ? dl::VT_UINT16 : dl::VT_UINT32) : dl::VT_UNDEFINED;
+    dl::BottomLevelASDesc bd;
+    bd.Name = "tool blas";
+    bd.pTriangles = &tri;
+    bd.TriangleCount = 1;
+    bd.Flags = dl::RAYTRACING_BUILD_AS_PREFER_FAST_TRACE;
+    dl::RefCntAutoPtr<dl::IBottomLevelAS> blas;
+    device->CreateBLAS(bd, &blas);
+    if (!blas) { debug().report("TOOL-E161", Severity::Error, "falha ao criar o BLAS na GPU"); return kNullHandle; }
+
+    auto scratch = rtBuffer(static_cast<size_t>(blas->GetScratchBufferSizes().Build), dl::BIND_NONE);
+    if (!scratch) { debug().report("TOOL-E161", Severity::Error, "falha ao criar o buffer de escala do BLAS"); return kNullHandle; }
+    dl::BLASBuildTriangleData td;
+    td.GeometryName = "tool";
+    td.pVertexBuffer = rv;
+    td.VertexStride = g.vertexStride;
+    td.VertexCount = g.vertexCount;
+    td.VertexValueType = dl::VT_FLOAT32;
+    td.VertexComponentCount = 3;
+    td.PrimitiveCount = tri.MaxPrimitiveCount;
+    td.pIndexBuffer = ri;
+    td.IndexType = tri.IndexType;
+    dl::BuildBLASAttribs ba;
+    ba.pBLAS = blas;
+    ba.BLASTransitionMode = dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+    ba.GeometryTransitionMode = dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+    ba.pTriangleData = &td;
+    ba.TriangleDataCount = 1;
+    ba.pScratchBuffer = scratch;
+    ctx->BuildBLAS(ba);
+    ctx->WaitForIdle();   // a construcao precisa terminar antes de soltar a geometria e a escala copiadas
+
+    Handle h = ids_.create();
+    put(h.index, Kind::Blas, blas.RawPtr(), 0);
+    return h;
+  }
+
+  // TLAS: instancias apontando para BLAS criados por buildBlas. Com `reuse` valido, reconstroi o TLAS existente (mesmo handle):
+  // e o caminho para cenas que mudam de transformacao, ja que o TLAS e refeito a cada chamada. Espera a GPU.
+  AccelId buildTlas(const AccelInstance* inst, u32 count, AccelId reuse) override {
+    if (!supportsRayTracing() || !inst || count == 0) return kNullHandle;
+    std::vector<dl::TLASBuildInstanceData> data(count);
+    for (u32 i = 0; i < count; ++i) {
+      auto* blas = obj<dl::IBottomLevelAS>(inst[i].blas, Kind::Blas);
+      if (!blas) { debug().report("TOOL-E162", Severity::Error, "instancia do TLAS com BLAS invalido"); return kNullHandle; }
+      data[i].InstanceName = "tool inst";
+      data[i].pBLAS = blas;
+      // Matriz 3x4 linha-maior (mesma ordem de InstanceMatrix::data[3][4] do Diligent).
+      std::memcpy(data[i].Transform.data, inst[i].transform, sizeof(float) * 12);
+      data[i].CustomId = inst[i].userId & 0xFFFFFFu;
+      data[i].Mask = 0xFF;
+    }
+
+    dl::RefCntAutoPtr<dl::ITopLevelAS> tlas;
+    if (!reuse.isNull()) {
+      tlas = obj<dl::ITopLevelAS>(reuse, Kind::Tlas);
+      if (!tlas || tlas->GetDesc().MaxInstanceCount < count) { debug().report("TOOL-E162", Severity::Error, "TLAS para reconstruir invalido ou pequeno demais"); return kNullHandle; }
+    } else {
+      dl::TopLevelASDesc td;
+      td.Name = "tool tlas";
+      td.MaxInstanceCount = count;
+      td.Flags = dl::RAYTRACING_BUILD_AS_PREFER_FAST_TRACE;
+      device->CreateTLAS(td, &tlas);
+      if (!tlas) { debug().report("TOOL-E161", Severity::Error, "falha ao criar o TLAS na GPU"); return kNullHandle; }
+    }
+
+    auto instBuf = rtBuffer(static_cast<size_t>(count) * dl::TLAS_INSTANCE_DATA_SIZE, dl::BIND_NONE);
+    auto scratch = rtBuffer(static_cast<size_t>(tlas->GetScratchBufferSizes().Build), dl::BIND_NONE);
+    if (!instBuf || !scratch) { debug().report("TOOL-E161", Severity::Error, "falha ao criar buffers do TLAS"); return kNullHandle; }
+    dl::BuildTLASAttribs ta;
+    ta.pTLAS = tlas;
+    ta.TLASTransitionMode = dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+    ta.BLASTransitionMode = dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+    ta.pInstances = data.data();
+    ta.InstanceCount = count;
+    ta.pInstanceBuffer = instBuf;
+    ta.InstanceBufferTransitionMode = dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+    ta.pScratchBuffer = scratch;
+    ctx->BuildTLAS(ta);
+    ctx->WaitForIdle();
+
+    if (!reuse.isNull()) return reuse;
+    Handle h = ids_.create();
+    put(h.index, Kind::Tlas, tlas.RawPtr(), 0);
+    return h;
+  }
+
+  // Libera um BLAS ou TLAS. Handle nulo ou obsoleto e ignorado (destroy() ja avisa no caso obsoleto).
+  void destroyAccel(AccelId h) override {
+    if (h.isNull()) return;
+    destroy(h);
+  }
 
   // Buffer criado fora (LightPrism): o handle guarda uma referencia a mais; destruir o handle nao apaga o buffer original.
   BufferId importBuffer(void* native) override {
@@ -651,7 +795,7 @@ public:
 
   // ---- acesso interno aos comandos ----
   // Tipo do objeto guardado por cada handle, usado para validar o uso.
-  enum class Kind : u8 { Buffer, Texture, Shader, Pipeline, Backbuffer };
+  enum class Kind : u8 { Buffer, Texture, Shader, Pipeline, Backbuffer, Blas, Tlas };
   // Objeto Diligent do handle, com o tipo k esperado. Nulo se o handle for invalido ou de outro tipo.
   template <class T> T* obj(Handle h, Kind k) const {
     if (!ids_.alive(h)) return nullptr;
@@ -661,7 +805,7 @@ public:
     return it == objs_.end() ? nullptr : static_cast<T*>(it->second.RawPtr());
   }
   // Dados de um pipeline: SRB e nomes dos slots de uniform, textura e storage.
-  struct PipelineData { dl::RefCntAutoPtr<dl::IShaderResourceBinding> srb; std::vector<std::string> uniformNames, textureNames, storageNames, storageRWNames; bool compute = false; };
+  struct PipelineData { dl::RefCntAutoPtr<dl::IShaderResourceBinding> srb; std::vector<std::string> uniformNames, textureNames, storageNames, storageRWNames, accelNames; bool compute = false; };
 
   // Compute so existe nos backends que o Diligent suporta de verdade; OpenGL antes do 4.3 e GLES 3.0 nao tem.
   bool supportsCompute() const override {
@@ -928,6 +1072,15 @@ public:
       if ((bf & (dl::BIND_VERTEX_BUFFER | dl::BIND_INDIRECT_DRAW_ARGS)) && uavPostCount_ < 4) uavPost_[uavPostCount_++] = buf;
     } else d_.err("setStorageRW: nome nao encontrado no shader");
   }
+  // Liga um TLAS ao slot de ray query do compute (PipelineDesc::accelNames). O TLAS precisa estar construido (buildTlas).
+  void setAccel(u32 slot, AccelId a) override {
+    if (!okBind()) return;
+    auto* tlas = d_.obj<dl::ITopLevelAS>(a, DiligentDevice::Kind::Tlas);
+    if (!tlas) { d_.err("setAccel: TLAS invalido"); return; }
+    if (!pipe_ || !pipe_->compute || slot >= pipe_->accelNames.size()) { d_.err("setAccel: exige pipeline de compute e slot nomeado (PipelineDesc::accelNames)"); return; }
+    if (auto* var = pipe_->srb->GetVariableByName(dl::SHADER_TYPE_COMPUTE, pipe_->accelNames[slot].c_str())) var->Set(tlas);
+    else d_.err("setAccel: nome nao encontrado no shader");
+  }
   // Despacha o compute: o Commit com TRANSITION leva os UAVs/SRVs ao estado certo (barreira automatica).
   // Em seguida, buffers UAV que serao usados como VERTEX_BUFFER ou INDIRECT_ARGUMENT sao transicionados JA fora de render pass (Vulkan).
   void dispatch(u32 gx, u32 gy, u32 gz) override {
@@ -1159,6 +1312,9 @@ std::unique_ptr<IDevice> createDiligentDevice(const DeviceInfo& info, std::strin
     ci.EnableValidation = info.validation;   // o Diligent nao expoe tamanho total do heap dinamico no D3D12 (so o de pagina)
     ci.Features.TimestampQueries = dl::DEVICE_FEATURE_STATE_OPTIONAL; // tempo de GPU
     ci.Features.RayTracing = dl::DEVICE_FEATURE_STATE_OPTIONAL;       // habilita DXR Tier 1.1 (RayQuery) quando a GPU suporta
+    // DXC (dxcompiler.dll) e o compilador de SM 6.0+: sem ele o Diligent cai no FXC, que para em SM 5.1 e recusa RayQuery.
+    // O nome relativo carrega a DLL ao lado do executavel (copia do Windows SDK, bin\x64).
+    ci.pDxCompilerPath = "dxcompiler.dll";
     // Heap de descritores da GPU (CBV/SRV/UAV). O padrao do Diligent (16384 estaticos, 8192 dinamicos somando TODOS os
     // quadros em voo) ficou pequeno: com a CPU rapida (1 Flush por quadro, sem swapchain) o D3D12 esgotava a parte dinamica
     // e travava em ~300 quadros. 64k dinamicos = ~2 MB de VRAM (32 B por descritor). Com swapchain nao esgota; a folga fica.

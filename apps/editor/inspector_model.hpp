@@ -37,7 +37,7 @@ enum class Section : std::uint8_t {
     MaterialAsset,  // editor de material selecionado no Assets
     MeshSubMat,     // MeshRenderer subgrupo: malha e material
     MeshSubSurface, // MeshRenderer subgrupo: superficie, PBR, shader e normal/UV
-    MeshSubLighting,// MeshRenderer subgrupo: emissao, neblina, sombras, SSP e RCI
+    MeshSubLighting,// MeshRenderer subgrupo: emissao, neblina, sombras e SSP
     MeshSubPivot    // MeshRenderer subgrupo: pivo e eixos
 };
 inline constexpr std::size_t kSectionCount = 30;

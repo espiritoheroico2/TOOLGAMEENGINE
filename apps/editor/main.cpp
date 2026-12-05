@@ -260,8 +260,8 @@ void createFromHierarchyMenu(Editor& ed, int kind) {
       ed.selected = editor::fxlib::makeParticleObject(ed, kind == 10 ? 0 : 1);
       break;
     }
-    case 12: {   // "Light Probe": sonda de iluminacao e reflexo local (Light Prism)
-      tool::Entity lp = ed.make("Light Probe");
+    case 12: {   // "Indirect Light Probe": captura a cena e aplica luz indireta difusa na regiao (Light Prism)
+      tool::Entity lp = ed.make("Indirect Light Probe");
       if (auto* t = ed.scene.world().get<ed_::Transform>(lp)) t->pos[1] = 2.f;
       ed.scene.world().add<ed_::LightProbeComp>(lp, ed_::LightProbeComp{});
       ed.selected = lp;
@@ -3191,6 +3191,7 @@ enum FormId : int {
     kLitSsr = 860, kLitSsrStrength, kLitSsrIgnoreCullDist, kLitSsrRecvToggle, kLitSsrEmitToggle,   // reflexo por tela (SSR)
     kLitSssPrismatic = 865, kLitSssOpen,   // Subsurface Prismatic (curva de 3 tons no Light Prism)
     kLitRayTracing = 770, kLitRtAo, kLitRtAoRays, kLitRtAoRadius,
+    kLitRtShadows = 3600, kLitRtShadowDist, kLitRtRefl, kLitRtReflDist, kLitRtGi, kLitRtGiRays, kLitRtGiDist,   // ray tracing: sombra, reflexo, GI
     kLitBloom = 780, kLitBloomStrength,
     kLitAmbient = 790, kLitPreExposure,
     kLitPostEnabled = 800, kLitPostExposure, kLitPostContrast, kLitPostSaturation, kLitPostTintR, kLitPostTintG,
@@ -3562,7 +3563,7 @@ void addLightingRows(Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Slide(kLitPreExposure, T("Pre-exposure"), L.preExposure, 0.1f, 4.f));
 }
 
-// Categoria Advanced Light: Ray Tracing, SSR, SSAO, RCI e SSP.
+// Categoria Advanced Light: Ray Tracing, SSR, SSAO e SSP.
 void addAdvancedLightRows(Editor& ed, editor::settings_form::Rows& rows) {
     using namespace formrow;
     auto& L = ed.sceneInfo.render.lighting;
@@ -3598,15 +3599,22 @@ void addAdvancedLightRows(Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Slide(kLitSsaoRadius, T("AO radius (m)"), L.ssaoRadius, 0.05f, 3.f, false, {}, L.ssao));
     rows.push_back(Slide(kLitSsaoBias, T("AO bias (m)"), L.ssaoBias, 0.f, 0.2f, false, {}, L.ssao));
     rows.push_back(Slide(kLitSsaoPower, T("AO power (contrast)"), L.ssaoPower, 0.1f, 4.f, false, {}, L.ssao));
-    rows.push_back(Head(T("Subsurface Prismatic (SSP) & RCI")));
+    rows.push_back(Head(T("Subsurface Prismatic (SSP)")));
     rows.push_back(Check(kLitSssPrismatic, T("Subsurface Prismatic (stylized SSS)"), ed.sssCurve.enabled));
     rows.push_back(Btn(kLitSssOpen, T("Edit Subsurface curve")));
-    rows.push_back(Dim(T("RCI (Receive Color Influence) is configured per object in Inspector > MeshRenderer > Lighting & Effects.")));
     rows.push_back(Head(T("Ray Tracing (CPU)")));
     rows.push_back(Check(kLitRayTracing, T("Enable ray tracing"), L.rayTracing));
     rows.push_back(Check(kLitRtAo, T("Ray-traced ambient occlusion (CPU)"), L.rtAo, L.rayTracing));
     rows.push_back(Slide(kLitRtAoRays, T("RT AO rays per pixel"), u32f(L.rtAoRays), 1.f, 64.f, true, {}, L.rayTracing && L.rtAo));
     rows.push_back(Slide(kLitRtAoRadius, T("RT AO radius (m)"), L.rtAoRadius, 0.05f, 5.f, false, {}, L.rayTracing && L.rtAo));
+    rows.push_back(Dim(T("Ray-traced shadows, reflections and GI run on the CPU renderer (Software). The GPU path is not ready yet.")));
+    rows.push_back(Check(kLitRtShadows, T("Ray-traced sun shadows"), L.rtShadows, L.rayTracing));
+    rows.push_back(Slide(kLitRtShadowDist, T("RT shadow distance (m)"), L.rtShadowDistance, 1.f, 200.f, false, {}, L.rayTracing && L.rtShadows));
+    rows.push_back(Check(kLitRtRefl, T("Ray-traced reflections"), L.rtReflections, L.rayTracing));
+    rows.push_back(Slide(kLitRtReflDist, T("RT reflection distance (m)"), L.rtReflectionDistance, 1.f, 200.f, false, {}, L.rayTracing && L.rtReflections));
+    rows.push_back(Check(kLitRtGi, T("Ray-traced illumination (GI)"), L.rtGi, L.rayTracing));
+    rows.push_back(Slide(kLitRtGiRays, T("RT GI rays per pixel"), u32f(L.rtGiRays), 1.f, 16.f, true, {}, L.rayTracing && L.rtGi));
+    rows.push_back(Slide(kLitRtGiDist, T("RT GI distance (m)"), L.rtGiDistance, 0.5f, 50.f, false, {}, L.rayTracing && L.rtGi));
 }
 
 // Linhas de pos-processamento global (categoria Post Processing): Bloom, Fog e PostFx.
@@ -3965,6 +3973,13 @@ void applyFormRequest(Editor& ed, int id, float value, bool on, int index, const
         case kLitRtAo: L.rtAo = on; ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitRtAoRays: L.rtAoRays = u32v(value); ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitRtAoRadius: L.rtAoRadius = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitRtShadows: L.rtShadows = on; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitRtShadowDist: L.rtShadowDistance = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitRtRefl: L.rtReflections = on; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitRtReflDist: L.rtReflectionDistance = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitRtGi: L.rtGi = on; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitRtGiRays: L.rtGiRays = u32v(value); ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitRtGiDist: L.rtGiDistance = value; ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitBloom: L.bloom = on; ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitBloomStrength: L.bloomStrength = value; ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitAmbient: L.ambientIntensity = value; ed.settingsDirty = true; break;
@@ -4765,6 +4780,8 @@ static int runEditorMain(int argc, char** argv) {
   // criado depois dela (logo abaixo). No caminho de sempre, a API sobe aqui.
   if ((startApi > 0 || autoApi) && !uiGpuWanted) applyStartApi();
   tool::logInfo("Graphics API: " + ed.apiStatus);
+  // Diagnostico do ray tracing por GPU: mostra se o dispositivo em uso reconhece DXR / ray query (so informativo).
+  if (ed.gpuDev) tool::logInfo(std::string("GPU ray tracing: ") + (ed.gpuDev->supportsRayTracing() ? "available" : "not available"));
 
   // projeto: cria Project/Assets e Project/Scenes; abre a ultima cena (ou cria "Main" na primeira vez)
   // Projeto: --project <pasta> abre direto; senao (uso normal) a janela de inicio pede nome, autor e pasta.

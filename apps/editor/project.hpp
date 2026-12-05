@@ -456,6 +456,9 @@ inline tool::Json saveLightingSettings(const tool::LightingSettings& s) {
   o.set("ssrBlur", static_cast<double>(s.ssrBlur));
   o.set("ssrIgnoreCullDist", static_cast<double>(s.ssrIgnoreCullDist));
   o.set("rayTracing", s.rayTracing); o.set("rtAo", s.rtAo); o.set("rtAoRays", static_cast<double>(s.rtAoRays)); o.set("rtAoRadius", static_cast<double>(s.rtAoRadius));
+  o.set("rtShadows", s.rtShadows); o.set("rtShadowDistance", static_cast<double>(s.rtShadowDistance));
+  o.set("rtReflections", s.rtReflections); o.set("rtReflectionDistance", static_cast<double>(s.rtReflectionDistance));
+  o.set("rtGi", s.rtGi); o.set("rtGiRays", static_cast<double>(s.rtGiRays)); o.set("rtGiDistance", static_cast<double>(s.rtGiDistance));
   o.set("bloom", s.bloom); o.set("bloomThreshold", static_cast<double>(s.bloomThreshold)); o.set("bloomStrength", static_cast<double>(s.bloomStrength));
   o.set("ambientIntensity", static_cast<double>(s.ambientIntensity)); o.set("preExposure", static_cast<double>(s.preExposure));
   return o;
@@ -493,6 +496,13 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.rtAo = ser::flag(o, "rtAo", false);
   s.rtAoRays = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "rtAoRays", 16.f)), 1, 64));
   s.rtAoRadius = ser::clampNum(o, "rtAoRadius", 0.6f, 0.05f, 5.f);
+  s.rtShadows = ser::flag(o, "rtShadows", false);
+  s.rtShadowDistance = ser::clampNum(o, "rtShadowDistance", 60.f, 1.f, 1000.f);
+  s.rtReflections = ser::flag(o, "rtReflections", false);
+  s.rtReflectionDistance = ser::clampNum(o, "rtReflectionDistance", 50.f, 1.f, 1000.f);
+  s.rtGi = ser::flag(o, "rtGi", false);
+  s.rtGiRays = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "rtGiRays", 4.f)), 1, 16));
+  s.rtGiDistance = ser::clampNum(o, "rtGiDistance", 8.f, 0.5f, 200.f);
   s.bloom = ser::flag(o, "bloom", false);
   s.bloomThreshold = ser::clampNum(o, "bloomThreshold", 0.75f, 0.f, 1.f);
   s.bloomStrength = ser::clampNum(o, "bloomStrength", 0.8f, 0.f, 4.f);

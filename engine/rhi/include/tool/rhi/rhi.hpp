@@ -65,7 +65,8 @@ struct DrawIndexedIndirectArgs { u32 indexCount = 0, instanceCount = 0, firstInd
 enum class ShaderStage : u8 { Vertex, Pixel, Compute };
 
 // Descricao de um buffer: tamanho em bytes, uso, se muda por quadro, stride (storage) e se tambem e vertex buffer (MDI).
-struct BufferDesc { size_t size = 0; BufferUsage usage = BufferUsage::Vertex; bool dynamic = false; u32 elementStride = 0; bool vertexBuffer = false; };
+// `rayTracing` = o buffer pode ser fonte de geometria de um BLAS (BIND_RAY_TRACING), sem copia extra.
+struct BufferDesc { size_t size = 0; BufferUsage usage = BufferUsage::Vertex; bool dynamic = false; u32 elementStride = 0; bool vertexBuffer = false; bool rayTracing = false; };
 // Descricao de uma textura 2D: dimensoes, niveis de mip, formato e se e alvo de renderizacao.
 // `storage` = a textura tambem pode ser escrita como UAV/imagem de armazenamento (ex.: saida de um upscaler externo como o FSR 4).
 // `isCube` = TextureCube de 6 faces (+X,-X,+Y,-Y,+Z,-Z) para IBL / mapas de reflexo / skybox.
@@ -73,7 +74,8 @@ struct TextureDesc { u32 width = 1, height = 1, mips = 1; Format format = Format
 // `source` = HLSL (backends reais compilam para SPIR-V/GLSL/DXIL); `bytecode` = binario ja compilado (opcional).
 enum class ShaderLang : u8 { HLSL, GLSL };
 // Descricao de um shader: codigo HLSL/GLSL (ou bytecode), estagio e nome da funcao de entrada.
-struct ShaderDesc { ShaderLang lang = ShaderLang::HLSL; ShaderStage stage = ShaderStage::Vertex; std::string entry = "main"; std::string name; std::string source; std::vector<u8> bytecode; };
+// `rayQuery` = o shader usa RayQuery (ray tracing inline): compila em SM 6.5 (exigido pelo DXR 1.1 no D3D12).
+struct ShaderDesc { ShaderLang lang = ShaderLang::HLSL; ShaderStage stage = ShaderStage::Vertex; std::string entry = "main"; std::string name; std::string source; std::vector<u8> bytecode; bool rayQuery = false; };
 // Atributo de vertice na ordem da entrada do vertex shader (location 0, 1, 2...). `components` = numero de floats.
 struct VertexAttrib { u32 components = 3; u32 offset = 0; };
 // Estado fixo do pipeline grafico: shaders vs/ps, depth, blend, cull, layout de vertices e nomes dos slots.
@@ -96,6 +98,7 @@ struct PipelineDesc {
   std::vector<std::string> uniformNames; // slot i -> nome do cbuffer no HLSL
   std::vector<std::string> textureNames; // slot i -> textura no shader de pixel; esta interface nao expoe sampler (Load/texelFetch = Nearest)
   std::vector<std::string> storageNames; // slot i -> nome de um StructuredBuffer somente leitura (SRV) em VS e PS (setStorage)
+  std::vector<std::string> accelNames;   // slot i -> nome de um RaytracingAccelerationStructure no compute (setAccel; ray query)
   std::string name;
   // Pipeline de COMPUTE: se `cs` nao for nulo, vs/ps sao ignorados e o pipeline e de compute. Os slots usam
   // uniformNames (cbuffer), storageNames (SRV de leitura), storageRWNames (UAV, setStorageRW) e textureNames (textura lida
@@ -105,6 +108,13 @@ struct PipelineDesc {
 };
 
 using BufferId = Handle;
+// Estrutura de aceleracao (BLAS ou TLAS) para ray tracing por GPU: handle opaco criado pelo IDevice.
+using AccelId = Handle;
+// Geometria de triangulos de um BLAS. Os vertices ficam em `vertices` (posicao float3 no inicio de cada stride); os indices em
+// `indices` (u32, ou u16 se indices16). indexCount 0 = triangulos sem indice (vertexCount/3).
+struct AccelGeometry { BufferId vertices{}; u32 vertexStride = 0; u32 vertexCount = 0; BufferId indices{}; u32 indexCount = 0; bool indices16 = false; };
+// Instancia de um TLAS: BLAS + transformacao 3x4 (linha-maior, como o Mat4 do motor sem a ultima linha) + id de usuario (24 bits).
+struct AccelInstance { AccelId blas{}; float transform[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}; u32 userId = 0; };
 using TextureId = Handle;
 using ShaderId = Handle;
 using PipelineId = Handle;
@@ -169,6 +179,8 @@ public:
   virtual void dispatch(u32 /*gx*/, u32 /*gy*/, u32 /*gz*/) {}
   // Liga o buffer (BufferUsage::StorageRW ou Indirect) como UAV ao slot de PipelineDesc::storageRWNames.
   virtual void setStorageRW(u32 /*slot*/, BufferId /*b*/) {}
+  // Liga um TLAS (buildTlas) ao nome do slot em PipelineDesc::accelNames, para ray query no compute. Sem efeito no Null.
+  virtual void setAccel(u32 /*slot*/, AccelId /*a*/) {}
   // Liga o buffer de indices de instancia (slot 1, PER_INSTANCE, uint32) para Multi-Draw Indirect. Chamar apos setVertexBuffer.
   virtual void setInstanceBuffer(BufferId /*b*/) {}
   // Desenho indireto indexado: os argumentos (DrawIndexedIndirectArgs) vem de `args` no byte `offset`, gravados pela GPU.
@@ -259,6 +271,13 @@ public:
   // Ray tracing por GPU (ray query / aceleracao de cena). Falso por padrao: o RHI ainda nao expoe RT por GPU
   // (isso entra na fase F1 do plano de ray tracing). Serve so para o editor mostrar o estado real.
   virtual bool supportsRayTracing() const { return false; }
+  // Estruturas de aceleracao para ray tracing por GPU (fase F1). Handle opaco; kNullHandle = nao criado / sem suporte.
+  // buildBlas: uma geometria de triangulos (posicoes float3 no inicio de cada vertice). Constroi na hora e espera a GPU.
+  virtual AccelId buildBlas(const AccelGeometry&) { return kNullHandle; }
+  // buildTlas: instancias (BLAS + matriz 3x4 linha-maior + id do usuario). `reuse` != kNullHandle reconstroi o TLAS existente.
+  virtual AccelId buildTlas(const AccelInstance*, u32 /*count*/, AccelId /*reuse*/ = kNullHandle) { return kNullHandle; }
+  // Libera uma estrutura criada por buildBlas/buildTlas. Sem efeito em handles nulos.
+  virtual void destroyAccel(AccelId) {}
   // Nome do adaptador (GPU) em uso, para diagnostico.
   virtual std::string deviceName() const { return "null"; }
   // Importa um buffer criado por outra biblioteca na mesma GPU (ex.: IBuffer do Diligent da Light Prism). O handle NAO

@@ -34,7 +34,6 @@ enum class Op : int {
   ParticleColor = 9,   // cor da particula (RGB, 0..1); so tem valor no grafo de particula
   ParticleTemp = 10,   // "temp" da particula (0..1, a vida/temperatura que o emissor guarda); so no grafo de particula
   Ssp = 11,            // Subsurface Prismatic (curva de 3 tons: sombra, neutro, highlight, wrap, forca)
-  Rci = 12,            // Receive Color Influence (tint local leve de objetos iluminados proximos)
 };
 
 // Entradas da saida (indice em in[]).
@@ -82,7 +81,7 @@ struct Graph {
 inline int arity(Op op) {
   switch (op) {
     case Op::Constant: case Op::Uv: case Op::Time: case Op::ParticleColor: case Op::ParticleTemp: return 0;
-    case Op::Sine: case Op::Clamp: case Op::Ssp: case Op::Rci: return 1;
+    case Op::Sine: case Op::Clamp: case Op::Ssp: return 1;
     case Op::Multiply: case Op::Add: return 2;
     case Op::Mix: return 3;
     case Op::Output: return 5;
@@ -104,7 +103,6 @@ inline const char* opName(Op op) {
     case Op::ParticleColor: return "Particle Color";
     case Op::ParticleTemp: return "Particle Temp";
     case Op::Ssp: return "Subsurface (SSP)";
-    case Op::Rci: return "RCI (Color Influence)";
   }
   return "?";
 }
@@ -214,12 +212,6 @@ inline Result evaluate(const Graph& g, const Context& cx) {
         }
         break;
       }
-      case Op::Rci: {
-        const V3 a = in(0);
-        const float st = std::clamp(n.param[0], 0.f, 1.f);
-        for (int c = 0; c < 3; ++c) o[c] = a[c] + n.value[c] * st * 0.35f;
-        break;
-      }
       case Op::Output: break;
     }
     val[static_cast<std::size_t>(i)] = o;
@@ -284,11 +276,6 @@ inline std::string generate(const Graph& g, bool hlsl) {
         s += LERP + "(" + a + ", " + a + " * " + tone + ", " + num(std::clamp(n.param[1], 0.f, 1.f)) + ")";
         break;
       }
-      case Op::Rci: {
-        const std::string tint = V + "(" + num(n.value[0]) + ", " + num(n.value[1]) + ", " + num(n.value[2]) + ")";
-        s += a + " + " + tint + " * " + num(std::clamp(n.param[0], 0.f, 1.f) * 0.35f);
-        break;
-      }
       case Op::Output: break;
     }
     s += ";\n";
@@ -347,7 +334,7 @@ inline Graph fromJson(const tool::Json& root) {
     const tool::Json& o = root["nodes"].items()[i];
     Node n;
     const int op = static_cast<int>(o["op"].asNumber(0.0));
-    n.op = (op < 0 || op > static_cast<int>(Op::Rci)) ? Op::Constant : static_cast<Op>(op);
+    n.op = (op < 0 || op > static_cast<int>(Op::Ssp)) ? Op::Constant : static_cast<Op>(op);
     n.name = o["name"].asString();
     const auto& vals = o["value"].items();
     for (std::size_t c = 0; c < 3 && c < vals.size(); ++c) n.value[c] = static_cast<float>(vals[c].asNumber(0.0));

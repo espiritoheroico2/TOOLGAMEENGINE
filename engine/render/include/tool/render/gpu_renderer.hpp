@@ -75,8 +75,8 @@ struct FrameCB {
   f32 camera[3]; f32 pad = 0;
   f32 aerialColor[4] = {0.f, 0.f, 0.f, 0.f};   // rgb = cor linear, w = density (0 = desligado)
   f32 aerialParams[4] = {0.f, 0.f, 0.f, 0.f};  // x = startDist, y = heightBase, z = heightFalloff, w = maxOpacity
-  f32 probeCenter[4] = {0.f, 0.f, 0.f, 0.f};   // sonda ativa: xyz = centro (mundo), w = 1 quando a projecao em caixa (parallax) esta ligada
-  f32 probeHalf[4] = {0.f, 0.f, 0.f, 0.f};     // sonda ativa: xyz = meia-medida da sala (mundo)
+  f32 probeCenter[4] = {0.f, 0.f, 0.f, 0.f};   // reservado (antes: volume da sonda de reflexo, removido com o reflexo)
+  f32 probeHalf[4] = {0.f, 0.f, 0.f, 0.f};     // sonda ativa: xyz = meia-medida da sala (mundo), w reservado
   f32 sssShadow[4] = {0.25f, 0.18f, 0.35f, 0.3f};    // SSS Prismatic: rgb = sombra, w = wrap (0..1)
   f32 sssNeutral[4] = {0.7f, 0.6f, 0.55f, 1.f};      // SSS Prismatic: rgb = neutro, w = strength (0..1)
   f32 sssHighlight[4] = {1.f, 0.95f, 0.8f, 0.f};     // SSS Prismatic: rgb = highlight, w = enabled (0/1)
@@ -159,8 +159,6 @@ inline const std::vector<std::string>& pbrUniformNames() {
 // Slot 11 ("NormalMap", normal map do material) so existe nos backends que compilam o HLSL; o GLSL 430 pre-gerado (OpenGL)
 // ainda nao tem esse mapa, entao la o nome fica de fora e o material ignora normal map/tiling/cutoff.
 inline constexpr u32 kNormalMapSlot = 11;
-// Slot 12 ("ProbeAtlas", sonda de reflexo do plano 43 escopo 2): atlas 2D 3 x 2 faces do cubemap, lido com Load no shader.
-inline constexpr u32 kProbeAtlasSlot = 12;
 inline const std::vector<std::string>& pbrTextureNames(bool withNormalMap = false) {
   static const std::vector<std::string> n = {"AlbedoMap", "CsmMap0", "CsmMap1", "CsmMap2", "CsmMap3", "PointShadowMap0", "PointShadowMap1", "PointShadowMap2", "PointShadowMap3", "AoMap", "IblBrdfLut"};
   static const std::vector<std::string> nn = [] { auto v = n; v.push_back("NormalMap"); v.push_back("ProbeAtlas"); return v; }();
@@ -539,13 +537,6 @@ public:
       brdfTex_ = dev.createTexture({lut.size, lut.size, 1, rhi::Format::RGBA8, false}, px.data());
     }
 
-    {
-      // Atlas da sonda comeca preto (1 pixel por face): sem sonda a reflexo soma zero.
-      // Atlas em tamanho fixo (kFaceSize): criado aqui, fora de quadro, e so atualizado depois (updateTexture).
-      const std::vector<u8> black(static_cast<std::size_t>(tool::render::probe::kCols * tool::render::probe::kFaceSize) * (tool::render::probe::kRows * tool::render::probe::kFaceSize) * 4, 0);
-      probeAtlas_ = dev.createTexture({tool::render::probe::kCols * tool::render::probe::kFaceSize, tool::render::probe::kRows * tool::render::probe::kFaceSize, 1, rhi::Format::RGBA8, false}, black.data());
-    }
-
     pointCb_ = dev.createBuffer({sizeof(PointShadowGPU), rhi::BufferUsage::Uniform, true}, nullptr);
     if (prePipe_.isNull() || ssaoPipe_.isNull() || blurPipe_.isNull() || pointClearPipe_.isNull() || fsVb_.isNull() || fsIb_.isNull() || ssaoCb_.isNull() || pipe_.isNull() || transPipe_.isNull() || shPipe_.isNull() || ptPipe_.isNull() || frameCb_.isNull() || objCb_.isNull() || batchCb_.isNull() || shCb_.isNull() || csmCb_.isNull() || iblCb_.isNull() || pointCb_.isNull()) { release(); return false; }
     ensureShadowTargets(1024);
@@ -554,22 +545,12 @@ public:
     return !color_.isNull();
   }
 
-  // Atualiza o atlas da sonda de reflexo: rgba = (kCols * kFaceSize) x (kRows * kFaceSize) pixels RGBA8, montados pelo editor.
-  // A textura e a mesma sempre (updateTexture); nao e criada nem destruida no meio da sessao.
-  bool setProbeAtlas(const u8* rgba) {
-    if (!dev_ || !rgba || probeAtlas_.isNull()) return false;
-    dev_->updateTexture(probeAtlas_, rgba, tool::render::probe::kCols * tool::render::probe::kFaceSize, tool::render::probe::kRows * tool::render::probe::kFaceSize);
-    return true;
-  }
-  // Atlas preto: a sonda nao reflete nada.
-  // Volume da sonda ativa para a projecao em caixa do reflexo: centro, meia-medida da sala e liga/desliga. Vai no FrameCB a cada quadro.
-  void setProbeVolume(const f32 center[3], const f32 half[3], bool on) {
-    for (int k = 0; k < 3; ++k) { probeVolCenter_[k] = center[k]; probeVolHalf_[k] = half[k]; }
-    probeVolOn_ = on;
-  }
-  void clearProbeAtlas() {
-    const std::vector<u8> black(static_cast<std::size_t>(tool::render::probe::kCols * tool::render::probe::kFaceSize) * (tool::render::probe::kRows * tool::render::probe::kFaceSize) * 4, 0);
-    setProbeAtlas(black.data());
+  // Indirect Light Probe: a luz indireta da sonda ativa (SH9 de irradiancia, E/pi, ja com a intensidade da sonda).
+  // `weight` (0..1) mistura com o ambiente do ceu: 1 = so a sonda. Desligado, o ambiente volta a ser o da cena.
+  void setIndirectProbe(bool on, const LightPrism::Ibl::Sh9& sh, f32 weight) {
+    indirectOn_ = on && weight > 0.f;
+    indirectSh_ = sh;
+    indirectWeight_ = std::clamp(weight, 0.f, 1.f);
   }
 
   void resize(u32 w, u32 h) {
@@ -656,7 +637,13 @@ public:
       for (u32 f = 0; f < kMaxPointShadowFaces; ++f) { pointVp_[i][f] = sl.vp[f]; L.vp[f] = sl.vp[f]; }
     }
     dev_->updateBuffer(pointCb_, &pg, sizeof pg);
-    const LightPrism::Ibl::IblGPU ibl = LightPrism::Ibl::MakeIblGPU(fr.ambient, 1.0f, 1);
+    // Indirect Light Probe: dentro do volume da sonda, a irradiancia dela substitui (com peso) a do ceu.
+    LightPrism::Ibl::Sh9 ambientSh = fr.ambient;
+    if (indirectOn_) for (int i = 0; i < 9; ++i) {
+      const auto& a = ambientSh.c[i]; const auto& b = indirectSh_.c[i];
+      ambientSh.c[i] = LightPrism::Vec3(a.x + (b.x - a.x) * indirectWeight_, a.y + (b.y - a.y) * indirectWeight_, a.z + (b.z - a.z) * indirectWeight_);
+    }
+    const LightPrism::Ibl::IblGPU ibl = LightPrism::Ibl::MakeIblGPU(ambientSh, 1.0f, 1);
     dev_->updateBuffer(iblCb_, &ibl, sizeof(ibl));
 
     ssrOn_ = fr.ssrOn && ssrReady_;
@@ -1185,8 +1172,6 @@ public:
     // ---- 2) passe principal ----
     FrameCB fc{};
     fc.viewProj = vp; fc.view = view; fc.camera[0] = cam_.eye.x; fc.camera[1] = cam_.eye.y; fc.camera[2] = cam_.eye.z;
-    for (int k = 0; k < 3; ++k) { fc.probeCenter[k] = probeVolCenter_[k]; fc.probeHalf[k] = probeVolHalf_[k]; }
-    fc.probeCenter[3] = probeVolOn_ ? 1.f : 0.f;
     if (aerialFog_.enabled && aerialFog_.density > 0.f && aerialFog_.maxOpacity > 0.f) {
       fc.aerialColor[0] = aerialFog_.color.x; fc.aerialColor[1] = aerialFog_.color.y; fc.aerialColor[2] = aerialFog_.color.z;
       fc.aerialColor[3] = aerialFog_.density;
@@ -1314,7 +1299,6 @@ public:
       for (u32 i = 0; i < 4; ++i) c->setTexture(5 + i, pointStrip_[i < pointCount_ ? i : 0]);
       c->setTexture(9, ao_);
       c->setTexture(10, brdfTex_);
-      c->setTexture(kProbeAtlasSlot, probeAtlas_);
     };
 
     render::PassTimer opaqueTimer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Opaque)]};
@@ -2431,7 +2415,7 @@ private:
     }
     for (auto* h : {&mirrorPipe_, &mirrorVs_, &mirrorPs_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     mirrorReady_ = false; mirrors_.clear();
-    for (auto* h : {&ssrCb_, &ssrPipe_, &ssrPs_, &frameCb_, &objCb_, &batchCb_, &instBuf_, &emiInstBuf_, &transInstBuf_, &shadowInstBuf_, &prepassInstBuf_, &shCb_, &csmCb_, &iblCb_, &pointCb_, &brdfTex_, &probeAtlas_, &shDepth_, &pointDepth_, &pipe_, &shPipe_, &ptPipe_, &pointClearPipe_, &vs_, &ps_, &legacyVs_, &legacyPs_, &shVs_, &shPs_, &ptVs_, &ptPs_, &pointClearPs_,
+    for (auto* h : {&ssrCb_, &ssrPipe_, &ssrPs_, &frameCb_, &objCb_, &batchCb_, &instBuf_, &emiInstBuf_, &transInstBuf_, &shadowInstBuf_, &prepassInstBuf_, &shCb_, &csmCb_, &iblCb_, &pointCb_, &brdfTex_, &shDepth_, &pointDepth_, &pipe_, &shPipe_, &ptPipe_, &pointClearPipe_, &vs_, &ps_, &legacyVs_, &legacyPs_, &shVs_, &shPs_, &ptVs_, &ptPs_, &pointClearPs_,
                     &prePipe_, &ssaoPipe_, &blurPipe_, &fsVb_, &fsIb_, &ssaoCb_, &preVs_, &prePs_, &fsVs_, &ssaoPs_, &blurPs_,
                     &emiPipe_, &emiPs_, &transPipe_, &pipeDs_, &transPipeDs_, &bloomThrPipe_, &bloomBlurPipe_, &bloomCompPipe_, &bloomCbThr_, &bloomCbH_, &bloomCbV_, &bloomCbComp_, &bloomThrPs_, &bloomBlurPs_, &bloomCompPs_,
                     &partVs_, &partPsAlpha_, &partPsAdd_, &partPsGlow_, &partPipeAlpha_, &partPipeAdd_, &partPipeGlow_, &partVb_, &partIb_, &partCb_, &partBuf_,
@@ -2515,9 +2499,9 @@ private:
   BatchPlan opaquePlan_, prepassPlan_, emissionPlan_, transparentPlan_;
   std::vector<ShadowInstanceGPU> shadowInstances_;
   rhi::TextureId brdfTex_;
-  f32 probeVolCenter_[3] = {0.f, 0.f, 0.f}, probeVolHalf_[3] = {1.f, 1.f, 1.f};   // volume da sonda ativa (ver setProbeVolume)
-  bool probeVolOn_ = false;
-  rhi::TextureId probeAtlas_;   // atlas 3 x 2 faces da sonda de reflexo (ver setProbeAtlas)
+  bool indirectOn_ = false;                     // sonda de luz indireta ativa neste quadro (ver setIndirectProbe)
+  LightPrism::Ibl::Sh9 indirectSh_{};           // SH9 da sonda (ja multiplicada pela intensidade)
+  f32 indirectWeight_ = 0.f;
   rhi::TextureId pointStrip_[kMaxPointShadowLights], pointDepth_;
   u32 pointW_ = 0, pointCount_ = 0, pointRes_ = 512;
   bool pointOn_ = false, ssaoOn_ = false;
@@ -2621,8 +2605,7 @@ private:
     oc.color[0] = d.mat.albedo.x; oc.color[1] = d.mat.albedo.y; oc.color[2] = d.mat.albedo.z; oc.color[3] = alpha;
     oc.metallic = d.mat.metallic; oc.roughness = d.mat.roughness; oc.receiveShadow = d.mat.receiveShadow ? 1.f : 0.f;
     oc.texInfo[0] = d.tw; oc.texInfo[1] = d.th;
-    oc.texInfo[2] = render::packShaderInfo(d.tw > 0.f, d.mat.shaderMode, d.mat.clearcoat, d.mat.transmission, 3u, d.mat.sspEnabled);
-    // Material avancado nas sobras do layout de 160 B: tiling xy em pad/texInfo.w, offset xy em emissive.w/fogColor.w,
+    oc.texInfo[2] = render::packShaderInfo(d.tw > 0.f, d.mat.shaderMode, d.mat.clearcoat, d.mat.transmission, 3u, d.mat.sspEnabled);    // Material avancado nas sobras do layout de 160 B: tiling xy em pad/texInfo.w, offset xy em emissive.w/fogColor.w,
     // forca do normal map + alpha cutoff empacotados em fogParams.w (fillFog zera, entao grava depois dele).
     oc.pad = d.mat.uvTiling[0]; oc.texInfo[3] = d.mat.uvTiling[1];
     oc.emissive[3] = d.mat.uvOffset[0];

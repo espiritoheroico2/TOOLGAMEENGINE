@@ -89,6 +89,14 @@ struct LightingSettings {
   bool rayTracing = true;                // mestre global: false desativa a construcao e o uso de efeitos RT
   bool rtAo = false;
   u32 rtAoRays = 16;                    // raios por pixel (1..64)
+  // Efeitos por raios (CPU): sombra do sol, reflexos e iluminacao indireta (GI). Desligados por padrao (custo de CPU).
+  bool rtShadows = false;               // sombra do sol por raio (no lugar da sombra por cascata)
+  f32 rtShadowDistance = 60.f;          // metros: oclusores alem disso nao projetam sombra
+  bool rtReflections = false;           // reflexo especular por raio (superficies lisas e metalicas)
+  f32 rtReflectionDistance = 50.f;      // metros: alcance do raio de reflexo
+  bool rtGi = false;                    // luz indireta por raios (rebatimento difuso do sol, emissivos e ceu)
+  u32 rtGiRays = 4;                     // raios de GI por pixel (1..16)
+  f32 rtGiDistance = 8.f;               // metros: alcance dos raios de GI
   // Bloom (halo): o brilho acima do limiar (objetos emissivos e superficies muito claras) vira um halo ao redor.
   bool bloom = false;
   f32 bloomThreshold = 0.75f;           // limiar de luminancia linear (0..1)

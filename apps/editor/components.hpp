@@ -96,7 +96,6 @@ struct MeshRenderer {
   bool fogOn = false;
   bool doubleSided = false;             // desenha as duas faces
   bool sspEnabled = false;              // ativa Subsurface Prismatic (curva de 3 tons) neste objeto
-  bool rciEnabled = false;              // ativa Receive Color Influence (tint local leve de objetos iluminados proximos)
   std::uint8_t shaderMode = 0;          // 0=PBR, 1=Unlit, 2=Glossy, 3=Reflective, 4=Hologram, 5=Toon, 6=Emissive
   std::uint8_t blendMode = 0;           // 0=Opaque, 1=Alpha Clip, 2=Transparent, 3=Additive
   int node = -1;
@@ -112,9 +111,6 @@ struct MeshRenderer {
   float alphaCutoff = 0.f;              // 0..1; > 0 descarta pixels transparentes (objeto com opacidade < 1)
   float clearcoat = 0.f;                // 0..1: verniz especular misturavel (estilo Blender Principled BSDF)
   float transmission = 0.f;             // 0..1: vidro/transmissao misturavel (estilo Blender Principled BSDF)
-  float rciDistance = 4.5f;             // raio (m) para receber influencia de cor local (RCI)
-  float rciIntensity = 1.f;             // intensidade da influencia de cor local (0..2)
-  std::uint64_t rciLayerMask = ~0ull;   // mascara de RenderLayers dos objetos que influenciam a cor (RCI)
 
   const char* modelPath() const { return MeshStringPool::instance().c_str(modelId); }
   const char* texturePath() const { return MeshStringPool::instance().c_str(textureId); }
@@ -125,8 +121,6 @@ struct MeshRenderer {
   void setMaterialName(std::string_view s) { materialId = MeshStringPool::instance().intern(s.substr(0, 63)); }
   void setNormalMapPath(std::string_view s) { normalMapId = MeshStringPool::instance().intern(s); }
 };
-// Limite subiu para 152 B: rciDistance + rciLayerMask (+12 B). Ainda compacto; as flags (bool) ficam
-// separadas porque agrupa-las em bits mudaria todo o codigo que le essas flags.
 static_assert(sizeof(MeshRenderer) <= 160, "MeshRenderer deve permanecer compacto (<= 160 B)");
 
 // Material trocado so em uma parte (indice) de um modelo importado.
@@ -182,18 +176,34 @@ struct SpriteRenderer {
 // Shape do quad de sprite no MeshRenderer derivado (0..9 sao as formas primitivas e os modelos).
 inline constexpr int kSpriteShape = 10;
 
-// Sonda de iluminacao / mapa de reflexo local (Light Probe / Reflection Probe para Light Prism GI + IBL).
+// Indirect Light Probe: captura a cena ao redor e vira luz indireta difusa (SH9) dentro do raio. Sem reflexos.
 struct LightProbeComp {
   float radius = 15.f;        // raio de influencia em metros
-  float intensity = 1.f;      // multiplicador de irradiancia / reflexo
+  float intensity = 1.f;      // multiplicador da luz indireta capturada
   int resolution = 64;        // resolucao de cada face do cubemap (32, 64, 128, 256)
   bool autoBake = true;       // atualiza automaticamente ao carregar a cena
   bool realtime = false;      // atualiza em tempo real (mais pesado)
-  // Projecao em caixa (parallax): a sala em volta da sonda. O reflexo e consultado no ponto em que o raio bate nesta caixa,
-  // assim ele acompanha a geometria ao mover a camera. Desligado: o reflexo e tratado como vindo do infinito.
-  bool boxProjection = true;
-  float boxHalf[3] = {4.f, 4.f, 4.f};   // meia-medida da sala em metros (X, Y, Z)
+  float transition = 3.f;     // transicao (m): a luz entra e sai gradualmente nessa faixa perto da borda do raio
+  bool occlusion = true;      // so vale se nenhuma parede (malha) cortar o caminho entre a camera e o centro da sonda
+  float occlusionFade = 0.5f; // tempo (s) para a luz sumir/voltar quando a camera cruza uma parede (transicao no tempo)
+  bool bloom = false;         // liga o bloom enquanto a camera esta dentro do raio (forca = bloom da cena, ou 0.5)
+  float insideExposure = 0.f; // EV dentro do raio: + mais brilho, - mais escuro (aplicado so com a camera dentro)
+  std::uint8_t shape = 0;     // 0 = esfera (usa radius); 1 = caixa alinhada ao mundo (usa boxHalf)
+  float boxHalf[3] = {15.f, 15.f, 15.f};   // caixa: meias-medidas em X, Y, Z (metros) a partir do centro da sonda
 };
+
+// Distancia com sinal (m) de um ponto ate a superficie da area da sonda; q = ponto - centro da sonda. < 0 dentro, > 0 fora.
+// Esfera: |q| - raio. Caixa: distancia com sinal de uma caixa alinhada ao mundo (a mesma conta de SDF de caixa).
+inline float probeSignedDistance(const LightProbeComp& lp, const float q[3]) {
+  if (lp.shape == 0) return std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) - lp.radius;
+  float outside[3], inside = -1e30f;
+  for (int i = 0; i < 3; ++i) {
+    const float a = std::fabs(q[i]) - lp.boxHalf[i];
+    outside[i] = std::max(a, 0.f);
+    inside = std::max(inside, a);
+  }
+  return std::sqrt(outside[0] * outside[0] + outside[1] * outside[1] + outside[2] * outside[2]) + std::min(inside, 0.f);
+}
 
 // Espelho planar (docs/planos/54): a superficie plana deste objeto mostra a cena refletida. A presenca do componente liga
 // o espelho. O objeto deve ser um plano (a normal e o eixo Y local). Sem o componente, a malha e desenhada como antes.
@@ -864,10 +874,6 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
     if (mr->clearcoat > 0.f) o.set("clearcoat", static_cast<double>(mr->clearcoat));
     if (mr->transmission > 0.f) o.set("transmission", static_cast<double>(mr->transmission));
     if (mr->sspEnabled) o.set("sspEnabled", true);
-    if (mr->rciEnabled) o.set("rciEnabled", true);
-    if (std::abs(mr->rciDistance - 4.5f) > 1e-4f) o.set("rciDistance", static_cast<double>(mr->rciDistance));
-    if (std::abs(mr->rciIntensity - 1.f) > 1e-4f) o.set("rciIntensity", static_cast<double>(mr->rciIntensity));
-    if (mr->rciLayerMask != ~0ull) o.set("rciLayerMask", std::to_string(mr->rciLayerMask));
     j.set("mesh", o);
   }
   if (auto* sp = w.get<SpriteRenderer>(e)) {
@@ -966,10 +972,12 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
   if (auto* lp = w.get<LightProbeComp>(e)) {
     Json o = Json::object();
     o.set("radius", static_cast<double>(lp->radius)); o.set("intensity", static_cast<double>(lp->intensity)); o.set("resolution", static_cast<double>(lp->resolution));
-    o.set("autoBake", lp->autoBake); o.set("realtime", lp->realtime); o.set("boxProjection", lp->boxProjection);
-    Json half = Json::array();
-    for (float v : lp->boxHalf) half.push(Json(static_cast<double>(v)));
-    o.set("boxHalf", half);
+    o.set("autoBake", lp->autoBake); o.set("realtime", lp->realtime);
+    o.set("transition", static_cast<double>(lp->transition)); o.set("occlusion", lp->occlusion);
+    o.set("occlusionFade", static_cast<double>(lp->occlusionFade));
+    o.set("bloom", lp->bloom); o.set("insideExposure", static_cast<double>(lp->insideExposure));
+    o.set("shape", static_cast<double>(lp->shape));
+    o.set("boxHalfX", static_cast<double>(lp->boxHalf[0])); o.set("boxHalfY", static_cast<double>(lp->boxHalf[1])); o.set("boxHalfZ", static_cast<double>(lp->boxHalf[2]));
     j.set("lightProbe", o);
   }
   if (auto* pm = w.get<PlanarMirrorComp>(e)) {   // espelho planar: configuracao vai para a cena
@@ -1074,16 +1082,6 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
     m.clearcoat = ser::clampNum(o, "clearcoat", 0.f, 0.f, 1.f);
     m.transmission = ser::clampNum(o, "transmission", 0.f, 0.f, 1.f);
     m.sspEnabled = ser::flag(o, "sspEnabled", false);
-    m.rciEnabled = ser::flag(o, "rciEnabled", false);
-    m.rciDistance = ser::clampNum(o, "rciDistance", 4.5f, 0.1f, 50.f);
-    m.rciIntensity = ser::clampNum(o, "rciIntensity", 1.f, 0.f, 2.f);
-    if (o.has("rciLayerMask")) {
-      if (o["rciLayerMask"].isString()) {
-        m.rciLayerMask = std::strtoull(o["rciLayerMask"].asString().c_str(), nullptr, 10);
-      } else if (o["rciLayerMask"].isNumber()) {
-        m.rciLayerMask = static_cast<std::uint64_t>(o["rciLayerMask"].asNumber(0.0));
-      }
-    }
     if (m.shape < 0 || m.shape > 9) m.shape = 0;
     w.add<MeshRenderer>(e, m);
   }
@@ -1234,18 +1232,20 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
     }
     w.add<ToolsComp>(e, tl);
   }
-  if (j.has("lightProbe")) {   // sonda de reflexo: a configuracao vai para a cena (o atlas baked nao; ele e refeito ao abrir)
+  if (j.has("lightProbe")) {   // Indirect Light Probe: a configuracao vai para a cena (a luz indireta baked nao; ela e refeita ao abrir)
     const auto& o = j["lightProbe"]; LightProbeComp lp;
     lp.radius = static_cast<float>(o["radius"].asNumber(lp.radius)); lp.intensity = static_cast<float>(o["intensity"].asNumber(lp.intensity));
     lp.resolution = static_cast<int>(o["resolution"].asNumber(lp.resolution));
     lp.autoBake = ser::flag(o, "autoBake", lp.autoBake); lp.realtime = ser::flag(o, "realtime", lp.realtime);
-    lp.boxProjection = ser::flag(o, "boxProjection", lp.boxProjection);
-    int k = 0;
-    for (const auto& v : o["boxHalf"].items()) {
-      if (k >= 3) break;
-      lp.boxHalf[k] = static_cast<float>(v.asNumber(lp.boxHalf[k]));
-      ++k;
-    }
+    lp.transition = ser::clampNum(o, "transition", 3.f, 0.f, 50.f);
+    lp.occlusion = ser::flag(o, "occlusion", lp.occlusion);
+    lp.occlusionFade = ser::clampNum(o, "occlusionFade", 0.5f, 0.f, 5.f);
+    lp.bloom = ser::flag(o, "bloom", lp.bloom);
+    lp.insideExposure = ser::clampNum(o, "insideExposure", 0.f, -4.f, 4.f);
+    lp.shape = static_cast<std::uint8_t>(std::clamp(static_cast<int>(ser::num(o, "shape", 0.f)), 0, 1));
+    lp.boxHalf[0] = ser::clampNum(o, "boxHalfX", 15.f, 0.5f, 200.f);
+    lp.boxHalf[1] = ser::clampNum(o, "boxHalfY", 15.f, 0.5f, 200.f);
+    lp.boxHalf[2] = ser::clampNum(o, "boxHalfZ", 15.f, 0.5f, 200.f);
     w.add<LightProbeComp>(e, lp);
   }
   if (j.has("planarMirror")) {   // espelho planar: valores limitados a faixas seguras
