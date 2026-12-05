@@ -24,6 +24,7 @@ endfunction()
 # ---------------------------------------------------------------------------
 lp_add_test(lp_tests test_main.cpp)
 lp_add_test(lp_cluster_tests test_cluster.cpp)
+lp_add_test(lp_bvh_flat_tests test_bvh_flat.cpp)
 
 # ---------------------------------------------------------------------------
 # Testes que também precisam do renderizador por software.

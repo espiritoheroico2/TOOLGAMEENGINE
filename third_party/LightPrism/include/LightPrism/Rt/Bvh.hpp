@@ -98,6 +98,21 @@ private:
     uint32_t m_depth = 0;
 };
 
+// Layout plano para GPU (compute shader sem DXR/ray query): só arrays de POD, sem ponteiros.
+//   nodes   : BvhNode[] (32 B; mesmo layout de shaders/Rt/Bvh.hlsli)
+//   verts   : 9 floats por triângulo (v0,v1,v2), na ORDEM DAS FOLHAS (índice = leftOrFirst + i)
+//   triIndex: posição de folha -> índice original do triângulo (buffer opcional na GPU para recuperar o id)
+struct FlatBvh {
+    std::vector<BvhNode> nodes;
+    std::vector<float> verts;
+    std::vector<uint32_t> triIndex;
+    bool Empty() const { return nodes.empty(); }
+};
+FlatBvh ExportFlat(const Bvh& bvh);
+// Travessia sobre o layout plano (a mesma lógica que o shader executa). Mesma semântica de Bvh::Intersect/Occluded.
+bool IntersectFlat(const FlatBvh& f, const Ray& r, Hit& hit, TraversalStats* st = nullptr);
+bool OccludedFlat(const FlatBvh& f, const Ray& r, TraversalStats* st = nullptr);
+
 // Referência O(n) para testes.
 bool IntersectBruteForce(const std::vector<Triangle>& tris, const Ray& r, Hit& hit);
 bool IntersectTriangle(const Triangle& t, const Ray& r, float tMax, float& tHit, float& u, float& v);
