@@ -16,11 +16,13 @@ cbuffer RtReflCB : register(b0) {
   float4 sizeParams;  // x = largura, y = altura, z = roughCutoff, w = blur
   float4 aoGiParams;  // x = aoRays, y = aoRadius, z = giRays, w = giDist
   float4 lightParams; // x = localLightCount
+  float4 budgetParams; // x = distancia (m) em que o orcamento de raios comeca a cair, y = distancia em que chega ao minimo; w = semente por quadro (0 = ruido fixo, sem acumulacao temporal)
 };
 
 struct RtInstInfo {
   float4 albedoRough;   // rgb = albedo linear, w = roughness
   float4 emissiveMetal; // rgb = emissive linear, w = metallic
+  float4 layer;         // x = bits de reflexo (bit 0 = recebe, bit 1 = aparece em reflexos), igual ao GBuf.z do SSR
 };
 
 struct RtLocalLight {
@@ -40,6 +42,9 @@ Texture2D<float4> Src  : register(t1);
 StructuredBuffer<RtInstInfo> RtInst : register(t2);
 StructuredBuffer<RtLocalLight> RtLights : register(t3);
 RaytracingAccelerationStructure SceneTlas : register(t4);
+// Emissor para a amostragem direta do GI (mesmo layout de RtEmTri em gpu_renderer.hpp; lista vinda da BVH do Light Prism).
+struct LpEmTri { float4 v0; float4 e1; float4 e2; float4 emis; };
+StructuredBuffer<LpEmTri> LpEm : register(t5);
 RWStructuredBuffer<RtPixelOut> RtReflOut : register(u0);
 
 float SmoothStep01(float t) { t = saturate(t); return t * t * (3.0 - 2.0 * t); }
@@ -97,7 +102,9 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
   const float3 nv = OctDecode(g.xy * 2.0 - 1.0);
   const float3 N = normalize(right.xyz * nv.x + up.xyz * nv.y - fwd.xyz * nv.z);
   const float3 origin = P + N * (0.02 + d * 0.001);
-  const float rot = Ign(float2(id.xy)) * 6.2831853;
+  // Semente por quadro (acumulacao temporal): desloca o ruido do GI/AO/emissor a cada quadro; w = 0 mantem o ruido fixo por pixel.
+  const float2 seedOff = float2(5.588238, 5.588238) * budgetParams.w;
+  const float rot = Ign(float2(id.xy) + seedOff) * 6.2831853;
   float3 T, B;
   BuildBasis(N, T, B);
 
@@ -121,19 +128,34 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
         if (dot(cone, N) > 0.05) R = cone;
       }
 
-      RayDesc ray;
-      ray.Origin = origin;
-      ray.Direction = R;
-      ray.TMin = 0.002;
-      ray.TMax = max(1.0, fwd.w);
+      // Filtro de camadas (igual ao SSR): objeto cujo bit "aparece em reflexos" esta desligado e atravessado. Ate 4 trechos
+      // do mesmo raio: a cada objeto atravessado o raio continua do outro lado, com o alcance que sobra.
+      const float rayMax = max(1.0, fwd.w);
+      float totalT = 0.0;
+      float3 segO = origin;
+      uint hitInst = 0u;
+      bool isHit = false;
+      [loop] for (uint pass = 0u; pass < 4u; ++pass) {
+        RayDesc seg;
+        seg.Origin = segO;
+        seg.Direction = R;
+        seg.TMin = (pass == 0u) ? 0.002 : 0.01;
+        seg.TMax = rayMax - totalT;
+        if (seg.TMax <= 0.01) break;
+        RayQuery<RAY_FLAG_NONE> rq;
+        rq.TraceRayInline(SceneTlas, RAY_FLAG_NONE, 0xFF, seg);
+        while (rq.Proceed()) { }
+        if (rq.CommittedStatus() != COMMITTED_TRIANGLE_HIT) break;
+        const float segT = rq.CommittedRayT();
+        const uint inst = rq.CommittedInstanceID();
+        totalT += segT;
+        if ((((uint)(RtInst[inst].layer.x + 0.5)) & 2u) != 0u) { isHit = true; hitInst = inst; break; }
+        segO = segO + R * segT;
+      }
 
-      RayQuery<RAY_FLAG_NONE> q;
-      q.TraceRayInline(SceneTlas, RAY_FLAG_NONE, 0xFF, ray);
-      while (q.Proceed()) { }
-
-      if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
-        const float hitT = q.CommittedRayT();
-        const float3 hitP = ray.Origin + R * hitT;
+      if (isHit) {
+        const float hitT = totalT;
+        const float3 hitP = origin + R * hitT;
         float3 hitCol = float3(0.0, 0.0, 0.0);
         bool usedScreen = false;
 
@@ -159,7 +181,7 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
         }
 
         if (!usedScreen) {
-          const RtInstInfo info = RtInst[q.CommittedInstanceID()];
+          const RtInstInfo info = RtInst[hitInst];
           const float3 hitN = normalize(lerp(-R, float3(0.0, 1.0, 0.0), 0.35));
           float sunVis = 1.0;
           if (sunColor.w > 0.5 && dot(hitN, sunDir.xyz) > 0.0) {
@@ -179,6 +201,8 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
           hitCol = direct + ambient + info.emissiveMetal.rgb;
         }
 
+        // Valor invalido (NaN) vira preto: sem isso um NaN contamina o reflexo e o quadro inteiro.
+        if (!all(hitCol == hitCol)) hitCol = float3(0.0, 0.0, 0.0);
         const float reach = 1.0 - SmoothStep01((hitT / max(1.0, fwd.w) - 0.75) / 0.25);
         o.refl = float4(hitCol, weight * reach);
       } else {
@@ -190,8 +214,15 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
 
   // 2) Iluminacao Global RT (bit 1): rebatimento difuso de cor (sol + emissivos + ceu)
   if ((flags & 2u) != 0u) {
-    const uint nGi = clamp((uint)(aoGiParams.z + 0.5), 1u, 16u);
+    // Orcamento por distancia: perto da camera usa todos os raios de GI; longe cai para um quarto (minimo 1).
+    // Objetos distantes ocupam poucos pixels, entao o ruido extra quase nao aparece e o custo cai bastante.
+    const float budgetT = SmoothStep01((d - budgetParams.x) / max(1.0, budgetParams.y - budgetParams.x));
+    const uint nGiFull = clamp((uint)(aoGiParams.z + 0.5), 1u, 16u);
+    const uint nGi = max(1u, (uint)(lerp((float)nGiFull, max(1.0, (float)nGiFull * 0.25), budgetT) + 0.5));
     const float giDist = max(0.5, aoGiParams.w);
+    // Com amostragem direta (flag 32 e lista de emissores), a emissao nao entra no acerto: o bloco abaixo cobre os emissores.
+    const uint nEm = (uint)max(0.0, budgetParams.z + 0.5);
+    const bool directEm = (flags & 32u) != 0u && nEm > 0u;
     float3 giSum = float3(0.0, 0.0, 0.0);
     [loop] for (uint s = 0u; s < nGi; ++s) {
       const float3 dir = CosineHemisphere(s, nGi, rot + 1.17, N, T, B);
@@ -223,9 +254,47 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
         const float3 direct = (sunColor.w > 0.5) ? (info.albedoRough.rgb * sunColor.rgb * (sunDir.w * ndl * sunVis / 3.14159265)) : float3(0.0, 0.0, 0.0);
         const float3 amb = info.albedoRough.rgb * skyColor.rgb * 0.25;
         const float att = 1.0 - SmoothStep01(gq.CommittedRayT() / giDist);
-        giSum += (direct + amb + info.emissiveMetal.rgb) * att;
+        giSum += (direct + amb + (directEm ? float3(0.0, 0.0, 0.0) : info.emissiveMetal.rgb)) * att;
       } else {
         giSum += skyColor.rgb * 0.18;
+      }
+      // Amostragem direta de emissor: sorteia um triangulo (escolha por potencia, busca binaria na CDF em v0.w) e um ponto nele,
+      // com raio de sombra contra o TLAS. Estimador (1/pi) * Le * cosS * cosL * area / d^2, dividido pela probabilidade p (e1.w).
+      if (directEm) {
+        const float r1 = Ign(float2(id.xy) + float2(s * 7.31, 1.17) + seedOff);
+        const float r2 = Ign(float2(id.yx) + float2(s * 3.17, 5.83) + seedOff);
+        const float r3 = Ign(float2(id.xy) * 0.5 + float2(11.3, s * 2.71) + seedOff);
+        uint lo = 0u, hi = nEm - 1u;
+        while (lo < hi) { const uint mid = (lo + hi) >> 1; if (LpEm[mid].v0.w > r1) hi = mid; else lo = mid + 1u; }
+        const LpEmTri em = LpEm[lo];
+        const float su = sqrt(r2);
+        const float3 Q = em.v0.xyz + em.e1.xyz * (1.0 - su) + em.e2.xyz * (su * r3);
+        const float3 cr = cross(em.e1.xyz, em.e2.xyz);
+        const float area2 = length(cr);   // = 2 x area do triangulo
+        if (area2 > 1e-8) {
+          const float3 nL = cr / area2;
+          const float3 Lv = Q - origin;
+          const float d2 = max(dot(Lv, Lv), 0.09);
+          const float dl = sqrt(d2);
+          const float3 wi = Lv / dl;
+          const float cosS = dot(N, wi);
+          const float cosL = abs(dot(nL, wi));
+          if (cosS > 0.0 && cosL > 1e-4 && dl < giDist) {
+            RayDesc eray;
+            eray.Origin = origin;
+            eray.Direction = wi;
+            eray.TMin = 0.005;
+            eray.TMax = dl - 0.02;
+            RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> eq;
+            eq.TraceRayInline(SceneTlas, RAY_FLAG_NONE, 0xFF, eray);
+            while (eq.Proceed()) { }
+            if (eq.CommittedStatus() != COMMITTED_TRIANGLE_HIT) {
+              const float att = 1.0 - SmoothStep01(dl / giDist);
+              const float invP = 1.0 / max(em.e1.w, 1e-12);   // 1/p do emissor sorteado
+              giSum += em.emis.rgb * (cosS * cosL * (0.5 * area2) * invP / (3.14159265 * d2)) * att;
+            }
+          }
+        }
       }
     }
     o.giAo.rgb += (giSum / float(nGi)) * (0.45 * (1.0 - metal * 0.6));
@@ -233,7 +302,10 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
 
   // 3) Oclusao Ambiente RT (bit 2): hemisferio com any-hit
   if ((flags & 4u) != 0u) {
-    const uint nAo = clamp((uint)(aoGiParams.x + 0.5), 1u, 32u);
+    // Mesmo orcamento por distancia para a AO (ate 32 raios perto, um quarto longe).
+    const float budgetAo = SmoothStep01((d - budgetParams.x) / max(1.0, budgetParams.y - budgetParams.x));
+    const uint nAoFull = clamp((uint)(aoGiParams.x + 0.5), 1u, 32u);
+    const uint nAo = max(1u, (uint)(lerp((float)nAoFull, max(1.0, (float)nAoFull * 0.25), budgetAo) + 0.5));
     const float aoR = max(0.05, aoGiParams.y);
     float occ = 0.0;
     [loop] for (uint s = 0u; s < nAo; ++s) {
@@ -294,5 +366,8 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
     o.giAo.rgb -= shadowSub;
   }
 
+  // Saida sem NaN: um NaN aqui apaga o pixel na composicao.
+  if (!all(o.giAo == o.giAo)) o.giAo = float4(0.0, 0.0, 0.0, 1.0);
+  if (!all(o.refl == o.refl)) o.refl = float4(0.0, 0.0, 0.0, 0.0);
   RtReflOut[idx] = o;
 }

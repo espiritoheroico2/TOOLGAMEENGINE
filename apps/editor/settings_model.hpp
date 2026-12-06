@@ -11,16 +11,17 @@
 
 namespace editor::settings_model {
 
-inline constexpr int kTabCount = 13;
+inline constexpr int kTabCount = 14;
 
-// Categorias da janela, na ordem de cima para baixo (a chave e a mesma usada pela traducao, T(...)):
-inline constexpr int kTabGraphics = 0, kTabQuality = 1, kTabLighting = 2, kTabAdvancedLight = 3, kTabPost = 4,
-                     kTabOptimization = 5, kTabPhysics = 6, kTabSound = 7, kTabInterface = 8, kTabLanguage = 9,
-                     kTabProject = 10, kTabExport = 11, kTabPlatform = 12;
+// Categorias da janela, na ordem de cima para baixo (a chave e a mesma usada pela traducao, T(...)). Raytracing fica logo
+// abaixo de Quality, acima de Light and Shadows. Os menus usam estas constantes, nao numeros fixos.
+inline constexpr int kTabGraphics = 0, kTabQuality = 1, kTabRaytracing = 2, kTabLighting = 3, kTabAdvancedLight = 4,
+                     kTabPost = 5, kTabOptimization = 6, kTabPhysics = 7, kTabSound = 8, kTabInterface = 9,
+                     kTabLanguage = 10, kTabProject = 11, kTabExport = 12, kTabPlatform = 13;
 inline constexpr const char* kTabNames[kTabCount] = {
-    "Graphics API", "Quality", "Light and Shadows", "Advanced Light", "Post Processing",
-    "Optimization", "Physics", "Sound", "Interface", "Language",
-    "Project", "Export Settings", "Platform Settings"};
+    "Graphics API", "Quality", "Raytracing", "Light and Shadows", "Advanced Light",
+    "Post Processing", "Optimization And Tools", "Physics", "Sound", "Interface",
+    "Language", "Project", "Export Settings", "Platform Settings"};
 
 // Limites da aba Optimizing. A escala da interface usa a mesma faixa do tema (70% a 200%);
 // o cache de malhas evita crescer sem limite e o modo ocioso reduz o trabalho entre interacoes.

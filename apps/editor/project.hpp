@@ -314,6 +314,52 @@ inline constexpr float kFsrQualityFactor[5] = {1.3f, 1.5f, 1.7f, 2.0f, 3.0f};
   return (r.fsr1 || r.fsr4) ? fsrRenderScale(r) : sliderScale;
 }
 
+// Presets de ray tracing (Settings > Raytracing). Cada preset liga um conjunto de recursos e um numero de amostras; so
+// mexe nos campos de RT (nao toca em luzes, sombras de mapa, FSR nem no backend: a escolha DXR / Light Prism fica na linha
+// "RT backend"). Ultra Low desliga o RT. Custom nao muda nada: e o nome mostrado quando os valores nao batem com um preset.
+// GI (iluminacao global por raio) fica desligada em todos os presets: e o recurso mais caro, entao e ligado a mao.
+inline constexpr int kRtPresetCount = 6;    // Ultra Low, Low, Standard, High, Ultra e Custom
+inline constexpr int kRtPresetCustom = 5;
+inline void applyRaytracingPreset(int preset, tool::LightingSettings& L) {
+  const int p = std::clamp(preset, 0, kRtPresetCount - 1);
+  if (p == kRtPresetCustom) return;
+  static constexpr int kScale[5] = {2, 1, 1, 0, 0};                        // 0 Full, 1 Half, 2 Quarter
+  static constexpr float kShadowDist[5] = {40.f, 60.f, 80.f, 120.f, 200.f};
+  static constexpr float kShadowSoft[5] = {0.f, 0.02f, 0.03f, 0.04f, 0.06f};
+  static constexpr tool::u32 kShadowSamples[5] = {1, 1, 2, 4, 8};
+  static constexpr tool::u32 kAoRays[5] = {4, 8, 12, 16, 24};
+  L.rayTracing = p != 0;
+  L.rtScale = kScale[p];
+  L.rtDenoise = true;
+  L.rtDenoiseStrength = 0.85f;
+  L.rtShadows = p != 0;
+  L.rtShadowDistance = kShadowDist[p];
+  L.rtShadowSoftness = kShadowSoft[p];
+  L.rtShadowSamples = kShadowSamples[p];
+  L.rtLocalShadows = p >= 3;
+  L.rtAo = p >= 2;
+  L.rtAoRays = kAoRays[p];
+  L.rtAoRadius = 0.6f;
+  L.rtReflections = p == 4;
+  L.rtReflectionDistance = 50.f;
+  L.rtGi = false;
+}
+// Indice do preset que bate com os campos de RT atuais, ou Custom quando nenhum bate (o usuario mexeu em algo).
+[[nodiscard]] inline int matchRaytracingPreset(const tool::LightingSettings& L) {
+  for (int p = 0; p < kRtPresetCustom; ++p) {
+    tool::LightingSettings want = L;
+    applyRaytracingPreset(p, want);
+    if (want.rayTracing == L.rayTracing && want.rtScale == L.rtScale && want.rtDenoise == L.rtDenoise &&
+        want.rtDenoiseStrength == L.rtDenoiseStrength && want.rtShadows == L.rtShadows &&
+        want.rtShadowDistance == L.rtShadowDistance && want.rtShadowSoftness == L.rtShadowSoftness &&
+        want.rtShadowSamples == L.rtShadowSamples && want.rtLocalShadows == L.rtLocalShadows && want.rtAo == L.rtAo &&
+        want.rtAoRays == L.rtAoRays && want.rtAoRadius == L.rtAoRadius && want.rtReflections == L.rtReflections &&
+        want.rtReflectionDistance == L.rtReflectionDistance && want.rtGi == L.rtGi)
+      return p;
+  }
+  return kRtPresetCustom;
+}
+
 // Presets graficos globais (Settings > Graphics and API): ajusta sombras, luzes, SSAO, bloom, oclusao, AA e escala.
 // Nunca altera Ray Tracing nem FSR.
 inline constexpr int kGraphicsPresetCount = 6;
@@ -455,8 +501,11 @@ inline tool::Json saveLightingSettings(const tool::LightingSettings& s) {
   o.set("ssrThickness", static_cast<double>(s.ssrThickness)); o.set("ssrRoughCutoff", static_cast<double>(s.ssrRoughCutoff));
   o.set("ssrBlur", static_cast<double>(s.ssrBlur));
   o.set("ssrIgnoreCullDist", static_cast<double>(s.ssrIgnoreCullDist));
+  o.set("tyndall", s.tyndall); o.set("tyndallIntensity", static_cast<double>(s.tyndallIntensity));
+  o.set("tyndallDensity", static_cast<double>(s.tyndallDensity)); o.set("tyndallDecay", static_cast<double>(s.tyndallDecay));
+  o.set("tyndallSamples", static_cast<double>(s.tyndallSamples));
   o.set("rayTracing", s.rayTracing); o.set("rtBackend", s.rtBackend); o.set("rtScale", s.rtScale);
-  o.set("rtDenoise", s.rtDenoise); o.set("rtDenoiseStrength", static_cast<double>(s.rtDenoiseStrength));
+  o.set("rtDenoise", s.rtDenoise); o.set("rtDenoiseStrength", static_cast<double>(s.rtDenoiseStrength)); o.set("rtTemporal", s.rtTemporal);
   o.set("rtAo", s.rtAo); o.set("rtAoRays", static_cast<double>(s.rtAoRays)); o.set("rtAoRadius", static_cast<double>(s.rtAoRadius));
   o.set("rtShadows", s.rtShadows); o.set("rtLocalShadows", s.rtLocalShadows); o.set("rtShadowDistance", static_cast<double>(s.rtShadowDistance));
   o.set("rtShadowSoftness", static_cast<double>(s.rtShadowSoftness)); o.set("rtShadowSamples", static_cast<double>(s.rtShadowSamples));
@@ -496,10 +545,16 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.ssrRoughCutoff = ser::clampNum(o, "ssrRoughCutoff", 0.55f, 0.15f, 1.f);
   s.ssrBlur = ser::clampNum(o, "ssrBlur", 1.f, 0.f, 1.f);
   s.ssrIgnoreCullDist = ser::clampNum(o, "ssrIgnoreCullDist", 0.f, 0.f, 200.f);
+  s.tyndall = ser::flag(o, "tyndall", false);   // projeto antigo sem o campo: Tyndall desligado
+  s.tyndallIntensity = ser::clampNum(o, "tyndallIntensity", 0.6f, 0.f, 2.f);
+  s.tyndallDensity = ser::clampNum(o, "tyndallDensity", 0.9f, 0.1f, 1.f);
+  s.tyndallDecay = ser::clampNum(o, "tyndallDecay", 0.95f, 0.85f, 0.99f);
+  s.tyndallSamples = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "tyndallSamples", 48.f)), 8, 64));
   s.rayTracing = ser::flag(o, "rayTracing", true);
   s.rtBackend = std::clamp(static_cast<int>(ser::num(o, "rtBackend", 0.f)), 0, 3);
   s.rtScale = std::clamp(static_cast<int>(ser::num(o, "rtScale", 0.f)), 0, 2);
   s.rtDenoise = ser::flag(o, "rtDenoise", true);
+  s.rtTemporal = ser::flag(o, "rtTemporal", false);
   s.rtDenoiseStrength = ser::clampNum(o, "rtDenoiseStrength", 0.85f, 0.f, 1.f);
   s.rtAo = ser::flag(o, "rtAo", false);
   s.rtAoRays = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "rtAoRays", 16.f)), 1, 64));
@@ -515,7 +570,7 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.rtReflections = ser::flag(o, "rtReflections", false);
   s.rtReflectionDistance = ser::clampNum(o, "rtReflectionDistance", 50.f, 1.f, 1000.f);
   s.rtGi = ser::flag(o, "rtGi", false);
-  s.rtGiRays = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "rtGiRays", 4.f)), 1, 16));
+  s.rtGiRays = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "rtGiRays", 2.f)), 1, 16));
   s.rtGiDistance = ser::clampNum(o, "rtGiDistance", 8.f, 0.5f, 200.f);
   s.bloom = ser::flag(o, "bloom", false);
   s.bloomThreshold = ser::clampNum(o, "bloomThreshold", 0.75f, 0.f, 1.f);

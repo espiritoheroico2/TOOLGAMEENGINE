@@ -52,7 +52,8 @@ inline Backend chooseBackend(Platform p, const std::vector<Backend>& available, 
 // Formatos de textura do RHI: cor (RGBA/BGRA), ponto flutuante e profundidade.
 // None = sem attachment de profundidade (PSO de passes so de cor, como o HiZ): sem isso o Diligent avisa que o DSV nao confere.
 // R8 (1 canal, 0..1) e R11G11B10F (HDR sem alfa, 4 bytes) existem para reduzir banda: AO, visibilidade do sol e glow.
-enum class Format : u8 { RGBA8, RGBA8_SRGB, BGRA8, RGBA16F, R32F, D32F, D24S8, BC1_UNORM, BC4_UNORM, R8, R11G11B10F, None };
+// RG16F (2 canais half) guarda os vetores de movimento (motion.hlsl).
+enum class Format : u8 { RGBA8, RGBA8_SRGB, BGRA8, RGBA16F, R32F, D32F, D24S8, BC1_UNORM, BC4_UNORM, R8, R11G11B10F, RG16F, None };
 // Descarte de faces: None, Back (padrao) ou Front.
 enum class CullMode : u8 { None, Back, Front };
 // Uso de um buffer: vertices, indices, uniform (cbuffer) ou storage (StructuredBuffer).
@@ -258,6 +259,8 @@ public:
   // Le a textura para a CPU como RGBA8, esperando a GPU. rgba recebe os pixels; w e h, as dimensoes.
   // Devolve false em falha.
   virtual bool readTexture(TextureId, std::vector<u8>&, u32&, u32&) { return false; }
+  // Le uma textura RG16F para a CPU como floats (x, y por pixel, w*h*2 valores, com sinal), esperando a GPU. So para testes.
+  virtual bool readTextureRg16f(TextureId, std::vector<float>&, u32&, u32&) { return false; }
   // Leitura sem esperar a GPU (para o editor): copia o alvo para um slot e devolve o quadro mais recente que a GPU
   // ja terminou. Retorna 1 = `rgba` recebeu um quadro novo (w, h preenchidos); 0 = ainda nao ha quadro novo, `rgba`
   // fica como estava; -1 = falha. Sem suporte, cai na leitura sincrona.

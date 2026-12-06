@@ -264,6 +264,7 @@ public:
     group_.push_back(g);
     flags_.push_back(d.flags); owner_.push_back(d.owner);
     dirty_.push_back(0);
+    if (motion_) { prevWorld_.push_back(world_.back()); movedAt_.push_back(0); }   // objeto novo: anterior = atual (velocidade zero)
     if (++groups_[g].count == 1u) groups_[g].singleDense = dense;
     else groups_[g].singleDense = kEmNone;
     ++meshes_[d.mesh].refs;
@@ -295,19 +296,31 @@ public:
       slotDense_[slotOf_[d]] = d;
       dirty_[d] = 0;                  // a marca antiga pertencia ao removido
       markDirty(d, kDirtyFull);       // o movido ocupa um indice novo na GPU
+      if (motion_) {                  // a memoria de movimento acompanha o proxy que mudou de indice
+        prevWorld_[d] = prevWorld_[last]; movedAt_[d] = movedAt_[last];
+        if (movedAt_[d] == motionTick_) movedList_.push_back(d);
+      }
     }
     world_.pop_back(); params_.pop_back(); mesh_.pop_back(); mat_.pop_back(); group_.pop_back();
     flags_.pop_back(); owner_.pop_back(); slotOf_.pop_back(); dirty_.pop_back();   // entradas velhas na lista de sujos sao ignoradas em takeUpdates
+    if (motion_) { prevWorld_.pop_back(); movedAt_.pop_back(); }
     ++stats_.removed;
     return true;
   }
 
   // Muda so a matriz de mundo. Sem mudanca de bits: nao suja (objeto parado custa zero).
   bool setWorld(ProxyHandle h, const Mat4& w) { return setWorld34(h, toMat34(w)); }
-  bool setWorld34(ProxyHandle h, const Mat34& n) {
+  // `teleport` = salto de posicao (nao e movimento): a matriz anterior vira a nova e o objeto nao conta como "em movimento".
+  bool setWorld34(ProxyHandle h, const Mat34& n, bool teleport = false) {
     if (!alive(h)) return false;
     const u32 d = slotDense_[h.index];
     if (n == world_[d]) return false;
+    if (motion_) {
+      if (teleport) { prevWorld_[d] = n; movedAt_[d] = 0; }
+      else if (movedAt_[d] != motionTick_) {   // primeira mudanca neste quadro: guarda a matriz de antes; mudancas seguintes mantem a mesma
+        prevWorld_[d] = world_[d]; movedAt_[d] = motionTick_; movedList_.push_back(d);
+      }
+    }
     world_[d] = n;
     markDirty(d, kDirtyXform);
     return true;
@@ -360,6 +373,25 @@ public:
   EmMeshId meshAt(u32 dense) const { return mesh_[dense]; }
   EmMaterialId materialAt(u32 dense) const { return mat_[dense]; }
   const Mat34& worldAt(u32 dense) const { return world_[dense]; }
+
+  // ---- Vetores de movimento (docs/planos/motion_vectors.md, passo 3) ----
+  // Memoria da matriz anterior, DESLIGADA por padrao (zero custo e zero memoria): o GpuRenderer liga so quando um consumidor de
+  // velocidade existe. Ao ligar, tudo comeca parado (anterior = atual). "Quadro" aqui e o carimbo de advanceMotion(), que o dono
+  // chama UMA vez por quadro de jogo (antes das setWorld): varias vistas que desenham o mesmo quadro veem o mesmo estado.
+  void setMotionTracking(bool on) {
+    if (on == motion_) return;
+    motion_ = on; movedList_.clear();
+    if (on) { prevWorld_ = world_; movedAt_.assign(world_.size(), 0); }
+    else { prevWorld_.clear(); prevWorld_.shrink_to_fit(); movedAt_.clear(); movedAt_.shrink_to_fit(); }
+  }
+  bool motionTracking() const { return motion_; }
+  void advanceMotion() { ++motionTick_; movedList_.clear(); }
+  // O proxy mudou de matriz neste quadro (setWorld34 sem teleport depois do ultimo advanceMotion).
+  bool movedThisFrame(u32 dense) const { return motion_ && dense < movedAt_.size() && movedAt_[dense] == motionTick_; }
+  // Matriz do quadro anterior: so difere da atual se o proxy moveu neste quadro (parado = atual, velocidade de objeto zero).
+  const Mat34& prevWorldAt(u32 dense) const { return movedThisFrame(dense) ? prevWorld_[dense] : world_[dense]; }
+  // Indices densos que mudaram neste quadro (podem repetir ou ficar velhos depois de remove(): confira com movedThisFrame).
+  const std::vector<u32>& movedList() const { return movedList_; }
   // Esfera no mundo, CALCULADA SOB DEMANDA (a mesma conta do culling da GPU, que a recalcula da matriz a cada quadro: nao ha coluna
   // guardada, assim mover um objeto nao paga a conta na CPU). Util para testes e consultas na CPU.
   SphereBounds sphereAt(u32 dense) const { const Mat4 w = toMat4(world_[dense]); return transformSphere(w.m, meshes_[mesh_[dense]].bounds); }
@@ -528,6 +560,11 @@ private:
   // --- colunas densas dos proxies ---
   std::vector<u32> slotOf_;           // denso -> slot do handle
   std::vector<Mat34> world_;
+  std::vector<Mat34> prevWorld_;   // paralelo a world_; so existe com motion_ (setMotionTracking)
+  std::vector<u32> movedAt_;       // paralelo a world_: carimbo (motionTick_) da ultima mudanca de matriz; 0 = nunca
+  std::vector<u32> movedList_;
+  u32 motionTick_ = 1;
+  bool motion_ = false;
   std::vector<ProxyParams> params_;
   std::vector<EmMeshId> mesh_; std::vector<EmMaterialId> mat_; std::vector<EmGroupId> group_;
   std::vector<u32> flags_; std::vector<u64> owner_;

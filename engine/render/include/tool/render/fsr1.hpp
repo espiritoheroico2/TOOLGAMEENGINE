@@ -26,6 +26,9 @@ struct Fsr1CB {
   f32 rcasScale;     // 2^-stops (FsrRcasCon); 0 = sem nitidez
 };
 
+// RCAS desligado: nitidez 0 (ou menos) pula o passo de nitidez e a imagem sai direto do EASU.
+inline bool fsr1RcasOff(f32 sharpness) { return sharpness <= 0.f; }
+
 class Fsr1Pass {
 public:
   Fsr1Pass() = default;
@@ -88,6 +91,7 @@ public:
     dev_->updateBuffer(cbEasu_, &e, sizeof e);
     dev_->updateBuffer(cbRcas_, &r, sizeof r);
     fullscreen(easuTex_, easuPipe_, cbEasu_, src);
+    if (fsr1RcasOff(sharpness)) return easuTex_;   // RCAS desligado: o EASU ja e a saida final
     fullscreen(outTex_, rcasPipe_, cbRcas_, easuTex_);
     return outTex_;
   }

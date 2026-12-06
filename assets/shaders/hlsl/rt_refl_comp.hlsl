@@ -42,7 +42,11 @@ float4 RtReflCompPS(float4 pos : SV_Position) : SV_Target {
 
   float3 reflCol = c0.refl.rgb;
   float reflW = c0.refl.a;
+  // Reflexo invalido (NaN) nao entra na imagem: sem isso ele apaga o pixel.
+  if (!all(reflCol == reflCol) || !(reflW == reflW)) { reflCol = float3(0.0, 0.0, 0.0); reflW = 0.0; }
   float4 giAo = c0.giAo;
+  // NaN de GI/AO (vindo de um passe anterior) vira 'sem sombra': senao o max() abaixo escurece o pixel inteiro.
+  if (!all(giAo == giAo)) giAo = float4(0.0, 0.0, 0.0, 1.0);
 
   // Filtro bilateral matematico edge-aware (3x3 em espaco RT, ponderado por profundidade + normal do GBuf full-res).
   // Elimina ruido Monte Carlo de GI/AO/reflexo rugoso preservando bordas geometricas nitidas e faz upsampling limpo em Half/Quarter res.
@@ -73,6 +77,7 @@ float4 RtReflCompPS(float4 pos : SV_Position) : SV_Target {
         const float w = wS * wD * wN;
         if (w <= 1e-4) continue;
         const RtPixelOut cq = RtReflSrc[(uint)rq.y * rtW + (uint)rq.x];
+        if (!all(cq.giAo == cq.giAo)) continue;
         giSum += cq.giAo * w;
         giWsum += w;
         if (cq.refl.a > 0.0001) {

@@ -35,9 +35,19 @@
 #include "export.hpp"
 #include "spriteui_diagnostics.hpp"
 #include "selftest_p1.hpp"   // P1 (plano 56): efeitos de camera no PostFx
+#include "tool/render/motion_vectors.hpp"   // vetores de movimento da camera (passo 1)
 #include <algorithm>
+#include <functional>
 
 namespace editor {
+
+// Verificacoes extras que dependem de codigo do main.cpp (linhas da janela Settings). O main.cpp registra aqui antes
+// de rodar o selftest; runSelfTest chama no fim, com o mesmo Editor e o mesmo contador de checks.
+using SelfTestCheck = std::function<void(bool, const char*)>;
+inline std::function<void(Editor&, const SelfTestCheck&)>& selfTestExtra() {
+  static std::function<void(Editor&, const SelfTestCheck&)> f;
+  return f;
+}
 
 inline int runSelfTest(const std::string& samplesDir) {
   int fails = 0, checks = 0;
@@ -2092,6 +2102,9 @@ void main() {
     check(!none.fsr4 && !none.frameGen && none.fsrQuality == 1 && std::fabs(none.fsrSharpness - 0.2f) < 1e-6f, "FSR settings: missing keys give the defaults");
     tool::Json old = tool::Json::object(); old.set("fsr1Sharpness", 0.7);
     check(std::fabs(loadRenderSettings(old).fsrSharpness - 0.7f) < 1e-4f, "FSR settings: old fsr1Sharpness key is still read");
+    // RCAS (nitidez do FSR 1): sharpness 0 desliga o passo; qualquer valor acima de 0 mantem o passo.
+    check(tool::render::fsr1RcasOff(0.f) && tool::render::fsr1RcasOff(-0.5f) && !tool::render::fsr1RcasOff(0.01f) && !tool::render::fsr1RcasOff(1.f),
+          "FSR 1: sharpness 0 turns the RCAS pass off");
   }
 
   { // seletor de cor: a faixa de alfa do seletor chega ao float do dono (antes era desenhada e nao tinha arraste)
@@ -3033,7 +3046,10 @@ void main() {
     check(mr2 && mr2->sspEnabled, "MeshRenderer: sspEnabled JSON round-trip");
     check(sl2 && sl2->curve.enabled && std::abs(sl2->curve.wrap - 0.72f) < 1e-3f,
           "SssLocalComp: local SSP curve JSON round-trip");
-    check(settings_model::kTabCount == 13, "settings_model: 13 reorganized Settings categories");
+    check(settings_model::kTabCount == 14 && settings_model::kTabRaytracing == 2 &&
+              settings_model::kTabLighting == 3 &&
+              std::strcmp(settings_model::kTabNames[settings_model::kTabRaytracing], "Raytracing") == 0,
+          "settings_model: 14 Settings categories, Raytracing right after Quality (before Light and Shadows)");
     const float packed = tool::render::packShaderInfo(false, 0, 0.f, 0.f, 3u, true);
     const std::uint32_t bits = static_cast<std::uint32_t>(packed + 0.5f);
     check((bits & (1u << 21)) != 0u, "packShaderInfo: sspEnabled sets bit 21");
@@ -3054,6 +3070,354 @@ void main() {
     check(ls2.rtBackend == 2 && ls2.rtLocalShadows && std::abs(ls2.rtShadowSoftness - 0.06f) < 1e-3f &&
               ls2.rtShadowSamples == 4 && ls2.rtLayerMask == ((1ull << 0) | (1ull << 3)),
           "LightingSettings: rtBackend, rtLocalShadows, rtShadowSoftness, rtShadowSamples and rtLayerMask JSON round-trip");
+    {   // Presets de ray tracing (Settings > Raytracing): cada preset se reconhece depois de aplicado; Custom nao muda nada.
+      bool recognized = true;
+      for (int p = 0; p < ::editor::kRtPresetCustom; ++p) {
+        tool::LightingSettings applied;
+        ::editor::applyRaytracingPreset(p, applied);
+        if (::editor::matchRaytracingPreset(applied) != p) recognized = false;
+      }
+      check(recognized, "RT presets: each preset is recognized after it is applied");
+      tool::LightingSettings off, ultra;
+      ::editor::applyRaytracingPreset(0, off);
+      ::editor::applyRaytracingPreset(4, ultra);
+      check(!off.rayTracing && ultra.rayTracing && ultra.rtReflections && ultra.rtShadowSamples == 8,
+            "RT presets: Ultra Low turns ray tracing off; Ultra enables reflections and 8 shadow samples");
+      tool::LightingSettings edited = ultra;
+      edited.rtAoRadius = 0.7f;
+      check(::editor::matchRaytracingPreset(edited) == ::editor::kRtPresetCustom, "RT presets: changing one value shows Custom");
+      tool::LightingSettings custom = ultra;
+      ::editor::applyRaytracingPreset(::editor::kRtPresetCustom, custom);
+      check(custom.rtShadowSamples == 8 && custom.rtReflections, "RT presets: applying Custom keeps the current values");
+    }
+    {   // Tyndall: os campos de feixes de luz vao e voltam pelo JSON e comecam desligados (projeto antigo continua igual).
+      tool::LightingSettings tl;
+      check(!tl.tyndall, "Tyndall: off by default");
+      tl.tyndall = true; tl.tyndallDensity = 0.5f; tl.tyndallSamples = 32;
+      const auto tl2 = loadLightingSettings(saveLightingSettings(tl));
+      check(tl2.tyndall && std::abs(tl2.tyndallDensity - 0.5f) < 1e-4f && tl2.tyndallSamples == 32,
+            "Tyndall: tyndall, density and samples survive the JSON round-trip");
+    }
+    // Tyndall em pontos de luz (cena sem sol): com o ponto na frente da camera o passe liga e clareia a imagem; com o ponto
+    // atras da camera o passe nao liga e a imagem fica igual a do passe desligado.
+    for (auto bk : {tool::rhi::Backend::D3D12, tool::rhi::Backend::Vulkan}) {
+      const char* tag = bk == tool::rhi::Backend::D3D12 ? "D3D12" : "Vulkan";
+      tool::rhi::DeviceInfo di; di.backend = bk; di.width = 64; di.height = 64;
+      auto dev = tool::rhi::createDiligentDevice(di);
+      if (!dev) { std::printf("  skip: Tyndall pontos (%s sem dispositivo)\n", tag); continue; }
+      tool::GpuRenderer gr;
+      if (!gr.init(*dev, tool::rhi::createLightPrismDevice(*dev), "assets/shaders", 64, 64)) { std::printf("  skip: Tyndall pontos (%s init)\n", tag); continue; }
+      tool::Camera cam; cam.eye = {0.f, 2.f, 5.f}; cam.target = {0.f, 0.5f, 0.f};
+      const tool::Mat4 vm = tool::Mat4::lookAt(cam.eye, cam.target, cam.up);
+      const tool::Mat4 pm = cam.projection(64.f, 64.f, false);
+      // Um quadro so com um ponto de luz em `pos`; devolve a soma dos bytes da imagem e diz se o passe ficou ativo.
+      auto frameSum = [&](tool::Vec3 pos, bool tyndall, bool& active) -> std::uint64_t {
+        tool::LightingSettings ls; ls.tyndall = tyndall;
+        tool::LightRig rig; rig.configure(ls);
+        tool::Light pt; pt.type = tool::LightType::Point; pt.position = pos; pt.range = 6.f; pt.intensity = 4.f;
+        const std::vector<tool::Light> lv{pt};
+        (void)rig.build(lv, {0.3f, 0.4f, 0.5f}, cam.eye, vm, pm.m[0][0], pm.m[1][1], cam.nearZ, cam.farZ);
+        gr.begin(cam, {0.02f, 0.025f, 0.035f});
+        gr.setLighting(rig, vm, pm, false);
+        gr.end();
+        active = gr.tyndallActive();
+        std::vector<tool::u8> px; tool::u32 rw = 0, rh = 0;
+        std::uint64_t s = 0;
+        if (gr.readback(px, rw, rh)) for (tool::u8 v : px) s += v;
+        return s;
+      };
+      bool aOn = false, aOff = false, aBack = false, aBackOff = false;
+      const std::uint64_t front = frameSum({0.f, 1.5f, 0.f}, true, aOn), frontOff = frameSum({0.f, 1.5f, 0.f}, false, aOff);
+      const std::uint64_t back = frameSum({0.f, 2.f, 12.f}, true, aBack), backOff = frameSum({0.f, 2.f, 12.f}, false, aBackOff);
+      check(aOn && !aOff, (std::string("Tyndall pontos (") + tag + "): sem sol, ponto na frente liga o passe").c_str());
+      check(front > frontOff, (std::string("Tyndall pontos (") + tag + "): feixes clareiam a imagem perto do ponto").c_str());
+      check(!aBack && back == backOff, (std::string("Tyndall pontos (") + tag + "): ponto atras da camera nao liga o passe nem muda a imagem").c_str());
+    }
+    // Vetores de movimento (docs/planos/motion_vectors.md, passos 2 a 5): EM, historia por vista e o passe de velocidade na GPU.
+    {
+      using namespace tool::render;
+      auto same34 = [](const Mat34& a, const Mat34& b) { return a == b; };
+      // Entity Manager (CPU): matriz anterior quadro a quadro, teleporte, remove por swap e liga/desliga.
+      EntityManager em;
+      const EmMeshId mid = em.registerMesh(ed.cube);
+      const EmMaterialId matId = em.registerMaterial(EmMaterialKey{});
+      EntityManager::ProxyDesc pd; pd.mesh = mid; pd.material = matId; pd.world = tool::Mat4::identity();
+      const ProxyHandle h1 = em.add(pd);
+      em.setWorld(h1, tool::Mat4::translation({1.f, 0.f, 0.f}));   // com o rastreio desligado nada e guardado
+      check(!em.motionTracking() && !em.movedThisFrame(0) && same34(em.prevWorldAt(0), em.worldAt(0)), "movimento EM: rastreio desligado por padrao (sem memoria extra, anterior = atual)");
+      em.setMotionTracking(true);
+      em.advanceMotion();
+      const Mat34 w0 = em.worldAt(0);
+      em.setWorld(h1, tool::Mat4::translation({2.f, 0.f, 0.f}));
+      const Mat34 w1 = em.worldAt(0);
+      check(em.movedThisFrame(0) && same34(em.prevWorldAt(0), w0) && !(w1 == w0), "movimento EM: ao mover, a matriz anterior e a de antes e o objeto conta como em movimento");
+      em.setWorld(h1, tool::Mat4::translation({3.f, 0.f, 0.f}));
+      check(same34(em.prevWorldAt(0), w0), "movimento EM: duas mudancas no mesmo quadro mantem o anterior do inicio do quadro");
+      em.advanceMotion();
+      check(!em.movedThisFrame(0) && same34(em.prevWorldAt(0), em.worldAt(0)) && em.movedList().empty(), "movimento EM: no quadro seguinte sem mover, anterior = atual (velocidade de objeto zero)");
+      em.advanceMotion();
+      em.setWorld34(h1, toMat34(tool::Mat4::translation({500.f, 0.f, 0.f})), true);
+      check(!em.movedThisFrame(0) && same34(em.prevWorldAt(0), em.worldAt(0)), "movimento EM: teleporte nao e movimento (anterior = atual)");
+      const ProxyHandle h2 = em.add(pd);
+      check(!em.movedThisFrame(1) && same34(em.prevWorldAt(1), em.worldAt(1)), "movimento EM: objeto novo comeca parado (anterior = atual)");
+      em.advanceMotion();
+      const Mat34 b0 = em.worldAt(1);
+      em.setWorld(h2, tool::Mat4::translation({0.f, 5.f, 0.f}));
+      em.remove(h1);   // h2 vem do fim para o indice 0 e leva a memoria de movimento junto
+      check(em.size() == 1 && em.movedThisFrame(0) && same34(em.prevWorldAt(0), b0) && !em.movedList().empty(), "movimento EM: remove por swap preserva a matriz anterior do proxy que mudou de indice");
+      em.setMotionTracking(false);
+      check(!em.motionTracking() && !em.movedThisFrame(0), "movimento EM: desligar o rastreio libera a memoria e zera o estado");
+
+      // GPU: velocidade da camera, historia por vista e passe dos objetos. Cena: chao grande (legado) ou 1 cubo pelo EM.
+      for (auto bk : {tool::rhi::Backend::D3D12, tool::rhi::Backend::Vulkan}) {
+        const char* tag = bk == tool::rhi::Backend::D3D12 ? "D3D12" : "Vulkan";
+        tool::rhi::DeviceInfo di; di.backend = bk; di.width = 64; di.height = 64;
+        auto dev = tool::rhi::createDiligentDevice(di);
+        if (!dev) { std::printf("  skip: vetores de movimento (%s sem dispositivo)\n", tag); continue; }
+        tool::GpuRenderer gr;
+        if (!gr.init(*dev, tool::rhi::createLightPrismDevice(*dev), "assets/shaders", 64, 64)) { std::printf("  skip: vetores de movimento (%s init)\n", tag); continue; }
+        const std::string T = std::string(" (") + tag + ")";
+        tool::Material floorMat; floorMat.albedo = {0.7f, 0.7f, 0.7f};
+        tool::LightingSettings ls; tool::LightRig rig; rig.configure(ls);
+        std::vector<tool::Light> lv; tool::Light sun; sun.type = tool::LightType::Directional; sun.direction = {0.3f, -1.f, 0.2f}; sun.intensity = 2.f; lv.push_back(sun);
+        auto camOf = [](tool::Vec3 eye, tool::Vec3 tgt) { tool::Camera c; c.eye = eye; c.target = tgt; return c; };
+        // Um quadro de `vi`; floor = chao legado. Devolve a velocidade lida da GPU (vazia se o passe nao rodou).
+        auto frame = [&](int vi, const tool::Camera& c, bool floor, std::vector<float>& vel) {
+          const tool::Mat4 vm = tool::Mat4::lookAt(c.eye, c.target, c.up), pm = c.projection(64.f, 64.f, false);
+          (void)rig.build(lv, {0.3f, 0.4f, 0.5f}, c.eye, vm, pm.m[0][0], pm.m[1][1], c.nearZ, c.farZ);
+          gr.setMotionView(vi);
+          gr.begin(c, {0.02f, 0.025f, 0.035f});
+          gr.setLighting(rig, vm, pm, false);
+          if (floor) gr.draw(ed.plane, tool::Mat4::scale({60.f, 1.f, 60.f}), floorMat);
+          gr.end();
+          vel.clear();
+          tool::u32 w = 0, h = 0;
+          if (gr.motionPassRan() && !gr.motionTexture().isNull()) (void)dev->readTextureRg16f(gr.motionTexture(), vel, w, h);
+        };
+        auto maxAbs = [](const std::vector<float>& v) { float m = 0.f; for (float f : v) m = std::max(m, std::fabs(f)); return m; };
+        std::vector<float> vel;
+        const tool::Camera camA = camOf({0.f, 2.f, 5.f}, {0.f, 0.5f, 0.f});
+        // (1) flag desligado: nada criado, nenhum passe.
+        frame(0, camA, true, vel);
+        check(gr.motionTexture().isNull() && !gr.motionPassRan() && vel.empty(), ("movimento GPU: flag desligado nao cria alvo nem roda passe" + T).c_str());
+        gr.setMotionVectorsWanted(true);
+        // (2) camera e cena paradas.
+        frame(0, camA, true, vel);
+        check(gr.motionPassRan() && vel.size() == 64u * 64u * 2u, ("movimento GPU: flag ligado cria o alvo RG16F e roda o passe" + T).c_str());
+        frame(0, camA, true, vel);
+        check(vel.size() == 64u * 64u * 2u && maxAbs(vel) < 1e-3f, ("movimento GPU: camera e cena paradas dao velocidade zero" + T).c_str());
+        // (3) camera anda 0.5 m para a direita (olho e alvo juntos: sem giro). Pixel do chao comparado com a matematica em C++.
+        const tool::Camera camB = camOf({0.5f, 2.f, 5.f}, {0.5f, 0.5f, 0.f});
+        frame(0, camB, true, vel);
+        {
+          const tool::Mat4 vA = tool::Mat4::lookAt(camA.eye, camA.target, camA.up), vB = tool::Mat4::lookAt(camB.eye, camB.target, camB.up);
+          const tool::Mat4 pm = camB.projection(64.f, 64.f, false);
+          const tool::Mat4 vpA = pm * vA, vpB = pm * vB;
+          const int px = 40, py = 56;
+          const float ndcX = (px + 0.5f) / 64.f * 2.f - 1.f, ndcY = 1.f - (py + 0.5f) / 64.f * 2.f;
+          const tool::Vec4 dv = rigidInverse(vB).mul({ndcX / pm.m[0][0], ndcY / pm.m[1][1], -1.f, 0.f});   // direcao do raio no mundo
+          const float t = -camB.eye.y / dv.y;
+          const tool::Vec3 wp{camB.eye.x + dv.x * t, 0.f, camB.eye.z + dv.z * t};   // ponto do chao no pixel
+          const MotionUv want = ndcToUv(cameraMotionNdc(vpA, vpB, wp));
+          const float gx = vel.size() == 64u * 64u * 2u ? vel[(py * 64 + px) * 2] : 0.f, gy = vel.size() == 64u * 64u * 2u ? vel[(py * 64 + px) * 2 + 1] : 0.f;
+          check(gx > 0.005f, ("movimento GPU: camera para a direita da velocidade x positiva (anterior - atual)" + T).c_str());
+          check(std::fabs(gx - want.x) < 2.5e-3f && std::fabs(gy - want.y) < 2.5e-3f, ("movimento GPU: velocidade de camera bate com a matematica em C++ (valor e eixo y)" + T).c_str());
+          // Espelho em C++ do shader (reconstrucao pela distancia de view) tambem bate com a matematica direta.
+          const tool::Vec4 vw = vB.mul({wp.x, wp.y, wp.z, 1.f});
+          const MotionUv mir = cameraMotionFromDepth(vpA, rigidInverse(vB), pm.m[0][0], pm.m[1][1], ndcX, ndcY, -vw.z);
+          check(std::fabs(mir.x - want.x) < 1e-4f && std::fabs(mir.y - want.y) < 1e-4f, "movimento: espelho do shader (distancia de view -> mundo -> anterior) bate com a reprojecao direta");
+        }
+        // (4) historia por vista: Scene (0) e Game (1) tem cameras diferentes e nao se misturam.
+        const tool::Camera camG = camOf({3.f, 2.f, 5.f}, {3.f, 0.5f, 0.f});
+        gr.resetMotionHistory();
+        frame(0, camA, true, vel); frame(1, camG, true, vel);
+        frame(0, camA, true, vel);
+        const float sceneStill = maxAbs(vel);
+        frame(1, camG, true, vel);
+        const float gameStill = maxAbs(vel);
+        check(sceneStill < 1e-3f && gameStill < 1e-3f, ("movimento GPU: Scene e Game guardam historias separadas (cada uma parada da velocidade zero)" + T).c_str());
+        // Reset: depois de resetMotionHistory o quadro seguinte e zero mesmo com a camera em outro lugar.
+        frame(0, camA, true, vel); gr.resetMotionHistory(); frame(0, camB, true, vel);
+        check(maxAbs(vel) < 1e-3f, ("movimento GPU: reset da historia zera a velocidade no quadro seguinte" + T).c_str());
+        // Salto grande de camera (corte): sem velocidade lixo.
+        frame(0, camA, true, vel); frame(0, camOf({100.f, 2.f, 5.f}, {100.f, 0.5f, 0.f}), true, vel);
+        check(maxAbs(vel) < 1e-3f, ("movimento GPU: salto grande de camera reseta a historia" + T).c_str());
+        // Tamanho do alvo muda: historia da vista zera (sem velocidade lixo no primeiro quadro novo).
+        frame(0, camA, true, vel);
+        gr.resize(48, 48);
+        frame(0, camB, true, vel);   // viewport muda, camera tambem: o primeiro quadro do tamanho novo nao tem anterior
+        check(vel.size() == 48u * 48u * 2u && maxAbs(vel) < 1e-3f, ("movimento GPU: mudanca de tamanho do alvo reseta a historia" + T).c_str());
+        gr.resize(64, 64);
+        // (5) Objetos do EM: cubo parado = zero; cubo que se move = velocidade so nele, sentido certo.
+        EntityManager gem;
+        const EmMeshId gm = gem.registerMesh(ed.cube);
+        EntityManager::ProxyDesc gd; gd.mesh = gm; gd.material = gem.registerMaterial(EmMaterialKey{}); gd.world = tool::Mat4::translation({0.f, 1.f, 0.f});
+        const ProxyHandle gh = gem.add(gd);
+        gr.setEntityManager(&gem);
+        gr.resetMotionHistory();
+        frame(0, camA, false, vel);                        // liga o rastreio (o primeiro quadro nao tem anterior)
+        gem.advanceMotion(); frame(0, camA, false, vel);
+        const bool emUsed = gr.entityManagerUsedLastFrame();
+        check(!emUsed || (gr.motionObjectsDrawn() == 0u && maxAbs(vel) < 1e-3f), ("movimento GPU: cubo do EM parado nao gera velocidade" + T).c_str());
+        if (emUsed) {
+          gem.advanceMotion();
+          const tool::Mat4 wA = tool::Mat4::translation({0.f, 1.f, 0.f}), wB = tool::Mat4::translation({0.3f, 1.f, 0.f});
+          gem.setWorld(gh, wB);
+          frame(0, camA, false, vel);
+          int nz = 0; double sx = 0.0;
+          for (size_t i = 0; i + 1 < vel.size(); i += 2) if (std::fabs(vel[i]) > 1e-3f || std::fabs(vel[i + 1]) > 1e-3f) { ++nz; sx += vel[i]; }
+          const tool::Mat4 vmA = tool::Mat4::lookAt(camA.eye, camA.target, camA.up), pmA = camA.projection(64.f, 64.f, false);
+          const MotionUv want = objectMotionUv(pmA * vmA, wA, pmA * vmA, wB, {0.f, 0.f, 0.f});
+          check(gr.motionObjectsDrawn() == 1u, ("movimento GPU: o objeto que moveu entra no passe de velocidade" + T).c_str());
+          check(nz > 0 && nz < 64 * 64 / 2 && sx / std::max(nz, 1) < -1e-3 && std::fabs(sx / std::max(nz, 1) - want.x) < 0.4 * std::fabs(want.x),
+                ("movimento GPU: so os pixels do cubo tem velocidade, no sentido e valor da matematica (objeto vai para a direita = x negativo)" + T).c_str());
+          gem.advanceMotion();
+          frame(0, camA, false, vel);
+          check(gr.motionObjectsDrawn() == 0u && maxAbs(vel) < 1e-3f, ("movimento GPU: cubo que parou volta a velocidade zero no quadro seguinte" + T).c_str());
+        }
+        gr.setEntityManager(nullptr);
+        gr.shutdown();
+      }
+    }
+    // FSR 4 (docs/planos/motion_vectors.md, passo 6b): jitter Halton, velocidade sem jitter, reset em corte e (se houver) o upscaler FFX real.
+    {
+      using namespace tool::render;
+      // Matematica pura: Halton com valores conhecidos, fases e conversao para NDC.
+      check(halton(1, 2) == 0.5f && halton(2, 2) == 0.25f && halton(3, 2) == 0.75f && halton(4, 2) == 0.125f, "FSR 4 jitter: Halton base 2 (0.5, 0.25, 0.75, 0.125)");
+      check(std::fabs(halton(1, 3) - 1.f / 3.f) < 1e-6f && std::fabs(halton(2, 3) - 2.f / 3.f) < 1e-6f && std::fabs(halton(3, 3) - 1.f / 9.f) < 1e-6f, "FSR 4 jitter: Halton base 3 (1/3, 2/3, 1/9)");
+      check(fsrJitterPhaseCount(1000, 2000) == 32 && fsrJitterPhaseCount(1000, 1000) == 8 && fsrJitterPhaseCount(1280, 1920) == 18, "FSR 4 jitter: fases = 8 * razao^2 (2x -> 32, 1x -> 8, 1.5x -> 18)");
+      {
+        float x0, y0, x1, y1, nx, ny;
+        fsrJitterPixels(0, 8, x0, y0); fsrJitterPixels(1, 8, x1, y1);
+        check(std::fabs(x0) < 1e-6f && std::fabs(y0 + 1.f / 6.f) < 1e-6f && std::fabs(x1 + 0.25f) < 1e-6f && std::fabs(y1 - 1.f / 6.f) < 1e-6f, "FSR 4 jitter: fase 0 e 1 = Halton(2,3) menos 0.5");
+        fsrJitterPixels(8, 8, x1, y1);
+        check(x1 == x0 && y1 == y0, "FSR 4 jitter: a sequencia da a volta depois de phaseCount fases");
+        jitterPixelsToNdc(0.25f, 0.5f, 100, 50, nx, ny);
+        check(std::fabs(nx - 0.005f) < 1e-7f && std::fabs(ny + 0.02f) < 1e-7f, "FSR 4 jitter: pixels -> NDC (x = 2j/w, y = -2j/h)");
+        tool::Camera jc; jc.jitterX = 0.1f; jc.jitterY = -0.2f;
+        const tool::Vec3 pc = jc.projection(64.f, 64.f, true).transformPoint({0.f, 0.f, -5.f});
+        const tool::Vec3 p0 = tool::Camera{}.projection(64.f, 64.f, true).transformPoint({0.f, 0.f, -5.f});
+        check(std::fabs(pc.x - 0.1f) < 1e-5f && std::fabs(pc.y + 0.2f) < 1e-5f && std::fabs(p0.x) < 1e-6f && std::fabs(p0.y) < 1e-6f, "FSR 4 jitter: a projecao desloca o centro da imagem em NDC (zero sem jitter)");
+      }
+      for (auto bk : {tool::rhi::Backend::D3D12, tool::rhi::Backend::Vulkan}) {
+        const char* tag = bk == tool::rhi::Backend::D3D12 ? "D3D12" : "Vulkan";
+        const std::string T = std::string(" (") + tag + ")";
+        tool::rhi::DeviceInfo di; di.backend = bk; di.width = 64; di.height = 64;
+        auto dev = tool::rhi::createDiligentDevice(di);
+        if (!dev) { std::printf("  skip: FSR 4 (%s sem dispositivo)\n", tag); continue; }
+        tool::GpuRenderer gr;
+        if (!gr.init(*dev, tool::rhi::createLightPrismDevice(*dev), "assets/shaders", 64, 64)) { std::printf("  skip: FSR 4 (%s init)\n", tag); continue; }
+        tool::Material floorMat; floorMat.albedo = {0.7f, 0.7f, 0.7f};
+        tool::LightingSettings ls; tool::LightRig rig; rig.configure(ls);
+        std::vector<tool::Light> lv; tool::Light sun; sun.type = tool::LightType::Directional; sun.direction = {0.3f, -1.f, 0.2f}; sun.intensity = 2.f; lv.push_back(sun);
+        auto camOf = [](tool::Vec3 eye, tool::Vec3 tgt) { tool::Camera c; c.eye = eye; c.target = tgt; return c; };
+        // Backend de mentira: guarda cada despacho e responde `reply`. Nao toca no FFX (testa o encanamento do renderer).
+        std::vector<tool::GpuRenderer::Fsr4Frame> got; bool reply = true;
+        tool::GpuRenderer::Fsr4Backend stub; stub.dispatch = [&](const tool::GpuRenderer::Fsr4Frame& f) { got.push_back(f); return reply; };
+        gr.setFsr4Backend(stub);
+        const tool::u32 outW = 128;
+        auto frame = [&](const tool::Camera& c, bool fsr4, std::vector<float>* vel = nullptr) {
+          const tool::Mat4 vm = tool::Mat4::lookAt(c.eye, c.target, c.up), pm = c.projection(64.f, 64.f, false);
+          (void)rig.build(lv, {0.3f, 0.4f, 0.5f}, c.eye, vm, pm.m[0][0], pm.m[1][1], c.nearZ, c.farZ);
+          gr.setFsr1(true, 0.2f, outW, outW);
+          gr.setFsr4Wanted(fsr4);
+          gr.setMotionView(0);
+          gr.begin(c, {0.02f, 0.025f, 0.035f});
+          gr.setLighting(rig, vm, pm, false);
+          gr.draw(ed.plane, tool::Mat4::scale({60.f, 1.f, 60.f}), floorMat);
+          gr.end();
+          if (vel) { vel->clear(); tool::u32 w = 0, h = 0; if (gr.motionPassRan() && !gr.motionTexture().isNull()) (void)dev->readTextureRg16f(gr.motionTexture(), *vel, w, h); }
+        };
+        auto maxAbs = [](const std::vector<float>& v) { float m = 0.f; for (float f : v) m = std::max(m, std::fabs(f)); return m; };
+        const tool::Camera camA = camOf({0.f, 2.f, 5.f}, {0.f, 0.5f, 0.f});
+        // (1) sem FSR 4: nenhum jitter, nenhum despacho, nenhuma velocidade extra.
+        float jx = 1.f, jy = 1.f;
+        frame(camA, false); frame(camA, false);
+        gr.cameraJitterNdc(jx, jy);
+        check(jx == 0.f && jy == 0.f && !gr.fsr4Jittering() && got.empty() && !gr.fsr4Active() && gr.motionTexture().isNull(), ("FSR 4: sem FSR 4 o jitter e zero, nada e despachado e nao ha velocidade" + T).c_str());
+        // (2) com FSR 4 e camera parada: jitter de Halton fase a fase, velocidade sem jitter, reset so no primeiro quadro.
+        std::vector<float> vel;
+        for (int i = 0; i < 4; ++i) frame(camA, true, &vel);
+        gr.cameraJitterNdc(jx, jy);
+        check(got.size() == 4u && gr.fsr4Active() && gr.fsr4Jittering(), ("FSR 4: com FSR 4 ligado o upscaler recebe um despacho por quadro" + T).c_str());
+        bool seq = got.size() == 4u;
+        for (size_t i = 0; i < got.size(); ++i) { float ex, ey; fsrJitterPixels(static_cast<int>(i), fsrJitterPhaseCount(64, outW), ex, ey); seq = seq && std::fabs(got[i].jitterX - ex) < 1e-6f && std::fabs(got[i].jitterY - ey) < 1e-6f; }
+        check(seq, ("FSR 4: o jitter de cada quadro e a fase seguinte de Halton(2,3)" + T).c_str());
+        check(got.size() == 4u && (got[2].jitterX != got[1].jitterX || got[2].jitterY != got[1].jitterY) && (jx != 0.f || jy != 0.f), ("FSR 4: a projecao leva o jitter (NDC diferente de zero)" + T).c_str());
+        check(got.size() == 4u && got[0].reset && !got[1].reset && !got[2].reset && !got[3].reset, ("FSR 4: reset no primeiro quadro e nao nos seguintes" + T).c_str());
+        check(got.size() == 4u && got[3].renderW == 64u && got[3].outW == outW && got[3].depthInverted == gr.reversedZ() && got[3].deltaMs > 0.f && got[3].nearZ == camA.nearZ, ("FSR 4: tamanhos, convencao de profundidade, deltaTime e planos da camera chegam ao despacho" + T).c_str());
+        check(vel.size() == 64u * 64u * 2u && maxAbs(vel) < 1e-3f, ("FSR 4: camera parada + jitter da velocidade zero (a velocidade nao leva o jitter)" + T).c_str());
+        {   // com a camera andando 0.5 m o chao se move, e o valor continua o da matematica sem jitter
+          const tool::Camera camB = camOf({0.5f, 2.f, 5.f}, {0.5f, 0.5f, 0.f});
+          frame(camB, true, &vel);
+          const tool::Mat4 vA = tool::Mat4::lookAt(camA.eye, camA.target, camA.up), vB = tool::Mat4::lookAt(camB.eye, camB.target, camB.up);
+          const tool::Mat4 pm = camB.projection(64.f, 64.f, false);
+          const int px = 40, py = 56;
+          const float ndcX = (px + 0.5f) / 64.f * 2.f - 1.f, ndcY = 1.f - (py + 0.5f) / 64.f * 2.f;
+          const tool::Vec4 dv = rigidInverse(vB).mul({ndcX / pm.m[0][0], ndcY / pm.m[1][1], -1.f, 0.f});
+          const float t = -camB.eye.y / dv.y;
+          const tool::Vec3 wp{camB.eye.x + dv.x * t, 0.f, camB.eye.z + dv.z * t};
+          const MotionUv want = ndcToUv(cameraMotionNdc(pm * vA, pm * vB, wp));
+          const bool ok = vel.size() == 64u * 64u * 2u;
+          const float gx = ok ? vel[(py * 64 + px) * 2] : 0.f, gy = ok ? vel[(py * 64 + px) * 2 + 1] : 0.f;
+          // O pixel sorteado fica a ~0.1 px do ponto da matematica por causa do jitter; a tolerancia cobre isso (o erro do jitter seria ~0.004 em UV).
+          check(ok && std::fabs(gx - want.x) < 3e-3f && std::fabs(gy - want.y) < 3e-3f && gx > 0.005f, ("FSR 4: com camera andando a velocidade bate com a matematica sem jitter" + T).c_str());
+        }
+        // (3) reset: corte de camera, resetMotionHistory e mudanca de tamanho.
+        got.clear();
+        frame(camA, true); frame(camA, true);
+        frame(camOf({100.f, 2.f, 5.f}, {100.f, 0.5f, 0.f}), true);
+        frame(camOf({100.f, 2.f, 5.f}, {100.f, 0.5f, 0.f}), true);
+        gr.resetMotionHistory(); frame(camA, true);
+        frame(camA, true);
+        check(got.size() == 6u && !got[1].reset && got[2].reset && !got[3].reset && got[4].reset && !got[5].reset, ("FSR 4: reset em corte de camera e em resetMotionHistory, e so neles" + T).c_str());
+        got.clear();
+        gr.resize(48, 48); frame(camA, true); frame(camA, true);
+        gr.resize(64, 64);
+        check(got.size() == 2u && got[0].reset && got[0].renderW == 48u && !got[1].reset, ("FSR 4: mudanca de tamanho de render reseta" + T).c_str());
+        // (4) falha do despacho: cai no FSR 1 no mesmo quadro e para de tentar (sem jitter depois).
+        got.clear(); reply = false;
+        frame(camA, true);
+        check(got.size() == 1u && !gr.fsr4Active() && gr.fsr1Active(), ("FSR 4: despacho que falha cai no FSR 1 no mesmo quadro" + T).c_str());
+        frame(camA, true); gr.cameraJitterNdc(jx, jy);
+        check(got.size() == 1u && !gr.fsr4Jittering() && jx == 0.f && jy == 0.f, ("FSR 4: depois da falha nao ha mais jitter nem despacho" + T).c_str());
+        gr.setFsr4Backend(tool::GpuRenderer::Fsr4Backend{});
+        frame(camA, true);
+        check(!gr.fsr4Jittering() && !gr.fsr4Active() && gr.fsr1Active(), ("FSR 4: sem backend (ex.: D3D12) o FSR 1 segue como antes e sem jitter" + T).c_str());
+        // (5) FFX de verdade (so Vulkan, GPU com FSR 4): upscale 64 -> 128 vs FSR 1, tamanho e sem NaN (pixel preto onde o FSR 1 tem luz).
+        if (bk != tool::rhi::Backend::Vulkan) {
+          std::printf("  skip: FSR 4 real (%s: o upscaler FFX so tem backend Vulkan; D3D12 usa FSR 1)\n", tag);
+        } else {
+          FsrSupport fs; fs.probe(*dev);
+          if (!fs.fsr4Ready()) {
+            std::printf("  skip: FSR 4 real (%s)\n", fs.status().c_str());
+          } else {
+            gr.setFsr4Backend(fs.backend(*dev));
+            frame(camA, false);
+            std::vector<tool::u8> ref; tool::u32 rw = 0, rh = 0;
+            const bool rr = gr.readback(ref, rw, rh) && rw == outW && rh == outW;
+            for (int i = 0; i < 6; ++i) frame(camOf({0.05f * static_cast<float>(i), 2.f, 5.f}, {0.05f * static_cast<float>(i), 0.5f, 0.f}), true);
+            std::vector<tool::u8> up; tool::u32 uw = 0, uh = 0;
+            const bool ru = gr.readback(up, uw, uh);
+            check(gr.fsr4Active() && ru && uw == outW && uh == outW, "FSR 4 real (Vulkan): o FFX roda e a saida tem o tamanho da tela (128x128)");
+            if (rr && ru && up.size() == ref.size()) {
+              std::uint64_t sr = 0, su = 0; size_t blackBad = 0, lit = 0, alphaBad = 0;
+              for (size_t i = 0; i + 3 < up.size(); i += 4) {
+                const int lr = ref[i] + ref[i + 1] + ref[i + 2], lu = up[i] + up[i + 1] + up[i + 2];
+                sr += static_cast<std::uint64_t>(lr); su += static_cast<std::uint64_t>(lu);
+                if (lr > 60) { ++lit; if (lu < 6) ++blackBad; }
+                if (up[i + 3] != 255) ++alphaBad;
+              }
+              std::printf("  FSR 4 real: brilho FSR4/FSR1 = %.3f, pixels pretos onde o FSR 1 tem luz: %zu de %zu\n", sr ? static_cast<double>(su) / static_cast<double>(sr) : 0.0, blackBad, lit);
+              check(lit > 1000u && blackBad * 100u <= lit && alphaBad == 0u, "FSR 4 real (Vulkan): sem NaN (nenhum pixel preto onde ha luz) e alfa 255");
+              check(sr > 0 && static_cast<double>(su) > 0.6 * static_cast<double>(sr) && static_cast<double>(su) < 1.6 * static_cast<double>(sr), "FSR 4 real (Vulkan): brilho medio parecido com o do FSR 1 (espaco de cor correto)");
+            }
+            fs.release();
+          }
+        }
+        gr.shutdown();
+      }
+    }
     // GPU RT Reflections (D3D12 + Vulkan): compila rt_refl.hlsl + rt_refl_comp.hlsl e dispara 1 quadro com TLAS + RtInst.
     for (auto bk : {tool::rhi::Backend::D3D12, tool::rhi::Backend::Vulkan}) {
       const char* tag = bk == tool::rhi::Backend::D3D12 ? "D3D12" : "Vulkan";
@@ -3067,6 +3431,34 @@ void main() {
       const bool okInit = gr.init(*dev, tool::rhi::createLightPrismDevice(*dev), "assets/shaders", 64, 64);
       check(okInit && gr.rtReflectionsReady(), (std::string("GPU RT reflections (") + tag + "): rt_refl.hlsl + rt_refl_comp.hlsl compilam e criam pipeline").c_str());
       if (okInit && gr.rtReflectionsReady()) {
+        // Sombra de luz de particula (ponto com castShadow): com posicao e alcance parados, o cache das faces segura a sombra
+        // e nao redesenha as faces a cada quadro (causa dos +draw calls). Quando a luz se move, as faces voltam a ser desenhadas.
+        {
+          tool::LightingSettings pls; pls.shadows = true; pls.pointShadowLights = 1;
+          tool::LightRig prig; prig.configure(pls);
+          tool::Camera pc; pc.eye = {0.f, 2.f, 5.f}; pc.target = {0.f, 0.5f, 0.f};
+          const tool::Mat4 pvm = tool::Mat4::lookAt(pc.eye, pc.target, pc.up);
+          const tool::Mat4 ppm = pc.projection(64.f, 64.f, false);
+          tool::Material fm; fm.albedo = {0.7f, 0.7f, 0.7f};
+          // Um quadro com a luz na posicao dada; devolve quantos draws de sombra ponto ele gravou.
+          auto pointShadowDraws = [&](tool::Vec3 pos) -> std::uint64_t {
+            tool::Light pl; pl.type = tool::LightType::Point; pl.position = pos; pl.range = 6.f; pl.intensity = 3.f; pl.castShadow = true;
+            const std::vector<tool::Light> pls2{pl};
+            (void)prig.build(pls2, {0.3f, 0.4f, 0.5f}, pc.eye, pvm, ppm.m[0][0], ppm.m[1][1], pc.nearZ, pc.farZ);
+            gr.begin(pc, {0.2f, 0.3f, 0.4f});
+            gr.setLighting(prig, pvm, ppm, false);
+            gr.draw(ed.plane, tool::Mat4::identity(), fm);
+            gr.draw(ed.cube, tool::Mat4::translation({0.f, 1.f, 0.f}), fm);
+            gr.end();
+            return gr.renderStats().passes[static_cast<std::size_t>(tool::render::RenderPassId::PointShadow)].drawCalls;
+          };
+          const std::uint64_t first = pointShadowDraws({1.f, 2.f, 1.f});
+          const std::uint64_t still = pointShadowDraws({1.f, 2.f, 1.f});
+          const std::uint64_t moved = pointShadowDraws({1.5f, 2.f, 1.f});
+          check(first > 0u, "sombra ponto: primeiro quadro desenha as faces");
+          check(still == 0u, "sombra ponto: luz parada nao redesenha as faces (cache)");
+          check(moved > 0u, "sombra ponto: luz que se move redesenha as faces");
+        }
         tool::LightingSettings rls;
         rls.rayTracing = true; rls.rtBackend = 0;
         rls.rtShadows = true; rls.rtShadowSoftness = 0.04f; rls.rtShadowSamples = 4;
@@ -3104,7 +3496,185 @@ void main() {
           std::vector<tool::RtInstInfo> lmats(lflat.triIndex.size());
           for (auto& m : lmats) { m.albedoRough[0] = 0.8f; m.albedoRough[1] = 0.3f; m.albedoRough[2] = 0.2f; m.albedoRough[3] = 0.4f; }
           gr.setLightPrismBvh(lflat, lmats, 12345ull);
+          check(gr.lpEmitterCount() == 0u, "emissores LP: BVH sem emissao gera lista vazia");
+          for (auto& m : lmats) m.emissiveMetal[0] = 2.f;   // todas as folhas emitem
+          gr.setLightPrismBvh(lflat, lmats, 12346ull);
+          check(gr.lpEmitterCount() == static_cast<tool::u32>(lflat.triIndex.size()), "emissores LP: cada triangulo emissor entra na lista");
+          for (auto& m : lmats) m.emissiveMetal[0] = 0.f;
 
+          // Estimador da amostragem direta (mesma formula e mesmo mapeamento de rt_lightprism.hlsl): a media das amostras
+          // com o mapeamento do shader deve bater com a integral (1/pi) * Le*cosS*cosL/d^2 sobre o triangulo, calculada por grade.
+          {
+            const float A[3] = {-0.5f, 1.f, -0.5f}, e1[3] = {1.f, 0.f, 0.f}, e2[3] = {0.f, 0.f, 1.f};
+            const float O[3] = {0.f, 0.f, 0.f}, Nn[3] = {0.f, 1.f, 0.f};
+            const float cr[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+            const float area2 = std::sqrt(cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2]);
+            const float nL[3] = {cr[0] / area2, cr[1] / area2, cr[2] / area2};
+            // Valor do integrando em um ponto P = A + e1*t1 + e2*t2 (Le = 1): cosS*cosL/(pi*d^2), 0 se o ponto nao ve a face.
+            auto integrand = [&](float P[3]) {
+              float L[3] = {P[0] - O[0], P[1] - O[1], P[2] - O[2]};
+              const float d2 = L[0] * L[0] + L[1] * L[1] + L[2] * L[2];
+              const float d = std::sqrt(d2);
+              const float wi[3] = {L[0] / d, L[1] / d, L[2] / d};
+              const float cosS = Nn[0] * wi[0] + Nn[1] * wi[1] + Nn[2] * wi[2];
+              const float cosL = std::fabs(nL[0] * wi[0] + nL[1] * wi[1] + nL[2] * wi[2]);
+              return cosS > 0.f ? cosS * cosL / (3.14159265f * d2) : 0.f;
+            };
+            const int G = 200;
+            double sampled = 0.0, truth = 0.0;
+            for (int i = 0; i < G; ++i) for (int j = 0; j < G; ++j) {
+              // Amostra do shader: su = sqrt(r2), b1 = 1 - su, b2 = su * r3 (r2, r3 uniformes em [0,1)).
+              const float r2 = (i + 0.5f) / G, r3 = (j + 0.5f) / G;
+              const float su = std::sqrt(r2);
+              float P[3]; for (int c = 0; c < 3; ++c) P[c] = A[c] + e1[c] * (1.f - su) + e2[c] * (su * r3);
+              sampled += integrand(P);
+              // Verdade: grade uniforme no triangulo (u, v com u + v <= 1, espelhada quando passa da diagonal).
+              float u = (i + 0.5f) / G, v = (j + 0.5f) / G; if (u + v > 1.f) { u = 1.f - u; v = 1.f - v; }
+              for (int c = 0; c < 3; ++c) P[c] = A[c] + e1[c] * u + e2[c] * v;
+              truth += integrand(P);
+            }
+            const double area = 0.5 * area2;
+            const double estimate = area * sampled / (G * G);   // N = 1 emissor
+            const double reference = area * truth / (G * G);
+            check(reference > 0.0 && std::fabs(estimate - reference) <= 0.02 * reference, "amostragem direta: media do estimador bate com a integral do triangulo (2%)");
+          }
+          // Variancia: amostragem direta (1 amostra) x amostragem so por cosseno (1 e 4 amostras), no mesmo emissor.
+          // O cosseno acerta o emissor com pouca chance (triangulo pequeno), entao a variancia dele e alta. A amostragem direta
+          // escolhe o ponto no emissor, e por isso cai muito menos. Mesma geometria e mesma formula do bloco acima.
+          {
+            const float A2[3] = {-0.5f, 1.f, -0.5f}, f1[3] = {1.f, 0.f, 0.f}, f2[3] = {0.f, 0.f, 1.f};
+            std::uint32_t rs = 0x9E3779B9u;
+            auto rnd = [&]() { rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5; return (rs & 0xFFFFFFu) / 16777216.f; };
+            const float cr2[3] = {f1[1] * f2[2] - f1[2] * f2[1], f1[2] * f2[0] - f1[0] * f2[2], f1[0] * f2[1] - f1[1] * f2[0]};
+            const float ar2 = std::sqrt(cr2[0] * cr2[0] + cr2[1] * cr2[1] + cr2[2] * cr2[2]);
+            const float nl2[3] = {cr2[0] / ar2, cr2[1] / ar2, cr2[2] / ar2};
+            // Estimador por luz (1 amostra): ponto uniforme no triangulo.
+            auto neeSample = [&]() {
+              const float r2 = rnd(), r3 = rnd(); const float su = std::sqrt(r2);
+              float P[3]; for (int c = 0; c < 3; ++c) P[c] = A2[c] + f1[c] * (1.f - su) + f2[c] * (su * r3);
+              const float d2 = P[0] * P[0] + P[1] * P[1] + P[2] * P[2], d = std::sqrt(d2);
+              const float wi[3] = {P[0] / d, P[1] / d, P[2] / d};
+              const float cosS = wi[1], cosL = std::fabs(nl2[0] * wi[0] + nl2[1] * wi[1] + nl2[2] * wi[2]);
+              return cosS > 0.f ? (ar2 * 0.5f) * cosS * cosL / (3.14159265f * d2) : 0.f;
+            };
+            // Estimador so por cosseno: direcao cosseno sobre a normal (0,1,0); acerta o triangulo (plano y = 1) -> Le = 1.
+            auto cosSample = [&]() {
+              const float r1 = rnd(), r2 = rnd();
+              const float rr = std::sqrt(r1), ph = 6.2831853f * r2;
+              const float dx = rr * std::cos(ph), dz = rr * std::sin(ph), dy = std::sqrt(1.f - r1);
+              const float t = 1.f / dy;   // plano y = 1
+              const float px = dx * t, pz = dz * t;
+              const float u = px - A2[0], v = pz - A2[2];   // coordenadas no triangulo (f1 = x, f2 = z)
+              return (u >= 0.f && v >= 0.f && u + v <= 1.f) ? 1.f : 0.f;
+            };
+            const int T = 4000;
+            auto varOf = [&](auto sampler, int k) {
+              double m = 0.0, m2 = 0.0;
+              for (int t2 = 0; t2 < T; ++t2) {
+                double acc = 0.0; for (int j = 0; j < k; ++j) acc += sampler();
+                const double x = acc / k; m += x; m2 += x * x;
+              }
+              m /= T; m2 /= T;
+              return std::pair<double, double>{m, m2 - m * m};
+            };
+            const auto nee1 = varOf(neeSample, 1);
+            const auto cos1 = varOf(cosSample, 1);
+            const auto cos4 = varOf(cosSample, 4);
+            check(nee1.second < cos1.second, "amostragem direta: variancia menor que so cosseno (1 amostra)");
+            check(nee1.second < cos4.second, "amostragem direta: 1 amostra tem variancia menor que cosseno com 4 amostras");
+            check(std::fabs(nee1.first - cos4.first) <= 0.05 * std::max(1e-6, cos4.first), "amostragem direta e cosseno: mesma media (5%)");
+          }
+          // Escolha de emissor por potencia (MIS passo 3): a CDF sorteia cada emissor com probabilidade proporcional a
+          // lum(emissao) * area, e o estimador divide pela probabilidade p. A busca binaria segue o mesmo caminho do shader.
+          {
+            auto mkEm = [](float lum, float side) {
+              tool::RtEmTri t{};
+              t.v0[0] = 0.f; t.v0[1] = 0.f; t.v0[2] = 0.f;
+              t.e1[0] = side; t.e2[2] = side;               // triangulo retangulo de lado "side" no plano XZ
+              t.emis[0] = t.emis[1] = t.emis[2] = lum;
+              return t;
+            };
+            std::vector<tool::RtEmTri> em{mkEm(3.f, 1.f), mkEm(1.f, 1.f)};   // mesma area, potencia 3:1
+            tool::weightEmitters(em);
+            check(std::fabs(em[0].e1[3] - 0.75f) < 1e-5f && std::fabs(em[1].e1[3] - 0.25f) < 1e-5f, "emissores por potencia: probabilidade proporcional a emissao (3:1 -> 75%/25%)");
+            std::vector<tool::RtEmTri> ar{mkEm(1.f, 1.f), mkEm(1.f, 2.f)};   // mesma emissao, area 1:4
+            tool::weightEmitters(ar);
+            check(std::fabs(ar[0].e1[3] - 0.2f) < 1e-5f && std::fabs(ar[1].e1[3] - 0.8f) < 1e-5f, "emissores por potencia: probabilidade proporcional a area (1:4 -> 20%/80%)");
+            // Sorteio por grade determinista com a mesma busca binaria do shader (menor k com CDF > r).
+            auto pick = [&](const std::vector<tool::RtEmTri>& v, float r) {
+              std::size_t lo = 0, hi = v.size() - 1;
+              while (lo < hi) { const std::size_t mid = (lo + hi) / 2; if (v[mid].v0[3] > r) hi = mid; else lo = mid + 1; }
+              return lo;
+            };
+            const int N = 20000;
+            int hits0 = 0;
+            double est = 0.0;
+            const float f[2] = {1.f, 5.f};                  // valor arbitrario de cada emissor (independente da potencia)
+            for (int i = 0; i < N; ++i) {
+              const float r = (i + 0.5f) / N;
+              const std::size_t k = pick(em, r);
+              if (k == 0) ++hits0;
+              est += f[k] / em[k].e1[3];                    // estimador: f / p
+            }
+            est /= N;
+            check(std::fabs(hits0 / static_cast<double>(N) - 0.75) < 0.01, "emissores por potencia: a CDF sorteia o emissor forte 75% das vezes (1%)");
+            check(std::fabs(est - (f[0] + f[1])) <= 0.01 * (f[0] + f[1]), "emissores por potencia: estimador f/p continua sem vies (soma 6, 1%)");
+          }
+          // DXR (RayQuery) com amostragem direta: o passe DXR recebe a lista de emissores e liga a amostragem direta no GI.
+          for (auto& m : lmats) m.emissiveMetal[0] = 2.f;
+          gr.setLightPrismBvh(lflat, lmats, 12347ull);
+          rls.rtBackend = 0; rls.rtGi = true;
+          rig.configure(rls);
+          (void)rig.build(lights, {0.3f, 0.4f, 0.5f}, cam.eye, vm, pm.m[0][0], pm.m[1][1], cam.nearZ, cam.farZ);
+          gr.begin(cam, {0.2f, 0.3f, 0.4f});
+          gr.setLighting(rig, vm, pm, false);
+          gr.draw(ed.plane, tool::Mat4::identity(), floorMat);
+          gr.draw(ed.cube, tool::Mat4::translation({0.f, 1.f, 0.f}), boxMat);
+          gr.end();
+          check(gr.rtReflectionsActive() && gr.rtDxrDirectEmitters(), (std::string("GI DXR com amostragem direta de emissor (") + tag + ")").c_str());
+          for (auto& m : lmats) m.emissiveMetal[0] = 0.f;
+          // Vetores de movimento da camera (docs/planos/motion_vectors.md, passo 1): so matematica e memoria do quadro anterior.
+          {
+            using tool::render::MotionHistory;
+            using tool::render::cameraMotionNdc;
+            const tool::Mat4 proj = tool::Mat4::perspective(1.0471976f, 16.f / 9.f, 0.1f, 100.f);   // 60 graus, 16:9
+            auto viewFrom = [](tool::Vec3 eye) { return tool::Mat4::translation({-eye.x, -eye.y, -eye.z}); };   // camera sem rotacao, olha para -Z
+            const tool::Mat4 vpStill = proj * viewFrom({0.f, 0.f, 0.f});
+            const tool::Vec3 farPoint{0.f, 0.f, -10.f};
+            const auto still = cameraMotionNdc(vpStill, vpStill, farPoint);
+            check(std::fabs(still.x) < 1e-6f && std::fabs(still.y) < 1e-6f, "movimento: camera e objeto parados dao velocidade zero");
+            // Camera anda 1 m para a direita: o ponto a 10 m desliza para a esquerda na tela (o quadro anterior fica a direita do atual).
+            const tool::Mat4 vpMoved = proj * viewFrom({1.f, 0.f, 0.f});
+            const auto moved = cameraMotionNdc(vpStill, vpMoved, farPoint);
+            const float f = 1.f / std::tan(1.0471976f * 0.5f);
+            const float expectX = (f / (16.f / 9.f)) / 10.f;   // ponto a 10 m, deslocamento lateral de 1 m
+            check(std::fabs(moved.x - expectX) < 1e-4f && std::fabs(moved.y) < 1e-6f, "movimento: 1 m de camera a 10 m da o deslocamento esperado em NDC (sentido e valor)");
+            MotionHistory hist;
+            const tool::Mat4 q1 = proj * viewFrom({0.f, 0.f, 0.f}), q2 = proj * viewFrom({1.f, 0.f, 0.f}), q3 = proj * viewFrom({2.f, 0.f, 0.f});
+            auto same = [](const tool::Mat4& a, const tool::Mat4& b) { return std::memcmp(&a, &b, sizeof(tool::Mat4)) == 0; };
+            check(!hist.valid && same(hist.step(q1), q1), "movimento: primeiro quadro usa o proprio viewProj (velocidade zero)");
+            check(same(hist.step(q2), q1), "movimento: o quadro seguinte recebe o viewProj do anterior");
+            check(same(hist.step(q3), q2), "movimento: o historico acompanha quadro a quadro, sem atraso extra");
+            hist.reset();
+            check(same(hist.step(q3), q3), "movimento: corte de camera (reset) zera a velocidade no quadro seguinte");
+            // Acumulacao temporal do RT (rt_accum.hpp): reprojecao, rejeicao e blend.
+            {
+              using namespace tool::render;
+              float ox = 0.f, oy = 0.f;
+              rtAccumPrevPos(10, 20, 64, 64, {0.f, 0.f}, ox, oy);
+              check(std::fabs(ox - 10.f) < 1e-4f && std::fabs(oy - 20.f) < 1e-4f, "acumulacao: velocidade zero reprojeta para o proprio pixel");
+              rtAccumPrevPos(10, 20, 64, 64, {2.f / 64.f, -3.f / 64.f}, ox, oy);
+              check(std::fabs(ox - 12.f) < 1e-3f && std::fabs(oy - 17.f) < 1e-3f, "acumulacao: velocidade em UV soma ao pixel (anterior = atual + velocidade)");
+              check(rtAccumAccept(10.f, 10.5f, 0.99f), "acumulacao: profundidade e normal parecidas aceitam a historia");
+              check(!rtAccumAccept(10.f, 12.f, 0.99f) && !rtAccumAccept(10.f, 10.f, 0.5f) && !rtAccumAccept(10.f, 0.f, 1.f),
+                    "acumulacao: profundidade distante, normal diferente ou sem geometria anterior rejeitam");
+              // Sem historia (contagem 0) o atual vale 1; com a regra 1/(n+1) a media dos 4 primeiros valores 1..4 e a media simples (2.5).
+              float h = 0.f, cnt = 0.f;
+              for (int i = 1; i <= 4; ++i) { h = h + (static_cast<float>(i) - h) * rtAccumAlpha(cnt, 0.1f); cnt = rtAccumNextCount(cnt); }
+              check(std::fabs(h - 2.5f) < 1e-5f && std::fabs(rtAccumAlpha(0.f, 0.1f) - 1.f) < 1e-6f, "acumulacao: contagem de amostras da a media simples nos primeiros quadros");
+              check(std::fabs(rtAccumAlpha(50.f, 0.1f) - 0.1f) < 1e-6f && rtAccumNextCount(100.f) == kRtAccumMaxCount, "acumulacao: piso de alfa e teto da contagem");
+            }
+          }
           rls.rtBackend = 1; rls.rtScale = 1; rls.rtDenoise = true; rls.rtDenoiseStrength = 0.9f;
           rig.configure(rls);
           (void)rig.build(lights, {0.3f, 0.4f, 0.5f}, cam.eye, vm, pm.m[0][0], pm.m[1][1], cam.nearZ, cam.farZ);
@@ -3114,6 +3684,66 @@ void main() {
           gr.draw(ed.cube, tool::Mat4::translation({0.f, 1.f, 0.f}), boxMat);
           gr.end();
           check(gr.rtLightPrismActive(), (std::string("Light Prism GPU BVH (") + tag + "): Half-res + Denoiser bilateral executa na GPU").c_str());
+
+          // Acumulacao temporal do RT (passo 6a): camera e cena paradas, GI/AO do Light Prism em meia resolucao com 1 raio, emissores fortes
+          // para o ruido aparecer em 8 bits. A semente por quadro so existe com a acumulacao ligada; alfa 1 = semente variando sem blend (ruido bruto).
+          {
+            for (auto& m : lmats) { m.emissiveMetal[0] = 6.f; m.emissiveMetal[1] = 6.f; m.emissiveMetal[2] = 6.f; }
+            gr.setLightPrismBvh(lflat, lmats, 12347ull);
+            tool::LightingSettings ts = rls;
+            ts.rtBackend = 1; ts.rtScale = 1; ts.rtGiRays = 1; ts.rtAoRays = 1; ts.rtDenoise = false;
+            ts.rtReflections = false; ts.rtShadows = false; ts.rtLocalShadows = false;
+            using Img = std::vector<tool::u8>;
+            auto run = [&](bool temporal, float alpha, int n, const tool::Camera& c, std::vector<Img>& imgs, std::vector<int>& used, bool resetHist = true) {
+              ts.rtTemporal = temporal; rig.configure(ts); gr.setRtTemporalAlpha(alpha);
+              if (resetHist) gr.resetMotionHistory();   // cada rodada comeca sem historia (o salto de camera abaixo nao reseta: so o corte detectado)
+              const tool::Mat4 cvm = tool::Mat4::lookAt(c.eye, c.target, c.up), cpm = c.projection(64.f, 64.f, false);
+              for (int i = 0; i < n; ++i) {
+                (void)rig.build(lights, {0.3f, 0.4f, 0.5f}, c.eye, cvm, cpm.m[0][0], cpm.m[1][1], c.nearZ, c.farZ);
+                gr.begin(c, {0.2f, 0.3f, 0.4f});
+                gr.setLighting(rig, cvm, cpm, false);
+                gr.draw(ed.plane, tool::Mat4::identity(), floorMat);
+                gr.draw(ed.cube, tool::Mat4::translation({0.f, 1.f, 0.f}), boxMat);
+                gr.end();
+                Img px; tool::u32 rw = 0, rh = 0;
+                if (gr.readback(px, rw, rh)) imgs.push_back(std::move(px));
+                used.push_back(gr.rtAccumHistoryUsed() ? 1 : 0);
+              }
+            };
+            // Variacao temporal: diferenca media absoluta (bytes RGB) entre quadros consecutivos, a partir do quadro 4 (a historia ja existe).
+            auto flicker = [](const std::vector<Img>& v) {
+              double sum = 0.0; size_t cnt = 0;
+              for (size_t i = 4; i < v.size(); ++i)
+                for (size_t k = 0; k + 3 < v[i].size(); k += 4) for (int ch = 0; ch < 3; ++ch) { sum += std::abs(int(v[i][k + ch]) - int(v[i - 1][k + ch])); ++cnt; }
+              return cnt ? sum / double(cnt) : 0.0;
+            };
+            auto meanOf = [](const Img& im) { double s = 0.0; size_t c = 0; for (size_t k = 0; k + 3 < im.size(); k += 4) for (int ch = 0; ch < 3; ++ch) { s += im[k + ch]; ++c; } return c ? s / double(c) : 0.0; };
+            const int N = 16;
+            std::vector<Img> offI, rawI, accI; std::vector<int> offU, rawU, accU;
+            run(false, 0.1f, N, cam, offI, offU);
+            run(true, 1.f, N, cam, rawI, rawU);
+            run(true, 0.1f, N, cam, accI, accU);
+            const double fOff = flicker(offI), fRaw = flicker(rawI), fAcc = flicker(accI);
+            double rawMean = 0.0; for (size_t i = 4; i < rawI.size(); ++i) rawMean += meanOf(rawI[i]); rawMean /= double(rawI.size() - 4);
+            const double accMean = accI.empty() ? 0.0 : meanOf(accI.back());
+            std::printf("  acumulacao RT (%s): variacao desligada %.4f, semente sem blend %.4f, acumulado %.4f; media bruta %.2f, acumulada %.2f\n", tag, fOff, fRaw, fAcc, rawMean, accMean);
+            check(offI.size() == size_t(N) && rawI.size() == size_t(N) && accI.size() == size_t(N), (std::string("acumulacao RT (") + tag + "): readback dos 16 quadros").c_str());
+            check(fOff < 0.01, (std::string("acumulacao RT (") + tag + "): desligada, o ruido e fixo (sem cintilacao)").c_str());
+            check(fRaw > 0.05, (std::string("acumulacao RT (") + tag + "): a semente por quadro faz o ruido variar (sem isso acumular nao ajuda)").c_str());
+            check(fAcc < 0.5 * fRaw, (std::string("acumulacao RT (") + tag + "): variacao temporal com acumulacao bem menor que o ruido bruto").c_str());
+            check(rawMean > 1.0 && std::fabs(accMean - rawMean) <= 0.03 * rawMean, (std::string("acumulacao RT (") + tag + "): media da imagem dentro de 3% da media sem acumulacao (sem vies)").c_str());
+            check(!accU.empty() && accU[0] == 0 && accU.back() == 1 && offU.back() == 0, (std::string("acumulacao RT (") + tag + "): primeiro quadro sem historia, depois usa; desligada nunca usa").c_str());
+            // Reset: salto de camera maior que 25 m zera a historia no primeiro quadro do novo lugar; o seguinte volta a usar.
+            std::vector<Img> jI; std::vector<int> jU;
+            tool::Camera farCam = cam; farCam.eye = {40.f, 2.f, 5.f}; farCam.target = {40.f, 0.5f, 0.f};
+            std::vector<Img> wI; std::vector<int> wU;
+            run(true, 0.1f, 4, cam, wI, wU);   // aquece a historia no lugar original
+            run(true, 0.1f, 1, farCam, jI, jU, false);
+            run(true, 0.1f, 1, farCam, jI, jU, false);
+            check(jU.size() == 2u && jU[0] == 0 && jU[1] == 1, (std::string("acumulacao RT (") + tag + "): apos salto de camera o primeiro quadro nao usa historia").c_str());
+            for (auto& m : lmats) { m.emissiveMetal[0] = 0.f; m.emissiveMetal[1] = 0.f; m.emissiveMetal[2] = 0.f; }
+            gr.setLightPrismBvh(lflat, lmats, 12348ull);
+          }
 
           rls.rtBackend = 3; rls.rtScale = 0;
           rig.configure(rls);
@@ -3150,6 +3780,25 @@ void main() {
       ed.scene.world().destroy(pe2);
       ed.scene.world().destroy(pe);
     }
+  }
+
+  if (selfTestExtra()) selfTestExtra()(ed, check);   // linhas da janela Settings (main.cpp)
+
+  { // NTBC no project.json (ntbc_import.hpp): padroes, ida e volta e projeto antigo sem o bloco
+    ProjectSettings fresh;
+    check(!fresh.ntbc.compressOnImport && fresh.ntbc.trainSteps == 60 && fresh.ntbc.bc4SingleChannel, "NTBC: ProjectSettings defaults (off, 60 steps, BC4 on)");
+    Project np; np.root = tmp / "ntbc_proj";
+    std::error_code nec; fs::create_directories(np.root, nec);
+    ProjectSettings a; a.ntbc.compressOnImport = true; a.ntbc.trainSteps = 150; a.ntbc.bc4SingleChannel = false;
+    check(a.save(np), "NTBC: project.json saved");
+    ProjectSettings b;
+    check(b.load(np) && b.ntbc.compressOnImport && b.ntbc.trainSteps == 150 && !b.ntbc.bc4SingleChannel, "NTBC: settings survive the project.json round-trip");
+    // projeto antigo: project.json sem a chave "ntbc"
+    tool::Json oldJ = a.toJson(); tool::Json stripped = tool::Json::object();
+    stripped.set("name", std::string("Antigo"));
+    ProjectSettings c; c.fromJson(stripped);
+    check(!c.ntbc.compressOnImport && c.ntbc.trainSteps == 60 && c.ntbc.bc4SingleChannel, "NTBC: an old project.json without the block loads the defaults");
+    (void)oldJ;
   }
 
   fs::remove_all(tmp, ec);

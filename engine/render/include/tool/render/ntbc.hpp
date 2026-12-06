@@ -4,7 +4,7 @@
 // RGB565 de blocos BC1. Ao carregar, o decoder executa a MLP e entrega blocos BC1_UNORM nativos de hardware (8 B / 4x4):
 //   - VRAM: 8x menor que RGBA8 (4 bpp em vez de 32 bpp) com filtragem nativa da GPU (zero custo no shader PBR).
 //   - Disco (.ntbc): grade latente meia-resolucao (int8) + pesos MLP (int16) + indices BC1 (~84% menor que RGBA8, ~35% menor que BC1 cru).
-//   - Tambem inclui codec BC4_UNORM para mapas de 1 canal (Roughness / AO / Height).
+//   - Tambem inclui codec BC4_UNORM para mapas de 1 canal (Roughness / AO / Height); em disco vira o fluxo versao 2.
 #pragma once
 #include "tool/core/types.hpp"
 #include "tool/render/texture.hpp"
@@ -22,7 +22,8 @@ using i8 = std::int8_t;
 using i16 = std::int16_t;
 
 inline constexpr u32 kMagic = 0x4342544Eu;   // "NTBC" little-endian
-inline constexpr u32 kVersion = 1u;
+inline constexpr u32 kVersion = 1u;        // fluxo BC1 (grade latente + MLP + indices)
+inline constexpr u32 kVersionBc4 = 2u;     // fluxo BC4 (mapa de 1 canal): cabecalho de 16 bytes + blocos BC4 crus
 inline constexpr int kLatentDim = 4;
 inline constexpr int kHidden = 12;
 inline constexpr int kOutDim = 6;            // c0.rgb, c1.rgb em [0, 1]
@@ -447,6 +448,73 @@ inline bool encodeBc4(const u8* gray, u32 w, u32 h, std::vector<u8>& outBc4) {
     }
   }
   return true;
+}
+
+// Decodifica blocos BC4_UNORM para 1 byte por pixel (w * h). Segue a tabela padrao: a0 > a1 usa 8 niveis interpolados;
+// a0 <= a1 usa 6 niveis mais 0 e 255.
+inline bool decodeBc4ToGray(const std::vector<u8>& bc4, u32 w, u32 h, std::vector<u8>& outGray) {
+  const u32 bw = (w + 3u) / 4u, bh = (h + 3u) / 4u;
+  if (w == 0 || h == 0 || bc4.size() != static_cast<std::size_t>(bw) * bh * 8u) return false;
+  outGray.assign(static_cast<std::size_t>(w) * h, 0u);
+  for (u32 by = 0; by < bh; ++by) {
+    for (u32 bx = 0; bx < bw; ++bx) {
+      const u8* b = &bc4[(static_cast<std::size_t>(by) * bw + bx) * 8u];
+      const int a0 = b[0], a1 = b[1];
+      int pal[8] = {a0, a1, 0, 0, 0, 0, 0, 255};
+      if (a0 > a1) {
+        for (int k = 2; k < 8; ++k) pal[k] = ((8 - k) * a0 + (k - 1) * a1) / 7;
+      } else {
+        for (int k = 2; k < 6; ++k) pal[k] = ((6 - k) * a0 + (k - 1) * a1) / 5;
+        pal[6] = 0; pal[7] = 255;
+      }
+      u64 bits = 0;
+      for (int k = 0; k < 6; ++k) bits |= static_cast<u64>(b[2 + k]) << (k * 8);
+      for (u32 ty = 0; ty < 4 && by * 4u + ty < h; ++ty)
+        for (u32 tx = 0; tx < 4 && bx * 4u + tx < w; ++tx) {
+          const u32 idx = static_cast<u32>((bits >> ((ty * 4u + tx) * 3u)) & 7u);
+          outGray[static_cast<std::size_t>(by * 4u + ty) * w + (bx * 4u + tx)] = static_cast<u8>(pal[idx]);
+        }
+    }
+  }
+  return true;
+}
+
+// Fluxo .ntbc versao 2 (mapa de 1 canal): magic, versao 2, largura, altura e os blocos BC4 sem compressao extra.
+inline bool encodeBc4Stream(const u8* gray, u32 w, u32 h, std::vector<u8>& outNtbc) {
+  outNtbc.clear();
+  if (!gray || w == 0 || h == 0 || w > 8192 || h > 8192) return false;
+  std::vector<u8> blocks;
+  if (!encodeBc4(gray, w, h, blocks)) return false;
+  detail::appendU32(outNtbc, kMagic);
+  detail::appendU32(outNtbc, kVersionBc4);
+  detail::appendU32(outNtbc, w);
+  detail::appendU32(outNtbc, h);
+  outNtbc.insert(outNtbc.end(), blocks.begin(), blocks.end());
+  return true;
+}
+
+// Le um fluxo .ntbc versao 2 e devolve o mapa de 1 canal (w * h bytes). Recusa magic/versao/tamanho errados.
+inline bool decodeBc4Stream(const std::vector<u8>& ntbc, std::vector<u8>& outGray, u32& outW, u32& outH) {
+  outGray.clear();
+  outW = outH = 0;
+  std::size_t off = 0;
+  u32 magic = 0, ver = 0, w = 0, h = 0;
+  if (!detail::readU32(ntbc, off, magic) || magic != kMagic) return false;
+  if (!detail::readU32(ntbc, off, ver) || ver != kVersionBc4) return false;
+  if (!detail::readU32(ntbc, off, w) || !detail::readU32(ntbc, off, h) || w == 0 || h == 0 || w > 8192 || h > 8192) return false;
+  const std::vector<u8> blocks(ntbc.begin() + static_cast<std::ptrdiff_t>(off), ntbc.end());
+  if (!decodeBc4ToGray(blocks, w, h, outGray)) return false;
+  outW = w;
+  outH = h;
+  return true;
+}
+
+// Versao do fluxo .ntbc (1 = BC1, 2 = BC4), ou 0 se o cabecalho nao for valido.
+inline u32 streamVersion(const std::vector<u8>& ntbc) {
+  std::size_t off = 0;
+  u32 magic = 0, ver = 0;
+  if (!detail::readU32(ntbc, off, magic) || magic != kMagic || !detail::readU32(ntbc, off, ver)) return 0u;
+  return ver;
 }
 
 inline double psnrRgba(const u8* a, const u8* b, u32 w, u32 h) {

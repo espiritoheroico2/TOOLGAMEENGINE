@@ -12,6 +12,10 @@
 #include <cstdint>
 #include <cstring>
 
+#include <cstdlib>
+#include <string>
+
+#include "spike_log.hpp"
 #include "sysmon.hpp"
 
 #if defined(_WIN32)
@@ -116,10 +120,31 @@ struct FrameProfiler {
   bool paused = false;                                                           // congela o grafico para inspecionar
   Clock::time_point frameStart = Clock::now();
 
+  // Registro de quadros lentos (TOOL_SPIKE_LOG=1 ou =<ms>): cada quadro acima do limite vira uma linha em spikes.log, na pasta
+  // atual do editor (a do ToolEditor.exe, para onde ele troca ao abrir), com o tempo de cada zona naquele quadro. Desligado sem a variavel (custo zero).
+  float spikeThresholdMs = spike_log::thresholdFromEnv(std::getenv("TOOL_SPIKE_LOG"));
+  FILE* spikeFile = nullptr;
+  std::uint64_t frameIndex = 0;
+
+  ~FrameProfiler() { if (spikeFile) std::fclose(spikeFile); }
+
+  void logSpike(float ms) {
+    const float work = std::max(0.f, ms - waitMs - cur[static_cast<size_t>(Zone::Present)]);
+    spike_log::ZoneTime zones[static_cast<size_t>(Zone::Count)];
+    for (size_t z = 0; z < static_cast<size_t>(Zone::Count); ++z) zones[z] = {zoneName(static_cast<Zone>(z)), cur[z]};
+    const std::string line = spike_log::formatLine(frameIndex, ms, work, waitMs, zones, static_cast<size_t>(Zone::Count));
+    if (!spikeFile) spikeFile = std::fopen("spikes.log", "a");
+    if (!spikeFile) { spikeThresholdMs = 0.f; return; }   // sem permissao de escrita: desliga em vez de tentar todo quadro
+    std::fprintf(spikeFile, "%s | views %u draws %u\n", line.c_str(), counters.views, counters.draws);
+    std::fflush(spikeFile);   // a linha fica no disco mesmo se o editor fechar de repente
+  }
+
   void beginFrame() {
     const auto now = Clock::now();
     const float ms = std::chrono::duration<float, std::milli>(now - frameStart).count();
     frameStart = now;
+    ++frameIndex;
+    if (spikeThresholdMs > 0.f && ms >= spikeThresholdMs) logSpike(ms);
     if (!paused) {
       frameMs[static_cast<size_t>(head)] = ms;
       for (size_t z = 0; z < static_cast<size_t>(Zone::Count); ++z) {

@@ -108,6 +108,22 @@
 
 ---
 
+## Renderização e ray tracing: estado recente
+- **MIS no GI (Light Prism e DXR):** amostragem direta de emissor, escolha de emissor por potência e padrão de GI de 4 para 2 raios. O interruptor `TOOL_RT_GI_DIRECT=0` desliga a amostragem direta. Detalhes em `docs/estudos/RAYTRACING.md` (seção 10, até 10.12).
+  - Não verificado: comparação visual de ruído (`TOOL_RT_GI_DIRECT=1` contra `0`) e FPS de RT em hardware real.
+  - Ponto de atenção: o caminho híbrido (DXR + Light Prism) com reflexos ligados ainda pode deixar o GI preto.
+- **Vetores de movimento:** passos 1 a 5 feitos (alvo RG16F de velocidade, passe `motion` depois do prepasso, história por vista Scene/Game, reset em corte de câmera; custo ~0,03 a 0,13 ms). Desligado a menos que um consumidor peça (`TOOL_MOTION_VECTORS=1`, `rtTemporal` ou FSR 4).
+  - Passo 6a: acumulação temporal do GI/AO do RT (`rt_accum.hlsl`, opção `rtTemporal`, padrão desligado). Variação temporal ~10 vezes menor em cena parada; custo 0,21 a 0,26 ms, que no Light Prism come quase todo o ganho da meia resolução e no DXR deixa pequeno ganho. Visual em movimento não avaliado.
+  - Passo 6b: FSR 4 real no Vulkan com jitter Halton(2,3) (padrão desligado; em D3D12 continua FSR 1). Na RX 6500 XT a 1080p o FSR 4 custa ~14 ms e não compensa nessa GPU. Frame generation segue indisponível.
+  - `--bench-scene` agora aplica escala de render e FSR (medições de FSR feitas por ele antes desta correção não valem). Selftest: 844 checks, 0 falhas em D3D12 e Vulkan.
+  - Detalhes em `docs/planos/motion_vectors.md`.
+- **Tyndall em luzes pontuais:** o efeito agora funciona em luzes pontuais e spot (até 4 luzes, `LightA`/`LightB` em `tyndall.hlsl`), sem exigir o sol. O teste de oclusão passou a ser de profundidade em vez de teste de céu.
+- **RCAS desligável:** nitidez 0 pula o passo e a imagem sai direto do EASU (`fsr1RcasOff` em `engine/render/include/tool/render/fsr1.hpp`).
+- **Pendente:** ReSTIR, SVGF e frame generation. A reprojeção temporal do GI/AO já existe (`rtTemporal`, desligada por padrão).
+- **Settings reorganizado + NTBC no editor:** Quality agora reúne Anti-aliasing, Frame rate limit, Sharp pixels e os três presets (Graphics, RayTracing, Light Prism); "Optimization" virou "Optimization And Tools" e ganhou o grupo "NTBC texture compression" (gera `<imagem>.ntbc` ao importar ou em "Compress all project textures", em segundo plano; opções no `project.json`, bloco `ntbc`). O carregamento prefere o `.ntbc` irmão quando é mais novo que a imagem; imagem com alfa é pulada. BC4 (mapas cinza) economiza só disco: na GPU sobe como RGBA8. Detalhes em `docs/planos/settings_reorganizacao.md`.
+
+---
+
 ## Histórico de Escopos
 
 ### Escopos 19A–20 — UX/Input, Artefatos de Texto, Suspensão de Painéis, Bloom Natural, Mesh Editor Face+Contorno e SSS Prismatic GPU [CONCLUÍDO]

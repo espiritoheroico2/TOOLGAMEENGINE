@@ -23,14 +23,17 @@ void Check(bool ok, const char* expr, int line) {
 #define CHECK(expr) Check((expr), #expr, __LINE__)
 
 void TestTabNamesMatchTheBar() {
-  CHECK(kTabCount == 7);
-  CHECK(std::strcmp(kTabNames[kTabGraphics], "Graphics and API") == 0);
+  CHECK(kTabCount == 14);
+  CHECK(std::strcmp(kTabNames[kTabGraphics], "Graphics API") == 0);
   CHECK(std::strcmp(kTabNames[kTabQuality], "Quality") == 0);
-  CHECK(std::strcmp(kTabNames[kTabLighting], "Lighting and shadows") == 0);
+  CHECK(std::strcmp(kTabNames[kTabLighting], "Light and Shadows") == 0);
   CHECK(std::strcmp(kTabNames[kTabPhysics], "Physics") == 0);
   CHECK(std::strcmp(kTabNames[kTabInterface], "Interface") == 0);
   CHECK(std::strcmp(kTabNames[kTabLanguage], "Language") == 0);
   CHECK(std::strcmp(kTabNames[kTabProject], "Project") == 0);
+  CHECK(std::strcmp(kTabNames[kTabRaytracing], "Raytracing") == 0);
+  // Reorganizacao do Settings: a categoria 7 virou "Optimization And Tools" (abriga tambem o grupo NTBC).
+  CHECK(std::strcmp(kTabNames[kTabOptimization], "Optimization And Tools") == 0);
 }
 
 void TestOptimizingLimits() {

@@ -7,7 +7,7 @@
 //
 // ESTADO (rodada 3): contexto ffx_api de upscale sobre o device nativo do Diligent, em Vulkan (initVulkan) e em
 // D3D12 (initDx12) + consulta real de suporte ao driver (ffxQuery GET_VERSIONS) + dispatch do upscaler.
-// NAO esta ligado no renderer/editor ainda (faltam motion vectors e jitter, plano 37 fase D).
+// Ligado no renderer/editor so em Vulkan (passo 6b de motion_vectors.md).
 //
 // Caminho dos handles Vulkan (documentado aqui de proposito):
 //   tool::rhi::vulkanNative(IDevice&, VulkanNative&)   [tool/rhi/diligent_device.hpp]
@@ -21,8 +21,9 @@
 //   if (supportsFsr4()) { ...transitar imagens para os layouts certos...; dispatchUpscale(d); }
 //   shutdown();
 //
-// PENDENTE (proxima rodada): motion vectors reais, jitter Halton (ver queryJitterOffset), reset em corte de camera,
-// frame generation (FSR 3.1 FG, outro contexto) e ligar no renderer/editor.
+// LIGADO (motion_vectors.md passo 6b): o editor chama ensureVulkanContext + dispatchUpscale a cada quadro de FSR 4 (apps/editor/fsr_support.hpp);
+// o renderer entrega velocidade jitter-free em UV (motionScale = renderSize), jitter Halton(2,3) e reset em corte de camera.
+// PENDENTE: frame generation (FSR 3.1 FG, outro contexto) e o backend D3D12 do upscaler.
 
 #ifndef TOOL_WITH_FIDELITYFX
 #define TOOL_WITH_FIDELITYFX 0
@@ -76,8 +77,13 @@ struct UpscalerConfig {
 // Devolve true se o FSR 4 esta pronto. Em false, fsr4Status() traz o motivo exato. Pode ser chamado de novo (recria).
 // nonLinearColor = a cor de entrada e perceptual (sRGB, ex.: buffer LDR RGBA8). IMPORTANTE (medido na RX 6500 XT): com
 // cor LDR declarada como linear o FSR 4 devolve tudo zero; passe false so se a cor for linear/HDR (ex.: RGBA16F).
+// depthInverted = a profundidade e Reversed-Z (1 no near, 0 no far): vira o flag DEPTH_INVERTED do contexto (nao muda depois de criado).
 bool initVulkan(const VulkanHandles& h, std::uint32_t maxRenderW, std::uint32_t maxRenderH,
-                std::uint32_t maxOutputW, std::uint32_t maxOutputH, bool nonLinearColor = true);
+                std::uint32_t maxOutputW, std::uint32_t maxOutputH, bool nonLinearColor = true, bool depthInverted = false);
+// Garante um contexto Vulkan que caiba nestes tamanhos e nesta convencao de profundidade: se o atual ja serve nao faz nada;
+// senao recria com os handles guardados por initVulkan (sem historia: `recreated` avisa, e o chamador manda reset no despacho).
+// false se nao ha contexto/handles ou a recriacao falhou.
+bool ensureVulkanContext(std::uint32_t renderW, std::uint32_t renderH, std::uint32_t outW, std::uint32_t outH, bool depthInverted, bool& recreated);
 // Mesmo papel de initVulkan, para o backend D3D12: carrega amd_fidelityfx_loader_dx12.dll, consulta o driver com o
 // ID3D12Device (tool::rhi::d3d12Device) e cria o contexto de upscale com ffxCreateBackendDX12Desc.
 // No dispatch em D3D12: `commandBuffer` e o ID3D12GraphicsCommandList (tool::rhi::d3d12CommandList), cada `image` e o

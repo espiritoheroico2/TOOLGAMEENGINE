@@ -84,6 +84,12 @@ struct LightingSettings {
   f32 ssrRoughCutoff = 0.55f;           // rugosidade maxima onde o SSR aparece (0.15..1.0)
   f32 ssrBlur = 1.f;                    // suavizacao 5-tap do reflexo (0 = nitido/granulado, 1 = suave)
   f32 ssrIgnoreCullDist = 0.f;          // metros: objetos ate esta distancia ignoram frustum culling (reflexos completos perto da camera; 0 = off)
+  // Tyndall (feixes de luz do sol, passe em tela depois das particulas; ver tyndall.hlsl). Precisa do sol e do GBuf deste quadro.
+  bool tyndall = false;
+  f32 tyndallIntensity = 0.6f;          // 0..2: brilho dos feixes
+  f32 tyndallDensity = 0.9f;            // 0.1..1: fracao do caminho ate o sol que o feixe cobre
+  f32 tyndallDecay = 0.95f;             // 0.85..0.99: quanto cada passo vale em relacao ao anterior
+  u32 tyndallSamples = 48;              // 8..64: passos por pixel
   // Ray tracing (CPU): oclusao ambiente por raios reais (BVH da LightPrism) no lugar do SSAO. So o renderizador de software;
   // sombras do sol e objetos de voxel ainda nao sao ray traced.
   bool rayTracing = true;                // mestre global: false desativa a construcao e o uso de efeitos RT
@@ -91,6 +97,7 @@ struct LightingSettings {
   int rtScale = 0;                       // 0 = Full (100%), 1 = Half (50% - 4x faster), 2 = Quarter (25% - 16x faster)
   bool rtDenoise = true;                 // filtro matematico bilateral (depth + normal edge-aware)
   f32 rtDenoiseStrength = 0.85f;         // 0..1: forca do denoiser bilateral
+  bool rtTemporal = false;               // acumulacao temporal do GI/AO do RT (rt_accum.hlsl); liga a semente por quadro e o passe de velocidade
   bool rtAo = false;
   u32 rtAoRays = 16;                    // raios por pixel (1..64)
   // Efeitos por raios: sombra do sol, sombras locais, reflexos e iluminacao indireta (GI).
@@ -103,7 +110,7 @@ struct LightingSettings {
   bool rtReflections = false;           // reflexo especular por raio (superficies lisas e metalicas)
   f32 rtReflectionDistance = 50.f;      // metros: alcance do raio de reflexo
   bool rtGi = false;                    // luz indireta por raios (rebatimento difuso do sol, emissivos e ceu)
-  u32 rtGiRays = 4;                     // raios de GI por pixel (1..16)
+  u32 rtGiRays = 2;                     // raios de GI por pixel (1..16); 2 com amostragem direta de emissores (MIS passo 2)
   f32 rtGiDistance = 8.f;               // metros: alcance dos raios de GI
   // Bloom (halo): o brilho acima do limiar (objetos emissivos e superficies muito claras) vira um halo ao redor.
   bool bloom = false;
@@ -207,7 +214,7 @@ struct LightFrame {
   u32 rtAoRays = 16;
   f32 rtAoRadius = 0.6f;
   bool rtGi = false;                     // iluminacao global por raio na GPU
-  u32 rtGiRays = 4;
+  u32 rtGiRays = 2;
   f32 rtGiDistance = 8.f;
   f32 rtShadowSoftness = 0.02f;          // radianos: penumbra suave do sol na GPU
   u32 rtShadowSamples = 1;               // amostras por pixel para sombra suave do sol (1..8)
@@ -215,9 +222,13 @@ struct LightFrame {
   int rtScale = 0;                       // 0 = Full, 1 = Half (4x), 2 = Quarter (16x)
   bool rtDenoise = true;
   f32 rtDenoiseStrength = 0.85f;
+  bool rtTemporal = false;
   u64 rtLayerMask = ~0ull;
   f32 rtShadowDistance = 60.f;           // metros: oclusores alem disso nao projetam sombra (raio da GPU)
   Vec3 sunToward{0.f, 1.f, 0.f};         // direcao unitaria da superficie ate o sol (oposta a direcao da luz); so vale com hasSun
+  bool tyndallOn = false;                // Tyndall neste quadro (LightingSettings::tyndall)
+  f32 tyndallIntensity = 0.6f, tyndallDensity = 0.9f, tyndallDecay = 0.95f;
+  u32 tyndallSamples = 48;
   f32 ssrStrength = 1.f, ssrMaxDist = 40.f, ssrThickness = 0.14f;
   f32 ssrRoughCutoff = 0.55f, ssrBlur = 1.f;
   u32 ssrSteps = 64;
@@ -322,6 +333,7 @@ public:
     out_.rtScale = std::clamp(cfg_.rtScale, 0, 2);
     out_.rtDenoise = cfg_.rtDenoise;
     out_.rtDenoiseStrength = std::clamp(cfg_.rtDenoiseStrength, 0.f, 1.f);
+    out_.rtTemporal = rtOn && cfg_.rtTemporal;
     out_.rtShadows = rtOn && cfg_.rtShadows; out_.rtLocalShadows = rtOn && cfg_.rtLocalShadows;
     out_.rtLocalShadowsGpu = rtOn && cfg_.rtLocalShadows;
     out_.rtReflections = rtOn && cfg_.rtReflections; out_.rtReflectionDistance = cfg_.rtReflectionDistance;
@@ -331,6 +343,8 @@ public:
     out_.rtLayerMask = cfg_.rtLayerMask;
     out_.rtShadowDistance = cfg_.rtShadowDistance; out_.ssrOn = cfg_.ssr; out_.ssrStrength = cfg_.ssrStrength; out_.ssrMaxDist = cfg_.ssrMaxDist;
     out_.ssrThickness = cfg_.ssrThickness; out_.ssrSteps = cfg_.ssrSteps;
+    out_.tyndallOn = cfg_.tyndall; out_.tyndallIntensity = cfg_.tyndallIntensity; out_.tyndallDensity = cfg_.tyndallDensity;
+    out_.tyndallDecay = cfg_.tyndallDecay; out_.tyndallSamples = cfg_.tyndallSamples;
     out_.ssrRoughCutoff = cfg_.ssrRoughCutoff; out_.ssrBlur = cfg_.ssrBlur;
     lastView_ = v;
 

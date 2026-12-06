@@ -33,6 +33,9 @@ struct State {
   std::string allVersions;  // todas as versoes listadas pelo driver
   bool fsr4 = false;        // resultado da consulta E contexto criado
   bool nonLinear = true;    // cor de entrada perceptual (sRGB) em vez de linear
+  bool depthInverted = false;   // flag DEPTH_INVERTED do contexto
+  std::uint32_t maxRenderW = 0, maxRenderH = 0, maxOutW = 0, maxOutH = 0;   // tamanhos com que o contexto foi criado
+  VulkanHandles handles{};  // guardados para ensureVulkanContext recriar o contexto
 #if TOOL_WITH_FIDELITYFX
   HMODULE loader = nullptr;
   PfnFfxCreateContext createContext = nullptr;
@@ -100,8 +103,9 @@ void shutdown() {
 }
 
 bool initVulkan(const VulkanHandles& h, std::uint32_t maxRenderW, std::uint32_t maxRenderH,
-                std::uint32_t maxOutputW, std::uint32_t maxOutputH, bool nonLinearColor) {
+                std::uint32_t maxOutputW, std::uint32_t maxOutputH, bool nonLinearColor, bool depthInverted) {
   shutdown();
+  g.handles = h;
   if (!h.device || !h.physicalDevice) { setStatus("FSR 4: nao suportado, sem VkDevice/VkPhysicalDevice (device nao e Vulkan)", false); return false; }
 
   // 1) Carrega o loader. Procura primeiro ao lado do executavel e, na falta, na pasta bin do SDK (SetDllDirectory
@@ -188,7 +192,9 @@ bool initVulkan(const VulkanHandles& h, std::uint32_t maxRenderW, std::uint32_t 
   cd.flags = FFX_UPSCALE_ENABLE_DEBUG_CHECKING | FFX_UPSCALE_ENABLE_AUTO_EXPOSURE;
   // MEDIDO nesta GPU: o FSR 4 devolve tudo zero se a cor perceptual (RGBA8 UNORM) for declarada como linear.
   if (nonLinearColor) cd.flags |= FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE;
-  g.nonLinear = nonLinearColor;
+  if (depthInverted) cd.flags |= FFX_UPSCALE_ENABLE_DEPTH_INVERTED;
+  g.nonLinear = nonLinearColor; g.depthInverted = depthInverted;
+  g.maxRenderW = maxRenderW; g.maxRenderH = maxRenderH; g.maxOutW = maxOutputW; g.maxOutH = maxOutputH;
   cd.maxRenderSize = {maxRenderW, maxRenderH};
   cd.maxUpscaleSize = {maxOutputW, maxOutputH};
   cd.fpMessage = &ffxMessage;
@@ -211,6 +217,18 @@ bool initVulkan(const VulkanHandles& h, std::uint32_t maxRenderW, std::uint32_t 
 }
 
 bool supportsFsr4() { return g.fsr4 && g.ctx != nullptr; }
+
+bool ensureVulkanContext(std::uint32_t renderW, std::uint32_t renderH, std::uint32_t outW, std::uint32_t outH, bool depthInverted, bool& recreated) {
+  recreated = false;
+  if (!g.fsr4 || !g.ctx || !g.handles.device) return false;
+  if (renderW <= g.maxRenderW && renderH <= g.maxRenderH && outW <= g.maxOutW && outH <= g.maxOutH && depthInverted == g.depthInverted) return true;
+  const VulkanHandles h = g.handles;
+  const bool nl = g.nonLinear;
+  // Margem de 25% para nao recriar a cada passo de um redimensionamento arrastado.
+  const auto grow = [](std::uint32_t v) { return v + v / 4; };
+  recreated = true;
+  return initVulkan(h, grow(renderW), grow(renderH), grow(outW), grow(outH), nl, depthInverted);
+}
 
 bool queryJitterOffset(int index, int phaseCount, float& x, float& y) {
   if (!g.ctx) return false;
@@ -260,11 +278,12 @@ std::uint32_t dispatchUpscale(const UpscalerConfig& c) {
 #else // sem SDK: tudo desligado
 
 void shutdown() { g = State{}; }
-bool initVulkan(const VulkanHandles&, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, bool) {
+bool initVulkan(const VulkanHandles&, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, bool, bool) {
   setStatus("FSR 4: nao suportado, a build foi feita sem o SDK FidelityFX (third_party/fidelityfx ausente)", false);
   return false;
 }
 bool supportsFsr4() { return false; }
+bool ensureVulkanContext(std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, bool, bool& recreated) { recreated = false; return false; }
 bool queryJitterOffset(int, int, float&, float&) { return false; }
 bool queryJitterPhaseCount(std::uint32_t, std::uint32_t, int&) { return false; }
 std::uint32_t dispatchUpscale(const UpscalerConfig&) { return 0xFFFFFFFFu; }

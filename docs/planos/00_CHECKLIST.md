@@ -294,7 +294,11 @@ aparecem quando foram localizados; "sem teste localizado" nao quer dizer que o i
 ### 2026-12-04 a 2026-12-05 — Ray Tracing (DXR + Light Prism GPU BVH + Híbrido), Denoiser, SSR/SSP/RCI e Partículas
 - [x] Ray Tracing GPU completo em **D3D12 (DXR 1.1)** e **Vulkan (`VK_KHR_ray_query`)**: sombras suaves do sol (`sunvis.hlsl`), reflexos híbridos com fallback de face oculta/fora da tela, GI (1 rebatimento), AO e sombras locais (Point/Spot) em `rt_refl.hlsl`
 - [x] **Light Prism RT na GPU** (`rt_lightprism.hlsl`): travessia do `FlatBvh` em compute padrão (sem exigir hardware DXR) + **Modo Híbrido (`DXR + Light Prism`)** trabalhando juntos no mesmo quadro
-- [x] Controle de desempenho e qualidade RT: `RT backend` (4 modos), `RT resolution scale` (Full / Half 4× / Quarter 16×), **Denoiser matemático bilateral edge-aware** (3×3 depth+normal em `rt_refl_comp.hlsl`), filtro de Render Layers (`rtLayerMask`) e cache de TLAS/BVH (`tlasSig_` / `lpBvhSig_`)
+- [x] Controle de desempenho e qualidade RT: `RT backend` (4 modos), `RT resolution scale` (Full / Half 4× / Quarter 16×), **Denoiser matemático bilateral edge-aware** (3×3 depth+normal em `rt_refl_comp.hlsl`), filtro de Render Layers (`rtLayerMask`) e cache do BVH da Light Prism (`lpBvhSig_`). O TLAS do DXR é reconstruído a cada quadro (o cache `tlasSig_` foi removido: quebrava o D3D12)
+- [x] Categoria **Raytracing** na janela Settings, logo abaixo de Quality (antes de Light and Shadows), com presets (Off, Low, Medium, High, Ultra, Custom); menus de Opções passaram a usar constantes `kTab...` em vez de números fixos
+- [x] **Tyndall** (feixes de luz em espaço de tela, `tyndall.hlsl`): usa o sol da Global Light, disco amarelo com halo sobre o céu, e pula o cálculo do feixe fora do raio do sol
+- [x] **Orçamento de raios por distância** no `rt_refl.hlsl`: GI e AO usam todos os raios até 30 m e caem para um quarto a partir de 150 m (`budgetParams` no `RtReflCB`)
+- [x] Estudo de técnicas de otimização de RT (subagente, somente leitura): orçamento por distância, meia resolução com reprojeção, acumulação temporal/ReSTIR, denoiser SVGF e refit do TLAS. Ordem recomendada em `docs/estudos/RAYTRACING.md`
 - [x] Luz dinâmica em partículas (`ParticleFxComp`: `emitLight`, cor, intensidade, alcance, ruído de flicker, velocidade e micro-deslocamento posicional para fogo/chamas)
 - [x] SSR avançado (steps, maxDist, thickness, roughCutoff, blur, ignoreCullDist + Render Layers Receive/Emit), SSP local por objeto (`SssLocalComp`) e RCI (distância, intensidade, gizmo, filtro de camadas)
 - [x] Janela `Settings` reorganizada em 13 categorias + correção do vazamento de scroll para a câmera da cena
@@ -305,9 +309,14 @@ aparecem quando foram localizados; "sem teste localizado" nao quer dizer que o i
 
 ### Ray Tracing e Otimizações
 - [ ] Denoiser temporal (SVGF / reprojeção com motion vectors) para reduzir ruído em movimento com 1–2 raios/pixel
+- [ ] Meia resolução com reprojeção temporal do RT (exige vetores de movimento e histórico)
+- [x] Reflexos RT que passam para SSR além de uma distância: SSR e RT rodam juntos; o RT faz até 60 m, o SSR assume a partir de 120 m (faixa em `ssr.hlsl` e `rt_refl.hlsl`). Com RT de reflexo ligado, o SSR liga sozinho. Não validado visualmente.
 - [ ] `Bvh::Refit()` dinâmico na Light Prism em vez de rebuild completo quando apenas transformações mudam
 - [ ] Cache de BLAS por `EmMeshId` em `buildSunAccel()` para cenas com dezenas de milhares de instâncias
 - [ ] Validação visual interativa em janela real (D3D12, Vulkan e OpenGL) dos modos DXR, Light Prism GPU BVH, Híbrido e Particle Light
+- [x] Tyndall em point e spot (sem sol): as 4 luzes locais mais fortes visíveis viram halo/feixe radial em tela, com teste de profundidade do GBuf (selftest D3D12/Vulkan); a causa era `fr.hasSun` na condição do passe
+- [ ] Tyndall volumétrico direcional do spot (cone), interiores e meia resolução do passe
+- [ ] RT no OpenGL, WebGL2 e WebGPU (estado: ver `docs/estudos/RAYTRACING.md`, seção "Plataformas"): RayQuery não existe nesses backends; o caminho Light Prism GPU BVH precisa de compute (falta no WebGL2)
 
 ### Renderização
 - [ ] Readback assíncrono com anel de staging (principal custo que sobrou; ver 03_DESEMPENHO_EDITOR.md, etapa 2)

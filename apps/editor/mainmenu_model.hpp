@@ -8,6 +8,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+
+#include "settings_model.hpp" // indices das categorias de Settings (kTab...), usados pelos itens do menu Opcoes
 #include <string>
 #include <utility>
 #include <vector>
@@ -185,16 +187,16 @@ inline const std::vector<MenuDef>& definitions() {
         {nullptr, nullptr, Command::None, 0},
         {"Reset layout", "", Command::ResetLayout, 0}, {"Save layout", "", Command::SaveLayout, 0}}},
       {"Options",
-       // Indices = categorias de settings_model::kTabNames (0 Graphics and API, 1 Quality, 2 Lighting, 3 Physics,
-       // 4 Interface, 5 Language, 6 Project).
-       {{"Appearance and colors...", "", Command::Settings, 4},
-       {"Graphics API...", "", Command::Settings, 0},
-       {"Game view (grid, split)...", "", Command::Settings, 6},
-       {"Physics (world gravity)...", "", Command::Settings, 3},
-        {"Lighting and shadows...", "", Command::Settings, 2},
-       {"Language...", "", Command::Settings, 5},
-       {"Tags...", "", Command::Settings, 6},
-       {"Project and export preset...", "", Command::Settings, 6}}},
+       // Indices = constantes kTab... de settings_model.hpp (a aba certa de cada item).
+       {{"Appearance and colors...", "", Command::Settings, settings_model::kTabInterface},
+       {"Graphics API...", "", Command::Settings, settings_model::kTabGraphics},
+       {"Game view (grid, split)...", "", Command::Settings, settings_model::kTabProject},
+       {"Physics (world gravity)...", "", Command::Settings, settings_model::kTabPhysics},
+        {"Lighting and shadows...", "", Command::Settings, settings_model::kTabLighting},
+       {"Raytracing...", "", Command::Settings, settings_model::kTabRaytracing},
+       {"Language...", "", Command::Settings, settings_model::kTabLanguage},
+       {"Tags...", "", Command::Settings, settings_model::kTabProject},
+       {"Project and export preset...", "", Command::Settings, settings_model::kTabExport}}},
   };
   return defs;
 }

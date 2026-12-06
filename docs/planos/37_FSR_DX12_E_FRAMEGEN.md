@@ -61,6 +61,11 @@ Legenda: **[web]** = confirmado em fonte da web (GPUOpen, pesquisa de 2026-11-28
 - **Reset:** em troca de cena, troca de resolucao, camera cortada ou primeiro frame.
 - **Interacao com TAA:** o FSR 3.1 ja faz o papel de TAA. Com FSR ligado, o AA temporal (M2) fica desligado ou reduzido, para nao dupla-filtragem.
 
+**Estado da Fase D (2026-12-06, so Vulkan; detalhes em `docs/planos/motion_vectors.md`, passo 6b):**
+- Feito: motion vectors reais (RG16F, UV, sem jitter), jitter Halton(2,3) na projecao com a fase/contagem do FFX, profundidade R32F com convencao Reversed-Z (flag `DEPTH_INVERTED` no contexto), reset (primeiro quadro, corte de camera, tamanho, cena, troca de vista) e ligacao no renderer/editor no lugar do FSR 1. Desligado por padrao; so entra com FSR 4 escolhido, Vulkan e GPU compativel.
+- Nao feito: exposicao (auto-exposicao do FFX), mascaras reativas/transparencia, interacao com o AA temporal (nao existe TAA), backend D3D12 do upscaler (fase C), frame generation (fase E), velocidade do ceu.
+- Medido (RX 6500 XT, 1080p): o upscale FSR 4 custa ~14 ms de GPU; nesta GPU fica mais lento que renderizar nativo.
+
 ### Fase E - Frame generation (FSR 3.1 analitico) em D3D12
 Pre-requisitos: Fase C funcionando e Fase D completa.
 - **Swapchain:** primeiro um teste de viabilidade: criar a swapchain FG a partir do HWND do SDL e copiar o frame final do Diligent para o back buffer dela. Se o Diligent nao permitir (a swapchain do Diligent e a unica com `Present`), a alternativa e `ffxReplaceSwapchainForFrameinterpolationDX12` sobre a swapchain que o Diligent criou. Decidir com o teste.

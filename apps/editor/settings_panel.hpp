@@ -66,7 +66,7 @@ namespace SR = SU::Rendering;
 namespace ST = SU::Text;
 
 inline constexpr int kGraphicsTab = sm::kTabGraphics;   // categoria "Graphics and API" (API, resolucao, FSR, escala, FPS)
-inline constexpr int kQualityTab = sm::kTabQuality;     // categoria "Quality" (AA, sombras, RT, pos-processamento, malhas)
+inline constexpr int kQualityTab = sm::kTabQuality;     // categoria "Quality" (AA, sombras, pos-processamento, malhas)
 inline constexpr std::size_t kAppearanceTab = static_cast<std::size_t>(sm::kTabInterface);   // categoria "Interface" (temas, raios, texto, cores)
 
 // Valores que a janela mostra. O main.cpp copia do Editor a cada quadro.
@@ -100,10 +100,6 @@ struct Values {
     std::vector<std::string> themeFiles;   // arquivos de tema (assets/themes), na ordem da lista
     bool shadows = false;
     int shadowQuality = 0;   // indice (0 a 3), ja convertido pelo main.cpp
-    bool rayTracing = true;
-    bool rtAo = false;
-    bool rtShadows = false;       // sombra do sol por raio na GPU
-    bool gpuRayTracing = false;   // o dispositivo grafico ativo suporta ray tracing por GPU (so para a linha de status)
     std::string adapter;
     std::string pixelsLine;
     std::string gpuErrorLine;
@@ -470,7 +466,7 @@ class SettingsPanel {
         return y;
     }
 
-    // Corpo da categoria Quality: anti-aliasing, sombras e ray tracing (controles fixos), depois as linhas da categoria.
+    // Corpo da categoria Quality: anti-aliasing e sombras (controles fixos), depois as linhas da categoria.
     float layoutQualityBody(const Values& v, float y) {
         return layoutGpu(v, y);
     }
@@ -662,7 +658,7 @@ class SettingsPanel {
 
     // Posiciona a secao de qualidade (resolucao, upscale, anti-aliasing...); devolve o Y seguinte.
     float layoutQuality(const Values& v, float y) {
-        heading(y, T("Resolution and frame rate"));
+        heading(y, T("Resolution"));
         y += Metrics::kHeadingH;
         controlRow(resolution_, y, T("Game resolution"), "Size of the image the game renders. 'Match window' follows the window size.");
         y += Metrics::kRowH + Metrics::kGap;
@@ -689,8 +685,6 @@ class SettingsPanel {
         y += Metrics::kTextH + Metrics::kGap;
         controlRow(upscale_, y, T("Upscaling (software)"), "Filter used to enlarge the image when it is drawn bigger than it was rendered.");
         y += Metrics::kRowH + Metrics::kGap;
-        controlRow(fps_, y, T("Frame rate limit"), "Limits how many frames per second the editor draws. VSync follows the monitor.");
-        y += Metrics::kRowH + Metrics::kGap;
         if (v.fixedSize) {
             char line[96];
             std::snprintf(line, sizeof line, T("Game renders at %d x %d."), v.fixedW, v.fixedH);
@@ -706,26 +700,13 @@ class SettingsPanel {
         y += Metrics::kHeadingH;
         controlRow(aa_, y, T("Anti-aliasing (FXAA GPU)"), "Smooths jagged edges on the GPU (Vulkan, D3D12, OpenGL).");
         y += Metrics::kRowH + Metrics::kGap;
+        controlRow(fps_, y, T("Frame rate limit"), "Limits how many frames per second the editor draws. VSync follows the monitor.");
+        y += Metrics::kRowH + Metrics::kGap;
         checkRow(pixel_, y, T("Sharp pixels when enlarging (no smoothing)"), "Keeps hard pixel edges when the image is enlarged, good for pixel art.", v.pixelFilter);
         y += Metrics::kRowH + Metrics::kGap;
-        heading(y, T("Shadows and ray tracing"));
-        y += Metrics::kHeadingH;
-        checkRow(shadows_, y, T("Enable shadows"), "Turns shadows on or off. Shadows cost performance.", v.shadows);
-        y += Metrics::kRowH + Metrics::kGap;
-        // A qualidade (resolucao) do mapa de sombra fica so em "Lighting and shadows" (Light Prism).
-        checkRow(rayTracing_, y, T("Enable ray tracing"), "Master switch for ray tracing: CPU ambient occlusion and GPU sun shadows.", v.rayTracing);
-        y += Metrics::kRowH + Metrics::kGap;
-        // Linha de status (so texto): mostra o estado real do ray tracing na GPU.
-        text(Metrics::kPad, y, T(sm::RayTracingGpuStatusKey(v.gpuRayTracing)), Metrics::kSmallFont, textWidth());
-        y += Metrics::kTextH + Metrics::kGap;
-        checkRow(rtAo_, y, T("Ray-traced ambient occlusion (CPU)"), "Darkens corners and creases using rays computed on the CPU. Needs ray tracing.",
-                 v.rayTracing && v.rtAo, v.rayTracing);
-        y += Metrics::kRowH + Metrics::kGap;
-        // Sombra do sol por raio na GPU (RayQuery em D3D12 via DXR e em Vulkan via SPIR-V): precisa do ray tracing ligado
-        // e de um dispositivo grafico com suporte (gpuRayTracing). Fica desabilitada caso contrario.
-        checkRow(rtShadowsGpu_, y, T("Ray-traced sun shadows (GPU)"), "Sun shadows traced on the GPU, replacing the cascaded shadow maps. Needs ray tracing and a DirectX 12 or Vulkan GPU with ray query.",
-                 v.rayTracing && v.rtShadows, v.rayTracing && v.gpuRayTracing);
-        y += Metrics::kRowH + Metrics::kGap + 4.f;
+        // As sombras ficam em Light and Shadows ("Enable shadows light prism"); os presets, mais abaixo (linhas genericas
+        // de Quality); o ray tracing (sombras por raio, AO e reflexos) fica na categoria propria "Raytracing".
+        y += 4.f;
         for (const std::string* line : {&v.adapter, &v.pixelsLine, &v.gpuErrorLine, &v.gpuStatsLine}) {
             text(Metrics::kPad, y, *line, Metrics::kFont, textWidth());
             y += Metrics::kTextH + 2.f;
@@ -826,9 +807,9 @@ class SettingsPanel {
         if (graphics) {
             dropdownValue(resolution_);
             dropdownValue(upscale_);
-            dropdownValue(fps_);
         } else {
             dropdownValue(aa_);
+            dropdownValue(fps_);
         }
     }
 
@@ -906,10 +887,6 @@ class SettingsPanel {
         sb::SyncRenderScale(scale_, v.renderScale);
         sb::SyncCheckbox(pixel_, v.pixelFilter);
         sb::SyncCheckbox(shadows_, v.shadows);
-        sb::SyncCheckbox(rayTracing_, v.rayTracing);
-        sb::SyncCheckbox(rtAo_, v.rayTracing && v.rtAo);
-        sb::SyncCheckbox(rtShadowsGpu_, v.rayTracing && v.rtShadows);
-        rayTracingEnabled_ = v.rayTracing;
         scaleEnabled_ = v.resMode == 0 && !v.scaleLocked;   // so vale com a resolucao de janela e sem FSR mandando na escala
         scale_.states.disabled = !scaleEnabled_;
     }
@@ -1542,7 +1519,7 @@ class SettingsPanel {
     }
 
     // O combo e da categoria Graphics and API (resolucao, upscale, FPS)? Os demais (AA, qualidade de sombra) sao da Quality.
-    [[nodiscard]] bool isGraphicsDropdown(const Elm::Dropdown* dd) const { return dd == &resolution_ || dd == &upscale_ || dd == &fps_; }
+    [[nodiscard]] bool isGraphicsDropdown(const Elm::Dropdown* dd) const { return dd == &resolution_ || dd == &upscale_; }
 
     // Lista aberta de um combo: fundo e linhas com z acima dos controles. Os textos vem de overlay_.
     void appendPopups(std::vector<SR::UIRenderItem>& items, std::uint64_t& paint) {
@@ -1734,15 +1711,11 @@ class SettingsPanel {
                 if (slide.valueChanged) pending_.push_back({sc::Field::RenderScale, 0, scale_.Value(), false});
             }
             applyDropdown(upscale_, phase, p, sc::Field::Upscale);
-            applyDropdown(fps_, phase, p, sc::Field::Fps);
         }
         if (open_[kQualityTab]) {   // categoria Quality
             applyDropdown(aa_, phase, p, sc::Field::Aa);
+            applyDropdown(fps_, phase, p, sc::Field::Fps);
             applyCheck(pixel_, phase, p, sc::Field::PixelFilter);
-            applyCheck(shadows_, phase, p, sc::Field::Shadows);
-            applyCheck(rayTracing_, phase, p, sc::Field::RayTracing);
-            if (rayTracingEnabled_) applyCheck(rtAo_, phase, p, sc::Field::RtAo);
-            if (rayTracingEnabled_) applyCheck(rtShadowsGpu_, phase, p, sc::Field::RtShadows);
         }
     }
 
@@ -1845,7 +1818,6 @@ class SettingsPanel {
     bool visible_ = false;
     int revealedTab_ = -1;
     bool scaleEnabled_ = true;
-    bool rayTracingEnabled_ = true;
     float labelW_ = Metrics::kLabelW;     // largura da coluna de rotulos (cabe na janela)
     float controlW_ = Metrics::kControlW; // largura da coluna de controles
     float contentH_ = 0.f;                // altura do conteudo da aba Graficos (do ultimo layout)
@@ -1895,9 +1867,6 @@ class SettingsPanel {
     Elm::Checkbox pixel_;
     Elm::Dropdown fps_;
     Elm::Checkbox shadows_;
-    Elm::Checkbox rayTracing_;
-    Elm::Checkbox rtAo_;
-    Elm::Checkbox rtShadowsGpu_;
 
     Elm::TabBarStyle tabStyle_;
     SU::Vec2 hover_{-1.f, -1.f};   // ultima posicao do ponteiro (coordenadas da janela), para o hover

@@ -144,3 +144,126 @@ O DiligentCore instalado tem a API completa; o RHI do projeto nao a expoe.
 - Confirmar o default do `EngineVkCreateInfo::Features` lendo `EngineFactoryVk.h` (nao lido aqui).
 - Verificar `Features.RayTracing` no D3D12 (DXR) em `third_party/DiligentCore/Graphics/GraphicsEngineD3D12/`.
 - Medir custo real de TLAS e de RT AO na GPU (nenhum numero deste arquivo e medido na GPU).
+
+## 8. Plataformas (estado verificado no código)
+
+| Backend | Reflexos/GI/AO/sombra por RayQuery | Light Prism GPU BVH (compute) | Observação |
+|---|---|---|---|
+| D3D12 | sim (DXR 1.1, SM 6.5 via DXC) | sim | Testado no selftest |
+| Vulkan | sim (`VK_KHR_ray_query`) | sim | Testado no selftest (lavapipe) |
+| D3D11 | não (`Features.RayTracing` desligado) | sim (`rt_lightprism.hlsl`) | Só o caminho Light Prism |
+| OpenGL 4.3+ (desktop) | não | possível, precisa de GLSL do `rt_lightprism.hlsl` (não existe hoje) | Não há RayQuery no GL |
+| WebGL2 (GLES) | não | não: sem compute shader | Só CPU ou fragment shader (mais caro) |
+| WebGPU | não (sem ray query no WebGPU) | possível via WGSL e compute; não existe hoje | Backend `Backend::WebGPU` existe no enum, sem caminho RT |
+
+Conclusão: o RT por hardware fica só em D3D12 e Vulkan. O Light Prism GPU BVH pode chegar ao OpenGL e ao WebGPU com um port do `rt_lightprism.hlsl`; o WebGL2 não tem compute e precisaria de um caminho de fragmento ou da CPU. Nada disso foi testado nos navegadores.
+
+## 9. Ordem recomendada das otimizações (estudo por subagente, somente leitura)
+
+1. **Orçamento de raios por distância e rugosidade** (feito: GI e AO caem para um quarto a partir de 150 m). Sem buffers novos.
+2. **Meia resolução com reprojeção temporal** (pendente). Exige vetores de movimento no prepass e histórico. Ganho de até 4x com reprojeção.
+3. **Acumulação temporal e ReSTIR** para luzes locais (pendente). Ver Bitterli et al., SIGGRAPH 2020.
+4. **Denoiser SVGF** (Schied et al., 2017) depois do histórico. Permite 1 amostra por pixel.
+5. **Refit ou atualização parcial do TLAS** (último). O bug D3D12 documentado em `gpu_renderer.hpp` ainda não está isolado.
+
+## 10. MIS (Multiple Importance Sampling) para o RT de GI: estudo e plano
+
+Fonte: vídeo "The Algorithm That Makes Ray Tracing 10x Faster" (canal ComputationallyBased) e a anotação de estudo que o usuário enviou (`otimiza_o_de_ray_tracing_com_mis.md`).
+
+### 10.1 O que o artigo ensina (resumo)
+- Path tracing puro sorteia direções na semi-esfera (amostragem pelo BRDF). Para fontes pequenas a chance de acertar a luz é quase zero, e a imagem fica ruidosa.
+- **Amostragem direta de luz**: um raio de sombra vai até um ponto sorteado no emissor. Para área, a PDF do ponto é `P(luz) * P(triângulo) / área`, e o fator geométrico é `cosθ / d²`.
+- **MIS com heurística de balanço** (Veach): cada estratégia recebe o peso `w_i = p_i / (p_1 + p_2)`. Em parede difusa a luz direta vence; em espelho o BRDF vence. Nenhuma das duas fica enviesada.
+
+### 10.2 Mapa no motor (verificado em `rt_refl.hlsl`)
+- **GI** (`RtReflCS`, bloco `nGi`): só amostra cosseno (`CosineHemisphere`). Quando o raio acerta um emissor, soma `emissiveMetal.rgb` com peso fixo `1/nGi`. Não existe amostragem direta de emissor de área. É o caso exato em que o MIS ajuda.
+- **Luzes locais** (`RtLights`, bloco de sombra local): já usa raio de sombra direto até a luz. Ou seja, a amostragem direta existe para sombra, mas não para o GI indireto.
+- **Sol**: sombra por raio direto na TLAS, sem MIS.
+- **Reflexo**: amostra cone rugoso (`rough`). Espelho (`rough <= 0.02`) segue só o raio refletido, que é o caso em que o artigo diz que o BRDF deve vencer.
+
+### 10.3 Plano de implementação (em ordem, uma mudança por vez)
+1. **Luz direta no GI (MIS, etapa 1)**: para cada amostra de GI, além do raio de cosseno, sortear um emissor da lista `RtLights` (ou de malhas emissivas do Light Prism) e lançar um raio de sombra. A PDF da luz é `d² / (cosθ_luz * área)`, e a do cosseno é `cosθ / π`. Combinar com `w = p / (p_luz + p_cos)` nos dois casos.
+   - Luz pontual e spot não têm área: não entram no MIS. Ficam só com o raio de sombra direto (já existe).
+2. **Reduzir raios**: com MIS a variância cai, então dá para baixar `RT GI rays per pixel` de 2 para 1 mantendo a qualidade. Isso é o ganho de desempenho pedido.
+3. **Espelho e reflexo rugoso**: manter só o BRDF no espelho (`rough <= 0.02`). Para reflexo rugoso, avaliar MIS depois do passo 1.
+4. **Medição**: GPU zone `rt_refl` e `rt_lightprism` no Profiler, e comparação de ruído (desvio entre quadros parados) antes/depois.
+
+### 10.4 Pontos de atenção
+- Hoje o GI do caminho híbrido (DXR + Light Prism) ainda fica preto com reflexos ligados. O caminho não-híbrido (SSR + RT) funciona. Essa falha já existia no `HEAD` (não veio do SSR por distância, que foi abortado). Antes de mexer no MIS, o híbrido precisa ser corrigido ou desligado.
+- MIS adiciona um raio de sombra por amostra. O ganho só aparece se o passo 2 reduzir raios; senão fica mais caro.
+- Fora do artigo: ReSTIR (reuso espacial/temporal de amostras de luz) é a próxima opção para ganho grande com muitas luzes. Fica como estudo futuro, sem implementação.
+### 10.5 Estado da implementação (passo 1)
+- **Feito (Light Prism GI):** `setLightPrismBvh` monta a lista de triângulos emissores na ordem das folhas da BVH (`RtEmTri`, 64 bytes, `LpEm` em t6). Cada amostra de GI sorteia um emissor e um ponto nele, com raio de sombra. A emissão por acerto saiu do termo do cosseno.
+- **Interruptor de depuração:** bit 5 da flag da CB (`eye.w`). Desligue com `TOOL_RT_GI_DIRECT=0` (variável de ambiente) ou `setRtGiDirectLight(false)`.
+- **Testes automatizados (selftest, 705 checks, 0 falhas):** contagem da lista de emissores (vazia sem emissão; uma entrada por triângulo emissor) e o estimador da amostragem direta, comparado com a integral calculada por grade no mesmo triângulo (tolerância 2%).
+- **Pendente (visual):** comparação de ruído com a amostragem direta ligada e desligada, na mesma câmera.
+- **Não coberto:** DXR (`rt_refl.hlsl`) continua com a emissão por acerto; escolha de emissor uniforme; custo de reconstruir a lista quando a BVH muda.
+
+### 10.6 Próximos passos
+1. Teste visual A/B do passo 1 (pendente, pelo usuário).
+2. Passo 2: padrão de raios de GI reduzido de 4 para 2 (feito; ver 10.8). Comparação visual do ruído ainda pendente.
+3. Passo 3: MIS no DXR e escolha de emissor por potência.
+### 10.7 Medição automatizada (selftest, 717 checks, 0 falhas)
+- Mesma geometria de emissor (triângulo de área 0,5 a 1 m), 4000 repetições por estimador:
+  - Amostragem direta com 1 amostra tem variância menor que só cosseno com 1 e com 4 amostras.
+  - As médias dos dois estimadores batem em 5%.
+- Conclusão: para o termo de emissores, a amostragem direta permite reduzir os raios de GI de 4 para 1 sem perder ruído. Isso vale só para a parte de emissão. Sol, céu e ambiente continuam com amostras de cosseno.
+- Ainda não mudei o padrão de raios de GI do projeto: falta a comparação visual com o interruptor `TOOL_RT_GI_DIRECT`.
+
+### 10.8 Padrão de raios de GI: 4 → 2
+- Decisão do usuário: reduzir o padrão de 4 para 2 raios por pixel, com a comparação visual feita depois.
+- Alterados: `rtGiRays` em `engine/render/include/tool/render/lighting.hpp` (duas structs), `rtGiRays_` em `gpu_renderer.hpp` e o valor padrão ao ler o projeto em `apps/editor/project.hpp` (`"rtGiRays"`, 2 quando ausente). Cenas que já salvaram `rtGiRays` mantêm o valor gravado.
+- Verificação: build Release e selftest com 717 checks, 0 falhas, em D3D12 e Vulkan.
+- Para comparar com o modo antigo, use 4 raios na janela de Lighting, ou `TOOL_RT_GI_DIRECT=0` para desligar a amostragem direta.
+
+### 10.9 Escolha de emissor por potência (MIS passo 3, parte do Light Prism)
+- Antes: o emissor era sorteado com probabilidade 1/N, sem olhar o brilho nem o tamanho.
+- Agora: `weightEmitters` (em `gpu_renderer.hpp`) dá a cada triângulo emissor a probabilidade `p = lum(emissão) × área / soma`. Guarda a CDF em `v0.w` e `p` em `e1.w` (o layout de 64 bytes não muda).
+- O shader (`rt_lightprism.hlsl`) escolhe o emissor por busca binária na CDF e divide a contribuição por `p`, então o estimador continua sem viés.
+- Testes automáticos (4 novos, 725 checks, 0 falhas em D3D12 e Vulkan): probabilidade proporcional à emissão (3:1 → 75%/25%), proporcional à área (1:4 → 20%/80%), sorteio por CDF acerta 75% do emissor forte (1%) e o estimador `f/p` soma o valor correto (1%).
+- Não coberto: DXR (`rt_refl.hlsl`) ainda usa emissão por acerto; o ganho visual precisa de comparação com a cena real.
+
+### 10.10 Draw calls da sombra de ponto (análise, sem mudança)
+- Cada face suja da sombra de ponto faz um desenho de tela cheia para limpar a faixa de cor (`pointClearPipe_`, `gpu_renderer.hpp` ~1389). São 1 draw por face suja, não o motivo principal dos +30 draw calls.
+- Remover esse desenho exige um `clearColor` nas passagens `beginKeep` do RHI (null, Diligent e Vulkan). É mudança de interface, deixada para depois.
+- O cache de faces (com luz parada) já foi testado. A redução maior vem de limitar `pointShadowLights` (padrão 2).
+### 10.11 Amostragem direta de emissor no DXR (MIS passo 3 no RtReflCS)
+- O que mudou em `rt_refl.hlsl` (`RtReflCS`, GI, bit 1):
+  - Novo SRV `LpEm` (`t5`), com o mesmo layout de `RtEmTri` (64 bytes) do Light Prism.
+  - Com a flag 32 em `eye.w` e `budgetParams.z > 0`, cada raio de GI sorteia um emissor por potência (busca binária na CDF em `v0.w`), um ponto nele e faz um raio de sombra any-hit contra o TLAS. O estimador é o mesmo do Light Prism, dividido por `p` (`e1.w`).
+  - A emissão por acerto só entra quando a amostragem direta está desligada (flag 32 ausente ou sem emissores), para não contar duas vezes.
+- `rt_lightprism.hlsl`: a emissão por acerto antes não existia no caminho sem amostragem direta (`TOOL_RT_GI_DIRECT=0` perdia toda a emissão do GI). Agora ela entra quando a amostragem direta está desligada.
+- `gpu_renderer.hpp` (bloco RT): `rtGi` do DXR recebe `lpEmBuf_` no slot 2 (`storageNames` com `"LpEm"`). A flag 32 e `budgetParams.z` passam a valer para os dois passes. `rtDxrDirectEmitters()` informa se o último passe DXR usou a amostragem direta (usado pelo selftest).
+- `editor_state.hpp`: a BVH do Light Prism (e portanto a lista de emissores) também sobe quando o backend é Auto ou DXR e o GI está ligado. Sem isso o DXR não teria emissores. Custo: a BVH é montada na CPU quando a cena muda (já era o caso no Light Prism).
+- Custo: cada raio de GI ganha um raio de sombra extra quando há emissores; a emissão por acerto some. Não encontrei uma redução de custo que fosse segura sem mudar o resultado; o orçamento por distância (`budgetParams.x/y`) já cobre a parte longa.
+- Testes automáticos: selftest "GI DXR com amostragem direta de emissor" (D3D12 e Vulkan). Build Release OK. Selftest D3D12: 728 checks, 0 falhas (2 execuções). Vulkan: 728 checks, 1 ou 2 falhas em 3 execuções, todas em "gpu api transitions + fxaa: zero RHI/shader/sampler errors" (erros de importação de `piramide.gltf`/`caixa_azul.glb` e de script C++ gerado, não de shader RT). Não verifiquei se isso já acontecia antes destas mudanças.
+- Não verificado visualmente: o ruído e o brilho com `TOOL_RT_GI_DIRECT=1` contra `=0` no DXR, e o custo em FPS no hardware. Também não medi a diferença de custo entre DXR com e sem emissores.
+- Limite: emissores vêm da BVH do Light Prism. Se a BVH não incluir um objeto que está no TLAS, a luz desse objeto entra sem o teste de oclusão daquele emissor.
+
+### 10.12 Estado final das otimizações de RT (o que fica para depois)
+- **Feito:** MIS passo 1 (amostragem direta de emissor no Light Prism), passo 2 (padrão de GI de 4 para 2 raios), passo 3 (escolha de emissor por potência no Light Prism e no DXR), e a seção 9, item 1 (orçamento por distância).
+- **Parcialmente feito:** seção 9, itens 2 a 4. Os vetores de movimento estão prontos (`docs/planos/motion_vectors.md`, passos 1 a 6) e a meia resolução com acumulação de GI/AO foi feita na seção 10.13 (`rtTemporal`, padrão desligado). ReSTIR e SVGF seguem não feitos.
+- **Não feito, por risco:** atualização parcial do TLAS (seção 9, item 5). O bug de D3D12 documentado em `gpu_renderer.hpp` ainda não está isolado.
+- **Não feito, por mudança de interface:** remover o desenho de tela cheia por face da sombra de ponto (seção 10.10), que exige `clearColor` no RHI.
+- **Sem verificação visual:** comparação de ruído com `TOOL_RT_GI_DIRECT=1` contra `0`, no Light Prism e no DXR. O custo de RT em hardware foi medido depois com `TOOL_GPU_TIMERS=1` (seções 10.11 e 10.13).
+- **Verificação automática atual:** selftest com 844 checks e 0 falhas em D3D12 e Vulkan, com o executável compilado às 03:03.
+
+### 10.13 Acumulação temporal do GI/AO do RT (passo 6a de `docs/planos/motion_vectors.md`)
+- **O que é:** passe de compute `rt_accum.hlsl`, na resolução do RT, entre o passe de raios e o composite. Reprojeta a história pelos vetores de movimento (`motion.hlsl`), rejeita vizinhos por profundidade (8% + 2 cm) e normal (dot < 0,8), faz blend exponencial com contagem de amostras (`alfa = max(1/(n+1), 0,1)`; teto de contagem 16) e entrega o resultado ao composite (`rt_refl_comp.hlsl`), que mantém o denoiser bilateral por cima. Matemática espelhada em `engine/render/include/tool/render/rt_accum.hpp`.
+- **Semente por quadro:** `RtReflCB.budgetParams.w` (campo que estava livre; o cbuffer continua com 176 bytes) vale 0 sem acumulação e `1 + frame % 64` com ela. Os dois shaders RT somam `5,588 * w` ao pixel nas sementes de GI, AO e amostragem de emissor (`rot`, `r1..r3`). O sorteio do cone de reflexo rugoso (`u1`, `u2`) continua fixo. Sem acumulação o ruído segue fixo por pixel (sem cintilação), como antes.
+- **O que é acumulado:** só `giAo` (GI, AO, sombra local, penumbra do sol do Light Prism). O reflexo passa sem acumular: a velocidade é a da superfície, não a da imagem refletida, e reprojetar o reflexo deixaria rastro em espelhos com a câmera em movimento.
+- **Config:** `LightingSettings::rtTemporal` (padrão **false**, salvo em `rtTemporal` no JSON do projeto, caixa "RT temporal accumulation" ao lado do denoiser). Ligada, o renderer pede os vetores sozinho (`rtTemporalWanted()`), sem depender de `TOOL_MOTION_VECTORS`.
+- **História por vista (Scene/Game), em ping-pong, descartada quando:** o passo de velocidade não teve quadro anterior (`MotionHistory::hadPrev`: primeiro quadro, `resetMotionHistory()`, troca de cena, salto de câmera > 25 m ou giro > 60 graus), mudou o tamanho do RT, mudou backend/escala/conjunto de efeitos, ou a vista ficou mais de 4 quadros sem acumular.
+- **Testes (selftest, 844 checks, 0 falhas em D3D12 e em Vulkan):** matemática espelhada (6 checks, CPU); GPU em Light Prism meia resolução, 1 raio de GI e 1 de AO, câmera e cena paradas, 16 quadros. Variação temporal média por canal (bytes, diferença entre quadros consecutivos): desligada 0,0000 (ruído fixo), semente sem blend 0,6138, acumulada 0,0618 (cerca de 10 vezes menor). Média da imagem 148,73 (sem blend) contra 148,88 (acumulada): 0,1% de diferença. Primeiro quadro sem história, seguintes usam; após salto de câmera de 40 m o primeiro quadro não usa história.
+- **Medição (D3D12, RX 6500 XT, 1080p, cena de teste com GI de 2 raios, `--bench-scene`, 200 quadros, duas rodadas por config; o ECS avg não distingue: o quadro é limitado por outra coisa, e havia outro processo usando a GPU):**
+
+| Config | ECS bench avg (ms) | zona RT (ms) | rt_accum (ms, dentro da zona RT) |
+|---|---|---|---|
+| LP cheia, sem acumulação | 7,99 / 7,61 | rt_lightprism 0,522 / 0,552 | - |
+| LP meia, com acumulação | 7,60 / 7,72 | rt_lightprism 0,498 / 0,451 | 0,256 / 0,210 |
+| DXR cheia, sem acumulação | 9,11 / 13,34 (2a rodada com clock inflado) | rt_screen 0,512 / 1,635 | - |
+| DXR meia, com acumulação | 8,98 / 8,74 | rt_screen 0,418 / 0,404 | 0,215 / 0,214 |
+
+  `gpu motion` com a acumulação ligada: 0,032 a 0,048 ms. A zona `rt_accum` fica aninhada na zona do RT (não somar).
+- **Leitura:** neste estado da cena o RT em resolução cheia do Light Prism custa 0,52 a 0,55 ms (o planejamento tinha medido 0,95 ms; não repeti o estado daquela medição). Meia resolução com acumulação fica em 0,45 a 0,50 ms: quase não ganha no LP porque o passe de acumulação (0,21 a 0,26 ms) come o ganho; no DXR o ganho existe (0,40 a 0,42 contra 0,51, e contra 1,6 na rodada inflada). O passe de acumulação está limitado por largura de banda (cerca de 130 bytes por pixel RT: lê Cur 32 B, história 32 B e meta 16 B, escreve 48 B). Próximo passo barato se for preciso: não copiar o reflexo para a saída (o composite lê o reflexo do buffer original), guardar a história de GI/AO em fp16 empacotado (8 B) e a meta em 8 B: cerca de metade do tráfego.
+- **Não verificado:** qualidade visual (nenhuma captura de tela comparada, só números do selftest em cena parada); comportamento com objetos em movimento e com luz em movimento (a história atrasa cerca de 1/alfaMin = 10 quadros; não há grampo de vizinhança); giro rápido de câmera (a normal do GBuf é em view space: giro maior que ~36 graus por quadro rejeita a história); câmera que se aproxima rápido da superfície (a tolerância de profundidade é relativa, 8%); OpenGL (sem compute: o passe nem é criado); modo Híbrido na GPU real (só o selftest com `rtBackend=3` rodou, sem medir ruído); `rtScale` 2 (um quarto); jitter do FSR 4 com a acumulação ao mesmo tempo (a velocidade já descarta o jitter; não testei os dois juntos). O padrão de `rtTemporal` e de `rtScale` não foi alterado.

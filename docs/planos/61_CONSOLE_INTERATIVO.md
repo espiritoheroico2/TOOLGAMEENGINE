@@ -99,6 +99,19 @@ Conclusão: falta a **camada de comando** entre a linha de comando e as ações 
 
 Recomendação: fases 1 e 2 primeiro. São seguras, testáveis e já dão valor ao console atual.
 
+## 5.1 Ordem aprovada em 2026-12-06 (foco em testes)
+
+O usuário aprovou uma ordem enxuta, para que a IA consiga dar Play, mover a câmera e medir sozinha. Substitui a ordem da tabela acima; Git, edição de objetos e processos externos ficam para depois.
+
+| Etapa | Entrega | Critério de aceite |
+|---|---|---|
+| A | Parser + registro + `help`, `echo`, `clear` no painel Console | Testes de parser (aspas, `nome=valor`, erros) em `tests/`; `help` gerado do registro. |
+| B | Leitura: `scene.list`, `obj.info <nome>`, `settings.get <chave>`, `profiler.stats` | Resposta texto + JSON `{"ok":..}`; nada muda na cena. |
+| C | Controle para testes: `play`, `stop`, `camera.move`, `camera.orbit`, `settings.set` (render da cena), `profiler.export`, `wait <quadros>` | Comandos rodam no loop principal; `wait` não bloqueia a UI; selftest cobre cada um. |
+| D | Canal externo local (pipe nomeado ou TCP 127.0.0.1) com token por sessão e log de auditoria | Cliente de teste manda pedidos e recebe respostas; token errado é recusado; cada pedido fica no log. |
+
+Primeiro uso planejado: reproduzir as travadas de 40–57 ms da janela Game durante o Play (com `TOOL_SPIKE_LOG`).
+
 ## 6. Riscos e pontos em aberto
 
 - **Thread e SDL:** comandos de editor precisam do loop principal. Medir o custo por quadro antes de liberar muitos comandos por vez.

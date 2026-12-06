@@ -14,6 +14,7 @@ cbuffer RtReflCB : register(b0) {
   float4 sizeParams;  // x = fullW, y = fullH, z = roughCutoff, w = denoiseStrength
   float4 aoGiParams;  // x = aoRays, y = aoRadius, z = giRays, w = giDist
   float4 lightParams; // x = localLightCount, y = rtW, z = rtH, w = denoiseOn (1/0)
+  float4 budgetParams; // x,y = faixa de orcamento GI/AO; z = numero de emissores (amostragem direta do GI); w = semente por quadro (0 = ruido fixo, sem acumulacao temporal)
 };
 
 struct LpBvhNode {
@@ -24,6 +25,7 @@ struct LpBvhNode {
 struct RtInstInfo {
   float4 albedoRough;   // rgb = albedo linear, w = roughness
   float4 emissiveMetal; // rgb = emissive linear, w = metallic
+  float4 layer;         // x = bits de reflexo (mesmo layout do rt_refl.hlsl; o Light Prism ainda nao filtra por camada)
 };
 
 struct RtLocalLight {
@@ -44,6 +46,9 @@ StructuredBuffer<LpBvhNode> BvhNodes : register(t2);
 StructuredBuffer<float4> BvhVerts : register(t3);
 StructuredBuffer<RtInstInfo> BvhTriMat : register(t4);
 StructuredBuffer<RtLocalLight> RtLights : register(t5);
+// Emissor (triangulo com emissao) para a amostragem direta de luz do GI. Mesmo layout de RtEmTri (C++).
+struct LpEmTri { float4 v0; float4 e1; float4 e2; float4 emis; };
+StructuredBuffer<LpEmTri> LpEm : register(t6);
 RWStructuredBuffer<RtPixelOut> RtReflOut : register(u0);
 
 #define LP_STACK 64
@@ -201,7 +206,9 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
   const float3 nv = OctDecode(g.xy * 2.0 - 1.0);
   const float3 N = normalize(right.xyz * nv.x + up.xyz * nv.y - fwd.xyz * nv.z);
   const float3 origin = P + N * (0.025 + d * 0.0012);
-  const float rot = Ign(float2(id.xy)) * 6.2831853;
+  // Semente por quadro (acumulacao temporal): desloca o ruido do GI/AO/emissor a cada quadro; w = 0 mantem o ruido fixo por pixel.
+  const float2 seedOff = float2(5.588238, 5.588238) * budgetParams.w;
+  const float rot = Ign(float2(id.xy) + seedOff) * 6.2831853;
   float3 T, B;
   BuildBasis(N, T, B);
 
@@ -270,6 +277,9 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
   if ((flags & 2u) != 0u) {
     const uint nGi = clamp((uint)(aoGiParams.z + 0.5), 1u, 16u);
     const float giDist = max(0.5, aoGiParams.w);
+    // Emissao por acerto so entra quando a amostragem direta esta desligada (senao contaria duas vezes).
+    const uint nEmit = (uint)max(0.0, budgetParams.z + 0.5);
+    const bool directEm = (flags & 32u) != 0u && nEmit > 0u;
     float3 giSum = float3(0.0, 0.0, 0.0);
     [loop] for (uint s = 0u; s < nGi; ++s) {
       const float3 dir = CosineHemisphere(s, nGi, rot + 1.17, N, T, B);
@@ -285,9 +295,40 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
         const float3 direct = (sunColor.w > 0.5) ? (info.albedoRough.rgb * sunColor.rgb * (sunDir.w * ndl * sunVis / 3.14159265)) : float3(0,0,0);
         const float3 amb = info.albedoRough.rgb * skyColor.rgb * 0.25;
         const float att = 1.0 - SmoothStep01(hitT / giDist);
-        giSum += (direct + amb + info.emissiveMetal.rgb) * att;
+        giSum += (direct + amb + (directEm ? float3(0.0, 0.0, 0.0) : info.emissiveMetal.rgb)) * att;
       } else {
         giSum += skyColor.rgb * 0.18;
+      }
+      // Amostragem direta de emissor: sorteia um triangulo emissor (escolha proporcional a potencia) e um ponto nele, com raio de sombra.
+      // Estimador por luz de (1/pi) * Le * cosS * cosL * area * N / d^2 (o mesmo sentido de unidade do termo por acerto).
+      const uint nEm = (uint)max(0.0, budgetParams.z + 0.5);
+      if ((flags & 32u) != 0u && nEm > 0u) {
+        const float r1 = Ign(float2(id.xy) + float2(s * 7.31, 1.17) + seedOff);
+        const float r2 = Ign(float2(id.yx) + float2(s * 3.17, 5.83) + seedOff);
+        const float r3 = Ign(float2(id.xy) * 0.5 + float2(11.3, s * 2.71) + seedOff);
+        // Escolha por potencia: busca binaria na CDF (v0.w), o menor k com CDF > r1. p do emissor fica em e1.w.
+        uint lo = 0u, hi = nEm - 1u;
+        while (lo < hi) { const uint mid = (lo + hi) >> 1; if (LpEm[mid].v0.w > r1) hi = mid; else lo = mid + 1u; }
+        const LpEmTri T = LpEm[lo];
+        const float su = sqrt(r2);
+        const float3 P = T.v0.xyz + T.e1.xyz * (1.0 - su) + T.e2.xyz * (su * r3);
+        const float3 cr = cross(T.e1.xyz, T.e2.xyz);
+        const float area2 = length(cr);   // = 2 x area do triangulo
+        if (area2 > 1e-8) {
+          const float3 nL = cr / area2;
+          const float3 L = P - origin;
+          const float d2 = max(dot(L, L), 0.09);
+          const float d = sqrt(d2);
+          const float3 wi = L / d;
+          const float cosS = dot(N, wi);
+          const float cosL = abs(dot(nL, wi));
+          if (cosS > 0.0 && cosL > 1e-4 && d < giDist && !BvhOccluded(origin, wi, 0.005, d - 0.02)) {
+            const float att = 1.0 - SmoothStep01(d / giDist);
+            // 1/p do emissor sorteado (p = potencia relativa, ver weightEmitters em gpu_renderer.hpp).
+            const float invP = 1.0 / max(T.e1.w, 1e-12);
+            giSum += T.emis.rgb * (cosS * cosL * (0.5 * area2) * invP / (3.14159265 * d2)) * att;
+          }
+        }
       }
     }
     o.giAo.rgb += (giSum / float(nGi)) * (0.45 * (1.0 - metal * 0.6));
@@ -347,5 +388,8 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
     }
   }
 
+  // Saida sem NaN: um NaN aqui apaga o pixel na composicao.
+  if (!all(o.giAo == o.giAo)) o.giAo = float4(0.0, 0.0, 0.0, 1.0);
+  if (!all(o.refl == o.refl)) o.refl = float4(0.0, 0.0, 0.0, 0.0);
   RtReflOut[idx] = o;
 }

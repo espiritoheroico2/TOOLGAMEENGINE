@@ -216,6 +216,15 @@ public:
   rhi::BufferId megaIndex() const { return megaIb_; }
   rhi::BufferId meshVertex(EmMeshId id) const { return id < meshes_.size() ? megaVb_ : kNullHandle; }
   rhi::BufferId meshIndex(EmMeshId id) const { return id < meshes_.size() ? megaIb_ : kNullHandle; }
+  // Faixa do LOD 0 de uma malha no mega-buffer (indice e vertice ja somados aos deslocamentos globais). Usada pelo passe de velocidade
+  // de objetos, que desenha direto (sem a lista de visiveis do culling).
+  bool meshLod0(const EntityManager& em, EmMeshId id, rhi::DrawIndexedIndirectArgs& out) const {
+    if (id >= meshes_.size() || id >= em.meshCount()) return false;
+    const EmMeshLod& l = em.mesh(id).lod[0];
+    out.indexCount = l.indexCount; out.instanceCount = 1;
+    out.firstIndex = meshes_[id].indexOffset + l.firstIndex; out.baseVertex = meshes_[id].vertexOffset + l.baseVertex; out.firstInstance = 0;
+    return l.indexCount > 0;
+  }
   u32 instanceCount() const { return count_; }
   u32 groupCountGpu() const { return groupCount_; }
   u64 layoutSerial() const { return layoutSerial_; }   // sobe quando a tabela de grupos/malhas foi regravada (o desenho refaz o que depende dela)

@@ -308,6 +308,16 @@ add_executable(editor_window_manager_tests tests/test_window_manager.cpp window_
 target_include_directories(editor_window_manager_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME Editor.WindowManager COMMAND editor_window_manager_tests)
 
+# Console interativo, etapa A (console_cmd.hpp): parser, registro de comandos, help/echo/clear. Sem janela.
+add_executable(editor_console_cmd_tests tests/test_console_cmd.cpp)
+target_include_directories(editor_console_cmd_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.ConsoleCmd COMMAND editor_console_cmd_tests)
+
+# Registro de quadros lentos (spike_log.hpp, TOOL_SPIKE_LOG): linha de texto por quadro lento. Funcao pura, sem janela.
+add_executable(editor_spike_log_tests tests/test_spike_log.cpp)
+target_include_directories(editor_spike_log_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.SpikeLog COMMAND editor_spike_log_tests)
+
 # Ritmo dos quadros (frame_pacing.hpp): funcao pura, sem janela.
 add_executable(editor_frame_pacing_tests tests/test_frame_pacing.cpp)
 target_include_directories(editor_frame_pacing_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -505,6 +515,13 @@ target_include_directories(editor_canvas_image_tests PRIVATE ${CMAKE_CURRENT_SOU
 target_compile_definitions(editor_canvas_image_tests PRIVATE TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 target_link_libraries(editor_canvas_image_tests PRIVATE tool::render)
 add_test(NAME Editor.CanvasImage COMMAND editor_canvas_image_tests)
+
+# Compressao NTBC no editor (ntbc_import.hpp): config do project.json, BC1/BC4, alfa pulado, .ntbc irmao e trabalho em segundo plano.
+add_executable(editor_ntbc_import_tests tests/test_ntbc_import.cpp image_io.cpp)
+target_include_directories(editor_ntbc_import_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/third_party/stb)
+target_compile_definitions(editor_ntbc_import_tests PRIVATE TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+target_link_libraries(editor_ntbc_import_tests PRIVATE tool::render)
+add_test(NAME Editor.NtbcImport COMMAND editor_ntbc_import_tests)
 
 # Modelo da janela Jogo (game_view_model.hpp): letterbox, divisao entre duas cameras e recorte do preencher.
 add_executable(editor_game_view_model_tests tests/test_game_view_model.cpp)

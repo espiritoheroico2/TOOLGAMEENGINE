@@ -562,7 +562,8 @@ struct Editor {
   // so registra/atualiza proxies por VERSAO (em_sync.hpp); a copia na GPU, o culling e o LOD ficam no GpuRenderer. TOOL_EM=0 desliga.
   std::unique_ptr<tool::render::EntityManager> emStore_;
   bool emLive_ = false;                            // este quadro/vista desenha pelo Entity Manager (so Vulkan/D3D12)
-  bool emFailed_ = false;                          // a GPU falhou ao sincronizar: volta ao caminho da CPU ate recarregar a cena
+  int emMotionLastVi_ = 9;                         // ultima vista que passou por emSyncScene (detecta o inicio de um quadro; ver advanceMotion)
+  bool emFailed_ = false;                         // a GPU falhou ao sincronizar: volta ao caminho da CPU ate recarregar a cena
   // Streaming espacial por regiao (autoridade do EntityManager para carregar/descarregar objetos via dormancy).
   bool emStreamWasOn_ = false;
   int emStreamFocusRx_ = 0x7fffffff, emStreamFocusRz_ = 0x7fffffff;
@@ -686,7 +687,21 @@ struct Editor {
   bool fsr4NoteShown = false;   // o aviso "FSR 4 ainda nao e aplicado" sai uma unica vez no console
   // Consulta o suporte ao FSR 4 uma vez por dispositivo Vulkan (initVulkan cria o contexto e consulta o driver).
   FsrSupport fsrSupport;   // estado do FSR 4 (consulta do driver, contexto, status)
-  void probeFsr4() { if (gpuDev) fsrSupport.probe(*gpuDev); }
+  void probeFsr4() {
+    if (!gpuDev) return;
+    fsrSupport.probe(*gpuDev);
+#if defined(TOOL_EDITOR_GPU)
+    gpu.setFsr4Backend(fsrSupport.backend(*gpuDev));   // vazio sem FSR 4 nativo (D3D12, GPU sem suporte): o renderer fica com o FSR 1
+#endif
+  }
+  // FSR 4 de verdade (FFX temporal com velocidade e jitter): so no Vulkan com o contexto pronto. Em D3D12 o toggle vale como FSR 1.
+  bool fsr4Native() const {
+#if defined(TOOL_EDITOR_GPU)
+    return apiActive != 0 && gpuDev && gpuDev->backend() == tool::rhi::Backend::Vulkan && fsrSupport.fsr4Ready();
+#else
+    return false;
+#endif
+  }
   // Em todas as APIs de GPU (Vulkan, D3D12, D3D11 e OpenGL) o FXAA roda 100% na GPU (sem fallback de CPU).
   bool gpuFxaaActive() const { return apiActive != 0 && aaMode == 1; }
   // Em modo GPU, escala/AA rodam na GPU (zero-copy + FSR/FXAA GPU); software scaling so no modo Software (CPU) ou quando FSR GPU esta ativo.
@@ -1594,10 +1609,13 @@ struct Editor {
       tool::Vec3 wp = worldPos(pe);
       tool::Light l;
       l.type = tool::LightType::Point;
-      l.position = {wp.x + jx, wp.y + jy, wp.z + jz};
+      // Com sombra, a posicao e o alcance ficam fixos: a sombra e re-renderizada so quando a luz muda de verdade. Jitter e
+      // flicker de alcance invalidavam o cache das 6 faces a cada quadro (+draw calls). O flicker de intensidade continua.
+      if (pf.lightCastShadow) l.position = wp;
+      else l.position = {wp.x + jx, wp.y + jy, wp.z + jz};
       l.color = {pf.lightColor[0], pf.lightColor[1], pf.lightColor[2]};
       l.intensity = pf.lightIntensity * mult;
-      l.range = std::max(0.1f, pf.lightRange * (0.9f + 0.1f * mult));
+      l.range = pf.lightCastShadow ? std::max(0.1f, pf.lightRange) : std::max(0.1f, pf.lightRange * (0.9f + 0.1f * mult));
       l.castShadow = pf.lightCastShadow;
       lights.push_back(l);
     });
@@ -2215,6 +2233,9 @@ private:
     updateRegionStreaming(cam.eye);
     if (apiActive != 0) {
       if (!gpuMotion && !emFailed_ && emWantedByUser() && gpu.entityManagerSupported() && !(renderIsolated_ && scene.world().alive(isolatedRoot))) {
+        // Vetores de movimento: um "quadro" do EM por rodada de vistas (Scene = 0 antes de Game = 1; se so uma vista desenha, cada chamada
+        // e um quadro). advanceMotion vem ANTES do sync: as matrizes que mudarem agora guardam a de antes como "anterior".
+        if (emStore_) { if (vi <= emMotionLastVi_) emStore_->advanceMotion(); emMotionLastVi_ = vi; }
         emSyncScene();
         emLive_ = true;
         tool::render::EmCullSettings ecs;
@@ -2390,21 +2411,28 @@ private:
         tool::debug().report("TOOL-W144", tool::Severity::Warning, "FSR 1 desligado: " + (gpu.fsr1Why().empty() ? std::string("sem suporte neste backend") : gpu.fsr1Why()));
       }
       const bool fsrWant = fsr1Usable() && (fsrOutW > w || fsrOutH > h);
-      if (sceneInfo.render.fsr4 && !fsr4NoteShown) {   // FSR 4 so guarda a escolha: sem motion vectors no renderer ainda
+      if (sceneInfo.render.fsr4 && !fsr4Native() && !fsr4NoteShown) {   // sem backend FFX nesta API: o FSR 4 vale como FSR 1 (aviso uma vez)
         fsr4NoteShown = true;
-        tool::debug().report("TOOL-W145", tool::Severity::Warning, "FSR 4 escolhido, mas ainda nao e aplicado: entra na proxima etapa (motion vectors). O render usa a escala do modo de qualidade.");
+        tool::debug().report("TOOL-W145", tool::Severity::Warning, "FSR 4 escolhido, mas esta API nao tem o upscaler FFX (so Vulkan com GPU compativel): usando FSR 1 na escala do modo de qualidade.");
       }
       gpu.setFsr1(fsrWant, sceneInfo.render.fsrSharpness, static_cast<tool::u32>(fsrOutW), static_cast<tool::u32>(fsrOutH));
+      gpu.setFsr4Wanted(sceneInfo.render.fsr4 && fsr4Native());   // jitter, velocidade e FFX so nesse caso; o renderer confere o resto (render menor que a saida)
       gpu.setGpuOcclusion(occGpu);   // HiZ no compute de culling (so vale se o culling GPU rodar no quadro)
       if (!probeBaking_) selectActiveProbe(cam.eye);   // sonda mais proxima da camera (so envia a GPU quando troca)
       // Cena 2D usa a cor de fundo da cena; 3D mantem a cor escura de antes.
       const tool::Vec3 clearGpu = sceneInfo.twoD ? tool::Vec3{sceneInfo.background[0], sceneInfo.background[1], sceneInfo.background[2]} : tool::Vec3{0.02f, 0.025f, 0.035f};
+      // Vetores de movimento: cada vista (0 = Scene, 1 = Game) guarda o proprio viewProj anterior. O alvo de velocidade so existe com
+      // consumidor; enquanto o passo 6 (acumulacao temporal do RT, FSR 4) nao existe, TOOL_MOTION_VECTORS=1 liga so para teste/medicao.
+      static const bool motionVectorsEnv = [] { const char* e = std::getenv("TOOL_MOTION_VECTORS"); return e && e[0] == '1'; }();
+      gpu.setMotionView(vi);
+      gpu.setMotionVectorsWanted(motionVectorsEnv);
       gpu.begin(cam, clearGpu, bgAlpha);
       // Light Prism GPU BVH: sobe a BVH da cena para a GPU quando o usuario escolhe Light Prism (1), Hibrido (3) ou Auto sem DXR.
       {
         const tool::LightingSettings& lset = sceneInfo.render.lighting;
         const bool anyRtFx = lset.rayTracing && (lset.rtShadows || lset.rtLocalShadows || lset.rtReflections || lset.rtGi || lset.rtAo);
-        const bool wantLpGpu = anyRtFx && (lset.rtBackend == 1 || lset.rtBackend == 3 || (lset.rtBackend == 0 && (!gpuDev || !gpuDev->supportsRayTracing())));
+        // O DXR com GI tambem precisa da lista de emissores (amostragem direta), que sai da BVH do Light Prism.
+        const bool wantLpGpu = anyRtFx && (lset.rtBackend == 1 || lset.rtBackend == 3 || (lset.rtBackend == 0 && (!gpuDev || !gpuDev->supportsRayTracing())) || ((lset.rtBackend == 0 || lset.rtBackend == 2) && lset.rtGi));
         if (wantLpGpu && gpu.rtLightPrismReady()) {
           const std::uint64_t sig = rtSignature();
           if (!rtBvh_ || sig != rtSig_) {

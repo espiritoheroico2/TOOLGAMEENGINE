@@ -9,6 +9,7 @@
 //
 // SEGURANCA: o arquivo e texto editavel -> toda leitura limita tamanho/quantidade e so aceita alvos conhecidos.
 #pragma once
+#include "ntbc_import.hpp"
 #include "project.hpp"
 #include "project_engine_settings.hpp"
 #include "render_layers.hpp"
@@ -88,6 +89,8 @@ struct ProjectSettings {
   EngineSettings engine;
   AudioSettings audio;
   PlatformSettings platform;
+  // Compressao de texturas NTBC (Settings > Optimization And Tools). Bloco "ntbc" do project.json.
+  ntbc_import::Settings ntbc;
   // Camadas de renderizacao e LOD Dissolve por camada (salvos em project.json).
   RenderLayerRegistry renderLayers;
 
@@ -180,6 +183,7 @@ struct ProjectSettings {
       pl.set("shaderCache", platform.shaderCache);
       j.set("platformSettings", pl);
     }
+    j.set("ntbc", ntbc.toJson());
     return j;
   }
   void fromJson(const tool::Json& j) {
@@ -229,6 +233,7 @@ struct ProjectSettings {
       platform.directStorage = ser::flag(pl, "directStorage", true);
       platform.shaderCache = ser::flag(pl, "shaderCache", true);
     }
+    if (j.has("ntbc") && j["ntbc"].isObject()) ntbc = ntbc_import::Settings::fromJson(j["ntbc"]);   // projeto antigo: padroes
   }
   bool save(const Project& p) const { return writeTextFile(p.root / "project.json", toJson().dump()); }
   bool load(const Project& p) {

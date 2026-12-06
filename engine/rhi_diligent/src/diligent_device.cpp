@@ -61,6 +61,7 @@ dl::TEXTURE_FORMAT toDl(Format f) {
   case Format::BC4_UNORM: return dl::TEX_FORMAT_BC4_UNORM;
   case Format::R8: return dl::TEX_FORMAT_R8_UNORM;
   case Format::R11G11B10F: return dl::TEX_FORMAT_R11G11B10_FLOAT;
+  case Format::RG16F: return dl::TEX_FORMAT_RG16_FLOAT;
   case Format::None: return dl::TEX_FORMAT_UNKNOWN;
   }
   return dl::TEX_FORMAT_UNKNOWN;
@@ -720,6 +721,41 @@ public:
       }
       if (!bgra) std::memcpy(dst, src, static_cast<size_t>(w) * 4);
       else for (u32 x = 0; x < w; ++x) { dst[x * 4] = src[x * 4 + 2]; dst[x * 4 + 1] = src[x * 4 + 1]; dst[x * 4 + 2] = src[x * 4]; dst[x * 4 + 3] = src[x * 4 + 3]; }
+    }
+    ctx->UnmapTextureSubresource(staging, 0, 0);
+    return true;
+  }
+
+  // Le uma textura RG16F como floats (so testes): mesma copia de staging de readTexture, com meio-float convertido e sinal preservado.
+  bool readTextureRg16f(TextureId t, std::vector<float>& out, u32& w, u32& h) override {
+    auto* tex = obj<dl::ITexture>(t, Kind::Texture);
+    if (!tex || tex->GetDesc().Format != dl::TEX_FORMAT_RG16_FLOAT) return false;
+    const auto& td = tex->GetDesc();
+    if (!staging_ || stagingW_ != td.Width || stagingH_ != td.Height || stagingFmt_ != td.Format) {
+      dl::TextureDesc sd = td;
+      sd.Name = "tool readback"; sd.Usage = dl::USAGE_STAGING; sd.BindFlags = dl::BIND_NONE; sd.CPUAccessFlags = dl::CPU_ACCESS_READ;
+      staging_.Release();
+      device->CreateTexture(sd, nullptr, &staging_);
+      stagingW_ = td.Width; stagingH_ = td.Height; stagingFmt_ = td.Format;
+    }
+    if (!staging_) return false;
+    dl::ITexture* staging = staging_;
+    dl::CopyTextureAttribs ca(tex, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION, staging, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    ctx->CopyTexture(ca);
+    ctx->WaitForIdle();
+    dl::MappedTextureSubresource m;
+    ctx->MapTextureSubresource(staging, 0, 0, dl::MAP_READ, kind == Backend::GLES ? dl::MAP_FLAG_NONE : dl::MAP_FLAG_DO_NOT_WAIT, nullptr, m);
+    if (!m.pData) return false;
+    w = td.Width; h = td.Height;
+    out.resize(static_cast<size_t>(w) * h * 2);
+    for (u32 y = 0; y < h; ++y) {
+      const auto* hs = reinterpret_cast<const std::uint16_t*>(static_cast<const u8*>(m.pData) + static_cast<size_t>(y) * m.Stride);
+      for (u32 i = 0; i < w * 2; ++i) {
+        const std::uint16_t hv = hs[i];
+        const int e = (hv >> 10) & 31, mant = hv & 1023;
+        float f = e == 0 ? mant / 1024.f * (1.f / 16384.f) : (e == 31 ? 1e30f : (1.f + mant / 1024.f) * std::ldexp(1.f, e - 15));
+        out[static_cast<size_t>(y) * w * 2 + i] = (hv & 0x8000u) ? -f : f;
+      }
     }
     ctx->UnmapTextureSubresource(staging, 0, 0);
     return true;
@@ -1408,6 +1444,7 @@ unsigned vulkanFormat(IDevice& dev, TextureId t) {
   case dl::TEX_FORMAT_BGRA8_UNORM: return 44;      // VK_FORMAT_B8G8R8A8_UNORM
   case dl::TEX_FORMAT_RGBA16_FLOAT: return 97;     // VK_FORMAT_R16G16B16A16_SFLOAT
   case dl::TEX_FORMAT_R32_FLOAT: return 100;       // VK_FORMAT_R32_SFLOAT
+  case dl::TEX_FORMAT_RG16_FLOAT: return 83;        // VK_FORMAT_R16G16_SFLOAT (vetores de movimento)
   case dl::TEX_FORMAT_D32_FLOAT: return 126;       // VK_FORMAT_D32_SFLOAT
   case dl::TEX_FORMAT_BC1_UNORM: return 131;       // VK_FORMAT_BC1_RGB_UNORM_BLOCK
   case dl::TEX_FORMAT_BC4_UNORM: return 139;       // VK_FORMAT_BC4_UNORM_BLOCK

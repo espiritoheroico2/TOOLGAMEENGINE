@@ -3197,7 +3197,9 @@ enum FormId : int {
     kLitSssPrismatic = 865, kLitSssOpen,   // Subsurface Prismatic (curva de 3 tons no Light Prism)
     kLitRayTracing = 770, kLitRtAo, kLitRtAoRays, kLitRtAoRadius,
     kLitRtShadows = 3600, kLitRtShadowDist, kLitRtRefl, kLitRtReflDist, kLitRtGi, kLitRtGiRays, kLitRtGiDist,   // ray tracing: sombra, reflexo, GI
-    kLitRtBackend, kLitRtScale, kLitRtDenoise, kLitRtDenoiseStr, kLitRtLocalShadows, kLitRtShadowSoft, kLitRtShadowSamples, kLitRtLayerToggle,
+    kLitRtBackend, kLitRtScale, kLitRtDenoise, kLitRtDenoiseStr, kLitRtLocalShadows, kLitRtShadowSoft, kLitRtShadowSamples, kLitRtLayerToggle, kLitRtTemporal,
+    kRtPreset = 3650,   // preset de ray tracing (categoria Raytracing): 3650, livre entre o bloco RT (3600..3614) e a camada RT (3700)
+    kTyndall = 3900, kTyndallIntensity, kTyndallDensity, kTyndallDecay, kTyndallSamples,   // feixes de luz (Tyndall): 3900 a 3904
     kLitBloom = 780, kLitBloomStrength,
     kLitAmbient = 790, kLitPreExposure,
     kLitPostEnabled = 800, kLitPostExposure, kLitPostContrast, kLitPostSaturation, kLitPostTintR, kLitPostTintG,
@@ -3206,6 +3208,7 @@ enum FormId : int {
     kSndFormat = 890, kSndStereo, kSndMode, kSndNewName, kSndAdd,
     kExpPlatform = 910, kExpAppName, kExpCompress, kExpStrip, kExpOpenWindow,
     kPlatDirectStorage = 920, kPlatShaderCache,
+    kNtbcOnImport = 930, kNtbcSteps, kNtbcBc4, kNtbcCompressAll,   // Optimization And Tools > NTBC texture compression
     kLitSsrRecvBase = 3000, kLitSsrEmitBase = 3100,   // RenderLayers no SSR (id 0..63)
     kSndVolBase = 3200, kSndMuteBase = 3300, kSndDelBase = 3400,
     kLitRtLayerBase = 3700,   // RenderLayers no Ray Tracing (id 0..63)
@@ -3360,22 +3363,37 @@ void addGameRows(Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Note(F("Audio output: %s", ed.audioTried ? (ed.audioOk ? "ready" : "not available") : "starts on Play")));
 }
 
-// Tamanho (saida) usado para mostrar a resolucao de render do FSR: o tamanho fixo do Game, ou 1920x1080 de referencia
-// quando o Game acompanha a janela.
-static void fsrOutputSize(Editor& ed, int& w, int& h) {
-    if (!ed.fixedRes(w, h)) { w = 1920; h = 1080; }
-}
-
-// Bloco "Graphics preset" + "Upscaling FSR" (categoria Graphics and API, logo abaixo da escolha de API).
-void addFsrRows(Editor& ed, editor::settings_form::Rows& rows) {
+// Categoria Quality (linhas depois dos controles fixos de AA/FPS/pixel): os tres presets de qualidade.
+// Os ids e o applyFormRequest sao os mesmos de antes; so mudou o lugar onde aparecem.
+void addQualityRows(Editor& ed, editor::settings_form::Rows& rows) {
     using namespace formrow;
-    auto& r = ed.sceneInfo.render;
+    auto& L = ed.sceneInfo.render.lighting;
     rows.push_back(Head(T("Graphics preset")));
     rows.push_back(Drop(kOptGraphicsPreset, T("Preset"),
                         {std::string(T("Ultra Low")), std::string(T("Low")), std::string(T("Standard")),
                          std::string(T("High")), std::string(T("Ultra")), std::string(T("Ultimate"))},
                         std::clamp(ed.graphicsPreset, 0, ::editor::kGraphicsPresetCount - 1)));
     rows.push_back(Dim(T("Adjusts shadows, cascades, lights, SSAO, bloom, AA and scale at once. Keeps Ray Tracing and FSR unchanged.")));
+    rows.push_back(Head(T("Preset RayTracing")));
+    rows.push_back(Drop(kRtPreset, T("Ray tracing preset"),
+                        {std::string(T("Ultra Low")), std::string(T("Low")), std::string(T("Standard")),
+                         std::string(T("High")), std::string(T("Ultra")), std::string(T("Custom"))},
+                        ::editor::matchRaytracingPreset(L)));
+    rows.push_back(Dim(T("Sets the ray tracing options below at once. Custom keeps what you adjusted. Ultra Low turns ray tracing off.")));
+    rows.push_back(Head(T("Light Prism: quality")));
+    rows.push_back(Drop(kLitTier, T("Quality preset"), {std::string(T("Mobile")), std::string(T("Low")), std::string(T("Medium")), std::string(T("High"))}, L.tier));
+}
+
+// Tamanho (saida) usado para mostrar a resolucao de render do FSR: o tamanho fixo do Game, ou 1920x1080 de referencia
+// quando o Game acompanha a janela.
+static void fsrOutputSize(Editor& ed, int& w, int& h) {
+    if (!ed.fixedRes(w, h)) { w = 1920; h = 1080; }
+}
+
+// Bloco "Upscaling FSR" (categoria Optimization And Tools; o Graphics preset foi para Quality).
+void addFsrRows(Editor& ed, editor::settings_form::Rows& rows) {
+    using namespace formrow;
+    auto& r = ed.sceneInfo.render;
     const bool fsr1Ok = ed.apiActive != 0 && ed.gpuDev && ed.gpu.fsr1Available();
     const bool fsr4Ok = ed.fsr4Supported();
     const bool fgOk = ed.frameGenSupported();
@@ -3435,6 +3453,63 @@ void addOptimizingRows(Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Slide(kOptSimplifyDist, T("Simplify beyond (m)"), ed.simplifyDistance,
                          ::editor::settings_model::kSimplifyDistanceMin, ::editor::settings_model::kSimplifyDistanceMax));
     rows.push_back(Slide(kOptSimplifyAmount, T("Faces removed"), ed.simplifyAmount, 0.f, ::editor::settings_model::kSimplifyAmountMax));
+}
+
+// Tamanho em bytes para a linha de status do NTBC: B, KB ou MB.
+std::string ntbcBytesText(std::uint64_t b) {
+    if (b < 1024ull) return F("%llu B", static_cast<unsigned long long>(b));
+    if (b < 1024ull * 1024ull) return F("%.1f KB", static_cast<double>(b) / 1024.0);
+    return F("%.2f MB", static_cast<double>(b) / (1024.0 * 1024.0));
+}
+
+// Grupo "NTBC texture compression" (fim da categoria Optimization And Tools). Opcoes em project.json (bloco "ntbc").
+void addNtbcRows(Editor& ed, editor::settings_form::Rows& rows) {
+    using namespace formrow;
+    namespace ni = ::editor::ntbc_import;
+    const ni::Settings& n = ed.projSettings.ntbc;
+    ni::Service& sv = ni::service();
+    auto tip = [](Row r, const char* key) { r.tip = key; return r; };
+    rows.push_back(Head(T("NTBC texture compression")));
+    rows.push_back(tip(Check(kNtbcOnImport, T("Compress textures on import (NTBC)"), n.compressOnImport),
+                       "When you import an image into Assets, also creates its compressed .ntbc file next to it. The scenes keep pointing at the image."));
+    rows.push_back(tip(Slide(kNtbcSteps, T("Compression quality (training steps)"), static_cast<float>(n.trainSteps),
+                             static_cast<float>(ni::kStepsMin), static_cast<float>(ni::kStepsMax), true),
+                       "More training steps give better quality and take longer to compress."));
+    rows.push_back(tip(Check(kNtbcBc4, T("BC4 for single-channel maps"), n.bc4SingleChannel),
+                       "Gray maps (roughness, AO, height, masks: every pixel has R = G = B) use BC4 instead of BC1. This saves disk space only: on the GPU they still use RGBA8."));
+    rows.push_back(tip(Btn(kNtbcCompressAll, T("Compress all project textures"), !sv.job.running()),
+                       "Compresses every image in the project's Assets folder in the background. Images with transparency are skipped."));
+    if (sv.job.running()) {
+        rows.push_back(Note(F("Compressing textures: %d / %d", sv.job.done(), sv.job.total())));
+    } else if (sv.hasLast) {
+        const ni::BatchSummary& b = sv.last;
+        rows.push_back(Note(F("Last run: %d of %d textures compressed, %d skipped (transparency), %d errors.", b.compressed, b.total, b.skippedAlpha, b.errors)));
+        rows.push_back(Dim(F("Disk: %s (images) -> %s (.ntbc). Estimated VRAM saved: %s.", ntbcBytesText(b.bytesBefore).c_str(), ntbcBytesText(b.bytesAfter).c_str(), ntbcBytesText(b.vramSaved).c_str())));
+        if (b.errors > 0) rows.push_back(Dim(F("First error: %s", b.firstError.c_str())));
+    }
+    rows.push_back(Dim(T("BC1 makes a texture 8x smaller on the GPU. The .ntbc file is only used while it is newer than its image.")));
+}
+
+// Chamar uma vez por quadro (thread principal): entrega o resultado do lote que acabou, recarrega as texturas que ganharam
+// um .ntbc e comeca o proximo lote da fila (importacoes e "Compress all").
+void tickNtbc(Editor& ed) {
+    namespace ni = ::editor::ntbc_import;
+    ni::Service& sv = ni::service();
+    ni::BatchSummary done;
+    if (sv.job.poll(done)) {
+        sv.last = std::move(done);
+        sv.hasLast = true;
+        for (const auto& f : sv.running) ed.lib.reloadTexture(ed.project.relative(f));
+        sv.running.clear();
+        ed.statusLine = F("NTBC: %d of %d textures compressed.", sv.last.compressed, sv.last.total);
+        ed.requestFrame();
+    }
+    if (!sv.job.running() && !sv.pending.empty()) {
+        sv.running = std::move(sv.pending);
+        sv.pending.clear();
+        sv.job.start(sv.running, ed.projSettings.ntbc);
+    }
+    if (sv.job.running()) ed.requestFrame();   // o andamento do Settings atualiza sozinho
 }
 
 // Linhas da secao Language (drawLanguageTab).
@@ -3527,8 +3602,7 @@ void addLightingRows(Editor& ed, editor::settings_form::Rows& rows) {
     } else rows.push_back(Dim(T("No Global Light in this scene (Hierarchy > + Create > Global Light).")));
 
     // Light Prism: qualidade (preset ou custom).
-    rows.push_back(Head(T("Light Prism: quality")));
-    rows.push_back(Drop(kLitTier, T("Quality preset"), {std::string(T("Mobile")), std::string(T("Low")), std::string(T("Medium")), std::string(T("High"))}, L.tier));
+    rows.push_back(Head(T("Light Prism: quality")));   // o combo Quality preset (kLitTier) fica em Quality
     rows.push_back(Check(kLitCustom, T("Custom values (override the preset)"), L.custom));
     rows.push_back(Slide(kLitCascades, T("Shadow cascades"), u32f(L.csmCascades), 1.f, 4.f, true, {}, L.custom));
     {
@@ -3552,7 +3626,7 @@ void addLightingRows(Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Slide(kLitMaxSpot, T("Max spot lights"), u32f(L.maxSpotLights), 1.f, 4096.f, true));
 
     rows.push_back(Head(T("Shadows (sun cascades & point/spot)")));
-    rows.push_back(Check(kLitShadows, T("Enable shadows"), L.shadows));
+    rows.push_back(Check(kLitShadows, T("Enable shadows light prism"), L.shadows));
     rows.push_back(Slide(kLitShadowDistance, T("Max shadow distance (m, 0 = camera far)"), L.shadowDistance, 0.f, 500.f, false, {}, L.shadows));
     rows.push_back(Slide(kLitSplitLambda, T("Cascade split (0 uniform - 1 logarithmic)"), L.splitLambda, 0.f, 1.f, false, {}, L.shadows));
     rows.push_back(Slide(kLitBlend, T("Cascade blend"), L.blendFraction, 0.f, 0.5f, false, {}, L.shadows));
@@ -3600,21 +3674,38 @@ void addAdvancedLightRows(Editor& ed, editor::settings_form::Rows& rows) {
         }
       }
     }
+    rows.push_back(Head(T("Light shafts (Tyndall)")));
+    rows.push_back(Check(kTyndall, T("Tyndall light shafts (sun beams)"), L.tyndall));
+    rows.push_back(Slide(kTyndallIntensity, T("Beam intensity"), L.tyndallIntensity, 0.f, 2.f, false, {}, L.tyndall));
+    rows.push_back(Slide(kTyndallDensity, T("Beam length (fraction to the sun)"), L.tyndallDensity, 0.1f, 1.f, false, {}, L.tyndall));
+    rows.push_back(Slide(kTyndallDecay, T("Beam falloff per step"), L.tyndallDecay, 0.85f, 0.99f, false, {}, L.tyndall));
+    rows.push_back(Slide(kTyndallSamples, T("Beam samples (quality)"), u32f(L.tyndallSamples), 8.f, 64.f, true, {}, L.tyndall));
     rows.push_back(Head(T("Ambient Occlusion (SSAO)")));
     rows.push_back(Check(kLitSsao, T("Ambient occlusion (SSAO)"), L.ssao));
     rows.push_back(Slide(kLitSsaoKernel, T("AO kernel samples"), u32f(L.ssaoKernel), 1.f, 32.f, true, {}, L.ssao));
     rows.push_back(Slide(kLitSsaoRadius, T("AO radius (m)"), L.ssaoRadius, 0.05f, 3.f, false, {}, L.ssao));
     rows.push_back(Slide(kLitSsaoBias, T("AO bias (m)"), L.ssaoBias, 0.f, 0.2f, false, {}, L.ssao));
     rows.push_back(Slide(kLitSsaoPower, T("AO power (contrast)"), L.ssaoPower, 0.1f, 4.f, false, {}, L.ssao));
-    rows.push_back(Head(T("Subsurface Prismatic (SSP)")));
+    rows.push_back(Head(T("World Subsurface Prismatic (SSP)")));
     rows.push_back(Check(kLitSssPrismatic, T("Subsurface Prismatic (stylized SSS)"), ed.sssCurve.enabled));
     rows.push_back(Btn(kLitSssOpen, T("Edit Subsurface curve")));
-    rows.push_back(Head(T("Ray Tracing (Light Prism & GPU DXR)")));
+}
+
+// Linhas da categoria Raytracing (Settings > Raytracing): mestre, backend, sombras por raio, AO, reflexos e GI.
+// Os ids sao os mesmos de antes (applyFormRequest continua tratando cada um). O status da GPU fica no topo, para mostrar
+// se o dispositivo tem ray tracing antes de o usuario mexer nas opcoes.
+void addRaytracingRows(Editor& ed, editor::settings_form::Rows& rows) {
+    using namespace formrow;
+    auto& L = ed.sceneInfo.render.lighting;
+    auto u32f = [](tool::u32 v) { return static_cast<float>(v); };
+    rows.push_back(Note(T(::editor::settings_model::RayTracingGpuStatusKey(ed.gpuDev && ed.gpuDev->supportsRayTracing()))));
+    rows.push_back(Head(T("Ray tracing")));
     rows.push_back(Check(kLitRayTracing, T("Enable ray tracing"), L.rayTracing));
     rows.push_back(Drop(kLitRtBackend, T("RT backend"), {T("Auto (DXR -> Light Prism GPU)"), T("Light Prism (GPU BVH)"), T("GPU DXR / Vulkan RayQuery"), T("Hybrid (DXR + Light Prism)")}, L.rtBackend, L.rayTracing));
     rows.push_back(Drop(kLitRtScale, T("RT resolution scale"), {T("Full (100%)"), T("Half (50% - 4x faster)"), T("Quarter (25% - 16x faster)")}, L.rtScale, L.rayTracing));
     rows.push_back(Check(kLitRtDenoise, T("RT bilateral denoiser (edge-aware)"), L.rtDenoise, L.rayTracing));
     rows.push_back(Slide(kLitRtDenoiseStr, T("RT denoiser strength"), L.rtDenoiseStrength, 0.f, 1.f, false, {}, L.rayTracing && L.rtDenoise));
+    rows.push_back(Check(kLitRtTemporal, T("RT temporal accumulation (GI/AO, uses motion vectors)"), L.rtTemporal, L.rayTracing));
     if (L.rayTracing) {
       rows.push_back(Btn(kLitRtLayerToggle, gRtLayersOpen ? T("[-] Ray Tracing - Render Layers") : T("[+] Ray Tracing - Render Layers")));
       if (gRtLayersOpen) {
@@ -3625,14 +3716,17 @@ void addAdvancedLightRows(Editor& ed, editor::settings_form::Rows& rows) {
         }
       }
     }
+    rows.push_back(Head(T("Sun shadows")));
     rows.push_back(Check(kLitRtShadows, T("Ray-traced sun shadows (GPU & Light Prism)"), L.rtShadows, L.rayTracing));
     rows.push_back(Slide(kLitRtShadowDist, T("RT shadow distance (m)"), L.rtShadowDistance, 1.f, 200.f, false, {}, L.rayTracing && L.rtShadows));
     rows.push_back(Slide(kLitRtShadowSoft, T("RT shadow softness (rad)"), L.rtShadowSoftness, 0.f, 0.15f, false, {}, L.rayTracing && L.rtShadows));
     rows.push_back(Slide(kLitRtShadowSamples, T("RT shadow samples"), u32f(L.rtShadowSamples), 1.f, 8.f, true, {}, L.rayTracing && L.rtShadows));
     rows.push_back(Check(kLitRtLocalShadows, T("Ray-traced local shadows (Point/Spot)"), L.rtLocalShadows, L.rayTracing));
+    rows.push_back(Head(T("Ambient occlusion")));
     rows.push_back(Check(kLitRtAo, T("Ray-traced ambient occlusion (Light Prism)"), L.rtAo, L.rayTracing));
     rows.push_back(Slide(kLitRtAoRays, T("RT AO rays per pixel"), u32f(L.rtAoRays), 1.f, 64.f, true, {}, L.rayTracing && L.rtAo));
     rows.push_back(Slide(kLitRtAoRadius, T("RT AO radius (m)"), L.rtAoRadius, 0.05f, 5.f, false, {}, L.rayTracing && L.rtAo));
+    rows.push_back(Head(T("Reflections and illumination")));
     rows.push_back(Check(kLitRtRefl, T("Ray-traced reflections (Light Prism)"), L.rtReflections, L.rayTracing));
     rows.push_back(Slide(kLitRtReflDist, T("RT reflection distance (m)"), L.rtReflectionDistance, 1.f, 200.f, false, {}, L.rayTracing && L.rtReflections));
     rows.push_back(Check(kLitRtGi, T("Ray-traced illumination (GI)"), L.rtGi, L.rayTracing));
@@ -4007,10 +4101,17 @@ void applyFormRequest(Editor& ed, int id, float value, bool on, int index, const
         case kLitRtScale: L.rtScale = std::clamp(index, 0, 2); ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitRtDenoise: L.rtDenoise = on; ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitRtDenoiseStr: L.rtDenoiseStrength = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitRtTemporal: L.rtTemporal = on; ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitRtLocalShadows: L.rtLocalShadows = on; ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitRtShadowSoft: L.rtShadowSoftness = value; ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitRtShadowSamples: L.rtShadowSamples = u32v(value); ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitRtLayerToggle: gRtLayersOpen = !gRtLayersOpen; ed.requestFrame(); break;
+        case kRtPreset: ::editor::applyRaytracingPreset(index, L); ed.settingsDirty = true; ed.requestFrame(); break;
+        case kTyndall: L.tyndall = on; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kTyndallIntensity: L.tyndallIntensity = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kTyndallDensity: L.tyndallDensity = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kTyndallDecay: L.tyndallDecay = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kTyndallSamples: L.tyndallSamples = u32v(value); ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitBloom: L.bloom = on; ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitBloomStrength: L.bloomStrength = value; ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitAmbient: L.ambientIntensity = value; ed.settingsDirty = true; break;
@@ -4076,6 +4177,14 @@ void applyFormRequest(Editor& ed, int id, float value, bool on, int index, const
             if (id == kExpCompress) { ed.projSettings.exportPreset.compressAssets = on; ed.projSettings.save(ed.project); break; }
             if (id == kExpStrip) { ed.projSettings.exportPreset.stripEditorData = on; ed.projSettings.save(ed.project); break; }
             if (id == kExpOpenWindow) { ed.showExport = true; ed.requestFrame(); break; }
+            if (id == kNtbcOnImport) { ed.projSettings.ntbc.compressOnImport = on; ed.projSettings.save(ed.project); break; }
+            if (id == kNtbcSteps) { ed.projSettings.ntbc.trainSteps = ::editor::ntbc_import::Settings::clampSteps(static_cast<int>(value + 0.5f)); ed.projSettings.save(ed.project); break; }
+            if (id == kNtbcBc4) { ed.projSettings.ntbc.bc4SingleChannel = on; ed.projSettings.save(ed.project); break; }
+            if (id == kNtbcCompressAll) {
+              if (!::editor::ntbc_import::service().job.running()) ::editor::ntbc_import::enqueue(::editor::ntbc_import::listImages(ed.project.assetsDir()));
+              ed.requestFrame();
+              break;
+            }
             if (id == kPlatDirectStorage) { ed.projSettings.platform.directStorage = on; ed.projSettings.save(ed.project); break; }
             if (id == kPlatShaderCache) { ed.projSettings.platform.shaderCache = on; ed.projSettings.save(ed.project); break; }
             if (id >= kLitRtLayerBase && id < kLitRtLayerBase + static_cast<int>(editor::kMaxRenderLayers)) {
@@ -4161,11 +4270,11 @@ editor::settings_panel::Values settingsValues(Editor& ed) {
   // Cada dominio tem sua própria seção; física não fica misturada com a API gráfica.
   namespace smod = ::editor::settings_model;
   v.form[smod::kTabGraphics] = {};
-  v.form[smod::kTabQuality] = {};
+  v.form[smod::kTabQuality] = [&] { editor::settings_form::Rows rows; addQualityRows(ed, rows); return rows; }();
   v.form[smod::kTabLighting] = [&] { editor::settings_form::Rows rows; addLightingRows(ed, rows); return rows; }();
   v.form[smod::kTabAdvancedLight] = [&] { editor::settings_form::Rows rows; addAdvancedLightRows(ed, rows); return rows; }();
   v.form[smod::kTabPost] = [&] { editor::settings_form::Rows rows; addPostRows(ed, rows); return rows; }();
-  v.form[smod::kTabOptimization] = [&] { editor::settings_form::Rows rows; addFsrRows(ed, rows); addOptimizingRows(ed, rows); return rows; }();
+  v.form[smod::kTabOptimization] = [&] { editor::settings_form::Rows rows; addFsrRows(ed, rows); addOptimizingRows(ed, rows); addNtbcRows(ed, rows); return rows; }();
   v.form[smod::kTabPhysics] = [&] { editor::settings_form::Rows rows; addPhysicsRows(ed, rows); return rows; }();
   v.form[smod::kTabSound] = [&] { editor::settings_form::Rows rows; addSoundRows(ed, rows); return rows; }();
   v.form[smod::kTabInterface] = [&] {
@@ -4179,6 +4288,7 @@ editor::settings_panel::Values settingsValues(Editor& ed) {
   }
   v.form[smod::kTabExport] = [&] { editor::settings_form::Rows rows; addExportRows(ed, rows); return rows; }();
   v.form[smod::kTabPlatform] = [&] { editor::settings_form::Rows rows; addPlatformRows(ed, rows); return rows; }();
+  v.form[smod::kTabRaytracing] = [&] { editor::settings_form::Rows rows; addRaytracingRows(ed, rows); return rows; }();
   v.resMode = ed.resMode;
   v.customW = ed.customW;
   v.customH = ed.customH;
@@ -4194,10 +4304,6 @@ editor::settings_panel::Values settingsValues(Editor& ed) {
   v.fps = ed.fpsMode;
   v.shadows = L.shadows;
   v.shadowQuality = ::editor::settings_model::ShadowQualityIndex(L.shadowMapResolution);
-  v.rayTracing = L.rayTracing;
-  v.rtAo = L.rtAo;
-  v.rtShadows = L.rtShadows;
-  v.gpuRayTracing = ed.gpuDev && ed.gpuDev->supportsRayTracing();   // consulta barata (um booleano), so para o texto de status
   v.adapter = F("Adapter: %s", ed.gpuDev ? ed.gpuDev->deviceName().c_str() : "(software renderer)");
   v.pixelsLine = F("Pixels per frame: %.2f M (all views)", static_cast<double>(ed.prof.last.pixels) / 1e6);
   v.gpuErrorLine = F("Consecutive GPU error frames: %d / 5 (then the editor falls back to the CPU renderer)", ed.gpuBadFrames);
@@ -4208,6 +4314,57 @@ editor::settings_panel::Values settingsValues(Editor& ed) {
                        static_cast<unsigned>(s.backendBufferUploads));
   }
   return v;
+}
+
+// Selftest da reorganizacao do Settings (docs/planos/settings_reorganizacao.md): quais grupos e opcoes ficam em cada
+// categoria e em que ordem. Roda dentro do runSelfTest (selftest.hpp) com o Editor do teste.
+void selfTestSettingsLayout(Editor& ed, const editor::SelfTestCheck& check) {
+    namespace smod = ::editor::settings_model;
+    using editor::settings_form::RowKind;
+    const editor::settings_panel::Values v = settingsValues(ed);
+    auto heads = [](const editor::settings_form::Rows& rows) {
+        std::vector<std::string> h;
+        for (const auto& r : rows) if (r.kind == RowKind::Heading) h.push_back(r.label);
+        return h;
+    };
+    auto indexOfId = [](const editor::settings_form::Rows& rows, int id) {
+        for (std::size_t i = 0; i < rows.size(); ++i) if (rows[i].id == id && rows[i].kind != RowKind::Heading && rows[i].kind != RowKind::Note) return static_cast<int>(i);
+        return -1;
+    };
+    auto indexOfHead = [](const editor::settings_form::Rows& rows, const char* label) {
+        for (std::size_t i = 0; i < rows.size(); ++i) if (rows[i].kind == RowKind::Heading && rows[i].label == label) return static_cast<int>(i);
+        return -1;
+    };
+    auto hasLabel = [](const editor::settings_form::Rows& rows, const char* label) {
+        for (const auto& r : rows) if (r.label == label) return true;
+        return false;
+    };
+    const auto& quality = v.form[smod::kTabQuality];
+    const auto& rt = v.form[smod::kTabRaytracing];
+    const auto& lit = v.form[smod::kTabLighting];
+    const auto& adv = v.form[smod::kTabAdvancedLight];
+    const auto& opt = v.form[smod::kTabOptimization];
+    check(heads(quality) == std::vector<std::string>{"Graphics preset", "Preset RayTracing", "Light Prism: quality"},
+          "Settings layout: Quality has the groups Graphics preset, Preset RayTracing and Light Prism: quality, in this order");
+    check(indexOfId(quality, kOptGraphicsPreset) >= 0 && indexOfId(quality, kRtPreset) > indexOfId(quality, kOptGraphicsPreset) &&
+              indexOfId(quality, kLitTier) > indexOfId(quality, kRtPreset),
+          "Settings layout: Quality holds the Graphics preset, RT preset and Light Prism quality combos in order");
+    check(indexOfId(opt, kOptGraphicsPreset) < 0 && indexOfHead(opt, "Graphics preset") < 0, "Settings layout: Optimization And Tools no longer has the Graphics preset");
+    check(indexOfId(rt, kRtPreset) < 0 && indexOfHead(rt, "Preset") < 0, "Settings layout: Raytracing no longer has the preset group");
+    check(!rt.empty() && rt.front().kind == RowKind::Note, "Settings layout: Raytracing still starts with the GPU status line");
+    check(indexOfId(lit, kLitTier) < 0, "Settings layout: Light and Shadows no longer has the quality preset combo");
+    const int lq = indexOfHead(lit, "Light Prism: quality");
+    check(lq >= 0 && indexOfId(lit, kLitCustom) == lq + 1 && indexOfHead(lit, "Light budget") > indexOfId(lit, kLitAutoRadius) &&
+              indexOfId(lit, kLitAutoRadius) > lq,
+          "Settings layout: Light Prism: quality group starts with Custom values and ends before Light budget");
+    check(indexOfHead(lit, "Sun (Global Light)") < lq, "Settings layout: Sun comes before the Light Prism: quality group");
+    check(hasLabel(lit, "Enable shadows light prism"), "Settings layout: the light prism shadows toggle is named Enable shadows light prism");
+    check(indexOfHead(adv, "World Subsurface Prismatic (SSP)") >= 0, "Settings layout: Advanced Light names the SSP group World Subsurface Prismatic (SSP)");
+    const auto optHeads = heads(opt);
+    check(!optHeads.empty() && optHeads.back() == "NTBC texture compression", "Settings layout: NTBC texture compression is the last group of Optimization And Tools");
+    check(hasLabel(opt, "Compress textures on import (NTBC)") && hasLabel(opt, "Compression quality (training steps)") &&
+              hasLabel(opt, "BC4 for single-channel maps") && hasLabel(opt, "Compress all project textures"),
+          "Settings layout: the four NTBC options exist");
 }
 
 // Alvo dos pedidos da janela Configuracoes (settings_changes.hpp): cada metodo grava um campo no Editor
@@ -4706,7 +4863,7 @@ static int runEditorMain(int argc, char** argv) {
   // O autoteste nao desenha quadros, entao ele inicia tudo aqui.
   if (!SDL_Init(selfTest ? (SDL_INIT_VIDEO | SDL_INIT_GAMEPAD) : SDL_INIT_VIDEO)) { std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
   enterProjectRoot();
-  if (selfTest) { const int rc = editor::runSelfTest("assets/samples"); SDL_Quit(); return rc; } // sem janela
+  if (selfTest) { editor::selfTestExtra() = selfTestSettingsLayout; const int rc = editor::runSelfTest("assets/samples"); SDL_Quit(); return rc; } // sem janela
   SDL_Window* window = SDL_CreateWindow("ToolEngine Editor", 1600, 900, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
   // UI no Diligent: ativa automaticamente no Windows quando ha GPU ativa (evita custo de software SDL).
   // Use --ui-sdl ou modo CPU para voltar ao renderizador SDL.
@@ -5423,6 +5580,7 @@ static int runEditorMain(int argc, char** argv) {
       ed.updateFx(benchDt > 0.0 ? static_cast<float>(benchDt) : partDt);   // particulas v2 (no bench, passo fixo = reproduzivel)
     }
     editor::processImports(ed);
+    tickNtbc(ed);
     {
       std::string nextProj;
       { std::lock_guard<std::mutex> lk(gOpenProjectMutex); if (!gPendingOpenProject.empty()) nextProj.swap(gPendingOpenProject); }
@@ -5501,7 +5659,14 @@ static int runEditorMain(int argc, char** argv) {
       const tool::Camera bc = editor::benchCamera(benchCamK, benchRenderFrame++, benchOrbit);
       int bw = benchRenderW, bh = benchRenderH;
       if (benchResizeN > 0) { const int k = (benchRenderFrame - 1) % benchResizeN; bw = std::max(32, benchRenderW - k * 3); bh = std::max(18, benchRenderH - k * 2); }
-      const tool::u8* gameImg = ed.renderView(bc, bw, bh, false, editor::Zone::GameRender, &ed.sceneInfo.render.post);
+      // FSR no benchmark: sem paineis o renderView recebia o tamanho final e nunca ampliava (a escala de render e o FSR eram ignorados).
+      // Com FSR ligado renderiza na escala efetiva e amplia para bw x bh, como as vistas Scene/Game fazem.
+      const float benchScale = ed.renderScaleNow();
+      const bool benchFsr = ed.fsr1Usable() && benchScale < 1.f;
+      const int brw = benchFsr ? std::max(64, static_cast<int>(static_cast<float>(bw) * benchScale)) : bw, brh = benchFsr ? std::max(36, static_cast<int>(static_cast<float>(bh) * benchScale)) : bh;
+      ed.fsrOutW = benchFsr ? bw : 0; ed.fsrOutH = benchFsr ? bh : 0;
+      const tool::u8* gameImg = ed.renderView(bc, brw, brh, false, editor::Zone::GameRender, &ed.sceneInfo.render.post);
+      ed.fsrOutW = ed.fsrOutH = 0;
       // TOOL_BENCH_SYNC=1: espera a GPU acabar o quadro (leitura sincrona de um buffer pequeno) para o tempo incluir a GPU, nao so a CPU.
       const bool benchSyncGpu = editor::devFlags().benchSync;
       if (benchSyncGpu && ed.apiActive != 0) ed.gpu.benchSync();

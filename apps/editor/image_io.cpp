@@ -1,4 +1,5 @@
 #include "image_io.hpp"
+#include "ntbc_import.hpp"
 #include "tool/render/ntbc.hpp"
 
 #include <algorithm>
@@ -29,11 +30,10 @@ bool loadImageFile(const std::string& path, tool::Texture& out, std::string* err
   std::ifstream f(path, std::ios::binary);
   if (!f) { if (err) *err = "cannot open image"; return false; }
   std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-  // Suporte nativo a texturas comprimidas .ntbc (AMD NTBC -> blocos BC1_UNORM 8x menos VRAM na GPU).
+  // Suporte nativo a texturas comprimidas .ntbc (versao 1 = BC1, versao 2 = BC4; ver ntbc_import.hpp).
   if (bytes.size() >= 16 && bytes[0] == 'N' && bytes[1] == 'T' && bytes[2] == 'B' && bytes[3] == 'C') {
-    std::vector<tool::u8> raw(bytes.begin(), bytes.end());
-    out.rgba.clear();
-    if (!tool::render::ntbc::decodeToBc1(raw, out.bc1, out.w, out.h)) {
+    const std::vector<tool::u8> raw(bytes.begin(), bytes.end());
+    if (!ntbc_import::decodeToTexture(raw, out)) {
       if (err) *err = "invalid or corrupted .ntbc texture";
       return false;
     }
@@ -49,6 +49,16 @@ bool loadImageFile(const std::string& path, tool::Texture& out, std::string* err
   stbi_image_free(px);
   out.id = gNextId++;
   return out.valid();
+}
+
+bool loadTextureFile(const std::string& path, tool::Texture& out, std::string* err) {
+  if (ntbc_import::siblingIsNewer(path)) {
+    tool::Texture sib;
+    std::string sibErr;
+    if (loadImageFile(ntbc_import::siblingPath(path), sib, &sibErr)) { out = std::move(sib); return true; }
+    // irmao ilegivel ou corrompido: segue para a imagem original
+  }
+  return loadImageFile(path, out, err);
 }
 
 // ---- PNG transparente (escrita) ----------------------------------------------------------------------------------

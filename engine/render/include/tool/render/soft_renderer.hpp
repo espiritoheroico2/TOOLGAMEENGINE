@@ -218,10 +218,15 @@ struct Camera {
   f32 fovY = 0.9f, nearZ = 0.1f, farZ = 100.f;
   bool ortho = false;            // 2D: projecao ortografica; orthoHeight e a altura visivel em unidades do mundo
   f32 orthoHeight = 10.f;
+  f32 jitterX = 0.f, jitterY = 0.f;   // jitter de subpixel em NDC (FSR 4); so a perspectiva usa. Zero = projecao de sempre
   // Matriz de projecao da camera para uma imagem w x h (perspectiva ou ortografica; reversedZ = near 1..far 0).
   Mat4 projection(f32 w, f32 h, bool reversedZ = false) const {
     const f32 aspect = w / h;
-    if (!ortho) return reversedZ ? Mat4::perspectiveReversedZ(fovY, aspect, nearZ, farZ) : Mat4::perspective(fovY, aspect, nearZ, farZ);
+    if (!ortho) {
+      Mat4 p = reversedZ ? Mat4::perspectiveReversedZ(fovY, aspect, nearZ, farZ) : Mat4::perspective(fovY, aspect, nearZ, farZ);
+      p.m[2][0] -= jitterX; p.m[2][1] -= jitterY;   // clip.x += jitter * clip.w (w = -z): desloca a imagem inteira em NDC
+      return p;
+    }
     const f32 hh = orthoHeight * 0.5f, hw = hh * aspect;
     return reversedZ ? Mat4::orthoReversedZ(-hw, hw, -hh, hh, nearZ, farZ) : Mat4::ortho(-hw, hw, -hh, hh, nearZ, farZ);
   }
