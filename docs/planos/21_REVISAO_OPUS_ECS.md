@@ -32,14 +32,14 @@ apps/editor/editor_hier.hpp, apps/editor/editor_state.hpp, apps/editor/main.cpp.
   hash externo (hash de hash) em vez de entrar byte a byte no fluxo. A deteccao de mudanca continua igual salvo colisao de 64 bits (FNV
   com mistura por palavra ja era fraco antes; nao piorou). Risco real: se algum dia uma das assinaturas for chamada com outra camera
   (ex.: shadow de uma vista secundaria dentro do mesmo renderScene), o valor em cache estara errado. Recomendo guardar a camera/vi
-  junto com `casterHashFrameValid_` ou um assert.
+  junto com `casterHashFrameValid_` ou um assert. (feito; verificado no codigo em 2026-12-06: apps/editor/editor_state.hpp:477 `casterHashCamEye_`, :1721)
 - Reentrancia: se `renderScene` for chamado dentro de outro (sonda, miniatura), o interno avanca o stamp e o guard desliga o cache no fim,
   invalidando o externo. Ja existia antes; vale um assert de nao reentrancia.
 - Memoria: o vetor tem 72 B x maior e.index e nunca encolhe (72 MB a 1 milhao). Aceitavel, mas registrar na tabela de RAM.
 - Como testar regressao: (1) teste unitario: cena com hierarquia de 3 niveis, mover o pai entre duas vistas e conferir worldMat == calculo
   sem cache; (2) entidade destruida e recriada no mesmo indice (geracao nova) no mesmo quadro; (3) sombra: mover um unico caster com sol
   + 1 pontual e verificar que as DUAS assinaturas mudam e que, parado, as duas ficam estaveis; (4) comparar imagem (hash do framebuffer)
-  de 60 quadros com dt fixo antes/depois, em Scene e Game.
+  de 60 quadros com dt fixo antes/depois, em Scene e Game. (feito para (1), (2) e (3); verificado no codigo em 2026-12-06: apps/editor/selftest.hpp:217-231 e 249-274; (4) nao feito)
 
 ## 3. O que viola o criterio e o que e arquitetura
 

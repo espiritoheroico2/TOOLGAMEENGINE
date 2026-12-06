@@ -265,8 +265,10 @@ float4 PSMain(VSOut i) : SV_Target {
   float3 R = normalize(lerp(N, N * (2.0f * dot(N, s.V)) - s.V, IblDominantDirFactor(s.roughness)));
   // Luz indireta: a irradiancia SH9 do ambiente. Dentro de uma Indirect Light Probe, o editor troca essa SH pela
   // irradiancia capturada na sonda (gpu_renderer, setIndirectProbe). Sem reflexo de sonda: so difuso indireto.
-  float3 ambient = kD * albedo * IblEvaluateIrradiance(N) + Fss * IblEvaluateIrradiance(R);
-  float3 color = ambient * ao;
+  // AO so no difuso; o especular usa oclusao especular (Lagarde, IblSpecularOcclusion: depende de NoV, ao e rugosidade).
+  // Antes o ao multiplicava o especular inteiro: espelhos/metais lisos escureciam como se fossem foscos. A luz direta nao leva AO.
+  float3 ambient = kD * albedo * IblEvaluateIrradiance(N) * ao + Fss * IblEvaluateIrradiance(R) * IblSpecularOcclusion(NoV, ao, s.roughness);
+  float3 color = ambient;
   // Luzes do sol, pontuais e spot: pelos clusters (e pelas cascatas do sol).
   gSunFromRt = i.sunFromRt;   // o sol usa a visibilidade por raio neste quadro (ver SunShadowVisibility)
   color += EvaluateClusteredLights(s, i.worldPos, i.clip.xy, i.viewDepth, receive);

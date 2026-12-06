@@ -158,7 +158,7 @@ com testes; caminho GPU na seção 3.4. Não implementado: o módulo de colisão
 ### 3.1 Faíscas (módulo `Stretch`)
 
 - Atributo novo `stretch` na pool (4 bytes por partícula). `stretchStep` grava `fator × |velocidade|` depois da integração.
-- `DrawBatch::stretch` entrega o valor ao renderizador; a malha alongada na direção da velocidade é trabalho do renderizador (pendente).
+- `DrawBatch::stretch` entrega o valor ao renderizador; a malha alongada na direção da velocidade é trabalho do renderizador (pendente). (feito; verificado no codigo em 2026-12-06: engine/render/include/tool/render/gpu_renderer.hpp:1148 `b.stretch`)
 - Teste: `particles_ecs_stretch_follows_speed` (velocidade 2, fator 0,5 → rastro 1,0).
 
 ### 3.2 Nuvens (módulo `Noise`)
@@ -232,7 +232,7 @@ Estado final das pendências da fase 1. "Feito" = código escrito; "Pendente" = 
 | # | Item | Estado | Observação |
 |---|---|---|---|
 | 1 | Leitura e gravação JSON de `EmitterDesc`, `SpawnDesc`, `ModuleDesc` e `Material` | Feito; compilado; teste de ida e volta passa | `include/tool/particles_ecs/json_io.hpp`. Teste `particles_ecs_json_round_trip`. Os casos de campo ausente e nome de módulo desconhecido ainda não têm teste. |
-| 2 | Renderização: consumir `collectDraws` (`DrawBatch`) | Pendente | Depende de `GpuRenderer::drawMany` e do editor; fora do escopo da fase 1 (ver seção 5). |
+| 2 | Renderização: consumir `collectDraws` (`DrawBatch`) | Feito (feito; verificado no codigo em 2026-12-06: engine/render/include/tool/render/gpu_renderer.hpp:1138 `drawParticleEcsMeshes`; apps/editor/fx_particles.hpp:392) | Depende de `GpuRenderer::drawMany` e do editor; fora do escopo da fase 1 (ver seção 5). |
 | 3 | Compactação serial (`compactDead`) | Pendente | Precisa medir o caso de muitas mortas no mesmo passo antes de paralelizar (prefixo por bloco). |
 | 4 | Integração de Euler explícita | Mantido | Adequada aos efeitos atuais; o fluido SPH usa o mesmo passo fixo, sem subpasso. |
 | 5 | Memória reservada por emissor (48 B × `maxParticles`) | Pendente | Crescimento sob demanda troca memória por realocação; decisão de desenho, não feita. |
@@ -252,7 +252,7 @@ acima de 2^53, id `kNone`, e texto inválido recusado. Compilado em Release sem 
 
 ## 5. Nota de integração (não feita nesta sessão)
 
-- **ParticleFx do editor continua sendo o atual** (`engine/particles` + `apps/editor/fx_particles.hpp`). Nada foi trocado.
+- **ParticleFx do editor continua sendo o atual** (`engine/particles` + `apps/editor/fx_particles.hpp`). Nada foi trocado. (feito; verificado no codigo em 2026-12-06: apps/editor/fx_particles.hpp:199 `emitterDescFromEffect`, :392-437 consome `DrawBatch`)
 - Ponto de encaixe sugerido, quando for a hora: o editor cria um `ParticleWorld` por efeito que usa a nova biblioteca,
   mapeia `Effect::mesh` para `MeshLibrary` e `Effect` `mat` para `Material`, e consome `collectDraws` no lugar de
   `submitFx`. O caminho atual de 4096 desenhos por efeito e quadro vira um lote por emissor, com `drawMany` por malha.

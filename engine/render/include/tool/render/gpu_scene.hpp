@@ -270,6 +270,17 @@ private:
     }
     if (!anyDirty) return false;
 
+    auto packVerts = [](const Mesh& m, f32* dst) {
+      const size_t nv = m.pos.size();
+      const bool uv = m.uv.size() == nv * 2;
+      for (size_t i = 0; i < nv; ++i, dst += 8) {
+        dst[0] = m.pos[i].x;    dst[1] = m.pos[i].y;    dst[2] = m.pos[i].z;
+        dst[3] = m.normal[i].x; dst[4] = m.normal[i].y; dst[5] = m.normal[i].z;
+        dst[6] = uv ? m.uv[2 * i] : 0.f;
+        dst[7] = uv ? m.uv[2 * i + 1] : 0.f;
+      }
+    };
+
     // Tenta caminho incremental (append na arena existente) se o Mega-Buffer ja existe e todas as malhas sujas cabem.
     if (!megaVb_.isNull() && !megaIb_.isNull() && meshes_.size() <= mc) {
       size_t addVerts = 0, addIdx = 0;
@@ -291,10 +302,8 @@ private:
           const u32 iOff = static_cast<u32>(megaIbUsed_);
           meshes_[id] = MeshGpu{vOff, iOff, r.version};
           if (!m.pos.empty() && !m.idx.empty()) {
-            vb.clear(); vb.reserve(m.pos.size() * 8);
-            const bool uv = m.uv.size() == m.pos.size() * 2;
-            for (size_t i = 0; i < m.pos.size(); ++i)
-              vb.insert(vb.end(), {m.pos[i].x, m.pos[i].y, m.pos[i].z, m.normal[i].x, m.normal[i].y, m.normal[i].z, uv ? m.uv[2 * i] : 0.f, uv ? m.uv[2 * i + 1] : 0.f});
+            vb.resize(m.pos.size() * 8u);
+            packVerts(m, vb.data());
             const size_t vBytes = vb.size() * sizeof(f32), iBytes = m.idx.size() * sizeof(u32);
             dev_->updateBufferRange(megaVb_, megaVbUsed_ * 8u * sizeof(f32), vb.data(), vBytes);
             dev_->updateBufferRange(megaIb_, megaIbUsed_ * sizeof(u32), m.idx.data(), iBytes);
@@ -317,17 +326,15 @@ private:
       totalIdx += m.idx.size();
     }
     if (totalVerts == 0 || totalIdx == 0) { megaVbUsed_ = megaIbUsed_ = 0; return false; }
-    std::vector<f32> vb; vb.reserve(totalVerts * 8);
-    std::vector<u32> ib; ib.reserve(totalIdx);
+    std::vector<f32> vb(totalVerts * 8u);
+    std::vector<u32> ib(totalIdx);
     i32 vOff = 0; u32 iOff = 0;
     for (u32 id = 0; id < mc; ++id) {
       const EmMeshRecord& r = em.mesh(id);
       const Mesh& m = r.combined;
       meshes_[id] = MeshGpu{vOff, iOff, r.version};
-      const bool uv = m.uv.size() == m.pos.size() * 2;
-      for (size_t i = 0; i < m.pos.size(); ++i)
-        vb.insert(vb.end(), {m.pos[i].x, m.pos[i].y, m.pos[i].z, m.normal[i].x, m.normal[i].y, m.normal[i].z, uv ? m.uv[2 * i] : 0.f, uv ? m.uv[2 * i + 1] : 0.f});
-      ib.insert(ib.end(), m.idx.begin(), m.idx.end());
+      if (!m.pos.empty()) packVerts(m, vb.data() + static_cast<size_t>(vOff) * 8u);
+      if (!m.idx.empty()) std::memcpy(ib.data() + iOff, m.idx.data(), m.idx.size() * sizeof(u32));
       vOff += static_cast<i32>(m.pos.size());
       iOff += static_cast<u32>(m.idx.size());
     }
@@ -364,12 +371,12 @@ private:
       if (groups_.isNull()) { groupsCap_ = 0; return false; }
       groupsCap_ = cap;
     }
-    std::vector<EmGroupGPU> tab(ng);
+    groupsScratch_.assign(ng, {});
     for (u32 g = 0; g < ng; ++g) {
       const EmGroup& gr = em.groups()[g];
       const EmMeshRecord& mr = em.mesh(gr.mesh);
       const MeshGpu mg = gr.mesh < meshes_.size() ? meshes_[gr.mesh] : MeshGpu{};
-      EmGroupGPU& t = tab[g];
+      EmGroupGPU& t = groupsScratch_[g];
       t.sphere[0] = mr.bounds.center[0]; t.sphere[1] = mr.bounds.center[1]; t.sphere[2] = mr.bounds.center[2];
       t.sphere[3] = mr.bounds.valid ? mr.bounds.radius : -1.f;   // raio < 0 = bounds invalidos: nunca culla
       t.info[0] = gr.rangeStart; t.info[1] = gr.cap; t.info[2] = mr.lodCount; t.info[3] = 0;
@@ -378,8 +385,8 @@ private:
         t.lodFirst[l] = mg.indexOffset + ml.firstIndex; t.lodIndices[l] = ml.indexCount; t.lodBase[l] = mg.vertexOffset + ml.baseVertex;
       }
     }
-    dev_->updateBuffer(groups_, tab.data(), tab.size() * sizeof(EmGroupGPU));
-    bytesLast_ += tab.size() * sizeof(EmGroupGPU);
+    dev_->updateBuffer(groups_, groupsScratch_.data(), groupsScratch_.size() * sizeof(EmGroupGPU));
+    bytesLast_ += groupsScratch_.size() * sizeof(EmGroupGPU);
     ++layoutSerial_;
     return true;
   }
@@ -518,6 +525,7 @@ private:
   std::vector<Bounds4> sliceBounds_;
   std::vector<EmFullPacket> packFull_;
   std::vector<EmXformPacket> packXform_;
+  std::vector<EmGroupGPU> groupsScratch_;
 };
 
 }  // namespace tool::render

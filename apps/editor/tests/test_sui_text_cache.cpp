@@ -195,8 +195,38 @@ int main() {
     c3.resetCacheStats();
     for (int i = 0; i < 6000; ++i) c3.fitted("rotulo " + std::to_string(i), 14.f, 500.f);
     const auto st = c3.cacheStats();
-    Check(st.entries <= 4096 && st.evictions >= 1, "cache limitado: esvazia ao encher (<= 4096 entradas)");
-    Check(c3.fitted("rotulo 5999", 14.f, 500.f).text == "rotulo 5999", "continua correto apos o esvaziamento");
+    Check(st.entries <= 8192 && st.evictions >= 1, "cache limitado: duas geracoes de ate 4096 entradas");
+    Check(c3.fitted("rotulo 5999", 14.f, 500.f).text == "rotulo 5999", "continua correto apos o descarte");
+  }
+
+  // Um texto que muda todo quadro (contador) enche o cache, mas nao pode derrubar os rotulos em uso: senao o painel inteiro
+  // e medido de novo em um quadro so (pico de ~6 ms a cada ~1400 quadros na janela Settings).
+  {
+    Canvas c4(atlas);
+    const int kLabels = 100, kFrames = 12000;
+    auto frame = [&](int f) {
+      for (int i = 0; i < kLabels; ++i) (void)c4.layout("rotulo fixo " + std::to_string(i), 14.f);
+      (void)c4.layout("quadro " + std::to_string(f), 14.f);
+    };
+    frame(0);
+    c4.resetCacheStats();
+    for (int f = 1; f <= kFrames; ++f) frame(f);
+    const auto st = c4.cacheStats();
+    Check(st.misses == static_cast<std::uint64_t>(kFrames), "rotulos em uso sobrevivem ao descarte (so o texto novo e medido)");
+    Check(st.evictions >= 1 && st.entries <= 8192, "o cache encheu e continuou limitado");
+  }
+
+  // Linha em cache do conjunto de atlas (Scenes, Assets, Console, Profiler, Info): igual ao calculo direto e descartada no load().
+  {
+    const std::string s = "Posicao do objeto";
+    const auto a = atlas.line(s, 14.f);
+    const auto ref = Canvas(atlas).layoutUncached(s, 14.f);
+    Check(a->size.x == ref.size.x && a->lineHeight == ref.lineHeight && a->quads.size() == ref.quads.size(), "line() == calculo direto");
+    Check(atlas.line(s, 14.f) == a, "line() repetido devolve o mesmo layout");
+    Check(atlas.line(s, 15.f) != a, "outro tamanho e outra entrada");
+    atlas.load(EDITOR_FONT_PATH, 2.f);
+    Check(atlas.line(s, 14.f) != a, "load() descarta as linhas guardadas");
+    atlas.load(EDITOR_FONT_PATH, 1.f);
   }
 
   // addParagraph em cache e sensivel a largura.

@@ -123,7 +123,6 @@ struct FrameInput {
 // Texto ja medido (glifos e layout) com a fatia do atlas do tamanho usado.
 struct Shaped {
   std::string utf8;
-  std::vector<ST::GlyphInstance> glyphs;
   ST::TextLayoutResult layout;
   std::uint32_t slice = 1u;   // textureSlice do atlas deste tamanho
 };
@@ -328,14 +327,8 @@ class View {
   Shaped shape(const std::string& utf8, float size) const {
     Shaped s;
     s.utf8 = utf8;
-    const ST::TruetypeAtlas& atlas = text_.atlasFor(size);
     s.slice = text_.sliceFor(size);
-    s.glyphs = ST::ShapeTruetype(utf8, atlas);
-    ST::TextLayoutConfig cfg;
-    cfg.fontSize = size;
-    cfg.alignment = ST::TextAlignment::Left;
-    cfg.wrap = ST::TextWrap::None;
-    s.layout = ST::LayoutText(utf8, s.glyphs, atlas.metrics, cfg);
+    s.layout = *text_.line(utf8, size);   // medida guardada entre quadros
     return s;
   }
 

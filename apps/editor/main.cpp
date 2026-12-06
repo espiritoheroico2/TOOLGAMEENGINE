@@ -54,6 +54,8 @@ editor::modal::ConfirmModal* gModal = nullptr;   // popup modal reutilizavel (co
 #include "settings_panel.hpp"
 #include "sui_palette.hpp"
 #include "panel_router.hpp"
+#include "os_perf.hpp"
+#include "press_owner.hpp"
 #include "scene_view_panel.hpp"
 #include "ui_gpu_backend.hpp"   // UI desenhada pelo Diligent (opt-in: TOOL_UI_GPU=1 / --ui-gpu)
 #include "view_painter.hpp"
@@ -410,7 +412,9 @@ void syncScenesPanel(Editor& ed, editor::scenesui::Panel& panel) {
   static unsigned scenesRev = ~0u;
   static double scenesAt = -1e9;
   const double scenesNow = static_cast<double>(SDL_GetTicks()) / 1000.0;
-  if (ed.sceneList.empty() || scenesRev != ed_::assetsRevision() || scenesNow - scenesAt >= 2.0) {
+  // No Play a conferencia periodica para: sao ~6-11 ms de disco de uma vez, um quadro perdido a cada 2 s.
+  const bool recheck = ed.sceneList.empty() || scenesRev != ed_::assetsRevision() || (!ed.playing && scenesNow - scenesAt >= 2.0);
+  if (recheck) {
     scenesRev = ed_::assetsRevision();
     scenesAt = scenesNow;
     ed.refreshScenes();
@@ -420,12 +424,16 @@ void syncScenesPanel(Editor& ed, editor::scenesui::Panel& panel) {
   panel.view().setScenePreset(ed.sceneInfo.name, ed.sceneInfo.presetPath);
   m.scenes = ed.sceneList;
   m.current = ed.sceneInfo.name;
+  const bool assetsChanged = m.assets != ed.sceneInfo.assets || m.assetMissing.size() != ed.sceneInfo.assets.size();
   m.assets = ed.sceneInfo.assets;
   if (std::find(m.scenes.begin(), m.scenes.end(), m.selected) == m.scenes.end()) m.selected = m.current;
-  m.assetMissing.clear();
-  for (const std::string& a : m.assets) {
-    std::error_code ec;
-    m.assetMissing.push_back(!std::filesystem::exists(ed.project.resolve(a), ec));
+  // Acesso a disco (resolve canonicaliza o caminho, ~1 ms por asset): junto com a lista, nunca a cada quadro.
+  if (recheck || assetsChanged) {
+    m.assetMissing.clear();
+    for (const std::string& a : m.assets) {
+      std::error_code ec;
+      m.assetMissing.push_back(!std::filesystem::exists(ed.project.resolve(a), ec));
+    }
   }
   m.assignCandidate.clear();
   const std::string& sel = ed_::ui().selected;   // asset escolhido na janela Assets
@@ -1584,7 +1592,7 @@ void applyConsoleRequests(Editor& ed, const editor::console_panel::Requests& req
     ++ed.consoleSerial;
   }
   if (req.checkScripts) ed.checkAllScripts();
-  if (!req.command.empty()) editor::runConsoleCommand(ed, req.command);
+  if (!req.command.empty()) editor::consoleHostOf(ed).submitPanel(req.command);
   selectObjectNamed(ed, req.select);
 }
 
@@ -2040,7 +2048,7 @@ editor::sui::ViewImage updateSceneTexture(Editor& ed, SDL_Renderer* sdl, const t
   const bool soft = ed.softScaling();   // upscaling/AA por software: a textura tem o tamanho da janela
   tw = soft ? w : rw;
   th = soft ? h : rh;
-  const bool reuse = ed.viewsIdle() && ed.sceneTex.valid() && ed.sceneTex.w == tw && ed.sceneTex.h == th;
+  const bool reuse = ed.viewsIdle() && ed.viewImageKept(ed.sceneTex) && ed.sceneTex.w == tw && ed.sceneTex.h == th;
   if (!reuse) {
     // FSR 1 (GPU): a imagem volta ja ampliada para w x h; viewOutW/H diz o tamanho real do buffer devolvido.
     ed.fsrOutW = soft && ed.fsr1Usable() ? w : 0; ed.fsrOutH = soft && ed.fsr1Usable() ? h : 0;
@@ -2065,11 +2073,11 @@ editor::sui::ViewImage updateSceneTexture(Editor& ed, SDL_Renderer* sdl, const t
     const tool::u8* raw = ed.renderView(useCam, rw, rh, !ed.sceneGameMode, editor::Zone::SceneRender, fxPtr, 0, layerMask);
     ed.fsrOutW = ed.fsrOutH = 0;
     if (!raw && !ed.lastGpuViewTex.isNull()) {
-      ed.sceneTex.attachGpu(ed.lastGpuViewTex, ed.viewOutW, ed.viewOutH);
+      ed.attachView(ed.sceneTex, 0);
       tw = ed.viewOutW; th = ed.viewOutH;
     } else if (raw) {
       const tool::u8* pixels = soft ? ed.finishView(ed.sceneUp, raw, ed.viewOutW, ed.viewOutH, w, h) : raw;
-      ed.sceneTex.upload(sdl, pixels, tw, th);   // SDL_Texture, ou textura dinamica do Diligent no modo UI GPU
+      if (!ed.sceneTex.uploadIfNew(sdl, pixels, tw, th, soft ? 0 : ed.viewSerial)) ++ed.viewUploadsSkipped;   // SDL_Texture, ou textura dinamica do Diligent no modo UI GPU
     }
   }
   return ed.sceneTex.image(soft || ed.pixelFilter);   // filtro: vizinho mais proximo (pixel filter / ampliacao por software) ou linear
@@ -2100,17 +2108,17 @@ editor::sui::ViewImage updateGameTexture(Editor& ed, SDL_Renderer* sdl, std::siz
                                int w, int h, int rw, int rh, bool soft, int& tw, int& th, std::uint64_t layerMask = ~0ull) {
   tw = soft ? w : rw;
   th = soft ? h : rh;
-  const bool reuse = ed.viewsIdle() && ed.gameTex[i].valid() && ed.gameTex[i].w == tw && ed.gameTex[i].h == th;
+  const bool reuse = ed.viewsIdle() && ed.viewImageKept(ed.gameTex[i]) && ed.gameTex[i].w == tw && ed.gameTex[i].h == th;
   if (!reuse) {
     ed.fsrOutW = soft && ed.fsr1Usable() ? w : 0; ed.fsrOutH = soft && ed.fsr1Usable() ? h : 0;   // FSR 1 (GPU), ver updateSceneTexture
     const tool::u8* raw = ed.renderView(cam, rw, rh, false, editor::Zone::GameRender, &fx, i, layerMask);
     ed.fsrOutW = ed.fsrOutH = 0;
     if (!raw && !ed.lastGpuViewTex.isNull()) {
-      ed.gameTex[i].attachGpu(ed.lastGpuViewTex, ed.viewOutW, ed.viewOutH);
+      ed.attachView(ed.gameTex[i], 1 + static_cast<int>(std::min<std::size_t>(i, 1)));
       tw = ed.viewOutW; th = ed.viewOutH;
     } else if (raw) {
       const tool::u8* pixels = soft ? ed.finishView(ed.gameUp[i], raw, ed.viewOutW, ed.viewOutH, w, h) : raw;
-      ed.gameTex[i].upload(sdl, pixels, tw, th);
+      if (!ed.gameTex[i].uploadIfNew(sdl, pixels, tw, th, soft ? 0 : ed.viewSerial)) ++ed.viewUploadsSkipped;   // soft: o AA/ampliacao pode mudar sem quadro novo
     }
   }
   return ed.gameTex[i].image(soft || ed.pixelFilter);
@@ -2197,7 +2205,7 @@ editor::sui::ViewImage updateMeshTexture(Editor& ed, SDL_Renderer* sdl, const to
     raw = ed.renderView(cam, w, h, false, editor::Zone::SceneRender, nullptr);
   }
   if (!raw && !ed.lastGpuViewTex.isNull()) {
-    ed.meshTex.attachGpu(ed.lastGpuViewTex, ed.viewOutW, ed.viewOutH);
+    ed.attachView(ed.meshTex, 3);
     tw = ed.viewOutW; th = ed.viewOutH;
   } else if (raw) {
     const tool::u8* pixels = soft ? ed.finishView(ed.sceneUp, raw, ed.viewOutW, ed.viewOutH, w, h) : raw;
@@ -3050,6 +3058,7 @@ bool forwardViewEvent(const SDL_Event& e, bool sceneShown, bool gameShown) {
 bool gSettingsFrame = false;      // a janela Configuracoes esta aberta neste quadro
 editor::sui::Box gSettingsRect;   // area da janela (faixa e conteudo), em pixels
 editor::panel_router::PanelRouter gPanelRouter;   // quem recebe ponteiro quando paineis SpriteUI se sobrepoem
+editor::press_owner::PressOwner gPressOwner;      // clique tomado por menu/lista/aba/janela nao atravessa para a Scene/Game
 
 // Eventos de ponteiro (os que o roteador decide). Teclado nao passa por ele.
 inline bool isPointerEvent(const SDL_Event& e) {
@@ -3360,7 +3369,7 @@ void addGameRows(Editor& ed, editor::settings_form::Rows& rows) {
         rows.push_back(Dim(T("Each side shows its image in the direction you look at. Used by the Scene and Game views; 2D cameras have no skybox.")));
     }
     rows.push_back(Head(T("Audio")));
-    rows.push_back(Note(F("Audio output: %s", ed.audioTried ? (ed.audioOk ? "ready" : "not available") : "starts on Play")));
+    rows.push_back(Note(F("Audio output: %s", !ed.audioTried ? "starts on Play" : !ed.audioSettled ? "opening" : ed.audioOk ? "ready" : "not available")));
 }
 
 // Categoria Quality (linhas depois dos controles fixos de AA/FPS/pixel): os tres presets de qualidade.
@@ -4248,7 +4257,7 @@ void applyFormRequest(Editor& ed, int id, float value, bool on, int index, const
     }
 }
 
-editor::settings_panel::Values settingsValues(Editor& ed) {
+editor::settings_panel::Values settingsValues(Editor& ed, const editor::settings_panel::SettingsPanel* panel = nullptr) {
   editor::settings_panel::Values v;
   auto& L = ed.sceneInfo.render.lighting;
   v.tab = ed.settingsTab < 0 ? editor::settings_model::kTabGraphics : std::clamp(ed.settingsTab, 0, editor::settings_model::kTabCount - 1);
@@ -4269,26 +4278,28 @@ editor::settings_panel::Values settingsValues(Editor& ed) {
   v.apiStatus = F("Active API: %s", ed.apiStatus.c_str());
   // Cada dominio tem sua própria seção; física não fica misturada com a API gráfica.
   namespace smod = ::editor::settings_model;
+  // Linhas so das secoes que aparecem: montar as 14 a cada quadro custava mais que desenhar. Sem painel (selftest): todas.
+  auto need = [&](int tab) { return !panel || panel->sectionOpen(tab) || tab == v.tab; };
   v.form[smod::kTabGraphics] = {};
-  v.form[smod::kTabQuality] = [&] { editor::settings_form::Rows rows; addQualityRows(ed, rows); return rows; }();
-  v.form[smod::kTabLighting] = [&] { editor::settings_form::Rows rows; addLightingRows(ed, rows); return rows; }();
-  v.form[smod::kTabAdvancedLight] = [&] { editor::settings_form::Rows rows; addAdvancedLightRows(ed, rows); return rows; }();
-  v.form[smod::kTabPost] = [&] { editor::settings_form::Rows rows; addPostRows(ed, rows); return rows; }();
-  v.form[smod::kTabOptimization] = [&] { editor::settings_form::Rows rows; addFsrRows(ed, rows); addOptimizingRows(ed, rows); addNtbcRows(ed, rows); return rows; }();
-  v.form[smod::kTabPhysics] = [&] { editor::settings_form::Rows rows; addPhysicsRows(ed, rows); return rows; }();
-  v.form[smod::kTabSound] = [&] { editor::settings_form::Rows rows; addSoundRows(ed, rows); return rows; }();
-  v.form[smod::kTabInterface] = [&] {
+  if (need(smod::kTabQuality)) v.form[smod::kTabQuality] = [&] { editor::settings_form::Rows rows; addQualityRows(ed, rows); return rows; }();
+  if (need(smod::kTabLighting)) v.form[smod::kTabLighting] = [&] { editor::settings_form::Rows rows; addLightingRows(ed, rows); return rows; }();
+  if (need(smod::kTabAdvancedLight)) v.form[smod::kTabAdvancedLight] = [&] { editor::settings_form::Rows rows; addAdvancedLightRows(ed, rows); return rows; }();
+  if (need(smod::kTabPost)) v.form[smod::kTabPost] = [&] { editor::settings_form::Rows rows; addPostRows(ed, rows); return rows; }();
+  if (need(smod::kTabOptimization)) v.form[smod::kTabOptimization] = [&] { editor::settings_form::Rows rows; addFsrRows(ed, rows); addOptimizingRows(ed, rows); addNtbcRows(ed, rows); return rows; }();
+  if (need(smod::kTabPhysics)) v.form[smod::kTabPhysics] = [&] { editor::settings_form::Rows rows; addPhysicsRows(ed, rows); return rows; }();
+  if (need(smod::kTabSound)) v.form[smod::kTabSound] = [&] { editor::settings_form::Rows rows; addSoundRows(ed, rows); return rows; }();
+  if (need(smod::kTabInterface)) v.form[smod::kTabInterface] = [&] {
     editor::settings_form::Rows rows; addConfigRows(ed, rows); addInterfaceExtraRows(ed, rows); return rows; }();
-  v.form[smod::kTabLanguage] = [&] { editor::settings_form::Rows rows; addLanguageRows(ed, rows); return rows; }();
-  {
+  if (need(smod::kTabLanguage)) v.form[smod::kTabLanguage] = [&] { editor::settings_form::Rows rows; addLanguageRows(ed, rows); return rows; }();
+  if (need(smod::kTabProject)) {
     editor::settings_form::Rows& g = v.form[smod::kTabProject];
     addGameRows(ed, g);
     addTagsRows(ed, g);
     addProjectRows(ed, g);
   }
-  v.form[smod::kTabExport] = [&] { editor::settings_form::Rows rows; addExportRows(ed, rows); return rows; }();
-  v.form[smod::kTabPlatform] = [&] { editor::settings_form::Rows rows; addPlatformRows(ed, rows); return rows; }();
-  v.form[smod::kTabRaytracing] = [&] { editor::settings_form::Rows rows; addRaytracingRows(ed, rows); return rows; }();
+  if (need(smod::kTabExport)) v.form[smod::kTabExport] = [&] { editor::settings_form::Rows rows; addExportRows(ed, rows); return rows; }();
+  if (need(smod::kTabPlatform)) v.form[smod::kTabPlatform] = [&] { editor::settings_form::Rows rows; addPlatformRows(ed, rows); return rows; }();
+  if (need(smod::kTabRaytracing)) v.form[smod::kTabRaytracing] = [&] { editor::settings_form::Rows rows; addRaytracingRows(ed, rows); return rows; }();
   v.resMode = ed.resMode;
   v.customW = ed.customW;
   v.customH = ed.customH;
@@ -4863,6 +4874,8 @@ static int runEditorMain(int argc, char** argv) {
   // O autoteste nao desenha quadros, entao ele inicia tudo aqui.
   if (!SDL_Init(selfTest ? (SDL_INIT_VIDEO | SDL_INIT_GAMEPAD) : SDL_INIT_VIDEO)) { std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
   enterProjectRoot();
+  // Prioridade acima do normal e sem EcoQoS: menos preempcao no meio do quadro. TOOL_OS_PERF=off desliga (ver os_perf.hpp).
+  const editor::os_perf::Applied osPerf = selfTest ? editor::os_perf::Applied{} : editor::os_perf::apply(editor::os_perf::optionsFromEnv(std::getenv("TOOL_OS_PERF")));
   if (selfTest) { editor::selfTestExtra() = selfTestSettingsLayout; const int rc = editor::runSelfTest("assets/samples"); SDL_Quit(); return rc; } // sem janela
   SDL_Window* window = SDL_CreateWindow("ToolEngine Editor", 1600, 900, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
   // UI no Diligent: ativa automaticamente no Windows quando ha GPU ativa (evita custo de software SDL).
@@ -4901,13 +4914,13 @@ static int runEditorMain(int argc, char** argv) {
     using P = Editor::UiPhase;
     switch (phase) {
       case P::DetachGpu:   // dispositivo vai morrer: libera tudo que o backend criou nele
-        ed.sceneTex.destroy(); ed.gameTex[0].destroy(); ed.gameTex[1].destroy();   // ids dinamicos (o backend ainda existe)
+        ed.sceneTex.destroy(); ed.gameTex[0].destroy(); ed.gameTex[1].destroy(); ed.meshTex.destroy();   // ids dinamicos (o backend ainda existe)
         uiRenderer.detachGpu();
         editor::sui::ActiveUiGpu() = nullptr;
         uiGpu.reset();
         return true;
       case P::ReleaseWindow:   // a janela vai para o Diligent: o SDL_Renderer sai (com as texturas dele)
-        ed.sceneTex.destroy(); ed.gameTex[0].destroy(); ed.gameTex[1].destroy();
+        ed.sceneTex.destroy(); ed.gameTex[0].destroy(); ed.gameTex[1].destroy(); ed.meshTex.destroy();
         editor::view::ImageCache::get().clear();
         uiRenderer.destroy();
         if (mainSdl) { SDL_DestroyRenderer(mainSdl); mainSdl = nullptr; }
@@ -5085,7 +5098,7 @@ static int runEditorMain(int argc, char** argv) {
   bool gamepadStarted = selfTest;   // o subsistema de gamepad sobe depois do primeiro quadro (ver SDL_Init acima)
   bool quit = false;
   int frame = 0;
-  const Uint64 t0 = SDL_GetTicks();
+  const Uint64 t0 = SDL_GetTicksNS();
   const bool bench = ecsCount > 0 || voxelCount > 0 || instanceCount > 0 || terrainPlanes > 0 || cloudsCount > 0 || crowdCount > 0 || benchScene;
   int benchRenderFrame = 0;   // indice do quadro renderizado (da a posicao da camera em --bench-camera orbit)
   // Escala da distancia da camera: acompanha o lado da grade (1 = ~100 mil instancias); --ecs usa a area das esferas.
@@ -5122,6 +5135,33 @@ static int runEditorMain(int argc, char** argv) {
   // Janelas do editor em SpriteUI. Sem a fonte, elas nao aparecem.
   std::unique_ptr<editor::profiler_panel::ProfilerPanel> profPanel;
   if (uiReady) profPanel = std::make_unique<editor::profiler_panel::ProfilerPanel>(uiText, uiRenderer);
+  {   // Console interativo: o painel Profiler e dono da exportacao; o canal externo so liga com --console-server
+    editor::ConsoleHost& ch = editor::consoleHostOf(ed);
+    ch.beginProfilerExport = [&]() { if (!profPanel) return false; profPanel->beginExport(static_cast<double>(SDL_GetTicksNS()) * 1e-9); return true; };
+    ch.profilerExporting = [&]() { return profPanel && profPanel->exporting(); };
+    ch.profilerExportStatus = [&]() { return profPanel ? profPanel->exportStatus() : std::string(); };
+    ch.viewVisible = [&](bool game) {
+      return game ? dockShown(editor::dock_host::Kind::Game, ed.showGame) : dockShown(editor::dock_host::Kind::Scene, ed.showScene);
+    };
+    ch.showBothViews = [&] {
+      if (!gDock) return false;
+      ed.showScene = ed.showGame = true;
+      ed.requestFrame();
+      return gDock->showSideBySide(editor::dock_host::idOf(editor::dock_host::Kind::Scene), editor::dock_host::idOf(editor::dock_host::Kind::Game));
+    };
+    ch.showView = [&](bool game) {
+      if (!gDock) return false;
+      (game ? ed.showGame : ed.showScene) = true;
+      gDock->show(editor::dock_host::idOf(game ? editor::dock_host::Kind::Game : editor::dock_host::Kind::Scene));
+      ed.requestFrame();
+      return true;
+    };
+    if (hasFlag(argc, argv, "--console-server")) {
+      std::string serverErr;
+      if (ch.startServer(serverErr)) tool::logInfo("Console server: " + ch.pipeName() + " (session-<pid>.json under LOCALAPPDATA/ToolEngine/console)");
+      else tool::logError("Console server failed: " + serverErr);
+    }
+  }
   std::unique_ptr<editor::statusbar::StatusBarPanel> statusPanel;
   if (uiReady) statusPanel = std::make_unique<editor::statusbar::StatusBarPanel>(uiText, uiRenderer);
   const bool statusSpriteOn = statusPanel != nullptr;
@@ -5266,6 +5306,8 @@ static int runEditorMain(int argc, char** argv) {
   }
   // Ritmo dos quadros (frame_pacing.hpp): ocioso e sem nada pedindo, o laco dorme em vez de refazer a interface a cada ~16 ms.
   editor::frame_pacing::Pacer pacer(2, 100.0);   // acorda a cada 100 ms para reconferir as fontes que nao geram evento
+  editor::frame_pacing::FrameClock frameClock;   // dt do jogo, das particulas e da interface
+  editor::frame_pacing::Limiter fpsLimiter;      // prazos do limite de 30/60/120 FPS
   double lastDrawSec = 0.0;      // inicio do ultimo quadro desenhado
   double trailingAt = -1.0;      // quadro extra ~450 ms depois da ultima atividade (prazos de 0,4 s: checagem de scripts)
   struct PollSig {               // fontes de mudanca sem evento SDL: qualquer diferenca pede um quadro
@@ -5273,6 +5315,7 @@ static int runEditorMain(int argc, char** argv) {
     bool operator==(const PollSig&) const = default;
   } lastPollSig;
   while (!quit) {
+    bool idled = false;   // dormiu sem desenhar antes deste quadro
     if (!headless) {   // espera ANTES de iniciar o quadro: iteracao pulada nao entra no historico do Profiler (so soma a espera)
       const auto secNow = [] { return static_cast<double>(SDL_GetTicksNS()) * 1e-9; };
       for (;;) {
@@ -5290,8 +5333,9 @@ static int runEditorMain(int argc, char** argv) {
         in.playing = ed.playing;
         in.anyViewBusy = !ed.viewsIdle();
         in.frameRequested = ed.frameRequested.load(std::memory_order_relaxed);
-        // Sempre desenha: jogo exportado, roteiro de teste, primeiros quadros, navegacao livre e troca de API em andamento.
-        in.alwaysRender = playerMode || scriptPlayer != nullptr || frame < 30 || ed.freeFly || ed.apiPending >= 0;
+        // Sempre desenha: jogo exportado, roteiro de teste, primeiros quadros, navegacao livre, troca de API e fila do console.
+        in.alwaysRender = playerMode || scriptPlayer != nullptr || frame < 30 || ed.freeFly || ed.apiPending >= 0 ||
+                          editor::consoleBusy(ed);
         in.nowSec = nowS;
         double deadline = editor::frame_pacing::kNoDeadline;
         if (trailingAt > 0.0) deadline = std::min(deadline, trailingAt);
@@ -5308,6 +5352,7 @@ static int runEditorMain(int argc, char** argv) {
           if (trailingAt > 0.0 && nowS >= trailingAt) trailingAt = -1.0;
           break;
         }
+        idled = true;
         const auto waitStart = editor::FrameProfiler::Clock::now();
         SDL_Event waited;
         if (SDL_WaitEventTimeout(&waited, std::max(1, static_cast<int>(std::ceil(d.waitMs))))) SDL_PushEvent(&waited);   // o evento volta para a fila
@@ -5315,11 +5360,19 @@ static int runEditorMain(int argc, char** argv) {
       }
     }
     const Uint64 frameStart = SDL_GetTicksNS();
+    frameClock.begin(frameStart, idled);
+    if (idled) fpsLimiter.reset();
     ed.applyPendingApi();   // troca de API pedida no quadro anterior (com o aviso ja desenhado)
     if (ed.fpsDirty && renderer) { SDL_SetRenderVSync(renderer, ed.fpsMode == 0 && !headless ? 1 : 0); ed.fpsDirty = false; }
     if (ed.gpuDev) ed.gpuDev->setPresentVsync(ed.fpsMode == 0 && !headless);   // vsync do swapchain segue o Frame rate (barato: todo quadro)
     tool::debug().beginFrame();
+    ed.prof.spikeDetail = [](bool frameDone) -> std::string {   // spikes.log: qual painel ou etapa pesou naquele quadro
+      if (!frameDone) return tool::passCpuLog().topFrame(12);
+      tool::passCpuLog().frame.clear();
+      return {};
+    };
     ed.prof.beginFrame();
+    tool::passCpuLog().perFrame = ed.prof.spikeThresholdMs > 0.f;
     // Areas dos paineis SpriteUI para o roteador: vem do quadro anterior (o layout so muda ao redimensionar).
     gPanelRouter.beginFrame();
     if (tipLayer) {   // tooltip do Settings: tempo parado do mouse; botao apertado ou menu aberto escondem o balao
@@ -5439,9 +5492,25 @@ static int runEditorMain(int argc, char** argv) {
       // Movimento do mouse sem botao (so passar por cima) nao conta como atividade: senao a cena nunca fica ociosa
       // e cada pixel de mouse refaz as duas vistas por 3 quadros. A interface continua redesenhando a cada quadro.
       if (!(e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state == 0 && !ed.freeFly)) ++nEvents;
+      // Dono do clique: popup aberto (menu, lista, contexto, seletor de cor, modal) quando o ponteiro chega. O clique
+      // que so fecha o popup tambem e dele; a Scene/Game so ve o gesto se nenhuma camada de cima o tomou.
+      const bool inspPopupOpen = inspPanel && dockShown(editor::dock_host::Kind::Inspector, ed.showInspector) && inspPanel->popupOpen();
+      const bool setPopupOpen = settingsPanel && dockShown(editor::dock_host::Kind::Settings, ed.showSettings) && settingsPanel->overlayOpen();
+      const bool popupOnArrival = isPointerEvent(e) &&
+          ((gModal && gModal->isOpen()) || (menuPanel && menuPanel->popupOpen()) ||
+           (hierPanel && hierPanel->hasOpenMenu()) || inspPopupOpen || setPopupOpen);
+      const auto trackPointer = [&](bool uiOwns) {   // true: a vista pode receber este evento de ponteiro
+        const int btn = (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP) ? e.button.button : 0;
+        const editor::press_owner::Phase ph = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? editor::press_owner::Phase::Down
+                                            : e.type == SDL_EVENT_MOUSE_BUTTON_UP ? editor::press_owner::Phase::Up
+                                            : e.type == SDL_EVENT_MOUSE_WHEEL ? editor::press_owner::Phase::Wheel
+                                                                              : editor::press_owner::Phase::Move;
+        return gPressOwner.lowerMaySee(ph, btn, uiOwns);
+      };
       // Popup modal (confirmar exclusao, nova cena, fechar engine) consome TUDO antes do menu/dock/paineis.
       if (gModal && gModal->isOpen() && gModal->handleEvent(e, window)) {
         if (e.type == SDL_EVENT_MOUSE_WHEEL) editor::frameInput().wheel -= e.wheel.y;
+        if (isPointerEvent(e)) (void)trackPointer(true);
         ed.requestFrame();
         continue;
       }
@@ -5449,6 +5518,7 @@ static int runEditorMain(int argc, char** argv) {
       // (File, Edit, Window, Interface, Options) para aqui imediatamente — nunca vaza para o dock ou janelas abaixo.
       if (menuPanel && menuPanel->handleEvent(e)) {
         if (e.type == SDL_EVENT_MOUSE_WHEEL) editor::frameInput().wheel -= e.wheel.y;
+        if (isPointerEvent(e)) (void)trackPointer(true);
         ed.requestFrame();
         continue;
       }
@@ -5456,9 +5526,20 @@ static int runEditorMain(int argc, char** argv) {
       if (hierPanel && hierPanel->hasOpenMenu() && dockShown(editor::dock_host::Kind::Hierarchy, ed.showHierarchy)) {
         if (hierPanel->handleEvent(e)) {
           if (e.type == SDL_EVENT_MOUSE_WHEEL) editor::frameInput().wheel -= e.wheel.y;
+          if (isPointerEvent(e)) (void)trackPointer(true);
           ed.requestFrame();
           continue;
         }
+      }
+      // Lista de escolha / seletor de cor aberto no Inspector ou na Settings: so o dono do popup recebe o ponteiro.
+      // Clique fora apenas fecha a lista; nao chega a aba do dock, ao outro painel nem a vista que estao por baixo.
+      if (popupOnArrival && (inspPopupOpen || setPopupOpen)) {
+        if (inspPopupOpen) (void)inspPanel->handleEvent(e);
+        else (void)settingsPanel->handleEvent(e);
+        if (e.type == SDL_EVENT_MOUSE_WHEEL) editor::frameInput().wheel -= e.wheel.y;
+        (void)trackPointer(true);
+        ed.requestFrame();
+        continue;
       }
       // Docking em seguida: aba ou grip consumidos aqui nao chegam as janelas (o arraste e do host).
       const bool dockHandled = !playerMode && gDock && gDock->onEvent(e);
@@ -5540,7 +5621,12 @@ static int runEditorMain(int argc, char** argv) {
       if (e.type == SDL_EVENT_MOUSE_WHEEL && (dockHandled || newPanelHandled || narHandled || uiConsumedClick || helpHandled || inputHandled || eiHandled)) {
         editor::frameInput().wheel -= e.wheel.y;
       }
-      [[maybe_unused]] const bool sceneFrameHandled = !dockHandled && !newPanelHandled && !uiConsumedClick && forwardViewEvent(e, dockShown(editor::dock_host::Kind::Scene, ed.showScene), dockShown(editor::dock_host::Kind::Game, ed.showGame));   // Scene e Jogo veem o evento; a moldura da Scene consome o clique
+      // Regra unica: o clique e de quem o tomou (aba, grip, janela, lista, menu) do pressionar ao soltar; a vista de baixo nao o ve.
+      const bool uiOwnsPointer = dockHandled || newPanelHandled || uiConsumedClick || narHandled || helpHandled || inputHandled || eiHandled ||
+                                 testMapAction != editor::testmap::Action::None || exportAction != editor::exportui::Action::None ||
+                                 nodeResult.kind != editor::nodeui::Result::Kind::None || popupOnArrival;
+      const bool viewMaySee = pointerEvt ? trackPointer(uiOwnsPointer) : (!dockHandled && !newPanelHandled && !uiConsumedClick);
+      [[maybe_unused]] const bool sceneFrameHandled = viewMaySee && forwardViewEvent(e, dockShown(editor::dock_host::Kind::Scene, ed.showScene), dockShown(editor::dock_host::Kind::Game, ed.showGame));   // Scene e Jogo veem o evento; a moldura da Scene consome o clique
 
       if (ed.logKeys && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP))
         tool::logInfo(std::string("[keys] ") + (e.type == SDL_EVENT_KEY_DOWN ? "down " : "up ") + SDL_GetKeyName(e.key.key) + (e.key.repeat ? " (repeat)" : "") + (SDL_TextInputActive(window) ? " [text field]" : ""));
@@ -5568,19 +5654,19 @@ static int runEditorMain(int argc, char** argv) {
     }
     ed.idleFrames = nEvents > 0 ? 0 : ed.idleFrames + 1;
     zone.restart(editor::Zone::Update);
-    ed.time = static_cast<double>(SDL_GetTicks() - t0) / 1000.0;
+    ed.time = static_cast<double>(frameStart - t0) * 1e-9;   // inicio do quadro, em ns: em ms inteiros a animacao oscilava ate 1 ms por quadro
     ed.scene.setClock(ed.time);
     ed.scene.collectPool(ed.time);
     ed.uiTyping = SDL_TextInputActive(window);
     if (!ed.playing) ed.tickProgressiveTests();
-    ed.tick(benchDt > 0.0 ? benchDt : static_cast<double>(tool::debug().lastFrameMs()) / 1000.0);
+    { tool::CpuPassScope cs(ed.gpuDev.get(), "upd:console"); editor::consoleTick(ed); }   // fila do console: orbit, bench, export, canal externo e comandos do painel
+    { tool::CpuPassScope cs(ed.gpuDev.get(), "upd:play tick"); ed.tick(benchDt > 0.0 ? benchDt : frameClock.dt()); }
     ed.beginRenderStatsFrame();
     if (!ed.paused) {
-      const float partDt = static_cast<float>(tool::debug().lastFrameMs()) / 1000.f;
-      ed.updateFx(benchDt > 0.0 ? static_cast<float>(benchDt) : partDt);   // particulas v2 (no bench, passo fixo = reproduzivel)
+      tool::CpuPassScope cs(ed.gpuDev.get(), "upd:particles"); 
+      ed.updateFx(static_cast<float>(benchDt > 0.0 ? benchDt : frameClock.dt()));   // particulas v2 (no bench, passo fixo = reproduzivel)
     }
-    editor::processImports(ed);
-    tickNtbc(ed);
+    { tool::CpuPassScope cs(ed.gpuDev.get(), "upd:imports"); editor::processImports(ed); tickNtbc(ed); }
     {
       std::string nextProj;
       { std::lock_guard<std::mutex> lk(gOpenProjectMutex); if (!gPendingOpenProject.empty()) nextProj.swap(gPendingOpenProject); }
@@ -5598,11 +5684,13 @@ static int runEditorMain(int argc, char** argv) {
     editor::FrameInput& frameIn = editor::frameInput();
     frameIn.refresh();
     frameIn.typing = SDL_TextInputActive(window);
-    frameIn.dt = std::min(0.1f, static_cast<float>(tool::debug().lastFrameMs()) / 1000.f);
+    frameIn.dt = std::min(0.1f, static_cast<float>(frameClock.dt()));
     const bool mouseHeld = frameIn.held[0];
     const bool deleteHeld = SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_DELETE] != 0;
     ed.undoTick(mouseHeld || deleteHeld || ed.freeFly); // fim de interacao = novo passo do historico
     beginViewsFrame();
+    const int gameViews = static_cast<int>(std::clamp<std::size_t>(ed.principalCameras().size(), 1, 2));   // Game dividido: uma vista por camera
+    ed.active3dViews = playerMode ? gameViews : -1;
     if (playerMode) {
       drawGameWindow(ed, renderer, true);
     } else {
@@ -5650,9 +5738,33 @@ static int runEditorMain(int argc, char** argv) {
         gSettingsFrame = gSettingsBody.h > 0.f;
       }
       ed.resetLayout = false;
-      if (dockShown(editor::dock_host::Kind::Scene, ed.showScene)) drawSceneWindow(ed, renderer);
-      if (dockShown(editor::dock_host::Kind::Game, ed.showGame)) drawGameWindow(ed, renderer, false);
-      if (dockShown(editor::dock_host::Kind::MeshEditor, ed.showEditMesh)) drawMeshWindow(ed, renderer);
+      // Visibilidade fixada uma vez: a contagem decide o zero-copy e tem de bater com o que e desenhado logo abaixo.
+      const bool sceneVis = dockShown(editor::dock_host::Kind::Scene, ed.showScene);
+      const bool gameVis = dockShown(editor::dock_host::Kind::Game, ed.showGame);
+      const bool meshVis = dockShown(editor::dock_host::Kind::MeshEditor, ed.showEditMesh);
+      // Aquecimento da Game: com ela escondida atras de outra aba, desenha alguns quadros dela logo depois de abrir a cena. Os alvos, as
+      // malhas da grade e o primeiro uso de cada pipeline no driver (~180 ms somados) saem do caminho antes do Play.
+      static unsigned warmScene = ~0u;
+      static int warmApi = -1, warmWait = 0, warmLeft = 0;
+      if (warmScene != ed.sceneLoads || warmApi != ed.apiActive) { warmScene = ed.sceneLoads; warmApi = ed.apiActive; warmWait = 20; warmLeft = 3; }
+      bool warmGame = false;
+      if (gameVis || ed.playing || ed.apiActive == 0 || !ed.showGame || !gDock || bench || headless) warmLeft = gameVis ? 0 : warmLeft;
+      else if (warmLeft > 0) {
+        ed.requestFrame();   // ocioso, o laco dormiria antes de terminar
+        if (warmWait > 0) --warmWait;
+        else { --warmLeft; warmGame = true; }
+      }
+      // Com a Game aquecendo, a contagem inclui as vistas dela: cada vista fica com a propria copia e a Scene nao perde a imagem.
+      ed.active3dViews = (sceneVis ? 1 : 0) + (gameVis || warmGame ? gameViews : 0) + (meshVis ? 1 : 0);
+      ed.needViewPixels = bench;
+      if (sceneVis) drawSceneWindow(ed, renderer);
+      if (gameVis) drawGameWindow(ed, renderer, false);
+      else if (warmGame && gGamePanel) {
+        gGamePanel->setDock(gDock->model().contentRect(editor::dock_host::idOf(editor::dock_host::Kind::Game)));   // mesmo tamanho de quando a aba abrir
+        drawGameWindow(ed, renderer, false);
+        gGameFrame = false;   // so a imagem 3D: o painel segue escondido
+      }
+      if (meshVis) drawMeshWindow(ed, renderer);
       if (dockShown(editor::dock_host::Kind::SpriteEditor, ed.showSpriteEditor)) drawSpriteWindow(ed, renderer);
     }
     if (bench && benchRenderW > 0) {   // sem paineis ninguem pede a imagem: o benchmark renderiza uma vista Game por quadro
@@ -5731,11 +5843,13 @@ static int runEditorMain(int argc, char** argv) {
     for (int pass = 0; pass < 2; ++pass) {
     const bool floatPass = pass == 1;
     auto onPass = [&](editor::dock_host::Kind k) { return (gDock && gDock->floating(editor::dock_host::idOf(k))) == floatPass; };
+    { tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:views");   // tempo de CPU por painel: aparece em "passes" do perf.bench
     drawViewPanelsPass(ed, renderer, playerMode ? !floatPass : onPass(editor::dock_host::Kind::Game),
-                       !playerMode && onPass(editor::dock_host::Kind::Scene));
+                       !playerMode && onPass(editor::dock_host::Kind::Scene)); }
     drawMeshPass(ed, renderer, onPass(editor::dock_host::Kind::MeshEditor));
     drawSpritePass(ed, renderer, onPass(editor::dock_host::Kind::SpriteEditor));
     if (profPanel && onPass(editor::dock_host::Kind::Profiler)) {   // Profiler: moldura SpriteUI com o botao Exportar
+      tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:Profiler");
       if (profPanel->consumeExportRequest()) profPanel->beginExport(nowSec);
       const bool profilerVisible = dockShown(editor::dock_host::Kind::Profiler, ed.showProfiler);
       if (profilerVisible || profPanel->exporting()) {
@@ -5750,6 +5864,7 @@ static int runEditorMain(int argc, char** argv) {
       if (profPanel->consumeHelp()) editor::openHelp("profiler");   // ? da moldura
     }
     if (hierPanel && onPass(editor::dock_host::Kind::Hierarchy)) {   // Hierarchy: janela SpriteUI com moldura propria
+      tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:Hierarchy");
       const bool shown = dockShown(editor::dock_host::Kind::Hierarchy, ed.showHierarchy);
       editor::hierarchy_panel::Requests requests;
       editor::hierarchy_panel::Source source = shown ? hierarchySource(ed) : editor::hierarchy_panel::Source{};
@@ -5778,6 +5893,7 @@ static int runEditorMain(int argc, char** argv) {
       else if (sr < 0) { ed.statusLine = shMsg; tool::logError(shMsg); }
     }
     if (codingPanel && onPass(editor::dock_host::Kind::Coding)) {   // suspenso quando oculto/aba inativa
+      tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:Coding");
       const bool codingVisible = dockShown(editor::dock_host::Kind::Coding, ed.showCoding);
       if (codingVisible) {
         if (!codingPanel->chrome().draw(renderer, T("Coding"))) tool::logError(std::string("Coding frame render failed: ") + SDL_GetError());
@@ -5791,6 +5907,7 @@ static int runEditorMain(int argc, char** argv) {
       }
     }
     if (assetsPanel && onPass(editor::dock_host::Kind::Assets) && dockShown(editor::dock_host::Kind::Assets, ed.showAssets)) {   // Assets: janela SpriteUI flutuante (lista, grade, acoes e texto)
+      tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:Assets");
       syncAssetsPanel(ed, *assetsPanel);
       {   // Miniaturas de material: orcamento por quadro e provedor que o painel consulta ao desenhar cada item
         auto& thumbs = materialThumbs();
@@ -5830,6 +5947,7 @@ static int runEditorMain(int argc, char** argv) {
       }
     }
     if (scenesPanel && onPass(editor::dock_host::Kind::Scenes) && dockShown(editor::dock_host::Kind::Scenes, ed.showScenes)) {   // Scenes: janela SpriteUI flutuante
+      tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:Scenes");
       syncScenesPanel(ed, *scenesPanel);
       std::vector<editor::scenesui::View::Action> scenesActs;
       int winW = 0, winH = 0;
@@ -5845,6 +5963,7 @@ static int runEditorMain(int argc, char** argv) {
       }
     }
     if (narrativePanel && onPass(editor::dock_host::Kind::Narrative)) {   // suspenso quando oculto/aba inativa
+      tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:Narrative");
       const bool shown = dockShown(editor::dock_host::Kind::Narrative, ed.showNarrative);
       if (shown) {
         int nw = 0, nh = 0;
@@ -5857,6 +5976,7 @@ static int runEditorMain(int argc, char** argv) {
       }
     }
     if (shaderGraphPanel && onPass(editor::dock_host::Kind::ShaderGraph)) {   // suspenso quando oculto/aba inativa
+      tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:ShaderGraph");
       const bool shown = dockShown(editor::dock_host::Kind::ShaderGraph, ed.showShaderGraph);
       if (shown) {
         int nw = 0, nh = 0;
@@ -5870,6 +5990,7 @@ static int runEditorMain(int argc, char** argv) {
       }
     }
     if (fluidPanel && onPass(editor::dock_host::Kind::Fluid)) {   // suspenso quando oculto/aba inativa
+      tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:Fluid");
       const bool shown = dockShown(editor::dock_host::Kind::Fluid, ed.showFluid);
       static Uint64 fluidLast = SDL_GetTicksNS();
       const Uint64 fluidNow = SDL_GetTicksNS();
@@ -5887,6 +6008,7 @@ static int runEditorMain(int argc, char** argv) {
       fluidLast = fluidNow;
     }
     if (sssPanel && onPass(editor::dock_host::Kind::SssCurve)) {   // suspenso quando oculto/aba inativa
+      tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:SssCurve");
       if (sssPanel->isLocal() && !ed.scene.world().alive(sssLocalTarget)) {
         sssPanel->editWorld();
         sssLocalTarget = tool::Entity{};
@@ -5903,6 +6025,7 @@ static int runEditorMain(int argc, char** argv) {
       }
     }
     if (helpPanel && onPass(editor::dock_host::Kind::Help)) {   // suspenso quando oculto/aba inativa
+      tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:Help");
       editor::HelpState& help = editor::helpState();
       if (!help.pending.empty()) {
         helpPanel->openTopic(help.pending);
@@ -5922,6 +6045,7 @@ static int runEditorMain(int argc, char** argv) {
       }
     }
     if (testMapPanel && onPass(editor::dock_host::Kind::TestMap)) {   // suspenso quando oculto/aba inativa
+      tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:TestMap");
       editor::TestMapState& testMap = editor::testMapState();
       const bool shown = dockShown(editor::dock_host::Kind::TestMap, testMap.open);
       if (shown) {
@@ -5953,15 +6077,17 @@ static int runEditorMain(int argc, char** argv) {
       }
     }
     if (settingsPanel && onPass(editor::dock_host::Kind::Settings)) {   // moldura do Settings (SpriteUI)
+      tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:Settings");
       if (!settingsPanel->chrome().draw(renderer, T("Settings"))) tool::logError(std::string("Settings frame render failed: ") + SDL_GetError());
       if (settingsPanel->chrome().consumeClose()) ed.showSettings = false;
       if (settingsPanel->chrome().consumeHelp()) editor::openHelp("settings");
     }
     if (settingsPanel && onPass(editor::dock_host::Kind::Settings)) {   // Configuracoes: faixa de abas e conteudo da janela
+      tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:Settings");
       const bool shown = ed.showSettings && gSettingsFrame;
       editor::settings_changes::Requests requests;
       if (shown) applyPendingConfigPick(ed);   // arquivo escolhido em [Edit config] (dialogo em outra thread)
-      const editor::settings_panel::Values values = shown ? settingsValues(ed) : editor::settings_panel::Values{};
+      const editor::settings_panel::Values values = shown ? settingsValues(ed, settingsPanel.get()) : editor::settings_panel::Values{};
       if (!settingsPanel->draw(renderer, gSettingsRect, shown, values, requests)) {
         tool::logError(std::string("Settings SpriteUI render failed: ") + SDL_GetError());
         settingsPanel.reset();
@@ -5982,11 +6108,13 @@ static int runEditorMain(int argc, char** argv) {
     }
     // Inspector por cima das Configuracoes (ordem de desenho: quem desenha por ultimo fica na frente).
     if (inspPanel && onPass(editor::dock_host::Kind::Inspector)) {   // moldura do Inspector (SpriteUI): titulo, X, "?" e grip
+      tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:Inspector");
       if (!inspPanel->chrome().draw(renderer, T("Inspector"))) tool::logError(std::string("Inspector frame render failed: ") + SDL_GetError());
       if (inspPanel->chrome().consumeClose()) ed.showInspector = false;
       if (inspPanel->chrome().consumeHelp()) editor::openHelp("objects");
     }
     if (inspPanel && onPass(editor::dock_host::Kind::Inspector)) {   // Inspector: componentes do objeto, no bloco SpriteUI deste quadro
+      tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:Inspector");
       const bool shown = ed.showInspector && gInspectorFrame;
       if (!inspPanel->draw(renderer, gInspectorOrigin, gInspectorVisible, shown)) {
         tool::logError(std::string("Inspector SpriteUI render failed: ") + SDL_GetError());
@@ -6006,6 +6134,7 @@ static int runEditorMain(int argc, char** argv) {
       }
     }
     if (consolePanel && onPass(editor::dock_host::Kind::Console)) {
+      tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:Console");
       const editor::console_panel::Source source{ed.console, ed.consoleSerial, tool::debug().count(tool::Severity::Error),
                                                  tool::debug().count(tool::Severity::Warning)};
       editor::console_panel::Requests requests;
@@ -6018,6 +6147,7 @@ static int runEditorMain(int argc, char** argv) {
       applyConsoleRequests(ed, requests);
     }
     if (inputPanel && onPass(editor::dock_host::Kind::InputMap)) {   // Input Map na moldura padrao
+      tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:InputMap");
       if (!inputPanel->draw(renderer, window, ed, dockShown(editor::dock_host::Kind::InputMap, ed.showInputMap))) {
         tool::logError(std::string("Input map SpriteUI render failed: ") + SDL_GetError());
         inputPanel.reset();
@@ -6027,6 +6157,7 @@ static int runEditorMain(int argc, char** argv) {
       }
     }
     if (nodePanel && onPass(editor::dock_host::Kind::Node)) {   // Node na moldura padrao: fechar a janela encerra o isolamento
+      tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:Node");
       if (!ed.showNode) ed.isolatedRoot = tool::Entity{};
       if (!ed.scene.world().alive(ed.isolatedRoot)) ed.isolatedRoot = tool::Entity{};   // objeto apagado: sem isolamento
       if (!nodePanel->draw(renderer, window, dockShown(editor::dock_host::Kind::Node, ed.showNode), nodeSource(ed))) {
@@ -6038,6 +6169,7 @@ static int runEditorMain(int argc, char** argv) {
       }
     }
     if (exportPanel && onPass(editor::dock_host::Kind::Export)) {   // Export game na moldura padrao: plataforma indisponivel volta para a primeira disponivel
+      tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:Export");
       auto& ex = ed.projSettings.exportPreset;
       if (!editor::platformAvailable(ex.platform)) {
         for (int i = 0; i < static_cast<int>(editor::kExportPlatforms.size()); ++i) if (editor::platformAvailable(i)) { ex.platform = i; break; }
@@ -6052,7 +6184,7 @@ static int runEditorMain(int argc, char** argv) {
       }
     }
     // Fim da passada 0 (docked): desenha as faixas de abas acopladas ANTES das janelas flutuantes (pass 1).
-    if (!floatPass && gDock && !playerMode) gDock->overlayDockedTabs(renderer);
+    if (!floatPass && gDock && !playerMode) { tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:dock tabs"); gDock->overlayDockedTabs(renderer); }
     }
     exportRequested = false;
     if (gScriptPanel && !gScriptPanel->render(renderer, window, ed, SDL_GetTicks() / 1000.0)) tool::logError(std::string("Script render failed: ") + SDL_GetError());   // janela flutuante: por cima das docadas
@@ -6126,7 +6258,7 @@ static int runEditorMain(int argc, char** argv) {
       const auto bg = editor::palette::active().panel;
       const float cr = static_cast<float>(static_cast<Uint8>(bg.r * 255)) / 255.f, cg = static_cast<float>(static_cast<Uint8>(bg.g * 255)) / 255.f,
                   cb = static_cast<float>(static_cast<Uint8>(bg.b * 255)) / 255.f;
-      uiGpu->flush(cr, cg, cb);
+      { tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:flush (total)"); uiGpu->flush(cr, cg, cb); }
       if (wantShot) {   // captura: repete o quadro num alvo fora da tela, le de volta e grava o mesmo PPM do caminho SDL
         std::vector<tool::u8> px; tool::u32 sw = 0, sh = 0;
         if (uiGpu->captureOffscreen(cr, cg, cb, px, sw, sh)) {
@@ -6170,12 +6302,12 @@ static int runEditorMain(int argc, char** argv) {
     tool::debug().endFrame();
     { static editor::PerfWarnings perfWarn; static unsigned seenLoads = 0;
       if (ed.sceneLoads != seenLoads) { seenLoads = ed.sceneLoads; perfWarn.quietFor(240); } // cena nova: compila shaders e cria pipelines
-      perfWarn.check(ed.prof); }   // avisos de recurso no Console (a cada 30 quadros)
+      tool::CpuPassScope cs(ed.gpuDev.get(), "perf warnings"); perfWarn.check(ed.prof); }   // avisos de recurso no Console (a cada 30 quadros)
     if (ed.fpsMode >= 1 && ed.fpsMode <= 3 && !headless) { // limite manual de FPS (30/60/120): espera o que sobrar do quadro
       static const Uint64 target[4] = {0, 1000000000ull / 30, 1000000000ull / 60, 1000000000ull / 120};
       // Espera de precisao: SDL_DelayNS dorme no tique do temporizador do Windows (~15,6 ms por padrao), o que faz
       // 120 FPS (8,3 ms) virar ~60 FPS. Por isso dorme so ate perto do prazo e completa girando ate o instante exato.
-      const Uint64 deadlineNs = frameStart + target[ed.fpsMode];
+      const Uint64 deadlineNs = fpsLimiter.next(frameStart, SDL_GetTicksNS(), target[ed.fpsMode]);
       if (SDL_GetTicksNS() < deadlineNs) {
         const auto waitStart = editor::FrameProfiler::Clock::now();
         const Uint64 coarseMargin = 2000000ull;   // 2 ms: margem para o sono acordar atrasado
@@ -6244,9 +6376,11 @@ static int runEditorMain(int argc, char** argv) {
   if (!headless && !playerMode) { ed.saveScene(); saveSettings(ed); } // ao sair, grava a cena e as configuracoes (nunca no jogo exportado)
   ed.stopPlay();
   tool::Logger::get().setSink(nullptr);
-  ed.sceneTex.destroy(); ed.gameTex[0].destroy(); ed.gameTex[1].destroy();
+  ed.sceneTex.destroy(); ed.gameTex[0].destroy(); ed.gameTex[1].destroy(); ed.meshTex.destroy();
   ed.shutdownGpu();
   SDL_SetCursor(SDL_GetDefaultCursor());
+  editor::os_perf::release(osPerf);
+  if (ed.consoleHost) ed.consoleHost->stopServer();   // fecha o pipe e apaga o arquivo de sessao
   profPanel.reset();
   menuPanel.reset();
   statusPanel.reset();

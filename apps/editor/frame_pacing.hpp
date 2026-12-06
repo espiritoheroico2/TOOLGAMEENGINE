@@ -12,6 +12,7 @@
 //   - Senao espera: ate o prazo mais proximo, no maximo `maxWaitMs`.
 #pragma once
 #include <algorithm>
+#include <cstdint>
 #include <limits>
 
 namespace editor::frame_pacing {
@@ -65,6 +66,43 @@ private:
   int settleFrames_;
   double maxWaitMs_;
   int settle_ = 0;
+};
+
+// Teto do tempo de um quadro: depois de uma travada (carga, janela arrastada) o jogo nao da um salto maior que isto.
+inline constexpr double kMaxFrameSec = 0.25;
+
+// Relogio do jogo: dt = tempo entre os inicios de dois quadros seguidos. Inclui a espera do limite de FPS e do Present. Medir
+// so o trabalho do quadro deixava o jogo em camera lenta com o limite ligado (a 120 FPS andava a 30% da velocidade).
+class FrameClock {
+public:
+  // Chame no inicio de cada quadro. `idled`: o laco dormiu sem desenhar antes dele, e esse tempo nao conta como jogo.
+  void begin(std::uint64_t nowNs, bool idled) {
+    dt_ = (started_ && !idled && nowNs > last_) ? std::min(kMaxFrameSec, static_cast<double>(nowNs - last_) * 1e-9) : 0.0;
+    last_ = nowNs;
+    started_ = true;
+  }
+  double dt() const { return dt_; }
+
+private:
+  std::uint64_t last_ = 0;
+  double dt_ = 0.0;
+  bool started_ = false;
+};
+
+// Limite de FPS: prazos numa grade fixa (o anterior + um periodo). Contar cada prazo a partir do inicio do proprio quadro
+// somava o atraso de todos eles, e o ritmo ficava um pouco abaixo do pedido.
+class Limiter {
+public:
+  // Ate quando esperar neste quadro. Se o prazo ja passou, devolve `nowNs` e recomeca a grade dali, sem correr para compensar.
+  std::uint64_t next(std::uint64_t frameStartNs, std::uint64_t nowNs, std::uint64_t periodNs) {
+    const std::uint64_t base = deadline_ != 0 && frameStartNs >= deadline_ && frameStartNs - deadline_ < periodNs ? deadline_ : frameStartNs;
+    deadline_ = std::max(base + periodNs, nowNs);
+    return deadline_;
+  }
+  void reset() { deadline_ = 0; }
+
+private:
+  std::uint64_t deadline_ = 0;
 };
 
 }  // namespace editor::frame_pacing

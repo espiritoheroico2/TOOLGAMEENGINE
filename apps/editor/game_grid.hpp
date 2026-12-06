@@ -52,8 +52,10 @@ inline GridKey MakeKey(const tool::Camera& cam, int viewportHeight) {
                                        forward.z * cam.up.x - forward.x * cam.up.z,
                                        forward.x * cam.up.y - forward.y * cam.up.x});
   const tool::Vec3 screenUp = Normalize(tool::cross(right, forward));
+  // Largura em passos de ~1,5% (escala log): o ruido de float da distancia numa orbita nao pode refazer todas as linhas.
+  const float lineWidth = std::exp(std::round(std::log(std::max(0.001f, pixelWorld * 1.25f)) * 64.f) / 64.f);
   return {spacing, std::round(cam.eye.x / spacing) * spacing, std::round(cam.eye.z / spacing) * spacing,
-          std::max(0.001f, pixelWorld * 1.25f), right.x, right.y, right.z,
+          lineWidth, right.x, right.y, right.z,
           screenUp.x, screenUp.y, screenUp.z, cam.ortho, viewportHeight};
 }
 
@@ -101,6 +103,13 @@ inline void AddAxisLabel(tool::Mesh& mesh, char label, tool::Vec3 anchor, tool::
   }
 }
 
+// Mesma geometria (posicao, normal e indices)? A grade nao usa UV.
+inline bool SameGeometry(const tool::Mesh& a, const tool::Mesh& b) {
+  const auto same = [](tool::Vec3 p, tool::Vec3 q) { return p.x == q.x && p.y == q.y && p.z == q.z; };
+  return a.idx == b.idx && std::equal(a.pos.begin(), a.pos.end(), b.pos.begin(), b.pos.end(), same) &&
+         std::equal(a.normal.begin(), a.normal.end(), b.normal.begin(), b.normal.end(), same);
+}
+
 class GameGrid {
  public:
   bool Sync(const tool::Camera& cam, int viewportHeight) {
@@ -136,10 +145,13 @@ class GameGrid {
     AddAxisLabel(next[kYAxisLabelBatch], 'Y', {0.f, 6.4f, 0.f}, screenRight, screenUp, labelHeight, labelWidth);
     AddAxisLabel(next[kZAxisLabelBatch], 'Z', {0.f, 0.f, 6.4f}, screenRight, screenUp, labelHeight, labelWidth);
 
+    // So troca (e sobe a revisao de) quem mudou: cada revisao nova e um envio para a GPU. A chave muda a cada giro da camera por
+    // causa do eixo Y e das letras, mas as linhas do chao saem iguais.
     for (std::size_t i = 0; i < next.size(); ++i) {
+      if (ready_ && SameGeometry(next[i], meshes_[i])) continue;
       next[i].revision = meshes_[i].revision + 1;
+      meshes_[i] = std::move(next[i]);
     }
-    meshes_ = std::move(next);
     key_ = key;
     ready_ = true;
     return true;

@@ -28,13 +28,13 @@ Resumo honesto de tamanho:
 
 - RHI: `supportsRayTracing()` existe e por padrao devolve false (`engine/rhi/include/tool/rhi/rhi.hpp:261`). Nao ha nenhuma
   API de estrutura de aceleracao (BLAS/TLAS), nem slot de TLAS no `ICommandList` (`rhi.hpp:133-187`), nem textura 3D
-  (`TextureDesc`, `rhi.hpp:72`, nao tem profundidade).
+  (`TextureDesc`, `rhi.hpp:72`, nao tem profundidade). (feito; verificado no codigo em 2026-12-06: engine/rhi/include/tool/rhi/rhi.hpp:279-280 `buildBlas`, :184 `buildTlas`)
 - Diligent: `supportsRayTracing()` le `Features.RayTracing == ENABLED` (`engine/rhi_diligent/src/diligent_device.cpp:672-675`).
   O pedido e `OPTIONAL` no Vulkan (`:1123`) e no D3D12 (`:1156`). OpenGL e D3D11 nao pedem (nao tem RT).
 - **Bloqueio real**: os shaders sao compilados com `ShaderCompiler = SHADER_COMPILER_DEFAULT` (`diligent_device.cpp:234`).
   No D3D12 isso e o FXC (Shader Model 5.x) e no Vulkan e o glslang (frontend HLSL). Nenhum dos dois compila `RayQuery`
   (precisa de SM 6.5 / DXC). Sem o DXC (`dxcompiler.dll`, e `dxil.dll` no D3D12) ao lado do exe, **o caminho de hardware nao
-  funciona mesmo com a GPU dizendo que tem RT**.
+  funciona mesmo com a GPU dizendo que tem RT**. (feito; verificado no codigo em 2026-12-06: engine/rhi_diligent/src/diligent_device.cpp:240-243 seleciona DXC para RayQuery)
 - Buffers de malha da GPU sao criados no cache de geometria do `GpuRenderer` (`gpu_renderer.hpp:2180-2210`, chave
   ponteiro + quantidade + `revision`). Nao tem flag de entrada de RT (`BIND_RAY_TRACING`), que o BLAS exige.
 - RT por CPU: so oclusao ambiente no renderizador de software (`soft_renderer.hpp:286-287`, `:742`), com o BVH da Light Prism
@@ -368,7 +368,7 @@ Transicao + console: 0,5-1 sessao. Gatilho: 0,5 sessao.
 - OpenGL usa `assets/shaders/glsl/postfx.ps.430.glsl` gerado (`gpu_renderer.hpp:407`). Caminho de CPU: `applyPostFx`
   (`postfx.hpp:69`), usado quando `gpuPostPossible()` e falso (`editor_state.hpp:690`, `:1720-1724`): renderizador de
   software, `TOOL_POSTFX_CPU`, ou ceu fora da GPU.
-- Nada de aberracao, granulado, filtro, P&B dedicado ou mira existe hoje (saturacao 0 da P&B simples).
+- Nada de aberracao, granulado, filtro, P&B dedicado ou mira existe hoje (saturacao 0 da P&B simples). (feito; verificado no codigo em 2026-12-06: assets/shaders/hlsl/postfx.hlsl:12-16 campos `Chroma`, `BwCross`, `CrossA`; postfx.hlsl:45-48 aberracao)
 
 ### 5.2 Desenho alvo
 

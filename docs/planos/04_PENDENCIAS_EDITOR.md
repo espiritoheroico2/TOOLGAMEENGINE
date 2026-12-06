@@ -30,12 +30,12 @@ Atualizado em 2026-11-22. Branch de trabalho: `main`.
 Sintoma: na janela Settings só as seções Appearance e Settings têm conteúdo. Game, Lighting, Optimizing e
 Language mostram "Not available in this version yet". A versão ImGui tinha todos os controles.
 
-- [ ] **Lighting**: portar os controles de `drawLightingTab` (`main.cpp`). Inclui Sun (cor, intensidade,
+- [x] **Lighting**: portar os controles de `drawLightingTab` (`main.cpp`). Inclui Sun (cor, intensidade,
       azimute, elevação, ambiente, sombra), culling, distância de desenho, Light Prism (qualidade e custom),
-      orçamento de luzes e sombras em cascata e pontuais.
-- [ ] **Game**: portar os controles da aba Game da versão ImGui.
-- [ ] **Optimizing**: cache de malhas, modo ocioso e escala da interface (limites em `settings_model.hpp`).
-- [ ] **Language**: lista de pacotes (rádio), recarregar pacotes, exportar modelo. Ver `drawLanguageTab`.
+      orçamento de luzes e sombras em cascata e pontuais. (feito; verificado no codigo em 2026-12-06: apps/editor/main.cpp:3577)
+- [x] **Game**: portar os controles da aba Game da versão ImGui. (feito; verificado no codigo em 2026-12-06: apps/editor/main.cpp:3333)
+- [x] **Optimizing**: cache de malhas, modo ocioso e escala da interface (limites em `settings_model.hpp`). (feito; verificado no codigo em 2026-12-06: apps/editor/main.cpp:3441)
+- [x] **Language**: lista de pacotes (rádio), recarregar pacotes, exportar modelo. Ver `drawLanguageTab`. (feito; verificado no codigo em 2026-12-06: apps/editor/main.cpp:3518)
 - Cada campo novo precisa de `sc::Field`, um setter em `main.cpp` e um caso em `settings_changes.hpp`.
 
 ## 2. Tema (paleta)
@@ -59,15 +59,15 @@ Ordem (cada janela só sai do ImGui depois da aprovação visual):
 2. [x] Janela de script em SpriteUI (`0b18486`). Falta verificar teclado, mouse e roda em execução real.
 3. [~] **Coding**: o corpo em `coding_panel.hpp` ja usa SpriteUI, sem chamadas ImGui; falta a aprovacao visual
        do editor com um arquivo aberto e os numeros de linha visiveis.
-4. [ ] Diálogo de projeto (`project_dialog.hpp`, 41 chamadas).
-5. [ ] Exportar (`export_ui.hpp`, 41 chamadas).
-6. [ ] Narrative Controller (`narrative_panel.hpp`, 55 chamadas).
-7. [ ] `extra_ui.hpp` (236 chamadas): inventário função a função antes.
-8. [ ] `fx.hpp` (16 chamadas).
-9. [ ] Dependências de tipo ImGui: `theme.hpp`, `ui_contract.hpp`, `view_shapes.hpp`, `editor_scripts.hpp`,
+4. [x] Diálogo de projeto (`project_dialog.hpp`, 41 chamadas). (feito; verificado no codigo em 2026-12-06: apps/editor/main.cpp:3854; project_dialog.hpp ausente)
+5. [x] Exportar (`export_ui.hpp`, 41 chamadas). (feito; verificado no codigo em 2026-12-06: apps/editor/main.cpp:3792; export_ui.hpp ausente)
+6. [x] Narrative Controller (`narrative_panel.hpp`, 55 chamadas). (feito; verificado no codigo em 2026-12-06: apps/editor/narrative_panel.hpp:44)
+7. [x] `extra_ui.hpp` (236 chamadas): inventário função a função antes. (feito; verificado no codigo em 2026-12-06: apps/editor/extra_ui.hpp:1)
+8. [x] `fx.hpp` (16 chamadas). (feito; verificado no codigo em 2026-12-06: apps/editor/fx.hpp:1)
+9. [x] Dependências de tipo ImGui: `theme.hpp`, `ui_contract.hpp`, `view_shapes.hpp`, `editor_scripts.hpp`,
        `ui_test.cpp`, e helpers de viewport com `ImDrawList` (`ViewXf`, `line3`, `snapToContact`, `pickByRay`,
-       `rayFromScreen`), usados por `selftest.hpp`.
-10. [ ] Backend do ImGui em `main.cpp` (contexto, input, `ImGui::Render`, DockBuilder residual).
+       `rayFromScreen`), usados por `selftest.hpp`. (feito; verificado no codigo em 2026-12-06: apps/editor/theme.hpp:1)
+10. [x] Backend do ImGui em `main.cpp` (contexto, input, `ImGui::Render`, DockBuilder residual). (feito; verificado no codigo em 2026-12-06: apps/editor/main.cpp, grep `ImGui::` = 0)
 
 ## 4. Janelas e docking
 

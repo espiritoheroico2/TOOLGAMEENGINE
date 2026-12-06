@@ -20,7 +20,7 @@ Teste: `ctest --preset editor` passa (44/44). O hover e a forma dos componentes 
 - Em SpriteUI, **Lighting, Physics, Game, Optimizing e Language** mostram "Não disponível".
 - O código ImGui dessas seções ainda existe em `apps/editor/main.cpp` (`drawLightingTab`, `drawLanguageTab`, `drawGameTab`) e `apps/editor/extra_ui.hpp` (`drawPhysicsTab`). Só que o ImGui desenha apenas a aba ativa (`settingsTab`), e o painel SpriteUI usa seções recolhíveis, então essas seções ficam sem chance de aparecer.
 - Tags e Project também saíram da janela.
-- **Decisão pendente:** (A) deixar o ImGui desenhar o corpo de cada seção abaixo do cabeçalho SpriteUI, rápido mas mantém o ImGui vivo; ou (B) portar cada seção para controles SpriteUI, mais trabalho, mas remove o ImGui de vez, que é o objetivo do `arquivo/05_REMOVER_IMGUI.md`.
+- **Decisão pendente:** (A) deixar o ImGui desenhar o corpo de cada seção abaixo do cabeçalho SpriteUI, rápido mas mantém o ImGui vivo; ou (B) portar cada seção para controles SpriteUI, mais trabalho, mas remove o ImGui de vez, que é o objetivo do `arquivo/05_REMOVER_IMGUI.md`. (feito; verificado no codigo em 2026-12-06: apps/editor/main.cpp:3088 — opção B aplicada, grep `ImGui::` = 0)
 
 ### 2.2 Tema personalizado com nome
 - Já existe `apps/editor/theme.hpp`, com `ThemeFile::save` e `load` em `assets/themes/*.json`. Ele guarda 5 cores base, arredondamento e escala, com um nome.

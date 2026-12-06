@@ -319,7 +319,8 @@ class ProfilerPanel {
   void textItem(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint, float x, float yMid, const std::string& s, float size,
                 SU::Vec4 color, float maxW) {
     if (s.empty() || maxW <= 0.f) return;
-    const ST::TextLayoutResult lay = layoutOf(fit(s, size, maxW), size);
+    const sui::TextAtlasSet::LinePtr line = layoutOf(fit(s, size, maxW), size);
+    const ST::TextLayoutResult& lay = *line;
     SU::UILayoutRect box;
     box.resolvedPosition = {x, yMid - lay.lineHeight * 0.5f};
     box.resolvedSize = {lay.size.x, lay.size.y};
@@ -345,7 +346,7 @@ class ProfilerPanel {
     const SU::Rect help = frame_.helpRect();
     auto helpItems = window_help_icon::BuildCircleItems(panel_, help, FromRgb(editor::palette::active().accent), -1.9f, paint);
     out.insert(out.end(), helpItems.begin(), helpItems.end());
-    const float qW = layoutOf("?", Theme::kFont).size.x;
+    const float qW = layoutOf("?", Theme::kFont)->size.x;
     textItem(out, paint, help.position.x + (help.size.x - qW) * 0.5f, help.position.y + help.size.y * 0.5f, "?", Theme::kFont,
              colors_.text, help.size.x);
     const float titleX = frame_.titleTextX();
@@ -366,7 +367,7 @@ class ProfilerPanel {
     // Barra do topo: botao Exportar (apagado enquanto exporta) e o status ao lado.
     const float barY = content.position.y;
     const std::string label = T("Export data");
-    const float labelW = layoutOf(label, Theme::kFont).size.x;
+    const float labelW = layoutOf(label, Theme::kFont)->size.x;
     const float btnW = labelW + 2.f * Theme::kBtnPad;
     exportBox_ = SU::Rect{{content.position.x + Theme::kPad * 0.5f, barY + (Theme::kToolbarH - Theme::kBtnH) * 0.5f},
                           {btnW, Theme::kBtnH}};
@@ -427,26 +428,19 @@ class ProfilerPanel {
   }
 
   // ---------- Texto: medida e corte (so no refresh) ----------
-  ST::TextLayoutResult layoutOf(const std::string& utf8, float size) const {
-    ST::TextLayoutConfig cfg;
-    cfg.fontSize = size;
-    cfg.alignment = ST::TextAlignment::Left;
-    cfg.wrap = ST::TextWrap::None;
-    const ST::TruetypeAtlas& atlas = text_.atlasFor(size);
-    const auto glyphs = ST::ShapeTruetype(utf8, atlas);
-    return ST::LayoutText(utf8, glyphs, atlas.metrics, cfg);
-  }
+  // So os numeros que mudaram sao medidos: os rotulos vem do cache do conjunto de atlas.
+  sui::TextAtlasSet::LinePtr layoutOf(const std::string& utf8, float size) const { return text_.line(utf8, size); }
 
   // Corta o texto com "..." para caber em maxW. Estima pela proporcao, entao mede poucas vezes.
   std::string fit(const std::string& s, float size, float maxW) const {
-    const float full = layoutOf(s, size).size.x;
+    const float full = layoutOf(s, size)->size.x;
     if (full <= maxW) return s;
     std::size_t cut = static_cast<std::size_t>(std::floor(static_cast<float>(s.size()) * maxW / std::max(1.f, full)));
     cut = std::min(cut, s.size());
     while (cut > 0) {
       while (cut > 0 && cut < s.size() && (static_cast<unsigned char>(s[cut]) & 0xC0) == 0x80) --cut;   // nao corta no meio de um UTF-8
       const std::string cand = s.substr(0, cut) + "...";
-      if (layoutOf(cand, size).size.x <= maxW) return cand;
+      if (layoutOf(cand, size)->size.x <= maxW) return cand;
       --cut;
     }
     return "...";
@@ -463,14 +457,14 @@ class ProfilerPanel {
   float addText(float x, float y, const std::string& s, float size, SU::Vec4 color, float maxW, bool alignRight = false) {
     if (s.empty() || maxW <= 0.f) return 0.f;
     const std::string shown = fit(s, size, maxW);
-    ST::TextLayoutResult lay = layoutOf(shown, size);
-    const float w = lay.size.x;
+    sui::TextAtlasSet::LinePtr lay = layoutOf(shown, size);
+    const float w = lay->size.x;
     Prim p;
     p.kind = Prim::Kind::Text;
     p.x = alignRight ? x - w : x;
     p.y = y;
     p.w = w;
-    p.h = lay.lineHeight;
+    p.h = lay->lineHeight;
     p.color = color;
     p.z = 0.9f;
     p.text = static_cast<std::uint32_t>(texts_.size());
@@ -494,7 +488,7 @@ class ProfilerPanel {
     prims_.push_back(p);
   }
 
-  float lineHeight(float size) const { return layoutOf("Ag", size).lineHeight; }
+  float lineHeight(float size) const { return layoutOf("Ag", size)->lineHeight; }
 
   // Texto sem espacos nas pontas (vazio se so tinha espacos).
   static std::string trimmed(const char* s) {
@@ -635,7 +629,7 @@ class ProfilerPanel {
         SU::UILayoutRect box;
         box.resolvedPosition = {ox + p.x, sy};
         box.resolvedSize = {p.w, p.h};
-        auto items = ST::GenerateTextRenderItems(texts_[p.text], box, p.color, p.slice, clip, p.z, paint, list_, 0u);
+        auto items = ST::GenerateTextRenderItems(*texts_[p.text], box, p.color, p.slice, clip, p.z, paint, list_, 0u);
         paint += items.size() + 1;
         out.insert(out.end(), items.begin(), items.end());
       }
@@ -680,7 +674,7 @@ class ProfilerPanel {
   SU::UIHandle panel_{}, list_{};
 
   std::vector<Prim> prims_;
-  std::vector<ST::TextLayoutResult> texts_;
+  std::vector<sui::TextAtlasSet::LinePtr> texts_;
 
   struct Bounds { float x = 0.f, y = 0.f, w = 0.f, h = 0.f; };
   ui_scrollbar::Scrollbar bar_;

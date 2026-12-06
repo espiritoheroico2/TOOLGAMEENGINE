@@ -150,8 +150,10 @@ float4 PSMain(VSOut i) : SV_Target {
   float3 Fss = F0 * ab.x + ab.y;
   float3 kD = (1.0f - min(Fss, 1.0f)) * (1.0f - metal);     // energia que nao vira especular
   float3 R = normalize(lerp(N, N * (2.0f * dot(N, s.V)) - s.V, IblDominantDirFactor(s.roughness)));
-  float3 ambient = kD * albedo * IblEvaluateIrradiance(N) + Fss * IblEvaluateIrradiance(R);
-  float3 color = ambient * ao;
+  // AO so no difuso; o especular usa oclusao especular (Lagarde, IblSpecularOcclusion: depende de NoV, ao e rugosidade).
+  // Antes o ao multiplicava o especular inteiro: espelhos/metais lisos escureciam como se fossem foscos. A luz direta nao leva AO.
+  float3 ambient = kD * albedo * IblEvaluateIrradiance(N) * ao + Fss * IblEvaluateIrradiance(R) * IblSpecularOcclusion(NoV, ao, s.roughness);
+  float3 color = ambient;
   // Luzes do sol, pontuais e spot: pelos clusters (e pelas cascatas do sol).
   color += EvaluateClusteredLights(s, i.worldPos, i.clip.xy, i.viewDepth, receive);
   color += i.emissive;   // emissao do proprio objeto: nao recebe AO nem sombra; o bloom usa o brilho depois do tone mapping

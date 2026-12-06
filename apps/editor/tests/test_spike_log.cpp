@@ -37,6 +37,32 @@ int main() {
         "zonas saem da maior para a menor");
   Check(!line.empty() && line.back() != '\n', "a linha nao termina com quebra (quem grava poe)");
 
+  // Writer: grava em outra thread, na ordem, e acrescenta ao fim do arquivo quando reabre.
+  {
+    const char* path = "spike_writer_test.log";
+    std::remove(path);
+    {
+      editor::spike_log::Writer w(path);
+      w.close();
+      FILE* none = std::fopen(path, "r");
+      Check(!none, "sem linhas, o arquivo nao e criado");
+      if (none) std::fclose(none);
+      for (int i = 0; i < 200; ++i) w.add("linha " + std::to_string(i));
+      w.close();
+      w.add("depois");
+    }
+    std::string all;
+    if (FILE* f = std::fopen(path, "r")) {
+      char b[256];
+      for (std::size_t n; (n = std::fread(b, 1, sizeof b, f)) > 0;) all.append(b, n);
+      std::fclose(f);
+    }
+    std::string want;
+    for (int i = 0; i < 200; ++i) want += "linha " + std::to_string(i) + "\n";
+    Check(all == want + "depois\n", "todas as linhas chegam ao disco, em ordem, e reabrir acrescenta");
+    std::remove(path);
+  }
+
   std::printf("%d falha(s)\n", gFailures);
   return gFailures == 0 ? 0 : 1;
 }

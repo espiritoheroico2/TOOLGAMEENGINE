@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstdint>
 #include <type_traits>
 #include <vector>
@@ -210,6 +211,9 @@ struct Rigidbody {
   bool IsDynamic() const noexcept { return !isKinematic && inverseMass > 0.f; }
 
   void SetMass(float m) noexcept {
+    // Massa NaN, infinita ou <= 0 vira corpo estatico (massa 0): `m <= 0` sozinho deixava NaN/inf passarem e
+    // envenenavam inverseMass e a inercia (Q-035, teste Physics.MassDegenerate).
+    if (!(m > 0.f) || !std::isfinite(m)) m = 0.f;
     mass = m;
     if (m <= 0.f || isKinematic) {
       inverseMass = 0.f;
@@ -359,28 +363,33 @@ struct alignas(16) ContactSimdBatch4 {
 // Calcula massa/inercia a partir da forma (caixa, cilindro ou esfera solidas).
 inline void SetMassFromShape(Rigidbody& rb, const Collider& c, float mass) noexcept {
   rb.SetMass(mass);
+  mass = rb.mass;   // ja saneada (NaN/inf/<=0 -> 0)
   if (mass <= 0.f) {
     rb.inverseInertiaLocal = {0.f, 0.f, 0.f};
     return;
   }
+  // Dimensao minima 1e-4; `x > m ? x : m` (e nao std::max) para que NaN tambem caia no minimo.
+  const auto dim = [](float x) { return x > 1e-4f ? x : 1e-4f; };
+  // Inverso finito: momento que sofreu underflow (massa minuscula * raio minimo) nao vira +inf.
+  const auto inv = [](float i) { return i > 1e-30f ? 1.f / i : 1e30f; };
   if (c.type == ShapeType::Sphere) {
-    const float r = std::max(c.radius, 1e-4f);
-    const float i = 0.4f * mass * r * r;
-    rb.inverseInertiaLocal = {1.f / i, 1.f / i, 1.f / i};
+    const float r = dim(c.radius);
+    const float i = inv(0.4f * mass * r * r);
+    rb.inverseInertiaLocal = {i, i, i};
     return;
   }
   if (c.type == ShapeType::Cylinder) {
-    const float r = std::max(c.radius, 1e-4f);
-    const float h = 2.f * std::max(c.halfHeight >= 0.f ? c.halfHeight : c.extents.y, 1e-4f);
+    const float r = dim(c.radius);
+    const float h = 2.f * dim(c.halfHeight >= 0.f ? c.halfHeight : c.extents.y);
     const float iy = 0.5f * mass * r * r;
     const float ixz = mass * (3.f * r * r + h * h) / 12.f;
-    rb.inverseInertiaLocal = {1.f / ixz, 1.f / iy, 1.f / ixz};
+    rb.inverseInertiaLocal = {inv(ixz), inv(iy), inv(ixz)};
     return;
   }
-  const Vec3 e = {std::max(c.extents.x, 1e-4f), std::max(c.extents.y, 1e-4f), std::max(c.extents.z, 1e-4f)};
+  const Vec3 e = {dim(c.extents.x), dim(c.extents.y), dim(c.extents.z)};
   const float k = mass / 3.f;
-  rb.inverseInertiaLocal = {1.f / (k * (e.y * e.y + e.z * e.z)), 1.f / (k * (e.x * e.x + e.z * e.z)),
-                            1.f / (k * (e.x * e.x + e.y * e.y))};
+  rb.inverseInertiaLocal = {inv(k * (e.y * e.y + e.z * e.z)), inv(k * (e.x * e.x + e.z * e.z)),
+                            inv(k * (e.x * e.x + e.y * e.y))};
 }
 
 enum class JointType : uint8_t { Fixed, Hinge, BallAndSocket };

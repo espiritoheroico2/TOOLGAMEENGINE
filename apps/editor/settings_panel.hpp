@@ -239,6 +239,9 @@ class SettingsPanel {
         }
     }
 
+    // Secao aberta agora? O host so monta as linhas (Values::form) das abertas.
+    [[nodiscard]] bool sectionOpen(int tab) const { return open_[static_cast<std::size_t>(tab)]; }
+
     // Desenha a janela na area `rect` (coordenadas da janela). Os pedidos saem em `out`.
     bool draw(SDL_Renderer* renderer, sui::Box rect, bool visible, const Values& v, sc::Requests& out) {
         rect_ = rect;

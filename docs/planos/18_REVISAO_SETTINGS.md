@@ -229,7 +229,7 @@ toggle, vale manter uma so.
    resolution" da aba Lighting so e editavel com custom ligado. Sao dois caminhos para o mesmo campo.
 4. Tags e Project estao montados dentro da aba API/Graphics (main.cpp ~2453-2455). Para a reorganizacao, move-las
    para Projeto e Interface.
-5. Sharpness (FSR): `main.cpp` linhas ~1946 e ~2257 usam `ed.sceneInfo.render.fsr1Sharpness`. O campo atual em
+5. (feito; verificado no código em 2026-12-06: `main.cpp` não referencia mais `fsr1Sharpness`; apps/editor/project.hpp:293 lê a chave antiga) Sharpness (FSR): `main.cpp` linhas ~1946 e ~2257 usam `ed.sceneInfo.render.fsr1Sharpness`. O campo atual em
    `project.hpp` (linha ~253) e `fsrSharpness`, e `editor_state.hpp` (~1242) passou a ler `fsrSharpness`. No
    momento da leitura, o nome `fsr1Sharpness` nao existe em `RenderSettings`, entao o main.cpp nao compila e o slider
    nao chega ao renderer. Confirmar com o build antes de tratar como bug de runtime. Corrigir: trocar para

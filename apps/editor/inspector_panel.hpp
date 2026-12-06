@@ -465,6 +465,9 @@ class InspectorPanel {
         return false;
     }
 
+    // true com lista de escolha ou seletor de cor aberto: o host entrega o ponteiro so a este painel (nada atravessa).
+    [[nodiscard]] bool popupOpen() const { return shown_ && hasOpenPopup(); }
+
     // Roteia o evento: moldura, barra de rolagem, ponteiro nos controles, teclas e texto do campo em edicao. true = consumiu.
     bool handleEvent(const SDL_Event& e) {
         if (chrome_.handleEvent(e)) return true;

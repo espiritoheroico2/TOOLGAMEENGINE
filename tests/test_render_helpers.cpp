@@ -6,6 +6,8 @@
 #include "tool/render/bind_state_cache.hpp"
 #include "tool/render/gpu_timing_ring.hpp"
 #include "tool/render/indirect_plan.hpp"
+#include "tool/render/motion_vectors.hpp"
+#include "tool/render/size_lru.hpp"
 
 using namespace tool::render;
 
@@ -116,4 +118,72 @@ TEST(gpu_timing_slot_is_overwritten_by_newer_frame) {
   CHECK(!r.query(1, 100, ms));  // quadro 1 perdido
   CHECK(r.query(3, 100, ms));
   CHECK(ms == 3.f);
+}
+
+// ---- Corte de camera do MotionHistory: limite por velocidade angular (graus/s), nao por quadro ----
+namespace {
+tool::Vec3 turnFwd(float deg) {   // direcao girada `deg` graus em torno de Y, a partir de -Z
+  const float r = deg * 3.14159265f / 180.f;
+  return {std::sin(r), 0.f, -std::cos(r)};
+}
+bool cutsOnTurn(float deg, float dt) {   // 2 quadros: o segundo gira `deg`; true = historia descartada
+  tool::render::MotionHistory h;
+  tool::Mat4 m{};
+  h.step(m, {0.f, 0.f, 0.f}, {0.f, 0.f, -1.f}, 25.f, dt);
+  h.step(m, {0.f, 0.f, 0.f}, turnFwd(deg), 25.f, dt);
+  return !h.hadPrev;
+}
+}  // namespace
+
+TEST(motion_cut_mantem_comportamento_a_60fps_ou_mais) {
+  CHECK(cutsOnTurn(70.f, 1.f / 60.f));    // 60 graus por quadro a 60 FPS continua cortando
+  CHECK(!cutsOnTurn(50.f, 1.f / 60.f));
+  CHECK(cutsOnTurn(70.f, 1.f / 144.f));   // acima de 60 FPS vale o piso de 60 graus
+  CHECK(!cutsOnTurn(50.f, 1.f / 144.f));
+}
+
+TEST(motion_cut_nao_dispara_em_giro_normal_com_fps_baixo) {
+  CHECK(!cutsOnTurn(70.f, 1.f / 15.f));   // 70 graus em 66 ms = ~1050 graus/s: giro normal de mouse
+  CHECK(!cutsOnTurn(120.f, 1.f / 15.f));
+  CHECK(cutsOnTurn(170.f, 1.f / 15.f));   // meia-volta quase total ainda e corte (teto de 150 graus)
+}
+
+TEST(motion_cut_limite_cresce_com_dt_e_tem_teto) {
+  using tool::render::cameraTurnCutMinDot;
+  CHECK(cameraTurnCutMinDot(1.f / 60.f) > cameraTurnCutMinDot(1.f / 15.f));   // dt maior = limite mais frouxo (dot menor)
+  CHECK(std::fabs(cameraTurnCutMinDot(1.f / 60.f) - 0.5f) < 1e-3f);           // 60 graus
+  CHECK(std::fabs(cameraTurnCutMinDot(10.f) - std::cos(150.f * 3.14159265f / 180.f)) < 1e-3f);   // teto
+  CHECK(std::fabs(cameraTurnCutMinDot(0.f) - 0.5f) < 1e-3f);                  // dt invalido = piso
+}
+
+// ---------- Cache LRU de alvos por tamanho (Q-006) ----------
+struct LruH { int id = 0; bool isNull() const { return id == 0; } };
+TEST(size_lru_steady_state_cria_zero) {
+  SizeLru<LruH, 3> c; int next = 0, creates = 0, drops = 0;
+  auto mk = [&] { ++creates; return LruH{++next}; };
+  auto rm = [&](LruH) { ++drops; };
+  LruH a = c.get(100, 50, 0, mk, rm), b = c.get(200, 80, 0, mk, rm);
+  CHECK(creates == 2 && a.id != b.id);
+  for (int i = 0; i < 100; ++i) { CHECK(c.get(100, 50, 0, mk, rm).id == a.id); CHECK(c.get(200, 80, 0, mk, rm).id == b.id); }
+  CHECK(creates == 2 && drops == 0 && c.creates() == 2);
+}
+TEST(size_lru_evicta_o_menos_recente_e_tag_distingue) {
+  SizeLru<LruH, 2> c; int next = 0, drops = 0; int lastDrop = 0;
+  auto mk = [&] { return LruH{++next}; };
+  auto rm = [&](LruH h) { ++drops; lastDrop = h.id; };
+  LruH a = c.get(1, 1, 0, mk, rm); LruH b = c.get(2, 2, 0, mk, rm);
+  c.get(1, 1, 0, mk, rm);              // a mais recente
+  c.get(3, 3, 0, mk, rm);              // evicta b
+  CHECK(drops == 1 && lastDrop == b.id);
+  CHECK(c.get(1, 1, 0, mk, rm).id == a.id);
+  CHECK(c.get(1, 1, 1, mk, rm).id != a.id);   // mesma dimensao, outro formato = outra entrada
+}
+TEST(size_lru_falha_de_criacao_nao_guarda_e_clear_libera) {
+  SizeLru<LruH, 2> c; int drops = 0; bool fail = true; int next = 0;
+  auto mk = [&] { return fail ? LruH{} : LruH{++next}; };
+  auto rm = [&](LruH) { ++drops; };
+  CHECK(c.get(1, 1, 0, mk, rm).isNull()); fail = false;
+  CHECK(!c.get(1, 1, 0, mk, rm).isNull());   // tenta de novo
+  c.clear(rm); CHECK(drops == 1);
+  c.clear(rm); CHECK(drops == 1);
 }

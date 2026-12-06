@@ -103,14 +103,44 @@ Recomendação: fases 1 e 2 primeiro. São seguras, testáveis e já dão valor 
 
 O usuário aprovou uma ordem enxuta, para que a IA consiga dar Play, mover a câmera e medir sozinha. Substitui a ordem da tabela acima; Git, edição de objetos e processos externos ficam para depois.
 
-| Etapa | Entrega | Critério de aceite |
-|---|---|---|
-| A | Parser + registro + `help`, `echo`, `clear` no painel Console | Testes de parser (aspas, `nome=valor`, erros) em `tests/`; `help` gerado do registro. |
-| B | Leitura: `scene.list`, `obj.info <nome>`, `settings.get <chave>`, `profiler.stats` | Resposta texto + JSON `{"ok":..}`; nada muda na cena. |
-| C | Controle para testes: `play`, `stop`, `camera.move`, `camera.orbit`, `settings.set` (render da cena), `profiler.export`, `wait <quadros>` | Comandos rodam no loop principal; `wait` não bloqueia a UI; selftest cobre cada um. |
-| D | Canal externo local (pipe nomeado ou TCP 127.0.0.1) com token por sessão e log de auditoria | Cliente de teste manda pedidos e recebe respostas; token errado é recusado; cada pedido fica no log. |
+| Etapa | Status | Entrega | Critério de aceite |
+|---|---|---|---|
+| A | **FEITO** | Parser + registro + `help`, `echo`, `clear` no painel Console (`console_cmd.hpp`) | Testes de parser (aspas, `nome=valor`, erros) em `tests/`; `help` gerado do registro. |
+| B | **FEITO (2026-12-06)** | Leitura: `scene.list`, `obj.info <nome>`, `settings.get <chave>`, `profiler.stats` | Resposta texto + JSON `{"ok":..}`; nada muda na cena. |
+| C | **FEITO (2026-12-06)** | Controle para testes: `play`, `stop`, `camera.move`, `camera.orbit`, `settings.set` (render da cena), `profiler.export`, `wait <quadros>`, `spikes.on/off`, `perf.bench`, `perf.compare`, `sys.info` | Comandos rodam no loop principal; `wait` não bloqueia a UI; selftest cobre cada um. |
+| D | **FEITO (2026-12-06)** | Canal externo local (pipe nomeado) com token por sessão e log de auditoria | Cliente de teste manda pedidos e recebe respostas; token errado é recusado; cada pedido fica no log. |
 
 Primeiro uso planejado: reproduzir as travadas de 40–57 ms da janela Game durante o Play (com `TOOL_SPIKE_LOG`).
+
+### 5.2 Estado (2026-12-06): etapas B, C e D entregues
+
+**Arquivos** (todos em `apps/editor/`): `console_cmd.hpp` (parser, registro, `Result` com `dataJson`/`deferKey`, `responseJson`), `console_exec.hpp` (fila e executor), `console_proto.hpp` (protocolo, token, auditoria), `console_server.hpp` (pipe nomeado, Windows), `console_settings.hpp` (tabela chave -> getter/setter), `perf_stats.hpp` (percentis e desvio), `console_commands.hpp` (comandos ligados ao Editor), `tools/console_client.py` (cliente de teste).
+
+**Comandos** (`help` lista todos; `help <comando>` mostra o uso):
+
+| Comando | Perm | O que faz |
+|---|---|---|
+| `scene.list [max=500]` | Read | Entidades com nome, Ã­ndice e componentes principais. |
+| `obj.info <nome>` | Read | Transform, componentes e MeshRenderer (malha, cor). Nome repetido: devolve o primeiro e avisa quantos hÃ¡. |
+| `settings.get [chave]` | Read | Valor de uma chave do JSON de render da cena (`rayTracing`, `rtBackend`, `fsr1`, `occlusionMode`, `shadows`...). Sem chave lista as chaves. |
+| `settings.set <chave> <valor>` | Edit | Mesma tabela do `get`; valida tipo e faixa (`bad_arg`); marca a cena como alterada (`settingsDirty`, como a janela Settings). |
+| `profiler.stats` | Read | FPS, avg/p99/max, CPU work e mÃ©dia das zonas. `playSec` e `realSec`: tempo de jogo e relogio, para conferir se o jogo anda em tempo real. |
+| `profiler.export` | Edit | Mesmo arquivo do botÃ£o Exportar do Profiler (5 amostras, ~5 s; resposta adiada); devolve os caminhos do `.md` e do `.csv`. |
+| `play` / `stop` | Edit | `Editor::startPlay` / `stopPlay`. |
+| `camera.move x y z [yaw] [pitch]` | Edit | Em Play move a **cÃ¢mera do Game** (primeira de `principalCameras()`, o Transform dela: yaw = `rot[1]`, pitch = `rot[0]`, em graus); fora do Play move a cÃ¢mera da Scene (navegaÃ§Ã£o livre). Ao parar o Play sem snapshot o Transform da cÃ¢mera Ã© restaurado. |
+| `camera.orbit [graus=1] [quadros=120] [raio] [altura]` | Edit | Gira em volta do centro da caixa dos MeshRenderer ativos, um passo por quadro (resposta adiada: `deferFrames = quadros`). Raio padrÃ£o = distÃ¢ncia atual ao centro; altura padrÃ£o = altura atual. Mesma regra de cÃ¢mera do `camera.move`. `camera.move`, novo `camera.orbit` ou `stop` cancelam o orbit (resposta `code:"cancelled"`). |
+| `wait <quadros>` | Edit | 1..3600; segura sÃ³ a fila da origem (painel ou conexÃ£o). |
+| `spikes.on [ms=25]` / `spikes.off` | Edit | Liga/desliga o registro de quadros lentos (`spikes.log` na pasta atual do editor) e devolve o caminho. A gravacao e feita em outra thread, e a espera ociosa ou do limite de FPS nao conta como lentidao. Cada linha traz as zonas, `sys` (custo do monitor no quadro), `sample` (pior consulta ao sistema ate ali) e as etapas mais caras. |
+| `perf.bench [quadros=300] [orbit=1] [graus=1] [move=objeto]` | Edit | Zera as estatÃ­sticas, mede N quadros (orbitando a cÃ¢mera) e devolve fps, avg/p50/p95/p99/max, desvio, quadros > 25 ms e > 33 ms, CPU work avg/max, wait avg, Present avg, GPU ms (sÃ³ com `TOOL_GPU_TIMERS=1`) e as 8 zonas mais caras (sem Present). Devolve tambem `sceneDrawnFrames`/`gameDrawnFrames` (qual vista foi medida), `rtBvhBuilds`/`rtBvhRefits`, `viewUploadsSkipped` e, com `TOOL_GPU_TIMERS=1`, `passes` (CPU e GPU por passe). `move` balanca um objeto em X a cada quadro, so em Play (o Stop desfaz). |
+| `view.show scene\|game\|both [so=0]` | Edit | Ativa a aba da vista; `both` poe Scene e Game lado a lado; `so=1` fecha a outra. Nao grava o layout. |
+| `perf.compare [quadros] [orbit] [graus]` | Edit | Duas mediÃ§Ãµes: cena como estÃ¡ e sÃ³ com a vista Game (a Scene Ã© fechada com `showScene=false` durante a 2Âª e reaberta no fim). |
+| `sys.info` | Read | NÃºcleos lÃ³gicos/fÃ­sicos, afinidade, prioridade, threads do job system (`ParallelPool`) e API grÃ¡fica. |
+
+**Painel Console:** a linha digitada vai para a fila (origem 0), a resposta sai no log (Info se ok, Error se falhou) depois de `> comando`. Comandos antigos (`test ecs: N`, `preset: N`, `scripts`) continuam rodando na hora. Limites do executor: 16 comandos e ~2 ms por quadro; fila de atÃ© 64 pedidos (acima: `busy`).
+
+**Canal externo (etapa D):** ligado sÃ³ com `ToolEditor.exe --console-server`. Pipe nomeado `\\.\pipe\toolengine-<pid>` com `PIPE_REJECT_REMOTE_CLIENTS` e DACL sÃ³ para o usuÃ¡rio do processo (escolhido no lugar de TCP porque TCP em 127.0.0.1 deixaria qualquer processo do PC bater na porta). SessÃ£o em `%LOCALAPPDATA%\ToolEngine\console\session-<pid>.json` (`pid`, `pipe`, `token`, `project`; apagada ao encerrar); token de 32 bytes de `BCryptGenRandom`. Protocolo: uma linha JSON por pedido `{"id":1,"token":"...","cmd":"camera.orbit quadros=300"}` e uma por resposta `{"id":1,"ok":true,"code":"ok","data":...}` ou `{"id":1,"ok":false,"code":"denied","error":"token invalido"}`; `id` Ã© inteiro (sem ele: `code:"parse"`, `"id":null`). Um cliente por vez, pedidos sequenciais, linha atÃ© 4096 bytes, leitura ociosa de 60 s desconecta, 5 tokens errados por conexÃ£o desconectam, `maxPerm` = Edit (Danger nunca pelo canal). Cliente desconectado: resposta pendente descartada (a cÃ¢mera nÃ£o volta). Auditoria: `console_audit.log` na mesma pasta de sessÃ£o, uma linha por pedido (data/hora, origem, code, comando escapado); recusas repetidas viram uma linha a cada 10 s com a contagem. Exemplo: `python tools/console_client.py --project <pasta> "profiler.stats"`.
+
+**Testes:** ctest `Editor.ConsoleCmd`, `Editor.PerfStats`, `Editor.ConsoleExec`, `Editor.ConsoleProto`, `Editor.ConsoleSettings`; selftest (`console: ...`); integraÃ§Ã£o com `tools/console_client.py`.
 
 ## 6. Riscos e pontos em aberto
 

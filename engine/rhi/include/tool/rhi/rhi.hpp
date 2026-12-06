@@ -246,6 +246,11 @@ public:
   virtual void endFrame() { present(); }
   // Apresenta o quadro (swapchain) e fecha as estatisticas do frame.
   virtual void present() = 0;
+  // Envia ja para a GPU o que foi gravado, sem esperar: ela trabalha enquanto a CPU monta o resto do quadro.
+  virtual void flushCommands() {}
+  // Copia `src` na GPU para uma textura propria (mesmo tamanho e formato, so para amostrar). `reuse` = copia anterior: e reaproveitada se
+  // ainda serve, ou destruida e trocada. Devolve a textura da copia; nulo em falha ou sem suporte (`reuse` continua valida).
+  virtual TextureId copyTexture(TextureId /*src*/, TextureId /*reuse*/) { return kNullHandle; }
   // Vsync da apresentacao (SyncInterval 1 = espera o monitor; 0 = so o limite do Frame rate). Sem efeito no Null/CPU.
   // Sem isso, o Present do Diligent espera o vsync sempre: em 60 Hz, qualquer quadro acima de 16,7 ms cai para 30 FPS.
   virtual void setPresentVsync(bool) {}

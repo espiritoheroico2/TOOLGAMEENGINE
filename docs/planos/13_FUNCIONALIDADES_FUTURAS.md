@@ -15,7 +15,7 @@ Estes itens já estão prontos no código e não são parte das funcionalidades 
 
 ## Pendentes
 
-Continuam pendentes, sem implementação: HiZ (oclusão por profundidade na GPU, ver `../estudos/RENDER_MILHOES.md`), colisão por casco na narrowphase (hoje só caixa e esfera, ver `10_FISICA.md`), fontes (a), imagens em UI (c), escala de elementos (d), 2D (e), Pong (i), partículas (f) e materiais (g).
+Continuam pendentes, sem implementação: HiZ (oclusão por profundidade na GPU, ver `../estudos/RENDER_MILHOES.md`; feito, verificado no código em 2026-12-06: engine/render/include/tool/render/gpu_renderer.hpp:3800), colisão por casco na narrowphase (hoje só caixa e esfera, ver `10_FISICA.md`), fontes (a), imagens em UI (c), escala de elementos (d), 2D (e), Pong (i), partículas (f) e materiais (g).
 
 ## Resumo
 

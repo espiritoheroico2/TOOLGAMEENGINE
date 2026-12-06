@@ -73,16 +73,16 @@ Estado atual:
 - Existe Ray Tracing por CPU (oclusao ambiente, `lighting.hpp`, `rayTracing = true`). Nao usa a GPU.
 - O texto de status em `apps/editor/settings_model.hpp` (`RayTracingGpuStatusKey`) ainda diz "RHI has no RT yet",
   o que esta desatualizado. O selftest exige a palavra "unavailable" no caso falso; manter ao atualizar.
-- Nao existe ainda: estrutura de aceleracao (BLAS/TLAS), shader de raio e passe de reflexo por raio.
+- Nao existe ainda: estrutura de aceleracao (BLAS/TLAS), shader de raio e passe de reflexo por raio. (feito; verificado no codigo em 2026-12-06: engine/render/include/tool/render/gpu_renderer.hpp:2400 `ensureBlas`, :2484 `buildTlas`, :656-659 `rt_refl.hlsl`)
 
 Plano de implementacao (ordem):
 1. **Diagnostico de capacidade**: mostrar na aba de status se a GPU tem RT, e o motivo quando nao tem (backend,
    driver, nivel DXR). Teste no selftest para o caminho sem GPU.
-2. **BLAS por malha** (geometria estatica, com cache por revisao da malha; reaproveita a ideia do cache de BVH da CPU).
-3. **TLAS por cena**, atualizada quando a transformacao de um objeto muda.
+2. **BLAS por malha** (geometria estatica, com cache por revisao da malha; reaproveita a ideia do cache de BVH da CPU). (feito; verificado no codigo em 2026-12-06: engine/render/include/tool/render/gpu_renderer.hpp:2400 `ensureBlas`)
+3. **TLAS por cena**, atualizada quando a transformacao de um objeto muda. (feito; verificado no codigo em 2026-12-06: engine/render/include/tool/render/gpu_renderer.hpp:2484 `buildTlas`)
 4. **Passe de reflexo por raio** em superficies marcadas (mesmo bit de `GBuf.z` que o SSR usa), com fallback para o
-   SSR quando RT nao existe.
-5. **Sombras e AO por raio** (substituem o SSAO e as sombras de mapa onde RT estiver ativo).
+   SSR quando RT nao existe. (feito; verificado no codigo em 2026-12-06: assets/shaders/hlsl/rt_refl.hlsl, gpu_renderer.hpp:656-659)
+5. **Sombras e AO por raio** (substituem o SSAO e as sombras de mapa onde RT estiver ativo). (feito; verificado no codigo em 2026-12-06: engine/render/include/tool/render/gpu_renderer.hpp:127 "Reflexos + GI + AO + Sombras Locais")
 
 Riscos: compatibilidade entre os tres backends (Vulkan, D3D12, OpenGL, que nao tem RT); custo de atualizar TLAS com
 muitos objetos animados; a geometria precisa de vertices com posicao fixa para o BLAS (malhas com skin precisam de refit).

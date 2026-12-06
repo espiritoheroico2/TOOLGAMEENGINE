@@ -1,6 +1,6 @@
 # Project Book — ToolEngine
 
-- **LAST_ID:** `#97`
+- **LAST_ID:** `#100`
 - **Repositório Público (GitHub):** https://github.com/espiritoheroico2/TOOLGAMEENGINE
 - **Arquitetura Base:** ECS SoA com gerações + EntityManager GPU-Driven (Vulkan/D3D12) + Light Prism (CSM/Point/Spot/SSAO/Bloom) + Newtoon Physics (BVH4 + Graph Coloring) + Scripting 100% C++ Nativo (DLL Hot-Reload, sem QuickJS) + SpriteUI 100% nativo (sem ImGui).
 - **Benchmark:** Minecraft (Chunks + Greedy Meshing) + Unreal Engine 5 (World Partition + HLOD + Nanite-style GPU Culling + C++ Live Coding) + Decima Engine / Kojima (Hi-Z GPU Occlusion + Aerial Perspective / Height Fog).
@@ -9,11 +9,13 @@
 ---
 
 ## Pistas de Contexto Atuais (Breadcrumbs)
-- **Escopo Ativo:** Correções finais de SSR (parâmetros avançados `ssrSteps`, `ssrMaxDist`, `ssrThickness`, `ssrRoughCutoff`, `ssrBlur`, `ssrIgnoreCullDist`, filtro 5-tap e `[Receive SSR]`/`[Emit SSR]` Render Layers), SSP local por objeto (`SssLocalComp` + `rebindLocal` + tint preservando sombras), RCI (`rciDistance`, `rciIntensity`, `rciLayerMask`, ponderação por exposição e gizmo na Scene), `Simplify distant meshes` ativo no ECS/EM2, fix de scissor `TOOL-E135` em `ui_gpu_backend.hpp`, fix de menus flutuantes da Hierarchy e reorganização completa do Settings em **13 categorias** (`Sound`, `Export Settings`, `Platform Settings`, `Advanced Light`, `Post Processing`, `Optimization`, etc.) com botões/bordas corrigidos.
+- **Escopo Ativo:** Auditoria 2026-12-06 concluída com correções críticas de RT/GPU (`lpEmBuf_` no DXR sem GI, FXC SM 5.0 + orçamento de raios em `rt_lightprism.hlsl`, ordem Híbrido GI/AO→Reflexos, isolamento de `mvHist_` em vista ortográfica, `lpGpuSentSig_` sem `ExportFlat` por quadro), otimizações ECS/GPU/C++20 (`world.hpp`, `gpu_scene.hpp`, `em_sync.hpp`, `gpu_renderer.hpp`) e **Console Interativo Etapas A–D** (`console_cmd.hpp`, `console_exec.hpp`, `console_proto.hpp`, `console_server.hpp`, `console_settings.hpp`, `perf_stats.hpp`, `console_commands.hpp`, `tools/console_client.py`): leitura, controle, `perf.bench`/`perf.compare` e canal local por pipe nomeado (`--console-server`) com token e auditoria.
 - **Limitações / Decisões (O que evitar):**
   - `--selftest` roda headless com `SDL_VIDEODRIVER=dummy` e `SDL_AUDIODRIVER=dummy` (OpenGL e interação visual de janela nativa precisam de verificação manual com `ToolEditor.exe`).
-  - No SSR puramente screen-space, silhuetas cinzas atrás de objetos na frente de paredes ocorrem quando o objeto em primeiro plano oclui a parede no G-Buffer (o raio não encontra a parede atrás e devolve o chão sem reflexo), e faces totalmente ocultas não existem no G-Buffer de camada única.
-- **Onde olhar primeiro:** `apps/editor/settings_model.hpp#97`, `assets/shaders/hlsl/ssr.hlsl#97`, `apps/editor/editor_state.hpp#97`, `apps/editor/sss_curve_panel.hpp#97`.
+  - Nunca vincular um `lpEmBuf_` não inicializado ao `rtReflPipe_` (causa fallback GPU→CPU no DXR quando GI está desligado).
+  - Nunca limpar `mvHist_` de todas as vistas a partir de uma vista ortográfica (zera o histórico temporal da outra viewport).
+  - No modo Híbrido RT, executar GI/AO (Light Prism) antes dos Reflexos DXR para não zerar/sobrescrever o GI.
+- **Onde olhar primeiro:** `apps/editor/console_commands.hpp`, `engine/render/include/tool/render/gpu_renderer.hpp#99`, `engine/ecs/include/tool/ecs/world.hpp#100`, `docs/planos/56_DOCUMENTO_EXECUCAO_PENDENCIAS.md`.
 
 ---
 
@@ -105,13 +107,16 @@
 - `#61 > SSS Prismatic GPU#92` + `#7 > FrameCB (256 B)` — Curva de 3 tons (`sssShadow`/`sssNeutral`/`sssHighlight`) via `FrameBuffer` + `nointerpolation TEXCOORD17..19` (0 UBOs extras) + toggle em `Settings > Lighting`.
 - `#22 > exclusão direta Assets#93` — Botão e menu de contexto `Delete` emitem `Action::Delete` direto + `AM::Finish(s)` + `ed.requestFrame()` ao abrir `ConfirmModal`.
 - `apps/editor/text_atlas_set.hpp#94` + `apps/editor/sui_panel.hpp#95` — `cfg.padding = 2u` no atlas TrueType e pixel-snap `std::round` na origem de texto em `Canvas::appendItems`.
+- `apps/editor/console_commands.hpp` + `apps/editor/console_cmd.hpp` + `console_exec.hpp` — Console Interativo Etapas A–D: parser, registro, fila com limite por quadro, leitura (`scene.list`, `obj.info`, `settings.get`, `profiler.stats`, `sys.info`), controle (`play`, `stop`, `camera.move`, `camera.orbit`, `settings.set`, `profiler.export`, `wait`, `spikes.on/off`), medição (`perf.bench`, `perf.compare`) e canal externo por pipe nomeado (`console_server.hpp`, `console_proto.hpp`, `tools/console_client.py`). Detalhes em `docs/planos/61_CONSOLE_INTERATIVO.md` (seção 5.2).
+- `engine/render/include/tool/render/gpu_renderer.hpp#99` + `assets/shaders/hlsl/rt_lightprism.hlsl#99` — Correções críticas RT/GPU (`lpEmBuf_` seguro sem GI, FXC SM 5.0 + orçamento por distância em `rt_lightprism.hlsl`, ordem Híbrido GI/AO→Reflexos, isolamento de `mvHist_` em vista ortográfica) + `makeInstanceGPU` direto, `packVertices` e `tlasSig_`.
+- `engine/ecs/include/tool/ecs/world.hpp#100` + `engine/render/include/tool/render/gpu_scene.hpp#100` + `apps/editor/em_sync.hpp#100` + `apps/editor/editor_state.hpp#100` — Hoist de `findStorage<Ts>()` + `eachRead` zero-copy, remoção de `initializer_list` por vértice + `groupsScratch_`, skip de rescan de `VoxelChunk` + `unordered_map` + `extraSpecs` reutilizado, e `lpGpuSentSig_` evitando `ExportFlat` por quadro em cena estática.
 
 ---
 
 ## Renderização e ray tracing: estado recente
 - **MIS no GI (Light Prism e DXR):** amostragem direta de emissor, escolha de emissor por potência e padrão de GI de 4 para 2 raios. O interruptor `TOOL_RT_GI_DIRECT=0` desliga a amostragem direta. Detalhes em `docs/estudos/RAYTRACING.md` (seção 10, até 10.12).
   - Não verificado: comparação visual de ruído (`TOOL_RT_GI_DIRECT=1` contra `0`) e FPS de RT em hardware real.
-  - Ponto de atenção: o caminho híbrido (DXR + Light Prism) com reflexos ligados ainda pode deixar o GI preto.
+  - Corrigido em 2026-12-06: ordem do modo Híbrido (GI/AO antes de Reflexos DXR) e `lpEmBuf_` não nulo no DXR sem GI.
 - **Vetores de movimento:** passos 1 a 5 feitos (alvo RG16F de velocidade, passe `motion` depois do prepasso, história por vista Scene/Game, reset em corte de câmera; custo ~0,03 a 0,13 ms). Desligado a menos que um consumidor peça (`TOOL_MOTION_VECTORS=1`, `rtTemporal` ou FSR 4).
   - Passo 6a: acumulação temporal do GI/AO do RT (`rt_accum.hlsl`, opção `rtTemporal`, padrão desligado). Variação temporal ~10 vezes menor em cena parada; custo 0,21 a 0,26 ms, que no Light Prism come quase todo o ganho da meia resolução e no DXR deixa pequeno ganho. Visual em movimento não avaliado.
   - Passo 6b: FSR 4 real no Vulkan com jitter Halton(2,3) (padrão desligado; em D3D12 continua FSR 1). Na RX 6500 XT a 1080p o FSR 4 custa ~14 ms e não compensa nessa GPU. Frame generation segue indisponível.
@@ -125,6 +130,39 @@
 ---
 
 ## Histórico de Escopos
+
+### Escopo 22 (2026-12-06) — Estabilidade de FPS no Play [EM ANDAMENTO]
+- **Rota de Utilização:** `Play com a vista Game (ou Scene + Game lado a lado) -> girar a câmera ou mover objetos -> ~116 fps estáveis em monitor de 120 Hz`
+- **Critérios de Aceitação:**
+  - [x] Vista Game com a câmera girando: 16,9 -> 116,0 fps (grade sem recriar buffers, `game_grid.hpp` e `gpu_renderer.hpp::updateInPlace`).
+  - [x] Scene + Game lado a lado: 73,6 -> 116,3 fps (cópia por vista na GPU, `IDevice::copyTexture` e `Editor::attachView`).
+  - [x] Objeto em movimento só reajusta a BVH de ray tracing (`syncRtBvh`): 1,41 -> 0,19 ms.
+  - [x] Selftest 897/0 em D3D12 e Vulkan; 91/91 testes `Editor.*`.
+  - [x] Quedas isoladas (Q-154 a Q-156): em 3600 quadros no Play, o pior quadro foi de 101,6 para 8,40 ms no D3D12 (9,54 no Vulkan).
+  - [x] O jogo anda em tempo real com limite de 30, 60 ou 120 FPS (`frame_pacing.hpp`: `FrameClock` e `Limiter`). Antes, a 120 andava a 30% da velocidade.
+  - [ ] Espera de 10 a 41 ms no Present logo depois de abrir a vista Game (Q-162).
+  - [ ] Custo das janelas Scenes, Settings e Profiler (Q-150, Q-151). Fila completa em `docs/planos/62_FILA_DE_TRABALHO.md`.
+- **Decisões / O que Evitar:**
+  - Nunca criar buffer com dados iniciais todo quadro: custa ~1 ms cada no D3D12. Reescrever um buffer `USAGE_DEFAULT` com folga.
+  - `gpu.out_` é um só para todas as vistas: com mais de uma na tela, usar sempre `attachView` (cópia própria), nunca ligar `gpu.out_` direto.
+  - No zero-copy, manter o `flushCommands()` depois da vista: sem ele a GPU só começa no Present e o quadro perde o vblank.
+  - O `dt` do jogo vem sempre de `frameClock.dt()`, nunca de `debug().lastFrameMs()`: este mede só o trabalho e ignora a espera do limitador.
+  - Nada de arquivo, dispositivo de áudio ou consulta ao sistema na thread principal durante o Play. O próprio `spikes.log` causava quedas.
+  - Cache cheio não se esvazia inteiro: usar `GenerationCache`, que mantém o que está em uso.
+  - Pesquisa e próximos passos de frame pacing em `docs/planos/65_FRAME_PACING.md`.
+  - Medir antes de otimizar: a suspeita principal da análise estática (BVH) não era a causa da queda.
+
+### Escopo 21 (2026-12-06) — Auditoria GPU/RT/ECS, Correções Críticas, Otimizações e Console Interativo (Etapas A–D) [CONCLUÍDO]
+- **Rota de Utilização:** `Auditoria RT/GPU/ECS -> correções críticas (DXR, Light Prism, Híbrido, Motion Vectors, ExportFlat) -> otimizações zero-copy/scratch -> Console Interativo Etapas A–D (leitura + controle de testes no loop principal)`
+- **Critérios de Aceitação:**
+  - [x] Correções críticas: `lpEmBuf_` garantido no DXR sem GI (`gpu_renderer.hpp#99`); redefinição FXC SM 5.0 + orçamento de raios por distância em `rt_lightprism.hlsl#99`; ordem Híbrido RT (GI/AO antes de Reflexos DXR); isolamento de `mvHist_` em vista ortográfica; `lpGpuSentSig_` eliminando `ExportFlat` por quadro em cena estática (`editor_state.hpp#100`).
+  - [x] Otimizações ECS/GPU/C++20: hoist de `findStorage<Ts>()` + `eachRead` zero-copy (`world.hpp#100`), sem `initializer_list` por vértice + `groupsScratch_` (`gpu_scene.hpp#100`), skip de rescan de `VoxelChunk` + `unordered_map` + `extraSpecs` reutilizado (`em_sync.hpp#100`), `makeInstanceGPU` direto + `packVertices` + `tlasSig_` (`gpu_renderer.hpp#99`).
+  - [x] Console Interativo Etapas A–D (`console_commands.hpp`, `console_exec.hpp`, `console_proto.hpp`, `console_server.hpp`, `console_settings.hpp`, `perf_stats.hpp`, `main.cpp`, `selftest.hpp`): leitura, controle, medição e canal local com token + auditoria.
+  - [ ] Backlog priorizado da auditoria: `BatchCB` por `(group, LOD)` + `runMotionVectors` em lote, texturas single-slot com Scene+Game em tamanhos diferentes, remoção de `WaitForIdle()` em `buildBlas`/`buildTlas`, `Bvh::Refit()` + compactação de BLAS.
+- **Decisões / O que Evitar:**
+  - Nunca vincular `lpEmBuf_` nulo/não inicializado ao `rtReflPipe_` — causa fallback silencioso GPU→CPU no DXR quando GI está desligado.
+  - Nunca limpar `mvHist_` globalmente quando uma vista é ortográfica — manter o descarte restrito à vista correspondente.
+  - No modo Híbrido RT, rodar Light Prism GI/AO antes de Reflexos DXR para preservar a contribuição de GI.
 
 ### Escopos 19A–20 — UX/Input, Artefatos de Texto, Suspensão de Painéis, Bloom Natural, Mesh Editor Face+Contorno e SSS Prismatic GPU [CONCLUÍDO]
 - **Rota de Utilização:** `Arrastar campos numéricos / editar cores no Shader Graph em modo GPU / arrastar nós no Narrative e Shader Graph / excluir asset sem atraso / selecionar face inteira com contorno no Mesh Editor / ativar SSS Prismatic no Light Prism e Bloom natural`

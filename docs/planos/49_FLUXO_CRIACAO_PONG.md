@@ -217,8 +217,8 @@ flowchart TD
 - **Selftest:** 6 checks novos de cena 2D. Rodado no build CPU-only: 467 checks, 0 falhas. Build com GPU (`editor-gpu-dx12`) compilou; o selftest nao foi repetido nele.
 
 ### O que falta ou nao foi verificado
-- **Lacuna de fisica 2D:** a fisica 2D (`PhysicsWorld2D`) ainda nao esta ligada ao Play (ver lacunas 1 a 4 da secao 4). O Pong 2D foi feito com movimento e colisao em script, sem fisica.
-- **Lacuna de texto de UI:** o placar nao aparece na tela. O texto de UI nao muda em Play (lacuna 2); o placar vai para o console.
+- **Lacuna de fisica 2D:** a fisica 2D (`PhysicsWorld2D`) ainda nao esta ligada ao Play (ver lacunas 1 a 4 da secao 4). O Pong 2D foi feito com movimento e colisao em script, sem fisica. (feito; verificado no codigo em 2026-12-06: apps/editor/editor_play.hpp:112 monta o `PhysicsWorld2D` do Play)
+- **Lacuna de texto de UI:** o placar nao aparece na tela. O texto de UI nao muda em Play (lacuna 2); o placar vai para o console. (feito; verificado no codigo em 2026-12-06: apps/editor/editor_state.hpp:1346 elemento UI "Score: {score}")
 - **Pong 2D com Play:** o projeto abre com `--frames 240` sem erro (log: `Scene opened: Pong`), mas os scripts so rodam no Play. Nao verificado.
 - **Pong 3D:** projeto criado em `scratch/pong_3d/`, nao rodado.
 - **Luzes na cena 2D:** a entidade de luz continua existindo; so o pipeline de luz e sombra e desligado.

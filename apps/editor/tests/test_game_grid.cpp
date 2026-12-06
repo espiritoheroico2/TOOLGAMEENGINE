@@ -96,9 +96,28 @@ void TestDepthTestedGridGeometryAndCache() {
   CHECK(grid.MeshAt(0).revision == oldRevision + 1);
 }
 
+// Girar a camera sem sair do lugar so muda o eixo Y e as letras (viradas para a tela). As linhas do chao ficam iguais e nao podem
+// subir a revisao: cada revisao nova e um envio para a GPU, e 14 por quadro custavam ~35 ms.
+void TestRotationKeepsFloorRevisions() {
+  tool::Camera camera;
+  camera.eye = {0.f, 4.f, 8.f};
+  camera.target = {0.f, 4.f, 0.f};
+  editor::game_grid::GameGrid grid;
+  CHECK(grid.Sync(camera, 360));
+  std::array<std::uint32_t, editor::game_grid::kBatchCount> before{};
+  for (std::size_t i = 0; i < before.size(); ++i) before[i] = grid.MeshAt(i).revision;
+  camera.target = {8.f, 4.f, 8.f};   // 90 graus, mesma distancia
+  CHECK(grid.Sync(camera, 360));
+  for (std::size_t i = 0; i < before.size(); ++i) {
+    const bool facesScreen = i == editor::game_grid::kYAxisBatch || i >= editor::game_grid::kXAxisLabelBatch;
+    CHECK((grid.MeshAt(i).revision != before[i]) == facesScreen);
+  }
+}
+
 }  // namespace
 
 int main() {
+  TestRotationKeepsFloorRevisions();
   TestGridPassesDepthTestAgainstOpaqueObjects();
   TestDepthTestedGridGeometryAndCache();
   if (failures == 0) {

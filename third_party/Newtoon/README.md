@@ -79,3 +79,5 @@ third_party/Newtoon/
 ## Licença
 
 Os cabeçalhos declaram licença MIT (© 2026 João Vitor Dias da Silva). Ainda falta um arquivo `LICENSE` nesta pasta.
+
+Nota: ao atingir `maxStepsPerFrame` ou `stepBudgetMs`, `Simulate` descarta so os passos inteiros atrasados e mantem a fracao do acumulador (`Alpha()` nao zera). `lastStepCount()` informa os passos do ultimo quadro.

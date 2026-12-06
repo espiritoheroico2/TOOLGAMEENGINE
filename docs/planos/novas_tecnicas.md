@@ -33,12 +33,12 @@
 - **Como encaixa na ToolEngine:** Gravar um arquivo sentinela temporário antes da inicialização do RHI/GPU e removê-lo após alguns segundos de frames estáveis; se o sentinela ainda existir no próximo boot, reduzir automaticamente o preset gráfico ou abrir com aviso seguro.
 - **Risco:** Muito baixo.
 
-### 2.4 Mega-Buffer Unificado no `EntityManager`
+### 2.4 Mega-Buffer Unificado no `EntityManager` (feito; verificado no código em 2026-12-06: engine/render/include/tool/render/gpu_scene.hpp:99-115)
 - **Problema que resolve:** Trocas repetidas de Vertex/Index Buffer (`setVertexBuffer`/`setIndexBuffer`) entre grupos de malhas distintas.
 - **Como encaixa na ToolEngine:** Hoje o `GpuScene` já concatena os 3 LODs dentro de cada malha registrada (`EmMeshRecord::combined`). Evoluir para concatenar **todas** as malhas do `EntityManager` em um único VB e um único IB globais (`baseVertex` + `firstIndex` por LOD), reduzindo trocas de estado na GPU e preparando o terreno para **Multi-Draw Indirect (MDI)**.
 - **Risco:** Baixo/Médio (requer realocação/compactação do mega-buffer quando novas malhas são registradas ou removidas).
 
-### 2.5 Reversed-Z Depth Buffer (`D32F`, clear `0.0`, `GREATER_EQUAL`)
+### 2.5 Reversed-Z Depth Buffer (`D32F`, clear `0.0`, `GREATER_EQUAL`) (feito; verificado no código em 2026-12-06: engine/render/include/tool/render/gpu_renderer.hpp:272)
 - **Problema que resolve:** *Z-fighting* em mundos amplos (centenas de metros / quilômetros) com 100k–1M objetos.
 - **Como encaixa na ToolEngine:** Inverter o mapeamento de profundidade na projeção (`near -> 1.0`, `far -> 0.0`), trocar `DepthFunc` para `GREATER_EQUAL` e clear de depth para `0.0`.
 - **Pontos de atenção multi-API:**

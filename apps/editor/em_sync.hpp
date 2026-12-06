@@ -20,6 +20,7 @@
 
 #include <chrono>
 #include <mutex>
+#include <unordered_map>
 
 namespace editor {
 
@@ -31,6 +32,14 @@ inline std::uint64_t hashBytes(const void* p, std::size_t bytes) {
   for (std::size_t i = 0, n = bytes / 4; i < n; ++i) { h ^= w[i]; h *= 0x9E3779B97F4A7C15ull; h ^= h >> 29; }
   return h;
 }
+struct GridKeyHash {
+  std::size_t operator()(const std::array<int, 3>& k) const noexcept {
+    std::uint64_t h = static_cast<std::uint32_t>(k[0]);
+    h = (h * 0x9E3779B97F4A7C15ull) ^ static_cast<std::uint32_t>(k[1]);
+    h = (h * 0x9E3779B97F4A7C15ull) ^ static_cast<std::uint32_t>(k[2]);
+    return static_cast<std::size_t>(h ^ (h >> 29));
+  }
+};
 }  // namespace em_detail
 
 // Autoridade de Streaming por Regiao do EntityManager (estilo Minecraft 16x16 m):
@@ -285,6 +294,8 @@ inline void Editor::emSyncScene() {
     en = EmEntry{};
   }
   MaterialMemo memo;
+  struct SubPartSpec { tool::render::EmMeshId mesh = tool::render::kEmNone; tool::Material mat; };
+  std::vector<SubPartSpec> extraSpecs;
   for (const Work& wk : work) {
     const std::uint32_t i = wk.idx;
     if (wk.kind == 2) {   // so a matriz (ja calculada): sem tocar em mais nada
@@ -315,8 +326,7 @@ inline void Editor::emSyncScene() {
     std::uint8_t state = 2;
     tool::Material mat;
     tool::render::EmMeshId meshId = tool::render::kEmNone;
-    struct SubPartSpec { tool::render::EmMeshId mesh = tool::render::kEmNone; tool::Material mat; };
-    std::vector<SubPartSpec> extraSpecs;
+    extraSpecs.clear();
     if (cw.has<Inactive>(e)) state = 3;                              // inativo: nem o EM nem a CPU desenham
     // Selecionado, espelho planar ou com ajuste de pivo/eixos: a CPU desenha (a GPU do EM nao conhece o ajuste da matriz).
     else if (e == selected || cw.hasByIndex<PlanarMirrorComp>(i) || cw.hasByIndex<MeshImportFix>(i)) state = 2;
@@ -409,9 +419,13 @@ inline void Editor::emSyncScene() {
   { const double ms = std::chrono::duration<double, std::milli>(Clock::now() - tApply0).count(); emSync_.applyMs += ms; if (!mrDirty) emSync_.cleanApplyMs += ms; }
 
   // ---- Chunks de blocos (VoxelChunk) -> EntityManager (Mega-Buffer + GPU Culling + LOD0/1/2 + CSM GPU) ----
+  const bool chunksDirty = first || assetsChanged || reflChanged || !emKeyValid_ ||
+                           key[11] != emKey_[11] || key[0] != emKey_[0] || key[2] != emKey_[2] || key[3] != emKey_[3] || key[4] != emKey_[4];
   const auto cv = cw.denseView<VoxelChunk>();
-  if (cv.n > 0 || !emChunks_.empty()) {
-    std::map<std::array<int, 3>, const VoxelChunk*> grid;
+  if (chunksDirty && (cv.n > 0 || !emChunks_.empty())) {
+    static std::unordered_map<std::array<int, 3>, const VoxelChunk*, em_detail::GridKeyHash> grid;
+    grid.clear();
+    grid.reserve(cv.n);
     for (std::size_t p = 0; p < cv.n; ++p) {
       const std::uint32_t i = cv.idx[p];
       if (!cw.aliveIndex(i) || cw.dormantAt(i) || cw.hasByIndex<Inactive>(i) || !cw.hasByIndex<Transform>(i)) continue;

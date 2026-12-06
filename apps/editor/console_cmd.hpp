@@ -9,6 +9,7 @@
 #include <exception>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -38,7 +39,10 @@ struct Result {
   std::string command;              // nome normalizado do comando executado, vazio se nao identificado
   std::string text;                 // mensagem para humano (painel Console)
   std::string json;                 // {"ok":true,"code":"ok","data":...} ou {"ok":false,"code":"...","error":"..."}
-  std::uint32_t deferFrames = 0;    // resposta final sai apenas apos N quadros (tratado na etapa C)
+  std::string dataJson = "null";    // valor de "data" (JSON ja valido); usado por responseJson sem mexer em `json`
+  std::uint32_t deferFrames = 0;    // resposta final sai apenas apos N quadros (o executor segura a origem)
+  std::string deferKey;             // nao vazio: a resposta pode ser concluida/cancelada pelo executor via essa chave;
+                                    // com deferFrames == 0 ela so sai quando o dono da chave concluir o trabalho
 };
 
 namespace detail {
@@ -115,7 +119,9 @@ inline Result okText(std::string text, std::string dataJson = "null") {
   r.ok = true;
   r.code = "ok";
   r.text = std::move(text);
-  const std::string_view data = dataJson.empty() ? std::string_view("null") : std::string_view(dataJson);
+  if (dataJson.empty()) dataJson = "null";
+  r.dataJson = dataJson;
+  const std::string_view data = dataJson;
   r.json.reserve(28 + data.size());
   r.json = "{\"ok\":true,\"code\":\"ok\",\"data\":";
   r.json.append(data);
@@ -135,6 +141,22 @@ inline Result fail(std::string code, std::string error) {
 
 inline Result fail(std::string error) {
   return fail("error", std::move(error));
+}
+
+// Resposta de UMA linha para o canal externo, montada a partir dos campos do Result (nunca mexe em Result.json).
+// id: inteiro de 64 bits do pedido; sem id (pedido invalido) sai "id":null.
+inline std::string responseJson(const Result& r, std::optional<std::int64_t> id) {
+  std::string out = "{\"id\":";
+  out += id ? std::to_string(*id) : std::string("null");
+  if (r.ok) {
+    out += ",\"ok\":true,\"code\":\"" + jsonEscape(r.code.empty() ? std::string("ok") : r.code) + "\",\"data\":";
+    out += r.dataJson.empty() ? std::string("null") : r.dataJson;
+    out += "}";
+  } else {
+    out += ",\"ok\":false,\"code\":\"" + jsonEscape(r.code.empty() ? std::string("error") : r.code) +
+           "\",\"error\":\"" + jsonEscape(r.text) + "\"}";
+  }
+  return out;
 }
 
 inline Parsed parse(std::string_view line) {

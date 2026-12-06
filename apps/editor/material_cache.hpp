@@ -3,11 +3,13 @@
 #pragma once
 #include "components.hpp"
 #include "material_asset.hpp"
+#include "poll_schedule.hpp"
 #include "tool/render/soft_renderer.hpp"
 
 #include <chrono>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace editor {
 
@@ -22,13 +24,20 @@ public:
     return it->second.ok ? &it->second.asset : nullptr;
   }
 
-  // Chamar uma vez por quadro: no maximo 1x por segundo confere a data dos arquivos ja carregados e recarrega o que mudou.
+  // Pode ser chamado por vista: o PollSchedule so libera uma fatia por quadro (global). A cada ~1 s comeca uma varredura dos
+  // arquivos ja carregados, conferida em fatias de kMaxPerPoll (rodizio) para nao concentrar os stat num quadro so (hitch periodico).
   void poll(const std::string& root) {
-    const auto now = std::chrono::steady_clock::now();
-    if (now - lastPoll_ < std::chrono::seconds(1)) return;
-    lastPoll_ = now;
-    if (root != root_) return;
-    for (auto& [name, e] : entries_) {
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const PollSlice sl = sched_.next(now, entries_.size(), kMaxPerPoll, 1.0);
+    if (sl.count == 0 || root != root_) return;
+    if (sl.first == 0) {   // inicio da varredura: foto dos nomes
+      order_.clear();
+      for (const auto& kv : entries_) order_.push_back(kv.first);
+    }
+    for (std::size_t i = sl.first; i < sl.first + sl.count && i < order_.size(); ++i) {
+      const auto it = entries_.find(order_[i]);
+      if (it == entries_.end()) continue;   // saiu (invalidate) no meio da varredura
+      const std::string& name = it->first; Entry& e = it->second;
       std::error_code ec;
       const fs::path p = material_asset::pathFor(root_, name);
       const bool exists = fs::exists(p, ec);
@@ -63,7 +72,9 @@ private:
   std::unordered_map<std::string, Entry> entries_;
   std::string root_;
   std::uint64_t serial_ = 1;
-  std::chrono::steady_clock::time_point lastPoll_{};
+  static constexpr std::size_t kMaxPerPoll = 4;   // stat de no maximo 4 materiais por quadro
+  PollSchedule sched_;
+  std::vector<std::string> order_;                // nomes da varredura em andamento (o unordered_map nao tem ordem estavel)
 };
 
 // Aplica o material `a` sobre o tool::Material `m` ja montado com os campos locais do MeshRenderer.

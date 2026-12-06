@@ -5,10 +5,13 @@
 // mesma linha de base e o texto fica nitido. O renderizador sobe uma textura por tamanho, na primeira vez que usa.
 //
 // Cada tamanho usa um slice proprio (kFirstSlice + pixels - kMinPx). Slice 1 continua sendo o atlas padrao.
+#include "SpriteUi/Text/TextLayout.hpp"
 #include "SpriteUi/Text/TruetypeAtlas.hpp"
 #include "embedded_font.hpp"
+#include "generation_cache.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -16,6 +19,7 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace editor::sui {
@@ -64,6 +68,7 @@ class TextAtlasSet {
       bytes_.resize(embedded::kXmindFontSize);
     }
     scale_ = (std::isfinite(displayScale) && displayScale > 0.f) ? displayScale : 1.f;
+    lines_.clear();   // medidas da fonte ou da escala anterior
     slots_.clear();
     slots_.resize(kSlots);
     return !bytes_.empty();
@@ -89,7 +94,30 @@ class TextAtlasSet {
     return slots_[slot].get();
   }
 
+  // Layout de uma linha (alinhada a esquerda, sem quebra), guardado entre quadros: a UI e remontada a cada quadro e quase todo
+  // texto se repete. Igual a ShapeTruetype + LayoutText. Uma thread so (a da UI).
+  using LinePtr = std::shared_ptr<const ST::TextLayoutResult>;
+  [[nodiscard]] LinePtr line(const std::string& utf8, float size) const {
+    const std::uint32_t bits = std::bit_cast<std::uint32_t>(size);
+    const std::uint64_t h = std::hash<std::string_view>{}(utf8) ^ (bits * 0x9e3779b97f4a7c15ull);
+    if (const Line* l = lines_.find(h, [&](const Line& e) { return e.sizeBits == bits && e.text == utf8; })) return l->lay;
+    ST::TextLayoutConfig cfg;
+    cfg.fontSize = size;
+    cfg.alignment = ST::TextAlignment::Left;
+    cfg.wrap = ST::TextWrap::None;
+    const ST::TruetypeAtlas& atlas = atlasFor(size);
+    LinePtr lay = std::make_shared<const ST::TextLayoutResult>(ST::LayoutText(utf8, ST::ShapeTruetype(utf8, atlas), atlas.metrics, cfg));
+    lines_.insert(h, Line{utf8, bits, lay});
+    return lay;
+  }
+
  private:
+  struct Line {
+    std::string text;
+    std::uint32_t sizeBits = 0;
+    LinePtr lay;
+  };
+
   // Pixels reais do atlas para um tamanho logico, limitados a [kMinPx, kMaxPx].
   [[nodiscard]] int pixelsFor(float size) const {
     const float px = std::round((std::isfinite(size) ? size : 16.f) * scale_);
@@ -115,6 +143,7 @@ class TextAtlasSet {
   std::vector<std::uint8_t> bytes_;
   float scale_ = 1.f;
   mutable std::vector<std::unique_ptr<ST::TruetypeAtlas>> slots_;
+  mutable GenerationCache<Line> lines_{4096};
 };
 
 }  // namespace editor::sui

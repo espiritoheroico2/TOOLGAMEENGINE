@@ -9,7 +9,7 @@ Base das medidas: os planos 38 (pipeline) e 40 (Entity Manager), e os exports do
 |---|---|---|
 | 1 | Hierarchy só refaz a lista quando a cena muda (UI draw de 21,4 para 3,0 ms com 50 mil) | feito |
 | 2 | Primeira execução escolhe a GPU sozinha (Vulkan → D3D12 → OpenGL → CPU) | feito, sem teste de primeira execução |
-| 3 | Rastreamento de mudança por entidade no ECS; sync do Entity Manager e cache de matrizes processam só o que mudou (hoje ~16 ms de varredura com 50 mil) | subagente rodando |
+| 3 | Rastreamento de mudança por entidade no ECS; sync do Entity Manager e cache de matrizes processam só o que mudou (hoje ~16 ms de varredura com 50 mil) | parcial: rastreio por entidade feito (verificado no código em 2026-12-06: engine/ecs/include/tool/ecs/world.hpp:169); saturação acima de 4096 entidades pendente |
 
 ## Simples (próximos)
 

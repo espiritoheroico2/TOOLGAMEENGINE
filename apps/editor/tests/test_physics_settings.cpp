@@ -66,7 +66,7 @@ int main() {
       CHECK(editor::zoneName(phases[i])[0] != '\0');
       for (int k = 0; k < i; ++k) CHECK(std::strcmp(editor::zoneName(phases[i]), editor::zoneName(phases[k])) != 0);
     }
-    CHECK(static_cast<int>(Zone::PhysicsFinish) + 1 == static_cast<int>(Zone::Count));
+    CHECK(static_cast<int>(Zone::PhysicsFinish) < static_cast<int>(Zone::Count));   // zonas novas podem vir depois (ex.: RtBvh)
     for (int z = 0; z < static_cast<int>(Zone::Count); ++z) CHECK(editor::zoneName(static_cast<Zone>(z))[0] != '\0');
     editor::FrameProfiler pf; pf.beginFrame(); pf.add(Zone::PhysicsSolver, 1.5f); pf.beginFrame();
     CHECK(pf.zoneAvg(Zone::PhysicsSolver) > 0.f);

@@ -2,6 +2,8 @@
 // Nao usa SDL. Roda no ctest como Editor.MainMenuModel.
 #include "mainmenu_model.hpp"
 
+#include <iterator>
+#include <string_view>
 #include <cstdio>
 #include <string>
 
@@ -46,7 +48,9 @@ void TestSeparatorsAndShortcuts() {
   CHECK(file.items[1].shortcut == "Ctrl+S");
   CHECK(file.items[5].separator);  // separador depois de "Import asset..."
   CHECK(file.items[8].separator);  // separador depois de "Save graph"
-  CHECK(menus[2].items[17].shortcut == "F1");  // "Sprite Editor" entrou antes de "Help"
+  bool helpF1 = false;   // pelo nome: a posicao muda a cada janela nova
+  for (const auto& it : menus[2].items) if (it.label == "Help") helpF1 = it.shortcut == "F1";
+  CHECK(helpF1);
 }
 
 void TestRequestsFollowTheRows() {
@@ -56,16 +60,17 @@ void TestRequestsFollowTheRows() {
   CHECK(editor::mainmenu::requestAt(0, 99).command == Command::None);  // fora de faixa
   CHECK(editor::mainmenu::requestAt(9, 0).command == Command::None);   // menu inexistente
   CHECK(editor::mainmenu::requestAt(4, 6).command == Command::Settings);
-  CHECK(editor::mainmenu::requestAt(4, 6).tab == 6);
+  CHECK(editor::mainmenu::requestAt(4, 6).tab == editor::settings_model::kTabLanguage);
 }
 
 void TestSettingsTabsFromOptionsMenu() {
   current = "TestSettingsTabsFromOptionsMenu";
-  const int expectedTabs[] = {4, 0, 6, 3, 2, 5, 6, 6};
-  for (std::size_t i = 0; i < 8; ++i) {
+  // Nome da aba que cada linha do menu Options tem de abrir (nomes, e nao indices: as abas ja mudaram de ordem).
+  const char* const expectedTabs[] = {"Interface", "Graphics API", "Project", "Physics", "Light and Shadows", "Raytracing", "Language", "Project", "Export Settings"};
+  for (std::size_t i = 0; i < std::size(expectedTabs); ++i) {
     const auto request = editor::mainmenu::requestAt(4, i);
     CHECK(request.command == Command::Settings);
-    CHECK(request.tab == expectedTabs[i]);
+    CHECK(std::string_view(editor::settings_model::kTabNames[request.tab]) == expectedTabs[i]);
   }
 }
 

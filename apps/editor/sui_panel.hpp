@@ -93,18 +93,18 @@ class Canvas {
   struct CacheStats {
     std::uint64_t hits = 0;
     std::uint64_t misses = 0;
-    std::uint64_t evictions = 0;   // vezes que o cache encheu e foi esvaziado
+    std::uint64_t evictions = 0;   // vezes que o cache encheu e descartou a geracao antiga
     std::size_t entries = 0;
   };
   [[nodiscard]] CacheStats cacheStats() const {
     CacheStats s;
     s.hits = hits_;
     s.misses = misses_;
-    s.evictions = evictions_;
+    s.evictions = cache_.evictions();
     s.entries = cache_.size();
     return s;
   }
-  void resetCacheStats() { hits_ = misses_ = evictions_ = 0; }
+  void resetCacheStats() { hits_ = misses_ = 0; cache_.resetEvictions(); }
 
   // Esvazia o cache de medidas e o de altura de linha. Chamado ao mudar a escala da fonte; um conjunto de atlas
   // recarregado (outra escala de tela, outra fonte) e detectado em clear() pela impressao digital dos atlas usados.
@@ -311,7 +311,7 @@ class Canvas {
     }
   };
 
-  static constexpr std::size_t kMaxEntries = 4096;   // acima disso o cache e esvaziado
+  static constexpr std::size_t kMaxEntries = 4096;   // por geracao (generation_cache.hpp)
   static constexpr std::size_t kMaxLineHeights = 16;
 
   static std::uint64_t hashOf(const Probe& k) {
@@ -328,29 +328,22 @@ class Canvas {
   }
 
   const Entry* find(const Probe& k, std::uint64_t h) const {
-    auto it = cache_.find(h);
-    if (it != cache_.end() && same(it->second, k)) {
+    if (const Entry* e = cache_.find(h, [&k](const Entry& x) { return same(x, k); })) {
       ++hits_;
-      return &it->second;
+      return e;
     }
     ++misses_;
     return nullptr;
   }
 
   Entry& insert(const Probe& k, std::uint64_t h) const {
-    if (cache_.size() >= kMaxEntries) {
-      cache_.clear();   // esvaziamento total: simples e sem custo por acesso
-      ++evictions_;
-    }
-    if (cache_.bucket_count() < kMaxEntries) cache_.reserve(kMaxEntries);
-    Entry& e = cache_[h];
-    e = Entry{};
+    Entry e;
     e.text = k.text;
     e.sizeBits = k.sizeBits;
     e.widthBits = k.widthBits;
     e.kind = k.kind;
     e.atlas = k.atlas;
-    return e;
+    return cache_.insert(h, std::move(e));
   }
 
   void noteAtlas(float effSize) const { usedSlots_ |= 1ull << (text_.sliceFor(effSize) - TextAtlasSet::kFirstSlice); }
@@ -466,10 +459,10 @@ class Canvas {
   float textZ_ = 0.9f;
   float fontScale_ = 1.f;
   mutable std::vector<std::pair<float, float>> lineHeights_;   // (tamanho, altura): uma entrada por tamanho
-  mutable std::unordered_map<std::uint64_t, Entry> cache_;
+  mutable GenerationCache<Entry> cache_{kMaxEntries};
   mutable std::array<Fingerprint, TextAtlasSet::kSlots> fingerprints_{};
   mutable std::uint64_t usedSlots_ = 0;
-  mutable std::uint64_t hits_ = 0, misses_ = 0, evictions_ = 0;
+  mutable std::uint64_t hits_ = 0, misses_ = 0;
   std::vector<Prim> prims_;
   std::vector<LayoutPtr> texts_;
 };

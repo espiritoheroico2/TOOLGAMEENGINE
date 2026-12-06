@@ -5,7 +5,7 @@ a) Selftest: correcao LEGITIMA. renderScene (editor_state.hpp ~1035) faz `++stam
    inicio de renderScene; nenhum check foi relaxado. Para confirmar que nao esconde bug: (1) apos mover, comparar `h1` com o hash SEM cache
    (cacheOff + casterHash) - igualdade prova que o cache nao muda o resultado; (2) check negativo: mover o caster DENTRO do mesmo quadro e
    documentar que o hash fica velho (comportamento esperado, mas hoje sem teste nem assert); (3) `sameCam` compara so `eye`: ok porque o LOD
-   usa o olho, mas registre isso no comentario ou compare a camera inteira. Pendente da rev. 21: teste sol + pontual (as duas assinaturas).
+   usa o olho, mas registre isso no comentario ou compare a camera inteira. Pendente da rev. 21 (feito; verificado no código em 2026-12-06: apps/editor/selftest.hpp:255): teste sol + pontual (as duas assinaturas).
 
 b) Sustenta: com 3 execucoes/mediana, o custo cresce ~linear de 10k a 100k e tres zonas (sombra-assin., oclusao, submit) somam ~95% do
    quadro movers a 100k (211 de 221 ms). NAO sustenta: (1) o -5%/-3% das 3 mudancas: menor que o desvio de 50k (4,7-6,0%), binario mistura

@@ -38,6 +38,6 @@ e) Ordem corrigida: 1) corrida de imagem (correcao, nao desempenho - nada mede d
 f) Veredito: SIM, COM RESSALVAS (nao libera o passo 3 ainda). Ressalvas: (1) desvio de projeto O(1) -> O(N) contrario ao objetivo de 1M;
    (2) sombra-assin. <= 2 ms nao atingido (movers 2,8; ecsf 2,08); (3) RAM +290 B/ent vs +16, causa nao investigada; (4) nao-determinismo
    de imagem introduzido por B, nao investigado (provavel corrida no worldMat sob demanda); (5) atribuicao do -70 ms nao isolada por chave;
-   (6) cache de assets ainda sem cena que o exercite; (7) chaves TOOL_AB_* no codigo de producao; (8) pendencias da rev. 23: teste sol +
+   (6) cache de assets ainda sem cena que o exercite; (7) chaves TOOL_AB_* no codigo de producao (feito; verificado no código em 2026-12-06: 0 ocorrências em apps/ e engine/); (8) pendencias da rev. 23: teste sol +
    pontual, check "escrita direta detectada" via API/assert, hash de imagem em 60 quadros; (9) limites declarados (LOD da esfera fora da
    assinatura da pontual; modelo novo so na sombra um quadro depois) sao bugs visiveis, nao "limites" - precisam de teste e correcao.

@@ -1,6 +1,7 @@
 // ToolEngine - GpuRenderer: desenha a cena 3D iluminada (PBR) sobre o RHI (Diligent: Vulkan / D3D12).
 #pragma once
 #include "tool/core/parallel.hpp"
+#include "tool/render/pass_cpu_log.hpp"
 #include "tool/render/lighting.hpp"
 #include "tool/render/instance_batch.hpp"
 #include "tool/render/indirect_plan.hpp"
@@ -17,6 +18,7 @@
 #include "tool/render/soft_renderer.hpp"
 #include "tool/render/probe_atlas.hpp"
 #include "tool/render/planar_mirror.hpp"
+#include "tool/render/size_lru.hpp"
 #include "tool/particles_ecs/world.hpp"
 #include "tool/rhi/rhi.hpp"
 
@@ -191,14 +193,15 @@ static_assert(sizeof(LightPrism::CsmGPU) == 352 && sizeof(LightPrism::Ibl::IblGP
 // A zona vive no dispositivo, entao cobre varias listas de comandos (um passe com varios submits).
 class GpuZoneScope {
 public:
-  GpuZoneScope(rhi::IDevice* dev, const char* name) : dev_(dev && dev->gpuTimersEnabled() ? dev : nullptr) { if (dev_) dev_->gpuZoneBegin(name); }
+  GpuZoneScope(rhi::IDevice* dev, const char* name) : dev_(dev && dev->gpuTimersEnabled() ? dev : nullptr), cpu_(dev, name) { if (dev_) dev_->gpuZoneBegin(name); }
   ~GpuZoneScope() { stop(); }
   // Fecha a zona antes do fim do escopo.
-  void stop() { if (dev_) { dev_->gpuZoneEnd(); dev_ = nullptr; } }
+  void stop() { if (dev_) { dev_->gpuZoneEnd(); dev_ = nullptr; } cpu_.stop(); }
   GpuZoneScope(const GpuZoneScope&) = delete;
   GpuZoneScope& operator=(const GpuZoneScope&) = delete;
 private:
   rhi::IDevice* dev_;
+  CpuPassScope cpu_;
 };
 
 inline const std::vector<std::string>& pbrUniformNames() {
@@ -715,6 +718,7 @@ public:
         }
       }
       lpRtReady_ = !lpRtCs_.isNull() && !lpRtPipe_.isNull() && !rtReflCb_.isNull() && !rtReflCompPipe_.isNull();
+      if (!lpRtReady_) debug().report("TOOL-W154", Severity::Warning, "Light Prism RT na GPU indisponivel (rt_lightprism.hlsl nao carregou ou o pipeline falhou)");
     }
 
     // Acumulacao temporal do GI/AO do RT (rt_accum.hlsl): compute independente do backend de raios; sem ele o RT segue como antes.
@@ -798,13 +802,15 @@ public:
     bloomA_ = it->second.bloomA; bloomB_ = it->second.bloomB; outFull_ = it->second.out; glow_ = it->second.glow; ssr_ = it->second.ssr;
     for (auto i = targets_.begin(); i != targets_.end();) {
       const u64 age = frame_ - i->second.lastUse;
-      if (age > 120 || (targets_.size() > 3 && age >= 2)) { destroyTarget(i->second); i = targets_.erase(i); }
+      // Os 2 ultimos tamanhos ficam (Scene e Game): recriar os alvos a cada troca de aba custava 17 a 29 ms.
+      if ((targets_.size() > 2 && age > 120) || (targets_.size() > 3 && age >= 2)) { destroyTarget(i->second); i = targets_.erase(i); }
       else ++i;
     }
   }
 
   bool setLighting(LightRig& rig, const Mat4& view, const Mat4& proj, bool reuse = false) {
     if (!dev_ || !lp_) return false;
+    CpuPassScope cpuLighting(dev_, "cpu:lighting");
     const LightFrame& fr = rig.frame();
     LightPrism::LightingSystem& sys = rig.system();
     if (!sys.UploadToGPU(*lp_)) { lastError_ = "Light Prism: falha ao enviar as luzes para a GPU"; return false; }
@@ -1077,7 +1083,7 @@ public:
     stats_ = {};
     stats_.valid = true;
     if ((frame_ & 63) == 0) for (auto it = meshes_.begin(); it != meshes_.end();) {
-      if (frame_ - it->second.lastUse > 240) { freeMesh(it->second); it = meshes_.erase(it); } else ++it;
+      if (frame_ - it->second.lastUse > 1800) { freeMesh(it->second); it = meshes_.erase(it); } else ++it;
     }
   }
 
@@ -1340,12 +1346,13 @@ public:
     const Mat4 view = Mat4::lookAt(cam_.eye, cam_.target, cam_.up);
     const Mat4 proj = cam_.projection(static_cast<f32>(w_), static_cast<f32>(h_), reversedZ_);
     const Mat4 vp = proj * view;
-    // Vetores de movimento: so com consumidor, pipeline e GBuf (perspectiva). Sem isso as historias sao esquecidas (um quadro sem
-    // velocidade deixaria o "anterior" velho) e o EM para de guardar a matriz anterior (custo zero).
-    mvOn_ = (mvWanted_ || fsr4Use_ || rtTemporalWanted()) && mvReady_ && !gbuf_.isNull() && !cam_.ortho;
+    // Vetores de movimento: so com consumidor, pipeline e GBuf (perspectiva). Vista ortografica reseta apenas a propria historia
+    // e mantem o tracking do EM ativo enquanto algum consumidor de perspectiva precisar de velocidade.
+    const bool mvConsumers = mvWanted_ || fsr4Use_ || rtTemporalWanted();
+    mvOn_ = mvConsumers && mvReady_ && !gbuf_.isNull() && !cam_.ortho;
     mvActive_ = false; mvObjDrawn_ = 0; fsr4Ran_ = false; fsr4Reset_ = false;
-    if (!mvOn_) resetMotionHistory();
-    if (em_) em_->setMotionTracking(mvOn_ && mvObjReady_);
+    if (!mvOn_) mvHist_[mvView_].reset();
+    if (em_) em_->setMotionTracking((mvConsumers || (fsr4Wanted_ && fsr4_.dispatch && !fsr4Failed_ && fsrWant_)) && mvReady_ && !gbuf_.isNull() && mvObjReady_);
     const Mat4 vpFrustum = reversedZ_ ? (cam_.projection(static_cast<f32>(w_), static_cast<f32>(h_), false) * view) : vp;
     const render::Frustum cameraFrustum = render::frustumFromViewProj(vpFrustum.m, dev_->backend() != rhi::Backend::GLES);
 
@@ -1416,7 +1423,7 @@ public:
       }
     }
     // ---- TLAS do sol (sombra por raio): inclui draws_ e proxies do Entity Manager (filtrado por rtLayerMask_) ----
-    buildSunAccel();
+    { CpuPassScope cpuAccel(dev_, "cpu:accel"); buildSunAccel(); }
     const bool emShadows = emFrame_ && emShadowReady_;
 
     std::array<render::Frustum, LightPrism::kMaxCsmCascades> csmFrustums{};
@@ -1954,8 +1961,9 @@ public:
       const u32 lpFlags = (rtGi_ ? 2u : 0u) | (rtAo_ ? 4u : 0u) | ((rtLocalShadows_ && rtLocalLightCount_ > 0) ? 8u : 0u);
       rhi::TextureId curSrc = color_;
       if (dxrFlags != 0u && lpFlags != 0u && !outFull_.isNull()) {
-        { GpuZoneScope gpuZone(dev_, "rt_dxr_refl"); dispatchRtPass(view, curSrc, outFull_, false, dxrFlags); rtReflActive_ = true; }
-        { GpuZoneScope gpuZone(dev_, "rt_lp_giao"); dispatchRtPass(view, outFull_, ssr_, true, lpFlags); lpRtActive_ = true; }
+        // Light Prism (GI+AO+Sombras Locais) primeiro, DXR Reflexos depois: evita que AO/GI escurecam ou contaminem o reflexo especular.
+        { GpuZoneScope gpuZone(dev_, "rt_lp_giao"); dispatchRtPass(view, curSrc, outFull_, true, lpFlags); lpRtActive_ = true; }
+        { GpuZoneScope gpuZone(dev_, "rt_dxr_refl"); dispatchRtPass(view, outFull_, ssr_, false, dxrFlags); rtReflActive_ = true; }
         partTarget_ = ssr_;
       } else if (dxrFlags != 0u) {
         { GpuZoneScope gpuZone(dev_, "rt_dxr_refl"); dispatchRtPass(view, curSrc, ssr_, false, dxrFlags); rtReflActive_ = true; }
@@ -2144,6 +2152,8 @@ public:
   void setFsr4Backend(Fsr4Backend b) { fsr4_ = std::move(b); fsr4Failed_ = false; }
   // Liga o FSR 4 neste quadro (vale se o backend existe, setFsr1 pediu upscale e o render e menor que a saida). Desligado: nada muda.
   void setFsr4Wanted(bool on) { fsr4Wanted_ = on; }
+  // Texturas de pos-processo criadas desde o inicio (Q-006). Em regime estavel o delta por quadro deve ser 0.
+  u64 postTargetCreates() const { return sunVisLru_.creates() + fxaaLru_.creates() + postFxLru_.creates() + tyndallLru_.creates() + fsr4Lru_.creates(); }
   bool fsr4Active() const { return fsr4Ran_; }             // o ultimo end() usou o FSR 4
   bool fsr4Jittering() const { return fsr4Use_; }          // o ultimo begin() aplicou jitter a projecao
   void fsr4JitterPixels(f32& x, f32& y) const { x = fsr4JitPx_[0]; y = fsr4JitPx_[1]; }
@@ -2272,7 +2282,7 @@ private:
   }
 
   // blas e mutavel: e construido sob demanda (ensureBlas) a partir de um Draw, que guarda a malha como const.
-  struct GpuMesh { rhi::BufferId vertex, index; mutable rhi::AccelId blas; u32 count = 0; const void* posKey = nullptr; size_t nVert = 0, nIdx = 0, vCap = 0, iCap = 0; u64 lastUse = 0; u32 rev = 0; bool dynamic = false; render::SphereBounds bounds; Vec3 halfExtents{}; };
+  struct GpuMesh { rhi::BufferId vertex, index; mutable rhi::AccelId blas; u32 count = 0; const void* posKey = nullptr; size_t nVert = 0, nIdx = 0, vCap = 0, iCap = 0; u64 lastUse = 0; u32 rev = 0; bool dynamic = false; bool rewritable = false; render::SphereBounds bounds; Vec3 halfExtents{}; };
   struct Draw { const GpuMesh* mesh; Mat4 world; Material mat; rhi::TextureId tex; f32 tw, th; rhi::TextureId ntex; bool shadowOnly = false; /* entra so na lista de sombra: o Entity Manager desenha o opaco */ };
   // Chave de lote de textura: albedo (32 bits) + normal map (31 bits) + dupla face (1 bit). Instancias com chaves diferentes
   // nunca entram no mesmo lote (a textura/pipeline mudam por lote).
@@ -2373,9 +2383,16 @@ private:
   }
 
   static void packVertices(const Mesh& m, std::vector<f32>& v) {
-    v.clear(); v.reserve(m.pos.size() * 8);
-    const bool hasUv = m.uv.size() == m.pos.size() * 2;
-    for (size_t i = 0; i < m.pos.size(); ++i) { v.insert(v.end(), {m.pos[i].x, m.pos[i].y, m.pos[i].z, m.normal[i].x, m.normal[i].y, m.normal[i].z, hasUv ? m.uv[2 * i] : 0.f, hasUv ? m.uv[2 * i + 1] : 0.f}); }
+    const size_t n = m.pos.size();
+    v.resize(n * 8);
+    const bool hasUv = m.uv.size() == n * 2;
+    f32* dst = v.data();
+    for (size_t i = 0; i < n; ++i, dst += 8) {
+      dst[0] = m.pos[i].x; dst[1] = m.pos[i].y; dst[2] = m.pos[i].z;
+      dst[3] = m.normal[i].x; dst[4] = m.normal[i].y; dst[5] = m.normal[i].z;
+      dst[6] = hasUv ? m.uv[2 * i] : 0.f;
+      dst[7] = hasUv ? m.uv[2 * i + 1] : 0.f;
+    }
   }
 
   void freeMesh(GpuMesh& g) {
@@ -2388,7 +2405,7 @@ private:
   // BLAS da malha estatica para ray tracing (sombra por ray query). Constroi uma vez por upload e espera a GPU (uso pontual).
   // Malhas dinamicas (dynamicSlot) nao entram: o BLAS seria refeito a cada quadro. Sem suporte a RT, nao faz nada.
   rhi::AccelId ensureBlas(const GpuMesh& g) const {
-    if (!g.blas.isNull() || g.dynamic || g.vertex.isNull() || !dev_->supportsRayTracing() || g.nVert < 3) return g.blas;
+    if (!g.blas.isNull() || g.dynamic || g.vertex.isNull() || g.index.isNull() || !dev_->supportsRayTracing() || g.nVert < 3) return g.blas;
     rhi::AccelGeometry geo;
     geo.vertices = g.vertex; geo.vertexStride = 32u; geo.vertexCount = static_cast<u32>(g.nVert);   // 8 floats por vertice: posicao no inicio
     geo.indices = g.index; geo.indexCount = static_cast<u32>(g.nIdx); geo.indices16 = false;
@@ -2451,15 +2468,37 @@ private:
     }
     if (accelInst_.empty()) { releaseSunAccel(); return; }
     const u32 n = static_cast<u32>(accelInst_.size());
-    // O TLAS e refeito a cada quadro. Com a reutilizacao do TLAS (sem rebuild quando a cena nao muda), o selftest
-    // "gpu RT sun shadow (D3D12)" falhava e o Vulkan passava; com o rebuild por quadro os dois passam. A causa exata
-    // no D3D12 ainda nao foi isolada (candidatos: estado do recurso TLAS entre quadros, ou BLAS recem-construido).
-    if (!tlas_.isNull() && tlasCap_ < n) releaseSunAccel();
-    if (tlas_.isNull()) tlasCap_ = n;
-    tlas_ = dev_->buildTlas(accelInst_.data(), n, tlas_);
-    if (tlas_.isNull()) { tlasCap_ = 0; return; }
-    if ((rtRefl_ || rtGi_ || rtAo_ || rtLocalShadows_) && ensureBuffer(rtInstBuf_, rtInstCap_, rtInstCpu_.size(), sizeof(RtInstInfo))) {
-      dev_->updateBuffer(rtInstBuf_, rtInstCpu_.data(), rtInstCpu_.size() * sizeof(RtInstInfo));
+    u64 sig = 1469598103934665603ull;
+    auto mixU = [&](u64 v) { sig ^= v; sig *= 1099511628211ull; };
+    auto mixF = [&](f32 v) { u32 bits; std::memcpy(&bits, &v, sizeof bits); mixU(bits); };
+    mixU(rtLayerMask_);
+    mixU(n);
+    for (u32 i = 0; i < n; ++i) {
+      const rhi::AccelInstance& a = accelInst_[i];
+      mixU((static_cast<u64>(a.blas.generation) << 32) | a.blas.index);
+      for (f32 f : a.transform) mixF(f);
+      const RtInstInfo& m = rtInstCpu_[i];
+      for (f32 f : m.albedoRough) mixF(f);
+      for (f32 f : m.emissiveMetal) mixF(f);
+      mixF(m.layer[0]);
+    }
+    // Q-005: so reconstroi quando a assinatura (BLAS + transformacoes + materiais) muda, em qualquer backend. Antes o D3D12
+    // reconstruia todo quadro (selftest "gpu RT sun shadow (D3D12)" falhava sem isso; causa nao confirmada). Se esse selftest
+    // voltar a falhar, TOOL_RT_TLAS_EVERY_FRAME=1 restaura o comportamento antigo para isolar a causa.
+    static const bool forceEvery = [] { const char* v = std::getenv("TOOL_RT_TLAS_EVERY_FRAME"); return v && v[0] == '1'; }();
+    const bool tlasChanged = tlas_.isNull() || tlasSig_ != sig;
+    if (tlasChanged || (forceEvery && dev_->backend() == rhi::Backend::D3D12)) {
+      if (!tlas_.isNull() && tlasCap_ < n) releaseSunAccel();
+      if (tlas_.isNull()) tlasCap_ = n;
+      tlas_ = dev_->buildTlas(accelInst_.data(), n, tlas_);
+      if (tlas_.isNull()) { tlasCap_ = 0; tlasSig_ = 0; return; }
+      tlasSig_ = sig;
+    }
+    if ((rtRefl_ || rtGi_ || rtAo_ || rtLocalShadows_) && (tlasChanged || rtInstBuf_.isNull() || rtInstSig_ != sig)) {
+      if (ensureBuffer(rtInstBuf_, rtInstCap_, rtInstCpu_.size(), sizeof(RtInstInfo))) {
+        dev_->updateBuffer(rtInstBuf_, rtInstCpu_.data(), rtInstCpu_.size() * sizeof(RtInstInfo));
+        rtInstSig_ = sig;
+      }
     }
   }
 
@@ -2491,11 +2530,7 @@ private:
     // Copia o buffer para a textura R32F (SunVisMap). Recria a textura quando a resolucao muda.
     // Mesma lista da compute: o buffer vai de UAV (escrita) para SRV (leitura) com a transicao dentro da lista. Em listas
     // separadas a copia lia o buffer antes da compute terminar (medido: a sombra nao aparecia no pbr).
-    if (sunVisTexW_ != w_ || sunVisTexH_ != h_) {
-      if (!sunVisTex_.isNull()) dev_->destroy(sunVisTex_);
-      sunVisTex_ = dev_->createTexture({w_, h_, 1, rhi::Format::R8, true}, nullptr);
-      sunVisTexW_ = w_; sunVisTexH_ = h_;
-    }
+    sunVisTex_ = cachedTarget(sunVisLru_, w_, h_, rhi::Format::R8, false);   // por tamanho (Q-006): Scene e Game nao se destroem
     auto& cp = cl;
     cp->begin(sunVisTex_, kNullHandle, 1.f, 1.f, 1.f, 1.f);
     cp->setPipeline(sunVisCopyPipe_);
@@ -2513,6 +2548,12 @@ private:
     const u32 rtW = std::max(1u, (w_ + div - 1u) / div);
     const u32 rtH = std::max(1u, (h_ + div - 1u) / div);
     if (!ensureBuffer(rtReflBuf_, rtReflCap_, static_cast<size_t>(rtW) * rtH, sizeof(RtPixelOut), rhi::BufferUsage::StorageRW, false)) return;
+    // Garante um buffer valido de 1 elemento zerado para o slot "LpEm" mesmo quando DXR roda sem GI/BVH (evita TOOL-E135 -> fallbackToCpu).
+    if (lpEmBuf_.isNull()) {
+      if (!ensureBuffer(lpEmBuf_, lpEmCap_, 1, sizeof(RtEmTri))) return;
+      const RtEmTri zero{};
+      dev_->updateBuffer(lpEmBuf_, &zero, sizeof zero);
+    }
     // Acumulacao temporal (passo 6a): so para o que tem ruido por quadro (GI, AO, sombra local, penumbra do sol do Light Prism), com a
     // velocidade deste quadro pronta. Sem ela a semente do ruido fica fixa (0): variar a semente sem acumular so faria cintilar.
     const bool accumOn = rtTemporal_ && rtAccumReady_ && (flags & 30u) != 0u && !motionTexture().isNull();
@@ -2628,7 +2669,7 @@ private:
 
   void releaseSunAccel() {
     if (!tlas_.isNull() && dev_) dev_->destroyAccel(tlas_);
-    tlas_ = kNullHandle; tlasCap_ = 0;
+    tlas_ = kNullHandle; tlasCap_ = 0; tlasSig_ = 0;
   }
 
   // Desenha os lotes de particulas pedidos no quadro. Teste de profundidade ligado e escrita desligada (nao tapam nada que
@@ -2746,11 +2787,7 @@ private:
   void runFxaa() {
     const u32 ow = fsrActive_ ? fsrOutW_ : w_, oh = fsrActive_ ? fsrOutH_ : h_;
     if (ow == 0 || oh == 0) return;
-    if (fxaaOut_.isNull() || fxaaW_ != ow || fxaaH_ != oh) {
-      if (!fxaaOut_.isNull()) dev_->destroy(fxaaOut_);
-      fxaaOut_ = dev_->createTexture({ow, oh, 1, colorFmt_, true}, nullptr);
-      fxaaW_ = ow; fxaaH_ = oh;
-    }
+    fxaaOut_ = cachedTarget(fxaaLru_, ow, oh, colorFmt_, false);
     if (fxaaOut_.isNull()) return;
     const f32 sizeInfo[4] = {static_cast<f32>(ow), static_cast<f32>(oh), 1.f / static_cast<f32>(ow), 1.f / static_cast<f32>(oh)};
     dev_->updateBuffer(fxaaCb_, sizeInfo, sizeof sizeInfo);
@@ -2771,11 +2808,7 @@ private:
   bool runPostFx() {
     const u32 ow = fsrActive_ ? fsrOutW_ : w_, oh = fsrActive_ ? fsrOutH_ : h_;
     if (ow == 0 || oh == 0 || out_.isNull()) return false;
-    if (postFxOut_.isNull() || postFxW_ != ow || postFxH_ != oh) {
-      if (!postFxOut_.isNull()) dev_->destroy(postFxOut_);
-      postFxOut_ = dev_->createTexture({ow, oh, 1, colorFmt_, true}, nullptr);
-      postFxW_ = ow; postFxH_ = oh;
-    }
+    postFxOut_ = cachedTarget(postFxLru_, ow, oh, colorFmt_, false);
     if (postFxOut_.isNull()) return false;
     const PostFx fx = postFx_.clamped();   // campos novos limitados a faixas seguras (mesma regra da CPU)
     const bool doSat = std::abs(fx.saturation - 1.f) > 1e-3f, doTint = fx.tintStrength > 1e-3f, doVig = fx.vignette > 1e-3f;
@@ -3026,7 +3059,11 @@ private:
     const Mat4 vpU = camU.projection(static_cast<f32>(w_), static_cast<f32>(h_), reversedZ_) * view;
     MotionGPU cb{};
     cb.viewProj = vp; cb.unjitViewProj = vpU;
-    cb.prevViewProj = mvHist_[vi].step(vpU, cam_.eye, normalize(cam_.target - cam_.eye));
+    // dt real desde o ultimo quadro DESTA vista: o corte por giro e em graus/s, nao por quadro (FPS baixo nao zera a historia).
+    const auto nowT = std::chrono::steady_clock::now();
+    const f32 mvDt = mvHistT_[vi].time_since_epoch().count() ? std::chrono::duration<f32>(nowT - mvHistT_[vi]).count() : 1.f / 60.f;
+    mvHistT_[vi] = nowT;
+    cb.prevViewProj = mvHist_[vi].step(vpU, cam_.eye, normalize(cam_.target - cam_.eye), 25.f, mvDt);
     fsr4Reset_ = !mvHist_[vi].hadPrev;   // sem historia (primeiro quadro, corte de camera, tamanho, cena): o upscaler temporal tambem descarta a dele
     cb.invView = render::rigidInverse(view);
     cb.proj[0] = proj.m[0][0]; cb.proj[1] = proj.m[1][1];
@@ -3102,13 +3139,15 @@ private:
   // do renderer, com alfa 1 (o FFX nao escreve alfa). Devolve a textura final ou nulo (o chamador cai no FSR 1; falha de despacho desliga o FSR 4).
   rhi::TextureId runFsr4() {
     if (!mvActive_ || mvTex_.isNull() || fsr4Depth_.isNull() || out_.isNull()) return kNullHandle;
-    if (fsr4TexW_ != fsrOutW_ || fsr4TexH_ != fsrOutH_ || fsr4Raw_.isNull() || fsr4Final_.isNull()) {
-      for (auto* t : {&fsr4Raw_, &fsr4Final_}) if (!t->isNull()) { dev_->destroy(*t); *t = kNullHandle; }
-      fsr4Raw_ = dev_->createTexture({fsrOutW_, fsrOutH_, 1, rhi::Format::RGBA16F, true, true}, nullptr);   // STORAGE: o FFX escreve por compute
-      fsr4Final_ = dev_->createTexture({fsrOutW_, fsrOutH_, 1, colorFmt_, true}, nullptr);
-      fsr4TexW_ = fsrOutW_; fsr4TexH_ = fsrOutH_;
-      if (fsr4Raw_.isNull() || fsr4Final_.isNull()) return kNullHandle;
-    }
+    const Fsr4Pair fp = fsr4Lru_.get(fsrOutW_, fsrOutH_, static_cast<u32>(colorFmt_), [&] {
+      Fsr4Pair n;   // STORAGE no bruto: o FFX escreve por compute
+      n.raw = dev_->createTexture({fsrOutW_, fsrOutH_, 1, rhi::Format::RGBA16F, true, true}, nullptr);
+      n.final = dev_->createTexture({fsrOutW_, fsrOutH_, 1, colorFmt_, true}, nullptr);
+      if (n.isNull()) { if (!n.raw.isNull()) dev_->destroy(n.raw); if (!n.final.isNull()) dev_->destroy(n.final); n = {}; }
+      return n;
+    }, [&](Fsr4Pair o) { dev_->destroy(o.raw); dev_->destroy(o.final); });
+    if (fp.isNull()) return kNullHandle;
+    fsr4Raw_ = fp.raw; fsr4Final_ = fp.final;
     Fsr4Frame f;
     f.color = out_; f.depth = fsr4Depth_; f.motion = mvTex_; f.output = fsr4Raw_;
     f.renderW = w_; f.renderH = h_; f.outW = fsrOutW_; f.outH = fsrOutH_;
@@ -3151,11 +3190,7 @@ private:
   // Passe do Tyndall (tyndall.hlsl): le o GBuf deste quadro e a cor `src`; escreve src + feixes em tyndallOut_ (recriado quando o
   // tamanho muda, como o FXAA). Devolve false se o alvo nao pode ser criado; nesse caso o chamador segue com `src`.
   bool runTyndall(rhi::TextureId src) {
-    if (tyndallOut_.isNull() || tyndallW_ != w_ || tyndallH_ != h_) {
-      if (!tyndallOut_.isNull()) dev_->destroy(tyndallOut_);
-      tyndallOut_ = dev_->createTexture({w_, h_, 1, colorFmt_, true}, nullptr);
-      tyndallW_ = w_; tyndallH_ = h_;
-    }
+    tyndallOut_ = cachedTarget(tyndallLru_, w_, h_, colorFmt_, false);
     if (tyndallOut_.isNull()) return false;
     auto c = dev_->beginCommands();
     c->begin(tyndallOut_, kNullHandle, 0.f, 0.f, 0.f, 1.f);
@@ -3239,6 +3274,12 @@ private:
     GpuMesh& g = meshes_[&m];
     g.lastUse = frame_;
     if (!g.vertex.isNull() && g.posKey == m.pos.data() && g.nVert == m.pos.size() && g.nIdx == m.idx.size() && g.rev == m.revision) return g;
+    // Buffers regravaveis com folga, escritos pela fila de comandos, em dois casos:
+    //  - a malha ja foi enviada e mudou: costuma mudar de novo, entao atualiza no lugar;
+    //  - malha pequena: criar buffer com dados iniciais custa 1 a 3 ms cada no D3D12, qualquer que seja o tamanho (as 14 malhas da
+    //    grade do Game levavam ~80 ms no primeiro quadro). A grande segue imutavel: a folga e a copia extra pesariam.
+    constexpr size_t kSmallMesh = 2048;   // vertices ou indices
+    if (!m.pos.empty() && !m.idx.empty() && (!g.vertex.isNull() || (m.pos.size() <= kSmallMesh && m.idx.size() <= kSmallMesh * 3))) return updateInPlace(g, m);
     freeMesh(g);
     packVertices(m, packBuf_);
     // Buffers estaticos ja nascem com BIND_RAY_TRACING quando a GPU tem ray tracing: o BLAS (ensureBlas) usa esses mesmos buffers.
@@ -3248,6 +3289,32 @@ private:
     g.count = static_cast<u32>(m.idx.size());
     g.posKey = m.pos.data(); g.nVert = m.pos.size(); g.nIdx = m.idx.size(); g.rev = m.revision;
     g.vCap = packBuf_.size() * sizeof(f32); g.iCap = m.idx.size() * sizeof(u32);
+    g.bounds = meshSphere(m, &g.halfExtents);
+    return g;
+  }
+
+  // Regrava a malha nos buffers dela (USAGE_DEFAULT: o conteudo vale entre quadros, ao contrario do dinamico, que exige Map todo quadro).
+  // Continua "estatica" para o ray tracing: o BLAS antigo e descartado e ensureBlas o refaz quando precisar.
+  GpuMesh& updateInPlace(GpuMesh& g, const Mesh& m) {
+    packVertices(m, packBuf_);
+    const size_t vb = packBuf_.size() * sizeof(f32), ib = m.idx.size() * sizeof(u32);
+    const bool rt = dev_->supportsRayTracing();
+    dev_->destroyAccel(g.blas);
+    g.blas = {};
+    const auto ensure = [&](rhi::BufferId& b, size_t& cap, size_t need, rhi::BufferUsage usage) {
+      if (g.rewritable && !b.isNull() && need <= cap) return;
+      if (!b.isNull()) dev_->destroy(b);
+      const size_t newCap = (need + need / 2 + 3) & ~size_t{3};
+      b = dev_->createBuffer({newCap, usage, false, 0u, false, rt}, nullptr);
+      cap = b.isNull() ? 0 : newCap;   // falhou: a proxima chamada tenta criar de novo
+    };
+    ensure(g.vertex, g.vCap, vb, rhi::BufferUsage::Vertex);
+    ensure(g.index, g.iCap, ib, rhi::BufferUsage::Index);
+    g.rewritable = true;
+    if (!g.vertex.isNull()) dev_->updateBuffer(g.vertex, packBuf_.data(), vb);
+    if (!g.index.isNull()) dev_->updateBuffer(g.index, m.idx.data(), ib);
+    g.count = g.vertex.isNull() || g.index.isNull() ? 0u : static_cast<u32>(m.idx.size());
+    g.posKey = m.pos.data(); g.nVert = m.pos.size(); g.nIdx = m.idx.size(); g.rev = m.revision;
     g.bounds = meshSphere(m, &g.halfExtents);
     return g;
   }
@@ -3304,7 +3371,8 @@ private:
 
   void release() {
     if (!dev_) return;
-    fsr_.release(); fsrOk_ = false; fsrActive_ = false; fsrWant_ = false; fsr4_ = {}; fsr4Use_ = fsr4Wanted_ = fsr4Ran_ = false; fsr4TexW_ = fsr4TexH_ = 0;
+    fsr_.release(); fsrOk_ = false; fsrActive_ = false; fsrWant_ = false; fsr4_ = {}; fsr4Use_ = fsr4Wanted_ = fsr4Ran_ = false;
+    releaseTargetCaches();
     releaseImports();
     for (auto& [k, g] : meshes_) freeMesh(g);
     meshes_.clear();
@@ -3319,7 +3387,7 @@ private:
     scene_.release(); em_ = nullptr; emReady_ = false; emShadowReady_ = false; emFrame_ = false; emGroupDraw_.clear(); emGroupSerial_ = ~0ull;
     for (auto* h : {&vsEm_, &preVsEm_, &shVsEm_, &ptVsEm_, &pipeEm_, &pipeEmDs_, &preEmPipe_, &shEmPipe_, &ptEmPipe_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     for (auto* h : {&motionPipe_, &motionCs_, &motionCb_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
-    for (auto* h : {&mvVs_, &mvPs_, &mvVsObj_, &mvPsObj_, &mvCamPipe_, &mvObjPipe_, &mvCb_, &mvObjBuf_, &mvArgsBuf_, &mvDepthPs_, &mvCopyPs_, &mvDepthPipe_, &mvCopyPipe_, &fsr4Raw_, &fsr4Final_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
+    for (auto* h : {&mvVs_, &mvPs_, &mvVsObj_, &mvPsObj_, &mvCamPipe_, &mvObjPipe_, &mvCb_, &mvObjBuf_, &mvArgsBuf_, &mvDepthPs_, &mvCopyPs_, &mvDepthPipe_, &mvCopyPipe_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     mvObjCap_ = mvArgsCap_ = 0; mvReady_ = mvObjReady_ = mvActive_ = false; mvTex_ = kNullHandle;   // a textura e do cache de alvos (destroyTarget)
     for (auto* h : {&cullPipe_, &cullCs_, &cullCb_, &cullBatchBuf_, &compactBuf_, &cullArgsBuf_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     cullBatchCap_ = compactCap_ = cullArgsCap_ = 0; gpuCullFrame_ = false;
@@ -3337,22 +3405,22 @@ private:
                     &prePipe_, &ssaoPipe_, &blurPipe_, &fsVb_, &fsIb_, &ssaoCb_, &preVs_, &prePs_, &fsVs_, &ssaoPs_, &blurPs_,
                     &emiPipe_, &emiPs_, &transPipe_, &pipeDs_, &transPipeDs_, &bloomThrPipe_, &bloomBlurPipe_, &bloomCompPipe_, &bloomCbThr_, &bloomCbH_, &bloomCbV_, &bloomCbComp_, &bloomThrPs_, &bloomBlurPs_, &bloomCompPs_,
                     &partVs_, &partPsAlpha_, &partPsAdd_, &partPsGlow_, &partPipeAlpha_, &partPipeAdd_, &partPipeGlow_, &partVb_, &partIb_, &partCb_, &partBuf_,
-                    &fxaaPs_, &fxaaPipe_, &fxaaCb_, &fxaaOut_, &postFxPs_, &postFxPipe_, &postFxCb_, &postFxOut_,
-                    &tyndallPs_, &tyndallPipe_, &tyndallCb_, &tyndallOut_,
-                    &skyPs_, &skyPipe_, &skyCb_, &sunVisCs_, &sunVisPipe_, &sunVisCb_, &sunVisBuf_, &sunVisCopyPs_, &sunVisCopyPipe_, &sunVisTex_,
+                    &fxaaPs_, &fxaaPipe_, &fxaaCb_, &postFxPs_, &postFxPipe_, &postFxCb_,
+                    &tyndallPs_, &tyndallPipe_, &tyndallCb_,
+                    &skyPs_, &skyPipe_, &skyCb_, &sunVisCs_, &sunVisPipe_, &sunVisCb_, &sunVisBuf_, &sunVisCopyPs_, &sunVisCopyPipe_,
                     &rtReflCs_, &rtReflPipe_, &rtReflCb_, &rtReflBuf_, &rtReflCompPs_, &rtReflCompPipe_, &rtInstBuf_, &rtLightsBuf_,
                     &lpRtCs_, &lpRtPipe_, &lpBvhNodes_, &lpBvhVerts_, &lpBvhMats_, &lpEmBuf_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     for (auto& v : rtAccum_) { for (int i = 0; i < 2; ++i) for (auto* h : {&v.color[i], &v.meta[i]}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; } v = RtAccumView{}; }
     for (auto* h : {&rtAccumCs_, &rtAccumPipe_, &rtAccumCb_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     rtAccumReady_ = false; rtAccumUsed_ = false;
     sunVisReady_ = false; sunVisCap_ = 0; sunTo_ = {0.f, 1.f, 0.f}; sunMaxDist_ = 60.f; rtSunSoftness_ = 0.02f; rtSunSamples_ = 1;
-    sunVisTexW_ = sunVisTexH_ = 0; sunVisActive_ = false;
+    sunVisActive_ = false;
     rtReflReady_ = false; rtReflActive_ = false; lpRtReady_ = false; lpRtActive_ = false; lpBvhValid_ = false; lpBvhSig_ = 0;
     rtRefl_ = false; rtAo_ = false; rtGi_ = false; rtLocalShadows_ = false;
-    rtReflCap_ = 0; rtInstCap_ = 0; rtLightsCap_ = 0; lpBvhNodesCap_ = lpBvhVertsCap_ = lpBvhMatsCap_ = 0; lpEmCap_ = lpEmCount_ = 0; rtLocalLightCount_ = 0; rtInstCpu_.clear(); rtLightsCpu_.clear();
+    rtReflCap_ = 0; rtInstCap_ = 0; rtInstSig_ = 0; rtLightsCap_ = 0; lpBvhNodesCap_ = lpBvhVertsCap_ = lpBvhMatsCap_ = 0; lpEmCap_ = lpEmCount_ = 0; rtLocalLightCount_ = 0; rtInstCpu_.clear(); rtLightsCpu_.clear();
     partCap_ = 0; partReady_ = false; pdraws_.clear(); partCpu_.clear();
-    fxaaReady_ = false; fxaaW_ = 0; fxaaH_ = 0;
-    postFxReady_ = false; postFxOn_ = false; postFxApplied_ = false; postFxW_ = 0; postFxH_ = 0;
+    fxaaReady_ = false;
+    postFxReady_ = false; postFxOn_ = false; postFxApplied_ = false;
     skyReady_ = false; skyWanted_ = false;
     for (auto& t : shColor_) if (!t.isNull()) { dev_->destroy(t); t = kNullHandle; }
     for (auto& t : pointStrip_) if (!t.isNull()) { dev_->destroy(t); t = kNullHandle; }
@@ -3368,6 +3436,8 @@ private:
   // Sombra do sol por raio (GPU): TLAS do quadro, capacidade dele, instancias montadas e se o quadro pediu o efeito.
   rhi::AccelId tlas_ = kNullHandle;
   u32 tlasCap_ = 0;
+  u64 tlasSig_ = 0;
+  u64 rtInstSig_ = 0;
   std::vector<rhi::AccelInstance> accelInst_;
   bool rtSun_ = false;
   u64 rtLayerMask_ = ~0ull;
@@ -3380,7 +3450,6 @@ private:
   rhi::ShaderId sunVisCopyPs_;          // passo de copia (buffer -> R32F)
   rhi::PipelineId sunVisCopyPipe_;
   rhi::TextureId sunVisTex_;            // SunVisMap: visibilidade por pixel na resolucao da tela
-  u32 sunVisTexW_ = 0, sunVisTexH_ = 0;
   bool sunVisActive_ = false;           // o quadro atual usa a visibilidade por raio (ver end())
   Vec3 sunTo_{0.f, 1.f, 0.f};   // direcao da superficie ate o sol (do LightFrame)
   f32 sunMaxDist_ = 60.f;       // alcance do raio de sombra em metros (do LightFrame)
@@ -3515,6 +3584,7 @@ private:
   render::MotionHistory mvHist_[kMvViews];
   u32 mvHistW_[kMvViews] = {}, mvHistH_[kMvViews] = {};
   u64 mvHistFrame_[kMvViews] = {};
+  std::chrono::steady_clock::time_point mvHistT_[kMvViews] = {};   // instante do ultimo step() de cada vista (dt do corte por giro)
   rhi::TextureId mvTex_;
   rhi::ShaderId mvVs_, mvPs_, mvVsObj_, mvPsObj_;
   rhi::PipelineId mvCamPipe_, mvObjPipe_, mvDepthPipe_, mvCopyPipe_;
@@ -3527,7 +3597,23 @@ private:
   f32 fsr4Dt_ = 16.6f; std::chrono::steady_clock::time_point fsr4T_[2]{};
   int fsr4LastView_ = -1; u32 fsr4LastOutW_ = 0, fsr4LastOutH_ = 0;
   rhi::TextureId fsr4Depth_, fsr4Raw_, fsr4Final_;  // profundidade R32F (res. de render), saida do FFX RGBA16F e a copia no formato de cor (res. de saida)
-  u32 fsr4TexW_ = 0, fsr4TexH_ = 0;
+  // Q-006: alvos de pos-processo por tamanho (Scene e Game renderizam em tamanhos diferentes no mesmo quadro). Os membros
+  // sunVisTex_/fxaaOut_/postFxOut_/tyndallOut_/fsr4Raw_/fsr4Final_ apontam para a entrada da vista atual; quem libera e o cache.
+  struct Fsr4Pair { rhi::TextureId raw, final; bool isNull() const { return raw.isNull() || final.isNull(); } };
+  render::SizeLru<rhi::TextureId, 3> sunVisLru_, fxaaLru_, postFxLru_, tyndallLru_;
+  render::SizeLru<Fsr4Pair, 3> fsr4Lru_;
+  // Cria o alvo (w, h, fmt) so se ainda nao existe para esse tamanho; devolve o handle (nulo se a criacao falhar).
+  rhi::TextureId cachedTarget(render::SizeLru<rhi::TextureId, 3>& lru, u32 w, u32 h, rhi::Format fmt, bool storage) {
+    return lru.get(w, h, static_cast<u32>(fmt) * 2u + (storage ? 1u : 0u),
+                   [&] { return dev_->createTexture({w, h, 1, fmt, true, storage}, nullptr); },
+                   [&](rhi::TextureId t) { dev_->destroy(t); });
+  }
+  void releaseTargetCaches() {
+    auto drop = [&](rhi::TextureId t) { dev_->destroy(t); };
+    sunVisLru_.clear(drop); fxaaLru_.clear(drop); postFxLru_.clear(drop); tyndallLru_.clear(drop);
+    fsr4Lru_.clear([&](Fsr4Pair o) { dev_->destroy(o.raw); dev_->destroy(o.final); });
+    sunVisTex_ = fxaaOut_ = postFxOut_ = tyndallOut_ = fsr4Raw_ = fsr4Final_ = kNullHandle;
+  }
   rhi::BufferId mvCb_, mvObjBuf_, mvArgsBuf_;
   u32 mvObjCap_ = 0, mvArgsCap_ = 0;
   std::vector<MotionObjGPU> mvObjCpu_;
@@ -3568,7 +3654,6 @@ private:
   rhi::PipelineId tyndallPipe_;
   rhi::BufferId tyndallCb_;
   rhi::TextureId tyndallOut_;
-  u32 tyndallW_ = 0, tyndallH_ = 0;
   // Particulas: pedidos do quadro, copia de juncao, shaders/pipelines e buffers (quads, quad unitario, indices, cbuffer).
   std::vector<ParticleDraw> pdraws_;
   std::vector<ParticleQuadGPU> partCpu_;
@@ -3582,14 +3667,12 @@ private:
   rhi::PipelineId fxaaPipe_;
   rhi::BufferId fxaaCb_;
   rhi::TextureId fxaaOut_;
-  u32 fxaaW_ = 0, fxaaH_ = 0;
   bool fxaaReady_ = false, fxaaOn_ = false;
   // Pos-processamento de imagem na GPU (postfx.hlsl)
   rhi::ShaderId postFxPs_;
   rhi::PipelineId postFxPipe_;
   rhi::BufferId postFxCb_;
   rhi::TextureId postFxOut_;
-  u32 postFxW_ = 0, postFxH_ = 0;
   bool postFxReady_ = false, postFxOn_ = false, postFxApplied_ = false;
   PostFx postFx_;
   // Skybox na GPU (renderSkybox): shader, pipeline, constantes e o pedido do quadro (drawSkybox).
@@ -3629,33 +3712,23 @@ private:
   std::vector<Draw> tdraws_;
   std::vector<u32> sortOrder_, sortKeys_;       // indices e chaves da ordenacao de draws_ em end()
 
-  static void fillFog(ObjectCB& oc, const Material& m) {
-    oc.fogColor[0] = m.fogColor.x; oc.fogColor[1] = m.fogColor.y; oc.fogColor[2] = m.fogColor.z; oc.fogColor[3] = 0.f;
-    oc.fogParams[0] = m.fogStart; oc.fogParams[1] = m.fogEnd; oc.fogParams[2] = m.fogAmount; oc.fogParams[3] = 0.f;
-  }
-
   static InstanceGPU makeInstanceGPU(const Draw& d, f32 alpha) {
-    ObjectCB oc{};
-    oc.world = d.world;
-    oc.color[0] = d.mat.albedo.x; oc.color[1] = d.mat.albedo.y; oc.color[2] = d.mat.albedo.z; oc.color[3] = alpha;
-    oc.metallic = d.mat.metallic; oc.roughness = d.mat.roughness; oc.receiveShadow = d.mat.receiveShadow ? 1.f : 0.f;
-    oc.texInfo[0] = d.tw; oc.texInfo[1] = d.th;
-    oc.texInfo[2] = render::packShaderInfo(d.tw > 0.f, d.mat.shaderMode, d.mat.clearcoat, d.mat.transmission, 3u, d.mat.sspEnabled);    // Material avancado nas sobras do layout de 160 B: tiling xy em pad/texInfo.w, offset xy em emissive.w/fogColor.w,
-    // forca do normal map + alpha cutoff empacotados em fogParams.w (fillFog zera, entao grava depois dele).
-    oc.pad = d.mat.uvTiling[0]; oc.texInfo[3] = d.mat.uvTiling[1];
-    oc.emissive[3] = d.mat.uvOffset[0];
-    oc.emissive[0] = d.mat.emissive.x; oc.emissive[1] = d.mat.emissive.y; oc.emissive[2] = d.mat.emissive.z;
-    fillFog(oc, d.mat);
-    oc.fogColor[3] = d.mat.uvOffset[1];
-    oc.fogParams[3] = packMaterialExtra(d.mat.normalMap ? d.mat.normalStrength : 0.f, d.mat.alphaCutoff);
-    InstanceGPU inst{};
-    std::memcpy(inst.world, &oc.world, sizeof oc.world);
-    std::memcpy(inst.color, oc.color, sizeof oc.color);
-    inst.metallic = oc.metallic; inst.roughness = oc.roughness; inst.receiveShadow = oc.receiveShadow; inst.pad = oc.pad;
-    std::memcpy(inst.texInfo, oc.texInfo, sizeof oc.texInfo);
-    std::memcpy(inst.emissive, oc.emissive, sizeof oc.emissive);
-    std::memcpy(inst.fogColor, oc.fogColor, sizeof oc.fogColor);
-    std::memcpy(inst.fogParams, oc.fogParams, sizeof oc.fogParams);
+    InstanceGPU inst;
+    std::memcpy(inst.world, &d.world, sizeof inst.world);
+    inst.color[0] = d.mat.albedo.x; inst.color[1] = d.mat.albedo.y; inst.color[2] = d.mat.albedo.z; inst.color[3] = alpha;
+    inst.metallic = d.mat.metallic; inst.roughness = d.mat.roughness; inst.receiveShadow = d.mat.receiveShadow ? 1.f : 0.f;
+    // Material avancado nas sobras do layout de 160 B: tiling xy em pad/texInfo.w, offset xy em emissive.w/fogColor.w,
+    // forca do normal map + alpha cutoff empacotados em fogParams.w.
+    inst.pad = d.mat.uvTiling[0];
+    inst.texInfo[0] = d.tw; inst.texInfo[1] = d.th;
+    inst.texInfo[2] = render::packShaderInfo(d.tw > 0.f, d.mat.shaderMode, d.mat.clearcoat, d.mat.transmission, 3u, d.mat.sspEnabled);
+    inst.texInfo[3] = d.mat.uvTiling[1];
+    inst.emissive[0] = d.mat.emissive.x; inst.emissive[1] = d.mat.emissive.y; inst.emissive[2] = d.mat.emissive.z;
+    inst.emissive[3] = d.mat.uvOffset[0];
+    inst.fogColor[0] = d.mat.fogColor.x; inst.fogColor[1] = d.mat.fogColor.y; inst.fogColor[2] = d.mat.fogColor.z;
+    inst.fogColor[3] = d.mat.uvOffset[1];
+    inst.fogParams[0] = d.mat.fogStart; inst.fogParams[1] = d.mat.fogEnd; inst.fogParams[2] = d.mat.fogAmount;
+    inst.fogParams[3] = packMaterialExtra(d.mat.normalMap ? d.mat.normalStrength : 0.f, d.mat.alphaCutoff);
     return inst;
   }
 
@@ -3837,7 +3910,7 @@ private:
     it->second.lastUse = frame_;
     for (auto i = hizSets_.begin(); i != hizSets_.end();) {
       const u64 age = frame_ - i->second.lastUse;
-      if (age > 120 || (hizSets_.size() > 3 && age >= 2)) { destroyHiz(i->second); i = hizSets_.erase(i); } else ++i;
+      if ((hizSets_.size() > 2 && age > 120) || (hizSets_.size() > 3 && age >= 2)) { destroyHiz(i->second); i = hizSets_.erase(i); } else ++i;
     }
     return &it->second;
   }

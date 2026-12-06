@@ -8,7 +8,7 @@ Caminhos abaixo são relativos à raiz do repositório. Linhas referem-se aos ar
 
 ### 1.1 Onde está a física
 
-- Biblioteca header-only em `engine/physics/include/tool/physics/`.
+- Biblioteca header-only em `engine/physics/include/tool/physics/` (caminho atual: `third_party/Newtoon/include/tool/physics/`; verificado no código em 2026-12-06).
 - `newtoon_world.hpp` (2681 linhas): `class PhysicsWorld` (linha 23). É o núcleo 3D.
 - `newtoon_types.hpp` (430 linhas): `Transform` (176), `Rigidbody` (183, 120 B), `Collider` (246), `PhysicsBodyColdData` (264), `PhysicsBodyStorage` SoA (288), `SimulationLodConfig` (407), `PhysicsIsland` (418).
 - `newtoon_bvh.hpp` (555 linhas): BVH de 4 filhos (BVH4), com build por Morton, refit parcial e refit completo.
@@ -293,3 +293,10 @@ Resumo do que foi feito depois da seção 8. Detalhes e números em [51_DESIGN_F
 6. Cenas B, C e D da fase 0, e medição com mais núcleos: não feitas.
 7. Opção de faixa lenta no editor (Settings > Physics): não feita. A opção existe só no código.
 
+
+## F5: estabilidade de FPS no Play (limite de passos)
+
+- O Play limita o dt da simulacao a 1/30 s, `maxStepsPerFrame = 3` e `stepBudgetMs = 4` (`apps/editor/editor_play.hpp`). Um quadro de 55 ms deixa de gerar 3 a 5 passos no quadro seguinte.
+- Corte por limite ou orcamento: so os passos inteiros atrasados sao descartados; a fracao do acumulador fica (`fmod`). Antes o acumulador ia a 0 e `Alpha()` valia 0, entao um quadro desenhava a pose anterior.
+- Novo `PhysicsWorld::lastStepCount()` (passos do ultimo `Simulate`), ainda nao ligado ao profiler/console.
+- Testes: `third_party/Newtoon/tests/standalone_tests.cpp` (secao 5). `tests/test_physics.cpp` passou a usar um mundo novo no caso "exatamente 5 passos".

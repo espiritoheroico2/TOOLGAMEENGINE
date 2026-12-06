@@ -37,6 +37,17 @@ add_executable(tool_canvas_tests main.cpp test_canvas.cpp)
 target_link_libraries(tool_canvas_tests PRIVATE tool::canvas)
 add_test(NAME tool_canvas_tests COMMAND tool_canvas_tests)
 
+# Robustez e matematica (fila doc 62, Q-034/Q-035/C): executaveis proprios com main simples.
+add_executable(tool_json_nonfinite_tests test_json_nonfinite.cpp)
+target_link_libraries(tool_json_nonfinite_tests PRIVATE tool::scene)
+add_test(NAME Core.JsonNonFinite COMMAND tool_json_nonfinite_tests)
+add_executable(tool_mass_degenerate_tests test_mass_degenerate.cpp)
+target_link_libraries(tool_mass_degenerate_tests PRIVATE tool::physics)
+add_test(NAME Physics.MassDegenerate COMMAND tool_mass_degenerate_tests)
+add_executable(tool_camera_math_tests test_camera_math.cpp)
+target_link_libraries(tool_camera_math_tests PRIVATE tool::render)
+add_test(NAME Render.CameraMath COMMAND tool_camera_math_tests)
+
 # Particulas (engine/particles): executavel proprio de testes e benchmark de 1 milhao de particulas (sem add_test; rodar manualmente).
 add_executable(tool_particles_tests main.cpp test_particles.cpp)
 target_link_libraries(tool_particles_tests PRIVATE tool::particles)

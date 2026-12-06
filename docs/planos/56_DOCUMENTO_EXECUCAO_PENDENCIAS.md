@@ -38,6 +38,32 @@ no selftest, mas não foi conferido na tela).
 
 ---
 
+## 1.1 Atualização de 2026-12-06 (Auditoria, Correções Críticas, Otimizações e Console A–C)
+
+- **Correções críticas aplicadas:**
+  - Corrigido fallback GPU→CPU causado por `lpEmBuf_` nulo no DXR quando GI está desligado (`gpu_renderer.hpp`).
+  - Corrigida redefinição FXC SM 5.0 e aplicado orçamento de raios por distância em `rt_lightprism.hlsl`.
+  - Corrigida a ordem do modo Híbrido RT: GI/AO (Light Prism) agora executam antes de Reflexos DXR (`gpu_renderer.hpp`).
+  - Corrigido o reset global de Motion Vectors (`mvHist_`) disparado por vista ortográfica (`gpu_renderer.hpp`).
+  - Eliminado `ExportFlat` por quadro em cena estática via assinatura `lpGpuSentSig_` (`editor_state.hpp`).
+- **Otimizações de ECS / GPU / C++20 aplicadas:**
+  - `world.hpp`: hoist de `findStorage<Ts>()` fora do loop + `eachRead` zero-copy.
+  - `gpu_scene.hpp`: eliminação de `initializer_list` por vértice + buffer reutilizável `groupsScratch_`.
+  - `em_sync.hpp`: skip de rescan de `VoxelChunk` inalterado + `unordered_map` + `extraSpecs` reutilizado.
+  - `gpu_renderer.hpp`: `makeInstanceGPU` direto + `packVertices` + cache `tlasSig_`.
+- **Console Interativo retomado (Etapas A, B e C — FEITO):**
+  - Parser, registro e comandos base (`console_cmd.hpp`, `console_commands.hpp`, `ecs_test.hpp`, `editor_state.hpp`, `main.cpp`, `selftest.hpp`).
+  - Leitura: `scene.list`, `obj.info`, `settings.get`, `profiler.stats`.
+  - Controle para testes: `play`, `stop`, `camera.move`, `camera.orbit`, `settings.set`, `profiler.export`, `wait <quadros>`.
+- **Próximos gargalos identificados na auditoria (backlog priorizado):**
+  1. `BatchCB` por `(group, LOD)` e `runMotionVectors` 1-instância/draw.
+  2. Texturas single-slot (`sunVisTex_`, `fxaaOut_`, `postFxOut_`, `fsr4*`, `tyndallOut_`) recriadas quando Scene e Game têm tamanhos diferentes.
+  3. `WaitForIdle()` síncrono em `buildBlas`/`buildTlas`.
+  4. `Bvh::Refit()` dinâmico e compactação de BLAS.
+  5. Etapa D do Console Interativo: canal local (pipe/TCP) com token por sessão + log de auditoria.
+
+---
+
 ## 1.5 Processos e Pipelines Implementados (Ray Tracing, Iluminação e Lotes GPU)
 
 ### Fluxo de Ray Tracing na GPU (`D3D12` e `Vulkan`)

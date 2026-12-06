@@ -42,6 +42,7 @@ Notable changes to SpriteUI are documented here. This project has not published 
 
 - Corrected MSDF screen-space coverage by converting the atlas `pxRange` from texels using the texture dimensions before applying UV derivatives.
 - Centralized focus-candidate validation for spatial and semantic navigation without changing routing behavior.
+- ToolEngine editor adapter (no library change): a click taken by a menu, dropdown, context menu, dock tab or window no longer reaches the Scene/Game viewport underneath (press, drag or release), including the click that only closes a popup (`apps/editor/press_owner.hpp`).
 
 ### Still out of scope
 

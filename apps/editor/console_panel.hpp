@@ -557,13 +557,7 @@ class ConsolePanel {
 
   // ---------- Texto: medida, corte e itens ----------
   ST::TextLayoutResult layoutOf(const std::string& utf8, float size) const {
-    ST::TextLayoutConfig cfg;
-    cfg.fontSize = size;
-    cfg.alignment = ST::TextAlignment::Left;
-    cfg.wrap = ST::TextWrap::None;
-    const ST::TruetypeAtlas& atlas = text_.atlasFor(size);
-    const auto glyphs = ST::ShapeTruetype(utf8, atlas);
-    return ST::LayoutText(utf8, glyphs, atlas.metrics, cfg);
+    return *text_.line(utf8, size);   // medida guardada entre quadros
   }
 
   // Texto quebrado por palavra em maxW (uma linha do log pode ocupar varias).
@@ -578,7 +572,7 @@ class ConsolePanel {
     return ST::LayoutText(utf8, glyphs, atlas.metrics, cfg);
   }
 
-  float textWidth(const std::string& s, float size) const { return layoutOf(s, size).size.x; }
+  float textWidth(const std::string& s, float size) const { return text_.line(s, size)->size.x; }
 
   // Corta com "..." para caber em maxW (uma linha). Nao corta no meio de um caractere UTF-8.
   std::string fit(const std::string& s, float size, float maxW) const {

@@ -13,12 +13,14 @@
 // A VRAM do motor (texturas e buffers que ele criou) tambem nao e rastreada aqui: e o uso do PROCESSO, como o driver informa.
 #pragma once
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 #if defined(_WIN32)
@@ -65,27 +67,66 @@ struct SysSnapshot {
   // Cache
   std::vector<CacheLevel> caches;
   std::string cacheNote;
+  double sampleMs = 0;                  // maior custo de uma amostra ate agora (roda em outra thread)
 };
 
 class SysMonitor {
 public:
   static constexpr double kInterval = 0.5;   // segundos entre amostras (barato, mas nao precisa ser por quadro)
 
-  SysMonitor() { loadStatic(); }
+  SysMonitor() { loadStatic(); snap_ = next_; }
 
-  // Chamado a cada quadro: so amostra a cada kInterval segundos.
+  // Chamado a cada quadro: dispara uma amostra a cada kInterval segundos, em outra thread, e recolhe a que ficou pronta. As
+  // consultas ao sistema e ao driver de video as vezes levam ~100 ms: na thread principal isso era um quadro perdido.
   void update(double nowSec) {
-    if (lastSample_ >= 0.0 && nowSec - lastSample_ < kInterval) return;
+    if (pending_ && state_.load(std::memory_order_acquire) == kDone) collect();
+    if (pending_ || (lastSample_ >= 0.0 && nowSec - lastSample_ < kInterval)) return;
     lastSample_ = nowSec;
-    sampleCpu(nowSec);
-    sampleRam();
-    sampleVram();
+    sampleAt_ = nowSec;
+    pending_ = true;
+    // Uma thread so, criada na primeira amostra: criar uma por amostra tambem travava (~40 ms) quando o sistema estava ocupado.
+    if (!worker_.joinable()) worker_ = std::thread([this] { run(); });
+    state_.store(kAsked, std::memory_order_release);
+    state_.notify_all();
+  }
+  // Espera a amostra em andamento (testes).
+  void wait() {
+    if (!pending_) return;
+    state_.wait(kAsked, std::memory_order_acquire);
+    collect();
   }
 
-  const SysSnapshot& get() const { return snap_; }
+  const SysSnapshot& get() const { return snap_; }   // ultima amostra completa
 
 private:
-  SysSnapshot snap_;
+  SysSnapshot snap_;           // so a thread principal
+  bool pending_ = false;       // so a thread principal: ha uma amostra pedida e ainda nao recolhida
+  // state_ passa a posse de next_, sampleAt_ e do estado das amostras: kAsked = da thread da amostra; nos outros, da principal.
+  enum : int { kIdle, kAsked, kDone, kQuit };
+  std::atomic<int> state_{kIdle};
+  std::thread worker_;
+  double sampleAt_ = 0.0;
+  SysSnapshot next_;
+  void run() {
+    for (int s; (s = state_.load(std::memory_order_acquire)) != kQuit;) {
+      if (s != kAsked) { state_.wait(s, std::memory_order_acquire); continue; }
+      const auto t0 = std::chrono::steady_clock::now();
+      sampleCpu(sampleAt_);
+      sampleRam();
+      sampleVram();
+      next_.sampleMs = std::max(next_.sampleMs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+      state_.store(kDone, std::memory_order_release);
+      state_.notify_all();
+    }
+  }
+  void collect() { snap_ = next_; pending_ = false; }
+  void stopWorker() {
+    if (!worker_.joinable()) return;
+    wait();
+    state_.store(kQuit, std::memory_order_release);
+    state_.notify_all();
+    worker_.join();
+  }
   double lastSample_ = -1.0;
   // estado para diferencas entre amostras
   struct CoreRaw { uint64_t idle = 0, total = 0; };
@@ -102,10 +143,10 @@ private:
     SYSTEM_INFO si{};
     GetSystemInfo(&si);
     cpuCount_ = std::max<int>(1, static_cast<int>(si.dwNumberOfProcessors));
-    snap_.coresOnline = cpuCount_;
+    next_.coresOnline = cpuCount_;
     // nome do processador: variavel de ambiente (so kernel32; nao exige linkar advapi32)
     char ident[256] = {};
-    if (GetEnvironmentVariableA("PROCESSOR_IDENTIFIER", ident, sizeof ident) > 0) snap_.cpuName = ident;
+    if (GetEnvironmentVariableA("PROCESSOR_IDENTIFIER", ident, sizeof ident) > 0) next_.cpuName = ident;
     // caches
     DWORD len = 0;
     GetLogicalProcessorInformation(nullptr, &len);
@@ -118,20 +159,20 @@ private:
           const CACHE_DESCRIPTOR& c = p.Cache;
           const char* t = c.Type == CacheData ? "Data" : c.Type == CacheInstruction ? "Instruction" : c.Type == CacheUnified ? "Unified" : "Trace";
           bool dup = false;
-          for (const auto& x : snap_.caches) if (x.level == c.Level && x.type == t) dup = true;
-          if (!dup) snap_.caches.push_back({static_cast<int>(c.Level), t, c.Size / 1024ull, c.LineSize});
+          for (const auto& x : next_.caches) if (x.level == c.Level && x.type == t) dup = true;
+          if (!dup) next_.caches.push_back({static_cast<int>(c.Level), t, c.Size / 1024ull, c.LineSize});
         }
       }
     }
 #elif defined(__linux__)
     cpuCount_ = std::max<int>(1, static_cast<int>(sysconf(_SC_NPROCESSORS_ONLN)));
-    snap_.coresOnline = cpuCount_;
+    next_.coresOnline = cpuCount_;
     if (FILE* f = std::fopen("/proc/cpuinfo", "r")) {
       char line[512];
       while (std::fgets(line, sizeof line, f)) {
         if (std::strncmp(line, "model name", 10) == 0) {
           const char* colon = std::strchr(line, ':');
-          if (colon) { snap_.cpuName = colon + 2; while (!snap_.cpuName.empty() && (snap_.cpuName.back() == '\n' || snap_.cpuName.back() == '\r')) snap_.cpuName.pop_back(); }
+          if (colon) { next_.cpuName = colon + 2; while (!next_.cpuName.empty() && (next_.cpuName.back() == '\n' || next_.cpuName.back() == '\r')) next_.cpuName.pop_back(); }
           break;
         }
       }
@@ -160,10 +201,10 @@ private:
       c.type = type;
       c.sizeKB = size.empty() ? 0 : static_cast<uint64_t>(std::strtoull(size.c_str(), nullptr, 10));
       c.lineBytes = static_cast<uint32_t>(std::strtoul(line.c_str(), nullptr, 10));
-      snap_.caches.push_back(c);
+      next_.caches.push_back(c);
     }
 #endif
-    if (snap_.caches.empty()) snap_.cacheNote = "not available on this system";
+    if (next_.caches.empty()) next_.cacheNote = "not available on this system";
   }
 
   // ---- CPU -------------------------------------------------------------------------------------------
@@ -227,27 +268,27 @@ private:
 #endif
     // diferencas entre a amostra anterior e esta
     if (havePrevCpu_ && cores.size() == prevCores_.size() && totAll > 0) {
-      snap_.core.assign(cores.size(), 0.f);
+      next_.core.assign(cores.size(), 0.f);
       int busy = 0;
       for (size_t i = 0; i < cores.size(); ++i) {
         const uint64_t dT = cores[i].total - prevCores_[i].total, dI = cores[i].idle - prevCores_[i].idle;
         const float pct = dT > 0 ? 100.f * static_cast<float>(dT - std::min(dI, dT)) / static_cast<float>(dT) : 0.f;
-        snap_.core[i] = pct;
+        next_.core[i] = pct;
         if (pct >= 25.f) ++busy;
       }
-      snap_.coresBusy = busy;
-      snap_.coresOnline = static_cast<int>(cores.size());
+      next_.coresBusy = busy;
+      next_.coresOnline = static_cast<int>(cores.size());
     }
     if (havePrevCpu_ && prevWall_ >= 0.0 && nowSec > prevWall_) {
       const double wallNs = (nowSec - prevWall_) * 1e9;
       const double dProc = static_cast<double>(procNs - std::min(procNs, prevProcNs_));
-      snap_.editorCpu = static_cast<float>(100.0 * dProc / (wallNs * cpuCount_));
-      snap_.editorCpu = std::clamp(snap_.editorCpu, 0.f, 100.f);
+      next_.editorCpu = static_cast<float>(100.0 * dProc / (wallNs * cpuCount_));
+      next_.editorCpu = std::clamp(next_.editorCpu, 0.f, 100.f);
       if (totAll > 0 && totAll >= prevTotAll_) {
         const uint64_t dAll = totAll - prevTotAll_, dIdle = totIdle - prevTotIdle_;
-        snap_.cpuTotal = dAll > 0 ? std::clamp(100.f * static_cast<float>(dAll - std::min(dIdle, dAll)) / static_cast<float>(dAll), 0.f, 100.f) : 0.f;
+        next_.cpuTotal = dAll > 0 ? std::clamp(100.f * static_cast<float>(dAll - std::min(dIdle, dAll)) / static_cast<float>(dAll), 0.f, 100.f) : 0.f;
       }
-      snap_.cpuOk = true;
+      next_.cpuOk = true;
     }
     prevCores_ = cores;
     prevProcNs_ = procNs; prevWall_ = nowSec;
@@ -262,9 +303,9 @@ private:
     MEMORYSTATUSEX m{};
     m.dwLength = sizeof m;
     if (GlobalMemoryStatusEx(&m)) {
-      snap_.ramTotalMB = static_cast<double>(m.ullTotalPhys) / (1024.0 * 1024.0);
-      snap_.ramUsedMB = static_cast<double>(m.ullTotalPhys - m.ullAvailPhys) / (1024.0 * 1024.0);
-      snap_.ramOk = true;
+      next_.ramTotalMB = static_cast<double>(m.ullTotalPhys) / (1024.0 * 1024.0);
+      next_.ramUsedMB = static_cast<double>(m.ullTotalPhys - m.ullAvailPhys) / (1024.0 * 1024.0);
+      next_.ramOk = true;
     }
 #elif defined(__linux__)
     if (FILE* f = std::fopen("/proc/meminfo", "r")) {
@@ -276,9 +317,9 @@ private:
       }
       std::fclose(f);
       if (total > 0) {
-        snap_.ramTotalMB = static_cast<double>(total) / 1024.0;
-        snap_.ramUsedMB = static_cast<double>(total - std::min(avail, total)) / 1024.0;
-        snap_.ramOk = true;
+        next_.ramTotalMB = static_cast<double>(total) / 1024.0;
+        next_.ramUsedMB = static_cast<double>(total - std::min(avail, total)) / 1024.0;
+        next_.ramOk = true;
       }
     }
 #endif
@@ -291,10 +332,10 @@ private:
     if (vramAdapter_) {
       DXGI_QUERY_VIDEO_MEMORY_INFO info{};
       if (SUCCEEDED(vramAdapter_->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) {
-        snap_.vramUsedMB = static_cast<double>(info.CurrentUsage) / (1024.0 * 1024.0);
-        snap_.vramBudgetMB = static_cast<double>(info.Budget) / (1024.0 * 1024.0);
-        snap_.vramOk = true;
-        snap_.vramNote.clear();
+        next_.vramUsedMB = static_cast<double>(info.CurrentUsage) / (1024.0 * 1024.0);
+        next_.vramBudgetMB = static_cast<double>(info.Budget) / (1024.0 * 1024.0);
+        next_.vramOk = true;
+        next_.vramNote.clear();
       }
     }
 #elif defined(__linux__)
@@ -310,7 +351,7 @@ private:
       };
       double used = 0, total = 0;
       if (readNum(vramPath_ + "/mem_info_vram_used", used) && readNum(vramPath_ + "/mem_info_vram_total", total)) {
-        snap_.vramUsedMB = used; snap_.vramBudgetMB = total; snap_.vramOk = true; snap_.vramNote.clear();
+        next_.vramUsedMB = used; next_.vramBudgetMB = total; next_.vramOk = true; next_.vramNote.clear();
       }
     }
 #endif
@@ -343,7 +384,7 @@ private:
       }
       // a DLL fica carregada enquanto o editor roda (o adaptador usa ela)
     }
-    if (!vramAdapter_) snap_.vramNote = "not available (no DXGI adapter)";
+    if (!vramAdapter_) next_.vramNote = "not available (no DXGI adapter)";
 #elif defined(__linux__)
     if (DIR* d = opendir("/sys/class/drm")) {
       while (dirent* e = readdir(d)) {
@@ -354,20 +395,21 @@ private:
       }
       closedir(d);
     }
-    if (vramPath_.empty()) snap_.vramNote = "not available on this GPU or driver (AMD amdgpu exposes it)";
+    if (vramPath_.empty()) next_.vramNote = "not available on this GPU or driver (AMD amdgpu exposes it)";
 #else
-    snap_.vramNote = "not available on this platform";
+    next_.vramNote = "not available on this platform";
 #endif
   }
 
 #if defined(_WIN32)
   IDXGIAdapter3* vramAdapter_ = nullptr;
 public:
-  ~SysMonitor() { if (vramAdapter_) vramAdapter_->Release(); }
+  ~SysMonitor() { stopWorker(); if (vramAdapter_) vramAdapter_->Release(); }
   SysMonitor(const SysMonitor&) = delete;
   SysMonitor& operator=(const SysMonitor&) = delete;
 #else
 public:
+  ~SysMonitor() { stopWorker(); }
   SysMonitor(const SysMonitor&) = delete;
   SysMonitor& operator=(const SysMonitor&) = delete;
 #endif

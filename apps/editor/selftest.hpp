@@ -1019,10 +1019,12 @@ inline int runSelfTest(const std::string& samplesDir) {
       const auto t0 = std::chrono::steady_clock::now();
       auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
       mon.update(secs());
+      mon.wait();
       volatile double sink = 0;
       const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(700);
       while (std::chrono::steady_clock::now() < until) sink = sink + 1.0;
       mon.update(secs());
+      mon.wait();   // a amostra roda em outra thread
       const editor::SysSnapshot& s2 = mon.get();
       check(s2.cpuOk, "system: CPU use is measured");
       check(s2.coresOnline >= 1 && s2.core.size() == static_cast<size_t>(s2.coresOnline), "system: one CPU value per core");
@@ -2748,6 +2750,9 @@ void main() {
       unsigned long long s = 0;
       for (int f = 0; f < 3; ++f) {
         const tool::u8* p = ed.renderView(cam, 160, 96, false, Zone::GameRender, nullptr);
+        // A leitura da GPU e assincrona (1-2 quadros atras): sem esperar, os 3 quadros podiam devolver a imagem de um teste
+        // anterior. Antes o WaitForIdle de buildBlas/buildTlas sincronizava isto por acidente (removido na Q-004).
+        ed.gpu.benchSync();
         s = 0;
         for (int i = 0; i < 160 * 96 * 4; ++i) s += p[i];
       }
@@ -2759,18 +2764,66 @@ void main() {
     // passaria sem o raio funcionar (fallback silencioso).
     const bool rayActive = ed.gpu.sunShadowActive();
     const unsigned long long margin = 160ull * 96 * 4 / 200;   // 0,5% da soma: acima do ruido de ponto flutuante
-    const unsigned long long sCsm = frameSum(true, false);
-    (void)sCsm;
     if (kApi == 3)
       check(rayActive && sRtShadow + margin < sNoShadow, "gpu RT sun shadow (D3D12): the ray-traced visibility is active and darkens the frame");
     else
       check(rayActive && sRtShadow + margin < sNoShadow, "gpu RT sun shadow (Vulkan): the ray-traced visibility is active and darkens the frame");
+    { // copia de vista na GPU (duas vistas na tela): identica ao original, reaproveitada, e a 2a vista nao altera a copia da 1a
+      const tool::rhi::TextureId outTex = ed.gpu.outputTexture();
+      const tool::rhi::TextureId c1 = ed.gpuDev->copyTexture(outTex, {});
+      std::vector<tool::u8> orig, copy, after; tool::u32 ow = 0, oh = 0, cw = 0, ch = 0;
+      const bool okRead = ed.gpuDev->readTexture(outTex, orig, ow, oh) && ed.gpuDev->readTexture(c1, copy, cw, ch);
+      check(okRead && ow == cw && oh == ch && !orig.empty() && orig == copy, (std::string("gpu view copy (") + (kApi == 3 ? "D3D12" : "Vulkan") + "): the copy has the same pixels").c_str());
+      (void)frameSum(false, false);   // outra imagem em gpu.out_
+      const bool okAfter = ed.gpuDev->readTexture(c1, after, cw, ch);
+      const tool::rhi::TextureId c2 = ed.gpuDev->copyTexture(ed.gpu.outputTexture(), c1);
+      check(okAfter && after == copy && c2.index == c1.index && c2.generation == c1.generation, (std::string("gpu view copy (") + (kApi == 3 ? "D3D12" : "Vulkan") + "): another view leaves the copy intact and the texture is reused").c_str());
+      ed.gpuDev->destroy(c2);
+    }
     ed.destroy(block); ed.destroy(ground); ed.destroy(lightE);
     L.shadows = savedShadows; L.rtShadows = savedRt; L.rayTracing = savedRay;
   }
   }
   if (ed.apiActive != savedApiRt) ed.applyApi(savedApiRt);
 #endif
+
+  { // Q-008: mover um objeto so reajusta a BVH de RT (Refit); objeto novo ou removido refaz a arvore. O resultado tem que ser igual.
+#ifdef TOOL_EDITOR_GPU
+    const int savedApiBvh = ed.apiActive;
+    if (ed.apiActive != 0) ed.applyApi(0);
+#endif
+    auto& L = ed.sceneInfo.render.lighting;
+    const tool::LightingSettings savedL = L;
+    L.rayTracing = true; L.rtAo = true; L.rtAoRays = 1;
+    tool::Entity a = ed.makeMesh("BvhRefitA", 0, 40.f, 0.f, 0.f);
+    tool::Entity b = ed.makeMesh("BvhRefitB", 0, 44.f, 0.f, 0.f);
+    tool::Camera cam; cam.eye = {42.f, 3.f, 8.f}; cam.target = {42.f, 0.f, 0.f};
+    auto frame = [&] { (void)ed.renderView(cam, 32, 32, false, Zone::GameRender, nullptr); };
+    // Distancia do raio vertical em x: negativa se nao acertou.
+    auto down = [](const LightPrism::Rt::Bvh& bvh, float x) {
+      LightPrism::Rt::Ray r; r.origin = {x, 10.f, 0.05f}; r.dir = {0.f, -1.f, 0.f}; r.tMin = 0.f; r.tMax = 30.f;
+      LightPrism::Rt::Hit h; return bvh.Intersect(r, h) ? h.t : -1.f;
+    };
+    frame();
+    const std::uint32_t b0 = ed.rtBvhBuilds, r0 = ed.rtBvhRefits;
+    frame();
+    check(ed.rtBvhBuilds == b0 && ed.rtBvhRefits == r0, "RT BVH: cena parada nao refaz nem reajusta");
+    ed.scene.world().get<Transform>(a)->pos[1] = 2.f;
+    frame();
+    check(ed.rtBvhBuilds == b0 && ed.rtBvhRefits == r0 + 1, "RT BVH: objeto que se move so reajusta (Refit)");
+    LightPrism::Rt::Bvh fresh; fresh.Build(ed.rtTris_);
+    check(ed.rtBvh_ && std::fabs(down(*ed.rtBvh_, 40.05f) - 7.5f) < 1e-3f && std::fabs(down(*ed.rtBvh_, 40.05f) - down(fresh, 40.05f)) < 1e-4f &&
+              std::fabs(down(*ed.rtBvh_, 44.05f) - down(fresh, 44.05f)) < 1e-4f && down(*ed.rtBvh_, 42.f) == down(fresh, 42.f),
+          "RT BVH: depois do Refit os raios acertam a posicao nova, igual a arvore refeita");
+    ed.destroy(b);
+    frame();
+    check(ed.rtBvhBuilds == b0 + 1 && ed.rtBvh_ && down(*ed.rtBvh_, 44.05f) != 9.5f, "RT BVH: objeto removido refaz a arvore e some dos raios");
+    ed.destroy(a);
+    L = savedL;
+#ifdef TOOL_EDITOR_GPU
+    if (ed.apiActive != savedApiBvh) ed.applyApi(savedApiBvh);
+#endif
+  }
 
   // ============================================================================
   // PROTOCOLO AUTOMATIZADO 1 â€” Idle, PointLight Shadow Seam & LightProbe
@@ -3485,6 +3538,21 @@ void main() {
         gr.end();
         check(gr.sunShadowActive() && gr.rtReflectionsActive(), (std::string("GPU RT completo (") + tag + "): SunSoft + Reflections + GI + AO + LocalShadows executam via RayQuery").c_str());
 
+        { // Regressao lpEmBuf_: DXR Reflexos sem GI/Sombras (e sem BVH Light Prism) executa limpo
+          tool::LightingSettings rlsReflOnly;
+          rlsReflOnly.rayTracing = true; rlsReflOnly.rtBackend = 0;
+          rlsReflOnly.rtReflections = true; rlsReflOnly.rtReflectionDistance = 40.f;
+          rlsReflOnly.rtGi = false; rlsReflOnly.rtShadows = false;
+          rig.configure(rlsReflOnly);
+          (void)rig.build(lights, {0.3f, 0.4f, 0.5f}, cam.eye, vm, pm.m[0][0], pm.m[1][1], cam.nearZ, cam.farZ);
+          gr.begin(cam, {0.2f, 0.3f, 0.4f});
+          gr.setLighting(rig, vm, pm, false);
+          gr.draw(ed.plane, tool::Mat4::identity(), floorMat);
+          gr.draw(ed.cube, tool::Mat4::translation({0.f, 1.f, 0.f}), boxMat);
+          gr.end();
+          check(gr.rtReflectionsActive(), (std::string("GPU RT DXR sem GI (") + tag + "): rtReflections executa limpo sem lpEmBuf_ nulo").c_str());
+        }
+
         // Light Prism GPU BVH (rtBackend=1, Half res + Denoiser bilateral) + Modo Hibrido (rtBackend=3: DXR + Light Prism)
         if (gr.rtLightPrismReady()) {
           std::vector<LightPrism::Rt::Triangle> btris;
@@ -3779,6 +3847,85 @@ void main() {
       check(foundPt, "ParticleFxComp: collectLights emite luz dinamica com ruido de flicker");
       ed.scene.world().destroy(pe2);
       ed.scene.world().destroy(pe);
+    }
+    // Console interativo (etapas B-D): leitura, controle, fila com adiamento, camera do Game em Play e perf
+    {
+      editor::ConsoleHost& host = editor::consoleHostOf(ed);
+      auto run = [&](const std::string& line) { return host.runNow(line); };
+      const bool prevFreeFly = ed.freeFly;
+      const auto prevShadows = ed.sceneInfo.render.lighting.shadows;
+      const auto prevBackend = ed.sceneInfo.render.lighting.rtBackend;
+      tool::Entity madeCam{};
+      if (ed.principalCameras().empty()) madeCam = ed.makeCamera(true);
+
+      // B: leitura
+      const auto sl = run("scene.list");
+      check(sl.ok && sl.dataJson.find("\"total\":0") == std::string::npos && sl.dataJson.find("\"entities\":[{") != std::string::npos, "console: scene.list devolve entidades");
+      const tool::Entity camEnt = ed.principalCameras()[0];
+      const std::string camName = ed.scene.world().get<Name>(camEnt) ? ed.scene.world().get<Name>(camEnt)->text : "";
+      const auto oi = run("obj.info \"" + camName + "\"");
+      check(oi.ok && oi.dataJson.find("\"Camera\"") != std::string::npos && oi.dataJson.find("\"pos\":[") != std::string::npos, "console: obj.info de um objeto conhecido (camera Principal)");
+      check(run("obj.info nome_que_nao_existe_xyz").code == "not_found", "console: obj.info de nome inexistente = not_found");
+      check(run("settings.get").ok && run("settings.get").text.find("rayTracing") != std::string::npos, "console: settings.get sem chave lista as chaves");
+      check(run("settings.get shadows").ok && run("settings.get shadows").dataJson.find("\"value\":") != std::string::npos, "console: settings.get shadows");
+      check(run("settings.get chave_xyz").code == "bad_arg", "console: settings.get de chave desconhecida = bad_arg");
+      check(run("profiler.stats").ok && run("profiler.stats").dataJson.find("\"fps\":") != std::string::npos, "console: profiler.stats");
+      check(run("sys.info").ok && run("sys.info").dataJson.find("\"logicalCores\":") != std::string::npos, "console: sys.info");
+
+      // C: settings.set ida e volta, faixa e tipo
+      check(run("settings.set shadows false").ok && !ed.sceneInfo.render.lighting.shadows && run("settings.get shadows").text.find("false") != std::string::npos, "console: settings.set shadows false e settings.get volta false");
+      check(run("settings.set shadows true").ok && ed.sceneInfo.render.lighting.shadows, "console: settings.set shadows true");
+      ed.settingsDirty = false;
+      check(run("settings.set rtBackend 2").ok && ed.sceneInfo.render.lighting.rtBackend == 2 && ed.settingsDirty, "console: settings.set rtBackend 2 marca a cena como alterada");
+      check(run("settings.set rtBackend 9").code == "bad_arg" && ed.sceneInfo.render.lighting.rtBackend == 2, "console: settings.set fora da faixa = bad_arg e nao altera");
+      check(run("settings.set shadows talvez").code == "bad_arg", "console: settings.set de tipo errado = bad_arg");
+      ed.sceneInfo.render.lighting.shadows = prevShadows;
+      ed.sceneInfo.render.lighting.rtBackend = prevBackend;
+
+      // C: play/stop e camera.move (a camera do Game em Play muda de posicao)
+      const Transform camBefore = *ed.scene.world().get<Transform>(camEnt);
+      check(run("play").ok && ed.playing, "console: play inicia o Play");
+      const tool::Camera gameBefore = ed.cameraFor(camEnt);
+      check(run("camera.move 11 12 13 30 -10").ok, "console: camera.move em Play");
+      const tool::Camera gameAfter = ed.cameraFor(ed.principalCameras()[0]);
+      check(std::fabs(gameAfter.eye.x - 11.f) < 1e-3f && std::fabs(gameAfter.eye.y - 12.f) < 1e-3f && std::fabs(gameAfter.eye.z - 13.f) < 1e-3f &&
+                (std::fabs(gameAfter.eye.x - gameBefore.eye.x) > 1e-3f || std::fabs(gameAfter.eye.y - gameBefore.eye.y) > 1e-3f),
+            "console: em Play, camera.move muda a posicao da camera que a vista Game usa");
+      check(run("camera.move 1 2 abc").code == "bad_arg", "console: camera.move com numero invalido = bad_arg");
+      check(run("stop").ok && !ed.playing, "console: stop encerra o Play");
+      host.tick();   // restaura o Transform da camera movida pelo console (Play sem snapshot)
+      const auto camsAfterStop = ed.principalCameras();   // o Stop com snapshot recria as entidades: busca de novo
+      const Transform* camRestoredPtr = camsAfterStop.empty() ? nullptr : ed.scene.world().get<Transform>(camsAfterStop[0]);
+      const Transform camRestored = camRestoredPtr ? *camRestoredPtr : Transform{};
+      check(camRestoredPtr != nullptr && std::fabs(camRestored.pos[0] - camBefore.pos[0]) < 1e-4f && std::fabs(camRestored.pos[1] - camBefore.pos[1]) < 1e-4f &&
+                std::fabs(camRestored.rot[1] - camBefore.rot[1]) < 1e-4f, "console: ao parar o Play a camera volta onde estava");
+      check(run("camera.move 3 4 5").ok && ed.freeFly && std::fabs(ed.flyPos.x - 3.f) < 1e-4f && std::fabs(ed.flyPos.z - 5.f) < 1e-4f, "console: fora do Play, camera.move posiciona a camera da Scene");
+
+      // fila: wait segura so a origem do painel; orbit gira um passo por quadro
+      ed.freeFly = false;
+      host.submitPanel("wait 2");
+      host.submitPanel("echo selftest_pos_wait_9");
+      host.tick();
+      check(!host.deliveredText("selftest_pos_wait_9"), "console: wait segura o proximo comando da fila");
+      host.tick(); host.tick(); host.tick();
+      check(host.deliveredText("selftest_pos_wait_9"), "console: depois de N quadros a fila segue");
+      const float yaw0 = ed.yaw;
+      host.submitPanel("camera.orbit 5 10");
+      for (int i = 0; i < 4; ++i) host.tick();
+      check(std::fabs(ed.yaw - yaw0) > 0.05f, "console: camera.orbit gira a camera a cada quadro");
+      for (int i = 0; i < 14; ++i) host.tick();
+      check(!host.busy(), "console: orbit termina depois dos quadros pedidos");
+      check(run("camera.orbit 1 0").code == "bad_arg" && run("camera.orbit 1 3601").code == "bad_arg" && run("wait 0").code == "bad_arg", "console: quadros fora de 1..3600 = bad_arg");
+      check(run("perf.bench 5").code == "bad_arg", "console: perf.bench com menos de 10 quadros = bad_arg");
+
+      // perf.bench: roda 20 quadros pela fila e responde com data
+      host.submitPanel("perf.bench 20 0");
+      for (int i = 0; i < 80 && host.busy(); ++i) { ed.prof.beginFrame(); host.tick(); }
+      check(host.deliveredStartsWith("bench: 20 quadros"), "console: perf.bench termina e responde com as estatisticas");
+
+      if (ed.playing) ed.stopPlay();
+      if (ed.scene.world().alive(madeCam)) ed.scene.world().destroy(madeCam);
+      ed.freeFly = prevFreeFly;
     }
   }
 

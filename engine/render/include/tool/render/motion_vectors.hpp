@@ -28,6 +28,16 @@ struct MotionUv {
 // NDC (y para cima) -> UV (y para baixo): metade da escala e y invertido.
 inline MotionUv ndcToUv(MotionNdc n) { return {n.x * 0.5f, -n.y * 0.5f}; }
 
+// Corte de camera por giro: o limite vem da VELOCIDADE angular (graus/s) e nao de um valor fixo por quadro. Com limite fixo de 60
+// graus/quadro, a 15 FPS um giro comum de mouse (~1000 graus/s) cortava a historia do RT-accum justamente quando o FPS esta baixo.
+// 3600 graus/s * (1/60 s) = 60 graus: a 60 FPS ou mais o comportamento antigo (piso de 60 graus por quadro) fica igual.
+// O teto de 150 graus mantem a meia-volta quase total como corte mesmo com dt grande (dot nunca passa de -1).
+inline f32 cameraTurnCutMinDot(f32 dtSeconds) {
+  constexpr f32 kDegPerSec = 3600.f, kFloorDeg = 60.f, kCapDeg = 150.f, kRad = 3.14159265f / 180.f;
+  const f32 deg = dtSeconds > 0.f ? std::min(std::max(kDegPerSec * dtSeconds, kFloorDeg), kCapDeg) : kFloorDeg;
+  return std::cos(deg * kRad);
+}
+
 // Memoria do quadro anterior de uma vista. Scene e Game sao vistas separadas: cada uma precisa da sua.
 struct MotionHistory {
   Mat4 prevViewProj{};
@@ -45,10 +55,11 @@ struct MotionHistory {
     return prev;
   }
 
-  // Como step(), mas detecta corte de camera: salto maior que maxJump metros ou giro maior que ~60 graus em um quadro
+  // Como step(), mas detecta corte de camera: salto maior que maxJump metros ou giro acima do limite de cameraTurnCutMinDot(dt)
   // zera a historia (a velocidade desse quadro seria lixo e o historico temporal deve ser descartado).
-  Mat4 step(const Mat4& cur, Vec3 eye, Vec3 fwd, f32 maxJump = 25.f) {
-    if (valid && (length(eye - prevEye) > maxJump || dot(fwd, prevFwd) < 0.5f)) valid = false;
+  // dt = duracao do quadro em segundos (padrao 1/60: o piso de 60 graus).
+  Mat4 step(const Mat4& cur, Vec3 eye, Vec3 fwd, f32 maxJump = 25.f, f32 dt = 1.f / 60.f) {
+    if (valid && (length(eye - prevEye) > maxJump || dot(fwd, prevFwd) < cameraTurnCutMinDot(dt))) valid = false;
     prevEye = eye; prevFwd = fwd;
     return step(cur);
   }

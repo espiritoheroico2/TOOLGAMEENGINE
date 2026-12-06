@@ -48,6 +48,7 @@ enum class Zone : int {
   DrawList,            // dentro de GpuRender ou CpuRender: material, LOD, culling por objeto e lista de desenho
   // Fases da fisica Newtoon (world.stats, soma dos passos do quadro): cada uma esta DENTRO de Physics.
   PhysicsIntegrate, PhysicsPrepare, PhysicsBroadphase, PhysicsNarrowphase, PhysicsSolver, PhysicsCCD, PhysicsFinish,
+  RtBvh,               // dentro de GpuRender: montar/ajustar a BVH do Light Prism e enviar para a GPU
   Count
 };
 inline const char* zoneName(Zone z) {
@@ -58,7 +59,8 @@ inline const char* zoneName(Zone z) {
                             "  Scene prep > lights, shadow signature", "  Scene prep > occlusion buffer",
                             "  Render > culling + draw list",
                             "  Physics > integrate", "  Physics > prepare", "  Physics > broadphase", "  Physics > narrowphase",
-                            "  Physics > solver", "  Physics > CCD", "  Physics > finish"};
+                            "  Physics > solver", "  Physics > CCD", "  Physics > finish",
+                            "  Render > ray tracing BVH"};
   static_assert(sizeof(n) / sizeof(n[0]) == static_cast<size_t>(Zone::Count), "um nome por zona");
   return n[static_cast<int>(z)];
 }
@@ -123,20 +125,20 @@ struct FrameProfiler {
   // Registro de quadros lentos (TOOL_SPIKE_LOG=1 ou =<ms>): cada quadro acima do limite vira uma linha em spikes.log, na pasta
   // atual do editor (a do ToolEditor.exe, para onde ele troca ao abrir), com o tempo de cada zona naquele quadro. Desligado sem a variavel (custo zero).
   float spikeThresholdMs = spike_log::thresholdFromEnv(std::getenv("TOOL_SPIKE_LOG"));
-  FILE* spikeFile = nullptr;
+  spike_log::Writer spikeWriter{"spikes.log"};
   std::uint64_t frameIndex = 0;
-
-  ~FrameProfiler() { if (spikeFile) std::fclose(spikeFile); }
+  std::string (*spikeDetail)(bool frameDone) = nullptr;   // trechos do quadro (main.cpp liga em passCpuLog); true = descarta e comeca outro quadro
+  float sysMs = 0.f;                                        // custo de SysMonitor::update neste quadro (fica fora das zonas)
 
   void logSpike(float ms) {
     const float work = std::max(0.f, ms - waitMs - cur[static_cast<size_t>(Zone::Present)]);
     spike_log::ZoneTime zones[static_cast<size_t>(Zone::Count)];
     for (size_t z = 0; z < static_cast<size_t>(Zone::Count); ++z) zones[z] = {zoneName(static_cast<Zone>(z)), cur[z]};
     const std::string line = spike_log::formatLine(frameIndex, ms, work, waitMs, zones, static_cast<size_t>(Zone::Count));
-    if (!spikeFile) spikeFile = std::fopen("spikes.log", "a");
-    if (!spikeFile) { spikeThresholdMs = 0.f; return; }   // sem permissao de escrita: desliga em vez de tentar todo quadro
-    std::fprintf(spikeFile, "%s | views %u draws %u\n", line.c_str(), counters.views, counters.draws);
-    std::fflush(spikeFile);   // a linha fica no disco mesmo se o editor fechar de repente
+    const std::string detail = spikeDetail ? spikeDetail(false) : std::string();
+    char tail[128];
+    std::snprintf(tail, sizeof tail, " | sys %.1f (sample %.1f) | views %u draws %u | ", static_cast<double>(sysMs), sys.get().sampleMs, counters.views, counters.draws);
+    spikeWriter.add(line + tail + detail);
   }
 
   void beginFrame() {
@@ -144,7 +146,8 @@ struct FrameProfiler {
     const float ms = std::chrono::duration<float, std::milli>(now - frameStart).count();
     frameStart = now;
     ++frameIndex;
-    if (spikeThresholdMs > 0.f && ms >= spikeThresholdMs) logSpike(ms);
+    if (spikeThresholdMs > 0.f && ms - waitMs >= spikeThresholdMs) logSpike(ms);   // a espera ociosa ou do limite de FPS nao e lentidao
+    if (spikeDetail) (void)spikeDetail(true);
     if (!paused) {
       frameMs[static_cast<size_t>(head)] = ms;
       for (size_t z = 0; z < static_cast<size_t>(Zone::Count); ++z) {
@@ -156,7 +159,9 @@ struct FrameProfiler {
     waitMs = 0;
     std::memset(cur, 0, sizeof cur);
     last = counters; counters = FrameCounters{};
+    const auto sysStart = Clock::now();
     sys.update(std::chrono::duration<double>(now.time_since_epoch()).count());
+    sysMs = std::chrono::duration<float, std::milli>(Clock::now() - sysStart).count();
     if ((++memTick & 31) == 1) { memoryMB = processMemoryMB(); peakMemoryMB = std::max(peakMemoryMB, memoryMB); } // memoria: 1 leitura a cada 32 quadros
   }
   void add(Zone z, float ms) { cur[static_cast<int>(z)] += ms; }

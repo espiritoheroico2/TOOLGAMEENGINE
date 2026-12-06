@@ -111,6 +111,9 @@ class PhysicsWorld {
     return b;
   }
 
+  // Passos fixos executados no ultimo Simulate (para o profiler/console).
+  int lastStepCount() const noexcept { return stats.steps; }
+
   float Alpha() const noexcept {
     const float d = fixedDt * static_cast<float>(stepScale_);
     return d > 0.f ? std::clamp(acc_ / d, 0.f, 1.f) : 0.f;
@@ -224,12 +227,12 @@ class PhysicsWorld {
         break;
       }
     }
-    if (budgetHit) {
-      stats.hitStepLimit = true;
-      acc_ = 0.f;
-    } else if (steps == maxStepsPerFrame) {
-      stats.hitStepLimit = acc_ >= fixedDt * static_cast<float>(stepScale_);
-      acc_ = 0.f;
+    // Corte por limite/orcamento: descarta so os passos INTEIROS atrasados e mantem a fracao (acc_ < stepDt),
+    // assim Alpha() continua coerente e nao zera (antes zerava e um quadro desenhava a pose anterior).
+    const float cutDt = fixedDt * static_cast<float>(stepScale_);
+    if (budgetHit || steps == maxStepsPerFrame) {
+      stats.hitStepLimit = budgetHit || acc_ >= cutDt;
+      if (acc_ >= cutDt) acc_ = std::fmod(acc_, cutDt);
     }
     stats.steps = steps;
     if (steps == 0 && cache_.size() != n) {

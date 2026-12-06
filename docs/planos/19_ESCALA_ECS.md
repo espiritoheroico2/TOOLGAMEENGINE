@@ -190,6 +190,6 @@ Limite: em movers todo Transform muda por quadro, entao a reconstrucao das matri
 
 1. Etapa 1: ordenar indices em vez de `Draw` em `GpuRenderer::end()`; cache de resolucao de asset por objeto (strings de 160 B no MeshRenderer);
    corrigir texs_ orfa. 2. Etapa 3: id u32 no MeshRenderer (menos memoria fria no laco de casters/oclusao). 3. Etapa 2: buffer de instancias
-   persistente (B2) para tirar o upload de 160 B x N por quadro. 4. Oclusao: HiZ na GPU (E7) substitui a rasterizacao por software.
+   persistente (B2) para tirar o upload de 160 B x N por quadro. (feito; verificado no codigo em 2026-12-06: engine/render/include/tool/render/gpu_scene.hpp:1) 4. Oclusao: HiZ na GPU (E7) substitui a rasterizacao por software. (feito; verificado no codigo em 2026-12-06: engine/render/include/tool/render/gpu_renderer.hpp:1766)
 Degraus 100k+ nao medidos: a fatia de 50k ainda esta em 110-117 ms; nao faz sentido subir antes das etapas 1-2.
 Memoria (RAM) por degrau tambem nao foi medida.

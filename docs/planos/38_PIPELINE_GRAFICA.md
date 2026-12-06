@@ -110,7 +110,7 @@ Riscos:
 
 Faça uma fase por vez, com benchmark e imagem a cada passo.
 
-### 3a + 3b (feitas, opcionais por enquanto): `TOOL_UI_GPU=1` ou `--ui-gpu`
+### 3a + 3b (feitas; UI GPU padrao no Windows, `--ui-sdl` volta ao SDL) (feito; verificado no codigo em 2026-12-06: apps/editor/main.cpp:4873): `TOOL_UI_GPU=1` ou `--ui-gpu`
 
 - **Backend novo:** `apps/editor/ui_gpu_backend.hpp` e `ui_gpu_sink.hpp`, com o shader `assets/shaders/hlsl/editor_ui.hlsl` (e o GLSL gerado). O quadro inteiro da UI é gravado na CPU e enviado de uma vez: um upload de vértices e índices, uma lista de comandos e um draw por lote. O shader faz os cantos arredondados por SDF e escolhe entre bilinear e nearest.
 - **Mesmo visual do SDL:**

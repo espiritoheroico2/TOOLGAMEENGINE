@@ -806,43 +806,28 @@ inline void Editor::flushProgressiveTests() {
   }
 }
 
-// Comandos digitados no Console. Mantenha simples: cada comando e uma linha.
-inline void runConsoleCommand(Editor& ed, const std::string& raw) {
+// Comandos legados de teste (`test ...`, `preset: N`, `scripts`) usados pelos selftests e benchmark.
+inline bool runLegacyConsoleCommand(Editor& ed, const std::string& raw) {
   std::string c;
   for (char ch : raw) c.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
   while (!c.empty() && std::isspace(static_cast<unsigned char>(c.back()))) c.pop_back();
   size_t lead = 0; while (lead < c.size() && std::isspace(static_cast<unsigned char>(c[lead]))) ++lead;
   c = c.substr(lead);
-  if (c.empty()) return;
-  tool::logInfo("> " + raw);
-  if (c == "help") {
-    tool::logInfo("test ecs: N         -> N instancias SEM fisica, oscilando pelo espaco (filhas de ECScall; padrao 10000, maximo 1000000)");
-    tool::logInfo("test ecsf: N        -> N esferas COM fisica, caindo e colidindo (filhas de ECScall; padrao 10000, maximo 1000000)");
-    tool::logInfo("test chunk: N       -> N blocos ECS estaticos com fisica e montanhas aleatorias ao redor de (0,0,0) (padrao 2000, maximo 1000000)");
-    tool::logInfo("test terrain: N:T   -> N planes ECS conectados sem emendas sob ECScall divididos em ~T triangulos com montanhas naturais (ex: test terrain: 16:16000)");
-    tool::logInfo("test terrain2:N:T:G -> mesmo terreno + G gramas (losango 4 pontas) por tile via Tier::CrowdMass 100% GPU (ex: test terrain2: 16:16000:500)");
-    tool::logInfo("test clouds: N      -> N nuvens volumetricas no ceu usando particulas (preset 'clouds') sob ECScall (ex: test clouds: 400)");
-    tool::logInfo("test crowd: N       -> N proxies Tier::CrowdMass 100% GPU no EntityManager (0 entidades ECS, 0 CPU/quadro; 0 = limpar; maximo 1000000)");
-    tool::logInfo("preset: N           -> troca o preset grafico da cena (0 Ultra Low, 1 Low, 2 Standard, 3 High, 4 Ultra, 5 Ultimate)");
-    tool::logInfo("clear               -> limpa o Console");
-    tool::logInfo("scripts             -> verifica os scripts de todos os objetos da cena (erros e avisos com linha)");
-    return;
-  }
-  if (c == "clear") { ed.console.clear(); ++ed.consoleSerial; return; }
-  if (c == "scripts") { ed.checkAllScripts(); return; }
+  if (c.empty()) return true;
+  if (c == "scripts") { ed.checkAllScripts(); return true; }
   // "preset: N": troca o preset grafico da cena aberta (0 Ultra Low .. 5 Ultimate), igual ao menu Preset. Serve para testes visuais.
   if (c.rfind("preset", 0) == 0) {
     size_t i = 6;
     while (i < c.size() && (std::isspace(static_cast<unsigned char>(c[i])) || c[i] == ':' || c[i] == '=')) ++i;
     if (i >= c.size() || !std::isdigit(static_cast<unsigned char>(c[i]))) {
       tool::logWarn("preset: use a number from 0 to " + std::to_string(::editor::kGraphicsPresetCount - 1) + " (0 Ultra Low, 1 Low, 2 Standard, 3 High, 4 Ultra, 5 Ultimate)");
-      return;
+      return true;
     }
     long long n = 0;
     for (; i < c.size() && std::isdigit(static_cast<unsigned char>(c[i])); ++i) n = std::min<long long>(n * 10 + (c[i] - '0'), 1000);
     if (n >= ::editor::kGraphicsPresetCount) {
       tool::logWarn("preset: " + std::to_string(n) + " does not exist; the range is 0 to " + std::to_string(::editor::kGraphicsPresetCount - 1) + ".");
-      return;
+      return true;
     }
     ed.graphicsPreset = static_cast<int>(n);
     ::editor::applyGraphicsPreset(ed.graphicsPreset, ed.sceneInfo.render, ed.renderScale, ed.renderScaleSet, ed.aaMode);
@@ -850,7 +835,7 @@ inline void runConsoleCommand(Editor& ed, const std::string& raw) {
     ed.requestFrame();
     static const char* const kNames[] = {"Ultra Low", "Low", "Standard", "High", "Ultra", "Ultimate"};
     tool::logInfo("preset: " + std::to_string(n) + " (" + kNames[n] + ")");
-    return;
+    return true;
   }
   if (c.rfind("test terrain2", 0) == 0) {
     size_t i = 13;
@@ -866,7 +851,7 @@ inline void runConsoleCommand(Editor& ed, const std::string& raw) {
     const long long tris = readNum(16000);
     const long long grass = readNum(500);
     ed.startTerrain2Test(planes, tris, grass);
-    return;
+    return true;
   }
   if (c.rfind("test terrain", 0) == 0) {
     size_t i = 12;
@@ -881,45 +866,45 @@ inline void runConsoleCommand(Editor& ed, const std::string& raw) {
     const long long planes = readNum(16);
     const long long tris = readNum(4000);
     ed.startTerrainTest(planes, tris);
-    return;
+    return true;
   }
   if (c.rfind("test clouds", 0) == 0) {
     size_t i = 11;
     while (i < c.size() && (std::isspace(static_cast<unsigned char>(c[i])) || c[i] == ':')) ++i;
     long long n = 400;
     if (i < c.size()) {
-      if (!std::isdigit(static_cast<unsigned char>(c[i]))) { tool::logWarn("test clouds: use a number, e.g. 'test clouds: 400'"); return; }
+      if (!std::isdigit(static_cast<unsigned char>(c[i]))) { tool::logWarn("test clouds: use a number, e.g. 'test clouds: 400'"); return true; }
       n = 0; for (; i < c.size() && std::isdigit(static_cast<unsigned char>(c[i])); ++i) n = std::min<long long>(n * 10 + (c[i] - '0'), 20000);
     }
     if (n < 1) n = 1;
     if (n > 5000) { tool::logWarn("test clouds: maximum is 5000; using 5000."); n = 5000; }
     ed.startCloudsTest(n);
-    return;
+    return true;
   }
   if (c.rfind("test crowd", 0) == 0) {
     size_t i = 10;
     while (i < c.size() && (std::isspace(static_cast<unsigned char>(c[i])) || c[i] == ':')) ++i;
     long long n = 100000;
     if (i < c.size()) {
-      if (!std::isdigit(static_cast<unsigned char>(c[i]))) { tool::logWarn("test crowd: use a number, e.g. 'test crowd: 100000' or 'test crowd: 0'"); return; }
+      if (!std::isdigit(static_cast<unsigned char>(c[i]))) { tool::logWarn("test crowd: use a number, e.g. 'test crowd: 100000' or 'test crowd: 0'"); return true; }
       n = 0; for (; i < c.size() && std::isdigit(static_cast<unsigned char>(c[i])); ++i) n = std::min<long long>(n * 10 + (c[i] - '0'), 2000000);
     }
     if (n > 1000000) { tool::logWarn("test crowd: maximum is 1000000; using 1000000."); n = 1000000; }
     ed.startCrowdTest(n);
-    return;
+    return true;
   }
   if (c.rfind("test chunk", 0) == 0) {
     size_t i = 10;
     while (i < c.size() && (std::isspace(static_cast<unsigned char>(c[i])) || c[i] == ':')) ++i;
     long long n = 2000;
     if (i < c.size()) {
-      if (!std::isdigit(static_cast<unsigned char>(c[i]))) { tool::logWarn("test chunk: use a number, e.g. 'test chunk: 2000'"); return; }
+      if (!std::isdigit(static_cast<unsigned char>(c[i]))) { tool::logWarn("test chunk: use a number, e.g. 'test chunk: 2000'"); return true; }
       n = 0; for (; i < c.size() && std::isdigit(static_cast<unsigned char>(c[i])); ++i) n = std::min<long long>(n * 10 + (c[i] - '0'), 2000000);
     }
     if (n < 1) n = 1;
     if (n > 1000000) { tool::logWarn("test chunk: maximum is 1000000; using 1000000."); n = 1000000; }
     ed.startChunkTest(n);
-    return;
+    return true;
   }
   // "test ecsf: N" = com fisica (esferas caindo); "test ecs: N" = sem fisica (instancias movendo no espaco).
   const bool withPhysics = c.rfind("test ecsf", 0) == 0;
@@ -929,15 +914,30 @@ inline void runConsoleCommand(Editor& ed, const std::string& raw) {
     while (i < c.size() && (std::isspace(static_cast<unsigned char>(c[i])) || c[i] == ':')) ++i;
     long long n = 10000;
     if (i < c.size()) {
-      if (!std::isdigit(static_cast<unsigned char>(c[i]))) { tool::logWarn(label + ": use a number, e.g. '" + label + ": 10000'"); return; }
+      if (!std::isdigit(static_cast<unsigned char>(c[i]))) { tool::logWarn(label + ": use a number, e.g. '" + label + ": 10000'"); return true; }
       n = 0; for (; i < c.size() && std::isdigit(static_cast<unsigned char>(c[i])); ++i) n = std::min<long long>(n * 10 + (c[i] - '0'), 2000000);
     }
     if (n < 1) n = 1;
     if (n > 1000000) { tool::logWarn(label + ": maximum is 1000000; using 1000000."); n = 1000000; }
     ed.startEcsTest(n, withPhysics);
-    return;
+    return true;
   }
-  tool::logWarn("Unknown command: '" + raw + "'. Type 'help'.");
+  return false;
+}
+
+} // namespace editor
+
+#include "console_commands.hpp"
+
+namespace editor {
+
+// Comandos digitados no Console (registro interativo + fallback legado).
+inline void runConsoleCommand(Editor& ed, const std::string& raw) {
+  const std::string line = console_detail::trimCopy(raw);
+  if (line.empty()) return;
+  tool::logInfo("> " + line);
+  if (console_detail::isLegacyCommand(line) && runLegacyConsoleCommand(ed, line)) return;
+  console_detail::logResult(consoleHostOf(ed).runNow(line));
 }
 
 } // namespace editor

@@ -25,6 +25,7 @@
 #include "profiler.hpp"
 #include "perf_warnings.hpp"
 #include "project.hpp"
+#include "console_cmd.hpp"
 #include "material_cache.hpp"  // materiais como asset (MeshRenderer.material)
 #include "config_preset.hpp"   // config (render + fisica) por cena: aplicada ao abrir a cena
 #include "project_settings.hpp"
@@ -90,6 +91,8 @@ struct ViewTex {
   std::uint32_t gpu = 0, gen = 0;
   int w = 0, h = 0;
   bool external = false;
+  bool ownImage = false;      // external, mas numa copia so desta vista (Editor::attachView): outra vista nao a sobrescreve
+  std::uint64_t serial = 0;   // quadro que esta textura mostra (Editor::viewSerial); 0 = desconhecido
   // true se ha uma imagem valida no backend atual (SDL ou GPU).
   bool valid() const {
     if (tex) return true;
@@ -113,6 +116,13 @@ struct ViewTex {
     }
     w = nw; h = nh;
   }
+  // upload() que nao reenvia o mesmo quadro: a leitura assincrona pode nao ter trazido nada novo (Q-002). Falso = ja estava la.
+  bool uploadIfNew(SDL_Renderer* r, const tool::u8* pixels, int nw, int nh, std::uint64_t frame) {
+    if (frame != 0 && frame == serial && valid() && !external && w == nw && h == nh) return false;
+    upload(r, pixels, nw, nh);
+    serial = frame;
+    return true;
+  }
   // Garante a textura no tamanho pedido e sobe os pixels (RGBA8, nw*nh*4 bytes).
   void upload(SDL_Renderer* r, const tool::u8* pixels, int nw, int nh) {
     if (sui::UiGpuSink* g = sui::ActiveUiGpu()) {   // UI no Diligent: textura dinamica do backend
@@ -135,6 +145,7 @@ struct ViewTex {
       if (tex) SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR); // o modo e reaplicado todo quadro (opcao "pixel filter")
       w = nw; h = nh;
     }
+    external = false;
     if (tex) SDL_UpdateTexture(tex, nullptr, pixels, nw * 4);
   }
   // Handle para o painel desenhar. `nearest` = filtro de pixel (vizinho mais proximo); no SDL aplica no SDL_Texture.
@@ -154,6 +165,8 @@ struct ViewTex {
     tex = nullptr;
     if (const sui::UiGpuSink* g = sui::ActiveUiGpu(); g && gpu != 0 && gen == g->generation()) const_cast<sui::UiGpuSink*>(g)->destroyDynamic(gpu);
     gpu = 0;
+    external = false;
+    serial = 0;
     w = h = 0;
   }
 };
@@ -164,12 +177,14 @@ struct UiElemSel {
   int index = -1;          // posicao do elemento em CanvasComp::items
 };
 
+class ConsoleHost;   // console_commands.hpp
 struct Editor {
   tool::Scene scene;
   tool::Entity selected;
   UiElemSel selectedUiElem;   // um elemento por vez; limpo ao selecionar outro objeto (ver syncUiElemSelection no main.cpp)
   std::deque<std::pair<tool::LogLevel, std::string>> console;
   std::uint64_t consoleSerial = 0;   // cresce a cada mudanca no log (o painel SpriteUI refaz a lista so nesse caso)
+  std::shared_ptr<class ConsoleHost> consoleHost;   // console interativo (console_commands.hpp); criado sob demanda
   std::vector<float> frameHistory = std::vector<float>(120, 0.f);
   ::editor::NarrativeModel narrative;   // dados do Narrative (a janela SpriteUI le e altera este modelo)
   // Janelas novas (dados): grafo do Shader Graph, simulacao do Fluid Mechanics e a curva do Subsurface Prismatic.
@@ -474,6 +489,13 @@ struct Editor {
   tool::Vec3 casterHashCamEye_{};   // olho da camera para a qual casterHashFrame_ foi calculado
   std::unique_ptr<LightPrism::Rt::Bvh> rtBvh_;                         // BVH da cena para o RT AO (CPU); refeito so se a cena mudou
   std::uint64_t rtSig_ = 0; bool rtHave_ = false;
+  std::uint64_t rtTopoSig_ = 0;                                        // hash de topologia: refaz BVH so quando a geometria/ordem muda
+  std::size_t rtBuiltTris_ = 0;                                        // contagem no ultimo Build: garante seguranca antes do Refit
+  float rtBaseSah_ = 0.f;                                              // custo SAH do ultimo Build para detectar degradacao apos refits
+  std::uint32_t rtRefitCount_ = 0;                                     // refits desde o ultimo Build: reavalia SAH a cada 8 refits
+  std::uint32_t rtBvhBuilds = 0, rtBvhRefits = 0;                      // contadores para diagnostico e testes automatizados
+  std::uint64_t lpGpuSentSig_ = 0;
+  std::vector<LightPrism::Rt::Triangle> rtTris_;                       // buffer reutilizado entre quadros para evitar alocacoes
   // Dados por triangulo do BVH (cor base, normal e emissao) para os efeitos RT: mesma ordem dos triangulos do BVH.
   std::vector<tool::RtTriInfo> rtTriInfo_;
   std::uint64_t psigCpu[2] = {0, 0}; bool psigCpuValid[2] = {false, false};   // assinatura das sombras de pontual/spot (CPU), por vista (0 = Scene, 1 = Game)
@@ -530,7 +552,7 @@ struct Editor {
 #if defined(TOOL_HAS_MINIAUDIO)
   std::unique_ptr<tool::MiniaudioDevice> audioDev;
 #endif
-  bool audioTried = false, audioOk = false;
+  bool audioTried = false, audioOk = false, audioSettled = false;   // settled: a abertura terminou (audioOk vale)
   tool::VoiceId previewVoice{};
 
   // API grafica: 0 = Software (CPU); 1 = Vulkan; 2 = OpenGL; 3 = D3D12 (so Windows)
@@ -787,8 +809,32 @@ struct Editor {
   };
   bool uiGpuWanted = false;               // opt-in: TOOL_UI_GPU=1 ou --ui-gpu
   bool uiGpuActive = false;               // a UI esta no Diligent agora (a janela principal pertence ao dispositivo)
+  int active3dViews = -1;                 // vistas 3D desenhadas neste quadro (main.cpp, depois do dock); -1 = nao informado
+  const void* gpuOutOwner = nullptr;      // ViewTex cuja imagem esta em gpu.out_ (zero-copy); outra vista desenhada a invalida
+  // Com a cena parada a vista reusa a imagem anterior. No zero-copy ela mora em gpu.out_, que outra vista pode ter sobrescrito
+  // (trocar de aba Scene/Game): ai precisa desenhar de novo.
+  // Com mais de uma vista no quadro, a outra vai sobrescrever gpu.out_ logo depois: tambem precisa desenhar (com leitura).
+  bool viewImageKept(const ViewTex& t) const { return t.valid() && (!t.external || t.ownImage || (gpuOutOwner == &t && !severalViews())); }
+  bool severalViews() const { return active3dViews >= 0 ? active3dViews > 1 : (showScene && showGame); }
   tool::rhi::TextureId lastGpuViewTex{};  // Escopo 02: textura RHI final entregue sem readback quando Zero-Copy esta ativo
   bool renderViewHasCpuPost_ = false;
+  bool needViewPixels = false;                 // --bench: desenha vistas proprias e le os pixels na CPU (sem zero-copy)
+  tool::rhi::TextureId viewCopy_[4]{};         // copia por vista: 0 = Scene, 1 e 2 = Game, 3 = Mesh Editor
+  bool viewCopyFailed_ = false;
+  // Liga a imagem recem-desenhada (lastGpuViewTex) na textura da vista, sem passar pela CPU.
+  void attachView(ViewTex& t, int slot) {
+    tool::rhi::TextureId img = lastGpuViewTex;
+    const bool copy = severalViews();
+    if (copy) {
+      img = gpuDev->copyTexture(lastGpuViewTex, viewCopy_[slot]);
+      if (img.isNull()) { viewCopyFailed_ = true; return; }   // a vista mantem a imagem anterior; o proximo quadro usa a leitura
+      viewCopy_[slot] = img;
+    } else {
+      gpuOutOwner = &t;
+    }
+    t.attachGpu(img, viewOutW, viewOutH);
+    t.ownImage = copy;
+  }
   // Pos-processamento de imagem (exposicao, vinheta...) na GPU: renderView guarda o fx do pedido; renderScene o entrega ao GpuRenderer
   // antes de end(); gpuPostDone_ diz que a imagem devolvida ja saiu com ele aplicado (a CPU, applyPostFx, so roda sem isso).
   const tool::PostFx* pendingFx_ = nullptr;
@@ -805,7 +851,10 @@ struct Editor {
   bool gpuPostPossible() const { return apiActive != 0 && gpu.postFxReady() && !devFlags().postFxCpu; }
   bool canZeroCopyView(int vi) const {
     if (!uiGpuActive || apiActive == 0 || softScaling() || renderViewHasCpuPost_) return false;
-    if (showScene && showGame) return false;   // com 2 vistas simultaneas, gpu.out_ e compartilhado: usa fallback seguro
+    if (needViewPixels) return false;
+    // gpu.out_ e um so para todas as vistas: com 2 ou mais NA TELA, attachView copia a imagem na GPU para uma textura da vista.
+    // Sem a contagem do quadro (selftest) ou se a copia falhou, volta a leitura + upload.
+    if (severalViews() && (active3dViews < 0 || viewCopyFailed_)) return false;
     if (sceneInfo.sky.enabled && !skyOnGpu_[vi]) return false;
     return !devFlags().dump;
   }
@@ -813,6 +862,11 @@ struct Editor {
   bool windowHadD3d12 = false;            // a janela principal ja recebeu uma swapchain D3D12 (ver applyApi)
   std::function<bool(UiPhase)> uiHook;
   SDL_GLContext glCtx = nullptr; // so Linux/OpenGL: contexto criado pelo SDL, ativado apenas durante o desenho da GPU
+  // Serie do conteudo devolvido pelo ultimo renderView: muda a cada quadro novo e se repete quando a leitura assincrona devolveu
+  // os mesmos pixels. Uma serie (e nao um "novo: sim/nao") porque duas texturas podem dividir o mesmo slot de leitura.
+  std::uint64_t viewSerial = 0, viewSerialNext_ = 0, gpuPixSerial_[2] = {0, 0};
+  bool viewStale_ = false;                      // renderScene devolveu pixels ja processados pelo ceu/pos da CPU
+  std::uint32_t viewUploadsSkipped = 0;        // envios evitados (perf.bench)
   std::vector<tool::u8> gpuPixels[2];          // ultimo quadro lido da GPU, por vista (0 = Scene, 1 = Game)
   int gpuPixW[2] = {0, 0}, gpuPixH[2] = {0, 0};
   bool skyOnGpu_[2] = {false, false};          // o skybox desta vista foi desenhado na GPU neste quadro (sem skybox da CPU)
@@ -833,11 +887,15 @@ struct Editor {
   void shutdownGpu() {
     if (uiHook && uiGpuActive) { uiHook(UiPhase::DetachGpu); uiGpuActive = false; }   // o backend de UI usa o dispositivo: sai antes
     lastGpuViewTex = {};
+    for (auto& c : viewCopy_) c = {};   // morrem com o dispositivo
+    viewCopyFailed_ = false;
+    gpuOutOwner = nullptr;
     if (glCtx && gpuWin) SDL_GL_MakeCurrent(gpuWin, glCtx); // o OpenGL precisa do contexto ativo para liberar recursos
     gpu.setEntityManager(nullptr);
     emFailed_ = false;
     gpuMotionKeyValid_ = false; gpuMotionBuildFailed_ = false;
     gpu.shutdown();  // libera recursos antes do dispositivo
+    lpGpuSentSig_ = 0;
     lightRig.releaseGpu();   // solta os buffers Diligent do LightingSystem antes de destruir o dispositivo (evita vazar VkDevice)
     fsrSupport.release();   // o contexto FFX usa o VkDevice: cai antes do dispositivo
     fxEcsReleaseGpu();      // baixa estado e solta buffers de compute de particulas ECS antes de destruir o dispositivo
@@ -1680,7 +1738,7 @@ struct Editor {
       const tool::Mesh* m = meshOf(mr); if (!m) return;
       mixu(e.index); mixu(e.generation); mixu(reinterpret_cast<std::uintptr_t>(m));
       mixu(m->revision); mixu(m->pos.size()); mixu(m->idx.size());
-      const tool::Mat4 wm = worldMat(e);
+      const tool::Mat4 wm = drawMat(e);   // a coleta usa drawMat: pivo/eixos editados precisam invalidar a BVH
       for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) mixf(wm.m[c][r]);
       // Cor, emissao e material tambem entram: o RT le a cor base de cada triangulo.
       for (int c = 0; c < 3; ++c) { mixf(mr.color[c]); mixf(mr.emissive[c]); }
@@ -1735,7 +1793,7 @@ struct Editor {
       const tool::Mesh* m = lodMeshOf(e, mr, cam); if (!m) return;
       mixu(e.index); mixu(e.generation); mixu(reinterpret_cast<std::uintptr_t>(m));
       mixu(m->revision); mixu(m->pos.size()); mixu(m->idx.size());
-      const tool::Mat4 wm = worldMat(e);
+      const tool::Mat4 wm = drawMat(e);   // os casters sao desenhados com drawMat: pivo/eixos editados precisam refazer a sombra
       for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) mixf(wm.m[c][r]);
     });
     scene.world().eachRead<VoxelChunk, Transform>([&](tool::Entity ce, const VoxelChunk& vc, const Transform&) {
@@ -1948,6 +2006,7 @@ struct Editor {
 
   const tool::u8* renderView(const tool::Camera& cam, int w, int h, bool highlight, Zone zone = Zone::SceneRender,
                              const tool::PostFx* fx = nullptr, std::size_t gameGridSlot = 0, std::uint64_t layerMask = ~0ull) {
+    gpuOutOwner = nullptr;   // esta vista vai sobrescrever gpu.out_
     const std::uint64_t prevLayerMask = renderLayerMask_;
     renderLayerMask_ = layerMask;
     struct LayerMaskRestore { std::uint64_t& m; std::uint64_t prev; ~LayerMaskRestore() { m = prev; } } layerMaskGuard{renderLayerMask_, prevLayerMask};
@@ -1970,10 +2029,13 @@ struct Editor {
       gpuPostDone_ = false;
       // Sem GPU de pos-processamento (Software ou shader ausente), o zero-copy fica desligado: a CPU precisa da imagem.
       renderViewHasCpuPost_ = pendingFx_ && !gpuPostPossible();
+      viewStale_ = false;
+      viewSerial = ++viewSerialNext_;
       out = renderScene(cam, w, h, highlight, vi, gameGridSlot);
       renderViewHasCpuPost_ = false;
       pendingFx_ = nullptr;
     }
+    if (viewStale_) return out;   // mesmos pixels do quadro anterior: ceu e pos da CPU ja estao neles (aplicar de novo somaria o efeito)
     // Tamanho real do buffer devolvido (o FSR 1 amplia na GPU antes da leitura).
     const int ow = viewOutW, oh = viewOutH;
     // Imagem que veio da GPU com o skybox ja desenhado la: nada a fazer na CPU.
@@ -2169,6 +2231,72 @@ private:
         return;
       }
       if (const tool::Mesh* m = lodMeshOf(e, mr, cam)) fn(pickMesh(*m, e, cam), material(e, mr));
+    };
+    // Atualiza ou refaz a BVH de RT compartilhada entre GPU e CPU.
+    // Reusa a arvore com Refit quando a topologia e a mesma (objetos so se moveram), evitando SAH Build a cada quadro.
+    auto syncRtBvh = [&](std::uint64_t sig) {
+      if (rtBvh_ && sig == rtSig_) return;
+      rtTris_.clear();
+      rtTriInfo_.clear();
+      std::uint64_t topo = 1469598103934665603ull;
+      auto mixTopo = [&](std::uint64_t v) { topo ^= v; topo *= 1099511628211ull; };
+      const std::uint64_t rtMask = sceneInfo.render.lighting.rtLayerMask;
+      scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
+        if (scene.world().has<Inactive>(e) || hiddenInView(e)) return;
+        const auto* rl = scene.world().get<RenderLayerComp>(e);
+        const std::uint32_t lid = rl ? std::min<std::uint32_t>(rl->layerId, 63u) : 0u;
+        if ((rtMask & (1ull << lid)) == 0ull) return;
+        const tool::Mat4 wm = drawMat(e);   // a BVH precisa dos triangulos ja corrigidos (pivo/eixos)
+        pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) {
+          // Identifica a topologia por peca: Refit exige mesmo numero e mesma ordem de triangulos.
+          mixTopo(e.index);
+          mixTopo(e.generation);
+          mixTopo(reinterpret_cast<std::uintptr_t>(&m));
+          mixTopo(m.revision);
+          mixTopo(m.idx.size());
+          for (size_t i = 0; i + 2 < m.idx.size(); i += 3) {
+            const tool::Vec3 a = wm.transformPoint(m.pos[m.idx[i]]), b = wm.transformPoint(m.pos[m.idx[i + 1]]), c = wm.transformPoint(m.pos[m.idx[i + 2]]);
+            rtTris_.push_back({{a.x, a.y, a.z}, {b.x, b.y, b.z}, {c.x, c.y, c.z}});
+            // Normal geometrica (produto vetorial das arestas) e cor base do material da peca.
+            const float ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
+            LightPrism::Vec3 nrm{uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx};
+            const float nl = std::sqrt(nrm.x * nrm.x + nrm.y * nrm.y + nrm.z * nrm.z);
+            if (nl > 1e-12f) nrm = {nrm.x / nl, nrm.y / nl, nrm.z / nl};
+            rtTriInfo_.push_back({{mat.albedo.x, mat.albedo.y, mat.albedo.z}, nrm, {mat.emissive.x, mat.emissive.y, mat.emissive.z}});
+          }
+        });
+      });
+      static const bool alwaysRebuild = std::getenv("TOOL_RT_BVH_REBUILD") != nullptr;   // diagnostico: volta ao Build completo a cada mudanca
+      if (!alwaysRebuild && rtBvh_ && rtHave_ && !rtTris_.empty() && topo == rtTopoSig_ && rtTris_.size() == rtBuiltTris_) {
+        rtBvh_->Refit(rtTris_);
+        ++rtBvhRefits;
+        // Refits sucessivos esticam caixas quando objetos cruzam entre si; checa SAH periodicamente para reconstruir.
+        if (++rtRefitCount_ >= 8u) {
+          rtRefitCount_ = 0;
+          if (rtBvh_->SahCost() > 1.35f * rtBaseSah_) {
+            rtBvh_->Build(rtTris_);
+            rtBaseSah_ = rtBvh_->SahCost();
+            ++rtBvhBuilds;
+          }
+        }
+      } else {
+        if (!rtBvh_) rtBvh_ = std::make_unique<LightPrism::Rt::Bvh>();
+        rtHave_ = !rtTris_.empty();
+        if (rtHave_) {
+          rtBvh_->Build(rtTris_);
+          rtTopoSig_ = topo;
+          rtBuiltTris_ = rtTris_.size();
+          rtBaseSah_ = rtBvh_->SahCost();
+          ++rtBvhBuilds;
+        } else {
+          *rtBvh_ = LightPrism::Rt::Bvh{};
+          rtTopoSig_ = 0;
+          rtBuiltTris_ = 0;
+          rtBaseSah_ = 0.f;
+        }
+        rtRefitCount_ = 0;
+      }
+      rtSig_ = sig;
     };
     // Frustum culling: pula objetos fora da visao. Oclusao: pula objetos inteiramente atras de objetos grandes
     // (so camera em perspectiva; ver tool/render/occlusion.hpp). Objeto que projeta sombra nunca e pulado.
@@ -2400,11 +2528,12 @@ private:
       ZoneTimer gpuTimer(prof, Zone::GpuRender);
       // Protecao: se a GPU reportar erros em quadros seguidos (ex.: memoria esgotada, driver instavel), volta para a CPU
       // em vez de congelar o editor com milhares de mensagens. O motivo fica em Settings > Graphics e no Console.
+      tool::CpuPassScope preCpu(gpuDev.get(), "cpu:before begin");
       const size_t errBefore = tool::debug().count(tool::Severity::Error);
       if (glCtx) SDL_GL_MakeCurrent(gpuWin, glCtx);
       struct Release { Editor& e; ~Release() { if (e.glCtx && e.gpuWin) SDL_GL_MakeCurrent(e.gpuWin, nullptr); } } release{*this};
       const tool::rhi::DrawStats gpuViewBefore = gpuDev->frameStats();
-      gpu.resize(static_cast<tool::u32>(w), static_cast<tool::u32>(h));
+      { tool::CpuPassScope cs(gpuDev.get(), "cpu:targets"); gpu.resize(static_cast<tool::u32>(w), static_cast<tool::u32>(h)); }
       // FSR 1: so quando a cena renderiza menor que o tamanho final pedido (render scale < 1). Escala 1.0 = caminho de sempre.
       if (sceneInfo.render.fsr1 && !gpu.fsr1Available() && !fsrUnavailableWarned) {   // aviso UMA vez: o upscale de software segue valendo
         fsrUnavailableWarned = true;
@@ -2418,7 +2547,7 @@ private:
       gpu.setFsr1(fsrWant, sceneInfo.render.fsrSharpness, static_cast<tool::u32>(fsrOutW), static_cast<tool::u32>(fsrOutH));
       gpu.setFsr4Wanted(sceneInfo.render.fsr4 && fsr4Native());   // jitter, velocidade e FFX so nesse caso; o renderer confere o resto (render menor que a saida)
       gpu.setGpuOcclusion(occGpu);   // HiZ no compute de culling (so vale se o culling GPU rodar no quadro)
-      if (!probeBaking_) selectActiveProbe(cam.eye);   // sonda mais proxima da camera (so envia a GPU quando troca)
+      if (!probeBaking_) { tool::CpuPassScope cs(gpuDev.get(), "cpu:probe"); selectActiveProbe(cam.eye); }   // sonda mais proxima da camera (so envia a GPU quando troca)
       // Cena 2D usa a cor de fundo da cena; 3D mantem a cor escura de antes.
       const tool::Vec3 clearGpu = sceneInfo.twoD ? tool::Vec3{sceneInfo.background[0], sceneInfo.background[1], sceneInfo.background[2]} : tool::Vec3{0.02f, 0.025f, 0.035f};
       // Vetores de movimento: cada vista (0 = Scene, 1 = Game) guarda o proprio viewProj anterior. O alvo de velocidade so existe com
@@ -2426,7 +2555,8 @@ private:
       static const bool motionVectorsEnv = [] { const char* e = std::getenv("TOOL_MOTION_VECTORS"); return e && e[0] == '1'; }();
       gpu.setMotionView(vi);
       gpu.setMotionVectorsWanted(motionVectorsEnv);
-      gpu.begin(cam, clearGpu, bgAlpha);
+      preCpu.stop();
+      { tool::CpuPassScope cpuBegin(gpuDev.get(), "cpu:begin"); gpu.begin(cam, clearGpu, bgAlpha); }
       // Light Prism GPU BVH: sobe a BVH da cena para a GPU quando o usuario escolhe Light Prism (1), Hibrido (3) ou Auto sem DXR.
       {
         const tool::LightingSettings& lset = sceneInfo.render.lighting;
@@ -2434,34 +2564,11 @@ private:
         // O DXR com GI tambem precisa da lista de emissores (amostragem direta), que sai da BVH do Light Prism.
         const bool wantLpGpu = anyRtFx && (lset.rtBackend == 1 || lset.rtBackend == 3 || (lset.rtBackend == 0 && (!gpuDev || !gpuDev->supportsRayTracing())) || ((lset.rtBackend == 0 || lset.rtBackend == 2) && lset.rtGi));
         if (wantLpGpu && gpu.rtLightPrismReady()) {
+          ZoneTimer bvhTimer(prof, Zone::RtBvh);
+          tool::CpuPassScope bvhCpu(gpuDev.get(), "cpu:rt bvh");
           const std::uint64_t sig = rtSignature();
-          if (!rtBvh_ || sig != rtSig_) {
-            std::vector<LightPrism::Rt::Triangle> rtTris;
-            rtTriInfo_.clear();
-            scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
-              if (scene.world().has<Inactive>(e) || hiddenInView(e)) return;
-              const auto* rl = scene.world().get<RenderLayerComp>(e);
-              const std::uint32_t lid = rl ? std::min<std::uint32_t>(rl->layerId, 63u) : 0u;
-              if ((lset.rtLayerMask & (1ull << lid)) == 0ull) return;
-              const tool::Mat4 wm = drawMat(e);
-              pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) {
-                for (size_t i = 0; i + 2 < m.idx.size(); i += 3) {
-                  const tool::Vec3 a = wm.transformPoint(m.pos[m.idx[i]]), b = wm.transformPoint(m.pos[m.idx[i + 1]]), c = wm.transformPoint(m.pos[m.idx[i + 2]]);
-                  rtTris.push_back({{a.x, a.y, a.z}, {b.x, b.y, b.z}, {c.x, c.y, c.z}});
-                  const float ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
-                  LightPrism::Vec3 nrm{uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx};
-                  const float nl = std::sqrt(nrm.x * nrm.x + nrm.y * nrm.y + nrm.z * nrm.z);
-                  if (nl > 1e-12f) nrm = {nrm.x / nl, nrm.y / nl, nrm.z / nl};
-                  rtTriInfo_.push_back({{mat.albedo.x, mat.albedo.y, mat.albedo.z}, nrm, {mat.emissive.x, mat.emissive.y, mat.emissive.z}});
-                }
-              });
-            });
-            rtBvh_ = std::make_unique<LightPrism::Rt::Bvh>();
-            rtHave_ = !rtTris.empty();
-            if (rtHave_) rtBvh_->Build(rtTris);
-            rtSig_ = sig;
-          }
-          if (rtHave_ && rtBvh_) {
+          syncRtBvh(sig);
+          if (rtHave_ && rtBvh_ && lpGpuSentSig_ != sig) {
             const LightPrism::Rt::FlatBvh flat = LightPrism::Rt::ExportFlat(*rtBvh_);
             std::vector<tool::RtInstInfo> leafMats(flat.triIndex.size());
             for (size_t k = 0; k < flat.triIndex.size(); ++k) {
@@ -2470,10 +2577,12 @@ private:
               leafMats[k].emissiveMetal[0] = ti.emit.x; leafMats[k].emissiveMetal[1] = ti.emit.y; leafMats[k].emissiveMetal[2] = ti.emit.z; leafMats[k].emissiveMetal[3] = 0.f;
             }
             gpu.setLightPrismBvh(flat, leafMats, sig);
+            lpGpuSentSig_ = sig;
           }
         }
       }
       const bool reGpu = shadows && sigGpuValid && sigGpu == sigNow;
+      tool::CpuPassScope recCpu(gpuDev.get(), "cpu:lighting to end");
       if (!gpu.setLighting(lightRig, view, proj, reGpu)) {
         // Light Prism nao conseguiu montar a iluminacao na GPU: a CPU desenha este quadro e os seguintes.
         const std::string why = gpu.lastError();
@@ -2488,6 +2597,7 @@ private:
         }
         {
           ZoneTimer drawListTimer(prof, Zone::DrawList);
+          tool::CpuPassScope listCpu(gpuDev.get(), "cpu:draw list");
           auto drawEntity = [&](tool::Entity e, const MeshRenderer& mr) {
             pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) { if (skipCulled(e, m, mr)) return; count(m, mat); if (const PlanarMirrorComp* pm = scene.world().get<PlanarMirrorComp>(e)) gpu.drawMirror(m, drawMat(e), mat, mirrorSettingsOf(*pm)); else gpu.draw(m, drawMat(e), mat); });
           };
@@ -2530,11 +2640,12 @@ private:
           });
           if (!emLive_) drawChunks(gpu);
         }
-        submitFx(cam);   // particulas v2: quads do frame, desenhados pelo passe de particulas do GpuRenderer
+        { tool::CpuPassScope cs(gpuDev.get(), "cpu:fx"); submitFx(cam); }   // particulas v2: quads do frame, desenhados pelo passe de particulas do GpuRenderer
         // Skybox na GPU (passe de tela cheia no GpuRenderer). Se o backend nao tem o passe, renderView aplica o da CPU.
         skyOnGpu_[vi] = false;
         // TOOL_SKY_CPU: forca o skybox antigo da CPU (comparacao A/B de imagem e de tempo com o da GPU).
         if (sceneInfo.sky.enabled && !cam.ortho && gpu.skyboxAvailable() && !devFlags().skyCpu) {
+          tool::CpuPassScope skyCpu(gpuDev.get(), "cpu:sky");
           tool::SkyboxDraw sd;
           for (int i = 0; i < 4; ++i) sd.solid[i] = sceneInfo.sky.solid[i];
           for (size_t i = 0; i < 6; ++i) if (sceneInfo.sky.face[i][0]) sd.faces[i] = lib.texture(sceneInfo.sky.face[i]);   // cache no AssetLib
@@ -2558,7 +2669,9 @@ private:
         gpu.setFxaa(aaMode == 1);
         // Pos-processamento na GPU: so se o ceu tambem ja foi desenhado la (o da CPU entra DEPOIS do pos-processamento no caminho da CPU).
         gpu.setPostFx((pendingFx_ && gpuPostPossible() && (skyOnGpu_[vi] || !sceneInfo.sky.enabled || cam.ortho)) ? *pendingFx_ : tool::PostFx{});
-        gpu.end();
+        { tool::CpuPassScope cpuEnd(gpuDev.get(), "cpu:end (total)"); gpu.end(); }
+        recCpu.stop();
+        tool::CpuPassScope postCpu(gpuDev.get(), "cpu:after end");
         gpuPostDone_ = gpu.postFxApplied();
         if (emLive_) {
           if (gpu.entityManagerFailed()) {   // a GPU nao conseguiu sincronizar o EM: este quadro saiu sem os objetos dele; volta ao caminho da CPU
@@ -2588,6 +2701,8 @@ private:
             prof.counters.tris += tris; prof.counters.draws += draws; prof.counters.shadowCasters += casters;
             viewOutW = ow; viewOutH = oh;
             lastGpuViewTex = gpu.outputTexture();
+            // A leitura assincrona fazia este envio por acaso. Sem ele a GPU so comeca a vista no Present e o quadro perde o vblank.
+            { tool::CpuPassScope cs(gpuDev.get(), "cpu:flush"); gpuDev->flushCommands(); }
             return nullptr;
           }
         }
@@ -2598,6 +2713,7 @@ private:
           ZoneTimer readbackTimer(prof, Zone::GpuReadback);
           rd = gpu.readbackAsync(vi, gpuPixels[vi], rw, rh);
         }
+        bool newPixels = rd == 1;
         if (rd == 1) { gpuPixW[vi] = static_cast<int>(rw); gpuPixH[vi] = static_cast<int>(rh); }
         if (tool::debug().count(tool::Severity::Error) > errBefore) {
           if (++gpuBadFrames >= 5) fallbackToCpu("Software (CPU) - the GPU reported errors in several frames in a row (see Console)");
@@ -2617,6 +2733,7 @@ private:
           }
           gpuPixels[vi].swap(gpuScaled);
           gpuPixW[vi] = ow; gpuPixH[vi] = oh;
+          if (!newPixels) { gpuPixSerial_[vi] = viewSerial; viewStale_ = true; }   // so mudou de tamanho: precisa subir, sem refazer ceu/pos
         }
         const bool haveFrame = rd >= 0 && gpuPixW[vi] == ow && gpuPixH[vi] == oh && !gpuPixels[vi].empty();
         if (apiActive != 0 && haveFrame) {
@@ -2627,6 +2744,8 @@ private:
           }
           prof.counters.tris += tris; prof.counters.draws += draws; prof.counters.shadowCasters += casters;
           viewOutW = ow; viewOutH = oh;   // tamanho real do buffer (renderView usa para sky e pos-processamento)
+          if (newPixels) gpuPixSerial_[vi] = viewSerial;
+          else { viewStale_ = true; viewSerial = gpuPixSerial_[vi]; }
           return gpuPixels[vi].data();
         }
         // Sem quadro da GPU ainda (primeiros quadros ou tamanho mudou): este quadro sai pela CPU e a API continua.
@@ -2634,6 +2753,7 @@ private:
       }
       tris = 0; draws = 0; casters = 0; // a CPU vai contar de novo
     }
+    viewStale_ = false;   // daqui em diante a imagem e da CPU, sempre nova
     ZoneTimer cpuTimer(prof, Zone::CpuRender);
     // Um renderizador e uma assinatura de sombra por vista: Scene e Game nao apagam o shadow map uma da outra.
     if (static_cast<int>(renderer.width()) != w || static_cast<int>(renderer.height()) != h) renderer.resize(static_cast<tool::u32>(w), static_cast<tool::u32>(h));
@@ -2671,35 +2791,8 @@ private:
     const tool::LightingSettings& lset = sceneInfo.render.lighting;
     const bool rtFxOn = lset.rayTracing && (lset.rtShadows || lset.rtLocalShadows || lset.rtReflections || lset.rtGi);
     if (lset.rayTracing && (lset.rtAo || rtFxOn)) {
-      const std::uint64_t sig = rtSignature();
-      if (!rtBvh_ || sig != rtSig_) {
-        std::vector<LightPrism::Rt::Triangle> rtTris;
-        rtTriInfo_.clear();
-        scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
-          if ((scene.world().has<Inactive>(e) || hiddenInView(e))) return;
-          const auto* rl = scene.world().get<RenderLayerComp>(e);
-          const std::uint32_t lid = rl ? std::min<std::uint32_t>(rl->layerId, 63u) : 0u;
-          if ((lset.rtLayerMask & (1ull << lid)) == 0ull) return;
-          const tool::Mat4 wm = drawMat(e);   // a BVH precisa dos triangulos ja corrigidos (pivo/eixos)
-          pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) {
-            for (size_t i = 0; i + 2 < m.idx.size(); i += 3) {
-              const tool::Vec3 a = wm.transformPoint(m.pos[m.idx[i]]), b = wm.transformPoint(m.pos[m.idx[i + 1]]), c = wm.transformPoint(m.pos[m.idx[i + 2]]);
-              rtTris.push_back({{a.x, a.y, a.z}, {b.x, b.y, b.z}, {c.x, c.y, c.z}});
-              // Normal geometrica (produto vetorial das arestas) e cor base do material da peca.
-              const float ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
-              LightPrism::Vec3 nrm{uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx};
-              const float nl = std::sqrt(nrm.x * nrm.x + nrm.y * nrm.y + nrm.z * nrm.z);
-              if (nl > 1e-12f) nrm = {nrm.x / nl, nrm.y / nl, nrm.z / nl};
-              rtTriInfo_.push_back({{mat.albedo.x, mat.albedo.y, mat.albedo.z}, nrm, {mat.emissive.x, mat.emissive.y, mat.emissive.z}});
-            }
-          });
-        });
-        rtBvh_ = std::make_unique<LightPrism::Rt::Bvh>();
-        rtHave_ = !rtTris.empty();
-        if (rtHave_) rtBvh_->Build(rtTris);
-        rtSig_ = sig;
-      }
-    } else { rtBvh_.reset(); rtHave_ = false; rtSig_ = 0; rtTriInfo_.clear(); }
+      syncRtBvh(rtSignature());
+    } else { rtBvh_.reset(); rtHave_ = false; rtSig_ = 0; rtTopoSig_ = 0; rtBuiltTris_ = 0; rtBaseSah_ = 0.f; rtRefitCount_ = 0; rtTriInfo_.clear(); }
     LightPrism::Rt::RtAoConfig rtCfg; rtCfg.rays = lset.rtAoRays; rtCfg.radius = lset.rtAoRadius;
     renderer.setRayTracedAo(rtHave_ && lset.rtAo ? rtBvh_.get() : nullptr, rtCfg);
     // Sombra do sol, reflexos e GI por raios: a mesma BVH, com a configuracao do Settings.
@@ -2722,10 +2815,19 @@ public:
     audioTried = true;
 #if defined(TOOL_HAS_MINIAUDIO)
     audioDev = std::make_unique<tool::MiniaudioDevice>();
-    audioOk = audioDev->start(mixer);
-#else
-    audioOk = false;   // build sem miniaudio: sem dispositivo, sem som, editor segue normalmente
+    audioDev->startAsync(mixer);   // ~100 ms para abrir: em outra thread, para o Play nao travar um quadro
 #endif
+    pollAudio();
+  }
+  // Acompanha a abertura da saida de audio; avisa uma vez se nao houver dispositivo (ou em build sem miniaudio).
+  void pollAudio() {
+    if (!audioTried || audioSettled) return;
+#if defined(TOOL_HAS_MINIAUDIO)
+    const auto s = audioDev->state();
+    if (s == tool::MiniaudioDevice::State::Opening) return;
+    audioOk = s == tool::MiniaudioDevice::State::Ready;
+#endif
+    audioSettled = true;
     if (!audioOk) tool::logWarn("No audio output device available: sound is disabled.");
   }
   // O "ouvido": camera Principal marcada como Sound Ear, senao qualquer camera com Sound Ear, senao a camera da janela Scene.
@@ -2785,7 +2887,7 @@ public:
   void stepPlay(float dt);                          // entrada -> Tools -> fisica -> sincroniza Transforms -> eventos
 
   void startPlay() {
-    ensureAudio();
+    { tool::CpuPassScope cs(gpuDev.get(), "play:audio"); ensureAudio(); }
     bool logic = false;
     scene.world().each<PhysicsComp>([&](tool::Entity, PhysicsComp&) { logic = true; });
     scene.world().each<ToolsComp>([&](tool::Entity, ToolsComp&) { logic = true; });
@@ -2793,16 +2895,17 @@ public:
     scene.world().each<SpawnerComp>([&](tool::Entity, SpawnerComp&) { logic = true; });   // o Stop precisa desfazer as esferas criadas
     if (logic) { /* snapshot abaixo cobre o bake */ }
     play.clear(); vars.clear(); uiEvents.clear();
-    if (logic) { const UndoState st = captureState(); play.snapshot = st.data; play.snapshotSel = st.selected; play.hasSnapshot = true; } // o Play pode mover/apagar objetos: ao parar, volta tudo
+    if (logic) { tool::CpuPassScope cs(gpuDev.get(), "play:snapshot"); const UndoState st = captureState(); play.snapshot = st.data; play.snapshotSel = st.selected; play.hasSnapshot = true; } // o Play pode mover/apagar objetos: ao parar, volta tudo
     { std::vector<tool::Entity> bodies; scene.world().each<PhysicsComp>([&](tool::Entity e, PhysicsComp&) { if (scene.world().alive(parentOf(e))) bodies.push_back(e); });
       for (tool::Entity e : bodies) bakeWorld(e); } // corpo fisico dentro de um pai: solta do pai (a fisica trabalha em espaco de mundo); Stop restaura
     applyInputMap();
-    startPhysics();
+    { tool::CpuPassScope cs(gpuDev.get(), "play:physics"); startPhysics(); }
+    playSec = 0.0;
     playing = true; paused = false; stepOnce = false; sunRuntime = 0.f; objectInbox.clear(); narrPending.clear();
     updateListener();
     scene.world().each<AudioSource>([&](tool::Entity e, AudioSource& a) { if (a.playOnStart) playSource(e); });
-    startNarrative();
-    startScripts();
+    { tool::CpuPassScope cs(gpuDev.get(), "play:narrative"); startNarrative(); }
+    { tool::CpuPassScope cs(gpuDev.get(), "play:scripts"); startScripts(); }
   }
   void stopPlay() {
     cancelProgressiveTests();
@@ -2820,9 +2923,12 @@ public:
     mixer.stop(previewVoice);
     if (tool::SoundPtr s = lib.sound(rel)) { tool::PlayParams p; mixer.setBusVolume(tool::BusId::Master, 1.f); previewVoice = mixer.play(s, p); }
   }
+  double playSec = 0.0;   // tempo de jogo desde o Play (soma dos dt): profiler.stats compara com o relogio
   void tick(double dt) {
+    pollAudio();
     if (!playing) return;
     if (paused) { if (!stepOnce) return; stepOnce = false; dt = 1.0 / 60.0; }
+    playSec += dt;
     // Relogio do sol: horas do jogo por segundo real = 1 / secondsPerHour do primeiro Global Light dinamico.
     float hoursPerSec = 0.f;
     scene.world().each<GlobalLight>([&](tool::Entity, GlobalLight& g) { if (hoursPerSec == 0.f && g.dynamic && g.secondsPerHour > 0.f) hoursPerSec = 1.f / g.secondsPerHour; });
@@ -2833,11 +2939,11 @@ public:
     }
     std::vector<std::string> evs; evs.swap(uiEvents);
     tickNarrative(static_cast<float>(dt), evs);
-    try { tickScripts(static_cast<float>(dt)); }   // uma falha do sistema de scripts para os scripts, nao o editor
+    try { tool::CpuPassScope cs(gpuDev.get(), "tick:scripts"); tickScripts(static_cast<float>(dt)); }   // uma falha do sistema de scripts para os scripts, nao o editor
     catch (...) { tool::debug().report("TOOL-S009", tool::Severity::Error, "script system stopped after an internal error; the editor keeps running"); scriptHost.close(); }
     tickSpawners(static_cast<float>(dt));
     tickMovers(static_cast<float>(dt));
-    stepPlay(static_cast<float>(dt));
+    { tool::CpuPassScope cs(gpuDev.get(), "tick:physics"); stepPlay(static_cast<float>(dt)); }
     updateListener();
   }
 };

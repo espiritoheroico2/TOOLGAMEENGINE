@@ -164,13 +164,10 @@ int main() {
     std::uint64_t id = 0;
     Settle(view, id);
     ClickOn(view, view.cellHandle(0, 3), id, 0.0);   // notes.txt
-    ClickOn(view, view.deleteHandle(), id, 0.0);
-    Check(s.mode == Mode::Delete, "apagar entra em confirmacao");
-    ClickOn(view, view.cancelHandle(), id, 0.0);
-    Check(s.mode == Mode::None, "cancelar sai da confirmacao");
-    ClickOn(view, view.deleteHandle(), id, 0.0);
-    const auto acts = ClickOn(view, view.confirmHandle(), id, 0.0);
-    Check(Contains(acts, Action::Delete), "confirmar apagar entrega Delete");
+    // A confirmacao e um popup modal do editor (BOOK, escopo 19): a barra so entrega o pedido e nao fica presa em Mode::Delete.
+    const auto acts = ClickOn(view, view.deleteHandle(), id, 0.0);
+    Check(Contains(acts, Action::Delete), "apagar entrega Delete");
+    Check(s.mode == Mode::None, "apagar nao trava a barra em confirmacao");
   }
 
   // 6. Filtro: digitar reduz a lista visivel (sem diferenciar maiusculas).

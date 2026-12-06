@@ -305,13 +305,23 @@ aparecem quando foram localizados; "sem teste localizado" nao quer dizer que o i
 - [x] Auditoria GPU concluída: Light Probes com 0 draw calls 3D (`IblCB` + overlay em lote único) e objetos opacos da cena agrupados automaticamente em lotes GPU no `EntityManager`
 - [x] Testes: `ToolEditor.exe --selftest` com **693 checks, 0 falhas** (D3D12 + Vulkan)
 
+### 2026-12-06 — Auditoria GPU/RT/ECS, Correções Críticas, Otimizações e Console Interativo (Etapas A–C)
+- [x] Fix crítico DXR: evitado fallback GPU→CPU por `lpEmBuf_` nulo quando GI está desligado (`gpu_renderer.hpp`)
+- [x] Fix `rt_lightprism.hlsl`: corrigida redefinição FXC SM 5.0 e aplicado orçamento de raios por distância
+- [x] Fix modo Híbrido RT: GI/AO (Light Prism) executam antes de Reflexos DXR (`gpu_renderer.hpp`)
+- [x] Fix Motion Vectors: vista ortográfica não limpa mais `mvHist_` de todas as vistas (`gpu_renderer.hpp`)
+- [x] Cache `lpGpuSentSig_` em `editor_state.hpp` eliminando `ExportFlat` por quadro em cena estática
+- [x] Otimizações ECS/GPU/C++20: hoist de `findStorage<Ts>()` + `eachRead` zero-copy (`world.hpp`), remoção de `initializer_list` por vértice + `groupsScratch_` (`gpu_scene.hpp`), skip de rescan de `VoxelChunk` + `unordered_map` + `extraSpecs` reutilizado (`em_sync.hpp`), `makeInstanceGPU` direto + `packVertices` + `tlasSig_` (`gpu_renderer.hpp`)
+- [x] Console Interativo Etapas A, B e C (`console_cmd.hpp`, `console_commands.hpp`, `ecs_test.hpp`, `editor_state.hpp`, `main.cpp`, `selftest.hpp`): parser/registro, leitura (`scene.list`, `obj.info`, `settings.get`, `profiler.stats`) e controle para testes (`play`, `stop`, `camera.move`, `camera.orbit`, `settings.set`, `profiler.export`, `wait <quadros>`)
+
 ## Pendente
 
 ### Ray Tracing e Otimizações
 - [ ] Denoiser temporal (SVGF / reprojeção com motion vectors) para reduzir ruído em movimento com 1–2 raios/pixel
 - [ ] Meia resolução com reprojeção temporal do RT (exige vetores de movimento e histórico)
 - [x] Reflexos RT que passam para SSR além de uma distância: SSR e RT rodam juntos; o RT faz até 60 m, o SSR assume a partir de 120 m (faixa em `ssr.hlsl` e `rt_refl.hlsl`). Com RT de reflexo ligado, o SSR liga sozinho. Não validado visualmente.
-- [ ] `Bvh::Refit()` dinâmico na Light Prism em vez de rebuild completo quando apenas transformações mudam
+- [ ] `Bvh::Refit()` dinâmico na Light Prism em vez de rebuild completo quando apenas transformações mudam + compactação de BLAS
+- [ ] Eliminar `WaitForIdle()` síncrono em `buildBlas`/`buildTlas`
 - [ ] Cache de BLAS por `EmMeshId` em `buildSunAccel()` para cenas com dezenas de milhares de instâncias
 - [ ] Validação visual interativa em janela real (D3D12, Vulkan e OpenGL) dos modos DXR, Light Prism GPU BVH, Híbrido e Particle Light
 - [x] Tyndall em point e spot (sem sol): as 4 luzes locais mais fortes visíveis viram halo/feixe radial em tela, com teste de profundidade do GBuf (selftest D3D12/Vulkan); a causa era `fr.hasSun` na condição do passe
@@ -319,6 +329,8 @@ aparecem quando foram localizados; "sem teste localizado" nao quer dizer que o i
 - [ ] RT no OpenGL, WebGL2 e WebGPU (estado: ver `docs/estudos/RAYTRACING.md`, seção "Plataformas"): RayQuery não existe nesses backends; o caminho Light Prism GPU BVH precisa de compute (falta no WebGL2)
 
 ### Renderização
+- [ ] `BatchCB` por `(group, LOD)` e eliminar `runMotionVectors` 1-instância/draw
+- [ ] Evitar recriação de texturas single-slot (`sunVisTex_`, `fxaaOut_`, `postFxOut_`, `fsr4*`, `tyndallOut_`) com Scene+Game em tamanhos diferentes
 - [ ] Readback assíncrono com anel de staging (principal custo que sobrou; ver 03_DESEMPENHO_EDITOR.md, etapa 2)
 - [ ] Apresentação sem cópia para a CPU (zero-copy, etapa 3 do plano)
 - [x] FXAA e nitidez na GPU (`fxaa.hlsl` + `postfx.hlsl`)
@@ -360,7 +372,8 @@ aparecem quando foram localizados; "sem teste localizado" nao quer dizer que o i
 
 ### Núcleo e desempenho
 - [ ] Zero-copy de apresentação (ver Renderização)
-- [ ] `World::each` sem cópia da lista de índices
+- [x] `World::eachRead` zero-copy e hoist de `findStorage<Ts>()` em `world.hpp` (2026-12-06)
+- [ ] Console Interativo Etapa D: canal local (pipe/TCP) com token por sessão e log de auditoria (`61_CONSOLE_INTERATIVO.md`)
 - [ ] Índice por tag (`eachTagged`)
 - [ ] Hierarquia com muitos filhos (medir com `test ECS: 100000`)
 - [ ] Lote de instancing para meshes repetidas

@@ -193,6 +193,15 @@ if(TOOL_WITH_SPRITEUI)
   endif()
   add_test(NAME Editor.PhysicsSettings COMMAND editor_physics_settings_tests)
 
+  # Tabela de configuracoes de render do Console (console_settings.hpp): get/set com tipo e faixa. Sem janela.
+  add_executable(editor_console_settings_tests tests/test_console_settings.cpp)
+  target_include_directories(editor_console_settings_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(editor_console_settings_tests PRIVATE SpriteUi::SpriteUI tool::canvas tool::scene tool::render tool::narrative tool::physics tool::input tool::rhi tool::audio tool::assets tool::pack tool::mod)
+  if(TOOL_WITH_MINIAUDIO)
+    target_link_libraries(editor_console_settings_tests PRIVATE tool::audio_miniaudio)
+  endif()
+  add_test(NAME Editor.ConsoleSettings COMMAND editor_console_settings_tests)
+
   # Presets de configuracao (config_preset.hpp): salvar/listar/carregar/apagar JSON de render + fisica. Sem janela.
   add_executable(editor_config_preset_tests tests/test_config_preset.cpp)
   target_include_directories(editor_config_preset_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -313,6 +322,17 @@ add_executable(editor_console_cmd_tests tests/test_console_cmd.cpp)
 target_include_directories(editor_console_cmd_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME Editor.ConsoleCmd COMMAND editor_console_cmd_tests)
 
+# Console interativo, etapas B-D: estatisticas do perf.bench, fila/executor, protocolo do canal externo. Sem janela.
+add_executable(editor_perf_stats_tests tests/test_perf_stats.cpp)
+target_include_directories(editor_perf_stats_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.PerfStats COMMAND editor_perf_stats_tests)
+add_executable(editor_console_exec_tests tests/test_console_exec.cpp)
+target_include_directories(editor_console_exec_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.ConsoleExec COMMAND editor_console_exec_tests)
+add_executable(editor_console_proto_tests tests/test_console_proto.cpp)
+target_include_directories(editor_console_proto_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.ConsoleProto COMMAND editor_console_proto_tests)
+
 # Registro de quadros lentos (spike_log.hpp, TOOL_SPIKE_LOG): linha de texto por quadro lento. Funcao pura, sem janela.
 add_executable(editor_spike_log_tests tests/test_spike_log.cpp)
 target_include_directories(editor_spike_log_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -424,6 +444,21 @@ add_test(NAME Editor.NodeModel COMMAND editor_node_model_tests)
 add_executable(editor_pointer_capture_tests tests/test_pointer_capture.cpp)
 target_include_directories(editor_pointer_capture_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME Editor.PointerCapture COMMAND editor_pointer_capture_tests)
+
+# Dono do clique (press_owner.hpp): menu, lista, aba e janela que tomam o clique nao deixam a Scene/Game o ver.
+add_executable(editor_press_owner_tests tests/test_press_owner.cpp)
+target_include_directories(editor_press_owner_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.PressOwner COMMAND editor_press_owner_tests)
+
+# Ajustes do processo no Windows (os_perf.hpp): leitura de TOOL_OS_PERF e descricao.
+add_executable(editor_os_perf_tests tests/test_os_perf.cpp)
+target_include_directories(editor_os_perf_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.OsPerf COMMAND editor_os_perf_tests)
+
+# Agendamento do poll de arquivos (poll_schedule.hpp): fatias em rodizio, uma por quadro, varredura a cada intervalo.
+add_executable(editor_poll_schedule_tests tests/test_poll_schedule.cpp)
+target_include_directories(editor_poll_schedule_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.PollSchedule COMMAND editor_poll_schedule_tests)
 
 # Regra que grava os pedidos da janela Configuracoes no Editor (settings_changes.hpp), com alvo falso.
 add_executable(editor_settings_changes_tests tests/test_settings_changes.cpp)

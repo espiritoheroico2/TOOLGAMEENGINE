@@ -471,7 +471,7 @@ Medir CPU com relógio monotônico ao redor da preparação e gravação/submiss
 
 GPU time deve vir de timestamp queries. Resultados podem chegar alguns quadros depois; não bloquear a CPU esperando a GPU. Se indisponível, mostrar “não suportado/não medido”, não copiar CPU time para o campo GPU.
 
-## 5.5 Timestamp queries opcionais no RHI
+## 5.5 Timestamp queries opcionais no RHI (feito; verificado no código em 2026-12-06: engine/rhi_diligent/src/diligent_device.cpp:618-636)
 
 ```cpp
 struct DeviceFeatures {

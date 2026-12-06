@@ -73,6 +73,38 @@ int main() {
   Check(std::isfinite(tf[1].position.y), "posicao final finita");
   Check(tf[1].position.y > 0.f && tf[1].position.y < 2.f, "caixa repousa sobre o chao");
 
+  // 5) Limite de passos por quadro (F5): quadro longo nao dispara rajada de passos e o alpha nao zera apos o corte.
+  {
+    auto mk = [](Newtoon::PhysicsWorld& w, std::vector<Newtoon::Transform>& t, std::vector<Newtoon::Rigidbody>& r,
+                 std::vector<Newtoon::Collider>& c) {
+      t.assign(1, {}); r.assign(1, {}); c.assign(1, {});
+      c[0].type = Newtoon::ShapeType::Box; c[0].extents = {0.5f, 0.5f, 0.5f};
+      Newtoon::SetMassFromShape(r[0], c[0], 1.f);
+      w.maxStepsPerFrame = 3;
+    };
+    std::vector<Newtoon::Transform> t; std::vector<Newtoon::Rigidbody> r; std::vector<Newtoon::Collider> c;
+    // (a) quadro de 55 ms: no maximo 3 passos
+    Newtoon::PhysicsWorld wa; mk(wa, t, r, c);
+    wa.Simulate(t, r, c, 0.055f);
+    Check(wa.lastStepCount() <= 3 && wa.lastStepCount() == 3, "55 ms: 3 passos no maximo");
+    // (b) alpha continua em [0,1] e o resto fracionario sobra (nao zera) apos atingir o limite
+    Check(wa.Alpha() > 0.05f && wa.Alpha() <= 1.f, "alpha nao zera apos o corte por maxSteps");
+    Newtoon::PhysicsWorld wb; mk(wb, t, r, c);
+    wb.Simulate(t, r, c, 0.25f);  // 15 passos pedidos, so 3 rodam
+    Check(wb.stats.hitStepLimit && wb.lastStepCount() == 3, "0.25 s: corta em 3 passos");
+    Check(wb.Alpha() >= 0.f && wb.Alpha() <= 1.f, "alpha em [0,1] apos corte forte");
+    // orcamento de tempo: 1e-6 ms estoura apos o primeiro passo e o alpha tambem sobrevive
+    Newtoon::PhysicsWorld wc; mk(wc, t, r, c);
+    wc.stepBudgetMs = 1e-6f;
+    wc.Simulate(t, r, c, 0.055f);
+    Check(wc.lastStepCount() == 1 && wc.stats.hitStepLimit, "orcamento de ms interrompe os passos");
+    Check(wc.Alpha() >= 0.f && wc.Alpha() <= 1.f, "alpha em [0,1] apos corte por orcamento");
+    // (c) quadro normal: exatamente 1 passo
+    Newtoon::PhysicsWorld wd; mk(wd, t, r, c);
+    wd.Simulate(t, r, c, wd.fixedDt);
+    Check(wd.lastStepCount() == 1 && !wd.stats.hitStepLimit, "quadro normal: 1 passo");
+  }
+
   std::printf("%s (%d falha(s))\n", gFailures ? "FALHOU" : "OK", gFailures);
   return gFailures ? 1 : 0;
 }

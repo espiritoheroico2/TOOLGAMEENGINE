@@ -127,7 +127,7 @@ Cada camada deve ter um contrato documentado. O backend não deve inferir silenc
 
 ## 4. Achados técnicos detalhados
 
-## SUI-01 — Atualização do RenderListCache pode movimentar grandes intervalos
+## SUI-01 — Atualização do RenderListCache pode movimentar grandes intervalos (feito; verificado no código em 2026-12-06: third_party/SpriteUi/include/SpriteUi/Rendering/RenderListCache.hpp:25-32, segmentos com dirty)
 
 **Arquivo principal:**  
 [`RenderListCache.hpp`](https://github.com/espiritoheroico2/TOOLGAMEENGINE/blob/main/third_party/SpriteUi/include/SpriteUi/Rendering/RenderListCache.hpp)
@@ -461,7 +461,7 @@ O cálculo real de `screenPxRange` precisa considerar derivadas (`fwidth`) e a c
 
 ---
 
-## SUI-04 — Cantos arredondados aproximados com poucos segmentos
+## SUI-04 — Cantos arredondados aproximados com poucos segmentos (feito; verificado no código em 2026-12-06: third_party/SpriteUi/include/SpriteUi/Rendering/PanelSdf.hpp:10, SDF analítico no shader)
 
 **Arquivo relacionado:** implementação de primitivas no caminho SDL, incluindo `appendRoundedFan()`.
 
@@ -705,7 +705,7 @@ O valor de orçamento deve ser configurável e medido em máquinas-alvo; os núm
 
 ---
 
-## SUI-08 — Render extraction pode fazer trabalho e alocações recorrentes
+## SUI-08 — Render extraction pode fazer trabalho e alocações recorrentes (feito; verificado no código em 2026-12-06: third_party/SpriteUi/include/SpriteUi/Rendering/DrawList.hpp:88,100, scratch e BuildInto)
 
 **Arquivo relacionado:**  
 [`DrawList.cpp`](https://github.com/espiritoheroico2/TOOLGAMEENGINE/blob/main/third_party/SpriteUi/src/Rendering/DrawList.cpp)

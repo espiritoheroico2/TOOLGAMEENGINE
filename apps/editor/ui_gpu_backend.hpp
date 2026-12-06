@@ -15,6 +15,7 @@
 //
 // Dono dos recursos: este objeto; precisa ser destruido ANTES do dispositivo (o hook DetachGpu do main faz isso).
 #include "spriteui_host.hpp"
+#include "tool/render/pass_cpu_log.hpp"
 #include "tool/rhi/rhi.hpp"
 
 #include <algorithm>
@@ -143,6 +144,7 @@ class UiGpuBackend final : public UiGpuSink {
 
   bool drawPacket(const SR::FramePacket& packet) override {
     if (!ready_) return false;
+    tool::CpuPassScope cpu(&dev_, "ui:packets (total)");   // dentro dos paineis: converter os pacotes em vertices
     for (const auto& batch : packet.batches) {
       Tex tex;
       const bool textured = batch.textureSlice != SR::WhiteTextureSlice && resolveSlice(batch.textureSlice, tex);

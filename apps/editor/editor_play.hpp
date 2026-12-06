@@ -164,6 +164,8 @@ inline void Editor::startPhysics() {
   // O editor so consome eventos Enter (OnCollision) e Exit: sem Stay o mundo nao gera um evento por par em contato a cada passo
   // (com milhares de contatos eram dezenas de milhares de eventos por passo, alocados e percorridos a toa).
   play.world.emitStayEvents = false;
+  // F5 (estabilidade de FPS): quadro lento nao deve virar rajada de passos no quadro seguinte (espiral de morte).
+  play.world.maxStepsPerFrame = 3; play.world.stepBudgetMs = 4.f;
 
   const size_t estBodies = w.storageCount<PhysicsComp>() + w.storageCount<SolidBodyComp>();
   play.ents.reserve(estBodies);
@@ -274,6 +276,9 @@ inline void Editor::stepPlay(float dt) {
     }
   });
   // 3) fisica (2D primeiro: corpos RigidBody2DComp; depois o mundo 3D)
+  // dt da simulacao limitado a ~33 ms (2 passos de 60 Hz): o excedente de um quadro de 55 ms e descartado, nao acumulado.
+  // Tools acima seguem com o dt cheio (movimento por tempo real).
+  dt = std::min(dt, 1.f / 30.f);
   stepPhysics2D(w, play.phys2d, dt);
   if (play.built) {
     // Apenas corpos cinematicos precisam acompanhar continuamente o Transform do editor;

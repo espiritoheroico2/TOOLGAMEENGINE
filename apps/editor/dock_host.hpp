@@ -195,6 +195,20 @@ class Host {
     return !model_.contains(id) || model_.active(id);
   }
 
+  // Traz a janela para a frente: vira a aba ativa do grupo dela (flutuante ja esta visivel). Usado pelo console (view.show).
+  void show(SU::UIHandle id) {
+    if (model_.contains(id)) model_.select(id);
+    else raise(id);
+  }
+  // Poe `b` ao lado de `a`, metade do espaco para cada (view.show both). So a organizacao em memoria muda. Falso se `a` nao esta no dock.
+  bool showSideBySide(SU::UIHandle a, SU::UIHandle b) {
+    if (!model_.contains(a)) return false;
+    if (model_.contains(b)) (void)model_.remove(b);
+    if (!model_.split(a, SW::DockSlot::Right, 0.5f, b)) return false;
+    model_.select(a);
+    return true;
+  }
+
   // Eventos do ponteiro, antes das janelas. True quando o host consumiu o clique (faixa de abas ou grip).
   // Dono unico do ponteiro para as janelas: arraste, redimensionamento, divisorias, cursor e destaque da borda.
   // Movimento so guarda a posicao; o redimensionamento e aplicado uma vez por quadro (applyPendingGestures).

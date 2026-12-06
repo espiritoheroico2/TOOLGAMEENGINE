@@ -172,9 +172,12 @@ TEST(newtoon_stats_report_step_limit_colors_and_phase_times) {
   // Quadro de 0,2 s: pede 12 passos, o limite e 5 -> o resto do acumulador e descartado e o quadro fica marcado.
   s.w.Simulate(s.t, s.r, s.c, 0.2f);
   CHECK(s.w.stats.steps == s.w.maxStepsPerFrame && s.w.stats.hitStepLimit);
-  // Exatamente 5 passos (sem sobra) nao conta como estouro do limite.
-  s.w.Simulate(s.t, s.r, s.c, s.w.fixedDt * 5.f + 1e-5f);
-  CHECK(s.w.stats.steps == s.w.maxStepsPerFrame && !s.w.stats.hitStepLimit);
+  // Exatamente 5 passos (sem sobra) nao conta como estouro do limite. Mundo novo: o corte acima agora preserva a
+  // fracao do acumulador (F5), que somaria um passo extra aqui.
+  Sim s2; s2.add({0, -0.5f, 0}, ShapeType::Box, {20, 0.5f, 20}, 0.f);
+  s2.add({0, 0.45f, 0}, ShapeType::Box, {0.5f, 0.5f, 0.5f}, 1.f);
+  s2.w.Simulate(s2.t, s2.r, s2.c, s2.w.fixedDt * 5.f + 1e-5f);
+  CHECK(s2.w.stats.steps == s2.w.maxStepsPerFrame && !s2.w.stats.hitStepLimit);
 }
 
 TEST(newtoon_verlet_chain_hangs_from_fixed_bone) {

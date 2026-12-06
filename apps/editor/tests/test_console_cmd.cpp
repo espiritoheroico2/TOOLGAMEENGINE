@@ -2,6 +2,8 @@
 #include "console_cmd.hpp"
 
 #include <cstdio>
+#include <optional>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -237,6 +239,28 @@ int main() {
     cc::addBuiltins(regNull, nullptr);
     const cc::Result clearNullRes = regNull.execute("clear");
     Check(clearNullRes.ok && clearNullRes.text.empty(), "clear com clearLog nulo devolve ok");
+  }
+
+
+  {  // responseJson: resposta de uma linha com id inteiro, montada a partir dos campos do Result
+    const cc::Result ok = cc::okText("oi", "{\"a\":1}");
+    Check(ok.dataJson == "{\"a\":1}", "okText guarda dataJson");
+    Check(cc::responseJson(ok, 7) == "{\"id\":7,\"ok\":true,\"code\":\"ok\",\"data\":{\"a\":1}}",
+          "responseJson de sucesso com id");
+    const cc::Result bad = cc::fail("bad_arg", "valor \"x\"\nruim");
+    Check(cc::responseJson(bad, -3) ==
+              "{\"id\":-3,\"ok\":false,\"code\":\"bad_arg\",\"error\":\"valor \\\"x\\\"\\nruim\"}",
+          "responseJson de erro com id negativo e texto escapado");
+    Check(cc::responseJson(bad, std::nullopt).rfind("{\"id\":null,", 0) == 0, "responseJson sem id vira id:null");
+    const cc::Result nul = cc::okText("");
+    Check(cc::responseJson(nul, 1) == "{\"id\":1,\"ok\":true,\"code\":\"ok\",\"data\":null}", "dataJson padrao e null");
+    Check(cc::responseJson(ok, 9223372036854775807LL).find("9223372036854775807") != std::string::npos, "id int64 maximo");
+    Check(cc::responseJson(cc::okText("x", "[1,2]"), 2).find('\n') == std::string::npos, "resposta nao tem quebra de linha");
+  }
+
+  {  // deferKey fica no Result (o executor usa para cancelar/concluir)
+    cc::Result r = cc::okText("x");
+    Check(r.deferKey.empty() && r.deferFrames == 0, "deferKey e deferFrames vazios por padrao");
   }
 
   std::printf("%s\n", gFailures == 0 ? "ConsoleCmd OK" : "ConsoleCmd FALHOU");

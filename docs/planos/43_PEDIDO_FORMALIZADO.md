@@ -44,8 +44,8 @@ Regra geral: nada aqui é implementado sem aprovação do Portão 1 (padrões e 
 - D1. Lista de nodes menor, com rolagem e campo de busca com ícone de lupa.
 
 ### E. Iluminação e reflexos (LightPrism)
-- E1. Reflexo planar para pisos e água.
-- E2. SSR (reflexo por tela).
+- E1. Reflexo planar para pisos e água. (feito; verificado no código em 2026-12-06: assets/shaders/hlsl/mirror.hlsl:1, PlanarMirrorComp em docs/planos/58)
+- E2. SSR (reflexo por tela). (feito; verificado no código em 2026-12-06: assets/shaders/hlsl/ssr.hlsl:94)
 - E3. Cubemap (Reflection Probe finalizada).
 - E4. Combinar as técnicas e aplicar por objeto (seleção de método por material).
 - E5. Light Probe funcional dentro do LightPrism, com diagnóstico do motivo atual de não funcionar.

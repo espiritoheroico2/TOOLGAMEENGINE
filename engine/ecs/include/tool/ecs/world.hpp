@@ -13,6 +13,7 @@
 #include <deque>
 #include <memory>
 #include <stdexcept>
+#include <tuple>
 #include <typeinfo>
 #include <utility>
 #include <vector>
@@ -224,32 +225,35 @@ public:
   // --- iteracao -----------------------------------------------------------------
   template <class... Ts, class F> void each(F&& fn) {
     static_assert(sizeof...(Ts) > 0);
-    if (((findStorage<Ts>() == nullptr) || ...)) return;
-    ScratchLease L = lease();
-    const auto& src = smallestIndices<Ts...>();
-    L.v = src;
-    // Acesso mutavel: sobe a versao de cada componente varrido. Subconjunto pequeno (ex.: each<Camera, Transform> com 1 camera) marca SO as
-    // entidades visitadas (consumidores por entidade nao veem a cena inteira como mudada); subconjunto grande vale como escrita em massa.
-    const bool perEntity = L.v.size() <= kMarkPerEntityMax;
-    if (perEntity) (findStorage<Ts>()->touch(), ...); else (findStorage<Ts>()->touchBulk(), ...);
-    for (u32 i : L.v) {
-      if (dormant_[i] || !ids_.aliveIndex(i) || !matchAll<Ts...>(i)) continue;
-      if (perEntity) (findStorage<Ts>()->markAt(i), ...);
-      fn(Entity{i, ids_.generationOf(i)}, *findStorage<Ts>()->get(i)...);
-    }
+    const auto storages = std::tuple{findStorage<Ts>()...};
+    if (std::apply([](auto*... s) { return ((s == nullptr) || ...); }, storages)) return;
+    std::apply([&](Storage<Ts>*... st) {
+      ScratchLease L = lease();
+      L.v = smallestIndices(st...);
+      // Acesso mutavel: sobe a versao de cada componente varrido. Subconjunto pequeno (ex.: each<Camera, Transform> com 1 camera) marca SO as
+      // entidades visitadas (consumidores por entidade nao veem a cena inteira como mudada); subconjunto grande vale como escrita em massa.
+      const bool perEntity = L.v.size() <= kMarkPerEntityMax;
+      if (perEntity) (st->touch(), ...); else (st->touchBulk(), ...);
+      for (u32 i : L.v) {
+        if (dormant_[i] || !ids_.aliveIndex(i) || !(st->has(i) && ...)) continue;
+        if (perEntity) (st->markAt(i), ...);
+        fn(Entity{i, ids_.generationOf(i)}, st->data[st->sparse[i]]...);
+      }
+    }, storages);
   }
 
   // Igual a each, mas entrega referencias CONST e NAO sobe a versao (uso: render, assinaturas, qualquer leitura por quadro).
   template <class... Ts, class F> void eachRead(F&& fn) {
     static_assert(sizeof...(Ts) > 0);
-    if (((findStorage<Ts>() == nullptr) || ...)) return;
-    ScratchLease L = lease();
-    const auto& src = smallestIndices<Ts...>();
-    L.v = src;
-    for (u32 i : L.v) {
-      if (dormant_[i] || !ids_.aliveIndex(i) || !matchAll<Ts...>(i)) continue;
-      fn(Entity{i, ids_.generationOf(i)}, static_cast<const Ts&>(*findStorage<Ts>()->get(i))...);
-    }
+    const auto storages = std::tuple{findStorage<Ts>()...};
+    if (std::apply([](auto*... s) { return ((s == nullptr) || ...); }, storages)) return;
+    std::apply([&](Storage<Ts>*... st) {
+      const auto& idx = smallestIndices(st...);
+      for (u32 i : idx) {
+        if (dormant_[i] || !ids_.aliveIndex(i) || !(st->has(i) && ...)) continue;
+        fn(Entity{i, ids_.generationOf(i)}, static_cast<const Ts&>(st->data[st->sparse[i]])...);
+      }
+    }, storages);
   }
 
   // Varre um componente T direto no vetor denso (memoria contigua, sem copia de indices e sem busca esparsa).
@@ -283,20 +287,23 @@ public:
   // Igual a each, mas dividido em blocos entre os nucleos (pool persistente).
   template <class... Ts, class F> void parallelEach(F&& fn, size_t grain = 512) {
     static_assert(sizeof...(Ts) > 0);
-    if (((findStorage<Ts>() == nullptr) || ...)) return;
-    const auto& idx = smallestIndices<Ts...>();
-    if (idx.empty()) return;
-    const bool perEntity = idx.size() <= kMarkPerEntityMax;   // ver each: subconjunto pequeno marca so quem foi visitado
-    if (perEntity) (findStorage<Ts>()->touch(), ...); else (findStorage<Ts>()->touchBulk(), ...);
-    // Copia local apenas se houver risco de mutacao estrutural; para hot-loops paralelos, le direto de idx.
-    tool::parallelFor(idx.size(), grain, [&](size_t b, size_t e) {
-      for (size_t k = b; k < e; ++k) {
-        const u32 i = idx[k];
-        if (dormant_[i] || !ids_.aliveIndex(i) || !matchAll<Ts...>(i)) continue;
-        if (perEntity) (findStorage<Ts>()->markAt(i), ...);
-        fn(Entity{i, ids_.generationOf(i)}, *findStorage<Ts>()->get(i)...);
-      }
-    });
+    const auto storages = std::tuple{findStorage<Ts>()...};
+    if (std::apply([](auto*... s) { return ((s == nullptr) || ...); }, storages)) return;
+    std::apply([&](Storage<Ts>*... st) {
+      const auto& idx = smallestIndices(st...);
+      if (idx.empty()) return;
+      const bool perEntity = idx.size() <= kMarkPerEntityMax;   // ver each: subconjunto pequeno marca so quem foi visitado
+      if (perEntity) (st->touch(), ...); else (st->touchBulk(), ...);
+      // Copia local apenas se houver risco de mutacao estrutural; para hot-loops paralelos, le direto de idx.
+      tool::parallelFor(idx.size(), grain, [&](size_t b, size_t e) {
+        for (size_t k = b; k < e; ++k) {
+          const u32 i = idx[k];
+          if (dormant_[i] || !ids_.aliveIndex(i) || !(st->has(i) && ...)) continue;
+          if (perEntity) (st->markAt(i), ...);
+          fn(Entity{i, ids_.generationOf(i)}, st->data[st->sparse[i]]...);
+        }
+      });
+    }, storages);
   }
 
   // Visao SOMENTE LEITURA do vetor denso de um componente (dados contiguos + indice da entidade de cada posicao).
@@ -470,16 +477,10 @@ private:
     }
   };
 
-  template <class... Ts> bool matchAll(u32 i) const {
-    bool ok = true;
-    ((ok = ok && findStorage<Ts>() && findStorage<Ts>()->has(i)), ...);
-    return ok;
-  }
-
-  template <class... Ts> const std::vector<u32>& smallestIndices() const {
+  template <class... Ts> static const std::vector<u32>& smallestIndices(const Storage<Ts>*... st) {
     const std::vector<u32>* best = nullptr;
     size_t n = static_cast<size_t>(-1);
-    ((findStorage<Ts>()->size() < n ? (n = findStorage<Ts>()->size(), best = &findStorage<Ts>()->indices()) : nullptr), ...);
+    ((st->size() < n ? (n = st->size(), best = &st->indices()) : nullptr), ...);
     return *best;
   }
 

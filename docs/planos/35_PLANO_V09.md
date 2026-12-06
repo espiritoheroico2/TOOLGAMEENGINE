@@ -36,7 +36,7 @@ Regra geral: tudo modular e configurável; a CPU trabalha em paralelo com o pool
 
 | # | Tarefa | Observação |
 |---|---|---|
-| D1 | Oclusão em GPU (HiZ), com modo CPU só para teste | em andamento (agente interrompido por limite de uso; retomar) |
+| D1 | Oclusão em GPU (HiZ), com modo CPU só para teste | feito no passe opaco e no Entity Manager (feito; verificado no código em 2026-12-06: engine/render/include/tool/render/gpu_renderer.hpp:3832, 3879); sombra e prepasso pendentes |
 | D2 | LODs por objeto e AutoLOD (simplificação de malha e textura, presets) | |
 | D3 | Impostores: sistema único, atlas por ângulo, grupo com objeto de referência ("Allie"), distância de troca | depende de F8 e D2 |
 | D4 | Simplificar malhas atrás de outras (preservando sombra) | depende de D2 |

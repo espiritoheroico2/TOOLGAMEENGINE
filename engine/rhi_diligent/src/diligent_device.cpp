@@ -449,8 +449,11 @@ public:
     return dst;
   }
 
-  // BLAS: constroi uma geometria de triangulos a partir dos buffers do renderer. Espera a GPU terminar a construcao
-  // (uso pontual: geometria estatica). Devolve nulo se o dispositivo nao suporta ray tracing ou se algo falhar.
+  // Segura um objeto usado por comandos ja gravados ate kGraveFrames quadros depois (mesmo cemiterio de destroy()).
+  void deferRelease(dl::IDeviceObject* o) { if (!o) return; Grave g; g.obj = o; g.frame = frameNo_; graveyard_.push_back(std::move(g)); }
+
+  // BLAS: constroi uma geometria de triangulos a partir dos buffers do renderer. Nao espera a GPU: a construcao segue na fila
+  // (os buffers temporarios ficam no cemiterio). Devolve nulo se o dispositivo nao suporta ray tracing ou se algo falhar.
   AccelId buildBlas(const AccelGeometry& g) override {
     if (!supportsRayTracing()) return kNullHandle;
     auto* vb = obj<dl::IBuffer>(g.vertices, Kind::Buffer);
@@ -505,7 +508,11 @@ public:
     ba.TriangleDataCount = 1;
     ba.pScratchBuffer = scratch;
     ctx->BuildBLAS(ba);
-    ctx->WaitForIdle();   // a construcao precisa terminar antes de soltar a geometria e a escala copiadas
+    // A construcao deixa os buffers de origem em BUILD_AS_READ: devolve ja para vertice/indice, fora de qualquer render pass.
+    if (vbRt) transitionAfterCopy(vb);
+    if (ib && ibRt) transitionAfterCopy(ib);
+    // Sem WaitForIdle (Q-004): a escala e as copias de geometria ficam no cemiterio ate os quadros em voo terminarem.
+    deferRelease(scratch); if (!vbRt) deferRelease(rv); if (ib && !ibRt) deferRelease(ri);
 
     Handle h = ids_.create();
     put(h.index, Kind::Blas, blas.RawPtr(), 0);
@@ -513,7 +520,7 @@ public:
   }
 
   // TLAS: instancias apontando para BLAS criados por buildBlas. Com `reuse` valido, reconstroi o TLAS existente (mesmo handle):
-  // e o caminho para cenas que mudam de transformacao, ja que o TLAS e refeito a cada chamada. Espera a GPU.
+  // e o caminho para cenas que mudam de transformacao, ja que o TLAS e refeito a cada chamada. Nao espera a GPU.
   AccelId buildTlas(const AccelInstance* inst, u32 count, AccelId reuse) override {
     if (!supportsRayTracing() || !inst || count == 0) return kNullHandle;
     std::vector<dl::TLASBuildInstanceData> data(count);
@@ -558,7 +565,8 @@ public:
     ta.InstanceBufferTransitionMode = dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
     ta.pScratchBuffer = scratch;
     ctx->BuildTLAS(ta);
-    ctx->WaitForIdle();
+    // Sem WaitForIdle (Q-004): buffer de instancias e escala vivem no cemiterio ate a GPU terminar de le-los.
+    deferRelease(instBuf); deferRelease(scratch);
 
     if (!reuse.isNull()) return reuse;
     Handle h = ids_.create();
@@ -591,6 +599,34 @@ public:
   // trocamos buffers da janela oculta (evita travar esperando vsync de uma janela invisivel).
   // Vsync escolhido pelo editor (Frame rate: VSync = ligado; limites e Unlimited = desligado).
   void setPresentVsync(bool on) override { vsync_ = on; }
+  void flushCommands() override { ctx->Flush(); ++stats_.flushCount; }
+  TextureId copyTexture(TextureId src, TextureId reuse) override {
+    auto* s = obj<dl::ITexture>(src, Kind::Texture);
+    if (!s) return kNullHandle;
+    const dl::TextureDesc& sd = s->GetDesc();
+    if (sd.Type != dl::RESOURCE_DIM_TEX_2D || sd.SampleCount != 1) return kNullHandle;
+    dl::RefCntAutoPtr<dl::ITexture> d(obj<dl::ITexture>(reuse, Kind::Texture));
+    TextureId out = reuse;
+    if (!d || d->GetDesc().Width != sd.Width || d->GetDesc().Height != sd.Height || d->GetDesc().Format != sd.Format) {
+      dl::TextureDesc td;
+      td.Name = "tool view copy"; td.Type = dl::RESOURCE_DIM_TEX_2D; td.Width = sd.Width; td.Height = sd.Height; td.Format = sd.Format;
+      td.MipLevels = 1; td.Usage = dl::USAGE_DEFAULT; td.BindFlags = dl::BIND_SHADER_RESOURCE;
+      d.Release();
+      device->CreateTexture(td, nullptr, &d);
+      if (!d) return kNullHandle;
+      if (!reuse.isNull()) destroy(reuse);
+      out = ids_.create();
+      put(out.index, Kind::Texture, d.RawPtr(), static_cast<size_t>(sd.Width) * sd.Height * 4);
+    }
+    ctx->SetRenderTargets(0, nullptr, nullptr, dl::RESOURCE_STATE_TRANSITION_MODE_NONE);   // copia fora de render pass (Vulkan)
+    dl::CopyTextureAttribs ca(s, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION, d, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    ctx->CopyTexture(ca);
+    // As duas voltam ja para leitura: dentro do passe da UI uma barreira de textura nao e permitida no Vulkan.
+    dl::StateTransitionDesc st[2] = {{s, dl::RESOURCE_STATE_UNKNOWN, dl::RESOURCE_STATE_SHADER_RESOURCE, dl::STATE_TRANSITION_FLAG_UPDATE_STATE},
+                                     {d, dl::RESOURCE_STATE_UNKNOWN, dl::RESOURCE_STATE_SHADER_RESOURCE, dl::STATE_TRANSITION_FLAG_UPDATE_STATE}};
+    ctx->TransitionResourceStates(2, st);
+    return out;
+  }
   void present() override {
     // Flush unico do quadro (submit() nao faz mais Flush): envia tudo antes de apresentar e de FinishFrame. Sem isso o
     // Diligent acusa "outstanding commands in the immediate device context when finishing the frame" (TOOL-E150).

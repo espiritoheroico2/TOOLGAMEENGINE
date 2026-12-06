@@ -275,11 +275,13 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
 
   // 2) Iluminacao Global via Light Prism BVH (bit 1)
   if ((flags & 2u) != 0u) {
-    const uint nGi = clamp((uint)(aoGiParams.z + 0.5), 1u, 16u);
+    const float budgetT = SmoothStep01((d - budgetParams.x) / max(1.0, budgetParams.y - budgetParams.x));
+    const uint nGiFull = clamp((uint)(aoGiParams.z + 0.5), 1u, 16u);
+    const uint nGi = max(1u, (uint)(lerp((float)nGiFull, max(1.0, (float)nGiFull * 0.25), budgetT) + 0.5));
     const float giDist = max(0.5, aoGiParams.w);
     // Emissao por acerto so entra quando a amostragem direta esta desligada (senao contaria duas vezes).
-    const uint nEmit = (uint)max(0.0, budgetParams.z + 0.5);
-    const bool directEm = (flags & 32u) != 0u && nEmit > 0u;
+    const uint nEm = (uint)max(0.0, budgetParams.z + 0.5);
+    const bool directEm = (flags & 32u) != 0u && nEm > 0u;
     float3 giSum = float3(0.0, 0.0, 0.0);
     [loop] for (uint s = 0u; s < nGi; ++s) {
       const float3 dir = CosineHemisphere(s, nGi, rot + 1.17, N, T, B);
@@ -301,32 +303,31 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
       }
       // Amostragem direta de emissor: sorteia um triangulo emissor (escolha proporcional a potencia) e um ponto nele, com raio de sombra.
       // Estimador por luz de (1/pi) * Le * cosS * cosL * area * N / d^2 (o mesmo sentido de unidade do termo por acerto).
-      const uint nEm = (uint)max(0.0, budgetParams.z + 0.5);
-      if ((flags & 32u) != 0u && nEm > 0u) {
+      if (directEm) {
         const float r1 = Ign(float2(id.xy) + float2(s * 7.31, 1.17) + seedOff);
         const float r2 = Ign(float2(id.yx) + float2(s * 3.17, 5.83) + seedOff);
         const float r3 = Ign(float2(id.xy) * 0.5 + float2(11.3, s * 2.71) + seedOff);
         // Escolha por potencia: busca binaria na CDF (v0.w), o menor k com CDF > r1. p do emissor fica em e1.w.
         uint lo = 0u, hi = nEm - 1u;
         while (lo < hi) { const uint mid = (lo + hi) >> 1; if (LpEm[mid].v0.w > r1) hi = mid; else lo = mid + 1u; }
-        const LpEmTri T = LpEm[lo];
+        const LpEmTri em = LpEm[lo];
         const float su = sqrt(r2);
-        const float3 P = T.v0.xyz + T.e1.xyz * (1.0 - su) + T.e2.xyz * (su * r3);
-        const float3 cr = cross(T.e1.xyz, T.e2.xyz);
+        const float3 Q = em.v0.xyz + em.e1.xyz * (1.0 - su) + em.e2.xyz * (su * r3);
+        const float3 cr = cross(em.e1.xyz, em.e2.xyz);
         const float area2 = length(cr);   // = 2 x area do triangulo
         if (area2 > 1e-8) {
           const float3 nL = cr / area2;
-          const float3 L = P - origin;
-          const float d2 = max(dot(L, L), 0.09);
-          const float d = sqrt(d2);
-          const float3 wi = L / d;
+          const float3 Lv = Q - origin;
+          const float d2 = max(dot(Lv, Lv), 0.09);
+          const float dl = sqrt(d2);
+          const float3 wi = Lv / dl;
           const float cosS = dot(N, wi);
           const float cosL = abs(dot(nL, wi));
-          if (cosS > 0.0 && cosL > 1e-4 && d < giDist && !BvhOccluded(origin, wi, 0.005, d - 0.02)) {
-            const float att = 1.0 - SmoothStep01(d / giDist);
+          if (cosS > 0.0 && cosL > 1e-4 && dl < giDist && !BvhOccluded(origin, wi, 0.005, dl - 0.02)) {
+            const float att = 1.0 - SmoothStep01(dl / giDist);
             // 1/p do emissor sorteado (p = potencia relativa, ver weightEmitters em gpu_renderer.hpp).
-            const float invP = 1.0 / max(T.e1.w, 1e-12);
-            giSum += T.emis.rgb * (cosS * cosL * (0.5 * area2) * invP / (3.14159265 * d2)) * att;
+            const float invP = 1.0 / max(em.e1.w, 1e-12);
+            giSum += em.emis.rgb * (cosS * cosL * (0.5 * area2) * invP / (3.14159265 * d2)) * att;
           }
         }
       }
@@ -336,7 +337,9 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
 
   // 3) Oclusao Ambiente via Light Prism BVH (bit 2)
   if ((flags & 4u) != 0u) {
-    const uint nAo = clamp((uint)(aoGiParams.x + 0.5), 1u, 32u);
+    const float budgetAo = SmoothStep01((d - budgetParams.x) / max(1.0, budgetParams.y - budgetParams.x));
+    const uint nAoFull = clamp((uint)(aoGiParams.x + 0.5), 1u, 32u);
+    const uint nAo = max(1u, (uint)(lerp((float)nAoFull, max(1.0, (float)nAoFull * 0.25), budgetAo) + 0.5));
     const float aoR = max(0.05, aoGiParams.y);
     float occ = 0.0;
     [loop] for (uint s = 0u; s < nAo; ++s) {

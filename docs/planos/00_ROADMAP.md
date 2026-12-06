@@ -182,7 +182,7 @@ Regra: nenhum item vira **[F]** por texto. So testes automatizados ou observacao
      roda no inicio do quadro seguinte; pedidos seguidos valem so o ultimo (`requestApi`, `applyPendingApi`).
    - Pendente: a troca ainda bloqueia a janela enquanto aplica; medir e validar visualmente.
 
-8. **T10 - tempo real da GPU** [ ]
+8. **T10 - tempo real da GPU** [P] (feito parcial; verificado no codigo em 2026-12-06: engine/rhi_diligent/src/diligent_device.cpp:618-636; falta cobrir todos os passes)
    - Adicionar timestamp queries ao RHI.
    - Medir cada passe, nao apenas uma zona aproximada da CPU.
    - Separar CPU, GPU, readback, apresentacao e espera ociosa.
@@ -206,7 +206,7 @@ um teste visual registrado em `00_CHECKLIST.md`.
    - Saida: T-3 (regressao das Configuracoes) sem falhas em janela real.
    - Nao remover os controles ImGui enquanto a paridade nao estiver testada.
 
-10. **Migrar uma janela por vez** [ ]
+10. **Migrar uma janela por vez** [V] (feito; verificado no codigo em 2026-12-06: docs/planos/arquivo/06_REMOCAO_IMGUI_CONCLUIDA.md:1; apps/editor sem referencias ImGui; falta teste visual)
     - Ordem sugerida: Assets/Scenes, Export/Editor info, Input Map, Script, Project dialog,
       Profiler/Console/Inspector/Scene/Game e, por ultimo, Narrative.
     - Cada janela deve passar por modelo/teste, paridade visual, fallback e remocao do ImGui.
@@ -218,7 +218,7 @@ um teste visual registrado em `00_CHECKLIST.md`.
       4. **Assets, Projeto e Narrative**: por ultimo, com teste de importacao e de edicao de cena.
     - Contagem de referencia para acompanhar o progresso: `grep -c "ImGui::Begin" apps/editor/main.cpp`.
 
-11. **Remover o ImGui do build** [ ]
+11. **Remover o ImGui do build** [V] (feito; verificado no codigo em 2026-12-06: apps/editor/CMakeLists.txt e CMakeLists.txt sem referencias ImGui; falta teste visual)
     - So depois do item 10 inteiro. Sai o ImGui do `main`, do `CMakeLists.txt` e dos `third_party`.
     - Criterio: build e `ctest` verdes sem ImGui; teste visual de todas as janelas registrado.
 
@@ -377,7 +377,7 @@ Detalhes: `../estudos/RUNTIME_CODIGO.md` e `../estudos/JS_VS_CPP.md`.
 
 ### Render
 
-- Zero-copy e readback assincrono.
+- Readback assincrono feito (verificado no codigo em 2026-12-06: engine/rhi/include/tool/rhi/rhi.hpp:267, engine/render/include/tool/render/gpu_renderer.hpp:2026); zero-copy segue pendente.
 - FXAA/nitidez e bloom na GPU.
 - Validacao opcional em Settings (hoje so por variavel de ambiente).
 - Textura por parte tem override manual no Inspector; mapas embutidos no importador, mipmaps e sRGB seguem pendentes.
@@ -409,7 +409,7 @@ Detalhes: `../estudos/RUNTIME_CODIGO.md` e `../estudos/JS_VS_CPP.md`.
 - Profundidade ja implementada no caminho atual; fechar gravidade/quique e vento.
 - Compute shader, indirect draw e emission por malha somente apos compute no RHI.
 - Sub-emissores, fraturamento e audio espacial.
-- Colisores exatos de cilindro, cone, capsula, roda e prismas (hoje caixa envolvente).
+- Colisores exatos: cilindro feito (feito; verificado no codigo em 2026-12-06: third_party/Newtoon/include/tool/physics/newtoon_types.hpp:34); cone, capsula, roda e prismas pendentes (hoje caixa envolvente).
 - Colisao por chunk usa proxies estaticos em colunas; falta validacao. Undo para paint/fill/clear foi implementado e aguarda validacao. Selecao de chunk no viewport segue pendente.
 - Sombra dos chunks em mundos grandes (area do mapa de sombra).
 
@@ -445,7 +445,7 @@ Detalhes: `../estudos/RUNTIME_CODIGO.md` e `../estudos/JS_VS_CPP.md`.
 ### Nucleo e desempenho do ECS
 
 - `World::each` sem copia da lista de indices.
-- Indice por tag (`eachTagged`).
+- Indice por tag (`eachTagged`). (feito; verificado no codigo em 2026-12-06: engine/ecs/include/tool/ecs/world.hpp:342)
 - Hierarquia com muitos filhos (medir com `test ECS: 100000`).
 - Lote de instancing para meshes repetidas.
 - Arquetipos/chunks no ECS.

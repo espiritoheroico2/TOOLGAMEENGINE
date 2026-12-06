@@ -61,7 +61,7 @@ Caminho quente (medir antes de otimizar):
 
 ## 3. Verificação: já existe um componente Sprite?
 
-**Não.** A busca por `SpriteRenderer`, `sorting layer`, `sprite sheet`, `Animator` e `Collider2D` em `engine/`, `apps/` e `docs/` não acha nenhum componente de sprite. O plano 15 já registrava: "Sprite sheets e fatiamento: não existe".
+**Não (desatualizado; feito, verificado no código em 2026-12-06: apps/editor/components.hpp:158 `SpriteRenderer`, com fatias e UV rect).** A busca por `SpriteRenderer`, `sorting layer`, `sprite sheet`, `Animator` e `Collider2D` em `engine/`, `apps/` e `docs/` não acha nenhum componente de sprite. O plano 15 já registrava: "Sprite sheets e fatiamento: não existe".
 
 O que existe e pode ser reaproveitado:
 

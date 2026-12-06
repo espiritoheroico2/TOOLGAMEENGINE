@@ -5,14 +5,29 @@
 #include "tool/audio/decode.hpp"
 #include "tool/audio/miniaudio_device.hpp"
 
+#include <atomic>
+#include <condition_variable>
 #include <filesystem>
+#include <mutex>
+#include <thread>
 
 namespace tool {
 
-// Estado interno: dispositivo miniaudio e se ele ja foi iniciado.
+// Estado interno. Uma thread propria abre o dispositivo, espera o stop() e o fecha: o miniaudio inicia o COM na thread que abre
+// e o encerra na que fecha, entao as duas precisam ser a mesma.
 struct MiniaudioDevice::Impl {
   ma_device dev{};
-  bool started = false;
+  std::thread owner;
+  std::mutex m;
+  std::condition_variable cv;
+  bool quit = false;                          // protegido por m
+  std::atomic<State> state{State::Closed};    // escrito com m travado
+
+  void set(State s) {
+    { std::lock_guard<std::mutex> lk(m); state = s; }
+    cv.notify_all();
+  }
+  void run(Mixer& mixer);
 };
 
 // Callback da thread de audio: pede ao Mixer `frames` quadros estereo em out.
@@ -26,28 +41,48 @@ MiniaudioDevice::MiniaudioDevice() : impl_(new Impl) {}
 // Para o dispositivo e libera o Impl.
 MiniaudioDevice::~MiniaudioDevice() { stop(); delete impl_; }
 
-// Configura playback f32 estereo a 48 kHz e inicia. Se o start falhar, desfaz o init. Idempotente.
-bool MiniaudioDevice::start(Mixer& mixer) {
-  if (impl_->started) return true;
+// Configura playback f32 estereo a 48 kHz e inicia. Se o start falhar, desfaz o init.
+void MiniaudioDevice::Impl::run(Mixer& mixer) {
   ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
   cfg.playback.format = ma_format_f32;
   cfg.playback.channels = 2;
   cfg.sampleRate = 48000;
   cfg.dataCallback = dataCallback;
   cfg.pUserData = &mixer;
-  if (ma_device_init(nullptr, &cfg, &impl_->dev) != MA_SUCCESS) return false;
-  if (ma_device_start(&impl_->dev) != MA_SUCCESS) { ma_device_uninit(&impl_->dev); return false; }
-  impl_->started = true;
-  return true;
+  if (ma_device_init(nullptr, &cfg, &dev) != MA_SUCCESS) { set(State::Failed); return; }
+  if (ma_device_start(&dev) != MA_SUCCESS) { ma_device_uninit(&dev); set(State::Failed); return; }
+  set(State::Ready);
+  { std::unique_lock<std::mutex> lk(m); cv.wait(lk, [&] { return quit; }); }
+  ma_device_uninit(&dev);
 }
 
-// Fecha o dispositivo, se estiver aberto.
+// Idempotente enquanto abre ou toca; depois de uma falha, tenta de novo.
+void MiniaudioDevice::startAsync(Mixer& mixer) {
+  const State s = impl_->state;
+  if (s == State::Opening || s == State::Ready) return;
+  stop();
+  impl_->quit = false;
+  impl_->state = State::Opening;
+  impl_->owner = std::thread([impl = impl_, &mixer] { impl->run(mixer); });
+}
+
+bool MiniaudioDevice::start(Mixer& mixer) {
+  startAsync(mixer);
+  std::unique_lock<std::mutex> lk(impl_->m);
+  impl_->cv.wait(lk, [&] { return impl_->state != State::Opening; });
+  return impl_->state == State::Ready;
+}
+
+MiniaudioDevice::State MiniaudioDevice::state() const { return impl_->state; }
+
+// Fecha o dispositivo, se estiver aberto (espera terminar de abrir).
 void MiniaudioDevice::stop() {
-  if (!impl_->started) return;
-  ma_device_uninit(&impl_->dev);
-  impl_->started = false;
+  if (!impl_->owner.joinable()) return;
+  { std::lock_guard<std::mutex> lk(impl_->m); impl_->quit = true; }
+  impl_->cv.notify_all();
+  impl_->owner.join();
+  impl_->state = State::Closed;
 }
-
 
 // Implementacao de decodeAudioFile (contrato em decode.hpp). Limita o arquivo a 256 MB e o audio a 10 minutos.
 SoundPtr decodeAudioFile(const std::string& path, std::string* err) {

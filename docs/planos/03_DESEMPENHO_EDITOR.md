@@ -31,7 +31,7 @@ Hoje, em cada vista e em cada quadro, a GPU faz:
 Os passos 3 e 4 serializam CPU e GPU: os dois tempos se somam em vez de se sobrepor. Esse é o principal
 custo que sobrou.
 
-### Etapa 2 (próxima): readback assíncrono com anel de staging
+### Etapa 2 (feita; verificado no código em 2026-12-06: engine/render/include/tool/render/gpu_renderer.hpp:2026): readback assíncrono com anel de staging
 
 Padrão usado por engines (Unreal faz o mesmo com `FRHIGPUTextureReadback`: copia para a memória de leitura e
 consulta o resultado em quadros seguintes, sem esperar a GPU):

@@ -4,7 +4,7 @@ Data: 2026-11-27. Método: leitura do código dos painéis em `apps/editor/` (n�
 
 Legenda: **I** = impacto (A alto, M médio, B baixo). **E** = esforço (B baixo, M médio, A alto). **FEITO** = implementado neste ciclo. Janelas Settings, Coding, Canvas, Profiler e Info foram lidas só por amostragem (rótulos e estados vazios); a lista delas é menor por isso, não porque estejam melhores.
 
-Problema transversal (vale para todas as janelas): **não existe infraestrutura de tooltip**. Há só a camada `Tooltip` em `window_manager.hpp:27`, sem nenhum painel que a use. Botões principais ficam sem dica ao passar o mouse (Hierarchy, Scene, Game, Assets, Scenes, Input Map). Criar o sistema (texto atrasado ao pairar, posição, recorte) é recurso novo grande; ficou para depois. Ver "Pendente".
+Problema transversal (vale para todas as janelas): **não existe infraestrutura de tooltip**. Há só a camada `Tooltip` em `window_manager.hpp:27`, sem nenhum painel que a use. Botões principais ficam sem dica ao passar o mouse (Hierarchy, Scene, Game, Assets, Scenes, Input Map). Criar o sistema (texto atrasado ao pairar, posição, recorte) é recurso novo grande; ficou para depois. Ver "Pendente". (feito; verificado no codigo em 2026-12-06: apps/editor/assets_spriteui.hpp:357 "Dicas (tooltips)"; apps/editor/assets_tips.hpp, apps/editor/inspector_tips.hpp)
 
 ---
 
@@ -195,7 +195,7 @@ Regras puras em `apps/editor/usability_hints.hpp`, com teste `tests/test_usabili
 
 ## Pendente
 
-- **Tooltips** (H4, S2, G2, SC7, IM5, P1, N2…): precisam de um sistema novo (dica ao pairar, atraso, posição, recorte). É a melhoria de maior alcance; sugerido como próximo ciclo, com um modelo puro `hover_hint_model.hpp` (qual dica, quando) testável sem pixel.
+- **Tooltips** (H4, S2, G2, SC7, IM5, P1, N2…): precisam de um sistema novo (dica ao pairar, atraso, posição, recorte). É a melhoria de maior alcance; sugerido como próximo ciclo, com um modelo puro `hover_hint_model.hpp` (qual dica, quando) testável sem pixel. (feito; verificado no codigo em 2026-12-06: apps/editor/assets_spriteui.hpp:357 — sistema de dicas existe)
 - **Rótulos que mudam de largura** (SC5/A1, S1): trocar o texto exige ver o botão na tela; sem isso há risco de corte.
 - **Test Map (TM1)**: confirmar antes de substituir chunks só faz sentido depois de saber se existe desfazer.
 - **Retornos temporais** (HP1 "Copiado!", SC6, TM2): exigem estado com tempo em cada painel; fazer junto com o sistema de dicas.

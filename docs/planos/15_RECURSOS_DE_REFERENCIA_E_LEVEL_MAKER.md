@@ -38,7 +38,7 @@ Documentos relacionados: `00_ROADMAP.md`, `10_FISICA.md`, `08_PARTICULAS.md`, `0
 | Recurso | O que faz | Por que importa | Situação | Prio. | Esforço |
 |---|---|---|---|---|---|
 | Tilemap | Pintar mapas 2D com tiles em grade | Base de jogos 2D | Não existe (grep "tilemap" sem resultado) | P1 | 3-4 |
-| Sprite sheets e fatiamento | Dividir uma imagem em quadros e animar | Animação 2D sem um arquivo por quadro | Não existe (grep "spritesheet" sem resultado). SpriteUI é a UI do editor, não sprites de jogo | P1 | 2 |
+| Sprite sheets e fatiamento | Dividir uma imagem em quadros e animar | Animação 2D sem um arquivo por quadro | Feito (verificado no código em 2026-12-06: apps/editor/components.hpp:168, apps/editor/sprite_slicing.hpp:1; grep "spritesheet" sem resultado). SpriteUI é a UI do editor, não sprites de jogo | P1 | 2 |
 | Colliders 2D | Física e colisão em plano | Plataforma e top-down | Não existe. Física atual é 3D (`engine/physics`, newtoon) | P1 | 2-3 (reusar o 3D travando eixo é uma opção) |
 | Câmera pixel perfect | Câmera que escala em múltiplos inteiros | Pixel art sem borrão | Não existe | P2 | 1 |
 
@@ -60,7 +60,7 @@ Documentos relacionados: `00_ROADMAP.md`, `10_FISICA.md`, `08_PARTICULAS.md`, `0
 | Importadores FBX / glTF | Ler modelos de fora | Sem isso não entra arte pronta | Existe: `engine/assets/include/tool/assets/fbx.hpp`, `gltf.hpp`; **sem** animação, esqueleto e texturas embutidas (avisos em `model.hpp`) | P0 | 2-3 (esqueleto e skin) |
 | Configurações de importação de textura | Compressão, mipmaps, sRGB, filtro por asset | Memória e qualidade | Não existe (conferir `docs/planos/09_TEXTURAS_E_MATERIAIS.md`) | P1 | 2 |
 | Dependências entre assets | Saber o que usa o quê | Exportar só o necessário, apagar sem quebrar | Não existe | P1 | 2 |
-| Navegador de assets com miniaturas | Ver imagens/modelos em grade | Achar assets rápido | Parcial: `assets_panel.hpp`, `assets_model.hpp`; grep "thumbnail" sem resultado | P1 | 2 |
+| Navegador de assets com miniaturas | Ver imagens/modelos em grade | Achar assets rápido | Parcial: `assets_panel.hpp`, `assets_model.hpp`; grep "thumbnail" sem resultado; miniaturas feitas (feito; verificado no código em 2026-12-06: apps/editor/assets_spriteui.hpp:130 ThumbProvider) | P1 | 2 |
 | IDs estáveis (GUID) e arquivos `.meta` | Referência que sobrevive a renomear | Evitar links quebrados | Não existe (referência por caminho/nome; conferir) | P1 | 2-3 |
 | Versionamento de assets | Histórico e migração de formato | Projetos antigos continuam abrindo | Não existe como recurso; formato de cena tem campos validados (`ser::clampNum`) | P2 | 2 |
 
@@ -69,7 +69,7 @@ Documentos relacionados: `00_ROADMAP.md`, `10_FISICA.md`, `08_PARTICULAS.md`, `0
 | Recurso | O que faz | Por que importa | Situação | Prio. | Esforço |
 |---|---|---|---|---|---|
 | Materiais PBR | Metálico/rugosidade/emissão | Aparência moderna | Existe: shaders `pbr*.hlsl`/glsl, campos em `components.hpp` | - | - |
-| Shader graph | Criar shader por nós | Artista cria efeitos sem código | Não existe | P2 | 6-10 |
+| Shader graph | Criar shader por nós | Artista cria efeitos sem código | Feito, parcial (feito; verificado no código em 2026-12-06: apps/editor/shader_graph.hpp, apps/editor/shader_graph_panel.hpp) | P2 | 6-10 |
 | Pilha de pós-processamento | Volume com bloom, SSAO, tonemap, cor, etc. | Acabamento visual | Parcial: bloom (`bloom.hpp`, `bloom.hlsl`), SSAO (`ssao.hlsl`), tonemap (`Tonemap.hlsli`); falta pilha/volumes configuráveis | P1 | 2-3 |
 | LOD | Malha mais simples à distância | Desempenho | Parcial: `engine/render/include/tool/render/mesh_simplify.hpp` e menção a LOD no profiler; sem grupo de LOD por objeto conferido | P1 | 2-3 |
 | Reflection probes | Reflexo local capturado | Metal e vidro coerentes | Não existe. Há IBL em `Ibl.hlsli` | P2 | 3 |
@@ -131,7 +131,7 @@ Documentos relacionados: `00_ROADMAP.md`, `10_FISICA.md`, `08_PARTICULAS.md`, `0
 | Recurso | O que faz | Por que importa | Situação | Prio. | Esforço |
 |---|---|---|---|---|---|
 | Profiler CPU por fase | Tempo por etapa | Achar gargalo | Existe: `profiler.hpp`, `profiler_panel.hpp`, exportação CSV/MD | - | - |
-| Timers de GPU | Tempo real de GPU por passe | Otimizar renderização | Parcial: fases "GPU render/submit" e "GPU readback" no profiler; sem timers de query (grep sem resultado) | P1 | 2 |
+| Timers de GPU | Tempo real de GPU por passe | Otimizar renderização | Parcial: fases "GPU render/submit" e "GPU readback" no profiler; timers de query feitos (feito; verificado no código em 2026-12-06: engine/rhi_diligent/src/diligent_device.cpp:618-636) | P1 | 2 |
 | Frame debugger | Ver desenho a desenho | Depurar render | Não existe (ferramenta externa de captura é alternativa; verificar na documentação oficial de cada engine o que oferecem) | P2 | 3-4 |
 | Visão de memória | Uso por categoria | Orçamento de memória | Não existe | P1 | 2 |
 

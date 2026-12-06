@@ -153,7 +153,7 @@ Testes: ctest 91/91, autoteste do editor 363/0, `_CrtDbgReport` 0 no executável
 ### Limites conhecidos
 
 - **Sombras na CPU:** quem projeta sombra continua passando pela lista da CPU a cada quadro. Muitos objetos com sombra não chegam a "CPU zero por objeto" (EM3).
-- **Oclusão HiZ:** não vale para objetos do Entity Manager (só frustum, tamanho e LOD); com o EM na vista, a oclusão da CPU também fica desligada. Falta um vertex shader de oclusor com a mesma indireção e um segundo compute que recompacta `VisIdx`.
+- **Oclusão HiZ:** não vale para objetos do Entity Manager (só frustum, tamanho e LOD); com o EM na vista, a oclusão da CPU também fica desligada. Falta um vertex shader de oclusor com a mesma indireção e um segundo compute que recompacta `VisIdx`. (feito; verificado no codigo em 2026-12-06: engine/render/include/tool/render/gpu_renderer.hpp:3837 `EmOcclusionCullCS`, :3960)
 - **Sincronização na CPU:** parado, zero. Com 20 mil esferas se movendo todo quadro: ~0,7 ms de passada + ~0,25 ms de aplicação. Registrar 1 milhão na primeira vez: ~0,7 s (serial). Editar um `MeshRenderer` numa cena de 1 milhão custa uma passada de hash no quadro da edição.
 - **Memória:** ~190 B por proxy na CPU, 40 B por entidade na tabela do editor; na GPU 160 + 8 + 12 B por proxy (1 milhão: ~190 MB).
 - **Esfera:** o LOD do EM substitui o `sphereFar`; `simplifyFar` não age em objetos do EM.

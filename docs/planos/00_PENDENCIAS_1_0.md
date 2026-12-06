@@ -20,14 +20,14 @@ cada módulo.
 - Profiler: aparência final da seção Priority e exportação Markdown em uso real. GPU % ainda não medido (T10).
 - Texturas: mipmaps, bilinear e sRGB não estão fechados.
 - Física ECS com objetos desenhados (hoje medida sem renderização visível).
-- Remoção de ImGui por etapas (Fase C do roteiro): ainda há janelas no sistema antigo.
+- Remoção de ImGui por etapas (Fase C do roteiro): feito (verificado no código em 2026-12-06: apps/editor/CMakeLists.txt sem referências ImGui; docs/planos/arquivo/06_REMOCAO_IMGUI_CONCLUIDA.md).
 
 ## 2. Parciais que a 1.0 precisa fechar
 
 - Inspector: copiar e remover componente; seções de Física, Ferramentas e Script ainda no formato antigo.
 - Propriedades de shader expostas aos scripts (hoje só `setColor`).
 - Um contexto de script por arquivo (hoje um por objeto; o cache por código faz objetos com o mesmo script compartilhar DLL).
-- Colisão: a k-DOP existe, mas a narrowphase só usa caixa e esfera. Colisores exatos de cilindro, cone, cápsula e prismas
+- Colisão: a k-DOP existe, mas a narrowphase só usa caixa e esfera. Colisor exato de cilindro feito (feito; verificado no código em 2026-12-06: third_party/Newtoon/include/tool/physics/newtoon_types.hpp:34,372); cone, cápsula e prismas
   seguem como caixa envolvente.
 - Chunks de voxel: seleção no viewport e sombra em mundos grandes pendentes; undo de paint/fill/clear aguarda validação.
 - Nome e autor do projeto editáveis pela aba Project; versão do executável no Windows.
@@ -36,10 +36,10 @@ cada módulo.
 
 ## 3. Recursos previstos para depois da 1.0 (não bloqueiam)
 
-- Render: zero-copy e readback assíncrono; FXAA/nitidez e bloom na GPU; FSR com compute e vetores de movimento;
+- Render: zero-copy (pendente); readback assíncrono feito (verificado no código em 2026-12-06: engine/render/include/tool/render/gpu_renderer.hpp:2026); FXAA/nitidez e bloom na GPU; FSR com compute e vetores de movimento;
   culling por oclusão; Light Prism (Rt/Bvh, VSM, SDF, probes, PRT, SSR, CascadeCache, MemoryBudget).
 - 2D e UI: Sprite Editor (desativado por padrão), TextArea, fontes do projeto (`.ttf`), FreeType e HarfBuzz, DataGrid,
-  UI no mundo 3D, configurações 2D no Newtoon (travar eixo Z, colisores 2D).
+  UI no mundo 3D, configurações 2D no Newtoon (travar eixo Z; colisores 2D feitos: feito, verificado no código em 2026-12-06: apps/editor/editor_play.hpp:122 Collider2D).
 - Partículas: gravidade e quique, sub-emissores, fraturamento, áudio espacial. Compute e indirect draw dependem do RHI.
 - Animação e skins (o importador ignora hoje); mapas embutidos por parte.
 - Plataformas: Android, WebGL e UWP, só depois dos backends principais.
