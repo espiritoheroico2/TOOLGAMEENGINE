@@ -226,7 +226,7 @@ void main()
     vec3 _8195;
     if ((_3530 & 1u) != 0u)
     {
-        vec4 _3586 = texelFetch(AlbedoMap, ivec3(clamp(int(fract(_3379.x) * i_texInfo.x), 0, int(i_texInfo.x) - 1), clamp(int(fract(_3379.y) * i_texInfo.y), 0, int(i_texInfo.y) - 1), 0).xy, 0);
+        vec4 _3586 = textureGrad(AlbedoMap, _3512, _3382, _3383);
         vec4 _3392 = _3586;
         _8195 = i_baseColor.xyz * _3586.xyz;
         _8192 = _3392.w;
@@ -244,8 +244,7 @@ void main()
     vec3 _8193;
     if (i_normalInfo.x > 0.0)
     {
-        uvec2 _3397 = uvec2(textureSize(NormalMap, 0));
-        vec3 _3401 = (texelFetch(NormalMap, ivec3(clamp(int(fract(_3379.x) * float(_3397.x)), 0, int(_3397.x) - 1), clamp(int(fract(_3379.y) * float(_3397.y)), 0, int(_3397.y) - 1), 0).xy, 0).xyz * 2.0) - vec3(1.0);
+        vec3 _3401 = (textureGrad(NormalMap, _3512, _3382, _3383).xyz * 2.0) - vec3(1.0);
         _3401.y = -_3401.y;
         vec3 _3671 = cross(_3518, _3615);
         vec3 _3674 = cross(_3615, _3515);

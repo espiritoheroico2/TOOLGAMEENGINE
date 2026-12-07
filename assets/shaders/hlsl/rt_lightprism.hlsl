@@ -25,7 +25,7 @@ struct LpBvhNode {
 struct RtInstInfo {
   float4 albedoRough;   // rgb = albedo linear, w = roughness
   float4 emissiveMetal; // rgb = emissive linear, w = metallic
-  float4 layer;         // x = bits de reflexo (mesmo layout do rt_refl.hlsl; o Light Prism ainda nao filtra por camada)
+  float4 layer;         // reservado (mantem layout de 48 bytes)
 };
 
 struct RtLocalLight {

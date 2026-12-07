@@ -1,8 +1,11 @@
 #include "LightPrism/Rt/ProbeGrid.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <mutex>
 
 #include "LightPrism/Rt/Transfer.hpp"   // FibonacciSphere
 
@@ -300,6 +303,31 @@ void ProbeGrid::UpdateOne(const Bvh& bvh, const ProbeEnvironment& env, uint32_t 
     }
     valid_[i] = 1;
     if (d_.maxSamples == 0 || p.count < d_.maxSamples) ++p.count;
+
+    // Marca paredes nos 6 eixos (-X, +X, -Y, +Y, -Z, +Z) para a leitura nao misturar sondas separadas por parede.
+    if (d_.surfaceBias > 0.0f && (p.count <= 2u || d_.maxSamples == 0)) {
+        const uint32_t ix = i % d_.nx, iy = (i / d_.nx) % d_.ny, iz = i / (d_.nx * d_.ny);
+        const int dirs[6][3] = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
+        uint8_t mask = 0;
+        for (int b = 0; b < 6; ++b) {
+            const int nx = int(ix) + dirs[b][0], ny = int(iy) + dirs[b][1], nz = int(iz) + dirs[b][2];
+            if (nx < 0 || nx >= int(d_.nx) || ny < 0 || ny >= int(d_.ny) || nz < 0 || nz >= int(d_.nz)) continue;
+            const uint32_t j = uint32_t(nx) + d_.nx * (uint32_t(ny) + d_.ny * uint32_t(nz));
+            const Vec3 npos = Position(j) + probes_[j].offset;
+            const Vec3 dpos = npos - pos;
+            const float len = Length(dpos);
+            bool blocked = false;
+            if (len > 2e-3f) {
+                Ray r; r.origin = pos; r.dir = dpos * (1.0f / len); r.tMin = 1e-3f; r.tMax = len - 1e-3f;
+                blocked = bvh.Occluded(r);
+            }
+            if (blocked) mask |= uint8_t(1u << b);
+            const uint8_t opp = uint8_t(1u << (b ^ 1));
+            if (blocked) probes_[j].wallMask |= opp;
+            else probes_[j].wallMask &= ~opp;
+        }
+        p.wallMask = mask;
+    }
 }
 
 uint32_t ProbeGrid::Update(const Bvh& bvh, const ProbeEnvironment& env, uint32_t budget) {
@@ -408,6 +436,48 @@ bool ProbeGrid::IsConverged() const {
 }
 
 Vec3 ProbeGrid::Irradiance(const Vec3& p, const Vec3& n, bool useVisibility, const Vec3& toViewer) const {
+    const Vec3 pv = p + n * d_.surfaceBias + toViewer;
+    auto probeSeen = [&](uint32_t i, const Probe& pr, float ahead) {
+        const Vec3 pos = Position(i) + pr.offset;
+        const Vec3 toProbe = pos - pv;
+        const float dist = Length(toProbe);
+        const Vec3 dir = dist > 1e-5f ? toProbe * (1.0f / dist) : n;
+        const float bf = (Dot(dir, n) + 1.0f) * 0.5f;
+        float seen = std::max(0.2f, bf * bf);
+        if (d_.surfaceBias > 0.0f) {   // atras do plano da superficie: a luz que a sonda recebe nao chega a este lado
+            seen *= std::max(0.01f, Saturate(ahead));
+        }
+
+        float ox, oy;
+        OctaUv(toProbe * -1.0f, ox, oy);
+        const int tx = int(std::floor(ox - 0.5f)), ty = int(std::floor(oy - 0.5f));
+        const float ax = ox - 0.5f - float(tx), ay = oy - 0.5f - float(ty);
+        float m1 = 0.0f, m2 = 0.0f, m1Min = 1e30f, m1Max = 0.0f;
+        for (int k = 0; k < 4; ++k) {
+            const int o = OctaWrap(tx + (k & 1), ty + (k >> 1));
+            const float tw = ((k & 1) ? ax : 1.0f - ax) * ((k >> 1) ? ay : 1.0f - ay);
+            const float t1 = pr.m1[o];
+            m1 += t1 * tw; m2 += pr.m2[o] * tw;
+            m1Min = std::min(m1Min, t1);
+            m1Max = std::max(m1Max, t1);
+        }
+        float var = std::max(m2 - m1 * m1, 1e-3f);
+        if (d_.maxVisSigma > 0.0f) {
+            var = std::min(var, d_.maxVisSigma * d_.maxVisSigma);
+            const float split = Saturate((m1Max - m1Min) / (0.75f * d_.spacing) - 1.0f);
+            m1 = m1 + (m1Min - m1) * (0.85f * split);
+        }
+        float vis = 1.0f;
+        if (dist > m1) {
+            const float dd = dist - m1;
+            vis = var / (var + dd * dd);
+            vis = vis * vis * vis;
+        }
+        seen *= std::max(vis, 1e-4f);
+        if (d_.surfaceBias > 0.0f && seen < 0.2f) seen *= seen * seen * 25.0f;   // sonda quase tapada some de vez (DDGI)
+        return seen;
+    };
+
     // A celula sai do ponto ja afastado da superficie: parede no plano das sondas cairia, por arredondamento, na celula do outro lado.
     const Vec3 q = (p + n * d_.surfaceBias - d_.origin) * (1.0f / d_.spacing);
     const int x0 = std::max(0, std::min(int(std::floor(q.x)), int(d_.nx) - 2));
@@ -417,11 +487,13 @@ Vec3 ProbeGrid::Irradiance(const Vec3& p, const Vec3& n, bool useVisibility, con
     const float fy = Saturate(q.y - float(y0));
     const float fz = Saturate(q.z - float(z0));
 
-    Vec3 sum{};
-    float wsum = 0.0f;
-    Vec3 sumTri{};
-    float wTri = 0.0f;
-
+    Vec3 sum{}, sumTri{};
+    float wsum = 0.0f, wTri = 0.0f;
+    Vec3 evC[8]{};
+    float wC[8]{};
+    uint8_t maskC[8]{};
+    int bestC = -1;
+    float bestW = 0.0f;
     for (int c = 0; c < 8; ++c) {
         const int dx = c & 1, dy = (c >> 1) & 1, dz = (c >> 2) & 1;
         const uint32_t i = uint32_t(x0 + dx) + d_.nx * (uint32_t(y0 + dy) + d_.ny * uint32_t(z0 + dz));
@@ -435,47 +507,137 @@ Vec3 ProbeGrid::Irradiance(const Vec3& p, const Vec3& n, bool useVisibility, con
 
         float w = tri;
         if (useVisibility) {
-            const Vec3 toProbe = (Position(i) + pr.offset) - (p + n * d_.surfaceBias + toViewer);
-            const float dist = Length(toProbe);
-            const Vec3 dir = dist > 1e-5f ? toProbe * (1.0f / dist) : n;
-            const float bf = (Dot(dir, n) + 1.0f) * 0.5f;
-            float seen = std::max(0.2f, bf * bf);
-            if (d_.surfaceBias > 0.0f) {   // atras do plano da superficie: a luz que a sonda recebe nao chega a este lado
-                const float ahead = Dot(Position(i) + pr.offset - p, n) / d_.spacing;
-                seen *= std::max(0.01f, Saturate(ahead * 5.0f + 0.5f));
-            }
-
-            float ox, oy;
-            OctaUv(toProbe * -1.0f, ox, oy);
-            const int tx = int(std::floor(ox - 0.5f)), ty = int(std::floor(oy - 0.5f));
-            const float ax = ox - 0.5f - float(tx), ay = oy - 0.5f - float(ty);
-            float m1 = 0.0f, m2 = 0.0f;
-            for (int k = 0; k < 4; ++k) {
-                const int o = OctaWrap(tx + (k & 1), ty + (k >> 1));
-                const float tw = ((k & 1) ? ax : 1.0f - ax) * ((k >> 1) ? ay : 1.0f - ay);
-                m1 += pr.m1[o] * tw; m2 += pr.m2[o] * tw;
-            }
-            float var = std::max(m2 - m1 * m1, 1e-3f);
-            if (d_.maxVisSigma > 0.0f) var = std::min(var, d_.maxVisSigma * d_.maxVisSigma);
-            float vis = 1.0f;
-            if (dist > m1) {
-                const float dd = dist - m1;
-                vis = var / (var + dd * dd);
-                vis = vis * vis * vis;
-            }
-            seen *= std::max(vis, 1e-4f);
-            if (d_.surfaceBias > 0.0f && seen < 0.2f) seen *= seen * seen * 25.0f;   // sonda quase tapada some de vez (DDGI)
-            w *= seen;
+            const float ahead = Dot(Position(i) + pr.offset - p, n) / d_.spacing * 5.0f + 0.5f;
+            w *= probeSeen(i, pr, ahead);
         }
         w = std::max(w, 1e-12f * (tri > 0.0f ? 1.0f : 0.0f));
-        sum = sum + ev * w;
-        wsum += w;
+        evC[c] = ev;
+        wC[c] = w;
+        maskC[c] = pr.wallMask;
+        if (w > bestW) { bestW = w; bestC = c; }
     }
 
-    if (wsum <= 1e-20f) return wTri > 0.0f ? sumTri * (1.0f / wTri) : Vec3{};
+    uint32_t reach = 0xFFu;
+    if (useVisibility && d_.surfaceBias > 0.0f && bestC >= 0) {
+        reach = 1u << bestC;
+        for (int step = 0; step < 3; ++step) {
+            uint32_t next = reach;
+            for (int c = 0; c < 8; ++c) {
+                if (!(reach & (1u << c))) continue;
+                for (int a = 0; a < 3; ++a) {
+                    const int nb = c ^ (1 << a);
+                    const int bit = a * 2 + ((c & (1 << a)) ? 0 : 1);
+                    if (!(maskC[c] & (1u << bit))) next |= 1u << nb;
+                }
+            }
+            reach = next;
+        }
+    }
+    for (int c = 0; c < 8; ++c) {
+        if ((reach & (1u << c)) && wC[c] > 0.0f) {
+            sum = sum + evC[c] * wC[c];
+            wsum += wC[c];
+        }
+    }
+
+    if (!useVisibility || d_.surfaceBias <= 0.0f) {
+        if (wsum <= 1e-20f) return wTri > 0.0f ? sumTri * (1.0f / wTri) : Vec3{};
+        return sum * (1.0f / wsum);
+    }
+
     // Nenhuma sonda enxerga o ponto (quina cuja unica sonda esta desligada): dividir pela soma traria a luz do outro lado da parede inteira.
-    if (useVisibility && d_.surfaceBias > 0.0f) wsum = std::max(wsum, 1e-6f);
-    return sum * (1.0f / wsum);
+    Vec3 e = sum * (1.0f / std::max(wsum, 1e-6f));
+    constexpr float kLowConf = 0.025f;
+    if (wsum < kLowConf) {
+        // Confianca baixa na quina: B-spline cubica nas 4x4x4 sondas ao redor, mantendo visibilidade e plano do ponto real.
+        auto bsplineAxis = [](float qa, int dim, int idx[4], float w[4]) {
+            const float qc = std::max(0.0f, std::min(qa, float(dim - 1)));
+            const int b = std::min(int(std::floor(qc)), dim - 1);
+            const float t = qc - float(b);
+            const float om = 1.0f - t;
+            w[0] = (om * om * om) * (1.0f / 6.0f);
+            w[1] = ((3.0f * t - 6.0f) * t * t + 4.0f) * (1.0f / 6.0f);
+            w[2] = (((-3.0f * t + 3.0f) * t + 3.0f) * t + 1.0f) * (1.0f / 6.0f);
+            w[3] = (t * t * t) * (1.0f / 6.0f);
+            idx[0] = b - 1; idx[1] = b; idx[2] = b + 1; idx[3] = b + 2;
+            // Sondas presas na borda somam peso no indice valido para nao contar a mesma sonda duas vezes.
+            if (idx[0] < 0) { w[1] += w[0]; w[0] = 0.0f; idx[0] = 0; }
+            if (idx[3] >= dim) { w[2] += w[3]; w[3] = 0.0f; idx[3] = dim - 1; }
+            if (idx[2] >= dim) { w[1] += w[2]; w[2] = 0.0f; idx[2] = dim - 1; }
+        };
+        int ix[4], iy[4], iz[4];
+        float wx[4], wy[4], wz[4];
+        bsplineAxis(q.x, int(d_.nx), ix, wx);
+        bsplineAxis(q.y, int(d_.ny), iy, wy);
+        bsplineAxis(q.z, int(d_.nz), iz, wz);
+
+        uint8_t bMask[64]{};
+        bool bReach[64]{};
+        bool haveSeed = false;
+        const int seedX = bestC >= 0 ? x0 + (bestC & 1) : -1;
+        const int seedY = bestC >= 0 ? y0 + ((bestC >> 1) & 1) : -1;
+        const int seedZ = bestC >= 0 ? z0 + (bestC >> 2) : -1;
+        for (int oz = 0; oz < 4; ++oz) {
+            for (int oy = 0; oy < 4; ++oy) {
+                for (int ox = 0; ox < 4; ++ox) {
+                    const int b = ox + 4 * (oy + 4 * oz);
+                    const uint32_t i = uint32_t(ix[ox]) + d_.nx * (uint32_t(iy[oy]) + d_.ny * uint32_t(iz[oz]));
+                    bMask[b] = probes_[i].wallMask;
+                    if (ix[ox] == seedX && iy[oy] == seedY && iz[oz] == seedZ) {
+                        bReach[b] = true;
+                        haveSeed = true;
+                    }
+                }
+            }
+        }
+        if (haveSeed) {
+            for (int step = 0; step < 3; ++step) {
+                bool next[64];
+                std::memcpy(next, bReach, sizeof(next));
+                for (int oz = 0; oz < 4; ++oz) for (int oy = 0; oy < 4; ++oy) for (int ox = 0; ox < 4; ++ox) {
+                    const int b = ox + 4 * (oy + 4 * oz);
+                    if (!bReach[b]) continue;
+                    if (ox > 0 && !(bMask[b] & 1u)) next[b - 1] = true;
+                    if (ox < 3 && !(bMask[b] & 2u)) next[b + 1] = true;
+                    if (oy > 0 && !(bMask[b] & 4u)) next[b - 4] = true;
+                    if (oy < 3 && !(bMask[b] & 8u)) next[b + 4] = true;
+                    if (oz > 0 && !(bMask[b] & 16u)) next[b - 16] = true;
+                    if (oz < 3 && !(bMask[b] & 32u)) next[b + 16] = true;
+                }
+                std::memcpy(bReach, next, sizeof(next));
+            }
+        }
+
+        Vec3 sum1{};
+        float wsum1 = 0.0f;
+        for (int oz = 0; oz < 4; ++oz) {
+            if (wz[oz] <= 0.0f) continue;
+            for (int oy = 0; oy < 4; ++oy) {
+                const float wyz = wy[oy] * wz[oz];
+                if (wyz <= 0.0f) continue;
+                for (int ox = 0; ox < 4; ++ox) {
+                    const float bw = wx[ox] * wyz;
+                    if (bw <= 0.0f) continue;
+                    const int b = ox + 4 * (oy + 4 * oz);
+                    if (haveSeed && !bReach[b]) continue;
+                    const uint32_t i = uint32_t(ix[ox]) + d_.nx * (uint32_t(iy[oy]) + d_.ny * uint32_t(iz[oz]));
+                    const Probe& pr = probes_[i];
+                    if (!valid_[i] || pr.dead) continue;
+                    const float ahead = Dot(Position(i) + pr.offset - p, n) / d_.spacing * 5.0f + 0.5f;
+                    if (ahead <= 0.0f) continue;
+                    const float w = bw * probeSeen(i, pr, ahead);
+                    sum1 = sum1 + Ibl::EvalSh(pr.irr, n) * w;
+                    wsum1 += w;
+                }
+            }
+        }
+        const Vec3 e1 = sum1 * (1.0f / std::max(wsum1, 1e-3f));   // piso maior: sondas quase tapadas, somadas, nao viram luz de fora
+        const float u = Saturate(wsum * (1.0f / kLowConf));
+        const float conf = u * u * (3.0f - 2.0f * u);
+        const float better = Saturate((wsum1 - wsum) / std::max(wsum1, 1e-6f));
+        e = e + (e1 - e) * ((1.0f - conf) * better);
+    }
+    return e;
 }
 
 void ProbeGrid::PackGpu(std::vector<uint32_t>& out) const {
@@ -485,7 +647,7 @@ void ProbeGrid::PackGpu(std::vector<uint32_t>& out) const {
         const Probe& pr = probes_[i];
         uint32_t* dst = out.data() + size_t(i) * kProbeGpuUints;
 
-        uint16_t flags = 0;
+        uint16_t flags = uint16_t(pr.wallMask) << 2;
         if (valid_[i]) flags |= kProbeFlagValid;
         if (pr.dead) flags |= kProbeFlagDead;
 

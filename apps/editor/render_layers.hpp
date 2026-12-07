@@ -30,8 +30,8 @@ struct RenderLayerDef {
   std::uint32_t id = 0;
   std::string name = "Default";
   std::vector<LodDissolveStop> lodStops;
-  bool reflects = true;              // o SSR calcula reflexo nos pixels desta camada (desligado: sem reflexo nela)
-  bool visibleInReflections = true;  // objetos desta camada aparecem nos reflexos dos outros (desligado: o raio os atravessa)
+  bool reflects = true;              // o SSR e o RT calculam reflexo nos pixels desta camada (bit 0: recebe reflexo)
+  bool visibleInReflections = true;  // vale so para o SSR: objetos desta camada aparecem no SSR (desligado: o raio SSR os atravessa)
 
   std::uint32_t reflectionBits() const {
     return (reflects ? kReflBitReceives : 0u) | (visibleInReflections ? kReflBitVisible : 0u);

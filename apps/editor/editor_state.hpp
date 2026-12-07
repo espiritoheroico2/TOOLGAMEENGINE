@@ -1547,7 +1547,7 @@ struct Editor {
 
   // ---------------------------------------------------------------- camera da janela Scene (orbita ou navegacao livre)
   tool::Vec3 flyForward() const { return {std::sin(flyYaw) * std::cos(flyPitch) * -1.f, std::sin(flyPitch), -std::cos(flyYaw) * std::cos(flyPitch)}; }
-  // Distancia de desenho da cena (Settings > Lighting and shadows): sobrescreve o Far de cada camera quando > 0.
+  // Distancia de desenho da cena (Draw distance, em Settings): sobrescreve o Far de cada camera quando > 0.
   tool::Camera withDrawDistance(tool::Camera c) const { if (sceneInfo.render.drawDistance > 0.f) c.farZ = sceneInfo.render.drawDistance; return c; }
   bool sceneView2D = false;   // alternancia rapida 3D <-> 2D (botao ao lado do Play; camera ortografica frontal)
   // Aplica o perfil leve quando o projeto foi criado no modo 2D (desativa recursos 3D pesados e liga camera 2D).
@@ -2695,6 +2695,7 @@ private:
                             {sc.highlight.x, sc.highlight.y, sc.highlight.z},
                             sc.wrap, sc.strength);
         gpu.setFxaa(aaMode == 1);
+        gpu.setTextureFilter(sceneInfo.render.textureFilter);
         // Pos-processamento na GPU: so se o ceu tambem ja foi desenhado la (o da CPU entra DEPOIS do pos-processamento no caminho da CPU).
         gpu.setPostFx((pendingFx_ && gpuPostPossible() && (skyOnGpu_[vi] || !sceneInfo.sky.enabled || cam.ortho)) ? *pendingFx_ : tool::PostFx{});
         { tool::CpuPassScope cpuEnd(gpuDev.get(), "cpu:end (total)"); gpu.end(); }

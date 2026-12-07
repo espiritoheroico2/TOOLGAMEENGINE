@@ -7,7 +7,7 @@ sistema antigo (Forward+ proprio, atenuacao e `shadow.hpp`) nos dois renderizado
 
 | Camada | Arquivo | Papel |
 |---|---|---|
-| Ponte | `engine/render/include/tool/render/lighting.hpp` | `Light`, `LightingSettings` (Settings > Lighting), `LightRig` (monta o quadro) |
+| Ponte | `engine/render/include/tool/render/lighting.hpp` | `Light`, `LightingSettings` (Settings > Light, Shadows e Advanced Light), `LightRig` (monta o quadro) |
 | CPU | `engine/render/include/tool/render/soft_renderer.hpp` | `setLighting(frame, reuse)`: BRDF, `CsmVisibility`, SH9 |
 | GPU | `engine/render/include/tool/render/gpu_renderer.hpp` | `setLighting(rig, view, proj, reuse)`: sobe luzes, roda clusters, importa buffers |
 | Dispositivo | `engine/rhi_diligent/src/lightprism_bridge.cpp` | `createLightPrismDevice`: dispositivo Light Prism sobre o RHI Diligent |
@@ -32,7 +32,7 @@ sistema antigo (Forward+ proprio, atenuacao e `shadow.hpp`) nos dois renderizado
 - Reuso de sombras: a assinatura do quadro (sol, objetos que projetam, camera, ajustes) decide se os mapas sao
   reaproveitados. Ver `Editor::shadowSignature`.
 
-## Configuracao (Settings > Lighting)
+## Configuracao (Settings > Light e Shadows)
 
 Salva em `render.lighting` no `.scene.json`. Presets 0 a 3 (Mobile, Baixa, Media, Alta). Com "Valores personalizados"
 ligado, cascatas, resolucao, PCF e parametros de cluster valem no lugar do preset. Orcamento de luzes e sombras do

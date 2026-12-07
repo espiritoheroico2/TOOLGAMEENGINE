@@ -11,15 +11,15 @@
 
 namespace editor::settings_model {
 
-inline constexpr int kTabCount = 14;
+inline constexpr int kTabCount = 15;
 
 // Categorias da janela, na ordem de cima para baixo (a chave e a mesma usada pela traducao, T(...)). Raytracing fica logo
-// abaixo de Quality, acima de Light and Shadows. Os menus usam estas constantes, nao numeros fixos.
-inline constexpr int kTabGraphics = 0, kTabQuality = 1, kTabRaytracing = 2, kTabLighting = 3, kTabAdvancedLight = 4,
-                     kTabPost = 5, kTabOptimization = 6, kTabPhysics = 7, kTabSound = 8, kTabInterface = 9,
-                     kTabLanguage = 10, kTabProject = 11, kTabExport = 12, kTabPlatform = 13;
+// abaixo de Quality, acima de Light. Os menus usam estas constantes, nao numeros fixos.
+inline constexpr int kTabGraphics = 0, kTabQuality = 1, kTabRaytracing = 2, kTabLight = 3, kTabShadows = 4,
+                     kTabAdvancedLight = 5, kTabPost = 6, kTabOptimization = 7, kTabPhysics = 8, kTabSound = 9,
+                     kTabInterface = 10, kTabLanguage = 11, kTabProject = 12, kTabExport = 13, kTabPlatform = 14;
 inline constexpr const char* kTabNames[kTabCount] = {
-    "Graphics API", "Quality", "Raytracing", "Light and Shadows", "Advanced Light",
+    "Graphics API", "Quality", "Raytracing", "Light", "Shadows", "Advanced Light",
     "Post Processing", "Optimization And Tools", "Physics", "Sound", "Interface",
     "Language", "Project", "Export Settings", "Platform Settings"};
 

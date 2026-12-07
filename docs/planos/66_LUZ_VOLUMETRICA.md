@@ -24,7 +24,7 @@ Custo: meta de ate 0,8 ms a 1080p, e zero desligado. **E estimativa.** A cena de
 
 Cada luz (sol, ponto e spot) ganha **Volumetric: Off / Use global / Custom**. `Custom` funciona mesmo com o efeito global desligado: da para ter feixe em uma unica lampada.
 
-| Controle | Global (Settings > Lighting) | Por luz (Inspector) | Faixa | Padrao |
+| Controle | Global (Settings > Advanced Light) | Por luz (Inspector) | Faixa | Padrao |
 |---|---|---|---|---|
 | Ligar | sim, desligado | modo, "Use global" | | |
 | Intensidade | sim | sim | 0 a 10 | 1 |
@@ -33,6 +33,7 @@ Cada luz (sol, ponto e spot) ganha **Volumetric: Off / Use global / Custom**. `C
 | **Distancia do rastro (m)** | sim | sim | 0 a 250 | sol 60; ponto e spot usam o alcance da luz |
 | Cor do feixe | nao | sim | | cor da luz |
 | Poeira: quantidade e tamanho | sim | nao | 0 a 1; 0,05 a 2 | 0 |
+| Poeira: velocidade (Dust speed, doc 70) | sim | nao | 0 a 10 (0 = parada) | 1 |
 | Passos (qualidade) | sim | nao | 8 a 32 | 8 |
 
 **Limite da distancia do rastro no sol.** Em ponto e spot ela e medida a partir da luz, como se espera. No sol so da para medir a partir da camera: o mapa de sombra diz se um ponto esta iluminado, mas nao a que distancia esta a janela por onde a luz entrou. Para controlar o rastro de **uma janela**, a etapa 6 cria uma caixa volumetrica: um objeto posto no vao, com comprimento, densidade e intensidade proprios.

@@ -272,7 +272,7 @@ private:
 
 // --- Arquivo de cena -------------------------------------------------------------------------------------------
 // { "version":1, "name":"Main", "splitVertical":true, "assets":["Assets/a.glb",...], "render":{"lighting":{...},"post":{...}}, "entities":[ ... ] }
-// Configuracao de iluminacao/render DA CENA (Settings > Lighting): Light Prism (luzes, clusters, CSM) e pos-processamento GLOBAL.
+// Configuracao de iluminacao/render DA CENA (Settings > Light, Shadows e Advanced Light): Light Prism (luzes, clusters, CSM) e pos-processamento GLOBAL.
 struct RenderSettings {
   tool::LightingSettings lighting; // Light Prism: qualidade, orcamento de luzes, sombras em cascata, ambiente
   bool frustumCull = true;         // pula objetos fora da visao da camera (sombras continuam corretas)
@@ -292,7 +292,12 @@ struct RenderSettings {
   int fsrQuality = 1;              // modo de qualidade do FSR: 0 Ultra Quality .. 4 Ultra Performance, 5 Personalizado (padrao 1 = Quality)
   float fsrSharpness = 0.2f;       // nitidez do RCAS (FSR 1), 0 (sem) a 1 (maxima). Le tambem a chave antiga "fsr1Sharpness"
   float fsrCustomScale = 0.67f;    // fator de render do modo Personalizado (render / saida), 0.5 a 1.0
+  // Filtro global de texturas 3D (0 Nearest .. 2 Trilinear, 3..6 Anisotropic 2x..16x; padrao 5 = 8x).
+  int textureFilter = 5;
 };
+
+inline constexpr int kTextureFilterCount = 7;
+[[nodiscard]] inline int clampTextureFilter(int f) { return std::clamp(f, 0, kTextureFilterCount - 1); }
 
 // ---- Modos de qualidade do FSR e escala de render efetiva --------------------------------------------------------
 // Fator de ampliacao de cada modo (saida / render): Ultra Quality 1.3x, Quality 1.5x, Balanced 1.7x, Performance 2.0x,
@@ -376,37 +381,37 @@ inline void applyGraphicsPreset(int preset, RenderSettings& r, float& renderScal
       L.tier = 0; L.shadows = false; L.csmCascades = 1; L.shadowMapResolution = 512; L.pcfTaps = 1;
       L.pointShadowLights = 0; L.pointShadowResolution = 128;
       L.maxPointLights = 4; L.maxSpotLights = 2; L.shadowDistance = 40.f;
-      L.ssao = false; L.ssaoKernel = 8; L.probeGi = false; L.bloom = false; aaMode = 0; targetScale = 0.65f;
+      L.ssao = false; L.ssaoKernel = 8; L.probeGi = false; L.bloom = false; aaMode = 0; r.textureFilter = 1; targetScale = 0.65f;
       break;
     case 1: // Low
       L.tier = 0; L.shadows = true; L.csmCascades = 1; L.shadowMapResolution = 512; L.pcfTaps = 1;
       L.pointShadowLights = 0; L.pointShadowResolution = 256;
       L.maxPointLights = 8; L.maxSpotLights = 4; L.shadowDistance = 60.f;
-      L.ssao = false; L.ssaoKernel = 8; L.probeGi = false; L.bloom = false; aaMode = 0; targetScale = 0.80f;
+      L.ssao = false; L.ssaoKernel = 8; L.probeGi = false; L.bloom = false; aaMode = 0; r.textureFilter = 2; targetScale = 0.80f;
       break;
     case 2: // Standard
       L.tier = 1; L.shadows = true; L.csmCascades = 2; L.shadowMapResolution = 1024; L.pcfTaps = 4;
       L.pointShadowLights = 1; L.pointShadowResolution = 256;
       L.maxPointLights = 16; L.maxSpotLights = 8; L.shadowDistance = 90.f;
-      L.ssao = true; L.ssaoKernel = 8; L.probeGi = false; L.bloom = true; aaMode = 1; targetScale = 1.f;
+      L.ssao = true; L.ssaoKernel = 8; L.probeGi = false; L.bloom = true; aaMode = 1; r.textureFilter = 4; targetScale = 1.f;
       break;
     case 3: // High
       L.tier = 2; L.shadows = true; L.csmCascades = 3; L.shadowMapResolution = 2048; L.pcfTaps = 4;
       L.pointShadowLights = 2; L.pointShadowResolution = 512;
       L.maxPointLights = 32; L.maxSpotLights = 16; L.shadowDistance = 140.f;
-      L.ssao = true; L.ssaoKernel = 16; L.probeGi = true; L.bloom = true; aaMode = 1; targetScale = 1.f;
+      L.ssao = true; L.ssaoKernel = 16; L.probeGi = true; L.bloom = true; aaMode = 1; r.textureFilter = 5; targetScale = 1.f;
       break;
     case 4: // Ultra
       L.tier = 3; L.shadows = true; L.csmCascades = 4; L.shadowMapResolution = 2048; L.pcfTaps = 9;
       L.pointShadowLights = 4; L.pointShadowResolution = 512;
       L.maxPointLights = 64; L.maxSpotLights = 32; L.shadowDistance = 200.f;
-      L.ssao = true; L.ssaoKernel = 16; L.probeGi = true; L.bloom = true; aaMode = 1; targetScale = 1.f;
+      L.ssao = true; L.ssaoKernel = 16; L.probeGi = true; L.bloom = true; aaMode = 1; r.textureFilter = 5; targetScale = 1.f;
       break;
     default: // 5: Ultimate
       L.tier = 3; L.shadows = true; L.csmCascades = 4; L.shadowMapResolution = 4096; L.pcfTaps = 9;
       L.pointShadowLights = 8; L.pointShadowResolution = 1024;
       L.maxPointLights = 128; L.maxSpotLights = 64; L.shadowDistance = 300.f;
-      L.ssao = true; L.ssaoKernel = 32; L.probeGi = true; L.bloom = true; aaMode = 1; targetScale = 1.f;
+      L.ssao = true; L.ssaoKernel = 32; L.probeGi = true; L.bloom = true; aaMode = 1; r.textureFilter = 6; targetScale = 1.f;
       break;
   }
   if (!r.fsr1 && !r.fsr4) { renderScale = targetScale; renderScaleSet = true; }
@@ -480,7 +485,7 @@ inline PhysicsSettings loadPhysicsSettings(const tool::Json& o) {
   return p;
 }
 
-// Light Prism (Settings > Lighting). Cada campo e um parametro direto da biblioteca; os limites evitam valores absurdos
+// Light Prism (Settings > Light e Shadows). Cada campo e um parametro direto da biblioteca; os limites evitam valores absurdos
 // num .scene.json editado a mao.
 inline tool::Json saveLightingSettings(const tool::LightingSettings& s) {
   tool::Json o = tool::Json::object();
@@ -494,7 +499,7 @@ inline tool::Json saveLightingSettings(const tool::LightingSettings& s) {
   o.set("casterExtension", static_cast<double>(s.casterExtension)); o.set("depthBias", static_cast<double>(s.depthBias));
   o.set("normalBias", static_cast<double>(s.normalBias)); o.set("snapToTexels", s.snapToTexels);
   o.set("pointShadowLights", static_cast<double>(s.pointShadowLights)); o.set("pointShadowResolution", static_cast<double>(s.pointShadowResolution));
-  o.set("ssao", s.ssao); o.set("ssaoKernel", static_cast<double>(s.ssaoKernel)); o.set("ssaoRadius", static_cast<double>(s.ssaoRadius));
+  o.set("ssao", s.ssao); o.set("aoMethod", s.aoMethod); o.set("ssaoKernel", static_cast<double>(s.ssaoKernel)); o.set("ssaoRadius", static_cast<double>(s.ssaoRadius));
   o.set("ssaoBias", static_cast<double>(s.ssaoBias)); o.set("ssaoPower", static_cast<double>(s.ssaoPower));
   o.set("probeGi", s.probeGi); o.set("probeGiIntensity", static_cast<double>(s.probeGiIntensity)); o.set("probeGiMinAmbient", static_cast<double>(s.probeGiMinAmbient)); o.set("probeGiSpacing", static_cast<double>(s.probeGiSpacing));
   o.set("ssr", s.ssr); o.set("ssrStrength", static_cast<double>(s.ssrStrength));   // reflexo por tela (SSR)
@@ -504,6 +509,7 @@ inline tool::Json saveLightingSettings(const tool::LightingSettings& s) {
   o.set("ssrIgnoreCullDist", static_cast<double>(s.ssrIgnoreCullDist));
   o.set("volumetric", s.volumetric); o.set("vol", ser::volumetric(s.vol));
   o.set("volDust", static_cast<double>(s.volDust)); o.set("volDustScale", static_cast<double>(s.volDustScale));
+  o.set("volDustSpeed", static_cast<double>(s.volDustSpeed));
   o.set("volSteps", static_cast<double>(s.volSteps));
   o.set("rayTracing", s.rayTracing); o.set("rtBackend", s.rtBackend); o.set("rtScale", s.rtScale);
   o.set("rtDenoise", s.rtDenoise); o.set("rtDenoiseStrength", static_cast<double>(s.rtDenoiseStrength)); o.set("rtTemporal", s.rtTemporal);
@@ -534,6 +540,7 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.pointShadowLights = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "pointShadowLights", 2.f)), 0, 4));
   s.pointShadowResolution = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "pointShadowResolution", 512.f)), 64, 1024));
   s.ssao = ser::flag(o, "ssao", true);
+  s.aoMethod = std::clamp(static_cast<int>(ser::num(o, "aoMethod", 0.f)), 0, 1);
   s.ssaoKernel = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "ssaoKernel", 16.f)), 1, 32));
   s.ssaoRadius = ser::clampNum(o, "ssaoRadius", 0.5f, 0.01f, 5.f);
   s.ssaoBias = ser::clampNum(o, "ssaoBias", 0.025f, 0.f, 0.5f);
@@ -555,6 +562,7 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.vol = ser::readVolumetric(o["vol"], s.vol);
   s.volDust = ser::clampNum(o, "volDust", 0.f, 0.f, 1.f);
   s.volDustScale = ser::clampNum(o, "volDustScale", 0.25f, 0.05f, 2.f);
+  s.volDustSpeed = ser::clampNum(o, "volDustSpeed", 1.f, 0.f, 10.f);
   s.volSteps = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "volSteps", 8.f)), 8, 32));
   s.rayTracing = ser::flag(o, "rayTracing", true);
   s.rtBackend = std::clamp(static_cast<int>(ser::num(o, "rtBackend", 0.f)), 0, 3);
@@ -601,6 +609,7 @@ inline tool::Json saveRenderSettings(const RenderSettings& r) {
   o.set("fsr1", r.fsr1); o.set("fsrSharpness", static_cast<double>(r.fsrSharpness));
   o.set("fsr4", r.fsr4); o.set("frameGen", r.frameGen); o.set("fsrQuality", r.fsrQuality);
   o.set("fsrCustomScale", static_cast<double>(r.fsrCustomScale));
+  o.set("textureFilter", r.textureFilter);
   {
     tool::Json af = tool::Json::object();
     af.set("enabled", r.aerialFog.enabled);
@@ -636,6 +645,7 @@ inline RenderSettings loadRenderSettings(const tool::Json& o) {
   r.fsr4 = ser::flag(o, "fsr4", false); r.frameGen = ser::flag(o, "frameGen", false);
   r.fsrQuality = clampFsrQuality(static_cast<int>(ser::num(o, "fsrQuality", 1.f)));
   r.fsrCustomScale = ser::clampNum(o, "fsrCustomScale", 0.67f, 0.5f, 1.f);
+  r.textureFilter = clampTextureFilter(static_cast<int>(ser::num(o, "textureFilter", 5.f)));
   if (o.has("aerialFog") && o["aerialFog"].isObject()) {
     const auto& af = o["aerialFog"];
     r.aerialFog.enabled = ser::flag(af, "enabled", false);

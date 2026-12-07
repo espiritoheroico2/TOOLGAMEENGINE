@@ -20,7 +20,7 @@ int main() {
   editor::RenderSettings rs;
 
   {  // chaves da especificacao existem; busca ignora maiusculas; chaves unicas
-    for (const char* k : {"rayTracing", "rtBackend", "fsr1", "occlusionMode", "shadows"})
+    for (const char* k : {"rayTracing", "rtBackend", "fsr1", "occlusionMode", "shadows", "textureFilter"})
       Check(cs::find(k) != nullptr, (std::string("chave existe: ") + k).c_str());
     Check(cs::find("RAYTRACING") == cs::find("rayTracing") && cs::find("rayTracing"), "busca sem diferenca de maiusculas");
     Check(cs::find("naoExiste") == nullptr, "chave desconhecida = nullptr");
@@ -68,6 +68,18 @@ int main() {
     Check(cs::set(*e, rs, "2").empty() && rs.occlusionMode == "off", "enum: set por indice");
     Check(!cs::set(*e, rs, "turbo").empty() && rs.occlusionMode == "off", "enum: nome invalido recusado");
     Check(!cs::set(*e, rs, "3").empty(), "enum: indice fora da faixa recusado");
+  }
+
+  {  // enum: textureFilter nearest..aniso16
+    const cs::Entry* e = cs::find("textureFilter");
+    Check(e && cs::valueText(*e, rs) == "aniso8" && cs::valueJson(*e, rs) == "\"aniso8\"", "textureFilter: padrao aniso8");
+    Check(cs::set(*e, rs, "nearest").empty() && rs.textureFilter == 0, "textureFilter: nearest");
+    Check(cs::set(*e, rs, "bilinear").empty() && rs.textureFilter == 1, "textureFilter: bilinear");
+    Check(cs::set(*e, rs, "trilinear").empty() && rs.textureFilter == 2, "textureFilter: trilinear");
+    Check(cs::set(*e, rs, "aniso2").empty() && rs.textureFilter == 3, "textureFilter: aniso2");
+    Check(cs::set(*e, rs, "aniso4").empty() && rs.textureFilter == 4, "textureFilter: aniso4");
+    Check(cs::set(*e, rs, "ANISO16").empty() && rs.textureFilter == 6, "textureFilter: aniso16");
+    Check(!cs::set(*e, rs, "aniso32").empty() && rs.textureFilter == 6, "textureFilter: invalido recusado");
   }
 
   {  // campos de lighting unsigned e FSR

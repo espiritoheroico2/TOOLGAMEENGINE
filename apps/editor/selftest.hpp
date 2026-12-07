@@ -141,7 +141,7 @@ inline int runSelfTest(const std::string& samplesDir) {
     // Campos novos: tiling/offset, normal map, cutoff e dupla face passam do arquivo ate o Material resolvido (e sao presos).
     material_asset::MaterialAsset b; b.name = "SelfTestUv";
     b.uvTiling[0] = 2.f; b.uvTiling[1] = 2.f; b.uvOffset[0] = 0.25f; b.normalMap = "Assets/n.png"; b.normalStrength = 5.f;
-    b.alphaCutoff = 0.4f; b.doubleSided = true; b.blend = material_asset::Blend::Alpha;
+    b.alphaCutoff = 0.4f; b.doubleSided = true; b.textureNearest = true; b.blend = material_asset::Blend::Alpha;
     check(material_asset::save(root, b, merr), "material uv: saved");
     MeshRenderer mr2; mr2.setMaterialName("SelfTestUv");
     const tool::Material uvm = resolve(mr2);
@@ -150,7 +150,7 @@ inline int runSelfTest(const std::string& samplesDir) {
     check(std::fabs(uvm.uvTiling[0] - 2.f) < 1e-4f && std::fabs(uvm.uvTiling[1] - 2.f) < 1e-4f && std::fabs(uvm.uvOffset[0] - 0.25f) < 1e-4f,
           "material uv: tiling and offset reach the drawn Material");
     check(std::fabs(uvm.normalStrength - 2.f) < 1e-4f, "material uv: normal strength is clamped to 2");
-    check(std::fabs(uvm.alphaCutoff - 0.4f) < 1e-4f && uvm.doubleSided, "material uv: alpha cutoff (Alpha blend) and double sided are applied");
+    check(std::fabs(uvm.alphaCutoff - 0.4f) < 1e-4f && uvm.doubleSided && uvm.textureNearest, "material uv: alpha cutoff (Alpha blend), double sided and textureNearest are applied");
     b.blend = material_asset::Blend::Opaque; b.uvTiling[0] = -3.f;
     check(material_asset::clamped(b).uvTiling[0] == 1.f, "material uv: non-positive tiling is clamped to 1");
     check(material_asset::remove(material_asset::pathFor(root, "SelfTestUv"), e2), "material uv: temp file removed");
@@ -3099,10 +3099,10 @@ void main() {
     check(mr2 && mr2->sspEnabled, "MeshRenderer: sspEnabled JSON round-trip");
     check(sl2 && sl2->curve.enabled && std::abs(sl2->curve.wrap - 0.72f) < 1e-3f,
           "SssLocalComp: local SSP curve JSON round-trip");
-    check(settings_model::kTabCount == 14 && settings_model::kTabRaytracing == 2 &&
-              settings_model::kTabLighting == 3 &&
+    check(settings_model::kTabCount == 15 && settings_model::kTabRaytracing == 2 &&
+              settings_model::kTabLight == 3 && settings_model::kTabShadows == 4 &&
               std::strcmp(settings_model::kTabNames[settings_model::kTabRaytracing], "Raytracing") == 0,
-          "settings_model: 14 Settings categories, Raytracing right after Quality (before Light and Shadows)");
+          "settings_model: 15 Settings categories, Raytracing right after Quality, then Light and Shadows");
     const float packed = tool::render::packShaderInfo(false, 0, 0.f, 0.f, 3u, true);
     const std::uint32_t bits = static_cast<std::uint32_t>(packed + 0.5f);
     check((bits & (1u << 21)) != 0u, "packShaderInfo: sspEnabled sets bit 21");
@@ -3374,9 +3374,22 @@ void main() {
       cam.eye = {0.f, 1.2f, -0.4f}; cam.target = edge;   // de perto: 5x5 pixels cobrem poucos centimetros do canto
       frame(corner, base, {}, false); const float c0 = at(edge);
       frame(corner, ao, {}, false);   const float c1 = at(edge);
+      const std::vector<tool::u8> gtaoPx1 = px;
       std::printf("  GTAO %s: canto %.1f -> %.1f, chao aberto %.1f -> %.1f\n", tag.c_str(), c0, c1, p0, p1);
       check(gr.gtaoActive() && c1 < c0 * 0.9f, ("GTAO (" + tag + "): the corner darkens").c_str());
       check(std::abs(p1 - p0) <= 3.f, ("GTAO (" + tag + "): open floor is not occluded").c_str());
+
+      // SSAO escolhido: gtaoActive() falso, canto escurece em relacao a AO desligada, e voltar para GTAO devolve a mesma imagem.
+      tool::LightingSettings ssaoCfg = ao; ssaoCfg.aoMethod = 1;
+      frame(corner, ssaoCfg, {}, false); const float cSsao = at(edge);
+      std::printf("  SSAO %s: canto %.1f -> %.1f\n", tag.c_str(), c0, cSsao);
+      check(!gr.gtaoActive() && cSsao < c0 * 0.95f, ("SSAO (" + tag + "): active without GTAO and the corner darkens").c_str());
+      frame(corner, ao, {}, false);
+      double aoDiffSum = 0.0; std::size_t aoDiffCnt = 0;
+      for (std::size_t i = 0; i + 3 < px.size() && i + 3 < gtaoPx1.size(); i += 4)
+        for (int ch = 0; ch < 3; ++ch) { aoDiffSum += std::abs(int(px[i + ch]) - int(gtaoPx1[i + ch])); ++aoDiffCnt; }
+      const double aoMeanDiff = aoDiffCnt ? aoDiffSum / static_cast<double>(aoDiffCnt) : 255.0;
+      check(gr.gtaoActive() && px.size() == gtaoPx1.size() && aoMeanDiff <= 1.0, ("GTAO (" + tag + "): switching back from SSAO restores the same image").c_str());
     }
     // Vetores de movimento (docs/planos/motion_vectors.md, passos 2 a 5): EM, historia por vista e o passe de velocidade na GPU.
     {
@@ -3745,6 +3758,69 @@ void main() {
           check(gr.rtReflectionsActive(), (std::string("GPU RT DXR sem GI (") + tag + "): rtReflections executa limpo sem lpEmBuf_ nulo").c_str());
         }
 
+        { // Reflexos DXR com EntityManager: cubo sem bit "aparece no SSR" (reflBits=1) ainda reflete no DXR e obedece rtLayerMask.
+          // Conta de espelho: camera em (0, 1.5, 4) olha para (0, 0, 0) no chao y = 0; o cubo esta em (0, 1, 0), logo acima do alvo
+          // (fica na metade superior da imagem). A imagem espelhada do centro do cubo em y = 0 fica em (0, -1, 0); o raio da camera
+          // ate (0, -1, 0) corta o chao em t = 1.5 / 2.5 = 0.6 -> (0, 0, 1.6), na metade inferior da tela (y >= rh/2), onde so ha chao.
+          using namespace tool::render;
+          EntityManager em;
+          const EmMeshId mPlane = em.registerMesh(ed.plane);
+          const EmMeshId mCube = em.registerMesh(ed.cube);
+          const EmMaterialId matId = em.registerMaterial(EmMaterialKey{});
+          tool::Material fMat; fMat.albedo = {0.15f, 0.15f, 0.15f}; fMat.roughness = 0.02f; fMat.metallic = 1.f;
+          ProxyParams fParams = makeProxyParams(fMat);
+          setProxyReflectionBits(fParams, 3u);
+          EntityManager::ProxyDesc fDesc;
+          fDesc.mesh = mPlane; fDesc.material = matId; fDesc.world = tool::Mat4::scale({20.f, 1.f, 20.f});
+          fDesc.params = fParams; fDesc.flags = kProxyVisible;   // camada 0
+          (void)em.add(fDesc);
+          tool::Material cMat; cMat.albedo = {1.f, 0.f, 0.f}; cMat.emissive = {4.f, 0.f, 0.f}; cMat.roughness = 0.4f;
+          ProxyParams cParams = makeProxyParams(cMat);
+          setProxyReflectionBits(cParams, 1u);                 // so bit 0 (recebe); bit 1 (aparece no SSR) desligado
+          EntityManager::ProxyDesc cDesc;
+          cDesc.mesh = mCube; cDesc.material = matId; cDesc.world = tool::Mat4::translation({0.f, 1.f, 0.f});
+          cDesc.params = cParams; cDesc.flags = kProxyVisible | (1u << 8);   // camada 1
+          (void)em.add(cDesc);
+
+          gr.setEntityManager(&em);
+          tool::Camera rcam; rcam.eye = {0.f, 1.5f, 4.f}; rcam.target = {0.f, 0.f, 0.f};
+          const tool::Mat4 rvm = tool::Mat4::lookAt(rcam.eye, rcam.target, rcam.up);
+          const tool::Mat4 rpm = rcam.projection(64.f, 64.f, false);
+          tool::LightingSettings rls2;
+          rls2.rayTracing = true; rls2.rtBackend = 2; rls2.rtScale = 0; rls2.rtDenoise = false;
+          rls2.rtReflections = true; rls2.rtReflectionDistance = 40.f;
+          auto renderMask = [&](tool::u64 mask, std::vector<tool::u8>& px, tool::u32& rw, tool::u32& rh) -> bool {
+            rls2.rtLayerMask = mask;
+            rig.configure(rls2);
+            (void)rig.build(lights, {0.1f, 0.1f, 0.15f}, rcam.eye, rvm, rpm.m[0][0], rpm.m[1][1], rcam.nearZ, rcam.farZ);
+            gr.begin(rcam, {0.1f, 0.1f, 0.15f});
+            gr.setLighting(rig, rvm, rpm, false);
+            gr.end();
+            return gr.readback(px, rw, rh);
+          };
+          auto bottomRedSum = [](const std::vector<tool::u8>& px, tool::u32 rw, tool::u32 rh) -> long long {
+            long long s = 0;
+            for (tool::u32 y = rh / 2; y < rh; ++y) {
+              for (tool::u32 x = 0; x < rw; ++x) {
+                const size_t idx = (static_cast<size_t>(y) * rw + x) * 4u;
+                const int d = static_cast<int>(px[idx]) - static_cast<int>(px[idx + 1]);
+                if (d > 0) s += d;
+              }
+            }
+            return s;
+          };
+          std::vector<tool::u8> imgOn, imgOff;
+          tool::u32 rwOn = 0, rhOn = 0, rwOff = 0, rhOff = 0;
+          const bool okOn = renderMask(~0ull, imgOn, rwOn, rhOn);
+          const bool okOff = renderMask(1ull, imgOff, rwOff, rhOff);
+          gr.setEntityManager(nullptr);
+          rig.configure(rls);
+          const long long redOn = (okOn && rwOn > 0u && rhOn > 0u) ? bottomRedSum(imgOn, rwOn, rhOn) : 0;
+          const long long redOff = (okOff && rwOff > 0u && rhOff > 0u) ? bottomRedSum(imgOff, rwOff, rhOff) : 0;
+          check(okOn && okOff && redOn > redOff + 500 && redOn > redOff * 2,
+                (std::string("GPU RT DXR (") + tag + "): cubo sem bit SSR reflete no chao e obedece rtLayerMask").c_str());
+        }
+
         // Light Prism GPU BVH (rtBackend=1, Half res + Denoiser bilateral) + Modo Hibrido (rtBackend=3: DXR + Light Prism)
         if (gr.rtLightPrismReady()) {
           std::vector<LightPrism::Rt::Triangle> btris;
@@ -4017,6 +4093,37 @@ void main() {
                 (std::string("GPU RT Hibrido (") + tag + "): DXR (Sol+Reflexo) e Light Prism (GI+AO+Local) rodam juntos").c_str());
         }
       }
+      { // 3 quadros seguidos com 3000 draws sem batching (texturas distintas): regressao do heap de samplers no D3D12.
+        const std::size_t errBefore = tool::debug().count(tool::Severity::Error);
+        std::vector<tool::Texture> manyTex(3000);
+        for (tool::u32 i = 0; i < 3000; ++i) {
+          manyTex[i].w = 1; manyTex[i].h = 1; manyTex[i].id = 20000u + i;
+          manyTex[i].rgba = {255, 0, 0, 255};
+        }
+        tool::Camera top; top.eye = {0.f, 2.5f, 0.f}; top.target = {0.f, 0.f, 0.f}; top.up = {0.f, 0.f, -1.f};
+        const tool::Mat4 tv = tool::Mat4::lookAt(top.eye, top.target, top.up), tp = top.projection(64.f, 64.f, false);
+        tool::LightingSettings ls;
+        tool::LightRig mrig; mrig.configure(ls);
+        (void)mrig.build({}, {0.2f, 0.2f, 0.2f}, top.eye, tv, tp.m[0][0], tp.m[1][1], top.nearZ, top.farZ);
+        bool ran = true;
+        for (int fr = 0; fr < 3 && ran; ++fr) {
+          gr.begin(top, {0.f, 0.f, 0.f});
+          if (!gr.setLighting(mrig, tv, tp, false)) { ran = false; break; }
+          for (tool::u32 i = 0; i < 3000; ++i) {
+            tool::Material dm{{1.f, 1.f, 1.f}, 0.9f, 0.f, false, false};
+            dm.albedoMap = &manyTex[i]; dm.shaderMode = 1;
+            gr.draw(ed.plane, tool::Mat4::identity(), dm);
+          }
+          gr.end();
+        }
+        std::vector<tool::u8> img; tool::u32 mw = 0, mh = 0;
+        const bool rd = ran && gr.readback(img, mw, mh) && img.size() == 64u * 64u * 4u;
+        const std::size_t c = (32u * 64u + 32u) * 4u;
+        const bool manyOk = rd && gr.draws() >= 3000u && img[c] > 150 && img[c + 1] < 50 && img[c + 2] < 50 &&
+                            tool::debug().count(tool::Severity::Error) == errBefore;
+        check(manyOk, (std::string("3000 draws x 3 quadros sem batching (") + tag + ")").c_str());
+        for (const auto& t : manyTex) gr.forgetTexture(t.id);
+      }
       gr.shutdown();
     }
     // Particle Light (flicker/noise) round-trip + collectLights
@@ -4071,6 +4178,70 @@ void main() {
       check(run("settings.set rtBackend 2").ok && ed.sceneInfo.render.lighting.rtBackend == 2 && ed.settingsDirty, "console: settings.set rtBackend 2 marca a cena como alterada");
       check(run("settings.set rtBackend 9").code == "bad_arg" && ed.sceneInfo.render.lighting.rtBackend == 2, "console: settings.set fora da faixa = bad_arg e nao altera");
       check(run("settings.set shadows talvez").code == "bad_arg", "console: settings.set de tipo errado = bad_arg");
+      const auto prevAoMethod = ed.sceneInfo.render.lighting.aoMethod;
+      // (a) aoMethod: ida e volta no JSON e chave ausente = GTAO (0)
+      {
+        tool::LightingSettings ls; ls.aoMethod = 1;
+        const tool::Json saved = saveLightingSettings(ls);
+        const tool::LightingSettings loaded = loadLightingSettings(saved);
+        const tool::LightingSettings missing = loadLightingSettings(tool::Json::object());
+        check(loaded.aoMethod == 1 && missing.aoMethod == 0, "aoMethod: JSON round-trip and missing key defaults to GTAO (0)");
+      }
+      // (b) console: settings.set aoMethod aceita ssao e gtao
+      check(run("settings.set aoMethod ssao").ok && ed.sceneInfo.render.lighting.aoMethod == 1 && run("settings.get aoMethod").text.find("ssao") != std::string::npos,
+            "console: settings.set aoMethod ssao");
+      check(run("settings.set aoMethod gtao").ok && ed.sceneInfo.render.lighting.aoMethod == 0 && run("settings.get aoMethod").text.find("gtao") != std::string::npos,
+            "console: settings.set aoMethod gtao");
+      check(run("settings.set aoMethod hbao").code == "bad_arg" && ed.sceneInfo.render.lighting.aoMethod == 0,
+            "console: settings.set aoMethod invalido = bad_arg");
+      ed.sceneInfo.render.lighting.aoMethod = prevAoMethod;
+      // volDustSpeed: ida e volta no JSON, ausente = 1 e console aceita/limita (0..10).
+      const float prevDustSpeed = ed.sceneInfo.render.lighting.volDustSpeed;
+      {
+        tool::LightingSettings ls; ls.volDustSpeed = 3.5f;
+        const tool::Json saved = saveLightingSettings(ls);
+        const tool::LightingSettings loaded = loadLightingSettings(saved);
+        const tool::LightingSettings missing = loadLightingSettings(tool::Json::object());
+        check(std::fabs(loaded.volDustSpeed - 3.5f) < 1e-4f && std::fabs(missing.volDustSpeed - 1.f) < 1e-4f,
+              "volDustSpeed: JSON round-trip and missing key defaults to 1");
+      }
+      check(run("settings.set volDustSpeed 2.5").ok && std::fabs(ed.sceneInfo.render.lighting.volDustSpeed - 2.5f) < 1e-4f &&
+                run("settings.get volDustSpeed").text.find("2.5") != std::string::npos,
+            "console: settings.set volDustSpeed 2.5");
+      check(run("settings.set volDustSpeed -1").code == "bad_arg" && run("settings.set volDustSpeed 11").code == "bad_arg" &&
+                std::fabs(ed.sceneInfo.render.lighting.volDustSpeed - 2.5f) < 1e-4f,
+            "console: settings.set volDustSpeed out of range = bad_arg");
+      ed.sceneInfo.render.lighting.volDustSpeed = prevDustSpeed;
+      // textureFilter: ida e volta no JSON, ausente = 5, console e presets de qualidade.
+      const int prevTexFilter = ed.sceneInfo.render.textureFilter;
+      {
+        RenderSettings rs; rs.textureFilter = 6;
+        const tool::Json saved = saveRenderSettings(rs);
+        const RenderSettings loaded = loadRenderSettings(saved);
+        const RenderSettings missing = loadRenderSettings(tool::Json::object());
+        tool::Json bad = tool::Json::object(); bad.set("textureFilter", 99);
+        const RenderSettings clampedBad = loadRenderSettings(bad);
+        check(loaded.textureFilter == 6 && missing.textureFilter == 5 && clampedBad.textureFilter == 6,
+              "textureFilter: JSON round-trip, missing defaults to 5, out-of-range clamped");
+      }
+      check(run("settings.set textureFilter aniso16").ok && ed.sceneInfo.render.textureFilter == 6 &&
+                run("settings.get textureFilter").text.find("aniso16") != std::string::npos,
+            "console: settings.set textureFilter aniso16");
+      check(run("settings.set textureFilter nearest").ok && ed.sceneInfo.render.textureFilter == 0,
+            "console: settings.set textureFilter nearest");
+      check(run("settings.set textureFilter aniso32").code == "bad_arg" && ed.sceneInfo.render.textureFilter == 0,
+            "console: settings.set textureFilter invalid = bad_arg");
+      {
+        const int wantPreset[6] = {1, 2, 4, 5, 5, 6};
+        bool presetsOk = true;
+        for (int p = 0; p < 6; ++p) {
+          RenderSettings pr; float rs = 1.f; bool rss = false; int aa = 0;
+          applyGraphicsPreset(p, pr, rs, rss, aa);
+          if (pr.textureFilter != wantPreset[p]) presetsOk = false;
+        }
+        check(presetsOk, "graphicsPreset: sets textureFilter (0 bilinear, 1 trilinear, 2 aniso4, 3/4 aniso8, 5 aniso16)");
+      }
+      ed.sceneInfo.render.textureFilter = prevTexFilter;
       ed.sceneInfo.render.lighting.shadows = prevShadows;
       ed.sceneInfo.render.lighting.rtBackend = prevBackend;
 

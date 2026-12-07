@@ -3214,7 +3214,7 @@ enum FormId : int {
     kLitMaxPoint = 730, kLitMaxSpot,
     kLitShadows = 740, kLitShadowDistance, kLitSplitLambda, kLitBlend, kLitCasterExt, kLitDepthBias, kLitNormalBias, kLitSnap,
     kLitPointShadowLights = 750, kLitPointShadowRes,
-    kLitSsao = 760, kLitSsaoKernel, kLitSsaoRadius, kLitSsaoBias, kLitSsaoPower,
+    kLitSsao = 760, kLitSsaoKernel, kLitSsaoRadius, kLitSsaoBias, kLitSsaoPower, kLitAoMethod,
     kLitSsrSteps = 855, kLitSsrMaxDist, kLitSsrThickness, kLitSsrRoughCutoff, kLitSsrBlur,
     kLitSsr = 860, kLitSsrStrength, kLitSsrIgnoreCullDist, kLitSsrRecvToggle, kLitSsrEmitToggle,   // reflexo por tela (SSR)
     kLitSssPrismatic = 865, kLitSssOpen,   // Subsurface Prismatic (curva de 3 tons no Light Prism)
@@ -3222,7 +3222,7 @@ enum FormId : int {
     kLitRtShadows = 3600, kLitRtShadowDist, kLitRtRefl, kLitRtReflDist, kLitRtGi, kLitRtGiRays, kLitRtGiDist,   // ray tracing: sombra, reflexo, GI
     kLitRtBackend, kLitRtScale, kLitRtDenoise, kLitRtDenoiseStr, kLitRtLocalShadows, kLitRtShadowSoft, kLitRtShadowSamples, kLitRtLayerToggle, kLitRtTemporal,
     kRtPreset = 3650,   // preset de ray tracing (categoria Raytracing): 3650, livre entre o bloco RT (3600..3614) e a camada RT (3700)
-    kVol = 3900, kVolIntensity, kVolDistance, kVolDensity, kVolAnisotropy, kVolDust, kVolDustScale, kVolSteps,   // luz volumetrica: 3900 a 3907
+    kVol = 3900, kVolIntensity, kVolDistance, kVolDensity, kVolAnisotropy, kVolDust, kVolDustScale, kVolSteps, kVolDustSpeed,   // luz volumetrica: 3900 a 3908
     kGi = 3910, kGiIntensity, kGiSpacing, kGiMinAmbient,   // GI por sondas: 3910 a 3913
     kLitBloom = 780, kLitBloomStrength,
     kLitAmbient = 790, kLitPreExposure,
@@ -3594,12 +3594,10 @@ void addPhysicsRows(Editor& ed, editor::settings_form::Rows& rows) {
     }
 }
 
-// Linhas da secao Lighting. O que fica desabilitado vira
-// enabled = false (mostrado apagado, sem interacao).
-void addLightingRows(Editor& ed, editor::settings_form::Rows& rows) {
+// Linhas da secao Light (cena 2D, sol, ambiente/exposicao, orcamento e clusters).
+void addLightRows(Editor& ed, editor::settings_form::Rows& rows) {
     using namespace formrow;
-    auto& r = ed.sceneInfo.render;
-    auto& L = r.lighting;
+    auto& L = ed.sceneInfo.render.lighting;
     auto u32f = [](tool::u32 v) { return static_cast<float>(v); };
     rows.push_back(Dim(F("These settings belong to the scene '%s' and are saved with it.", ed.sceneInfo.name.c_str())));
     // Fundo da cena 2D: cor RGB (o seletor com alfa do grupo de cor abre ao clicar). So existe em cena 2D.
@@ -3622,11 +3620,45 @@ void addLightingRows(Editor& ed, editor::settings_form::Rows& rows) {
         rows.push_back(Slide(kLitAmbR, channel("Ambient light", "R"), g->ambient[0], 0.f, 1.f));
         rows.push_back(Slide(kLitAmbG, channel("Ambient light", "G"), g->ambient[1], 0.f, 1.f));
         rows.push_back(Slide(kLitAmbB, channel("Ambient light", "B"), g->ambient[2], 0.f, 1.f));
-        rows.push_back(Check(kLitSunShadow, T("Sun casts shadows"), g->castShadow));
     } else rows.push_back(Dim(T("No Global Light in this scene (Hierarchy > + Create > Global Light).")));
 
-    // Light Prism: qualidade (preset ou custom).
-    rows.push_back(Head(T("Light Prism: quality")));   // o combo Quality preset (kLitTier) fica em Quality
+    rows.push_back(Head(T("Ambient and exposure")));
+    rows.push_back(Slide(kLitAmbient, T("Ambient intensity"), L.ambientIntensity, 0.f, 4.f));
+    rows.push_back(Slide(kLitPreExposure, T("Pre-exposure"), L.preExposure, 0.1f, 4.f));
+
+    rows.push_back(Head(T("Point and spot lights")));
+    rows.push_back(Slide(kLitMaxPoint, T("Max point lights"), u32f(L.maxPointLights), 1.f, 16384.f, true));
+    rows.push_back(Slide(kLitMaxSpot, T("Max spot lights"), u32f(L.maxSpotLights), 1.f, 4096.f, true));
+
+    // Light Prism: clusters e controle manual (kLitCustom tambem controla a qualidade de sombra em Shadows).
+    rows.push_back(Head(T("Light clusters (Light Prism)")));
+    rows.push_back(Check(kLitCustom, T("Custom values (override the preset)"), L.custom));
+    rows.push_back(Slide(kLitMaxLightsCluster, T("Max lights per cluster"), u32f(L.maxLightsPerCluster), 1.f, 256.f, true, {}, L.custom));
+    rows.push_back(Slide(kLitIndicesCluster, T("Light indices per cluster"), u32f(L.indicesPerCluster), 1.f, 64.f, true, {}, L.custom));
+    rows.push_back(Slide(kLitAutoRadius, T("Auto radius cutoff"), L.autoRadiusCutoff, 0.f, 0.2f, false, {}, L.custom));
+}
+
+// Linhas da secao Shadows (sombras do sol, qualidade, sombras pontuais/spot e oclusao ambiente).
+void addShadowsRows(Editor& ed, editor::settings_form::Rows& rows) {
+    using namespace formrow;
+    auto& L = ed.sceneInfo.render.lighting;
+    auto u32f = [](tool::u32 v) { return static_cast<float>(v); };
+    rows.push_back(Dim(F("These settings belong to the scene '%s' and are saved with it.", ed.sceneInfo.name.c_str())));
+
+    rows.push_back(Head(T("Sun shadows")));
+    if (const ed_::GlobalLight* g = settingsSunLight(ed)) {
+        rows.push_back(Check(kLitSunShadow, T("Sun casts shadows"), g->castShadow));
+    }
+    rows.push_back(Check(kLitShadows, T("Enable shadows light prism"), L.shadows));
+    rows.push_back(Slide(kLitShadowDistance, T("Max shadow distance (m, 0 = camera far)"), L.shadowDistance, 0.f, 500.f, false, {}, L.shadows));
+    rows.push_back(Slide(kLitSplitLambda, T("Cascade split (0 uniform - 1 logarithmic)"), L.splitLambda, 0.f, 1.f, false, {}, L.shadows));
+    rows.push_back(Slide(kLitBlend, T("Cascade blend"), L.blendFraction, 0.f, 0.5f, false, {}, L.shadows));
+    rows.push_back(Slide(kLitCasterExt, T("Caster extension (m)"), L.casterExtension, 0.f, 200.f, false, {}, L.shadows));
+    rows.push_back(Slide(kLitDepthBias, T("Depth bias (m)"), L.depthBias, 0.f, 0.5f, false, {}, L.shadows));
+    rows.push_back(Slide(kLitNormalBias, T("Normal bias (texels)"), L.normalBias, 0.f, 4.f, false, {}, L.shadows));
+    rows.push_back(Check(kLitSnap, T("Snap to texels (stable shadows, no shimmer)"), L.snapToTexels, L.shadows));
+
+    rows.push_back(Head(T("Shadow quality (Light Prism)")));
     rows.push_back(Check(kLitCustom, T("Custom values (override the preset)"), L.custom));
     rows.push_back(Slide(kLitCascades, T("Shadow cascades"), u32f(L.csmCascades), 1.f, 4.f, true, {}, L.custom));
     {
@@ -3641,34 +3673,28 @@ void addLightingRows(Editor& ed, editor::settings_form::Rows& rows) {
                             {std::string(T("Hard edges (1 tap)")), std::string(T("Soft 2x2 (4 taps)")), std::string(T("Softer 3x3 (9 taps)"))},
                             pi, L.custom));
     }
-    rows.push_back(Slide(kLitMaxLightsCluster, T("Max lights per cluster"), u32f(L.maxLightsPerCluster), 1.f, 256.f, true, {}, L.custom));
-    rows.push_back(Slide(kLitIndicesCluster, T("Light indices per cluster"), u32f(L.indicesPerCluster), 1.f, 64.f, true, {}, L.custom));
-    rows.push_back(Slide(kLitAutoRadius, T("Auto radius cutoff"), L.autoRadiusCutoff, 0.f, 0.2f, false, {}, L.custom));
 
-    rows.push_back(Head(T("Light budget")));
-    rows.push_back(Slide(kLitMaxPoint, T("Max point lights"), u32f(L.maxPointLights), 1.f, 16384.f, true));
-    rows.push_back(Slide(kLitMaxSpot, T("Max spot lights"), u32f(L.maxSpotLights), 1.f, 4096.f, true));
-
-    rows.push_back(Head(T("Shadows (sun cascades & point/spot)")));
-    rows.push_back(Check(kLitShadows, T("Enable shadows light prism"), L.shadows));
-    rows.push_back(Slide(kLitShadowDistance, T("Max shadow distance (m, 0 = camera far)"), L.shadowDistance, 0.f, 500.f, false, {}, L.shadows));
-    rows.push_back(Slide(kLitSplitLambda, T("Cascade split (0 uniform - 1 logarithmic)"), L.splitLambda, 0.f, 1.f, false, {}, L.shadows));
-    rows.push_back(Slide(kLitBlend, T("Cascade blend"), L.blendFraction, 0.f, 0.5f, false, {}, L.shadows));
-    rows.push_back(Slide(kLitCasterExt, T("Caster extension (m)"), L.casterExtension, 0.f, 200.f, false, {}, L.shadows));
-    rows.push_back(Slide(kLitDepthBias, T("Depth bias (m)"), L.depthBias, 0.f, 0.5f, false, {}, L.shadows));
-    rows.push_back(Slide(kLitNormalBias, T("Normal bias (texels)"), L.normalBias, 0.f, 4.f, false, {}, L.shadows));
-    rows.push_back(Check(kLitSnap, T("Snap to texels (stable shadows, no shimmer)"), L.snapToTexels, L.shadows));
+    rows.push_back(Head(T("Point and spot shadows")));
     rows.push_back(Slide(kLitPointShadowLights, T("Point and spot shadow lights"), u32f(L.pointShadowLights), 0.f, 4.f, true));
     {
         const int pi = L.pointShadowResolution <= 128 ? 0 : L.pointShadowResolution <= 256 ? 1 : L.pointShadowResolution <= 512 ? 2 : 3;
         rows.push_back(Drop(kLitPointShadowRes, T("Point/spot shadow resolution (per face)"), {"128", "256", "512", "1024"}, pi));
     }
-    rows.push_back(Head(T("Ambient and exposure")));
-    rows.push_back(Slide(kLitAmbient, T("Ambient intensity"), L.ambientIntensity, 0.f, 4.f));
-    rows.push_back(Slide(kLitPreExposure, T("Pre-exposure"), L.preExposure, 0.1f, 4.f));
+
+    rows.push_back(Head(T("Ambient Occlusion (GTAO / SSAO)")));
+    const bool canGtao = ed.apiActive != 0 && ed.gpuDev && ed.gpuDev->backend() != tool::rhi::Backend::GLES && ed.gpu.gtaoAvailable();
+    rows.push_back(Check(kLitSsao, T("Ambient occlusion"), L.ssao));
+    rows.push_back(Drop(kLitAoMethod, T("Ambient occlusion method"),
+                        {std::string(T("GTAO (half resolution)")), std::string(T("SSAO (full resolution)"))},
+                        L.aoMethod, L.ssao && canGtao));
+    if (!canGtao) rows.push_back(Dim(T("This graphics API only has SSAO.")));
+    rows.push_back(Slide(kLitSsaoKernel, T("AO samples (8, 16 or 32)"), u32f(L.ssaoKernel), 8.f, 32.f, true, {}, L.ssao));
+    rows.push_back(Slide(kLitSsaoRadius, T("AO radius (m)"), L.ssaoRadius, 0.05f, 3.f, false, {}, L.ssao));
+    rows.push_back(Slide(kLitSsaoBias, T("AO bias (m)"), L.ssaoBias, 0.f, 0.2f, false, {}, L.ssao));
+    rows.push_back(Slide(kLitSsaoPower, T("AO power (contrast)"), L.ssaoPower, 0.1f, 4.f, false, {}, L.ssao));
 }
 
-// Categoria Advanced Light: SSR, luz volumetrica, GI por sondas, GTAO e SSP.
+// Categoria Advanced Light: SSR, luz volumetrica, GI por sondas e SSP.
 void addAdvancedLightRows(Editor& ed, editor::settings_form::Rows& rows) {
     using namespace formrow;
     auto& L = ed.sceneInfo.render.lighting;
@@ -3707,6 +3733,7 @@ void addAdvancedLightRows(Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Slide(kVolAnisotropy, T("Directionality"), L.vol.anisotropy, -0.9f, 0.95f, false, {}, L.volumetric));
     rows.push_back(Slide(kVolDust, T("Dust amount"), L.volDust, 0.f, 1.f));
     rows.push_back(Slide(kVolDustScale, T("Dust scale"), L.volDustScale, 0.05f, 2.f, false, {}, L.volDust > 0.f));
+    rows.push_back(Slide(kVolDustSpeed, T("Dust speed"), L.volDustSpeed, 0.f, 10.f, false, {}, L.volDust > 0.f));
     rows.push_back(Slide(kVolSteps, T("Beam steps (quality)"), u32f(L.volSteps), 8.f, 32.f, true));
     rows.push_back(Head(T("Global illumination (light probes)")));
     rows.push_back(Check(kGi, T("Global illumination without ray tracing"), L.probeGi));
@@ -3715,12 +3742,6 @@ void addAdvancedLightRows(Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Slide(kGiSpacing, T("Probe spacing (m)"), L.probeGiSpacing, 1.f, 4.f, false, {}, L.probeGi));
     rows.push_back(Dim(T("Smaller spacing: more detail, shorter reach (16 probes around the camera).")));
     rows.push_back(Dim(T("With this on, ray-traced GI is not added (it would count the same light twice).")));
-    rows.push_back(Head(T("Ambient Occlusion (GTAO)")));
-    rows.push_back(Check(kLitSsao, T("Ambient occlusion (GTAO)"), L.ssao));
-    rows.push_back(Slide(kLitSsaoKernel, T("AO samples (8, 16 or 32)"), u32f(L.ssaoKernel), 8.f, 32.f, true, {}, L.ssao));
-    rows.push_back(Slide(kLitSsaoRadius, T("AO radius (m)"), L.ssaoRadius, 0.05f, 3.f, false, {}, L.ssao));
-    rows.push_back(Slide(kLitSsaoBias, T("AO bias (m)"), L.ssaoBias, 0.f, 0.2f, false, {}, L.ssao));
-    rows.push_back(Slide(kLitSsaoPower, T("AO power (contrast)"), L.ssaoPower, 0.1f, 4.f, false, {}, L.ssao));
     rows.push_back(Head(T("World Subsurface Prismatic (SSP)")));
     rows.push_back(Check(kLitSssPrismatic, T("Subsurface Prismatic (stylized SSS)"), ed.sssCurve.enabled));
     rows.push_back(Btn(kLitSssOpen, T("Edit Subsurface curve")));
@@ -4105,6 +4126,7 @@ void applyFormRequest(Editor& ed, int id, float value, bool on, int index, const
         case kLitPointShadowRes: L.pointShadowResolution = 128u << ::editor::settings_model::ClampChoice(index, 4); ed.settingsDirty = true; break;
         // Lighting: SSAO, ray tracing, bloom, ambiente (sempre pede novo quadro para refletir na vista)
         case kLitSsao: L.ssao = on; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kLitAoMethod: L.aoMethod = std::clamp(index, 0, 1); ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitSsaoKernel: L.ssaoKernel = u32v(value); ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitSsaoRadius: L.ssaoRadius = value; ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitSsaoBias: L.ssaoBias = value; ed.settingsDirty = true; ed.requestFrame(); break;
@@ -4153,6 +4175,7 @@ void applyFormRequest(Editor& ed, int id, float value, bool on, int index, const
         case kVolAnisotropy: L.vol.anisotropy = value; ed.settingsDirty = true; ed.requestFrame(); break;
         case kVolDust: L.volDust = value; ed.settingsDirty = true; ed.requestFrame(); break;
         case kVolDustScale: L.volDustScale = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kVolDustSpeed: L.volDustSpeed = std::clamp(value, 0.f, 10.f); ed.settingsDirty = true; ed.requestFrame(); break;
         case kVolSteps: L.volSteps = u32v(value); ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitBloom: L.bloom = on; ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitBloomStrength: L.bloomStrength = value; ed.settingsDirty = true; ed.requestFrame(); break;
@@ -4311,11 +4334,12 @@ editor::settings_panel::Values settingsValues(Editor& ed, const editor::settings
   v.apiStatus = F("Active API: %s", ed.apiStatus.c_str());
   // Cada dominio tem sua própria seção; física não fica misturada com a API gráfica.
   namespace smod = ::editor::settings_model;
-  // Linhas so das secoes que aparecem: montar as 14 a cada quadro custava mais que desenhar. Sem painel (selftest): todas.
+  // Linhas so das secoes que aparecem: montar as 15 a cada quadro custava mais que desenhar. Sem painel (selftest): todas.
   auto need = [&](int tab) { return !panel || panel->sectionOpen(tab) || tab == v.tab; };
   v.form[smod::kTabGraphics] = {};
   if (need(smod::kTabQuality)) v.form[smod::kTabQuality] = [&] { editor::settings_form::Rows rows; addQualityRows(ed, rows); return rows; }();
-  if (need(smod::kTabLighting)) v.form[smod::kTabLighting] = [&] { editor::settings_form::Rows rows; addLightingRows(ed, rows); return rows; }();
+  if (need(smod::kTabLight)) v.form[smod::kTabLight] = [&] { editor::settings_form::Rows rows; addLightRows(ed, rows); return rows; }();
+  if (need(smod::kTabShadows)) v.form[smod::kTabShadows] = [&] { editor::settings_form::Rows rows; addShadowsRows(ed, rows); return rows; }();
   if (need(smod::kTabAdvancedLight)) v.form[smod::kTabAdvancedLight] = [&] { editor::settings_form::Rows rows; addAdvancedLightRows(ed, rows); return rows; }();
   if (need(smod::kTabPost)) v.form[smod::kTabPost] = [&] { editor::settings_form::Rows rows; addPostRows(ed, rows); return rows; }();
   if (need(smod::kTabOptimization)) v.form[smod::kTabOptimization] = [&] { editor::settings_form::Rows rows; addFsrRows(ed, rows); addOptimizingRows(ed, rows); addNtbcRows(ed, rows); return rows; }();
@@ -4344,6 +4368,7 @@ editor::settings_panel::Values settingsValues(Editor& ed, const editor::settings
   v.renderScale = ed.renderScaleNow();
   v.upscale = ed.upscaleMode;
   v.aa = ed.aaMode;
+  v.textureFilter = ed.sceneInfo.render.textureFilter;
   v.pixelFilter = ed.pixelFilter;
   v.fps = ed.fpsMode;
   v.shadows = L.shadows;
@@ -4385,7 +4410,8 @@ void selfTestSettingsLayout(Editor& ed, const editor::SelfTestCheck& check) {
     };
     const auto& quality = v.form[smod::kTabQuality];
     const auto& rt = v.form[smod::kTabRaytracing];
-    const auto& lit = v.form[smod::kTabLighting];
+    const auto& light = v.form[smod::kTabLight];
+    const auto& shadows = v.form[smod::kTabShadows];
     const auto& adv = v.form[smod::kTabAdvancedLight];
     const auto& opt = v.form[smod::kTabOptimization];
     check(heads(quality) == std::vector<std::string>{"Graphics preset", "Preset RayTracing", "Light Prism: quality"},
@@ -4396,13 +4422,42 @@ void selfTestSettingsLayout(Editor& ed, const editor::SelfTestCheck& check) {
     check(indexOfId(opt, kOptGraphicsPreset) < 0 && indexOfHead(opt, "Graphics preset") < 0, "Settings layout: Optimization And Tools no longer has the Graphics preset");
     check(indexOfId(rt, kRtPreset) < 0 && indexOfHead(rt, "Preset") < 0, "Settings layout: Raytracing no longer has the preset group");
     check(!rt.empty() && rt.front().kind == RowKind::Note, "Settings layout: Raytracing still starts with the GPU status line");
-    check(indexOfId(lit, kLitTier) < 0, "Settings layout: Light and Shadows no longer has the quality preset combo");
-    const int lq = indexOfHead(lit, "Light Prism: quality");
-    check(lq >= 0 && indexOfId(lit, kLitCustom) == lq + 1 && indexOfHead(lit, "Light budget") > indexOfId(lit, kLitAutoRadius) &&
-              indexOfId(lit, kLitAutoRadius) > lq,
-          "Settings layout: Light Prism: quality group starts with Custom values and ends before Light budget");
-    check(indexOfHead(lit, "Sun (Global Light)") < lq, "Settings layout: Sun comes before the Light Prism: quality group");
-    check(hasLabel(lit, "Enable shadows light prism"), "Settings layout: the light prism shadows toggle is named Enable shadows light prism");
+    check(indexOfId(light, kLitTier) < 0 && indexOfId(shadows, kLitTier) < 0, "Settings layout: Light and Shadows no longer have the quality preset combo");
+    std::vector<std::string> wantLightHeads{"Sun (Global Light)", "Ambient and exposure", "Point and spot lights", "Light clusters (Light Prism)"};
+    if (ed.sceneInfo.twoD) wantLightHeads.insert(wantLightHeads.begin(), "Background (2D scene)");
+    check(heads(light) == wantLightHeads, "Settings layout: Light has the expected groups in order");
+    check(heads(shadows) == std::vector<std::string>{"Sun shadows", "Shadow quality (Light Prism)", "Point and spot shadows", "Ambient Occlusion (GTAO / SSAO)"},
+          "Settings layout: Shadows has the expected groups in order");
+    const int shadowAoIds[] = {kLitSunShadow, kLitShadows, kLitShadowDistance, kLitSplitLambda, kLitBlend, kLitCasterExt, kLitDepthBias,
+                               kLitNormalBias, kLitSnap, kLitCascades, kLitShadowRes, kLitPcf, kLitPointShadowLights, kLitPointShadowRes,
+                               kLitSsao, kLitAoMethod, kLitSsaoKernel, kLitSsaoRadius, kLitSsaoBias, kLitSsaoPower};
+    bool noShadowAoInLightOrAdv = true;
+    for (int id : shadowAoIds) {
+        if (indexOfId(light, id) >= 0 || indexOfId(adv, id) >= 0) noShadowAoInLightOrAdv = false;
+    }
+    check(noShadowAoInLightOrAdv, "Settings layout: no shadow or AO row remains in Light or Advanced Light");
+    check(indexOfId(shadows, kLitAoMethod) >= 0, "Settings layout: kLitAoMethod is in Shadows");
+    check(indexOfId(adv, kVolDustSpeed) >= 0, "Settings layout: kVolDustSpeed is in Advanced Light");
+    const int alwaysIds[] = {kLitCustom, kLitCascades, kLitShadowRes, kLitPcf, kLitMaxLightsCluster, kLitIndicesCluster, kLitAutoRadius,
+                             kLitMaxPoint, kLitMaxSpot, kLitShadows, kLitShadowDistance, kLitSplitLambda, kLitBlend, kLitCasterExt,
+                             kLitDepthBias, kLitNormalBias, kLitSnap, kLitPointShadowLights, kLitPointShadowRes, kLitAmbient, kLitPreExposure,
+                             kLitSsr, kLitSsrStrength, kLitSsrSteps, kLitSsrMaxDist, kLitSsrThickness, kLitSsrRoughCutoff, kLitSsrBlur,
+                             kLitSsrIgnoreCullDist, kVol, kVolIntensity, kVolDistance, kVolDensity, kVolAnisotropy, kVolDust, kVolDustScale,
+                             kVolDustSpeed, kVolSteps, kGi, kGiIntensity, kGiMinAmbient, kGiSpacing, kLitSsao, kLitAoMethod,
+                             kLitSsaoKernel, kLitSsaoRadius, kLitSsaoBias, kLitSsaoPower, kLitSssPrismatic, kLitSssOpen};
+    bool allPresent = true;
+    for (int id : alwaysIds) {
+        if (indexOfId(light, id) < 0 && indexOfId(shadows, id) < 0 && indexOfId(adv, id) < 0) allPresent = false;
+    }
+    if (settingsSunLight(ed)) {
+        const int sunIds[] = {kLitSunR, kLitSunG, kLitSunB, kLitSunA, kLitSunIntensity, kLitSunAzimuth, kLitSunElevation,
+                              kLitAmbR, kLitAmbG, kLitAmbB, kLitSunShadow};
+        for (int id : sunIds) {
+            if (indexOfId(light, id) < 0 && indexOfId(shadows, id) < 0) allPresent = false;
+        }
+    }
+    check(allPresent, "Settings layout: every option from Light, Shadows and Advanced Light is present");
+    check(hasLabel(shadows, "Enable shadows light prism"), "Settings layout: the light prism shadows toggle is named Enable shadows light prism");
     check(indexOfHead(adv, "World Subsurface Prismatic (SSP)") >= 0, "Settings layout: Advanced Light names the SSP group World Subsurface Prismatic (SSP)");
     const auto optHeads = heads(opt);
     check(!optHeads.empty() && optHeads.back() == "NTBC texture compression", "Settings layout: NTBC texture compression is the last group of Optimization And Tools");
@@ -4469,6 +4524,7 @@ struct SettingsEditorTarget {
   void setRenderScale(float s) { ed.renderScale = s; ed.renderScaleSet = true; ed.settingsDirty = true; }
   void setUpscale(int i) { ed.upscaleMode = i; ed.settingsDirty = true; }
   void setAa(int i) { ed.aaMode = i; ed.settingsDirty = true; }
+  void setTextureFilter(int i) { ed.sceneInfo.render.textureFilter = ::editor::clampTextureFilter(i); ed.settingsDirty = true; ed.requestViews(); }
   void setPixelFilter(bool on) { ed.pixelFilter = on; ed.settingsDirty = true; }
   void setFps(int i) { ed.fpsMode = i; ed.fpsDirty = true; ed.settingsDirty = true; }
   void setShadows(bool on) { ed.sceneInfo.render.lighting.shadows = on; ed.settingsDirty = true; }

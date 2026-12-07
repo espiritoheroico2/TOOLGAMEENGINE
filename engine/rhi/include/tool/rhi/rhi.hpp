@@ -77,7 +77,21 @@ struct TextureDesc { u32 width = 1, height = 1, mips = 1; Format format = Format
 enum class ShaderLang : u8 { HLSL, GLSL };
 // Descricao de um shader: codigo HLSL/GLSL (ou bytecode), estagio e nome da funcao de entrada.
 // `rayQuery` = o shader usa RayQuery (ray tracing inline): compila em SM 6.5 (exigido pelo DXR 1.1 no D3D12).
-struct ShaderDesc { ShaderLang lang = ShaderLang::HLSL; ShaderStage stage = ShaderStage::Vertex; std::string entry = "main"; std::string name; std::string source; std::vector<u8> bytecode; bool rayQuery = false; };
+// `separateSamplers` = desliga combined texture samplers no Diligent (samplers imutaveis na root signature).
+struct ShaderDesc { ShaderLang lang = ShaderLang::HLSL; ShaderStage stage = ShaderStage::Vertex; std::string entry = "main"; std::string name; std::string source; std::vector<u8> bytecode; bool rayQuery = false; bool separateSamplers = false; };
+// Modo de filtragem de textura (amostrador).
+enum class FilterMode : u8 { Nearest, Bilinear, Trilinear, Anisotropic };
+// Modo de enderecamento de UV fora de 0..1.
+enum class AddressMode : u8 { Wrap, Clamp };
+// Descricao de um amostrador (sampler) de textura.
+struct SamplerDesc {
+  FilterMode filter = FilterMode::Anisotropic;
+  AddressMode addressU = AddressMode::Wrap;
+  AddressMode addressV = AddressMode::Wrap;
+  u8 maxAnisotropy = 8; // usado quando filter == Anisotropic (1..16)
+};
+// Sampler fixo de pipeline (D3D12 static sampler / Vulkan immutable sampler): zero descritores dinamicos por draw.
+struct ImmutableSampler { std::string name; SamplerDesc desc; };
 // Atributo de vertice na ordem da entrada do vertex shader (location 0, 1, 2...). `components` = numero de floats.
 struct VertexAttrib { u32 components = 3; u32 offset = 0; };
 // Estado fixo do pipeline grafico: shaders vs/ps, depth, blend, cull, layout de vertices e nomes dos slots.
@@ -101,6 +115,7 @@ struct PipelineDesc {
   std::vector<std::string> textureNames; // slot i -> textura no shader de pixel; esta interface nao expoe sampler (Load/texelFetch = Nearest)
   std::vector<std::string> storageNames; // slot i -> nome de um StructuredBuffer somente leitura (SRV) em VS e PS (setStorage)
   std::vector<std::string> accelNames;   // slot i -> nome de um RaytracingAccelerationStructure no compute (setAccel; ray query)
+  std::vector<ImmutableSampler> immutableSamplers; // samplers fixos no estagio pixel (D3D12 static / Vulkan immutable)
   std::string name;
   // Pipeline de COMPUTE: se `cs` nao for nulo, vs/ps sao ignorados e o pipeline e de compute. Os slots usam
   // uniformNames (cbuffer), storageNames (SRV de leitura), storageRWNames (UAV, setStorageRW) e textureNames (textura lida
@@ -118,6 +133,7 @@ struct AccelGeometry { BufferId vertices{}; u32 vertexStride = 0; u32 vertexCoun
 // Instancia de um TLAS: BLAS + transformacao 3x4 (linha-maior, como o Mat4 do motor sem a ultima linha) + id de usuario (24 bits).
 struct AccelInstance { AccelId blas{}; float transform[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}; u32 userId = 0; };
 using TextureId = Handle;
+using SamplerId = Handle;
 using ShaderId = Handle;
 using PipelineId = Handle;
 
@@ -162,6 +178,8 @@ public:
   virtual void setUniform(u32 slot, BufferId b) = 0;
   // Liga uma textura ao slot de PipelineDesc::textureNames.
   virtual void setTexture(u32 slot, TextureId t) = 0; // textura criada com renderTarget=true pode ser lida no shader (ex.: mapa de sombra)
+  // Liga textura + sampler no slot (padrao: ignora sampler e chama setTexture(slot, t)).
+  virtual void setTextureSampler(u32 slot, TextureId t, SamplerId /*s*/) { setTexture(slot, t); }
   // Viewport (e scissor) dentro do alvo atual, em pixels. begin() ja define o alvo inteiro; use isto para desenhar
   // varias faces num alvo empilhado (mapa de sombra de cubo em uma textura R x 6R). Chamar depois de begin().
   virtual void setViewport(u32 x, u32 y, u32 w, u32 h) = 0;
@@ -213,6 +231,12 @@ public:
   virtual BufferId createBuffer(const BufferDesc&, const void* data) = 0;
   // Cria uma textura; data (RGBA8, nivel 0) pode ser nulo. Devolve handle nulo em falha.
   virtual TextureId createTexture(const TextureDesc&, const void* data) = 0;
+  // Cria um amostrador de textura. Padrao: handle nulo (backends simples).
+  virtual SamplerId createSampler(const SamplerDesc&) { return kNullHandle; }
+  // Cria textura com cadeia de mipmaps pronta na CPU (subData[0..d.mips-1]). Padrao: cai em createTexture(d, subData[0]).
+  virtual TextureId createTextureMips(const TextureDesc& d, const void* const* subData) {
+    return createTexture(d, subData ? subData[0] : nullptr);
+  }
   // Compila um shader a partir do codigo ou do bytecode. Handle nulo se a compilacao falhar.
   virtual ShaderId createShader(const ShaderDesc&) = 0;
   // Cria o pipeline a partir dos shaders vs e ps ja criados. Handle nulo se algum for invalido.

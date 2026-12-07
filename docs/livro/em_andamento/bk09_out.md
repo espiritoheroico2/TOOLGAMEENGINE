@@ -24,7 +24,7 @@ A|648|p|Na medição (mediana de três execuções de 120 quadros), o tempo da a
 R|652|**Oclusão Hi-Z na GPU (E7) (já resolvida).** O `culling` por `compute shader` (`entity_cull.hlsl`) com `Hi-Z` já foi implementado para substituir a antiga oclusão por software, que custava dezenas de milissegundos a 100 mil objetos.
 T|657|2|1|Direct3D 12 e Vulkan são os caminhos principais, testados em GPU real (RX 6500 XT de 4 GB), incluindo compute, UAV, indireto, leitura de buffer e tempo de GPU por passe (`TOOL_GPU_TIMERS=1`).
 T|657|2|2|Testar Direct3D 11 e OpenGL.
-T|657|3|1|Lotes, Reversed-Z, culling por frustum e compute (`entity_cull.hlsl`) com Hi-Z, até 4 níveis de LOD no Entity Manager, bloom, GTAO em meia resolução (D3D12/Vulkan), SSAO (OpenGL/CPU), luz volumétrica, sondas de GI e FSR 1.
+T|657|3|1|Lotes, Reversed-Z, culling por frustum e compute (`entity_cull.hlsl`) com Hi-Z, até 4 níveis de LOD no Entity Manager, bloom, GTAO em meia resolução (D3D12/Vulkan), SSAO (opção em D3D12/Vulkan e padrão em OpenGL/CPU), luz volumétrica, sondas de GI e FSR 1.
 T|657|3|2|Culling por GPU de sombras, prepasso e transparentes; impostores; validação visual de borda.
 T|657|4|2|OpenGL em GLSL; corrigir falha conhecida Q-152 (`gpu_test_vulkan` e `gpu_test_opengl`).
 T|657|5|1|Modos Light Prism (compute), DXR e Híbrido (corrigido para GI e AO rodarem antes dos reflexos), com GI, AO, reflexos e acumulação temporal opcional (`rtTemporal`).

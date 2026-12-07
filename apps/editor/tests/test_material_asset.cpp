@@ -59,14 +59,15 @@ int main() {
 
   // Campos avancados: padroes (material antigo), ida e volta e clamp.
   CHECK(ma::fromJson("{}", r, err) && r.normalMap.empty() && r.normalStrength == 1.f && r.uvTiling[0] == 1.f && r.uvTiling[1] == 1.f &&
-        r.uvOffset[0] == 0.f && r.uvOffset[1] == 0.f && r.alphaCutoff == 0.f);
+        r.uvOffset[0] == 0.f && r.uvOffset[1] == 0.f && r.alphaCutoff == 0.f && !r.textureNearest);
   ma::MaterialAsset adv;
   adv.name = "Tijolo"; adv.normalMap = "Textures/tijolo_n.png"; adv.normalStrength = 1.5f;
   adv.uvTiling[0] = 4.f; adv.uvTiling[1] = 2.f; adv.uvOffset[0] = 0.25f; adv.uvOffset[1] = -0.5f; adv.alphaCutoff = 0.4f;
+  adv.textureNearest = true;
   ma::MaterialAsset advR;
   CHECK(ma::fromJson(ma::toJson(adv), advR, err));
   CHECK(advR.normalMap == "Textures/tijolo_n.png" && advR.normalStrength == 1.5f && advR.uvTiling[0] == 4.f && advR.uvTiling[1] == 2.f);
-  CHECK(advR.uvOffset[0] == 0.25f && advR.uvOffset[1] == -0.5f && advR.alphaCutoff == 0.4f);
+  CHECK(advR.uvOffset[0] == 0.25f && advR.uvOffset[1] == -0.5f && advR.alphaCutoff == 0.4f && advR.textureNearest);
   CHECK(ma::fromJson("{\"uvTiling\":[0,-3],\"normalStrength\":9,\"alphaCutoff\":2}", r, err) && r.uvTiling[0] == 1.f && r.uvTiling[1] == 1.f &&
         r.normalStrength == 2.f && r.alphaCutoff == 1.f);                    // tiling <= 0 vira 1; forca 0..2; cutoff 0..1
   CHECK(ma::fromJson("{\"normalStrength\":-1,\"alphaCutoff\":-1}", r, err) && r.normalStrength == 0.f && r.alphaCutoff == 0.f);

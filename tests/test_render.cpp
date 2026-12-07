@@ -5,6 +5,7 @@
 #include "LightPrism/Rt/RtEffects.hpp"
 #include "tool/render/postfx.hpp"
 #include "tool/render/bloom.hpp"
+#include "tool/render/mipmap.hpp"
 #include "tool/rhi/null_device.hpp"
 
 using namespace tool;
@@ -649,4 +650,82 @@ TEST(bloom_cpu_leaves_dark_image_unchanged) {
   const auto before = px;
   tool::applyBloomRgba8(px.data(), W, H, 0.75f, 0.8f);
   CHECK(px == before);
+}
+
+TEST(mipmap_srgb_averages_in_linear_space) {
+  // Quadriculado 0/255: media linear = 0.5 -> sRGB ~188 (nao ~127 da media ingenua em sRGB).
+  const std::uint8_t px[16] = {
+    0, 0, 0, 255,   255, 255, 255, 255,
+    255, 255, 255, 255, 0, 0, 0, 255
+  };
+  const auto mips = tool::render::generateMips(px, 2, 2, tool::render::MipMode::Color);
+  CHECK(mips.size() == 1 && mips[0].w == 1 && mips[0].h == 1);
+  CHECK(mips[0].rgba[0] >= 184 && mips[0].rgba[0] <= 192);
+  CHECK(mips[0].rgba[3] == 255);
+}
+
+TEST(mipmap_normal_map_renormalizes) {
+  // Media de (1,0,0) e (0,1,0) -> normalizada (~0.707, ~0.707, 0), comprimento ~ 1.0.
+  const std::uint8_t px[16] = {
+    255, 128, 128, 255,  128, 255, 128, 255,
+    255, 128, 128, 255,  128, 255, 128, 255
+  };
+  const auto mips = tool::render::generateMips(px, 2, 2, tool::render::MipMode::Normal);
+  CHECK(mips.size() == 1 && mips[0].w == 1 && mips[0].h == 1);
+  const float nx = mips[0].rgba[0] * (2.f / 255.f) - 1.f;
+  const float ny = mips[0].rgba[1] * (2.f / 255.f) - 1.f;
+  const float nz = mips[0].rgba[2] * (2.f / 255.f) - 1.f;
+  const float len = std::sqrt(nx * nx + ny * ny + nz * nz);
+  CHECK(std::abs(len - 1.f) < 0.03f);
+  CHECK(nx > 0.6f && ny > 0.6f);
+}
+
+TEST(mipmap_alpha_cutoff_preserves_coverage) {
+  // 4x4 com 50% de pixels opacos (255) e 50% transparentes (0) em padrao alternado que sem ajuste cairia para 128 -> ~50%,
+  // mas com colunas de 1px de largura (1 opaco, 3 transparentes -> 25% opaco) a media simples daria 64 (< 128) e sumiria tudo.
+  std::vector<std::uint8_t> px(4 * 4 * 4, 0);
+  for (int y = 0; y < 4; ++y) {
+    for (int x = 0; x < 4; ++x) {
+      const bool solid = (x == 0); // 25% de cobertura
+      px[(y * 4 + x) * 4 + 3] = solid ? 255 : 0;
+    }
+  }
+  const auto mips = tool::render::generateMips(px.data(), 4, 4, tool::render::MipMode::AlphaCutoff, 0.5f);
+  CHECK(mips.size() == 2);
+  // Mip 1 (2x2): deve preservar cobertura > 0 (sem desaparecer)
+  int pass1 = 0;
+  for (size_t i = 0; i < 4; ++i) if (mips[0].rgba[i * 4 + 3] >= 128) ++pass1;
+  CHECK(pass1 >= 1 && pass1 <= 2);
+}
+
+TEST(mipmap_npot_dimensions) {
+  std::vector<std::uint8_t> px(5 * 3 * 4, 200);
+  const auto mips = tool::render::generateMips(px.data(), 5, 3, tool::render::MipMode::Color);
+  CHECK(mips.size() == 2);
+  CHECK(mips[0].w == 2 && mips[0].h == 1);
+  CHECK(mips[1].w == 1 && mips[1].h == 1);
+}
+
+TEST(rhi_null_sampler_and_mips) {
+  auto dev = createNullDevice();
+  auto smp = dev->createSampler({FilterMode::Anisotropic, AddressMode::Wrap, AddressMode::Wrap, 8});
+  CHECK(!smp.isNull());
+  const std::uint8_t m0[16] = {}, m1[4] = {};
+  const void* subs[2] = {m0, m1};
+  auto tex = dev->createTextureMips({2, 2, 2, Format::RGBA8, false}, subs);
+  CHECK(!tex.isNull());
+  auto rt = dev->createTexture({4, 4, 1, Format::RGBA8, true}, nullptr);
+  ShaderDesc sd; sd.bytecode = {1, 2, 3};
+  auto vs = dev->createShader(sd), ps = dev->createShader(sd);
+  PipelineDesc pd; pd.vs = vs; pd.ps = ps; pd.textureNames = {"AlbedoMap"};
+  auto pipe = dev->createPipeline(pd);
+  auto cl = dev->beginCommands();
+  cl->begin(rt, kNullHandle, 0, 0, 0, 1);
+  cl->setPipeline(pipe);
+  cl->setTextureSampler(0, tex, smp);
+  cl->end();
+  dev->submit(*cl);
+  dev->destroy(smp);
+  dev->destroy(tex);
+  CHECK(debug().count(Severity::Error) == 0);
 }

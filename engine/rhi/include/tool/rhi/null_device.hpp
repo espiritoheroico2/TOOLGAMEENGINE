@@ -31,6 +31,14 @@ public:
     if (d.width == 0 || d.height == 0) { debug().report("TOOL-E131", Severity::Error, "textura com dimensao 0"); return kNullHandle; }
     Handle h = ids_.create(); kind_[h.index] = Kind::Texture; return h;
   }
+  // Registra um amostrador.
+  SamplerId createSampler(const SamplerDesc&) override {
+    Handle h = ids_.create(); kind_[h.index] = Kind::Sampler; return h;
+  }
+  // Registra textura com mipmaps (mesma validacao de createTexture).
+  TextureId createTextureMips(const TextureDesc& d, const void* const*) override {
+    return createTexture(d, nullptr);
+  }
   // Registra um shader. Sem bytecode nem codigo gera erro TOOL-E132.
   ShaderId createShader(const ShaderDesc& d) override {
     if (d.bytecode.empty() && d.source.empty()) { debug().report("TOOL-E132", Severity::Error, "shader sem codigo"); return kNullHandle; }
@@ -100,7 +108,7 @@ public:
 private:
   bool frameActive_ = false;
   // Tipo do recurso associado a cada handle.
-  enum class Kind : u8 { Buffer, Texture, Shader, Pipeline };
+  enum class Kind : u8 { Buffer, Texture, Sampler, Shader, Pipeline };
   // Verdadeiro se o handle esta vivo e e do tipo k.
   bool valid(Handle h, Kind k) const { auto it = kind_.find(h.index); return ids_.alive(h) && it != kind_.end() && it->second == k; }
 
@@ -142,6 +150,12 @@ private:
     void setUniform(u32, BufferId b) override { if (check() && !d_.valid(b, Kind::Buffer)) d_.err("uniform buffer invalido"); }
     // Valida a textura (o slot nao e checado aqui).
     void setTexture(u32, TextureId t) override { if (check() && !d_.valid(t, Kind::Texture)) d_.err("textura invalida"); }
+    // Valida textura e sampler (sampler nulo cai em setTexture).
+    void setTextureSampler(u32, TextureId t, SamplerId s) override {
+      if (!check()) return;
+      if (!d_.valid(t, Kind::Texture)) d_.err("textura invalida");
+      if (!s.isNull() && !d_.valid(s, Kind::Sampler)) d_.err("sampler invalido");
+    }
     // Valida os alvos de cor e profundidade (profundidade nula = sem alvo de profundidade).
     void setTargets(TextureId t, TextureId depth) override {
       if (!check()) return;

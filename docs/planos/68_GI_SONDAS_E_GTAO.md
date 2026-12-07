@@ -1,6 +1,6 @@
 # 68 - GI por sondas e GTAO (Q-174, Q-177, Q-167)
 
-Estado em 2026-12-07: **codigo pronto e compilado; faltam o custo em GPU/FPS e a rodada final de testes.** O que fazer a seguir esta no doc 69.
+Estado em 2026-12-07: **codigo pronto, selftest completo passando (doc 70); falta medir o custo das sondas.** O que fazer a seguir esta no doc 69.
 
 Plano e primeira versao do codigo: Gemini Hydrogen. Revisao, correcoes, integracao, testes e medicao: Opus.
 
@@ -8,7 +8,7 @@ Plano e primeira versao do codigo: Gemini Hydrogen. Revisao, correcoes, integrac
 
 **GI por sondas (sem ray tracing).** Uma thread de CPU de baixa prioridade calcula uma grade de 16 x 8 x 16 sondas, a 2 m uma da outra, que acompanha a camera. Cada sonda lanca 64 raios por atualizacao, ate 48 atualizacoes, e para quando a luz assenta. A placa de video so le as 8 sondas em volta de cada pixel, em meia resolucao, e amplia.
 
-**GTAO.** Oclusao de ambiente em meia resolucao, no lugar do SSAO.
+**GTAO.** Oclusao de ambiente em meia resolucao. O SSAO em resolucao cheia voltou como opcao (doc 70): Settings > Shadows > Ambient occlusion method, ou `aoMethod` no Console. O padrao e o GTAO.
 
 As duas funcionam em D3D12 e Vulkan. No OpenGL e no renderizador de CPU nao ha sondas e o SSAO continua.
 
@@ -60,7 +60,9 @@ AO contra oclusao por raios, 320 x 180 (menor e melhor):
 
 Memoria: 320 bytes por sonda, 640 KiB na grade inteira.
 
-**Nao medido ainda:** tempo de GPU do GTAO e das sondas, custo da thread e FPS com RT desligado e ligado. Para comparar, o SSAO custava de 0,7 a 0,8 ms.
+Tempo de GPU (doc 70): GTAO 0,40 ms em D3D12 e Vulkan; SSAO 0,70 ms em D3D12 e 0,80 ms em Vulkan.
+
+**Nao medido ainda:** tempo de GPU das sondas, custo da thread e FPS com RT desligado e ligado.
 
 ## 6. Limites conhecidos
 

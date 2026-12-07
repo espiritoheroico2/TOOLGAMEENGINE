@@ -97,6 +97,7 @@ inline void applyMaterialAsset(tool::Material& m, const material_asset::Material
   m.uvOffset[0] = a.uvOffset[0]; m.uvOffset[1] = a.uvOffset[1];
   m.normalStrength = a.normalStrength;
   m.doubleSided = a.doubleSided;
+  m.textureNearest = a.textureNearest;
   m.alphaCutoff = a.blend == material_asset::Blend::Alpha ? a.alphaCutoff : 0.f;
 }
 

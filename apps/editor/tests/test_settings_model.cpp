@@ -23,10 +23,11 @@ void Check(bool ok, const char* expr, int line) {
 #define CHECK(expr) Check((expr), #expr, __LINE__)
 
 void TestTabNamesMatchTheBar() {
-  CHECK(kTabCount == 14);
+  CHECK(kTabCount == 15);
   CHECK(std::strcmp(kTabNames[kTabGraphics], "Graphics API") == 0);
   CHECK(std::strcmp(kTabNames[kTabQuality], "Quality") == 0);
-  CHECK(std::strcmp(kTabNames[kTabLighting], "Light and Shadows") == 0);
+  CHECK(std::strcmp(kTabNames[kTabLight], "Light") == 0);
+  CHECK(std::strcmp(kTabNames[kTabShadows], "Shadows") == 0);
   CHECK(std::strcmp(kTabNames[kTabPhysics], "Physics") == 0);
   CHECK(std::strcmp(kTabNames[kTabInterface], "Interface") == 0);
   CHECK(std::strcmp(kTabNames[kTabLanguage], "Language") == 0);

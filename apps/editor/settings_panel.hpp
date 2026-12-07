@@ -48,6 +48,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -89,6 +90,7 @@ struct Values {
     bool scaleLocked = false;     // FSR ligado: o slider de Render scale fica desabilitado (mostra o valor derivado)
     int upscale = 0;
     int aa = 0;
+    int textureFilter = 5;
     bool pixelFilter = false;
     int fps = 0;
     int palette = 0;          // indice da paleta em uso (Configuracoes > Appearance)
@@ -484,7 +486,7 @@ class SettingsPanel {
             const bool selected = static_cast<int>(k) == v.palette;
             canvas_.addSolid(paletteRows_[k].x, y, paletteRows_[k].w, Metrics::kRowH,
                              selected ? theme_.accent : theme_.surface, 0.2f, editor::ui_style::buttonRadius());
-            const std::string name = k < editor::palette::kCount ? std::string(T(presets[k].name)) : std::string(T("Custom"));
+            const std::string name = k < editor::palette::kCount ? std::string(std::strcmp(presets[k].name, "Light") == 0 ? T("Light theme") : T(presets[k].name)) : std::string(T("Custom"));
             canvas_.addText(Metrics::kPad + 10.f, y + 5.f, name, Metrics::kFont, theme_.text, textWidth() - 20.f);
             tip(Metrics::kPad, y, textWidth(), Metrics::kRowH,
                 k < editor::palette::kCount ? "Applies this color theme to the whole editor."
@@ -703,11 +705,13 @@ class SettingsPanel {
         y += Metrics::kHeadingH;
         controlRow(aa_, y, T("Anti-aliasing (FXAA GPU)"), "Smooths jagged edges on the GPU (Vulkan, D3D12, OpenGL).");
         y += Metrics::kRowH + Metrics::kGap;
+        controlRow(textureFilter_, y, T("Texture filtering"), "Controls how 3D textures are smoothed when viewed at a distance or steep angles. Nearest keeps sharp pixels; Anisotropic 8x is recommended.");
+        y += Metrics::kRowH + Metrics::kGap;
         controlRow(fps_, y, T("Frame rate limit"), "Limits how many frames per second the editor draws. VSync follows the monitor.");
         y += Metrics::kRowH + Metrics::kGap;
         checkRow(pixel_, y, T("Sharp pixels when enlarging (no smoothing)"), "Keeps hard pixel edges when the image is enlarged, good for pixel art.", v.pixelFilter);
         y += Metrics::kRowH + Metrics::kGap;
-        // As sombras ficam em Light and Shadows ("Enable shadows light prism"); os presets, mais abaixo (linhas genericas
+        // As sombras ficam em Shadows ("Enable shadows light prism"); os presets, mais abaixo (linhas genericas
         // de Quality); o ray tracing (sombras por raio, AO e reflexos) fica na categoria propria "Raytracing".
         y += 4.f;
         for (const std::string* line : {&v.adapter, &v.pixelsLine, &v.gpuErrorLine, &v.gpuStatsLine}) {
@@ -812,6 +816,7 @@ class SettingsPanel {
             dropdownValue(upscale_);
         } else {
             dropdownValue(aa_);
+            dropdownValue(textureFilter_);
             dropdownValue(fps_);
         }
     }
@@ -850,13 +855,13 @@ class SettingsPanel {
         }
     }
 
-    // Os 4 combos fixos da janela (somente leitura).
-    [[nodiscard]] std::array<const Elm::Dropdown*, 4> allDropdowns() const {
-        return {&resolution_, &upscale_, &aa_, &fps_};
+    // Os 5 combos fixos da janela (somente leitura).
+    [[nodiscard]] std::array<const Elm::Dropdown*, 5> allDropdowns() const {
+        return {&resolution_, &upscale_, &aa_, &textureFilter_, &fps_};
     }
-    // Os 4 combos fixos da janela (editaveis).
-    [[nodiscard]] std::array<Elm::Dropdown*, 4> allDropdownsMutable() {
-        return {&resolution_, &upscale_, &aa_, &fps_};
+    // Os 5 combos fixos da janela (editaveis).
+    [[nodiscard]] std::array<Elm::Dropdown*, 5> allDropdownsMutable() {
+        return {&resolution_, &upscale_, &aa_, &textureFilter_, &fps_};
     }
 
     // Posiciona a lista aberta de cada combo dentro da janela.
@@ -886,6 +891,7 @@ class SettingsPanel {
         sb::SyncDropdown(resolution_, resolutionOptions(), v.resMode);
         sb::SyncDropdown(upscale_, {T("Off (SDL linear)"), T("Bilinear"), T("Bicubic (Catmull-Rom)"), T("Lanczos2")}, v.upscale);
         sb::SyncDropdown(aa_, {T("Off"), T("FXAA")}, v.aa);
+        sb::SyncDropdown(textureFilter_, {T("Nearest (pixel art)"), T("Bilinear"), T("Trilinear"), T("Anisotropic 2x"), T("Anisotropic 4x"), T("Anisotropic 8x"), T("Anisotropic 16x")}, v.textureFilter);
         sb::SyncDropdown(fps_, {T("VSync"), T("30 FPS"), T("60 FPS"), T("120 FPS"), T("Unlimited")}, v.fps);
         sb::SyncRenderScale(scale_, v.renderScale);
         sb::SyncCheckbox(pixel_, v.pixelFilter);
@@ -1717,6 +1723,7 @@ class SettingsPanel {
         }
         if (open_[kQualityTab]) {   // categoria Quality
             applyDropdown(aa_, phase, p, sc::Field::Aa);
+            applyDropdown(textureFilter_, phase, p, sc::Field::TextureFilter);
             applyDropdown(fps_, phase, p, sc::Field::Fps);
             applyCheck(pixel_, phase, p, sc::Field::PixelFilter);
         }
@@ -1787,11 +1794,12 @@ class SettingsPanel {
         });
     }
 
-    // Lista dos 4 combos fixos com o campo que cada um altera.
-    [[nodiscard]] std::array<DropdownSlot, 4> dropdownSlots() {
+    // Lista dos 5 combos fixos com o campo que cada um altera.
+    [[nodiscard]] std::array<DropdownSlot, 5> dropdownSlots() {
         return {{{&resolution_, sc::Field::ResMode},
                  {&upscale_, sc::Field::Upscale},
                  {&aa_, sc::Field::Aa},
+                 {&textureFilter_, sc::Field::TextureFilter},
                  {&fps_, sc::Field::Fps}}};
     }
 
@@ -1867,6 +1875,7 @@ class SettingsPanel {
     bool appearanceOpen_ = false;
     Elm::Dropdown upscale_;
     Elm::Dropdown aa_;
+    Elm::Dropdown textureFilter_;
     Elm::Checkbox pixel_;
     Elm::Dropdown fps_;
     Elm::Checkbox shadows_;

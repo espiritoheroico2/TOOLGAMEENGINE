@@ -103,7 +103,7 @@ A media esconde as quedas. Primeira rodada longa (D3D12, `spikes.on 14`, ~11.700
 | Q-164 | Compilar os pipelines da cena durante a carga, e nao no primeiro uso | doc 65; junto com Q-023 | M | media |
 | Q-165 | Abaixo de 30 FPS a fisica limita o `dt` a 1/30 s e anda mais devagar que scripts e animacoes | `editor_play.hpp:281`; lido, nao medido | P | media |
 | Q-166 | **FEITO.** Luz volumetrica 3D no lugar do Tyndall: feixes recortados por janelas e frestas, global ou por luz, com distancia do rastro, e objeto Light Window para um vao. Medidas no doc 66 | doc 66 | G | alta |
-| Q-167 | **IMPLEMENTADO junto com a Q-177, falta medir o custo.** AO em meia resolucao com reconstrucao pelas bordas | doc 68; o SSAO custava ~0,8 ms | M | media |
+| Q-167 | **IMPLEMENTADO junto com a Q-177, medido.** AO em meia resolucao com reconstrucao pelas bordas: 0,40 ms, contra 0,70 a 0,80 do SSAO | docs 68 e 70 | M | media |
 | Q-168 | Luzes locais por sorteio, com numero fixo de raios por pixel (ideia do MegaLights) | doc 66 | G | baixa |
 | Q-169 | Sondas de GI em espaco de tela (ideia do Lumen) para cortar o passe de RT | doc 66; ~3 ms hoje | XG | media |
 | Q-170 | Textura 3D no RHI e neblina em froxels | doc 66 | G | baixa |
@@ -113,10 +113,11 @@ A media esconde as quedas. Primeira rodada longa (D3D12, `spikes.on 14`, ~11.700
 | Q-174 | **IMPLEMENTADO, faltam custo e testes finais.** GI com o RT desligado: ligar a `ProbeGrid` da Light Prism a engine, com raios na CPU em outra thread e limite por quadro | doc 68 | G | alta |
 | Q-175 | Bloom por cadeia de mips com media de Karis (depois da Q-172) | doc 67 | M | media |
 | Q-176 | LUT de cor em atlas 2D e importacao de `.cube` (depois da Q-172) | doc 67 | M | media |
-| Q-177 | **IMPLEMENTADO, faltam custo e testes finais.** GTAO no lugar do SSAO em D3D12 e Vulkan | doc 68 | M | media |
+| Q-177 | **FEITO.** GTAO em D3D12 e Vulkan; SSAO volta como opcao | docs 68 e 70 | M | media |
 | Q-178 | Com RT ligado: grade de sondas em cascatas pela GPU; GI por pixel so perto da camera (depois da Q-174) | doc 67 | G | media |
 | Q-179 | Path tracer de referencia e modo foto | doc 67 | G | baixa |
 | Q-180 | Importar MaterialX basico (no Solis tambem e so plano) | doc 67 | G | baixa |
+| Q-181 | Renderizador de CPU: malha com escala negativa em um eixo some ou fica sem luz. `Render.CameraMath` falha em 2 de 33 verificacoes desde antes do doc 70 | doc 70 | P | media |
 
 Depois das correcoes (Play, `spikes.on 12`, limite de 120 FPS):
 

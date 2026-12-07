@@ -19,7 +19,7 @@ cbuffer FrameBuffer : register(b4) {
   float4   aerialColor;  // rgb = cor do horizonte/espalhamento (linear), w = densidade exponencial (0 = desligado)
   float4   aerialParams; // x = distancia inicial (m), y = altitude base (m), z = queda por altitude (1/m), w = opacidade max
   float4   probeCenter;  // sonda ativa: xyz = centro (mundo); w = 1 quando a projecao em caixa (parallax) esta ligada
-  float4   probeHalf;    // sonda ativa: xyz = meia-medida da sala (mundo)
+  float4   probeHalf;    // sonda ativa: xyz = meia-medida da sala (mundo); w = filtro global de textura (0..6)
   float4   sssShadow;    // SSS Prismatic: rgb = sombra, w = wrap (0..1)
   float4   sssNeutral;   // SSS Prismatic: rgb = neutro, w = strength (0..1)
   float4   sssHighlight; // SSS Prismatic: rgb = highlight, w = enabled (0/1)
@@ -53,7 +53,15 @@ cbuffer BatchBuffer : register(b6) {
 };
 #endif
 Texture2D AlbedoMap : register(t0);
-Texture2D NormalMap : register(t18); // mapa de normais em espaco tangente (material); so lido quando a forca (normalStrength) > 0. Load, sem sampler
+Texture2D NormalMap : register(t18); // mapa de normais em espaco tangente (material); so lido quando a forca (normalStrength) > 0
+// Samplers fixos na root signature (sem descritor dinamico por draw); s2 pertence a IblSampler (Ibl.hlsli).
+SamplerState TexNearest   : register(s0);
+SamplerState TexBilinear  : register(s1);
+SamplerState TexTrilinear : register(s3);
+SamplerState TexAniso2    : register(s4);
+SamplerState TexAniso4    : register(s5);
+SamplerState TexAniso8    : register(s6);
+SamplerState TexAniso16   : register(s7);
 Texture2D<float4> GiMap : register(t21); // GI por sondas (gi_probes.hlsl): rgb = irradiancia/pi, a = quanto substitui o ambiente da cena (0 = desligada)
 Texture2D<float> AoMap : register(t14); // AO (gtao.hlsl ou ssao.hlsl): 1 = sem oclusao; so afeta a luz ambiente, como na Light Prism  // Load, sem sampler: amostragem "mais proximo" com repeticao
 
@@ -83,6 +91,7 @@ struct VSOut {
   nointerpolation float4 sssN   : TEXCOORD18;   // SSS Prismatic: rgb = neutro, w = strength
   nointerpolation float4 sssH   : TEXCOORD19;   // SSS Prismatic: rgb = highlight, w = enabled
   nointerpolation float sunFromRt : TEXCOORD20; // 1 = sombra do sol pelo mapa por raio (sunRt do FrameBuffer, lido no VS: o PS nao le b4)
+  nointerpolation uint  texFilter : TEXCOORD21; // filtro global (probeHalf.w, lido no VS: o PS nao le b4)
 };
 
 // Decodifica forca do normal map (0..2) e alpha cutoff (0..1) empacotados em UM float (sobra de fogParams.w):
@@ -149,6 +158,7 @@ VSOut VSMain(VSIn i) {
 
   o.sssS = sssShadow; o.sssN = sssNeutral; o.sssH = sssHighlight;
   o.sunFromRt = sunRt;
+  o.texFilter = uint(max(probeHalf.w, 0.0f) + 0.5f);
   return o;
 }
 
@@ -181,6 +191,7 @@ VSOut VSMainEm(VSIn i) {
 
   o.sssS = sssShadow; o.sssN = sssNeutral; o.sssH = sssHighlight;
   o.sunFromRt = sunRt;
+  o.texFilter = uint(max(probeHalf.w, 0.0f) + 0.5f);
   return o;
 }
 #endif
@@ -202,6 +213,19 @@ float2 BrdfLutBilinear(float NoV, float rough) {
   return lerp(lerp(p00, p10, tx), lerp(p01, p11, tx), ty);
 }
 
+// Amostra AlbedoMap/NormalMap com o sampler fixo do filtro ativo; derivadas ja calculadas fora de ramo.
+float4 SampleMat(Texture2D t, float2 uv, float2 dx, float2 dy, uint filter) {
+  [branch] switch (filter) {
+    case 0u: return t.SampleGrad(TexNearest, uv, dx, dy);
+    case 1u: return t.SampleGrad(TexBilinear, uv, dx, dy);
+    case 2u: return t.SampleGrad(TexTrilinear, uv, dx, dy);
+    case 3u: return t.SampleGrad(TexAniso2, uv, dx, dy);
+    case 4u: return t.SampleGrad(TexAniso4, uv, dx, dy);
+    case 5u: return t.SampleGrad(TexAniso8, uv, dx, dy);
+    default: return t.SampleGrad(TexAniso16, uv, dx, dy);
+  }
+}
+
 float4 PSMain(VSOut i) : SV_Target {
   // UV do material: uv * tiling + offset (tiling 0 vem de instancia sem material = 1). Vale para albedo e normal map.
   float2 tiling = float2(abs(i.uvXform.x) > 1e-6f ? i.uvXform.x : 1.0f, abs(i.uvXform.y) > 1e-6f ? i.uvXform.y : 1.0f);
@@ -219,9 +243,10 @@ float4 PSMain(VSOut i) : SV_Target {
   float clearcoat = float((packedInfo >> 5u) & 127u) / 127.0f;
   float transmission = float((packedInfo >> 12u) & 127u) / 127.0f;
   bool objSsp = (packedInfo & (1u << 21u)) != 0u;
+  bool matNearest = (packedInfo & (1u << 22u)) != 0u;
+  uint matFilter = matNearest ? 0u : i.texFilter;
   if (hasTex) {
-    int2 tp = int2(clamp(int(frac(uv.x) * i.texInfo.x), 0, int(i.texInfo.x) - 1), clamp(int(frac(uv.y) * i.texInfo.y), 0, int(i.texInfo.y) - 1));
-    float4 tex = AlbedoMap.Load(int3(tp, 0));
+    float4 tex = SampleMat(AlbedoMap, uv, duv1, duv2, matFilter);
     albedo *= tex.rgb;
     texA = tex.a;
   }
@@ -236,9 +261,7 @@ float4 PSMain(VSOut i) : SV_Target {
   // cresce para baixo, entao o canal verde e invertido. A forca faz lerp entre a normal da malha (0) e a perturbada (1);
   // ate 2 extrapola (efeito mais marcante).
   if (i.normalInfo.x > 0.0f) {
-    uint nw, nh; NormalMap.GetDimensions(nw, nh);
-    int2 np = int2(clamp(int(frac(uv.x) * nw), 0, int(nw) - 1), clamp(int(frac(uv.y) * nh), 0, int(nh) - 1));
-    float3 tn = NormalMap.Load(int3(np, 0)).xyz * 2.0f - 1.0f;
+    float3 tn = SampleMat(NormalMap, uv, duv1, duv2, matFilter).xyz * 2.0f - 1.0f;
     tn.y = -tn.y;
     float3 dp2perp = cross(dp2, N);
     float3 dp1perp = cross(N, dp1);

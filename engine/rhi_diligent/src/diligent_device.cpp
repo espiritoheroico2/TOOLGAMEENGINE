@@ -27,6 +27,7 @@
 #include "EngineFactoryD3D11.h"
 #endif
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -106,7 +107,7 @@ public:
     if (ctx) { ctx->Flush(); ctx->WaitForIdle(); ctx->InvalidateState(); }
     for (auto& s : gpuSlots_) { s.samples.clear(); s.used = 0; }
     externalNudge.Release();
-    graveyard_.clear(); pipelines_.clear(); objs_.clear();
+    texViews_.clear(); graveyard_.clear(); pipelines_.clear(); objs_.clear();
     staging_.Release(); readBufStaging_.Release(); readBufStagingCap_ = 0; asyncSlots_.clear(); fence_.Release(); frameFence_.Release();
     if (device) device->IdleGPU();
     swapchain.Release();
@@ -204,6 +205,81 @@ public:
     return h;
   }
 
+  static dl::SamplerDesc toDlSamplerDesc(const SamplerDesc& d) {
+    dl::SamplerDesc sd;
+    switch (d.filter) {
+    case FilterMode::Nearest:
+      sd.MinFilter = dl::FILTER_TYPE_POINT; sd.MagFilter = dl::FILTER_TYPE_POINT; sd.MipFilter = dl::FILTER_TYPE_POINT; break;
+    case FilterMode::Bilinear:
+      sd.MinFilter = dl::FILTER_TYPE_LINEAR; sd.MagFilter = dl::FILTER_TYPE_LINEAR; sd.MipFilter = dl::FILTER_TYPE_POINT; break;
+    case FilterMode::Trilinear:
+      sd.MinFilter = dl::FILTER_TYPE_LINEAR; sd.MagFilter = dl::FILTER_TYPE_LINEAR; sd.MipFilter = dl::FILTER_TYPE_LINEAR; break;
+    case FilterMode::Anisotropic:
+      sd.MinFilter = dl::FILTER_TYPE_ANISOTROPIC; sd.MagFilter = dl::FILTER_TYPE_ANISOTROPIC; sd.MipFilter = dl::FILTER_TYPE_ANISOTROPIC;
+      sd.MaxAnisotropy = std::clamp<dl::Uint32>(d.maxAnisotropy, 1u, 16u);
+      break;
+    }
+    sd.AddressU = d.addressU == AddressMode::Clamp ? dl::TEXTURE_ADDRESS_CLAMP : dl::TEXTURE_ADDRESS_WRAP;
+    sd.AddressV = d.addressV == AddressMode::Clamp ? dl::TEXTURE_ADDRESS_CLAMP : dl::TEXTURE_ADDRESS_WRAP;
+    sd.AddressW = dl::TEXTURE_ADDRESS_WRAP;
+    return sd;
+  }
+
+  // Cria amostrador (filtro e enderecamento) para ligar via setTextureSampler.
+  SamplerId createSampler(const SamplerDesc& d) override {
+    const dl::SamplerDesc sd = toDlSamplerDesc(d);
+    dl::RefCntAutoPtr<dl::ISampler> s;
+    device->CreateSampler(sd, &s);
+    if (!s) { debug().report("TOOL-E151", Severity::Error, "falha ao criar sampler na GPU"); return kNullHandle; }
+    Handle h = ids_.create();
+    put(h.index, Kind::Sampler, s, 0);
+    return h;
+  }
+
+  // Cria textura 2D com cadeia completa de mipmaps em um unico CreateTexture (NumSubresources == mips).
+  TextureId createTextureMips(const TextureDesc& d, const void* const* subData) override {
+    if (d.width == 0 || d.height == 0) { debug().report("TOOL-E131", Severity::Error, "textura com dimensao 0"); return kNullHandle; }
+    u32 maxMips = 1;
+    for (u32 s = std::max(d.width, d.height); s > 1; s >>= 1) ++maxMips;
+    u32 mips = std::min(std::max(1u, d.mips), maxMips);
+    const bool isDepth = d.format == Format::D32F || d.format == Format::D24S8;
+    if (!subData || !subData[0] || d.isCube || d.renderTarget || isDepth) {
+      TextureDesc d2 = d; d2.mips = mips;
+      return createTexture(d2, subData ? subData[0] : nullptr);
+    }
+    for (u32 m = 0; m < mips; ++m) {
+      if (!subData[m]) { mips = m; break; }
+    }
+    dl::TextureDesc td;
+    td.Name = "tool texture";
+    td.Type = dl::RESOURCE_DIM_TEX_2D;
+    td.Width = d.width; td.Height = d.height; td.MipLevels = mips;
+    td.Format = toDl(d.format);
+    if (td.Format == dl::TEX_FORMAT_UNKNOWN) {
+      debug().report("TOOL-W200", Severity::Warning, "formato de textura desconhecido; usando RGBA8_UNORM");
+      td.Format = dl::TEX_FORMAT_RGBA8_UNORM;
+    }
+    td.BindFlags = dl::BIND_SHADER_RESOURCE;
+    if (d.storage) td.BindFlags |= dl::BIND_UNORDERED_ACCESS;
+    td.Usage = dl::USAGE_DEFAULT;
+    const bool isBc = d.format == Format::BC1_UNORM || d.format == Format::BC4_UNORM;
+    const u32 bpp = (d.format == Format::R8) ? 1u : (d.format == Format::RGBA16F ? 8u : 4u);
+    std::vector<dl::TextureSubResData> subs(mips);
+    for (u32 m = 0; m < mips; ++m) {
+      const u32 mw = std::max(1u, d.width >> m);
+      subs[m].pData = subData[m];
+      subs[m].Stride = isBc ? (static_cast<dl::Uint64>((mw + 3u) / 4u) * 8u) : (static_cast<dl::Uint64>(mw) * bpp);
+      subs[m].DepthStride = 0;
+    }
+    dl::TextureData initData{subs.data(), mips};
+    dl::RefCntAutoPtr<dl::ITexture> t;
+    device->CreateTexture(td, &initData, &t);
+    if (!t) { debug().report("TOOL-E151", Severity::Error, "falha ao criar textura com mipmaps na GPU"); return kNullHandle; }
+    Handle h = ids_.create();
+    put(h.index, Kind::Texture, t, 0);
+    return h;
+  }
+
   // Substitui o conteudo inteiro da textura (nivel 0, RGBA8/BGRA8 de 4 bytes por pixel). Dimensao diferente da textura e erro.
   void updateTexture(TextureId t, const void* rgba, u32 w, u32 h) override {
     auto* tex = obj<dl::ITexture>(t, Kind::Texture);
@@ -232,7 +308,7 @@ public:
     dl::ShaderCreateInfo ci;
     ci.Desc.Name = d.name.empty() ? "tool shader" : d.name.c_str();
     ci.Desc.ShaderType = d.stage == ShaderStage::Vertex ? dl::SHADER_TYPE_VERTEX : d.stage == ShaderStage::Pixel ? dl::SHADER_TYPE_PIXEL : dl::SHADER_TYPE_COMPUTE;
-    ci.Desc.UseCombinedTextureSamplers = true;
+    ci.Desc.UseCombinedTextureSamplers = !d.separateSamplers;
     const bool glsl = d.lang == ShaderLang::GLSL;
     ci.EntryPoint = glsl ? "main" : d.entry.c_str();
     ci.Source = d.source.c_str();
@@ -327,6 +403,16 @@ public:
     // (ver docs/estudos/AUDITORIA_SHADERS.md e assets/shaders/hlsl/pbr.hlsl).
     // Trocar o tipo para MUTABLE quebrou sombras e texturas no gpu_test_vulkan: nao use essa via.
     pci.PSODesc.ResourceLayout.DefaultVariableType = dl::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC;
+    // Samplers imutaveis (D3D12 static / Vulkan immutable): nao consomem descritores dinamicos por draw.
+    std::vector<dl::ImmutableSamplerDesc> immSamplers;
+    if (!d.immutableSamplers.empty()) {
+      immSamplers.reserve(d.immutableSamplers.size());
+      for (const auto& s : d.immutableSamplers) {
+        immSamplers.emplace_back(dl::SHADER_TYPE_PIXEL, s.name.c_str(), toDlSamplerDesc(s.desc));
+      }
+      pci.PSODesc.ResourceLayout.NumImmutableSamplers = static_cast<dl::Uint32>(immSamplers.size());
+      pci.PSODesc.ResourceLayout.ImmutableSamplers = immSamplers.data();
+    }
     dl::RefCntAutoPtr<dl::IPipelineState> pso;
     device->CreateGraphicsPipelineState(pci, &pso);
     if (!pso) { debug().report("TOOL-E153", Severity::Error, "falha ao criar pipeline '" + d.name + "'"); return kNullHandle; }
@@ -348,6 +434,22 @@ public:
     // o Diligent ainda adia a liberacao real da GPU por conta propria). O handle e liberado ja.
     if (h == backbufferHandle_) backbufferHandle_ = kNullHandle;
     Grave g; g.frame = frameNo_;
+    // Remove views cacheadas desta textura ou sampler antes de reciclar h.index (evita vazamento de VRAM e colisao de indice).
+    if (auto kit = kinds_.find(h.index); kit != kinds_.end()) {
+      if (kit->second == Kind::Texture && h.index < texViews_.size()) {
+        for (auto& sv : texViews_[h.index]) g.views.push_back(std::move(sv.view));
+        texViews_[h.index].clear();
+      } else if (kit->second == Kind::Sampler) {
+        for (auto& vec : texViews_) {
+          for (size_t i = vec.size(); i > 0; --i) {
+            if (vec[i - 1].samplerIdx == h.index) {
+              g.views.push_back(std::move(vec[i - 1].view));
+              vec.erase(vec.begin() + static_cast<std::ptrdiff_t>(i - 1));
+            }
+          }
+        }
+      }
+    }
     if (auto it = objs_.find(h.index); it != objs_.end()) { g.obj = std::move(it->second); objs_.erase(it); }
     if (auto it = pipelines_.find(h.index); it != pipelines_.end()) { g.pipe = std::move(it->second.srb); pipelines_.erase(it); }
     sizes_.erase(h.index); kinds_.erase(h.index);
@@ -884,7 +986,7 @@ public:
 
   // ---- acesso interno aos comandos ----
   // Tipo do objeto guardado por cada handle, usado para validar o uso.
-  enum class Kind : u8 { Buffer, Texture, Shader, Pipeline, Backbuffer, Blas, Tlas };
+  enum class Kind : u8 { Buffer, Texture, Sampler, Shader, Pipeline, Backbuffer, Blas, Tlas };
   // Objeto Diligent do handle, com o tipo k esperado. Nulo se o handle for invalido ou de outro tipo.
   template <class T> T* obj(Handle h, Kind k) const {
     if (!ids_.alive(h)) return nullptr;
@@ -987,6 +1089,25 @@ public:
       if (s.frame == gpuFrame_ - age && !s.resolved && s.used > 0) gpuResolveSlot(s);
     }
   }
+  // Devolve (ou cria uma vez) uma SRV clonada da textura com o sampler ligado, sem mutar a default view.
+  dl::ITextureView* textureSamplerView(u32 texIdx, dl::ITexture* tex, u32 sampIdx, dl::ISampler* samp) {
+    if (texIdx < texViews_.size()) {
+      for (const auto& sv : texViews_[texIdx]) {
+        if (sv.samplerIdx == sampIdx) return sv.view.RawPtr();
+      }
+    }
+    auto* defView = tex->GetDefaultView(dl::TEXTURE_VIEW_SHADER_RESOURCE);
+    if (!defView) return nullptr;
+    auto vd = defView->GetDesc();
+    dl::RefCntAutoPtr<dl::ITextureView> view;
+    tex->CreateView(vd, &view);
+    if (!view) return nullptr;
+    view->SetSampler(samp);
+    if (texIdx >= texViews_.size()) texViews_.resize(static_cast<size_t>(texIdx) + 1u);
+    texViews_[texIdx].push_back({sampIdx, view});
+    return view.RawPtr();
+  }
+
   // Acesso somente leitura ao alocador de handles.
   const HandleAllocator& ids() const { return ids_; }
 
@@ -994,7 +1115,8 @@ private:
   // Registra o objeto, seu tipo e seu tamanho no indice de handle index.
   void put(u32 index, Kind k, dl::IDeviceObject* o, size_t size) { kinds_[index] = k; objs_[index] = o; sizes_[index] = size; }
 
-  struct Grave { dl::RefCntAutoPtr<dl::IDeviceObject> obj; dl::RefCntAutoPtr<dl::IShaderResourceBinding> pipe; u64 frame = 0; };
+  struct SamplerView { u32 samplerIdx = 0; dl::RefCntAutoPtr<dl::ITextureView> view; };
+  struct Grave { dl::RefCntAutoPtr<dl::IDeviceObject> obj; dl::RefCntAutoPtr<dl::IShaderResourceBinding> pipe; std::vector<dl::RefCntAutoPtr<dl::ITextureView>> views; u64 frame = 0; };
   static constexpr u64 kGraveFrames = 4;
   std::vector<Grave> graveyard_;
   u64 frameNo_ = 0;
@@ -1003,6 +1125,7 @@ private:
   std::unordered_map<u32, dl::RefCntAutoPtr<dl::IDeviceObject>> objs_;
   std::unordered_map<u32, size_t> sizes_;
   std::unordered_map<u32, PipelineData> pipelines_;
+  std::vector<std::vector<SamplerView>> texViews_;
   Handle backbufferHandle_;
 };
 
@@ -1132,6 +1255,23 @@ public:
     // Grafico: pixel shader. Compute: o proprio CS (leitura por Load; a textura precisa ser renderTarget/leitura, nao profundidade).
     const dl::SHADER_TYPE st = pipe_->compute ? dl::SHADER_TYPE_COMPUTE : dl::SHADER_TYPE_PIXEL;
     if (auto* var = pipe_->srb->GetVariableByName(st, pipe_->textureNames[slot].c_str())) var->Set(tex->GetDefaultView(dl::TEXTURE_VIEW_SHADER_RESOURCE));
+  }
+  // Liga textura + sampler (view clonada em cache por par textura/sampler). Sampler nulo cai em setTexture.
+  void setTextureSampler(u32 slot, TextureId t, SamplerId s) override {
+    if (s.isNull()) { setTexture(slot, t); return; }
+    if (!okBind()) return;
+    auto* tex = d_.obj<dl::ITexture>(t, DiligentDevice::Kind::Texture);
+    if (!tex) { d_.err("textura invalida"); return; }
+    auto* samp = d_.obj<dl::ISampler>(s, DiligentDevice::Kind::Sampler);
+    if (!samp) { d_.err("sampler invalido"); return; }
+    if (!pipe_ || slot >= pipe_->textureNames.size()) {
+      d_.err("setTextureSampler: slot sem nome (defina PipelineDesc::textureNames e chame setPipeline antes)");
+      return;
+    }
+    const dl::SHADER_TYPE st = pipe_->compute ? dl::SHADER_TYPE_COMPUTE : dl::SHADER_TYPE_PIXEL;
+    if (auto* var = pipe_->srb->GetVariableByName(st, pipe_->textureNames[slot].c_str())) {
+      if (auto* view = d_.textureSamplerView(t.index, tex, s.index, samp)) var->Set(view);
+    }
   }
   // Liga o buffer como SRV de StructuredBuffer ao nome do slot em VS e PS.
   void setStorage(u32 slot, BufferId b) override {

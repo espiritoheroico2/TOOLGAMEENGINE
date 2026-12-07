@@ -91,7 +91,7 @@ def flatten(path, seen=None):
 
 # O SPIRV-Cross junta textura + sampler fantasma e cria o nome "SPIRV_Cross_Combined<Nome>SPIRV_Cross_DummySampler".
 # O Diligent (e o nosso RHI) procura a textura pelo nome do HLSL ("AlbedoMap"), entao voltamos ao nome original.
-COMBINED = re.compile(r"SPIRV_Cross_Combined(\w+?)SPIRV_Cross_DummySampler")
+COMBINED = re.compile(r"SPIRV_Cross_Combined(\w+?)(?:SPIRV_Cross_DummySampler|\1_sampler)")   # X + X_sampler (Diligent) tambem vira X
 
 
 def fix_names(path):

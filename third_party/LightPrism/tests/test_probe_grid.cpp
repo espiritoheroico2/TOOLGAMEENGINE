@@ -215,10 +215,97 @@ void TestPack() {
     CHECK(live > 50 && dead == g.DeadCount() && worst < 2e-3);
 }
 
+// Sala com janela em varios alinhamentos: cantos internos nao podem escurecer perto de zero nem dar degrau na mesma parede.
+void TestWindowCorners() {
+    World w; w.Room(true); w.Finish({1, 1, 1});
+    float worstRatio = 1.0f, worstStep = 1.0f;
+    for (Vec3 o : {Vec3{-8, -4, -8}, Vec3{-7.2f, -3.4f, -7.2f}, Vec3{-7.5f, -3.5f, -7.5f}, Vec3{-6.6f, -2.8f, -6.6f}, Vec3{-7.9f, -3.9f, -7.9f}}) {
+        ProbeGridDesc d = Desc(); d.origin = o; d.nx = d.nz = 9; d.ny = 7;
+        ProbeGrid g; g.Init(d); Converge(g, w);
+        for (float sz : {-1.0f, 1.0f}) {
+            auto checkLine = [&](Vec3 refP, Vec3 n, const std::vector<Vec3>& pts) {
+                const float ref = Lum(Seen(g, refP, n));
+                CHECK(ref > 0.005f);
+                float prev = ref;
+                for (Vec3 p : pts) {
+                    const float l = Lum(Seen(g, p, n));
+                    worstRatio = std::min(worstRatio, l / std::max(ref, 1e-6f));
+                    worstStep = std::max(worstStep, std::max(prev, l) / std::max(std::min(prev, l), 1e-6f));
+                    CHECK(l >= 0.35f * ref);
+                    CHECK(std::max(prev, l) <= 2.2f * std::max(std::min(prev, l), 1e-6f));
+                    prev = l;
+                }
+            };
+            checkLine({3.65f, 0.0f, 3.65f * sz}, {0, 1, 0},
+                      {{3.75f, 0.0f, 3.75f * sz}, {3.85f, 0.0f, 3.85f * sz}, {3.92f, 0.0f, 3.92f * sz}, {3.97f, 0.0f, 3.97f * sz}, {3.995f, 0.0f, 3.995f * sz}});
+            checkLine({4.0f, 0.35f, 3.65f * sz}, {-1, 0, 0},
+                      {{4.0f, 0.25f, 3.75f * sz}, {4.0f, 0.15f, 3.85f * sz}, {4.0f, 0.08f, 3.92f * sz}, {4.0f, 0.03f, 3.97f * sz}, {4.0f, 0.01f, 3.99f * sz}});
+            checkLine({3.65f, 0.35f, 4.0f * sz}, {0, 0, -sz},
+                      {{3.75f, 0.25f, 4.0f * sz}, {3.85f, 0.15f, 4.0f * sz}, {3.92f, 0.08f, 4.0f * sz}, {3.97f, 0.03f, 4.0f * sz}, {3.99f, 0.01f, 4.0f * sz}});
+            const float ref0 = Lum(Seen(g, {3.65f, 0.0f, 3.65f * sz}, {0, 1, 0}));
+            const float noCam = Lum(g.Irradiance({3.995f, 0.0f, 3.995f * sz}, {0, 1, 0}));
+            worstRatio = std::min(worstRatio, noCam / std::max(ref0, 1e-6f));
+            CHECK(noCam >= 0.35f * ref0);
+        }
+    }
+    std::printf("  cantos com janela: menor razao %.2f, maior degrau %.2fx\n", worstRatio, worstStep);
+
+    // Cena real: sala 8x4x10 com janela deslocada, caixa colada na unica sonda interna do canto (4, 0, -5) e grade deslocada.
+    World w2;
+    const Vec3 wall{0.7f, 0.7f, 0.7f};
+    w2.Box({-4.2f, -0.2f, -5.2f}, {4.2f, 0, 5.2f}, wall); w2.Box({-4.2f, 4, -5.2f}, {4.2f, 4.2f, 5.2f}, wall);
+    w2.Box({-4.2f, 0, -5.2f}, {4.2f, 4, -5}, wall); w2.Box({-4.2f, 0, 5}, {4.2f, 4, 5.2f}, wall); w2.Box({4, 0, -5}, {4.2f, 4, 5}, wall);
+    w2.Box({-4.2f, 0, -5}, {-4, 4, -2.4f}, wall); w2.Box({-4.2f, 0, -0.8f}, {-4, 4, 5}, wall);
+    w2.Box({-4.2f, 0, -2.4f}, {-4, 1.2f, -0.8f}, wall); w2.Box({-4.2f, 3.0f, -2.4f}, {-4, 4, -0.8f}, wall);
+    w2.Box({1.6f, 0, -3.8f}, {2.8f, 1.2f, -2.6f}, wall);
+    w2.Finish({0.22f, 0.25f, 0.32f});
+    w2.env.sunToLight = Normalize(Vec3{-0.83f, 0.53f, -0.15f}); w2.env.sunIrradiance = {4.0f, 3.6f, 2.8f};   // sol forte la fora: vazamento aparece
+    ProbeGridDesc d2 = Desc();
+    d2.origin = {-7.2f, -3.4f, -7.2f};
+    ProbeGrid g2; g2.Init(d2); Converge(g2, w2);
+
+    float minR = 1e9f, maxR = 0.0f, maxS = 1.0f;
+    Vec3 minP{}, maxP{}, stepP{};
+    const float d12 = 1.2f * 0.70710678f;
+    auto checkPatch = [&](Vec3 eye, Vec3 refP, Vec3 n, Vec3 base, Vec3 du, Vec3 dv) {
+        const float ref = Lum(Seen(g2, refP, n, eye));
+        CHECK(ref > 0.005f);
+        float lum[21][21]{};
+        for (int i = 0; i <= 20; ++i) {
+            for (int j = 0; j <= 20; ++j) {
+                const Vec3 p = base + du * (0.02f + 0.05f * float(i)) + dv * (0.02f + 0.05f * float(j));   // fora da aresta exata, comum a tres paredes
+                const float l = Lum(Seen(g2, p, n, eye));
+                lum[i][j] = l;
+                const float r = l / std::max(ref, 1e-6f);
+                if (r < minR) { minR = r; minP = p; }
+                if (r > maxR) { maxR = r; maxP = p; }
+                CHECK(l >= 0.35f * ref && l <= 2.5f * ref);
+                if (i > 0) {
+                    const float s = std::max(l, lum[i - 1][j]) / std::max(std::min(l, lum[i - 1][j]), 1e-6f);
+                    if (s > maxS) { maxS = s; stepP = p; }
+                    CHECK(s <= 1.25f);
+                }
+                if (j > 0) {
+                    const float s = std::max(l, lum[i][j - 1]) / std::max(std::min(l, lum[i][j - 1]), 1e-6f);
+                    if (s > maxS) { maxS = s; stepP = p; }
+                    CHECK(s <= 1.25f);
+                }
+            }
+        }
+    };
+    for (const Vec3 eye : {Vec3{0, 1.6f, 0}, Vec3{1.9f, 1.7f, 4.6f}, Vec3{-3, 1.7f, 4}}) {   // o recuo na direcao da camera muda quem enxerga o canto
+        checkPatch(eye, {4.0f - d12, 0.0f, -5.0f + d12}, {0, 1, 0}, {4.0f, 0.0f, -5.0f}, {-1, 0, 0}, {0, 0, 1});
+        checkPatch(eye, {4.0f - d12, d12, -5.0f}, {0, 0, 1}, {4.0f, 0.0f, -5.0f}, {-1, 0, 0}, {0, 1, 0});
+        checkPatch(eye, {4.0f, d12, -5.0f + d12}, {-1, 0, 0}, {4.0f, 0.0f, -5.0f}, {0, 1, 0}, {0, 0, 1});
+    }
+    std::printf("  canto com caixa: min %.2f em (%.2f %.2f %.2f), max %.2fx em (%.2f %.2f %.2f), degrau %.2fx em (%.2f %.2f %.2f)\n",
+                minR, minP.x, minP.y, minP.z, maxR, maxP.x, maxP.y, maxP.z, maxS, stepP.x, stepP.y, stepP.z);
+}
+
 }  // namespace
 
 int main() {
-    TestOpenSky(); TestRooms(); TestAnyAlignment(); TestColorBleed(); TestLightsAndEmissive(); TestStaticCostsNothing(); TestRecenter(); TestInsideGeometry(); TestPack();
+    TestOpenSky(); TestRooms(); TestAnyAlignment(); TestColorBleed(); TestLightsAndEmissive(); TestStaticCostsNothing(); TestRecenter(); TestInsideGeometry(); TestPack(); TestWindowCorners();
     std::printf(g_failures ? "Testes da grade de sondas: %d falha(s).\n" : "Testes da grade de sondas: todos passaram.\n", g_failures);
     return g_failures ? 1 : 0;
 }

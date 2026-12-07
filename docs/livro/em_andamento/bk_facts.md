@@ -1,18 +1,23 @@
-FATOS ATUAIS (6 de dezembro de 2026; valem sobre o texto antigo)
+FATOS ATUAIS (7 de dezembro de 2026; valem sobre o texto antigo)
 - Scripts são em C++ nativo. QuickJS/JavaScript foi removido por completo. O editor compila o script com o compilador MSVC (`cl /LD /std:c++20`), guarda o resultado em cache em `%TEMP%/ToolEngine_CppScripts`, carrega a DLL e troca em segundo plano ao salvar com Ctrl+S (hot-reload). Funções do script: `ToolScript_Start`, `ToolScript_Update`, `ToolScript_OnEvent` (`engine/core/include/tool/core/native_script_api.hpp`, `apps/editor/script_host.hpp`). Um erro grave no script é isolado e vira o aviso `TOOL-C005`, sem derrubar o editor.
 - Direct3D 12 e Vulkan são os caminhos principais, testados em GPU real (RX 6500 XT de 4 GB). `gpu_test_vulkan` e `gpu_test_opengl` têm falha conhecida em aberto (Q-152).
 - Profundidade em Reversed-Z, culling por compute shader (`entity_cull.hlsl`) com Hi-Z, Entity Manager com até 4 níveis de detalhe por malha.
 - Cena 2D existe (grade própria, câmera ortográfica). Materiais como arquivo existem, com vários materiais por malha, Shader Graph, biblioteca de 7 modos de shader e hot-reload de shader.
 - Há painéis Sprite Editor, Mesh Editor, Fluid mechanics, Shader Graph e SSS Prismatic (dispersão de luz estilizada em 3 tons).
-- Ray tracing: modo Light Prism (compute), DXR e Híbrido, com GI, AO e reflexos; acumulação temporal opcional (`rtTemporal`). Pendentes: ReSTIR, SVGF e frame generation.
-- FSR 1 funciona em todas as APIs de GPU. FSR 4 real só no Vulkan e custa cerca de 14 ms a 1080p na RX 6500 XT, então não compensa nessa placa.
-- Luz volumétrica substituiu o efeito Tyndall: feixes em 3D recortados pelos mapas de sombra, global ou por luz, e o objeto Light Window para janelas. Funciona sem ray tracing.
-- GTAO em meia resolução substitui o SSAO em Direct3D 12 e Vulkan (o SSAO continua no OpenGL e no renderizador de CPU).
-- Iluminação global por sondas sem ray tracing de GPU: grade de 16 x 8 x 16 sondas ao redor da câmera, calculada por uma thread de CPU em baixa prioridade; paredes bloqueiam a luz do céu e superfícies coloridas tingem as vizinhas. Direct3D 12 e Vulkan. Um capítulo novo, o 24, explica a luz volumétrica, as sondas e o GTAO; cite-o quando fizer sentido.
+- Ray tracing: modo Light Prism (compute), DXR e Híbrido, com GI, AO e reflexos; acumulação temporal opcional (`rtTemporal`). No DXR, os reflexos respeitam a mesma máscara de camadas das sombras. Pendentes: ReSTIR, SVGF e frame generation.
+- FSR 1 funciona em Direct3D 12, Direct3D 11 e Vulkan (no OpenGL cai no upscale de software). FSR 4 real só no Vulkan e custa cerca de 14 ms a 1080p na RX 6500 XT, então não compensa nessa placa.
+- Luz volumétrica substituiu o efeito Tyndall: feixes em 3D recortados pelos mapas de sombra, global ou por luz, e o objeto Light Window para janelas. Funciona sem ray tracing. Inclui controle de velocidade da poeira (**Dust speed**).
+- **Settings** foi separado em **Light** e **Shadows** (antes **Lighting and shadows** / **Advanced Light**). A oclusão ambiente fica em **Settings > Shadows**.
+- GTAO em meia resolução e SSAO convivem como opções em Direct3D 12 e Vulkan (o SSAO voltou como opção nesses dois backends ao lado do GTAO, e continua no OpenGL e no renderizador de CPU).
+- Iluminação global por sondas sem ray tracing de GPU: grade de 16 x 8 x 16 sondas ao redor da câmera, calculada por uma thread de CPU em baixa prioridade (a GPU só lê o resultado); paredes bloqueiam a luz do céu e superfícies coloridas tingem as vizinhas. Direct3D 12 e Vulkan. Um capítulo novo, o 24, explica a luz volumétrica, as sondas, o GTAO e os custos medidos; cite-o quando fizer sentido.
+- Medições de iluminação (7 de dezembro de 2026, RX 6500 XT 4 GB, projeto de teste, vista Game em Play, medianas):
+  - Custo de GPU por passe (D3D12): GTAO 0,40 ms (8 amostras), 0,50 ms (16 amostras) e 0,70 ms (32 amostras); SSAO 0,70 ms (0,80 ms no Vulkan); leitura das sondas de GI 0,30 ms; luz volumétrica 0,90 ms; passe de ray tracing na tela 1,60 ms com GI por ray tracing e 0,70 ms quando as sondas assumem a GI; acumulação temporal do ray tracing 0,60 ms (dispensada com as sondas neste teste).
+  - FPS D3D12 / Vulkan: tudo desligado menos GTAO 367 / 284; com sondas 321 / 254; com sondas e luz volumétrica 253 / 206; com ray tracing, sondas e volumétrica 216 / 182; com ray tracing e volumétrica sem sondas 190 / 161. Com o ray tracing ligado, as sondas deixam o quadro mais rápido porque substituem a GI por ray tracing.
+  - p99 (99% dos quadros ficam abaixo): D3D12 entre 3,1 e 5,9 ms em todas essas combinações (o monitor de 120 Hz pede 8,3 ms).
 - Estabilidade no Play: vista Game com câmera girando foi de 16,9 para 116,0 fps; Scene e Game lado a lado de 73,6 para 116,3 fps; pior quadro em 3600 foi de 101,6 para 8,40 ms no Direct3D 12 (monitor de 120 Hz).
 - Console interativo: comandos como `play`, `stop`, `scene.list`, `settings.set`, `perf.bench`, `perf.compare`, e canal externo por `tools/console_client.py`.
 - Compressão de textura NTBC disponível no editor (Settings > Optimization And Tools).
 - O modo Híbrido do ray tracing já foi corrigido: GI e AO rodam antes dos reflexos, sem deixar o GI preto.
 - O editor mede o tempo de GPU por passe (variável `TOOL_GPU_TIMERS=1`).
-- Selftest do editor: 922 verificações, 0 falhas em Direct3D 12 e Vulkan.
+- Selftest do editor: 0 falhas em Direct3D 12 e Vulkan (não escrever o número de verificações no texto; `checks.txt` é preenchido separadamente).
 

@@ -328,7 +328,12 @@ aparecem quando foram localizados; "sem teste localizado" nao quer dizer que o i
 - [x] Luz volumétrica no lugar do Tyndall: sol, ponto, cone do spot, interiores e Light Window, em meia resolução (`volumetric.hlsl`, doc 66)
 - [x] GI por sondas da Light Prism com raios na CPU, sem RT, em D3D12 e Vulkan (doc 68): código pronto
 - [x] GTAO em meia resolução no lugar do SSAO, em D3D12 e Vulkan (doc 68): código pronto
-- [ ] GI por sondas e GTAO: custo em GPU e CPU, FPS com RT desligado e ligado, selftest e ctest finais (doc 69)
+- [x] SSAO de volta como opção ao lado do GTAO; custo dos dois medido (doc 70)
+- [x] Reflexos DXR mostram todos os objetos de novo; a opção "Shows in SSR" vale só para o SSR (doc 70)
+- [x] Settings: "Light and Shadows" dividida em **Light** e **Shadows**, com cabeçalhos novos (doc 70)
+- [x] Velocidade da poeira na luz volumétrica (doc 70)
+- [ ] Renderizador de CPU com escala negativa: `Render.CameraMath` falha (Q-181)
+- [ ] GI por sondas: custo em GPU e CPU, FPS com RT desligado e ligado (doc 69)
 - [ ] Engine Book: capítulo 24, gráficos e imagens novas; montar e substituir o `.docx` (doc 69)
 - [ ] RT no OpenGL, WebGL2 e WebGPU (estado: ver `docs/estudos/RAYTRACING.md`, seção "Plataformas"): RayQuery não existe nesses backends; o caminho Light Prism GPU BVH precisa de compute (falta no WebGL2)
 

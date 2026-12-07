@@ -16,6 +16,7 @@
 #include "tool/render/render_stats.hpp"
 #include "tool/render/occlusion.hpp"   // define kOccluderMaxTris (limite unico de triangulos do oclusor)
 #include "tool/render/postfx.hpp"
+#include "tool/render/mipmap.hpp"
 #include "tool/render/soft_renderer.hpp"
 #include "tool/render/probe_atlas.hpp"
 #include "tool/render/planar_mirror.hpp"
@@ -85,7 +86,7 @@ struct FrameCB {
   f32 aerialColor[4] = {0.f, 0.f, 0.f, 0.f};   // rgb = cor linear, w = density (0 = desligado)
   f32 aerialParams[4] = {0.f, 0.f, 0.f, 0.f};  // x = startDist, y = heightBase, z = heightFalloff, w = maxOpacity
   f32 probeCenter[4] = {0.f, 0.f, 0.f, 0.f};   // reservado (antes: volume da sonda de reflexo, removido com o reflexo)
-  f32 probeHalf[4] = {0.f, 0.f, 0.f, 0.f};     // sonda ativa: xyz = meia-medida da sala (mundo), w reservado
+  f32 probeHalf[4] = {0.f, 0.f, 0.f, 0.f};     // sonda ativa: xyz = meia-medida da sala (mundo), w = filtro global de textura (0..6)
   f32 sssShadow[4] = {0.25f, 0.18f, 0.35f, 0.3f};    // SSS Prismatic: rgb = sombra, w = wrap (0..1)
   f32 sssNeutral[4] = {0.7f, 0.6f, 0.55f, 1.f};      // SSS Prismatic: rgb = neutro, w = strength (0..1)
   f32 sssHighlight[4] = {1.f, 0.95f, 0.8f, 0.f};     // SSS Prismatic: rgb = highlight, w = enabled (0/1)
@@ -130,8 +131,7 @@ static_assert(sizeof(SunVisCB) == 112, "layout do SunCB na GPU");
 // Passe unificado de RT na GPU (rt_refl.hlsl): Reflexos + GI + AO + Sombras Locais (D3D12 DXR 1.1 e Vulkan RayQuery).
 // budgetParams: orcamento de raios por distancia (GI e AO caem de cheio para um quarto entre x e y metros da camera).
 struct RtReflCB { f32 eye[4], right[4], up[4], fwd[4], sunDir[4], sunColor[4], skyColor[4], sizeParams[4], aoGiParams[4], lightParams[4], budgetParams[4]; };
-// Material por instancia do RT (DXR e Light Prism GPU usam o mesmo layout). layer[0] = bits de reflexo (bit 0 recebe,
-// bit 1 aparece em reflexos), como o GBuf.z do SSR; objetos comuns (draws) usam 3.
+// Material por instancia do RT (DXR e Light Prism GPU usam o mesmo layout). layer = reservado (mantem 48 bytes).
 struct RtInstInfo { f32 albedoRough[4], emissiveMetal[4], layer[4]; };
 struct RtLocalLight { f32 posRadius[4], colorIntensity[4], dirScale[4], spotOffsetPad[4]; };
 struct RtPixelOut { f32 refl[4], giAo[4]; };
@@ -222,6 +222,20 @@ inline const std::vector<std::string>& pbrTextureNames(bool withNormalMap = fals
   static const std::vector<std::string> nn = [] { auto v = n; v.push_back("NormalMap"); v.push_back("ProbeAtlas"); v.push_back("SunVisMap"); v.push_back("GiMap"); return v; }();
   return withNormalMap ? nn : n;
 }
+inline const std::vector<rhi::ImmutableSampler>& pbrImmutableSamplers() {
+  using rhi::FilterMode;
+  using rhi::AddressMode;
+  static const std::vector<rhi::ImmutableSampler> s = {
+    {"TexNearest",   {FilterMode::Nearest,     AddressMode::Wrap, AddressMode::Wrap, 1}},
+    {"TexBilinear",  {FilterMode::Bilinear,    AddressMode::Wrap, AddressMode::Wrap, 1}},
+    {"TexTrilinear", {FilterMode::Trilinear,   AddressMode::Wrap, AddressMode::Wrap, 1}},
+    {"TexAniso2",    {FilterMode::Anisotropic, AddressMode::Wrap, AddressMode::Wrap, 2}},
+    {"TexAniso4",    {FilterMode::Anisotropic, AddressMode::Wrap, AddressMode::Wrap, 4}},
+    {"TexAniso8",    {FilterMode::Anisotropic, AddressMode::Wrap, AddressMode::Wrap, 8}},
+    {"TexAniso16",   {FilterMode::Anisotropic, AddressMode::Wrap, AddressMode::Wrap, 16}},
+  };
+  return s;
+}
 
 // Empacota forca do normal map (0..2) e alpha cutoff (0..1) em UM float exato (24 bits): forcaQ*1024 + cutoffQ, cada metade
 // 0..1023. Vai em InstanceGPU.fogParams[3] (sobra do layout de 160 B); o VS do pbr.hlsl desfaz (UnpackNormalCutoff).
@@ -262,7 +276,21 @@ public:
     if (!loadHlsl(hlslDir, "shadow_clear.hlsl", shClear)) { debug().report("TOOL-E140", Severity::Error, "nao achei shadow_clear.hlsl em " + hlslDir); release(); return false; }
 
     const bool gl = dev.backend() == rhi::Backend::GLES;
-    if (gl) debug().report("TOOL-W142", Severity::Warning, "OpenGL: pipeline em GLSL 430 (gerado de HLSL). Pendente: bloom e sombra pontual ainda diferem do Vulkan; use Vulkan ou D3D12 para a versao final.");
+    if (gl) {
+      debug().report("TOOL-W142", Severity::Warning, "OpenGL: pipeline em GLSL 430 (gerado de HLSL). Pendente: bloom e sombra pontual ainda diferem do Vulkan; use Vulkan ou D3D12 para a versao final.");
+      using rhi::FilterMode;
+      using rhi::AddressMode;
+      const rhi::SamplerDesc descs[7] = {
+        {FilterMode::Nearest, AddressMode::Wrap, AddressMode::Wrap, 1},
+        {FilterMode::Bilinear, AddressMode::Wrap, AddressMode::Wrap, 1},
+        {FilterMode::Trilinear, AddressMode::Wrap, AddressMode::Wrap, 1},
+        {FilterMode::Anisotropic, AddressMode::Wrap, AddressMode::Wrap, 2},
+        {FilterMode::Anisotropic, AddressMode::Wrap, AddressMode::Wrap, 4},
+        {FilterMode::Anisotropic, AddressMode::Wrap, AddressMode::Wrap, 8},
+        {FilterMode::Anisotropic, AddressMode::Wrap, AddressMode::Wrap, 16},
+      };
+      for (size_t i = 0; i < 7; ++i) filterSamplers_[i] = dev.createSampler(descs[i]);
+    }
     auto mk = [&](rhi::ShaderDesc d) -> rhi::ShaderId {
       if (!gl) return dev.createShader(d);
       std::ifstream in(shaderDir + "/glsl/" + d.name + ".430.glsl", std::ios::binary);
@@ -272,8 +300,8 @@ public:
       return dev.createShader(d);
     };
 
-    rhi::ShaderDesc vs; vs.stage = rhi::ShaderStage::Vertex; vs.entry = "VSMain"; vs.name = "pbr.vs"; vs.source = src;
-    rhi::ShaderDesc ps; ps.stage = rhi::ShaderStage::Pixel; ps.entry = "PSMain"; ps.name = "pbr.ps"; ps.source = src;
+    rhi::ShaderDesc vs; vs.stage = rhi::ShaderStage::Vertex; vs.entry = "VSMain"; vs.name = "pbr.vs"; vs.source = src; vs.separateSamplers = !gl;
+    rhi::ShaderDesc ps; ps.stage = rhi::ShaderStage::Pixel; ps.entry = "PSMain"; ps.name = "pbr.ps"; ps.source = src; ps.separateSamplers = !gl;
     vs_ = mk(vs); ps_ = mk(ps);
     reversedZ_ = !gl;   // Reversed-Z (near 1.0 -> far 0.0, GREATER_EQUAL) em Vulkan/D3D12/D3D11 para 10-20 km sem z-fighting
     rhi::PipelineDesc pd; pd.vs = vs_; pd.ps = ps_; pd.name = "pbr";
@@ -281,6 +309,7 @@ public:
     pd.layout = {{3, 0}, {3, 12}, {2, 24}}; pd.vertexStride = 32;
     normalSlot_ = true;   // NormalMap ja declarado e amostrado em HLSL e pbr.ps.430.glsl (paridade OpenGL/Vulkan/D3D12)   // normal map do material so no HLSL (ver pbrTextureNames)
     pd.uniformNames = pbrUniformNames(); pd.textureNames = pbrTextureNames(normalSlot_); pd.storageNames = pbrStorageNames();
+    if (!gl) pd.immutableSamplers = pbrImmutableSamplers();
     colorFmt_ = rhi::Format::RGBA8_SRGB;
     pd.color = colorFmt_;
     pipe_ = dev.createPipeline(pd);
@@ -976,9 +1005,10 @@ public:
     }
     updateVolumetric(fr, view, proj);
     ssaoOn_ = fr.ssaoOn;
+    aoMethod_ = std::clamp(fr.aoMethod, 0, 1);
     updateProbeGi(view, proj);
     if (giOn_) rtGi_ = false;   // as sondas ja trazem o ceu e a luz rebatida: somar a GI por raio contaria a mesma luz duas vezes
-    if (ssaoOn_ && gtaoReady_) {
+    if (gtaoActive()) {
       const LightPrism::Gtao::GtaoGPU gg = LightPrism::Gtao::MakeGtaoGPU(fr.gtao, w_, h_, proj.m[0][0], proj.m[1][1]);
       dev_->updateBuffer(gtaoCb_, &gg, sizeof gg);
     } else if (ssaoOn_) {
@@ -1000,7 +1030,8 @@ public:
   bool probeGiAvailable() const { return giReady_; }
   bool probeGiActive() const { return giOn_; }
   bool rtGiActive() const { return rtGi_; }
-  bool gtaoActive() const { return ssaoOn_ && gtaoReady_; }
+  bool gtaoActive() const { return ssaoOn_ && aoMethod_ == 0 && gtaoReady_; }
+  bool gtaoAvailable() const { return gtaoReady_; }
   // `minAmbient` (0..1) = parte do ambiente da cena que fica em qualquer lugar.
   void setProbeGi(bool on, f32 intensity, const GiPublished* fresh, f32 minAmbient = 0.f) {
     giWanted_ = on && giReady_;
@@ -1284,7 +1315,7 @@ public:
       const bool fresh = persistBatches_.empty() || keys[k].mesh != keys[k - 1].mesh || keys[k].tex != keys[k - 1].tex || persistBatches_.back().count >= 4096u;
       if (fresh) {
         PersistBatch pb;
-        pb.mesh = it.mesh; pb.tex = d.tex; pb.ntex = d.ntex; pb.doubleSided = d.mat.doubleSided; pb.first = static_cast<u32>(k);
+        pb.mesh = it.mesh; pb.tex = d.tex; pb.ntex = d.ntex; pb.doubleSided = d.mat.doubleSided; pb.textureNearest = d.mat.textureNearest; pb.first = static_cast<u32>(k);
         persistBatches_.push_back(pb);
       }
       ++persistBatches_.back().count;
@@ -1321,16 +1352,51 @@ public:
     persistBatches_.clear(); persistArgsCpu_.clear(); persistReady_ = false; persistFrame_ = false; persistCount_ = 0; persistMaxCount_ = 0;
   }
 
-  rhi::TextureId textureFor(const Texture* t, f32& tw, f32& th) {
+  rhi::TextureId textureFor(const Texture* t, f32& tw, f32& th, render::MipMode mode = render::MipMode::Color, f32 alphaCutoff = 0.5f) {
     tw = th = 0.f;
     if (!dev_ || !t || !t->valid() || t->id == 0) return white_;
     tw = static_cast<f32>(t->w); th = static_cast<f32>(t->h);
-    if (auto it = texs_.find(t->id); it != texs_.end()) return it->second;
-    const rhi::TextureId id = t->hasBc1()
-        ? dev_->createTexture({t->w, t->h, 1, rhi::Format::BC1_UNORM, false}, t->bc1.data())
-        : dev_->createTexture({t->w, t->h, 1, rhi::Format::RGBA8, false}, t->rgba.data());
+    const TexCacheKey key{t->id, mode};
+    if (auto it = texs_.find(key); it != texs_.end()) return it->second;
+    rhi::TextureId id = kNullHandle;
+    const bool hasRgba = t->rgba.size() == static_cast<size_t>(t->w) * t->h * 4u;
+    if (t->hasBc1()) {
+      if (hasRgba) {
+        auto mips = render::generateMips(t->rgba.data(), t->w, t->h, mode, alphaCutoff);
+        std::vector<std::vector<u8>> bcMips(mips.size());
+        std::vector<const void*> subs(1 + mips.size());
+        subs[0] = t->bc1.data();
+        for (size_t i = 0; i < mips.size(); ++i) {
+          render::encodeBc1Fast(mips[i].rgba.data(), mips[i].w, mips[i].h, bcMips[i]);
+          subs[1 + i] = bcMips[i].data();
+        }
+        id = dev_->createTextureMips({t->w, t->h, static_cast<u32>(subs.size()), rhi::Format::BC1_UNORM, false}, subs.data());
+      } else {
+        id = dev_->createTexture({t->w, t->h, 1, rhi::Format::BC1_UNORM, false}, t->bc1.data());
+      }
+    } else if (t->hasBc4()) {
+      if (hasRgba) {
+        auto mips = render::generateMips(t->rgba.data(), t->w, t->h, mode, alphaCutoff);
+        std::vector<std::vector<u8>> bcMips(mips.size());
+        std::vector<const void*> subs(1 + mips.size());
+        subs[0] = t->bc4.data();
+        for (size_t i = 0; i < mips.size(); ++i) {
+          render::encodeBc4Fast(mips[i].rgba.data(), mips[i].w, mips[i].h, bcMips[i]);
+          subs[1 + i] = bcMips[i].data();
+        }
+        id = dev_->createTextureMips({t->w, t->h, static_cast<u32>(subs.size()), rhi::Format::BC4_UNORM, false}, subs.data());
+      } else {
+        id = dev_->createTexture({t->w, t->h, 1, rhi::Format::BC4_UNORM, false}, t->bc4.data());
+      }
+    } else if (hasRgba) {
+      auto mips = render::generateMips(t->rgba.data(), t->w, t->h, mode, alphaCutoff);
+      std::vector<const void*> subs(1 + mips.size());
+      subs[0] = t->rgba.data();
+      for (size_t i = 0; i < mips.size(); ++i) subs[1 + i] = mips[i].rgba.data();
+      id = dev_->createTextureMips({t->w, t->h, static_cast<u32>(subs.size()), rhi::Format::RGBA8, false}, subs.data());
+    }
     if (id.isNull()) { tw = th = 0.f; return white_; }
-    texs_[t->id] = id;
+    texs_[key] = id;
     return id;
   }
 
@@ -1601,6 +1667,7 @@ public:
     const bool dxrSunAllowed = (rtBackend_ != 1) && sunVisReady_ && !tlas_.isNull();
     sunVisActive_ = rtSun_ && dxrSunAllowed && !cam_.ortho && !gbuf_.isNull();
     fc.sunRt = sunVisActive_ ? 1.f : 0.f;
+    fc.probeHalf[3] = static_cast<f32>(std::clamp(texFilter_, 0, 6));
     if (aerialFog_.enabled && aerialFog_.density > 0.f && aerialFog_.maxOpacity > 0.f) {
       fc.aerialColor[0] = aerialFog_.color.x; fc.aerialColor[1] = aerialFog_.color.y; fc.aerialColor[2] = aerialFog_.color.z;
       fc.aerialColor[3] = aerialFog_.density;
@@ -1690,8 +1757,9 @@ public:
       if (sunVisWanted) dispatchSunVis(view);   // visibilidade do sol por raio, logo apos o prepasso
 
       giTex_ = giOn_ ? runProbeGi() : rhi::TextureId{kNullHandle};
-      const bool gtaoDone = ssaoOn_ && gtaoReady_ && runGtao();
-      if (ssaoOn_ && !gtaoReady_) {
+      // Sem GTAO disponivel (OpenGL) ou com SSAO escolhido (aoMethod_ == 1), pula o GTAO por completo e roda o SSAO em resolucao cheia.
+      const bool gtaoDone = gtaoActive() && runGtao();
+      if (ssaoOn_ && !gtaoActive()) {
       render::PassTimer ssaoTimer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Ssao)]};
       GpuZoneScope gpuZone(dev_, "ssao");   // SSAO + blur (o prepasso fica fora)
       auto sc = dev_->beginCommands();
@@ -1813,8 +1881,7 @@ public:
           cl_->setUniform(1, batchCb_);   // o rebind zera os slots: religa o BatchCB deste lote (ja gravado acima)
         }
       }
-      cl_->setTexture(0, d.tex.isNull() ? white_ : d.tex);
-      if (normalSlot_) cl_->setTexture(kNormalMapSlot, d.ntex.isNull() ? white_ : d.ntex);
+      bindMaterialTextures(*cl_, d.tex, d.ntex, d.mat.textureNearest);
       cl_->setVertexBuffer(d.mesh->vertex); cl_->setIndexBuffer(d.mesh->index);
       if (gpuCullFrame_) {
         // instanceCount vem da GPU; nas estatisticas entra o total do lote (limite superior, so a GPU sabe o visivel).
@@ -1841,8 +1908,7 @@ public:
           cl_->setStorage(4, persistCompact_);
           cl_->setUniform(1, batchCb_);
         }
-        cl_->setTexture(0, pb.tex.isNull() ? white_ : pb.tex);
-        if (normalSlot_) cl_->setTexture(kNormalMapSlot, pb.ntex.isNull() ? white_ : pb.ntex);
+        bindMaterialTextures(*cl_, pb.tex, pb.ntex, pb.textureNearest);
         cl_->setVertexBuffer(g.vertex); cl_->setIndexBuffer(g.index);
         cl_->drawIndexedIndirect(persistArgs_, static_cast<u32>(pbi * sizeof(rhi::DrawIndexedIndirectArgs)));
         stats_.passes[static_cast<std::size_t>(render::RenderPassId::Opaque)].recordDraw(g.count, pb.count);
@@ -1956,8 +2022,7 @@ public:
             tl->setUniform(1, batchCb_);
           }
         }
-        tl->setTexture(0, d.tex.isNull() ? white_ : d.tex);
-        if (normalSlot_) tl->setTexture(kNormalMapSlot, d.ntex.isNull() ? white_ : d.ntex);
+        bindMaterialTextures(*tl, d.tex, d.ntex, d.mat.textureNearest);
         tl->setVertexBuffer(d.mesh->vertex);
         tl->setIndexBuffer(d.mesh->index);
         recordDraw(*tl, render::RenderPassId::Transparent, d.mesh->count, b.count);
@@ -2046,6 +2111,9 @@ public:
   bool readback(std::vector<u8>& rgba, u32& w, u32& h) { return dev_ && dev_->readTexture(out_, rgba, w, h); }
   int readbackAsync(int slot, std::vector<u8>& rgba, u32& w, u32& h) { return dev_ ? dev_->readTextureAsync(out_, slot, rgba, w, h) : -1; }
   void setBloom(bool on, f32 threshold, f32 strength) { bloomOn_ = on; bloomThr_ = threshold; bloomStr_ = strength; }
+  // Filtro global de texturas: 0=Nearest, 1=Bilinear, 2=Trilinear, 3..6=Anisotropic 2x..16x (padrao 5 = 8x).
+  void setTextureFilter(int mode) { texFilter_ = std::clamp(mode, 0, 6); }
+  int textureFilter() const { return texFilter_; }
   void setFxaa(bool on) { fxaaOn_ = on; }
   bool fxaaReady() const { return fxaaReady_; }
   // Pos-processamento de imagem na GPU (mesma matematica de applyPostFx). Vale so para o proximo end(); passe PostFx inativo para desligar.
@@ -2084,8 +2152,8 @@ public:
       return -1;
     }
     const std::size_t errBefore = debug().count(Severity::Error);
-    rhi::ShaderDesc vs; vs.stage = rhi::ShaderStage::Vertex; vs.entry = "VSMain"; vs.name = "pbr.vs"; vs.source = src;
-    rhi::ShaderDesc ps; ps.stage = rhi::ShaderStage::Pixel; ps.entry = "PSMain"; ps.name = "pbr.ps"; ps.source = src;
+    rhi::ShaderDesc vs; vs.stage = rhi::ShaderStage::Vertex; vs.entry = "VSMain"; vs.name = "pbr.vs"; vs.source = src; vs.separateSamplers = true;
+    rhi::ShaderDesc ps; ps.stage = rhi::ShaderStage::Pixel; ps.entry = "PSMain"; ps.name = "pbr.ps"; ps.source = src; ps.separateSamplers = true;
     rhi::ShaderDesc emi = ps; emi.entry = "EmissionPS"; emi.name = "pbr.emi";
     const rhi::ShaderId nVs = dev_->createShader(vs);
     const rhi::ShaderId nPs = dev_->createShader(ps);
@@ -2102,6 +2170,7 @@ public:
     rhi::PipelineDesc pd; pd.vs = nVs; pd.ps = nPs; pd.name = "pbr"; pd.depthReverse = reversedZ_;
     pd.layout = {{3, 0}, {3, 12}, {2, 24}}; pd.vertexStride = 32;
     pd.uniformNames = pbrUniformNames(); pd.textureNames = pbrTextureNames(normalSlot_); pd.storageNames = pbrStorageNames();
+    pd.immutableSamplers = pbrImmutableSamplers();
     pd.color = colorFmt_;
     const rhi::PipelineId nPipe = dev_->createPipeline(pd);
     rhi::PipelineDesc dd = pd; dd.name = "pbr_ds"; dd.cull = rhi::CullMode::None;
@@ -2274,10 +2343,12 @@ public:
   // Libera a textura da GPU de um Texture::id que saiu do cache da CPU (recarga/edicao). Sem isso ficava orfa ate o fim.
   void forgetTexture(u64 id) {
     if (!dev_) return;
-    auto it = texs_.find(id);
-    if (it == texs_.end()) return;
-    dev_->destroy(it->second); texs_.erase(it);
-    emGroupSerial_ = ~0ull;   // os grupos do Entity Manager guardam handles de textura: refaz
+    bool erased = false;
+    for (auto m : {render::MipMode::Color, render::MipMode::Normal, render::MipMode::AlphaCutoff}) {
+      auto it = texs_.find({id, m});
+      if (it != texs_.end()) { dev_->destroy(it->second); texs_.erase(it); erased = true; }
+    }
+    if (erased) emGroupSerial_ = ~0ull;   // os grupos do Entity Manager guardam handles de textura: refaz
   }
   size_t cachedTextures() const { return texs_.size(); }
 
@@ -2300,11 +2371,11 @@ private:
   // blas e mutavel: e construido sob demanda (ensureBlas) a partir de um Draw, que guarda a malha como const.
   struct GpuMesh { rhi::BufferId vertex, index; mutable rhi::AccelId blas; u32 count = 0; const void* posKey = nullptr; size_t nVert = 0, nIdx = 0, vCap = 0, iCap = 0; u64 lastUse = 0; u32 rev = 0; bool dynamic = false; bool rewritable = false; render::SphereBounds bounds; Vec3 halfExtents{}; };
   struct Draw { const GpuMesh* mesh; Mat4 world; Material mat; rhi::TextureId tex; f32 tw, th; rhi::TextureId ntex; bool shadowOnly = false; /* entra so na lista de sombra: o Entity Manager desenha o opaco */ };
-  // Chave de lote de textura: albedo (32 bits) + normal map (31 bits) + dupla face (1 bit). Instancias com chaves diferentes
-  // nunca entram no mesmo lote (a textura/pipeline mudam por lote).
+  // Chave de lote de textura: nearest (1 bit) + albedo (31 bits) + normal map (31 bits) + dupla face (1 bit).
+  // Instancias com chaves diferentes nunca entram no mesmo lote (textura/sampler/pipeline mudam por lote).
   static u64 textureKey(const Draw& d) {
     auto pack = [](const rhi::TextureId& t) -> u64 { return t.isNull() ? 0u : (static_cast<u64>(t.generation & 0x7FFFu) << 16) | (t.index & 0xFFFFu); };
-    return (pack(d.tex) << 32) | (pack(d.ntex) << 1) | (d.mat.doubleSided ? 1u : 0u);
+    return (static_cast<u64>(d.mat.textureNearest ? 1u : 0u) << 63) | (pack(d.tex) << 32) | (pack(d.ntex) << 1) | (d.mat.doubleSided ? 1u : 0u);
   }
   struct ShadowQueue { BatchPlan plan; std::vector<const Draw*> orderedDraws; size_t instanceBase = 0; };
   struct PointFaceSignature { u64 light = 0, casters = 0; bool operator==(const PointFaceSignature&) const = default; };
@@ -2450,7 +2521,6 @@ private:
       RtInstInfo info{};
       info.albedoRough[0] = d.mat.albedo.x; info.albedoRough[1] = d.mat.albedo.y; info.albedoRough[2] = d.mat.albedo.z; info.albedoRough[3] = d.mat.roughness;
       info.emissiveMetal[0] = d.mat.emissive.x; info.emissiveMetal[1] = d.mat.emissive.y; info.emissiveMetal[2] = d.mat.emissive.z; info.emissiveMetal[3] = d.mat.metallic;
-      info.layer[0] = 3.f;   // objeto comum: recebe e aparece em reflexos (sem camada propria, como o SSR)
       rtInstCpu_.push_back(info);
     }
     if (emFrame_ && em_) {
@@ -2477,8 +2547,6 @@ private:
         RtInstInfo info{};
         info.albedoRough[0] = pr.color[0]; info.albedoRough[1] = pr.color[1]; info.albedoRough[2] = pr.color[2]; info.albedoRough[3] = pr.roughness;
         info.emissiveMetal[0] = pr.emissive[0]; info.emissiveMetal[1] = pr.emissive[1]; info.emissiveMetal[2] = pr.emissive[2]; info.emissiveMetal[3] = pr.metallic;
-        // Bits de reflexo do proxy (texInfo[2], os mesmos que o prepasso grava no GBuf para o SSR).
-        info.layer[0] = static_cast<f32>((static_cast<u32>(pr.texInfo[2] + 0.5f) >> render::kProxyReflShift) & 3u);
         rtInstCpu_.push_back(info);
       }
     }
@@ -2496,7 +2564,6 @@ private:
       const RtInstInfo& m = rtInstCpu_[i];
       for (f32 f : m.albedoRough) mixF(f);
       for (f32 f : m.emissiveMetal) mixF(f);
-      mixF(m.layer[0]);
     }
     // Q-005: so reconstroi quando a assinatura (BLAS + transformacoes + materiais) muda, em qualquer backend. Antes o D3D12
     // reconstruia todo quadro (selftest "gpu RT sun shadow (D3D12)" falhava sem isso; causa nao confirmada). Se esse selftest
@@ -2987,8 +3054,7 @@ private:
         c->setStorage(4, mirrorInstBuf_[i]);
         for (const Run& r : runs) {
           bindBatch(*c, r.first);
-          c->setTexture(0, r.d->tex.isNull() ? white_ : r.d->tex);
-          if (normalSlot_) c->setTexture(kNormalMapSlot, r.d->ntex.isNull() ? white_ : r.d->ntex);
+          bindMaterialTextures(*c, r.d->tex, r.d->ntex, r.d->mat.textureNearest);
           c->setVertexBuffer(r.d->mesh->vertex); c->setIndexBuffer(r.d->mesh->index);
           c->drawIndexed(r.d->mesh->count, r.count);
         }
@@ -3003,8 +3069,7 @@ private:
           const PersistBatch& pb = persistBatches_[pbi];
           const GpuMesh& g = upload(*pb.mesh);
           bindBatch(*c, pb.first);
-          c->setTexture(0, pb.tex.isNull() ? white_ : pb.tex);
-          if (normalSlot_) c->setTexture(kNormalMapSlot, pb.ntex.isNull() ? white_ : pb.ntex);
+          bindMaterialTextures(*c, pb.tex, pb.ntex, pb.textureNearest);
           c->setVertexBuffer(g.vertex); c->setIndexBuffer(g.index);
           c->drawIndexedIndirect(persistArgs_, static_cast<u32>(pbi * sizeof(rhi::DrawIndexedIndirectArgs)));
         }
@@ -3270,8 +3335,14 @@ private:
     VolGPU g{};
     const Vec3 right{view.m[0][0], view.m[1][0], view.m[2][0]}, up{view.m[0][1], view.m[1][1], view.m[2][1]};
     const Vec3 fwd{-view.m[0][2], -view.m[1][2], -view.m[2][2]};   // a linha 2 da vista aponta para tras
-    const f32 time = std::chrono::duration<f32>(std::chrono::steady_clock::now() - volStart_).count();
-    set(g.cam, cam_.eye, time);
+    const auto now = std::chrono::steady_clock::now();
+    if (volLast_.time_since_epoch().count() != 0) {
+      // Limita dt para evitar salto se a luz volumetrica ficou desligada por muito tempo.
+      const double dt = std::clamp(std::chrono::duration<double>(now - volLast_).count(), 0.0, 0.25);
+      volPhase_ += dt * static_cast<double>(fr.volDustSpeed);
+    }
+    volLast_ = now;
+    set(g.cam, cam_.eye, static_cast<f32>(volPhase_));
     set(g.right, right * (1.f / proj.m[0][0]), static_cast<f32>(w_));
     set(g.up, up * (1.f / proj.m[1][1]), static_cast<f32>(h_));
     set(g.fwd, fwd, 1000.f);
@@ -3534,6 +3605,7 @@ private:
     targets_.clear(); color_ = depth_ = bloomA_ = bloomB_ = outFull_ = out_ = glow_ = ssr_ = postIn_ = partTarget_ = kNullHandle;
     for (auto& [k, t] : texs_) dev_->destroy(t);
     texs_.clear();
+    for (auto& s : filterSamplers_) if (!s.isNull()) { dev_->destroy(s); s = kNullHandle; }
     if (!white_.isNull()) { dev_->destroy(white_); white_ = kNullHandle; }
     clearPersistentScene();
     scene_.release(); em_ = nullptr; emReady_ = false; emShadowReady_ = false; emFrame_ = false; emGroupDraw_.clear(); emGroupSerial_ = ~0ull;
@@ -3572,7 +3644,7 @@ private:
     rtRefl_ = false; rtAo_ = false; rtGi_ = false; rtLocalShadows_ = false;
     rtReflCap_ = 0; rtInstCap_ = 0; rtInstSig_ = 0; rtLightsCap_ = 0; lpBvhNodesCap_ = lpBvhVertsCap_ = lpBvhMatsCap_ = 0; lpEmCap_ = lpEmCount_ = 0; rtLocalLightCount_ = 0; rtInstCpu_.clear(); rtLightsCpu_.clear();
     partCap_ = 0; partReady_ = false; pdraws_.clear(); partCpu_.clear();
-    gtaoReady_ = giReady_ = giWanted_ = giHas_ = giOn_ = false; giCap_ = 0; giTex_ = kNullHandle;
+    gtaoReady_ = giReady_ = giWanted_ = giHas_ = giOn_ = false; aoMethod_ = 0; giCap_ = 0; giTex_ = kNullHandle;
     fxaaReady_ = false;
     postFxReady_ = false; postFxOn_ = false; postFxApplied_ = false;
     skyReady_ = false; skyWanted_ = false;
@@ -3686,11 +3758,11 @@ private:
   rhi::PipelineId pipeEm_, pipeEmDs_, preEmPipe_, shEmPipe_, ptEmPipe_;
   bool emReady_ = false, emShadowReady_ = false, emFrame_ = false, emHasDs_ = false, emUpdateFailed_ = false;
   u32 emDraws_ = 0;
-  struct EmGroupDraw { rhi::TextureId tex, ntex; bool ds = false; };
+  struct EmGroupDraw { rhi::TextureId tex, ntex; bool ds = false; bool nearest = false; };
   std::vector<EmGroupDraw> emGroupDraw_;
   u64 emGroupSerial_ = ~0ull;
   // Cena persistente (experimento --gpu-motion): pipeline de movimento+culling, buffers imutaveis e lotes fixos.
-  struct PersistBatch { const Mesh* mesh = nullptr; rhi::TextureId tex, ntex; bool doubleSided = false; u32 first = 0, count = 0; };
+  struct PersistBatch { const Mesh* mesh = nullptr; rhi::TextureId tex, ntex; bool doubleSided = false; bool textureNearest = false; u32 first = 0, count = 0; };
   rhi::ShaderId motionCs_; rhi::PipelineId motionPipe_; rhi::BufferId motionCb_;
   rhi::BufferId persistInst_, persistMotion_, persistBatchBuf_, persistCompact_, persistArgs_;
   std::vector<PersistBatch> persistBatches_;
@@ -3804,6 +3876,7 @@ private:
   rhi::BufferId ssrCb_;
   // GTAO (gtao.hlsl) e GI por sondas (gi_probes.hlsl; GiGPU = cbuffer GiCB).
   bool gtaoReady_ = false;
+  int aoMethod_ = 0;
   rhi::ShaderId gtaoPs_, gtaoBlurPs_, gtaoUpPs_;
   rhi::PipelineId gtaoPipe_, gtaoBlurPipe_, gtaoUpPipe_;
   rhi::BufferId gtaoCb_;
@@ -3829,7 +3902,8 @@ private:
   rhi::PipelineId volMarchPipe_, volBlurPipe_, volApplyPipe_;
   rhi::BufferId volCb_;
   rhi::TextureId volOut_;
-  std::chrono::steady_clock::time_point volStart_ = std::chrono::steady_clock::now();   // relogio da poeira
+  std::chrono::steady_clock::time_point volLast_{};
+  double volPhase_ = 0.0;   // fase acumulada da poeira (mudar velocidade nao causa salto)
   // Particulas: pedidos do quadro, copia de juncao, shaders/pipelines e buffers (quads, quad unitario, indices, cbuffer).
   std::vector<ParticleDraw> pdraws_;
   std::vector<ParticleQuadGPU> partCpu_;
@@ -3863,16 +3937,45 @@ private:
   Mat4 pointVp_[kMaxPointShadowLights][kMaxPointShadowFaces];
   std::vector<rhi::BufferId> imports_;
   Imports imp_{};
-  std::unordered_map<u64, rhi::TextureId> texs_;
+  struct TexCacheKey {
+    u64 id = 0;
+    render::MipMode mode = render::MipMode::Color;
+    bool operator==(const TexCacheKey& o) const { return id == o.id && mode == o.mode; }
+  };
+  struct TexCacheHash {
+    size_t operator()(const TexCacheKey& k) const noexcept {
+      return std::hash<u64>{}(k.id) ^ (static_cast<size_t>(k.mode) * 0x9E3779B97F4A7C15ull);
+    }
+  };
+  std::unordered_map<TexCacheKey, rhi::TextureId, TexCacheHash> texs_;
+  std::array<rhi::SamplerId, 7> filterSamplers_{};
+  int texFilter_ = 5;   // padrao: Anisotropic 8x
+  rhi::SamplerId activeSampler(bool nearest) const {
+    return filterSamplers_[static_cast<size_t>(nearest ? 0 : std::clamp(texFilter_, 0, 6))];
+  }
+  // OpenGL usa GLSL com sampler combinado; D3D12/D3D11/Vulkan usam samplers imutaveis na root signature.
+  void bindMaterialTextures(rhi::ICommandList& c, rhi::TextureId albedo, rhi::TextureId normal, bool nearest) const {
+    const rhi::TextureId a = albedo.isNull() ? white_ : albedo;
+    const rhi::TextureId n = normal.isNull() ? white_ : normal;
+    if (dev_->backend() == rhi::Backend::GLES) {
+      const rhi::SamplerId smp = activeSampler(nearest);
+      c.setTextureSampler(0, a, smp);
+      if (normalSlot_) c.setTextureSampler(kNormalMapSlot, n, smp);
+    } else {
+      c.setTexture(0, a);
+      if (normalSlot_) c.setTexture(kNormalMapSlot, n);
+    }
+  }
   rhi::TextureId white_;
   rhi::TextureId makeWhite() { const u8 px[4] = {255, 255, 255, 255}; return dev_->createTexture({1, 1, 1, rhi::Format::RGBA8, false}, px); }
   Draw makeDraw(const GpuMesh* g, const Mat4& world, const Material& mat) {
     f32 tw = 0, th = 0;
     if (white_.isNull() && dev_) white_ = makeWhite();
-    const rhi::TextureId tex = textureFor(mat.albedoMap, tw, th);
+    const render::MipMode albedoMode = mat.alphaCutoff > 0.f ? render::MipMode::AlphaCutoff : render::MipMode::Color;
+    const rhi::TextureId tex = textureFor(mat.albedoMap, tw, th, albedoMode, mat.alphaCutoff > 0.f ? mat.alphaCutoff : 0.5f);
     // Normal map do material: so cria/usa textura se o pipeline tem o slot; sem mapa fica a textura branca (nao e lida: forca 0).
     f32 nw = 0, nh = 0;
-    rhi::TextureId ntex = normalSlot_ && mat.normalMap ? textureFor(mat.normalMap, nw, nh) : white_;
+    rhi::TextureId ntex = normalSlot_ && mat.normalMap ? textureFor(mat.normalMap, nw, nh, render::MipMode::Normal) : white_;
     if (nw <= 0.f) ntex = white_;   // textura invalida: sem normal map
     Draw d{g, world, mat, tex, tw, th, ntex};
     if (nw <= 0.f) d.mat.normalMap = nullptr;   // marca "sem mapa" (makeInstanceGPU zera a forca)
@@ -3897,7 +4000,7 @@ private:
     // forca do normal map + alpha cutoff empacotados em fogParams.w.
     inst.pad = d.mat.uvTiling[0];
     inst.texInfo[0] = d.tw; inst.texInfo[1] = d.th;
-    inst.texInfo[2] = render::packShaderInfo(d.tw > 0.f, d.mat.shaderMode, d.mat.clearcoat, d.mat.transmission, 3u, d.mat.sspEnabled);
+    inst.texInfo[2] = render::packShaderInfo(d.tw > 0.f, d.mat.shaderMode, d.mat.clearcoat, d.mat.transmission, 3u, d.mat.sspEnabled, d.mat.textureNearest);
     inst.texInfo[3] = d.mat.uvTiling[1];
     inst.emissive[0] = d.mat.emissive.x; inst.emissive[1] = d.mat.emissive.y; inst.emissive[2] = d.mat.emissive.z;
     inst.emissive[3] = d.mat.uvOffset[0];
@@ -3932,9 +4035,10 @@ private:
       const render::EmMaterialKey& k = em_->material(em_->groups()[g].material);
       f32 tw = 0.f, th = 0.f;
       EmGroupDraw& d = emGroupDraw_[g];
-      d.tex = k.albedo ? textureFor(static_cast<const Texture*>(k.albedo), tw, th) : white_;
-      d.ntex = (normalSlot_ && k.normal) ? textureFor(static_cast<const Texture*>(k.normal), tw, th) : white_;
+      d.tex = k.albedo ? textureFor(static_cast<const Texture*>(k.albedo), tw, th, render::MipMode::Color) : white_;
+      d.ntex = (normalSlot_ && k.normal) ? textureFor(static_cast<const Texture*>(k.normal), tw, th, render::MipMode::Normal) : white_;
       d.ds = k.doubleSided && !pipeEmDs_.isNull();
+      d.nearest = k.textureNearest;
       emHasDs_ = emHasDs_ || d.ds;
     }
     emGroupSerial_ = serial;
@@ -3959,10 +4063,7 @@ private:
         }
       }
       const render::EmMeshRecord& mr = em_->mesh(gr.mesh);
-      if (withTex) {
-        c.setTexture(0, gd.tex.isNull() ? white_ : gd.tex);
-        if (normalSlot_) c.setTexture(kNormalMapSlot, gd.ntex.isNull() ? white_ : gd.ntex);
-      }
+      if (withTex) bindMaterialTextures(c, gd.tex, gd.ntex, gd.nearest);
       for (u32 l = 0; l < mr.lodCount; ++l) {
         bindBatch(c, gr.rangeStart + l * gr.cap);
         c.drawIndexedIndirect(argsBuf, (g * render::kEmMaxLods + l) * static_cast<u32>(sizeof(rhi::DrawIndexedIndirectArgs)));

@@ -350,7 +350,137 @@ int main(int argc, char** argv) {
   const bool trOk = trRan && bgRan && gpuHalfR > bgR + 8 && gpuHalfR < solidR - 8 && std::abs(gpuHalfR - cpuHalfR) <= 25;
   std::printf("transparencia: centro vermelho solido=%.0f meio=%.0f fundo=%.0f | cpu meio=%.0f\n", solidR, gpuHalfR, bgR, cpuHalfR);
   const bool brightOk = brRan && brightHalo < 40;   // objeto claro sem emissao: sem halo
-  const bool ok = shadowOk && (pointOk || gl) && aoOk && (emOk || gl) && brightOk && trOk && gCount > 2000 && iou > 0.85 && texOk && debug().count(Severity::Error) == 0;
+  // Filtro e mipmaps (Q-171, secao F):
+  // 1) Nearest vs Bilinear: textura 2x1 (preto/branco) ampliada; na fronteira central, Nearest da salto brusco e Bilinear suaviza.
+  bool filterNearOk = false;
+  {
+    Texture bw; bw.w = 2; bw.h = 1; bw.id = 9002; bw.rgba = {0, 0, 0, 255, 255, 255, 255, 255};
+    Camera top; top.eye = {0, 2.5f, 0}; top.target = {0, 0, 0}; top.up = {0, 0, -1};
+    Material fm{{1, 1, 1}, 0.9f, 0.f, false, false}; fm.albedoMap = &bw; fm.shaderMode = 1;
+    const Mesh pl = Mesh::plane(1.f);
+    auto r = aoRigFor(false);
+    const Mat4 tv = Mat4::lookAt(top.eye, top.target, top.up), tp4 = top.projection(320, 180);
+    auto runF = [&](int fmode, std::vector<u8>& img) {
+      gpu.setTextureFilter(fmode);
+      gpu.begin(top, {0, 0, 0});
+      if (!gpu.setLighting(*r, tv, tp4)) return false;
+      gpu.draw(pl, Mat4{}, fm);
+      gpu.end(); dev->present();
+      u32 fw = 0, fh = 0; gpu.readback(img, fw, fh);
+      return img.size() == 320u * 180u * 4u;
+    };
+    std::vector<u8> nearImg, bilImg;
+    if (runF(0, nearImg) && runF(1, bilImg)) {
+      const size_t row = 90u * 320u * 4u;
+      const int nL = nearImg[row + 159u * 4u], nR = nearImg[row + 160u * 4u];
+      const int bL = bilImg[row + 159u * 4u], bR = bilImg[row + 160u * 4u];
+      const int nDiff = std::abs(nR - nL), bDiff = std::abs(bR - bL);
+      filterNearOk = (nDiff > 100) && (bDiff < nDiff);
+      std::printf("filtro nearest x bilinear: diff near=%d bil=%d\n", nDiff, bDiff);
+    }
+    gpu.setTextureFilter(5);
+  }
+  // 2) Mipmaps / Anisotropia: plano inclinado com xadrez 1x1 texel distante; Nearest tem alta variancia, Aniso 8x converge.
+  bool filterMipOk = false;
+  {
+    Texture chk; chk.w = 64; chk.h = 64; chk.id = 9003; chk.rgba.resize(64u * 64u * 4u);
+    for (u32 y = 0; y < 64; ++y) for (u32 x = 0; x < 64; ++x) {
+      const u8 v = ((x ^ y) & 1u) ? 255u : 0u;
+      const size_t i = (static_cast<size_t>(y) * 64u + x) * 4u;
+      chk.rgba[i] = chk.rgba[i + 1] = chk.rgba[i + 2] = v; chk.rgba[i + 3] = 255u;
+    }
+    Camera farCam; farCam.eye = {0, 1.5f, 12.f}; farCam.target = {0, 0, -4.f};
+    Material cm{{1, 1, 1}, 0.9f, 0.f, false, false}; cm.albedoMap = &chk; cm.shaderMode = 1;
+    cm.uvTiling[0] = 8.f; cm.uvTiling[1] = 8.f;
+    const Mesh farPl = Mesh::plane(20.f);
+    auto r = aoRigFor(false);
+    const Mat4 fv = Mat4::lookAt(farCam.eye, farCam.target, farCam.up), fp = farCam.projection(320, 180);
+    auto runM = [&](int fmode, double& outVar) {
+      gpu.setTextureFilter(fmode);
+      gpu.begin(farCam, {0, 0, 0});
+      if (!gpu.setLighting(*r, fv, fp)) return false;
+      gpu.draw(farPl, Mat4{}, cm);
+      gpu.end(); dev->present();
+      std::vector<u8> img; u32 fw = 0, fh = 0; gpu.readback(img, fw, fh);
+      if (img.size() != 320u * 180u * 4u) return false;
+      double sum = 0.0; int cnt = 0;
+      for (u32 y = 75; y < 90; ++y) for (u32 x = 110; x < 210; ++x) {
+        const size_t i = (static_cast<size_t>(y) * 320u + x) * 4u;
+        sum += std::abs(static_cast<int>(img[i + 4u]) - static_cast<int>(img[i]));
+        ++cnt;
+      }
+      outVar = cnt ? sum / cnt : 0.0;
+      return true;
+    };
+    double nearVar = 0.0, anisoVar = 0.0;
+    if (runM(0, nearVar) && runM(5, anisoVar)) {
+      filterMipOk = (nearVar > 15.0) && (anisoVar < nearVar * 0.5);
+      std::printf("filtro mip/aniso (xadrez distante): var near=%.1f aniso8x=%.1f\n", nearVar, anisoVar);
+    }
+    gpu.setTextureFilter(5);
+  }
+  // 3) Sem costura com tiling 4x4: borda branca / miolo escuro; na linha uv=2.0 (x=160) nao pode cair para mip 1x1 escuro.
+  bool filterSeamOk = false;
+  {
+    Texture border; border.w = 64; border.h = 64; border.id = 9004; border.rgba.resize(64u * 64u * 4u, 0u);
+    for (u32 y = 0; y < 64; ++y) for (u32 x = 0; x < 64; ++x) {
+      const bool edge = (x < 4 || x >= 60);
+      const size_t i = (static_cast<size_t>(y) * 64u + x) * 4u;
+      border.rgba[i] = border.rgba[i + 1] = border.rgba[i + 2] = edge ? 255u : 0u;
+      border.rgba[i + 3] = 255u;
+    }
+    Camera top; top.eye = {0, 2.5f, 0}; top.target = {0, 0, 0}; top.up = {0, 0, -1};
+    Material sm{{1, 1, 1}, 0.9f, 0.f, false, false}; sm.albedoMap = &border; sm.shaderMode = 1;
+    sm.uvTiling[0] = 4.f; sm.uvTiling[1] = 4.f;
+    const Mesh pl = Mesh::plane(1.f);
+    auto r = aoRigFor(false);
+    const Mat4 sv = Mat4::lookAt(top.eye, top.target, top.up), sp = top.projection(320, 180);
+    gpu.setTextureFilter(5);
+    gpu.begin(top, {0, 0, 0});
+    if (gpu.setLighting(*r, sv, sp)) {
+      gpu.draw(pl, Mat4{}, sm);
+      gpu.end(); dev->present();
+      std::vector<u8> img; u32 fw = 0, fh = 0; gpu.readback(img, fw, fh);
+      if (img.size() == 320u * 180u * 4u) {
+        const int seamR = img[(90u * 320u + 160u) * 4u];
+        filterSeamOk = seamR > 100;
+        std::printf("filtro tiling 4x4 (sem costura): R(uv=2.0)=%d\n", seamR);
+      }
+    }
+  }
+  // 4) 3 quadros seguidos com 3000 draws sem batching (texturas distintas): evita regressao de estouro do heap de samplers no D3D12.
+  bool manyDrawsOk = false;
+  {
+    const size_t errBefore = debug().count(Severity::Error);
+    std::vector<Texture> manyTex(3000);
+    for (u32 i = 0; i < 3000; ++i) {
+      manyTex[i].w = 1; manyTex[i].h = 1; manyTex[i].id = 10000u + i;
+      manyTex[i].rgba = {255, 0, 0, 255};
+    }
+    Camera top; top.eye = {0, 2.5f, 0}; top.target = {0, 0, 0}; top.up = {0, 0, -1};
+    const Mesh pl = Mesh::plane(1.f);
+    auto r = aoRigFor(false);
+    const Mat4 tv = Mat4::lookAt(top.eye, top.target, top.up), tp4 = top.projection(320, 180);
+    bool ran = true;
+    for (int fr = 0; fr < 3 && ran; ++fr) {
+      gpu.begin(top, {0, 0, 0});
+      if (!gpu.setLighting(*r, tv, tp4)) { ran = false; break; }
+      for (u32 i = 0; i < 3000; ++i) {
+        Material dm{{1, 1, 1}, 0.9f, 0.f, false, false};
+        dm.albedoMap = &manyTex[i]; dm.shaderMode = 1;
+        gpu.draw(pl, Mat4{}, dm);
+      }
+      gpu.end(); dev->present();
+    }
+    std::vector<u8> img; u32 mw = 0, mh = 0;
+    const bool rd = ran && gpu.readback(img, mw, mh) && img.size() == 320u * 180u * 4u;
+    const size_t c = (90u * 320u + 160u) * 4u;
+    manyDrawsOk = rd && gpu.draws() >= 3000u && img[c] > 150 && img[c + 1] < 50 && img[c + 2] < 50 &&
+                  debug().count(Severity::Error) == errBefore;
+    std::printf("3000 draws x 3 quadros: draws=%u R=%d G=%d B=%d ok=%d\n", gpu.draws(), rd ? img[c] : 0, rd ? img[c + 1] : 0, rd ? img[c + 2] : 0, manyDrawsOk ? 1 : 0);
+    for (const auto& t : manyTex) gpu.forgetTexture(t.id);
+  }
+  const bool ok = shadowOk && (pointOk || gl) && aoOk && (emOk || gl) && brightOk && trOk && gCount > 2000 && iou > 0.85 && texOk && filterNearOk && filterMipOk && filterSeamOk && manyDrawsOk && debug().count(Severity::Error) == 0;
   if (ok && glPending) std::printf("PENDENTE (OpenGL): sombra pontual e bloom ainda nao batem com o Vulkan; o resto passou\n");
   else std::printf(ok ? "OK\n" : "FALHA: imagem da GPU diverge do esperado\n");
   gpu.shutdown(); // libera recursos antes de destruir o dispositivo

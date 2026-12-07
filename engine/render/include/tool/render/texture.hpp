@@ -19,12 +19,16 @@ struct Texture {
   u64 id = 0;                 // identificador unico (chave do cache da GPU); 0 = nao carregada
   std::vector<u8> rgba;       // w * h * 4 bytes, linha a linha de cima para baixo
   std::vector<u8> bc1;        // opcional (NTBC -> BC1_UNORM): ((w+3)/4)*((h+3)/4)*8 bytes (8x menos VRAM)
+  std::vector<u8> bc4;        // opcional (NTBC v2 -> BC4_UNORM): ((w+3)/4)*((h+3)/4)*8 bytes
 
   bool hasBc1() const {
     return w > 0 && h > 0 && bc1.size() == static_cast<size_t>((w + 3u) / 4u) * ((h + 3u) / 4u) * 8u;
   }
-  // true se as dimensoes batem com o tamanho do buffer de pixels (RGBA8 ou BC1/NTBC).
-  bool valid() const { return (w > 0 && h > 0 && rgba.size() == static_cast<size_t>(w) * h * 4) || hasBc1(); }
+  bool hasBc4() const {
+    return w > 0 && h > 0 && bc4.size() == static_cast<size_t>((w + 3u) / 4u) * ((h + 3u) / 4u) * 8u;
+  }
+  // true se as dimensoes batem com o tamanho do buffer de pixels (RGBA8, BC1 ou BC4).
+  bool valid() const { return (w > 0 && h > 0 && rgba.size() == static_cast<size_t>(w) * h * 4) || hasBc1() || hasBc4(); }
 
   // Le o texel de (u, v) em RGBA. Vazio se a textura nao for valida (out fica com branco).
   void texel(f32 u, f32 v, u8 out[4]) const {

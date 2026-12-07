@@ -22,7 +22,7 @@ cbuffer RtReflCB : register(b0) {
 struct RtInstInfo {
   float4 albedoRough;   // rgb = albedo linear, w = roughness
   float4 emissiveMetal; // rgb = emissive linear, w = metallic
-  float4 layer;         // x = bits de reflexo (bit 0 = recebe, bit 1 = aparece em reflexos), igual ao GBuf.z do SSR
+  float4 layer;         // reservado (mantem layout de 48 bytes)
 };
 
 struct RtLocalLight {
@@ -128,33 +128,20 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
         if (dot(cone, N) > 0.05) R = cone;
       }
 
-      // Filtro de camadas (igual ao SSR): objeto cujo bit "aparece em reflexos" esta desligado e atravessado. Ate 4 trechos
-      // do mesmo raio: a cada objeto atravessado o raio continua do outro lado, com o alcance que sobra.
-      const float rayMax = max(1.0, fwd.w);
-      float totalT = 0.0;
-      float3 segO = origin;
-      uint hitInst = 0u;
-      bool isHit = false;
-      [loop] for (uint pass = 0u; pass < 4u; ++pass) {
-        RayDesc seg;
-        seg.Origin = segO;
-        seg.Direction = R;
-        seg.TMin = (pass == 0u) ? 0.002 : 0.01;
-        seg.TMax = rayMax - totalT;
-        if (seg.TMax <= 0.01) break;
-        RayQuery<RAY_FLAG_NONE> rq;
-        rq.TraceRayInline(SceneTlas, RAY_FLAG_NONE, 0xFF, seg);
-        while (rq.Proceed()) { }
-        if (rq.CommittedStatus() != COMMITTED_TRIANGLE_HIT) break;
-        const float segT = rq.CommittedRayT();
-        const uint inst = rq.CommittedInstanceID();
-        totalT += segT;
-        if ((((uint)(RtInst[inst].layer.x + 0.5)) & 2u) != 0u) { isHit = true; hitInst = inst; break; }
-        segO = segO + R * segT;
-      }
+      // Reflexo RT obedece apenas a rtLayerMask (TLAS); visibleInReflections ("Shows in SSR") vale so para o SSR.
+      RayDesc seg;
+      seg.Origin = origin;
+      seg.Direction = R;
+      seg.TMin = 0.002;
+      seg.TMax = max(1.0, fwd.w);
+      RayQuery<RAY_FLAG_NONE> rq;
+      rq.TraceRayInline(SceneTlas, RAY_FLAG_NONE, 0xFF, seg);
+      while (rq.Proceed()) { }
+      const bool isHit = (rq.CommittedStatus() == COMMITTED_TRIANGLE_HIT);
+      const uint hitInst = isHit ? rq.CommittedInstanceID() : 0u;
+      const float hitT = isHit ? rq.CommittedRayT() : 0.0;
 
       if (isHit) {
-        const float hitT = totalT;
         const float3 hitP = origin + R * hitT;
         float3 hitCol = float3(0.0, 0.0, 0.0);
         bool usedScreen = false;

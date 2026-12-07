@@ -59,14 +59,14 @@ void TestRequestsFollowTheRows() {
   CHECK(editor::mainmenu::requestAt(0, 5).command == Command::None);   // separador
   CHECK(editor::mainmenu::requestAt(0, 99).command == Command::None);  // fora de faixa
   CHECK(editor::mainmenu::requestAt(9, 0).command == Command::None);   // menu inexistente
-  CHECK(editor::mainmenu::requestAt(4, 6).command == Command::Settings);
-  CHECK(editor::mainmenu::requestAt(4, 6).tab == editor::settings_model::kTabLanguage);
+  CHECK(editor::mainmenu::requestAt(4, 7).command == Command::Settings);
+  CHECK(editor::mainmenu::requestAt(4, 7).tab == editor::settings_model::kTabLanguage);
 }
 
 void TestSettingsTabsFromOptionsMenu() {
   current = "TestSettingsTabsFromOptionsMenu";
   // Nome da aba que cada linha do menu Options tem de abrir (nomes, e nao indices: as abas ja mudaram de ordem).
-  const char* const expectedTabs[] = {"Interface", "Graphics API", "Project", "Physics", "Light and Shadows", "Raytracing", "Language", "Project", "Export Settings"};
+  const char* const expectedTabs[] = {"Interface", "Graphics API", "Project", "Physics", "Light", "Shadows", "Raytracing", "Language", "Project", "Export Settings"};
   for (std::size_t i = 0; i < std::size(expectedTabs); ++i) {
     const auto request = editor::mainmenu::requestAt(4, i);
     CHECK(request.command == Command::Settings);

@@ -65,6 +65,10 @@ inline std::vector<Entry> build() {
   TS_INT("fsrQuality", fsrQuality, 0, kFsrQualityCount - 1);
   TS_FLOAT("fsrSharpness", fsrSharpness, 0.0, 1.0);
   TS_FLOAT("fsrCustomScale", fsrCustomScale, 0.5, 1.0);
+  add("textureFilter", Kind::Enum, 0, 6,
+      [](const RS& r) { return static_cast<double>(clampTextureFilter(r.textureFilter)); },
+      [](RS& r, double v) { r.textureFilter = clampTextureFilter(static_cast<int>(std::llround(v))); },
+      {"nearest", "bilinear", "trilinear", "aniso2", "aniso4", "aniso8", "aniso16"});
   // Light Prism (render.lighting)
   TS_BOOL("shadows", lighting.shadows);
   TS_INT("tier", lighting.tier, 0, 3);
@@ -73,6 +77,9 @@ inline std::vector<Entry> build() {
   TS_FLOAT("shadowDistance", lighting.shadowDistance, 0.0, 5000.0);
   TS_INT("pointShadowLights", lighting.pointShadowLights, 0, 4);
   TS_BOOL("ssao", lighting.ssao);
+  add("aoMethod", Kind::Enum, 0, 1,
+      [](const RS& r) { return r.lighting.aoMethod == 1 ? 1.0 : 0.0; },
+      [](RS& r, double v) { r.lighting.aoMethod = v == 1.0 ? 1 : 0; }, {"gtao", "ssao"});
   TS_INT("ssaoKernel", lighting.ssaoKernel, 1, 32);
   TS_FLOAT("ssaoRadius", lighting.ssaoRadius, 0.01, 5.0);
   TS_FLOAT("ssaoPower", lighting.ssaoPower, 0.1, 4.0);
@@ -88,6 +95,7 @@ inline std::vector<Entry> build() {
   TS_FLOAT("volDistance", lighting.vol.distance, 0.0, 250.0);
   TS_FLOAT("volDust", lighting.volDust, 0.0, 1.0);
   TS_FLOAT("volDustScale", lighting.volDustScale, 0.05, 2.0);
+  TS_FLOAT("volDustSpeed", lighting.volDustSpeed, 0.0, 10.0);
   TS_INT("volSteps", lighting.volSteps, 8, 32);
   TS_BOOL("bloom", lighting.bloom);
   TS_FLOAT("bloomStrength", lighting.bloomStrength, 0.0, 4.0);

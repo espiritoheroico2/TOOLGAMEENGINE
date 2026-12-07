@@ -151,6 +151,7 @@ using Rows = std::vector<Row>;
         case 762: return "Reach of the occlusion effect, in meters.";
         case 763: return "Reduces false darkening on flat surfaces.";
         case 764: return "Strength of the occlusion darkening.";
+        case 765: return "Chooses the ambient occlusion method: GTAO (GPU Vulkan/D3D12) or SSAO (classic, also used on OpenGL and CPU).";
         case 770: return "Master switch for Ray Tracing (Light Prism BVH & GPU DXR / Vulkan RayQuery).";
         case 3600: return "Replaces cascaded sun shadows with ray-traced sun shadows (GPU DXR/Vulkan & Light Prism).";
         case 3601: return "Maximum distance in meters for ray-traced sun shadow occluders.";
@@ -193,6 +194,7 @@ using Rows = std::vector<Row>;
         case 864: return "Expand or collapse Render Layers that appear in screen-space reflections.";
         case 865: return "Applies the stylized 3-tone Subsurface Prismatic (SSP) curve globally in Light Prism.";
         case 866: return "Opens the Subsurface Prismatic curve editor window.";
+        case 3908: return "Speed multiplier for the volumetric dust motion (0 = still, 1 = default speed).";
         case 880: case 881: case 882: return "Background clear color of the 2D scene view.";
         // Sound
         case 890: return "Audio sample format used by the engine mixer.";

@@ -1,6 +1,6 @@
 // ToolEngine - luz volumetrica (docs/planos/66): parametros e matematica de CPU. A marcha fica em volumetric.hlsl.
 //
-// Cada luz escolhe entre desligada, ajustes globais (Settings > Lighting) ou proprios. A "janela de luz" (LightWindow) e um
+// Cada luz escolhe entre desligada, ajustes globais (Settings > Advanced Light) ou proprios. A "janela de luz" (LightWindow) e um
 // retangulo posto num vao: o feixe do sol sai dele com comprimento proprio, o que a marcha do sol sozinha nao sabe medir
 // (o mapa de sombra diz se um ponto esta iluminado, nao a que distancia fica a abertura).
 #pragma once

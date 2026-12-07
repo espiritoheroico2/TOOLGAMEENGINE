@@ -1043,6 +1043,7 @@ class InspectorPanel {
         nextRow();
         slider(T("Alpha cutoff"), &ma.alphaCutoff, {0.f, 1.f});
         check(T("Double sided"), ma.doubleSided, [&ma, saveNow](bool on) { ma.doubleSided = on; saveNow(); });
+        check(T("Pixel art (no filtering)"), ma.textureNearest, [&ma, saveNow](bool on) { ma.textureNearest = on; saveNow(); });
         swatch(T("Emission color"), ma.emissive, true, &ma.emissive[3]);
         slider(T("Emission intensity"), &ma.emissiveStrength, {0.f, 50.f});
         endSection();
@@ -2369,7 +2370,7 @@ class InspectorPanel {
                         Control& r2 = add(Kind::Check, rect(innerX_ + half, y_, half, Metrics::kRowH), nextKey());
                         r2.checked = l.visibleInReflections;
                         r2.setB = [&l, saveLayers](bool on) { l.visibleInReflections = on; saveLayers(); };
-                        canvas_.addText(innerX_ + half + Metrics::kCheckBox + Metrics::kCheckGap, y_ + 5.f, T("Shows in reflections"), Metrics::kSmallFont,
+                        canvas_.addText(innerX_ + half + Metrics::kCheckBox + Metrics::kCheckGap, y_ + 5.f, T("Shows in SSR"), Metrics::kSmallFont,
                                         theme_.text, half - Metrics::kCheckBox - Metrics::kCheckGap);
                         nextRow();
                     }

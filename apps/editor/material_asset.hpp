@@ -32,6 +32,7 @@ struct MaterialAsset {
   float uvTiling[2] = {1.f, 1.f};           // repeticoes da textura em U/V; > 0
   float uvOffset[2] = {0.f, 0.f};           // deslocamento da UV
   float alphaCutoff = 0.f;                  // 0..1; > 0 descarta pixels com alfa menor (so vale em Blend::Alpha)
+  bool textureNearest = false;              // true: forca filtro Nearest (pixel art)
 };
 
 // True se o nome do shader esta na biblioteca suportada (pbr, unlit, glossy, reflective, hologram, toon, emissive).
@@ -121,6 +122,7 @@ inline bool fromJson(const std::string& text, MaterialAsset& out, std::string& e
   const auto& of = (*j)["uvOffset"].items();
   for (size_t i = 0; i < 2 && i < of.size(); ++i) m.uvOffset[i] = static_cast<float>(of[i].asNumber(m.uvOffset[i]));
   m.alphaCutoff = static_cast<float>((*j)["alphaCutoff"].asNumber(m.alphaCutoff));
+  m.textureNearest = (*j)["textureNearest"].asBool(m.textureNearest);
   out = clamped(std::move(m));
   return true;
 }
@@ -151,6 +153,7 @@ inline std::string toJson(const MaterialAsset& m) {
   for (float v : m.uvOffset) of.push(static_cast<double>(v));
   j.set("uvOffset", of);
   j.set("alphaCutoff", static_cast<double>(m.alphaCutoff));
+  j.set("textureNearest", m.textureNearest);
   return j.dump();
 }
 

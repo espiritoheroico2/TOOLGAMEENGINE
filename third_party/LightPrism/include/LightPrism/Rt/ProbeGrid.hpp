@@ -70,6 +70,7 @@ struct ProbeStats {
 // Flags empacotados nos 16 bits baixos de uint[0] do PackGpu.
 constexpr uint16_t kProbeFlagValid = 1u << 0;
 constexpr uint16_t kProbeFlagDead  = 1u << 1;
+// Bits 2..7: parede entre a sonda e a vizinha axial (-X, +X, -Y, +Y, -Z, +Z).
 constexpr uint32_t kProbeGpuUints = 80;
 
 class ProbeGrid {
@@ -123,6 +124,7 @@ private:
         float m2[kVisTexels]{};
         Vec3 offset{0, 0, 0};
         uint32_t count = 0;
+        uint8_t wallMask = 0;
         bool dead = false;
         bool relocated = false;
     };

@@ -35,6 +35,7 @@ int main() {
   // Ida e volta: valores diferentes do padrao sobrevivem.
   info.render.frustumCull = false;
   info.render.drawDistance = 123.f;
+  info.render.textureFilter = 6;
   info.physics.enabled = false;
   info.physics.gravity[1] = -3.f;
   info.physics.solverIterations = 20;
@@ -47,14 +48,14 @@ int main() {
 
   editor::SceneFile back;
   CHECK(cp::load(items[1].path, back, err));
-  CHECK(!back.render.frustumCull && back.render.drawDistance == 123.f);
+  CHECK(!back.render.frustumCull && back.render.drawDistance == 123.f && back.render.textureFilter == 6);
   CHECK(!back.physics.enabled && back.physics.gravity[1] == -3.f && back.physics.solverIterations == 20 && back.physics.stepHz == 120);
 
   // Arquivo com so uma parte (sem "physics"): o que falta volta ao padrao; arquivo invalido nao mexe em info.
   CHECK(editor::writeTextFile(fs::path(dir) / "Configs" / "parcial.json", R"({"render":{"frustumCull":false}})"));
   editor::SceneFile part; part.physics.stepHz = 30;
   CHECK(cp::load((fs::path(dir) / "Configs" / "parcial.json").string(), part, err));
-  CHECK(!part.render.frustumCull && part.physics.stepHz == 60 && part.physics.enabled);
+  CHECK(!part.render.frustumCull && part.render.textureFilter == 5 && part.physics.stepHz == 60 && part.physics.enabled);
   CHECK(editor::writeTextFile(fs::path(dir) / "Configs" / "ruim.json", "nao e json"));
   editor::SceneFile keep; keep.physics.stepHz = 90;
   CHECK(!cp::load((fs::path(dir) / "Configs" / "ruim.json").string(), keep, err) && keep.physics.stepHz == 90);

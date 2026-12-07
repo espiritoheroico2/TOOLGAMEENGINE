@@ -2,7 +2,7 @@
 //
 // O modelo antigo (Forward+ proprio, atenuacao, cascatas e espaco de clusters) foi REMOVIDO: quem calcula luzes,
 // clusters, cascatas de sombra e a BRDF e a LightPrism. Este arquivo so faz a ponte:
-//   - Light / LightingSettings: o que a engine guarda na cena e nas configuracoes (Settings > Lighting);
+//   - Light / LightingSettings: o que a engine guarda na cena e nas configuracoes (Settings > Light e Shadows);
 //   - LightRig: converte a cena para as descricoes da LightPrism, monta o quadro (BuildFrame) e as cascatas (ComputeCsm)
 //     e calcula a luz ambiente (SH9 da LightPrism).
 // Os renderizadores (SoftRenderer na CPU e GpuRenderer no Diligent) recebem um LightFrame e so consomem o resultado.
@@ -47,7 +47,7 @@ inline const LightPrism::Ibl::BrdfLut& sharedBrdfLut() {
   return lut;
 }
 
-// Configuracao de iluminacao da CENA (Settings > Lighting, salva no project.json em render.lighting).
+// Configuracao de iluminacao da CENA (Settings > Light, Shadows e Advanced Light, salva no project.json em render.lighting).
 // Presets: tier 0 Mobile, 1 Baixo, 2 Medio, 3 Alto (MakeQualitySettings da LightPrism). Com custom = true, os campos
 // abaixo valem no lugar do preset (cada um e um parametro direto da LightPrism).
 struct LightingSettings {
@@ -77,6 +77,7 @@ struct LightingSettings {
   // Oclusao ambiente: GTAO em meia resolucao na GPU (Light Prism Post/Gtao), SSAO no OpenGL e na CPU. Escurece so a luz ambiente.
   // Os nomes ssao* ficam pelos projetos ja salvos.
   bool ssao = true;
+  int aoMethod = 0;                     // 0 = GTAO, 1 = SSAO
   u32 ssaoKernel = 16;                  // 1..LightPrism::Ssao::kMaxKernel
   f32 ssaoRadius = 0.5f;                // metros
   f32 ssaoBias = 0.025f;                // metros (mais o biasPerMeter da Light Prism)
@@ -100,6 +101,7 @@ struct LightingSettings {
   VolumetricParams vol;
   f32 volDust = 0.f;                    // 0..1: irregularidade da poeira no ar
   f32 volDustScale = 0.25f;             // 0.05..2 (1/m): maior = graos menores
+  f32 volDustSpeed = 1.f;               // 0..10: 1 = velocidade padrao, 0 = parada
   u32 volSteps = 8;                    // 8..32: passos do sol por pixel (ponto, spot e janela usam metade, no minimo 8)
   // Ray tracing (CPU): oclusao ambiente por raios reais (BVH da LightPrism) no lugar do SSAO. So o renderizador de software;
   // sombras do sol e objetos de voxel ainda nao sao ray traced.
@@ -237,6 +239,7 @@ struct LightFrame {
   std::vector<int> pointShadowOf;
   std::vector<int> spotShadowOf;
   bool ssaoOn = false;                   // SSAO ligado neste quadro (LightingSettings::ssao)
+  int aoMethod = 0;                      // 0 = GTAO, 1 = SSAO
   LightPrism::Ssao::SsaoConfig ssao{};
   LightPrism::Gtao::GtaoConfig gtao{};
   bool ssrOn = false;                    // SSR ligado neste quadro (LightingSettings::ssr)
@@ -266,7 +269,7 @@ struct LightFrame {
   Vec3 volSunColor{};                    // cor * intensidade * tom * intensidade do feixe
   std::vector<VolumetricLocal> volLocals;   // ate kMaxVolumetricLocals
   std::vector<LightWindow> volWindows;      // ate kMaxLightWindows; so com sol
-  f32 volDust = 0.f, volDustScale = 0.25f;
+  f32 volDust = 0.f, volDustScale = 0.25f, volDustSpeed = 1.f;
   u32 volSteps = 8;
   f32 ssrStrength = 1.f, ssrMaxDist = 40.f, ssrThickness = 0.14f;
   f32 ssrRoughCutoff = 0.55f, ssrBlur = 1.f;
@@ -368,7 +371,7 @@ public:
     out_.sun = v.sun; out_.hasSun = haveSun && v.sun.intensity > 0.f;
     if (haveSun) out_.sunToward = Vec3{-sunDir.x, -sunDir.y, -sunDir.z};
     out_.globals = v.globals; out_.droppedLights = v.droppedLights;
-    out_.ssaoOn = cfg_.ssao; out_.ssao = makeSsaoConfig(cfg_); out_.gtao = makeGtaoConfig(cfg_);
+    out_.ssaoOn = cfg_.ssao; out_.aoMethod = std::clamp(cfg_.aoMethod, 0, 1); out_.ssao = makeSsaoConfig(cfg_); out_.gtao = makeGtaoConfig(cfg_);
     const bool rtOn = cfg_.rayTracing;
     out_.rtBackend = std::clamp(cfg_.rtBackend, 0, 3);
     out_.rtScale = std::clamp(cfg_.rtScale, 0, 2);
@@ -493,6 +496,7 @@ private:
     out_.volSunOn = false; out_.volLocals.clear(); out_.volWindows.clear();
     out_.volDust = std::clamp(cfg_.volDust, 0.f, 1.f);
     out_.volDustScale = std::clamp(cfg_.volDustScale, 0.05f, 2.f);
+    out_.volDustSpeed = std::clamp(cfg_.volDustSpeed, 0.f, 10.f);
     out_.volSteps = std::clamp<u32>(cfg_.volSteps, 8u, 32u);
     auto mul = [](const Vec3& a, const Vec3& b) { return Vec3{a.x * b.x, a.y * b.y, a.z * b.z}; };
     const Vec3 fwd{-view.m[0][2], -view.m[1][2], -view.m[2][2]};

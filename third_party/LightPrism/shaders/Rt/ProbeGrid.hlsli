@@ -63,13 +63,47 @@ float3 ProbeEvalSh(uint base, uint4 r0, float3 n) {
     return max(e, 0.0f);
 }
 
+float ProbeSeen(ProbeGridParams g, uint base, float3 probe, float3 n, float3 pv, float plane) {
+    float3 toProbe = probe - pv;
+    float dist = length(toProbe);
+    float bf = dist > 1e-5f ? (dot(toProbe, n) / dist + 1.0f) * 0.5f : 1.0f;
+    float seen = max(0.2f, bf * bf) * max(0.01f, saturate(plane));   // atras do plano da superficie nao conta
+    float2 m = ProbeMoments(base, -toProbe);
+    if (dist > m.x) {
+        float var = min(max(m.y - m.x * m.x, 1e-3f), g.maxVisSigma * g.maxVisSigma);
+        float dd = dist - m.x;
+        float vis = var / (var + dd * dd);
+        seen *= max(vis * vis * vis, 1e-4f);
+    }
+    if (seen < 0.2f) seen *= seen * seen * 25.0f;   // sonda quase tapada some de vez
+    return seen;
+}
+
+void ProbeBsplineAxis(float q, int dim, out int4 idx, out float4 w) {
+    float qc = clamp(q, 0.0f, float(dim - 1));
+    int b = min(int(floor(qc)), dim - 1);
+    float t = qc - float(b);
+    float om = 1.0f - t;
+    w = float4(
+        (om * om * om) * (1.0f / 6.0f),
+        ((3.0f * t - 6.0f) * t * t + 4.0f) * (1.0f / 6.0f),
+        (((-3.0f * t + 3.0f) * t + 3.0f) * t + 1.0f) * (1.0f / 6.0f),
+        (t * t * t) * (1.0f / 6.0f));
+    idx = int4(b - 1, b, b + 1, b + 2);
+    // Sondas presas na borda somam peso no indice valido para nao contar a mesma sonda duas vezes.
+    if (idx.x < 0) { w.y += w.x; w.x = 0.0f; idx.x = 0; }
+    if (idx.w >= dim) { w.z += w.w; w.w = 0.0f; idx.w = dim - 1; }
+    if (idx.z >= dim) { w.y += w.z; w.z = 0.0f; idx.z = dim - 1; }
+}
+
 // Irradiancia/pi em `p`. `toViewer` = recuo em metros na direcao da camera (ProbeGridDesc::viewBias, no maximo metade da distancia).
-// Devolve false se nenhuma das 8 sondas vizinhas serve.
+// Devolve false se nenhuma das sondas vizinhas serve.
 bool ProbeIrradiance(ProbeGridParams g, float3 p, float3 n, float3 toViewer, out float3 e) {
     float3 q = (p + n * g.surfaceBias - g.origin) / g.spacing;   // ja afastado: parede no plano das sondas cairia na celula do outro lado
+    float3 pv = p + n * g.surfaceBias + toViewer;
     int3 c0 = clamp(int3(floor(q)), 0, int3(g.dim) - 2);
     float3 f = saturate(q - float3(c0));
-    float3 pv = p + n * g.surfaceBias + toViewer;
+
     float3 sum = 0.0f;
     float wsum = 0.0f;
     [loop] for (int c = 0; c < 8; ++c) {
@@ -82,23 +116,53 @@ bool ProbeIrradiance(ProbeGridParams g, float3 p, float3 n, float3 toViewer, out
         if ((r0.x & 3u) != 1u) continue;   // bit 0 = valida, bit 1 = desligada (dentro de geometria)
 
         float3 off = float3(f16tof32(r0.x >> 16), ProbeHalf2(r0.y));
-        float3 probe = g.origin + float3(ci) * g.spacing + off, toProbe = probe - pv;
-        float dist = length(toProbe);
-        float bf = dist > 1e-5f ? (dot(toProbe, n) / dist + 1.0f) * 0.5f : 1.0f;
-        float seen = max(0.2f, bf * bf) * max(0.01f, saturate(dot(probe - p, n) / g.spacing * 5.0f + 0.5f));   // atras do plano da superficie nao conta
-        float2 m = ProbeMoments(base, -toProbe);
-        if (dist > m.x) {
-            float var = min(max(m.y - m.x * m.x, 1e-3f), g.maxVisSigma * g.maxVisSigma);
-            float dd = dist - m.x;
-            float vis = var / (var + dd * dd);
-            seen *= max(vis * vis * vis, 1e-4f);
-        }
-        if (seen < 0.2f) seen *= seen * seen * 25.0f;   // sonda quase tapada some de vez
-        float w = max(tri * seen, 1e-12f);
+        float3 probe = g.origin + float3(ci) * g.spacing + off;
+        float plane = dot(probe - p, n) / g.spacing * 5.0f + 0.5f;
+        float w = max(tri * ProbeSeen(g, base, probe, n, pv, plane), 1e-12f);
         sum += ProbeEvalSh(base, r0, n) * w;
         wsum += w;
     }
     e = sum / max(wsum, 1e-6f);   // nenhuma sonda enxerga o ponto: fica escuro, em vez de receber a luz do outro lado da parede
+
+    const float kLowConf = 0.025f;
+    if (wsum < kLowConf) {
+        // Confianca baixa na quina: B-spline cubica nas 4x4x4 sondas ao redor, mantendo visibilidade e plano do ponto real.
+        int4 ix, iy, iz;
+        float4 wx, wy, wz;
+        ProbeBsplineAxis(q.x, int(g.dim.x), ix, wx);
+        ProbeBsplineAxis(q.y, int(g.dim.y), iy, wy);
+        ProbeBsplineAxis(q.z, int(g.dim.z), iz, wz);
+
+        float3 sum1 = 0.0f;
+        float wsum1 = 0.0f;
+        [loop] for (int oz = 0; oz < 4; ++oz) {
+            if (wz[oz] <= 0.0f) continue;
+            [loop] for (int oy = 0; oy < 4; ++oy) {
+                float wyz = wy[oy] * wz[oz];
+                if (wyz <= 0.0f) continue;
+                [loop] for (int ox = 0; ox < 4; ++ox) {
+                    float bw = wx[ox] * wyz;
+                    if (bw <= 0.0f) continue;
+                    uint3 ci = uint3(ix[ox], iy[oy], iz[oz]);
+                    uint base = (ci.x + g.dim.x * (ci.y + g.dim.y * ci.z)) * kProbeRows;
+                    uint4 r0 = LP_PROBE_BUFFER[base];
+                    if ((r0.x & 3u) != 1u) continue;
+                    float3 off = float3(f16tof32(r0.x >> 16), ProbeHalf2(r0.y));
+                    float3 probe = g.origin + float3(ci) * g.spacing + off;
+                    float plane = dot(probe - p, n) / g.spacing * 5.0f + 0.5f;
+                    if (plane <= 0.0f) continue;
+                    float w = bw * ProbeSeen(g, base, probe, n, pv, plane);
+                    sum1 += ProbeEvalSh(base, r0, n) * w;
+                    wsum1 += w;
+                }
+            }
+        }
+        float3 e1 = sum1 / max(wsum1, 1e-3f);   // piso maior: sondas quase tapadas, somadas, nao viram luz de fora
+        float conf = smoothstep(0.0f, kLowConf, wsum);
+        float better = saturate((wsum1 - wsum) / max(wsum1, 1e-6f));
+        e = lerp(e, e1, (1.0f - conf) * better);
+        wsum = max(wsum, wsum1);
+    }
     return wsum > 0.0f;
 }
 #endif

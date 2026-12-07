@@ -35,6 +35,7 @@
 
 ### Seção: `Anti-aliasing and filtering`
 - [x] **Anti-aliasing (FXAA GPU)** (Dropdown: `Off`, `FXAA`) — Ativo (100% GPU em Vulkan/D3D12/OpenGL)
+- [x] **Texture filtering** (Dropdown: `Nearest (pixel art)`, `Bilinear`, `Trilinear`, `Anisotropic 2x`, `Anisotropic 4x`, `Anisotropic 8x`, `Anisotropic 16x`) — Ativo (padrão `Anisotropic 8x`)
 - [x] **Sharp pixels when enlarging (no smoothing)** (Toggle) — Ativo
 
 ### Seção: `Shadows and ray tracing`
@@ -77,9 +78,70 @@
 
 ---
 
-## Aba 2 — `Lighting and shadows`
+## Luz — categorias `Light`, `Shadows` e `Advanced Light`
 
-### Topo (Culling & Atmosfera da Cena)
+*(Atualizado em 2026-12-07: a antiga `Light and Shadows` virou `Light` e `Shadows`; a oclusão ambiente saiu de `Advanced Light` para `Shadows`. Ver doc 70.)*
+
+### Light > `Sun (Global Light)` *(se houver Global Light na cena)*
+- [x] **Light color** (Color Picker) — Ativo
+- [x] **Intensity** (Slider `0..20`) — Ativo
+- [x] **Direction (azimuth)** (Slider `0..360 deg`) — Ativo
+- [x] **Height (elevation)** (Slider `-10..90 deg`) — Ativo
+- [x] **Ambient light** (Color Picker) — Ativo
+
+### Light > `Ambient and exposure`
+- [x] **Ambient intensity** (Slider `0..4.0`) — Ativo
+- [x] **Pre-exposure** (Slider `0.1..4.0`) — Ativo
+
+### Light > `Point and spot lights`
+- [x] **Max point lights** (Slider `1..16384`) — Ativo
+- [x] **Max spot lights** (Slider `1..4096`) — Ativo
+
+### Light > `Light clusters (Light Prism)`
+- [x] **Custom values (override the preset)** (Toggle) — Ativo
+- [x] **Max lights per cluster** (Slider `1..256`, se Custom) — Ativo
+- [x] **Light indices per cluster** (Slider `1..64`, se Custom) — Ativo
+- [x] **Auto radius cutoff** (Slider `0.0..0.2`, se Custom) — Ativo
+
+### Shadows > `Sun shadows`
+- [x] **Sun casts shadows** (Toggle) — Ativo
+- [x] **Enable shadows light prism** (Toggle) — Ativo
+- [x] **Max shadow distance (m, 0 = camera far)** (Slider `0..500`) — Ativo
+- [x] **Cascade split (0 uniform - 1 logarithmic)** (Slider `0..1`) — Ativo
+- [x] **Cascade blend** (Slider `0..0.5`) — Ativo
+- [x] **Caster extension (m)** (Slider `0..200`) — Ativo
+- [x] **Depth bias (m)** (Slider `0..0.5`) — Ativo
+- [x] **Normal bias (texels)** (Slider `0..4.0`) — Ativo
+- [x] **Snap to texels** (Toggle) — Ativo
+
+### Shadows > `Shadow quality (Light Prism)`
+- [x] **Custom values (override the preset)** (Toggle) — Ativo *(a mesma caixa de Light)*
+- [x] **Shadow cascades** (Slider `1..4`, se Custom) — Ativo
+- [x] **Shadow map resolution (per cascade)** (Dropdown: `512`, `1024`, `2048`, `4096`, se Custom) — Ativo
+- [x] **Edge softness (PCF)** (Dropdown: `1 tap`, `2x2 (4 taps)`, `3x3 (9 taps)`, se Custom) — Ativo
+
+### Shadows > `Point and spot shadows`
+- [x] **Point and spot shadow lights** (Slider `0..4`) — Ativo
+- [x] **Point/spot shadow resolution (per face)** (Dropdown: `128`, `256`, `512`, `1024`) — Ativo
+
+### Shadows > `Ambient Occlusion (GTAO / SSAO)`
+- [x] **Ambient occlusion** (Toggle) — Ativo
+  - [x] **Ambient occlusion method** (Dropdown: `GTAO (half resolution)`, `SSAO (full resolution)`) — no OpenGL e na CPU só há SSAO
+  - [x] **AO samples (8, 16 or 32)** (Slider `8..32`)
+  - [x] **AO radius (m)** (Slider `0.05..3.0`)
+  - [x] **AO bias (m)** (Slider `0..0.2`)
+  - [x] **AO power (contrast)** (Slider `0.1..4.0`)
+
+### Advanced Light
+- [x] **Volumetric light (all lights set to Use global)** (Toggle) — Ativo, sem RT
+  - [x] **Beam intensity** (Slider `0..10`), **Sun beam distance (m)** (`0..250`), **Air density** (`0.001..0.25`), **Directionality** (`-0.9..0.95`)
+  - [x] **Dust amount** (Slider `0..1`), **Dust scale** (`0.05..2`), **Dust speed** (`0..10`, padrao 1), **Beam steps (quality)** (`8..32`)
+- [x] **Global illumination without ray tracing** (Toggle) — Ativo em D3D12 e Vulkan
+  - [x] **Indirect light intensity** (Slider `0..4`)
+  - [x] **Minimum ambient light** (Slider `0..1`, padrao 0.2)
+  - [x] **Probe spacing (m)** (Slider `1..4`)
+
+### Culling, atmosfera e outros itens da antiga aba *(lista anterior, posição não revista)*
 - [x] **Frustum culling** (Toggle) — Ativo
 - [x] **Occlusion culling** (Toggle) — Ativo
 - [x] **Draw distance (0 = each camera's Far)** (Slider `0..20000`) — Ativo
@@ -89,62 +151,13 @@
   - [x] **Fog base height (m)** (Slider `-200..500`)
   - [x] **Height falloff** (Slider `0.0..0.1`)
   - [x] **Max haze opacity** (Slider `0.0..1.0`)
-
-### Seção: `Sun (Global Light)` *(se houver Global Light na cena)*
-- [x] **Light color** (Color Picker) — Ativo
-- [x] **Intensity** (Slider `0..20`) — Ativo
-- [x] **Direction (azimuth)** (Slider `0..360 deg`) — Ativo
-- [x] **Height (elevation)** (Slider `-10..90 deg`) — Ativo
-- [x] **Ambient light** (Color Picker) — Ativo
-- [x] **Sun casts shadows** (Toggle) — Ativo
-
-### Seção: `Light Prism: quality`
-- [x] **Quality preset** (Dropdown: `Mobile`, `Low`, `Medium`, `High`) — Ativo
-- [x] **Custom values (override the preset)** (Toggle) — Ativo
-- [x] **Shadow cascades** (Slider `1..4`, se Custom) — Ativo
-- [x] **Shadow map resolution (per cascade)** (Dropdown: `512`, `1024`, `2048`, `4096`, se Custom) — Ativo
-- [x] **Edge softness (PCF)** (Dropdown: `1 tap`, `2x2 (4 taps)`, `3x3 (9 taps)`, se Custom) — Ativo
-- [x] **Max lights per cluster** (Slider `1..256`, se Custom) — Ativo
-- [x] **Light indices per cluster** (Slider `1..64`, se Custom) — Ativo
-- [x] **Auto radius cutoff** (Slider `0.0..0.2`, se Custom) — Ativo
-
-### Seção: `Light budget`
-- [x] **Max point lights** (Slider `1..16384`) — Ativo
-- [x] **Max spot lights** (Slider `1..4096`) — Ativo
-
-### Seção: `Shadows (sun cascades)`
-- [x] **Enable shadows** (Toggle) — Ativo
-- [x] **Max shadow distance (m, 0 = camera far)** (Slider `0..500`) — Ativo
-- [x] **Cascade split (0 uniform - 1 logarithmic)** (Slider `0..1`) — Ativo
-- [x] **Cascade blend** (Slider `0..0.5`) — Ativo
-- [x] **Caster extension (m)** (Slider `0..200`) — Ativo
-- [x] **Depth bias (m)** (Slider `0..0.5`) — Ativo
-- [x] **Normal bias (texels)** (Slider `0..4.0`) — Ativo
-- [x] **Snap to texels** (Toggle) — Ativo
-- [x] **Point and spot shadow lights** (Slider `0..4`) — Ativo
-- [x] **Point/spot shadow resolution (per face)** (Dropdown: `128`, `256`, `512`, `1024`) — Ativo
-- [x] **Volumetric light (all lights set to Use global)** (Toggle, em Advanced Light) — Ativo, sem RT
-  - [x] **Beam intensity** (Slider `0..10`), **Sun beam distance (m)** (`0..250`), **Air density** (`0.001..0.25`), **Directionality** (`-0.9..0.95`)
-  - [x] **Dust amount** (Slider `0..1`), **Dust scale** (`0.05..2`), **Beam steps (quality)** (`8..32`)
-- [x] **Global illumination without ray tracing** (Toggle, em Advanced Light) — Ativo em D3D12 e Vulkan
-  - [x] **Indirect light intensity** (Slider `0..4`)
-  - [x] **Minimum ambient light** (Slider `0..1`, padrao 0.2)
-  - [x] **Probe spacing (m)** (Slider `1..4`)
-- [x] **Ambient occlusion (GTAO)** (Toggle, em Advanced Light) — GTAO em D3D12 e Vulkan; SSAO no OpenGL e na CPU
-  - [x] **AO samples (8, 16 or 32)** (Slider `8..32`)
-  - [x] **AO radius (m)** (Slider `0.05..3.0`)
-  - [x] **AO bias (m)** (Slider `0..0.2`)
-  - [x] **AO power (contrast)** (Slider `0.1..4.0`)
+- [x] **Quality preset** (Dropdown: `Mobile`, `Low`, `Medium`, `High`) — Ativo *(em Quality)*
 - [x] **Enable ray tracing** (Toggle) — Ativo só CPU RT AO
   - [x] **Ray-traced ambient occlusion (CPU)** (Toggle)
   - [x] **RT AO rays per pixel** (Slider `1..64`)
   - [x] **RT AO radius (m)** (Slider `0.05..5.0`)
 - [x] **Bloom (glow of emissive objects)** (Toggle) — Ativo
   - [x] **Bloom strength** (Slider `0..4.0`)
-
-### Seção: `Ambient and exposure`
-- [x] **Ambient intensity** (Slider `0..4.0`) — Ativo
-- [x] **Pre-exposure** (Slider `0.1..4.0`) — Ativo
 
 ---
 

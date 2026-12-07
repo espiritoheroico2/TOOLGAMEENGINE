@@ -206,6 +206,7 @@ struct Material { Vec3 albedo{0.8f, 0.8f, 0.8f}; f32 roughness = 0.5f; f32 metal
   f32 uvOffset[2] = {0.f, 0.f};            // deslocamento da UV
   f32 alphaCutoff = 0.f;                   // 0..1; > 0 descarta pixels com alfa menor (so passe Alpha)
   bool doubleSided = false;                // true: pipeline sem cull de faces
+  bool textureNearest = false;             // true: forca Nearest no material (pixel art / sprites)
   u8 shaderMode = 0;                       // 0=pbr, 1=unlit, 2=glossy, 3=reflective, 4=hologram, 5=toon, 6=emissive
   f32 clearcoat = 0.f;                     // 0..1: verniz especular dieletrico estilo Blender Principled BSDF
   f32 transmission = 0.f;                  // 0..1: transmissao/vidro com reflexo Fresnel estilo Blender Principled BSDF
@@ -361,13 +362,20 @@ public:
   // triangulos na ordem em que foram enviados, entao o resultado e identico ao de uma unica thread.
   void draw(const Mesh& m, const Mat4& world, const Material& mat) {
     struct V { f32 x, y, z, w; Vec3 wp, n; f32 u, v; };
+    const Vec3 c0{world.m[0][0], world.m[0][1], world.m[0][2]};
+    const Vec3 c1{world.m[1][0], world.m[1][1], world.m[1][2]};
+    const Vec3 c2{world.m[2][0], world.m[2][1], world.m[2][2]};
+    const Vec3 k0 = cross(c1, c2), k1 = cross(c2, c0), k2 = cross(c0, c1);
+    // det < 0 (escala negativa impar) inverte o enrolamento e o sinal dos cofatores
+    const f32 detSign = dot(c0, k0) < 0.f ? -1.f : 1.f;
     std::vector<V> v(m.pos.size());
     for (size_t i = 0; i < m.pos.size(); ++i) {
       const Vec3 wp = world.transformPoint(m.pos[i]);
       const Vec4 c = viewProj_.mul({wp.x, wp.y, wp.z, 1});
-      const Vec4 nw = world.mul({m.normal[i].x, m.normal[i].y, m.normal[i].z, 0});
+      const Vec3& n0 = m.normal[i];
+      const Vec3 nw = (k0 * n0.x + k1 * n0.y + k2 * n0.z) * detSign;
       const bool hasUv = m.uv.size() == m.pos.size() * 2;
-      v[i] = {c.x, c.y, c.z, c.w, wp, normalize({nw.x, nw.y, nw.z}), hasUv ? m.uv[2 * i] : 0.f, hasUv ? m.uv[2 * i + 1] : 0.f};
+      v[i] = {c.x, c.y, c.z, c.w, wp, normalize(nw), hasUv ? m.uv[2 * i] : 0.f, hasUv ? m.uv[2 * i + 1] : 0.f};
     }
     const u32 matIdx = static_cast<u32>(mats_.size());
     mats_.push_back(mat);
@@ -435,7 +443,7 @@ public:
       Tri r;
       r.x[0] = sx(a); r.y[0] = sy(a); r.x[1] = sx(b); r.y[1] = sy(b); r.x[2] = sx(c); r.y[2] = sy(c);
       r.area = (r.x[1] - r.x[0]) * (r.y[2] - r.y[0]) - (r.y[1] - r.y[0]) * (r.x[2] - r.x[0]);
-      if (r.area >= 0) continue; // culling de faces traseiras (frente = anti-horario no espaco do mundo)
+      if (r.area * detSign >= 0.f) continue; // culling de faces traseiras (det < 0 inverte o enrolamento na tela)
       r.x0 = std::max(0, static_cast<int>(std::floor(std::min({r.x[0], r.x[1], r.x[2]})))); r.x1 = std::min(static_cast<int>(w_) - 1, static_cast<int>(std::ceil(std::max({r.x[0], r.x[1], r.x[2]}))));
       r.y0 = std::max(0, static_cast<int>(std::floor(std::min({r.y[0], r.y[1], r.y[2]})))); r.y1 = std::min(static_cast<int>(h_) - 1, static_cast<int>(std::ceil(std::max({r.y[0], r.y[1], r.y[2]}))));
       if (r.x0 > r.x1 || r.y0 > r.y1) continue; // fora da tela

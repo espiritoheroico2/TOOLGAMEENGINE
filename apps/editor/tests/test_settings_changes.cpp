@@ -31,6 +31,7 @@ struct RecordingTarget {
   std::vector<int> appliedApis;
   int tab = -1;
   int shadowQuality = -1;
+  int textureFilter = -1;
   float renderScale = -1.f;
   bool shadows = false;
   bool rayTracing = true;
@@ -58,6 +59,7 @@ struct RecordingTarget {
   void setRenderScale(float s) { renderScale = s; ++calls; }
   void setUpscale(int) { ++calls; }
   void setAa(int) { ++calls; }
+  void setTextureFilter(int i) { textureFilter = i; ++calls; }
   void setPixelFilter(bool) { ++calls; }
   void setFps(int) { ++calls; }
   void setShadows(bool on) { shadows = on; ++calls; }
@@ -105,9 +107,10 @@ void TestTabAndShadowQualityPassIndex() {
 
 void TestRenderScaleAndShadowsPassValues() {
   RecordingTarget t;
-  ApplyChanges(t, Requests{Change{Field::RenderScale, 0, 1.5f, false}, Change{Field::Shadows, 0, 0.f, true}});
+  ApplyChanges(t, Requests{Change{Field::RenderScale, 0, 1.5f, false}, Change{Field::Shadows, 0, 0.f, true}, Change{Field::TextureFilter, 6, 0.f, false}});
   CHECK(t.renderScale == 1.5f);
   CHECK(t.shadows);
+  CHECK(t.textureFilter == 6);
 }
 
 void TestOptimizingRequestsPassValues() {
