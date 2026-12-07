@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 700" width="1400" height="700" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <marker id="arrow-main" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-err" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#e11d48"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1400" height="700" fill="#f8faff"/>
+  <rect x="0" y="0" width="1400" height="82" fill="#16294d"/>
+  <text x="30" y="36" fill="#ffffff" font-size="22" font-weight="bold">Do código ao jogo sem fechar o editor</text>
+  <text x="30" y="62" fill="#c7d6f2" font-size="16">Alterações em C++ são compiladas e trocadas em tempo real, com proteção contra falhas</text>
+
+  <!-- Fluxo principal -->
+  <rect x="45" y="125" width="235" height="135" rx="12" fill="#eaf2ff" stroke="#2563eb" stroke-width="2"/>
+  <text x="162" y="165" text-anchor="middle" fill="#1e3a8a" font-size="18" font-weight="bold">1. Escrever código</text>
+  <text x="162" y="198" text-anchor="middle" fill="#1e293b" font-size="16">
+    <tspan x="162" dy="0">Script em C++</tspan>
+    <tspan x="162" dy="22">no seu editor</tspan>
+  </text>
+
+  <line x1="280" y1="192" x2="317" y2="192" stroke="#475569" stroke-width="2.5" marker-end="url(#arrow-main)"/>
+
+  <rect x="320" y="125" width="180" height="135" rx="12" fill="#eef1f6" stroke="#475569" stroke-width="2"/>
+  <text x="410" y="165" text-anchor="middle" fill="#0f172a" font-size="18" font-weight="bold">2. Salvar</text>
+  <text x="410" y="202" text-anchor="middle" fill="#1e293b" font-size="17" font-weight="bold">Ctrl+S</text>
+
+  <line x1="500" y1="192" x2="537" y2="192" stroke="#475569" stroke-width="2.5" marker-end="url(#arrow-main)"/>
+
+  <rect x="540" y="125" width="260" height="135" rx="12" fill="#eaf2ff" stroke="#2563eb" stroke-width="2"/>
+  <text x="670" y="165" text-anchor="middle" fill="#1e3a8a" font-size="18" font-weight="bold">3. Compilar (MSVC)</text>
+  <text x="670" y="198" text-anchor="middle" fill="#1e293b" font-size="16">
+    <tspan x="670" dy="0">Em segundo plano,</tspan>
+    <tspan x="670" dy="22">sem travar o editor</tspan>
+  </text>
+
+  <line x1="800" y1="192" x2="837" y2="192" stroke="#475569" stroke-width="2.5" marker-end="url(#arrow-main)"/>
+
+  <rect x="840" y="125" width="210" height="135" rx="12" fill="#e3f9f4" stroke="#0d9488" stroke-width="2"/>
+  <text x="945" y="165" text-anchor="middle" fill="#115e59" font-size="18" font-weight="bold">4. DLL nova</text>
+  <text x="945" y="198" text-anchor="middle" fill="#1e293b" font-size="16">
+    <tspan x="945" dy="0">Código pronto</tspan>
+    <tspan x="945" dy="22">para carregar</tspan>
+  </text>
+
+  <line x1="1050" y1="192" x2="1087" y2="192" stroke="#475569" stroke-width="2.5" marker-end="url(#arrow-main)"/>
+
+  <rect x="1090" y="125" width="265" height="135" rx="12" fill="#e3f9f4" stroke="#0d9488" stroke-width="2"/>
+  <text x="1222" y="165" text-anchor="middle" fill="#115e59" font-size="18" font-weight="bold">5. Troca no jogo</text>
+  <text x="1222" y="198" text-anchor="middle" fill="#1e293b" font-size="16">
+    <tspan x="1222" dy="0">Novo script entra</tspan>
+    <tspan x="1222" dy="22">sem fechar o editor</tspan>
+  </text>
+
+  <!-- Ramo de erro de compilação -->
+  <polyline points="670,260 670,315 390,315 390,362" fill="none" stroke="#e11d48" stroke-width="2.5" marker-end="url(#arrow-err)"/>
+  <text x="530" y="305" text-anchor="middle" fill="#be123c" font-size="16" font-weight="bold">Se houver erro de compilação</text>
+
+  <rect x="115" y="365" width="550" height="145" rx="12" fill="#ffe9ee" stroke="#e11d48" stroke-width="2"/>
+  <text x="145" y="400" fill="#be123c" font-size="18" font-weight="bold">Erro de compilação</text>
+  <text x="145" y="432" fill="#1e293b" font-size="16">
+    <tspan x="145" dy="0">• O script anterior continua rodando no jogo.</tspan>
+    <tspan x="145" dy="26">• A mensagem de erro aparece no Console.</tspan>
+    <tspan x="145" dy="26">• O trabalho aberto não é perdido.</tspan>
+  </text>
+
+  <!-- Ramo de falha ao executar -->
+  <polyline points="1222,260 1222,315 1020,315 1020,362" fill="none" stroke="#e11d48" stroke-width="2.5" marker-end="url(#arrow-err)"/>
+  <text x="1120" y="305" text-anchor="middle" fill="#be123c" font-size="16" font-weight="bold">Se falhar ao executar</text>
+
+  <rect x="735" y="365" width="550" height="145" rx="12" fill="#ffe9ee" stroke="#e11d48" stroke-width="2"/>
+  <text x="765" y="400" fill="#be123c" font-size="18" font-weight="bold">Falha ao executar (TOOL-C005)</text>
+  <text x="765" y="432" fill="#1e293b" font-size="16">
+    <tspan x="765" dy="0">• Aparece o aviso TOOL-C005 no Console.</tspan>
+    <tspan x="765" dy="26">• O script problemático é parado com segurança.</tspan>
+    <tspan x="765" dy="26">• O editor continua aberto para você corrigir.</tspan>
+  </text>
+
+  <!-- Nota de apoio embaixo -->
+  <rect x="115" y="550" width="1170" height="95" rx="12" fill="#eef1f6" stroke="#475569" stroke-width="2"/>
+  <text x="700" y="586" text-anchor="middle" fill="#0f172a" font-size="18" font-weight="bold">Ciclo seguro de desenvolvimento</text>
+  <text x="700" y="618" text-anchor="middle" fill="#1e293b" font-size="16">Em qualquer falha, basta ajustar o código C++ e apertar Ctrl+S novamente.</text>
+</svg>

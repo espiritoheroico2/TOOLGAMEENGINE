@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 700" width="1400" height="700" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#e11d48"/>
+    </marker>
+    <marker id="arrow-sun" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1400" height="700" fill="#f8faff"/>
+  <rect x="0" y="0" width="1400" height="82" fill="#16294d"/>
+  <text x="30" y="36" fill="#ffffff" font-size="22" font-weight="bold">Sondas de luz: a luz que bate e volta</text>
+  <text x="30" y="62" fill="#c7d6f2" font-size="16">Pontos no espaço guardam a cor da luz indireta para iluminar cantos sem sol direto</text>
+
+  <!-- Cena de lado da sala -->
+  <rect x="40" y="115" width="800" height="555" rx="12" fill="#ffffff" stroke="#475569" stroke-width="2"/>
+
+  <!-- Interior da sala -->
+  <rect x="200" y="160" width="585" height="440" fill="#334155"/>
+
+  <!-- Sol e feixe entrando pela janela -->
+  <circle cx="105" cy="175" r="30" fill="#fbbf24" stroke="#d97706" stroke-width="2.5"/>
+  <text x="105" y="228" text-anchor="middle" fill="#92400e" font-size="16" font-weight="bold">Sol</text>
+
+  <polygon points="200,235 785,425 785,555 200,360" fill="#fef08a" fill-opacity="0.35"/>
+  <line x1="200" y1="233" x2="775" y2="422" stroke="#d97706" stroke-width="2.5" marker-end="url(#arrow-sun)"/>
+
+  <!-- Paredes, teto e chão -->
+  <rect x="175" y="140" width="635" height="20" fill="#64748b" stroke="#475569" stroke-width="2"/>
+  <rect x="175" y="140" width="25" height="95" fill="#64748b" stroke="#475569" stroke-width="2"/>
+  <rect x="175" y="360" width="25" height="240" fill="#64748b" stroke="#475569" stroke-width="2"/>
+  <rect x="175" y="600" width="635" height="22" fill="#64748b" stroke="#475569" stroke-width="2"/>
+
+  <!-- Parede vermelha -->
+  <rect x="785" y="160" width="25" height="440" fill="#e11d48" stroke="#9f1239" stroke-width="2"/>
+  <text x="695" y="190" text-anchor="middle" fill="#fecdd3" font-size="16" font-weight="bold">Parede vermelha</text>
+  <text x="115" y="305" text-anchor="middle" fill="#92400e" font-size="16" font-weight="bold">Janela</text>
+
+  <!-- Luz rebatida da parede vermelha -->
+  <line x1="780" y1="440" x2="725" y2="395" stroke="#fb7185" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+  <line x1="780" y1="485" x2="725" y2="515" stroke="#fb7185" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <!-- Grade de sondas (5 colunas x 3 linhas) -->
+  <!-- Linha 1 (y=240) -->
+  <circle cx="270" cy="240" r="11" fill="#fde047" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="390" cy="240" r="11" fill="#fde047" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="510" cy="240" r="11" fill="#94a3b8" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="630" cy="240" r="11" fill="#fda4af" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="735" cy="240" r="11" fill="#fb7185" stroke="#ffffff" stroke-width="2"/>
+
+  <!-- Linha 2 (y=385) -->
+  <circle cx="270" cy="385" r="11" fill="#fde047" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="390" cy="385" r="11" fill="#fde047" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="510" cy="385" r="11" fill="#fde047" stroke="#ffffff" stroke-width="2"/>
+  <!-- Sonda destacada com raios curtos -->
+  <line x1="630" y1="385" x2="630" y2="345" stroke="#ffffff" stroke-width="2"/>
+  <line x1="630" y1="385" x2="630" y2="425" stroke="#ffffff" stroke-width="2"/>
+  <line x1="630" y1="385" x2="590" y2="385" stroke="#ffffff" stroke-width="2"/>
+  <line x1="630" y1="385" x2="670" y2="385" stroke="#ffffff" stroke-width="2"/>
+  <line x1="630" y1="385" x2="602" y2="357" stroke="#ffffff" stroke-width="2"/>
+  <line x1="630" y1="385" x2="658" y2="357" stroke="#ffffff" stroke-width="2"/>
+  <line x1="630" y1="385" x2="602" y2="413" stroke="#ffffff" stroke-width="2"/>
+  <line x1="630" y1="385" x2="658" y2="413" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="630" cy="385" r="13" fill="#fb7185" stroke="#ffffff" stroke-width="2.5"/>
+  <circle cx="735" cy="385" r="11" fill="#e11d48" stroke="#ffffff" stroke-width="2"/>
+
+  <!-- Linha 3 (y=530) -->
+  <circle cx="270" cy="530" r="11" fill="#1e293b" stroke="#94a3b8" stroke-width="2"/>
+  <circle cx="390" cy="530" r="11" fill="#1e293b" stroke="#94a3b8" stroke-width="2"/>
+  <circle cx="510" cy="530" r="11" fill="#64748b" stroke="#cbd5e1" stroke-width="2"/>
+  <circle cx="630" cy="530" r="11" fill="#fda4af" stroke="#ffffff" stroke-width="2"/>
+  <circle cx="735" cy="530" r="11" fill="#e11d48" stroke="#ffffff" stroke-width="2"/>
+
+  <text x="630" y="330" text-anchor="middle" fill="#ffffff" font-size="15" font-weight="bold">Raios da sonda</text>
+
+  <!-- Legenda da cena -->
+  <circle cx="75" cy="645" r="9" fill="#fde047" stroke="#d97706" stroke-width="2"/>
+  <text x="93" y="651" fill="#0f172a" font-size="16">Perto da janela</text>
+
+  <circle cx="235" cy="645" r="9" fill="#e11d48" stroke="#9f1239" stroke-width="2"/>
+  <text x="253" y="651" fill="#0f172a" font-size="16">Perto da parede vermelha</text>
+
+  <circle cx="515" cy="645" r="9" fill="#1e293b" stroke="#475569" stroke-width="2"/>
+  <text x="533" y="651" fill="#0f172a" font-size="16">Longe da janela (escura)</text>
+
+  <!-- Blocos explicativos à direita -->
+  <rect x="865" y="115" width="495" height="120" rx="12" fill="#eaf2ff" stroke="#2563eb" stroke-width="2"/>
+  <text x="890" y="148" fill="#1e3a8a" font-size="18" font-weight="bold">Thread de CPU em segundo plano</text>
+  <text x="890" y="180" fill="#1e293b" font-size="16">
+    <tspan x="890" dy="0">Calcula e atualiza as sondas aos poucos,</tspan>
+    <tspan x="890" dy="24">sem travar o quadro do jogo.</tspan>
+  </text>
+
+  <rect x="865" y="255" width="495" height="120" rx="12" fill="#e3f9f4" stroke="#0d9488" stroke-width="2"/>
+  <text x="890" y="288" fill="#115e59" font-size="18" font-weight="bold">GPU lê só as 8 sondas vizinhas</text>
+  <text x="890" y="320" fill="#1e293b" font-size="16">
+    <tspan x="890" dy="0">Para cada ponto na tela, a GPU mistura</tspan>
+    <tspan x="890" dy="24">a luz das 8 sondas ao redor dele.</tspan>
+  </text>
+
+  <rect x="865" y="395" width="495" height="120" rx="12" fill="#eef1f6" stroke="#475569" stroke-width="2"/>
+  <text x="890" y="428" fill="#0f172a" font-size="18" font-weight="bold">Cena parada: o cálculo para</text>
+  <text x="890" y="460" fill="#1e293b" font-size="16">
+    <tspan x="890" dy="0">Se nada se move na sala, as sondas</tspan>
+    <tspan x="890" dy="24">não precisam ser recalculadas.</tspan>
+  </text>
+
+  <rect x="865" y="535" width="495" height="135" rx="12" fill="#fff5e0" stroke="#d97706" stroke-width="2"/>
+  <text x="890" y="568" fill="#92400e" font-size="18" font-weight="bold">Tamanho da grade</text>
+  <text x="890" y="600" fill="#1e293b" font-size="16">
+    <tspan x="890" dy="0">Grade de 16 × 8 × 16 sondas (2.048 no total),</tspan>
+    <tspan x="890" dy="24">com 2 metros de distância entre elas.</tspan>
+  </text>
+</svg>

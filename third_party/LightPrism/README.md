@@ -62,6 +62,7 @@ LightPrism/
 │   ├── Shadow/Csm.hpp             # cascatas, CsmGPU, referência de amostragem, CsmSystem
 │   ├── Ibl/Ibl.hpp                # SH9, cubemap pré-filtrado, LUT da BRDF, EvaluateIndirect, IblGPU
 │   ├── Post/Ssao.hpp              # SSAO (kernel, bruto + blur bilateral), SsaoGPU
+│   ├── Post/Gtao.hpp              # GTAO em meia resolução: referência CPU do shader (bruto, filtro, ampliação)
 │   ├── Shadow/Vsm.hpp, Sdf/Sdf.hpp, Volumetric/Fog.hpp  # Fase 6: VSM, SDF, neblina em froxels
 │   ├── Rt/                        # ProbeGrid (GI), Bvh (SAH/LBVH, FlatBvh, tMax = limite), RtEffects (sombra solar/local, AO), Transfer (PRT com cache)
 │   ├── MemoryBudget.hpp           # estimador de memória por preset

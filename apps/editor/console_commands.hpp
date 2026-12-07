@@ -889,7 +889,7 @@ inline void ConsoleHost::registerCommands() {
     const std::string err = console_settings::set(*e, rs, *v);
     if (!err.empty()) return fail("bad_arg", err);
     ed_.settingsDirty = true;   // mesmo efeito da janela Settings: a cena fica marcada como alterada
-    ed_.requestFrame();
+    ed_.requestViews();
     return okText(e->key + " = " + console_settings::valueText(*e, rs), "{\"key\":" + q(e->key) + ",\"value\":" + console_settings::valueJson(*e, rs) + "}");
   }});
 

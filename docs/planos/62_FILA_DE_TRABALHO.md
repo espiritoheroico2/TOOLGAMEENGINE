@@ -20,6 +20,8 @@ Colisao de arquivo: `gpu_renderer.hpp`, `editor_state.hpp`, `main.cpp`, `diligen
 | H Recursos novos | 0 | 4 | 4 | 4 | 12 |
 | **Total** | 27 | 71 | 38 | 12 | **148** |
 
+**Andamento em 2026-12-06:** 180 itens (os 148 da tabela mais 32 achados depois), 17 feitos e 163 pendentes (91%).
+
 Pendentes dos audits: 89 (parte 1) + 89 (parte 2) + ~90 (parte 3) linhas brutas; apos fusao de duplicatas e agrupamento restam os itens abaixo.
 
 ## A. Estabilidade de FPS (urgente)
@@ -96,10 +98,25 @@ A media esconde as quedas. Primeira rodada longa (D3D12, `spikes.on 14`, ~11.700
 | Q-159 | Roteiro automatico (`tools/`) com Q-157 e Q-158 em D3D12 e Vulkan, comparando com a rodada anterior. Meta proposta: depois de 2 s de Play, 0 quadros > 25 ms e no maximo 1 > 16,7 ms por minuto | depende de Q-157/158 | M | media |
 | Q-160 | **FEITO.** Jogo em camera lenta com limite de FPS: a 120 andava a 30% da velocidade, a 60 a 18%, a 30 a 10%. O `dt` nao contava a espera do limitador. Limitador com prazos fixos e `ed.time` em ns | doc 65; `Editor.FramePacing` | P | - |
 | Q-161 | Esperar a fila de apresentacao no inicio do quadro, antes da entrada, com latencia maxima explicita. Conferir antes se a espera do Diligent esta ativa no nosso D3D12 | doc 65 | M | media |
-| Q-162 | **Maior queda que resta:** logo depois de abrir a vista Game ou reentrar no Play, 1 a 3 quadros esperam 10 a 41 ms no `Present`, com so ~2 a 5 ms de CPU. Causa desconhecida | D3D12 #87, #104, #107, #4326; Vulkan #120, #4363, #4364 | M | alta |
+| Q-162 | **DIAGNOSTICADO, sem correcao.** Espera de 10 a 41 ms no `Present` ao abrir a vista Game ou reentrar no Play. E a GPU: nesses quadros todos os passes ficam 2 a 4x mais lentos juntos, ate os de custo fixo (SSAO 0,7 -> 2,8 ms), e voltam ao normal em poucos quadros. Combina com clock baixo da placa depois de ociosa; o clock nao foi medido. Um quadro de 40 ms com so ~10 ms de passes segue sem explicacao | `spikes.log` agora separa `present:flush/swap/gpu wait` e, com `TOOL_GPU_TIMERS=1`, `gpu:<passe>` | M | baixa |
 | Q-163 | `dt` pela hora real de exibicao (`GetFrameStatistics`, `VK_EXT_present_timing`) quando o VSync estiver ligado | doc 65 | M | baixa |
 | Q-164 | Compilar os pipelines da cena durante a carga, e nao no primeiro uso | doc 65; junto com Q-023 | M | media |
 | Q-165 | Abaixo de 30 FPS a fisica limita o `dt` a 1/30 s e anda mais devagar que scripts e animacoes | `editor_play.hpp:281`; lido, nao medido | P | media |
+| Q-166 | **FEITO.** Luz volumetrica 3D no lugar do Tyndall: feixes recortados por janelas e frestas, global ou por luz, com distancia do rastro, e objeto Light Window para um vao. Medidas no doc 66 | doc 66 | G | alta |
+| Q-167 | **IMPLEMENTADO junto com a Q-177, falta medir o custo.** AO em meia resolucao com reconstrucao pelas bordas | doc 68; o SSAO custava ~0,8 ms | M | media |
+| Q-168 | Luzes locais por sorteio, com numero fixo de raios por pixel (ideia do MegaLights) | doc 66 | G | baixa |
+| Q-169 | Sondas de GI em espaco de tela (ideia do Lumen) para cortar o passe de RT | doc 66; ~3 ms hoje | XG | media |
+| Q-170 | Textura 3D no RHI e neblina em froxels | doc 66 | G | baixa |
+| Q-171 | **Texturas dos materiais sem filtro e sem mipmaps** (quadradas de perto, cintilam de longe): sampler no RHI, mipmaps e anisotropico | doc 67; `pbr.hlsl:223,240` | M | alta |
+| Q-172 | Cor da cena em HDR linear e passe final com ACES, AgX, PBR Neutral e GT | doc 67 secao 4 | G | alta |
+| Q-173 | Reflexo do ambiente pelo ceu da cena (cubemap por rugosidade da Light Prism). Junto com a parte de cubemap da Q-143 | doc 67 | M | alta |
+| Q-174 | **IMPLEMENTADO, faltam custo e testes finais.** GI com o RT desligado: ligar a `ProbeGrid` da Light Prism a engine, com raios na CPU em outra thread e limite por quadro | doc 68 | G | alta |
+| Q-175 | Bloom por cadeia de mips com media de Karis (depois da Q-172) | doc 67 | M | media |
+| Q-176 | LUT de cor em atlas 2D e importacao de `.cube` (depois da Q-172) | doc 67 | M | media |
+| Q-177 | **IMPLEMENTADO, faltam custo e testes finais.** GTAO no lugar do SSAO em D3D12 e Vulkan | doc 68 | M | media |
+| Q-178 | Com RT ligado: grade de sondas em cascatas pela GPU; GI por pixel so perto da camera (depois da Q-174) | doc 67 | G | media |
+| Q-179 | Path tracer de referencia e modo foto | doc 67 | G | baixa |
+| Q-180 | Importar MaterialX basico (no Solis tambem e so plano) | doc 67 | G | baixa |
 
 Depois das correcoes (Play, `spikes.on 12`, limite de 120 FPS):
 

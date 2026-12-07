@@ -663,6 +663,25 @@ struct Editor {
   struct EmSyncStats { std::uint64_t syncs = 0, added = 0, removed = 0, moved = 0, refreshed = 0; std::uint64_t mrDirtySyncs = 0, cleanSyncs = 0; double cleanScanMs = 0.0, cleanApplyMs = 0.0; double lastMs = 0.0, totalMs = 0.0, scanMs = 0.0, applyMs = 0.0; std::uint64_t incSyncs = 0, fullSyncs = 0, candidates = 0; } emSync_;   // scanMs = passada paralela, applyMs = passada serial
   void emReset();                                  // descarta o Entity Manager (nova cena / nova GPU): o proximo emSyncScene recria tudo
   void emSyncScene();                              // registra/remove/atualiza proxies das entidades que mudaram (em_sync.hpp)
+  // GI por sondas (gi_sync.hpp): copia da cena entregue a thread das sondas e a ultima grade retirada.
+  struct GiTrack { tool::RestTracker rest; std::uint32_t stamp = 0; };
+  struct GiMeshCopy { std::shared_ptr<const tool::GiMesh> mesh; std::uint32_t revision = 0; std::size_t verts = 0, indices = 0; std::uint64_t used = 0; };
+  struct GiState {
+    std::unordered_map<std::uint64_t, GiTrack> tracks;
+    std::unordered_map<const tool::Mesh*, GiMeshCopy> meshes;
+    std::unordered_map<std::uint64_t, tool::Vec3> texMean;
+    tool::GiLightState light;
+    tool::GiPublished pub;
+    std::uint64_t sig = 0, gather = 0; std::uint32_t stamp = 0;
+    bool lightSent = false, geoSent = false, pending = false, warned = false;   // pending = ha objeto em movimento esperando para voltar
+    std::chrono::steady_clock::time_point nextCheck{}, seen[2]{};
+    tool::GiProbes probes;
+  } gi_;
+  void giReset();
+  void giSync(const tool::Camera& cam, int vi, const tool::Light* sun, const tool::Vec3& ambient);
+  tool::Vec3 giTextureMean(const tool::Texture* t);
+  std::shared_ptr<const tool::GiMesh> giMeshOf(const tool::Mesh& m);
+  template <class F> void giEachObject(F&& fn);
   bool emWantedByUser();                           // TOOL_EM e a opcao do objeto Entity Manager
   int apiPendingFrames = 0;           // quadros desenhados com o aviso "Trocando" antes de aplicar
   // Escala padrao 1.0 (modo Standard): 0.5 renderizava a cena pela metade e deixava sombras e AO borrados em projeto novo.
@@ -756,6 +775,8 @@ struct Editor {
   // (inclusive outra thread) chama requestFrame() para forcar o proximo quadro.
   std::atomic<bool> frameRequested{false};
   void requestFrame() { frameRequested.store(true, std::memory_order_relaxed); }
+  // So na thread principal: alem do quadro da interface, redesenha as vistas 3D (requestFrame sozinho reaproveita a imagem quando ocioso).
+  void requestViews() { idleFrames = 0; requestFrame(); }
   bool fpsDirty = true;
   int gpuBadFrames = 0;
   // Tamanho fixo escolhido (retorna false se o modo e "acompanha a janela").
@@ -896,6 +917,7 @@ struct Editor {
     gpuMotionKeyValid_ = false; gpuMotionBuildFailed_ = false;
     gpu.shutdown();  // libera recursos antes do dispositivo
     lpGpuSentSig_ = 0;
+    giReset();
     lightRig.releaseGpu();   // solta os buffers Diligent do LightingSystem antes de destruir o dispositivo (evita vazar VkDevice)
     fsrSupport.release();   // o contexto FFX usa o VkDevice: cai antes do dispositivo
     fxEcsReleaseGpu();      // baixa estado e solta buffers de compute de particulas ECS antes de destruir o dispositivo
@@ -1825,7 +1847,7 @@ struct Editor {
   // Uma entrada por sonda. A captura anda uma face por quadro (nextFace); o atlas vai para a GPU com updateTexture (sem criar
   // textura no meio da sessao). So entra na selecao depois de as 6 faces estarem prontas (complete).
   // Cena nova ou aberta: as capturas antigas nao valem mais.
-  void clearProbeBakes() { probeBakes_.clear(); }
+  void clearProbeBakes() { probeBakes_.clear(); giReset(); }
 
   bool hasProbeBake(tool::Entity e) const {
     return std::any_of(probeBakes_.begin(), probeBakes_.end(), [e](const ProbeBake& pb) { return pb.e == e; });
@@ -2153,6 +2175,11 @@ private:
     tool::LightingSettings lightCfg = sceneInfo.render.lighting;
     if (cam.ortho) { lightCfg.shadows = false; lightCfg.ssao = false; lightCfg.bloom = false; }
     lightRig.configure(lightCfg);
+    std::vector<tool::LightWindow> windows;
+    scene.world().eachRead<LightWindowComp, Transform>([&](tool::Entity we, const LightWindowComp& wc, const Transform&) {
+      if (!scene.world().has<Inactive>(we)) windows.push_back(lightWindowOf(wc, worldMat(we)));
+    });
+    lightRig.setLightWindows(std::move(windows));
     const tool::Mat4 view = tool::Mat4::lookAt(cam.eye, cam.target, cam.up);
     const tool::Mat4 proj = cam.projection(static_cast<tool::f32>(w), static_cast<tool::f32>(h));
     const tool::LightFrame& lf = lightRig.build(lights, ambient, cam.eye, view, proj.m[0][0], proj.m[1][1], cam.nearZ, cam.farZ);
@@ -2581,6 +2608,7 @@ private:
           }
         }
       }
+      giSync(cam, vi, sunIdx >= 0 ? &lights[static_cast<std::size_t>(sunIdx)] : nullptr, ambient);
       const bool reGpu = shadows && sigGpuValid && sigGpu == sigNow;
       tool::CpuPassScope recCpu(gpuDev.get(), "cpu:lighting to end");
       if (!gpu.setLighting(lightRig, view, proj, reGpu)) {
@@ -2951,6 +2979,7 @@ public:
 } // namespace editor
 #include "editor_hier.hpp"
 #include "em_sync.hpp"
+#include "gi_sync.hpp"
 #include "editor_play.hpp"
 #include "scene_logic.hpp"
 #include "editor_scripts.hpp"

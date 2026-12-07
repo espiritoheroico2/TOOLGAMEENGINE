@@ -15,7 +15,7 @@ namespace tool {
 struct PassCpuLog {
   struct Entry { std::string name; double sum = 0, max = 0; };   // ms; max = pior trecho medido (os picos somem na media)
   std::vector<Entry> entries;
-  struct FrameEntry { const char* name; double ms; };            // nomes literais: so o ponteiro
+  struct FrameEntry { std::string name; double ms; };
   std::vector<FrameEntry> frame;                                  // trechos do quadro atual (so com perFrame)
   bool perFrame = false;
   void add(const char* name, double v) {
@@ -28,7 +28,7 @@ struct PassCpuLog {
   std::string topFrame(std::size_t n) {
     std::sort(frame.begin(), frame.end(), [](const FrameEntry& a, const FrameEntry& b) { return a.ms > b.ms; });
     std::string s; char b[96];
-    for (std::size_t i = 0; i < frame.size() && i < n && frame[i].ms >= 0.2; ++i) { std::snprintf(b, sizeof b, "%s%s %.1f", i ? ", " : "", frame[i].name, frame[i].ms); s += b; }
+    for (std::size_t i = 0; i < frame.size() && i < n && frame[i].ms >= 0.2; ++i) { std::snprintf(b, sizeof b, "%s%s %.1f", i ? ", " : "", frame[i].name.c_str(), frame[i].ms); s += b; }
     return s;
   }
 };

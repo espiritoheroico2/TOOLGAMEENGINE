@@ -8,10 +8,12 @@
 // Os renderizadores (SoftRenderer na CPU e GpuRenderer no Diligent) recebem um LightFrame e so consomem o resultado.
 #pragma once
 #include "tool/math/math.hpp"
+#include "tool/render/volumetric.hpp"
 
 #include "LightPrism/Ibl/Ibl.hpp"
 #include "LightPrism/LightingSystem.hpp"
 #include "LightPrism/Quality.hpp"
+#include "LightPrism/Post/Gtao.hpp"
 #include "LightPrism/Post/Ssao.hpp"
 #include "LightPrism/Shadow/Csm.hpp"
 
@@ -33,6 +35,9 @@ struct Light {
   f32 intensity = 1.f, range = 10.f;   // range = raio em metros (LightPrism: PointLightDesc::radius)
   f32 innerAngle = 0.4f, outerAngle = 0.6f; // radianos (spot)
   bool castShadow = false;             // o sol projeta sombras em cascatas; pontual/spot projetam (ate pointShadowLights, as mais proximas)
+  VolumetricMode volMode = VolumetricMode::Global;   // feixe no ar: desligado, ajustes globais ou `vol`
+  VolumetricParams vol{1.f, 0.05f, 0.3f, 0.f};
+  Vec3 volTint{1, 1, 1};               // multiplica a cor da luz no feixe
 };
 
 // LUT da BRDF (split-sum) da LightPrism, 32x32, calculada uma vez. Compartilhada pelo renderizador CPU e pela GPU
@@ -69,12 +74,18 @@ struct LightingSettings {
   // Cada luz com castShadow ganha um mapa de profundidade por face: 6 faces (cubo) para pontual, 1 para spot.
   u32 pointShadowLights = 2;            // 0..kMaxPointShadowLights: quantas luzes projetam sombra (as mais proximas da camera)
   u32 pointShadowResolution = 512;      // por face, potencia de 2 entre 64 e 1024 (GPU: 6 faces x R x R por luz)
-  // SSAO = Light Prism Post/Ssao (oclusao ambiente em espaco de tela). Escurece so a luz ambiente, como na Light Prism.
+  // Oclusao ambiente: GTAO em meia resolucao na GPU (Light Prism Post/Gtao), SSAO no OpenGL e na CPU. Escurece so a luz ambiente.
+  // Os nomes ssao* ficam pelos projetos ja salvos.
   bool ssao = true;
   u32 ssaoKernel = 16;                  // 1..LightPrism::Ssao::kMaxKernel
   f32 ssaoRadius = 0.5f;                // metros
   f32 ssaoBias = 0.025f;                // metros (mais o biasPerMeter da Light Prism)
   f32 ssaoPower = 1.f;                  // contraste: ao = ao^power
+  // Iluminacao global por sondas (gi_probes.hpp, docs/planos/68): luz rebatida e ceu tapado por paredes, sem ray tracing de GPU.
+  bool probeGi = false;
+  f32 probeGiIntensity = 1.f;           // 0..4
+  f32 probeGiMinAmbient = 0.2f;         // 0..1: parte da luz ambiente que chega a qualquer lugar; 0 = fisico (sala sem janela fica preta)
+  f32 probeGiSpacing = 2.f;             // 1..4 m entre sondas: a grade cobre 16 x 8 x 16 sondas ao redor da camera
   // SSR = reflexo por tela (ssr.hlsl): so superficies visiveis na tela, com a cor ja desenhada. Liga com o prepasso.
   bool ssr = false;
   f32 ssrStrength = 1.f;                // 0..1: intensidade maxima do reflexo (o Fresnel escala por angulo; 0.6 deixava fraco)
@@ -84,12 +95,12 @@ struct LightingSettings {
   f32 ssrRoughCutoff = 0.55f;           // rugosidade maxima onde o SSR aparece (0.15..1.0)
   f32 ssrBlur = 1.f;                    // suavizacao 5-tap do reflexo (0 = nitido/granulado, 1 = suave)
   f32 ssrIgnoreCullDist = 0.f;          // metros: objetos ate esta distancia ignoram frustum culling (reflexos completos perto da camera; 0 = off)
-  // Tyndall (feixes de luz do sol, passe em tela depois das particulas; ver tyndall.hlsl). Precisa do sol e do GBuf deste quadro.
-  bool tyndall = false;
-  f32 tyndallIntensity = 0.6f;          // 0..2: brilho dos feixes
-  f32 tyndallDensity = 0.9f;            // 0.1..1: fracao do caminho ate o sol que o feixe cobre
-  f32 tyndallDecay = 0.95f;             // 0.85..0.99: quanto cada passo vale em relacao ao anterior
-  u32 tyndallSamples = 48;              // 8..64: passos por pixel
+  // Luz volumetrica (volumetric.hlsl): vale para as luzes em VolumetricMode::Global. vol.distance e so do sol.
+  bool volumetric = false;
+  VolumetricParams vol;
+  f32 volDust = 0.f;                    // 0..1: irregularidade da poeira no ar
+  f32 volDustScale = 0.25f;             // 0.05..2 (1/m): maior = graos menores
+  u32 volSteps = 8;                    // 8..32: passos do sol por pixel (ponto, spot e janela usam metade, no minimo 8)
   // Ray tracing (CPU): oclusao ambiente por raios reais (BVH da LightPrism) no lugar do SSAO. So o renderizador de software;
   // sombras do sol e objetos de voxel ainda nao sao ray traced.
   bool rayTracing = true;                // mestre global: false desativa a construcao e o uso de efeitos RT
@@ -157,6 +168,16 @@ inline LightPrism::Ssao::SsaoConfig makeSsaoConfig(const LightingSettings& s) {
   return c;
 }
 
+// GTAO com os mesmos controles do SSAO. A folga contra autossombra da Light Prism e bem menor: 0,2 do valor do projeto.
+inline LightPrism::Gtao::GtaoConfig makeGtaoConfig(const LightingSettings& s) {
+  LightPrism::Gtao::GtaoConfig c;
+  LightPrism::Gtao::SetSamples(c, s.ssaoKernel);
+  c.radius = std::max(0.01f, s.ssaoRadius);
+  c.bias = std::max(0.f, s.ssaoBias) * 0.2f;
+  c.power = std::max(0.1f, s.ssaoPower);
+  return c;
+}
+
 // Configuracao das cascatas: base da qualidade mais os parametros de LightingSettings.
 inline LightPrism::CsmConfig makeCsmConfig(const LightingSettings& s) {
   const LightPrism::QualitySettings q = makeQuality(s);
@@ -185,6 +206,19 @@ struct ShadowLight {
   f32 nearZ = 0.05f;
   u32 faces = 6;
   Mat4 vp[kMaxPointShadowFaces];
+  u32 source = 0;                       // indice da luz na lista entregue a LightRig::build
+};
+
+// Feixe de ponto ou spot neste quadro.
+constexpr u32 kMaxVolumetricLocals = 4;
+constexpr u32 kMaxLightWindows = 4;
+struct VolumetricLocal {
+  bool spot = false;
+  Vec3 position{}, direction{0, -1, 0}, color{};   // color = cor * intensidade da luz * tom * intensidade do feixe
+  f32 range = 1.f, cosOuter = 0.f, coneScale = 1.f, coneOffset = 0.f;
+  VolumetricParams params;
+  int shadowSlot = -1;                  // indice em shadowLights; -1 = atravessa paredes
+  f32 score = 0.f;
 };
 
 // Quadro pronto para os renderizadores: copias dos dados da LightPrism (independentes do LightRig).
@@ -204,6 +238,7 @@ struct LightFrame {
   std::vector<int> spotShadowOf;
   bool ssaoOn = false;                   // SSAO ligado neste quadro (LightingSettings::ssao)
   LightPrism::Ssao::SsaoConfig ssao{};
+  LightPrism::Gtao::GtaoConfig gtao{};
   bool ssrOn = false;                    // SSR ligado neste quadro (LightingSettings::ssr)
   bool rtShadows = false;                // sombra do sol por raio na GPU neste quadro (LightingSettings::rtShadows)
   bool rtLocalShadows = false;
@@ -226,9 +261,13 @@ struct LightFrame {
   u64 rtLayerMask = ~0ull;
   f32 rtShadowDistance = 60.f;           // metros: oclusores alem disso nao projetam sombra (raio da GPU)
   Vec3 sunToward{0.f, 1.f, 0.f};         // direcao unitaria da superficie ate o sol (oposta a direcao da luz); so vale com hasSun
-  bool tyndallOn = false;                // Tyndall neste quadro (LightingSettings::tyndall)
-  f32 tyndallIntensity = 0.6f, tyndallDensity = 0.9f, tyndallDecay = 0.95f;
-  u32 tyndallSamples = 48;
+  bool volSunOn = false;                 // feixe do sol neste quadro
+  VolumetricParams volSun;
+  Vec3 volSunColor{};                    // cor * intensidade * tom * intensidade do feixe
+  std::vector<VolumetricLocal> volLocals;   // ate kMaxVolumetricLocals
+  std::vector<LightWindow> volWindows;      // ate kMaxLightWindows; so com sol
+  f32 volDust = 0.f, volDustScale = 0.25f;
+  u32 volSteps = 8;
   f32 ssrStrength = 1.f, ssrMaxDist = 40.f, ssrThickness = 0.14f;
   f32 ssrRoughCutoff = 0.55f, ssrBlur = 1.f;
   u32 ssrSteps = 64;
@@ -249,6 +288,8 @@ public:
     if (budgetChanged) rebuild(s);
     else sys_->SetQuality(makeQuality(s));
   }
+  // Janelas de luz da cena (LightWindowComp), lidas no proximo build().
+  void setLightWindows(std::vector<LightWindow> w) { windows_ = std::move(w); }
   // Configuracao atualmente aplicada.
   const LightingSettings& settings() const { return cfg_; }
 
@@ -327,7 +368,7 @@ public:
     out_.sun = v.sun; out_.hasSun = haveSun && v.sun.intensity > 0.f;
     if (haveSun) out_.sunToward = Vec3{-sunDir.x, -sunDir.y, -sunDir.z};
     out_.globals = v.globals; out_.droppedLights = v.droppedLights;
-    out_.ssaoOn = cfg_.ssao; out_.ssao = makeSsaoConfig(cfg_);
+    out_.ssaoOn = cfg_.ssao; out_.ssao = makeSsaoConfig(cfg_); out_.gtao = makeGtaoConfig(cfg_);
     const bool rtOn = cfg_.rayTracing;
     out_.rtBackend = std::clamp(cfg_.rtBackend, 0, 3);
     out_.rtScale = std::clamp(cfg_.rtScale, 0, 2);
@@ -343,8 +384,6 @@ public:
     out_.rtLayerMask = cfg_.rtLayerMask;
     out_.rtShadowDistance = cfg_.rtShadowDistance; out_.ssrOn = cfg_.ssr; out_.ssrStrength = cfg_.ssrStrength; out_.ssrMaxDist = cfg_.ssrMaxDist;
     out_.ssrThickness = cfg_.ssrThickness; out_.ssrSteps = cfg_.ssrSteps;
-    out_.tyndallOn = cfg_.tyndall; out_.tyndallIntensity = cfg_.tyndallIntensity; out_.tyndallDensity = cfg_.tyndallDensity;
-    out_.tyndallDecay = cfg_.tyndallDecay; out_.tyndallSamples = cfg_.tyndallSamples;
     out_.ssrRoughCutoff = cfg_.ssrRoughCutoff; out_.ssrBlur = cfg_.ssrBlur;
     lastView_ = v;
 
@@ -362,6 +401,8 @@ public:
     if (cfg_.pointShadowLights > 0) buildPointShadows(lights, cameraPos);
     mapShadowLights(out_.points, LightType::Point, out_.pointShadowOf);
     mapShadowLights(out_.spots, LightType::Spot, out_.spotShadowOf);
+
+    buildVolumetric(lights, cameraPos, view);
 
     // Ambiente: luz uniforme de cor `ambient` vira SH9 de irradiancia (E/pi) pela propria LightPrism. Recalcula so
     // quando a cor muda (ProjectToSh integra o ceu inteiro).
@@ -414,7 +455,12 @@ private:
     std::vector<const Light*> cand;
     for (const Light& l : lights)
       if (l.castShadow && l.type != LightType::Directional) cand.push_back(&l);
+    // Luz com feixe vem primeiro: sem sombra o feixe atravessaria paredes, o que aparece mais que a falta de sombra no chao.
+    VolumetricParams vp;
+    auto beam = [&](const Light* l) { return resolveVolumetric(l->volMode, l->vol, cfg_.volumetric, cfg_.vol, vp); };
     std::sort(cand.begin(), cand.end(), [&](const Light* a, const Light* b) {
+      const bool ba = beam(a), bb = beam(b);
+      if (ba != bb) return ba;
       const Vec3 da = a->position - cameraPos, db = b->position - cameraPos;
       return dot(da, da) < dot(db, db);
     });
@@ -425,6 +471,7 @@ private:
     for (u32 i = 0; i < limit; ++i) {
       const Light& l = *cand[i];
       ShadowLight sl;
+      sl.source = static_cast<u32>(&l - lights.data());
       sl.type = l.type; sl.position = l.position; sl.range = std::max(0.05f, l.range); sl.nearZ = 0.05f;
       if (l.type == LightType::Point) {
         sl.faces = 6;
@@ -439,6 +486,55 @@ private:
       }
       out_.shadowLights.push_back(sl);
     }
+  }
+
+  // Feixes deste quadro: sol, janelas e as luzes locais mais fortes que nao estao inteiras atras da camera.
+  void buildVolumetric(const std::vector<Light>& lights, const Vec3& cameraPos, const Mat4& view) {
+    out_.volSunOn = false; out_.volLocals.clear(); out_.volWindows.clear();
+    out_.volDust = std::clamp(cfg_.volDust, 0.f, 1.f);
+    out_.volDustScale = std::clamp(cfg_.volDustScale, 0.05f, 2.f);
+    out_.volSteps = std::clamp<u32>(cfg_.volSteps, 8u, 32u);
+    auto mul = [](const Vec3& a, const Vec3& b) { return Vec3{a.x * b.x, a.y * b.y, a.z * b.z}; };
+    const Vec3 fwd{-view.m[0][2], -view.m[1][2], -view.m[2][2]};
+    bool sunSeen = false;
+    for (size_t i = 0; i < lights.size(); ++i) {
+      const Light& l = lights[i];
+      VolumetricParams p;
+      const bool on = resolveVolumetric(l.volMode, l.vol, cfg_.volumetric, cfg_.vol, p);
+      if (l.type == LightType::Directional) {
+        if (sunSeen || !out_.hasSun) continue;
+        sunSeen = true;
+        out_.volSunOn = on && p.distance > 0.f;
+        out_.volSun = p;
+        out_.volSunColor = mul(l.color, l.volTint) * (l.intensity * p.intensity);
+        for (LightWindow w : windows_) {   // a janela vale mesmo com o feixe do sol desligado
+          if (out_.volWindows.size() >= kMaxLightWindows) break;
+          w.params = clampVolumetric(w.params);
+          if (w.params.intensity <= 0.f) continue;
+          w.tint = mul(l.color, w.tint) * (l.intensity * w.params.intensity);
+          out_.volWindows.push_back(w);
+        }
+        continue;
+      }
+      if (!on || l.intensity <= 0.f || l.range <= 0.f) continue;
+      VolumetricLocal v;
+      v.range = localBeamRange(l.volMode, p.distance, l.range);
+      const Vec3 toLight = l.position - cameraPos;
+      if (dot(toLight, fwd) < -v.range) continue;
+      v.spot = l.type == LightType::Spot;
+      v.position = l.position; v.direction = normalize(l.direction);
+      v.color = mul(l.color, l.volTint) * (l.intensity * p.intensity);
+      v.params = p;
+      const f32 outer = std::clamp(l.outerAngle, 0.01f, 1.55f), inner = std::clamp(l.innerAngle, 0.f, outer - 0.005f);
+      v.cosOuter = std::cos(outer);
+      v.coneScale = 1.f / std::max(1e-4f, std::cos(inner) - v.cosOuter);
+      v.coneOffset = -v.cosOuter * v.coneScale;
+      for (size_t s = 0; s < out_.shadowLights.size(); ++s) if (out_.shadowLights[s].source == i) v.shadowSlot = static_cast<int>(s);
+      v.score = l.intensity * p.intensity * p.density / std::max(1.f, dot(toLight, toLight));
+      out_.volLocals.push_back(v);
+    }
+    std::stable_sort(out_.volLocals.begin(), out_.volLocals.end(), [](const VolumetricLocal& a, const VolumetricLocal& b) { return a.score > b.score; });
+    if (out_.volLocals.size() > kMaxVolumetricLocals) out_.volLocals.resize(kMaxVolumetricLocals);
   }
 
   // Recria o LightingSystem com a nova configuracao e zera handles e caches.
@@ -474,6 +570,7 @@ private:
   // Tipo de cada handle, para saber se da para atualizar a luz no lugar.
   std::vector<LightType> handleTypes_;
   // Quadro montado por build(); os renderizadores leem esta copia.
+  std::vector<LightWindow> windows_;
   LightFrame out_;
   // View da Light Prism do ultimo build(), usada pelos clusters na GPU.
   LightPrism::FrameLightView lastView_{};

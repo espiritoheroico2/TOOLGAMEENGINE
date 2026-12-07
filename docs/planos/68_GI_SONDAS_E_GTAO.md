@@ -1,0 +1,70 @@
+# 68 - GI por sondas e GTAO (Q-174, Q-177, Q-167)
+
+Estado em 2026-12-07: **codigo pronto e compilado; faltam o custo em GPU/FPS e a rodada final de testes.** O que fazer a seguir esta no doc 69.
+
+Plano e primeira versao do codigo: Gemini Hydrogen. Revisao, correcoes, integracao, testes e medicao: Opus.
+
+## 1. O que existe
+
+**GI por sondas (sem ray tracing).** Uma thread de CPU de baixa prioridade calcula uma grade de 16 x 8 x 16 sondas, a 2 m uma da outra, que acompanha a camera. Cada sonda lanca 64 raios por atualizacao, ate 48 atualizacoes, e para quando a luz assenta. A placa de video so le as 8 sondas em volta de cada pixel, em meia resolucao, e amplia.
+
+**GTAO.** Oclusao de ambiente em meia resolucao, no lugar do SSAO.
+
+As duas funcionam em D3D12 e Vulkan. No OpenGL e no renderizador de CPU nao ha sondas e o SSAO continua.
+
+| Parte | Arquivo |
+|---|---|
+| Grade, raios e testes | `third_party/LightPrism`: `Rt/ProbeGrid`, `tests/test_probe_grid.cpp` |
+| Thread e troca de dados | `engine/render/include/tool/render/gi_probes.hpp`, `apps/editor/gi_sync.hpp` |
+| Leitura na GPU | `assets/shaders/hlsl/gi_probes.hlsl`, `assets/shaders/lightprism/Rt/ProbeGrid.hlsli` (copia da Light Prism: manter iguais) |
+| GTAO | `assets/shaders/hlsl/gtao.hlsl`; referencia de CPU em `Post/Gtao` |
+
+## 2. Onde ligar
+
+Settings > Advanced Light > Global illumination (light probes): liga/desliga, **Indirect light intensity** (0 a 4), **Minimum ambient light** (0 a 1, padrao 0,2) e **Probe spacing** (1 a 4 m). No Console: `probeGi`, `probeGiIntensity`, `probeGiMinAmbient`, `probeGiSpacing`.
+
+Presets: ligada em High, Ultra e Ultimate; desligada em Ultra Low, Low e Standard. Projeto antigo abre com ela desligada.
+
+## 3. Decisoes
+
+- **Minimum ambient light.** Na sala de teste o resultado fisico e bem escuro (media 0,0143 na referencia tracada, contra cerca de 0,25 do ambiente uniforme). O controle deixa uma parte do ambiente em qualquer lugar; 0 e o resultado fisico.
+- **RT ligado junto com as sondas.** A GI por raio nao e somada, porque contaria a mesma luz duas vezes. AO, reflexos e sombras por raio continuam.
+
+## 4. Defeitos corrigidos na revisao
+
+1. **Pontos brancos, linhas no teto e cantos claros.** Paredes em metros inteiros caiam em cima dos planos da grade, e o pixel lia a celula do lado de fora. A celula agora sai do ponto afastado pela normal, e a grade da engine fica fora dos multiplos redondos.
+2. **Sondas dentro de objetos** eram empurradas para o piso e desligadas. Agora saem pelo lado livre mais perto, ou sao desligadas.
+3. **Mancha clara de uns 8 x 8 pixels num canto.** Quando nenhuma sonda enxergava o ponto, a divisao pela soma dos pesos trazia a luz de fora inteira. Agora o ponto fica escuro. Corrigido no C++ e no shader; **a imagem no editor ainda nao foi conferida depois dessa correcao.**
+
+Alarme falso, para nao repetir: pontos brancos nas capturas com GI + GTAO vinham do script de captura. O GDI+ trata a cor (13,11,12) como transparente num bitmap com alfa. Com `Format32bppRgb` eles somem.
+
+## 5. Medidas
+
+Sondas contra a referencia tracada, sala de teste (erro medio da raiz da luminancia; menor e melhor):
+
+| Posicao da grade | No inicio da revisao | Agora |
+|---|---|---|
+| Alinhada com as paredes | 0,3126 | 0,0261 |
+| A que a engine usa (0,4; 0,3; 0,4) | 0,0244 | 0,0183 |
+
+Sala fechada nos testes da Light Prism: media de 0,0000 a 0,0008 em cinco posicoes de grade (o ideal e 0).
+
+AO contra oclusao por raios, 320 x 180 (menor e melhor):
+
+| Metodo | Erro medio | Correlacao |
+|---|---|---|
+| SSAO antigo, 16 amostras, resolucao cheia | 0,0095 | 0,892 |
+| GTAO, 8 amostras | 0,0088 | 0,916 |
+| GTAO, 16 amostras | 0,0085 | 0,925 |
+| GTAO, 32 amostras | 0,0087 | 0,922 |
+
+Memoria: 320 bytes por sonda, 640 KiB na grade inteira.
+
+**Nao medido ainda:** tempo de GPU do GTAO e das sondas, custo da thread e FPS com RT desligado e ligado. Para comparar, o SSAO custava de 0,7 a 0,8 ms.
+
+## 6. Limites conhecidos
+
+- Detalhe menor que o espacamento das sondas nao aparece na luz indireta; o GTAO cobre os cantos.
+- Objeto em movimento recebe a luz das sondas, mas nao rebate.
+- Materiais transparentes ficam fora da grade. Teto de 400 mil triangulos, com aviso `TOOL-W157`.
+- Luz que muda leva alguns instantes para assentar.

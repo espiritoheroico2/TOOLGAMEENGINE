@@ -41,7 +41,10 @@ float PointShadowVisibility(uint slot, float3 worldPos, float3 N, float receive)
     // Aplica o normal bias ANTES de escolher a face do cubemap (evita que o bias empurre o ponto para fora da face
     // de 90 graus e crie um quadrado/linha branca brilhante na borda das faces do Point Light).
     float dist0 = length(worldPos - L.posType.xyz);
-    float3 pb = worldPos + N * (0.01 + 0.002 * dist0);
+    // O PCF 3x3 le ate ~2 texels para o lado: numa superficie inclinada isso muda a profundidade em (2 texels * tangente do
+    // angulo). Afastar pela normal em (2 texels * seno) cobre esse erro em qualquer angulo, sem listras na luz rasante.
+    float cosL = dot(N, worldPos - L.posType.xyz) / max(dist0, 1e-4);
+    float3 pb = worldPos + N * (0.01 + min(0.1, 4.25 * dist0 / L.params.z * sqrt(saturate(1.0 - cosL * cosL))));
     float3 d = pb - L.posType.xyz;
     uint f = 0u;
     if (L.posType.w < 0.5) {

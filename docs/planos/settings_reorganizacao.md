@@ -170,6 +170,7 @@ Mexa à vontade nesta lista e me envie. Use qualquer uma destas marcações, ou 
 | C05.G1.08 | Ignore culling distance (m) | slider | `kLitSsrIgnoreCullDist` | cena |
 | C05.G1.09 | [+] Receive SSR - Render Layers | lista de caixas | `kLitSsrRecvBase` | projeto |
 | C05.G1.10 | [+] Emit SSR - Render Layers | lista de caixas | `kLitSsrEmitBase` | projeto |
+| | **Nota 2026-12-06: o grupo abaixo virou "Volumetric light" (ids `kVol`, doc 66)** | | | |
 | **C05.G2** | **Grupo: Light shafts (Tyndall)** | | | |
 | C05.G2.01 | Tyndall light shafts | caixa | `kTyndall` | cena |
 | C05.G2.02 | Beam intensity | slider | `kTyndallIntensity` | cena |

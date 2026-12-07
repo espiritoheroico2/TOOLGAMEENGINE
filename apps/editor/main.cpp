@@ -157,7 +157,7 @@ tool::Entity hierarchyEntity(editor::hierarchy_model::Id id) {
 editor::hierarchy_model::Kind hierarchyKindOf(tool::World& w, tool::Entity e) {
   using K = editor::hierarchy_model::Kind;
   if (w.has<ed_::CameraComp>(e)) return K::Camera;
-  if (w.has<ed_::GlobalLight>(e) || w.has<ed_::LightComp>(e)) return K::Light;
+  if (w.has<ed_::GlobalLight>(e) || w.has<ed_::LightComp>(e) || w.has<ed_::LightWindowComp>(e)) return K::Light;
   if (w.has<ed_::AudioSource>(e)) return K::Audio;
   if (w.has<ed_::ParticleFxComp>(e)) return K::Particles;
   if (w.has<ed_::CanvasComp>(e)) return K::Canvas;
@@ -244,7 +244,7 @@ editor::hierarchy_panel::Source hierarchySource(Editor& ed) {
 }
 
 // Menu "+ Create": os objetos na ordem de editor::hierarchy_panel::kCreateLabels (10 = Particle, 11 = Particle (fire)).
-static_assert(editor::hierarchy_panel::kCreateCount == 15, "a lista do menu + Create mudou: confira createFromHierarchyMenu");
+static_assert(editor::hierarchy_panel::kCreateCount == 16, "a lista do menu + Create mudou: confira createFromHierarchyMenu");
 void createFromHierarchyMenu(Editor& ed, int kind) {
   switch (kind) {
     case 0: ed.selected = ed.make("Empty"); break;
@@ -267,6 +267,12 @@ void createFromHierarchyMenu(Editor& ed, int kind) {
       if (auto* t = ed.scene.world().get<ed_::Transform>(lp)) t->pos[1] = 2.f;
       ed.scene.world().add<ed_::LightProbeComp>(lp, ed_::LightProbeComp{});
       ed.selected = lp;
+      break;
+    }
+    case 15: {
+      ed.selected = ed.make("Light Window");
+      if (auto* t = ed.scene.world().get<ed_::Transform>(ed.selected)) t->pos[1] = 1.5f;
+      ed.scene.world().add<ed_::LightWindowComp>(ed.selected, ed_::LightWindowComp{});
       break;
     }
     case 13: ed.selected = ed.makeSprite("Sprite", 0, 0.5f, 0); break;   // "Sprite": objeto 2D com SpriteRenderer (escopo 6)
@@ -884,7 +890,7 @@ CompClipboard gCompClip;
 
 using CopyResource = editor::inspector_model::Resource;
 [[nodiscard]] bool isCopyableResource(CopyResource r) {
-  return r == CopyResource::PointLight || r == CopyResource::LightProbe || r == CopyResource::Camera || r == CopyResource::ParticlesFx;
+  return r == CopyResource::PointLight || r == CopyResource::LightProbe || r == CopyResource::LightWindow || r == CopyResource::Camera || r == CopyResource::ParticlesFx;
 }
 template <class T> bool hasComp(tool::World& w, tool::Entity e) { return w.has<T>(e); }
 template <class T> std::shared_ptr<void> captureComp(tool::World& w, tool::Entity e) {
@@ -900,6 +906,7 @@ template <class T> void putComp(tool::World& w, tool::Entity e, const void* v) {
   switch (r) {
     case CopyResource::PointLight: return hasComp<ed_::LightComp>(w, e);
     case CopyResource::LightProbe: return hasComp<ed_::LightProbeComp>(w, e);
+    case CopyResource::LightWindow: return hasComp<ed_::LightWindowComp>(w, e);
     case CopyResource::Camera: return hasComp<ed_::CameraComp>(w, e);
     case CopyResource::ParticlesFx: return hasComp<ed_::ParticleFxComp>(w, e);
     default: return false;
@@ -912,6 +919,7 @@ bool copyResourceFrom(tool::World& w, tool::Entity e, int id) {
   switch (r) {
     case CopyResource::PointLight: gCompClip.data = captureComp<ed_::LightComp>(w, e); break;
     case CopyResource::LightProbe: gCompClip.data = captureComp<ed_::LightProbeComp>(w, e); break;
+    case CopyResource::LightWindow: gCompClip.data = captureComp<ed_::LightWindowComp>(w, e); break;
     case CopyResource::Camera: gCompClip.data = captureComp<ed_::CameraComp>(w, e); break;
     case CopyResource::ParticlesFx: gCompClip.data = captureComp<ed_::ParticleFxComp>(w, e); break;
     default: return false;
@@ -925,6 +933,7 @@ bool pasteResourceInto(tool::World& w, tool::Entity e) {
   switch (static_cast<CopyResource>(gCompClip.id)) {
     case CopyResource::PointLight: putComp<ed_::LightComp>(w, e, gCompClip.data.get()); break;
     case CopyResource::LightProbe: putComp<ed_::LightProbeComp>(w, e, gCompClip.data.get()); break;
+    case CopyResource::LightWindow: putComp<ed_::LightWindowComp>(w, e, gCompClip.data.get()); break;
     case CopyResource::Camera: putComp<ed_::CameraComp>(w, e, gCompClip.data.get()); break;
     case CopyResource::ParticlesFx: putComp<ed_::ParticleFxComp>(w, e, gCompClip.data.get()); break;
     default: return false;
@@ -991,6 +1000,7 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   }
   c.light = w.get<ed_::LightComp>(e);
   c.lightProbe = w.get<ed_::LightProbeComp>(e);
+  c.lightWindow = w.get<ed_::LightWindowComp>(e);
   c.planarMirror = w.get<ed_::PlanarMirrorComp>(e);
   c.sprite = w.get<ed_::SpriteRenderer>(e);
   if (c.sprite) c.mesh = nullptr;   // sprite: o MeshRenderer derivado nao aparece como malha no Inspector
@@ -1041,6 +1051,7 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   if (!w.has<ed_::SpriteRenderer>(e)) addR(R::SpriteRenderer); else remR(R::SpriteRenderer);
   if (!w.has<ed_::LightComp>(e)) addR(R::PointLight); else remR(R::PointLight);
   if (!w.has<ed_::LightProbeComp>(e)) addR(R::LightProbe); else remR(R::LightProbe);
+  if (!w.has<ed_::LightWindowComp>(e)) addR(R::LightWindow); else remR(R::LightWindow);
   if (!w.has<ed_::GlobalLight>(e)) addR(R::GlobalLight); else remR(R::GlobalLight);
   if (!w.has<ed_::CameraComp>(e)) addR(R::Camera); else remR(R::Camera);
   if (!w.has<ed_::AudioSource>(e)) addR(R::Audio); else remR(R::Audio);
@@ -1048,7 +1059,7 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   if (!w.has<ed_::ScriptComp>(e)) addR(R::Script); else remR(R::Script);
   if (!w.has<ed_::CanvasComp>(e)) addR(R::Canvas); else remR(R::Canvas);
   if (!w.has<ed_::VoxelChunk>(e)) addR(R::Voxel); else remR(R::Voxel);
-  for (CopyResource r : {CopyResource::PointLight, CopyResource::LightProbe, CopyResource::Camera, CopyResource::ParticlesFx}) {
+  for (CopyResource r : {CopyResource::PointLight, CopyResource::LightProbe, CopyResource::LightWindow, CopyResource::Camera, CopyResource::ParticlesFx}) {
     if (hasCopyable(w, e, r)) c.copyable.push_back(static_cast<int>(r));
   }
   // Colar: so se o copiado ainda nao existe no objeto (colar sobre um existente sobrescreveria; o usuario remove antes).
@@ -1417,6 +1428,8 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
       w.add<ed_::LightComp>(sel, ed_::LightComp{l});
     } else if (r == R::LightProbe) {
       w.add<ed_::LightProbeComp>(sel, ed_::LightProbeComp{});
+    } else if (r == R::LightWindow) {
+      w.add<ed_::LightWindowComp>(sel, ed_::LightWindowComp{});
     } else if (r == R::SpriteRenderer) {
       w.add<ed_::SpriteRenderer>(sel, ed_::SpriteRenderer{});
       ed_::syncSpriteMesh(w, sel);
@@ -1472,6 +1485,7 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
       case R::Mesh: w.remove<ed_::MeshRenderer>(sel); break;
       case R::PointLight: w.remove<ed_::LightComp>(sel); break;
       case R::LightProbe: w.remove<ed_::LightProbeComp>(sel); break;
+      case R::LightWindow: w.remove<ed_::LightWindowComp>(sel); break;
       case R::SpriteRenderer:   // tira o sprite e o MeshRenderer derivado (so quando ele e do sprite)
         w.remove<ed_::SpriteRenderer>(sel);
         if (const auto* mr = w.get<ed_::MeshRenderer>(sel); mr && mr->shape == ed_::kSpriteShape) w.remove<ed_::MeshRenderer>(sel);
@@ -3208,7 +3222,8 @@ enum FormId : int {
     kLitRtShadows = 3600, kLitRtShadowDist, kLitRtRefl, kLitRtReflDist, kLitRtGi, kLitRtGiRays, kLitRtGiDist,   // ray tracing: sombra, reflexo, GI
     kLitRtBackend, kLitRtScale, kLitRtDenoise, kLitRtDenoiseStr, kLitRtLocalShadows, kLitRtShadowSoft, kLitRtShadowSamples, kLitRtLayerToggle, kLitRtTemporal,
     kRtPreset = 3650,   // preset de ray tracing (categoria Raytracing): 3650, livre entre o bloco RT (3600..3614) e a camada RT (3700)
-    kTyndall = 3900, kTyndallIntensity, kTyndallDensity, kTyndallDecay, kTyndallSamples,   // feixes de luz (Tyndall): 3900 a 3904
+    kVol = 3900, kVolIntensity, kVolDistance, kVolDensity, kVolAnisotropy, kVolDust, kVolDustScale, kVolSteps,   // luz volumetrica: 3900 a 3907
+    kGi = 3910, kGiIntensity, kGiSpacing, kGiMinAmbient,   // GI por sondas: 3910 a 3913
     kLitBloom = 780, kLitBloomStrength,
     kLitAmbient = 790, kLitPreExposure,
     kLitPostEnabled = 800, kLitPostExposure, kLitPostContrast, kLitPostSaturation, kLitPostTintR, kLitPostTintG,
@@ -3382,7 +3397,7 @@ void addQualityRows(Editor& ed, editor::settings_form::Rows& rows) {
                         {std::string(T("Ultra Low")), std::string(T("Low")), std::string(T("Standard")),
                          std::string(T("High")), std::string(T("Ultra")), std::string(T("Ultimate"))},
                         std::clamp(ed.graphicsPreset, 0, ::editor::kGraphicsPresetCount - 1)));
-    rows.push_back(Dim(T("Adjusts shadows, cascades, lights, SSAO, bloom, AA and scale at once. Keeps Ray Tracing and FSR unchanged.")));
+    rows.push_back(Dim(T("Adjusts shadows, cascades, lights, ambient occlusion, bloom, AA and scale at once. Keeps Ray Tracing and FSR unchanged.")));
     rows.push_back(Head(T("Preset RayTracing")));
     rows.push_back(Drop(kRtPreset, T("Ray tracing preset"),
                         {std::string(T("Ultra Low")), std::string(T("Low")), std::string(T("Standard")),
@@ -3653,7 +3668,7 @@ void addLightingRows(Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Slide(kLitPreExposure, T("Pre-exposure"), L.preExposure, 0.1f, 4.f));
 }
 
-// Categoria Advanced Light: Ray Tracing, SSR, SSAO e SSP.
+// Categoria Advanced Light: SSR, luz volumetrica, GI por sondas, GTAO e SSP.
 void addAdvancedLightRows(Editor& ed, editor::settings_form::Rows& rows) {
     using namespace formrow;
     auto& L = ed.sceneInfo.render.lighting;
@@ -3683,15 +3698,26 @@ void addAdvancedLightRows(Editor& ed, editor::settings_form::Rows& rows) {
         }
       }
     }
-    rows.push_back(Head(T("Light shafts (Tyndall)")));
-    rows.push_back(Check(kTyndall, T("Tyndall light shafts (sun beams)"), L.tyndall));
-    rows.push_back(Slide(kTyndallIntensity, T("Beam intensity"), L.tyndallIntensity, 0.f, 2.f, false, {}, L.tyndall));
-    rows.push_back(Slide(kTyndallDensity, T("Beam length (fraction to the sun)"), L.tyndallDensity, 0.1f, 1.f, false, {}, L.tyndall));
-    rows.push_back(Slide(kTyndallDecay, T("Beam falloff per step"), L.tyndallDecay, 0.85f, 0.99f, false, {}, L.tyndall));
-    rows.push_back(Slide(kTyndallSamples, T("Beam samples (quality)"), u32f(L.tyndallSamples), 8.f, 64.f, true, {}, L.tyndall));
-    rows.push_back(Head(T("Ambient Occlusion (SSAO)")));
-    rows.push_back(Check(kLitSsao, T("Ambient occlusion (SSAO)"), L.ssao));
-    rows.push_back(Slide(kLitSsaoKernel, T("AO kernel samples"), u32f(L.ssaoKernel), 1.f, 32.f, true, {}, L.ssao));
+    // Poeira e qualidade valem tambem para luzes com ajuste proprio e janelas de luz: ficam livres com o global desligado.
+    rows.push_back(Head(T("Volumetric light")));
+    rows.push_back(Check(kVol, T("Volumetric light (all lights set to Use global)"), L.volumetric));
+    rows.push_back(Slide(kVolIntensity, T("Beam intensity"), L.vol.intensity, 0.f, 10.f, false, {}, L.volumetric));
+    rows.push_back(Slide(kVolDistance, T("Sun beam distance (m)"), L.vol.distance, 0.f, 250.f, false, {}, L.volumetric));
+    rows.push_back(Slide(kVolDensity, T("Air density"), L.vol.density, 0.001f, 0.25f, false, {}, L.volumetric));
+    rows.push_back(Slide(kVolAnisotropy, T("Directionality"), L.vol.anisotropy, -0.9f, 0.95f, false, {}, L.volumetric));
+    rows.push_back(Slide(kVolDust, T("Dust amount"), L.volDust, 0.f, 1.f));
+    rows.push_back(Slide(kVolDustScale, T("Dust scale"), L.volDustScale, 0.05f, 2.f, false, {}, L.volDust > 0.f));
+    rows.push_back(Slide(kVolSteps, T("Beam steps (quality)"), u32f(L.volSteps), 8.f, 32.f, true));
+    rows.push_back(Head(T("Global illumination (light probes)")));
+    rows.push_back(Check(kGi, T("Global illumination without ray tracing"), L.probeGi));
+    rows.push_back(Slide(kGiIntensity, T("Indirect light intensity"), L.probeGiIntensity, 0.f, 4.f, false, {}, L.probeGi));
+    rows.push_back(Slide(kGiMinAmbient, T("Minimum ambient light"), L.probeGiMinAmbient, 0.f, 1.f, false, {}, L.probeGi));
+    rows.push_back(Slide(kGiSpacing, T("Probe spacing (m)"), L.probeGiSpacing, 1.f, 4.f, false, {}, L.probeGi));
+    rows.push_back(Dim(T("Smaller spacing: more detail, shorter reach (16 probes around the camera).")));
+    rows.push_back(Dim(T("With this on, ray-traced GI is not added (it would count the same light twice).")));
+    rows.push_back(Head(T("Ambient Occlusion (GTAO)")));
+    rows.push_back(Check(kLitSsao, T("Ambient occlusion (GTAO)"), L.ssao));
+    rows.push_back(Slide(kLitSsaoKernel, T("AO samples (8, 16 or 32)"), u32f(L.ssaoKernel), 8.f, 32.f, true, {}, L.ssao));
     rows.push_back(Slide(kLitSsaoRadius, T("AO radius (m)"), L.ssaoRadius, 0.05f, 3.f, false, {}, L.ssao));
     rows.push_back(Slide(kLitSsaoBias, T("AO bias (m)"), L.ssaoBias, 0.f, 0.2f, false, {}, L.ssao));
     rows.push_back(Slide(kLitSsaoPower, T("AO power (contrast)"), L.ssaoPower, 0.1f, 4.f, false, {}, L.ssao));
@@ -4116,11 +4142,18 @@ void applyFormRequest(Editor& ed, int id, float value, bool on, int index, const
         case kLitRtShadowSamples: L.rtShadowSamples = u32v(value); ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitRtLayerToggle: gRtLayersOpen = !gRtLayersOpen; ed.requestFrame(); break;
         case kRtPreset: ::editor::applyRaytracingPreset(index, L); ed.settingsDirty = true; ed.requestFrame(); break;
-        case kTyndall: L.tyndall = on; ed.settingsDirty = true; ed.requestFrame(); break;
-        case kTyndallIntensity: L.tyndallIntensity = value; ed.settingsDirty = true; ed.requestFrame(); break;
-        case kTyndallDensity: L.tyndallDensity = value; ed.settingsDirty = true; ed.requestFrame(); break;
-        case kTyndallDecay: L.tyndallDecay = value; ed.settingsDirty = true; ed.requestFrame(); break;
-        case kTyndallSamples: L.tyndallSamples = u32v(value); ed.settingsDirty = true; ed.requestFrame(); break;
+        case kGi: L.probeGi = on; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kGiIntensity: L.probeGiIntensity = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kGiMinAmbient: L.probeGiMinAmbient = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kGiSpacing: L.probeGiSpacing = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kVol: L.volumetric = on; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kVolIntensity: L.vol.intensity = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kVolDistance: L.vol.distance = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kVolDensity: L.vol.density = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kVolAnisotropy: L.vol.anisotropy = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kVolDust: L.volDust = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kVolDustScale: L.volDustScale = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kVolSteps: L.volSteps = u32v(value); ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitBloom: L.bloom = on; ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitBloomStrength: L.bloomStrength = value; ed.settingsDirty = true; ed.requestFrame(); break;
         case kLitAmbient: L.ambientIntensity = value; ed.settingsDirty = true; break;
@@ -5367,7 +5400,7 @@ static int runEditorMain(int argc, char** argv) {
     if (ed.gpuDev) ed.gpuDev->setPresentVsync(ed.fpsMode == 0 && !headless);   // vsync do swapchain segue o Frame rate (barato: todo quadro)
     tool::debug().beginFrame();
     ed.prof.spikeDetail = [](bool frameDone) -> std::string {   // spikes.log: qual painel ou etapa pesou naquele quadro
-      if (!frameDone) return tool::passCpuLog().topFrame(12);
+      if (!frameDone) return tool::passCpuLog().topFrame(20);
       tool::passCpuLog().frame.clear();
       return {};
     };
@@ -6276,6 +6309,17 @@ static int runEditorMain(int argc, char** argv) {
       zone.restart(editor::Zone::Present);
       ed.endRenderStatsFrame();   // Flush + Present da swapchain do dispositivo
       uiGpu->endFrame();
+      if (tool::passCpuLog().perFrame && ed.gpuDev) {   // spikes.log: em que parte do Present o quadro esperou
+        const auto pt = ed.gpuDev->presentTimes();
+        tool::passCpuLog().add("present:flush", pt.flush);
+        tool::passCpuLog().add("present:swap", pt.swap);
+        tool::passCpuLog().add("present:gpu wait", pt.gpuWait);
+        if (ed.gpuDev->gpuTimersEnabled()) {   // ~2 quadros de atraso
+          double sum = 0;
+          for (const auto& z : ed.gpuDev->gpuZones()) { sum += z.second; tool::passCpuLog().frame.push_back({"gpu:" + z.first, z.second}); }
+          tool::passCpuLog().frame.push_back({"gpu:passes", sum});
+        }
+      }
     } else {
       if (wantShot) {
         if (SDL_Surface* shot = SDL_RenderReadPixels(renderer, nullptr)) {

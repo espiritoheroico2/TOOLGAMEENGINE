@@ -3,6 +3,7 @@
 #include "tool/core/parallel.hpp"
 #include "tool/render/pass_cpu_log.hpp"
 #include "tool/render/lighting.hpp"
+#include "tool/render/gi_probes.hpp"
 #include "tool/render/instance_batch.hpp"
 #include "tool/render/indirect_plan.hpp"
 #include "tool/render/render_queue.hpp"
@@ -214,9 +215,11 @@ inline constexpr u32 kNormalMapSlot = 11;
 // Slot 13 ("SunVisMap", visibilidade do sol por raio, R32F): so existe no caminho HLSL (mesmo caso do normal map). Sem o efeito
 // ligado, o slot recebe uma textura branca e o pbr usa as cascatas.
 inline constexpr u32 kSunVisMapSlot = 13;
+// Slot 14 ("GiMap", gi_probes.hlsl): luz das sondas por pixel. Desligada, recebe uma textura zerada (alfa 0 = ambiente de sempre).
+inline constexpr u32 kGiMapSlot = 14;
 inline const std::vector<std::string>& pbrTextureNames(bool withNormalMap = false) {
   static const std::vector<std::string> n = {"AlbedoMap", "CsmMap0", "CsmMap1", "CsmMap2", "CsmMap3", "PointShadowMap0", "PointShadowMap1", "PointShadowMap2", "PointShadowMap3", "AoMap", "IblBrdfLut"};
-  static const std::vector<std::string> nn = [] { auto v = n; v.push_back("NormalMap"); v.push_back("ProbeAtlas"); v.push_back("SunVisMap"); return v; }();
+  static const std::vector<std::string> nn = [] { auto v = n; v.push_back("NormalMap"); v.push_back("ProbeAtlas"); v.push_back("SunVisMap"); v.push_back("GiMap"); return v; }();
   return withNormalMap ? nn : n;
 }
 
@@ -378,6 +381,38 @@ public:
     rhi::PipelineDesc bp = sp; bp.ps = blurPs_; bp.name = "ssaoblur"; bp.textureNames = {"GBuf", "RawAo"};
     blurPipe_ = dev.createPipeline(bp);
 
+    // GTAO em meia resolucao (gtao.hlsl) e GI por sondas (gi_probes.hlsl). No OpenGL, ou se falharem, ficam o SSAO e o ambiente uniforme.
+    gtaoReady_ = giReady_ = false;
+    if (!gl) {
+      std::string aoSrc, giSrc;
+      rhi::PipelineDesc hp = sp;
+      if (loadHlsl(hlslDir, "gtao.hlsl", aoSrc)) {
+        rhi::ShaderDesc d = ssP; d.source = aoSrc;
+        d.entry = "GtaoMain"; d.name = "gtao.ps"; gtaoPs_ = mk(d);
+        d.entry = "GtaoBlur"; d.name = "gtaoblur.ps"; gtaoBlurPs_ = mk(d);
+        d.entry = "GtaoUpsample"; d.name = "gtaoup.ps"; gtaoUpPs_ = mk(d);
+        hp.uniformNames = {"GtaoCB"};
+        hp.ps = gtaoPs_; hp.name = "gtao"; hp.textureNames = {"GBuf"}; gtaoPipe_ = dev.createPipeline(hp);
+        hp.textureNames = {"GBuf", "RawAo"};
+        hp.ps = gtaoBlurPs_; hp.name = "gtaoblur"; gtaoBlurPipe_ = dev.createPipeline(hp);
+        hp.ps = gtaoUpPs_; hp.name = "gtaoup"; gtaoUpPipe_ = dev.createPipeline(hp);
+        gtaoCb_ = dev.createBuffer({sizeof(LightPrism::Gtao::GtaoGPU), rhi::BufferUsage::Uniform, true}, nullptr);
+        gtaoReady_ = !gtaoPs_.isNull() && !gtaoBlurPs_.isNull() && !gtaoUpPs_.isNull() && !gtaoPipe_.isNull() && !gtaoBlurPipe_.isNull() && !gtaoUpPipe_.isNull() && !gtaoCb_.isNull();
+      }
+      if (loadHlsl(hlslDir, "gi_probes.hlsl", giSrc)) {
+        rhi::ShaderDesc d = ssP; d.source = giSrc;
+        d.entry = "GiMain"; d.name = "giprobes.ps"; giPs_ = mk(d);
+        d.entry = "GiUpsample"; d.name = "giup.ps"; giUpPs_ = mk(d);
+        hp.uniformNames = {"GiCB"}; hp.color = rhi::Format::RGBA16F;
+        hp.ps = giPs_; hp.name = "giprobes"; hp.textureNames = {"GBuf"}; hp.storageNames = {"Probes"}; giPipe_ = dev.createPipeline(hp);
+        hp.ps = giUpPs_; hp.name = "giup"; hp.textureNames = {"GBuf", "GiHalf"}; hp.storageNames = {}; giUpPipe_ = dev.createPipeline(hp);
+        giCb_ = dev.createBuffer({sizeof(GiGPU), rhi::BufferUsage::Uniform, true}, nullptr);
+        giReady_ = !giPs_.isNull() && !giUpPs_.isNull() && !giPipe_.isNull() && !giUpPipe_.isNull() && !giCb_.isNull();
+      }
+      if (!gtaoReady_) debug().report("TOOL-W155", Severity::Warning, "GTAO indisponivel (gtao.hlsl nao carregou ou o pipeline falhou); usando o SSAO");
+      if (!giReady_) debug().report("TOOL-W156", Severity::Warning, "GI por sondas indisponivel (gi_probes.hlsl nao carregou ou o pipeline falhou); usando o ambiente uniforme");
+    }
+
     {
       std::string bloomSrc;
       if (!loadHlsl(hlslDir, "bloom.hlsl", bloomSrc)) { debug().report("TOOL-E140", Severity::Error, "nao achei bloom.hlsl em " + hlslDir); release(); return false; }
@@ -454,22 +489,30 @@ public:
       }
     }
 
-    // Tyndall (feixes de luz, tyndall.hlsl): passe de tela cheia como o SSR. Se o arquivo ou o pipeline falhar, fica desligado.
-    tyndallReady_ = false;
+    // Luz volumetrica (volumetric.hlsl): marcha em meia resolucao e juncao. Se algo falhar, fica desligada.
+    volReady_ = false;
     {
-      std::string tySrc;
-      if (loadHlsl(hlslDir, "tyndall.hlsl", tySrc)) {
-        rhi::ShaderDesc tyDesc = fsv; tyDesc.stage = rhi::ShaderStage::Pixel; tyDesc.entry = "TyndallMain";
-        tyDesc.name = "tyndall.ps"; tyDesc.source = tySrc;
-        tyndallPs_ = mk(tyDesc);
-        rhi::PipelineDesc tp; tp.vs = fsVs_; tp.ps = tyndallPs_; tp.name = "tyndall"; tp.layout = {{3, 0}}; tp.vertexStride = 12;
-        tp.depth = rhi::Format::None;   // tela cheia sem profundidade, como o SSR
-        tp.uniformNames = {"TyndallCB"}; tp.textureNames = {"GBuf", "Src"}; tp.color = colorFmt_; tp.cull = rhi::CullMode::None;
-        tyndallPipe_ = dev.createPipeline(tp);
-        tyndallCb_ = dev.createBuffer({sizeof(TyndallGPU), rhi::BufferUsage::Uniform, true}, nullptr);
-        tyndallReady_ = !tyndallPs_.isNull() && !tyndallPipe_.isNull() && !tyndallCb_.isNull();
+      std::string vSrc;
+      if (loadHlsl(hlslDir, "volumetric.hlsl", vSrc)) {
+        rhi::ShaderDesc vd = fsv; vd.stage = rhi::ShaderStage::Pixel; vd.source = vSrc;
+        vd.entry = "VolMarchMain"; vd.name = "volmarch.ps"; volMarchPs_ = mk(vd);
+        vd.entry = "VolBlurMain"; vd.name = "volblur.ps"; volBlurPs_ = mk(vd);
+        vd.entry = "VolApplyMain"; vd.name = "volapply.ps"; volApplyPs_ = mk(vd);
+        rhi::PipelineDesc vp; vp.vs = fsVs_; vp.layout = {{3, 0}}; vp.vertexStride = 12;
+        vp.depth = rhi::Format::None; vp.cull = rhi::CullMode::None;
+        vp.ps = volMarchPs_; vp.name = "volmarch"; vp.color = rhi::Format::RGBA16F;
+        vp.uniformNames = {"VolCB", "CsmCB", "PointShadowCB"};
+        vp.textureNames = {"GBuf", "CsmMap0", "CsmMap1", "CsmMap2", "CsmMap3", "PointShadowMap0", "PointShadowMap1", "PointShadowMap2", "PointShadowMap3"};
+        volMarchPipe_ = dev.createPipeline(vp);
+        vp.uniformNames = {"VolCB"};
+        vp.ps = volBlurPs_; vp.name = "volblur"; vp.textureNames = {"Vol"};
+        volBlurPipe_ = dev.createPipeline(vp);
+        vp.ps = volApplyPs_; vp.name = "volapply"; vp.color = colorFmt_; vp.textureNames = {"GBuf", "Src", "Vol"};
+        volApplyPipe_ = dev.createPipeline(vp);
+        volCb_ = dev.createBuffer({sizeof(VolGPU), rhi::BufferUsage::Uniform, true}, nullptr);
+        volReady_ = !volMarchPs_.isNull() && !volBlurPs_.isNull() && !volApplyPs_.isNull() && !volMarchPipe_.isNull() && !volBlurPipe_.isNull() && !volApplyPipe_.isNull() && !volCb_.isNull();
       }
-      if (!tyndallReady_) debug().report("TOOL-W154", Severity::Warning, "Tyndall indisponivel (tyndall.hlsl nao carregou ou o pipeline falhou); feixes desligados");
+      if (!volReady_) debug().report("TOOL-W154", Severity::Warning, "Luz volumetrica indisponivel (volumetric.hlsl nao carregou ou o pipeline falhou); feixes desligados");
     }
 
     // Espelho planar (mirror.hlsl, docs/planos/54): composicao da imagem refletida por cima do plano. Usa o alfa do shader
@@ -931,66 +974,14 @@ public:
       sg.roughCutoff = fr.ssrRoughCutoff; sg.blur = fr.ssrBlur;
       dev_->updateBuffer(ssrCb_, &sg, sizeof sg);
     }
-    // Tyndall deste quadro: com sol ou luz local, perspectiva, GBuf e o passe pronto. A posicao do sol na tela sai da direcao do sol em
-    // espaco de vista (eixos das colunas 0..2 de view, como em dispatchSunVis) e da projecao (P00/P11), e fica fora da tela
-    // com fade. Atras da camera o efeito some.
-    // Pontos de luz e spots tambem geram feixes (causa de "so funcionava com o sol": a condicao exigia fr.hasSun).
-    tyndallOn_ = fr.tyndallOn && tyndallReady_ && !cam_.ortho && !gbuf_.isNull() && (fr.hasSun || !fr.points.empty() || !fr.spots.empty());
-    if (tyndallOn_) {
-      const f32 rx = view.m[0][0], ry = view.m[1][0], rz = view.m[2][0];
-      const f32 ux = view.m[0][1], uy = view.m[1][1], uz = view.m[2][1];
-      const f32 fx = -view.m[0][2], fy = -view.m[1][2], fz = -view.m[2][2];   // a linha 2 da vista aponta para tras
-      TyndallGPU tg{};
-      f32 su = 0.5f, sv = 0.5f, fade = 0.f;   // fade 0 = sem disco nem feixe de sol (sem sol, sol atras da camera ou fora da tela)
-      if (fr.hasSun) {
-        const f32 sx = sunTo_.x * rx + sunTo_.y * ry + sunTo_.z * rz;
-        const f32 sy = sunTo_.x * ux + sunTo_.y * uy + sunTo_.z * uz;
-        const f32 sz = sunTo_.x * fx + sunTo_.y * fy + sunTo_.z * fz;
-        if (sz > 1e-3f) {
-          su = 0.5f + 0.5f * proj.m[0][0] * sx / sz;
-          sv = 0.5f - 0.5f * proj.m[1][1] * sy / sz;
-          const f32 edge = std::max(std::fabs(su - 0.5f), std::fabs(sv - 0.5f));
-          fade = std::clamp((1.6f - edge) * 2.f, 0.f, 1.f);   // 1 com o sol na tela; some quando sai bem da borda
-        }
-      }
-      // Luzes locais: projeta cada ponto/spot na tela e fica so com as 4 mais fortes visiveis (intensidade / distancia^2).
-      // O limite de 4 mantem o custo previsivel: cada luz refaz o caminhar de ate 64 amostras por pixel dentro do seu raio.
-      struct Cand { f32 score, u, v, z, r; f32 col[3]; };
-      Cand best[4]; u32 nb = 0;
-      auto addLight = [&](const auto& p, f32 range, const auto& col, f32 inten) {   // auto: Vec3 da LightPrism, nao o do engine
-        const f32 vx = p.x * rx + p.y * ry + p.z * rz + view.m[3][0];
-        const f32 vy = p.x * ux + p.y * uy + p.z * uz + view.m[3][1];
-        const f32 vz = p.x * fx + p.y * fy + p.z * fz - view.m[3][2];   // profundidade a frente da camera
-        if (vz < 0.1f || inten <= 0.f || range <= 0.f) return;           // atras da camera ou apagada: nao entra
-        Cand c;
-        c.u = 0.5f + 0.5f * proj.m[0][0] * vx / vz; c.v = 0.5f - 0.5f * proj.m[1][1] * vy / vz;
-        if (std::max(std::fabs(c.u - 0.5f), std::fabs(c.v - 0.5f)) > 1.3f) return;   // bem fora da tela: o feixe nao alcanca
-        c.z = vz; c.r = std::clamp(0.5f * proj.m[1][1] * range / vz, 0.02f, 1.f);   // raio do alcance na tela (fracao da altura)
-        c.score = inten / std::max(vz * vz, 0.01f);
-        const f32 wgt = std::clamp(inten * 0.25f, 0.f, 1.f) * 0.5f;
-        c.col[0] = col.x * wgt; c.col[1] = col.y * wgt; c.col[2] = col.z * wgt;
-        u32 at = nb < 4u ? nb : 3u;
-        if (nb == 4u && c.score <= best[3].score) return;
-        if (nb < 4u) ++nb;
-        while (at > 0 && best[at - 1].score < c.score) { best[at] = best[at - 1]; --at; }
-        best[at] = c;
-      };
-      for (const auto& l : fr.points) addLight(l.position, l.radius, l.color, l.intensity);
-      for (const auto& l : fr.spots) addLight(l.position, l.radius, l.color, l.intensity);   // shortcut: spot vira halo radial, sem cone; refinar se precisar de feixe direcional
-      tyndallOn_ = fade > 0.f || nb > 0u;
-      tg.sun[0] = su; tg.sun[1] = sv; tg.sun[2] = std::clamp(fr.tyndallIntensity, 0.f, 2.f); tg.sun[3] = std::clamp(fr.tyndallDensity, 0.1f, 1.f);
-      tg.params[0] = std::clamp(fr.tyndallDecay, 0.85f, 0.99f); tg.params[1] = static_cast<f32>(std::clamp<u32>(fr.tyndallSamples, 8u, 64u));
-      tg.params[2] = 1.f / static_cast<f32>(w_); tg.params[3] = 1.f / static_cast<f32>(h_);
-      tg.tint[0] = 1.f; tg.tint[1] = 0.96f; tg.tint[2] = 0.86f; tg.tint[3] = fade;   // luz de sol quente
-      tg.extra[0] = static_cast<f32>(nb);
-      for (u32 i = 0; i < nb; ++i) {
-        tg.lightA[i][0] = best[i].u; tg.lightA[i][1] = best[i].v; tg.lightA[i][2] = best[i].z; tg.lightA[i][3] = best[i].r;
-        tg.lightB[i][0] = best[i].col[0]; tg.lightB[i][1] = best[i].col[1]; tg.lightB[i][2] = best[i].col[2];
-      }
-      if (tyndallOn_) dev_->updateBuffer(tyndallCb_, &tg, sizeof tg);
-    }
+    updateVolumetric(fr, view, proj);
     ssaoOn_ = fr.ssaoOn;
-    if (ssaoOn_) {
+    updateProbeGi(view, proj);
+    if (giOn_) rtGi_ = false;   // as sondas ja trazem o ceu e a luz rebatida: somar a GI por raio contaria a mesma luz duas vezes
+    if (ssaoOn_ && gtaoReady_) {
+      const LightPrism::Gtao::GtaoGPU gg = LightPrism::Gtao::MakeGtaoGPU(fr.gtao, w_, h_, proj.m[0][0], proj.m[1][1]);
+      dev_->updateBuffer(gtaoCb_, &gg, sizeof gg);
+    } else if (ssaoOn_) {
       float proj4[4][4];
       for (int r = 0; r < 4; ++r) for (int c = 0; c < 4; ++c) proj4[r][c] = proj.m[c][r];
       const LightPrism::Ssao::SsaoGPU sg = LightPrism::Ssao::MakeSsaoGPU(fr.ssao, w_, h_, proj4);
@@ -1005,8 +996,28 @@ public:
   // Sombra do sol por raio ativa no ultimo quadro (TLAS montado e visibilidade gravada); usado pelo selftest.
   bool sunShadowActive() const { return sunVisActive_; }
   bool rtReflectionsActive() const { return rtReflActive_; }
-  // O passe Tyndall esta ligado neste quadro (sol ou pontos de luz visiveis); usado pelo selftest.
-  bool tyndallActive() const { return tyndallOn_; }
+  // GI por sondas (gi_probes.hpp). `fresh` = grade nova da thread das sondas, ou nullptr para seguir com a ultima. Chamar antes de setLighting.
+  bool probeGiAvailable() const { return giReady_; }
+  bool probeGiActive() const { return giOn_; }
+  bool rtGiActive() const { return rtGi_; }
+  bool gtaoActive() const { return ssaoOn_ && gtaoReady_; }
+  // `minAmbient` (0..1) = parte do ambiente da cena que fica em qualquer lugar.
+  void setProbeGi(bool on, f32 intensity, const GiPublished* fresh, f32 minAmbient = 0.f) {
+    giWanted_ = on && giReady_;
+    giIntensity_ = std::clamp(intensity, 0.f, 8.f); giMinAmbient_ = std::clamp(minAmbient, 0.f, 1.f);
+    if (!on) { giHas_ = false; return; }   // ao religar, espera uma grade nova: a antiga pode ser de outra cena
+    if (!giReady_ || !fresh || fresh->packed.empty()) return;
+    const size_t rows = fresh->packed.size() / 4;
+    if (!ensureBuffer(giBuf_, giCap_, rows, 16)) { giHas_ = false; return; }
+    dev_->updateBuffer(giBuf_, fresh->packed.data(), rows * 16);
+    LightPrism::Rt::ProbeGridDesc d; d.spacing = fresh->spacing; d.TightVisibility();   // os mesmos recuos da CPU
+    giGrid_.cam[3] = d.surfaceBias; giGrid_.fwd[3] = d.viewBias; giGrid_.params[2] = d.maxVisSigma;
+    giGrid_.grid[0] = fresh->origin.x; giGrid_.grid[1] = fresh->origin.y; giGrid_.grid[2] = fresh->origin.z; giGrid_.grid[3] = fresh->spacing;
+    giGrid_.dim[0] = fresh->nx; giGrid_.dim[1] = fresh->ny; giGrid_.dim[2] = fresh->nz;
+    giHas_ = true;
+  }
+  // A luz volumetrica roda neste quadro (ha feixe de sol, janela ou luz local); usado pelo selftest.
+  bool volumetricActive() const { return volOn_; }
   bool rtReflectionsReady() const { return rtReflReady_; }
   bool rtLightPrismReady() const { return lpRtReady_; }
   bool rtLightPrismActive() const { return lpRtActive_; }
@@ -1633,7 +1644,7 @@ public:
     const bool sunVisWanted = sunVisActive_;
     const bool rtScreenWanted = anyScreenRtEffect && (useHybrid || useDxr || useLp) && !rtLightsBuf_.isNull() && !cam_.ortho && !gbuf_.isNull() && !ssr_.isNull();
     softReady_ = false;
-    if (ssaoOn_ || softWanted || ssrOn_ || sunVisWanted || rtScreenWanted || tyndallOn_ || mvOn_) {   // o SSR, o RT, o Tyndall e a velocidade tambem precisam do GBuf deste quadro
+    if (ssaoOn_ || softWanted || ssrOn_ || sunVisWanted || rtScreenWanted || volOn_ || mvOn_ || giOn_) {   // o SSR, o RT, a luz volumetrica e a velocidade tambem precisam do GBuf deste quadro
       planQueuedBatches(renderQueues_.prepass, prepassItemsScratch_, prepassPlan_, [&](u32 index) {
         return BatchItem{reinterpret_cast<u64>(draws_[index].mesh), 0u};
       }, 4096);
@@ -1678,7 +1689,9 @@ public:
       if (mvOn_) runMotionVectors(view, proj, vp);   // velocidade logo apos o prepasso (usa o GBuf e o depth dele)
       if (sunVisWanted) dispatchSunVis(view);   // visibilidade do sol por raio, logo apos o prepasso
 
-      if (ssaoOn_) {
+      giTex_ = giOn_ ? runProbeGi() : rhi::TextureId{kNullHandle};
+      const bool gtaoDone = ssaoOn_ && gtaoReady_ && runGtao();
+      if (ssaoOn_ && !gtaoReady_) {
       render::PassTimer ssaoTimer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Ssao)]};
       GpuZoneScope gpuZone(dev_, "ssao");   // SSAO + blur (o prepasso fica fora)
       auto sc = dev_->beginCommands();
@@ -1701,16 +1714,18 @@ public:
       bl->setVertexBuffer(fsVb_); bl->setIndexBuffer(fsIb_);
       recordDraw(*bl, render::RenderPassId::SsaoBlur, 3, 1);
       bl->end(); dev_->submit(*bl);
-      } else {   // so o prepasso (particulas): sem oclusao ambiente, o AO fica em 1 (branco)
+      } else if (!gtaoDone) {   // so o prepasso (particulas): sem oclusao ambiente, o AO fica em 1 (branco)
         auto cl = dev_->beginCommands();
         cl->begin(ao_, kNullHandle, 1.f, 1.f, 1.f, 1.f);
         cl->end(); dev_->submit(*cl);
       }
     } else {
+      giTex_ = kNullHandle;
       auto cl = dev_->beginCommands();
       cl->begin(ao_, kNullHandle, 1.f, 1.f, 1.f, 1.f);
       cl->end(); dev_->submit(*cl);
     }
+    if (giZero_.isNull()) { const u8 z[4] = {0, 0, 0, 0}; giZero_ = dev_->createTexture({1, 1, 1, rhi::Format::RGBA8, false}, z); }
 
     auto bindScene = [&](rhi::ICommandList* c, rhi::PipelineId p) {
       c->setPipeline(p);
@@ -1730,6 +1745,7 @@ public:
       c->setTexture(9, ao_);
       c->setTexture(10, brdfTex_);
       if (normalSlot_) c->setTexture(kSunVisMapSlot, sunVisActive_ ? sunVisTex_ : white_);
+      if (normalSlot_) c->setTexture(kGiMapSlot, giTex_.isNull() ? giZero_ : giTex_);
     };
 
     render::PassTimer opaqueTimer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Opaque)]};
@@ -2001,8 +2017,8 @@ public:
       partTarget_ = color_;
     }
     if (!pdraws_.empty() && partReady_ && partEnabled_) { GpuZoneScope gpuZone(dev_, "particles"); renderParticles(); }
-    // Tyndall: feixes do sol por cima do que ja foi desenhado (inclusive particulas); a saida vira o alvo de entrada do bloom.
-    if (tyndallOn_) { GpuZoneScope gpuZone(dev_, "tyndall"); if (runTyndall(partTarget_)) partTarget_ = tyndallOut_; }
+    // Luz volumetrica por cima do que ja foi desenhado (inclusive particulas); a saida vira a entrada do bloom.
+    if (volOn_) { GpuZoneScope gpuZone(dev_, "volumetric"); if (runVolumetric(partTarget_)) partTarget_ = volOut_; }
     // Entrada do bloom e do FXAA = o alvo com as particulas (a saida do SSR, ou a cor, sem SSR).
     postIn_ = partTarget_;
     out_ = postIn_;
@@ -2153,7 +2169,7 @@ public:
   // Liga o FSR 4 neste quadro (vale se o backend existe, setFsr1 pediu upscale e o render e menor que a saida). Desligado: nada muda.
   void setFsr4Wanted(bool on) { fsr4Wanted_ = on; }
   // Texturas de pos-processo criadas desde o inicio (Q-006). Em regime estavel o delta por quadro deve ser 0.
-  u64 postTargetCreates() const { return sunVisLru_.creates() + fxaaLru_.creates() + postFxLru_.creates() + tyndallLru_.creates() + fsr4Lru_.creates(); }
+  u64 postTargetCreates() const { return sunVisLru_.creates() + fxaaLru_.creates() + postFxLru_.creates() + volHalfLru_.creates() + volBlurLru_.creates() + volLru_.creates() + gtaoRawLru_.creates() + gtaoBlurLru_.creates() + giHalfLru_.creates() + giLru_.creates() + fsr4Lru_.creates(); }
   bool fsr4Active() const { return fsr4Ran_; }             // o ultimo end() usou o FSR 4
   bool fsr4Jittering() const { return fsr4Use_; }          // o ultimo begin() aplicou jitter a projecao
   void fsr4JitterPixels(f32& x, f32& y) const { x = fsr4JitPx_[0]; y = fsr4JitPx_[1]; }
@@ -2966,6 +2982,7 @@ private:
       if (!runs.empty()) {
         bindScene(c.get(), pipeDs_);                 // pipeline sem cull (dupla face): o reflexo inverte o sentido das faces
         c->setTexture(9, white_);                    // ao_ e da camera principal (outra vista/resolucao): usa AO neutro no reflexo
+        if (normalSlot_) c->setTexture(kGiMapSlot, giZero_);   // a GI por pixel tambem
         c->setUniform(0, mirrorFrameCb_[i]);
         c->setStorage(4, mirrorInstBuf_[i]);
         for (const Run& r : runs) {
@@ -2979,6 +2996,7 @@ private:
       if (persistMir) {
         bindScene(c.get(), pipeDs_);
         c->setTexture(9, white_);
+        if (normalSlot_) c->setTexture(kGiMapSlot, giZero_);
         c->setUniform(0, mirrorFrameCb_[i]);
         c->setStorage(4, persistCompact_);
         for (size_t pbi = 0; pbi < persistBatches_.size(); ++pbi) {
@@ -2994,6 +3012,7 @@ private:
       if (emMir) {
         bindScene(c.get(), pipeEmDs_);
         c->setTexture(9, white_);
+        if (normalSlot_) c->setTexture(kGiMapSlot, giZero_);
         c->setUniform(0, mirrorFrameCb_[i]);
         c->setStorage(4, scene_.instances());
         c->setStorage(5, scene_.visible());
@@ -3187,22 +3206,155 @@ private:
     c->end(); dev_->submit(*c);
   }
 
-  // Passe do Tyndall (tyndall.hlsl): le o GBuf deste quadro e a cor `src`; escreve src + feixes em tyndallOut_ (recriado quando o
-  // tamanho muda, como o FXAA). Devolve false se o alvo nao pode ser criado; nesse caso o chamador segue com `src`.
-  bool runTyndall(rhi::TextureId src) {
-    tyndallOut_ = cachedTarget(tyndallLru_, w_, h_, colorFmt_, false);
-    if (tyndallOut_.isNull()) return false;
+  void fullscreenPass(rhi::TextureId target, rhi::PipelineId pipe, rhi::BufferId cb, std::initializer_list<rhi::TextureId> texs, rhi::BufferId storage = kNullHandle) {
     auto c = dev_->beginCommands();
-    c->begin(tyndallOut_, kNullHandle, 0.f, 0.f, 0.f, 1.f);
-    c->setPipeline(tyndallPipe_);
-    c->setUniform(0, tyndallCb_);
-    c->setTexture(0, gbuf_);
-    c->setTexture(1, src);
-    c->setVertexBuffer(fsVb_);
-    c->setIndexBuffer(fsIb_);
+    c->begin(target, kNullHandle, 0.f, 0.f, 0.f, 0.f);
+    c->setPipeline(pipe);
+    c->setUniform(0, cb);
+    if (!storage.isNull()) c->setStorage(0, storage);
+    u32 slot = 0;
+    for (rhi::TextureId t : texs) c->setTexture(slot++, t);
+    c->setVertexBuffer(fsVb_); c->setIndexBuffer(fsIb_);
     c->drawIndexed(3, 1);
-    c->end();
-    dev_->submit(*c);
+    c->end(); dev_->submit(*c);
+  }
+
+  // GTAO: calculo e filtro em meia resolucao, ampliacao para ao_. False se um alvo nao pode ser criado.
+  bool runGtao() {
+    const u32 hw = std::max(1u, w_ / 2), hh = std::max(1u, h_ / 2);
+    const rhi::TextureId raw = cachedTarget(gtaoRawLru_, hw, hh, rhi::Format::R8, false), blur = cachedTarget(gtaoBlurLru_, hw, hh, rhi::Format::R8, false);
+    if (raw.isNull() || blur.isNull()) return false;
+    GpuZoneScope gpuZone(dev_, "gtao");
+    {
+      render::PassTimer t{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Ssao)]};
+      fullscreenPass(raw, gtaoPipe_, gtaoCb_, {gbuf_});
+    }
+    render::PassTimer t{stats_.passes[static_cast<std::size_t>(render::RenderPassId::SsaoBlur)]};
+    fullscreenPass(blur, gtaoBlurPipe_, gtaoCb_, {gbuf_, raw});
+    fullscreenPass(ao_, gtaoUpPipe_, gtaoCb_, {gbuf_, blur});
+    return true;
+  }
+
+  // Parametros da GI por sondas deste quadro. Dentro de uma Indirect Light Probe posta pelo usuario, vale a sonda dele (pelo peso dela).
+  void updateProbeGi(const Mat4& view, const Mat4& proj) {
+    const f32 weight = indirectOn_ ? 1.f - indirectWeight_ : 1.f;
+    giOn_ = giWanted_ && giHas_ && !cam_.ortho && !gbuf_.isNull() && weight > 0.f;
+    if (!giOn_) return;
+    GiGPU g = giGrid_;
+    auto set = [](f32 (&d)[4], const Vec3& v) { d[0] = v.x; d[1] = v.y; d[2] = v.z; };
+    set(g.cam, cam_.eye);
+    set(g.right, Vec3{view.m[0][0], view.m[1][0], view.m[2][0]} * (1.f / proj.m[0][0])); g.right[3] = static_cast<f32>(w_);
+    set(g.up, Vec3{view.m[0][1], view.m[1][1], view.m[2][1]} * (1.f / proj.m[1][1])); g.up[3] = static_cast<f32>(h_);
+    set(g.fwd, Vec3{-view.m[0][2], -view.m[1][2], -view.m[2][2]});   // a linha 2 da vista aponta para tras
+    g.params[0] = giIntensity_; g.params[1] = weight * (1.f - giMinAmbient_);
+    dev_->updateBuffer(giCb_, &g, sizeof g);
+  }
+
+  // Le a grade em meia resolucao e amplia. Nulo se um alvo nao pode ser criado: o quadro sai com o ambiente uniforme.
+  rhi::TextureId runProbeGi() {
+    const u32 hw = std::max(1u, w_ / 2), hh = std::max(1u, h_ / 2);
+    const rhi::TextureId half = cachedTarget(giHalfLru_, hw, hh, rhi::Format::RGBA16F, false), full = cachedTarget(giLru_, w_, h_, rhi::Format::RGBA16F, false);
+    if (half.isNull() || full.isNull()) return kNullHandle;
+    GpuZoneScope gpuZone(dev_, "probe_gi");
+    fullscreenPass(half, giPipe_, giCb_, {gbuf_}, giBuf_);
+    fullscreenPass(full, giUpPipe_, giCb_, {gbuf_, half});
+    return full;
+  }
+
+  // Parametros da luz volumetrica deste quadro (volumetric.hlsl) e se ha algo para desenhar.
+  void updateVolumetric(const LightFrame& fr, const Mat4& view, const Mat4& proj) {
+    volOn_ = volReady_ && !cam_.ortho && !gbuf_.isNull() && (fr.volSunOn || !fr.volLocals.empty() || !fr.volWindows.empty());
+    if (!volOn_) return;
+    constexpr f32 kLocalGain = 0.25f;   // escala artistica de ponto e spot: perto da lampada o feixe nao vira uma mancha branca
+    auto set = [](f32 (&d)[4], const Vec3& v, f32 w) { d[0] = v.x; d[1] = v.y; d[2] = v.z; d[3] = w; };
+    VolGPU g{};
+    const Vec3 right{view.m[0][0], view.m[1][0], view.m[2][0]}, up{view.m[0][1], view.m[1][1], view.m[2][1]};
+    const Vec3 fwd{-view.m[0][2], -view.m[1][2], -view.m[2][2]};   // a linha 2 da vista aponta para tras
+    const f32 time = std::chrono::duration<f32>(std::chrono::steady_clock::now() - volStart_).count();
+    set(g.cam, cam_.eye, time);
+    set(g.right, right * (1.f / proj.m[0][0]), static_cast<f32>(w_));
+    set(g.up, up * (1.f / proj.m[1][1]), static_cast<f32>(h_));
+    set(g.fwd, fwd, 1000.f);
+    g.params[0] = static_cast<f32>(fr.volSteps); g.params[1] = static_cast<f32>(std::max<u32>(8u, fr.volSteps / 2u));
+    g.params[2] = fr.volDust; g.params[3] = fr.volDustScale;
+
+    // Alem da ultima cascata a sombra responde "iluminado": o feixe do sol para no fim dela.
+    f32 sunEnd = fr.volSun.distance;
+    if (shadowCount_ > 0) sunEnd = std::min(sunEnd, fr.csm.gpu.cascades[shadowCount_ - 1].splitFar);
+    set(g.sunTo, sunTo_, sunEnd);
+    set(g.sunColor, fr.volSunColor, fr.volSun.density);
+    g.sunExtra[0] = fr.volSun.anisotropy;
+    g.counts[2] = fr.volSunOn ? 1.f : 0.f;
+    const f32 sz = dot(sunTo_, fwd);
+    if (fr.volSunOn && sz > 1e-3f) {   // disco do sol: some quando sai bem da borda da tela
+      const f32 su = 0.5f + 0.5f * proj.m[0][0] * dot(sunTo_, right) / sz, sv = 0.5f - 0.5f * proj.m[1][1] * dot(sunTo_, up) / sz;
+      g.sunExtra[1] = su; g.sunExtra[2] = sv;
+      g.sunExtra[3] = std::clamp((1.6f - std::max(std::fabs(su - 0.5f), std::fabs(sv - 0.5f))) * 2.f, 0.f, 1.f);
+    }
+    u32 nw = 0;
+    for (const LightWindow& w : fr.volWindows) {
+      BeamSpace b;
+      if (nw >= kMaxLightWindows || !makeBeamSpace(w, sunTo_ * -1.f, b)) continue;
+      auto& d = g.windows[nw++];
+      set(d.u, b.u.n, b.u.w); set(d.v, b.v.n, b.v.w); set(d.t, b.t.n, b.t.w);
+      set(d.color, w.tint, w.params.density);
+      d.extra[0] = w.params.anisotropy;
+    }
+    u32 nl = 0;
+    for (const VolumetricLocal& l : fr.volLocals) {
+      if (nl >= kMaxVolumetricLocals) break;
+      auto& d = g.locals[nl++];
+      set(d.posRange, l.position, l.range);
+      set(d.color, l.color * kLocalGain, l.params.density);
+      set(d.dirCos, l.direction, l.spot ? l.cosOuter : -2.f);
+      d.extra[0] = l.params.anisotropy; d.extra[1] = l.coneScale; d.extra[2] = l.coneOffset;
+      d.extra[3] = static_cast<f32>(l.shadowSlot < static_cast<int>(pointCount_) ? l.shadowSlot : -1);
+    }
+    g.counts[0] = static_cast<f32>(nl); g.counts[1] = static_cast<f32>(nw);
+    volOn_ = fr.volSunOn || nl > 0 || nw > 0;
+    if (volOn_) dev_->updateBuffer(volCb_, &g, sizeof g);
+  }
+
+  // Marcha em meia resolucao e juncao com `src` em volOut_. False se um alvo nao pode ser criado: o chamador segue com `src`.
+  bool runVolumetric(rhi::TextureId src) {
+    const u32 hw = (w_ + 1) / 2, hh = (h_ + 1) / 2;
+    const rhi::TextureId half = cachedTarget(volHalfLru_, hw, hh, rhi::Format::RGBA16F, false);
+    const rhi::TextureId blur = cachedTarget(volBlurLru_, hw, hh, rhi::Format::RGBA16F, false);
+    volOut_ = cachedTarget(volLru_, w_, h_, colorFmt_, false);
+    if (half.isNull() || blur.isNull() || volOut_.isNull()) return false;
+    if (white_.isNull()) white_ = makeWhite();
+    {
+      auto c = dev_->beginCommands();
+      c->begin(half, kNullHandle, 0.f, 0.f, 0.f, 0.f);
+      c->setPipeline(volMarchPipe_);
+      c->setUniform(0, volCb_); c->setUniform(1, csmCb_); c->setUniform(2, pointCb_);
+      c->setTexture(0, gbuf_);
+      for (u32 k = 0; k < 4; ++k) {   // vaga sem mapa neste quadro recebe a textura branca; o shader nao a le
+        c->setTexture(1 + k, k < shadowCount_ ? shColor_[k] : white_);
+        c->setTexture(5 + k, k < pointCount_ ? pointStrip_[k] : white_);
+      }
+      c->setVertexBuffer(fsVb_); c->setIndexBuffer(fsIb_);
+      c->drawIndexed(3, 1);
+      c->end(); dev_->submit(*c);
+    }
+    {
+      auto c = dev_->beginCommands();
+      c->begin(blur, kNullHandle, 0.f, 0.f, 0.f, 0.f);
+      c->setPipeline(volBlurPipe_);
+      c->setUniform(0, volCb_);
+      c->setTexture(0, half);
+      c->setVertexBuffer(fsVb_); c->setIndexBuffer(fsIb_);
+      c->drawIndexed(3, 1);
+      c->end(); dev_->submit(*c);
+    }
+    auto c = dev_->beginCommands();
+    c->begin(volOut_, kNullHandle, 0.f, 0.f, 0.f, 1.f);
+    c->setPipeline(volApplyPipe_);
+    c->setUniform(0, volCb_);
+    c->setTexture(0, gbuf_); c->setTexture(1, src); c->setTexture(2, blur);
+    c->setVertexBuffer(fsVb_); c->setIndexBuffer(fsIb_);
+    c->drawIndexed(3, 1);
+    c->end(); dev_->submit(*c);
     return true;
   }
 
@@ -3406,7 +3558,8 @@ private:
                     &emiPipe_, &emiPs_, &transPipe_, &pipeDs_, &transPipeDs_, &bloomThrPipe_, &bloomBlurPipe_, &bloomCompPipe_, &bloomCbThr_, &bloomCbH_, &bloomCbV_, &bloomCbComp_, &bloomThrPs_, &bloomBlurPs_, &bloomCompPs_,
                     &partVs_, &partPsAlpha_, &partPsAdd_, &partPsGlow_, &partPipeAlpha_, &partPipeAdd_, &partPipeGlow_, &partVb_, &partIb_, &partCb_, &partBuf_,
                     &fxaaPs_, &fxaaPipe_, &fxaaCb_, &postFxPs_, &postFxPipe_, &postFxCb_,
-                    &tyndallPs_, &tyndallPipe_, &tyndallCb_,
+                    &gtaoPs_, &gtaoBlurPs_, &gtaoUpPs_, &gtaoPipe_, &gtaoBlurPipe_, &gtaoUpPipe_, &gtaoCb_, &giPs_, &giUpPs_, &giPipe_, &giUpPipe_, &giCb_, &giBuf_, &giZero_,
+                    &volMarchPs_, &volBlurPs_, &volApplyPs_, &volMarchPipe_, &volBlurPipe_, &volApplyPipe_, &volCb_,
                     &skyPs_, &skyPipe_, &skyCb_, &sunVisCs_, &sunVisPipe_, &sunVisCb_, &sunVisBuf_, &sunVisCopyPs_, &sunVisCopyPipe_,
                     &rtReflCs_, &rtReflPipe_, &rtReflCb_, &rtReflBuf_, &rtReflCompPs_, &rtReflCompPipe_, &rtInstBuf_, &rtLightsBuf_,
                     &lpRtCs_, &lpRtPipe_, &lpBvhNodes_, &lpBvhVerts_, &lpBvhMats_, &lpEmBuf_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
@@ -3419,6 +3572,7 @@ private:
     rtRefl_ = false; rtAo_ = false; rtGi_ = false; rtLocalShadows_ = false;
     rtReflCap_ = 0; rtInstCap_ = 0; rtInstSig_ = 0; rtLightsCap_ = 0; lpBvhNodesCap_ = lpBvhVertsCap_ = lpBvhMatsCap_ = 0; lpEmCap_ = lpEmCount_ = 0; rtLocalLightCount_ = 0; rtInstCpu_.clear(); rtLightsCpu_.clear();
     partCap_ = 0; partReady_ = false; pdraws_.clear(); partCpu_.clear();
+    gtaoReady_ = giReady_ = giWanted_ = giHas_ = giOn_ = false; giCap_ = 0; giTex_ = kNullHandle;
     fxaaReady_ = false;
     postFxReady_ = false; postFxOn_ = false; postFxApplied_ = false;
     skyReady_ = false; skyWanted_ = false;
@@ -3598,9 +3752,9 @@ private:
   int fsr4LastView_ = -1; u32 fsr4LastOutW_ = 0, fsr4LastOutH_ = 0;
   rhi::TextureId fsr4Depth_, fsr4Raw_, fsr4Final_;  // profundidade R32F (res. de render), saida do FFX RGBA16F e a copia no formato de cor (res. de saida)
   // Q-006: alvos de pos-processo por tamanho (Scene e Game renderizam em tamanhos diferentes no mesmo quadro). Os membros
-  // sunVisTex_/fxaaOut_/postFxOut_/tyndallOut_/fsr4Raw_/fsr4Final_ apontam para a entrada da vista atual; quem libera e o cache.
+  // sunVisTex_/fxaaOut_/postFxOut_/volOut_/fsr4Raw_/fsr4Final_ apontam para a entrada da vista atual; quem libera e o cache.
   struct Fsr4Pair { rhi::TextureId raw, final; bool isNull() const { return raw.isNull() || final.isNull(); } };
-  render::SizeLru<rhi::TextureId, 3> sunVisLru_, fxaaLru_, postFxLru_, tyndallLru_;
+  render::SizeLru<rhi::TextureId, 3> sunVisLru_, fxaaLru_, postFxLru_, volHalfLru_, volBlurLru_, volLru_, gtaoRawLru_, gtaoBlurLru_, giHalfLru_, giLru_;
   render::SizeLru<Fsr4Pair, 3> fsr4Lru_;
   // Cria o alvo (w, h, fmt) so se ainda nao existe para esse tamanho; devolve o handle (nulo se a criacao falhar).
   rhi::TextureId cachedTarget(render::SizeLru<rhi::TextureId, 3>& lru, u32 w, u32 h, rhi::Format fmt, bool storage) {
@@ -3610,9 +3764,10 @@ private:
   }
   void releaseTargetCaches() {
     auto drop = [&](rhi::TextureId t) { dev_->destroy(t); };
-    sunVisLru_.clear(drop); fxaaLru_.clear(drop); postFxLru_.clear(drop); tyndallLru_.clear(drop);
+    sunVisLru_.clear(drop); fxaaLru_.clear(drop); postFxLru_.clear(drop); volHalfLru_.clear(drop); volBlurLru_.clear(drop); volLru_.clear(drop);
+    gtaoRawLru_.clear(drop); gtaoBlurLru_.clear(drop); giHalfLru_.clear(drop); giLru_.clear(drop); giTex_ = kNullHandle;
     fsr4Lru_.clear([&](Fsr4Pair o) { dev_->destroy(o.raw); dev_->destroy(o.final); });
-    sunVisTex_ = fxaaOut_ = postFxOut_ = tyndallOut_ = fsr4Raw_ = fsr4Final_ = kNullHandle;
+    sunVisTex_ = fxaaOut_ = postFxOut_ = volOut_ = fsr4Raw_ = fsr4Final_ = kNullHandle;
   }
   rhi::BufferId mvCb_, mvObjBuf_, mvArgsBuf_;
   u32 mvObjCap_ = 0, mvArgsCap_ = 0;
@@ -3647,13 +3802,34 @@ private:
   rhi::ShaderId ssrPs_;
   rhi::PipelineId ssrPipe_;
   rhi::BufferId ssrCb_;
-  // Tyndall (tyndall.hlsl): parametros por quadro (48 bytes = 3 float4, mesmo layout do cbuffer TyndallCB) e alvo do passe.
-  struct TyndallGPU { float sun[4]; float params[4]; float tint[4]; float extra[4]; float lightA[4][4]; float lightB[4][4]; };   // 192 bytes
-  bool tyndallOn_ = false, tyndallReady_ = false;
-  rhi::ShaderId tyndallPs_;
-  rhi::PipelineId tyndallPipe_;
-  rhi::BufferId tyndallCb_;
-  rhi::TextureId tyndallOut_;
+  // GTAO (gtao.hlsl) e GI por sondas (gi_probes.hlsl; GiGPU = cbuffer GiCB).
+  bool gtaoReady_ = false;
+  rhi::ShaderId gtaoPs_, gtaoBlurPs_, gtaoUpPs_;
+  rhi::PipelineId gtaoPipe_, gtaoBlurPipe_, gtaoUpPipe_;
+  rhi::BufferId gtaoCb_;
+  struct GiGPU { f32 cam[4], right[4], up[4], fwd[4], grid[4]; u32 dim[4]; f32 params[4]; };
+  static_assert(sizeof(GiGPU) == 112, "layout do cbuffer GiCB");
+  bool giReady_ = false, giWanted_ = false, giHas_ = false, giOn_ = false;
+  f32 giIntensity_ = 1.f, giMinAmbient_ = 0.f;
+  GiGPU giGrid_{};                      // parte fixa da grade atual; a camera entra a cada quadro
+  rhi::ShaderId giPs_, giUpPs_;
+  rhi::PipelineId giPipe_, giUpPipe_;
+  rhi::BufferId giCb_, giBuf_;
+  u32 giCap_ = 0;
+  rhi::TextureId giTex_, giZero_;       // GiMap deste quadro (do cache de alvos) e a textura zerada
+  // Luz volumetrica: mesmo layout do cbuffer VolCB de volumetric.hlsl.
+  struct VolGPU {
+    f32 cam[4], right[4], up[4], fwd[4], params[4], counts[4], sunTo[4], sunColor[4], sunExtra[4];
+    struct { f32 posRange[4], color[4], dirCos[4], extra[4]; } locals[kMaxVolumetricLocals];
+    struct { f32 u[4], v[4], t[4], color[4], extra[4]; } windows[kMaxLightWindows];
+  };
+  static_assert(sizeof(VolGPU) == 720, "layout do cbuffer VolCB");
+  bool volOn_ = false, volReady_ = false;
+  rhi::ShaderId volMarchPs_, volBlurPs_, volApplyPs_;
+  rhi::PipelineId volMarchPipe_, volBlurPipe_, volApplyPipe_;
+  rhi::BufferId volCb_;
+  rhi::TextureId volOut_;
+  std::chrono::steady_clock::time_point volStart_ = std::chrono::steady_clock::now();   // relogio da poeira
   // Particulas: pedidos do quadro, copia de juncao, shaders/pipelines e buffers (quads, quad unitario, indices, cbuffer).
   std::vector<ParticleDraw> pdraws_;
   std::vector<ParticleQuadGPU> partCpu_;

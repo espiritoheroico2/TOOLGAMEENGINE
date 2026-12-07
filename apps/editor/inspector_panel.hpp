@@ -114,6 +114,7 @@ struct Context {
     std::vector<std::pair<int, std::string>> parts;   // (indice da parte, nome) do no importado do modelo
     LightComp* light = nullptr;
     LightProbeComp* lightProbe = nullptr;
+    LightWindowComp* lightWindow = nullptr;
     PlanarMirrorComp* planarMirror = nullptr;   // espelho planar do objeto (secao de malha)
     SpriteRenderer* sprite = nullptr;
     GlobalLight* global = nullptr;
@@ -316,6 +317,7 @@ class InspectorPanel {
         if (ctx.mesh) mesh();
         if (ctx.light) light();
         if (ctx.lightProbe) lightProbeSection();
+        if (ctx.lightWindow) lightWindowSection();
         if (ctx.sprite) spriteSection();
         if (ctx.global) global();
         if (ctx.camera) camera();
@@ -1242,7 +1244,53 @@ class InspectorPanel {
             nextRow();
         }
         if (!lc.syncRot) vecRow(T("Direction"), &lc.light.direction.x, 3);
+        if (lc.light.type == tool::LightType::Spot) {
+            degrees(T("Cone angle"), &lc.light.outerAngle, {1.f, 85.f});
+            degrees(T("Cone soft edge starts at"), &lc.light.innerAngle, {0.f, 85.f});
+        }
         if (lc.light.type != tool::LightType::Directional) checkField(T("Cast shadow"), &lc.light.castShadow);
+        const bool sun = lc.light.type == tool::LightType::Directional;
+        volumetricRows(lc.light.volMode, lc.light.vol, lc.light.volTint, sun ? "Beam distance (m)" : "Beam distance (m, 0 = light range)");
+        if (!sun && !lc.light.castShadow && lc.light.volMode != tool::VolumetricMode::Off) note(T("Without Cast shadow the beam goes through walls."), warnColor_);
+        endSection();
+    }
+
+    // Linha de texto pequeno dentro da secao.
+    void note(const char* text, const SU::Vec4& color) {
+        canvas_.addText(innerX_, y_, text, Metrics::kSmallFont, color, width_ - innerX_ - Metrics::kPad);
+        nextRow();
+    }
+
+    // Deslizante em graus de um angulo guardado em radianos.
+    void degrees(const char* text, float* rad, im::Range range) {
+        constexpr float kDeg = 57.2957795f;
+        float shown = *rad * kDeg;
+        slider(text, &shown, range);
+        for (std::size_t i = controls_.size() - 2; i < controls_.size(); ++i) controls_[i].setF = [rad](float v) { *rad = v / kDeg; };
+    }
+
+    // Feixe no ar (docs/planos/66) de uma luz: modo e, com ajustes proprios, os valores dela.
+    void volumetricRows(tool::VolumetricMode& mode, tool::VolumetricParams& p, tool::Vec3& tint, const char* distanceLabel) {
+        drop(T("Volumetric beam"), tr({"Off", "Use global settings", "Custom"}), static_cast<std::size_t>(mode),
+             [&mode](std::size_t i) { mode = static_cast<tool::VolumetricMode>(i); });
+        if (mode == tool::VolumetricMode::Custom) beamRows(p, tint, distanceLabel);
+    }
+    void beamRows(tool::VolumetricParams& p, tool::Vec3& tint, const char* distanceLabel) {
+        slider(T("Beam intensity"), &p.intensity, {0.f, 10.f});
+        slider(T(distanceLabel), &p.distance, {0.f, 250.f});
+        slider(T("Air density"), &p.density, {0.001f, 0.25f});
+        slider(T("Directionality"), &p.anisotropy, {-0.9f, 0.95f});
+        swatch(T("Beam tint"), &tint.x);
+    }
+
+    // Secao Light Window: feixe do sol que sai de um retangulo posto num vao.
+    void lightWindowSection() {
+        LightWindowComp& lw = *ctx_.lightWindow;
+        if (!beginSection(im::Section::LightWindow, T("Light Window (sun beam)"))) return;
+        slider(T("Width (m)"), &lw.width, {0.01f, 20.f}, true, {0.01f, 100.f});
+        slider(T("Height (m)"), &lw.height, {0.01f, 20.f}, true, {0.01f, 100.f});
+        beamRows(lw.vol, lw.tint, "Beam length (m)");
+        note(T("Place it in a window or gap. The beam follows the sun of the Global Light."), theme_.textDim);
         endSection();
     }
 
@@ -1256,6 +1304,8 @@ class InspectorPanel {
         slider(T("Height (elevation)"), &g.elevation, {-10.f, 90.f});
         swatch(T("Ambient light"), g.ambient);
         checkField(T("Sun casts shadows"), &g.castShadow);
+        volumetricRows(g.volMode, g.vol, g.volTint, "Beam distance (m)");
+        if (!g.castShadow && g.volMode != tool::VolumetricMode::Off) note(T("Without Cast shadow the beam goes through walls."), warnColor_);
         checkField(T("Dynamic (day/night cycle while playing)"), &g.dynamic);
         if (g.dynamic) {
             numberRow(T("Hours per day"), &g.dayHours, 1, {0.5f, 240.f});
@@ -1748,7 +1798,7 @@ class InspectorPanel {
             "Physics body (Newtoon)", "Tool: Jump", "Tool: Move", "Tool: Follow Target", "Tool: Spin", "Tool: On Collision",
             "Mesh (cube)", "Point Light", "Camera", "Audio Source", "ToolObject Script",
             "Canvas (game UI)", "Voxel chunk (blocks)", "Tools (all)", "Global Light", "Particle FX", "SolidBody (static rigid)", "Indirect Light Probe",
-            "Sprite", "Rigidbody 2D"};
+            "Sprite", "Rigidbody 2D", "Light Window (sun beam)"};
         const std::size_t i = static_cast<std::size_t>(id);
         return i < std::size(names) ? names[i] : "";
     }

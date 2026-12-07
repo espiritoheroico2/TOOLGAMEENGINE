@@ -325,7 +325,11 @@ aparecem quando foram localizados; "sem teste localizado" nao quer dizer que o i
 - [ ] Cache de BLAS por `EmMeshId` em `buildSunAccel()` para cenas com dezenas de milhares de instâncias
 - [ ] Validação visual interativa em janela real (D3D12, Vulkan e OpenGL) dos modos DXR, Light Prism GPU BVH, Híbrido e Particle Light
 - [x] Tyndall em point e spot (sem sol): as 4 luzes locais mais fortes visíveis viram halo/feixe radial em tela, com teste de profundidade do GBuf (selftest D3D12/Vulkan); a causa era `fr.hasSun` na condição do passe
-- [ ] Tyndall volumétrico direcional do spot (cone), interiores e meia resolução do passe
+- [x] Luz volumétrica no lugar do Tyndall: sol, ponto, cone do spot, interiores e Light Window, em meia resolução (`volumetric.hlsl`, doc 66)
+- [x] GI por sondas da Light Prism com raios na CPU, sem RT, em D3D12 e Vulkan (doc 68): código pronto
+- [x] GTAO em meia resolução no lugar do SSAO, em D3D12 e Vulkan (doc 68): código pronto
+- [ ] GI por sondas e GTAO: custo em GPU e CPU, FPS com RT desligado e ligado, selftest e ctest finais (doc 69)
+- [ ] Engine Book: capítulo 24, gráficos e imagens novas; montar e substituir o `.docx` (doc 69)
 - [ ] RT no OpenGL, WebGL2 e WebGPU (estado: ver `docs/estudos/RAYTRACING.md`, seção "Plataformas"): RayQuery não existe nesses backends; o caminho Light Prism GPU BVH precisa de compute (falta no WebGL2)
 
 ### Renderização

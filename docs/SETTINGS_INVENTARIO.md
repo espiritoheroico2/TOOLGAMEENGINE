@@ -123,8 +123,15 @@
 - [x] **Snap to texels** (Toggle) — Ativo
 - [x] **Point and spot shadow lights** (Slider `0..4`) — Ativo
 - [x] **Point/spot shadow resolution (per face)** (Dropdown: `128`, `256`, `512`, `1024`) — Ativo
-- [x] **Ambient occlusion (SSAO)** (Toggle) — Ativo
-  - [x] **AO kernel samples** (Slider `1..32`)
+- [x] **Volumetric light (all lights set to Use global)** (Toggle, em Advanced Light) — Ativo, sem RT
+  - [x] **Beam intensity** (Slider `0..10`), **Sun beam distance (m)** (`0..250`), **Air density** (`0.001..0.25`), **Directionality** (`-0.9..0.95`)
+  - [x] **Dust amount** (Slider `0..1`), **Dust scale** (`0.05..2`), **Beam steps (quality)** (`8..32`)
+- [x] **Global illumination without ray tracing** (Toggle, em Advanced Light) — Ativo em D3D12 e Vulkan
+  - [x] **Indirect light intensity** (Slider `0..4`)
+  - [x] **Minimum ambient light** (Slider `0..1`, padrao 0.2)
+  - [x] **Probe spacing (m)** (Slider `1..4`)
+- [x] **Ambient occlusion (GTAO)** (Toggle, em Advanced Light) — GTAO em D3D12 e Vulkan; SSAO no OpenGL e na CPU
+  - [x] **AO samples (8, 16 or 32)** (Slider `8..32`)
   - [x] **AO radius (m)** (Slider `0.05..3.0`)
   - [x] **AO bias (m)** (Slider `0..0.2`)
   - [x] **AO power (contrast)** (Slider `0.1..4.0`)

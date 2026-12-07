@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 700" width="1400" height="700" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <marker id="arrow-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1400" height="700" fill="#f8faff"/>
+  <rect x="0" y="0" width="1400" height="82" fill="#16294d"/>
+  <text x="30" y="36" fill="#ffffff" font-size="22" font-weight="bold">Do comando do jogador até a tela</text>
+  <text x="30" y="62" fill="#c7d6f2" font-size="16">Cada quadro do jogo percorre sete etapas em sequência antes de aparecer no monitor</text>
+
+  <!-- Etapa 1: Entrada -->
+  <rect x="65" y="125" width="280" height="170" rx="12" fill="#eaf2ff" stroke="#2563eb" stroke-width="2"/>
+  <rect x="175" y="140" width="60" height="28" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+  <circle cx="191" cy="154" r="4" fill="#2563eb"/>
+  <circle cx="219" cy="154" r="4" fill="#2563eb"/>
+  <text x="205" y="195" text-anchor="middle" fill="#1e3a8a" font-size="18" font-weight="bold">1. Entrada</text>
+  <text x="205" y="226" text-anchor="middle" fill="#1e293b" font-size="16">
+    <tspan x="205" dy="0">Lê teclado, mouse</tspan>
+    <tspan x="205" dy="22">e controle do jogador</tspan>
+  </text>
+
+  <line x1="345" y1="210" x2="392" y2="210" stroke="#475569" stroke-width="2.5" marker-end="url(#arrow-gray)"/>
+
+  <!-- Etapa 2: Regras do jogo -->
+  <rect x="395" y="125" width="280" height="170" rx="12" fill="#eaf2ff" stroke="#2563eb" stroke-width="2"/>
+  <rect x="505" y="140" width="60" height="28" rx="6" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+  <line x1="517" y1="150" x2="553" y2="150" stroke="#2563eb" stroke-width="2"/>
+  <line x1="517" y1="158" x2="543" y2="158" stroke="#2563eb" stroke-width="2"/>
+  <text x="535" y="195" text-anchor="middle" fill="#1e3a8a" font-size="18" font-weight="bold">2. Regras do jogo</text>
+  <text x="535" y="226" text-anchor="middle" fill="#1e293b" font-size="16">
+    <tspan x="535" dy="0">Scripts em C++</tspan>
+    <tspan x="535" dy="22">decidem o que muda</tspan>
+  </text>
+
+  <line x1="675" y1="210" x2="722" y2="210" stroke="#475569" stroke-width="2.5" marker-end="url(#arrow-gray)"/>
+
+  <!-- Etapa 3: Física Newtoon -->
+  <rect x="725" y="125" width="280" height="170" rx="12" fill="#eaf2ff" stroke="#2563eb" stroke-width="2"/>
+  <circle cx="852" cy="154" r="12" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+  <rect x="868" y="142" width="22" height="22" rx="3" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+  <text x="865" y="195" text-anchor="middle" fill="#1e3a8a" font-size="18" font-weight="bold">3. Física Newtoon</text>
+  <text x="865" y="226" text-anchor="middle" fill="#1e293b" font-size="16">
+    <tspan x="865" dy="0">Calcula posição</tspan>
+    <tspan x="865" dy="22">e colisões dos objetos</tspan>
+  </text>
+
+  <line x1="1005" y1="210" x2="1052" y2="210" stroke="#475569" stroke-width="2.5" marker-end="url(#arrow-gray)"/>
+
+  <!-- Etapa 4: Escolha do que desenhar -->
+  <rect x="1055" y="125" width="280" height="170" rx="12" fill="#eaf2ff" stroke="#2563eb" stroke-width="2"/>
+  <polygon points="1172,154 1216,140 1216,168" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+  <text x="1195" y="195" text-anchor="middle" fill="#1e3a8a" font-size="18" font-weight="bold">4. O que desenhar</text>
+  <text x="1195" y="226" text-anchor="middle" fill="#1e293b" font-size="16">
+    <tspan x="1195" dy="0">O que a câmera não vê</tspan>
+    <tspan x="1195" dy="22">é descartado agora</tspan>
+  </text>
+
+  <!-- Conector da etapa 4 para a etapa 5 -->
+  <polyline points="1195,295 1195,323 325,323 325,347" fill="none" stroke="#475569" stroke-width="2.5" marker-end="url(#arrow-gray)"/>
+
+  <!-- Etapa 5: Luz e sombra -->
+  <rect x="165" y="350" width="320" height="165" rx="12" fill="#fff5e0" stroke="#d97706" stroke-width="2"/>
+  <circle cx="325" cy="378" r="11" fill="#fbbf24" stroke="#d97706" stroke-width="2"/>
+  <text x="325" y="416" text-anchor="middle" fill="#92400e" font-size="18" font-weight="bold">5. Luz e sombra</text>
+  <text x="325" y="446" text-anchor="middle" fill="#1e293b" font-size="16">
+    <tspan x="325" dy="0">Light Prism calcula</tspan>
+    <tspan x="325" dy="22">a iluminação da cena</tspan>
+  </text>
+
+  <line x1="485" y1="432" x2="537" y2="432" stroke="#475569" stroke-width="2.5" marker-end="url(#arrow-gray)"/>
+
+  <!-- Etapa 6: Efeitos e interface -->
+  <rect x="540" y="350" width="320" height="165" rx="12" fill="#e3f9f4" stroke="#0d9488" stroke-width="2"/>
+  <rect x="680" y="366" width="40" height="24" rx="4" fill="#ffffff" stroke="#0d9488" stroke-width="2"/>
+  <line x1="686" y1="378" x2="714" y2="378" stroke="#0d9488" stroke-width="2"/>
+  <text x="700" y="416" text-anchor="middle" fill="#115e59" font-size="18" font-weight="bold">6. Efeitos e interface</text>
+  <text x="700" y="446" text-anchor="middle" fill="#1e293b" font-size="16">
+    <tspan x="700" dy="0">Aplica filtros visuais,</tspan>
+    <tspan x="700" dy="22">menus e textos na tela</tspan>
+  </text>
+
+  <line x1="860" y1="432" x2="912" y2="432" stroke="#475569" stroke-width="2.5" marker-end="url(#arrow-gray)"/>
+
+  <!-- Etapa 7: Tela -->
+  <rect x="915" y="350" width="320" height="165" rx="12" fill="#e3f9f4" stroke="#0d9488" stroke-width="2"/>
+  <rect x="1053" y="364" width="44" height="26" rx="3" fill="#ffffff" stroke="#0d9488" stroke-width="2"/>
+  <line x1="1065" y1="394" x2="1085" y2="394" stroke="#0d9488" stroke-width="3"/>
+  <text x="1075" y="416" text-anchor="middle" fill="#115e59" font-size="18" font-weight="bold">7. Tela</text>
+  <text x="1075" y="446" text-anchor="middle" fill="#1e293b" font-size="16">
+    <tspan x="1075" dy="0">Imagem pronta é</tspan>
+    <tspan x="1075" dy="22">exibida no monitor</tspan>
+  </text>
+
+  <!-- Régua de tempo -->
+  <rect x="65" y="545" width="1270" height="125" rx="12" fill="#eef1f6" stroke="#475569" stroke-width="2"/>
+  <text x="90" y="576" fill="#0f172a" font-size="18" font-weight="bold">Régua de tempo: tudo precisa caber dentro de um quadro</text>
+
+  <text x="90" y="614" fill="#115e59" font-size="16" font-weight="bold">120 quadros/s</text>
+  <rect x="250" y="596" width="415" height="24" rx="6" fill="#0d9488"/>
+  <text x="680" y="614" fill="#0f172a" font-size="16" font-weight="bold">8,3 ms</text>
+
+  <text x="90" y="650" fill="#1e3a8a" font-size="16" font-weight="bold">60 quadros/s</text>
+  <rect x="250" y="632" width="830" height="24" rx="6" fill="#2563eb"/>
+  <text x="1095" y="650" fill="#0f172a" font-size="16" font-weight="bold">16,7 ms</text>
+</svg>

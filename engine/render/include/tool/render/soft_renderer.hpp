@@ -567,7 +567,8 @@ public:
   f32 faceVisibility(const ShadowLight& sl, size_t slotBase, Vec3 p, Vec3 n) const {
     // Aplica o bias normal antes de escolher a face do cubemap para eliminar o quadrado branco na costura das faces.
     const f32 dist0 = length(p - sl.position);
-    const Vec3 pb = p + n * (0.01f + 0.002f * dist0);
+    const f32 cosL = dot(n, p - sl.position) / std::max(dist0, 1e-4f);   // mesma conta de PointShadow.hlsli (la esta o porque)
+    const Vec3 pb = p + n * (0.01f + std::min(0.1f, 4.25f * dist0 / static_cast<f32>(pointRes_) * std::sqrt(std::clamp(1.f - cosL * cosL, 0.f, 1.f))));
     const Vec3 d = pb - sl.position;
     u32 f = 0;
     if (sl.type == LightType::Point) {

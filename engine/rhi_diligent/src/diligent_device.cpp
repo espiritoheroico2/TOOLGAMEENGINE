@@ -27,6 +27,7 @@
 #include "EngineFactoryD3D11.h"
 #endif
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -599,6 +600,8 @@ public:
   // trocamos buffers da janela oculta (evita travar esperando vsync de uma janela invisivel).
   // Vsync escolhido pelo editor (Frame rate: VSync = ligado; limites e Unlimited = desligado).
   void setPresentVsync(bool on) override { vsync_ = on; }
+  PresentTimes presentTimes() const override { return presentTimes_; }
+  PresentTimes presentTimes_;
   void flushCommands() override { ctx->Flush(); ++stats_.flushCount; }
   TextureId copyTexture(TextureId src, TextureId reuse) override {
     auto* s = obj<dl::ITexture>(src, Kind::Texture);
@@ -630,9 +633,13 @@ public:
   void present() override {
     // Flush unico do quadro (submit() nao faz mais Flush): envia tudo antes de apresentar e de FinishFrame. Sem isso o
     // Diligent acusa "outstanding commands in the immediate device context when finishing the frame" (TOOL-E150).
+    using Clock = std::chrono::steady_clock;
+    const auto msSince = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
+    auto t = Clock::now();
     if (!frameFence_) { dl::FenceDesc fd; fd.Name = "tool frame fence"; device->CreateFence(fd, &frameFence_); }
     if (frameFence_) ctx->EnqueueSignal(frameFence_, ++frameFenceValue_);   // marca o fim deste quadro na GPU
     ctx->Flush(); ++stats_.flushCount;
+    presentTimes_.flush = msSince(t); t = Clock::now();
     // OpenGL com janela oculta (cena lida por textura) nao troca buffers; com a janela do editor (presentToWindow_) troca.
     if (swapchain && (kind != Backend::GLES || presentToWindow_)) {
       swapchain->Present(vsync_ ? 1u : 0u);
@@ -640,8 +647,10 @@ public:
       // Flush o FinishFrame abaixo acusa "outstanding commands" (TOOL-E150) nos primeiros quadros.
       ctx->Flush();
     }
+    presentTimes_.swap = msSince(t); t = Clock::now();
     // No maximo kMaxFramesInFlight quadros na fila: espera a GPU terminar o quadro N-2 (normalmente ja terminou: custo zero).
     if (frameFence_ && frameFenceValue_ > kMaxFramesInFlight) frameFence_->Wait(frameFenceValue_ - kMaxFramesInFlight);
+    presentTimes_.gpuWait = msSince(t);
     ctx->FinishFrame();
     // Sem swapchain (editor offscreen): o Present da swapchain e quem chama ReleaseStaleResources no Diligent. Sem esta
     // chamada o D3D12 nao devolve o espaco do heap de descritores dinamicos e trava ("GPU descriptor heap is exhausted").

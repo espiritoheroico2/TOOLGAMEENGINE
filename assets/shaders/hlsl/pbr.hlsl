@@ -54,7 +54,8 @@ cbuffer BatchBuffer : register(b6) {
 #endif
 Texture2D AlbedoMap : register(t0);
 Texture2D NormalMap : register(t18); // mapa de normais em espaco tangente (material); so lido quando a forca (normalStrength) > 0. Load, sem sampler
-Texture2D<float> AoMap : register(t14); // SSAO (ssao.hlsl): 1 = sem oclusao; so afeta a luz ambiente, como na Light Prism  // Load, sem sampler: amostragem "mais proximo" com repeticao
+Texture2D<float4> GiMap : register(t21); // GI por sondas (gi_probes.hlsl): rgb = irradiancia/pi, a = quanto substitui o ambiente da cena (0 = desligada)
+Texture2D<float> AoMap : register(t14); // AO (gtao.hlsl ou ssao.hlsl): 1 = sem oclusao; so afeta a luz ambiente, como na Light Prism  // Load, sem sampler: amostragem "mais proximo" com repeticao
 
 struct VSIn  { float3 pos : ATTRIB0; float3 normal : ATTRIB1; float2 uv : ATTRIB2;
 #ifndef PBR_LEGACY_OBJECT
@@ -267,7 +268,10 @@ float4 PSMain(VSOut i) : SV_Target {
   // irradiancia capturada na sonda (gpu_renderer, setIndirectProbe). Sem reflexo de sonda: so difuso indireto.
   // AO so no difuso; o especular usa oclusao especular (Lagarde, IblSpecularOcclusion: depende de NoV, ao e rugosidade).
   // Antes o ao multiplicava o especular inteiro: espelhos/metais lisos escureciam como se fossem foscos. A luz direta nao leva AO.
-  float3 ambient = kD * albedo * IblEvaluateIrradiance(N) * ao + Fss * IblEvaluateIrradiance(R) * IblSpecularOcclusion(NoV, ao, s.roughness);
+  // GI por sondas: a irradiancia do ponto no lugar do ambiente uniforme (ceu tapado por paredes e cor rebatida). O especular usa a mesma
+  // irradiancia: dentro de uma sala fechada ele nao pode refletir um ceu que ninguem ve.
+  float4 gi = GiMap.Load(int3(int2(i.clip.xy), 0));
+  float3 ambient = kD * albedo * lerp(IblEvaluateIrradiance(N), gi.rgb, gi.a) * ao + Fss * lerp(IblEvaluateIrradiance(R), gi.rgb, gi.a) * IblSpecularOcclusion(NoV, ao, s.roughness);
   float3 color = ambient;
   // Luzes do sol, pontuais e spot: pelos clusters (e pelas cascatas do sol).
   gSunFromRt = i.sunFromRt;   // o sol usa a visibilidade por raio neste quadro (ver SunShadowVisibility)

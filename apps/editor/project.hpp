@@ -376,37 +376,37 @@ inline void applyGraphicsPreset(int preset, RenderSettings& r, float& renderScal
       L.tier = 0; L.shadows = false; L.csmCascades = 1; L.shadowMapResolution = 512; L.pcfTaps = 1;
       L.pointShadowLights = 0; L.pointShadowResolution = 128;
       L.maxPointLights = 4; L.maxSpotLights = 2; L.shadowDistance = 40.f;
-      L.ssao = false; L.ssaoKernel = 8; L.bloom = false; aaMode = 0; targetScale = 0.65f;
+      L.ssao = false; L.ssaoKernel = 8; L.probeGi = false; L.bloom = false; aaMode = 0; targetScale = 0.65f;
       break;
     case 1: // Low
       L.tier = 0; L.shadows = true; L.csmCascades = 1; L.shadowMapResolution = 512; L.pcfTaps = 1;
       L.pointShadowLights = 0; L.pointShadowResolution = 256;
       L.maxPointLights = 8; L.maxSpotLights = 4; L.shadowDistance = 60.f;
-      L.ssao = false; L.ssaoKernel = 8; L.bloom = false; aaMode = 0; targetScale = 0.80f;
+      L.ssao = false; L.ssaoKernel = 8; L.probeGi = false; L.bloom = false; aaMode = 0; targetScale = 0.80f;
       break;
     case 2: // Standard
       L.tier = 1; L.shadows = true; L.csmCascades = 2; L.shadowMapResolution = 1024; L.pcfTaps = 4;
       L.pointShadowLights = 1; L.pointShadowResolution = 256;
       L.maxPointLights = 16; L.maxSpotLights = 8; L.shadowDistance = 90.f;
-      L.ssao = true; L.ssaoKernel = 8; L.bloom = true; aaMode = 1; targetScale = 1.f;
+      L.ssao = true; L.ssaoKernel = 8; L.probeGi = false; L.bloom = true; aaMode = 1; targetScale = 1.f;
       break;
     case 3: // High
       L.tier = 2; L.shadows = true; L.csmCascades = 3; L.shadowMapResolution = 2048; L.pcfTaps = 4;
       L.pointShadowLights = 2; L.pointShadowResolution = 512;
       L.maxPointLights = 32; L.maxSpotLights = 16; L.shadowDistance = 140.f;
-      L.ssao = true; L.ssaoKernel = 16; L.bloom = true; aaMode = 1; targetScale = 1.f;
+      L.ssao = true; L.ssaoKernel = 16; L.probeGi = true; L.bloom = true; aaMode = 1; targetScale = 1.f;
       break;
     case 4: // Ultra
       L.tier = 3; L.shadows = true; L.csmCascades = 4; L.shadowMapResolution = 2048; L.pcfTaps = 9;
       L.pointShadowLights = 4; L.pointShadowResolution = 512;
       L.maxPointLights = 64; L.maxSpotLights = 32; L.shadowDistance = 200.f;
-      L.ssao = true; L.ssaoKernel = 16; L.bloom = true; aaMode = 1; targetScale = 1.f;
+      L.ssao = true; L.ssaoKernel = 16; L.probeGi = true; L.bloom = true; aaMode = 1; targetScale = 1.f;
       break;
     default: // 5: Ultimate
       L.tier = 3; L.shadows = true; L.csmCascades = 4; L.shadowMapResolution = 4096; L.pcfTaps = 9;
       L.pointShadowLights = 8; L.pointShadowResolution = 1024;
       L.maxPointLights = 128; L.maxSpotLights = 64; L.shadowDistance = 300.f;
-      L.ssao = true; L.ssaoKernel = 32; L.bloom = true; aaMode = 1; targetScale = 1.f;
+      L.ssao = true; L.ssaoKernel = 32; L.probeGi = true; L.bloom = true; aaMode = 1; targetScale = 1.f;
       break;
   }
   if (!r.fsr1 && !r.fsr4) { renderScale = targetScale; renderScaleSet = true; }
@@ -496,14 +496,15 @@ inline tool::Json saveLightingSettings(const tool::LightingSettings& s) {
   o.set("pointShadowLights", static_cast<double>(s.pointShadowLights)); o.set("pointShadowResolution", static_cast<double>(s.pointShadowResolution));
   o.set("ssao", s.ssao); o.set("ssaoKernel", static_cast<double>(s.ssaoKernel)); o.set("ssaoRadius", static_cast<double>(s.ssaoRadius));
   o.set("ssaoBias", static_cast<double>(s.ssaoBias)); o.set("ssaoPower", static_cast<double>(s.ssaoPower));
+  o.set("probeGi", s.probeGi); o.set("probeGiIntensity", static_cast<double>(s.probeGiIntensity)); o.set("probeGiMinAmbient", static_cast<double>(s.probeGiMinAmbient)); o.set("probeGiSpacing", static_cast<double>(s.probeGiSpacing));
   o.set("ssr", s.ssr); o.set("ssrStrength", static_cast<double>(s.ssrStrength));   // reflexo por tela (SSR)
   o.set("ssrSteps", static_cast<double>(s.ssrSteps)); o.set("ssrMaxDist", static_cast<double>(s.ssrMaxDist));
   o.set("ssrThickness", static_cast<double>(s.ssrThickness)); o.set("ssrRoughCutoff", static_cast<double>(s.ssrRoughCutoff));
   o.set("ssrBlur", static_cast<double>(s.ssrBlur));
   o.set("ssrIgnoreCullDist", static_cast<double>(s.ssrIgnoreCullDist));
-  o.set("tyndall", s.tyndall); o.set("tyndallIntensity", static_cast<double>(s.tyndallIntensity));
-  o.set("tyndallDensity", static_cast<double>(s.tyndallDensity)); o.set("tyndallDecay", static_cast<double>(s.tyndallDecay));
-  o.set("tyndallSamples", static_cast<double>(s.tyndallSamples));
+  o.set("volumetric", s.volumetric); o.set("vol", ser::volumetric(s.vol));
+  o.set("volDust", static_cast<double>(s.volDust)); o.set("volDustScale", static_cast<double>(s.volDustScale));
+  o.set("volSteps", static_cast<double>(s.volSteps));
   o.set("rayTracing", s.rayTracing); o.set("rtBackend", s.rtBackend); o.set("rtScale", s.rtScale);
   o.set("rtDenoise", s.rtDenoise); o.set("rtDenoiseStrength", static_cast<double>(s.rtDenoiseStrength)); o.set("rtTemporal", s.rtTemporal);
   o.set("rtAo", s.rtAo); o.set("rtAoRays", static_cast<double>(s.rtAoRays)); o.set("rtAoRadius", static_cast<double>(s.rtAoRadius));
@@ -537,6 +538,10 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.ssaoRadius = ser::clampNum(o, "ssaoRadius", 0.5f, 0.01f, 5.f);
   s.ssaoBias = ser::clampNum(o, "ssaoBias", 0.025f, 0.f, 0.5f);
   s.ssaoPower = ser::clampNum(o, "ssaoPower", 1.f, 0.1f, 4.f);
+  s.probeGi = ser::flag(o, "probeGi", false);   // projeto antigo abre com a mesma imagem de antes
+  s.probeGiIntensity = ser::clampNum(o, "probeGiIntensity", 1.f, 0.f, 4.f);
+  s.probeGiMinAmbient = ser::clampNum(o, "probeGiMinAmbient", 0.2f, 0.f, 1.f);
+  s.probeGiSpacing = ser::clampNum(o, "probeGiSpacing", 2.f, 1.f, 4.f);
   s.ssr = ser::flag(o, "ssr", false);   // projeto antigo sem o campo: SSR desligado (padrao do usuario)
   s.ssrStrength = ser::clampNum(o, "ssrStrength", 1.f, 0.f, 1.f);
   s.ssrSteps = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "ssrSteps", 64.f)), 1, 64));
@@ -545,11 +550,12 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.ssrRoughCutoff = ser::clampNum(o, "ssrRoughCutoff", 0.55f, 0.15f, 1.f);
   s.ssrBlur = ser::clampNum(o, "ssrBlur", 1.f, 0.f, 1.f);
   s.ssrIgnoreCullDist = ser::clampNum(o, "ssrIgnoreCullDist", 0.f, 0.f, 200.f);
-  s.tyndall = ser::flag(o, "tyndall", false);   // projeto antigo sem o campo: Tyndall desligado
-  s.tyndallIntensity = ser::clampNum(o, "tyndallIntensity", 0.6f, 0.f, 2.f);
-  s.tyndallDensity = ser::clampNum(o, "tyndallDensity", 0.9f, 0.1f, 1.f);
-  s.tyndallDecay = ser::clampNum(o, "tyndallDecay", 0.95f, 0.85f, 0.99f);
-  s.tyndallSamples = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "tyndallSamples", 48.f)), 8, 64));
+  // Projeto com o Tyndall antigo ligado abre com a luz volumetrica ligada e valores padrao (as unidades antigas eram de tela).
+  s.volumetric = ser::flag(o, "volumetric", ser::flag(o, "tyndall", false));
+  s.vol = ser::readVolumetric(o["vol"], s.vol);
+  s.volDust = ser::clampNum(o, "volDust", 0.f, 0.f, 1.f);
+  s.volDustScale = ser::clampNum(o, "volDustScale", 0.25f, 0.05f, 2.f);
+  s.volSteps = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "volSteps", 8.f)), 8, 32));
   s.rayTracing = ser::flag(o, "rayTracing", true);
   s.rtBackend = std::clamp(static_cast<int>(ser::num(o, "rtBackend", 0.f)), 0, 3);
   s.rtScale = std::clamp(static_cast<int>(ser::num(o, "rtScale", 0.f)), 0, 2);

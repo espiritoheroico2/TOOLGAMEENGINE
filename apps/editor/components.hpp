@@ -205,6 +205,25 @@ inline float probeSignedDistance(const LightProbeComp& lp, const float q[3]) {
   return std::sqrt(outside[0] * outside[0] + outside[1] * outside[1] + outside[2] * outside[2]) + std::min(inside, 0.f);
 }
 
+// Janela de luz (docs/planos/66): retangulo no plano XY local, posto num vao. O feixe do sol sai dele com comprimento, densidade
+// e intensidade proprios, mesmo com a luz volumetrica global desligada. A escala do Transform multiplica a largura e a altura.
+struct LightWindowComp {
+  float width = 1.f, height = 1.f;                        // metros
+  tool::VolumetricParams vol{0.5f, 0.1f, 0.2f, 6.f};       // distance = comprimento do feixe
+  tool::Vec3 tint{1.f, 1.f, 1.f};
+};
+inline tool::LightWindow lightWindowOf(const LightWindowComp& c, const tool::Mat4& world) {
+  tool::LightWindow w;
+  const tool::Vec3 x{world.m[0][0], world.m[0][1], world.m[0][2]}, y{world.m[1][0], world.m[1][1], world.m[1][2]};
+  const float sx = std::sqrt(tool::dot(x, x)), sy = std::sqrt(tool::dot(y, y));
+  w.center = {world.m[3][0], world.m[3][1], world.m[3][2]};
+  w.halfX = 0.5f * c.width * sx; w.halfY = 0.5f * c.height * sy;
+  if (sx > 1e-6f) w.axisX = x * (1.f / sx);
+  if (sy > 1e-6f) w.axisY = y * (1.f / sy);
+  w.params = c.vol; w.tint = c.tint;
+  return w;
+}
+
 // Espelho planar (docs/planos/54): a superficie plana deste objeto mostra a cena refletida. A presenca do componente liga
 // o espelho. O objeto deve ser um plano (a normal e o eixo Y local). Sem o componente, a malha e desenhada como antes.
 struct PlanarMirrorComp {
@@ -237,6 +256,9 @@ struct GlobalLight {
   float secondsPerHour = 60.f;      // segundos reais que equivalem a uma hora do jogo (24 h com 60 s = 24 min)
   std::vector<SkyKey> skyKeys;      // cores da luz em horarios especificos; vazio = usa `color` o tempo todo
   bool castShadow = true;
+  tool::VolumetricMode volMode = tool::VolumetricMode::Global;   // feixe do sol no ar (docs/planos/66)
+  tool::VolumetricParams vol;
+  tool::Vec3 volTint{1.f, 1.f, 1.f};
 };
 
 // Camera do jogo: campo de visao, planos, modo 2D ortografico, audio (soundEar), mascara de RenderLayers e pos-processamento proprio.
@@ -655,6 +677,7 @@ inline tool::Light sunLight(const GlobalLight& g, float clockHours) {
   l.color = c;
   l.intensity = g.intensity * k;
   l.castShadow = g.castShadow;
+  l.volMode = g.volMode; l.vol = g.vol; l.volTint = g.volTint;
   return l;
 }
 
@@ -692,6 +715,21 @@ inline tool::PostFx readPostFx(const tool::Json& o) {
   return p;
 }
 
+// Luz volumetrica: ajustes de um feixe e o modo da luz (cena antiga sem o campo: segue o global).
+inline tool::Json volumetric(const tool::VolumetricParams& p) {
+  tool::Json o = tool::Json::object();
+  o.set("intensity", static_cast<double>(p.intensity)); o.set("density", static_cast<double>(p.density));
+  o.set("anisotropy", static_cast<double>(p.anisotropy)); o.set("distance", static_cast<double>(p.distance));
+  return o;
+}
+inline tool::VolumetricParams readVolumetric(const tool::Json& o, tool::VolumetricParams p) {
+  p.intensity = num(o, "intensity", p.intensity); p.density = num(o, "density", p.density);
+  p.anisotropy = num(o, "anisotropy", p.anisotropy); p.distance = num(o, "distance", p.distance);
+  return tool::clampVolumetric(p);
+}
+inline tool::VolumetricMode volumetricMode(const tool::Json& o) {
+  return static_cast<tool::VolumetricMode>(static_cast<int>(clampNum(o, "volMode", 1.f, 0.f, 2.f)));
+}
 } // namespace ser
 
 // Elementos da UI <-> JSON. Um so formato para o Canvas e para a migracao de cenas antigas (bloco "ui").
@@ -917,7 +955,9 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
   if (auto* lc = w.get<LightComp>(e)) {
     Json o = Json::object(); const tool::Light& l = lc->light;
     o.set("type", static_cast<int>(l.type)); o.set("color", ser::vec(&l.color.x, 3)); o.set("intensity", static_cast<double>(l.intensity)); o.set("range", static_cast<double>(l.range));
-    o.set("direction", ser::vec(&l.direction.x, 3)); o.set("castShadow", l.castShadow); o.set("syncRot", lc->syncRot); o.set("target", std::string(lc->target)); o.set("colorAlpha", static_cast<double>(lc->colorAlpha)); j.set("light", o);
+    o.set("direction", ser::vec(&l.direction.x, 3)); o.set("castShadow", l.castShadow); o.set("syncRot", lc->syncRot); o.set("target", std::string(lc->target)); o.set("colorAlpha", static_cast<double>(lc->colorAlpha));
+    o.set("innerAngle", static_cast<double>(l.innerAngle)); o.set("outerAngle", static_cast<double>(l.outerAngle));
+    o.set("volMode", static_cast<int>(l.volMode)); o.set("vol", ser::volumetric(l.vol)); o.set("volTint", ser::vec(&l.volTint.x, 3)); j.set("light", o);
   }
   if (auto* g = w.get<GlobalLight>(e)) {
     Json o = Json::object(); o.set("color", ser::vec(g->color, 4)); o.set("intensity", static_cast<double>(g->intensity)); o.set("azimuth", static_cast<double>(g->azimuth));
@@ -925,6 +965,7 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
     Json keys = Json::array();   // pontos de cor do ciclo: {hour, color[3]}
     for (const SkyKey& k : g->skyKeys) { Json kk = Json::object(); kk.set("hour", static_cast<double>(k.hour)); kk.set("color", ser::vec(k.color, 4)); keys.push(kk); }
     o.set("skyKeys", keys);
+    o.set("volMode", static_cast<int>(g->volMode)); o.set("vol", ser::volumetric(g->vol)); o.set("volTint", ser::vec(&g->volTint.x, 3));
     o.set("castShadow", g->castShadow); j.set("globalLight", o);
   }
   if (auto* c = w.get<CameraComp>(e)) {
@@ -988,6 +1029,12 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
     o.set("shape", static_cast<double>(lp->shape));
     o.set("boxHalfX", static_cast<double>(lp->boxHalf[0])); o.set("boxHalfY", static_cast<double>(lp->boxHalf[1])); o.set("boxHalfZ", static_cast<double>(lp->boxHalf[2]));
     j.set("lightProbe", o);
+  }
+  if (auto* lw = w.get<LightWindowComp>(e)) {
+    Json o = Json::object();
+    o.set("width", static_cast<double>(lw->width)); o.set("height", static_cast<double>(lw->height));
+    o.set("vol", ser::volumetric(lw->vol)); o.set("tint", ser::vec(&lw->tint.x, 3));
+    j.set("lightWindow", o);
   }
   if (auto* pm = w.get<PlanarMirrorComp>(e)) {   // espelho planar: configuracao vai para a cena
     Json o = Json::object();
@@ -1156,6 +1203,8 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
   if (j.has("light")) {
     tool::Light l; const auto& o = j["light"]; const int ty = static_cast<int>(o["type"].asNumber(1)); l.type = static_cast<tool::LightType>(ty < 0 || ty > 2 ? 1 : ty);
     ser::readVec(o["color"], &l.color.x, 3); l.intensity = ser::num(o, "intensity", 1.f); l.range = ser::num(o, "range", 10.f); ser::readVec(o["direction"], &l.direction.x, 3); l.castShadow = ser::flag(o, "castShadow", false);
+    l.outerAngle = ser::clampNum(o, "outerAngle", l.outerAngle, 0.02f, 1.5f); l.innerAngle = ser::clampNum(o, "innerAngle", l.innerAngle, 0.f, l.outerAngle);
+    l.volMode = ser::volumetricMode(o); l.vol = ser::readVolumetric(o["vol"], l.vol); if (o.has("volTint")) ser::readVec(o["volTint"], &l.volTint.x, 3);
     LightComp lcomp{l}; lcomp.syncRot = ser::flag(o, "syncRot", false); lcomp.colorAlpha = ser::clampNum(o, "colorAlpha", 1.f, 0.f, 1.f); ser::copyStr(lcomp.target, sizeof lcomp.target, o["target"].asString());
     w.add<LightComp>(e, lcomp);
   }
@@ -1169,6 +1218,7 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
       SkyKey k; k.hour = ser::clampNum(it, "hour", 12.f, 0.f, 240.f); ser::readRgba(it["color"], k.color);   // dados antigos sem alfa: alfa 1
       g.skyKeys.push_back(k);
     }
+    g.volMode = ser::volumetricMode(o); g.vol = ser::readVolumetric(o["vol"], g.vol); if (o.has("volTint")) ser::readVec(o["volTint"], &g.volTint.x, 3);
     g.castShadow = ser::flag(o, "castShadow", true); w.add<GlobalLight>(e, g);
   }
   if (j.has("camera")) {
@@ -1250,6 +1300,12 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
       t.player = std::clamp(static_cast<int>(o["player"].asNumber(1)), 1, 8); t.mode = std::clamp(static_cast<int>(o["mode"].asNumber(0)), 0, 3);
     }
     w.add<ToolsComp>(e, tl);
+  }
+  if (j.has("lightWindow")) {
+    const auto& o = j["lightWindow"]; LightWindowComp lw;
+    lw.width = ser::clampNum(o, "width", lw.width, 0.01f, 100.f); lw.height = ser::clampNum(o, "height", lw.height, 0.01f, 100.f);
+    lw.vol = ser::readVolumetric(o["vol"], lw.vol); if (o.has("tint")) ser::readVec(o["tint"], &lw.tint.x, 3);
+    w.add<LightWindowComp>(e, lw);
   }
   if (j.has("lightProbe")) {   // Indirect Light Probe: a configuracao vai para a cena (a luz indireta baked nao; ela e refeita ao abrir)
     const auto& o = j["lightProbe"]; LightProbeComp lp;

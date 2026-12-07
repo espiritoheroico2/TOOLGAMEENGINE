@@ -99,7 +99,7 @@ using Rows = std::vector<Row>;
         case 310: return "Frame generation (FSR 3.1) creates extra frames. It is not integrated yet.";
         case 311: return "How much FSR enlarges the image. A higher factor renders fewer pixels (faster) and enlarges more. It sets the render scale while FSR is on.";
         case 312: return "Render size as a fraction of the output size (0.5 to 1.0) for the Custom FSR mode.";
-        case 313: return "Applies a balanced graphics preset (Ultra Low to Ultimate) for shadows, SSAO, bloom and AA.";
+        case 313: return "Applies a balanced graphics preset (Ultra Low to Ultimate) for shadows, ambient occlusion, bloom and AA.";
         case 314: return "Chooses how hidden objects are culled: GPU Hi-Z, CPU rasterizer or Off.";
         // Language
         case 400: return "Chooses the language of the editor interface.";

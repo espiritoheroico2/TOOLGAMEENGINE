@@ -122,7 +122,11 @@
   - Passo 6b: FSR 4 real no Vulkan com jitter Halton(2,3) (padrão desligado; em D3D12 continua FSR 1). Na RX 6500 XT a 1080p o FSR 4 custa ~14 ms e não compensa nessa GPU. Frame generation segue indisponível.
   - `--bench-scene` agora aplica escala de render e FSR (medições de FSR feitas por ele antes desta correção não valem). Selftest: 844 checks, 0 falhas em D3D12 e Vulkan.
   - Detalhes em `docs/planos/motion_vectors.md`.
-- **Tyndall em luzes pontuais:** o efeito agora funciona em luzes pontuais e spot (até 4 luzes, `LightA`/`LightB` em `tyndall.hlsl`), sem exigir o sol. O teste de oclusão passou a ser de profundidade em vez de teste de céu.
+- **Luz volumétrica (substitui o Tyndall):** feixes 3D recortados pelos mapas de sombra, com o sol dentro ou fora da tela. Global (Settings > Advanced Light, desligada por padrão) ou por luz (Off / Use global / Custom), com distância do rastro, densidade do ar, direcionalidade e poeira. O objeto **Light Window** cria o feixe de uma janela com comprimento próprio. Projeto antigo com Tyndall ligado abre com o efeito novo. Código em `assets/shaders/hlsl/volumetric.hlsl` e `engine/render/include/tool/render/volumetric.hpp`; medidas em `docs/planos/66_LUZ_VOLUMETRICA.md`.
+- **Sombra de ponto e spot:** sem listras em luz rasante; o afastamento pela normal agora acompanha o ângulo e o tamanho do texel (`PointShadow.hlsli`).
+- **GI por sondas e GTAO (código pronto, custo ainda não medido):** luz indireta sem ray tracing, calculada numa thread de CPU pela grade de sondas da Light Prism, e oclusão de ambiente em meia resolução no lugar do SSAO. D3D12 e Vulkan; o OpenGL e a CPU mantêm o SSAO. Ligada nos presets High, Ultra e Ultimate; projeto antigo abre desligado. Com as sondas ligadas, a GI por raio não é somada. Detalhes em `docs/planos/68_GI_SONDAS_E_GTAO.md`.
+- **Retomada atual:** `docs/planos/69_RETOMADA_2026-12-07.md`. O Engine Book novo está em montagem em `docs/livro/em_andamento/`; o `.docx` publicado ainda é o antigo.
+- **Estudo do Solis:** lista de recursos e ordem proposta para a imagem melhorar com e sem RT (filtro de textura, HDR com AgX e outros, reflexo do céu, GI por sondas sem RT) em `docs/planos/67_ESTUDO_SOLIS.md`. Da lista, só a GI por sondas e o GTAO têm código.
 - **RCAS desligável:** nitidez 0 pula o passo e a imagem sai direto do EASU (`fsr1RcasOff` em `engine/render/include/tool/render/fsr1.hpp`).
 - **Pendente:** ReSTIR, SVGF e frame generation. A reprojeção temporal do GI/AO já existe (`rtTemporal`, desligada por padrão).
 - **Settings reorganizado + NTBC no editor:** Quality agora reúne Anti-aliasing, Frame rate limit, Sharp pixels e os três presets (Graphics, RayTracing, Light Prism); "Optimization" virou "Optimization And Tools" e ganhou o grupo "NTBC texture compression" (gera `<imagem>.ntbc` ao importar ou em "Compress all project textures", em segundo plano; opções no `project.json`, bloco `ntbc`). O carregamento prefere o `.ntbc` irmão quando é mais novo que a imagem; imagem com alfa é pulada. BC4 (mapas cinza) economiza só disco: na GPU sobe como RGBA8. Detalhes em `docs/planos/settings_reorganizacao.md`.
@@ -140,7 +144,7 @@
   - [x] Selftest 897/0 em D3D12 e Vulkan; 91/91 testes `Editor.*`.
   - [x] Quedas isoladas (Q-154 a Q-156): em 3600 quadros no Play, o pior quadro foi de 101,6 para 8,40 ms no D3D12 (9,54 no Vulkan).
   - [x] O jogo anda em tempo real com limite de 30, 60 ou 120 FPS (`frame_pacing.hpp`: `FrameClock` e `Limiter`). Antes, a 120 andava a 30% da velocidade.
-  - [ ] Espera de 10 a 41 ms no Present logo depois de abrir a vista Game (Q-162).
+  - [ ] Espera de 10 a 41 ms no Present logo depois de abrir a vista Game (Q-162): a GPU inteira fica mais lenta por alguns quadros, provavelmente por clock baixo. Sem correção.
   - [ ] Custo das janelas Scenes, Settings e Profiler (Q-150, Q-151). Fila completa em `docs/planos/62_FILA_DE_TRABALHO.md`.
 - **Decisões / O que Evitar:**
   - Nunca criar buffer com dados iniciais todo quadro: custa ~1 ms cada no D3D12. Reescrever um buffer `USAGE_DEFAULT` com folga.

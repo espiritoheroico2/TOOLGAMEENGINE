@@ -7,6 +7,8 @@ Mudanças notáveis da Light Prism. Formato inspirado em Keep a Changelog.
 ### Adicionado
 - `Rt::RtLocalVisibility`: sombra de luz pontual/spot com saída antecipada (`Occluded`), descarte de luz atrás da superfície e de luz além de `maxDistance`. Testado contra força bruta (`lp_rt_tests`).
 - Layout plano `Rt::FlatBvh` (`ExportFlat`, `IntersectFlat`, `OccludedFlat`) para enviar o BVH a um `StructuredBuffer`, com teste de equivalência (`lp_bvh_flat_tests`).
+- `Rt::ProbeGrid`: modo progressivo (`maxSamples`, para ao convergir), luzes ponto/spot e material emissivo, `classify` (probe dentro de geometria sai ou é desligado), `TightVisibility()` contra vazamento e `PackGpu()` (320 B por probe). Testes em `lp_probe_grid_tests`, inclusive sala fechada com a grade em cinco posições.
+- `Post/Gtao.hpp`: referência CPU do GTAO em meia resolução.
 - Teste `lp_bvh_flat_tests` no ctest e `CHANGELOG.md` (este arquivo).
 
 ### Alterado
@@ -16,6 +18,7 @@ Mudanças notáveis da Light Prism. Formato inspirado em Keep a Changelog.
 - Com zero luzes locais, o `ClusterSystem` GPU pula os 5 dispatches de compute (fast-path). Antes, o teste esperava 4.
 
 ### Corrigido
+- `Rt::ProbeGrid`: com paredes exatamente nos planos da grade, o pixel caía na célula de fora e recebia a luz do exterior (pontos claros e linhas). A célula agora sai do ponto afastado pela normal.
 - `LightingSystem`: prioridade de luz NaN/infinita (posição ou intensidade inválidas vindas do ECS) vira 0, para não quebrar a ordenação.
 - `LightingSystem`: o raio de corte dos clusters usa a intensidade já com pré-exposição; antes a luz sumia na borda.
 - `ClusterSystem`: com cena vazia (fast-path), as estatísticas do readback são zero. Sem isso, o orçamento adaptativo nunca encolhia.

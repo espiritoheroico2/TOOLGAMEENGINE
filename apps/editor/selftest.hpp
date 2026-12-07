@@ -2318,14 +2318,14 @@ void main() {
     rs.fsr1 = true; rs.fsr4 = false; rs.fsrQuality = 2; rs.fsrSharpness = 0.75f;
     float sc = 1.f; bool scSet = false; int aa = 0;
     applyGraphicsPreset(0, rs, sc, scSet, aa); // Ultra Low
-    check(!rs.lighting.shadows && !rs.lighting.ssao && !rs.lighting.bloom && aa == 0,
-          "graphics presets: Ultra Low disables shadows, SSAO, bloom and AA");
+    check(!rs.lighting.shadows && !rs.lighting.ssao && !rs.lighting.bloom && !rs.lighting.probeGi && aa == 0,
+          "graphics presets: Ultra Low disables shadows, AO, probe GI, bloom and AA");
     check(rs.lighting.rayTracing && rs.lighting.rtAo && rs.fsr1 && rs.fsrQuality == 2 && std::fabs(rs.fsrSharpness - 0.75f) < 1e-4f && !scSet,
           "graphics presets: preserves Ray Tracing, FSR flags and scale when FSR is active");
     rs.fsr1 = false;
     applyGraphicsPreset(5, rs, sc, scSet, aa); // Ultimate
-    check(rs.lighting.shadows && rs.lighting.csmCascades == 4 && rs.lighting.shadowMapResolution == 4096 && rs.lighting.ssao && rs.lighting.bloom && aa == 1 && scSet && sc == 1.f,
-          "graphics presets: Ultimate sets 4 cascades, 4096 shadows, SSAO, bloom, FXAA and 100% scale");
+    check(rs.lighting.shadows && rs.lighting.csmCascades == 4 && rs.lighting.shadowMapResolution == 4096 && rs.lighting.ssao && rs.lighting.probeGi && rs.lighting.bloom && aa == 1 && scSet && sc == 1.f,
+          "graphics presets: Ultimate sets 4 cascades, 4096 shadows, AO, probe GI, bloom, FXAA and 100% scale");
     RenderLayerRegistry rl;
     const LayerLodThresholds th = rl.thresholdsFor(0);
     check(th.lod1Dist == 50.f && th.lod2Dist == 70.f && th.dissolveHighDist == 90.f,
@@ -2999,7 +2999,7 @@ void main() {
     const tool::Vec3 groundPt{2.495f, 0.f, 0.f}; // bem na borda |x - Lx| == Ly onde o quadrado branco aparecia!
     const tool::Vec3 normal{0.f, 1.f, 0.f};
     const float dist0 = tool::length(groundPt - lightPos);
-    const tool::Vec3 pb = groundPt + normal * (0.01f + 0.002f * dist0);
+    const tool::Vec3 pb = groundPt + normal * (0.01f + 4.25f * dist0 / 512.f * std::sqrt(1.f - (2.5f / dist0) * (2.5f / dist0)));   // faceVisibility com mapa de 512
     const tool::Vec3 d = pb - lightPos;
     const float ax = std::fabs(d.x), ay = std::fabs(d.y), az = std::fabs(d.z);
     // Com bias ANTES da face: ax (2.495) > ay (2.482), entao escolhe face +X (0) em vez de -Y (3) -> zero costura!
@@ -3143,48 +3143,240 @@ void main() {
       ::editor::applyRaytracingPreset(::editor::kRtPresetCustom, custom);
       check(custom.rtShadowSamples == 8 && custom.rtReflections, "RT presets: applying Custom keeps the current values");
     }
-    {   // Tyndall: os campos de feixes de luz vao e voltam pelo JSON e comecam desligados (projeto antigo continua igual).
+    {   // Luz volumetrica: JSON, projeto antigo com Tyndall e escolha global / propria.
       tool::LightingSettings tl;
-      check(!tl.tyndall, "Tyndall: off by default");
-      tl.tyndall = true; tl.tyndallDensity = 0.5f; tl.tyndallSamples = 32;
+      check(!tl.volumetric, "Volumetric: off by default");
+      tl.volumetric = true; tl.vol.density = 0.05f; tl.vol.distance = 33.f; tl.volSteps = 24; tl.volDust = 0.5f;
       const auto tl2 = loadLightingSettings(saveLightingSettings(tl));
-      check(tl2.tyndall && std::abs(tl2.tyndallDensity - 0.5f) < 1e-4f && tl2.tyndallSamples == 32,
-            "Tyndall: tyndall, density and samples survive the JSON round-trip");
+      check(tl2.volumetric && std::abs(tl2.vol.density - 0.05f) < 1e-5f && std::abs(tl2.vol.distance - 33.f) < 1e-4f && tl2.volSteps == 24 && std::abs(tl2.volDust - 0.5f) < 1e-5f,
+            "Volumetric: settings survive the JSON round-trip");
+      tool::Json old = tool::Json::object(); old.set("tyndall", true); old.set("tyndallDensity", 0.9);
+      const auto tl3 = loadLightingSettings(old);
+      check(tl3.volumetric && std::abs(tl3.vol.density - tool::VolumetricParams{}.density) < 1e-6f, "Volumetric: old project with Tyndall opens with the new effect and default air density");
+
+      tool::Entity le = ed.make("Vol Spot");
+      tool::Light sl; sl.type = tool::LightType::Spot; sl.outerAngle = 0.5f; sl.innerAngle = 0.3f; sl.volMode = tool::VolumetricMode::Custom; sl.vol = {3.f, 0.07f, -0.2f, 4.f}; sl.volTint = {1.f, 0.5f, 0.25f};
+      ed.scene.world().add<LightComp>(le, LightComp{sl});
+      LightWindowComp lwc; lwc.width = 2.f; lwc.height = 0.5f; lwc.vol.distance = 7.f;
+      ed.scene.world().add<LightWindowComp>(le, lwc);
+      const tool::Entity lr = loadEntity(ed.scene, saveEntity(ed.scene, le));
+      const auto* rl = ed.scene.world().get<LightComp>(lr);
+      const auto* rw = ed.scene.world().get<LightWindowComp>(lr);
+      check(rl && rl->light.volMode == tool::VolumetricMode::Custom && std::abs(rl->light.vol.distance - 4.f) < 1e-5f && std::abs(rl->light.vol.anisotropy + 0.2f) < 1e-5f &&
+            std::abs(rl->light.volTint.y - 0.5f) < 1e-5f && std::abs(rl->light.outerAngle - 0.5f) < 1e-5f, "Volumetric: per-light beam and cone survive save/load");
+      check(rw && std::abs(rw->width - 2.f) < 1e-5f && std::abs(rw->vol.distance - 7.f) < 1e-5f, "Volumetric: light window survives save/load");
+      ed.scene.world().destroy(le); ed.scene.world().destroy(lr);
     }
-    // Tyndall em pontos de luz (cena sem sol): com o ponto na frente da camera o passe liga e clareia a imagem; com o ponto
-    // atras da camera o passe nao liga e a imagem fica igual a do passe desligado.
+    // Luz volumetrica na GPU: parede (plano x = 0) com uma fresta. A luz vem de x < 0, a camera olha ao longo da parede e o sol
+    // esta fora da tela. Ar na frente da fresta claro; ar atras da parede macica igual ao da imagem sem o efeito.
     for (auto bk : {tool::rhi::Backend::D3D12, tool::rhi::Backend::Vulkan}) {
-      const char* tag = bk == tool::rhi::Backend::D3D12 ? "D3D12" : "Vulkan";
-      tool::rhi::DeviceInfo di; di.backend = bk; di.width = 64; di.height = 64;
+      const std::string tag = bk == tool::rhi::Backend::D3D12 ? "D3D12" : "Vulkan";
+      constexpr tool::u32 N = 128;
+      tool::rhi::DeviceInfo di; di.backend = bk; di.width = N; di.height = N;
       auto dev = tool::rhi::createDiligentDevice(di);
-      if (!dev) { std::printf("  skip: Tyndall pontos (%s sem dispositivo)\n", tag); continue; }
+      if (!dev) { std::printf("  skip: volumetrica (%s sem dispositivo)\n", tag.c_str()); continue; }
       tool::GpuRenderer gr;
-      if (!gr.init(*dev, tool::rhi::createLightPrismDevice(*dev), "assets/shaders", 64, 64)) { std::printf("  skip: Tyndall pontos (%s init)\n", tag); continue; }
-      tool::Camera cam; cam.eye = {0.f, 2.f, 5.f}; cam.target = {0.f, 0.5f, 0.f};
+      if (!gr.init(*dev, tool::rhi::createLightPrismDevice(*dev), "assets/shaders", N, N)) { std::printf("  skip: volumetrica (%s init)\n", tag.c_str()); continue; }
+      const tool::Mesh cube = tool::Mesh::cube();
+      tool::Camera cam; cam.eye = {3.f, 6.f, 9.f}; cam.target = {3.f, 3.5f, 0.f};   // fora do feixe: o raio ate "atras da parede" nao cruza a fresta
       const tool::Mat4 vm = tool::Mat4::lookAt(cam.eye, cam.target, cam.up);
-      const tool::Mat4 pm = cam.projection(64.f, 64.f, false);
-      // Um quadro so com um ponto de luz em `pos`; devolve a soma dos bytes da imagem e diz se o passe ficou ativo.
-      auto frameSum = [&](tool::Vec3 pos, bool tyndall, bool& active) -> std::uint64_t {
-        tool::LightingSettings ls; ls.tyndall = tyndall;
-        tool::LightRig rig; rig.configure(ls);
-        tool::Light pt; pt.type = tool::LightType::Point; pt.position = pos; pt.range = 6.f; pt.intensity = 4.f;
-        const std::vector<tool::Light> lv{pt};
-        (void)rig.build(lv, {0.3f, 0.4f, 0.5f}, cam.eye, vm, pm.m[0][0], pm.m[1][1], cam.nearZ, cam.farZ);
-        gr.begin(cam, {0.02f, 0.025f, 0.035f});
+      const tool::Mat4 pm = cam.projection(static_cast<float>(N), static_cast<float>(N), false);
+      const tool::Mat4 vpm = pm * vm;
+      std::vector<tool::u8> px; tool::u32 rw = 0, rh = 0;
+      auto frame = [&](const tool::LightingSettings& ls, const std::vector<tool::Light>& lv, const std::vector<tool::LightWindow>& wins = {}) {
+        tool::LightRig rig; rig.configure(ls); rig.setLightWindows(wins);
+        (void)rig.build(lv, {0.01f, 0.01f, 0.01f}, cam.eye, vm, pm.m[0][0], pm.m[1][1], cam.nearZ, cam.farZ);
+        gr.begin(cam, {0.02f, 0.02f, 0.02f});
         gr.setLighting(rig, vm, pm, false);
+        tool::Material m; m.castShadow = true;
+        // Parede de 0,2 m com fresta entre y = 1,6 e y = 2,4 (centro y = 2), comprida em z para a luz nao dar a volta.
+        gr.draw(cube, tool::Mat4::translation({0.f, -1.2f, 0.f}) * tool::Mat4::scale({0.2f, 5.6f, 200.f}), m);
+        gr.draw(cube, tool::Mat4::translation({0.f, 5.2f, 0.f}) * tool::Mat4::scale({0.2f, 5.6f, 200.f}), m);
         gr.end();
-        active = gr.tyndallActive();
-        std::vector<tool::u8> px; tool::u32 rw = 0, rh = 0;
-        std::uint64_t s = 0;
-        if (gr.readback(px, rw, rh)) for (tool::u8 v : px) s += v;
-        return s;
+        px.clear();
+        return gr.readback(px, rw, rh);
       };
-      bool aOn = false, aOff = false, aBack = false, aBackOff = false;
-      const std::uint64_t front = frameSum({0.f, 1.5f, 0.f}, true, aOn), frontOff = frameSum({0.f, 1.5f, 0.f}, false, aOff);
-      const std::uint64_t back = frameSum({0.f, 2.f, 12.f}, true, aBack), backOff = frameSum({0.f, 2.f, 12.f}, false, aBackOff);
-      check(aOn && !aOff, (std::string("Tyndall pontos (") + tag + "): sem sol, ponto na frente liga o passe").c_str());
-      check(front > frontOff, (std::string("Tyndall pontos (") + tag + "): feixes clareiam a imagem perto do ponto").c_str());
-      check(!aBack && back == backOff, (std::string("Tyndall pontos (") + tag + "): ponto atras da camera nao liga o passe nem muda a imagem").c_str());
+      // Brilho medio (R) de 5x5 pixels em volta do ponto `p` do mundo.
+      auto at = [&](tool::Vec3 p) {
+        const tool::Vec4 c = vpm.mul(tool::Vec4{p.x, p.y, p.z, 1.f});
+        const int cx = static_cast<int>((c.x / c.w * 0.5f + 0.5f) * static_cast<float>(rw)), cy = static_cast<int>((0.5f - c.y / c.w * 0.5f) * static_cast<float>(rh));
+        float s = 0.f;
+        for (int y = cy - 2; y <= cy + 2; ++y) for (int x = cx - 2; x <= cx + 2; ++x)
+          s += px[(static_cast<std::size_t>(std::clamp(y, 0, static_cast<int>(rh) - 1)) * rw + static_cast<std::size_t>(std::clamp(x, 0, static_cast<int>(rw) - 1))) * 4u];
+        return s / 25.f;
+      };
+      const tool::Vec3 inBeam{3.f, 2.f, 0.f}, shadeA{3.f, 5.f, 0.f}, shadeB{1.5f, 5.f, 0.f};
+      tool::Light sun; sun.type = tool::LightType::Directional; sun.direction = {1.f, 0.f, 0.f}; sun.intensity = 3.f; sun.castShadow = true;
+      tool::LightingSettings off; tool::LightingSettings on; on.volumetric = true; on.vol.density = 0.1f; on.vol.distance = 20.f;
+      if (!frame(off, {sun})) { std::printf("  skip: volumetrica (%s readback)\n", tag.c_str()); continue; }
+      const float base = at(inBeam), baseA = at(shadeA), baseB = at(shadeB);
+      check(!gr.volumetricActive(), ("Volumetric (" + tag + "): off = the pass does not run").c_str());
+      frame(on, {sun});
+      const float sIn = at(inBeam), sA = at(shadeA), sB = at(shadeB);
+      std::printf("  volumetrica %s: sol fresta %.1f (base %.1f), atras da parede %.1f/%.1f (base %.1f/%.1f)\n", tag.c_str(), sIn, base, sA, sB, baseA, baseB);
+      check(gr.volumetricActive() && sIn > base + 15.f, ("Volumetric (" + tag + "): sun off screen lights the air in front of the gap").c_str());
+      check(std::abs(sA - baseA) <= 2.f && std::abs(sB - baseB) <= 2.f, ("Volumetric (" + tag + "): air behind the solid wall stays dark").c_str());
+
+      // Distancia do rastro do sol: com rastro de 1,5 m sobra so o ar perto da camera.
+      tool::LightingSettings shortTrail = on; shortTrail.vol.distance = 1.5f;
+      frame(shortTrail, {sun});
+      check(at(inBeam) < sIn * 0.7f, ("Volumetric (" + tag + "): a shorter sun distance weakens the beam").c_str());
+
+      // Modo por luz: Off ignora o global; Custom funciona com o global desligado.
+      tool::Light sunOff = sun; sunOff.volMode = tool::VolumetricMode::Off;
+      frame(on, {sunOff});
+      check(!gr.volumetricActive() && std::abs(at(inBeam) - base) <= 1.f, ("Volumetric (" + tag + "): a light set to Off has no beam").c_str());
+      tool::Light sunOwn = sun; sunOwn.volMode = tool::VolumetricMode::Custom; sunOwn.vol = on.vol;
+      frame(off, {sunOwn});
+      check(at(inBeam) > base + 15.f, ("Volumetric (" + tag + "): Custom works with the global effect off").c_str());
+
+      // Spot e ponto do outro lado da parede: so a fresta deixa passar. Atras da camera o passe nao roda.
+      for (auto type : {tool::LightType::Spot, tool::LightType::Point}) {
+        const char* nm = type == tool::LightType::Spot ? "spot" : "point";
+        tool::Light l; l.type = type; l.position = {-3.f, 2.f, 0.f}; l.direction = {1.f, 0.f, 0.f}; l.range = 12.f; l.intensity = 60.f; l.innerAngle = 0.6f; l.outerAngle = 0.8f; l.castShadow = true;
+        tool::Light dark = l; dark.volMode = tool::VolumetricMode::Off;
+        const tool::Vec3 p0{2.f, 2.f, 0.f}, p1{2.f, 5.f, 0.f};
+        frame(on, {dark}); const float b0 = at(p0), b1 = at(p1);
+        frame(on, {l}); const float l0 = at(p0), l1 = at(p1);
+        std::printf("  volumetrica %s: %s fresta %.1f (base %.1f), atras da parede %.1f (base %.1f)\n", tag.c_str(), nm, l0, b0, l1, b1);
+        check(l0 > b0 + 10.f, ("Volumetric (" + tag + "): " + nm + " beam comes through the gap").c_str());
+        check(std::abs(l1 - b1) <= 2.f, ("Volumetric (" + tag + "): " + nm + " beam does not cross the wall").c_str());
+        l.position = {3.f, 2.f, 30.f};
+        frame(on, {l});
+        check(!gr.volumetricActive(), ("Volumetric (" + tag + "): " + nm + " behind the camera does not run the pass").c_str());
+      }
+
+      // Janela de luz na fresta, com o global desligado: feixe de 3 m, depois nada.
+      tool::LightWindow win; win.center = {0.f, 2.f, 0.f}; win.axisX = {0.f, 0.f, 1.f}; win.axisY = {0.f, 1.f, 0.f}; win.halfX = 3.f; win.halfY = 0.4f;
+      win.params = {3.f, 0.2f, 0.f, 3.f};
+      frame(off, {sun}); const float w0 = at({1.f, 2.f, 0.f}), e0 = at({4.5f, 2.f, 0.f});
+      frame(off, {sun}, {win}); const float w1 = at({1.f, 2.f, 0.f}), e1 = at({4.5f, 2.f, 0.f});
+      std::printf("  volumetrica %s: janela a 1 m %.1f (base %.1f), a 4,5 m %.1f (base %.1f)\n", tag.c_str(), w1, w0, e1, e0);
+      check(w1 > w0 + 10.f, ("Volumetric (" + tag + "): light window makes a beam with the global effect off").c_str());
+      check(std::abs(e1 - e0) <= 2.f, ("Volumetric (" + tag + "): the window beam ends at its length").c_str());
+    }
+    {   // GI por sondas: JSON e projeto antigo.
+      tool::LightingSettings gl;
+      gl.probeGi = true; gl.probeGiMinAmbient = 0.35f; gl.probeGiIntensity = 1.5f; gl.probeGiSpacing = 1.25f;
+      const auto g2 = loadLightingSettings(saveLightingSettings(gl));
+      check(g2.probeGi && std::abs(g2.probeGiMinAmbient - 0.35f) < 1e-5f && std::abs(g2.probeGiIntensity - 1.5f) < 1e-5f && std::abs(g2.probeGiSpacing - 1.25f) < 1e-5f, "Probe GI: settings survive the JSON round-trip");
+      check(!loadLightingSettings(tool::Json::object()).probeGi, "Probe GI: a project saved before the effect keeps its look (off)");
+    }
+    // GI por sondas e GTAO na GPU. Cenas de caixas: a mesma lista vai para o desenho e para a thread das sondas.
+    for (auto bk : {tool::rhi::Backend::D3D12, tool::rhi::Backend::Vulkan}) {
+      const std::string tag = bk == tool::rhi::Backend::D3D12 ? "D3D12" : "Vulkan";
+      constexpr tool::u32 N = 128;
+      tool::rhi::DeviceInfo di; di.backend = bk; di.width = N; di.height = N;
+      auto dev = tool::rhi::createDiligentDevice(di);
+      if (!dev) { std::printf("  skip: GI/GTAO (%s sem dispositivo)\n", tag.c_str()); continue; }
+      tool::GpuRenderer gr;
+      if (!gr.init(*dev, tool::rhi::createLightPrismDevice(*dev), "assets/shaders", N, N)) { std::printf("  skip: GI/GTAO (%s init)\n", tag.c_str()); continue; }
+      check(gr.probeGiAvailable(), ("Probe GI (" + tag + "): pipelines compile").c_str());
+      const tool::Mesh cube = tool::Mesh::cube();
+      auto giCube = std::make_shared<tool::GiMesh>();
+      for (const tool::Vec3& p : cube.pos) giCube->pos.push_back({p.x, p.y, p.z});
+      giCube->idx = cube.idx; giCube->computeBox();
+      struct Box { tool::Vec3 c, s, color; };
+      const tool::Vec3 white{0.8f, 0.8f, 0.8f}, red{0.8f, 0.05f, 0.05f}, amb{0.4f, 0.4f, 0.4f};
+      std::vector<tool::u8> px; tool::u32 rw = 0, rh = 0;
+      tool::Camera cam; tool::Mat4 vpm;
+      auto frame = [&](const std::vector<Box>& boxes, const tool::LightingSettings& ls, const std::vector<tool::Light>& lv, bool gi, float minAmbient = 0.f) {
+        const tool::Mat4 vm = tool::Mat4::lookAt(cam.eye, cam.target, cam.up);
+        const tool::Mat4 pm = cam.projection(static_cast<float>(N), static_cast<float>(N), false);
+        vpm = pm * vm;
+        if (gi) {
+          tool::GiProbesDesc d; d.nx = d.nz = 10; d.ny = 6; d.spacing = 1.f;
+          tool::GiProbes probes; probes.start(d);
+          tool::GiLightState gl; gl.sky = {amb.x, amb.y, amb.z};
+          for (const tool::Light& l : lv) if (l.type == tool::LightType::Directional) {
+            const tool::Vec3 to = tool::normalize(l.direction) * -1.f;
+            gl.sunToLight = {to.x, to.y, to.z}; gl.sunIrradiance = LightPrism::Vec3{l.color.x, l.color.y, l.color.z} * l.intensity;
+          }
+          std::vector<tool::GiInstance> inst;
+          for (const Box& b : boxes) {
+            tool::GiInstance i; i.mesh = giCube; i.mat = {b.s.x, 0, 0, b.c.x, 0, b.s.y, 0, b.c.y, 0, 0, b.s.z, b.c.z};
+            i.albedo = {b.color.x, b.color.y, b.color.z}; inst.push_back(i);
+          }
+          probes.setView({0.f, 1.5f, 0.f}); probes.submitLight(std::move(gl)); probes.submitGeometry(std::move(inst));
+          tool::GiPublished pub;
+          for (int i = 0; i < 20000 && !probes.settled(); ++i) { probes.tryTake(pub); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+          check(probes.settled(), ("Probe GI (" + tag + "): the grid converges").c_str());
+          gr.setProbeGi(true, 1.f, &pub, minAmbient);
+        } else gr.setProbeGi(false, 1.f, nullptr);
+        tool::LightRig rig; rig.configure(ls);
+        (void)rig.build(lv, amb, cam.eye, vm, pm.m[0][0], pm.m[1][1], cam.nearZ, cam.farZ);
+        gr.begin(cam, {0.02f, 0.02f, 0.02f});
+        gr.setLighting(rig, vm, pm, false);
+        for (const Box& b : boxes) {
+          tool::Material m; m.castShadow = true; m.albedo = b.color; m.roughness = 1.f;
+          gr.draw(cube, tool::Mat4::translation(b.c) * tool::Mat4::scale(b.s), m);
+        }
+        gr.end();
+        px.clear();
+        return gr.readback(px, rw, rh);
+      };
+      // Media de 5x5 pixels do canal `ch` em volta do ponto do mundo.
+      auto at = [&](tool::Vec3 p, int ch = 1) {
+        const tool::Vec4 c = vpm.mul(tool::Vec4{p.x, p.y, p.z, 1.f});
+        const int cx = static_cast<int>((c.x / c.w * 0.5f + 0.5f) * static_cast<float>(rw)), cy = static_cast<int>((0.5f - c.y / c.w * 0.5f) * static_cast<float>(rh));
+        float s = 0.f;
+        for (int y = cy - 2; y <= cy + 2; ++y) for (int x = cx - 2; x <= cx + 2; ++x)
+          s += px[(static_cast<std::size_t>(std::clamp(y, 0, static_cast<int>(rh) - 1)) * rw + static_cast<std::size_t>(std::clamp(x, 0, static_cast<int>(rw) - 1))) * 4u + static_cast<std::size_t>(ch)];
+        return s / 25.f;
+      };
+      tool::LightingSettings base; base.ssao = false; base.bloom = false;
+      const Box floorB{{0.f, -0.25f, 0.f}, {30.f, 0.5f, 30.f}, white};
+
+      // Sala fechada: sem GI o ambiente ilumina tudo por igual; com GI a luz do ceu nao entra.
+      const std::vector<Box> room = {floorB, {{0.f, 3.25f, 0.f}, {6.f, 0.5f, 6.f}, white}, {{-2.75f, 1.5f, 0.f}, {0.5f, 3.f, 6.f}, white}, {{2.75f, 1.5f, 0.f}, {0.5f, 3.f, 6.f}, white},
+                                     {{0.f, 1.5f, -2.75f}, {6.f, 3.f, 0.5f}, white}, {{0.f, 1.5f, 2.75f}, {6.f, 3.f, 0.5f}, white}};
+      cam.eye = {0.f, 1.6f, 2.2f}; cam.target = {0.f, 1.2f, -2.5f};
+      const tool::Vec3 wall{0.f, 1.5f, -2.5f}, ground{0.f, 0.f, -1.5f};
+      if (!frame(room, base, {}, false)) { std::printf("  skip: GI/GTAO (%s readback)\n", tag.c_str()); continue; }
+      const float r0 = at(wall), r1 = at(ground);
+      check(!gr.probeGiActive(), ("Probe GI (" + tag + "): off = the pass does not run").c_str());
+      frame(room, base, {}, true);
+      const float g0 = at(wall), g1 = at(ground);
+      std::printf("  GI %s: sala fechada parede %.1f -> %.1f, chao %.1f -> %.1f\n", tag.c_str(), r0, g0, r1, g1);
+      check(gr.probeGiActive() && r0 > 60.f && g0 < r0 * 0.4f && g1 < r1 * 0.4f, ("Probe GI (" + tag + "): sky light does not enter a closed room").c_str());
+      frame(room, base, {}, true, 0.5f);
+      const float gm = at(wall);
+      std::printf("  GI %s: sala fechada com luz minima 0,5: %.1f\n", tag.c_str(), gm);
+      check(gm > g0 + 10.f && gm < r0, ("Probe GI (" + tag + "): minimum ambient light keeps a closed room visible").c_str());
+      tool::LightingSettings rt = base; rt.rayTracing = true; rt.rtGi = true;
+      frame(room, rt, {}, false); const bool rtAlone = gr.rtGiActive();
+      frame(room, rt, {}, true);
+      std::printf("  GI %s: GI por raio sem sondas %d, com sondas %d\n", tag.c_str(), rtAlone ? 1 : 0, gr.rtGiActive() ? 1 : 0);
+      check(gr.probeGiActive() && !gr.rtGiActive(), ("Probe GI (" + tag + "): ray-traced GI is not added on top of the probes").c_str());
+
+      // Campo aberto: ligar o efeito nao muda a claridade.
+      cam.eye = {0.f, 2.f, 4.f}; cam.target = {0.f, 0.f, 0.f};
+      frame({floorB}, base, {}, false); const float o0 = at({0.f, 0.f, 0.f});
+      frame({floorB}, base, {}, true);  const float o1 = at({0.f, 0.f, 0.f});
+      std::printf("  GI %s: campo aberto %.1f -> %.1f\n", tag.c_str(), o0, o1);
+      check(std::abs(o1 - o0) <= 6.f, ("Probe GI (" + tag + "): open ground keeps its brightness").c_str());
+
+      // Parede vermelha ao sol: o chao branco perto dela fica avermelhado; sem GI ele e neutro.
+      tool::Light sun; sun.type = tool::LightType::Directional; sun.direction = {-1.f, -0.6f, 0.f}; sun.intensity = 3.f; sun.castShadow = true;
+      const std::vector<Box> redWall = {floorB, {{-2.25f, 2.f, 0.f}, {0.5f, 4.f, 8.f}, red}};
+      const tool::Vec3 nearWall{-1.6f, 0.f, 0.f};
+      frame(redWall, base, {sun}, false); const float n0 = at(nearWall, 0) - at(nearWall, 1);
+      frame(redWall, base, {sun}, true);  const float n1 = at(nearWall, 0) - at(nearWall, 1);
+      std::printf("  GI %s: vermelho a mais no chao perto da parede %.1f -> %.1f\n", tag.c_str(), n0, n1);
+      check(std::abs(n0) <= 2.f && n1 > 5.f, ("Probe GI (" + tag + "): a sunlit red wall tints the floor").c_str());
+
+      // GTAO: canto entre chao e parede escurece, chao aberto nao muda.
+      tool::LightingSettings ao = base; ao.ssao = true;
+      const std::vector<Box> corner = {floorB, {{0.f, 1.5f, -2.f}, {12.f, 3.f, 0.5f}, white}};
+      const tool::Vec3 edge{0.f, 0.f, -1.65f}, open{0.f, 0.f, 1.5f};
+      frame(corner, base, {}, false); const float p0 = at(open);
+      frame(corner, ao, {}, false);   const float p1 = at(open);
+      cam.eye = {0.f, 1.2f, -0.4f}; cam.target = edge;   // de perto: 5x5 pixels cobrem poucos centimetros do canto
+      frame(corner, base, {}, false); const float c0 = at(edge);
+      frame(corner, ao, {}, false);   const float c1 = at(edge);
+      std::printf("  GTAO %s: canto %.1f -> %.1f, chao aberto %.1f -> %.1f\n", tag.c_str(), c0, c1, p0, p1);
+      check(gr.gtaoActive() && c1 < c0 * 0.9f, ("GTAO (" + tag + "): the corner darkens").c_str());
+      check(std::abs(p1 - p0) <= 3.f, ("GTAO (" + tag + "): open floor is not occluded").c_str());
     }
     // Vetores de movimento (docs/planos/motion_vectors.md, passos 2 a 5): EM, historia por vista e o passe de velocidade na GPU.
     {

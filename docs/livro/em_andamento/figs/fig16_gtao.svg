@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 700" width="1400" height="700" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <marker id="arrow-pipe" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1400" height="700" fill="#f8faff"/>
+  <rect x="0" y="0" width="1400" height="82" fill="#16294d"/>
+  <text x="30" y="36" fill="#ffffff" font-size="22" font-weight="bold">Oclusão ambiente: por que os cantos escurecem</text>
+  <text x="30" y="62" fill="#c7d6f2" font-size="16">Quanto mais obstáculos bloqueiam o céu ao redor de um ponto, mais escuro ele fica</text>
+
+  <!-- Corte 1: Chão aberto -->
+  <rect x="50" y="110" width="625" height="335" rx="12" fill="#ffffff" stroke="#475569" stroke-width="2"/>
+  <text x="80" y="148" fill="#0f172a" font-size="19" font-weight="bold">Ponto no chão aberto</text>
+  <rect x="515" y="124" width="135" height="36" rx="8" fill="#e3f9f4" stroke="#0d9488" stroke-width="2"/>
+  <text x="582" y="148" text-anchor="middle" fill="#115e59" font-size="16" font-weight="bold">Claro</text>
+
+  <!-- Semicírculo aberto do céu -->
+  <path d="M 212 375 A 150 150 0 0 1 512 375 Z" fill="#fef3c7" stroke="#d97706" stroke-width="2" stroke-dasharray="6,5"/>
+  <!-- Raios livres -->
+  <line x1="362" y1="375" x2="235" y2="295" stroke="#d97706" stroke-width="2"/>
+  <line x1="362" y1="375" x2="290" y2="245" stroke="#d97706" stroke-width="2"/>
+  <line x1="362" y1="375" x2="362" y2="225" stroke="#d97706" stroke-width="2"/>
+  <line x1="362" y1="375" x2="434" y2="245" stroke="#d97706" stroke-width="2"/>
+  <line x1="362" y1="375" x2="489" y2="295" stroke="#d97706" stroke-width="2"/>
+
+  <!-- Chão -->
+  <rect x="100" y="375" width="525" height="22" fill="#64748b" stroke="#475569" stroke-width="2"/>
+  <circle cx="362" cy="375" r="8" fill="#fbbf24" stroke="#92400e" stroke-width="2"/>
+  <text x="362" y="205" text-anchor="middle" fill="#92400e" font-size="17" font-weight="bold">Vê o céu inteiro</text>
+  <text x="362" y="424" text-anchor="middle" fill="#334155" font-size="16">Chão aberto</text>
+
+  <!-- Corte 2: Canto entre chão e parede -->
+  <rect x="725" y="110" width="625" height="335" rx="12" fill="#ffffff" stroke="#475569" stroke-width="2"/>
+  <text x="755" y="148" fill="#0f172a" font-size="19" font-weight="bold">Ponto no canto (chão e parede)</text>
+  <rect x="1180" y="124" width="145" height="36" rx="8" fill="#ffe9ee" stroke="#e11d48" stroke-width="2"/>
+  <text x="1252" y="148" text-anchor="middle" fill="#be123c" font-size="16" font-weight="bold">Mais escuro</text>
+
+  <path d="M 960 375 L 810 375 A 150 150 0 0 1 960 225 Z" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="6,5"/>
+  <path d="M 960 375 L 960 225 A 150 150 0 0 1 1110 375 Z" fill="#fef3c7" stroke="#d97706" stroke-width="2" stroke-dasharray="6,5"/>
+  <line x1="960" y1="375" x2="1035" y2="245" stroke="#d97706" stroke-width="2"/>
+  <line x1="960" y1="375" x2="1090" y2="300" stroke="#d97706" stroke-width="2"/>
+  <text x="868" y="345" text-anchor="middle" fill="#475569" font-size="15">bloqueado</text>
+  <!-- Parede e chão -->
+  <rect x="936" y="185" width="24" height="190" fill="#64748b" stroke="#475569" stroke-width="2"/>
+  <rect x="780" y="375" width="500" height="22" fill="#64748b" stroke="#475569" stroke-width="2"/>
+  <circle cx="960" cy="375" r="8" fill="#475569" stroke="#0f172a" stroke-width="2"/>
+
+  <text x="1200" y="235" text-anchor="middle" fill="#92400e" font-size="17" font-weight="bold">Vê só metade do céu</text>
+  <text x="1200" y="259" text-anchor="middle" fill="#475569" font-size="15">(a parede tapa a outra)</text>
+  <text x="1085" y="424" text-anchor="middle" fill="#334155" font-size="16">Canto com parede</text>
+
+  <!-- Passos do GTAO abaixo -->
+  <text x="50" y="492" fill="#0f172a" font-size="18" font-weight="bold">Passos do GTAO em cada quadro:</text>
+
+  <rect x="50" y="515" width="225" height="125" rx="12" fill="#eaf2ff" stroke="#2563eb" stroke-width="2"/>
+  <text x="162" y="572" text-anchor="middle" fill="#1e3a8a" font-size="17" font-weight="bold">
+    <tspan x="162" dy="0">Profundidade</tspan>
+    <tspan x="162" dy="24">da tela</tspan>
+  </text>
+
+  <line x1="275" y1="577" x2="307" y2="577" stroke="#475569" stroke-width="2.5" marker-end="url(#arrow-pipe)"/>
+
+  <rect x="310" y="515" width="235" height="125" rx="12" fill="#e3f9f4" stroke="#0d9488" stroke-width="2"/>
+  <text x="427" y="572" text-anchor="middle" fill="#115e59" font-size="17" font-weight="bold">
+    <tspan x="427" dy="0">GTAO em meia</tspan>
+    <tspan x="427" dy="24">resolução</tspan>
+  </text>
+
+  <line x1="545" y1="577" x2="577" y2="577" stroke="#475569" stroke-width="2.5" marker-end="url(#arrow-pipe)"/>
+
+  <rect x="580" y="515" width="215" height="125" rx="12" fill="#e3f9f4" stroke="#0d9488" stroke-width="2"/>
+  <text x="687" y="572" text-anchor="middle" fill="#115e59" font-size="17" font-weight="bold">
+    <tspan x="687" dy="0">Filtro para</tspan>
+    <tspan x="687" dy="24">suavizar</tspan>
+  </text>
+
+  <line x1="795" y1="577" x2="827" y2="577" stroke="#475569" stroke-width="2.5" marker-end="url(#arrow-pipe)"/>
+
+  <rect x="830" y="515" width="235" height="125" rx="12" fill="#e3f9f4" stroke="#0d9488" stroke-width="2"/>
+  <text x="947" y="572" text-anchor="middle" fill="#115e59" font-size="17" font-weight="bold">
+    <tspan x="947" dy="0">Volta à</tspan>
+    <tspan x="947" dy="24">resolução cheia</tspan>
+  </text>
+
+  <line x1="1065" y1="577" x2="1097" y2="577" stroke="#475569" stroke-width="2.5" marker-end="url(#arrow-pipe)"/>
+
+  <rect x="1100" y="515" width="250" height="125" rx="12" fill="#fff5e0" stroke="#d97706" stroke-width="2"/>
+  <text x="1225" y="572" text-anchor="middle" fill="#92400e" font-size="17" font-weight="bold">
+    <tspan x="1225" dy="0">Entra só na</tspan>
+    <tspan x="1225" dy="24">luz ambiente</tspan>
+  </text>
+</svg>

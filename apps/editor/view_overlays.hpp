@@ -447,6 +447,23 @@ inline void buildSceneIcons(Editor& ed, const vm::Projection& proj, view::ShapeL
     if (lc.light.type != tool::LightType::Point) axisSeg(proj, p, p + ed.lightDir(e, lc) * 1.5f, col, 1.5f, out);
     if (e == ed.selected && lc.light.type == tool::LightType::Point) circleXZ(proj, p, lc.light.range, view::Rgba(255, 190, 120, 90), out);
   });
+  // Janela de luz: o retangulo e, com ela selecionada, o contorno do feixe na direcao do sol.
+  tool::Vec3 sunTravel{0.f, 0.f, 0.f};
+  w.each<GlobalLight>([&](tool::Entity e, GlobalLight& g) {
+    if (sunTravel.x == 0.f && sunTravel.y == 0.f && sunTravel.z == 0.f && !w.has<Inactive>(e)) sunTravel = sunLight(g, ed.sunRuntime).direction;
+  });
+  w.each<LightWindowComp, Transform>([&](tool::Entity e, LightWindowComp& lw, Transform&) {
+    const tool::LightWindow win = lightWindowOf(lw, ed.worldMat(e));
+    const view::Color col = colorFor(e, view::Rgba(255, 220, 90));
+    const tool::Vec3 x = win.axisX * win.halfX, y = win.axisY * win.halfY, beam = sunTravel * lw.vol.distance;
+    const tool::Vec3 corner[4] = {win.center + x + y, win.center - x + y, win.center - x - y, win.center + x - y};
+    for (int i = 0; i < 4; ++i) {
+      axisSeg(proj, corner[i], corner[(i + 1) % 4], col, 1.5f, out);
+      if (e != ed.selected) continue;
+      axisSeg(proj, corner[i], corner[i] + beam, view::Rgba(255, 220, 90, 120), 1.f, out);
+      axisSeg(proj, corner[i] + beam, corner[(i + 1) % 4] + beam, view::Rgba(255, 220, 90, 120), 1.f, out);
+    }
+  });
   w.each<LightProbeComp, Transform>([&](tool::Entity e, LightProbeComp& lp, Transform& t) {
     const tool::Vec3 p{t.pos[0], t.pos[1], t.pos[2]};
     const view::Color col = colorFor(e, view::Rgba(90, 215, 255));
