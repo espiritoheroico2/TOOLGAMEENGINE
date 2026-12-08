@@ -4,5 +4,6 @@ layout(location = 0) out float _entryPointOutput;
 
 void main()
 {
-    _entryPointOutput = 1e30;
+    _entryPointOutput = 1000000015047466219876688855040.0;
 }
+

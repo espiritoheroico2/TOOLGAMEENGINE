@@ -486,14 +486,24 @@ class ConsoleHost {
     std::uint32_t builds0 = 0, refits0 = 0;      // contadores da BVH de RT no inicio da medicao
   };
 
-  static std::string benchJson(const perf_stats::Summary& s, const std::vector<perf_stats::ZoneStat>& top, bool gpuOn, double gpuMs, std::size_t sceneDrawn, std::size_t gameDrawn, const std::string& passes, std::uint32_t bvhBuilds, std::uint32_t bvhRefits, std::uint32_t uploadsSkipped) {
+  struct BenchTel {
+    std::uint64_t gpuDraws = 0, sceneObjectsDrawn = 0;
+    double ramMB = 0, vramMB = 0;
+    bool vramOk = false;
+    std::size_t warnings = 0, errors = 0;
+  };
+
+  static std::string benchJson(const perf_stats::Summary& s, const std::vector<perf_stats::ZoneStat>& top, bool gpuOn, double gpuMs, std::size_t sceneDrawn, std::size_t gameDrawn, const std::string& passes, std::uint32_t bvhBuilds, std::uint32_t bvhRefits, std::uint32_t uploadsSkipped, const BenchTel& tel) {
     std::string j = "{\"frames\":" + std::to_string(s.frames) + ",\"fps\":" + console_detail::jn(s.fps, 2) +
-                    ",\"avgMs\":" + console_detail::jn(s.avgMs) + ",\"p50Ms\":" + console_detail::jn(s.p50Ms) + ",\"p95Ms\":" + console_detail::jn(s.p95Ms) +
+                    ",\"avgMs\":" + console_detail::jn(s.avgMs) + ",\"minMs\":" + console_detail::jn(s.minMs) + ",\"p50Ms\":" + console_detail::jn(s.p50Ms) + ",\"p95Ms\":" + console_detail::jn(s.p95Ms) +
                     ",\"p99Ms\":" + console_detail::jn(s.p99Ms) + ",\"maxMs\":" + console_detail::jn(s.maxMs) + ",\"stddevMs\":" + console_detail::jn(s.stddevMs) +
                     ",\"over25\":" + std::to_string(s.over25) + ",\"over33\":" + std::to_string(s.over33) +
                     ",\"cpuWorkAvgMs\":" + console_detail::jn(s.workAvgMs) + ",\"cpuWorkMaxMs\":" + console_detail::jn(s.workMaxMs) +
                     ",\"waitAvgMs\":" + console_detail::jn(s.waitAvgMs) + ",\"presentAvgMs\":" + console_detail::jn(s.presentAvgMs) +
                     ",\"gpuMs\":" + (gpuOn ? console_detail::jn(gpuMs) : std::string("null")) +
+                    ",\"gpuDraws\":" + std::to_string(tel.gpuDraws) + ",\"sceneObjectsDrawn\":" + std::to_string(tel.sceneObjectsDrawn) +
+                    ",\"ramMB\":" + console_detail::jn(tel.ramMB, 1) + ",\"vramMB\":" + (tel.vramOk ? console_detail::jn(tel.vramMB, 1) : std::string("null")) +
+                    ",\"warnings\":" + std::to_string(tel.warnings) + ",\"errors\":" + std::to_string(tel.errors) +
                     ",\"sceneDrawnFrames\":" + std::to_string(sceneDrawn) + ",\"gameDrawnFrames\":" + std::to_string(gameDrawn) +
                     ",\"rtBvhBuilds\":" + std::to_string(bvhBuilds) + ",\"rtBvhRefits\":" + std::to_string(bvhRefits) + ",\"viewUploadsSkipped\":" + std::to_string(uploadsSkipped) + ",\"topZones\":[";
     for (std::size_t i = 0; i < top.size(); ++i)
@@ -515,10 +525,16 @@ class ConsoleHost {
     return j + "]";
   }
 
-  static std::string benchText(const perf_stats::Summary& s, std::size_t sceneDrawn, std::size_t gameDrawn) {
-    char b[320];
-    std::snprintf(b, sizeof b, "bench: %zu quadros, %.1f fps, avg %.2f ms, p50 %.2f, p95 %.2f, p99 %.2f, max %.2f, desvio %.2f, >25ms %zu, >33ms %zu, cpu work %.2f ms, vistas desenhadas: Scene %zu, Game %zu",
-                  s.frames, s.fps, s.avgMs, s.p50Ms, s.p95Ms, s.p99Ms, s.maxMs, s.stddevMs, s.over25, s.over33, s.workAvgMs, sceneDrawn, gameDrawn);
+  static std::string benchText(const perf_stats::Summary& s, std::size_t sceneDrawn, std::size_t gameDrawn, const BenchTel& tel) {
+    char vram[32];
+    if (tel.vramOk) std::snprintf(vram, sizeof vram, "%.0f MB", tel.vramMB);
+    else std::snprintf(vram, sizeof vram, "N/A");
+    char b[512];
+    std::snprintf(b, sizeof b,
+                  "bench: %zu quadros, %.1f fps, avg %.2f ms, min %.2f, p50 %.2f, p95 %.2f, p99 %.2f, max %.2f, desvio %.2f, >25ms %zu, >33ms %zu, cpu work %.2f ms, gpu draws %llu, objs %llu, RAM %.0f MB, VRAM %s, warnings %zu, errors %zu, vistas desenhadas: Scene %zu, Game %zu",
+                  s.frames, s.fps, s.avgMs, s.minMs, s.p50Ms, s.p95Ms, s.p99Ms, s.maxMs, s.stddevMs, s.over25, s.over33, s.workAvgMs,
+                  static_cast<unsigned long long>(tel.gpuDraws), static_cast<unsigned long long>(tel.sceneObjectsDrawn),
+                  tel.ramMB, vram, tel.warnings, tel.errors, sceneDrawn, gameDrawn);
     return b;
   }
 
@@ -592,8 +608,18 @@ class ConsoleHost {
     for (std::size_t z = 0; z < bench_.zones.size(); ++z)
       if (static_cast<Zone>(z) != Zone::Present) ranked.push_back(bench_.zones[z]);
     const auto top = perf_stats::topZones(ranked, 8);
-    const std::string j = benchJson(s, top, bench_.gpuTimers && bench_.gpuN > 0, bench_.gpuN ? bench_.gpuSum / static_cast<double>(bench_.gpuN) : 0.0, bench_.sceneDrawn, bench_.gameDrawn, passesJson(), ed_.rtBvhBuilds - bench_.builds0, ed_.rtBvhRefits - bench_.refits0, ed_.viewUploadsSkipped - bench_.skipped0);
-    const std::string t = benchText(s, bench_.sceneDrawn, bench_.gameDrawn);
+    BenchTel tel;
+    tel.gpuDraws = ed_.renderFrameStats.backendTotal().backendDrawCalls;
+    tel.sceneObjectsDrawn = ed_.prof.last.draws;
+    tel.ramMB = processMemoryMB();
+    ed_.prof.sys.wait();
+    const auto& sysSnap = ed_.prof.sys.get();
+    tel.vramOk = sysSnap.vramOk;
+    tel.vramMB = sysSnap.vramUsedMB;
+    tel.warnings = tool::debug().count(tool::Severity::Warning);
+    tel.errors = tool::debug().count(tool::Severity::Error);
+    const std::string j = benchJson(s, top, bench_.gpuTimers && bench_.gpuN > 0, bench_.gpuN ? bench_.gpuSum / static_cast<double>(bench_.gpuN) : 0.0, bench_.sceneDrawn, bench_.gameDrawn, passesJson(), ed_.rtBvhBuilds - bench_.builds0, ed_.rtBvhRefits - bench_.refits0, ed_.viewUploadsSkipped - bench_.skipped0, tel);
+    const std::string t = benchText(s, bench_.sceneDrawn, bench_.gameDrawn, tel);
     if (bench_.compare && bench_.phase == 0) {
       bench_.firstJson = j;
       bench_.firstText = t;

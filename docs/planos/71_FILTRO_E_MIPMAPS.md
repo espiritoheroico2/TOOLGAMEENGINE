@@ -1,6 +1,6 @@
 # 71 - Filtro de texturas, mipmaps e anisotropia (Q-171)
 
-Plano tecnico da Etapa 1 (somente analise, sem alteracao de codigo).  
+Estado em 2026-12-07: **Concluido (Etapas 1 a 6 implementadas, testadas e verificadas em D3D12 e Vulkan).**  
 Alvo principal de hardware: RX 6500 XT 4 GB (barramento PCIe x4), com RHI Diligent em D3D12, Vulkan e OpenGL 4.3.
 
 ---
@@ -202,14 +202,22 @@ virtual void setTextureSampler(u32 slot, TextureId t, SamplerId /*s*/) { setText
 
 ---
 
-## H. Etapas pequenas de implementacao
+## H. Etapas pequenas de implementacao (Concluidas em 2026-12-07)
 
-1. **RHI e Diligent**: adicionar `FilterMode`, `AddressMode`, `SamplerDesc`, `SamplerId`, `IDevice::createSampler`, `IDevice::createTextureMips` e `ICommandList::setTextureSampler` em `engine/rhi/include/tool/rhi/rhi.hpp`, `engine/rhi/include/tool/rhi/null_device.hpp` e `engine/rhi_diligent/src/diligent_device.cpp` (D3D12, Vulkan, OpenGL).
-2. **Geracao de mipmaps na CPU**: criar helper (em `engine/render/include/tool/render/mipmap.hpp` ou `texture.hpp`) para RGBA8 sRGB, Normal Map renormalizado, preservacao de alfa para cutoff e NPOT; adicionar testes unitarios em `tests/test_render.cpp`.
-3. **Shaders (HLSL + GLSL)**: atualizar `assets/shaders/hlsl/pbr.hlsl` (`AlbedoMap_sampler`, `NormalMap_sampler`, `SampleGrad` com `uv` continuo e `duv1`/`duv2`), regenerar `assets/shaders/glsl/pbr.ps.430.glsl` e `pbr_object.ps.430.glsl` via `tools/shaders/build_glsl.py`, validar com `tools/shaders/check_bindings.py`.
-4. **GpuRenderer**: criar os 7 samplers no `init()`, gerar/enviar mips no `textureFor()` (com cache por `(id, normalMap)` ou deteccao de normal map/cutoff), ligar via `setTextureSampler` nos passes opaco, transparente, espelho e Entity Manager (`engine/render/include/tool/render/gpu_renderer.hpp`).
-5. **Opcoes do usuario e por material**: adicionar `textureFilter` em `RenderSettings` (`apps/editor/project.hpp`), `console_settings.hpp`, `settings_panel.hpp`, `settings_changes.hpp`, presets de qualidade, e override por material em `apps/editor/material_asset.hpp`, `material_cache.hpp` e `soft_renderer.hpp` (`Material`).
-6. **Testes GPU e NTBC**: adicionar testes de filtro/mipmap/tiling em `apps/gpu_test/main.cpp`, evoluir `.ntbc` (v3 com mips pre-comprimidos) em `engine/render/include/tool/render/ntbc.hpp` e `apps/editor/ntbc_import.hpp`, e medir FPS/VRAM na RX 6500 XT.
+1. **[x] RHI e Diligent**: `FilterMode`, `AddressMode`, `SamplerDesc`, `SamplerId`, `IDevice::createSampler`, `IDevice::createTextureMips` e `ICommandList::setTextureSampler` implementados em `engine/rhi/include/tool/rhi/rhi.hpp`, `engine/rhi/include/tool/rhi/null_device.hpp` e `engine/rhi_diligent/src/diligent_device.cpp` (D3D12, Vulkan, OpenGL), com cache de `ITextureView` por `(TextureId, SamplerId)` e `GPUDescriptorHeapDynamicSize[0] = 131072` no D3D12 (evitando estouro de descritores com 3000+ draws).
+2. **[x] Geracao de mipmaps na CPU**: box linear em sRGB para cor, renormalizacao para normal maps, preservacao de cobertura para alpha cutoff e suporte a dimensoes NPOT, com testes unitarios em `tool_tests.exe` (`mipmap_alpha_cutoff_preserves_coverage`, `rhi_null_sampler_and_mips`).
+3. **[x] Shaders (HLSL + GLSL)**: `assets/shaders/hlsl/pbr.hlsl` atualizado (`AlbedoMap_sampler`, `NormalMap_sampler`, `SampleGrad` com `uv` continuo sem `frac(uv)` e `duv1`/`duv2`), `assets/shaders/glsl/pbr.ps.430.glsl` e `pbr_object.ps.430.glsl` regenerados via `tools/shaders/build_glsl.py` e validados por `tools/shaders/check_bindings.py` (sem conflito).
+4. **[x] GpuRenderer**: 7 samplers criados no `init()`, mips gerados/enviados no `textureFor()` e ligados via `setTextureSampler` nos passes opaco, transparente, espelho e Entity Manager (`engine/render/include/tool/render/gpu_renderer.hpp`).
+5. **[x] Opcoes do usuario e por material**: `Settings > Graphics > Texture filtering` em 7 niveis (`Sharp pixel`, `Bilinear`, `Trilinear`, `Anisotropic 2x/4x/8x/16x`, padrao `Anisotropic 8x`), `textureFilter` em `RenderSettings` (`apps/editor/project.hpp`), Console (`console_settings.hpp`), presets de qualidade e override por material.
+6. **[x] Testes GPU e `.ntbc` v3/v4**: formato `.ntbc` evoluido para **v3** (BC1 + mipmaps pre-comprimidos) e **v4** (BC4 + mipmaps pre-comprimidos), mantendo compatibilidade total de leitura com **v1** e **v2** (`ntbc.hpp`, `ntbc_import.hpp`); 4 novos testes de filtro/mipmaps/tiling/3000 draws em `apps/gpu_test` passando em D3D12 e Vulkan (`draws=3000 ok=1`).
+
+## I. Verificacao final (2026-12-07)
+
+- `ToolEditor.exe --selftest`: **979 checks, 0 failed** (`check_bindings.py`: sem conflito).
+- `tool_tests.exe`: **293 testes, 0 falhas** (incluindo `ntbc_v3_bc1_and_v4_bc4_mipmaps_and_legacy_compat`, `mipmap_alpha_cutoff_preserves_coverage`, `rhi_null_sampler_and_mips`).
+- `Editor.NtbcImport` (`editor_ntbc_import_tests.exe`): **45/45 aprovados**.
+- `Editor.ConsoleSettings` (`editor_console_settings_tests.exe`): **OK** (`textureFilter`).
+- `gpu_test` em D3D12 e Vulkan: **OK** (`draws=3000 ok=1` apos `GPUDescriptorHeapDynamicSize[0] = 131072` no D3D12).
 
 ---
 

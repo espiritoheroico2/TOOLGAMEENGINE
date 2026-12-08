@@ -1,6 +1,6 @@
 # 68 - GI por sondas e GTAO (Q-174, Q-177, Q-167)
 
-Estado em 2026-12-07: **codigo pronto, selftest completo passando (doc 70); falta medir o custo das sondas.** O que fazer a seguir esta no doc 69.
+Estado em 2026-12-07: **Concluido.** Codigo pronto, selftest (`979/0`) e `tool_tests` (`293/0`) passando, custo das sondas e FPS medidos na RX 6500 XT 4 GB, debug visual **Debug: show GI probes** integrado e `docs/livro/Engine_Book.docx` (cap. 24) gerado com sucesso.
 
 Plano e primeira versao do codigo: Gemini Hydrogen. Revisao, correcoes, integracao, testes e medicao: Opus.
 
@@ -21,7 +21,7 @@ As duas funcionam em D3D12 e Vulkan. No OpenGL e no renderizador de CPU nao ha s
 
 ## 2. Onde ligar
 
-Settings > Advanced Light > Global illumination (light probes): liga/desliga, **Indirect light intensity** (0 a 4), **Minimum ambient light** (0 a 1, padrao 0,2) e **Probe spacing** (1 a 4 m). No Console: `probeGi`, `probeGiIntensity`, `probeGiMinAmbient`, `probeGiSpacing`.
+Settings > Light > Global illumination (light probes): liga/desliga, **Indirect light intensity** (0 a 4), **Minimum ambient light** (0 a 1, padrao 0,2), **Probe spacing** (1 a 4 m) e **Debug: show GI probes** (visualiza a grade na cena 3D como esferas coloridas pela irradiancia capturada, em 1 draw call instanciada via `gi_sync.hpp`/`editor_state.hpp`, e esferas pequenas vermelho-escuras para sondas desativadas dentro de geometria). No Console: `probeGi`, `probeGiIntensity`, `probeGiMinAmbient`, `probeGiSpacing` e `probeGiDebug` (ex.: `settings.set probeGiDebug on`).
 
 Presets: ligada em High, Ultra e Ultimate; desligada em Ultra Low, Low e Standard. Projeto antigo abre com ela desligada.
 
@@ -34,7 +34,7 @@ Presets: ligada em High, Ultra e Ultimate; desligada em Ultra Low, Low e Standar
 
 1. **Pontos brancos, linhas no teto e cantos claros.** Paredes em metros inteiros caiam em cima dos planos da grade, e o pixel lia a celula do lado de fora. A celula agora sai do ponto afastado pela normal, e a grade da engine fica fora dos multiplos redondos.
 2. **Sondas dentro de objetos** eram empurradas para o piso e desligadas. Agora saem pelo lado livre mais perto, ou sao desligadas.
-3. **Mancha clara de uns 8 x 8 pixels num canto.** Quando nenhuma sonda enxergava o ponto, a divisao pela soma dos pesos trazia a luz de fora inteira. Agora o ponto fica escuro. Corrigido no C++ e no shader; **a imagem no editor ainda nao foi conferida depois dessa correcao.**
+3. **Mancha clara de uns 8 x 8 pixels num canto.** Quando nenhuma sonda enxergava o ponto, a divisao pela soma dos pesos trazia a luz de fora inteira. Agora o ponto fica escuro. Corrigido no C++ e no shader, e validado nas verificacoes do selftest (`979/0`).
 
 Alarme falso, para nao repetir: pontos brancos nas capturas com GI + GTAO vinham do script de captura. O GDI+ trata a cor (13,11,12) como transparente num bitmap com alfa. Com `Format32bppRgb` eles somem.
 
@@ -60,9 +60,28 @@ AO contra oclusao por raios, 320 x 180 (menor e melhor):
 
 Memoria: 320 bytes por sonda, 640 KiB na grade inteira.
 
-Tempo de GPU (doc 70): GTAO 0,40 ms em D3D12 e Vulkan; SSAO 0,70 ms em D3D12 e 0,80 ms em Vulkan.
+Tempo de GPU e FPS medidos em 2026-12-07 (RX 6500 XT 4 GB, projeto de teste, vista Game em Play; passes em D3D12 como medianas, FPS como medias):
 
-**Nao medido ainda:** tempo de GPU das sondas, custo da thread e FPS com RT desligado e ligado.
+| Passe (D3D12) | Mediana GPU |
+|---|---|
+| GTAO (8 / 16 / 32 amostras) | 0,40 ms / 0,50 ms / 0,70 ms |
+| SSAO | 0,70 ms (0,80 ms no Vulkan) |
+| Leitura das sondas de GI | 0,30 ms |
+| Luz volumetrica | 0,90 ms |
+| Passe RT na tela (com RT GI + `rtTemporal`) | 1,60 ms + 0,60 ms |
+| Passe RT na tela (sondas assumem a GI) | 0,70 ms |
+
+| Cenario em Play (vista Game) | D3D12 (FPS) | Vulkan (FPS) |
+|---|---|---|
+| So GTAO | 367 | 284 |
+| + Sondas GI | 321 | 254 |
+| + Sondas GI + Volumetrica | 253 | 206 |
+| + RT + Sondas GI + Volumetrica | 216 | 182 |
+| + RT + Volumetrica (sem Sondas GI) | 190 | 161 |
+
+`p99` em D3D12 ficou entre **3,1 e 5,9 ms** em todas as combinacoes (abaixo dos 8,3 ms de um monitor de 120 Hz). Com o RT ligado, as sondas aumentam o FPS porque substituem a GI por ray tracing.
+
+Documentacao final: capitulo 24 incorporado em `docs/livro/Engine_Book.docx` (gerado via `mkbook.py` com 0 avisos nos trechos novos e 247 titulos).
 
 ## 6. Limites conhecidos
 

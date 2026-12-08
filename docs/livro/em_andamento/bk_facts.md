@@ -19,5 +19,7 @@ FATOS ATUAIS (7 de dezembro de 2026; valem sobre o texto antigo)
 - Compressão de textura NTBC disponível no editor (Settings > Optimization And Tools).
 - O modo Híbrido do ray tracing já foi corrigido: GI e AO rodam antes dos reflexos, sem deixar o GI preto.
 - O editor mede o tempo de GPU por passe (variável `TOOL_GPU_TIMERS=1`).
-- Selftest do editor: 0 falhas em Direct3D 12 e Vulkan (não escrever o número de verificações no texto; `checks.txt` é preenchido separadamente).
+- Selftest do editor: `ToolEditor.exe --selftest` com 979 verificações e 0 falhas em Direct3D 12 e Vulkan (`checks.txt` atualizado para 979; não escrever o número antigo 922 no texto). Além disso, `tool_tests` soma 293 testes com 0 falhas e `Render.CameraMath` passa com 33/33.
+- Filtragem de textura (`Settings > Graphics > Texture filtering`): 7 níveis (`Sharp pixel`, `Bilinear`, `Trilinear`, `Anisotropic 2x/4x/8x/16x`, padrão `Anisotropic 8x`), mipmaps automáticos gerados na CPU (redução linear em sRGB para cor, renormalização para mapas de normais e preservação de cobertura para corte alfa) e suporte a mipmaps pré-comprimidos no formato `.ntbc` (versões v3 BC1 e v4 BC4, mantendo leitura de v1/v2).
+- Opção **Debug: show GI probes** em `Settings > Light > Global illumination (light probes)` (e `settings.set probeGiDebug on` no Console) para visualizar a grade de sondas de GI como esferas 3D coloridas pela irradiância capturada (e esferas pequenas vermelho-escuras para sondas desativadas dentro de geometria).
 

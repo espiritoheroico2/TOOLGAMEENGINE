@@ -8,6 +8,11 @@
 #pragma once
 #include "editor_state.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+
 namespace editor {
 
 inline void Editor::giReset() {
@@ -23,17 +28,8 @@ inline tool::Vec3 Editor::giTextureMean(const tool::Texture* t) {
   tool::Vec3 sum{};
   for (int y = 0; y < 16; ++y) for (int x = 0; x < 16; ++x) {
     const float u = (static_cast<float>(x) + 0.5f) / 16.f, v = (static_cast<float>(y) + 0.5f) / 16.f;
-    if (!t->rgba.empty()) {
-      tool::u8 px[4]; t->texel(u, v, px);
-      sum = sum + tool::Vec3{static_cast<float>(px[0]), static_cast<float>(px[1]), static_cast<float>(px[2])} * (1.f / 255.f);
-    } else {   // so BC1: a media das duas cores do bloco basta
-      const std::size_t bw = (t->w + 3u) / 4u, bh = (t->h + 3u) / 4u;
-      const tool::u8* b = &t->bc1[(static_cast<std::size_t>(v * static_cast<float>(bh)) * bw + static_cast<std::size_t>(u * static_cast<float>(bw))) * 8u];
-      for (int k = 0; k < 2; ++k) {
-        const unsigned c = b[k * 2] | (static_cast<unsigned>(b[k * 2 + 1]) << 8);
-        sum = sum + tool::Vec3{static_cast<float>(c >> 11) / 31.f, static_cast<float>((c >> 5) & 63u) / 63.f, static_cast<float>(c & 31u) / 31.f} * 0.5f;
-      }
-    }
+    tool::u8 px[4]; t->texel(u, v, px);
+    sum = sum + tool::Vec3{static_cast<float>(px[0]), static_cast<float>(px[1]), static_cast<float>(px[2])} * (1.f / 255.f);
   }
   return gi_.texMean[t->id] = sum * (1.f / 256.f);
 }
@@ -190,7 +186,7 @@ inline void Editor::giSync(const tool::Camera& cam, int vi, const tool::Light* s
               alb = {ov.color[0], ov.color[1], ov.color[2]};
               if (ov.texture[0]) tex = lib.texture(ov.texture);
             }
-            push(part.mesh, alb, tex, emissionOf(*mr));
+            push(part.meshRef(), alb, tex, emissionOf(*mr));
           }
         } else if (const tool::Mesh* m = meshOf(*mr)) {
           const tool::Material mat = materialFor(e, *mr, memo, false);
@@ -212,6 +208,99 @@ inline void Editor::giSync(const tool::Camera& cam, int vi, const tool::Light* s
   gpu.setProbeGi(true, L.probeGiIntensity, fresh ? &gi_.pub : nullptr, L.probeGiMinAmbient);
   // Editor parado: continua desenhando ate uma checagem ver a ultima mudanca e a luz assentar.
   if (!check || !gi_.probes.settled() || gi_.pending) requestViews();
+}
+
+namespace {
+inline float giHalfToFloat(std::uint16_t h) {
+  const std::uint32_t sign = static_cast<std::uint32_t>(h & 0x8000u) << 16;
+  const std::uint32_t exp = (h >> 10) & 0x1Fu;
+  const std::uint32_t mant = h & 0x03FFu;
+  std::uint32_t bits = 0;
+  if (exp == 0u) {
+    if (mant == 0u) {
+      bits = sign;
+    } else {
+      std::uint32_t e = 127u - 15u + 1u;
+      std::uint32_t m = mant;
+      while ((m & 0x0400u) == 0u) { m <<= 1; --e; }
+      bits = sign | (e << 23) | ((m & 0x03FFu) << 13);
+    }
+  } else if (exp == 0x1Fu) {
+    bits = sign | 0x7F800000u | (mant << 13);
+  } else {
+    bits = sign | ((exp + (127u - 15u)) << 23) | (mant << 13);
+  }
+  float out = 0.f;
+  std::memcpy(&out, &bits, sizeof(out));
+  return out;
+}
+}  // namespace
+
+// Desenha esferas coloridas nas sondas de GI visiveis para debug (sem sombra, sem bloom e sem entrar na BVH).
+inline void Editor::drawGiDebugProbes(const tool::Camera& cam, const tool::Frustum& frustum) {
+  const tool::LightingSettings& L = sceneInfo.render.lighting;
+  if (cam.ortho || !L.probeGi || !L.probeGiDebug || probeBaking_ || gi_.pub.packed.empty()) return;
+
+  const std::uint32_t nx = gi_.pub.nx, ny = gi_.pub.ny, nz = gi_.pub.nz;
+  const float spacing = gi_.pub.spacing;
+  if (nx == 0u || ny == 0u || nz == 0u || !(spacing > 0.f) || !std::isfinite(spacing)) return;
+
+  const std::size_t maxProbes = gi_.pub.packed.size() / LightPrism::Rt::kProbeGpuUints;
+  const std::size_t nxy = static_cast<std::size_t>(nx) * ny;
+  if (nxy == 0u || nxy > maxProbes || static_cast<std::size_t>(nz) > maxProbes / nxy) return;
+
+  const LightPrism::Vec3 origin = gi_.pub.origin;
+  constexpr float kSh0Scale = 0.28209479f * 3.14159265f;
+  auto finiteOrZero = [](float v) { return std::isfinite(v) ? v : 0.f; };
+
+  for (std::uint32_t z = 0; z < nz; ++z) {
+    for (std::uint32_t y = 0; y < ny; ++y) {
+      for (std::uint32_t x = 0; x < nx; ++x) {
+        const std::uint32_t i = x + nx * (y + ny * z);
+        const std::uint32_t* p = &gi_.pub.packed[static_cast<std::size_t>(i) * LightPrism::Rt::kProbeGpuUints];
+        const std::uint16_t flags = static_cast<std::uint16_t>(p[0] & 0xFFFFu);
+        const bool valid = (flags & LightPrism::Rt::kProbeFlagValid) != 0u;
+        const bool dead = (flags & LightPrism::Rt::kProbeFlagDead) != 0u;
+
+        const float offX = finiteOrZero(giHalfToFloat(static_cast<std::uint16_t>(p[0] >> 16)));
+        const float offY = finiteOrZero(giHalfToFloat(static_cast<std::uint16_t>(p[1] & 0xFFFFu)));
+        const float offZ = finiteOrZero(giHalfToFloat(static_cast<std::uint16_t>(p[1] >> 16)));
+        const tool::Vec3 pos{
+          origin.x + static_cast<float>(x) * spacing + offX,
+          origin.y + static_cast<float>(y) * spacing + offY,
+          origin.z + static_cast<float>(z) * spacing + offZ,
+        };
+        const float r = (dead || !valid) ? 0.04f * spacing : 0.10f * spacing;
+        if (!frustum.intersectsSphere(pos, r)) continue;
+
+        tool::Vec3 col{};
+        if (dead) {
+          col = {0.45f, 0.04f, 0.04f};
+        } else if (!valid) {
+          col = {0.40f, 0.35f, 0.05f};
+        } else {
+          const float c0r = std::max(0.f, finiteOrZero(giHalfToFloat(static_cast<std::uint16_t>(p[2] & 0xFFFFu))));
+          const float c0g = std::max(0.f, finiteOrZero(giHalfToFloat(static_cast<std::uint16_t>(p[2] >> 16))));
+          const float c0b = std::max(0.f, finiteOrZero(giHalfToFloat(static_cast<std::uint16_t>(p[3] & 0xFFFFu))));
+          const float gain = kSh0Scale * L.probeGiIntensity;
+          col = {
+            std::max(0.02f, c0r * gain),
+            std::max(0.02f, c0g * gain),
+            std::max(0.02f, c0b * gain),
+          };
+        }
+
+        tool::Material mat{};
+        mat.albedo = col;
+        mat.shaderMode = 1;
+        mat.emissive = {0.f, 0.f, 0.f};
+        mat.castShadow = false;
+        mat.receiveShadow = false;
+        const tool::Mat4 world = tool::Mat4::translation(pos) * tool::Mat4::scale({2.f * r, 2.f * r, 2.f * r});
+        gpu.draw(sphereFar, world, mat);
+      }
+    }
+  }
 }
 
 }  // namespace editor

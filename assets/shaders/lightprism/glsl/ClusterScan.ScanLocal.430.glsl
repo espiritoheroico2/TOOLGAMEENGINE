@@ -43,16 +43,14 @@ void main()
     uint _252 = (gl_GlobalInvocationID.x < _285) ? _251 : 0u;
     gsScan[gl_LocalInvocationID.x] = _252;
     barrier();
-    for (uint _339 = 1u; _339 < 256u; )
+    for (uint _335 = 1u; _335 < 256u; _335 = _335 << uint(1))
     {
-        bool _301 = gl_LocalInvocationID.x >= _339;
-        uint _304 = gl_LocalInvocationID.x - _339;
+        bool _301 = gl_LocalInvocationID.x >= _335;
+        uint _304 = gl_LocalInvocationID.x - _335;
         uint _306 = gsScan[_304];
         barrier();
         gsScan[gl_LocalInvocationID.x] += (_301 ? _306 : 0u);
         barrier();
-        _339 = _339 << uint(1);
-        continue;
     }
     if (gl_GlobalInvocationID.x < _285)
     {

@@ -48,9 +48,6 @@ struct InstanceData {
   float4 fogParams;
 };
 StructuredBuffer<InstanceData> Instances : register(t17); // t15 = IblBrdfLut (Light Prism): nao reusar
-cbuffer BatchBuffer : register(b6) {
-  uint4 batchInfo;
-};
 #endif
 Texture2D AlbedoMap : register(t0);
 Texture2D NormalMap : register(t18); // mapa de normais em espaco tangente (material); so lido quando a forca (normalStrength) > 0
@@ -67,7 +64,7 @@ Texture2D<float> AoMap : register(t14); // AO (gtao.hlsl ou ssao.hlsl): 1 = sem 
 
 struct VSIn  { float3 pos : ATTRIB0; float3 normal : ATTRIB1; float2 uv : ATTRIB2;
 #ifndef PBR_LEGACY_OBJECT
-  uint iid : SV_InstanceID;
+  uint iid : ATTRIB3;
 #endif
 };
 struct VSOut {
@@ -126,7 +123,7 @@ VSOut VSMain(VSIn i) {
   // Sobras de 4 floats do layout (pad, texInfo.w, emissive.w, fogColor.w): tiling e offset de UV do material.
   float4 instanceUvXform = float4(_pad1, texInfo.w, emissive.w, fogColor.w);
 #else
-  InstanceData d = Instances[batchInfo.x + i.iid];
+  InstanceData d = Instances[i.iid];
   float4x4 instanceWorld = d.world;
   float4 instanceBaseColor = d.baseColor;
   float instanceMetallic = d.metallic;
@@ -169,7 +166,7 @@ VSOut VSMain(VSIn i) {
 StructuredBuffer<uint> VisIdx : register(t19);
 VSOut VSMainEm(VSIn i) {
   VSOut o;
-  InstanceData d = Instances[VisIdx[batchInfo.x + i.iid]];
+  InstanceData d = Instances[VisIdx[i.iid]];
   float4x4 instanceWorld = d.world;
   float4 wp = mul(instanceWorld, float4(i.pos, 1.0));
   o.worldPos = wp.xyz;
@@ -261,8 +258,10 @@ float4 PSMain(VSOut i) : SV_Target {
   // cresce para baixo, entao o canal verde e invertido. A forca faz lerp entre a normal da malha (0) e a perturbada (1);
   // ate 2 extrapola (efeito mais marcante).
   if (i.normalInfo.x > 0.0f) {
-    float3 tn = SampleMat(NormalMap, uv, duv1, duv2, matFilter).xyz * 2.0f - 1.0f;
-    tn.y = -tn.y;
+    float4 ns = SampleMat(NormalMap, uv, duv1, duv2, matFilter);
+    float2 nxy = ns.xy * 2.0f - 1.0f;
+    float nz = (ns.z < 0.01f) ? sqrt(max(0.0f, 1.0f - dot(nxy, nxy))) : (ns.z * 2.0f - 1.0f);
+    float3 tn = float3(nxy.x, -nxy.y, nz);
     float3 dp2perp = cross(dp2, N);
     float3 dp1perp = cross(N, dp1);
     float3 T = dp2perp * duv1.x + dp1perp * duv2.x;

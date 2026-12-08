@@ -48,7 +48,7 @@ inline AssetKind kindOf(const fs::path& p, bool isDir) {
   if (p.filename().string().size() > 11 && p.filename().string().rfind(".scene.json") == p.filename().string().size() - 11) return AssetKind::Scene;
   if (e == ".glb" || e == ".gltf" || e == ".fbx") return AssetKind::Model;
   if (e == ".wav" || e == ".mp3") return AssetKind::Audio;
-  if (e == ".png" || e == ".jpg" || e == ".jpeg" || e == ".bmp" || e == ".tga") return AssetKind::Image;
+  if (e == ".png" || e == ".jpg" || e == ".jpeg" || e == ".bmp" || e == ".tga" || e == ".dds") return AssetKind::Image;
   if (e == ".txt" || e == ".json" || e == ".md" || e == ".hlsl" || e == ".glsl" || e == ".csv" || e == ".ini" || e == ".lua" || e == ".js") return AssetKind::Text;
   return AssetKind::Other;
 }
@@ -136,20 +136,27 @@ public:
     lm->data = std::move(r.model);
     if (lm->data.parts.empty()) { fail(rel, "model has no triangles"); return nullptr; }
     lm->worlds = lm->data.worldMatrices();
-    auto whole = std::make_unique<tool::Mesh>();
-    bool hasUv = true;
-    for (auto& p : lm->data.parts) hasUv = hasUv && (p.mesh.uv.size() == p.mesh.pos.size() * 2);
-    for (auto& p : lm->data.parts) {
-      tool::Mesh c = p.mesh; // copia: a malha do no fica intacta, a copia vai para o mundo
-      if (!lm->worlds.empty()) tool::assets::bakeTransform(c, lm->worlds[static_cast<size_t>(p.node)]);
-      const tool::u32 base = static_cast<tool::u32>(whole->pos.size());
-      whole->pos.insert(whole->pos.end(), c.pos.begin(), c.pos.end());
-      whole->normal.insert(whole->normal.end(), c.normal.begin(), c.normal.end());
-      if (hasUv) whole->uv.insert(whole->uv.end(), c.uv.begin(), c.uv.end());
-      for (auto i : c.idx) whole->idx.push_back(base + i);
+    bool anyTri = false;
+    for (const auto& p : lm->data.parts) {
+      const tool::Mesh& pm = p.meshRef();
+      if (!pm.pos.empty() && !pm.idx.empty()) { anyTri = true; break; }
     }
-    if (whole->pos.empty() || whole->idx.empty()) { fail(rel, "model has no triangles"); return nullptr; }
-    lm->whole = std::move(whole);
+    if (!anyTri) { fail(rel, "model has no triangles"); return nullptr; }
+    const fs::path modelDir = fs::path(rel).parent_path();
+    for (auto& p : lm->data.parts) {
+      if (const std::string rAlb = resolveModelTexture(modelDir, p.albedoTex); !rAlb.empty()) {
+        p.albedoTex = rAlb;
+        p.material.albedoMap = texture(rAlb);
+      } else {
+        p.albedoTex.clear();
+      }
+      if (const std::string rNrm = resolveModelTexture(modelDir, p.normalTex); !rNrm.empty()) {
+        p.normalTex = rNrm;
+        p.material.normalMap = texture(rNrm);
+      } else {
+        p.normalTex.clear();
+      }
+    }
     tint_[rel] = lm->data.parts[0].material.albedo;
     for (auto& w : lm->data.warnings) tool::logWarn(rel + ": " + w);
     LoadedModel* raw = lm.get();
@@ -157,10 +164,29 @@ public:
     return raw;
   }
 
-  // Malha unica (todas as partes no mundo) + cor media do primeiro material.
+  // Malha unica (todas as partes no mundo) + cor media do primeiro material (assada sob demanda).
   const tool::Mesh* mesh(const std::string& rel, tool::Vec3* tint = nullptr) {
     LoadedModel* lm = model(rel);
     if (!lm) return nullptr;
+    if ((!lm->whole || lm->whole->pos.empty()) && !lm->data.parts.empty()) {
+      auto whole = std::make_unique<tool::Mesh>();
+      bool hasUv = true;
+      for (auto& p : lm->data.parts) {
+        const tool::Mesh& pm = p.meshRef();
+        hasUv = hasUv && (pm.uv.size() == pm.pos.size() * 2);
+      }
+      for (auto& p : lm->data.parts) {
+        tool::Mesh c = p.meshRef(); // copia: a malha do no fica intacta, a copia vai para o mundo
+        if (!lm->worlds.empty()) tool::assets::bakeTransform(c, lm->worlds[static_cast<size_t>(p.node)]);
+        const tool::u32 base = static_cast<tool::u32>(whole->pos.size());
+        whole->pos.insert(whole->pos.end(), c.pos.begin(), c.pos.end());
+        whole->normal.insert(whole->normal.end(), c.normal.begin(), c.normal.end());
+        if (hasUv) whole->uv.insert(whole->uv.end(), c.uv.begin(), c.uv.end());
+        for (auto i : c.idx) whole->idx.push_back(base + i);
+      }
+      if (whole->pos.empty() || whole->idx.empty()) return nullptr;
+      lm->whole = std::move(whole);
+    }
     if (tint) *tint = tint_[rel];
     return lm->whole.get();
   }
@@ -183,7 +209,7 @@ public:
     if (auto it = lm->nodeMeshes.find(node); it != lm->nodeMeshes.end()) return it->second.get(); // cache: criada uma vez
     auto m = std::make_unique<tool::Mesh>();
     for (int pi : lm->data.nodes[static_cast<size_t>(node)].parts) {
-      const tool::Mesh& c = lm->data.parts[static_cast<size_t>(pi)].mesh;
+      const tool::Mesh& c = lm->data.parts[static_cast<size_t>(pi)].meshRef();
       const tool::u32 base = static_cast<tool::u32>(m->pos.size());
       m->pos.insert(m->pos.end(), c.pos.begin(), c.pos.end());
       m->normal.insert(m->normal.end(), c.normal.begin(), c.normal.end());
@@ -251,12 +277,40 @@ public:
   size_t soundCount() const { return sounds_.size(); }
 
 private:
+  // Resolve um caminho de textura de modelo para caminho relativo ao projeto (sondando antes de texture() para evitar spam).
+  std::string resolveModelTexture(const fs::path& modelDir, const std::string& rawTex) const {
+    if (rawTex.empty()) return {};
+    std::string norm = rawTex;
+    for (char& c : norm) if (c == '\\') c = '/';
+    const fs::path texP(norm);
+    const std::string base = texP.filename().generic_string();
+    std::vector<std::string> cands;
+    if (!texP.is_absolute() && !texP.has_root_name()) {
+      cands.push_back((modelDir.empty() ? texP : (modelDir / texP)).lexically_normal().generic_string());
+    }
+    if (!base.empty()) {
+      if (!modelDir.empty()) {
+        cands.push_back((modelDir / "Textures" / base).lexically_normal().generic_string());
+        cands.push_back((modelDir / base).lexically_normal().generic_string());
+      } else {
+        cands.push_back("Textures/" + base);
+        cands.push_back(base);
+      }
+      cands.push_back("Assets/Textures/" + base);
+    }
+    std::error_code ec;
+    for (const std::string& cand : cands) {
+      const fs::path full = proj_->resolve(cand);
+      if (!full.empty() && fs::is_regular_file(full, ec)) return cand;
+    }
+    return {};
+  }
   // Avisa o renderizador de GPU de cada malha do modelo que vai sumir.
   void forget(LoadedModel& m) {
     if (!onMeshForget) return;
     onMeshForget(m.whole.get());
     for (auto& [k, v] : m.nodeMeshes) onMeshForget(v.get());
-    for (auto& p : m.data.parts) onMeshForget(&p.mesh);
+    for (auto& p : m.data.parts) onMeshForget(&p.meshRef());
   }
   // Guarda a falha no cache (nao tenta de novo a cada quadro) e escreve no log.
   void fail(const std::string& rel, const std::string& why) { failed_.insert(rel); tool::logError("could not load '" + rel + "': " + why); }
@@ -328,11 +382,11 @@ inline constexpr int kRtPresetCustom = 5;
 inline void applyRaytracingPreset(int preset, tool::LightingSettings& L) {
   const int p = std::clamp(preset, 0, kRtPresetCount - 1);
   if (p == kRtPresetCustom) return;
-  static constexpr int kScale[5] = {2, 1, 1, 0, 0};                        // 0 Full, 1 Half, 2 Quarter
+  static constexpr int kScale[5] = {2, 1, 1, 1, 0};                        // 0 Full, 1 Half, 2 Quarter
   static constexpr float kShadowDist[5] = {40.f, 60.f, 80.f, 120.f, 200.f};
   static constexpr float kShadowSoft[5] = {0.f, 0.02f, 0.03f, 0.04f, 0.06f};
   static constexpr tool::u32 kShadowSamples[5] = {1, 1, 2, 4, 8};
-  static constexpr tool::u32 kAoRays[5] = {4, 8, 12, 16, 24};
+  static constexpr tool::u32 kAoRays[5] = {2, 4, 6, 8, 12};
   L.rayTracing = p != 0;
   L.rtScale = kScale[p];
   L.rtDenoise = true;
@@ -568,7 +622,7 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.rtBackend = std::clamp(static_cast<int>(ser::num(o, "rtBackend", 0.f)), 0, 3);
   s.rtScale = std::clamp(static_cast<int>(ser::num(o, "rtScale", 0.f)), 0, 2);
   s.rtDenoise = ser::flag(o, "rtDenoise", true);
-  s.rtTemporal = ser::flag(o, "rtTemporal", false);
+  s.rtTemporal = ser::flag(o, "rtTemporal", true);
   s.rtDenoiseStrength = ser::clampNum(o, "rtDenoiseStrength", 0.85f, 0.f, 1.f);
   s.rtAo = ser::flag(o, "rtAo", false);
   s.rtAoRays = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "rtAoRays", 16.f)), 1, 64));

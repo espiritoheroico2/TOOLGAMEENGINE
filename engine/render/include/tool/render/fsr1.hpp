@@ -8,6 +8,7 @@
 // saida (outW x outH). Devolve a textura final (EASU -> RCAS). Sem compute: usa so pixel shader e alvos de render,
 // entao funciona em qualquer backend do RHI que crie pipelines graficos com texturas (Vulkan, D3D12, D3D11).
 #pragma once
+#include "tool/render/size_lru.hpp"
 #include "tool/rhi/rhi.hpp"
 
 #include <algorithm>
@@ -73,10 +74,26 @@ public:
   const std::string& whyNot() const { return why_; }
 
   // Roda EASU (src -> outW x outH) e depois RCAS (nitidez, `sharpness` 0..1). Devolve a textura final ou nulo se falhar.
-  // A textura devolvida pertence ao passe (reaproveitada a cada quadro, recriada se o tamanho de saida mudar).
+  // Os alvos ficam em cache LRU por tamanho de saida (Scene e Game em resolucoes diferentes no mesmo quadro).
   rhi::TextureId run(rhi::TextureId src, u32 srcW, u32 srcH, u32 outW, u32 outH, f32 sharpness) {
     if (!ready() || src.isNull() || srcW == 0 || srcH == 0 || outW == 0 || outH == 0) return kNullHandle;
-    if (!ensureTargets(outW, outH)) return kNullHandle;
+    const Targets tgt = targetsLru_.get(
+      outW, outH, 0,
+      [&]() -> Targets {
+        const rhi::TextureId easu = dev_->createTexture({outW, outH, 1, fmt_, true}, nullptr);
+        if (easu.isNull()) return {};
+        const rhi::TextureId out = dev_->createTexture({outW, outH, 1, fmt_, true}, nullptr);
+        if (out.isNull()) { dev_->destroy(easu); return {}; }
+        return {easu, out};
+      },
+      [this](Targets& t) {
+        if (dev_) {
+          if (!t.easu.isNull()) dev_->destroy(t.easu);
+          if (!t.out.isNull()) dev_->destroy(t.out);
+        }
+      });
+    if (tgt.isNull()) return kNullHandle;
+    lastEasu_ = tgt.easu;
     const f32 gamma = fmt_ == rhi::Format::RGBA8_SRGB ? 1.f : 0.f;
     // Nitidez 0..1 -> "stops" da AMD (0 = mais nitido; 2 = bem suave). 0 desliga o RCAS (escala 0).
     const f32 s = std::clamp(sharpness, 0.f, 1.f);
@@ -90,33 +107,35 @@ public:
     r.srcSize[0] = static_cast<f32>(outW); r.srcSize[1] = static_cast<f32>(outH); r.gamma = gamma; r.rcasScale = rcas;
     dev_->updateBuffer(cbEasu_, &e, sizeof e);
     dev_->updateBuffer(cbRcas_, &r, sizeof r);
-    fullscreen(easuTex_, easuPipe_, cbEasu_, src);
-    if (fsr1RcasOff(sharpness)) return easuTex_;   // RCAS desligado: o EASU ja e a saida final
-    fullscreen(outTex_, rcasPipe_, cbRcas_, easuTex_);
-    return outTex_;
+    fullscreen(tgt.easu, easuPipe_, cbEasu_, src);
+    if (fsr1RcasOff(sharpness)) return tgt.easu;   // RCAS desligado: o EASU ja e a saida final
+    fullscreen(tgt.out, rcasPipe_, cbRcas_, tgt.easu);
+    return tgt.out;
   }
 
   // Textura intermediaria (saida do EASU, antes do RCAS). Usada pelo teste para comparar com o resultado final.
-  rhi::TextureId easuTexture() const { return easuTex_; }
+  rhi::TextureId easuTexture() const { return lastEasu_; }
 
   void release() {
+    targetsLru_.clear([this](Targets& t) {
+      if (dev_) {
+        if (!t.easu.isNull()) dev_->destroy(t.easu);
+        if (!t.out.isNull()) dev_->destroy(t.out);
+      }
+    });
+    lastEasu_ = kNullHandle;
     if (dev_) {
-      for (auto* h : {&vs_, &easuPs_, &rcasPs_, &vb_, &ib_, &cbEasu_, &cbRcas_, &easuPipe_, &rcasPipe_, &easuTex_, &outTex_})
+      for (auto* h : {&vs_, &easuPs_, &rcasPs_, &vb_, &ib_, &cbEasu_, &cbRcas_, &easuPipe_, &rcasPipe_})
         if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     }
-    tw_ = th_ = 0; dev_ = nullptr;
+    dev_ = nullptr;
   }
 
 private:
-  // Recria os alvos intermediario e final quando o tamanho de saida muda.
-  bool ensureTargets(u32 w, u32 h) {
-    if (!easuTex_.isNull() && !outTex_.isNull() && tw_ == w && th_ == h) return true;
-    for (auto* t : {&easuTex_, &outTex_}) if (!t->isNull()) { dev_->destroy(*t); *t = kNullHandle; }
-    easuTex_ = dev_->createTexture({w, h, 1, fmt_, true}, nullptr);
-    outTex_ = dev_->createTexture({w, h, 1, fmt_, true}, nullptr);
-    tw_ = w; th_ = h;
-    return !easuTex_.isNull() && !outTex_.isNull();
-  }
+  struct Targets {
+    rhi::TextureId easu, out;
+    bool isNull() const { return easu.isNull() || out.isNull(); }
+  };
   // Um passe de tela cheia: lê `in` com o pipeline e grava em `target`.
   void fullscreen(rhi::TextureId target, rhi::PipelineId pipe, rhi::BufferId cb, rhi::TextureId in) {
     auto c = dev_->beginCommands();
@@ -131,8 +150,8 @@ private:
   rhi::ShaderId vs_, easuPs_, rcasPs_;
   rhi::PipelineId easuPipe_, rcasPipe_;
   rhi::BufferId vb_, ib_, cbEasu_, cbRcas_;
-  rhi::TextureId easuTex_, outTex_;
-  u32 tw_ = 0, th_ = 0;
+  SizeLru<Targets, 4> targetsLru_;
+  rhi::TextureId lastEasu_;
   std::string why_;
 };
 

@@ -3,20 +3,6 @@
 #extension GL_ARB_shader_draw_parameters : enable
 #endif
 
-struct VSIn
-{
-    vec3 corner;
-    uint iid;
-};
-
-struct VSOut
-{
-    vec4 clip;
-    vec2 uv;
-    vec4 col;
-    float depth;
-};
-
 struct QuadInstance
 {
     vec3 center;
@@ -58,48 +44,28 @@ layout(location = 2) out float _entryPointOutput_depth;
 
 mat4 spvWorkaroundRowMajor(mat4 wrap) { return wrap; }
 
-VSOut _VSMain(VSIn i)
-{
-    uint _40 = _31.flags.x + i.iid;
-    QuadInstance q;
-    q.center = Quads_1._data[_40].center;
-    q.size = Quads_1._data[_40].size;
-    q.rot = Quads_1._data[_40].rot;
-    q.color = Quads_1._data[_40].color;
-    q.material = Quads_1._data[_40].material;
-    q.temp = Quads_1._data[_40].temp;
-    vec3 R = vec3(1.0, 0.0, 0.0);
-    vec3 U = vec3(0.0, 1.0, 0.0);
-    if (_31.flags.y == 0u)
-    {
-        R = _78.view[0].xyz;
-        U = _78.view[1].xyz;
-    }
-    float cs = cos(q.rot);
-    float sn = sin(q.rot);
-    vec2 c = i.corner.xy;
-    float lx = (c.x * cs) - (c.y * sn);
-    float ly = (c.x * sn) + (c.y * cs);
-    vec3 wp = q.center + (((R * lx) + (U * ly)) * (q.size * 0.5));
-    VSOut o;
-    o.clip = vec4(wp, 1.0) * spvWorkaroundRowMajor(_78.viewProj);
-    o.uv = c;
-    o.col = vec4(float(q.color & 255u), float((q.color >> uint(8)) & 255u), float((q.color >> uint(16)) & 255u), float((q.color >> uint(24)) & 255u)) / vec4(255.0);
-    o.depth = -(vec4(q.center, 1.0) * spvWorkaroundRowMajor(_78.view)).z;
-    return o;
-}
-
 void main_inner()
 {
-    VSIn i;
-    i.corner = i_corner;
-    i.iid = uint((gl_InstanceID + SPIRV_Cross_BaseInstance));
-    VSIn param = i;
-    VSOut flattenTemp = _VSMain(param);
-    gl_Position = flattenTemp.clip;
-    _entryPointOutput_uv = flattenTemp.uv;
-    _entryPointOutput_col = flattenTemp.col;
-    _entryPointOutput_depth = flattenTemp.depth;
+    uint _241 = _31.flags.x + uint((gl_InstanceID + SPIRV_Cross_BaseInstance));
+    vec3 _387;
+    vec3 _388;
+    if (_31.flags.y == 0u)
+    {
+        _388 = _78.view[1].xyz;
+        _387 = _78.view[0].xyz;
+    }
+    else
+    {
+        _388 = vec3(0.0, 1.0, 0.0);
+        _387 = vec3(1.0, 0.0, 0.0);
+    }
+    float _269 = cos(Quads_1._data[_241].rot);
+    float _272 = sin(Quads_1._data[_241].rot);
+    vec2 _230 = i_corner.xy;
+    gl_Position = vec4(Quads_1._data[_241].center + (((_387 * ((_230.x * _269) - (_230.y * _272))) + (_388 * ((_230.x * _272) + (_230.y * _269)))) * (Quads_1._data[_241].size * 0.5)), 1.0) * spvWorkaroundRowMajor(_78.viewProj);
+    _entryPointOutput_uv = i_corner.xy;
+    _entryPointOutput_col = vec4(float(Quads_1._data[_241].color & 255u), float((Quads_1._data[_241].color >> uint(8)) & 255u), float((Quads_1._data[_241].color >> uint(16)) & 255u), float((Quads_1._data[_241].color >> uint(24)) & 255u)) * vec4(0.0039215688593685626983642578125);
+    _entryPointOutput_depth = -(vec4(Quads_1._data[_241].center, 1.0) * spvWorkaroundRowMajor(_78.view)).z;
 }
 
 

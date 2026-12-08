@@ -42,35 +42,31 @@ void main()
     uint _287 = (_283 + 1023u) / 1024u;
     uint _290 = gl_LocalInvocationID.x * _287;
     uint _295 = min((_290 + _287), _283);
-    uint _406;
-    _406 = 0u;
-    for (uint _405 = _290; _405 < _295; )
+    uint _404;
+    _404 = 0u;
+    uint _307;
+    for (uint _403 = _290; _403 < _295; _404 = _307, _403++)
     {
-        _406 += GroupSums_1._data[_405];
-        _405++;
-        continue;
+        _307 = _404 + GroupSums_1._data[_403];
     }
-    gsScan[gl_LocalInvocationID.x] = _406;
+    gsScan[gl_LocalInvocationID.x] = _404;
     barrier();
-    for (uint _407 = 1u; _407 < 1024u; )
+    for (uint _405 = 1u; _405 < 1024u; _405 = _405 << uint(1))
     {
-        bool _369 = gl_LocalInvocationID.x >= _407;
-        uint _372 = gl_LocalInvocationID.x - _407;
+        bool _369 = gl_LocalInvocationID.x >= _405;
+        uint _372 = gl_LocalInvocationID.x - _405;
         uint _374 = gsScan[_372];
         barrier();
         gsScan[gl_LocalInvocationID.x] += (_369 ? _374 : 0u);
         barrier();
-        _407 = _407 << uint(1);
-        continue;
     }
-    uint _317 = gsScan[gl_LocalInvocationID.x] - _406;
-    for (uint _409 = _290, _410 = _317; _409 < _295; )
+    uint _317 = gsScan[gl_LocalInvocationID.x] - _404;
+    uint _333;
+    for (uint _407 = _290, _408 = _317; _407 < _295; _408 = _333, _407++)
     {
-        uint _327 = GroupSums_1._data[_409];
-        GroupSums_1._data[_409] = _410;
-        _410 += _327;
-        _409++;
-        continue;
+        uint _327 = GroupSums_1._data[_407];
+        GroupSums_1._data[_407] = _408;
+        _333 = _408 + _327;
     }
     if (gl_LocalInvocationID.x == 1023u)
     {

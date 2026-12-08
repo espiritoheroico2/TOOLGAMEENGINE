@@ -332,12 +332,16 @@ aparecem quando foram localizados; "sem teste localizado" nao quer dizer que o i
 - [x] Reflexos DXR mostram todos os objetos de novo; a opção "Shows in SSR" vale só para o SSR (doc 70)
 - [x] Settings: "Light and Shadows" dividida em **Light** e **Shadows**, com cabeçalhos novos (doc 70)
 - [x] Velocidade da poeira na luz volumétrica (doc 70)
-- [ ] Renderizador de CPU com escala negativa: `Render.CameraMath` falha (Q-181)
-- [ ] GI por sondas: custo em GPU e CPU, FPS com RT desligado e ligado (doc 69)
-- [ ] Engine Book: capítulo 24, gráficos e imagens novas; montar e substituir o `.docx` (doc 69)
+- [x] Renderizador de CPU com escala negativa (`Q-181`, doc 70): `Render.CameraMath` (`tool_camera_math_tests.exe`) resolvido com **33/33 aprovados** (2026-12-07)
+- [x] GI por sondas (`Q-174`, doc 68): medido na RX 6500 XT 4 GB (`0,30 ms` D3D12; Play FPS D3D12/Vulkan `321/254`, `253/206` com volumetrica, `216/182` com RT+sondas+volumetrica vs `190/161` sem sondas; `p99` D3D12 `3,1–5,9 ms`) + **Debug: show GI probes** (`probeGiDebug`, esferas 3D em 1 draw call instanciada)
+- [x] Engine Book (`docs/livro/Engine_Book.docx`): capítulo 24, gráficos e figuras montados via `mkbook.py` em 2026-12-07 (247 títulos, 20 figuras/gráficos, `checks.txt = 979`, 0 avisos nos trechos novos)
+- [x] `gpu_test` em D3D12 e Vulkan (`Q-152`, doc 70): resolvido com cópia de `spv_dxcompiler.dll`/`dxcompiler.dll`/`dxil.dll` em `POST_BUILD` + `WORKING_DIRECTORY` (`draws=3000 ok=1`)
+- [x] Fix `[ERROR] TOOL-E135 RHI: setScissor fora do alvo`: `IDevice::backbufferSize` (`rhi.hpp`/`diligent_device.cpp`) + sincronização e clamp em `ui_gpu_backend.hpp`
+- [x] Verificações em 2026-12-07: `ToolEditor.exe --selftest` **979/0** (`check_bindings.py` sem conflito), `tool_tests.exe` **293/0**, `Editor.NtbcImport` **45/45**, `Editor.ConsoleSettings` **OK**
 - [ ] RT no OpenGL, WebGL2 e WebGPU (estado: ver `docs/estudos/RAYTRACING.md`, seção "Plataformas"): RayQuery não existe nesses backends; o caminho Light Prism GPU BVH precisa de compute (falta no WebGL2)
 
 ### Renderização
+- [~] Reestruturação arquitetural inversa GPU -> Cena ([`72_REESTRUTURACAO_GPU_PARA_CENA.md`](72_REESTRUTURACAO_GPU_PARA_CENA.md)): Fase 1 concluída; Fase 2 parcial (SRB cache, `viewImageKept`, `present:gpu wait`, `eachRead<GlobalLight>`, Zero-Copy sem flush mid-frame, `syncRtBvh` assíncrono + fast-path DXR `setLightPrismEmitters`); pendentes SSBO único, `pickByRay` BVH, `emStaticBatches_` e Fases 3–4 (`ExecuteIndirect`+Bindless+SSR half-res, `Prefab`+`BC3`/`BC4`/`BC5`)
 - [ ] `BatchCB` por `(group, LOD)` e eliminar `runMotionVectors` 1-instância/draw
 - [ ] Evitar recriação de texturas single-slot (`sunVisTex_`, `fxaaOut_`, `postFxOut_`, `fsr4*`, `tyndallOut_`) com Scene+Game em tamanhos diferentes
 - [ ] Readback assíncrono com anel de staging (principal custo que sobrou; ver 03_DESEMPENHO_EDITOR.md, etapa 2)
@@ -345,8 +349,10 @@ aparecem quando foram localizados; "sem teste localizado" nao quer dizer que o i
 - [x] FXAA e nitidez na GPU (`fxaa.hlsl` + `postfx.hlsl`)
 - [ ] Opção de validação em Settings > Graphics (hoje só variável de ambiente)
 - [~] Texturas no OpenGL/GLES: a textura nao chega ao shader (cinza no teste). Investigar o binding de `AlbedoMap` no Diligent GLES; hoje fica desligada com aviso
-- [ ] Filtragem bilinear/mipmaps nas texturas (hoje "mais proximo")
-- [ ] Espaco de cor sRGB para texturas (hoje os valores sao usados como estao)
+- [x] Filtragem de textura e mipmaps (`Q-171`, doc 71): `Settings > Graphics > Texture filtering` (7 níveis `Sharp pixel`..`Anisotropic 16x`, padrão `Anisotropic 8x`), mipmaps CPU (linear sRGB, renormalização de normais, preservação de cobertura alfa), `.ntbc` v3 (BC1+mips) e v4 (BC4+mips) mantendo leitura de v1/v2, `GPUDescriptorHeapDynamicSize[0] = 131072` no D3D12, `gpu_test` D3D12/Vulkan `draws=3000 ok=1`
+- [~] Espaço de cor sRGB para texturas: redução dos mipmaps na CPU já opera em espaço linear sRGB (doc 71); pipeline de cena em HDR linear (`Q-172`) segue como próximo passo visual
+- [ ] `Q-172`: Cor da cena em HDR linear (`RGBA16F`) e passe final com tonemappers (ACES, AgX, PBR Neutral e GT)
+- [ ] `Q-173`: Cubemap do céu dinâmico para reflexo do ambiente por rugosidade
 - [ ] Shaders por objeto (`.tmat`)
 - [x] Skybox com imagens (6 slots, 0.7.7)
 - [ ] Cache da imagem do skybox enquanto a câmera não muda

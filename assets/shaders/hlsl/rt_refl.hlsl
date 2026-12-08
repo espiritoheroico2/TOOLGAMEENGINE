@@ -134,8 +134,8 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
       seg.Direction = R;
       seg.TMin = 0.002;
       seg.TMax = max(1.0, fwd.w);
-      RayQuery<RAY_FLAG_NONE> rq;
-      rq.TraceRayInline(SceneTlas, RAY_FLAG_NONE, 0xFF, seg);
+      RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> rq;
+      rq.TraceRayInline(SceneTlas, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, 0xFF, seg);
       while (rq.Proceed()) { }
       const bool isHit = (rq.CommittedStatus() == COMMITTED_TRIANGLE_HIT);
       const uint hitInst = isHit ? rq.CommittedInstanceID() : 0u;
@@ -177,8 +177,8 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
             sray.Direction = sunDir.xyz;
             sray.TMin = 0.002;
             sray.TMax = max(1.0, fwd.w);
-            RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> sq;
-            sq.TraceRayInline(SceneTlas, RAY_FLAG_NONE, 0xFF, sray);
+            RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> sq;
+            sq.TraceRayInline(SceneTlas, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, 0xFF, sray);
             while (sq.Proceed()) { }
             sunVis = (sq.CommittedStatus() == COMMITTED_TRIANGLE_HIT) ? 0.0 : 1.0;
           }
@@ -218,8 +218,8 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
       gray.Direction = dir;
       gray.TMin = 0.005;
       gray.TMax = giDist;
-      RayQuery<RAY_FLAG_NONE> gq;
-      gq.TraceRayInline(SceneTlas, RAY_FLAG_NONE, 0xFF, gray);
+      RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> gq;
+      gq.TraceRayInline(SceneTlas, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, 0xFF, gray);
       while (gq.Proceed()) { }
       if (gq.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
         const float3 hitP = gray.Origin + dir * gq.CommittedRayT();
@@ -232,8 +232,8 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
           sray.Direction = sunDir.xyz;
           sray.TMin = 0.002;
           sray.TMax = giDist * 2.0;
-          RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> sq;
-          sq.TraceRayInline(SceneTlas, RAY_FLAG_NONE, 0xFF, sray);
+          RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> sq;
+          sq.TraceRayInline(SceneTlas, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, 0xFF, sray);
           while (sq.Proceed()) { }
           sunVis = (sq.CommittedStatus() == COMMITTED_TRIANGLE_HIT) ? 0.0 : 1.0;
         }
@@ -272,8 +272,8 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
             eray.Direction = wi;
             eray.TMin = 0.005;
             eray.TMax = dl - 0.02;
-            RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> eq;
-            eq.TraceRayInline(SceneTlas, RAY_FLAG_NONE, 0xFF, eray);
+            RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> eq;
+            eq.TraceRayInline(SceneTlas, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, 0xFF, eray);
             while (eq.Proceed()) { }
             if (eq.CommittedStatus() != COMMITTED_TRIANGLE_HIT) {
               const float att = 1.0 - SmoothStep01(dl / giDist);
@@ -302,8 +302,8 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
       aray.Direction = dir;
       aray.TMin = 0.005;
       aray.TMax = aoR;
-      RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> aq;
-      aq.TraceRayInline(SceneTlas, RAY_FLAG_NONE, 0xFF, aray);
+      RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> aq;
+      aq.TraceRayInline(SceneTlas, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, 0xFF, aray);
       while (aq.Proceed()) { }
       if (aq.CommittedStatus() == COMMITTED_TRIANGLE_HIT) occ += 1.0;
     }
@@ -339,8 +339,8 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
       lray.Direction = ldir;
       lray.TMin = 0.005;
       lray.TMax = max(0.01, dist - 0.04);
-      RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> lq;
-      lq.TraceRayInline(SceneTlas, RAY_FLAG_NONE, 0xFF, lray);
+      RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> lq;
+      lq.TraceRayInline(SceneTlas, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, 0xFF, lray);
       while (lq.Proceed()) { }
       if (lq.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
         const float rr = dist / rad;

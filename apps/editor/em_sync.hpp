@@ -16,6 +16,7 @@
 #pragma once
 #include "dev_flags.hpp"
 #include "editor_state.hpp"
+#include "tool/assets/model.hpp"
 #include "tool/core/parallel.hpp"
 
 #include <chrono>
@@ -37,6 +38,26 @@ struct GridKeyHash {
     std::uint64_t h = static_cast<std::uint32_t>(k[0]);
     h = (h * 0x9E3779B97F4A7C15ull) ^ static_cast<std::uint32_t>(k[1]);
     h = (h * 0x9E3779B97F4A7C15ull) ^ static_cast<std::uint32_t>(k[2]);
+    return static_cast<std::size_t>(h ^ (h >> 29));
+  }
+};
+struct StaticBatchKey {
+  tool::render::EmMaterialId matId = 0;
+  tool::render::ProxyParams params{};
+  std::uint32_t flags = 0;
+  int cx = 0, cy = 0, cz = 0;
+  bool operator==(const StaticBatchKey& o) const noexcept {
+    return matId == o.matId && flags == o.flags && cx == o.cx && cy == o.cy && cz == o.cz && params == o.params;
+  }
+};
+struct StaticBatchKeyHash {
+  std::size_t operator()(const StaticBatchKey& k) const noexcept {
+    std::uint64_t h = hashBytes(&k.params, sizeof(k.params));
+    h ^= static_cast<std::uint64_t>(k.matId) * 0x9E3779B97F4A7C15ull;
+    h ^= static_cast<std::uint64_t>(k.flags) * 0xBF58476D1CE4E5B9ull;
+    h ^= static_cast<std::uint64_t>(static_cast<std::uint32_t>(k.cx)) * 0x94D049BB133111EBull;
+    h ^= static_cast<std::uint64_t>(static_cast<std::uint32_t>(k.cy)) * 0xD6E8FEB86659FD93ull;
+    h ^= static_cast<std::uint64_t>(static_cast<std::uint32_t>(k.cz)) * 0x517CC1B727220A95ull;
     return static_cast<std::size_t>(h ^ (h >> 29));
   }
 };
@@ -125,6 +146,14 @@ inline bool Editor::emWantedByUser() {
 // Descarta o Entity Manager e todo o estado de sincronizacao (nova cena, nova GPU): a proxima sincronizacao recria tudo.
 inline void Editor::emReset() {
   gpu.setEntityManager(nullptr);
+  if (emStore_) {
+    for (auto& b : emStaticBatches_) {
+      if (!b.h.isNull()) emStore_->remove(b.h);
+      if (b.meshId != tool::render::kEmNone) emStore_->releaseMesh(b.meshId);
+      else if (b.mesh) emStore_->forgetMeshSource(*b.mesh);
+    }
+  }
+  emStaticBatches_.clear(); emStaticMembers_.clear(); emStaticDirty_ = true;
   emStore_.reset(); emEntry_.clear(); emMultiParts_.clear(); emChunks_.clear(); emCrowd_.clear(); emGrass_.clear(); emGrassStoreUid_ = 0; emCpuList_.clear(); emShadowList_.clear();
   emKeyValid_ = false; emFailed_ = false; emPrevSelected_ = {};
 }
@@ -148,6 +177,7 @@ inline void Editor::emSyncScene() {
   if (first) {
     emStore_ = std::make_unique<tool::render::EntityManager>();
     emEntry_.clear(); emChunks_.clear(); emCpuList_.clear(); emShadowList_.clear(); emPrevSelected_ = {};
+    emStaticBatches_.clear(); emStaticMembers_.clear(); emStaticDirty_ = true;
   }
   const std::array<std::uint64_t, 12> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<RenderLayerComp>() * 1099511628211ull) ^ (cw.epochOf<PlanarMirrorComp>() * 0x9E3779B97F4A7C15ull), cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<Inactive>(),
                                              (static_cast<std::uint64_t>(selected.index) << 32) | selected.generation, lib.serial(), materials.serial(),
@@ -156,6 +186,14 @@ inline void Editor::emSyncScene() {
   // Os ponteiros de malha/textura guardados nos proxies ficam velhos se um asset saiu do cache ou uma malha interna mudou: recomeca limpo.
   const bool assetsChanged = emKeyValid_ && (key[6] != emKey_[6] || key[8] != emKey_[8]);
   if (assetsChanged) {
+    if (emStore_) {
+      for (auto& b : emStaticBatches_) {
+        if (!b.h.isNull()) emStore_->remove(b.h);
+        if (b.meshId != tool::render::kEmNone) emStore_->releaseMesh(b.meshId);
+        else if (b.mesh) emStore_->forgetMeshSource(*b.mesh);
+      }
+    }
+    emStaticBatches_.clear(); emStaticMembers_.clear(); emStaticDirty_ = true;
     emStore_ = std::make_unique<tool::render::EntityManager>();
     emEntry_.clear(); emMultiParts_.clear(); emChunks_.clear(); emGrass_.clear(); emGrassStoreUid_ = 0; emCpuList_.clear(); emShadowList_.clear();
   }
@@ -190,8 +228,8 @@ inline void Editor::emSyncScene() {
     const std::size_t maxCand = std::max<std::size_t>(65536, cw.storageCount<MeshRenderer>() / 4);
     if (!ok || emCandScratch_.size() > maxCand) { incremental = false; bulkFallback = !ok; }
   }
-  // O que invalida o MeshRenderer de TODOS (so no modo completo): versao dele, estrutura, Inactive, selecao, assets.
-  const bool mrDirty = !incremental && (bulkFallback || first || !emKeyValid_ || reflChanged || key[0] != emKey_[0] || key[1] != emKey_[1] || key[4] != emKey_[4] || key[5] != emKey_[5] ||
+  // O que invalida o MeshRenderer de TODOS (so no modo completo): versao dele, estrutura, Inactive, assets.
+  const bool mrDirty = !incremental && (bulkFallback || first || !emKeyValid_ || reflChanged || key[0] != emKey_[0] || key[1] != emKey_[1] || key[4] != emKey_[4] ||
                                         key[6] != emKey_[6] || key[7] != emKey_[7] || key[8] != emKey_[8]);
 
   const auto mv = cw.denseView<MeshRenderer>();
@@ -231,7 +269,13 @@ inline void Editor::emSyncScene() {
     const bool mirrorNow = cw.hasByIndex<PlanarMirrorComp>(i);             // espelho planar fica na emCpuList_ (drawMirror) sem desligar o EM
     const std::uint64_t mirrorBit = mirrorNow ? 0x517CC1B727220A95ull : 0ull;
     const bool mrChanged = mrCheck && (((em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ layerSig(tool::Entity{i, gen}) ^ mirrorBit)) != en.sigMr);
-    if (fresh || mrChanged || (selNow != (en.sel != 0)) || (inactNow != (en.state == 3)) || (mirrorNow && en.state == 1)) { out.push_back({i, 1, {}}); return; }
+    if (fresh || mrChanged || (inactNow != (en.state == 3)) || (mirrorNow && (en.state == 1 || en.state == 4))) { out.push_back({i, 1, {}}); return; }
+    if (en.state == 4) {
+      // No batcheado: selecao isolada nao desmonta o lote; so mudanca de Transform/Parent exige refazer.
+      if (incremental || wmDirtyAll_ || !emKeyValid_ || key[2] != emKey_[2] || key[3] != emKey_[3]) out.push_back({i, 1, {}});
+      return;
+    }
+    if (selNow != (en.sel != 0)) { out.push_back({i, 3, {}}); return; }
     if (en.state == 1) {   // proxy parado no MeshRenderer: a matriz de mundo mudou? (caminho quente: so 12 comparacoes de float, sem copiar)
       const std::uint32_t d = emr.denseIndex(en.h);
       if (d == tool::render::kEmNone) { out.push_back({i, 1, {}}); return; }
@@ -275,16 +319,32 @@ inline void Editor::emSyncScene() {
     // Quem sumiu: entradas com destino mas nao vistas nesta passada.
     for (std::size_t i = 0; i < emEntry_.size(); ++i) if (emEntry_[i].state != 0 && emEntry_[i].seen != stamp) gone.push_back(static_cast<std::uint32_t>(i));
   }
-  // O selecionado e o anterior sempre reclassificam (mudar de lista) mesmo que o MeshRenderer nao tenha mudado.
-  for (const tool::Entity s : {selected, emPrevSelected_})
-    if (cw.alive(s) && cw.hasByIndex<MeshRenderer>(s.index) && s.index < emEntry_.size()) work.push_back({s.index, 1, {}});
+  bool listsDirty = first || assetsChanged;
+  // O selecionado e o anterior atualizam sem desmontar emStaticBatches_: batcheados (state == 4) entram/saem so de emCpuList_.
+  if (selected != emPrevSelected_) {
+    for (const tool::Entity s : {selected, emPrevSelected_}) {
+      if (cw.alive(s) && cw.hasByIndex<MeshRenderer>(s.index) && s.index < emEntry_.size()) {
+        EmEntry& en = emEntry_[s.index];
+        if (en.state == 4) {
+          const std::uint8_t wantSel = (s == selected) ? 1 : 0;
+          if (en.sel != wantSel) { en.sel = wantSel; listsDirty = true; }
+        } else {
+          work.push_back({s.index, 3, {}});
+        }
+      }
+    }
+  }
 
   const auto tApply0 = Clock::now();
   { const double ms = std::chrono::duration<double, std::milli>(tApply0 - tScan0).count(); emSync_.scanMs += ms; if (!mrDirty) { emSync_.cleanScanMs += ms; ++emSync_.cleanSyncs; } }
   // ---- Passada 2 (serial): registra/atualiza/remove no Entity Manager ----
-  bool listsDirty = first || assetsChanged;
+  bool staticBatchDirty = emStaticDirty_ || first || assetsChanged || reflChanged || mrDirty;
   for (std::uint32_t i : gone) {
     EmEntry& en = emEntry_[i];
+    if (en.state == 4) staticBatchDirty = true;
+    else if (en.state == 1) {
+      if (const auto* mrp = cw.getByIndex<MeshRenderer>(i); mrp && mrp->shape == 3 && mrp->node >= 0) staticBatchDirty = true;
+    }
     if (!en.h.isNull()) { emr.remove(en.h); ++emSync_.removed; }
     if (auto mp = emMultiParts_.find(static_cast<std::uint32_t>(i)); mp != emMultiParts_.end()) {
       for (const auto eh : mp->second) { emr.remove(eh); ++emSync_.removed; }
@@ -296,27 +356,16 @@ inline void Editor::emSyncScene() {
   MaterialMemo memo;
   struct SubPartSpec { tool::render::EmMeshId mesh = tool::render::kEmNone; tool::Material mat; };
   std::vector<SubPartSpec> extraSpecs;
-  for (const Work& wk : work) {
-    const std::uint32_t i = wk.idx;
-    if (wk.kind == 2) {   // so a matriz (ja calculada): sem tocar em mais nada
-      EmEntry& en2 = emEntry_[i];
-      if (en2.state == 1) {
-        if (emr.setWorld34(en2.h, wk.m)) ++emSync_.moved;
-        if (auto mp = emMultiParts_.find(i); mp != emMultiParts_.end()) {
-          for (const auto eh : mp->second) emr.setWorld34(eh, wk.m);
-        }
-      }
-      continue;
-    }
-    if (!cw.aliveIndex(i)) continue;
+  const auto applyWorkEntity = [&](std::uint32_t i, bool selOnly = false) {
+    if (!cw.aliveIndex(i)) return;
     const tool::Entity e{i, cw.generationAt(i)};
     const MeshRenderer* mrp = cw.getByIndex<MeshRenderer>(i);
-    if (!mrp || !cw.hasByIndex<Transform>(i)) continue;
+    if (!mrp || !cw.hasByIndex<Transform>(i)) return;
     const MeshRenderer& mr = *mrp;
     EmEntry& en = emEntry_[i];
     const tool::Mat4 w = worldMat(e);
-    if (en.gen != e.generation && !en.h.isNull()) {
-      emr.remove(en.h); en.h = tool::kNullHandle;
+    if (en.gen != e.generation) {
+      if (!en.h.isNull()) { emr.remove(en.h); en.h = tool::kNullHandle; }
       if (auto mp = emMultiParts_.find(i); mp != emMultiParts_.end()) {
         for (const auto eh : mp->second) emr.remove(eh);
         emMultiParts_.erase(mp);
@@ -346,9 +395,12 @@ inline void Editor::emSyncScene() {
             pm.opacity = std::min(pm.opacity, mr.opacity);
             applyFog(pm, mr);
             pm.sspEnabled = mr.sspEnabled;   // flags por objeto (bit 21 do texInfo.z) nas partes de modelo
-            if (mr.textureId != 0 && !pm.albedoMap) pm.albedoMap = lib.texture(mr.texturePath());
+            if (np.size() == 1) {
+              if (mr.textureId != 0) pm.albedoMap = lib.texture(mr.texturePath());
+              if (mr.normalMapId != 0) { pm.normalMap = lib.texture(mr.normalMapPath()); pm.normalStrength = mr.normalStrength; }
+            }
             const bool emissive = pm.emissive.x > 0.f || pm.emissive.y > 0.f || pm.emissive.z > 0.f;
-            const tool::render::EmMeshId pmid = emr.registerMesh(part.mesh);
+            const tool::render::EmMeshId pmid = emr.registerMesh(part.meshRef(), /*generateLods=*/mv.n < 16);
             if (pmid == tool::render::kEmNone || pm.opacity < 1.f || emissive) { allOk = false; break; }
             if (pi == 0) { meshId = pmid; mat = pm; }
             else extraSpecs.push_back({pmid, pm});
@@ -413,9 +465,179 @@ inline void Editor::emSyncScene() {
     }
     en.state = state; en.gen = e.generation; en.sel = (e == selected) ? 1 : 0;
     en.sigMr = em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ layerSig(e) ^ (cw.hasByIndex<PlanarMirrorComp>(i) ? 0x517CC1B727220A95ull : 0ull);
+    if (!selOnly && (oldState == 4 || (state == 1 && mr.shape == 3 && mr.node >= 0))) staticBatchDirty = true;
     if (state == 2 || oldState == 2 || en.casts != oldCasts || (state == 1) != (oldState == 1)) listsDirty = true;
+  };
+  for (const Work& wk : work) {
+    const std::uint32_t i = wk.idx;
+    if (wk.kind == 2) {   // so a matriz (ja calculada): sem tocar em mais nada
+      EmEntry& en2 = emEntry_[i];
+      if (en2.state == 1) {
+        if (emr.setWorld34(en2.h, wk.m)) ++emSync_.moved;
+        if (auto mp = emMultiParts_.find(i); mp != emMultiParts_.end()) {
+          for (const auto eh : mp->second) emr.setWorld34(eh, wk.m);
+        }
+        if (const auto* mrp = cw.getByIndex<MeshRenderer>(i); mrp && mrp->shape == 3 && mrp->node >= 0) staticBatchDirty = true;
+      }
+      continue;
+    }
+    applyWorkEntity(i, wk.kind == 3);
   }
   emPrevSelected_ = selected;
+
+  // ---- Spatial Static Batching (celula 16m): funde nos estaticos (shape=3, node>=0) com count==1 em lotes GPU ----
+  if (staticBatchDirty) {
+    for (auto& b : emStaticBatches_) {
+      if (!b.h.isNull() && emr.remove(b.h)) ++emSync_.removed;
+      if (b.meshId != tool::render::kEmNone) emr.releaseMesh(b.meshId);
+      else if (b.mesh) emr.forgetMeshSource(*b.mesh);
+    }
+    emStaticBatches_.clear();
+    // Restaura membros antigos do lote que ainda estao vivos antes de reavaliar os candidatos.
+    for (const std::uint32_t mi : emStaticMembers_) {
+      if (mi < emEntry_.size() && emEntry_[mi].state == 4 && cw.aliveIndex(mi) && !cw.dormantAt(mi) &&
+          cw.hasByIndex<Transform>(mi) && cw.hasByIndex<MeshRenderer>(mi)) {
+        emEntry_[mi].state = 0;
+        applyWorkEntity(mi);
+      }
+    }
+    emStaticMembers_.clear();
+
+    struct BatchCand {
+      std::uint32_t entityIdx = 0;
+      int partSlot = -1;   // -1 = en.h, >= 0 = emMultiParts_[entityIdx][partSlot]
+      tool::render::ProxyHandle ph = tool::kNullHandle;
+      em_detail::StaticBatchKey key;
+      const tool::Mesh* src = nullptr;
+      tool::render::Mat34 world{};
+      std::uint32_t tris = 0;
+    };
+    std::vector<BatchCand> cands;
+    auto pushProxyCand = [&](std::uint32_t entityIdx, int partSlot, tool::render::ProxyHandle ph) {
+      const std::uint32_t d = emr.denseIndex(ph);
+      if (d == tool::render::kEmNone) return;
+      const auto g = emr.groupAt(d);
+      if (g >= emr.groups().size() || emr.groups()[g].count != 1u) return;
+      const tool::Mesh* src = emr.mesh(emr.meshAt(d)).source;
+      if (!src || src->pos.empty() || src->idx.size() < 3 || src->normal.size() != src->pos.size()) return;
+      const std::uint32_t tris = static_cast<std::uint32_t>(src->idx.size() / 3);
+      if (tris == 0 || tris > 48000u) return;
+      const tool::render::Mat34 mw = emr.worldAt(d);
+      const tool::render::SphereBounds sb = emr.sphereAt(d);
+      const float px = sb.valid ? sb.center[0] : mw.c[3][0];
+      const float py = sb.valid ? sb.center[1] : mw.c[3][1];
+      const float pz = sb.valid ? sb.center[2] : mw.c[3][2];
+      auto cellOf = [](float v) -> int {
+        return std::isfinite(v) ? static_cast<int>(std::clamp(std::floor(v / 16.f), -1000000.f, 1000000.f)) : 0;
+      };
+      em_detail::StaticBatchKey k;
+      k.matId = emr.materialAt(d);
+      k.params = emr.paramsAt(d);
+      k.flags = emr.flagsAt(d);
+      k.cx = cellOf(px); k.cy = cellOf(py); k.cz = cellOf(pz);
+      cands.push_back({entityIdx, partSlot, ph, k, src, mw, tris});
+    };
+    for (std::size_t p = 0; p < mv.n; ++p) {
+      const std::uint32_t i = mv.idx[p];
+      if (!cw.aliveIndex(i) || cw.dormantAt(i) || !cw.hasByIndex<Transform>(i)) continue;
+      if (i >= emEntry_.size() || emEntry_[i].state != 1) continue;
+      const MeshRenderer& mr = mv.data[p];
+      if (mr.shape != 3 || mr.node < 0) continue;
+      if (cw.hasByIndex<MoverComp>(i)) continue;
+      if (const auto* pc = cw.getByIndex<PhysicsComp>(i); pc && pc->body == 1) continue;
+      if (!emEntry_[i].h.isNull()) pushProxyCand(i, -1, emEntry_[i].h);
+      if (auto mp = emMultiParts_.find(i); mp != emMultiParts_.end()) {
+        for (std::size_t si = 0; si < mp->second.size(); ++si) {
+          if (!mp->second[si].isNull()) pushProxyCand(i, static_cast<int>(si), mp->second[si]);
+        }
+      }
+    }
+    if (cands.size() >= 16) {
+      std::unordered_map<em_detail::StaticBatchKey, std::vector<std::size_t>, em_detail::StaticBatchKeyHash> buckets;
+      buckets.reserve(cands.size() / 4 + 8);
+      for (std::size_t ci = 0; ci < cands.size(); ++ci) buckets[cands[ci].key].push_back(ci);
+
+      std::vector<std::size_t> chunk;
+      for (const auto& [bkey, list] : buckets) {
+        if (list.size() < 2) continue;
+        std::size_t pos = 0;
+        while (pos < list.size()) {
+          chunk.clear();
+          std::uint32_t chunkTris = 0;
+          std::size_t chunkVerts = 0;
+          while (pos < list.size()) {
+            const BatchCand& c = cands[list[pos]];
+            if (!chunk.empty() && (chunkTris + c.tris > 48000u || chunkVerts + c.src->pos.size() > 0x7FFFFFFFu)) break;
+            chunkTris += c.tris;
+            chunkVerts += c.src->pos.size();
+            chunk.push_back(list[pos]);
+            ++pos;
+          }
+          if (chunk.size() < 2) continue;
+
+          bool anyUv = false;
+          for (const std::size_t ci : chunk) {
+            const tool::Mesh* s = cands[ci].src;
+            if (s->uv.size() == s->pos.size() * 2) { anyUv = true; break; }
+          }
+          auto merged = std::make_unique<tool::Mesh>();
+          merged->pos.reserve(chunkVerts);
+          merged->normal.reserve(chunkVerts);
+          if (anyUv) merged->uv.reserve(chunkVerts * 2);
+          merged->idx.reserve(static_cast<std::size_t>(chunkTris) * 3);
+
+          for (const std::size_t ci : chunk) {
+            const BatchCand& c = cands[ci];
+            tool::Mesh tmp = *c.src;
+            tool::assets::bakeTransform(tmp, tool::render::toMat4(c.world));
+            const tool::u32 base = static_cast<tool::u32>(merged->pos.size());
+            merged->pos.insert(merged->pos.end(), tmp.pos.begin(), tmp.pos.end());
+            merged->normal.insert(merged->normal.end(), tmp.normal.begin(), tmp.normal.end());
+            if (anyUv) {
+              if (tmp.uv.size() == tmp.pos.size() * 2) merged->uv.insert(merged->uv.end(), tmp.uv.begin(), tmp.uv.end());
+              else merged->uv.resize(merged->uv.size() + tmp.pos.size() * 2, 0.f);
+            }
+            for (const tool::u32 iv : tmp.idx) if (iv < tmp.pos.size()) merged->idx.push_back(base + iv);
+          }
+          if (merged->pos.empty() || merged->idx.size() < 3) continue;
+          const tool::render::EmMeshId bMeshId = emr.registerMesh(*merged, /*generateLods=*/false);
+          if (bMeshId == tool::render::kEmNone) continue;
+          tool::render::EntityManager::ProxyDesc bd;
+          bd.mesh = bMeshId; bd.material = bkey.matId; bd.world = tool::Mat4::identity();
+          bd.params = bkey.params; bd.flags = bkey.flags; bd.owner = 0;
+          const tool::render::ProxyHandle bh = emr.add(bd);
+          if (bh.isNull()) { emr.releaseMesh(bMeshId); continue; }
+          ++emSync_.added;
+          emr.forgetMeshSource(*merged);
+          emStaticBatches_.push_back({nullptr, bMeshId, bh});
+
+          for (const std::size_t ci : chunk) {
+            const BatchCand& c = cands[ci];
+            const tool::render::EmMeshId oldMesh = emr.meshOf(c.ph);
+            if (emr.remove(c.ph)) {
+              ++emSync_.removed;
+              if (oldMesh != tool::render::kEmNone && emr.mesh(oldMesh).refs == 0) emr.releaseMesh(oldMesh);
+            }
+            if (c.partSlot < 0) emEntry_[c.entityIdx].h = tool::kNullHandle;
+            else emMultiParts_[c.entityIdx][static_cast<std::size_t>(c.partSlot)] = tool::kNullHandle;
+            if (emEntry_[c.entityIdx].state != 4) {
+              emEntry_[c.entityIdx].state = 4;
+              emStaticMembers_.push_back(c.entityIdx);
+            }
+          }
+        }
+      }
+      for (const std::uint32_t mi : emStaticMembers_) {
+        if (auto mp = emMultiParts_.find(mi); mp != emMultiParts_.end()) {
+          auto& vec = mp->second;
+          vec.erase(std::remove_if(vec.begin(), vec.end(), [](const tool::render::ProxyHandle h) { return h.isNull(); }), vec.end());
+          if (vec.empty()) emMultiParts_.erase(mp);
+        }
+      }
+    }
+    emr.compactGroups();
+    emStaticDirty_ = false;
+  }
   { const double ms = std::chrono::duration<double, std::milli>(Clock::now() - tApply0).count(); emSync_.applyMs += ms; if (!mrDirty) emSync_.cleanApplyMs += ms; }
 
   // ---- Chunks de blocos (VoxelChunk) -> EntityManager (Mega-Buffer + GPU Culling + LOD0/1/2 + CSM GPU) ----
@@ -511,11 +733,12 @@ inline void Editor::emSyncScene() {
 
   // ---- listas da CPU: so refeitas quando alguem entrou/saiu delas ----
   if (listsDirty) {
+    const bool buildCpuShadows = !gpu.entityManagerShadowsSupported();
     emCpuList_.clear(); emShadowList_.clear();
     for (std::size_t i = 0; i < emEntry_.size(); ++i) {
       const EmEntry& en = emEntry_[i];
-      if (en.state == 2) emCpuList_.push_back(tool::Entity{static_cast<std::uint32_t>(i), en.gen});
-      else if (en.state == 1 && en.casts) emShadowList_.push_back(tool::Entity{static_cast<std::uint32_t>(i), en.gen});
+      if (en.state == 2 || (en.state == 4 && i == selIdx && en.gen == selGen)) emCpuList_.push_back(tool::Entity{static_cast<std::uint32_t>(i), en.gen});
+      else if (buildCpuShadows && (en.state == 1 || en.state == 4) && en.casts) emShadowList_.push_back(tool::Entity{static_cast<std::uint32_t>(i), en.gen});
     }
   }
   // A lista de matrizes mudadas do cache foi consumida (a passada completa comparou todas): recomeca vazia; mudancas novas vao para a proxima.

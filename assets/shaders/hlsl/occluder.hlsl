@@ -16,6 +16,7 @@ cbuffer OccBatchBuffer : register(b6) {
 };
 
 struct VSIn { float3 pos : ATTRIB0; float3 normal : ATTRIB1; float2 uv : ATTRIB2; uint iid : SV_InstanceID; };
+struct VSInEm { float3 pos : ATTRIB0; float3 normal : ATTRIB1; float2 uv : ATTRIB2; uint iid : ATTRIB3; };
 struct VSOut { float4 clip : SV_Position; float depthView : TEXCOORD0; };
 
 VSOut VSMain(VSIn i) {
@@ -37,18 +38,20 @@ VSOut VSMain(VSIn i) {
 
 float PSMain(VSOut i) : SV_Target { return i.depthView; }
 
-// Entity Manager: desenha oclusores direto do buffer persistente via VisIdx (indirecao do culling de frustum).
+// Entity Manager: desenha oclusores direto do buffer persistente via VisIdx (indirecao do culling de frustum) e EmBounds.
 StructuredBuffer<InstanceData> EmInstances : register(t1);
 StructuredBuffer<uint> VisIdx : register(t2);
-VSOut VSMainEm(VSIn i) {
+StructuredBuffer<float4> EmBounds : register(t3);
+VSOut VSMainEm(VSInEm i) {
   VSOut o;
-  InstanceData inst = EmInstances[VisIdx[batchInfo.x + i.iid]];
+  uint idx = VisIdx[i.iid];
+  InstanceData inst = EmInstances[idx];
   float4x4 world = inst.world;
-  float3 c; float r;
-  bool ok = WorldSphere(world, sphere, c, r);
-  float dist = ok ? length(c - camPos.xyz) - r : 0.0;
+  float4 bs = EmBounds[idx];
+  bool ok = bs.w >= 0.0;
+  float dist = ok ? length(bs.xyz - camPos.xyz) - bs.w : 0.0;
   bool cutout = (uint(inst.fogParams.w) & 1023u) != 0u;
-  bool occluder = ok && !cutout && dist > params.z && (r * params.x / dist) >= params.y;
+  bool occluder = ok && !cutout && dist > params.z && (bs.w * params.x / dist) >= params.y;
   float4 wp = mul(world, float4(i.pos, 1.0));
   o.clip = occluder ? mul(viewProj, wp) : float4(2.0, 2.0, 2.0, 1.0);
   o.depthView = -mul(view, wp).z;

@@ -189,3 +189,78 @@ TEST(em_rejects_invalid_proxy) {
   CHECK(!isAffineFinite(Mat4::perspective(1.f, 1.f, 0.1f, 10.f)));
   CHECK(isAffineFinite(Mat4::translation({1.f, 2.f, 3.f})));
 }
+
+TEST(em_release_mesh_recycles_slot_and_skips_lods_when_requested) {
+  EntityManager em;
+  const Mesh sphere = Mesh::sphere(0.5f, 24, 12);
+  const EmMeshId id = em.registerMesh(sphere, /*generateLods=*/false);
+  CHECK(id != kEmNone);
+  CHECK(em.mesh(id).lodCount == 1);
+  CHECK(em.mesh(id).lod[0].indexCount == sphere.idx.size());
+
+  const EmMaterialId mat = em.registerMaterial({});
+  const ProxyHandle h = em.add(descAt(id, mat, 0.f, 1));
+  CHECK(!h.isNull() && em.mesh(id).refs == 1);
+  CHECK(!em.releaseMesh(id));                   // recusado enquanto houver proxy usando a malha
+
+  CHECK(em.remove(h));
+  CHECK(em.mesh(id).refs == 0);
+  const u32 countBefore = em.meshCount();
+  const u32 verBefore = em.mesh(id).version;
+  CHECK(em.releaseMesh(id));
+  CHECK(em.mesh(id).combined.pos.empty() && em.mesh(id).combined.idx.empty() && em.mesh(id).lodCount == 0);
+  CHECK(!em.releaseMesh(id));                   // liberacao dupla nao duplica em freeMeshes_
+  CHECK(em.add(descAt(id, mat, 0.f, 2)).isNull());
+
+  const Mesh cube = Mesh::cube();
+  const EmMeshId recycled = em.registerMesh(cube);
+  CHECK(recycled == id);                        // recicla o slot liberado
+  CHECK(em.meshCount() == countBefore);         // sem crescer meshCount()
+  CHECK(em.mesh(recycled).version > verBefore);
+  CHECK(em.mesh(recycled).lodCount == 1);
+}
+
+TEST(em_compact_groups_and_active_groups_skip_empty) {
+  EntityManager em;
+  const Mesh cube = Mesh::cube(), sphere = Mesh::sphere(), plane = Mesh::plane();
+  const EmMeshId mc = em.registerMesh(cube, false);
+  const EmMeshId ms = em.registerMesh(sphere, false);
+  const EmMeshId mp = em.registerMesh(plane, false);
+  const EmMaterialId mat = em.registerMaterial({});
+
+  const ProxyHandle hc = em.add(descAt(mc, mat, 0.f, 1));
+  const ProxyHandle hs = em.add(descAt(ms, mat, 5.f, 2));
+  const ProxyHandle hp = em.add(descAt(mp, mat, 9.f, 3));
+  CHECK(em.groupCount() == 3 && em.activeGroups().size() == 3);
+  CHECK(em.meshOf(hc) == mc && em.meshOf(ProxyHandle{}) == kEmNone);
+
+  // Remove o primeiro e o terceiro proxy e libera suas malhas: activeGroups() pula os vazios sem compactar ainda.
+  CHECK(em.remove(hc) && em.releaseMesh(mc));
+  CHECK(em.remove(hp) && em.releaseMesh(mp));
+  CHECK(em.groupCount() == 3);
+  CHECK(em.activeGroups().size() == 1);
+  CHECK(em.groups()[em.activeGroups()[0]].mesh == ms);
+
+  // compactGroups() elimina grupos vazios, remapeia indices densos e dispara rebuild/layout.
+  const u64 verBefore = em.layoutVersion();
+  em.compactGroups();
+  CHECK(em.groupCount() == 1 && em.activeGroups().size() == 1);
+  CHECK(em.activeGroups()[0] == 0);
+  const u32 d = em.denseIndex(hs);
+  CHECK(d == 0 && em.groupAt(d) == 0 && em.groups()[0].count == 1 && em.groups()[0].singleDense == 0);
+  CHECK(em.layoutVersion() > verBefore);
+  SphereBounds sb{};
+  CHECK(em.singleGroupSphere(0, sb) && std::abs(sb.center[0] - 5.f) < 1e-4f);
+
+  EmUpdates up;
+  em.takeUpdates(up);
+  CHECK(up.rebuild && up.layoutChanged);
+
+  // setMeshMaterial atualiza activeGroups_ e novo add() apos compactGroups() continua consistente.
+  const EmMeshId mc2 = em.registerMesh(cube, false);
+  CHECK(em.setMeshMaterial(hs, mc2, mat));
+  CHECK(em.groupCount() == 2 && em.activeGroups().size() == 1);
+  CHECK(em.groups()[em.activeGroups()[0]].mesh == mc2);
+  em.compactGroups();
+  CHECK(em.groupCount() == 1 && em.activeGroups().size() == 1 && em.groupAt(em.denseIndex(hs)) == 0);
+}

@@ -1,20 +1,5 @@
 #version 430
 
-struct VSOut
-{
-    vec4 clip;
-    vec2 uv;
-    vec4 tint;
-    vec4 shape;
-    vec2 mode;
-};
-
-layout(binding = 0, std140) uniform EditorUiParams
-{
-    vec2 viewportSize;
-    vec2 padding;
-} _276;
-
 uniform sampler2D uiTex;
 
 layout(location = 0) in vec2 i_uv;
@@ -23,53 +8,50 @@ layout(location = 2) in vec4 i_shape;
 layout(location = 3) in vec2 i_mode;
 layout(location = 0) out vec4 _entryPointOutput;
 
-vec4 _PSMain(VSOut i)
+void main()
 {
-    float cov = 1.0;
-    if (i.mode.x > 0.0)
+    float _639;
+    if (i_mode.x > 0.0)
     {
-        vec2 q = abs(i.shape.xy) - (i.shape.zw - vec2(i.mode.x));
-        float d = (length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0)) - i.mode.x;
-        cov = clamp(0.5 - d, 0.0, 1.0);
-    }
-    uvec2 sizeQueryTemp = uvec2(textureSize(uiTex, 0));
-    uint tw = sizeQueryTemp.x;
-    uint th = sizeQueryTemp.y;
-    ivec2 mx = ivec2(int(tw) - 1, int(th) - 1);
-    vec4 t;
-    if (i.mode.y > 0.5)
-    {
-        vec2 p = i.uv - vec2(0.5);
-        vec2 f = fract(p);
-        ivec2 b = ivec2(floor(p));
-        vec4 t00 = texelFetch(uiTex, ivec3(clamp(b, ivec2(0), mx), 0).xy, ivec3(clamp(b, ivec2(0), mx), 0).z);
-        vec4 t10 = texelFetch(uiTex, ivec3(clamp(b + ivec2(1, 0), ivec2(0), mx), 0).xy, ivec3(clamp(b + ivec2(1, 0), ivec2(0), mx), 0).z);
-        vec4 t01 = texelFetch(uiTex, ivec3(clamp(b + ivec2(0, 1), ivec2(0), mx), 0).xy, ivec3(clamp(b + ivec2(0, 1), ivec2(0), mx), 0).z);
-        vec4 t11 = texelFetch(uiTex, ivec3(clamp(b + ivec2(1), ivec2(0), mx), 0).xy, ivec3(clamp(b + ivec2(1), ivec2(0), mx), 0).z);
-        t = mix(mix(t00, t10, vec4(f.x)), mix(t01, t11, vec4(f.x)), vec4(f.y));
+        vec2 _384 = abs(i_shape.xy) - (i_shape.zw - vec2(i_mode.x));
+        vec2 _351 = _384;
+        _639 = clamp(0.5 - ((length(max(_384, vec2(0.0))) + min(max(_351.x, _351.y), 0.0)) - i_mode.x), 0.0, 1.0);
     }
     else
     {
-        t = texelFetch(uiTex, ivec3(clamp(ivec2(floor(i.uv)), ivec2(0), mx), 0).xy, ivec3(clamp(ivec2(floor(i.uv)), ivec2(0), mx), 0).z);
+        _639 = 1.0;
     }
-    float _231 = t.w;
-    vec4 _233 = t;
-    vec3 _235 = _233.xyz * _231;
-    t.x = _235.x;
-    t.y = _235.y;
-    t.z = _235.z;
-    return (t * i.tint) * cov;
-}
-
-void main()
-{
-    VSOut i;
-    i.clip = gl_FragCoord;
-    i.uv = i_uv;
-    i.tint = i_tint;
-    i.shape = i_shape;
-    i.mode = i_mode;
-    VSOut param = i;
-    _entryPointOutput = _PSMain(param);
+    uvec2 _353 = uvec2(textureSize(uiTex, 0));
+    ivec2 _414 = ivec2(int(_353.x) - 1, int(_353.y) - 1);
+    int _418 = int(i_mode.y + 0.5);
+    vec4 _365;
+    if ((_418 & 1) != 0)
+    {
+        vec2 _426 = i_uv - vec2(0.5);
+        vec2 _359 = fract(_426);
+        ivec2 _431 = ivec2(floor(_426));
+        _365 = mix(mix(texelFetch(uiTex, ivec3(clamp(_431, ivec2(0), _414), 0).xy, 0), texelFetch(uiTex, ivec3(clamp(_431 + ivec2(1, 0), ivec2(0), _414), 0).xy, 0), vec4(_359.x)), mix(texelFetch(uiTex, ivec3(clamp(_431 + ivec2(0, 1), ivec2(0), _414), 0).xy, 0), texelFetch(uiTex, ivec3(clamp(_431 + ivec2(1), ivec2(0), _414), 0).xy, 0), vec4(_359.x)), vec4(_359.y));
+    }
+    else
+    {
+        _365 = texelFetch(uiTex, ivec3(clamp(ivec2(floor(i_uv)), ivec2(0), _414), 0).xy, 0);
+    }
+    if ((_418 & 2) != 0)
+    {
+        vec3 _550 = clamp(_365.xyz, vec3(0.0), vec3(1.0));
+        vec3 _366 = _550;
+        vec3 _576 = _550 * 12.9200000762939453125;
+        vec3 _577 = (pow(max(_550, vec3(0.0)), vec3(0.4166666567325592041015625)) * 1.05499994754791259765625) - vec3(0.054999999701976776123046875);
+        _365.x = (_366.x <= 0.003130800090730190277099609375) ? _576.x : _577.x;
+        _365.y = (_366.y <= 0.003130800090730190277099609375) ? _576.y : _577.y;
+        _365.z = (_366.z <= 0.003130800090730190277099609375) ? _576.z : _577.z;
+    }
+    float _560 = _365.w;
+    vec4 _561 = _365;
+    vec3 _563 = _561.xyz * _560;
+    _365.x = _563.x;
+    _365.y = _563.y;
+    _365.z = _563.z;
+    _entryPointOutput = (_365 * i_tint) * _639;
 }
 

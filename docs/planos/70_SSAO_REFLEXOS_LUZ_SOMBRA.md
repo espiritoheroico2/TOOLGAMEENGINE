@@ -27,9 +27,11 @@ Custo do passe de reflexo antes da correcao: nao medido. O raio passou de ate 4 
 
 ## Testes
 
-- Selftest: 969 verificacoes, 0 falhas, em D3D12 e em Vulkan.
-- `tool_tests`: 287, 0 falhas.
-- ctest: falham `gpu_test_vulkan` e `gpu_test_opengl` (Q-152, ja conhecidas) e `Render.CameraMath` (Q-181). A ultima falha igual no commit `258a50c`, sem estas mudancas.
+- Selftest: **979 verificacoes, 0 falhas** em D3D12 e Vulkan (`check_bindings.py`: sem conflito).
+- `tool_tests`: **293 testes, 0 falhas**.
+- `Render.CameraMath` (`tool_camera_math_tests.exe`): **33/33 aprovados** (`Q-181` resolvido).
+- `gpu_test` em D3D12 e Vulkan: **OK** (`Q-152` resolvido ao copiar `spv_dxcompiler.dll`, `dxcompiler.dll` e `dxil.dll` em `POST_BUILD` + `WORKING_DIRECTORY`).
+- Correcao extra (`TOOL-E135`): `[ERROR] TOOL-E135 RHI: setScissor fora do alvo` corrigido com `IDevice::backbufferSize` em `rhi.hpp`/`diligent_device.cpp` + sincronizacao e clamp de recorte em `apps/editor/ui_gpu_backend.hpp`.
 - Imagem: na copia da cena, sem mudar as camadas, a bola roxa, a outra esfera e a plataforma voltaram ao reflexo em D3D12 e Vulkan, como na Light Prism.
 
 ## Corrigido na revisao

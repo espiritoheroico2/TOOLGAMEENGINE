@@ -1,81 +1,68 @@
 #version 430
-// FXAA na GPU para OpenGL 4.3+ (texelFetch + bilinear manual: sem depender de estado de sampler nem inverter Y).
 
 layout(binding = 4, std140) uniform FxaaCB
 {
-    vec4 SizeInfo;   // xy = (width, height), zw = (1/width, 1/height)
-} _fxaa;
+    vec4 SizeInfo;
+} _149;
 
 uniform sampler2D Src;
 
 layout(location = 0) out vec4 _entryPointOutput;
 
-float Luma(vec3 rgb) {
-    return dot(rgb, vec3(0.299, 0.587, 0.114));
-}
-
-ivec2 ClampPx(ivec2 p, ivec2 maxP) {
-    return clamp(p, ivec2(0), maxP);
-}
-
-vec3 LoadPx(ivec2 p, ivec2 maxP) {
-    return texelFetch(Src, ClampPx(p, maxP), 0).rgb;
-}
-
-vec3 SampleBilinear(vec2 px, ivec2 maxP) {
-    vec2 f = floor(px);
-    ivec2 p0 = ivec2(f);
-    vec2 t = px - f;
-    vec3 c00 = LoadPx(p0, maxP);
-    vec3 c10 = LoadPx(p0 + ivec2(1, 0), maxP);
-    vec3 c01 = LoadPx(p0 + ivec2(0, 1), maxP);
-    vec3 c11 = LoadPx(p0 + ivec2(1, 1), maxP);
-    return mix(mix(c00, c10, t.x), mix(c01, c11, t.x), t.y);
-}
-
 void main()
 {
-    ivec2 maxP = ivec2(_fxaa.SizeInfo.xy) - ivec2(1);
-    ivec2 p = ClampPx(ivec2(gl_FragCoord.xy), maxP);
-    vec4 cM = texelFetch(Src, p, 0);
-    vec3 rgbM  = cM.rgb;
-    vec3 rgbNW = LoadPx(p + ivec2(-1, -1), maxP);
-    vec3 rgbNE = LoadPx(p + ivec2( 1, -1), maxP);
-    vec3 rgbSW = LoadPx(p + ivec2(-1,  1), maxP);
-    vec3 rgbSE = LoadPx(p + ivec2( 1,  1), maxP);
-
-    float lumaM  = Luma(rgbM);
-    float lumaNW = Luma(rgbNW);
-    float lumaNE = Luma(rgbNE);
-    float lumaSW = Luma(rgbSW);
-    float lumaSE = Luma(rgbSE);
-
-    float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
-    float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
-    float lumaRange = lumaMax - lumaMin;
-
-    if (lumaRange < max(1.0 / 32.0, lumaMax * (1.0 / 8.0))) {
-        _entryPointOutput = cM;
-        return;
-    }
-
-    vec2 dir;
-    dir.x = -((lumaNW + lumaNE) - (lumaSW + lumaSE));
-    dir.y =  ((lumaNW + lumaSW) - (lumaNE + lumaSE));
-
-    float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * (0.25 * (1.0 / 8.0)), 1.0 / 128.0);
-    float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
-    dir = clamp(dir * rcpDirMin, vec2(-8.0), vec2(8.0));
-
-    vec2 center = vec2(p);
-    vec3 rgbA = 0.5 * (
-        SampleBilinear(center + dir * (1.0 / 3.0 - 0.5), maxP) +
-        SampleBilinear(center + dir * (2.0 / 3.0 - 0.5), maxP));
-    vec3 rgbB = rgbA * 0.5 + 0.25 * (
-        SampleBilinear(center + dir * -0.5, maxP) +
-        SampleBilinear(center + dir *  0.5, maxP));
-
-    float lumaB = Luma(rgbB);
-    vec3 outRgb = (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
-    _entryPointOutput = vec4(outRgb, cM.a);
+    vec4 _1557;
+    do
+    {
+        ivec2 _472 = ivec2(_149.SizeInfo.xy) - ivec2(1);
+        ivec2 _647 = clamp(ivec2(gl_FragCoord.xy), ivec2(0), _472);
+        vec4 _490 = texelFetch(Src, ivec3(_647, 0).xy, 0);
+        vec4 _420 = _490;
+        float _783 = dot(_490.xyz, vec3(0.2989999949932098388671875, 0.58700001239776611328125, 0.114000000059604644775390625));
+        float _787 = dot(texelFetch(Src, ivec3(clamp(_647 + ivec2(-1), ivec2(0), _472), 0).xy, 0).xyz, vec3(0.2989999949932098388671875, 0.58700001239776611328125, 0.114000000059604644775390625));
+        float _791 = dot(texelFetch(Src, ivec3(clamp(_647 + ivec2(1, -1), ivec2(0), _472), 0).xy, 0).xyz, vec3(0.2989999949932098388671875, 0.58700001239776611328125, 0.114000000059604644775390625));
+        float _795 = dot(texelFetch(Src, ivec3(clamp(_647 + ivec2(-1, 1), ivec2(0), _472), 0).xy, 0).xyz, vec3(0.2989999949932098388671875, 0.58700001239776611328125, 0.114000000059604644775390625));
+        float _799 = dot(texelFetch(Src, ivec3(clamp(_647 + ivec2(1), ivec2(0), _472), 0).xy, 0).xyz, vec3(0.2989999949932098388671875, 0.58700001239776611328125, 0.114000000059604644775390625));
+        float _527 = min(_783, min(min(_787, _791), min(_795, _799)));
+        float _536 = max(_783, max(max(_787, _791), max(_795, _799)));
+        if ((_536 - _527) < max(0.03125, _536 * 0.125))
+        {
+            _1557 = _490;
+            break;
+        }
+        vec2 _447;
+        _447.x = -((_787 + _791) - (_795 + _799));
+        _447.y = (_787 + _795) - (_791 + _799);
+        float _575 = _447.x;
+        float _578 = _447.y;
+        vec2 _584 = _447;
+        vec2 _587 = clamp(_584 * (1.0 / (min(abs(_575), abs(_578)) + max((((_787 + _791) + _795) + _799) * 0.03125, 0.0078125))), vec2(-8.0), vec2(8.0));
+        _447 = _587;
+        vec2 _589 = vec2(_647);
+        vec2 _593 = _589 + (_587 * (-0.16666667163372039794921875));
+        vec2 _818 = floor(_593);
+        ivec2 _820 = ivec2(_818);
+        vec2 _802 = _593 - _818;
+        vec2 _599 = _589 + (_587 * 0.16666667163372039794921875);
+        vec2 _1005 = floor(_599);
+        ivec2 _1007 = ivec2(_1005);
+        vec2 _989 = _599 - _1005;
+        vec3 _603 = (mix(mix(texelFetch(Src, ivec3(clamp(_820, ivec2(0), _472), 0).xy, 0).xyz, texelFetch(Src, ivec3(clamp(_820 + ivec2(1, 0), ivec2(0), _472), 0).xy, 0).xyz, vec3(_802.x)), mix(texelFetch(Src, ivec3(clamp(_820 + ivec2(0, 1), ivec2(0), _472), 0).xy, 0).xyz, texelFetch(Src, ivec3(clamp(_820 + ivec2(1), ivec2(0), _472), 0).xy, 0).xyz, vec3(_802.x)), vec3(_802.y)) + mix(mix(texelFetch(Src, ivec3(clamp(_1007, ivec2(0), _472), 0).xy, 0).xyz, texelFetch(Src, ivec3(clamp(_1007 + ivec2(1, 0), ivec2(0), _472), 0).xy, 0).xyz, vec3(_989.x)), mix(texelFetch(Src, ivec3(clamp(_1007 + ivec2(0, 1), ivec2(0), _472), 0).xy, 0).xyz, texelFetch(Src, ivec3(clamp(_1007 + ivec2(1), ivec2(0), _472), 0).xy, 0).xyz, vec3(_989.x)), vec3(_989.y))) * 0.5;
+        vec2 _609 = _589 + (_587 * (-0.5));
+        vec2 _1192 = floor(_609);
+        ivec2 _1194 = ivec2(_1192);
+        vec2 _1176 = _609 - _1192;
+        vec2 _615 = _589 + (_587 * 0.5);
+        vec2 _1379 = floor(_615);
+        ivec2 _1381 = ivec2(_1379);
+        vec2 _1363 = _615 - _1379;
+        vec3 _619 = (mix(mix(texelFetch(Src, ivec3(clamp(_1194, ivec2(0), _472), 0).xy, 0).xyz, texelFetch(Src, ivec3(clamp(_1194 + ivec2(1, 0), ivec2(0), _472), 0).xy, 0).xyz, vec3(_1176.x)), mix(texelFetch(Src, ivec3(clamp(_1194 + ivec2(0, 1), ivec2(0), _472), 0).xy, 0).xyz, texelFetch(Src, ivec3(clamp(_1194 + ivec2(1), ivec2(0), _472), 0).xy, 0).xyz, vec3(_1176.x)), vec3(_1176.y)) + mix(mix(texelFetch(Src, ivec3(clamp(_1381, ivec2(0), _472), 0).xy, 0).xyz, texelFetch(Src, ivec3(clamp(_1381 + ivec2(1, 0), ivec2(0), _472), 0).xy, 0).xyz, vec3(_1363.x)), mix(texelFetch(Src, ivec3(clamp(_1381 + ivec2(0, 1), ivec2(0), _472), 0).xy, 0).xyz, texelFetch(Src, ivec3(clamp(_1381 + ivec2(1), ivec2(0), _472), 0).xy, 0).xyz, vec3(_1363.x)), vec3(_1363.y))) * 0.25;
+        vec3 _620 = (_603 * 0.5) + _619;
+        float _1551 = dot(_620, vec3(0.2989999949932098388671875, 0.58700001239776611328125, 0.114000000059604644775390625));
+        bvec3 _632 = bvec3((_1551 < _527) || (_1551 > _536));
+        _1557 = vec4(vec3(_632.x ? _603.x : _620.x, _632.y ? _603.y : _620.y, _632.z ? _603.z : _620.z), _420.w);
+        break;
+    } while(false);
+    _entryPointOutput = _1557;
 }
+

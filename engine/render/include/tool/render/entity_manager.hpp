@@ -134,7 +134,7 @@ struct EmMeshLod { u32 firstIndex = 0, indexCount = 0; i32 baseVertex = 0; };
 // Ajustes da geracao de LOD. keep = fracao de triangulos que sobra (0..1).
 struct EmLodSettings {
   f32 keep1 = 0.50f, keep2 = 0.20f, keep3 = 0.07f;
-  u32 minTriangles = 24;        // malha com menos triangulos que isto fica com um nivel so
+  u32 minTriangles = 256;       // malha com menos triangulos que isto fica com um nivel so
   u32 maxTriangles = 150000;    // acima disto nao simplifica (o custo da quadrica e alto): um nivel so
 };
 
@@ -210,23 +210,47 @@ public:
   const EmLodSettings& lodSettings() const { return lodSettings_; }
 
   // Registra a malha (ou devolve o id ja registrado). Se a mesma malha mudou (revisao/tamanho), a malha combinada e refeita no
-  // mesmo id e `version` sobe. Gera os LODs aqui, uma vez. Malha vazia: kEmNone.
-  EmMeshId registerMesh(const Mesh& m) {
+  // mesmo id e `version` sobe. Gera os LODs aqui, uma vez (ou so LOD0 se generateLods = false). Malha vazia: kEmNone.
+  EmMeshId registerMesh(const Mesh& m, bool generateLods = true) {
     if (m.pos.empty() || m.idx.size() < 3 || m.normal.size() != m.pos.size()) return kEmNone;
     auto it = meshIndex_.find(&m);
     if (it != meshIndex_.end()) {
       EmMeshRecord& r = meshes_[it->second];
       if (r.srcRevision == m.revision && r.srcVerts == m.pos.size() && r.srcIdx == m.idx.size()) return it->second;
-      buildMesh(r, m);
+      buildMesh(r, m, generateLods);
       meshesChanged_ = true; ++layoutVersion_;
       return it->second;
     }
-    const EmMeshId id = static_cast<EmMeshId>(meshes_.size());
-    meshes_.emplace_back();
-    buildMesh(meshes_.back(), m);
+    EmMeshId id;
+    if (!freeMeshes_.empty()) {
+      id = freeMeshes_.back();
+      freeMeshes_.pop_back();
+      ++layoutVersion_;
+    } else {
+      id = static_cast<EmMeshId>(meshes_.size());
+      meshes_.emplace_back();
+    }
+    buildMesh(meshes_[id], m, generateLods);
     meshIndex_[&m] = id;
     meshesChanged_ = true;
     return id;
+  }
+  // Libera uma malha sem proxies ativos (refs == 0), devolvendo a RAM de vertices/indices e reciclando o slot.
+  bool releaseMesh(EmMeshId id) {
+    if (id >= meshes_.size() || meshes_[id].refs > 0) return false;
+    EmMeshRecord& r = meshes_[id];
+    if (r.lodCount == 0 && !r.source) return false;   // ja liberada: evita duplicata em freeMeshes_
+    if (r.source) {
+      auto it = meshIndex_.find(r.source);
+      if (it != meshIndex_.end() && it->second == id) meshIndex_.erase(it);
+    }
+    r.source = nullptr; r.combined = Mesh{}; r.lodCount = 0; r.srcRevision = 0; r.srcVerts = 0; r.srcIdx = 0;
+    r.bounds = {};
+    for (auto& l : r.lod) l = {};
+    ++r.version;
+    freeMeshes_.push_back(id);
+    meshesChanged_ = true; ++layoutVersion_;
+    return true;
   }
   // Esquece a ligacao com uma malha original (ela vai ser destruida): o registro fica, mas um novo registerMesh no mesmo endereco refaz.
   void forgetMeshSource(const Mesh& m) { meshIndex_.erase(&m); }
@@ -255,7 +279,7 @@ public:
 
   // Cria um proxy. Malha ou material invalidos: handle nulo. Cresce em O(1) amortizado; reserve() evita realocar em lote.
   ProxyHandle add(const ProxyDesc& d) {
-    if (d.mesh == kEmNone || d.mesh >= meshes_.size() || d.material == kEmNone || d.material >= materials_.size()) return kNullHandle;
+    if (d.mesh == kEmNone || d.mesh >= meshes_.size() || meshes_[d.mesh].lodCount == 0 || d.material == kEmNone || d.material >= materials_.size()) return kNullHandle;
     u32 slot;
     if (!freeSlots_.empty()) { slot = freeSlots_.back(); freeSlots_.pop_back(); }
     else { slot = static_cast<u32>(slotGen_.size()); slotGen_.push_back(0); slotDense_.push_back(kEmNone); }
@@ -270,7 +294,7 @@ public:
     flags_.push_back(d.flags); owner_.push_back(d.owner);
     dirty_.push_back(0);
     if (motion_) { prevWorld_.push_back(world_.back()); movedAt_.push_back(0); }   // objeto novo: anterior = atual (velocidade zero)
-    if (++groups_[g].count == 1u) groups_[g].singleDense = dense;
+    if (++groups_[g].count == 1u) { groups_[g].singleDense = dense; activateGroup(g); }
     else groups_[g].singleDense = kEmNone;
     ++meshes_[d.mesh].refs;
     growCap(g);
@@ -290,8 +314,12 @@ public:
     if (!alive(h)) return false;
     const u32 d = slotDense_[h.index], last = static_cast<u32>(slotOf_.size()) - 1;
     const EmGroupId remG = group_[d];
-    if (--groups_[remG].count != 1u) groups_[remG].singleDense = kEmNone;
-    else if (groups_[remG].singleDense == d) groups_[remG].singleDense = kEmNone;
+    if (--groups_[remG].count != 1u) {
+      groups_[remG].singleDense = kEmNone;
+      if (groups_[remG].count == 0u) deactivateGroup(remG);
+    } else if (groups_[remG].singleDense == d) {
+      groups_[remG].singleDense = kEmNone;
+    }
     --meshes_[mesh_[d]].refs;
     slotDense_[h.index] = kEmNone; ++slotGen_[h.index]; freeSlots_.push_back(h.index);
     if (d != last) {
@@ -348,15 +376,17 @@ public:
   }
   // Troca malha e/ou material (muda de grupo).
   bool setMeshMaterial(ProxyHandle h, EmMeshId mesh, EmMaterialId material) {
-    if (!alive(h) || mesh >= meshes_.size() || material >= materials_.size()) return false;
+    if (!alive(h) || mesh >= meshes_.size() || meshes_[mesh].lodCount == 0 || material >= materials_.size()) return false;
     const u32 d = slotDense_[h.index];
     if (mesh_[d] == mesh && mat_[d] == material) return false;
-    --groups_[group_[d]].count; groups_[group_[d]].singleDense = kEmNone;
+    const EmGroupId oldG = group_[d];
+    if (--groups_[oldG].count == 0u) deactivateGroup(oldG);
+    groups_[oldG].singleDense = kEmNone;
     --meshes_[mesh_[d]].refs;
     mesh_[d] = mesh; mat_[d] = material;
     const EmGroupId g = groupFor(mesh, material);
     group_[d] = g;
-    if (++groups_[g].count == 1u) groups_[g].singleDense = d;
+    if (++groups_[g].count == 1u) { groups_[g].singleDense = d; activateGroup(g); }
     else groups_[g].singleDense = kEmNone;
     ++meshes_[mesh].refs;
     growCap(g);
@@ -371,6 +401,7 @@ public:
   // ---------------------------------------------------------------------------------------------------------------
   u32 size() const { return static_cast<u32>(slotOf_.size()); }
   u32 denseIndex(ProxyHandle h) const { return alive(h) ? slotDense_[h.index] : kEmNone; }
+  EmMeshId meshOf(ProxyHandle h) const { return alive(h) ? mesh_[slotDense_[h.index]] : kEmNone; }
   ProxyHandle handleAt(u32 dense) const { const u32 s = slotOf_[dense]; return {s, slotGen_[s]}; }
   u64 ownerAt(u32 dense) const { return owner_[dense]; }
   u32 flagsAt(u32 dense) const { return flags_[dense]; }
@@ -419,7 +450,40 @@ public:
 
   const std::vector<EmGroup>& groups() const { return groups_; }
   // Ids de grupo com instancias (para desenhar sem pular grupos vazios a cada quadro).
+  const std::vector<u32>& activeGroups() const { return activeGroups_; }
   u32 groupCount() const { return static_cast<u32>(groups_.size()); }
+  // Remove grupos vazios (count == 0) e remapeia indices densos e lookup; dispara rebuild na GPU.
+  void compactGroups() {
+    if (activeGroups_.size() == groups_.size()) return;
+    const u32 oldN = static_cast<u32>(groups_.size());
+    std::vector<u32> remap(oldN, kEmNone);
+    std::vector<EmGroup> newGroups;
+    newGroups.reserve(activeGroups_.size());
+    for (u32 oldG = 0; oldG < oldN; ++oldG) {
+      if (groups_[oldG].count == 0u) continue;
+      remap[oldG] = static_cast<u32>(newGroups.size());
+      EmGroup ng = groups_[oldG];
+      ng.singleDense = kEmNone;
+      newGroups.push_back(ng);
+    }
+    for (u32 d = 0; d < static_cast<u32>(group_.size()); ++d) {
+      const u32 newG = remap[group_[d]];
+      group_[d] = newG;
+      if (newGroups[newG].count == 1u) newGroups[newG].singleDense = d;
+    }
+    groups_ = std::move(newGroups);
+    groupIndex_.clear();
+    groupIndex_.reserve(groups_.size());
+    activeGroups_.resize(groups_.size());
+    activePos_.resize(groups_.size());
+    for (u32 g = 0; g < static_cast<u32>(groups_.size()); ++g) {
+      groupIndex_.emplace((static_cast<u64>(groups_[g].mesh) << 32) | groups_[g].material, g);
+      activeGroups_[g] = g;
+      activePos_[g] = g;
+    }
+    rebuildAll_ = true;
+    ++layoutVersion_;
+  }
   // Total de entradas do buffer de indices visiveis (soma de cap * lodCount). Valido depois de layout().
   u32 visibleCapacity() const { return visCapacity_; }
   u64 layoutVersion() const { return layoutVersion_; }
@@ -485,9 +549,24 @@ private:
     const EmGroupId g = static_cast<EmGroupId>(groups_.size());
     EmGroup ng; ng.mesh = mesh; ng.material = mat;
     groups_.push_back(ng);
+    activePos_.push_back(kEmNone);
     groupIndex_.emplace(key, g);
     ++layoutVersion_;
     return g;
+  }
+  void activateGroup(EmGroupId g) {
+    if (activePos_[g] != kEmNone) return;
+    activePos_[g] = static_cast<u32>(activeGroups_.size());
+    activeGroups_.push_back(g);
+  }
+  void deactivateGroup(EmGroupId g) {
+    const u32 pos = activePos_[g];
+    if (pos == kEmNone) return;
+    const u32 lastG = activeGroups_.back();
+    activeGroups_[pos] = lastG;
+    activePos_[lastG] = pos;
+    activeGroups_.pop_back();
+    activePos_[g] = kEmNone;
   }
   // Capacidade com folga (25% + 16, multiplo de 16): evita reorganizar as faixas a cada proxy novo.
   void growCap(EmGroupId g) {
@@ -536,27 +615,32 @@ private:
     return l;
   }
 
-  void buildMesh(EmMeshRecord& r, const Mesh& m) {
+  void buildMesh(EmMeshRecord& r, const Mesh& m, bool generateLods = true) {
     r.source = &m; r.srcRevision = m.revision; r.srcVerts = m.pos.size(); r.srcIdx = m.idx.size();
-    r.combined = Mesh{};
     r.bounds = boundsOf(m);
-    const bool withUv = m.uv.size() == m.pos.size() * 2;
-    r.lod[0] = appendLod(r.combined, m, withUv);
     r.lodCount = 1;
-    const u32 tris = static_cast<u32>(m.idx.size() / 3);
-    if (tris >= lodSettings_.minTriangles && tris <= lodSettings_.maxTriangles) {
-      u32 prevTris = tris;
-      const f32 keeps[3] = {lodSettings_.keep1, lodSettings_.keep2, lodSettings_.keep3};
-      const f32 hardDeg[3] = {60.f, 75.f, 95.f};   // relaxa quinas internas nos LODs distantes; bordas abertas continuam 100% travadas
-      Mesh prevMesh = m;
-      for (int k = 0; k < 3; ++k) {
-        const f32 relKeep = std::clamp((static_cast<f32>(tris) * keeps[k]) / static_cast<f32>(std::max(1u, prevTris)), 0.05f, 0.9f);
-        Mesh s = SimplifyMesh(prevMesh, relKeep, hardDeg[k]);
-        const u32 st = static_cast<u32>(s.idx.size() / 3);
-        if (st == 0 || s.normal.size() != s.pos.size() || st * 10u >= prevTris * 9u) break;   // quase nao simplificou (ou falhou): para a cadeia
-        r.lod[r.lodCount++] = appendLod(r.combined, s, withUv);
-        prevTris = st;
-        prevMesh = std::move(s);
+    if (!generateLods) {
+      r.combined = m;
+      r.lod[0] = {0, static_cast<u32>(m.idx.size()), 0};
+    } else {
+      r.combined = Mesh{};
+      const bool withUv = m.uv.size() == m.pos.size() * 2;
+      r.lod[0] = appendLod(r.combined, m, withUv);
+      const u32 tris = static_cast<u32>(m.idx.size() / 3);
+      if (tris >= lodSettings_.minTriangles && tris <= lodSettings_.maxTriangles) {
+        u32 prevTris = tris;
+        const f32 keeps[3] = {lodSettings_.keep1, lodSettings_.keep2, lodSettings_.keep3};
+        const f32 hardDeg[3] = {60.f, 75.f, 95.f};   // relaxa quinas internas nos LODs distantes; bordas abertas continuam 100% travadas
+        Mesh prevMesh = m;
+        for (int k = 0; k < 3; ++k) {
+          const f32 relKeep = std::clamp((static_cast<f32>(tris) * keeps[k]) / static_cast<f32>(std::max(1u, prevTris)), 0.05f, 0.9f);
+          Mesh s = SimplifyMesh(prevMesh, relKeep, hardDeg[k]);
+          const u32 st = static_cast<u32>(s.idx.size() / 3);
+          if (st == 0 || s.normal.size() != s.pos.size() || st * 10u >= prevTris * 9u) break;   // quase nao simplificou (ou falhou): para a cadeia
+          r.lod[r.lodCount++] = appendLod(r.combined, s, withUv);
+          prevTris = st;
+          prevMesh = std::move(s);
+        }
       }
     }
     ++r.version;
@@ -580,10 +664,13 @@ private:
   std::vector<u32> slotGen_, slotDense_, freeSlots_;
   // --- registros ---
   std::deque<EmMeshRecord> meshes_;   // deque: o endereco de cada registro (e da malha combinada) nao muda ao registrar outra
+  std::vector<EmMeshId> freeMeshes_;
   std::unordered_map<const Mesh*, EmMeshId> meshIndex_;
   std::vector<EmMaterialKey> materials_;
   std::unordered_multimap<u64, EmMaterialId> matIndex_;
   std::vector<EmGroup> groups_;
+  std::vector<u32> activeGroups_;
+  std::vector<u32> activePos_;
   std::unordered_map<u64, EmGroupId> groupIndex_;
   u64 layoutVersion_ = 1, layoutBuilt_ = 0, layoutReported_ = 0;
   u32 visCapacity_ = 0;

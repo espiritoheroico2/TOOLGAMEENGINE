@@ -84,7 +84,7 @@ void EmResetCS(uint3 dtid : SV_DispatchThreadID) {
     baseV = l == 0u ? gd.lodBase.x : (l == 1u ? gd.lodBase.y : (l == 2u ? gd.lodBase.z : gd.lodBase.w));
   }
   Args.Store4(t * 20u, uint4(indexCount, 0u, first, asuint(baseV)));
-  Args.Store(t * 20u + 16u, 0u);
+  Args.Store(t * 20u + 16u, gd.info.x + l * gd.info.y);
 }
 
 groupshared uint gsBucket;

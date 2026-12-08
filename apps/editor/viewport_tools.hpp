@@ -127,16 +127,45 @@ inline float raySphere(const Ray& r, tool::Vec3 c, float rad) {
 
 inline tool::Entity pickByRay(Editor& ed, const Ray& ray) {
   tool::World& w = ed.scene.world();
+  const tool::World& cw = std::as_const(w);
+  const bool cacheWasActive = ed.renderWorldMatCacheActive_;
+  ed.renderWorldMatCacheActive_ = true;
+  ed.beginWorldMatFrame();
+  struct Restore { bool& flag; bool was; ~Restore() { flag = was; } } restore{ed.renderWorldMatCacheActive_, cacheWasActive};
+
   tool::Entity best; float bestT = 1e30f;
-  w.eachEntity([&](tool::Entity e) {
-    auto* t = w.get<Transform>(e); if (!t) return;
+  w.eachRead<Transform>([&](tool::Entity e, const Transform&) {
     if (ed.hiddenByIsolation(e)) return;   // Node: fora do isolamento nao se seleciona na Scene
+    const auto* m = cw.getByIndex<MeshRenderer>(e.index);
+    if (m && m->shape == 2) return;   // Planos (chao) nao disputam o clique
+    const auto* vc = cw.getByIndex<VoxelChunk>(e.index);
     const tool::Mat4 wm = ed.worldMat(e); const tool::Vec3 P{wm.m[3][0], wm.m[3][1], wm.m[3][2]};
-    auto* m = w.get<MeshRenderer>(e);
-    const auto* vc = w.get<VoxelChunk>(e);   // chunk de voxel sem malha: a caixa do pedaco (origem no canto, ver voxel.hpp)
     float hit = -1.f;
-    if (!m && !vc) { hit = raySphere(ray, P, 0.35f); }
-    else if (!m || m->shape != 2) {
+    if (!m && !vc) {
+      hit = raySphere(ray, P, 0.35f);
+    } else {
+      tool::Vec3 lo{-0.5f, -0.5f, -0.5f}, hi{0.5f, 0.5f, 0.5f};
+      if (!m) {
+        const float span = static_cast<float>(kChunkSize) * vc->cell;
+        lo = {0.f, 0.f, 0.f}; hi = {span, span, span};
+      } else if (m->shape == 3) {
+        if (const tool::Mesh* mesh = ed.meshOf(*m); mesh && !mesh->pos.empty()) {
+          const Editor::Bounds b = ed.meshBounds(*mesh);
+          lo = b.lo; hi = b.hi;
+        }
+      }
+      // Broadphase em AABB no mundo antes de inverter a matriz (rejeita rapido objetos fora do raio).
+      const tool::Vec3 lc{(lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f, (lo.z + hi.z) * 0.5f};
+      const tool::Vec3 le{(hi.x - lo.x) * 0.5f, (hi.y - lo.y) * 0.5f, (hi.z - lo.z) * 0.5f};
+      const tool::Vec3 wc = wm.transformPoint(lc);
+      const tool::Vec3 we{
+        std::fabs(wm.m[0][0]) * le.x + std::fabs(wm.m[1][0]) * le.y + std::fabs(wm.m[2][0]) * le.z,
+        std::fabs(wm.m[0][1]) * le.x + std::fabs(wm.m[1][1]) * le.y + std::fabs(wm.m[2][1]) * le.z,
+        std::fabs(wm.m[0][2]) * le.x + std::fabs(wm.m[1][2]) * le.y + std::fabs(wm.m[2][2]) * le.z
+      };
+      const float broadT = rayBox(ray, wc - we, wc + we);
+      if (broadT < 0.f || broadT >= bestT) return;
+
       // raio -> espaco local: inverso da matriz de MUNDO (vale para objetos com pai)
       const tool::Mat4 inv = inverseAffine(wm);
       auto pt = [&](tool::Vec3 v) { const tool::Vec4 q = inv.mul({v.x, v.y, v.z, 1.f}); return tool::Vec3{q.x, q.y, q.z}; };
@@ -146,12 +175,6 @@ inline tool::Entity pickByRay(Editor& ed, const Ray& ray) {
         const float a = tool::dot(lr.d, lr.d), b = tool::dot(lr.o, lr.d), c = tool::dot(lr.o, lr.o) - 0.25f, disc = b * b - a * c;
         if (disc >= 0.f && a > 1e-12f) { const float s = std::sqrt(disc); const float t0 = (-b - s) / a; hit = t0 >= 0.f ? t0 : ((-b + s) / a >= 0.f ? 0.f : -1.f); }
       } else {
-        tool::Vec3 lo{-0.5f, -0.5f, -0.5f}, hi{0.5f, 0.5f, 0.5f};
-        if (!m) { const float span = static_cast<float>(kChunkSize) * vc->cell; lo = {0.f, 0.f, 0.f}; hi = {span, span, span}; }
-        if (m && m->shape == 3) if (const tool::Mesh* mesh = ed.meshOf(*m); mesh && !mesh->pos.empty()) {
-          lo = hi = mesh->pos[0];
-          for (auto& p : mesh->pos) { lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)}; hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)}; }
-        }
         hit = rayBox(lr, lo, hi);
       }
     }

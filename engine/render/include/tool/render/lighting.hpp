@@ -87,6 +87,7 @@ struct LightingSettings {
   f32 probeGiIntensity = 1.f;           // 0..4
   f32 probeGiMinAmbient = 0.2f;         // 0..1: parte da luz ambiente que chega a qualquer lugar; 0 = fisico (sala sem janela fica preta)
   f32 probeGiSpacing = 2.f;             // 1..4 m entre sondas: a grade cobre 16 x 8 x 16 sondas ao redor da camera
+  bool probeGiDebug = false;            // debug visual das sondas de GI; nao persistido em cena
   // SSR = reflexo por tela (ssr.hlsl): so superficies visiveis na tela, com a cor ja desenhada. Liga com o prepasso.
   bool ssr = false;
   f32 ssrStrength = 1.f;                // 0..1: intensidade maxima do reflexo (o Fresnel escala por angulo; 0.6 deixava fraco)
@@ -110,7 +111,7 @@ struct LightingSettings {
   int rtScale = 0;                       // 0 = Full (100%), 1 = Half (50% - 4x faster), 2 = Quarter (25% - 16x faster)
   bool rtDenoise = true;                 // filtro matematico bilateral (depth + normal edge-aware)
   f32 rtDenoiseStrength = 0.85f;         // 0..1: forca do denoiser bilateral
-  bool rtTemporal = false;               // acumulacao temporal do GI/AO do RT (rt_accum.hlsl); liga a semente por quadro e o passe de velocidade
+  bool rtTemporal = true;                // acumulacao temporal do GI/AO do RT (rt_accum.hlsl); liga a semente por quadro e o passe de velocidade
   bool rtAo = false;
   u32 rtAoRays = 16;                    // raios por pixel (1..64)
   // Efeitos por raios: sombra do sol, sombras locais, reflexos e iluminacao indireta (GI).

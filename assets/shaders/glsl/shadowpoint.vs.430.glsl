@@ -1,7 +1,4 @@
 #version 430
-#ifdef GL_ARB_shader_draw_parameters
-#extension GL_ARB_shader_draw_parameters : enable
-#endif
 
 struct ShadowInstance
 {
@@ -13,31 +10,23 @@ layout(binding = 0, std430) readonly buffer Instances
     layout(row_major) ShadowInstance _data[];
 } Instances_1;
 
-layout(binding = 1, std140) uniform BatchBuffer
-{
-    uvec4 batchInfo;
-} _31;
-
 layout(binding = 0, std140) uniform ShadowBuffer
 {
     layout(row_major) mat4 lightViewProj;
-} _53;
+} _48;
 
-layout(location = 0) in vec3 pos;
-#ifdef GL_ARB_shader_draw_parameters
-#define SPIRV_Cross_BaseInstance gl_BaseInstanceARB
-#else
-uniform int SPIRV_Cross_BaseInstance;
-#endif
+layout(location = 0) in vec3 i_pos;
+layout(location = 1) in uint i_iid;
 layout(location = 0) out float _entryPointOutput_depth;
 
 mat4 spvWorkaroundRowMajor(mat4 wrap) { return wrap; }
 
 void main_inner()
 {
-    vec4 _109 = (vec4(pos, 1.0) * Instances_1._data[_31.batchInfo.x + uint((gl_InstanceID + SPIRV_Cross_BaseInstance))].world) * spvWorkaroundRowMajor(_53.lightViewProj);
-    gl_Position = _109;
-    _entryPointOutput_depth = _109.w;
+    vec4 _110 = (vec4(i_pos, 1.0) * Instances_1._data[i_iid].world) * spvWorkaroundRowMajor(_48.lightViewProj);
+    vec4 _116 = _110;
+    gl_Position = _110;
+    _entryPointOutput_depth = _116.w;
 }
 
 

@@ -25,9 +25,12 @@
 #include "tool/assets/inflate.hpp"
 #include "tool/assets/model.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <map>
+#include <unordered_map>
 
 namespace tool::assets {
 
@@ -39,8 +42,8 @@ struct Prop {
   i64 i = 0;
   f64 d = 0;
   std::string s;
-  std::vector<f64> ad; // arrays 'f' e 'd'
-  std::vector<i64> ai; // arrays 'i', 'l', 'b'
+  std::vector<f32> ad; // arrays 'f' e 'd'
+  std::vector<i32> ai; // arrays 'i', 'l', 'b'
 };
 
 // No da arvore binaria do FBX: nome, propriedades e filhos.
@@ -158,8 +161,10 @@ private:
         const u32 len = static_cast<u32>(rdU(pos, 4));
         pos += 4;
         if (!need(len)) break;
-        if (!chargeBytes(len)) return false;
-        p.s.assign(reinterpret_cast<const char*>(&d_[pos]), len);
+        if (p.type == 'S' || len <= 4096u) { // pula blobs brutos grandes (ex.: Video embutido)
+          if (!chargeBytes(len)) return false;
+          p.s.assign(reinterpret_cast<const char*>(&d_[pos]), len);
+        }
         pos += len;
         return true;
       }
@@ -174,7 +179,7 @@ private:
         if ((enc != 0 && enc != 1) || !need(stored)) break;
         if (keepArrays || count <= 16) {
           size_t arrBytes = 0;
-          if (!checkedMul(static_cast<size_t>(count), 8u, arrBytes) || !chargeBytes(arrBytes)) return false;
+          if (!checkedMul(static_cast<size_t>(count), 4u, arrBytes) || !chargeBytes(arrBytes)) return false;
           const u8* src = &d_[pos];
           std::vector<u8> inflated;
           if (enc == 1) {
@@ -182,14 +187,16 @@ private:
             if (!zlibDecompress(src, static_cast<size_t>(clen), inflated, static_cast<size_t>(raw), &err) || inflated.size() != raw) { error = "FBX: array comprimido invalido (" + err + ")"; return false; }
             src = inflated.data();
           }
+          if (p.type == 'f' || p.type == 'd') p.ad.reserve(static_cast<size_t>(count));
+          else p.ai.reserve(static_cast<size_t>(count));
           for (u64 k = 0; k < count; ++k) {
             const u8* e = src + k * es;
             switch (p.type) {
               case 'f': { f32 v; std::memcpy(&v, e, 4); p.ad.push_back(v); break; }
-              case 'd': { f64 v; std::memcpy(&v, e, 8); p.ad.push_back(v); break; }
+              case 'd': { f64 v; std::memcpy(&v, e, 8); p.ad.push_back(static_cast<f32>(v)); break; }
               case 'i': { int32_t v; std::memcpy(&v, e, 4); p.ai.push_back(v); break; }
-              case 'l': { int64_t v; std::memcpy(&v, e, 8); p.ai.push_back(v); break; }
-              default: p.ai.push_back(*e); break;
+              case 'l': { int64_t v; std::memcpy(&v, e, 8); p.ai.push_back(static_cast<i32>(std::clamp<i64>(v, std::numeric_limits<i32>::min(), std::numeric_limits<i32>::max()))); break; }
+              default: p.ai.push_back(static_cast<i32>(*e)); break;
             }
           }
         }
@@ -285,12 +292,25 @@ inline ImportResult importFbx(const std::vector<u8>& bytes, const ImportOptions&
   const Node* conns = root.child("Connections");
   if (!objects) return failure("FBX sem no 'Objects'");
   std::map<i64, const Node*> geoNodes, matNodes;
+  std::map<i64, std::string> texPaths, videoPaths;
   std::map<i64, Model> models;
+  auto readTexPath = [](const Node& n) {
+    for (const char* k : {"RelativeFilename", "FileName"}) {
+      if (const Node* sub = n.child(k); sub && !sub->props.empty() && !sub->props[0].s.empty()) {
+        std::string s = sub->props[0].s;
+        for (char& c : s) if (c == '\\') c = '/';
+        return s;
+      }
+    }
+    return std::string{};
+  };
   for (const Node& o : objects->kids) {
     if (o.props.empty()) continue;
     const i64 id = o.props[0].i;
     if (o.name == "Geometry" && o.props.size() >= 3 && o.props[2].s == "Mesh") geoNodes[id] = &o;
     else if (o.name == "Material") matNodes[id] = &o;
+    else if (o.name == "Texture") texPaths[id] = readTexPath(o);
+    else if (o.name == "Video") videoPaths[id] = readTexPath(o);
     else if (o.name == "Model") {
       if (models.size() >= opt.limits.maxNodes) return failure("FBX com modelos demais", code::kImportLimit);
       Model m;
@@ -308,16 +328,40 @@ inline ImportResult importFbx(const std::vector<u8>& bytes, const ImportOptions&
       models[id] = std::move(m);
     }
   }
-  // ---- Connections: filho -> pai (OO = objeto-objeto) ----
+  // ---- Connections: filho -> pai (OO = objeto-objeto, OP = objeto-propriedade) ----
+  struct MatTextures { std::string albedo, normal, specular, emissive; };
+  struct OpTexLink { i64 tex, mat; std::string prop; };
+  std::map<i64, MatTextures> matTexs;
+  std::vector<OpTexLink> opTexLinks;
   if (conns)
     for (const Node& c : conns->kids) {
-      if (c.name != "C" || c.props.size() < 3 || c.props[0].s != "OO") continue;
+      if (c.name != "C" || c.props.size() < 3) continue;
+      const std::string& kind = c.props[0].s;
       const i64 child = c.props[1].i, parent = c.props[2].i;
-      auto pm = models.find(parent);
-      if (geoNodes.count(child) && pm != models.end()) pm->second.geoms.push_back(child);
-      else if (matNodes.count(child) && pm != models.end()) pm->second.materials.push_back(child);
-      else if (models.count(child)) models[child].parent = parent; // pai 0 = raiz da cena
+      if (kind == "OO") {
+        auto pm = models.find(parent);
+        if (geoNodes.count(child) && pm != models.end()) pm->second.geoms.push_back(child);
+        else if (matNodes.count(child) && pm != models.end()) pm->second.materials.push_back(child);
+        else if (models.count(child)) models[child].parent = parent; // pai 0 = raiz da cena
+        else if (auto vit = videoPaths.find(child); vit != videoPaths.end()) {
+          if (auto tit = texPaths.find(parent); tit != texPaths.end() && tit->second.empty()) tit->second = vit->second;
+        }
+      } else if (kind == "OP" && c.props.size() >= 4 && texPaths.count(child) && matNodes.count(parent)) {
+        opTexLinks.push_back({child, parent, c.props[3].s});
+      }
     }
+  auto assignMatTex = [](std::string& dst, const std::string& path) {
+    if (dst.empty() && !path.empty()) dst = path;
+  };
+  for (const auto& l : opTexLinks) {
+    const std::string& path = texPaths[l.tex];
+    if (path.empty()) continue;
+    MatTextures& mt = matTexs[l.mat];
+    if (l.prop == "DiffuseColor" || l.prop == "Diffuse" || l.prop == "BaseColor") assignMatTex(mt.albedo, path);
+    else if (l.prop == "NormalMap" || l.prop == "Bump" || l.prop == "Normal") assignMatTex(mt.normal, path);
+    else if (l.prop == "SpecularColor") assignMatTex(mt.specular, path);
+    else if (l.prop == "EmissiveColor") assignMatTex(mt.emissive, path);
+  }
 
   // Hierarquia: cada Model vira um no (ordem de visita: pai antes do filho). Raizes = modelos sem pai.
   // A transformacao de uma raiz inclui sceneRoot (escala da unidade e eixo "up" do arquivo).
@@ -345,37 +389,69 @@ inline ImportResult importFbx(const std::vector<u8>& bytes, const ImportOptions&
   for (i64 r : rootIds) if (!addNode(addNode, r, -1, 0)) return failure("FBX: hierarquia de modelos profunda demais ou com ciclo", code::kImportLimit);
   if (nodeOf.size() != models.size()) md.warnings.push_back("modelos em ciclo de hierarquia ignorados");
 
+  // Cache de geometrias ja parseadas por id FBX para compartilhar tool::Mesh entre nos instanciados.
+  struct CachedFbxPart { int slotKey = 0; std::shared_ptr<const Mesh> mesh; };
+  std::unordered_map<i64, std::vector<CachedFbxPart>> geomCache;
+  size_t warnNoVerts = 0, warnDroppedPolys = 0, warnNoNormals = 0, warnEmptyMeshes = 0, warnBadTris = 0;
+
   for (auto& [id, m] : models) {
     if (m.geoms.empty()) continue;
     const auto nit = nodeOf.find(id);
     if (nit == nodeOf.end()) continue;
     const int node = nit->second;
-    // Material do slot k do modelo (cor difusa); slot invalido cai no material padrao.
-    auto slotMaterial = [&](int k) {
-      Material mat;
+    // Material e texturas do slot k do modelo; slot invalido cai no material padrao.
+    auto applySlotMaterial = [&](int k, ModelPart& part) {
+      Material& mat = part.material;
+      mat = Material{};
       mat.albedo = {0.8f, 0.8f, 0.8f}; mat.metallic = 0.f; mat.roughness = 0.6f;
       if (k >= 0 && static_cast<size_t>(k) < m.materials.size()) {
-        const auto mit = matNodes.find(m.materials[static_cast<size_t>(k)]);
+        const i64 matId = m.materials[static_cast<size_t>(k)];
+        const auto mit = matNodes.find(matId);
         if (mit != matNodes.end()) {
           const Node* p70 = props70Of(*mit->second);
           const Vec3 dc = vec3P(p70, "DiffuseColor", vec3P(p70, "Diffuse", {0.8f, 0.8f, 0.8f}));
           const f32 df = static_cast<f32>(numP(p70, "DiffuseFactor", 1.0));
           mat.albedo = dc * df;
+          const Node* sn = findP(p70, "ShininessExponent");
+          if (!sn) sn = findP(p70, "Shininess");
+          if (sn && sn->props.size() > 4 && sn->props[4].d >= 0.0)
+            mat.roughness = std::clamp(std::sqrt(2.f / (static_cast<f32>(sn->props[4].d) + 2.f)), 0.04f, 1.f);
+          const Vec3 ec = vec3P(p70, "EmissiveColor", vec3P(p70, "Emissive", {0.f, 0.f, 0.f}));
+          const f32 ef = static_cast<f32>(numP(p70, "EmissiveFactor", 1.0));
+          if ((ec.x > 0.f || ec.y > 0.f || ec.z > 0.f) && ef > 0.f)
+            mat.emissive = {std::max(0.f, ec.x) * ef, std::max(0.f, ec.y) * ef, std::max(0.f, ec.z) * ef};
+        }
+        if (auto tit = matTexs.find(matId); tit != matTexs.end()) {
+          part.albedoTex = tit->second.albedo;
+          part.normalTex = tit->second.normal;
+          part.specularTex = tit->second.specular;
+          part.emissiveTex = tit->second.emissive;
         }
       }
-      return mat;
     };
     for (i64 gid : m.geoms) {
+      if (auto git = geomCache.find(gid); git != geomCache.end()) {
+        for (const auto& cp : git->second) {
+          ModelPart part;
+          part.name = git->second.size() > 1 ? m.name + "." + std::to_string(cp.slotKey) : m.name;
+          part.sharedMesh = cp.mesh;
+          applySlotMaterial(cp.slotKey, part);
+          part.node = node;
+          md.nodes[static_cast<size_t>(node)].parts.push_back(static_cast<int>(md.parts.size()));
+          md.parts.push_back(std::move(part));
+        }
+        continue;
+      }
       const Node& g = *geoNodes[gid];
       const Node *vn = g.child("Vertices"), *pn = g.child("PolygonVertexIndex");
-      if (!vn || !pn || vn->props.empty() || pn->props.empty()) { md.warnings.push_back("'" + m.name + "': geometria sem vertices/poligonos"); continue; }
-      const std::vector<f64>& V = vn->props[0].ad;
-      const std::vector<i64>& P = pn->props[0].ai;
+      if (!vn || !pn || vn->props.empty() || pn->props.empty()) { ++warnNoVerts; continue; }
+      const std::vector<f32>& V = vn->props[0].ad;
+      const std::vector<i32>& P = pn->props[0].ai;
       const size_t nCtrl = V.size() / 3;
       if (md.vertexCount() + P.size() > opt.limits.maxVertices) return failure("modelo excede o limite de vertices", code::kImportLimit);
 
       // Camada de atributo (normais/UV): como mapear "canto do poligono" -> valor.
-      struct Layer { std::string map, ref; const std::vector<f64>* data = nullptr; const std::vector<i64>* index = nullptr; };
+      struct Layer { std::string map, ref; const std::vector<f32>* data = nullptr; const std::vector<i32>* index = nullptr; };
       auto layer = [&](const char* nodeName, const char* dataName, const char* idxName) {
         Layer L;
         const Node* ln = g.child(nodeName);
@@ -401,7 +477,7 @@ inline ImportResult importFbx(const std::vector<u8>& bytes, const ImportOptions&
       };
 
       // Material de cada poligono (LayerElementMaterial): o valor e o slot na lista de materiais do modelo.
-      std::vector<i64> matIdx;
+      std::vector<i32> matIdx;
       std::string matMap;
       if (const Node* mln = g.child("LayerElementMaterial")) {
         if (auto* mp = mln->child("MappingInformationType"); mp && !mp->props.empty()) matMap = mp->props[0].s;
@@ -450,8 +526,8 @@ inline ImportResult importFbx(const std::vector<u8>& bytes, const ImportOptions&
           ++q;
         }
       }
-      if (droppedPolys) md.warnings.push_back("'" + m.name + "': " + std::to_string(droppedPolys) + " poligono(s) invalido(s) ignorado(s)");
-      if (!hasN) md.warnings.push_back("'" + m.name + "': sem normais no arquivo; calculadas por face");
+      if (droppedPolys) warnDroppedPolys += droppedPolys;
+      if (!hasN) ++warnNoNormals;
       // Uma sub-malha por material: se todos os triangulos usam o mesmo, a malha segue inteira (sem copia).
       std::map<int, Mesh> bySlot;
       bool oneSlot = true;
@@ -468,25 +544,37 @@ inline ImportResult importFbx(const std::vector<u8>& bytes, const ImportOptions&
             if (hasUv && 2 * static_cast<size_t>(c) + 1 < mesh.uv.size()) { dst.uv.push_back(mesh.uv[2 * c]); dst.uv.push_back(mesh.uv[2 * c + 1]); }
           }
         }
-      if (bySlot.empty()) md.warnings.push_back("'" + m.name + "': malha vazia ignorada");
+      if (bySlot.empty()) ++warnEmptyMeshes;
+      auto& cached = geomCache[gid];
       for (auto& [slotKey, sub] : bySlot) {
         const std::string partName = bySlot.size() > 1 ? m.name + "." + std::to_string(slotKey) : m.name;
-        if (!finalizeMesh(sub, md.warnings, partName, /*smooth=*/false)) { md.warnings.push_back("'" + partName + "': malha vazia ignorada"); continue; }
+        std::vector<std::string> partWarns;
+        const bool okMesh = finalizeMesh(sub, partWarns, partName, /*smooth=*/false);
+        if (!partWarns.empty()) ++warnBadTris;
+        if (!okMesh) { ++warnEmptyMeshes; continue; }
+        std::shared_ptr<const Mesh> shared = std::make_shared<Mesh>(std::move(sub));
+        cached.push_back({slotKey, shared});
         // A malha fica no espaco local do no (a hierarquia aplica a transformacao).
         ModelPart part;
         part.name = partName;
-        part.mesh = std::move(sub);
-        part.material = slotMaterial(slotKey);
+        part.sharedMesh = std::move(shared);
+        applySlotMaterial(slotKey, part);
         part.node = node;
         md.nodes[static_cast<size_t>(node)].parts.push_back(static_cast<int>(md.parts.size()));
         md.parts.push_back(std::move(part));
       }
     }
   }
+  const bool hasAnim = root.child("Takes") || objects->child("AnimationStack");
+  root = Node{};
   if (md.parts.empty()) return failure("o arquivo FBX nao tem malhas");
   normalizeNodes(md);
-  if (root.child("Takes") || objects->child("AnimationStack")) md.warnings.push_back("animacoes ignoradas (ainda nao suportadas)");
-  if (objects->child("Texture")) md.warnings.push_back("texturas ignoradas (so cor difusa por enquanto)");
+  if (warnNoVerts) md.warnings.push_back(std::to_string(warnNoVerts) + " geometria(s) sem vertices/poligonos ignorada(s)");
+  if (warnDroppedPolys) md.warnings.push_back(std::to_string(warnDroppedPolys) + " poligono(s) invalido(s) ignorado(s)");
+  if (warnNoNormals) md.warnings.push_back(std::to_string(warnNoNormals) + " malha(s) sem normais no arquivo; calculadas por face");
+  if (warnEmptyMeshes) md.warnings.push_back(std::to_string(warnEmptyMeshes) + " malha(s) vazia(s) ignorada(s)");
+  if (warnBadTris) md.warnings.push_back(std::to_string(warnBadTris) + " parte(s) com triangulos invalidos removidos");
+  if (hasAnim) md.warnings.push_back("animacoes ignoradas (ainda nao suportadas)");
   for (auto& w : md.warnings) debug().report(code::kImportWarn, Severity::Warning, "FBX: " + w);
   res.ok = true;
   return res;

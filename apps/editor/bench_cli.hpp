@@ -63,9 +63,11 @@ inline Options parse(int argc, char** argv) {
   // --instances N: cena de escala so para o RENDER (N entidades planas, sem fisica); --instance-mesh cube|sphere.
   if (const char* v_ = argValue(argc, argv, "--instances")) o.instanceCount = std::clamp<long long>(std::atoll(v_), 0, 1000000);
   if (const char* v_ = argValue(argc, argv, "--instance-mesh")) o.instanceShape = std::strcmp(v_, "sphere") == 0 ? 1 : 0;
+  // --bench-scene: mede a cena aberta como esta (sem criar objetos de teste); headless, so le o projeto e nao grava nada.
+  if (hasFlag(argc, argv, "--bench-scene")) o.benchScene = true;
   // --bench-render WxH: o benchmark headless chama renderView (Game) a cada quadro; sem isso nada e desenhado (sem paineis).
-  // Padrao 1280x720 com --instances; opt-in com --ecs. --bench-camera orbit: o olho gira 0,5 grau por quadro.
-  if (o.instanceCount > 0 || o.terrainPlanes > 0 || o.cloudsCount > 0 || o.crowdCount > 0) { o.benchRenderW = 1280; o.benchRenderH = 720; }
+  // Padrao 1280x720 com --instances/--bench-scene; opt-in com --ecs. --bench-camera orbit: o olho gira 0,5 grau por quadro.
+  if (o.instanceCount > 0 || o.terrainPlanes > 0 || o.cloudsCount > 0 || o.crowdCount > 0 || o.benchScene) { o.benchRenderW = 1280; o.benchRenderH = 720; }
   if (const char* v_ = argValue(argc, argv, "--bench-render")) {
     int rw = 0, rh = 0;
     if (std::sscanf(v_, "%dx%d", &rw, &rh) == 2 && rw >= 32 && rh >= 18) { o.benchRenderW = std::min(rw, 7680); o.benchRenderH = std::min(rh, 4320); }
@@ -75,8 +77,6 @@ inline Options parse(int argc, char** argv) {
   // para medir o custo de recriar os alvos da GPU a cada resize.
   if (const char* v_ = argValue(argc, argv, "--bench-resize")) o.benchResizeN = std::clamp(std::atoi(v_), 0, 100000);
   if (const char* v_ = argValue(argc, argv, "--bench-camera")) o.benchOrbit = std::strcmp(v_, "orbit") == 0;
-  // --bench-scene: mede a cena aberta como esta (sem criar objetos de teste); headless, so le o projeto e nao grava nada.
-  if (hasFlag(argc, argv, "--bench-scene")) o.benchScene = true;
   if (const char* v_ = argValue(argc, argv, "--project")) o.projectArg = v_;   // --project <pasta>: abre esse projeto direto
   if (const char* v_ = argValue(argc, argv, "--preset")) o.graphicsPreset = std::atoi(v_);   // --preset N: teste visual com outro preset
   if (const char* v_ = argValue(argc, argv, "--api")) o.startApi = std::strcmp(v_, "vulkan") == 0 ? 1 : std::strcmp(v_, "opengl") == 0 ? 2 : std::strcmp(v_, "d3d12") == 0 ? 3 : std::strcmp(v_, "d3d11") == 0 ? 4 : 0;

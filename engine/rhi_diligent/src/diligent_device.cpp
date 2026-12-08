@@ -28,6 +28,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -60,13 +61,26 @@ dl::TEXTURE_FORMAT toDl(Format f) {
   case Format::D32F: return dl::TEX_FORMAT_D32_FLOAT;
   case Format::D24S8: return dl::TEX_FORMAT_D24_UNORM_S8_UINT;
   case Format::BC1_UNORM: return dl::TEX_FORMAT_BC1_UNORM;
+  case Format::BC3_UNORM: return dl::TEX_FORMAT_BC3_UNORM;
   case Format::BC4_UNORM: return dl::TEX_FORMAT_BC4_UNORM;
+  case Format::BC5_UNORM: return dl::TEX_FORMAT_BC5_UNORM;
   case Format::R8: return dl::TEX_FORMAT_R8_UNORM;
   case Format::R11G11B10F: return dl::TEX_FORMAT_R11G11B10_FLOAT;
   case Format::RG16F: return dl::TEX_FORMAT_RG16_FLOAT;
   case Format::None: return dl::TEX_FORMAT_UNKNOWN;
   }
   return dl::TEX_FORMAT_UNKNOWN;
+}
+
+// Bytes por bloco 4x4 para formatos comprimidos BC; 0 para formatos nao comprimidos.
+u32 bcBlockBytes(Format f) {
+  switch (f) {
+  case Format::BC1_UNORM:
+  case Format::BC4_UNORM: return 8u;
+  case Format::BC3_UNORM:
+  case Format::BC5_UNORM: return 16u;
+  default: return 0u;
+  }
 }
 
 class DiligentCommands;
@@ -99,6 +113,11 @@ public:
   dl::RefCntAutoPtr<dl::IFence> frameFence_;
   dl::Uint64 frameFenceValue_ = 0;
   std::string adapter;
+  std::vector<std::string> tlasInstNames_;
+  dl::RefCntAutoPtr<dl::IBuffer> tlasInstBuf_, tlasScratchBuf_, blasScratchBuf_;
+  dl::Uint64 tlasInstCap_ = 0, tlasScratchCap_ = 0, blasScratchCap_ = 0;
+  struct TlasMeta { u32 lastCount = 0; u64 lastHash = 0; };
+  std::unordered_map<u32, TlasMeta> tlasMeta_;
 
   // Destroi na ordem certa: termina o que esta na fila, solta os recursos e SO ENTAO a swapchain, o contexto e o dispositivo.
   // Com a swapchain na janela principal do editor (UI no Diligent), a troca de API cria a nova swapchain na MESMA janela logo
@@ -108,6 +127,9 @@ public:
     for (auto& s : gpuSlots_) { s.samples.clear(); s.used = 0; }
     externalNudge.Release();
     texViews_.clear(); graveyard_.clear(); pipelines_.clear(); objs_.clear();
+    tlasMeta_.clear(); tlasInstNames_.clear();
+    tlasInstBuf_.Release(); tlasScratchBuf_.Release(); blasScratchBuf_.Release();
+    tlasInstCap_ = tlasScratchCap_ = blasScratchCap_ = 0;
     staging_.Release(); readBufStaging_.Release(); readBufStagingCap_ = 0; asyncSlots_.clear(); fence_.Release(); frameFence_.Release();
     if (device) device->IdleGPU();
     swapchain.Release();
@@ -183,12 +205,13 @@ public:
     if (d.storage && !isDepth) td.BindFlags |= dl::BIND_UNORDERED_ACCESS; // imagem de armazenamento (VK_IMAGE_USAGE_STORAGE_BIT)
     td.Usage = dl::USAGE_DEFAULT;
     if (d.renderTarget || isDepth) { td.ClearValue.Format = td.Format; if (isDepth) { td.ClearValue.DepthStencil.Depth = 1.f; } }
-    const bool isBc = d.format == Format::BC1_UNORM || d.format == Format::BC4_UNORM;
+    const u32 bcBytes = bcBlockBytes(d.format);
+    const bool isBc = bcBytes > 0u;
     dl::RefCntAutoPtr<dl::ITexture> t;
     if (data && isBc) {
       dl::TextureSubResData sub;
       sub.pData = data;
-      sub.Stride = static_cast<dl::Uint64>((d.width + 3u) / 4u) * 8u;   // BC1/BC4: 8 bytes por bloco 4x4
+      sub.Stride = static_cast<dl::Uint64>((d.width + 3u) / 4u) * bcBytes;
       dl::TextureData initData{&sub, 1};
       device->CreateTexture(td, &initData, &t);
     } else {
@@ -262,13 +285,14 @@ public:
     td.BindFlags = dl::BIND_SHADER_RESOURCE;
     if (d.storage) td.BindFlags |= dl::BIND_UNORDERED_ACCESS;
     td.Usage = dl::USAGE_DEFAULT;
-    const bool isBc = d.format == Format::BC1_UNORM || d.format == Format::BC4_UNORM;
+    const u32 bcBytes = bcBlockBytes(d.format);
+    const bool isBc = bcBytes > 0u;
     const u32 bpp = (d.format == Format::R8) ? 1u : (d.format == Format::RGBA16F ? 8u : 4u);
     std::vector<dl::TextureSubResData> subs(mips);
     for (u32 m = 0; m < mips; ++m) {
       const u32 mw = std::max(1u, d.width >> m);
       subs[m].pData = subData[m];
-      subs[m].Stride = isBc ? (static_cast<dl::Uint64>((mw + 3u) / 4u) * 8u) : (static_cast<dl::Uint64>(mw) * bpp);
+      subs[m].Stride = isBc ? (static_cast<dl::Uint64>((mw + 3u) / 4u) * bcBytes) : (static_cast<dl::Uint64>(mw) * bpp);
       subs[m].DepthStride = 0;
     }
     dl::TextureData initData{subs.data(), mips};
@@ -346,9 +370,7 @@ public:
       PipelineData pd;
       cpso->CreateShaderResourceBinding(&pd.srb, true);
       pd.compute = true;
-      pd.uniformNames = d.uniformNames; pd.storageNames = d.storageNames; pd.storageRWNames = d.storageRWNames;
-      pd.accelNames = d.accelNames;
-      pd.textureNames = d.textureNames;   // texturas lidas no compute (SRV, Texture2D.Load): usadas pela piramide HiZ
+      cachePipelineVars(pd, d);
       pipelines_[h.index] = std::move(pd);
       return h;
     }
@@ -420,7 +442,7 @@ public:
     put(h.index, Kind::Pipeline, pso, 0);
     PipelineData pd;
     pso->CreateShaderResourceBinding(&pd.srb, true);
-    pd.uniformNames = d.uniformNames; pd.textureNames = d.textureNames; pd.storageNames = d.storageNames;
+    cachePipelineVars(pd, d);
     pipelines_[h.index] = std::move(pd);
     return h;
   }
@@ -452,7 +474,7 @@ public:
     }
     if (auto it = objs_.find(h.index); it != objs_.end()) { g.obj = std::move(it->second); objs_.erase(it); }
     if (auto it = pipelines_.find(h.index); it != pipelines_.end()) { g.pipe = std::move(it->second.srb); pipelines_.erase(it); }
-    sizes_.erase(h.index); kinds_.erase(h.index);
+    sizes_.erase(h.index); kinds_.erase(h.index); tlasMeta_.erase(h.index);
     graveyard_.push_back(std::move(g));
     ids_.destroy(h);
   }
@@ -552,11 +574,36 @@ public:
     return dst;
   }
 
+  // Garante buffer persistente de RT com capacidade >= need (crescimento 1.5x; o antigo vai ao cemiterio).
+  dl::IBuffer* ensureRtBuffer(dl::RefCntAutoPtr<dl::IBuffer>& buf, dl::Uint64& cap, dl::Uint64 need,
+                             const char* name, dl::BIND_FLAGS bindFlags) {
+    const dl::Uint64 req = std::max<dl::Uint64>(need, 256u);
+    if (buf && cap >= req) return buf.RawPtr();
+    dl::Uint64 newCap = req;
+    if (cap > 0) {
+      const dl::Uint64 half = cap >> 1;
+      const dl::Uint64 grown = (cap <= UINT64_MAX - half) ? (cap + half) : req;
+      newCap = std::max(req, grown);
+    }
+    dl::BufferDesc bd;
+    bd.Name = name;
+    bd.Size = newCap;
+    bd.BindFlags = bindFlags;
+    bd.Usage = dl::USAGE_DEFAULT;
+    dl::RefCntAutoPtr<dl::IBuffer> next;
+    device->CreateBuffer(bd, nullptr, &next);
+    if (!next) return nullptr;
+    if (buf) deferRelease(buf.RawPtr());
+    buf = std::move(next);
+    cap = newCap;
+    return buf.RawPtr();
+  }
+
   // Segura um objeto usado por comandos ja gravados ate kGraveFrames quadros depois (mesmo cemiterio de destroy()).
   void deferRelease(dl::IDeviceObject* o) { if (!o) return; Grave g; g.obj = o; g.frame = frameNo_; graveyard_.push_back(std::move(g)); }
 
   // BLAS: constroi uma geometria de triangulos a partir dos buffers do renderer. Nao espera a GPU: a construcao segue na fila
-  // (os buffers temporarios ficam no cemiterio). Devolve nulo se o dispositivo nao suporta ray tracing ou se algo falhar.
+  // (as copias temporarias de geometria ficam no cemiterio). Devolve nulo se o dispositivo nao suporta ray tracing ou se algo falhar.
   AccelId buildBlas(const AccelGeometry& g) override {
     if (!supportsRayTracing()) return kNullHandle;
     auto* vb = obj<dl::IBuffer>(g.vertices, Kind::Buffer);
@@ -589,7 +636,8 @@ public:
     device->CreateBLAS(bd, &blas);
     if (!blas) { debug().report("TOOL-E161", Severity::Error, "falha ao criar o BLAS na GPU"); return kNullHandle; }
 
-    auto scratch = rtBuffer(static_cast<size_t>(blas->GetScratchBufferSizes().Build), dl::BIND_NONE);
+    auto* scratch = ensureRtBuffer(blasScratchBuf_, blasScratchCap_, blas->GetScratchBufferSizes().Build,
+                                   "tool blas scratch", dl::BIND_RAY_TRACING);
     if (!scratch) { debug().report("TOOL-E161", Severity::Error, "falha ao criar o buffer de escala do BLAS"); return kNullHandle; }
     dl::BLASBuildTriangleData td;
     td.GeometryName = "tool";
@@ -607,6 +655,7 @@ public:
     ba.pBLAS = blas;
     ba.BLASTransitionMode = dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
     ba.GeometryTransitionMode = dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+    ba.ScratchBufferTransitionMode = dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
     ba.pTriangleData = &td;
     ba.TriangleDataCount = 1;
     ba.pScratchBuffer = scratch;
@@ -614,49 +663,69 @@ public:
     // A construcao deixa os buffers de origem em BUILD_AS_READ: devolve ja para vertice/indice, fora de qualquer render pass.
     if (vbRt) transitionAfterCopy(vb);
     if (ib && ibRt) transitionAfterCopy(ib);
-    // Sem WaitForIdle (Q-004): a escala e as copias de geometria ficam no cemiterio ate os quadros em voo terminarem.
-    deferRelease(scratch); if (!vbRt) deferRelease(rv); if (ib && !ibRt) deferRelease(ri);
+    // Sem WaitForIdle (Q-004): copias temporarias de geometria ficam no cemiterio ate os quadros em voo terminarem.
+    if (!vbRt) deferRelease(rv); if (ib && !ibRt) deferRelease(ri);
 
     Handle h = ids_.create();
     put(h.index, Kind::Blas, blas.RawPtr(), 0);
     return h;
   }
 
-  // TLAS: instancias apontando para BLAS criados por buildBlas. Com `reuse` valido, reconstroi o TLAS existente (mesmo handle):
-  // e o caminho para cenas que mudam de transformacao, ja que o TLAS e refeito a cada chamada. Nao espera a GPU.
+  // TLAS: instancias apontando para BLAS criados por buildBlas. Com `reuse` valido, atualiza (Update=true quando count/BLAS/masks
+  // coincidem) ou reconstroi o TLAS existente (mesmo handle). Nao espera a GPU.
   AccelId buildTlas(const AccelInstance* inst, u32 count, AccelId reuse) override {
     if (!supportsRayTracing() || !inst || count == 0) return kNullHandle;
+    if (count > tlasInstNames_.size()) {
+      const size_t oldSz = tlasInstNames_.size();
+      tlasInstNames_.resize(count);
+      for (size_t i = oldSz; i < count; ++i) tlasInstNames_[i] = "tool inst " + std::to_string(i);
+    }
     std::vector<dl::TLASBuildInstanceData> data(count);
+    u64 blasHash = 14695981039346656037ull;
+    auto mix64 = [&](u64 v) {
+      blasHash ^= v;
+      blasHash *= 1099511628211ull;
+    };
     // O Diligent (D3D12) localiza cada instancia pelo nome (GetInstanceDesc(InstanceName)): nomes iguais fazem todas as
     // instancias caírem na mesma entrada e as outras serem sobrescritas. Por isso cada uma recebe um nome proprio.
-    std::vector<std::string> names(count);
     for (u32 i = 0; i < count; ++i) {
       auto* blas = obj<dl::IBottomLevelAS>(inst[i].blas, Kind::Blas);
       if (!blas) { debug().report("TOOL-E162", Severity::Error, "instancia do TLAS com BLAS invalido"); return kNullHandle; }
-      names[i] = "tool inst " + std::to_string(i);
-      data[i].InstanceName = names[i].c_str();
+      data[i].InstanceName = tlasInstNames_[i].c_str();
       data[i].pBLAS = blas;
       // Matriz 3x4 linha-maior (mesma ordem de InstanceMatrix::data[3][4] do Diligent).
       std::memcpy(data[i].Transform.data, inst[i].transform, sizeof(float) * 12);
       data[i].CustomId = inst[i].userId & 0xFFFFFFu;
       data[i].Mask = 0xFF;
+      mix64((static_cast<u64>(inst[i].blas.index) << 32) | static_cast<u64>(inst[i].blas.generation));
+      mix64(static_cast<u64>(reinterpret_cast<uintptr_t>(blas)));
+      mix64((static_cast<u64>(data[i].Mask) << 8) | static_cast<u64>(data[i].Flags));
     }
 
     dl::RefCntAutoPtr<dl::ITopLevelAS> tlas;
+    bool canUpdate = false;
     if (!reuse.isNull()) {
       tlas = obj<dl::ITopLevelAS>(reuse, Kind::Tlas);
       if (!tlas || tlas->GetDesc().MaxInstanceCount < count) { debug().report("TOOL-E162", Severity::Error, "TLAS para reconstruir invalido ou pequeno demais"); return kNullHandle; }
+      auto it = tlasMeta_.find(reuse.index);
+      canUpdate = it != tlasMeta_.end()
+          && it->second.lastCount == count
+          && it->second.lastHash == blasHash
+          && (tlas->GetDesc().Flags & dl::RAYTRACING_BUILD_AS_ALLOW_UPDATE) != 0;
     } else {
       dl::TopLevelASDesc td;
       td.Name = "tool tlas";
       td.MaxInstanceCount = count;
-      td.Flags = dl::RAYTRACING_BUILD_AS_PREFER_FAST_TRACE;
+      td.Flags = dl::RAYTRACING_BUILD_AS_PREFER_FAST_TRACE | dl::RAYTRACING_BUILD_AS_ALLOW_UPDATE;
       device->CreateTLAS(td, &tlas);
       if (!tlas) { debug().report("TOOL-E161", Severity::Error, "falha ao criar o TLAS na GPU"); return kNullHandle; }
     }
 
-    auto instBuf = rtBuffer(static_cast<size_t>(count) * dl::TLAS_INSTANCE_DATA_SIZE, dl::BIND_NONE);
-    auto scratch = rtBuffer(static_cast<size_t>(tlas->GetScratchBufferSizes().Build), dl::BIND_NONE);
+    const auto scratchSizes = tlas->GetScratchBufferSizes();
+    const dl::Uint64 instNeed = static_cast<dl::Uint64>(count) * dl::TLAS_INSTANCE_DATA_SIZE;
+    const dl::Uint64 scratchNeed = std::max(scratchSizes.Build, scratchSizes.Update);
+    auto* instBuf = ensureRtBuffer(tlasInstBuf_, tlasInstCap_, instNeed, "tool tlas inst buf", dl::BIND_RAY_TRACING);
+    auto* scratch = ensureRtBuffer(tlasScratchBuf_, tlasScratchCap_, scratchNeed, "tool tlas scratch", dl::BIND_RAY_TRACING);
     if (!instBuf || !scratch) { debug().report("TOOL-E161", Severity::Error, "falha ao criar buffers do TLAS"); return kNullHandle; }
     dl::BuildTLASAttribs ta;
     ta.pTLAS = tlas;
@@ -667,13 +736,17 @@ public:
     ta.pInstanceBuffer = instBuf;
     ta.InstanceBufferTransitionMode = dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
     ta.pScratchBuffer = scratch;
+    ta.ScratchBufferTransitionMode = dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+    ta.Update = canUpdate;
     ctx->BuildTLAS(ta);
-    // Sem WaitForIdle (Q-004): buffer de instancias e escala vivem no cemiterio ate a GPU terminar de le-los.
-    deferRelease(instBuf); deferRelease(scratch);
 
-    if (!reuse.isNull()) return reuse;
+    if (!reuse.isNull()) {
+      tlasMeta_[reuse.index] = {count, blasHash};
+      return reuse;
+    }
     Handle h = ids_.create();
     put(h.index, Kind::Tlas, tlas.RawPtr(), 0);
+    tlasMeta_[h.index] = {count, blasHash};
     return h;
   }
 
@@ -820,6 +893,21 @@ public:
     case dl::TEX_FORMAT_RGBA8_UNORM_SRGB: return Format::RGBA8_SRGB;
     default: return Format::RGBA8;
     }
+  }
+  // Tamanho real (px) da textura do backbuffer atual (ou da swapchain).
+  void backbufferSize(u32& w, u32& h) const override {
+    if (!swapchain) { w = h = 0; return; }
+    if (auto* rtv = swapchain->GetCurrentBackBufferRTV()) {
+      if (auto* tex = rtv->GetTexture()) {
+        const auto& td = tex->GetDesc();
+        w = static_cast<u32>(td.Width);
+        h = static_cast<u32>(td.Height);
+        return;
+      }
+    }
+    const auto& sd = swapchain->GetDesc();
+    w = static_cast<u32>(sd.Width);
+    h = static_cast<u32>(sd.Height);
   }
   // Redimensiona a swapchain. Devolve false se nao houver swapchain.
   bool resizeSwapchain(u32 w, u32 h) override { if (!swapchain) return false; swapchain->Resize(w, h); return true; }
@@ -995,8 +1083,49 @@ public:
     auto it = objs_.find(h.index);
     return it == objs_.end() ? nullptr : static_cast<T*>(it->second.RawPtr());
   }
-  // Dados de um pipeline: SRB e nomes dos slots de uniform, textura e storage.
-  struct PipelineData { dl::RefCntAutoPtr<dl::IShaderResourceBinding> srb; std::vector<std::string> uniformNames, textureNames, storageNames, storageRWNames, accelNames; bool compute = false; };
+  // Dados de um pipeline: SRB e ponteiros de variaveis cacheados por slot (VS, PS, CS).
+  struct PipelineData {
+    dl::RefCntAutoPtr<dl::IShaderResourceBinding> srb;
+    std::vector<std::array<dl::IShaderResourceVariable*, 3>> uniformVars;
+    std::vector<std::array<dl::IShaderResourceVariable*, 3>> storageVars;
+    std::vector<dl::IShaderResourceVariable*> textureVars;
+    std::vector<dl::IShaderResourceVariable*> storageRWVars;
+    std::vector<dl::IShaderResourceVariable*> accelVars;
+    bool compute = false;
+  };
+  static void cachePipelineVars(PipelineData& pd, const PipelineDesc& d) {
+    auto var = [&](dl::SHADER_TYPE st, const std::string& name) -> dl::IShaderResourceVariable* {
+      return pd.srb ? pd.srb->GetVariableByName(st, name.c_str()) : nullptr;
+    };
+    pd.uniformVars.resize(d.uniformNames.size());
+    for (size_t i = 0; i < d.uniformNames.size(); ++i) {
+      if (pd.compute) pd.uniformVars[i][2] = var(dl::SHADER_TYPE_COMPUTE, d.uniformNames[i]);
+      else {
+        pd.uniformVars[i][0] = var(dl::SHADER_TYPE_VERTEX, d.uniformNames[i]);
+        pd.uniformVars[i][1] = var(dl::SHADER_TYPE_PIXEL, d.uniformNames[i]);
+      }
+    }
+    pd.storageVars.resize(d.storageNames.size());
+    for (size_t i = 0; i < d.storageNames.size(); ++i) {
+      if (pd.compute) pd.storageVars[i][2] = var(dl::SHADER_TYPE_COMPUTE, d.storageNames[i]);
+      else {
+        pd.storageVars[i][0] = var(dl::SHADER_TYPE_VERTEX, d.storageNames[i]);
+        pd.storageVars[i][1] = var(dl::SHADER_TYPE_PIXEL, d.storageNames[i]);
+      }
+    }
+    pd.textureVars.resize(d.textureNames.size());
+    const dl::SHADER_TYPE texStage = pd.compute ? dl::SHADER_TYPE_COMPUTE : dl::SHADER_TYPE_PIXEL;
+    for (size_t i = 0; i < d.textureNames.size(); ++i)
+      pd.textureVars[i] = var(texStage, d.textureNames[i]);
+    if (pd.compute) {
+      pd.storageRWVars.resize(d.storageRWNames.size());
+      for (size_t i = 0; i < d.storageRWNames.size(); ++i)
+        pd.storageRWVars[i] = var(dl::SHADER_TYPE_COMPUTE, d.storageRWNames[i]);
+      pd.accelVars.resize(d.accelNames.size());
+      for (size_t i = 0; i < d.accelNames.size(); ++i)
+        pd.accelVars[i] = var(dl::SHADER_TYPE_COMPUTE, d.accelNames[i]);
+    }
+  }
 
   // Compute so existe nos backends que o Diligent suporta de verdade; OpenGL antes do 4.3 e GLES 3.0 nao tem.
   bool supportsCompute() const override {
@@ -1236,25 +1365,22 @@ public:
     d_.ctx->SetIndexBuffer(buf, 0, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     ib_ = true;
   }
-  // Liga o buffer uniforme ao nome do slot em VS e PS. Exige setPipeline antes.
+  // Liga o buffer uniforme ao slot em VS/PS ou CS (O(1) via cache do SRB). Exige setPipeline antes.
   void setUniform(u32 slot, BufferId b) override {
     if (!okBind()) return;
     auto* buf = d_.obj<dl::IBuffer>(b, DiligentDevice::Kind::Buffer);
     if (!buf) { d_.err("uniform buffer invalido"); return; }
-    if (!pipe_ || slot >= pipe_->uniformNames.size()) { d_.err("setUniform: slot sem nome (defina PipelineDesc::uniformNames e chame setPipeline antes)"); return; }
-    for (auto st : {dl::SHADER_TYPE_VERTEX, dl::SHADER_TYPE_PIXEL, dl::SHADER_TYPE_COMPUTE}) // GetVariableByName devolve nulo no estagio que nao existe
-      if (pipe_->compute != (st != dl::SHADER_TYPE_COMPUTE))
-      if (auto* var = pipe_->srb->GetVariableByName(st, pipe_->uniformNames[slot].c_str())) var->Set(buf);
+    if (!pipe_ || slot >= pipe_->uniformVars.size()) { d_.err("setUniform: slot sem nome (defina PipelineDesc::uniformNames e chame setPipeline antes)"); return; }
+    for (auto* var : pipe_->uniformVars[slot])
+      if (var) var->Set(buf);
   }
-  // Liga a textura ao nome do slot no pixel shader. Exige setPipeline antes.
+  // Liga a textura ao slot no pixel shader (ou compute). Exige setPipeline antes.
   void setTexture(u32 slot, TextureId t) override {
     if (!okBind()) return;
     auto* tex = d_.obj<dl::ITexture>(t, DiligentDevice::Kind::Texture);
     if (!tex) { d_.err("textura invalida"); return; }
-    if (!pipe_ || slot >= pipe_->textureNames.size()) { d_.err("setTexture: slot sem nome (defina PipelineDesc::textureNames e chame setPipeline antes)"); return; }
-    // Grafico: pixel shader. Compute: o proprio CS (leitura por Load; a textura precisa ser renderTarget/leitura, nao profundidade).
-    const dl::SHADER_TYPE st = pipe_->compute ? dl::SHADER_TYPE_COMPUTE : dl::SHADER_TYPE_PIXEL;
-    if (auto* var = pipe_->srb->GetVariableByName(st, pipe_->textureNames[slot].c_str())) var->Set(tex->GetDefaultView(dl::TEXTURE_VIEW_SHADER_RESOURCE));
+    if (!pipe_ || slot >= pipe_->textureVars.size()) { d_.err("setTexture: slot sem nome (defina PipelineDesc::textureNames e chame setPipeline antes)"); return; }
+    if (auto* var = pipe_->textureVars[slot]) var->Set(tex->GetDefaultView(dl::TEXTURE_VIEW_SHADER_RESOURCE));
   }
   // Liga textura + sampler (view clonada em cache por par textura/sampler). Sampler nulo cai em setTexture.
   void setTextureSampler(u32 slot, TextureId t, SamplerId s) override {
@@ -1264,38 +1390,33 @@ public:
     if (!tex) { d_.err("textura invalida"); return; }
     auto* samp = d_.obj<dl::ISampler>(s, DiligentDevice::Kind::Sampler);
     if (!samp) { d_.err("sampler invalido"); return; }
-    if (!pipe_ || slot >= pipe_->textureNames.size()) {
+    if (!pipe_ || slot >= pipe_->textureVars.size()) {
       d_.err("setTextureSampler: slot sem nome (defina PipelineDesc::textureNames e chame setPipeline antes)");
       return;
     }
-    const dl::SHADER_TYPE st = pipe_->compute ? dl::SHADER_TYPE_COMPUTE : dl::SHADER_TYPE_PIXEL;
-    if (auto* var = pipe_->srb->GetVariableByName(st, pipe_->textureNames[slot].c_str())) {
+    if (auto* var = pipe_->textureVars[slot]) {
       if (auto* view = d_.textureSamplerView(t.index, tex, s.index, samp)) var->Set(view);
     }
   }
-  // Liga o buffer como SRV de StructuredBuffer ao nome do slot em VS e PS.
+  // Liga o buffer como SRV de StructuredBuffer ao slot em VS/PS ou CS.
   void setStorage(u32 slot, BufferId b) override {
     if (!okBind()) return;
     auto* buf = d_.obj<dl::IBuffer>(b, DiligentDevice::Kind::Buffer);
     if (!buf) { d_.err("storage buffer invalido"); return; }
-    if (!pipe_ || slot >= pipe_->storageNames.size()) { d_.err("setStorage: slot sem nome (defina PipelineDesc::storageNames e chame setPipeline antes)"); return; }
-    // Grafico: VS e PS. Compute: so o CS.
-    const dl::SHADER_TYPE sts[] = {dl::SHADER_TYPE_VERTEX, dl::SHADER_TYPE_PIXEL, dl::SHADER_TYPE_COMPUTE};
-    for (dl::SHADER_TYPE st : sts) {
-      if (pipe_->compute != (st == dl::SHADER_TYPE_COMPUTE)) continue;
-      if (auto* var = pipe_->srb->GetVariableByName(st, pipe_->storageNames[slot].c_str()))
-        var->Set(buf->GetDefaultView(dl::BUFFER_VIEW_SHADER_RESOURCE));
-    }
+    if (!pipe_ || slot >= pipe_->storageVars.size()) { d_.err("setStorage: slot sem nome (defina PipelineDesc::storageNames e chame setPipeline antes)"); return; }
+    auto* view = buf->GetDefaultView(dl::BUFFER_VIEW_SHADER_RESOURCE);
+    for (auto* var : pipe_->storageVars[slot])
+      if (var) var->Set(view);
   }
-  // Liga o buffer como UAV (escrita pela GPU) ao nome do slot no compute shader.
+  // Liga o buffer como UAV (escrita pela GPU) ao slot no compute shader.
   void setStorageRW(u32 slot, BufferId b) override {
     if (!okBind()) return;
     auto* buf = d_.obj<dl::IBuffer>(b, DiligentDevice::Kind::Buffer);
     if (!buf) { d_.err("storageRW buffer invalido"); return; }
-    if (!pipe_ || !pipe_->compute || slot >= pipe_->storageRWNames.size()) { d_.err("setStorageRW: exige pipeline de compute e slot nomeado (PipelineDesc::storageRWNames)"); return; }
+    if (!pipe_ || !pipe_->compute || slot >= pipe_->storageRWVars.size()) { d_.err("setStorageRW: exige pipeline de compute e slot nomeado (PipelineDesc::storageRWNames)"); return; }
     auto* view = buf->GetDefaultView(dl::BUFFER_VIEW_UNORDERED_ACCESS);
     if (!view) { d_.err("setStorageRW: buffer sem UAV (use BufferUsage::StorageRW ou Indirect)"); return; }
-    if (auto* var = pipe_->srb->GetVariableByName(dl::SHADER_TYPE_COMPUTE, pipe_->storageRWNames[slot].c_str())) {
+    if (auto* var = pipe_->storageRWVars[slot]) {
       var->Set(view);
       const auto bf = buf->GetDesc().BindFlags;
       if ((bf & (dl::BIND_VERTEX_BUFFER | dl::BIND_INDIRECT_DRAW_ARGS)) && uavPostCount_ < 4) uavPost_[uavPostCount_++] = buf;
@@ -1306,8 +1427,8 @@ public:
     if (!okBind()) return;
     auto* tlas = d_.obj<dl::ITopLevelAS>(a, DiligentDevice::Kind::Tlas);
     if (!tlas) { d_.err("setAccel: TLAS invalido"); return; }
-    if (!pipe_ || !pipe_->compute || slot >= pipe_->accelNames.size()) { d_.err("setAccel: exige pipeline de compute e slot nomeado (PipelineDesc::accelNames)"); return; }
-    if (auto* var = pipe_->srb->GetVariableByName(dl::SHADER_TYPE_COMPUTE, pipe_->accelNames[slot].c_str())) var->Set(tlas);
+    if (!pipe_ || !pipe_->compute || slot >= pipe_->accelVars.size()) { d_.err("setAccel: exige pipeline de compute e slot nomeado (PipelineDesc::accelNames)"); return; }
+    if (auto* var = pipe_->accelVars[slot]) var->Set(tlas);
     else d_.err("setAccel: nome nao encontrado no shader");
   }
   // Despacha o compute: o Commit com TRANSITION leva os UAVs/SRVs ao estado certo (barreira automatica).
@@ -1353,8 +1474,8 @@ public:
     auto* buf = d_.obj<dl::IBuffer>(args, DiligentDevice::Kind::Buffer);
     if (!buf) { d_.err("buffer de argumentos indiretos invalido"); return; }
     d_.ctx->CommitShaderResources(pipe_->srb, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    // Teste diagnostico / seguranca: 1 draw indireto por chamada para isolar hang de MDI no driver Vulkan AMD.
-    const u32 maxPerCall = 1u;
+    // No Vulkan, 1 draw indireto por chamada protege contra hang de MDI no driver AMD; nos demais backends (D3D12) executa em 1 chamada.
+    const u32 maxPerCall = (d_.kind == Backend::Vulkan) ? 1u : drawCount;
     u32 done = 0;
     while (done < drawCount) {
       const u32 batch = std::min(drawCount - done, maxPerCall);
@@ -1378,12 +1499,14 @@ public:
     vp.Width = static_cast<float>(w); vp.Height = static_cast<float>(h); vp.MinDepth = 0.f; vp.MaxDepth = 1.f;
     d_.ctx->SetViewports(1, &vp, targetW_, targetH_); // o viewport nao mexe no scissor: ele continua no alvo inteiro
   }
-  // Confirma os recursos do SRB e desenha n indices com inst instancias.
-  void drawIndexed(u32 n, u32 inst) override {
+  // Confirma os recursos do SRB e desenha n indices com inst instancias (a partir de firstInstance).
+  void drawIndexed(u32 n, u32 inst) override { drawIndexed(n, inst, 0); }
+  void drawIndexed(u32 n, u32 inst, u32 firstInstance) override {
     if (!check()) return;
     if (!pipe_ || !vb_ || !ib_) { d_.err("draw sem pipeline/vertex/index buffer"); return; }
     d_.ctx->CommitShaderResources(pipe_->srb, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    dl::DrawIndexedAttribs da; da.IndexType = dl::VT_UINT32; da.NumIndices = n; da.NumInstances = inst; da.Flags = dl::DRAW_FLAG_VERIFY_ALL;
+    dl::DrawIndexedAttribs da; da.IndexType = dl::VT_UINT32; da.NumIndices = n; da.NumInstances = inst;
+    da.FirstInstanceLocation = firstInstance; da.Flags = dl::DRAW_FLAG_VERIFY_ALL;
     d_.ctx->DrawIndexed(da);
     ++d_.stats_.draws; d_.stats_.triangles += (n / 3) * inst;
   }
@@ -1548,10 +1671,9 @@ std::unique_ptr<IDevice> createDiligentDevice(const DeviceInfo& info, std::strin
     // O nome relativo carrega a DLL ao lado do executavel (copia do Windows SDK, bin\x64).
     ci.pDxCompilerPath = "dxcompiler.dll";
     // Heap de descritores da GPU (CBV/SRV/UAV). O padrao do Diligent (16384 estaticos, 8192 dinamicos somando TODOS os
-    // quadros em voo) ficou pequeno: com a CPU rapida (1 Flush por quadro, sem swapchain) o D3D12 esgotava a parte dinamica
-    // e travava em ~300 quadros. 64k dinamicos = ~2 MB de VRAM (32 B por descritor). Com swapchain nao esgota; a folga fica.
+    // quadros em voo) ficou pequeno: 3000 draws sem batching x ~12 descritores x 3 quadros em voo = ~108k > 65536.
     ci.GPUDescriptorHeapSize[0] = 32768;
-    ci.GPUDescriptorHeapDynamicSize[0] = 65536;
+    ci.GPUDescriptorHeapDynamicSize[0] = 131072; // 128k dinamicos (~4 MB de VRAM, 32 B/descritor) para estresse sem batching
     if (!info.validation) debug().report("TOOL-I203", Severity::Info, "D3D12 sem validacao: erros do driver podem passar sem aviso");
     dl::IDeviceContext* ctxs[1] = {};
     f->CreateDeviceAndContextsD3D12(ci, &dev->device, ctxs);

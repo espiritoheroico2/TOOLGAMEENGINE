@@ -1,6 +1,6 @@
 # 66 - Luz volumetrica no lugar do Tyndall, e iluminacao das engines grandes
 
-2026-12-06. Plano do Gemini Hydrogen medio, revisado pelo Opus contra o codigo. **Implementado no mesmo dia, as 6 etapas; estado e medidas na secao 7.** As secoes 1 a 5 sao o plano. A resposta original, com o HLSL completo, esta em [66_ANEXO_GEMINI.md](66_ANEXO_GEMINI.md); onde ela e este documento divergem, vale este.
+2026-12-06. Plano do Gemini Hydrogen medio, revisado pelo Opus contra o codigo. **Implementado no mesmo dia, as 6 etapas; estado e medidas na secao 7.** Atualizacao 2026-12-07: custo medido na RX 6500 XT de 4 GB em Play (vista Game): **0,90 ms** no D3D12 e **253 FPS** (D3D12) / **206 FPS** (Vulkan) com GTAO + Sondas GI + Volumetrica. As secoes 1 a 5 sao o plano. A resposta original, com o HLSL completo, esta em [66_ANEXO_GEMINI.md](66_ANEXO_GEMINI.md); onde ela e este documento divergem, vale este.
 
 ## 1. Por que o Tyndall atual nao convence
 
@@ -100,6 +100,12 @@ Copia do jogo do usuario, RX 6500 XT, vista Game menor que 1080p:
 | Uma Light Window | 0,3 ms |
 
 FPS perto de 120 com o efeito ligado ou desligado; p99 de 8,36 a 8,7 ms. A meta de 0,8 ms para o sol global **nao foi atingida**.
+
+**Medidas em Play (2026-12-07, RX 6500 XT 4 GB, vista Game, medianas de passe / medias de FPS):**
+
+- Passe de luz volumetrica (D3D12): **0,90 ms**.
+- FPS com GTAO + Sondas GI + Volumetrica: **253 FPS** (D3D12) / **206 FPS** (Vulkan).
+- FPS com RT + Sondas GI + Volumetrica: **216 FPS** (D3D12) / **182 FPS** (Vulkan); `p99` D3D12 entre **3,1 e 5,9 ms** (abaixo dos 8,3 ms de 120 Hz).
 
 **Limites conhecidos:**
 

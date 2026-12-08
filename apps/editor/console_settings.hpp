@@ -87,6 +87,7 @@ inline std::vector<Entry> build() {
   TS_FLOAT("probeGiIntensity", lighting.probeGiIntensity, 0.0, 4.0);
   TS_FLOAT("probeGiMinAmbient", lighting.probeGiMinAmbient, 0.0, 1.0);
   TS_FLOAT("probeGiSpacing", lighting.probeGiSpacing, 1.0, 4.0);
+  TS_BOOL("probeGiDebug", lighting.probeGiDebug);
   TS_BOOL("ssr", lighting.ssr);
   TS_BOOL("volumetric", lighting.volumetric);
   TS_FLOAT("volIntensity", lighting.vol.intensity, 0.0, 10.0);

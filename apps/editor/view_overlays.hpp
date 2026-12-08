@@ -179,8 +179,19 @@ inline void bindCanvasImageLoader() {
       [](const std::string& path, view::ImagePixels& out, std::string* err) {
         tool::Texture t;
         if (!loadImageFile(path, t, err)) return false;
-        out.w = static_cast<int>(t.w); out.h = static_cast<int>(t.h); out.rgba = std::move(t.rgba);
-        return true;
+        out.w = static_cast<int>(t.w); out.h = static_cast<int>(t.h);
+        if (!t.rgba.empty()) {
+          out.rgba = std::move(t.rgba);
+        } else if (t.valid()) {
+          out.rgba.resize(static_cast<std::size_t>(t.w) * t.h * 4u);
+          const float invW = 1.f / static_cast<float>(t.w), invH = 1.f / static_cast<float>(t.h);
+          for (tool::u32 y = 0; y < t.h; ++y) {
+            const float v = (static_cast<float>(y) + 0.5f) * invH;
+            for (tool::u32 x = 0; x < t.w; ++x)
+              t.texel((static_cast<float>(x) + 0.5f) * invW, v, &out.rgba[(static_cast<std::size_t>(y) * t.w + x) * 4u]);
+          }
+        }
+        return !out.rgba.empty();
       },
       [](const std::string& msg) { tool::logWarn(msg); });
 }
@@ -420,7 +431,7 @@ inline void buildSceneIcons(Editor& ed, const vm::Projection& proj, view::ShapeL
   tool::World& w = ed.scene.world();
   const tool::TagId tp = ed.scene.tag("Principal");
   auto colorFor = [&](tool::Entity e, view::Color base) { return e == ed.selected ? view::Rgba(255, 230, 80) : base; };
-  w.each<CameraComp, Transform>([&](tool::Entity e, CameraComp& c, Transform& t) {
+  w.eachRead<CameraComp, Transform>([&](tool::Entity e, const CameraComp& c, const Transform& t) {
     const tool::Vec3 p{t.pos[0], t.pos[1], t.pos[2]}, f = forwardOf(t), u = upOf(t), r = tool::normalize(tool::cross(f, u));
     const float d = 1.1f, hh = std::tan(c.fovDeg * kDeg2Rad * 0.5f) * d, hw = hh * 16.f / 9.f;
     const tool::Vec3 ctr = p + f * d, corner[4] = {ctr + r * hw + u * hh, ctr - r * hw + u * hh, ctr - r * hw - u * hh, ctr + r * hw - u * hh};
@@ -431,7 +442,7 @@ inline void buildSceneIcons(Editor& ed, const vm::Projection& proj, view::ShapeL
     }
     axisSeg(proj, ctr + u * hh, ctr + u * (hh * 1.4f), col, 1.f, out);
   });
-  w.each<GlobalLight, Transform>([&](tool::Entity e, GlobalLight& g, Transform& t) {
+  w.eachRead<GlobalLight, Transform>([&](tool::Entity e, const GlobalLight& g, const Transform& t) {
     const tool::Vec3 p{t.pos[0], t.pos[1], t.pos[2]}, d = sunDirection(g.azimuth, g.elevation);
     const view::Color col = colorFor(e, view::Rgba(255, 220, 90));
     for (tool::Vec3 a : {tool::Vec3{.4f, 0, 0}, tool::Vec3{0, .4f, 0}, tool::Vec3{0, 0, .4f}}) axisSeg(proj, p - a, p + a, col, 1.f, out);
@@ -440,7 +451,7 @@ inline void buildSceneIcons(Editor& ed, const vm::Projection& proj, view::ShapeL
     axisSeg(proj, tip, tip - d * 0.4f + s * 0.2f, col, 1.f, out);
     axisSeg(proj, tip, tip - d * 0.4f - s * 0.2f, col, 1.f, out);
   });
-  w.each<LightComp, Transform>([&](tool::Entity e, LightComp& lc, Transform& t) {
+  w.eachRead<LightComp, Transform>([&](tool::Entity e, const LightComp& lc, const Transform& t) {
     const tool::Vec3 p{t.pos[0], t.pos[1], t.pos[2]};
     const view::Color col = colorFor(e, view::Rgba(255, 190, 120));
     for (tool::Vec3 a : {tool::Vec3{.25f, 0, 0}, tool::Vec3{0, .25f, 0}, tool::Vec3{0, 0, .25f}}) axisSeg(proj, p - a, p + a, col, 1.f, out);
@@ -449,10 +460,10 @@ inline void buildSceneIcons(Editor& ed, const vm::Projection& proj, view::ShapeL
   });
   // Janela de luz: o retangulo e, com ela selecionada, o contorno do feixe na direcao do sol.
   tool::Vec3 sunTravel{0.f, 0.f, 0.f};
-  w.each<GlobalLight>([&](tool::Entity e, GlobalLight& g) {
+  w.eachRead<GlobalLight>([&](tool::Entity e, const GlobalLight& g) {
     if (sunTravel.x == 0.f && sunTravel.y == 0.f && sunTravel.z == 0.f && !w.has<Inactive>(e)) sunTravel = sunLight(g, ed.sunRuntime).direction;
   });
-  w.each<LightWindowComp, Transform>([&](tool::Entity e, LightWindowComp& lw, Transform&) {
+  w.eachRead<LightWindowComp, Transform>([&](tool::Entity e, const LightWindowComp& lw, const Transform&) {
     const tool::LightWindow win = lightWindowOf(lw, ed.worldMat(e));
     const view::Color col = colorFor(e, view::Rgba(255, 220, 90));
     const tool::Vec3 x = win.axisX * win.halfX, y = win.axisY * win.halfY, beam = sunTravel * lw.vol.distance;
@@ -464,7 +475,7 @@ inline void buildSceneIcons(Editor& ed, const vm::Projection& proj, view::ShapeL
       axisSeg(proj, corner[i] + beam, corner[(i + 1) % 4] + beam, view::Rgba(255, 220, 90, 120), 1.f, out);
     }
   });
-  w.each<LightProbeComp, Transform>([&](tool::Entity e, LightProbeComp& lp, Transform& t) {
+  w.eachRead<LightProbeComp, Transform>([&](tool::Entity e, const LightProbeComp& lp, const Transform& t) {
     const tool::Vec3 p{t.pos[0], t.pos[1], t.pos[2]};
     const view::Color col = colorFor(e, view::Rgba(90, 215, 255));
     vm::Pixel sp{};
@@ -489,7 +500,7 @@ inline void buildSceneIcons(Editor& ed, const vm::Projection& proj, view::ShapeL
       }
     }
   });
-  w.each<AudioSource, Transform>([&](tool::Entity e, AudioSource& a, Transform& t) {
+  w.eachRead<AudioSource, Transform>([&](tool::Entity e, const AudioSource& a, const Transform& t) {
     const tool::Vec3 p{t.pos[0], t.pos[1], t.pos[2]};
     const view::Color col = colorFor(e, view::Rgba(110, 210, 140));
     circleXZ(proj, p, 0.3f, col, out);
@@ -601,10 +612,10 @@ inline void buildPhysics(Editor& ed, const vm::Projection& proj, view::ShapeList
       }
     }
   };
-  w.each<PhysicsComp, Transform>([&](tool::Entity e, PhysicsComp& p, Transform& t) {
+  w.eachRead<PhysicsComp, Transform>([&](tool::Entity e, const PhysicsComp& p, const Transform& t) {
     emitCollider(e, t, p.body, p.trigger, p.showCollider);
   });
-  w.each<SolidBodyComp, Transform>([&](tool::Entity e, SolidBodyComp& sb, Transform& t) {
+  w.eachRead<SolidBodyComp, Transform>([&](tool::Entity e, const SolidBodyComp& sb, const Transform& t) {
     if (w.has<PhysicsComp>(e)) return;
     emitCollider(e, t, 0, sb.trigger, sb.showCollider);
   });

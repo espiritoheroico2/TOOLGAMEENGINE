@@ -1,23 +1,5 @@
 #version 430
 
-struct VSIn
-{
-    vec2 pos;
-    vec2 uv;
-    vec4 tint;
-    vec4 shape;
-    vec2 mode;
-};
-
-struct VSOut
-{
-    vec4 clip;
-    vec2 uv;
-    vec4 tint;
-    vec4 shape;
-    vec2 mode;
-};
-
 layout(binding = 0, std140) uniform EditorUiParams
 {
     vec2 viewportSize;
@@ -34,33 +16,13 @@ layout(location = 1) out vec4 _entryPointOutput_tint;
 layout(location = 2) out vec4 _entryPointOutput_shape;
 layout(location = 3) out vec2 _entryPointOutput_mode;
 
-VSOut _VSMain(VSIn i)
-{
-    vec2 ndc = vec2(((i.pos.x / _27.viewportSize.x) * 2.0) - 1.0, 1.0 - ((i.pos.y / _27.viewportSize.y) * 2.0));
-    VSOut o;
-    o.clip = vec4(ndc, 0.0, 1.0);
-    o.uv = i.uv;
-    o.tint = i.tint;
-    o.shape = i.shape;
-    o.mode = i.mode;
-    return o;
-}
-
 void main_inner()
 {
-    VSIn i;
-    i.pos = i_pos;
-    i.uv = i_uv;
-    i.tint = i_tint;
-    i.shape = i_shape;
-    i.mode = i_mode;
-    VSIn param = i;
-    VSOut flattenTemp = _VSMain(param);
-    gl_Position = flattenTemp.clip;
-    _entryPointOutput_uv = flattenTemp.uv;
-    _entryPointOutput_tint = flattenTemp.tint;
-    _entryPointOutput_shape = flattenTemp.shape;
-    _entryPointOutput_mode = flattenTemp.mode;
+    gl_Position = vec4(((i_pos.x / _27.viewportSize.x) * 2.0) - 1.0, 1.0 - ((i_pos.y / _27.viewportSize.y) * 2.0), 0.0, 1.0);
+    _entryPointOutput_uv = i_uv;
+    _entryPointOutput_tint = i_tint;
+    _entryPointOutput_shape = i_shape;
+    _entryPointOutput_mode = i_mode;
 }
 
 

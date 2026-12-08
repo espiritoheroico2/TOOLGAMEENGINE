@@ -24,7 +24,9 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace tool::assets {
@@ -67,9 +69,18 @@ struct ImportOptions {
 // Parte desenhavel: malha + material, presa a um no da hierarquia pelo indice "node".
 struct ModelPart {
   std::string name;
-  Mesh mesh;             // no espaco local do no dono
+  Mesh mesh;                              // no espaco local do no dono (usado quando nao compartilhado / apos CoW)
+  std::shared_ptr<const Mesh> sharedMesh; // geometria imutavel compartilhada entre nos (instancing)
   Material material;
-  int node = 0;          // indice em ModelData::nodes
+  int node = 0;                           // indice em ModelData::nodes
+  std::string albedoTex, normalTex, specularTex, emissiveTex; // caminhos de textura do arquivo (quando houver)
+
+  const Mesh& meshRef() const { return sharedMesh ? *sharedMesh : mesh; }
+  // Copy-on-write: destaca copia editavel antes de assar transformacao propria do no.
+  Mesh& editableMesh() {
+    if (sharedMesh) { mesh = *sharedMesh; sharedMesh.reset(); }
+    return mesh;
+  }
 };
 
 // No da hierarquia do arquivo. O pai sempre tem indice menor que o filho (ordem de visita).
@@ -97,23 +108,27 @@ struct ModelData {
     return w;
   }
 
-  // Total de vertices de todas as partes (conferido contra ImportLimits::maxVertices; soma saturada sem overflow).
+  // Total de vertices unicos (dedup por ponteiro para instancing nao inflar o limite; soma saturada sem overflow).
   size_t vertexCount() const {
     size_t n = 0;
+    std::unordered_set<const Mesh*> seen;
+    seen.reserve(parts.size());
     for (auto& p : parts) {
-      if (!checkedAdd(n, p.mesh.pos.size(), n)) return std::numeric_limits<size_t>::max();
+      const Mesh* mp = &p.meshRef();
+      if (!seen.insert(mp).second) continue;
+      if (!checkedAdd(n, mp->pos.size(), n)) return std::numeric_limits<size_t>::max();
     }
     return n;
   }
   // Total de triangulos de todas as partes.
-  size_t triangleCount() const { size_t n = 0; for (auto& p : parts) n += p.mesh.idx.size() / 3; return n; }
+  size_t triangleCount() const { size_t n = 0; for (auto& p : parts) n += p.meshRef().idx.size() / 3; return n; }
   // Caixa envolvente de todas as partes, em coordenadas de mundo (para enquadrar a camera / escalar).
   bool bounds(Vec3& mn, Vec3& mx) const {
     bool any = false;
     const std::vector<Mat4> world = worldMatrices();
     for (auto& p : parts) {
       const Mat4 w = nodes.empty() ? Mat4{} : world[static_cast<size_t>(p.node)];
-      for (auto& lv : p.mesh.pos) {
+      for (auto& lv : p.meshRef().pos) {
         const Vec3 v = nodes.empty() ? lv : w.transformPoint(lv);
         if (!any) { mn = mx = v; any = true; continue; }
         mn = {std::min(mn.x, v.x), std::min(mn.y, v.y), std::min(mn.z, v.z)};
@@ -220,7 +235,7 @@ inline void normalizeNodes(ModelData& md) {
   for (size_t n = 0; n < md.nodes.size(); ++n) {
     if (isPlainTRS(md.nodes[n].local)) continue;
     const Mat4 M = md.nodes[n].local;
-    for (int p : md.nodes[n].parts) bakeTransform(md.parts[static_cast<size_t>(p)].mesh, M);
+    for (int p : md.nodes[n].parts) bakeTransform(md.parts[static_cast<size_t>(p)].editableMesh(), M);
     for (size_t c = n + 1; c < md.nodes.size(); ++c)
       if (md.nodes[c].parent == static_cast<int>(n)) md.nodes[c].local = M * md.nodes[c].local;
     md.nodes[n].local = Mat4{};

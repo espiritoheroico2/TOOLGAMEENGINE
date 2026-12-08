@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <utility>
 
 namespace editor {
 
@@ -119,16 +120,21 @@ inline void Editor::scriptCall(ScriptHost::Inst& in, int what, float dt, const s
   auto& w = scene.world();
   tool::Entity e; e.index = in.entity; e.generation = in.gen;
   if (in.failed || !w.alive(e) || w.has<Inactive>(e)) return;
-  Transform* t = w.get<Transform>(e);
-  if (!t) return;
-  scriptHost.pushTransform(in, t->pos, t->rot, t->scale);
+  const Transform* ct = std::as_const(w).get<Transform>(e);
+  if (!ct) return;
+  scriptHost.pushTransform(in, ct->pos, ct->rot, ct->scale);
   if (!in.started) scriptHost.callStart(in);
   if (what == 1) scriptHost.callEvent(in, ev);
   else if (what == 2) scriptHost.callUpdate(in, dt);
   if (in.failed) return;
   float p[3], r[3], s[3];
   if (scriptHost.pullTransform(in, p, r, s)) {
-    std::memcpy(t->pos, p, sizeof p); std::memcpy(t->rot, r, sizeof r); std::memcpy(t->scale, s, sizeof s);
+    ct = std::as_const(w).get<Transform>(e);
+    if (ct && (std::memcmp(ct->pos, p, sizeof p) != 0 || std::memcmp(ct->rot, r, sizeof r) != 0 || std::memcmp(ct->scale, s, sizeof s) != 0)) {
+      if (Transform* t = w.get<Transform>(e)) {
+        std::memcpy(t->pos, p, sizeof p); std::memcpy(t->rot, r, sizeof r); std::memcpy(t->scale, s, sizeof s);
+      }
+    }
   }
 }
 

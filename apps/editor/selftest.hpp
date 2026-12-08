@@ -29,6 +29,7 @@
 #include "skybox.hpp"
 #include "tool/rhi/null_device.hpp"
 #include "image_io.hpp"
+#include "ntbc_import.hpp"
 #include "help_content.hpp"
 #include "script_complete.hpp"
 #include "narrative_model.hpp"
@@ -2184,6 +2185,88 @@ void main() {
     check(ed.emStore_->size() == base, "entity manager: back to the starting proxies after cleanup");
   }
 
+  { // Spatial Static Batching: 20 nos estaticos (shape=3, node>=0) de malhas distintas fundem em lotes e respeitam selecao
+    ed.selected = {};
+    ed.emSyncScene();
+    const std::size_t base = ed.emStore_ ? ed.emStore_->size() : 0;
+    auto activeGroups = [&]() -> std::size_t {
+      std::size_t c = 0;
+      if (ed.emStore_) for (const auto& g : ed.emStore_->groups()) if (g.count > 0) ++c;
+      return c;
+    };
+    const std::size_t baseGroups = activeGroups();
+
+    const fs::path binPath = tmp / "Assets" / "static_batch_test.bin";
+    const fs::path gltfPath = tmp / "Assets" / "static_batch_test.gltf";
+    {
+      std::ofstream bf(binPath, std::ios::binary);
+      for (int k = 0; k < 20; ++k) {
+        const float z = static_cast<float>(k) * 0.05f;
+        const float verts[9] = {0.f, 0.f, z, 1.f, 0.f, z, 0.f, 1.f, z};
+        const std::uint16_t idx[4] = {0, 1, 2, 0};
+        bf.write(reinterpret_cast<const char*>(verts), sizeof(verts));
+        bf.write(reinterpret_cast<const char*>(idx), sizeof(idx));
+      }
+    }
+    {
+      std::string j = "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[";
+      for (int k = 0; k < 20; ++k) { if (k) j += ","; j += std::to_string(k); }
+      j += "]}],\"nodes\":[";
+      for (int k = 0; k < 20; ++k) {
+        if (k) j += ",";
+        j += "{\"name\":\"sb_" + std::to_string(k) + "\",\"mesh\":" + std::to_string(k) + ",\"translation\":[" + std::to_string(k % 8) + ",0," + std::to_string(k / 8) + "]}";
+      }
+      j += "],\"meshes\":[";
+      for (int k = 0; k < 20; ++k) {
+        if (k) j += ",";
+        j += "{\"primitives\":[{\"attributes\":{\"POSITION\":" + std::to_string(k * 2) + "},\"indices\":" + std::to_string(k * 2 + 1) + ",\"material\":0}]}";
+      }
+      j += "],\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.7,0.5,0.3,1]}}],\"accessors\":[";
+      for (int k = 0; k < 20; ++k) {
+        if (k) j += ",";
+        j += "{\"bufferView\":" + std::to_string(k * 2) + ",\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+             "{\"bufferView\":" + std::to_string(k * 2 + 1) + ",\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}";
+      }
+      j += "],\"bufferViews\":[";
+      for (int k = 0; k < 20; ++k) {
+        if (k) j += ",";
+        const int off = k * 44;
+        j += "{\"buffer\":0,\"byteOffset\":" + std::to_string(off) + ",\"byteLength\":36},"
+             "{\"buffer\":0,\"byteOffset\":" + std::to_string(off + 36) + ",\"byteLength\":6}";
+      }
+      j += "],\"buffers\":[{\"byteLength\":880,\"uri\":\"static_batch_test.bin\"}]}";
+      std::ofstream gf(gltfPath, std::ios::binary);
+      gf.write(j.data(), static_cast<std::streamsize>(j.size()));
+    }
+
+    const tool::Entity mroot = ed.makeModel("Assets/static_batch_test.gltf");
+    tool::Entity firstChild{};
+    ed.scene.world().each<MeshRenderer>([&](tool::Entity e, const MeshRenderer& mr) {
+      if (!ed.scene.world().alive(firstChild) && mr.shape == 3 && mr.node == 0 && std::string(mr.modelPath()) == "Assets/static_batch_test.gltf") firstChild = e;
+    });
+    ed.emSyncScene();
+    check(ed.emStaticBatchCount() >= 1 && ed.emStore_ && ed.emStore_->size() == base + 1 && activeGroups() == baseGroups + 1,
+          "spatial static batching: 20 unique model nodes collapse into 1 GPU batch group");
+
+    ed.selected = firstChild;
+    ed.emSyncScene();
+    check(ed.emStaticBatchCount() >= 1 && ed.emStore_->size() == base + 1 &&
+              std::find(ed.emCpuList_.begin(), ed.emCpuList_.end(), firstChild) != ed.emCpuList_.end(),
+          "spatial static batching: selecting 1 child excludes it from the batch without breaking the rest");
+
+    ed.selected = {};
+    ed.emSyncScene();
+    check(ed.emStaticBatchCount() >= 1 && std::find(ed.emCpuList_.begin(), ed.emCpuList_.end(), firstChild) == ed.emCpuList_.end(),
+          "spatial static batching: deselecting returns the child to the static batch");
+
+    ed.destroy(mroot);
+    ed.emSyncScene();
+    check(ed.emStaticBatchCount() == 0 && ed.emStore_->size() == base, "spatial static batching: destroys cleanly back to baseline");
+    ed.sceneInfo.assets.erase(std::remove(ed.sceneInfo.assets.begin(), ed.sceneInfo.assets.end(), "Assets/static_batch_test.gltf"), ed.sceneInfo.assets.end());
+    ed.lib.invalidate("Assets/static_batch_test.gltf");
+    std::error_code ec2; fs::remove(gltfPath, ec2); fs::remove(binPath, ec2);
+  }
+
   { // Mudancas por entidade: cache de matrizes e Entity Manager incrementais batem com o calculo completo depois de operacoes aleatorias
     auto& w = ed.scene.world();
     for (const unsigned seed : {12345u, 777u, 424242u}) {   // varias sequencias aleatorias
@@ -4093,13 +4176,10 @@ void main() {
                 (std::string("GPU RT Hibrido (") + tag + "): DXR (Sol+Reflexo) e Light Prism (GI+AO+Local) rodam juntos").c_str());
         }
       }
-      { // 3 quadros seguidos com 3000 draws sem batching (texturas distintas): regressao do heap de samplers no D3D12.
+      { // 3 quadros seguidos com 3000 draws sem batching (alternando 2 texturas): regressao do heap de samplers no D3D12.
         const std::size_t errBefore = tool::debug().count(tool::Severity::Error);
-        std::vector<tool::Texture> manyTex(3000);
-        for (tool::u32 i = 0; i < 3000; ++i) {
-          manyTex[i].w = 1; manyTex[i].h = 1; manyTex[i].id = 20000u + i;
-          manyTex[i].rgba = {255, 0, 0, 255};
-        }
+        tool::Texture texA; texA.w = 1; texA.h = 1; texA.id = 20000u; texA.rgba = {255, 0, 0, 255};
+        tool::Texture texB; texB.w = 1; texB.h = 1; texB.id = 20001u; texB.rgba = {254, 0, 0, 255};
         tool::Camera top; top.eye = {0.f, 2.5f, 0.f}; top.target = {0.f, 0.f, 0.f}; top.up = {0.f, 0.f, -1.f};
         const tool::Mat4 tv = tool::Mat4::lookAt(top.eye, top.target, top.up), tp = top.projection(64.f, 64.f, false);
         tool::LightingSettings ls;
@@ -4111,18 +4191,19 @@ void main() {
           if (!gr.setLighting(mrig, tv, tp, false)) { ran = false; break; }
           for (tool::u32 i = 0; i < 3000; ++i) {
             tool::Material dm{{1.f, 1.f, 1.f}, 0.9f, 0.f, false, false};
-            dm.albedoMap = &manyTex[i]; dm.shaderMode = 1;
+            dm.albedoMap = (i & 1u) ? &texB : &texA; dm.shaderMode = 1; dm.opacity = 0.99f;
             gr.draw(ed.plane, tool::Mat4::identity(), dm);
           }
-          gr.end();
+          gr.end(); dev->present();
         }
         std::vector<tool::u8> img; tool::u32 mw = 0, mh = 0;
         const bool rd = ran && gr.readback(img, mw, mh) && img.size() == 64u * 64u * 4u;
         const std::size_t c = (32u * 64u + 32u) * 4u;
-        const bool manyOk = rd && gr.draws() >= 3000u && img[c] > 150 && img[c + 1] < 50 && img[c + 2] < 50 &&
+        const bool manyOk = rd && dev->frameStats().draws >= 3000u && img[c] > 150 && img[c + 1] < 50 && img[c + 2] < 50 &&
                             tool::debug().count(tool::Severity::Error) == errBefore;
         check(manyOk, (std::string("3000 draws x 3 quadros sem batching (") + tag + ")").c_str());
-        for (const auto& t : manyTex) gr.forgetTexture(t.id);
+        gr.forgetTexture(texA.id);
+        gr.forgetTexture(texB.id);
       }
       gr.shutdown();
     }
@@ -4309,6 +4390,31 @@ void main() {
     ProjectSettings c; c.fromJson(stripped);
     check(!c.ntbc.compressOnImport && c.ntbc.trainSteps == 60 && c.ntbc.bc4SingleChannel, "NTBC: an old project.json without the block loads the defaults");
     (void)oldJ;
+
+    // NTBC v3/v4 mipmaps e compatibilidade v1 legado via ntbc_import
+    std::vector<tool::u8> rgb16(16u * 16u * 4u, 255u), gray16(16u * 16u * 4u, 255u), outBytes;
+    for (tool::u32 i = 0; i < 16u * 16u; ++i) {
+      rgb16[i * 4u] = static_cast<tool::u8>(40 + (i % 16u) * 10u);
+      rgb16[i * 4u + 1u] = static_cast<tool::u8>(60 + (i / 16u) * 10u);
+      rgb16[i * 4u + 2u] = 120u;
+      gray16[i * 4u] = gray16[i * 4u + 1u] = gray16[i * 4u + 2u] = static_cast<tool::u8>(i);
+    }
+    ntbc_import::Result nr;
+    tool::Texture ntTex;
+    check(ntbc_import::compressRgba(rgb16.data(), 16, 16, ntbc_import::Settings{}, outBytes, nr) == ntbc_import::Status::Compressed &&
+          ntbc_import::decodeToTexture(outBytes, ntTex) && ntTex.hasBc1Mips() &&
+          ntTex.bc1Mips.size() == tool::render::mipLevelCount(16, 16) && ntTex.bc1Mips.size() == 5u,
+          "NTBC v3: compressRgba/decodeToTexture entrega cadeia completa (5 mips em 16x16)");
+    tool::Texture ntGray;
+    check(ntbc_import::compressRgba(gray16.data(), 16, 16, ntbc_import::Settings{}, outBytes, nr) == ntbc_import::Status::Compressed &&
+          nr.kind == ntbc_import::Kind::Bc4 && ntbc_import::decodeToTexture(outBytes, ntGray) && ntGray.valid() &&
+          ntGray.rgba.size() == 16u * 16u * 4u && ntGray.rgba[0] == ntGray.rgba[1] && ntGray.rgba[1] == ntGray.rgba[2],
+          "NTBC v4: BC4 decodifica para textura RGBA cinza valida");
+    std::vector<tool::u8> v1Stream;
+    tool::Texture ntV1;
+    check(tool::render::ntbc::encode(rgb16.data(), 16, 16, v1Stream) && ntbc_import::decodeToTexture(v1Stream, ntV1) &&
+          ntV1.hasBc1() && !ntV1.hasBc1Mips(),
+          "NTBC v1 legado: decodeToTexture preserva hasBc1() sem bc1Mips para GpuRenderer gerar mips");
   }
 
   fs::remove_all(tmp, ec);

@@ -10,6 +10,9 @@
 #pragma once
 #include "editor_state.hpp"
 
+#include <cstring>
+#include <utility>
+
 namespace editor {
 
 inline Newtoon::Collider Editor::colliderFor(tool::Entity e) {
@@ -226,13 +229,17 @@ inline void Editor::stepPlay(float dt) {
   auto schemeOf = [&](int player) { return static_cast<size_t>(std::clamp(player, 1, 8) - 1); };
   auto bodyOf = [&](tool::Entity e) -> int { return play.resolveBody(e); };
   // 2) Tools
+  const auto& cw = std::as_const(w);
   const auto cams = principalCameras();
-  w.each<ToolsComp, Transform>([&](tool::Entity e, ToolsComp& tl, Transform& t) {
+  w.eachRead<ToolsComp>([&](tool::Entity e, const ToolsComp& tl) {
     if (w.has<Inactive>(e) || !w.isSimulating(e)) return; // fora da simulacao (culling): nao acorda o corpo nem move
+    const Transform* ct0 = cw.get<Transform>(e);
+    if (!ct0) return;
+    Transform nt = *ct0;
     const int bi = bodyOf(e); Newtoon::Rigidbody* rb = bi >= 0 ? &play.rb[static_cast<size_t>(bi)] : nullptr;
     const bool dyn = rb && rb->IsDynamic();
     for (int i = 0; i < tl.count; ++i) {
-      ToolItem& it = tl.items[i]; if (!it.enabled) continue;
+      const ToolItem& it = tl.items[i]; if (!it.enabled) continue;
       switch (static_cast<ToolKind>(it.kind)) {
         case ToolKind::Jump: { // a = altura do pulo (m), b = 1 permite pular no ar
           if (!dyn || !inputMap.pressed(input, schemeOf(it.player), it.action)) break;
@@ -247,32 +254,50 @@ inline void Editor::stepPlay(float dt) {
         case ToolKind::Move: { // action = eixo X, target = eixo Y (frente), a = velocidade (m/s), b = 1 vira para a direcao, mode 1 = relativo a camera
           const float ax = inputMap.axis(input, schemeOf(it.player), it.action), ay = inputMap.axis(input, schemeOf(it.player), it.target);
           float mx = ax, mz = -ay; const float len = std::sqrt(mx * mx + mz * mz); if (len > 1.f) { mx /= len; mz /= len; }
-          if (it.mode == 1 && !cams.empty()) { if (auto* ct = w.get<Transform>(cams[0])) { const float camYaw = ct->rot[1] * kDeg2Rad, cs = std::cos(camYaw), sn = std::sin(camYaw); const float rx = mx * cs + mz * sn, rz = -mx * sn + mz * cs; mx = rx; mz = rz; } }
+          if (it.mode == 1 && !cams.empty()) { if (const auto* ct = cw.get<Transform>(cams[0])) { const float camYaw = ct->rot[1] * kDeg2Rad, cs = std::cos(camYaw), sn = std::sin(camYaw); const float rx = mx * cs + mz * sn, rz = -mx * sn + mz * cs; mx = rx; mz = rz; } }
           const float speed = it.a > 0.f ? it.a : 5.f;
           if (dyn) { const float k = std::min(1.f, 12.f * dt); rb->velocity.x += (mx * speed - rb->velocity.x) * k; rb->velocity.z += (mz * speed - rb->velocity.z) * k; if (len > 0.01f) { rb->WakeUp(); play.wasSleeping[static_cast<size_t>(bi)] = 0; play.world.NotifyBodyAwake(static_cast<Newtoon::Entity>(bi)); } }
-          else { t.pos[0] += mx * speed * dt; t.pos[2] += mz * speed * dt; if (bi >= 0) { play.tf[static_cast<size_t>(bi)].position = {t.pos[0], t.pos[1], t.pos[2]}; play.world.NotifyBodyDirty(static_cast<Newtoon::Entity>(bi)); } }
-          if (it.b != 0.f && len > 0.1f) t.rot[1] = std::atan2(-mx, -mz) / kDeg2Rad;
-          if (it.b != 0.f && dyn && len > 0.1f) { play.tf[static_cast<size_t>(bi)].rotation = eulerToQuat(t.rot); rb->angularVelocity = {}; play.world.NotifyBodyDirty(static_cast<Newtoon::Entity>(bi)); }
+          else {
+            const float dx = mx * speed * dt, dz = mz * speed * dt;
+            if (dx != 0.f || dz != 0.f) {
+              nt.pos[0] += dx; nt.pos[2] += dz;
+              if (bi >= 0) { play.tf[static_cast<size_t>(bi)].position = {nt.pos[0], nt.pos[1], nt.pos[2]}; play.world.NotifyBodyDirty(static_cast<Newtoon::Entity>(bi)); }
+            }
+          }
+          if (it.b != 0.f && len > 0.1f) nt.rot[1] = std::atan2(-mx, -mz) / kDeg2Rad;
+          if (it.b != 0.f && dyn && len > 0.1f) { play.tf[static_cast<size_t>(bi)].rotation = eulerToQuat(nt.rot); rb->angularVelocity = {}; play.world.NotifyBodyDirty(static_cast<Newtoon::Entity>(bi)); }
         } break;
         case ToolKind::FollowTarget: { // target = nome do objeto; (a,b,c) = deslocamento; d = suavizacao (0 = grude); mode 1 = tambem olha para o alvo
           tool::Entity tgt;
-          w.forEachDense<Name>([&](tool::Entity o, Name& n) {
+          w.eachRead<Name>([&](tool::Entity o, const Name& n) {
             if (!w.alive(tgt) && o != e && std::strncmp(n.text, it.target, sizeof n.text) == 0) tgt = o;
           });
-          const Transform* tt = w.alive(tgt) ? w.get<Transform>(tgt) : nullptr; if (!tt) break;
+          const Transform* tt = w.alive(tgt) ? cw.get<Transform>(tgt) : nullptr; if (!tt) break;
           const float want[3] = {tt->pos[0] + it.a, tt->pos[1] + it.b, tt->pos[2] + it.c};
           const float k = it.d > 0.f ? 1.f - std::exp(-it.d * dt) : 1.f;
-          for (int a = 0; a < 3; ++a) t.pos[a] += (want[a] - t.pos[a]) * k;
-          if (it.mode == 1) { const tool::Vec3 d = tool::normalize(tool::Vec3{tt->pos[0] - t.pos[0], tt->pos[1] - t.pos[1], tt->pos[2] - t.pos[2]});
-            t.rot[0] = std::asin(std::clamp(d.y, -1.f, 1.f)) / kDeg2Rad; t.rot[1] = std::atan2(-d.x, -d.z) / kDeg2Rad; t.rot[2] = 0.f; }
-          if (bi >= 0 && !dyn) { play.tf[static_cast<size_t>(bi)].position = {t.pos[0], t.pos[1], t.pos[2]}; play.tf[static_cast<size_t>(bi)].rotation = eulerToQuat(t.rot); play.world.NotifyBodyDirty(static_cast<Newtoon::Entity>(bi)); }
+          for (int a = 0; a < 3; ++a) nt.pos[a] += (want[a] - nt.pos[a]) * k;
+          if (it.mode == 1) { const tool::Vec3 d = tool::normalize(tool::Vec3{tt->pos[0] - nt.pos[0], tt->pos[1] - nt.pos[1], tt->pos[2] - nt.pos[2]});
+            nt.rot[0] = std::asin(std::clamp(d.y, -1.f, 1.f)) / kDeg2Rad; nt.rot[1] = std::atan2(-d.x, -d.z) / kDeg2Rad; nt.rot[2] = 0.f; }
+          if (bi >= 0 && !dyn && (std::memcmp(nt.pos, ct0->pos, sizeof nt.pos) != 0 || std::memcmp(nt.rot, ct0->rot, sizeof nt.rot) != 0)) {
+            play.tf[static_cast<size_t>(bi)].position = {nt.pos[0], nt.pos[1], nt.pos[2]};
+            play.tf[static_cast<size_t>(bi)].rotation = eulerToQuat(nt.rot);
+            play.world.NotifyBodyDirty(static_cast<Newtoon::Entity>(bi));
+          }
         } break;
         case ToolKind::Spin: { // (a,b,c) = graus por segundo em X/Y/Z
           if (dyn) { rb->angularVelocity = {it.a * kDeg2Rad, it.b * kDeg2Rad, it.c * kDeg2Rad}; rb->WakeUp(); if (bi >= 0) { play.wasSleeping[static_cast<size_t>(bi)] = 0; play.world.NotifyBodyAwake(static_cast<Newtoon::Entity>(bi)); } }
-          else { t.rot[0] += it.a * dt; t.rot[1] += it.b * dt; t.rot[2] += it.c * dt; if (bi >= 0) { play.tf[static_cast<size_t>(bi)].rotation = eulerToQuat(t.rot); play.world.NotifyBodyDirty(static_cast<Newtoon::Entity>(bi)); } }
+          else if (it.a != 0.f || it.b != 0.f || it.c != 0.f) {
+            nt.rot[0] += it.a * dt; nt.rot[1] += it.b * dt; nt.rot[2] += it.c * dt;
+            if (bi >= 0) { play.tf[static_cast<size_t>(bi)].rotation = eulerToQuat(nt.rot); play.world.NotifyBodyDirty(static_cast<Newtoon::Entity>(bi)); }
+          }
         } break;
         default: break; // OnCollision (abaixo, apos a fisica)
       }
+    }
+    if (std::memcmp(nt.pos, ct0->pos, sizeof nt.pos) != 0 ||
+        std::memcmp(nt.rot, ct0->rot, sizeof nt.rot) != 0 ||
+        std::memcmp(nt.scale, ct0->scale, sizeof nt.scale) != 0) {
+      if (Transform* t = w.get<Transform>(e)) *t = nt;
     }
   });
   // 3) fisica (2D primeiro: corpos RigidBody2DComp; depois o mundo 3D)
@@ -285,7 +310,7 @@ inline void Editor::stepPlay(float dt) {
     // corpos estaticos puros (incluindo colunas de VoxelChunk) nao mudam de pose por quadro.
     for (size_t i = 0; i < play.ents.size(); ++i) {
       if (play.dead[i] || !play.rb[i].isKinematic || !w.alive(play.ents[i])) continue;
-      if (const Transform* t = w.getByIndex<Transform>(play.ents[i].index)) {
+      if (const Transform* t = cw.getByIndex<Transform>(play.ents[i].index)) {
         play.tf[i].position = {t->pos[0], t->pos[1], t->pos[2]};
         play.tf[i].rotation = eulerToQuat(t->rot);
       }
@@ -293,7 +318,7 @@ inline void Editor::stepPlay(float dt) {
     // Culling de simulacao em paralelo (Settings > Physics > Simulation radius)
     const float R = sceneInfo.physics.simRadius;
     if (R > 0.f && !cams.empty()) {
-      if (const Transform* ct = w.get<Transform>(cams[0])) {
+      if (const Transform* ct = cw.get<Transform>(cams[0])) {
         play.updateSimulationRadiusParallel(w, R, ct->pos[0], ct->pos[1], ct->pos[2]);
       }
     } else if (play.culledCount > 0) {
@@ -302,7 +327,7 @@ inline void Editor::stepPlay(float dt) {
     // LOD de colisao dos cascos: o foco e a posicao da camera principal do jogo (sem camera, LOD desligado = casco
     // mais detalhado). Barato: so guarda um vetor; a troca de nivel acontece no proximo passo fixo do mundo.
     {
-      const Transform* focusT = cams.empty() ? nullptr : w.get<Transform>(cams[0]);
+      const Transform* focusT = cams.empty() ? nullptr : cw.get<Transform>(cams[0]);
       if (focusT) play.world.setCollisionFocus({focusT->pos[0], focusT->pos[1], focusT->pos[2]});
       else play.world.clearCollisionFocus();
     }

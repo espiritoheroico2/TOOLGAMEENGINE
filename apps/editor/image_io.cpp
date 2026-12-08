@@ -5,7 +5,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cctype>
+#include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -21,6 +24,109 @@ namespace {
 constexpr std::uintmax_t kMaxFileBytes = 64ull * 1024 * 1024;   // arquivo de imagem: no maximo 64 MB
 constexpr int kMaxSide = 8192;                                     // lado maximo em pixels
 std::atomic<std::uint64_t> gNextId{1};
+
+std::uint32_t ddsU32(const char* p) {
+  std::uint32_t v = 0;
+  std::memcpy(&v, p, 4);
+  return v;
+}
+
+bool isDdsExt(const std::string& path) {
+  std::string ext = std::filesystem::path(path).extension().string();
+  for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return ext == ".dds";
+}
+
+bool loadDdsMemory(const std::string& bytes, tool::Texture& out, std::string* err) {
+  if (bytes.size() < 128 || std::memcmp(bytes.data(), "DDS ", 4) != 0) {
+    if (err) *err = "invalid DDS header";
+    return false;
+  }
+  const char* h = bytes.data();
+  const std::uint32_t dwSize = ddsU32(h + 4);
+  const std::uint32_t dwFlags = ddsU32(h + 8);
+  const std::uint32_t height = ddsU32(h + 12);
+  const std::uint32_t width = ddsU32(h + 16);
+  const std::uint32_t dwMipMapCount = ddsU32(h + 28);
+  const std::uint32_t pfSize = ddsU32(h + 76);
+  const std::uint32_t pfFourCC = ddsU32(h + 84);
+  if (dwSize != 124 || pfSize != 32 || width == 0 || height == 0 ||
+      width > static_cast<std::uint32_t>(kMaxSide) || height > static_cast<std::uint32_t>(kMaxSide)) {
+    if (err) *err = "invalid or oversized DDS dimensions";
+    return false;
+  }
+
+  enum class DdsFmt { Bc1, Bc3, Bc5 };
+  DdsFmt fmt{};
+  std::size_t dataOff = 128;
+  auto fourCC = [](const char s[4]) {
+    return static_cast<std::uint32_t>(static_cast<unsigned char>(s[0])) |
+           (static_cast<std::uint32_t>(static_cast<unsigned char>(s[1])) << 8) |
+           (static_cast<std::uint32_t>(static_cast<unsigned char>(s[2])) << 16) |
+           (static_cast<std::uint32_t>(static_cast<unsigned char>(s[3])) << 24);
+  };
+  if (pfFourCC == fourCC("DX10")) {
+    if (bytes.size() < 148) { if (err) *err = "truncated DDS DX10 header"; return false; }
+    const std::uint32_t dxgi = ddsU32(h + 128);
+    dataOff = 148;
+    if (dxgi == 71u || dxgi == 72u) fmt = DdsFmt::Bc1;
+    else if (dxgi == 77u || dxgi == 78u) fmt = DdsFmt::Bc3;
+    else if (dxgi == 83u) fmt = DdsFmt::Bc5;
+    else { if (err) *err = "unsupported DDS DXGI format"; return false; }
+  } else if (pfFourCC == fourCC("DXT1")) {
+    fmt = DdsFmt::Bc1;
+  } else if (pfFourCC == fourCC("DXT5")) {
+    fmt = DdsFmt::Bc3;
+  } else if (pfFourCC == fourCC("ATI2") || pfFourCC == fourCC("BC5U")) {
+    fmt = DdsFmt::Bc5;
+  } else {
+    if (err) *err = "unsupported DDS format";
+    return false;
+  }
+
+  const std::uint32_t bw = (width + 3u) / 4u, bh = (height + 3u) / 4u;
+  const std::size_t blockBytes = (fmt == DdsFmt::Bc1) ? 8u : 16u;
+  const std::size_t mip0Bytes = static_cast<std::size_t>(bw) * bh * blockBytes;
+  if (bytes.size() - dataOff < mip0Bytes) {
+    if (err) *err = "truncated DDS mip 0";
+    return false;
+  }
+
+  out = tool::Texture{};
+  out.w = width;
+  out.h = height;
+
+  const std::uint32_t maxMips = tool::render::mipLevelCount(width, height);
+  const std::uint32_t mips = (dwFlags & 0x20000u) && dwMipMapCount > 0 ? std::min(dwMipMapCount, maxMips) : 1u;
+  auto readMips = [&](std::vector<std::vector<tool::u8>>& dst) {
+    std::size_t off = dataOff;
+    std::uint32_t mw = width, mh = height;
+    for (std::uint32_t lvl = 0; lvl < mips; ++lvl) {
+      const std::size_t need = static_cast<std::size_t>((mw + 3u) / 4u) * ((mh + 3u) / 4u) * blockBytes;
+      if (need > bytes.size() - off) break;
+      const auto* src = reinterpret_cast<const tool::u8*>(bytes.data() + off);
+      dst.emplace_back(src, src + need);
+      off += need;
+      mw = std::max(1u, mw >> 1);
+      mh = std::max(1u, mh >> 1);
+    }
+    return !dst.empty();
+  };
+
+  if (fmt == DdsFmt::Bc1) {
+    if (!readMips(out.bc1Mips)) { if (err) *err = "empty DDS BC1 data"; return false; }
+    out.bc1 = out.bc1Mips[0];
+  } else if (fmt == DdsFmt::Bc3) {
+    if (!readMips(out.bc3Mips)) { if (err) *err = "empty DDS BC3 data"; return false; }
+    out.bc3 = out.bc3Mips[0];
+  } else { // Bc5 (ATI2 / BC5U)
+    if (!readMips(out.bc5Mips)) { if (err) *err = "empty DDS BC5 data"; return false; }
+    out.bc5 = out.bc5Mips[0];
+  }
+
+  out.id = gNextId++;
+  return out.valid();
+}
 }
 
 bool loadImageFile(const std::string& path, tool::Texture& out, std::string* err) {
@@ -39,6 +145,9 @@ bool loadImageFile(const std::string& path, tool::Texture& out, std::string* err
     }
     out.id = gNextId++;
     return out.valid();
+  }
+  if (isDdsExt(path)) {
+    return loadDdsMemory(bytes, out, err);
   }
   int w = 0, h = 0, n = 0;
   stbi_uc* px = stbi_load_from_memory(reinterpret_cast<const stbi_uc*>(bytes.data()), static_cast<int>(bytes.size()), &w, &h, &n, 4);

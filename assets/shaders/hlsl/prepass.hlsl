@@ -11,9 +11,8 @@ cbuffer FrameBuffer : register(b4) { float4x4 viewProj; float4x4 view; };
 // Instancia do prepasso no caminho legado (80 B por instancia): matriz de mundo + (metalico, rugosidade, bits de reflexo, -).
 struct InstanceData { float4x4 world; float4 mat; };
 StructuredBuffer<InstanceData> Instances : register(t0);
-cbuffer BatchBuffer : register(b6) { uint4 batchInfo; };
-struct VSIn { float3 pos : ATTRIB0; float3 normal : ATTRIB1; float2 uv : ATTRIB2; };
-struct PrepassVSIn { float3 pos : ATTRIB0; float3 normal : ATTRIB1; float2 uv : ATTRIB2; uint iid : SV_InstanceID; };
+struct VSIn { float3 pos : ATTRIB0; float3 normal : ATTRIB1; float2 uv : ATTRIB2; uint iid : ATTRIB3; };
+struct PrepassVSIn { float3 pos : ATTRIB0; float3 normal : ATTRIB1; float2 uv : ATTRIB2; uint iid : ATTRIB3; };
 struct VSOut {
   float4 clip : SV_Position;
   float3 nView : TEXCOORD0;
@@ -45,7 +44,7 @@ float PackMaterial(float2 m) {
 
 VSOut VSMain(PrepassVSIn i) {
   VSOut o;
-  InstanceData inst = Instances[batchInfo.x + i.iid];
+  InstanceData inst = Instances[i.iid];
   float4 wp = mul(inst.world, float4(i.pos, 1.0));
   float4 vp = mul(view, wp);
   o.clip = mul(viewProj, wp);
@@ -67,7 +66,7 @@ StructuredBuffer<EmInstanceData> EmInstances : register(t1);
 StructuredBuffer<uint> VisIdx : register(t2);
 VSOut VSMainEm(PrepassVSIn i) {
   VSOut o;
-  EmInstanceData inst = EmInstances[VisIdx[batchInfo.x + i.iid]];
+  EmInstanceData inst = EmInstances[VisIdx[i.iid]];
   float4 wp = mul(inst.world, float4(i.pos, 1.0));
   float4 vp = mul(view, wp);
   o.clip = mul(viewProj, wp);

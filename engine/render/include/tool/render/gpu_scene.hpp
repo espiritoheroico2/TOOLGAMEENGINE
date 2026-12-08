@@ -208,6 +208,7 @@ public:
 
   // ---- acesso para o desenho (GpuRenderer) ----
   rhi::BufferId instances() const { return inst_; }
+  rhi::BufferId bounds() const { return bounds_; }
   rhi::BufferId groups() const { return groups_; }
   rhi::BufferId visible() const { return vis_; }
   rhi::BufferId args() const { return args_; }
@@ -219,7 +220,7 @@ public:
   // Faixa do LOD 0 de uma malha no mega-buffer (indice e vertice ja somados aos deslocamentos globais). Usada pelo passe de velocidade
   // de objetos, que desenha direto (sem a lista de visiveis do culling).
   bool meshLod0(const EntityManager& em, EmMeshId id, rhi::DrawIndexedIndirectArgs& out) const {
-    if (id >= meshes_.size() || id >= em.meshCount()) return false;
+    if (id >= meshes_.size() || id >= em.meshCount() || em.mesh(id).lodCount == 0) return false;
     const EmMeshLod& l = em.mesh(id).lod[0];
     out.indexCount = l.indexCount; out.instanceCount = 1;
     out.firstIndex = meshes_[id].indexOffset + l.firstIndex; out.baseVertex = meshes_[id].vertexOffset + l.baseVertex; out.firstInstance = 0;
@@ -375,6 +376,7 @@ private:
     for (u32 g = 0; g < ng; ++g) {
       const EmGroup& gr = em.groups()[g];
       const EmMeshRecord& mr = em.mesh(gr.mesh);
+      if (mr.lodCount == 0 || mr.combined.pos.empty()) continue;   // malha liberada (grupo vazio): mantem entrada zerada e evita underflow em lodCount - 1
       const MeshGpu mg = gr.mesh < meshes_.size() ? meshes_[gr.mesh] : MeshGpu{};
       EmGroupGPU& t = groupsScratch_[g];
       t.sphere[0] = mr.bounds.center[0]; t.sphere[1] = mr.bounds.center[1]; t.sphere[2] = mr.bounds.center[2];

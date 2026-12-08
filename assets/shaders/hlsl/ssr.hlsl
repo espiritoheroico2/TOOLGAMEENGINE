@@ -32,6 +32,7 @@ cbuffer SsrCB : register(b4) {
 };
 Texture2D<float4> GBuf : register(t0);
 Texture2D<float4> Src  : register(t1);
+Texture2D<float4> Refl : register(t2);
 
 struct VSOut { float4 clip : SV_Position; };
 VSOut VSMain(float3 pos : ATTRIB0) { VSOut o; o.clip = float4(pos, 1.0); return o; } // triangulo de tela cheia
@@ -77,12 +78,13 @@ bool Probe(float2 s0, float2 s1, float iz0, float iz1, float t, out int2 hp, out
 // Bits de reflexo do material (GBuf.z, ver prepass.hlsl): bit 6 = recebe reflexo, bit 7 = aparece em reflexos.
 uint ReflBits(int2 p) { return (uint(GBuf.Load(int3(p, 0)).z + 0.5) >> 6u) & 3u; }
 
+// Passe 1 (meia resolucao): retorna rgb = cor do reflexo * peso, a = peso do reflexo (0 = sem reflexo).
 float4 SsrMain(VSOut i) : SV_Target {
-  int2 p = int2(i.clip.xy);
-  float3 base = Src.Load(int3(p, 0)).rgb;
+  int2 hp = int2(i.clip.xy);
+  int2 p = min(hp * 2, int2(Size) - 1);
   float d = GBuf.Load(int3(p, 0)).w;
-  if (d <= 0.0) return float4(base, 1.0);   // sem geometria (ceu): nada a refletir
-  if ((ReflBits(p) & 1u) == 0u) return float4(base, 1.0);   // camada que nao recebe reflexo
+  if (d <= 0.0) return float4(0.0, 0.0, 0.0, 0.0);   // sem geometria (ceu): nada a refletir
+  if ((ReflBits(p) & 1u) == 0u) return float4(0.0, 0.0, 0.0, 0.0);   // camada que nao recebe reflexo
 
   float3 pv = ViewPosAt(p, d);
   float3 N = GBufNormal(p);
@@ -100,14 +102,14 @@ float4 SsrMain(VSOut i) : SV_Target {
   float span = max(0.05, RoughCutoff - 0.15);
   float glossy = 1.0 - SmoothStep01((rough - 0.15) / span);
   float weight = fresnel * glossy * Strength;
-  if (weight <= 0.0001) return float4(base, 1.0);
+  if (weight <= 0.0001) return float4(0.0, 0.0, 0.0, 0.0);
 
   float3 R0 = reflect(-V, N);
   float3 R = R0;
   if (rough > 0.02) {
     // Raio estocastico (Stachowiak 2015): sorteia a direcao num cone de abertura rough^2 por pixel. O ruido fino
     // (IGN) substitui a imagem espelhada nitida por um borrao granulado; a rugosidade controla a abertura.
-    float u1 = Ign(float2(p) + 0.5), u2 = Ign(float2(p).yx + 31.7);
+    float u1 = Ign(float2(hp) + 0.5), u2 = Ign(float2(hp).yx + 31.7);
     float3 tu = normalize(cross(abs(N.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0), N));
     float3 tv = cross(N, tu);
     float rr = sqrt(u1), aa = 6.2831853 * u2;
@@ -121,7 +123,7 @@ float4 SsrMain(VSOut i) : SV_Target {
   // Alcance do raio: MaxDist, mas sem passar do plano proximo da camera (la a projecao nao existe).
   float tMax = MaxDist;
   if (R.z > 0.0) tMax = min(tMax, (-0.15 - start.z) / R.z);
-  if (tMax <= 0.0) return float4(base, 1.0);
+  if (tMax <= 0.0) return float4(0.0, 0.0, 0.0, 0.0);
   float3 end = start + R * tMax;
 
   float iz0, iz1;
@@ -129,12 +131,12 @@ float4 SsrMain(VSOut i) : SV_Target {
   float2 s1 = ScreenOf(end, iz1);
   float2 delta = s1 - s0;
   float screenLen = max(abs(delta.x), abs(delta.y));   // comprimento do raio em pixels
-  if (screenLen < 1.0) return float4(base, 1.0);
+  if (screenLen < 1.0) return float4(0.0, 0.0, 0.0, 0.0);
 
   // Uma amostra por pixel do raio, limitado pelo orcamento de passos (Steps, no maximo 64).
   uint maxSteps = clamp(Steps, 1u, 64u);
   uint n = (uint)min((float)maxSteps, ceil(screenLen));
-  float jitter = Ign(float2(p));
+  float jitter = Ign(float2(hp));
 
   float prevT = 0.0;
   bool hit = false;
@@ -163,7 +165,7 @@ float4 SsrMain(VSOut i) : SV_Target {
     }
     prevT = t;
   }
-  if (!hit) return float4(base, 1.0);
+  if (!hit) return float4(0.0, 0.0, 0.0, 0.0);
 
   // Some na borda da tela e no fim do alcance (t perto de 1 = raio longo demais).
   float2 uv = (float2(hitP) + 0.5) * InvSize;
@@ -179,5 +181,40 @@ float4 SsrMain(VSOut i) : SV_Target {
     float blurW = saturate((rough - 0.08) * 2.5) * saturate(Blur);
     hitCol = lerp(hitCol, (hitCol + cL + cR + cU + cD) * 0.2, blurW);
   }
-  return float4(lerp(base, hitCol, weight * edge * reach), 1.0);
+  float reflW = weight * edge * reach;
+  return float4(hitCol * reflW, reflW);
+}
+
+// Passe 2 (resolucao cheia): ampliacao 2x2 guiada pela profundidade do GBuf e composicao sobre Src.
+float4 SsrCompMain(VSOut i) : SV_Target {
+  int2 pix = int2(i.clip.xy);
+  float3 base = Src.Load(int3(pix, 0)).rgb;
+  float d = GBuf.Load(int3(pix, 0)).w;
+  if (d <= 0.0 || (ReflBits(pix) & 1u) == 0u) return float4(base, 1.0);
+
+  int2 halfMax = max(int2(Size) / 2, int2(1, 1)) - 1;
+  int2 baseH = min(pix / 2, halfMax);
+  float2 f = float2(pix & 1) * 0.5;
+
+  float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+  float wsum = 0.0;
+  float4 nearestR = float4(0.0, 0.0, 0.0, 0.0);
+  float nearestDz = 1e30;
+
+  [unroll] for (int oy = 0; oy < 2; ++oy)
+    [unroll] for (int ox = 0; ox < 2; ++ox) {
+      int2 q = min(baseH + int2(ox, oy), halfMax);
+      int2 qp = min(q * 2, int2(Size) - 1);
+      float dq = GBuf.Load(int3(qp, 0)).w;
+      if (dq <= 0.0 || (ReflBits(qp) & 1u) == 0u) continue;
+      float4 rq = Refl.Load(int3(q, 0));
+      float dz = abs(dq - d);
+      if (dz < nearestDz) { nearestDz = dz; nearestR = rq; }
+      if (dz > 0.15 * d) continue;
+      float wb = (ox == 0 ? 1.0 - f.x : f.x) * (oy == 0 ? 1.0 - f.y : f.y) + 1e-4;
+      sum += rq * wb;
+      wsum += wb;
+    }
+  float4 r = wsum > 0.0 ? (sum / wsum) : nearestR;
+  return float4(base * (1.0 - r.a) + r.rgb, 1.0);
 }

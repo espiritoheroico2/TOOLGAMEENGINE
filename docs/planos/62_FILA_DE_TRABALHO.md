@@ -21,6 +21,7 @@ Colisao de arquivo: `gpu_renderer.hpp`, `editor_state.hpp`, `main.cpp`, `diligen
 | **Total** | 27 | 71 | 38 | 12 | **148** |
 
 **Andamento em 2026-12-06:** 180 itens (os 148 da tabela mais 32 achados depois), 17 feitos e 163 pendentes (91%).
+**Atualizacao em 2026-12-07:** `Q-152`, `Q-171`, `Q-174` e `Q-181` concluidos (`ToolEditor.exe --selftest` 979/0, `tool_tests` 293/0, `Render.CameraMath` 33/33, `Editor.NtbcImport` 45/45, `gpu_test` D3D12/Vulkan OK e medicoes na RX 6500 XT 4 GB concluidas).
 
 Pendentes dos audits: 89 (parte 1) + 89 (parte 2) + ~90 (parte 3) linhas brutas; apos fusao de duplicatas e agrupamento restam os itens abaixo.
 
@@ -74,7 +75,7 @@ Itens novos achados medindo:
 | Q-149 | `TOOL_GPU_TIMERS=1` + Vulkan trava o `--selftest` no teste "P1 gpu" (espera eterna em `CommandQueueVk::WaitForIdle` dentro de `shutdownGpu`, chamado de `applyApi` no meio de `renderScene`). Sem a variavel: 889 a 897/0. So diagnostico; suspeita nao confirmada: consultas de timestamp acumulando quando nao ha `present()` | reproduzido 3 de 3 vezes | M | media |
 | Q-150 | Janela Scenes ainda custa ~1,2 ms por quadro, parada | zona `ui:Scenes` | P | alta |
 | Q-151 | Profiler e Settings: picos de ate ~6 ms na UI (media 0,3 e 0,5 ms) | zonas `ui:Profiler`, `ui:Settings` | M | media |
-| Q-152 | `gpu_test_vulkan`/`gpu_test_opengl`: no Vulkan, `sunvis.cs` e outros shaders de RayQuery nao compilam dentro do exe de teste (no editor compilam) | ctest | P | media |
+| Q-152 | **FEITO 2026-12-07.** `gpu_test` em D3D12 e Vulkan resolvido (`spv_dxcompiler.dll`, `dxcompiler.dll` e `dxil.dll` copiados em `POST_BUILD` + `WORKING_DIRECTORY`), incluindo os 4 novos testes de filtro/mipmaps/tiling/3000 draws (`draws=3000 ok=1`) | ctest + gpu_test D3D12/Vulkan | P | media |
 | Q-153 | Com leitura pela CPU, duas cameras do Game dividem o mesmo slot (`vi = 1`): a 2a pode mostrar a imagem da 1a. Nao ocorre no caminho normal (copia na GPU) | revisao do Gemini; nao reproduzido | M | baixa |
 
 ### A.2 Testes de estabilidade (pedido do usuario, 2026-12-06)
@@ -107,17 +108,17 @@ A media esconde as quedas. Primeira rodada longa (D3D12, `spikes.on 14`, ~11.700
 | Q-168 | Luzes locais por sorteio, com numero fixo de raios por pixel (ideia do MegaLights) | doc 66 | G | baixa |
 | Q-169 | Sondas de GI em espaco de tela (ideia do Lumen) para cortar o passe de RT | doc 66; ~3 ms hoje | XG | media |
 | Q-170 | Textura 3D no RHI e neblina em froxels | doc 66 | G | baixa |
-| Q-171 | **Texturas dos materiais sem filtro e sem mipmaps** (quadradas de perto, cintilam de longe): sampler no RHI, mipmaps e anisotropico | doc 67; `pbr.hlsl:223,240` | M | alta |
+| Q-171 | **FEITO 2026-12-07.** Sampler no RHI (`createSampler`/`setTextureSampler`), mipmaps CPU (linear sRGB, renormalizacao normal, cobertura alpha cutoff), `.ntbc` v3 (BC1+mips) e v4 (BC4+mips) mantendo v1/v2, `Settings > Graphics > Texture filtering` (7 niveis, padrao `Anisotropic 8x`) e `GPUDescriptorHeapDynamicSize[0] = 131072` no D3D12 | doc 71; `tool_tests` 293/0, `Editor.NtbcImport` 45/45, `Editor.ConsoleSettings` OK, `gpu_test` D3D12/Vulkan `draws=3000 ok=1`, `--selftest` 979/0 | M | alta |
 | Q-172 | Cor da cena em HDR linear e passe final com ACES, AgX, PBR Neutral e GT | doc 67 secao 4 | G | alta |
 | Q-173 | Reflexo do ambiente pelo ceu da cena (cubemap por rugosidade da Light Prism). Junto com a parte de cubemap da Q-143 | doc 67 | M | alta |
-| Q-174 | **IMPLEMENTADO, faltam custo e testes finais.** GI com o RT desligado: ligar a `ProbeGrid` da Light Prism a engine, com raios na CPU em outra thread e limite por quadro | doc 68 | G | alta |
+| Q-174 | **FEITO 2026-12-07.** GI por sondas da Light Prism sem RT + medicao na RX 6500 XT 4 GB (`0,30 ms` D3D12; Play FPS D3D12/Vulkan `321/254` com sondas, `253/206` com volumetrica, `216/182` com RT vs `190/161` sem sondas) + **Debug: show GI probes** (`probeGiDebug`) | doc 68; `tool_tests` 293/0 (`gi_probes_*`), `--selftest` 979/0, `Engine_Book.docx` cap. 24 | G | alta |
 | Q-175 | Bloom por cadeia de mips com media de Karis (depois da Q-172) | doc 67 | M | media |
 | Q-176 | LUT de cor em atlas 2D e importacao de `.cube` (depois da Q-172) | doc 67 | M | media |
 | Q-177 | **FEITO.** GTAO em D3D12 e Vulkan; SSAO volta como opcao | docs 68 e 70 | M | media |
 | Q-178 | Com RT ligado: grade de sondas em cascatas pela GPU; GI por pixel so perto da camera (depois da Q-174) | doc 67 | G | media |
 | Q-179 | Path tracer de referencia e modo foto | doc 67 | G | baixa |
 | Q-180 | Importar MaterialX basico (no Solis tambem e so plano) | doc 67 | G | baixa |
-| Q-181 | Renderizador de CPU: malha com escala negativa em um eixo some ou fica sem luz. `Render.CameraMath` falha em 2 de 33 verificacoes desde antes do doc 70 | doc 70 | P | media |
+| Q-181 | **FEITO 2026-12-07.** Renderizador de CPU com escala negativa e `Render.CameraMath` (`tool_camera_math_tests.exe`) resolvidos: **33/33 aprovados** | doc 70; `tool_camera_math_tests.exe` 33/33 | P | media |
 
 Depois das correcoes (Play, `spikes.on 12`, limite de 120 FPS):
 

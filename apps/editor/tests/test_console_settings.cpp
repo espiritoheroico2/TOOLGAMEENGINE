@@ -87,6 +87,10 @@ int main() {
     Check(!cs::set(*cs::find("csmCascades"), rs, "5").empty(), "u32: csmCascades 5 recusado");
     Check(cs::set(*cs::find("fsr1"), rs, "true").empty() && rs.fsr1, "fsr1 liga");
     Check(cs::set(*cs::find("fsrSharpness"), rs, "0.75").empty() && std::fabs(rs.fsrSharpness - 0.75f) < 1e-4f, "fsrSharpness");
+    const cs::Entry* giDbg = cs::find("probeGiDebug");
+    Check(giDbg != nullptr && cs::valueText(*giDbg, rs) == "false" && !rs.lighting.probeGiDebug, "probeGiDebug existe e padrao false");
+    Check(giDbg && cs::set(*giDbg, rs, "true").empty() && rs.lighting.probeGiDebug, "probeGiDebug aceita true");
+    Check(giDbg && cs::set(*giDbg, rs, "false").empty() && !rs.lighting.probeGiDebug, "probeGiDebug aceita false");
   }
 
   {  // todas as entradas: get -> set do mesmo texto nao muda nada (ida e volta)

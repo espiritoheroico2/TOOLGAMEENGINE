@@ -145,7 +145,7 @@ inline std::vector<MipLevel> generateMips(const u8* rgba0, u32 w0, u32 h0, MipMo
         if (cov < targetCov) lo = mid;
         else hi = mid;
       }
-      const float scale = 0.5f * (lo + hi);
+      const float scale = hi; // hi garante cov >= targetCov (evita arredondar para baixo e zerar silhuetas)
       for (size_t i = 0; i < n; ++i) {
         dst[i * 4 + 3] = static_cast<u8>(std::clamp(static_cast<int>(static_cast<float>(dst[i * 4 + 3]) * scale + 0.5f), 0, 255));
       }

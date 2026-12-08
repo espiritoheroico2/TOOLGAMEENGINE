@@ -87,9 +87,15 @@ static void testCompressBc1RoundTrip() {
   check(ni::compressRgba(rgba.data(), W, H, ni::Settings{}, out, r) == ni::Status::Compressed, "BC1: comprime");
   check(r.kind == ni::Kind::Bc1, "BC1: tipo escolhido");
   check(out.size() < rgba.size() / 4, "BC1: .ntbc bem menor que RGBA8 cru");
-  check(r.vramBefore == W * H * 4u && r.vramAfter == (W / 4) * (H / 4) * 8u, "BC1: VRAM antes/depois (8x)");
+  std::size_t expRaw = 0, expBc1 = 0;
+  for (tool::u32 mw = W, mh = H;; mw = std::max(1u, mw >> 1), mh = std::max(1u, mh >> 1)) {
+    expRaw += static_cast<std::size_t>(mw) * mh * 4u;
+    expBc1 += static_cast<std::size_t>((mw + 3u) / 4u) * ((mh + 3u) / 4u) * 8u;
+    if (mw == 1 && mh == 1) break;
+  }
+  check(r.vramBefore == expRaw && r.vramAfter == expBc1, "BC1: VRAM antes/depois da cadeia de mipmaps");
   tool::Texture t;
-  check(ni::decodeToTexture(out, t) && t.w == W && t.h == H && t.hasBc1() && t.rgba.size() == rgba.size(), "BC1: decodifica (bc1 para a GPU e rgba para a CPU)");
+  check(ni::decodeToTexture(out, t) && t.w == W && t.h == H && t.hasBc1() && t.hasBc1Mips() && t.bc1Mips.size() == 7u && t.rgba.size() == rgba.size(), "BC1: decodifica (bc1/bc1Mips para a GPU e rgba para a CPU)");
   const double err = meanAbsErrRgb(rgba, t.rgba);
   std::printf("  BC1 erro medio absoluto: %.2f / 255\n", err);
   check(err < 8.0, "BC1: erro medio baixo");

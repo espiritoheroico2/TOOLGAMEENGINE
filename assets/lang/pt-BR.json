@@ -88,6 +88,7 @@
   "With this on, ray-traced GI is not added (it would count the same light twice).": "Com isto ligado, a GI por ray tracing não é somada (contaria a mesma luz duas vezes).",
   "Minimum ambient light": "Luz ambiente mínima",
   "Probe spacing (m)": "Espaçamento das sondas (m)",
+  "Debug: show GI probes": "Debug: mostrar sondas de GI",
   "Smaller spacing: more detail, shorter reach (16 probes around the camera).": "Menor espaçamento: mais detalhe, menor alcance (16 sondas ao redor da câmera).",
   "Ambient Occlusion (GTAO / SSAO)": "Oclusão ambiente (GTAO / SSAO)",
   "Ambient occlusion": "Oclusão ambiente",

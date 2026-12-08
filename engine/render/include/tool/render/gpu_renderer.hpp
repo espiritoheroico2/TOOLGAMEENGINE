@@ -96,7 +96,6 @@ struct ShadowCB { Mat4 lightViewProj; };
 struct ShadowInstanceGPU { Mat4 world; };
 // Instancia do prepasso (80 B): matriz de mundo + (metalico, rugosidade, -, -), lido por prepass.hlsl para gravar o material no GBuf.
 struct PrepassInstanceGPU { Mat4 world; f32 mat[4]; };
-struct BatchCB { u32 first; u32 pad[3]; };
 struct BloomCB { f32 srcSize[2]; f32 haloSize[2]; f32 dir[2]; f32 threshold, strength; };
 // Culling GPU (frustum_cull.hlsl): planos do frustum e descritor de lote (32 B, igual a CullBatch do HLSL).
 struct CullCB { f32 planes[6][4]; };
@@ -116,7 +115,7 @@ inline constexpr u32 kHizMaxLevels = 12;
 // no compute com Texture2D.Load (setTexture em pipeline de compute). Ver docs/planos/34_OCLUSAO_GPU.md.
 struct HizSet { rhi::TextureId lvl[kHizMaxLevels], depth; u32 n = 0; u64 lastUse = 0; };
 static_assert(sizeof(OccBatchCB) == 48 && sizeof(OccCB) == 96 && sizeof(HizCB) == 16, "layout dos cbuffers da oclusao GPU");
-static_assert(sizeof(FrameCB) == 256 && sizeof(ObjectCB) == 160 && sizeof(ShadowCB) == 64 && sizeof(ShadowInstanceGPU) == 64 && sizeof(BatchCB) == 16 && sizeof(BloomCB) == 32, "layout de cbuffer");
+static_assert(sizeof(FrameCB) == 256 && sizeof(ObjectCB) == 160 && sizeof(ShadowCB) == 64 && sizeof(ShadowInstanceGPU) == 64 && sizeof(BloomCB) == 32, "layout de cbuffer");
 static_assert(sizeof(InstanceGPU) == sizeof(ObjectCB), "layout de instancia deve bater com ObjectCB");
 
 // Particulas (particles.hlsl): um quad por particula (igual a tool::particles::QuadInstance, 32 B) e o pedido de desenho.
@@ -206,7 +205,7 @@ private:
 };
 
 inline const std::vector<std::string>& pbrUniformNames() {
-  static const std::vector<std::string> n = {"FrameBuffer", "BatchBuffer", "GlobalLightCB", "SunLightCB", "CsmCB", "IblCB", "ClusterGridCB", "PointShadowCB"};
+  static const std::vector<std::string> n = {"FrameBuffer", "GlobalLightCB", "SunLightCB", "CsmCB", "IblCB", "ClusterGridCB", "PointShadowCB"};
   return n;
 }
 // Slot 11 ("NormalMap", normal map do material) so existe nos backends que compilam o HLSL; o GLSL 430 pre-gerado (OpenGL)
@@ -307,6 +306,7 @@ public:
     rhi::PipelineDesc pd; pd.vs = vs_; pd.ps = ps_; pd.name = "pbr";
     pd.depthReverse = reversedZ_;
     pd.layout = {{3, 0}, {3, 12}, {2, 24}}; pd.vertexStride = 32;
+    pd.instanceIndexSlot = true;
     normalSlot_ = true;   // NormalMap ja declarado e amostrado em HLSL e pbr.ps.430.glsl (paridade OpenGL/Vulkan/D3D12)   // normal map do material so no HLSL (ver pbrTextureNames)
     pd.uniformNames = pbrUniformNames(); pd.textureNames = pbrTextureNames(normalSlot_); pd.storageNames = pbrStorageNames();
     if (!gl) pd.immutableSamplers = pbrImmutableSamplers();
@@ -321,8 +321,8 @@ public:
     rhi::ShaderDesc emi = ps; emi.entry = "EmissionPS"; emi.name = "pbr.emi";
     emiPs_ = mk(emi);
     rhi::PipelineDesc ed; ed.vs = vs_; ed.ps = emiPs_; ed.name = "emission"; ed.depthWrite = false; ed.depthTest = true; ed.depthReverse = reversedZ_;
-    ed.layout = pd.layout; ed.vertexStride = pd.vertexStride; ed.color = rhi::Format::RGBA16F;
-    ed.uniformNames = {"FrameBuffer", "BatchBuffer"}; ed.textureNames.clear(); ed.storageNames = {"Instances"};
+    ed.layout = pd.layout; ed.vertexStride = pd.vertexStride; ed.instanceIndexSlot = true; ed.color = rhi::Format::RGBA16F;
+    ed.uniformNames = {"FrameBuffer"}; ed.textureNames.clear(); ed.storageNames = {"Instances"};
     emiPipe_ = dev.createPipeline(ed);
 
     rhi::PipelineDesc td = pd; td.name = "transparent"; td.blend = true; td.depthWrite = false;
@@ -334,13 +334,14 @@ public:
     svs.entry = "VSMain"; sps.entry = "PSMain";
     shVs_ = mk(svs); shPs_ = mk(sps);
     rhi::PipelineDesc sd; sd.vs = shVs_; sd.ps = shPs_; sd.name = "shadow"; sd.color = rhi::Format::R32F; sd.cull = rhi::CullMode::None;
-    sd.layout = {{3, 0}}; sd.vertexStride = 32; sd.uniformNames = {"ShadowBuffer", "BatchBuffer"}; sd.storageNames = {"Instances"};
+    sd.layout = {{3, 0}}; sd.vertexStride = 32; sd.instanceIndexSlot = true; sd.uniformNames = {"ShadowBuffer"}; sd.storageNames = {"Instances"};
     shPipe_ = dev.createPipeline(sd);
+    { rhi::PipelineDesc sds = sd; sds.name = "shadow_ds"; sds.cull = rhi::CullMode::None; shDsPipe_ = dev.createPipeline(sds); }
 
     rhi::ShaderDesc pvs = svs, pps = sps;
     pvs.name = "shadowpoint.vs"; pps.name = "shadowpoint.ps"; pvs.source = shp; pps.source = shp;
     ptVs_ = mk(pvs); ptPs_ = mk(pps);
-    rhi::PipelineDesc pd2 = sd; pd2.vs = ptVs_; pd2.ps = ptPs_; pd2.name = "shadowpoint";
+    rhi::PipelineDesc pd2 = sd; pd2.vs = ptVs_; pd2.ps = ptPs_; pd2.name = "shadowpoint"; pd2.cull = rhi::CullMode::None;
     ptPipe_ = dev.createPipeline(pd2);
     rhi::ShaderDesc clearPs; clearPs.stage = rhi::ShaderStage::Pixel; clearPs.entry = "PSMain";
     clearPs.name = "shadowclear.ps"; clearPs.source = shClear; pointClearPs_ = mk(clearPs);
@@ -349,7 +350,7 @@ public:
     rhi::ShaderDesc prePs = pre; prePs.stage = rhi::ShaderStage::Pixel; prePs.entry = "PSMain"; prePs.name = "prepass.ps";
     preVs_ = mk(pre); prePs_ = mk(prePs);
     rhi::PipelineDesc pp; pp.vs = preVs_; pp.ps = prePs_; pp.name = "prepass"; pp.depthReverse = reversedZ_;
-    pp.layout = {{3, 0}, {3, 12}, {2, 24}}; pp.vertexStride = 32; pp.uniformNames = {"FrameBuffer", "BatchBuffer"}; pp.storageNames = {"Instances"};
+    pp.layout = {{3, 0}, {3, 12}, {2, 24}}; pp.vertexStride = 32; pp.instanceIndexSlot = true; pp.uniformNames = {"FrameBuffer"}; pp.storageNames = {"Instances"};
     pp.color = rhi::Format::RGBA16F; pp.cull = rhi::CullMode::Back;
     prePipe_ = dev.createPipeline(pp);
 
@@ -370,8 +371,8 @@ public:
           rhi::PipelineDesc eds = ep; eds.name = "pbr_em_ds"; eds.cull = rhi::CullMode::None;
           pipeEmDs_ = dev.createPipeline(eds);
           rhi::PipelineDesc epp; epp.vs = preVsEm_; epp.ps = prePs_; epp.name = "prepass_em"; epp.depthReverse = reversedZ_;
-          epp.layout = {{3, 0}, {3, 12}, {2, 24}}; epp.vertexStride = 32;
-          epp.uniformNames = {"FrameBuffer", "BatchBuffer"}; epp.storageNames = {"EmInstances", "VisIdx"};
+          epp.layout = {{3, 0}, {3, 12}, {2, 24}}; epp.vertexStride = 32; epp.instanceIndexSlot = true;
+          epp.uniformNames = {"FrameBuffer"}; epp.storageNames = {"EmInstances", "VisIdx"};
           epp.color = rhi::Format::RGBA16F; epp.cull = rhi::CullMode::Back;
           preEmPipe_ = dev.createPipeline(epp);
         }
@@ -384,11 +385,13 @@ public:
             rhi::PipelineDesc esd = sd; esd.vs = shVsEm_; esd.name = "shadow_em";
             esd.storageNames = {"EmInstances", "VisIdx"};
             shEmPipe_ = dev.createPipeline(esd);
+            rhi::PipelineDesc esds = esd; esds.name = "shadow_em_ds"; esds.cull = rhi::CullMode::None;
+            shEmDsPipe_ = dev.createPipeline(esds);
             rhi::PipelineDesc epd = pd2; epd.vs = ptVsEm_; epd.name = "shadowpoint_em";
             epd.storageNames = {"EmInstances", "VisIdx"};
             ptEmPipe_ = dev.createPipeline(epd);
           }
-          emShadowReady_ = !shEmPipe_.isNull() && !ptEmPipe_.isNull();
+          emShadowReady_ = !shEmPipe_.isNull() && !shEmDsPipe_.isNull() && !ptEmPipe_.isNull();
         }
       }
       if (!emReady_) debug().report("TOOL-W148", Severity::Warning, "Entity Manager na GPU indisponivel; usando o caminho CPU");
@@ -472,12 +475,17 @@ public:
         rhi::ShaderDesc ssrDesc = fsv; ssrDesc.stage = rhi::ShaderStage::Pixel; ssrDesc.entry = "SsrMain";
         ssrDesc.name = "ssr.ps"; ssrDesc.source = ssrSrc;
         ssrPs_ = mk(ssrDesc);
+        rhi::ShaderDesc ssrCompDesc = ssrDesc; ssrCompDesc.entry = "SsrCompMain"; ssrCompDesc.name = "ssr_comp.ps";
+        ssrCompPs_ = mk(ssrCompDesc);
         rhi::PipelineDesc rp; rp.vs = fsVs_; rp.ps = ssrPs_; rp.name = "ssr"; rp.layout = {{3, 0}}; rp.vertexStride = 12;
         rp.depth = rhi::Format::None;   // tela cheia sem profundidade, como o bloom
-        rp.uniformNames = {"SsrCB"}; rp.textureNames = {"GBuf", "Src"}; rp.color = colorFmt_; rp.cull = rhi::CullMode::None;
+        rp.uniformNames = {"SsrCB"}; rp.textureNames = {"GBuf", "Src"}; rp.color = rhi::Format::RGBA16F; rp.cull = rhi::CullMode::None;
         ssrPipe_ = dev.createPipeline(rp);
+        rhi::PipelineDesc rcp = rp; rcp.ps = ssrCompPs_; rcp.name = "ssr_comp";
+        rcp.textureNames = {"GBuf", "Src", "Refl"}; rcp.color = colorFmt_;
+        ssrCompPipe_ = dev.createPipeline(rcp);
         ssrCb_ = dev.createBuffer({sizeof(SsrGPU), rhi::BufferUsage::Uniform, true}, nullptr);
-        ssrReady_ = !ssrPs_.isNull() && !ssrPipe_.isNull() && !ssrCb_.isNull();
+        ssrReady_ = !ssrPs_.isNull() && !ssrCompPs_.isNull() && !ssrPipe_.isNull() && !ssrCompPipe_.isNull() && !ssrCb_.isNull();
       }
       if (!ssrReady_) debug().report("TOOL-W150", Severity::Warning, "SSR indisponivel (ssr.hlsl nao carregou ou o pipeline falhou); reflexo desligado");
     }
@@ -510,7 +518,7 @@ public:
           mvVsObj_ = mk(o);
           o.stage = rhi::ShaderStage::Pixel; o.entry = "MotionObjMain"; o.name = "motion.psobj"; mvPsObj_ = mk(o);
           rhi::PipelineDesc op; op.vs = mvVsObj_; op.ps = mvPsObj_; op.name = "motion_obj"; op.depthReverse = reversedZ_; op.depthWrite = false;
-          op.layout = {{3, 0}, {3, 12}, {2, 24}}; op.vertexStride = 32; op.uniformNames = {"MotionCB", "BatchBuffer"}; op.storageNames = {"Objs"};
+          op.layout = {{3, 0}, {3, 12}, {2, 24}}; op.vertexStride = 32; op.instanceIndexSlot = true; op.uniformNames = {"MotionCB"}; op.storageNames = {"Objs"};
           op.color = rhi::Format::RG16F; op.cull = rhi::CullMode::Back;
           mvObjPipe_ = dev.createPipeline(op);
           mvObjReady_ = !mvVsObj_.isNull() && !mvPsObj_.isNull() && !mvObjPipe_.isNull();
@@ -818,7 +826,6 @@ public:
     ssaoCb_ = dev.createBuffer({sizeof(LightPrism::Ssao::SsaoGPU), rhi::BufferUsage::Uniform, true}, nullptr);
     frameCb_ = dev.createBuffer({sizeof(FrameCB), rhi::BufferUsage::Uniform, true}, nullptr);
     objCb_ = dev.createBuffer({sizeof(ObjectCB), rhi::BufferUsage::Uniform, true}, nullptr);
-    batchCb_ = dev.createBuffer({sizeof(BatchCB), rhi::BufferUsage::Uniform, true}, nullptr);
     shCb_ = dev.createBuffer({sizeof(ShadowCB), rhi::BufferUsage::Uniform, true}, nullptr);
     csmCb_ = dev.createBuffer({sizeof(LightPrism::CsmGPU), rhi::BufferUsage::Uniform, true}, nullptr);
     iblCb_ = dev.createBuffer({sizeof(LightPrism::Ibl::IblGPU), rhi::BufferUsage::Uniform, true}, nullptr);
@@ -834,7 +841,7 @@ public:
     }
 
     pointCb_ = dev.createBuffer({sizeof(PointShadowGPU), rhi::BufferUsage::Uniform, true}, nullptr);
-    if (prePipe_.isNull() || ssaoPipe_.isNull() || blurPipe_.isNull() || pointClearPipe_.isNull() || fsVb_.isNull() || fsIb_.isNull() || ssaoCb_.isNull() || pipe_.isNull() || transPipe_.isNull() || shPipe_.isNull() || ptPipe_.isNull() || frameCb_.isNull() || objCb_.isNull() || batchCb_.isNull() || shCb_.isNull() || csmCb_.isNull() || iblCb_.isNull() || pointCb_.isNull()) { release(); return false; }
+    if (prePipe_.isNull() || ssaoPipe_.isNull() || blurPipe_.isNull() || pointClearPipe_.isNull() || fsVb_.isNull() || fsIb_.isNull() || ssaoCb_.isNull() || pipe_.isNull() || transPipe_.isNull() || shPipe_.isNull() || ptPipe_.isNull() || frameCb_.isNull() || objCb_.isNull() || shCb_.isNull() || csmCb_.isNull() || iblCb_.isNull() || pointCb_.isNull()) { release(); return false; }
     ensureShadowTargets(1024);
     ensurePointTargets(64);
     resize(w, h);
@@ -1053,6 +1060,13 @@ public:
   bool rtLightPrismReady() const { return lpRtReady_; }
   bool rtLightPrismActive() const { return lpRtActive_; }
 
+  // Envia os emissores de GI para a GPU (caminho DXR sem construir a BVH completa do Light Prism).
+  void setLightPrismEmitters(std::vector<RtEmTri> em, u64 sig) {
+    if (!dev_) return;
+    if (lpEmValid_ && lpEmSig_ == sig) return;
+    uploadEmitters(em, sig);
+  }
+
   // Envia o FlatBvh da Light Prism para a GPU (so reenvia quando `sig` muda: custo 0 em cena estatica).
   void setLightPrismBvh(const LightPrism::Rt::FlatBvh& flat, const std::vector<RtInstInfo>& triMats, u64 sig) {
     if (!dev_ || !lpRtReady_) { lpBvhValid_ = false; return; }
@@ -1073,21 +1087,18 @@ public:
       dev_->updateBuffer(lpBvhVerts_, verts4.data(), verts4.size() * sizeof(f32));
       dev_->updateBuffer(lpBvhMats_, triMats.data(), triMats.size() * sizeof(RtInstInfo));
       lpBvhValid_ = true; lpBvhSig_ = sig;
-    // Lista de emissores (triangulos com emissao) na mesma ordem das folhas: alimenta a amostragem direta de luz do GI.
-    std::vector<RtEmTri> em;
-    const size_t nTris = std::min(triMats.size(), flat.verts.size() / 9);
-    for (size_t k = 0; k < nTris; ++k) {
-      const RtInstInfo& m = triMats[k];
-      if (m.emissiveMetal[0] + m.emissiveMetal[1] + m.emissiveMetal[2] <= 0.f) continue;
-      const f32* p = &flat.verts[k * 9];
-      RtEmTri t{};
-      for (int c = 0; c < 3; ++c) { t.v0[c] = p[c]; t.e1[c] = p[3 + c] - p[c]; t.e2[c] = p[6 + c] - p[c]; t.emis[c] = m.emissiveMetal[c]; }
-      em.push_back(t);
-    }
-    weightEmitters(em);
-    lpEmCount_ = static_cast<u32>(em.size());
-    if (ensureBuffer(lpEmBuf_, lpEmCap_, std::max<size_t>(1, em.size()), sizeof(RtEmTri)) && !em.empty())
-      dev_->updateBuffer(lpEmBuf_, em.data(), em.size() * sizeof(RtEmTri));
+      // Lista de emissores (triangulos com emissao) na mesma ordem das folhas: alimenta a amostragem direta de luz do GI.
+      std::vector<RtEmTri> em;
+      const size_t nTris = std::min(triMats.size(), flat.verts.size() / 9);
+      for (size_t k = 0; k < nTris; ++k) {
+        const RtInstInfo& m = triMats[k];
+        if (m.emissiveMetal[0] + m.emissiveMetal[1] + m.emissiveMetal[2] <= 0.f) continue;
+        const f32* p = &flat.verts[k * 9];
+        RtEmTri t{};
+        for (int c = 0; c < 3; ++c) { t.v0[c] = p[c]; t.e1[c] = p[3 + c] - p[c]; t.e2[c] = p[6 + c] - p[c]; t.emis[c] = m.emissiveMetal[c]; }
+        em.push_back(t);
+      }
+      uploadEmitters(em, sig);
     } else {
       lpBvhValid_ = false; lpBvhSig_ = 0;
     }
@@ -1125,7 +1136,7 @@ public:
     stats_ = {};
     stats_.valid = true;
     if ((frame_ & 63) == 0) for (auto it = meshes_.begin(); it != meshes_.end();) {
-      if (frame_ - it->second.lastUse > 1800) { freeMesh(it->second); it = meshes_.erase(it); } else ++it;
+      if (frame_ - it->second.lastUse > 1800) { freeMesh(it->second); it = meshes_.erase(it); emAccelValid_ = false; } else ++it;
     }
   }
 
@@ -1280,8 +1291,8 @@ public:
   // Bytes gravados na GPU na ultima gravacao da cena persistente e quantas gravacoes houve (deve ficar em 1 com cena estavel).
   u64 persistentBuildBytes() const { return persistBuildBytes_; }
   u64 persistentBuilds() const { return persistBuilds_; }
-  // Bytes que a CPU grava por quadro no modo persistente (cbuffer + args indiretos + BatchCB por lote).
-  u64 persistentFrameBytes() const { return persistReady_ ? sizeof(MotionCullCB) + persistBatches_.size() * (sizeof(rhi::DrawIndexedIndirectArgs) + sizeof(BatchCB)) : 0u; }
+  // Bytes que a CPU grava por quadro no modo persistente (cbuffer + args indiretos).
+  u64 persistentFrameBytes() const { return persistReady_ ? sizeof(MotionCullCB) + persistBatches_.size() * sizeof(rhi::DrawIndexedIndirectArgs) : 0u; }
   // Instancias visiveis pela GPU no ultimo quadro persistente nao e lido (leitura sincrona); o editor usa o que ja mede.
 
   // Grava a cena persistente (substitui a anterior). Devolve false (e deixa o modo desligado) se o backend nao suporta.
@@ -1332,6 +1343,7 @@ public:
       cb[b].sphere[0] = g.bounds.center[0]; cb[b].sphere[1] = g.bounds.center[1]; cb[b].sphere[2] = g.bounds.center[2];
       cb[b].sphere[3] = g.bounds.valid ? g.bounds.radius : -1.f;
       persistArgsCpu_[b].indexCount = g.count;
+      persistArgsCpu_[b].firstInstance = pb.first;
       persistMaxCount_ = std::max(persistMaxCount_, pb.count);
     }
     persistInst_ = dev_->createBuffer({n * sizeof(InstanceGPU), rhi::BufferUsage::Storage, false, static_cast<u32>(sizeof(InstanceGPU))}, inst.data());
@@ -1360,40 +1372,72 @@ public:
     if (auto it = texs_.find(key); it != texs_.end()) return it->second;
     rhi::TextureId id = kNullHandle;
     const bool hasRgba = t->rgba.size() == static_cast<size_t>(t->w) * t->h * 4u;
-    if (t->hasBc1()) {
-      if (hasRgba) {
-        auto mips = render::generateMips(t->rgba.data(), t->w, t->h, mode, alphaCutoff);
-        std::vector<std::vector<u8>> bcMips(mips.size());
-        std::vector<const void*> subs(1 + mips.size());
-        subs[0] = t->bc1.data();
-        for (size_t i = 0; i < mips.size(); ++i) {
-          render::encodeBc1Fast(mips[i].rgba.data(), mips[i].w, mips[i].h, bcMips[i]);
-          subs[1 + i] = bcMips[i].data();
-        }
-        id = dev_->createTextureMips({t->w, t->h, static_cast<u32>(subs.size()), rhi::Format::BC1_UNORM, false}, subs.data());
-      } else {
-        id = dev_->createTexture({t->w, t->h, 1, rhi::Format::BC1_UNORM, false}, t->bc1.data());
+    auto bcBlockBytes = [](rhi::Format fmt) -> size_t {
+      switch (fmt) {
+      case rhi::Format::BC1_UNORM:
+      case rhi::Format::BC4_UNORM: return 8u;
+      case rhi::Format::BC3_UNORM:
+      case rhi::Format::BC5_UNORM: return 16u;
+      default: return 0u;
       }
-    } else if (t->hasBc4()) {
-      if (hasRgba) {
-        auto mips = render::generateMips(t->rgba.data(), t->w, t->h, mode, alphaCutoff);
-        std::vector<std::vector<u8>> bcMips(mips.size());
-        std::vector<const void*> subs(1 + mips.size());
-        subs[0] = t->bc4.data();
-        for (size_t i = 0; i < mips.size(); ++i) {
-          render::encodeBc4Fast(mips[i].rgba.data(), mips[i].w, mips[i].h, bcMips[i]);
-          subs[1 + i] = bcMips[i].data();
-        }
-        id = dev_->createTextureMips({t->w, t->h, static_cast<u32>(subs.size()), rhi::Format::BC4_UNORM, false}, subs.data());
-      } else {
-        id = dev_->createTexture({t->w, t->h, 1, rhi::Format::BC4_UNORM, false}, t->bc4.data());
+    };
+    auto uploadBcMips = [&](const std::vector<std::vector<u8>>& mips, rhi::Format fmt) -> rhi::TextureId {
+      const size_t blockBytes = bcBlockBytes(fmt);
+      if (blockBytes == 0 || mips.empty() || mips.size() > render::mipLevelCount(t->w, t->h)) return kNullHandle;
+      std::vector<const void*> subs(mips.size());
+      u32 mw = t->w, mh = t->h;
+      for (size_t i = 0; i < mips.size(); ++i) {
+        if (mips[i].size() != static_cast<size_t>((mw + 3u) / 4u) * ((mh + 3u) / 4u) * blockBytes) return kNullHandle;
+        subs[i] = mips[i].data();
+        mw = std::max(1u, mw >> 1);
+        mh = std::max(1u, mh >> 1);
       }
-    } else if (hasRgba) {
-      auto mips = render::generateMips(t->rgba.data(), t->w, t->h, mode, alphaCutoff);
-      std::vector<const void*> subs(1 + mips.size());
-      subs[0] = t->rgba.data();
-      for (size_t i = 0; i < mips.size(); ++i) subs[1 + i] = mips[i].rgba.data();
-      id = dev_->createTextureMips({t->w, t->h, static_cast<u32>(subs.size()), rhi::Format::RGBA8, false}, subs.data());
+      return dev_->createTextureMips({t->w, t->h, static_cast<u32>(subs.size()), fmt, false}, subs.data());
+    };
+    if (t->hasBc1Mips()) id = uploadBcMips(t->bc1Mips, rhi::Format::BC1_UNORM);
+    else if (t->hasBc3Mips()) id = uploadBcMips(t->bc3Mips, rhi::Format::BC3_UNORM);
+    else if (t->hasBc4Mips()) id = uploadBcMips(t->bc4Mips, rhi::Format::BC4_UNORM);
+    else if (t->hasBc5Mips()) id = uploadBcMips(t->bc5Mips, rhi::Format::BC5_UNORM);
+    if (id.isNull()) {
+      if (t->hasBc1()) {
+        if (hasRgba) {
+          auto mips = render::generateMips(t->rgba.data(), t->w, t->h, mode, alphaCutoff);
+          std::vector<std::vector<u8>> bcMips(mips.size());
+          std::vector<const void*> subs(1 + mips.size());
+          subs[0] = t->bc1.data();
+          for (size_t i = 0; i < mips.size(); ++i) {
+            render::encodeBc1Fast(mips[i].rgba.data(), mips[i].w, mips[i].h, bcMips[i]);
+            subs[1 + i] = bcMips[i].data();
+          }
+          id = dev_->createTextureMips({t->w, t->h, static_cast<u32>(subs.size()), rhi::Format::BC1_UNORM, false}, subs.data());
+        } else {
+          id = dev_->createTexture({t->w, t->h, 1, rhi::Format::BC1_UNORM, false}, t->bc1.data());
+        }
+      } else if (t->hasBc3()) {
+        id = dev_->createTexture({t->w, t->h, 1, rhi::Format::BC3_UNORM, false}, t->bc3.data());
+      } else if (t->hasBc4()) {
+        if (hasRgba) {
+          auto mips = render::generateMips(t->rgba.data(), t->w, t->h, mode, alphaCutoff);
+          std::vector<std::vector<u8>> bcMips(mips.size());
+          std::vector<const void*> subs(1 + mips.size());
+          subs[0] = t->bc4.data();
+          for (size_t i = 0; i < mips.size(); ++i) {
+            render::encodeBc4Fast(mips[i].rgba.data(), mips[i].w, mips[i].h, bcMips[i]);
+            subs[1 + i] = bcMips[i].data();
+          }
+          id = dev_->createTextureMips({t->w, t->h, static_cast<u32>(subs.size()), rhi::Format::BC4_UNORM, false}, subs.data());
+        } else {
+          id = dev_->createTexture({t->w, t->h, 1, rhi::Format::BC4_UNORM, false}, t->bc4.data());
+        }
+      } else if (t->hasBc5()) {
+        id = dev_->createTexture({t->w, t->h, 1, rhi::Format::BC5_UNORM, false}, t->bc5.data());
+      } else if (hasRgba) {
+        auto mips = render::generateMips(t->rgba.data(), t->w, t->h, mode, alphaCutoff);
+        std::vector<const void*> subs(1 + mips.size());
+        subs[0] = t->rgba.data();
+        for (size_t i = 0; i < mips.size(); ++i) subs[1 + i] = mips[i].rgba.data();
+        id = dev_->createTextureMips({t->w, t->h, static_cast<u32>(subs.size()), rhi::Format::RGBA8, false}, subs.data());
+      }
     }
     if (id.isNull()) { tw = th = 0.f; return white_; }
     texs_[key] = id;
@@ -1552,6 +1596,23 @@ public:
       }
     }
 
+    // Garante buffer de indices identidade antes de abrir qualquer render pass (usado por instanceIndexSlot em todos os passes).
+    const size_t maxInstNeeded = std::max({
+        renderQueues_.opaque.size(),
+        renderQueues_.prepass.size(),
+        renderQueues_.emissive.size(),
+        tdraws_.size(),
+        shadowInstances_.size(),
+        static_cast<size_t>(persistReady_ ? persistCount_ : 0u),
+        static_cast<size_t>(emFrame_ && em_ ? em_->visibleCapacity() : 0u),
+        static_cast<size_t>(mvOn_ ? kMvMaxObjects : 0u)
+    });
+    if (maxInstNeeded > 0 && !ensureIdentityInstBuf(static_cast<u32>(std::min<size_t>(maxInstNeeded, 0xFFFFFFFFu)))) {
+      lastError_ = "buffer de indices de instancia indisponivel";
+      releaseImports();
+      return;
+    }
+
     // ---- 1) sombras CSM ----
     if (shadowOn_ && !shadowSkip_) {
       render::PassTimer timer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::CsmShadow)]};
@@ -1570,22 +1631,33 @@ public:
         dev_->updateBuffer(shCb_, &sc, sizeof sc);
         const ShadowQueue& queue = csmQueues_[k];
         if (!queue.plan.batches.empty()) {
-          cl->setPipeline(shPipe_);
+          rhi::PipelineId curSh = shPipe_;
+          cl->setPipeline(curSh);
           cl->setUniform(0, shCb_);
           if (!shadowInstances_.empty()) cl->setStorage(0, shadowInstBuf_);
           for (const InstanceBatch& b : queue.plan.batches) {
-            bindBatch(*cl, static_cast<u32>(queue.instanceBase + b.first));
             const Draw& d = *queue.orderedDraws[b.first];
+            const rhi::PipelineId want = (d.mat.doubleSided && !shDsPipe_.isNull()) ? shDsPipe_ : shPipe_;
+            if (want != curSh) {
+              curSh = want;
+              cl->setPipeline(curSh);
+              cl->setUniform(0, shCb_);
+              if (!shadowInstances_.empty()) cl->setStorage(0, shadowInstBuf_);
+            }
             cl->setVertexBuffer(d.mesh->vertex); cl->setIndexBuffer(d.mesh->index);
-            recordDraw(*cl, render::RenderPassId::CsmShadow, d.mesh->count, b.count);
+            if (!identityInstBuf_.isNull()) cl->setInstanceBuffer(identityInstBuf_);
+            recordDraw(*cl, render::RenderPassId::CsmShadow, d.mesh->count, b.count, static_cast<u32>(queue.instanceBase + b.first));
           }
         }
         if (emSh) {
-          cl->setPipeline(shEmPipe_);
-          cl->setUniform(0, shCb_);
-          cl->setStorage(0, scene_.instances());
-          cl->setStorage(1, scene_.visible());
-          recordEmDraws(*cl, render::RenderPassId::CsmShadow, false, -1, scene_.args(), &csmFrustums[k], true);
+          for (int sweep = 0; sweep < 2; ++sweep) {
+            if (sweep == 1 && !emHasDs_) break;
+            cl->setPipeline(sweep ? shEmDsPipe_ : shEmPipe_);
+            cl->setUniform(0, shCb_);
+            cl->setStorage(0, scene_.instances());
+            cl->setStorage(1, scene_.visible());
+            recordEmDraws(*cl, render::RenderPassId::CsmShadow, false, sweep, scene_.args(), &csmFrustums[k], true);
+          }
         }
         cl->end(); dev_->submit(*cl);
       }
@@ -1631,10 +1703,10 @@ public:
             cl->setUniform(0, shCb_);
             cl->setStorage(0, shadowInstBuf_);
             for (const InstanceBatch& b : queue.plan.batches) {
-              bindBatch(*cl, static_cast<u32>(queue.instanceBase + b.first));
               const Draw& d = *queue.orderedDraws[b.first];
               cl->setVertexBuffer(d.mesh->vertex); cl->setIndexBuffer(d.mesh->index);
-              recordDraw(*cl, render::RenderPassId::PointShadow, d.mesh->count, b.count);
+              if (!identityInstBuf_.isNull()) cl->setInstanceBuffer(identityInstBuf_);
+              recordDraw(*cl, render::RenderPassId::PointShadow, d.mesh->count, b.count, static_cast<u32>(queue.instanceBase + b.first));
             }
           }
           if (emSh) {
@@ -1737,10 +1809,10 @@ public:
       pl->setUniform(0, frameCb_);
       if (!prepassCpu_.empty()) pl->setStorage(0, prepassInstBuf_);
       for (const InstanceBatch& b : prepassPlan_.batches) {
-        bindBatch(*pl, b.first);
         const Draw& d = draws_[renderQueues_.prepass[prepassPlan_.order[b.first]]];
         pl->setVertexBuffer(d.mesh->vertex); pl->setIndexBuffer(d.mesh->index);
-        recordDraw(*pl, render::RenderPassId::Prepass, d.mesh->count, b.count);
+        if (!identityInstBuf_.isNull()) pl->setInstanceBuffer(identityInstBuf_);
+        recordDraw(*pl, render::RenderPassId::Prepass, d.mesh->count, b.count, b.first);
       }
       if (emFrame_) {   // Entity Manager: mesmas normais/profundidade, instancias por indirecao (com Hi-Z se ativo)
         pl->setPipeline(preEmPipe_);
@@ -1798,12 +1870,12 @@ public:
     auto bindScene = [&](rhi::ICommandList* c, rhi::PipelineId p) {
       c->setPipeline(p);
       c->setUniform(0, frameCb_);
-      c->setUniform(2, imp_.globals);
-      c->setUniform(3, imp_.sun);
-      c->setUniform(4, csmCb_);
-      c->setUniform(5, iblCb_);
-      c->setUniform(6, imp_.grid);
-      c->setUniform(7, pointCb_);
+      c->setUniform(1, imp_.globals);
+      c->setUniform(2, imp_.sun);
+      c->setUniform(3, csmCb_);
+      c->setUniform(4, iblCb_);
+      c->setUniform(5, imp_.grid);
+      c->setUniform(6, pointCb_);
       c->setStorage(0, imp_.points);
       c->setStorage(1, imp_.spots);
       c->setStorage(2, imp_.cells);
@@ -1863,13 +1935,12 @@ public:
     cl_ = dev_->beginCommands();
     cl_->begin(color_, depth_, clear_.x, clear_.y, clear_.z, clearAlpha_, depthClear);
     bindScene(cl_.get(), pipe_);
-    // Caminho GPU: o VS le do buffer compactado (mesma faixa de cada lote, entao BatchCB.first continua valendo).
+    // Caminho GPU: o VS le do buffer compactado (mesma faixa de cada lote, entao DrawIndexedIndirectArgs.firstInstance continua valendo).
     if (opaqueCount > 0) cl_->setStorage(4, gpuCullFrame_ ? drawCompact_ : instBuf_);
 
     u32 batchIndex = 0;
     rhi::PipelineId curPipe = pipe_;   // pipeline ligado agora (pipe_ ou a variante dupla face)
     for (const InstanceBatch& b : opaquePlan_.batches) {
-      bindBatch(*cl_, b.first);
       const Draw& d = draws_[renderQueues_.opaque[opaquePlan_.order[b.first]]];
       // Dupla face: troca para o pipeline sem cull (rebind da cena) quando o lote pede; volta ao normal no lote seguinte.
       {
@@ -1878,17 +1949,17 @@ public:
           curPipe = want;
           bindScene(cl_.get(), curPipe);
           cl_->setStorage(4, gpuCullFrame_ ? drawCompact_ : instBuf_);
-          cl_->setUniform(1, batchCb_);   // o rebind zera os slots: religa o BatchCB deste lote (ja gravado acima)
         }
       }
       bindMaterialTextures(*cl_, d.tex, d.ntex, d.mat.textureNearest);
       cl_->setVertexBuffer(d.mesh->vertex); cl_->setIndexBuffer(d.mesh->index);
+      if (!identityInstBuf_.isNull()) cl_->setInstanceBuffer(identityInstBuf_);
       if (gpuCullFrame_) {
         // instanceCount vem da GPU; nas estatisticas entra o total do lote (limite superior, so a GPU sabe o visivel).
         cl_->drawIndexedIndirect(drawArgs_, batchIndex * static_cast<u32>(sizeof(rhi::DrawIndexedIndirectArgs)));
         stats_.passes[static_cast<std::size_t>(render::RenderPassId::Opaque)].recordDraw(d.mesh->count, b.count);
       } else {
-        recordDraw(*cl_, render::RenderPassId::Opaque, d.mesh->count, b.count);
+        recordDraw(*cl_, render::RenderPassId::Opaque, d.mesh->count, b.count, b.first);
       }
       ++batchIndex;
     }
@@ -1900,16 +1971,15 @@ public:
       for (size_t pbi = 0; pbi < persistBatches_.size(); ++pbi) {
         const PersistBatch& pb = persistBatches_[pbi];
         const GpuMesh& g = upload(*pb.mesh);
-        bindBatch(*cl_, pb.first);
         const rhi::PipelineId want = (pb.doubleSided && !pipeDs_.isNull()) ? pipeDs_ : pipe_;
         if (want != curPipe) {
           curPipe = want;
           bindScene(cl_.get(), curPipe);
           cl_->setStorage(4, persistCompact_);
-          cl_->setUniform(1, batchCb_);
         }
         bindMaterialTextures(*cl_, pb.tex, pb.ntex, pb.textureNearest);
         cl_->setVertexBuffer(g.vertex); cl_->setIndexBuffer(g.index);
+        if (!identityInstBuf_.isNull()) cl_->setInstanceBuffer(identityInstBuf_);
         cl_->drawIndexedIndirect(persistArgs_, static_cast<u32>(pbi * sizeof(rhi::DrawIndexedIndirectArgs)));
         stats_.passes[static_cast<std::size_t>(render::RenderPassId::Opaque)].recordDraw(g.count, pb.count);
       }
@@ -1961,11 +2031,11 @@ public:
         gl->setUniform(0, frameCb_);
         gl->setStorage(0, emiInstBuf_);
         for (const InstanceBatch& b : emissionPlan_.batches) {
-          bindBatch(*gl, b.first);
           const Draw& d = draws_[renderQueues_.emissive[emissionPlan_.order[b.first]]];
           gl->setVertexBuffer(d.mesh->vertex);
           gl->setIndexBuffer(d.mesh->index);
-          recordDraw(*gl, render::RenderPassId::Emission, d.mesh->count, b.count);
+          if (!identityInstBuf_.isNull()) gl->setInstanceBuffer(identityInstBuf_);
+          recordDraw(*gl, render::RenderPassId::Emission, d.mesh->count, b.count, b.first);
         }
       }
       gl->end(); dev_->submit(*gl);
@@ -2011,7 +2081,6 @@ public:
       if (!transCpu_.empty()) tl->setStorage(4, transInstBuf_);
       rhi::PipelineId curTrans = transPipe_;
       for (const InstanceBatch& b : transparentPlan_.batches) {
-        bindBatch(*tl, b.first);
         const Draw& d = tdraws_[transparentPlan_.order[b.first]];
         {   // dupla face: pipeline transparente sem cull (rebind da cena quando o lote muda)
           const rhi::PipelineId want = (d.mat.doubleSided && !transPipeDs_.isNull()) ? transPipeDs_ : transPipe_;
@@ -2019,13 +2088,13 @@ public:
             curTrans = want;
             bindScene(tl.get(), curTrans);
             if (!transCpu_.empty()) tl->setStorage(4, transInstBuf_);
-            tl->setUniform(1, batchCb_);
           }
         }
         bindMaterialTextures(*tl, d.tex, d.ntex, d.mat.textureNearest);
         tl->setVertexBuffer(d.mesh->vertex);
         tl->setIndexBuffer(d.mesh->index);
-        recordDraw(*tl, render::RenderPassId::Transparent, d.mesh->count, b.count);
+        if (!identityInstBuf_.isNull()) tl->setInstanceBuffer(identityInstBuf_);
+        recordDraw(*tl, render::RenderPassId::Transparent, d.mesh->count, b.count, b.first);
       }
       tl->end(); dev_->submit(*tl);
     }
@@ -2052,14 +2121,17 @@ public:
       } else if (lpFlags != 0u) {
         if (ssrNow && !outFull_.isNull()) {
           { GpuZoneScope gpuZone(dev_, "rt_lp_giao"); dispatchRtPass(view, curSrc, outFull_, true, lpFlags); lpRtActive_ = true; }
-          { GpuZoneScope gpuZone(dev_, "ssr"); runSsr(outFull_); }
+          bool ssrOk = false;
+          { GpuZoneScope gpuZone(dev_, "ssr"); ssrOk = runSsr(outFull_); }
+          partTarget_ = ssrOk ? ssr_ : outFull_;
         } else {
           { GpuZoneScope gpuZone(dev_, "rt_lp_giao"); dispatchRtPass(view, curSrc, ssr_, true, lpFlags); lpRtActive_ = true; }
+          partTarget_ = ssr_;
         }
-        partTarget_ = ssr_;
       } else if (ssrNow) {
-        { GpuZoneScope gpuZone(dev_, "ssr"); runSsr(color_); }
-        partTarget_ = ssr_;
+        bool ssrOk = false;
+        { GpuZoneScope gpuZone(dev_, "ssr"); ssrOk = runSsr(color_); }
+        partTarget_ = ssrOk ? ssr_ : color_;
       } else {
         partTarget_ = color_;
       }
@@ -2069,15 +2141,17 @@ public:
       if (lp && rtSun_) flags |= 16u;
       if (ssrNow && !outFull_.isNull()) {
         { GpuZoneScope gpuZone(dev_, lp ? "rt_lightprism" : "rt_screen"); dispatchRtPass(view, color_, outFull_, lp, flags); if (lp) lpRtActive_ = true; else rtReflActive_ = true; }
-        { GpuZoneScope gpuZone(dev_, "ssr"); runSsr(outFull_); }
-        partTarget_ = ssr_;
+        bool ssrOk = false;
+        { GpuZoneScope gpuZone(dev_, "ssr"); ssrOk = runSsr(outFull_); }
+        partTarget_ = ssrOk ? ssr_ : outFull_;
       } else {
         { GpuZoneScope gpuZone(dev_, lp ? "rt_lightprism" : "rt_screen"); dispatchRtPass(view, color_, ssr_, lp, flags); if (lp) lpRtActive_ = true; else rtReflActive_ = true; }
         partTarget_ = ssr_;
       }
     } else if (ssrNow) {
-      { GpuZoneScope gpuZone(dev_, "ssr"); runSsr(color_); }
-      partTarget_ = ssr_;
+      bool ssrOk = false;
+      { GpuZoneScope gpuZone(dev_, "ssr"); ssrOk = runSsr(color_); }
+      partTarget_ = ssrOk ? ssr_ : color_;
     } else {
       partTarget_ = color_;
     }
@@ -2168,7 +2242,7 @@ public:
       return -1;
     }
     rhi::PipelineDesc pd; pd.vs = nVs; pd.ps = nPs; pd.name = "pbr"; pd.depthReverse = reversedZ_;
-    pd.layout = {{3, 0}, {3, 12}, {2, 24}}; pd.vertexStride = 32;
+    pd.layout = {{3, 0}, {3, 12}, {2, 24}}; pd.vertexStride = 32; pd.instanceIndexSlot = true;
     pd.uniformNames = pbrUniformNames(); pd.textureNames = pbrTextureNames(normalSlot_); pd.storageNames = pbrStorageNames();
     pd.immutableSamplers = pbrImmutableSamplers();
     pd.color = colorFmt_;
@@ -2180,8 +2254,8 @@ public:
     rhi::PipelineDesc tds = td; tds.name = "transparent_ds"; tds.cull = rhi::CullMode::None;
     const rhi::PipelineId nTransDs = dev_->createPipeline(tds);
     rhi::PipelineDesc ed; ed.vs = nVs; ed.ps = nEmi; ed.name = "emission"; ed.depthWrite = false; ed.depthTest = true; ed.depthReverse = reversedZ_;
-    ed.layout = pd.layout; ed.vertexStride = pd.vertexStride; ed.color = rhi::Format::RGBA16F;
-    ed.uniformNames = {"FrameBuffer", "BatchBuffer"}; ed.storageNames = {"Instances"};
+    ed.layout = pd.layout; ed.vertexStride = pd.vertexStride; ed.instanceIndexSlot = true; ed.color = rhi::Format::RGBA16F;
+    ed.uniformNames = {"FrameBuffer"}; ed.storageNames = {"Instances"};
     const rhi::PipelineId nEmiPipe = dev_->createPipeline(ed);
     rhi::PipelineId nPipeEm = kNullHandle, nPipeEmDs = kNullHandle;
     if (emReady_) {
@@ -2238,7 +2312,7 @@ public:
   // Liga o FSR 4 neste quadro (vale se o backend existe, setFsr1 pediu upscale e o render e menor que a saida). Desligado: nada muda.
   void setFsr4Wanted(bool on) { fsr4Wanted_ = on; }
   // Texturas de pos-processo criadas desde o inicio (Q-006). Em regime estavel o delta por quadro deve ser 0.
-  u64 postTargetCreates() const { return sunVisLru_.creates() + fxaaLru_.creates() + postFxLru_.creates() + volHalfLru_.creates() + volBlurLru_.creates() + volLru_.creates() + gtaoRawLru_.creates() + gtaoBlurLru_.creates() + giHalfLru_.creates() + giLru_.creates() + fsr4Lru_.creates(); }
+  u64 postTargetCreates() const { return sunVisLru_.creates() + fxaaLru_.creates() + postFxLru_.creates() + ssrHalfLru_.creates() + volHalfLru_.creates() + volBlurLru_.creates() + volLru_.creates() + gtaoRawLru_.creates() + gtaoBlurLru_.creates() + giHalfLru_.creates() + giLru_.creates() + fsr4Lru_.creates(); }
   bool fsr4Active() const { return fsr4Ran_; }             // o ultimo end() usou o FSR 4
   bool fsr4Jittering() const { return fsr4Use_; }          // o ultimo begin() aplicou jitter a projecao
   void fsr4JitterPixels(f32& x, f32& y) const { x = fsr4JitPx_[0]; y = fsr4JitPx_[1]; }
@@ -2356,15 +2430,12 @@ public:
     auto it = meshes_.find(&m);
     if (it == meshes_.end()) return;
     dev_->destroy(it->second.vertex); dev_->destroy(it->second.index); meshes_.erase(it);
+    emAccelValid_ = false;
   }
 
 private:
-  // Envia o BatchCB de um lote e conta o upload (medido pelo bench).
-  void uploadBatchCb(const BatchCB& bc) { dev_->updateBuffer(batchCb_, &bc, sizeof bc); ++batchCbUploads_; }
-  // Liga um lote: envia o BatchCB com o primeiro indice da faixa e aponta o slot 1 para ele (par usado em todo passe).
-  void bindBatch(rhi::ICommandList& commands, u32 first) { BatchCB bc{}; bc.first = first; uploadBatchCb(bc); commands.setUniform(1, batchCb_); }
-  void recordDraw(rhi::ICommandList& commands, render::RenderPassId pass, u32 indexCount, u32 instances) {
-    commands.drawIndexed(indexCount, instances);
+  void recordDraw(rhi::ICommandList& commands, render::RenderPassId pass, u32 indexCount, u32 instances, u32 firstInstance = 0) {
+    commands.drawIndexed(indexCount, instances, firstInstance);
     stats_.passes[static_cast<std::size_t>(pass)].recordDraw(indexCount, instances);
   }
 
@@ -2423,8 +2494,8 @@ private:
       if (!render::sphereInFrustumSides(frustum, shadowCasterBounds_[i])) continue;
       shadowDrawsScratch_.push_back(casters[i]);
     }
-    planQueuedBatches(shadowDrawsScratch_, shadowItemsScratch_, queue.plan, [](const Draw* d) {
-      return BatchItem{reinterpret_cast<u64>(d->mesh), 0u};
+    planQueuedBatches(shadowDrawsScratch_, shadowItemsScratch_, queue.plan, [csm](const Draw* d) {
+      return BatchItem{reinterpret_cast<u64>(d->mesh), (csm && d->mat.doubleSided) ? 1u : 0u};
     }, 4096);
     queue.orderedDraws.reserve(queue.plan.order.size());
     for (u32 index : queue.plan.order) {
@@ -2524,30 +2595,64 @@ private:
       rtInstCpu_.push_back(info);
     }
     if (emFrame_ && em_) {
-      const u32 nEm = em_->size();
       const bool needNonCasters = rtRefl_ || rtGi_ || rtAo_;
-      for (u32 p = 0; p < nEm; ++p) {
-        const u32 fl = em_->flagsAt(p);
-        if ((fl & render::kProxyVisible) == 0u) continue;
-        if (!needNonCasters && (fl & render::kProxyCastShadow) == 0u) continue;
-        const u32 lid = (fl >> 8u) & 63u;
-        if ((rtLayerMask_ & (1ull << lid)) == 0ull) continue;
-        const render::EmMeshRecord& mr = em_->mesh(em_->meshAt(p));
-        if (mr.combined.pos.size() < 3 || mr.combined.idx.size() < 3) continue;
-        const GpuMesh& gm = upload(mr.combined);
-        const rhi::AccelId blas = ensureBlas(gm);
-        if (blas.isNull()) continue;
-        rhi::AccelInstance inst;
-        inst.blas = blas;
-        const render::Mat34& wm = em_->worldAt(p);
-        for (int r = 0; r < 3; ++r) for (int c = 0; c < 4; ++c) inst.transform[r * 4 + c] = wm.c[c][r];
-        inst.userId = static_cast<u32>(rtInstCpu_.size());
+      const u64 cSer = scene_.contentSerial();
+      const u64 lSer = scene_.layoutSerial();
+      const u64 uid = em_->uid();
+      if (!emAccelValid_ || emAccelUid_ != uid || emAccelContentSerial_ != cSer || emAccelLayoutSerial_ != lSer ||
+          emAccelNonCasters_ != needNonCasters || emAccelLayerMask_ != rtLayerMask_) {
+        emAccelInst_.clear();
+        emRtInstCpu_.clear();
+        emAccelMeshes_.clear();
+        const u32 nEm = em_->size();
+        for (u32 p = 0; p < nEm; ++p) {
+          const u32 fl = em_->flagsAt(p);
+          if ((fl & render::kProxyVisible) == 0u) continue;
+          if (!needNonCasters && (fl & render::kProxyCastShadow) == 0u) continue;
+          const u32 lid = (fl >> 8u) & 63u;
+          if ((rtLayerMask_ & (1ull << lid)) == 0ull) continue;
+          const render::EmMeshRecord& mr = em_->mesh(em_->meshAt(p));
+          if (mr.combined.pos.size() < 3 || mr.combined.idx.size() < 3) continue;
+          const GpuMesh& gm = upload(mr.combined);
+          const rhi::AccelId blas = ensureBlas(gm);
+          if (blas.isNull()) continue;
+          if (std::find(emAccelMeshes_.begin(), emAccelMeshes_.end(), &mr.combined) == emAccelMeshes_.end()) {
+            emAccelMeshes_.push_back(&mr.combined);
+          }
+          rhi::AccelInstance inst;
+          inst.blas = blas;
+          const render::Mat34& wm = em_->worldAt(p);
+          for (int r = 0; r < 3; ++r) for (int c = 0; c < 4; ++c) inst.transform[r * 4 + c] = wm.c[c][r];
+          inst.userId = 0;
+          emAccelInst_.push_back(inst);
+          const render::ProxyParams& pr = em_->paramsAt(p);
+          RtInstInfo info{};
+          info.albedoRough[0] = pr.color[0]; info.albedoRough[1] = pr.color[1]; info.albedoRough[2] = pr.color[2]; info.albedoRough[3] = pr.roughness;
+          info.emissiveMetal[0] = pr.emissive[0]; info.emissiveMetal[1] = pr.emissive[1]; info.emissiveMetal[2] = pr.emissive[2]; info.emissiveMetal[3] = pr.metallic;
+          emRtInstCpu_.push_back(info);
+        }
+        emAccelUid_ = uid;
+        emAccelContentSerial_ = cSer;
+        emAccelLayoutSerial_ = lSer;
+        emAccelNonCasters_ = needNonCasters;
+        emAccelLayerMask_ = rtLayerMask_;
+        emAccelValid_ = true;
+      } else {
+        // Mantem os GpuMesh usados pelo cache ativos para o GC de meshes_ nao destruir o BLAS.
+        for (const Mesh* m : emAccelMeshes_) {
+          auto it = meshes_.find(m);
+          if (it != meshes_.end()) it->second.lastUse = frame_;
+        }
+      }
+      const u32 baseId = static_cast<u32>(rtInstCpu_.size());
+      const size_t nCached = emAccelInst_.size();
+      accelInst_.reserve(accelInst_.size() + nCached);
+      rtInstCpu_.reserve(rtInstCpu_.size() + nCached);
+      for (size_t k = 0; k < nCached; ++k) {
+        rhi::AccelInstance inst = emAccelInst_[k];
+        inst.userId = baseId + static_cast<u32>(k);
         accelInst_.push_back(inst);
-        const render::ProxyParams& pr = em_->paramsAt(p);
-        RtInstInfo info{};
-        info.albedoRough[0] = pr.color[0]; info.albedoRough[1] = pr.color[1]; info.albedoRough[2] = pr.color[2]; info.albedoRough[3] = pr.roughness;
-        info.emissiveMetal[0] = pr.emissive[0]; info.emissiveMetal[1] = pr.emissive[1]; info.emissiveMetal[2] = pr.emissive[2]; info.emissiveMetal[3] = pr.metallic;
-        rtInstCpu_.push_back(info);
+        rtInstCpu_.push_back(emRtInstCpu_[k]);
       }
     }
     if (accelInst_.empty()) { releaseSunAccel(); return; }
@@ -2753,6 +2858,9 @@ private:
   void releaseSunAccel() {
     if (!tlas_.isNull() && dev_) dev_->destroyAccel(tlas_);
     tlas_ = kNullHandle; tlasCap_ = 0; tlasSig_ = 0;
+    emAccelInst_.clear(); emRtInstCpu_.clear(); emAccelMeshes_.clear();
+    emAccelContentSerial_ = 0; emAccelLayoutSerial_ = 0; emAccelLayerMask_ = 0; emAccelUid_ = 0;
+    emAccelValid_ = false; emAccelNonCasters_ = false;
   }
 
   // Desenha os lotes de particulas pedidos no quadro. Teste de profundidade ligado e escrita desligada (nao tapam nada que
@@ -3053,10 +3161,10 @@ private:
         c->setUniform(0, mirrorFrameCb_[i]);
         c->setStorage(4, mirrorInstBuf_[i]);
         for (const Run& r : runs) {
-          bindBatch(*c, r.first);
           bindMaterialTextures(*c, r.d->tex, r.d->ntex, r.d->mat.textureNearest);
           c->setVertexBuffer(r.d->mesh->vertex); c->setIndexBuffer(r.d->mesh->index);
-          c->drawIndexed(r.d->mesh->count, r.count);
+          if (!identityInstBuf_.isNull()) c->setInstanceBuffer(identityInstBuf_);
+          c->drawIndexed(r.d->mesh->count, r.count, r.first);
         }
       }
       if (persistMir) {
@@ -3068,9 +3176,9 @@ private:
         for (size_t pbi = 0; pbi < persistBatches_.size(); ++pbi) {
           const PersistBatch& pb = persistBatches_[pbi];
           const GpuMesh& g = upload(*pb.mesh);
-          bindBatch(*c, pb.first);
           bindMaterialTextures(*c, pb.tex, pb.ntex, pb.textureNearest);
           c->setVertexBuffer(g.vertex); c->setIndexBuffer(g.index);
+          if (!identityInstBuf_.isNull()) c->setInstanceBuffer(identityInstBuf_);
           c->drawIndexedIndirect(persistArgs_, static_cast<u32>(pbi * sizeof(rhi::DrawIndexedIndirectArgs)));
         }
       }
@@ -3167,6 +3275,7 @@ private:
         if (d >= em_->size() || !em_->movedThisFrame(d) || !(em_->flagsAt(d) & render::kProxyVisible)) continue;
         rhi::DrawIndexedIndirectArgs a;
         if (!scene_.meshLod0(*em_, em_->meshAt(d), a)) continue;
+        a.firstInstance = static_cast<u32>(mvObjCpu_.size());
         mvObjCpu_.push_back({render::toMat4(em_->worldAt(d)), render::toMat4(em_->prevWorldAt(d))});
         mvArgsCpu_.push_back(a);
       }
@@ -3209,8 +3318,8 @@ private:
       o->setUniform(0, mvCb_);
       o->setStorage(0, mvObjBuf_);
       o->setVertexBuffer(scene_.megaVertex()); o->setIndexBuffer(scene_.megaIndex());
-      for (u32 k = 0; k < mvObjCpu_.size(); ++k) {   // um draw por objeto: Objs[batchInfo.x] e o par de matrizes dele
-        bindBatch(*o, k);
+      if (!identityInstBuf_.isNull()) o->setInstanceBuffer(identityInstBuf_);
+      for (u32 k = 0; k < mvObjCpu_.size(); ++k) {   // um draw por objeto: Objs[i.iid] e o par de matrizes dele
         o->drawIndexedIndirect(mvArgsBuf_, k * static_cast<u32>(sizeof(rhi::DrawIndexedIndirectArgs)));
       }
       o->end(); dev_->submit(*o);
@@ -3256,19 +3365,35 @@ private:
     return fsr4Final_;
   }
 
-  void runSsr(rhi::TextureId srcTex) { runSsr(srcTex, ssr_); }
-  // Mesmo passe, com destino escolhido (o caminho RT+SSR usa outFull_ como etapa intermediaria).
-  void runSsr(rhi::TextureId srcTex, rhi::TextureId dstTex) {
+  bool runSsr(rhi::TextureId srcTex) { return runSsr(srcTex, ssr_); }
+  // Mesmo passe, com destino escolhido: traca raios em meia resolucao e compoe com profundidade em dstTex.
+  bool runSsr(rhi::TextureId srcTex, rhi::TextureId dstTex) {
+    const u32 hw = std::max(1u, w_ / 2u), hh = std::max(1u, h_ / 2u);
+    const rhi::TextureId half = cachedTarget(ssrHalfLru_, hw, hh, rhi::Format::RGBA16F, false);
+    if (half.isNull()) return false;
     render::PassTimer ssrTimer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Ssr)]};
+    {
+      auto c = dev_->beginCommands();
+      c->begin(half, kNullHandle, 0.f, 0.f, 0.f, 0.f);
+      c->setPipeline(ssrPipe_);
+      c->setUniform(0, ssrCb_);
+      c->setTexture(0, gbuf_);
+      c->setTexture(1, srcTex);
+      c->setVertexBuffer(fsVb_); c->setIndexBuffer(fsIb_);
+      recordDraw(*c, render::RenderPassId::Ssr, 3, 1);
+      c->end(); dev_->submit(*c);
+    }
     auto c = dev_->beginCommands();
     c->begin(dstTex, kNullHandle, 0.f, 0.f, 0.f, 0.f);
-    c->setPipeline(ssrPipe_);
+    c->setPipeline(ssrCompPipe_);
     c->setUniform(0, ssrCb_);
     c->setTexture(0, gbuf_);
     c->setTexture(1, srcTex);
+    c->setTexture(2, half);
     c->setVertexBuffer(fsVb_); c->setIndexBuffer(fsIb_);
     recordDraw(*c, render::RenderPassId::Ssr, 3, 1);
     c->end(); dev_->submit(*c);
+    return true;
   }
 
   void fullscreenPass(rhi::TextureId target, rhi::PipelineId pipe, rhi::BufferId cb, std::initializer_list<rhi::TextureId> texs, rhi::BufferId storage = kNullHandle) {
@@ -3609,7 +3734,7 @@ private:
     if (!white_.isNull()) { dev_->destroy(white_); white_ = kNullHandle; }
     clearPersistentScene();
     scene_.release(); em_ = nullptr; emReady_ = false; emShadowReady_ = false; emFrame_ = false; emGroupDraw_.clear(); emGroupSerial_ = ~0ull;
-    for (auto* h : {&vsEm_, &preVsEm_, &shVsEm_, &ptVsEm_, &pipeEm_, &pipeEmDs_, &preEmPipe_, &shEmPipe_, &ptEmPipe_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
+    for (auto* h : {&vsEm_, &preVsEm_, &shVsEm_, &ptVsEm_, &pipeEm_, &pipeEmDs_, &preEmPipe_, &shEmPipe_, &shEmDsPipe_, &ptEmPipe_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     for (auto* h : {&motionPipe_, &motionCs_, &motionCb_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     for (auto* h : {&mvVs_, &mvPs_, &mvVsObj_, &mvPsObj_, &mvCamPipe_, &mvObjPipe_, &mvCb_, &mvObjBuf_, &mvArgsBuf_, &mvDepthPs_, &mvCopyPs_, &mvDepthPipe_, &mvCopyPipe_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     mvObjCap_ = mvArgsCap_ = 0; mvReady_ = mvObjReady_ = mvActive_ = false; mvTex_ = kNullHandle;   // a textura e do cache de alvos (destroyTarget)
@@ -3625,7 +3750,7 @@ private:
     }
     for (auto* h : {&mirrorPipe_, &mirrorVs_, &mirrorPs_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     mirrorReady_ = false; mirrors_.clear();
-    for (auto* h : {&ssrCb_, &ssrPipe_, &ssrPs_, &frameCb_, &objCb_, &batchCb_, &instBuf_, &emiInstBuf_, &transInstBuf_, &shadowInstBuf_, &prepassInstBuf_, &shCb_, &csmCb_, &iblCb_, &pointCb_, &brdfTex_, &shDepth_, &pointDepth_, &pipe_, &shPipe_, &ptPipe_, &pointClearPipe_, &vs_, &ps_, &legacyVs_, &legacyPs_, &shVs_, &shPs_, &ptVs_, &ptPs_, &pointClearPs_,
+    for (auto* h : {&ssrCb_, &ssrPipe_, &ssrCompPipe_, &ssrPs_, &ssrCompPs_, &frameCb_, &objCb_, &identityInstBuf_, &instBuf_, &emiInstBuf_, &transInstBuf_, &shadowInstBuf_, &prepassInstBuf_, &shCb_, &csmCb_, &iblCb_, &pointCb_, &brdfTex_, &shDepth_, &pointDepth_, &pipe_, &shPipe_, &shDsPipe_, &ptPipe_, &pointClearPipe_, &vs_, &ps_, &legacyVs_, &legacyPs_, &shVs_, &shPs_, &ptVs_, &ptPs_, &pointClearPs_,
                     &prePipe_, &ssaoPipe_, &blurPipe_, &fsVb_, &fsIb_, &ssaoCb_, &preVs_, &prePs_, &fsVs_, &ssaoPs_, &blurPs_,
                     &emiPipe_, &emiPs_, &transPipe_, &pipeDs_, &transPipeDs_, &bloomThrPipe_, &bloomBlurPipe_, &bloomCompPipe_, &bloomCbThr_, &bloomCbH_, &bloomCbV_, &bloomCbComp_, &bloomThrPs_, &bloomBlurPs_, &bloomCompPs_,
                     &partVs_, &partPsAlpha_, &partPsAdd_, &partPsGlow_, &partPipeAlpha_, &partPipeAdd_, &partPipeGlow_, &partVb_, &partIb_, &partCb_, &partBuf_,
@@ -3640,7 +3765,7 @@ private:
     rtAccumReady_ = false; rtAccumUsed_ = false;
     sunVisReady_ = false; sunVisCap_ = 0; sunTo_ = {0.f, 1.f, 0.f}; sunMaxDist_ = 60.f; rtSunSoftness_ = 0.02f; rtSunSamples_ = 1;
     sunVisActive_ = false;
-    rtReflReady_ = false; rtReflActive_ = false; lpRtReady_ = false; lpRtActive_ = false; lpBvhValid_ = false; lpBvhSig_ = 0;
+    rtReflReady_ = false; rtReflActive_ = false; lpRtReady_ = false; lpRtActive_ = false; lpBvhValid_ = false; lpBvhSig_ = 0; lpEmValid_ = false; lpEmSig_ = 0;
     rtRefl_ = false; rtAo_ = false; rtGi_ = false; rtLocalShadows_ = false;
     rtReflCap_ = 0; rtInstCap_ = 0; rtInstSig_ = 0; rtLightsCap_ = 0; lpBvhNodesCap_ = lpBvhVertsCap_ = lpBvhMatsCap_ = 0; lpEmCap_ = lpEmCount_ = 0; rtLocalLightCount_ = 0; rtInstCpu_.clear(); rtLightsCpu_.clear();
     partCap_ = 0; partReady_ = false; pdraws_.clear(); partCpu_.clear();
@@ -3651,7 +3776,7 @@ private:
     for (auto& t : shColor_) if (!t.isNull()) { dev_->destroy(t); t = kNullHandle; }
     for (auto& t : pointStrip_) if (!t.isNull()) { dev_->destroy(t); t = kNullHandle; }
     pointW_ = 0; pointOn_ = false; pointCount_ = 0; pointFaceCache_ = {};
-    instCap_ = 0; emiInstCap_ = 0; transInstCap_ = 0; shadowInstCap_ = 0; prepassInstCap_ = 0;
+    instCap_ = 0; emiInstCap_ = 0; transInstCap_ = 0; shadowInstCap_ = 0; prepassInstCap_ = 0; identityInstCap_ = 0;
     instCpu_.clear(); emiCpu_.clear(); transCpu_.clear();
     clusters_.reset(); lp_.reset();
     releaseSunAccel(); accelInst_.clear(); rtSun_ = false;
@@ -3665,6 +3790,11 @@ private:
   u64 tlasSig_ = 0;
   u64 rtInstSig_ = 0;
   std::vector<rhi::AccelInstance> accelInst_;
+  u64 emAccelContentSerial_ = 0, emAccelLayoutSerial_ = 0, emAccelLayerMask_ = 0, emAccelUid_ = 0;
+  bool emAccelValid_ = false, emAccelNonCasters_ = false;
+  std::vector<rhi::AccelInstance> emAccelInst_;
+  std::vector<RtInstInfo> emRtInstCpu_;
+  std::vector<const Mesh*> emAccelMeshes_;
   bool rtSun_ = false;
   u64 rtLayerMask_ = ~0ull;
   // Visibilidade do sol por pixel (sunvis.hlsl): pipeline de compute, buffer de saida (um f32 por pixel) e o estado do quadro.
@@ -3712,6 +3842,16 @@ private:
   rhi::BufferId rtInstBuf_, rtLightsBuf_, rtReflCb_, rtReflBuf_;
   rhi::BufferId lpEmBuf_;   // emissores para o GI do Light Prism (ver RtEmTri)
   u32 lpEmCap_ = 0, lpEmCount_ = 0;
+  bool lpEmValid_ = false;
+  u64 lpEmSig_ = 0;
+  void uploadEmitters(std::vector<RtEmTri>& em, u64 sig) {
+    weightEmitters(em);
+    lpEmCount_ = static_cast<u32>(em.size());
+    if (ensureBuffer(lpEmBuf_, lpEmCap_, std::max<size_t>(1, em.size()), sizeof(RtEmTri)) && !em.empty())
+      dev_->updateBuffer(lpEmBuf_, em.data(), em.size() * sizeof(RtEmTri));
+    lpEmValid_ = true;
+    lpEmSig_ = sig;
+  }
   // Amostragem direta de emissor no GI do Light Prism (MIS). Desligue com a variavel de ambiente TOOL_RT_GI_DIRECT=0 para comparar.
   static bool rtGiDirectFromEnv() { const char* v = std::getenv("TOOL_RT_GI_DIRECT"); return !(v && v[0] == '0'); }
   bool rtGiDirect_ = rtGiDirectFromEnv();
@@ -3731,10 +3871,10 @@ private:
   rhi::ShaderId vs_, ps_, legacyVs_, legacyPs_, shVs_, shPs_, ptVs_, ptPs_, pointClearPs_, preVs_, prePs_, fsVs_, ssaoPs_, blurPs_;
   rhi::PipelineId prePipe_, ssaoPipe_, blurPipe_;
   rhi::BufferId fsVb_, fsIb_, ssaoCb_;
-  rhi::PipelineId pipe_, shPipe_, ptPipe_, pointClearPipe_;
+  rhi::PipelineId pipe_, shPipe_, shDsPipe_, ptPipe_, pointClearPipe_;
   u64 batchCbUploads_ = 0;
-  rhi::BufferId frameCb_, objCb_, batchCb_, instBuf_, emiInstBuf_, transInstBuf_, shadowInstBuf_, prepassInstBuf_, shCb_, csmCb_, iblCb_, pointCb_;
-  u32 instCap_ = 0, emiInstCap_ = 0, transInstCap_ = 0, shadowInstCap_ = 0, prepassInstCap_ = 0;
+  rhi::BufferId frameCb_, objCb_, identityInstBuf_, instBuf_, emiInstBuf_, transInstBuf_, shadowInstBuf_, prepassInstBuf_, shCb_, csmCb_, iblCb_, pointCb_;
+  u32 identityInstCap_ = 0, instCap_ = 0, emiInstCap_ = 0, transInstCap_ = 0, shadowInstCap_ = 0, prepassInstCap_ = 0;
   // Culling GPU: pipeline de compute, cbuffer de planos, descritores de lote, buffer compactado (UAV+SRV) e args indiretos.
   rhi::ShaderId cullCs_; rhi::PipelineId cullPipe_;
   rhi::BufferId cullCb_, cullBatchBuf_, compactBuf_, cullArgsBuf_;
@@ -3755,7 +3895,7 @@ private:
   render::EntityManager* em_ = nullptr;
   render::EmCullSettings emCull_;
   rhi::ShaderId vsEm_, preVsEm_, shVsEm_, ptVsEm_;
-  rhi::PipelineId pipeEm_, pipeEmDs_, preEmPipe_, shEmPipe_, ptEmPipe_;
+  rhi::PipelineId pipeEm_, pipeEmDs_, preEmPipe_, shEmPipe_, shEmDsPipe_, ptEmPipe_;
   bool emReady_ = false, emShadowReady_ = false, emFrame_ = false, emHasDs_ = false, emUpdateFailed_ = false;
   u32 emDraws_ = 0;
   struct EmGroupDraw { rhi::TextureId tex, ntex; bool ds = false; bool nearest = false; };
@@ -3826,7 +3966,7 @@ private:
   // Q-006: alvos de pos-processo por tamanho (Scene e Game renderizam em tamanhos diferentes no mesmo quadro). Os membros
   // sunVisTex_/fxaaOut_/postFxOut_/volOut_/fsr4Raw_/fsr4Final_ apontam para a entrada da vista atual; quem libera e o cache.
   struct Fsr4Pair { rhi::TextureId raw, final; bool isNull() const { return raw.isNull() || final.isNull(); } };
-  render::SizeLru<rhi::TextureId, 3> sunVisLru_, fxaaLru_, postFxLru_, volHalfLru_, volBlurLru_, volLru_, gtaoRawLru_, gtaoBlurLru_, giHalfLru_, giLru_;
+  render::SizeLru<rhi::TextureId, 3> sunVisLru_, fxaaLru_, postFxLru_, ssrHalfLru_, volHalfLru_, volBlurLru_, volLru_, gtaoRawLru_, gtaoBlurLru_, giHalfLru_, giLru_;
   render::SizeLru<Fsr4Pair, 3> fsr4Lru_;
   // Cria o alvo (w, h, fmt) so se ainda nao existe para esse tamanho; devolve o handle (nulo se a criacao falhar).
   rhi::TextureId cachedTarget(render::SizeLru<rhi::TextureId, 3>& lru, u32 w, u32 h, rhi::Format fmt, bool storage) {
@@ -3836,7 +3976,7 @@ private:
   }
   void releaseTargetCaches() {
     auto drop = [&](rhi::TextureId t) { dev_->destroy(t); };
-    sunVisLru_.clear(drop); fxaaLru_.clear(drop); postFxLru_.clear(drop); volHalfLru_.clear(drop); volBlurLru_.clear(drop); volLru_.clear(drop);
+    sunVisLru_.clear(drop); fxaaLru_.clear(drop); postFxLru_.clear(drop); ssrHalfLru_.clear(drop); volHalfLru_.clear(drop); volBlurLru_.clear(drop); volLru_.clear(drop);
     gtaoRawLru_.clear(drop); gtaoBlurLru_.clear(drop); giHalfLru_.clear(drop); giLru_.clear(drop); giTex_ = kNullHandle;
     fsr4Lru_.clear([&](Fsr4Pair o) { dev_->destroy(o.raw); dev_->destroy(o.final); });
     sunVisTex_ = fxaaOut_ = postFxOut_ = volOut_ = fsr4Raw_ = fsr4Final_ = kNullHandle;
@@ -3871,8 +4011,8 @@ private:
     float roughCutoff, blur;   // rugosidade de corte e suavizacao 5-tap
   };
   static_assert(sizeof(SsrGPU) == 48, "SsrGPU deve ter o mesmo tamanho do cbuffer SsrCB (ssr.hlsl)");
-  rhi::ShaderId ssrPs_;
-  rhi::PipelineId ssrPipe_;
+  rhi::ShaderId ssrPs_, ssrCompPs_;
+  rhi::PipelineId ssrPipe_, ssrCompPipe_;
   rhi::BufferId ssrCb_;
   // GTAO (gtao.hlsl) e GI por sondas (gi_probes.hlsl; GiGPU = cbuffer GiCB).
   bool gtaoReady_ = false;
@@ -4023,25 +4163,46 @@ private:
     return !buf.isNull();
   }
 
-  // Entity Manager: texturas e dupla face de cada grupo (refeito so quando a tabela de grupos muda; nada por objeto).
+  bool ensureIdentityInstBuf(u32 needed) {
+    if (needed == 0) return true;
+    if (needed <= identityInstCap_ && !identityInstBuf_.isNull()) return true;
+    u32 cap = identityInstCap_ ? identityInstCap_ : 65536u;
+    while (cap < needed) {
+      if (cap > (0xFFFFFFFFu >> 1)) { cap = needed; break; }
+      cap *= 2u;
+    }
+    if (!identityInstBuf_.isNull()) { dev_->destroy(identityInstBuf_); identityInstBuf_ = kNullHandle; }
+    std::vector<u32> ids(cap);
+    for (u32 i = 0; i < cap; ++i) ids[i] = i;
+    identityInstBuf_ = dev_->createBuffer({static_cast<size_t>(cap) * sizeof(u32), rhi::BufferUsage::Vertex, false}, ids.data());
+    identityInstCap_ = identityInstBuf_.isNull() ? 0u : cap;
+    return !identityInstBuf_.isNull();
+  }
+
+  // Entity Manager: texturas e dupla face de cada grupo (refeito so quando a tabela de grupos muda ou um grupo vazio e reativado).
   void refreshEmGroupDraws() {
     const u64 serial = scene_.layoutSerial();
     const u32 ng = em_->groupCount();
-    if (serial == emGroupSerial_ && ng == emGroupDraw_.size()) return;
+    const bool layoutChanged = (serial != emGroupSerial_ || ng != emGroupDraw_.size());
+    if (!layoutChanged && scene_.fullLast() == 0 && !scene_.bulkLast()) return;
     if (white_.isNull()) white_ = makeWhite();
-    emGroupDraw_.assign(ng, EmGroupDraw{});
-    emHasDs_ = false;
-    for (u32 g = 0; g < ng; ++g) {
+    if (layoutChanged) {
+      emGroupDraw_.assign(ng, EmGroupDraw{});
+      emHasDs_ = false;
+      emGroupSerial_ = serial;
+    }
+    for (u32 g : em_->activeGroups()) {
+      if (g >= ng) continue;
+      EmGroupDraw& d = emGroupDraw_[g];
+      if (!d.tex.isNull()) continue;
       const render::EmMaterialKey& k = em_->material(em_->groups()[g].material);
       f32 tw = 0.f, th = 0.f;
-      EmGroupDraw& d = emGroupDraw_[g];
       d.tex = k.albedo ? textureFor(static_cast<const Texture*>(k.albedo), tw, th, render::MipMode::Color) : white_;
       d.ntex = (normalSlot_ && k.normal) ? textureFor(static_cast<const Texture*>(k.normal), tw, th, render::MipMode::Normal) : white_;
       d.ds = k.doubleSided && !pipeEmDs_.isNull();
       d.nearest = k.textureNearest;
       emHasDs_ = emHasDs_ || d.ds;
     }
-    emGroupSerial_ = serial;
   }
 
   // Grava os draws indiretos do Entity Manager via Mega-Buffer Unificado (1 bind VB/IB por passe).
@@ -4050,8 +4211,10 @@ private:
     const rhi::BufferId vb = scene_.megaVertex(), ib = scene_.megaIndex();
     if (vb.isNull() || ib.isNull()) return;
     c.setVertexBuffer(vb); c.setIndexBuffer(ib);
+    if (!identityInstBuf_.isNull()) c.setInstanceBuffer(identityInstBuf_);
     const auto& groups = em_->groups();
-    for (u32 g = 0; g < groups.size() && g < emGroupDraw_.size(); ++g) {
+    for (u32 g : em_->activeGroups()) {
+      if (g >= groups.size() || g >= emGroupDraw_.size()) continue;
       const render::EmGroup& gr = groups[g];
       const EmGroupDraw& gd = emGroupDraw_[g];
       if (gr.count == 0 || (dsFilter >= 0 && (gd.ds ? 1 : 0) != dsFilter)) continue;
@@ -4065,7 +4228,6 @@ private:
       const render::EmMeshRecord& mr = em_->mesh(gr.mesh);
       if (withTex) bindMaterialTextures(c, gd.tex, gd.ntex, gd.nearest);
       for (u32 l = 0; l < mr.lodCount; ++l) {
-        bindBatch(c, gr.rangeStart + l * gr.cap);
         c.drawIndexedIndirect(argsBuf, (g * render::kEmMaxLods + l) * static_cast<u32>(sizeof(rhi::DrawIndexedIndirectArgs)));
         stats_.passes[static_cast<std::size_t>(pass)].recordDraw(mr.lod[l].indexCount, gr.count);
         if (pass == render::RenderPassId::Opaque) ++emDraws_;
@@ -4092,6 +4254,7 @@ private:
       cb.sphere[0] = sb.center[0]; cb.sphere[1] = sb.center[1]; cb.sphere[2] = sb.center[2];
       cb.sphere[3] = sb.valid ? sb.radius : -1.f;   // raio < 0 = bounds invalidos: nunca culla
       cullArgsCpu_[i].indexCount = d.mesh->count;   // instanceCount = 0: o compute acumula (atomico) so os visiveis
+      cullArgsCpu_[i].firstInstance = b.first;
       maxCount = std::max(maxCount, b.count);
     }
     CullCB cc{};
@@ -4154,7 +4317,9 @@ private:
       rhi::ShaderDesc oce = oc; oce.entry = "EmOcclusionCullCS"; oce.name = "occlusion_cull_em.cs";
       occVsEm_ = dev.createShader(ove); occCsEm_ = dev.createShader(oce);
       if (!occVsEm_.isNull() && !occCsEm_.isNull()) {
-        rhi::PipelineDesc ode = od; ode.vs = occVsEm_; ode.name = "occluder_em"; ode.storageNames = {"EmInstances", "VisIdx"};
+        rhi::PipelineDesc ode = od; ode.vs = occVsEm_; ode.name = "occluder_em";
+        ode.instanceIndexSlot = true;
+        ode.storageNames = {"EmInstances", "VisIdx", "EmBounds"};
         occDepthEmPipe_ = dev.createPipeline(ode);
         rhi::PipelineDesc cde = cd; cde.cs = occCsEm_; cde.name = "occlusion_cull_em";
         cde.storageNames = {"EmGroups", "SrcInstances", "VisIn"};
@@ -4207,7 +4372,8 @@ private:
     if (ng == 0 || ng * render::kEmMaxLods > 65535u) return false;
     u32 maxCap = 0;
     bool hasOcc = false;
-    for (u32 g = 0; g < ng && g < emGroupDraw_.size(); ++g) {
+    for (u32 g : em_->activeGroups()) {
+      if (g >= ng || g >= emGroupDraw_.size()) continue;
       const render::EmGroup& gr = groups[g];
       if (gr.count == 0) continue;
       maxCap = std::max(maxCap, gr.cap);
@@ -4224,16 +4390,23 @@ private:
     const f32 pxScale = 0.5f * static_cast<f32>(H) * proj.m[1][1];
     {   // 1) profundidade linear dos oclusores do EM
       GpuZoneScope zone(dev_, "occ_depth");
+      OccBatchCB ob{};
+      ob.params[0] = pxScale; ob.params[1] = kOccluderMinPx; ob.params[2] = cam_zNear_;
+      dev_->updateBuffer(occBatchCb_, &ob, sizeof ob);
       auto cl = dev_->beginCommands();
       cl->begin(hz->lvl[0], hz->depth, 1e30f, 0.f, 0.f, 0.f, reversedZ_ ? 0.f : 1.f);
       cl->setPipeline(occDepthEmPipe_);
       cl->setUniform(0, frameCb_);
+      cl->setUniform(1, occBatchCb_);
       cl->setStorage(0, scene_.instances());
       cl->setStorage(1, scene_.visible());
+      cl->setStorage(2, scene_.bounds());
       const rhi::BufferId vb = scene_.megaVertex(), ib = scene_.megaIndex();
-      if (!vb.isNull() && !ib.isNull()) {
+      if (!vb.isNull() && !ib.isNull() && !identityInstBuf_.isNull()) {
         cl->setVertexBuffer(vb); cl->setIndexBuffer(ib);
-        for (u32 g = 0; g < ng && g < emGroupDraw_.size(); ++g) {
+        cl->setInstanceBuffer(identityInstBuf_);
+        for (u32 g : em_->activeGroups()) {
+          if (g >= ng || g >= emGroupDraw_.size()) continue;
           const render::EmGroup& gr = groups[g];
           if (gr.count == 0 || emGroupDraw_[g].ds) continue;
           if (emCull_.frustum && gr.count == 1u) {
@@ -4243,12 +4416,6 @@ private:
           const render::EmMeshRecord& mr = em_->mesh(gr.mesh);
           if (!mr.bounds.valid || mr.lod[0].indexCount / 3u > kOccluderMaxTris) continue;
           for (u32 l = 0; l < mr.lodCount; ++l) {
-            OccBatchCB ob{};
-            ob.first = gr.rangeStart + l * gr.cap;
-            ob.sphere[0] = mr.bounds.center[0]; ob.sphere[1] = mr.bounds.center[1]; ob.sphere[2] = mr.bounds.center[2]; ob.sphere[3] = mr.bounds.radius;
-            ob.params[0] = pxScale; ob.params[1] = kOccluderMinPx; ob.params[2] = cam_zNear_;
-            dev_->updateBuffer(occBatchCb_, &ob, sizeof ob);
-            cl->setUniform(1, occBatchCb_);
             cl->drawIndexedIndirect(scene_.args(), (g * render::kEmMaxLods + l) * static_cast<u32>(sizeof(rhi::DrawIndexedIndirectArgs)));
           }
         }

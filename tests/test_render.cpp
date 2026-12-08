@@ -707,6 +707,7 @@ TEST(mipmap_npot_dimensions) {
 }
 
 TEST(rhi_null_sampler_and_mips) {
+  Quiet q;
   auto dev = createNullDevice();
   auto smp = dev->createSampler({FilterMode::Anisotropic, AddressMode::Wrap, AddressMode::Wrap, 8});
   CHECK(!smp.isNull());

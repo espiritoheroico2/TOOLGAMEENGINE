@@ -1,18 +1,4 @@
 #version 430
-#if defined(GL_EXT_control_flow_attributes)
-#extension GL_EXT_control_flow_attributes : require
-#define SPIRV_CROSS_FLATTEN [[flatten]]
-#define SPIRV_CROSS_BRANCH [[dont_flatten]]
-#define SPIRV_CROSS_UNROLL [[unroll]]
-#define SPIRV_CROSS_LOOP [[dont_unroll]]
-#else
-#define SPIRV_CROSS_FLATTEN
-#define SPIRV_CROSS_BRANCH
-#define SPIRV_CROSS_UNROLL
-#define SPIRV_CROSS_LOOP
-#endif
-
-const float W[7] = float[](0.155341, 0.144247, 0.115727, 0.080115, 0.047855, 0.024667, 0.009718);
 
 layout(binding = 4, std140) uniform BloomCB
 {
@@ -29,15 +15,20 @@ layout(location = 0) out vec4 _entryPointOutput;
 
 void main()
 {
-    ivec2 p = ivec2(gl_FragCoord.xy);
-    ivec2 maxP = ivec2(_28.HaloSize) - ivec2(1);
-    ivec2 d = ivec2(_28.Dir);
-    vec3 acc = texelFetch(Halo, p, 0).rgb * W[0];
-    for (int k = 1; k < 7; ++k)
-    {
-        acc += (texelFetch(Halo, clamp(p + d * k, ivec2(0), maxP), 0).rgb +
-                texelFetch(Halo, clamp(p - d * k, ivec2(0), maxP), 0).rgb) * W[k];
-    }
-    _entryPointOutput = vec4(acc, 1.0);
+    ivec2 _182 = ivec2(gl_FragCoord.xy);
+    ivec2 _187 = ivec2(_28.HaloSize) - ivec2(1);
+    ivec2 _190 = ivec2(_28.Dir);
+    float _176[7] = float[](0.1553409993648529052734375, 0.144246995449066162109375, 0.115726999938488006591796875, 0.080114997923374176025390625, 0.0478550009429454803466796875, 0.02466700039803981781005859375, 0.009717999957501888275146484375);
+    float _267 = _176[1];
+    _176 = float[](0.1553409993648529052734375, 0.144246995449066162109375, 0.115726999938488006591796875, 0.080114997923374176025390625, 0.0478550009429454803466796875, 0.02466700039803981781005859375, 0.009717999957501888275146484375);
+    float _335 = _176[2];
+    _176 = float[](0.1553409993648529052734375, 0.144246995449066162109375, 0.115726999938488006591796875, 0.080114997923374176025390625, 0.0478550009429454803466796875, 0.02466700039803981781005859375, 0.009717999957501888275146484375);
+    float _386 = _176[3];
+    _176 = float[](0.1553409993648529052734375, 0.144246995449066162109375, 0.115726999938488006591796875, 0.080114997923374176025390625, 0.0478550009429454803466796875, 0.02466700039803981781005859375, 0.009717999957501888275146484375);
+    vec3 _439 = ((((texelFetch(Halo, ivec3(_182, 0).xy, 0).xyz * 0.1553409993648529052734375) + ((texelFetch(Halo, ivec3(clamp(_182 + (_190 * ivec2(1)), ivec2(0), _187), 0).xy, 0).xyz + texelFetch(Halo, ivec3(clamp(_182 - (_190 * ivec2(1)), ivec2(0), _187), 0).xy, 0).xyz) * _267)) + ((texelFetch(Halo, ivec3(clamp(_182 + (_190 * ivec2(2)), ivec2(0), _187), 0).xy, 0).xyz + texelFetch(Halo, ivec3(clamp(_182 - (_190 * ivec2(2)), ivec2(0), _187), 0).xy, 0).xyz) * _335)) + ((texelFetch(Halo, ivec3(clamp(_182 + (_190 * ivec2(3)), ivec2(0), _187), 0).xy, 0).xyz + texelFetch(Halo, ivec3(clamp(_182 - (_190 * ivec2(3)), ivec2(0), _187), 0).xy, 0).xyz) * _386)) + ((texelFetch(Halo, ivec3(clamp(_182 + (_190 * ivec2(4)), ivec2(0), _187), 0).xy, 0).xyz + texelFetch(Halo, ivec3(clamp(_182 - (_190 * ivec2(4)), ivec2(0), _187), 0).xy, 0).xyz) * _176[4]);
+    _176 = float[](0.1553409993648529052734375, 0.144246995449066162109375, 0.115726999938488006591796875, 0.080114997923374176025390625, 0.0478550009429454803466796875, 0.02466700039803981781005859375, 0.009717999957501888275146484375);
+    float _488 = _176[5];
+    _176 = float[](0.1553409993648529052734375, 0.144246995449066162109375, 0.115726999938488006591796875, 0.080114997923374176025390625, 0.0478550009429454803466796875, 0.02466700039803981781005859375, 0.009717999957501888275146484375);
+    _entryPointOutput = vec4((_439 + ((texelFetch(Halo, ivec3(clamp(_182 + (_190 * ivec2(5)), ivec2(0), _187), 0).xy, 0).xyz + texelFetch(Halo, ivec3(clamp(_182 - (_190 * ivec2(5)), ivec2(0), _187), 0).xy, 0).xyz) * _488)) + ((texelFetch(Halo, ivec3(clamp(_182 + (_190 * ivec2(6)), ivec2(0), _187), 0).xy, 0).xyz + texelFetch(Halo, ivec3(clamp(_182 - (_190 * ivec2(6)), ivec2(0), _187), 0).xy, 0).xyz) * _176[6]), 1.0);
 }
 

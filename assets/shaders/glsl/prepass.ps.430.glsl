@@ -7,23 +7,23 @@ layout(location = 0) out vec4 _entryPointOutput;
 
 void main()
 {
-    vec3 _181 = normalize(i_nView);
-    vec3 _175 = _181;
-    float _205 = _175.x;
-    float _208 = _175.y;
-    float _212 = _175.z;
-    vec3 _217 = _181 / vec3((abs(_205) + abs(_208)) + abs(_212));
-    _175 = _217;
-    vec2 _276;
-    if (_175.z < 0.0)
+    vec3 _177 = normalize(i_nView);
+    vec3 _171 = _177;
+    float _201 = _171.x;
+    float _204 = _171.y;
+    float _208 = _171.z;
+    vec3 _213 = _177 / vec3((abs(_201) + abs(_204)) + abs(_208));
+    _171 = _213;
+    vec2 _272;
+    if (_171.z < 0.0)
     {
-        _276 = (vec2(1.0) - abs(_175.yx)) * vec2((_175.x >= 0.0) ? 1.0 : (-1.0), (_175.y >= 0.0) ? 1.0 : (-1.0));
+        _272 = (vec2(1.0) - abs(_171.yx)) * vec2((_171.x >= 0.0) ? 1.0 : (-1.0), (_171.y >= 0.0) ? 1.0 : (-1.0));
     }
     else
     {
-        _276 = _217.xy;
+        _272 = _213.xy;
     }
-    vec2 _176 = i_mat.xy;
-    _entryPointOutput = vec4((_276 * 0.5) + vec2(0.5), (roundEven(clamp(_176.y, 0.0, 1.0) * 15.0) + (16.0 * roundEven(clamp(_176.x, 0.0, 1.0) * 3.0))) + (64.0 * roundEven(i_mat.z)), i_depthView);
+    vec2 _172 = i_mat.xy;
+    _entryPointOutput = vec4((_272 * 0.5) + vec2(0.5), (roundEven(clamp(_172.y, 0.0, 1.0) * 15.0) + (16.0 * roundEven(clamp(_172.x, 0.0, 1.0) * 3.0))) + (64.0 * roundEven(i_mat.z)), i_depthView);
 }
 

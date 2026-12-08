@@ -44,6 +44,7 @@ JOBS = [
     ("fxaa.hlsl", "frag", "FxaaMain", "fxaa.ps"),
     ("postfx.hlsl", "frag", "PostFxMain", "postfx.ps"),   # exposicao/contraste/saturacao/tint/vinheta/nitidez na GPU
     ("ssr.hlsl", "frag", "SsrMain", "ssr.ps"),   # reflexo por tela (o VS e o do SSAO)
+    ("ssr.hlsl", "frag", "SsrCompMain", "ssr_comp.ps"),   # composite half-res SSR -> full-res
     ("mirror.hlsl", "vert", "VSMain", "mirror.vs"),   # espelho planar (docs/planos/54)
     ("mirror.hlsl", "frag", "MirrorMain", "mirror.ps"),
     ("spriteui.hlsl", "vert", "VSMain", "spriteui.vs"),

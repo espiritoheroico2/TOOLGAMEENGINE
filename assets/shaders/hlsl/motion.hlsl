@@ -53,12 +53,11 @@ float4 CopyMain(FsOut i) : SV_Target {
 // ---- Objetos em movimento do Entity Manager ----
 struct MotionObj { float4x4 world; float4x4 prevWorld; };
 StructuredBuffer<MotionObj> Objs : register(t1);   // t0 e o GBuf (passe de camera); este pipeline nao usa texturas
-cbuffer BatchBuffer : register(b6) { uint4 batchInfo; };   // x = indice do objeto em Objs (um draw por objeto)
-struct ObjIn { float3 pos : ATTRIB0; float3 normal : ATTRIB1; float2 uv : ATTRIB2; };   // mesmo layout de vertice do prepasso
+struct ObjIn { float3 pos : ATTRIB0; float3 normal : ATTRIB1; float2 uv : ATTRIB2; uint iid : ATTRIB3; };   // mesmo layout de vertice do prepasso
 struct ObjOut { float4 clip : SV_Position; float4 cur : TEXCOORD0; float4 prev : TEXCOORD1; };
 ObjOut VSMainObj(ObjIn i) {
   ObjOut o;
-  MotionObj m = Objs[batchInfo.x];
+  MotionObj m = Objs[i.iid];
   o.cur = mul(UnjitViewProj, mul(m.world, float4(i.pos, 1.0)));
   o.prev = mul(PrevViewProj, mul(m.prevWorld, float4(i.pos, 1.0)));
   o.clip = mul(ViewProj, mul(m.world, float4(i.pos, 1.0)));

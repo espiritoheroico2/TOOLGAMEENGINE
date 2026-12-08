@@ -53,7 +53,7 @@ inline Backend chooseBackend(Platform p, const std::vector<Backend>& available, 
 // None = sem attachment de profundidade (PSO de passes so de cor, como o HiZ): sem isso o Diligent avisa que o DSV nao confere.
 // R8 (1 canal, 0..1) e R11G11B10F (HDR sem alfa, 4 bytes) existem para reduzir banda: AO, visibilidade do sol e glow.
 // RG16F (2 canais half) guarda os vetores de movimento (motion.hlsl).
-enum class Format : u8 { RGBA8, RGBA8_SRGB, BGRA8, RGBA16F, R32F, D32F, D24S8, BC1_UNORM, BC4_UNORM, R8, R11G11B10F, RG16F, None };
+enum class Format : u8 { RGBA8, RGBA8_SRGB, BGRA8, RGBA16F, R32F, D32F, D24S8, BC1_UNORM, BC4_UNORM, BC3_UNORM, BC5_UNORM, R8, R11G11B10F, RG16F, None };
 // Descarte de faces: None, Back (padrao) ou Front.
 enum class CullMode : u8 { None, Back, Front };
 // Uso de um buffer: vertices, indices, uniform (cbuffer) ou storage (StructuredBuffer).
@@ -187,6 +187,8 @@ public:
   virtual void setStorage(u32 /*slot*/, BufferId /*b*/) {}
   // Desenha indexCount indices com `instances` instancias, a partir do inicio do index buffer.
   virtual void drawIndexed(u32 indexCount, u32 instances) = 0;
+  // Mesmo drawIndexed com instancia inicial (firstInstance). Padrao cai em drawIndexed(indexCount, instances).
+  virtual void drawIndexed(u32 indexCount, u32 instances, u32 /*firstInstance*/) { drawIndexed(indexCount, instances); }
   // Recorte (scissor) em pixels do alvo atual. Padrao depois de begin()/setViewport: alvo inteiro.
   virtual void setScissor(u32 x, u32 y, u32 w, u32 h) = 0;
   // Desenha a partir de um deslocamento do index buffer (firstIndex), sem base de vertice. Usado para desenhar
@@ -286,6 +288,8 @@ public:
   // Formato real do backbuffer (a swapchain pode trocar RGBA8 por BGRA8 conforme o driver). Pipelines que desenham nele
   // precisam usar este formato em PipelineDesc::color. RGBA8 se nao houver swapchain.
   virtual Format backbufferFormat() const { return Format::RGBA8; }
+  // Tamanho real (px) da textura do backbuffer da swapchain. 0x0 se offscreen ou indisponivel.
+  virtual void backbufferSize(u32& w, u32& h) const { w = h = 0; }
   // Redimensiona a swapchain. Devolve false se o dispositivo for offscreen.
   virtual bool resizeSwapchain(u32, u32) { return false; }
   // Le a textura para a CPU como RGBA8, esperando a GPU. rgba recebe os pixels; w e h, as dimensoes.

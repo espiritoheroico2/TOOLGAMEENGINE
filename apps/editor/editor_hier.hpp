@@ -382,7 +382,7 @@ inline tool::Vec3 Editor::worldPos(tool::Entity e) {
 
 inline bool Editor::findNamed(const std::string& name, tool::Entity& out) {
   bool found = false;
-  scene.world().each<Name>([&](tool::Entity e, Name& n) { if (!found && name == n.text) { out = e; found = true; } });
+  scene.world().eachRead<Name>([&](tool::Entity e, const Name& n) { if (!found && name == n.text) { out = e; found = true; } });
   return found;
 }
 // Direcao da luz sincronizada: o eixo -Y local (direcao padrao da luz) girado pelo Transform do alvo (ou deste objeto).
@@ -420,11 +420,16 @@ inline bool Editor::setParent(tool::Entity child, tool::Entity parent, bool keep
 // Modelo sem nos (ou que nao carregou) vira um objeto so, como antes.
 inline tool::Entity Editor::makeModel(const std::string& rel) {
   const auto* lm = lib.model(rel);
+  auto assignPartTex = [](MeshRenderer& m, const tool::assets::ModelPart& part) {
+    if (!part.albedoTex.empty() && part.albedoTex.size() <= 159) m.setTexturePath(part.albedoTex);
+    if (!part.normalTex.empty() && part.normalTex.size() <= 159) m.setNormalMapPath(part.normalTex);
+  };
   if (!lm || lm->data.nodes.empty()) {
     tool::Vec3 tint{0.8f, 0.8f, 0.8f};
     tool::Entity e = make(fs::path(rel).stem().string().c_str());
     MeshRenderer m; m.shape = 3; m.setModelPath(rel);
     if (lib.mesh(rel, &tint)) { m.color[0] = tint.x; m.color[1] = tint.y; m.color[2] = tint.z; }
+    if (lm && lm->data.parts.size() == 1) assignPartTex(m, lm->data.parts[0]);
     scene.world().add<MeshRenderer>(e, m);
     assignAsset(rel);
     return e;
@@ -438,8 +443,10 @@ inline tool::Entity Editor::makeModel(const std::string& rel) {
     if (auto* t = scene.world().get<Transform>(e)) decomposeTRS(nodes[n].local, t->pos, t->rot, t->scale);
     if (!nodes[n].parts.empty()) {
       MeshRenderer m; m.shape = 3; m.node = static_cast<int>(n); m.setModelPath(rel);
-      const tool::Vec3& a = lm->data.parts[static_cast<size_t>(nodes[n].parts[0])].material.albedo;
+      const auto& part0 = lm->data.parts[static_cast<size_t>(nodes[n].parts[0])];
+      const tool::Vec3& a = part0.material.albedo;
       m.color[0] = a.x; m.color[1] = a.y; m.color[2] = a.z;
+      if (nodes[n].parts.size() == 1) assignPartTex(m, part0);
       scene.world().add<MeshRenderer>(e, m);
     }
     ents.push_back(e);

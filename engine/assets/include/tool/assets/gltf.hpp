@@ -18,6 +18,7 @@
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include <unordered_map>
 
 namespace tool::assets {
 
@@ -73,6 +74,8 @@ struct Doc {
   std::string error;
   size_t nodesVisited = 0;
   size_t bytesUsed = 0;
+  // Cache de primitivas ja parseadas por (meshIdx, primIdx) para compartilhar tool::Mesh entre nos.
+  std::unordered_map<u64, std::pair<std::shared_ptr<const Mesh>, Material>> primCache;
   bool chargeBytes(size_t add) {
     size_t next = 0;
     if (!checkedAdd(bytesUsed, add, next) || next > opt->limits.maxTotalBytes) {
@@ -225,7 +228,18 @@ inline Material materialOf(const Doc& d, const tool::Json& prim) {
 }
 
 // Converte uma primitive em malha. Modos: 4 triangulos, 5 tira, 6 leque (0..3 pontos/linhas sao ignorados).
-inline bool primitiveToPart(Doc& d, const tool::Json& prim, int node, const std::string& name) {
+inline bool primitiveToPart(Doc& d, const tool::Json& prim, size_t meshIdx, size_t primIdx, int node, const std::string& name) {
+  const u64 cacheKey = (static_cast<u64>(meshIdx) << 32) | static_cast<u64>(primIdx);
+  if (auto it = d.primCache.find(cacheKey); it != d.primCache.end()) {
+    ModelPart part;
+    part.name = name;
+    part.sharedMesh = it->second.first;
+    part.material = it->second.second;
+    part.node = node;
+    d.model->nodes[static_cast<size_t>(node)].parts.push_back(static_cast<int>(d.model->parts.size()));
+    d.model->parts.push_back(std::move(part));
+    return true;
+  }
   const int mode = static_cast<int>(prim["mode"].asNumber(4));
   if (mode < 4 || mode > 6) { d.model->warnings.push_back("'" + name + "': primitive com modo " + std::to_string(mode) + " (nao e triangulo) ignorada"); return true; }
   const tool::Json& attrs = prim["attributes"];
@@ -270,10 +284,13 @@ inline bool primitiveToPart(Doc& d, const tool::Json& prim, int node, const std:
   if (!finalizeMesh(m, d.model->warnings, name, /*smooth=*/true)) { d.model->warnings.push_back("'" + name + "': malha vazia ignorada"); return true; }
   if (!hadNormals) d.model->warnings.push_back("'" + name + "': sem normais no arquivo; calculadas automaticamente");
   // A malha fica no espaco local do no (a matriz do no e aplicada pela hierarquia, nao aqui).
+  std::shared_ptr<const Mesh> shared = std::make_shared<Mesh>(std::move(m));
+  const Material mat = materialOf(d, prim);
+  d.primCache[cacheKey] = {shared, mat};
   ModelPart part;
   part.name = name;
-  part.mesh = std::move(m);
-  part.material = materialOf(d, prim);
+  part.sharedMesh = std::move(shared);
+  part.material = mat;
   part.node = node;
   d.model->nodes[static_cast<size_t>(node)].parts.push_back(static_cast<int>(d.model->parts.size()));
   d.model->parts.push_back(std::move(part));
@@ -299,7 +316,7 @@ inline bool visitNode(Doc& d, size_t idx, int parent, size_t depth) {
     const std::string base = !node["name"].asString().empty() ? node["name"].asString() : !mesh["name"].asString().empty() ? mesh["name"].asString() : "mesh" + std::to_string(mi);
     const auto& prims = mesh["primitives"].items();
     for (size_t p = 0; p < prims.size(); ++p)
-      if (!primitiveToPart(d, prims[p], self, prims.size() > 1 ? base + "." + std::to_string(p) : base)) return false;
+      if (!primitiveToPart(d, prims[p], mi, p, self, prims.size() > 1 ? base + "." + std::to_string(p) : base)) return false;
   }
   for (const tool::Json& c : node["children"].items()) {
     size_t ci;

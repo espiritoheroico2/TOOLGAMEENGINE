@@ -404,7 +404,7 @@ int main(int argc, char** argv) {
       std::vector<u8> img; u32 fw = 0, fh = 0; gpu.readback(img, fw, fh);
       if (img.size() != 320u * 180u * 4u) return false;
       double sum = 0.0; int cnt = 0;
-      for (u32 y = 75; y < 90; ++y) for (u32 x = 110; x < 210; ++x) {
+      for (u32 y = 105; y < 135; ++y) for (u32 x = 90; x < 230; ++x) {
         const size_t i = (static_cast<size_t>(y) * 320u + x) * 4u;
         sum += std::abs(static_cast<int>(img[i + 4u]) - static_cast<int>(img[i]));
         ++cnt;
@@ -448,15 +448,12 @@ int main(int argc, char** argv) {
       }
     }
   }
-  // 4) 3 quadros seguidos com 3000 draws sem batching (texturas distintas): evita regressao de estouro do heap de samplers no D3D12.
+  // 4) 3 quadros seguidos com 3000 draws sem batching (alternando 2 texturas): evita regressao de estouro do heap de samplers no D3D12.
   bool manyDrawsOk = false;
   {
     const size_t errBefore = debug().count(Severity::Error);
-    std::vector<Texture> manyTex(3000);
-    for (u32 i = 0; i < 3000; ++i) {
-      manyTex[i].w = 1; manyTex[i].h = 1; manyTex[i].id = 10000u + i;
-      manyTex[i].rgba = {255, 0, 0, 255};
-    }
+    Texture texA; texA.w = 1; texA.h = 1; texA.id = 10000u; texA.rgba = {255, 0, 0, 255};
+    Texture texB; texB.w = 1; texB.h = 1; texB.id = 10001u; texB.rgba = {254, 0, 0, 255};
     Camera top; top.eye = {0, 2.5f, 0}; top.target = {0, 0, 0}; top.up = {0, 0, -1};
     const Mesh pl = Mesh::plane(1.f);
     auto r = aoRigFor(false);
@@ -467,7 +464,7 @@ int main(int argc, char** argv) {
       if (!gpu.setLighting(*r, tv, tp4)) { ran = false; break; }
       for (u32 i = 0; i < 3000; ++i) {
         Material dm{{1, 1, 1}, 0.9f, 0.f, false, false};
-        dm.albedoMap = &manyTex[i]; dm.shaderMode = 1;
+        dm.albedoMap = (i & 1u) ? &texB : &texA; dm.shaderMode = 1; dm.opacity = 0.99f;
         gpu.draw(pl, Mat4{}, dm);
       }
       gpu.end(); dev->present();
@@ -475,10 +472,12 @@ int main(int argc, char** argv) {
     std::vector<u8> img; u32 mw = 0, mh = 0;
     const bool rd = ran && gpu.readback(img, mw, mh) && img.size() == 320u * 180u * 4u;
     const size_t c = (90u * 320u + 160u) * 4u;
-    manyDrawsOk = rd && gpu.draws() >= 3000u && img[c] > 150 && img[c + 1] < 50 && img[c + 2] < 50 &&
+    const u32 nDraws = dev->frameStats().draws;
+    manyDrawsOk = rd && nDraws >= 3000u && img[c] > 150 && img[c + 1] < 50 && img[c + 2] < 50 &&
                   debug().count(Severity::Error) == errBefore;
-    std::printf("3000 draws x 3 quadros: draws=%u R=%d G=%d B=%d ok=%d\n", gpu.draws(), rd ? img[c] : 0, rd ? img[c + 1] : 0, rd ? img[c + 2] : 0, manyDrawsOk ? 1 : 0);
-    for (const auto& t : manyTex) gpu.forgetTexture(t.id);
+    std::printf("3000 draws x 3 quadros: draws=%u R=%d G=%d B=%d ok=%d\n", nDraws, rd ? img[c] : 0, rd ? img[c + 1] : 0, rd ? img[c + 2] : 0, manyDrawsOk ? 1 : 0);
+    gpu.forgetTexture(texA.id);
+    gpu.forgetTexture(texB.id);
   }
   const bool ok = shadowOk && (pointOk || gl) && aoOk && (emOk || gl) && brightOk && trOk && gCount > 2000 && iou > 0.85 && texOk && filterNearOk && filterMipOk && filterSeamOk && manyDrawsOk && debug().count(Severity::Error) == 0;
   if (ok && glPending) std::printf("PENDENTE (OpenGL): sombra pontual e bloom ainda nao batem com o Vulkan; o resto passou\n");

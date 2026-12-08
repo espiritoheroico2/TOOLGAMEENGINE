@@ -7,6 +7,7 @@
 //   - Tambem inclui codec BC4_UNORM para mapas de 1 canal (Roughness / AO / Height); em disco vira o fluxo versao 2.
 #pragma once
 #include "tool/core/types.hpp"
+#include "tool/render/mipmap.hpp"
 #include "tool/render/texture.hpp"
 
 #include <algorithm>
@@ -24,6 +25,8 @@ using i16 = std::int16_t;
 inline constexpr u32 kMagic = 0x4342544Eu;   // "NTBC" little-endian
 inline constexpr u32 kVersion = 1u;        // fluxo BC1 (grade latente + MLP + indices)
 inline constexpr u32 kVersionBc4 = 2u;     // fluxo BC4 (mapa de 1 canal): cabecalho de 16 bytes + blocos BC4 crus
+inline constexpr u32 kVersionBc1Mips = 3u; // fluxo BC1 com cadeia completa de mipmaps (mip 0 NTBC + mips 1..N BC1)
+inline constexpr u32 kVersionBc4Mips = 4u; // fluxo BC4 com cadeia completa de mipmaps (blocos BC4 0..N)
 inline constexpr int kLatentDim = 4;
 inline constexpr int kHidden = 12;
 inline constexpr int kOutDim = 6;            // c0.rgb, c1.rgb em [0, 1]
@@ -42,6 +45,10 @@ struct Stats {
 };
 
 namespace detail {
+
+inline std::size_t bcBlockBytes(u32 w, u32 h) {
+  return static_cast<std::size_t>((w + 3u) / 4u) * ((h + 3u) / 4u) * 8u;
+}
 
 inline u16 pack565(float r, float g, float b) {
   const u32 R = static_cast<u32>(std::clamp(r, 0.f, 1.f) * 31.f + 0.5f);
@@ -383,6 +390,86 @@ inline bool decodeToBc1(const std::vector<u8>& ntbc, std::vector<u8>& outBc1, u3
   return true;
 }
 
+// Fluxo .ntbc v3: mip 0 em NTBC + niveis 1..N-1 pre-comprimidos em BC1_UNORM (box sRGB via generateMips).
+inline bool encodeWithMips(const u8* rgba, u32 w, u32 h, std::vector<u8>& outNtbc, Stats* outStats = nullptr,
+                           const EncodeOptions& opt = {}) {
+  outNtbc.clear();
+  if (!rgba || w == 0 || h == 0 || w > 8192 || h > 8192) return false;
+  std::vector<u8> mip0Stream;
+  Stats st0{};
+  if (!encode(rgba, w, h, mip0Stream, &st0, opt) || mip0Stream.empty() || mip0Stream.size() > 0xFFFFFFFFull) return false;
+  auto mips = tool::render::generateMips(rgba, w, h, tool::render::MipMode::Color);
+  const u32 mipCount = static_cast<u32>(1u + mips.size());
+
+  detail::appendU32(outNtbc, kMagic);
+  detail::appendU32(outNtbc, kVersionBc1Mips);
+  detail::appendU32(outNtbc, w);
+  detail::appendU32(outNtbc, h);
+  detail::appendU32(outNtbc, mipCount);
+  detail::appendU32(outNtbc, static_cast<u32>(mip0Stream.size()));
+  outNtbc.insert(outNtbc.end(), mip0Stream.begin(), mip0Stream.end());
+
+  std::size_t rawSum = st0.rawRgbaBytes, bc1Sum = st0.bc1Bytes;
+  std::vector<u8> lvlBc1;
+  for (const auto& m : mips) {
+    tool::render::encodeBc1Fast(m.rgba.data(), m.w, m.h, lvlBc1);
+    if (lvlBc1.size() != detail::bcBlockBytes(m.w, m.h)) { outNtbc.clear(); return false; }
+    outNtbc.insert(outNtbc.end(), lvlBc1.begin(), lvlBc1.end());
+    rawSum += static_cast<std::size_t>(m.w) * m.h * 4u;
+    bc1Sum += lvlBc1.size();
+  }
+  if (outStats) {
+    outStats->rawRgbaBytes = rawSum;
+    outStats->bc1Bytes = bc1Sum;
+    outStats->ntbcBytes = outNtbc.size();
+  }
+  return true;
+}
+
+// Decodifica .ntbc v1 (1 mip) ou v3 (cadeia completa 0..N-1) para vetores de blocos BC1_UNORM por nivel.
+inline bool decodeToBc1Mips(const std::vector<u8>& ntbc, std::vector<std::vector<u8>>& outMips, u32& outW, u32& outH) {
+  outMips.clear();
+  outW = outH = 0;
+  std::size_t off = 0;
+  u32 magic = 0, ver = 0;
+  if (!detail::readU32(ntbc, off, magic) || magic != kMagic || !detail::readU32(ntbc, off, ver)) return false;
+  if (ver == kVersion) {
+    std::vector<u8> bc1;
+    if (!decodeToBc1(ntbc, bc1, outW, outH)) return false;
+    outMips.push_back(std::move(bc1));
+    return true;
+  }
+  if (ver != kVersionBc1Mips) return false;
+
+  u32 w = 0, h = 0, mipCount = 0, mip0Size = 0;
+  if (!detail::readU32(ntbc, off, w) || !detail::readU32(ntbc, off, h) || w == 0 || h == 0 || w > 8192 || h > 8192) return false;
+  if (!detail::readU32(ntbc, off, mipCount) || mipCount != tool::render::mipLevelCount(w, h)) return false;
+  if (!detail::readU32(ntbc, off, mip0Size) || mip0Size == 0 || mip0Size > ntbc.size() - off) return false;
+
+  const std::vector<u8> mip0Stream(ntbc.begin() + static_cast<std::ptrdiff_t>(off),
+                                   ntbc.begin() + static_cast<std::ptrdiff_t>(off + mip0Size));
+  off += mip0Size;
+  std::vector<u8> mip0Bc1;
+  u32 mw0 = 0, mh0 = 0;
+  if (!decodeToBc1(mip0Stream, mip0Bc1, mw0, mh0) || mw0 != w || mh0 != h) return false;
+  outMips.push_back(std::move(mip0Bc1));
+
+  u32 mw = w, mh = h;
+  for (u32 lvl = 1; lvl < mipCount; ++lvl) {
+    mw = std::max(1u, mw >> 1);
+    mh = std::max(1u, mh >> 1);
+    const std::size_t need = detail::bcBlockBytes(mw, mh);
+    if (need > ntbc.size() - off) { outMips.clear(); return false; }
+    outMips.emplace_back(ntbc.begin() + static_cast<std::ptrdiff_t>(off),
+                         ntbc.begin() + static_cast<std::ptrdiff_t>(off + need));
+    off += need;
+  }
+  if (off != ntbc.size()) { outMips.clear(); return false; }
+  outW = w;
+  outH = h;
+  return true;
+}
+
 // Decodifica blocos BC1_UNORM para RGBA8 (para verificacao PSNR ou fallback CPU).
 inline bool decodeBc1ToRgba(const std::vector<u8>& bc1, u32 w, u32 h, std::vector<u8>& outRgba) {
   const u32 bw = (w + 3u) / 4u, bh = (h + 3u) / 4u;
@@ -509,7 +596,87 @@ inline bool decodeBc4Stream(const std::vector<u8>& ntbc, std::vector<u8>& outGra
   return true;
 }
 
-// Versao do fluxo .ntbc (1 = BC1, 2 = BC4), ou 0 se o cabecalho nao for valido.
+// Fluxo .ntbc v4 (1 canal linear com mipmaps): box 2x2 direto em gray (sem sRGB) + blocos BC4 de 0..mipCount-1.
+inline bool encodeBc4MipsStream(const u8* gray, u32 w, u32 h, std::vector<u8>& outNtbc) {
+  outNtbc.clear();
+  if (!gray || w == 0 || h == 0 || w > 8192 || h > 8192) return false;
+  const u32 mipCount = tool::render::mipLevelCount(w, h);
+  detail::appendU32(outNtbc, kMagic);
+  detail::appendU32(outNtbc, kVersionBc4Mips);
+  detail::appendU32(outNtbc, w);
+  detail::appendU32(outNtbc, h);
+  detail::appendU32(outNtbc, mipCount);
+
+  const u8* prev = gray;
+  u32 pw = w, ph = h;
+  std::vector<u8> curBuf, nextBuf, blocks;
+  for (u32 lvl = 0; lvl < mipCount; ++lvl) {
+    if (lvl > 0) {
+      const u32 dw = std::max(1u, pw >> 1), dh = std::max(1u, ph >> 1);
+      nextBuf.resize(static_cast<std::size_t>(dw) * dh);
+      for (u32 y = 0; y < dh; ++y) {
+        const u32 sy0 = std::min(y * 2u, ph - 1u);
+        const u32 sy1 = std::min(sy0 + 1u, ph - 1u);
+        for (u32 x = 0; x < dw; ++x) {
+          const u32 sx0 = std::min(x * 2u, pw - 1u);
+          const u32 sx1 = std::min(sx0 + 1u, pw - 1u);
+          const u32 sum = static_cast<u32>(prev[static_cast<std::size_t>(sy0) * pw + sx0]) +
+                          prev[static_cast<std::size_t>(sy0) * pw + sx1] +
+                          prev[static_cast<std::size_t>(sy1) * pw + sx0] +
+                          prev[static_cast<std::size_t>(sy1) * pw + sx1];
+          nextBuf[static_cast<std::size_t>(y) * dw + x] = static_cast<u8>((sum + 2u) >> 2u);
+        }
+      }
+      curBuf = std::move(nextBuf);
+      prev = curBuf.data();
+      pw = dw;
+      ph = dh;
+    }
+    if (!encodeBc4(prev, pw, ph, blocks)) { outNtbc.clear(); return false; }
+    outNtbc.insert(outNtbc.end(), blocks.begin(), blocks.end());
+  }
+  return true;
+}
+
+// Decodifica .ntbc v2 (1 mip) ou v4 (cadeia completa 0..N-1) para vetores de blocos BC4_UNORM por nivel.
+inline bool decodeBc4MipsStream(const std::vector<u8>& ntbc, std::vector<std::vector<u8>>& outMips, u32& outW, u32& outH) {
+  outMips.clear();
+  outW = outH = 0;
+  std::size_t off = 0;
+  u32 magic = 0, ver = 0, w = 0, h = 0;
+  if (!detail::readU32(ntbc, off, magic) || magic != kMagic) return false;
+  if (!detail::readU32(ntbc, off, ver)) return false;
+  if (!detail::readU32(ntbc, off, w) || !detail::readU32(ntbc, off, h) || w == 0 || h == 0 || w > 8192 || h > 8192) return false;
+
+  if (ver == kVersionBc4) {
+    const std::size_t need = detail::bcBlockBytes(w, h);
+    if (ntbc.size() - off != need) return false;
+    outMips.emplace_back(ntbc.begin() + static_cast<std::ptrdiff_t>(off), ntbc.end());
+    outW = w;
+    outH = h;
+    return true;
+  }
+  if (ver != kVersionBc4Mips) return false;
+
+  u32 mipCount = 0;
+  if (!detail::readU32(ntbc, off, mipCount) || mipCount != tool::render::mipLevelCount(w, h)) return false;
+  u32 mw = w, mh = h;
+  for (u32 lvl = 0; lvl < mipCount; ++lvl) {
+    const std::size_t need = detail::bcBlockBytes(mw, mh);
+    if (need > ntbc.size() - off) { outMips.clear(); return false; }
+    outMips.emplace_back(ntbc.begin() + static_cast<std::ptrdiff_t>(off),
+                         ntbc.begin() + static_cast<std::ptrdiff_t>(off + need));
+    off += need;
+    mw = std::max(1u, mw >> 1);
+    mh = std::max(1u, mh >> 1);
+  }
+  if (off != ntbc.size()) { outMips.clear(); return false; }
+  outW = w;
+  outH = h;
+  return true;
+}
+
+// Versao do fluxo .ntbc (1 = BC1, 2 = BC4, 3 = BC1+mips, 4 = BC4+mips), ou 0 se o cabecalho nao for valido.
 inline u32 streamVersion(const std::vector<u8>& ntbc) {
   std::size_t off = 0;
   u32 magic = 0, ver = 0;

@@ -44,6 +44,9 @@ class UiGpuBackend final : public UiGpuSink {
     if (ready_) return true;
     if (!dev_.backbuffer().isNull()) backFormat_ = dev_.backbufferFormat();
     else { fail("o dispositivo nao tem swapchain (backbuffer)"); return false; }
+    tool::u32 bw = 0, bh = 0;
+    dev_.backbufferSize(bw, bh);
+    if (bw > 0 && bh > 0) { swapW_ = static_cast<int>(bw); swapH_ = static_cast<int>(bh); }
     const bool gl = dev_.backend() == tool::rhi::Backend::GLES;
     vs_ = loadShader(gl, tool::rhi::ShaderStage::Vertex, "VSMain", "editor_ui.vs");
     ps_ = loadShader(gl, tool::rhi::ShaderStage::Pixel, "PSMain", "editor_ui.ps");
@@ -60,7 +63,9 @@ class UiGpuBackend final : public UiGpuSink {
   }
 
   // Tamanho (px) com que a swapchain foi criada: o primeiro quadro so a redimensiona se a janela mudou desde entao.
-  void setInitialSwapchainSize(int w, int h) { swapW_ = std::max(w, 1); swapH_ = std::max(h, 1); }
+  void setInitialSwapchainSize(int w, int h) {
+    if (swapW_ <= 0 || swapH_ <= 0) { swapW_ = std::max(w, 1); swapH_ = std::max(h, 1); }
+  }
 
   // ---- UiGpuSink ----
   [[nodiscard]] std::uint32_t generation() const override { return generation_; }
@@ -106,7 +111,7 @@ class UiGpuBackend final : public UiGpuSink {
     tool::rhi::TextureId t{static_cast<tool::u32>(packedRhiTex & 0xffffffffull), static_cast<tool::u32>(packedRhiTex >> 32)};
     if (t.isNull()) return 0;
     const std::uint32_t id = nextDynamic_++;
-    dynamic_[id] = Tex{t, w, h, true, false};
+    dynamic_[id] = Tex{t, w, h, true, false, true};
     return id;
   }
   void updateExternalTexture(std::uint32_t id, std::uint64_t packedRhiTex, int w, int h) override {
@@ -114,7 +119,7 @@ class UiGpuBackend final : public UiGpuSink {
     if (it == dynamic_.end() || it->second.owned) return;
     tool::rhi::TextureId t{static_cast<tool::u32>(packedRhiTex & 0xffffffffull), static_cast<tool::u32>(packedRhiTex >> 32)};
     if (t.isNull()) return;
-    it->second.id = t; it->second.w = w; it->second.h = h;
+    it->second.id = t; it->second.w = w; it->second.h = h; it->second.srgb = true;
   }
   bool dynamicSize(std::uint32_t id, int& w, int& h) const override {
     const auto it = dynamic_.find(id);
@@ -133,12 +138,16 @@ class UiGpuBackend final : public UiGpuSink {
     vertices_.clear();
     indices_.clear();
     draws_.clear();
-    pxW_ = std::max(pxW, 1); pxH_ = std::max(pxH, 1);
+    if (pxW <= 0 || pxH <= 0) return;   // janela minimizada: nao redimensiona a swapchain
+    pxW_ = pxW; pxH_ = pxH;
     scaleX_ = logW > 0 ? static_cast<float>(pxW_) / static_cast<float>(logW) : 1.f;
     scaleY_ = logH > 0 ? static_cast<float>(pxH_) / static_cast<float>(logH) : 1.f;
     if (pxW_ != swapW_ || pxH_ != swapH_) {   // janela redimensionada: a swapchain acompanha
       dev_.resizeSwapchain(static_cast<tool::u32>(pxW_), static_cast<tool::u32>(pxH_));
-      swapW_ = pxW_; swapH_ = pxH_;
+      tool::u32 bw = 0, bh = 0;
+      dev_.backbufferSize(bw, bh);
+      if (bw > 0 && bh > 0) { swapW_ = static_cast<int>(bw); swapH_ = static_cast<int>(bh); }
+      else { swapW_ = pxW_; swapH_ = pxH_; }
     }
   }
 
@@ -183,7 +192,7 @@ class UiGpuBackend final : public UiGpuSink {
       o.uv[1] = textured ? s.v * static_cast<float>(tex.h) : 0.5f;
       o.tint[0] = s.r * s.a; o.tint[1] = s.g * s.a; o.tint[2] = s.b * s.a; o.tint[3] = s.a;   // reto -> premultiplicado
       o.mode[0] = 0.f;
-      o.mode[1] = textured && tex.linear ? 1.f : 0.f;
+      o.mode[1] = textured ? ((tex.linear ? 1.f : 0.f) + (tex.srgb ? 2.f : 0.f)) : 0.f;
       vertices_.push_back(o);
     }
     if (idx && indexCount > 0) for (int i = 0; i < indexCount; ++i) indices_.push_back(base + static_cast<std::uint32_t>(idx[i]));
@@ -228,11 +237,11 @@ class UiGpuBackend final : public UiGpuSink {
     float uv[2];
     float tint[4];
     float shape[4];   // xy = posicao local centrada, zw = meia dimensao (px)
-    float mode[2];    // x = raio do canto, y = filtro linear
+    float mode[2];    // x = raio do canto, y = bit 0 filtro linear, bit 1 sRGB
   };
   static_assert(sizeof(Vtx) == 56, "Vtx deve bater com o layout do pipeline");
   struct Params { float viewport[2]; float padding[2]; };
-  struct Tex { tool::rhi::TextureId id; int w = 0, h = 0; bool linear = true; bool owned = true; };
+  struct Tex { tool::rhi::TextureId id; int w = 0, h = 0; bool linear = true; bool owned = true; bool srgb = false; };
   struct View { std::uint32_t dyn = 0; bool linear = true; };
   struct Scissor {
     std::uint32_t x = 0, y = 0, w = 0, h = 0;
@@ -336,7 +345,7 @@ class UiGpuBackend final : public UiGpuSink {
       o.shape[0] = (u - 0.5f) * sizeX * s; o.shape[1] = (v - 0.5f) * sizeY * s;
       o.shape[2] = sizeX * 0.5f * s;       o.shape[3] = sizeY * 0.5f * s;
       o.mode[0] = radius * s;
-      o.mode[1] = textured && tex.linear ? 1.f : 0.f;
+      o.mode[1] = textured ? ((tex.linear ? 1.f : 0.f) + (tex.srgb ? 2.f : 0.f)) : 0.f;
       vertices_.push_back(o);
     }
     indices_.insert(indices_.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
@@ -381,7 +390,18 @@ class UiGpuBackend final : public UiGpuSink {
   void recordPass(tool::rhi::TextureId target, bool backbuffer, float r, float g, float b) {
     std::unique_ptr<tool::rhi::ICommandList> cl = dev_.beginCommands();
     cl->begin(target, tool::rhi::TextureId{}, r, g, b, 1.f);
-    if (!draws_.empty() && !vb_.isNull() && !ib_.isNull()) {
+    std::uint32_t tw = 0, th = 0;
+    if (backbuffer) {
+      dev_.backbufferSize(tw, th);
+      if (tw == 0 || th == 0) {
+        tw = static_cast<std::uint32_t>(std::max(swapW_, 0));
+        th = static_cast<std::uint32_t>(std::max(swapH_, 0));
+      }
+    } else {
+      tw = static_cast<std::uint32_t>(std::max(offW_, 0));
+      th = static_cast<std::uint32_t>(std::max(offH_, 0));
+    }
+    if (tw > 0 && th > 0 && !draws_.empty() && !vb_.isNull() && !ib_.isNull()) {
       cl->setPipeline(backbuffer ? pipeBack_ : pipeOff_);
       cl->setVertexBuffer(vb_);
       cl->setIndexBuffer(ib_);
@@ -389,7 +409,12 @@ class UiGpuBackend final : public UiGpuSink {
       Scissor lastSc{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};   // "nenhum" (mesmo valor de -1 convertido)
       tool::rhi::TextureId lastTex{};
       for (const Draw& d : draws_) {
-        if (!(d.sc == lastSc)) { cl->setScissor(d.sc.x, d.sc.y, d.sc.w, d.sc.h); lastSc = d.sc; }
+        if (d.sc.x >= tw || d.sc.y >= th) continue;
+        const std::uint32_t cw = std::min(d.sc.w, tw - d.sc.x);
+        const std::uint32_t ch = std::min(d.sc.h, th - d.sc.y);
+        if (cw == 0 || ch == 0) continue;
+        const Scissor clSc{d.sc.x, d.sc.y, cw, ch};
+        if (!(clSc == lastSc)) { cl->setScissor(clSc.x, clSc.y, clSc.w, clSc.h); lastSc = clSc; }
         if (d.tex != lastTex) { cl->setTexture(0, d.tex); lastTex = d.tex; }
         cl->drawIndexedRange(d.first, d.count, 1);
       }

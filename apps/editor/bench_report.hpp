@@ -38,10 +38,15 @@ struct BenchRun {
   int renderW = 0, renderH = 0;                     // resolucao da vista Game por quadro (0 = render desligado)
   bool orbit = false;                               // camera em orbita (--bench-camera orbit)
   long long fxBench = 0;                            // particulas v2 de --fx-bench (0 = nao usado)
+  double minMs = 0, cpuWorkAvgMs = 0, cpuWorkMaxMs = 0;
+  std::uint64_t gpuDrawCalls = 0, sceneObjectsDrawn = 0, warnings = 0, errors = 0;
+  double ramMB = 0, vramUsedMB = 0, vramBudgetMB = 0;
+  bool vramOk = false;
 };
 
 // Imprime o relatorio completo da janela medida. Formato estavel: as linhas "ECS bench:" sao lidas por scripts de medicao.
 inline void printBenchReport(const BenchRun& r, editor::Editor& ed) {
+  if (r.ms.empty()) return;
   // Estatisticas da janela: media, percentis, desvio e picos.
   std::vector<double> s = r.ms;
   std::sort(s.begin(), s.end());
@@ -158,4 +163,16 @@ inline void printBenchReport(const BenchRun& r, editor::Editor& ed) {
     std::printf("ECS bench:   clusters requested %llu / max %u, overflow %s\n", static_cast<unsigned long long>(cs.requestedIndices), cs.maxIndices, cs.overflow ? "sim" : "nao");
   else
     std::printf("ECS bench:   clusters sem dados (modo CPU imediato ou GPU ainda nao terminou)\n");
+  double gpuZoneTotalMs = 0.0;
+  for (const auto& z : r.gpuZones) gpuZoneTotalMs += z.second.first / std::max(1, z.second.second);
+  char vramBuf[64];
+  if (r.vramOk) std::snprintf(vramBuf, sizeof vramBuf, "%.0f / %.0f MB", r.vramUsedMB, r.vramBudgetMB);
+  else std::snprintf(vramBuf, sizeof vramBuf, "N/A");
+  std::printf("ECS bench: telemetry: fps %.1f, avg/min/p99/max %.2f / %.2f / %.2f / %.2f ms, jitter %.2f ms\n",
+              meanMs > 0.0 ? 1000.0 / meanMs : 0.0, meanMs, r.minMs, p99, s.back(), jitterStdMs);
+  std::printf("ECS bench: telemetry: cpu work avg/max %.2f / %.2f ms, gpu zone total %.3f ms, gpu draw calls %llu, scene objects drawn %llu\n",
+              r.cpuWorkAvgMs, r.cpuWorkMaxMs, gpuZoneTotalMs,
+              static_cast<unsigned long long>(r.gpuDrawCalls), static_cast<unsigned long long>(r.sceneObjectsDrawn));
+  std::printf("ECS bench: telemetry: RAM %.0f MB, VRAM %s, warnings %llu, errors %llu\n",
+              r.ramMB, vramBuf, static_cast<unsigned long long>(r.warnings), static_cast<unsigned long long>(r.errors));
 }

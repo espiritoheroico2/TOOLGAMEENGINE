@@ -2060,12 +2060,13 @@ editor::sui::ViewImage updateSceneTexture(Editor& ed, SDL_Renderer* sdl, const t
   const int rw = std::max(64, static_cast<int>(static_cast<float>(w) * scaleNow));
   const int rh = std::max(36, static_cast<int>(static_cast<float>(h) * scaleNow));
   const bool soft = ed.softScaling();   // upscaling/AA por software: a textura tem o tamanho da janela
-  tw = soft ? w : rw;
-  th = soft ? h : rh;
+  const bool fsr = ed.fsr1Usable();     // FSR 1 / FSR 4 na GPU: amplia na GPU para w x h
+  tw = (soft || fsr) ? w : rw;
+  th = (soft || fsr) ? h : rh;
   const bool reuse = ed.viewsIdle() && ed.viewImageKept(ed.sceneTex) && ed.sceneTex.w == tw && ed.sceneTex.h == th;
   if (!reuse) {
     // FSR 1 (GPU): a imagem volta ja ampliada para w x h; viewOutW/H diz o tamanho real do buffer devolvido.
-    ed.fsrOutW = soft && ed.fsr1Usable() ? w : 0; ed.fsrOutH = soft && ed.fsr1Usable() ? h : 0;
+    ed.fsrOutW = fsr ? w : 0; ed.fsrOutH = fsr ? h : 0;
     tool::Camera useCam = cam;
     std::uint64_t layerMask = ~0ull;
     tool::PostFx gameFx = ed.sceneInfo.render.post;
@@ -2119,12 +2120,12 @@ void drawSceneSui(Editor& ed, SDL_Renderer* sdl) {
 
 // Textura de uma camera do jogo: renderiza (ou reusa) e sobe para o SDL_Texture da celula.
 editor::sui::ViewImage updateGameTexture(Editor& ed, SDL_Renderer* sdl, std::size_t i, const tool::Camera& cam, const tool::PostFx& fx,
-                               int w, int h, int rw, int rh, bool soft, int& tw, int& th, std::uint64_t layerMask = ~0ull) {
-  tw = soft ? w : rw;
-  th = soft ? h : rh;
+                               int w, int h, int rw, int rh, bool soft, bool fsr, int& tw, int& th, std::uint64_t layerMask = ~0ull) {
+  tw = (soft || fsr) ? w : rw;
+  th = (soft || fsr) ? h : rh;
   const bool reuse = ed.viewsIdle() && ed.viewImageKept(ed.gameTex[i]) && ed.gameTex[i].w == tw && ed.gameTex[i].h == th;
   if (!reuse) {
-    ed.fsrOutW = soft && ed.fsr1Usable() ? w : 0; ed.fsrOutH = soft && ed.fsr1Usable() ? h : 0;   // FSR 1 (GPU), ver updateSceneTexture
+    ed.fsrOutW = fsr ? w : 0; ed.fsrOutH = fsr ? h : 0;   // FSR 1 (GPU), ver updateSceneTexture
     const tool::u8* raw = ed.renderView(cam, rw, rh, false, editor::Zone::GameRender, &fx, i, layerMask);
     ed.fsrOutW = ed.fsrOutH = 0;
     if (!raw && !ed.lastGpuViewTex.isNull()) {
@@ -2152,7 +2153,7 @@ void buildGameCell(Editor& ed, SDL_Renderer* sdl, std::size_t i, tool::Entity e,
   const tool::Camera cam = ed.cameraFor(e);
   const tool::PostFx fx = tool::combinePostFx(ed.sceneInfo.render.post, c->post);
   int tw = 0, th = 0;
-  out.texture = updateGameTexture(ed, sdl, i, cam, fx, w, h, rw, rh, ed.softScaling() && !fixedRes, tw, th, c->layerMask);
+  out.texture = updateGameTexture(ed, sdl, i, cam, fx, w, h, rw, rh, ed.softScaling() && !fixedRes, ed.fsr1Usable() && !fixedRes, tw, th, c->layerMask);
   out.box = cell;
   out.texW = static_cast<float>(fixedRes ? rw : tw);
   out.texH = static_cast<float>(fixedRes ? rh : th);
@@ -3223,7 +3224,7 @@ enum FormId : int {
     kLitRtBackend, kLitRtScale, kLitRtDenoise, kLitRtDenoiseStr, kLitRtLocalShadows, kLitRtShadowSoft, kLitRtShadowSamples, kLitRtLayerToggle, kLitRtTemporal,
     kRtPreset = 3650,   // preset de ray tracing (categoria Raytracing): 3650, livre entre o bloco RT (3600..3614) e a camada RT (3700)
     kVol = 3900, kVolIntensity, kVolDistance, kVolDensity, kVolAnisotropy, kVolDust, kVolDustScale, kVolSteps, kVolDustSpeed,   // luz volumetrica: 3900 a 3908
-    kGi = 3910, kGiIntensity, kGiSpacing, kGiMinAmbient,   // GI por sondas: 3910 a 3913
+    kGi = 3910, kGiIntensity, kGiSpacing, kGiMinAmbient, kGiDebug,   // GI por sondas: 3910 a 3914
     kLitBloom = 780, kLitBloomStrength,
     kLitAmbient = 790, kLitPreExposure,
     kLitPostEnabled = 800, kLitPostExposure, kLitPostContrast, kLitPostSaturation, kLitPostTintR, kLitPostTintG,
@@ -3740,6 +3741,7 @@ void addAdvancedLightRows(Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Slide(kGiIntensity, T("Indirect light intensity"), L.probeGiIntensity, 0.f, 4.f, false, {}, L.probeGi));
     rows.push_back(Slide(kGiMinAmbient, T("Minimum ambient light"), L.probeGiMinAmbient, 0.f, 1.f, false, {}, L.probeGi));
     rows.push_back(Slide(kGiSpacing, T("Probe spacing (m)"), L.probeGiSpacing, 1.f, 4.f, false, {}, L.probeGi));
+    rows.push_back(Check(kGiDebug, T("Debug: show GI probes"), L.probeGiDebug, L.probeGi));
     rows.push_back(Dim(T("Smaller spacing: more detail, shorter reach (16 probes around the camera).")));
     rows.push_back(Dim(T("With this on, ray-traced GI is not added (it would count the same light twice).")));
     rows.push_back(Head(T("World Subsurface Prismatic (SSP)")));
@@ -4168,6 +4170,7 @@ void applyFormRequest(Editor& ed, int id, float value, bool on, int index, const
         case kGiIntensity: L.probeGiIntensity = value; ed.settingsDirty = true; ed.requestFrame(); break;
         case kGiMinAmbient: L.probeGiMinAmbient = value; ed.settingsDirty = true; ed.requestFrame(); break;
         case kGiSpacing: L.probeGiSpacing = value; ed.settingsDirty = true; ed.requestFrame(); break;
+        case kGiDebug: L.probeGiDebug = on; ed.settingsDirty = true; ed.requestFrame(); break;
         case kVol: L.volumetric = on; ed.settingsDirty = true; ed.requestFrame(); break;
         case kVolIntensity: L.vol.intensity = value; ed.settingsDirty = true; ed.requestFrame(); break;
         case kVolDistance: L.vol.distance = value; ed.settingsDirty = true; ed.requestFrame(); break;
@@ -4443,7 +4446,7 @@ void selfTestSettingsLayout(Editor& ed, const editor::SelfTestCheck& check) {
                              kLitDepthBias, kLitNormalBias, kLitSnap, kLitPointShadowLights, kLitPointShadowRes, kLitAmbient, kLitPreExposure,
                              kLitSsr, kLitSsrStrength, kLitSsrSteps, kLitSsrMaxDist, kLitSsrThickness, kLitSsrRoughCutoff, kLitSsrBlur,
                              kLitSsrIgnoreCullDist, kVol, kVolIntensity, kVolDistance, kVolDensity, kVolAnisotropy, kVolDust, kVolDustScale,
-                             kVolDustSpeed, kVolSteps, kGi, kGiIntensity, kGiMinAmbient, kGiSpacing, kLitSsao, kLitAoMethod,
+                             kVolDustSpeed, kVolSteps, kGi, kGiIntensity, kGiMinAmbient, kGiSpacing, kGiDebug, kLitSsao, kLitAoMethod,
                              kLitSsaoKernel, kLitSsaoRadius, kLitSsaoBias, kLitSsaoPower, kLitSssPrismatic, kLitSssOpen};
     bool allPresent = true;
     for (int id : alwaysIds) {
@@ -5194,6 +5197,7 @@ static int runEditorMain(int argc, char** argv) {
   const long long scaleRef = instanceCount > 0 ? instanceCount : crowdCount;
   const float benchCamK = scaleRef > 0 ? std::max(0.1f, std::ceil(std::sqrt(static_cast<float>(scaleRef))) / 316.f) : 0.3f;
   std::vector<double> benchMs;
+  double benchMinMs = 1e30, benchCpuWorkSum = 0.0, benchCpuWorkMax = 0.0;
   uint64_t benchUpload0 = 0;   // uploads do BatchCB no primeiro quadro medido
   std::array<double, static_cast<size_t>(editor::Zone::Count)> benchZoneMs{};
   std::map<std::string, std::pair<double, int>> benchGpuZones;   // zona de GPU -> (soma em ms, quadros): so com TOOL_GPU_TIMERS=1
@@ -5399,6 +5403,7 @@ static int runEditorMain(int argc, char** argv) {
   editor::frame_pacing::Limiter fpsLimiter;      // prazos do limite de 30/60/120 FPS
   double lastDrawSec = 0.0;      // inicio do ultimo quadro desenhado
   double trailingAt = -1.0;      // quadro extra ~450 ms depois da ultima atividade (prazos de 0,4 s: checagem de scripts)
+  double settingsSaveAt = 0.0;   // debounce de 0,5 s para gravar editor_settings.json sem travar sliders
   struct PollSig {               // fontes de mudanca sem evento SDL: qualquer diferenca pede um quadro
     std::uint64_t console = 0, assetsRev = 0; unsigned loads = 0; std::size_t entities = 0; int errors = 0, warnings = 0; bool imports = false; std::string status;
     bool operator==(const PollSig&) const = default;
@@ -5428,6 +5433,7 @@ static int runEditorMain(int argc, char** argv) {
         in.nowSec = nowS;
         double deadline = editor::frame_pacing::kNoDeadline;
         if (trailingAt > 0.0) deadline = std::min(deadline, trailingAt);
+        if (settingsSaveAt > 0.0) deadline = std::min(deadline, settingsSaveAt);
         // Profiler visivel e rodando (ou exportando): graficos ao vivo, ~10 Hz (o painel limita o refresh a 4 Hz).
         if (profPanel && ((dockShown(editor::dock_host::Kind::Profiler, ed.showProfiler) && !ed.prof.paused) || profPanel->exporting()))
           deadline = std::min(deadline, lastDrawSec + 0.1);
@@ -5845,7 +5851,9 @@ static int runEditorMain(int argc, char** argv) {
       }
       // Com a Game aquecendo, a contagem inclui as vistas dela: cada vista fica com a propria copia e a Scene nao perde a imagem.
       ed.active3dViews = (sceneVis ? 1 : 0) + (gameVis || warmGame ? gameViews : 0) + (meshVis ? 1 : 0);
-      ed.needViewPixels = bench;
+      const bool benchNeedPixels = bench && (editor::devFlags().benchImgHash || !editor::devFlags().benchImgDump.empty());
+      ed.needViewPixels = benchNeedPixels;
+      ed.skipGpuReadback = bench && !benchNeedPixels;
       if (sceneVis) drawSceneWindow(ed, renderer);
       if (gameVis) drawGameWindow(ed, renderer, false);
       else if (warmGame && gGamePanel) {
@@ -5857,7 +5865,32 @@ static int runEditorMain(int argc, char** argv) {
       if (dockShown(editor::dock_host::Kind::SpriteEditor, ed.showSpriteEditor)) drawSpriteWindow(ed, renderer);
     }
     if (bench && benchRenderW > 0) {   // sem paineis ninguem pede a imagem: o benchmark renderiza uma vista Game por quadro
-      const tool::Camera bc = editor::benchCamera(benchCamK, benchRenderFrame++, benchOrbit);
+      const int benchFrameIdx = benchRenderFrame++;
+      tool::Camera bc{};
+      tool::PostFx benchFx = ed.sceneInfo.render.post;
+      std::uint64_t benchLayerMask = ~0ull;
+      if (benchScene) {
+        const auto pcams = ed.principalCameras();
+        if (!pcams.empty()) {
+          bc = ed.cameraFor(pcams[0]);
+          if (const auto* cc = ed.scene.world().get<ed_::CameraComp>(pcams[0])) {
+            benchLayerMask = cc->layerMask;
+            benchFx = tool::combinePostFx(ed.sceneInfo.render.post, cc->post);
+          }
+        } else {
+          bc = ed.sceneCamera();
+        }
+        if (benchOrbit) {
+          const float dx = bc.eye.x - bc.target.x;
+          const float dz = bc.eye.z - bc.target.z;
+          const float ang = static_cast<float>(benchFrameIdx) * 0.5f * 3.14159265f / 180.f;
+          const float c = std::cos(ang), s = std::sin(ang);
+          bc.eye.x = bc.target.x + dx * c - dz * s;
+          bc.eye.z = bc.target.z + dx * s + dz * c;
+        }
+      } else {
+        bc = editor::benchCamera(benchCamK, benchFrameIdx, benchOrbit);
+      }
       int bw = benchRenderW, bh = benchRenderH;
       if (benchResizeN > 0) { const int k = (benchRenderFrame - 1) % benchResizeN; bw = std::max(32, benchRenderW - k * 3); bh = std::max(18, benchRenderH - k * 2); }
       // FSR no benchmark: sem paineis o renderView recebia o tamanho final e nunca ampliava (a escala de render e o FSR eram ignorados).
@@ -5866,7 +5899,7 @@ static int runEditorMain(int argc, char** argv) {
       const bool benchFsr = ed.fsr1Usable() && benchScale < 1.f;
       const int brw = benchFsr ? std::max(64, static_cast<int>(static_cast<float>(bw) * benchScale)) : bw, brh = benchFsr ? std::max(36, static_cast<int>(static_cast<float>(bh) * benchScale)) : bh;
       ed.fsrOutW = benchFsr ? bw : 0; ed.fsrOutH = benchFsr ? bh : 0;
-      const tool::u8* gameImg = ed.renderView(bc, brw, brh, false, editor::Zone::GameRender, &ed.sceneInfo.render.post);
+      const tool::u8* gameImg = ed.renderView(bc, brw, brh, false, editor::Zone::GameRender, &benchFx, 0, benchLayerMask);
       ed.fsrOutW = ed.fsrOutH = 0;
       // TOOL_BENCH_SYNC=1: espera a GPU acabar o quadro (leitura sincrona de um buffer pequeno) para o tempo incluir a GPU, nao so a CPU.
       const bool benchSyncGpu = editor::devFlags().benchSync;
@@ -5913,7 +5946,18 @@ static int runEditorMain(int argc, char** argv) {
       if (codingPanel->fontSize() != ed.codeFontSize) { ed.codeFontSize = codingPanel->fontSize(); ed.settingsDirty = true; }
       if (codingPanel->listFontSize() != ed.listFontSize) { ed.listFontSize = codingPanel->listFontSize(); ed.settingsDirty = true; }
     }
-    if (!headless && !playerMode && (ed.themeDirty || ed.langDirty || ed.settingsDirty) && !mouseHeld) { saveSettings(ed); ed.themeDirty = ed.langDirty = ed.settingsDirty = false; }
+    const double nowSec = static_cast<double>(SDL_GetTicksNS()) * 1e-9;
+    const bool settingsNeedSave = ed.themeDirty || ed.langDirty || ed.settingsDirty;
+    if (!headless && !playerMode && settingsNeedSave) {
+      if (mouseHeld || settingsSaveAt <= 0.0) settingsSaveAt = nowSec + 0.5;
+      if (!mouseHeld && nowSec >= settingsSaveAt) {
+        saveSettings(ed);
+        ed.themeDirty = ed.langDirty = ed.settingsDirty = false;
+        settingsSaveAt = 0.0;
+      }
+    } else {
+      settingsSaveAt = 0.0;
+    }
 
     if (uiGpu) {   // UI no Diligent: comeca a gravar o quadro (o fundo e limpo no flush, junto com o desenho)
       int pw = 0, ph = 0, lw = 0, lh = 0;
@@ -5924,7 +5968,6 @@ static int runEditorMain(int argc, char** argv) {
       const auto bg = editor::palette::active().panel; SDL_SetRenderDrawColor(renderer, static_cast<Uint8>(bg.r * 255), static_cast<Uint8>(bg.g * 255), static_cast<Uint8>(bg.b * 255), 255);
       SDL_RenderClear(renderer);
     }
-    const double nowSec = static_cast<double>(SDL_GetTicksNS()) * 1e-9;
     // Duas passadas com Z-order estrito:
     //   Pass 0: janelas acopladas (docked) + barras de abas do dock (overlayDockedTabs).
     //   Pass 1: janelas flutuantes (SEMPRE acima de todas as janelas e abas acopladas).
@@ -6435,7 +6478,12 @@ static int runEditorMain(int argc, char** argv) {
         const auto& ps = ed.play.world.stats;
         if (benchMs.empty()) benchUpload0 = ed.gpu.batchCbUploads();
         if (ps.steps > 0) { if (!benchPhysHaveStart) { benchPhysStart = ps; benchPhysHaveStart = true; } benchPhysEnd = ps; }
-        benchMs.push_back(static_cast<double>(SDL_GetTicksNS() - frameStart) / 1e6);
+        const double frameMs = static_cast<double>(SDL_GetTicksNS() - frameStart) / 1e6;
+        const double cpuWorkMs = std::max(0.0, frameMs - static_cast<double>(ed.prof.waitMs) - static_cast<double>(ed.prof.cur[static_cast<int>(editor::Zone::Present)]));
+        benchMs.push_back(frameMs);
+        benchMinMs = std::min(benchMinMs, frameMs);
+        benchCpuWorkSum += cpuWorkMs;
+        benchCpuWorkMax = std::max(benchCpuWorkMax, cpuWorkMs);
         for (size_t z = 0; z < benchZoneMs.size(); ++z) benchZoneMs[z] += ed.prof.cur[z];
         if (ed.gpuDev && ed.gpuDev->gpuTimersEnabled()) {   // zonas de GPU (TOOL_GPU_TIMERS=1): ultimo valor resolvido (~2 quadros de atraso)
           for (const auto& z : ed.gpuDev->gpuZones()) { auto& acc = benchGpuZones[z.first]; acc.first += z.second; ++acc.second; }
@@ -6452,7 +6500,8 @@ static int runEditorMain(int argc, char** argv) {
         if (benchMs.size() >= static_cast<size_t>(benchFrames)) {
           if (benchCsv) { std::fclose(benchCsv); benchCsv = nullptr; }
           BenchRun run;   // dados da janela medida; o relatorio e impresso em bench_report.hpp
-          run.what = ecsCount > 0 ? std::to_string(ecsCount) + " spheres"
+          run.what = benchScene ? ("scene '" + ed.sceneInfo.name + "'")
+                   : ecsCount > 0 ? std::to_string(ecsCount) + " spheres"
                    : instanceCount > 0 ? std::to_string(instancesMade) + " instances"
                    : crowdCount > 0 ? std::to_string(crowdCount) + " crowd proxies"
                    : terrainPlanes > 0 ? (std::to_string(terrainPlanes) + " terrain tiles (" + std::to_string(terrainTris) + " tris)")
@@ -6467,13 +6516,26 @@ static int runEditorMain(int argc, char** argv) {
           run.spawnFrames = benchSpawnFrames; run.spawnStartNs = benchSpawnStartNs; run.spawnEndNs = benchSpawnEndNs;
           run.warmup = benchWarmup; run.dt = benchDt; run.frames = frame; run.uploadStart = benchUpload0;
           run.renderW = benchRenderW; run.renderH = benchRenderH; run.orbit = benchOrbit; run.fxBench = fxBench;
+          run.minMs = benchMs.empty() ? 0.0 : benchMinMs;
+          run.cpuWorkAvgMs = benchMs.empty() ? 0.0 : benchCpuWorkSum / static_cast<double>(benchMs.size());
+          run.cpuWorkMaxMs = benchCpuWorkMax;
+          run.gpuDrawCalls = ed.renderFrameStats.backendTotal().backendDrawCalls;
+          run.sceneObjectsDrawn = ed.prof.counters.draws;
+          run.ramMB = editor::processMemoryMB();
+          ed.prof.sys.wait();
+          const auto& sysSnap = ed.prof.sys.get();
+          run.vramOk = sysSnap.vramOk;
+          run.vramUsedMB = sysSnap.vramUsedMB;
+          run.vramBudgetMB = sysSnap.vramBudgetMB;
+          run.warnings = tool::debug().count(tool::Severity::Warning);
+          run.errors = tool::debug().count(tool::Severity::Error);
           printBenchReport(run, ed);
           quit = true;
         }
       }
     }
   }
-  if (!headless && !playerMode) { ed.saveScene(); saveSettings(ed); } // ao sair, grava a cena e as configuracoes (nunca no jogo exportado)
+  if (!headless && !playerMode) { ed.saveScene(); saveSettings(ed); ed.themeDirty = ed.langDirty = ed.settingsDirty = false; } // ao sair, grava a cena e as configuracoes (nunca no jogo exportado)
   ed.stopPlay();
   tool::Logger::get().setSink(nullptr);
   ed.sceneTex.destroy(); ed.gameTex[0].destroy(); ed.gameTex[1].destroy(); ed.meshTex.destroy();

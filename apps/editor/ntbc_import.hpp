@@ -6,9 +6,9 @@
 // imagem: nenhuma referencia muda.
 //
 // FORMATOS:
-//   - BC1 (padrao): fluxo .ntbc versao 1 (grade latente + MLP + indices). A GPU recebe blocos BC1: 8x menos VRAM. A CPU
-//     tambem guarda o RGBA decodificado (o renderizador por software e as miniaturas leem Texture::rgba).
-//   - BC4 (mapas de 1 canal): fluxo versao 2 (blocos BC4 crus, 0,5 byte por pixel em disco). CRITERIO: o mapa e de 1 canal
+//   - BC1 (padrao): fluxo .ntbc v3 (mip 0 NTBC + mips 1..N BC1 pre-comprimidos; le tambem v1). A GPU recebe blocos BC1:
+//     8x menos VRAM. A CPU tambem guarda o RGBA decodificado (software renderer e miniaturas leem Texture::rgba).
+//   - BC4 (mapas de 1 canal): fluxo v4 (blocos BC4 com mipmaps; le tambem v2). CRITERIO: o mapa e de 1 canal
 //     quando TODOS os pixels tem R == G == B (cinza exato; roughness, AO, height, mascara). O nome do arquivo nao conta.
 //     LIMITE ATUAL: o pipeline de materiais amostra a textura como albedo RGB e o RHI nao tem swizzle; um BC4 na GPU
 //     entregaria (r, 0, 0). Por isso o BC4 e decodificado no carregamento para RGBA cinza (R = G = B) e sobe como RGBA8:
@@ -123,34 +123,44 @@ inline Status compressRgba(const tool::u8* rgba, tool::u32 w, tool::u32 h, const
   if (!rgba || w == 0 || h == 0) { r.err = "empty image"; return r.status = Status::Error; }
   if (hasRelevantAlpha(rgba, w, h)) return r.status = Status::SkippedAlpha;
   r.kind = chooseKind(rgba, w, h, s);
-  r.vramBefore = static_cast<std::size_t>(w) * h * 4u;
   if (r.kind == Kind::Bc4) {
     std::vector<tool::u8> gray(static_cast<std::size_t>(w) * h);
     for (std::size_t i = 0; i < gray.size(); ++i) gray[i] = rgba[i * 4u];
-    if (!tool::render::ntbc::encodeBc4Stream(gray.data(), w, h, out)) { r.err = "BC4 encode failed"; return r.status = Status::Error; }
+    if (!tool::render::ntbc::encodeBc4MipsStream(gray.data(), w, h, out)) { r.err = "BC4 encode failed"; return r.status = Status::Error; }
+    std::size_t rawChain = 0;
+    for (tool::u32 mw = w, mh = h;; mw = std::max(1u, mw >> 1), mh = std::max(1u, mh >> 1)) {
+      rawChain += static_cast<std::size_t>(mw) * mh * 4u;
+      if (mw == 1 && mh == 1) break;
+    }
+    r.vramBefore = rawChain;
     r.vramAfter = r.vramBefore;   // a GPU recebe RGBA8 (ver o cabecalho): sem economia de VRAM
   } else {
     tool::render::ntbc::EncodeOptions opt;
     opt.trainSteps = Settings::clampSteps(s.trainSteps);
     tool::render::ntbc::Stats st;
-    if (!tool::render::ntbc::encode(rgba, w, h, out, &st, opt)) { r.err = "BC1 encode failed (size 1..8192)"; return r.status = Status::Error; }
+    if (!tool::render::ntbc::encodeWithMips(rgba, w, h, out, &st, opt)) { r.err = "BC1 encode failed (size 1..8192)"; return r.status = Status::Error; }
+    r.vramBefore = st.rawRgbaBytes;
     r.vramAfter = st.bc1Bytes;
   }
   return r.status = Status::Compressed;
 }
 
-// Fluxo .ntbc (versao 1 ou 2) -> Texture com rgba preenchido (CPU). Versao 1 tambem preenche bc1 (a GPU usa so ele).
+// Fluxo .ntbc (v1..v4) -> Texture com rgba preenchido (CPU). BC1 preenche bc1 (e bc1Mips quando v3 ou 1x1).
 // Nao define Texture::id (quem carrega define).
 inline bool decodeToTexture(const std::vector<tool::u8>& bytes, tool::Texture& out) {
   namespace nt = tool::render::ntbc;
   tool::Texture t;
   const tool::u32 ver = nt::streamVersion(bytes);
-  if (ver == nt::kVersion) {
-    if (!nt::decodeToBc1(bytes, t.bc1, t.w, t.h)) return false;
+  if (ver == nt::kVersion || ver == nt::kVersionBc1Mips) {
+    if (!nt::decodeToBc1Mips(bytes, t.bc1Mips, t.w, t.h) || t.bc1Mips.empty()) return false;
+    t.bc1 = t.bc1Mips[0];
     if (!nt::decodeBc1ToRgba(t.bc1, t.w, t.h, t.rgba)) return false;
-  } else if (ver == nt::kVersionBc4) {
+    if (ver == nt::kVersion && (t.w > 1 || t.h > 1)) t.bc1Mips.clear(); // v1: GpuRenderer gera mips 1..N
+  } else if (ver == nt::kVersionBc4 || ver == nt::kVersionBc4Mips) {
+    std::vector<std::vector<tool::u8>> bc4Mips;
     std::vector<tool::u8> gray;
-    if (!nt::decodeBc4Stream(bytes, gray, t.w, t.h)) return false;
+    if (!nt::decodeBc4MipsStream(bytes, bc4Mips, t.w, t.h) || bc4Mips.empty()) return false;
+    if (!nt::decodeBc4ToGray(bc4Mips[0], t.w, t.h, gray)) return false;
     t.rgba.resize(static_cast<std::size_t>(t.w) * t.h * 4u);
     for (std::size_t i = 0; i < gray.size(); ++i) {
       t.rgba[i * 4u] = t.rgba[i * 4u + 1u] = t.rgba[i * 4u + 2u] = gray[i];
@@ -173,6 +183,16 @@ inline Result compressImageFile(const fs::path& image, const Settings& s) {
   if (!isCompressibleImage(image)) { r.err = "not an image file"; return r; }
   tool::Texture tex;
   if (!loadImageFile(image.string(), tex, &r.err)) return r;
+  if (tex.rgba.empty()) {
+    if (!tex.valid()) { r.err = "empty image"; return r; }
+    tex.rgba.resize(static_cast<std::size_t>(tex.w) * tex.h * 4u);
+    const float invW = 1.f / static_cast<float>(tex.w), invH = 1.f / static_cast<float>(tex.h);
+    for (tool::u32 y = 0; y < tex.h; ++y) {
+      const float v = (static_cast<float>(y) + 0.5f) * invH;
+      for (tool::u32 x = 0; x < tex.w; ++x)
+        tex.texel((static_cast<float>(x) + 0.5f) * invW, v, &tex.rgba[(static_cast<std::size_t>(y) * tex.w + x) * 4u]);
+    }
+  }
   std::vector<tool::u8> bytes;
   const std::uint64_t src = r.srcBytes;
   compressRgba(tex.rgba.data(), tex.w, tex.h, s, bytes, r);

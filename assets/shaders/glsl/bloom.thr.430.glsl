@@ -1,16 +1,4 @@
 #version 430
-#if defined(GL_EXT_control_flow_attributes)
-#extension GL_EXT_control_flow_attributes : require
-#define SPIRV_CROSS_FLATTEN [[flatten]]
-#define SPIRV_CROSS_BRANCH [[dont_flatten]]
-#define SPIRV_CROSS_UNROLL [[unroll]]
-#define SPIRV_CROSS_LOOP [[dont_unroll]]
-#else
-#define SPIRV_CROSS_FLATTEN
-#define SPIRV_CROSS_BRANCH
-#define SPIRV_CROSS_UNROLL
-#define SPIRV_CROSS_LOOP
-#endif
 
 layout(binding = 4, std140) uniform BloomCB
 {
@@ -27,27 +15,47 @@ layout(location = 0) out vec4 _entryPointOutput;
 
 void main()
 {
-    ivec2 p = ivec2(gl_FragCoord.xy) * 2;
-    ivec2 maxP = ivec2(_45.SrcSize) - ivec2(1);
-    float knee = max(_45.Threshold * 0.5, 0.25);
-    vec3 sum = vec3(0.0);
-    float wSum = 0.0;
-    for (int y = 0; y < 2; ++y)
-    {
-        for (int x = 0; x < 2; ++x)
-        {
-            vec3 c = texelFetch(Src, min(p + ivec2(x, y), maxP), 0).rgb;
-            float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-            float rq = clamp(l - _45.Threshold + knee, 0.0, 2.0 * knee);
-            rq = (rq * rq) / max(4.0 * knee, 1e-4);
-            vec3 b = c * (max(rq, l - _45.Threshold) / max(l, 1e-4));
-            float bl = dot(b, vec3(0.2126, 0.7152, 0.0722));
-            b *= 1.0 / (1.0 + bl * 0.12);
-            float w = 1.0 / (1.0 + max(b.r, max(b.g, b.b)));
-            sum += b * w;
-            wSum += w;
-        }
-    }
-    _entryPointOutput = vec4(sum / max(wSum, 1e-4), 1.0);
+    ivec2 _247 = ivec2(gl_FragCoord.xy) * ivec2(2);
+    ivec2 _252 = ivec2(_45.SrcSize) - ivec2(1);
+    float _256 = max(_45.Threshold * 0.5, 0.25);
+    vec3 _291 = texelFetch(Src, ivec3(min(_247, _252), 0).xy, 0).xyz;
+    float _368 = dot(_291, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875));
+    float _302 = clamp((_368 - _45.Threshold) + _256, 0.0, 2.0 * _256);
+    vec3 _321 = _291 * (max((_302 * _302) / max(4.0 * _256, 9.9999997473787516355514526367188e-05), _368 - _45.Threshold) / max(_368, 9.9999997473787516355514526367188e-05));
+    vec3 _329 = _321 * (1.0 / (1.0 + (dot(_321, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875)) * 0.119999997317790985107421875)));
+    vec3 _236 = _329;
+    float _331 = _236.x;
+    float _333 = _236.y;
+    float _335 = _236.z;
+    float _339 = 1.0 / (1.0 + max(_331, max(_333, _335)));
+    vec3 _412 = texelFetch(Src, ivec3(min((_247 + ivec2(1, 0)), _252), 0).xy, 0).xyz;
+    float _413 = dot(_412, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875));
+    float _419 = clamp((_413 - _45.Threshold) + _256, 0.0, 2.0 * _256);
+    vec3 _430 = _412 * (max((_419 * _419) / max(4.0 * _256, 9.9999997473787516355514526367188e-05), _413 - _45.Threshold) / max(_413, 9.9999997473787516355514526367188e-05));
+    vec3 _435 = _430 * (1.0 / (1.0 + (dot(_430, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875)) * 0.119999997317790985107421875)));
+    _236 = _435;
+    float _437 = _236.x;
+    float _439 = _236.y;
+    float _441 = _236.z;
+    float _445 = 1.0 / (1.0 + max(_437, max(_439, _441)));
+    vec3 _478 = texelFetch(Src, ivec3(min((_247 + ivec2(0, 1)), _252), 0).xy, 0).xyz;
+    float _479 = dot(_478, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875));
+    float _485 = clamp((_479 - _45.Threshold) + _256, 0.0, 2.0 * _256);
+    vec3 _496 = _478 * (max((_485 * _485) / max(4.0 * _256, 9.9999997473787516355514526367188e-05), _479 - _45.Threshold) / max(_479, 9.9999997473787516355514526367188e-05));
+    vec3 _501 = _496 * (1.0 / (1.0 + (dot(_496, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875)) * 0.119999997317790985107421875)));
+    _236 = _501;
+    float _503 = _236.x;
+    float _505 = _236.y;
+    float _507 = _236.z;
+    float _511 = 1.0 / (1.0 + max(_503, max(_505, _507)));
+    vec3 _537 = texelFetch(Src, ivec3(min((_247 + ivec2(1)), _252), 0).xy, 0).xyz;
+    float _538 = dot(_537, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875));
+    float _544 = clamp((_538 - _45.Threshold) + _256, 0.0, 2.0 * _256);
+    vec3 _555 = _537 * (max((_544 * _544) / max(4.0 * _256, 9.9999997473787516355514526367188e-05), _538 - _45.Threshold) / max(_538, 9.9999997473787516355514526367188e-05));
+    vec3 _560 = _555 * (1.0 / (1.0 + (dot(_555, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875)) * 0.119999997317790985107421875)));
+    _236 = _560;
+    float _570 = 1.0 / (1.0 + max(_236.x, max(_236.y, _236.z)));
+    vec3 _360 = ((((_329 * _339) + (_435 * _445)) + (_501 * _511)) + (_560 * _570)) / vec3(max(((_339 + _445) + _511) + _570, 9.9999997473787516355514526367188e-05));
+    _entryPointOutput = vec4(_360, 1.0);
 }
 
