@@ -51,6 +51,16 @@ enum class Zone : int {
   RtBvh,               // dentro de GpuRender: montar/ajustar a BVH do Light Prism e enviar para a GPU
   Count
 };
+// Tempo do quadro fora de qualquer zona de nivel 1 (Events, Update, Hierarchy, SceneRender, GameRender, Ui, Present): e onde o
+// travamento de 1,3 s do spikes.log se escondia (zonas somavam ~110 ms). `waitMs` (espera ociosa) tambem nao conta como trabalho.
+// shortcut: as subzonas (PostFx, Sky, Physics...) ficam fora da soma por estarem dentro de uma zona de nivel 1; se alguma
+// passar a rodar fora delas, o excesso aparece como "untracked" (aviso certo, so mais barulhento).
+inline float untrackedMs(float frameMs, float waitMs, const float* zoneCur) {
+  float tracked = 0.f;
+  for (Zone z : {Zone::Events, Zone::Update, Zone::Hierarchy, Zone::SceneRender, Zone::GameRender, Zone::Ui, Zone::Present})
+    tracked += zoneCur[static_cast<size_t>(z)];
+  return spike_log::untracked(frameMs, waitMs, tracked);
+}
 inline const char* zoneName(Zone z) {
   static const char* n[] = {"Events + input", "Update (audio, pool)", "Panels (hierarchy, inspector...)", "Scene view render",
                             "Scene preparation (culling, shadows)", "CPU rasterization", "GPU render/submit", "GPU readback",
@@ -102,7 +112,8 @@ struct FrameCounters {            // zerados a cada quadro
   unsigned long long tris = 0;    // triangulos enviados ao renderizador
   unsigned long long shadowTris = 0;
   unsigned draws = 0;             // objetos desenhados
-  unsigned culled = 0;            // objetos pulados pelo frustum culling
+  unsigned culled = 0;            // objetos pulados pelo frustum culling (CPU) ou pela oclusao em software
+  unsigned culledOcc = 0;         // desses, os pulados pela oclusao em software (culled - culledOcc = frustum)
   unsigned shadowCasters = 0, shadowReused = 0; // shadowReused: quantas vistas reaproveitaram o shadow map (sleeper)
 };
 
@@ -112,6 +123,7 @@ struct FrameProfiler {
 
   std::array<float, kHistory> frameMs{};                                         // tempo total do quadro (inclui esperas de VSync)
   std::array<float, kHistory> workMs{};                                          // so trabalho da CPU: zonas menos Present (VSync) e menos a espera ociosa
+  std::array<float, kHistory> untrackedHist{};                                   // tempo do quadro fora de qualquer zona (ver untrackedMs)
   std::array<std::array<float, kHistory>, static_cast<size_t>(Zone::Count)> zoneMs{};
   int head = 0, filled = 0;                                                      // anel circular
   float cur[static_cast<size_t>(Zone::Count)] = {};                              // zonas do quadro em andamento
@@ -136,8 +148,8 @@ struct FrameProfiler {
     for (size_t z = 0; z < static_cast<size_t>(Zone::Count); ++z) zones[z] = {zoneName(static_cast<Zone>(z)), cur[z]};
     const std::string line = spike_log::formatLine(frameIndex, ms, work, waitMs, zones, static_cast<size_t>(Zone::Count));
     const std::string detail = spikeDetail ? spikeDetail(false) : std::string();
-    char tail[128];
-    std::snprintf(tail, sizeof tail, " | sys %.1f (sample %.1f) | views %u draws %u | ", static_cast<double>(sysMs), sys.get().sampleMs, counters.views, counters.draws);
+    char tail[160];
+    std::snprintf(tail, sizeof tail, " | untracked %.1f | sys %.1f (sample %.1f) | views %u draws %u | ", static_cast<double>(untrackedMs(ms, waitMs, cur)), static_cast<double>(sysMs), sys.get().sampleMs, counters.views, counters.draws);
     spikeWriter.add(line + tail + detail);
   }
 
@@ -154,6 +166,7 @@ struct FrameProfiler {
         zoneMs[z][static_cast<size_t>(head)] = cur[z];
       }
       workMs[static_cast<size_t>(head)] = std::max(0.f, ms - waitMs - cur[static_cast<size_t>(Zone::Present)]);
+      untrackedHist[static_cast<size_t>(head)] = untrackedMs(ms, waitMs, cur);
       head = (head + 1) % kHistory; filled = std::min(filled + 1, kHistory);
     }
     waitMs = 0;

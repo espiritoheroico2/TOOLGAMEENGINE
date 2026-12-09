@@ -26,6 +26,7 @@
 #include "console_model.hpp"   // LineEdit: o campo de renomear usa o mesmo editor de linha do Console
 #include "hierarchy_model.hpp"
 #include "hierarchy_text_scale.hpp"
+#include "ui_anim_color.hpp"   // transicao de hover/selecao
 #include "ui_scrollbar.hpp"
 #include "i18n.hpp"
 #include "image_io.hpp"
@@ -1059,7 +1060,8 @@ class HierarchyPanel {
         const float w = toolbar_.layout(label, Metrics::kSmallFont).size.x + 2.f * Metrics::kBtnPad;
         const float h = Metrics::kToolbarBtnH;
         const float y = (Metrics::kToolbarH - h) * 0.5f;
-        toolbar_.addSolid(x, y, w, h, enabled && hoverButton_ == which ? colors_.rowHover : colors_.btn, 0.2f);
+        const float hot = editor::uianim::level(editor::uianim::key(editor::uianim::kHierBtn, static_cast<std::uint64_t>(which)), enabled && hoverButton_ == which);
+        toolbar_.addSolid(x, y, w, h, editor::uianim::mix(colors_.btn, colors_.rowHover, hot), 0.2f);
         const float textY = y + (h - toolbar_.lineHeight(Metrics::kToolbarBtnFont)) * 0.5f;
         toolbar_.addText(x + Metrics::kBtnPad, textY, label, Metrics::kToolbarBtnFont, enabled ? theme_.text : theme_.textDim, w - 2.f * Metrics::kBtnPad);
         buttons_.push_back({sui::Box{x, y, w, h}, which});
@@ -1088,8 +1090,11 @@ class HierarchyPanel {
         if (!item) return;
         const bool selected = id == model_.Selected();
         const float rowX = static_cast<float>(model_.DepthOfRow(row)) * Metrics::kIndent;
-        if (selected) list_.addSolid(0.f, y, list.w, rowH(), colors_.rowSel, 0.15f);
-        else if (row == hoverRow_) list_.addSolid(0.f, y, list.w, rowH(), colors_.rowHover, 0.15f);
+        // Hover e selecao entram e saem em ~0,1 s (alfa do fundo); o id da linha e o do objeto, nao a posicao.
+        const float hov = editor::uianim::level(editor::uianim::key(editor::uianim::kHierRow, id), !selected && row == hoverRow_);
+        const float sel = editor::uianim::level(editor::uianim::key(editor::uianim::kHierSel, id), selected);
+        if (hov > 0.005f) list_.addSolid(0.f, y, list.w, rowH(), colors_.rowHover * hov, 0.15f);
+        if (sel > 0.005f) list_.addSolid(0.f, y, list.w, rowH(), colors_.rowSel * sel, 0.15f);
         if (drag_.Phase() == Dd::DragPhase::Dragging && drag_.HoveredTarget() && drag_.HoveredTarget()->index == row + 1) {
             list_.addSolid(0.f, y, list.w, rowH(), colors_.dropOn, 0.16f);
         }

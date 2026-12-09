@@ -87,39 +87,12 @@ void ProbeGrid::Init(const ProbeGridDesc& d) {
     d_ = d;
     probes_.resize(Count());
     valid_.assign(Count(), 0);
+    shown_.assign(Count(), Shown{});
     dirs_ = FibonacciSphere(d.raysPerProbe);
     cursor_ = 0;
     frame_ = 0;
     stats_ = {};
     for (uint32_t i = 0; i < Count(); ++i) ResetProbe(probes_[i], i);
-}
-
-bool ProbeGrid::FindExit(const Bvh& bvh, const ProbeEnvironment& env, const Vec3& pos, const Vec3& offset, const Vec3& nearestBack, Vec3& out) const {
-    const Vec3 tries[7] = {nearestBack, {0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}};
-    const float maxOff = 0.45f * d_.spacing;
-    auto back = [&](const Vec3& o, const Vec3& dir, float& t) {   // acerta uma face por tras?
-        Ray r; r.origin = o; r.dir = dir; r.tMin = 1e-3f; r.tMax = d_.maxDistance;
-        Hit h;
-        if (!bvh.Intersect(r, h)) return false;
-        const Triangle& tr = (*env.triangles)[h.tri];
-        t = h.t;
-        return Dot(Cross(tr.v1 - tr.v0, tr.v2 - tr.v0), dir) > 0.0f;
-    };
-    float best = maxOff;
-    bool found = false;
-    for (const Vec3& dir : tries) {
-        float t = 0.0f;
-        if (Dot(dir, dir) < 0.5f || !back(pos, dir, t)) continue;
-        const Vec3 off = offset + dir * (t + 0.1f * d_.spacing);
-        const float len = Length(off);
-        if (len >= best) continue;
-        uint32_t inside = 0, n = 0;
-        float unused;
-        for (size_t k = 0; k < dirs_.size(); k += 4, ++n) inside += back(pos - offset + off, dirs_[k], unused) ? 1u : 0u;
-        if (inside * 4u > n) continue;   // caiu dentro de outro objeto
-        best = len; out = off; found = true;
-    }
-    return found;
 }
 
 void ProbeGrid::UpdateOne(const Bvh& bvh, const ProbeEnvironment& env, uint32_t i) {
@@ -145,8 +118,6 @@ void ProbeGrid::UpdateOne(const Bvh& bvh, const ProbeEnvironment& env, uint32_t 
     const float w = 4.0f * kPi / float(dirs_.size());
 
     uint32_t backHits = 0;
-    float closestBackDist = 1e30f;
-    Vec3 closestBackDir{0, 0, 0};
     float closestFrontDist = 1e30f;
     Vec3 closestFrontN{0, 0, 0};
 
@@ -168,16 +139,16 @@ void ProbeGrid::UpdateOne(const Bvh& bvh, const ProbeEnvironment& env, uint32_t 
             const bool isBack = Dot(geomN, dir) > 0.0f;
             if (isBack) {
                 ++backHits;
-                if (h.t < closestBackDist) {
-                    closestBackDist = h.t;
-                    closestBackDir = dir;
-                }
             } else if (h.t < closestFrontDist) {
                 closestFrontDist = h.t;
                 closestFrontN = geomN;
             }
 
-            Vec3 N = isBack ? -geomN : geomN;
+            // Parte de tras de uma face: a sonda ve o verso de uma parede, entao dali nao vem luz (malha de um lado so nao vaza).
+            if (isBack) {
+                dist = h.t;
+            } else {
+            Vec3 N = geomN;
             const Vec3 hp = pos + dir * h.t;
             const Vec3 biasPos = hp + N * d_.normalBias;
             const Vec3 alb = env.albedo ? env.albedo(h.tri) : Vec3{0.8f, 0.8f, 0.8f};
@@ -231,6 +202,7 @@ void ProbeGrid::UpdateOne(const Bvh& bvh, const ProbeEnvironment& env, uint32_t 
             const Vec3 em = env.emissive ? env.emissive(h.tri) : Vec3{};
             L = alb * E + em;
             dist = h.t;
+            }
         } else if (env.sky) {
             L = env.sky(dir);
         }
@@ -250,15 +222,9 @@ void ProbeGrid::UpdateOne(const Bvh& bvh, const ProbeEnvironment& env, uint32_t 
         }
     }
 
-    // Mais de 25% de back-faces: a sonda esta dentro de geometria. Sai pelo lado mais curto que de num lugar livre; sem saida, fica desligada.
+    // Mais de 25% de back-faces: a sonda esta dentro de geometria ou atras de uma parede de um lado so. Nunca a empurra pela superficie
+    // (isso levava a luz do outro lado da parede): fica desligada, peso zero.
     if (d_.classify && backHits * 4u > uint32_t(dirs_.size())) {
-        Vec3 off;
-        if (!p.relocated && FindExit(bvh, env, pos, p.offset, closestBackDir, off)) {
-            ResetProbe(p, i);
-            p.offset = off;
-            p.relocated = true;
-            return;
-        }
         p.dead = true;
         valid_[i] = 1;   // resolvido: nao conta como pendente
         p.count = d_.maxSamples > 0 ? d_.maxSamples : 1;
@@ -402,6 +368,7 @@ void ProbeGrid::Recenter(const Vec3& newOrigin) {
     const Vec3 snapped = d_.origin + Vec3{float(dx), float(dy), float(dz)} * d_.spacing;
     std::vector<Probe> nextP(Count());
     std::vector<uint8_t> nextV(Count(), 0);
+    std::vector<Shown> nextS(Count());
     const float vd = 2.0f * d_.spacing;
 
     for (uint32_t z = 0; z < d_.nz; ++z) {
@@ -413,7 +380,13 @@ void ProbeGrid::Recenter(const Vec3& newOrigin) {
                     const uint32_t src = uint32_t(sx) + d_.nx * (uint32_t(sy) + d_.ny * uint32_t(sz));
                     nextP[dst] = probes_[src];
                     nextV[dst] = valid_[src];
+                    nextS[dst] = shown_[src];
                 } else {
+                    // Sonda nova na borda: nasce com a luz da vizinha mais proxima que ficou (aparece suave; a propria sonda corrige em seguida).
+                    const int cx = std::max(0, std::min(sx, int(d_.nx) - 1)), cy = std::max(0, std::min(sy, int(d_.ny) - 1)), cz = std::max(0, std::min(sz, int(d_.nz) - 1));
+                    const Shown& nb = shown_[uint32_t(cx) + d_.nx * (uint32_t(cy) + d_.ny * uint32_t(cz))];
+                    if (nb.has) { nextS[dst].irr = nb.irr; nextS[dst].has = true; }
+                    for (int o = 0; o < kVisTexels; ++o) { nextS[dst].m1[o] = vd; nextS[dst].m2[o] = vd * vd; }
                     for (int o = 0; o < kVisTexels; ++o) {
                         nextP[dst].m1[o] = vd;
                         nextP[dst].m2[o] = vd * vd;
@@ -425,6 +398,7 @@ void ProbeGrid::Recenter(const Vec3& newOrigin) {
     d_.origin = snapped;
     probes_ = std::move(nextP);
     valid_ = std::move(nextV);
+    shown_ = std::move(nextS);
 }
 
 bool ProbeGrid::IsConverged() const {
@@ -507,8 +481,7 @@ Vec3 ProbeGrid::Irradiance(const Vec3& p, const Vec3& n, bool useVisibility, con
 
         float w = tri;
         if (useVisibility) {
-            const float ahead = Dot(Position(i) + pr.offset - p, n) / d_.spacing * 5.0f + 0.5f;
-            w *= probeSeen(i, pr, ahead);
+            w *= probeSeen(i, pr, PlaneWeight(Position(i) + pr.offset, p, n, d_.spacing));
         }
         w = std::max(w, 1e-12f * (tri > 0.0f ? 1.0f : 0.0f));
         evC[c] = ev;
@@ -623,7 +596,7 @@ Vec3 ProbeGrid::Irradiance(const Vec3& p, const Vec3& n, bool useVisibility, con
                     const uint32_t i = uint32_t(ix[ox]) + d_.nx * (uint32_t(iy[oy]) + d_.ny * uint32_t(iz[oz]));
                     const Probe& pr = probes_[i];
                     if (!valid_[i] || pr.dead) continue;
-                    const float ahead = Dot(Position(i) + pr.offset - p, n) / d_.spacing * 5.0f + 0.5f;
+                    const float ahead = PlaneWeight(Position(i) + pr.offset, p, n, d_.spacing);
                     if (ahead <= 0.0f) continue;
                     const float w = bw * probeSeen(i, pr, ahead);
                     sum1 = sum1 + Ibl::EvalSh(pr.irr, n) * w;
@@ -640,7 +613,35 @@ Vec3 ProbeGrid::Irradiance(const Vec3& p, const Vec3& n, bool useVisibility, con
     return e;
 }
 
-void ProbeGrid::PackGpu(std::vector<uint32_t>& out) const {
+void ProbeGrid::PackGpu(std::vector<uint32_t>& out) const { PackImpl(out, false); }
+
+bool ProbeGrid::PackGpuSmooth(std::vector<uint32_t>& out, float alpha) {
+    bool moving = false;
+    for (uint32_t i = 0; i < Count(); ++i) {
+        const Probe& p = probes_[i];
+        Shown& s = shown_[i];
+        if (p.dead) { s.has = false; continue; }
+        if (!valid_[i]) continue;   // recalculando: mantem o ultimo valor mostrado
+        if (!s.has) {
+            s.irr = p.irr; std::memcpy(s.m1, p.m1, sizeof s.m1); std::memcpy(s.m2, p.m2, sizeof s.m2); s.has = true;
+            continue;
+        }
+        for (int k = 0; k < 9; ++k) {
+            const Vec3 d = p.irr.c[k] - s.irr.c[k];
+            s.irr.c[k] = s.irr.c[k] + d * alpha;
+            const Vec3 r = p.irr.c[k] - s.irr.c[k];
+            if (std::fabs(r.x) + std::fabs(r.y) + std::fabs(r.z) > 1e-2f * (1.0f + std::fabs(p.irr.c[k].x) + std::fabs(p.irr.c[k].y) + std::fabs(p.irr.c[k].z))) moving = true;
+        }
+        for (int t = 0; t < kVisTexels; ++t) {
+            s.m1[t] += (p.m1[t] - s.m1[t]) * alpha;
+            s.m2[t] += (p.m2[t] - s.m2[t]) * alpha;
+        }
+    }
+    PackImpl(out, true);
+    return moving;
+}
+
+void ProbeGrid::PackImpl(std::vector<uint32_t>& out, bool shown) const {
     const uint32_t n = Count();
     out.resize(size_t(n) * kProbeGpuUints);
     for (uint32_t i = 0; i < n; ++i) {
@@ -648,7 +649,8 @@ void ProbeGrid::PackGpu(std::vector<uint32_t>& out) const {
         uint32_t* dst = out.data() + size_t(i) * kProbeGpuUints;
 
         uint16_t flags = uint16_t(pr.wallMask) << 2;
-        if (valid_[i]) flags |= kProbeFlagValid;
+        const Shown& sh9 = shown_[i];
+        if (shown ? sh9.has : valid_[i] != 0) flags |= kProbeFlagValid;
         if (pr.dead) flags |= kProbeFlagDead;
 
         dst[0] = uint32_t(flags) | (uint32_t(FloatToHalf(pr.offset.x)) << 16);
@@ -656,12 +658,12 @@ void ProbeGrid::PackGpu(std::vector<uint32_t>& out) const {
 
         float sh[28]{};
         for (int k = 0; k < 9; ++k) {
-            sh[k * 3 + 0] = pr.irr.c[k].x;
-            sh[k * 3 + 1] = pr.irr.c[k].y;
-            sh[k * 3 + 2] = pr.irr.c[k].z;
+            sh[k * 3 + 0] = (shown ? sh9.irr : pr.irr).c[k].x;
+            sh[k * 3 + 1] = (shown ? sh9.irr : pr.irr).c[k].y;
+            sh[k * 3 + 2] = (shown ? sh9.irr : pr.irr).c[k].z;
         }
         for (int k = 0; k < 14; ++k) dst[2 + k] = Pack2Halves(sh[k * 2], sh[k * 2 + 1]);
-        for (int k = 0; k < kVisTexels; ++k) dst[16 + k] = Pack2Halves(pr.m1[k], pr.m2[k]);
+        for (int k = 0; k < kVisTexels; ++k) dst[16 + k] = Pack2Halves((shown ? sh9.m1 : pr.m1)[k], (shown ? sh9.m2 : pr.m2)[k]);
     }
 }
 

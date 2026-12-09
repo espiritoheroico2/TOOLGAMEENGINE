@@ -25,7 +25,18 @@ struct LpBvhNode {
 struct RtInstInfo {
   float4 albedoRough;   // rgb = albedo linear, w = roughness
   float4 emissiveMetal; // rgb = emissive linear, w = metallic
-  float4 layer;         // reservado (mantem layout de 48 bytes)
+  float4 layer;         // x = 1 se o material e de dupla face (o GI nao descarta o acerto por tras); resto reservado (layout de 48 bytes)
+};
+
+// Instancia da BVH de dois niveis (mesmo layout de TlInst, 96 bytes). O caminho plano (TOOL_RT_FLAT=1) e o mesmo codigo:
+// um TLAS de uma folha e uma instancia identidade com info.z bit 2 (material por triangulo em BvhTriMat).
+struct LpInst {
+  float4 w2o0;          // mundo -> objeto, linha 0 (xyz = 3x3, w = translacao)
+  float4 w2o1;
+  float4 w2o2;
+  float4 albedoRough;
+  float4 emissiveMetal;
+  uint4 info;           // x = primeiro no da BLAS, y = primeiro triangulo da BLAS, z = flags (1 dupla face, 2 espelhada, 4 material por triangulo)
 };
 
 struct RtLocalLight {
@@ -49,9 +60,12 @@ StructuredBuffer<RtLocalLight> RtLights : register(t5);
 // Emissor (triangulo com emissao) para a amostragem direta de luz do GI. Mesmo layout de RtEmTri (C++).
 struct LpEmTri { float4 v0; float4 e1; float4 e2; float4 emis; };
 StructuredBuffer<LpEmTri> LpEm : register(t6);
+StructuredBuffer<LpBvhNode> TlasNodes : register(t7);   // nos do TLAS (folha = instancias consecutivas em BvhInst)
+StructuredBuffer<LpInst> BvhInst : register(t8);        // BvhNodes/BvhVerts agora guardam todas as BLAS concatenadas (nos locais a cada BLAS)
 RWStructuredBuffer<RtPixelOut> RtReflOut : register(u0);
 
-#define LP_STACK 64
+// Pilha de 32: a BVH de SAH de ate 300 mil triangulos fica bem abaixo; metade da memoria privada por thread (era 64).
+#define LP_STACK 64   // LBVH de 300 mil triangulos passa de 32 niveis; pilha cheia descartaria geometria (vazamento)
 
 float SmoothStep01(float t) { t = saturate(t); return t * t * (3.0 - 2.0 * t); }
 
@@ -97,6 +111,12 @@ float BvhSlabNear(LpBvhNode n, float3 o, float3 inv, float tMin, float tMax) {
   return t0 <= t1 ? t0 : 1e38;
 }
 
+// Normal geometrica (nao normalizada) do triangulo: cross(e1, e2), o mesmo enrolamento dos vertices enviados (a CPU usa a mesma conta em xformTri).
+float3 BvhTriNormal(uint tri) {
+  float3 v0 = BvhVerts[tri * 3u + 0u].xyz;
+  return cross(BvhVerts[tri * 3u + 1u].xyz - v0, BvhVerts[tri * 3u + 2u].xyz - v0);
+}
+
 float BvhTri(uint tri, float3 o, float3 dir, float tMin, float tMax) {
   float3 v0 = BvhVerts[tri * 3u + 0u].xyz;
   float3 v1 = BvhVerts[tri * 3u + 1u].xyz;
@@ -116,25 +136,101 @@ float BvhTri(uint tri, float3 o, float3 dir, float tMin, float tMax) {
   return (t < tMin || t > tMax) ? -1.0 : t;
 }
 
-bool BvhIntersect(float3 o, float3 dir, float tMin, float tMax, out float hitT, out uint hitTri) {
-  hitT = tMax; hitTri = 0u;
+// Raio mundo -> objeto da instancia. A direcao NAO e normalizada: o t do objeto e o do mundo (nada a converter na volta).
+float3 InstPoint(LpInst I, float3 p) { return float3(dot(I.w2o0.xyz, p) + I.w2o0.w, dot(I.w2o1.xyz, p) + I.w2o1.w, dot(I.w2o2.xyz, p) + I.w2o2.w); }
+float3 InstDir(LpInst I, float3 d) { return float3(dot(I.w2o0.xyz, d), dot(I.w2o1.xyz, d), dot(I.w2o2.xyz, d)); }
+
+// Percorre UMA BLAS (nos locais: somam `root`; triangulos locais: somam `triBase`). Raio ja no espaco do objeto.
+// hitT entra com o limite atual e sai com o t do acerto mais proximo; so escreve hitTri se achou.
+bool BlasIntersect(uint root, uint triBase, float3 o, float3 dir, float tMin, inout float hitT, inout uint hitTri) {
   bool foundAny = false;
   float3 inv = BvhInvDir(dir);
-  if (BvhSlabNear(BvhNodes[0], o, inv, tMin, hitT) > hitT) return false;
+  if (BvhSlabNear(BvhNodes[root], o, inv, tMin, hitT) > hitT) return false;
   uint stack[LP_STACK]; float stackT[LP_STACK]; uint sp = 0u;
   uint cur = 0u;
   [loop] for (uint iter = 0u; iter < 512u; ++iter) {
-    LpBvhNode n = BvhNodes[cur];
+    LpBvhNode n = BvhNodes[root + cur];
     bool popNext = true;
     if (n.count > 0u) {
       for (uint i = 0u; i < n.count; ++i) {
-        float t = BvhTri(n.leftOrFirst + i, o, dir, tMin, hitT);
-        if (t >= 0.0) { hitT = t; hitTri = n.leftOrFirst + i; foundAny = true; }
+        uint tri = triBase + n.leftOrFirst + i;
+        float t = BvhTri(tri, o, dir, tMin, hitT);
+        if (t >= 0.0) { hitT = t; hitTri = tri; foundAny = true; }
       }
     } else {
       uint c0 = n.leftOrFirst, c1 = c0 + 1u;
-      float ta = BvhSlabNear(BvhNodes[c0], o, inv, tMin, hitT);
-      float tb = BvhSlabNear(BvhNodes[c1], o, inv, tMin, hitT);
+      float ta = BvhSlabNear(BvhNodes[root + c0], o, inv, tMin, hitT);
+      float tb = BvhSlabNear(BvhNodes[root + c1], o, inv, tMin, hitT);
+      bool ha = ta <= hitT, hb = tb <= hitT;
+      if (ha && hb) {
+        bool aFirst = ta <= tb;
+        if (sp < LP_STACK) { stack[sp] = aFirst ? c1 : c0; stackT[sp] = aFirst ? tb : ta; ++sp; }
+        cur = aFirst ? c0 : c1; popNext = false;
+      } else if (ha || hb) { cur = ha ? c0 : c1; popNext = false; }
+    }
+    if (popNext) {
+      bool ok = false;
+      while (sp > 0u && !ok) { --sp; if (stackT[sp] <= hitT) { cur = stack[sp]; ok = true; } }
+      if (!ok) break;
+    }
+  }
+  return foundAny;
+}
+
+// Qualquer acerto (sombra/AO): sai no primeiro triangulo.
+bool BlasOccluded(uint root, uint triBase, float3 o, float3 dir, float tMin, float tMax) {
+  float3 inv = BvhInvDir(dir);
+  if (BvhSlabNear(BvhNodes[root], o, inv, tMin, tMax) > tMax) return false;
+  uint stack[LP_STACK]; uint sp = 0u;
+  uint cur = 0u;
+  [loop] for (uint iter = 0u; iter < 512u; ++iter) {
+    LpBvhNode n = BvhNodes[root + cur];
+    bool popNext = true;
+    if (n.count > 0u) {
+      for (uint i = 0u; i < n.count; ++i)
+        if (BvhTri(triBase + n.leftOrFirst + i, o, dir, tMin, tMax) >= 0.0) return true;
+    } else {
+      uint c0 = n.leftOrFirst, c1 = c0 + 1u;
+      float ta = BvhSlabNear(BvhNodes[root + c0], o, inv, tMin, tMax);
+      float tb = BvhSlabNear(BvhNodes[root + c1], o, inv, tMin, tMax);
+      bool ha = ta <= tMax, hb = tb <= tMax;
+      if (ha && hb) {
+        bool aFirst = ta <= tb;
+        if (sp < LP_STACK) stack[sp++] = aFirst ? c1 : c0;
+        cur = aFirst ? c0 : c1; popNext = false;
+      } else if (ha || hb) { cur = ha ? c0 : c1; popNext = false; }
+    }
+    if (popNext) {
+      if (sp == 0u) return false;
+      cur = stack[--sp];
+    }
+  }
+  return false;
+}
+
+// Acerto mais proximo: percorre o TLAS e, em cada folha, entra na BLAS de cada instancia com o raio no espaco do objeto.
+// hitTri = triangulo global (indice em BvhVerts/3), hitInst = instancia em BvhInst.
+bool BvhIntersect(float3 o, float3 dir, float tMin, float tMax, out float hitT, out uint hitTri, out uint hitInst) {
+  hitT = tMax; hitTri = 0u; hitInst = 0u;
+  bool foundAny = false;
+  float3 inv = BvhInvDir(dir);
+  if (BvhSlabNear(TlasNodes[0], o, inv, tMin, hitT) > hitT) return false;
+  uint stack[LP_STACK]; float stackT[LP_STACK]; uint sp = 0u;
+  uint cur = 0u;
+  [loop] for (uint iter = 0u; iter < 512u; ++iter) {
+    LpBvhNode n = TlasNodes[cur];
+    bool popNext = true;
+    if (n.count > 0u) {
+      for (uint i = 0u; i < n.count; ++i) {
+        uint ii = n.leftOrFirst + i;
+        LpInst I = BvhInst[ii];
+        uint tri = 0u;
+        if (BlasIntersect(I.info.x, I.info.y, InstPoint(I, o), InstDir(I, dir), tMin, hitT, tri)) { hitTri = tri; hitInst = ii; foundAny = true; }
+      }
+    } else {
+      uint c0 = n.leftOrFirst, c1 = c0 + 1u;
+      float ta = BvhSlabNear(TlasNodes[c0], o, inv, tMin, hitT);
+      float tb = BvhSlabNear(TlasNodes[c1], o, inv, tMin, hitT);
       bool ha = ta <= hitT, hb = tb <= hitT;
       if (ha && hb) {
         bool aFirst = ta <= tb;
@@ -153,19 +249,21 @@ bool BvhIntersect(float3 o, float3 dir, float tMin, float tMax, out float hitT, 
 
 bool BvhOccluded(float3 o, float3 dir, float tMin, float tMax) {
   float3 inv = BvhInvDir(dir);
-  if (BvhSlabNear(BvhNodes[0], o, inv, tMin, tMax) > tMax) return false;
+  if (BvhSlabNear(TlasNodes[0], o, inv, tMin, tMax) > tMax) return false;
   uint stack[LP_STACK]; uint sp = 0u;
   uint cur = 0u;
   [loop] for (uint iter = 0u; iter < 512u; ++iter) {
-    LpBvhNode n = BvhNodes[cur];
+    LpBvhNode n = TlasNodes[cur];
     bool popNext = true;
     if (n.count > 0u) {
-      for (uint i = 0u; i < n.count; ++i)
-        if (BvhTri(n.leftOrFirst + i, o, dir, tMin, tMax) >= 0.0) return true;
+      for (uint i = 0u; i < n.count; ++i) {
+        LpInst I = BvhInst[n.leftOrFirst + i];
+        if (BlasOccluded(I.info.x, I.info.y, InstPoint(I, o), InstDir(I, dir), tMin, tMax)) return true;
+      }
     } else {
       uint c0 = n.leftOrFirst, c1 = c0 + 1u;
-      float ta = BvhSlabNear(BvhNodes[c0], o, inv, tMin, tMax);
-      float tb = BvhSlabNear(BvhNodes[c1], o, inv, tMin, tMax);
+      float ta = BvhSlabNear(TlasNodes[c0], o, inv, tMin, tMax);
+      float tb = BvhSlabNear(TlasNodes[c1], o, inv, tMin, tMax);
       bool ha = ta <= tMax, hb = tb <= tMax;
       if (ha && hb) {
         bool aFirst = ta <= tb;
@@ -179,6 +277,29 @@ bool BvhOccluded(float3 o, float3 dir, float tMin, float tMax) {
     }
   }
   return false;
+}
+
+// Material do acerto: por triangulo no caminho plano (BvhTriMat), senao o da instancia.
+RtInstInfo BvhHitInfo(uint inst, uint tri) {
+  const LpInst I = BvhInst[inst];
+  if ((I.info.z & 4u) != 0u) return BvhTriMat[tri];
+  RtInstInfo r;
+  r.albedoRough = I.albedoRough;
+  r.emissiveMetal = I.emissiveMetal;
+  r.layer = float4(((I.info.z & 1u) != 0u) ? 1.0 : 0.0, 0.0, 0.0, 0.0);
+  return r;
+}
+
+// Acerto por tras de malha de face unica: normal do OBJETO x direcao do raio no objeto; instancia espelhada (det < 0) inverte o sinal
+// (a normal de mundo do caminho plano sai do enrolamento ja espelhado).
+bool BvhBackHit(uint inst, uint tri, float3 dir) {
+  const LpInst I = BvhInst[inst];
+  const bool perTri = (I.info.z & 4u) != 0u;
+  const float dbl = perTri ? BvhTriMat[tri].layer.x : (((I.info.z & 1u) != 0u) ? 1.0 : 0.0);
+  if (dbl >= 0.5) return false;
+  float f = dot(InstDir(I, dir), BvhTriNormal(tri));
+  if ((I.info.z & 2u) != 0u) f = -f;
+  return f > 0.0;
 }
 
 [numthreads(8, 8, 1)]
@@ -231,8 +352,8 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
         const float3 cone = normalize(R0 + (T * cos(aa) + B * sin(aa)) * rr * (rough * rough * 0.45));
         if (dot(cone, N) > 0.05) R = cone;
       }
-      float hitT; uint hitTri;
-      if (BvhIntersect(origin, R, 0.003, max(1.0, fwd.w), hitT, hitTri)) {
+      float hitT; uint hitTri; uint hitInst;
+      if (BvhIntersect(origin, R, 0.003, max(1.0, fwd.w), hitT, hitTri, hitInst)) {
         const float3 hitP = origin + R * hitT;
         float3 hitCol = float3(0.0, 0.0, 0.0);
         bool usedScreen = false;
@@ -254,7 +375,7 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
           }
         }
         if (!usedScreen) {
-          const RtInstInfo info = BvhTriMat[hitTri];
+          const RtInstInfo info = BvhHitInfo(hitInst, hitTri);
           const float3 hitN = normalize(lerp(-R, float3(0.0, 1.0, 0.0), 0.35));
           float sunVis = 1.0;
           if (sunColor.w > 0.5 && dot(hitN, sunDir.xyz) > 0.0)
@@ -285,10 +406,14 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
     float3 giSum = float3(0.0, 0.0, 0.0);
     [loop] for (uint s = 0u; s < nGi; ++s) {
       const float3 dir = CosineHemisphere(s, nGi, rot + 1.17, N, T, B);
-      float hitT; uint hitTri;
-      if (BvhIntersect(origin, dir, 0.005, giDist, hitT, hitTri)) {
+      float hitT; uint hitTri; uint hitInst;
+      if (BvhIntersect(origin, dir, 0.005, giDist, hitT, hitTri, hitInst)) {
         const float3 hitP = origin + dir * hitT;
-        const RtInstInfo info = BvhTriMat[hitTri];
+        const RtInstInfo info = BvhHitInfo(hitInst, hitTri);
+        // Acerto por tras de malha de face unica (dot(raio, normal geometrica) > 0): conta como oclusor preto, nao como superficie iluminada (vazamento de luz por paredes finas).
+        // So no GI: no AO e na sombra ignorar costas deixaria passar luz/sol por paredes e telhados de face unica.
+        const bool backHit = BvhBackHit(hitInst, hitTri, dir);
+        if (!backHit) {
         const float3 hitN = normalize(lerp(-dir, float3(0.0, 1.0, 0.0), 0.35));
         float sunVis = 1.0;
         if (sunColor.w > 0.5 && dot(hitN, sunDir.xyz) > 0.0)
@@ -298,6 +423,7 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
         const float3 amb = info.albedoRough.rgb * skyColor.rgb * 0.25;
         const float att = 1.0 - SmoothStep01(hitT / giDist);
         giSum += (direct + amb + (directEm ? float3(0.0, 0.0, 0.0) : info.emissiveMetal.rgb)) * att;
+        }
       } else {
         giSum += skyColor.rgb * 0.18;
       }

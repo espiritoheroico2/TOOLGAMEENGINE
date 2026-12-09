@@ -108,12 +108,12 @@ struct LightingSettings {
   // sombras do sol e objetos de voxel ainda nao sao ray traced.
   bool rayTracing = true;                // mestre global: false desativa a construcao e o uso de efeitos RT
   int rtBackend = 0;                     // 0 = Auto (DXR -> Light Prism GPU), 1 = Light Prism (GPU BVH), 2 = GPU DXR / RayQuery, 3 = Hybrid (DXR + Light Prism)
-  int rtScale = 0;                       // 0 = Full (100%), 1 = Half (50% - 4x faster), 2 = Quarter (25% - 16x faster)
+  int rtScale = 1;                       // 0 = Full (100%), 1 = Half (50% - 4x faster, padrao: junto com rtTemporal), 2 = Quarter (25% - 16x faster)
   bool rtDenoise = true;                 // filtro matematico bilateral (depth + normal edge-aware)
   f32 rtDenoiseStrength = 0.85f;         // 0..1: forca do denoiser bilateral
   bool rtTemporal = true;                // acumulacao temporal do GI/AO do RT (rt_accum.hlsl); liga a semente por quadro e o passe de velocidade
   bool rtAo = false;
-  u32 rtAoRays = 16;                    // raios por pixel (1..64)
+  u32 rtAoRays = 3;                     // raios por pixel (1..64); padrao baixo porque a acumulacao temporal refina ao longo dos quadros
   // Efeitos por raios: sombra do sol, sombras locais, reflexos e iluminacao indireta (GI).
   bool rtShadows = false;               // sombra do sol por raio (no lugar da sombra por cascata)
   bool rtLocalShadows = false;          // sombras locais (Point/Spot) por ray tracing (Light Prism BVH)
@@ -124,7 +124,7 @@ struct LightingSettings {
   bool rtReflections = false;           // reflexo especular por raio (superficies lisas e metalicas)
   f32 rtReflectionDistance = 50.f;      // metros: alcance do raio de reflexo
   bool rtGi = false;                    // luz indireta por raios (rebatimento difuso do sol, emissivos e ceu)
-  u32 rtGiRays = 2;                     // raios de GI por pixel (1..16); 2 com amostragem direta de emissores (MIS passo 2)
+  u32 rtGiRays = 1;                     // raios de GI por pixel (1..16); 1 com acumulacao temporal (o ruido some em ~16 quadros)
   f32 rtGiDistance = 8.f;               // metros: alcance dos raios de GI
   // Bloom (halo): o brilho acima do limiar (objetos emissivos e superficies muito claras) vira um halo ao redor.
   bool bloom = false;
@@ -250,15 +250,15 @@ struct LightFrame {
   bool rtReflections = false;            // reflexos por raio na GPU (D3D12 DXR / Vulkan RayQuery)
   f32 rtReflectionDistance = 50.f;       // metros: alcance do raio de reflexo na GPU
   bool rtAo = false;                     // oclusao ambiente por raio na GPU
-  u32 rtAoRays = 16;
+  u32 rtAoRays = 3;
   f32 rtAoRadius = 0.6f;
   bool rtGi = false;                     // iluminacao global por raio na GPU
-  u32 rtGiRays = 2;
+  u32 rtGiRays = 1;
   f32 rtGiDistance = 8.f;
   f32 rtShadowSoftness = 0.02f;          // radianos: penumbra suave do sol na GPU
   u32 rtShadowSamples = 1;               // amostras por pixel para sombra suave do sol (1..8)
   int rtBackend = 0;                     // 0 = Auto, 1 = Light Prism GPU BVH, 2 = GPU DXR, 3 = Hybrid (DXR + Light Prism)
-  int rtScale = 0;                       // 0 = Full, 1 = Half (4x), 2 = Quarter (16x)
+  int rtScale = 1;                       // 0 = Full, 1 = Half (4x), 2 = Quarter (16x)
   bool rtDenoise = true;
   f32 rtDenoiseStrength = 0.85f;
   bool rtTemporal = false;

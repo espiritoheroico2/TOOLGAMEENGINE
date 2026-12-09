@@ -13,6 +13,7 @@
 // NÃO guarda a luz direta do sol sobre o receptor: essa vem do CSM/RT; o probe cobre céu + luz rebatida (difusa).
 // Modo progressivo (maxSamples > 0): cada probe faz a media de ate maxSamples atualizacoes e para. Cena parada = zero raios e zero
 // tremulacao. Touch() reabre a media quando luz ou geometria mudam. PackGpu() gera o buffer lido por gi_probes.hlsl.
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <vector>
@@ -45,7 +46,7 @@ struct ProbeGridDesc {
     float surfaceBias = 0.0f;       // metros: afasta o ponto da superficie (normal) na escolha da celula e na visibilidade, e descarta sondas atras do plano da superficie; sem isso paredes finas vazam luz
     float viewBias = 0.0f;          // metros: afasta o ponto tambem na direcao de quem olha; perto de um canto a normal sozinha continua colada na parede vizinha
     float maxVisSigma = 0.0f;       // metros: teto do desvio no teste de Chebyshev (0 = sem teto); paredes vistas de lado tem desvio grande e deixariam luz passar. Com teto, a distancia media do mapa e harmonica (vale o obstaculo mais perto)
-    bool classify = false;          // probe dentro de geometria (faces de costas) sai pelo lado livre mais perto ou e desligado, e probe colado numa superficie se afasta; exige malhas com faces para fora
+    bool classify = false;          // probe dentro de geometria (faces de costas) e desligado (nunca atravessa a superficie), e probe colado numa superficie se afasta so para o lado da frente; raio que ve a parte de tras de uma face conta como oclusao (luz zero)
 
     // Recuos calibrados contra vazamento (test_probe_grid.cpp): proporcionais ao espacamento.
     void TightVisibility() { surfaceBias = 0.1f * spacing; viewBias = 0.5f * spacing; maxVisSigma = 0.1f * spacing; }
@@ -102,6 +103,17 @@ public:
     // [2..15]: 27 coeficientes de SH + 1 livre, [16..79]: (m1, m2) de cada texel do mapa 8x8.
     void PackGpu(std::vector<uint32_t>& out) const;
 
+    // Como PackGpu, mas empacota o valor MOSTRADO: cada sonda anda `alpha` (0..1) do valor mostrado ate o calculado. Sonda sem valor mostrado
+    // (nova ou recem-ligada) recebe o calculado direto. Devolve true se algum valor ainda anda (publique de novo ate parar).
+    bool PackGpuSmooth(std::vector<uint32_t>& out, float alpha);
+    // alpha de um passo de `dt` segundos com constante de tempo `tau` (tau = 0,18 s: ~90% em 0,4 s); independente da taxa de publicacao.
+    static float SmoothAlpha(float dt, float tau) { return dt <= 0.0f ? 0.0f : 1.0f - std::exp(-dt / (tau > 1e-4f ? tau : 1e-4f)); }
+    // Peso de plano: 0 se a sonda esta atras do plano da superficie (ponto p, normal n), 1 se bem a frente. Mesma conta do shader.
+    static float PlaneWeight(const Vec3& probe, const Vec3& p, const Vec3& n, float spacing) {
+        const float a = Dot(probe - p, n) / spacing * 5.0f + 0.5f;
+        return a < 0.0f ? 0.0f : (a > 1.0f ? 1.0f : a);
+    }
+
     const ProbeStats& Stats() const { return stats_; }
     uint64_t Bytes(bool fp16 = true) const { return uint64_t(Count()) * ((27 + 2 * kVisTexels) * (fp16 ? 2u : 4u)); }
     uint32_t InvalidCount() const {
@@ -130,10 +142,19 @@ private:
     };
 
     void ResetProbe(Probe& p, uint32_t idx);
-    bool FindExit(const Bvh& bvh, const ProbeEnvironment& env, const Vec3& pos, const Vec3& offset, const Vec3& nearestBack, Vec3& out) const;
+    void PackImpl(std::vector<uint32_t>& out, bool shown) const;
     void UpdateOne(const Bvh& bvh, const ProbeEnvironment& env, uint32_t i);
 
+    // Valor que a GPU ve: persegue o calculado sem salto (histerese temporal na publicacao). Acompanha a rolagem da grade.
+    struct Shown {
+        Ibl::Sh9 irr{};
+        float m1[kVisTexels]{};
+        float m2[kVisTexels]{};
+        bool has = false;
+    };
+
     ProbeGridDesc d_;
+    std::vector<Shown> shown_;
     std::vector<Probe> probes_;
     std::vector<uint8_t> valid_;
     std::vector<Vec3> dirs_;

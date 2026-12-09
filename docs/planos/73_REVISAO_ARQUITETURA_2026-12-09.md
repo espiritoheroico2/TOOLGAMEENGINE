@@ -173,3 +173,37 @@ Pendências herdadas da sessão anterior, que entram junto:
 | TRA (ambiguidades) | 80% | O Q-172 ficou definido; os limiares de breakpoint (600/1024/1440) são escolha minha, a confirmar |
 
 S(1) = 66%, abaixo da meta inicial de 85%. Gargalo: isolamento modular e segurança. Próximo ciclo: TASK-04, TASK-06 e TASK-09 sobem o CIM; TASK-10 sobe o CDSA. Meta ajustada M(2) = 82%.
+
+## 7. Andamento em 2026-12-09 (tarde)
+
+- **TASK-01 feita.** Build Release do editor com a SpriteUI nova. Selftest 983/0 em D3D12 e em Vulkan, `tool_tests` 297/0.
+- **`gpu_test` voltou a passar** (D3D12 e Vulkan OK). Eram dois defeitos:
+  - **Mipmap/aniso:** o cache de malhas da GPU usa o endereço do `Mesh` como chave (`gpu_renderer.hpp`, `meshes_[&m]`). O teste reaproveitava o slot de pilha e recebia a malha velha. Corrigido no teste com `gpu.forget` após cada `Mesh` local.
+  - **Bloom:** o bloom da GPU mudou em 12-04 (gaussiana de 13 taps, joelho, média de Karis, segunda passada com passo 2), mas o espelho da CPU `applyGlowRgba8` não. A CPU agora espelha `runBloom` + `bloom.hlsl`. Halo: GPU 10254 px, CPU 10022 px.
+- **Motion vectors finalizados (passo 7 do `motion_vectors.md`):**
+  - céu reprojetado no infinito;
+  - objetos da lista da CPU com movimento próprio (`setMotionKey`);
+  - teleporte em desfazer/refazer, Play/Stop, abrir cena e nova cena.
+  - Selftest 1001/0 nas duas APIs e `tool_tests` 300/0, conferidos por mim. O custo da zona `motion` não foi medido.
+- **Upscalers:** estudo em `docs/estudos/UPSCALERS_FSR4_DLSS_XESS.md`.
+  - O FSR 4 já é a versão 4.1.2 (DLLs 4.1.2.4555); não há atualização a fazer.
+  - O pacote do Streamline baixado é ARM64: é preciso o x64.
+  - O XeSS 3.0.2 roda em AMD (DP4a), então pode ser testado aqui.
+
+Novos itens para a fila:
+
+| ID | Item | Aceite |
+|---|---|---|
+| TASK-12 | Interface única de upscaler (FSR 4, XeSS, DLSS como módulos de build), XeSS primeiro, depois `initDx12` do FSR 4 (declarado e sem implementação), depois DLSS D3D12 (pacote x64) | XeSS e FSR 4 em D3D12 e Vulkan com o teste de brilho; DLSS só detecção e fallback nesta GPU |
+| TASK-13 | Cache de malhas da GPU por identificador único em vez de endereço (risco real: `Mesh` recriado no mesmo endereço mostra a malha antiga) | Teste que recria um `Mesh` no mesmo slot e espera a malha nova |
+| TASK-14 | OpenGL: gerar `volmarch`/`volblur`/`volapply` em GLSL (a luz volumétrica não tem GLSL e o `gpu_test opengl` acusa 9 erros); textura, mip e 3000 draws também falham no GL | `gpu_test opengl` sem erros novos |
+| TASK-15 | `applyBloomRgba8` (bloom com limiar, só na CPU) ainda tem os pesos antigos | Mesmo espelho da GPU do `applyGlowRgba8` |
+| TASK-16 | `occlusion_gpu_vulkan` falha quando roda em paralelo com outros testes de GPU | Marcar os testes de GPU como `RUN_SERIAL` no CTest |
+| **TASK-17 (extra urgente)** | Revisão externa de gargalos e Rendering Paths configuráveis (`docs/estudos/REVISAO_GARGALOS_RENDERING_PATHS.md`). O documento cobre: render graph com aliasing de alvos transientes, pipeline GPU-driven fechado (indireto por PSO), shaders em fonte única (Slang), UI retida por painel na SpriteUI, divisão do `editor_state`, 7 Rendering Paths (Vertex Lit, Forward, Forward+, Deferred, Clustered, Prism e Prism+ com Visibility Buffer), modos nativos na Light Prism (tile 2.5D e cluster 3D) e o estudo Diligent contra RHI direto. Plano e fases no doc 74. Vem antes da TASK-12 | Cada afirmação conferida no código antes de virar trabalho; cada fase com medida antes e depois na RX 6500 XT |
+
+**TASK-17, andamento (2026-12-09):** rodada da cena Bistro concluida, plano seguinte no doc 75.
+
+- Revisao externa conferida no codigo (doc 74, secoes 1 a 3): uber-shader GLSL FALSO (gerado); GPU-driven PARCIAL; render graph CONFIRMADO; UI PARCIAL; monolitos CONFIRMADO; os trechos de codigo nao encaixam na API real.
+- P0 medido: o quadro de referencia e limitado pela GPU (RT da Light Prism ~3,6 ms); P1 (UI) e P2 (sombras) nao passaram no gate.
+- P2b FEITO: BVH do RT com 100 mil instancias, de 20,1 para 4,9 ms com a cena parada e de 80,4 para 7,7 ms com um objeto andando.
+- Proximo: TASK-12 (upscalers); P2c e o RT da Light Prism ficam na fila 62.

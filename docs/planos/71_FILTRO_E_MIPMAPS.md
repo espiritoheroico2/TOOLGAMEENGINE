@@ -1,7 +1,7 @@
 # 71 - Filtro de texturas, mipmaps e anisotropia (Q-171)
 
 Estado em 2026-12-07: **Concluido (Etapas 1 a 6 implementadas, testadas e verificadas em D3D12 e Vulkan).**  
-Alvo principal de hardware: RX 6500 XT 4 GB (barramento PCIe x4), com RHI Diligent em D3D12, Vulkan e OpenGL 4.3.
+Alvo principal de hardware: RX 6500 XT 8 GB (barramento PCIe x4), com RHI Diligent em D3D12, Vulkan e OpenGL 4.3.
 
 ---
 
@@ -92,7 +92,7 @@ virtual void setTextureSampler(u32 slot, TextureId t, SamplerId /*s*/) { setText
   - **Alpha cutoff (folhagem, grades)**: media simples faz o alfa cair abaixo de `alphaCutoff` nos mips distantes e a geometria desaparece. Solucao padrao: calcular a fracao de texels do nivel 0 com `alpha >= cutoff` (cobertura alvo) e ajustar a escala do alfa de cada mip para preservar essa cobertura (ou usar `cutoff = 0.5` como referencia quando o material nao informa no carregamento).
 - **Por que nao `IDeviceContext::GenerateMips` da GPU**: nao funciona para texturas `BC1_UNORM`/`BC4_UNORM`, exige `BIND_RENDER_TARGET` + `MISC_GENERATE_MIPS`, nao renormaliza normal maps e nao preserva cobertura de alpha cutoff.
 
-### Custo de memoria (RX 6500 XT 4 GB, PCIe x4) e carga
+### Custo de memoria (RX 6500 XT 8 GB, PCIe x4) e carga
 - **VRAM**: cadeia completa ate `1x1` adiciona exatamente **+33,3%** (`sum_{k=1..} 1/4^k = 1/3`) por textura com mips.
   - Exemplo calculado: 1 textura `2048x2048` `RGBA8`: `16,0 MiB -> 21,3 MiB` (+5,3 MiB). Em `BC1` (NTBC): `2,0 MiB -> 2,67 MiB` (+0,67 MiB).
   - *Suposicao de desempenho*: na RX 6500 XT (barramento estreito de 64 bits / Infinity Cache de 16 MB), mipmaps tendem a **reduzir** trafego de memoria efetivo em objetos distantes, pois o cache de textura le blocos menores em vez de amostrar esparsamente uma textura 2K inteira.
@@ -192,7 +192,7 @@ virtual void setTextureSampler(u32 slot, TextureId t, SamplerId /*s*/) { setText
 
 ## G. Riscos para FPS e memoria, e como medir
 
-- **VRAM (RX 6500 XT 4 GB)**: +33,3% nas texturas de material (`AlbedoMap` e `NormalMap`). Mitigacao: manter/incentivar `NTBC` (BC1 = 8x menos VRAM que RGBA8, ~2,67 MiB vs 21,3 MiB em 2K com mips) e nao manter niveis de mip extras em RAM da CPU apos o upload (so o nivel 0 fica em `Texture::rgba` para `SoftRenderer` e miniaturas).
+- **VRAM (RX 6500 XT 8 GB)**: +33,3% nas texturas de material (`AlbedoMap` e `NormalMap`). Mitigacao: manter/incentivar `NTBC` (BC1 = 8x menos VRAM que RGBA8, ~2,67 MiB vs 21,3 MiB em 2K com mips) e nao manter niveis de mip extras em RAM da CPU apos o upload (so o nivel 0 fica em `Texture::rgba` para `SoftRenderer` e miniaturas).
 - **Barramento PCIe x4**: upload +33% maior na carga inicial da textura, porem ocorre uma unica vez em `textureFor()` (nunca por quadro).
 - **FPS em angulos rasos**: `Anisotropic 16x` custa mais taps de TMU; o padrao `Anisotropic 8x` (e `4x` no preset Standard) equilibra nitidez e banda.
 - **Como medir**:

@@ -12,6 +12,7 @@
 
 #include "console_cmd.hpp"
 #include "console_exec.hpp"
+#include "console_features.hpp"
 #include "console_proto.hpp"
 #include "console_server.hpp"
 #include "console_settings.hpp"
@@ -225,12 +226,31 @@ class ConsoleHost {
   [[nodiscard]] const std::string& pipeName() const { return server_.pipeName(); }
   [[nodiscard]] const std::filesystem::path& auditPath() const { return audit_.path(); }
 
+  // ---- roteiro de linha de comando (--console-script <arquivo>): um comando por linha (wait N segura a fila), saida no stdout.
+  // Usa a mesma fila/executor do painel (origem propria); linhas vazias e # sao ignoradas.
+  bool startScript(const std::string& path, std::string& err) {
+    std::ifstream f(path);
+    if (!f) { err = "nao abriu " + path; return false; }
+    scriptLines_.clear();
+    for (std::string l; std::getline(f, l);) {
+      l = console_detail::trimCopy(l);
+      if (!l.empty() && l[0] != '#') scriptLines_.push_back(l);
+    }
+    scriptIdx_ = 0;
+    scriptActive_ = true;
+    return true;
+  }
+  [[nodiscard]] bool scriptDone() const { return scriptActive_ && scriptIdx_ >= scriptLines_.size() && !busy(); }
+
   // ---- loop principal (uma vez por quadro, depois do ed.prof.beginFrame)
   void tick() {
     // Orbit e bench precisam de imagem nova a cada quadro: sem isto a Scene/Game reaproveitam a textura (viewsIdle) e nada e medido.
-    if (orbit_.active || bench_.active) ed_.idleFrames = 0;
+    if (orbit_.active || bench_.active || sweep_.active || soak_.active) ed_.idleFrames = 0;
+    stepScript();
     stepOrbit();
     stepBench();
+    stepSweep();
+    stepSoak();
     stepExport();
     restoreCameraIfStopped();
     serverEvents();
@@ -240,7 +260,7 @@ class ConsoleHost {
   }
 
   [[nodiscard]] bool busy() const {
-    return exec_.busy() || orbit_.active || bench_.active || exportActive_;
+    return exec_.busy() || orbit_.active || bench_.active || sweep_.active || soak_.active || exportActive_;
   }
 
   console_cmd::Registry& registry() { return reg_; }
@@ -269,7 +289,11 @@ class ConsoleHost {
     ++deliveredCount_;
     deliveredTexts_.push_back(res.text);   // para os testes (o log do Console pode nao estar ligado no selftest)
     if (deliveredTexts_.size() > 64) deliveredTexts_.erase(deliveredTexts_.begin());
-    if (rq.origin == 0) {
+    if (rq.origin == kScriptOrigin) {   // roteiro: "> comando" e a resposta no stdout
+      std::printf("> %s\n%s%s\n", rq.line.c_str(), res.ok ? "" : "ERRO: ", res.text.c_str());
+      if (res.ok && res.dataJson != "null") std::printf("#json %s\n", res.dataJson.c_str());   // para tools/perf_roteiro.py
+      std::fflush(stdout);
+    } else if (rq.origin == 0) {
       console_detail::logResult(res);
       if (res.ok && res.command == "help" && rq.line.size() <= 4 && !res.text.empty()) {
         tool::logInfo("legado: test ecs: N | test ecsf: N | test chunk: N | test terrain: N:T | test clouds: N | test crowd: N | preset: N | scripts");
@@ -484,6 +508,8 @@ class ConsoleHost {
     float moveBaseX = 0.f;
     std::uint32_t skipped0 = 0;                  // envios de vista evitados no inicio da medicao
     std::uint32_t builds0 = 0, refits0 = 0;      // contadores da BVH de RT no inicio da medicao
+    bool snapshot = false;                       // perf.snapshot/perf.sweep: resultado vai para sweep_ (nao resolve a chave "bench")
+    double objsSum = 0, culledSum = 0, culledOccSum = 0, drawsSum = 0;   // somas por quadro (objetos, culling CPU, draw calls)
   };
 
   struct BenchTel {
@@ -585,6 +611,8 @@ class ConsoleHost {
     for (std::size_t z = 0; z < bench_.zones.size(); ++z) bench_.zones[z].ms.push_back(p.zoneMs[z][static_cast<std::size_t>(i)]);
     if (p.zoneMs[static_cast<std::size_t>(Zone::SceneRender)][static_cast<std::size_t>(i)] > 0.f) ++bench_.sceneDrawn;
     if (p.zoneMs[static_cast<std::size_t>(Zone::GameRender)][static_cast<std::size_t>(i)] > 0.f) ++bench_.gameDrawn;
+    bench_.objsSum += p.last.draws; bench_.culledSum += p.last.culled; bench_.culledOccSum += p.last.culledOcc;
+    bench_.drawsSum += static_cast<double>(ed_.renderFrameStats.backendTotal().backendDrawCalls);
     if (bench_.gpuTimers && ed_.gpuDev) {
       double sum = 0;
       for (const auto& z : ed_.gpuDev->gpuZones()) { sum += z.second; bench_.gpuPass[z.first] += z.second; }
@@ -608,6 +636,7 @@ class ConsoleHost {
     for (std::size_t z = 0; z < bench_.zones.size(); ++z)
       if (static_cast<Zone>(z) != Zone::Present) ranked.push_back(bench_.zones[z]);
     const auto top = perf_stats::topZones(ranked, 8);
+    if (bench_.snapshot) { finishSnapshot(s, top); return; }
     BenchTel tel;
     tel.gpuDraws = ed_.renderFrameStats.backendTotal().backendDrawCalls;
     tel.sceneObjectsDrawn = ed_.prof.last.draws;
@@ -663,6 +692,256 @@ class ConsoleHost {
     }
   }
 
+  // ---------------------------------------------------------------- perf.snapshot / perf.sweep (mesma medicao do perf.bench, sem orbit)
+  struct Snap {
+    std::size_t frames = 0;
+    double fps = 0, avgMs = 0, p99Ms = 0, workMs = 0, gpuMs = 0, draws = 0, objs = 0, culled = 0, culledOcc = 0, vramMB = 0;
+    bool gpuOk = false, vramOk = false;
+    std::size_t rtTris = 0;
+    std::vector<perf_stats::ZoneStat> cpuTop;
+    std::vector<std::pair<std::string, double>> gpuTop;
+  };
+  struct Sweep {
+    bool active = false, single = false, json = false;
+    std::vector<std::string> steps;   // "" = baseline minimal; "=" = so medir (perf.snapshot)
+    std::size_t idx = 0;
+    int phase = 0;                    // 0 aplica o passo, 1 aquecimento, 2 medindo
+    long long frames = 120, warm = 30, warmLeft = 0;
+    std::uint64_t lastIdx = 0;
+    RenderSettings saved;             // copia inteira: restaurar e uma atribuicao
+    bool savedSss = false, savedSky = false, savedDirty = false;
+    std::vector<Snap> results;
+  };
+  static constexpr std::uint64_t kScriptOrigin = 1ull << 40;
+
+  console_features::Ctx featCtx() {
+    return {&ed_.sceneInfo.render, &ed_.sceneInfo.sky.enabled, &ed_.sssCurve.enabled, &ed_.fpsMode, &ed_.renderScale, &ed_.renderScaleSet};
+  }
+  void featApplied() { ed_.settingsDirty = true; ed_.fpsDirty = true; ed_.requestViews(); ed_.requestFrame(); }
+
+  void beginTimers() {   // timers de GPU so durante a medicao; o estado anterior volta no fim
+    if (ed_.gpuDev && ed_.gpuDev->gpuTimersSupported() && !ed_.gpuDev->gpuTimersEnabled()) { ed_.gpuDev->setGpuTimers(true); timersTemp_ = true; }
+  }
+  void endTimers() {
+    if (timersTemp_ && ed_.gpuDev) ed_.gpuDev->setGpuTimers(false);
+    timersTemp_ = false;
+  }
+
+  Snap makeSnap(const perf_stats::Summary& s, std::vector<perf_stats::ZoneStat> top) {
+    Snap n;
+    const double fr = std::max<double>(1.0, static_cast<double>(s.frames));
+    n.frames = s.frames; n.fps = s.fps; n.avgMs = s.avgMs; n.p99Ms = s.p99Ms; n.workMs = s.workAvgMs;
+    n.draws = bench_.drawsSum / fr; n.objs = bench_.objsSum / fr; n.culled = bench_.culledSum / fr; n.culledOcc = bench_.culledOccSum / fr;
+    n.cpuTop = std::move(top);
+    if (bench_.gpuTimers && bench_.gpuN > 0) {
+      n.gpuOk = true;
+      n.gpuMs = bench_.gpuSum / static_cast<double>(bench_.gpuN);
+      for (const auto& e : bench_.gpuPass) n.gpuTop.emplace_back(e.first, e.second / static_cast<double>(bench_.gpuN));
+      std::sort(n.gpuTop.begin(), n.gpuTop.end(), [](const auto& a, const auto& b) { return a.second != b.second ? a.second > b.second : a.first < b.first; });
+      if (n.gpuTop.size() > 8) n.gpuTop.resize(8);
+    }
+    n.rtTris = ed_.rtBuiltTris_;
+    ed_.prof.sys.wait();
+    n.vramOk = ed_.prof.sys.get().vramOk;
+    n.vramMB = ed_.prof.sys.get().vramUsedMB;
+    return n;
+  }
+
+  static std::string snapText(const Snap& n) {
+    char b[400];
+    std::snprintf(b, sizeof b, "snapshot: %zu quadros, %.1f fps, avg %.2f ms, p99 %.2f ms, cpu work %.2f ms, gpu %s\ndraw calls %.0f, objetos desenhados %.0f, culled CPU %.0f (frustum %.0f, oclusao %.0f), RT BVH tris %zu, VRAM ",
+                  n.frames, n.fps, n.avgMs, n.p99Ms, n.workMs, n.gpuOk ? (console_detail::jn(n.gpuMs, 2) + " ms").c_str() : "n/a", n.draws, n.objs, n.culled, n.culled - n.culledOcc, n.culledOcc, n.rtTris);
+    std::string t = b;
+    t += n.vramOk ? console_detail::jn(n.vramMB, 0) + " MB" : std::string("N/A");
+    t += "\ncpu top:";
+    for (const auto& z : n.cpuTop) t += " " + z.name + "=" + console_detail::jn(z.avgMs, 2);
+    t += "\ngpu top:";
+    if (!n.gpuOk) t += " indisponivel (backend sem timestamps)";
+    for (const auto& z : n.gpuTop) t += " " + z.first + "=" + console_detail::jn(z.second, 2);
+    return t;
+  }
+
+  static std::string snapJson(const Snap& n) {
+    std::string j = "{\"frames\":" + std::to_string(n.frames) + ",\"fps\":" + console_detail::jn(n.fps, 2) + ",\"avgMs\":" + console_detail::jn(n.avgMs) + ",\"p99Ms\":" + console_detail::jn(n.p99Ms) + ",\"cpuWorkMs\":" + console_detail::jn(n.workMs) +
+                    ",\"gpuMs\":" + (n.gpuOk ? console_detail::jn(n.gpuMs) : std::string("null")) + ",\"drawCalls\":" + console_detail::jn(n.draws, 1) + ",\"objectsDrawn\":" + console_detail::jn(n.objs, 1) + ",\"culledCpu\":" + console_detail::jn(n.culled, 1) +
+                    ",\"culledFrustum\":" + console_detail::jn(n.culled - n.culledOcc, 1) + ",\"culledOcclusion\":" + console_detail::jn(n.culledOcc, 1) + ",\"rtBvhTris\":" + std::to_string(n.rtTris) +
+                    ",\"vramMB\":" + (n.vramOk ? console_detail::jn(n.vramMB, 1) : std::string("null")) + ",\"cpuTop\":[";
+    for (std::size_t i = 0; i < n.cpuTop.size(); ++i) j += std::string(i ? "," : "") + "{\"name\":" + console_detail::q(n.cpuTop[i].name) + ",\"avgMs\":" + console_detail::jn(n.cpuTop[i].avgMs) + "}";
+    j += "],\"gpuTop\":[";
+    for (std::size_t i = 0; i < n.gpuTop.size(); ++i) j += std::string(i ? "," : "") + "{\"name\":" + console_detail::q(n.gpuTop[i].first) + ",\"avgMs\":" + console_detail::jn(n.gpuTop[i].second) + "}";
+    return j + "]}";
+  }
+
+  // Fim da janela medida de um passo: guarda o resultado e segue para o proximo (ou fecha o roteiro).
+  void finishSnapshot(const perf_stats::Summary& s, std::vector<perf_stats::ZoneStat> top) {
+    bench_.active = false;
+    bench_.snapshot = false;
+    sweep_.results.push_back(makeSnap(s, std::move(top)));
+    ++sweep_.idx;
+    sweep_.phase = 0;
+    if (sweep_.idx >= sweep_.steps.size()) finishSweep(console_cmd::Result{});
+  }
+
+  // Restaura tudo (uma atribuicao do RenderSettings) e responde. `err` com ok=false aborta com o erro.
+  void finishSweep(const console_cmd::Result& err) {
+    ed_.sceneInfo.render = sweep_.saved;
+    ed_.sceneInfo.sky.enabled = sweep_.savedSky;
+    ed_.sssCurve.enabled = sweep_.savedSss;
+    ed_.settingsDirty = sweep_.savedDirty;   // em memoria: nada e gravado, e a cena nao fica marcada como alterada por causa do sweep
+    ed_.requestViews();
+    endTimers();
+    sweep_.active = false;
+    bench_.active = false;
+    bench_.snapshot = false;
+    if (!err.ok) { exec_.resolveKey("bench", err); return; }
+    const auto& R = sweep_.results;
+    if (sweep_.single) {
+      const std::string t = snapText(R[0]);
+      exec_.resolveKey("bench", console_cmd::okText(t, snapJson(R[0])));
+      return;
+    }
+    std::string t = "perf.sweep: " + std::to_string(sweep_.frames) + " quadros por passo, aquecimento " + std::to_string(sweep_.warm) + "\nfeature             avg ms  delta ms   p99 ms   gpu ms\n";
+    std::string j = "{\"frames\":" + std::to_string(sweep_.frames) + ",\"warmup\":" + std::to_string(sweep_.warm) + ",\"steps\":[";
+    for (std::size_t i = 0; i < R.size(); ++i) {
+      const std::string name = sweep_.steps[i].empty() ? std::string("baseline(minimal)") : "+" + sweep_.steps[i];
+      const double delta = R[i].avgMs - R[0].avgMs;
+      char b[160];
+      std::snprintf(b, sizeof b, "%-18s %8.2f %9.2f %8.2f %8s\n", name.c_str(), R[i].avgMs, delta, R[i].p99Ms, R[i].gpuOk ? console_detail::jn(R[i].gpuMs, 2).c_str() : "n/a");
+      t += b;
+      j += std::string(i ? "," : "") + "{\"feature\":" + console_detail::q(sweep_.steps[i].empty() ? "baseline" : sweep_.steps[i]) + ",\"avgMs\":" + console_detail::jn(R[i].avgMs) + ",\"deltaMs\":" + console_detail::jn(delta) + ",\"p99Ms\":" + console_detail::jn(R[i].p99Ms) +
+           ",\"fps\":" + console_detail::jn(R[i].fps, 2) + ",\"gpuMs\":" + (R[i].gpuOk ? console_detail::jn(R[i].gpuMs) : std::string("null")) + "}";
+    }
+    j += "]}";
+    exec_.resolveKey("bench", console_cmd::okText(sweep_.json ? j : t.substr(0, t.size() - 1), j));
+  }
+
+  void stepSweep() {
+    if (!sweep_.active || bench_.active) return;
+    if (sweep_.phase == 0) {
+      if (!sweep_.single) {
+        auto c = featCtx();
+        const std::string e = console_features::applySweepStep(c, sweep_.steps[sweep_.idx]);
+        if (!e.empty()) { finishSweep(console_cmd::fail("error", "perf.sweep: " + e)); return; }
+        ed_.requestViews();
+      }
+      sweep_.warmLeft = sweep_.warm;
+      sweep_.lastIdx = ed_.prof.frameIndex;
+      sweep_.phase = 1;
+    }
+    if (ed_.prof.frameIndex != sweep_.lastIdx) { sweep_.lastIdx = ed_.prof.frameIndex; if (sweep_.warmLeft > 0) --sweep_.warmLeft; }
+    ed_.requestFrame();
+    if (sweep_.warmLeft > 0) return;
+    const long long f = sweep_.frames;
+    bench_ = Bench{};
+    bench_.frames = static_cast<std::uint32_t>(f);
+    bench_.snapshot = true;
+    sweep_.phase = 2;
+    startBenchRun();
+  }
+
+  bool beginSweep(const std::vector<std::string>& steps, bool single, const console_features::SnapArgs& a) {
+    sweep_ = Sweep{};
+    sweep_.steps = steps;
+    sweep_.single = single;
+    sweep_.json = a.json;
+    sweep_.frames = a.frames;
+    sweep_.warm = a.warmup >= 0 ? a.warmup : (single ? 3 : 30);   // snapshot: so deixa os timers de GPU comecarem; sweep: deixa o efeito novo iniciar (BVH, sondas)
+    sweep_.saved = ed_.sceneInfo.render;
+    sweep_.savedSss = ed_.sssCurve.enabled;
+    sweep_.savedSky = ed_.sceneInfo.sky.enabled;
+    sweep_.savedDirty = ed_.settingsDirty;
+    sweep_.active = true;
+    beginTimers();
+    ed_.requestFrame();
+    return true;
+  }
+
+  // ---------------------------------------------------------------- perf.soak (Q-157): corrida longa com a camera orbitando
+  struct Soak {
+    bool active = false;
+    double seconds = 60, graus = 0.5;
+    std::chrono::steady_clock::time_point t0, lastMem;
+    std::uint64_t lastIdx = 0;
+    std::size_t frames = 0, over25 = 0, over167 = 0;
+    double sumMs = 0, worstMs = 0, worstAt = 0, worstZoneMs = 0, ram0 = 0, ramPeak = 0, vram0 = 0;
+    std::uint64_t worstFrame = 0;
+    std::string worstZone;
+    std::vector<unsigned> min25, min167;   // quedas por minuto de relogio
+  };
+
+  double soakElapsed() const { return std::chrono::duration<double>(std::chrono::steady_clock::now() - soak_.t0).count(); }
+
+  void stepSoak() {
+    if (!soak_.active) return;
+    FrameProfiler& p = ed_.prof;
+    ed_.requestFrame();
+    if (p.frameIndex != soak_.lastIdx) {
+      soak_.lastIdx = p.frameIndex;
+      const std::size_t i = static_cast<std::size_t>((p.head + FrameProfiler::kHistory - 1) % FrameProfiler::kHistory);
+      const double ms = p.frameMs[i];
+      const double el = soakElapsed();
+      const std::size_t m = static_cast<std::size_t>(el / 60.0);
+      if (soak_.min25.size() <= m) { soak_.min25.resize(m + 1, 0); soak_.min167.resize(m + 1, 0); }
+      ++soak_.frames;
+      soak_.sumMs += ms;
+      if (ms > 25.0) { ++soak_.over25; ++soak_.min25[m]; }
+      if (ms > 16.7) { ++soak_.over167; ++soak_.min167[m]; }
+      if (ms > soak_.worstMs) {   // pior quadro: guarda a zona de CPU mais cara desse quadro (Present e espera, fica fora)
+        soak_.worstMs = ms; soak_.worstFrame = p.frameIndex; soak_.worstAt = el; soak_.worstZone.clear(); soak_.worstZoneMs = 0;
+        for (std::size_t z = 0; z < static_cast<std::size_t>(Zone::Count); ++z) {
+          if (static_cast<Zone>(z) == Zone::Present) continue;
+          const double v = p.zoneMs[z][i];
+          if (v > soak_.worstZoneMs) { soak_.worstZoneMs = v; soak_.worstZone = console_detail::trimName(zoneName(static_cast<Zone>(z))); }
+        }
+      }
+    }
+    if (std::chrono::duration<double>(std::chrono::steady_clock::now() - soak_.lastMem).count() >= 1.0) {
+      soak_.lastMem = std::chrono::steady_clock::now();
+      soak_.ramPeak = std::max(soak_.ramPeak, processMemoryMB());
+    }
+    if (soakElapsed() >= soak_.seconds) finishSoak();
+  }
+
+  void finishSoak() {
+    soak_.active = false;
+    orbit_.active = false;
+    const double ram1 = processMemoryMB();
+    soak_.ramPeak = std::max(soak_.ramPeak, ram1);
+    ed_.prof.sys.wait();
+    const bool vOk = ed_.prof.sys.get().vramOk;
+    const double vram1 = ed_.prof.sys.get().vramUsedMB;
+    const double el = std::max(1e-3, soakElapsed()), mins = el / 60.0;
+    const double avg = soak_.frames ? soak_.sumMs / static_cast<double>(soak_.frames) : 0.0;
+    char b[900];
+    std::snprintf(b, sizeof b,
+                  "perf.soak: %.0f s, %zu quadros, avg %.2f ms (%.1f fps)\nquedas por minuto: >25 ms %.2f/min (%zu no total), >16.7 ms %.2f/min (%zu no total)\n"
+                  "pior quadro: %.2f ms (quadro %llu, em t=%.1f s), zona mais cara dele: %s %.2f ms\nmemoria: RAM %.0f -> %.0f MB (%+.0f, pico %.0f), VRAM %s",
+                  el, soak_.frames, avg, avg > 0 ? 1000.0 / avg : 0.0, static_cast<double>(soak_.over25) / mins, soak_.over25, static_cast<double>(soak_.over167) / mins, soak_.over167,
+                  soak_.worstMs, static_cast<unsigned long long>(soak_.worstFrame), soak_.worstAt, soak_.worstZone.empty() ? "n/a" : soak_.worstZone.c_str(), soak_.worstZoneMs,
+                  soak_.ram0, ram1, ram1 - soak_.ram0, soak_.ramPeak, vOk ? (console_detail::jn(soak_.vram0, 0) + " -> " + console_detail::jn(vram1, 0) + " MB (" + console_detail::jn(vram1 - soak_.vram0, 0) + ")").c_str() : "N/A");
+    std::string j = "{\"seconds\":" + console_detail::jn(el, 1) + ",\"frames\":" + std::to_string(soak_.frames) + ",\"avgMs\":" + console_detail::jn(avg) +
+                    ",\"over25\":" + std::to_string(soak_.over25) + ",\"over167\":" + std::to_string(soak_.over167) +
+                    ",\"over25PerMin\":" + console_detail::jn(static_cast<double>(soak_.over25) / mins, 3) + ",\"over167PerMin\":" + console_detail::jn(static_cast<double>(soak_.over167) / mins, 3) +
+                    ",\"worstMs\":" + console_detail::jn(soak_.worstMs) + ",\"worstFrame\":" + std::to_string(soak_.worstFrame) + ",\"worstAtSec\":" + console_detail::jn(soak_.worstAt, 1) +
+                    ",\"worstZone\":" + console_detail::q(soak_.worstZone) + ",\"worstZoneMs\":" + console_detail::jn(soak_.worstZoneMs) +
+                    ",\"ramStartMB\":" + console_detail::jn(soak_.ram0, 1) + ",\"ramEndMB\":" + console_detail::jn(ram1, 1) + ",\"ramPeakMB\":" + console_detail::jn(soak_.ramPeak, 1) +
+                    ",\"vramStartMB\":" + (vOk ? console_detail::jn(soak_.vram0, 1) : std::string("null")) + ",\"vramEndMB\":" + (vOk ? console_detail::jn(vram1, 1) : std::string("null")) + ",\"perMinute\":[";
+    for (std::size_t m = 0; m < soak_.min25.size(); ++m) j += std::string(m ? "," : "") + "{\"over25\":" + std::to_string(soak_.min25[m]) + ",\"over167\":" + std::to_string(soak_.min167[m]) + "}";
+    exec_.resolveKey("bench", console_cmd::okText(b, j + "]}"));
+  }
+
+  // ---------------------------------------------------------------- roteiro
+  void stepScript() {
+    if (!scriptActive_) return;
+    while (scriptIdx_ < scriptLines_.size() && exec_.queued() < 32) {
+      console_exec::Request rq;
+      rq.origin = kScriptOrigin;
+      rq.line = scriptLines_[scriptIdx_++];
+      rq.maxPerm = Perm::Edit;
+      exec_.submit(std::move(rq));
+    }
+  }
+
   // ---------------------------------------------------------------- registro dos comandos
   void registerCommands();
 
@@ -674,6 +953,12 @@ class ConsoleHost {
   console_proto::DeniedAggregator denied_;
   Orbit orbit_;
   Bench bench_;
+  Sweep sweep_;
+  Soak soak_;
+  bool timersTemp_ = false;
+  std::vector<std::string> scriptLines_;
+  std::size_t scriptIdx_ = 0;
+  bool scriptActive_ = false;
   bool exportActive_ = false;
   std::size_t deliveredCount_ = 0;
   std::vector<std::string> deliveredTexts_;
@@ -951,6 +1236,20 @@ inline void ConsoleHost::registerCommands() {
     return okText("spikes.on: limite " + jn(ms, 1) + " ms -> " + path, "{\"thresholdMs\":" + jn(ms, 2) + ",\"path\":" + q(path) + "}");
   }});
 
+  // DRS (Q-013): resolucao dinamica. Segura o tempo de quadro alvo mexendo na escala de render (min 0.5); desligado por padrao.
+  reg_.add(Command{"drs.on", "profiler", "liga a resolucao dinamica; ms=tempo de quadro alvo (padrao 16.6). Melhor com TOOL_GPU_TIMERS=1", Perm::Edit, {Arg{"ms", false, "alvo em ms"}},
+                   [this](const Parsed& p) -> Result {
+    double ms = 16.6;
+    if (const std::string* s = arg(p, {"ms"}, "ms")) if (!parseNum(*s, ms) || ms < 4.0 || ms > 100.0) return fail("bad_arg", "ms: numero de 4 a 100");
+    ed_.drs.reset(); ed_.drs.setTarget(static_cast<float>(ms));
+    ed_.drsOn = true; ed_.settingsDirty = true;
+    return okText("drs.on: alvo " + jn(ms, 1) + " ms", "{\"targetMs\":" + jn(ms, 2) + "}");
+  }});
+  reg_.add(Command{"drs.off", "profiler", "desliga a resolucao dinamica (volta a escala do usuario)", Perm::Edit, {}, [this](const Parsed&) -> Result {
+    ed_.drsOn = false; ed_.drs.reset(); ed_.settingsDirty = true;
+    return okText("drs.off: desligado", "{}");
+  }});
+
   reg_.add(Command{"spikes.off", "profiler", "desliga o registro de quadros lentos", Perm::Edit, {}, [this](const Parsed&) -> Result {
     ed_.prof.spikeThresholdMs = 0.f;
     ed_.prof.spikeWriter.close();
@@ -985,7 +1284,7 @@ inline void ConsoleHost::registerCommands() {
     if (const std::string* s = arg(p, {"quadros", "orbit", "graus"}, "orbit")) { long long o = 0; if (!parseInt(*s, o) || (o != 0 && o != 1)) return "orbit: 0 ou 1"; orbit = o == 1; }
     if (const std::string* s = arg(p, {"quadros", "orbit", "graus"}, "graus")) if (!parseNum(*s, graus) || std::fabs(graus) > 360.0) return "graus: numero entre -360 e 360";
     if (ed_.prof.paused) return "o Profiler esta pausado; despause antes";
-    if (bench_.active) return "bench ja em andamento";
+    if (bench_.active || sweep_.active || soak_.active) return "bench ja em andamento";
     return {};
   };
 
@@ -1030,6 +1329,150 @@ inline void ConsoleHost::registerCommands() {
     r.deferKey = "bench";
     return r;
   }});
+
+  // ------------------------------------------------------------------ features de render para teste de desempenho (console_features.hpp)
+  reg_.add(Command{"feature.list", "feature", "lista cada feature de render com o estado atual (rt, rt.gi, gtao, occlusion, fsr, vsync...)", Perm::Read, {},
+                   [this](const Parsed&) -> Result {
+    auto c = featCtx();
+    return okText(console_features::listText(c), "{\"features\":" + console_features::listJson(c) + "}");
+  }});
+
+  // on/off/toggle/set: valida, aplica pela mesma tabela do settings.set e responde com o novo estado.
+  auto featReply = [this](const std::string& name) -> Result {
+    auto c = featCtx();
+    const console_features::Feature* f = console_features::find(name);
+    featApplied();
+    return okText(f->name + " = " + f->get(c), "{\"feature\":" + q(f->name) + ",\"value\":" + q(f->get(c)) + "}");
+  };
+  const char* const kOnOff[2] = {"feature.on", "feature.off"};
+  for (int i = 0; i < 2; ++i) {
+    reg_.add(Command{kOnOff[i], "feature", i == 0 ? "liga uma feature (feature.list mostra os nomes)" : "desliga uma feature (feature.list mostra os nomes)", Perm::Edit,
+                     {Arg{"nome", true, "ex.: rt.gi, gtao, bloom"}},
+                     [this, featReply, i](const Parsed& p) -> Result {
+      const std::string* n = arg(p, {"nome"}, "nome");
+      if (!n || n->empty()) return fail("missing_arg", "uso: " + std::string(i == 0 ? "feature.on" : "feature.off") + " <nome>");
+      auto c = featCtx();
+      const console_features::Feature* f = console_features::find(*n);
+      if (f && f->onValue.empty()) return fail("bad_arg", f->name + ": nao liga/desliga; use feature.set " + f->name + " <valor>");
+      const std::string err = console_features::set(c, *n, i == 0 ? "on" : "off");
+      if (!err.empty()) return fail("bad_arg", err);
+      return featReply(*n);
+    }});
+  }
+  reg_.add(Command{"feature.toggle", "feature", "inverte uma feature liga/desliga", Perm::Edit, {Arg{"nome", true, ""}},
+                   [this, featReply](const Parsed& p) -> Result {
+    const std::string* n = arg(p, {"nome"}, "nome");
+    if (!n || n->empty()) return fail("missing_arg", "uso: feature.toggle <nome>");
+    auto c = featCtx();
+    const std::string err = console_features::toggle(c, *n);
+    if (!err.empty()) return fail("bad_arg", err);
+    return featReply(*n);
+  }});
+  reg_.add(Command{"feature.set", "feature", "define o valor de uma feature (on/off, rt.backend auto|lightprism|dxr|hybrid, occlusion gpu|cpu|off, renderScale, fpsLimit...)", Perm::Edit,
+                   {Arg{"nome", true, ""}, Arg{"valor", true, ""}},
+                   [this, featReply](const Parsed& p) -> Result {
+    const std::string* n = arg(p, {"nome", "valor"}, "nome");
+    const std::string* v = arg(p, {"nome", "valor"}, "valor");
+    if (!n || !v) return fail("missing_arg", "uso: feature.set <nome> <valor>");
+    auto c = featCtx();
+    const std::string err = console_features::set(c, *n, *v);
+    if (!err.empty()) return fail("bad_arg", err);
+    return featReply(*n);
+  }});
+
+  reg_.add(Command{"preset.perf", "feature", "preset de desempenho: minimal (tudo pesado off), raster (sem RT, sondas + GTAO), rt (RT com sub-efeitos padrao), all (tudo ligado)", Perm::Edit,
+                   {Arg{"nome", true, "minimal, raster, rt ou all"}},
+                   [this](const Parsed& p) -> Result {
+    const std::string* n = arg(p, {"nome"}, "nome");
+    if (!n || n->empty()) return fail("missing_arg", "uso: preset.perf <minimal|raster|rt|all>");
+    if (sweep_.active) return fail("busy", "perf.sweep em andamento");
+    auto c = featCtx();
+    const std::string err = console_features::applyPreset(c, *n);
+    if (!err.empty()) return fail("bad_arg", err);
+    featApplied();
+    return okText("preset.perf: " + console_settings::lower(*n) + "\n" + console_features::listText(c), "{\"preset\":" + q(console_settings::lower(*n)) + ",\"features\":" + console_features::listJson(c) + "}");
+  }});
+
+  const std::vector<Arg> snapArgs = {Arg{"frames", false, "10..3600 (padrao 120)"}, Arg{"warmup", false, "quadros de aquecimento 0..600"}, Arg{"json", false, "ou --json: resposta em JSON no texto"}};
+  auto snapStart = [this](const Parsed& p, bool sweep) -> Result {
+    console_features::SnapArgs a;
+    const std::string err = console_features::parseSnapArgs(p, a);
+    if (!err.empty()) return fail("bad_arg", err);
+    if (ed_.prof.paused) return fail("bad_arg", "o Profiler esta pausado; despause antes");
+    if (bench_.active || sweep_.active || soak_.active) return fail("busy", "medicao ja em andamento");
+    beginSweep(sweep ? console_features::sweepSteps() : std::vector<std::string>{"="}, !sweep, a);
+    Result r = okText(std::string(sweep ? "perf.sweep" : "perf.snapshot") + ": medindo " + std::to_string(a.frames) + " quadros" + (sweep ? " por passo" : ""), "null");
+    r.deferKey = "bench";
+    return r;
+  };
+  reg_.add(Command{"perf.snapshot", "perf", "media de N quadros com a cena como esta: fps, avg/p99, CPU work, 8 zonas de CPU e de GPU, draw calls, objetos desenhados/culled, tris da BVH de RT, VRAM (--json)",
+                   Perm::Edit, snapArgs, [snapStart](const Parsed& p) -> Result { return snapStart(p, false); }});
+  reg_.add(Command{"perf.sweep", "perf", "perf.snapshot com cada feature pesada sozinha sobre o minimal (rt.gi, rt.ao, rt.reflections, rt.shadows, gi.probes, gtao, volumetric, shadows, bloom); restaura tudo; tabela de avg/delta/p99",
+                   Perm::Edit, snapArgs, [snapStart](const Parsed& p) -> Result { return snapStart(p, true); }});
+
+  reg_.add(Command{"perf.soak", "perf", "corrida longa com a camera orbitando (padrao 60 s, 5..14400): quedas por minuto (>25 ms e >16.7 ms), pior quadro com a zona mais cara, crescimento de RAM/VRAM",
+                   Perm::Edit, {Arg{"segundos", false, "5..14400 (padrao 60)"}, Arg{"graus", false, "graus por quadro (padrao 0.5)"}},
+                   [this](const Parsed& p) -> Result {
+    long long secs = 60;
+    double graus = 0.5;
+    if (const std::string* s = arg(p, {"segundos", "graus"}, "segundos")) if (!parseInt(*s, secs) || secs < 5 || secs > 14400) return fail("bad_arg", "segundos: inteiro de 5 a 14400");
+    if (const std::string* s = arg(p, {"segundos", "graus"}, "graus")) if (!parseNum(*s, graus) || std::fabs(graus) > 360.0) return fail("bad_arg", "graus: numero entre -360 e 360");
+    if (bench_.active || sweep_.active || soak_.active) return fail("busy", "medicao ja em andamento");
+    if (ed_.prof.paused) return fail("bad_arg", "o Profiler esta pausado; despause antes");
+    cancelOrbit("novo soak");
+    std::string note;
+    if (!beginOrbit(graus, 0xFFFFFFFFu, nullptr, nullptr, note)) return fail("no_camera", "nenhuma camera Principal na cena para a vista Game");
+    soak_ = Soak{};
+    soak_.seconds = static_cast<double>(secs);
+    soak_.graus = graus;
+    soak_.t0 = soak_.lastMem = std::chrono::steady_clock::now();
+    soak_.lastIdx = ed_.prof.frameIndex;
+    soak_.ram0 = soak_.ramPeak = processMemoryMB();
+    ed_.prof.sys.wait();
+    soak_.vram0 = ed_.prof.sys.get().vramUsedMB;
+    soak_.active = true;
+    ed_.requestFrame();
+    Result r = okText("perf.soak: " + std::to_string(secs) + " s com a camera orbitando" + note, "null");
+    r.deferKey = "bench";
+    return r;
+  }});
+
+  reg_.add(Command{"cull.stats", "perf", "contagens do ultimo quadro por etapa: objetos na cena, culled por frustum/oclusao (CPU), visiveis na GPU, Entity Manager vs lista da CPU, draw calls e instancias", Perm::Read, {},
+                   [this](const Parsed&) -> Result {
+    std::size_t total = 0;
+    auto& w = ed_.scene.world();
+    w.eachRead<MeshRenderer>([&](tool::Entity e, const MeshRenderer&) { if (!w.has<Inactive>(e)) ++total; });
+    const FrameCounters& fc = ed_.prof.last;
+    const auto bt = ed_.renderFrameStats.backendTotal();
+    const bool gpuOn = ed_.apiActive != 0;
+    const bool gpuCull = gpuOn && ed_.gpu.gpuCullUsedLastFrame();
+    const bool gpuOcc = gpuOn && ed_.gpu.gpuOcclusionUsedLastFrame();
+    tool::u32 cpuVis = gpuOn ? ed_.gpu.cpuVisibleOpaque() : 0, gpuVis = 0;
+    const bool haveGpuVis = gpuCull && ed_.gpu.readGpuVisibleCount(gpuVis);
+    tool::u32 lod[8] = {}, emVis = 0;
+    const bool emUsed = gpuOn && ed_.gpu.entityManagerUsedLastFrame();
+    const bool haveEmVis = emUsed && ed_.gpu.entityScene().culledThisFrame() && ed_.gpu.entityScene().readLodCounts(lod, emVis);
+    const tool::u32 emProxies = ed_.emStore_ ? ed_.emStore_->stats().proxies : 0;
+    char b[900];
+    std::snprintf(b, sizeof b,
+                  "cull.stats (ultimo quadro, %u vista(s))\n"
+                  "objetos ativos na cena (MeshRenderer): %zu\n"
+                  "CPU: desenhados %u, culled %u (frustum %u, oclusao em software %u); modo de oclusao efetivo: %s\n"
+                  "GPU cull: %s; visiveis so pelo frustum (ref. CPU) %u; visiveis depois de frustum+oclusao %s; oclusao GPU %s\n"
+                  "Entity Manager: %s, proxies %u, instancias visiveis %s, draws indiretos %u; lista desenhada pela CPU: %zu\n"
+                  "backend: %llu draw calls, %llu triangulos (com draw indireto os draw calls ficam fixos; o que cai e o numero de instancias)",
+                  fc.views, total, fc.draws, fc.culled, fc.culled - fc.culledOcc, fc.culledOcc, ed_.occlusionModeUsed,
+                  gpuCull ? "ativo" : "inativo", cpuVis, haveGpuVis ? std::to_string(gpuVis).c_str() : "n/a", gpuOcc ? "ativa" : "inativa",
+                  emUsed ? "em uso" : (ed_.emLive_ ? "vivo" : "inativo"), emProxies, haveEmVis ? std::to_string(emVis).c_str() : "n/a", gpuOn ? ed_.gpu.entityDraws() : 0u, ed_.emCpuList_.size(),
+                  static_cast<unsigned long long>(bt.backendDrawCalls), static_cast<unsigned long long>(bt.backendTriangles));
+    const std::string data = "{\"views\":" + std::to_string(fc.views) + ",\"sceneObjects\":" + std::to_string(total) + ",\"cpuDrawn\":" + std::to_string(fc.draws) + ",\"cpuCulled\":" + std::to_string(fc.culled) +
+                             ",\"cpuCulledFrustum\":" + std::to_string(fc.culled - fc.culledOcc) + ",\"cpuCulledOcclusion\":" + std::to_string(fc.culledOcc) + ",\"occlusionMode\":" + q(ed_.occlusionModeUsed) +
+                             ",\"gpuCull\":" + jb(gpuCull) + ",\"gpuOcclusion\":" + jb(gpuOcc) + ",\"frustumVisible\":" + std::to_string(cpuVis) + ",\"gpuVisible\":" + (haveGpuVis ? std::to_string(gpuVis) : std::string("null")) +
+                             ",\"emUsed\":" + jb(emUsed) + ",\"emProxies\":" + std::to_string(emProxies) + ",\"emVisibleInstances\":" + (haveEmVis ? std::to_string(emVis) : std::string("null")) +
+                             ",\"emIndirectDraws\":" + std::to_string(gpuOn ? ed_.gpu.entityDraws() : 0u) + ",\"cpuListSize\":" + std::to_string(ed_.emCpuList_.size()) +
+                             ",\"drawCalls\":" + std::to_string(bt.backendDrawCalls) + ",\"triangles\":" + std::to_string(bt.backendTriangles) + "}";
+    return okText(b, data);
+  }});
 }
 
 // ---- acesso global ao host de um Editor
@@ -1037,6 +1480,7 @@ inline ConsoleHost& consoleHostOf(Editor& ed) {
   if (!ed.consoleHost) ed.consoleHost = std::make_shared<ConsoleHost>(ed);
   return *ed.consoleHost;
 }
+inline bool consoleScriptDone(Editor& ed) { return ed.consoleHost && ed.consoleHost->scriptDone(); }
 inline bool consoleBusy(Editor& ed) { return ed.consoleHost && ed.consoleHost->busy(); }
 inline void consoleTick(Editor& ed) { if (ed.consoleHost) ed.consoleHost->tick(); }
 

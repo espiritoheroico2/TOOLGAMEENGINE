@@ -26,6 +26,7 @@ lp_add_test(lp_tests test_main.cpp)
 lp_add_test(lp_cluster_tests test_cluster.cpp)
 lp_add_test(lp_bvh_flat_tests test_bvh_flat.cpp)
 lp_add_test(lp_probe_grid_tests test_probe_grid.cpp)
+lp_add_test(lp_two_level_tests test_two_level.cpp)
 
 # ---------------------------------------------------------------------------
 # Testes que também precisam do renderizador por software.

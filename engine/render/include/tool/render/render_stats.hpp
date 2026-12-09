@@ -125,6 +125,9 @@ struct ShadowCacheStats {
   std::uint64_t pointFacesLightChanged = 0;
   std::uint64_t pointFacesCastersChanged = 0;
   std::uint64_t pointFaceRenderFailures = 0;
+  std::uint64_t csmCascadesRendered = 0;   // cascatas CSM redesenhadas
+  std::uint64_t csmCascadesReused = 0;     // matriz e casters iguais: mapa mantido
+  std::uint64_t csmCascadesDeferred = 0;   // matriz mudou mas adiada pela cadencia 1/2/4
 
   // Soma os contadores de outro cache de sombra.
   void add(const ShadowCacheStats& other) {
@@ -135,6 +138,9 @@ struct ShadowCacheStats {
     pointFacesLightChanged += other.pointFacesLightChanged;
     pointFacesCastersChanged += other.pointFacesCastersChanged;
     pointFaceRenderFailures += other.pointFaceRenderFailures;
+    csmCascadesRendered += other.csmCascadesRendered;
+    csmCascadesReused += other.csmCascadesReused;
+    csmCascadesDeferred += other.csmCascadesDeferred;
   }
 };
 

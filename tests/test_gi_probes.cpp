@@ -120,3 +120,22 @@ TEST(gi_probes_stop_and_restart_while_working) {
   }   // o destrutor para a thread no meio do trabalho
   CHECK(true);
 }
+
+TEST(gi_scroll_steps_one_cell_and_jumps_when_far) {
+  const Lp3 cur{0.8f, 0.6f, 0.8f};
+  const Lp3 a = giStepOrigin(cur, {cur.x + 6.f, cur.y, cur.z - 4.f}, 2.f);   // 3 e 2 celulas: anda 1 por eixo
+  CHECK(std::fabs(a.x - (cur.x + 2.f)) < 1e-5f && std::fabs(a.y - cur.y) < 1e-5f && std::fabs(a.z - (cur.z - 2.f)) < 1e-5f);
+  const Lp3 far = {cur.x + 40.f, cur.y, cur.z};   // teleporte: vai direto
+  CHECK(giStepOrigin(cur, far, 2.f).x == far.x);
+  CHECK(giStepOrigin(cur, cur, 2.f).x == cur.x);
+}
+
+TEST(gi_changed_bounds_cover_only_what_differs) {
+  const auto m = boxMesh();
+  const GiInstance still = box(m, {0, 0, 0}, {1, 1, 1}), moved0 = box(m, {10, 0, 0}, {1, 1, 1}), moved1 = box(m, {10, 0, 6}, {1, 1, 1});
+  LightPrism::Rt::Aabb b;
+  CHECK(!giChangedBounds({}, {still}, b));                        // sem cena anterior: nada a invalidar por regiao
+  CHECK(!giChangedBounds({still, moved0}, {moved0, still}, b));   // mesma cena, outra ordem
+  CHECK(giChangedBounds({still, moved0}, {still, moved1}, b));
+  CHECK(b.lo.x < 10.f && b.hi.z > 6.f && b.lo.x > 8.f && b.lo.z < 0.f);   // cobre o lugar velho e o novo do objeto, e nao o que ficou parado
+}

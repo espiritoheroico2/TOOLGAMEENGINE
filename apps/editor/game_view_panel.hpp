@@ -158,6 +158,7 @@ public:
     return rect_;
   }
   void setBody(sui::Box body) { rect_ = body; }
+  [[nodiscard]] bool hovered() const { return visible_ && rect_.contains(mouse_.x, mouse_.y); }   // ponteiro sobre o painel (foco do RT)
 
   // Desenha a moldura (fora do --player) e o corpo na area `rect_`. Os cliques de UI saem em `out`.
   bool draw(SDL_Renderer* renderer, const Values& v, Requests& out) {

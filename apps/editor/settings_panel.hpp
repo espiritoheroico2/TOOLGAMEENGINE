@@ -30,6 +30,7 @@
 #include "settings_model.hpp"
 #include "sui_panel.hpp"
 #include "theme_colors.hpp"
+#include "ui_anim_color.hpp"   // transicoes de hover e toggles
 #include "ui_style.hpp"
 
 #include "SpriteUi/Core/DrawOrder.hpp"
@@ -446,15 +447,17 @@ class SettingsPanel {
 
     // Cabecalho de uma secao (clicavel; realca no hover).
     void drawHeader(std::size_t i, float y, float w) {
-        const bool hot = headers_[i].contains(hover_.x, hover_.y);
+        const bool hotNow = headers_[i].contains(hover_.x, hover_.y);
+        const float k = editor::uianim::level(editor::uianim::key(editor::uianim::kSetHeader, i), hotNow);   // hover suave (OKLab)
+        const bool hot = k > 0.5f;   // o sinal +/- troca no meio da transicao; os fundos acompanham k
         const float r = editor::ui_style::buttonRadius();
-        canvas_.addSolid(Metrics::kPad - 1.f, y - 1.f, w + 2.f, Metrics::kHeaderH + 2.f, hot ? theme_.accent : theme_.divider, 0.18f, r + 1.f);
-        canvas_.addSolid(Metrics::kPad, y, w, Metrics::kHeaderH, hot ? theme_.accent : theme_.surface, 0.2f, r);
+        canvas_.addSolid(Metrics::kPad - 1.f, y - 1.f, w + 2.f, Metrics::kHeaderH + 2.f, editor::uianim::mix(theme_.divider, theme_.accent, k), 0.18f, r + 1.f);
+        canvas_.addSolid(Metrics::kPad, y, w, Metrics::kHeaderH, editor::uianim::mix(theme_.surface, theme_.accent, k), 0.2f, r);
         canvas_.addText(Metrics::kPad + 10.f, y + 7.f, std::string(T(sm::kTabNames[i])), Metrics::kFont + 1.f, theme_.text,
                         w - 56.f);
         // Botao redondo de 22 px com o sinal de recolher (-) ou expandir (+): visivel e facil de acertar.
         const float cx = Metrics::kPad + w - 17.f, cy = y + Metrics::kHeaderH * 0.5f;
-        canvas_.addSolid(cx - 11.f, cy - 11.f, 22.f, 22.f, hot ? theme_.text : theme_.surface, 0.24f, 11.f);
+        canvas_.addSolid(cx - 11.f, cy - 11.f, 22.f, 22.f, editor::uianim::mix(theme_.surface, theme_.text, k), 0.24f, 11.f);
         const SU::Vec4 sign = hot ? theme_.surface : theme_.text;
         canvas_.addSolid(cx - 6.f, cy - 1.5f, 12.f, 3.f, sign, 0.25f);                              // "-"
         if (!open_[i]) canvas_.addSolid(cx - 1.5f, cy - 6.f, 3.f, 12.f, sign, 0.25f);             // "+" quando fechada
@@ -747,12 +750,16 @@ class SettingsPanel {
     void drawToggle(float x, float rowY, bool on, bool enabled, bool hot) {
         constexpr float kW = 42.f, kH = 22.f, kKnob = 16.f;
         const float y = rowY + (Metrics::kRowH - kH) * 0.5f;
-        const SU::Vec4 rim = hot && enabled ? theme_.accent : theme_.divider;
-        const SU::Vec4 fill = !enabled ? theme_.surface : (on ? theme_.accent : btnColor_);
+        // Chaves por posicao: o estado ligado comeca no alvo (nao anima ao abrir a aba); hover e liga/desliga animam.
+        const auto pk = [&](std::uint32_t tag) { return editor::uianim::keyXY(tag, x, rowY); };
+        const float hk = editor::uianim::level(pk(editor::uianim::kSetToggleHot), hot && enabled);
+        const float ok = editor::uianim::level(pk(editor::uianim::kSetToggle), on, true);
+        const SU::Vec4 rim = editor::uianim::mix(theme_.divider, theme_.accent, hk);
+        const SU::Vec4 fill = !enabled ? theme_.surface : editor::uianim::mix(btnColor_, theme_.accent, ok);
         const SU::Vec4 knob = enabled ? theme_.text : theme_.textDim;
         canvas_.addSolid(x, y, kW, kH, rim, 0.22f, kH * 0.5f);                           // contorno do trilho
         canvas_.addSolid(x + 1.5f, y + 1.5f, kW - 3.f, kH - 3.f, fill, 0.23f, (kH - 3.f) * 0.5f);   // preenchimento
-        const float kx = on ? x + kW - kKnob - 3.f : x + 3.f;                            // bolinha: direita = ligado
+        const float kx = x + 3.f + (kW - kKnob - 6.f) * ok;                              // bolinha desliza: direita = ligado
         canvas_.addSolid(kx, y + (kH - kKnob) * 0.5f, kKnob, kKnob, knob, 0.25f, kKnob * 0.5f);
     }
 
@@ -1079,9 +1086,11 @@ class SettingsPanel {
                 const float r = editor::ui_style::buttonRadius();
                 s.button.cornerRadius = r;
                 s.button.border = rectOf(x, y, controlW_, Metrics::kRowH);
-                const bool hot = row.enabled && contains(s.button.border, hover_);
+                const float hk = editor::uianim::level(
+                    editor::uianim::keyXY(editor::uianim::kSetButton, x, y),
+                    row.enabled && contains(s.button.border, hover_));
                 canvas_.addSolid(x - 1.f, y - 1.f, controlW_ + 2.f, Metrics::kRowH + 2.f,
-                                 hot ? theme_.accent : theme_.divider, 0.18f, r + 1.f);
+                                 editor::uianim::mix(theme_.divider, theme_.accent, hk), 0.18f, r + 1.f);
                 const float pad = 8.f;
                 const float maxW = std::max(10.f, controlW_ - 2.f * pad);
                 const float tw = canvas_.layout(row.label, Metrics::kFont).size.x;

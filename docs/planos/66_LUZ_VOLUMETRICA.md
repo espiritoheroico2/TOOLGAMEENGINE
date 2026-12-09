@@ -101,7 +101,7 @@ Copia do jogo do usuario, RX 6500 XT, vista Game menor que 1080p:
 
 FPS perto de 120 com o efeito ligado ou desligado; p99 de 8,36 a 8,7 ms. A meta de 0,8 ms para o sol global **nao foi atingida**.
 
-**Medidas em Play (2026-12-07, RX 6500 XT 4 GB, vista Game, medianas de passe / medias de FPS):**
+**Medidas em Play (2026-12-07, RX 6500 XT 8 GB, vista Game, medianas de passe / medias de FPS):**
 
 - Passe de luz volumetrica (D3D12): **0,90 ms**.
 - FPS com GTAO + Sondas GI + Volumetrica: **253 FPS** (D3D12) / **206 FPS** (Vulkan).

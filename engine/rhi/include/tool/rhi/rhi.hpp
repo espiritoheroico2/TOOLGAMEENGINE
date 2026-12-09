@@ -243,6 +243,11 @@ public:
   virtual ShaderId createShader(const ShaderDesc&) = 0;
   // Cria o pipeline a partir dos shaders vs e ps ja criados. Handle nulo se algum for invalido.
   virtual PipelineId createPipeline(const PipelineDesc&) = 0;
+  // Compila o shader so para aquecer o cache em disco/memoria; pode ser chamado de OUTRA thread (nao toca nas tabelas de handles).
+  // O createShader seguinte, com o mesmo desc, sai do cache sem recompilar. false = sem cache (nada foi aquecido).
+  virtual bool precompileShader(const ShaderDesc&) { return false; }
+  // Grava o cache de shaders/PSOs em disco (no-op se nao ha cache). Chamar ao fechar e apos compilacoes novas.
+  virtual void saveShaderCache() {}
   // Libera o recurso do handle. Handle obsoleto gera aviso e nao faz nada.
   virtual void destroy(Handle h) = 0;
   // Substitui o conteudo inteiro (nivel 0) de uma textura RGBA8 criada com createTexture: `rgba` tem w*h*4 bytes, e w e h

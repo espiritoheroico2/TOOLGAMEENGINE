@@ -236,7 +236,7 @@ struct Camera {
 // Rasterizador em CPU: desenha triangulos, sombras, AO e transparencia em uma imagem RGBA8. Ordem de uso: begin, setLighting, draw e pixels.
 // Ray tracing por efeitos (CPU): por triangulo do BVH, a cor base, a normal e a emissao no mundo. O indice e o mesmo do BVH
 // (Hit::tri). Usado para dar cor ao ponto atingido pelo raio (reflexo e luz indireta).
-struct RtTriInfo { LightPrism::Vec3 albedo, normal, emit; };
+struct RtTriInfo { LightPrism::Vec3 albedo, normal, emit; f32 dbl = 0.f; };   // dbl = 1: material de dupla face (o GI na GPU nao descarta o acerto por tras)
 // Efeitos de ray tracing ligados por configuracao: sombra do sol, reflexos e iluminacao indireta (GI por raios).
 struct RtEffects {
   bool shadows = false, localShadows = false, reflections = false, gi = false;

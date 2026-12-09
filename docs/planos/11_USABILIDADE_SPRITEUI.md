@@ -45,3 +45,10 @@ Hipóteses pelo código, a confirmar com o Profiler:
 2. Em Settings, passar o mouse sobre o cabeçalho de uma seção e sobre um combo: ambos devem ficar na cor de destaque.
 3. Conferir se os combos estão em pílula e se o `+`/`-` aparece nítido.
 4. Trocar o tema três vezes seguidas e anotar se há atraso (Profiler, zona de desenho do editor).
+
+## 4. Animações e cores da SpriteUI no editor (2026-12-09, não compilado ainda)
+- `apps/editor/ui_anim.hpp` (estado, sem SpriteUI) e `ui_anim_color.hpp` (mistura OKLab, `Core/ColorMix.hpp`).
+- Anima: botões e linhas da Hierarchy (hover, seleção), cabeçalhos/toggles/botões do Settings (toggle desliza), troca de aba do dock (fundo + filete) e troca de tema (~0,2 s).
+- Liga/desliga: Settings > Interface > "UI animations" (`uiAnimations`). Capturas headless ficam sem animação.
+- Pendente: hover das abas do dock, itens de menu, abrir/fechar janela (fade/escala), Spring (hoje só ease-out cúbica).
+- Verificar: `Editor.UiAnim` no ctest; passar o mouse na Hierarchy e trocar o tema; com idle rendering, o editor deve voltar a dormir após ~0,2 s.

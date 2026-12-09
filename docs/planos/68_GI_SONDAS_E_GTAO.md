@@ -1,6 +1,6 @@
 # 68 - GI por sondas e GTAO (Q-174, Q-177, Q-167)
 
-Estado em 2026-12-07: **Concluido.** Codigo pronto, selftest (`979/0`) e `tool_tests` (`293/0`) passando, custo das sondas e FPS medidos na RX 6500 XT 4 GB, debug visual **Debug: show GI probes** integrado e `docs/livro/Engine_Book.docx` (cap. 24) gerado com sucesso.
+Estado em 2026-12-07: **Concluido.** Codigo pronto, selftest (`979/0`) e `tool_tests` (`293/0`) passando, custo das sondas e FPS medidos na RX 6500 XT 8 GB, debug visual **Debug: show GI probes** integrado e `docs/livro/Engine_Book.docx` (cap. 24) gerado com sucesso.
 
 Plano e primeira versao do codigo: Gemini Hydrogen. Revisao, correcoes, integracao, testes e medicao: Opus.
 
@@ -60,7 +60,7 @@ AO contra oclusao por raios, 320 x 180 (menor e melhor):
 
 Memoria: 320 bytes por sonda, 640 KiB na grade inteira.
 
-Tempo de GPU e FPS medidos em 2026-12-07 (RX 6500 XT 4 GB, projeto de teste, vista Game em Play; passes em D3D12 como medianas, FPS como medias):
+Tempo de GPU e FPS medidos em 2026-12-07 (RX 6500 XT 8 GB, projeto de teste, vista Game em Play; passes em D3D12 como medianas, FPS como medias):
 
 | Passe (D3D12) | Mediana GPU |
 |---|---|
@@ -89,3 +89,23 @@ Documentacao final: capitulo 24 incorporado em `docs/livro/Engine_Book.docx` (ge
 - Objeto em movimento recebe a luz das sondas, mas nao rebate.
 - Materiais transparentes ficam fora da grade. Teto de 400 mil triangulos, com aviso `TOOL-W157`.
 - Luz que muda leva alguns instantes para assentar.
+
+## 7. Salto de luz ao andar e vazamento por malha de um lado so (2026-12-09)
+
+Sem rodar (o lider compila e mede). Arquivos: `engine/render/include/tool/render/gi_probes.hpp`, `third_party/LightPrism/src/Rt/ProbeGrid.cpp/.hpp`, `assets/shaders/lightprism/Common/ClusterLighting.hlsli` (Q-047), `apps/editor/gi_sync.hpp` (so comentario).
+
+Salto ("congelou e pulou"):
+- **Histerese na publicacao**: `ProbeGrid::PackGpuSmooth` mantem o valor MOSTRADO por sonda e o aproxima do calculado com `alpha = 1 - exp(-dt/0,18)` (~90% em 0,4 s, independe da taxa de publicacao). Sonda nova ou recem-ligada recebe o valor direto. A thread publica a cada 60 ms ate a suavizacao parar (`converged` so vale com ela parada).
+- **Rolagem**: `setView` so acorda a thread quando a camera passa de 0,75 celula do centro (antes 1,5 celula, ia a 2-3 celulas de uma vez). A thread anda 1 celula por eixo por passo (`giStepOrigin`); teleporte (>4 celulas) e a primeira grade vao direto. `Recenter` leva junto o valor mostrado; sonda nova da borda nasce com o valor da vizinha mais proxima.
+- **Touch**: luz ou geometria mudou nao reabre mais tudo: a media volta so para `maxSamples/2`; geometria invalida por regiao (`InvalidateRegion`, raio 4 celulas) usando a caixa dos objetos que diferem entre a cena velha e a nova (`giChangedBounds`). O valor mostrado segue ate a sonda recalculada chegar.
+- **giReset sem join**: `GiProbes::stop()` pede parada e solta o trabalho (`Job` por `shared_ptr`, thread desacoplada); a thread velha termina sozinha e o resultado dela e descartado.
+
+Vazamento:
+- Raio que acerta o verso de uma face conta como oclusao (luz zero, distancia entra na visibilidade).
+- Sonda com >25% de versos fica desligada (peso 0). `FindExit` (empurrava a sonda atraves da superficie) foi removido; o afastamento de sonda colada so anda para o lado da frente, no maximo 0,45 x espacamento.
+- Leitura por pixel (CPU `Irradiance` e `gi_probes.hlsl`) ja pesava por normal, plano da superficie e Chebyshev; o teste de plano virou `ProbeGrid::PlaneWeight` (mesma conta do shader).
+- Q-047: `ClusterLighting.hlsli` pula a leitura de sombra CSM/pontual quando a contribuicao da luz e zero (NoL <= 0).
+
+Testes (escritos, nao rodados): `third_party/LightPrism/tests/test_probe_grid.cpp` (suavizacao, rolagem, um lado so, peso de plano) e `tests/test_gi_probes.cpp` (passo de rolagem, caixa do que mudou).
+
+Riscos: sondas dentro de paredes finas agora ficam desligadas em vez de realocadas (pode mudar `TestInsideGeometry`/`TestWindowCorners`); a thread velha pode terminar depois do `stop()`.

@@ -302,10 +302,96 @@ void TestWindowCorners() {
                 minR, minP.x, minP.y, minP.z, maxR, maxP.x, maxP.y, maxP.z, maxS, stepP.x, stepP.y, stepP.z);
 }
 
+// Palavra k do pacote da sonda i, como float (SH em meia precisao a partir de [2]).
+float ShWord(const std::vector<uint32_t>& b, uint32_t i, int k) {
+    const uint32_t w = b[size_t(i) * kProbeGpuUints + 2 + size_t(k / 2)];
+    return Half((k & 1) ? (w >> 16) : (w & 0xFFFFu));
+}
+bool IsDead(const std::vector<uint32_t>& b, uint32_t i) { return (b[size_t(i) * kProbeGpuUints] & kProbeFlagDead) != 0; }
+
+// Histerese temporal da publicacao: alpha pelo tempo, primeira vez direto, depois anda uma fracao do caminho e para.
+void TestSmooth() {
+    const float a = ProbeGrid::SmoothAlpha(0.4f, 0.18f);
+    CHECK(a > 0.85f && a < 0.93f && ProbeGrid::SmoothAlpha(0.0f, 0.18f) == 0.0f && ProbeGrid::SmoothAlpha(100.0f, 0.18f) > 0.999f);
+    CHECK(std::fabs((1.0f - ProbeGrid::SmoothAlpha(0.1f, 0.18f)) * (1.0f - ProbeGrid::SmoothAlpha(0.1f, 0.18f)) - (1.0f - ProbeGrid::SmoothAlpha(0.2f, 0.18f))) < 1e-5f);   // taxa de publicacao nao muda a curva
+
+    World w; w.Room(true); w.Finish({1, 1, 1});
+    ProbeGrid g; g.Init(Desc()); Converge(g, w);
+    std::vector<uint32_t> before, mid, target;
+    CHECK(!g.PackGpuSmooth(before, 0.5f));   // primeira vez: valor calculado direto
+    g.PackGpu(target);
+    for (uint32_t i = 0; i < g.Count(); ++i) if (!IsDead(target, i)) CHECK(ShWord(before, i, 0) == ShWord(target, i, 0));
+    w.Finish({3, 3, 3}); g.Touch(0); Converge(g, w);
+    g.PackGpu(target);
+    CHECK(g.PackGpuSmooth(mid, 0.5f));   // ainda anda
+    int moved = 0;
+    for (uint32_t i = 0; i < g.Count(); ++i) {
+        if (IsDead(target, i)) continue;
+        const float va = ShWord(before, i, 0), vc = ShWord(target, i, 0), vb = ShWord(mid, i, 0);
+        CHECK(std::fabs(vb - 0.5f * (va + vc)) <= 0.01f * (1.0f + std::fabs(vc)));
+        if (std::fabs(vc - va) > 0.1f) ++moved;
+    }
+    CHECK(moved > 10);
+    for (int k = 0; k < 40 && g.PackGpuSmooth(mid, 0.5f); ++k) {}
+    CHECK(!g.PackGpuSmooth(mid, 0.5f));
+}
+
+// Rolagem de 1 celula: sondas que ficam levam o valor mostrado junto; a borda nova nasce com o da vizinha.
+void TestScrollKeepsValues() {
+    World w; w.Room(true); w.Finish({1, 1, 1});
+    ProbeGrid g; g.Init(Desc()); Converge(g, w);
+    std::vector<uint32_t> a, b;
+    g.PackGpuSmooth(a, 1.0f);
+    const Vec3 o = g.Desc().origin;
+    g.Recenter(o + Vec3{2, 0, 0});   // spacing 2 = 1 celula em x
+    g.PackGpuSmooth(b, 1.0f);
+    const uint32_t nx = g.Desc().nx, ny = g.Desc().ny, nz = g.Desc().nz;
+    int kept = 0, seeded = 0;
+    for (uint32_t z = 0; z < nz; ++z) for (uint32_t y = 0; y < ny; ++y) for (uint32_t x = 0; x < nx; ++x) {
+        const uint32_t dst = x + nx * (y + ny * z);
+        const uint32_t src = std::min(x + 1, nx - 1) + nx * (y + ny * z);
+        if (IsDead(a, src)) continue;
+        for (int k = 0; k < 27; k += 5) CHECK(ShWord(b, dst, k) == ShWord(a, src, k));
+        if (x + 1 < nx) ++kept; else { ++seeded; CHECK(b[size_t(dst) * kProbeGpuUints] & kProbeFlagValid); }   // borda nova ja aparece, sem buraco
+    }
+    CHECK(kept > 100 && seeded > 10);
+}
+
+// Superficie de um lado so: sonda atras do plano e desligada, e a que se afasta da parede anda so para a frente, nunca atravessa.
+void TestOneSidedNeverCrossed() {
+    World w;
+    w.Quad({-30, 0.9f, -30}, {-30, 0.9f, 30}, {30, 0.9f, 30}, {30, 0.9f, -30}, {0.5f, 0.5f, 0.5f});   // normal +y
+    w.Finish({1, 1, 1});
+    ProbeGrid g; g.Init(Desc()); Converge(g, w);   // sondas em y = -3, -1, 1, 3...
+    std::vector<uint32_t> buf; g.PackGpu(buf);
+    int relocatedUp = 0, alive = 0;
+    for (uint32_t i = 0; i < g.Count(); ++i) {
+        const float y0 = g.Position(i).y, offY = Half(buf[size_t(i) * kProbeGpuUints + 1] & 0xFFFFu);
+        if (y0 < 0.9f) { CHECK(IsDead(buf, i)); continue; }   // atras do plano: peso zero, nao empurrada para a frente
+        CHECK(!IsDead(buf, i));
+        CHECK(y0 + offY > 0.9f);   // nunca cruza
+        ++alive;
+        if (offY > 0.2f) ++relocatedUp;
+    }
+    CHECK(alive > 0 && relocatedUp > 0);
+    // Ponto na frente do plano: nenhuma sonda de tras entra na conta.
+    CHECK(Lum(g.Irradiance({0, 0.95f, 0}, {0, 1, 0})) > 0.5f);
+}
+
+// Sonda atras do plano da superficie (ponto, normal) pesa zero; na frente, um.
+void TestPlaneWeight() {
+    const Vec3 p{0, 0, 0}, n{0, 1, 0};
+    CHECK(ProbeGrid::PlaneWeight({0, -1, 0}, p, n, 2.0f) == 0.0f);
+    CHECK(ProbeGrid::PlaneWeight({3, -0.3f, 1}, p, n, 2.0f) == 0.0f);
+    CHECK(ProbeGrid::PlaneWeight({0, 1, 0}, p, n, 2.0f) == 1.0f);
+    CHECK(std::fabs(ProbeGrid::PlaneWeight({0, 0, 0}, p, n, 2.0f) - 0.5f) < 1e-6f);
+}
+
 }  // namespace
 
 int main() {
     TestOpenSky(); TestRooms(); TestAnyAlignment(); TestColorBleed(); TestLightsAndEmissive(); TestStaticCostsNothing(); TestRecenter(); TestInsideGeometry(); TestPack(); TestWindowCorners();
+    TestSmooth(); TestScrollKeepsValues(); TestOneSidedNeverCrossed(); TestPlaneWeight();
     std::printf(g_failures ? "Testes da grade de sondas: %d falha(s).\n" : "Testes da grade de sondas: todos passaram.\n", g_failures);
     return g_failures ? 1 : 0;
 }

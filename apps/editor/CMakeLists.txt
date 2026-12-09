@@ -202,6 +202,15 @@ if(TOOL_WITH_SPRITEUI)
   endif()
   add_test(NAME Editor.ConsoleSettings COMMAND editor_console_settings_tests)
 
+  # Features de render do Console (console_features.hpp): feature.on/off, preset.perf, argumentos do perf.snapshot e passos do perf.sweep.
+  add_executable(editor_console_features_tests tests/test_console_features.cpp)
+  target_include_directories(editor_console_features_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(editor_console_features_tests PRIVATE SpriteUi::SpriteUI tool::canvas tool::scene tool::render tool::narrative tool::physics tool::input tool::rhi tool::audio tool::assets tool::pack tool::mod)
+  if(TOOL_WITH_MINIAUDIO)
+    target_link_libraries(editor_console_features_tests PRIVATE tool::audio_miniaudio)
+  endif()
+  add_test(NAME Editor.ConsoleFeatures COMMAND editor_console_features_tests)
+
   # Presets de configuracao (config_preset.hpp): salvar/listar/carregar/apagar JSON de render + fisica. Sem janela.
   add_executable(editor_config_preset_tests tests/test_config_preset.cpp)
   target_include_directories(editor_config_preset_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -337,6 +346,16 @@ add_test(NAME Editor.ConsoleProto COMMAND editor_console_proto_tests)
 add_executable(editor_spike_log_tests tests/test_spike_log.cpp)
 target_include_directories(editor_spike_log_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME Editor.SpikeLog COMMAND editor_spike_log_tests)
+
+# Resolucao dinamica (drs.hpp, Q-013) e tempo fora das zonas (spike_log::untracked): funcoes puras, sem janela.
+add_executable(editor_drs_tests tests/test_drs.cpp)
+target_include_directories(editor_drs_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.Drs COMMAND editor_drs_tests)
+
+# Transicoes da interface e troca de tema suave (ui_anim.hpp, sui_palette.hpp): funcoes puras, sem janela.
+add_executable(editor_ui_anim_tests tests/test_ui_anim.cpp)
+target_include_directories(editor_ui_anim_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.UiAnim COMMAND editor_ui_anim_tests)
 
 # Ritmo dos quadros (frame_pacing.hpp): funcao pura, sem janela.
 add_executable(editor_frame_pacing_tests tests/test_frame_pacing.cpp)

@@ -130,7 +130,7 @@ FXAA e pos ficam iguais.
   mostra o motivo.
 - glslang -> SPIR-V para ray query no Vulkan: Diligent usa o DXC tambem no Vulkan quando `SHADER_COMPILER_DXC`; precisa
   testar com a validacao ligada.
-- Memoria: BLAS + scratch na 6500 XT (4 GB). Cenas de teste com 1 M de triangulos devem caber; medir.
+- Memoria: BLAS + scratch na 6500 XT (8 GB). Cenas de teste com 1 M de triangulos devem caber; medir.
 - Objetos fora da lista de desenho da CPU (caminho `--gpu-motion`, Entity Manager, multidoes `Tier::CrowdMass`) ficam fora
   do TLAS, igual ao espelho (plano 54, secao 3A, limite 3). Para eles o reflexo cai no SSR.
 - Skin e malhas animadas por vertice: fora na v1.

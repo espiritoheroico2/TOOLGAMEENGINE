@@ -34,6 +34,7 @@ struct DevFlags {
   bool benchSync = false;      // TOOL_BENCH_SYNC: espera a GPU terminar o quadro para o tempo incluir a GPU
   bool benchImgHash = false;   // TOOL_BENCH_IMGHASH: hash FNV-1a das imagens medidas (prova "mesma imagem")
   bool benchSceneView = false; // TOOL_BENCH_SCENEVIEW: o hash tambem cobre a vista Scene
+  bool benchMoveOne = false;   // TOOL_BENCH_MOVE_ONE: move UM objeto por quadro (mede o custo de a cena mudar, ex.: BVH de RT)
 };
 
 namespace detail {
@@ -61,6 +62,7 @@ inline DevFlags readDevFlags() {
   f.benchSync = envRaw("TOOL_BENCH_SYNC") != nullptr;
   f.benchImgHash = envRaw("TOOL_BENCH_IMGHASH") != nullptr;
   f.benchSceneView = envRaw("TOOL_BENCH_SCENEVIEW") != nullptr;
+  f.benchMoveOne = envRaw("TOOL_BENCH_MOVE_ONE") != nullptr;
   return f;
 }
 

@@ -30,7 +30,8 @@ float3 EvaluateClusteredLights(SurfaceData s, float3 worldPos, float2 pixelPos, 
     if (Globals.hasSun != 0u) {
         float3 sun = EvaluateDirectionalLight(SunLight, s);
 #ifdef LP_ENABLE_CSM
-        sun *= receiveShadow > 0.5 ? SunShadowVisibility(worldPos, s.N, viewDepth, pixelPos) : 1.0f;
+        // Q-047: de costas para a luz (NoL <= 0) o BRDF ja e zero; sem leitura de sombra o resultado e o mesmo.
+        if (receiveShadow > 0.5 && any(sun > 0.0f)) sun *= SunShadowVisibility(worldPos, s.N, viewDepth, pixelPos);
 #endif
         total += sun;
     }
@@ -42,13 +43,13 @@ float3 EvaluateClusteredLights(SurfaceData s, float3 worldPos, float2 pixelPos, 
         if (li < np) {
             float3 c = EvaluatePointLight(PointLightsBuffer[li], s, worldPos);
 #ifdef LP_ENABLE_POINT_SHADOWS
-            c *= PointShadowForLight(PointLightsBuffer[li].position, 0u, worldPos, s.N, receiveShadow);
+            if (any(c > 0.0f)) c *= PointShadowForLight(PointLightsBuffer[li].position, 0u, worldPos, s.N, receiveShadow);
 #endif
             total += c;
         } else {
             float3 c = EvaluateSpotLight(SpotLightsBuffer[li - np], s, worldPos);
 #ifdef LP_ENABLE_POINT_SHADOWS
-            c *= PointShadowForLight(SpotLightsBuffer[li - np].position, 1u, worldPos, s.N, receiveShadow);
+            if (any(c > 0.0f)) c *= PointShadowForLight(SpotLightsBuffer[li - np].position, 1u, worldPos, s.N, receiveShadow);
 #endif
             total += c;
         }

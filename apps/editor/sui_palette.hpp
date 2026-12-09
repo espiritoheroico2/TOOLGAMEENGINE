@@ -5,6 +5,7 @@
 //
 // Padrao: "Azul escuro" (tom das referencias em docs/imagens). A troca pelo usuario vai na aba
 // Configuracoes > Appearance (ligada: as molduras e os paineis SpriteUI leem palette::active() a cada quadro).
+#include <algorithm>
 #include <array>
 #include <cstddef>
 
@@ -104,14 +105,73 @@ inline std::size_t& activeIndex() {
   return index;
 }
 
-// Paleta em uso. Indice invalido cai no padrao.
-inline Palette active() {
+// Paleta escolhida (sem transicao). Indice invalido cai no padrao.
+inline Palette target() {
   const std::size_t i = activeIndex();
   if (i == kCustomIndex) {
     const Custom& c = custom();
     return Palette{"Custom", c.token[0], c.token[1], c.token[2], c.token[3], c.token[4], c.token[5], c.token[6], c.token[7]};
   }
   return kPresets[i < kCount ? i : 0];
+}
+
+// Troca de tema suave: active() mistura a paleta anterior com a nova por ~0,2 s. A mistura e injetavel
+// (ui_anim_color.hpp liga OKLab); aqui o padrao e linear, para o teste rodar sem a SpriteUI.
+using MixFn = Rgb (*)(const Rgb&, const Rgb&, float);
+inline MixFn& mixHook() {
+  static MixFn f = &mixRgb;
+  return f;
+}
+struct Fade {
+  Palette from{}, to{};
+  float t = 1.f;          // 0..1 (progresso linear)
+  float duration = 0.2f;
+  bool enabled = true;    // false = troca instantanea
+  bool init = false;
+};
+inline Fade& fade() {
+  static Fade f;
+  return f;
+}
+inline bool sameRgb(const Rgb& a, const Rgb& b) { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; }
+inline bool samePalette(const Palette& a, const Palette& b) {
+  return sameRgb(a.panel, b.panel) && sameRgb(a.surface, b.surface) && sameRgb(a.text, b.text) && sameRgb(a.textDim, b.textDim) &&
+         sameRgb(a.accent, b.accent) && sameRgb(a.scroll, b.scroll) && sameRgb(a.border, b.border) && sameRgb(a.error, b.error);
+}
+inline Palette blendPalette(const Palette& a, const Palette& b, float t) {
+  const MixFn m = mixHook();
+  return Palette{b.name, m(a.panel, b.panel, t), m(a.surface, b.surface, t), m(a.text, b.text, t), m(a.textDim, b.textDim, t),
+                 m(a.accent, b.accent, t), m(a.scroll, b.scroll, t), m(a.border, b.border, t), m(a.error, b.error, t)};
+}
+inline Palette shown() {
+  const Fade& f = fade();
+  if (f.t >= 1.f) return f.to;
+  const float k = 1.f - (1.f - f.t) * (1.f - f.t) * (1.f - f.t);   // ease-out cubica (igual ao EaseOutCubic da SpriteUI)
+  return blendPalette(f.from, f.to, k);
+}
+
+// Paleta em uso: a escolhida, ou a mistura enquanto a troca anima. Chamada muitas vezes por quadro: so compara e mistura.
+inline Palette active() {
+  Fade& f = fade();
+  const Palette raw = target();
+  if (!f.init) {
+    f.from = f.to = raw;
+    f.t = 1.f;
+    f.init = true;
+  } else if (!samePalette(raw, f.to)) {
+    f.from = shown();   // troca no meio de outra troca: parte da cor que esta na tela
+    f.to = raw;
+    f.t = f.enabled ? 0.f : 1.f;
+  }
+  return shown();
+}
+
+// Avanca a troca de tema (uma vez por quadro). Devolve true enquanto ainda anima (pede outro quadro).
+inline bool tickFade(float dt) {
+  Fade& f = fade();
+  if (f.t >= 1.f) return false;
+  f.t = !f.enabled || f.duration <= 0.f ? 1.f : std::min(1.f, f.t + std::max(0.f, dt) / f.duration);
+  return f.t < 1.f;
 }
 
 }  // namespace editor::palette

@@ -382,15 +382,16 @@ inline constexpr int kRtPresetCustom = 5;
 inline void applyRaytracingPreset(int preset, tool::LightingSettings& L) {
   const int p = std::clamp(preset, 0, kRtPresetCount - 1);
   if (p == kRtPresetCustom) return;
-  static constexpr int kScale[5] = {2, 1, 1, 1, 0};                        // 0 Full, 1 Half, 2 Quarter
+  static constexpr int kScale[5] = {2, 1, 1, 1, 1};                        // 0 Full, 1 Half, 2 Quarter (Ultra tambem em Half: com acumulacao o ganho de 4x compensa)
   static constexpr float kShadowDist[5] = {40.f, 60.f, 80.f, 120.f, 200.f};
   static constexpr float kShadowSoft[5] = {0.f, 0.02f, 0.03f, 0.04f, 0.06f};
   static constexpr tool::u32 kShadowSamples[5] = {1, 1, 2, 4, 8};
-  static constexpr tool::u32 kAoRays[5] = {2, 4, 6, 8, 12};
+  static constexpr tool::u32 kAoRays[5] = {2, 2, 3, 4, 4};                 // com rtTemporal poucos raios bastam
   L.rayTracing = p != 0;
   L.rtScale = kScale[p];
   L.rtDenoise = true;
   L.rtDenoiseStrength = 0.85f;
+  L.rtTemporal = true;
   L.rtShadows = p != 0;
   L.rtShadowDistance = kShadowDist[p];
   L.rtShadowSoftness = kShadowSoft[p];
@@ -402,6 +403,7 @@ inline void applyRaytracingPreset(int preset, tool::LightingSettings& L) {
   L.rtReflections = p == 4;
   L.rtReflectionDistance = 50.f;
   L.rtGi = false;
+  L.rtGiRays = 1;
 }
 // Indice do preset que bate com os campos de RT atuais, ou Custom quando nenhum bate (o usuario mexeu em algo).
 [[nodiscard]] inline int matchRaytracingPreset(const tool::LightingSettings& L) {
@@ -409,7 +411,7 @@ inline void applyRaytracingPreset(int preset, tool::LightingSettings& L) {
     tool::LightingSettings want = L;
     applyRaytracingPreset(p, want);
     if (want.rayTracing == L.rayTracing && want.rtScale == L.rtScale && want.rtDenoise == L.rtDenoise &&
-        want.rtDenoiseStrength == L.rtDenoiseStrength && want.rtShadows == L.rtShadows &&
+        want.rtDenoiseStrength == L.rtDenoiseStrength && want.rtTemporal == L.rtTemporal && want.rtGiRays == L.rtGiRays && want.rtShadows == L.rtShadows &&
         want.rtShadowDistance == L.rtShadowDistance && want.rtShadowSoftness == L.rtShadowSoftness &&
         want.rtShadowSamples == L.rtShadowSamples && want.rtLocalShadows == L.rtLocalShadows && want.rtAo == L.rtAo &&
         want.rtAoRays == L.rtAoRays && want.rtAoRadius == L.rtAoRadius && want.rtReflections == L.rtReflections &&
@@ -620,12 +622,12 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.volSteps = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "volSteps", 8.f)), 8, 32));
   s.rayTracing = ser::flag(o, "rayTracing", true);
   s.rtBackend = std::clamp(static_cast<int>(ser::num(o, "rtBackend", 0.f)), 0, 3);
-  s.rtScale = std::clamp(static_cast<int>(ser::num(o, "rtScale", 0.f)), 0, 2);
+  s.rtScale = std::clamp(static_cast<int>(ser::num(o, "rtScale", 1.f)), 0, 2);
   s.rtDenoise = ser::flag(o, "rtDenoise", true);
   s.rtTemporal = ser::flag(o, "rtTemporal", true);
   s.rtDenoiseStrength = ser::clampNum(o, "rtDenoiseStrength", 0.85f, 0.f, 1.f);
   s.rtAo = ser::flag(o, "rtAo", false);
-  s.rtAoRays = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "rtAoRays", 16.f)), 1, 64));
+  s.rtAoRays = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "rtAoRays", 3.f)), 1, 64));
   s.rtAoRadius = ser::clampNum(o, "rtAoRadius", 0.6f, 0.05f, 5.f);
   s.rtShadows = ser::flag(o, "rtShadows", false);
   s.rtLocalShadows = ser::flag(o, "rtLocalShadows", false);
@@ -638,7 +640,7 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.rtReflections = ser::flag(o, "rtReflections", false);
   s.rtReflectionDistance = ser::clampNum(o, "rtReflectionDistance", 50.f, 1.f, 1000.f);
   s.rtGi = ser::flag(o, "rtGi", false);
-  s.rtGiRays = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "rtGiRays", 2.f)), 1, 16));
+  s.rtGiRays = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "rtGiRays", 1.f)), 1, 16));
   s.rtGiDistance = ser::clampNum(o, "rtGiDistance", 8.f, 0.5f, 200.f);
   s.bloom = ser::flag(o, "bloom", false);
   s.bloomThreshold = ser::clampNum(o, "bloomThreshold", 0.75f, 0.f, 1.f);

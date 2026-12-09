@@ -16,6 +16,7 @@
 #include "theme_colors.hpp"
 #include "dock_layout.hpp"
 #include "resize_hover.hpp"
+#include "ui_anim_color.hpp"   // troca de aba suave
 #include "spriteui_host.hpp"
 #include "view_painter.hpp"
 #include "view_shapes.hpp"
@@ -286,8 +287,8 @@ class Host {
     view::ShapeList shapes;
     const editor::theme_colors::Colors pal = editor::theme_colors::Active();
     auto col = [](const editor::palette::Rgb& x, float alpha = 1.f) { return view::rgbaF(x.r, x.g, x.b, alpha); };
-    const view::Color stripFill = col(pal.headerActive), tabOn = col(editor::palette::mixRgb(pal.surface, pal.text, 0.12f)),
-                      tabOff = col(pal.headerInactive), accent = col(pal.accent), textC = col(pal.text), dimC = col(pal.textDim);
+    const view::Color stripFill = col(pal.headerActive), accent = col(pal.accent), textC = col(pal.text), dimC = col(pal.textDim);
+    const editor::palette::Rgb tabOnRgb = editor::palette::mixRgb(pal.surface, pal.text, 0.12f), tabOffRgb = pal.headerInactive;
     for (const SW::DockLeafRect& leaf : model_.leaves()) {
       const std::optional<TabCells> c = tabCells(leaf);
       if (!c) continue;
@@ -308,8 +309,14 @@ class Host {
         const float x = c->x(i);
         const float tw = c->w[i];
         const bool on = tabs[i] == leaf.leaf;
-        shapes.rectFilled({x, y}, {x + tw - 1.f, y + kHeaderH}, on ? tabOn : tabOff);
-        if (on) shapes.rectFilled({x, y + kHeaderH - 2.f}, {x + tw - 1.f, y + kHeaderH}, accent);
+        // Troca de aba: o fundo mistura (OKLab) e o filete do destaque cresce a partir do centro. Aba que ja
+        // aparece ativa nao anima (startAtTarget); so a troca.
+        const float k = editor::uianim::level(editor::uianim::key(editor::uianim::kDockTab, tabs[i].Pack()), on, true);
+        shapes.rectFilled({x, y}, {x + tw - 1.f, y + kHeaderH}, col(editor::uianim::mix(tabOffRgb, tabOnRgb, k)));
+        if (k > 0.01f) {
+          const float half = (tw - 1.f) * 0.5f * k, mid = x + (tw - 1.f) * 0.5f;
+          shapes.rectFilled({mid - half, y + kHeaderH - 2.f}, {mid + half, y + kHeaderH}, accent);
+        }
         const float gx = x + kTabPadX, gy = y + (kHeaderH - 12.f) * 0.5f;
         for (int colIdx = 0; colIdx < 2; ++colIdx) {
           for (int row = 0; row < 3; ++row) {

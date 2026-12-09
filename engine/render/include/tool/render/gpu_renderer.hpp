@@ -27,6 +27,7 @@
 #include "LightPrism/Backends/DiligentDevice.hpp"
 #include "LightPrism/Cluster/ClusterSystem.hpp"
 #include "LightPrism/Rt/Bvh.hpp"
+#include "LightPrism/Rt/TwoLevel.hpp"
 
 #include <cstdlib>
 #include <cstring>
@@ -704,102 +705,9 @@ public:
       if (!fsrOk_) fsrWhy_ = fsr_.whyNot();
     } else fsrWhy_ = "OpenGL nao tem o FSR 1";
 
-    // Visibilidade do sol por raio (sunvis.hlsl, passo 3). So D3D12: o RayQuery precisa do DXC, e no Vulkan o Diligent compila HLSL
-    // com glslang, que nao aceita RaytracingAccelerationStructure (falha de compilacao medida no selftest). Sem ele fica desligada.
-    sunVisReady_ = false;
-    // Ray query (sombra do sol) compila com DXC em D3D12 e Vulkan (SPIR-V); o glslang nao aceita RaytracingAccelerationStructure.
-    if ((dev.backend() == rhi::Backend::D3D12 || dev.backend() == rhi::Backend::Vulkan) && dev.supportsCompute() && dev.supportsRayTracing()) {
-      std::string svSrc;
-      if (loadHlsl(hlslDir, "sunvis.hlsl", svSrc)) {
-        rhi::ShaderDesc sv; sv.stage = rhi::ShaderStage::Compute; sv.entry = "SunVisCS"; sv.name = "sunvis.cs"; sv.source = svSrc;
-        sv.rayQuery = true;   // RayQuery exige SM 6.5 (DXC)
-        sunVisCs_ = dev.createShader(sv);
-        if (!sunVisCs_.isNull()) {
-          rhi::PipelineDesc svp; svp.cs = sunVisCs_; svp.name = "sunvis";
-          svp.uniformNames = {"SunCB"}; svp.textureNames = {"GBuf"}; svp.storageRWNames = {"SunVis"}; svp.accelNames = {"SunTlas"};
-          sunVisPipe_ = dev.createPipeline(svp);
-        }
-        sunVisCb_ = dev.createBuffer({sizeof(SunVisCB), rhi::BufferUsage::Uniform, true}, nullptr);
-        // Passo de copia: buffer -> textura R32F (SunVisMap no pbr). Tela cheia com o VS do SSAO.
-        std::string cpSrc;   // copia em arquivo proprio (sunvis_copy.hlsl): o PS nao carrega os recursos da compute
-        if (loadHlsl(hlslDir, "sunvis_copy.hlsl", cpSrc)) {
-          rhi::ShaderDesc cps; cps.stage = rhi::ShaderStage::Pixel; cps.entry = "SunVisCopyPS"; cps.name = "sunvis.copy.ps"; cps.source = cpSrc;
-          sunVisCopyPs_ = dev.createShader(cps);
-        }
-        if (!sunVisCopyPs_.isNull()) {
-          rhi::PipelineDesc cpd; cpd.vs = fsVs_; cpd.ps = sunVisCopyPs_; cpd.name = "sunvis_copy";
-          cpd.layout = {{3, 0}}; cpd.vertexStride = 12; cpd.depth = rhi::Format::None;
-          cpd.uniformNames = {"SunCB"}; cpd.storageNames = {"SunVisSrc"}; cpd.color = rhi::Format::R8; cpd.cull = rhi::CullMode::None;
-          sunVisCopyPipe_ = dev.createPipeline(cpd);
-        }
-      }
-      sunVisReady_ = !sunVisCs_.isNull() && !sunVisPipe_.isNull() && !sunVisCb_.isNull() && !sunVisCopyPipe_.isNull();
-      if (!sunVisReady_) debug().report("TOOL-W152", Severity::Warning, "sombra do sol por raio indisponivel (sunvis.hlsl nao carregou ou o pipeline falhou)");
-
-      // Reflexos/GI/AO/Sombras Locais por raio na GPU (rt_refl.hlsl + rt_refl_comp.hlsl): DXC SM 6.5 para D3D12 e Vulkan.
-      rtReflReady_ = false;
-      std::string rrSrc;
-      if (loadHlsl(hlslDir, "rt_refl.hlsl", rrSrc)) {
-        rhi::ShaderDesc rrs; rrs.stage = rhi::ShaderStage::Compute; rrs.entry = "RtReflCS"; rrs.name = "rt_refl.cs"; rrs.source = rrSrc;
-        rrs.rayQuery = true;
-        rtReflCs_ = dev.createShader(rrs);
-        if (!rtReflCs_.isNull()) {
-          rhi::PipelineDesc rrp; rrp.cs = rtReflCs_; rrp.name = "rt_refl";
-          rrp.uniformNames = {"RtReflCB"}; rrp.textureNames = {"GBuf", "Src"}; rrp.storageNames = {"RtInst", "RtLights", "LpEm"};
-          rrp.storageRWNames = {"RtReflOut"}; rrp.accelNames = {"SceneTlas"};
-          rtReflPipe_ = dev.createPipeline(rrp);
-        }
-        rtReflCb_ = dev.createBuffer({sizeof(RtReflCB), rhi::BufferUsage::Uniform, true}, nullptr);
-        std::string rrcSrc;
-        if (loadHlsl(hlslDir, "rt_refl_comp.hlsl", rrcSrc)) {
-          rhi::ShaderDesc rrc; rrc.stage = rhi::ShaderStage::Pixel; rrc.entry = "RtReflCompPS"; rrc.name = "rt_refl_comp.ps"; rrc.source = rrcSrc;
-          rtReflCompPs_ = dev.createShader(rrc);
-        }
-        if (!rtReflCompPs_.isNull()) {
-          rhi::PipelineDesc rcpd; rcpd.vs = fsVs_; rcpd.ps = rtReflCompPs_; rcpd.name = "rt_refl_comp";
-          rcpd.layout = {{3, 0}}; rcpd.vertexStride = 12; rcpd.depth = rhi::Format::None;
-          rcpd.uniformNames = {"RtReflCB"}; rcpd.textureNames = {"Src", "GBuf"}; rcpd.storageNames = {"RtReflSrc"};
-          rcpd.color = colorFmt_; rcpd.cull = rhi::CullMode::None;
-          rtReflCompPipe_ = dev.createPipeline(rcpd);
-        }
-      }
-      rtReflReady_ = !rtReflCs_.isNull() && !rtReflPipe_.isNull() && !rtReflCb_.isNull() && !rtReflCompPipe_.isNull();
-      if (!rtReflReady_) debug().report("TOOL-W153", Severity::Warning, "reflexos por raio na GPU indisponiveis (rt_refl.hlsl nao carregou ou o pipeline falhou)");
-    }
-
-    // Light Prism GPU BVH (rt_lightprism.hlsl): compute padrao SEM DXR/RayQuery. Funciona em D3D12, Vulkan e D3D11.
-    lpRtReady_ = false;
-    if (!gl && dev.supportsCompute()) {
-      std::string lpSrc;
-      if (loadHlsl(hlslDir, "rt_lightprism.hlsl", lpSrc)) {
-        rhi::ShaderDesc lps; lps.stage = rhi::ShaderStage::Compute; lps.entry = "RtLightPrismCS"; lps.name = "rt_lightprism.cs"; lps.source = lpSrc;
-        lpRtCs_ = dev.createShader(lps);
-        if (!lpRtCs_.isNull()) {
-          rhi::PipelineDesc lpp; lpp.cs = lpRtCs_; lpp.name = "rt_lightprism";
-          lpp.uniformNames = {"RtReflCB"}; lpp.textureNames = {"GBuf", "Src"};
-          lpp.storageNames = {"BvhNodes", "BvhVerts", "BvhTriMat", "RtLights", "LpEm"};
-          lpp.storageRWNames = {"RtReflOut"};
-          lpRtPipe_ = dev.createPipeline(lpp);
-        }
-        if (rtReflCb_.isNull()) rtReflCb_ = dev.createBuffer({sizeof(RtReflCB), rhi::BufferUsage::Uniform, true}, nullptr);
-        if (rtReflCompPipe_.isNull()) {
-          std::string rrcSrc;
-          if (loadHlsl(hlslDir, "rt_refl_comp.hlsl", rrcSrc)) {
-            rhi::ShaderDesc rrc; rrc.stage = rhi::ShaderStage::Pixel; rrc.entry = "RtReflCompPS"; rrc.name = "rt_refl_comp.ps"; rrc.source = rrcSrc;
-            rtReflCompPs_ = dev.createShader(rrc);
-          }
-          if (!rtReflCompPs_.isNull()) {
-            rhi::PipelineDesc rcpd; rcpd.vs = fsVs_; rcpd.ps = rtReflCompPs_; rcpd.name = "rt_refl_comp";
-            rcpd.layout = {{3, 0}}; rcpd.vertexStride = 12; rcpd.depth = rhi::Format::None;
-            rcpd.uniformNames = {"RtReflCB"}; rcpd.textureNames = {"Src", "GBuf"}; rcpd.storageNames = {"RtReflSrc"};
-            rcpd.color = colorFmt_; rcpd.cull = rhi::CullMode::None;
-            rtReflCompPipe_ = dev.createPipeline(rcpd);
-          }
-        }
-      }
-      lpRtReady_ = !lpRtCs_.isNull() && !lpRtPipe_.isNull() && !rtReflCb_.isNull() && !rtReflCompPipe_.isNull();
-      if (!lpRtReady_) debug().report("TOOL-W154", Severity::Warning, "Light Prism RT na GPU indisponivel (rt_lightprism.hlsl nao carregou ou o pipeline falhou)");
-    }
+    // RT (sunvis, rt_refl, Light Prism RT): criado aqui, ou so quando um efeito de RT ligar (setLazyRt, ver buildRtPipelines).
+    sunVisReady_ = false; rtReflReady_ = false; lpRtReady_ = false; rtPipesBuilt_ = false; rtWarmStarted_ = false;
+    if (!lazyRt_) buildRtPipelines();
 
     // Acumulacao temporal do GI/AO do RT (rt_accum.hlsl): compute independente do backend de raios; sem ele o RT segue como antes.
     rtAccumReady_ = false;
@@ -887,7 +795,9 @@ public:
     }
   }
 
-  bool setLighting(LightRig& rig, const Mat4& view, const Mat4& proj, bool reuse = false) {
+  // reuse = permite cache de sombra por cascata; casterKey = assinatura dos casters SEM a camera (0 = desconhecida);
+  // viewId = vista que chama (Scene/Game dividem os alvos de sombra; adiar so na mesma vista).
+  bool setLighting(LightRig& rig, const Mat4& view, const Mat4& proj, bool reuse = false, u64 casterKey = 0, int viewId = -1) {
     if (!dev_ || !lp_) return false;
     CpuPassScope cpuLighting(dev_, "cpu:lighting");
     const LightFrame& fr = rig.frame();
@@ -920,10 +830,38 @@ public:
     const int res = on ? std::clamp(static_cast<int>(fr.csm.gpu.shadowMapSize), 128, 4096) : shRes_;
     const bool sameLayout = on && res == static_cast<int>(shW_) && count == shadowCount_;
     shadowOn_ = on; shadowCount_ = count;
-    shadowSkip_ = on && reuse && shadowValid_ && sameLayout;
     if (on) ensureShadowTargets(static_cast<u32>(res));
-    for (u32 k = 0; k < count; ++k) cascadeVp_[k] = toTool(fr.csm.gpu.cascades[k].viewProj);
-    dev_->updateBuffer(csmCb_, &fr.csm.gpu, sizeof(LightPrism::CsmGPU));
+    if (!sameLayout || !shadowValid_) for (bool& v : cascadeValid_) v = false;
+    LightPrism::CsmGPU csmGpu = fr.csm.gpu;   // copia: cascata adiada precisa subir a matriz com que foi desenhada
+    // Cache por cascata: refaz so se a matriz (passos do snap de texel) ou o conteudo dos casters mudou.
+    // Adiar (cadencia 1/2/4) so vale na MESMA vista da ultima renderizacao: Scene e Game dividem shColor_ e, com
+    // cameras diferentes, a matriz guardada seria a da outra vista.
+    const bool sameView = viewId >= 0 && viewId == shadowView_;
+    bool anyRender = false;
+    for (u32 k = 0; k < count; ++k) {
+      cascadeVp_[k] = toTool(fr.csm.gpu.cascades[k].viewProj);
+      const LightPrism::CsmCascadeGPU& now = fr.csm.gpu.cascades[k];
+      const bool keyOk = reuse && cascadeValid_[k] && cascadeKey_[k] == casterKey;
+      const bool same = keyOk && std::memcmp(&now.viewProj, &cascadeRendered_[k].viewProj, sizeof now.viewProj) == 0;
+      const u32 cadence = k == 0 ? 1u : (k == 1 ? 2u : 4u);
+      cascadeRender_[k] = !same;
+      if (same) { cascadeAge_[k] = 0; ++stats_.shadowCache.csmCascadesReused; }
+      else if (keyOk && sameView && cascadeAge_[k] + 1 < cadence) {
+        cascadeRender_[k] = false; ++cascadeAge_[k]; ++stats_.shadowCache.csmCascadesDeferred;
+      }
+      if (cascadeRender_[k]) {
+        cascadeRendered_[k] = now; cascadeValid_[k] = true; cascadeKey_[k] = casterKey; cascadeAge_[k] = 0; anyRender = true;
+        cascadeTexel_[k] = now.texelWorldSize;
+        ++stats_.shadowCache.csmCascadesRendered;
+      } else {
+        // shader amostra o mapa com a matriz usada para desenha-lo (viewProj/texel/profundidade; splits seguem os novos)
+        LightPrism::CsmCascadeGPU& c = csmGpu.cascades[k];
+        c.viewProj = cascadeRendered_[k].viewProj; c.texelWorldSize = cascadeRendered_[k].texelWorldSize; c.depthRange = cascadeRendered_[k].depthRange;
+      }
+    }
+    if (on) shadowView_ = viewId;
+    shadowSkip_ = on && !anyRender;
+    dev_->updateBuffer(csmCb_, &csmGpu, sizeof(LightPrism::CsmGPU));
 
     pointCount_ = std::min<u32>(static_cast<u32>(fr.shadowLights.size()), kMaxPointShadowLights);
     pointOn_ = pointCount_ > 0;
@@ -967,6 +905,7 @@ public:
     rtAo_ = fr.rtAo; rtAoRays_ = std::clamp<u32>(fr.rtAoRays, 1u, 32u); rtAoRadius_ = std::max(0.05f, fr.rtAoRadius);
     rtGi_ = fr.rtGi; rtGiRays_ = std::clamp<u32>(fr.rtGiRays, 1u, 16u); rtGiDist_ = std::max(0.5f, fr.rtGiDistance);
     rtLocalShadows_ = fr.rtLocalShadowsGpu;
+    if (lazyRt_ && !rtPipesBuilt_ && (rtSun_ || rtRefl_ || rtAo_ || rtGi_ || rtLocalShadows_)) ensureRtPipelines(false);
     rtSunHas_ = fr.hasSun;
     rtSunColor_ = {fr.sun.color.x, fr.sun.color.y, fr.sun.color.z};
     rtSunIntensity_ = fr.sun.intensity;
@@ -1015,6 +954,9 @@ public:
     aoMethod_ = std::clamp(fr.aoMethod, 0, 1);
     updateProbeGi(view, proj);
     if (giOn_) rtGi_ = false;   // as sondas ja trazem o ceu e a luz rebatida: somar a GI por raio contaria a mesma luz duas vezes
+    // AO por raio so quando nada mais faz AO: GTAO/SSAO ou as sondas ja escurecem os cantos (os mesmos raios seriam pagos duas vezes).
+    rtAoSkipped_ = rtAo_ && (ssaoOn_ || giOn_);
+    if (rtAoSkipped_) rtAo_ = false;
     if (gtaoActive()) {
       const LightPrism::Gtao::GtaoGPU gg = LightPrism::Gtao::MakeGtaoGPU(fr.gtao, w_, h_, proj.m[0][0], proj.m[1][1]);
       dev_->updateBuffer(gtaoCb_, &gg, sizeof gg);
@@ -1037,6 +979,12 @@ public:
   bool probeGiAvailable() const { return giReady_; }
   bool probeGiActive() const { return giOn_; }
   bool rtGiActive() const { return rtGi_; }
+  bool rtAoActive() const { return rtAo_; }               // estado efetivo (apos a regra de AO duplicado)
+  bool rtAoSkipped() const { return rtAoSkipped_; }       // RT AO pedido mas desligado por SSAO/GTAO ou GI por sondas
+  // RT so na vista que importa (foco): false = esta vista nao traca raios neste quadro (Scene e Game visiveis ao mesmo tempo).
+  // Chamar antes de begin(); o padrao e true. rtDispatchCount() conta os dispatches do passe de RT (selftest).
+  void setRtViewActive(bool on) { rtViewActive_ = on; }
+  u32 rtDispatchCount() const { return rtDispatchCount_; }
   bool gtaoActive() const { return ssaoOn_ && aoMethod_ == 0 && gtaoReady_; }
   bool gtaoAvailable() const { return gtaoReady_; }
   // `minAmbient` (0..1) = parte do ambiente da cena que fica em qualquer lugar.
@@ -1056,6 +1004,160 @@ public:
   }
   // A luz volumetrica roda neste quadro (ha feixe de sol, janela ou luz local); usado pelo selftest.
   bool volumetricActive() const { return volOn_; }
+  // ---- RT preguicoso (Q-023) ----
+  // Os shaders de RT (DXC SM 6.5: sunvis, rt_refl; mais rt_lightprism) custam segundos na abertura mesmo com o RT desligado.
+  // Com setLazyRt(true) (editor) o init nao os cria: o 1o quadro com algum efeito de RT ligado aquece os shaders numa thread
+  // (cache em disco do dispositivo) e, quando prontos, os pipelines sao criados aqui (rapido: o shader vem do cache).
+  // Ate la as flags *Ready_ ficam falsas e o RT e simplesmente pulado. Padrao: falso (testes criam tudo no init).
+  void setLazyRt(bool on) { lazyRt_ = on; }
+  bool rtPipelinesBuilt() const { return rtPipesBuilt_; }
+  // block=true: espera o aquecimento e cria na hora (testes). block=false: avanca sem bloquear; chamar todo quadro enquanto o RT esta ligado.
+  void ensureRtPipelines(bool block) {
+    if (!dev_ || rtPipesBuilt_) return;
+    if (!rtWarmStarted_) startRtWarm();
+    if (rtWarmFut_.valid()) {
+      if (!block && rtWarmFut_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+      rtWarmFut_.get();
+    }
+    buildRtPipelines();
+  }
+
+private:
+  // Aquece (compila para o cache) os shaders de RT numa thread. Os ShaderDesc DEVEM ser iguais aos de buildRtPipelines
+  // (nome, entrada, estagio, fonte, rayQuery): a chave do cache e o hash disso. Sem cache o aquecimento nao serve: nao lanca.
+  void startRtWarm() {
+    rtWarmStarted_ = true;
+    const bool gl = dev_->backend() == rhi::Backend::GLES;
+    std::vector<rhi::ShaderDesc> v;
+    auto add = [&](const char* file, rhi::ShaderStage st, const char* entry, const char* name, bool rq) {
+      std::string src;
+      if (!loadHlsl(hlslDir_, file, src)) return;
+      rhi::ShaderDesc d; d.stage = st; d.entry = entry; d.name = name; d.source = std::move(src); d.rayQuery = rq;
+      v.push_back(std::move(d));
+    };
+    if ((dev_->backend() == rhi::Backend::D3D12 || dev_->backend() == rhi::Backend::Vulkan) && dev_->supportsCompute() && dev_->supportsRayTracing()) {
+      add("sunvis.hlsl", rhi::ShaderStage::Compute, "SunVisCS", "sunvis.cs", true);
+      add("sunvis_copy.hlsl", rhi::ShaderStage::Pixel, "SunVisCopyPS", "sunvis.copy.ps", false);
+      add("rt_refl.hlsl", rhi::ShaderStage::Compute, "RtReflCS", "rt_refl.cs", true);
+    }
+    if (!gl && dev_->supportsCompute()) {
+      add("rt_lightprism.hlsl", rhi::ShaderStage::Compute, "RtLightPrismCS", "rt_lightprism.cs", false);
+      add("rt_refl_comp.hlsl", rhi::ShaderStage::Pixel, "RtReflCompPS", "rt_refl_comp.ps", false);
+    }
+    if (v.empty()) return;
+    rhi::IDevice* d = dev_;
+    rtWarmFut_ = std::async(std::launch::async, [d, v = std::move(v)]() {
+      bool any = false;
+      for (const rhi::ShaderDesc& sd : v) any = d->precompileShader(sd) || any;
+      if (any) d->saveShaderCache();
+    });
+  }
+  // Cria shaders e pipelines de RT (sunvis, rt_refl, Light Prism RT). Chamado uma vez: no init (modo normal) ou pelo ensureRtPipelines.
+  void buildRtPipelines() {
+    rtPipesBuilt_ = true;
+    rhi::IDevice& dev = *dev_;
+    const std::string& hlslDir = hlslDir_;
+    const bool gl = dev.backend() == rhi::Backend::GLES;
+    // Visibilidade do sol por raio (sunvis.hlsl, passo 3). So D3D12: o RayQuery precisa do DXC, e no Vulkan o Diligent compila HLSL
+    // com glslang, que nao aceita RaytracingAccelerationStructure (falha de compilacao medida no selftest). Sem ele fica desligada.
+    sunVisReady_ = false;
+    // Ray query (sombra do sol) compila com DXC em D3D12 e Vulkan (SPIR-V); o glslang nao aceita RaytracingAccelerationStructure.
+    if ((dev.backend() == rhi::Backend::D3D12 || dev.backend() == rhi::Backend::Vulkan) && dev.supportsCompute() && dev.supportsRayTracing()) {
+      std::string svSrc;
+      if (loadHlsl(hlslDir, "sunvis.hlsl", svSrc)) {
+        rhi::ShaderDesc sv; sv.stage = rhi::ShaderStage::Compute; sv.entry = "SunVisCS"; sv.name = "sunvis.cs"; sv.source = svSrc;
+        sv.rayQuery = true;   // RayQuery exige SM 6.5 (DXC)
+        sunVisCs_ = dev.createShader(sv);
+        if (!sunVisCs_.isNull()) {
+          rhi::PipelineDesc svp; svp.cs = sunVisCs_; svp.name = "sunvis";
+          svp.uniformNames = {"SunCB"}; svp.textureNames = {"GBuf"}; svp.storageRWNames = {"SunVis"}; svp.accelNames = {"SunTlas"};
+          sunVisPipe_ = dev.createPipeline(svp);
+        }
+        sunVisCb_ = dev.createBuffer({sizeof(SunVisCB), rhi::BufferUsage::Uniform, true}, nullptr);
+        // Passo de copia: buffer -> textura R32F (SunVisMap no pbr). Tela cheia com o VS do SSAO.
+        std::string cpSrc;   // copia em arquivo proprio (sunvis_copy.hlsl): o PS nao carrega os recursos da compute
+        if (loadHlsl(hlslDir, "sunvis_copy.hlsl", cpSrc)) {
+          rhi::ShaderDesc cps; cps.stage = rhi::ShaderStage::Pixel; cps.entry = "SunVisCopyPS"; cps.name = "sunvis.copy.ps"; cps.source = cpSrc;
+          sunVisCopyPs_ = dev.createShader(cps);
+        }
+        if (!sunVisCopyPs_.isNull()) {
+          rhi::PipelineDesc cpd; cpd.vs = fsVs_; cpd.ps = sunVisCopyPs_; cpd.name = "sunvis_copy";
+          cpd.layout = {{3, 0}}; cpd.vertexStride = 12; cpd.depth = rhi::Format::None;
+          cpd.uniformNames = {"SunCB"}; cpd.storageNames = {"SunVisSrc"}; cpd.color = rhi::Format::R8; cpd.cull = rhi::CullMode::None;
+          sunVisCopyPipe_ = dev.createPipeline(cpd);
+        }
+      }
+      sunVisReady_ = !sunVisCs_.isNull() && !sunVisPipe_.isNull() && !sunVisCb_.isNull() && !sunVisCopyPipe_.isNull();
+      if (!sunVisReady_) debug().report("TOOL-W152", Severity::Warning, "sombra do sol por raio indisponivel (sunvis.hlsl nao carregou ou o pipeline falhou)");
+
+      // Reflexos/GI/AO/Sombras Locais por raio na GPU (rt_refl.hlsl + rt_refl_comp.hlsl): DXC SM 6.5 para D3D12 e Vulkan.
+      rtReflReady_ = false;
+      std::string rrSrc;
+      if (loadHlsl(hlslDir, "rt_refl.hlsl", rrSrc)) {
+        rhi::ShaderDesc rrs; rrs.stage = rhi::ShaderStage::Compute; rrs.entry = "RtReflCS"; rrs.name = "rt_refl.cs"; rrs.source = rrSrc;
+        rrs.rayQuery = true;
+        rtReflCs_ = dev.createShader(rrs);
+        if (!rtReflCs_.isNull()) {
+          rhi::PipelineDesc rrp; rrp.cs = rtReflCs_; rrp.name = "rt_refl";
+          rrp.uniformNames = {"RtReflCB"}; rrp.textureNames = {"GBuf", "Src"}; rrp.storageNames = {"RtInst", "RtLights", "LpEm"};
+          rrp.storageRWNames = {"RtReflOut"}; rrp.accelNames = {"SceneTlas"};
+          rtReflPipe_ = dev.createPipeline(rrp);
+        }
+        rtReflCb_ = dev.createBuffer({sizeof(RtReflCB), rhi::BufferUsage::Uniform, true}, nullptr);
+        std::string rrcSrc;
+        if (loadHlsl(hlslDir, "rt_refl_comp.hlsl", rrcSrc)) {
+          rhi::ShaderDesc rrc; rrc.stage = rhi::ShaderStage::Pixel; rrc.entry = "RtReflCompPS"; rrc.name = "rt_refl_comp.ps"; rrc.source = rrcSrc;
+          rtReflCompPs_ = dev.createShader(rrc);
+        }
+        if (!rtReflCompPs_.isNull()) {
+          rhi::PipelineDesc rcpd; rcpd.vs = fsVs_; rcpd.ps = rtReflCompPs_; rcpd.name = "rt_refl_comp";
+          rcpd.layout = {{3, 0}}; rcpd.vertexStride = 12; rcpd.depth = rhi::Format::None;
+          rcpd.uniformNames = {"RtReflCB"}; rcpd.textureNames = {"Src", "GBuf"}; rcpd.storageNames = {"RtReflSrc"};
+          rcpd.color = colorFmt_; rcpd.cull = rhi::CullMode::None;
+          rtReflCompPipe_ = dev.createPipeline(rcpd);
+        }
+      }
+      rtReflReady_ = !rtReflCs_.isNull() && !rtReflPipe_.isNull() && !rtReflCb_.isNull() && !rtReflCompPipe_.isNull();
+      if (!rtReflReady_) debug().report("TOOL-W153", Severity::Warning, "reflexos por raio na GPU indisponiveis (rt_refl.hlsl nao carregou ou o pipeline falhou)");
+    }
+
+    // Light Prism GPU BVH (rt_lightprism.hlsl): compute padrao SEM DXR/RayQuery. Funciona em D3D12, Vulkan e D3D11.
+    lpRtReady_ = false;
+    if (!gl && dev.supportsCompute()) {
+      std::string lpSrc;
+      if (loadHlsl(hlslDir, "rt_lightprism.hlsl", lpSrc)) {
+        rhi::ShaderDesc lps; lps.stage = rhi::ShaderStage::Compute; lps.entry = "RtLightPrismCS"; lps.name = "rt_lightprism.cs"; lps.source = lpSrc;
+        lpRtCs_ = dev.createShader(lps);
+        if (!lpRtCs_.isNull()) {
+          rhi::PipelineDesc lpp; lpp.cs = lpRtCs_; lpp.name = "rt_lightprism";
+          lpp.uniformNames = {"RtReflCB"}; lpp.textureNames = {"GBuf", "Src"};
+          lpp.storageNames = {"BvhNodes", "BvhVerts", "BvhTriMat", "RtLights", "LpEm", "TlasNodes", "BvhInst"};
+          lpp.storageRWNames = {"RtReflOut"};
+          lpRtPipe_ = dev.createPipeline(lpp);
+        }
+        if (rtReflCb_.isNull()) rtReflCb_ = dev.createBuffer({sizeof(RtReflCB), rhi::BufferUsage::Uniform, true}, nullptr);
+        if (rtReflCompPipe_.isNull()) {
+          std::string rrcSrc;
+          if (loadHlsl(hlslDir, "rt_refl_comp.hlsl", rrcSrc)) {
+            rhi::ShaderDesc rrc; rrc.stage = rhi::ShaderStage::Pixel; rrc.entry = "RtReflCompPS"; rrc.name = "rt_refl_comp.ps"; rrc.source = rrcSrc;
+            rtReflCompPs_ = dev.createShader(rrc);
+          }
+          if (!rtReflCompPs_.isNull()) {
+            rhi::PipelineDesc rcpd; rcpd.vs = fsVs_; rcpd.ps = rtReflCompPs_; rcpd.name = "rt_refl_comp";
+            rcpd.layout = {{3, 0}}; rcpd.vertexStride = 12; rcpd.depth = rhi::Format::None;
+            rcpd.uniformNames = {"RtReflCB"}; rcpd.textureNames = {"Src", "GBuf"}; rcpd.storageNames = {"RtReflSrc"};
+            rcpd.color = colorFmt_; rcpd.cull = rhi::CullMode::None;
+            rtReflCompPipe_ = dev.createPipeline(rcpd);
+          }
+        }
+      }
+      lpRtReady_ = !lpRtCs_.isNull() && !lpRtPipe_.isNull() && !rtReflCb_.isNull() && !rtReflCompPipe_.isNull();
+      if (!lpRtReady_) debug().report("TOOL-W154", Severity::Warning, "Light Prism RT na GPU indisponivel (rt_lightprism.hlsl nao carregou ou o pipeline falhou)");
+    }
+
+    dev.saveShaderCache();   // compilacoes novas (primeira vez que o RT liga) vao para o disco
+  }
+public:
   bool rtReflectionsReady() const { return rtReflReady_; }
   bool rtLightPrismReady() const { return lpRtReady_; }
   bool rtLightPrismActive() const { return lpRtActive_; }
@@ -1068,24 +1170,45 @@ public:
   }
 
   // Envia o FlatBvh da Light Prism para a GPU (so reenvia quando `sig` muda: custo 0 em cena estatica).
-  void setLightPrismBvh(const LightPrism::Rt::FlatBvh& flat, const std::vector<RtInstInfo>& triMats, u64 sig) {
+  // `prepVerts4` (opcional): os mesmos vertices ja em xyz0, prontos de um job em segundo plano (evita a conversao na thread principal).
+  void setLightPrismBvh(const LightPrism::Rt::FlatBvh& flat, const std::vector<RtInstInfo>& triMats, u64 sig, const std::vector<f32>* prepVerts4 = nullptr) {
     if (!dev_ || !lpRtReady_) { lpBvhValid_ = false; return; }
     if (flat.Empty() || flat.verts.size() < 9 || triMats.empty()) { lpBvhValid_ = false; lpBvhSig_ = 0; return; }
-    if (lpBvhValid_ && lpBvhSig_ == sig) return;
+    if (lpBvhValid_ && !lpTwoLevel_ && lpBvhSig_ == sig) return;
     const size_t nVerts = flat.verts.size() / 3;
-    std::vector<f32> verts4(nVerts * 4, 0.f);
-    for (size_t i = 0; i < nVerts; ++i) {
-      verts4[i * 4 + 0] = flat.verts[i * 3 + 0];
-      verts4[i * 4 + 1] = flat.verts[i * 3 + 1];
-      verts4[i * 4 + 2] = flat.verts[i * 3 + 2];
+    std::vector<f32> verts4Own;
+    if (!(prepVerts4 && prepVerts4->size() == nVerts * 4)) {
+      verts4Own.assign(nVerts * 4, 0.f);
+      for (size_t i = 0; i < nVerts; ++i) {
+        verts4Own[i * 4 + 0] = flat.verts[i * 3 + 0];
+        verts4Own[i * 4 + 1] = flat.verts[i * 3 + 1];
+        verts4Own[i * 4 + 2] = flat.verts[i * 3 + 2];
+      }
     }
+    const std::vector<f32>& verts4 = verts4Own.empty() ? *prepVerts4 : verts4Own;
+    const u32 capN0 = lpBvhNodesCap_, capV0 = lpBvhVertsCap_, capM0 = lpBvhMatsCap_;
     const bool okN = ensureBuffer(lpBvhNodes_, lpBvhNodesCap_, flat.nodes.size(), sizeof(LightPrism::Rt::BvhNode));
     const bool okV = ensureBuffer(lpBvhVerts_, lpBvhVertsCap_, nVerts, sizeof(f32) * 4);
     const bool okM = ensureBuffer(lpBvhMats_, lpBvhMatsCap_, triMats.size(), sizeof(RtInstInfo));
-    if (okN && okV && okM) {
-      dev_->updateBuffer(lpBvhNodes_, flat.nodes.data(), flat.nodes.size() * sizeof(LightPrism::Rt::BvhNode));
-      dev_->updateBuffer(lpBvhVerts_, verts4.data(), verts4.size() * sizeof(f32));
-      dev_->updateBuffer(lpBvhMats_, triMats.data(), triMats.size() * sizeof(RtInstInfo));
+    // Caminho plano = TLAS de uma folha + uma instancia identidade com material por triangulo: o shader e um so.
+    LightPrism::Rt::BvhNode wrapNode{};
+    for (int c = 0; c < 3; ++c) { wrapNode.bmin[c] = flat.nodes[0].bmin[c]; wrapNode.bmax[c] = flat.nodes[0].bmax[c]; }
+    wrapNode.count = 1u;
+    LightPrism::Rt::TlInst wrapInst{};
+    wrapInst.w2o[0] = wrapInst.w2o[5] = wrapInst.w2o[10] = 1.f;
+    wrapInst.flags = LightPrism::Rt::kTlPerTri;
+    const bool okW = ensureBuffer(lpTlasNodes_, lpTlasCap_, 1, sizeof(LightPrism::Rt::BvhNode)) && ensureBuffer(lpInst_, lpInstCap_, 1, sizeof(LightPrism::Rt::TlInst));
+    if (okN && okV && okM && okW) {
+      // Veio do modo de dois niveis: o conteudo dos buffers e de outro formato, entao reenvia tudo (o espelho tambem e outro).
+      const bool fromTwoLevel = lpTwoLevel_;
+      lpTwoLevel_ = false;
+      // Buffer recriado = envio inteiro; senao so os blocos que mudaram (ver uploadChanged).
+      uploadChanged(lpBvhNodes_, lpMirrorNodes_, flat.nodes.data(), flat.nodes.size() * sizeof(LightPrism::Rt::BvhNode), fromTwoLevel || capN0 != lpBvhNodesCap_);
+      uploadChanged(lpBvhVerts_, lpMirrorVerts_, verts4.data(), verts4.size() * sizeof(f32), fromTwoLevel || capV0 != lpBvhVertsCap_);
+      uploadChanged(lpBvhMats_, lpMirrorMats_, triMats.data(), triMats.size() * sizeof(RtInstInfo), fromTwoLevel || capM0 != lpBvhMatsCap_);
+      dev_->updateBuffer(lpTlasNodes_, &wrapNode, sizeof wrapNode);   // 32 e 96 bytes por envio: mais barato que comparar
+      dev_->updateBuffer(lpInst_, &wrapInst, sizeof wrapInst);
+      lpMirrorTlas_.clear(); lpMirrorInst_.clear();
       lpBvhValid_ = true; lpBvhSig_ = sig;
       // Lista de emissores (triangulos com emissao) na mesma ordem das folhas: alimenta a amostragem direta de luz do GI.
       std::vector<RtEmTri> em;
@@ -1103,6 +1226,50 @@ public:
       lpBvhValid_ = false; lpBvhSig_ = 0;
     }
   }
+  // BVH de dois niveis (TLAS por instancia + BLAS por malha, ver LightPrism/Rt/TwoLevel.hpp). A BLAS (nos e triangulos, concatenadas)
+  // so sobe quando `blasGen` muda e so do primeiro elemento sujo ate o fim; TLAS e instancias (pequenos) sobem so nos blocos que mudaram.
+  // O material vem da instancia: `BvhTriMat` fica como um buffer de 1 elemento (o shader exige o slot ligado).
+  struct LpTwoLevelUpload {
+    const LightPrism::Rt::BvhNode* blasNodes = nullptr; size_t blasNodeCount = 0;
+    const f32* blasVerts4 = nullptr; size_t blasTriCount = 0;       // 12 floats por triangulo (3 x xyz0)
+    u64 blasGen = 0; size_t blasDirtyNode = 0, blasDirtyTri = 0;    // a partir de onde mudou (so vale com blasGen novo)
+    const LightPrism::Rt::BvhNode* tlasNodes = nullptr; size_t tlasNodeCount = 0;
+    const LightPrism::Rt::TlInst* inst = nullptr; size_t instCount = 0;
+  };
+  bool setLightPrismTwoLevel(const LpTwoLevelUpload& up, u64 sig) {
+    if (!dev_ || !lpRtReady_) { lpBvhValid_ = false; return false; }
+    if (up.blasNodeCount == 0 || up.blasTriCount == 0 || up.tlasNodeCount == 0 || up.instCount == 0) { lpBvhValid_ = false; lpBvhSig_ = 0; return false; }
+    if (lpBvhValid_ && lpTwoLevel_ && lpBvhSig_ == sig) return true;
+    const u32 capN0 = lpBvhNodesCap_, capV0 = lpBvhVertsCap_, capM0 = lpBvhMatsCap_, capT0 = lpTlasCap_, capI0 = lpInstCap_;
+    const bool ok = ensureBuffer(lpBvhNodes_, lpBvhNodesCap_, up.blasNodeCount, sizeof(LightPrism::Rt::BvhNode)) &&
+                    ensureBuffer(lpBvhVerts_, lpBvhVertsCap_, up.blasTriCount * 3u, sizeof(f32) * 4) &&
+                    ensureBuffer(lpBvhMats_, lpBvhMatsCap_, 1, sizeof(RtInstInfo)) &&
+                    ensureBuffer(lpTlasNodes_, lpTlasCap_, up.tlasNodeCount, sizeof(LightPrism::Rt::BvhNode)) &&
+                    ensureBuffer(lpInst_, lpInstCap_, up.instCount, sizeof(LightPrism::Rt::TlInst));
+    if (!ok) { lpBvhValid_ = false; lpBvhSig_ = 0; return false; }
+    const bool freshMode = !lpTwoLevel_ || !lpBvhValid_;   // veio do plano (ou do nada): o conteudo dos buffers e de outro formato
+    if (freshMode || capM0 != lpBvhMatsCap_) {
+      const RtInstInfo zero{};
+      dev_->updateBuffer(lpBvhMats_, &zero, sizeof zero);
+    }
+    constexpr size_t kNodeB = sizeof(LightPrism::Rt::BvhNode), kTriB = sizeof(f32) * 12;
+    const bool blasFull = freshMode || capN0 != lpBvhNodesCap_ || capV0 != lpBvhVertsCap_;
+    if (blasFull) {
+      dev_->updateBuffer(lpBvhNodes_, up.blasNodes, up.blasNodeCount * kNodeB);
+      dev_->updateBuffer(lpBvhVerts_, up.blasVerts4, up.blasTriCount * kTriB);
+    } else if (up.blasGen != lpBlasGen_) {
+      if (up.blasDirtyNode < up.blasNodeCount) dev_->updateBufferRange(lpBvhNodes_, up.blasDirtyNode * kNodeB, up.blasNodes + up.blasDirtyNode, (up.blasNodeCount - up.blasDirtyNode) * kNodeB);
+      if (up.blasDirtyTri < up.blasTriCount) dev_->updateBufferRange(lpBvhVerts_, up.blasDirtyTri * kTriB, up.blasVerts4 + up.blasDirtyTri * 12, (up.blasTriCount - up.blasDirtyTri) * kTriB);
+    }
+    lpBlasGen_ = up.blasGen;
+    if (freshMode) { lpMirrorNodes_.clear(); lpMirrorNodes_.shrink_to_fit(); lpMirrorVerts_.clear(); lpMirrorVerts_.shrink_to_fit(); lpMirrorMats_.clear(); }
+    // Buffer recriado ou vindo do modo plano = envio inteiro; senao so os blocos de 64 KB diferentes do ultimo envio.
+    uploadChanged(lpTlasNodes_, lpMirrorTlas_, up.tlasNodes, up.tlasNodeCount * kNodeB, freshMode || capT0 != lpTlasCap_);
+    uploadChanged(lpInst_, lpMirrorInst_, up.inst, up.instCount * sizeof(LightPrism::Rt::TlInst), freshMode || capI0 != lpInstCap_);
+    lpTwoLevel_ = true; lpBvhValid_ = true; lpBvhSig_ = sig;
+    return true;
+  }
+  bool lightPrismTwoLevel() const { return lpTwoLevel_ && lpBvhValid_; }
   bool shadowsActive() const { return shadowOn_; }
   // Testes e depuracao do GI do Light Prism: numero de triangulos emissores enviados e chave da amostragem direta.
   u32 lpEmitterCount() const { return lpEmCount_; }
@@ -1555,8 +1722,9 @@ public:
     std::array<std::array<bool, kMaxPointShadowFaces>, kMaxPointShadowLights> pointFaceDirty{};
     std::array<std::array<PointFaceSignature, kMaxPointShadowFaces>, kMaxPointShadowLights> pointFaceSignatures{};
     for (u32 k = 0; k < shadowCount_ && shadowOn_ && !shadowSkip_; ++k) {
+      if (!cascadeRender_[k]) continue;   // cascata reaproveitada/adiada: mantem o mapa anterior
       csmFrustums[k] = render::frustumFromViewProj(cascadeVp_[k].m, dev_->backend() != rhi::Backend::GLES);
-      buildShadowQueue(csmQueues_[k], csmFrustums[k], true, shadowCasters_);
+      buildShadowQueue(csmQueues_[k], csmFrustums[k], true, shadowCasters_, true, cascadeTexel_[k]);
     }
 
     for (u32 i = 0; i < pointCount_ && pointOn_; ++i) {
@@ -1621,6 +1789,7 @@ public:
       render::PassTimer timer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::CsmShadow)]};
       GpuZoneScope gpuZone(dev_, "shadow");   // tempo de GPU (CSM + pontual somam no mesmo nome)
       for (u32 k = 0; k < shadowCount_; ++k) {
+        if (!cascadeRender_[k]) continue;
         bool emSh = false;
         if (emShadows) {
           render::EmView shView = emCamView;
@@ -1778,13 +1947,13 @@ public:
     softWanted = softWanted && !gbuf_.isNull();
     // Roteamento dos backends de RT na GPU: Auto (DXR -> Light Prism GPU), Light Prism GPU BVH, DXR/Vulkan RayQuery, ou Hybrid (DXR + Light Prism).
     const bool dxrScreenAvail = (rtBackend_ != 1) && dev_->supportsRayTracing() && rtReflReady_ && !tlas_.isNull() && !rtInstBuf_.isNull();
-    const bool lpScreenAvail = lpRtReady_ && lpBvhValid_ && !lpBvhNodes_.isNull() && !lpBvhVerts_.isNull() && !lpBvhMats_.isNull();
+    const bool lpScreenAvail = lpRtReady_ && lpBvhValid_ && !lpBvhNodes_.isNull() && !lpBvhVerts_.isNull() && !lpBvhMats_.isNull() && !lpTlasNodes_.isNull() && !lpInst_.isNull();
     const bool useHybrid = (rtBackend_ == 3) && dxrScreenAvail && lpScreenAvail;
     const bool useDxr = !useHybrid && (rtBackend_ == 2 || (rtBackend_ == 0 && dxrScreenAvail)) && dxrScreenAvail;
     const bool useLp = !useHybrid && !useDxr && (rtBackend_ == 1 || rtBackend_ == 0) && lpScreenAvail;
     const bool anyScreenRtEffect = rtRefl_ || rtGi_ || rtAo_ || (rtLocalShadows_ && rtLocalLightCount_ > 0) || (useLp && rtSun_);
     const bool sunVisWanted = sunVisActive_;
-    const bool rtScreenWanted = anyScreenRtEffect && (useHybrid || useDxr || useLp) && !rtLightsBuf_.isNull() && !cam_.ortho && !gbuf_.isNull() && !ssr_.isNull();
+    const bool rtScreenWanted = rtViewActive_ && anyScreenRtEffect && (useHybrid || useDxr || useLp) && !rtLightsBuf_.isNull() && !cam_.ortho && !gbuf_.isNull() && !ssr_.isNull();
     softReady_ = false;
     if (ssaoOn_ || softWanted || ssrOn_ || sunVisWanted || rtScreenWanted || volOn_ || mvOn_ || giOn_) {   // o SSR, o RT, a luz volumetrica e a velocidade tambem precisam do GBuf deste quadro
       planQueuedBatches(renderQueues_.prepass, prepassItemsScratch_, prepassPlan_, [&](u32 index) {
@@ -2107,7 +2276,7 @@ public:
     // Passe unificado de RT (DXR, Light Prism GPU BVH ou Hibrido DXR+LightPrism) + denoiser bilateral + SSR antes das particulas.
     rtReflActive_ = false; lpRtActive_ = false; rtAccumUsed_ = false;
     const bool rtScreenNow = rtScreenWanted && softReady_;
-    const bool ssrNow = !rtRefl_ && ssrOn_ && softReady_ && !ssr_.isNull();
+    const bool ssrNow = (!rtRefl_ || !rtViewActive_) && ssrOn_ && softReady_ && !ssr_.isNull();   // vista sem RT cai no SSR
     if (rtScreenNow && useHybrid) {
       // Modo Hibrido: DXR trata Reflexos (bit 0) e Sombra do Sol; Light Prism GPU BVH trata GI + AO + Sombras Locais (bits 1|2|3).
       const u32 dxrFlags = rtRefl_ ? 1u : 0u;
@@ -2489,8 +2658,7 @@ private:
   }
 
   void buildShadowQueue(ShadowQueue& queue, const render::Frustum& frustum, bool csm,
-                       const std::vector<const Draw*>& casters, bool appendInstances = true) {
-    (void)csm;
+                       const std::vector<const Draw*>& casters, bool appendInstances = true, f32 texelWorld = 0.f) {
     shadowItemsScratch_.clear();
     shadowDrawsScratch_.clear();
     queue.orderedDraws.clear();
@@ -2501,6 +2669,8 @@ private:
     shadowDrawsScratch_.reserve(n);
     for (size_t i = 0; i < n; ++i) {
       if (!render::sphereInFrustumSides(frustum, shadowCasterBounds_[i])) continue;
+      // CSM: caster menor que 1 texel da cascata nao deixa sombra visivel (so vale com bounds validos)
+      if (csm && texelWorld > 0.f && shadowCasterBounds_[i].valid && shadowCasterBounds_[i].radius * 2.f < texelWorld) continue;
       shadowDrawsScratch_.push_back(casters[i]);
     }
     planQueuedBatches(shadowDrawsScratch_, shadowItemsScratch_, queue.plan, [csm](const Draw* d) {
@@ -2741,6 +2911,7 @@ private:
   // Passe unificado de RT na GPU (useLightPrism=false -> DXR/RayQuery; useLightPrism=true -> Light Prism GPU BVH).
   // Suporta escala de resolucao (Full/Half/Quarter) e denoiser matematico bilateral (depth + normal edge-aware).
   void dispatchRtPass(const Mat4& view, rhi::TextureId srcTex, rhi::TextureId dstTex, bool useLightPrism, u32 flags) {
+    ++rtDispatchCount_;
     const u32 div = (rtScale_ == 2) ? 4u : ((rtScale_ == 1) ? 2u : 1u);
     const u32 rtW = std::max(1u, (w_ + div - 1u) / div);
     const u32 rtH = std::max(1u, (h_ + div - 1u) / div);
@@ -2762,7 +2933,9 @@ private:
       cb.fwd[k] = -view.m[k][2];
     }
     // Bit 5 (32): amostragem direta de emissor no GI (Light Prism e DXR usam a mesma lista de emissores).
-    cb.eye[0] = cam_.eye.x; cb.eye[1] = cam_.eye.y; cb.eye[2] = cam_.eye.z; cb.eye[3] = static_cast<f32>(flags | (rtGiDirect_ ? 32u : 0u));
+    // Bits 64/128 (so DXR, GI): acerto por tras = preto. Opt-in por TOOL_RT_DXR_BACKFACE=1 (sentido normal) ou 2 (invertido): a convencao de face frontal do DXR varia com o backend e nao foi medida.
+    static const u32 dxrBackface = [] { const char* e = std::getenv("TOOL_RT_DXR_BACKFACE"); return e && e[0] == '1' ? 64u : (e && e[0] == '2' ? 192u : 0u); }();
+    cb.eye[0] = cam_.eye.x; cb.eye[1] = cam_.eye.y; cb.eye[2] = cam_.eye.z; cb.eye[3] = static_cast<f32>(flags | (rtGiDirect_ ? 32u : 0u) | (useLightPrism ? 0u : dxrBackface));
     cb.right[3] = projNoRev.m[0][0];
     cb.up[3] = projNoRev.m[1][1];
     cb.fwd[3] = rtReflMaxDist_;
@@ -2796,6 +2969,8 @@ private:
       cl->setStorage(2, lpBvhMats_);
       cl->setStorage(3, rtLightsBuf_);
       cl->setStorage(4, lpEmBuf_);
+      cl->setStorage(5, lpTlasNodes_);
+      cl->setStorage(6, lpInst_);
       cl->setStorageRW(0, rtReflBuf_);
     } else {
       cl->setPipeline(rtReflPipe_);
@@ -3749,6 +3924,8 @@ private:
 
   void release() {
     if (!dev_) return;
+    if (rtWarmFut_.valid()) rtWarmFut_.wait();   // o std::async nao pode sobreviver ao dispositivo
+    rtPipesBuilt_ = false; rtWarmStarted_ = false;
     fsr_.release(); fsrOk_ = false; fsrActive_ = false; fsrWant_ = false; fsr4_ = {}; fsr4Use_ = fsr4Wanted_ = fsr4Ran_ = false;
     releaseTargetCaches();
     releaseImports();
@@ -3789,7 +3966,7 @@ private:
                     &volMarchPs_, &volBlurPs_, &volApplyPs_, &volMarchPipe_, &volBlurPipe_, &volApplyPipe_, &volCb_,
                     &skyPs_, &skyPipe_, &skyCb_, &sunVisCs_, &sunVisPipe_, &sunVisCb_, &sunVisBuf_, &sunVisCopyPs_, &sunVisCopyPipe_,
                     &rtReflCs_, &rtReflPipe_, &rtReflCb_, &rtReflBuf_, &rtReflCompPs_, &rtReflCompPipe_, &rtInstBuf_, &rtLightsBuf_,
-                    &lpRtCs_, &lpRtPipe_, &lpBvhNodes_, &lpBvhVerts_, &lpBvhMats_, &lpEmBuf_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
+                    &lpRtCs_, &lpRtPipe_, &lpBvhNodes_, &lpBvhVerts_, &lpBvhMats_, &lpTlasNodes_, &lpInst_, &lpEmBuf_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     for (auto& v : rtAccum_) { for (int i = 0; i < 2; ++i) for (auto* h : {&v.color[i], &v.meta[i]}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; } v = RtAccumView{}; }
     for (auto* h : {&rtAccumCs_, &rtAccumPipe_, &rtAccumCb_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     rtAccumReady_ = false; rtAccumUsed_ = false;
@@ -3797,7 +3974,7 @@ private:
     sunVisActive_ = false;
     rtReflReady_ = false; rtReflActive_ = false; lpRtReady_ = false; lpRtActive_ = false; lpBvhValid_ = false; lpBvhSig_ = 0; lpEmValid_ = false; lpEmSig_ = 0;
     rtRefl_ = false; rtAo_ = false; rtGi_ = false; rtLocalShadows_ = false;
-    rtReflCap_ = 0; rtInstCap_ = 0; rtInstSig_ = 0; rtLightsCap_ = 0; lpBvhNodesCap_ = lpBvhVertsCap_ = lpBvhMatsCap_ = 0; lpEmCap_ = lpEmCount_ = 0; rtLocalLightCount_ = 0; rtInstCpu_.clear(); rtLightsCpu_.clear();
+    rtReflCap_ = 0; rtInstCap_ = 0; rtInstSig_ = 0; rtLightsCap_ = 0; lpBvhNodesCap_ = lpBvhVertsCap_ = lpBvhMatsCap_ = lpTlasCap_ = lpInstCap_ = 0; lpTwoLevel_ = false; lpBlasGen_ = 0; lpMirrorNodes_.clear(); lpMirrorVerts_.clear(); lpMirrorMats_.clear(); lpMirrorTlas_.clear(); lpMirrorInst_.clear(); lpEmCap_ = lpEmCount_ = 0; rtLocalLightCount_ = 0; rtInstCpu_.clear(); rtLightsCpu_.clear();
     partCap_ = 0; partReady_ = false; pdraws_.clear(); partCpu_.clear();
     gtaoReady_ = giReady_ = giWanted_ = giHas_ = giOn_ = false; aoMethod_ = 0; giCap_ = 0; giTex_ = kNullHandle;
     fxaaReady_ = false;
@@ -3842,9 +4019,13 @@ private:
   // Passe unificado de RT na GPU (DXR/RayQuery + Light Prism GPU BVH + Hibrido + Denoiser Bilateral + Escala de Resolucao).
   bool rtRefl_ = false, rtReflReady_ = false, rtReflActive_ = false, rtSunHas_ = false;
   bool lpRtReady_ = false, lpRtActive_ = false, lpBvhValid_ = false;
+  bool lazyRt_ = false, rtPipesBuilt_ = false, rtWarmStarted_ = false;   // RT preguicoso (ver setLazyRt)
+  std::future<void> rtWarmFut_;
   bool rtAo_ = false, rtGi_ = false, rtLocalShadows_ = false, rtDenoise_ = true;
   int rtBackend_ = 0, rtScale_ = 0;
   bool rtTemporal_ = false, rtAccumUsed_ = false, rtAccumReady_ = false;
+  bool rtAoSkipped_ = false, rtViewActive_ = true;
+  u32 rtDispatchCount_ = 0;
   f32 rtTemporalAlpha_ = 0.1f;
   // Acumulacao temporal do RT: cbuffer igual a rt_accum.hlsl e a historia por vista (Scene/Game): saida acumulada e metadados
   // (profundidade, contagem, gbuf.xy) em ping-pong. Reset: ver recordRtAccum.
@@ -3887,8 +4068,29 @@ private:
   bool rtGiDirect_ = rtGiDirectFromEnv();
   bool rtDxrNee_ = false;   // ultimo passe DXR usou a amostragem direta de emissor (ver rtDxrDirectEmitters)
   rhi::BufferId lpBvhNodes_, lpBvhVerts_, lpBvhMats_;
+  rhi::BufferId lpTlasNodes_, lpInst_;   // TLAS e instancias (sempre ligados; no modo plano sao 1 folha e 1 instancia)
   u32 rtInstCap_ = 0, rtLightsCap_ = 0, rtReflCap_ = 0;
-  u32 lpBvhNodesCap_ = 0, lpBvhVertsCap_ = 0, lpBvhMatsCap_ = 0;
+  u32 lpBvhNodesCap_ = 0, lpBvhVertsCap_ = 0, lpBvhMatsCap_ = 0, lpTlasCap_ = 0, lpInstCap_ = 0;
+  bool lpTwoLevel_ = false;   // o conteudo atual dos buffers da BVH e de dois niveis (senao plano)
+  u64 lpBlasGen_ = 0;         // geracao das BLAS ja enviadas
+  std::vector<u8> lpMirrorTlas_, lpMirrorInst_;
+  // Copia na CPU do ultimo envio da BVH do Light Prism: um Refit mantem tamanho e ordem, entao so os blocos que mudaram sobem.
+  std::vector<u8> lpMirrorNodes_, lpMirrorVerts_, lpMirrorMats_;
+  // Envia so os blocos de 64 KB diferentes do ultimo envio. Com 100 mil instancias e um objeto andando, a BVH inteira (~30 MB)
+  // custava ~10 ms por atualizacao no PCIe x4 da RX 6500 XT; o Refit muda poucos blocos (folhas do objeto e o caminho ate a raiz).
+  void uploadChanged(rhi::BufferId buf, std::vector<u8>& mirror, const void* data, size_t bytes, bool full) {
+    const u8* src = static_cast<const u8*>(data);
+    if (full || mirror.size() != bytes) { dev_->updateBuffer(buf, data, bytes); mirror.assign(src, src + bytes); return; }
+    constexpr size_t kChunk = 64u * 1024u;
+    auto flush = [&](size_t a, size_t e) { dev_->updateBufferRange(buf, a, src + a, e - a); std::memcpy(mirror.data() + a, src + a, e - a); };
+    size_t run = SIZE_MAX;
+    for (size_t off = 0; off < bytes; off += kChunk) {
+      const bool diff = std::memcmp(mirror.data() + off, src + off, std::min(kChunk, bytes - off)) != 0;
+      if (diff && run == SIZE_MAX) run = off;
+      else if (!diff && run != SIZE_MAX) { flush(run, off); run = SIZE_MAX; }
+    }
+    if (run != SIZE_MAX) flush(run, bytes);
+  }
   u64 lpBvhSig_ = 0;
   rhi::ShaderId rtReflCs_, rtReflCompPs_, lpRtCs_;
   rhi::PipelineId rtReflPipe_, rtReflCompPipe_, lpRtPipe_;
@@ -4158,6 +4360,13 @@ private:
   u32 shadowCount_ = 0;
   bool shadowOn_ = false, open_ = false, shadowSkip_ = false, shadowValid_ = false;
   Mat4 cascadeVp_[LightPrism::kMaxCsmCascades];
+  // Cache por cascata (ver setLighting): ultimo viewProj/texel/profundidade desenhados, chave dos casters, idade (adiadas)
+  LightPrism::CsmCascadeGPU cascadeRendered_[LightPrism::kMaxCsmCascades]{};
+  u64 cascadeKey_[LightPrism::kMaxCsmCascades]{};
+  u32 cascadeAge_[LightPrism::kMaxCsmCascades]{};
+  f32 cascadeTexel_[LightPrism::kMaxCsmCascades]{};
+  bool cascadeValid_[LightPrism::kMaxCsmCascades]{}, cascadeRender_[LightPrism::kMaxCsmCascades]{};
+  int shadowView_ = -1;
   std::string lastError_;
   Camera cam_; Vec3 clear_; f32 clearAlpha_ = 1.f; f32 cam_zNear_ = 0.1f, cam_zFar_ = 100.f;
   std::vector<Draw> draws_;

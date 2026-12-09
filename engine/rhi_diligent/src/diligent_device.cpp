@@ -5,6 +5,10 @@
 #include "RenderDevice.h"
 #include "SwapChain.h"
 #include "NativeWindow.h"
+#include "DataBlobImpl.hpp"
+#if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
+#include "RenderStateCache.h"
+#endif
 
 #if TOOL_HAS_VULKAN
 #include <vulkan/vulkan.h> // os headers *Vk.h do Diligent usam VkImage/VkDevice sem incluir este arquivo
@@ -33,6 +37,11 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <atomic>
 #include <unordered_map>
 
 namespace tool::rhi {
@@ -112,6 +121,16 @@ public:
   static constexpr dl::Uint64 kMaxFramesInFlight = 2;
   dl::RefCntAutoPtr<dl::IFence> frameFence_;
   dl::Uint64 frameFenceValue_ = 0;
+  // Cache de shaders/PSOs em disco (IRenderStateCache). Vulkan e D3D12 so; GL/D3D11 compilam como antes.
+  // Suba kShaderCacheVersion ao mudar o formato do que entra no cache (a fonte HLSL ja faz parte da chave de cada objeto).
+  static constexpr dl::Uint32 kShaderCacheVersion = 1;
+#if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
+  dl::RefCntAutoPtr<dl::IRenderStateCache> stateCache_;
+#endif
+  std::string cachePath_;
+  std::atomic<int> cacheMiss_{0};   // compilacoes novas desde o ultimo save: so grava em disco se houve
+  std::mutex warmMu_;
+  std::vector<dl::RefCntAutoPtr<dl::IShader>> warm_;   // shaders aquecidos em segundo plano; o cache so guarda referencia fraca
   std::string adapter;
   std::vector<std::string> tlasInstNames_;
   dl::RefCntAutoPtr<dl::IBuffer> tlasInstBuf_, tlasScratchBuf_, blasScratchBuf_;
@@ -123,6 +142,11 @@ public:
   // Com a swapchain na janela principal do editor (UI no Diligent), a troca de API cria a nova swapchain na MESMA janela logo
   // depois: se a anterior ainda estivesse viva (DXGI), o Vulkan falhava com ERROR_FORMAT_NOT_SUPPORTED.
   ~DiligentDevice() override {
+    saveShaderCache();
+    { std::lock_guard<std::mutex> g(warmMu_); warm_.clear(); }
+#if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
+    stateCache_.Release();
+#endif
     if (ctx) { ctx->Flush(); ctx->WaitForIdle(); ctx->InvalidateState(); }
     for (auto& s : gpuSlots_) { s.samples.clear(); s.used = 0; }
     externalNudge.Release();
@@ -326,10 +350,80 @@ public:
     ctx->UpdateTexture(tex, mip, face, box, sub, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
   }
 
-  // Compila o shader a partir do HLSL (ou GLSL) em d.source. Bytecode pre-compilado ainda nao e suportado.
-  ShaderId createShader(const ShaderDesc& d) override {
-    if (d.source.empty()) { debug().report("TOOL-E132", Severity::Error, "shader sem codigo-fonte HLSL (bytecode pre-compilado ainda nao suportado)"); return kNullHandle; }
-    dl::ShaderCreateInfo ci;
+  // ---- cache de shaders/PSOs ----
+  // Abre (ou cria) o cache em %LOCALAPPDATA%\\ToolEngine\\shadercache\\<api>_v<versao>_<diligent>.bin e carrega o arquivo.
+  // Arquivo ausente, de outra versao ou corrompido: Load falha e tudo compila normalmente. TOOL_SHADER_CACHE=0 desliga.
+  void initShaderCache() {
+#if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
+    if (kind != Backend::Vulkan && kind != Backend::D3D12) return;
+    if (const char* off = std::getenv("TOOL_SHADER_CACHE")) if (off[0] == '0') return;
+    dl::RenderStateCacheCreateInfo ci;
+    ci.pDevice = device;
+    ci.LogLevel = dl::RENDER_STATE_CACHE_LOG_LEVEL_NORMAL;
+    dl::CreateRenderStateCache(ci, &stateCache_);
+    if (!stateCache_) return;
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path dir;
+    if (const char* la = std::getenv("LOCALAPPDATA")) dir = fs::path(la) / "ToolEngine" / "shadercache";
+    else dir = fs::path("shadercache");   // sem LOCALAPPDATA (Linux): pasta ao lado do exe/cwd
+    fs::create_directories(dir, ec);
+    cachePath_ = (dir / (std::string(kind == Backend::D3D12 ? "d3d12" : "vulkan") + "_v" + std::to_string(kShaderCacheVersion) + "_" + std::to_string(DILIGENT_API_VERSION) + ".bin")).string();
+    std::ifstream f(cachePath_, std::ios::binary | std::ios::ate);
+    if (!f) return;
+    const std::streamsize n = f.tellg();
+    if (n <= 0) return;
+    std::vector<char> buf(static_cast<size_t>(n));
+    f.seekg(0); f.read(buf.data(), n);
+    if (!f) return;
+    auto blob = dl::DataBlobImpl::Create(buf.size(), buf.data());
+    if (!stateCache_->Load(blob, kShaderCacheVersion, true)) stateCache_->Reset();   // invalido: comeca vazio
+#endif
+  }
+  // Grava o cache se houve compilacao nova. Escreve num .tmp e renomeia: um crash no meio nao corrompe o arquivo bom.
+  void saveShaderCache() override {
+#if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
+    if (!stateCache_ || cachePath_.empty() || cacheMiss_.exchange(0) == 0) return;
+    dl::RefCntAutoPtr<dl::IDataBlob> blob;
+    if (!stateCache_->WriteToBlob(kShaderCacheVersion, &blob) || !blob || blob->GetSize() == 0) return;
+    const std::string tmp = cachePath_ + ".tmp";
+    {
+      std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+      if (!o) return;
+      o.write(static_cast<const char*>(blob->GetConstDataPtr()), static_cast<std::streamsize>(blob->GetSize()));
+      if (!o) return;
+    }
+    std::error_code ec;
+    std::filesystem::rename(tmp, cachePath_, ec);
+    if (ec) { std::filesystem::remove(cachePath_, ec); std::filesystem::rename(tmp, cachePath_, ec); }   // Windows nao sobrescreve em alguns casos
+#endif
+  }
+  // Cria o shader pelo cache (se houver); se o cache falhar, cai no CreateShader direto.
+  dl::RefCntAutoPtr<dl::IShader> makeShader(const dl::ShaderCreateInfo& ci) {
+    dl::RefCntAutoPtr<dl::IShader> s;
+#if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
+    if (stateCache_ && !stateCache_->CreateShader(ci, &s)) ++cacheMiss_;
+#endif
+    if (!s) device->CreateShader(ci, &s);
+    return s;
+  }
+  dl::RefCntAutoPtr<dl::IPipelineState> makeGraphicsPso(const dl::GraphicsPipelineStateCreateInfo& ci) {
+    dl::RefCntAutoPtr<dl::IPipelineState> p;
+#if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
+    if (stateCache_ && !stateCache_->CreateGraphicsPipelineState(ci, &p)) ++cacheMiss_;
+#endif
+    if (!p) device->CreateGraphicsPipelineState(ci, &p);
+    return p;
+  }
+  dl::RefCntAutoPtr<dl::IPipelineState> makeComputePso(const dl::ComputePipelineStateCreateInfo& ci) {
+    dl::RefCntAutoPtr<dl::IPipelineState> p;
+#if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
+    if (stateCache_ && !stateCache_->CreateComputePipelineState(ci, &p)) ++cacheMiss_;
+#endif
+    if (!p) device->CreateComputePipelineState(ci, &p);
+    return p;
+  }
+  static void fillShaderCI(const ShaderDesc& d, dl::ShaderCreateInfo& ci) {
     ci.Desc.Name = d.name.empty() ? "tool shader" : d.name.c_str();
     ci.Desc.ShaderType = d.stage == ShaderStage::Vertex ? dl::SHADER_TYPE_VERTEX : d.stage == ShaderStage::Pixel ? dl::SHADER_TYPE_PIXEL : dl::SHADER_TYPE_COMPUTE;
     ci.Desc.UseCombinedTextureSamplers = !d.separateSamplers;
@@ -343,8 +437,28 @@ public:
       ci.HLSLVersion.Major = 6; ci.HLSLVersion.Minor = 5;
       ci.ShaderCompiler = dl::SHADER_COMPILER_DXC;
     }
+  }
+  // Pode rodar em outra thread: so usa o cache (com mutex proprio) e o device (livre de thread no Diligent); nao mexe em ids_/objs_.
+  bool precompileShader(const ShaderDesc& d) override {
+#if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
+    if (!stateCache_ || d.source.empty()) return false;
+    dl::ShaderCreateInfo ci; fillShaderCI(d, ci);
     dl::RefCntAutoPtr<dl::IShader> s;
-    device->CreateShader(ci, &s);
+    if (!stateCache_->CreateShader(ci, &s)) ++cacheMiss_;
+    if (!s) return false;
+    std::lock_guard<std::mutex> g(warmMu_);
+    warm_.push_back(std::move(s));
+    return true;
+#else
+    (void)d; return false;
+#endif
+  }
+
+  // Compila o shader a partir do HLSL (ou GLSL) em d.source. Bytecode pre-compilado ainda nao e suportado.
+  ShaderId createShader(const ShaderDesc& d) override {
+    if (d.source.empty()) { debug().report("TOOL-E132", Severity::Error, "shader sem codigo-fonte HLSL (bytecode pre-compilado ainda nao suportado)"); return kNullHandle; }
+    dl::ShaderCreateInfo ci; fillShaderCI(d, ci);
+    dl::RefCntAutoPtr<dl::IShader> s = makeShader(ci);
     if (!s) { debug().report("TOOL-E152", Severity::Error, "falha ao compilar shader '" + d.name + "' (" + d.entry + ")"); return kNullHandle; }
     Handle h = ids_.create();
     put(h.index, Kind::Shader, s, 0);
@@ -363,7 +477,7 @@ public:
       cci.PSODesc.ResourceLayout.DefaultVariableType = dl::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC;
       cci.pCS = cs;
       dl::RefCntAutoPtr<dl::IPipelineState> cpso;
-      device->CreateComputePipelineState(cci, &cpso);
+      cpso = makeComputePso(cci);
       if (!cpso) { debug().report("TOOL-E153", Severity::Error, "falha ao criar pipeline de compute '" + d.name + "'"); return kNullHandle; }
       Handle h = ids_.create();
       put(h.index, Kind::Pipeline, cpso, 0);
@@ -436,7 +550,7 @@ public:
       pci.PSODesc.ResourceLayout.ImmutableSamplers = immSamplers.data();
     }
     dl::RefCntAutoPtr<dl::IPipelineState> pso;
-    device->CreateGraphicsPipelineState(pci, &pso);
+    pso = makeGraphicsPso(pci);
     if (!pso) { debug().report("TOOL-E153", Severity::Error, "falha ao criar pipeline '" + d.name + "'"); return kNullHandle; }
     Handle h = ids_.create();
     put(h.index, Kind::Pipeline, pso, 0);
@@ -1705,6 +1819,7 @@ std::unique_ptr<IDevice> createDiligentDevice(const DeviceInfo& info, std::strin
   // Timestamps so em Vulkan/D3D12 (pedidos acima). OpenGL e D3D11: nao pedidos, gpuZoneMs() devolve 0 e setGpuTimers avisa uma vez.
   dev->gpuSupported_ = (info.backend == Backend::Vulkan || info.backend == Backend::D3D12) &&
                        dev->device->GetDeviceInfo().Features.TimestampQueries == dl::DEVICE_FEATURE_STATE_ENABLED;
+  dev->initShaderCache();
   if (info.gpuTimers) dev->setGpuTimers(true);
   return dev;
 }

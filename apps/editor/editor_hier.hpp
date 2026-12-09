@@ -72,7 +72,7 @@ inline tool::Mat4 Editor::worldMatWalk(tool::Entity e) {
 // A hierarquia, a selecao e o gizmo seguem usando worldMat(), entao o ajuste nao muda os filhos nem o ponto do gizmo.
 inline tool::Mat4 Editor::drawMat(tool::Entity e) {
   const tool::Mat4 w = worldMat(e);
-  const auto* fx = scene.world().get<MeshImportFix>(e);
+  const auto* fx = std::as_const(scene.world()).get<MeshImportFix>(e);   // leitura: o get mutavel subiria a versao a cada quadro
   return fx ? w * importFixMatrix(*fx) : w;
 }
 
@@ -148,6 +148,12 @@ inline void Editor::wmLink(std::uint32_t c, std::uint32_t p) {
 }
 // Marca a matriz de i como mudada para o consumidor (em_sync). Lista limitada: acima de ~1/4 da cena vira "tudo mudou".
 inline void Editor::wmMarkDirty(std::uint32_t i) {
+  // Segundo consumidor: a coleta incremental da BVH de RT (pode rodar em quadros diferentes do em_sync).
+  if (!rtMovedAll_) {
+    if (rtMovedFlag_.size() <= i) rtMovedFlag_.resize(static_cast<std::size_t>(i) + 1 + (i >> 1), 0);
+    if (!rtMovedFlag_[i]) { rtMovedFlag_[i] = 1; rtMoved_.push_back(i); }
+    if (rtMoved_.size() > 65536) { for (std::uint32_t d : rtMoved_) rtMovedFlag_[d] = 0; rtMoved_.clear(); rtMovedAll_ = true; }
+  }
   if (wmDirtyAll_) return;
   if (wmDirtyFlag_.size() <= i) wmDirtyFlag_.resize(static_cast<std::size_t>(i) + 1 + (i >> 1), 0);
   if (wmDirtyFlag_[i]) return;
@@ -249,6 +255,7 @@ inline void Editor::beginWorldMatFrame() {
   // Reconstrucao completa: quem consome a lista de mudancas (em_sync) precisa varrer tudo.
   for (const std::uint32_t d : wmDirty_) if (d < wmDirtyFlag_.size()) wmDirtyFlag_[d] = 0;
   wmDirty_.clear(); wmDirtyAll_ = true;
+  rtMovedAll_ = true;   // matrizes refeitas por inteiro: a BVH de RT tambem refaz a coleta completa
   // Passo final (serial): toda entidade viva com Transform que ainda nao tem matriz neste carimbo (netos, cadeias de 3+ niveis)
   // recebe a sua pela cadeia de pais. Depois disto o vetor NAO muda mais de tamanho nem de conteudo ate o proximo carimbo.
   const auto fillRemaining = [&]() {
@@ -484,7 +491,8 @@ inline void Editor::destroy(tool::Entity e) {
 }
 
 inline tool::Camera Editor::cameraFor(tool::Entity e) {
-  auto& w = scene.world(); const CameraComp* c = w.get<CameraComp>(e); const Transform* t = w.get<Transform>(e);
+  // So leitura: o get mutavel subia a versao do Transform todo quadro e derrubava o cache de sombra (e os demais caches por versao).
+  const tool::World& w = scene.world(); const CameraComp* c = w.get<CameraComp>(e); const Transform* t = w.get<Transform>(e);
   tool::Camera cam; if (!c || !t) return cam;
   if (!w.has<Parent>(e)) return withDrawDistance(cameraOf(*t, *c));
   const tool::Mat4 m = worldMat(e);

@@ -53,6 +53,7 @@ editor::modal::ConfirmModal* gModal = nullptr;   // popup modal reutilizavel (co
 #include "settings_changes.hpp"
 #include "settings_panel.hpp"
 #include "sui_palette.hpp"
+#include "ui_anim_color.hpp"   // transicoes de hover/selecao/aba e troca de tema suave (OKLab)
 #include "panel_router.hpp"
 #include "os_perf.hpp"
 #include "press_owner.hpp"
@@ -2113,6 +2114,7 @@ void drawSceneSui(Editor& ed, SDL_Renderer* sdl) {
   SDL_GetMouseState(&mouseX, &mouseY);
   const bool coveredByWindow = gDock && gDock->floatingAt({mouseX, mouseY}, editor::dock_host::idOf(editor::dock_host::Kind::Scene));
   sceneKeysAndNavigation(ed, gScenePanel->hovered() && !coveredByWindow, cam, img);
+  if (gScenePanel->hovered() && !coveredByWindow) ed.rtFocusView = 0;   // RT so na vista em foco (editor_state.hpp rtViewShouldTrace)
   int tw = 0, th = 0;
   editor::sui::ViewImage tex = updateSceneTexture(ed, sdl, cam, std::clamp(static_cast<int>(img.w), 64, 1920), std::clamp(static_cast<int>(img.h), 64, 1080), tw, th);
   buildSceneValues(ed, cam, img, tex, tw, th);
@@ -2181,6 +2183,7 @@ void drawGameSui(Editor& ed, SDL_Renderer* sdl, bool player) {
   }
   gGameFrame = true;
   gGameRect = rect;
+  if (gGamePanel->hovered() || player) ed.rtFocusView = 1;
   const editor::sui::Box area = player ? rect
       : editor::sui::Box{rect.x, rect.y + game_panel::kToolbarH, rect.w, std::max(0.f, rect.h - game_panel::kToolbarH)};
   const auto cams = ed.principalCameras();
@@ -3196,7 +3199,7 @@ enum FormId : int {
     kOptFps = 300, kOptChunkCache, kOptUiScale, kOptIdle, kOptSimplify, kOptSimplifyDist, kOptSimplifyAmount,
     kOptFsr, kOptFsrSharp,   // FSR 1 (upscale na GPU): 307 e 308 (dicas em settings_form::DefaultTip)
     kOptGraphicsPreset,      // preset grafico global (Ultra Low .. Ultimate); nao altera RT nem FSR
-    kOptFsr4, kOptFrameGen, kOptFsrQuality, kOptFsrCustomScale, kOptOccMode,   // FSR 4, frame generation, modo de qualidade, fator personalizado e modo de oclusao: 309 a 313
+    kOptFsr4, kOptFrameGen, kOptFsrQuality, kOptFsrCustomScale, kOptOccMode, kOptUiAnim,   // FSR 4, frame generation, modo de qualidade, fator personalizado e modo de oclusao: 309 a 313
     // Language (400)
     kLangPack = 400, kLangReload, kLangExport,
     // Tags (500)
@@ -3458,6 +3461,7 @@ void addInterfaceExtraRows(Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Head(T("Interface")));
     rows.push_back(Slide(kOptUiScale, T("UI scale"), ed.theme.scale, ::editor::settings_model::kInterfaceScaleMin, ::editor::settings_model::kInterfaceScaleMax));
     rows.push_back(Toggle(kOptIdle, T("Idle rendering"), ed.idleRendering));
+    rows.push_back(Toggle(kOptUiAnim, T("UI animations"), editor::uianim::enabled()));
 }
 
 // Linhas da categoria Optimization: culling, Hi-Z, buffers/cache e simplificacao de malhas.
@@ -3781,13 +3785,13 @@ void addRaytracingRows(Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Slide(kLitRtShadowSamples, T("RT shadow samples"), u32f(L.rtShadowSamples), 1.f, 8.f, true, {}, L.rayTracing && L.rtShadows));
     rows.push_back(Check(kLitRtLocalShadows, T("Ray-traced local shadows (Point/Spot)"), L.rtLocalShadows, L.rayTracing));
     rows.push_back(Head(T("Ambient occlusion")));
-    rows.push_back(Check(kLitRtAo, T("Ray-traced ambient occlusion (Light Prism)"), L.rtAo, L.rayTracing));
+    rows.push_back(Check(kLitRtAo, (L.rtAo && (L.ssao || L.probeGi)) ? T("Ray-traced ambient occlusion (Light Prism) - inactive: SSAO/GTAO or probe GI is on") : T("Ray-traced ambient occlusion (Light Prism)"), L.rtAo, L.rayTracing));
     rows.push_back(Slide(kLitRtAoRays, T("RT AO rays per pixel"), u32f(L.rtAoRays), 1.f, 64.f, true, {}, L.rayTracing && L.rtAo));
     rows.push_back(Slide(kLitRtAoRadius, T("RT AO radius (m)"), L.rtAoRadius, 0.05f, 5.f, false, {}, L.rayTracing && L.rtAo));
     rows.push_back(Head(T("Reflections and illumination")));
     rows.push_back(Check(kLitRtRefl, T("Ray-traced reflections (Light Prism)"), L.rtReflections, L.rayTracing));
     rows.push_back(Slide(kLitRtReflDist, T("RT reflection distance (m)"), L.rtReflectionDistance, 1.f, 200.f, false, {}, L.rayTracing && L.rtReflections));
-    rows.push_back(Check(kLitRtGi, T("Ray-traced illumination (GI)"), L.rtGi, L.rayTracing));
+    rows.push_back(Check(kLitRtGi, (L.rtGi && L.probeGi) ? T("Ray-traced illumination (GI) - inactive: probe GI is on") : T("Ray-traced illumination (GI)"), L.rtGi, L.rayTracing));
     rows.push_back(Slide(kLitRtGiRays, T("RT GI rays per pixel"), u32f(L.rtGiRays), 1.f, 16.f, true, {}, L.rayTracing && L.rtGi));
     rows.push_back(Slide(kLitRtGiDist, T("RT GI distance (m)"), L.rtGiDistance, 0.5f, 50.f, false, {}, L.rayTracing && L.rtGi));
 }
@@ -3991,6 +3995,7 @@ void applyFormRequest(Editor& ed, int id, float value, bool on, int index, const
             ed.settingsDirty = true;
             break;
         case kOptIdle: ed.idleRendering = on; ed.settingsDirty = true; break;
+        case kOptUiAnim: editor::uianim::setEnabled(on); ed.settingsDirty = true; break;
         case kOptSimplify: ed.simplifyFar = on; ed.settingsDirty = true; break;
         case kOptSimplifyDist: ed.simplifyDistance = ::editor::settings_model::ClampSimplifyDistance(value); ed.settingsDirty = true; break;
         case kOptSimplifyAmount: ed.simplifyAmount = ::editor::settings_model::ClampSimplifyAmount(value); ed.settingsDirty = true; break;
@@ -4757,6 +4762,7 @@ void saveSettings(Editor& ed) {
   j.set("upscaleMode", ed.upscaleMode); j.set("aaMode", ed.aaMode);
   j.set("chunkCacheMax", static_cast<double>(ed.chunkCacheMax));
   j.set("idleRendering", ed.idleRendering);
+  j.set("uiAnimations", editor::uianim::enabled());
   j.set("simplifyFar", ed.simplifyFar); j.set("simplifyDistance", static_cast<double>(ed.simplifyDistance)); j.set("simplifyAmount", static_cast<double>(ed.simplifyAmount));
   j.set("interfaceScale", static_cast<double>(ed.theme.scale));
   j.set("buttonRadius", static_cast<double>(editor::ui_style::buttonRadius())); j.set("windowRadius", static_cast<double>(editor::ui_style::windowRadius())); j.set("textScale", static_cast<double>(editor::ui_style::textSetting())); j.set("palette", static_cast<double>(editor::palette::activeIndex()));
@@ -4768,6 +4774,7 @@ void saveSettings(Editor& ed) {
   j.set("codeFontSize", static_cast<double>(ed.codeFontSize)); j.set("listFontSize", static_cast<double>(ed.listFontSize));   // Coding
   j.set("dockLockV2", true); j.set("dockLockV3", true);
   j.set("renderScaleSet", ed.renderScaleSet); if (ed.renderScaleSet) j.set("renderScale", static_cast<double>(ed.renderScale));
+  j.set("drsOn", ed.drsOn); j.set("drsTargetMs", static_cast<double>(ed.drs.config().targetMs));   // DRS (Q-013)
   j.set("lastScene", ed.sceneInfo.name);
   { std::error_code ec; j.set("lastProject", std::filesystem::absolute(ed.project.root, ec).string()); }
   std::ofstream f("editor_settings.json", std::ios::binary | std::ios::trunc); f << j.dump();
@@ -4790,6 +4797,7 @@ int loadSettings(Editor& ed, std::string& lastScene, std::string& lastProject) {
       ed.upscaleMode = std::clamp(static_cast<int>(editor::ser::num(*j, "upscaleMode", 2.f)), 0, 3); ed.aaMode = std::clamp(static_cast<int>(editor::ser::num(*j, "aaMode", 0.f)), 0, 1);
       ed.chunkCacheMax = ::editor::settings_model::ClampChunkCacheSize(static_cast<int>(editor::ser::num(*j, "chunkCacheMax", 8192.f)));
       ed.idleRendering = editor::ser::flag(*j, "idleRendering", true);
+      editor::uianim::setEnabled(editor::ser::flag(*j, "uiAnimations", true));
       ed.simplifyFar = editor::ser::flag(*j, "simplifyFar", false);
       ed.simplifyDistance = ::editor::settings_model::ClampSimplifyDistance(editor::ser::num(*j, "simplifyDistance", 60.f));
       ed.simplifyAmount = ::editor::settings_model::ClampSimplifyAmount(editor::ser::num(*j, "simplifyAmount", 0.5f));
@@ -4818,6 +4826,7 @@ int loadSettings(Editor& ed, std::string& lastScene, std::string& lastProject) {
       // Ausente (arquivo antigo): escala padrao 1.0. A faixa e prendida pelo proprio painel ao aplicar.
       ed.hierarchyTextScale = editor::hierarchy_text_scale::clampScale(editor::ser::num(*j, "hierarchyTextScale", 1.f));
       ed.codeFontSize = editor::ser::num(*j, "codeFontSize", 0.f); ed.listFontSize = editor::ser::num(*j, "listFontSize", 0.f);   // 0 = padrao
+      ed.drsOn = editor::ser::flag(*j, "drsOn", false); ed.drs.setTarget(editor::ser::num(*j, "drsTargetMs", 16.6f));
       if (editor::ser::flag(*j, "renderScaleSet", false)) { ed.renderScaleSet = true; ed.renderScale = std::clamp(editor::ser::num(*j, "renderScale", 1.f), 0.25f, 2.f); }
       if ((*j)["graphicsApi"].isNumber()) api = static_cast<int>(editor::ser::num(*j, "graphicsApi", 0.f));   // ausente: -1 (auto)
       lastScene = (*j)["lastScene"].asString(); lastProject = (*j)["lastProject"].asString();
@@ -4933,6 +4942,11 @@ static int runEditorMain(int argc, char** argv) {
   int mapSide = bo.mapSide;
   std::string screenshotPath = bo.screenshotPath, projectArg = bo.projectArg;
   int startApi = bo.startApi;   // --api: o editor pode trocar depois (ver applyStartApi)
+  // --console-script <arquivo>: roda os comandos do Console (um por linha, "wait N" segura a fila) sem janela de projeto, imprime no
+  // stdout e sai. Mede como o --bench-scene (headless, Game renderizada a cada quadro, nada gravado).
+  std::string consoleScript;
+  if (const char* v_ = argValue(argc, argv, "--console-script")) consoleScript = v_;
+  if (!consoleScript.empty()) { benchScene = true; if (benchRenderW <= 0) { benchRenderW = 1280; benchRenderH = 720; } }
 
   // --script <roteiro>: eventos de mouse por quadro (input_script.hpp). O tempo de cada quadro vai para o stderr.
   std::unique_ptr<editor::input_script::Player> scriptPlayer;
@@ -4949,6 +4963,7 @@ static int runEditorMain(int argc, char** argv) {
   std::string startLang, startTheme, startScene, focusWin, selectName; int startTab = -1; bool showInputMapAtStart = false; bool showExportAtStart = false; std::string narrativeFile;
   if (const char* v_ = argValue(argc, argv, "--lang")) startLang = v_;
   if (const char* v_ = argValue(argc, argv, "--theme")) startTheme = v_;
+  editor::uianim::installPaletteMix();   // troca de tema em OKLab
   if (const char* v_ = argValue(argc, argv, "--palette")) editor::palette::activeIndex() = static_cast<std::size_t>(std::atoi(v_));   // captura: paleta de Appearance pelo indice
   if (const char* v_ = argValue(argc, argv, "--tab")) startTab = std::atoi(v_);
   if (const char* v_ = argValue(argc, argv, "--scene")) startScene = v_;
@@ -5117,16 +5132,34 @@ static int runEditorMain(int argc, char** argv) {
     ed.project.root = model.result();
     saveSettings(ed); // lembra o projeto para o proximo "Abrir ultimo projeto"
   }
+  // Abertura: cada etapa pesada (dispositivo e shaders, cena, FBX) roda na thread principal. Em cada passo: carimbo no log (tempo da
+  // etapa anterior), titulo da janela com a etapa e eventos bombeados, para o Windows nao marcar "nao responde".
+  // shortcut: nao desenha barra de progresso (a UI ainda nao existe aqui); mover a decodificacao para thread fica para depois.
+  const std::string loadTitle = window ? std::string(SDL_GetWindowTitle(window)) : std::string();
+  auto loadClock = std::chrono::steady_clock::now();
+  auto loadStep = [&](const char* what) {
+    const auto now = std::chrono::steady_clock::now();
+    if (what) tool::logInfo(std::string("Startup: ") + what + " (previous step took " + std::to_string(static_cast<long long>(std::chrono::duration<double, std::milli>(now - loadClock).count())) + " ms)");
+    loadClock = now;
+    if (!window || headless) return;
+    SDL_SetWindowTitle(window, what ? (std::string("ToolEngine Editor - loading: ") + what + "...").c_str() : (ed.projSettings.projectName.empty() ? loadTitle : "ToolEngine Editor - " + ed.projSettings.projectName).c_str());
+    SDL_PumpEvents();
+    if (what && mainSdl && !ed.uiGpuActive) { SDL_SetRenderDrawColor(mainSdl, 24, 26, 32, 255); SDL_RenderClear(mainSdl); SDL_RenderPresent(mainSdl); }   // so com a janela no SDL (a do Diligent nao pode)
+  };
+  ed.loadProgress = [&loadStep](const std::string& what) { loadStep(what.c_str()); };
   if ((startApi > 0 || autoApi) && uiGpuWanted) {   // UI no Diligent: agora a janela pode passar para o dispositivo (ver ed.uiHook)
+    loadStep("graphics device and shaders");
     applyStartApi();
     tool::logInfo("Graphics API: " + ed.apiStatus + (ed.uiGpuActive ? " (editor UI drawn by the GPU device)" : ""));
   }
+  loadStep("project settings");
   ed.project.ensure();
   ed.projSettings.load(ed.project);
   if (!ed.projSettings.projectName.empty()) SDL_SetWindowTitle(window, ("ToolEngine Editor - " + ed.projSettings.projectName).c_str()); // Project/project.json (ligacoes de tags, preset de exportacao); ausente = padrao
   if (!ed.inputMap.load(ed.project)) ed.inputMap = editor::InputMap::defaults(); // Project/input_map.json; ausente = mapa padrao
   ed.applyInputMap();
   ed.refreshScenes();
+  loadStep("scene and models");
   {
     const std::string want = !startScene.empty() ? startScene : lastScene;
     const bool exists = std::find(ed.sceneList.begin(), ed.sceneList.end(), want) != ed.sceneList.end();
@@ -5135,6 +5168,8 @@ static int runEditorMain(int argc, char** argv) {
     else { ed.sceneInfo.name = "Main"; ed.createDefaultContent(); ed.applyProjectModeDefaults(); ed.saveScene(); ed.undoReset(); }
   }
   ed.applyProjectModeDefaults();
+  loadStep(nullptr);   // fim da abertura: restaura o titulo
+  ed.loadProgress = nullptr;   // o lambda vive so neste escopo
   // --preset N (so para teste visual): aplica o preset grafico a cena que acabou de abrir. Nao grava nada.
   if (bo.graphicsPreset >= 0) {
     ed.graphicsPreset = std::clamp(bo.graphicsPreset, 0, ::editor::kGraphicsPresetCount - 1);
@@ -5191,6 +5226,10 @@ static int runEditorMain(int argc, char** argv) {
   bool quit = false;
   int frame = 0;
   const Uint64 t0 = SDL_GetTicksNS();
+  if (!consoleScript.empty()) {
+    std::string serr;
+    if (!editor::consoleHostOf(ed).startScript(consoleScript, serr)) { std::fprintf(stderr, "--console-script: %s\n", serr.c_str()); return 2; }
+  }
   const bool bench = ecsCount > 0 || voxelCount > 0 || instanceCount > 0 || terrainPlanes > 0 || cloudsCount > 0 || crowdCount > 0 || benchScene;
   int benchRenderFrame = 0;   // indice do quadro renderizado (da a posicao da camera em --bench-camera orbit)
   // Escala da distancia da camera: acompanha o lado da grade (1 = ~100 mil instancias); --ecs usa a area das esferas.
@@ -5467,6 +5506,13 @@ static int runEditorMain(int argc, char** argv) {
       return {};
     };
     ed.prof.beginFrame();
+    if (ed.drsOn && !ed.prof.paused && ed.prof.last.views > 0) {   // DRS (Q-013): so quadros que desenharam vista; GPU por passe se houver, senao o quadro sem a espera ociosa
+      constexpr int kH = editor::FrameProfiler::kHistory;
+      const size_t pi = static_cast<size_t>((ed.prof.head + kH - 1) % kH);
+      float drsMs = ed.prof.workMs[pi] + ed.prof.zoneMs[static_cast<size_t>(editor::Zone::Present)][pi];
+      if (ed.gpuDev && ed.gpuDev->gpuTimersEnabled()) { float g = 0.f; for (const auto& z : ed.gpuDev->gpuZones()) g += static_cast<float>(z.second); if (g > 0.f) drsMs = g; }
+      ed.drs.update(drsMs);
+    }
     tool::passCpuLog().perFrame = ed.prof.spikeThresholdMs > 0.f;
     // Areas dos paineis SpriteUI para o roteador: vem do quadro anterior (o layout so muda ao redimensionar).
     gPanelRouter.beginFrame();
@@ -5755,6 +5801,7 @@ static int runEditorMain(int argc, char** argv) {
     ed.uiTyping = SDL_TextInputActive(window);
     if (!ed.playing) ed.tickProgressiveTests();
     { tool::CpuPassScope cs(ed.gpuDev.get(), "upd:console"); editor::consoleTick(ed); }   // fila do console: orbit, bench, export, canal externo e comandos do painel
+    if (!consoleScript.empty() && editor::consoleScriptDone(ed)) quit = true;   // --console-script: acabou o roteiro
     { tool::CpuPassScope cs(ed.gpuDev.get(), "upd:play tick"); ed.tick(benchDt > 0.0 ? benchDt : frameClock.dt()); }
     ed.beginRenderStatsFrame();
     if (!ed.paused) {
@@ -5780,6 +5827,10 @@ static int runEditorMain(int argc, char** argv) {
     frameIn.refresh();
     frameIn.typing = SDL_TextInputActive(window);
     frameIn.dt = std::min(0.1f, static_cast<float>(frameClock.dt()));
+    if (headless) editor::uianim::setEnabled(false);   // capturas e testes: valores instantaneos e reproduziveis
+    editor::uianim::anim().beginFrame(frameIn.dt);
+    if (frame < 3) editor::palette::fade().init = false;   // paleta lida das configuracoes na partida: sem fade inicial
+    const bool themeFading = editor::palette::tickFade(frameIn.dt);
     const bool mouseHeld = frameIn.held[0];
     const bool deleteHeld = SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_DELETE] != 0;
     ed.undoTick(mouseHeld || deleteHeld || ed.freeFly); // fim de interacao = novo passo do historico
@@ -5841,7 +5892,7 @@ static int runEditorMain(int argc, char** argv) {
       // malhas da grade e o primeiro uso de cada pipeline no driver (~180 ms somados) saem do caminho antes do Play.
       static unsigned warmScene = ~0u;
       static int warmApi = -1, warmWait = 0, warmLeft = 0;
-      if (warmScene != ed.sceneLoads || warmApi != ed.apiActive) { warmScene = ed.sceneLoads; warmApi = ed.apiActive; warmWait = 20; warmLeft = 3; }
+      if (warmScene != ed.sceneLoads || warmApi != ed.apiActive) { warmScene = ed.sceneLoads; warmApi = ed.apiActive; warmWait = 6; warmLeft = 3; }   // Q-164: cedo, antes do 1o uso real (era 20)
       bool warmGame = false;
       if (gameVis || ed.playing || ed.apiActive == 0 || !ed.showGame || !gDock || bench || headless) warmLeft = gameVis ? 0 : warmLeft;
       else if (warmLeft > 0) {
@@ -5866,6 +5917,11 @@ static int runEditorMain(int argc, char** argv) {
     }
     if (bench && benchRenderW > 0) {   // sem paineis ninguem pede a imagem: o benchmark renderiza uma vista Game por quadro
       const int benchFrameIdx = benchRenderFrame++;
+      if (editor::devFlags().benchMoveOne) {   // um objeto anda a cada quadro: a cena muda, o resto fica parado
+        static tool::Entity mover{};
+        if (!ed.scene.world().alive(mover)) ed.scene.world().eachRead<ed_::MeshRenderer, ed_::Transform>([&](tool::Entity e, const ed_::MeshRenderer&, const ed_::Transform&) { if (!ed.scene.world().alive(mover)) mover = e; });
+        if (ed_::Transform* mt = ed.scene.world().get<ed_::Transform>(mover)) mt->pos[1] = 0.5f * static_cast<float>(benchFrameIdx % 7);
+      }
       tool::Camera bc{};
       tool::PostFx benchFx = ed.sceneInfo.render.post;
       std::uint64_t benchLayerMask = ~0ull;
@@ -5939,6 +5995,7 @@ static int runEditorMain(int argc, char** argv) {
       const float inner = ed.prof.cur[static_cast<int>(editor::Zone::SceneRender)] + ed.prof.cur[static_cast<int>(editor::Zone::GameRender)] + ed.prof.cur[static_cast<int>(editor::Zone::PostFx)] + ed.prof.cur[static_cast<int>(editor::Zone::Sky)];
       ed.prof.add(editor::Zone::Hierarchy, std::max(0.f, total - inner));
     }
+    if (themeFading || editor::palette::fade().t < 1.f || editor::uianim::anim().busy()) ed.requestFrame();   // anima so enquanto algo se move; assentou = volta a dormir
     zone.restart(editor::Zone::Ui);
     // Slider de texto da Hierarchy mudou: guarda a escala no Editor e marca para gravar ao soltar o mouse.
     if (hierPanel && hierPanel->textScale() != ed.hierarchyTextScale) { ed.hierarchyTextScale = hierPanel->textScale(); ed.settingsDirty = true; }
@@ -6462,7 +6519,7 @@ static int runEditorMain(int argc, char** argv) {
     }
     if (!gamepadStarted) { gamepadStarted = true; if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) tool::logWarn(std::string("SDL gamepad: ") + SDL_GetError()); }
     ++frame; if (maxFrames > 0 && frame >= maxFrames) quit = true;
-    if (bench) {
+    if (bench && consoleScript.empty()) {   // com --console-script quem mede sao os comandos perf.*
       bool armed = false;
       ed.scene.world().each<editor::SpawnerComp>([&](tool::Entity, editor::SpawnerComp& s) { if (s.armed) armed = true; });
       if (armed) benchArmed = true;

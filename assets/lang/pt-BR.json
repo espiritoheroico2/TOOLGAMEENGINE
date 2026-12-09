@@ -36,6 +36,7 @@
   "Mesh chunk cache": "Cache de blocos de malha",
   "Mesh simplification": "Simplificação de malhas",
   "Idle rendering": "Renderização ociosa",
+  "UI animations": "Animações da interface",
   "Chooses AMD FSR 4. It needs a compatible GPU on Vulkan. The choice is saved, but it is applied only in the next step (motion vectors).": "Escolhe o AMD FSR 4. Precisa de uma GPU compatível no Vulkan. A escolha fica salva, mas só é aplicada na próxima etapa (motion vectors).",
   "Frame generation (FSR 3.1) creates extra frames. It is not integrated yet.": "A geração de quadros (FSR 3.1) cria quadros extras. Ainda não foi integrada.",
   "How much FSR enlarges the image. A higher factor renders fewer pixels (faster) and enlarges more. It sets the render scale while FSR is on.": "Quanto o FSR amplia a imagem. Um fator maior renderiza menos pixels (mais rápido) e amplia mais. Define a escala de render enquanto o FSR está ligado.",

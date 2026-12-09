@@ -183,10 +183,10 @@ inline int runSelfTest(const std::string& samplesDir) {
     check(signature() != activeHash, "shadow cache: deactivating a caster invalidates its signature");
     ed.scene.world().remove<Inactive>(caster);
     const std::uint64_t restoredHash = signature();
-    const std::uint64_t rtHash = ed.rtSignature();
+    const std::uint64_t rtHash = ed.rtSignature(true);
     ++ed.cube.revision;
     check(signature() != restoredHash, "shadow cache: mesh revision invalidates caster signature");
-    check(ed.rtSignature() != rtHash, "RT cache: mesh revision invalidates the BVH signature");
+    check(ed.rtSignature(true) != rtHash, "RT cache: mesh revision invalidates the BVH signature");
 
     const tool::Entity chunk = ed.scene.world().create();
     ed.scene.world().add<Transform>(chunk, Transform{});
@@ -274,6 +274,22 @@ inline int runSelfTest(const std::string& samplesDir) {
       w.get<Transform>(cst)->pos[1] += 1.f;   // via API: as duas assinaturas mudam
       cacheOn(); const std::uint64_t s3 = ed.shadowSignature(camA, 100, 100, nl), p3 = ed.pointShadowSignature(camA, lfe);
       check(s3 != s2 && p3 != p2, "versions: moving a caster through the API changes the sun and point signatures");
+    }
+    { // regressao: cameraFor e so leitura (o get mutavel subia a versao do Transform todo quadro e matava os caches por versao)
+      const tool::Entity camE = w.create();
+      w.add<Transform>(camE, Transform{}); w.add<CameraComp>(camE, CameraComp{});
+      const std::uint64_t t0 = w.epochOf<Transform>();
+      (void)ed.cameraFor(camE); (void)ed.cameraFor(camE);
+      check(w.epochOf<Transform>() == t0, "cameraFor: reading the camera does not bump the Transform epoch");
+      // chave de conteudo das sombras (cache por cascata): independe da camera, muda ao mover um caster
+      std::vector<tool::Light> nl2; tool::Camera cA; cA.eye = {0.f, 5.f, -10.f}; tool::Camera cB = cA; cB.eye = {7.f, 5.f, -10.f};
+      cacheOn(); const std::uint64_t kA = ed.shadowContentKey(cA, nl2);
+      cacheOn(); const std::uint64_t kB = ed.shadowContentKey(cB, nl2);
+      check(kA != 0 && kA == kB, "shadowContentKey: stable when only the camera moves");
+      w.get<Transform>(cst)->pos[0] -= 3.f;
+      cacheOn(); const std::uint64_t kC = ed.shadowContentKey(cA, nl2);
+      check(kC != kA, "shadowContentKey: changes when a caster moves");
+      w.destroy(camE);
     }
     w.get<Transform>(ga)->scale[0] = 3.f;   // pai antigo da hierarquia: o filho muda no mundo
     cacheOn();
@@ -2888,12 +2904,13 @@ void main() {
       LightPrism::Rt::Hit h; return bvh.Intersect(r, h) ? h.t : -1.f;
     };
     frame();
-    const std::uint32_t b0 = ed.rtBvhBuilds, r0 = ed.rtBvhRefits;
+    const std::uint32_t b0 = ed.rtBvhBuilds, r0 = ed.rtBvhRefits, h0 = ed.rtSigFullHashes;
     frame();
     check(ed.rtBvhBuilds == b0 && ed.rtBvhRefits == r0, "RT BVH: cena parada nao refaz nem reajusta");
+    check(ed.rtSigFullHashes == h0, "RT BVH: cena parada nao varre a cena para a assinatura (custo O(1) por versao)");
     ed.scene.world().get<Transform>(a)->pos[1] = 2.f;
     frame();
-    check(ed.rtBvhBuilds == b0 && ed.rtBvhRefits == r0 + 1, "RT BVH: objeto que se move so reajusta (Refit)");
+    check(ed.rtBvhBuilds == b0 && ed.rtBvhRefits == r0 + 1 && ed.rtSigFullHashes == h0, "RT BVH: objeto que se move so reajusta (Refit), sem varrer a cena para a assinatura");
     LightPrism::Rt::Bvh fresh; fresh.Build(ed.rtTris_);
     check(ed.rtBvh_ && std::fabs(down(*ed.rtBvh_, 40.05f) - 7.5f) < 1e-3f && std::fabs(down(*ed.rtBvh_, 40.05f) - down(fresh, 40.05f)) < 1e-4f &&
               std::fabs(down(*ed.rtBvh_, 44.05f) - down(fresh, 44.05f)) < 1e-4f && down(*ed.rtBvh_, 42.f) == down(fresh, 42.f),
@@ -2901,10 +2918,147 @@ void main() {
     ed.destroy(b);
     frame();
     check(ed.rtBvhBuilds == b0 + 1 && ed.rtBvh_ && down(*ed.rtBvh_, 44.05f) != 9.5f, "RT BVH: objeto removido refaz a arvore e some dos raios");
+    // Editar a malha (revision) sem tocar em nenhum componente tambem tem que invalidar a assinatura por versao.
+    const std::uint64_t sigBefore = ed.rtSig_;
+    ++ed.cube.revision;
+    frame();
+    check(ed.rtSig_ != sigBefore && ed.rtBvhBuilds == b0 + 2, "RT BVH: malha editada (revision) refaz a arvore mesmo sem mudar componentes");
+    // Esconder (Inactive) um objeto muda o conjunto da BVH: a assinatura por versao tem que ver isso.
+    const std::uint64_t sigVisible = ed.rtSig_;
+    ed.scene.world().add<Inactive>(a);
+    frame();
+    check(ed.rtSig_ != sigVisible && (!ed.rtBvh_ || down(*ed.rtBvh_, 40.05f) < 0.f), "RT BVH: objeto escondido sai da BVH (assinatura por versao enxerga Inactive)");
+    ed.scene.world().remove<Inactive>(a);
     ed.destroy(a);
     L = savedL;
 #ifdef TOOL_EDITOR_GPU
     if (ed.apiActive != savedApiBvh) ed.applyApi(savedApiBvh);
+#endif
+  }
+
+  { // Q-008b: caminho GPU da Light Prism com cena grande (> 8 mil triangulos): o Refit e o ExportFlat rodam em segundo plano.
+    // Mover um objeto tem que chegar na BVH em poucos quadros (o RT atrasa, nao fica velho), e cena parada nao dispara job nenhum.
+#ifdef TOOL_EDITOR_GPU
+    const int savedApiAsync = ed.apiActive;
+    for (const int kApi : {3, 1}) {
+      if (ed.apiActive != kApi) ed.applyApi(kApi);
+      if (ed.apiActive != kApi || !ed.gpu.rtLightPrismReady()) continue;   // sem este backend ou sem RT da Light Prism: nada a medir
+      auto& L = ed.sceneInfo.render.lighting;
+      const tool::LightingSettings savedL = L;
+      L.rayTracing = true; L.rtAo = true; L.rtBackend = 1;
+      const bool savedFlat = ed.rtFlat_; ed.rtFlat_ = true;   // este bloco mede o caminho achatado (job em segundo plano); o de dois niveis e o Q-008c
+      std::vector<tool::Entity> cubes;
+      for (int i = 0; i < 800; ++i) cubes.push_back(ed.makeMesh("BvhAsync", 0, 60.f + static_cast<float>(i % 40) * 3.f, 0.f, static_cast<float>(i / 40) * 3.f));   // 800 x 12 = 9600 triangulos
+      tool::Camera cam; cam.eye = {80.f, 3.f, 8.f}; cam.target = {80.f, 0.f, 0.f};
+      // Renderiza ate a BVH assentar (job terminado, assinatura em dia, GPU atualizada) ou estourar N quadros.
+      auto settle = [&](int maxFrames) {
+        int f = 0;
+        for (; f < maxFrames; ++f) {
+          (void)ed.renderView(cam, 32, 32, false, Zone::GameRender, nullptr);
+          if (!ed.rtBvhInFlight_ && ed.rtBvh_ && ed.rtSig_ == ed.rtSigCache_.sig && ed.lpGpuSentSig_ == ed.rtSig_) break;
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return f;
+      };
+      auto down = [](const LightPrism::Rt::Bvh& bvh, float x) {
+        LightPrism::Rt::Ray r; r.origin = {x, 10.f, 0.05f}; r.dir = {0.f, -1.f, 0.f}; r.tMin = 0.f; r.tMax = 30.f;
+        LightPrism::Rt::Hit h; return bvh.Intersect(r, h) ? h.t : -1.f;
+      };
+      const char* api = kApi == 3 ? "D3D12" : "Vulkan";
+      const int fBuild = settle(400);
+      check(fBuild < 400 && ed.rtBvh_ && std::fabs(down(*ed.rtBvh_, 60.05f) - 9.5f) < 1e-3f, (std::string("RT BVH async (") + api + "): a BVH grande assenta e enxerga o cubo na posicao original").c_str());
+      const std::uint32_t b1 = ed.rtBvhBuilds, r1 = ed.rtBvhRefits;
+      for (int f = 0; f < 5; ++f) (void)ed.renderView(cam, 32, 32, false, Zone::GameRender, nullptr);
+      check(!ed.rtBvhInFlight_ && ed.rtBvhBuilds == b1 && ed.rtBvhRefits == r1, (std::string("RT BVH async (") + api + "): cena parada nao dispara job").c_str());
+      ed.scene.world().get<Transform>(cubes[0])->pos[1] = 2.f;
+      const int fMove = settle(400);
+      check(fMove < 400 && ed.rtBvhRefits > r1 && ed.rtBvh_ && std::fabs(down(*ed.rtBvh_, 60.05f) - 7.5f) < 1e-3f && std::fabs(down(*ed.rtBvh_, 63.05f) - 9.5f) < 1e-3f,
+            (std::string("RT BVH async (") + api + "): objeto movido chega na BVH em poucos quadros (Refit em segundo plano) e o vizinho fica onde estava").c_str());
+      // Objeto andando TODO quadro: um job novo parte assim que o anterior termina, e a GPU precisa receber os resultados mesmo assim.
+      const std::uint64_t sent0 = ed.lpGpuSentSig_;
+      int sentChanges = 0; std::uint64_t lastSent = sent0;
+      for (int f = 0; f < 80; ++f) {
+        ed.scene.world().get<Transform>(cubes[0])->pos[1] = 2.f + 0.1f * static_cast<float>(f % 5);
+        (void)ed.renderView(cam, 32, 32, false, Zone::GameRender, nullptr);
+        if (ed.lpGpuSentSig_ != lastSent) { ++sentChanges; lastSent = ed.lpGpuSentSig_; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+      check(sentChanges >= 2, (std::string("RT BVH async (") + api + "): com o objeto andando todo quadro a GPU continua recebendo a BVH nova").c_str());
+      for (tool::Entity c : cubes) ed.destroy(c);
+      L = savedL;
+      ed.rtFlat_ = savedFlat;
+    }
+    if (ed.apiActive != savedApiAsync) ed.applyApi(savedApiAsync);
+#endif
+  }
+
+  { // Q-008c: BVH de dois niveis (BLAS por malha + TLAS por instancia, doc 74 secao 9) no caminho GPU da Light Prism.
+    // Mover um objeto nao constroi BLAS nem TLAS (so Refit do TLAS); malha editada refaz so a BLAS dela; instancia espelhada marca o flag.
+#ifdef TOOL_EDITOR_GPU
+    const int savedApi2L = ed.apiActive;
+    for (const int kApi : {3, 1}) {
+      if (ed.apiActive != kApi) ed.applyApi(kApi);
+      if (ed.apiActive != kApi || !ed.gpu.rtLightPrismReady()) continue;
+      auto& L = ed.sceneInfo.render.lighting;
+      const tool::LightingSettings savedL = L;
+      L.rayTracing = true; L.rtAo = true; L.rtBackend = 1;
+      const bool savedFlat = ed.rtFlat_; ed.rtFlat_ = false;
+      std::vector<tool::Entity> cubes;
+      for (int i = 0; i < 40; ++i) cubes.push_back(ed.makeMesh("Bvh2L", 0, 60.f + static_cast<float>(i % 20) * 3.f, 0.f, static_cast<float>(i / 20) * 3.f));
+      tool::Camera cam; cam.eye = {80.f, 3.f, 8.f}; cam.target = {80.f, 0.f, 0.f};
+      auto settle = [&](int maxFrames) {
+        int f = 0;
+        for (; f < maxFrames; ++f) {
+          (void)ed.renderView(cam, 32, 32, false, Zone::GameRender, nullptr);
+          if (ed.rt2Valid_ && ed.rt2Sig_ == ed.rtSigCache_.sig && ed.rt2SentSig_ == ed.rt2Sig_) break;
+          std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return f;
+      };
+      // Raio vertical pela estrutura de dois niveis da propria CPU (a mesma que sobe para a GPU): distancia ou -1.
+      auto down = [&](float x, float z) {
+        LightPrism::Rt::TlView v;
+        v.blasNodes = ed.rt2Arena_.Nodes().data(); v.blasVerts4 = ed.rt2Arena_.Verts4().data();
+        v.tlasNodes = ed.rt2Tlas_.Nodes().data(); v.tlasNodeCount = ed.rt2Tlas_.Nodes().size(); v.inst = ed.rt2Gpu_.data();
+        LightPrism::Rt::Ray r; r.origin = {x, 10.f, z + 0.05f}; r.dir = {0.f, -1.f, 0.f}; r.tMin = 0.f; r.tMax = 30.f;
+        LightPrism::Rt::TlHit h; return LightPrism::Rt::IntersectTwoLevel(v, r, h) ? h.t : -1.f;
+      };
+      const char* api = kApi == 3 ? "D3D12" : "Vulkan";
+      const int fBuild = settle(200);
+      check(fBuild < 200 && ed.rt2Valid_ && std::fabs(down(60.f, 0.f) - 9.5f) < 1e-3f && std::fabs(down(63.f, 0.f) - 9.5f) < 1e-3f,
+            (std::string("RT 2 niveis (") + api + "): a cena assenta e os raios acertam os cubos").c_str());
+      const std::size_t nInst0 = ed.rt2Inst_.size();   // a cena pode ter outros objetos alem dos 40 cubos
+      check(nInst0 >= 40 && ed.blasBuilds >= 1 && ed.gpu.lightPrismTwoLevel(), (std::string("RT 2 niveis (") + api + "): as instancias entram e a GPU recebeu a BVH de dois niveis").c_str());
+      const std::uint32_t bb0 = ed.blasBuilds, tb0 = ed.tlasBuilds, tr0 = ed.tlasRefits, fl0 = ed.rtBvhBuilds + ed.rtBvhRefits;
+      for (int f = 0; f < 5; ++f) (void)ed.renderView(cam, 32, 32, false, Zone::GameRender, nullptr);
+      check(ed.blasBuilds == bb0 && ed.tlasBuilds == tb0 && ed.tlasRefits == tr0, (std::string("RT 2 niveis (") + api + "): cena parada nao constroi nem reajusta nada").c_str());
+      // Mover um objeto: so o TLAS reajusta; nenhuma BLAS e nenhum Build.
+      ed.scene.world().get<Transform>(cubes[0])->pos[1] = 2.f;
+      settle(200);
+      check(ed.blasBuilds == bb0 && ed.tlasBuilds == tb0 && ed.tlasRefits == tr0 + 1 && ed.rtBvhBuilds + ed.rtBvhRefits == fl0,
+            (std::string("RT 2 niveis (") + api + "): mover um objeto so faz Refit do TLAS (sem BLAS, sem recoleta)").c_str());
+      check(std::fabs(down(60.f, 0.f) - 7.5f) < 1e-3f && std::fabs(down(63.f, 0.f) - 9.5f) < 1e-3f, (std::string("RT 2 niveis (") + api + "): o objeto movido chega na posicao nova e o vizinho fica").c_str());
+      // Instancia nova com a mesma malha: BLAS reaproveitada, TLAS reconstruido.
+      tool::Entity extra = ed.makeMesh("Bvh2L", 0, 140.f, 0.f, 0.f);
+      settle(200);
+      check(ed.blasBuilds == bb0 && ed.tlasBuilds == tb0 + 1 && ed.rt2Inst_.size() == nInst0 + 1 && std::fabs(down(140.f, 0.f) - 9.5f) < 1e-3f,
+            (std::string("RT 2 niveis (") + api + "): objeto novo com a mesma malha reaproveita a BLAS e refaz so o TLAS").c_str());
+      // Espelhado (escala X negativa): o flag de espelho sobe para a GPU e o raio ainda acerta.
+      ed.scene.world().get<Transform>(extra)->scale[0] = -1.f;
+      settle(200);
+      bool anyMirror = false; for (const LightPrism::Rt::TlInst& t : ed.rt2Gpu_) anyMirror = anyMirror || (t.flags & LightPrism::Rt::kTlMirror) != 0u;
+      check(anyMirror && std::fabs(down(140.f, 0.f) - 9.5f) < 1e-3f, (std::string("RT 2 niveis (") + api + "): instancia espelhada marca o flag e continua acertavel").c_str());
+      // Malha editada no lugar (revision): so a BLAS dessa malha e refeita (todos os cubos usam a mesma).
+      const std::uint32_t bb1 = ed.blasBuilds;
+      ++ed.cube.revision;
+      settle(200);
+      check(ed.blasBuilds == bb1 + 1 && std::fabs(down(63.f, 0.f) - 9.5f) < 1e-3f, (std::string("RT 2 niveis (") + api + "): malha editada refaz so a BLAS dela").c_str());
+      ed.destroy(extra);
+      for (tool::Entity c : cubes) ed.destroy(c);
+      L = savedL;
+      ed.rtFlat_ = savedFlat;
+    }
+    if (ed.apiActive != savedApi2L) ed.applyApi(savedApi2L);
 #endif
   }
 
@@ -3300,6 +3454,19 @@ void main() {
       check(gr.volumetricActive() && sIn > base + 15.f, ("Volumetric (" + tag + "): sun off screen lights the air in front of the gap").c_str());
       check(std::abs(sA - baseA) <= 2.f && std::abs(sB - baseB) <= 2.f, ("Volumetric (" + tag + "): air behind the solid wall stays dark").c_str());
 
+      // Com RT ligado (sombra do sol e locais por raio, GI por raio) o feixe tem que continuar: o usuario relatou que some.
+      if (dev->supportsRayTracing()) {
+        tool::LightingSettings onRt = on; onRt.rayTracing = true; onRt.rtShadows = true; onRt.rtLocalShadows = true;
+        tool::LightingSettings offRt = off; offRt.rayTracing = true; offRt.rtShadows = true; offRt.rtLocalShadows = true;
+        frame(offRt, {sun}); frame(offRt, {sun});   // 2 quadros: TLAS e pipelines de RT prontos
+        const float rtBase = at(inBeam);
+        frame(onRt, {sun}); frame(onRt, {sun});
+        const float rtIn = at(inBeam), rtA = at(shadeA);
+        std::printf("  volumetrica %s com RT: sol fresta %.1f (base RT %.1f, sem RT %.1f), atras da parede %.1f (base %.1f)\n", tag.c_str(), rtIn, rtBase, sIn, rtA, baseA);
+        check(gr.volumetricActive() && rtIn > rtBase + 15.f, ("Volumetric (" + tag + "): sun beam still shows with ray-traced shadows on").c_str());
+        check(std::abs(rtA - baseA) <= 2.f, ("Volumetric (" + tag + "): with RT the air behind the solid wall stays dark").c_str());
+      }
+
       // Distancia do rastro do sol: com rastro de 1,5 m sobra so o ar perto da camera.
       tool::LightingSettings shortTrail = on; shortTrail.vol.distance = 1.5f;
       frame(shortTrail, {sun});
@@ -3337,6 +3504,45 @@ void main() {
       std::printf("  volumetrica %s: janela a 1 m %.1f (base %.1f), a 4,5 m %.1f (base %.1f)\n", tag.c_str(), w1, w0, e1, e0);
       check(w1 > w0 + 10.f, ("Volumetric (" + tag + "): light window makes a beam with the global effect off").c_str());
       check(std::abs(e1 - e0) <= 2.f, ("Volumetric (" + tag + "): the window beam ends at its length").c_str());
+    }
+    {   // Cache de sombra CSM por cascata: parado reaproveita tudo; camera andando refaz so o que mudou; casters novos refazem tudo.
+      constexpr tool::u32 N = 128;
+      tool::rhi::DeviceInfo di; di.backend = tool::rhi::Backend::D3D12; di.width = N; di.height = N;
+      auto dev = tool::rhi::createDiligentDevice(di);
+      tool::GpuRenderer gr;
+      if (!dev || !gr.init(*dev, tool::rhi::createLightPrismDevice(*dev), "assets/shaders", N, N)) std::printf("  skip: cache CSM por cascata (sem dispositivo)\n");
+      else {
+        const tool::Mesh cube = tool::Mesh::cube();
+        tool::Light sun; sun.type = tool::LightType::Directional; sun.direction = {0.3f, -1.f, 0.2f}; sun.intensity = 3.f; sun.castShadow = true;
+        tool::LightingSettings ls;
+        // Um quadro: devolve os contadores. cam/key/view escolhidos pelo teste.
+        auto frame = [&](tool::Camera cam, std::uint64_t key, int view) {
+          const tool::Mat4 vm = tool::Mat4::lookAt(cam.eye, cam.target, cam.up);
+          const tool::Mat4 pm = cam.projection(static_cast<float>(N), static_cast<float>(N), false);
+          tool::LightRig rig; rig.configure(ls);
+          (void)rig.build({sun}, {0.01f, 0.01f, 0.01f}, cam.eye, vm, pm.m[0][0], pm.m[1][1], cam.nearZ, cam.farZ);
+          gr.begin(cam, {0.02f, 0.02f, 0.02f});
+          gr.setLighting(rig, vm, pm, true, key, view);
+          tool::Material m; m.castShadow = true;
+          gr.draw(cube, tool::Mat4::translation({0.f, 0.f, 0.f}), m);
+          gr.end();
+          return gr.renderStats().shadowCache;
+        };
+        tool::Camera c0; c0.eye = {3.f, 6.f, 9.f}; c0.target = {0.f, 0.f, 0.f};
+        const auto f1 = frame(c0, 7, 0);
+        const auto f2 = frame(c0, 7, 0);
+        check(f1.csmCascadesRendered > 0 && f1.csmCascadesReused == 0, "CSM cache: first frame renders every cascade");
+        check(f2.csmCascadesRendered == 0 && f2.csmCascadesReused == f1.csmCascadesRendered && gr.shadowPassSkipped(), "CSM cache: static camera reuses every cascade");
+        tool::Camera c1 = c0; c1.eye.z += 40.f; c1.target.z += 40.f;   // salto grande: as matrizes mudam
+        const auto f3 = frame(c1, 7, 0);
+        check(f3.csmCascadesRendered >= 1 && f3.csmCascadesRendered + f3.csmCascadesReused + f3.csmCascadesDeferred == f1.csmCascadesRendered,
+              "CSM cache: moving camera accounts for every cascade (rendered + reused + deferred)");
+        const auto f4 = frame(c1, 8, 0);
+        check(f4.csmCascadesRendered == f1.csmCascadesRendered && f4.csmCascadesDeferred == 0, "CSM cache: a changed caster key renders every cascade, no deferral");
+        // duas vistas alternando (Scene/Game): nunca adia, pois os alvos de sombra sao compartilhados
+        const auto a = frame(c0, 8, 1); const auto b = frame(c1, 8, 0); const auto c = frame(c0, 8, 1);
+        check(a.csmCascadesDeferred + b.csmCascadesDeferred + c.csmCascadesDeferred == 0, "CSM cache: no deferral when two views alternate");
+      }
     }
     {   // GI por sondas: JSON e projeto antigo.
       tool::LightingSettings gl;
@@ -3819,6 +4025,19 @@ void main() {
         gr.shutdown();
       }
     }
+    // RT preguicoso (Q-023): com setLazyRt(true) o init NAO cria os pipelines de RT (DXC SM 6.5); ensureRtPipelines(true) os cria.
+    for (auto bk : {tool::rhi::Backend::D3D12, tool::rhi::Backend::Vulkan}) {
+      const char* tag = bk == tool::rhi::Backend::D3D12 ? "D3D12" : "Vulkan";
+      tool::rhi::DeviceInfo di; di.backend = bk; di.width = 64; di.height = 64;
+      auto dev = tool::rhi::createDiligentDevice(di);
+      if (!dev || !dev->supportsRayTracing()) { std::printf("  skip: lazy RT (%s sem suporte a ray tracing)\n", tag); continue; }
+      tool::GpuRenderer gr; gr.setLazyRt(true);
+      const bool okInit = gr.init(*dev, tool::rhi::createLightPrismDevice(*dev), "assets/shaders", 64, 64);
+      check(okInit && !gr.rtPipelinesBuilt() && !gr.rtReflectionsReady() && !gr.rtLightPrismReady(), (std::string("lazy RT (") + tag + "): init com RT desligado nao cria pipelines de RT").c_str());
+      gr.ensureRtPipelines(true);
+      check(gr.rtPipelinesBuilt() && gr.rtReflectionsReady(), (std::string("lazy RT (") + tag + "): ensureRtPipelines cria os pipelines de RT").c_str());
+      gr.shutdown();
+    }
     // GPU RT Reflections (D3D12 + Vulkan): compila rt_refl.hlsl + rt_refl_comp.hlsl e dispara 1 quadro com TLAS + RtInst.
     for (auto bk : {tool::rhi::Backend::D3D12, tool::rhi::Backend::Vulkan}) {
       const char* tag = bk == tool::rhi::Backend::D3D12 ? "D3D12" : "Vulkan";
@@ -4224,6 +4443,79 @@ void main() {
             gr.setLightPrismBvh(lflat, lmats, 12348ull);
           }
 
+          // Q-081 + backface + vista unica (docs/estudos/RAYTRACING.md): GI-only do Light Prism, cena parada, emissores fortes.
+          {
+            for (auto& m : lmats) { m.emissiveMetal[0] = 6.f; m.emissiveMetal[1] = 6.f; m.emissiveMetal[2] = 6.f; }
+            tool::LightingSettings qs = rls;
+            qs.rtBackend = 1; qs.rtGi = true; qs.rtGiRays = 4; qs.rtGiDistance = 10.f; qs.rtAo = false; qs.rtReflections = false;
+            qs.rtShadows = false; qs.rtLocalShadows = false; qs.rtDenoise = false;
+            using Img = std::vector<tool::u8>;
+            // n quadros iguais; devolve o ultimo (com temporal, a imagem ja acumulada) e quantos dispatches de RT rodaram.
+            auto shoot = [&](const LightPrism::Rt::FlatBvh& fb, float dbl, int scale, bool temporal, int n, bool viewActive, Img& out, tool::u32& dispatches) {
+              for (auto& m : lmats) m.layer[0] = dbl;
+              static unsigned long long sig = 12400ull;
+              gr.setLightPrismBvh(fb, lmats, ++sig);
+              qs.rtScale = scale; qs.rtTemporal = temporal; rig.configure(qs); gr.setRtTemporalAlpha(0.1f); gr.resetMotionHistory();
+              gr.setRtViewActive(viewActive);
+              const tool::u32 d0 = gr.rtDispatchCount();
+              for (int i = 0; i < n; ++i) {
+                (void)rig.build(lights, {0.3f, 0.4f, 0.5f}, cam.eye, vm, pm.m[0][0], pm.m[1][1], cam.nearZ, cam.farZ);
+                gr.begin(cam, {0.2f, 0.3f, 0.4f});
+                gr.setLighting(rig, vm, pm, false);
+                gr.draw(ed.plane, tool::Mat4::identity(), floorMat);
+                gr.draw(ed.cube, tool::Mat4::translation({0.f, 1.f, 0.f}), boxMat);
+                gr.end();
+                tool::u32 rw = 0, rh = 0;
+                if (i == n - 1) (void)gr.readback(out, rw, rh);
+              }
+              dispatches = gr.rtDispatchCount() - d0;
+              gr.setRtViewActive(true);
+            };
+            auto sumOf = [](const Img& im) { long long s = 0; for (size_t k = 0; k + 3 < im.size(); k += 4) s += im[k] + im[k + 1] + im[k + 2]; return s; };
+            tool::u32 dn = 0;
+
+            // 1) Meia resolucao + temporal fica perto da resolucao cheia (cena parada, 24 quadros para a historia convergir).
+            Img full, half;
+            shoot(lflat, 1.f, 0, true, 24, true, full, dn);
+            shoot(lflat, 1.f, 1, true, 24, true, half, dn);
+            double absDiff = 0.0; size_t cnt = 0;
+            for (size_t k = 0; k + 3 < full.size() && k + 3 < half.size(); k += 4) for (int ch = 0; ch < 3; ++ch) { absDiff += std::abs(int(full[k + ch]) - int(half[k + ch])); ++cnt; }
+            absDiff = cnt ? absDiff / double(cnt) : 1e9;
+            const double fs = double(sumOf(full)), hs = double(sumOf(half));
+            std::printf("  RT meia res + temporal (%s): diferenca media absoluta %.3f bytes, soma cheia %.0f, meia %.0f\n", tag, absDiff, fs, hs);
+            check(!full.empty() && full.size() == half.size() && absDiff < 10.0 && std::fabs(hs - fs) <= 0.08 * fs,
+                  (std::string("RT meia resolucao + temporal (") + tag + "): imagem proxima da resolucao cheia em cena parada").c_str());
+
+            // 2) Acerto por tras de malha de face unica e preto; com dupla face (layer.x = 1) volta a ser iluminado.
+            LightPrism::Rt::FlatBvh flipped = lflat;
+            for (size_t t = 0; t + 8 < flipped.verts.size(); t += 9) for (int c = 0; c < 3; ++c) std::swap(flipped.verts[t + 3 + c], flipped.verts[t + 6 + c]);
+            Img front, back, backDbl;
+            shoot(lflat, 0.f, 0, false, 1, true, front, dn);
+            shoot(flipped, 0.f, 0, false, 1, true, back, dn);
+            shoot(flipped, 1.f, 0, false, 1, true, backDbl, dn);
+            const long long sf = sumOf(front), sb = sumOf(back), sd = sumOf(backDbl);
+            std::printf("  RT GI backface (%s): frente %lld, costas face unica %lld, costas dupla face %lld\n", tag, sf, sb, sd);
+            check(sf > sb + 200, (std::string("RT GI backface (") + tag + "): acerto por tras de face unica conta como oclusor preto (nao ilumina)").c_str());
+            check(std::llabs(sd - sf) <= sf / 100, (std::string("RT GI backface (") + tag + "): material de dupla face continua iluminado pelas costas").c_str());
+
+            // 3) Uma vista so traca: vista inativa = 0 dispatches; ativa = 1 por quadro. A decisao do editor segue o foco das duas vistas.
+            Img tmp; tool::u32 dOff = 0, dOn = 0;
+            shoot(lflat, 0.f, 1, false, 3, false, tmp, dOff);
+            shoot(lflat, 0.f, 1, false, 3, true, tmp, dOn);
+            check(dOff == 0u && dOn == 3u, (std::string("RT vista unica (") + tag + "): vista sem foco nao despacha RT, a focada despacha 1 por quadro").c_str());
+            ed.rtFocusView = 0; ed.rtViewSeen_[0] = {}; ed.rtViewSeen_[1] = {};
+            const bool aloneTraces = ed.rtViewShouldTrace(1);              // a outra vista nao aparece: traca mesmo sem foco
+            const bool sceneFocused = ed.rtViewShouldTrace(0);             // agora as duas aparecem; foco = Scene
+            const bool gameBlocked = !ed.rtViewShouldTrace(1);
+            ed.rtFocusView = 1;
+            const bool gameFocused = ed.rtViewShouldTrace(1) && !ed.rtViewShouldTrace(0);
+            check(aloneTraces && sceneFocused && gameBlocked && gameFocused, (std::string("RT vista unica (") + tag + "): com Scene e Game visiveis so a vista em foco traca").c_str());
+            ed.rtFocusView = 0; ed.rtViewSeen_[0] = {}; ed.rtViewSeen_[1] = {};
+
+            for (auto& m : lmats) { m.emissiveMetal[0] = 0.f; m.emissiveMetal[1] = 0.f; m.emissiveMetal[2] = 0.f; m.layer[0] = 0.f; }
+            gr.setLightPrismBvh(lflat, lmats, 12399ull);
+          }
+
           rls.rtBackend = 3; rls.rtScale = 0;
           rig.configure(rls);
           (void)rig.build(lights, {0.3f, 0.4f, 0.5f}, cam.eye, vm, pm.m[0][0], pm.m[1][1], cam.nearZ, cam.farZ);
@@ -4426,6 +4718,45 @@ void main() {
       host.submitPanel("perf.bench 20 0");
       for (int i = 0; i < 80 && host.busy(); ++i) { ed.prof.beginFrame(); host.tick(); }
       check(host.deliveredStartsWith("bench: 20 quadros"), "console: perf.bench termina e responde com as estatisticas");
+
+      { // features de render, presets, perf.snapshot/perf.sweep, cull.stats e roteiro (console_features.hpp)
+        auto& L = ed.sceneInfo.render.lighting;
+        check(run("feature.list").ok && run("feature.list").text.find("rt.gi") != std::string::npos && run("feature.list").dataJson.find("\"name\":\"gtao\"") != std::string::npos, "console: feature.list lista as features com estado");
+        L.rtGi = false;
+        const auto on = run("feature.on rt.gi");
+        check(on.ok && L.rtGi && on.text == "rt.gi = on", "console: feature.on liga e responde o novo estado");
+        check(run("feature.off rt.gi").ok && !L.rtGi && run("feature.toggle rt.gi").ok && L.rtGi && run("feature.toggle rt.gi").ok && !L.rtGi, "console: feature.off e feature.toggle de ida e volta");
+        check(run("feature.on nao.existe").code == "bad_arg" && run("feature.on rt.backend").code == "bad_arg" && run("feature.on").code == "missing_arg", "console: feature.on valida nome e tipo");
+        check(run("feature.set rt.backend dxr").ok && L.rtBackend == 2 && run("feature.set rt.backend vulkan").code == "bad_arg" && L.rtBackend == 2, "console: feature.set de valor valida e nao altera no erro");
+        check(run("feature.set occlusion cpu").ok && ed.sceneInfo.render.occlusionMode == "cpu", "console: feature.set occlusion cpu");
+        check(run("preset.perf turbo").code == "bad_arg" && run("preset.perf minimal").ok && !L.rayTracing && !L.probeGi && !L.ssao && !L.bloom && !L.volumetric, "console: preset.perf minimal desliga o pesado e recusa nome invalido");
+        check(run("preset.perf raster").ok && !L.rayTracing && L.probeGi && L.ssao && L.aoMethod == 0, "console: preset.perf raster = sondas + GTAO sem RT");
+        check(run("perf.snapshot 5").code == "bad_arg" && run("perf.snapshot 20 warmup=900").code == "bad_arg", "console: perf.snapshot valida os argumentos");
+        check(run("cull.stats").ok && run("cull.stats").dataJson.find("\"drawCalls\":") != std::string::npos, "console: cull.stats responde as contagens");
+
+        host.submitPanel("perf.snapshot 10 warmup=1");
+        for (int i = 0; i < 400 && host.busy(); ++i) { ed.prof.beginFrame(); host.tick(); }
+        check(host.deliveredStartsWith("snapshot: 10 quadros"), "console: perf.snapshot termina e responde");
+
+        const tool::LightingSettings Lbefore = L;
+        const std::string occBefore = ed.sceneInfo.render.occlusionMode;
+        const bool skyBefore = ed.sceneInfo.sky.enabled, sssBefore = ed.sssCurve.enabled, dirtyBefore = ed.settingsDirty;
+        host.submitPanel("perf.sweep 10 warmup=1");
+        for (int i = 0; i < 3000 && host.busy(); ++i) { ed.prof.beginFrame(); host.tick(); }
+        check(host.deliveredStartsWith("perf.sweep: 10 quadros") && host.deliveredStartsWith("perf.sweep: 10 quadros por passo"), "console: perf.sweep termina e responde a tabela");
+        check(L.rayTracing == Lbefore.rayTracing && L.rtGi == Lbefore.rtGi && L.rtAo == Lbefore.rtAo && L.probeGi == Lbefore.probeGi && L.ssao == Lbefore.ssao && L.aoMethod == Lbefore.aoMethod &&
+              L.volumetric == Lbefore.volumetric && L.shadows == Lbefore.shadows && L.bloom == Lbefore.bloom && L.rtBackend == Lbefore.rtBackend && L.pointShadowLights == Lbefore.pointShadowLights &&
+              ed.sceneInfo.render.occlusionMode == occBefore && ed.sceneInfo.sky.enabled == skyBefore && ed.sssCurve.enabled == sssBefore && ed.settingsDirty == dirtyBefore,
+              "console: perf.sweep restaura as configuracoes ao terminar");
+
+        const auto sp = std::filesystem::temp_directory_path() / "selftest_console_script.txt";
+        { std::ofstream sf(sp); sf << "# roteiro\necho selftest_script_1\nwait 2\n\necho selftest_script_2\n"; }
+        std::string serr;
+        check(host.startScript(sp.string(), serr), "console: startScript le o arquivo");
+        for (int i = 0; i < 60 && !host.scriptDone(); ++i) { ed.prof.beginFrame(); host.tick(); }
+        check(host.scriptDone() && host.deliveredText("selftest_script_2"), "console: roteiro roda as linhas em ordem com wait e termina");
+        std::error_code sec; std::filesystem::remove(sp, sec);
+      }
 
       if (ed.playing) ed.stopPlay();
       if (ed.scene.world().alive(madeCam)) ed.scene.world().destroy(madeCam);

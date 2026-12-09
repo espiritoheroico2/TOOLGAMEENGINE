@@ -34,6 +34,10 @@ inline float thresholdFromEnv(const char* value) {
   return v == 1.f ? kDefaultThresholdMs : v;
 }
 
+// Tempo do quadro que nenhuma zona explica: quadro - espera ociosa - soma das zonas de nivel 1. Nunca negativo (zonas
+// medidas em momentos diferentes do quadro podem somar um pouco mais que ele).
+inline float untracked(float frameMs, float waitMs, float trackedMs) { return std::max(0.f, frameMs - waitMs - trackedMs); }
+
 // Linha de um quadro lento. Zonas abaixo de minZoneMs ficam de fora; as outras saem da maior para a menor.
 // O recuo das subzonas ("  Render > ...") e tirado: na linha o nome com ">" ja diz de qual zona ela faz parte.
 inline std::string formatLine(std::uint64_t frameIndex, float frameMs, float workMs, float waitMs, const ZoneTime* zones,

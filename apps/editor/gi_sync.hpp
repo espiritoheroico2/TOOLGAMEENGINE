@@ -16,7 +16,7 @@
 namespace editor {
 
 inline void Editor::giReset() {
-  gi_.probes.stop();
+  gi_.probes.stop();   // nao espera a thread: ela termina sozinha e o resultado velho e descartado
   gi_.tracks.clear(); gi_.meshes.clear(); gi_.lightSent = false; gi_.sig = 0; gi_.geoSent = false; gi_.pending = false;
   gi_.nextCheck = {};
 }

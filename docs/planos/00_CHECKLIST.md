@@ -333,7 +333,7 @@ aparecem quando foram localizados; "sem teste localizado" nao quer dizer que o i
 - [x] Settings: "Light and Shadows" dividida em **Light** e **Shadows**, com cabeçalhos novos (doc 70)
 - [x] Velocidade da poeira na luz volumétrica (doc 70)
 - [x] Renderizador de CPU com escala negativa (`Q-181`, doc 70): `Render.CameraMath` (`tool_camera_math_tests.exe`) resolvido com **33/33 aprovados** (2026-12-07)
-- [x] GI por sondas (`Q-174`, doc 68): medido na RX 6500 XT 4 GB (`0,30 ms` D3D12; Play FPS D3D12/Vulkan `321/254`, `253/206` com volumetrica, `216/182` com RT+sondas+volumetrica vs `190/161` sem sondas; `p99` D3D12 `3,1–5,9 ms`) + **Debug: show GI probes** (`probeGiDebug`, esferas 3D em 1 draw call instanciada)
+- [x] GI por sondas (`Q-174`, doc 68): medido na RX 6500 XT 8 GB (`0,30 ms` D3D12; Play FPS D3D12/Vulkan `321/254`, `253/206` com volumetrica, `216/182` com RT+sondas+volumetrica vs `190/161` sem sondas; `p99` D3D12 `3,1–5,9 ms`) + **Debug: show GI probes** (`probeGiDebug`, esferas 3D em 1 draw call instanciada)
 - [x] Engine Book (`docs/livro/Engine_Book.docx`): capítulo 24, gráficos e figuras montados via `mkbook.py` em 2026-12-07 (247 títulos, 20 figuras/gráficos, `checks.txt = 979`, 0 avisos nos trechos novos)
 - [x] `gpu_test` em D3D12 e Vulkan (`Q-152`, doc 70): resolvido com cópia de `spv_dxcompiler.dll`/`dxcompiler.dll`/`dxil.dll` em `POST_BUILD` + `WORKING_DIRECTORY` (`draws=3000 ok=1`)
 - [x] Fix `[ERROR] TOOL-E135 RHI: setScissor fora do alvo`: `IDevice::backbufferSize` (`rhi.hpp`/`diligent_device.cpp`) + sincronização e clamp em `ui_gpu_backend.hpp`

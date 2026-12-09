@@ -10,6 +10,7 @@
 #include <chrono>
 #include "components.hpp"
 #include "dev_flags.hpp"
+#include "drs.hpp"          // resolucao dinamica (Q-013)
 #include "sprite_paint.hpp"   // pintura do Sprite Editor (copia em memoria, camadas, undo e gravacao PNG)
 #include "sprite_slicing.hpp" // recortes, pivo, colisor 2D, validacao e JSON do Sprite Editor (plano 53)
 #include "mesh_edit.hpp"      // operacoes 1.0 de malha, modificadores, UV, materiais e diagnostico (plano 53)
@@ -77,6 +78,7 @@
 #include <memory>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <map>
 #include <functional>
 #include <string>
@@ -496,6 +498,13 @@ struct Editor {
   float rtBaseSah_ = 0.f;                                              // custo SAH do ultimo Build para detectar degradacao apos refits
   std::uint32_t rtRefitCount_ = 0;                                     // refits desde o ultimo Build: reavalia SAH a cada 8 refits
   std::uint32_t rtBvhBuilds = 0, rtBvhRefits = 0;                      // contadores para diagnostico e testes automatizados
+  // TOOL_RT_PROF=1: media por quadro (ms) de cada etapa da zona RtBvh, impressa a cada 120 quadros (so diagnostico).
+  struct { double sig = 0, gather = 0, refit = 0, flat = 0, upload = 0; int n = 0; } rtProf_;
+  const bool rtProfOn_ = std::getenv("TOOL_RT_PROF") != nullptr;
+  static double rtMsSince(std::chrono::steady_clock::time_point t0) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); }
+  std::uint32_t rtSigFullHashes = 0;                                  // quantas vezes a assinatura varreu a cena inteira (O(N))
+  struct RtSigMesh { const tool::Mesh* m; unsigned revision; std::size_t pos, idx; };
+  struct { bool valid = false; std::array<std::uint64_t, 17> key{}; std::uint64_t sig = 0, changes = 0; bool meshesValid = false; std::vector<RtSigMesh> meshes; } rtSigCache_;   // ver rtSignature
   std::uint64_t lpGpuSentSig_ = 0;
   std::uint64_t lpEmSentSig_ = 0;
   bool lpEmSentValid_ = false;
@@ -513,7 +522,22 @@ struct Editor {
     float baseSah = 0.f;
     bool hasFlat = false;
     bool fromSahRefit = false;
+    bool refit = false, rebuilt = false;   // job de Refit (arvore devolvida) e se o SAH degradado forcou Build dentro dele
+    std::vector<float> verts4;             // vertices ja no formato da GPU (xyz0): o upload na thread principal so copia
   };
+  std::vector<float> rtLastVerts4_;
+  // Coleta incremental da BVH de RT: triangulos locais e faixa de cada entidade da ultima coleta completa, mais as matrizes
+  // marcadas desde entao pelo cache (wmMarkDirty). rtMovedAll_ = algo fora da lista mudou: proxima coleta e completa.
+  struct RtLocalTri { tool::Vec3 a, b, c; };
+  struct RtRec { std::uint32_t gen, first, count; };
+  std::vector<RtLocalTri> rtLocalTris_;
+  std::vector<RtRec> rtRecs_;
+  std::vector<std::int32_t> rtRecOf_;
+  std::vector<std::uint32_t> rtMoved_;
+  std::vector<std::uint8_t> rtMovedFlag_;
+  bool rtMovedAll_ = true, rtRecsValid_ = false;
+  std::array<std::uint64_t, 17> rtGatherKey_{};
+  std::chrono::steady_clock::time_point rtLastGather_{};                // ultima coleta da BVH de RT (limite de 20 por segundo em cena grande)
   std::future<RtBvhAsyncResult> rtBvhFuture_;
   std::uint64_t rtBvhInFlightSig_ = 0;
   bool rtBvhInFlight_ = false;
@@ -523,6 +547,26 @@ struct Editor {
   bool rtLastFlatValid_ = false;
   std::vector<LightPrism::Rt::Triangle> rtScratchTris_;
   std::vector<tool::RtTriInfo> rtScratchTriInfo_;
+  // ---- BVH de dois niveis para o RT da Light Prism na GPU (doc 74, secao 9) ----
+  // BLAS por malha distinta (espaco do objeto, em cache por ponteiro + revision) e TLAS sobre as instancias (uma por peca de MeshRenderer).
+  // Mover um objeto atualiza so o registro da instancia e faz Refit do TLAS (pequeno): sem recoletar triangulos nem tocar nas BLAS.
+  // TOOL_RT_FLAT=1 volta a BVH achatada de antes (rtFlat_ pode ser trocado em teste). A CPU (SoftRenderer) segue na BVH achatada.
+  bool rtFlat_ = [] { const char* e = std::getenv("TOOL_RT_FLAT"); return e && e[0] == '1'; }();
+  // hash = amostra do conteudo da malha: um Mesh novo no mesmo endereco, com mesma revision e tamanhos, nao reaproveita a BLAS velha.
+  struct Rt2Blas { bool built = false; unsigned revision = 0; std::size_t pos = 0, idx = 0; std::uint64_t hash = 0; std::uint32_t id = LightPrism::Rt::BlasArena::kNone; std::uint64_t seen = 0; };
+  struct Rt2Inst { Rt2Blas* blas = nullptr; float o2w[12]{}; LightPrism::Rt::TlInst rec{}; };   // rec: w2o, material e flags (offsets da BLAS entram ao empacotar)
+  LightPrism::Rt::BlasArena rt2Arena_;
+  LightPrism::Rt::Tlas rt2Tlas_;
+  std::unordered_map<const tool::Mesh*, Rt2Blas> rt2BlasOf_;
+  std::vector<Rt2Inst> rt2Inst_;                       // ordem da coleta
+  std::vector<LightPrism::Rt::TlInst> rt2Gpu_;         // ordem das folhas do TLAS: o que sobe para a GPU
+  std::vector<RtRec> rt2Recs_;                         // faixa de instancias de cada entidade
+  std::vector<std::int32_t> rt2RecOf_;
+  std::vector<std::uint32_t> rt2Emissive_;             // instancias com emissao (amostragem direta do GI)
+  std::array<std::uint64_t, 17> rt2GatherKey_{};
+  std::uint64_t rt2Sig_ = 0, rt2SentSig_ = 0, rt2Epoch_ = 0;
+  bool rt2Valid_ = false, rt2RecsValid_ = false, rt2EmDirty_ = true, rt2BudgetWarned_ = false;
+  std::uint32_t blasBuilds = 0, tlasBuilds = 0, tlasRefits = 0;   // contadores do caminho de dois niveis (diagnostico e testes)
   std::uint64_t psigCpu[2] = {0, 0}; bool psigCpuValid[2] = {false, false};   // assinatura das sombras de pontual/spot (CPU), por vista (0 = Scene, 1 = Game)
  std::vector<std::string> uiEvents;
   // Particulas (biblioteca tool::particles, componente ParticleFxComp): sistema CPU por entidade + quads do ultimo quadro.
@@ -720,6 +764,9 @@ struct Editor {
   // Escala padrao 1.0 (modo Standard): 0.5 renderizava a cena pela metade e deixava sombras e AO borrados em projeto novo.
   float renderScale = 1.f;
   bool renderScaleSet = false; // o usuario mexeu na escala: nao sobrescrever ao trocar de API
+  // Resolucao dinamica (Q-013): desligada por padrao. Com ela ligada, a escala efetiva e o menor entre a do usuario e a do DRS.
+  bool drsOn = false;
+  editor::DrsController drs;
   // Upscaling e antialiasing POR SOFTWARE (CPU, tool/render/upscale.hpp), aplicados no tamanho da janela.
   // upscaleMode: 0 = desligado (SDL escala linear), 1 = bilinear, 2 = bicubic, 3 = Lanczos2. aaMode: 0 = desligado, 1 = FXAA.
   int upscaleMode = 2, aaMode = 0;
@@ -756,7 +803,8 @@ struct Editor {
     RenderSettings r = sceneInfo.render;
     r.fsr1 = fsr1Usable();
     r.fsr4 = false;
-    return effectiveRenderScale(r, renderScale);
+    const float base = effectiveRenderScale(r, renderScale);
+    return (drsOn && apiActive != 0) ? std::min(base, drs.scale()) : base;
   }
   bool fsr4NoteShown = false;   // o aviso "FSR 4 ainda nao e aplicado" sai uma unica vez no console
   // Consulta o suporte ao FSR 4 uma vez por dispositivo Vulkan (initVulkan cria o contexto e consulta o driver).
@@ -882,7 +930,8 @@ struct Editor {
     const bool copy = severalViews();
     if (copy) {
       img = gpuDev->copyTexture(lastGpuViewTex, viewCopy_[slot]);
-      if (img.isNull()) { viewCopyFailed_ = true; return; }   // a vista mantem a imagem anterior; o proximo quadro usa a leitura
+      if (img.isNull()) { viewCopyFailed_ = true; viewCopyRetryFrame_ = prof.frameIndex + 60; return; }   // a vista mantem a imagem anterior; o proximo quadro usa a leitura
+      viewCopyFailed_ = false;
       viewCopy_[slot] = img;
     } else {
       gpuOutOwner = &t;
@@ -904,15 +953,25 @@ struct Editor {
   std::unordered_map<const tool::Mesh*, ProbeAabb> probeAabbCache_;
   bool gpuPostDone_ = false;
   bool gpuPostPossible() const { return apiActive != 0 && gpu.postFxReady() && !devFlags().postFxCpu; }
-  bool canZeroCopyView(int vi) const {
-    if (!uiGpuActive || apiActive == 0 || softScaling() || renderViewHasCpuPost_) return false;
-    if (needViewPixels) return false;
+  // Por que a vista NAO usa o zero-copy (nullptr = usa). O texto vai para o log quando muda (ver renderScene): o "GPU readback"
+  // de ~15 ms na Scene so some se a causa for conhecida.
+  const char* zeroCopyBlocker(int vi) const {
+    if (!uiGpuActive) return "UI is not on the GPU device";
+    if (apiActive == 0) return "Software (CPU) renderer";
+    if (softScaling()) return "software upscaling/AA";
+    if (renderViewHasCpuPost_) return "post-processing runs on the CPU (GPU post-fx unavailable or TOOL post-fx CPU flag)";
+    if (needViewPixels) return "bench needs CPU pixels";
     // gpu.out_ e um so para todas as vistas: com 2 ou mais NA TELA, attachView copia a imagem na GPU para uma textura da vista.
-    // Sem a contagem do quadro (selftest) ou se a copia falhou, volta a leitura + upload.
-    if (severalViews() && (active3dViews < 0 || viewCopyFailed_)) return false;
-    if (sceneInfo.sky.enabled && !skyOnGpu_[vi]) return false;
-    return !devFlags().dump;
+    // Sem a contagem do quadro (selftest) ou se a copia falhou (tenta de novo apos 60 quadros), volta a leitura + upload.
+    if (severalViews() && active3dViews < 0) return "several views and no on-screen view count";
+    if (severalViews() && viewCopyFailed_ && prof.frameIndex < viewCopyRetryFrame_) return "GPU copy of the view failed (retrying)";
+    if (sceneInfo.sky.enabled && !skyOnGpu_[vi]) return "skybox images are drawn by the CPU";
+    if (devFlags().dump) return "dump flag";
+    return nullptr;
   }
+  bool canZeroCopyView(int vi) const { return zeroCopyBlocker(vi) == nullptr; }
+  std::uint64_t viewCopyRetryFrame_ = 0;
+  const char* zcWhyLogged_[2] = {nullptr, nullptr};   // ultimo motivo logado por vista (evita repetir a cada quadro)
   SDL_Window* mainWindow = nullptr;
   bool windowHadD3d12 = false;            // a janela principal ja recebeu uma swapchain D3D12 (ver applyApi)
   std::function<bool(UiPhase)> uiHook;
@@ -961,6 +1020,7 @@ struct Editor {
     lpGpuSentSig_ = 0;
     lpEmSentSig_ = 0;
     lpEmSentValid_ = false;
+    rt2SentSig_ = 0; rt2EmDirty_ = true;   // dispositivo novo: a BVH de dois niveis e os emissores sobem de novo (a copia na CPU segue valendo)
     rtLastFlat_ = LightPrism::Rt::FlatBvh{};
     rtLastLeafMats_.clear();
     rtLastFlatValid_ = false;
@@ -1110,6 +1170,7 @@ struct Editor {
     std::string err;
     info.gpuTimers = devFlags().gpuTimers; // tempo de GPU por passe (docs/planos/33_TEMPO_GPU.md)
     gpuDev = tool::rhi::createDiligentDevice(info, &err);
+    gpu.setLazyRt(true);   // pipelines de RT (DXC SM 6.5) so quando um efeito de RT ligar (Q-023)
     if (!gpuDev || !gpu.init(*gpuDev, tool::rhi::createLightPrismDevice(*gpuDev), "assets/shaders", 640, 360)) {
       apiStatus = "FAILED (" + (err.empty() ? std::string("shaders/pipeline") : err) + "): using CPU";
       tool::logError("Graphics API " + std::string(apiName(choice)) + " failed: " + apiStatus);
@@ -1125,6 +1186,7 @@ struct Editor {
       uiGpuActive = true;
     }
     if (glCtx) SDL_GL_MakeCurrent(gpuWin, nullptr); // solta o contexto: ele so e usado dentro de renderView
+    gpuDev->saveShaderCache();   // pipelines novos (1a execucao ou shader mudado) vao para o disco: a proxima abertura sai do cache
     probeFsr4();   // consulta real de suporte ao FSR 4 (so Vulkan); o toggle de Settings le o resultado
     apiActive = choice; if (!renderScaleSet) renderScale = 1.f;
     apiStatus = std::string(tool::rhi::toString(gpuDev->backend())) + " - " + gpuDev->deviceName();
@@ -1485,10 +1547,12 @@ struct Editor {
     refreshScenes();
     return ok;
   }
+  std::function<void(const std::string&)> loadProgress;   // abertura: avisa cada asset pesado (main.cpp bombeia eventos e mostra a etapa)
   void preloadSceneAssets() {
     for (auto& a : sceneInfo.assets) {
       const auto k = tool::assets::isModelExtension(a) ? 1 : tool::isAudioExtension(fs::path(a).extension().string()) ? 2 : 0;
       if (k == 1 && sceneInfo.twoD) continue;   // cena 2D: malhas 3D (pesadas) nao sao carregadas ao abrir
+      if (loadProgress && k != 0) loadProgress("loading " + a);
       if (k == 1) lib.model(a); else if (k == 2) lib.sound(a);
     }
   }
@@ -1795,18 +1859,54 @@ struct Editor {
   }
 
   // Assinatura da geometria que o RT enxerga: objetos visiveis, malhas e transformacoes (muda = BVH refeito).
-  std::uint64_t rtSignature() {
+  // Varrer 100 mil instancias (matriz + 16 floats cada) custava ~17 ms POR QUADRO mesmo com a cena parada (doc 74, P2b):
+  // por isso o valor e guardado e so recalculado quando alguma VERSAO de componente/asset mudou (padrao do em_sync).
+  // `full`: varre a cena para um hash por valor (usado pelo caminho de emissores DXR, que nao passa pela coleta da BVH).
+  std::uint64_t rtSignature(bool full = false) {
+    const tool::World& cw = std::as_const(scene.world());
+    const std::uint64_t isoKey = renderIsolated_ ? ((static_cast<std::uint64_t>(isolatedRoot.index) << 32) | isolatedRoot.generation) + 1u : 0u;
+    auto makeKey = [&] {
+      return std::array<std::uint64_t, 17>{cw.structuralEpoch(), cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<MeshRenderer>(), cw.epochOf<Inactive>(),
+                                           cw.epochOf<RenderLayerComp>(), cw.epochOf<MeshImportFix>(), cw.epochOf<MeshSlotsComp>(), lib.serial(), materials.serial(),
+                                           lib.meshCount(), sceneInfo.render.lighting.rtLayerMask, isoKey, renderLayerMask_,
+                                           meshPreviewOn ? static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(meshPreviewFor)) : 0u, sceneLoads,
+                                           projSettings.renderLayers.reflectionSignature()};   // camada apagada/recriada muda hiddenInView/entityRenderLayer
+    };
+    if (rtSigCache_.valid && rtSigCache_.key == makeKey()) {
+      // Malha editada no lugar (revision++) nao mexe em componente: confere so as malhas distintas usadas (poucas), nao as instancias.
+      bool same = true;
+      if (rtSigCache_.meshesValid) for (const RtSigMesh& s : rtSigCache_.meshes) if (s.m->revision != s.revision || s.m->pos.size() != s.pos || s.m->idx.size() != s.idx) { same = false; break; }
+      // Sem lista de malhas (a coleta ainda nao rodou) a chave basta: a coleta le as malhas no estado atual.
+      if (same && (rtSigCache_.meshesValid || !full)) return rtSigCache_.sig;
+    }
+    if (!full) {
+      // Mudou: a cena JA se sabe diferente, entao nao varre as instancias (17 ms com 100 mil): so um valor novo. Mudanca sem efeito
+      // real (versao subiu sem alterar valor) custa um Refit a mais, nunca um resultado velho.
+      std::uint64_t hs = 1469598103934665603ull;
+      for (const std::uint64_t k : makeKey()) { hs ^= k; hs *= 1099511628211ull; }
+      hs ^= ++rtSigCache_.changes; hs *= 1099511628211ull;
+      rtSigCache_.key = makeKey(); rtSigCache_.sig = hs; rtSigCache_.valid = true; rtSigCache_.meshesValid = false;
+      return hs;
+    }
+    ++rtSigFullHashes;
+    rtSigCache_.meshes.clear();
+    const tool::Mesh* lastMesh = nullptr;
+    std::unordered_set<const tool::Mesh*> seen;
     std::uint64_t hs = 1469598103934665603ull;
     auto mixu = [&](std::uint64_t v) { hs ^= v; hs *= 1099511628211ull; };
     auto mixf = [&](float f) { std::uint32_t b; std::memcpy(&b, &f, 4); mixu(b); };
     const std::uint64_t rtMask = sceneInfo.render.lighting.rtLayerMask;
     mixu(rtMask);
     scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
-      if ((scene.world().has<Inactive>(e) || hiddenInView(e))) return;
-      const auto* rl = scene.world().get<RenderLayerComp>(e);
+      if ((cw.has<Inactive>(e) || hiddenInView(e))) return;
+      const auto* rl = cw.get<RenderLayerComp>(e);   // const: o get mutavel subiria a versao a cada chamada e anularia o cache
       const std::uint32_t lid = rl ? std::min<std::uint32_t>(rl->layerId, 63u) : 0u;
       if ((rtMask & (1ull << lid)) == 0ull) return;
       const tool::Mesh* m = meshOf(mr); if (!m) return;
+      if (m != lastMesh) {
+        lastMesh = m;
+        if (seen.insert(m).second) rtSigCache_.meshes.push_back({m, m->revision, m->pos.size(), m->idx.size()});
+      }
       mixu(e.index); mixu(e.generation); mixu(reinterpret_cast<std::uintptr_t>(m));
       mixu(m->revision); mixu(m->pos.size()); mixu(m->idx.size());
       const tool::Mat4 wm = drawMat(e);   // a coleta usa drawMat: pivo/eixos editados precisam invalidar a BVH
@@ -1815,12 +1915,17 @@ struct Editor {
       for (int c = 0; c < 3; ++c) { mixf(mr.color[c]); mixf(mr.emissive[c]); }
       mixf(mr.roughness); mixf(mr.metallic); mixu(static_cast<std::uint64_t>(mr.shaderMode));
     });
+    // A chave e amostrada DEPOIS da varredura: se algum get mutavel subiu uma versao la dentro, o proximo quadro ve a versao nova.
+    rtSigCache_.key = makeKey();
+    rtSigCache_.sig = hs; rtSigCache_.valid = true; rtSigCache_.meshesValid = true;
     return hs;
   }
 
   // Assinatura do que define o mapa de sombras: sol, objetos ativos que projetam, camera e ajustes da Light Prism.
   // Igual ao quadro anterior = os mapas de sombra sao reaproveitados (ver renderScene).
-  std::uint64_t shadowSignature(const tool::Camera& cam, int w, int h, const std::vector<tool::Light>& lights) {
+  // Parte da assinatura SEM camera/tamanho: o cache por cascata do renderizador compara a matriz de cada cascata a parte,
+  // entao mover a camera so refaz as cascatas cuja matriz mudou (nunca 0: 0 significa "desconhecida" no renderizador).
+  std::uint64_t shadowContentKey(const tool::Camera& cam, const std::vector<tool::Light>& lights) {
     std::uint64_t hs = 1469598103934665603ull;
     auto mixu = [&](std::uint64_t v) { hs ^= v; hs *= 1099511628211ull; };
     auto mixf = [&](float f) { std::uint32_t b; std::memcpy(&b, &f, 4); mixu(b); };
@@ -1830,10 +1935,17 @@ struct Editor {
     for (const tool::Light& l : lights) if (l.type == tool::LightType::Directional) {
       mixf(l.direction.x); mixf(l.direction.y); mixf(l.direction.z); mixf(l.intensity); mixu(l.castShadow ? 1u : 0u);
     }
+    mixu(casterHash(cam));
+    return hs | 1ull;
+  }
+
+  std::uint64_t shadowSignature(const tool::Camera& cam, int w, int h, const std::vector<tool::Light>& lights) {
+    std::uint64_t hs = shadowContentKey(cam, lights);
+    auto mixu = [&](std::uint64_t v) { hs ^= v; hs *= 1099511628211ull; };
+    auto mixf = [&](float f) { std::uint32_t b; std::memcpy(&b, &f, 4); mixu(b); };
     for (const tool::Vec3* v : {&cam.eye, &cam.target, &cam.up}) { mixf(v->x); mixf(v->y); mixf(v->z); }
     mixf(cam.fovY); mixf(cam.nearZ); mixf(cam.farZ); mixu(cam.ortho ? 1u : 0u); mixf(cam.orthoHeight);
     mixu(static_cast<std::uint64_t>(w)); mixu(static_cast<std::uint64_t>(h));
-    mixu(casterHash(cam));
     return hs;
   }
 
@@ -2076,6 +2188,19 @@ struct Editor {
     for (tool::Entity e : todo) bakeLightProbe(e);
   }
 
+  // RT so na vista em foco: com Scene e Game visiveis ao mesmo tempo cada uma traca de novo (custo 2x). Vista "visivel" = desenhada
+  // nos ultimos 300 ms. A vista sem foco fica sem RT (cai no SSR/AO de tela); o foco segue o ponteiro (main.cpp muda rtFocusView).
+  int rtFocusView = 0;   // 0 = Scene, 1 = Game
+  bool rtViewShouldTrace(int vi) {
+    using clk = std::chrono::steady_clock;
+    const auto now = clk::now();
+    rtViewSeen_[vi] = now;
+    const auto other = rtViewSeen_[vi ^ 1];
+    const bool otherVisible = other != clk::time_point{} && now - other < std::chrono::milliseconds(300);
+    return !otherVisible || rtFocusView == vi;
+  }
+  std::chrono::steady_clock::time_point rtViewSeen_[2]{};
+
   const tool::u8* renderView(const tool::Camera& cam, int w, int h, bool highlight, Zone zone = Zone::SceneRender,
                              const tool::PostFx* fx = nullptr, std::size_t gameGridSlot = 0, std::uint64_t layerMask = ~0ull) {
     gpuOutOwner = nullptr;   // esta vista vai sobrescrever gpu.out_
@@ -2093,6 +2218,7 @@ struct Editor {
     if (!probeBaking_ && !probeStepDone_) { probeStepDone_ = true; bakeAutoProbes(); captureProbeFace(); }   // um passo de captura por quadro, antes da vista
     const tool::u8* out = nullptr;
     const int vi = zone == Zone::GameRender ? 1 : 0;                       // vista: 0 = Scene, 1 = Game
+    gpu.setRtViewActive(rtViewShouldTrace(vi));   // Scene e Game juntas: so a vista em foco traca raios
     tool::SoftRenderer& renderer = vi ? rendererGame : rendererScene;      // cada vista tem o seu renderizador CPU
     viewOutW = w; viewOutH = h;   // renderScene troca por fsrOutW/H se o FSR 1 entregou a imagem ampliada
     {
@@ -2277,7 +2403,7 @@ private:
       if (mr.shape == 3 && mr.node >= 0) {
         const auto* lm = lib.model(mr.modelPath()); if (!lm) return;
         if (static_cast<size_t>(mr.node) >= lm->data.nodes.size()) return;
-        const PartOverrides* po = scene.world().get<PartOverrides>(e);
+        const PartOverrides* po = std::as_const(scene.world()).get<PartOverrides>(e);
         const auto& nodeParts = lm->data.nodes[static_cast<size_t>(mr.node)].parts;
         const bool singlePart = nodeParts.size() == 1;
         for (int pi : nodeParts) {
@@ -2301,7 +2427,7 @@ private:
       }
       // Multimaterial por faces (estilo Blender): a malha vira um pedaco por slot, cada um com o material do seu slot.
       // Slot com nome vazio usa o material do proprio objeto. Os pedacos ficam em cache (slotPartsOf).
-      if (const MeshSlotsComp* ms = scene.world().get<MeshSlotsComp>(e); ms && ms->materials.size() > 1) {
+      if (const MeshSlotsComp* ms = std::as_const(scene.world()).get<MeshSlotsComp>(e); ms && ms->materials.size() > 1) {
         if (const tool::Mesh* base = lodMeshOf(e, mr, cam)) {
           for (const mesh_slots::SlotPart& sp : slotPartsOf(e, pickMesh(*base, e, cam), *ms)) {
             MeshRenderer slotMr = mr;
@@ -2319,8 +2445,15 @@ private:
         const auto& ti = info[flat.triIndex[k]];
         leafMats[k].albedoRough[0] = ti.albedo.x; leafMats[k].albedoRough[1] = ti.albedo.y; leafMats[k].albedoRough[2] = ti.albedo.z; leafMats[k].albedoRough[3] = 0.5f;
         leafMats[k].emissiveMetal[0] = ti.emit.x; leafMats[k].emissiveMetal[1] = ti.emit.y; leafMats[k].emissiveMetal[2] = ti.emit.z; leafMats[k].emissiveMetal[3] = 0.f;
+        leafMats[k].layer[0] = ti.dbl;
       }
       return leafMats;
+    };
+    // Vertices xyz -> xyz0 (formato do buffer da GPU); feito no job para o upload da thread principal virar so copia.
+    auto makeVerts4 = [](const LightPrism::Rt::FlatBvh& flat) {
+      std::vector<float> v4(flat.verts.size() / 3 * 4, 0.f);
+      for (size_t i = 0, n = flat.verts.size() / 3; i < n; ++i) for (int c = 0; c < 3; ++c) v4[i * 4 + c] = flat.verts[i * 3 + c];
+      return v4;
     };
     // Atualiza ou refaz a BVH de RT compartilhada entre GPU e CPU.
     // Reusa a arvore com Refit quando a topologia e a mesma (objetos so se moveram), evitando SAH Build a cada quadro.
@@ -2345,10 +2478,11 @@ private:
           rtBaseSah_ = res.baseSah;
           rtRefitCount_ = 0;
           lpGpuSentSig_ = 0;
-          ++rtBvhBuilds;
+          if (res.refit) { ++rtBvhRefits; if (res.rebuilt) ++rtBvhBuilds; } else ++rtBvhBuilds;
           if (res.hasFlat) {
             rtLastFlat_ = std::move(res.flat);
             rtLastLeafMats_ = std::move(res.leafMats);
+            rtLastVerts4_ = std::move(res.verts4);
             rtLastFlatSig_ = res.sig;
             rtLastFlatValid_ = true;
           } else {
@@ -2358,19 +2492,80 @@ private:
       }
       if (rtBvh_ && sig == rtSig_) return;
       if (rtBvhInFlight_) return;   // mantem a BVH anterior viva ate o build em segundo plano terminar
-      rtScratchTris_.clear();
-      rtScratchTriInfo_.clear();
+      const auto tGather = std::chrono::steady_clock::now();
+      // Cena grande com algo se movendo: coleta + envio custam ~7 ms (100 mil instancias). Limita a 20 atualizacoes por
+      // segundo; o RT (AO/GI/sombras) atrasa no maximo 50 ms atras do objeto, o raster segue em tempo real.
+      if (rtHave_ && rtBuiltTris_ > kAsyncRtBvhThreshold && tGather - rtLastGather_ < std::chrono::milliseconds(50)) return;
+      rtLastGather_ = tGather;
+      // Triangulo local -> mundo, mais a normal geometrica (usado pela coleta completa e pela incremental).
+      auto xformTri = [](const tool::Mat4& wm, const RtLocalTri& L, LightPrism::Rt::Triangle& out, LightPrism::Vec3& nrm) {
+        const tool::Vec3 a = wm.transformPoint(L.a), b = wm.transformPoint(L.b), c = wm.transformPoint(L.c);
+        out = {{a.x, a.y, a.z}, {b.x, b.y, b.z}, {c.x, c.y, c.z}};
+        const float ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
+        nrm = {uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx};
+        const float nl = std::sqrt(nrm.x * nrm.x + nrm.y * nrm.y + nrm.z * nrm.z);
+        if (nl > 1e-12f) nrm = {nrm.x / nl, nrm.y / nl, nrm.z / nl};
+      };
+      // Coleta INCREMENTAL: desde a ultima coleta completa so mudaram Transform/Parent (mesmos objetos, malhas, materiais e camadas).
+      // Copia os triangulos anteriores e retransforma so as entidades que o cache de matrizes marcou (rtMoved_): com 100 mil
+      // instancias e um objeto andando, troca ~20 ms de coleta (pieces/material de todas) por uma copia de ~1 ms.
+      bool incremental = !rtMovedAll_ && rtRecsValid_ && rtHave_ && rtBvh_ && rtTris_.size() == rtBuiltTris_ && rtLocalTris_.size() == rtTris_.size();
+      if (incremental)
+        for (std::size_t k = 0; k < rtGatherKey_.size(); ++k)
+          if (k != 1 && k != 2 && rtGatherKey_[k] != rtSigCache_.key[k]) { incremental = false; break; }   // 1, 2 = Transform, Parent
+      // Malha editada no lugar (revision++) nao muda componente: os triangulos locais guardados ficaram velhos, coleta completa.
+      if (incremental)
+        for (const RtSigMesh& sm : rtSigCache_.meshes)
+          if (sm.m->revision != sm.revision || sm.m->pos.size() != sm.pos || sm.m->idx.size() != sm.idx) { incremental = false; break; }
       bool rtBvhTruncated = false;
       std::uint64_t topo = 1469598103934665603ull;
       auto mixTopo = [&](std::uint64_t v) { topo ^= v; topo *= 1099511628211ull; };
       const std::uint64_t rtMask = sceneInfo.render.lighting.rtLayerMask;
+      if (incremental) {
+        // Move em vez de copiar (~21 MB com 100 mil instancias): o Refit devolve os vetores em rtTris_/rtTriInfo_ quando termina.
+        rtScratchTris_ = std::move(rtTris_);
+        rtScratchTriInfo_ = std::move(rtTriInfo_);
+        rtTris_.clear(); rtTriInfo_.clear();
+        for (const std::uint32_t d : rtMoved_) {
+          if (d >= rtRecOf_.size() || rtRecOf_[d] < 0) continue;   // sem triangulos na BVH (escondido, sem malha, fora da camada)
+          const RtRec& r = rtRecs_[static_cast<std::size_t>(rtRecOf_[d])];
+          const tool::Mat4 wm = drawMat(tool::Entity{d, r.gen});
+          for (std::uint32_t t = r.first; t < r.first + r.count; ++t) xformTri(wm, rtLocalTris_[t], rtScratchTris_[t], rtScratchTriInfo_[t].normal);
+        }
+        topo = rtTopoSig_;
+      } else {
+      rtScratchTris_.clear();
+      rtScratchTriInfo_.clear();
+      // Sem realocar no meio da coleta: a contagem da ultima coleta (ou o teto) serve de estimativa.
+      rtScratchTris_.reserve(std::max<std::size_t>(rtBuiltTris_, rtTris_.size()));
+      rtScratchTriInfo_.reserve(rtScratchTris_.capacity());
+      rtLocalTris_.clear();
+      rtLocalTris_.reserve(rtScratchTris_.capacity());
+      rtRecs_.clear();
+      std::fill(rtRecOf_.begin(), rtRecOf_.end(), -1);
+      // Malhas distintas vistas aqui alimentam o conferidor da assinatura por versao (rtSignature): a cena inteira nao e mais varrida so para isso.
+      rtSigCache_.meshes.clear();
+      const tool::Mesh* lastRtMesh = nullptr;
+      std::unordered_set<const tool::Mesh*> seenRtMesh;
       scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
+        if (rtBvhTruncated) return;   // teto de triangulos atingido: o resto da cena nao entra, nao adianta visitar
         if (rtScratchTris_.size() >= kMaxRtBvhTris) { rtBvhTruncated = true; return; }
         if (scene.world().has<Inactive>(e) || hiddenInView(e)) return;
-        const auto* rl = scene.world().get<RenderLayerComp>(e);
+        const auto* rl = std::as_const(scene.world()).get<RenderLayerComp>(e);
         const std::uint32_t lid = rl ? std::min<std::uint32_t>(rl->layerId, 63u) : 0u;
         if ((rtMask & (1ull << lid)) == 0ull) return;
+        if (const tool::Mesh* sm = meshOf(mr); sm && sm != lastRtMesh) {
+          lastRtMesh = sm;
+          if (seenRtMesh.insert(sm).second) rtSigCache_.meshes.push_back({sm, sm->revision, sm->pos.size(), sm->idx.size()});
+        }
         const tool::Mat4 wm = drawMat(e);   // a BVH precisa dos triangulos ja corrigidos (pivo/eixos)
+        const std::size_t recFirst = rtScratchTris_.size();
+        struct RecOnExit { Editor& ed; tool::Entity e; std::size_t first; ~RecOnExit() {   // registra a faixa de triangulos desta entidade
+          const std::size_t n = ed.rtScratchTris_.size() - first; if (n == 0) return;
+          if (ed.rtRecOf_.size() <= e.index) ed.rtRecOf_.resize(static_cast<std::size_t>(e.index) + 1, -1);
+          ed.rtRecOf_[e.index] = static_cast<std::int32_t>(ed.rtRecs_.size());
+          ed.rtRecs_.push_back({e.generation, static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(n)});
+        } } recOnExit{*this, e, recFirst};
         pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) {
           if (rtScratchTris_.size() >= kMaxRtBvhTris) { rtBvhTruncated = true; return; }
           // Identifica a topologia por peca: Refit exige mesmo numero e mesma ordem de triangulos.
@@ -2383,14 +2578,11 @@ private:
             if (rtScratchTris_.size() >= kMaxRtBvhTris) { rtBvhTruncated = true; break; }
             const tool::u32 i0 = m.idx[i], i1 = m.idx[i + 1], i2 = m.idx[i + 2];
             if (i0 >= m.pos.size() || i1 >= m.pos.size() || i2 >= m.pos.size()) continue;
-            const tool::Vec3 a = wm.transformPoint(m.pos[i0]), b = wm.transformPoint(m.pos[i1]), c = wm.transformPoint(m.pos[i2]);
-            rtScratchTris_.push_back({{a.x, a.y, a.z}, {b.x, b.y, b.z}, {c.x, c.y, c.z}});
-            // Normal geometrica (produto vetorial das arestas) e cor base do material da peca.
-            const float ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
-            LightPrism::Vec3 nrm{uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx};
-            const float nl = std::sqrt(nrm.x * nrm.x + nrm.y * nrm.y + nrm.z * nrm.z);
-            if (nl > 1e-12f) nrm = {nrm.x / nl, nrm.y / nl, nrm.z / nl};
-            rtScratchTriInfo_.push_back({{mat.albedo.x, mat.albedo.y, mat.albedo.z}, nrm, {mat.emissive.x, mat.emissive.y, mat.emissive.z}});
+            rtLocalTris_.push_back({m.pos[i0], m.pos[i1], m.pos[i2]});   // guardado para a coleta incremental
+            LightPrism::Rt::Triangle tri; LightPrism::Vec3 nrm;
+            xformTri(wm, rtLocalTris_.back(), tri, nrm);
+            rtScratchTris_.push_back(tri);
+            rtScratchTriInfo_.push_back({{mat.albedo.x, mat.albedo.y, mat.albedo.z}, nrm, {mat.emissive.x, mat.emissive.y, mat.emissive.z}, mat.doubleSided ? 1.f : 0.f});
           }
         });
       });
@@ -2398,12 +2590,22 @@ private:
         rtBvhTruncWarned_ = true;
         tool::debug().report("TOOL-W158", tool::Severity::Warning, "RT BVH (Light Prism): a cena passa de 300 mil triangulos; os demais ficaram fora da BVH de CPU");
       }
+      rtSigCache_.meshesValid = true;
+      rtGatherKey_ = rtSigCache_.key;
+      rtRecsValid_ = true;
+      }
+      // Marcas consumidas (completa ou incremental): o que mudar depois entra na proxima coleta.
+      for (const std::uint32_t d : rtMoved_) if (d < rtMovedFlag_.size()) rtMovedFlag_[d] = 0;
+      rtMoved_.clear(); rtMovedAll_ = false;
+      rt2RecsValid_ = false;   // as marcas de movimento foram consumidas aqui: a coleta incremental de dois niveis nao pode confiar nelas
+      if (rtProfOn_) rtProf_.gather += rtMsSince(tGather);
+      struct RefitLap { Editor& e; std::chrono::steady_clock::time_point t0; ~RefitLap() { if (e.rtProfOn_) e.rtProf_.refit += rtMsSince(t0); } } refitLap{*this, std::chrono::steady_clock::now()};
       auto launchAsyncBuild = [&](std::vector<LightPrism::Rt::Triangle> trisSnap, std::vector<tool::RtTriInfo> infoSnap,
                                   LightPrism::Rt::BvhBuild mode, bool fromSahRefit) {
         rtBvhInFlightSig_ = sig;
         rtBvhInFlight_ = true;
         rtBvhFuture_ = std::async(std::launch::async,
-          [tris = std::move(trisSnap), info = std::move(infoSnap), sig, topo, mode, wantFlat, fromSahRefit, makeLeafMats]() mutable -> RtBvhAsyncResult {
+          [tris = std::move(trisSnap), info = std::move(infoSnap), sig, topo, mode, wantFlat, fromSahRefit, makeLeafMats, makeVerts4]() mutable -> RtBvhAsyncResult {
             RtBvhAsyncResult out;
             out.bvh = std::make_unique<LightPrism::Rt::Bvh>();
             out.bvh->Build(tris, mode);
@@ -2415,6 +2617,7 @@ private:
             if (wantFlat) {
               out.flat = LightPrism::Rt::ExportFlat(*out.bvh);
               out.leafMats = makeLeafMats(out.flat, info);
+              out.verts4 = makeVerts4(out.flat);
               out.hasFlat = true;
             }
             out.tris = std::move(tris);
@@ -2424,7 +2627,30 @@ private:
       };
       const LightPrism::Rt::BvhBuild bvhMode = rtScratchTris_.size() > 80000u ? LightPrism::Rt::BvhBuild::Lbvh : LightPrism::Rt::BvhBuild::BinnedSah;
       static const bool alwaysRebuild = std::getenv("TOOL_RT_BVH_REBUILD") != nullptr;   // diagnostico: volta ao Build completo a cada mudanca
-      if (!alwaysRebuild && rtBvh_ && rtHave_ && !rtScratchTris_.empty() && topo == rtTopoSig_ && rtScratchTris_.size() == rtBuiltTris_) {
+      const bool refitOk = !alwaysRebuild && rtBvh_ && rtHave_ && !rtScratchTris_.empty() && topo == rtTopoSig_ && rtScratchTris_.size() == rtBuiltTris_;
+      if (refitOk && wantFlat && rtScratchTris_.size() > kAsyncRtBvhThreshold) {
+        // GPU + cena grande: Refit, ExportFlat e a conversao de vertices rodam em segundo plano; a thread principal so coleta e copia o resultado.
+        // A arvore vai para o job (rtBvh_ fica nulo ate ele voltar) e a BVH da GPU anterior segue valendo: o RT atrasa 1 a 3 quadros atras do objeto.
+        rtBvhInFlightSig_ = sig;
+        rtBvhInFlight_ = true;
+        rtBvhFuture_ = std::async(std::launch::async,
+          [bvh = std::move(rtBvh_), tris = std::move(rtScratchTris_), info = std::move(rtScratchTriInfo_), sig, topo, bvhMode, baseSah = rtBaseSah_, makeLeafMats, makeVerts4]() mutable -> RtBvhAsyncResult {
+            RtBvhAsyncResult out;
+            out.bvh = std::move(bvh);
+            out.bvh->Refit(tris);
+            out.baseSah = baseSah;
+            if (out.bvh->SahCost() > 1.35f * baseSah) { out.bvh->Build(tris, bvhMode); out.baseSah = out.bvh->SahCost(); out.rebuilt = true; }
+            out.refit = true; out.sig = sig; out.topo = topo; out.builtTris = tris.size();
+            out.flat = LightPrism::Rt::ExportFlat(*out.bvh);
+            out.leafMats = makeLeafMats(out.flat, info);
+            out.verts4 = makeVerts4(out.flat);
+            out.hasFlat = true;
+            out.tris = std::move(tris);
+            out.triInfo = std::move(info);
+            return out;
+          });
+        rtScratchTris_.clear(); rtScratchTriInfo_.clear();   // moved-from: volta a um estado conhecido para a proxima coleta
+      } else if (refitOk) {
         rtTris_.swap(rtScratchTris_);
         rtTriInfo_.swap(rtScratchTriInfo_);
         rtLastFlatValid_ = false;
@@ -2476,6 +2702,227 @@ private:
         rtLastFlatValid_ = false;
         rtSig_ = sig;
       }
+    };
+    // BVH de dois niveis para o RT da Light Prism na GPU (membros rt2*; doc 74 secao 9). Coleta completa so quando algo alem de
+    // Transform/Parent mudou (objeto novo/removido/escondido, material, malha, camada): reaproveita as BLAS por malha e refaz o TLAS.
+    // Quando so objetos se moveram: recalcula o registro das instancias marcadas (rtMoved_) e faz Refit do TLAS. Nunca toca nas BLAS.
+    auto syncRtTwoLevel = [&](std::uint64_t sig) {
+      namespace LPR = LightPrism::Rt;
+      constexpr std::size_t kMaxRt2Tris = 6000000u;     // teto de triangulos nas BLAS (vivas + mortas): ~64 B cada = ~380 MB
+      constexpr std::size_t kLbvhAbove = 80000u;        // acima disso LBVH (mais rapido de construir), como na BVH achatada
+      if (rt2Valid_ && sig == rt2Sig_) return;
+      const auto tGather = std::chrono::steady_clock::now();
+      // Mat4 (coluna-maior) -> 3 linhas (3x3 | translacao), o formato de TlInvertAffine/TlWorldBox.
+      auto toRows = [](const tool::Mat4& wm, float o2w[12]) {
+        for (int r = 0; r < 3; ++r) { for (int c = 0; c < 3; ++c) o2w[r * 4 + c] = wm.m[c][r]; o2w[r * 4 + 3] = wm.m[3][r]; }
+      };
+      // Calcula w2o/flags da instancia e devolve a caixa de mundo. Matriz singular (escala 0, NaN) = instancia que nao acerta nada
+      // (w2o zerado: direcao nula, determinante 0 em todo triangulo) e caixa de um ponto.
+      auto place = [&](Rt2Inst& in) {
+        bool mirrored = false;
+        std::uint32_t fl = in.rec.flags & LPR::kTlDouble;
+        if (!LPR::TlInvertAffine(in.o2w, in.rec.w2o, mirrored)) {
+          std::fill(in.rec.w2o, in.rec.w2o + 12, 0.f);
+          in.rec.flags = fl;
+          LPR::Aabb pt; pt.lo = pt.hi = LightPrism::Vec3{in.o2w[3], in.o2w[7], in.o2w[11]};
+          return pt;
+        }
+        if (mirrored) fl |= LPR::kTlMirror;
+        in.rec.flags = fl;
+        return LPR::TlWorldBox(in.o2w, rt2Arena_.Get(in.blas->id).bounds);
+      };
+      auto pack = [&](const Rt2Inst& in) {
+        LPR::TlInst t = in.rec;
+        const LPR::BlasArena::Entry& be = rt2Arena_.Get(in.blas->id);
+        t.blasNode = be.nodeOff; t.triOffset = be.triOff;
+        return t;
+      };
+      auto isEmissive = [](const Rt2Inst& in) { return in.rec.emissiveMetal[0] + in.rec.emissiveMetal[1] + in.rec.emissiveMetal[2] > 0.f; };
+      auto repack = [&] {
+        rt2Gpu_.resize(rt2Inst_.size());
+        const std::vector<std::uint32_t>& order = rt2Tlas_.Order();
+        for (std::size_t pos = 0; pos < order.size(); ++pos) rt2Gpu_[pos] = pack(rt2Inst_[order[pos]]);
+      };
+      const LPR::BvhBuild tlasMode = rt2Inst_.size() > kLbvhAbove ? LPR::BvhBuild::Lbvh : LPR::BvhBuild::BinnedSah;
+
+      // Coleta incremental: desde a ultima coleta completa so mudaram Transform/Parent (as outras 15 posicoes da chave iguais) e nenhuma malha foi editada.
+      bool incr = rt2Valid_ && rt2RecsValid_ && !rtMovedAll_;
+      if (incr)
+        for (std::size_t k = 0; k < rt2GatherKey_.size(); ++k)
+          if (k != 1 && k != 2 && rt2GatherKey_[k] != rtSigCache_.key[k]) { incr = false; break; }   // 1, 2 = Transform, Parent
+      if (incr)
+        for (const RtSigMesh& sm : rtSigCache_.meshes)
+          if (sm.m->revision != sm.revision || sm.m->pos.size() != sm.pos || sm.m->idx.size() != sm.idx) { incr = false; break; }
+      if (incr) {
+        bool any = false, emMoved = false;
+        for (const std::uint32_t d : rtMoved_) {
+          if (d >= rt2RecOf_.size() || rt2RecOf_[d] < 0) continue;   // sem instancias (escondido, sem malha, fora da camada)
+          const RtRec& r = rt2Recs_[static_cast<std::size_t>(rt2RecOf_[d])];
+          const tool::Mat4 wm = drawMat(tool::Entity{d, r.gen});
+          for (std::uint32_t ii = r.first; ii < r.first + r.count; ++ii) {
+            Rt2Inst& in = rt2Inst_[ii];
+            toRows(wm, in.o2w);
+            rt2Tlas_.SetBox(ii, place(in));
+            rt2Gpu_[rt2Tlas_.PosOf()[ii]] = pack(in);
+            any = true;
+            if (isEmissive(in)) emMoved = true;
+          }
+        }
+        for (const std::uint32_t d : rtMoved_) if (d < rtMovedFlag_.size()) rtMovedFlag_[d] = 0;
+        rtMoved_.clear(); rtMovedAll_ = false;
+        if (any) {
+          if (rt2Tlas_.Refit()) { rt2Tlas_.Rebuild(tlasMode); repack(); ++tlasBuilds; }   // Refit repetido esticou as caixas: reconstroi
+          else ++tlasRefits;
+          if (emMoved) rt2EmDirty_ = true;
+        }
+        rt2Sig_ = sig;
+        if (rtProfOn_) rtProf_.refit += rtMsSince(tGather);
+        return;
+      }
+
+      // Coleta completa.
+      ++rt2Epoch_;
+      rt2Inst_.clear(); rt2Recs_.clear(); rt2Emissive_.clear();
+      std::fill(rt2RecOf_.begin(), rt2RecOf_.end(), -1);
+      rtSigCache_.meshes.clear();
+      std::unordered_set<const tool::Mesh*> sigMeshes;
+      auto noteSigMesh = [&](const tool::Mesh* m) { if (m && sigMeshes.insert(m).second) rtSigCache_.meshes.push_back({m, m->revision, m->pos.size(), m->idx.size()}); };
+      auto meshHash = [](const tool::Mesh& m) {
+        std::uint64_t h = 1469598103934665603ull;
+        auto mix = [&](std::uint64_t v) { h ^= v; h *= 1099511628211ull; };
+        const std::size_t np = m.pos.size(), ni = m.idx.size(), sp = std::max<std::size_t>(1, np / 64), si = std::max<std::size_t>(1, ni / 64);
+        for (std::size_t i = 0; i < np; i += sp) { std::uint32_t b[3]; std::memcpy(b, &m.pos[i], 12); mix(b[0]); mix(b[1]); mix(b[2]); }
+        for (std::size_t i = 0; i < ni; i += si) mix(m.idx[i]);
+        return h;
+      };
+      std::vector<const tool::Mesh*> todo;   // malhas sem BLAS valida (nova, revision nova ou conteudo diferente)
+      const tool::Mesh* lastMesh = nullptr; Rt2Blas* lastBlas = nullptr;
+      rt2Inst_.reserve(std::max<std::size_t>(rt2Inst_.capacity(), 1024u));
+      const std::uint64_t rtMask = sceneInfo.render.lighting.rtLayerMask;
+      scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
+        if (scene.world().has<Inactive>(e) || hiddenInView(e)) return;
+        const auto* rl = std::as_const(scene.world()).get<RenderLayerComp>(e);
+        const std::uint32_t lid = rl ? std::min<std::uint32_t>(rl->layerId, 63u) : 0u;
+        if ((rtMask & (1ull << lid)) == 0ull) return;
+        noteSigMesh(meshOf(mr));
+        bool wmReady = false; tool::Mat4 wm{};
+        const std::size_t recFirst = rt2Inst_.size();
+        pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) {
+          if (m.idx.size() < 3) return;
+          Rt2Blas* b = lastBlas;
+          if (&m != lastMesh) {
+            b = &rt2BlasOf_[&m];
+            if (b->seen != rt2Epoch_) {
+              b->seen = rt2Epoch_;
+              noteSigMesh(&m);
+              if (!b->built || b->revision != m.revision || b->pos != m.pos.size() || b->idx != m.idx.size() || b->hash != meshHash(m)) todo.push_back(&m);
+            }
+            lastMesh = &m; lastBlas = b;
+          }
+          if (!wmReady) { wm = drawMat(e); wmReady = true; }   // a BVH precisa da matriz ja corrigida (pivo/eixos)
+          Rt2Inst in;
+          in.blas = b;
+          toRows(wm, in.o2w);
+          in.rec.albedoRough[0] = mat.albedo.x; in.rec.albedoRough[1] = mat.albedo.y; in.rec.albedoRough[2] = mat.albedo.z; in.rec.albedoRough[3] = 0.5f;
+          in.rec.emissiveMetal[0] = mat.emissive.x; in.rec.emissiveMetal[1] = mat.emissive.y; in.rec.emissiveMetal[2] = mat.emissive.z;
+          in.rec.flags = mat.doubleSided ? LPR::kTlDouble : 0u;
+          rt2Inst_.push_back(in);
+        });
+        const std::size_t n = rt2Inst_.size() - recFirst;
+        if (n == 0) return;
+        if (rt2RecOf_.size() <= e.index) rt2RecOf_.resize(static_cast<std::size_t>(e.index) + 1, -1);
+        rt2RecOf_[e.index] = static_cast<std::int32_t>(rt2Recs_.size());
+        rt2Recs_.push_back({e.generation, static_cast<std::uint32_t>(recFirst), static_cast<std::uint32_t>(n)});
+      });
+      // BLAS novas ou editadas: constroi em paralelo (uma malha por tarefa) e anexa em serie. So estas pagam o custo de BVH de triangulos.
+      std::vector<LPR::BlasArena::Built> built(todo.size());
+      tool::parallelFor(todo.size(), 1, [&](std::size_t b0, std::size_t b1) {
+        std::vector<LPR::Triangle> tris;
+        for (std::size_t k = b0; k < b1; ++k) {
+          const tool::Mesh& m = *todo[k];
+          tris.clear();
+          tris.reserve(m.idx.size() / 3);
+          for (std::size_t i = 0; i + 2 < m.idx.size(); i += 3) {
+            const tool::u32 i0 = m.idx[i], i1 = m.idx[i + 1], i2 = m.idx[i + 2];
+            if (i0 >= m.pos.size() || i1 >= m.pos.size() || i2 >= m.pos.size()) continue;
+            const tool::Vec3 a = m.pos[i0], bb = m.pos[i1], c = m.pos[i2];
+            tris.push_back({{a.x, a.y, a.z}, {bb.x, bb.y, bb.z}, {c.x, c.y, c.z}});
+          }
+          built[k] = LPR::BlasArena::Prepare(tris, tris.size() > kLbvhAbove ? LPR::BvhBuild::Lbvh : LPR::BvhBuild::BinnedSah);
+        }
+      });
+      bool needFilter = false;
+      for (std::size_t k = 0; k < todo.size(); ++k) {
+        const tool::Mesh& m = *todo[k];
+        Rt2Blas& b = rt2BlasOf_[&m];
+        if (b.id != LPR::BlasArena::kNone) { rt2Arena_.Remove(b.id); b.id = LPR::BlasArena::kNone; }
+        const std::size_t add = built[k].flat.verts.size() / 9;
+        if (rt2Arena_.TriCount() + add > kMaxRt2Tris) rt2Arena_.Compact();   // so as mortas saem; compactar sobe tudo, mas so quando o teto aperta
+        if (rt2Arena_.TriCount() + add > kMaxRt2Tris) {
+          b.built = false; needFilter = true;   // sem orcamento: as instancias dessa malha ficam fora ate sobrar espaco
+          if (!rt2BudgetWarned_) {
+            rt2BudgetWarned_ = true;
+            tool::debug().report("TOOL-W159", tool::Severity::Warning, "RT BVH de dois niveis (Light Prism): as BLAS passam de 6 milhoes de triangulos; as malhas que nao couberam ficaram fora do RT");
+          }
+          continue;
+        }
+        b.id = rt2Arena_.Commit(built[k]);
+        if (b.id != LPR::BlasArena::kNone) ++blasBuilds; else needFilter = true;
+        b.built = true; b.revision = m.revision; b.pos = m.pos.size(); b.idx = m.idx.size(); b.hash = meshHash(m);
+      }
+      // Malhas que sumiram da cena (ou que esta coleta nao viu) saem da arena; cada coleta completa revisita todas as instancias.
+      for (auto it = rt2BlasOf_.begin(); it != rt2BlasOf_.end();) {
+        if (it->second.seen != rt2Epoch_) { if (it->second.id != LPR::BlasArena::kNone) rt2Arena_.Remove(it->second.id); it = rt2BlasOf_.erase(it); }
+        else ++it;
+      }
+      // Instancias de malha sem BLAS (vazia ou fora do orcamento) saem, e as faixas por entidade se ajustam.
+      if (needFilter) {
+        std::size_t w = 0;
+        for (RtRec& r : rt2Recs_) {
+          const std::uint32_t first = r.first, count = r.count;
+          r.first = static_cast<std::uint32_t>(w);
+          for (std::uint32_t ii = first; ii < first + count; ++ii)
+            if (rt2Inst_[ii].blas->id != LPR::BlasArena::kNone) { if (w != ii) rt2Inst_[w] = rt2Inst_[ii]; ++w; }
+          r.count = static_cast<std::uint32_t>(w) - r.first;
+        }
+        rt2Inst_.resize(w);
+      }
+      std::vector<LPR::Aabb> boxes(rt2Inst_.size());
+      for (std::size_t ii = 0; ii < rt2Inst_.size(); ++ii) {
+        boxes[ii] = place(rt2Inst_[ii]);
+        if (isEmissive(rt2Inst_[ii])) rt2Emissive_.push_back(static_cast<std::uint32_t>(ii));
+      }
+      rt2Tlas_.Build(boxes, rt2Inst_.size() > kLbvhAbove ? LPR::BvhBuild::Lbvh : LPR::BvhBuild::BinnedSah);
+      ++tlasBuilds;
+      repack();
+      rt2EmDirty_ = true;
+      rtSigCache_.meshesValid = true;
+      rt2GatherKey_ = rtSigCache_.key;
+      rt2RecsValid_ = true; rtRecsValid_ = false;   // as marcas consumidas aqui nao servem mais a coleta incremental da BVH achatada
+      for (const std::uint32_t d : rtMoved_) if (d < rtMovedFlag_.size()) rtMovedFlag_[d] = 0;
+      rtMoved_.clear(); rtMovedAll_ = false;
+      rt2Valid_ = true; rt2Sig_ = sig;
+      if (rtProfOn_) rtProf_.gather += rtMsSince(tGather);
+    };
+    // Emissores (triangulos com emissao, em mundo) para a amostragem direta de luz do GI, a partir das instancias emissivas.
+    auto rt2Emitters = [&]() {
+      std::vector<tool::RtEmTri> em;
+      constexpr std::size_t kMaxEm = 300000u;
+      const std::vector<float>& v4 = rt2Arena_.Verts4();
+      for (const std::uint32_t ii : rt2Emissive_) {
+        const Rt2Inst& in = rt2Inst_[ii];
+        const LightPrism::Rt::BlasArena::Entry& be = rt2Arena_.Get(in.blas->id);
+        for (std::uint32_t k = 0; k < be.triCount && em.size() < kMaxEm; ++k) {
+          const float* p = &v4[static_cast<std::size_t>(be.triOff + k) * 12];
+          float w[3][3];
+          for (int vtx = 0; vtx < 3; ++vtx)
+            for (int r = 0; r < 3; ++r) w[vtx][r] = in.o2w[r * 4 + 0] * p[vtx * 4 + 0] + in.o2w[r * 4 + 1] * p[vtx * 4 + 1] + in.o2w[r * 4 + 2] * p[vtx * 4 + 2] + in.o2w[r * 4 + 3];
+          tool::RtEmTri t{};
+          for (int c = 0; c < 3; ++c) { t.v0[c] = w[0][c]; t.e1[c] = w[1][c] - w[0][c]; t.e2[c] = w[2][c] - w[0][c]; t.emis[c] = in.rec.emissiveMetal[c]; }
+          em.push_back(t);
+        }
+      }
+      return em;
     };
     // Frustum culling: pula objetos fora da visao. Oclusao: pula objetos inteiramente atras de objetos grandes
     // (so camera em perspectiva; ver tool/render/occlusion.hpp). Objeto que projeta sombra nunca e pulado.
@@ -2665,7 +3112,7 @@ private:
         // Caixa do tamanho da esfera (contem a esfera, entao "escondida" aqui vale para o objeto inteiro).
         tool::Vec3 box[8]; int k = 0;
         for (float x : {-r, r}) for (float y : {-r, r}) for (float z : {-r, r}) box[k++] = c + tool::Vec3{x, y, z};
-        if (occ.hidden(box)) { ++prof.counters.culled; return true; }
+        if (occ.hidden(box)) { ++prof.counters.culled; ++prof.counters.culledOcc; return true; }
       }
       return false;
     };
@@ -2750,14 +3197,14 @@ private:
         if (dxrOnlyGi) {
           ZoneTimer bvhTimer(prof, Zone::RtBvh);
           tool::CpuPassScope bvhCpu(gpuDev.get(), "cpu:rt emitters");
-          const std::uint64_t sig = rtSignature();
+          const std::uint64_t sig = rtSignature(true);
           if (!lpEmSentValid_ || lpEmSentSig_ != sig) {
             constexpr std::size_t kMaxRtEmitters = 300000u;
             std::vector<tool::RtEmTri> em;
             const std::uint64_t rtMask = lset.rtLayerMask;
             scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
               if (em.size() >= kMaxRtEmitters || scene.world().has<Inactive>(e) || hiddenInView(e)) return;
-              const auto* rl = scene.world().get<RenderLayerComp>(e);
+              const auto* rl = std::as_const(scene.world()).get<RenderLayerComp>(e);
               const std::uint32_t lid = rl ? std::min<std::uint32_t>(rl->layerId, 63u) : 0u;
               if ((rtMask & (1ull << lid)) == 0ull) return;
               bool wmReady = false;
@@ -2787,29 +3234,64 @@ private:
         } else if (wantLpGpu && gpu.rtLightPrismReady()) {
           ZoneTimer bvhTimer(prof, Zone::RtBvh);
           tool::CpuPassScope bvhCpu(gpuDev.get(), "cpu:rt bvh");
+          auto tp = std::chrono::steady_clock::now();
           const std::uint64_t sig = rtSignature();
-          syncRtBvh(sig, true);
-          if (rtHave_ && rtBvh_ && lpGpuSentSig_ != rtSig_) {
-            if (rtLastFlatValid_ && rtLastFlatSig_ == rtSig_) {
-              gpu.setLightPrismBvh(rtLastFlat_, rtLastLeafMats_, rtSig_);
+          if (rtProfOn_) { rtProf_.sig += rtMsSince(tp); }
+          if (!rtFlat_) {
+            // Dois niveis (padrao): BLAS por malha + TLAS por instancia. Por quadro so sobem o TLAS e as instancias (e a BLAS nova, se houver).
+            syncRtTwoLevel(sig);
+            if (rtProfOn_) tp = std::chrono::steady_clock::now();
+            if (rt2SentSig_ != rt2Sig_) {
+              tool::GpuRenderer::LpTwoLevelUpload up;
+              up.blasNodes = rt2Arena_.Nodes().data(); up.blasNodeCount = rt2Arena_.Nodes().size();
+              up.blasVerts4 = rt2Arena_.Verts4().data(); up.blasTriCount = rt2Arena_.TriCount();
+              up.blasGen = rt2Arena_.Gen(); up.blasDirtyNode = rt2Arena_.DirtyNodeFrom(); up.blasDirtyTri = rt2Arena_.DirtyTriFrom();
+              up.tlasNodes = rt2Tlas_.Nodes().data(); up.tlasNodeCount = rt2Tlas_.Nodes().size();
+              up.inst = rt2Gpu_.data(); up.instCount = rt2Gpu_.size();
+              if (gpu.setLightPrismTwoLevel(up, rt2Sig_)) {
+                rt2Arena_.ClearDirty();
+                if (rt2EmDirty_) { gpu.setLightPrismEmitters(rt2Emitters(), rt2Sig_); rt2EmDirty_ = false; }
+                rt2SentSig_ = rt2Sig_; lpGpuSentSig_ = 0;
+                lpEmSentSig_ = rt2Sig_; lpEmSentValid_ = true;
+              }
+              if (rtProfOn_) rtProf_.upload += rtMsSince(tp);
+            }
+          } else {
+            syncRtBvh(sig, true);
+          }
+          if (rtProfOn_) tp = std::chrono::steady_clock::now();
+          // O resultado plano de um job pode chegar no mesmo quadro em que o proximo job leva a arvore (rtBvh_ nulo): com o objeto
+          // andando todo quadro isso era SEMPRE, e a GPU nunca recebia nada. Por isso o resultado plano pronto basta para enviar.
+          const bool flatReady = rtFlat_ && rtLastFlatValid_ && rtLastFlatSig_ == rtSig_;
+          if (rtFlat_ && lpGpuSentSig_ != rtSig_ && (flatReady || (rtHave_ && rtBvh_))) {
+            rt2SentSig_ = 0;   // a GPU passa a ter o formato plano: voltar ao de dois niveis reenvia tudo
+            if (flatReady) {
+              gpu.setLightPrismBvh(rtLastFlat_, rtLastLeafMats_, rtSig_, &rtLastVerts4_);
               rtLastFlat_ = LightPrism::Rt::FlatBvh{};
               rtLastLeafMats_.clear();
+              rtLastVerts4_.clear();
               rtLastFlatValid_ = false;
             } else {
               const LightPrism::Rt::FlatBvh flat = LightPrism::Rt::ExportFlat(*rtBvh_);
               const std::vector<tool::RtInstInfo> leafMats = makeLeafMats(flat, rtTriInfo_);
+              if (rtProfOn_) { rtProf_.flat += rtMsSince(tp); tp = std::chrono::steady_clock::now(); }
               gpu.setLightPrismBvh(flat, leafMats, rtSig_);
             }
+            if (rtProfOn_) rtProf_.upload += rtMsSince(tp);
             lpGpuSentSig_ = rtSig_;
             lpEmSentSig_ = rtSig_;
             lpEmSentValid_ = true;
           }
+          if (rtProfOn_ && ++rtProf_.n == 120) {
+            std::fprintf(stderr, "RTPROF por quadro (ms): hash %.2f, coleta %.2f, refit/build %.2f, ExportFlat+leaf %.2f, upload %.2f\n", rtProf_.sig / 120, rtProf_.gather / 120, rtProf_.refit / 120, rtProf_.flat / 120, rtProf_.upload / 120);
+            rtProf_ = {};
+          }
         }
       }
       giSync(cam, vi, sunIdx >= 0 ? &lights[static_cast<std::size_t>(sunIdx)] : nullptr, ambient);
-      const bool reGpu = shadows && sigGpuValid && sigGpu == sigNow;
+      // Cache de sombra por cascata (matriz + chave dos casters sem camera): vale tambem com a camera andando.
       tool::CpuPassScope recCpu(gpuDev.get(), "cpu:lighting to end");
-      if (!gpu.setLighting(lightRig, view, proj, reGpu)) {
+      if (!gpu.setLighting(lightRig, view, proj, shadows, shadows ? shadowContentKey(cam, lights) : 0u, static_cast<int>(vi))) {
         // Light Prism nao conseguiu montar a iluminacao na GPU: a CPU desenha este quadro e os seguintes.
         const std::string why = gpu.lastError();
         fallbackToCpu("Software (CPU) - " + why);
@@ -2947,6 +3429,10 @@ private:
           }
         }
         tool::u32 rw = 0, rh = 0;
+        if (const char* why = zeroCopyBlocker(vi); why != zcWhyLogged_[vi]) {   // ponteiros de literais: igual = mesmo motivo
+          zcWhyLogged_[vi] = why;
+          tool::logInfo(std::string(vi ? "Game" : "Scene") + " view: GPU readback in use, zero-copy off: " + (why ? why : "none (benchmark path)"));
+        }
         // Leitura sem esperar a GPU: o quadro lido pode ser de 1 ou 2 quadros atras (ver readTextureAsync).
         int rd = 0;
         {
