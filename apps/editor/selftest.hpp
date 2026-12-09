@@ -3617,6 +3617,66 @@ void main() {
           check(gr.motionObjectsDrawn() == 0u && maxAbs(vel) < 1e-3f, ("movimento GPU: cubo que parou volta a velocidade zero no quadro seguinte" + T).c_str());
         }
         gr.setEntityManager(nullptr);
+        // (6) Ceu (sem geometria): giro puro da camera da a velocidade analitica da direcao no infinito; andar sem girar da zero.
+        {
+          const tool::Camera camH = camOf({0.f, 2.f, 5.f}, {0.f, 2.f, 0.f});                       // horizontal, olha para -Z
+          const float ang = 10.f * 3.14159265f / 180.f;
+          const tool::Camera camY = camOf({0.f, 2.f, 5.f}, {5.f * std::sin(ang), 2.f, 5.f - 5.f * std::cos(ang)});   // mesmo olho, girou 10 graus
+          const tool::Camera camW = camOf({3.f, 2.f, 8.f}, {3.f, 2.f, 3.f});                       // so andou
+          const tool::Mat4 pm = camH.projection(64.f, 64.f, false);
+          gr.resetMotionHistory();
+          frame(0, camH, false, vel); frame(0, camY, false, vel);
+          const int px = 32, py = 32;
+          const float ndcX = (px + 0.5f) / 64.f * 2.f - 1.f;
+          const float want = 0.5f * (pm.m[0][0] * std::tan(std::atan(ndcX / pm.m[0][0]) + ang) - ndcX);   // uv.x = (prevNdc - curNdc) / 2
+          const float gx = vel.size() == 64u * 64u * 2u ? vel[(py * 64 + px) * 2] : 0.f;
+          check(gx > 0.05f && std::fabs(gx - want) < 2.5e-3f, ("movimento GPU: ceu com giro puro da a velocidade analitica da direcao no infinito" + T).c_str());
+          frame(0, camH, false, vel); frame(0, camW, false, vel);
+          check(vel.size() == 64u * 64u * 2u && maxAbs(vel) < 1e-3f, ("movimento GPU: ceu com a camera so andando fica sem velocidade" + T).c_str());
+        }
+        // (7) Objeto da lista da CPU (fora do EM: selecionado, translucido, emissivo, partes): ganha velocidade de objeto pela chave.
+        {
+          const tool::Mat4 wA = tool::Mat4::translation({0.f, 1.f, 0.f}), wB = tool::Mat4::translation({0.3f, 1.f, 0.f});
+          tool::Material boxMat; boxMat.albedo = {0.9f, 0.2f, 0.2f};
+          auto frameC = [&](const tool::Mat4& w, tool::u64 key) {
+            const tool::Mat4 vm = tool::Mat4::lookAt(camA.eye, camA.target, camA.up), pm = camA.projection(64.f, 64.f, false);
+            (void)rig.build(lv, {0.3f, 0.4f, 0.5f}, camA.eye, vm, pm.m[0][0], pm.m[1][1], camA.nearZ, camA.farZ);
+            gr.setMotionView(0);
+            gr.begin(camA, {0.02f, 0.025f, 0.035f});
+            gr.setLighting(rig, vm, pm, false);
+            gr.draw(ed.plane, tool::Mat4::scale({60.f, 1.f, 60.f}), floorMat);
+            gr.setMotionKey(key); gr.draw(ed.cube, w, boxMat); gr.setMotionKey(0);
+            gr.end();
+            vel.clear();
+            tool::u32 ww = 0, hh = 0;
+            if (gr.motionPassRan() && !gr.motionTexture().isNull()) (void)dev->readTextureRg16f(gr.motionTexture(), vel, ww, hh);
+          };
+          gr.setMotionVectorsWanted(true);
+          gr.resetMotionHistory();
+          frameC(wA, 5); frameC(wA, 5);
+          check(gr.motionObjectsDrawn() == 0u && maxAbs(vel) < 1e-3f && gr.motionCpuTracked() == 1u, ("movimento GPU: objeto da CPU parado nao gera velocidade" + T).c_str());
+          frameC(wB, 5);
+          int nz = 0; double sx = 0.0;
+          for (size_t i = 0; i + 1 < vel.size(); i += 2) if (std::fabs(vel[i]) > 1e-3f || std::fabs(vel[i + 1]) > 1e-3f) { ++nz; sx += vel[i]; }
+          const tool::Mat4 vmA = tool::Mat4::lookAt(camA.eye, camA.target, camA.up), pmA = camA.projection(64.f, 64.f, false);
+          const MotionUv want = objectMotionUv(pmA * vmA, wA, pmA * vmA, wB, {0.f, 0.f, 0.f});
+          check(gr.motionObjectsDrawn() == 1u && nz > 0 && nz < 64 * 64 / 2 && sx / std::max(nz, 1) < -1e-3 && std::fabs(sx / std::max(nz, 1) - want.x) < 0.4 * std::fabs(want.x),
+                ("movimento GPU: objeto da CPU que moveu tem velocidade de objeto so nos pixels dele" + T).c_str());
+          frameC(wB, 5);
+          check(gr.motionObjectsDrawn() == 0u && maxAbs(vel) < 1e-3f, ("movimento GPU: objeto da CPU que parou volta a zero" + T).c_str());
+          // Teleporte: o salto vira zero de velocidade (sem rastro longo), e o quadro seguinte ja volta ao normal.
+          gr.resetMotionObjects();
+          frameC(wA, 5);
+          check(gr.motionObjectsDrawn() == 0u && maxAbs(vel) < 1e-3f, ("movimento GPU: teleporte do objeto da CPU da velocidade zero" + T).c_str());
+          frameC(wB, 5);
+          check(gr.motionObjectsDrawn() == 1u, ("movimento GPU: depois do teleporte o movimento normal volta" + T).c_str());
+          // Sem chave (draw comum) nada e rastreado; com o rastreio desligado nenhuma memoria e guardada.
+          frameC(wA, 0); frameC(wB, 0);
+          check(gr.motionObjectsDrawn() == 0u && gr.motionCpuTracked() == 0u, ("movimento GPU: draw sem chave nao e rastreado" + T).c_str());
+          gr.setMotionVectorsWanted(false);
+          frameC(wA, 5); frameC(wB, 5);
+          check(gr.motionTexture().isNull() && gr.motionCpuTracked() == 0u && gr.motionObjectsDrawn() == 0u, ("movimento GPU: rastreio desligado nao guarda matrizes nem roda passe" + T).c_str());
+        }
         gr.shutdown();
       }
     }

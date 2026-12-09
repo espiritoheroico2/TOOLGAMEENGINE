@@ -513,7 +513,7 @@ public:
           rhi::PipelineDesc yp = cp; yp.ps = mvCopyPs_; yp.name = "motion_copy"; yp.color = colorFmt_;
           mvCopyPipe_ = dev.createPipeline(yp);
         }
-        if (mvReady_ && emReady_) {
+        if (mvReady_) {
           rhi::ShaderDesc o; o.stage = rhi::ShaderStage::Vertex; o.entry = "VSMainObj"; o.name = "motion.vsobj"; o.source = mvSrc;
           mvVsObj_ = mk(o);
           o.stage = rhi::ShaderStage::Pixel; o.entry = "MotionObjMain"; o.name = "motion.psobj"; mvPsObj_ = mk(o);
@@ -1131,6 +1131,9 @@ public:
       fsr4Dt_ = fsr4T_[vi].time_since_epoch().count() == 0 ? 16.6f : std::clamp(std::chrono::duration<f32, std::milli>(now - fsr4T_[vi]).count(), 0.1f, 100.f);
       fsr4T_[vi] = now;
     }
+    // Chave dos draws da CPU so com consumidor de velocidade (rtTemporalWanted vem do quadro anterior: setLighting roda depois de begin).
+    mvKeyOn_ = (mvWanted_ || fsr4Use_ || rtTemporalWanted()) && mvReady_ && !cam.ortho;
+    mvKey_ = 0; mvKeyOrd_ = 0;
     draws_.clear(); tdraws_.clear(); pdraws_.clear(); mirrors_.clear(); shadowOn_ = false; shadowSkip_ = false; open_ = true;
     skyWanted_ = false;   // o skybox vale por quadro (drawSkybox)
     stats_ = {};
@@ -1472,7 +1475,7 @@ public:
     const bool mvConsumers = mvWanted_ || fsr4Use_ || rtTemporalWanted();
     mvOn_ = mvConsumers && mvReady_ && !gbuf_.isNull() && !cam_.ortho;
     mvActive_ = false; mvObjDrawn_ = 0; fsr4Ran_ = false; fsr4Reset_ = false;
-    if (!mvOn_) mvHist_[mvView_].reset();
+    if (!mvOn_) { mvHist_[mvView_].reset(); for (auto& m : mvPrevCpu_) if (!m.empty()) m.clear(); }   // sem consumidor: nenhuma matriz guardada
     if (em_) em_->setMotionTracking((mvConsumers || (fsr4Wanted_ && fsr4_.dispatch && !fsr4Failed_ && fsrWant_)) && mvReady_ && !gbuf_.isNull() && mvObjReady_);
     const Mat4 vpFrustum = reversedZ_ ? (cam_.projection(static_cast<f32>(w_), static_cast<f32>(h_), false) * view) : vp;
     const render::Frustum cameraFrustum = render::frustumFromViewProj(vpFrustum.m, dev_->backend() != rhi::Backend::GLES);
@@ -2334,7 +2337,13 @@ public:
   // Vista que vai desenhar neste quadro (0 = Scene, 1 = Game): cada uma guarda o proprio viewProj anterior. Chamar antes de begin().
   void setMotionView(int vi) { mvView_ = std::clamp(vi, 0, kMvViews - 1); }
   // Esquece o quadro anterior de todas as vistas (troca de cena, corte de camera conhecido): o proximo quadro sai com velocidade zero.
-  void resetMotionHistory() { for (auto& h : mvHist_) h.reset(); }
+  void resetMotionHistory() { for (auto& h : mvHist_) h.reset(); resetMotionObjects(); }
+  // Chave estavel do objeto para os draw()/drawMirror() seguintes (0 = sem rastreio). So conta com consumidor de velocidade; o editor
+  // chama antes de cada entidade da lista da CPU. Pecas do mesmo objeto recebem a ordem de desenho como sufixo.
+  void setMotionKey(u64 key) { mvKey_ = key; mvKeyOrd_ = 0; }
+  // Teleporte / troca de cena: esquece as matrizes anteriores dos objetos da CPU (o quadro seguinte tem velocidade de objeto zero).
+  void resetMotionObjects() { for (auto& m : mvPrevCpu_) m.clear(); }
+  size_t motionCpuTracked() const { size_t n = 0; for (const auto& m : mvPrevCpu_) n += m.prev.size() + m.next.size(); return n; }
   // Alvo RG16F de velocidade em resolucao de render (convencao em motion_vectors.hpp); nulo se o ultimo end() nao gerou velocidade.
   rhi::TextureId motionTexture() const { return mvActive_ ? mvTex_ : kNullHandle; }
   // O passe de velocidade rodou no ultimo end() (nulo = nao houve passe nenhum).
@@ -2441,7 +2450,7 @@ private:
 
   // blas e mutavel: e construido sob demanda (ensureBlas) a partir de um Draw, que guarda a malha como const.
   struct GpuMesh { rhi::BufferId vertex, index; mutable rhi::AccelId blas; u32 count = 0; const void* posKey = nullptr; size_t nVert = 0, nIdx = 0, vCap = 0, iCap = 0; u64 lastUse = 0; u32 rev = 0; bool dynamic = false; bool rewritable = false; render::SphereBounds bounds; Vec3 halfExtents{}; };
-  struct Draw { const GpuMesh* mesh; Mat4 world; Material mat; rhi::TextureId tex; f32 tw, th; rhi::TextureId ntex; bool shadowOnly = false; /* entra so na lista de sombra: o Entity Manager desenha o opaco */ };
+  struct Draw { const GpuMesh* mesh; Mat4 world; Material mat; rhi::TextureId tex; f32 tw, th; rhi::TextureId ntex; bool shadowOnly = false; /* entra so na lista de sombra: o Entity Manager desenha o opaco */ u64 mkey = 0; /* chave de movimento (0 = sem rastreio) */ };
   // Chave de lote de textura: nearest (1 bit) + albedo (31 bits) + normal map (31 bits) + dupla face (1 bit).
   // Instancias com chaves diferentes nunca entram no mesmo lote (textura/sampler/pipeline mudam por lote).
   static u64 textureKey(const Draw& d) {
@@ -3280,12 +3289,29 @@ private:
         mvArgsCpu_.push_back(a);
       }
     }
+    // Objetos da lista da CPU (selecionado, translucido, emissivo, partes, espelho): a matriz anterior vem da chave do draw. Entram depois
+    // dos do EM no mesmo buffer (o teto kMvMaxObjects e dividido); so os que mudaram de matriz, desenhados com a malha propria.
+    const size_t emCount = mvObjCpu_.size();
+    mvCpuMesh_.clear();
+    {
+      render::MotionPrevWorlds& pw = mvPrevCpu_[vi];
+      if (!mvHist_[vi].hadPrev) pw.clear();   // primeiro quadro, corte de camera, troca de cena: sem anterior
+      auto track = [&](const std::vector<Draw>& q) {
+        for (const Draw& d : q) {
+          Mat4 prev;
+          if (!d.mkey || !pw.track(d.mkey, d.world, prev) || mvObjCpu_.size() >= kMvMaxObjects || d.mesh->count == 0) continue;
+          mvObjCpu_.push_back({d.world, prev}); mvCpuMesh_.push_back(d.mesh);
+        }
+      };
+      track(draws_); track(tdraws_);
+      pw.endFrame();
+    }
     const size_t n = mvObjCpu_.size();
     if (n && (!ensureBuffer(mvObjBuf_, mvObjCap_, n, sizeof(MotionObjGPU)) ||
               !ensureBuffer(mvArgsBuf_, mvArgsCap_, n, sizeof(rhi::DrawIndexedIndirectArgs), rhi::BufferUsage::Indirect, false))) mvObjCpu_.clear();
     if (!mvObjCpu_.empty()) {
       dev_->updateBuffer(mvObjBuf_, mvObjCpu_.data(), mvObjCpu_.size() * sizeof(MotionObjGPU));
-      dev_->updateBuffer(mvArgsBuf_, mvArgsCpu_.data(), mvArgsCpu_.size() * sizeof(rhi::DrawIndexedIndirectArgs));
+      if (!mvArgsCpu_.empty()) dev_->updateBuffer(mvArgsBuf_, mvArgsCpu_.data(), mvArgsCpu_.size() * sizeof(rhi::DrawIndexedIndirectArgs));
     }
 
     auto c = dev_->beginCommands();
@@ -3317,10 +3343,14 @@ private:
       o->setPipeline(mvObjPipe_);
       o->setUniform(0, mvCb_);
       o->setStorage(0, mvObjBuf_);
-      o->setVertexBuffer(scene_.megaVertex()); o->setIndexBuffer(scene_.megaIndex());
       if (!identityInstBuf_.isNull()) o->setInstanceBuffer(identityInstBuf_);
-      for (u32 k = 0; k < mvObjCpu_.size(); ++k) {   // um draw por objeto: Objs[i.iid] e o par de matrizes dele
+      if (emCount) o->setVertexBuffer(scene_.megaVertex()), o->setIndexBuffer(scene_.megaIndex());
+      for (u32 k = 0; k < emCount; ++k) {   // um draw por objeto: Objs[i.iid] e o par de matrizes dele
         o->drawIndexedIndirect(mvArgsBuf_, k * static_cast<u32>(sizeof(rhi::DrawIndexedIndirectArgs)));
+      }
+      for (size_t k = 0; k < mvCpuMesh_.size(); ++k) {   // lista da CPU: malha propria, firstInstance = indice em Objs
+        o->setVertexBuffer(mvCpuMesh_[k]->vertex); o->setIndexBuffer(mvCpuMesh_[k]->index);
+        o->drawIndexed(mvCpuMesh_[k]->count, 1, static_cast<u32>(emCount + k));
       }
       o->end(); dev_->submit(*o);
     }
@@ -3948,6 +3978,9 @@ private:
   u32 mvObjDrawn_ = 0;
   u64 emUid_ = 0;
   render::MotionHistory mvHist_[kMvViews];
+  render::MotionPrevWorlds mvPrevCpu_[kMvViews];   // mundo anterior dos draws da CPU com chave, por vista (vazio sem consumidor)
+  u64 mvKey_ = 0; u32 mvKeyOrd_ = 0; bool mvKeyOn_ = false;
+  std::vector<const GpuMesh*> mvCpuMesh_;          // malha de cada objeto da CPU no passe de velocidade (mesma ordem de mvObjCpu_ depois dos do EM)
   u32 mvHistW_[kMvViews] = {}, mvHistH_[kMvViews] = {};
   u64 mvHistFrame_[kMvViews] = {};
   std::chrono::steady_clock::time_point mvHistT_[kMvViews] = {};   // instante do ultimo step() de cada vista (dt do corte por giro)
@@ -4578,7 +4611,11 @@ private:
     return true;
   }
 
-  void addDraw(Draw&& d) { (d.mat.opacity < 1.f ? tdraws_ : draws_).push_back(std::move(d)); }
+  void addDraw(Draw&& d) {
+    // Chave de movimento: objeto + ordem da peca (modelo com partes desenha varias vezes com a mesma chave). Sem consumidor fica 0 (sem custo).
+    if (mvKeyOn_ && mvKey_ && !d.shadowOnly) d.mkey = mvKey_ * 1024u + std::min(mvKeyOrd_++, 1023u);
+    (d.mat.opacity < 1.f ? tdraws_ : draws_).push_back(std::move(d));
+  }
   rhi::PipelineId transPipe_;
   rhi::PipelineId pipeDs_, transPipeDs_;   // variantes sem cull (material dupla face); nulas = cai no pipeline normal
   bool normalSlot_ = false;                // pipeline tem o slot kNormalMapSlot (normal map)

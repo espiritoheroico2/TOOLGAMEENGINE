@@ -3,6 +3,7 @@
 #include "SpriteUi/Widgets/StylePresets.hpp"
 #include "SpriteUi/Widgets/Widgets.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -191,6 +192,42 @@ void TestWindowPaletteOverridesOnlyColors() {
     CHECK(SamePalette(resolved.palette, custom));
 }
 
+void TestMinimalPreset() {
+    CHECK(std::string(StyleKindName(StyleKind::Minimal)) == "Minimal");
+    const StylePreset m = GetPreset(StyleKind::Minimal);
+    CHECK(m.kind == StyleKind::Minimal);
+    CHECK(m.cornerRadius > 0.0f && m.cornerRadius < GetPreset(StyleKind::Modern).cornerRadius);
+    CHECK(m.shadow.blur == 0.0f && m.shadow.color.w == 0.0f);
+    // Valores antigos do enum nao mudam e o fallback continua Modern.
+    CHECK(static_cast<int>(StyleKind::Effects) == 2);
+    CHECK(static_cast<int>(StyleKind::Minimal) == 3);
+    CHECK(GetPreset(static_cast<StyleKind>(4)).kind == StyleKind::Modern);
+    CHECK(std::string(StyleKindName(static_cast<StyleKind>(4))) == "Modern");
+}
+
+// A ida e volta por OKLab perde alguns ulps, entao os extremos comparam com tolerancia.
+bool NearVec4(Vec4 a, Vec4 b) {
+    const auto n = [](float x, float y) { return std::abs(x - y) < 1.0e-4f; };
+    return n(a.x, b.x) && n(a.y, b.y) && n(a.z, b.z) && n(a.w, b.w);
+}
+
+bool NearPalette(const StylePalette& a, const StylePalette& b) {
+    return NearVec4(a.background, b.background) && NearVec4(a.header, b.header) && NearVec4(a.text, b.text) &&
+           NearVec4(a.border, b.border);
+}
+
+void TestMixPalettes() {
+    StylePalette a, b;
+    a.background = Vec4{0.0f, 0.0f, 0.0f, 1.0f};
+    b.background = Vec4{1.0f, 1.0f, 1.0f, 1.0f};
+    CHECK(NearPalette(MixPalettes(a, b, 0.0f), a));
+    CHECK(NearPalette(MixPalettes(a, b, 1.0f), b));
+    CHECK(NearPalette(MixPalettes(a, b, -5.0f), a));
+    const StylePalette mid = MixPalettes(a, b, 0.5f);
+    CHECK(mid.background.x > 0.0f && mid.background.x < 1.0f);
+    CHECK(mid.background.w == 1.0f);
+}
+
 } // namespace
 
 int main() {
@@ -206,6 +243,8 @@ int main() {
     TestWindowDefaultStyleIsClassic();
     TestWindowCopyKeepsStyle();
     TestWindowPaletteOverridesOnlyColors();
+    TestMinimalPreset();
+    TestMixPalettes();
     std::printf("style presets: %d/%d checks passed\n", run - failed, run);
     return failed == 0 ? 0 : 1;
 }

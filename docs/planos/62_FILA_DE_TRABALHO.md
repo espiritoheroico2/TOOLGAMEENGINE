@@ -20,7 +20,8 @@ Colisao de arquivo: `gpu_renderer.hpp`, `editor_state.hpp`, `main.cpp`, `diligen
 | H Recursos novos | 0 | 4 | 4 | 4 | 12 |
 | **Total** | 27 | 71 | 38 | 12 | **148** |
 
-**Andamento em 2026-12-06:** 180 itens (os 148 da tabela mais 32 achados depois), 17 feitos e 163 pendentes (91%).
+**Andamento em 2026-12-06 (historico):** 180 itens (os 148 da tabela mais 32 achados depois), 17 feitos e 163 pendentes.
+**Contagem real em 2026-12-09:** 181 linhas Q. 22 com `FEITO` + Q-167 (`IMPLEMENTADO`) = 23 feitos; Q-042 e duplicata do Q-171 (fechada); 157 abertas (Q-108 parcial). Esta e a fonte de verdade das contagens; os outros docs apontam para ca.
 **Atualizacao em 2026-12-07:** `Q-152`, `Q-171`, `Q-174` e `Q-181` concluidos (`ToolEditor.exe --selftest` 979/0, `tool_tests` 293/0, `Render.CameraMath` 33/33, `Editor.NtbcImport` 45/45, `gpu_test` D3D12/Vulkan OK e medicoes na RX 6500 XT 4 GB concluidas).
 
 Pendentes dos audits: 89 (parte 1) + 89 (parte 2) + ~90 (parte 3) linhas brutas; apos fusao de duplicatas e agrupamento restam os itens abaixo.
@@ -162,7 +163,7 @@ Fora desses trechos, nas transicoes, sobraram 5 quadros acima de 12 ms no D3D12 
 | Q-039 | Robustez do doc 01 pendente: narrative `threads_[i]` (vector), `each` que adiciona, Mod/eventos, `TagMask` >=128, `Scene::spawn` reaproveitado, gamepad/`nativeHandle`/GL `.430` ausente | P1-052, 053, 060-066 | narrative.hpp:491; diligent_device.cpp:125 [nv] | P | baixa | haiku | cada um: teste unitario de regressao |
 | Q-040 | Tabela cos/sin para `Ring` (SpriteUI) | P3-033 | nao encontrado | P | baixa | hydrogen | teste: erro < 1e-4 vs `std::sin` |
 | Q-041 | Pixel (786,368) alterna entre processos (estado por processo/ASLR), causa nao achada | P2-009 | doc 25 "ABERTO" | M | media | sonnet | 5 execucoes: hash do quadro 0 |
-| Q-042 | Mipmaps (gerador), bilinear/anisotropico, sRGB nas texturas de material | P1-007, P3-027, P2-036 (R12 doc 47) | rhi.hpp:75 `mips` sem gerador | M | media | sonnet | textura em angulo rasante sem aliasing |
+| Q-042 | **DUPLICATA do Q-171 (FEITO 2026-12-07; fechada em 2026-12-09).** Mipmaps (gerador), bilinear/anisotropico, sRGB nas texturas de material | P1-007, P3-027, P2-036 (R12 doc 47) | rhi.hpp:75 `mips` sem gerador | M | media | sonnet | textura em angulo rasante sem aliasing |
 | Q-043 | PCF pontual/spot com pesos iguais (serrilhado) | P3-038 | nao verificado | M | baixa | sonnet | sombra pontual: borda suave |
 | Q-044 | Compensacao de multiplo espalhamento no especular direto | P3-039 | PBR.hlsli [nv] | M | baixa | sonnet | esfera metalica rugosa: furnace test |
 | Q-045 | k-DOP de 24 pts vira "caixa cortada" no cilindro (ate 26 direcoes) e prisma de 16 lados ~2% menor; normal ate 11,25 graus | P2-002, P2-091 | newtoon_hull.hpp; newtoon_convex.hpp | M | baixa | sonnet | cilindro rola sem facetas visiveis |
@@ -238,7 +239,7 @@ Fora desses trechos, nas transicoes, sobraram 5 quadros acima de 12 ms no D3D12 
 | Q-105 | Pasta Assets: criar objeto/material/imagem; arrastar Hierarchy -> Assets (prefab) | P2-038 | assets_panel.hpp | M | baixa | sonnet | arrastar cria asset |
 | Q-106 | Grid/gizmo 2D: pivo do sprite, ordem de desenho 2D (`SpriteRenderer::order` ignorado), Move em XY | P1-086, P3-106, P3-108, P2-069 | components.hpp:163 | M | baixa | sonnet | Pong 2D |
 | Q-107 | Projeto exemplo Pong 2D/3D completo | P1-112, P3-109 | `scratch/` sumiu | M | baixa | haiku | Play verificado |
-| Q-108 | Higiene do repo: `search.py`, `search_output.txt` (856 KB), `build_log.txt`, QuickJS em comentarios, `out/` 14 GB, `.md` redundantes, README com imagens, rotulo CTest `full`, dedupe de pontos duplos (post-fx, GLSL/HLSL) | P1-087, P1-088, P3-129..P3-136, P2-066, P2-089, P2-035, P2-054 | `git ls-files` | M | baixa | haiku | `git ls-files` limpo |
+| Q-108 | **PARCIAL 2026-12-09:** `search.py` e `search_output.txt` apagados; worktrees orfaos (menos `optimistic-shamir-c11104`), `build/beta` e `build/editor` removidos (doc 73, secao 4). Resta: Higiene do repo: `search.py`, `search_output.txt` (856 KB), `build_log.txt`, QuickJS em comentarios, `out/` 14 GB, `.md` redundantes, README com imagens, rotulo CTest `full`, dedupe de pontos duplos (post-fx, GLSL/HLSL) | P1-087, P1-088, P3-129..P3-136, P2-066, P2-089, P2-035, P2-054 | `git ls-files` | M | baixa | haiku | `git ls-files` limpo |
 | Q-109 | Painel piloto ligado a `spriteui_ecs.hpp` / layout por ECS | P1-074, P3-117 | spriteui_ecs.hpp | G | baixa | sonnet | painel piloto renderiza |
 | Q-110 | API de script: velocidade/impulso, callback de colisao, texto de UI, troca de cena, mapa de acoes | P3-107, P1-073 | native_script_api.hpp:35-49 | G | baixa | sonnet | script de Pong |
 | Q-111 | Contexto de script por arquivo; hot reload de scripts de jogo; debugger de script | P1-041, P1-106 | coding_panel.hpp:73 | G | baixa | sonnet | editar script em Play |

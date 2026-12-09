@@ -15,6 +15,8 @@
 #include "SpriteUi/Layout/Layout.hpp"
 #include "SpriteUi/Layout/LayoutTree.hpp"
 
+#include <cstdint>
+
 namespace ToolEngine::SpriteUi::Patterns {
 
 // Spacing and size scale in logical pixels. Defaults follow the editor start screen (8 px grid).
@@ -131,5 +133,28 @@ struct LabeledFieldNodes {
     nodes.field = tree.Create(nodes.row, Grow(height));
     return nodes;
 }
+
+// ---- Ajuda responsiva (so decisao, nao cria nos) ------------------------------------------------------
+// Larguras em pixels logicos. Valor negativo ou nao finito conta como invalido e cai no caso mais estreito.
+
+enum class Breakpoint : std::uint8_t {
+    Compact,  // < 600
+    Medium,   // 600 a 1023
+    Expanded, // 1024 a 1439
+    Wide,     // >= 1440
+};
+
+[[nodiscard]] Breakpoint BreakpointFromWidth(float width) noexcept;
+
+// Quantas colunas de largura minima `minItemWidth` cabem em `availableWidth` com `gap` entre elas.
+// Resultado sempre em [1, max(maxColumns, 1)]; entrada invalida (largura, minItemWidth <= 0) devolve 1.
+// Gap negativo ou nao finito conta como 0.
+[[nodiscard]] std::uint32_t GridColumnCount(float availableWidth, float minItemWidth, float gap,
+                                            std::uint32_t maxColumns) noexcept;
+
+// true se `childCount` filhos de largura minima `minChildWidth` cabem lado a lado (com `gap`) em
+// `availableWidth`. Zero filhos ou entrada invalida devolve false.
+[[nodiscard]] bool ShouldUseRow(float availableWidth, std::uint32_t childCount, float minChildWidth,
+                                float gap) noexcept;
 
 } // namespace ToolEngine::SpriteUi::Patterns

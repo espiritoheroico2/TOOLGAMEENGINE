@@ -156,6 +156,54 @@ TEST(motion_cut_limite_cresce_com_dt_e_tem_teto) {
   CHECK(std::fabs(cameraTurnCutMinDot(0.f) - 0.5f) < 1e-3f);                  // dt invalido = piso
 }
 
+// ---- Ceu: direcao no infinito reprojetada so com a rotacao (translacao da camera nao conta) ----
+namespace {
+tool::Mat4 skyView(tool::Vec3 eye, float yawDeg) {
+  const tool::Vec3 f = turnFwd(yawDeg);
+  return tool::Mat4::lookAt(eye, {eye.x + f.x, eye.y + f.y, eye.z + f.z}, {0.f, 1.f, 0.f});
+}
+}  // namespace
+
+TEST(motion_ceu_giro_puro_bate_com_o_valor_analitico) {
+  using namespace tool::render;
+  const tool::Mat4 proj = tool::Mat4::perspective(1.0471976f, 16.f / 9.f, 0.1f, 100.f);
+  const float yaw = 10.f, a = yaw * 3.14159265f / 180.f;
+  const tool::Mat4 vPrev = skyView({0.f, 0.f, 0.f}, 0.f), vCur = skyView({0.f, 0.f, 0.f}, yaw);
+  // Pixel do centro: a direcao atual (yaw) estava, no quadro anterior, em x_ndc = P00 * tan(a) (girou para a direita: o ceu foi para a esquerda).
+  const MotionUv v = cameraMotionSky(proj * vPrev, rigidInverse(vCur), proj.m[0][0], proj.m[1][1], 0.f, 0.f);
+  CHECK(std::fabs(v.x - 0.5f * proj.m[0][0] * std::tan(a)) < 1e-4f && std::fabs(v.y) < 1e-5f);
+  // Camera parada = zero; so translacao (sem giro) = zero (ceu no infinito).
+  const MotionUv still = cameraMotionSky(proj * vCur, rigidInverse(vCur), proj.m[0][0], proj.m[1][1], 0.3f, -0.2f);
+  CHECK(std::fabs(still.x) < 1e-6f && std::fabs(still.y) < 1e-6f);
+  const MotionUv walk = cameraMotionSky(proj * skyView({0.f, 0.f, 0.f}, 0.f), rigidInverse(skyView({50.f, 3.f, -20.f}, 0.f)), proj.m[0][0], proj.m[1][1], 0.3f, -0.2f);
+  CHECK(std::fabs(walk.x) < 1e-5f && std::fabs(walk.y) < 1e-5f);
+}
+
+// ---- Matriz anterior dos objetos da lista da CPU ----
+TEST(motion_prev_cpu_objeto_novo_parado_e_movido) {
+  using tool::render::MotionPrevWorlds;
+  MotionPrevWorlds m;
+  tool::Mat4 w0 = tool::Mat4::translation({1.f, 0.f, 0.f}), w1 = tool::Mat4::translation({2.f, 0.f, 0.f}), out{};
+  CHECK(!m.track(7, w0, out)); m.endFrame();   // objeto novo: sem anterior
+  CHECK(!m.track(7, w0, out)); m.endFrame();   // parado: sem movimento
+  CHECK(m.track(7, w1, out) && out.m[3][0] == 1.f); m.endFrame();   // moveu: anterior = a do quadro de antes
+  CHECK(!m.track(7, w1, out)); m.endFrame();   // parou
+  CHECK(!m.track(8, w1, out));                 // outra chave nao herda nada
+  m.endFrame(); m.clear();                      // teleporte/reset: a historia some
+  CHECK(!m.track(7, w0, out) && m.empty() == false);
+  m.clear();
+  CHECK(m.empty());
+}
+
+TEST(motion_prev_cpu_objeto_que_some_e_esquecido) {
+  using tool::render::MotionPrevWorlds;
+  MotionPrevWorlds m;
+  tool::Mat4 w0 = tool::Mat4::translation({1.f, 0.f, 0.f}), w1 = tool::Mat4::translation({9.f, 0.f, 0.f}), out{};
+  m.track(1, w0, out); m.endFrame();
+  m.endFrame();                                 // quadro sem o objeto
+  CHECK(!m.track(1, w1, out));                  // voltou: conta como novo (sem rastro longo)
+}
+
 // ---------- Cache LRU de alvos por tamanho (Q-006) ----------
 struct LruH { int id = 0; bool isNull() const { return id == 0; } };
 TEST(size_lru_steady_state_cria_zero) {

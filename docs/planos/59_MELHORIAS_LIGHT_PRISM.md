@@ -1,4 +1,4 @@
-# 51 - Melhorias de iluminação (Light Prism)
+# 59 - Melhorias de iluminação (Light Prism)
 
 Escopo: shaders de iluminação da engine em `assets/shaders/lightprism/` (Common, Cluster) e o PS/VS de `assets/shaders/pbr.hlsl`, que os usa. Nenhum código foi alterado; este documento só propõe mudanças. Não houve build.
 

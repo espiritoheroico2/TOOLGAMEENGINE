@@ -19,6 +19,18 @@ float EvaluateEasing(Easing easing, float t) noexcept {
                         : 1.0f - std::pow(-2.0f * t + 2.0f, 3.0f) * 0.5f;
     case Easing::SmoothStep:
         return t * t * (3.0f - 2.0f * t);
+    case Easing::EaseInQuad:
+        return t * t;
+    case Easing::EaseOutCubic: {
+        const float u = 1.0f - t;
+        return 1.0f - u * u * u;
+    }
+    case Easing::EaseOutBack: {
+        constexpr float c1 = 1.70158f;
+        constexpr float c3 = c1 + 1.0f;
+        const float u = t - 1.0f;
+        return 1.0f + c3 * u * u * u + c1 * u * u;
+    }
     }
     return t;
 }
@@ -51,7 +63,7 @@ bool ToonMotionSystem::Add(TweenTrack track, TweenConflict conflict) {
         static_cast<std::uint8_t>(track.property) >
             static_cast<std::uint8_t>(TweenProperty::VisualOffset) ||
         static_cast<std::uint8_t>(track.easing) >
-            static_cast<std::uint8_t>(Easing::SmoothStep)) {
+            static_cast<std::uint8_t>(Easing::EaseOutBack)) {
         return false;
     }
     if (track.id == std::numeric_limits<std::uint64_t>::max()) return false;
@@ -169,7 +181,7 @@ bool ToonTimeline::AddTrack(TimelineTrack track) {
         if (!IsFinite(keyframe.time) || keyframe.time < 0.0f ||
             keyframe.time <= previousTime || !IsFinite(keyframe.value) ||
             static_cast<std::uint8_t>(keyframe.easingToNext) >
-                static_cast<std::uint8_t>(Easing::SmoothStep)) {
+                static_cast<std::uint8_t>(Easing::EaseOutBack)) {
             return false;
         }
         previousTime = keyframe.time;

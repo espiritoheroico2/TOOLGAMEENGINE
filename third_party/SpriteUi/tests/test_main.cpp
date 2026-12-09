@@ -805,6 +805,31 @@ void TestToonMotion() {
     CHECK(Near(shakeEnd.y, 0.0f));
 }
 
+void TestExtraEasings() {
+    using Animation::Easing;
+    for (Easing e : {Easing::EaseInQuad, Easing::EaseOutCubic, Easing::EaseOutBack}) {
+        CHECK(Near(Animation::EvaluateEasing(e, 0.0f), 0.0f));
+        CHECK(Near(Animation::EvaluateEasing(e, 1.0f), 1.0f));
+        // t fora de [0,1] e clampado, nao extrapola.
+        CHECK(Near(Animation::EvaluateEasing(e, -3.0f), 0.0f));
+        CHECK(Near(Animation::EvaluateEasing(e, 7.0f), 1.0f));
+    }
+    CHECK(Near(Animation::EvaluateEasing(Easing::EaseInQuad, 0.5f), 0.25f));
+    CHECK(Near(Animation::EvaluateEasing(Easing::EaseOutCubic, 0.5f), 0.875f));
+    CHECK(Animation::EvaluateEasing(Easing::EaseOutBack, 0.8f) > 1.0f); // Overshoot e o ponto do Back.
+    // Valores antigos mantem o numero (persistencia).
+    CHECK(static_cast<int>(Easing::SmoothStep) == 3);
+    CHECK(static_cast<int>(Easing::EaseInQuad) == 4);
+    // Os novos sao aceitos na validacao de tween e keyframe.
+    Animation::ToonMotionSystem system;
+    Animation::TweenTrack track;
+    track.target = UIHandle{1, 1};
+    track.easing = Easing::EaseOutBack;
+    CHECK(system.Add(track));
+    track.easing = static_cast<Easing>(99);
+    CHECK(!system.Add(track));
+}
+
 void TestToonTimeline() {
     using namespace ToolEngine::SpriteUi::Animation;
 
@@ -1580,6 +1605,7 @@ int main() {
     TestToonMotion();
     TestToonTimeline();
     TestToonTimelinePlayer();
+    TestExtraEasings();
     TestTweenConflictPolicies();
     TestRendererAbiPremultiplicationAndBatching();
     TestFontMetricsAndTextLayout();

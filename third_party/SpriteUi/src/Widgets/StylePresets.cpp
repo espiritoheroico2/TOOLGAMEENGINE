@@ -1,5 +1,7 @@
 #include "SpriteUi/Widgets/StylePresets.hpp"
 
+#include "SpriteUi/Core/ColorMix.hpp"
+
 namespace ToolEngine::SpriteUi::Widgets {
 
 namespace {
@@ -52,6 +54,21 @@ StylePreset MakeEffects() noexcept {
     return p;
 }
 
+// Minimal: quase plano, canto pequeno, sem sombra nem animacao, borda fina e discreta.
+StylePreset MakeMinimal() noexcept {
+    StylePreset p;
+    p.kind = StyleKind::Minimal;
+    p.cornerRadius = 2.0f;
+    p.borderWidth = 1.0f;
+    p.shadow = ShadowStyle{};
+    p.animationMs = 0.0f;
+    p.easing = AnimationEasing::Linear;
+    p.headerGradient = false;
+    p.icons = false;
+    p.palette.border = Vec4{0.30f, 0.30f, 0.34f, 0.8f};
+    return p;
+}
+
 } // namespace
 
 const char* StyleKindName(StyleKind kind) noexcept {
@@ -60,6 +77,8 @@ const char* StyleKindName(StyleKind kind) noexcept {
         return "Classic";
     case StyleKind::Effects:
         return "Effects";
+    case StyleKind::Minimal:
+        return "Minimal";
     case StyleKind::Modern:
         break;
     }
@@ -72,6 +91,8 @@ StylePreset GetPreset(StyleKind kind) noexcept {
         return MakeClassic();
     case StyleKind::Effects:
         return MakeEffects();
+    case StyleKind::Minimal:
+        return MakeMinimal();
     case StyleKind::Modern:
         break;
     }
@@ -81,6 +102,15 @@ StylePreset GetPreset(StyleKind kind) noexcept {
 StylePreset ApplyPalette(const StylePreset& preset, const StylePalette& palette) noexcept {
     StylePreset out = preset;
     out.palette = palette;
+    return out;
+}
+
+StylePalette MixPalettes(const StylePalette& a, const StylePalette& b, float t) noexcept {
+    StylePalette out;
+    out.background = MixOklabStraight(a.background, b.background, t);
+    out.header = MixOklabStraight(a.header, b.header, t);
+    out.text = MixOklabStraight(a.text, b.text, t);
+    out.border = MixOklabStraight(a.border, b.border, t);
     return out;
 }
 

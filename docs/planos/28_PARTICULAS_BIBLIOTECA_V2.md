@@ -1,6 +1,6 @@
 # 28 — Partículas: biblioteca v2 (P-A)
 
-Extensão da biblioteca `engine/particles` (CPU) sem editor e sem desenho. Plano-base: `17_SISTEMA_DE_PARTICULAS.md`.
+Extensão da biblioteca `engine/particles` (CPU) sem editor e sem desenho. Plano-base: `arquivo/17_SISTEMA_DE_PARTICULAS.md`.
 
 ## 1. O que foi feito
 

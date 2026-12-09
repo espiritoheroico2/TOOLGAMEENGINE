@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <unordered_map>
 
 #include "tool/math/math.hpp"
 
@@ -98,6 +100,33 @@ inline MotionUv cameraMotionFromDepth(const Mat4& prevVp, const Mat4& invView, f
   if (pc.w <= 1e-6f) return {};
   return ndcToUv({pc.x / pc.w - ndcX, pc.y / pc.w - ndcY});
 }
+
+// Espelho do ramo "sem geometria" de MotionCamMain: o ceu esta no infinito, entao so a rotacao da camera move o pixel (direcao com w = 0
+// no viewProj anterior; a translacao nao entra). Mesma convencao de velocidade.
+inline MotionUv cameraMotionSky(const Mat4& prevVp, const Mat4& invView, f32 proj00, f32 proj11, f32 ndcX, f32 ndcY) {
+  const Vec4 dir = invView.mul({ndcX / proj00, ndcY / proj11, -1.f, 0.f});
+  const Vec4 pc = prevVp.mul({dir.x, dir.y, dir.z, 0.f});
+  if (pc.w <= 1e-6f) return {};
+  return ndcToUv({pc.x / pc.w - ndcX, pc.y / pc.w - ndcY});
+}
+
+// Matriz de mundo do quadro anterior dos objetos desenhados pela CPU (fora do Entity Manager), por chave estavel do objeto.
+// So tem conteudo enquanto o chamador usa track(); clear() libera tudo (rastreio desligado, teleporte, troca de cena).
+struct MotionPrevWorlds {
+  std::unordered_map<u64, Mat4> prev, next;
+  static bool same(const Mat4& a, const Mat4& b) { return std::memcmp(&a, &b, sizeof(Mat4)) == 0; }
+  // Registra o mundo deste quadro. true (e `prevOut`) so se o objeto ja existia no quadro anterior e a matriz mudou.
+  bool track(u64 key, const Mat4& w, Mat4& prevOut) {
+    next[key] = w;
+    const auto it = prev.find(key);
+    if (it == prev.end() || same(it->second, w)) return false;
+    prevOut = it->second;
+    return true;
+  }
+  void endFrame() { prev.swap(next); next.clear(); }   // quem nao foi desenhado neste quadro e esquecido
+  void clear() { std::unordered_map<u64, Mat4>().swap(prev); std::unordered_map<u64, Mat4>().swap(next); }
+  bool empty() const { return prev.empty() && next.empty(); }
+};
 
 // Espelho de MotionObjMain (motion.hlsl): velocidade de um ponto local de um objeto que se moveu, com camera e matriz de mundo
 // do quadro anterior e do atual. Inclui o movimento de camera (o objeto desenhado substitui o valor do passe de camera).

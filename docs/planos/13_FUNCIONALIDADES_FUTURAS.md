@@ -2,7 +2,7 @@
 
 Nove funcionalidades pedidas pelo usuário. Nenhuma está implementada. Cada item diz o que existe hoje (conferido no código em 2026-11-27) e o que falta. Prioridade: P0 bloqueia outras; P1 próximo ciclo; P2 depois.
 
-Documentos relacionados: `07_UI_DE_JOGO.md`, `08_PARTICULAS.md`, `09_TEXTURAS_E_MATERIAIS.md`, `../estudos/RENDER_MILHOES.md`, `../engineering/arquivo/00_ROADMAP_EXECUCAO.md`.
+Documentos relacionados: `07_UI_DE_JOGO.md`, `arquivo/08_PARTICULAS.md`, `09_TEXTURAS_E_MATERIAIS.md`, `../estudos/RENDER_MILHOES.md`, `../engineering/arquivo/00_ROADMAP_EXECUCAO.md`.
 
 ## Concluídas (fora da lista a-i)
 
@@ -198,7 +198,7 @@ Ordem sugerida: b, d, h (pequenas, destravam o resto) → a, c, e, g → f, i.
 
 **O que o usuário vê.** O componente de partículas atual continua abrindo; a nova biblioteca entra com emissores que aceitam malhas simples, depois fluido, fumaça, nuvem e faíscas, e recebem malhas e shaders (g).
 
-**Estado hoje** (`08_PARTICULAS.md`, `apps/editor/fx.hpp`, `ParticleComp`).
+**Estado hoje** (`arquivo/08_PARTICULAS.md`, `apps/editor/fx.hpp`, `ParticleComp`).
 - Emissor na CPU. Cada emissor guarda a própria lista de partículas; SoA está marcado como "parcial/próximo passo" no documento.
 - Todas as partículas do quadro viram quads voltados para a câmera, agrupados por cor: no máximo 64 lotes por vista, uma chamada de desenho por lote. Há teste de profundidade, culling por frustum e orçamento global `particleBudget` de 100 mil.
 - Simulação em paralelo, um emissor por tarefa (`tool::parallelFor`).

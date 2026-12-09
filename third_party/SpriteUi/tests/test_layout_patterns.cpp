@@ -4,7 +4,9 @@
 #include "SpriteUi/Layout/LayoutTree.hpp"
 #include "TestHarness.hpp"
 
+#include <cmath>
 #include <cstdio>
+#include <limits>
 
 namespace {
 
@@ -147,6 +149,45 @@ void TestTokensDocumentTheEditorScale() {
     CHECK(Near(tokens.buttonHeight, 34.0f));
 }
 
+void TestBreakpointFromWidth() {
+    CHECK(BreakpointFromWidth(0.0f) == Breakpoint::Compact);
+    CHECK(BreakpointFromWidth(599.0f) == Breakpoint::Compact);
+    CHECK(BreakpointFromWidth(600.0f) == Breakpoint::Medium);
+    CHECK(BreakpointFromWidth(1024.0f) == Breakpoint::Expanded);
+    CHECK(BreakpointFromWidth(1440.0f) == Breakpoint::Wide);
+    CHECK(BreakpointFromWidth(1.0e9f) == Breakpoint::Wide);
+    // Invalido cai no menor, o caso mais seguro para layout.
+    CHECK(BreakpointFromWidth(-10.0f) == Breakpoint::Compact);
+    CHECK(BreakpointFromWidth(std::nanf("")) == Breakpoint::Compact);
+    CHECK(BreakpointFromWidth(std::numeric_limits<float>::infinity()) == Breakpoint::Compact);
+}
+
+void TestGridColumnCount() {
+    CHECK(GridColumnCount(1000.0f, 200.0f, 0.0f, 12) == 5);
+    CHECK(GridColumnCount(1000.0f, 200.0f, 10.0f, 12) == 4); // (1000+10)/(210) = 4.8
+    CHECK(GridColumnCount(1000.0f, 200.0f, 0.0f, 3) == 3);   // Limitado por maxColumns.
+    CHECK(GridColumnCount(100.0f, 200.0f, 0.0f, 12) == 1);   // Nunca menos de 1.
+    CHECK(GridColumnCount(1000.0f, 200.0f, 0.0f, 0) == 1);   // maxColumns 0 vira 1.
+    CHECK(GridColumnCount(-5.0f, 200.0f, 0.0f, 4) == 1);
+    CHECK(GridColumnCount(std::nanf(""), 200.0f, 0.0f, 4) == 1);
+    CHECK(GridColumnCount(1000.0f, 0.0f, 0.0f, 4) == 1);
+    CHECK(GridColumnCount(1000.0f, 200.0f, -50.0f, 12) == 5); // Gap negativo vira 0.
+    CHECK(GridColumnCount(3.0e38f, 1.0f, 0.0f, 8) == 8);      // float enorme nao estoura o cast.
+    CHECK(GridColumnCount(std::numeric_limits<float>::infinity(), 1.0f, 0.0f, 8) == 1);
+}
+
+void TestShouldUseRow() {
+    CHECK(ShouldUseRow(1000.0f, 3, 200.0f, 10.0f));  // 3*200+2*10 = 620
+    CHECK(!ShouldUseRow(600.0f, 3, 200.0f, 10.0f));  // 620 > 600
+    CHECK(ShouldUseRow(620.0f, 3, 200.0f, 10.0f));   // Cabe exato.
+    CHECK(ShouldUseRow(200.0f, 1, 200.0f, 10.0f));   // Um filho: sem gap.
+    CHECK(!ShouldUseRow(1000.0f, 0, 200.0f, 10.0f)); // Zero filhos: sem underflow de childCount-1.
+    CHECK(!ShouldUseRow(std::nanf(""), 2, 10.0f, 0.0f));
+    CHECK(!ShouldUseRow(-1.0f, 2, 10.0f, 0.0f));
+    CHECK(!ShouldUseRow(1000.0f, 2, std::nanf(""), 0.0f));
+    CHECK(!ShouldUseRow(1000.0f, 4000000000u, 1000.0f, 0.0f)); // Produto enorme nao da falso positivo.
+}
+
 } // namespace
 
 int main() {
@@ -161,6 +202,9 @@ int main() {
     TestLabeledFieldRowSplitsLabelAndField();
     TestLabeledFieldWithStaleParentCreatesNothing();
     TestTokensDocumentTheEditorScale();
+    TestBreakpointFromWidth();
+    TestGridColumnCount();
+    TestShouldUseRow();
 
     if (SpriteUiTests::failures != 0) {
         std::fprintf(stderr, "layout patterns: %d failure(s) in %d checks.\n", SpriteUiTests::failures,

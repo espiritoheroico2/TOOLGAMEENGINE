@@ -26,7 +26,7 @@ Projeto de teste nunca deve ser criado na raiz. A correção de código está na
 - **Guia de compilação unificado.** `COMO_COMPILAR.txt` foi incorporado a `docs/referencia/COMPILAR.md` (texto integral, na seção "Guia passo a passo"). O guia em inglês foi para `docs/referencia/HOW_TO_BUILD_EN.txt`. Referências atualizadas em `README.md`, `build_editor.sh` e `cmake/Dependencies.cmake`.
 - **Fuzzers** `fuzz/` movidos para `tests/fuzz/` (`CMakeLists.txt` atualizado).
 - **`LEIA-ME-THIRDPARTY.txt`** movido para `third_party/`.
-- **Planos com número repetido:** `48_PEDIDOS_NOVOS_RECURSOS.md` virou `58_...` e `51_MELHORIAS_LIGHT_PRISM.md` virou `59_...`. Os links em `README.md`, `47_BACKLOG_CONSOLIDADO.md` e `55_PARTICULAS_ECS.md` foram ajustados. `48_SSR_HIBRIDO_PLANO.md` e `51_DESIGN_FAIXA_LENTA_FISICA.md` mantiveram o nome.
+- **Planos com número repetido:** `48_PEDIDOS_NOVOS_RECURSOS.md` virou `58_...` e `51_MELHORIAS_LIGHT_PRISM.md` virou `59_...`. Os links em `README.md`, `arquivo/47_BACKLOG_CONSOLIDADO.md` e `55_PARTICULAS_ECS.md` foram ajustados. `48_SSR_HIBRIDO_PLANO.md` e `51_DESIGN_FAIXA_LENTA_FISICA.md` mantiveram o nome.
 - **README:** estrutura atualizada (`samples/`, `tests/fuzz/`, `docs/imagens`).
 
 ## 3. Pendente de aprovação (não executado)
@@ -46,7 +46,7 @@ A varredura encontrou 109 arquivos `.md` (fora de `third_party/`, `.claude/`, `o
 1. **Física** (5 arquivos sobre o mesmo tema): `planos/10_FISICA.md`, `planos/12_OTIMIZACAO_FISICA_ECS.md`, `planos/50_ESTUDO_OTIMIZACAO_FISICA.md`, `planos/51_DESIGN_FAIXA_LENTA_FISICA.md`, `estudos/FISICA_OTIMIZACAO.md`. Proposta: um estudo único e um plano curto que aponta para ele.
 2. **Ray tracing** (4): `estudos/RAYTRACING.md`, `estudos/DIRECTX12_DXR.md`, `planos/54_REFLEXOS_E_RAYTRACING.md`, `planos/56_RAYTRACING_POS_EFEITOS_E_GIZMOS.md`. Cuidado: `assets/lang/*.json` cita `DIRECTX12_DXR.md` como chave de tradução; mudar o nome exige mudar a chave.
 3. **FSR e upscaling** (3): `estudos/AMD_FSR.md`, `estudos/UPSCALING_FSR_XESS.md`, `planos/37_FSR_DX12_E_FRAMEGEN.md`. O `UPSCALING_FSR_XESS.md` já aponta que o `AMD_FSR.md` está desatualizado (FSR 4).
-4. **Pendências e backlog** (4): `planos/00_PENDENCIAS_1_0.md`, `planos/04_PENDENCIAS_EDITOR.md`, `planos/00_CHECKLIST.md`, `planos/47_BACKLOG_CONSOLIDADO.md`. O `47` já consolida os dois primeiros; o `00_CHECKLIST.md` é a fonte de estado. Proposta: deixar `00_CHECKLIST.md` e `47` como fontes; os outros dois viram seções ou são apagados.
+4. **Pendências e backlog** (4): `planos/00_PENDENCIAS_1_0.md`, `planos/04_PENDENCIAS_EDITOR.md`, `planos/00_CHECKLIST.md`, `planos/arquivo/47_BACKLOG_CONSOLIDADO.md`. O `47` já consolida os dois primeiros; o `00_CHECKLIST.md` é a fonte de estado. Proposta: deixar `00_CHECKLIST.md` e `47` como fontes; os outros dois viram seções ou são apagados.
 5. **Partículas** (6): `planos/08`, `17`, `28`, `30`, `36`, `55` e `estudos/` relacionados. Proposta: um plano de partículas e um estudo de biblioteca.
 6. **Arquitetura e revisões** (várias): `planos/21`, `23`, `24`, `25` (revisões Opus de ECS) → um único registro de revisões ECS.
 7. **Compilação**: já unificado (seção 2).

@@ -473,9 +473,9 @@ inline void Editor::emSyncScene() {
     if (wk.kind == 2) {   // so a matriz (ja calculada): sem tocar em mais nada
       EmEntry& en2 = emEntry_[i];
       if (en2.state == 1) {
-        if (emr.setWorld34(en2.h, wk.m)) ++emSync_.moved;
+        if (emr.setWorld34(en2.h, wk.m, emTeleport_)) ++emSync_.moved;
         if (auto mp = emMultiParts_.find(i); mp != emMultiParts_.end()) {
-          for (const auto eh : mp->second) emr.setWorld34(eh, wk.m);
+          for (const auto eh : mp->second) emr.setWorld34(eh, wk.m, emTeleport_);
         }
         if (const auto* mrp = cw.getByIndex<MeshRenderer>(i); mrp && mrp->shape == 3 && mrp->node >= 0) staticBatchDirty = true;
       }
@@ -689,7 +689,7 @@ inline void Editor::emSyncScene() {
       en.seen = emChunkSeenStamp_;
       if (en.hasWorld && en.sig == chunkSig && en.layer == lkey && affine) {
         if (!(en.world == m34)) {
-          for (int t = 1; t < kBlockTypes; ++t) if (emr.alive(en.h[t]) && emr.setWorld34(en.h[t], m34)) ++emSync_.moved;
+          for (int t = 1; t < kBlockTypes; ++t) if (emr.alive(en.h[t]) && emr.setWorld34(en.h[t], m34, emTeleport_)) ++emSync_.moved;
           en.world = m34;
         }
         continue;
@@ -711,7 +711,7 @@ inline void Editor::emSyncScene() {
         tool::render::setProxyReflectionBits(params, reflBits);
         const std::uint32_t flags = tool::render::kProxyVisible | tool::render::kProxyCastShadow | tool::render::kProxyStatic | (lid << 8);
         if (emr.alive(en.h[t])) {
-          emr.setMeshMaterial(en.h[t], meshId, matId); emr.setParams(en.h[t], params, flags); emr.setWorld34(en.h[t], m34); ++emSync_.refreshed;
+          emr.setMeshMaterial(en.h[t], meshId, matId); emr.setParams(en.h[t], params, flags); emr.setWorld34(en.h[t], m34, emTeleport_); ++emSync_.refreshed;
         } else {
           tool::render::EntityManager::ProxyDesc d;
           d.mesh = meshId; d.material = matId; d.world = wm; d.params = params; d.flags = flags;

@@ -37,6 +37,7 @@ Notable changes to SpriteUI are documented here. This project has not published 
 - Added a public API reference entry page and an optional Doxygen generation target (`SPRITEUI_BUILD_DOCS`).
 - Added a `RenderExtractor::BuildInto` overload that takes a `std::span` of render items, so a sub-range of a frame's items can be extracted without copying into a vector.
 - Moved the ToolEngine RHI adapter to `adapters/toolengine` (header-only, optional `SPRITEUI_WITH_TOOLENGINE_RHI`); the core does not include any engine header.
+- Ported from user proposals: OKLab color mix (`MixOklabPremultiplied`/`MixOklabStraight`, `Widgets::MixPalettes`), critically damped `Animation::SpringState`, easings `EaseInQuad`/`EaseOutCubic`/`EaseOutBack`, `StyleKind::Minimal`, and responsive layout helpers (`Patterns::Breakpoint`, `GridColumnCount`, `ShouldUseRow`). New enum values are appended, so existing numeric values are unchanged.
 
 ### Fixed
 

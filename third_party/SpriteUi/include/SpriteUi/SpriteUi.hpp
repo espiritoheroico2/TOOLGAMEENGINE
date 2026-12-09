@@ -1,9 +1,11 @@
 #pragma once
 
 // Public umbrella header for the backend-agnostic SpriteUI MVP.
+#include "SpriteUi/Animation/Spring.hpp"
 #include "SpriteUi/Animation/ToonMotion.hpp"
 #include "SpriteUi/Binding/ValueBinding.hpp"
 #include "SpriteUi/Config/UIConfig.hpp"
+#include "SpriteUi/Core/ColorMix.hpp"
 #include "SpriteUi/Core/DirtyFlags.hpp"
 #include "SpriteUi/Core/Handle.hpp"
 #include "SpriteUi/Core/Math.hpp"

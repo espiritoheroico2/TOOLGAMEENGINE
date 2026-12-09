@@ -4,8 +4,8 @@ Documento de referência da versão 1.0.0 (CMake, README e roteiro já apontam p
 (`00_ROADMAP.md`) nem o checklist (`00_CHECKLIST.md`): reúne o que ainda falta para considerar a engine 1.0 e diz,
 para cada item, se ele depende de teste em máquina real, de decisão sua ou de trabalho de código.
 
-Contagem no checklist: 135 feitos, 23 parciais, 73 pendentes. O roteiro lista 9 itens pendentes na Fase A e outros em
-cada módulo.
+Contagens: a fila `62_FILA_DE_TRABALHO.md` é a fonte de verdade (em 2026-12-09: 23 feitos, 1 duplicata e 157 abertos de 181). O
+checklist (`00_CHECKLIST.md`) tem 208 itens `[x]` e 71 `[ ]` (2026-12-09); não se repetem os números aqui para não envelhecerem.
 
 ## 1. Bloqueiam a 1.0 (validação que só a sua máquina faz)
 

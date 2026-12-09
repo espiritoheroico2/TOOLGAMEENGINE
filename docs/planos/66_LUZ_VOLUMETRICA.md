@@ -1,6 +1,6 @@
 # 66 - Luz volumetrica no lugar do Tyndall, e iluminacao das engines grandes
 
-2026-12-06. Plano do Gemini Hydrogen medio, revisado pelo Opus contra o codigo. **Implementado no mesmo dia, as 6 etapas; estado e medidas na secao 7.** Atualizacao 2026-12-07: custo medido na RX 6500 XT de 4 GB em Play (vista Game): **0,90 ms** no D3D12 e **253 FPS** (D3D12) / **206 FPS** (Vulkan) com GTAO + Sondas GI + Volumetrica. As secoes 1 a 5 sao o plano. A resposta original, com o HLSL completo, esta em [66_ANEXO_GEMINI.md](66_ANEXO_GEMINI.md); onde ela e este documento divergem, vale este.
+2026-12-06. Plano do Gemini Hydrogen medio, revisado pelo Opus contra o codigo. **Implementado no mesmo dia, as 6 etapas; estado e medidas na secao 7.** Atualizacao 2026-12-07: custo medido na RX 6500 XT de 4 GB em Play (vista Game): **0,90 ms** no D3D12 e **253 FPS** (D3D12) / **206 FPS** (Vulkan) com GTAO + Sondas GI + Volumetrica. As secoes 1 a 5 sao o plano. A resposta original, com o HLSL completo, esta em [arquivo/66_ANEXO_GEMINI.md](arquivo/66_ANEXO_GEMINI.md); onde ela e este documento divergem, vale este.
 
 ## 1. Por que o Tyndall atual nao convence
 

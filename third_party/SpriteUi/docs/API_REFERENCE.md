@@ -67,6 +67,26 @@ applies samples to ECS/components. `Animation::ToonTimeline` stores validated tr
 call `Update(deltaTime, timeline, samples)` and apply the returned values. The host still owns the
 clock source, editor controls, persistence, and ECS writes.
 
+Additional animation helpers: `Animation::SpringState::Step(target, dt, SpringParams)` is a critically
+damped (configurable) spring for scalar values; `dt` is clamped to 1/30 s and integrated in substeps,
+and non-finite input returns `false` without touching the state. `Animation::Easing` also has
+`EaseInQuad`, `EaseOutCubic` and `EaseOutBack` (appended; the last overshoots 1 before settling).
+
+## Color and style helpers
+
+- `MixOklabPremultiplied(a, b, t)` / `MixOklabStraight(a, b, t)` (`Core/ColorMix.hpp`) interpolate linear
+  RGBA in OKLab. `t` is clamped to `[0, 1]`; non-finite input returns transparent black; a fully
+  transparent side keeps the other side's hue.
+- `Widgets::MixPalettes(a, b, t)` mixes two `StylePalette` values (straight alpha). There is no global theme state.
+- `Widgets::StyleKind::Minimal` is a flat preset; an out-of-range `StyleKind` still falls back to `Modern`.
+
+## Responsive layout helpers
+
+`Patterns::BreakpointFromWidth(width)` returns `Compact` (<600), `Medium` (<1024), `Expanded` (<1440) or
+`Wide`. `Patterns::GridColumnCount(availableWidth, minItemWidth, gap, maxColumns)` returns a column count in
+`[1, max(maxColumns, 1)]`. `Patterns::ShouldUseRow(availableWidth, childCount, minChildWidth, gap)` is `false`
+for zero children. Invalid (negative or non-finite) widths take the narrowest/safest result.
+
 ## Build and tests
 
 ```powershell

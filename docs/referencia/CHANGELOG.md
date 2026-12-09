@@ -41,7 +41,7 @@
 - Ajustes de UI: soltar uma janela no titulo de outra janela solta junta as duas em abas; scrollbars do Narrative e do menu Create na largura padrao; campo de tamanho de fonte aceita valores fora do slider (0,05 a 50); linha do Hierarchy maior (34 px, fonte 17).
 - Mesh Editor: extrude de faces selecionadas (`apps/editor/mesh_edit.hpp`), desfazer/refazer por histórico de arquivos e salvar como OBJ. Selftest com 451 checks, 0 falhas; CTest do editor 78/78.
 
-- Correções da fase 1 do backlog ([`47_BACKLOG_CONSOLIDADO.md`](../planos/47_BACKLOG_CONSOLIDADO.md)): reinício do fluxo de
+- Correções da fase 1 do backlog ([`arquivo/47_BACKLOG_CONSOLIDADO.md`](../planos/arquivo/47_BACKLOG_CONSOLIDADO.md)): reinício do fluxo de
   narrativa sem referência inválida (C11); `NullDevice` valida `setTargets`/`setStorage` (C12); `SDL_Quit` só na última
   janela (C13); CRC em tabela thread-safe (C14); sombra de luz pontual/spot ligada por índice (C15); gravação atômica
   (`.tmp` + rename) em `writeTextFile` (C09); recurso de versão do `ToolEditor.exe` (C08).
@@ -945,7 +945,7 @@ A fisica (Update) ficou em 29-30 ms com 5000 objetos: nao e o gargalo.
 - Testes: 4 de upscaling/FXAA em `tests/test_render.cpp`; 3 checks de orçamento e lotes no selftest.
 
 **Mudanças**
-- Partículas desenhadas em lotes por cor (≤ 64 chamadas por vista) com teste de profundidade, no lugar de uma chamada por partícula e do overlay 2D. Ver `../../planos/08_PARTICULAS.md`.
+- Partículas desenhadas em lotes por cor (≤ 64 chamadas por vista) com teste de profundidade, no lugar de uma chamada por partícula e do overlay 2D. Ver `../../planos/arquivo/08_PARTICULAS.md`.
 - Criação e integração de partículas em paralelo por emissor.
 - Remoção de emissores sem `std::find` (marca de quadro).
 - `meshBounds` limitado a 4096 entradas e limpo ao abrir cena.
@@ -961,7 +961,7 @@ A fisica (Update) ficou em 29-30 ms com 5000 objetos: nao e o gargalo.
 - `tool_tests`: 131/0. `ctest` editor-gpu: 4/4.
 
 **Documentação**
-- Novos: `../../planos/08_PARTICULAS.md`, `../estudos/AUDITORIA_DESEMPENHO.md`, `../estudos/ESCALONAMENTO_RENDER.md`.
+- Novos: `../../planos/arquivo/08_PARTICULAS.md`, `../estudos/AUDITORIA_DESEMPENHO.md`, `../estudos/ESCALONAMENTO_RENDER.md`.
 - Retroativo à etapa 1: `ECS.md` (ECS, uso, desempenho e teste `test ECS: N`).
 
 **Pendente (medido ou identificado, não corrigido)**

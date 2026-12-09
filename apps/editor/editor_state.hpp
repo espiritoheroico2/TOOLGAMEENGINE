@@ -609,6 +609,8 @@ struct Editor {
   // so registra/atualiza proxies por VERSAO (em_sync.hpp); a copia na GPU, o culling e o LOD ficam no GpuRenderer. TOOL_EM=0 desliga.
   std::unique_ptr<tool::render::EntityManager> emStore_;
   bool emLive_ = false;                            // este quadro/vista desenha pelo Entity Manager (so Vulkan/D3D12)
+  bool motionTeleport_ = false, emTeleport_ = false;   // salto de proposito (undo/redo, play, cena): velocidade de objeto zero no proximo quadro
+  void motionTeleport() { motionTeleport_ = true; }
   int emMotionLastVi_ = 9;                         // ultima vista que passou por emSyncScene (detecta o inicio de um quadro; ver advanceMotion)
   bool emFailed_ = false;                         // a GPU falhou ao sincronizar: volta ao caminho da CPU ate recarregar a cena
   // Streaming espacial por regiao (autoridade do EntityManager para carregar/descarregar objetos via dormancy).
@@ -1506,6 +1508,7 @@ struct Editor {
         if (!config_preset::load(presetFile, info, perr)) tool::logWarn("Scene config ignored: " + perr);
       }
     }
+    motionTeleport();
     sceneInfo = info; selected = {}; clearProbeBakes();
     scriptVarsStamp_.clear();
     ensureEntityManager();   // cena antiga (sem Entity Manager) ganha um ao abrir
@@ -1538,7 +1541,7 @@ struct Editor {
     if (!safeName(name)) { statusLine = "Invalid scene name"; return false; }
     if (fs::exists(project.scenePath(name))) { statusLine = "A scene with this name already exists"; return false; }
     if (!sceneInfo.name.empty()) saveScene();
-    clearScene(scene); scriptVarsStamp_.clear();
+    motionTeleport(); clearScene(scene); scriptVarsStamp_.clear();
     sceneInfo = SceneFile{}; sceneInfo.name = name; sceneInfo.twoD = twoD; clearProbeBakes();
     if (twoD) sceneInfo.background[0] = sceneInfo.background[1] = sceneInfo.background[2] = 1.f;   // cena 2D nova: fundo branco
     createDefaultContent();
@@ -2533,6 +2536,9 @@ private:
     // Entity Manager (EM2): em Vulkan/D3D12 ele e o dono das instancias opacas. Sincroniza so o que mudou (por versao, O(1) com cena parada),
     // e o GpuRenderer faz scatter, culling por frustum + tamanho + LOD em compute e draw indireto. A vista Scene com isolamento ativo desenha a
     // cena filtrada pela CPU (o EM tem todos os objetos). OpenGL, modo CPU, --gpu-motion e TOOL_EM=0 ficam no caminho da lista da CPU.
+    // Teleporte pedido desde o ultimo quadro: vale so para esta vista (o sync incremental consome as mudancas na primeira); zera tambem a CPU.
+    emTeleport_ = motionTeleport_; motionTeleport_ = false;
+    if (emTeleport_) gpu.resetMotionObjects();
     emLive_ = false;
     updateRegionStreaming(cam.eye);
     if (apiActive != 0) {
@@ -2819,6 +2825,7 @@ private:
           ZoneTimer drawListTimer(prof, Zone::DrawList);
           tool::CpuPassScope listCpu(gpuDev.get(), "cpu:draw list");
           auto drawEntity = [&](tool::Entity e, const MeshRenderer& mr) {
+            gpu.setMotionKey((static_cast<std::uint64_t>(e.generation) << 32 | e.index) + 1u);   // matriz anterior por entidade (so com consumidor de velocidade)
             pieces(e, mr, [&](const tool::Mesh& m, const tool::Material& mat) { if (skipCulled(e, m, mr)) return; count(m, mat); if (const PlanarMirrorComp* pm = scene.world().get<PlanarMirrorComp>(e)) gpu.drawMirror(m, drawMat(e), mat, mirrorSettingsOf(*pm)); else gpu.draw(m, drawMat(e), mat); });
           };
           if (gpuMotionLive_) {
@@ -2858,6 +2865,7 @@ private:
             if ((scene.world().has<Inactive>(e) || hiddenInView(e))) return;
             drawEntity(e, mr);
           });
+          gpu.setMotionKey(0);   // chunks, sondas e particulas nao tem velocidade de objeto
           if (!emLive_) drawChunks(gpu);
           drawGiDebugProbes(cam, tool::Frustum::fromViewProj(proj * view));
         }
@@ -3110,7 +3118,7 @@ public:
     interactingPrev = interacting;
   }
   void restoreState(const UndoState& st) {
-    clearScene(scene); selected = {};
+    motionTeleport(); clearScene(scene); selected = {};   // undo/redo/Stop: a cena volta de um salto
     if (auto j = tool::Json::parse(st.data); j && j->isArray()) {
       const auto ents = loadAllEntities(scene, *j);
       if (st.selected >= 0 && static_cast<size_t>(st.selected) < ents.size()) selected = ents[static_cast<size_t>(st.selected)];
@@ -3134,6 +3142,7 @@ public:
     scene.world().each<RigidBody2DComp>([&](tool::Entity, RigidBody2DComp&) { logic = true; });   // o corpo 2D move o Transform: Stop restaura
     scene.world().each<SpawnerComp>([&](tool::Entity, SpawnerComp&) { logic = true; });   // o Stop precisa desfazer as esferas criadas
     if (logic) { /* snapshot abaixo cobre o bake */ }
+    motionTeleport();   // o Play pode reposicionar tudo no primeiro quadro
     play.clear(); vars.clear(); uiEvents.clear();
     if (logic) { tool::CpuPassScope cs(gpuDev.get(), "play:snapshot"); const UndoState st = captureState(); play.snapshot = st.data; play.snapshotSel = st.selected; play.hasSnapshot = true; } // o Play pode mover/apagar objetos: ao parar, volta tudo
     { std::vector<tool::Entity> bodies; scene.world().each<PhysicsComp>([&](tool::Entity e, PhysicsComp&) { if (scene.world().alive(parentOf(e))) bodies.push_back(e); });

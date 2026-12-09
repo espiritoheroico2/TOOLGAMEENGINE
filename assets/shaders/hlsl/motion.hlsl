@@ -1,6 +1,6 @@
 // Vetores de movimento (docs/planos/motion_vectors.md, passos 4 e 5). Dois passes sobre o alvo RG16F:
 //   1) MotionCamMain: tela cheia. Reconstroi a posicao de mundo de cada pixel (GBuf.w = distancia linear de view) e reprojeta com o
-//      viewProj do quadro anterior: movimento so por causa da camera. Sem geometria (w = 0) grava zero.
+//      viewProj do quadro anterior: movimento so por causa da camera. Sem geometria (w = 0): direcao no infinito, so rotacao.
 //   2) VSMainObj/MotionObjMain: so os objetos do Entity Manager que mudaram de matriz neste quadro. Desenhados com teste de profundidade
 //      menor-igual contra o depth do prepasso; gravam o movimento completo (matriz anterior + viewProj anterior contra os atuais).
 // Convencao (igual a motion_vectors.hpp): velocidade = uvAnterior - uvAtual, UV com y para baixo; em NDC (y para cima)
@@ -27,10 +27,14 @@ FsOut VSMain(float3 pos : ATTRIB0) { FsOut o; o.clip = float4(pos, 1.0); return 
 float2 MotionCamMain(FsOut i) : SV_Target {
   int2 p = int2(i.clip.xy);
   float d = GBuf.Load(int3(p, 0)).w;
-  if (d <= 0.0) return float2(0.0, 0.0);
   float2 ndc = (float2(p) + 0.5) * InvSize * 2.0 - 1.0;
   ndc.y = -ndc.y;
   ndc -= Jitter;   // posicao do ponto na projecao sem jitter
+  if (d <= 0.0) {   // ceu: direcao no infinito (w = 0 anula a translacao), so a rotacao da camera move o pixel
+    float4 sc = mul(PrevViewProj, float4(mul(InvView, float4(ndc.x / Proj.x, ndc.y / Proj.y, -1.0, 0.0)).xyz, 0.0));
+    if (sc.w <= 1e-6) return float2(0.0, 0.0);
+    return (sc.xy / sc.w - ndc) * float2(0.5, -0.5);
+  }
   float3 vpos = float3(ndc.x * d / Proj.x, ndc.y * d / Proj.y, -d);
   float3 wpos = mul(InvView, float4(vpos, 1.0)).xyz;
   float4 pc = mul(PrevViewProj, float4(wpos, 1.0));

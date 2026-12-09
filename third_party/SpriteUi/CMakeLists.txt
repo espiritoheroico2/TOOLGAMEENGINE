@@ -16,6 +16,9 @@ add_library(SpriteUI
     src/Input/MultiPointerRouter.cpp
     src/Input/SpatialNavigation.cpp
     src/Animation/ToonMotion.cpp
+    src/Animation/Spring.cpp
+    src/Core/ColorMix.cpp
+    src/Layout/LayoutPatterns.cpp
     src/Rendering/DrawList.cpp
     src/Rendering/NineSlice.cpp
     src/Layout/Layout.cpp
@@ -353,6 +356,16 @@ if(SPRITEUI_BUILD_TESTS)
     add_executable(spriteui_controls_tests tests/test_controls.cpp)
     target_link_libraries(spriteui_controls_tests PRIVATE SpriteUi::SpriteUI)
     add_test(NAME SpriteUI.Controls COMMAND spriteui_controls_tests)
+
+    # Mistura OKLab (Core/ColorMix.hpp) e mola amortecida (Animation/Spring.hpp).
+    add_executable(spriteui_color_mix_tests tests/test_color_mix.cpp)
+    target_include_directories(spriteui_color_mix_tests PRIVATE tests)
+    target_link_libraries(spriteui_color_mix_tests PRIVATE SpriteUi::SpriteUI)
+    add_test(NAME SpriteUI.ColorMix COMMAND spriteui_color_mix_tests)
+    add_executable(spriteui_spring_tests tests/test_spring.cpp)
+    target_include_directories(spriteui_spring_tests PRIVATE tests)
+    target_link_libraries(spriteui_spring_tests PRIVATE SpriteUi::SpriteUI)
+    add_test(NAME SpriteUI.Spring COMMAND spriteui_spring_tests)
 
     # Presets de estilo (StylePresets.hpp): Classic, Modern e Effects. Forma e paleta separadas.
     add_executable(spriteui_style_preset_tests tests/test_style_presets.cpp)

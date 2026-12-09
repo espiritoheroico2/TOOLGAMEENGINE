@@ -10,7 +10,16 @@ namespace ToolEngine::SpriteUi::Animation {
 
 enum class TweenProperty : std::uint8_t { Position, Scale, Rotation, Opacity, VisualOffset };
 enum class TweenConflict : std::uint8_t { Override, Queue, Ignore };
-enum class Easing : std::uint8_t { Linear, EaseOutQuad, EaseInOutCubic, SmoothStep };
+// Novos valores so no fim: os numeros antigos ficam estaveis. A validacao usa o ultimo (EaseOutBack).
+enum class Easing : std::uint8_t {
+    Linear,
+    EaseOutQuad,
+    EaseInOutCubic,
+    SmoothStep,
+    EaseInQuad,
+    EaseOutCubic,
+    EaseOutBack, // Passa de 1 antes de assentar (overshoot); f(0)=0 e f(1)=1.
+};
 enum class TweenState : std::uint8_t { Playing, Paused };
 
 struct TweenTrack {

@@ -1,6 +1,6 @@
 #pragma once
 
-// Presets de estilo com nome fixo: Classic, Modern e Effects. Cada preset define a forma (raio de canto,
+// Presets de estilo com nome fixo: Classic, Modern, Effects e Minimal. Cada preset define a forma (raio de canto,
 // borda, sombra, duracao e easing da animacao, flags de cabecalho com gradiente e icones) e a paleta (cores
 // principais).
 //
@@ -16,7 +16,8 @@
 
 namespace ToolEngine::SpriteUi::Widgets {
 
-enum class StyleKind : std::uint8_t { Classic, Modern, Effects };
+// Valores novos so no fim: os numeros antigos ficam estaveis.
+enum class StyleKind : std::uint8_t { Classic, Modern, Effects, Minimal };
 
 enum class AnimationEasing : std::uint8_t {
     Linear,  // Progresso constante.
@@ -54,7 +55,7 @@ struct StylePreset {
     StylePalette palette{};
 };
 
-// Nome fixo do estilo ("Classic", "Modern", "Effects"). Valor invalido devolve "Modern".
+// Nome fixo do estilo ("Classic", "Modern", "Effects", "Minimal"). Valor invalido devolve "Modern".
 [[nodiscard]] const char* StyleKindName(StyleKind kind) noexcept;
 
 // Preset do estilo com a paleta padrao. Valor invalido devolve o preset Modern.
@@ -62,5 +63,9 @@ struct StylePreset {
 
 // Copia o preset trocando so a paleta. Forma, tipo e flags nao mudam.
 [[nodiscard]] StylePreset ApplyPalette(const StylePreset& preset, const StylePalette& palette) noexcept;
+
+// Mistura duas paletas em OKLab (t em [0,1], fora disso e clampado). As paletas guardam cor com alfa reto
+// (a janela premultiplica depois), por isso usa MixOklabStraight. Entrada nao finita zera a cor afetada.
+[[nodiscard]] StylePalette MixPalettes(const StylePalette& a, const StylePalette& b, float t) noexcept;
 
 } // namespace ToolEngine::SpriteUi::Widgets

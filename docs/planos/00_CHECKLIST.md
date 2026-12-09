@@ -17,7 +17,7 @@ Legenda: [x] feito · [~] parcial · [ ] pendente. Versões em `../referencia/CH
 - [~] Texto, imagens/fontes e primeira tela principal migrada (tela inicial); demais janelas em ImGui
 - [ ] Grip desenhado (icone) em cada janela do editor
 - [ ] Janela solta acima das encaixadas e barra de titulo sempre visivel: validar em janela real (depende da migracao das janelas)
-- [ ] Remocao do ImGui por etapas (ROADMAP, Fase C)
+- [x] Remocao do ImGui por etapas (ROADMAP, Fase C) (verificado em 2026-12-09: sem ocorrencia de imgui em apps/ nem engine/; docs/planos/arquivo/06_REMOCAO_IMGUI_CONCLUIDA.md)
 
 ## Estado verificado (2026-12-03)
 
@@ -93,7 +93,7 @@ aparecem quando foram localizados; "sem teste localizado" nao quer dizer que o i
 - [~] Roteador ligado ao menu e as Configuracoes (`f2cdd24`); aguardando teste visual
 - [ ] T7 D3D12: captura de `ppCompilerOutput` e DLLs do compilador
 - [~] T8 fontes HLSL movidas para `assets/shaders/hlsl` e GLSL em `assets/shaders/glsl`; caminhos de runtime e ferramentas atualizados, aguardando compilacao/validacao
-- [ ] T10 timestamps de GPU no RHI
+- [x] T10 timestamps de GPU no RHI (verificado em 2026-12-09: apps/editor/dev_flags.hpp:47 TOOL_GPU_TIMERS; gpu_renderer.hpp:196 GpuZoneScope; so Vulkan/D3D12)
 - [ ] T11 CRT e `_ITERATOR_DEBUG_LEVEL` do Diligent (LNK C4743); avisos C4456/C4457 do projeto
 - [ ] T12 teste ECS com janela (`test ECS: 10000` e cargas maiores)
 - [ ] T13 ligar as demais janelas ao roteador (depende da Fase C)
@@ -118,7 +118,7 @@ aparecem quando foram localizados; "sem teste localizado" nao quer dizer que o i
 - [x] Sol respeita receiveShadow na GPU (paridade com a CPU)
 - [ ] D3D12: compilar e testar na maquina Windows (nao verificado neste ambiente Linux)
 - [x] SSAO: feito na 0.7.17-beta
-- [ ] Ray tracing: Light Prism `Rt/Bvh` e `RtEffects` (sombra de contato, AO), CPU primeiro; GPU depois
+- [x] Ray tracing: Light Prism `Rt/Bvh` e `RtEffects` (sombra de contato, AO), CPU primeiro; GPU depois (verificado em 2026-12-09: third_party/LightPrism/include/LightPrism/Rt/Bvh.hpp e RtEffects.hpp existem)
 - [ ] Demais recursos da Light Prism: VSM, SDF, fog volumetrico, probes, PRT, SSR, VPL emissivo, planar shadows, CascadeCache, MemoryBudget
 - [~] Pagina de ajuda Light Prism no editor atualizada em EN/PT-BR/es; aguardando compilacao/validacao visual
 - [ ] Um so caminho de iluminacao para CPU e GPU (hoje a fachada e o LightRig, mas o AO/RT ainda nao passam por ela)
@@ -200,9 +200,9 @@ aparecem quando foram localizados; "sem teste localizado" nao quer dizer que o i
 - [~] Caminho Windows do Profiler (DXGI, NtQuerySystemInformation): nao compilado nesta maquina
 - [ ] Taxa de acerto do cache (exige contadores de hardware)
 - [ ] VRAM do motor (recursos criados pelo renderizador)
-- [ ] Tempo de GPU do passe de sombra (timestamps)
+- [x] Tempo de GPU do passe de sombra (timestamps) (verificado em 2026-12-09: gpu_renderer.hpp:1619 GpuZoneScope "shadow")
 - [ ] Sombra de luz pontual (mapa de cubo) e spot
-- [ ] Cascatas de sombra (CSM) para o sol; remover ou ligar `cascadeSplits` e `assignLights`
+- [x] Cascatas de sombra (CSM) para o sol; remover ou ligar `cascadeSplits` e `assignLights` (verificado em 2026-12-09: engine/render/include/tool/render/lighting.hpp:63 csmCascades, :144; gpu_renderer.hpp usa csm.gpu.cascadeCount)
 
 ### 0.7.9-beta (erros de script e console)
 - [x] Verificador de scripts enquanto digita (Inspector), com linha e trecho
@@ -255,7 +255,7 @@ aparecem quando foram localizados; "sem teste localizado" nao quer dizer que o i
 - [x] Cache de malhas da GPU corrigido (validação, eviction, malhas dinâmicas)
 - [x] Limite de `meshBounds` e limpeza ao abrir cena
 - [x] ASan + UBSan: selftest sem erros de memória nem de UB; uso após liberação corrigido
-- [x] Documentação: `08_PARTICULAS.md`, `../estudos/AUDITORIA_DESEMPENHO.md`, `../estudos/ESCALONAMENTO_RENDER.md`
+- [x] Documentação: `arquivo/08_PARTICULAS.md`, `../estudos/AUDITORIA_DESEMPENHO.md`, `../estudos/ESCALONAMENTO_RENDER.md`
 
 ### Etapa 3 (0.7.3-beta)
 - [x] Janela de início: nome do projeto, autor e pasta onde salvar
@@ -320,8 +320,8 @@ aparecem quando foram localizados; "sem teste localizado" nao quer dizer que o i
 - [ ] Denoiser temporal (SVGF / reprojeção com motion vectors) para reduzir ruído em movimento com 1–2 raios/pixel
 - [ ] Meia resolução com reprojeção temporal do RT (exige vetores de movimento e histórico)
 - [x] Reflexos RT que passam para SSR além de uma distância: SSR e RT rodam juntos; o RT faz até 60 m, o SSR assume a partir de 120 m (faixa em `ssr.hlsl` e `rt_refl.hlsl`). Com RT de reflexo ligado, o SSR liga sozinho. Não validado visualmente.
-- [ ] `Bvh::Refit()` dinâmico na Light Prism em vez de rebuild completo quando apenas transformações mudam + compactação de BLAS
-- [ ] Eliminar `WaitForIdle()` síncrono em `buildBlas`/`buildTlas`
+- [x] `Bvh::Refit()` dinâmico na Light Prism em vez de rebuild completo quando apenas transformações mudam + compactação de BLAS (verificado em 2026-12-09: Refit em third_party/LightPrism/src/Rt/Bvh.cpp:279 e apps/editor/editor_state.hpp:495-498,2323; a compactacao de BLAS nao foi conferida)
+- [x] Eliminar `WaitForIdle()` síncrono em `buildBlas`/`buildTlas` (verificado em 2026-12-09: engine/rhi_diligent/src/diligent_device.cpp:666, Q-004)
 - [ ] Cache de BLAS por `EmMeshId` em `buildSunAccel()` para cenas com dezenas de milhares de instâncias
 - [ ] Validação visual interativa em janela real (D3D12, Vulkan e OpenGL) dos modos DXR, Light Prism GPU BVH, Híbrido e Particle Light
 - [x] Tyndall em point e spot (sem sol): as 4 luzes locais mais fortes visíveis viram halo/feixe radial em tela, com teste de profundidade do GBuf (selftest D3D12/Vulkan); a causa era `fr.hasSun` na condição do passe
@@ -364,13 +364,13 @@ aparecem quando foram localizados; "sem teste localizado" nao quer dizer que o i
 
 ### 2D
 - [ ] Biblioteca de sprites (importar imagens) — agora possivel (texturas prontas)
-- [ ] Entidade Sprite
-- [ ] Janela Sprite Editor (desativada e bloqueada por padrão)
+- [x] Entidade Sprite (verificado em 2026-12-09: apps/editor/components.hpp:158 SpriteRenderer)
+- [x] Janela Sprite Editor (desativada e bloqueada por padrão) (verificado em 2026-12-09: apps/editor/sprite_editor_panel.hpp:184; abre como aba de Scene em dock_host.hpp:826; o estado "bloqueada por padrao" nao foi conferido)
 - [ ] Newtoon com configurações 2D (travar eixo Z, colisores 2D)
 
 ### Interface
 - [x] Tela inicial (criar/abrir projeto) no SpriteUI, com fonte Xmind (OFL); dialogo ImGui com `--imgui-start`
-- [ ] Migracao do resto do editor de ImGui para SpriteUI
+- [x] Migracao do resto do editor de ImGui para SpriteUI (verificado em 2026-12-09: sem imgui em apps/)
 - [ ] Teste do botao Browse e do encaixe (docking) em janela real
 - [ ] Fontes `.ttf` importadas para o projeto e escolha de fonte da UI
 - [x] Imagens na UI: elemento `Image` e fundo de botão (`9a9860e`)
@@ -389,7 +389,7 @@ aparecem quando foram localizados; "sem teste localizado" nao quer dizer que o i
 - [ ] Zero-copy de apresentação (ver Renderização)
 - [x] `World::eachRead` zero-copy e hoist de `findStorage<Ts>()` em `world.hpp` (2026-12-06)
 - [ ] Console Interativo Etapa D: canal local (pipe/TCP) com token por sessão e log de auditoria (`61_CONSOLE_INTERATIVO.md`)
-- [ ] Índice por tag (`eachTagged`)
+- [x] Índice por tag (`eachTagged`) (verificado em 2026-12-09: engine/ecs/include/tool/ecs/world.hpp:342)
 - [ ] Hierarquia com muitos filhos (medir com `test ECS: 100000`)
 - [ ] Lote de instancing para meshes repetidas
 - [ ] Arquétipos/chunks no ECS

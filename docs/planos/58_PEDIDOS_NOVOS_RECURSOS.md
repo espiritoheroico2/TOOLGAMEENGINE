@@ -1,6 +1,6 @@
-# 48 - Pedidos novos (recursos futuros e ajustes de UI)
+# 58 - Pedidos novos (recursos futuros e ajustes de UI)
 
-> Lista dos pedidos feitos depois do fechamento da Fase 2. Estado em 2026-12-02. Ver tambem [`47_BACKLOG_CONSOLIDADO.md`](47_BACKLOG_CONSOLIDADO.md).
+> Lista dos pedidos feitos depois do fechamento da Fase 2. Estado em 2026-12-02. Ver tambem [`arquivo/47_BACKLOG_CONSOLIDADO.md`](arquivo/47_BACKLOG_CONSOLIDADO.md).
 
 ## Estado da rodada de 2026-12-03 (verificado no codigo)
 

@@ -15,7 +15,7 @@
   - Nunca vincular um `lpEmBuf_` não inicializado ao `rtReflPipe_` (causa fallback GPU→CPU no DXR quando GI está desligado).
   - Nunca limpar `mvHist_` de todas as vistas a partir de uma vista ortográfica (zera o histórico temporal da outra viewport).
   - No modo Híbrido RT, executar GI/AO (Light Prism) antes dos Reflexos DXR para não zerar/sobrescrever o GI.
-- **Onde olhar primeiro:** `apps/editor/console_commands.hpp`, `engine/render/include/tool/render/gpu_renderer.hpp#99`, `engine/ecs/include/tool/ecs/world.hpp#100`, `docs/planos/56_DOCUMENTO_EXECUCAO_PENDENCIAS.md`.
+- **Onde olhar primeiro:** `apps/editor/console_commands.hpp`, `engine/render/include/tool/render/gpu_renderer.hpp#99`, `engine/ecs/include/tool/ecs/world.hpp#100`, `docs/planos/arquivo/56_DOCUMENTO_EXECUCAO_PENDENCIAS.md`.
 
 ---
 
@@ -373,7 +373,7 @@ flowchart LR
 ### Escopo 12 — Pedido formalizado e auditoria de pendências [EM ANDAMENTO]
 - **Rota de Utilização:** `Pedido do usuário -> requisitos rastreáveis (docs/planos/43) -> auditoria no código -> Portão 1 (ordem e benchmark) -> escopos 13+`.
 - **Critérios de Aceitação:**
-  - [x] Pedido transformado em requisitos A a L em `docs/planos/43_PEDIDO_FORMALIZADO.md`.
+  - [x] Pedido transformado em requisitos A a L em `docs/planos/arquivo/43_PEDIDO_FORMALIZADO.md`.
   - [x] Pendências verificadas no código (Mesh Editor, Light Probe, exclusão de assets, ray tracing, QuickJS).
   - [ ] Aprovação do Portão 1.
 - **Pesquisas de Apoio (Modo IA):** não realizadas ainda; o Portão 1 inclui os benchmarks propostos (Construct 3, Blender, Unity, Godot, Unreal, Decima).

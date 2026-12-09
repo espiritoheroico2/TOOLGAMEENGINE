@@ -205,7 +205,7 @@ int main(int argc, char** argv) {
     Texture tex; tex.w = 2; tex.h = 1; tex.id = 9001; tex.rgba = {255, 0, 0, 255, 0, 0, 255, 255};
     Camera top; top.eye = {0, 5, 0}; top.target = {0, 0, 0}; top.up = {0, 0, -1};   // x cresce para a direita
     Material tm{{1, 1, 1}, 0.9f, 0.f, false, false}; tm.albedoMap = &tex;
-    const Mesh pl = Mesh::plane(1.f);
+    const Mesh pl = Mesh::plane(1.f); gpu.forget(pl);
     Light down; down.type = LightType::Directional; down.direction = {0, -1, 0}; down.intensity = 2.f;
     const std::vector<Light> none = {down};
     auto [tv, tp4] = frame(none, {0.3f, 0.3f, 0.3f}, top, 320, 180);
@@ -350,6 +350,8 @@ int main(int argc, char** argv) {
   const bool trOk = trRan && bgRan && gpuHalfR > bgR + 8 && gpuHalfR < solidR - 8 && std::abs(gpuHalfR - cpuHalfR) <= 25;
   std::printf("transparencia: centro vermelho solido=%.0f meio=%.0f fundo=%.0f | cpu meio=%.0f\n", solidR, gpuHalfR, bgR, cpuHalfR);
   const bool brightOk = brRan && brightHalo < 40;   // objeto claro sem emissao: sem halo
+  // Cada Mesh local abaixo chama gpu.forget logo apos nascer: o cache de malhas da GPU e por endereco do Mesh e valida so ponteiro de dados,
+  // contagens e revisao; um Mesh antigo no mesmo slot de pilha, com mesmo tamanho e bloco de heap reaproveitado, devolvia a malha velha (quadro preto).
   // Filtro e mipmaps (Q-171, secao F):
   // 1) Nearest vs Bilinear: textura 2x1 (preto/branco) ampliada; na fronteira central, Nearest da salto brusco e Bilinear suaviza.
   bool filterNearOk = false;
@@ -357,7 +359,7 @@ int main(int argc, char** argv) {
     Texture bw; bw.w = 2; bw.h = 1; bw.id = 9002; bw.rgba = {0, 0, 0, 255, 255, 255, 255, 255};
     Camera top; top.eye = {0, 2.5f, 0}; top.target = {0, 0, 0}; top.up = {0, 0, -1};
     Material fm{{1, 1, 1}, 0.9f, 0.f, false, false}; fm.albedoMap = &bw; fm.shaderMode = 1;
-    const Mesh pl = Mesh::plane(1.f);
+    const Mesh pl = Mesh::plane(1.f); gpu.forget(pl);
     auto r = aoRigFor(false);
     const Mat4 tv = Mat4::lookAt(top.eye, top.target, top.up), tp4 = top.projection(320, 180);
     auto runF = [&](int fmode, std::vector<u8>& img) {
@@ -392,7 +394,7 @@ int main(int argc, char** argv) {
     Camera farCam; farCam.eye = {0, 1.5f, 12.f}; farCam.target = {0, 0, -4.f};
     Material cm{{1, 1, 1}, 0.9f, 0.f, false, false}; cm.albedoMap = &chk; cm.shaderMode = 1;
     cm.uvTiling[0] = 8.f; cm.uvTiling[1] = 8.f;
-    const Mesh farPl = Mesh::plane(20.f);
+    const Mesh farPl = Mesh::plane(20.f); gpu.forget(farPl);
     auto r = aoRigFor(false);
     const Mat4 fv = Mat4::lookAt(farCam.eye, farCam.target, farCam.up), fp = farCam.projection(320, 180);
     auto runM = [&](int fmode, double& outVar) {
@@ -432,7 +434,7 @@ int main(int argc, char** argv) {
     Camera top; top.eye = {0, 2.5f, 0}; top.target = {0, 0, 0}; top.up = {0, 0, -1};
     Material sm{{1, 1, 1}, 0.9f, 0.f, false, false}; sm.albedoMap = &border; sm.shaderMode = 1;
     sm.uvTiling[0] = 4.f; sm.uvTiling[1] = 4.f;
-    const Mesh pl = Mesh::plane(1.f);
+    const Mesh pl = Mesh::plane(1.f); gpu.forget(pl);
     auto r = aoRigFor(false);
     const Mat4 sv = Mat4::lookAt(top.eye, top.target, top.up), sp = top.projection(320, 180);
     gpu.setTextureFilter(5);
@@ -455,7 +457,7 @@ int main(int argc, char** argv) {
     Texture texA; texA.w = 1; texA.h = 1; texA.id = 10000u; texA.rgba = {255, 0, 0, 255};
     Texture texB; texB.w = 1; texB.h = 1; texB.id = 10001u; texB.rgba = {254, 0, 0, 255};
     Camera top; top.eye = {0, 2.5f, 0}; top.target = {0, 0, 0}; top.up = {0, 0, -1};
-    const Mesh pl = Mesh::plane(1.f);
+    const Mesh pl = Mesh::plane(1.f); gpu.forget(pl);
     auto r = aoRigFor(false);
     const Mat4 tv = Mat4::lookAt(top.eye, top.target, top.up), tp4 = top.projection(320, 180);
     bool ran = true;

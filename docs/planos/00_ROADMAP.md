@@ -2,6 +2,7 @@
 
 Ultima atualizacao: 2026-12-03 (estado verificado no codigo; ver a secao "Estado verificado" do `00_CHECKLIST.md`)
 Versao de referencia: `1.0.0`
+Contagens de itens feitos e abertos: ver `62_FILA_DE_TRABALHO.md` (fonte de verdade); este cabecalho esta desatualizado desde 2026-12-03.
 Branch de trabalho nesta revisao: `main`
 
 Este documento e a fonte resumida para decidir o que fazer a seguir. Ele consolida os antigos documentos

@@ -1,6 +1,6 @@
 # 56 - Ray Tracing nativo, volumetria, configuracoes de RT, pos-efeitos de camera e gizmos do Mesh Editor
 
-Data: 2026-12-03. Plano (Opus). Nada aqui foi implementado. Cada "estado atual" foi conferido no codigo, com arquivo:linha
+Data: 2026-12-03. Plano (Opus). Nada aqui foi implementado na data do plano; **desatualizado em 2026-12-09**: o RT nativo (DXR, `buildBlas`/`buildTlas` em `engine/rhi_diligent/src/diligent_device.cpp`) e o TLAS por assinatura ja existem (Q-004, Q-005); ver `62_FILA_DE_TRABALHO.md` e o `00_CHECKLIST.md`. Cada "estado atual" foi conferido no codigo, com arquivo:linha
 desta data. Continua o plano 54 (secao 4) e os pedidos do plano 48.
 
 Build: `cmake --build out --config Release --target tool_editor -j 8` (o exe tem que ficar em Release: um build Debug

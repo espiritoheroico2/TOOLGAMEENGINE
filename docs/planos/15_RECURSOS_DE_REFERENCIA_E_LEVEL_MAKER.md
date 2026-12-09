@@ -14,7 +14,7 @@ Situação na Tool Engine: "existe", "parcial" ou "não existe". Foi verificada 
 
 Estimativas de esforço: em semanas, para **um desenvolvedor trabalhando com agentes**. São números aproximados, de ordem de grandeza, sem medição. Servem só para ordenar o trabalho, não para prometer prazo.
 
-Documentos relacionados: `00_ROADMAP.md`, `10_FISICA.md`, `08_PARTICULAS.md`, `07_UI_DE_JOGO.md`, `13_FUNCIONALIDADES_FUTURAS.md`.
+Documentos relacionados: `00_ROADMAP.md`, `10_FISICA.md`, `arquivo/08_PARTICULAS.md`, `07_UI_DE_JOGO.md`, `13_FUNCIONALIDADES_FUTURAS.md`.
 
 ---
 
@@ -76,7 +76,7 @@ Documentos relacionados: `00_ROADMAP.md`, `10_FISICA.md`, `08_PARTICULAS.md`, `0
 | Skybox | Fundo do céu | Cenário | Parcial: 6 imagens (`apps/editor/skybox.hpp`); sem céu procedural ou HDRI | P1 | 1-2 |
 | Iluminação global / lightmaps | Luz indireta pré-calculada | Interiores bonitos e baratos | Não existe (grep "lightmap" sem resultado). Há luzes em cluster (`lightprism`), sombras e SSAO | P2 | 8+ |
 | Decals | Projetar marcas em superfícies | Buracos de bala, sujeira | Não existe | P2 | 2-3 |
-| VFX graph | Efeitos por nós em GPU | Efeitos avançados | Parcial: `ParticleComp` simula na CPU (`08_PARTICULAS.md`); sem grafo | P2 | 6+ |
+| VFX graph | Efeitos por nós em GPU | Efeitos avançados | Parcial: `ParticleComp` simula na CPU (`arquivo/08_PARTICULAS.md`); sem grafo | P2 | 6+ |
 | Oclusão e culling avançado | Não desenhar o que está escondido | Cenas grandes | Parcial (culling por objeto citado no profiler); verificar | P1 | verificar |
 
 ### 2.6 Animação
