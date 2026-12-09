@@ -3,6 +3,13 @@
 > Histórico de versões. Para o estado atual consolidado e o que fazer em seguida, veja
 > [`../../planos/00_ROADMAP.md`](../../planos/00_ROADMAP.md) e [`../../BOOK.md`](../../BOOK.md).
 
+## Não lançado — 2026-12-09 (revisão das tarefas pequenas F1 a F5; escala de fonte do canvas)
+
+- **Revisão do plano 35 (F1 a F5)**: conferidas no código, as cinco já estavam feitas (alfa do seletor de cor, arraste numérico, Scene selecionada ao iniciar, "Particle" no menu `+ Create`, remoção do `ParticleComp`). A tabela "Fácil" de `docs/planos/35_PLANO_V09.md` agora aponta o arquivo e o teste de cada uma. A F6 não foi revista.
+- **Escala da fonte do elemento de canvas** (`apps/editor/free_values.hpp`): os limites 0,05 a 50 estavam escritos duas vezes, no Inspector e na carga da cena. Agora os dois usam `kCanvasFontScaleMin`/`kCanvasFontScaleMax` e `ClampCanvasFontScale` (que também trata NaN). O valor do limite não mudou. Teste em `apps/editor/tests/test_free_values.cpp`.
+- **Teste do F3** (`apps/editor/tests/test_dock_host.cpp`, bloco 5): a Scene é a aba ativa no primeiro quadro, mesmo com outra janela aberta no mesmo grupo, e a seleção vale uma vez só. Sem a chamada de `selectSceneAtStartup()` o teste falha em 3 verificações.
+- **Verificação**: no preset `editor` (CPU), `Editor.FreeValues` e `Editor.DockHost` (46 de 46) passam. O alvo `ToolEditor` não compila nesse preset, com ou sem estas mudanças, porque `selftest.hpp` usa `createDiligentDevice`, que só existe com `TOOL_WITH_DILIGENT`. O selftest completo não foi rodado.
+
 ## Não lançado — 2026-12-05 (Ray Tracing GPU/Light Prism + Híbrido, Denoiser Bilateral, Luz em Partículas)
 
 - **Ray Tracing GPU completo (D3D12 DXR 1.1 + Vulkan `VK_KHR_ray_query`)**: `buildSunAccel()` passou a incluir proxies visíveis do `EntityManager` com filtro por Render Layer (`rtLayerMask`) e cache de assinatura (`tlasSig_`). `sunvis.hlsl` ganhou penumbra suave (`rtShadowSoftness`, `rtShadowSamples`), e `rt_refl.hlsl` executa Reflexos híbridos (com fallback em espaço de mundo para faces ocultas/fora da tela), GI (1 rebatimento), AO e Sombras Locais (Point/Spot) na GPU.

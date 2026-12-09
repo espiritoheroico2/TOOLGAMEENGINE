@@ -280,6 +280,49 @@ int main() {
     }
   }
 
+  // 5. Scene ao iniciar (F3): no primeiro quadro a Scene e a aba ativa do grupo dela, mesmo com outra janela aberta
+  //    fora do layout padrao (ex.: Narrative Controller). Depois disso a escolha de aba e do usuario: uma janela
+  //    aberta mais tarde vira a aba ativa e a Scene nao volta sozinha.
+  {
+    struct W {
+      wf::Frame frame;
+      bool open = true;
+    };
+    W wScene, wGame, wConsole, wNarr, wLate;
+    wLate.open = false;   // abre so depois do primeiro quadro
+    dh::Host h3(text, sdl);
+    auto reg = [&](W& win, dh::Kind k, const char* title) {
+      dh::Window d;
+      d.id = dh::idOf(k);
+      d.title = [title] { return std::string(title); };
+      d.open = [&win] { return win.open; };
+      d.close = [&win] { win.open = false; };
+      d.frame = [&win] { return std::optional<SU::Rect>(win.frame.rect()); };
+      d.grip = [&win] { return win.frame.gripRect(); };
+      d.setDock = [&win](std::optional<SU::Rect> r) { win.frame.placeIn(kWinW, kWinH, r, 400.f, 300.f, 100.f); };
+      d.floatAt = [&win](SU::Vec2 at) { win.frame.undock(at); };
+      d.frameState = [&win] { return &win.frame; };
+      h3.add(d);
+    };
+    // A ordem importa: a janela extra e tratada depois da Scene e entra no grupo dela, o caso que escondia a Scene.
+    reg(wGame, dh::Kind::Game, "Game");
+    reg(wConsole, dh::Kind::Console, "Console");
+    reg(wScene, dh::Kind::Scene, "Scene");
+    reg(wNarr, dh::Kind::Narrative, "Narrative Controller");
+    reg(wLate, dh::Kind::Settings, "Settings");
+    const SU::UIHandle idScene = dh::idOf(dh::Kind::Scene), idNarr = dh::idOf(dh::Kind::Narrative), idLate = dh::idOf(dh::Kind::Settings);
+    h3.beginFrame(area, kWinW, kWinH);
+    Check(h3.model().contains(idScene) && h3.model().active(idScene), "ao iniciar: a Scene esta no dock e e a aba ativa");
+    Check(h3.model().contains(idNarr) && !h3.model().active(idNarr), "ao iniciar: a janela extra entra no dock sem esconder a Scene");
+    h3.beginFrame(area, kWinW, kWinH);
+    Check(h3.model().active(idScene), "segundo quadro: a Scene continua ativa");
+    wLate.open = true;
+    h3.beginFrame(area, kWinW, kWinH);
+    h3.beginFrame(area, kWinW, kWinH);
+    Check(h3.model().contains(idLate) && h3.model().active(idLate) && !h3.model().active(idScene),
+          "janela aberta depois vira a aba ativa: a selecao inicial da Scene vale uma vez so");
+  }
+
   std::printf("\n%d de %d verificacoes passaram\n", gChecks - gFailures, gChecks);
   return gFailures == 0 ? 0 : 1;
 }

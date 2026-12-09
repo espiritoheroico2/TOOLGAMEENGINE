@@ -36,6 +36,19 @@ void TestFontClamp() {
   CHECK(Near(ClampTypedTextScale(0.f), 0.5f));
 }
 
+// Escala da fonte do elemento de canvas: mesma faixa ao digitar e ao carregar; NaN usa o padrao; extremos sao presos.
+void TestCanvasFontScale() {
+  CHECK(Near(ClampCanvasFontScale(1.f), 1.f));
+  CHECK(Near(ClampCanvasFontScale(12.5f), 12.5f));
+  CHECK(Near(ClampCanvasFontScale(50.f), 50.f));
+  CHECK(Near(ClampCanvasFontScale(500.f), kCanvasFontScaleMax));
+  CHECK(Near(ClampCanvasFontScale(0.f), kCanvasFontScaleMin));
+  CHECK(Near(ClampCanvasFontScale(-3.f), kCanvasFontScaleMin));
+  CHECK(Near(ClampCanvasFontScale(std::numeric_limits<float>::infinity()), kCanvasFontScaleMax));
+  CHECK(Near(ClampCanvasFontScale(std::numeric_limits<float>::quiet_NaN()), 1.f));
+  CHECK(Near(ClampCanvasFontScale(std::numeric_limits<float>::quiet_NaN(), 2.f), 2.f));
+}
+
 // Dados antigos (3 numeros) carregam com alfa 1; com 4 numeros o alfa e mantido.
 void TestAlphaDefault() {
   float c[4] = {0.f, 0.f, 0.f, 0.3f};
@@ -58,6 +71,7 @@ void TestAlphaDefault() {
 // Roda os testes e sai com 1 se alguma verificacao falhou.
 int main() {
   TestFontClamp();
+  TestCanvasFontScale();
   TestAlphaDefault();
   std::printf("free_values: %d checks, %d failed\n", run, failed);
   return failed == 0 ? 0 : 1;

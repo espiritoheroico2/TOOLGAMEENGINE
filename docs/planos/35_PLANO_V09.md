@@ -7,11 +7,11 @@ Regra geral: tudo modular e configurável; a CPU trabalha em paralelo com o pool
 
 | # | Tarefa | Observação |
 |---|---|---|
-| F1 | Canal alfa do color picker não funciona (barra não se move) | investigar a causa antes de corrigir |
-| F2 | Campos numéricos: arrastar com o mouse para mudar o valor (direita aumenta, esquerda diminui), contorno branco; clique comum edita como texto | vale para todo campo de texto numérico |
-| F3 | A janela Scene abre e fica selecionada ao iniciar a engine | |
-| F4 | Criar objeto "Particle" pelo Hierarchy | depende de P1 |
-| F5 | Remover o sistema antigo de partículas (ParticleComp), migrando antes os recursos que só ele tem | depende de P1 |
+| F1 | Canal alfa do color picker não funciona (barra não se move) | feito: a faixa de alfa grava no valor do dono (`apps/editor/color_popup.hpp`); teste no bloco "seletor de cor" de `selftest.hpp` |
+| F2 | Campos numéricos: arrastar com o mouse para mudar o valor (direita aumenta, esquerda diminui), contorno branco; clique comum edita como texto | feito: `apps/editor/drag_number.hpp` no Inspector e em Settings; teste `tests/test_drag_number.cpp` |
+| F3 | A janela Scene abre e fica selecionada ao iniciar a engine | feito: `Host::selectSceneAtStartup` em `apps/editor/dock_host.hpp` (vale também com layout salvo); teste no bloco 5 de `tests/test_dock_host.cpp` |
+| F4 | Criar objeto "Particle" pelo Hierarchy | feito: itens "Particle" e "Particle (fire)" do menu `+ Create` (`createFromHierarchyMenu`, `apps/editor/main.cpp`) |
+| F5 | Remover o sistema antigo de partículas (ParticleComp), migrando antes os recursos que só ele tem | feito: `ParticleComp` removido; cenas antigas são convertidas ao abrir (`36_MIGRACAO_PARTICULAS.md`) |
 | F6 | Uma única opção de qualidade de sombra, sob responsabilidade do Light Prism | |
 | F7 | Versão 0.9: changelog, README, documentos da engine | |
 | F8 | Documento do impostor (formalização da ideia) | |

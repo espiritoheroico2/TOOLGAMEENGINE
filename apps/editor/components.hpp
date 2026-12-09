@@ -814,7 +814,7 @@ inline void readItems(const tool::Json& arr, CanvasComp& c) {
     it.z = static_cast<int>(q["z"].asNumber(static_cast<double>(c.count - 1)));
     float r[4] = {it.x, it.y, it.w, it.h}; ser::readVec(q["rect"], r, 4);
     it.x = std::clamp(r[0], -2.f, 3.f); it.y = std::clamp(r[1], -2.f, 3.f); it.w = std::clamp(r[2], 0.f, 4.f); it.h = std::clamp(r[3], 0.f, 4.f);
-    ser::readVec(q["color"], it.color, 4); it.maxValue = ser::clampNum(q, "max", 100.f, 0.0001f, 1e9f); it.fontScale = ser::clampNum(q, "font", 1.f, 0.05f, 50.f);
+    ser::readVec(q["color"], it.color, 4); it.maxValue = ser::clampNum(q, "max", 100.f, 0.0001f, 1e9f); it.fontScale = editor::free_values::ClampCanvasFontScale(ser::num(q, "font", 1.f));
     it.scale = editor::ui_element_scale::clampScale(static_cast<float>(q["scale"].asNumber(1.0)));   // cena antiga: 1
     // Arquivo antigo sem o campo: mantem o visual de antes (Panel 4 px, Button 6 px, demais 0).
     const float legacy = it.kind == static_cast<int>(UiKind::Panel) ? 4.f : it.kind == static_cast<int>(UiKind::Button) ? 6.f : 0.f;

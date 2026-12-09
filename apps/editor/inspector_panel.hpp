@@ -29,6 +29,7 @@
 #include "SpriteUi/Widgets/ColorPicker.hpp"
 #include "SpriteUi/Widgets/TextField.hpp"
 #include "drag_number.hpp"
+#include "free_values.hpp"
 
 #include "components.hpp"
 #include "material_asset.hpp"
@@ -1979,7 +1980,7 @@ class InspectorPanel {
         slider(T("Corner radius"), &it.radius, {0.f, 200.f});
         swatch(T("Color"), it.color);
         slider(T("Color opacity"), &it.color[3], {0.f, 1.f});
-        if (isText || isButton || kind == static_cast<int>(UiKind::Window)) slider(T("Font size"), &it.fontScale, {0.3f, 8.f}, true, {0.05f, 50.f});
+        if (isText || isButton || kind == static_cast<int>(UiKind::Window)) slider(T("Font size"), &it.fontScale, {0.3f, 8.f}, true, {editor::free_values::kCanvasFontScaleMin, editor::free_values::kCanvasFontScaleMax});
         if (isText) numberRow(T("Wrap width (px, 0 = none)"), &it.wrapWidth, 0, {0.f, 1e5f});
         if (isImage) {
             uiImageRow(T("Image (png/jpg)"), it.image, sizeof it.image);
