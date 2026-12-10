@@ -215,6 +215,9 @@ Fora desses trechos, nas transicoes, sobraram 5 quadros acima de 12 ms no D3D12 
 | Q-086 | Impostor LOD (atlas por angulo, captura automatica) | P2-044, P3-023 | components.hpp:384 so comentario | XG | media | sonnet | 1M objetos: fps |
 | Q-087 | Frame generation FSR 3.1 / XeSS 2 | P2-051, P2-052 | grep sem hits | XG | baixa | sonnet | fps medio com FG |
 | Q-088 | Volumetria completa (froxels, god rays, sombras volumetricas) | P3-059 | so tyndall.hlsl | XG | baixa | sonnet | visual + ms |
+| Q-182 | Malhas estaticas da cena (Bistro) no caminho GPU-driven do test crowd: materiais por indice (tabela de texturas/parametros), cull/LOD e cascatas de sombra na GPU, MultiDrawIndirect; depois da BVH em dois niveis (P2c) | pedido do usuario 2026-12-09 | ecs_test.hpp:454 (CrowdMass); gpu_renderer.hpp | XG | alta | sonnet | Bistro: draw calls, cpu ms e fps antes/depois |
+| Q-184 | BVH de dois niveis: malha editada refaz 5 BLAS e 2 coletas completas em vez de 1 (correcao ja certa: a BLAS nova chega ao RT). Suspeita: uma coleta que nao ve todas as malhas (vista/camada) descarta BLAS que a seguinte reconstroi | selftest Q-008c 2026-12-09 | editor_state.hpp syncRtTwoLevel (laco que apaga `seen != rt2Epoch_`) | M | media | sonnet | Q-008c com `bb1 + 1` |
+| Q-185 | OpenGL: texturas amostram preto (`gpu_test opengl`: textura R=19, filtros 0, 3000 draws pretos); a volumetrica GLSL ja zerou os erros de shader | ctest 2026-12-09 | assets/shaders/glsl, rhi_diligent GL | M | baixa | sonnet | `gpu_test_opengl` verde |
 
 ## E. Editor / UI
 
@@ -266,6 +269,7 @@ Fora desses trechos, nas transicoes, sobraram 5 quadros acima de 12 ms no D3D12 
 | Q-127 | Solver de juntas e ragdoll; character controller, camadas/matriz de colisao, navmesh/BT | P1-040, P1-102 | newtoon_types.hpp:387 | G | baixa | sonnet | ragdoll cai e para |
 | Q-128 | Hibrida GPU: narrowphase multithread, readback parcial/assincrono | P2-015 | rhi.hpp `readBuffer` sincrono | G | baixa | sonnet | ms por quadro |
 | Q-129 | Fisica GPU com qualidade do Newtoon (contrato ECS<->render, warm start, juntas, CCD) | P2-014 | sem compute de fisica | XG | baixa | sonnet | paridade com Newtoon |
+| Q-183 | Fisica em camera lenta com milhares de corpos: o orcamento de 4 ms descartava o atraso. FEITO 2026-12-09: `keepRealTime` estica o passo (ate 3x) para acompanhar o relogio; falta medir a estabilidade de pilhas com passo 1/20 s | pedido do usuario 2026-12-09 | newtoon_world.hpp Simulate | M | alta | opus | teste `newtoon_step_budget_and_adaptive_step`; cena com 5 mil corpos |
 
 ## G. Particulas
 

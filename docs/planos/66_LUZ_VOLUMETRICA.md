@@ -112,3 +112,5 @@ FPS perto de 120 com o efeito ligado ou desligado; p99 de 8,36 a 8,7 ms. A meta 
 - No feixe global, frestas de poucos centimetros ainda deixam listras verticais fracas na parede ao lado. Aumentar os passos para 32 nao muda; a suspeita, nao confirmada, e a resolucao do mapa de sombra do sol. A Light Window nao tem esse problema.
 - Sem **Cast shadow**, o feixe de ponto e spot atravessa paredes; o Inspector avisa.
 - Camera ortografica: sem feixes.
+
+**OpenGL:** o passe tem GLSL 430 (`volmarch.ps`, `volblur.ps`, `volapply.ps` em `assets/shaders/glsl/`), gerado de `volumetric.hlsl` por `tools/shaders/build_glsl.py` (mesmos bindings; VS e o do SSAO). Antes o `gpu_test opengl` falhava com TOOL-E140 (GLSL nao achado) e a contagem de erros do teste ficava acima de zero. Nao testado em GPU OpenGL.

@@ -53,6 +53,7 @@ editor::modal::ConfirmModal* gModal = nullptr;   // popup modal reutilizavel (co
 #include "settings_changes.hpp"
 #include "settings_panel.hpp"
 #include "sui_palette.hpp"
+#include "load_spinner.hpp"
 #include "ui_anim_color.hpp"   // transicoes de hover/selecao/aba e troca de tema suave (OKLab)
 #include "panel_router.hpp"
 #include "os_perf.hpp"
@@ -5134,9 +5135,45 @@ static int runEditorMain(int argc, char** argv) {
   }
   // Abertura: cada etapa pesada (dispositivo e shaders, cena, FBX) roda na thread principal. Em cada passo: carimbo no log (tempo da
   // etapa anterior), titulo da janela com a etapa e eventos bombeados, para o Windows nao marcar "nao responde".
-  // shortcut: nao desenha barra de progresso (a UI ainda nao existe aqui); mover a decodificacao para thread fica para depois.
   const std::string loadTitle = window ? std::string(SDL_GetWindowTitle(window)) : std::string();
   auto loadClock = std::chrono::steady_clock::now();
+  // Anel girando no centro enquanto o projeto abre (a abertura e sincrona: cada etapa/asset redesenha, no maximo 30 vezes por segundo).
+  // Janela no SDL: SDL_RenderGeometry. Janela do Diligent (o SDL_Renderer nao pode mais desenhar): um quadro so com o anel no backend de UI.
+  // shortcut: sem texto nem porcentagem na tela (a etapa vai no titulo; a abertura nao sabe o total), so o anel indeterminado.
+  editor::load_spinner::Throttle spinnerThrottle;
+  auto drawLoadSpinner = [&] {
+    const double now = static_cast<double>(SDL_GetTicksNS()) * 1e-9;
+    if ((!mainSdl && !uiGpu) || !spinnerThrottle.due(now)) return;
+    const auto& pal = editor::palette::active();
+    const editor::load_spinner::Color track{pal.border.r, pal.border.g, pal.border.b, 1.f}, arc{pal.accent.r, pal.accent.g, pal.accent.b, 1.f};
+    if (uiGpu && ed.gpuDev) {
+      int pw = 0, ph = 0, lw = 0, lh = 0;
+      SDL_GetWindowSizeInPixels(window, &pw, &ph);
+      SDL_GetWindowSize(window, &lw, &lh);
+      if (pw <= 0 || ph <= 0) return;   // minimizada
+      const auto v = editor::load_spinner::build(static_cast<float>(lw), static_cast<float>(lh), now, track, arc);
+      std::vector<editor::sui::UiVertex> gv;
+      gv.reserve(v.size());
+      for (const auto& p : v) gv.push_back({p.x, p.y, 0.f, 0.f, p.r, p.g, p.b, p.a});
+      ed.gpuDev->beginFrame();
+      uiGpu->beginFrame(pw, ph, lw, lh);
+      uiGpu->drawGeometry(gv.data(), static_cast<int>(gv.size()), nullptr, 0, 0, true, nullptr);
+      uiGpu->flush(pal.panel.r, pal.panel.g, pal.panel.b);
+      ed.gpuDev->endFrame();   // Flush + Present
+      uiGpu->endFrame();
+    } else if (mainSdl) {
+      int ow = 0, oh = 0;
+      SDL_GetCurrentRenderOutputSize(mainSdl, &ow, &oh);
+      const auto v = editor::load_spinner::build(static_cast<float>(ow), static_cast<float>(oh), now, track, arc);
+      std::vector<SDL_Vertex> sv;
+      sv.reserve(v.size());
+      for (const auto& p : v) sv.push_back(SDL_Vertex{{p.x, p.y}, {p.r, p.g, p.b, p.a}, {0.f, 0.f}});
+      SDL_SetRenderDrawColor(mainSdl, static_cast<Uint8>(pal.panel.r * 255), static_cast<Uint8>(pal.panel.g * 255), static_cast<Uint8>(pal.panel.b * 255), 255);
+      SDL_RenderClear(mainSdl);
+      SDL_RenderGeometry(mainSdl, nullptr, sv.data(), static_cast<int>(sv.size()), nullptr, 0);
+      SDL_RenderPresent(mainSdl);
+    }
+  };
   auto loadStep = [&](const char* what) {
     const auto now = std::chrono::steady_clock::now();
     if (what) tool::logInfo(std::string("Startup: ") + what + " (previous step took " + std::to_string(static_cast<long long>(std::chrono::duration<double, std::milli>(now - loadClock).count())) + " ms)");
@@ -5144,7 +5181,7 @@ static int runEditorMain(int argc, char** argv) {
     if (!window || headless) return;
     SDL_SetWindowTitle(window, what ? (std::string("ToolEngine Editor - loading: ") + what + "...").c_str() : (ed.projSettings.projectName.empty() ? loadTitle : "ToolEngine Editor - " + ed.projSettings.projectName).c_str());
     SDL_PumpEvents();
-    if (what && mainSdl && !ed.uiGpuActive) { SDL_SetRenderDrawColor(mainSdl, 24, 26, 32, 255); SDL_RenderClear(mainSdl); SDL_RenderPresent(mainSdl); }   // so com a janela no SDL (a do Diligent nao pode)
+    if (what) drawLoadSpinner();
   };
   ed.loadProgress = [&loadStep](const std::string& what) { loadStep(what.c_str()); };
   if ((startApi > 0 || autoApi) && uiGpuWanted) {   // UI no Diligent: agora a janela pode passar para o dispositivo (ver ed.uiHook)

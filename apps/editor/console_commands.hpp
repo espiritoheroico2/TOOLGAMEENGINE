@@ -510,7 +510,57 @@ class ConsoleHost {
     std::uint32_t builds0 = 0, refits0 = 0;      // contadores da BVH de RT no inicio da medicao
     bool snapshot = false;                       // perf.snapshot/perf.sweep: resultado vai para sweep_ (nao resolve a chave "bench")
     double objsSum = 0, culledSum = 0, culledOccSum = 0, drawsSum = 0;   // somas por quadro (objetos, culling CPU, draw calls)
+    std::uint32_t blas0 = 0, tlasB0 = 0, tlasR0 = 0;                    // contadores da BVH de dois niveis no inicio da medicao
+    double csmR = 0, csmU = 0, csmD = 0;                                 // cascatas CSM redesenhadas/reusadas/adiadas, soma por quadro
+    double physSteps = 0, physStretch = 0, physSim = 0, physReal = 0;    // fisica em Play: passos, esticamento, tempo simulado e real (s)
+    std::size_t physFrames = 0, physLimit = 0;                           // quadros em Play medidos / quadros que bateram no limite de passos
   };
+
+  // Contadores do RT de dois niveis e do caminho plano (fallback TOOL_RT_FLAT), em delta (snapshot) ou acumulados (profiler.stats).
+  struct RtCnt {
+    std::uint32_t blas = 0, tlasB = 0, tlasR = 0, bvhB = 0, bvhR = 0;
+    std::size_t inst = 0;
+    bool valid = false, twoLevel = false, flat = false;
+  };
+  RtCnt rtNow() const {
+    RtCnt c;
+    c.blas = ed_.blasBuilds; c.tlasB = ed_.tlasBuilds; c.tlasR = ed_.tlasRefits; c.bvhB = ed_.rtBvhBuilds; c.bvhR = ed_.rtBvhRefits;
+    c.inst = ed_.rt2Inst_.size(); c.valid = ed_.rt2Valid_; c.twoLevel = ed_.gpu.lightPrismTwoLevel(); c.flat = ed_.rtFlat_;
+    return c;
+  }
+  static std::string rtFrag(const RtCnt& c) {   // fragmento JSON sem chaves, comeca com virgula
+    return ",\"blasBuilds\":" + std::to_string(c.blas) + ",\"tlasBuilds\":" + std::to_string(c.tlasB) + ",\"tlasRefits\":" + std::to_string(c.tlasR) +
+           ",\"bvhBuilds\":" + std::to_string(c.bvhB) + ",\"bvhRefits\":" + std::to_string(c.bvhR) + ",\"rtInst\":" + std::to_string(c.inst) +
+           ",\"rt2Valid\":" + (c.valid ? "true" : "false") + ",\"rtTwoLevel\":" + (c.twoLevel ? "true" : "false") + ",\"rtFlat\":" + (c.flat ? "true" : "false");
+  }
+  static std::string csmFrag(double r, double u, double d) {
+    return ",\"csmRendered\":" + console_detail::jn(r, 2) + ",\"csmReused\":" + console_detail::jn(u, 2) + ",\"csmDeferred\":" + console_detail::jn(d, 2);
+  }
+  // Fisica em Play: passos por quadro, esticamento medio do passo, tempo simulado / tempo real (1.0 = tempo real, <1 = camera lenta), quadros no limite de passos.
+  static std::string physFrag(bool playing, double steps, double stretch, double simRatio, double limit) {
+    if (!playing) return ",\"physSteps\":null,\"physStretch\":null,\"physSimRatio\":null,\"physLimit\":null";
+    return ",\"physSteps\":" + console_detail::jn(steps, 2) + ",\"physStretch\":" + console_detail::jn(stretch, 2) + ",\"physSimRatio\":" + console_detail::jn(simRatio, 3) + ",\"physLimit\":" + console_detail::jn(limit, 0);
+  }
+  // Fragmento JSON (comeca com virgula) e linha de texto da janela medida: RT de dois niveis (delta), CSM por quadro e fisica.
+  std::pair<std::string, std::string> benchExtra() const {
+    RtCnt c = rtNow();
+    c.blas -= bench_.blas0; c.tlasB -= bench_.tlasB0; c.tlasR -= bench_.tlasR0; c.bvhB -= bench_.builds0; c.bvhR -= bench_.refits0;
+    const double fr = std::max<double>(1.0, static_cast<double>(bench_.samples.size()));
+    const double pf = std::max<double>(1.0, static_cast<double>(bench_.physFrames));
+    const bool pl = bench_.physFrames > 0;
+    const double ratio = bench_.physReal > 0 ? bench_.physSim / bench_.physReal : 0.0;
+    std::string j = rtFrag(c) + csmFrag(bench_.csmR / fr, bench_.csmU / fr, bench_.csmD / fr) + physFrag(pl, bench_.physSteps / pf, bench_.physStretch / pf, ratio, static_cast<double>(bench_.physLimit));
+    char b[320];
+    std::snprintf(b, sizeof b, "RT %s (%s): inst %zu, BLAS +%u, TLAS +%u build/+%u refit, BVH plana +%u build/+%u refit; CSM/quadro: %.2f render, %.2f reuso, %.2f adiado",
+                  c.flat ? "plano" : "2 niveis", c.twoLevel ? "GPU 2 niveis" : "GPU plano", c.inst, c.blas, c.tlasB, c.tlasR, c.bvhB, c.bvhR,
+                  bench_.csmR / fr, bench_.csmU / fr, bench_.csmD / fr);
+    std::string t = b;
+    if (pl) {
+      std::snprintf(b, sizeof b, "\nfisica: %.2f passos/quadro, esticamento x%.2f, tempo simulado/real %.3f, %zu quadros no limite de passos", bench_.physSteps / pf, bench_.physStretch / pf, ratio, bench_.physLimit);
+      t += b;
+    }
+    return {j, t};
+  }
 
   struct BenchTel {
     std::uint64_t gpuDraws = 0, sceneObjectsDrawn = 0;
@@ -519,7 +569,7 @@ class ConsoleHost {
     std::size_t warnings = 0, errors = 0;
   };
 
-  static std::string benchJson(const perf_stats::Summary& s, const std::vector<perf_stats::ZoneStat>& top, bool gpuOn, double gpuMs, std::size_t sceneDrawn, std::size_t gameDrawn, const std::string& passes, std::uint32_t bvhBuilds, std::uint32_t bvhRefits, std::uint32_t uploadsSkipped, const BenchTel& tel) {
+  static std::string benchJson(const perf_stats::Summary& s, const std::vector<perf_stats::ZoneStat>& top, bool gpuOn, double gpuMs, std::size_t sceneDrawn, std::size_t gameDrawn, const std::string& passes, std::uint32_t bvhBuilds, std::uint32_t bvhRefits, std::uint32_t uploadsSkipped, const BenchTel& tel, const std::string& extra = std::string()) {
     std::string j = "{\"frames\":" + std::to_string(s.frames) + ",\"fps\":" + console_detail::jn(s.fps, 2) +
                     ",\"avgMs\":" + console_detail::jn(s.avgMs) + ",\"minMs\":" + console_detail::jn(s.minMs) + ",\"p50Ms\":" + console_detail::jn(s.p50Ms) + ",\"p95Ms\":" + console_detail::jn(s.p95Ms) +
                     ",\"p99Ms\":" + console_detail::jn(s.p99Ms) + ",\"maxMs\":" + console_detail::jn(s.maxMs) + ",\"stddevMs\":" + console_detail::jn(s.stddevMs) +
@@ -531,7 +581,7 @@ class ConsoleHost {
                     ",\"ramMB\":" + console_detail::jn(tel.ramMB, 1) + ",\"vramMB\":" + (tel.vramOk ? console_detail::jn(tel.vramMB, 1) : std::string("null")) +
                     ",\"warnings\":" + std::to_string(tel.warnings) + ",\"errors\":" + std::to_string(tel.errors) +
                     ",\"sceneDrawnFrames\":" + std::to_string(sceneDrawn) + ",\"gameDrawnFrames\":" + std::to_string(gameDrawn) +
-                    ",\"rtBvhBuilds\":" + std::to_string(bvhBuilds) + ",\"rtBvhRefits\":" + std::to_string(bvhRefits) + ",\"viewUploadsSkipped\":" + std::to_string(uploadsSkipped) + ",\"topZones\":[";
+                    ",\"rtBvhBuilds\":" + std::to_string(bvhBuilds) + ",\"rtBvhRefits\":" + std::to_string(bvhRefits) + ",\"viewUploadsSkipped\":" + std::to_string(uploadsSkipped) + extra + ",\"topZones\":[";
     for (std::size_t i = 0; i < top.size(); ++i)
       j += std::string(i ? "," : "") + "{\"name\":" + console_detail::q(top[i].name) + ",\"avgMs\":" + console_detail::jn(top[i].avgMs) + ",\"maxMs\":" + console_detail::jn(top[i].maxMs) + "}";
     return j + "],\"passes\":" + passes + "}";
@@ -585,6 +635,7 @@ class ConsoleHost {
     tool::passCpuLog().clear();
     bench_.sceneDrawn = bench_.gameDrawn = 0;
     bench_.builds0 = ed_.rtBvhBuilds; bench_.refits0 = ed_.rtBvhRefits; bench_.skipped0 = ed_.viewUploadsSkipped;
+    bench_.blas0 = ed_.blasBuilds; bench_.tlasB0 = ed_.tlasBuilds; bench_.tlasR0 = ed_.tlasRefits;
     bench_.gpuTimers = ed_.gpuDev && ed_.gpuDev->gpuTimersEnabled();
     resetProfiler();
     bench_.lastIdx = ed_.prof.frameIndex;
@@ -613,6 +664,14 @@ class ConsoleHost {
     if (p.zoneMs[static_cast<std::size_t>(Zone::GameRender)][static_cast<std::size_t>(i)] > 0.f) ++bench_.gameDrawn;
     bench_.objsSum += p.last.draws; bench_.culledSum += p.last.culled; bench_.culledOccSum += p.last.culledOcc;
     bench_.drawsSum += static_cast<double>(ed_.renderFrameStats.backendTotal().backendDrawCalls);
+    { const auto sc = ed_.renderFrameStats.shadowCacheTotal();   // por quadro: renderFrameStats zera a cada quadro
+      bench_.csmR += static_cast<double>(sc.csmCascadesRendered); bench_.csmU += static_cast<double>(sc.csmCascadesReused); bench_.csmD += static_cast<double>(sc.csmCascadesDeferred); }
+    if (ed_.playing) {   // stats da fisica sao do ultimo Simulate: so valem em Play
+      const auto& ps = ed_.play.world.stats;
+      ++bench_.physFrames; bench_.physSteps += ps.steps; bench_.physStretch += ps.stepStretch; bench_.physSim += ps.simulatedSec;
+      bench_.physReal += static_cast<double>(s.frameMs) * 1e-3;
+      if (ps.hitStepLimit) ++bench_.physLimit;
+    }
     if (bench_.gpuTimers && ed_.gpuDev) {
       double sum = 0;
       for (const auto& z : ed_.gpuDev->gpuZones()) { sum += z.second; bench_.gpuPass[z.first] += z.second; }
@@ -647,8 +706,8 @@ class ConsoleHost {
     tel.vramMB = sysSnap.vramUsedMB;
     tel.warnings = tool::debug().count(tool::Severity::Warning);
     tel.errors = tool::debug().count(tool::Severity::Error);
-    const std::string j = benchJson(s, top, bench_.gpuTimers && bench_.gpuN > 0, bench_.gpuN ? bench_.gpuSum / static_cast<double>(bench_.gpuN) : 0.0, bench_.sceneDrawn, bench_.gameDrawn, passesJson(), ed_.rtBvhBuilds - bench_.builds0, ed_.rtBvhRefits - bench_.refits0, ed_.viewUploadsSkipped - bench_.skipped0, tel);
-    const std::string t = benchText(s, bench_.sceneDrawn, bench_.gameDrawn, tel);
+    const std::string j = benchJson(s, top, bench_.gpuTimers && bench_.gpuN > 0, bench_.gpuN ? bench_.gpuSum / static_cast<double>(bench_.gpuN) : 0.0, bench_.sceneDrawn, bench_.gameDrawn, passesJson(), ed_.rtBvhBuilds - bench_.builds0, ed_.rtBvhRefits - bench_.refits0, ed_.viewUploadsSkipped - bench_.skipped0, tel, benchExtra().first);
+    const std::string t = benchText(s, bench_.sceneDrawn, bench_.gameDrawn, tel) + "\n" + benchExtra().second;
     if (bench_.compare && bench_.phase == 0) {
       bench_.firstJson = j;
       bench_.firstText = t;
@@ -698,6 +757,7 @@ class ConsoleHost {
     double fps = 0, avgMs = 0, p99Ms = 0, workMs = 0, gpuMs = 0, draws = 0, objs = 0, culled = 0, culledOcc = 0, vramMB = 0;
     bool gpuOk = false, vramOk = false;
     std::size_t rtTris = 0;
+    std::string extraJson, extraText;   // RT de dois niveis, CSM e fisica (benchExtra)
     std::vector<perf_stats::ZoneStat> cpuTop;
     std::vector<std::pair<std::string, double>> gpuTop;
   };
@@ -741,6 +801,7 @@ class ConsoleHost {
       if (n.gpuTop.size() > 8) n.gpuTop.resize(8);
     }
     n.rtTris = ed_.rtBuiltTris_;
+    { auto ex = benchExtra(); n.extraJson = std::move(ex.first); n.extraText = std::move(ex.second); }
     ed_.prof.sys.wait();
     n.vramOk = ed_.prof.sys.get().vramOk;
     n.vramMB = ed_.prof.sys.get().vramUsedMB;
@@ -758,13 +819,14 @@ class ConsoleHost {
     t += "\ngpu top:";
     if (!n.gpuOk) t += " indisponivel (backend sem timestamps)";
     for (const auto& z : n.gpuTop) t += " " + z.first + "=" + console_detail::jn(z.second, 2);
+    t += "\n" + n.extraText;
     return t;
   }
 
   static std::string snapJson(const Snap& n) {
     std::string j = "{\"frames\":" + std::to_string(n.frames) + ",\"fps\":" + console_detail::jn(n.fps, 2) + ",\"avgMs\":" + console_detail::jn(n.avgMs) + ",\"p99Ms\":" + console_detail::jn(n.p99Ms) + ",\"cpuWorkMs\":" + console_detail::jn(n.workMs) +
                     ",\"gpuMs\":" + (n.gpuOk ? console_detail::jn(n.gpuMs) : std::string("null")) + ",\"drawCalls\":" + console_detail::jn(n.draws, 1) + ",\"objectsDrawn\":" + console_detail::jn(n.objs, 1) + ",\"culledCpu\":" + console_detail::jn(n.culled, 1) +
-                    ",\"culledFrustum\":" + console_detail::jn(n.culled - n.culledOcc, 1) + ",\"culledOcclusion\":" + console_detail::jn(n.culledOcc, 1) + ",\"rtBvhTris\":" + std::to_string(n.rtTris) +
+                    ",\"culledFrustum\":" + console_detail::jn(n.culled - n.culledOcc, 1) + ",\"culledOcclusion\":" + console_detail::jn(n.culledOcc, 1) + ",\"rtBvhTris\":" + std::to_string(n.rtTris) + n.extraJson +
                     ",\"vramMB\":" + (n.vramOk ? console_detail::jn(n.vramMB, 1) : std::string("null")) + ",\"cpuTop\":[";
     for (std::size_t i = 0; i < n.cpuTop.size(); ++i) j += std::string(i ? "," : "") + "{\"name\":" + console_detail::q(n.cpuTop[i].name) + ",\"avgMs\":" + console_detail::jn(n.cpuTop[i].avgMs) + "}";
     j += "],\"gpuTop\":[";
@@ -1052,7 +1114,7 @@ inline void ConsoleHost::registerCommands() {
     return okText(e->key + " = " + console_settings::valueText(*e, rs), "{\"key\":" + q(e->key) + ",\"value\":" + console_settings::valueJson(*e, rs) + "}");
   }});
 
-  reg_.add(Command{"profiler.stats", "profiler", "fps, tempos de quadro (avg/p99/max), CPU work e media das zonas do Profiler", Perm::Read, {},
+  reg_.add(Command{"profiler.stats", "profiler", "fps, tempos de quadro (avg/p99/max), CPU work e media das zonas do Profiler; mais contadores de RT de dois niveis, CSM e fisica (physSteps, physStretch, physSimRatio) do ultimo quadro", Perm::Read, {},
                    [this](const Parsed&) -> Result {
     const FrameProfiler::Stats st = ed_.prof.stats();
     std::string zones = "{";
@@ -1064,8 +1126,28 @@ inline void ConsoleHost::registerCommands() {
     zones += "}";
     char b[200];
     std::snprintf(b, sizeof b, "fps %.1f, avg %.2f ms, p99 %.2f ms, max %.2f ms, cpu work avg %.2f ms (%d quadros)", st.fps, st.avg, st.p99, st.max, st.workAvg, ed_.prof.filled);
-    return okText(b, "{\"frames\":" + std::to_string(ed_.prof.filled) + ",\"playSec\":" + jn(ed_.playSec, 4) + ",\"realSec\":" + jn(static_cast<double>(SDL_GetTicksNS()) * 1e-9, 4) + ",\"fps\":" + jn(st.fps, 2) + ",\"avgMs\":" + jn(st.avg) + ",\"p99Ms\":" + jn(st.p99) +
+    // RT de dois niveis (acumulado desde o inicio), CSM e fisica do ultimo quadro (mesmas chaves do perf.snapshot).
+    const auto sc = ed_.renderFrameStats.shadowCacheTotal();
+    const auto& ps = ed_.play.world.stats;
+    const std::size_t li = static_cast<std::size_t>((ed_.prof.head + FrameProfiler::kHistory - 1) % FrameProfiler::kHistory);
+    const double lastSec = static_cast<double>(ed_.prof.frameMs[li]) * 1e-3;
+    const std::string extra = rtFrag(rtNow()) + csmFrag(static_cast<double>(sc.csmCascadesRendered), static_cast<double>(sc.csmCascadesReused), static_cast<double>(sc.csmCascadesDeferred)) +
+                              physFrag(ed_.playing, ps.steps, ps.stepStretch, lastSec > 0 ? ps.simulatedSec / lastSec : 0.0, ps.hitStepLimit ? 1.0 : 0.0);
+    return okText(b, "{\"frames\":" + std::to_string(ed_.prof.filled) + extra + ",\"playSec\":" + jn(ed_.playSec, 4) + ",\"realSec\":" + jn(static_cast<double>(SDL_GetTicksNS()) * 1e-9, 4) + ",\"fps\":" + jn(st.fps, 2) + ",\"avgMs\":" + jn(st.avg) + ",\"p99Ms\":" + jn(st.p99) +
                          ",\"maxMs\":" + jn(st.max) + ",\"cpuWorkAvgMs\":" + jn(st.workAvg) + ",\"zones\":" + zones + "}");
+  }});
+
+  // Mesmo efeito do TOOL_RT_FLAT=1: volta a BVH achatada de antes. Serve para comparar os dois caminhos na mesma sessao.
+  reg_.add(Command{"rt.flat", "rt", "on|off: liga a BVH achatada do RT Light Prism (fallback TOOL_RT_FLAT); off = BVH de dois niveis (padrao). Sem argumento: mostra o estado", Perm::Edit,
+                   {Arg{"modo", false, "on ou off"}},
+                   [this](const Parsed& p) -> Result {
+    if (const std::string* m = arg(p, {"modo"}, "modo")) {
+      bool b = false;
+      if (!console_features::detail::parseBool(*m, b)) return fail("bad_arg", "uso: rt.flat on|off");
+      ed_.rtFlat_ = b;
+      ed_.requestFrame();   // o proximo quadro troca de caminho e reenvia a BVH
+    }
+    return okText(std::string("rt.flat = ") + (ed_.rtFlat_ ? "on" : "off"), std::string("{\"rtFlat\":") + (ed_.rtFlat_ ? "true" : "false") + ",\"rtTwoLevel\":" + (ed_.gpu.lightPrismTwoLevel() ? "true" : "false") + "}");
   }});
 
   reg_.add(Command{"sys.info", "sys", "nucleos logicos/fisicos, afinidade, prioridade, threads do job system e API grafica", Perm::Read, {},
@@ -1405,7 +1487,7 @@ inline void ConsoleHost::registerCommands() {
     r.deferKey = "bench";
     return r;
   };
-  reg_.add(Command{"perf.snapshot", "perf", "media de N quadros com a cena como esta: fps, avg/p99, CPU work, 8 zonas de CPU e de GPU, draw calls, objetos desenhados/culled, tris da BVH de RT, VRAM (--json)",
+  reg_.add(Command{"perf.snapshot", "perf", "media de N quadros com a cena como esta: fps, avg/p99, CPU work, 8 zonas de CPU e de GPU, draw calls, objetos desenhados/culled, tris da BVH de RT, VRAM, RT de dois niveis (blasBuilds/tlasBuilds/tlasRefits/rtInst), CSM por quadro (csmRendered/Reused/Deferred), fisica em Play (physSteps/physStretch/physSimRatio) (--json)",
                    Perm::Edit, snapArgs, [snapStart](const Parsed& p) -> Result { return snapStart(p, false); }});
   reg_.add(Command{"perf.sweep", "perf", "perf.snapshot com cada feature pesada sozinha sobre o minimal (rt.gi, rt.ao, rt.reflections, rt.shadows, gi.probes, gtao, volumetric, shadows, bloom); restaura tudo; tabela de avg/delta/p99",
                    Perm::Edit, snapArgs, [snapStart](const Parsed& p) -> Result { return snapStart(p, true); }});

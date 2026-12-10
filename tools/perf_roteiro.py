@@ -59,6 +59,10 @@ def flat(run):
     for k in ("fps", "avgMs", "p99Ms", "cpuWorkMs", "gpuMs", "vramMB"):
         if s.get(k) is not None:
             f["snapshot." + k] = s[k]
+    # contadores novos (RT de dois niveis, CSM, fisica): menor e melhor, exceto physSimRatio (1.0 = tempo real); nulos ficam de fora
+    for k in ("blasBuilds", "tlasBuilds", "tlasRefits", "bvhBuilds", "bvhRefits", "csmRendered", "csmDeferred", "physSteps", "physStretch", "physSimRatio", "physLimit"):
+        if s.get(k) is not None:
+            f["snapshot." + k] = s[k]
     for st in (run.get("sweep") or {}).get("steps", []):
         f["sweep.%s.avgMs" % st["feature"]] = st["avgMs"]
         f["sweep.%s.deltaMs" % st["feature"]] = st["deltaMs"]

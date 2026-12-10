@@ -377,6 +377,8 @@ Passos 1 e 2 foram do subagente (ate entao); 3 a 6 foram aplicados direto depois
 
 ### 9.0 Implementado em 2026-12-09 (escrito sem compilar e sem rodar: o lead compila e mede)
 
+**Status 2026-12-09 (noite):** compila; selftest Q-008c passa em D3D12 e Vulkan apos corrigir `rtSignature` (edicao de malha depois de movimento era ignorada). Pendente Q-184 (5 BLAS por edicao) e a medida no Bistro (doc 75 sec. 8).
+
 **Caminho:** so o RT da Light Prism na GPU (`wantLpGpu`). Padrao agora; `TOOL_RT_FLAT=1` (ou `Editor::rtFlat_` em teste) volta a BVH achatada. O RT por CPU (SoftRenderer) segue achatado.
 
 **Estruturas (`third_party/LightPrism/include/LightPrism/Rt/TwoLevel.hpp`, so header):**

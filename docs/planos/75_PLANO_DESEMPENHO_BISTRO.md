@@ -49,11 +49,12 @@ flowchart LR
 |---|---|---|---|---|
 | 1 | Q-011/012/016/048: sombras do sol (cache de cascatas estaticas, culling por cascata com Hi-Z, cascata distante a cada N quadros) | shadow 4,1 ms | -2 a -3 ms GPU | `perf.sweep`: shadow <= 1,5 ms com imagem igual em cena parada (diff selftest) |
 | 2 | Q-162 + medir p99 do Vulkan com `untracked` | p99 30 ms | p99 <= 20 ms | `perf.soak 120` sem quadros > 25 ms apos o aquecimento |
-| 3 | **IMPLEMENTADO, NAO MEDIDO (2026-12-09)**: P2c, BVH em dois niveis no Light Prism (BLAS por malha, TLAS por instancia, refit so do TLAS); detalhes no doc 74 secao 9. Falta rodar o selftest (Q-008c) e medir Bistro/100 mil instancias com `TOOL_RT_PROF=1`; comparar com `TOOL_RT_FLAT=1` | CPU 6 ms do Light Prism | CPU < 1,5 ms; upload por quadro so do TLAS | bench 100 mil instancias e Bistro: cpu work <= 2 ms com RT Light Prism ligado |
+| 3 | **IMPLEMENTADO E TESTADO, NAO MEDIDO NO BISTRO (2026-12-09)**: P2c, BVH em dois niveis no Light Prism (BLAS por malha, TLAS por instancia, refit so do TLAS); detalhes no doc 74 secao 9. Falta rodar o selftest (Q-008c) e medir Bistro/100 mil instancias com `TOOL_RT_PROF=1`; comparar com `TOOL_RT_FLAT=1` | CPU 6 ms do Light Prism | CPU < 1,5 ms; upload por quadro so do TLAS | bench 100 mil instancias e Bistro: cpu work <= 2 ms com RT Light Prism ligado |
 | 4 | Q-017/062/049: Hi-Z para sombra e prepass, oclusao estatica, medir oclusao | opaco/prepass 4,3 ms e sombra | -1 ms | `cull.stats` atras de parede: instancias visiveis caem > 80 % |
 | 5 | Q-027: orcamento de upload + decodificacao de textura em thread | engasgos de primeira visita (1,4 GB DDS) | sem picos > 50 ms ao andar | `perf.soak` com camera orbitando: 0 picos > 50 ms |
 | 6 | Q-169/178: sondas em espaco de tela ou em cascata na GPU | GI por sondas na CPU (thread) e alcance de 16x8x16 | GI sem limite de grade, CPU livre | soak com sondas ligadas: sem saltos visiveis (diff entre quadros < limiar) |
 | 7 | Volumetric em GLSL (corrige `gpu_test_opengl`) | teste vermelho no OpenGL | ctest 113/113 | `gpu_test_opengl` verde |
+| 8 | Q-182: malhas estaticas no caminho GPU-driven do test crowd (materiais por indice, cull/LOD/sombra na GPU, MultiDrawIndirect) | CPU por objeto (fila de desenho, troca de material) e draw calls | draw calls de milhares para dezenas; cpu ms do render perto de 0 | Bistro com `cull.stats`/`perf.snapshot` antes/depois; testar depois do P2c |
 
 Ordem: 1 e 2 primeiro (maior custo medido e cauda), 3 em seguida (maior custo de CPU e pre-requisito do RT com muitas instancias), 4-6 depois, 7 quando tocar em shaders.
 
@@ -90,3 +91,26 @@ Depois, cache por cascata (Q-012) e descarte de casters menores que um texel (Q-
 | `perf.soak 20` | - | D3D12 0 quadros > 16,7 ms; Vulkan 103 quadros entre 16,7 e 21 ms, 0 > 25 ms |
 
 Selftest 1041/0 em D3D12 e Vulkan. Nao verificado: o `perf.soak` gira a camera do editor, e o bench desenha a vista Game (camera parada), entao a cadencia com a camera do jogo andando so foi coberta pelo selftest. Vulkan usa ~2,7 GB de RAM contra ~1,4 GB do D3D12: a investigar.
+
+## 8. Rodada 2026-12-09 (noite): P2c testado, fisica, abertura
+
+- P2c compilou e passa o selftest (Q-008c) em D3D12 e Vulkan. O teste achou um defeito: depois de qualquer movimento, `rtSignature` deixava de conferir a revisao das malhas (`meshesValid` zerado), e malha editada nunca chegava ao RT. Corrigido (confere a lista sempre que existe). Pendente Q-184: a edicao refaz 5 BLAS e 2 coletas, nao 1.
+- Q-008b/Q-008c eram pulados calados desde o RT preguicoso (`rtLightPrismReady()` falso antes do 1o quadro com RT); agora chamam `ensureRtPipelines(true)`.
+- Fisica: `keepRealTime` (Newtoon) estica o passo ate 3x quando o orcamento de 4 ms nao cabe; milhares de corpos deixam de rodar em camera lenta (Q-183).
+- Console: `perf.snapshot`/`perf.bench`/`profiler.stats` com BLAS/TLAS, cache de cascatas e fisica; `rt.flat on|off`.
+- Volumetrica com RT: teste com parede e fresta, sol por raio ativo, feixe igual ao sem RT (101,7). O defeito relatado nao reproduz na cena sintetica; falta testar na cena do usuario com camera interna.
+- Proximo: medir P2c no Bistro (`perf.snapshot` com `rtFlat` on/off) e depois Q-182.
+
+## 9. P2c medido no Bistro (2026-12-10)
+
+Cena `teste` da copia `mj2_rt` (a `Main` nao tem o Bistro), 720p, vista Game, `settings.set rtBackend 1` (Light Prism), 1415 instancias, `perf.snapshot 300` + `perf.bench 300` parado e orbitando.
+
+| Bistro, Light Prism | D3D12 fps / cpu work / rt_lightprism GPU | Vulkan fps / cpu work / rt_lightprism GPU |
+|---|---|---|
+| Dois niveis (padrao) | 115-117 / 0,95 ms / 0,44 ms | 114-119 / 1,0-1,4 ms / 0,46 ms |
+| Plana (`rt.flat on`) | 112-118 / 0,95 ms / 0,31 ms | 120 / 1,1 ms / 0,37 ms |
+
+- Cena parada e camera orbitando: nenhuma BLAS/TLAS refeita nos dois modos, entao a CPU e igual (~1 ms; antes da correcao da sec. 7 eram 6 ms). O ganho do P2c e com objetos andando (refit so do TLAS), coberto pelo selftest Q-008c e nao por este bench.
+- GPU: a travessia em dois niveis custa +0,13 ms; a plana mostra 300000 tris (teto da BVH plana), entao cobre menos geometria. Diferenca dentro do ruido em fps.
+- O quadro e de GPU: opaque 2,8-3,1 ms, prepass 1,34, ssao 0,8-1,0; draw calls 238, cpu work ~1 ms. Q-182 (GPU-driven) ataca CPU e draw calls, que ja estao baixos aqui: ganho esperado pequeno no Bistro. O caminho para mais fps e reduzir o custo de pixel (opaque/prepass/ssao).
+- Vulkan usa ~3,4 GB de RAM contra ~1,75 GB do D3D12 (ja anotado); p99 do Vulkan 19-20 ms contra 13-15 no D3D12 (Q-162).

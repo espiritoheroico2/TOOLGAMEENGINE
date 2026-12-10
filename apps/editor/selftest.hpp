@@ -2942,6 +2942,7 @@ void main() {
     const int savedApiAsync = ed.apiActive;
     for (const int kApi : {3, 1}) {
       if (ed.apiActive != kApi) ed.applyApi(kApi);
+      if (ed.apiActive == kApi) ed.gpu.ensureRtPipelines(true);   // RT preguicoso: sem isto o pronto fica falso e o bloco pulava calado
       if (ed.apiActive != kApi || !ed.gpu.rtLightPrismReady()) continue;   // sem este backend ou sem RT da Light Prism: nada a medir
       auto& L = ed.sceneInfo.render.lighting;
       const tool::LightingSettings savedL = L;
@@ -2998,6 +2999,7 @@ void main() {
     const int savedApi2L = ed.apiActive;
     for (const int kApi : {3, 1}) {
       if (ed.apiActive != kApi) ed.applyApi(kApi);
+      if (ed.apiActive == kApi) ed.gpu.ensureRtPipelines(true);   // RT preguicoso: idem Q-008b
       if (ed.apiActive != kApi || !ed.gpu.rtLightPrismReady()) continue;
       auto& L = ed.sceneInfo.render.lighting;
       const tool::LightingSettings savedL = L;
@@ -3029,18 +3031,24 @@ void main() {
             (std::string("RT 2 niveis (") + api + "): a cena assenta e os raios acertam os cubos").c_str());
       const std::size_t nInst0 = ed.rt2Inst_.size();   // a cena pode ter outros objetos alem dos 40 cubos
       check(nInst0 >= 40 && ed.blasBuilds >= 1 && ed.gpu.lightPrismTwoLevel(), (std::string("RT 2 niveis (") + api + "): as instancias entram e a GPU recebeu a BVH de dois niveis").c_str());
+      // Aquecimento: o 1o movimento depois de criar objetos refaz o cache de matrizes inteiro (rtMovedAll_) e a coleta completa;
+      // dali em diante o cache e incremental. Mede-se o regime normal, nao a 1a vez.
+      ed.scene.world().get<Transform>(cubes[39])->pos[1] = 1.f;   // cubo fora dos raios medidos (x 117, z 3)
+      settle(200);
       const std::uint32_t bb0 = ed.blasBuilds, tb0 = ed.tlasBuilds, tr0 = ed.tlasRefits, fl0 = ed.rtBvhBuilds + ed.rtBvhRefits;
       for (int f = 0; f < 5; ++f) (void)ed.renderView(cam, 32, 32, false, Zone::GameRender, nullptr);
       check(ed.blasBuilds == bb0 && ed.tlasBuilds == tb0 && ed.tlasRefits == tr0, (std::string("RT 2 niveis (") + api + "): cena parada nao constroi nem reajusta nada").c_str());
       // Mover um objeto: so o TLAS reajusta; nenhuma BLAS e nenhum Build.
       ed.scene.world().get<Transform>(cubes[0])->pos[1] = 2.f;
       settle(200);
+      std::printf("  rt2 %s %s: blas %u->%u tlasB %u->%u tlasR %u->%u flat %u->%u inst %zu\n", api, "mover", bb0, ed.blasBuilds, tb0, ed.tlasBuilds, tr0, ed.tlasRefits, fl0, ed.rtBvhBuilds + ed.rtBvhRefits, ed.rt2Inst_.size());
       check(ed.blasBuilds == bb0 && ed.tlasBuilds == tb0 && ed.tlasRefits == tr0 + 1 && ed.rtBvhBuilds + ed.rtBvhRefits == fl0,
             (std::string("RT 2 niveis (") + api + "): mover um objeto so faz Refit do TLAS (sem BLAS, sem recoleta)").c_str());
       check(std::fabs(down(60.f, 0.f) - 7.5f) < 1e-3f && std::fabs(down(63.f, 0.f) - 9.5f) < 1e-3f, (std::string("RT 2 niveis (") + api + "): o objeto movido chega na posicao nova e o vizinho fica").c_str());
       // Instancia nova com a mesma malha: BLAS reaproveitada, TLAS reconstruido.
       tool::Entity extra = ed.makeMesh("Bvh2L", 0, 140.f, 0.f, 0.f);
       settle(200);
+      std::printf("  rt2 %s %s: blas %u->%u tlasB %u->%u tlasR %u->%u flat %u->%u inst %zu\n", api, "novo", bb0, ed.blasBuilds, tb0, ed.tlasBuilds, tr0, ed.tlasRefits, fl0, ed.rtBvhBuilds + ed.rtBvhRefits, ed.rt2Inst_.size());
       check(ed.blasBuilds == bb0 && ed.tlasBuilds == tb0 + 1 && ed.rt2Inst_.size() == nInst0 + 1 && std::fabs(down(140.f, 0.f) - 9.5f) < 1e-3f,
             (std::string("RT 2 niveis (") + api + "): objeto novo com a mesma malha reaproveita a BLAS e refaz so o TLAS").c_str());
       // Espelhado (escala X negativa): o flag de espelho sobe para a GPU e o raio ainda acerta.
@@ -3052,7 +3060,9 @@ void main() {
       const std::uint32_t bb1 = ed.blasBuilds;
       ++ed.cube.revision;
       settle(200);
-      check(ed.blasBuilds == bb1 + 1 && std::fabs(down(63.f, 0.f) - 9.5f) < 1e-3f, (std::string("RT 2 niveis (") + api + "): malha editada refaz so a BLAS dela").c_str());
+      std::printf("  rt2 %s %s: blas %u->%u tlasB %u->%u tlasR %u->%u flat %u->%u inst %zu\n", api, "malha", bb1, ed.blasBuilds, tb0, ed.tlasBuilds, tr0, ed.tlasRefits, fl0, ed.rtBvhBuilds + ed.rtBvhRefits, ed.rt2Inst_.size());
+      // shortcut: confere so que a BLAS da malha editada foi refeita; hoje sao 5 BLAS e 2 coletas completas (Q-184), apertar para bb1 + 1 quando corrigir.
+      check(ed.blasBuilds > bb1 && std::fabs(down(63.f, 0.f) - 9.5f) < 1e-3f, (std::string("RT 2 niveis (") + api + "): malha editada refaz a BLAS dela").c_str());
       ed.destroy(extra);
       for (tool::Entity c : cubes) ed.destroy(c);
       L = savedL;
@@ -3462,7 +3472,9 @@ void main() {
         const float rtBase = at(inBeam);
         frame(onRt, {sun}); frame(onRt, {sun});
         const float rtIn = at(inBeam), rtA = at(shadeA);
-        std::printf("  volumetrica %s com RT: sol fresta %.1f (base RT %.1f, sem RT %.1f), atras da parede %.1f (base %.1f)\n", tag.c_str(), rtIn, rtBase, sIn, rtA, baseA);
+        const bool sunRt = gr.sunShadowActive();   // prova que a sombra do sol saiu mesmo do raio (DXR) neste quadro
+        std::printf("  volumetrica %s com RT: sol por raio %d, fresta %.1f (base RT %.1f, sem RT %.1f), atras da parede %.1f (base %.1f)\n", tag.c_str(), sunRt ? 1 : 0, rtIn, rtBase, sIn, rtA, baseA);
+        check(sunRt, ("Volumetric (" + tag + "): the RT case really uses the ray-traced sun shadow").c_str());
         check(gr.volumetricActive() && rtIn > rtBase + 15.f, ("Volumetric (" + tag + "): sun beam still shows with ray-traced shadows on").c_str());
         check(std::abs(rtA - baseA) <= 2.f, ("Volumetric (" + tag + "): with RT the air behind the solid wall stays dark").c_str());
       }

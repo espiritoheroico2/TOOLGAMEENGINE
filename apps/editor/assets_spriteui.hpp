@@ -16,6 +16,7 @@
 #include "assets_tips.hpp"
 #include "i18n.hpp"
 #include "spriteui_host.hpp"
+#include "ui_anim_color.hpp"   // fade de hover e selecao
 #include "window_frame.hpp"
 #include "window_help_icon.hpp"
 
@@ -672,7 +673,9 @@ class View {
     v.flags = SR::FlagRoundedPanel;
     v.cornerRadius = editor::ui_style::buttonRadius();
     v.zOrder = 0.f;
-    v.tintPremultipliedLinear = !enabled ? colors_.disabled : (hovered_ == h ? colors_.buttonHover : base);
+    // Fade de hover; id = handle do botao (estavel enquanto o layout existe).
+    const float k = editor::uianim::level(editor::uianim::key(editor::uianim::kAssetHot, h.Pack()), enabled && hovered_ == h);
+    v.tintPremultipliedLinear = !enabled ? colors_.disabled : editor::uianim::mix(base, colors_.buttonHover, k);
     bridge_.SetVisual(h, v);
     enabled_.push_back({h, enabled});
   }
@@ -742,7 +745,11 @@ class View {
           cv.tintPremultipliedLinear = panelColor_;
         } else {
           const AM::Item& it = state_.items[visible_[v]];
-          cv.tintPremultipliedLinear = it.rel == state_.selected ? colors_.rowSelected : colors_.field;
+          // Id = hash do caminho do asset (estavel na rolagem/troca de pasta). Hover = meio caminho da cor de selecao.
+          const std::uint64_t id = std::hash<std::string>{}(it.rel);
+          const float hot = editor::uianim::level(editor::uianim::key(editor::uianim::kAssetHot, id), hovered_ == cell_[r][c]);
+          const float sel = editor::uianim::level(editor::uianim::key(editor::uianim::kAssetSel, id), it.rel == state_.selected);
+          cv.tintPremultipliedLinear = editor::uianim::mix(editor::uianim::mix(colors_.field, colors_.rowSelected, 0.5f * hot), colors_.rowSelected, sel);
         }
         bridge_.SetVisual(cell_[r][c], cv);
       }

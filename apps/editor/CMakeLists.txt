@@ -352,6 +352,11 @@ add_executable(editor_drs_tests tests/test_drs.cpp)
 target_include_directories(editor_drs_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME Editor.Drs COMMAND editor_drs_tests)
 
+# Indicador circular de carregamento da abertura (load_spinner.hpp): so geometria, sem janela.
+add_executable(editor_load_spinner_tests tests/test_load_spinner.cpp)
+target_include_directories(editor_load_spinner_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.LoadSpinner COMMAND editor_load_spinner_tests)
+
 # Transicoes da interface e troca de tema suave (ui_anim.hpp, sui_palette.hpp): funcoes puras, sem janela.
 add_executable(editor_ui_anim_tests tests/test_ui_anim.cpp)
 target_include_directories(editor_ui_anim_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

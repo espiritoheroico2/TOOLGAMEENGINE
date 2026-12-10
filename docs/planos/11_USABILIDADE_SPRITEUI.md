@@ -52,3 +52,14 @@ Hipóteses pelo código, a confirmar com o Profiler:
 - Liga/desliga: Settings > Interface > "UI animations" (`uiAnimations`). Capturas headless ficam sem animação.
 - Pendente: hover das abas do dock, itens de menu, abrir/fechar janela (fade/escala), Spring (hoje só ease-out cúbica).
 - Verificar: `Editor.UiAnim` no ctest; passar o mouse na Hierarchy e trocar o tema; com idle rendering, o editor deve voltar a dormir após ~0,2 s.
+
+## 5. Animações no Inspector e no Console (2026-12-09, não compilado ainda)
+- Inspector: cabeçalho de seção (fundo, círculo e sinal +/-) e contorno dos campos numéricos/texto fazem fade no hover. Id = posição no conteúdo (soma a rolagem).
+- Console: botões (fundo, pressionado continua instantâneo) e hover das linhas de log (id = índice da mensagem).
+- Pendente: Assets (o desenho está em `assets_spriteui.hpp`, fora deste lote) e botões SpriteUI do Inspector (estado próprio da biblioteca).
+
+## 6. Anel de carregamento na abertura do projeto (2026-12-09, não compilado ainda)
+- Depois da tela de início o projeto abre de forma síncrona; agora `loadStep`/`loadProgress` (main.cpp) desenham um anel girando no centro, com as cores do tema (`palette::active()`: fundo `panel`, trilho `border`, arco `accent`), no máximo 30 vezes por segundo.
+- Geometria pura em `apps/editor/load_spinner.hpp` (triângulos, sem SDL). Janela no SDL: `SDL_RenderGeometry`. Janela do Diligent (UI na GPU): um quadro só com o anel via `UiGpuBackend::drawGeometry` + `flush` + `endFrame` do dispositivo. Headless não desenha.
+- Pendente: texto da etapa e porcentagem na tela (hoje a etapa vai no título da janela; a abertura não conhece o total).
+- Verificar: `Editor.LoadSpinner` no ctest; abrir um projeto pesado e ver o anel girar com SDL e com `--ui-gpu`.

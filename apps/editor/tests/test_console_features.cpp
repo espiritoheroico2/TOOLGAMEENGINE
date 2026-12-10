@@ -169,6 +169,10 @@ int main() {
     Check(cf::listText(c) == before && w.rs.lighting.pointShadowLights == 3u, "sweep: atribuicao devolve o estado original");
   }
 
+  {  // rt.flat (console_commands.hpp) usa o mesmo parseBool: on/off e 1/0 valem, lixo e recusado
+    bool b = false;
+    Check(cf::detail::parseBool("on", b) && b && cf::detail::parseBool("off", b) && !b && !cf::detail::parseBool("talvez", b), "parseBool on/off/invalido (rt.flat)");
+  }
   std::printf("%s\n", gFailures == 0 ? "ConsoleFeatures OK" : "ConsoleFeatures FALHOU");
   return gFailures == 0 ? 0 : 1;
 }

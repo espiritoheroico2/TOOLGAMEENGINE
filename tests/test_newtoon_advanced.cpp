@@ -307,6 +307,20 @@ TEST(newtoon_step_budget_and_adaptive_step) {
     CHECK(s.w.stats.steps == 1 && !s.w.stats.hitStepLimit);
   }
   {
+    // Mundo pesado (orcamento estoura no 1o passo): o tempo simulado acompanha o relogio com passo maior, em vez de
+    // descartar o atraso e deixar o jogo em camera lenta. Desligado, volta ao corte antigo.
+    for (int keep = 0; keep < 2; ++keep) {
+      Mini s; s.add({0, 10, 0}, ShapeType::Sphere, {}, 1.f);
+      s.w.keepRealTime = (keep == 1);
+      s.w.stepBudgetMs = 1e-6f;
+      s.w.Simulate(s.t, s.r, s.c, 1.f / 60.f + 1e-4f);   // mede o custo de um passo
+      s.w.Simulate(s.t, s.r, s.c, 3.f / 60.f + 1e-4f);   // pede 3 passos; cabe 1
+      CHECK(s.w.stats.steps == 1);
+      if (keep) CHECK(std::abs(s.w.stats.simulatedSec - 3.f / 60.f) < 1e-4f && !s.w.stats.hitStepLimit);
+      else CHECK(std::abs(s.w.stats.simulatedSec - 1.f / 60.f) < 1e-4f && s.w.stats.hitStepLimit);
+    }
+  }
+  {
     // Corpo lento no vazio (sem gravidade, 0,1 m/s): com o adaptativo ligado o numero de passos cai quase pela metade.
     auto runCase = [&](bool adaptive, int& totalSteps, float& x) {
       Mini s; const size_t b = s.add({0, 0, 0}, ShapeType::Sphere, {}, 1.f);

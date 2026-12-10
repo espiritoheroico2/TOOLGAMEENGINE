@@ -19,6 +19,7 @@
 //   handleEvent: roteia clique, arrasto, teclas e texto.
 
 #include "theme_colors.hpp"
+#include "ui_anim_color.hpp"   // transicao de hover
 #include "SpriteUi/Elements/Button.hpp"
 #include "SpriteUi/Elements/Checkbox.hpp"
 #include "SpriteUi/Elements/Dropdown.hpp"
@@ -602,16 +603,18 @@ class InspectorPanel {
     // Barra arredondada padrao do editor (identica as barras lindas do Settings):
     // retangulo arredondado com destaque azul ao passar o mouse + circulo 22x22 com +/- vetorial a direita.
     void drawAccordionBar(float x, float y, float w, float h, const char* title, bool isOpen) {
-        const bool hot = hoverLocal_.x >= x && hoverLocal_.x < x + w && hoverLocal_.y >= y && hoverLocal_.y < y + h;
+        const bool hotNow = hoverLocal_.x >= x && hoverLocal_.x < x + w && hoverLocal_.y >= y && hoverLocal_.y < y + h;
+        // Id em coordenadas do conteudo (soma a rolagem): o hover nao reinicia ao rolar.
+        const float k = editor::uianim::level(editor::uianim::keyXY(editor::uianim::kInspHeader, x, y + scrollY_), hotNow);
         const float radius = std::max(8.f, editor::ui_style::buttonRadius());
-        canvas_.addSolid(x, y, w, h, hot ? theme_.accent : theme_.surface, Metrics::kZFill, radius);
+        canvas_.addSolid(x, y, w, h, editor::uianim::mix(theme_.surface, theme_.accent, k), Metrics::kZFill, radius);
         const float fontSz = h >= 32.f ? (Metrics::kFont + 2.f) : (Metrics::kFont + 1.f);
         canvas_.addText(x + 12.f, y + (h - fontSz) * 0.5f - 1.f, title, fontSz, theme_.text, w - 48.f);
         const float cx = x + w - 18.f;
         const float cy = y + h * 0.5f;
         const float cr = h >= 32.f ? 11.f : 9.f;
-        const SU::Vec4 circleBg = hot ? theme_.text : sui::PaletteColor(palette::mixRgb(palette::active().surface, palette::active().text, 0.08f));
-        const SU::Vec4 signCol = hot ? theme_.surface : theme_.text;
+        const SU::Vec4 circleBg = editor::uianim::mix(sui::PaletteColor(palette::mixRgb(palette::active().surface, palette::active().text, 0.08f)), theme_.text, k);
+        const SU::Vec4 signCol = editor::uianim::mix(theme_.text, theme_.surface, k);
         canvas_.addSolid(cx - cr, cy - cr, cr * 2.f, cr * 2.f, circleBg, Metrics::kZFill + 0.02f, cr);
         canvas_.addSolid(cx - 5.5f, cy - 1.3f, 11.f, 2.6f, signCol, Metrics::kZFill + 0.03f);
         if (!isOpen) canvas_.addSolid(cx - 1.3f, cy - 5.5f, 2.6f, 11.f, signCol, Metrics::kZFill + 0.03f);
@@ -647,7 +650,9 @@ class InspectorPanel {
     // Caixa padronizada de campo de texto/numero (borda sutil + cantos arredondados + realce no hover).
     void drawFieldBox(float x, float y, float w, float h, bool disabled, bool hot = false) {
         const float r = std::max(3.f, editor::ui_style::buttonRadius());
-        const SU::Vec4 rim = (!disabled && hot) ? theme_.accent : theme_.divider;
+        // Contorno do campo em fade; id por posicao no conteudo (soma a rolagem) para nao reiniciar ao rolar.
+        const float k = editor::uianim::level(editor::uianim::keyXY(editor::uianim::kInspField, x, y + scrollY_), !disabled && hot);
+        const SU::Vec4 rim = editor::uianim::mix(theme_.divider, theme_.accent, k);
         canvas_.addSolid(x - 1.f, y - 1.f, w + 2.f, h + 2.f, rim, Metrics::kZField - 0.01f, r + 1.f);
         canvas_.addSolid(x, y, w, h, disabled ? fieldDisabled_ : fieldColor_, Metrics::kZField, r);
     }

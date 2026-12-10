@@ -26,7 +26,8 @@ inline float easeOutCubic(float t) {
 }
 
 // Etiquetas de widget (primeiro argumento de key): uma por uso, para ids de paineis diferentes nao colidirem.
-enum Tag : std::uint32_t { kHierBtn = 1, kHierRow, kHierSel, kSetHeader, kSetToggle, kSetToggleHot, kSetButton, kDockTab, kMenuItem };
+enum Tag : std::uint32_t { kHierBtn = 1, kHierRow, kHierSel, kSetHeader, kSetToggle, kSetToggleHot, kSetButton, kDockTab, kMenuItem,
+                         kConsBtn, kConsRow, kInspHeader, kInspField, kAssetHot, kAssetSel };
 
 // Mistura de ids: chave de widget a partir de uma etiqueta do painel e de ate dois numeros.
 inline std::uint64_t key(std::uint32_t tag, std::uint64_t a = 0, std::uint64_t b = 0) {

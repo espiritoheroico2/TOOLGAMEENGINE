@@ -46,6 +46,7 @@ const Named kTokens[] = {
 
 // Roda os testes: troca de tema muda cada token, assinatura muda com a paleta, Custom reage a cor-base e tokens ficam em 0..1.
 int main() {
+  editor::palette::fade().enabled = false;   // aqui so importam as cores de cada tema; a troca animada tem teste proprio (test_ui_anim)
   // Escuro azul x Claro: todo token usado por janelas e barras muda (incluindo o erro).
   const tc::Colors dark = tc::From(editor::palette::kPresets[0]);
   const tc::Colors light = tc::From(editor::palette::kPresets[2]);

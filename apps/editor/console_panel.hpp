@@ -23,6 +23,7 @@
 #include "theme_colors.hpp"
 #include "i18n.hpp"
 #include "spriteui_host.hpp"
+#include "ui_anim_color.hpp"   // transicao de hover
 
 #include "SpriteUi/Layout/LayoutTree.hpp"
 #include "SpriteUi/Rendering/DrawList.hpp"
@@ -800,7 +801,10 @@ class ConsolePanel {
     const bool hot = hover.target == b.target && hover.index == b.index;
     const bool pressed = hot && down;
     const float x = panelBounds_.x + b.x, y = panelBounds_.y + b.y;
-    addSolid(x, y, b.w, b.h, backgroundOf(b, hot, pressed), 0.2f, clip);
+    // Fundo entra/sai suave: mistura o estado de repouso com o de hover; pressionado continua instantaneo.
+    const float k = uianim::level(uianim::key(uianim::kConsBtn, static_cast<std::uint64_t>(b.target), static_cast<std::uint64_t>(b.index + 1)), hot);
+    const SU::Vec4 bg = pressed ? backgroundOf(b, hot, pressed) : uianim::mix(backgroundOf(b, false, false), backgroundOf(b, true, false), k);
+    addSolid(x, y, b.w, b.h, bg, 0.2f, clip);
     addText(x + b.w * 0.5f, y + b.h * 0.5f, b.label, Theme::kFont, b.textColor, b.w, 0.3f, clip, HAlign::Center);
   }
 
@@ -859,7 +863,9 @@ class ConsolePanel {
       const Entry& e = entries_[r];
       if (!rowVisible(e)) continue;
       const float sy = ly + e.y - scroll_;
-      if (hover.target == Target::Row && hover.index == static_cast<int>(r)) addSolid(lx, sy, lw, e.h, colors_.rowHover, 0.1f, clip);
+      // Id = indice da mensagem (estavel na rolagem); so linhas visiveis pedem nivel.
+      const float k = uianim::level(uianim::key(uianim::kConsRow, r), hover.target == Target::Row && hover.index == static_cast<int>(r));
+      if (k > 0.005f) addSolid(lx, sy, lw, e.h, colors_.rowHover * k, 0.1f, clip);
     }
     for (const Entry& e : entries_) {
       if (!rowVisible(e)) continue;

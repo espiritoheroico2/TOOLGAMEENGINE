@@ -1875,7 +1875,9 @@ struct Editor {
     if (rtSigCache_.valid && rtSigCache_.key == makeKey()) {
       // Malha editada no lugar (revision++) nao mexe em componente: confere so as malhas distintas usadas (poucas), nao as instancias.
       bool same = true;
-      if (rtSigCache_.meshesValid) for (const RtSigMesh& s : rtSigCache_.meshes) if (s.m->revision != s.revision || s.m->pos.size() != s.pos || s.m->idx.size() != s.idx) { same = false; break; }
+      // Confere mesmo com meshesValid falso: um movimento zera o flag mas nao troca as malhas (isso muda a chave), e sem a conferencia
+      // a edicao de malha depois de qualquer movimento nunca chegava ao RT.
+      if (!rtSigCache_.meshes.empty()) for (const RtSigMesh& s : rtSigCache_.meshes) if (s.m->revision != s.revision || s.m->pos.size() != s.pos || s.m->idx.size() != s.idx) { same = false; break; }
       // Sem lista de malhas (a coleta ainda nao rodou) a chave basta: a coleta le as malhas no estado atual.
       if (same && (rtSigCache_.meshesValid || !full)) return rtSigCache_.sig;
     }

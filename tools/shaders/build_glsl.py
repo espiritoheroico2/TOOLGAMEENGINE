@@ -60,6 +60,10 @@ JOBS = [
     ("particles.hlsl", "frag", "PSAlpha", "particles.alpha"),
     ("particles.hlsl", "frag", "PSAdditive", "particles.add"),
     ("particles.hlsl", "frag", "PSGlow", "particles.glow"),
+    # Luz volumetrica (docs/planos/66): o VS e o do SSAO
+    ("volumetric.hlsl", "frag", "VolMarchMain", "volmarch.ps"),
+    ("volumetric.hlsl", "frag", "VolBlurMain", "volblur.ps"),
+    ("volumetric.hlsl", "frag", "VolApplyMain", "volapply.ps"),
 ]
 
 # compute da Light Prism (cluster): saem em assets/shaders/lightprism/glsl/<arquivo>.<entry>.430.glsl

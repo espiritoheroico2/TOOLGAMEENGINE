@@ -34,6 +34,10 @@ class PhysicsWorld {
   bool enableIslands = true;
   bool enableInterpolation = true;
   float stepBudgetMs = 0.f;
+  // Com orcamento: se os passos pedidos nao cabem, simula o mesmo tempo com passos maiores (ate maxStepStretch x fixedDt)
+  // em vez de descartar o atraso; sem isso o mundo pesado roda em camera lenta.
+  bool keepRealTime = true;
+  int maxStepStretch = 3;
   bool enableAdaptiveStep = false;
   float slowSpeed = 0.25f;
   float slowAngular = 1.5f;
@@ -59,6 +63,8 @@ class PhysicsWorld {
     size_t droppedEvents = 0;
     bool hitStepLimit = false;
     bool slowStepping = false;
+    float simulatedSec = 0.f;   // tempo de mundo avancado no ultimo Simulate
+    int stepStretch = 1;        // fator do passo esticado por keepRealTime (1 = normal)
     bool contractError = false;
     int colorsUsed = 0, largestColorBucket = 0, fallbackContacts = 0;
     float integrateMs = 0.f, prepareMs = 0.f, broadphaseMs = 0.f, narrowphaseMs = 0.f, solverMs = 0.f, ccdMs = 0.f, finishMs = 0.f;
@@ -212,13 +218,27 @@ class PhysicsWorld {
     int steps = 0;
     bool budgetHit = false;
     const auto simStart = std::chrono::steady_clock::now();
+    // Quantos passos cabem no orcamento, pelo custo medio dos ultimos passos; o resto vira passo maior.
+    int stretch = 1;
+    if (keepRealTime && stepBudgetMs > 0.f && stepCostMs_ > 0.f) {
+      const int needed = static_cast<int>(acc_ / fixedDt);
+      const int fits = std::max(1, std::min(maxStepsPerFrame, static_cast<int>(stepBudgetMs / stepCostMs_)));
+      if (needed > fits) stretch = std::clamp((needed + fits - 1) / fits, 1, std::max(1, maxStepStretch));
+    }
+    stats.stepStretch = stretch;
+    stats.simulatedSec = 0.f;
     for (;;) {
       const bool slow = enableAdaptiveStep && slowHold_ >= slowHoldSteps && WorldStillSlow(rb);
-      const float stepDt = slow ? fixedDt * 2.f : fixedDt;
+      const int scale = std::max(slow ? 2 : 1, stretch);
+      const float stepDt = fixedDt * static_cast<float>(scale);
       if (!(acc_ >= stepDt && steps < maxStepsPerFrame)) break;
-      stepScale_ = slow ? 2 : 1;
+      stepScale_ = scale;
+      const auto stepStart = std::chrono::steady_clock::now();
       Step(tf, rb, col, n, stepDt);
+      const float ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - stepStart).count();
+      stepCostMs_ = stepCostMs_ > 0.f ? stepCostMs_ * 0.8f + ms * 0.2f : ms;
       acc_ -= stepDt;
+      stats.simulatedSec += stepDt;
       ++steps;
       stats.slowStepping = slow;
       if (stepBudgetMs > 0.f && acc_ >= stepDt &&
@@ -2674,6 +2694,7 @@ class PhysicsWorld {
   uint32_t stepCounter_ = 0;
   int stepScale_ = 1;
   int slowHold_ = 0;
+  float stepCostMs_ = 0.f;   // media movel do custo de um Step (ms), para keepRealTime
   size_t kinematicCount_ = 0;
 
   std::vector<uint32_t> solverSlot_, solverStamp_;
