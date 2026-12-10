@@ -7,6 +7,8 @@ em <out>/<api>/run_<data>.json e mostra a diferenca contra o run_*.json anterior
 
 Exemplo:
   python tools/perf_roteiro.py --project "C:\\Meu Jogo" --scene main --frames 120 --soak 60
+Tabela base do doc 76 sec. 6 (Q-189), um comando so (1080p, uma vista, qualidade maxima, sem FSR, D3D12 e Vulkan):
+  python tools/perf_roteiro.py --baseline --project "%LOCALAPPDATA%\\Temp\\mj2_rt" --ecs-n 10000
 Saida: codigo 0 se todas as APIs rodaram; 1 se alguma falhou ou passou do tempo; nada e gravado no projeto, so em --out.
 """
 import argparse
@@ -46,7 +48,7 @@ def parse_output(text):
         body = "\n".join(c["text"])
         if body.startswith("ERRO:"):
             out["errors"].append("%s: %s" % (c["line"], body))
-        key = {"perf.snapshot": "snapshot", "perf.sweep": "sweep", "cull.stats": "cull", "perf.soak": "soak"}.get(name)
+        key = {"perf.snapshot": "snapshot", "perf.sweep": "sweep", "cull.stats": "cull", "perf.soak": "soak", "perf.bench": "bench"}.get(name)
         if key:
             out[key] = c["json"]
     return out
@@ -97,6 +99,66 @@ def previous_run(api_dir, current_name):
     return os.path.join(api_dir, names[-1]) if names else None
 
 
+# ---- modo --baseline (Q-189): tabela base do doc 76. Qualidade maxima = preset.perf all + tier 3 + RT em resolucao cheia, sem FSR.
+MAX_QUALITY = ["preset.perf all", "settings.set tier 3", "settings.set fsr1 false", "settings.set fsr4 false", "settings.set frameGen false",
+               "settings.set rtScale 0", "settings.set rtDenoise true", "settings.set rtTemporal true"]
+
+
+def baseline_variants(args):
+    """(nome, cena, linhas de preparo, args extras). GI LP = rtBackend 1; GI DXR = rtBackend 2 (RayQuery). ecs/ecsf rodam na cena sem Bistro.
+    "test ecs" nao existe no roteiro (comando legado so no Console interativo): vira --ecs-mover N (sem fisica) e --ecs N (esferas com fisica)."""
+    lp = ["settings.set rtBackend 1", "feature.on rt.gi"]
+    return [("bistro_lp", args.scene, lp, []), ("bistro_dxr", args.scene, ["settings.set rtBackend 2", "feature.on rt.gi"], []),
+            ("ecs", args.ecs_scene, lp + ["wait 300"], ["--ecs-mover", str(args.ecs_n)]),
+            ("ecsf", args.ecs_scene, lp + ["wait 300"], ["--ecs", str(args.ecs_n)])]
+
+
+def baseline_script(setup, frames):
+    return "\n".join(["# gerado por tools/perf_roteiro.py --baseline", "wait 30"] + MAX_QUALITY + setup + ["wait 90", "perf.snapshot %d" % frames, "perf.bench %d" % frames]) + "\n"
+
+
+def row_of(run):
+    s, b = run.get("snapshot") or {}, run.get("bench") or {}
+    top = " ".join("%s=%.2f" % (z["name"], z["avgMs"]) for z in (s.get("gpuTop") or [])[:5])
+    f = lambda v, d=2: "n/a" if v is None else ("%.*f" % (d, v))
+    cov = s.get("gpuCoverage")
+    return "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (run["api"], run["variant"], f(s.get("fps"), 1), f(s.get("avgMs")), f(s.get("p99Ms")), f(s.get("cpuWorkMs")),
+                                                                f(s.get("gpuFrameMs")), f(s.get("gpuMs")), "n/a" if cov is None else "%.0f%%" % (cov * 100), top or "n/a")
+
+
+def run_baseline(args, stamp):
+    ok, rows = True, []
+    for api in [a.strip() for a in args.apis.split(",") if a.strip()]:
+        out_dir = os.path.join(args.out, "baseline_" + stamp, api)
+        os.makedirs(out_dir, exist_ok=True)
+        for name, scene, setup, extra in baseline_variants(args):
+            script = os.path.join(out_dir, "%s.txt" % name)
+            with open(script, "w", encoding="utf-8") as fh:
+                fh.write(baseline_script(setup, args.frames))
+            cmd = [args.exe, "--project", args.project, "--scene", scene, "--api", api, "--ui-gpu", "--bench-render", args.res, "--console-script", script] + extra   # --ui-gpu: sem ele o SDL_RenderPresent do headless para a CPU ~6 ms e a GPU fica ociosa (Q-188)
+            print("== %s %s: %s" % (api, name, " ".join(cmd)))
+            try:
+                p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=args.timeout or 600)
+                text, code = p.stdout, p.returncode
+            except subprocess.TimeoutExpired as e:
+                print("  tempo esgotado"); ok = False; continue
+            with open(os.path.join(out_dir, "%s.out.txt" % name), "w", encoding="utf-8") as fh:
+                fh.write(text)
+            run = parse_output(text)
+            run.update({"api": api, "variant": name})
+            if code != 0 or run["errors"] or run.get("snapshot") is None:
+                ok = False
+                print("  FALHOU exit %d %s" % (code, run["errors"][:3]))
+            rows.append(row_of(run))
+            print(rows[-1])
+    head = ["| API | Cena | fps | avg ms | p99 ms | cpu work ms | GPU quadro ms | GPU soma zonas ms | cobertura | top zonas (ms) |", "|---|---|---|---|---|---|---|---|---|---|"]
+    table = "\n".join(head + rows)
+    print("\nBaseline %s (%s, ecs N=%d, %d quadros):\n%s" % (stamp, args.res, args.ecs_n, args.frames, table))
+    with open(os.path.join(args.out, "baseline_%s.md" % stamp), "w", encoding="utf-8") as fh:
+        fh.write(table + "\n")
+    return ok
+
+
 def run_api(args, api, stamp):
     api_dir = os.path.join(args.out, api)
     os.makedirs(api_dir, exist_ok=True)
@@ -140,10 +202,14 @@ def run_api(args, api, stamp):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--project", required=True, help="pasta do projeto")
-    ap.add_argument("--scene", required=True, help="nome da cena")
+    ap.add_argument("--scene", default="teste", help="nome da cena (Bistro: teste)")
+    ap.add_argument("--baseline", action="store_true", help="tabela base do doc 76 sec. 6 (1080p, qualidade maxima, GI LP/DXR, bistro/ecs/ecsf)")
+    ap.add_argument("--ecs-n", type=int, default=10000, help="N de test ecs/ecsf no --baseline (10000: o de BOOK.md)")
+    ap.add_argument("--ecs-scene", default="Main", help="cena de test ecs/ecsf no --baseline (sem Bistro)")
+    ap.add_argument("--res", default="1920x1080", help="resolucao da vista no --baseline (--bench-render)")
     ap.add_argument("--exe", default=os.path.join(ROOT, "Projeto Final", "ToolEditor.exe"))
     ap.add_argument("--apis", default="d3d12,vulkan")
-    ap.add_argument("--frames", type=int, default=120, help="quadros por medicao (10..3600)")
+    ap.add_argument("--frames", type=int, default=120, help="quadros por medicao (10..3600; --baseline usa 300 se nao informado)")
     ap.add_argument("--soak", type=int, default=60, help="segundos do perf.soak (0 = sem soak)")
     ap.add_argument("--out", default=os.path.join(ROOT, "docs", "diag", "perf_roteiro"))
     ap.add_argument("--timeout", type=int, default=0, help="segundos por API (0 = calculado)")
@@ -151,6 +217,10 @@ def main():
     if not os.path.isfile(args.exe):
         sys.exit("executavel nao encontrado: %s" % args.exe)
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    if args.baseline and args.frames == 120:   # padrao do roteiro normal; a tabela base usa 300 (doc 76 sec. 1)
+        args.frames = 300
+    if args.baseline:
+        sys.exit(0 if run_baseline(args, stamp) else 1)
     results = [run_api(args, api.strip(), stamp) for api in args.apis.split(",") if api.strip()]
     sys.exit(0 if results and all(results) else 1)
 

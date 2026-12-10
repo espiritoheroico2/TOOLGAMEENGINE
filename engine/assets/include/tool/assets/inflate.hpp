@@ -216,9 +216,11 @@ inline bool inflateRaw(const u8* in, size_t n, std::vector<u8>& out, size_t maxO
 // Checksum Adler-32 (RFC 1950), usado para validar o trailer do zlib.
 inline u32 adler32(const u8* d, size_t n) {
   u32 a = 1, b = 0;
-  for (size_t i = 0; i < n; ++i) {
-    a = (a + d[i]) % 65521u;
-    b = (b + a) % 65521u;
+  while (n > 0) {
+    const size_t k = n < 5552 ? n : 5552; // NMAX: o modulo so a cada 5552 bytes nao estoura u32
+    for (size_t i = 0; i < k; ++i) { a += d[i]; b += a; }
+    a %= 65521u; b %= 65521u;
+    d += k; n -= k;
   }
   return (b << 16) | a;
 }

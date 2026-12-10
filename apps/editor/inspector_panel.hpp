@@ -225,10 +225,10 @@ struct Metrics {
     static constexpr float kPad = sui::kPanelPadding;
     static constexpr float kIndent = 10.f;
     static constexpr float kHeadH = 34.f;          // barras arredondadas padrao igual ao Settings (34px + circulo +/-)
-    static constexpr float kRowH = 24.f;
-    static constexpr float kGap = 6.f;             // respiro visual entre linhas e cards
-    static constexpr float kFont = 12.f;
-    static constexpr float kSmallFont = 12.f;
+    static constexpr float kRowH = editor::ui_type::kControlH;
+    static constexpr float kGap = 8.f;             // respiro visual entre linhas e cards
+    static constexpr float kFont = editor::ui_type::kBody;
+    static constexpr float kSmallFont = editor::ui_type::kCaption;
     static constexpr float kLabelMax = 124.f;
     static constexpr float kSwatchW = 56.f;
     static constexpr float kValueW = 58.f;

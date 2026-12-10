@@ -65,22 +65,23 @@ namespace wf = editor::window_frame;
 
 // Medidas fixas da janela (alturas, larguras, fontes e margens, em pixels logicos).
 struct Theme {
-  static constexpr float kToolbarH = 30.f;        // barra do topo: botao Exportar e status
-  static constexpr float kBtnH = 24.f;
+  static constexpr float kToolbarH = editor::ui_type::kBarH;        // barra do topo: botao Exportar e status
+  static constexpr float kBtnH = editor::ui_type::kControlH;
   static constexpr float kBtnPad = 12.f;
   static constexpr float kWidth = 420.f;          // largura inicial recomendada (px)
   static constexpr float kPad = sui::kPanelPadding; // margem lateral do conteudo
   static constexpr float kScrollLane = 12.f;      // reserva a direita da lista para a barra de rolagem
-  static constexpr float kHeadingFont = 14.f;
-  static constexpr float kFont = 12.f;
-  static constexpr float kSmallFont = 11.f;
-  static constexpr float kEmphasisFont = 17.f;    // Prioridade: valores principais
-  static constexpr float kEmphasisHeading = 19.f; // Prioridade: titulo da secao
+  // Q-198: escala unica do editor (ui_type). A "Prioridade" nao tem mais tamanhos proprios: so o peso muda (negrito).
+  static constexpr float kHeadingFont = editor::ui_type::kTitle;
+  static constexpr float kFont = editor::ui_type::kBody;
+  static constexpr float kSmallFont = editor::ui_type::kCaption;
+  static constexpr float kEmphasisFont = editor::ui_type::kTitle;      // Prioridade: valores principais (era 17)
+  static constexpr float kEmphasisHeading = editor::ui_type::kTitle;   // Prioridade: titulo da secao (era 19)
   static constexpr float kLabelW = 170.f;         // Bar: largura do rotulo antes da barra
   static constexpr float kBarValueW = 64.f;       // Bar: largura reservada ao valor
   static constexpr float kBarH = 8.f;
   static constexpr float kGraphH = 56.f;
-  static constexpr float kGap = 8.f;
+  static constexpr float kGap = 8.f;   // entre blocos (grade de 4)
   static constexpr float kWheelStep = 48.f;       // px por passo da roda do mouse
 };
 
@@ -95,6 +96,7 @@ inline SU::Vec4 FromRgb(const editor::palette::Rgb& c) { return Srgb(c.r, c.g, c
 // e a segunda serie do grafico e precisa contrastar com a primeira em qualquer tema.
 struct Colors {
   SU::Vec4 panel, text, textDim, heading, divider, track, barFill, graphBg, graphA, scroll, btn, btnPressed, btnDisabled;
+  SU::Vec4 hairline, graphNow;   // Q-198: grade do grafico e a coluna mais recente
   SU::Vec4 graphB = Srgb(0.95f, 0.62f, 0.25f);    // grafico 1: trabalho da CPU
   Colors() {
     const editor::theme_colors::Colors t = editor::theme_colors::Active();
@@ -102,11 +104,13 @@ struct Colors {
     text = FromRgb(t.text);
     textDim = FromRgb(t.textDim);
     heading = FromRgb(t.heading);
-    divider = FromRgb(t.border);
+    divider = FromRgb(t.hairline);
+    hairline = FromRgb(t.hairline);
     track = FromRgb(t.btn);
     barFill = FromRgb(t.accent);
     graphBg = FromRgb(t.field);
-    graphA = FromRgb(t.accent);                   // grafico 0: tempo de quadro
+    graphA = FromRgb(palette::mixRgb(t.surface, t.accent, 0.80f));   // grafico 0: tempo de quadro (o momento de destaque do Profiler)
+    graphNow = FromRgb(palette::mixRgb(t.accent, t.text, 0.35f));    // coluna do quadro mais recente: um passo mais clara
     scroll = FromRgb(t.scroll);
     btn = FromRgb(t.btn);
     btnPressed = FromRgb(t.btnPressed);
@@ -344,15 +348,15 @@ class ProfilerPanel {
     // "?" (circulo) logo depois do grip; o nome em negrito (duas passadas, 0,7 px), como o Console.
     const SU::Rect title = frame_.titleRect();
     const SU::Rect help = frame_.helpRect();
-    auto helpItems = window_help_icon::BuildCircleItems(panel_, help, FromRgb(editor::palette::active().accent), -1.9f, paint);
+    auto helpItems = window_help_icon::BuildCircleItems(panel_, help, window_help_icon::Bubble(help), -1.9f, paint);
     out.insert(out.end(), helpItems.begin(), helpItems.end());
     const float qW = layoutOf("?", Theme::kFont)->size.x;
     textItem(out, paint, help.position.x + (help.size.x - qW) * 0.5f, help.position.y + help.size.y * 0.5f, "?", Theme::kFont,
              colors_.text, help.size.x);
     const float titleX = frame_.titleTextX();
     const float titleW = title.position.x + title.size.x - titleX;
-    textItem(out, paint, titleX, title.position.y + title.size.y * 0.5f, T("Profiler"), Theme::kHeadingFont + 1.f, colors_.text, titleW);
-    textItem(out, paint, titleX + 0.7f, title.position.y + title.size.y * 0.5f, T("Profiler"), Theme::kHeadingFont + 1.f, colors_.text, titleW);
+    textItem(out, paint, titleX, title.position.y + title.size.y * 0.5f, T("Profiler"), editor::ui_type::kTitle, colors_.text, titleW);
+    textItem(out, paint, titleX + 0.7f, title.position.y + title.size.y * 0.5f, T("Profiler"), editor::ui_type::kTitle, colors_.text, titleW);
 
     // Grip: 2 colunas x 3 pontos, no centro do icone.
     const SU::Rect grip = frame_.gripRect();
@@ -543,9 +547,9 @@ class ProfilerPanel {
           addText(x0, y, r.text, Theme::kSmallFont, colors_.textDim, inner - maxW - 10.f);
           y += lhSmall + 4.f;
           addSolid(x0, y, inner, Theme::kGraphH, colors_.graphBg, 0.1f);
-          for (int line = 1; line < 4; ++line) {
+          for (int line = 1; line < 4; ++line) {   // grade fina: meio e quartos, em hairline
             const float gridY = y + Theme::kGraphH * static_cast<float>(line) / 4.f;
-            addSolid(x0, gridY, inner, 1.f, colors_.divider, 0.15f);
+            addSolid(x0, gridY, inner, 1.f, colors_.hairline, 0.15f);
           }
           if (r.graph >= 0 && r.graph < pm::kGraphCount) {
             const float* samples = model_.graph(r.graph);
@@ -556,8 +560,12 @@ class ProfilerPanel {
               const float sample = std::isfinite(samples[s]) ? samples[s] : 0.f;
               const float frac = scale > 0.f && std::isfinite(scale) ? std::clamp(sample / scale, 0.f, 1.f) : 0.f;
               const float h = frac * Theme::kGraphH;
-              if (h >= 0.5f) addSolid(x0 + static_cast<float>(s) * colW, y + Theme::kGraphH - h, std::max(1.f, colW), h, colour, 0.2f);
+              // Colunas com 1 px de respiro (quando ha espaco) e o quadro mais recente em tom mais claro.
+              const bool newest = s == model_.graphSamples() - 1;
+              const float gap = colW >= 3.f ? 1.f : 0.f;
+              if (h >= 0.5f) addSolid(x0 + static_cast<float>(s) * colW, y + Theme::kGraphH - h, std::max(1.f, colW - gap), h, newest ? colors_.graphNow : colour, 0.2f);
             }
+            addSolid(x0, y + Theme::kGraphH - 1.f, inner, 1.f, colors_.hairline, 0.25f);   // linha de base
           }
           y += Theme::kGraphH + 6.f;
           break;

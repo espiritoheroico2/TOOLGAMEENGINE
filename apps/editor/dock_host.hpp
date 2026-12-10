@@ -21,6 +21,7 @@
 #include "view_painter.hpp"
 #include "view_shapes.hpp"
 #include "window_frame.hpp"
+#include "window_help_icon.hpp"
 
 #include "SpriteUi/Widgets/DockInteraction.hpp"
 
@@ -303,7 +304,8 @@ class Host {
       }
       const SU::Rect hr = helpRectOf(leaf.bounds);
       const view::Pixel hc{hr.position.x + hr.size.x * 0.5f, hr.position.y + hr.size.y * 0.5f};
-      shapes.circleFilled(hc, hr.size.x * 0.5f, accent);
+      const editor::palette::Rgb hb = editor::window_help_icon::BubbleRgb(hr);   // neutro; destaque so no hover
+      shapes.circleFilled(hc, hr.size.x * 0.5f, view::rgbaF(hb.r, hb.g, hb.b, 1.f));
       shapes.textMiddle(hc, "?", kStripFont, textC, true);
       for (std::size_t i = 0; i < tabs.size(); ++i) {
         const float x = c->x(i);

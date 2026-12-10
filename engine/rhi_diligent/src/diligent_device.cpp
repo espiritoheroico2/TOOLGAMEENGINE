@@ -657,6 +657,7 @@ public:
   // Zera as estatisticas e marca o quadro como ativo.
   void beginFrame() override {
     stats_ = {}; frameActive_ = true; ++frameNo_;
+    gpuFrameIdx_ = gpuOpen("frame_total");   // zona do quadro inteiro (nao entra na pilha nem em gpuZones)
     // Libera o cemiterio (ver destroy): objetos destruidos ha mais de kGraveFrames quadros.
     size_t keep = 0;
     for (auto& g : graveyard_) if (frameNo_ - g.frame <= kGraveFrames) graveyard_[keep++] = std::move(g);
@@ -925,6 +926,8 @@ public:
     using Clock = std::chrono::steady_clock;
     const auto msSince = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
     auto t = Clock::now();
+    if (gpuFrameIdx_ != kNoZone && gpuOn_) { GpuSlot& gs = gpuCurrentSlot(); if (gpuFrameIdx_ < gs.used) { ctx->EndQuery(gs.samples[gpuFrameIdx_].q1); gs.samples[gpuFrameIdx_].ended = true; } }
+    gpuFrameIdx_ = kNoZone;
     if (!frameFence_) { dl::FenceDesc fd; fd.Name = "tool frame fence"; device->CreateFence(fd, &frameFence_); }
     if (frameFence_) ctx->EnqueueSignal(frameFence_, ++frameFenceValue_);   // marca o fim deste quadro na GPU
     ctx->Flush(); ++stats_.flushCount;
@@ -939,12 +942,13 @@ public:
     presentTimes_.swap = msSince(t); t = Clock::now();
     // No maximo kMaxFramesInFlight quadros na fila: espera a GPU terminar o quadro N-2 (normalmente ja terminou: custo zero).
     if (frameFence_ && frameFenceValue_ > kMaxFramesInFlight) frameFence_->Wait(frameFenceValue_ - kMaxFramesInFlight);
-    presentTimes_.gpuWait = msSince(t);
+    presentTimes_.gpuWait = msSince(t); t = Clock::now();
     ctx->FinishFrame();
     // Sem swapchain (editor offscreen): o Present da swapchain e quem chama ReleaseStaleResources no Diligent. Sem esta
     // chamada o D3D12 nao devolve o espaco do heap de descritores dinamicos e trava ("GPU descriptor heap is exhausted").
     if (!swapchain) device->ReleaseStaleResources();    last_ = stats_; stats_ = {};
     gpuEndFrame();
+    presentTimes_.finish = msSince(t);
   }
   // Estatisticas do quadro atual. Fora do quadro, as do ultimo quadro apresentado.
   DrawStats frameStats() const override { return frameActive_ ? stats_ : last_; }
@@ -963,19 +967,24 @@ public:
     gpuOn_ = true;
   }
   void gpuZoneBegin(const char* name) override {
-    if (!gpuOn_ || !name) return;
+    const size_t i = gpuOpen(name);
+    if (i != kNoZone) gpuStack_.push_back(i);
+  }
+  // Grava o carimbo inicial de uma zona no slot atual; devolve o indice (ou kNoZone sem medicao/falha).
+  size_t gpuOpen(const char* name) {
+    if (!gpuOn_ || !name) return kNoZone;
     GpuSlot& s = gpuCurrentSlot();
     if (s.used == s.samples.size()) {
       GpuSample ns;
       dl::QueryDesc qd; qd.Name = "tool gpu zone"; qd.Type = dl::QUERY_TYPE_TIMESTAMP;
       device->CreateQuery(qd, &ns.q0); device->CreateQuery(qd, &ns.q1);
-      if (!ns.q0 || !ns.q1) { gpuOn_ = false; debug().report("TOOL-W205", Severity::Warning, "tempo de GPU: falha ao criar consulta de timestamp; medicao desligada"); return; }
+      if (!ns.q0 || !ns.q1) { gpuOn_ = false; debug().report("TOOL-W205", Severity::Warning, "tempo de GPU: falha ao criar consulta de timestamp; medicao desligada"); return kNoZone; }
       s.samples.push_back(std::move(ns));
     }
     GpuSample& g = s.samples[s.used];
     g.name = name; g.ended = false;
     ctx->EndQuery(g.q0);
-    gpuStack_.push_back(s.used++);
+    return s.used++;
   }
   void gpuZoneEnd() override {
     if (!gpuOn_ || gpuStack_.empty()) return;
@@ -992,6 +1001,8 @@ public:
     return sum;
   }
   std::vector<std::pair<std::string, double>> gpuZones() const override { return gpuResolved_; }
+  double gpuFrameMs() const override { return gpuFrameMs_; }
+  double gpuIdleMs() const override { return gpuIdleMs_; }
 
   // Handle do backbuffer da swapchain, criado sob demanda. Nulo se offscreen.
   TextureId backbuffer() override {
@@ -1293,6 +1304,10 @@ public:
   u64 gpuFrame_ = 0, gpuResolvedFrame_ = 0;     // contador de quadros (avanca em present) e quadro do ultimo resultado
   std::vector<size_t> gpuStack_;                // zonas abertas (indices em samples do slot atual)
   std::vector<std::pair<std::string, double>> gpuResolved_;
+  static constexpr size_t kNoZone = ~size_t(0);
+  size_t gpuFrameIdx_ = kNoZone;                // zona "frame_total" do quadro atual (aberta no beginFrame, fechada no present)
+  double gpuFrameMs_ = 0.0, gpuIdleMs_ = 0.0;
+  u64 gpuPrevEnd_ = 0, gpuPrevFrame_ = ~0ull;   // contador de GPU do fim do ultimo quadro resolvido (para a ociosidade entre quadros)
   bool gpuSupported_ = false, gpuOn_ = false, gpuWarned_ = false;
 
   // Slot do quadro atual; ao reutilizar um slot antigo, descarta o que a GPU nao entregou a tempo.
@@ -1312,13 +1327,21 @@ public:
       dl::QueryDataTimestamp a, b;
       if (!s.samples[i].q0->GetData(&a, sizeof a, false) || !s.samples[i].q1->GetData(&b, sizeof b, false)) return false; // ainda na GPU
       const double ms = (a.Frequency && b.Frequency && b.Counter >= a.Counter) ? static_cast<double>(b.Counter - a.Counter) * 1000.0 / static_cast<double>(b.Frequency) : 0.0;
+      if (s.samples[i].name == "frame_total" && a.Frequency) {   // ociosidade entre este quadro e o anterior (so quadros consecutivos)
+        if (gpuPrevFrame_ + 1 == s.frame && a.Counter >= gpuPrevEnd_) gpuIdleMs_ = static_cast<double>(a.Counter - gpuPrevEnd_) * 1000.0 / static_cast<double>(a.Frequency);
+        gpuPrevEnd_ = b.Counter; gpuPrevFrame_ = s.frame;
+      }
       bool merged = false;
       for (auto& z : out) if (z.first == s.samples[i].name) { z.second += ms; merged = true; break; }
       if (!merged) out.emplace_back(s.samples[i].name, ms);
     }
     for (size_t i = 0; i < s.used; ++i) { s.samples[i].q0->Invalidate(); s.samples[i].q1->Invalidate(); }
     s.resolved = true;
-    if (s.frame >= gpuResolvedFrame_) { gpuResolved_ = std::move(out); gpuResolvedFrame_ = s.frame; }
+    if (s.frame >= gpuResolvedFrame_) {
+      gpuFrameMs_ = 0.0;
+      for (size_t k = 0; k < out.size(); ++k) if (out[k].first == "frame_total") { gpuFrameMs_ = out[k].second; out.erase(out.begin() + static_cast<std::ptrdiff_t>(k)); break; }
+      gpuResolved_ = std::move(out); gpuResolvedFrame_ = s.frame;
+    }
     return true;
   }
   // Fim de quadro (em present): avanca o contador e resolve, do mais antigo ao mais novo, o que ja chegou.
@@ -1400,7 +1423,7 @@ public:
     defineScissorDoAlvo();
     const float clear[4] = {r, g, b, a};
     d_.ctx->ClearRenderTarget(rtv, clear, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    if (dsv) d_.ctx->ClearDepthStencil(dsv, dl::CLEAR_DEPTH_FLAG, clearDepthVal, 0, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    if (dsv && clearDepthVal >= 0.f) d_.ctx->ClearDepthStencil(dsv, dl::CLEAR_DEPTH_FLAG, clearDepthVal, 0, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);   // < 0 = kDepthLoad: mantem o depth do prepasso
   }
   // Abre a lista sem limpar o alvo. Resolve o alvo como begin() (inclusive o backbuffer) e define viewport,
   // scissor do alvo inteiro e o tamanho do alvo, que o recorte e setScissor usam.

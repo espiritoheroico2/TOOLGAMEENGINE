@@ -1,0 +1,8 @@
+# Q-188: lacuna quadro x GPU. Abrir o editor visivel:
+#   ToolEditor.exe --project "%LOCALAPPDATA%\Temp\mj2_rt" --scene teste --api d3d12 --console-server   (repetir com --api vulkan)
+# Rodar cada linha: python tools/console_client.py --project "%LOCALAPPDATA%\Temp\mj2_rt" "<linha>"
+# Esperado: "gpu quadro inteiro X ms, soma das zonas Y ms, cobertura >= 95%" e a linha "present:" explicando a espera.
+settings.set rtBackend 1
+wait 60
+perf.snapshot 300
+perf.bench 300

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "keycap.hpp"
 #include "mainmenu_model.hpp"
 #include "sui_panel.hpp"
 #include "theme_colors.hpp"
@@ -264,9 +265,10 @@ private:
                 canvas_.addSolid(row.position.x + 1.0f, row.position.y, std::max(0.0f, row.size.x - 2.0f),
                                  row.size.y, style_.highlight, 0.5f);
             }
+            // Q-198: atalho como teclas (keycap); a largura reservada ao rotulo e a das teclas mais o recuo.
             const float shortcutWidth = items[i].shortcut.empty()
                                             ? 0.0f
-                                            : canvas_.layout(items[i].shortcut, kFontSize).size.x + kRowPadding;
+                                            : keycap::width(items[i].shortcut, [&](const std::string& k) { return canvas_.layout(k, keycap::kFont).size.x; }) + kRowPadding;
             const SU::Vec4 textColor = items[i].disabled ? theme_.textDim : theme_.text;
             // Item marcavel: caixa de verificacao (contorno, fundo e marca preenchida quando ligado) antes do nome.
             float textX = row.position.x + kRowPadding;
@@ -283,9 +285,7 @@ private:
                             row.position.y + (row.size.y - lineHeight) * 0.5f,
                             items[i].label, kFontSize, textColor, row.size.x - (textX - row.position.x) - kRowPadding - shortcutWidth);
             if (shortcutWidth > 0.0f) {
-                canvas_.addText(row.position.x + row.size.x - kRowPadding,
-                                row.position.y + (row.size.y - lineHeight) * 0.5f,
-                                items[i].shortcut, kFontSize, theme_.textDim, shortcutWidth, true);
+                keycap::draw(canvas_, row.position.x + row.size.x - kRowPadding, row.position.y + row.size.y * 0.5f, items[i].shortcut, true);
             }
         }
     }

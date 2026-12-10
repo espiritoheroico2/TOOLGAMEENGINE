@@ -14,8 +14,10 @@ struct Colors {
   SU::Vec4 field{};
   SU::Vec4 fieldFocus{};
   SU::Vec4 rowSelected{};
-  SU::Vec4 button{};
+  SU::Vec4 button{};          // Q-198: neutro (degrau de superficie). So a acao primaria usa o destaque (buttonPrimary)
   SU::Vec4 buttonHover{};
+  SU::Vec4 buttonPrimary{};
+  SU::Vec4 buttonPrimaryHover{};
   SU::Vec4 buttonDanger{};
   SU::Vec4 buttonActive{};   // modo de lista/icones em uso
   SU::Vec4 help{};
@@ -39,10 +41,12 @@ inline Colors FromPalette() {
   c.field = sui::PaletteColor(p.surface);
   c.fieldFocus = sui::PaletteColor(MixRgb(p.surface, p.text, 0.08f));
   c.rowSelected = sui::PaletteColor(MixRgb(p.surface, p.accent, 0.45f));
-  c.button = sui::PaletteColor(MixRgb(p.surface, p.accent, 0.6f));
-  c.buttonHover = sui::PaletteColor(MixRgb(p.surface, p.accent, 0.8f));
-  c.buttonDanger = sui::PaletteColor(MixRgb(p.surface, p.error, 0.6f));
-  c.buttonActive = c.buttonHover;
+  c.button = sui::PaletteColor(MixRgb(p.surface, p.text, 0.08f));
+  c.buttonHover = sui::PaletteColor(MixRgb(p.surface, p.text, 0.16f));
+  c.buttonPrimary = sui::PaletteColor(MixRgb(p.surface, p.accent, 0.6f));
+  c.buttonPrimaryHover = sui::PaletteColor(MixRgb(p.surface, p.accent, 0.8f));
+  c.buttonDanger = sui::PaletteColor(MixRgb(p.surface, p.error, 0.38f));
+  c.buttonActive = sui::PaletteColor(MixRgb(p.surface, p.text, 0.20f));   // modo em uso: degrau de superficie
   c.help = sui::PaletteColor(p.accent);
   c.disabled = sui::PaletteColor(MixRgb(p.panel, p.surface, 0.5f));
   c.text = sui::PaletteColor(p.text);

@@ -295,7 +295,8 @@ RtInstInfo BvhHitInfo(uint inst, uint tri) {
 bool BvhBackHit(uint inst, uint tri, float3 dir) {
   const LpInst I = BvhInst[inst];
   const bool perTri = (I.info.z & 4u) != 0u;
-  const float dbl = perTri ? BvhTriMat[tri].layer.x : (((I.info.z & 1u) != 0u) ? 1.0 : 0.0);
+  // Indice 0 fora do plano: em dois niveis BvhTriMat tem 1 entrada e a carga pode rodar mesmo com perTri falso (fora do buffer = GPU trava).
+  const float dbl = perTri ? BvhTriMat[perTri ? tri : 0u].layer.x : (((I.info.z & 1u) != 0u) ? 1.0 : 0.0);
   if (dbl >= 0.5) return false;
   float f = dot(InstDir(I, dir), BvhTriNormal(tri));
   if ((I.info.z & 2u) != 0u) f = -f;

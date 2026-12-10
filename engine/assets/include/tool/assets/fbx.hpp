@@ -24,12 +24,16 @@
 #pragma once
 #include "tool/assets/inflate.hpp"
 #include "tool/assets/model.hpp"
+#include "tool/core/parallel.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
+#include <atomic>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <unordered_map>
 
 namespace tool::assets {
@@ -44,6 +48,10 @@ struct Prop {
   std::string s;
   std::vector<f32> ad; // arrays 'f' e 'd'
   std::vector<i32> ai; // arrays 'i', 'l', 'b'
+  // Array grande adiado (Q-197): so guarda onde ele esta no arquivo; zlib + conversao rodam em paralelo depois do parse.
+  size_t zOff = 0, zLen = 0, cnt = 0;
+  u32 enc = 0;
+  bool deferred = false;
 };
 
 // No da arvore binaria do FBX: nome, propriedades e filhos.
@@ -87,6 +95,62 @@ public:
       if (st == 1) break; // registro nulo = fim da lista de nos de topo
       root.kids.push_back(std::move(n));
     }
+    return finishArrays(root);
+  }
+
+  // Decodifica um array (inflate se enc == 1 e conversao para f32/i32) para p.ad / p.ai. Thread-safe: so toca em p e na saida.
+  static bool decodeArray(const std::vector<u8>& d, Prop& p, size_t pos, size_t stored, size_t count, u32 enc, std::string& error) {
+    const size_t es = (p.type == 'd' || p.type == 'l') ? 8 : (p.type == 'b' ? 1 : 4);
+    const u8* src = d.data() + pos;
+    std::vector<u8> inflated;
+    if (enc == 1) {
+      std::string err;
+      const size_t raw = count * es;
+      inflated.reserve(raw);
+      if (!zlibDecompress(src, stored, inflated, raw, &err) || inflated.size() != raw) { error = "FBX: array comprimido invalido (" + err + ")"; return false; }
+      src = inflated.data();
+    }
+    if (p.type == 'f' || p.type == 'd') p.ad.reserve(count);
+    else p.ai.reserve(count);
+    for (size_t k = 0; k < count; ++k) {
+      const u8* e = src + k * es;
+      switch (p.type) {
+        case 'f': { f32 v; std::memcpy(&v, e, 4); p.ad.push_back(v); break; }
+        case 'd': { f64 v; std::memcpy(&v, e, 8); p.ad.push_back(static_cast<f32>(v)); break; }
+        case 'i': { int32_t v; std::memcpy(&v, e, 4); p.ai.push_back(v); break; }
+        case 'l': { int64_t v; std::memcpy(&v, e, 8); p.ai.push_back(static_cast<i32>(std::clamp<i64>(v, std::numeric_limits<i32>::min(), std::numeric_limits<i32>::max()))); break; }
+        default: p.ai.push_back(static_cast<i32>(*e)); break;
+      }
+    }
+    return true;
+  }
+
+  // Decodifica em paralelo os arrays adiados da arvore ja montada (os enderecos dos Node/Prop ficam estaveis depois do parse).
+  bool finishArrays(Node& root) {
+    std::vector<Prop*> jobs;
+    auto walk = [&](auto&& self, Node& n) -> void {
+      for (auto& p : n.props) if (p.deferred) jobs.push_back(&p);
+      for (auto& k : n.kids) self(self, k);
+    };
+    walk(walk, root);
+    if (jobs.empty()) return true;
+    std::atomic<bool> bad{false};
+    std::mutex em;
+    std::string firstErr;
+    // Teto de threads: cada worker segura um array inflado (alguns MB); 8 mantem a RAM baixa numa maquina de 16 GB.
+    auto& pool = ParallelPool::get();
+    const size_t prevCap = pool.activeThreads();
+    pool.setMaxActiveThreads(std::min<size_t>(8, prevCap));
+    parallelFor(jobs.size(), 1, [&](size_t b, size_t e) {
+      for (size_t i = b; i < e && !bad.load(std::memory_order_relaxed); ++i) {
+        Prop& p = *jobs[i];
+        std::string err;
+        if (!decodeArray(d_, p, p.zOff, p.zLen, p.cnt, p.enc, err)) { std::lock_guard<std::mutex> l(em); if (!bad.exchange(true)) firstErr = err; }
+        p.deferred = false;
+      }
+    });
+    pool.setMaxActiveThreads(prevCap == pool.threads() ? 0 : prevCap);
+    if (bad.load()) { error = firstErr; return false; }
     return true;
   }
 
@@ -180,24 +244,10 @@ private:
         if (keepArrays || count <= 16) {
           size_t arrBytes = 0;
           if (!checkedMul(static_cast<size_t>(count), 4u, arrBytes) || !chargeBytes(arrBytes)) return false;
-          const u8* src = &d_[pos];
-          std::vector<u8> inflated;
-          if (enc == 1) {
-            std::string err;
-            if (!zlibDecompress(src, static_cast<size_t>(clen), inflated, static_cast<size_t>(raw), &err) || inflated.size() != raw) { error = "FBX: array comprimido invalido (" + err + ")"; return false; }
-            src = inflated.data();
-          }
-          if (p.type == 'f' || p.type == 'd') p.ad.reserve(static_cast<size_t>(count));
-          else p.ai.reserve(static_cast<size_t>(count));
-          for (u64 k = 0; k < count; ++k) {
-            const u8* e = src + k * es;
-            switch (p.type) {
-              case 'f': { f32 v; std::memcpy(&v, e, 4); p.ad.push_back(v); break; }
-              case 'd': { f64 v; std::memcpy(&v, e, 8); p.ad.push_back(static_cast<f32>(v)); break; }
-              case 'i': { int32_t v; std::memcpy(&v, e, 4); p.ai.push_back(v); break; }
-              case 'l': { int64_t v; std::memcpy(&v, e, 8); p.ai.push_back(static_cast<i32>(std::clamp<i64>(v, std::numeric_limits<i32>::min(), std::numeric_limits<i32>::max()))); break; }
-              default: p.ai.push_back(static_cast<i32>(*e)); break;
-            }
+          if (keepArrays && count > 1024) { // grande: decodifica em paralelo em finishArrays()
+            p.deferred = true; p.zOff = pos; p.zLen = static_cast<size_t>(stored); p.cnt = static_cast<size_t>(count); p.enc = static_cast<u32>(enc);
+          } else if (!decodeArray(d_, p, pos, static_cast<size_t>(stored), static_cast<size_t>(count), static_cast<u32>(enc), error)) {
+            return false;
           }
         }
         pos += static_cast<size_t>(stored);
@@ -262,9 +312,13 @@ inline ImportResult importFbx(const std::vector<u8>& bytes, const ImportOptions&
   using namespace fbx_detail;
   if (bytes.size() >= 5 && std::memcmp(bytes.data(), "; FBX", 5) == 0)
     return failure("FBX em formato ASCII nao e suportado; exporte como FBX binario");
+  const auto tA = std::chrono::steady_clock::now();
+  auto msSince = [](std::chrono::steady_clock::time_point t) { return static_cast<long long>(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count()); };
   Node root;
   Parser parser(bytes, opt);
   if (!parser.parse(root)) return failure(parser.error);
+  const long long msParse = msSince(tA);
+  const auto tB = std::chrono::steady_clock::now();
   ImportResult res;
   res.model.format = "FBX";
   ModelData& md = res.model;
@@ -389,6 +443,8 @@ inline ImportResult importFbx(const std::vector<u8>& bytes, const ImportOptions&
   for (i64 r : rootIds) if (!addNode(addNode, r, -1, 0)) return failure("FBX: hierarquia de modelos profunda demais ou com ciclo", code::kImportLimit);
   if (nodeOf.size() != models.size()) md.warnings.push_back("modelos em ciclo de hierarquia ignorados");
 
+  const long long msGraph = msSince(tB);
+  const auto tC = std::chrono::steady_clock::now();
   // Cache de geometrias ja parseadas por id FBX para compartilhar tool::Mesh entre nos instanciados.
   struct CachedFbxPart { int slotKey = 0; std::shared_ptr<const Mesh> mesh; };
   std::unordered_map<i64, std::vector<CachedFbxPart>> geomCache;
@@ -565,6 +621,7 @@ inline ImportResult importFbx(const std::vector<u8>& bytes, const ImportOptions&
       }
     }
   }
+  logInfo("FBX fases: parse " + std::to_string(msParse) + " ms (inclui zlib+conversao em paralelo), objetos/hierarquia " + std::to_string(msGraph) + " ms, conversao de malhas " + std::to_string(msSince(tC)) + " ms");
   const bool hasAnim = root.child("Takes") || objects->child("AnimationStack");
   root = Node{};
   if (md.parts.empty()) return failure("o arquivo FBX nao tem malhas");

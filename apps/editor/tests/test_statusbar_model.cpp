@@ -122,9 +122,27 @@ void TestTranslatorIsUsedForLabels() {
   CHECK(model.segments()[2].text == "cena: Main");
 }
 
+// Q-198: a bolinha do FPS segue os limites (>= 55 bom, >= 30 atencao, abaixo ruim; sem tempo de quadro: nenhuma).
+void TestFpsDotThresholds() {
+  current = "TestFpsDotThresholds";
+  CHECK(DotForFps(100.0) == Dot::Good);
+  CHECK(DotForFps(55.0) == Dot::Good);
+  CHECK(DotForFps(54.9) == Dot::Warn);
+  CHECK(DotForFps(30.0) == Dot::Warn);
+  CHECK(DotForFps(29.9) == Dot::Bad);
+  CHECK(DotForFps(0.0) == Dot::None);
+  StatusBarModel model;
+  Info info = SampleInfo();
+  info.frameMs = 40.0;   // 25 FPS
+  model.refresh(0.0, info, Identity);
+  CHECK(model.segments()[1].dot == Dot::Bad);
+  CHECK(model.segments()[0].dot == Dot::None);
+}
+
 }  // namespace
 
 int main() {
+  TestFpsDotThresholds();
   TestSegmentsInOrderWithText();
   TestFpsIsZeroWithoutFrameTime();
   TestErrorsUseErrorTone();

@@ -6,6 +6,8 @@
 
 #include "sui_panel.hpp"
 #include "statusbar_model.hpp"
+#include "theme_colors.hpp"
+#include "ui_style.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -23,7 +25,11 @@ class StatusBarPanel {
   // Desenha a faixa de `barHeight` px no pe de uma janela `windowW` x `windowH`. Retorna false so em falha do SDL.
   bool draw(SDL_Renderer* renderer, const Info& info, Translate tr, double nowSec, float windowW, float windowH, float barHeight) {
     theme_ = sui::Theme{};   // cores da paleta em uso (Configuracoes > Appearance)
-    if (model_.refresh(nowSec, info, tr) || windowW != builtWidth_ || barHeight != builtHeight_) rebuild(windowW, barHeight);
+    const unsigned long long sig = theme_colors::Signature();   // tema novo: refaz as cores do desenho em cache
+    if (model_.refresh(nowSec, info, tr) || windowW != builtWidth_ || barHeight != builtHeight_ || sig != themeSig_) {
+      themeSig_ = sig;
+      rebuild(windowW, barHeight);
+    }
     const sui::Box bar{0.f, windowH - barHeight, windowW, barHeight};
 
     std::vector<SR::UIRenderItem> items;
@@ -46,14 +52,27 @@ class StatusBarPanel {
     builtHeight_ = barHeight;
     const float fontSize = kFontSize;
     const float textY = (barHeight - canvas_.lineHeight(fontSize)) * 0.5f;
+    const theme_colors::Colors tc = theme_colors::Active();
+    const SU::Vec4 hairline = sui::PaletteColor(tc.hairline);
+    canvas_.addSolid(0.f, 0.f, windowW, 1.f, hairline, 0.2f);   // filete de cima: separa a barra do dock
     float x = kPad;
     bool first = true;
     for (const Segment& segment : model_.segments()) {
       if (!first) {
-        canvas_.addSolid(x, kSeparatorInset, 1.f, barHeight - 2.f * kSeparatorInset, theme_.divider, 0.2f);
+        canvas_.addSolid(x, kSeparatorInset, 1.f, barHeight - 2.f * kSeparatorInset, hairline, 0.2f);
         x += kSeparatorGap;
       }
       first = false;
+      if (segment.dot != Dot::None) {   // bolinha viva (FPS): cor do semaforo do tema
+        const palette::Rgb& c = segment.dot == Dot::Good ? tc.good : segment.dot == Dot::Warn ? tc.warn : tc.bad;
+        canvas_.addSolid(x, (barHeight - kDotSize) * 0.5f, kDotSize, kDotSize, sui::PaletteColor(c), 0.3f, kDotSize * 0.5f);
+        x += kDotSize + kDotGap;
+        // Slot de largura fixa (o maior valor esperado): o texto seguinte nao treme quando o FPS muda de digitos.
+        const float slot = canvas_.layout("888 FPS", fontSize).size.x;
+        const float w = canvas_.addText(x, textY, segment.text, fontSize, colorOf(segment.tone), windowW * 0.5f);
+        x += std::max(w, slot);
+        continue;
+      }
       x += canvas_.addText(x, textY, segment.text, fontSize, colorOf(segment.tone), windowW * 0.5f);
     }
     canvas_.addText(windowW - kPad, textY, model_.language(), fontSize, theme_.textDim, windowW * 0.25f, true);
@@ -68,8 +87,10 @@ class StatusBarPanel {
     return theme_.text;
   }
 
-  static constexpr float kFontSize = 12.f;
-  static constexpr float kPad = 10.f;
+  static constexpr float kFontSize = ui_type::kBody;
+  static constexpr float kPad = 12.f;
+  static constexpr float kDotSize = 8.f;   // bolinha de estado do FPS
+  static constexpr float kDotGap = 6.f;
   static constexpr float kSeparatorGap = 12.f;
   static constexpr float kSeparatorInset = 4.f;
 
@@ -80,6 +101,7 @@ class StatusBarPanel {
   SR::RenderExtractor extractor_;
   SR::FramePacket packet_;
   std::uint64_t frameId_ = 0;
+  unsigned long long themeSig_ = 0;
   float builtWidth_ = -1.f;
   float builtHeight_ = -1.f;
 };

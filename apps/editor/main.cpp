@@ -2117,7 +2117,9 @@ void drawSceneSui(Editor& ed, SDL_Renderer* sdl) {
   sceneKeysAndNavigation(ed, gScenePanel->hovered() && !coveredByWindow, cam, img);
   if (gScenePanel->hovered() && !coveredByWindow) ed.rtFocusView = 0;   // RT so na vista em foco (editor_state.hpp rtViewShouldTrace)
   int tw = 0, th = 0;
-  editor::sui::ViewImage tex = updateSceneTexture(ed, sdl, cam, std::clamp(static_cast<int>(img.w), 64, 1920), std::clamp(static_cast<int>(img.h), 64, 1080), tw, th);
+  int vw = std::clamp(static_cast<int>(img.w), 64, 1920), vh = std::clamp(static_cast<int>(img.h), 64, 1080);
+  if (ed.viewPolicyViews > 0) editor::viewBudgetSize(ed.viewPolicyViews, img.w, img.h, vw, vh);   // tamanho interno fixo; o picking usa o retangulo do painel (img), nao este
+  editor::sui::ViewImage tex = updateSceneTexture(ed, sdl, cam, vw, vh, tw, th);
   buildSceneValues(ed, cam, img, tex, tw, th);
 }
 
@@ -2148,7 +2150,8 @@ void buildGameCell(Editor& ed, SDL_Renderer* sdl, std::size_t i, tool::Entity e,
   auto* t = ed.scene.world().get<ed_::Transform>(e);
   auto* c = ed.scene.world().get<ed_::CameraComp>(e);
   if (!t || !c) return;
-  const int w = std::clamp(static_cast<int>(cell.w), 32, 1920), h = std::clamp(static_cast<int>(cell.h), 32, 1080);
+  int w = std::clamp(static_cast<int>(cell.w), 32, 1920), h = std::clamp(static_cast<int>(cell.h), 32, 1080);
+  if (ed.viewPolicyViews > 0) editor::viewBudgetSize(ed.viewPolicyViews, cell.w, cell.h, w, h);   // idem Scene: tamanho interno por contagem de vistas
   const float scaleNow = ed.renderScaleNow();   // escala efetiva (ver updateSceneTexture)
   int rw = std::max(32, static_cast<int>(static_cast<float>(w) * scaleNow));
   int rh = std::max(18, static_cast<int>(static_cast<float>(h) * scaleNow));
@@ -3325,6 +3328,8 @@ struct TooltipLayer {
         canvas.clear();
         canvas.setFontScale(editor::ui_style::textScale());
         canvas.setTextZ(0.99f);
+        // Q-198: rotulos cortados com "..." (Canvas::addTextTip) viram alvos do mesmo balao, com o texto inteiro.
+        editor::tooltip::overflow().flush([&](float x, float y, float rw, float rh, const char* t) { tip.target(x, y, rw, rh, t); });
         tip.draw(canvas, w, h);
         if (extra) extra->draw(canvas, w, h);
         if (!tip.visible() && !(extra && extra->visible())) return true;   // nada a desenhar neste quadro
@@ -4914,6 +4919,9 @@ void enterProjectRoot() {
 // O relatorio vai para stderr e para crash_report.txt, na pasta de trabalho.
 static int runEditorMain(int argc, char** argv);
 
+static const auto gProcT0 = std::chrono::steady_clock::now();   // Q-197: relogio da abertura (ms desde o inicio do processo)
+static long long procMs() { return static_cast<long long>(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gProcT0).count()); }
+
 int main(int argc, char** argv) {
   try {
     return runEditorMain(argc, argv);
@@ -5081,7 +5089,7 @@ static int runEditorMain(int argc, char** argv) {
     ed.requestFrame();   // linha nova no Console: o proximo quadro a mostra (log pode vir de outra thread)
     std::fprintf(l >= tool::LogLevel::Warn ? stderr : stdout, "[%s] %.*s\n", tool::toString(l), static_cast<int>(m.size()), m.data());
   });
-  tool::logInfo("Editor started.");
+  tool::logInfo("Editor started. t=" + std::to_string(procMs()) + " ms");
   // Primeira execucao (nada salvo e sem --api): antes o padrao era o renderizador de CPU, e quem instalava a engine num PC
   // forte rodava tudo no processador sem saber (export do "PC do Lucas", 2026-11-28: API Software, 80% do quadro em
   // rasterizacao de CPU). Agora tenta a GPU na ordem Vulkan -> Direct3D 12 -> OpenGL; so cai na CPU se as tres falharem.
@@ -5100,7 +5108,7 @@ static int runEditorMain(int argc, char** argv) {
   if ((startApi > 0 || autoApi) && !uiGpuWanted) applyStartApi();
   tool::logInfo("Graphics API: " + ed.apiStatus);
   // Diagnostico do ray tracing por GPU: mostra se o dispositivo em uso reconhece DXR / ray query (so informativo).
-  if (ed.gpuDev) tool::logInfo(std::string("GPU ray tracing: ") + (ed.gpuDev->supportsRayTracing() ? "available" : "not available"));
+  if (ed.gpuDev) tool::logInfo(std::string("GPU ray tracing: ") + (ed.gpuDev->supportsRayTracing() ? "available" : "not available") + " t=" + std::to_string(procMs()) + " ms");
 
   // projeto: cria Project/Assets e Project/Scenes; abre a ultima cena (ou cria "Main" na primeira vez)
   // Projeto: --project <pasta> abre direto; senao (uso normal) a janela de inicio pede nome, autor e pasta.
@@ -5176,7 +5184,7 @@ static int runEditorMain(int argc, char** argv) {
   };
   auto loadStep = [&](const char* what) {
     const auto now = std::chrono::steady_clock::now();
-    if (what) tool::logInfo(std::string("Startup: ") + what + " (previous step took " + std::to_string(static_cast<long long>(std::chrono::duration<double, std::milli>(now - loadClock).count())) + " ms)");
+    if (what) tool::logInfo(std::string("Startup: ") + what + " (previous step took " + std::to_string(static_cast<long long>(std::chrono::duration<double, std::milli>(now - loadClock).count())) + " ms, t=" + std::to_string(procMs()) + " ms)");
     loadClock = now;
     if (!window || headless) return;
     SDL_SetWindowTitle(window, what ? (std::string("ToolEngine Editor - loading: ") + what + "...").c_str() : (ed.projSettings.projectName.empty() ? loadTitle : "ToolEngine Editor - " + ed.projSettings.projectName).c_str());
@@ -5206,6 +5214,7 @@ static int runEditorMain(int argc, char** argv) {
   }
   ed.applyProjectModeDefaults();
   loadStep(nullptr);   // fim da abertura: restaura o titulo
+  tool::logInfo("Startup: abertura pronta t=" + std::to_string(procMs()) + " ms");
   ed.loadProgress = nullptr;   // o lambda vive so neste escopo
   // --preset N (so para teste visual): aplica o preset grafico a cena que acabou de abrir. Nao grava nada.
   if (bo.graphicsPreset >= 0) {
@@ -5562,6 +5571,8 @@ static int runEditorMain(int argc, char** argv) {
       lastTipNs = nowNs;
       tipLayer->tip.beginFrame(tmx, tmy, tdt);
       if (down || (menuPanel && menuPanel->popupOpen())) tipLayer->tip.suppress();
+      // Q-198: sobre um rotulo cortado o balao precisa de quadros ate o atraso passar (sem eventos o editor nao redesenha).
+      if (editor::tooltip::overflow().hovering(tmx, tmy) && tipLayer->tip.stillSeconds() < editor::tooltip::kDelay) ed.requestFrame();
     }
     namespace pr = editor::panel_router;
     if (menuPanel) {
@@ -5939,6 +5950,8 @@ static int runEditorMain(int argc, char** argv) {
       }
       // Com a Game aquecendo, a contagem inclui as vistas dela: cada vista fica com a propria copia e a Scene nao perde a imagem.
       ed.active3dViews = (sceneVis ? 1 : 0) + (gameVis || warmGame ? gameViews : 0) + (meshVis ? 1 : 0);
+      // Politica de resolucao so conta Scene+Game visiveis (o aquecimento nao entra: nao muda o tamanho da Scene).
+      ed.viewPolicyViews = (sceneVis ? 1 : 0) + (gameVis ? gameViews : 0);
       const bool benchNeedPixels = bench && (editor::devFlags().benchImgHash || !editor::devFlags().benchImgDump.empty());
       ed.needViewPixels = benchNeedPixels;
       ed.skipGpuReadback = bench && !benchNeedPixels;
@@ -6555,6 +6568,11 @@ static int runEditorMain(int argc, char** argv) {
       }
     }
     if (!gamepadStarted) { gamepadStarted = true; if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) tool::logWarn(std::string("SDL gamepad: ") + SDL_GetError()); }
+    { // Q-197: tempo de parede dos 60 primeiros quadros depois da abertura (mostra o trabalho de GPU/CPU que cai nos primeiros quadros)
+      static std::string firstFrames; static const auto tOpen = std::chrono::steady_clock::now();
+      if (frame < 60) firstFrames += (frame ? " " : "") + std::to_string(static_cast<int>((SDL_GetTicksNS() - frameStart) / 1000000ull));
+      if (frame == 59 || (maxFrames > 0 && frame + 1 >= maxFrames && frame < 59)) tool::logInfo("Startup: ms dos primeiros " + std::to_string(frame + 1) + " quadros: " + firstFrames + " (desde o laco: " + std::to_string(static_cast<long long>(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tOpen).count())) + " ms)");
+    }
     ++frame; if (maxFrames > 0 && frame >= maxFrames) quit = true;
     if (bench && consoleScript.empty()) {   // com --console-script quem mede sao os comandos perf.*
       bool armed = false;
@@ -6629,6 +6647,7 @@ static int runEditorMain(int argc, char** argv) {
       }
     }
   }
+  tool::logInfo("Startup: laco terminou t=" + std::to_string(procMs()) + " ms");
   if (!headless && !playerMode) { ed.saveScene(); saveSettings(ed); ed.themeDirty = ed.langDirty = ed.settingsDirty = false; } // ao sair, grava a cena e as configuracoes (nunca no jogo exportado)
   ed.stopPlay();
   tool::Logger::get().setSink(nullptr);
@@ -6649,7 +6668,7 @@ static int runEditorMain(int argc, char** argv) {
   if (dummyRenderer) SDL_DestroyRenderer(dummyRenderer);
   if (dummySurface) SDL_DestroySurface(dummySurface);
   SDL_DestroyWindow(window); SDL_Quit();
-  std::printf("editor exited after %d frames\n", frame);
+  std::printf("editor exited after %d frames (t=%lld ms)\n", frame, procMs());
   {
     const auto calls = editor::sui::SpriteUiDrawCalls();
     std::printf("SpriteUI: %llu SDL_RenderGeometry no total, %.1f por quadro\n", static_cast<unsigned long long>(calls),

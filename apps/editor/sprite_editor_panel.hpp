@@ -29,6 +29,7 @@
 #include "view_painter.hpp"
 #include "view_shapes.hpp"
 #include "window_frame.hpp"
+#include "window_help_icon.hpp"
 
 #include "SpriteUi/Elements/Image.hpp"
 #include "SpriteUi/Rendering/DrawList.hpp"
@@ -996,7 +997,8 @@ private:
     const ToolEngine::SpriteUi::Rect grip = frame_.gripRect();
     const ToolEngine::SpriteUi::Rect help = frame_.helpRect();
     const vm::Pixel hc{help.position.x + help.size.x * 0.5f, help.position.y + help.size.y * 0.5f};
-    out.circleFilled(hc, help.size.x * 0.5f, pf_.colors.accent);
+    const editor::palette::Rgb hb = editor::window_help_icon::BubbleRgb(help);
+    out.circleFilled(hc, help.size.x * 0.5f, view::rgbaF(hb.r, hb.g, hb.b, 1.f));
     out.text({hc.x, hc.y - kFont * 0.62f}, "?", kFont, pf_.colors.text, true);
     const float tx = frame_.titleTextX();
     const float ty = head.position.y + (head.size.y - kTitleFont) * 0.5f;

@@ -156,10 +156,12 @@ inline DrawStats drawStatsDelta(const DrawStats& after, const DrawStats& before)
 }
 
 // Lista de comandos gravavel; o backend a executa. Mantida simples de proposito.
+inline constexpr f32 kDepthLoad = -1.f;   // valor de clearDepthVal que preserva o depth
 class ICommandList {
 public:
   // Destrutor virtual: a lista e destruida pela interface.
   virtual ~ICommandList() = default;
+  // clearDepthVal < 0 (kDepthLoad) NAO limpa a profundidade: o passe reaproveita o depth ja gravado (prepasso).
   // Abre a lista limpando o alvo com a cor (r, g, b, a) e profundidade `clearDepthVal` (0.0 para Reversed-Z). Depth pode ser nulo.
   virtual void begin(TextureId target, TextureId depth, f32 r, f32 g, f32 b, f32 a, f32 clearDepthVal = 1.f) = 0; // depth pode ser nulo
   // Troca o alvo sem limpar nada (para passes que reaproveitam a profundidade). depth pode ser nulo.
@@ -286,7 +288,7 @@ public:
   // Sem isso, o Present do Diligent espera o vsync sempre: em 60 Hz, qualquer quadro acima de 16,7 ms cai para 30 FPS.
   virtual void setPresentVsync(bool) {}
   // Partes do ultimo present(), em ms: enviar os comandos, trocar a imagem da janela e esperar a GPU terminar o quadro N-2.
-  struct PresentTimes { double flush = 0, swap = 0, gpuWait = 0; };
+  struct PresentTimes { double flush = 0, swap = 0, gpuWait = 0, finish = 0; };   // finish = FinishFrame + liberar recursos + ler consultas de GPU
   virtual PresentTimes presentTimes() const { return {}; }
   // Backbuffer da janela (nulo se o dispositivo for offscreen) e leitura de textura para a CPU (RGBA8, origem no topo-esquerdo).
   virtual TextureId backbuffer() { return kNullHandle; }
@@ -352,6 +354,11 @@ public:
   virtual double gpuZoneMs(const char* /*name*/) const { return 0.0; }
   // Todas as zonas do ultimo quadro resolvido, na ordem em que apareceram (para o profiler).
   virtual std::vector<std::pair<std::string, double>> gpuZones() const { return {}; }
+  // Tempo de GPU do quadro INTEIRO (do beginFrame ate o fim da fila, antes do Present), em ms, mesma defasagem das zonas.
+  // NAO entra em gpuZones() (senao somaria em dobro); cobertura = soma das zonas / gpuFrameMs().
+  virtual double gpuFrameMs() const { return 0.0; }
+  // Ociosidade da GPU entre o fim do quadro anterior e o inicio deste (ms, mesmo atraso): >0 = a GPU esperou a CPU entregar trabalho.
+  virtual double gpuIdleMs() const { return 0.0; }
 };
 
 // Tamanho do "dynamic heap" do Vulkan (MiB). O Diligent usa 8 MB por padrao, pequeno demais para os buffers

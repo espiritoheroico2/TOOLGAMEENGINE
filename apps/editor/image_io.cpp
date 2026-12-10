@@ -135,7 +135,9 @@ bool loadImageFile(const std::string& path, tool::Texture& out, std::string* err
   if (ec || sz == 0 || sz > kMaxFileBytes) { if (err) *err = "image file missing or too large"; return false; }
   std::ifstream f(path, std::ios::binary);
   if (!f) { if (err) *err = "cannot open image"; return false; }
-  std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  std::string bytes(static_cast<size_t>(sz), '\0');   // uma leitura so (o iterador de caracteres custava ~10x mais em texturas de dezenas de MB)
+  f.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+  bytes.resize(static_cast<size_t>(f.gcount()));
   // Suporte nativo a texturas comprimidas .ntbc (versao 1 = BC1, versao 2 = BC4; ver ntbc_import.hpp).
   if (bytes.size() >= 16 && bytes[0] == 'N' && bytes[1] == 'T' && bytes[2] == 'B' && bytes[3] == 'C') {
     const std::vector<tool::u8> raw(bytes.begin(), bytes.end());

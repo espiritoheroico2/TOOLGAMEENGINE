@@ -10,6 +10,7 @@
 #include "view_painter.hpp"
 #include "view_shapes.hpp"
 #include "window_frame.hpp"
+#include "window_help_icon.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -26,7 +27,7 @@ namespace Wd = ToolEngine::SpriteUi::Widgets;
 namespace SR = ToolEngine::SpriteUi::Rendering;
 
 inline constexpr float kFont = 12.f;
-inline constexpr float kTitleFont = 12.f;
+inline constexpr float kTitleFont = editor::ui_type::kTitle;
 inline constexpr float kHeaderH = 30.f;     // altura padrao do cabecalho da moldura (window_frame::Frame)
 inline constexpr float kBodySlack = 8.f;    // folga das bordas da moldura em volta do corpo
 
@@ -143,7 +144,8 @@ class Chrome {
     const SU::Rect grip = frame_.gripRect();
     const SU::Rect help = frame_.helpRect();
     const view::Pixel hc{help.position.x + help.size.x * 0.5f, help.position.y + help.size.y * 0.5f};
-    out.circleFilled(hc, help.size.x * 0.5f, bubble_);
+    const editor::palette::Rgb hb = editor::window_help_icon::BubbleRgb(help);
+    out.circleFilled(hc, help.size.x * 0.5f, view::rgbaF(hb.r, hb.g, hb.b, 1.f));
     out.text({hc.x, hc.y - editor::ui_style::uiFont(kFont) * 0.62f}, "?", editor::ui_style::uiFont(kFont), titleText_, true);   // texto ancorado no topo
     const float tx = frame_.titleTextX();
     const float ty = head.position.y + (head.size.y - editor::ui_style::uiFont(kTitleFont)) * 0.5f;

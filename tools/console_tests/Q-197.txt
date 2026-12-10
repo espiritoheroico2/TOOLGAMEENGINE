@@ -1,0 +1,12 @@
+# Q-197: abertura do editor mais rapida (cache de modelo + paralelismo).
+# 1) Abertura fria: apagar a pasta de cache e abrir (o log mostra "cache de modelo gravado"):
+#      rmdir /s /q "%LOCALAPPDATA%\Temp\mj2_rt\Assets\Bistro_v5_2\.cache"
+#      ToolEditor.exe --project "%LOCALAPPDATA%\Temp\mj2_rt" --scene teste --api d3d12 --console-server
+# 2) Fechar e abrir de novo (abertura quente): o log mostra "modelo do cache: ... (cache lido em N ms)".
+# 3) Tempo total: ToolEditor.exe --project "%LOCALAPPDATA%\Temp\mj2_rt" --scene teste --api d3d12 --ui-gpu --frames 1
+#    (linhas "[INFO] Startup: ..." e "editor exited after 1 frames (t=N ms)"); repetir com --api vulkan.
+# Com o editor visivel (--console-server), rodar cada linha com:
+#   python tools/console_client.py --project "%LOCALAPPDATA%\Temp\mj2_rt" "<linha>"
+# Esperado: mesma cena (1477 entidades) nos dois casos; fps normal depois dos primeiros quadros.
+perf.snapshot 300
+perf.snapshot 300

@@ -30,6 +30,11 @@
 #include "view_painter.hpp"
 #include "view_shapes.hpp"
 #include "window_frame.hpp"
+#include "keycap.hpp"
+#include "overflow_tips.hpp"
+#include "ui_anim_color.hpp"
+#include "ui_style.hpp"
+#include "window_help_icon.hpp"
 
 #include "SpriteUi/Elements/Image.hpp"
 #include "SpriteUi/Rendering/DrawList.hpp"
@@ -59,16 +64,17 @@ namespace SR = ToolEngine::SpriteUi::Rendering;
 namespace Wd = ToolEngine::SpriteUi::Widgets;
 namespace Elm = ToolEngine::SpriteUi::Elements;
 
-inline constexpr float kToolbarH = 30.f;
+// Q-198: escala do editor (ui_style.hpp, ui_type): barra 32, botao 24, fonte 12, grade de 4 px.
+inline constexpr float kToolbarH = editor::ui_type::kBarH;
 inline constexpr float kPad = sui::kPanelPadding;
-inline constexpr float kFont = 12.f;
-inline constexpr float kTitleFont = 12.f;   // titulo da janela (negrito por duas passadas)
-inline constexpr float kBtnH = 22.f;
-inline constexpr float kFloatH = 28.f;
-inline constexpr float kFloatMargin = 10.f;
+inline constexpr float kFont = editor::ui_type::kBody;
+inline constexpr float kTitleFont = editor::ui_type::kTitle;   // titulo da janela (negrito por duas passadas)
+inline constexpr float kBtnH = editor::ui_type::kControlH;
+inline constexpr float kFloatH = editor::ui_type::kBarH;
+inline constexpr float kFloatMargin = 12.f;
 inline constexpr float kSliderW = 110.f;
-inline constexpr float kRowH = 22.f;
-inline constexpr float kSepH = 7.f;
+inline constexpr float kRowH = 24.f;
+inline constexpr float kSepH = 8.f;
 inline constexpr float kMenuW = 210.f;
 inline constexpr float kClickSlop = 4.f;   // botao direito sem arrastar (px): abre o menu de contexto
 inline constexpr std::uint32_t kSceneSlot = 0;   // slot de textura da cena (SpriteUiSdlRenderer::setView)
@@ -81,6 +87,7 @@ inline view::Color kButtonOn = view::Rgba(51, 92, 133);
 inline view::Color kText = view::Rgba(233, 234, 238);
 inline view::Color kTextDim = view::Rgba(143, 144, 153);
 inline view::Color kAccent = view::Rgba(64, 102, 178);
+inline view::Color kOnText = view::Rgba(150, 190, 255);   // texto de botao ligado (toggleOnText): o destaque vai no texto, nao no fundo
 inline view::Color kField = view::Rgba(20, 24, 32);
 inline view::Color kMenuFill = view::Rgba(12, 16, 24, 250);
 inline view::Color kFloatFill = view::Rgba(14, 19, 28, 230);
@@ -90,9 +97,10 @@ inline void refreshPalette() {
   const editor::theme_colors::Colors t = editor::theme_colors::Active();
   auto c = [](const editor::palette::Rgb& x) { return view::rgbaF(x.r, x.g, x.b, x.a); };
   kPanelFill = c(editor::theme_colors::WithAlpha(t.panel, 250.f / 255.f));
-  kPanelEdge = c(t.border);
+  kPanelEdge = c(t.hairline);   // Q-198: contorno calmo
   kButtonFill = c(t.btn);
-  kButtonOn = c(t.btnOn);
+  kButtonOn = c(t.toggleOn);    // Q-198: ligado = degrau de superficie; o destaque vai no texto (kOnText)
+  kOnText = c(t.toggleOnText);
   kText = c(t.text);
   kTextDim = c(t.textDim);
   kAccent = c(t.accent);
@@ -435,7 +443,8 @@ private:
     const SU::Rect grip = frame_.gripRect();
     const SU::Rect help = frame_.helpRect();
     const vm::Pixel hc{help.position.x + help.size.x * 0.5f, help.position.y + help.size.y * 0.5f};
-    out.circleFilled(hc, help.size.x * 0.5f, kAccent);
+    const editor::palette::Rgb hb = editor::window_help_icon::BubbleRgb(help);
+    out.circleFilled(hc, help.size.x * 0.5f, view::rgbaF(hb.r, hb.g, hb.b, 1.f));
     out.text({hc.x, hc.y - kFont * 0.62f}, "?", kFont, kText, true);   // texto e ancorado no topo: sobe para centralizar
     const float tx = frame_.titleTextX();
     const float ty = head.position.y + (head.size.y - kTitleFont) * 0.5f;
@@ -828,12 +837,51 @@ private:
   }
 
   // ---------- Barra de ferramentas (topo) e barra flutuante (embaixo, sobre a imagem) ----------
-  // Botao: retangulo com texto centrado; ativo (ou ligado) = cor de destaque. Largura pelo texto + margem.
-  void addButton(view::ShapeList& out, float& cursor, float y, float h, const std::string& label, Btn id, bool active, bool enabled, float pad) {
-    const float w = painter_.measure(label, kFont) + pad * 2.f;
+  // Q-198: "Move (W)" vira rotulo "Move" + tecla "W" (keycap); funciona tambem com o rotulo traduzido.
+  // A tecla e o ultimo "(...)" curto no fim do texto; sem ele, key fica vazio e label e o texto inteiro.
+  static void splitKey(const std::string& full, std::string& label, std::string& key) {
+    const std::size_t open = full.rfind(" (");
+    if (open != std::string::npos && full.back() == ')' && full.size() - open - 3 <= 5 && full.size() - open > 3) {
+      label = full.substr(0, open);
+      key = full.substr(open + 2, full.size() - open - 3);
+    } else {
+      label = full;
+      key.clear();
+    }
+  }
+
+  // Largura de um botao (a mesma conta para desenhar e para somar a barra flutuante).
+  float buttonWidth(const std::string& full, float pad) const {
+    std::string label, key;
+    splitKey(full, label, key);
+    float w = painter_.measure(label, kFont);
+    if (!key.empty()) w += 6.f + keycap::width(key, [&](const std::string& k) { return painter_.measure(k, keycap::kFont); });
+    return w + pad * 2.f;
+  }
+
+  static view::Color mixColor(view::Color a, view::Color b, float t) {
+    auto ch = [&](int s) { return static_cast<int>(static_cast<float>((a >> s) & 255u) * (1.f - t) + static_cast<float>((b >> s) & 255u) * t + 0.5f); };
+    return view::Rgba(ch(0), ch(8), ch(16), ch(24));
+  }
+
+  // Botao: fundo neutro; ligado = um degrau de superficie com texto na cor do destaque (nao preenche com o destaque).
+  // Hover e liga/desliga andam pelo mesmo ui_anim (mesma curva em todo o editor). Largura pelo texto + margem.
+  void addButton(view::ShapeList& out, float& cursor, float y, float h, const std::string& full, Btn id, bool active, bool enabled, float pad) {
+    std::string label, key;
+    splitKey(full, label, key);
+    const float w = buttonWidth(full, pad);
     const sui::Box b{cursor, y, w, h};
-    out.rectFilled({b.x, b.y}, {b.x + b.w, b.y + b.h}, active ? kButtonOn : kButtonFill, 4.f);
-    out.text({b.x + b.w * 0.5f, b.y + (b.h - kFont) * 0.5f}, label, kFont, kText, true);
+    const bool hot = enabled && b.contains(mouse_.x, mouse_.y);
+    const std::uint64_t k0 = static_cast<std::uint64_t>(id);
+    const float on = editor::uianim::level(editor::uianim::key(editor::uianim::kSceneBtn, k0, 1), active, true);
+    const float hv = editor::uianim::level(editor::uianim::key(editor::uianim::kSceneBtn, k0, 2), hot);
+    const view::Color fill = mixColor(mixColor(kButtonFill, kButtonOn, on), kText, 0.08f * hv);
+    out.rectFilled({b.x, b.y}, {b.x + b.w, b.y + b.h}, fill, 4.f);
+    const view::Color ink = !enabled ? kTextDim : mixColor(kText, kOnText, on);
+    const float tx = b.x + pad;
+    const float labelW = painter_.measure(label, kFont);
+    out.text({tx + labelW * 0.5f, b.y + (b.h - kFont) * 0.5f}, label, kFont, ink, true);
+    if (!key.empty()) keycap::draw(out, painter_, tx + labelW + 6.f, b.y + b.h * 0.5f, key);
     buttons_.push_back({b, id, enabled});
     cursor += w + 4.f;
   }
@@ -848,14 +896,26 @@ private:
       addButton(out, x, y, kBtnH, v.paused ? T("Resume") : T("Pause"), Btn::Pause, v.paused, true, 9.f);
       if (v.paused) addButton(out, x, y, kBtnH, T("Step"), Btn::Step, false, true, 9.f);
     }
-    x += 6.f;
+    x += 8.f;   // entre grupos 12 px (4 do botao + 8); dentro do grupo 4
     addButton(out, x, y, kBtnH, T("Grid"), Btn::Grid, v.showGrid, true, 9.f);
     addButton(out, x, y, kBtnH, T("Gizmos"), Btn::Gizmos, v.showGizmos, true, 9.f);
     addButton(out, x, y, kBtnH, T("Culled"), Btn::Culled, v.showCulled, true, 9.f);
     addButton(out, x, y, kBtnH, T("Post-fx"), Btn::PostFx, v.showPostFx, true, 9.f);
-    const std::string hint = v.freeFly ? T("FREE NAVIGATION: WASD move, Q/E down/up, Shift fast, wheel speed, Alt/Esc exit")
-                                       : T("right: orbit | middle: pan | wheel: zoom | Alt: free navigation | double-click in Hierarchy: focus");
-    out.text({x + 8.f, rect_.y + (kToolbarH - kFont) * 0.5f}, hint, kFont, kTextDim, false, std::max(0.f, rect_.x + rect_.w - kPad - x - 16.f));
+    // Q-198: a dica longa saiu da barra. Navegando livre ela e estado (as teclas mudam), entao fica a linha curta;
+    // no resto vira o balao de um "?" pequeno no canto direito (overflow_tips: o host mostra no hover).
+    const float right = rect_.x + rect_.w - kPad;
+    if (v.freeFly) {
+      const std::string hint = T("FREE NAVIGATION: WASD move, Q/E down/up, Shift fast, wheel speed, Alt/Esc exit");
+      out.text({x + 8.f, rect_.y + (kToolbarH - kFont) * 0.5f}, hint, kFont, kTextDim, false, std::max(0.f, right - x - 8.f - 24.f));
+    }
+    const std::string navHint = T("right: orbit | middle: pan | wheel: zoom | Alt: free navigation | double-click in Hierarchy: focus");
+    const float hs = 16.f;
+    const sui::Box hb{right - hs, rect_.y + (kToolbarH - hs) * 0.5f, hs, hs};
+    const bool hot = hb.contains(mouse_.x, mouse_.y);
+    const float k = editor::uianim::level(editor::uianim::key(editor::uianim::kSceneBtn, 99, 3), hot);
+    out.circle({hb.x + hs * 0.5f, hb.y + hs * 0.5f}, hs * 0.5f - 0.5f, mixColor(kTextDim, kText, k), 1.f);
+    out.text({hb.x + hs * 0.5f, hb.y + (hs - keycap::kFont) * 0.5f}, "?", keycap::kFont, mixColor(kTextDim, kText, k), true);
+    editor::tooltip::overflow().add(hb.x, hb.y, hb.w, hb.h, navHint);
   }
 
   // Monta a barra flutuante sobre a imagem (arrastavel), se a imagem for grande o bastante.
@@ -873,10 +933,10 @@ private:
     addButton(bar, x, by, kBtnH, T("Move (W)"), Btn::Mode0, mode == 0, true, 8.f);
     addButton(bar, x, by, kBtnH, T("Rotate (E)"), Btn::Mode1, mode == 1, true, 8.f);
     addButton(bar, x, by, kBtnH, T("Scale (R)"), Btn::Mode2, mode == 2, true, 8.f);
-    x += 4.f;
+    x += 8.f;
     addButton(bar, x, by, kBtnH, T("Magnet"), Btn::Magnet, v.snapOn, true, 8.f);
     addButton(bar, x, by, kBtnH, T("View collision shape"), Btn::Colliders, v.showColliders, true, 8.f);   // liga/desliga o desenho dos colisores
-    x += 4.f;
+    x += 8.f;
     addButton(bar, x, by, kBtnH, v.localSpace ? T("Local (Q)") : T("World (Q)"), Btn::Space, v.localSpace, true, 8.f);
     if (v.selCanvas) addButton(bar, x, by, kBtnH, T("Edit canvas"), Btn::EditCanvas, v.canvasEdit, true, 8.f);
     constexpr bool kDiv = canvas_division::kDivisionPointsEnabled;   // botoes de divisao so com a chave ligada
@@ -885,7 +945,7 @@ private:
     if (kDiv && v.selCanvas && v.canvasEdit) addButton(bar, x, by, kBtnH, T("Line"), Btn::AddLine, v.divisionLine, true, 8.f);
     if (kDiv && v.selCanvas && v.canvasEdit && v.divisionLine) addButton(bar, x, by, kBtnH, T("Dotted"), Btn::DottedLine, v.dottedLine, true, 8.f);
     if (kDiv && v.selCanvas && v.canvasEdit && v.selLine >= 0) addButton(bar, x, by, kBtnH, T("Remove line"), Btn::RemoveLine, false, true, 8.f);
-    x += 4.f;
+    x += 8.f;
     sliderBox_ = {x, y + (kFloatH - 8.f) * 0.5f, kSliderW, 8.f};
     const float t = stm::sliderFromSnapStep(v.snapStep);
     bar.rectFilled({sliderBox_.x, sliderBox_.y}, {sliderBox_.x + sliderBox_.w, sliderBox_.y + sliderBox_.h}, kField, 4.f);
@@ -896,7 +956,7 @@ private:
     bar.text({valX, y + (kFloatH - kFont) * 0.5f}, val, kFont, kText);
     x = valX + painter_.measure(val, kFont) + 10.f;
     addButton(bar, x, by, kBtnH, T("Snap to contact"), Btn::SnapContact, false, v.sel.present && !v.sel.locked, 8.f);
-    x += 4.f;
+    x += 8.f;
     addButton(bar, x, by, kBtnH, T("GameMode"), Btn::GameMode, v.gameMode, true, 8.f);
     const float right = x - 4.f + 8.f;
     floatRect_ = {x0, y, right - x0, kFloatH};
@@ -904,7 +964,7 @@ private:
     out.panel({x0, y}, {right, y + kFloatH}, 6.f, kFloatFill, kPanelEdge);
     for (int i = 0; i < 3; ++i) {
       const float gx = floatDragHandle_.x + 5.f + static_cast<float>(i) * 4.f;
-      bar.line({gx, y + 9.f}, {gx, y + 19.f}, 1.5f, kTextDim);
+      bar.line({gx, y + (kFloatH - 10.f) * 0.5f}, {gx, y + (kFloatH + 10.f) * 0.5f}, 1.5f, kTextDim);
     }
     out.append(bar);
   }
@@ -913,15 +973,15 @@ private:
   float floatingBarWidth(const Values& v) const {
     float cursor = 26.f;
     const auto addWidth = [&](const std::string& label, float pad) {
-      cursor += painter_.measure(label, kFont) + 2.f * pad + 4.f;
+      cursor += buttonWidth(label, pad) + 4.f;
     };
     addWidth(T("Move (W)"), 8.f);
     addWidth(T("Rotate (E)"), 8.f);
     addWidth(T("Scale (R)"), 8.f);
-    cursor += 4.f;
+    cursor += 8.f;
     addWidth(T("Magnet"), 8.f);
     addWidth(T("View collision shape"), 8.f);   // mesma regra do botao
-    cursor += 4.f;
+    cursor += 8.f;
     addWidth(v.localSpace ? T("Local (Q)") : T("World (Q)"), 8.f);
     if (v.selCanvas) addWidth(T("Edit canvas"), 8.f);
     constexpr bool kDiv = canvas_division::kDivisionPointsEnabled;   // mesma regra dos botoes
@@ -930,12 +990,12 @@ private:
     if (kDiv && v.selCanvas && v.canvasEdit) addWidth(T("Line"), 8.f);
     if (kDiv && v.selCanvas && v.canvasEdit && v.divisionLine) addWidth(T("Dotted"), 8.f);
     if (kDiv && v.selCanvas && v.canvasEdit && v.selLine >= 0) addWidth(T("Remove line"), 8.f);
-    cursor += 4.f + kSliderW + 6.f;
+    cursor += 8.f + kSliderW + 6.f;
     char val[32];
     std::snprintf(val, sizeof val, "%.2f m", static_cast<double>(v.snapStep));
     cursor += painter_.measure(val, kFont) + 10.f;
     addWidth(T("Snap to contact"), 8.f);
-    cursor += 4.f;
+    cursor += 8.f;
     addWidth(T("GameMode"), 8.f);
     return cursor + 4.f;
   }
@@ -964,7 +1024,8 @@ private:
       if (i == hi && enabled) out.rectFilled({x + 2.f, row + 1.f}, {x + kMenuW - 2.f, row + kRowH - 1.f}, kButtonOn, 3.f);
       out.text({x + 10.f, row + (kRowH - kFont) * 0.5f}, it.label, kFont, enabled ? kText : kTextDim);
       if (!it.shortcut.empty()) {
-        out.text({x + kMenuW - 10.f - painter_.measure(it.shortcut, kFont), row + (kRowH - kFont) * 0.5f}, it.shortcut, kFont, kTextDim);
+        const float kw = keycap::width(it.shortcut, [&](const std::string& k) { return painter_.measure(k, keycap::kFont); });
+        keycap::draw(out, painter_, x + kMenuW - 10.f - kw, row + kRowH * 0.5f, it.shortcut);   // atalho como teclas
       }
       menuRows_.push_back({{x, row, kMenuW, kRowH}, enabled});
       row += kRowH;

@@ -47,7 +47,8 @@ VSOut VSMain(PrepassVSIn i) {
   InstanceData inst = Instances[i.iid];
   float4 wp = mul(inst.world, float4(i.pos, 1.0));
   float4 vp = mul(view, wp);
-  o.clip = mul(viewProj, wp);
+  precise float4 clipP = mul(viewProj, wp);   // precise: mesma posicao no prepasso e no opaco (depth igual, early-Z)
+  o.clip = clipP;
   o.nView = mul((float3x3)view, WorldNormal((float3x3)inst.world, i.normal));
   o.depthView = -vp.z;
   o.mat = float3(inst.mat.xy, inst.mat.z);
@@ -69,7 +70,8 @@ VSOut VSMainEm(PrepassVSIn i) {
   EmInstanceData inst = EmInstances[VisIdx[i.iid]];
   float4 wp = mul(inst.world, float4(i.pos, 1.0));
   float4 vp = mul(view, wp);
-  o.clip = mul(viewProj, wp);
+  precise float4 clipP = mul(viewProj, wp);   // precise: mesma posicao no prepasso e no opaco (depth igual, early-Z)
+  o.clip = clipP;
   o.nView = mul((float3x3)view, WorldNormal((float3x3)inst.world, i.normal));
   o.depthView = -vp.z;
   // Bits de reflexo da camada ficam no texInfo.z (bits 19..20, ver packShaderInfo em entity_manager.hpp).

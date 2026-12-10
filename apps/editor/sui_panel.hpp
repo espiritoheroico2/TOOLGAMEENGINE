@@ -12,7 +12,9 @@
 #include "spriteui_host.hpp"
 #include "text_atlas_set.hpp"
 
+#include "overflow_tips.hpp"
 #include "sui_palette.hpp"
+#include "theme_colors.hpp"
 #include "SpriteUi/Rendering/DrawList.hpp"
 #include "SpriteUi/Rendering/Primitives.hpp"
 #include "SpriteUi/Rendering/RenderFlags.hpp"
@@ -61,7 +63,7 @@ struct Theme {
   SU::Vec4 textDim = PaletteColor(palette::active().textDim);
   SU::Vec4 accent = PaletteColor(palette::active().accent);
   SU::Vec4 scroll = PaletteColor(palette::active().scroll);
-  SU::Vec4 divider = PaletteColor(palette::active().border);
+  SU::Vec4 divider = PaletteColor(theme_colors::From(palette::active()).hairline);   // Q-198: divisor calmo (hairline), nao o token border
   SU::Vec4 error = PaletteColor(palette::active().error);
 };
 
@@ -153,6 +155,16 @@ class Canvas {
     return w;
   }
 
+  // Q-198: como addText, e se o texto foi cortado registra o texto inteiro como dica (overflow_tips.hpp) no
+  // retangulo desenhado. (screenX, screenY) = posicao de tela da origem deste canvas (a mesma passada a appendItems).
+  float addTextTip(float x, float y, const std::string& text, float fontSize, SU::Vec4 color, float maxWidth, float screenX,
+                   float screenY, bool alignRight = false) {
+    const float w = addText(x, y, text, fontSize, color, maxWidth, alignRight);
+    if (w > 0.f && layout(text, fontSize).size.x > maxWidth + 0.5f)
+      editor::tooltip::overflow().add(screenX + (alignRight ? x - w : x), screenY + y, w, lineHeight(fontSize), text);
+    return w;
+  }
+
   // Paragrafo quebrado por palavras dentro de `width`. Retorna a altura ocupada.
   float addParagraph(float x, float y, const std::string& text, float fontSize, SU::Vec4 color, float width) {
     LayoutPtr lay = cachedLayout(text, fontSize, Kind::Paragraph, width);
@@ -160,6 +172,10 @@ class Canvas {
     pushText(x, y, std::move(lay), color, text_.sliceFor(fontSize * fontScale_));
     return height;
   }
+
+  // Q-198: deslocamento vertical aplicado a todo texto novo (so texto, nunca os retangulos). Janelas com posicoes
+  // ajustadas a fonte maior (Settings) reaproveitam as mesmas coordenadas com a fonte da escala unica do editor.
+  void setTextDy(float dy) { textDy_ = dy; }
 
   // Z dos textos deste canvas (padrao 0.9). Um canvas de menu aberto usa um Z maior, por cima dos outros.
   void setTextZ(float z) { textZ_ = z; }
@@ -260,7 +276,7 @@ class Canvas {
     Prim p;
     p.kind = Prim::Kind::Text;
     p.x = x;
-    p.y = y;
+    p.y = y + textDy_;
     p.w = lay->size.x;
     p.h = lay->size.y;
     p.color = color;
@@ -457,6 +473,7 @@ class Canvas {
 
   const TextAtlasSet& text_;
   float textZ_ = 0.9f;
+  float textDy_ = 0.f;
   float fontScale_ = 1.f;
   mutable std::vector<std::pair<float, float>> lineHeights_;   // (tamanho, altura): uma entrada por tamanho
   mutable GenerationCache<Entry> cache_{kMaxEntries};

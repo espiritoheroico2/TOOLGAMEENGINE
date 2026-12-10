@@ -1,0 +1,20 @@
+# Q-189: protocolo de medida (qualidade maxima, sem FSR, GI LP e DXR). Mesmo editor visivel do Q-188.
+# GI Light Prism:
+preset.perf all
+settings.set tier 3
+settings.set fsr1 false
+settings.set fsr4 false
+settings.set frameGen false
+settings.set rtScale 0
+settings.set rtBackend 1
+feature.on rt.gi
+wait 90
+perf.snapshot 300
+# GI DXR:
+settings.set rtBackend 2
+wait 90
+perf.snapshot 300
+# test ecs / ecsf (N fixo = 10000), na cena Main:
+#   test ecs: 10000
+#   test ecsf: 10000
+# Tabela completa 1080p (headless, uma vez): python tools/perf_roteiro.py --baseline --project "%LOCALAPPDATA%\Temp\mj2_rt" --ecs-n 10000

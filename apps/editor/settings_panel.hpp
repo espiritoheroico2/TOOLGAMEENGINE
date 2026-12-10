@@ -118,12 +118,15 @@ struct Metrics {
     static constexpr float kLabelW = 210.f;
     static constexpr float kControlW = 280.f;
     static constexpr float kRowH = 32.f;
-    static constexpr float kRadioRowH = 27.f;
+    static constexpr float kRadioRowH = 28.f;
     static constexpr float kHeadingH = 32.f;
-    static constexpr float kTextH = 22.f;
-    static constexpr float kGap = 7.f;
-    static constexpr float kFont = 15.f;
-    static constexpr float kSmallFont = 13.f;
+    static constexpr float kTextH = 24.f;
+    static constexpr float kGap = 8.f;
+    // Q-198: escala unica (ui_type). As posicoes de texto abaixo foram ajustadas a fonte de 15 px; kTextDy centra a de 12.
+    static constexpr float kFont = editor::ui_type::kBody;
+    static constexpr float kSmallFont = editor::ui_type::kCaption;
+    static constexpr float kTitleFont = editor::ui_type::kTitle;
+    static constexpr float kTextDy = 2.f;
     static constexpr float kStepW = 26.f;     // botoes - e + dos tamanhos personalizados
     static constexpr float kValueW = 56.f;    // espaco do valor ao lado do deslizante
     static constexpr float kWheelStep = 40.f; // pixels por tique da roda do mouse
@@ -264,6 +267,9 @@ class SettingsPanel {
         strip_.setFontScale(editor::ui_style::textScale());
         canvas_.setFontScale(editor::ui_style::textScale());
         overlay_.setFontScale(editor::ui_style::textScale());
+        strip_.setTextDy(Metrics::kTextDy);
+        canvas_.setTextDy(Metrics::kTextDy);
+        overlay_.setTextDy(Metrics::kTextDy);
         dropdownStyle_.cornerRadius = Metrics::kRowH * 0.5f;   // campos de selecao sao redondos (pilula), como o resto da UI
         // Mede o conteudo, prende o deslocamento ao tamanho real e refaz o layout uma vez com ele.
         layoutSections(v);
@@ -453,7 +459,7 @@ class SettingsPanel {
         const float r = editor::ui_style::buttonRadius();
         canvas_.addSolid(Metrics::kPad - 1.f, y - 1.f, w + 2.f, Metrics::kHeaderH + 2.f, editor::uianim::mix(theme_.divider, theme_.accent, k), 0.18f, r + 1.f);
         canvas_.addSolid(Metrics::kPad, y, w, Metrics::kHeaderH, editor::uianim::mix(theme_.surface, theme_.accent, k), 0.2f, r);
-        canvas_.addText(Metrics::kPad + 10.f, y + 7.f, std::string(T(sm::kTabNames[i])), Metrics::kFont + 1.f, theme_.text,
+        canvas_.addText(Metrics::kPad + 10.f, y + 7.f, std::string(T(sm::kTabNames[i])), Metrics::kTitleFont, theme_.text,
                         w - 56.f);
         // Botao redondo de 22 px com o sinal de recolher (-) ou expandir (+): visivel e facil de acertar.
         const float cx = Metrics::kPad + w - 17.f, cy = y + Metrics::kHeaderH * 0.5f;
@@ -688,9 +694,9 @@ class SettingsPanel {
         scaleBox_ = rectOf(Metrics::kPad + labelW_ + controlW_ - Metrics::kValueW + 4.f, y, Metrics::kValueW - 4.f, Metrics::kRowH);
         drawValueBox(Elm::SliderValueText(scale_), y);
         y += Metrics::kRowH + Metrics::kGap;
-        text(Metrics::kPad, y, T("Below 1.0 renders fewer pixels (faster); above 1.0 renders more pixels (sharper, slower)."),
-             Metrics::kSmallFont, textWidth());
-        y += Metrics::kTextH + Metrics::kGap;
+        // Descricao longa: quebra em linhas (antes era cortada com "..."); a altura segue o texto.
+        y += canvas_.addParagraph(Metrics::kPad, y, T("Below 1.0 renders fewer pixels (faster); above 1.0 renders more pixels (sharper, slower)."),
+                                  Metrics::kSmallFont, theme_.textDim, textWidth()) + Metrics::kGap;
         controlRow(upscale_, y, T("Upscaling (software)"), "Filter used to enlarge the image when it is drawn bigger than it was rendered.");
         y += Metrics::kRowH + Metrics::kGap;
         if (v.fixedSize) {
@@ -721,9 +727,9 @@ class SettingsPanel {
             text(Metrics::kPad, y, *line, Metrics::kFont, textWidth());
             y += Metrics::kTextH + 2.f;
         }
-        text(Metrics::kPad, y, T("Tip: lower render scale and shadow quality first when you need more FPS."), Metrics::kSmallFont,
-             textWidth());
-        return y + Metrics::kTextH;
+        y += canvas_.addParagraph(Metrics::kPad, y, T("Tip: lower render scale and shadow quality first when you need more FPS."),
+                                  Metrics::kSmallFont, theme_.textDim, textWidth());
+        return y + Metrics::kGap;
     }
 
     [[nodiscard]] float textWidth() const { return rect_.w - 2.f * Metrics::kPad; }
@@ -799,7 +805,7 @@ class SettingsPanel {
 
     // Titulo de secao dentro do conteudo.
     void heading(float y, const char* title) {
-        canvas_.addText(Metrics::kPad, y + 4.f, title, Metrics::kFont + 1.f, headingColor_, textWidth());
+        canvas_.addText(Metrics::kPad, y + 4.f, title, Metrics::kTitleFont, headingColor_, textWidth());
     }
 
     // Texto simples no canvas (ignora texto vazio).
@@ -833,7 +839,11 @@ class SettingsPanel {
         const std::size_t sel = dd.control.selectedIndex;
         if (sel >= dd.control.options.size()) return;
         const SU::Rect r = dd.border;
-        text(r.position.x + 8.f, r.position.y + 6.f, dd.control.options[sel], Metrics::kFont, r.size.x - 24.f);
+        // Opcao longa ("Match window size...") ganha a dica com o texto inteiro, se a caixa esta na area visivel.
+        if (r.position.y >= 0.f && r.position.y + r.size.y <= rect_.h)
+            canvas_.addTextTip(r.position.x + 8.f, r.position.y + 6.f, dd.control.options[sel], Metrics::kFont, theme_.text, r.size.x - 24.f, rect_.x, rect_.y + Metrics::kTextDy);
+        else
+            text(r.position.x + 8.f, r.position.y + 6.f, dd.control.options[sel], Metrics::kFont, r.size.x - 24.f);
     }
 
     // Rotulo de cada opcao do radio (o elemento so desenha o circulo).
@@ -1072,7 +1082,7 @@ class SettingsPanel {
         const SU::Vec4 ink = row.enabled ? theme_.text : theme_.textDim;
         switch (row.kind) {
             case RowKind::Heading:   // o titulo usa a cor e o tamanho dos titulos (a fonte nao tem negrito)
-                canvas_.addText(Metrics::kPad, y + 4.f, row.label, Metrics::kFont + 1.f, headingColor_, textWidth());
+                canvas_.addText(Metrics::kPad, y + 4.f, row.label, Metrics::kTitleFont, headingColor_, textWidth());
                 return y + Metrics::kHeadingH;
             case RowKind::Note: {
                 if (!row.label.empty()) y += canvas_.addParagraph(Metrics::kPad, y, row.label, Metrics::kFont, ink, textWidth()) + Metrics::kGap;

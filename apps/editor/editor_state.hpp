@@ -67,8 +67,10 @@
 #include "ui_gpu_sink.hpp"
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
+#include <cmath>
 #include <future>
 #include <cstring>
 #include <array>
@@ -85,6 +87,16 @@
 #include <vector>
 
 namespace editor {
+
+// Tamanho interno de uma vista pela quantidade de vistas na tela (Q-190): ~2,07 MP com uma, ~0,92 MP cada com duas ou mais.
+// Orcamento fixo de pixels (nao o tamanho do painel) deixa o custo previsivel; o painel so estica a imagem. Mantem a
+// proporcao do painel para nao distorcer. shortcut: proporcao limitada a 1:2..3:1, painel mais extremo estica a imagem.
+inline void viewBudgetSize(int views, float panelW, float panelH, int& w, int& h) {
+  const double px = views >= 2 ? 1280.0 * 720.0 : 1920.0 * 1080.0;
+  const double a = (panelW > 0.f && panelH > 0.f) ? std::clamp(static_cast<double>(panelW) / static_cast<double>(panelH), 0.5, 3.0) : 16.0 / 9.0;
+  h = std::max(36, static_cast<int>(std::sqrt(px / a) + 0.5)) & ~1;
+  w = std::max(64, static_cast<int>(static_cast<double>(h) * a + 0.5)) & ~1;
+}
 
 // Textura de uma vista (Scene ou Game): no caminho SDL e um SDL_Texture; com a UI desenhada pelo Diligent (ui_gpu_sink.hpp)
 // e uma textura dinamica do backend GPU. `gen` e a geracao do backend que criou `gpu`: se o backend mudou (troca de API),
@@ -912,7 +924,8 @@ struct Editor {
   bool uiGpuWanted = false;               // opt-in: TOOL_UI_GPU=1 ou --ui-gpu
   bool uiGpuActive = false;               // a UI esta no Diligent agora (a janela principal pertence ao dispositivo)
   int active3dViews = -1;                 // vistas 3D desenhadas neste quadro (main.cpp, depois do dock); -1 = nao informado
-  const void* gpuOutOwner = nullptr;      // ViewTex cuja imagem esta em gpu.out_ (zero-copy); outra vista desenhada a invalida
+  int viewPolicyViews = 0;                // vistas Scene+Game na tela para a politica de resolucao (viewBudgetSize); 0 = legado (tamanho do painel)
+  const void* gpuOutOwner = nullptr;     // ViewTex cuja imagem esta em gpu.out_ (zero-copy); outra vista desenhada a invalida
   // Com a cena parada a vista reusa a imagem anterior. No zero-copy ela mora em gpu.out_, que outra vista pode ter sobrescrito
   // (trocar de aba Scene/Game): ai precisa desenhar de novo.
   // Com mais de uma vista no quadro, a outra vai sobrescrever gpu.out_ logo depois: tambem precisa desenhar (com leitura).
@@ -1169,13 +1182,17 @@ struct Editor {
     }
     std::string err;
     info.gpuTimers = devFlags().gpuTimers; // tempo de GPU por passe (docs/planos/33_TEMPO_GPU.md)
+    const auto tDev0 = std::chrono::steady_clock::now();
+    auto devMs = [&] { return std::to_string(static_cast<long long>(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tDev0).count())); };
     gpuDev = tool::rhi::createDiligentDevice(info, &err);
+    tool::logInfo("Startup: dispositivo grafico criado em " + devMs() + " ms");
     gpu.setLazyRt(true);   // pipelines de RT (DXC SM 6.5) so quando um efeito de RT ligar (Q-023)
     if (!gpuDev || !gpu.init(*gpuDev, tool::rhi::createLightPrismDevice(*gpuDev), "assets/shaders", 640, 360)) {
       apiStatus = "FAILED (" + (err.empty() ? std::string("shaders/pipeline") : err) + "): using CPU";
       tool::logError("Graphics API " + std::string(apiName(choice)) + " failed: " + apiStatus);
       shutdownGpu(); apiChoice = 0; failToSdl(); return;
     }
+    tool::logInfo("Startup: renderizador (shaders/pipelines) pronto em " + devMs() + " ms (acumulado)");
     if (uiOnDevice) {
       // Backend de UI sobre o dispositivo novo (shaders, pipelines, atlas). Falhou: volta para a CPU com a UI no SDL.
       if (!uiHook(UiPhase::GpuReady)) {
@@ -1187,10 +1204,12 @@ struct Editor {
     }
     if (glCtx) SDL_GL_MakeCurrent(gpuWin, nullptr); // solta o contexto: ele so e usado dentro de renderView
     gpuDev->saveShaderCache();   // pipelines novos (1a execucao ou shader mudado) vao para o disco: a proxima abertura sai do cache
+    tool::logInfo("Startup: UI e cache de shaders em " + devMs() + " ms (acumulado)");
     probeFsr4();   // consulta real de suporte ao FSR 4 (so Vulkan); o toggle de Settings le o resultado
     apiActive = choice; if (!renderScaleSet) renderScale = 1.f;
     apiStatus = std::string(tool::rhi::toString(gpuDev->backend())) + " - " + gpuDev->deviceName();
     tool::logInfo("Graphics API ready: " + apiStatus);
+    tool::logInfo("Startup: FSR4 e estado final em " + devMs() + " ms (acumulado)");
     lib.clear(); // as malhas importadas sobem para a GPU de novo (os ponteiros mudam)
 #else
     apiStatus = "This build has no GPU backends (use the editor-gpu preset)"; apiChoice = 0;
@@ -1576,9 +1595,12 @@ struct Editor {
     sceneInfo = info; selected = {}; clearProbeBakes();
     scriptVarsStamp_.clear();
     ensureEntityManager();   // cena antiga (sem Entity Manager) ganha um ao abrir
+    const auto tPre = std::chrono::steady_clock::now();
     preloadSceneAssets();
+    const auto tPost = std::chrono::steady_clock::now();
     ensureSceneCode(); openSceneNarrative();
     undoReset();
+    tool::logInfo("Startup: assets da cena " + std::to_string(static_cast<long long>(std::chrono::duration<double, std::milli>(tPost - tPre).count())) + " ms, resto da abertura da cena " + std::to_string(static_cast<long long>(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tPost).count())) + " ms");
     statusLine = "Scene opened: " + name; tool::logInfo(statusLine);
     ++sceneLoads;
     emReset();   // as entidades da cena antiga sumiram: o Entity Manager recomeca

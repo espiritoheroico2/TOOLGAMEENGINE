@@ -56,9 +56,9 @@ namespace AM = editor::assets_model;
 struct Theme {
   static constexpr float kPanelWidth = 760.f;
   static constexpr float kPadding = 16.f;
-  static constexpr float kGap = 6.f;
-  static constexpr float kRowHeight = 30.f;        // barras de botoes (migalhas, ferramentas, acoes)
-  static constexpr float kFieldHeight = 28.f;      // filtro e campo de nome
+  static constexpr float kGap = 8.f;               // Q-198: grade de 4 px
+  static constexpr float kRowHeight = editor::ui_type::kBarH;   // barras de botoes (migalhas, ferramentas, acoes)
+  static constexpr float kFieldHeight = editor::ui_type::kBarH; // filtro e campo de nome
   static constexpr float kStatusHeight = 20.f;
   static constexpr float kButtonWidth = 140.f;     // botoes da barra de acoes (5 cabem em 728 px)
   static constexpr float kToolWidth = 118.f;
@@ -66,7 +66,7 @@ struct Theme {
   static constexpr float kUpWidth = 40.f;
   static constexpr float kCrumbWidth = 150.f;
   static constexpr std::size_t kMaxCrumbs = 4;     // migalhas visiveis (as ultimas do caminho)
-  static constexpr float kListRowHeight = 26.f;
+  static constexpr float kListRowHeight = editor::ui_type::kRow;   // mesma linha da Hierarchy e do Scenes
   static constexpr float kIconRowHeight = 96.f;
   static constexpr float kGridHeight = static_cast<float>(AM::kIconRows) * kIconRowHeight;   // 384
   static constexpr float kIconSize = 56.f;
@@ -74,7 +74,7 @@ struct Theme {
   static constexpr int kTextLines = static_cast<int>(kGridHeight / kTextLineHeight);
   static constexpr float kFontSize = 12.f;
   static constexpr float kLabelSize = 12.f;
-  static constexpr float kTitleSize = 12.f;   // titulo da moldura: mesmo tamanho das outras janelas
+  static constexpr float kTitleSize = editor::ui_type::kTitle;   // titulo da moldura: mesmo tamanho das outras janelas
   static constexpr float kFieldInset = 8.f;
   static constexpr float kGripWidth = 14.f;   // mesmo valor de UIWindowComponent::gripWidth
   static constexpr float kHelpSize = 18.f;    // diametro do "?"
@@ -675,7 +675,7 @@ class View {
     v.zOrder = 0.f;
     // Fade de hover; id = handle do botao (estavel enquanto o layout existe).
     const float k = editor::uianim::level(editor::uianim::key(editor::uianim::kAssetHot, h.Pack()), enabled && hovered_ == h);
-    v.tintPremultipliedLinear = !enabled ? colors_.disabled : editor::uianim::mix(base, colors_.buttonHover, k);
+    v.tintPremultipliedLinear = !enabled ? colors_.disabled : editor::uianim::mix(base, colors_.text, 0.12f * k);   // clareia a propria cor (neutro ou perigo)
     bridge_.SetVisual(h, v);
     enabled_.push_back({h, enabled});
   }
@@ -703,7 +703,7 @@ class View {
       const bool shown = crumbFirst_ + i < crumbs_.size();
       paintButton(crumb_[i], shown && idle, colors_.button);
     }
-    paintButton(import_, idle, colors_.button);
+    paintButton(import_, idle, colors_.buttonPrimary);   // a unica acao primaria da janela
     paintButton(newFolder_, idle, colors_.button);
     paintButton(newFile_, idle, colors_.button);
     paintButton(newMaterial_, idle, colors_.button);
@@ -939,7 +939,7 @@ class View {
 
     // "?": circulo com a interrogacao, depois do grip.
     const SU::Rect help = helpRectNow();
-    const auto circle = editor::window_help_icon::BuildCircleItems(panelHandle_, help, colors_.help, -1.9f, paint);
+    const auto circle = editor::window_help_icon::BuildCircleItems(panelHandle_, help, editor::window_help_icon::Bubble(help), -1.9f, paint);
     out.insert(out.end(), circle.begin(), circle.end());
     const Shaped q = shape("?", Theme::kLabelSize);
     text(panelHandle_, q, {help.position.x + (help.size.x - q.layout.size.x) * 0.5f,

@@ -8,7 +8,7 @@ namespace editor::hierarchy_text_scale {
 
 inline constexpr float kMin = 0.8f;      // 80% do tamanho padrao da lista
 inline constexpr float kMax = 2.0f;      // 200% do tamanho padrao
-inline constexpr float kDefault = 1.0f;  // tamanho padrao (linha 34 px, fonte 17 px)
+inline constexpr float kDefault = 1.0f;  // tamanho padrao (Q-198: linha 28 px, fonte 12 px; ver ui_type em ui_style.hpp)
 
 // Limita a escala a faixa [kMin, kMax].
 inline float clampScale(float s) { return std::clamp(s, kMin, kMax); }

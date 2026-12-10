@@ -101,12 +101,14 @@ inline constexpr int kCreateCount = static_cast<int>(sizeof(kCreateLabels) / siz
 
 // Medidas fixas da janela (alturas de linha, recuos, fontes e camadas Z dos menus).
 struct Metrics {
-    static constexpr float kToolbarH = 30.f;
-    static constexpr float kToolbarBtnH = 22.f;
-    static constexpr float kToolbarBtnFont = 11.f;
-    static constexpr float kRowH = 26.f;          // linha dos menus (Create e contexto; HIG desktop >= 24 px)
-    static constexpr float kListRowH = 34.f;      // linha da lista de objetos (22, depois 28; agora 34 para ler melhor)
-    static constexpr float kListFont = 17.f;      // texto da lista de objetos (12, depois 15; agora 17)
+    // Q-198: escala unica do editor (ui_style.hpp, ui_type): linha de lista 28, botao 24, fonte de corpo 12.
+    // O slider "Text" da barra continua: ele multiplica a linha e a fonte (padrao 100% = estes valores).
+    static constexpr float kToolbarH = editor::ui_type::kBarH;
+    static constexpr float kToolbarBtnH = editor::ui_type::kControlH;
+    static constexpr float kToolbarBtnFont = editor::ui_type::kBody;
+    static constexpr float kRowH = 28.f;          // linha dos menus (Create e contexto)
+    static constexpr float kListRowH = editor::ui_type::kRow;    // linha da lista de objetos (era 34)
+    static constexpr float kListFont = editor::ui_type::kBody;   // texto da lista de objetos (era 17)
     static constexpr float kIndent = 14.f;        // recuo por nivel da arvore
     static constexpr float kPad = sui::kPanelPadding;
     static constexpr float kExpander = 12.f;      // area do sinal + / -
@@ -114,8 +116,8 @@ struct Metrics {
     static constexpr float kToggle = 18.f;        // olho V (visivel) e cadeado L (travado), em px
     static constexpr float kToggleGap = 4.f;
     static constexpr float kScrollLane = 10.f;    // faixa da barra de rolagem a direita
-    static constexpr float kBtnPad = 10.f;
-    static constexpr float kBtnGap = 6.f;
+    static constexpr float kBtnPad = 12.f;
+    static constexpr float kBtnGap = editor::ui_type::kGapIn;
     static constexpr float kMenuW = 200.f;
     static constexpr float kContextMenuW = 190.f;
     static constexpr float kSubMenuW = 150.f;     // submenu "Add element" (tipos de elemento de UI)
@@ -128,8 +130,8 @@ struct Metrics {
     static constexpr float kSubZ = 0.975f;       // fundo do submenu
     static constexpr float kSubHoverZ = 0.977f;  // destaque da linha do submenu
     static constexpr float kSubTextZ = 0.98f;    // texto do submenu
-    static constexpr float kFont = 12.f;
-    static constexpr float kSmallFont = 12.f;
+    static constexpr float kFont = editor::ui_type::kBody;
+    static constexpr float kSmallFont = editor::ui_type::kBody;
     static constexpr float kWheelRows = 3.f;      // linhas por giro da roda
     static constexpr std::uint64_t kDoubleClickMs = 400;
 };
@@ -350,13 +352,23 @@ class HierarchyPanel {
     [[nodiscard]] float rowH() const { return Metrics::kListRowH * textScale_; }
     [[nodiscard]] float listFont() const { return Metrics::kListFont * textScale_; }
     // Caixa do slider de texto na barra do topo (coordenadas locais da janela), a direita dos botoes.
+    // Causa do bug "Duplicate coberto" (Q-198): a caixa ficava SEMPRE a direita com 150 px fixos, mesmo quando os tres
+    // botoes ja passavam dali (painel estreito), e o polegar claro cruzava "Duplicate". Agora ela so usa o espaco que
+    // sobra depois dos botoes (buttonsEnd_, medido em buildToolbar); sem espaco minimo, some (caixa vazia).
     [[nodiscard]] sui::Box scaleBox() const {
-        return {rect_.w - kScaleBoxW - Metrics::kPad, 0.f, kScaleBoxW, Metrics::kToolbarH};
+        const float right = rect_.w - Metrics::kPad;
+        const float room = right - (buttonsEnd_ + editor::ui_type::kGapOut);
+        const float w = std::min(kScaleBoxW, room);
+        if (w < kScaleMinW) return {0.f, 0.f, 0.f, 0.f};
+        return {right - w, 0.f, w, Metrics::kToolbarH};
     }
+    // Largura do rotulo "Text": some quando a caixa e estreita (so o trilho).
+    [[nodiscard]] float scaleLabelW(const sui::Box& sb) const { return sb.w >= kScaleBoxW - 20.f ? kScaleLabelW : 0.f; }
     // Posiciona o slider pela posicao do mouse e reajusta a rolagem (a lista muda de altura).
     void setScaleFromX(float x) {
         const sui::Box sb = scaleBox();
-        const float trackX = sb.x + kScaleLabelW, trackW = sb.w - kScaleLabelW;
+        if (sb.w <= 0.f) return;
+        const float trackX = sb.x + scaleLabelW(sb), trackW = sb.w - scaleLabelW(sb);
         textScale_ = hierarchy_text_scale::scaleFromSlider((x - rect_.x - trackX) / trackW);
         clampScroll();
     }
@@ -1009,9 +1021,9 @@ class HierarchyPanel {
         // "?" (circulo) logo depois do grip; o nome em negrito (duas passadas, 0,7 px).
         const SU::Rect title = frame_.titleRect();
         const SU::Rect help = frame_.helpRect();
-        auto helpItems = window_help_icon::BuildCircleItems(owner, help, sui::PaletteColor(palette::active().accent), -1.9f, paint);
+        auto helpItems = window_help_icon::BuildCircleItems(owner, help, window_help_icon::Bubble(help), -1.9f, paint);
         out.insert(out.end(), helpItems.begin(), helpItems.end());
-        const float size = Metrics::kFont + 1.f;
+        const float size = editor::ui_type::kTitle;
         const float titleX = frame_.titleTextX();
         const float titleW = title.position.x + title.size.x - titleX;
         const float ty = title.position.y + (title.size.y - chrome_.lineHeight(size)) * 0.5f;
@@ -1043,16 +1055,19 @@ class HierarchyPanel {
         const editor::usability::HierarchyToolbar state = editor::usability::HierarchyToolbarState(model_.Selected() != hm::NoId);
         float x = addButton(Button::Create, T("+ Create"), createX_, state.create);
         x = addButton(Button::Duplicate, T("Duplicate"), x, state.duplicate);
-        (void)addButton(Button::Delete, T("Delete"), x, state.remove);
+        x = addButton(Button::Delete, T("Delete"), x, state.remove);
+        buttonsEnd_ = x - Metrics::kBtnGap;   // fim do ultimo botao: o slider so ocupa o que sobra
         // Slider de texto (a direita da barra): rotulo "Text", trilho e polegar na posicao da escala atual.
         const sui::Box sb = scaleBox();
+        if (sb.w <= 0.f) return;
         const float mid = sb.y + sb.h * 0.5f;
-        const float trackX = sb.x + kScaleLabelW, trackW = sb.w - kScaleLabelW;
+        const float labelW = scaleLabelW(sb);
+        const float trackX = sb.x + labelW, trackW = sb.w - labelW;
         const float textY = mid - toolbar_.lineHeight(Metrics::kToolbarBtnFont) * 0.5f;
-        toolbar_.addText(sb.x, textY, T("Text"), Metrics::kToolbarBtnFont, theme_.textDim, kScaleLabelW - 4.f);
-        toolbar_.addSolid(trackX, mid - 2.f, trackW, 4.f, colors_.btn, 0.2f);
+        if (labelW > 0.f) toolbar_.addText(sb.x, textY, T("Text"), Metrics::kToolbarBtnFont, theme_.textDim, labelW - 4.f);
+        toolbar_.addSolid(trackX, mid - 1.f, trackW, 2.f, colors_.btn, 0.2f);
         const float knobX = trackX + hierarchy_text_scale::sliderPos(textScale_) * trackW;
-        toolbar_.addSolid(knobX - 4.f, mid - 8.f, 8.f, 16.f, colors_.toggleOn, 0.21f);
+        toolbar_.addSolid(knobX - 6.f, mid - 6.f, 12.f, 12.f, colors_.toggleOn, 0.21f, 6.f);   // polegar redondo, nao uma barra
     }   // o clique no slider e tratado em onDown (scaleBox), antes dos botoes
 
     // Desenha um botao da barra e devolve o X do proximo. Bloqueado = texto apagado; mouse em cima = fundo de hover.
@@ -1111,7 +1126,7 @@ class HierarchyPanel {
         const bool isElem = item->kind == hm::Kind::Element;   // linha de acesso a elemento de UI: sem olho nem cadeado
         const float labelW = (isElem ? list.w - Metrics::kPad : lockX - Metrics::kToggleGap - Metrics::kToggle - Metrics::kPad) - labelX;
         const bool editing = renaming_ && id == renameId_;
-        if (!editing) list_.addText(labelX, textY, item->label, listFont(), item->hidden ? theme_.textDim : theme_.text, labelW);
+        if (!editing) list_.addTextTip(labelX, textY, item->label, listFont(), item->hidden ? theme_.textDim : theme_.text, labelW, rect_.x, rect_.y);   // cortado: dica com o nome inteiro
         if (editing) addRenameText(labelX, y);
         if (isElem) return;
         const float toggleY = y + (rowH() - Metrics::kToggle) * 0.5f;
@@ -1150,7 +1165,7 @@ class HierarchyPanel {
     // Menu "+ Create": so existe com o botao aberto. Fica acima da lista (canvas proprio).
     void buildOverlay() {
         overlay_.clear();
-        const SU::Vec4 menuHoverCol{theme_.accent.x, theme_.accent.y, theme_.accent.z, 0.32f};
+        const SU::Vec4 menuHoverCol = sui::PaletteColor(editor::theme_colors::Active().toggleOn);   // Q-198: hover neutro, sem o destaque
         if (menuOpen_) {
             const sui::Box menu = menuBox();
             overlay_.addSolid(menu.x - 1.f, menu.y - 1.f, menu.w + 2.f, menu.h + 2.f, theme_.divider, Metrics::kMenuZ - 0.002f, 4.f);
@@ -1248,7 +1263,9 @@ class HierarchyPanel {
     float scrollY_ = 0.f;
     ui_scrollbar::Scrollbar bar_;
     std::size_t hoverRow_ = npos;
-    static constexpr float kScaleBoxW = 150.f;   // largura do slider de texto (rotulo + trilho)
+    static constexpr float kScaleBoxW = 148.f;   // largura maxima do slider de texto (rotulo + trilho)
+    static constexpr float kScaleMinW = 56.f;    // abaixo disto o slider nao cabe e some
+    float buttonsEnd_ = 0.f;                     // x do fim do ultimo botao da barra (em buildToolbar)
     static constexpr float kScaleLabelW = 40.f;  // parte do slider reservada ao rotulo "Text"
     float textScale_ = hierarchy_text_scale::kDefault;   // escala do texto e da linha da lista (slider da barra)
     bool scaleDrag_ = false;                      // o arraste do slider esta em curso

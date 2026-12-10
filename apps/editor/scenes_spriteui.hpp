@@ -2,6 +2,7 @@
 
 #include "file_panel_colors.hpp"
 #include "ui_style.hpp"
+#include "ui_anim_color.hpp"   // hover suave dos botoes
 
 // Janela "Scenes" feita com SpriteUI. Estado e regras: scenes_model.hpp.
 // Esta view so desenha e reporta cliques e digitacao. Quem salva, abre, apaga, cria, renomeia e atribui assets e o
@@ -60,23 +61,25 @@ using editor::scenes_model::NameMode;
 // Medidas fixas da janela Scenes (margens, alturas de linha e botao, limites de linhas e assets).
 struct Theme {
   static constexpr float kPanelWidth = 680.f;
-  static constexpr float kPadding = 24.f;
-  static constexpr float kGap = 6.f;
-  static constexpr float kLabelHeight = 18.f;
-  static constexpr float kFieldHeight = 30.f;
-  static constexpr float kButtonHeight = 34.f;
-  static constexpr float kButtonWidth = 92.f;     // largura minima dos botoes da barra (esticam para encher a linha)
-  static constexpr float kButtonMaxWidth = 220.f;   // teto ao esticar um botao sozinho na linha
+  // Q-198: tudo na grade de 4 px; dentro de um grupo (botoes da barra) 4, entre grupos (linhas do painel) 8.
+  static constexpr float kPadding = 16.f;
+  static constexpr float kGap = 8.f;              // entre grupos (linhas do painel)
+  static constexpr float kGapIn = 4.f;            // dentro de um grupo (botoes da mesma barra)
+  static constexpr float kLabelHeight = 20.f;
+  static constexpr float kFieldHeight = 32.f;
+  static constexpr float kButtonHeight = editor::ui_type::kBarH;
+  static constexpr float kButtonWidth = 96.f;     // largura unica dos botoes da barra (nao esticam: todos iguais)
+  static constexpr float kButtonMaxWidth = 96.f;
   static constexpr float kEditButtonWidth = 96.f;   // Confirmar e Cancelar, ao lado do campo de nome
   static constexpr float kAssignWidth = 120.f;      // Assign asset, na linha do titulo dos assets
-  static constexpr float kRowHeight = 26.f;
+  static constexpr float kRowHeight = editor::ui_type::kRow;   // mesma linha da Hierarchy e do Assets
   static constexpr std::size_t kMaxRows = 6;      // cenas visiveis (o resto rola depois)
   static constexpr std::size_t kMaxAssets = 4;    // assets visiveis
   static constexpr float kRemoveWidth = 28.f;
   static constexpr float kAssetNameWidth = 596.f;
   static constexpr float kFontSize = 12.f;
   static constexpr float kLabelSize = 12.f;
-  static constexpr float kTitleSize = 12.f;   // titulo da moldura: mesmo tamanho das outras janelas
+  static constexpr float kTitleSize = editor::ui_type::kTitle;   // titulo da moldura: mesmo tamanho das outras janelas
   static constexpr float kFieldInset = 8.f;
   static constexpr float kGripWidth = 14.f;   // mesmo valor de UIWindowComponent::gripWidth
   static constexpr float kHelpSize = 18.f;    // diametro do "?"
@@ -384,7 +387,7 @@ class View {
   // Calcula a janelinha de config: retangulo, titulo e a lista de itens clicaveis (recalculada a cada quadro).
   void layoutPopup() {
     popItems_.clear();
-    const float pad = 8.f, titleH = 24.f, rowH = Theme::kRowHeight, btnH = 30.f;
+    const float pad = 8.f, titleH = 24.f, rowH = Theme::kRowHeight, btnH = Theme::kButtonHeight;
     const std::size_t n = std::min(presetList_.size(), Theme::kPopupMaxPresets);
     const float w = std::max(120.f, std::min(Theme::kPopupWidth, content_.size.x - 16.f));
     const float h = pad + titleH + static_cast<float>(1 + n) * rowH + pad + btnH + pad;
@@ -568,7 +571,7 @@ class View {
     SU::FlexItem s;
     s.width = {SU::SizeMode::Fixed, width};
     s.height = {SU::SizeMode::Fixed, Theme::kButtonHeight};
-    s.grow = 1.f;                                   // enche a linha quando sobra espaco (uma linha, um botao)
+    s.grow = 0.f;                                   // Q-198: largura unica (antes esticava e dava botoes desiguais ao quebrar a linha)
     s.maxSize = {Theme::kButtonMaxWidth, std::numeric_limits<float>::infinity()};
     s.shrink = 0.f;
     return s;
@@ -606,7 +609,7 @@ class View {
     s.shrink = 0.f;
     s.direction = SU::LayoutDirection::Row;
     s.alignItems = SU::AlignItems::Stretch;
-    s.gap = Theme::kGap;
+    s.gap = Theme::kGapIn;
     return s;
   }
 
@@ -619,7 +622,7 @@ class View {
     s.direction = SU::LayoutDirection::Row;
     s.alignItems = SU::AlignItems::Start;
     s.wrap = SU::FlexWrap::Wrap;
-    s.gap = Theme::kGap;
+    s.gap = Theme::kGapIn;
     return s;
   }
 
@@ -669,7 +672,9 @@ class View {
     v.flags = SR::FlagRoundedPanel;
     v.cornerRadius = editor::ui_style::buttonRadius();
     v.zOrder = 0.f;
-    v.tintPremultipliedLinear = !enabled ? colors_.disabled : (hovered_ == h ? colors_.buttonHover : base);
+    // Hover: a propria cor do botao clareada 12% (vale para neutro, primario e perigo), em ~0,12 s (ui_anim).
+    const float k = editor::uianim::level(editor::uianim::key(editor::uianim::kScenesBtn, h.Pack()), enabled && hovered_ == h);
+    v.tintPremultipliedLinear = !enabled ? colors_.disabled : editor::uianim::mix(base, colors_.text, 0.12f * k);
     bridge_.SetVisual(h, v);
     enabled_.push_back({h, enabled});
   }
@@ -720,14 +725,27 @@ class View {
       bridge_.SetVisual(rows_h_[i], v);
     }
     paintButton(new_, !confirming, colors_.button);
-    paintButton(open_, acts.open && !confirming, colors_.button);
+    paintButton(open_, acts.open && !confirming, colors_.buttonPrimary);   // a unica acao primaria da janela
     paintButton(rename_, acts.rename && !confirming, colors_.button);
     paintButton(delete_, acts.remove && !confirming, colors_.buttonDanger);
     paintButton(save_, true, colors_.button);
     paintButton(reload_, true, colors_.button);
     paintButton(assign_, !confirming, colors_.button);
-    paintButton(confirm_, confirming, model_.mode == NameMode::Delete ? colors_.buttonDanger : colors_.button);
-    paintButton(cancel_, confirming, colors_.button);
+    // Confirmar/Cancelar so existem com criar/renomear/apagar em curso; parados ficavam apagados sem contexto (Q-198).
+    if (confirming) {
+      paintButton(confirm_, true, model_.mode == NameMode::Delete ? colors_.buttonDanger : colors_.buttonPrimary);
+      paintButton(cancel_, true, colors_.button);
+    } else {
+      for (const SU::UIHandle h : {confirm_, cancel_}) {
+        SU::ElementVisual hv;
+        hv.interactable = false;
+        hv.clipOverflow = false;
+        hv.zOrder = -0.5f;
+        hv.tintPremultipliedLinear = ClearTint();
+        bridge_.SetVisual(h, hv);
+        enabled_.push_back({h, false});
+      }
+    }
 
     SU::ElementVisual field;
     field.tintPremultipliedLinear = model_.nameFocus ? colors_.fieldFocus : colors_.field;
@@ -904,7 +922,7 @@ class View {
 
     // "?": circulo com a interrogacao, depois do grip.
     const SU::Rect help = helpRectNow();
-    const auto circle = editor::window_help_icon::BuildCircleItems(panelHandle_, help, colors_.help, -1.9f, paint);
+    const auto circle = editor::window_help_icon::BuildCircleItems(panelHandle_, help, editor::window_help_icon::Bubble(help), -1.9f, paint);
     out.insert(out.end(), circle.begin(), circle.end());
     const Shaped q = shape("?", Theme::kLabelSize);
     text(panelHandle_, q, {help.position.x + (help.size.x - q.layout.size.x) * 0.5f,
@@ -963,8 +981,10 @@ class View {
     };
     // Texto centralizado no botao (cortado com "..." se nao cabe); apagado quando o botao esta desabilitado.
     auto button = [&](SU::UIHandle h, const std::string& label) {
+      if ((h == confirm_ || h == cancel_) && model_.mode == NameMode::None) return;   // escondidos sem acao em curso
       const SU::Rect r = nodeRect(h);
       const Shaped s = shapeFit(label, Theme::kFontSize, r.size.x - 2.f * Theme::kGap);
+      if (s.utf8 != label) editor::tooltip::overflow().add(r.position.x, r.position.y, r.size.x, r.size.y, label);   // cortado: dica
       text(h, s, {r.position.x + (r.size.x - s.layout.size.x) * 0.5f, r.position.y + (r.size.y - s.layout.lineHeight) * 0.5f},
            isEnabled(h) ? colors_.text : colors_.textDim, 0.9f);
     };
@@ -972,6 +992,7 @@ class View {
     auto line = [&](SU::UIHandle h, const std::string& label, SU::Vec4 color, float size = Theme::kLabelSize, float reserve = 0.f) {
       const SU::Rect r = nodeRect(h);
       const Shaped s = shapeFit(label, size, r.size.x - 2.f * Theme::kFieldInset - reserve);
+      if (s.utf8 != label) editor::tooltip::overflow().add(r.position.x, r.position.y, r.size.x - reserve, r.size.y, label);   // cortado: dica
       text(h, s, {r.position.x + Theme::kFieldInset, r.position.y + (r.size.y - s.layout.lineHeight) * 0.5f}, color, 0.9f);
     };
 

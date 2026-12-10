@@ -13,14 +13,18 @@
 #include "project_paths.hpp"
 #include "skybox.hpp"
 #include "tool/assets/import.hpp"
+#include "tool/assets/model_cache.hpp"
 #include "tool/audio/decode.hpp"
 #include "tool/render/postfx.hpp"
 #include "tool/render/lighting.hpp"
 
+#include <chrono>
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <unordered_map>
+#include <unordered_set>
 #include <map>
 #include <memory>
 #include <set>
@@ -130,7 +134,8 @@ public:
     if (failed_.count(rel)) return nullptr;
     const fs::path path = proj_->resolve(rel);
     if (path.empty()) { fail(rel, "invalid model path"); return nullptr; }
-    tool::assets::ImportResult r = tool::assets::importModelFile(path.string());
+    // Q-197: cache binario ao lado do arquivo (.cache/<arquivo>.tmc); chave = nome, tamanho, data e versao do importador.
+    tool::assets::ImportResult r = tool::assets::modelcache::importModelFileCached(path.string());
     if (!r.ok) { fail(rel, r.error); return nullptr; }
     auto lm = std::make_unique<LoadedModel>();
     lm->data = std::move(r.model);
@@ -143,20 +148,42 @@ public:
     }
     if (!anyTri) { fail(rel, "model has no triangles"); return nullptr; }
     const fs::path modelDir = fs::path(rel).parent_path();
+    const auto tTex0 = std::chrono::steady_clock::now(); const double texMs0 = texMs_; const int texN0 = texN_;
+    // Texturas: cada caminho distinto e resolvido uma vez (centenas de partes repetem as mesmas) e os arquivos novos sao
+    // decodificados em paralelo (teto de 6 threads: cada textura grande ocupa dezenas de MB). A insercao no cache e serial.
+    std::unordered_map<std::string, std::string> resolved;
+    auto resolveOnce = [&](const std::string& raw) -> const std::string& {
+      auto it = resolved.find(raw);
+      if (it == resolved.end()) it = resolved.emplace(raw, resolveModelTexture(modelDir, raw)).first;
+      return it->second;
+    };
+    std::vector<std::string> pending;
+    {
+      std::unordered_set<std::string> seen;
+      for (auto& p : lm->data.parts)
+        for (const std::string* raw : {&p.albedoTex, &p.normalTex}) {
+          const std::string& rel2 = resolveOnce(*raw);
+          if (!rel2.empty() && !textures_.count(rel2) && !failedTex_.count(rel2) && seen.insert(rel2).second) pending.push_back(rel2);
+        }
+    }
+    preloadTextures(pending);
     for (auto& p : lm->data.parts) {
-      if (const std::string rAlb = resolveModelTexture(modelDir, p.albedoTex); !rAlb.empty()) {
-        p.albedoTex = rAlb;
-        p.material.albedoMap = texture(rAlb);
+      if (const std::string& rAlb = resolveOnce(p.albedoTex); !rAlb.empty()) {
+        const std::string keep = rAlb;
+        p.albedoTex = keep;
+        p.material.albedoMap = texture(keep);
       } else {
         p.albedoTex.clear();
       }
-      if (const std::string rNrm = resolveModelTexture(modelDir, p.normalTex); !rNrm.empty()) {
-        p.normalTex = rNrm;
-        p.material.normalMap = texture(rNrm);
+      if (const std::string& rNrm = resolveOnce(p.normalTex); !rNrm.empty()) {
+        const std::string keep = rNrm;
+        p.normalTex = keep;
+        p.material.normalMap = texture(keep);
       } else {
         p.normalTex.clear();
       }
     }
+    tool::logInfo("Startup: texturas de " + rel + ": " + std::to_string(texN_ - texN0) + " carregadas em " + std::to_string(static_cast<long long>(texMs_ - texMs0)) + " ms (total da secao " + std::to_string(static_cast<long long>(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tTex0).count())) + " ms)");
     tint_[rel] = lm->data.parts[0].material.albedo;
     for (auto& w : lm->data.warnings) tool::logWarn(rel + ": " + w);
     LoadedModel* raw = lm.get();
@@ -255,7 +282,10 @@ public:
     const fs::path path = proj_->resolve(rel);
     auto t = std::make_unique<tool::Texture>();
     std::string err;
-    if (path.empty() || !loadImageFile(path.string(), *t, &err)) { failedTex_.insert(rel); tool::logError("could not load texture '" + rel + "': " + (path.empty() ? "invalid path" : err)); return nullptr; }
+    const auto tt0 = std::chrono::steady_clock::now();
+    const bool loadedOk = !path.empty() && loadImageFile(path.string(), *t, &err);
+    texMs_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tt0).count(); ++texN_;
+    if (!loadedOk) { failedTex_.insert(rel); tool::logError("could not load texture '" + rel + "': " + (path.empty() ? "invalid path" : err)); return nullptr; }
     const tool::Texture* out = t.get();
     textures_[rel] = std::move(t);
     return out;
@@ -277,6 +307,32 @@ public:
   size_t soundCount() const { return sounds_.size(); }
 
 private:
+  // Decodifica em paralelo os arquivos de textura ainda nao carregados e os coloca no cache (falhas viram falha em cache).
+  // Mesma saida de texture(): a unica diferenca e o tempo.
+  void preloadTextures(const std::vector<std::string>& rels) {
+    if (rels.empty()) return;
+    struct Slot { std::unique_ptr<tool::Texture> tex; std::string err; fs::path path; };
+    std::vector<Slot> slots(rels.size());
+    for (size_t i = 0; i < rels.size(); ++i) slots[i].path = proj_->resolve(rels[i]);
+    auto& pool = tool::ParallelPool::get();
+    const size_t prevCap = pool.activeThreads();
+    pool.setMaxActiveThreads(std::min<size_t>(6, prevCap));   // RAM limitada (16 GB): poucas texturas grandes ao mesmo tempo
+    const auto t0 = std::chrono::steady_clock::now();
+    tool::parallelFor(slots.size(), 1, [&](size_t b, size_t e) {
+      for (size_t i = b; i < e; ++i) {
+        Slot& s = slots[i];
+        if (s.path.empty()) { s.err = "invalid path"; continue; }
+        auto t = std::make_unique<tool::Texture>();
+        if (loadImageFile(s.path.string(), *t, &s.err)) s.tex = std::move(t);
+      }
+    });
+    pool.setMaxActiveThreads(prevCap == pool.threads() ? 0 : prevCap);
+    texMs_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); texN_ += static_cast<int>(slots.size());
+    for (size_t i = 0; i < rels.size(); ++i) {
+      if (slots[i].tex) textures_[rels[i]] = std::move(slots[i].tex);
+      else { failedTex_.insert(rels[i]); tool::logError("could not load texture '" + rels[i] + "': " + slots[i].err); }
+    }
+  }
   // Resolve um caminho de textura de modelo para caminho relativo ao projeto (sondando antes de texture() para evitar spam).
   std::string resolveModelTexture(const fs::path& modelDir, const std::string& rawTex) const {
     if (rawTex.empty()) return {};
@@ -322,6 +378,7 @@ private:
   std::set<std::string> failed_;
   std::map<std::string, std::unique_ptr<tool::Texture>> textures_;
   std::set<std::string> failedTex_;
+  double texMs_ = 0; int texN_ = 0;   // medida de abertura (Q-197): tempo e contagem de texturas decodificadas
 };
 
 // --- Arquivo de cena -------------------------------------------------------------------------------------------

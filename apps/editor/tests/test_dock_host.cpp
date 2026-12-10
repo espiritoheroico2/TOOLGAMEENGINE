@@ -323,6 +323,47 @@ int main() {
           "janela aberta depois vira a aba ativa: a selecao inicial da Scene vale uma vez so");
   }
 
+  // 6. Q-190: so a vista visivel renderiza (main.cpp usa host.visible). Game na aba de tras ou fechada = invisivel; lado a lado = as duas.
+  {
+    struct W {
+      wf::Frame frame;
+      bool open = true;
+    };
+    W wScene, wGame;
+    dh::Host h4(text, sdl);
+    auto reg = [&](W& win, dh::Kind k, const char* title) {
+      dh::Window d;
+      d.id = dh::idOf(k);
+      d.title = [title] { return std::string(title); };
+      d.open = [&win] { return win.open; };
+      d.close = [&win] { win.open = false; };
+      d.frame = [&win] { return std::optional<SU::Rect>(win.frame.rect()); };
+      d.grip = [&win] { return win.frame.gripRect(); };
+      d.setDock = [&win](std::optional<SU::Rect> r) { win.frame.placeIn(kWinW, kWinH, r, 400.f, 300.f, 100.f); };
+      d.floatAt = [&win](SU::Vec2 at) { win.frame.undock(at); };
+      d.frameState = [&win] { return &win.frame; };
+      h4.add(d);
+    };
+    reg(wScene, dh::Kind::Scene, "Scene");
+    reg(wGame, dh::Kind::Game, "Game");
+    const SU::UIHandle idS = dh::idOf(dh::Kind::Scene), idG = dh::idOf(dh::Kind::Game);
+    h4.beginFrame(area, kWinW, kWinH);
+    h4.beginFrame(area, kWinW, kWinH);
+    for (int f = 0; f < 5; ++f) {   // varios quadros: a aba de tras nunca vira visivel sozinha
+      h4.beginFrame(area, kWinW, kWinH);
+      Check(h4.visible(idS, wScene.open) && !h4.visible(idG, wGame.open), "Game em aba de tras do grupo da Scene: nao visivel (0 desenho)");
+    }
+    h4.show(idG);
+    h4.beginFrame(area, kWinW, kWinH);
+    Check(h4.visible(idG, wGame.open) && !h4.visible(idS, wScene.open), "trocar de aba: so a Game fica visivel");
+    wGame.open = false;
+    Check(!h4.visible(idG, wGame.open), "Game fechada: nao visivel");
+    wGame.open = true;
+    Check(h4.showSideBySide(idS, idG), "lado a lado: o dock aceita");
+    h4.beginFrame(area, kWinW, kWinH);
+    Check(h4.visible(idS, wScene.open) && h4.visible(idG, wGame.open), "lado a lado: Scene e Game visiveis ao mesmo tempo");
+  }
+
   std::printf("\n%d de %d verificacoes passaram\n", gChecks - gFailures, gChecks);
   return gFailures == 0 ? 0 : 1;
 }

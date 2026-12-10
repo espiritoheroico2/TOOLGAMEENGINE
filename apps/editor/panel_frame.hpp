@@ -40,9 +40,9 @@ struct UiColors {
     auto c = [](const palette::Rgb& x) { return view::rgbaF(x.r, x.g, x.b, x.a); };
     panel = c(theme_colors::WithAlpha(t.panel, 250.f / 255.f));
     viewportBg = view::rgbaF(std::max(0.f, t.panel.r - 0.045f), std::max(0.f, t.panel.g - 0.045f), std::max(0.f, t.panel.b - 0.045f), 1.f);
-    border = view::rgbaF(std::min(1.f, t.btn.r + 0.08f), std::min(1.f, t.btn.g + 0.08f), std::min(1.f, t.btn.b + 0.08f), 0.78f);
+    border = c(t.hairline);
     button = c(t.btn);
-    buttonOn = c(t.btnOn);
+    buttonOn = c(t.toggleOn);   // Q-198: ligado = degrau de superficie (o destaque fica para texto/filete)
     text = c(t.text);
     textDim = c(t.textDim);
     accent = c(t.accent);

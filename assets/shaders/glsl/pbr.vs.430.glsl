@@ -1,4 +1,5 @@
 #version 430
+invariant gl_Position;   // mesma posicao do prepasso (depth igual, early-Z)
 
 struct InstanceData
 {

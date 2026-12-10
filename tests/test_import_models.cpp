@@ -2,6 +2,7 @@
 // glb, gltf com base64, fbx binario comprimido, arquivos corrompidos, limites de seguranca e decodificacao de audio.
 #include "test.hpp"
 #include "tool/assets/import.hpp"
+#include "tool/assets/model_cache.hpp"
 #include "tool/audio/audio.hpp"
 #ifdef TOOL_TEST_MINIAUDIO
 #include "tool/audio/decode.hpp"
@@ -9,6 +10,8 @@
 
 #include <cmath>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 
 using namespace tool;
 using namespace tool::assets;
@@ -301,6 +304,93 @@ TEST(import_fbx_op_textures_material_and_aggregated_warnings) {
   CHECK(boxA->material.emissive.x == 0.f && boxA->material.emissive.y == 0.f && boxA->material.emissive.z == 0.f);
   CHECK(near(boxB->material.roughness, 0.6f));
   CHECK(r.model.warnings.size() == 1); // 2 malhas sem normais agregadas em 1 linha, sem aviso de texturas ignoradas
+}
+
+
+// ---- Q-197: cache binario de modelos ----------------------------------------------------------------------------
+namespace {
+namespace fs = std::filesystem;
+bool sameMesh(const Mesh& a, const Mesh& b) {
+  return a.pos.size() == b.pos.size() && a.normal.size() == b.normal.size() && a.uv == b.uv && a.idx == b.idx && a.revision == b.revision &&
+         (a.pos.empty() || std::memcmp(a.pos.data(), b.pos.data(), a.pos.size() * sizeof(Vec3)) == 0) &&
+         (a.normal.empty() || std::memcmp(a.normal.data(), b.normal.data(), a.normal.size() * sizeof(Vec3)) == 0);
+}
+bool sameModel(const ModelData& a, const ModelData& b) {
+  if (a.format != b.format || a.parts.size() != b.parts.size() || a.nodes.size() != b.nodes.size() || a.warnings != b.warnings) return false;
+  for (size_t i = 0; i < a.parts.size(); ++i) {
+    const ModelPart &p = a.parts[i], &q = b.parts[i];
+    if (p.name != q.name || p.node != q.node || p.albedoTex != q.albedoTex || p.normalTex != q.normalTex || p.specularTex != q.specularTex || p.emissiveTex != q.emissiveTex) return false;
+    if (!sameMesh(p.meshRef(), q.meshRef()) || (p.sharedMesh != nullptr) != (q.sharedMesh != nullptr)) return false;
+    const Material &m = p.material, &n = q.material;
+    if (m.albedo.x != n.albedo.x || m.albedo.y != n.albedo.y || m.albedo.z != n.albedo.z || m.roughness != n.roughness || m.metallic != n.metallic ||
+        m.emissive.x != n.emissive.x || m.emissive.y != n.emissive.y || m.emissive.z != n.emissive.z || m.opacity != n.opacity ||
+        m.doubleSided != n.doubleSided || m.shaderMode != n.shaderMode || m.alphaCutoff != n.alphaCutoff) return false;
+  }
+  for (size_t i = 0; i < a.nodes.size(); ++i) {
+    const ModelNode &p = a.nodes[i], &q = b.nodes[i];
+    if (p.name != q.name || p.parent != q.parent || p.parts != q.parts || std::memcmp(p.local.m, q.local.m, sizeof p.local.m) != 0) return false;
+  }
+  return true;
+}
+// Pasta temporaria propria com copias dos modelos de exemplo (o cache nasce em <pasta>/.cache).
+struct CacheDir {
+  fs::path dir;
+  CacheDir() {
+    dir = fs::temp_directory_path() / "toolengine_q197_cache_test";
+    std::error_code ec; fs::remove_all(dir, ec); fs::create_directories(dir, ec);
+    fs::copy_file(sample("caixa.fbx"), dir / "caixa.fbx", fs::copy_options::overwrite_existing, ec);
+    fs::copy_file(sample("cubo.glb"), dir / "cubo.glb", fs::copy_options::overwrite_existing, ec);
+  }
+  ~CacheDir() { std::error_code ec; fs::remove_all(dir, ec); }
+};
+} // namespace
+
+TEST(model_cache_roundtrip_equals_import) {
+  Quiet2 q;
+  CacheDir cd;
+  for (const char* f : {"caixa.fbx", "cubo.glb"}) {
+    const std::string path = (cd.dir / f).string();
+    const ImportResult fresh = importModelFile(path);
+    CHECK(fresh.ok);
+    bool fromCache = true;
+    ImportResult first = modelcache::importModelFileCached(path, {}, &fromCache);   // sem cache: importa e grava
+    CHECK(first.ok && !fromCache && fs::exists(modelcache::cachePathFor(path)));
+    ImportResult second = modelcache::importModelFileCached(path, {}, &fromCache);  // com cache
+    CHECK(second.ok && fromCache);
+    CHECK(sameModel(fresh.model, first.model));
+    CHECK(sameModel(fresh.model, second.model));   // malhas, materiais, hierarquia, caminhos de textura e avisos iguais
+  }
+}
+
+TEST(model_cache_stale_or_corrupt_falls_back_to_import) {
+  Quiet2 q;
+  CacheDir cd;
+  const std::string path = (cd.dir / "caixa.fbx").string();
+  const std::string cp = modelcache::cachePathFor(path);
+  const ImportResult fresh = importModelFile(path);
+  bool fromCache = false;
+  CHECK(modelcache::importModelFileCached(path, {}, &fromCache).ok && !fromCache);
+  CHECK(modelcache::importModelFileCached(path, {}, &fromCache).ok && fromCache);
+  auto readAll = [&] { std::ifstream f(cp, std::ios::binary); return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>()); };
+  auto writeAll = [&](const std::string& b) { std::ofstream f(cp, std::ios::binary | std::ios::trunc); f.write(b.data(), static_cast<std::streamsize>(b.size())); };
+  auto expectFallback = [&](const char* what) {
+    ImportResult r = modelcache::importModelFileCached(path, {}, &fromCache);
+    const bool ok = r.ok && !fromCache && sameModel(fresh.model, r.model);   // import normal, mesmo resultado
+    if (!ok) std::fprintf(stderr, "cache nao caiu no import: %s\n", what);
+    CHECK(ok);
+    CHECK(modelcache::importModelFileCached(path, {}, &fromCache).ok && fromCache);   // e o cache foi refeito
+  };
+  const std::string good = readAll();
+  { std::string b = good; b[b.size() / 2] ^= 0x5A; writeAll(b); expectFallback("byte alterado"); }
+  { writeAll(good.substr(0, good.size() / 2)); expectFallback("arquivo curto"); }
+  { writeAll(good.substr(0, 10)); expectFallback("so o inicio"); }
+  { writeAll(std::string(200, 'x')); expectFallback("lixo"); }
+  { writeAll(std::string()); expectFallback("vazio"); }
+  { std::string b = good; b[8] ^= 0x01; writeAll(b); expectFallback("versao do importador"); }
+  // Origem mudou (data de modificacao): cache velho.
+  { std::error_code ec; fs::last_write_time(path, fs::last_write_time(path, ec) + std::chrono::hours(2), ec); expectFallback("data da origem mudou"); }
+  // Opcoes de import diferentes: outra chave.
+  { ImportOptions raw; raw.applyUnitScale = false; ImportResult r = modelcache::importModelFileCached(path, raw, &fromCache); CHECK(r.ok && !fromCache); }
 }
 
 #ifdef TOOL_TEST_MINIAUDIO

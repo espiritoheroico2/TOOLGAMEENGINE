@@ -1,0 +1,15 @@
+# gerado por tools/perf_roteiro.py --baseline
+wait 30
+preset.perf all
+settings.set tier 3
+settings.set fsr1 false
+settings.set fsr4 false
+settings.set frameGen false
+settings.set rtScale 0
+settings.set rtDenoise true
+settings.set rtTemporal true
+settings.set rtBackend 2
+feature.on rt.gi
+wait 90
+perf.snapshot 300
+perf.bench 300

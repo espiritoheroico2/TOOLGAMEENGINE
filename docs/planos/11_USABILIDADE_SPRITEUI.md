@@ -63,3 +63,19 @@ Hipóteses pelo código, a confirmar com o Profiler:
 - Geometria pura em `apps/editor/load_spinner.hpp` (triângulos, sem SDL). Janela no SDL: `SDL_RenderGeometry`. Janela do Diligent (UI na GPU): um quadro só com o anel via `UiGpuBackend::drawGeometry` + `flush` + `endFrame` do dispositivo. Headless não desenha.
 - Pendente: texto da etapa e porcentagem na tela (hoje a etapa vai no título da janela; a abertura não conhece o total).
 - Verificar: `Editor.LoadSpinner` no ctest; abrir um projeto pesado e ver o anel girar com SDL e com `--ui-gpu`.
+
+## 7. Passada de acabamento do editor, Q-198 (2026-12-10, não compilado ainda)
+Direção: editor para criar jogos 3D, do mundo ao desempenho. Caráter exato, calmo, de bancada. Neutros grafite que se adaptam a cada tema; o destaque do tema é raro. A viewport é o elemento claro; o gráfico do Profiler é o segundo momento. Assinatura: atalhos como teclas (keycaps) e a bolinha de estado do FPS na barra de status.
+
+Regras (valem para todo painel novo):
+- **Tipografia** (`ui_type` em `ui_style.hpp`): três tamanhos, 11 (legenda, keycap), 12 (corpo), 14 (título, negrito) e dois pesos (normal e negrito por duas passadas de 0,7 px). Linha de lista 28 (Hierarchy, Assets, Scenes), botão/campo 24, barra 32. O slider "Text" da Hierarchy continua e multiplica linha e fonte; o padrão agora é igual aos outros painéis.
+- **Grade de 4 px**: dentro de um grupo 4, entre grupos 8 a 12. Mesma coisa, mesmo tamanho (botões da barra do Scenes têm largura única).
+- **Destaque**: só uma ação primária por painel usa preenchimento (`buttonPrimary`: Open no Scenes, Import no Assets). Ligado/ativo = degrau de superfície (`toggleOn`) mais texto na cor do destaque (`toggleOnText`). O "?" da moldura é neutro (`helpBubble`) e só vai ao destaque no hover. Seleção de linha usa destaque baixo.
+- **Linhas finas**: contorno e divisor de painel, moldura, tooltip e menus usam `hairline` (texto a ~14% sobre o painel), nunca o token `border` cheio.
+- **Keycap** (`keycap.hpp`): todo atalho mostrado é um retângulo arredondado com hairline e texto apagado; "Ctrl+S" vira duas teclas. Duas portas: `view::ShapeList` e `sui::Canvas`.
+- **Bolinha de status** (`statusbar_model.hpp`): FPS >= 55 bom, >= 30 atenção, abaixo ruim (`good/warn/bad` do tema); o número ocupa um espaço de largura fixa para o texto não tremer.
+- **Texto cortado**: nunca sem saída. `Canvas::addTextTip` (ou `overflow_tips.hpp` direto) registra o texto inteiro e o balao global o mostra no hover; descrições longas quebram em linhas (`addParagraph`).
+- **Movimento**: hover e liga/desliga usam `ui_anim` (mesma curva e ~0,12 s); sem quique de escala, sem animação em laço (só o anel de carregamento). `uianim::setEnabled(false)` deixa tudo instantâneo.
+- Novos papéis em `theme_colors.hpp`, todos derivados da paleta: `hairline`, `toggleOn`, `toggleOnText`, `keycapBg`, `keycapText`, `helpBubble`, `good`, `warn`, `bad`.
+- Correção: na barra da Hierarchy o slider "Text" ficava sempre a 150 px da direita e cobria "Duplicate" em painel estreito; agora só usa o espaço que sobra e some se não couber.
+- Verificar: capturas antes/depois a 1600x900 (Hierarchy, Scene, Scenes, Settings, Profiler, barra de status) nos 4 temas; `Editor.ThemeColors` e `Editor.StatusBarModel` no ctest.

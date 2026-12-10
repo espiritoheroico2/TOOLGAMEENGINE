@@ -24,6 +24,7 @@
 #include "view_painter.hpp"
 #include "view_shapes.hpp"
 #include "window_frame.hpp"
+#include "window_help_icon.hpp"
 
 #include "SpriteUi/Elements/Image.hpp"
 #include "SpriteUi/Rendering/DrawList.hpp"
@@ -51,7 +52,7 @@ inline constexpr float kToolbarH = 30.f;
 inline constexpr float kPad = sui::kPanelPadding;
 inline constexpr float kFont = 12.f;
 inline constexpr float kBtnH = 22.f;
-inline constexpr float kTitleFont = 12.f;   // titulo da janela (negrito por duas passadas)
+inline constexpr float kTitleFont = editor::ui_type::kTitle;   // titulo da janela (negrito por duas passadas)
 inline constexpr std::uint32_t kFirstCellSlot = 1;   // slot 0 e da Scene (SpriteUiSdlRenderer::setView)
 inline view::Color kPanelFill = view::Rgba(14, 19, 28, 250);
 inline view::Color kButtonFill = view::Rgba(33, 41, 54);
@@ -66,7 +67,7 @@ inline void refreshPalette() {
   auto c = [](const editor::palette::Rgb& x) { return view::rgbaF(x.r, x.g, x.b, x.a); };
   kPanelFill = c(editor::theme_colors::WithAlpha(t.panel, 250.f / 255.f));
   kButtonFill = c(t.btn);
-  kButtonOn = c(t.btnOn);
+  kButtonOn = c(t.toggleOn);
   kText = c(t.text);
   kTextDim = c(t.textDim);
   kAccent = c(t.accent);
@@ -329,7 +330,8 @@ private:
     const ToolEngine::SpriteUi::Rect grip = frame_.gripRect();
     const ToolEngine::SpriteUi::Rect help = frame_.helpRect();
     const editor::scene_view_model::Pixel hc{help.position.x + help.size.x * 0.5f, help.position.y + help.size.y * 0.5f};
-    out.circleFilled(hc, help.size.x * 0.5f, kAccent);
+    const editor::palette::Rgb hb = editor::window_help_icon::BubbleRgb(help);
+    out.circleFilled(hc, help.size.x * 0.5f, view::rgbaF(hb.r, hb.g, hb.b, 1.f));
     out.text({hc.x, hc.y - kFont * 0.62f}, "?", kFont, kText, true);
     const float tx = frame_.titleTextX();
     const float ty = head.position.y + (head.size.y - kTitleFont) * 0.5f;

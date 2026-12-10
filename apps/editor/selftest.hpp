@@ -1527,6 +1527,17 @@ inline int runSelfTest(const std::string& samplesDir) {
     ed.graphicsPreset = presetBefore;
     ::editor::applyGraphicsPreset(ed.graphicsPreset, ed.sceneInfo.render, ed.renderScale, ed.renderScaleSet, ed.aaMode);
   }
+  { // Q-190: tamanho interno da vista pela contagem de vistas visiveis (o selftest nao tem dock: testa a politica pura)
+    int w = 0, h = 0;
+    ::editor::viewBudgetSize(1, 800.f, 450.f, w, h);
+    check(w == 1920 && h == 1080, "view policy: one view renders at 1920x1080 whatever the panel size");
+    ::editor::viewBudgetSize(2, 3000.f, 1688.f, w, h);
+    check(w == 1280 && h == 720, "view policy: two views render at 1280x720 each");
+    ::editor::viewBudgetSize(2, 1000.f, 1000.f, w, h);
+    check(w == 960 && h == 960, "view policy: a square panel keeps the pixel budget and the panel aspect");
+    ::editor::viewBudgetSize(1, 0.f, 0.f, w, h);
+    check(w == 1920 && h == 1080, "view policy: an empty panel falls back to 16:9");
+  }
   { // F4: "Particle" no menu + Create da Hierarquia cria um objeto com ParticleFxComp (fumaca) e "Particle (fire)" o de fogo
     tool::World& w = ed.scene.world();
     const tool::Entity pa = fxlib::makeParticleObject(ed, 0), pb = fxlib::makeParticleObject(ed, 1);
@@ -3680,6 +3691,23 @@ void main() {
       check(gr.gtaoActive() && c1 < c0 * 0.9f, ("GTAO (" + tag + "): the corner darkens").c_str());
       check(std::abs(p1 - p0) <= 3.f, ("GTAO (" + tag + "): open floor is not occluded").c_str());
 
+      // Q-186: o opaco reaproveita o depth do prepasso (AO ligado). Caixa vermelha na frente de uma verde maior: a frente nao
+      // vaza o verde de tras e o verde aparece ao redor; a imagem com AO desligado (sem prepasso) tem as mesmas cores.
+      {
+        const Box front{{0.f, 1.f, 2.f}, {1.f, 1.f, 1.f}, red}, back{{0.f, 1.f, -1.f}, {3.f, 3.f, 3.f}, {0.05f, 0.8f, 0.05f}};
+        const auto camKeep = cam;   // o SSAO abaixo mede o canto com a camera de perto do GTAO
+        cam.eye = {0.f, 1.f, 6.f}; cam.target = {0.f, 1.f, 0.f};
+        const tool::Vec3 onFront{0.f, 1.f, 2.5f}, onBack{1.2f, 1.f, 0.5f};
+        frame({back, front}, ao, {}, false);
+        const float fr = at(onFront, 0), fg = at(onFront, 1), br = at(onBack, 0), bg = at(onBack, 1);
+        frame({back, front}, base, {}, false);
+        const float fr0 = at(onFront, 0), bg0 = at(onBack, 1);
+        std::printf("  Prepass depth %s: frente R %.1f G %.1f, fundo R %.1f G %.1f (sem AO: %.1f, %.1f)\n", tag.c_str(), fr, fg, br, bg, fr0, bg0);
+        check(fr > fg * 4.f && bg > br * 4.f && std::abs(fr - fr0) <= 12.f && std::abs(bg - bg0) <= 12.f,
+              ("Prepass depth (" + tag + "): opaque pass keeps the front object in front with AO on").c_str());
+        cam = camKeep;
+      }
+
       // SSAO escolhido: gtaoActive() falso, canto escurece em relacao a AO desligada, e voltar para GTAO devolve a mesma imagem.
       tool::LightingSettings ssaoCfg = ao; ssaoCfg.aoMethod = 1;
       frame(corner, ssaoCfg, {}, false); const float cSsao = at(edge);
@@ -4523,6 +4551,57 @@ void main() {
             const bool gameFocused = ed.rtViewShouldTrace(1) && !ed.rtViewShouldTrace(0);
             check(aloneTraces && sceneFocused && gameBlocked && gameFocused, (std::string("RT vista unica (") + tag + "): com Scene e Game visiveis so a vista em foco traca").c_str());
             ed.rtFocusView = 0; ed.rtViewSeen_[0] = {}; ed.rtViewSeen_[1] = {};
+
+            // 4) Q-187: o mesmo GI na BVH de DOIS niveis. Uma BLAS "lastro" de 1 milhao de triangulos longe da cena vem primeiro na arena: os
+            // triangulos reais ficam com indice global > 1 milhao. `BvhBackHit` lia BvhTriMat[tri] (1 entrada em dois niveis): fora do buffer = GPU travava.
+            {
+              namespace LPR = LightPrism::Rt;
+              std::vector<LPR::Triangle> pad;
+              pad.reserve(1000000u);
+              for (int k = 0; k < 1000000; ++k) { const float x = static_cast<float>(k % 1000) * 0.02f, z = static_cast<float>(k / 1000) * 0.02f; pad.push_back({{x, -3000.f, z}, {x + 0.01f, -3000.f, z}, {x, -3000.f, z + 0.01f}}); }
+              LPR::BlasArena arena;
+              const std::uint32_t idPad = arena.Commit(LPR::BlasArena::Prepare(pad, LPR::BvhBuild::Lbvh)), idReal = arena.Commit(LPR::BlasArena::Prepare(btris));
+              const float ident[12] = {1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f};
+              std::vector<LPR::TlInst> recs(2);
+              std::vector<LPR::Aabb> boxes(2);
+              const std::uint32_t ids[2] = {idPad, idReal};
+              for (int k = 0; k < 2; ++k) {
+                LPR::TlInst& t = recs[k];
+                bool mirrored = false; LPR::TlInvertAffine(ident, t.w2o, mirrored);
+                t.albedoRough[0] = 0.8f; t.albedoRough[1] = 0.3f; t.albedoRough[2] = 0.2f; t.albedoRough[3] = 0.4f;
+                if (k == 1) t.emissiveMetal[0] = t.emissiveMetal[1] = t.emissiveMetal[2] = 6.f;
+                t.blasNode = arena.Get(ids[k]).nodeOff; t.triOffset = arena.Get(ids[k]).triOff; t.flags = 0u;
+                boxes[k] = LPR::TlWorldBox(ident, arena.Get(ids[k]).bounds);
+              }
+              LPR::Tlas tlas; tlas.Build(boxes);
+              std::vector<LPR::TlInst> gpuInst(2);
+              for (std::size_t pos = 0; pos < 2; ++pos) gpuInst[pos] = recs[tlas.Order()[pos]];
+              tool::GpuRenderer::LpTwoLevelUpload up;
+              up.blasNodes = arena.Nodes().data(); up.blasNodeCount = arena.Nodes().size();
+              up.blasVerts4 = arena.Verts4().data(); up.blasTriCount = arena.TriCount();
+              up.blasGen = arena.Gen(); up.blasDirtyNode = arena.DirtyNodeFrom(); up.blasDirtyTri = arena.DirtyTriFrom();
+              up.tlasNodes = tlas.Nodes().data(); up.tlasNodeCount = tlas.Nodes().size();
+              up.inst = gpuInst.data(); up.instCount = gpuInst.size();
+              const bool upOk = gr.setLightPrismTwoLevel(up, 12500ull);
+              gr.setLightPrismEmitters({}, 12500ull);   // sem lista de emissores: a emissao entra por acerto, como no plano
+              qs.rtScale = 0; qs.rtTemporal = false; rig.configure(qs); gr.resetMotionHistory(); gr.setRtViewActive(true);
+              const std::size_t err0 = tool::debug().count(tool::Severity::Error);
+              Img two;
+              for (int i = 0; i < 3; ++i) {
+                (void)rig.build(lights, {0.3f, 0.4f, 0.5f}, cam.eye, vm, pm.m[0][0], pm.m[1][1], cam.nearZ, cam.farZ);
+                gr.begin(cam, {0.2f, 0.3f, 0.4f});
+                gr.setLighting(rig, vm, pm, false);
+                gr.draw(ed.plane, tool::Mat4::identity(), floorMat);
+                gr.draw(ed.cube, tool::Mat4::translation({0.f, 1.f, 0.f}), boxMat);
+                gr.end();
+                tool::u32 rw = 0, rh = 0;
+                if (i == 2) (void)gr.readback(two, rw, rh);
+              }
+              const long long s2 = sumOf(two);
+              std::printf("  RT GI dois niveis (%s): soma %lld (plano %lld), arena %zu tris, erros novos %zu\n", tag, s2, sf, arena.TriCount(), tool::debug().count(tool::Severity::Error) - err0);
+              check(upOk && gr.lightPrismTwoLevel() && tool::debug().count(tool::Severity::Error) == err0 && s2 > 0 && std::llabs(s2 - sf) <= sf / 5,
+                    (std::string("RT GI dois niveis (") + tag + "): com triangulos de indice global alto o quadro fecha e o GI se parece com o do caminho plano").c_str());
+            }
 
             for (auto& m : lmats) { m.emissiveMetal[0] = 0.f; m.emissiveMetal[1] = 0.f; m.emissiveMetal[2] = 0.f; m.layer[0] = 0.f; }
             gr.setLightPrismBvh(lflat, lmats, 12399ull);

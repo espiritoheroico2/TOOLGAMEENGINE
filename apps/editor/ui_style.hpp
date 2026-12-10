@@ -37,3 +37,18 @@ inline void refreshScale() { textScale() = textSetting() * interfaceFactor(); }
 [[nodiscard]] inline float barHeight() { return 32.f * textScale(); }
 
 }  // namespace editor::ui_style
+
+// Q-198: escala tipografica e grade de 4 px do editor inteiro (em px logicos, antes da escala do usuario).
+// Tres tamanhos e dois pesos (normal e "negrito" simulado por duas passadas de 0,7 px, ja usado nos titulos).
+// Linhas de lista (Hierarchy, Assets, Scenes) usam todas kRow; botoes de barra usam kControlH.
+namespace editor::ui_type {
+inline constexpr float kCaption = 11.f;   // legendas, teclas de atalho, notas
+inline constexpr float kBody = 12.f;      // rotulos, linhas, botoes, abas
+inline constexpr float kTitle = 14.f;     // titulos de janela e de secao (negrito)
+inline constexpr float kRow = 28.f;       // linha de lista
+inline constexpr float kControlH = 24.f;  // botao de barra, campo
+inline constexpr float kBarH = 32.f;      // barra de ferramentas
+inline constexpr float kGapIn = 4.f;      // espaco dentro de um grupo
+inline constexpr float kGapOut = 12.f;    // espaco entre grupos
+inline constexpr float kBold = 0.7f;      // deslocamento da segunda passada do negrito
+}  // namespace editor::ui_type

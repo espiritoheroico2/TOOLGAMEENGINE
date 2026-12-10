@@ -56,18 +56,18 @@ namespace wf = editor::window_frame;
 // Medidas fixas da janela (alturas, margens, fontes) em pixels logicos.
 struct Theme {
   static constexpr float kPad = sui::kPanelPadding;
-  static constexpr float kRowH = 30.f;            // barra de botoes, barra de filtros e linha de comando
-  static constexpr float kBtnH = 24.f;
+  static constexpr float kRowH = editor::ui_type::kBarH;   // barra de botoes, barra de filtros e linha de comando
+  static constexpr float kBtnH = editor::ui_type::kControlH;
   static constexpr float kBtnPad = 12.f;          // espaco de cada lado do rotulo dentro do botao
-  static constexpr float kBtnGap = 6.f;
+  static constexpr float kBtnGap = editor::ui_type::kGapIn;
   static constexpr float kFieldH = 24.f;
   static constexpr float kFieldInset = 8.f;
   static constexpr float kListGap = 4.f;
   static constexpr float kListInset = 6.f;        // recuo do texto dentro da lista
   static constexpr float kRowGap = 3.f;           // espaco entre duas linhas do log
   static constexpr float kScrollLane = 12.f;      // reserva a direita da lista para a barra de rolagem
-  static constexpr float kFont = 12.f;
-  static constexpr float kSmallFont = 11.f;
+  static constexpr float kFont = editor::ui_type::kBody;
+  static constexpr float kSmallFont = editor::ui_type::kCaption;
   static constexpr float kWheelStep = 48.f;
 };
 
@@ -98,7 +98,7 @@ struct Colors {
     btn = FromRgb(t.btn);
     btnHover = FromRgb(t.btnHover);
     btnPressed = FromRgb(t.btnPressed);
-    btnOn = FromRgb(t.btnOn);
+    btnOn = FromRgb(t.toggleOn);   // Q-198: ligado = degrau de superficie
     field = FromRgb(t.field);
     fieldFocus = FromRgb(t.fieldFocus);
     selection = FromRgb(t.selection);
@@ -756,14 +756,14 @@ class ConsolePanel {
     const SU::Rect grip = frame_.gripRect();
     // "?" (circulo com o simbolo) logo depois do grip; o nome vem depois dele, em negrito (duas passadas, 0,7 px).
     const SU::Rect help = frame_.helpRect();
-    auto helpItems = window_help_icon::BuildCircleItems(panel_, help, FromRgb(editor::theme_colors::Active().accent), -1.9f, paint_);
+    auto helpItems = window_help_icon::BuildCircleItems(panel_, help, window_help_icon::Bubble(help), -1.9f, paint_);
     items_.insert(items_.end(), helpItems.begin(), helpItems.end());
     addText(help.position.x + help.size.x * 0.5f, help.position.y + help.size.y * 0.5f, "?", Theme::kFont, colors_.text, help.size.x, 0.96f,
             frameClip, HAlign::Center);
     const float titleX = frame_.titleTextX();
     const float titleW = title.position.x + title.size.x - titleX;
-    addText(titleX, title.position.y + title.size.y * 0.5f, T("Console"), Theme::kFont + 1.f, colors_.text, titleW, 0.95f, frameClip);
-    addText(titleX + 0.7f, title.position.y + title.size.y * 0.5f, T("Console"), Theme::kFont + 1.f, colors_.text, titleW, 0.95f, frameClip);
+    addText(titleX, title.position.y + title.size.y * 0.5f, T("Console"), editor::ui_type::kTitle, colors_.text, titleW, 0.95f, frameClip);
+    addText(titleX + 0.7f, title.position.y + title.size.y * 0.5f, T("Console"), editor::ui_type::kTitle, colors_.text, titleW, 0.95f, frameClip);
     // Grip: 2 colunas x 3 pontos, no centro do icone.
     const float cx = grip.position.x + grip.size.x * 0.5f, cy = grip.position.y + grip.size.y * 0.5f;
     for (int c = 0; c < 2; ++c) {

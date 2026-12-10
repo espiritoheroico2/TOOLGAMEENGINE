@@ -1923,7 +1923,7 @@ public:
       fc.sssNeutral[k] = sssNeutral_[k];
       fc.sssHighlight[k] = sssHighlight_[k];
     }
-    dev_->updateBuffer(frameCb_, &fc, sizeof fc);
+    { GpuZoneScope z(dev_, "upload"); dev_->updateBuffer(frameCb_, &fc, sizeof fc); }   // copias de buffers do quadro (fora das zonas dos passes)
     const f32 depthClear = reversedZ_ ? 0.f : 1.f;
 
     // ---- 1d) Entity Manager: culling de camera (frustum + tamanho + LOD) e oclusao Hi-Z (EM) para prepasso e opaco ----
@@ -1970,6 +1970,7 @@ public:
           }
         });
         if (ensureBuffer(prepassInstBuf_, prepassInstCap_, prepassCpu_.size(), sizeof(PrepassInstanceGPU))) {
+          GpuZoneScope z(dev_, "upload");
           dev_->updateBuffer(prepassInstBuf_, prepassCpu_.data(), prepassCpu_.size() * sizeof(PrepassInstanceGPU));
         }
       }
@@ -1998,7 +1999,7 @@ public:
       prepassGpuZone.stop();   // a zona cobria o resto do bloco (SSAO, velocidade...) por estar no escopo; fecha aqui
       softReady_ = true;   // GBuf (w = profundidade linear de view) vale neste quadro
       if (mvOn_) runMotionVectors(view, proj, vp);   // velocidade logo apos o prepasso (usa o GBuf e o depth dele)
-      if (sunVisWanted) dispatchSunVis(view);   // visibilidade do sol por raio, logo apos o prepasso
+      if (sunVisWanted) { GpuZoneScope z(dev_, "sunvis"); dispatchSunVis(view); }   // visibilidade do sol por raio, logo apos o prepasso
 
       giTex_ = giOn_ ? runProbeGi() : rhi::TextureId{kNullHandle};
       // Sem GTAO disponivel (OpenGL) ou com SSAO escolhido (aoMethod_ == 1), pula o GTAO por completo e roda o SSAO em resolucao cheia.
@@ -2083,6 +2084,7 @@ public:
         releaseImports();
         return;
       }
+      GpuZoneScope z(dev_, "upload");
       dev_->updateBuffer(instBuf_, instCpu_.data(), instCpu_.size() * sizeof(InstanceGPU));
     }
 
@@ -2102,10 +2104,12 @@ public:
     drawCompact_ = gpuOccFrame_ ? occCompactBuf_ : compactBuf_;
     drawArgs_ = gpuOccFrame_ ? occArgsBuf_ : cullArgsBuf_;
 
-    renderMirrorPass(fc, opaqueCount, cameraFrustum, emCamView, bindScene);   // espelhos: a cena vista pela camera espelhada (antes do opaco)
+    { GpuZoneScope z(dev_, "mirror"); renderMirrorPass(fc, opaqueCount, cameraFrustum, emCamView, bindScene); }   // espelhos: a cena vista pela camera espelhada (antes do opaco)
     GpuZoneScope opaqueZone(dev_, "opaque");
     cl_ = dev_->beginCommands();
-    cl_->begin(color_, depth_, clear_.x, clear_.y, clear_.z, clearAlpha_, depthClear);
+    // Prepasso rodou: mantem o depth dele (early-Z). Pipelines opacos usam LESS_EQUAL/GREATER_EQUAL com escrita ligada,
+    // entao o que nao esta no prepasso (skipDepthPrepass, persistente, diferencas de culling) ainda desenha certo.
+    cl_->begin(color_, depth_, clear_.x, clear_.y, clear_.z, clearAlpha_, softReady_ ? rhi::kDepthLoad : depthClear);
     bindScene(cl_.get(), pipe_);
     // Caminho GPU: o VS le do buffer compactado (mesma faixa de cada lote, entao DrawIndexedIndirectArgs.firstInstance continua valendo).
     if (opaqueCount > 0) cl_->setStorage(4, gpuCullFrame_ ? drawCompact_ : instBuf_);

@@ -33,11 +33,24 @@ struct Info {
 
 enum class Tone : std::uint8_t { Normal, Dim, Error };
 
+// Q-198: bolinha de estado ao lado do texto (so o FPS usa): bom, atencao, ruim. None = sem bolinha.
+enum class Dot : std::uint8_t { None, Good, Warn, Bad };
+
+// Limites do FPS para a bolinha: >= kGoodFps bom, >= kWarnFps atencao, abaixo ruim.
+inline constexpr double kGoodFps = 55.0;
+inline constexpr double kWarnFps = 30.0;
+
+[[nodiscard]] inline Dot DotForFps(double fps) {
+  if (!(fps > 0.0)) return Dot::None;   // sem tempo de quadro (ou NaN): sem bolinha
+  return fps >= kGoodFps ? Dot::Good : fps >= kWarnFps ? Dot::Warn : Dot::Bad;
+}
+
 struct Segment {
   std::string text;
   Tone tone = Tone::Normal;
+  Dot dot = Dot::None;
 
-  bool operator==(const Segment& other) const { return text == other.text && tone == other.tone; }
+  bool operator==(const Segment& other) const { return text == other.text && tone == other.tone && dot == other.dot; }
 };
 
 class StatusBarModel {
@@ -69,8 +82,9 @@ class StatusBarModel {
     std::vector<Segment> out;
     out.push_back({format(tr("API: %s"), info.api), Tone::Normal});
     char fps[32];
-    std::snprintf(fps, sizeof fps, "%.0f FPS", info.frameMs > 0.0 ? 1000.0 / info.frameMs : 0.0);
-    out.push_back({fps, Tone::Normal});
+    const double fpsValue = info.frameMs > 0.0 ? 1000.0 / info.frameMs : 0.0;
+    std::snprintf(fps, sizeof fps, "%.0f FPS", fpsValue);
+    out.push_back({fps, Tone::Normal, DotForFps(fpsValue)});
     out.push_back({format(tr("scene: %s"), info.scene), Tone::Normal});
     char entities[64];
     std::snprintf(entities, sizeof entities, tr("entities: %zu"), info.entities);

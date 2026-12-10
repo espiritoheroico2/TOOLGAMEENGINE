@@ -40,6 +40,9 @@ const Named kTokens[] = {
     {"rowSel", &tc::Colors::rowSel},     {"heading", &tc::Colors::heading},   {"headerActive", &tc::Colors::headerActive},
     {"headerInactive", &tc::Colors::headerInactive}, {"headerDragging", &tc::Colors::headerDragging},
     {"borderDragging", &tc::Colors::borderDragging},
+    // Q-198: papeis de acabamento (todos derivados do tema). good e warn sao constantes de significado: ficam de fora do "muda".
+    {"hairline", &tc::Colors::hairline},   {"toggleOn", &tc::Colors::toggleOn}, {"toggleOnText", &tc::Colors::toggleOnText},
+    {"keycapBg", &tc::Colors::keycapBg},   {"keycapText", &tc::Colors::keycapText}, {"helpBubble", &tc::Colors::helpBubble},
 };
 
 }  // namespace
@@ -52,6 +55,17 @@ int main() {
   const tc::Colors light = tc::From(editor::palette::kPresets[2]);
   for (const Named& n : kTokens) Check(Differ(dark.*(n.member), light.*(n.member)), std::string("Dark blue x Light muda: ") + n.name);
   Check(Differ(dark.error, light.error), "Dark blue x Light muda: error");
+  Check(Differ(dark.bad, light.bad), "Dark blue x Light muda: bad (= erro do tema)");
+
+  // Q-198: o ligado e um degrau de superficie, nao o destaque cheio; a bolinha de status tem tres cores distintas.
+  for (std::size_t i = 0; i < editor::palette::kCount; ++i) {
+    const tc::Colors c = tc::From(editor::palette::kPresets[i]);
+    const std::string n = std::to_string(i);
+    Check(Differ(c.toggleOn, c.accent) && Differ(c.toggleOn, c.btnOn), "toggleOn nao e o destaque cheio (" + n + ")");
+    Check(Differ(c.toggleOn, c.btn), "toggleOn se distingue do botao parado (" + n + ")");
+    Check(Differ(c.hairline, c.panel) && Differ(c.hairline, c.text), "hairline fica entre painel e texto (" + n + ")");
+    Check(Differ(c.good, c.warn) && Differ(c.warn, c.bad) && Differ(c.good, c.bad), "semaforo com tres cores (" + n + ")");
+  }
 
   // Qualquer par de presets: o fundo, a superficie, o texto e o cabecalho da moldura mudam.
   for (std::size_t i = 0; i < editor::palette::kCount; ++i) {

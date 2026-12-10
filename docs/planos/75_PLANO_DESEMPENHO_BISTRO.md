@@ -114,3 +114,14 @@ Cena `teste` da copia `mj2_rt` (a `Main` nao tem o Bistro), 720p, vista Game, `s
 - GPU: a travessia em dois niveis custa +0,13 ms; a plana mostra 300000 tris (teto da BVH plana), entao cobre menos geometria. Diferenca dentro do ruido em fps.
 - O quadro e de GPU: opaque 2,8-3,1 ms, prepass 1,34, ssao 0,8-1,0; draw calls 238, cpu work ~1 ms. Q-182 (GPU-driven) ataca CPU e draw calls, que ja estao baixos aqui: ganho esperado pequeno no Bistro. O caminho para mais fps e reduzir o custo de pixel (opaque/prepass/ssao).
 - Vulkan usa ~3,4 GB de RAM contra ~1,75 GB do D3D12 (ja anotado); p99 do Vulkan 19-20 ms contra 13-15 no D3D12 (Q-162).
+
+## 10. Custo de pixel do Bistro (2026-12-10)
+
+Isolando no D3D12 (Light Prism): AO, volumetrica, bloom e sombra por raio desligados levam a GPU de 5,8 para 3,0 ms; o prepasso (1,34 ms) so existe para AO/RT e some junto; o opaque (2,76 ms) e o nucleo.
+
+- Q-186: o opaco limpava o depth que o prepasso acabara de gravar. Agora reaproveita (`rhi::kDepthLoad`, `precise`/`invariant` na posicao). Ganho medido pequeno: opaque 2,76 -> 2,52-2,62 ms. Conclusao: o overdraw nao era o custo; prepasso (PS trivial, 1,34 ms) e opaque sao dominados pela geometria (~1,3 M triangulos desenhados duas vezes) e pelo sombreamento.
+- Q-187: `rt.gi` com a BVH de dois niveis travava a GPU (leitura de `BvhTriMat[tri]` fora do buffer de 1 entrada). Corrigido; GI no Bistro custa 2,6 ms (D3D12) / 2,8 ms (Vulkan), 90 fps com GI ligado.
+- Depois: 114-116 fps sem GI, 90 fps com GI, nos dois backends. Selftest 1075/0, ctest 113/114 (so `gpu_test_opengl`, Q-185).
+- Proximo passo de maior alavanca: reduzir geometria por quadro (LOD/culling por cluster nas malhas grandes do Bistro) e tirar o segundo desenho da geometria (normais do AO gravadas pelo proprio opaco ou AO aplicado depois do opaco). O quadro medio (8,7 ms) e maior que GPU + CPU (~6,8 ms): falta achar onde vai o resto (Present/espera).
+
+- Continua no doc 76 (grafo de passes, GI por sondas, protocolo 1080p/720p, regras dos subagentes). Q-182 rebaixado: CPU do Bistro ja ~1 ms.

@@ -18,6 +18,13 @@ struct Colors {
   Rgb rowHover, rowSel;                           // linhas de listas
   Rgb heading;                                    // titulos de secao
   Rgb headerActive, headerInactive, headerDragging, borderDragging;   // cabecalho e borda da moldura
+  // Q-198: papeis de acabamento. Todos derivados dos tokens; o destaque (accent) fica para o raro.
+  Rgb hairline;                       // contorno e divisor calmos: texto a ~14% sobre o painel
+  Rgb toggleOn;                       // fundo de botao ligado: um degrau de superficie, sem preencher com o destaque
+  Rgb toggleOnText;                   // texto de botao ligado: destaque puxado para o texto (contraste em tema claro e escuro)
+  Rgb keycapBg, keycapText;           // tecla de atalho (W, E, R, Q): fundo quase do painel, texto apagado
+  Rgb helpBubble;                     // circulo do "?": neutro; o destaque so com o mouse em cima
+  Rgb good, warn, bad;                // semaforo do status (bolinha de FPS): bom, atencao, ruim
 };
 
 // Copia da cor com o alfa trocado.
@@ -46,12 +53,22 @@ inline Colors From(const palette::Palette& p) {
   c.selection = WithAlpha(p.accent, 0.42f);
   c.caret = p.text;
   c.rowHover = palette::mixRgb(p.panel, p.text, 0.06f);
-  c.rowSel = WithAlpha(palette::mixRgb(p.panel, p.accent, 0.52f), 0.92f);
-  c.heading = palette::mixRgb(p.text, p.accent, 0.30f);
+  c.rowSel = WithAlpha(palette::mixRgb(p.panel, p.accent, 0.40f), 0.92f);   // selecao: destaque mais baixo (era 0.52)
+  c.heading = palette::mixRgb(p.text, p.accent, 0.14f);   // quase neutro (antes 0.30: destaque demais)
   c.headerActive = palette::mixRgb(p.surface, p.text, 0.04f);
   c.headerInactive = palette::mixRgb(p.panel, p.surface, 0.45f);
   c.headerDragging = palette::mixRgb(p.surface, p.accent, 0.28f);
   c.borderDragging = p.accent;
+  c.hairline = palette::mixRgb(p.panel, p.text, 0.14f);   // = texto a ~14% sobre o painel, opaco (a moldura nao mistura com o fundo)
+  c.toggleOn = palette::mixRgb(p.surface, p.text, 0.16f);
+  c.toggleOnText = palette::mixRgb(p.accent, p.text, 0.22f);
+  c.keycapBg = palette::mixRgb(p.panel, p.text, 0.07f);
+  c.keycapText = p.textDim;
+  c.helpBubble = palette::mixRgb(p.panel, p.text, 0.14f);
+  // Semaforo: verde e ambar sao constantes de significado (como dropOn/lockOn da Hierarchy); o ruim e o erro do tema.
+  c.good = Rgb{0.30f, 0.78f, 0.48f, 1.f};
+  c.warn = Rgb{0.95f, 0.70f, 0.30f, 1.f};
+  c.bad = p.error;
   return c;
 }
 

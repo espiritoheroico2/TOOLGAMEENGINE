@@ -139,7 +139,8 @@ VSOut VSMain(VSIn i) {
   o.worldPos = wp.xyz;
   o.normal = WorldNormal((float3x3)instanceWorld, i.normal);
   o.uv = i.uv;
-  o.clip = mul(viewProj, wp);
+  precise float4 clipP = mul(viewProj, wp);   // precise: mesma posicao no prepasso e no opaco (depth igual, early-Z)
+  o.clip = clipP;
   o.toCam = cameraPos - wp.xyz;
   o.viewDepth = -mul(view, wp).z;
   o.baseColor = instanceBaseColor;
@@ -172,7 +173,8 @@ VSOut VSMainEm(VSIn i) {
   o.worldPos = wp.xyz;
   o.normal = WorldNormal((float3x3)instanceWorld, i.normal);
   o.uv = i.uv;
-  o.clip = mul(viewProj, wp);
+  precise float4 clipP = mul(viewProj, wp);   // precise: mesma posicao no prepasso e no opaco (depth igual, early-Z)
+  o.clip = clipP;
   o.toCam = cameraPos - wp.xyz;
   o.viewDepth = -mul(view, wp).z;
   o.baseColor = d.baseColor;

@@ -5,6 +5,7 @@
 
 #include "spriteui_host.hpp"
 #include "sui_palette.hpp"
+#include "theme_colors.hpp"
 #include "sui_panel.hpp"
 
 #include "SpriteUi/Widgets/WindowFramePaint.hpp"
@@ -22,7 +23,7 @@ inline Wd::WindowFrameColors Standard() {
   const palette::Palette& p = palette::active();
   Wd::WindowFrameColors c{};
   c.body = sui::PaletteColor(p.panel);
-  c.border = sui::PaletteColor(p.border);
+  c.border = sui::PaletteColor(theme_colors::From(p).hairline);   // Q-198: contorno calmo, nao o token border
   c.borderDragging = sui::PaletteColor(p.accent);
   c.headerActive = sui::PaletteColor(p.surface);
   c.headerInactive = sui::PaletteColor(Mix(p.panel, p.surface, 0.5f));

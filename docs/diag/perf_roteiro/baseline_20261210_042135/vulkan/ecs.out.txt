@@ -1,0 +1,108 @@
+[INFO] Interface SpriteUI: driver de render direct3d11
+[INFO] Editor started.
+[INFO] Graphics API: Software (CPU)
+[INFO] Startup: graphics device and shaders (previous step took 0 ms)
+[INFO] Graphics API: switching to Vulkan...
+[INFO] TOOL-I201 Vulkan sem validacao: erros do driver podem passar sem aviso (ligue em Configuracoes > Graficos)
+[INFO] TOOL-I212 FSR upscaler: recursos obrigatorios=0x7 opcionais=0x0
+[INFO] TOOL-I210 FSR 4: suportado nesta GPU (versao 4.1.2)
+[INFO] Graphics API ready: vulkan - AMD Radeon RX 6500 XT
+[INFO] Graphics API: vulkan - AMD Radeon RX 6500 XT (editor UI drawn by the GPU device)
+[INFO] Startup: project settings (previous step took 2746 ms)
+[INFO] Startup: scene and models (previous step took 25 ms)
+[INFO] Startup: loading Assets/scene.gltf (previous step took 5 ms)
+[INFO] Startup: loading Assets/cemetery_angel_-_furey/scene.gltf (previous step took 2 ms)
+[INFO] modelo importado: C:\Users\espir\AppData\Local\Temp\mj2_rt\Assets\cemetery_angel_-_furey\scene.gltf [glTF] 3 parte(s), 213284 triangulos
+[INFO] Scene opened: Main
+[INFO] ECS test: creating 10000 spheres, 42 per frame
+[INFO] modelo importado: C:\Users\espir\AppData\Local\Temp\mj2_rt\Meshes\edit\e7g0_0.obj [OBJ] 1 parte(s), 576 triangulos
+> wait 30
+wait: 30 quadros
+#json {"quadros":30}
+> preset.perf all
+preset.perf: all
+rt               on          ray tracing (mestre; desliga todos os rt.*)
+rt.shadows       on          sombra do sol por raio
+rt.localShadows  on          sombras de luzes pontuais/spot por raio
+rt.reflections   on          reflexos por raio
+rt.gi            on          iluminacao global por raio (o mais caro)
+rt.ao            on          oclusao ambiente por raio
+rt.temporal      on          acumulacao temporal do RT (gera vetores de movimento)
+rt.scale         0           resolucao do RT: 0 cheia, 1 meia, 2 um quarto (on = meia)
+rt.ao.effective  off         RT AO efetivo: off se SSAO/GTAO ou gi.probes estiver ligado (evita pagar o AO duas vezes)
+rt.gi.effective  off         RT GI efetivo: off se gi.probes estiver ligado (as sondas ja trazem a luz indireta)
+rt.backend       lightprism  backend do RT (feature.set rt.backend auto|lightprism|dxr|hybrid)
+gi.probes        on          GI por sondas
+ao               on          oclusao ambiente em espaco de tela (mestre; metodo em ao.method)
+ao.method        gtao        metodo do AO: gtao ou ssao
+gtao             on          AO mestre ligado com o metodo GTAO
+ssr              on          reflexos em espaco de tela
+volumetric       on          luz volumetrica
+bloom            on          bloom
+shadows          on          sombras em cascata do sol
+pointShadows     4           luzes pontuais com sombra (0..4; on = 2)
+occlusion        gpu         oclusao: gpu, cpu ou off (on = gpu)
+frustum          on          culling por frustum
+fsr              off         upscaler FSR 1 (so age com renderScale < 1 e GPU)
+fsr4             off         upscaler FSR 4
+renderScale      1           escala de render 0.25..1 (sem FSR)
+vsync            off         VSync (off = sem limite de FPS)
+fpsLimit         unlimited   limite de FPS: vsync, 30, 60, 120 ou unlimited
+textureFilter    aniso8      filtro de texturas: nearest, bilinear, trilinear, aniso2..aniso16
+fog              on          Height Fog + Aerial Perspective
+sss              on          Subsurface Prismatic global
+skybox           on          skybox da cena
+fora da lista (sem ajuste em tempo de execucao): entityManager (env TOOL_EM=0), motionVectors (env TOOL_MOTION_VECTORS=1)
+#json {"preset":"all","features":[{"name":"rt","value":"on","toggle":true},{"name":"rt.shadows","value":"on","toggle":true},{"name":"rt.localShadows","value":"on","toggle":true},{"name":"rt.reflections","value":"on","toggle":true},{"name":"rt.gi","value":"on","toggle":true},{"name":"rt.ao","value":"on","toggle":true},{"name":"rt.temporal","value":"on","toggle":true},{"name":"rt.scale","value":"0","toggle":true},{"name":"rt.ao.effective","value":"off","toggle":false},{"name":"rt.gi.effective","value":"off","toggle":false},{"name":"rt.backend","value":"lightprism","toggle":false},{"name":"gi.probes","value":"on","toggle":true},{"name":"ao","value":"on","toggle":true},{"name":"ao.method","value":"gtao","toggle":false},{"name":"gtao","value":"on","toggle":true},{"name":"ssr","value":"on","toggle":true},{"name":"volumetric","value":"on","toggle":true},{"name":"bloom","value":"on","toggle":true},{"name":"shadows","value":"on","toggle":true},{"name":"pointShadows","value":"4","toggle":true},{"name":"occlusion","value":"gpu","toggle":true},{"name":"frustum","value":"on","toggle":true},{"name":"fsr","value":"off","toggle":true},{"name":"fsr4","value":"off","toggle":true},{"name":"renderScale","value":"1","toggle":false},{"name":"vsync","value":"off","toggle":true},{"name":"fpsLimit","value":"unlimited","toggle":false},{"name":"textureFilter","value":"aniso8","toggle":false},{"name":"fog","value":"on","toggle":true},{"name":"sss","value":"on","toggle":true},{"name":"skybox","value":"on","toggle":true}]}
+> settings.set tier 3
+tier = 3
+#json {"key":"tier","value":3}
+> settings.set fsr1 false
+fsr1 = false
+#json {"key":"fsr1","value":false}
+> settings.set fsr4 false
+fsr4 = false
+#json {"key":"fsr4","value":false}
+> settings.set frameGen false
+frameGen = false
+#json {"key":"frameGen","value":false}
+> settings.set rtScale 0
+rtScale = 0
+#json {"key":"rtScale","value":0}
+> settings.set rtDenoise true
+rtDenoise = true
+#json {"key":"rtDenoise","value":true}
+> settings.set rtTemporal true
+rtTemporal = true
+#json {"key":"rtTemporal","value":true}
+> settings.set rtBackend 1
+rtBackend = 1
+#json {"key":"rtBackend","value":1}
+> feature.on rt.gi
+rt.gi = on
+#json {"feature":"rt.gi","value":"on"}
+[INFO] ECS test: 10000 spheres in 8077 ms. Bodies: 2. Watch the frame time in the Profiler.
+[INFO] TOOL-I308 CPU: 20 nucleos logicos, 20 threads de trabalho
+> wait 300
+wait: 300 quadros
+#json {"quadros":300}
+> wait 90
+wait: 90 quadros
+#json {"quadros":90}
+> perf.snapshot 300
+snapshot: 300 quadros, 29.7 fps, avg 33.67 ms, p99 49.10 ms, cpu work 27.61 ms, gpu 28.56 ms
+draw calls 4224, objetos desenhados 9, culled CPU 0 (frustum 0, oclusao 0), RT BVH tris 0, VRAM 1333 MB
+gpu quadro inteiro 29.13 ms, soma das zonas 28.56 ms, cobertura 98.0%
+present: flush 0.14 ms, swap 5.60 ms, espera de fence 0.01 ms, fim de quadro 0.31 ms, resto da zona Present (fora do RHI) 0.00 ms, GPU ociosa entre quadros 4.48 ms
+cpu top: Game view render=27.02 GPU render/submit=24.28 Render > ray tracing BVH=21.46 Scene preparation (culling, shadows)=1.14 Update (audio, pool)=0.53 UI draw=0.03 Events + input=0.02 Scene prep > lights, shadow signature=0.02
+gpu top: rt_lightprism=16.63 shadow=7.87 rt_accum=2.57 motion=1.16 opaque=0.82 gtao=0.58 probe_gi=0.52 em_scatter=0.25 volumetric=0.24 bloom=0.22 hiz=0.12 prepass=0.06
+RT 2 niveis (GPU 2 niveis): inst 10011, BLAS +0, TLAS +300 build/+0 refit, BVH plana +0 build/+0 refit; CSM/quadro: 4.00 render, 0.00 reuso, 0.00 adiado
+fisica: 1.87 passos/quadro, esticamento x1.00, tempo simulado/real 0.927, 0 quadros no limite de passos
+#json {"frames":300,"fps":29.70,"avgMs":33.674,"p99Ms":49.097,"cpuWorkMs":27.610,"gpuMs":28.562,"gpuFrameMs":29.130,"gpuCoverage":0.980,"presentFlushMs":0.143,"presentSwapMs":5.597,"presentFenceMs":0.013,"presentFinishMs":0.310,"presentZoneMs":6.064,"gpuIdleMs":4.485,"drawCalls":4224.0,"objectsDrawn":9.0,"culledCpu":0.0,"culledFrustum":0.0,"culledOcclusion":0.0,"rtBvhTris":0,"blasBuilds":0,"tlasBuilds":300,"tlasRefits":0,"bvhBuilds":0,"bvhRefits":0,"rtInst":10011,"rt2Valid":true,"rtTwoLevel":true,"rtFlat":false,"csmRendered":4.00,"csmReused":0.00,"csmDeferred":0.00,"physSteps":1.87,"physStretch":1.00,"physSimRatio":0.927,"physLimit":0,"vramMB":1332.9,"cpuTop":[{"name":"Game view render","avgMs":27.018},{"name":"GPU render/submit","avgMs":24.276},{"name":"Render > ray tracing BVH","avgMs":21.458},{"name":"Scene preparation (culling, shadows)","avgMs":1.139},{"name":"Update (audio, pool)","avgMs":0.529},{"name":"UI draw","avgMs":0.028},{"name":"Events + input","avgMs":0.021},{"name":"Scene prep > lights, shadow signature","avgMs":0.018}],"gpuTop":[{"name":"rt_lightprism","avgMs":16.630},{"name":"shadow","avgMs":7.866},{"name":"rt_accum","avgMs":2.566},{"name":"motion","avgMs":1.165},{"name":"opaque","avgMs":0.815},{"name":"gtao","avgMs":0.582},{"name":"probe_gi","avgMs":0.517},{"name":"em_scatter","avgMs":0.245},{"name":"volumetric","avgMs":0.236},{"name":"bloom","avgMs":0.220},{"name":"hiz","avgMs":0.116},{"name":"prepass","avgMs":0.061}]}
+> perf.bench 300
+bench: 300 quadros, 33.0 fps, avg 30.30 ms, min 24.07, p50 28.09, p95 42.97, p99 48.04, max 51.47, desvio 5.76, >25ms 286, >33ms 75, cpu work 26.65 ms, gpu draws 4212, objs 5, RAM 1701 MB, VRAM 1333 MB, warnings 6, errors 1, vistas desenhadas: Scene 0, Game 300
+RT 2 niveis (GPU 2 niveis): inst 10011, BLAS +0, TLAS +300 build/+0 refit, BVH plana +0 build/+0 refit; CSM/quadro: 4.00 render, 0.00 reuso, 0.00 adiado
+fisica: 1.73 passos/quadro, esticamento x1.00, tempo simulado/real 0.953, 0 quadros no limite de passos
+#json {"frames":300,"fps":33.00,"avgMs":30.301,"minMs":24.066,"p50Ms":28.086,"p95Ms":42.965,"p99Ms":48.037,"maxMs":51.469,"stddevMs":5.762,"over25":286,"over33":75,"cpuWorkAvgMs":26.648,"cpuWorkMaxMs":50.016,"waitAvgMs":0.000,"presentAvgMs":3.653,"gpuMs":null,"gpuDraws":4212,"sceneObjectsDrawn":5,"ramMB":1701.0,"vramMB":1332.9,"warnings":6,"errors":1,"sceneDrawnFrames":0,"gameDrawnFrames":300,"rtBvhBuilds":0,"rtBvhRefits":0,"viewUploadsSkipped":0,"blasBuilds":0,"tlasBuilds":300,"tlasRefits":0,"bvhBuilds":0,"bvhRefits":0,"rtInst":10011,"rt2Valid":true,"rtTwoLevel":true,"rtFlat":false,"csmRendered":4.00,"csmReused":0.00,"csmDeferred":0.00,"physSteps":1.73,"physStretch":1.00,"physSimRatio":0.953,"physLimit":0,"topZones":[{"name":"Game view render","avgMs":26.071,"maxMs":49.434},{"name":"GPU render/submit","avgMs":23.375,"maxMs":46.446},{"name":"Render > ray tracing BVH","avgMs":20.543,"maxMs":43.396},{"name":"Scene preparation (culling, shadows)","avgMs":1.104,"maxMs":1.656},{"name":"Update (audio, pool)","avgMs":0.517,"maxMs":6.045},{"name":"UI draw","avgMs":0.026,"maxMs":0.055},{"name":"Events + input","avgMs":0.021,"maxMs":0.046},{"name":"Scene prep > lights, shadow signature","avgMs":0.017,"maxMs":0.036}],"passes":[]}
+editor exited after 1030 frames
+SpriteUI: 0 SDL_RenderGeometry no total, 0.0 por quadro

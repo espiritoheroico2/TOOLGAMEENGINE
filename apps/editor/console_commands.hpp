@@ -493,7 +493,10 @@ class ConsoleHost {
     double graus = 1.0;
     std::vector<perf_stats::FrameSample> samples;
     std::vector<perf_stats::ZoneSeries> zones;
-    double gpuSum = 0;
+    double presFinish = 0, presZone = 0;   // FinishFrame e zona Present do profiler (soma)
+    double gpuIdle = 0;   // soma da ociosidade da GPU entre quadros
+    double presFlush = 0, presSwap = 0, presWait = 0;   // Present por partes (flush, swapchain, espera de fence), soma dos quadros
+    double gpuSum = 0, gpuFrameSum = 0;   // soma das zonas e GPU do quadro inteiro (gpuFrameMs)
     std::size_t gpuN = 0;
     std::map<std::string, double> gpuPass;   // zona de GPU -> soma em ms (so com TOOL_GPU_TIMERS=1)
     bool gpuTimers = false;
@@ -630,6 +633,8 @@ class ConsoleHost {
     bench_.zones.assign(static_cast<std::size_t>(Zone::Count), {});
     for (std::size_t z = 0; z < bench_.zones.size(); ++z) bench_.zones[z].name = console_detail::trimName(zoneName(static_cast<Zone>(z)));
     bench_.gpuSum = 0;
+    bench_.gpuFrameSum = 0;
+    bench_.presFlush = bench_.presSwap = bench_.presWait = bench_.gpuIdle = bench_.presFinish = 0;
     bench_.gpuN = 0;
     bench_.gpuPass.clear();
     tool::passCpuLog().clear();
@@ -672,10 +677,12 @@ class ConsoleHost {
       bench_.physReal += static_cast<double>(s.frameMs) * 1e-3;
       if (ps.hitStepLimit) ++bench_.physLimit;
     }
+    if (ed_.gpuDev) { const auto pt = ed_.gpuDev->presentTimes(); bench_.presFlush += pt.flush; bench_.presSwap += pt.swap; bench_.presWait += pt.gpuWait; bench_.presFinish += pt.finish; bench_.gpuIdle += ed_.gpuDev->gpuIdleMs(); }
     if (bench_.gpuTimers && ed_.gpuDev) {
       double sum = 0;
-      for (const auto& z : ed_.gpuDev->gpuZones()) { sum += z.second; bench_.gpuPass[z.first] += z.second; }
+      for (const auto& z : ed_.gpuDev->gpuZones()) { if (z.first != "rt_accum") sum += z.second; bench_.gpuPass[z.first] += z.second; }   // shortcut: rt_accum fica dentro de rt_lightprism/rt_screen (nao soma em dobro); zona aninhada nova entra aqui
       bench_.gpuSum += sum;
+      bench_.gpuFrameSum += ed_.gpuDev->gpuFrameMs();
       ++bench_.gpuN;
     }
     if (bench_.move && ed_.playing && ed_.scene.world().alive(bench_.moveEntity))
@@ -754,7 +761,8 @@ class ConsoleHost {
   // ---------------------------------------------------------------- perf.snapshot / perf.sweep (mesma medicao do perf.bench, sem orbit)
   struct Snap {
     std::size_t frames = 0;
-    double fps = 0, avgMs = 0, p99Ms = 0, workMs = 0, gpuMs = 0, draws = 0, objs = 0, culled = 0, culledOcc = 0, vramMB = 0;
+    double presFlushMs = 0, presSwapMs = 0, presWaitMs = 0, gpuIdleMs = 0, presFinishMs = 0, presZoneMs = 0;
+    double fps = 0, avgMs = 0, p99Ms = 0, workMs = 0, gpuMs = 0, gpuFrameMs = 0, draws = 0, objs = 0, culled = 0, culledOcc = 0, vramMB = 0;
     bool gpuOk = false, vramOk = false;
     std::size_t rtTris = 0;
     std::string extraJson, extraText;   // RT de dois niveis, CSM e fisica (benchExtra)
@@ -793,12 +801,14 @@ class ConsoleHost {
     n.frames = s.frames; n.fps = s.fps; n.avgMs = s.avgMs; n.p99Ms = s.p99Ms; n.workMs = s.workAvgMs;
     n.draws = bench_.drawsSum / fr; n.objs = bench_.objsSum / fr; n.culled = bench_.culledSum / fr; n.culledOcc = bench_.culledOccSum / fr;
     n.cpuTop = std::move(top);
+    n.presFlushMs = bench_.presFlush / fr; n.presSwapMs = bench_.presSwap / fr; n.presWaitMs = bench_.presWait / fr; n.gpuIdleMs = bench_.gpuIdle / fr; n.presFinishMs = bench_.presFinish / fr; n.presZoneMs = s.presentAvgMs;
     if (bench_.gpuTimers && bench_.gpuN > 0) {
       n.gpuOk = true;
       n.gpuMs = bench_.gpuSum / static_cast<double>(bench_.gpuN);
+      n.gpuFrameMs = bench_.gpuFrameSum / static_cast<double>(bench_.gpuN);
       for (const auto& e : bench_.gpuPass) n.gpuTop.emplace_back(e.first, e.second / static_cast<double>(bench_.gpuN));
       std::sort(n.gpuTop.begin(), n.gpuTop.end(), [](const auto& a, const auto& b) { return a.second != b.second ? a.second > b.second : a.first < b.first; });
-      if (n.gpuTop.size() > 8) n.gpuTop.resize(8);
+      if (n.gpuTop.size() > 12) n.gpuTop.resize(12);
     }
     n.rtTris = ed_.rtBuiltTris_;
     { auto ex = benchExtra(); n.extraJson = std::move(ex.first); n.extraText = std::move(ex.second); }
@@ -814,6 +824,8 @@ class ConsoleHost {
                   n.frames, n.fps, n.avgMs, n.p99Ms, n.workMs, n.gpuOk ? (console_detail::jn(n.gpuMs, 2) + " ms").c_str() : "n/a", n.draws, n.objs, n.culled, n.culled - n.culledOcc, n.culledOcc, n.rtTris);
     std::string t = b;
     t += n.vramOk ? console_detail::jn(n.vramMB, 0) + " MB" : std::string("N/A");
+    if (n.gpuOk && n.gpuFrameMs > 0) { std::snprintf(b, sizeof b, "\ngpu quadro inteiro %.2f ms, soma das zonas %.2f ms, cobertura %.1f%%", n.gpuFrameMs, n.gpuMs, 100.0 * n.gpuMs / n.gpuFrameMs); t += b; }
+    std::snprintf(b, sizeof b, "\npresent: flush %.2f ms, swap %.2f ms, espera de fence %.2f ms, fim de quadro %.2f ms, resto da zona Present (fora do RHI) %.2f ms, GPU ociosa entre quadros %.2f ms", n.presFlushMs, n.presSwapMs, n.presWaitMs, n.presFinishMs, n.presZoneMs - n.presFlushMs - n.presSwapMs - n.presWaitMs - n.presFinishMs, n.gpuIdleMs); t += b;
     t += "\ncpu top:";
     for (const auto& z : n.cpuTop) t += " " + z.name + "=" + console_detail::jn(z.avgMs, 2);
     t += "\ngpu top:";
@@ -825,7 +837,7 @@ class ConsoleHost {
 
   static std::string snapJson(const Snap& n) {
     std::string j = "{\"frames\":" + std::to_string(n.frames) + ",\"fps\":" + console_detail::jn(n.fps, 2) + ",\"avgMs\":" + console_detail::jn(n.avgMs) + ",\"p99Ms\":" + console_detail::jn(n.p99Ms) + ",\"cpuWorkMs\":" + console_detail::jn(n.workMs) +
-                    ",\"gpuMs\":" + (n.gpuOk ? console_detail::jn(n.gpuMs) : std::string("null")) + ",\"drawCalls\":" + console_detail::jn(n.draws, 1) + ",\"objectsDrawn\":" + console_detail::jn(n.objs, 1) + ",\"culledCpu\":" + console_detail::jn(n.culled, 1) +
+                    ",\"gpuMs\":" + (n.gpuOk ? console_detail::jn(n.gpuMs) : std::string("null")) + ",\"gpuFrameMs\":" + (n.gpuOk ? console_detail::jn(n.gpuFrameMs) : std::string("null")) + ",\"gpuCoverage\":" + (n.gpuOk && n.gpuFrameMs > 0 ? console_detail::jn(n.gpuMs / n.gpuFrameMs) : std::string("null")) + ",\"presentFlushMs\":" + console_detail::jn(n.presFlushMs) + ",\"presentSwapMs\":" + console_detail::jn(n.presSwapMs) + ",\"presentFenceMs\":" + console_detail::jn(n.presWaitMs) + ",\"presentFinishMs\":" + console_detail::jn(n.presFinishMs) + ",\"presentZoneMs\":" + console_detail::jn(n.presZoneMs) + ",\"gpuIdleMs\":" + console_detail::jn(n.gpuIdleMs) + ",\"drawCalls\":" + console_detail::jn(n.draws, 1) + ",\"objectsDrawn\":" + console_detail::jn(n.objs, 1) + ",\"culledCpu\":" + console_detail::jn(n.culled, 1) +
                     ",\"culledFrustum\":" + console_detail::jn(n.culled - n.culledOcc, 1) + ",\"culledOcclusion\":" + console_detail::jn(n.culledOcc, 1) + ",\"rtBvhTris\":" + std::to_string(n.rtTris) + n.extraJson +
                     ",\"vramMB\":" + (n.vramOk ? console_detail::jn(n.vramMB, 1) : std::string("null")) + ",\"cpuTop\":[";
     for (std::size_t i = 0; i < n.cpuTop.size(); ++i) j += std::string(i ? "," : "") + "{\"name\":" + console_detail::q(n.cpuTop[i].name) + ",\"avgMs\":" + console_detail::jn(n.cpuTop[i].avgMs) + "}";

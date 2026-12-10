@@ -13,7 +13,10 @@
 // Regras: o balao so aparece depois de kDelay (0,5 s) com o mouse PARADO (mover mais de kMoveSlop pixels reinicia a espera)
 // sobre o mesmo retangulo; mudar de retangulo tambem reinicia. Fica perto do mouse e nunca sai da tela.
 #pragma once
+#include "overflow_tips.hpp"
 #include "sui_panel.hpp"
+#include "theme_colors.hpp"
+#include "ui_style.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -23,7 +26,7 @@ namespace editor::tooltip {
 
 inline constexpr float kDelay = 0.5f;     // segundos de mouse parado ate o balao aparecer
 inline constexpr float kMoveSlop = 3.f;   // pixels de tremor do mouse que ainda contam como "parado"
-inline constexpr float kFont = 14.f;      // tamanho do texto do balao
+inline constexpr float kFont = editor::ui_type::kBody;   // tamanho do texto do balao (escala unica, Q-198)
 inline constexpr float kPad = 8.f;        // margem interna do balao
 inline constexpr float kMaxWidth = 320.f; // largura maxima (texto longo quebra em linhas)
 inline constexpr float kOffsetX = 14.f;   // distancia do cursor
@@ -84,7 +87,7 @@ class Tooltip {
     if (natural > kMaxWidth) th = canvas.addParagraph(bx + kPad, by + kPad, text, kFont, sui::PaletteColor(pal.text), inner);
     else { canvas.addText(bx + kPad, by + kPad, text, kFont, sui::PaletteColor(pal.text), inner + 1.f); th = lineH; }
     const float bw = inner + 2.f * kPad, bh = th + 2.f * kPad;
-    canvas.addSolid(bx - 1.f, by - 1.f, bw + 2.f, bh + 2.f, sui::PaletteColor(pal.border), 0.95f, 5.f);   // contorno
+    canvas.addSolid(bx - 1.f, by - 1.f, bw + 2.f, bh + 2.f, sui::PaletteColor(theme_colors::From(pal).hairline), 0.95f, 5.f);   // contorno hairline
     canvas.addSolid(bx, by, bw, bh, sui::PaletteColor(pal.surface), 0.96f, 4.f);                            // fundo
   }
 

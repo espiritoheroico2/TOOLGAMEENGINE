@@ -7,6 +7,7 @@
 #include "tool/assets/obj.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 
 namespace tool::assets {
@@ -38,9 +39,12 @@ inline ImportResult importModelMemory(const std::vector<u8>& bytes, const std::s
 inline ImportResult importModelFile(const std::string& path, const ImportOptions& opt = {}) {
   std::vector<u8> bytes;
   std::string err;
+  const auto t0 = std::chrono::steady_clock::now();
   if (!readFileBytes(path, opt.limits.maxFileBytes, bytes, err)) return failure(err);
+  const auto t1 = std::chrono::steady_clock::now();
   ImportResult r = importModelMemory(bytes, std::filesystem::path(path).parent_path().string(), opt);
-  if (r.ok) logInfo("modelo importado: " + path + " [" + r.model.format + "] " + std::to_string(r.model.parts.size()) + " parte(s), " + std::to_string(r.model.triangleCount()) + " triangulos");
+  const auto t2 = std::chrono::steady_clock::now();
+  if (r.ok) logInfo("modelo importado: " + path + " [" + r.model.format + "] " + std::to_string(r.model.parts.size()) + " parte(s), " + std::to_string(r.model.triangleCount()) + " triangulos (leitura " + std::to_string(static_cast<long long>(std::chrono::duration<double, std::milli>(t1 - t0).count())) + " ms, import " + std::to_string(static_cast<long long>(std::chrono::duration<double, std::milli>(t2 - t1).count())) + " ms)");
   return r;
 }
 
