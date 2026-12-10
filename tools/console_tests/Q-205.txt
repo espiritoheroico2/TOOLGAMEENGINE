@@ -1,0 +1,1 @@
+# Q-205 cantos: Settings > Interface > "Window corner radius" (padrao 8) muda Hierarchy, Console, Game, Scene, etc. ao vivo.

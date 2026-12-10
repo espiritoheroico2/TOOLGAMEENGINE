@@ -57,7 +57,7 @@ inline constexpr float kTextScaleMax = 1.6f;
     return std::clamp(value, 0.f, kButtonRadiusMax);
 }
 [[nodiscard]] inline float ClampWindowRadius(float value) noexcept {
-    if (std::isnan(value)) return 6.f;
+    if (std::isnan(value)) return 8.f;   // = ui_style::kDefaultWindowRadius (settings_model nao inclui ui_style)
     return std::clamp(value, 0.f, kWindowRadiusMax);
 }
 [[nodiscard]] inline float ClampTextScale(float value) noexcept {

@@ -15,6 +15,7 @@
 #include "overflow_tips.hpp"
 #include "sui_palette.hpp"
 #include "theme_colors.hpp"
+#include "ui_style.hpp"
 #include "SpriteUi/Rendering/DrawList.hpp"
 #include "SpriteUi/Rendering/Primitives.hpp"
 #include "SpriteUi/Rendering/RenderFlags.hpp"
@@ -240,6 +241,17 @@ class Canvas {
       paint += items.size() + 1;
       out.insert(out.end(), items.begin(), items.end());
     }
+  }
+
+  // Fundo do corpo de uma janela com moldura: so os cantos de baixo arredondados (raio interno da moldura = raio - borda 1 px),
+  // para o canto da janela aparecer. O raio vem de ui_style::windowRadius() a cada quadro. Avanca `paint` por item.
+  static void appendBody(std::vector<SR::UIRenderItem>& out, float x, float y, float w, float h, SU::Vec4 color, float z,
+                         SU::UIHandle owner, std::uint32_t clip, std::uint64_t& paint) {
+    const float r = std::min({std::max(0.f, editor::ui_style::windowRadius() - 1.f), w * 0.5f, h});
+    out.push_back(solidItem(x, y, w, h, color, z, owner, clip, paint++));
+    if (r <= 0.f) return;
+    out.back().cornerRadius = r;
+    out.push_back(solidItem(x, y, w, h - r, color, z, owner, clip, paint++));   // tampa os cantos de cima (retos)
   }
 
   static SR::UIRenderItem solidItem(float x, float y, float w, float h, SU::Vec4 color, float z, SU::UIHandle owner, std::uint32_t clip,

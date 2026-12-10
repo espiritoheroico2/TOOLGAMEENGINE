@@ -122,6 +122,33 @@ int main() {
     Check(st.rgba[0] == 10 && st.rgba[3] == 255, "balde preenche regiao transparente conectada");
     Check(sp::undo(st) && st.rgba[3] == 0, "undo do balde restaura fundo");
 
+
+    {   // estado novo, para nao sujar os testes de camada abaixo
+    sp::State st;
+    std::vector<std::uint8_t> img0(8 * 8 * 4, 0);
+    sp::begin(st, "t2.png", 8, 8, img0);
+    // Q-213: balde nao vaza por uma parede; borracha zera o alfa; retangulo e linha so pintam ao soltar (commitShape).
+    st.color[0] = 1; st.color[1] = 2; st.color[2] = 3; st.color[3] = 255;
+    st.tool = sp::Tool::Pencil;
+    sp::pushUndo(st);
+    sp::strokeSegment(st, 4, 0, 4, 7);   // parede vertical na coluna 4
+    sp::fill(st, 0, 0, 0);
+    Check(st.rgba[(3 * 8 + 3) * 4 + 3] == 255 && st.rgba[(3 * 8 + 6) * 4 + 3] == 0, "balde respeita a parede: lado direito continua vazio");
+    st.tool = sp::Tool::Eraser;
+    sp::pushUndo(st);
+    sp::strokeSegment(st, 4, 3, 4, 3);
+    Check(st.rgba[(3 * 8 + 4) * 4 + 3] == 0, "borracha zera o alfa do pixel");
+    Check(sp::undo(st) && st.rgba[(3 * 8 + 3) * 4 + 3] == 255 && st.rgba[(3 * 8 + 4) * 4 + 3] == 255, "undo desfaz so a borracha");
+    st.tool = sp::Tool::Rect;
+    st.shapeFilled = false;
+    st.color[0] = 9; st.color[3] = 255;
+    sp::beginShape(st, 5, 5);
+    sp::moveShape(st, 7, 7);
+    Check(st.rgba[(5 * 8 + 5) * 4 + 3] == 0, "retangulo so aparece ao commitShape");
+    sp::commitShape(st);
+    Check(st.rgba[(5 * 8 + 5) * 4 + 0] == 9 && st.rgba[(7 * 8 + 7) * 4 + 3] == 255 && st.rgba[(6 * 8 + 6) * 4 + 3] == 0, "retangulo de contorno deixa o miolo vazio");
+    }
+
     // Camadas: nova camada, opacidade 50%, merge down e flatten com Undo.
     Check(sp::addLayer(st, "Top") == 1 && st.layers.size() == 2, "addLayer cria segunda camada");
     st.color[0] = 255; st.color[1] = 255; st.color[2] = 255; st.color[3] = 255;

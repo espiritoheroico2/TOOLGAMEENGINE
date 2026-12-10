@@ -18,6 +18,8 @@
 //   draw:        desenha grupos, controles, campo em edicao e listas abertas, recortados na parte visivel da janela.
 //   handleEvent: roteia clique, arrasto, teclas e texto.
 
+#include "form_row.hpp"
+#include "elm_theme.hpp"
 #include "theme_colors.hpp"
 #include "ui_anim_color.hpp"   // transicao de hover
 #include "SpriteUi/Elements/Button.hpp"
@@ -40,6 +42,7 @@
 #include "i18n.hpp"
 #include "inspector_bridge.hpp"
 #include "color_popup.hpp"
+#include "defaults_2d.hpp"
 #include "inspector_model.hpp"
 #include "inspector_tips.hpp"   // tabela de dicas por controle
 #include "tooltip.hpp"          // balao de ajuda compartilhado do editor
@@ -230,6 +233,8 @@ struct Metrics {
     static constexpr float kFont = editor::ui_type::kBody;
     static constexpr float kSmallFont = editor::ui_type::kCaption;
     static constexpr float kLabelMax = 124.f;
+    static constexpr float kLabelMin = 90.f;       // Q-209: rotulo nunca menor que isto (se couber em 50% da largura)
+    static constexpr float kControlMax = 320.f;    // Q-209: slider/campo param de crescer aqui
     static constexpr float kSwatchW = 56.f;
     static constexpr float kValueW = 58.f;
     static constexpr float kCheckBox = 18.f;
@@ -278,10 +283,16 @@ class InspectorPanel {
         frames_.clear();
         canvas_.clear();
         overlay_.clear();
-        labelW_ = std::min(Metrics::kLabelMax, (width_ - 2.f * Metrics::kPad - Metrics::kIndent) * 0.42f);
+        // Q-209: rotulo medido primeiro (form_row.hpp); o controle para de crescer em kControlMax.
         innerX_ = Metrics::kPad + Metrics::kIndent;
+        const editor::form_row::Split sp = editor::form_row::split(width_ - Metrics::kPad - innerX_, labels_.widest(), 8.f, Metrics::kLabelMin, Metrics::kControlMax);
+        labelW_ = sp.labelW;
         ctrlX_ = innerX_ + labelW_;
-        ctrlW_ = std::max(60.f, width_ - Metrics::kPad - ctrlX_);
+        ctrlW_ = std::max(60.f, sp.controlW);
+        struct LabelFrameEnd {   // todo retorno de prepare fecha a medida dos rotulos do quadro
+            InspectorPanel& self;
+            ~LabelFrameEnd() { self.labelsChanged_ = self.labels_.endFrame(); }
+        } labelFrameEnd{*this};
         keySeq_ = 1;
         disabled_ = ctx.locked;
         y_ = Metrics::kPad - scrollY_;   // a rolagem sobe o conteudo; o recorte do corpo esconde o que sai
@@ -370,14 +381,13 @@ class InspectorPanel {
       fieldDisabled_ = sui::PaletteColor(palette::mixRgb(t.panel, t.field, 0.5f));
       selectionColor_ = sui::PaletteColor(t.selection);
       swatchBorder_ = sui::PaletteColor(t.border);
-      // Listas suspensas no tema em uso (antes ficavam com as cores padrao da biblioteca). O popup e opaco.
-      dropdownStyle_.popup = sui::PaletteColor(t.panel);
-      dropdownStyle_.popup.w = 1.f;
-      dropdownStyle_.popupBorder = sui::PaletteColor(t.border);
-      dropdownStyle_.button = sui::PaletteColor(t.btn);
-      dropdownStyle_.selectedRow = sui::PaletteColor(t.selection);
-      dropdownStyle_.highlight = sui::PaletteColor(t.accent);
-      dropdownStyle_.chevron = sui::PaletteColor(t.text);
+      // Todos os estilos de elemento vem do mesmo lugar que o Settings (elm_theme.hpp): iguais em qualquer painel e tema
+      editor::elm_theme::apply(dropdownStyle_, t);
+      editor::elm_theme::apply(buttonStyle_, t);
+      editor::elm_theme::apply(sliderStyle_, t);
+      editor::elm_theme::apply(checkStyle_, t);
+      editor::elm_theme::apply(frameStyle_, t);
+      frameStyle_.cornerRadius = std::max(6.f, editor::ui_style::buttonRadius());
     }
 
     // Desenha o bloco. origin = canto superior esquerdo do bloco na tela; visible = area de recorte (corpo da moldura)
@@ -471,6 +481,8 @@ class InspectorPanel {
 
     // true com lista de escolha ou seletor de cor aberto: o host entrega o ponteiro so a este painel (nada atravessa).
     [[nodiscard]] bool popupOpen() const { return shown_ && hasOpenPopup(); }
+    // true: a largura dos rotulos mudou no ultimo prepare; o layout precisa de outra passada.
+    [[nodiscard]] bool labelsChanged() const { return labelsChanged_; }
 
     // Roteia o evento: moldura, barra de rolagem, ponteiro nos controles, teclas e texto do campo em edicao. true = consumiu.
     bool handleEvent(const SDL_Event& e) {
@@ -483,7 +495,8 @@ class InspectorPanel {
             return true;
         }
         if (e.type == SDL_EVENT_MOUSE_MOTION) {
-            hoverLocal_ = {e.motion.x - origin_.x, e.motion.y - origin_.y};
+            // Q-208: com lista/seletor aberto o fundo nao tem hover (so o popup reage ao mouse).
+            hoverLocal_ = hasOpenPopup() ? SU::Vec2{-1e6f, -1e6f} : SU::Vec2{e.motion.x - origin_.x, e.motion.y - origin_.y};
             if (bar_.pointerMove(e.motion.x - origin_.x, e.motion.y - origin_.y, scrollY_)) clampScroll();
             if (bar_.dragging()) return true;
         }
@@ -596,28 +609,45 @@ class InspectorPanel {
     }
 
     // Rotulo da linha, a esquerda dos controles.
-    void label(float y, const char* text) {
-        canvas_.addText(innerX_, y + 5.f, text, Metrics::kFont, theme_.text, labelW_ - 6.f);
+    // Q-209: rotulo de linha. Mede o texto (layout do quadro seguinte) e, cortado e visivel, registra a dica com o texto inteiro (Q-198).
+    void rowLabel(float x, float y, const std::string& text, SU::Vec4 color) {
+        if (text.empty()) return;
+        labels_.note(canvas_.layout(text, Metrics::kFont).size.x);
+        const float sy = origin_.y + y;
+        const bool onScreen = sy >= visible_.y && sy + Metrics::kRowH <= visible_.y + visible_.h;
+        if (onScreen) canvas_.addTextTip(x, y, text, Metrics::kFont, color, labelW_ - 6.f, origin_.x, origin_.y);
+        else canvas_.addText(x, y, text, Metrics::kFont, color, labelW_ - 6.f);
     }
 
-    // Barra arredondada padrao do editor (identica as barras lindas do Settings):
-    // retangulo arredondado com destaque azul ao passar o mouse + circulo 22x22 com +/- vetorial a direita.
+    void label(float y, const char* text) {
+        rowLabel(innerX_, y + 5.f, text, theme_.text);
+    }
+
+    // Seta de recolher unica (secao e subgrupo): aberto aponta para baixo, fechado para a direita.
+    void collapseChevron(float cx, float cy, bool isOpen, SU::Vec4 col, float z) {
+        constexpr float a = 3.5f;
+        if (isOpen) {
+            canvas_.addLine(cx - a, cy - a * 0.5f, cx, cy + a * 0.5f, 1.5f, col, z);
+            canvas_.addLine(cx, cy + a * 0.5f, cx + a, cy - a * 0.5f, 1.5f, col, z);
+        } else {
+            canvas_.addLine(cx - a * 0.5f, cy - a, cx + a * 0.5f, cy, 1.5f, col, z);
+            canvas_.addLine(cx + a * 0.5f, cy, cx - a * 0.5f, cy + a, 1.5f, col, z);
+        }
+    }
+
+    // Cabecalho de secao: titulo em 14, seta de recolher e uma linha fina embaixo. Hover = degrau de superficie
+    // (o destaque do tema fica para a selecao), igual nas outras janelas.
     void drawAccordionBar(float x, float y, float w, float h, const char* title, bool isOpen) {
         const bool hotNow = hoverLocal_.x >= x && hoverLocal_.x < x + w && hoverLocal_.y >= y && hoverLocal_.y < y + h;
         // Id em coordenadas do conteudo (soma a rolagem): o hover nao reinicia ao rolar.
         const float k = editor::uianim::level(editor::uianim::keyXY(editor::uianim::kInspHeader, x, y + scrollY_), hotNow);
-        const float radius = std::max(8.f, editor::ui_style::buttonRadius());
-        canvas_.addSolid(x, y, w, h, editor::uianim::mix(theme_.surface, theme_.accent, k), Metrics::kZFill, radius);
-        const float fontSz = h >= 32.f ? (Metrics::kFont + 2.f) : (Metrics::kFont + 1.f);
-        canvas_.addText(x + 12.f, y + (h - fontSz) * 0.5f - 1.f, title, fontSz, theme_.text, w - 48.f);
-        const float cx = x + w - 18.f;
-        const float cy = y + h * 0.5f;
-        const float cr = h >= 32.f ? 11.f : 9.f;
-        const SU::Vec4 circleBg = editor::uianim::mix(sui::PaletteColor(palette::mixRgb(palette::active().surface, palette::active().text, 0.08f)), theme_.text, k);
-        const SU::Vec4 signCol = editor::uianim::mix(theme_.text, theme_.surface, k);
-        canvas_.addSolid(cx - cr, cy - cr, cr * 2.f, cr * 2.f, circleBg, Metrics::kZFill + 0.02f, cr);
-        canvas_.addSolid(cx - 5.5f, cy - 1.3f, 11.f, 2.6f, signCol, Metrics::kZFill + 0.03f);
-        if (!isOpen) canvas_.addSolid(cx - 1.3f, cy - 5.5f, 2.6f, 11.f, signCol, Metrics::kZFill + 0.03f);
+        const float radius = std::max(6.f, editor::ui_style::buttonRadius());
+        const SU::Vec4 hair = sui::PaletteColor(editor::theme_colors::Active().hairline);
+        canvas_.addSolid(x, y, w, h, editor::uianim::mix(headerColor_, sui::PaletteColor(editor::theme_colors::Active().btnHover), k), Metrics::kZFill, radius);
+        canvas_.addSolid(x + radius, y + h - 1.f, w - 2.f * radius, 1.f, hair, Metrics::kZFill + 0.01f);
+        const float fontSz = editor::ui_type::kTitle;
+        canvas_.addText(x + 12.f, y + (h - fontSz) * 0.5f - 1.f, title, fontSz, theme_.text, w - 44.f);
+        collapseChevron(x + w - 16.f, y + h * 0.5f, isOpen, editor::uianim::mix(theme_.textDim, theme_.text, k), Metrics::kZFill + 0.03f);
     }
 
     // Grupo com cabecalho clicavel no padrao arredondado do Settings.
@@ -692,7 +722,7 @@ class InspectorPanel {
     }
 
     // Campo numerico: digitado. Escreve no objeto so quando o texto e um numero valido dentro do intervalo.
-    void numberCell(float x, float w, char axis, float* target, int decimals, im::Range range, std::function<void()> changed = {}) {
+    void numberCell(float x, float w, char axis, float* target, int decimals, im::Range range, std::function<void()> changed = {}, bool locked = false) {
         const float bx = x + (axis != 0 ? Metrics::kAxisW : 0.f);
         if (axis != 0) {
             const char letter[2] = {axis, 0};
@@ -701,6 +731,7 @@ class InspectorPanel {
             canvas_.addText(x + 5.f, y_ + 5.f, letter, Metrics::kFont, sui::Srgb(1.f, 1.f, 1.f), Metrics::kAxisW - 4.f);
         }
         Control& c = add(Kind::Num, rect(bx, y_, w - (bx - x), Metrics::kRowH), nextKey());
+        c.disabled = c.disabled || locked;   // eixo travado: cinza e sem edicao
         c.value = *target;
         c.decimals = decimals;
         c.range = range;
@@ -719,13 +750,13 @@ class InspectorPanel {
     }
 
     // Linha X/Y/Z: rotulo e tres campos numericos.
-    void vecRow(const char* text, float* v, int decimals, im::Range range = {-1e9f, 1e9f}) {
+    void vecRow(const char* text, float* v, int decimals, im::Range range = {-1e9f, 1e9f}, int lockMask = 0) {
         label(y_, text);
         tipRow(text);   // dica da linha
         const float cell = (ctrlW_ - 2.f * Metrics::kGap) / 3.f;
         static const char axes[3] = {'X', 'Y', 'Z'};
         for (int i = 0; i < 3; ++i) {
-            numberCell(ctrlX_ + static_cast<float>(i) * (cell + Metrics::kGap), cell, axes[i], &v[i], decimals, range);
+            numberCell(ctrlX_ + static_cast<float>(i) * (cell + Metrics::kGap), cell, axes[i], &v[i], decimals, range, {}, (lockMask >> i) & 1);
         }
         nextRow();
     }
@@ -933,7 +964,13 @@ class InspectorPanel {
         Transform& t = *ctx_.transform;
         if (!beginSection(im::Section::Transform, T("Transform"))) return;
         vecRow(T("Position"), t.pos, 2);
-        vecRow(T("Rotation"), t.rot, 1);
+        const bool isSprite = ctx_.sprite != nullptr;
+        const std::uint64_t me = (static_cast<std::uint64_t>(ctx_.entityIndex) << 32) | ctx_.entityGeneration;
+        const bool unlocked = rotUnlockedFor_ == me;
+        int lockMask = 0;
+        for (int a = 0; a < 3; ++a) if (defaults2d::rotationLocked(isSprite, unlocked, a)) lockMask |= 1 << a;
+        vecRow(T("Rotation"), t.rot, 1, {-1e9f, 1e9f}, lockMask);   // sprite: so Z por padrao (Q-207d)
+        if (isSprite) check(T("Unlock X/Y rotation"), unlocked, [this, me](bool on) { rotUnlockedFor_ = on ? me : 0; });
         vecRow(T("Scale"), t.scale, 2);
         endSection();
     }
@@ -1574,7 +1611,7 @@ class InspectorPanel {
         h.onClick = [this, s] { expanders_.Toggle(s); };
         canvas_.addSolid(innerX_, y_, w, Metrics::kRowH, headerColor_, Metrics::kZFill);
         canvas_.addText(innerX_ + 8.f, y_ + 5.f, title, Metrics::kFont, headingColor_, w - 30.f);
-        canvas_.addText(innerX_ + w - 12.f, y_ + 4.f, expanders_.IsOpen(s) ? "-" : "+", Metrics::kFont + 1.f, theme_.textDim, 12.f);
+        collapseChevron(innerX_ + w - 14.f, y_ + Metrics::kRowH * 0.5f, expanders_.IsOpen(s), theme_.textDim, Metrics::kZFill + 0.03f);
         y_ += Metrics::kRowH + Metrics::kGap;
         return expanders_.IsOpen(s);
     }
@@ -1626,7 +1663,8 @@ class InspectorPanel {
         button(innerX_ + 94.f, T("Preset: fire"), [this] { hooks_.fxPreset(1); }, 84.f);
         button(innerX_ + 182.f, T("Preset: fluid"), [this] { hooks_.fxPreset(2); }, 90.f);
         nextRow();
-        checkField(T("2D mode (XY plane)"), &p.mode2D);
+        check(T("2D mode (XY plane)"), p.mode2D, [&p](bool on) { p.mode2D = on; p.auto2D = false; });   // escolha explicita: sai do automatico
+        checkField(T("Auto 2D/3D (follows the scene)"), &p.auto2D);
         checkField(T("Fluid (SPH)"), &p.fluid);   // fluido: simulacao SPH no lugar do efeito
         checkField(T("ECS Pool (SoA / GPU Compute)"), &p.useEcs);
         intRow(T("Pool size (max alive)"), &p.maxParticles, 1, 1000000);
@@ -2059,7 +2097,7 @@ class InspectorPanel {
             ToolItem& it = tl.items[i];
             const std::size_t idx = static_cast<std::size_t>(i);
             const int k = std::clamp(it.kind, 0, static_cast<int>(ToolKind::Count) - 1);
-            canvas_.addText(innerX_, y_ + 5.f, T(names[k]), Metrics::kFont, headingColor_, labelW_ - 6.f);
+            rowLabel(innerX_, y_ + 5.f, T(names[k]), headingColor_);
             button(ctrlX_, T("Remove"), [this, idx] { hooks_.removeTool(idx); }, Metrics::kButtonW);
             nextRow();
             check(T("Enabled"), it.enabled, [&it](bool on) { it.enabled = on; });
@@ -2472,6 +2510,9 @@ class InspectorPanel {
         const bool flipBefore[2] = {s.flipX, s.flipY};
         const int orderBefore = s.order;
         const int sliceBefore[3] = {s.sliceCols, s.sliceRows, s.sliceIndex};
+        const std::string animBefore = s.animClip;
+        const bool animOnBefore = s.animPlayOnStart;
+        const float animSpeedBefore = s.animSpeed;
         char image[256] = "";
         std::snprintf(image, sizeof image, "%s", s.texturePath());
         const std::string imageBefore = image;
@@ -2497,12 +2538,17 @@ class InspectorPanel {
         float frame = static_cast<float>(s.sliceIndex);
         slider(T("Frame"), &frame, {0.f, static_cast<float>(std::max(1, s.sliceCols * s.sliceRows - 1))});   // max > 0 mesmo com 1 celula
         s.sliceIndex = std::clamp(static_cast<int>(std::lround(frame)), 0, s.sliceCols * s.sliceRows - 1);
+        // Animacao (Q-213): nome do clipe criado no Sprite Editor; o Play anima o sprite com o clipe do <imagem>.sprite.json.
+        textRow(T("Animation clip"), s.animClip, sizeof s.animClip);
+        checkField(T("Play on start"), &s.animPlayOnStart);
+        slider(T("Animation speed"), &s.animSpeed, {0.f, 4.f});
         button(ctrlX_, T("Generate image"), [this] { if (hooks_.generateSpriteImage) hooks_.generateSpriteImage(); }, Metrics::kButtonW + 40.f);
         nextRow();
         const bool changed = before[0] != s.color[0] || before[1] != s.color[1] || before[2] != s.color[2] || before[3] != s.color[3] ||
                              pivotBefore[0] != s.pivot[0] || pivotBefore[1] != s.pivot[1] || flipBefore[0] != s.flipX || flipBefore[1] != s.flipY ||
                              orderBefore != s.order || imageBefore != image || sliceBefore[0] != s.sliceCols || sliceBefore[1] != s.sliceRows ||
-                             sliceBefore[2] != s.sliceIndex;
+                             sliceBefore[2] != s.sliceIndex || animBefore != s.animClip || animOnBefore != s.animPlayOnStart ||
+                             animSpeedBefore != s.animSpeed;
         if (changed && hooks_.syncSprite) hooks_.syncSprite();
         endSection();
     }
@@ -2568,6 +2614,7 @@ class InspectorPanel {
                 Elm::Button& b = buttons_[c.key];
                 b.border = c.box;
                 b.states.disabled = c.disabled;
+                b.cornerRadius = editor::ui_style::buttonRadius();
                 if (!c.flat) append(items, paint, Elm::BuildButtonBackground(b, buttonStyle_, Metrics::kZControl, paint));
                 break;
             }
@@ -2965,6 +3012,7 @@ class InspectorPanel {
     }
     std::uint32_t keySeq_ = 1;
     bool disabled_ = false;
+    std::uint64_t rotUnlockedFor_ = 0;   // objeto (indice<<32 | geracao) cujo Sprite tem X/Y destravados (Q-207d)
     unsigned lastObject_ = 0;
     char newTag_[48] = "";        // campo "New tag" (buffer do componente; sobrevive entre quadros)
     std::string tagMsg_;          // aviso da secao Tags (limite de tags)
@@ -3028,16 +3076,11 @@ class InspectorPanel {
 
     Elm::PanelStyle frameStyle_{};
     Elm::SliderStyle sliderStyle_{};
-    // Estilo das caixas de marcar: o padrao do SpriteUI (fundo quase igual ao do painel) somia com a caixa.
-    // Aqui a caixa desmarcada ganha um cinza claro e a marcada usa o azul do editor, para aparecer no tema escuro.
-    Elm::CheckboxStyle checkStyle_ = [] {
-        Elm::CheckboxStyle s;
-        s.boxBackground = SU::Vec4{0.26f, 0.28f, 0.34f, 1.f};
-        s.checkedBackground = SU::Vec4{0.20f, 0.48f, 0.82f, 1.f};
-        return s;
-    }();
+    Elm::CheckboxStyle checkStyle_{};
     Elm::DropdownStyle dropdownStyle_{};
     Elm::ButtonStyle buttonStyle_{};
+    editor::form_row::LabelWidths labels_;   // maior rotulo do quadro (vale no proximo)
+    bool labelsChanged_ = false;
     SU::Vec2 hoverLocal_{-1e6f, -1e6f};
 };
 

@@ -526,6 +526,18 @@ class Host {
   // `except`: janela ignorada (a que esta sendo arrastada nao cobre o proprio alvo).
   [[nodiscard]] bool floatingAt(SU::Vec2 p, SU::UIHandle except = {}) { return floatTargetAt(p, except).has_value(); }
 
+  // Q-208: ordem de empilhamento para o roteador de ponteiro (maior = mais por cima) e moldura da janela desenhada.
+  [[nodiscard]] float zRank(SU::UIHandle id) {
+    const std::vector<Window*> order = hitOrder();   // topo primeiro
+    for (std::size_t i = 0; i < order.size(); ++i)
+      if (order[i]->id == id) return static_cast<float>(order.size() - i);
+    return 0.f;
+  }
+  [[nodiscard]] std::optional<SU::Rect> frameOf(SU::UIHandle id) {
+    Window* w = find(id);
+    return w && w->open() && visibleNow(*w) ? w->frame() : std::nullopt;
+  }
+
   // Janela solta (mais por cima) sob o ponto, ou nada. Usada pelo encaixe: soltar no titulo dela junta as duas em abas.
   [[nodiscard]] std::optional<SU::UIHandle> floatTargetAt(SU::Vec2 p, SU::UIHandle except = {}) {
     for (Window* wp : hitOrder()) {

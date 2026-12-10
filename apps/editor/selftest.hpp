@@ -1180,9 +1180,9 @@ inline int runSelfTest(const std::string& samplesDir) {
     check(std::abs(r.albedo[0] - 0.2f) < 1e-6f && std::abs(r.albedo[1] - 0.6f) < 1e-6f && std::abs(r.albedo[2]) < 1e-6f,
           "shader graph: preview evaluates UV x color at the point (0.4, 0.6)");
     const std::string hlsl = sg::generate(g, true), glsl = sg::generate(g, false);
-    check(hlsl.find("float3 n2 = n0 * n1;") != std::string::npos && hlsl.find("albedo = n2;") != std::string::npos &&
+    check(hlsl.find("float3 n2 = float3(n0, 0.0) * n1;") != std::string::npos && hlsl.find("albedo = n2;") != std::string::npos &&
               hlsl.find("void ShaderGraphMain(") != std::string::npos, "shader graph: HLSL output multiplies the inputs in dependency order");
-    check(glsl.find("vec3 n2 = n0 * n1;") != std::string::npos && glsl.find("void shaderGraphMain(") != std::string::npos,
+    check(glsl.find("vec3 n2 = vec3(n0, 0.0) * n1;") != std::string::npos && glsl.find("void shaderGraphMain(") != std::string::npos,
           "shader graph: GLSL output uses vec3 and shaderGraphMain");
     // Ciclo: o Add depende de si mesmo -> invalido, e a geracao devolve vazio (nao gera codigo quebrado)
     sg::Graph loop = g;
@@ -1191,10 +1191,12 @@ inline int runSelfTest(const std::string& samplesDir) {
     loop.nodes[static_cast<std::size_t>(addN)].in[1] = uvN;
     loop.nodes[static_cast<std::size_t>(outN)].in[sg::kOutRoughness] = addN;
     check(!sg::validate(loop, errs) && sg::generate(loop, true).empty(), "shader graph: a loop is rejected and no code is generated");
-    // Entrada obrigatoria sem ligacao (Multiply com um lado vazio) e grafo sem saida sao invalidos
+    // Entrada solta nao e erro (vale o valor inline); ligacao para no inexistente e grafo sem saida sao invalidos
     sg::Graph open = g;
     open.nodes[static_cast<std::size_t>(mulN)].in[1] = -1;
-    check(!sg::validate(open, errs) && !errs.empty(), "shader graph: a missing input on a math node is reported");
+    check(sg::validate(open, errs) && !sg::generate(open, true).empty(), "shader graph: an unlinked math input uses its inline value");
+    open.nodes[static_cast<std::size_t>(mulN)].in[1] = 99;
+    check(!sg::validate(open, errs) && !errs.empty(), "shader graph: a link to a missing node is reported");
     sg::Graph noOut; noOut.add(sg::Op::Constant, "Color");
     check(!sg::validate(noOut, errs), "shader graph: a graph without a Material Output is invalid");
     // Saida sem ligacao usa o padrao do material (cinza 0.8, rugosidade 0.5, opacidade 1)

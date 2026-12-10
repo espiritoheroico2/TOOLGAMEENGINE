@@ -248,12 +248,13 @@ int main() {
     (void)Run(fv, 2.f, 2.f, false, false, false, ++fid);
 
     // Barra: botoes na mesma linha e mesma altura; linhas da lista com altura fixa, dentro da lista, abaixo da barra.
-    const SU::Rect rn = fv.rectOf(fv.newHandle()), rr = fv.rectOf(fv.renameHandle()), rd = fv.rectOf(fv.deleteHandle());
+    // Q-211: Rename saiu da barra de acoes para a barra do nome (acoes: New, Open, Save, Delete, Reload).
+    const SU::Rect rn = fv.rectOf(fv.newHandle()), rr = fv.rectOf(fv.openHandle()), rd = fv.rectOf(fv.deleteHandle());
     const SU::Rect rl = fv.rectOf(fv.reloadHandle());
     Check(rn.size.y > 0.f && rn.size.y == rr.size.y && rr.size.y == rd.size.y && rd.size.y == rl.size.y,
           "botoes da barra tem a mesma altura");
     Check(rn.position.y == rr.position.y && rr.position.y == rd.position.y && rd.position.y == rl.position.y,
-          "New, Rename, Delete e Reload ficam na mesma linha");
+          "New, Open, Delete e Reload ficam na mesma linha");
     const SU::Rect list = fv.rectOf(fv.listHandle());
     const SU::Rect row0 = fv.rectOf(fv.rowHandle(0)), row1 = fv.rectOf(fv.rowHandle(1));
     Check(row0.size.y == editor::scenesui::Theme::kRowHeight && row1.size.y == row0.size.y, "linhas da lista tem altura fixa");
@@ -331,6 +332,42 @@ int main() {
     ClickOn(fv, fv.rowHandle(0), fid);
     Check(fm.selected == rowsNow[fv.firstVisibleRow()].name, "clicar na primeira linha visivel seleciona a cena certa");
     fs::remove_all(proj.root, ec);
+  }
+
+  // 11. Q-211: barra do nome com Rename ao lado, acoes numa linha so, lista que preenche a janela acoplada.
+  {
+    SM::Model dm;
+    dm.scenes = {"Main", "Alpha", "Zeta", "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9"};
+    dm.current = "Main";
+    dm.selected = "Main";
+    View dv(dm, text);
+    dv.setDock(SU::Rect{{0.f, 40.f}, {340.f, 640.f}});   // folha do dock: tamanho dado pelo host
+    std::uint64_t did = 0;
+    (void)Run(dv, 2.f, 2.f, false, false, false, ++did);
+    const SU::Rect bar = dv.rectOf(dv.barHandle()), ren = dv.rectOf(dv.renameHandle());
+    Check(ren.size.x > 0.f && ren.position.y == bar.position.y && ren.position.x >= bar.position.x + bar.size.x,
+          "Rename fica ao lado da barra do nome (mesma linha, a direita)");
+    const SU::Rect nw = dv.rectOf(dv.newHandle()), op = dv.rectOf(dv.openHandle()), sv = dv.rectOf(dv.saveHandle());
+    const SU::Rect dl = dv.rectOf(dv.deleteHandle()), rl2 = dv.rectOf(dv.reloadHandle());
+    Check(nw.position.y == op.position.y && op.position.y == sv.position.y && sv.position.y == dl.position.y && dl.position.y == rl2.position.y,
+          "New, Open, Save, Delete e Reload na mesma linha");
+    Check(nw.position.x < op.position.x && op.position.x < sv.position.x && sv.position.x < dl.position.x && dl.position.x < rl2.position.x,
+          "ordem das acoes: New, Open, Save, Delete, Reload");
+    Check(nw.position.y > bar.position.y, "as acoes ficam abaixo da barra do nome");
+    const SU::Rect list = dv.rectOf(dv.listHandle());
+    Check(list.size.y > 7.f * editor::scenesui::Theme::kRowHeight, "a lista cresce com a janela (mais de 7 linhas visiveis)");
+    // Dock de 640 px: 30 de cabecalho e a parte fixa (356 px) deixam ~9 linhas; a 10a nao cabe (suposicao antiga errada).
+    const std::size_t fit = static_cast<std::size_t>(list.size.y / editor::scenesui::Theme::kRowHeight);
+    Check(fit >= 8 && fit < 10, "a lista mostra 8 ou 9 linhas no dock de 640 px");
+    const SU::Rect lastRow = dv.rectOf(dv.rowHandle(fit - 1));
+    Check(lastRow.position.y + lastRow.size.y <= list.position.y + list.size.y + 0.5f, "a ultima linha que cabe fica dentro da lista");
+    const SU::Rect dockR{{0.f, 40.f}, {340.f, 640.f}};
+    Check(list.position.y + list.size.y <= dockR.position.y + dockR.size.y, "a lista nao vaza do dock");
+    // Janela mais baixa: a lista encolhe (nunca menos de 3 linhas), nao vaza da janela.
+    dv.setDock(SU::Rect{{0.f, 40.f}, {340.f, 430.f}});
+    (void)Run(dv, 2.f, 2.f, false, false, false, ++did);
+    const SU::Rect list2 = dv.rectOf(dv.listHandle());
+    Check(list2.size.y < list.size.y && list2.size.y >= 3.f * editor::scenesui::Theme::kRowHeight, "lista encolhe com a janela, minimo de 3 linhas");
   }
 
   return editor::tests::finish(gFailures);

@@ -167,6 +167,31 @@ void TestReadingStateNeverChangesText() {
   CHECK(m.field(Field::Author).Caret() == 3);
 }
 
+void TestBrowseFillsOnlyRequestedField() {
+  current = "TestBrowseFillsOnlyRequestedField";
+  Model m("", "/loc");
+  m.RequestBrowse(Field::OpenPath);
+  CHECK(m.pendingBrowse() == Field::OpenPath);
+  CHECK(m.CompleteBrowse("/escolhida"));
+  CHECK(m.field(Field::OpenPath).Text() == "/escolhida");
+  CHECK(m.field(Field::Location).Text() == "/loc");   // a pasta de criar nao muda
+  CHECK(!m.CompleteBrowse("/outra"));                 // sem pedido pendente, ignora
+  CHECK(m.field(Field::OpenPath).Text() == "/escolhida");
+  m.RequestBrowse(Field::Location);
+  CHECK(m.CompleteBrowse("/nova"));
+  CHECK(m.field(Field::Location).Text() == "/nova");
+}
+
+void TestShortPathKeepsEndsAndFitsLimit() {
+  current = "TestShortPathKeepsEndsAndFitsLimit";
+  CHECK(editor::start::shortPath("C:/a/b", 20) == "C:/a/b");
+  const std::string s = editor::start::shortPath("C:/Users/espir/Documents/Projetos/MeuJogo", 24);
+  CHECK(s.size() <= 24);
+  CHECK(s.rfind("C:/", 0) == 0);                       // comeco preservado
+  CHECK(s.find("MeuJogo") != std::string::npos);       // nome da pasta preservado
+  CHECK(s.find("...") != std::string::npos);
+}
+
 } // namespace
 
 int main() {
@@ -183,6 +208,8 @@ int main() {
   TestOpenLastWithoutProjectDoesNothing();
   TestEnterInOpenFieldOpensPath();
   TestReadingStateNeverChangesText();
+  TestBrowseFillsOnlyRequestedField();
+  TestShortPathKeepsEndsAndFitsLimit();
   std::printf("start screen model: %d/%d checks passed\n", run - failed, run);
   return failed == 0 ? 0 : 1;
 }

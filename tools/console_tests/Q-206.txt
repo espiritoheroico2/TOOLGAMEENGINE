@@ -1,0 +1,13 @@
+# Q-206: clique de UI nao acorda as vistas 3D. Abrir o editor visivel com idleRendering ligado (editor_settings.json)
+# e uma cena sem particulas (ex.: teste): ToolEditor.exe --project <copia> --scene teste --api d3d12 --console-server
+# perf.snapshot forca vistas acordadas (console_commands.hpp:248): para medir ocioso use profiler.stats.
+feature.set gi.probes off
+feature.set rt off
+feature.set volumetric off
+# esperar ~10 s parado, ler a base:
+profiler.stats
+# clicar 10x nas abas Console/Profiler (dock de baixo) e ler de novo: "Scene view render" deve ficar ~0
+# (antes: ~21 ms de media na janela de 240 quadros = cerca de 40 quadros de Scene+Game re-renderizados)
+profiler.stats
+# controle: 10 cliques dentro da Scene acordam normalmente
+profiler.stats

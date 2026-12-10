@@ -20,6 +20,7 @@
 #include "color_popup.hpp"
 #include "drag_number.hpp"
 #include "framed_window.hpp"
+#include "form_row.hpp"
 #include "free_values.hpp"
 #include "inspector_model.hpp"
 #include "settings_bridge.hpp"
@@ -29,6 +30,7 @@
 #include "pointer_capture.hpp"
 #include "settings_model.hpp"
 #include "sui_panel.hpp"
+#include "elm_theme.hpp"
 #include "theme_colors.hpp"
 #include "ui_anim_color.hpp"   // transicoes de hover e toggles
 #include "ui_style.hpp"
@@ -96,7 +98,7 @@ struct Values {
     int fps = 0;
     int palette = 0;          // indice da paleta em uso (Configuracoes > Appearance)
     float buttonRadius = 3.f; // raio dos botoes (px)
-    float windowRadius = 6.f; // raio dos cantos das janelas (px)
+    float windowRadius = 8.f; // raio dos cantos das janelas (px)
     float textScale = 1.f;    // escala do texto da interface (1 = 100%)
     // Paleta Custom: 5 cores-base e 8 tokens, cada um como R, G, B (0..1). Ordem: base 0..4, depois tokens 5..12.
     std::array<float, 39> customColor{};
@@ -116,6 +118,8 @@ struct Metrics {
     static constexpr float kPad = sui::kPanelPadding;
     static constexpr float kStripArrowW = 24.f;
     static constexpr float kLabelW = 210.f;
+    static constexpr float kLabelMin = 110.f;      // rotulo nunca menor que isto (se couber em 50% da largura)
+    static constexpr float kControlMax = 360.f;    // slider/campo param de crescer aqui (inclui o valor ao lado)
     static constexpr float kControlW = 280.f;
     static constexpr float kRowH = 32.f;
     static constexpr float kRadioRowH = 28.f;
@@ -183,6 +187,9 @@ class SettingsPanel {
 
     // true quando o evento foi da janela (faixa de abas ou, na aba Graficos, o conteudo). Texto e teclas vao so ao
     // campo de texto com foco (linhas Text de settings_form.hpp).
+    // true: a largura dos rotulos mudou neste quadro; o host pede mais um quadro para o layout assentar.
+    [[nodiscard]] bool needsFrame() const { return labelsChanged_; }
+
     bool handleEvent(const SDL_Event& e) {
         if (chrome_.handleEvent(e)) return true;
         if (!visible_) return false;
@@ -276,6 +283,7 @@ class SettingsPanel {
         syncScroll();
         canvas_.clear();
         layoutSections(v);
+        labelsChanged_ = labels_.endFrame();   // rotulo novo mais largo: o quadro seguinte usa a largura nova
         syncElements(v);
         layoutDropdowns();
         // Textos dos controles so existem com a secao aberta: recolhida, os rotulos antigos sobrariam por cima.
@@ -294,7 +302,7 @@ class SettingsPanel {
         std::vector<SR::UIRenderItem> items;
         std::uint64_t paint = 1;
         const float bottom = rect_.y + rect_.h;
-        items.push_back(sui::Canvas::solidItem(rect_.x, rect_.y, rect_.w, rect_.h, panelColor_, 0.f, owner, kContentClip, paint++));
+        sui::Canvas::appendBody(items, rect_.x, rect_.y, rect_.w, rect_.h, panelColor_, 0.f, owner, kContentClip, paint);
         canvas_.appendItems(items, rect_.x, rect_.y, 0.f, rect_.y + Metrics::kStripH, bottom, owner, kContentClip, paint);
         if (open_[kGraphicsTab]) appendControls(items, paint, true);
         if (open_[kQualityTab]) appendControls(items, paint, false);
@@ -408,8 +416,10 @@ class SettingsPanel {
     // Secoes recolheis, uma embaixo da outra. Cada cabecalho e clicavel; o corpo so existe se a secao esta aberta.
     void layoutSections(const Values& v) {
         palette_ = v.palette;
-        labelW_ = std::min(Metrics::kLabelW, rect_.w * 0.5f);
-        controlW_ = rect_.w - 2.f * Metrics::kPad - labelW_;
+        // Q-209: rotulo medido primeiro; slider e campos param de crescer (form_row.hpp).
+        const editor::form_row::Split sp = editor::form_row::split(rect_.w - 2.f * Metrics::kPad, labels_.widest(), 10.f, Metrics::kLabelMin, Metrics::kControlMax);
+        labelW_ = sp.labelW;
+        controlW_ = sp.controlW;
         const float contentTop = Metrics::kStripH + Metrics::kPad;
         const float top = contentTop - scroll_.scrollOffset.y;
         const float headerW = rect_.w - 2.f * Metrics::kPad;
@@ -591,7 +601,7 @@ class SettingsPanel {
     float styleRow(std::size_t k, float value, const char* label, float y, float lo, float hi, float step, bool integer,
                    const std::string& shown, float typedLo = 0.f, float typedHi = 0.f) {
         FormSlot& s = fixed_[k];
-        canvas_.addText(Metrics::kPad, y + 5.f, std::string(T(label)), Metrics::kFont, theme_.text, labelW_ - 8.f);
+        rowLabel(y + 5.f, std::string(T(label)), theme_.text, 8.f);
         s.slider.range = Elm::SliderRange{lo, hi, step, integer};
         s.slider.SetValue(value);
         s.slider.border = rectOf(Metrics::kPad + labelW_, y, controlW_ - Metrics::kValueW, Metrics::kRowH);
@@ -657,7 +667,16 @@ class SettingsPanel {
         theme_ = sui::Theme{};
         panelColor_ = theme_.panel;
         headingColor_ = theme_.scroll;
-        btnColor_ = sui::PaletteColor(editor::theme_colors::Active().btn);
+        const editor::theme_colors::Colors t = editor::theme_colors::Active();
+        btnColor_ = sui::PaletteColor(t.btn);
+        // Estilos dos elementos pela paleta (elm_theme.hpp), os mesmos do Inspector; a pilula do dropdown continua daqui
+        editor::elm_theme::apply(tabStyle_, t);
+        editor::elm_theme::apply(radioStyle_, t);
+        editor::elm_theme::apply(dropdownStyle_, t);
+        editor::elm_theme::apply(sliderStyle_, t);
+        editor::elm_theme::apply(checkStyle_, t);
+        editor::elm_theme::apply(buttonStyle_, t);
+        dropdownStyle_.cornerRadius = Metrics::kRowH * 0.5f;
     }
 
     // Posiciona a secao de API grafica (radios das APIs compiladas); devolve o Y seguinte.
@@ -686,8 +705,7 @@ class SettingsPanel {
         // Com o FSR ligado o slider fica apagado e mostra a escala derivada do modo de qualidade (1 / fator).
         const bool scaleOff = v.scaleLocked || v.resMode != 0;
         const SU::Vec4 scaleInk = scaleOff ? theme_.textDim : theme_.text;
-        canvas_.addText(Metrics::kPad, y + 6.f, std::string(v.scaleLocked ? T("Render scale (set by FSR)") : T("Render scale")),
-                        Metrics::kFont, scaleInk, labelW_ - 6.f);
+        rowLabel(y + 6.f, std::string(v.scaleLocked ? T("Render scale (set by FSR)") : T("Render scale")), scaleInk, 6.f);
         tip(Metrics::kPad, y, textWidth(), Metrics::kRowH,
             v.scaleLocked ? "While FSR is on, the render scale comes from the FSR quality mode. Turn FSR off to use the slider."
                           : "Multiplies the render resolution. Lower is faster, higher is sharper.");
@@ -747,7 +765,7 @@ class SettingsPanel {
     // Linha com rotulo a esquerda e combo a direita.
     void controlRow(Elm::Dropdown& dd, float y, const char* label, const char* tipKey = nullptr) {
         dd.border = rectOf(Metrics::kPad + labelW_, y, controlW_, Metrics::kRowH);
-        text(Metrics::kPad, y + 6.f, label, Metrics::kFont, labelW_ - 6.f);
+        rowLabel(y + 6.f, label, theme_.text, 6.f);
         tip(Metrics::kPad, y, textWidth(), Metrics::kRowH, tipKey);   // dica sobre a linha inteira
     }
     // Toggle (trilho arredondado + bolinha): o controle unico que substituiu as caixas de selecao, igual nos controles
@@ -772,7 +790,7 @@ class SettingsPanel {
     // Linha com rotulo a esquerda e toggle a direita. `on` e o valor mostrado (vem dos Values, sem atraso de um quadro).
     void checkRow(Elm::Checkbox& cb, float y, const char* label, const char* tipKey, bool on, bool enabled = true) {
         cb.border = rectOf(Metrics::kPad + labelW_, y, controlW_, Metrics::kRowH);
-        canvas_.addText(Metrics::kPad, y + 6.f, label, Metrics::kFont, enabled ? theme_.text : theme_.textDim, labelW_ - 6.f);
+        rowLabel(y + 6.f, label, enabled ? theme_.text : theme_.textDim, 6.f);
         drawToggle(Metrics::kPad + labelW_, y, on, enabled, contains(cb.border, hover_));
         tip(Metrics::kPad, y, textWidth(), Metrics::kRowH, tipKey);
     }
@@ -782,7 +800,7 @@ class SettingsPanel {
         const float x = Metrics::kPad + labelW_;
         const float plusX = x + controlW_ - Metrics::kStepW;
         const float minusX = plusX - Metrics::kStepW - Metrics::kGap;
-        text(Metrics::kPad, y + 6.f, label, Metrics::kFont, labelW_ - 6.f);
+        rowLabel(y + 6.f, label, theme_.text, 6.f);
         tip(Metrics::kPad, y, textWidth(), Metrics::kRowH,
             field == sc::Field::CustomW ? "Width of the game image in pixels (custom resolution)."
                                         : "Height of the game image in pixels (custom resolution).");
@@ -809,6 +827,14 @@ class SettingsPanel {
     }
 
     // Texto simples no canvas (ignora texto vazio).
+    // Q-209: rotulo de linha de formulario. Mede o texto para o layout do quadro seguinte (form_row.hpp) e, se cortado,
+    // registra a dica com o texto inteiro (Q-198).
+    void rowLabel(float y, const std::string& s, SU::Vec4 color, float gap) {
+        if (s.empty()) return;
+        labels_.note(canvas_.layout(s, Metrics::kFont).size.x);
+        canvas_.addTextTip(Metrics::kPad, y, s, Metrics::kFont, color, labelW_ - gap, rect_.x, rect_.y + Metrics::kTextDy);
+    }
+
     void text(float x, float y, const std::string& s, float size, float maxW) {
         if (!s.empty()) canvas_.addText(x, y, s, size, theme_.text, maxW);
     }
@@ -839,11 +865,13 @@ class SettingsPanel {
         const std::size_t sel = dd.control.selectedIndex;
         if (sel >= dd.control.options.size()) return;
         const SU::Rect r = dd.border;
+        // Q-198: o texto para 8 px antes da faixa da seta (chevron); antes chegava ate ela e cobria o simbolo.
+        const float textW = std::max(0.f, r.size.x - 8.f - dropdownStyle_.arrowAreaWidth - 8.f);
         // Opcao longa ("Match window size...") ganha a dica com o texto inteiro, se a caixa esta na area visivel.
         if (r.position.y >= 0.f && r.position.y + r.size.y <= rect_.h)
-            canvas_.addTextTip(r.position.x + 8.f, r.position.y + 6.f, dd.control.options[sel], Metrics::kFont, theme_.text, r.size.x - 24.f, rect_.x, rect_.y + Metrics::kTextDy);
+            canvas_.addTextTip(r.position.x + 8.f, r.position.y + 6.f, dd.control.options[sel], Metrics::kFont, theme_.text, textW, rect_.x, rect_.y + Metrics::kTextDy);
         else
-            text(r.position.x + 8.f, r.position.y + 6.f, dd.control.options[sel], Metrics::kFont, r.size.x - 24.f);
+            text(r.position.x + 8.f, r.position.y + 6.f, dd.control.options[sel], Metrics::kFont, textW);
     }
 
     // Rotulo de cada opcao do radio (o elemento so desenha o circulo).
@@ -1004,7 +1032,7 @@ class SettingsPanel {
         label.erase(label.find(" (R)"), 4);
         const SU::Vec4 ink = g.enabled ? theme_.text : theme_.textDim;
         g.box = rectOf(Metrics::kPad + labelW_, y, controlW_, Metrics::kRowH);
-        canvas_.addText(Metrics::kPad, y + 5.f, label, Metrics::kFont, ink, labelW_ - 8.f);
+        rowLabel(y + 5.f, label, ink, 8.f);
         const bool hot = g.enabled && contains(g.box, hover_);
         canvas_.addSolid(g.box.position.x, y, g.box.size.x, g.box.size.y, hot ? theme_.accent : btnColor_, 0.2f, editor::ui_style::buttonRadius());
         canvas_.addSolid(g.box.position.x + 6.f, y + 5.f, 26.f, Metrics::kRowH - 10.f, SU::Vec4{c[0], c[1], c[2], n == 4 ? c[3] : 1.f}, 0.24f);
@@ -1116,7 +1144,7 @@ class SettingsPanel {
                 if (!focused && row.text != s.known) s.edit = W::TextEditState(row.text);
                 s.known = row.text;
                 const std::string& shown = s.edit.Text();
-                canvas_.addText(Metrics::kPad, y + 6.f, row.label, Metrics::kFont, ink, labelW_ - 6.f);
+                rowLabel(y + 6.f, row.label, ink, 6.f);
                 const float r = std::max(3.f, editor::ui_style::buttonRadius());
                 canvas_.addSolid(s.box.position.x - 1.f, s.box.position.y - 1.f, s.box.size.x + 2.f, s.box.size.y + 2.f,
                                  focused ? theme_.accent : theme_.divider, 0.19f, r + 1.f);
@@ -1136,7 +1164,7 @@ class SettingsPanel {
                 s.slider.SetValue(settings_form::ClampSliderValue(row.value, row.lo, row.hi, asInt));
                 s.slider.states.disabled = !row.enabled;
                 s.slider.border = rectOf(x, y, controlW_ - Metrics::kValueW, Metrics::kRowH);
-                canvas_.addText(Metrics::kPad, y + 5.f, row.label, Metrics::kFont, ink, labelW_ - 8.f);
+                rowLabel(y + 5.f, row.label, ink, 8.f);
                 s.lo = row.lo;
                 s.hi = row.hi;
                 s.step = asInt ? 1.f : 0.f;
@@ -1151,7 +1179,7 @@ class SettingsPanel {
                 s.box = rectOf(Metrics::kPad, y, textWidth(), Metrics::kRowH);
                 s.check.border = rectOf(x, y, controlW_, Metrics::kRowH);
                 // Toggle (mesmo desenho dos controles fixos): o hover realca o contorno do trilho, sem pintar a linha.
-                canvas_.addText(Metrics::kPad, y + 6.f, row.label, Metrics::kFont, ink, labelW_ - 6.f);
+                rowLabel(y + 6.f, row.label, ink, 6.f);
                 drawToggle(x, y, row.on, row.enabled, contains(s.box, hover_));
                 return y + Metrics::kRowH + Metrics::kGap;
             }
@@ -1164,7 +1192,7 @@ class SettingsPanel {
                 const float r = std::max(3.f, editor::ui_style::buttonRadius());
                 canvas_.addSolid(x - 1.f, y - 1.f, controlW_ + 2.f, Metrics::kRowH + 2.f,
                                  hot ? theme_.accent : theme_.divider, 0.19f, r + 1.f);
-                canvas_.addText(Metrics::kPad, y + 6.f, row.label, Metrics::kFont, ink, labelW_ - 6.f);
+                rowLabel(y + 6.f, row.label, ink, 6.f);
                 dropdownValue(s.dropdown);
                 return y + Metrics::kRowH + Metrics::kGap;
             }
@@ -1180,7 +1208,7 @@ class SettingsPanel {
                 g.selectedId = asked ? static_cast<Elm::RadioOptionId>(row.index) : Elm::NoRadioOption;
                 const float h = static_cast<float>(row.options.size()) * Metrics::kRadioRowH;
                 g.border = rectOf(x, y, controlW_, h);
-                canvas_.addText(Metrics::kPad, y + 2.f, row.label, Metrics::kFont, ink, labelW_ - 6.f);
+                rowLabel(y + 2.f, row.label, ink, 6.f);
                 for (std::size_t j = 0; j < g.options.size(); ++j) {
                     const SU::Rect r = Elm::RadioLabelRect(g, radioStyle_, j);
                     canvas_.addText(r.position.x, r.position.y + 2.f, g.options[j].label, Metrics::kFont, ink, r.size.x);
@@ -1509,7 +1537,7 @@ class SettingsPanel {
                         break;
                     case RowKind::Dropdown: {
                         Elm::DropdownStyle style = dropdownStyle_;
-                        if (contains(s.dropdown.border, hover_) && !s.dropdown.control.disabled) style.button = theme_.accent;
+                        if (contains(s.dropdown.border, hover_) && !s.dropdown.control.disabled) style.button = sui::PaletteColor(editor::theme_colors::Active().btnHover);
                         append(items, paint, Elm::BuildDropdownButtonItems(s.dropdown, style, z, paint), kContentClip);
                         break;
                     }
@@ -1519,7 +1547,7 @@ class SettingsPanel {
                     case RowKind::Button: {
                         Elm::ButtonStyle style = buttonStyle_;
                         const bool hot = !s.button.states.disabled && contains(s.button.border, hover_);
-                        style.background = hot ? theme_.accent : btnColor_;
+                        style.background = hot ? sui::PaletteColor(editor::theme_colors::Active().btnHover) : btnColor_;
                         append(items, paint, Elm::BuildButtonBackground(s.button, style, z, paint), kContentClip);
                         break;
                     }
@@ -1538,9 +1566,9 @@ class SettingsPanel {
         if (graphics) append(items, paint, Elm::BuildRadioGroupItems(apis_, radioStyle_, z, paint), kContentClip);
         for (const Elm::Dropdown* dd : allDropdowns()) {
             if (isGraphicsDropdown(dd) != graphics) continue;
-            // Hover: o combo sob o ponteiro pinta com a cor de destaque do tema (amarelo no tema Ember, por exemplo).
+            // Hover: degrau de superficie, igual ao dos botoes (o destaque do tema fica para a selecao).
             Elm::DropdownStyle style = dropdownStyle_;
-            if (dd->border.Contains(hover_) && !dd->control.disabled) style.button = theme_.accent;
+            if (dd->border.Contains(hover_) && !dd->control.disabled) style.button = sui::PaletteColor(editor::theme_colors::Active().btnHover);
             append(items, paint, Elm::BuildDropdownButtonItems(*dd, style, z, paint), kContentClip);
         }
         if (graphics) append(items, paint, Elm::BuildSliderItems(scale_, sliderStyle_, z, paint), kContentClip);
@@ -1848,6 +1876,8 @@ class SettingsPanel {
     bool visible_ = false;
     int revealedTab_ = -1;
     bool scaleEnabled_ = true;
+    bool labelsChanged_ = false;
+    editor::form_row::LabelWidths labels_;   // maior rotulo do quadro (vale no proximo)
     float labelW_ = Metrics::kLabelW;     // largura da coluna de rotulos (cabe na janela)
     float controlW_ = Metrics::kControlW; // largura da coluna de controles
     float contentH_ = 0.f;                // altura do conteudo da aba Graficos (do ultimo layout)

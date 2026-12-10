@@ -197,5 +197,17 @@ int main() {
 
   }
 
+  // Q-205: o raio padrao e 8 e a moldura le o raio na hora de desenhar (sem refreshStyle).
+  {
+    Check(editor::ui_style::kDefaultWindowRadius == 8.f, "raio padrao unico das janelas = 8");
+    wf::Frame f;
+    f.place(1280.f, 800.f);
+    editor::ui_style::windowRadius() = 3.f;
+    Check(f.metrics().cornerRadius == 3.f, "mudar o raio vale no proximo desenho sem refreshStyle");
+    editor::ui_style::windowRadius() = 12.f;
+    Check(f.metrics().cornerRadius == 12.f, "de novo, outro valor");
+    editor::ui_style::windowRadius() = editor::ui_style::kDefaultWindowRadius;
+  }
+
   return editor::tests::finish(gFailures);
 }

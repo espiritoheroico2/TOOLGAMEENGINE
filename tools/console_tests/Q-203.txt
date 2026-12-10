@@ -1,0 +1,2 @@
+# Q-203 tela inicial: abrir ToolEditor.exe sem --project. Conferir: dois blocos (Create / Open), Browse nos dois
+# campos, segmentado 3D/2D/Hybrid/Narrative com estado, acento so em "Create project" e "Open".

@@ -35,15 +35,126 @@ struct Collider2D {
   bool operator==(const Collider2D& o) const = default;
 };
 
+// Ponto nomeado dentro do recorte (ex.: "hand", "feet"), normalizado [0..1]. Q-213.
+struct NamedPivot {
+  std::string name;
+  float x = 0.5f, y = 0.5f;
+  bool main = false;   // so um por recorte; a posicao dele vale tambem em SpriteSlice::pivotX/pivotY
+  bool operator==(const NamedPivot& o) const = default;
+};
+
 // Recorte completo da folha de sprites (geometria, nome, pivo, colisor e selecao).
+// pivotX/pivotY e SEMPRE o pivo principal (o codigo antigo continua valendo); `pivots` guarda os pontos nomeados e
+// o principal tem main = true (ver normalizePivots). Lista vazia = so o pivo principal sem nome.
 struct SpriteSlice {
   Rect rect{};
   std::string name;
   float pivotX = 0.5f, pivotY = 0.5f;  // normalizado [0..1] dentro de `rect`
   Collider2D collider{};
   bool selected = false;
+  std::vector<NamedPivot> pivots;
   bool operator==(const SpriteSlice& o) const = default;
 };
+
+// Copia pivotX/pivotY para a entrada principal da lista (o codigo antigo escreve so em pivotX/pivotY).
+// Lista sem principal ganha um: o primeiro item.
+inline void normalizePivots(SpriteSlice& s) {
+  if (s.pivots.empty()) return;
+  int main = -1;
+  for (std::size_t i = 0; i < s.pivots.size(); ++i) {
+    if (s.pivots[i].main && main < 0) main = static_cast<int>(i);
+    else s.pivots[i].main = false;
+  }
+  if (main < 0) { main = 0; s.pivots[0].main = true; s.pivotX = s.pivots[0].x; s.pivotY = s.pivots[0].y; }
+  s.pivots[static_cast<std::size_t>(main)].x = s.pivotX;
+  s.pivots[static_cast<std::size_t>(main)].y = s.pivotY;
+}
+
+// Nome livre na lista: "base", "base_2", "base_3"...
+inline std::string uniquePivotName(const SpriteSlice& s, const std::string& base) {
+  const std::string b = base.empty() ? "pivot" : base;
+  auto taken = [&](const std::string& n) {
+    for (const auto& p : s.pivots) if (p.name == n) return true;
+    return false;
+  };
+  if (!taken(b)) return b;
+  for (int i = 2; i < 10000; ++i) if (!taken(b + "_" + std::to_string(i))) return b + "_" + std::to_string(i);
+  return b;
+}
+
+// Garante que o pivo principal esteja na lista (entrada "Pivot", main = true). Chamar antes de editar a lista.
+inline void ensurePivotList(SpriteSlice& s) {
+  if (s.pivots.empty()) s.pivots.push_back({"Pivot", s.pivotX, s.pivotY, true});
+  else normalizePivots(s);
+}
+
+// Novo ponto nomeado em (x, y); devolve o indice. O principal nao muda.
+inline int addPivot(SpriteSlice& s, const std::string& name, float x = 0.5f, float y = 0.5f) {
+  ensurePivotList(s);
+  s.pivots.push_back({uniquePivotName(s, name), std::clamp(x, 0.f, 1.f), std::clamp(y, 0.f, 1.f), false});
+  return static_cast<int>(s.pivots.size()) - 1;
+}
+
+// Remove o ponto `i`. Se era o principal, o primeiro que sobrar assume. Nunca remove o ultimo (devolve false).
+inline bool removePivot(SpriteSlice& s, int i) {
+  if (i < 0 || i >= static_cast<int>(s.pivots.size()) || s.pivots.size() <= 1) return false;
+  normalizePivots(s);
+  const bool wasMain = s.pivots[static_cast<std::size_t>(i)].main;
+  s.pivots.erase(s.pivots.begin() + i);
+  if (wasMain) {
+    s.pivots[0].main = true;
+    s.pivotX = s.pivots[0].x;
+    s.pivotY = s.pivots[0].y;
+  }
+  return true;
+}
+
+// Marca o ponto `i` como principal: pivotX/pivotY passam a seguir a posicao dele.
+inline bool setMainPivot(SpriteSlice& s, int i) {
+  if (i < 0 || i >= static_cast<int>(s.pivots.size())) return false;
+  normalizePivots(s);
+  for (auto& p : s.pivots) p.main = false;
+  s.pivots[static_cast<std::size_t>(i)].main = true;
+  s.pivotX = s.pivots[static_cast<std::size_t>(i)].x;
+  s.pivotY = s.pivots[static_cast<std::size_t>(i)].y;
+  return true;
+}
+
+// Move o ponto `i` (arrastar no viewport). O principal leva pivotX/pivotY junto.
+inline bool movePivot(SpriteSlice& s, int i, float x, float y) {
+  if (i < 0 || i >= static_cast<int>(s.pivots.size())) return false;
+  NamedPivot& p = s.pivots[static_cast<std::size_t>(i)];
+  p.x = std::clamp(x, 0.f, 1.f);
+  p.y = std::clamp(y, 0.f, 1.f);
+  if (p.main) { s.pivotX = p.x; s.pivotY = p.y; }
+  return true;
+}
+
+inline bool renamePivot(SpriteSlice& s, int i, const std::string& name) {
+  if (i < 0 || i >= static_cast<int>(s.pivots.size()) || name.empty()) return false;
+  for (std::size_t k = 0; k < s.pivots.size(); ++k)
+    if (static_cast<int>(k) != i && s.pivots[k].name == name) return false;
+  s.pivots[static_cast<std::size_t>(i)].name = name;
+  return true;
+}
+
+// Ponto por nome (para scripts). Sem lista, so "Pivot"/"main" respondem com o pivo principal.
+inline const NamedPivot* findPivot(const SpriteSlice& s, const std::string& name) {
+  for (const auto& p : s.pivots) if (p.name == name) return &p;
+  return nullptr;
+}
+
+// Indice do ponto mais perto de (x, y) dentro de `radius` (normalizado), ou -1.
+inline int pickPivot(const SpriteSlice& s, float x, float y, float radius) {
+  int best = -1;
+  float bestD = radius * radius;
+  for (std::size_t i = 0; i < s.pivots.size(); ++i) {
+    const float dx = s.pivots[i].x - x, dy = s.pivots[i].y - y;
+    const float d = dx * dx + dy * dy;
+    if (d <= bestD) { bestD = d; best = static_cast<int>(i); }
+  }
+  return best;
+}
 
 // Aviso de validacao da folha (plano 53, 2.13 #98/#99).
 struct SliceWarning {
@@ -216,6 +327,21 @@ inline std::string jsonEscape(const std::string& in) {
   return out;
 }
 
+// Lista de pontos nomeados em JSON: [{"name": "hand", "pos": [x, y], "main": false}, ...]. Vazia = [].
+inline std::string pivotsJson(const SpriteSlice& s);
+
+inline std::string pivotsJson(const SpriteSlice& s) {
+  std::ostringstream os;
+  os << "[";
+  for (std::size_t i = 0; i < s.pivots.size(); ++i) {
+    const auto& p = s.pivots[i];
+    os << (i ? ", " : "") << "{\"name\": \"" << jsonEscape(p.name) << "\", \"pos\": [" << p.x << ", " << p.y << "], \"main\": "
+       << (p.main ? "true" : "false") << "}";
+  }
+  os << "]";
+  return os.str();
+}
+
 // Exporta recortes, pivos e colisores 2D para o formato JSON da engine (#39 e #97).
 inline std::string exportSpriteJson(const std::vector<SpriteSlice>& slices, const std::string& imagePath,
                                     int texW, int texH) {
@@ -232,6 +358,7 @@ inline std::string exportSpriteJson(const std::vector<SpriteSlice>& slices, cons
     os << "    {\"name\": \"" << jsonEscape(s.name.empty() ? ("sprite_" + std::to_string(i)) : s.name) << "\", "
        << "\"rect\": [" << s.rect.x << ", " << s.rect.y << ", " << s.rect.w << ", " << s.rect.h << "], "
        << "\"pivot\": [" << s.pivotX << ", " << s.pivotY << "], "
+       << "\"pivots\": " << pivotsJson(s) << ", "
        << "\"collider\": {\"type\": \"" << ck << "\", \"offset\": [" << s.collider.offsetX << ", " << s.collider.offsetY
        << "], \"size\": [" << s.collider.width << ", " << s.collider.height << "], \"radius\": " << s.collider.radius << "}}";
     if (i + 1 < slices.size()) os << ",";

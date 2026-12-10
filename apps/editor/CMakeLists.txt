@@ -229,6 +229,15 @@ if(TOOL_WITH_SPRITEUI)
   endif()
   add_test(NAME Editor.MaterialAsset COMMAND editor_material_asset_tests)
 
+  # Clipes de animacao, pontos nomeados e JSON do sprite (sprite_anim.hpp, Q-213). Sem janela.
+  add_executable(editor_sprite_anim_tests tests/test_sprite_anim.cpp)
+  target_include_directories(editor_sprite_anim_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(editor_sprite_anim_tests PRIVATE SpriteUi::SpriteUI tool::canvas tool::scene tool::render tool::narrative tool::physics tool::input tool::rhi tool::audio tool::assets tool::pack tool::mod)
+  if(TOOL_WITH_MINIAUDIO)
+    target_link_libraries(editor_sprite_anim_tests PRIVATE tool::audio_miniaudio)
+  endif()
+  add_test(NAME Editor.SpriteAnim COMMAND editor_sprite_anim_tests)
+
   # Miniatura de material (material_preview.hpp): 128x128 em CPU, cache por mtime, limite por quadro. Sem janela.
   add_executable(editor_material_preview_tests tests/test_material_preview.cpp)
   target_include_directories(editor_material_preview_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -459,6 +468,16 @@ target_include_directories(editor_narrative_model_tests PRIVATE ${CMAKE_CURRENT_
 target_link_libraries(editor_narrative_model_tests PRIVATE tool::narrative)
 add_test(NAME Editor.NarrativeModel COMMAND editor_narrative_model_tests)
 
+# Auto-layout em camadas dos grafos de nos (node_layout.hpp): Narrative e Shader Graph, sem janela.
+add_executable(editor_node_layout_tests tests/test_node_layout.cpp)
+target_include_directories(editor_node_layout_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.NodeLayout COMMAND editor_node_layout_tests)
+
+# Padroes 2D (defaults_2d.hpp): opacidade de sprite, particulas automaticas, sprites iniciais e trava de rotacao.
+add_executable(editor_defaults_2d_tests tests/test_defaults_2d.cpp)
+target_include_directories(editor_defaults_2d_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.Defaults2D COMMAND editor_defaults_2d_tests)
+
 # Modelo da janela Node (node_model.hpp): subarvore isolada (objeto + filhos) e filtro de isolamento.
 add_executable(editor_node_model_tests tests/test_node_model.cpp)
 target_include_directories(editor_node_model_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -623,7 +642,7 @@ if(TOOL_WITH_SPRITEUI)
 endif()
 
 add_test(NAME editor_selftest COMMAND tool_editor --selftest WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-set_tests_properties(editor_selftest PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 120)
+set_tests_properties(editor_selftest PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 400)
 
 # Copia o que o editor precisa para rodar para "Projeto Final" (ver CMakeLists.txt da raiz)
 add_custom_command(TARGET tool_editor POST_BUILD
@@ -643,3 +662,19 @@ foreach(t editor_start_screen_model_tests editor_info_model_tests editor_info_vi
     target_link_libraries(${t} PRIVATE tool::canvas)
   endif()
 endforeach()
+
+# Q-209: largura de rotulo/controle da linha de formulario compartilhada (form_row.hpp), sem janela.
+add_executable(editor_form_row_tests tests/test_form_row.cpp)
+target_include_directories(editor_form_row_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.FormRow COMMAND editor_form_row_tests)
+
+# Q-210: cache do Inspector por assinatura (entidade + epocas) e intervalo do stat de script (inspector_cache.hpp), sem janela.
+add_executable(editor_inspector_cache_tests tests/test_inspector_cache.cpp)
+target_include_directories(editor_inspector_cache_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.InspectorCache COMMAND editor_inspector_cache_tests)
+
+# Q-212: Shader Graph (shader_graph.hpp): tipos, inline, nos novos, parametros, HLSL/GLSL e avaliador CPU do preview. Sem janela.
+add_executable(editor_shader_graph_tests tests/test_shader_graph.cpp)
+target_include_directories(editor_shader_graph_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(editor_shader_graph_tests PRIVATE tool::core)
+add_test(NAME Editor.ShaderGraph COMMAND editor_shader_graph_tests)

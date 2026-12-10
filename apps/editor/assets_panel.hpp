@@ -140,6 +140,7 @@ inline void processImports(Editor& ed) {
     ed.statusLine = "Imported: " + rel; tool::logInfo(ed.statusLine);
     const AssetKind k = kindOf(dst, false);
     if (k == AssetKind::Model || k == AssetKind::Audio) ed.assignAsset(rel);
+    if (k == AssetKind::Image && ed.spriteAssignImport) { ed.spriteAssignImport = false; ed.assignSpriteImage(rel); }   // Sprite Editor: Import / arquivo solto
     // NTBC: com "Compress textures on import" ligado, a imagem entra na fila de compressao em segundo plano (ver ntbc_import.hpp).
     if (k == AssetKind::Image && ed.projSettings.ntbc.compressOnImport && ntbc_import::isCompressibleImage(dst)) ntbc_import::enqueue({dst});
     ui().selected = rel;

@@ -111,6 +111,7 @@ struct MeshRenderer {
   float alphaCutoff = 0.f;              // 0..1; > 0 descarta pixels transparentes (objeto com opacidade < 1)
   float clearcoat = 0.f;                // 0..1: verniz especular misturavel (estilo Blender Principled BSDF)
   float transmission = 0.f;             // 0..1: vidro/transmissao misturavel (estilo Blender Principled BSDF)
+  int sortOrder = 0;                    // so sprite (shape 10): copia de SpriteRenderer::order, ordem no passe transparente
 
   const char* modelPath() const { return MeshStringPool::instance().c_str(modelId); }
   const char* texturePath() const { return MeshStringPool::instance().c_str(textureId); }
@@ -160,7 +161,7 @@ struct SpriteRenderer {
   float color[4] = {1.f, 1.f, 1.f, 1.f};   // RGBA: o alfa multiplica a imagem
   bool flipX = false, flipY = false;
   float pivot[2] = {0.5f, 0.5f};   // 0..1; 0.5 = centro
-  int order = 0;                   // ordem de desenho (maior fica na frente); ainda nao usada pelo renderizador 3D
+  int order = 0;                   // ordem de desenho (maior fica na frente): vira MeshRenderer::sortOrder, usado no passe transparente da GPU
   // Folha de sprites (escopo 7): a imagem e cortada em colunas x linhas e o quad mostra so a celula `sliceIndex`
   // (0 = canto superior esquerdo, lendo da esquerda para a direita). 1 x 1 = a imagem inteira.
   int sliceCols = 1, sliceRows = 1, sliceIndex = 0;
@@ -168,6 +169,13 @@ struct SpriteRenderer {
   // esquerdo). Quando useUvRect e true, substitui a grade (sliceCols, sliceRows e sliceIndex nao valem).
   bool useUvRect = false;
   float uvRect[4] = {0.f, 0.f, 1.f, 1.f};
+  // Animacao (Q-213): nome do clipe criado no Sprite Editor (vazio = sem animacao), tocar ao iniciar e velocidade.
+  // animTime/animPlaying sao so de execucao (nao salvos): o Play zera e o Stop restaura o quadro pela cena salva.
+  char animClip[40] = "";
+  bool animPlayOnStart = true;
+  float animSpeed = 1.f;
+  float animTime = 0.f;
+  bool animPlaying = false;
 
   const char* texturePath() const { return MeshStringPool::instance().c_str(textureId); }
   void setTexturePath(std::string_view s) { textureId = MeshStringPool::instance().intern(s); }
@@ -512,6 +520,7 @@ struct ParticleFxComp {
   char file[160] = "Effects/smoke.json";   // arquivo de origem (relativo ao projeto); vazio = efeito feito a mao
   bool playing = true;                      // simulando e emitindo (Pause = false)
   bool mode2D = false;                      // quads no plano XY do objeto (2D) em vez de billboards virados para a camera (3D)
+  bool auto2D = true;                       // true: mode2D segue a cena (2D liga, 3D desliga); false: escolha explicita do usuario
   bool useEcs = false;                      // true = simula no ParticleWorld SoA/GPU (tool::particles_ecs)
   int maxParticles = 4000;                  // capacidade do pool deste objeto (1 a 1.000.000)
   int cmd = 0;                              // pedido pendente (consumido por Editor::updateFx): 1 Play, 2 Pause, 3 Stop (limpa), 4 Burst
@@ -887,6 +896,7 @@ inline void syncSpriteMesh(tool::World& w, tool::Entity e) {
   const int px = static_cast<int>(std::lround(std::clamp(s->pivot[0], 0.f, 1.f) * 255.f));
   const int py = static_cast<int>(std::lround(std::clamp(s->pivot[1], 0.f, 1.f) * 255.f));
   m.node = (px << 8) | py;
+  m.sortOrder = s->order;
   if (MeshRenderer* cur = w.get<MeshRenderer>(e)) *cur = m;
   else w.add<MeshRenderer>(e, m);
 }
@@ -930,6 +940,9 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
       o.set("sliceCols", sp->sliceCols); o.set("sliceRows", sp->sliceRows); o.set("sliceIndex", sp->sliceIndex);
     }
     if (sp->useUvRect) { o.set("useUvRect", true); o.set("uvRect", ser::vec(sp->uvRect, 4)); }
+    if (sp->animClip[0]) {   // so com animacao (cenas antigas ficam iguais)
+      o.set("animClip", std::string(sp->animClip)); o.set("animPlayOnStart", sp->animPlayOnStart); o.set("animSpeed", static_cast<double>(sp->animSpeed));
+    }
     j.set("sprite", o);
   }
   if (auto* po = w.get<PartOverrides>(e)) {
@@ -1098,7 +1111,7 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
     j.set("canvas", o);
   }
   if (auto* p = w.get<ParticleFxComp>(e)) {   // particulas: o efeito vai inteiro na cena (formato da biblioteca)
-    Json o = Json::object(); o.set("file", std::string(p->file)); o.set("playing", p->playing); o.set("mode2D", p->mode2D);
+    Json o = Json::object(); o.set("file", std::string(p->file)); o.set("playing", p->playing); o.set("mode2D", p->mode2D); o.set("auto2D", p->auto2D);
     if (p->useEcs) o.set("ecs", true);
     o.set("max", p->maxParticles); o.set("effect", tool::particles::effectToJson(p->fx));
     if (p->useShaderGraph) { o.set("shaderGraph", true); o.set("graph", shader_graph::toJson(p->graph)); }   // so quando ligado
@@ -1168,6 +1181,9 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
       ser::readVec(o["uvRect"], sp.uvRect, 4);
       for (float& f : sp.uvRect) f = std::clamp(f, 0.f, 1.f);
     }
+    ser::copyStr(sp.animClip, sizeof sp.animClip, o["animClip"].asString());
+    sp.animPlayOnStart = ser::flag(o, "animPlayOnStart", true);
+    sp.animSpeed = ser::clampNum(o, "animSpeed", 1.f, 0.f, 8.f);
     w.add<SpriteRenderer>(e, sp);
     syncSpriteMesh(w, e);
   }
@@ -1443,7 +1459,7 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
   }
   if (j.has("particlesFx")) {   // particulas v2; efeito invalido na cena: aviso e fica o padrao (fumaca)
     ParticleFxComp p; const auto& o = j["particlesFx"];
-    ser::copyStr(p.file, sizeof p.file, o["file"].asString()); p.playing = ser::flag(o, "playing", true); p.mode2D = ser::flag(o, "mode2D", false);
+    ser::copyStr(p.file, sizeof p.file, o["file"].asString()); p.playing = ser::flag(o, "playing", true); p.mode2D = ser::flag(o, "mode2D", false); p.auto2D = ser::flag(o, "auto2D", !o.has("mode2D") || !p.mode2D);   // arquivo antigo com 2D ligado = escolha explicita
     p.useEcs = ser::flag(o, "ecs", false);
     p.maxParticles = std::clamp(static_cast<int>(o["max"].asNumber(4000)), 1, 1000000);
     if (o.has("effect")) {

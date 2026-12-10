@@ -23,6 +23,7 @@ inline constexpr int kSize = 128;                 // lado da miniatura em pixels
 inline constexpr int kAtlasCols = 8;              // o atlas de UI guarda kAtlasCols x kAtlasCols miniaturas
 inline constexpr int kSlots = kAtlasCols * kAtlasCols;
 inline constexpr int kMaxPerFrame = 4;            // limite de miniaturas geradas por quadro (nao trava o editor)
+inline constexpr int kMaxImagesPerFrame = 2;      // imagens decodificam do disco: orcamento proprio, menor que o dos materiais
 
 namespace detail {
 inline float clamp01(float v) { return v < 0.f ? 0.f : (v > 1.f ? 1.f : v); }
@@ -137,6 +138,49 @@ inline std::uint8_t backgroundGray(int x, int y) {
   return static_cast<std::uint8_t>((((x >> 3) + (y >> 3)) & 1) ? 0.27f * 255.f + 0.5f : 0.21f * 255.f + 0.5f);
 }
 
+// Miniatura de uma imagem (kSize x kSize RGBA): reduzida com a proporcao mantida, centrada, sobre o mesmo xadrez do material.
+// Media por amostragem (no maximo 4x4 pontos por pixel de saida), entao uma textura 4K custa ~16 mil leituras, nao 16 milhoes.
+inline std::vector<std::uint8_t> fitImage(const tool::Texture& tex) {
+  std::vector<std::uint8_t> out(static_cast<std::size_t>(kSize) * kSize * 4u);
+  for (int y = 0; y < kSize; ++y)
+    for (int x = 0; x < kSize; ++x) {
+      std::uint8_t* o = &out[(static_cast<std::size_t>(y) * kSize + static_cast<std::size_t>(x)) * 4u];
+      o[0] = o[1] = o[2] = backgroundGray(x, y);
+      o[3] = 255;
+    }
+  if (!tex.hasRgba()) return out;
+  const float k = std::min(static_cast<float>(kSize) / static_cast<float>(tex.w), static_cast<float>(kSize) / static_cast<float>(tex.h));
+  const int dw = std::clamp(static_cast<int>(std::lround(static_cast<float>(tex.w) * k)), 1, kSize);
+  const int dh = std::clamp(static_cast<int>(std::lround(static_cast<float>(tex.h) * k)), 1, kSize);
+  const int ox = (kSize - dw) / 2, oy = (kSize - dh) / 2;
+  for (int y = 0; y < dh; ++y) {
+    const std::uint32_t sy0 = static_cast<std::uint32_t>(static_cast<std::uint64_t>(y) * tex.h / static_cast<std::uint64_t>(dh));
+    const std::uint32_t sy1 = std::max(sy0 + 1u, static_cast<std::uint32_t>(static_cast<std::uint64_t>(y + 1) * tex.h / static_cast<std::uint64_t>(dh)));
+    const std::uint32_t stepY = std::max(1u, (sy1 - sy0) / 4u);
+    for (int x = 0; x < dw; ++x) {
+      const std::uint32_t sx0 = static_cast<std::uint32_t>(static_cast<std::uint64_t>(x) * tex.w / static_cast<std::uint64_t>(dw));
+      const std::uint32_t sx1 = std::max(sx0 + 1u, static_cast<std::uint32_t>(static_cast<std::uint64_t>(x + 1) * tex.w / static_cast<std::uint64_t>(dw)));
+      const std::uint32_t stepX = std::max(1u, (sx1 - sx0) / 4u);
+      float r = 0.f, g = 0.f, b = 0.f, a = 0.f;
+      int n = 0;
+      for (std::uint32_t sy = sy0; sy < sy1 && sy < tex.h; sy += stepY)
+        for (std::uint32_t sx = sx0; sx < sx1 && sx < tex.w; sx += stepX) {
+          const std::uint8_t* p = &tex.rgba[(static_cast<std::size_t>(sy) * tex.w + sx) * 4u];
+          r += p[0]; g += p[1]; b += p[2]; a += p[3];
+          ++n;
+        }
+      if (n == 0) continue;
+      const float inv = 1.f / static_cast<float>(n), al = a * inv / 255.f;
+      std::uint8_t* o = &out[(static_cast<std::size_t>(oy + y) * kSize + static_cast<std::size_t>(ox + x)) * 4u];
+      const float bg = static_cast<float>(o[0]);
+      o[0] = static_cast<std::uint8_t>(std::clamp(bg * (1.f - al) + r * inv * al + 0.5f, 0.f, 255.f));
+      o[1] = static_cast<std::uint8_t>(std::clamp(bg * (1.f - al) + g * inv * al + 0.5f, 0.f, 255.f));
+      o[2] = static_cast<std::uint8_t>(std::clamp(bg * (1.f - al) + b * inv * al + 0.5f, 0.f, 255.f));
+    }
+  }
+  return out;
+}
+
 // Funcao que carrega uma imagem de disco (injetada pelo host, que tem o image_io). Nula = materiais sem textura.
 using TextureLoader = std::function<bool(const std::string& absPath, tool::Texture& out)>;
 // Envia os pixels (kSize x kSize RGBA) de uma miniatura para o slot `slot` do atlas de UI (feito pelo host).
@@ -149,6 +193,8 @@ class ThumbCache {
   // Chamar uma vez por quadro, antes de pedir miniaturas: zera o orcamento e guarda o relogio (segundos).
   void beginFrame(double nowSeconds) {
     budget_ = kMaxPerFrame;
+    imgBudget_ = kMaxImagesPerFrame;
+    imgDeferred_ = false;
     now_ = nowSeconds;
     ++frame_;
   }
@@ -190,6 +236,36 @@ class ThumbCache {
     return e.slot;
   }
 
+  // Q-210c: miniatura de uma imagem de disco (png/jpg...), no mesmo atlas e no mesmo LRU dos materiais. -1 = placeholder
+  // (ainda na fila do orcamento do quadro, ou imagem que nao decodifica: a falha fica guardada e nao e repetida).
+  int getImage(const std::string& imagePath, const Uploader& upload) {
+    Entry& e = map_["img:" + imagePath];
+    e.lastUsed = frame_;
+    if (!e.checked || now_ - e.checkedAt >= 1.0) {   // arquivo trocado: regenera (sem arquivo legivel, o decodificador falha sozinho)
+      std::error_code ec;
+      const auto mt = std::filesystem::last_write_time(imagePath, ec);
+      e.checkedAt = now_;
+      if (!ec && e.checked && mt != e.mtime) { e.mtime = mt; e.ready = false; e.failed = false; }
+      else if (!e.checked) e.mtime = ec ? std::filesystem::file_time_type{} : mt;
+      e.checked = true;
+    }
+    if (e.failed) return -1;
+    if (e.ready) return e.slot;
+    if (imgBudget_ <= 0 || !loader_) { imgDeferred_ = true; return e.slot >= 0 ? e.slot : -1; }
+    --imgBudget_;
+    tool::Texture tex;
+    if (!loader_(imagePath, tex) || !tex.valid()) { e.failed = true; return -1; }
+    if (e.slot < 0) e.slot = allocSlot("img:" + imagePath);
+    const std::vector<std::uint8_t> px = fitImage(tex);
+    if (upload) upload(e.slot, px.data());
+    e.ready = true;
+    pruneIdle();
+    return e.slot;
+  }
+
+  // true: neste quadro ficou imagem esperando o orcamento (o host pede outro quadro para continuar).
+  [[nodiscard]] bool imagesPending() const { return imgDeferred_; }
+
   // Numero de entradas guardadas (para teste e depuracao).
   std::size_t size() const { return map_.size(); }
   // Miniaturas geradas desde o inicio (para teste).
@@ -203,6 +279,19 @@ class ThumbCache {
     int slot = -1;
     bool checked = false, ready = false, failed = false;
   };
+
+  // Pastas grandes: entradas sem slot (evictadas ou com falha) mais antigas saem quando o mapa passa de 2x os slots.
+  void pruneIdle() {
+    if (map_.size() <= static_cast<std::size_t>(kSlots) * 2) return;
+    std::vector<std::pair<std::uint64_t, std::string>> idle;
+    for (const auto& [k, v] : map_) if (v.slot < 0) idle.emplace_back(v.lastUsed, k);
+    std::sort(idle.begin(), idle.end());
+    for (const auto& [used, k] : idle) {
+      if (map_.size() <= static_cast<std::size_t>(kSlots) * 2) break;
+      if (used == frame_) continue;   // visto neste quadro: fica
+      map_.erase(k);
+    }
+  }
 
   // Slot livre; se todos estao em uso, recicla o da entrada menos usada recentemente.
   int allocSlot(const std::string& forKey) {
@@ -224,6 +313,8 @@ class ThumbCache {
   std::unordered_map<std::string, Entry> map_;
   TextureLoader loader_;
   int budget_ = kMaxPerFrame;
+  int imgBudget_ = kMaxImagesPerFrame;
+  bool imgDeferred_ = false;
   double now_ = 0.0;
   std::uint64_t frame_ = 0;
   std::uint64_t generated_ = 0;

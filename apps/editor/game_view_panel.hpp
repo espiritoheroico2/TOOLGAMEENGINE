@@ -197,7 +197,7 @@ public:
       list.paint += frameItems.size() + 1;
       list.items.insert(list.items.end(), frameItems.begin(), frameItems.end());
     }
-    list.items.push_back(sui::Canvas::solidItem(rect.x, rect.y, rect.w, rect.h, view::premultiplied(kPanelFill), 0.f, list.owner, 0u, list.paint++));
+    sui::Canvas::appendBody(list.items, rect.x, rect.y, rect.w, rect.h, view::premultiplied(kPanelFill), 0.f, list.owner, 0u, list.paint);
     for (std::size_t i = 0; i < v.cells.size(); ++i) {
       const Cell& c = v.cells[i];
       const auto clip = static_cast<std::uint32_t>(i + 1);

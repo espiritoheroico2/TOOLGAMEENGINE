@@ -944,6 +944,32 @@ bool pasteResourceInto(tool::World& w, tool::Entity e) {
 }
 } // namespace
 
+// Q-210a: assinatura do que o Inspector mostra. Igual de um quadro ao outro = reaproveita contexto e controles.
+// So le (epochOf/has const): nao sobe nenhuma epoca. Fora daqui (cache desligado): ver gInspDirty no laco de eventos.
+bool gInspDirty = true;   // evento tomado pelo Inspector (ou arraste dele): refaz o quadro e as epocas voltam a subir, como antes
+std::uint64_t inspectorSignature(Editor& ed, float width, float scrollY) {
+  const tool::World& cw = ed.scene.world();
+  editor::inspector_cache::Sig s;
+  s.add(ed.selected.index).add(ed.selected.generation).add(cw.structuralEpoch());
+  s.add(cw.epochOf<ed_::Name>()).add(cw.epochOf<ed_::Inactive>()).add(cw.epochOf<ed_::Locked>()).add(cw.epochOf<ed_::ScriptVars>())
+      .add(cw.epochOf<ed_::ScriptComp>()).add(cw.epochOf<ed_::CanvasComp>()).add(cw.epochOf<ed_::Transform>()).add(cw.epochOf<ed_::MeshRenderer>())
+      .add(cw.epochOf<ed_::PartOverrides>()).add(cw.epochOf<ed_::MeshImportFix>()).add(cw.epochOf<ed_::MeshSlotsComp>()).add(cw.epochOf<ed_::LightComp>())
+      .add(cw.epochOf<ed_::LightProbeComp>()).add(cw.epochOf<ed_::LightWindowComp>()).add(cw.epochOf<ed_::PlanarMirrorComp>()).add(cw.epochOf<ed_::SpriteRenderer>())
+      .add(cw.epochOf<ed_::GlobalLight>()).add(cw.epochOf<ed_::CameraComp>()).add(cw.epochOf<ed_::AudioSource>()).add(cw.epochOf<ed_::ToolsComp>())
+      .add(cw.epochOf<ed_::PhysicsComp>()).add(cw.epochOf<ed_::SolidBodyComp>()).add(cw.epochOf<ed_::RigidBody2DComp>()).add(cw.epochOf<ed_::VoxelChunk>())
+      .add(cw.epochOf<ed_::ParticleFxComp>()).add(cw.epochOf<ed_::RenderLayerComp>()).add(cw.epochOf<ed_::SssLocalComp>()).add(cw.epochOf<ed_::Parent>());
+  const auto bits = [](float f) { std::uint32_t u; std::memcpy(&u, &f, sizeof u); return static_cast<std::uint64_t>(u); };
+  s.add(static_cast<std::uint64_t>(ed.selectedUiElem.index + 1)).add(ed.materials.serial()).add(ed.lib.serial()).add(static_cast<std::uint64_t>(gCompClip.id + 2))
+      .add(editor::theme_colors::Signature()).add(bits(editor::ui_style::textScale())).add(bits(editor::ui_style::buttonRadius()))
+      .add(std::hash<std::string>{}(editor::I18n::get().code())).add(bits(width)).add(bits(scrollY)).add(ed_::assetsRevision())
+      .add(ed.scene.tags().size()).add(ed.sceneInfo.splitVertical ? 1u : 0u).add(bits(static_cast<float>(ed.sceneInfo.physics.gravity[0])))
+      .add(bits(static_cast<float>(ed.sceneInfo.physics.gravity[1]))).add(bits(static_cast<float>(ed.sceneInfo.physics.gravity[2])))
+      .add(ed.principalCameras().size()).add(ed.projSettings.renderLayers.layers.size());
+  const tool::TagMask mask = cw.tagMask(ed.selected);
+  for (tool::TagId i = 0; i < ed.scene.tags().size(); ++i) s.add(mask.test(i) ? 1u : 0u);
+  return s.value();
+}
+
 editor::inspector_panel::Context inspectorContext(Editor& ed) {
   editor::inspector_panel::Context c;
   syncUiElemSelection(ed);
@@ -1841,7 +1867,7 @@ void buildSceneValues(Editor& ed, const tool::Camera& cam, editor::sui::Box img,
   vo::buildParticles(ed, cam, img, ed.selected, v.below);
   if (!ed.sceneGameMode) {
     if (ed.showGridScene) {   // cena 2D: grade no plano XY; 3D: grade no chao (XZ)
-      if (ed.sceneView2D) vo::buildGrid2D(cam, proj, v.grid);
+      if (ed.sceneView2D || cam.ortho) vo::buildGrid2D(cam, proj, v.grid);   // camera ortografica 2D (nao so a vista 2D do editor)
       else vo::buildGrid(cam, proj, v.grid);
     }
     if (ed.showCulled) vo::buildCulled(ed, proj, img, v.above);
@@ -2343,7 +2369,32 @@ void drawMeshSui(Editor& ed, SDL_Renderer* sdl) {
     v.message = T("Select an object with a mesh to edit.");
   } else if (body.w >= 1.f && body.h >= 1.f) {
     // Camera orbital em volta da origem do objeto (yaw/pitch/distancia do editor).
-    const tool::Vec3 c = ed.worldPos(sel);
+    const tool::Vec3 c0 = ed.worldPos(sel);
+    // Ao abrir (ou trocar de objeto) enquadra a malha inteira: sem isso a camera ficava dentro/longe do objeto e a vista era so fundo
+    const std::uint64_t framedKey = (static_cast<std::uint64_t>(sel.index) << 32 | sel.generation) + 1u;
+    if (ed.meshFramedKey != framedKey) {
+      if (const ed_::MeshRenderer* mr0 = ed.scene.world().get<ed_::MeshRenderer>(sel)) {
+        if (const tool::Mesh* m0 = ed.meshOf(*mr0)) {
+          const auto bb = editor::mesh_edit::selectionBounds(*m0);
+          if (bb.valid) {
+            const tool::Mat4 wm = ed.worldMat(sel);
+            tool::Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+            for (int k = 0; k < 8; ++k) {   // caixa no mundo: 8 cantos (escala e rotacao do objeto contam)
+              const tool::Vec3 w = wm.transformPoint({(k & 1) ? bb.max.x : bb.min.x, (k & 2) ? bb.max.y : bb.min.y, (k & 4) ? bb.max.z : bb.min.z});
+              lo = {std::min(lo.x, w.x), std::min(lo.y, w.y), std::min(lo.z, w.z)};
+              hi = {std::max(hi.x, w.x), std::max(hi.y, w.y), std::max(hi.z, w.z)};
+            }
+            editor::mesh_edit::Bounds wb;
+            wb.valid = true;
+            wb.size = {hi.x - lo.x, hi.y - lo.y, hi.z - lo.z};
+            ed.meshFocusOffset = {(lo.x + hi.x) * 0.5f - c0.x, (lo.y + hi.y) * 0.5f - c0.y, (lo.z + hi.z) * 0.5f - c0.z};
+            ed.meshDist = editor::mesh_edit::frameDistanceForBounds(wb);
+            ed.meshFramedKey = framedKey;
+          }
+        }
+      }
+    }
+    const tool::Vec3 c{c0.x + ed.meshFocusOffset.x, c0.y + ed.meshFocusOffset.y, c0.z + ed.meshFocusOffset.z};
     const float cp = std::cos(ed.meshPitch), sp = std::sin(ed.meshPitch), d = ed.meshDist;
     tool::Camera cam;
     cam.target = c;
@@ -2812,6 +2863,32 @@ void drawSpriteSui(Editor& ed, SDL_Renderer* sdl) {
   v.activeLayer = ed.spritePaint.activeLayer;
   v.canUndo = ed.spritePaintMode ? editor::sprite_paint::canUndo(ed.spritePaint) : ed.spriteSheet.canUndo();
   v.canRedo = ed.spritePaintMode ? editor::sprite_paint::canRedo(ed.spritePaint) : ed.spriteSheet.canRedo();
+  // Q-213: linha/retangulo em arraste, clipes, fila, preview e pontos nomeados.
+  v.shapeFill = ed.spritePaint.shapeFilled;
+  v.shapeActive = ed.spritePaint.shapeActive;
+  v.shapeKind = ed.spritePaint.tool == editor::sprite_paint::Tool::Rect ? 1 : 0;
+  v.shapeX0 = ed.spritePaint.shapeX0; v.shapeY0 = ed.spritePaint.shapeY0; v.shapeX1 = ed.spritePaint.shapeX1; v.shapeY1 = ed.spritePaint.shapeY1;
+  for (auto& sl : ed.spriteSheet.slices) editor::sprite_slicing::normalizePivots(sl);   // o principal segue pivotX/pivotY
+  v.activePivot = ed.spriteActivePivot;
+  v.clips = &ed.spriteClips;
+  if (ed.spriteClip >= static_cast<int>(ed.spriteClips.size())) ed.spriteClip = static_cast<int>(ed.spriteClips.size()) - 1;
+  v.clip = ed.spriteClip;
+  v.clipFrame = ed.spriteClipFrame;
+  v.onion = ed.spriteOnion;
+  v.previewPlaying = ed.spritePreviewOn;
+  if (ed.spriteClip >= 0) {
+    const auto& pc = ed.spriteClips[static_cast<std::size_t>(ed.spriteClip)];
+    if (pc.frames.empty()) { ed.spritePreviewOn = false; }
+    else {
+      if (ed.spritePreviewOn) {   // a timeline anda com o fps do clipe; Once termina e para
+        const auto sm = editor::sprite_anim::advance(ed.spritePreview, pc, editor::frameInput().dt);
+        if (!ed.spritePreview.playing) { ed.spritePreviewOn = false; ed.spritePreview.playing = true; }
+        (void)sm;
+        ed.requestFrame();
+      }
+      v.previewFrame = editor::sprite_anim::sampleClip(pc, ed.spritePreview.time).frame;
+    }
+  }
   const tool::Entity sel = ed.selected;
   const ed_::SpriteRenderer* sp = ed.scene.world().alive(sel) ? ed.scene.world().get<ed_::SpriteRenderer>(sel) : nullptr;
   if (!sp) {
@@ -2836,6 +2913,22 @@ void drawSpriteSui(Editor& ed, SDL_Renderer* sdl) {
           const auto rects = editor::sprite_slicing::sliceByGridCount(static_cast<int>(px->w), static_cast<int>(px->h), sp->sliceCols, sp->sliceRows);
           ed.spriteSheet.setFromRects(rects, "sprite");
           ed.spriteSheet.history.clear();
+          ed.spriteAssetImage.clear();   // recortes novos: relê o .sprite.json logo abaixo
+        }
+        if (ed.spriteAssetImage != sp->texturePath()) {   // Q-213: recortes, pontos e clipes salvos junto da imagem
+          ed.spriteAssetImage = sp->texturePath();
+          ed.spriteClips.clear(); ed.spriteClip = ed.spriteClipFrame = -1; ed.spriteActivePivot = 0;
+          ed.spritePreviewOn = false; ed.spritePreview = {};
+          std::string jsonText;
+          if (ed_::readTextFile(ed.project.resolve(ed.spriteAssetImage + ".sprite.json"), jsonText)) {
+            if (auto asset = editor::sprite_anim::parseAsset(jsonText); asset && !asset->slices.empty()) {
+              ed.spriteSheet.slices = asset->slices;
+              ed.spriteSheet.activeIndex = 0;
+              ed.spriteSheet.history.clear();
+              ed.spriteClips = asset->clips;
+              if (!ed.spriteClips.empty()) ed.spriteClip = 0;
+            }
+          }
         }
         editor::sprite_paint::begin(ed.spritePaint, sp->texturePath(), static_cast<int>(px->w), static_cast<int>(px->h), px->rgba);
         ed.spriteWarnings = ed.spriteSheet.validate(ed.spritePaint.rgba, ed.spritePaint.w, ed.spritePaint.h);
@@ -2862,6 +2955,9 @@ void applySpritePaint(Editor& ed, SDL_Renderer* sdl, const editor::sprite_editor
   if (r.action == A::PaintEraser) { ed.spritePaintMode = true; ed.spritePaint.tool = sp_::Tool::Eraser; }
   if (r.action == A::PaintFill) { ed.spritePaintMode = true; ed.spritePaint.tool = sp_::Tool::Fill; }
   if (r.action == A::PaintEyedropper) { ed.spritePaintMode = true; ed.spritePaint.tool = sp_::Tool::Eyedropper; }
+  if (r.action == A::PaintLine) { ed.spritePaintMode = true; ed.spritePaint.tool = sp_::Tool::Line; }
+  if (r.action == A::PaintRect) { ed.spritePaintMode = true; ed.spritePaint.tool = sp_::Tool::Rect; }
+  if (r.action == A::ToggleShapeFill) ed.spritePaint.shapeFilled = !ed.spritePaint.shapeFilled;
   if (r.action == A::ToggleBrushShape)
     ed.spritePaint.shape = ed.spritePaint.shape == sp_::BrushShape::Square ? sp_::BrushShape::Round : sp_::BrushShape::Square;
   if (r.action == A::BrushSizeMinus) ed.spritePaint.size = std::clamp(ed.spritePaint.size - 1, 1, 32);
@@ -2891,12 +2987,19 @@ void applySpritePaint(Editor& ed, SDL_Renderer* sdl, const editor::sprite_editor
       const int x = r.paintPts[i].first, y = r.paintPts[i].second;
       if (ed.spritePaint.tool == sp_::Tool::Eyedropper) { sp_::eyedropper(ed.spritePaint, x, y); continue; }
       if (ed.spritePaint.tool == sp_::Tool::Fill) { if (r.paintBegin && i == 0) sp_::fill(ed.spritePaint, x, y); continue; }
+      if (ed.spritePaint.tool == sp_::Tool::Line || ed.spritePaint.tool == sp_::Tool::Rect) {   // arraste: so desenha ao soltar
+        if (r.paintBegin && i == 0) sp_::beginShape(ed.spritePaint, x, y);
+        sp_::moveShape(ed.spritePaint, x, y);
+        continue;
+      }
       if (ed.spritePaint.lastX < 0) sp_::strokeSegment(ed.spritePaint, x, y, x, y);
       else sp_::strokeSegment(ed.spritePaint, ed.spritePaint.lastX, ed.spritePaint.lastY, x, y);
       ed.spritePaint.lastX = x; ed.spritePaint.lastY = y;
     }
   }
   if (r.paintEnd) {
+    if (sameImage && ed.spritePaintMode) sp_::commitShape(ed.spritePaint);
+    ed.spritePaint.shapeActive = false;
     ed.spritePaint.lastX = ed.spritePaint.lastY = -1;
     if (sameImage && ed.spritePaint.dirty) refreshPreview();
   }
@@ -2942,9 +3045,139 @@ void applySpritePaint(Editor& ed, SDL_Renderer* sdl, const editor::sprite_editor
   }
 }
 
+// Q-213: grava <imagem>.sprite.json (recortes, pontos nomeados, colisores e clipes). Chamado a cada mudanca de clipe/ponto.
+void saveSpriteAsset(Editor& ed) {
+  if (ed.spriteSheet.imagePath.empty()) return;
+  editor::sprite_anim::Asset a;
+  a.image = ed.spriteSheet.imagePath;
+  a.width = ed.spriteSheet.texW; a.height = ed.spriteSheet.texH;
+  a.slices = ed.spriteSheet.slices;
+  a.clips = ed.spriteClips;
+  ed_::writeTextFile(ed.project.resolve(a.image + ".sprite.json"), editor::sprite_anim::exportAsset(a));
+}
+
+// Dialogo "Import...": o arquivo entra pela fila de importacao do projeto e vira a imagem do sprite (spriteAssignImport).
+std::atomic<bool> gSpriteImportCancelled{false};
+void openSpriteImportDialog() {
+  static const SDL_DialogFileFilter filters[] = {{"Images (png, jpg)", "png;jpg;jpeg"}};
+  SDL_ShowOpenFileDialog([](void*, const char* const* files, int) {
+    if (!files || !files[0]) { gSpriteImportCancelled = true; return; }   // cancelou: o editor limpa o pedido no proximo quadro
+    for (; *files; ++files) ed_::queueImport(*files);
+  }, nullptr, nullptr, filters, 1, nullptr, false);
+}
+
+// Clipes, fila, pontos nomeados, importar e renomear do Sprite Editor (Q-213). Todo ajuste regrava o .sprite.json.
+void applySpriteAnimRequests(Editor& ed, const editor::sprite_editor_panel::Requests& r) {
+  using A = editor::sprite_editor_panel::Action;
+  namespace sa_ = editor::sprite_anim;
+  namespace ss_ = editor::sprite_slicing;
+  if (gSpriteImportCancelled.exchange(false)) ed.spriteAssignImport = false;
+  if (r.action == A::ImportImage) { ed.spriteAssignImport = true; openSpriteImportDialog(); }
+  if (r.action == A::UseAssetImage) {
+    const std::string& sel = ed_::ui().selected;
+    if (!sel.empty() && ed_::kindOf(sel, false) == ed_::AssetKind::Image) ed.assignSpriteImage(sel);
+    else ed.statusLine = "Select an image in the Assets panel first";
+  }
+  bool dirty = false;
+  auto clipPtr = [&]() -> sa_::Clip* {
+    return ed.spriteClip >= 0 && ed.spriteClip < static_cast<int>(ed.spriteClips.size()) ? &ed.spriteClips[static_cast<std::size_t>(ed.spriteClip)] : nullptr;
+  };
+  auto jumpTo = [&](int frame) {   // preview mostra o quadro `frame` e para
+    if (sa_::Clip* c = clipPtr(); c && frame >= 0 && frame < static_cast<int>(c->frames.size())) {
+      ed.spritePreview.time = sa_::frameStartTime(*c, frame);
+      ed.spritePreviewOn = false;
+    }
+  };
+  if (r.clipSelect >= 0 && r.clipSelect < static_cast<int>(ed.spriteClips.size())) {
+    ed.spriteClip = r.clipSelect; ed.spriteClipFrame = -1; ed.spritePreview = {}; ed.spritePreviewOn = false;
+  }
+  if (r.action == A::ClipNew && !ed.spriteSheet.imagePath.empty()) {
+    ed.spriteClip = sa_::addClip(ed.spriteClips, "Clip"); ed.spriteClipFrame = -1; ed.spritePreview = {}; ed.spritePreviewOn = false; dirty = true;
+  }
+  if (r.action == A::ClipDelete && sa_::removeClip(ed.spriteClips, ed.spriteClip)) {
+    ed.spriteClip = std::min(ed.spriteClip, static_cast<int>(ed.spriteClips.size()) - 1); ed.spriteClipFrame = -1; ed.spritePreviewOn = false; dirty = true;
+  }
+  if (sa_::Clip* c = clipPtr()) {
+    const int n = static_cast<int>(c->frames.size());
+    if (r.action == A::ClipFpsMinus) { c->fps = std::clamp(c->fps - 1.f, 1.f, 120.f); dirty = true; }
+    if (r.action == A::ClipFpsPlus) { c->fps = std::clamp(c->fps + 1.f, 1.f, 120.f); dirty = true; }
+    if (r.action == A::ClipSpeedMinus) { c->speed = std::clamp(c->speed - 0.25f, 0.f, 8.f); dirty = true; }
+    if (r.action == A::ClipSpeedPlus) { c->speed = std::clamp(c->speed + 0.25f, 0.f, 8.f); dirty = true; }
+    if (r.action == A::ClipLoop) { c->loop = static_cast<sa_::LoopMode>((static_cast<int>(c->loop) + 1) % 3); dirty = true; }
+    if (r.frameSelect >= 0 && r.frameSelect < n) { ed.spriteClipFrame = r.frameSelect; jumpTo(r.frameSelect); }
+    if (r.action == A::FrameAdd) {
+      const int slice = editor::sprite_editor_panel::SpriteEditorPanel::editSliceIndex(gSpriteValues);
+      if (slice >= 0) {
+        sa_::addFrame(*c, slice, ed.spriteClipFrame >= 0 ? ed.spriteClipFrame + 1 : -1);
+        ed.spriteClipFrame = ed.spriteClipFrame >= 0 ? ed.spriteClipFrame + 1 : static_cast<int>(c->frames.size()) - 1;
+        dirty = true;
+      } else ed.statusLine = "Pick a slice first (click a cell of the sheet)";
+    }
+    if (r.action == A::FrameDup && sa_::duplicateFrame(*c, ed.spriteClipFrame)) { ++ed.spriteClipFrame; dirty = true; }
+    if (r.action == A::FrameDel && sa_::removeFrame(*c, ed.spriteClipFrame)) {
+      ed.spriteClipFrame = std::min(ed.spriteClipFrame, static_cast<int>(c->frames.size()) - 1); dirty = true;
+    }
+    if (r.action == A::FrameLeft && sa_::moveFrame(*c, ed.spriteClipFrame, ed.spriteClipFrame - 1)) { --ed.spriteClipFrame; dirty = true; }
+    if (r.action == A::FrameRight && sa_::moveFrame(*c, ed.spriteClipFrame, ed.spriteClipFrame + 1)) { ++ed.spriteClipFrame; dirty = true; }
+    if (r.frameMoveFrom >= 0 && sa_::moveFrame(*c, r.frameMoveFrom, r.frameMoveTo)) { ed.spriteClipFrame = r.frameMoveTo; dirty = true; }
+    if ((r.action == A::FrameDurMinus || r.action == A::FrameDurPlus) && ed.spriteClipFrame >= 0 && ed.spriteClipFrame < n) {
+      sa_::Frame& f = c->frames[static_cast<std::size_t>(ed.spriteClipFrame)];
+      const float base = f.duration > 0.f ? f.duration : 1.f / std::clamp(c->fps, 1.f, 120.f);
+      const float next = base + (r.action == A::FrameDurPlus ? 0.01f : -0.01f);
+      f.duration = next < 0.01f ? 0.f : std::min(next, 10.f);   // abaixo de 0,01 s volta para "auto" (1/fps)
+      dirty = true;
+    }
+    if (r.action == A::PreviewPlay && n > 0) {
+      ed.spritePreviewOn = !ed.spritePreviewOn;
+      if (ed.spritePreviewOn && c->loop == sa_::LoopMode::Once && sa_::sampleClip(*c, ed.spritePreview.time).finished) ed.spritePreview.time = 0.f;
+      ed.spritePreview.playing = true;
+    }
+    if ((r.action == A::PreviewBack || r.action == A::PreviewFwd) && n > 0) {
+      const int cur = sa_::sampleClip(*c, ed.spritePreview.time).frame;
+      jumpTo((cur + (r.action == A::PreviewFwd ? 1 : n - 1)) % n);
+      ed.spriteClipFrame = sa_::sampleClip(*c, ed.spritePreview.time).frame;
+    }
+  }
+  if (r.action == A::ToggleOnion) ed.spriteOnion = !ed.spriteOnion;
+  // Pontos nomeados do recorte em edicao.
+  const int si = editor::sprite_editor_panel::SpriteEditorPanel::editSliceIndex(gSpriteValues);
+  if (si >= 0 && si < static_cast<int>(ed.spriteSheet.slices.size())) {
+    ss_::SpriteSlice& sl = ed.spriteSheet.slices[static_cast<std::size_t>(si)];
+    if (r.pivotSelect >= 0 && r.pivotSelect < static_cast<int>(sl.pivots.size())) ed.spriteActivePivot = r.pivotSelect;
+    if (r.action == A::PivotAdd) { ed.spriteSheet.pushUndo(); ed.spriteActivePivot = ss_::addPivot(sl, "point"); dirty = true; }
+    if (r.action == A::PivotRemove && !sl.pivots.empty()) {
+      ed.spriteSheet.pushUndo();
+      if (ss_::removePivot(sl, ed.spriteActivePivot)) { ed.spriteActivePivot = std::clamp(ed.spriteActivePivot, 0, static_cast<int>(sl.pivots.size()) - 1); dirty = true; }
+    }
+    if (r.action == A::PivotMain && ed.spriteActivePivot < static_cast<int>(sl.pivots.size())) {
+      ed.spriteSheet.pushUndo();
+      dirty = ss_::setMainPivot(sl, ed.spriteActivePivot) || dirty;
+    }
+    if (r.pivotDragIdx >= 0 && r.pivotDragIdx < static_cast<int>(sl.pivots.size())) {
+      if (r.pivotDragBegin) ed.spriteSheet.pushUndo();
+      if (r.pivotDragMoved) {
+        float x = r.pivotDragX, y = r.pivotDragY;
+        if (ed.spriteSheet.snapPixel && sl.rect.w > 0 && sl.rect.h > 0) {   // encaixa no pixel do recorte
+          x = std::round(x * static_cast<float>(sl.rect.w)) / static_cast<float>(sl.rect.w);
+          y = std::round(y * static_cast<float>(sl.rect.h)) / static_cast<float>(sl.rect.h);
+        }
+        ss_::movePivot(sl, r.pivotDragIdx, x, y);
+        dirty = true;
+      }
+    }
+    if (r.renameCommit && r.renameTarget == 2 && !r.renameText.empty()) {
+      ed.spriteSheet.pushUndo();
+      if (ss_::renamePivot(sl, ed.spriteActivePivot, r.renameText)) dirty = true; else ed.statusLine = "Point name already in use";
+    }
+  }
+  if (r.renameCommit && r.renameTarget == 1 && !r.renameText.empty() && sa_::renameClip(ed.spriteClips, ed.spriteClip, r.renameText)) dirty = true;
+  if (dirty) saveSpriteAsset(ed);
+}
+
 void applySpriteRequests(Editor& ed, SDL_Renderer* sdl, const editor::sprite_editor_panel::Requests& r) {
   using A = editor::sprite_editor_panel::Action;
   applySpritePaint(ed, sdl, r);
+  applySpriteAnimRequests(ed, r);
   if (r.action == A::ModeSelect) { ed.spritePivotMode = false; ed.spritePaintMode = false; }
   if (r.action == A::TogglePivot) ed.spritePivotMode = !ed.spritePivotMode;
   if (r.action == A::ToggleAlpha) ed.spriteAlphaMode = !ed.spriteAlphaMode;
@@ -2970,8 +3203,7 @@ void applySpriteRequests(Editor& ed, SDL_Renderer* sdl, const editor::sprite_edi
   }
   if (r.action == A::ExportJson && !ed.spriteSheet.imagePath.empty()) {
     const std::string rel = ed.spriteSheet.imagePath + ".sprite.json";
-    ed_::writeTextFile(ed.project.resolve(rel),
-                       editor::sprite_slicing::exportSpriteJson(ed.spriteSheet.slices, ed.spriteSheet.imagePath, ed.spriteSheet.texW, ed.spriteSheet.texH));
+    saveSpriteAsset(ed);   // recortes, pontos nomeados, colisores e clipes
     ed.statusLine = "Sprite JSON exported: " + rel;
   }
   if (r.close) ed.showSpriteEditor = false;
@@ -3017,7 +3249,21 @@ void applySpriteRequests(Editor& ed, SDL_Renderer* sdl, const editor::sprite_edi
       changed = true;
     }
   }
-  if (r.setPivot) { sp->pivot[0] = r.pivotX; sp->pivot[1] = r.pivotY; changed = true; }
+  if (r.setPivot) {
+    sp->pivot[0] = r.pivotX; sp->pivot[1] = r.pivotY; changed = true;
+    const int psi = editor::sprite_editor_panel::SpriteEditorPanel::editSliceIndex(gSpriteValues);   // o recorte guarda o mesmo pivo principal
+    if (psi >= 0 && psi < static_cast<int>(ed.spriteSheet.slices.size())) {
+      ed.spriteSheet.slices[static_cast<std::size_t>(psi)].pivotX = r.pivotX;
+      ed.spriteSheet.slices[static_cast<std::size_t>(psi)].pivotY = r.pivotY;
+    }
+  }
+  if (r.pivotDragMoved || r.action == A::PivotMain) {   // principal arrastado/escolhido: o sprite da cena usa o mesmo pivo
+    const int psi = editor::sprite_editor_panel::SpriteEditorPanel::editSliceIndex(gSpriteValues);
+    if (psi >= 0 && psi < static_cast<int>(ed.spriteSheet.slices.size())) {
+      const auto& sl = ed.spriteSheet.slices[static_cast<std::size_t>(psi)];
+      if (!sl.pivots.empty() && (sp->pivot[0] != sl.pivotX || sp->pivot[1] != sl.pivotY)) { sp->pivot[0] = sl.pivotX; sp->pivot[1] = sl.pivotY; changed = true; }
+    }
+  }
   if (changed) ed_::syncSpriteMesh(w, sel);
 }
 
@@ -4808,7 +5054,7 @@ int loadSettings(Editor& ed, std::string& lastScene, std::string& lastProject) {
       ed.simplifyDistance = ::editor::settings_model::ClampSimplifyDistance(editor::ser::num(*j, "simplifyDistance", 60.f));
       ed.simplifyAmount = ::editor::settings_model::ClampSimplifyAmount(editor::ser::num(*j, "simplifyAmount", 0.5f));
       editor::ui_style::buttonRadius() = ::editor::settings_model::ClampButtonRadius(editor::ser::num(*j, "buttonRadius", 3.f));
-      editor::ui_style::windowRadius() = ::editor::settings_model::ClampWindowRadius(editor::ser::num(*j, "windowRadius", 6.f));
+      editor::ui_style::windowRadius() = ::editor::settings_model::ClampWindowRadius(editor::ser::num(*j, "windowRadius", editor::ui_style::kDefaultWindowRadius));
       editor::ui_style::textSetting() = editor::free_values::ClampTypedTextScale(editor::ser::num(*j, "textScale", 1.f));
       editor::palette::activeIndex() = static_cast<std::size_t>(std::clamp(static_cast<int>(editor::ser::num(*j, "palette", 0.f)), 0, static_cast<int>(editor::palette::kCustomIndex)));
       if ((*j)["paletteCustom"].isArray() && (*j)["paletteCustom"].items().size() >= 39) {   // paleta Custom salva
@@ -5210,7 +5456,7 @@ static int runEditorMain(int argc, char** argv) {
     const bool exists = std::find(ed.sceneList.begin(), ed.sceneList.end(), want) != ed.sceneList.end();
     if (!want.empty() && exists && ed.openScene(want, false)) {}
     else if (!ed.sceneList.empty() && ed.openScene(ed.sceneList.front(), false)) {}
-    else { ed.sceneInfo.name = "Main"; ed.createDefaultContent(); ed.applyProjectModeDefaults(); ed.saveScene(); ed.undoReset(); }
+    else { ed.sceneInfo.name = "Main"; if (ed.projSettings.projectMode == editor::ProjectMode::Mode2D) ed.sceneInfo.twoD = true; /* Q-207: projeto 2D nasce com cena 2D */ ed.createDefaultContent(); ed.applyProjectModeDefaults(); ed.saveScene(); ed.undoReset(); }
   }
   ed.applyProjectModeDefaults();
   loadStep(nullptr);   // fim da abertura: restaura o titulo
@@ -5586,9 +5832,18 @@ static int runEditorMain(int argc, char** argv) {
         gPanelRouter.add(pr::kMenuBarHandle, {pb.x, pb.y, pb.w, pb.h}, ToolEngine::SpriteUi::UILayer::Popup);
       }
     }
+    // Q-208: camada e z de cada janela do dock (solta fica acima das acopladas; entre soltas, a tocada por ultimo).
+    using DK = editor::dock_host::Kind;
+    const auto layerOf = [&](DK k) { return gDock && gDock->floating(editor::dock_host::idOf(k)) ? ToolEngine::SpriteUi::UILayer::Floating : ToolEngine::SpriteUi::UILayer::Docked; };
+    const auto zOf = [&](DK k) { return gDock ? gDock->zRank(editor::dock_host::idOf(k)) : 0.f; };
+    const auto addDock = [&](editor::panel_router::Area a, DK k, ToolEngine::SpriteUi::UIHandle h) { gPanelRouter.add(h, a, layerOf(k), zOf(k)); };
+    const auto dockFrame = [&](DK k) -> editor::panel_router::Area {
+      const auto f = gDock ? gDock->frameOf(editor::dock_host::idOf(k)) : std::nullopt;
+      return f ? editor::panel_router::Area{f->position.x, f->position.y, f->size.x, f->size.y} : editor::panel_router::Area{};
+    };
     if (hierPanel && dockShown(editor::dock_host::Kind::Hierarchy, ed.showHierarchy)) {
       const auto hr = hierPanel->frameRect();
-      gPanelRouter.add(pr::kHierarchyHandle, {hr.position.x, hr.position.y, hr.size.x, hr.size.y}, ToolEngine::SpriteUi::UILayer::Docked);
+      addDock({hr.position.x, hr.position.y, hr.size.x, hr.size.y}, DK::Hierarchy, pr::kHierarchyHandle);
       if (hierPanel->hasOpenMenu()) {
         int hsw = 0, hsh = 0;
         SDL_GetWindowSize(window, &hsw, &hsh);
@@ -5596,38 +5851,46 @@ static int runEditorMain(int argc, char** argv) {
       }
     }
     if (settingsPanel && ed.showSettings && gSettingsFrame)
-      gPanelRouter.add(pr::kSettingsHandle, {gSettingsRect.x, gSettingsRect.y, gSettingsRect.w, gSettingsRect.h},
-                       ToolEngine::SpriteUi::UILayer::Docked);
+      addDock({gSettingsRect.x, gSettingsRect.y, gSettingsRect.w, gSettingsRect.h}, DK::Settings, pr::kSettingsHandle);
     if (assetsPanel && ed.showAssets) {   // Assets: idem; cobre o ponteiro por cima dos outros paineis
       const auto ar = assetsPanel->rect();
-      gPanelRouter.add(pr::kAssetsHandle, {ar.position.x, ar.position.y, ar.size.x, ar.size.y},
-                       ToolEngine::SpriteUi::UILayer::Docked);
+      addDock({ar.position.x, ar.position.y, ar.size.x, ar.size.y}, DK::Assets, pr::kAssetsHandle);
     }
     if (scenesPanel && ed.showScenes) {   // Scenes: a janela SpriteUI cobre o ponteiro por cima dos outros paineis
       const auto sr = scenesPanel->rect();
-      gPanelRouter.add(pr::kScenesHandle, {sr.position.x, sr.position.y, sr.size.x, sr.size.y},
-                       ToolEngine::SpriteUi::UILayer::Docked);
+      addDock({sr.position.x, sr.position.y, sr.size.x, sr.size.y}, DK::Scenes, pr::kScenesHandle);
     }
     if (codingPanel && ed.showCoding && gCodingBody.h > 0.f) {   // Coding: corpo SpriteUI cobre o ponteiro por cima dos outros paineis
-      gPanelRouter.add(pr::kCodingHandle, {gCodingBody.x, gCodingBody.y, gCodingBody.w, gCodingBody.h},
-                       ToolEngine::SpriteUi::UILayer::Docked);
+      addDock({gCodingBody.x, gCodingBody.y, gCodingBody.w, gCodingBody.h}, DK::Coding, pr::kCodingHandle);
     }
     if (narrativePanel && ed.showNarrative && narrativePanel->chrome().visible() && !narrativePanel->chrome().minimized()) {   // Narrative: moldura SpriteUI
       const auto nr = narrativePanel->chrome().frameRect();
-      gPanelRouter.add(pr::kNarrativeHandle, {nr.position.x, nr.position.y, nr.size.x, nr.size.y}, ToolEngine::SpriteUi::UILayer::Docked);
+      addDock({nr.position.x, nr.position.y, nr.size.x, nr.size.y}, DK::Narrative, pr::kNarrativeHandle);
     }
     // Janelas novas: moldura no roteador (um clique dentro dela nao chega as janelas de baixo).
     if (shaderGraphPanel && ed.showShaderGraph && shaderGraphPanel->chrome().visible() && !shaderGraphPanel->chrome().minimized()) {
       const auto r = shaderGraphPanel->chrome().frameRect();
-      gPanelRouter.add(pr::kShaderGraphHandle, {r.position.x, r.position.y, r.size.x, r.size.y}, ToolEngine::SpriteUi::UILayer::Docked);
+      addDock({r.position.x, r.position.y, r.size.x, r.size.y}, DK::ShaderGraph, pr::kShaderGraphHandle);
     }
     if (fluidPanel && ed.showFluid && fluidPanel->chrome().visible() && !fluidPanel->chrome().minimized()) {
       const auto r = fluidPanel->chrome().frameRect();
-      gPanelRouter.add(pr::kFluidHandle, {r.position.x, r.position.y, r.size.x, r.size.y}, ToolEngine::SpriteUi::UILayer::Docked);
+      addDock({r.position.x, r.position.y, r.size.x, r.size.y}, DK::Fluid, pr::kFluidHandle);
     }
     if (sssPanel && ed.showSssCurve && sssPanel->chrome().visible() && !sssPanel->chrome().minimized()) {
       const auto r = sssPanel->chrome().frameRect();
-      gPanelRouter.add(pr::kSssCurveHandle, {r.position.x, r.position.y, r.size.x, r.size.y}, ToolEngine::SpriteUi::UILayer::Docked);
+      addDock({r.position.x, r.position.y, r.size.x, r.size.y}, DK::SssCurve, pr::kSssCurveHandle);
+    }
+    // Inspector, Console e Profiler tambem entram no roteador (antes recebiam tudo sem perguntar).
+    if (inspPanel) addDock(dockFrame(DK::Inspector), DK::Inspector, pr::kInspectorHandle);
+    if (consolePanel) addDock(dockFrame(DK::Console), DK::Console, editor::dock_host::idOf(DK::Console));
+    if (profPanel) addDock(dockFrame(DK::Profiler), DK::Profiler, editor::dock_host::idOf(DK::Profiler));
+    {   // Popups: o dono captura a tela inteira (clique fora fecha e nao chega a ninguem); modal vence qualquer popup.
+      int pw = 0, ph = 0;
+      SDL_GetWindowSize(window, &pw, &ph);
+      const editor::panel_router::Area screen{0.f, 0.f, static_cast<float>(pw), static_cast<float>(ph)};
+      if (inspPanel && inspPanel->popupOpen()) gPanelRouter.add(pr::kInspectorHandle, screen, ToolEngine::SpriteUi::UILayer::Popup);
+      if (settingsPanel && settingsPanel->overlayOpen()) gPanelRouter.add(pr::kSettingsHandle, screen, ToolEngine::SpriteUi::UILayer::Popup);
+      if (gModal && gModal->isOpen()) gPanelRouter.addModal(pr::kModalHandle, screen);
     }
     // Input Map, Export, Help e Test map: moldura padrao; cada uma cobre o ponteiro com o proprio id do dock.
     auto routeFramed = [&](editor::framed::Chrome* c, editor::dock_host::Kind k, bool open) {
@@ -5680,12 +5943,63 @@ static int runEditorMain(int argc, char** argv) {
       if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) editor::pointer_guard::observeLeft(gPointerGuard, false);
       // Movimento do mouse sem botao (so passar por cima) nao conta como atividade: senao a cena nunca fica ociosa
       // e cada pixel de mouse refaz as duas vistas por 3 quadros. A interface continua redesenhando a cada quadro.
-      if (!(e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state == 0 && !ed.freeFly)) ++nEvents;
+      // Q-206: clique/roda tomado so por um painel de interface nao acorda as vistas 3D (so mudanca de cena acorda:
+      // undoTick/restoreState e troca de selecao chamam requestViews). O contador entra no destrutor, entao os
+      // caminhos com `continue` (modal, menu, popups) e os eventos de teclado continuam acordando como antes.
+      const bool hoverOnly = e.type == SDL_EVENT_MOUSE_MOTION && e.motion.state == 0 && !ed.freeFly;
+      struct WakeOnExit {
+        int& n;
+        bool pending;
+        ~WakeOnExit() { if (pending) ++n; }
+      } wake{nEvents, !hoverOnly};
+      const bool clickOrWheel = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_MOUSE_WHEEL;
       // Dono do clique: popup aberto (menu, lista, contexto, seletor de cor, modal) quando o ponteiro chega. O clique
       // que so fecha o popup tambem e dele; a Scene/Game so ve o gesto se nenhuma camada de cima o tomou.
       const bool inspPopupOpen = inspPanel && dockShown(editor::dock_host::Kind::Inspector, ed.showInspector) && inspPanel->popupOpen();
       const bool setPopupOpen = settingsPanel && dockShown(editor::dock_host::Kind::Settings, ed.showSettings) && settingsPanel->overlayOpen();
-      const bool popupOnArrival = isPointerEvent(e) &&
+      // Q-208: entrega unica. Cada painel so recebe ponteiro se o roteador manda (camada, popup, dono do clique);
+      // o que nao recebe movimento ganha um ponto fora da tela para apagar o hover.
+      const bool pointerEvt = isPointerEvent(e);
+      const float ptrX = pointerEvt ? pointerX(e) : 0.f;
+      const float ptrY = pointerEvt ? pointerY(e) : 0.f;
+      const editor::panel_router::Phase ptrPhase = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? editor::panel_router::Phase::Down
+                                                 : e.type == SDL_EVENT_MOUSE_BUTTON_UP ? editor::panel_router::Phase::Up
+                                                 : e.type == SDL_EVENT_MOUSE_WHEEL ? editor::panel_router::Phase::Wheel
+                                                                                   : editor::panel_router::Phase::Move;
+      // Id do ponteiro do evento: mouse = 0, dedo SDL = fingerID + 1 (Q-215 constroi a entrega multitouch em cima disso).
+      const editor::panel_router::PointerId ptrId = (e.type >= SDL_EVENT_FINGER_DOWN && e.type <= SDL_EVENT_FINGER_CANCELED) ? static_cast<editor::panel_router::PointerId>(e.tfinger.fingerID) + 1u : editor::panel_router::kMousePointer;
+      struct PressEnd { bool up; editor::panel_router::PointerId id; ~PressEnd() { if (up) gPanelRouter.endPress(id); } } pressEnd{e.type == SDL_EVENT_MOUSE_BUTTON_UP, ptrId};
+      SDL_Event offEvt = e;   // movimento fora da tela: apaga o hover do painel sem clicar em nada
+      if (offEvt.type == SDL_EVENT_MOUSE_MOTION) { offEvt.motion.x = offEvt.motion.y = -1.0e6f; }
+      const auto gate = [&](ToolEngine::SpriteUi::UIHandle h, auto&& fn, auto&& onBlocked) -> bool {
+        if (!pointerEvt) return fn(e);
+        const editor::panel_router::Route r = gPanelRouter.route(h, ptrPhase, ptrX, ptrY, ptrId);
+        if (r == editor::panel_router::Route::Deliver) {
+          const bool used = fn(e);
+          if (used && ptrPhase == editor::panel_router::Phase::Down) gPanelRouter.beginPress(h, ptrId);
+          return used;
+        }
+        onBlocked();
+        if (r == editor::panel_router::Route::HoverOff) (void)fn(offEvt);
+        return false;
+      };
+      const auto gateSimple = [&](ToolEngine::SpriteUi::UIHandle h, auto&& fn) { return gate(h, fn, [] {}); };
+      // Popup aberto: so o dono recebe; os outros painéis perdem o hover (ponto fora da tela).
+      const auto hoverOffOthers = [&](ToolEngine::SpriteUi::UIHandle owner) {
+        if (e.type != SDL_EVENT_MOUSE_MOTION) return;
+        namespace pr2 = editor::panel_router;
+        using DKi = editor::dock_host::Kind;
+        if (owner != pr2::kHierarchyHandle && hierPanel) (void)hierPanel->handleEvent(offEvt);
+        if (owner != pr2::kInspectorHandle && inspPanel) (void)inspPanel->handleEvent(offEvt);
+        if (owner != pr2::kSettingsHandle && settingsPanel) (void)settingsPanel->handleEvent(offEvt);
+        if (owner != pr2::kScenesHandle && scenesPanel) (void)scenesPanel->handleEvent(offEvt, true);
+        if (owner != pr2::kAssetsHandle && assetsPanel) (void)assetsPanel->handleEvent(offEvt, true);
+        if (owner != pr2::kCodingHandle && codingPanel) (void)codingPanel->handleEvent(offEvt);
+        if (consolePanel) (void)consolePanel->handleEvent(offEvt, true);
+        if (profPanel) (void)profPanel->handleEvent(offEvt, true);
+        (void)sizeof(DKi);
+      };
+      const bool popupOnArrival = pointerEvt &&
           ((gModal && gModal->isOpen()) || (menuPanel && menuPanel->popupOpen()) ||
            (hierPanel && hierPanel->hasOpenMenu()) || inspPopupOpen || setPopupOpen);
       const auto trackPointer = [&](bool uiOwns) {   // true: a vista pode receber este evento de ponteiro
@@ -5700,6 +6014,7 @@ static int runEditorMain(int argc, char** argv) {
       if (gModal && gModal->isOpen() && gModal->handleEvent(e, window)) {
         if (e.type == SDL_EVENT_MOUSE_WHEEL) editor::frameInput().wheel -= e.wheel.y;
         if (isPointerEvent(e)) (void)trackPointer(true);
+        hoverOffOthers(editor::panel_router::kModalHandle);
         ed.requestFrame();
         continue;
       }
@@ -5708,60 +6023,66 @@ static int runEditorMain(int argc, char** argv) {
       if (menuPanel && menuPanel->handleEvent(e)) {
         if (e.type == SDL_EVENT_MOUSE_WHEEL) editor::frameInput().wheel -= e.wheel.y;
         if (isPointerEvent(e)) (void)trackPointer(true);
+        hoverOffOthers(editor::panel_router::kMenuBarHandle);
         ed.requestFrame();
         continue;
       }
-      // Menu flutuante aberto na Hierarchy (+ Create / contexto / submenu): consome eventos antes de qualquer janela abaixo.
-      if (hierPanel && hierPanel->hasOpenMenu() && dockShown(editor::dock_host::Kind::Hierarchy, ed.showHierarchy)) {
-        if (hierPanel->handleEvent(e)) {
-          if (e.type == SDL_EVENT_MOUSE_WHEEL) editor::frameInput().wheel -= e.wheel.y;
-          if (isPointerEvent(e)) (void)trackPointer(true);
-          ed.requestFrame();
-          continue;
+      // Popup aberto (menu Create/contexto da Hierarchy, lista ou seletor de cor do Inspector/Settings): o dono captura o
+      // ponteiro. Clique fora fecha o popup E e consumido: nao chega ao painel, a aba do dock nem a vista de baixo.
+      {
+        const bool hierMenuOpen = hierPanel && hierPanel->hasOpenMenu() && dockShown(editor::dock_host::Kind::Hierarchy, ed.showHierarchy);
+        if (hierMenuOpen || (pointerEvt && (inspPopupOpen || setPopupOpen))) {
+          namespace pr2 = editor::panel_router;
+          const auto owner = hierMenuOpen ? pr2::kHierarchyHandle : inspPopupOpen ? pr2::kInspectorHandle : pr2::kSettingsHandle;
+          const bool used = hierMenuOpen ? hierPanel->handleEvent(e) : inspPopupOpen ? inspPanel->handleEvent(e) : settingsPanel->handleEvent(e);
+          if (owner == pr2::kInspectorHandle) gInspDirty = true;
+          if (pointerEvt || used) {
+            if (e.type == SDL_EVENT_MOUSE_WHEEL) editor::frameInput().wheel -= e.wheel.y;
+            if (pointerEvt) (void)trackPointer(true);
+            hoverOffOthers(owner);
+            ed.requestFrame();
+            continue;
+          }
         }
-      }
-      // Lista de escolha / seletor de cor aberto no Inspector ou na Settings: so o dono do popup recebe o ponteiro.
-      // Clique fora apenas fecha a lista; nao chega a aba do dock, ao outro painel nem a vista que estao por baixo.
-      if (popupOnArrival && (inspPopupOpen || setPopupOpen)) {
-        if (inspPopupOpen) (void)inspPanel->handleEvent(e);
-        else (void)settingsPanel->handleEvent(e);
-        if (e.type == SDL_EVENT_MOUSE_WHEEL) editor::frameInput().wheel -= e.wheel.y;
-        (void)trackPointer(true);
-        ed.requestFrame();
-        continue;
       }
       // Docking em seguida: aba ou grip consumidos aqui nao chegam as janelas (o arraste e do host).
       const bool dockHandled = !playerMode && gDock && gDock->onEvent(e);
       [[maybe_unused]] const bool spriteUiHandled =
           spriteUiDiagnostics.handleEvent(e, ed.showSpriteUiDiagnostics);
-      [[maybe_unused]] const bool profHandled = !dockHandled && profPanel && profPanel->handleEvent(e, dockShown(editor::dock_host::Kind::Profiler, ed.showProfiler));
-      // Help, Test map, Input Map e Export: moldura padrao no dock. Clique e roda so chegam a quem esta por cima
-      // (roteador); mover e soltar seguem sempre (arraste de barra e de trilho). Qualquer uso pede um quadro novo.
-      auto framedMayReceive = [&](editor::dock_host::Kind k) {
-        if (e.type != SDL_EVENT_MOUSE_BUTTON_DOWN && e.type != SDL_EVENT_MOUSE_WHEEL) return true;
-        return gPanelRouter.mayReceive(editor::dock_host::idOf(k), pointerX(e), pointerY(e));
-      };
+      [[maybe_unused]] const bool profHandled = !dockHandled && profPanel && gateSimple(editor::dock_host::idOf(editor::dock_host::Kind::Profiler), [&](const SDL_Event& ev) { return profPanel->handleEvent(ev, dockShown(editor::dock_host::Kind::Profiler, ed.showProfiler)); });
+      // Help, Test map, Input Map e Export: moldura padrao no dock. Q-208: mesma entrega unica dos outros paineis.
       using DockKind = editor::dock_host::Kind;
-      const bool helpHandled = !dockHandled && helpPanel && framedMayReceive(DockKind::Help) && helpPanel->handleEvent(e, window, editor::helpState().open);   // janela Help SpriteUI
-      const editor::testmap::Action testMapAction = !dockHandled && testMapPanel && framedMayReceive(DockKind::TestMap) ? testMapPanel->handleEvent(e, editor::testMapState().open, editor::testMapState().side) : editor::testmap::Action::None;
+      const auto framedGate = [&](DockKind k, auto&& fn) { return !dockHandled && gateSimple(editor::dock_host::idOf(k), fn); };
+      const bool helpHandled = helpPanel && framedGate(DockKind::Help, [&](const SDL_Event& ev) { return helpPanel->handleEvent(ev, window, editor::helpState().open); });   // janela Help SpriteUI
+      editor::testmap::Action testMapAction = editor::testmap::Action::None;
+      if (testMapPanel) (void)framedGate(DockKind::TestMap, [&](const SDL_Event& ev) {
+        const auto a = testMapPanel->handleEvent(ev, editor::testMapState().open, editor::testMapState().side);
+        if (&ev == &e) testMapAction = a;
+        return a != editor::testmap::Action::None;
+      });
       if (testMapAction == editor::testmap::Action::Generate) testMapGenerate = true;
-      const bool inputHandled = !dockHandled && inputPanel && framedMayReceive(DockKind::InputMap) && inputPanel->handleEvent(e, ed);   // Input Map (SpriteUI)
-      const editor::exportui::Action exportAction = !dockHandled && exportPanel && framedMayReceive(DockKind::Export) ? exportPanel->handleEvent(e, ed.showExport, ed.projSettings.exportPreset.platform) : editor::exportui::Action::None;
+      const bool inputHandled = inputPanel && framedGate(DockKind::InputMap, [&](const SDL_Event& ev) { return inputPanel->handleEvent(ev, ed); });   // Input Map (SpriteUI)
+      editor::exportui::Action exportAction = editor::exportui::Action::None;
+      if (exportPanel) (void)framedGate(DockKind::Export, [&](const SDL_Event& ev) {
+        const auto a = exportPanel->handleEvent(ev, ed.showExport, ed.projSettings.exportPreset.platform);
+        if (&ev == &e) exportAction = a;
+        return a != editor::exportui::Action::None;
+      });
       if (exportAction == editor::exportui::Action::Platform) ed.projSettings.save(ed.project);   // a escolha de plataforma vai para o projeto
       if (exportAction == editor::exportui::Action::Export) exportRequested = true;
       // Node: selecionar uma linha seleciona o objeto; "Exit isolation" limpa o isolamento.
-      const editor::nodeui::Result nodeResult = !dockHandled && nodePanel && framedMayReceive(DockKind::Node) ? nodePanel->handleEvent(e, ed.showNode) : editor::nodeui::Result{};
+      editor::nodeui::Result nodeResult{};
+      if (nodePanel) (void)framedGate(DockKind::Node, [&](const SDL_Event& ev) {
+        const auto r = nodePanel->handleEvent(ev, ed.showNode);
+        if (&ev == &e) nodeResult = r;
+        return r.kind != editor::nodeui::Result::Kind::None;
+      });
       if (nodeResult.kind == editor::nodeui::Result::Kind::Select) { ed.selected = hierarchyEntity(nodeResult.key); ed.selectedUiElem = ed_::UiElemSel{}; }
       if (nodeResult.kind == editor::nodeui::Result::Kind::Exit) ed.isolatedRoot = tool::Entity{};
       if (nodeResult.kind != editor::nodeui::Result::Kind::None) ed.requestFrame();
       if (helpHandled || inputHandled || testMapAction != editor::testmap::Action::None || exportAction != editor::exportui::Action::None) ed.requestFrame();
-      [[maybe_unused]] const bool consoleHandled = !dockHandled && consolePanel && consolePanel->handleEvent(e, dockShown(editor::dock_host::Kind::Console, ed.showConsole));
-      [[maybe_unused]] const bool hierHandled = !dockHandled && hierPanel && dockShown(editor::dock_host::Kind::Hierarchy, ed.showHierarchy) && hierPanel->handleEvent(e);
-      // Pontos cobertos por outro painel SpriteUI (ex.: lista de menu aberta) nao chegam ao Settings.
-      const bool pointerEvt = isPointerEvent(e);
-      const float ptrX = pointerEvt ? pointerX(e) : 0.f;
-      const float ptrY = pointerEvt ? pointerY(e) : 0.f;
-      const bool settingsMayReceive = !pointerEvt || gPanelRouter.mayReceive(editor::panel_router::kSettingsHandle, ptrX, ptrY);
+      [[maybe_unused]] const bool consoleHandled = !dockHandled && consolePanel && gateSimple(editor::dock_host::idOf(editor::dock_host::Kind::Console), [&](const SDL_Event& ev) { return consolePanel->handleEvent(ev, dockShown(editor::dock_host::Kind::Console, ed.showConsole)); });
+      [[maybe_unused]] const bool hierHandled = !dockHandled && hierPanel && dockShown(editor::dock_host::Kind::Hierarchy, ed.showHierarchy) && gateSimple(editor::panel_router::kHierarchyHandle, [&](const SDL_Event& ev) { return hierPanel->handleEvent(ev); });
       // Teclas com Ctrl, Alt ou Gui (atalhos) nunca vao ao campo de texto da janela: o painel consome toda tecla com o
       // campo em foco, e o atalho precisa chegar aos outros paineis. Texto digitado (TEXT_INPUT) passa
       // sempre: sem campo em foco, o painel devolve false e o evento segue.
@@ -5771,29 +6092,25 @@ static int runEditorMain(int argc, char** argv) {
       // Narrative vem antes dos outros: um clique em outra janela solta o teclado dele (releaseKeyboard).
       bool narHandled = false;
       if (!dockHandled && narrativePanel && dockShown(editor::dock_host::Kind::Narrative, ed.showNarrative)) {
-        const bool narrativeMayReceive = !pointerEvt || gPanelRouter.mayReceive(pr::kNarrativeHandle, ptrX, ptrY);
-        if (pointerEvt && !narrativeMayReceive) narrativePanel->releaseKeyboard();
-        else narHandled = !shortcutKey && narrativePanel->handleEvent(e);
+        narHandled = gate(pr::kNarrativeHandle, [&](const SDL_Event& ev) { return !shortcutKey && narrativePanel->handleEvent(ev); }, [&] { narrativePanel->releaseKeyboard(); });
       }
       // Janelas novas: o clique fora da moldura solta o teclado; dentro, a janela recebe e consome o evento sem vazar para tras.
       bool newPanelHandled = false;
       if (!dockHandled && shaderGraphPanel && dockShown(editor::dock_host::Kind::ShaderGraph, ed.showShaderGraph)) {
-        if (pointerEvt && !gPanelRouter.mayReceive(pr::kShaderGraphHandle, ptrX, ptrY)) shaderGraphPanel->releaseKeyboard();
-        else if (!shortcutKey && shaderGraphPanel->handleEvent(e)) newPanelHandled = true;
+        if (gate(pr::kShaderGraphHandle, [&](const SDL_Event& ev) { return !shortcutKey && shaderGraphPanel->handleEvent(ev); }, [&] { shaderGraphPanel->releaseKeyboard(); })) newPanelHandled = true;
       }
       if (!dockHandled && !newPanelHandled && fluidPanel && dockShown(editor::dock_host::Kind::Fluid, ed.showFluid)) {
-        if (pointerEvt && !gPanelRouter.mayReceive(pr::kFluidHandle, ptrX, ptrY)) fluidPanel->releaseKeyboard();
-        else if (!shortcutKey && fluidPanel->handleEvent(e)) newPanelHandled = true;
+        if (gate(pr::kFluidHandle, [&](const SDL_Event& ev) { return !shortcutKey && fluidPanel->handleEvent(ev); }, [&] { fluidPanel->releaseKeyboard(); })) newPanelHandled = true;
       }
       if (!dockHandled && !newPanelHandled && sssPanel && dockShown(editor::dock_host::Kind::SssCurve, ed.showSssCurve)) {
         if (sssPanel->isLocal() && ed.scene.world().alive(sssLocalTarget)) {
           if (auto* sl = ed.scene.world().get<ed_::SssLocalComp>(sssLocalTarget)) sssPanel->rebindLocal(&sl->curve);
         }
-        if (pointerEvt && !gPanelRouter.mayReceive(pr::kSssCurveHandle, ptrX, ptrY)) sssPanel->releaseKeyboard();
-        else if (!shortcutKey && sssPanel->handleEvent(e)) { newPanelHandled = true; ed.requestFrame(); }
+        if (gate(pr::kSssCurveHandle, [&](const SDL_Event& ev) { return !shortcutKey && sssPanel->handleEvent(ev); }, [&] { sssPanel->releaseKeyboard(); })) { newPanelHandled = true; ed.requestFrame(); }
       }
       if (newPanelHandled) ed.requestFrame();
-      const bool inspHandled = !dockHandled && !hierHandled && !newPanelHandled && inspPanel && dockShown(editor::dock_host::Kind::Inspector, ed.showInspector) && inspPanel->handleEvent(e);
+      const bool inspHandled = !dockHandled && !hierHandled && !newPanelHandled && inspPanel && dockShown(editor::dock_host::Kind::Inspector, ed.showInspector) && gateSimple(editor::panel_router::kInspectorHandle, [&](const SDL_Event& ev) { return inspPanel->handleEvent(ev); });
+      if (inspHandled) gInspDirty = true;   // clique/tecla/roda no Inspector: valor pode ter mudado por ponteiro (sem epoca)
       if (inspHandled && !ed.selectedMaterialPath.empty() && !ed.scene.world().alive(ed.selected) &&
           (e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_KEY_DOWN)) {
         std::string err;
@@ -5801,11 +6118,11 @@ static int runEditorMain(int argc, char** argv) {
           ed.materials.poll(ed.project.root.string());
         }
       }
-      [[maybe_unused]] const bool setHandled = !dockHandled && !hierHandled && !newPanelHandled && !inspHandled && settingsPanel && dockShown(editor::dock_host::Kind::Settings, ed.showSettings) && settingsMayReceive && !shortcutKey && settingsPanel->handleEvent(e);
+      [[maybe_unused]] const bool setHandled = !dockHandled && !hierHandled && !newPanelHandled && !inspHandled && settingsPanel && dockShown(editor::dock_host::Kind::Settings, ed.showSettings) && gateSimple(editor::panel_router::kSettingsHandle, [&](const SDL_Event& ev) { return !shortcutKey && settingsPanel->handleEvent(ev); });
       [[maybe_unused]] const bool scrHandled = !dockHandled && !hierHandled && !newPanelHandled && gScriptPanel && gScriptPanel->handleEvent(e, ed);
-      [[maybe_unused]] const bool codHandled = !dockHandled && !hierHandled && !newPanelHandled && codingPanel && dockShown(editor::dock_host::Kind::Coding, ed.showCoding) && codingPanel->handleEvent(e);
-      [[maybe_unused]] const bool scnHandled = !dockHandled && !hierHandled && !newPanelHandled && scenesPanel && scenesPanel->handleEvent(e, dockShown(editor::dock_host::Kind::Scenes, ed.showScenes));
-      [[maybe_unused]] const bool asstHandled = !dockHandled && !hierHandled && !newPanelHandled && assetsPanel && assetsPanel->handleEvent(e, dockShown(editor::dock_host::Kind::Assets, ed.showAssets));
+      [[maybe_unused]] const bool codHandled = !dockHandled && !hierHandled && !newPanelHandled && codingPanel && dockShown(editor::dock_host::Kind::Coding, ed.showCoding) && gateSimple(editor::panel_router::kCodingHandle, [&](const SDL_Event& ev) { return codingPanel->handleEvent(ev); });
+      [[maybe_unused]] const bool scnHandled = !dockHandled && !hierHandled && !newPanelHandled && scenesPanel && gateSimple(editor::panel_router::kScenesHandle, [&](const SDL_Event& ev) { return scenesPanel->handleEvent(ev, dockShown(editor::dock_host::Kind::Scenes, ed.showScenes)); });
+      [[maybe_unused]] const bool asstHandled = !dockHandled && !hierHandled && !newPanelHandled && assetsPanel && gateSimple(editor::panel_router::kAssetsHandle, [&](const SDL_Event& ev) { return assetsPanel->handleEvent(ev, dockShown(editor::dock_host::Kind::Assets, ed.showAssets)); });
       const bool uiConsumedClick = hierHandled || inspHandled || setHandled || scrHandled || codHandled || scnHandled || asstHandled || consoleHandled || profHandled;
       if (e.type == SDL_EVENT_MOUSE_WHEEL && (dockHandled || newPanelHandled || narHandled || uiConsumedClick || helpHandled || inputHandled || eiHandled)) {
         editor::frameInput().wheel -= e.wheel.y;
@@ -5815,6 +6132,9 @@ static int runEditorMain(int argc, char** argv) {
                                  testMapAction != editor::testmap::Action::None || exportAction != editor::exportui::Action::None ||
                                  nodeResult.kind != editor::nodeui::Result::Kind::None || popupOnArrival;
       const bool viewMaySee = pointerEvt ? trackPointer(uiOwnsPointer) : (!dockHandled && !newPanelHandled && !uiConsumedClick);
+      // Q-206: o dono do clique (press owner) decide: pressionar/soltar/rolar que e da UI nao acorda as vistas.
+      // Settings, Script e janelas novas (shader graph, fluido, sss) continuam acordando: mexem em dados que a vista mostra.
+      if (clickOrWheel && !viewMaySee && !popupOnArrival && !setHandled && !scrHandled && !newPanelHandled) wake.pending = false;
       [[maybe_unused]] const bool sceneFrameHandled = viewMaySee && forwardViewEvent(e, dockShown(editor::dock_host::Kind::Scene, ed.showScene), dockShown(editor::dock_host::Kind::Game, ed.showGame));   // Scene e Jogo veem o evento; a moldura da Scene consome o clique
 
       if (ed.logKeys && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP))
@@ -5839,7 +6159,14 @@ static int runEditorMain(int argc, char** argv) {
           quit = true;
         }
       }
-      if (e.type == SDL_EVENT_DROP_FILE && e.drop.data) editor::queueImport(e.drop.data); // arrastar arquivos do sistema para a janela
+      if (e.type == SDL_EVENT_DROP_FILE && e.drop.data) {   // arrastar arquivos do sistema para a janela
+        if (gSpritePanel && gSpritePanel->containsPoint(e.drop.x, e.drop.y)) ed.spriteAssignImport = true;   // solto no Sprite Editor: vira a imagem do sprite
+        editor::queueImport(e.drop.data);
+      }
+    }
+    {   // troca de selecao (Hierarchy, Scene, console) pede o contorno: acorda as vistas
+      static tool::Entity lastSel{};
+      if (!(lastSel == ed.selected)) { lastSel = ed.selected; ++nEvents; }
     }
     ed.idleFrames = nEvents > 0 ? 0 : ed.idleFrames + 1;
     zone.restart(editor::Zone::Update);
@@ -5926,7 +6253,20 @@ static int runEditorMain(int argc, char** argv) {
             ed.showSssCurve = true;
             ed.requestFrame();
           };
-          inspPanel->prepare(inspectorContext(ed), std::move(hooks), gInspectorBody.w);   // monta os controles do quadro
+          // Q-210a: contexto + controles so quando a assinatura muda ou um evento mexeu no Inspector. TOOL_INSPECTOR_CACHE=0 desliga.
+          static editor::inspector_cache::RebuildGate inspGate;
+          static const bool cacheOn = [] { const char* v = std::getenv("TOOL_INSPECTOR_CACHE"); return !(v && v[0] == '0'); }();
+          const bool cacheable = cacheOn && !ed.playing && ed.scene.world().alive(ed.selected) && !ed.isEntityManager(ed.selected);
+          const std::uint64_t sig = cacheable ? inspectorSignature(ed, gInspectorBody.w, inspPanel->scrollY()) : 0ull;
+          const bool force = gInspDirty || inspPanel->popupOpen() || inspPanel->labelsChanged() || gPanelRouter.pressOwner(editor::panel_router::kMousePointer) == editor::panel_router::kInspectorHandle;
+          if (!cacheable || inspGate.needsRebuild(sig, force)) {
+            tool::CpuPassScope prepCpu(ed.gpuDev.get(), "ui:InspPrepare");
+            inspPanel->prepare(inspectorContext(ed), std::move(hooks), gInspectorBody.w);   // monta os controles do quadro
+            // Assinatura depois de montar: o proprio contexto sobe as epocas (get mutavel), e e isso que vira a referencia.
+            if (cacheable) inspGate.built(inspectorSignature(ed, gInspectorBody.w, inspPanel->scrollY()));
+            else inspGate.invalidate();
+          }
+          gInspDirty = false;
         }
         gSettingsRect = gSettingsBody;
         gSettingsFrame = gSettingsBody.h > 0.f;
@@ -6153,6 +6493,14 @@ static int runEditorMain(int argc, char** argv) {
         thumbs.beginFrame(static_cast<double>(SDL_GetTicks()) / 1000.0);
         const std::string projDir = ed.project.root.string();
         assetsPanel->view().setThumbProvider([&](const editor::assets_model::Item& it, float uv[4]) {
+          if (it.kind == editor::AssetKind::Image) {   // Q-210c: imagem do disco, mesmo atlas e mesmo LRU
+            const int islot = thumbs.getImage((ed.project.root / it.rel).string(), [&](int s, const std::uint8_t* px) {
+              uiRenderer.uploadMaterialThumb(renderer, s, px);
+            });
+            if (islot < 0) return false;   // na fila do orcamento ou nao decodifica: icone generico (placeholder)
+            editor::material_preview::slotUv(islot, uv);
+            return true;
+          }
           if (it.kind != editor::AssetKind::Text || it.rel.rfind("Materials/", 0) != 0) return false;   // so .json de Materials/
           const int slot = thumbs.get((ed.project.root / it.rel).string(), projDir, [&](int s, const std::uint8_t* px) {
             uiRenderer.uploadMaterialThumb(renderer, s, px);
@@ -6171,6 +6519,7 @@ static int runEditorMain(int argc, char** argv) {
         ed.showAssets = false;
       } else {
         applyAssetsActions(ed, *assetsPanel, assetsActs);
+        if (materialThumbs().imagesPending()) ed.requestFrame();   // miniaturas de imagem na fila: continua no quadro seguinte
         if (!assetsActs.empty()) ed.requestFrame();   // garante repintura imediata ao clicar em Voltar / abrir pasta
         if (assetsPanel && tipLayer) {
           // Dicas do Assets: mesmo Tooltip global; so recebe o balao quem esta sob o ponteiro e nao coberto por outra janela.
@@ -6330,7 +6679,10 @@ static int runEditorMain(int argc, char** argv) {
       if (!settingsPanel->draw(renderer, gSettingsRect, shown, values, requests)) {
         tool::logError(std::string("Settings SpriteUI render failed: ") + SDL_GetError());
         settingsPanel.reset();
-      } else if (tipLayer) {
+      } else if (settingsPanel->needsFrame()) {
+        ed.requestFrame();   // Q-209: a largura dos rotulos mudou; mais um quadro assenta o layout
+      }
+      if (settingsPanel && tipLayer) {
         // Dicas do Settings: so recebe o balao quem esta sob o ponteiro e nao coberto por outra janela.
         float mx = 0.f, my = 0.f;
         SDL_GetMouseState(&mx, &my);

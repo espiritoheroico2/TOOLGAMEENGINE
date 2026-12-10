@@ -19,6 +19,7 @@
 #include "scene_view_model.hpp"
 #include "spriteui_host.hpp"
 #include "sui_panel.hpp"
+#include "sprite_anim.hpp"
 #include "sprite_slicing.hpp"
 #include "sprite_paint.hpp"
 #include "tool_editor_shell.hpp"
@@ -60,6 +61,8 @@ inline constexpr float kBtnH = 22.f;
 inline constexpr float kTitleFont = 12.f;
 // Slot da imagem do sprite no SpriteUI (0 = Scene, 1..2 = Game, 3 = Mesh Editor).
 inline constexpr std::uint32_t kSpriteSlot = 4;
+inline constexpr float kMaxZoom = 32.f;    // pixel art: um pixel da imagem chega a ocupar dezenas de pixels da tela
+inline constexpr float kStripH = 76.f;     // faixa da fila de quadros (Animation strip) no pe da viewport
 
 // Acoes do Sprite Editor. Cada ferramenta do registro unico aponta para um destes IDs.
 enum class Action : std::uint8_t {
@@ -100,6 +103,13 @@ enum class Action : std::uint8_t {
   ToggleBrushShape,
   BrushSizeMinus, BrushSizePlus,
   FillTolMinus, FillTolPlus,
+  // Q-213: importar, linha/retangulo, pontos nomeados, clipes, fila de quadros e preview
+  ImportImage, UseAssetImage,
+  PaintLine, PaintRect, ToggleShapeFill,
+  PivotAdd, PivotRemove, PivotMain, PivotRename,
+  ClipNew, ClipDelete, ClipRename, ClipFpsMinus, ClipFpsPlus, ClipSpeedMinus, ClipSpeedPlus, ClipLoop,
+  FrameAdd, FrameDup, FrameDel, FrameLeft, FrameRight, FrameDurMinus, FrameDurPlus,
+  PreviewPlay, PreviewBack, PreviewFwd, ToggleOnion,
 };
 
 // Registro unico de ferramentas do Sprite Editor (plano 53, secao 4 item 2).
@@ -110,6 +120,7 @@ inline const std::vector<tool_shell::ToolSpec>& toolRegistry() {
   auto I = [](tool_icons::Icon ic) { return static_cast<std::uint8_t>(ic); };
   static const std::vector<tool_shell::ToolSpec> kTools = {
     // Topo: arquivo, desfazer/refazer, snap global
+    {static_cast<int>(Action::ImportImage),     Z::Top,    "File",  "Import image", I(tool_icons::Icon::Import),   "Ctrl+I", K::File, true},
     {static_cast<int>(Action::PaintSave),       Z::Top,    "File",  "Save PNG",   I(tool_icons::Icon::Save),       "Ctrl+S", K::File, true},
     {static_cast<int>(Action::ExportJson),      Z::Top,    "File",  "Export",     I(tool_icons::Icon::Export),     "Ctrl+E", K::File, true},
     {static_cast<int>(Action::Undo),            Z::Top,    "Hist",  "Undo",       I(tool_icons::Icon::Undo),       "Ctrl+Z", K::Gizmo, true},
@@ -128,6 +139,8 @@ inline const std::vector<tool_shell::ToolSpec>& toolRegistry() {
     {static_cast<int>(Action::PaintEraser),     Z::Bottom, "Paint", "Eraser",     I(tool_icons::Icon::Eraser),     "E",       K::Paint, true},
     {static_cast<int>(Action::PaintFill),       Z::Bottom, "Paint", "Fill",       I(tool_icons::Icon::Fill),       "F",       K::Paint, true},
     {static_cast<int>(Action::PaintEyedropper), Z::Bottom, "Paint", "Eyedropper", I(tool_icons::Icon::Eyedropper), "I",       K::Paint, true},
+    {static_cast<int>(Action::PaintLine),       Z::Bottom, "Paint", "Line",       I(tool_icons::Icon::Line),       "L",       K::Paint, true},
+    {static_cast<int>(Action::PaintRect),       Z::Bottom, "Paint", "Rectangle",  I(tool_icons::Icon::RectShape),  "R",       K::Paint, true},
   };
   return kTools;
 }
@@ -160,6 +173,19 @@ struct Values {
   int activeLayer = 0;
   bool canUndo = false;
   bool canRedo = false;
+  // Q-213: linha/retangulo em arraste, pontos nomeados, clipes, fila e preview. O host (main.cpp) e o dono dos dados.
+  bool shapeFill = false;
+  bool shapeActive = false;
+  int shapeKind = 0;                          // 0 = linha, 1 = retangulo
+  int shapeX0 = 0, shapeY0 = 0, shapeX1 = 0, shapeY1 = 0;
+  int activePivot = 0;                        // ponto nomeado escolhido no recorte em edicao
+  const std::vector<sprite_anim::Clip>* clips = nullptr;
+  int clip = -1;                              // clipe escolhido
+  int clipFrame = -1;                         // quadro escolhido na fila do clipe
+  bool onion = false;
+  bool previewPlaying = false;
+  int previewFrame = -1;                      // indice na fila do clipe que o preview mostra
+  std::string importNote;                     // dica curta ao lado do Import (ex.: nada selecionado)
 };
 
 // Pedidos ao host no fim do quadro.
@@ -180,6 +206,16 @@ struct Requests {
   bool close = false, help = false;
   bool paintBegin = false, paintEnd = false;
   std::vector<std::pair<int, int>> paintPts;
+  // Q-213
+  int clipSelect = -1, frameSelect = -1, pivotSelect = -1;
+  int frameMoveFrom = -1, frameMoveTo = -1;   // arrastar quadro da fila
+  bool pivotDragBegin = false;                // o arraste comecou: o host guarda o undo
+  bool pivotDragMoved = false;                // pivotDragX/Y valem neste quadro
+  int pivotDragIdx = -1;                      // ponto nomeado arrastado (indice na lista do recorte)
+  float pivotDragX = 0.f, pivotDragY = 0.f;   // posicao normalizada dentro do recorte
+  int renameTarget = 0;                       // 1 = clipe, 2 = ponto nomeado (com renameCommit)
+  bool renameCommit = false;
+  std::string renameText;
 };
 
 class SpriteEditorPanel {
@@ -197,6 +233,21 @@ public:
   }
 
   bool handleEvent(const SDL_Event& e) {
+    // Renomear clipe/ponto: o texto digitado fica no painel ate Enter (confirma) ou Esc (cancela).
+    if (renaming_) {
+      if (e.type == SDL_EVENT_TEXT_INPUT && e.text.text) {
+        if (renameBuf_.size() < 32) renameBuf_ += e.text.text;
+        return true;
+      }
+      if (e.type == SDL_EVENT_KEY_DOWN) {
+        if (e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER) { renameCommit_ = true; stopRename(); }
+        else if (e.key.key == SDLK_ESCAPE) { renameTarget_ = 0; stopRename(); }
+        else if (e.key.key == SDLK_BACKSPACE && !renameBuf_.empty()) {
+          do renameBuf_.pop_back(); while (!renameBuf_.empty() && (static_cast<unsigned char>(renameBuf_.back()) & 0xC0) == 0x80);   // UTF-8
+        }
+        return true;
+      }
+    }
     switch (e.type) {
       case SDL_EVENT_KEY_DOWN:
         // Atalhos lidos da tabela unica (so quando o ponteiro esta sobre a janela).
@@ -215,9 +266,16 @@ public:
         break;
       case SDL_EVENT_MOUSE_MOTION:
         mouse_ = {e.motion.x, e.motion.y};
+        if (panning_) { pan_.x += e.motion.xrel; pan_.y += e.motion.yrel; return true; }
         if (rightScrollBar_.pointerMove(mouse_.x, mouse_.y, rightScroll_)) return true;
         if (dragChannel_ >= 0) {
           updateChannelDrag(mouse_.x);
+          return true;
+        }
+        if (dragPivot_ >= 0 && sliceScreen_.w > 1.f && sliceScreen_.h > 1.f) {
+          pivotDragPos_ = {std::clamp((mouse_.x - sliceScreen_.x) / sliceScreen_.w, 0.f, 1.f),
+                           std::clamp((mouse_.y - sliceScreen_.y) / sliceScreen_.h, 0.f, 1.f)};
+          pivotDragMoved_ = true;
           return true;
         }
         if (strokeDown_) strokeScreen_.push_back(mouse_);
@@ -227,16 +285,24 @@ public:
           rightScroll_ = ui_scrollbar::clampScroll(rightScroll_ - e.wheel.y * 28.f, rightContentH_, rightViewH_);
           return true;
         }
+        if (visible_ && strip_.contains(mouse_.x, mouse_.y)) {
+          stripScroll_ = std::max(0.f, stripScroll_ - e.wheel.y * 40.f);
+          return true;
+        }
         if (visible_ && body_.contains(mouse_.x, mouse_.y)) {
-          zoom_ = std::clamp(zoom_ * (e.wheel.y > 0.f ? 1.15f : (1.f / 1.15f)), 0.25f, 8.f);
+          zoom_ = std::clamp(zoom_ * (e.wheel.y > 0.f ? 1.15f : (1.f / 1.15f)), 0.25f, kMaxZoom);
           return true;
         }
         break;
       case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        if ((e.button.button == SDL_BUTTON_MIDDLE || e.button.button == SDL_BUTTON_RIGHT) && body_.contains(e.button.x, e.button.y)) {
+          panning_ = true;   // arrastar a imagem (zoom alto: chegar nas bordas)
+          return true;
+        }
         if (e.button.button == SDL_BUTTON_LEFT) {
           if (frameDown(e.button.x, e.button.y)) return true;
-          if (zoomInBox_.contains(e.button.x, e.button.y)) { zoom_ = std::clamp(zoom_ * 1.25f, 0.25f, 8.f); return true; }
-          if (zoomOutBox_.contains(e.button.x, e.button.y)) { zoom_ = std::clamp(zoom_ / 1.25f, 0.25f, 8.f); return true; }
+          if (zoomInBox_.contains(e.button.x, e.button.y)) { zoom_ = std::clamp(zoom_ * 1.25f, 0.25f, kMaxZoom); return true; }
+          if (zoomOutBox_.contains(e.button.x, e.button.y)) { zoom_ = std::clamp(zoom_ / 1.25f, 0.25f, kMaxZoom); return true; }
           if (rightScrollBar_.pointerDown(e.button.x, e.button.y, rightScroll_)) return true;
           // Clique no cabecalho do painel inferior recolhe/expande a faixa de pintura e cor.
           if (layout_.bottomHeader.contains(e.button.x, e.button.y)) {
@@ -295,8 +361,38 @@ public:
               return true;
             }
           }
+          // Lista de clipes (aba Anim) e de pontos nomeados (aba Pivot).
+          for (const auto& cb : clipRowButtons_) {
+            if (cb.box.contains(e.button.x, e.button.y)) { pendingClipSelect_ = cb.index; return true; }
+          }
+          for (const auto& pb : pivotRowButtons_) {
+            if (pb.box.contains(e.button.x, e.button.y)) { pendingPivotSelect_ = pb.index; return true; }
+          }
+          // Fila de quadros: pressionar escolhe; arrastar ate outra celula reordena (resolvido ao soltar).
+          for (const auto& fc : frameCells_) {
+            if (fc.box.contains(e.button.x, e.button.y)) {
+              dragFrame_ = fc.index;
+              pendingFrameSelect_ = fc.index;
+              return true;
+            }
+          }
           pressedAction_ = actionAt(e.button.x, e.button.y);
           if (pressedAction_ != Action::None) return true;
+          // Pivo nomeado sob o ponteiro (modo Pivot): comeca o arraste do ponto.
+          if (pivotMode_ && body_.contains(e.button.x, e.button.y)) {
+            int best = -1;
+            float bestD = 10.f * 10.f;
+            for (const auto& h : pivotHandles_) {
+              const float dx = h.pos.x - e.button.x, dy = h.pos.y - e.button.y;
+              if (dx * dx + dy * dy <= bestD) { bestD = dx * dx + dy * dy; best = h.index; }
+            }
+            if (best >= 0) {
+              dragPivot_ = best;
+              pendingPivotSelect_ = best;
+              pivotDragBegin_ = true;
+              return true;
+            }
+          }
           if (paintMode_ && body_.contains(e.button.x, e.button.y)) {
             strokeDown_ = true;
             strokeBeginPending_ = true;
@@ -308,9 +404,21 @@ public:
         }
         break;
       case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (panning_ && (e.button.button == SDL_BUTTON_MIDDLE || e.button.button == SDL_BUTTON_RIGHT)) { panning_ = false; return true; }
         if (e.button.button == SDL_BUTTON_LEFT) {
           rightScrollBar_.pointerUp();
           if (dragChannel_ >= 0) { dragChannel_ = -1; return true; }
+          if (dragPivot_ >= 0) { dragPivot_ = -1; pivotDragEnded_ = true; return true; }
+          if (dragFrame_ >= 0) {
+            for (const auto& fc : frameCells_) {
+              if (fc.box.contains(e.button.x, e.button.y)) {
+                if (fc.index != dragFrame_) { pendingMoveFrom_ = dragFrame_; pendingMoveTo_ = fc.index; }
+                break;
+              }
+            }
+            dragFrame_ = -1;
+            return true;
+          }
           if (strokeDown_) {
             strokeDown_ = false;
             strokeEndPending_ = true;
@@ -339,6 +447,17 @@ public:
     return false;
   }
 
+  // True se o ponteiro esta sobre a janela (o host usa para decidir onde um arquivo solto vai).
+  [[nodiscard]] bool containsPoint(float x, float y) const { return visible_ && rect_.contains(x, y); }
+
+  // Recorte em edicao (pontos nomeados, pivo): o da celula escolhida na grade; no modo Alfa, o recorte ativo. -1 = nenhum.
+  [[nodiscard]] static int editSliceIndex(const Values& v) {
+    if (!v.sheet) return -1;
+    const int n = static_cast<int>(v.sheet->slices.size());
+    const int i = (!v.alphaMode && v.frame >= 0 && v.frame < n) ? v.frame : v.sheet->activeIndex;
+    return (i >= 0 && i < n) ? i : -1;
+  }
+
   [[nodiscard]] bool visible() const { return visible_; }
   void setDock(std::optional<ToolEngine::SpriteUi::Rect> dock) { dock_ = dock; }
   [[nodiscard]] bool docked() const { return frame_.docked(); }
@@ -356,6 +475,11 @@ public:
     rect_ = frame_.minimized() ? sui::Box{} : sui::Box{c.position.x, c.position.y, c.size.x, c.size.y};
     layout_ = tool_shell::computeLayout({rect_.x, rect_.y, rect_.w, rect_.h}, bottomOpen_);
     body_ = {layout_.viewport.x, layout_.viewport.y, layout_.viewport.w, layout_.viewport.h};
+    strip_ = {};
+    if (body_.h > kStripH + 120.f && body_.w > 260.f) {   // fila de quadros no pe da viewport (some em janela pequena)
+      strip_ = {body_.x, body_.y + body_.h - kStripH, body_.w, kStripH};
+      body_.h -= kStripH;
+    }
     return body_;
   }
 
@@ -367,6 +491,7 @@ public:
     visible_ = v.shown;
     if (v.paintMode && !bottomOpen_) bottomOpen_ = true;
     paintMode_ = v.paintMode && v.hasSprite;
+    pivotMode_ = v.pivotMode;
     std::copy_n(v.paintColor, 4, lastColor_.begin());
 
     if (!visible_) {
@@ -375,12 +500,43 @@ public:
       strokeDown_ = strokeBeginPending_ = strokeEndPending_ = false;
       strokeScreen_.clear();
       dragChannel_ = -1;
+      if (renaming_) stopRename();
+      panning_ = false;
+      dragPivot_ = dragFrame_ = -1;
       frame_.reset();
       return true;
     }
 
     out.action = pendingAction_;
     pendingAction_ = Action::None;
+    if (out.action == Action::ClipRename && v.clips && v.clip >= 0 && v.clip < static_cast<int>(v.clips->size())) {
+      startRename(1, (*v.clips)[static_cast<std::size_t>(v.clip)].name);
+      out.action = Action::None;
+    } else if (out.action == Action::PivotRename) {
+      const int si = editSliceIndex(v);
+      if (si >= 0 && v.activePivot >= 0 && v.activePivot < static_cast<int>(v.sheet->slices[static_cast<std::size_t>(si)].pivots.size()))
+        startRename(2, v.sheet->slices[static_cast<std::size_t>(si)].pivots[static_cast<std::size_t>(v.activePivot)].name);
+      out.action = Action::None;
+    }
+    if (renameCommit_) {
+      renameCommit_ = false;
+      out.renameCommit = true;
+      out.renameTarget = renameTarget_;
+      out.renameText = renameBuf_;
+      renameTarget_ = 0;
+    }
+    out.clipSelect = std::exchange(pendingClipSelect_, -1);
+    out.frameSelect = std::exchange(pendingFrameSelect_, -1);
+    out.pivotSelect = std::exchange(pendingPivotSelect_, -1);
+    out.frameMoveFrom = std::exchange(pendingMoveFrom_, -1);
+    out.frameMoveTo = std::exchange(pendingMoveTo_, -1);
+    if (dragPivot_ >= 0 || pivotDragBegin_) {
+      out.pivotDragIdx = dragPivot_;
+      out.pivotDragBegin = std::exchange(pivotDragBegin_, false);
+      if (pivotDragMoved_) { out.pivotDragMoved = true; out.pivotDragX = pivotDragPos_.x; out.pivotDragY = pivotDragPos_.y; pivotDragMoved_ = false; }
+      else if (!out.pivotDragBegin) out.pivotDragIdx = -1;   // parado: nada a fazer
+    }
+    pivotDragEnded_ = false;
     out.pivotPreset = std::exchange(pendingPivotPreset_, -1);
     out.selectLayer = std::exchange(pendingSelectLayer_, -1);
     out.toggleLayerVis = std::exchange(pendingToggleLayerVis_, -1);
@@ -425,8 +581,8 @@ public:
       list.paint += frameItems.size() + 1;
       list.items.insert(list.items.end(), frameItems.begin(), frameItems.end());
     }
-    list.items.push_back(sui::Canvas::solidItem(rect.x, rect.y, rect.w, rect.h,
-                                                view::premultiplied(pf_.colors.panel), 0.f, list.owner, 0u, list.paint++));
+    sui::Canvas::appendBody(list.items, rect.x, rect.y, rect.w, rect.h,
+                                                view::premultiplied(pf_.colors.panel), 0.f, list.owner, 0u, list.paint);
     // Fundo mais escuro na viewport central para destacar a folha de sprites e separar as 4 zonas (secao 6.5).
     if (body_.w > 0.f && body_.h > 0.f) {
       list.items.push_back(sui::Canvas::solidItem(body_.x, body_.y, body_.w, body_.h,
@@ -436,12 +592,19 @@ public:
       sdl_.setView(kSpriteSlot, v.image);
       appendImage(v, list);
     }
+    if (strip_.w > 0.f && strip_.h > 0.f) {   // fundo da fila (opaco, cobre o que sobra da imagem com zoom) e as miniaturas dos quadros
+      list.items.push_back(sui::Canvas::solidItem(strip_.x, strip_.y, strip_.w, strip_.h, view::premultiplied(pf_.colors.panel), 0.f,
+                                                  list.owner, 0u, list.paint++));
+      if (v.hasSprite && v.image) appendStripImages(v, list);
+    }
 
     buttons_.clear();
     tabButtons_.clear();
     pivotButtons_.clear();
     layerButtons_.clear();
     sliceRowButtons_.clear();
+    clipRowButtons_.clear();
+    pivotRowButtons_.clear();
     swatches_.clear();
     for (auto& cb : channelBoxes_) cb = {};
     hoverTooltip_.clear();
@@ -456,22 +619,26 @@ public:
     if (v.hasSprite) {
       if (v.alphaMode && v.regions) buildRegions(v, chrome);
       else buildGridAndDoc(v, chrome);
+      buildPivotOverlay(v, chrome);
       buildViewportCornerStats(v, chrome);
     } else if (!v.message.empty()) {
       chrome.text({body_.x + body_.w * 0.5f, body_.y + body_.h * 0.5f - 8.f},
                   v.message, kFont, pf_.colors.textDim, true, std::max(40.f, body_.w - 24.f));
     }
 
+    buildStrip(v, chrome);
+    if (renaming_) drawRenameBox(chrome);
     if (!hoverTooltip_.empty()) drawTooltip(chrome);
     if (framed) buildHeader(chrome);
     painter_.append(chrome, 0u, list);
     return view::drawPaintList(renderer, sdl_, extractor_, packet_, frameId_, clips, list);
   }
 
-  [[nodiscard]] static sui::Box imageBox(const sui::Box& body, float texW, float texH, float zoom = 1.f) {
-    const float s = std::min(body.w / std::max(1.f, texW), body.h / std::max(1.f, texH)) * std::clamp(zoom, 0.25f, 8.f);
+  // Caixa da imagem na viewport: centrada, com zoom e o deslocamento do arraste (botao do meio ou direito).
+  [[nodiscard]] sui::Box imageBox(const sui::Box& body, float texW, float texH, float zoom = 1.f) const {
+    const float s = std::min(body.w / std::max(1.f, texW), body.h / std::max(1.f, texH)) * std::clamp(zoom, 0.25f, kMaxZoom);
     const float w = texW * s, h = texH * s;
-    return {body.x + (body.w - w) * 0.5f, body.y + (body.h - h) * 0.5f, w, h};
+    return {body.x + (body.w - w) * 0.5f + pan_.x, body.y + (body.h - h) * 0.5f + pan_.y, w, h};
   }
 
 private:
@@ -498,6 +665,10 @@ private:
       case Action::PaintEraser: return v.paintMode && v.paintTool == static_cast<int>(sprite_paint::Tool::Eraser);
       case Action::PaintFill: return v.paintMode && v.paintTool == static_cast<int>(sprite_paint::Tool::Fill);
       case Action::PaintEyedropper: return v.paintMode && v.paintTool == static_cast<int>(sprite_paint::Tool::Eyedropper);
+      case Action::PaintLine: return v.paintMode && v.paintTool == static_cast<int>(sprite_paint::Tool::Line);
+      case Action::PaintRect: return v.paintMode && v.paintTool == static_cast<int>(sprite_paint::Tool::Rect);
+      case Action::PreviewPlay: return v.previewPlaying;
+      case Action::ToggleOnion: return v.onion;
       default: return false;
     }
   }
@@ -507,6 +678,7 @@ private:
     if (a == Action::Redo) return v.canRedo;
     if (a == Action::PaintSave || a == Action::ExportJson || a == Action::CropToSlice || a == Action::DuplicateSlice)
       return v.hasSprite;
+    if (a == Action::ImportImage) return true;   // sempre: e assim que o sprite ganha a primeira imagem
     return true;
   }
 
@@ -516,7 +688,8 @@ private:
     src.textureSize = {v.texW, v.texH};
     src.loaded = static_cast<bool>(v.image);
     src.fit = Elm::ImageFit::Contain;
-    const SU::Rect content{{body_.x, body_.y}, {body_.w, body_.h}};
+    const sui::Box ib = imageBox(body_, v.texW, v.texH, zoom_);
+    const SU::Rect content{{ib.x, ib.y}, {ib.w, ib.h}};   // zoom e arraste valem para a imagem tambem (o recorte 1 limita a viewport)
     const std::vector<SR::UIRenderItem> built =
         Elm::BuildImageSourceItems(list.owner, content, src, {1.f, 1.f, 1.f, 1.f}, Elm::ImageStyle{}, 1u, 0.f, list.paint);
     list.paint += built.size() + 1;
@@ -540,6 +713,7 @@ private:
       const bool en = spec->implemented && isToolEnabled(v, a);
       const bool on = isToolActive(v, a);
       const sui::Box b = row.iconButton(spec->label, static_cast<tool_icons::Icon>(spec->icon), {.active = on, .dim = !en});
+      if (on) tool_icons::strokeRect(out, {b.x, b.y}, {b.x + b.w, b.y + b.h}, 1.5f, pf_.colors.accent);
       if (en) buttons_.push_back({b, a});
       if (b.contains(mouse_.x, mouse_.y)) hoverTooltip_ = tool_shell::formatTooltip(editor::T(spec->label), *spec);
     }
@@ -588,6 +762,7 @@ private:
       out.rectFilled({b.x, b.y}, {b.x + b.w, b.y + b.h}, bg, ui_style::buttonRadius());
       if (on) {
         out.rectFilled({left.x + 1.f, b.y + 4.f}, {left.x + 4.f, b.y + b.h - 4.f}, pf_.colors.accent, 1.5f);
+        tool_icons::strokeRect(out, {b.x, b.y}, {b.x + b.w, b.y + b.h}, 1.5f, pf_.colors.accent);   // contorno: ferramenta ativa clara
       }
       tool_icons::drawIcon(out, static_cast<tool_icons::Icon>(spec->icon), b, ink);
       if (en) buttons_.push_back({b, a});
@@ -615,10 +790,10 @@ private:
     out.line({r.x, r.y}, {r.x, r.y + r.h}, 1.f, pf_.colors.border);
 
     // Faixa de abas no topo do painel direito.
-    static constexpr const char* kTabs[5] = {"Slice", "Pivot", "Col", "Layers", "Warn"};
+    static constexpr const char* kTabs[6] = {"Slice", "Pivot", "Col", "Lay", "Anim", "Warn"};
     const float tabH = 22.f;
-    const float tabW = (r.w - 8.f) / 5.f;
-    for (int i = 0; i < 5; ++i) {
+    const float tabW = (r.w - 8.f) / 6.f;
+    for (int i = 0; i < 6; ++i) {
       const sui::Box tb{r.x + 4.f + i * tabW, r.y + 4.f, tabW - 2.f, tabH};
       out.rectFilled({tb.x, tb.y}, {tb.x + tb.w, tb.y + tb.h},
                      rightTab_ == i ? pf_.colors.buttonOn : pf_.colors.button, ui_style::buttonRadius());
@@ -636,6 +811,15 @@ private:
     auto visibleRow = [&](float ry, float rh) { return ry + rh >= viewTop && ry <= viewTop + rightViewH_; };
 
     if (rightTab_ == 0) { // --- Aba Slice (Fatiamento + Lista de recortes) ---
+      if (visibleRow(y, 20.f)) {   // Q-213: a imagem do sprite vem do disco (dialogo) ou do asset selecionado no painel Assets
+        smallButton(out, contentX, y, contentW * 0.48f, 20.f, "Import...", Action::ImportImage);
+        smallButton(out, contentX + contentW * 0.52f, y, contentW * 0.48f, 20.f, "Use asset", Action::UseAssetImage);
+      }
+      y += 24.f;
+      if (!v.importNote.empty()) {
+        if (visibleRow(y, 16.f)) out.text({contentX, y}, v.importNote, kSmallFont, pf_.colors.textDim, false, contentW);
+        y += 18.f;
+      }
       if (visibleRow(y, 20.f)) {
         out.text({contentX, y + 4.f}, "Cols: " + std::to_string(v.cols), kSmallFont, pf_.colors.text);
         smallButton(out, contentX + contentW - 46.f, y, 20.f, 20.f, "-", Action::ColsMinus);
@@ -701,6 +885,33 @@ private:
       y += 24.f;
       if (visibleRow(y, 20.f)) smallButton(out, contentX, y, contentW, 20.f, "Copy Pivot to All", Action::PivotCopyAll, false, v.hasSprite);
       y += 24.f;
+      // Q-213: pontos nomeados do recorte (ex.: hand, feet). Arraste no viewport (modo Pivot); * = principal.
+      if (visibleRow(y, 16.f)) out.text({contentX, y}, "Named points", kSmallFont, pf_.colors.textDim);
+      y += 18.f;
+      const int psi = editSliceIndex(v);
+      const bool havePs = psi >= 0;
+      if (visibleRow(y, 20.f)) {
+        const float bw = (contentW - 9.f) / 4.f;
+        smallButton(out, contentX, y, bw, 20.f, "+Add", Action::PivotAdd, false, havePs);
+        smallButton(out, contentX + (bw + 3.f), y, bw, 20.f, "Name", Action::PivotRename, false, havePs);
+        smallButton(out, contentX + (bw + 3.f) * 2.f, y, bw, 20.f, "Main", Action::PivotMain, false, havePs);
+        smallButton(out, contentX + (bw + 3.f) * 3.f, y, bw, 20.f, "Del", Action::PivotRemove, false, havePs);
+      }
+      y += 24.f;
+      if (havePs) {
+        const auto& pl = v.sheet->slices[static_cast<std::size_t>(psi)].pivots;
+        if (pl.empty() && visibleRow(y, 16.f)) out.text({contentX, y}, "Only the main pivot (Add creates points)", kSmallFont, pf_.colors.textDim, false, contentW);
+        if (pl.empty()) y += 18.f;
+        for (std::size_t i = 0; i < pl.size(); ++i) {
+          if (visibleRow(y, 20.f)) {
+            const sui::Box rb{contentX, y, contentW, 20.f};
+            out.rectFilled({rb.x, rb.y}, {rb.x + rb.w, rb.y + rb.h}, static_cast<int>(i) == v.activePivot ? pf_.colors.buttonOn : pf_.colors.button, 3.f);
+            out.text({rb.x + 5.f, rb.y + 4.f}, (pl[i].main ? "* " : "  ") + pl[i].name, kSmallFont, pf_.colors.text, false, rb.w - 10.f);
+            pivotRowButtons_.push_back({rb, static_cast<int>(i)});
+          }
+          y += 22.f;
+        }
+      }
     } else if (rightTab_ == 2) { // --- Aba Collider 2D (Caixa / Circulo + Offset) ---
       const auto activeKind = (v.sheet && v.sheet->activeIndex >= 0 && v.sheet->activeIndex < static_cast<int>(v.sheet->slices.size()))
           ? v.sheet->slices[static_cast<std::size_t>(v.sheet->activeIndex)].collider.kind
@@ -756,6 +967,70 @@ private:
           y += 24.f;
         }
       }
+    } else if (rightTab_ == 4) { // --- Aba Anim (Q-213): clipes, fps, velocidade, loop e duracao por quadro ---
+      const bool have = v.clips && v.clip >= 0 && v.clip < static_cast<int>(v.clips->size());
+      if (visibleRow(y, 20.f)) {
+        const float bw = (contentW - 6.f) / 3.f;
+        smallButton(out, contentX, y, bw, 20.f, "+New", Action::ClipNew, false, v.hasSprite);
+        smallButton(out, contentX + bw + 3.f, y, bw, 20.f, "Name", Action::ClipRename, false, have);
+        smallButton(out, contentX + (bw + 3.f) * 2.f, y, bw, 20.f, "Del", Action::ClipDelete, false, have);
+      }
+      y += 26.f;
+      if (v.clips) {
+        for (std::size_t i = 0; i < v.clips->size(); ++i) {
+          if (visibleRow(y, 20.f)) {
+            const auto& c = (*v.clips)[i];
+            const sui::Box rb{contentX, y, contentW, 20.f};
+            out.rectFilled({rb.x, rb.y}, {rb.x + rb.w, rb.y + rb.h}, static_cast<int>(i) == v.clip ? pf_.colors.buttonOn : pf_.colors.button, 3.f);
+            out.text({rb.x + 5.f, rb.y + 4.f}, c.name + "  (" + std::to_string(c.frames.size()) + ")", kSmallFont, pf_.colors.text, false, rb.w - 10.f);
+            clipRowButtons_.push_back({rb, static_cast<int>(i)});
+          }
+          y += 22.f;
+        }
+        if (v.clips->empty()) {
+          if (visibleRow(y, 16.f)) out.text({contentX, y}, "No clips. +New, then pick slices in the strip.", kSmallFont, pf_.colors.textDim, false, contentW);
+          y += 20.f;
+        }
+      }
+      if (have) {
+        const auto& c = (*v.clips)[static_cast<std::size_t>(v.clip)];
+        y += 4.f;
+        char buf[48];
+        if (visibleRow(y, 20.f)) {
+          std::snprintf(buf, sizeof buf, "FPS: %.0f", c.fps);
+          out.text({contentX, y + 4.f}, buf, kSmallFont, pf_.colors.text);
+          smallButton(out, contentX + contentW - 46.f, y, 20.f, 20.f, "-", Action::ClipFpsMinus);
+          smallButton(out, contentX + contentW - 22.f, y, 20.f, 20.f, "+", Action::ClipFpsPlus);
+        }
+        y += 24.f;
+        if (visibleRow(y, 20.f)) {
+          std::snprintf(buf, sizeof buf, "Speed: %.2fx", c.speed);
+          out.text({contentX, y + 4.f}, buf, kSmallFont, pf_.colors.text);
+          smallButton(out, contentX + contentW - 46.f, y, 20.f, 20.f, "-", Action::ClipSpeedMinus);
+          smallButton(out, contentX + contentW - 22.f, y, 20.f, 20.f, "+", Action::ClipSpeedPlus);
+        }
+        y += 24.f;
+        if (visibleRow(y, 20.f)) {
+          const char* ln = c.loop == sprite_anim::LoopMode::Once ? "Play: Once" : c.loop == sprite_anim::LoopMode::PingPong ? "Play: Ping-pong" : "Play: Loop";
+          smallButton(out, contentX, y, contentW, 20.f, ln, Action::ClipLoop);
+        }
+        y += 26.f;
+        const bool fr = v.clipFrame >= 0 && v.clipFrame < static_cast<int>(c.frames.size());
+        if (visibleRow(y, 16.f)) {
+          if (fr) std::snprintf(buf, sizeof buf, "Frame %d (slice %d)", v.clipFrame + 1, c.frames[static_cast<std::size_t>(v.clipFrame)].slice);
+          else std::snprintf(buf, sizeof buf, "Pick a frame in the strip");
+          out.text({contentX, y}, buf, kSmallFont, pf_.colors.textDim);
+        }
+        y += 18.f;
+        if (fr && visibleRow(y, 20.f)) {
+          const float d = c.frames[static_cast<std::size_t>(v.clipFrame)].duration;
+          if (d > 0.f) std::snprintf(buf, sizeof buf, "Time: %.2fs", d); else std::snprintf(buf, sizeof buf, "Time: auto");
+          out.text({contentX, y + 4.f}, buf, kSmallFont, pf_.colors.text);
+          smallButton(out, contentX + contentW - 46.f, y, 20.f, 20.f, "-", Action::FrameDurMinus);
+          smallButton(out, contentX + contentW - 22.f, y, 20.f, 20.f, "+", Action::FrameDurPlus);
+        }
+        if (fr) y += 26.f;
+      }
     } else { // --- Aba Warn (Avisos de sobreposicao e recorte vazio) ---
       const std::size_t nWarn = v.warnings ? v.warnings->size() : 0;
       if (visibleRow(y, 18.f)) {
@@ -810,6 +1085,7 @@ private:
       const bool on = isToolActive(v, a);
       const sui::Box b{x, y0, 26.f, 24.f};
       out.rectFilled({b.x, b.y}, {b.x + b.w, b.y + b.h}, on ? pf_.colors.buttonOn : pf_.colors.button, ui_style::buttonRadius());
+      if (on) tool_icons::strokeRect(out, {b.x, b.y}, {b.x + b.w, b.y + b.h}, 1.5f, pf_.colors.accent);
       tool_icons::drawIcon(out, static_cast<tool_icons::Icon>(spec->icon), b, pf_.colors.text);
       buttons_.push_back({b, a});
       if (b.contains(mouse_.x, mouse_.y)) hoverTooltip_ = tool_shell::formatTooltip(editor::T(spec->label), *spec);
@@ -830,6 +1106,8 @@ private:
     x1 += 44.f;
     smallButton(out, x1, y1, 18.f, 20.f, "-", Action::FillTolMinus);
     smallButton(out, x1 + 20.f, y1, 18.f, 20.f, "+", Action::FillTolPlus);
+    smallButton(out, x1 + 44.f, y1, 44.f, 20.f, v.shapeFill ? "Solid" : "Edge", Action::ToggleShapeFill);   // retangulo cheio ou contorno
+    x1 += 46.f;
 
     // Seletor de cor RGBA com canal Alfa (#61) a direita da faixa inferior.
     const float pickerX = std::max(x + 12.f, x1 + 50.f);
@@ -894,6 +1172,30 @@ private:
     out.line({px, py - 7.f}, {px, py + 7.f}, 1.5f, pc);
     out.circle({px, py}, 5.f, kPivotRing, 1.f);
 
+    // Grade de pixels (so com zoom: cada pixel da imagem com 7 px de tela ou mais) e previa de linha/retangulo.
+    const float pw = img.w / std::max(1.f, v.texW), ph = img.h / std::max(1.f, v.texH);
+    if (pw >= 7.f && ph >= 7.f) {
+      const view::Color gc = view::Rgba(255, 255, 255, 36);
+      const float ya = std::max(img.y, body_.y), yb = std::min(img.y + img.h, body_.y + body_.h);
+      const float xa = std::max(img.x, body_.x), xb = std::min(img.x + img.w, body_.x + body_.w);
+      const int ix0 = std::max(0, static_cast<int>(std::floor((body_.x - img.x) / pw))), ix1 = std::min(static_cast<int>(v.texW), static_cast<int>(std::ceil((body_.x + body_.w - img.x) / pw)));
+      const int iy0 = std::max(0, static_cast<int>(std::floor((body_.y - img.y) / ph))), iy1 = std::min(static_cast<int>(v.texH), static_cast<int>(std::ceil((body_.y + body_.h - img.y) / ph)));
+      for (int x = ix0; x <= ix1; ++x) out.line({img.x + pw * x, ya}, {img.x + pw * x, yb}, 1.f, gc);
+      for (int y = iy0; y <= iy1; ++y) out.line({xa, img.y + ph * y}, {xb, img.y + ph * y}, 1.f, gc);
+    }
+    if (v.shapeActive && v.paintMode) {
+      const view::Color sc = view::Rgba(v.paintColor[0], v.paintColor[1], v.paintColor[2], 255);
+      const float ax = img.x + (static_cast<float>(v.shapeX0) + 0.5f) * pw, ay = img.y + (static_cast<float>(v.shapeY0) + 0.5f) * ph;
+      const float bx = img.x + (static_cast<float>(v.shapeX1) + 0.5f) * pw, by = img.y + (static_cast<float>(v.shapeY1) + 0.5f) * ph;
+      if (v.shapeKind == 1) {
+        if (v.shapeFill) out.rectFilled({std::min(ax, bx) - pw * 0.5f, std::min(ay, by) - ph * 0.5f}, {std::max(ax, bx) + pw * 0.5f, std::max(ay, by) + ph * 0.5f}, view::Rgba(v.paintColor[0], v.paintColor[1], v.paintColor[2], 110));
+        out.line({ax, ay}, {bx, ay}, 1.5f, sc); out.line({bx, ay}, {bx, by}, 1.5f, sc);
+        out.line({bx, by}, {ax, by}, 1.5f, sc); out.line({ax, by}, {ax, ay}, 1.5f, sc);
+      } else {
+        out.line({ax, ay}, {bx, by}, 1.5f, sc);
+      }
+    }
+
     // Preview dos recortes e colisores 2D do documento (#38).
     if (v.sheet && !v.sheet->slices.empty()) {
       const float sx = img.w / std::max(1.f, v.texW), sy = img.h / std::max(1.f, v.texH);
@@ -916,6 +1218,148 @@ private:
         }
       }
     }
+  }
+
+  // Pontos nomeados do recorte em edicao: cruz + nome, o principal em amarelo, o ativo com anel. Guarda as alcas para arrastar.
+  void buildPivotOverlay(const Values& v, view::ShapeList& out) {
+    pivotHandles_.clear();
+    sliceScreen_ = {};
+    const int si = editSliceIndex(v);
+    if (!v.hasSprite || si < 0) return;
+    const auto& sl = v.sheet->slices[static_cast<std::size_t>(si)];
+    const sui::Box img = imageBox(body_, v.texW, v.texH, zoom_);
+    const float sx = img.w / std::max(1.f, v.texW), sy = img.h / std::max(1.f, v.texH);
+    sliceScreen_ = {img.x + static_cast<float>(sl.rect.x) * sx, img.y + static_cast<float>(sl.rect.y) * sy,
+                    static_cast<float>(sl.rect.w) * sx, static_cast<float>(sl.rect.h) * sy};
+    if (!(v.pivotMode || rightTab_ == 1) || sl.pivots.empty()) return;
+    for (std::size_t i = 0; i < sl.pivots.size(); ++i) {
+      const auto& p = sl.pivots[i];
+      const float nx = p.main ? sl.pivotX : p.x, ny = p.main ? sl.pivotY : p.y;   // o principal segue pivotX/pivotY (codigo antigo escreve la)
+      const vm::Pixel c{sliceScreen_.x + nx * sliceScreen_.w, sliceScreen_.y + ny * sliceScreen_.h};
+      if (!body_.contains(c.x, c.y)) continue;
+      const bool act = static_cast<int>(i) == v.activePivot;
+      const view::Color col = p.main ? kPivotOn : (act ? pf_.colors.accent : kPivot);
+      out.line({c.x - 8.f, c.y}, {c.x + 8.f, c.y}, 1.5f, col);
+      out.line({c.x, c.y - 8.f}, {c.x, c.y + 8.f}, 1.5f, col);
+      out.circle(c, act ? 7.f : 5.f, act ? pf_.colors.accent : kPivotRing, 1.5f);
+      out.text({c.x + 10.f, c.y - 14.f}, p.name, kSmallFont, col);
+      pivotHandles_.push_back({c, static_cast<int>(i)});
+    }
+  }
+
+  // Miniatura de um recorte (uv da folha) dentro de `b`. Fica na lista de itens (por baixo dos textos e contornos do chrome).
+  void appendSliceImage(const Values& v, view::PaintList& list, int slice, const sui::Box& b, float alpha) const {
+    if (!v.sheet || slice < 0 || slice >= static_cast<int>(v.sheet->slices.size()) || v.texW < 1.f || v.texH < 1.f) return;
+    const sprite_slicing::Rect& r = v.sheet->slices[static_cast<std::size_t>(slice)].rect;
+    if (r.w <= 0 || r.h <= 0) return;
+    Elm::ImageSource src;
+    src.textureSlice = sui::kViewSliceBase + kSpriteSlot;
+    src.textureSize = {static_cast<float>(r.w), static_cast<float>(r.h)};
+    src.uv[0] = static_cast<float>(r.x) / v.texW;
+    src.uv[1] = static_cast<float>(r.y) / v.texH;
+    src.uv[2] = static_cast<float>(r.w) / v.texW;
+    src.uv[3] = static_cast<float>(r.h) / v.texH;
+    src.loaded = true;
+    src.fit = Elm::ImageFit::Contain;
+    const std::vector<SR::UIRenderItem> built = Elm::BuildImageSourceItems(
+        list.owner, SU::Rect{{b.x, b.y}, {b.w, b.h}}, src, {alpha, alpha, alpha, alpha}, Elm::ImageStyle{}, 0u, 0.f, list.paint);
+    list.paint += built.size() + 1;
+    list.items.insert(list.items.end(), built.begin(), built.end());
+  }
+
+  static constexpr float kCellW = 40.f, kCellH = 40.f;
+  [[nodiscard]] sui::Box previewBox() const { return {strip_.x + 6.f, strip_.y + 30.f, 44.f, kCellH}; }
+  [[nodiscard]] sui::Box cellBox(int i) const {
+    return {strip_.x + 6.f + 52.f + static_cast<float>(i) * (kCellW + 4.f) - stripScroll_, strip_.y + 30.f, kCellW, kCellH};
+  }
+  [[nodiscard]] bool cellVisible(const sui::Box& b) const { return b.x >= strip_.x + 6.f + 50.f && b.x + b.w <= strip_.x + strip_.w - 2.f; }
+
+  void appendStripImages(const Values& v, view::PaintList& list) const {
+    if (!v.clips || v.clip < 0 || v.clip >= static_cast<int>(v.clips->size())) return;
+    const sprite_anim::Clip& c = (*v.clips)[static_cast<std::size_t>(v.clip)];
+    const int n = static_cast<int>(c.frames.size());
+    if (v.previewFrame >= 0 && v.previewFrame < n) {
+      const sui::Box pb = previewBox();
+      if (v.onion && n > 1) appendSliceImage(v, list, c.frames[static_cast<std::size_t>((v.previewFrame + n - 1) % n)].slice, pb, 0.35f);   // casca de cebola: o quadro anterior, fraco
+      appendSliceImage(v, list, c.frames[static_cast<std::size_t>(v.previewFrame)].slice, pb, 1.f);
+    }
+    for (int i = 0; i < n; ++i) {
+      const sui::Box b = cellBox(i);
+      if (cellVisible(b)) appendSliceImage(v, list, c.frames[static_cast<std::size_t>(i)].slice, b, 1.f);
+    }
+  }
+
+  // Fila de quadros (Animation strip): transporte, edicao da fila e as celulas com arrastar para reordenar.
+  void buildStrip(const Values& v, view::ShapeList& out) {
+    frameCells_.clear();
+    if (!(strip_.w > 0.f && strip_.h > 0.f)) return;
+    out.line({strip_.x, strip_.y}, {strip_.x + strip_.w, strip_.y}, 1.f, pf_.colors.border);
+    const sprite_anim::Clip* clip = (v.clips && v.clip >= 0 && v.clip < static_cast<int>(v.clips->size()))
+        ? &(*v.clips)[static_cast<std::size_t>(v.clip)] : nullptr;
+    const int n = clip ? static_cast<int>(clip->frames.size()) : 0;
+    const bool selOk = clip && v.clipFrame >= 0 && v.clipFrame < n;
+    const float right = strip_.x + strip_.w - 4.f;
+    float x = strip_.x + 6.f;
+    const float y0 = strip_.y + 5.f;
+    auto place = [&](float w, const char* label, Action a, bool active, bool enabled) {
+      if (x + w > right) return;
+      smallButton(out, x, y0, w, 20.f, label, a, active, enabled);
+      x += w + 4.f;
+    };
+    place(46.f, v.previewPlaying ? "Pause" : "Play", Action::PreviewPlay, v.previewPlaying, n > 0);
+    place(22.f, "<", Action::PreviewBack, false, n > 0);
+    place(22.f, ">", Action::PreviewFwd, false, n > 0);
+    place(52.f, "Onion", Action::ToggleOnion, v.onion, true);
+    x += 8.f;
+    place(56.f, "+Frame", Action::FrameAdd, false, clip != nullptr);
+    place(36.f, "Dup", Action::FrameDup, false, selOk);
+    place(34.f, "Del", Action::FrameDel, false, selOk);
+    place(26.f, "<-", Action::FrameLeft, false, selOk && v.clipFrame > 0);
+    place(26.f, "->", Action::FrameRight, false, selOk && v.clipFrame + 1 < n);
+    if (x + 80.f < right) {
+      char buf[96];
+      if (clip) std::snprintf(buf, sizeof buf, "%s  %.0f fps  %.2fs", clip->name.c_str(), clip->fps, sprite_anim::cycleSeconds(*clip) / std::max(0.01f, clip->speed));
+      else std::snprintf(buf, sizeof buf, "No clip: Anim tab > +New");
+      out.text({x + 4.f, y0 + 4.f}, buf, kSmallFont, pf_.colors.textDim, false, right - x - 4.f);
+    }
+    const sui::Box pb = previewBox();
+    tool_icons::strokeRect(out, {pb.x, pb.y}, {pb.x + pb.w, pb.y + pb.h}, 1.f, pf_.colors.border);
+    if (!clip) return;
+    for (int i = 0; i < n; ++i) {
+      const sui::Box b = cellBox(i);
+      if (!cellVisible(b)) continue;
+      frameCells_.push_back({b, i});
+      const bool sel = i == v.clipFrame;
+      const bool cur = i == v.previewFrame && v.previewPlaying;
+      tool_icons::strokeRect(out, {b.x, b.y}, {b.x + b.w, b.y + b.h}, sel ? 2.f : 1.f, sel ? pf_.colors.accent : pf_.colors.border);
+      if (cur) out.rectFilled({b.x, b.y + b.h - 3.f}, {b.x + b.w, b.y + b.h}, view::Rgba(90, 220, 140, 255), 0.f);
+      const auto& fr = clip->frames[static_cast<std::size_t>(i)];
+      out.text({b.x + 3.f, b.y + 1.f}, std::to_string(fr.slice), kSmallFont, view::Rgba(255, 255, 255, 230));
+      if (fr.duration > 0.f) { char d[16]; std::snprintf(d, sizeof d, "%.2f", fr.duration); out.text({b.x + 2.f, b.y + b.h - 14.f}, d, 9.f, view::Rgba(255, 220, 120, 255)); }
+      if (dragFrame_ >= 0 && dragFrame_ != i && b.contains(mouse_.x, mouse_.y))   // alvo do arraste: barra de insercao
+        out.rectFilled({b.x - 3.f, b.y}, {b.x - 1.f, b.y + b.h}, pf_.colors.accent, 0.f);
+    }
+  }
+
+  void startRename(int target, const std::string& text) {
+    renaming_ = true;
+    renameTarget_ = target;
+    renameBuf_ = text;
+    renameCommit_ = false;
+    if (SDL_Window* w = SDL_GetKeyboardFocus()) SDL_StartTextInput(w);
+  }
+  void stopRename() {
+    renaming_ = false;
+    if (SDL_Window* w = SDL_GetKeyboardFocus()) SDL_StopTextInput(w);
+  }
+  // Campo de texto no topo do painel direito enquanto renomeia.
+  void drawRenameBox(view::ShapeList& out) const {
+    const sui::Box r = toSui(layout_.right.empty() ? layout_.viewport : layout_.right);
+    const sui::Box b{r.x + 4.f, r.y + 30.f, std::max(120.f, r.w - 8.f), 24.f};
+    out.rectFilled({b.x - 1.f, b.y - 1.f}, {b.x + b.w + 1.f, b.y + b.h + 1.f}, pf_.colors.accent, 4.f);
+    out.rectFilled({b.x, b.y}, {b.x + b.w, b.y + b.h}, pf_.colors.panel, 4.f);
+    out.text({b.x + 6.f, b.y + 6.f}, renameBuf_ + "_", kSmallFont, pf_.colors.text, false, b.w - 12.f);
+    out.text({b.x + 2.f, b.y + b.h + 2.f}, "Enter = ok, Esc = cancel", kSmallFont, pf_.colors.textDim);
   }
 
   void buildViewportCornerStats(const Values& v, view::ShapeList& out) const {
@@ -946,7 +1390,9 @@ private:
   void drawTooltip(view::ShapeList& out) const {
     const float tw = painter_.measure(hoverTooltip_, kSmallFont) + 12.f;
     const float tx = std::clamp(mouse_.x + 12.f, rect_.x + 4.f, std::max(rect_.x + 4.f, rect_.x + rect_.w - tw - 4.f));
-    const float ty = std::clamp(mouse_.y - 22.f, rect_.y + 4.f, std::max(rect_.y + 4.f, rect_.y + rect_.h - 22.f));
+    // Abaixo do cursor: acima, a barra do topo prendia a dica em cima do proprio botao (bug do "Save PNG"). Sem espaco embaixo, vai para cima.
+    const bool fitsBelow = mouse_.y + 22.f + 18.f <= rect_.y + rect_.h;
+    const float ty = fitsBelow ? mouse_.y + 22.f : std::max(rect_.y + 4.f, mouse_.y - 26.f);
     out.rectFilled({tx, ty}, {tx + tw, ty + 18.f}, view::Rgba(24, 26, 32, 240), 3.f);
     out.text({tx + 6.f, ty + 3.f}, hoverTooltip_, kSmallFont, view::Rgba(240, 244, 250, 255));
   }
@@ -1076,6 +1522,28 @@ private:
   std::vector<SwatchButton> swatches_;
   sui::Box zoomOutBox_{}, zoomInBox_{};
   float zoom_ = 1.f;
+  vm::Pixel pan_{};                 // deslocamento da imagem (arrastar com o botao do meio ou direito)
+  bool panning_ = false;
+  bool pivotMode_ = false;
+  // Q-213: fila de quadros, listas de clipes e pontos, arraste de pontos e renomear.
+  sui::Box strip_{};
+  float stripScroll_ = 0.f;
+  struct FrameCell { sui::Box box; int index = 0; };
+  struct PivotHandle { vm::Pixel pos; int index = 0; };
+  std::vector<FrameCell> frameCells_;
+  std::vector<SliceRowButton> clipRowButtons_;
+  std::vector<SliceRowButton> pivotRowButtons_;
+  std::vector<PivotHandle> pivotHandles_;
+  sui::Box sliceScreen_{};          // retangulo do recorte em edicao na tela (para normalizar o arraste dos pontos)
+  int dragFrame_ = -1, dragPivot_ = -1;
+  bool pivotDragBegin_ = false, pivotDragMoved_ = false, pivotDragEnded_ = false;
+  struct Norm { float x = 0.f, y = 0.f; };
+  Norm pivotDragPos_{};
+  int pendingClipSelect_ = -1, pendingFrameSelect_ = -1, pendingPivotSelect_ = -1;
+  int pendingMoveFrom_ = -1, pendingMoveTo_ = -1;
+  bool renaming_ = false, renameCommit_ = false;
+  int renameTarget_ = 0;
+  std::string renameBuf_;
 
   view::ShapePainter painter_;
   sui::SpriteUiSdlRenderer& sdl_;

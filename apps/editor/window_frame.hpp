@@ -58,7 +58,7 @@ class Frame {
     const float reqW = userSized_ ? userSize_.x : width, reqH = userSized_ ? userSize_.y : height;
     const float w = std::min(reqW, std::max(1.f, windowW - 2.f * Metrics::kMargin));
     const float h = std::min(reqH, std::max(1.f, windowH - 2.f * Metrics::kMargin));
-    const float shown = minimized_ ? std::min(metrics_.headerHeight, h) : h;   // minimizada: so o cabecalho
+    const float shown = minimized_ ? std::min(live().headerHeight, h) : h;   // minimizada: so o cabecalho
     fullHeight_ = h;
     if (!placed_) {
       const float x = firstX >= 0.f ? firstX : (windowW - w) * 0.5f;
@@ -67,7 +67,7 @@ class Frame {
     }
     // Janela solta: o cabecalho fica na area e uma faixa visivel fica pegavel (window_bounds.hpp).
     const auto kept = editor::window_bounds::keepInside({pos_.x, pos_.y}, w, floatArea(windowW, windowH),
-                                                        metrics_.headerHeight, Metrics::kKeepGrab);
+                                                        live().headerHeight, Metrics::kKeepGrab);
     pos_ = {kept.x, kept.y};
     frame_ = SU::Rect{pos_, {w, shown}};
   }
@@ -84,7 +84,7 @@ class Frame {
     if (dock) {
       docked_ = true;
       fullHeight_ = dock->size.y;
-      const float shown = minimized_ ? std::min(metrics_.headerHeight, dock->size.y) : dock->size.y;
+      const float shown = minimized_ ? std::min(live().headerHeight, dock->size.y) : dock->size.y;
       frame_ = SU::Rect{dock->position, {dock->size.x, shown}};
       placed_ = true;   // acoplada conta como colocada: o painel desenha so depois disso
       return;
@@ -103,9 +103,9 @@ class Frame {
   [[nodiscard]] bool docked() const { return docked_; }
 
   [[nodiscard]] SU::Rect rect() const { return frame_; }
-  [[nodiscard]] SU::Rect content() const { return SW::WindowFrameContent(frame_, metrics_); }
-  [[nodiscard]] SU::Rect header() const { return SW::WindowFrameHeader(frame_, metrics_, docked_); }
-  [[nodiscard]] SU::Rect titleRect() const { return SW::WindowFrameTitleRect(frame_, metrics_, false); }
+  [[nodiscard]] SU::Rect content() const { return SW::WindowFrameContent(frame_, live()); }
+  [[nodiscard]] SU::Rect header() const { return SW::WindowFrameHeader(frame_, live(), docked_); }
+  [[nodiscard]] SU::Rect titleRect() const { return SW::WindowFrameTitleRect(frame_, live(), false); }
   [[nodiscard]] SU::Rect gripRect() const { return SW::WindowGripRect(header(), Metrics::kGripWidth); }
 
   // Circulo do "?": logo depois do grip, centralizado na altura do cabecalho.
@@ -120,8 +120,8 @@ class Frame {
   [[nodiscard]] float titleTextX() const { return helpRect().position.x + helpRect().size.x + Metrics::kHelpGap; }
   [[nodiscard]] bool minimized() const { return minimized_; }
   // Raio dos cantos vem de Configuracoes > Appearance: relido a cada quadro.
-  void refreshStyle() { metrics_.cornerRadius = editor::ui_style::windowRadius(); }
-  [[nodiscard]] const SW::WindowFrameMetrics& metrics() const { return metrics_; }
+  void refreshStyle() {}   // legado: o raio e lido ao desenhar (live())
+  [[nodiscard]] const SW::WindowFrameMetrics& metrics() const { return live(); }
   [[nodiscard]] bool dragging() const { return dragging_; }
   [[nodiscard]] bool placed() const { return placed_; }
   [[nodiscard]] SU::Vec2 position() const { return pos_; }
@@ -129,7 +129,7 @@ class Frame {
   // Ponteiro pressionado. X fecha; so o grip inicia o arraste. Qualquer outro ponto nao faz nada.
   Event pointerDown(SU::Vec2 p) {
     if (!placed_) return Event::None;
-    const SW::WindowFramePart part = SW::WindowFramePartAt(frame_, metrics_, false, p);
+    const SW::WindowFramePart part = SW::WindowFramePartAt(frame_, live(), false, p);
     if (part == SW::WindowFramePart::Close) return Event::Close;
     if (part == SW::WindowFramePart::Minimize) {
       toggleMinimized();
@@ -157,7 +157,7 @@ class Frame {
   // do dock; a moldura so responde aos botoes que ficam no proprio cabecalho.
   Event buttonAt(SU::Vec2 p) {
     if (!placed_) return Event::None;
-    const SW::WindowFramePart part = SW::WindowFramePartAt(frame_, metrics_, false, p);
+    const SW::WindowFramePart part = SW::WindowFramePartAt(frame_, live(), false, p);
     if (part == SW::WindowFramePart::Close) return Event::Close;
     if (part == SW::WindowFramePart::Minimize) {
       toggleMinimized();
@@ -171,7 +171,7 @@ class Frame {
   // Minimizar e X do cabecalho nunca iniciam redimensionamento. O host segue com pointerMove e solta com pointerUp.
   bool beginResize(SU::Vec2 p) {
     if (!placed_) return false;
-    const SW::WindowFramePart part = SW::WindowFramePartAt(frame_, metrics_, false, p);
+    const SW::WindowFramePart part = SW::WindowFramePartAt(frame_, live(), false, p);
     const int edge = edgeAt(p);
     if (edge == 0) return false;
     // Botoes do cabecalho ganham da borda, exceto os 4 px mais externos das laterais (o X encosta na borda direita).
@@ -210,7 +210,7 @@ class Frame {
     if (!resizing_) return;
     const float dx = p.x - startPointer_.x, dy = p.y - startPointer_.y;
     float x = startRect_.position.x, y = startRect_.position.y, w = startRect_.size.x, h = startRect_.size.y;
-    const float minW = std::min(Metrics::kMinWidth, lastWinW_), minH = std::min(metrics_.headerHeight + 60.f, lastWinH_);
+    const float minW = std::min(Metrics::kMinWidth, lastWinW_), minH = std::min(live().headerHeight + 60.f, lastWinH_);
     if (resizeMask_ & 1) { const float nx = std::min(x + dx, x + w - minW); w = x + w - nx; x = nx; }
     if (resizeMask_ & 2) w = std::max(minW, w + dx);
     if (resizeMask_ & 4) { const float ny = std::min(y + dy, y + h - minH); h = y + h - ny; y = ny; }
@@ -223,7 +223,7 @@ class Frame {
     userSize_ = {w, h};
     userSized_ = true;
     fullHeight_ = h;
-    frame_ = SU::Rect{pos_, {w, minimized_ ? std::min(metrics_.headerHeight, h) : h}};
+    frame_ = SU::Rect{pos_, {w, minimized_ ? std::min(live().headerHeight, h) : h}};
   }
 
   void pointerUp() {
@@ -241,7 +241,7 @@ class Frame {
   // ultima place(), entao chame place() no proximo quadro para aplicar.
   void toggleMinimized() {
     minimized_ = !minimized_;
-    frame_.size.y = minimized_ ? std::min(metrics_.headerHeight, frame_.size.y) : fullHeight_;
+    frame_.size.y = minimized_ ? std::min(live().headerHeight, frame_.size.y) : fullHeight_;
   }
 
  private:
@@ -249,7 +249,12 @@ class Frame {
     return p.x >= r.position.x && p.x < r.position.x + r.size.x && p.y >= r.position.y && p.y < r.position.y + r.size.y;
   }
 
-  SW::WindowFrameMetrics metrics_{[] {
+  // Raio dos cantos lido da configuracao a cada uso: um lugar so, sem refreshStyle por painel.
+  const SW::WindowFrameMetrics& live() const {
+    metrics_.cornerRadius = editor::ui_style::windowRadius();
+    return metrics_;
+  }
+  mutable SW::WindowFrameMetrics metrics_{[] {
     SW::WindowFrameMetrics m{};
     m.headerHeight = 30.f;
     m.cornerRadius = editor::ui_style::windowRadius();

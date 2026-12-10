@@ -349,7 +349,7 @@ public:
     list.paint += frameItems.size() + 1;
     list.items.insert(list.items.end(), frameItems.begin(), frameItems.end());
     if (!minimized) {
-      list.items.push_back(sui::Canvas::solidItem(rect_.x, rect_.y, rect_.w, rect_.h, view::premultiplied(kPanelFill), 0.f, list.owner, 0u, list.paint++));
+      sui::Canvas::appendBody(list.items, rect_.x, rect_.y, rect_.w, rect_.h, view::premultiplied(kPanelFill), 0.f, list.owner, 0u, list.paint);
       appendImage(v, img, list);
       painter_.append(overlay, 1u, list);
     }
@@ -878,6 +878,7 @@ private:
     const view::Color fill = mixColor(mixColor(kButtonFill, kButtonOn, on), kText, 0.08f * hv);
     out.rectFilled({b.x, b.y}, {b.x + b.w, b.y + b.h}, fill, 4.f);
     const view::Color ink = !enabled ? kTextDim : mixColor(kText, kOnText, on);
+    if (on > 0.01f) out.rectFilled({b.x + 8.f, b.y + b.h - 4.f}, {b.x + b.w - 8.f, b.y + b.h - 2.f}, mixColor(fill, kAccent, on), 1.f);   // sublinhado de 2 px: o destaque como sinal
     const float tx = b.x + pad;
     const float labelW = painter_.measure(label, kFont);
     out.text({tx + labelW * 0.5f, b.y + (b.h - kFont) * 0.5f}, label, kFont, ink, true);

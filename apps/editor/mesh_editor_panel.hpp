@@ -528,8 +528,8 @@ public:
       list.paint += frameItems.size() + 1;
       list.items.insert(list.items.end(), frameItems.begin(), frameItems.end());
     }
-    list.items.push_back(sui::Canvas::solidItem(rect.x, rect.y, rect.w, rect.h,
-                                                view::premultiplied(pf_.colors.panel), 0.f, list.owner, 0u, list.paint++));
+    sui::Canvas::appendBody(list.items, rect.x, rect.y, rect.w, rect.h,
+                                                view::premultiplied(pf_.colors.panel), 0.f, list.owner, 0u, list.paint);
     // Fundo mais escuro na viewport central para dar profundidade e separar as 4 zonas (secao 6.5).
     if (body_.w > 0.f && body_.h > 0.f) {
       list.items.push_back(sui::Canvas::solidItem(body_.x, body_.y, body_.w, body_.h,

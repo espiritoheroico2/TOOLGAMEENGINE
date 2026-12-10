@@ -1089,8 +1089,9 @@ public:
   // Le uma textura RG16F como floats (so testes): mesma copia de staging de readTexture, com meio-float convertido e sinal preservado.
   bool readTextureRg16f(TextureId t, std::vector<float>& out, u32& w, u32& h) override {
     auto* tex = obj<dl::ITexture>(t, Kind::Texture);
-    if (!tex || tex->GetDesc().Format != dl::TEX_FORMAT_RG16_FLOAT) return false;
+    if (!tex || (tex->GetDesc().Format != dl::TEX_FORMAT_RG16_FLOAT && tex->GetDesc().Format != dl::TEX_FORMAT_RGBA16_FLOAT)) return false;
     const auto& td = tex->GetDesc();
+    const u32 nch = td.Format == dl::TEX_FORMAT_RGBA16_FLOAT ? 4u : 2u;   // RGBA16F tambem (Q-199: GBuf e cor pre-RT); out = w*h*nch floats
     if (!staging_ || stagingW_ != td.Width || stagingH_ != td.Height || stagingFmt_ != td.Format) {
       dl::TextureDesc sd = td;
       sd.Name = "tool readback"; sd.Usage = dl::USAGE_STAGING; sd.BindFlags = dl::BIND_NONE; sd.CPUAccessFlags = dl::CPU_ACCESS_READ;
@@ -1107,14 +1108,14 @@ public:
     ctx->MapTextureSubresource(staging, 0, 0, dl::MAP_READ, kind == Backend::GLES ? dl::MAP_FLAG_NONE : dl::MAP_FLAG_DO_NOT_WAIT, nullptr, m);
     if (!m.pData) return false;
     w = td.Width; h = td.Height;
-    out.resize(static_cast<size_t>(w) * h * 2);
+    out.resize(static_cast<size_t>(w) * h * nch);
     for (u32 y = 0; y < h; ++y) {
       const auto* hs = reinterpret_cast<const std::uint16_t*>(static_cast<const u8*>(m.pData) + static_cast<size_t>(y) * m.Stride);
-      for (u32 i = 0; i < w * 2; ++i) {
+      for (u32 i = 0; i < w * nch; ++i) {
         const std::uint16_t hv = hs[i];
         const int e = (hv >> 10) & 31, mant = hv & 1023;
         float f = e == 0 ? mant / 1024.f * (1.f / 16384.f) : (e == 31 ? 1e30f : (1.f + mant / 1024.f) * std::ldexp(1.f, e - 15));
-        out[static_cast<size_t>(y) * w * 2 + i] = (hv & 0x8000u) ? -f : f;
+        out[static_cast<size_t>(y) * w * nch + i] = (hv & 0x8000u) ? -f : f;
       }
     }
     ctx->UnmapTextureSubresource(staging, 0, 0);

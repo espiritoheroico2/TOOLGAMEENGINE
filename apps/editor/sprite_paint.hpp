@@ -23,7 +23,7 @@ namespace editor::sprite_paint {
 
 // Ferramentas 1.0 de pintura e cor:
 // Brush, Eraser e Fill mantem os valores 0, 1, 2 para compatibilidade com codigo existente.
-enum class Tool : std::uint8_t { Brush = 0, Eraser = 1, Fill = 2, Pencil = 3, Eyedropper = 4 };
+enum class Tool : std::uint8_t { Brush = 0, Eraser = 1, Fill = 2, Pencil = 3, Eyedropper = 4, Line = 5, Rect = 6 };
 
 // Forma da ponta do pincel (#68).
 enum class BrushShape : std::uint8_t { Square = 0, Round = 1 };
@@ -59,6 +59,10 @@ struct State {
   std::vector<std::uint8_t> rgba;                // resultado composto de todas as camadas visiveis
   bool dirty = false;
   int lastX = -1, lastY = -1;
+  // Linha e retangulo (Q-213): o arraste guarda inicio e fim; o desenho so entra ao soltar (commitShape).
+  bool shapeActive = false;
+  int shapeX0 = 0, shapeY0 = 0, shapeX1 = 0, shapeY1 = 0;
+  bool shapeFilled = false;                      // retangulo cheio ou so o contorno
   tool_shell::UndoStack<Snapshot> history{64};
 };
 
@@ -229,6 +233,42 @@ inline void strokeSegment(State& s, int x0, int y0, int x1, int y1) {
     if (e2 <= dx) { err += dx; y0 += sy; }
   }
   composite(s);
+}
+
+// Retangulo (x0,y0)-(x1,y1) com a cor atual: contorno com a ponta do pincel, ou cheio. Fora da imagem e cortado.
+inline void drawRect(State& s, int x0, int y0, int x1, int y1, bool filled) {
+  if (s.w <= 0 || s.h <= 0) return;
+  const int lx = std::min(x0, x1), hx = std::max(x0, x1), ly = std::min(y0, y1), hy = std::max(y0, y1);
+  if (filled) {
+    for (int y = std::max(0, ly); y <= std::min(s.h - 1, hy); ++y)
+      for (int x = std::max(0, lx); x <= std::min(s.w - 1, hx); ++x) putPixel(s, x, y);
+    composite(s);
+    return;
+  }
+  strokeSegment(s, lx, ly, hx, ly);
+  strokeSegment(s, hx, ly, hx, hy);
+  strokeSegment(s, hx, hy, lx, hy);
+  strokeSegment(s, lx, hy, lx, ly);
+}
+
+// Arraste de linha/retangulo: beginShape no clique, moveShape a cada ponto, commitShape ao soltar (um passo de undo,
+// que o chamador registra com pushUndo antes de beginShape). Devolve true se desenhou algo.
+inline void beginShape(State& s, int x, int y) {
+  s.shapeActive = true;
+  s.shapeX0 = s.shapeX1 = x;
+  s.shapeY0 = s.shapeY1 = y;
+}
+inline void moveShape(State& s, int x, int y) {
+  if (!s.shapeActive) return;
+  s.shapeX1 = x;
+  s.shapeY1 = y;
+}
+inline bool commitShape(State& s) {
+  if (!s.shapeActive) return false;
+  s.shapeActive = false;
+  if (s.tool == Tool::Rect) drawRect(s, s.shapeX0, s.shapeY0, s.shapeX1, s.shapeY1, s.shapeFilled);
+  else strokeSegment(s, s.shapeX0, s.shapeY0, s.shapeX1, s.shapeY1);
+  return true;
 }
 
 // Conta-gotas (#64): copia RGBA (incluindo alfa) do pixel composto em (x, y).

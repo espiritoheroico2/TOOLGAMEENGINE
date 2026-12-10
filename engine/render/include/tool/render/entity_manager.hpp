@@ -88,24 +88,26 @@ inline f32 packMaterialExtra(f32 normalStrength, f32 alphaCutoff) {
   auto q = [](f32 v01) { return static_cast<f32>(static_cast<int>(std::clamp(v01, 0.f, 1.f) * 1023.f + 0.5f)); };
   return q(normalStrength * 0.5f) * 1024.f + q(alphaCutoff);
 }
-// Empacota hasTex (1b) + shaderMode (4b) + clearcoat (7b: 0..127) + transmission (7b: 0..127) + bits de reflexo SSR (2b) + ssp (1b) + nearest (1b)
+// Empacota hasTex (1b) + shaderMode (4b) + clearcoat (7b: 0..127) + transmission (7b: 0..127) + bits de reflexo SSR (2b) + ssp (1b) + nearest (1b) + alfa da textura (1b, bit 23)
 // num float exato (23 bits < 24b mantissa). Os bits de reflexo ficam em 19..20 (kReflShift); ssp em 21; nearest em 22.
 // `reflBits` (bit0 = recebe reflexo, bit1 = aparece em reflexos): padrao 3 = objeto comum, que reflete e aparece nos reflexos.
 inline constexpr u32 kProxyReflShift = 19u;
 inline constexpr u32 kProxySspBit = (1u << 21);
 inline constexpr u32 kProxyNearestBit = (1u << 22);
-inline f32 packShaderInfo(bool hasTex, u8 shaderMode, f32 clearcoat = 0.f, f32 transmission = 0.f, u32 reflBits = 3u, bool sspEnabled = false, bool textureNearest = false) {
+inline constexpr u32 kProxyTexAlphaBit = (1u << 23);   // alfa da textura multiplica o alfa de saida (sprites, so no passe transparente)
+inline f32 packShaderInfo(bool hasTex, u8 shaderMode, f32 clearcoat = 0.f, f32 transmission = 0.f, u32 reflBits = 3u, bool sspEnabled = false, bool textureNearest = false, bool texAlpha = false) {
   const int cc = static_cast<int>(std::clamp(clearcoat, 0.f, 1.f) * 127.f + 0.5f);
   const int tr = static_cast<int>(std::clamp(transmission, 0.f, 1.f) * 127.f + 0.5f);
   const int rb = static_cast<int>((reflBits & 3u) << kProxyReflShift);
   const int sb = sspEnabled ? static_cast<int>(kProxySspBit) : 0;
   const int nb = textureNearest ? static_cast<int>(kProxyNearestBit) : 0;
-  return static_cast<f32>((hasTex ? 1 : 0) + static_cast<int>(shaderMode & 15u) * 2 + cc * 32 + tr * 4096 + rb + sb + nb);
+  const int ab = texAlpha ? static_cast<int>(kProxyTexAlphaBit) : 0;
+  return static_cast<f32>((hasTex ? 1 : 0) + static_cast<int>(shaderMode & 15u) * 2 + cc * 32 + tr * 4096 + rb + sb + nb + ab);
 }
 // Troca so os bits de reflexo de um proxy ja empacotado (texInfo.z), sem mexer no resto. Usado pelo EM por camada.
 inline void setProxyReflectionBits(ProxyParams& p, u32 reflBits) {
   const u32 v = static_cast<u32>(p.texInfo[2] + 0.5f);
-  const u32 keep = v & (((1u << kProxyReflShift) - 1u) | kProxySspBit | kProxyNearestBit);
+  const u32 keep = v & (((1u << kProxyReflShift) - 1u) | kProxySspBit | kProxyNearestBit | kProxyTexAlphaBit);
   p.texInfo[2] = static_cast<f32>(keep | ((reflBits & 3u) << kProxyReflShift));
 }
 // Textura de albedo/normal utilizavel (carregada e valida): a mesma regra do GpuRenderer::textureFor.
@@ -119,7 +121,7 @@ inline ProxyParams makeProxyParams(const Material& m, f32 alpha = 1.f) {
   p.metallic = m.metallic; p.roughness = m.roughness; p.receiveShadow = m.receiveShadow ? 1.f : 0.f;
   const bool tex = textureUsable(m.albedoMap), nrm = textureUsable(m.normalMap);
   p.texInfo[0] = tex ? static_cast<f32>(m.albedoMap->w) : 0.f; p.texInfo[1] = tex ? static_cast<f32>(m.albedoMap->h) : 0.f;
-  p.texInfo[2] = packShaderInfo(tex, m.shaderMode, m.clearcoat, m.transmission, 3u, m.sspEnabled, m.textureNearest);
+  p.texInfo[2] = packShaderInfo(tex, m.shaderMode, m.clearcoat, m.transmission, 3u, m.sspEnabled, m.textureNearest, m.alphaBlend);
   p.pad = m.uvTiling[0]; p.texInfo[3] = m.uvTiling[1];
   p.emissive[0] = m.emissive.x; p.emissive[1] = m.emissive.y; p.emissive[2] = m.emissive.z; p.emissive[3] = m.uvOffset[0];
   p.fogColor[0] = m.fogColor.x; p.fogColor[1] = m.fogColor.y; p.fogColor[2] = m.fogColor.z; p.fogColor[3] = m.uvOffset[1];

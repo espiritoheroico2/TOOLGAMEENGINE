@@ -8,10 +8,13 @@
 //      ferramentas da Scene permanecem como sobreposicoes projetadas.
 #pragma once
 #include <chrono>
+#include "inspector_cache.hpp"
 #include "components.hpp"
+#include "defaults_2d.hpp"
 #include "dev_flags.hpp"
 #include "drs.hpp"          // resolucao dinamica (Q-013)
 #include "sprite_paint.hpp"   // pintura do Sprite Editor (copia em memoria, camadas, undo e gravacao PNG)
+#include "sprite_anim.hpp"    // clipes de animacao, pontos nomeados e JSON do asset do sprite (Q-213)
 #include "sprite_slicing.hpp" // recortes, pivo, colisor 2D, validacao e JSON do Sprite Editor (plano 53)
 #include "mesh_edit.hpp"      // operacoes 1.0 de malha, modificadores, UV, materiais e diagnostico (plano 53)
 #include "mesh_slots.hpp"     // multimaterial por faces: separa a malha em um pedaco por slot de material
@@ -219,6 +222,8 @@ struct Editor {
   bool showShaderGraph = false, showFluid = false, showSssCurve = false;   // janelas novas: fechadas ao abrir o editor
   // Mesh Editor (plano 43, escopo 3): a flag showEditMesh abre a janela; a camera orbital e o modo sao do editor.
   float meshYaw = 0.6f, meshPitch = 0.35f, meshDist = 3.f;
+  std::uint64_t meshFramedKey = 0;      // entidade (indice+geracao+1) cuja camera ja foi enquadrada na malha
+  tool::Vec3 meshFocusOffset{0.f, 0.f, 0.f};   // centro da malha em relacao a origem do objeto (mundo)
   int meshMode = 0;   // 0 = vertice, 1 = aresta, 2 = face
   // Sprite Editor (plano 53): folha, recortes, pivo, colisor 2D, pintura com camadas e undo.
   bool showSpriteEditor = true;   // padrao: aberto, junto de Game/Scene (ver buildDefault do dock)
@@ -228,6 +233,16 @@ struct Editor {
   sprite_paint::State spritePaint;
   sprite_slicing::SpriteSheetDoc spriteSheet;
   std::vector<sprite_slicing::SliceWarning> spriteWarnings;
+  // Q-213: clipes do sprite em edicao (gravados no <imagem>.sprite.json), selecao, ponto nomeado ativo e preview.
+  std::vector<sprite_anim::Clip> spriteClips;
+  int spriteClip = -1, spriteClipFrame = -1, spriteActivePivot = 0;
+  bool spriteOnion = false;
+  sprite_anim::Player spritePreview;
+  bool spritePreviewOn = false;          // timeline do Sprite Editor tocando (Player so acumula tempo com isto ligado)
+  bool spriteAssignImport = false;       // proximo arquivo importado vira a imagem do sprite selecionado
+  std::string spriteAssetImage;          // imagem cujo .sprite.json ja foi lido para spriteSheet/spriteClips
+  std::string spriteRenaming;            // texto do campo de renomear clipe (vazio = nao esta renomeando)
+  bool spriteRenameOn = false;
   // Mesh Editor 1.0 (plano 53): snap, wireframe, raio-X, UV checker, espelho, pivo, modificadores e slots de material.
   bool meshSnapOn = false;
   bool meshWireframe = false;
@@ -1423,11 +1438,16 @@ struct Editor {
     tool::World& w = scene.world();
     const ScriptComp* sc = w.get<ScriptComp>(e);
     if (!sc || !sc->path[0]) return w.get<ScriptVars>(e);
+    const std::string path = sc->path;
+    const std::uint64_t key = (static_cast<std::uint64_t>(e.generation) << 32) | e.index;
+    ScriptVarsStamp& st = scriptVarsStamp_[key];
+    // Q-210b: o stat do arquivo (last_write_time) era por quadro; agora so a cada 0,5 s por objeto. Script novo ou
+    // trocado confere na hora (st nao vale ainda).
+    const double nowSec = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (st.path == path && st.valid && !scriptStatGate_.due(key, nowSec, 0.5)) return w.get<ScriptVars>(e);
     std::error_code ec;
     const fs::path p = project.resolve(sc->path);
     const auto mt = p.empty() ? fs::file_time_type{} : fs::last_write_time(p, ec);
-    const std::string path = sc->path;
-    ScriptVarsStamp& st = scriptVarsStamp_[(static_cast<std::uint64_t>(e.generation) << 32) | e.index];
     if (st.path == path && st.valid && st.time == mt && !ec) return w.get<ScriptVars>(e);
     std::string text;
     if (!readScript(project, path, text)) return w.get<ScriptVars>(e);
@@ -1440,6 +1460,7 @@ struct Editor {
     return sv;
   }
   struct ScriptVarsStamp { std::string path; fs::file_time_type time{}; bool valid = false; };
+  inspector_cache::IntervalGate scriptStatGate_;   // Q-210b: intervalo do stat de script
   std::unordered_map<std::uint64_t, ScriptVarsStamp> scriptVarsStamp_;   // ultima leitura do script por objeto
 
   // Prototype Binario (DOD): clona componentes diretamente em memoria (zero JSON serialize/parse).
@@ -1501,13 +1522,14 @@ struct Editor {
     applyScene2DProfile();
     // Exemplo minimo: um chao escuro (corpo rigido 2D estatico, massa 0) e um jogador quadrado (dinamico) que cai sobre ele.
     // Serve de ponto de partida: Play mostra a queda; o usuario troca ou apaga os dois.
-    const tool::Entity ground = makeSprite("Floor", 0.f, -3.f, 0.f);
-    scene.world().get<Transform>(ground)->scale[0] = 12.f;
-    if (auto* gs = scene.world().get<SpriteRenderer>(ground)) { gs->color[0] = gs->color[1] = gs->color[2] = 0.2f; }
-    { RigidBody2DComp gb; gb.mass = 0.f; scene.world().add<RigidBody2DComp>(ground, gb); }
-    const tool::Entity player = makeSprite("Player", 0.f, 2.f, 0.f);
-    if (auto* ps = scene.world().get<SpriteRenderer>(player)) { ps->color[0] = 0.2f; ps->color[1] = 0.5f; ps->color[2] = 0.95f; }
-    { RigidBody2DComp pb; pb.mass = 1.f; scene.world().add<RigidBody2DComp>(player, pb); }
+    for (const auto& sp : defaults2d::initialSprites()) {
+      const tool::Entity e = makeSprite(sp.name.c_str(), sp.x, sp.y, 0.f);
+      scene.world().get<Transform>(e)->scale[0] = sp.sx;
+      scene.world().get<Transform>(e)->scale[1] = sp.sy;
+      if (auto* sr = scene.world().get<SpriteRenderer>(e)) { for (int i = 0; i < 4; ++i) sr->color[i] = sp.color[i]; syncSpriteMesh(scene.world(), e); }
+      if (sp.name == "Floor") { RigidBody2DComp gb; gb.mass = 0.f; scene.world().add<RigidBody2DComp>(e, gb); }
+      if (sp.name == "Player") { RigidBody2DComp pb; pb.mass = 1.f; scene.world().add<RigidBody2DComp>(e, pb); }
+    }
     selected = {};
     ensureEntityManager();
   }
@@ -2338,7 +2360,8 @@ private:
     m.clearcoat = std::clamp(mr.clearcoat, 0.f, 1.f);
     m.transmission = std::clamp(mr.transmission, 0.f, 1.f);
     if (mr.blendMode == 1 && m.alphaCutoff <= 0.f) m.alphaCutoff = 0.5f;
-    if (mr.blendMode == 2 && m.opacity >= 0.999f) m.opacity = 0.5f;
+    m.opacity = defaults2d::blendOpacity(mr.blendMode, m.opacity, mr.shape == kSpriteShape);   // sprite mantem o alfa (Q-207e)
+    if (mr.shape == kSpriteShape) { m.alphaBlend = true; m.sortOrder = mr.sortOrder; }   // Q-213: passe transparente, alfa da imagem vale
     if (m.transmission > 0.01f && m.opacity >= 0.999f) m.opacity = 0.96f;
     if (ma) { applyMaterialAsset(m, *ma); m.shaderMode = material_asset::shaderModeOf(ma->shader); }
     if (const char* tex = textureOf(mr, ma); tex[0]) m.albedoMap = static_cast<decltype(m.albedoMap)>(memoLookup(memo.tex, tex, [&]() -> const void* { return lib.texture(tex); }));
@@ -2976,7 +2999,7 @@ private:
         scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform& tr) {
           if (cw.has<Inactive>(e) || hiddenInView(e)) return;
           const tool::Vec3 em = emissionOf(mr);
-          if (mr.opacity < 1.f || cw.has<PlanarMirrorComp>(e) || cw.has<MeshImportFix>(e) || (highlight && e == selected) || (mr.castShadow && shadowPasses) || em.x > 0.f || em.y > 0.f || em.z > 0.f) { gpuCpuList_.push_back(e); return; }
+          if (mr.opacity < 1.f || mr.shape == kSpriteShape || cw.has<PlanarMirrorComp>(e) || cw.has<MeshImportFix>(e) || (highlight && e == selected) || (mr.castShadow && shadowPasses) || em.x > 0.f || em.y > 0.f || em.z > 0.f) { gpuCpuList_.push_back(e); return; }
           tool::Mat4 wm = worldMat(e);
           float motion[4] = {0.f, 0.f, 0.f, 0.f};
           if (const MoverComp* mv = cw.get<MoverComp>(e)) {
@@ -3624,7 +3647,7 @@ public:
   // Chamado todo quadro com "o usuario esta no meio de uma interacao?" (mouse apertado, campo ativo, gizmo arrastando).
   void undoTick(bool interacting) {
     if (playing) { interactingPrev = false; return; }   // o Play altera a cena: nao entra no historico
-    if (interactingPrev && !interacting) undoStack.commit(captureState());
+    if (interactingPrev && !interacting && undoStack.commit(captureState())) requestViews();   // editou a cena: repinta (Q-206)
     interactingPrev = interacting;
   }
   void restoreState(const UndoState& st) {
@@ -3635,6 +3658,7 @@ public:
     }
     interactingPrev = false;
     undoStack.rebase(captureState());
+    requestViews();
   }
   bool undo() { if (playing) return false; undoStack.commit(captureState()); const UndoState* s = undoStack.undo(); if (!s) return false; restoreState(*s); statusLine = "Undo"; return true; }
   bool redo() { if (playing) return false; const UndoState* s = undoStack.redo(); if (!s) return false; restoreState(*s); statusLine = "Redo"; return true; }
@@ -3650,7 +3674,8 @@ public:
     scene.world().each<PhysicsComp>([&](tool::Entity, PhysicsComp&) { logic = true; });
     scene.world().each<ToolsComp>([&](tool::Entity, ToolsComp&) { logic = true; });
     scene.world().each<RigidBody2DComp>([&](tool::Entity, RigidBody2DComp&) { logic = true; });   // o corpo 2D move o Transform: Stop restaura
-    scene.world().each<SpawnerComp>([&](tool::Entity, SpawnerComp&) { logic = true; });   // o Stop precisa desfazer as esferas criadas
+    scene.world().each<SpawnerComp>([&](tool::Entity, SpawnerComp&) { logic = true; });
+    if (hasSpriteAnims()) logic = true;   // a animacao troca o recorte do sprite: o Stop precisa restaurar a cena   // o Stop precisa desfazer as esferas criadas
     if (logic) { /* snapshot abaixo cobre o bake */ }
     motionTeleport();   // o Play pode reposicionar tudo no primeiro quadro
     play.clear(); vars.clear(); uiEvents.clear();
@@ -3660,6 +3685,7 @@ public:
     applyInputMap();
     { tool::CpuPassScope cs(gpuDev.get(), "play:physics"); startPhysics(); }
     playSec = 0.0;
+    startSpriteAnims();
     playing = true; paused = false; stepOnce = false; sunRuntime = 0.f; objectInbox.clear(); narrPending.clear();
     updateListener();
     scene.world().each<AudioSource>([&](tool::Entity e, AudioSource& a) { if (a.playOnStart) playSource(e); });
@@ -3682,6 +3708,66 @@ public:
     mixer.stop(previewVoice);
     if (tool::SoundPtr s = lib.sound(rel)) { tool::PlayParams p; mixer.setBusVolume(tool::BusId::Master, 1.f); previewVoice = mixer.play(s, p); }
   }
+  // --- Animacao de sprites (Q-213) ---
+  // Asset do sprite (<imagem>.sprite.json) lido do projeto uma vez por Play; nullptr se nao existe ou nao le.
+  std::unordered_map<std::string, std::shared_ptr<sprite_anim::Asset>> spriteAssets_;
+  const sprite_anim::Asset* spriteAssetFor(const std::string& imageRel) {
+    if (imageRel.empty()) return nullptr;
+    auto it = spriteAssets_.find(imageRel);
+    if (it == spriteAssets_.end()) {
+      std::shared_ptr<sprite_anim::Asset> a;
+      std::string text;
+      if (readTextFile(project.resolve(imageRel + ".sprite.json"), text))
+        if (auto parsed = sprite_anim::parseAsset(text)) a = std::make_shared<sprite_anim::Asset>(std::move(*parsed));
+      it = spriteAssets_.emplace(imageRel, std::move(a)).first;
+    }
+    return it->second.get();
+  }
+  // Play: zera os reprodutores. So o que tem clipe e "tocar ao iniciar" anda; o resto fica parado no quadro da cena.
+  void startSpriteAnims() {
+    spriteAssets_.clear();
+    scene.world().each<SpriteRenderer>([&](tool::Entity, SpriteRenderer& s) { s.animTime = 0.f; s.animPlaying = s.animClip[0] && s.animPlayOnStart; });
+  }
+  bool hasSpriteAnims() {
+    bool any = false;
+    scene.world().eachRead<SpriteRenderer>([&](tool::Entity, const SpriteRenderer& s) { if (s.animClip[0]) any = true; });
+    return any;
+  }
+  // Cada quadro de Play: avanca o clipe e troca o retangulo de UV do sprite (refaz o MeshRenderer derivado).
+  void tickSpriteAnims(float dt) {
+    tool::World& w = scene.world();
+    std::vector<tool::Entity> todo;   // o MeshRenderer derivado e mexido depois da varredura, nunca dentro dela
+    w.eachRead<SpriteRenderer>([&](tool::Entity e, const SpriteRenderer& s) { if (s.animClip[0] && s.animPlaying && !w.has<Inactive>(e)) todo.push_back(e); });
+    for (tool::Entity e : todo) {
+      SpriteRenderer* s = w.get<SpriteRenderer>(e);
+      if (!s) continue;
+      const sprite_anim::Asset* a = spriteAssetFor(s->texturePath());
+      const sprite_anim::Clip* c = a ? sprite_anim::findClip(a->clips, s->animClip) : nullptr;
+      if (!c || c->frames.empty()) { s->animPlaying = false; continue; }
+      sprite_anim::Player p{s->animTime, true};
+      const sprite_anim::Sample smp = sprite_anim::advance(p, *c, dt, s->animSpeed);
+      s->animTime = p.time;
+      if (!p.playing) s->animPlaying = false;   // Once terminou: fica no ultimo quadro
+      float uv[4];
+      if (!sprite_anim::sliceUv(*a, c->frames[static_cast<std::size_t>(smp.frame)].slice, uv)) continue;
+      if (s->useUvRect && std::memcmp(s->uvRect, uv, sizeof uv) == 0) continue;
+      s->useUvRect = true;
+      std::memcpy(s->uvRect, uv, sizeof uv);
+      syncSpriteMesh(w, e);
+    }
+  }
+  // Troca a imagem do sprite selecionado (importar / usar asset). Zera o quadro e o recorte.
+  bool assignSpriteImage(const std::string& rel) {
+    tool::World& w = scene.world();
+    SpriteRenderer* s = w.alive(selected) ? w.get<SpriteRenderer>(selected) : nullptr;
+    if (!s) { statusLine = "Select an object with a sprite first"; return false; }
+    s->setTexturePath(rel);
+    s->sliceCols = s->sliceRows = 1; s->sliceIndex = 0; s->useUvRect = false;
+    syncSpriteMesh(w, selected);
+    spriteAssetImage.clear();   // o Sprite Editor relê recortes e clipes da imagem nova
+    statusLine = "Sprite image: " + rel;
+    return true;
+  }
   double playSec = 0.0;   // tempo de jogo desde o Play (soma dos dt): profiler.stats compara com o relogio
   void tick(double dt) {
     pollAudio();
@@ -3702,6 +3788,7 @@ public:
     catch (...) { tool::debug().report("TOOL-S009", tool::Severity::Error, "script system stopped after an internal error; the editor keeps running"); scriptHost.close(); }
     tickSpawners(static_cast<float>(dt));
     tickMovers(static_cast<float>(dt));
+    tickSpriteAnims(static_cast<float>(dt));
     { tool::CpuPassScope cs(gpuDev.get(), "tick:physics"); stepPlay(static_cast<float>(dt)); }
     updateListener();
   }

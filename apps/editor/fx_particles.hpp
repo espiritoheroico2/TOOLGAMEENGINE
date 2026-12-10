@@ -137,7 +137,12 @@ inline void Editor::updateFx(float dt) {
 
   bool anyEcsPlaying = false;
   fxUpdateBatch_.clear();
+  // Cena 2D (tipo da cena ou camera Principal ortografica 2D): particulas em modo automatico seguem (Q-207b).
+  bool scene2D = sceneInfo.twoD;
+  for (const tool::Entity c : principalCameras()) if (const auto* cc = cw.get<CameraComp>(c)) scene2D = scene2D || cc->ortho2D;
   w.eachRead<ParticleFxComp>([&](tool::Entity e, const ParticleFxComp& cpc) {
+    if (const bool want = defaults2d::particleMode2D(cpc.auto2D, cpc.mode2D, scene2D); want != cpc.mode2D)
+      if (ParticleFxComp* pm = w.get<ParticleFxComp>(e)) pm->mode2D = want;   // so escreve quando muda (escrever marca a cena)
     FxRuntime& rt = fxRt[e.index];
     if (rt.gen != e.generation) {
       if (rt.usingEcs && fxEcsWorld) fxEcsWorld->destroy(rt.ecsHandle);
@@ -320,15 +325,15 @@ inline void Editor::updateFx(float dt) {
 // ParticleTemp; a saida dá a cor (albedo) e a opacidade, que multiplica o alfa original. Grafo invalido = nao mexe em nada.
 // Limite: e um shader por particula (no vertice do quad), nao por pixel; o por pixel precisa do shader na GPU.
 inline void applyParticleGraph(std::vector<tool::particles::QuadInstance>& quads, const shader_graph::Graph& g) {
-  std::vector<std::string> errs;
-  if (!shader_graph::validate(g, errs)) return;
+  const shader_graph::Plan plan = shader_graph::makePlan(g);   // valida e ordena uma vez para todos os quads
+  if (!plan.ok) return;
   auto byte = [](float f) { return static_cast<tool::u32>(std::clamp(f, 0.f, 1.f) * 255.f + 0.5f); };
   for (tool::particles::QuadInstance& q : quads) {
     shader_graph::Context cx;
     cx.particleColor = {static_cast<float>(q.color & 0xffu) / 255.f, static_cast<float>((q.color >> 8) & 0xffu) / 255.f,
                         static_cast<float>((q.color >> 16) & 0xffu) / 255.f};
     cx.particleTemp = q.temp;
-    const shader_graph::Result r = shader_graph::evaluate(g, cx);
+    const shader_graph::Result r = shader_graph::evaluate(g, plan, cx);
     const float alpha = static_cast<float>((q.color >> 24) & 0xffu) / 255.f;
     q.color = byte(r.albedo[0]) | (byte(r.albedo[1]) << 8) | (byte(r.albedo[2]) << 16) | (byte(alpha * r.opacity) << 24);
   }

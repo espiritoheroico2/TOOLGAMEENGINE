@@ -402,6 +402,9 @@ inline void buildGrid2D(const tool::Camera& cam, const vm::Projection& proj, vie
   }
   axisSeg(proj, {0, 0, 0}, {1.e4f, 0, 0}, view::Rgba(230, 70, 70, 190), 1.6f, out);
   axisSeg(proj, {0, 0, 0}, {0, 1.e4f, 0}, view::Rgba(80, 220, 90, 190), 1.6f, out);
+  // Rotulos dos eixos: perto do alvo da camera, para ficarem sempre na tela (a origem pode estar fora dela).
+  labelAt(proj, {std::clamp(cam.target.x + h * 0.55f, -1.e4f, 1.e4f), 0.f, 0.f}, "X", view::Rgba(230, 90, 90, 255), out);
+  labelAt(proj, {0.f, std::clamp(cam.target.y + h * 0.40f, -1.e4f, 1.e4f), 0.f}, "Y", view::Rgba(100, 230, 110, 255), out);
 }
 
 // Circulo no plano XZ (24 lados).

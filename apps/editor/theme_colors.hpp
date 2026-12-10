@@ -5,6 +5,9 @@
 // cores fixas e so as molduras mudavam). Sem dependencia de SpriteUI, para o teste rodar sem janela.
 #include "sui_palette.hpp"
 
+#include <algorithm>
+#include <cmath>
+
 namespace editor::theme_colors {
 
 using palette::Rgb;
@@ -31,6 +34,22 @@ struct Colors {
 inline Rgb WithAlpha(Rgb c, float a) {
   c.a = a;
   return c;
+}
+
+// Luminancia relativa (WCAG) de uma cor sRGB e razao de contraste entre duas cores (1..21).
+inline float Luminance(const Rgb& c) {
+  auto lin = [](float v) { return v <= 0.03928f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+  return 0.2126f * lin(c.r) + 0.7152f * lin(c.g) + 0.0722f * lin(c.b);
+}
+inline float Contrast(const Rgb& a, const Rgb& b) {
+  const float la = Luminance(a), lb = Luminance(b);
+  return (std::max(la, lb) + 0.05f) / (std::min(la, lb) + 0.05f);
+}
+
+// Puxa `fg` para `toward` (em passos) ate o contraste com `bg` chegar a `minRatio`; sem ajuste se ja cumpre.
+inline Rgb EnsureContrast(Rgb fg, const Rgb& bg, const Rgb& toward, float minRatio) {
+  for (int i = 0; i < 12 && Contrast(fg, bg) < minRatio; ++i) fg = palette::mixRgb(fg, toward, 0.25f);
+  return fg;
 }
 
 // Deriva todas as cores da paleta `p` misturando painel, superficie, texto e destaque em proporcoes fixas.
@@ -60,8 +79,12 @@ inline Colors From(const palette::Palette& p) {
   c.headerDragging = palette::mixRgb(p.surface, p.accent, 0.28f);
   c.borderDragging = p.accent;
   c.hairline = palette::mixRgb(p.panel, p.text, 0.14f);   // = texto a ~14% sobre o painel, opaco (a moldura nao mistura com o fundo)
-  c.toggleOn = palette::mixRgb(p.surface, p.text, 0.16f);
-  c.toggleOnText = palette::mixRgb(p.accent, p.text, 0.22f);
+  {   // Ligado: degrau de superficie NEUTRO (sem o tom azul do tema) e texto do destaque com contraste >= 4.5:1.
+    const Rgb step = palette::mixRgb(p.surface, p.text, 0.16f);
+    const float l = 0.2126f * step.r + 0.7152f * step.g + 0.0722f * step.b;
+    c.toggleOn = palette::mixRgb(step, Rgb{l, l, l, 1.f}, 0.65f);
+    c.toggleOnText = EnsureContrast(palette::mixRgb(p.accent, p.text, 0.30f), c.toggleOn, p.text, 4.5f);
+  }
   c.keycapBg = palette::mixRgb(p.panel, p.text, 0.07f);
   c.keycapText = p.textDim;
   c.helpBubble = palette::mixRgb(p.panel, p.text, 0.14f);

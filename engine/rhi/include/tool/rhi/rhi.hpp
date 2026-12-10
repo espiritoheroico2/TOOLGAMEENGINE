@@ -302,7 +302,7 @@ public:
   // Le a textura para a CPU como RGBA8, esperando a GPU. rgba recebe os pixels; w e h, as dimensoes.
   // Devolve false em falha.
   virtual bool readTexture(TextureId, std::vector<u8>&, u32&, u32&) { return false; }
-  // Le uma textura RG16F para a CPU como floats (x, y por pixel, w*h*2 valores, com sinal), esperando a GPU. So para testes.
+  // Le uma textura RG16F (w*h*2 floats) ou RGBA16F (w*h*4) para a CPU como floats com sinal, esperando a GPU. So para testes e dump do RT (Q-199).
   virtual bool readTextureRg16f(TextureId, std::vector<float>&, u32&, u32&) { return false; }
   // Leitura sem esperar a GPU (para o editor): copia o alvo para um slot e devolve o quadro mais recente que a GPU
   // ja terminou. Retorna 1 = `rgba` recebeu um quadro novo (w, h preenchidos); 0 = ainda nao ha quadro novo, `rgba`

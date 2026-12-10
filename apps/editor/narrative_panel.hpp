@@ -15,6 +15,7 @@
 #include "framed_window.hpp"
 #include "i18n.hpp"
 #include "narrative_model.hpp"
+#include "node_layout.hpp"
 #include "pointer_capture.hpp"
 #include "sui_panel.hpp"
 #include "spriteui_host.hpp"
@@ -174,7 +175,7 @@ public:
     std::vector<SR::UIRenderItem> items;
     std::uint64_t paint = 1;
     const float bottom = body.y + body.h, top = body.y;
-    items.push_back(sui::Canvas::solidItem(body.x, body.y, body.w, body.h, theme_.panel, 0.f, owner, kBodyClip, paint++));
+    sui::Canvas::appendBody(items, body.x, body.y, body.w, body.h, theme_.panel, 0.f, owner, kBodyClip, paint);
     canvas_.appendItems(items, body.x, body.y, 0.f, top, bottom, owner, kBodyClip, paint);
     graphCanvas_.appendItems(items, body.x, body.y, 0.f, top, bottom, owner, kGraphClip, paint);
 
@@ -262,6 +263,7 @@ private:
     // Grafo (centro).
     graphBox_ = {kLeftW, kToolbarH + 22.f, std::max(10.f, W - kLeftW - kRightW), std::max(10.f, H - kToolbarH - 30.f)};
     graphCanvas_.addSolid(graphBox_.x, graphBox_.y, graphBox_.w, graphBox_.h, theme_.surface, 0.1f, 0.f);
+    if (seenEpoch_ != model_.loadEpoch()) { seenEpoch_ = model_.loadEpoch(); tidyAndFit(); }   // grafo novo/aberto
     drawGrid();
     hits_.push_back({graphBox_, Hit::Canvas, "", 0, ""});
     drawNodes();
@@ -439,7 +441,7 @@ private:
       const float nf = std::max(8.f, kFontSize * zoom_);
       graphCanvas_.addText(b.x + kGripW * zoom_, b.y + 4.f * zoom_, pinned ? "Scene: " + nd["label"].asString() : type + " [" + id + "]", nf,
                            theme_.text, std::max(10.f, b.w - (kGripW + 6.f) * zoom_));
-      graphCanvas_.addText(b.x + 6.f * zoom_, b.y + titleH + 4.f * zoom_, detailOf(nd), nf, theme_.textDim, std::max(10.f, b.w - 12.f * zoom_));
+      graphCanvas_.addText(b.x + 8.f * zoom_, b.y + titleH + 8.f * zoom_, detailOf(nd), nf, theme_.textDim, std::max(10.f, b.w - 12.f * zoom_));
 
       hits_.push_back({b, Hit::Node, id, i, ""});
       // Toda a barra de titulo arrasta o no (evita precisar acertar so nos 18 px dos pontinhos).
@@ -574,7 +576,7 @@ private:
     if (menu_) {
       for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
         if (it->kind == Hit::MenuItem && it->box.contains(x, y)) {
-          const SU::Vec2 g = graphPoint(menuAt_.x, menuAt_.y);
+          const SU::Vec2 g = freeNodeSpot(graphPoint(menuAt_.x, menuAt_.y));
           const int idx = model_.addNode(it->key, g.x, g.y);
           if (idx >= 0) selectNode(static_cast<std::size_t>(idx));
           closeMenu();
@@ -723,7 +725,7 @@ private:
       if (key == SDLK_RETURN || key == SDLK_KP_ENTER) {
         const std::vector<std::string> types = filteredTypes();
         if (!types.empty()) {
-          const SU::Vec2 g = graphPoint(menuAt_.x, menuAt_.y);
+          const SU::Vec2 g = freeNodeSpot(graphPoint(menuAt_.x, menuAt_.y));
           const int idx = model_.addNode(types.front(), g.x, g.y);
           if (idx >= 0) selectNode(static_cast<std::size_t>(idx));
         }
@@ -842,6 +844,45 @@ private:
     const float nx = static_cast<float>(nd["x"].asNumber(40.0)), ny = static_cast<float>(nd["y"].asNumber(40.0));
     return {graphBox_.x + pan_.x + nx * zoom_, graphBox_.y + pan_.y + ny * zoom_, kNodeW * zoom_, kNodeH * zoom_};
   }
+  // Itens do auto-layout a partir do JSON: "placed" so se o no tem x e y gravados.
+  std::vector<node_layout::Item> layoutItems(std::vector<node_layout::Edge>* edges = nullptr) const {
+    std::vector<node_layout::Item> v;
+    const tool::Json* nodes = const_cast<NarrativeModel&>(model_).nodeList();
+    if (!nodes) return v;
+    for (const auto& nd : nodes->items())
+      v.push_back({{static_cast<float>(nd["x"].asNumber(40.0)), static_cast<float>(nd["y"].asNumber(40.0)), kNodeW, kNodeH},
+                   nd.has("x") && nd.has("y")});
+    if (edges) {
+      const tool::Json* links = const_cast<NarrativeModel&>(model_).linkList();
+      if (links)
+        for (const auto& l : links->items()) {
+          const int a = NarrativeModel::findNode(*nodes, l["from"].asString()), b = NarrativeModel::findNode(*nodes, l["to"].asString());
+          if (a >= 0 && b >= 0) edges->push_back({a, b});
+        }
+    }
+    return v;
+  }
+
+  // Posicao livre (canto do no) perto do ponto pedido: novo no nunca cai em cima de outro.
+  SU::Vec2 freeNodeSpot(SU::Vec2 want) const {
+    const node_layout::Rect r = node_layout::freeSpot(layoutItems(), kNodeW, kNodeH, want.x + kNodeW * 0.5f, want.y + kNodeH * 0.5f);
+    return {r.x, r.y};
+  }
+
+  // Ao carregar: arruma nos sem posicao ou sobrepostos (grava x/y) e enquadra tudo na vista.
+  void tidyAndFit() {
+    std::vector<node_layout::Edge> edges;
+    auto items = layoutItems(&edges);
+    node_layout::autoLayout(items, edges);
+    for (std::size_t i = 0; i < items.size(); ++i) {
+      model_.setNodeNumber(i, "x", items[i].r.x);
+      model_.setNodeNumber(i, "y", items[i].r.y);
+    }
+    const auto f = node_layout::fitView(items, graphBox_.w, graphBox_.h, 24.f, 0.35f, 1.f);
+    zoom_ = f.zoom;
+    pan_ = {f.panX, f.panY};
+  }
+
   SU::Vec2 graphPoint(float x, float y) const { return {(x - graphBox_.x - pan_.x) / zoom_, (y - graphBox_.y - pan_.y) / zoom_}; }
 
   void applyZoom(float factor) {
@@ -891,9 +932,35 @@ private:
     std::snprintf(buf, sizeof buf, "%g", v);
     return buf;
   }
+  // Resumo de uma linha do conteudo do no (acao, gatilho, texto), para o no nao ficar uma caixa vazia.
   static std::string detailOf(const tool::Json& nd) {
-    const std::string joined = nd["var"].asString() + nd["event"].asString() + nd["name"].asString() + nd["object"].asString() + nd["slot"].asString();
-    return joined.size() > 26 ? joined.substr(0, 25) + "~" : joined;
+    auto f = [&nd](const char* k) -> std::string {
+      const tool::Json& v = nd[k];
+      return v.isNumber() ? v.dump() : v.asString();
+    };
+    const std::string t = f("type");
+    std::string r;
+    if (t == "set") r = f("var") + " = " + f("value");
+    else if (t == "add") r = f("var") + " += " + f("value");
+    else if (t == "damage") r = (f("var").empty() ? "hp" : f("var")) + " -= " + (f("amount").empty() ? "10" : f("amount"));
+    else if (t == "emit" || t == "trigger" || t == "collision") r = f("event");
+    else if (t == "onvar" || t == "timer") r = f("var") + (f("seconds").empty() ? "" : f("seconds") + " s");
+    else if (t == "compare") r = f("var") + " " + f("op") + " " + f("value");
+    else if (t == "action") r = f("name") + (f("arg").empty() ? "" : ": " + f("arg"));
+    else if (t == "dialogue") r = f("speaker") + ": " + f("text");
+    else if (t == "ui") r = f("element") + " = " + f("text");
+    else if (t == "material") r = f("object") + " -> " + f("material");
+    else if (t == "move") r = f("dx") + ", " + f("dy") + ", " + f("dz");
+    else if (t == "audio") r = f("clip");
+    else if (t == "particle") r = f("preset");
+    else if (t == "camera") r = f("target");
+    else if (t == "quest") r = f("quest") + " " + f("state");
+    else if (t == "input") r = f("key").empty() ? f("input") : f("key");
+    else if (t == "delay" || t == "loop") r = f("seconds").empty() ? f("count") : f("seconds") + " s";
+    else if (t == "create" || t == "spawn" || t == "destroy") r = f("object");
+    if (r.empty() || r.find_first_not_of(" =:-+<>,") == std::string::npos) r = f("var") + f("event") + f("name") + f("object") + f("slot");
+    if (r.empty()) r = "(empty)";
+    return r.size() > 34 ? r.substr(0, 33) + "~" : r;
   }
   static void popUtf8(std::string& s) {
     if (s.empty()) return;
@@ -921,6 +988,7 @@ private:
   sui::Box graphBox_{};
   SU::Vec2 pan_{0.f, 0.f};
   float zoom_ = 1.f;
+  unsigned seenEpoch_ = ~0u;   // epoca do grafo ja arrumada
   bool midPan_ = false;
   std::vector<HitItem> hits_;
   struct Curve {

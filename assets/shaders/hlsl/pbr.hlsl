@@ -243,6 +243,7 @@ float4 PSMain(VSOut i) : SV_Target {
   float transmission = float((packedInfo >> 12u) & 127u) / 127.0f;
   bool objSsp = (packedInfo & (1u << 21u)) != 0u;
   bool matNearest = (packedInfo & (1u << 22u)) != 0u;
+  bool texAlphaBlend = (packedInfo & (1u << 23u)) != 0u;   // sprite: o alfa da textura entra no alfa de saida
   uint matFilter = matNearest ? 0u : i.texFilter;
   if (hasTex) {
     float4 tex = SampleMat(AlbedoMap, uv, duv1, duv2, matFilter);
@@ -335,6 +336,7 @@ float4 PSMain(VSOut i) : SV_Target {
   }
   // Camadas misturaveis estilo Blender Principled BSDF: Clearcoat (verniz) + Transmission (vidro/refracao) combinaveis com qualquer shaderMode.
   float outAlpha = i.baseColor.a;
+  if (texAlphaBlend) outAlpha *= texA;   // texel transparente some (so o passe transparente liga este bit)
   if (clearcoat > 0.004f) {
     float3 sunL = Globals.hasSun != 0u ? -SunLight.direction : normalize(float3(0.4, 0.8, 0.3));
     float3 sunC = Globals.hasSun != 0u ? SunLight.color * SunLight.intensity : float3(1.0, 1.0, 1.0);

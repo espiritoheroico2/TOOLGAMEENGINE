@@ -81,6 +81,59 @@ int main() {
   CHECK(cache.get(paths[5], tmp.string(), up) == -1);
   fs::remove_all(tmp, ec);
 
+  // Q-210c: miniatura de imagem (fitImage): proporcao mantida, centralizada, fundo xadrez nas faixas vazias.
+  {
+    tool::Texture wide;   // 256x128 vermelha opaca
+    wide.w = 256; wide.h = 128;
+    wide.rgba.assign(256u * 128u * 4u, 0u);
+    for (std::size_t i = 0; i < wide.rgba.size(); i += 4) { wide.rgba[i] = 255; wide.rgba[i + 3] = 255; }
+    const std::vector<std::uint8_t> t = mp::fitImage(wide);
+    CHECK(t.size() == static_cast<std::size_t>(mp::kSize) * mp::kSize * 4);
+    const auto at = [&](int x, int y) { return &t[(static_cast<std::size_t>(y) * mp::kSize + static_cast<std::size_t>(x)) * 4u]; };
+    CHECK(at(64, 64)[0] == 255 && at(64, 64)[1] == 0 && at(64, 64)[3] == 255);   // centro: a imagem
+    CHECK(at(64, 5)[0] == at(64, 5)[1] && at(64, 5)[3] == 255);                  // faixa de cima: cinza do fundo, nao vermelho
+    CHECK(at(2, 64)[0] == 255);                                                  // largura inteira usada (imagem 2:1)
+    tool::Texture bad;   // vazia: gera so o fundo, sem travar
+    CHECK(mp::fitImage(bad).size() == static_cast<std::size_t>(mp::kSize) * mp::kSize * 4);
+  }
+
+  // Q-210c: cache de imagens no mesmo atlas: orcamento proprio, falha lembrada, slots compartilhados com materiais.
+  {
+    mp::ThumbCache cache;
+    int loads = 0;
+    cache.setTextureLoader([&](const std::string& path, tool::Texture& out) {
+      ++loads;
+      if (path.find("ruim") != std::string::npos) return false;
+      out.w = out.h = 4;
+      out.rgba.assign(4u * 4u * 4u, 200u);
+      return true;
+    });
+    int uploads = 0;
+    std::vector<int> slots;
+    const mp::Uploader up = [&](int slot, const std::uint8_t*) { ++uploads; slots.push_back(slot); };
+    cache.beginFrame(0.0);
+    int ready = 0;
+    for (int i = 0; i < 5; ++i) ready += cache.getImage("a" + std::to_string(i) + ".png", up) >= 0 ? 1 : 0;
+    CHECK(uploads == mp::kMaxImagesPerFrame && ready == mp::kMaxImagesPerFrame);   // placeholder (-1) para o resto
+    cache.beginFrame(0.016);
+    for (int i = 0; i < 5; ++i) cache.getImage("a" + std::to_string(i) + ".png", up);
+    CHECK(uploads == 2 * mp::kMaxImagesPerFrame);                                   // o resto sai nos quadros seguintes
+    const int before = loads;
+    cache.beginFrame(0.033);
+    CHECK(cache.getImage("ruim.png", up) == -1);
+    cache.beginFrame(0.05);
+    CHECK(cache.getImage("ruim.png", up) == -1 && loads == before + 1);       // falha nao e tentada de novo
+    // LRU: mais imagens que slots nao estoura o atlas; os slots ficam dentro da grade.
+    for (int f = 0; f < 80; ++f) {
+      cache.beginFrame(1.0 + f * 0.016);
+      for (int k = 0; k < mp::kMaxImagesPerFrame; ++k) cache.getImage("lru" + std::to_string(f * 2 + k) + ".png", up);
+    }
+    bool inGrid = true;
+    for (int s : slots) inGrid = inGrid && s >= 0 && s < mp::kSlots;
+    CHECK(inGrid);
+    CHECK(cache.size() <= static_cast<std::size_t>(mp::kSlots) * 2 + 8);            // entradas sem slot nao crescem sem limite
+  }
+
   std::printf("%d verificacoes, %d falhas\n", run, failed);
   return failed ? 1 : 0;
 }

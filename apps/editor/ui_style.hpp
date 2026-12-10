@@ -1,7 +1,7 @@
 #pragma once
 // Estilo da interface que o usuario escolhe em Configuracoes > Appearance: raio dos botoes, raio das janelas e escala
 // do texto. Sao valores globais, lidos a cada quadro pelas molduras e pelos paineis SpriteUI. Os padroes sao o visual
-// de antes (raio 3 nos botoes, 6 nas janelas, texto 100%). Persistidos em editor_settings.json.
+// de antes (raio 6 nos botoes, 8 nas janelas, texto 100%). Persistidos em editor_settings.json.
 #include "settings_model.hpp"
 
 namespace editor::ui_style {
@@ -10,8 +10,10 @@ namespace editor::ui_style {
   static float value = 6.f;
   return value;
 }
+// Raio padrao unico das janelas (px): ui_style, settings_model, leitura do arquivo e Settings usam este valor.
+inline constexpr float kDefaultWindowRadius = 8.f;
 [[nodiscard]] inline float& windowRadius() {
-  static float value = 10.f;
+  static float value = kDefaultWindowRadius;
   return value;
 }
 // Escala que a SpriteUI le a cada quadro: texto do usuario x escala da interface (UI scale). Atualizada por refreshScale().

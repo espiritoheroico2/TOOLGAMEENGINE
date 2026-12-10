@@ -1,0 +1,2 @@
+# Q-204 nos sem sobreposicao: abrir um grafo Narrative/Shader Graph com nos empilhados em (40,40): sao arrumados em colunas
+# e a vista enquadra tudo; novo no (botao direito > tipo, ou Enter na busca) cai em lugar livre.

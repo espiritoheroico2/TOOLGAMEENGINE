@@ -62,6 +62,7 @@ int main() {
     const tc::Colors c = tc::From(editor::palette::kPresets[i]);
     const std::string n = std::to_string(i);
     Check(Differ(c.toggleOn, c.accent) && Differ(c.toggleOn, c.btnOn), "toggleOn nao e o destaque cheio (" + n + ")");
+    Check(tc::Contrast(c.toggleOnText, c.toggleOn) >= 4.5f, "texto do ligado tem contraste >= 4.5:1 (" + n + ")");
     Check(Differ(c.toggleOn, c.btn), "toggleOn se distingue do botao parado (" + n + ")");
     Check(Differ(c.hairline, c.panel) && Differ(c.hairline, c.text), "hairline fica entre painel e texto (" + n + ")");
     Check(Differ(c.good, c.warn) && Differ(c.warn, c.bad) && Differ(c.good, c.bad), "semaforo com tres cores (" + n + ")");

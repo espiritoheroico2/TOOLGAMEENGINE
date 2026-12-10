@@ -62,18 +62,19 @@ using editor::scenes_model::NameMode;
 struct Theme {
   static constexpr float kPanelWidth = 680.f;
   // Q-198: tudo na grade de 4 px; dentro de um grupo (botoes da barra) 4, entre grupos (linhas do painel) 8.
-  static constexpr float kPadding = 16.f;
+  static constexpr float kPadding = 12.f;
   static constexpr float kGap = 8.f;              // entre grupos (linhas do painel)
   static constexpr float kGapIn = 4.f;            // dentro de um grupo (botoes da mesma barra)
   static constexpr float kLabelHeight = 20.f;
   static constexpr float kFieldHeight = 32.f;
   static constexpr float kButtonHeight = editor::ui_type::kBarH;
   static constexpr float kButtonWidth = 96.f;     // largura unica dos botoes da barra (nao esticam: todos iguais)
-  static constexpr float kButtonMaxWidth = 96.f;
   static constexpr float kEditButtonWidth = 96.f;   // Confirmar e Cancelar, ao lado do campo de nome
   static constexpr float kAssignWidth = 120.f;      // Assign asset, na linha do titulo dos assets
   static constexpr float kRowHeight = editor::ui_type::kRow;   // mesma linha da Hierarchy e do Assets
-  static constexpr std::size_t kMaxRows = 6;      // cenas visiveis (o resto rola depois)
+  static constexpr std::size_t kMaxRows = 6;      // cenas visiveis na janela solta (o resto rola depois); acoplada, a lista preenche
+  static constexpr std::size_t kPoolRows = 48;    // Q-211: linhas criadas; so as que cabem na lista ficam visiveis
+  static constexpr std::size_t kMinRows = 3;      // a lista nunca fica menor que isto (a janela rola abaixo disso)
   static constexpr std::size_t kMaxAssets = 4;    // assets visiveis
   static constexpr float kRemoveWidth = 28.f;
   static constexpr float kAssetNameWidth = 596.f;
@@ -87,12 +88,14 @@ struct Theme {
   static constexpr float kGearSize = 18.f;    // lado do icone de engrenagem ao lado do nome da cena
   static constexpr float kPopupWidth = 380.f; // largura da janelinha de config da cena
   static constexpr std::size_t kPopupMaxPresets = 5;  // configs visiveis na janelinha (alem de "Padrao do jogo")
-  // Filhos do painel: rotulo, barra de botoes, linha do campo de nome (com Confirmar e Cancelar), status, lista de
-  // cenas, linha do titulo dos assets (com Assign) e os assets.
+  // Filhos do painel: barra do nome (com Rename), barra de acoes, linha do campo de nome (com Confirmar e Cancelar),
+  // status, lista de cenas, linha do titulo dos assets (com Assign) e os assets.
   static constexpr std::size_t kChildren = 6 + kMaxAssets;
-  static constexpr float kPanelHeight =
-      2.f * kPadding + 2.f * kLabelHeight + 3.f * kButtonHeight +
-      static_cast<float>(kMaxRows + kMaxAssets) * kRowHeight + static_cast<float>(kChildren - 1) * kGap;
+  static constexpr float kFixedHeight =   // tudo que nao e lista, mais os intervalos
+      2.f * kPadding + 4.f * kButtonHeight + kLabelHeight + static_cast<float>(kMaxAssets) * kRowHeight +
+      static_cast<float>(kChildren - 1) * kGap;
+  static constexpr float kPanelHeight = kFixedHeight + static_cast<float>(kMaxRows) * kRowHeight;   // janela solta
+  static constexpr float kMinPanelHeight = kFixedHeight + static_cast<float>(kMinRows) * kRowHeight;
 };
 
 using Colors = editor::file_panel_colors::Colors;
@@ -180,8 +183,13 @@ class View {
     else listBar_.pointerMove(in.pointerX, in.pointerY, listScroll_);
     scroll_ = std::clamp(scroll_, 0.f, std::max(0.f, naturalH_ - content.size.y));
     listScroll_ = ui_scrollbar::clampScroll(listScroll_, listContentH(), listViewH());
-    setPanelSize(content.size.x);   // altura natural: a barra de botoes quebra conforme a largura; o excesso rola
-    tree_.Layout({{content.position.x, content.position.y - scroll_}, content.size});
+    syncEditRow();
+    // Q-211: o painel tem a altura da janela (nunca menos que o minimo: abaixo disso rola) e a lista leva a sobra.
+    // Layout() arruma a raiz no retangulo dado (ignora a altura medida): passar a altura do painel, nao a da janela.
+    const float panelH = std::max(content.size.y, Theme::kMinPanelHeight);
+    setPanelSize(content.size.x, panelH);
+    tree_.Layout({{content.position.x, content.position.y - scroll_}, {content.size.x, panelH}});
+    viewRows_ = std::clamp(static_cast<std::size_t>(std::max(0.f, std::floor(nodeRect(listBox_).size.y / Theme::kRowHeight))), std::size_t{1}, Theme::kPoolRows);
     naturalH_ = rectOf(panelHandle_).size.y;
     bar_.layout({content.position.x + content.size.x - ui_scrollbar::kWidth, content.position.y, ui_scrollbar::kWidth, content.size.y},
                 naturalH_, content.size.y);
@@ -216,6 +224,9 @@ class View {
       break;
     }
     hovered_ = router_.GetState().hoveredEntity;
+    // O clique pode ter aberto/fechado criar/renomear/apagar: Confirmar e Cancelar ganham (ou perdem) largura ja agora, e o
+    // layout e refeito, para o proximo clique achar o botao mesmo sem um quadro ocioso no meio (Q-198).
+    if (syncEditRow()) tree_.Layout({{content.position.x, content.position.y - scroll_}, {content.size.x, panelH}});
 
     for (auto& item : scene.renderItems) {
       if (const auto* visual = bridge_.GetVisual(item.handle)) {
@@ -296,6 +307,7 @@ class View {
   [[nodiscard]] const SW::WindowFrameMetrics& frameMetrics() const { return frame_.metrics(); }
   [[nodiscard]] SU::UIHandle rowHandle(std::size_t i) const { return rows_h_[i]; }
   [[nodiscard]] SU::UIHandle listHandle() const { return listBox_; }
+  [[nodiscard]] SU::UIHandle barHandle() const { return label_; }   // barra com o nome da cena atual
   [[nodiscard]] std::size_t firstVisibleRow() const { return listFirst_; }   // indice (na lista ordenada) da primeira linha visivel
   [[nodiscard]] float listScroll() const { return listScroll_; }
   [[nodiscard]] SU::UIHandle assetRemoveHandle(std::size_t i) const { return assetRemove_[i]; }
@@ -440,7 +452,7 @@ class View {
 
     gearHover_ = kNone;
     if (!frame_.minimized() && !popup_) {
-      for (std::size_t i = 0; i < Theme::kMaxRows; ++i) {
+      for (std::size_t i = 0; i < viewRows_; ++i) {
         if (listFirst_ + i >= rows_.size()) break;
         const SU::Rect g = gearRect(i);
         if (!inside(content_, {g.position.x + g.size.x * 0.5f, g.position.y + g.size.y * 0.5f})) continue;   // linha rolada para fora
@@ -517,15 +529,17 @@ class View {
     panel.gap = Theme::kGap;
     panelHandle_ = tree_.Create({}, panel);
 
-    label_ = tree_.Create(panelHandle_, labelStyle(Theme::kLabelHeight));
-    // Barra de botoes: uma linha, todos com a mesma altura (quebra de linha so quando a janela estreita).
-    toolbar = tree_.Create(panelHandle_, wrapRowStyle());
-    new_ = tree_.Create(toolbar, buttonStyle(Theme::kButtonWidth));
-    open_ = tree_.Create(toolbar, buttonStyle(Theme::kButtonWidth));
-    rename_ = tree_.Create(toolbar, buttonStyle(Theme::kButtonWidth));
-    delete_ = tree_.Create(toolbar, buttonStyle(Theme::kButtonWidth));
-    save_ = tree_.Create(toolbar, buttonStyle(Theme::kButtonWidth));
-    reload_ = tree_.Create(toolbar, buttonStyle(Theme::kButtonWidth));
+    // Barra do nome: a cena atual e o Rename logo ao lado (o renomear em linha usa a linha do campo de nome abaixo).
+    barRowH_ = tree_.Create(panelHandle_, rowStyle(Theme::kButtonHeight));
+    label_ = tree_.Create(barRowH_, assetNameStyle(Theme::kButtonHeight));
+    rename_ = tree_.Create(barRowH_, fixedButtonStyle(Theme::kButtonWidth));
+    // Acoes numa linha so (New, Open, Save, Delete, Reload): os botoes dividem a largura igualmente.
+    toolbar = tree_.Create(panelHandle_, rowStyle(Theme::kButtonHeight));
+    new_ = tree_.Create(toolbar, shareButtonStyle());
+    open_ = tree_.Create(toolbar, shareButtonStyle());
+    save_ = tree_.Create(toolbar, shareButtonStyle());
+    delete_ = tree_.Create(toolbar, shareButtonStyle());
+    reload_ = tree_.Create(toolbar, shareButtonStyle());
 
     // Campo de nome com Confirmar e Cancelar na mesma linha.
     editRow = tree_.Create(panelHandle_, rowStyle(Theme::kButtonHeight));
@@ -534,12 +548,13 @@ class View {
     cancel_ = tree_.Create(editRow, fixedButtonStyle(Theme::kEditButtonWidth));
     status_ = tree_.Create(panelHandle_, labelStyle(Theme::kLabelHeight));
 
-    // Lista de cenas: altura fixa (kMaxRows linhas); o excesso rola pela barra da lista.
-    SU::FlexItem listStyle = rowStyle(static_cast<float>(Theme::kMaxRows) * Theme::kRowHeight);
+    // Lista de cenas: leva toda a altura que sobra na janela (grow); o excesso rola pela barra da lista.
+    SU::FlexItem listStyle = rowStyle(0.f);
+    listStyle.grow = 1.f;
     listStyle.direction = SU::LayoutDirection::Column;
     listStyle.gap = 0.f;   // linhas coladas: o espaco entre elas e a propria altura fixa
     listBox_ = tree_.Create(panelHandle_, listStyle);
-    for (std::size_t i = 0; i < Theme::kMaxRows; ++i) rows_h_[i] = tree_.Create(listBox_, labelStyle(Theme::kRowHeight));
+    for (std::size_t i = 0; i < Theme::kPoolRows; ++i) rows_h_[i] = tree_.Create(listBox_, labelStyle(Theme::kRowHeight));
 
     assetsHead = tree_.Create(panelHandle_, rowStyle(Theme::kButtonHeight));
     assetsLabel_ = tree_.Create(assetsHead, assetNameStyle(Theme::kButtonHeight));
@@ -566,13 +581,12 @@ class View {
     s.shrink = 0.f;
     return s;
   }
-  // Estilo de botao com largura fixa e altura padrao.
-  static SU::FlexItem buttonStyle(float width) {
+  // Botao que divide a linha com os irmaos: largura base 0 + grow 1 (todos iguais, a linha toda preenchida).
+  static SU::FlexItem shareButtonStyle() {
     SU::FlexItem s;
-    s.width = {SU::SizeMode::Fixed, width};
+    s.width = {SU::SizeMode::Fixed, 0.f};
+    s.grow = 1.f;
     s.height = {SU::SizeMode::Fixed, Theme::kButtonHeight};
-    s.grow = 0.f;                                   // Q-198: largura unica (antes esticava e dava botoes desiguais ao quebrar a linha)
-    s.maxSize = {Theme::kButtonMaxWidth, std::numeric_limits<float>::infinity()};
     s.shrink = 0.f;
     return s;
   }
@@ -626,13 +640,29 @@ class View {
     return s;
   }
 
+  // Q-198: o "orfao cortado" ("Cli...") era o campo de nome espremido pelos 2 botoes Confirmar/Cancelar mesmo
+  // escondidos. Sem criar/renomear/apagar em curso eles ocupam largura 0 e o campo usa a linha toda.
+  bool syncEditRow() {
+    bool changed = false;
+    const float want = model_.mode == NameMode::None ? 0.f : Theme::kEditButtonWidth;
+    for (const SU::UIHandle h : {confirm_, cancel_}) {
+      const auto* el = tree_.Get(h);
+      if (!el || el->node.style.width.value == want) continue;
+      SU::FlexItem style = el->node.style;
+      style.width.value = want;
+      tree_.SetStyle(h, style);
+      changed = true;
+    }
+    return changed;
+  }
+
   // Ajusta a largura do painel (altura do conteudo vem do layout).
-  void setPanelSize(float width) {
+  void setPanelSize(float width, float height) {
     auto* el = tree_.Get(panelHandle_);
     if (!el) return;
     SU::FlexItem style = el->node.style;
     style.width.value = width;
-    style.height = {SU::SizeMode::Auto, 0.f};
+    style.height = {SU::SizeMode::Fixed, height};
     tree_.SetStyle(panelHandle_, style);
   }
 
@@ -661,7 +691,7 @@ class View {
   }
   // Altura do conteudo da lista (todas as cenas) e da area visivel (kMaxRows linhas), para a barra da lista.
   float listContentH() const { return static_cast<float>(rows_.size()) * Theme::kRowHeight; }
-  static float listViewH() { return static_cast<float>(Theme::kMaxRows) * Theme::kRowHeight; }
+  float listViewH() const { return static_cast<float>(viewRows_) * Theme::kRowHeight; }
 
   // ---------- Visuais, clique e foco ----------
   // Botao: cor normal, de hover ou apagada; so clica quando habilitado (interactable).
@@ -703,23 +733,27 @@ class View {
       gv.interactable = false;
       gv.clipOverflow = false;
       gv.zOrder = -0.5f;
-      for (const SU::UIHandle g : {toolbarH_, editRowH_, listBox_, assetsHeadH_, assetRow_[0], assetRow_[1], assetRow_[2], assetRow_[3]})
+      for (const SU::UIHandle g : {barRowH_, toolbarH_, editRowH_, listBox_, assetsHeadH_, assetRow_[0], assetRow_[1], assetRow_[2], assetRow_[3]})
         bridge_.SetVisual(g, gv);
       SU::ElementVisual lv = gv;   // rotulos so de texto
       lv.zOrder = 0.f;
-      for (const SU::UIHandle l : {label_, status_, assetsLabel_}) bridge_.SetVisual(l, lv);
+      for (const SU::UIHandle l : {status_, assetsLabel_}) bridge_.SetVisual(l, lv);
+      SU::ElementVisual nv = lv;   // barra do nome: campo so de leitura, mesmo tom dos campos
+      nv.tintPremultipliedLinear = colors_.field;
+      bridge_.SetVisual(label_, nv);
     }
     const SM::Actions acts = SM::ActionsFor(model_.selected, model_.current);
     const bool confirming = model_.mode != NameMode::None;
-    for (std::size_t i = 0; i < Theme::kMaxRows; ++i) {
+    for (std::size_t i = 0; i < Theme::kPoolRows; ++i) {
       const std::size_t ri = listFirst_ + i;
-      const bool has = ri < rows_.size();
+      const bool has = ri < rows_.size() && i < viewRows_;   // linhas do pool alem da lista: invisiveis e sem clique
       SU::ElementVisual v;
       v.interactable = has;
       v.clipOverflow = false;
       v.zOrder = 0.f;
       // Selecionada: destaque da selecao; passar o mouse: tom de campo em foco; resto: campo.
-      v.tintPremultipliedLinear = has && rows_[ri].name == model_.selected ? colors_.rowSelected
+      v.tintPremultipliedLinear = i >= viewRows_                          ? ClearTint()
+                                  : has && rows_[ri].name == model_.selected ? colors_.rowSelected
                                   : has && hovered_ == rows_h_[i]          ? colors_.fieldFocus
                                                                            : colors_.field;
       bridge_.SetVisual(rows_h_[i], v);
@@ -773,7 +807,7 @@ class View {
     // Outro clique tira o foco do campo, mas com criar/renomear em curso o campo continua aberto: o foco volta ao clicar nele.
     model_.nameFocus = false;
 
-    for (std::size_t i = 0; i < Theme::kMaxRows; ++i) {
+    for (std::size_t i = 0; i < viewRows_; ++i) {
       if (event.target != rows_h_[i]) continue;
       const std::size_t ri = listFirst_ + i;
       if (ri < rows_.size() && model_.mode == NameMode::None) {   // com criar/renomear/apagar em curso a selecao fica
@@ -983,7 +1017,7 @@ class View {
     auto button = [&](SU::UIHandle h, const std::string& label) {
       if ((h == confirm_ || h == cancel_) && model_.mode == NameMode::None) return;   // escondidos sem acao em curso
       const SU::Rect r = nodeRect(h);
-      const Shaped s = shapeFit(label, Theme::kFontSize, r.size.x - 2.f * Theme::kGap);
+      const Shaped s = shapeFit(label, Theme::kFontSize, r.size.x - 2.f * Theme::kGapIn);   // margem curta: 5 botoes dividem a linha
       if (s.utf8 != label) editor::tooltip::overflow().add(r.position.x, r.position.y, r.size.x, r.size.y, label);   // cortado: dica
       text(h, s, {r.position.x + (r.size.x - s.layout.size.x) * 0.5f, r.position.y + (r.size.y - s.layout.lineHeight) * 0.5f},
            isEnabled(h) ? colors_.text : colors_.textDim, 0.9f);
@@ -996,14 +1030,14 @@ class View {
       text(h, s, {r.position.x + Theme::kFieldInset, r.position.y + (r.size.y - s.layout.lineHeight) * 0.5f}, color, 0.9f);
     };
 
-    line(label_, T("Current scene: ") + (model_.current.empty() ? T("(none)") : model_.current), colors_.textDim);
+    line(label_, model_.current.empty() ? T("(none)") : model_.current, colors_.text, Theme::kLabelSize + 2.f);
 
-    button(new_, T("New scene..."));
+    button(rename_, T("Rename"));
+    button(new_, T("New"));
     button(open_, T("Open"));
-    button(rename_, T("Rename..."));
+    button(save_, T("Save"));
     button(delete_, T("Delete"));
-    button(save_, T("Save scene"));
-    button(reload_, T("Reload list"));
+    button(reload_, T("Reload"));
     button(assign_, T("Assign asset"));
     button(confirm_, model_.mode == NameMode::New      ? T("Create scene")
                      : model_.mode == NameMode::Rename ? T("Rename scene")
@@ -1013,7 +1047,7 @@ class View {
 
     // Lista de cenas: nome e "(open)" na cena atual (em cor de destaque); o texto nunca passa da barra da lista.
     const float barReserve = listBar_.visible() ? ui_scrollbar::kWidth + 4.f : 0.f;
-    for (std::size_t i = 0; i < Theme::kMaxRows; ++i) {
+    for (std::size_t i = 0; i < viewRows_; ++i) {
       const std::size_t ri = listFirst_ + i;
       if (ri >= rows_.size()) break;
       // Reserva tambem o espaco da engrenagem (a direita do nome) para o texto nao passar por baixo dela.
@@ -1037,7 +1071,7 @@ class View {
       auto hole = editor::window_help_icon::BuildCircleItems(panelHandle_, {{cx - hd * 0.5f, cy - hd * 0.5f}, {hd, hd}}, bg, 0.9f, paint);
       out.insert(out.end(), hole.begin(), hole.end());
     };
-    for (std::size_t i = 0; i < Theme::kMaxRows; ++i) {
+    for (std::size_t i = 0; i < viewRows_; ++i) {
       const std::size_t ri = listFirst_ + i;
       if (ri >= rows_.size()) break;
       const SU::Rect g = gearRect(i);
@@ -1063,6 +1097,7 @@ class View {
       const std::string shown = placeholder ? (model_.mode == NameMode::None ? T("Click New scene... or Rename...") : T("Scene name"))
                                             : model_.name;
       const Shaped fs = shapeFit(shown, Theme::kFontSize, fr.size.x - 2.f * Theme::kFieldInset - 4.f);
+      if (fs.utf8 != shown) editor::tooltip::overflow().add(fr.position.x, fr.position.y, fr.size.x, fr.size.y, shown);   // cortado: dica
       const SU::Vec2 origin{fr.position.x + Theme::kFieldInset, fr.position.y + (fr.size.y - fs.layout.lineHeight) * 0.5f};
       if (model_.nameFocus && fs.utf8 == shown) {   // sem caret quando o texto foi cortado com "..."
         const std::uint32_t offset = placeholder ? 0u : static_cast<std::uint32_t>(model_.name.size());
@@ -1130,7 +1165,7 @@ class View {
   SU::Input::UIEventRouter router_;
   SR::RenderExtractor extractor_;
 
-  SU::UIHandle toolbarH_{}, editRowH_{}, assetsHeadH_{};
+  SU::UIHandle toolbarH_{}, editRowH_{}, assetsHeadH_{}, barRowH_{};
   SU::UIHandle panelHandle_{}, label_{}, save_{}, new_{}, reload_{}, open_{}, rename_{}, delete_{}, assign_{};
   SU::Rect content_{};        // area visivel do conteudo (abaixo do cabecalho)
   ui_scrollbar::Scrollbar bar_;
@@ -1138,11 +1173,12 @@ class View {
   SU::UIHandle listBox_{};
   float listScroll_ = 0.f;            // deslocamento da lista em pixels (linhas inteiras no desenho)
   std::size_t listFirst_ = 0;         // primeira cena visivel
+  std::size_t viewRows_ = Theme::kMaxRows;   // linhas que cabem na lista neste quadro (a lista preenche a janela)
   bool enterPending_ = false;         // Enter apertado: confirma o nome no proximo quadro
   float scroll_ = 0.f;        // deslocamento vertical do painel (roda do mouse)
   float naturalH_ = 0.f;      // altura natural do painel no ultimo quadro
   SU::UIHandle nameField_{}, confirm_{}, cancel_{}, assetsLabel_{}, status_{};
-  SU::UIHandle rows_h_[Theme::kMaxRows]{};
+  SU::UIHandle rows_h_[Theme::kPoolRows]{};
   SU::UIHandle assetRow_[Theme::kMaxAssets]{}, assetName_[Theme::kMaxAssets]{}, assetRemove_[Theme::kMaxAssets]{};
   SU::UIHandle hovered_{};
   std::vector<SM::Row> rows_;

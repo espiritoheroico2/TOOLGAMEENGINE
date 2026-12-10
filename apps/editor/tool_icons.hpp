@@ -62,6 +62,9 @@ enum class Icon : unsigned char {
   Export,      // bandeja inferior + seta apontando para fora
   ChevronUp,   // seta limpa para cima (expandir)
   ChevronDown, // seta limpa para baixo (recolher)
+  Line,        // segmento diagonal com nos nas pontas (ferramenta Linha)
+  RectShape,   // retangulo vazado (ferramenta Retangulo)
+  Import,      // bandeja inferior + seta entrando (importar imagem)
 };
 
 // Desenha um contorno retangular com quatro segmentos nitidos.
@@ -370,6 +373,22 @@ inline void drawIcon(view::ShapeList& out, Icon kind, const sui::Box& box, view:
     case Icon::ChevronDown:
       out.line(P(-0.68f, -0.28f), P(0, 0.38f), th * 1.25f, col);
       out.line(P(0, 0.38f), P(0.68f, -0.28f), th * 1.25f, col);
+      break;
+    case Icon::Line:
+      out.line(P(-0.72f, 0.72f), P(0.72f, -0.72f), th * 1.3f, col);
+      out.rectFilled(P(-0.9f, 0.54f), P(-0.54f, 0.9f), col, 1.f);
+      out.rectFilled(P(0.54f, -0.9f), P(0.9f, -0.54f), col, 1.f);
+      break;
+    case Icon::RectShape:
+      strokeRect(out, P(-0.8f, -0.6f), P(0.8f, 0.6f), th * 1.3f, col);
+      break;
+    case Icon::Import:
+      out.line(P(-0.88f, 0.22f), P(-0.88f, 0.88f), th * 1.1f, col);
+      out.line(P(-0.88f, 0.88f), P(0.88f, 0.88f), th * 1.1f, col);
+      out.line(P(0.88f, 0.88f), P(0.88f, 0.22f), th * 1.1f, col);
+      out.line(P(0, -0.88f), P(0, 0.45f), th * 1.2f, col);
+      out.line(P(0, 0.45f), P(-0.42f, 0.0f), th * 1.15f, col);
+      out.line(P(0, 0.45f), P(0.42f, 0.0f), th * 1.15f, col);
       break;
   }
 }

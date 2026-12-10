@@ -10,6 +10,8 @@ namespace {
 using editor::statusbar::Info;
 using editor::statusbar::StatusBarModel;
 using editor::statusbar::Tone;
+using editor::statusbar::Dot;
+using editor::statusbar::DotForFps;
 
 int run = 0;
 int failed = 0;

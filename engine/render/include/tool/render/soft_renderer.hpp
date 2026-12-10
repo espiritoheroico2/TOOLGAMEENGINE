@@ -211,6 +211,9 @@ struct Material { Vec3 albedo{0.8f, 0.8f, 0.8f}; f32 roughness = 0.5f; f32 metal
   f32 clearcoat = 0.f;                     // 0..1: verniz especular dieletrico estilo Blender Principled BSDF
   f32 transmission = 0.f;                  // 0..1: transmissao/vidro com reflexo Fresnel estilo Blender Principled BSDF
   bool sspEnabled = false;                 // true: aplica Subsurface Prismatic (curva de 3 tons) neste objeto
+  bool alphaBlend = false;                 // true: vai para o passe transparente e o alfa da textura multiplica a opacidade (sprites)
+  i32 sortOrder = 0;                       // so com alphaBlend: ordem de desenho entre sprites (maior = na frente)
+  bool transparent() const { return opacity < 1.f || alphaBlend; }
 };
 
 // Camera: posicao, alvo, FOV vertical em radianos e planos de corte. Ortografica usa orthoHeight.

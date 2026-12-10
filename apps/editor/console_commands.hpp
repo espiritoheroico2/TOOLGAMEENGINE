@@ -17,6 +17,7 @@
 #include "console_server.hpp"
 #include "console_settings.hpp"
 #include "perf_stats.hpp"
+#include "rt_dump.hpp"
 #include "tool/core/log.hpp"
 #include "tool/core/parallel.hpp"
 
@@ -245,13 +246,14 @@ class ConsoleHost {
   // ---- loop principal (uma vez por quadro, depois do ed.prof.beginFrame)
   void tick() {
     // Orbit e bench precisam de imagem nova a cada quadro: sem isto a Scene/Game reaproveitam a textura (viewsIdle) e nada e medido.
-    if (orbit_.active || bench_.active || sweep_.active || soak_.active) ed_.idleFrames = 0;
+    if (orbit_.active || bench_.active || sweep_.active || soak_.active || rtDump_.active) ed_.idleFrames = 0;
     stepScript();
     stepOrbit();
     stepBench();
     stepSweep();
     stepSoak();
     stepExport();
+    stepRtDump();
     restoreCameraIfStopped();
     serverEvents();
     exec_.beginFrame();
@@ -260,7 +262,7 @@ class ConsoleHost {
   }
 
   [[nodiscard]] bool busy() const {
-    return exec_.busy() || orbit_.active || bench_.active || sweep_.active || soak_.active || exportActive_;
+    return exec_.busy() || orbit_.active || bench_.active || sweep_.active || soak_.active || exportActive_ || rtDump_.active;
   }
 
   console_cmd::Registry& registry() { return reg_; }
@@ -739,6 +741,51 @@ class ConsoleHost {
     }
   }
 
+  // ---------------------------------------------------------------- rt.dump (Q-199)
+  // Uma captura por quadro: stepRtDump consome a do quadro anterior e arma a do proximo (o GpuRenderer so muda o passe de RT armado).
+  struct RtDumpJob {
+    bool active = false;
+    std::string dir;
+    unsigned frames = 256, taken = 0, wait = 0;   // taken: capturas feitas (0 = a ruidosa; 1..frames = a referencia)
+    std::vector<float> noisy, sum;
+  };
+  RtDumpJob rtDump_;
+
+  void rtDumpFinish(const console_cmd::Result& r) {
+    rtDump_ = RtDumpJob{};
+    ed_.gpu.rtDump() = tool::GpuRenderer::RtDumpCap{};   // solta os vetores grandes e desarma
+    exec_.resolveKey("rtdump", r);
+  }
+
+  void stepRtDump() {
+    if (!rtDump_.active) return;
+    auto& j = rtDump_;
+    auto& c = ed_.gpu.rtDump();
+    if (c.fail) { rtDumpFinish(console_cmd::fail("error", "rt.dump: leitura da GPU falhou (backend sem readBuffer/readTexture?)")); return; }
+    if (c.ready) {
+      c.ready = false; j.wait = 0;
+      if (j.taken == 0) { j.noisy = c.giao; j.sum.assign(c.giao.size(), 0.f); }
+      else {
+        if (c.giao.size() != j.sum.size()) { rtDumpFinish(console_cmd::fail("error", "rt.dump: a resolucao do RT mudou durante a captura")); return; }
+        for (size_t i = 0; i < j.sum.size(); ++i) j.sum[i] += c.giao[i];
+      }
+      if (++j.taken > j.frames) {
+        for (float& v : j.sum) v /= static_cast<float>(j.frames);
+        const std::string err = rt_dump::write(j.dir, c, j.noisy, j.sum, j.frames, ed_.sceneInfo.name);
+        if (!err.empty()) { rtDumpFinish(console_cmd::fail("error", "rt.dump: " + err)); return; }
+        const std::string msg = "rt.dump: " + std::to_string(c.w) + "x" + std::to_string(c.h) + " " + (c.lp ? "lightprism" : "dxr") + ", ref " + std::to_string(j.frames) + " quadros em " + j.dir;
+        rtDumpFinish(console_cmd::okText(msg, "{\"dir\":" + console_detail::q(j.dir) + ",\"width\":" + std::to_string(c.w) + ",\"height\":" + std::to_string(c.h) + ",\"frames\":" + std::to_string(j.frames) + "}"));
+        return;
+      }
+    } else if (c.armed) {
+      if (++j.wait > 120) { rtDumpFinish(console_cmd::fail("no_rt", "rt.dump: nenhum passe de RT com GI/AO rodou (ligue feature rt.gi ou rt.ao e rtBackend 1 ou 2)")); return; }
+      return;
+    }
+    // Arma a proxima: a ruidosa usa uma semente fora da faixa da referencia (1..frames), para nao se repetir nela.
+    c.armed = true; c.ready = false; c.wantAux = j.taken == 0;
+    c.seed = j.taken == 0 ? 100001u : j.taken;
+  }
+
   // ---------------------------------------------------------------- profiler.export (mesmo arquivo do botao Exportar)
   void stepExport() {
     if (!exportActive_) return;
@@ -1160,6 +1207,24 @@ inline void ConsoleHost::registerCommands() {
       ed_.requestFrame();   // o proximo quadro troca de caminho e reenvia a BVH
     }
     return okText(std::string("rt.flat = ") + (ed_.rtFlat_ ? "on" : "off"), std::string("{\"rtFlat\":") + (ed_.rtFlat_ ? "true" : "false") + ",\"rtTwoLevel\":" + (ed_.gpu.lightPrismTwoLevel() ? "true" : "false") + "}");
+  }});
+
+  // Dataset do denoiser neural (Q-199): camera parada; grava GI/AO de 1 quadro, referencia de N quadros, bilateral atual e GBuf.
+  reg_.add(Command{"rt.dump", "rt", "dir [frames=256]: grava um par de treino do denoiser do RT (GI/AO de 1 quadro, referencia de N quadros, bilateral, profundidade, normal, cor) na resolucao do RT; camera parada", Perm::Edit,
+                   {Arg{"dir", true, "pasta de saida (criada se faltar)"}, Arg{"frames", false, "quadros da referencia, 1..4096 (padrao 256)"}},
+                   [this](const Parsed& p) -> Result {
+    const std::string* d = arg(p, {"dir", "frames"}, "dir");
+    if (!d || d->empty()) return fail("bad_arg", "uso: rt.dump <pasta> [quadros]");
+    long long n = 256;
+    if (const std::string* s = arg(p, {"dir", "frames"}, "frames")) if (!parseInt(*s, n) || n < 1 || n > 4096) return fail("bad_arg", "frames: inteiro de 1 a 4096");
+    if (rtDump_.active) return fail("busy", "rt.dump ja em andamento");
+    rtDump_ = RtDumpJob{};
+    rtDump_.active = true; rtDump_.dir = *d; rtDump_.frames = static_cast<unsigned>(n);
+    ed_.gpu.rtDump() = tool::GpuRenderer::RtDumpCap{};
+    ed_.requestFrame();
+    Result r = okText("rt.dump: capturando " + std::to_string(n) + " quadros", "null");
+    r.deferKey = "rtdump";
+    return r;
   }});
 
   reg_.add(Command{"sys.info", "sys", "nucleos logicos/fisicos, afinidade, prioridade, threads do job system e API grafica", Perm::Read, {},

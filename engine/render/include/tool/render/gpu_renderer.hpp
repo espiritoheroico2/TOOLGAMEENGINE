@@ -1353,7 +1353,7 @@ public:
     if (!open_) return;
     GpuMesh& g = upload(m);
     if (g.index.isNull()) return;
-    const u32 drawIdx = mat.opacity < 1.f ? ~0u : static_cast<u32>(draws_.size());
+    const u32 drawIdx = mat.transparent() ? ~0u : static_cast<u32>(draws_.size());
     addDraw(makeDraw(&g, world, mat));
     if (s.on && mirrorReady_ && mirrors_.size() < kMaxMirrors) mirrors_.push_back({&g, world, s, drawIdx});
   }
@@ -1394,7 +1394,7 @@ public:
     GpuMesh& g = upload(m);
     if (g.index.isNull()) return;
     const Draw tmpl = makeDraw(&g, Mat4{}, base);
-    std::vector<Draw>& q = base.opacity < 1.f ? tdraws_ : draws_;
+    std::vector<Draw>& q = base.transparent() ? tdraws_ : draws_;
     q.reserve(q.size() + n);
     for (std::size_t i = 0; i < n; ++i) {
       Draw d = tmpl;
@@ -2229,7 +2229,13 @@ public:
       GpuZoneScope gpuZone(dev_, "transparent");
       const Vec3 eye = cam_.eye;
       auto dist2 = [&](const Draw& d) { const Vec3 p = d.world.transformPoint({0, 0, 0}); const Vec3 q = p - eye; return dot(q, q); };
-      std::sort(tdraws_.begin(), tdraws_.end(), [&](const Draw& a, const Draw& b) { return dist2(a) > dist2(b); });
+      // Sprites (alphaBlend) por ultimo e por `sortOrder`; o resto, do mais longe ao mais perto.
+      // shortcut: sprite vs vidro 3D fica sempre "sprite na frente"; ordem total simples, trocar por camadas se precisar misturar.
+      std::sort(tdraws_.begin(), tdraws_.end(), [&](const Draw& a, const Draw& b) {
+        if (a.mat.alphaBlend != b.mat.alphaBlend) return b.mat.alphaBlend;
+        if (a.mat.alphaBlend && a.mat.sortOrder != b.mat.sortOrder) return a.mat.sortOrder < b.mat.sortOrder;
+        return dist2(a) > dist2(b);
+      });
       transparentItemsScratch_.clear();
       transparentItemsScratch_.reserve(tdraws_.size());
       for (const Draw& d : tdraws_) {
@@ -2507,6 +2513,21 @@ public:
   // so para teste/medicao do ruido bruto). rtAccumHistoryUsed(): o ultimo passe de acumulacao usou historia (falso no 1o quadro e apos reset).
   void setRtTemporalAlpha(f32 a) { rtTemporalAlpha_ = std::clamp(a, 0.02f, 1.f); }
   bool rtAccumHistoryUsed() const { return rtAccumUsed_; }
+  // Q-199: captura do dataset do denoiser. Com armed = true, o proximo passe de RT com GI/AO (da vista pedida) roda SEM acumulacao
+  // temporal e com a semente `seed`, e entrega o GI/AO bruto de 1 quadro (+ GBuf e cor pre-RT se wantAux). Parado, nada muda.
+  struct RtDumpCap {
+    bool armed = false, ready = false, fail = false, wantAux = false;
+    u32 seed = 0;
+    int view = -1;                    // -1 = qualquer vista; depois do 1o quadro o comando fixa a vista
+    u32 w = 0, h = 0, fullW = 0, fullH = 0;
+    bool lp = false;
+    std::vector<f32> giao;            // w*h*4: rgb = GI somado, a = fator de AO (RtPixelOut.giAo)
+    std::vector<f32> depth, normal, base, mat;   // w*h*{1,3,3,2}: profundidade de view, normal view-space, cor lit pre-RT, rough/metal
+    f32 eye[3]{}, right[3]{}, up[3]{}, fwd[3]{}, proj[2]{};
+    f32 denoiseStrength = 0.f; bool denoiseOn = false;
+    std::string settings;             // trecho JSON com as configuracoes de RT
+  };
+  RtDumpCap& rtDump() { return rtDump_; }
   // Vista que vai desenhar neste quadro (0 = Scene, 1 = Game): cada uma guarda o proprio viewProj anterior. Chamar antes de begin().
   void setMotionView(int vi) { mvView_ = std::clamp(vi, 0, kMvViews - 1); }
   // Esquece o quadro anterior de todas as vistas (troca de cena, corte de camera conhecido): o proximo quadro sai com velocidade zero.
@@ -2928,7 +2949,8 @@ private:
     }
     // Acumulacao temporal (passo 6a): so para o que tem ruido por quadro (GI, AO, sombra local, penumbra do sol do Light Prism), com a
     // velocidade deste quadro pronta. Sem ela a semente do ruido fica fixa (0): variar a semente sem acumular so faria cintilar.
-    const bool accumOn = rtTemporal_ && rtAccumReady_ && (flags & 30u) != 0u && !motionTexture().isNull();
+    const bool dumpCap = rtDump_.armed && (flags & 30u) != 0u && (rtDump_.view < 0 || rtDump_.view == mvView_);   // Q-199: 1 quadro bruto, sem historia
+    const bool accumOn = rtTemporal_ && rtAccumReady_ && (flags & 30u) != 0u && !motionTexture().isNull() && !dumpCap;
     const Mat4 projNoRev = cam_.projection(static_cast<f32>(w_), static_cast<f32>(h_), false);
     RtReflCB cb{};
     for (int k = 0; k < 3; ++k) {
@@ -2959,7 +2981,7 @@ private:
     // Numero de emissores para a amostragem direta. Se for 0, o shader mantem a emissao por acerto.
     cb.budgetParams[2] = static_cast<f32>(lpEmCount_);
     // Semente por quadro (w): 1..64 so com acumulacao; o shader soma 5.588 * w ao pixel nas sementes de GI/AO/emissor (Ign de quadro).
-    cb.budgetParams[3] = accumOn ? static_cast<f32>(1u + static_cast<u32>(frame_ % 64u)) : 0.f;
+    cb.budgetParams[3] = dumpCap ? static_cast<f32>(rtDump_.seed) : (accumOn ? static_cast<f32>(1u + static_cast<u32>(frame_ % 64u)) : 0.f);
     rtDxrNee_ = !useLightPrism && rtGiDirect_ && lpEmCount_ > 0 && (flags & 2u) != 0u && !lpEmBuf_.isNull();
     dev_->updateBuffer(rtReflCb_, &cb, sizeof cb);
     auto cl = dev_->beginCommands();
@@ -3003,6 +3025,54 @@ private:
     cl->setVertexBuffer(fsVb_); cl->setIndexBuffer(fsIb_);
     recordDraw(*cl, render::RenderPassId::Ssr, 3, 1);
     cl->end(); dev_->submit(*cl);
+    if (dumpCap) rtDumpCapture(cb, rtW, rtH, srcTex, useLightPrism);
+  }
+
+  // Q-199: le para a CPU o GI/AO bruto deste passe (e, se pedido, GBuf e cor pre-RT amostrados na resolucao do RT). Leitura sincrona:
+  // so roda no comando rt.dump, nunca no uso normal.
+  void rtDumpCapture(const RtReflCB& cb, u32 rtW, u32 rtH, rhi::TextureId srcTex, bool useLightPrism) {
+    RtDumpCap& d = rtDump_;
+    d.armed = false;
+    const size_t n = static_cast<size_t>(rtW) * rtH;
+    std::vector<u8> raw;
+    if (!dev_->readBuffer(rtReflBuf_, raw) || raw.size() < n * sizeof(RtPixelOut)) { d.fail = true; return; }
+    d.view = mvView_; d.w = rtW; d.h = rtH; d.fullW = w_; d.fullH = h_; d.lp = useLightPrism;
+    d.giao.resize(n * 4);
+    const RtPixelOut* po = reinterpret_cast<const RtPixelOut*>(raw.data());
+    for (size_t i = 0; i < n; ++i) for (int c = 0; c < 4; ++c) d.giao[i * 4 + c] = po[i].giAo[c];
+    if (d.wantAux) {
+      std::vector<f32> gb, col; u32 gw = 0, gh = 0, cw = 0, ch = 0;
+      const bool okG = dev_->readTextureRg16f(gbuf_, gb, gw, gh) && gw == w_ && gh == h_;
+      const bool okC = dev_->readTextureRg16f(srcTex, col, cw, ch) && cw == w_ && ch == h_;
+      if (!okG) { d.fail = true; return; }
+      d.depth.assign(n, 0.f); d.normal.assign(n * 3, 0.f); d.base.assign(n * 3, 0.f); d.mat.assign(n * 2, 0.f);
+      for (u32 y = 0; y < rtH; ++y) for (u32 x = 0; x < rtW; ++x) {
+        // mesmo pixel cheio que o shader amostra para este pixel do RT
+        const u32 fx = std::min(static_cast<u32>((x + 0.5f) * (static_cast<f32>(w_) / rtW)), w_ - 1u);
+        const u32 fy = std::min(static_cast<u32>((y + 0.5f) * (static_cast<f32>(h_) / rtH)), h_ - 1u);
+        const f32* g = &gb[(static_cast<size_t>(fy) * w_ + fx) * 4];
+        const size_t i = static_cast<size_t>(y) * rtW + x;
+        if (g[3] <= 0.f) continue;   // ceu: tudo zero
+        d.depth[i] = g[3];
+        f32 ex = g[0] * 2.f - 1.f, ey = g[1] * 2.f - 1.f, ez = 1.f - std::fabs(ex) - std::fabs(ey);   // OctDecode do shader
+        if (ez < 0.f) { const f32 ox = (1.f - std::fabs(ey)) * (ex >= 0.f ? 1.f : -1.f), oy = (1.f - std::fabs(ex)) * (ey >= 0.f ? 1.f : -1.f); ex = ox; ey = oy; }
+        const f32 inv = 1.f / std::max(1e-8f, std::sqrt(ex * ex + ey * ey + ez * ez));
+        d.normal[i * 3] = ex * inv; d.normal[i * 3 + 1] = ey * inv; d.normal[i * 3 + 2] = ez * inv;
+        const u32 zb = static_cast<u32>(g[2] + 0.5f);
+        d.mat[i * 2] = static_cast<f32>(zb & 15u) / 15.f; d.mat[i * 2 + 1] = static_cast<f32>((zb >> 4) & 3u) / 3.f;
+        if (okC) for (int c = 0; c < 3; ++c) d.base[i * 3 + c] = col[(static_cast<size_t>(fy) * w_ + fx) * 4 + c];
+      }
+    }
+    for (int k = 0; k < 3; ++k) { d.right[k] = cb.right[k]; d.up[k] = cb.up[k]; d.fwd[k] = cb.fwd[k]; }
+    d.eye[0] = cam_.eye.x; d.eye[1] = cam_.eye.y; d.eye[2] = cam_.eye.z;
+    d.proj[0] = cb.right[3]; d.proj[1] = cb.up[3];
+    d.denoiseOn = rtDenoise_; d.denoiseStrength = rtDenoiseStrength_;
+    d.settings = "{\"rtBackend\":" + std::to_string(rtBackend_) + ",\"rtScale\":" + std::to_string(rtScale_) + ",\"rtAoRays\":" + std::to_string(rtAoRays_) +
+                 ",\"rtGiRays\":" + std::to_string(rtGiRays_) + ",\"rtAoRadius\":" + std::to_string(rtAoRadius_) + ",\"rtGiDist\":" + std::to_string(rtGiDist_) +
+                 ",\"rtGiDirect\":" + (rtGiDirect_ ? "true" : "false") + ",\"rtDenoise\":" + (rtDenoise_ ? "true" : "false") +
+                 ",\"rtDenoiseStrength\":" + std::to_string(rtDenoiseStrength_) + ",\"rtFlags\":" + std::to_string(static_cast<u32>(cb.eye[3])) +
+                 ",\"emitters\":" + std::to_string(lpEmCount_) + "}";
+    d.ready = true;
   }
 
   // Grava o dispatch de rt_accum.hlsl na lista do RT (mesma lista: o buffer do RT passa de UAV a SRV com a transicao dentro dela).
@@ -4031,6 +4101,7 @@ private:
   bool rtAoSkipped_ = false, rtViewActive_ = true;
   u32 rtDispatchCount_ = 0;
   f32 rtTemporalAlpha_ = 0.1f;
+  RtDumpCap rtDump_;
   // Acumulacao temporal do RT: cbuffer igual a rt_accum.hlsl e a historia por vista (Scene/Game): saida acumulada e metadados
   // (profundidade, contagem, gbuf.xy) em ping-pong. Reset: ver recordRtAccum.
   struct RtAccumCB { f32 sizeParams[4]; f32 accumParams[4]; };
@@ -4386,7 +4457,7 @@ private:
     // forca do normal map + alpha cutoff empacotados em fogParams.w.
     inst.pad = d.mat.uvTiling[0];
     inst.texInfo[0] = d.tw; inst.texInfo[1] = d.th;
-    inst.texInfo[2] = render::packShaderInfo(d.tw > 0.f, d.mat.shaderMode, d.mat.clearcoat, d.mat.transmission, 3u, d.mat.sspEnabled, d.mat.textureNearest);
+    inst.texInfo[2] = render::packShaderInfo(d.tw > 0.f, d.mat.shaderMode, d.mat.clearcoat, d.mat.transmission, 3u, d.mat.sspEnabled, d.mat.textureNearest, d.mat.alphaBlend);
     inst.texInfo[3] = d.mat.uvTiling[1];
     inst.emissive[0] = d.mat.emissive.x; inst.emissive[1] = d.mat.emissive.y; inst.emissive[2] = d.mat.emissive.z;
     inst.emissive[3] = d.mat.uvOffset[0];
@@ -4827,7 +4898,7 @@ private:
   void addDraw(Draw&& d) {
     // Chave de movimento: objeto + ordem da peca (modelo com partes desenha varias vezes com a mesma chave). Sem consumidor fica 0 (sem custo).
     if (mvKeyOn_ && mvKey_ && !d.shadowOnly) d.mkey = mvKey_ * 1024u + std::min(mvKeyOrd_++, 1023u);
-    (d.mat.opacity < 1.f ? tdraws_ : draws_).push_back(std::move(d));
+    (d.mat.transparent() ? tdraws_ : draws_).push_back(std::move(d));
   }
   rhi::PipelineId transPipe_;
   rhi::PipelineId pipeDs_, transPipeDs_;   // variantes sem cull (material dupla face); nulas = cai no pipeline normal

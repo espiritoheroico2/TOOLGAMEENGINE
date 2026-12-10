@@ -413,7 +413,7 @@ inline void Editor::emSyncScene() {
       const tool::Vec3 em3 = mat.emissive;
       const bool emissive = em3.x > 0.f || em3.y > 0.f || em3.z > 0.f;
       meshId = emr.registerMesh(*mesh);
-      if (meshId != tool::render::kEmNone && mat.opacity >= 1.f && !emissive && tool::render::isAffineFinite(w)) state = 1;
+      if (meshId != tool::render::kEmNone && mat.opacity >= 1.f && !mat.alphaBlend && !emissive && tool::render::isAffineFinite(w)) state = 1;
     }
     en.casts = 0;
     if (state == 1) {

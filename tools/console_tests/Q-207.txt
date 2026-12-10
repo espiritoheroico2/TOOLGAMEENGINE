@@ -1,0 +1,7 @@
+# Q-207 (2D). Copia do projeto com "projectMode":"2d" no project.json e Scenes/ vazio:
+#   ToolEditor.exe --project <copia> --api d3d12 --console-server
+# Esperado: Hierarchy com Main Camera, Floor, Player, Block A, Block B, Coin (so 2D, sem Ground/Cube/Particles 3D).
+# Grid ligado mostra os eixos com os rotulos X e Y. Inspector do Player: Rotation X/Y cinza + "Unlock X/Y rotation".
+# Sprite com imagem: colocar "texture":"Assets/Textures/<img>.png" no sprite da cena e reabrir; a imagem aparece com
+# opacidade cheia. (sprite_1.png de teste e 100% transparente: aparece preta, nao e bug de textura.)
+# Particulas: "Auto 2D/3D" liga segue a cena; marcar "2D mode" a mao desliga o automatico.

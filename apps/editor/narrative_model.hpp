@@ -47,6 +47,7 @@ public:
     graph_ = *tool::Json::parse(R"({"version":1,"variables":{"hp":{"type":"number","value":100}},"nodes":[],"links":[]})");
     path_.clear();
     status_.clear();
+    ++loadEpoch_;
     ensureSceneBlock();
   }
 
@@ -70,6 +71,7 @@ public:
     graph_ = *j;
     path_ = path;
     status_ = "opened: " + path;
+    ++loadEpoch_;
     ensureSceneBlock();
     return true;
   }
@@ -101,6 +103,8 @@ public:
 
   [[nodiscard]] const std::string& lastGeneratedCpp() const { return lastGeneratedCpp_; }
 
+  // Sobe a cada grafo novo ou aberto: a janela re-arruma e enquadra quando muda.
+  [[nodiscard]] unsigned loadEpoch() const { return loadEpoch_; }
   [[nodiscard]] const std::string& path() const { return path_; }
   [[nodiscard]] const std::string& status() const { return status_; }
   void setStatus(std::string s) { status_ = std::move(s); }
@@ -283,6 +287,7 @@ private:
   tool::Json graph_;
   std::string path_, status_, compileMsg_, sceneName_, lastGeneratedCpp_;
   bool compileOk_ = false;
+  unsigned loadEpoch_ = 0;
   std::vector<std::string> testLog_;
 };
 

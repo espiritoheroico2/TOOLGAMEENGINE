@@ -43,9 +43,10 @@ namespace ST = ToolEngine::SpriteUi::Text;
 struct Theme {
   static constexpr float kPanelWidth = 680.f;
   static constexpr float kPadding = 24.f;
-  static constexpr float kFieldHeight = 30.f;
-  static constexpr float kLabelHeight = 18.f;
-  static constexpr float kButtonHeight = 34.f;
+  static constexpr float kFieldHeight = 32.f;    // tudo na grade de 4 px
+  static constexpr float kLabelHeight = 20.f;
+  static constexpr float kButtonHeight = 32.f;
+  static constexpr float kBrowseWidth = 96.f;
   static constexpr float kFontSize = 15.f;
   static constexpr float kTitleSize = 20.f;
   static constexpr float kFieldInset = 8.f;
@@ -60,6 +61,7 @@ inline SU::Vec4 Srgb(float r, float g, float b, float a = 1.f) {
 // A tela e desenhada antes de qualquer janela, entao le a paleta ativa a cada quadro.
 struct Colors {
   SU::Vec4 background, panel, field, fieldFocus, button, buttonHover, buttonDisabled;
+  SU::Vec4 primary, primaryHover, segOn, segOnHover;   // acento so nos primarios (doc 11 sec. 7); segmentado usa degrau neutro
   SU::Vec4 text, textDim, selection, caret, divider, border, error;
   Colors() {
     const editor::theme_colors::Colors t = editor::theme_colors::Active();
@@ -67,8 +69,12 @@ struct Colors {
     panel = sui::PaletteColor(t.surface);
     field = sui::PaletteColor(t.field);
     fieldFocus = sui::PaletteColor(t.fieldFocus);
-    button = sui::PaletteColor(t.btnOn);
-    buttonHover = sui::PaletteColor(palette::mixRgb(t.btnOn, t.text, 0.10f));
+    button = sui::PaletteColor(t.btn);
+    buttonHover = sui::PaletteColor(palette::mixRgb(t.btn, t.text, 0.10f));
+    primary = sui::PaletteColor(t.btnOn);
+    primaryHover = sui::PaletteColor(palette::mixRgb(t.btnOn, t.text, 0.10f));
+    segOn = sui::PaletteColor(t.toggleOn);
+    segOnHover = sui::PaletteColor(palette::mixRgb(t.toggleOn, t.text, 0.10f));
     buttonDisabled = sui::PaletteColor(t.btn);
     text = sui::PaletteColor(t.text);
     textDim = sui::PaletteColor(t.textDim);
@@ -122,7 +128,7 @@ class View {
 
   // Calcula o quadro: layout, roteamento, texto, caret e selecao. Retorna o pacote pronto para desenhar.
   // `actions` recebe o que foi clicado neste quadro (ver Action).
-  enum class Action { None, Browse, Create, Open, OpenLast };
+  enum class Action { None, BrowseLocation, BrowseOpen, Create, Open, OpenLast };
 
   SR::FramePacket Frame(float windowWidth, float windowHeight, const FrameInput& in, std::vector<Action>& actions) {
     actions.clear();
@@ -191,7 +197,7 @@ class View {
     return true;
   }
   [[nodiscard]] SU::UIHandle fieldHandle(Field f) const { return fields_[static_cast<std::size_t>(f)]; }
-  [[nodiscard]] SU::UIHandle browseHandle() const { return browse_; }
+  [[nodiscard]] SU::UIHandle browseHandle(Field f = Field::Location) const { return browse_[f == Field::OpenPath ? 1 : 0]; }
   [[nodiscard]] SU::UIHandle createHandle() const { return create_; }
   [[nodiscard]] SU::UIHandle openHandle() const { return open_; }
   [[nodiscard]] SU::UIHandle openLastHandle() const { return openLast_; }
@@ -213,8 +219,8 @@ class View {
     const SU::FlexItem fullRow = row(SU::Length{SU::SizeMode::Percent, 1.f}, Theme::kFieldHeight, 8.f);
 
     // Titulo e secao "criar".
-    title_ = tree_.Create(panelHandle_, labelStyle(Theme::kTitleSize + 10.f));
-    sectionNew_ = tree_.Create(panelHandle_, labelStyle(22.f));
+    title_ = tree_.Create(panelHandle_, labelStyle(32.f));
+    sectionNew_ = tree_.Create(panelHandle_, labelStyle(24.f));
 
     // Corpo: campos a esquerda, logo a direita.
     const auto body = tree_.Create(panelHandle_, row(SU::Length{SU::SizeMode::Percent, 1.f}, kBodyHeight, 16.f));
@@ -224,7 +230,7 @@ class View {
     leftStyle.height = {SU::SizeMode::Fixed, kBodyHeight};
     leftStyle.direction = SU::LayoutDirection::Column;
     leftStyle.alignItems = SU::AlignItems::Stretch;
-    leftStyle.gap = 6.f;
+    leftStyle.gap = 4.f;
     const auto left = tree_.Create(body, leftStyle);
 
     labels_[0] = tree_.Create(left, labelStyle(Theme::kLabelHeight));
@@ -232,19 +238,14 @@ class View {
     labels_[1] = tree_.Create(left, labelStyle(Theme::kLabelHeight));
     fields_[1] = tree_.Create(left, fieldStyle());
     labels_[2] = tree_.Create(left, labelStyle(Theme::kLabelHeight));
-    const auto locRow = tree_.Create(left, fullRow);
-    SU::FlexItem locField;
-    locField.width = {SU::SizeMode::Flex, 1.f};
-    locField.grow = 1.f;
-    locField.height = {SU::SizeMode::Fixed, Theme::kFieldHeight};
-    fields_[2] = tree_.Create(locRow, locField);
-    browse_ = tree_.Create(locRow, buttonStyle(110.f));
+    makePathRow(left, Field::Location, 0);
     hint_ = tree_.Create(left, labelStyle(16.f));
-    const auto modeRow = tree_.Create(left, fullRow);
-    modeBtns_[0] = tree_.Create(modeRow, buttonStyle(64.f));
-    modeBtns_[1] = tree_.Create(modeRow, buttonStyle(64.f));
-    modeBtns_[2] = tree_.Create(modeRow, buttonStyle(78.f));
-    narrativeBtn_ = tree_.Create(modeRow, buttonStyle(128.f));
+    // Segmentado: 3D / 2D / Hybrid (exclusivos) + Narrative (liga/desliga), colados, 1 px entre eles.
+    const auto modeRow = tree_.Create(left, row(SU::Length{SU::SizeMode::Percent, 1.f}, Theme::kButtonHeight, 1.f));
+    modeBtns_[0] = tree_.Create(modeRow, segStyle());
+    modeBtns_[1] = tree_.Create(modeRow, segStyle());
+    modeBtns_[2] = tree_.Create(modeRow, segStyle());
+    narrativeBtn_ = tree_.Create(modeRow, segStyle());
     const auto createRow = tree_.Create(left, fullRow);
     create_ = tree_.Create(createRow, buttonStyle(160.f));
 
@@ -259,23 +260,18 @@ class View {
 
     divider1_ = tree_.Create(panelHandle_, dividerStyle());
 
-    // Secao "abrir".
-    sectionOpen_ = tree_.Create(panelHandle_, labelStyle(22.f));
-    const auto openRow = tree_.Create(panelHandle_, fullRow);
-    SU::FlexItem openField;
-    openField.width = {SU::SizeMode::Flex, 1.f};
-    openField.grow = 1.f;
-    openField.height = {SU::SizeMode::Fixed, Theme::kFieldHeight};
-    fields_[3] = tree_.Create(openRow, openField);
-    open_ = tree_.Create(openRow, buttonStyle(110.f));
+    // Secao "abrir": mesma linha campo + Browse da secao criar (makePathRow), mais o botao Open.
+    sectionOpen_ = tree_.Create(panelHandle_, labelStyle(24.f));
+    const auto openRow = makePathRow(panelHandle_, Field::OpenPath, 1);
+    open_ = tree_.Create(openRow, buttonStyle(96.f));
 
     if (!model_.lastProject().empty()) {
       const auto lastRow = tree_.Create(panelHandle_, fullRow);
-      openLast_ = tree_.Create(lastRow, buttonStyle(180.f));
-      lastLabel_ = tree_.Create(lastRow, labelStyle(Theme::kFieldHeight));
+      openLast_ = tree_.Create(lastRow, buttonStyle(176.f));
+      lastLabel_ = tree_.Create(lastRow, flexLabelStyle(Theme::kFieldHeight));
     }
 
-    error_ = tree_.Create(panelHandle_, labelStyle(18.f));
+    error_ = tree_.Create(panelHandle_, labelStyle(20.f));
 
     // Visuais e interacao: campos e botoes sao alvos de clique. Painel e logo sao so desenho.
     SU::ElementVisual panelVisual;
@@ -285,14 +281,41 @@ class View {
     bridge_.SetVisual(panelHandle_, panelVisual);
   }
 
-  // Altura do corpo (campos a esquerda e logo a direita): 9 linhas com 8 espacos de 6 px (inclui linha de modo 3D/2D/Hibrido).
-  static constexpr float kBodyHeight = 272.f;
+  // Linha "campo + Browse": UM widget para criar e abrir. O chamador pode acrescentar mais botoes na linha devolvida.
+  SU::UIHandle makePathRow(SU::UIHandle parent, Field f, int slot) {
+    const auto r = tree_.Create(parent, row(SU::Length{SU::SizeMode::Percent, 1.f}, Theme::kFieldHeight, kGap));
+    SU::FlexItem fs;
+    fs.width = {SU::SizeMode::Flex, 1.f};
+    fs.grow = 1.f;
+    fs.height = {SU::SizeMode::Fixed, Theme::kFieldHeight};
+    fields_[static_cast<std::size_t>(f)] = tree_.Create(r, fs);
+    browse_[slot] = tree_.Create(r, buttonStyle(Theme::kBrowseWidth));
+    return r;
+  }
+  static SU::FlexItem segStyle() {
+    SU::FlexItem s;
+    s.width = {SU::SizeMode::Flex, 1.f};
+    s.grow = 1.f;
+    s.height = {SU::SizeMode::Fixed, Theme::kButtonHeight};
+    s.shrink = 0.f;
+    return s;
+  }
+  static SU::FlexItem flexLabelStyle(float height) {
+    SU::FlexItem s;
+    s.width = {SU::SizeMode::Flex, 1.f};
+    s.grow = 1.f;
+    s.height = {SU::SizeMode::Fixed, height};
+    return s;
+  }
+
+  // Altura do corpo: rotulo+campo x3 (20+32), dica 16, segmentado 32, criar 32, 8 espacos de 4 px (grade de 4).
+  static constexpr float kBodyHeight = 268.f;   // 236 de itens + 8 espacos de 4 px
   static constexpr float kGap = 8.f;
 
   // Altura total: padding, filhos (titulo, secao criar, corpo, divisor, secao abrir, linha abrir,
   // [linha do ultimo projeto], erro) e espacos entre eles.
   float panelHeight() const {
-    const float fixed = 30.f + 22.f + kBodyHeight + 1.f + 22.f + Theme::kFieldHeight + 18.f;
+    const float fixed = 32.f + 24.f + kBodyHeight + 1.f + 24.f + Theme::kFieldHeight + 20.f;
     const int children = hasLast_ ? 8 : 7;
     const float lastRow = hasLast_ ? Theme::kFieldHeight : 0.f;
     return 2.f * Theme::kPadding + fixed + lastRow + static_cast<float>(children - 1) * kGap;
@@ -368,19 +391,19 @@ class View {
 
   // ---------- Visuais, foco e clique ----------
   void applyVisuals() {
-    const bool hoverCreate = hovered_ == create_;
-    const bool hoverOpen = hovered_ == open_;
-    const bool hoverBrowse = hovered_ == browse_;
-    const bool hoverLast = hasLast_ && hovered_ == openLast_;
-    setButton(browse_, hoverBrowse);
+    for (int i = 0; i < 2; ++i) setButton(browse_[i], hovered_ == browse_[i], colors_.button, colors_.buttonHover);
     for (int mi = 0; mi < 3; ++mi) {
       const bool active = static_cast<int>(model_.projectMode()) == mi;
-      setButton(modeBtns_[mi], active || hovered_ == modeBtns_[mi]);
+      setButton(modeBtns_[mi], hovered_ == modeBtns_[mi], active ? colors_.segOn : colors_.button,
+                active ? colors_.segOnHover : colors_.buttonHover);
     }
-    setButton(narrativeBtn_, model_.enableNarrative() || hovered_ == narrativeBtn_);
-    setButton(create_, hoverCreate);
-    setButton(open_, hoverOpen);
-    if (hasLast_) setButton(openLast_, hoverLast);
+    const bool nar = model_.enableNarrative();
+    setButton(narrativeBtn_, hovered_ == narrativeBtn_, nar ? colors_.segOn : colors_.button,
+              nar ? colors_.segOnHover : colors_.buttonHover);
+    // Acento so em Create e Open (regra do acento).
+    setButton(create_, hovered_ == create_, colors_.primary, colors_.primaryHover);
+    setButton(open_, hovered_ == open_, colors_.primary, colors_.primaryHover);
+    if (hasLast_) setButton(openLast_, hovered_ == openLast_, colors_.button, colors_.buttonHover);
 
     for (std::size_t i = 0; i < kFieldCount; ++i) {
       SU::ElementVisual v;
@@ -395,9 +418,9 @@ class View {
     bridge_.SetVisual(logo_, logoVisual);
   }
 
-  void setButton(SU::UIHandle handle, bool hover) {
+  void setButton(SU::UIHandle handle, bool hover, SU::Vec4 base, SU::Vec4 hoverColor) {
     SU::ElementVisual v;
-    v.tintPremultipliedLinear = hover ? colors_.buttonHover : colors_.button;
+    v.tintPremultipliedLinear = hover ? hoverColor : base;
     v.zOrder = 0.f;
     bridge_.SetVisual(handle, v);
   }
@@ -416,7 +439,8 @@ class View {
       model_.SetCaret(offset, false);
       return;
     }
-    if (event.target == browse_) actions.push_back(Action::Browse);
+    if (event.target == browse_[0]) actions.push_back(Action::BrowseLocation);
+    else if (event.target == browse_[1]) actions.push_back(Action::BrowseOpen);
     else if (event.target == modeBtns_[0]) model_.SetProjectMode(ProjectMode::Mode3D);
     else if (event.target == modeBtns_[1]) model_.SetProjectMode(ProjectMode::Mode2D);
     else if (event.target == modeBtns_[2]) model_.SetProjectMode(ProjectMode::Hybrid);
@@ -522,17 +546,22 @@ class View {
       clipNow = SR::NoClipIndex;
     }
 
-    // Botoes: texto centralizado.
-    centerText(browse_, shape(T("Browse..."), Theme::kFontSize), colors_.text, 0.9f, text);
-    centerText(modeBtns_[0], shape(T("3D"), Theme::kFontSize), colors_.text, 0.9f, text);
-    centerText(modeBtns_[1], shape(T("2D"), Theme::kFontSize), colors_.text, 0.9f, text);
-    centerText(modeBtns_[2], shape(T("Hybrid"), Theme::kFontSize), colors_.text, 0.9f, text);
-    centerText(narrativeBtn_, shape(model_.enableNarrative() ? "Narrative: ON" : "Narrative: OFF", Theme::kFontSize), colors_.text, 0.9f, text);
+    // Botoes: texto centralizado. Segmento ligado em texto cheio, desligado em texto apagado.
+    for (int i = 0; i < 2; ++i) centerText(browse_[i], shape(T("Browse..."), Theme::kFontSize), colors_.text, 0.9f, text);
+    const char* modeNames[3] = {"3D", "2D", "Hybrid"};
+    for (int i = 0; i < 3; ++i) {
+      const bool on = static_cast<int>(model_.projectMode()) == i;
+      centerText(modeBtns_[i], shape(T(modeNames[i]), Theme::kFontSize), on ? colors_.text : colors_.textDim, 0.9f, text);
+    }
+    centerText(narrativeBtn_, shape(T("Narrative"), Theme::kFontSize), model_.enableNarrative() ? colors_.text : colors_.textDim, 0.9f, text);
     centerText(create_, shape(T("Create project"), Theme::kFontSize), colors_.text, 0.9f, text);
     centerText(open_, shape(T("Open"), Theme::kFontSize), colors_.text, 0.9f, text);
     if (hasLast_) {
       centerText(openLast_, shape(T("Open last project"), Theme::kFontSize), colors_.text, 0.9f, text);
-      text(lastLabel_, shape(model_.lastProject(), 13.f), nodeRect(lastLabel_).position, colors_.textDim, 0.9f);
+      // Caminho do ultimo projeto: encurta no meio (~7 px por caractere a 13 px) e centraliza na altura da linha.
+      const SU::Rect lr = nodeRect(lastLabel_);
+      const Shaped ls = shape(shortPath(model_.lastProject(), static_cast<std::size_t>(std::max(16.f, lr.size.x / 7.f))), 13.f);
+      text(lastLabel_, ls, {lr.position.x + 4.f, lr.position.y + (lr.size.y - ls.layout.lineHeight) * 0.5f}, colors_.textDim, 0.9f);
     }
 
     if (!model_.error().empty()) {
@@ -559,7 +588,7 @@ class View {
 
   SU::UIHandle panelHandle_{}, title_{}, sectionNew_{}, sectionOpen_{}, hint_{}, logo_{}, divider1_{};
   SU::UIHandle labels_[3]{}, fields_[kFieldCount]{};
-  SU::UIHandle browse_{}, modeBtns_[3]{}, narrativeBtn_{}, create_{}, open_{}, openLast_{}, lastLabel_{}, error_{};
+  SU::UIHandle browse_[2]{}, modeBtns_[3]{}, narrativeBtn_{}, create_{}, open_{}, openLast_{}, lastLabel_{}, error_{};
   bool hasLast_ = false;
   SU::UIHandle hovered_{};
   Shaped fieldText_[kFieldCount]{};
@@ -660,7 +689,7 @@ inline bool RunStartScreen(SDL_Window* window, SDL_Renderer* renderer, Model& mo
     {
       std::lock_guard<std::mutex> lock(browse.mu);
       if (browse.ready) {
-        model.SetText(Field::Location, browse.path);
+        model.CompleteBrowse(browse.path);   // vai para o campo que pediu (criar ou abrir)
         browse.ready = false;
       }
     }
@@ -673,9 +702,12 @@ inline bool RunStartScreen(SDL_Window* window, SDL_Renderer* renderer, Model& mo
 
     for (const auto action : actions) {
       switch (action) {
-        case View::Action::Browse: {
-          const std::string loc = model.field(Field::Location).Text();
-          SDL_ShowOpenFolderDialog(onFolderPicked, &browse, window, loc.empty() ? nullptr : loc.c_str(), false);
+        case View::Action::BrowseLocation:
+        case View::Action::BrowseOpen: {
+          const Field f = action == View::Action::BrowseOpen ? Field::OpenPath : Field::Location;
+          model.RequestBrowse(f);
+          const std::string cur = model.field(f).Text();
+          SDL_ShowOpenFolderDialog(onFolderPicked, &browse, window, cur.empty() ? nullptr : cur.c_str(), false);
           break;
         }
         case View::Action::Create: model.CreateProject(defaultLocation); break;

@@ -27,6 +27,14 @@ inline constexpr std::size_t kFieldCount = static_cast<std::size_t>(Field::Count
 
 enum class Key { Left, Right, Home, End, Backspace, Delete, Enter, Tab, Escape };
 
+// Caminho legivel em pouco espaco: mantem o comeco (unidade) e o fim (pasta do projeto), "..." no meio.
+inline std::string shortPath(const std::string& path, std::size_t maxChars) {
+  if (path.size() <= maxChars || maxChars < 8) return path;
+  const std::size_t head = (maxChars - 3) / 3;
+  const std::size_t tail = maxChars - 3 - head;
+  return path.substr(0, head) + "..." + path.substr(path.size() - tail);
+}
+
 class Model {
  public:
   // lastProject: ultimo projeto aberto (vazio se nenhum). location: pasta sugerida para criar.
@@ -122,6 +130,17 @@ class Model {
   // Troca o texto de um campo (ex.: pasta escolhida no dialogo nativo). Limpa desfazer.
   void SetText(Field f, std::string text) { fields_[idx(f)] = Edit::TextEditState{std::move(text)}; }
 
+  // Browse compartilhado: o dialogo e assincrono, entao o modelo lembra qual campo pediu.
+  void RequestBrowse(Field f) { pendingBrowse_ = f; hasPending_ = true; }
+  [[nodiscard]] Field pendingBrowse() const { return pendingBrowse_; }
+  bool CompleteBrowse(const std::string& path) {
+    if (!hasPending_) return false;
+    hasPending_ = false;
+    SetText(pendingBrowse_, path);
+    error_.clear();
+    return true;
+  }
+
   // Limpa o erro quando o usuario volta a mexer nos campos.
   void ClearError() { error_.clear(); }
 
@@ -174,6 +193,8 @@ class Model {
   std::string lastProject_;
   std::string clipboardOut_;
   std::string defaultLocation_;
+  Field pendingBrowse_ = Field::Location;
+  bool hasPending_ = false;
   bool done_ = false;
   fs::path result_;
   ProjectMode projectMode_ = ProjectMode::Mode3D;
