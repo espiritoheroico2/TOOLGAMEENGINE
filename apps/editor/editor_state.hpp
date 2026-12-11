@@ -31,6 +31,7 @@
 #include "profiler.hpp"
 #include "perf_warnings.hpp"
 #include "project.hpp"
+#include "world_builder_types.hpp"   // wb::Config (membro wbLastCfg)
 #include "console_cmd.hpp"
 #include "material_cache.hpp"  // materiais como asset (MeshRenderer.material)
 #include "config_preset.hpp"   // config (render + fisica) por cena: aplicada ao abrir a cena
@@ -203,6 +204,15 @@ inline void meshPolyFlush(Editor& ed);   // grava a malha em memoria do Mesh Edi
 struct Editor {
   tool::Scene scene;
   tool::Entity selected;
+  // World Builder (plano 80): malhas das ruas em deque (endereco estavel); a revisao nunca volta, senao um endereco
+  // reaproveitado enganaria os caches de bounds/BLAS/GPU. Estado so da cidade; nada disso e salvo.
+  tool::Entity wbRoot{};
+  std::deque<tool::Mesh> wbMeshes;
+  std::uint32_t wbMeshRevision = 0;
+  wb::Config wbLastCfg{};
+  bool wbHasCfg = false;
+  std::string wbLastStats, wbLastError;
+  std::uint64_t wbLastHash = 0;
   UiElemSel selectedUiElem;   // um elemento por vez; limpo ao selecionar outro objeto (ver syncUiElemSelection no main.cpp)
   std::deque<std::pair<tool::LogLevel, std::string>> console;
   std::uint64_t consoleSerial = 0;   // cresce a cada mudanca no log (o painel SpriteUI refaz a lista so nesse caso)
@@ -1923,6 +1933,7 @@ struct Editor {
       case 8: return &triPrism;
       case 9: return &hexPrism;
       case kSpriteShape: return spriteMeshOf(mr.node);
+      case 11: return (mr.node >= 0 && size_t(mr.node) < wbMeshes.size()) ? &wbMeshes[size_t(mr.node)] : &cube;   // 11 = malha do World Builder
       default: return &cube;
     }
   }
@@ -3679,7 +3690,7 @@ public:
   }
   // ---------------------------------------------------------------- desfazer / refazer
   UndoState captureState() {
-    int sel = -1, i = 0; scene.world().eachEntity([&](tool::Entity e) { if (e == selected) sel = i; ++i; });
+    int sel = -1, i = 0; scene.world().eachEntity([&](tool::Entity e) { if (scene.world().has<WbTransient>(e)) return; if (e == selected) sel = i; ++i; });   // mesmo filtro de saveAllEntities
     return {saveAllEntities(scene).dump(), sel};
   }
   void undoReset() { undoStack.reset(captureState()); interactingPrev = false; }
@@ -3690,7 +3701,7 @@ public:
     interactingPrev = interacting;
   }
   void restoreState(const UndoState& st) {
-    motionTeleport(); clearScene(scene); selected = {};   // undo/redo/Stop: a cena volta de um salto
+    motionTeleport(); clearScene(scene, true); selected = {};   // (true = mantem a cidade WB) undo/redo/Stop: a cena volta de um salto
     if (auto j = tool::Json::parse(st.data); j && j->isArray()) {
       const auto ents = loadAllEntities(scene, *j);
       if (st.selected >= 0 && static_cast<size_t>(st.selected) < ents.size()) selected = ents[static_cast<size_t>(st.selected)];

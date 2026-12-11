@@ -550,6 +550,11 @@ add_executable(editor_theme_colors_tests tests/test_theme_colors.cpp)
 target_include_directories(editor_theme_colors_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME Editor.ThemeColors COMMAND editor_theme_colors_tests)
 
+# World Builder puro (world_builder_types.hpp, world_builder_bezier.hpp): PCG32, validate, LUT, fita e intersecao. Sem GPU nem ECS.
+add_executable(editor_world_builder_tests tests/test_world_builder.cpp)
+target_include_directories(editor_world_builder_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.WorldBuilder COMMAND editor_world_builder_tests)
+
 # Modelo da janela Hierarchy (hierarchy_model.hpp): arvore, selecao por id, teclas e faixa visivel.
 add_executable(editor_hierarchy_model_tests tests/test_hierarchy_model.cpp)
 target_include_directories(editor_hierarchy_model_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

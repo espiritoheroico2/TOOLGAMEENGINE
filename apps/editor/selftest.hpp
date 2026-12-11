@@ -4857,6 +4857,59 @@ void main() {
     }
   }
 
+  { // World Builder (plano 80, T8): build/clear/undo do preset small pelo mesmo caminho do wb.build
+    namespace wbc = editor::wbcmd;
+    tool::World& w = ed.scene.world();
+    wbc::clearCity(ed);   // estado limpo: a contagem de WbTransient abaixo e absoluta
+    const std::string before = ed.captureState().data;   // R71: a cidade nao pode entrar no undo
+    wb::Config cfg = wb::presetConfig(wb::Preset::Small); cfg.seed = 42;
+    const wb::Plan expect = wb::generate(cfg);   // plano esperado, independente do build
+    const console_cmd::Result r1 = wbc::build(ed, cfg);
+    check(r1.ok && expect.error.empty(), "wb: build small seed 42 sem erro");   // sem isso as outras checagens nao dizem nada
+    check(wbc::countWb(ed) > 0 && wbc::countWb(ed) == expect.counts.total, "wb: WbTransient == total do plano");   // gerador e adaptador concordam
+    bool allUnderRoot = w.alive(ed.wbRoot);
+    std::as_const(w).eachEntity([&](tool::Entity e) {
+      if (!w.has<WbTransient>(e) || e == ed.wbRoot) return;
+      if (!w.has<Parent>(e)) allUnderRoot = false;   // R19: nada da cidade solto na raiz da cena
+    });
+    check(allUnderRoot, "wb: toda entidade da cidade tem pai (so wbRoot e raiz)");
+    const std::uint64_t h1 = ed.wbLastHash;
+    wbc::build(ed, cfg);
+    check(ed.wbLastHash == h1 && h1 == expect.hash && wbc::countWb(ed) == expect.counts.total, "wb: mesma seed, mesmo hash e mesma contagem");   // determinismo (R01/R52)
+    check(ed.captureState().data == before, "wb: captureState nao cresce com a cidade (R71)");
+    ed.restoreState(ed.captureState());
+    check(w.alive(ed.wbRoot) && wbc::countWb(ed) == expect.counts.total, "wb: restoreState (undo/Stop) mantem a cidade");   // clearScene keepTransient
+    std::size_t rootKids = 0; bool reach8 = true;
+    std::as_const(w).eachEntity([&](tool::Entity e) {
+      if (!w.has<WbTransient>(e)) return;
+      // So filho direto conta; contar na subida somaria todos os descendentes.
+      const Parent* pd = std::as_const(w).get<Parent>(e);
+      if (pd && pd->e == ed.wbRoot) ++rootKids;
+      tool::Entity c = e; int k = 0;
+      while (c != ed.wbRoot && k <= 8) { const Parent* p = std::as_const(w).get<Parent>(c); if (!p) break; c = p->e; ++k; }
+      if (c != ed.wbRoot || k > 8) reach8 = false;
+    });
+    check(rootKids == 2, "wb: raiz tem exatamente 2 filhos diretos (R19)");   // so Blocks_Group e Roads_Group; o resto fica aninhado
+    check(reach8, "wb: toda entidade da cidade chega a raiz em ate 8 passos (R18/R23)");   // hierarquia rasa, sem ciclo nem orfao
+    const std::size_t nLock = wbc::lockStatics(ed, true);
+    bool allLocked = nLock > 0;
+    std::as_const(w).eachEntity([&](tool::Entity e) { if (w.has<WbTransient>(e) && w.has<MeshRenderer>(e) && !w.has<Locked>(e)) allLocked = false; });
+    check(allLocked, "wb: lockStatics on poe Locked em todo WB com malha (R78)");   // protege contra arrasto acidental
+    wbc::lockStatics(ed, false);
+    ed.undoReset();   // baseline: objeto do usuario ja existe
+    tool::Entity wbU = ed.make("WbUserUndo");
+    ed.undoReset(); w.get<Transform>(wbU)->pos[0] = 5.f; ed.undoTick(true); ed.undoTick(false);
+    check(ed.undo() && w.alive(ed.wbRoot) && wbc::countWb(ed) == expect.counts.total, "wb: um undo do usuario deixa a cidade intacta");   // cidade fora do undo (R71)
+    tool::Entity userIn;   // objeto do usuario reparentado num grupo WB (plano 3.2: nao pode morrer com a cidade)
+    w.each<Name>([&](tool::Entity e, Name& n) { if (std::string(n.text) == "WbUserUndo") userIn = e; });
+    check(w.alive(userIn), "wb: objeto do usuario sobrevive ao undo");   // senao o teste de reparent abaixo e vazio
+    if (w.alive(userIn)) w.add<Parent>(userIn, ed.wbRoot);
+    wbc::clearCity(ed);   // mesma funcao que o wb.clear chama
+    check(w.alive(userIn) && !w.has<Parent>(userIn) && !w.has<WbTransient>(userIn), "wb: objeto do usuario preso num grupo WB sobrevive ao clear sem pai");   // perda de dados
+    if (w.alive(userIn)) ed.destroy(userIn);
+    check(wbc::countWb(ed) == 0 && ed.wbMeshes.empty() && !w.alive(ed.wbRoot), "wb: clear deixa 0 WbTransient, 0 malhas e raiz zerada");   // sem vazamento de malhas/entidades
+  }
+
   if (selfTestExtra()) selfTestExtra()(ed, check);   // linhas da janela Settings (main.cpp)
 
   { // NTBC no project.json (ntbc_import.hpp): padroes, ida e volta e projeto antigo sem o bloco

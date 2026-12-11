@@ -15,6 +15,7 @@ find_package(Threads REQUIRED)
 target_link_libraries(tool_debug INTERFACE Threads::Threads)
 tool_module(events DEPS tool_debug)
 tool_module(ecs    DEPS tool_debug)
+tool_module(ai     DEPS tool_ecs) # IA reutilizavel (doc 81): LaneGraph, IDM, arbitro de intersecao, grade espacial, Chase/Trail/Patrol; so cabecalhos
 tool_module(scene  DEPS tool_ecs tool_events)
 tool_module(canvas DEPS tool_core) # Canvas: layout por ancora e cache por dirty flag; so funcoes e dados
 

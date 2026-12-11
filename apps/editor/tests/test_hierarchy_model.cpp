@@ -103,6 +103,23 @@ void TestCollapsedStateSurvivesRebuild() {
     CHECK(!m.RowExpanded(1));
 }
 
+void TestStartCollapsedFlag() {
+    std::vector<Item> items = SmallScene();
+    items[0].startCollapsed = true;                  // Player nasce recolhido; Arma (2) segue aberta
+    HierarchyModel m;
+    m.Sync(items);
+    CHECK(!m.RowExpanded(0) && m.RowCount() == 2);   // Player e Luz
+    m.Toggle(1);                                     // o usuario abre: vence a flag
+    CHECK(m.RowCount() == 4);
+    CHECK(!m.Sync(items) && m.RowCount() == 4);      // mesma lista mantem aberto
+    items.push_back(Obj(7, NoId, "Camera", Kind::Camera));
+    m.Sync(items);                                   // rebuild mantem aberto
+    CHECK(m.RowExpanded(0));
+    HierarchyModel plain;
+    plain.Sync(SmallScene());
+    CHECK(plain.RowExpanded(0) && plain.RowCount() == 4);   // sem flag nasce aberto
+}
+
 void TestArrowKeysMoveAndExpand() {
     HierarchyModel m;
     m.Sync(SmallScene());
@@ -190,6 +207,7 @@ int main() {
     TestCycleDoesNotHideObjects();
     TestCollapseMovesSelectionToTheCollapsedParent();
     TestCollapsedStateSurvivesRebuild();
+    TestStartCollapsedFlag();
     TestArrowKeysMoveAndExpand();
     TestLeftGoesToParentFromLeaf();
     TestEnterOnLeafRequestsActivate();

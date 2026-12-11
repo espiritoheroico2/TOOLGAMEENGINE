@@ -410,6 +410,8 @@ inline void initUiKind(UiElem& e, int kind) {
 struct Inactive {};
 // Marca: objeto travado (nao pode ser selecionado/movido no editor).
 struct Locked {};
+// Marca: objeto do World Builder (cidade). Nao e salvo, nao entra no undo e sobrevive ao undo/Stop (clearScene keepTransient).
+struct WbTransient {};
 // Marca: o Entity Manager da cena (M8). Toda cena tem exatamente um; ele nao pode ser apagado nem duplicado.
 // O script dele (Scripts/EntityManagerScript.js) e o lugar onde o jogo gerencia LODs, impostores e grupos de malhas.
 // Ajustes do Entity Manager (docs/planos/40): gpuDriven liga o caminho de GPU (cena persistente + culling/LOD em compute, so Vulkan/D3D12);
@@ -1484,9 +1486,10 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
 // Todos os objetos -> array JSON; "parent" guarda a posicao do pai nesse array.
 inline tool::Json saveAllEntities(tool::Scene& sc) {
   tool::World& w = sc.world(); std::unordered_map<uint32_t, int> idx; int i = 0;
-  w.eachEntity([&](tool::Entity e) { idx[e.index] = i++; });
+  w.eachEntity([&](tool::Entity e) { if (!w.has<WbTransient>(e)) idx[e.index] = i++; });   // cidade WB nunca e salva (R73)
   tool::Json arr = tool::Json::array();
   w.eachEntity([&](tool::Entity e) {
+    if (w.has<WbTransient>(e)) return;
     tool::Json j = saveEntity(sc, e);
     if (auto* p = w.get<Parent>(e)) { auto it = idx.find(p->e.index); if (w.alive(p->e) && it != idx.end()) j.set("parent", it->second); }
     arr.push(j);

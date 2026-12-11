@@ -239,6 +239,7 @@ editor::hierarchy_panel::Source hierarchySource(Editor& ed) {
     item.kind = hierarchyKindOf(w, e);
     item.hidden = w.has<ed_::Inactive>(e);
     item.locked = w.has<ed_::Locked>(e);
+    item.startCollapsed = w.has<ed_::WbTransient>(e) && !w.has<ed_::MeshRenderer>(e) && w.alive(par);   // grupos da cidade nascem recolhidos, raiz aberta (R72)
     src.items.push_back(std::move(item));
     if (const auto* cv = std::as_const(w).get<ed_::CanvasComp>(e)) editor::canvas_elems::AppendRows(src.items, hierarchyKey(e), *cv);
   });

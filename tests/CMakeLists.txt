@@ -56,6 +56,10 @@ add_test(NAME Particles.Core COMMAND tool_particles_tests)
 add_executable(tool_particles_ecs_tests main.cpp test_particles_ecs.cpp)
 target_link_libraries(tool_particles_ecs_tests PRIVATE tool::particles_ecs)
 add_test(NAME ParticlesEcs.Core COMMAND tool_particles_ecs_tests)
+# IA (engine/ai, doc 81 lote 2a): nucleo headless; sobrescreve operator new neste executavel para contar alocacoes por tick.
+add_executable(tool_ai_tests main.cpp test_ai_core.cpp)
+target_link_libraries(tool_ai_tests PRIVATE tool::ai)
+add_test(NAME Ai.Core COMMAND tool_ai_tests)
 # Backend GPU: compara com a CPU. So existe com Diligent ligado (precisa de adaptador Vulkan com compute).
 if(TOOL_WITH_DILIGENT)
   add_executable(tool_particles_gpu_tests main.cpp test_particles_gpu.cpp)

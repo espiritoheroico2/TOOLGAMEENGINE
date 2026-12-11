@@ -54,6 +54,7 @@ struct Item {
     bool hidden = false;
     bool locked = false;
     std::string editText;   // texto inicial do campo de renomear (vazio = usa label)
+    bool startCollapsed = false;   // nasce recolhido ate o usuario abrir (grupos do World Builder, R72)
 };
 
 // Resultado de uma acao sobre a arvore. activate = objeto a focar (duplo clique ou Enter numa folha).
@@ -216,7 +217,10 @@ class HierarchyModel {
         }
         for (std::size_t node = 0; node < tree_.NodeCount(); ++node) {
             if (!tree_.HasChildren(node)) continue;
-            tree_.SetExpanded(node, !collapsed_.count(idOfNode(node)));
+            const Id id = idOfNode(node);
+            const Item* item = Find(id);
+            // startCollapsed: so abre se o usuario abriu (opened_); os demais so fecham se o usuario fechou
+            tree_.SetExpanded(node, item && item->startCollapsed ? opened_.count(id) != 0 : !collapsed_.count(id));
         }
         if (selectedId_ != NoId && nodeOf_.count(selectedId_)) (void)tree_.Select(nodeOf_[selectedId_]);
     }
@@ -232,7 +236,11 @@ class HierarchyModel {
         for (std::size_t node = 0; node < tree_.NodeCount(); ++node) {
             if (!tree_.HasChildren(node)) continue;
             const Id id = idOfNode(node);
-            if (tree_.IsExpanded(node)) collapsed_.erase(id);
+            const Item* item = Find(id);
+            if (item && item->startCollapsed) {
+                if (tree_.IsExpanded(node)) opened_.insert(id);
+                else opened_.erase(id);
+            } else if (tree_.IsExpanded(node)) collapsed_.erase(id);
             else collapsed_.insert(id);
         }
         Outcome out;
@@ -249,6 +257,7 @@ class HierarchyModel {
     std::unordered_map<Id, std::size_t> nodeOf_;  // id -> no da arvore
     std::vector<Id> idOfNode_;                    // no da arvore -> id
     std::unordered_set<Id> collapsed_;            // nos recolhidos (os demais ficam abertos)
+    std::unordered_set<Id> opened_;               // nos startCollapsed que o usuario abriu
     Id selectedId_ = NoId;
 };
 

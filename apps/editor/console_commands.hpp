@@ -18,6 +18,7 @@
 #include "console_settings.hpp"
 #include "perf_stats.hpp"
 #include "rt_dump.hpp"
+#include "world_builder_cmds.hpp"   // wb.* (plano 80); depende de Editor completo, como o resto deste arquivo
 #include "tool/core/log.hpp"
 #include "tool/core/parallel.hpp"
 
@@ -1632,6 +1633,8 @@ inline void ConsoleHost::registerCommands() {
                              ",\"drawCalls\":" + std::to_string(bt.backendDrawCalls) + ",\"triangles\":" + std::to_string(bt.backendTriangles) + "}";
     return okText(b, data);
   }});
+
+  registerWorldBuilderCommands(reg_, ed_);   // wb.build/rebuild/clear/stats/lock_statics + recusas das fases futuras
 }
 
 // ---- acesso global ao host de um Editor
