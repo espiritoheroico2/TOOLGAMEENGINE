@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.25)  # presets usam schema 6 (CMake 3.25+) e o README ja pede 3.25 (auditoria 11.1)
 project(ToolEngine VERSION 1.0.0 LANGUAGES CXX)
 
 # CMake 4+ recusa projetos de terceiros que declaram versao minima < 3.5; esta variavel os aceita.

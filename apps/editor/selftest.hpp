@@ -4889,7 +4889,7 @@ void main() {
       while (c != ed.wbRoot && k <= 8) { const Parent* p = std::as_const(w).get<Parent>(c); if (!p) break; c = p->e; ++k; }
       if (c != ed.wbRoot || k > 8) reach8 = false;
     });
-    check(rootKids == 2, "wb: raiz tem exatamente 2 filhos diretos (R19)");   // so Blocks_Group e Roads_Group; o resto fica aninhado
+    check(rootKids == 3, "wb: raiz tem exatamente 3 filhos diretos com agentes (R19/U10)");   // Blocks_Group, Roads_Group e Agents_Group; o resto fica aninhado
     check(reach8, "wb: toda entidade da cidade chega a raiz em ate 8 passos (R18/R23)");   // hierarquia rasa, sem ciclo nem orfao
     const std::size_t nLock = wbc::lockStatics(ed, true);
     bool allLocked = nLock > 0;
@@ -4908,6 +4908,102 @@ void main() {
     check(w.alive(userIn) && !w.has<Parent>(userIn) && !w.has<WbTransient>(userIn), "wb: objeto do usuario preso num grupo WB sobrevive ao clear sem pai");   // perda de dados
     if (w.alive(userIn)) ed.destroy(userIn);
     check(wbc::countWb(ed) == 0 && ed.wbMeshes.empty() && !w.alive(ed.wbRoot), "wb: clear deixa 0 WbTransient, 0 malhas e raiz zerada");   // sem vazamento de malhas/entidades
+  }
+
+  { // World Builder: IA dos agentes no tick do editor (doc 81, 2b e 2d). Sempre em Play, passo fixo 1/60.
+    namespace wbc = editor::wbcmd;
+    namespace ai = tool::ai;
+    tool::World& w = ed.scene.world();
+    if (ed.playing) ed.stopPlay();
+    wbc::clearCity(ed);
+    wb::AiRuntime& rt = ed.wbAi;
+    { // 2b: 3 pedestres num quadrado, sem cidade
+      rt.bind(-50.f, -50.f, 50.f, 50.f, 0, 3);
+      const ai::F2 sq[4] = {{-10.f, -10.f}, {10.f, -10.f}, {10.f, 10.f}, {-10.f, 10.f}};
+      const std::uint32_t pid = rt.ai.paths.add(sq, 4);
+      std::vector<tool::Entity> peds;
+      for (int i = 0; i < 3; ++i) {
+        const tool::Entity e = ed.make("WbAiPed");
+        w.add<WbTransient>(e);   // igual aos agentes reais: captureState ignora e clearScene mantem o id, senao o restore (por id) nao os acha no Stop (R74)
+        ai::AgentPose po; po.x = -10.f + 5.f * float(i); po.z = -10.f;
+        ai::AgentPath ap; ap.pathId = pid; ap.wp = 1; ap.count = 4;
+        w.add<ai::AgentSteer>(e, ai::AgentSteer{}); w.add<ai::AgentPath>(e, ap); w.add<ai::PatrolRoute>(e, ai::PatrolRoute{}); w.add<ai::AgentPose>(e, po);
+        peds.push_back(e);
+      }
+      wb::syncTransforms(w);
+      const std::uint64_t hPre = rt.hash(w);
+      const Transform tPre = *std::as_const(w).get<Transform>(peds[0]);
+      for (int i = 0; i < 5; ++i) ed.tick(1.0 / 60.0);
+      check(rt.ai.clock.tick == 0, "wb ai: em Edit nenhum tick roda");
+      ed.startPlay();
+      for (int i = 0; i < 60; ++i) ed.tick(1.0 / 60.0);
+      check(rt.ai.clock.tick == 60, "wb ai: Play, 60 quadros de 1/60 = 60 ticks");
+      ed.paused = true; ed.tick(1.0 / 60.0);
+      check(rt.ai.clock.tick == 60, "wb ai: Pause nao roda tick");
+      ed.stepOnce = true; ed.tick(1.0 / 60.0);
+      check(rt.ai.clock.tick == 61, "wb ai: Step roda exatamente 1 tick");
+      ed.paused = false;
+      const std::uint64_t ep0 = w.epochOf<Transform>();
+      for (int i = 0; i < 10; ++i) rt.step(w, 1.0 / 60.0);
+      check(w.epochOf<Transform>() == ep0 + 10 && rt.ai.clock.tick == 71, "wb ai: epochOf<Transform> sobe exatamente 1 por tick (10 em 10)");
+      ed.stopPlay();
+      check(rt.hash(w) == hPre && std::memcmp(&tPre, std::as_const(w).get<Transform>(peds[0]), sizeof(Transform)) == 0,
+            "wb ai: Stop devolve stateHash e Transform ao pre-Play (R74)");
+      for (const tool::Entity e : peds) ed.destroy(e);
+      rt.reset();
+    }
+    { // 2d: small seed 42, 600 ticks
+      wb::Config cfg = wb::presetConfig(wb::Preset::Small); cfg.seed = 42;
+      check(wbc::build(ed, cfg).ok && rt.bound, "wb ai: build small seed 42 com agentes");
+      const std::size_t nCars = w.storageCount<ai::TrafficToken>(), nPeds = w.storageCount<ai::AgentSteer>();
+      check(nCars == std::size_t(cfg.cars) && nPeds == std::size_t(cfg.npcs), "wb ai: carros e pedestres do build = cars e npcs");
+      tool::Entity car0;
+      w.eachRead<ai::TrafficToken>([&](tool::Entity e, const ai::TrafficToken&) { if (car0.isNull()) car0 = e; });
+      const Transform t0 = *std::as_const(w).get<Transform>(car0);
+      const std::uint64_t h0 = rt.hash(w);
+      struct Run { bool pop = true, gap = true, tok = true; std::uint64_t tick = 0, hash = 0; std::uint32_t nan = 0, spline = 0, grid = 0; };
+      const auto run = [&]() {
+        Run r;
+        ed.startPlay();
+        std::vector<int> holds;
+        struct C { std::uint32_t lane; float s, len; };
+        std::vector<C> cs;
+        for (int t = 0; t < 600; ++t) {
+          ed.tick(1.0 / 60.0);
+          if (w.storageCount<ai::TrafficToken>() != nCars || w.storageCount<ai::AgentSteer>() != nPeds) r.pop = false;   // R91
+          holds.assign(rt.ai.graph.nNodes, 0);
+          cs.clear();
+          w.eachRead<ai::LaneFollower, ai::IdmParams, ai::TrafficToken>([&](tool::Entity, const ai::LaneFollower& lf, const ai::IdmParams& ip, const ai::TrafficToken& tk) {
+            cs.push_back({lf.lane, lf.s, ip.len});
+            if (tk.holds && (tk.inter >= holds.size() || ++holds[tk.inter] > 1)) r.tok = false;   // R36: <= 1 token por intersecao
+          });
+          for (std::size_t i = 0; i < cs.size(); ++i)
+            for (std::size_t j = i + 1; j < cs.size(); ++j) {
+              if (cs[i].lane != cs[j].lane) continue;
+              const C& lead = cs[i].s >= cs[j].s ? cs[i] : cs[j];
+              const C& fol = cs[i].s >= cs[j].s ? cs[j] : cs[i];
+              if (lead.s - lead.len - fol.s < -1e-3f) r.gap = false;   // R33: folga nunca negativa
+            }
+        }
+        r.tick = rt.ai.clock.tick; r.hash = rt.hash(w);
+        r.nan = rt.ai.stats.nanFrozen; r.spline = rt.ai.stats.splineGuard; r.grid = rt.ai.stats.gridlockTimeouts;
+        return r;
+      };
+      const Run a = run();
+      ed.stopPlay();
+      check(rt.hash(w) == h0 && std::memcmp(&t0, std::as_const(w).get<Transform>(car0), sizeof(Transform)) == 0, "wb ai: Stop volta ao tick 0, stateHash e Transform do carro iguais (R74)");
+      const Run b = run();
+      ed.stopPlay();
+      check(a.tick == 600 && b.tick == 600, "wb ai: 600 quadros de 1/60 = 600 ticks");
+      check(a.pop && b.pop, "wb ai: populacao constante nos 600 ticks (R91)");
+      check(a.nan == 0 && b.nan == 0, "wb ai: nanFrozen == 0 (R92)");
+      check(a.gap && b.gap && a.spline == 0 && b.spline == 0, "wb ai: folga entre carros nunca < 0 e splineGuard == 0 (R33, R60)");
+      check(a.tok && b.tok, "wb ai: no maximo 1 token por intersecao em todo tick (R36)");
+      check(a.grid == 0 && b.grid == 0, "wb ai: gridlockTimeouts == 0 (R93)");
+      check(a.hash == b.hash && a.hash != h0, "wb ai: mesma seed, mesmo stateHash no tick 600 (R01)");
+    }
+    wbc::clearCity(ed);
+    check(!ed.playing && !rt.bound && w.storageCount<ai::AgentPose>() == 0, "wb ai: clear zera o AiWorld e remove os agentes");
   }
 
   if (selfTestExtra()) selfTestExtra()(ed, check);   // linhas da janela Settings (main.cpp)

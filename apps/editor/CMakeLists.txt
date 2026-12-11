@@ -1,10 +1,14 @@
+# Nucleo de IA (doc 81): editor_state.hpp -> wb_ai_runtime.hpp / world_builder_types.hpp incluem tool/ai/*.hpp. Os testes que incluem
+# editor_state.hpp ja linkam tool::scene (core/ecs); so faltava o caminho do ai. Diretorio-wide para nao editar um teste por um.
+include_directories(${CMAKE_SOURCE_DIR}/engine/ai/include)
+
 add_executable(tool_editor main.cpp image_io.cpp)
 # Versao e metadados do .exe (Windows). O .rc so entra no build do MSVC/Windows.
 if(WIN32)
   target_sources(tool_editor PRIVATE tool_editor.rc)
 endif()
 target_include_directories(tool_editor PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
-target_link_libraries(tool_editor PRIVATE tool::scene tool::canvas tool::render tool::narrative tool::physics tool::input tool::rhi tool::audio tool::assets tool::pack tool::mod tool::particles SDL3::SDL3-static)
+target_link_libraries(tool_editor PRIVATE tool::scene tool::canvas tool::render tool::narrative tool::physics tool::input tool::rhi tool::audio tool::assets tool::pack tool::mod tool::particles tool::ai SDL3::SDL3-static)
 if(TOOL_WITH_MINIAUDIO)
   target_link_libraries(tool_editor PRIVATE tool::audio_miniaudio)
 endif()
@@ -553,6 +557,7 @@ add_test(NAME Editor.ThemeColors COMMAND editor_theme_colors_tests)
 # World Builder puro (world_builder_types.hpp, world_builder_bezier.hpp): PCG32, validate, LUT, fita e intersecao. Sem GPU nem ECS.
 add_executable(editor_world_builder_tests tests/test_world_builder.cpp)
 target_include_directories(editor_world_builder_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(editor_world_builder_tests PRIVATE tool::ai)   # Pcg32, LaneGraph e patienceDraw do nucleo de IA (estagio 5)
 add_test(NAME Editor.WorldBuilder COMMAND editor_world_builder_tests)
 
 # Modelo da janela Hierarchy (hierarchy_model.hpp): arvore, selecao por id, teclas e faixa visivel.

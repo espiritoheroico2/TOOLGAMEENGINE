@@ -32,6 +32,7 @@
 #include "perf_warnings.hpp"
 #include "project.hpp"
 #include "world_builder_types.hpp"   // wb::Config (membro wbLastCfg)
+#include "wb_ai_runtime.hpp"         // wb::AiRuntime (membro wbAi): IA dos agentes da cidade, so em Play (doc 81)
 #include "console_cmd.hpp"
 #include "material_cache.hpp"  // materiais como asset (MeshRenderer.material)
 #include "config_preset.hpp"   // config (render + fisica) por cena: aplicada ao abrir a cena
@@ -213,6 +214,7 @@ struct Editor {
   bool wbHasCfg = false;
   std::string wbLastStats, wbLastError;
   std::uint64_t wbLastHash = 0;
+  wb::AiRuntime wbAi;   // AiWorld + acumulador + snapshot do Play; zerado por clearCity antes de destruir as entidades
   UiElemSel selectedUiElem;   // um elemento por vez; limpo ao selecionar outro objeto (ver syncUiElemSelection no main.cpp)
   std::deque<std::pair<tool::LogLevel, std::string>> console;
   std::uint64_t consoleSerial = 0;   // cresce a cada mudanca no log (o painel SpriteUI refaz a lista so nesse caso)
@@ -628,6 +630,7 @@ struct Editor {
   std::uint64_t rt2Sig_ = 0, rt2SentSig_ = 0, rt2Epoch_ = 0;
   bool rt2Valid_ = false, rt2RecsValid_ = false, rt2EmDirty_ = true, rt2BudgetWarned_ = false;
   std::uint32_t blasBuilds = 0, tlasBuilds = 0, tlasRefits = 0;   // contadores do caminho de dois niveis (diagnostico e testes)
+  std::uint32_t tlasBuildSah = 0, tlasBuildStruct = 0;            // motivo do rebuild de TLAS: SAH degradado (dinamico) vs mudanca estrutural (auditoria P0)
   std::uint64_t psigCpu[2] = {0, 0}; bool psigCpuValid[2] = {false, false};   // assinatura das sombras de pontual/spot (CPU), por vista (0 = Scene, 1 = Game)
  std::vector<std::string> uiEvents;
   // Particulas (biblioteca tool::particles, componente ParticleFxComp): sistema CPU por entidade + quads do ultimo quadro.
@@ -2838,8 +2841,6 @@ private:
         const std::vector<std::uint32_t>& order = rt2Tlas_.Order();
         for (std::size_t pos = 0; pos < order.size(); ++pos) rt2Gpu_[pos] = pack(rt2Inst_[order[pos]]);
       };
-      const LPR::BvhBuild tlasMode = rt2Inst_.size() > kLbvhAbove ? LPR::BvhBuild::Lbvh : LPR::BvhBuild::BinnedSah;
-
       // Coleta incremental: desde a ultima coleta completa so mudaram Transform/Parent (as outras 15 posicoes da chave iguais) e nenhuma malha foi editada.
       bool incr = rt2Valid_ && rt2RecsValid_ && !rtMovedAll_;
       if (incr)
@@ -2866,7 +2867,9 @@ private:
         for (const std::uint32_t d : rtMoved_) if (d < rtMovedFlag_.size()) rtMovedFlag_[d] = 0;
         rtMoved_.clear(); rtMovedAll_ = false;
         if (any) {
-          if (rt2Tlas_.Refit()) { rt2Tlas_.Rebuild(tlasMode); repack(); ++tlasBuilds; }   // Refit repetido esticou as caixas: reconstroi
+          // Rebuild por movimento (cena dinamica): LBVH e O(N) e barato vs BinnedSah. So vale quando este caminho incremental roda; com
+          // vetores de movimento (gpuMotion) ligados, rtMovedAll_ forca a coleta completa todo quadro e isto nao e tomado (medido, Q-243).
+          if (rt2Tlas_.Refit()) { rt2Tlas_.Rebuild(LPR::BvhBuild::Lbvh); repack(); ++tlasBuilds; ++tlasBuildSah; }   // Refit repetido esticou as caixas: reconstroi
           else ++tlasRefits;
           if (emMoved) rt2EmDirty_ = true;
         }
@@ -2988,7 +2991,7 @@ private:
         if (isEmissive(rt2Inst_[ii])) rt2Emissive_.push_back(static_cast<std::uint32_t>(ii));
       }
       rt2Tlas_.Build(boxes, rt2Inst_.size() > kLbvhAbove ? LPR::BvhBuild::Lbvh : LPR::BvhBuild::BinnedSah);
-      ++tlasBuilds;
+      ++tlasBuilds; ++tlasBuildStruct;   // coleta completa: o conjunto de instancias mudou (auditoria P0)
       repack();
       rt2EmDirty_ = true;
       rtSigCache_.meshesValid = true;
@@ -3735,6 +3738,7 @@ public:
     applyInputMap();
     { tool::CpuPassScope cs(gpuDev.get(), "play:physics"); startPhysics(); }
     playSec = 0.0;
+    wbAi.snapshot(scene.world());   // tick 0 dos agentes (R74); sem agentes nao faz nada
     startSpriteAnims();
     playing = true; paused = false; stepOnce = false; sunRuntime = 0.f; objectInbox.clear(); narrPending.clear();
     updateListener();
@@ -3750,6 +3754,7 @@ public:
     playing = false; paused = false; stepOnce = false; sunRuntime = 0.f;
     scene.world().each<AudioSource>([&](tool::Entity, AudioSource& a) { mixer.stop(a.voice); a.voice = {}; });
     if (play.hasSnapshot) { restoreState(UndoState{play.snapshot, play.snapshotSel}); statusLine = "Play stopped: scene restored"; }
+    wbAi.restore(scene.world());   // depois do restoreState: agentes sao WbTransient e sobrevivem, entao so o estado deles volta
     play.clear();
   }
   // Ouve um arquivo de audio do projeto (pre-visualizacao no painel Assets), sem espacializacao.
@@ -3831,6 +3836,7 @@ public:
     if (!playing) return;
     if (paused) { if (!stepOnce) return; stepOnce = false; dt = 1.0 / 60.0; }
     playSec += dt;
+    { ZoneTimer aiTimer(prof, Zone::AiTick); wbAi.step(scene.world(), dt); }   // IA dos agentes: so aqui (Play e fora de pausa); Step = dt 1/60 = 1 tick
     // Relogio do sol: horas do jogo por segundo real = 1 / secondsPerHour do primeiro Global Light dinamico.
     float hoursPerSec = 0.f;
     scene.world().eachRead<GlobalLight>([&](tool::Entity, const GlobalLight& g) { if (hoursPerSec == 0.f && g.dynamic && g.secondsPerHour > 0.f) hoursPerSec = 1.f / g.secondsPerHour; });

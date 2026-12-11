@@ -8,6 +8,10 @@
 #include <string_view>
 #include <vector>
 
+#include "tool/ai/components.hpp"   // F2 (caminhos de pedestre)
+#include "tool/ai/lane_graph.hpp"   // SegmentIn: cubicas cruas do Plan para o LaneGraph (doc 81)
+#include "tool/ai/rng.hpp"          // Pcg32 unico entre gerador e IA
+
 namespace editor::wb {
 
 inline constexpr const char* kSchemaVersion = "1.0";
@@ -168,28 +172,10 @@ inline Err validateCode(const Config& c) {
 inline std::string validate(const Config& c) { return errName(validateCode(c)); }
 
 // PCG32 oficial (O'Neill). Inteiro puro: igual em qualquer compilador (R01).
-// Vetor de teste (seed 42, stream 54) fica para o T4 conferir na fonte oficial.
-struct Pcg32 {
-    uint64_t state = 0, inc = 1;
-    Pcg32(uint64_t seed = 0, uint64_t stream = 0) {
-        inc = (stream << 1) | 1u;
-        next();
-        state += seed;
-        next();
-    }
-    uint32_t next() {
-        uint64_t old = state;
-        state = old * 6364136223846793005ULL + inc;
-        uint32_t x = uint32_t(((old >> 18) ^ old) >> 27);
-        uint32_t r = uint32_t(old >> 59);
-        return (x >> r) | (x << ((0u - r) & 31u));
-    }
-    // 24 bits: representa exato em float, resultado em [0, 1).
-    float u01() { return float(next() >> 8) * (1.0f / 16777216.0f); }
-    float uniform(float a, float b) { return a + (b - a) * u01(); }
-};
+// Mesmo algoritmo e mesma classe do nucleo de IA (tool::ai::Pcg32): um so sorteador para gerador e agentes.
+using Pcg32 = tool::ai::Pcg32;
 
-enum class NodeKind : uint8_t { Group, Ground, Plane, Building, Prop, Road, Intersection };
+enum class NodeKind : uint8_t { Group, Ground, Plane, Building, Prop, Road, Intersection, Car, Npc };
 
 struct PlanNode {
     char name[40] = {};        // mesmo tamanho de Name do editor
@@ -210,13 +196,27 @@ struct RooftopPad { V3 center; float sizeX = 0, sizeZ = 0; };
 
 struct PlanCounts {
     uint32_t groups = 0, planes = 0, buildings = 0, props = 0,
-             roads = 0, intersections = 0, total = 0;
+             roads = 0, intersections = 0, total = 0, cars = 0, npcs = 0;
+};
+
+// Agente do estagio 5. Carro: lane = pista de rua (2*segmento = A->B, 2*segmento+1 = B->A), s = metros desde o inicio da pista.
+// Pedestre: lane = indice (0..3) do proximo waypoint do anel, s nao usado, pathId = deslocamento em Plan.paths.
+enum class AgentKind : uint8_t { Car, Npc };
+struct PlanAgent {
+    int32_t node = -1;         // indice em Plan.nodes
+    AgentKind kind = AgentKind::Car;
+    uint32_t lane = 0;
+    float s = 0, patience = 0;
+    uint32_t pathId = 0;
 };
 
 struct Plan {
     std::vector<PlanNode> nodes;
     std::vector<WbMesh> meshes;
     std::vector<RooftopPad> pads;
+    std::vector<tool::ai::SegmentIn> segments;   // cubicas das ruas, na ordem das malhas; fora do hash (planHash nao muda)
+    std::vector<tool::ai::F2> paths;             // aneis de calcada dos pedestres, 4 pontos por quarteirao (fora do hash)
+    std::vector<PlanAgent> agents;
     PlanCounts counts{};
     uint64_t hash = 0;
     std::string error;         // vazio = ok

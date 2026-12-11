@@ -5044,6 +5044,20 @@ void applyMenuRequest(Editor& ed, bool& quit, SDL_Window* win, bool allowModal, 
     case C::Settings: openSettings(ed, req.tab); break;
     case C::EditorInfo: ed.showEditorInfo = true; break;
     case C::ExportGame: ed.showExport = true; break;
+    case C::CloseProject: {
+      // Fecha o projeto e volta a escolha de projeto (mesmo dialogo do Open project). Para o Play antes; salvar fica a cargo do usuario.
+      if (ed.playing) ed.stopPlay();
+      const std::string cur = ed.project.root.string();
+      auto pick = [win, cur] {
+        SDL_ShowOpenFolderDialog([](void*, const char* const* folders, int) {
+          if (folders && folders[0] && folders[0][0]) { std::lock_guard<std::mutex> lk(gOpenProjectMutex); gPendingOpenProject = folders[0]; }
+        }, nullptr, win, cur.c_str(), false);
+      };
+      if (allowModal && gModal)
+        gModal->openConfirm("Fechar o projeto?", "Escolher outro projeto? Salve antes se quiser manter as mudancas.", "Escolher", "Cancelar", pick, false);
+      else pick();
+      break;
+    }
     case C::Quit:
       if (allowModal && gModal) {
         gModal->openConfirm("Fechar a ToolEngine?", "Deseja realmente sair do editor?", "Sair", "Cancelar",
@@ -6103,9 +6117,13 @@ static int runEditorMain(int argc, char** argv) {
         ed.requestFrame();
         continue;
       }
+      // Alt sobre a vista Scene e navegacao livre (fly), nao abre a barra de menus: nao entrega o Alt ao menu quando a vista esta sob o
+      // ponteiro e nenhum menu suspenso esta aberto (com menu aberto, o Alt ainda o fecha). Evita o rastro de abrir um menu ao entrar no fly.
+      const bool altForFly = (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) && (e.key.key == SDLK_LALT || e.key.key == SDLK_RALT)
+                             && gScenePanel && gScenePanel->hovered() && menuPanel && !menuPanel->popupOpen();
       // Menu principal PRIMEIRO: qualquer clique/roda/tecla consumido pela barra ou por um menu suspenso aberto
       // (File, Edit, Window, Interface, Options) para aqui imediatamente — nunca vaza para o dock ou janelas abaixo.
-      if (menuPanel && menuPanel->handleEvent(e)) {
+      if (!altForFly && menuPanel && menuPanel->handleEvent(e)) {
         if (e.type == SDL_EVENT_MOUSE_WHEEL) editor::frameInput().wheel -= e.wheel.y;
         if (isPointerEvent(e)) (void)trackPointer(true);
         hoverOffOthers(editor::panel_router::kMenuBarHandle);

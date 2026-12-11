@@ -1,6 +1,7 @@
 #pragma once
 // World Builder (wb.*): gerador puro Config -> Plan (plano 80, T3; secoes 4.1, 4.2, 4.6).
 // Sem ECS, sem estado global, nunca lanca: erro vai em Plan.error (R98). Mesmo seed+config = mesmo Plan (R01).
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -85,6 +86,20 @@ inline uint64_t planHash(const Plan& p) {
     }
     for (const RooftopPad& r : p.pads) fnv(h, &r, sizeof r);
     return h;
+}
+
+// LaneGraph do Plan (mesma chamada no gerador, no adaptador e nos testes: mesmas pistas em todo lugar).
+// A posicao de cada no e a ponta da cubica que nasce/termina nele; nos = (BX+1)*(BZ+1), todos tem >= 1 segmento.
+inline bool buildLaneGraph(const Plan& p, const Config& c, tool::ai::LaneGraph& g) {
+    const size_t n = size_t(c.blocksX + 1) * size_t(c.blocksZ + 1);
+    std::vector<double> np(n * 2, 0.0);
+    for (const tool::ai::SegmentIn& s : p.segments) {
+        if (s.nodeA >= n || s.nodeB >= n) return false;
+        np[s.nodeA * 2] = s.p[0][0]; np[s.nodeA * 2 + 1] = s.p[0][1];
+        np[s.nodeB * 2] = s.p[3][0]; np[s.nodeB * 2 + 1] = s.p[3][1];
+    }
+    return g.build(p.segments.data(), uint32_t(p.segments.size()), reinterpret_cast<const double (*)[2]>(np.data()),
+                   uint32_t(n), c.laneW, c.trim());
 }
 
 namespace detail {
@@ -192,6 +207,83 @@ inline std::string segmentCubic(const Config& c, V3 a, V3 b, int dir, Cubic& out
     return "rmin";
 }
 
+// Estagio 5 (doc 81, 2c): agentes. Roda por ultimo e so acrescenta nos ao fim do Plan, entao uma cidade sem agentes
+// fica identica (e com o mesmo hash). Qualquer erro sai daqui e vira Plan.error: a cena nem foi tocada (R98).
+inline constexpr float kCarLen = 4.5f, kCarW = 1.5f, kCarH = 2.0f;   // caixa 4,5 x 1,5 x 2; o comprimento fica no eixo z local (yaw 0 = +z)
+inline constexpr float kPedR = 0.3f, kPedH = 1.7f, kRingOff = 1.25f;
+inline constexpr float kCarColors[4][3] = { {0.75f, 0.15f, 0.15f}, {0.15f, 0.30f, 0.70f}, {0.85f, 0.85f, 0.85f}, {0.15f, 0.15f, 0.17f} };
+inline constexpr float kPedColor[3] = { 0.90f, 0.75f, 0.30f };
+
+inline std::string spawnAgents(const Config& c, Plan& p, int32_t root, const std::vector<Rect>& planes) {
+    const int64_t bm2 = int64_t(c.batchMax) * c.batchMax;
+    if (c.cars > bm2 || c.npcs > bm2) return "batch";
+    struct Slot { uint32_t lane; float s; };
+    std::vector<Slot> slots;
+    tool::ai::LaneGraph g;
+    if (c.cars > 0) {
+        if (!buildLaneGraph(p, c, g)) return "lanes";
+        if (g.sccCount != 1) return "scc";   // R16
+        const tool::ai::IdmParams ip;
+        const float pitch = ip.len + ip.s0 + 2.0f;   // carro + folga minima + 2 m
+        for (uint32_t l = 0; l < g.nRoadLanes; ++l)
+            for (uint32_t k = 1; float(k) * pitch <= g.length[l] - 0.5f; ++k) slots.push_back({ l, float(k) * pitch });
+        if (size_t(c.cars) > slots.size()) return "cars";   // vagas insuficientes
+        Pcg32 rng(c.seed, 3);   // Fisher-Yates parcial: so os `cars` primeiros precisam ser sorteados
+        for (size_t i = 0; i < size_t(c.cars); ++i) std::swap(slots[i], slots[i + rng.next() % (slots.size() - i)]);
+    }
+
+    // Pedestres: anel a 1,25 m fora do Plane; por lado, n vagas igualmente espacadas com espaco >= 2r + 0,5 (distancia
+    // euclidiana, tambem na volta do canto: a primeira vaga de um lado fica exatamente no canto).
+    const double side = double(c.planeSize) + 2.0 * kRingOff;
+    const uint32_t perSide = uint32_t(side / (2.0 * kPedR + 0.5));
+    const double sp = side / perSide;
+    std::vector<uint32_t> pick;
+    if (c.npcs > 0) {
+        const size_t total = planes.size() * perSide * 4;
+        if (size_t(c.npcs) > total) return "npcs";
+        pick.resize(total);
+        for (size_t i = 0; i < total; ++i) pick[i] = uint32_t(i);
+        Pcg32 rng(c.seed, 4);
+        for (size_t i = 0; i < size_t(c.npcs); ++i) std::swap(pick[i], pick[i + rng.next() % (total - i)]);
+        for (const Rect& pl : planes) {   // waypoints = cantos do anel, na ordem dos lados: (x0,z0) (x1,z0) (x1,z1) (x0,z1)
+            const float x0 = float(pl.x0 - kRingOff), x1 = float(pl.x1 + kRingOff), z0 = float(pl.z0 - kRingOff), z1 = float(pl.z1 + kRingOff);
+            p.paths.push_back({ x0, z0 }); p.paths.push_back({ x1, z0 }); p.paths.push_back({ x1, z1 }); p.paths.push_back({ x0, z1 });
+        }
+    }
+
+    const int32_t ag = addNode(p, root, NodeKind::Group, "Agents_Group");
+    const int32_t cg = addNode(p, ag, NodeKind::Group, "Cars_Group");
+    const int32_t ng = addNode(p, ag, NodeKind::Group, "NPCs_Group");
+    p.agents.reserve(size_t(c.cars) + size_t(c.npcs));
+    addBatched(p, cg, "Cars", c.cars, c.batchMax, [&](int32_t par, int n) {
+        const Slot& sl = slots[size_t(n)];
+        float x = 0, z = 0, yaw = 0;
+        g.poseAt(sl.lane, sl.s, x, z, yaw);
+        const int32_t e = addNode(p, par, NodeKind::Car, "Car_%04d", n + 1);
+        setTrs(p.nodes[size_t(e)], x, kRoadY + kCarH * 0.5f, z, kCarW, kCarH, kCarLen, kCarColors[n & 3]);
+        Pcg32 pr(c.seed, 5000u + uint64_t(n));   // paciencia: um fluxo por carro (D3), independe da ordem de criacao
+        p.agents.push_back({ e, AgentKind::Car, sl.lane, sl.s, tool::ai::patienceDraw(pr), 0 });
+    });
+    addBatched(p, ng, "NPCs", c.npcs, c.batchMax, [&](int32_t par, int n) {
+        const uint32_t v = pick[size_t(n)], blk = v / (perSide * 4), j = v % (perSide * 4), sd = j / perSide;
+        const double a = double(j % perSide) * sp;
+        const Rect& pl = planes[blk];
+        const double x0 = pl.x0 - kRingOff, x1 = pl.x1 + kRingOff, z0 = pl.z0 - kRingOff, z1 = pl.z1 + kRingOff;
+        double x, z;
+        switch (sd) {
+        case 0:  x = x0 + a; z = z0; break;
+        case 1:  x = x1; z = z0 + a; break;
+        case 2:  x = x1 - a; z = z1; break;
+        default: x = x0; z = z1 - a; break;
+        }
+        const int32_t e = addNode(p, par, NodeKind::Npc, "NPC_%04d", n + 1);
+        // capsula unitaria tem raio 0,35: escala xz = kPedR / 0,35 (shape 6 do editor)
+        setTrs(p.nodes[size_t(e)], float(x), kPedH * 0.5f, float(z), kPedR / 0.35f, kPedH, kPedR / 0.35f, kPedColor);
+        p.agents.push_back({ e, AgentKind::Npc, (sd + 1u) & 3u, 0.0f, 0.0f, blk * 4u });
+    });
+    return "";
+}
+
 inline std::string build(const Config& c, Plan& p) {
     std::string err = validate(c);
     if (!err.empty()) return err;
@@ -218,6 +310,7 @@ inline std::string build(const Config& c, Plan& p) {
 
     // --- Estagio 3 (4.3-4.5): geometria das ruas antes de emitir nos; qualquer erro sai sem Plan parcial.
     p.meshes.reserve(size_t(nSeg + nNodes));
+    p.segments.reserve(size_t(nSeg));
     std::vector<Arm> arms(size_t(nNodes) * 4);
     ArcLut lut;
     auto addSeg = [&](int ia, int ib, int dirA, int dirB) -> std::string {
@@ -231,6 +324,11 @@ inline std::string build(const Config& c, Plan& p) {
         if (!e.empty()) return e;
         arms[size_t(ia) * 4 + size_t(dirA)] = { true, s0 };
         arms[size_t(ib) * 4 + size_t(dirB)] = { true, s1 };
+        tool::ai::SegmentIn sg{};   // mesma ordem das malhas: pista 2i = A->B, 2i+1 = B->A
+        std::memcpy(sg.p, cu.p, sizeof sg.p);
+        sg.nodeA = uint32_t(ia);
+        sg.nodeB = uint32_t(ib);
+        p.segments.push_back(sg);
         return "";
     };
     auto id = [&](int i, int k) { return k * (BX + 1) + i; };
@@ -248,7 +346,7 @@ inline std::string build(const Config& c, Plan& p) {
         if (!err.empty()) return err;
     }
 
-    // --- Hierarquia (4.6): pai sempre antes do filho (R23); so 2 filhos diretos da raiz (R19).
+    // --- Hierarquia (4.6): pai sempre antes do filho (R23); 2 filhos diretos da raiz sem agentes, 3 com Agents_Group (R19).
     p.nodes.reserve(size_t(nBlocks) * 40 + size_t(nSeg + nNodes) + 64);
     p.pads.reserve(size_t(nBlocks) * 16);
     int32_t root = addNode(p, -1, NodeKind::Group, "WorldBuilder_Root");
@@ -260,6 +358,8 @@ inline std::string build(const Config& c, Plan& p) {
     // somam o minimo; antes disso vira predio. Blocos saem em ordem fixa, entao segue deterministico, e o
     // resultado nunca fica pior que o de uma cidade so de predios (nao baixa a exigencia).
     const size_t padNeed = size_t(std::ceil(1.5 * c.flyers));
+    std::vector<Rect> planeRects;   // Plane de cada quarteirao (indice = n), para o anel de calcada do estagio 5
+    planeRects.reserve(size_t(nBlocks));
     addBatched(p, blocksG, "City_Blocks", nBlocks, c.batchMax, [&](int32_t par, int n) {
         const int bx = n % BX, bz = n / BX;
         Pcg32 rng(c.seed, 1000u + uint64_t(n));
@@ -268,6 +368,7 @@ inline std::string build(const Config& c, Plan& p) {
         if (kind != BlockKind::Predios && p.pads.size() < padNeed) kind = BlockKind::Predios;
         Rect pl = { ox + bx * pitch + Wc / 2 + j, oz + bz * pitch + Wc / 2 + j,
                     ox + (bx + 1) * pitch - Wc / 2 - j, oz + (bz + 1) * pitch - Wc / 2 - j };
+        planeRects.push_back(pl);
         makeLots(c, pl, rng, sc, kind);
         int32_t blk = addNode(p, par, NodeKind::Group, "Block_%02d_%02d", bx, bz);
         int32_t gp = addNode(p, blk, NodeKind::Plane, "Ground_Plane_%02d_%02d", bx, bz);
@@ -314,6 +415,11 @@ inline std::string build(const Config& c, Plan& p) {
         p.nodes[size_t(e)].mesh = nSeg + n;
     });
 
+    if (c.cars + c.npcs > 0) {   // estagio 5: agentes (so existe Agents_Group se ha agente)
+        err = spawnAgents(c, p, root, planeRects);
+        if (!err.empty()) return err;
+    }
+
     PlanCounts& k = p.counts;
     for (const PlanNode& n : p.nodes) {
         switch (n.kind) {
@@ -323,6 +429,8 @@ inline std::string build(const Config& c, Plan& p) {
         case NodeKind::Prop: ++k.props; break;
         case NodeKind::Road: ++k.roads; break;
         case NodeKind::Intersection: ++k.intersections; break;
+        case NodeKind::Car: ++k.cars; break;
+        case NodeKind::Npc: ++k.npcs; break;
         }
     }
     k.total = uint32_t(p.nodes.size());

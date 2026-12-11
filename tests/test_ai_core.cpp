@@ -22,7 +22,7 @@ void operator delete(void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 using namespace tool::ai;
-using tool::u32;
+using namespace tool;   // u8/u16/u32/u64/kInvalidIndex vem de tool/core/types.hpp
 
 namespace {
 

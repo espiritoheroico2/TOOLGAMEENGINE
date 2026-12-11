@@ -50,6 +50,7 @@ enum class Zone : int {
   PhysicsIntegrate, PhysicsPrepare, PhysicsBroadphase, PhysicsNarrowphase, PhysicsSolver, PhysicsCCD, PhysicsFinish,
   RtBvh,               // dentro de GpuRender: montar/ajustar a BVH do Light Prism e enviar para a GPU
   LoopGap,             // nivel 1: topo do laco antes de beginFrame + fim do quadro (perf warnings, limite de fps), sem a espera ociosa
+  AiTick,              // subzona: ticks da IA (World Builder) + TransformSync dentro de Editor::tick (doc 81)
   Count
 };
 // Tempo do quadro fora de qualquer zona de nivel 1 (Events, Update, Hierarchy, SceneRender, GameRender, Ui, Present): e onde o
@@ -72,7 +73,8 @@ inline const char* zoneName(Zone z) {
                             "  Physics > integrate", "  Physics > prepare", "  Physics > broadphase", "  Physics > narrowphase",
                             "  Physics > solver", "  Physics > CCD", "  Physics > finish",
                             "  Render > ray tracing BVH",
-                            "Loop gap (poll, perf warnings, pacing)"};
+                            "Loop gap (poll, perf warnings, pacing)",
+                            "  Play > AI tick (+ transform sync)"};
   static_assert(sizeof(n) / sizeof(n[0]) == static_cast<size_t>(Zone::Count), "um nome por zona");
   return n[static_cast<int>(z)];
 }

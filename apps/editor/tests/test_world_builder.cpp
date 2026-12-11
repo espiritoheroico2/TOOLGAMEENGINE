@@ -448,7 +448,12 @@ void TestHierarchy() {
       ident = ident && n.pos.x == 0 && n.pos.y == 0 && n.pos.z == 0 && n.scale.x == 1 && n.scale.y == 1 && n.scale.z == 1;
   }
   Check(order, "R23 pai sempre antes do filho");
-  Check(rootKids == 2, "R19 a raiz tem exatamente 2 filhos diretos");
+  Check(rootKids == 3, "R19/U10 com agentes (small: 60 carros, 250 pedestres) a raiz tem 3 filhos diretos");
+  Config noAg = Cfg(Preset::Small, 42);
+  noAg.cars = noAg.npcs = 0;
+  int rootKids0 = 0;
+  for (const PlanNode& n : generate(noAg).nodes) rootKids0 += n.parent == 0;
+  Check(rootKids0 == 2, "R19/U10 sem agentes a raiz continua com 2 filhos (sem Agents_Group)");
   Check(ident, "R22 grupos com transform identidade");
 
   const Plan big = generate(Cfg(Preset::Stress, 42));
@@ -469,6 +474,92 @@ void TestHierarchy() {
     if (StartsWith(n.name, "Block_")) ++seen[4];
   }
   Check(names && seen[0] && seen[1] && seen[2] && seen[3] && seen[4], "R77 prefixos Block_, Bld_, Prop_, Road_Bez_, Intersection_");
+}
+
+// Estagio 5 (doc 81, 2c): carros em pistas, pedestres no anel de calcada, SCC unica, determinismo e cidade sem agentes intacta.
+void TestAgents() {
+  const float kLen = tool::ai::IdmParams{}.len, kS0 = tool::ai::IdmParams{}.s0;
+  for (Preset pr : {Preset::Small, Preset::Medium, Preset::Stress})
+    for (float jit : {0.0f, 0.15f}) {
+      const Config cfg = Cfg(pr, 42, jit);
+      const std::string tag = std::string(" (") + presetName(pr) + ", jitter " + (jit > 0 ? "0.15" : "0") + ")";
+      const Plan a = generate(cfg), b = generate(cfg);
+      Check(a.error.empty(), "2c geracao com agentes ok" + tag);
+      if (!a.error.empty()) continue;
+      bool same = a.hash == b.hash && a.agents.size() == b.agents.size() && a.nodes.size() == b.nodes.size();
+      for (size_t i = 0; same && i < a.agents.size(); ++i)
+        same = a.agents[i].node == b.agents[i].node && a.agents[i].lane == b.agents[i].lane && a.agents[i].s == b.agents[i].s &&
+               a.agents[i].patience == b.agents[i].patience && a.agents[i].pathId == b.agents[i].pathId;
+      Check(same && a.agents.size() == size_t(cfg.cars + cfg.npcs), "2c mesmo Plan para a mesma seed e populacao exata" + tag);
+
+      // R16: uma unica SCC, a partir das cubicas do proprio Plan (nao so a do gerador)
+      tool::ai::LaneGraph g;
+      const bool built = buildLaneGraph(a, cfg, g);
+      Check(built && g.sccCount == 1 && g.nRoadLanes == 2 * a.segments.size() && a.segments.size() == a.meshes.size() - size_t(cfg.blocksX + 1) * size_t(cfg.blocksZ + 1),
+            "R16 LaneGraph do Plan tem uma unica SCC e 2 pistas por segmento" + tag);
+
+      // carros: no maximo um por vaga; na mesma pista a folga nunca passa de s0 para baixo; pistas e s validos
+      std::map<uint32_t, std::vector<float>> byLane;
+      std::vector<const PlanAgent*> peds;
+      bool laneOk = true, nameOk = true;
+      for (const PlanAgent& ag : a.agents) {
+        const PlanNode& n = a.nodes[size_t(ag.node)];
+        if (ag.kind == AgentKind::Car) {
+          laneOk = laneOk && built && ag.lane < g.nRoadLanes && ag.s >= kLen && ag.s <= g.length[ag.lane] && ag.patience >= 7.5f && ag.patience <= 12.5f;
+          nameOk = nameOk && n.kind == NodeKind::Car && StartsWith(n.name, "Car_");
+          byLane[ag.lane].push_back(ag.s);
+        } else {
+          nameOk = nameOk && n.kind == NodeKind::Npc && StartsWith(n.name, "NPC_");
+          peds.push_back(&ag);
+        }
+      }
+      bool gapOk = true;
+      for (auto& kv : byLane) {
+        std::sort(kv.second.begin(), kv.second.end());
+        for (size_t i = 1; i < kv.second.size(); ++i) gapOk = gapOk && kv.second[i] - kv.second[i - 1] - kLen >= kS0 - 1e-3f;
+      }
+      Check(laneOk && nameOk, "2c carros em pistas validas, paciencia em [7,5; 12,5], nomes Car_/NPC_ (R77)" + tag);
+      Check(gapOk, "2c nenhum par de carros na mesma pista com folga < s0" + tag);
+
+      // pedestres: anel a 1,25 m fora de algum Plane e distancia entre quaisquer dois >= 2r + 0,5
+      std::vector<PlanNode> planes;
+      for (const PlanNode& n : a.nodes) if (n.kind == NodeKind::Plane && StartsWith(n.name, "Ground_Plane_")) planes.push_back(n);
+      bool ring = true, apart = true;
+      for (size_t i = 0; i < peds.size(); ++i) {
+        const PlanNode& n = a.nodes[size_t(peds[i]->node)];
+        bool onRing = false;
+        for (const PlanNode& pl : planes) {
+          const float d = std::fmax(std::fabs(n.pos.x - pl.pos.x), std::fabs(n.pos.z - pl.pos.z)) - cfg.planeSize * 0.5f;
+          if (std::fabs(d - 1.25f) < 1e-2f) { onRing = true; break; }
+        }
+        ring = ring && onRing && peds[i]->pathId % 4 == 0 && peds[i]->lane < 4;
+        for (size_t k = i + 1; k < peds.size(); ++k) {
+          const PlanNode& m = a.nodes[size_t(peds[k]->node)];
+          apart = apart && std::hypot(n.pos.x - m.pos.x, n.pos.z - m.pos.z) >= 1.1f - 1e-3f;
+        }
+      }
+      Check(ring && !peds.empty(), "2c pedestres no anel de calcada a 1,25 m do Plane" + tag);
+      Check(apart, "2c pedestres sem sobreposicao (distancia >= 2r + 0,5)" + tag);
+    }
+
+  // Cidade sem agentes: mesmos nos, sem Agents_Group, e o hash do prefixo da cidade com agentes e identico (planHash nao muda).
+  Config c0 = Cfg(Preset::Small, 42);
+  c0.cars = c0.npcs = 0;
+  const Plan p0 = generate(c0), p1 = generate(Cfg(Preset::Small, 42));
+  Plan prefix = p1;
+  prefix.nodes.resize(p0.nodes.size());
+  prefix.agents.clear();
+  Check(p0.error.empty() && p0.agents.empty() && p0.nodes.size() < p1.nodes.size() && p0.hash == planHash(prefix) && p0.hash == planHash(p0),
+        "2c planHash de uma cidade sem agentes nao muda (igual ao prefixo da cidade com agentes)");
+  bool noGroup = true;
+  for (const PlanNode& n : p0.nodes) noGroup = noGroup && std::strcmp(n.name, "Agents_Group") != 0;
+  Check(noGroup, "2c sem agentes nao existe Agents_Group");
+
+  // R98: carros demais = erro "cars" e Plan vazio (nada para a cena receber)
+  Config many = Cfg(Preset::Small, 42);
+  many.cars = kCarsMax;
+  const Plan pe = generate(many);
+  Check(pe.error == "cars" && pe.nodes.empty() && pe.agents.empty(), "R98 cars alem das vagas: Plan.error = cars e nenhum no");
 }
 
 void TestSoftCap() {
@@ -494,6 +585,7 @@ int main() {
   TestBlockKinds();
   TestCubicRules();
   TestHierarchy();
+  TestAgents();
   TestSoftCap();
   std::printf("%s (%d falhas)\n", gFailures ? "FALHOU" : "TODOS OK", gFailures);
   return gFailures ? 1 : 0;
