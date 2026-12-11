@@ -298,6 +298,26 @@ if(TOOL_WITH_SPRITEUI)
   target_link_libraries(editor_mesh_editor_10_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool::canvas tool::scene tool::render tool::narrative tool::physics tool::input tool::rhi tool::audio tool::assets tool::pack tool::mod)
   add_test(NAME Editor.MeshEditor10 COMMAND editor_mesh_editor_10_tests)
 
+  # Q-223/Q-224: PolyMesh (n-gons), operadores de modelagem e anel de undo em memoria. Sem janela.
+  add_executable(editor_mesh_poly_tests tests/test_mesh_poly.cpp)
+  target_include_directories(editor_mesh_poly_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(editor_mesh_poly_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool::canvas tool::scene tool::render tool::narrative tool::physics tool::input tool::rhi tool::audio tool::assets tool::pack tool::mod)
+  add_test(NAME Editor.MeshPoly COMMAND editor_mesh_poly_tests)
+
+  # Q-216/Q-217: cache de imagens (falha com retry, replace sem vazar), paint na coluna esquerda e rig de estudio do Mesh Editor.
+  add_executable(editor_q216_q217_tests tests/test_q216_q217.cpp)
+  target_include_directories(editor_q216_q217_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_compile_definitions(editor_q216_q217_tests PRIVATE EDITOR_FONT_PATH="${CMAKE_SOURCE_DIR}/assets/fonts/Xmind-Regular.ttf")
+  target_link_libraries(editor_q216_q217_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool::canvas tool::scene tool::render tool::narrative tool::physics tool::input tool::rhi tool::audio tool::assets tool::pack tool::mod)
+  add_test(NAME Editor.Q216Q217 COMMAND editor_q216_q217_tests)
+
+  # Q-219/Q-221: hash de pacote da UI, cache retido (acerto/erro) e pre-aquecimento dos atlas de texto. Sem GPU.
+  add_executable(editor_ui_retained_cache_tests tests/test_ui_retained_cache.cpp)
+  target_include_directories(editor_ui_retained_cache_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_compile_definitions(editor_ui_retained_cache_tests PRIVATE EDITOR_FONT_PATH="${CMAKE_SOURCE_DIR}/assets/fonts/Xmind-Regular.ttf")
+  target_link_libraries(editor_ui_retained_cache_tests PRIVATE SpriteUi::SpriteUI SpriteUi::TextStb)
+  add_test(NAME Editor.UiRetainedCache COMMAND editor_ui_retained_cache_tests)
+
   # Cores da janela Scenes: paleta (Dark blue e Light), sem branco fixo.
   add_executable(editor_scenes_colors_tests tests/test_scenes_colors.cpp)
   target_include_directories(editor_scenes_colors_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -410,6 +430,13 @@ target_include_directories(editor_profiler_model_tests PRIVATE ${CMAKE_CURRENT_S
 target_include_directories(editor_profiler_model_tests PRIVATE ${CMAKE_SOURCE_DIR}/engine/render/include)
 target_link_libraries(editor_profiler_model_tests PRIVATE tool::core)
 add_test(NAME Editor.ProfilerModel COMMAND editor_profiler_model_tests)
+
+# Q-218: jitter sem sono ocioso e fila de log assincrona.
+add_executable(editor_q218_tests tests/test_q218.cpp)
+target_include_directories(editor_q218_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(editor_q218_tests PRIVATE ${CMAKE_SOURCE_DIR}/engine/render/include)
+target_link_libraries(editor_q218_tests PRIVATE tool::core)
+add_test(NAME Editor.Q218 COMMAND editor_q218_tests)
 
 # Exportacao do Profiler: snapshots completos e serializacao Markdown/CSV, sem janela nem SDL.
 add_executable(editor_profiler_export_tests tests/test_profiler_export.cpp)

@@ -248,6 +248,16 @@ Fora desses trechos, nas transicoes, sobraram 5 quadros acima de 12 ms no D3D12 
 | Q-213 | [Editor UI] Sprite no caminho GPU; Sprite Editor: importar, pintura, pivots, fila e timeline de animacao (doc 78). | Feito e verificado: compila; Editor.SpriteAnim e Editor.SpriteEditor10 verdes; na tela: Import image, abas Slice/Pivot/Col/Lay/Anim, fila de quadros. Nao verificado na tela: sprite com pixels transparentes na GPU, dica do Save PNG, pintura com imagem carregada. |
 | Q-214 | [Editor UI] Passada visual unslop das capturas de 2026-12-10 (doc 78). | Feito e verificado (doc 78, resultado Q-214): estilos de elemento pela paleta (elm_theme.hpp) em Settings e Inspector, corpo do Mesh Renderer na superficie da paleta, botoes neutros, cabecalhos com seta e linha fina, resumo nos nos do Narrative, Mesh Editor enquadra a malha, barra do menu Create igual a barra unica. ctest 119/121 (falham gpu_test_opengl, conhecido, e occlusion_gpu_vulkan, todas as checagens [ok] mas saida != 0; fora da UI); editor_selftest passou (240 s). |
 | Q-215 | [Jogo/UI] Multitouch na vista Game e no jogo: input por id de ponteiro, varios dedos simultaneos, widgets de UI de jogo multi-ponteiro, API de toques no script (doc 78 sec. 6). | Pendente (depende de Q-208) |
+| Q-216 | [Sprite Editor] Imagem pela UI GPU (ViewImage), ferramentas na coluna esquerda, documento sem selecao, traco ao vivo, pintar do PNG (doc 79). | Codigo pronto e compilado; testes `Editor.Q216Q217` passam; falta relinkar o ToolEditor.exe e a verificacao visual |
+| Q-217 | [Mesh Editor] Rig de luz proprio, sem luzes da cena nem sky/GI (doc 79). | Codigo pronto e compilado (`meshStudioView`); falta relinkar o ToolEditor.exe e a verificacao visual |
+| Q-218 | [Desempenho] Jitter: metrica por workMs, log fora da thread de render, instrumentar paradas sem zona (doc 79). | Pendente |
+| Q-219 | [UI] Pre-aquecer cache de texto/layout dos paineis (1a abertura 113-131 ms) (doc 79). | Pendente |
+| Q-220 | [UI] Profiler a 4 Hz e layout de painel oculto pulado (doc 79). | Pendente |
+| Q-221 | [UI] UI retida por painel: hash de conteudo e faixas reaproveitadas (doc 79). | Pendente |
+| Q-222 | [UI] SpriteUI -> GPU: instancias compactas, draw instanciado, tabela de recorte (doc 79). | Pendente |
+| Q-223 | [Mesh Editor] Fase 0: PolyMesh (n-gon/half-edge), undo em memoria, operador modal (doc 79). | Pendente |
+| Q-224 | [Mesh Editor] Modelagem: extrude, inset, weld, dissolve, fill, loop cut, bevel, Catmull-Clark, proporcional, bridge, knife (doc 79). | Pendente |
+| Q-225 | [Mesh Editor] UV: vista de UV, projecoes, costuras + LSCM, empacotamento, pintura na textura (doc 79). | Pendente |
 
 ## E. Editor / UI
 

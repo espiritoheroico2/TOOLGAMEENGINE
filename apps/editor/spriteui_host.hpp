@@ -70,6 +70,7 @@ class SpriteUiSdlRenderer {
     if (iconsW_ > 0) gpu_->setSlice(kIconSlice, iconsW_, iconsH_, iconsRgba_.data(), true);
     if (!materialsRgba_.empty()) gpu_->setSlice(kMaterialSlice, kMaterialCols * kMaterialCell, kMaterialCols * kMaterialCell, materialsRgba_.data(), true);
     // texto por tamanho e vistas: recriados sob demanda / religados pelos paineis a cada quadro
+    prewarmText();
   }
   void detachGpu() { gpu_ = nullptr; invalidateCache(); }
   [[nodiscard]] UiGpuSink* gpu() const { return gpu_; }
@@ -96,6 +97,23 @@ class SpriteUiSdlRenderer {
   void setTextSet(const TextAtlasSet* set) {
     textSet_ = set;
     invalidateCache();   // outro conjunto de fontes: as imagens em cache nao valem mais
+    prewarmText();
+  }
+
+  // Q-219: monta e sobe de uma vez os atlas dos tamanhos de UI (10..22 px logicos), no inicio, em vez de na 1a abertura de
+  // cada painel. So no caminho GPU (o SDL sobe a textura sob demanda e o atlas ja sai do prewarm). Idempotente.
+  void prewarmText() {
+    if (!textSet_ || !textSet_->ready()) return;
+    textSet_->prewarm(kPrewarmMinPx, kPrewarmMaxPx);
+    if (!gpu_) return;
+    for (int sz = kPrewarmMinPx; sz <= kPrewarmMaxPx; ++sz) {
+      const std::uint32_t slice = textSet_->sliceFor(static_cast<float>(sz));
+      if (gpu_->hasSlice(slice)) continue;
+      if (const ST::TruetypeAtlas* a = textSet_->atlasForSlice(slice); a && a->IsValid()) {
+        const std::vector<std::uint8_t> rgba = glyphRgba(*a);
+        gpu_->setSlice(slice, static_cast<int>(a->width), static_cast<int>(a->height), rgba.data(), true);
+      }
+    }
   }
 
   // Sobe o atlas de icones (RGBA, ja com alfa) como segunda textura, usada pelo textureSlice kIconSlice.
@@ -303,6 +321,7 @@ class SpriteUiSdlRenderer {
 
  private:
   static constexpr std::size_t kMaxCacheSlots = 24;
+  static constexpr int kPrewarmMinPx = 10, kPrewarmMaxPx = 22;   // tamanhos logicos de texto usados pela UI
   struct CacheSlot {
     SDL_Texture* tex = nullptr;
     int x = 0, y = 0, w = 0, h = 0;

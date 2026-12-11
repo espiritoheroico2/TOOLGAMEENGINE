@@ -14,7 +14,9 @@
 //  - Coordenadas dos pacotes: pixels logicos da janela. Os vertices saem em pixels do backbuffer (escala = px / logico).
 //
 // Dono dos recursos: este objeto; precisa ser destruido ANTES do dispositivo (o hook DetachGpu do main faz isso).
+#include "dev_flags.hpp"
 #include "spriteui_host.hpp"
+#include "ui_retained_cache.hpp"
 #include "tool/render/pass_cpu_log.hpp"
 #include "tool/rhi/rhi.hpp"
 
@@ -25,6 +27,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <future>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -34,7 +37,9 @@ namespace editor::sui {
 class UiGpuBackend final : public UiGpuSink {
  public:
   explicit UiGpuBackend(tool::rhi::IDevice& device, std::string shaderDir = "assets/shaders")
-      : dev_(device), shaderDir_(std::move(shaderDir)), generation_(++counter()) {}
+      : dev_(device), shaderDir_(std::move(shaderDir)), generation_(++counter()) {
+    retain_.setEnabled(!devFlags().uiRetainOff);   // TOOL_UI_RETAIN=0 desliga a UI retida
+  }
   ~UiGpuBackend() override { release(); }
   UiGpuBackend(const UiGpuBackend&) = delete;
   UiGpuBackend& operator=(const UiGpuBackend&) = delete;
@@ -48,7 +53,12 @@ class UiGpuBackend final : public UiGpuSink {
     dev_.backbufferSize(bw, bh);
     if (bw > 0 && bh > 0) { swapW_ = static_cast<int>(bw); swapH_ = static_cast<int>(bh); }
     const bool gl = dev_.backend() == tool::rhi::Backend::GLES;
+    // Aquecimento: o PS compila numa thread (cache em disco do dispositivo) enquanto o VS compila aqui; o createShader seguinte sai do cache.
+    std::future<void> warmPs;
+    if (tool::rhi::ShaderDesc pd; buildShaderDesc(gl, tool::rhi::ShaderStage::Pixel, "PSMain", "editor_ui.ps", pd))
+      warmPs = std::async(std::launch::async, [this, pd = std::move(pd)] { dev_.precompileShader(pd); });
     vs_ = loadShader(gl, tool::rhi::ShaderStage::Vertex, "VSMain", "editor_ui.vs");
+    if (warmPs.valid()) warmPs.get();
     ps_ = loadShader(gl, tool::rhi::ShaderStage::Pixel, "PSMain", "editor_ui.ps");
     if (vs_.isNull() || ps_.isNull()) { fail("shader editor_ui indisponivel"); return false; }
     pipeBack_ = makePipeline(backFormat_, tool::rhi::Format::D32F, "editor ui (backbuffer)");   // o backbuffer traz a profundidade da swapchain
@@ -138,6 +148,7 @@ class UiGpuBackend final : public UiGpuSink {
     vertices_.clear();
     indices_.clear();
     draws_.clear();
+    retain_.beginFrame();
     if (pxW <= 0 || pxH <= 0) return;   // janela minimizada: nao redimensiona a swapchain
     pxW_ = pxW; pxH_ = pxH;
     scaleX_ = logW > 0 ? static_cast<float>(pxW_) / static_cast<float>(logW) : 1.f;
@@ -154,22 +165,70 @@ class UiGpuBackend final : public UiGpuSink {
   bool drawPacket(const SR::FramePacket& packet) override {
     if (!ready_) return false;
     tool::CpuPassScope cpu(&dev_, "ui:packets (total)");   // dentro dos paineis: converter os pacotes em vertices
-    for (const auto& batch : packet.batches) {
-      Tex tex;
-      const bool textured = batch.textureSlice != SR::WhiteTextureSlice && resolveSlice(batch.textureSlice, tex);
-      if (!textured) tex = Tex{white_, 1, 1, false};
+    // Textura resolvida por lote: entra no hash (id/tamanho/filtro mudam a saida) e evita resolver duas vezes.
+    batchTex_.resize(packet.batches.size());
+    std::uint64_t seed = 0;
+    const bool retain = retain_.enabled() && packet.instances.size() >= kRetainMinInstances;
+    for (std::size_t b = 0; b < packet.batches.size(); ++b) {
+      const auto& batch = packet.batches[b];
+      BatchTex& bt = batchTex_[b];
+      bt.textured = batch.textureSlice != SR::WhiteTextureSlice && resolveSlice(batch.textureSlice, bt.tex);
+      if (!bt.textured) bt.tex = Tex{white_, 1, 1, false};
+      if (retain) {
+        seed = hashMixU64(seed, (static_cast<std::uint64_t>(bt.tex.id.index) << 32) | bt.tex.id.generation);
+        seed = hashMixU64(seed, (static_cast<std::uint64_t>(static_cast<std::uint32_t>(bt.tex.w)) << 32) | static_cast<std::uint32_t>(bt.tex.h));
+        seed = hashMixU64(seed, (bt.textured ? 1u : 0u) | (bt.tex.linear ? 2u : 0u) | (bt.tex.srgb ? 4u : 0u));
+      }
+    }
+    std::uint64_t key = 0;
+    if (retain) {
+      std::uint32_t sx = 0, sy = 0;
+      std::memcpy(&sx, &scaleX_, 4); std::memcpy(&sy, &scaleY_, 4);
+      seed = hashMixU64(seed, (static_cast<std::uint64_t>(sx) << 32) | sy);
+      seed = hashMixU64(seed, (static_cast<std::uint64_t>(static_cast<std::uint32_t>(pxW_)) << 32) | static_cast<std::uint32_t>(pxH_));
+      seed = hashMixU64(seed, (static_cast<std::uint64_t>(static_cast<std::uint32_t>(swapW_)) << 32) | static_cast<std::uint32_t>(swapH_));
+      key = hashFramePacket(packet, seed);
+      if (const auto* e = retain_.find(key)) {   // acerto: copia a faixa pronta
+        const std::uint32_t vBase = static_cast<std::uint32_t>(vertices_.size());
+        const std::uint32_t iBase = static_cast<std::uint32_t>(indices_.size());
+        vertices_.insert(vertices_.end(), e->verts.begin(), e->verts.end());
+        for (const std::uint32_t i : e->idx) indices_.push_back(vBase + i);
+        for (const Draw& d : e->draws) addDrawRange(iBase + d.first, d.count, d.tex, d.sc);
+        return true;
+      }
+    }
+    const std::size_t vStart = vertices_.size(), iStart = indices_.size();
+    recDraws_.clear();
+    for (std::size_t b = 0; b < packet.batches.size(); ++b) {
+      const auto& batch = packet.batches[b];
+      const BatchTex& bt = batchTex_[b];
       Scissor sc;
       if (!scissorFor(packet, batch.clipIndex, sc)) continue;   // recorte de area zero: nada a desenhar
       const std::uint32_t first = static_cast<std::uint32_t>(indices_.size());
       for (std::uint32_t i = 0; i < batch.instanceCount; ++i) {
         const auto& inst = packet.instances[batch.firstInstance + i];
         if (inst.tint[3] <= 0.f) continue;   // alfa zero e invisivel (igual ao caminho SDL)
-        appendInstance(inst, textured, tex);
+        appendInstance(inst, bt.textured, bt.tex);
       }
-      addDraw(first, tex.id, sc);
+      const std::uint32_t count = static_cast<std::uint32_t>(indices_.size()) - first;
+      if (count == 0) continue;
+      if (retain) recDraws_.push_back(Draw{first - static_cast<std::uint32_t>(iStart), count, bt.tex.id, sc});
+      addDrawRange(first, count, bt.tex.id, sc);
+    }
+    if (retain && retain_.shouldStore(key)) {   // so guarda conteudo estavel (visto no quadro anterior)
+      Retained::Entry e;
+      e.verts.assign(vertices_.begin() + static_cast<std::ptrdiff_t>(vStart), vertices_.end());
+      e.idx.reserve(indices_.size() - iStart);
+      for (std::size_t i = iStart; i < indices_.size(); ++i) e.idx.push_back(indices_[i] - static_cast<std::uint32_t>(vStart));
+      e.draws = recDraws_;
+      retain_.store(key, std::move(e));
     }
     return true;
   }
+
+  // UI retida: acertos/erros do cache (medicao e testes).
+  [[nodiscard]] std::uint64_t retainHits() const { return retain_.hits(); }
+  [[nodiscard]] std::uint64_t retainMisses() const { return retain_.misses(); }
 
   bool drawGeometry(const UiVertex* v, int vertexCount, const int* idx, int indexCount, std::uint32_t texture, bool linear,
                     const ToolEngine::SpriteUi::Rendering::ClipRectGPU* clip) override {
@@ -249,20 +308,27 @@ class UiGpuBackend final : public UiGpuSink {
   };
   struct Draw { std::uint32_t first = 0, count = 0; tool::rhi::TextureId tex; Scissor sc; };
 
+  struct BatchTex { Tex tex; bool textured = false; };
+  using Retained = RetainedUiCache<Vtx, Draw>;
+  static constexpr std::size_t kRetainMinInstances = 8;   // pacote minusculo: gerar sai mais barato que hashear
+
   static std::uint32_t& counter() { static std::uint32_t c = 0; return c; }
 
   void fail(const std::string& why) const { tool::debug().report("TOOL-E160", tool::Severity::Error, "UI GPU: " + why); }
 
-  tool::rhi::ShaderId loadShader(bool gl, tool::rhi::ShaderStage stage, const char* entry, const char* name) {
-    tool::rhi::ShaderDesc d;
+  bool buildShaderDesc(bool gl, tool::rhi::ShaderStage stage, const char* entry, const char* name, tool::rhi::ShaderDesc& d) {
     d.stage = stage; d.entry = entry; d.name = name;
     const std::string path = gl ? shaderDir_ + "/glsl/" + name + ".430.glsl" : shaderDir_ + "/hlsl/editor_ui.hlsl";
     std::ifstream in(path, std::ios::binary);
-    if (!in) { fail("nao achei " + path); return {}; }
+    if (!in) { fail("nao achei " + path); return false; }
     d.source.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     d.lang = gl ? tool::rhi::ShaderLang::GLSL : tool::rhi::ShaderLang::HLSL;
     if (gl) d.entry = "main";
-    return dev_.createShader(d);
+    return true;
+  }
+  tool::rhi::ShaderId loadShader(bool gl, tool::rhi::ShaderStage stage, const char* entry, const char* name) {
+    tool::rhi::ShaderDesc d;
+    return buildShaderDesc(gl, stage, entry, name, d) ? dev_.createShader(d) : tool::rhi::ShaderId{};
   }
 
   tool::rhi::PipelineId makePipeline(tool::rhi::Format color, tool::rhi::Format depth, const char* name) {
@@ -352,14 +418,16 @@ class UiGpuBackend final : public UiGpuSink {
   }
 
   // Registra um desenho [first, fim dos indices atuais). Funde com o anterior se textura e recorte forem iguais.
-  void addDraw(std::uint32_t first, const tool::rhi::TextureId& tex, const Scissor& sc) {
-    const std::uint32_t count = static_cast<std::uint32_t>(indices_.size()) - first;
+  void addDrawRange(std::uint32_t first, std::uint32_t count, const tool::rhi::TextureId& tex, const Scissor& sc) {
     if (count == 0) return;
     if (!draws_.empty()) {
       Draw& last = draws_.back();
       if (last.tex == tex && last.sc == sc && last.first + last.count == first) { last.count += count; return; }
     }
     draws_.push_back(Draw{first, count, tex, sc});
+  }
+  void addDraw(std::uint32_t first, const tool::rhi::TextureId& tex, const Scissor& sc) {
+    addDrawRange(first, static_cast<std::uint32_t>(indices_.size()) - first, tex, sc);
   }
 
   // Sobe vertices e indices do quadro (um buffer cada, com folga que cresce) e o tamanho do alvo.
@@ -456,6 +524,9 @@ class UiGpuBackend final : public UiGpuSink {
   std::vector<Vtx> vertices_;
   std::vector<std::uint32_t> indices_;
   std::vector<Draw> draws_;
+  Retained retain_;
+  std::vector<BatchTex> batchTex_;
+  std::vector<Draw> recDraws_;
   int pxW_ = 1, pxH_ = 1, swapW_ = 0, swapH_ = 0;
   float scaleX_ = 1.f, scaleY_ = 1.f;
 };

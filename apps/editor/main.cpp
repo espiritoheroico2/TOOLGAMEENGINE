@@ -1138,8 +1138,7 @@ int parseSpriteSide(const std::string& text, int fallback) {
 void createSpriteImage(Editor& ed, int w, int h) {
   auto& world = ed.scene.world();
   const tool::Entity sel = ed.selected;
-  ed_::SpriteRenderer* sp = world.alive(sel) ? world.get<ed_::SpriteRenderer>(sel) : nullptr;
-  if (!sp) { ed.statusLine = "Select an object with a sprite to edit."; return; }
+  (void)world; (void)sel;
   namespace fs = std::filesystem;
   const fs::path dir = ed.project.root / "Assets" / "Textures";
   std::error_code ec;
@@ -1154,8 +1153,7 @@ void createSpriteImage(Editor& ed, int w, int h) {
     ed.statusLine = "Could not create the image: " + err;
     return;
   }
-  sp->setTexturePath("Assets/Textures/" + name);
-  ed_::syncSpriteMesh(world, sel);
+  ed.assignSpriteImage("Assets/Textures/" + name);   // com Sprite selecionado vira a imagem dele; sem ele, o documento do Sprite Editor
   ed.statusLine = "Image created: Assets/Textures/" + name + " (" + std::to_string(w) + " x " + std::to_string(h) + ")";
   ed.requestFrame();
 }
@@ -1624,6 +1622,7 @@ editor::statusbar::Info statusBarInfo(Editor& ed) {
   info.warnings = tool::debug().count(tool::Severity::Warning);
   info.statusLine = ed.statusLine;
   info.language = editor::I18n::get().code();
+  if (ed.gpuDev) { info.shaderPending = ed.gpuDev->pendingShaderCompiles(); info.shaderDone = ed.gpuDev->doneShaderCompiles(); }
   return info;
 }
 
@@ -2250,6 +2249,9 @@ editor::sui::ViewImage updateMeshTexture(Editor& ed, SDL_Renderer* sdl, const to
     // Isolamento como na janela Node: o isolatedRoot volta ao valor anterior ao sair (mesmo com retorno antecipado).
     struct IsoRestore { tool::Entity& root; tool::Entity prev; ~IsoRestore() { root = prev; } } iso{ed.isolatedRoot, ed.isolatedRoot};
     ed.isolatedRoot = ed.selected;
+    // Q-217: rig de estudio (sem luzes, ceu, sondas nem GI da cena) so durante esta vista.
+    struct StudioRestore { bool& f; ~StudioRestore() { f = false; } } studio{ed.meshStudioView};
+    ed.meshStudioView = true;
     raw = ed.renderView(cam, w, h, false, editor::Zone::SceneRender, nullptr);
   }
   if (!raw && !ed.lastGpuViewTex.isNull()) {
@@ -2414,6 +2416,11 @@ void drawMeshSui(Editor& ed, SDL_Renderer* sdl) {
       v.canUndo = hit->second.at > 0;
       v.canRedo = hit->second.at + 1 < hit->second.files.size();
     }
+    if (!ed.meshRing.empty() && ed.meshRingOwner == sel) {   // Q-223: anel de undo em memoria
+      v.canUndo = v.canUndo || ed.meshRing.canUndo();
+      v.canRedo = v.canRedo || ed.meshRing.canRedo();
+    }
+    v.modalActive = ed.meshOp.kind != 0;
     v.canExtrude = v.hasMesh && v.mode == 2 && std::any_of(ed.meshSel[2].begin(), ed.meshSel[2].end(), [](std::uint8_t f) { return f != 0; });
     v.snapOn = ed.meshSnapOn;
     v.wireframe = ed.meshWireframe;
@@ -2486,11 +2493,18 @@ template <typename Fn>
 void meshMutate(Editor& ed, const char* okMsg, const char* failMsg, Fn&& fn) {
   const tool::Entity e = ed.selected;
   auto* mr = ed.scene.world().alive(e) ? ed.scene.world().get<ed_::MeshRenderer>(e) : nullptr;
-  if (!mr || !meshEditEnsureBase(ed, e)) return;
+  if (!mr || ed.meshOp.kind) return;
+  const bool ring = !ed.meshRing.empty() && ed.meshRingOwner == e;   // Q-223: depois de uma operacao de PolyMesh, tudo segue no anel
+  if (!ring && !meshEditEnsureBase(ed, e)) return;
   const tool::Mesh* cur = ed.meshOf(*mr);
   if (!cur) return;
   tool::Mesh next = *cur;
   if (!fn(next)) { if (failMsg) ed.statusLine = failMsg; return; }
+  if (ring) {
+    editor::meshPolyCommit(ed, e, editor::mesh_poly::fromMesh(next), nullptr);
+    if (okMsg) ed.statusLine = okMsg;
+    return;
+  }
   if (meshEditCommit(ed, e, next) && okMsg) ed.statusLine = okMsg;
 }
 
@@ -2561,6 +2575,15 @@ void storeMeshSlots(Editor& ed) {
 void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r) {
   namespace mp = editor::mesh_editor_panel;
   namespace me = editor::mesh_edit;
+  namespace mpoly = editor::mesh_poly;
+  // Operador modal (Q-223): janela fechada ou outro objeto selecionado cancela; senao o painel so manda mouse/teclas/fim.
+  if (ed.meshOp.kind && (!ed.showEditMesh || !(ed.selected == ed.meshRingOwner))) editor::meshOpEnd(ed, false);
+  if (ed.meshOp.kind) {
+    editor::meshOpUpdate(ed, r.opDx, r.opKeys);
+    if (r.opEnd != 0) editor::meshOpEnd(ed, r.opEnd == 1);
+    if (r.close) { editor::meshOpEnd(ed, false); ed.showEditMesh = false; }
+    return;
+  }
   if (r.setMode >= 0 && r.setMode < mp::kModeCount) ed.meshMode = r.setMode;
   applyMeshGizmo(ed, r, std::clamp(ed.meshMode, 0, 2));
   if (r.selectMatSlot >= 0 && static_cast<std::size_t>(r.selectMatSlot) < ed.meshMaterials.slots.size())
@@ -2573,7 +2596,7 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r)
   const int mode = std::clamp(ed.meshMode, 0, 2);
 
   switch (r.action) {
-    case mp::kActExtrude: meshExtrude(ed); break;
+    case mp::kActExtrude: editor::meshOpBegin(ed, 1); break;   // E: modal (arrasta/digita, clique confirma)
     case mp::kActUndo: meshStep(ed, -1); break;
     case mp::kActRedo: meshStep(ed, 1); break;
     case mp::kActSave: meshSave(ed); break;
@@ -2640,11 +2663,7 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r)
         return me::scaleVertices(m, vmask, {f, f, f}, piv);
       });
       break;
-    case mp::kActInset:
-      meshMutate(ed, "Mesh Editor: inset faces.", "Mesh Editor: select faces to inset.", [&](tool::Mesh& m) {
-        return me::insetFaces(m, ed.meshSel[2], 0.25f, 0.f);
-      });
-      break;
+    case mp::kActInset: editor::meshOpBegin(ed, 2); break;   // I: modal
     case mp::kActBevel:
       meshMutate(ed, "Mesh Editor: beveled edges.", "Mesh Editor: select edges to bevel.", [&](tool::Mesh& m) {
         return me::bevelEdges(m, meshEdgesOf(ed, m), ed.meshSel[1], 0.1f, 1);
@@ -2671,10 +2690,19 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r)
         return me::mergeVertices(m, vmask, me::MergeMode::Center);
       });
       break;
-    case mp::kActRemoveDoubles:
-      meshMutate(ed, "Mesh Editor: removed duplicate vertices.", "Mesh Editor: no duplicates found.", [&](tool::Mesh& m) {
-        return me::removeDoubles(m, 1e-4f) > 0;
-      });
+    case mp::kActRemoveDoubles: editor::meshPolyWeld(ed, 1e-4f); break;   // Alt+M: merge by distance
+    case mp::kActDissolve:   // Ctrl+X: vertices (n-gon ao redor), arestas (une as 2 faces) ou faces (funde a selecao)
+      if (curMesh) {
+        const tool::Mesh* disp = curMesh;
+        const auto vmask = me::selectedVertexMask(*disp, mode, ed.meshSel[mode], meshEdgesOf(ed, *disp));
+        editor::meshPolyApply(ed, "Mesh Editor: dissolved selection.", "Mesh Editor: select vertices, edges or faces to dissolve.",
+          [&](mpoly::PolyMesh& p, const std::vector<std::uint8_t>& fsel, std::vector<std::uint8_t>*) {
+            const auto pm = mpoly::vertMaskFromMesh(p, *disp, vmask);
+            if (mode == 0) return mpoly::dissolveVerts(p, pm) > 0;
+            if (mode == 1) return mpoly::dissolveEdges(p, mpoly::edgesInMask(p, pm)) > 0;
+            return mpoly::dissolveEdges(p, mpoly::edgesBetweenSelected(p, fsel)) > 0;
+          });
+      }
       break;
     case mp::kActDeleteFaces:
       meshMutate(ed, "Mesh Editor: deleted selection.", nullptr, [&](tool::Mesh& m) {
@@ -2687,11 +2715,7 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r)
         return me::recalculateNormalsOutward(m);
       });
       break;
-    case mp::kActFlipNormals:
-      meshMutate(ed, "Mesh Editor: flipped selected normals.", "Mesh Editor: select faces to flip.", [&](tool::Mesh& m) {
-        return me::flipSelectedNormals(m, ed.meshSel[2]);
-      });
-      break;
+    case mp::kActFlipNormals: editor::meshPolyFlip(ed); break;   // Alt+N
     case mp::kActShadeSmooth:
       meshMutate(ed, "Mesh Editor: shade smooth.", nullptr, [&](tool::Mesh& m) { return me::shadeSmooth(m); });
       break;
@@ -2837,6 +2861,26 @@ int frameRegionOf(const ed_::SpriteRenderer& sp, const tool::Texture& t) {
   return -1;
 }
 
+// Q-216: imagem em edicao no Sprite Editor: a do Sprite selecionado ou, sem Sprite, o documento proprio (spriteFreeImage).
+std::string spriteDocRel(Editor& ed) {
+  const tool::Entity sel = ed.selected;
+  const ed_::SpriteRenderer* sp = ed.scene.world().alive(sel) ? ed.scene.world().get<ed_::SpriteRenderer>(sel) : nullptr;
+  return sp ? std::string(sp->texturePath()) : ed.spriteFreeImage;
+}
+
+// Copia editavel da pintura lida do ARQUIVO (loadImageFile): a textura da biblioteca pode estar comprimida (BC1/BC3) e
+// pintar sobre ela estragaria o PNG. Falha lembrada por 1 s para nao reler o disco todo quadro.
+bool loadSpritePaintSource(Editor& ed, const std::string& rel, const std::string& full) {
+  static std::string failedRel;
+  static std::chrono::steady_clock::time_point failedAt;
+  if (failedRel == rel && std::chrono::steady_clock::now() - failedAt < std::chrono::seconds(1)) return false;
+  tool::Texture t;
+  std::string err;
+  if (!editor::loadImageFile(full, t, &err) || !t.hasRgba()) { failedRel = rel; failedAt = std::chrono::steady_clock::now(); return false; }
+  failedRel.clear();
+  return editor::sprite_paint::begin(ed.spritePaint, rel, static_cast<int>(t.w), static_cast<int>(t.h), t.rgba);
+}
+
 // Sprite Editor (plano 43, escopo 7): a imagem do sprite selecionado com a grade da folha. A imagem vem do cache de
 // imagens do projeto (o mesmo dos canvas); o painel devolve escolha de celula, pivo, botoes e o X.
 void drawSpriteSui(Editor& ed, SDL_Renderer* sdl) {
@@ -2891,32 +2935,51 @@ void drawSpriteSui(Editor& ed, SDL_Renderer* sdl) {
   }
   const tool::Entity sel = ed.selected;
   const ed_::SpriteRenderer* sp = ed.scene.world().alive(sel) ? ed.scene.world().get<ed_::SpriteRenderer>(sel) : nullptr;
-  if (!sp) {
-    v.message = T("Select an object with a sprite to edit.");
-  } else {
+  const std::string rel = spriteDocRel(ed);
+  editor::view_overlays::bindCanvasImageLoader();
+  if (!ed.spriteInvalidate.empty()) {   // import / imagem nova / gerar: esquece cache de textura e a copia de pintura (e uma falha antiga)
+    editor::view::ImageCache::get().invalidate(editor::view_overlays::canvasImagePathOf(ed, ed.spriteInvalidate.c_str()));
+    if (ed.spritePaint.path == ed.spriteInvalidate) { ed.spritePaint.path.clear(); ed.spritePaint.rgba.clear(); ed.spritePaint.layers.clear(); }
+    ed.spriteInvalidate.clear();
+  }
+  if (sp) {
     v.cols = sp->sliceCols; v.rows = sp->sliceRows; v.frame = sp->sliceIndex;
     v.pivotX = sp->pivot[0]; v.pivotY = sp->pivot[1];
-    editor::view_overlays::bindCanvasImageLoader();
-    const std::string texFull = editor::view_overlays::canvasImagePathOf(ed, sp->texturePath());
-    SDL_Texture* tex = sp->texturePath()[0] ? editor::view::ImageCache::get().texture(sdl, texFull) : nullptr;
-    if (tex) {
+  } else {
+    v.cols = v.rows = 1; v.frame = 0;
+    v.importNote = T("No sprite selected: the image opens on its own.");
+  }
+  if (rel.empty()) {
+    v.message = sp ? T("Sprite without image: choose an image in the Inspector.") : T("Import an image or create a new one (Slice tab).");
+  } else {
+    const std::string texFull = editor::view_overlays::canvasImagePathOf(ed, rel.c_str());
+    int iw = 0, ih = 0;
+    if (editor::sui::UiGpuSink* gpu = editor::sui::ActiveUiGpu()) {   // UI na GPU (padrao): textura dinamica ligada ao slot da vista
+      const auto g = editor::view::ImageCache::get().gpuTexture(*gpu, texFull);
+      v.image.gpu = g.id; iw = g.w; ih = g.h;
+    } else if (SDL_Texture* tex = editor::view::ImageCache::get().texture(sdl, texFull)) {   // --ui-sdl
       float tw = 0.f, th = 0.f;
       SDL_GetTextureSize(tex, &tw, &th);
-      v.image = tex; v.texW = tw; v.texH = th; v.hasSprite = true;
-      if (const tool::Texture* px = ed.lib.texture(sp->texturePath())) {
-        // Sincroniza documento de recortes e camadas quando muda a textura do sprite.
-        if (ed.spriteSheet.imagePath != sp->texturePath() || ed.spriteSheet.slices.empty()) {
-          ed.spriteSheet.imagePath = sp->texturePath();
-          ed.spriteSheet.texW = static_cast<int>(px->w);
-          ed.spriteSheet.texH = static_cast<int>(px->h);
+      v.image.sdl = tex; iw = static_cast<int>(tw); ih = static_cast<int>(th);
+    }
+    v.image.linear = !(ed.pixelFilter || std::max(iw, ih) <= 256);   // imagem pequena = pixel art: vizinho mais proximo
+    if (v.image) {
+      v.texW = static_cast<float>(iw); v.texH = static_cast<float>(ih); v.hasSprite = true;
+      if (ed.spritePaint.path != rel || ed.spritePaint.rgba.empty()) loadSpritePaintSource(ed, rel, texFull);   // do arquivo, nao da textura da biblioteca (pode ser comprimida)
+      if (ed.spritePaint.path == rel && !ed.spritePaint.rgba.empty()) {
+        // Sincroniza documento de recortes e camadas quando muda a imagem.
+        if (ed.spriteSheet.imagePath != rel || ed.spriteSheet.slices.empty()) {
+          ed.spriteSheet.imagePath = rel;
+          ed.spriteSheet.texW = ed.spritePaint.w;
+          ed.spriteSheet.texH = ed.spritePaint.h;
           ed.spriteSheet.history.clear();
-          const auto rects = editor::sprite_slicing::sliceByGridCount(static_cast<int>(px->w), static_cast<int>(px->h), sp->sliceCols, sp->sliceRows);
+          const auto rects = editor::sprite_slicing::sliceByGridCount(ed.spritePaint.w, ed.spritePaint.h, v.cols, v.rows);
           ed.spriteSheet.setFromRects(rects, "sprite");
           ed.spriteSheet.history.clear();
           ed.spriteAssetImage.clear();   // recortes novos: relê o .sprite.json logo abaixo
         }
-        if (ed.spriteAssetImage != sp->texturePath()) {   // Q-213: recortes, pontos e clipes salvos junto da imagem
-          ed.spriteAssetImage = sp->texturePath();
+        if (ed.spriteAssetImage != rel) {   // Q-213: recortes, pontos e clipes salvos junto da imagem
+          ed.spriteAssetImage = rel;
           ed.spriteClips.clear(); ed.spriteClip = ed.spriteClipFrame = -1; ed.spriteActivePivot = 0;
           ed.spritePreviewOn = false; ed.spritePreview = {};
           std::string jsonText;
@@ -2930,16 +2993,18 @@ void drawSpriteSui(Editor& ed, SDL_Renderer* sdl) {
             }
           }
         }
-        editor::sprite_paint::begin(ed.spritePaint, sp->texturePath(), static_cast<int>(px->w), static_cast<int>(px->h), px->rgba);
         ed.spriteWarnings = ed.spriteSheet.validate(ed.spritePaint.rgba, ed.spritePaint.w, ed.spritePaint.h);
         if (v.alphaMode) {
-          refreshSpriteRegions(*px, sp->texturePath());
+          if (gSpriteRegionsPath != rel) {
+            tool::Texture px; px.w = static_cast<tool::u32>(ed.spritePaint.w); px.h = static_cast<tool::u32>(ed.spritePaint.h); px.rgba = ed.spritePaint.rgba;
+            refreshSpriteRegions(px, rel.c_str());
+          }
           v.regions = &gSpriteRegions;
-          v.frameRegion = frameRegionOf(*sp, *px);
+          if (sp) { tool::Texture dims; dims.w = static_cast<tool::u32>(ed.spritePaint.w); dims.h = static_cast<tool::u32>(ed.spritePaint.h); v.frameRegion = frameRegionOf(*sp, dims); }
         }
       }
     } else {
-      v.message = T("Sprite without image: choose an image in the Inspector.");
+      v.message = sp ? T("Sprite without image: choose an image in the Inspector.") : T("Image could not be loaded.");
     }
   }
   gSpriteValues = std::move(v);
@@ -2966,16 +3031,13 @@ void applySpritePaint(Editor& ed, SDL_Renderer* sdl, const editor::sprite_editor
   if (r.action == A::FillTolPlus) ed.spritePaint.fillTolerance = std::clamp(ed.spritePaint.fillTolerance + 8, 0, 255);
   if (r.setColor) { for (int c = 0; c < 4; ++c) ed.spritePaint.color[c] = r.color[c]; }
 
-  const tool::Entity sel = ed.selected;
-  auto& w = ed.scene.world();
-  const ed_::SpriteRenderer* spr = w.alive(sel) ? w.get<ed_::SpriteRenderer>(sel) : nullptr;
-  if (r.paintBegin && spr) {
-    const std::string rel = spr->texturePath();
-    if (const tool::Texture* px = ed.lib.texture(rel)) sp_::begin(ed.spritePaint, rel, static_cast<int>(px->w), static_cast<int>(px->h), px->rgba);
-    if (ed.spritePaint.tool != sp_::Tool::Eyedropper) sp_::pushUndo(ed.spritePaint); // snapshot antes do traco para Ctrl+Z
+  const std::string docRel = spriteDocRel(ed);   // Sprite selecionado ou imagem livre do editor
+  if (r.paintBegin && !docRel.empty()) {
+    if (ed.spritePaint.path != docRel) loadSpritePaintSource(ed, docRel, editor::view_overlays::canvasImagePathOf(ed, docRel.c_str()));
+    if (ed.spritePaint.path == docRel && ed.spritePaint.tool != sp_::Tool::Eyedropper) sp_::pushUndo(ed.spritePaint); // snapshot antes do traco para Ctrl+Z
     ed.spritePaint.lastX = ed.spritePaint.lastY = -1;
   }
-  const bool sameImage = spr && ed.spritePaint.path == spr->texturePath() && !ed.spritePaint.rgba.empty();
+  const bool sameImage = !docRel.empty() && ed.spritePaint.path == docRel && !ed.spritePaint.rgba.empty();
   auto refreshPreview = [&]() {
     if (!sameImage) return;
     const std::string full = editor::view_overlays::canvasImagePathOf(ed, ed.spritePaint.path.c_str());
@@ -2996,6 +3058,7 @@ void applySpritePaint(Editor& ed, SDL_Renderer* sdl, const editor::sprite_editor
       else sp_::strokeSegment(ed.spritePaint, ed.spritePaint.lastX, ed.spritePaint.lastY, x, y);
       ed.spritePaint.lastX = x; ed.spritePaint.lastY = y;
     }
+    if (!r.paintPts.empty() && ed.spritePaint.dirty) refreshPreview();   // traco ao vivo: a textura da GPU recebe os pixels a cada quadro
   }
   if (r.paintEnd) {
     if (sameImage && ed.spritePaintMode) sp_::commitShape(ed.spritePaint);
@@ -3073,6 +3136,7 @@ void applySpriteAnimRequests(Editor& ed, const editor::sprite_editor_panel::Requ
   namespace ss_ = editor::sprite_slicing;
   if (gSpriteImportCancelled.exchange(false)) ed.spriteAssignImport = false;
   if (r.action == A::ImportImage) { ed.spriteAssignImport = true; openSpriteImportDialog(); }
+  if (r.action == A::NewImage) createSpriteImage(ed, std::clamp(r.newW, 1, 2048), std::clamp(r.newH, 1, 2048));
   if (r.action == A::UseAssetImage) {
     const std::string& sel = ed_::ui().selected;
     if (!sel.empty() && ed_::kindOf(sel, false) == ed_::AssetKind::Image) ed.assignSpriteImage(sel);
@@ -5180,6 +5244,8 @@ int main(int argc, char** argv) {
   } catch (...) {
     std::fprintf(stderr, "ToolEditor: erro nao tratado desconhecido. Veja crash_report.txt.\n");
   }
+  tool::Logger::get().dropSink();   // o sink aponta para o Editor ja destruido
+  tool::Logger::get().stopAsync();  // nenhuma linha de log se perde no erro fatal
   return 1;
 }
 
@@ -5328,11 +5394,22 @@ static int runEditorMain(int argc, char** argv) {
     for (size_t i = 0; i < pr.size(); ++i) if (startTheme == pr[i].key) ed.theme.setPreset(i);
     for (auto& f : ed.theme.files) if (startTheme == f.name) ed.theme.load(f.path);
   }
-  tool::Logger::get().setSink([&](tool::LogLevel l, std::string_view m) {
-    ed.console.emplace_back(l, std::string(m));
-    if (ed.console.size() > editor::console_model::kMaxEntries) ed.console.pop_front();
-    ++ed.consoleSerial;
-    ed.requestFrame();   // linha nova no Console: o proximo quadro a mostra (log pode vir de outra thread)
+  tool::Logger::get().startAsync();   // Q-218: a thread de render nunca espera o mutex do log nem o I/O do console
+  // O sink roda na thread de log: so empilha; ed.console so muda na thread principal (drainLog, no topo do laco).
+  struct LogPending { std::mutex mu; std::vector<std::pair<tool::LogLevel, std::string>> v; };
+  const auto logPend = std::make_shared<LogPending>();
+  const auto drainLog = [&ed, logPend] {
+    std::vector<std::pair<tool::LogLevel, std::string>> take;
+    { std::lock_guard lk(logPend->mu); take.swap(logPend->v); }
+    for (auto& t : take) {
+      ed.console.emplace_back(t.first, std::move(t.second));
+      if (ed.console.size() > editor::console_model::kMaxEntries) ed.console.pop_front();
+      ++ed.consoleSerial;
+    }
+  };
+  tool::Logger::get().setSink([&ed, logPend](tool::LogLevel l, std::string_view m) {
+    { std::lock_guard lk(logPend->mu); logPend->v.emplace_back(l, std::string(m)); }
+    ed.requestFrame();   // linha nova no Console: o proximo quadro a mostra
     std::fprintf(l >= tool::LogLevel::Warn ? stderr : stdout, "[%s] %.*s\n", tool::toString(l), static_cast<int>(m.size()), m.data());
   });
   tool::logInfo("Editor started. t=" + std::to_string(procMs()) + " ms");
@@ -5435,7 +5512,8 @@ static int runEditorMain(int argc, char** argv) {
     if (!window || headless) return;
     SDL_SetWindowTitle(window, what ? (std::string("ToolEngine Editor - loading: ") + what + "...").c_str() : (ed.projSettings.projectName.empty() ? loadTitle : "ToolEngine Editor - " + ed.projSettings.projectName).c_str());
     SDL_PumpEvents();
-    if (what) drawLoadSpinner();
+    // Gira com o relogio, nao com o progresso: tambem enquanto shaders ainda compilam em segundo plano (ex.: o loadStep(nullptr) final).
+    if (what || (ed.gpuDev && ed.gpuDev->pendingShaderCompiles() > 0)) drawLoadSpinner();
   };
   ed.loadProgress = [&loadStep](const std::string& what) { loadStep(what.c_str()); };
   if ((startApi > 0 || autoApi) && uiGpuWanted) {   // UI no Diligent: agora a janela pode passar para o dispositivo (ver ed.uiHook)
@@ -5740,6 +5818,7 @@ static int runEditorMain(int argc, char** argv) {
     bool operator==(const PollSig&) const = default;
   } lastPollSig;
   while (!quit) {
+    const auto gapTopT0 = editor::FrameProfiler::Clock::now(); const float gapTopW0 = ed.prof.waitMs;   // zona LoopGap: topo do laco ate beginFrame
     bool idled = false;   // dormiu sem desenhar antes deste quadro
     if (!headless) {   // espera ANTES de iniciar o quadro: iteracao pulada nao entra no historico do Profiler (so soma a espera)
       const auto secNow = [] { return static_cast<double>(SDL_GetTicksNS()) * 1e-9; };
@@ -5765,9 +5844,9 @@ static int runEditorMain(int argc, char** argv) {
         double deadline = editor::frame_pacing::kNoDeadline;
         if (trailingAt > 0.0) deadline = std::min(deadline, trailingAt);
         if (settingsSaveAt > 0.0) deadline = std::min(deadline, settingsSaveAt);
-        // Profiler visivel e rodando (ou exportando): graficos ao vivo, ~10 Hz (o painel limita o refresh a 4 Hz).
+        // Profiler visivel e rodando (ou exportando): graficos ao vivo, 4 Hz (o painel limita o refresh a 4 Hz).
         if (profPanel && ((dockShown(editor::dock_host::Kind::Profiler, ed.showProfiler) && !ed.prof.paused) || profPanel->exporting()))
-          deadline = std::min(deadline, lastDrawSec + 0.1);
+          deadline = std::min(deadline, lastDrawSec + 0.25);   // Q-220: 4 Hz, igual ao refresh do painel
         // Botao esquerdo preso: a guarda do botao precisa conferir o SDL (soltura perdida) sem esperar um evento.
         if (gPointerGuard.leftHeld) deadline = std::min(deadline, lastDrawSec + 0.05);
         in.deadlineSec = deadline;
@@ -5797,6 +5876,8 @@ static int runEditorMain(int argc, char** argv) {
       tool::passCpuLog().frame.clear();
       return {};
     };
+    drainLog();
+    ed.prof.add(editor::Zone::LoopGap, std::max(0.f, std::chrono::duration<float, std::milli>(editor::FrameProfiler::Clock::now() - gapTopT0).count() - (ed.prof.waitMs - gapTopW0)));
     ed.prof.beginFrame();
     if (ed.drsOn && !ed.prof.paused && ed.prof.last.views > 0) {   // DRS (Q-013): so quadros que desenharam vista; GPU por passe se houver, senao o quadro sem a espera ociosa
       constexpr int kH = editor::FrameProfiler::kHistory;
@@ -5881,6 +5962,9 @@ static int runEditorMain(int argc, char** argv) {
       addDock({r.position.x, r.position.y, r.size.x, r.size.y}, DK::SssCurve, pr::kSssCurveHandle);
     }
     // Inspector, Console e Profiler tambem entram no roteador (antes recebiam tudo sem perguntar).
+    // Mesh Editor e Sprite Editor (Q-216): tambem entram no roteador, como os outros paineis.
+    if (meshPanel && dockShown(DK::MeshEditor, ed.showEditMesh)) addDock(dockFrame(DK::MeshEditor), DK::MeshEditor, editor::dock_host::idOf(DK::MeshEditor));
+    if (spritePanel && dockShown(DK::SpriteEditor, ed.showSpriteEditor)) addDock(dockFrame(DK::SpriteEditor), DK::SpriteEditor, editor::dock_host::idOf(DK::SpriteEditor));
     if (inspPanel) addDock(dockFrame(DK::Inspector), DK::Inspector, pr::kInspectorHandle);
     if (consolePanel) addDock(dockFrame(DK::Console), DK::Console, editor::dock_host::idOf(DK::Console));
     if (profPanel) addDock(dockFrame(DK::Profiler), DK::Profiler, editor::dock_host::idOf(DK::Profiler));
@@ -6901,6 +6985,7 @@ static int runEditorMain(int argc, char** argv) {
     }
     editor::frameInput().endFrame();   // bordas do quadro (pressed, clicked, roda) valem so aqui
     zone.stop();
+    const auto gapEndT0 = editor::FrameProfiler::Clock::now(); const float gapEndW0 = ed.prof.waitMs;   // zona LoopGap: fim do quadro (avisos, limite de fps)
     tool::debug().endFrame();
     { static editor::PerfWarnings perfWarn; static unsigned seenLoads = 0;
       if (ed.sceneLoads != seenLoads) { seenLoads = ed.sceneLoads; perfWarn.quietFor(240); } // cena nova: compila shaders e cria pipelines
@@ -6919,6 +7004,7 @@ static int runEditorMain(int argc, char** argv) {
         ed.prof.addWait(std::chrono::duration<float, std::milli>(editor::FrameProfiler::Clock::now() - waitStart).count());
       }
     }
+    ed.prof.add(editor::Zone::LoopGap, std::max(0.f, std::chrono::duration<float, std::milli>(editor::FrameProfiler::Clock::now() - gapEndT0).count() - (ed.prof.waitMs - gapEndW0)));
     if (!gamepadStarted) { gamepadStarted = true; if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) tool::logWarn(std::string("SDL gamepad: ") + SDL_GetError()); }
     { // Q-197: tempo de parede dos 60 primeiros quadros depois da abertura (mostra o trabalho de GPU/CPU que cai nos primeiros quadros)
       static std::string firstFrames; static const auto tOpen = std::chrono::steady_clock::now();
@@ -7002,6 +7088,8 @@ static int runEditorMain(int argc, char** argv) {
   tool::logInfo("Startup: laco terminou t=" + std::to_string(procMs()) + " ms");
   if (!headless && !playerMode) { ed.saveScene(); saveSettings(ed); ed.themeDirty = ed.langDirty = ed.settingsDirty = false; } // ao sair, grava a cena e as configuracoes (nunca no jogo exportado)
   ed.stopPlay();
+  tool::Logger::get().stopAsync();   // entrega o que falta ao console antes de soltar o sink
+  drainLog();
   tool::Logger::get().setSink(nullptr);
   ed.sceneTex.destroy(); ed.gameTex[0].destroy(); ed.gameTex[1].destroy(); ed.meshTex.destroy();
   ed.shutdownGpu();

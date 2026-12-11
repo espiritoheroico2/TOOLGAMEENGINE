@@ -106,6 +106,8 @@ endif()
 
 if(TOOL_WITH_DILIGENT)
   set(DILIGENT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  # Archiver desligado: o IRenderStateCache (cache de shaders em disco) segfaulta no Vulkan (gpu_test vulkan).
+  # Religar so depois de corrigir o crash; ver docs/planos/79.
   set(DILIGENT_NO_ARCHIVER ON CACHE BOOL "" FORCE)
   if(WIN32 AND TOOL_WITH_D3D11)
     set(DILIGENT_NO_DIRECT3D11 OFF CACHE BOOL "" FORCE)

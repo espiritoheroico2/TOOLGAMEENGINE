@@ -17,6 +17,8 @@
 #include "sprite_anim.hpp"    // clipes de animacao, pontos nomeados e JSON do asset do sprite (Q-213)
 #include "sprite_slicing.hpp" // recortes, pivo, colisor 2D, validacao e JSON do Sprite Editor (plano 53)
 #include "mesh_edit.hpp"      // operacoes 1.0 de malha, modificadores, UV, materiais e diagnostico (plano 53)
+#include "mesh_poly.hpp"      // PolyMesh (n-gons), undo em anel e operadores de modelagem (Q-223/Q-224)
+#include "mesh_studio_rig.hpp"  // luz de estudio fixa do Mesh Editor (Q-217)
 #include "mesh_slots.hpp"     // multimaterial por faces: separa a malha em um pedaco por slot de material
 #include "voxel.hpp"
 #include "chunk_cache.hpp"
@@ -196,6 +198,8 @@ struct UiElemSel {
 };
 
 class ConsoleHost;   // console_commands.hpp
+struct Editor;
+inline void meshPolyFlush(Editor& ed);   // grava a malha em memoria do Mesh Editor (definida junto das operacoes de malha)
 struct Editor {
   tool::Scene scene;
   tool::Entity selected;
@@ -241,6 +245,8 @@ struct Editor {
   bool spritePreviewOn = false;          // timeline do Sprite Editor tocando (Player so acumula tempo com isto ligado)
   bool spriteAssignImport = false;       // proximo arquivo importado vira a imagem do sprite selecionado
   std::string spriteAssetImage;          // imagem cujo .sprite.json ja foi lido para spriteSheet/spriteClips
+  std::string spriteFreeImage;           // Q-216: imagem aberta no Sprite Editor quando nenhum Sprite esta selecionado (caminho relativo)
+  std::string spriteInvalidate;          // Q-216: imagem trocada/gerada: o Sprite Editor esquece cache de textura e copia de pintura
   std::string spriteRenaming;            // texto do campo de renomear clipe (vazio = nao esta renomeando)
   bool spriteRenameOn = false;
   // Mesh Editor 1.0 (plano 53): snap, wireframe, raio-X, UV checker, espelho, pivo, modificadores e slots de material.
@@ -261,6 +267,24 @@ struct Editor {
   // o historico guarda os caminhos. Desfazer/refazer apenas mudam `at` e o modelo do MeshRenderer.
   struct MeshHistory { std::vector<std::string> files; std::size_t at = 0; };
   std::map<std::uint32_t, MeshHistory> meshHist;
+  // Q-223: undo em memoria das operacoes de modelagem (PolyMesh). `polyLive` e a malha mostrada enquanto o anel esta
+  // adiantado em relacao ao arquivo; meshPolyFlush grava um passo de OBJ so ao salvar / trocar de ferramenta.
+  mesh_poly::PolyRing meshRing;
+  tool::Entity meshRingOwner{};
+  std::vector<int> meshRingTriFace;                 // triangulo da malha em arquivo -> face da PolyMesh base (anel em 0)
+  tool::Mesh polyLive;
+  bool polyLiveOn = false;
+  const MeshRenderer* polyLiveFor = nullptr;
+  std::uint32_t polyLiveRev = 0;
+  // Operador modal (meshOp): tecla inicia, arrasto muda o valor, clique/Enter confirma, Esc/botao direito cancela.
+  struct MeshOp {
+    int kind = 0;               // 0 nenhum, 1 extrude, 2 inset, 3 weld
+    float amount = 0.f;
+    bool typed = false;         // valor digitado: o mouse para de mexer
+    std::string text;
+    mesh_poly::PolyMesh start;  // snapshot em que a operacao parte (Esc volta para ele)
+    std::vector<std::uint8_t> faceSel;
+  } meshOp;
   // P3a: gizmo do Mesh Editor. Modo (0 mover, 1 girar, 2 escalar) e sessao de arrasto com a malha de previa em memoria.
   int meshGizmoMode = 0;
   mesh_edit::GizmoDrag meshDrag;
@@ -993,7 +1017,7 @@ struct Editor {
     // Sem a contagem do quadro (selftest) ou se a copia falhou (tenta de novo apos 60 quadros), volta a leitura + upload.
     if (severalViews() && active3dViews < 0) return "several views and no on-screen view count";
     if (severalViews() && viewCopyFailed_ && prof.frameIndex < viewCopyRetryFrame_) return "GPU copy of the view failed (retrying)";
-    if (sceneInfo.sky.enabled && !skyOnGpu_[vi]) return "skybox images are drawn by the CPU";
+    if (skyActive() && !skyOnGpu_[vi]) return "skybox images are drawn by the CPU";
     if (devFlags().dump) return "dump flag";
     return nullptr;
   }
@@ -1580,6 +1604,7 @@ struct Editor {
   // ---------------------------------------------------------------- cenas
   void refreshScenes() { sceneList = project.listScenes(); }
   bool saveScene() {
+    meshPolyFlush(*this);   // edicao de malha so em memoria vai para o arquivo antes de salvar a cena
     ensureSceneCode(); openSceneNarrative();
     if (!sceneInfo.narrative.empty() && narrative.path() == project.resolve(sceneInfo.narrative).string()) narrative.save();
     const bool ok = saveSceneFile(project, scene, sceneInfo);
@@ -1818,10 +1843,19 @@ struct Editor {
     for (tool::Vec4& p : pl) { const float l = std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z); if (l > 1e-8f) { p.x /= l; p.y /= l; p.z /= l; p.w /= l; } }
     return pl;
   }
+  // Q-217: ligado so durante o render do Mesh Editor. A vista usa o rig de estudio (mesh_studio_rig.hpp) e ignora luzes,
+  // ceu, sondas de reflexo e GI da cena. O main liga/desliga em volta de renderView (RAII).
+  bool meshStudioView = false;
+  bool skyActive() const { return sceneInfo.sky.enabled && !meshStudioView; }
   void collectLights(std::vector<tool::Light>& lights, tool::Vec3& ambient, int* sunIdx = nullptr) {
+    if (sunIdx) *sunIdx = -1;
+    if (meshStudioView) {
+      const int k = mesh_studio::fillRig(lights, ambient);
+      if (sunIdx) *sunIdx = k;
+      return;
+    }
     ambient = {0.03f, 0.03f, 0.04f};
     bool haveSun = false;
-    if (sunIdx) *sunIdx = -1;
     scene.world().eachRead<GlobalLight>([&](tool::Entity ge, const GlobalLight& g) {
       if (haveSun || scene.world().has<Inactive>(ge)) return; // so a primeira Global Light vale
       haveSun = true;
@@ -1877,6 +1911,7 @@ struct Editor {
 
   const tool::Mesh* meshOf(const MeshRenderer& mr, tool::Vec3* tint = nullptr) {
     if (meshPreviewOn && &mr == meshPreviewFor) return &meshDrag.preview;   // P3a: durante o arrasto do gizmo, mostra a previa
+    if (polyLiveOn && &mr == polyLiveFor) return &polyLive;                 // Q-223: malha do anel de undo (ainda nao gravada)
     if (mr.shape == 3) return mr.node >= 0 ? lib.nodeMesh(mr.modelPath(), mr.node) : lib.mesh(mr.modelPath(), tint);
     switch (mr.shape) {
       case 1: return &sphere;
@@ -1913,7 +1948,8 @@ struct Editor {
       return std::array<std::uint64_t, 17>{cw.structuralEpoch(), cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<MeshRenderer>(), cw.epochOf<Inactive>(),
                                            cw.epochOf<RenderLayerComp>(), cw.epochOf<MeshImportFix>(), cw.epochOf<MeshSlotsComp>(), lib.serial(), materials.serial(),
                                            lib.meshCount(), sceneInfo.render.lighting.rtLayerMask, isoKey, renderLayerMask_,
-                                           meshPreviewOn ? static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(meshPreviewFor)) : 0u, sceneLoads,
+                                           (meshPreviewOn ? static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(meshPreviewFor)) : 0u) ^
+                                           (polyLiveOn ? static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(polyLiveFor)) * 3u + 1u : 0u), sceneLoads,
                                            projSettings.renderLayers.reflectionSignature()};   // camada apagada/recriada muda hiddenInView/entityRenderLayer
     };
     if (rtSigCache_.valid && rtSigCache_.key == makeKey()) {
@@ -2255,7 +2291,7 @@ struct Editor {
     struct LayerMaskRestore { std::uint64_t& m; std::uint64_t prev; ~LayerMaskRestore() { m = prev; } } layerMaskGuard{renderLayerMask_, prevLayerMask};
     // Exposicao externa da sonda (EV): soma no pos-processamento desta vista. Copia local: o fx da cena nao muda.
     tool::PostFx probeFx;
-    if (std::abs(probeExposureEv_) > 1e-4f) {
+    if (!meshStudioView && std::abs(probeExposureEv_) > 1e-4f) {
       if (fx) probeFx = *fx;
       probeFx.enabled = true;
       probeFx.exposure += probeExposureEv_;
@@ -2284,7 +2320,7 @@ struct Editor {
     const int ow = viewOutW, oh = viewOutH;
     // Imagem que veio da GPU com o skybox ja desenhado la: nada a fazer na CPU.
     const bool skyDoneOnGpu = apiActive != 0 && out == gpuPixels[vi].data() && skyOnGpu_[vi];
-    if (out && sceneInfo.sky.enabled && !cam.ortho && !skyDoneOnGpu) { // skybox de imagens (CPU): preenche so o fundo (alfa 0), antes do pos-processamento
+    if (out && skyActive() && !cam.ortho && !skyDoneOnGpu) { // skybox de imagens (CPU): preenche so o fundo (alfa 0), antes do pos-processamento
       ZoneTimer zt(prof, Zone::Sky);
       tool::u8* px = (apiActive != 0 && out == gpuPixels[vi].data()) ? gpuPixels[vi].data() : renderer.pixelsMutable();
       SkyTextures skyTex{};
@@ -2390,17 +2426,18 @@ private:
     tool::SoftRenderer& renderer = vi ? rendererGame : rendererScene;   // renderizador e assinatura da vista (0 = Scene, 1 = Game)
     std::vector<tool::Light> lights; tool::Vec3 ambient; int sunIdx = -1;
     // Com skybox ligado, o fundo sai com alfa 0 (o skybox e pintado depois, em renderView). 2D nao usa skybox.
-    const float bgAlpha = (sceneInfo.sky.enabled && !cam.ortho) ? 0.f : 1.f;
+    const float bgAlpha = (skyActive() && !cam.ortho) ? 0.f : 1.f;
     collectLights(lights, ambient, &sunIdx);
     // Light Prism: um unico quadro de iluminacao (luzes, ambiente e cascatas de sombra do sol) para CPU e GPU.
     // As cascatas usam a mesma view/projecao da camera que os renderizadores.
     // Camera 2D (cam.ortho) nao usa sombra, SSAO nem bloom: a configuracao desta vista sai desligada, sem mudar a cena.
     tool::LightingSettings lightCfg = sceneInfo.render.lighting;
     if (cam.ortho) { lightCfg.shadows = false; lightCfg.ssao = false; lightCfg.bloom = false; }
+    if (meshStudioView) { lightCfg.shadows = false; lightCfg.rayTracing = false; }   // rig de estudio: sem sombra nem RT da cena
     lightRig.configure(lightCfg);
     std::vector<tool::LightWindow> windows;
     scene.world().eachRead<LightWindowComp, Transform>([&](tool::Entity we, const LightWindowComp& wc, const Transform&) {
-      if (!scene.world().has<Inactive>(we)) windows.push_back(lightWindowOf(wc, worldMat(we)));
+      if (!meshStudioView && !scene.world().has<Inactive>(we)) windows.push_back(lightWindowOf(wc, worldMat(we)));   // estudio: sem janelas de luz da cena
     });
     lightRig.setLightWindows(std::move(windows));
     const tool::Mat4 view = tool::Mat4::lookAt(cam.eye, cam.target, cam.up);
@@ -3223,7 +3260,8 @@ private:
       gpu.setFsr1(fsrWant, sceneInfo.render.fsrSharpness, static_cast<tool::u32>(fsrOutW), static_cast<tool::u32>(fsrOutH));
       gpu.setFsr4Wanted(sceneInfo.render.fsr4 && fsr4Native());   // jitter, velocidade e FFX so nesse caso; o renderer confere o resto (render menor que a saida)
       gpu.setGpuOcclusion(occGpu);   // HiZ no compute de culling (so vale se o culling GPU rodar no quadro)
-      if (!probeBaking_) { tool::CpuPassScope cs(gpuDev.get(), "cpu:probe"); selectActiveProbe(cam.eye); }   // sonda mais proxima da camera (so envia a GPU quando troca)
+      if (meshStudioView) gpu.setIndirectProbe(false, LightPrism::Ibl::Sh9{}, 0.f);   // sem sonda de reflexo da cena (a proxima vista Scene escolhe a dela)
+      else if (!probeBaking_) { tool::CpuPassScope cs(gpuDev.get(), "cpu:probe"); selectActiveProbe(cam.eye); }   // sonda mais proxima da camera (so envia a GPU quando troca)
       // Cena 2D usa a cor de fundo da cena; 3D mantem a cor escura de antes.
       const tool::Vec3 clearGpu = sceneInfo.twoD ? tool::Vec3{sceneInfo.background[0], sceneInfo.background[1], sceneInfo.background[2]} : tool::Vec3{0.02f, 0.025f, 0.035f};
       // Vetores de movimento: cada vista (0 = Scene, 1 = Game) guarda o proprio viewProj anterior. O alvo de velocidade so existe com
@@ -3335,7 +3373,8 @@ private:
           }
         }
       }
-      giSync(cam, vi, sunIdx >= 0 ? &lights[static_cast<std::size_t>(sunIdx)] : nullptr, ambient);
+      if (meshStudioView) gpu.suspendProbeGi();   // sem GI da cena neste quadro; a grade fica guardada para a Scene
+      else giSync(cam, vi, sunIdx >= 0 ? &lights[static_cast<std::size_t>(sunIdx)] : nullptr, ambient);
       // Cache de sombra por cascata (matriz + chave dos casters sem camera): vale tambem com a camera andando.
       tool::CpuPassScope recCpu(gpuDev.get(), "cpu:lighting to end");
       if (!gpu.setLighting(lightRig, view, proj, shadows, shadows ? shadowContentKey(cam, lights) : 0u, static_cast<int>(vi))) {
@@ -3400,9 +3439,9 @@ private:
         }
         { tool::CpuPassScope cs(gpuDev.get(), "cpu:fx"); submitFx(cam); }   // particulas v2: quads do frame, desenhados pelo passe de particulas do GpuRenderer
         // Skybox na GPU (passe de tela cheia no GpuRenderer). Se o backend nao tem o passe, renderView aplica o da CPU.
-        skyOnGpu_[vi] = false;
+        if (!meshStudioView) skyOnGpu_[vi] = false;   // Mesh Editor nao mexe no estado do ceu da Scene (mesmo indice de vista)
         // TOOL_SKY_CPU: forca o skybox antigo da CPU (comparacao A/B de imagem e de tempo com o da GPU).
-        if (sceneInfo.sky.enabled && !cam.ortho && gpu.skyboxAvailable() && !devFlags().skyCpu) {
+        if (skyActive() && !cam.ortho && gpu.skyboxAvailable() && !devFlags().skyCpu) {
           tool::CpuPassScope skyCpu(gpuDev.get(), "cpu:sky");
           tool::SkyboxDraw sd;
           for (int i = 0; i < 4; ++i) sd.solid[i] = sceneInfo.sky.solid[i];
@@ -3415,7 +3454,7 @@ private:
         // Forca do bloom da sonda: a da cena quando ela esta ligada, senao 0.5 (sem controle proprio; so o liga/desliga da sonda).
         const float bloomStr = probeBloom ? std::max(sceneBloom, 0.5f * probeBloomW_) : sceneInfo.render.lighting.bloomStrength;
         gpu.setBloom((sceneInfo.render.lighting.bloom || probeBloom) && !cam.ortho, sceneInfo.render.lighting.bloomThreshold, bloomStr);   // camera 2D: sem bloom
-        gpu.setAerialFog(sceneInfo.render.aerialFog);
+        { auto fog = sceneInfo.render.aerialFog; if (meshStudioView) fog.enabled = false; gpu.setAerialFog(fog); }   // estudio: sem neblina da cena
         const SssLocalComp* selSss = scene.world().alive(selected) ? scene.world().get<SssLocalComp>(selected) : nullptr;
         const bool useSelSss = !sssCurve.enabled && selSss && selSss->curve.enabled;
         const auto& sc = useSelSss ? selSss->curve : sssCurve;
@@ -3427,7 +3466,7 @@ private:
         gpu.setFxaa(aaMode == 1);
         gpu.setTextureFilter(sceneInfo.render.textureFilter);
         // Pos-processamento na GPU: so se o ceu tambem ja foi desenhado la (o da CPU entra DEPOIS do pos-processamento no caminho da CPU).
-        gpu.setPostFx((pendingFx_ && gpuPostPossible() && (skyOnGpu_[vi] || !sceneInfo.sky.enabled || cam.ortho)) ? *pendingFx_ : tool::PostFx{});
+        gpu.setPostFx((pendingFx_ && gpuPostPossible() && (skyOnGpu_[vi] || !skyActive() || cam.ortho)) ? *pendingFx_ : tool::PostFx{});
         { tool::CpuPassScope cpuEnd(gpuDev.get(), "cpu:end (total)"); gpu.end(); }
         recCpu.stop();
         tool::CpuPassScope postCpu(gpuDev.get(), "cpu:after end");
@@ -3464,7 +3503,7 @@ private:
             return nullptr;
           }
         }
-        if (skipGpuReadback && apiActive != 0 && !renderViewHasCpuPost_ && !softScaling() && (!sceneInfo.sky.enabled || skyOnGpu_[vi]) && !gpu.outputTexture().isNull()) {
+        if (skipGpuReadback && apiActive != 0 && !renderViewHasCpuPost_ && !softScaling() && (!skyActive() || skyOnGpu_[vi]) && !gpu.outputTexture().isNull()) {
           // Benchmark sem leitura de pixels: pula readbackAsync e flush mid-frame (present faz o envio unico) sem cair na CPU.
           if (tool::debug().count(tool::Severity::Error) > errBefore) {
             if (++gpuBadFrames >= 5) fallbackToCpu("Software (CPU) - the GPU reported errors in several frames in a row (see Console)");
@@ -3760,7 +3799,14 @@ public:
   bool assignSpriteImage(const std::string& rel) {
     tool::World& w = scene.world();
     SpriteRenderer* s = w.alive(selected) ? w.get<SpriteRenderer>(selected) : nullptr;
-    if (!s) { statusLine = "Select an object with a sprite first"; return false; }
+    lib.reloadTexture(rel);        // esquece textura/falha antiga do mesmo caminho
+    spriteInvalidate = rel;
+    if (!s) {   // sem Sprite selecionado: o Sprite Editor abre a imagem como documento proprio
+      spriteFreeImage = rel;
+      spriteAssetImage.clear();
+      statusLine = "Sprite Editor image: " + rel;
+      return true;
+    }
     s->setTexturePath(rel);
     s->sliceCols = s->sliceRows = 1; s->sliceIndex = 0; s->useUvRect = false;
     syncSpriteMesh(w, selected);
@@ -3848,8 +3894,183 @@ inline bool meshEditCommit(Editor& ed, tool::Entity e, const tool::Mesh& next) {
   return true;
 }
 
+// --- Q-223: undo em memoria (anel de PolyMesh) e operador modal ---------------------------------------------------------
+// Mostra `p` no lugar da malha em arquivo (sem OBJ, sem recarregar): o arquivo so e gravado em meshPolyFlush.
+inline void polyShowMesh(Editor& ed, tool::Entity e, const mesh_poly::PolyMesh& p) {
+  auto* mr = ed.scene.world().alive(e) ? ed.scene.world().get<MeshRenderer>(e) : nullptr;
+  if (!mr) return;
+  ed.polyLive = p.toMesh();
+  ed.polyLive.revision = ++ed.polyLiveRev;   // GPU/BVH/bounds so reenviam quando a revisao muda
+  ed.polyLiveFor = mr;
+  ed.polyLiveOn = true;
+  ed.requestFrame();
+}
+
+// Snapshot atual do anel: o 0 e a malha do arquivo (nao precisa de malha viva).
+inline void polyShowRing(Editor& ed, tool::Entity e) {
+  if (ed.meshRing.empty() || ed.meshRing.at() == 0) { ed.polyLiveOn = false; ed.requestFrame(); return; }
+  polyShowMesh(ed, e, ed.meshRing.cur());
+}
+
+// Grava a malha em memoria como UM passo do historico em arquivo e encerra a sessao do anel (salvar, trocar de objeto,
+// ferramenta antiga). A selecao vira invalida: a malha recarregada tem outra ordem de vertices.
+inline void meshPolyFlush(Editor& ed) {
+  if (ed.meshRing.empty()) return;
+  const tool::Entity e = ed.meshRingOwner;
+  if (ed.meshRing.at() > 0 && ed.scene.world().alive(e)) {
+    const tool::Mesh m = ed.meshRing.cur().toMesh();
+    ed.polyLiveOn = false;
+    meshEditCommit(ed, e, m);
+  }
+  ed.polyLiveOn = false;
+  ed.meshRing.clear();
+  ed.meshOp.kind = 0;
+  for (auto& s : ed.meshSel) s.clear();
+}
+
+// Cria o anel do objeto na 1a operacao: base = malha mostrada, soldada e com quads.
+inline bool meshPolyEnsure(Editor& ed, tool::Entity e) {
+  if (!ed.meshRing.empty() && ed.meshRingOwner == e) return true;
+  meshPolyFlush(ed);   // outro objeto podia ter edicao pendente
+  auto* mr = ed.scene.world().alive(e) ? ed.scene.world().get<MeshRenderer>(e) : nullptr;
+  if (!mr || !meshEditEnsureBase(ed, e)) return false;   // base em arquivo: o passo 0 do historico antigo
+  ed.meshPreviewOn = false;
+  const tool::Mesh* cur = ed.meshOf(*mr);
+  if (!cur || cur->pos.empty()) return false;
+  ed.meshRing.reset(mesh_poly::fromMesh(*cur, &ed.meshRingTriFace));
+  ed.meshRingOwner = e;
+  return true;
+}
+
+// Triangulo da malha mostrada -> face da PolyMesh atual (a selecao da UI e por triangulo).
+inline std::vector<int> meshPolyTriMap(const Editor& ed) {
+  return ed.meshRing.at() == 0 ? ed.meshRingTriFace : ed.meshRing.cur().triFaceMap();
+}
+
+// Confirma `p` como novo snapshot. `outFaceSel` (por face de p) vira a nova selecao de faces; sem ele a selecao e limpa.
+inline void meshPolyCommit(Editor& ed, tool::Entity e, mesh_poly::PolyMesh p, const std::vector<std::uint8_t>* outFaceSel) {
+  ed.meshRing.push(std::move(p));
+  polyShowRing(ed, e);
+  ed.meshSel[0].clear();
+  ed.meshSel[1].clear();
+  ed.meshSel[2] = outFaceSel ? mesh_poly::trisFromFaceSel(*outFaceSel, ed.meshRing.cur().triFaceMap()) : std::vector<std::uint8_t>{};
+}
+
+// Aplica uma operacao de PolyMesh ao objeto selecionado: fn(PolyMesh&, faceSel, outFaceSel*) -> bool.
+template <typename Fn>
+bool meshPolyApply(Editor& ed, const char* okMsg, const char* failMsg, Fn&& fn) {
+  const tool::Entity e = ed.selected;
+  if (ed.meshOp.kind || !meshPolyEnsure(ed, e)) return false;
+  mesh_poly::PolyMesh p = ed.meshRing.cur();
+  const auto fsel = mesh_poly::faceSelFromTris(ed.meshSel[2], meshPolyTriMap(ed), p.f.size());
+  std::vector<std::uint8_t> out;
+  if (!fn(p, fsel, &out)) { if (failMsg) ed.statusLine = failMsg; return false; }
+  meshPolyCommit(ed, e, std::move(p), out.empty() ? nullptr : &out);
+  if (okMsg) ed.statusLine = okMsg;
+  return true;
+}
+
+inline bool meshPolyFlip(Editor& ed) {
+  return meshPolyApply(ed, "Mesh Editor: flipped selected faces.", "Mesh Editor: select faces to flip.",
+                       [](mesh_poly::PolyMesh& p, const std::vector<std::uint8_t>& sel, std::vector<std::uint8_t>* out) {
+                         *out = sel;
+                         return mesh_poly::flipFaces(p, sel);
+                       });
+}
+
+inline bool meshPolyWeld(Editor& ed, float dist) {
+  return meshPolyApply(ed, "Mesh Editor: merged vertices by distance.", "Mesh Editor: no vertices within the distance.",
+                       [dist](mesh_poly::PolyMesh& p, const std::vector<std::uint8_t>&, std::vector<std::uint8_t>*) {
+                         return mesh_poly::weldByDistance(p, dist) > 0;
+                       });
+}
+
+// Aplica a operacao modal ao snapshot de partida (sempre a partir dele: o valor pode subir e descer sem acumular erro).
+inline bool meshOpApply(const Editor::MeshOp& op, mesh_poly::PolyMesh& p, std::vector<std::uint8_t>* outSel) {
+  p = op.start;
+  if (op.kind == 1) return mesh_poly::extrudeRegion(p, op.faceSel, op.amount, outSel);
+  if (op.kind == 2) return mesh_poly::insetRegion(p, op.faceSel, std::max(op.amount, 0.f), 0.f, outSel);
+  return false;
+}
+
+inline void meshOpPreview(Editor& ed) {
+  auto& op = ed.meshOp;
+  mesh_poly::PolyMesh p;
+  const bool ok = meshOpApply(op, p, nullptr);
+  polyShowMesh(ed, ed.meshRingOwner, ok ? p : op.start);
+  char buf[160];
+  std::snprintf(buf, sizeof buf, "Mesh Editor: %s %s  (drag or type a value, click/Enter = apply, Esc/right-click = cancel)",
+                op.kind == 1 ? "Extrude" : "Inset", op.typed ? op.text.c_str() : std::to_string(op.amount).c_str());
+  ed.statusLine = buf;
+}
+
+// Tecla E (kind 1) ou I (kind 2): parte do snapshot atual e mostra a previa com valor 0.
+inline bool meshOpBegin(Editor& ed, int kind) {
+  if (ed.meshOp.kind) return false;
+  const tool::Entity e = ed.selected;
+  if (!meshPolyEnsure(ed, e)) return false;
+  auto& op = ed.meshOp;
+  op.start = ed.meshRing.cur();
+  op.faceSel = mesh_poly::faceSelFromTris(ed.meshSel[2], meshPolyTriMap(ed), op.start.f.size());
+  if (std::none_of(op.faceSel.begin(), op.faceSel.end(), [](std::uint8_t f) { return f != 0; })) {
+    ed.statusLine = "Mesh Editor: select faces (Face mode) first.";
+    return false;
+  }
+  op.kind = kind;
+  op.amount = 0.f;
+  op.typed = false;
+  op.text.clear();
+  meshOpPreview(ed);
+  return true;
+}
+
+// Um quadro do operador: `dx` = pixels que o mouse andou; `keys` = teclas digitadas (0-9 . - e '\b' apaga).
+inline void meshOpUpdate(Editor& ed, float dx, const std::string& keys) {
+  auto& op = ed.meshOp;
+  if (!op.kind) return;
+  for (const char c : keys) {
+    if (c == '\b') { if (!op.text.empty()) op.text.pop_back(); }
+    else if ((c >= '0' && c <= '9') || c == '.' || c == '-') op.text.push_back(c);
+    op.typed = true;
+  }
+  if (op.typed) op.amount = op.text.empty() ? 0.f : static_cast<float>(std::atof(op.text.c_str()));
+  else op.amount += dx * 0.01f;   // 100 px = 1 unidade da malha
+  if (dx != 0.f || !keys.empty()) meshOpPreview(ed);
+}
+
+// Clique/Enter (confirm) ou Esc/botao direito (cancela e volta ao snapshot de partida).
+inline bool meshOpEnd(Editor& ed, bool confirm) {
+  auto& op = ed.meshOp;
+  if (!op.kind) return false;
+  const tool::Entity e = ed.meshRingOwner;
+  mesh_poly::PolyMesh p;
+  std::vector<std::uint8_t> out;
+  const bool ok = confirm && std::fabs(op.amount) > 1e-6f && meshOpApply(op, p, &out);   // valor 0 = nada a fazer
+  const int kind = op.kind;
+  op.kind = 0;
+  op.start = {};
+  if (!ok) { polyShowRing(ed, e); ed.statusLine = confirm ? "Mesh Editor: nothing to apply." : "Mesh Editor: operation cancelled."; return false; }
+  meshPolyCommit(ed, e, std::move(p), &out);
+  ed.statusLine = kind == 1 ? "Mesh Editor: faces extruded." : "Mesh Editor: faces inset.";
+  return true;
+}
+
+// Ctrl+Z / Ctrl+Y no anel. true = tratou. Ao chegar na base (0) o anel se desfaz e o proximo desfazer usa o historico em arquivo.
+inline bool meshPolyStep(Editor& ed, int dir) {
+  if (ed.meshOp.kind || ed.meshRing.empty() || !(ed.meshRingOwner == ed.selected)) return false;
+  if (dir < 0) {
+    if (!ed.meshRing.undo()) { ed.meshRing.clear(); ed.polyLiveOn = false; return false; }
+  } else if (!ed.meshRing.redo()) {
+    return false;
+  }
+  polyShowRing(ed, ed.selected);
+  for (auto& s : ed.meshSel) s.clear();   // a topologia mudou: indices da selecao nao valem mais
+  return true;
+}
+
 // Desfazer (dir < 0) ou refazer (dir > 0): troca o modelo entre os arquivos do historico.
 inline void meshStep(Editor& ed, int dir) {
+  if (meshPolyStep(ed, dir)) return;   // Q-223: operacoes de modelagem desfazem pelo anel em memoria
   const tool::Entity e = ed.selected;
   auto it = ed.meshHist.find(e.index);
   if (it == ed.meshHist.end() || !ed.scene.world().alive(e)) return;
@@ -3893,6 +4114,10 @@ inline bool meshGizmoEnd(Editor& ed, bool commit) {
   ed.meshPreviewFor = nullptr;
   if (!had) return false;     // clique sem mover ou cancelado: nenhum arquivo, nenhum passo de Undo
   mesh_edit::gizmoFinish(ed.meshDrag);
+  if (!ed.meshRing.empty() && ed.meshRingOwner == ed.meshDragEntity) {   // Q-223: com o anel ativo o gizmo vira mais um snapshot
+    meshPolyCommit(ed, ed.meshDragEntity, mesh_poly::fromMesh(ed.meshDrag.preview), nullptr);
+    return true;
+  }
   if (!meshEditEnsureBase(ed, ed.meshDragEntity)) return false;
   return meshEditCommit(ed, ed.meshDragEntity, ed.meshDrag.preview);
 }

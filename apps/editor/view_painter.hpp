@@ -20,6 +20,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -65,10 +66,13 @@ struct ImagePixels {
 };
 
 // Cache de texturas SDL das imagens do Canvas, por caminho. Quem liga o decodificador (o editor, via image_io) chama
-// setLoader; sem ele toda imagem vira placeholder. Falha e lembrada: o aviso sai uma vez por arquivo, nao por quadro.
+// setLoader; sem ele toda imagem vira placeholder. Falha e lembrada por 1 s (aviso uma vez por arquivo) e depois tenta de novo;
+// invalidate()/replace() esquecem a falha na hora (importar, gerar, salvar).
 // Limite: as texturas ficam ate trocar o renderizador ou chamar clear(); nao ha recarga automatica se o arquivo muda.
 class ImageCache {
 public:
+  using Clock = std::chrono::steady_clock;
+  static constexpr std::chrono::milliseconds kRetryAfter{1000};
   using Loader = std::function<bool(const std::string&, ImagePixels&, std::string*)>;
   using Warn = std::function<void(const std::string&)>;
 
@@ -79,32 +83,62 @@ public:
   // true se ja ha decodificador ligado.
   bool hasLoader() const { return static_cast<bool>(loader_); }
   // Esquece tudo e destroi as texturas (o renderizador ainda deve existir).
-  void clear() { for (auto& [k, e] : map_) if (e.tex) SDL_DestroyTexture(e.tex); map_.clear(); gpuMap_.clear(); gpuGen_ = 0; }
+  void clear() { for (auto& [k, e] : map_) if (e.tex) SDL_DestroyTexture(e.tex); map_.clear(); gpuMap_.clear(); gpuGen_ = 0; gpuSink_ = nullptr; }
 
   // Textura de uma imagem no backend GPU (Diligent): id dinamico + tamanho, ou id 0 (falhou: placeholder). O cache vale
   // para a geracao do backend; backend novo (troca de API) descarta a tabela (as texturas morreram com o antigo).
-  struct GpuImage { std::uint32_t id = 0; int w = 0, h = 0; };
+  struct GpuImage { std::uint32_t id = 0; int w = 0, h = 0; Clock::time_point failedAt{}; };
   GpuImage gpuTexture(sui::UiGpuSink& sink, const std::string& path) {
     if (sink.generation() != gpuGen_) { gpuMap_.clear(); gpuGen_ = sink.generation(); }
+    gpuSink_ = &sink;
     auto it = gpuMap_.find(path);
-    if (it != gpuMap_.end()) return it->second;
+    bool retry = false;
+    if (it != gpuMap_.end()) {
+      if (it->second.id != 0 || Clock::now() - it->second.failedAt < kRetryAfter) return it->second;
+      retry = true;   // falhou ha mais de 1 s: o arquivo pode ter aparecido (import, geracao)
+    }
     GpuImage e;
     ImagePixels px;
     std::string err;
     if (!loader_ || !loader_(path, px, &err) || px.w <= 0 || px.h <= 0) {
-      if (warn_) warn_("canvas image not loaded: '" + path + "' (" + (err.empty() ? "no decoder" : err) + ")");
+      if (!retry && warn_) warn_("canvas image not loaded: '" + path + "' (" + (err.empty() ? "no decoder" : err) + ")");
     } else if ((e.id = sink.createDynamic(px.w, px.h, px.rgba.data())) != 0) {
       e.w = px.w; e.h = px.h;
     }
+    if (e.id == 0) e.failedAt = Clock::now();
     gpuMap_[path] = e;
     return e;
   }
 
-  // Atualiza a imagem de um caminho depois de uma edicao (pintura do Sprite Editor). Se a textura SDL ja existe e o
-  // tamanho bate, reenvia os pixels; senao esquece a entrada para ser recarregada na proxima consulta. A entrada GPU
-  // tambem sai, para o backend Diligent recarregar.
+  // Esquece o caminho (inclusive uma falha) para recarregar do disco na proxima consulta: importar, gerar, trocar arquivo.
+  void invalidate(const std::string& path) {
+    if (auto g = gpuMap_.find(path); g != gpuMap_.end()) {
+      if (g->second.id != 0 && gpuSink_ && gpuSink_->generation() == gpuGen_) gpuSink_->destroyDynamic(g->second.id);
+      gpuMap_.erase(g);
+    }
+    if (auto m = map_.find(path); m != map_.end()) {
+      if (m->second.tex) SDL_DestroyTexture(m->second.tex);
+      map_.erase(m);
+    }
+  }
+
+  // Atualiza a imagem de um caminho depois de uma edicao (pintura do Sprite Editor). Tamanho igual: reenvia os pixels
+  // na mesma textura (SDL ou GPU, sem trocar o id). Tamanho novo: libera a textura velha e cria outra dos pixels em
+  // memoria. Uma falha lembrada daquele caminho tambem sai (tenta de novo na proxima consulta).
   void replace(SDL_Renderer* renderer, const std::string& path, const std::vector<std::uint8_t>& rgba, int w, int h) {
-    gpuMap_.erase(path);
+    if (auto g = gpuMap_.find(path); g != gpuMap_.end()) {
+      const bool live = g->second.id != 0 && gpuSink_ && gpuSink_->generation() == gpuGen_;
+      if (live && g->second.w == w && g->second.h == h && rgba.size() == static_cast<std::size_t>(w) * h * 4u) {
+        gpuSink_->updateDynamic(g->second.id, rgba.data());   // mesmo id: o traco aparece ao vivo, sem recriar a textura
+      } else {
+        if (live) gpuSink_->destroyDynamic(g->second.id);     // tamanho mudou: o id antigo nao pode vazar
+        gpuMap_.erase(g);
+        if (live && w > 0 && h > 0 && rgba.size() == static_cast<std::size_t>(w) * h * 4u) {   // recria dos pixels em memoria (o arquivo ainda tem o tamanho velho)
+          GpuImage e;
+          if ((e.id = gpuSink_->createDynamic(w, h, rgba.data())) != 0) { e.w = w; e.h = h; gpuMap_[path] = e; }
+        }
+      }
+    }
     auto it = map_.find(path);
     if (it == map_.end()) return;
     SDL_Texture* tex = it->second.tex;
@@ -115,33 +149,47 @@ public:
     }
     if (tex) SDL_DestroyTexture(tex);
     map_.erase(it);
+    if (renderer && renderer == owner_ && w > 0 && h > 0 && rgba.size() == static_cast<std::size_t>(w) * h * 4u) {   // idem para o caminho SDL
+      Entry e;
+      if ((e.tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, w, h))) {
+        SDL_SetTextureBlendMode(e.tex, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(e.tex, SDL_SCALEMODE_LINEAR);
+        if (SDL_UpdateTexture(e.tex, nullptr, rgba.data(), w * 4)) map_[path] = e; else SDL_DestroyTexture(e.tex);
+      }
+    }
   }
 
   // Textura da imagem, ou nullptr (arquivo ausente, formato ruim ou sem decodificador): o chamador desenha o placeholder.
   SDL_Texture* texture(SDL_Renderer* renderer, const std::string& path) {
     if (renderer != owner_) { map_.clear(); owner_ = renderer; }   // renderizador novo: as texturas antigas morreram junto
     auto it = map_.find(path);
-    if (it != map_.end()) return it->second.tex;
+    bool retry = false;
+    if (it != map_.end()) {
+      if (it->second.tex || Clock::now() - it->second.failedAt < kRetryAfter) return it->second.tex;
+      retry = true;
+    }
     Entry e;
     ImagePixels px;
     std::string err;
     if (!loader_ || !loader_(path, px, &err) || px.w <= 0 || px.h <= 0) {
-      if (warn_) warn_("canvas image not loaded: '" + path + "' (" + (err.empty() ? "no decoder" : err) + ")");
+      if (!retry && warn_) warn_("canvas image not loaded: '" + path + "' (" + (err.empty() ? "no decoder" : err) + ")");
     } else if ((e.tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, px.w, px.h))) {
       SDL_SetTextureBlendMode(e.tex, SDL_BLENDMODE_BLEND);
       SDL_SetTextureScaleMode(e.tex, SDL_SCALEMODE_LINEAR);
       if (!SDL_UpdateTexture(e.tex, nullptr, px.rgba.data(), px.w * 4)) { SDL_DestroyTexture(e.tex); e.tex = nullptr; }
     }
+    if (!e.tex) e.failedAt = Clock::now();
     map_[path] = e;
     return e.tex;
   }
 
 private:
-  // Uma imagem do cache (textura nula = falhou, nao tenta de novo).
-  struct Entry { SDL_Texture* tex = nullptr; };
+  // Uma imagem do cache (textura nula = falhou; tenta de novo depois de kRetryAfter).
+  struct Entry { SDL_Texture* tex = nullptr; Clock::time_point failedAt{}; };
   std::unordered_map<std::string, Entry> map_;
   std::unordered_map<std::string, GpuImage> gpuMap_;   // caminho GPU (ver gpuTexture)
   std::uint32_t gpuGen_ = 0;
+  sui::UiGpuSink* gpuSink_ = nullptr;   // ultimo sink usado em gpuTexture (replace/invalidate liberam por ele)
   SDL_Renderer* owner_ = nullptr;
   Loader loader_;
   Warn warn_;

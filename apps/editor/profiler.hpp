@@ -49,6 +49,7 @@ enum class Zone : int {
   // Fases da fisica Newtoon (world.stats, soma dos passos do quadro): cada uma esta DENTRO de Physics.
   PhysicsIntegrate, PhysicsPrepare, PhysicsBroadphase, PhysicsNarrowphase, PhysicsSolver, PhysicsCCD, PhysicsFinish,
   RtBvh,               // dentro de GpuRender: montar/ajustar a BVH do Light Prism e enviar para a GPU
+  LoopGap,             // nivel 1: topo do laco antes de beginFrame + fim do quadro (perf warnings, limite de fps), sem a espera ociosa
   Count
 };
 // Tempo do quadro fora de qualquer zona de nivel 1 (Events, Update, Hierarchy, SceneRender, GameRender, Ui, Present): e onde o
@@ -57,7 +58,7 @@ enum class Zone : int {
 // passar a rodar fora delas, o excesso aparece como "untracked" (aviso certo, so mais barulhento).
 inline float untrackedMs(float frameMs, float waitMs, const float* zoneCur) {
   float tracked = 0.f;
-  for (Zone z : {Zone::Events, Zone::Update, Zone::Hierarchy, Zone::SceneRender, Zone::GameRender, Zone::Ui, Zone::Present})
+  for (Zone z : {Zone::Events, Zone::Update, Zone::Hierarchy, Zone::SceneRender, Zone::GameRender, Zone::Ui, Zone::Present, Zone::LoopGap})
     tracked += zoneCur[static_cast<size_t>(z)];
   return spike_log::untracked(frameMs, waitMs, tracked);
 }
@@ -70,7 +71,8 @@ inline const char* zoneName(Zone z) {
                             "  Render > culling + draw list",
                             "  Physics > integrate", "  Physics > prepare", "  Physics > broadphase", "  Physics > narrowphase",
                             "  Physics > solver", "  Physics > CCD", "  Physics > finish",
-                            "  Render > ray tracing BVH"};
+                            "  Render > ray tracing BVH",
+                            "Loop gap (poll, perf warnings, pacing)"};
   static_assert(sizeof(n) / sizeof(n[0]) == static_cast<size_t>(Zone::Count), "um nome por zona");
   return n[static_cast<int>(z)];
 }
@@ -122,6 +124,7 @@ struct FrameProfiler {
   using Clock = std::chrono::steady_clock;
 
   std::array<float, kHistory> frameMs{};                                         // tempo total do quadro (inclui esperas de VSync)
+  std::array<float, kHistory> activeMs{};                                        // frameMs sem o sono ocioso (base do jitter exibido)
   std::array<float, kHistory> workMs{};                                          // so trabalho da CPU: zonas menos Present (VSync) e menos a espera ociosa
   std::array<float, kHistory> untrackedHist{};                                   // tempo do quadro fora de qualquer zona (ver untrackedMs)
   std::array<std::array<float, kHistory>, static_cast<size_t>(Zone::Count)> zoneMs{};
@@ -165,6 +168,7 @@ struct FrameProfiler {
       for (size_t z = 0; z < static_cast<size_t>(Zone::Count); ++z) {
         zoneMs[z][static_cast<size_t>(head)] = cur[z];
       }
+      activeMs[static_cast<size_t>(head)] = std::max(0.f, ms - waitMs);
       workMs[static_cast<size_t>(head)] = std::max(0.f, ms - waitMs - cur[static_cast<size_t>(Zone::Present)]);
       untrackedHist[static_cast<size_t>(head)] = untrackedMs(ms, waitMs, cur);
       head = (head + 1) % kHistory; filled = std::min(filled + 1, kHistory);
@@ -195,7 +199,10 @@ struct FrameProfiler {
     std::sort(tmp.begin(), tmp.begin() + filled);
     s.p99 = tmp[static_cast<size_t>(std::min(filled - 1, static_cast<int>(static_cast<float>(filled) * 0.99f)))];
     s.fps = s.avg > 0 ? 1000.f / s.avg : 0; s.low1 = s.p99 > 0 ? 1000.f / s.p99 : 0;   // "1% low": FPS do percentil 99 dos tempos
-    double var = 0; for (int i = 0; i < filled; ++i) { const double d = static_cast<double>(frameMs[static_cast<size_t>(i)] - s.avg); var += d * d; }
+    // jitter sem o sono ocioso (Idle rendering/limite de fps inflavam o desvio); mantem Present/VSync
+    double asum = 0; for (int i = 0; i < filled; ++i) asum += activeMs[static_cast<size_t>(i)];
+    const double aavg = asum / filled;
+    double var = 0; for (int i = 0; i < filled; ++i) { const double d = static_cast<double>(activeMs[static_cast<size_t>(i)]) - aavg; var += d * d; }
     s.jitter = static_cast<float>(std::sqrt(var / filled));                              // desvio padrao: quanto o tempo oscila
     return s;
   }

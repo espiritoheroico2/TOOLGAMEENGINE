@@ -29,6 +29,8 @@ struct Info {
   std::size_t warnings = 0;
   std::string statusLine;
   std::string language;
+  unsigned shaderPending = 0;   // compilacoes de shader em andamento (0 = segmento some)
+  unsigned shaderDone = 0;      // concluidas no lote atual
 };
 
 enum class Tone : std::uint8_t { Normal, Dim, Error };
@@ -49,8 +51,9 @@ struct Segment {
   std::string text;
   Tone tone = Tone::Normal;
   Dot dot = Dot::None;
+  float progress = -1.f;   // 0..1 desenha barra de progresso; negativo = sem barra
 
-  bool operator==(const Segment& other) const { return text == other.text && tone == other.tone && dot == other.dot; }
+  bool operator==(const Segment& other) const { return text == other.text && tone == other.tone && dot == other.dot && progress == other.progress; }
 };
 
 class StatusBarModel {
@@ -92,6 +95,14 @@ class StatusBarModel {
     char counts[96];
     std::snprintf(counts, sizeof counts, tr("errors: %zu  warnings: %zu"), info.errors, info.warnings);
     out.push_back({counts, info.errors > 0 ? Tone::Error : Tone::Dim});
+    if (info.shaderPending > 0) {   // some quando nada compila; o refresh de 0.25 s vale tambem aqui
+      const unsigned total = info.shaderDone + info.shaderPending;
+      char sh[64];
+      std::snprintf(sh, sizeof sh, tr("Compilando shaders %zu/%zu"), static_cast<std::size_t>(info.shaderDone), static_cast<std::size_t>(total));
+      Segment seg{sh, Tone::Normal};
+      seg.progress = static_cast<float>(info.shaderDone) / static_cast<float>(total);
+      out.push_back(seg);
+    }
     if (!info.statusLine.empty()) out.push_back({info.statusLine, Tone::Dim});
     return out;
   }

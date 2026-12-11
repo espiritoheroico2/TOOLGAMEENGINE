@@ -157,7 +157,9 @@ inline const std::vector<tool_shell::ToolSpec>& toolRegistry() {
     {kActSubdivide,       Z::Left, "Topo",  "Subdivide",    I(tool_icons::Icon::Subdivide), "",       K::Manipulation, true},
     {kActFillHoles,       Z::Left, "Topo",  "Fill Holes",   I(tool_icons::Icon::Face),      "",       K::Manipulation, true},
     {kActMergeCenter,     Z::Left, "Clean", "Merge",        I(tool_icons::Icon::Merge),     "M",      K::Manipulation, true},
-    {kActFlipNormals,     Z::Left, "Clean", "Flip Normals", I(tool_icons::Icon::Normals),   "",       K::Manipulation, true},
+    {kActFlipNormals,     Z::Left, "Clean", "Flip Normals", I(tool_icons::Icon::Normals),   "Alt+N",  K::Manipulation, true},
+    {kActRemoveDoubles,   Z::Left, "Clean", "Weld",         I(tool_icons::Icon::Merge),     "Alt+M",  K::Manipulation, true},   // merge by distance (Q-224)
+    {kActDissolve,        Z::Left, "Clean", "Dissolve",     I(tool_icons::Icon::Delete),    "Ctrl+X", K::Manipulation, true},   // vertices/arestas/faces (Q-224)
     {kActDeleteFaces,     Z::Left, "Clean", "Delete",       I(tool_icons::Icon::Delete),    "Del",    K::Manipulation, true},
     // Inferior (recolhivel): Textura / UV Checker
     {kActToggleUvChecker, Z::Bottom, "Tex", "UV Checker",   I(tool_icons::Icon::UV),        "",       K::Paint, true},
@@ -179,6 +181,7 @@ struct Values {
   std::vector<std::uint32_t> ids;
   std::vector<std::uint8_t> sel;
   bool canExtrude = false, canUndo = false, canRedo = false;
+  bool modalActive = false;              // Q-223: operador modal (E/I) em curso: o painel engole mouse e teclado ate confirmar/cancelar
   // Estados 1.0 adicionais (com padroes seguros para retrocompatibilidade).
   bool snapOn = false;
   bool wireframe = false;
@@ -229,6 +232,10 @@ struct Requests {
   bool gizmoCtrl = false;                // Ctrl segurado: liga o ima
   int gizmoMode = 0;
   bool gizmoLocal = false;
+  // Q-223: entrada do operador modal. opDx = pixels do mouse no quadro; opKeys = digitos/./-/'\b'; opEnd: 1 confirma, 2 cancela.
+  float opDx = 0.f;
+  std::string opKeys;
+  int opEnd = 0;
 };
 
 // Arrasto acima do limiar vira caixa de selecao; ate o limiar (inclusive) e clique de selecao (sem caixa e sem historico).
@@ -289,7 +296,35 @@ public:
     return {};
   }
 
+  // Operador modal (Q-223): enquanto ativo, nada chega aos outros gestos. Mouse = valor, clique/Enter = ok, Esc/direito = cancela.
+  bool handleModalEvent(const SDL_Event& e) {
+    switch (e.type) {
+      case SDL_EVENT_KEY_DOWN: {
+        const SDL_Keycode k = e.key.key;
+        if (k == SDLK_ESCAPE) pendingOpEnd_ = 2;
+        else if (k == SDLK_RETURN || k == SDLK_KP_ENTER) pendingOpEnd_ = 1;
+        else if (k == SDLK_BACKSPACE) pendingOpKeys_ += '\b';
+        else if (k >= SDLK_0 && k <= SDLK_9) pendingOpKeys_ += static_cast<char>('0' + (k - SDLK_0));
+        else if (k >= SDLK_KP_0 && k <= SDLK_KP_9) pendingOpKeys_ += static_cast<char>('0' + (k - SDLK_KP_0));
+        else if (k == SDLK_PERIOD || k == SDLK_KP_PERIOD) pendingOpKeys_ += '.';
+        else if (k == SDLK_MINUS || k == SDLK_KP_MINUS) pendingOpKeys_ += '-';
+        return true;
+      }
+      case SDL_EVENT_MOUSE_MOTION:
+        mouse_ = {e.motion.x, e.motion.y};
+        pendingOpDx_ += e.motion.xrel;
+        return true;
+      case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        pendingOpEnd_ = e.button.button == SDL_BUTTON_LEFT ? 1 : 2;
+        return true;
+      case SDL_EVENT_MOUSE_BUTTON_UP: case SDL_EVENT_KEY_UP: case SDL_EVENT_MOUSE_WHEEL:
+        return true;
+      default: return false;
+    }
+  }
+
   bool handleEvent(const SDL_Event& e) {
+    if (modalActive_ && visible_ && handleModalEvent(e)) return true;
     switch (e.type) {
       case SDL_EVENT_KEY_DOWN:
         if (visible_ && gest_ != Gest::None && e.key.key == SDLK_ESCAPE) {   // Esc cancela o arrasto do gizmo ou a caixa
@@ -454,6 +489,8 @@ public:
       pendingMode_ = pressedMode_ = -1;
       pendingAction_ = pressedAction_ = -1;
       pendingMatSlot_ = -1;
+      modalActive_ = false;
+      pendingOpDx_ = 0.f; pendingOpKeys_.clear(); pendingOpEnd_ = 0;
       frame_.reset();
       return true;
     }
@@ -463,6 +500,11 @@ public:
     pendingMode_ = -1;
     out.action = pendingAction_;
     pendingAction_ = -1;
+    out.opDx = std::exchange(pendingOpDx_, 0.f);   // operador modal: o host soma o arrasto, digita e confirma
+    out.opKeys = std::move(pendingOpKeys_);
+    pendingOpKeys_.clear();
+    out.opEnd = std::exchange(pendingOpEnd_, 0);
+    modalActive_ = v.modalActive;
     out.selectMatSlot = std::exchange(pendingMatSlot_, -1);
     // Gizmo da selecao: guarda o do quadro para o proximo clique (hitTest no handleEvent).
     gz_ = {};
@@ -1064,6 +1106,10 @@ private:
   int pendingMode_ = -1;
   int pressedMode_ = -1;
   int pendingAction_ = -1;
+  bool modalActive_ = false;
+  float pendingOpDx_ = 0.f;
+  std::string pendingOpKeys_;
+  int pendingOpEnd_ = 0;
   int pressedAction_ = -1;
   int pendingMatSlot_ = -1;
   bool leftInBody_ = false;

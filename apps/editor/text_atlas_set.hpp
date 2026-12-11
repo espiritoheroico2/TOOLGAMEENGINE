@@ -83,6 +83,20 @@ class TextAtlasSet {
     return *slots_[slot];
   }
 
+  // Constroi de antemao os atlas dos tamanhos logicos [minSize, maxSize] (inteiros). A 1a abertura de um painel custava
+  // 113-131 ms so rasterizando glifos; pagar isso no inicio tira o pico do quadro. Devolve quantos atlas existem.
+  std::size_t prewarm(int minSize, int maxSize) const {
+    std::size_t built = 0;
+    for (int sz = minSize; sz <= maxSize; ++sz) {
+      const std::uint32_t slot = slotFor(static_cast<float>(sz));
+      if (slots_[slot]) continue;   // tamanhos logicos vizinhos podem cair no mesmo slot (escala < 1)
+      (void)atlasFor(static_cast<float>(sz));
+      ++built;
+    }
+    return built;
+  }
+  [[nodiscard]] bool hasAtlas(float size) const { return slots_[slotFor(size)] != nullptr; }
+
   // Slice de textura do tamanho pedido (mesmo critério de atlasFor).
   [[nodiscard]] std::uint32_t sliceFor(float size) const { return kFirstSlice + slotFor(size); }
 

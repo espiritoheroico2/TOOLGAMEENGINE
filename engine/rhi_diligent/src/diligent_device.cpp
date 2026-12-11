@@ -128,6 +128,14 @@ public:
   dl::RefCntAutoPtr<dl::IRenderStateCache> stateCache_;
 #endif
   std::string cachePath_;
+  std::atomic<unsigned> shaderPending_{0}, shaderDone_{0};   // progresso das compilacoes (rodape do editor)
+  struct CompileScope {   // conta uma compilacao em andamento; ao fim, soma em done e zera o lote quando nada resta
+    std::atomic<unsigned>& pend; std::atomic<unsigned>& done;
+    CompileScope(std::atomic<unsigned>& p, std::atomic<unsigned>& d) : pend(p), done(d) { ++pend; }
+    ~CompileScope() { ++done; if (--pend == 0) done = 0; }
+  };
+  unsigned pendingShaderCompiles() const override { return shaderPending_; }
+  unsigned doneShaderCompiles() const override { return shaderDone_; }
   std::atomic<int> cacheMiss_{0};   // compilacoes novas desde o ultimo save: so grava em disco se houve
   std::mutex warmMu_;
   std::vector<dl::RefCntAutoPtr<dl::IShader>> warm_;   // shaders aquecidos em segundo plano; o cache so guarda referencia fraca
@@ -400,6 +408,7 @@ public:
   }
   // Cria o shader pelo cache (se houver); se o cache falhar, cai no CreateShader direto.
   dl::RefCntAutoPtr<dl::IShader> makeShader(const dl::ShaderCreateInfo& ci) {
+    CompileScope cs(shaderPending_, shaderDone_);
     dl::RefCntAutoPtr<dl::IShader> s;
 #if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
     if (stateCache_ && !stateCache_->CreateShader(ci, &s)) ++cacheMiss_;
@@ -408,6 +417,7 @@ public:
     return s;
   }
   dl::RefCntAutoPtr<dl::IPipelineState> makeGraphicsPso(const dl::GraphicsPipelineStateCreateInfo& ci) {
+    CompileScope cs(shaderPending_, shaderDone_);
     dl::RefCntAutoPtr<dl::IPipelineState> p;
 #if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
     if (stateCache_ && !stateCache_->CreateGraphicsPipelineState(ci, &p)) ++cacheMiss_;
@@ -416,6 +426,7 @@ public:
     return p;
   }
   dl::RefCntAutoPtr<dl::IPipelineState> makeComputePso(const dl::ComputePipelineStateCreateInfo& ci) {
+    CompileScope cs(shaderPending_, shaderDone_);
     dl::RefCntAutoPtr<dl::IPipelineState> p;
 #if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
     if (stateCache_ && !stateCache_->CreateComputePipelineState(ci, &p)) ++cacheMiss_;
@@ -443,6 +454,7 @@ public:
 #if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
     if (!stateCache_ || d.source.empty()) return false;
     dl::ShaderCreateInfo ci; fillShaderCI(d, ci);
+    CompileScope cs(shaderPending_, shaderDone_);
     dl::RefCntAutoPtr<dl::IShader> s;
     if (!stateCache_->CreateShader(ci, &s)) ++cacheMiss_;
     if (!s) return false;

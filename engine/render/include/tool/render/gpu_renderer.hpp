@@ -987,6 +987,8 @@ public:
   u32 rtDispatchCount() const { return rtDispatchCount_; }
   bool gtaoActive() const { return ssaoOn_ && aoMethod_ == 0 && gtaoReady_; }
   bool gtaoAvailable() const { return gtaoReady_; }
+  // Desliga o GI so neste quadro, mantendo a grade ja recebida (vista isolada do Mesh Editor; a Scene religa no quadro dela).
+  void suspendProbeGi() { giWanted_ = false; }
   // `minAmbient` (0..1) = parte do ambiente da cena que fica em qualquer lugar.
   void setProbeGi(bool on, f32 intensity, const GiPublished* fresh, f32 minAmbient = 0.f) {
     giWanted_ = on && giReady_;

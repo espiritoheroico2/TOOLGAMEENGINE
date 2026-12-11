@@ -248,6 +248,10 @@ public:
   // Compila o shader so para aquecer o cache em disco/memoria; pode ser chamado de OUTRA thread (nao toca nas tabelas de handles).
   // O createShader seguinte, com o mesmo desc, sai do cache sem recompilar. false = sem cache (nada foi aquecido).
   virtual bool precompileShader(const ShaderDesc&) { return false; }
+  // Compilacoes de shader/PSO em andamento e concluidas no lote atual (thread-safe; o rodape do editor mostra o progresso).
+  // done volta a 0 quando pending chega a 0. Backends sem contagem devolvem 0.
+  virtual unsigned pendingShaderCompiles() const { return 0; }
+  virtual unsigned doneShaderCompiles() const { return 0; }
   // Grava o cache de shaders/PSOs em disco (no-op se nao ha cache). Chamar ao fechar e apos compilacoes novas.
   virtual void saveShaderCache() {}
   // Libera o recurso do handle. Handle obsoleto gera aviso e nao faz nada.

@@ -74,6 +74,13 @@ class StatusBarPanel {
         continue;
       }
       x += canvas_.addText(x, textY, segment.text, fontSize, colorOf(segment.tone), windowW * 0.5f);
+      if (segment.progress >= 0.f) {   // barra de progresso (shaders): trilho + preenchimento
+        const float by = (barHeight - kBarH) * 0.5f;
+        x += kDotGap;
+        canvas_.addSolid(x, by, kBarW, kBarH, hairline, 0.2f, kBarH * 0.5f);
+        canvas_.addSolid(x, by, std::max(kBarH, kBarW * segment.progress), kBarH, sui::PaletteColor(tc.good), 0.3f, kBarH * 0.5f);
+        x += kBarW;
+      }
     }
     canvas_.addText(windowW - kPad, textY, model_.language(), fontSize, theme_.textDim, windowW * 0.25f, true);
   }
@@ -91,6 +98,8 @@ class StatusBarPanel {
   static constexpr float kPad = 12.f;
   static constexpr float kDotSize = 8.f;   // bolinha de estado do FPS
   static constexpr float kDotGap = 6.f;
+  static constexpr float kBarW = 80.f;   // barra de progresso de shaders
+  static constexpr float kBarH = 6.f;
   static constexpr float kSeparatorGap = 12.f;
   static constexpr float kSeparatorInset = 4.f;
 

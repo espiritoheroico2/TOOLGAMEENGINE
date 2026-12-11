@@ -6,20 +6,20 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 
 ## Capturas de tela
 
-![Jogo em Play, com Inspector e Configurações](docs/imagens/play_game_inspector.png)
-*Modo Play: a vista Game, a Hierarchy, o Inspector e as Configurações (qualidade e GPU) acoplados.*
+![Editor com Inspector de material e Configurações](docs/imagens/play_game_inspector.png)
+*Editor: a Hierarchy, o Inspector do material (PBR, roughness, metallic, clearcoat) e as Configurações (luz volumétrica) acoplados.*
 
 ![Editor de código](docs/imagens/coding_editor.png)
 *Coding: editor de scripts com a lista de arquivos e o tamanho do texto ajustável.*
 
-![Vista Scene durante o Play](docs/imagens/play_scene_console.png)
-*Vista Scene com o Play rodando, grade e gizmos, e o Console com os avisos de desempenho.*
+![Vista Scene com Profiler](docs/imagens/play_scene_console.png)
+*Vista Scene com grade e gizmos, a Hierarchy, as Cenas e o Profiler com as métricas de quadro e de GPU.*
 
 ![Espelho planar no chão](docs/imagens/espelho_planar_ultra.png)
 *Espelho planar: o cubo aparece refletido no chão (preset Ultra). Partículas ainda não entram no reflexo.*
 
-![Renderização 3D com sombras](docs/imagens/render_3d_sombras.png)
-*Renderização 3D: centenas de esferas com sombras e iluminação do Light Prism.*
+![Renderização 3D com Ray Tracing híbrido](docs/imagens/render_3d_sombras.png)
+*Cena Bistro com Ray Tracing híbrido (DXR + Light Prism), com as opções de RT nas Configurações.*
 
 ## Pontos fortes
 

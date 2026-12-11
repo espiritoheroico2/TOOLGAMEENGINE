@@ -18,6 +18,7 @@ struct DevFlags {
   bool gpuValidation = false;  // TOOL_GPU_VALIDATION: liga as camadas de validacao da API grafica (mais lento)
   bool gpuTimers = false;      // TOOL_GPU_TIMERS=1: tempo de GPU por passe (docs/planos/33_TEMPO_GPU.md)
   bool uiGpu = false;          // TOOL_UI_GPU=1: desenha a interface pelo Diligent (equivale a --ui-gpu)
+  bool uiRetainOff = false;    // TOOL_UI_RETAIN=0: desliga o cache de vertices por pacote da UI GPU (Q-221)
   bool skyCpu = false;         // TOOL_SKY_CPU: forca o skybox antigo da CPU (comparacao com o da GPU)
   bool postFxCpu = false;      // TOOL_POSTFX_CPU: pos-processamento (exposicao, vinheta...) na CPU em vez da GPU (comparacao A/B)
   bool moverNoShadow = false;  // TOOL_MOVER_NOSHADOW: esferas sem sombra (A/B do --gpu-motion)
@@ -48,6 +49,7 @@ inline DevFlags readDevFlags() {
   f.gpuValidation = envRaw("TOOL_GPU_VALIDATION") != nullptr;
   if (const char* v = envRaw("TOOL_GPU_TIMERS")) f.gpuTimers = v[0] == '1';
   if (const char* v = envRaw("TOOL_UI_GPU")) f.uiGpu = v[0] == '1';
+  if (const char* v = envRaw("TOOL_UI_RETAIN")) f.uiRetainOff = v[0] == '0';
   f.skyCpu = envRaw("TOOL_SKY_CPU") != nullptr;
   f.postFxCpu = envRaw("TOOL_POSTFX_CPU") != nullptr;
   f.moverNoShadow = envRaw("TOOL_MOVER_NOSHADOW") != nullptr;

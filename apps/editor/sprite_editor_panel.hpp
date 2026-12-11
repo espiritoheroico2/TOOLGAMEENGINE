@@ -105,6 +105,7 @@ enum class Action : std::uint8_t {
   FillTolMinus, FillTolPlus,
   // Q-213: importar, linha/retangulo, pontos nomeados, clipes, fila de quadros e preview
   ImportImage, UseAssetImage,
+  NewImage, NewWMinus, NewWPlus, NewHMinus, NewHPlus,   // Q-216: imagem nova (largura x altura) sem objeto Sprite
   PaintLine, PaintRect, ToggleShapeFill,
   PivotAdd, PivotRemove, PivotMain, PivotRename,
   ClipNew, ClipDelete, ClipRename, ClipFpsMinus, ClipFpsPlus, ClipSpeedMinus, ClipSpeedPlus, ClipLoop,
@@ -133,14 +134,14 @@ inline const std::vector<tool_shell::ToolSpec>& toolRegistry() {
     {static_cast<int>(Action::DuplicateSlice),  Z::Left,   "Slice", "Duplicate",  I(tool_icons::Icon::Duplicate),  "Shift+D", K::Manipulation, true},
     {static_cast<int>(Action::TogglePivot),     Z::Left,   "Pivot", "Pivot",      I(tool_icons::Icon::Pivot),      "P",       K::Manipulation, true},
     {static_cast<int>(Action::CropToSlice),     Z::Left,   "Edit",  "Crop",       I(tool_icons::Icon::Crop),       "C",       K::Manipulation, true},
-    // Inferior (recolhivel): pintura e cor
-    {static_cast<int>(Action::PaintPencil),     Z::Bottom, "Paint", "Pencil",     I(tool_icons::Icon::Pencil),     "N",       K::Paint, true},
-    {static_cast<int>(Action::PaintBrush),      Z::Bottom, "Paint", "Brush",      I(tool_icons::Icon::Paint),      "B",       K::Paint, true},
-    {static_cast<int>(Action::PaintEraser),     Z::Bottom, "Paint", "Eraser",     I(tool_icons::Icon::Eraser),     "E",       K::Paint, true},
-    {static_cast<int>(Action::PaintFill),       Z::Bottom, "Paint", "Fill",       I(tool_icons::Icon::Fill),       "F",       K::Paint, true},
-    {static_cast<int>(Action::PaintEyedropper), Z::Bottom, "Paint", "Eyedropper", I(tool_icons::Icon::Eyedropper), "I",       K::Paint, true},
-    {static_cast<int>(Action::PaintLine),       Z::Bottom, "Paint", "Line",       I(tool_icons::Icon::Line),       "L",       K::Paint, true},
-    {static_cast<int>(Action::PaintRect),       Z::Bottom, "Paint", "Rectangle",  I(tool_icons::Icon::RectShape),  "R",       K::Paint, true},
+    // Esquerda: pintura (Q-216: antes ficava so na faixa inferior, que comeca fechada). Escolher uma liga o modo pintura.
+    {static_cast<int>(Action::PaintPencil),     Z::Left,   "Paint", "Pencil",     I(tool_icons::Icon::Pencil),     "N",       K::Paint, true},
+    {static_cast<int>(Action::PaintBrush),      Z::Left,   "Paint", "Brush",      I(tool_icons::Icon::Paint),      "B",       K::Paint, true},
+    {static_cast<int>(Action::PaintEraser),     Z::Left,   "Paint", "Eraser",     I(tool_icons::Icon::Eraser),     "E",       K::Paint, true},
+    {static_cast<int>(Action::PaintFill),       Z::Left,   "Paint", "Fill",       I(tool_icons::Icon::Fill),       "F",       K::Paint, true},
+    {static_cast<int>(Action::PaintEyedropper), Z::Left,   "Paint", "Eyedropper", I(tool_icons::Icon::Eyedropper), "I",       K::Paint, true},
+    {static_cast<int>(Action::PaintLine),       Z::Left,   "Paint", "Line",       I(tool_icons::Icon::Line),       "L",       K::Paint, true},
+    {static_cast<int>(Action::PaintRect),       Z::Left,   "Paint", "Rectangle",  I(tool_icons::Icon::RectShape),  "R",       K::Paint, true},
   };
   return kTools;
 }
@@ -149,7 +150,7 @@ inline const std::vector<tool_shell::ToolSpec>& toolRegistry() {
 struct Values {
   bool shown = false;
   bool hasSprite = false;
-  SDL_Texture* image = nullptr;
+  sui::ViewImage image;                       // SDL_Texture (--ui-sdl) ou textura dinamica da GPU
   float texW = 1.f, texH = 1.f;
   int cols = 1, rows = 1, frame = 0;
   float pivotX = 0.5f, pivotY = 0.5f;
@@ -203,6 +204,7 @@ struct Requests {
   int toggleLayerVis = -1;
   bool setColor = false;
   std::uint8_t color[4] = {255, 255, 255, 255};
+  int newW = 0, newH = 0;           // com Action::NewImage: tamanho escolhido
   bool close = false, help = false;
   bool paintBegin = false, paintEnd = false;
   std::vector<std::pair<int, int>> paintPts;
@@ -304,10 +306,9 @@ public:
           if (zoomInBox_.contains(e.button.x, e.button.y)) { zoom_ = std::clamp(zoom_ * 1.25f, 0.25f, kMaxZoom); return true; }
           if (zoomOutBox_.contains(e.button.x, e.button.y)) { zoom_ = std::clamp(zoom_ / 1.25f, 0.25f, kMaxZoom); return true; }
           if (rightScrollBar_.pointerDown(e.button.x, e.button.y, rightScroll_)) return true;
-          // Clique no cabecalho do painel inferior recolhe/expande a faixa de pintura e cor.
+          // Clique no cabecalho do painel inferior recolhe/expande a faixa de tamanho e cor (nao mexe no modo pintura).
           if (layout_.bottomHeader.contains(e.button.x, e.button.y)) {
             bottomOpen_ = !bottomOpen_;
-            pendingAction_ = Action::TogglePaint;
             return true;
           }
           // Clique nas barras de canal RGBA (seletor de cor com alfa).
@@ -489,7 +490,6 @@ public:
     out.help = helpRequested_;
     closeRequested_ = helpRequested_ = false;
     visible_ = v.shown;
-    if (v.paintMode && !bottomOpen_) bottomOpen_ = true;
     paintMode_ = v.paintMode && v.hasSprite;
     pivotMode_ = v.pivotMode;
     std::copy_n(v.paintColor, 4, lastColor_.begin());
@@ -509,6 +509,14 @@ public:
 
     out.action = pendingAction_;
     pendingAction_ = Action::None;
+    switch (out.action) {   // tamanho da imagem nova: so do painel (dobra/divide, 8..2048)
+      case Action::NewWMinus: newW_ = std::max(8, newW_ / 2); out.action = Action::None; break;
+      case Action::NewWPlus: newW_ = std::min(2048, newW_ * 2); out.action = Action::None; break;
+      case Action::NewHMinus: newH_ = std::max(8, newH_ / 2); out.action = Action::None; break;
+      case Action::NewHPlus: newH_ = std::min(2048, newH_ * 2); out.action = Action::None; break;
+      case Action::NewImage: out.newW = newW_; out.newH = newH_; break;
+      default: break;
+    }
     if (out.action == Action::ClipRename && v.clips && v.clip >= 0 && v.clip < static_cast<int>(v.clips->size())) {
       startRename(1, (*v.clips)[static_cast<std::size_t>(v.clip)].name);
       out.action = Action::None;
@@ -741,14 +749,18 @@ private:
     out.line({left.x + left.w, left.y}, {left.x + left.w, left.y + left.h}, 1.f, pf_.colors.border);
     const auto& reg = toolRegistry();
     const auto leftTools = tool_shell::toolsInZone(reg.data(), reg.size(), tool_shell::Zone::Left);
-    const float sz = 28.f;
-    float y = left.y + 8.f;
+    // Cabe todas as ferramentas (manipulacao + pintura): em janela baixa os botoes encolhem em vez de sumir.
+    float need = 12.f;
+    for (std::size_t i = 0; i < leftTools.size(); ++i) need += 28.f + 5.f + ((i > 0 && std::string_view(leftTools[i - 1]->group) != leftTools[i]->group) ? 8.f : 0.f);
+    const bool tight = need > left.h;
+    const float sz = tight ? 22.f : 28.f, gap = tight ? 2.f : 5.f, sep = tight ? 4.f : 8.f;
+    float y = left.y + (tight ? 4.f : 8.f);
     const float x = left.x + (left.w - sz) * 0.5f;
     const char* prevGroup = nullptr;
     for (const tool_shell::ToolSpec* spec : leftTools) {
       if (prevGroup && std::string_view(prevGroup) != spec->group) {
-        out.line({left.x + 6.f, y + 2.f}, {left.x + left.w - 6.f, y + 2.f}, 1.f, pf_.colors.border);
-        y += 8.f;
+        out.line({left.x + 6.f, y + 1.f}, {left.x + left.w - 6.f, y + 1.f}, 1.f, pf_.colors.border);
+        y += sep;
       }
       prevGroup = spec->group;
       if (y + sz > left.y + left.h - 4.f) break;
@@ -767,7 +779,7 @@ private:
       tool_icons::drawIcon(out, static_cast<tool_icons::Icon>(spec->icon), b, ink);
       if (en) buttons_.push_back({b, a});
       if (b.contains(mouse_.x, mouse_.y)) hoverTooltip_ = tool_shell::formatTooltip(editor::T(spec->label), *spec);
-      y += sz + 5.f;
+      y += sz + gap;
     }
   }
 
@@ -815,6 +827,20 @@ private:
         smallButton(out, contentX, y, contentW * 0.48f, 20.f, "Import...", Action::ImportImage);
         smallButton(out, contentX + contentW * 0.52f, y, contentW * 0.48f, 20.f, "Use asset", Action::UseAssetImage);
       }
+      y += 24.f;
+      if (visibleRow(y, 20.f)) {
+        out.text({contentX, y + 4.f}, "New W: " + std::to_string(newW_), kSmallFont, pf_.colors.text);
+        smallButton(out, contentX + contentW - 46.f, y, 20.f, 20.f, "-", Action::NewWMinus);
+        smallButton(out, contentX + contentW - 22.f, y, 20.f, 20.f, "+", Action::NewWPlus);
+      }
+      y += 24.f;
+      if (visibleRow(y, 20.f)) {
+        out.text({contentX, y + 4.f}, "New H: " + std::to_string(newH_), kSmallFont, pf_.colors.text);
+        smallButton(out, contentX + contentW - 46.f, y, 20.f, 20.f, "-", Action::NewHMinus);
+        smallButton(out, contentX + contentW - 22.f, y, 20.f, 20.f, "+", Action::NewHPlus);
+      }
+      y += 24.f;
+      if (visibleRow(y, 20.f)) smallButton(out, contentX, y, contentW, 20.f, "New image", Action::NewImage);
       y += 24.f;
       if (!v.importNote.empty()) {
         if (visibleRow(y, 16.f)) out.text({contentX, y}, v.importNote, kSmallFont, pf_.colors.textDim, false, contentW);
@@ -1063,7 +1089,7 @@ private:
     }
   }
 
-  // Painel inferior recolhivel: pintura (tabela unica) + seletor de cor RGBA com canal Alfa (#61).
+  // Painel inferior recolhivel: tamanho/forma do pincel + seletor de cor RGBA com canal Alfa (#61).
   void buildBottomPanel(const Values& v, view::ShapeList& out) {
     const sui::Box hdr = toSui(layout_.bottomHeader);
     out.line({hdr.x, hdr.y}, {hdr.x + hdr.w, hdr.y}, 1.f, pf_.colors.border);
@@ -1071,37 +1097,24 @@ private:
     tool_icons::drawIcon(out, layout_.bottomOpen ? tool_icons::Icon::ChevronDown : tool_icons::Icon::ChevronUp,
                          {hdr.x + 4.f, hdr.y + 2.f, 18.f, 18.f}, pf_.colors.text);
     out.text({hdr.x + 26.f, hdr.y + (hdr.h - kSmallFont) * 0.5f},
-             layout_.bottomOpen ? "Paint & Color (RGBA)" : "Paint & Color (click to expand)",
+             layout_.bottomOpen ? "Brush & Color (RGBA)" : "Brush & Color (click to expand)",
              kSmallFont, pf_.colors.text);
     if (!layout_.bottomOpen || layout_.bottomBody.empty()) return;
 
     const sui::Box body = toSui(layout_.bottomBody);
-    const auto& reg = toolRegistry();
-    const auto paintTools = tool_shell::toolsInZone(reg.data(), reg.size(), tool_shell::Zone::Bottom);
-    float x = body.x + kPad;
+    const float x = body.x + kPad;
     const float y0 = body.y + 6.f;
-    for (const tool_shell::ToolSpec* spec : paintTools) {
-      const Action a = static_cast<Action>(spec->id);
-      const bool on = isToolActive(v, a);
-      const sui::Box b{x, y0, 26.f, 24.f};
-      out.rectFilled({b.x, b.y}, {b.x + b.w, b.y + b.h}, on ? pf_.colors.buttonOn : pf_.colors.button, ui_style::buttonRadius());
-      if (on) tool_icons::strokeRect(out, {b.x, b.y}, {b.x + b.w, b.y + b.h}, 1.5f, pf_.colors.accent);
-      tool_icons::drawIcon(out, static_cast<tool_icons::Icon>(spec->icon), b, pf_.colors.text);
-      buttons_.push_back({b, a});
-      if (b.contains(mouse_.x, mouse_.y)) hoverTooltip_ = tool_shell::formatTooltip(editor::T(spec->label), *spec);
-      x += 30.f;
-    }
 
-    // Controles de forma, tamanho e tolerancia do balde na linha de baixo a esquerda.
-    const float y1 = y0 + 28.f;
-    float x1 = body.x + kPad;
-    smallButton(out, x1, y1, 44.f, 20.f, v.brushRound ? "Round" : "Square", Action::ToggleBrushShape);
+    // Forma, tamanho e tolerancia do balde: duas linhas a esquerda (as ferramentas ficam na coluna esquerda da janela).
+    float x1 = x;
+    smallButton(out, x1, y0, 44.f, 20.f, v.brushRound ? "Round" : "Square", Action::ToggleBrushShape);
     x1 += 48.f;
-    out.text({x1, y1 + 4.f}, "Sz:" + std::to_string(v.brushSize), kSmallFont, pf_.colors.textDim);
+    out.text({x1, y0 + 4.f}, "Sz:" + std::to_string(v.brushSize), kSmallFont, pf_.colors.textDim);
     x1 += 36.f;
-    smallButton(out, x1, y1, 18.f, 20.f, "-", Action::BrushSizeMinus);
-    smallButton(out, x1 + 20.f, y1, 18.f, 20.f, "+", Action::BrushSizePlus);
-    x1 += 44.f;
+    smallButton(out, x1, y0, 18.f, 20.f, "-", Action::BrushSizeMinus);
+    smallButton(out, x1 + 20.f, y0, 18.f, 20.f, "+", Action::BrushSizePlus);
+    const float y1 = y0 + 26.f;
+    x1 = x;
     out.text({x1, y1 + 4.f}, "Tol:" + std::to_string(v.fillTolerance), kSmallFont, pf_.colors.textDim);
     x1 += 44.f;
     smallButton(out, x1, y1, 18.f, 20.f, "-", Action::FillTolMinus);
@@ -1110,7 +1123,7 @@ private:
     x1 += 46.f;
 
     // Seletor de cor RGBA com canal Alfa (#61) a direita da faixa inferior.
-    const float pickerX = std::max(x + 12.f, x1 + 50.f);
+    const float pickerX = x1 + 50.f;
     if (pickerX + 140.f <= body.x + body.w) {
       // Amostra da cor atual (com fundo xadrez para evidenciar o canal alfa).
       const sui::Box prev{pickerX, y0, 32.f, 48.f};
@@ -1476,7 +1489,8 @@ private:
   sui::Box rect_{};
   sui::Box body_{};
   tool_shell::ShellLayout layout_{};
-  bool bottomOpen_ = false;   // painel inferior recolhivel (plano 53 secao 0 regra 4)
+  int newW_ = 64, newH_ = 64;   // tamanho da proxima imagem nova
+  bool bottomOpen_ = true;   // faixa inferior recolhivel: tamanho do pincel e cor (as ferramentas ficam na coluna esquerda)
   int rightTab_ = 0;          // 0=Slice, 1=Pivot, 2=Col, 3=Layers, 4=Warn
   float rightScroll_ = 0.f;
   float rightContentH_ = 0.f;
