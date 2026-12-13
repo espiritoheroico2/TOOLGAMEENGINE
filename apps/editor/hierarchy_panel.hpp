@@ -24,6 +24,7 @@
 #include "window_palette.hpp"
 #include "theme_colors.hpp"
 #include "console_model.hpp"   // LineEdit: o campo de renomear usa o mesmo editor de linha do Console
+#include "editor_create_registry.hpp"
 #include "hierarchy_model.hpp"
 #include "hierarchy_text_scale.hpp"
 #include "ui_anim_color.hpp"   // transicao de hover/selecao
@@ -74,7 +75,7 @@ struct Action {
     Act act;
     hm::Id id;
     hm::Id parent;   // Reparent: novo pai
-    int kind;        // Create: indice em kCreateLabels
+    int kind;        // Create: indice em editor::kCreateRegistry
     std::string text;   // Rename: novo nome
 
     Action(Act a, hm::Id i = hm::NoId, hm::Id p = hm::NoId, int k = 0, std::string t = {})
@@ -93,11 +94,8 @@ struct Source {
     bool unchanged = false;
 };
 
-// Itens do menu "+ Create", na ordem exibida. O main.cpp cria o objeto pelo indice.
-inline constexpr const char* kCreateLabels[] = {"Empty object", "Cube", "Sphere", "Plane", "Camera",
-                                                "Main Camera (Principal)", "Global Light", "Point Light", "Audio Source", "Canvas",
-                                                "Particle", "Particle (fire)", "Indirect Light Probe", "Sprite", "Camera 2D", "Light Window (sun beam)"};
-inline constexpr int kCreateCount = static_cast<int>(sizeof(kCreateLabels) / sizeof(kCreateLabels[0]));   // a lista e a unica fonte
+// Quantidade de itens do menu "+ Create" (fonte unica em editor_create_registry.hpp).
+inline constexpr int kCreateCount = editor::kCreateRegistryCount;
 
 // Medidas fixas da janela (alturas de linha, recuos, fontes e camadas Z dos menus).
 struct Metrics {
@@ -1179,7 +1177,7 @@ class HierarchyPanel {
                     overlay_.addSolid(menu.x + 2.f, y + 1.f, menu.w - 4.f - Metrics::kMenuScrollW, Metrics::kRowH - 2.f, menuHoverCol, Metrics::kMenuHoverZ, 3.f);
                 }
                 const float textY = y + (Metrics::kRowH - overlay_.lineHeight(Metrics::kFont)) * 0.5f;
-                const std::string text = i < kCreateCount ? std::string(T(kCreateLabels[i])) : std::string(T("Canvas element")) + "  >";
+                const std::string text = i < kCreateCount ? std::string(T(editor::kCreateRegistry[i].label)) : std::string(T("Canvas element")) + "  >";
                 overlay_.addText(menu.x + Metrics::kPad, textY, text, Metrics::kFont, theme_.text, menu.w - 2.f * Metrics::kPad - Metrics::kMenuScrollW);
             }
             // Barra de rolagem do menu (so quando ha mais itens que linhas visiveis).

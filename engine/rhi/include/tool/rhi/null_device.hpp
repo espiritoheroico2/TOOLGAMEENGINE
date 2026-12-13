@@ -15,6 +15,7 @@ class NullDevice final : public IDevice {
 public:
   // Sempre Backend::Null.
   Backend backend() const override { return Backend::Null; }
+  RenderCapabilities capabilities() const override { return {}; }
 
   // Registra um buffer (sem GPU). Tamanho 0 gera erro TOOL-E130 e handle nulo.
   BufferId createBuffer(const BufferDesc& d, const void* data) override {

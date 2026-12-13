@@ -1616,22 +1616,26 @@ inline void ConsoleHost::registerCommands() {
     const bool emUsed = gpuOn && ed_.gpu.entityManagerUsedLastFrame();
     const bool haveEmVis = emUsed && ed_.gpu.entityScene().culledThisFrame() && ed_.gpu.entityScene().readLodCounts(lod, emVis);
     const tool::u32 emProxies = ed_.emStore_ ? ed_.emStore_->stats().proxies : 0;
-    char b[900];
+    const tool::u32 gpuCulled = (haveEmVis && emProxies > emVis) ? (emProxies - emVis) : 0u;
+    char b[1024];
     std::snprintf(b, sizeof b,
                   "cull.stats (ultimo quadro, %u vista(s))\n"
                   "objetos ativos na cena (MeshRenderer): %zu\n"
-                  "CPU: desenhados %u, culled %u (frustum %u, oclusao em software %u); modo de oclusao efetivo: %s\n"
+                  "CPU: desenhados %u, culled %u (frustum %u, oclusao em software %u); modo de oclusao efetivo: %s (motivo: %s)\n"
                   "GPU cull: %s; visiveis so pelo frustum (ref. CPU) %u; visiveis depois de frustum+oclusao %s; oclusao GPU %s\n"
-                  "Entity Manager: %s, proxies %u, instancias visiveis %s, draws indiretos %u; lista desenhada pela CPU: %zu\n"
+                  "Entity Manager: %s, proxies %u, instancias visiveis %s, gpuCulled %s, draws indiretos %u; lista desenhada pela CPU: %zu\n"
                   "backend: %llu draw calls, %llu triangulos (com draw indireto os draw calls ficam fixos; o que cai e o numero de instancias)",
-                  fc.views, total, fc.draws, fc.culled, fc.culled - fc.culledOcc, fc.culledOcc, ed_.occlusionModeUsed,
+                  fc.views, total, fc.draws, fc.culled, fc.culled - fc.culledOcc, fc.culledOcc, ed_.occlusionModeUsed, ed_.occlusionOffReason(),
                   gpuCull ? "ativo" : "inativo", cpuVis, haveGpuVis ? std::to_string(gpuVis).c_str() : "n/a", gpuOcc ? "ativa" : "inativa",
-                  emUsed ? "em uso" : (ed_.emLive_ ? "vivo" : "inativo"), emProxies, haveEmVis ? std::to_string(emVis).c_str() : "n/a", gpuOn ? ed_.gpu.entityDraws() : 0u, ed_.emCpuList_.size(),
+                  emUsed ? "em uso" : (ed_.emLive_ ? "vivo" : "inativo"), emProxies, haveEmVis ? std::to_string(emVis).c_str() : "n/a",
+                  haveEmVis ? std::to_string(gpuCulled).c_str() : "n/a", gpuOn ? ed_.gpu.entityDraws() : 0u, ed_.emCpuList_.size(),
                   static_cast<unsigned long long>(bt.backendDrawCalls), static_cast<unsigned long long>(bt.backendTriangles));
     const std::string data = "{\"views\":" + std::to_string(fc.views) + ",\"sceneObjects\":" + std::to_string(total) + ",\"cpuDrawn\":" + std::to_string(fc.draws) + ",\"cpuCulled\":" + std::to_string(fc.culled) +
                              ",\"cpuCulledFrustum\":" + std::to_string(fc.culled - fc.culledOcc) + ",\"cpuCulledOcclusion\":" + std::to_string(fc.culledOcc) + ",\"occlusionMode\":" + q(ed_.occlusionModeUsed) +
+                             ",\"occlusionOffReason\":" + q(ed_.occlusionOffReason()) +
                              ",\"gpuCull\":" + jb(gpuCull) + ",\"gpuOcclusion\":" + jb(gpuOcc) + ",\"frustumVisible\":" + std::to_string(cpuVis) + ",\"gpuVisible\":" + (haveGpuVis ? std::to_string(gpuVis) : std::string("null")) +
                              ",\"emUsed\":" + jb(emUsed) + ",\"emProxies\":" + std::to_string(emProxies) + ",\"emVisibleInstances\":" + (haveEmVis ? std::to_string(emVis) : std::string("null")) +
+                             ",\"gpuCulled\":" + (haveEmVis ? std::to_string(gpuCulled) : std::string("null")) +
                              ",\"emIndirectDraws\":" + std::to_string(gpuOn ? ed_.gpu.entityDraws() : 0u) + ",\"cpuListSize\":" + std::to_string(ed_.emCpuList_.size()) +
                              ",\"drawCalls\":" + std::to_string(bt.backendDrawCalls) + ",\"triangles\":" + std::to_string(bt.backendTriangles) + "}";
     return okText(b, data);

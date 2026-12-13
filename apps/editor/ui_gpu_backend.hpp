@@ -199,6 +199,9 @@ class UiGpuBackend final : public UiGpuSink {
     }
     const std::size_t vStart = vertices_.size(), iStart = indices_.size();
     recDraws_.clear();
+    // reserva antes do loop para evitar realocacoes incrementais por quad/lote
+    vertices_.reserve(vertices_.size() + packet.instances.size() * 4);
+    indices_.reserve(indices_.size() + packet.instances.size() * 6);
     for (std::size_t b = 0; b < packet.batches.size(); ++b) {
       const auto& batch = packet.batches[b];
       const BatchTex& bt = batchTex_[b];
@@ -243,6 +246,8 @@ class UiGpuBackend final : public UiGpuSink {
     if (!scissorForClip(clip, sc)) return true;
     const std::uint32_t first = static_cast<std::uint32_t>(indices_.size());
     const std::uint32_t base = static_cast<std::uint32_t>(vertices_.size());
+    vertices_.reserve(vertices_.size() + static_cast<std::size_t>(vertexCount));
+    indices_.reserve(indices_.size() + static_cast<std::size_t>((idx && indexCount > 0) ? indexCount : vertexCount));
     for (int i = 0; i < vertexCount; ++i) {
       const UiVertex& s = v[i];
       Vtx o{};
@@ -387,7 +392,9 @@ class UiGpuBackend final : public UiGpuSink {
   void appendInstance(const SR::SpriteInstanceGPU& inst, bool textured, const Tex& tex) {
     const float m00 = inst.transformRow0[0], m01 = inst.transformRow0[1], tx = inst.transformRow0[2];
     const float m10 = inst.transformRow1[0], m11 = inst.transformRow1[1], ty = inst.transformRow1[2];
-    const float sizeX = std::hypot(m00, m10), sizeY = std::hypot(m01, m11);
+    // atalho sem rotacao evita 2 chamadas libm hypot por quad/glifo
+    const float sizeX = (m10 == 0.f) ? std::fabs(m00) : std::sqrt(m00 * m00 + m10 * m10);
+    const float sizeY = (m01 == 0.f) ? std::fabs(m11) : std::sqrt(m01 * m01 + m11 * m11);
     const bool rounded = (inst.resourceIds[3] & SR::FlagRoundedPanel) != 0u && inst.transformRow1[3] > 0.f;
     float radius = rounded ? inst.transformRow1[3] : 0.f;
     radius = std::clamp(radius, 0.f, std::max(0.f, std::min(sizeX, sizeY) * 0.5f));
@@ -414,7 +421,8 @@ class UiGpuBackend final : public UiGpuSink {
       o.mode[1] = textured ? ((tex.linear ? 1.f : 0.f) + (tex.srgb ? 2.f : 0.f)) : 0.f;
       vertices_.push_back(o);
     }
-    indices_.insert(indices_.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+    indices_.push_back(base); indices_.push_back(base + 1); indices_.push_back(base + 2);
+    indices_.push_back(base); indices_.push_back(base + 2); indices_.push_back(base + 3);
   }
 
   // Registra um desenho [first, fim dos indices atuais). Funde com o anterior se textura e recorte forem iguais.

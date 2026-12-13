@@ -92,7 +92,15 @@ inline void printBenchReport(const BenchRun& r, editor::Editor& ed) {
   std::printf("ECS bench: physics start -> end: steps %d -> %d, awake %d -> %d, pairs %d -> %d, contacts %d -> %d, colors %d -> %d, largest bucket %d -> %d\n",
               ps0.steps, pe.steps, ps0.awake, pe.awake, ps0.pairs, pe.pairs, ps0.contacts, pe.contacts,
               ps0.colorsUsed, pe.colorsUsed, ps0.largestColorBucket, pe.largestColorBucket);
-  std::printf("ECS bench:   last frame: %llu draws, %llu triangles, %llu culled\n", static_cast<unsigned long long>(ed.prof.last.draws), static_cast<unsigned long long>(ed.prof.last.tris), static_cast<unsigned long long>(ed.prof.last.culled));
+  tool::u32 lodv[tool::render::kEmMaxLods] = {}, vis = 0;
+  auto& sc = ed.gpu.entityScene();
+  const bool haveLod = ed.emStore_ && ed.gpu.entityManagerUsedLastFrame() && sc.culledThisFrame() && sc.readLodCounts(lodv, vis);
+  const tool::u32 emProxies = ed.emStore_ ? ed.emStore_->stats().proxies : 0u;
+  const tool::u32 gpuCulled = (haveLod && emProxies > vis) ? (emProxies - vis) : 0u;
+  if (haveLod)
+    std::printf("ECS bench:   last frame: %llu draws, %llu triangles, %llu culled (gpu %u)\n", static_cast<unsigned long long>(ed.prof.last.draws), static_cast<unsigned long long>(ed.prof.last.tris), static_cast<unsigned long long>(ed.prof.last.culled), gpuCulled);
+  else
+    std::printf("ECS bench:   last frame: %llu draws, %llu triangles, %llu culled\n", static_cast<unsigned long long>(ed.prof.last.draws), static_cast<unsigned long long>(ed.prof.last.tris), static_cast<unsigned long long>(ed.prof.last.culled));
   // Draws por view e por passe no ultimo quadro (mesmo dado do painel Profiler): mostra de onde vem o total de draws.
   for (std::size_t vi = 0; vi < ed.renderFrameStats.views.size(); ++vi) {
     const tool::render::RenderViewStats& v = ed.renderFrameStats.views[vi];
@@ -116,7 +124,7 @@ inline void printBenchReport(const BenchRun& r, editor::Editor& ed) {
     std::printf("ECS bench: GPU zones, avg ms (occ_depth + hiz + occlusion = oclusao GPU; cull = frustum)\n");
     for (const auto& z : r.gpuZones) std::printf("ECS bench:   gpu %-14s %7.3f ms\n", z.first.c_str(), z.second.first / std::max(1, z.second.second));
   }
-  std::printf("ECS bench:   occlusion mode %s (requested %s), GPU occlusion ran last frame: %s\n", ed.occlusionModeUsed, ed.sceneInfo.render.occlusionMode.c_str(), ed.gpu.gpuOcclusionUsedLastFrame() ? "yes" : "no");
+  std::printf("ECS bench:   occlusion mode %s (requested %s, reason %s), GPU occlusion ran last frame: %s\n", ed.occlusionModeUsed, ed.sceneInfo.render.occlusionMode.c_str(), ed.occlusionOffReason(), ed.gpu.gpuOcclusionUsedLastFrame() ? "yes" : "no");
   // Culling GPU: instancias visiveis segundo a GPU (readback sincrono, so aqui) x visiveis pelo frustum da CPU do renderer.
   { tool::u32 gpuVis = 0;
     if (ed.gpu.gpuCullUsedLastFrame() && ed.gpu.readGpuVisibleCount(gpuVis))
@@ -140,16 +148,13 @@ inline void printBenchReport(const BenchRun& r, editor::Editor& ed) {
     const auto& ess = ed.emSync_;
     if (emp) {
       const tool::render::EmStats est = emp->stats();
-      auto& sc = ed.gpu.entityScene();
-      tool::u32 lodv[3] = {0, 0, 0}, vis = 0;
-      const bool haveLod = ed.gpu.entityManagerUsedLastFrame() && sc.culledThisFrame() && sc.readLodCounts(lodv, vis);
       std::printf("ECS bench:   entity-manager: requested %s, live %s, proxies %u, groups %u, meshes %u, materials %u, cpu-list %zu, shadow-list %zu\n", ed.emWantedByUser() ? "yes" : "no", ed.emLive_ ? "yes" : "no",
                   est.proxies, est.groups, est.meshes, est.materials, ed.emCpuList_.size(), ed.emShadowList_.size());
       std::printf("ECS bench:   entity-manager: CPU sync %llu runs (added %llu, removed %llu, moved %llu, refreshed %llu), last %.2f ms, total %.1f ms (scan %.1f, apply %.1f, MeshRenderer-hash scans %llu; without hash: %llu syncs, scan %.1f, apply %.1f); incremental syncs %llu (%llu candidates), full syncs %llu; EM rebuilds %llu, dirty full %llu, dirty xform %llu\n",
                   static_cast<unsigned long long>(ess.syncs), static_cast<unsigned long long>(ess.added), static_cast<unsigned long long>(ess.removed), static_cast<unsigned long long>(ess.moved),
                   static_cast<unsigned long long>(ess.refreshed), ess.lastMs, ess.totalMs, ess.scanMs, ess.applyMs, static_cast<unsigned long long>(ess.mrDirtySyncs), static_cast<unsigned long long>(ess.cleanSyncs), ess.cleanScanMs, ess.cleanApplyMs, static_cast<unsigned long long>(ess.incSyncs), static_cast<unsigned long long>(ess.candidates), static_cast<unsigned long long>(ess.fullSyncs), static_cast<unsigned long long>(est.rebuilds), static_cast<unsigned long long>(est.updatesFull), static_cast<unsigned long long>(est.updatesXform));
-      std::printf("ECS bench:   entity-manager GPU: last frame upload %llu B (full %u, xform %u, bulk %s), indirect draws %u, drawn instances %u (LOD0 %u, LOD1 %u, LOD2 %u)%s\n",
-                  static_cast<unsigned long long>(sc.bytesLast()), sc.fullLast(), sc.xformLast(), sc.bulkLast() ? "yes" : "no", ed.gpu.entityDraws(), vis, lodv[0], lodv[1], lodv[2], haveLod ? "" : " [not read]");
+      std::printf("ECS bench:   entity-manager GPU: last frame upload %llu B (full %u, xform %u, bulk %s), indirect draws %u, drawn instances %u, gpu-culled %u (LOD0 %u, LOD1 %u, LOD2 %u)%s\n",
+                  static_cast<unsigned long long>(sc.bytesLast()), sc.fullLast(), sc.xformLast(), sc.bulkLast() ? "yes" : "no", ed.gpu.entityDraws(), vis, gpuCulled, lodv[0], lodv[1], lodv[2], haveLod ? "" : " [not read]");
     } else std::printf("ECS bench:   entity-manager: not created (requested %s)\n", ed.emWantedByUser() ? "yes" : "no");
   }
   { size_t renderables = 0;

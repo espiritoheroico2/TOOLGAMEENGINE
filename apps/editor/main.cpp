@@ -246,7 +246,7 @@ editor::hierarchy_panel::Source hierarchySource(Editor& ed) {
   return src;
 }
 
-// Menu "+ Create": os objetos na ordem de editor::hierarchy_panel::kCreateLabels (10 = Particle, 11 = Particle (fire)).
+// Menu "+ Create": os objetos na ordem de editor::kCreateRegistry (10 = Particle, 11 = Particle (fire)).
 static_assert(editor::hierarchy_panel::kCreateCount == 16, "a lista do menu + Create mudou: confira createFromHierarchyMenu");
 void createFromHierarchyMenu(Editor& ed, int kind) {
   switch (kind) {

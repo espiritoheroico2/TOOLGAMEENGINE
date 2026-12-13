@@ -2,6 +2,10 @@
 // Tudo na CPU, sem GPU.
 #include "test.hpp"
 #include "tool/render/entity_manager.hpp"
+#include "tool/scene/anim_state.hpp"
+#include "tool/scene/sim_lod.hpp"
+
+#include <cmath>
 
 using namespace tool;
 using namespace tool::render;
@@ -263,4 +267,91 @@ TEST(em_compact_groups_and_active_groups_skip_empty) {
   CHECK(em.groups()[em.activeGroups()[0]].mesh == mc2);
   em.compactGroups();
   CHECK(em.groupCount() == 1 && em.activeGroups().size() == 1 && em.groupAt(em.denseIndex(hs)) == 0);
+}
+
+TEST(em_reserve_covers_dirty_and_motion_and_add_is_consistent) {
+  EntityManager em;
+  em.setMotionTracking(true);
+  em.reserve(64);
+  const Mesh cube = Mesh::cube();
+  const EmMeshId mesh = em.registerMesh(cube, false);
+  const EmMaterialId mat = em.registerMaterial({});
+
+  std::vector<ProxyHandle> handles;
+  handles.reserve(32);
+  for (int i = 0; i < 32; ++i) {
+    const ProxyHandle h = em.add(descAt(mesh, mat, static_cast<float>(i), static_cast<u64>(i + 1)));
+    CHECK(!h.isNull() && em.alive(h));
+    handles.push_back(h);
+  }
+  CHECK(em.size() == 32);
+
+  EmUpdates up;
+  em.takeUpdates(up);
+  CHECK(up.full.size() == 32 && up.xform.empty() && up.instanceCount == 32);
+
+  em.advanceMotion();
+  CHECK(em.setWorld(handles[3], Mat4::translation({42.f, 0.f, 0.f})));
+  CHECK(em.movedThisFrame(em.denseIndex(handles[3])));
+  CHECK(em.movedList().size() == 1);
+  CHECK(em.remove(handles[0]));
+  CHECK(!em.alive(handles[0]) && em.alive(handles[3]) && em.size() == 31);
+
+  em.takeUpdates(up);
+  CHECK(up.instanceCount == 31 && !up.full.empty());
+  CHECK(em.movedThisFrame(em.denseIndex(handles[3])));
+
+  // Insercao em lote sem reserve() previo e com varios grupos cresce de forma limpa.
+  EntityManager fresh;
+  const EmMeshId fMesh = fresh.registerMesh(cube, false);
+  int texTags[64] = {};
+  EmMaterialId mats[64]{};
+  for (int m = 0; m < 64; ++m) {
+    EmMaterialKey k;
+    k.albedo = &texTags[m];
+    mats[m] = fresh.registerMaterial(k);
+  }
+  for (int i = 0; i < 1000; ++i) {
+    const ProxyHandle h = fresh.add(descAt(fMesh, mats[i % 64], static_cast<float>(i), static_cast<u64>(i + 1)));
+    CHECK(!h.isNull() && fresh.alive(h));
+  }
+  const EmStats fs = fresh.stats();
+  CHECK(fresh.size() == 1000 && fs.proxies == 1000 && fs.groups == 64);
+}
+
+TEST(sim_lod_and_anim_state_contracts) {
+  using namespace tool::scene;
+  static_assert(classifySimLod(0.f) == SimLodTier::Near60Hz);
+  static_assert(classifySimLod(900.f) == SimLodTier::Near60Hz);
+  static_assert(classifySimLod(900.1f) == SimLodTier::Mid15Hz);
+  static_assert(classifySimLod(22500.f) == SimLodTier::Mid15Hz);
+  static_assert(classifySimLod(22500.1f) == SimLodTier::Far2Hz);
+  CHECK(classifySimLod(10.f) == SimLodTier::Near60Hz);
+  CHECK(classifySimLod(5000.f) == SimLodTier::Mid15Hz);
+  CHECK(classifySimLod(50000.f) == SimLodTier::Far2Hz);
+
+  int nearTicks = 0, midTicks = 0, farTicks = 0;
+  for (std::uint64_t f = 0; f < 60; ++f) {
+    if (shouldTickSimLod(SimLodTier::Near60Hz, f, 7)) ++nearTicks;
+    if (shouldTickSimLod(SimLodTier::Mid15Hz, f, 7)) ++midTicks;
+    if (shouldTickSimLod(SimLodTier::Far2Hz, f, 7)) ++farTicks;
+  }
+  CHECK(nearTicks == 60 && midTicks == 15 && farTicks == 2);
+
+  AnimStateComp a;
+  advanceAnim(a, 0.4f, 1.0f, true);
+  CHECK(std::abs(a.time - 0.4f) < 1e-5f && a.playing);
+  advanceAnim(a, 0.8f, 1.0f, true);
+  CHECK(std::abs(a.time - 0.2f) < 1e-5f && a.playing);
+
+  advanceAnim(a, 1.5f, 1.0f, false);
+  CHECK(std::abs(a.time - 1.0f) < 1e-5f && !a.playing);
+  advanceAnim(a, 0.5f, 1.0f, false);   // parado depois de terminar: nao avanca
+  CHECK(std::abs(a.time - 1.0f) < 1e-5f && !a.playing);
+
+  // Entradas degeneradas nao corrompem o tempo.
+  a.playing = true;
+  a.time = 0.25f;
+  advanceAnim(a, 0.1f, 0.0f, true);
+  CHECK(std::abs(a.time - 0.25f) < 1e-5f);
 }

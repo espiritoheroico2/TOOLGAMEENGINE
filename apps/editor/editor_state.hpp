@@ -533,6 +533,7 @@ struct Editor {
   // Transform/Parent/estado mudou (+ descendentes, pelo indice de filhos abaixo) sao recalculadas; o resto fica como esta.
   std::uint64_t wmChangeMark_ = 0;                 // cursor da ultima atualizacao do cache de matrizes
   bool wmIncValid_ = false;                        // o cache esta completo e o indice de filhos confere: permite atualizar so o que mudou
+  bool wmCacheStale_ = false;                      // true quando gpuMotionAll pulou a reconstrucao do cache da CPU (reconstroi ao sair)
   std::vector<std::uint32_t> wmFirstChild_, wmNextSib_, wmPrevSib_, wmParent_;   // filhos por pai (lista encadeada indexada por e.index; ~0u = nenhum)
   std::vector<std::uint32_t> wmScratch_, wmStack_, wmParChanged_;                // reservas reusadas (sem alocar por quadro)
   std::vector<std::uint32_t> wmDirty_;             // matrizes que MUDARAM desde o ultimo consumo (o em_sync consome; ver emSyncScene)
@@ -543,6 +544,7 @@ struct Editor {
   void wmUnlink(std::uint32_t child);
   unsigned long long wmFail_[5] = {0, 0, 0, 0, 0};   // por que a atualizacao incremental desistiu: Transform em massa, Parent em massa, entidades em massa, mudou demais, orcamento
   bool wmUpdateIncremental();                      // false = nao deu (escrita em massa, cursor velho, mudou demais): reconstrucao completa
+  void wmMarkRtMoved(std::uint32_t i);
   void wmMarkDirty(std::uint32_t i);
   std::uint64_t casterSignatureEpoch();   // assinatura dos casters por VERSAO, O(1) + O(voxel chunks) (ver casterHash)
   // Verificador por VALOR (nao e o mecanismo): somas dos vetores densos para pegar escrita sem passar pela versao.
@@ -702,6 +704,8 @@ struct Editor {
   bool gpuFrustumActive = false;      // este quadro: GPU ativa e culling GPU de objetos valendo (calculado em renderView)
   // Modo de oclusao efetivo no ultimo quadro: "gpu" (HiZ no compute de culling), "cpu" (buffer por software) ou "off". Ver RenderSettings::occlusionMode.
   const char* occlusionModeUsed = "off";
+  const char* lastOcclusionOffReason_ = "ok";
+  const char* occlusionOffReason() const { return lastOcclusionOffReason_; }
   // Experimento --gpu-motion (docs/planos/31): objetos opacos viram uma cena PERSISTENTE na GPU (buffer gravado uma vez), o movimento dos
   // MoverComp roda no compute (motion_cull.hlsl) a partir do tempo uniforme e o desenho e indireto. A CPU nao calcula posicao nem monta Draw
   // por objeto. Sem a flag nada muda. Limites: so passe opaco (sem sombra projetada, prepasso/SSAO e emissao dessa cena), so Vulkan/D3D12.
@@ -3134,6 +3138,12 @@ private:
     const bool occGpu = occWanted && sceneInfo.render.occlusionMode == "gpu" && apiActive != 0 && gpu.gpuOcclusionAvailable() && (gpu.gpuCullActive() || emLive_);
     const bool occCpu = occWanted && !occGpu && !emLive_ && (apiActive == 0 || sceneInfo.render.occlusionMode == "cpu");
     occlusionModeUsed = occGpu ? "gpu" : (occCpu ? "cpu" : "off");
+    if (!sceneInfo.render.occlusionCull || sceneInfo.render.occlusionMode == "off") lastOcclusionOffReason_ = "disabled_setting";
+    else if (cam.ortho) lastOcclusionOffReason_ = "ortho_camera";
+    else if (gpuMotionLive_) lastOcclusionOffReason_ = "gpu_motion";
+    else if (!occWorth) lastOcclusionOffReason_ = "too_few_objects";
+    else if (!occGpu && !occCpu) lastOcclusionOffReason_ = "not_supported";
+    else lastOcclusionOffReason_ = "ok";
     // Buffer de oclusao do quadro. Fica inativo (sem begin) se a oclusao estiver desligada ou for feita na GPU.
     tool::render::OcclusionBuffer occ;
     if (occCpu) {   // cena persistente valendo: sem buffer de oclusao na CPU (a GPU recorta por frustum)
@@ -3722,6 +3732,7 @@ public:
   void stepPlay(float dt);                          // entrada -> Tools -> fisica -> sincroniza Transforms -> eventos
 
   void startPlay() {
+    gpu.warmUpForPlay();
     { tool::CpuPassScope cs(gpuDev.get(), "play:audio"); ensureAudio(); }
     bool logic = false;
     scene.world().each<PhysicsComp>([&](tool::Entity, PhysicsComp&) { logic = true; });

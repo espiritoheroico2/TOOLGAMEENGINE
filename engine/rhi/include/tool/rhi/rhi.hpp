@@ -223,6 +223,19 @@ public:
   virtual void end() = 0;
 };
 
+// Capacidades reais do backend de GPU, consultadas pelo renderizador e pelo editor.
+struct RenderCapabilities {
+  bool supportsCompute = false;
+  bool supportsIndirect = false;
+  bool supportsRayTracing = false;
+  bool supportsInlineRT = false;
+  bool supportsPersistentPsoCache = false;
+  bool supportsReversedZ = false;
+  bool supportsBindless = false;
+  bool supportsAsyncCompute = false;
+  u32 maxIndirectDraws = 1u;
+};
+
 // Interface do dispositivo de GPU: cria recursos, grava listas de comandos, controla quadros e estatisticas.
 // Implementacoes: DiligentDevice (GPU real) e NullDevice (testes e servidor).
 class IDevice {
@@ -248,6 +261,8 @@ public:
   // Compila o shader so para aquecer o cache em disco/memoria; pode ser chamado de OUTRA thread (nao toca nas tabelas de handles).
   // O createShader seguinte, com o mesmo desc, sai do cache sem recompilar. false = sem cache (nada foi aquecido).
   virtual bool precompileShader(const ShaderDesc&) { return false; }
+  // Aquece shader + PSO de compute no cache (thread-safe). false = sem suporte ou sem cache.
+  virtual bool precompileComputePipeline(const ShaderDesc& cs, const PipelineDesc& pd) { (void)cs; (void)pd; return false; }
   // Compilacoes de shader/PSO em andamento e concluidas no lote atual (thread-safe; o rodape do editor mostra o progresso).
   // done volta a 0 quando pending chega a 0. Backends sem contagem devolvem 0.
   virtual unsigned pendingShaderCompiles() const { return 0; }
@@ -322,6 +337,15 @@ public:
   // Ray tracing por GPU (ray query / aceleracao de cena). Falso por padrao: o RHI ainda nao expoe RT por GPU
   // (isso entra na fase F1 do plano de ray tracing). Serve so para o editor mostrar o estado real.
   virtual bool supportsRayTracing() const { return false; }
+  // Resumo das capacidades do dispositivo (backends concretos sobrescrevem com o suporte real).
+  virtual RenderCapabilities capabilities() const {
+    RenderCapabilities c;
+    c.supportsCompute = supportsCompute();
+    c.supportsIndirect = supportsIndirect();
+    c.supportsRayTracing = supportsRayTracing();
+    c.supportsInlineRT = c.supportsRayTracing;
+    return c;
+  }
   // Estruturas de aceleracao para ray tracing por GPU (fase F1). Handle opaco; kNullHandle = nao criado / sem suporte.
   // buildBlas: uma geometria de triangulos (posicoes float3 no inicio de cada vertice). Constroi na hora e espera a GPU.
   virtual AccelId buildBlas(const AccelGeometry&) { return kNullHandle; }

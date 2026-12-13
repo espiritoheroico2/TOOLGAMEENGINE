@@ -139,6 +139,7 @@ public:
   std::atomic<int> cacheMiss_{0};   // compilacoes novas desde o ultimo save: so grava em disco se houve
   std::mutex warmMu_;
   std::vector<dl::RefCntAutoPtr<dl::IShader>> warm_;   // shaders aquecidos em segundo plano; o cache so guarda referencia fraca
+  std::vector<dl::RefCntAutoPtr<dl::IPipelineState>> warmPsos_;   // PSOs de compute aquecidos em segundo plano
   std::string adapter;
   std::vector<std::string> tlasInstNames_;
   dl::RefCntAutoPtr<dl::IBuffer> tlasInstBuf_, tlasScratchBuf_, blasScratchBuf_;
@@ -151,7 +152,7 @@ public:
   // depois: se a anterior ainda estivesse viva (DXGI), o Vulkan falhava com ERROR_FORMAT_NOT_SUPPORTED.
   ~DiligentDevice() override {
     saveShaderCache();
-    { std::lock_guard<std::mutex> g(warmMu_); warm_.clear(); }
+    { std::lock_guard<std::mutex> g(warmMu_); warm_.clear(); warmPsos_.clear(); }
 #if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
     stateCache_.Release();
 #endif
@@ -463,6 +464,39 @@ public:
     return true;
 #else
     (void)d; return false;
+#endif
+  }
+
+  // Aquece shader + PSO de compute no cache em disco/memoria (seguro fora da thread principal).
+  bool precompileComputePipeline(const ShaderDesc& d, const PipelineDesc& pd) override {
+#if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
+    if (!stateCache_ || d.source.empty() || !supportsCompute()) return false;
+    dl::ShaderCreateInfo ci; fillShaderCI(d, ci);
+    dl::RefCntAutoPtr<dl::IShader> s;
+    {
+      CompileScope cs(shaderPending_, shaderDone_);
+      if (!stateCache_->CreateShader(ci, &s)) ++cacheMiss_;
+      if (!s && device) device->CreateShader(ci, &s);
+    }
+    if (!s) return false;
+    dl::ComputePipelineStateCreateInfo cci;
+    cci.PSODesc.Name = pd.name.empty() ? "tool compute pipeline" : pd.name.c_str();
+    cci.PSODesc.PipelineType = dl::PIPELINE_TYPE_COMPUTE;
+    cci.PSODesc.ResourceLayout.DefaultVariableType = dl::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC;
+    cci.pCS = s;
+    dl::RefCntAutoPtr<dl::IPipelineState> cpso;
+    {
+      CompileScope cs(shaderPending_, shaderDone_);
+      if (!stateCache_->CreateComputePipelineState(cci, &cpso)) ++cacheMiss_;
+      if (!cpso && device) device->CreateComputePipelineState(cci, &cpso);
+    }
+    if (!cpso) return false;
+    std::lock_guard<std::mutex> g(warmMu_);
+    warm_.push_back(std::move(s));
+    warmPsos_.push_back(std::move(cpso));
+    return true;
+#else
+    (void)d; (void)pd; return false;
 #endif
   }
 
@@ -949,7 +983,7 @@ public:
       swapchain->Present(vsync_ ? 1u : 0u);
       // O Present do Vulkan ja adquire a proxima imagem e grava a transicao dela (so na primeira vez de cada imagem): sem este
       // Flush o FinishFrame abaixo acusa "outstanding commands" (TOOL-E150) nos primeiros quadros.
-      ctx->Flush();
+      if (kind == Backend::Vulkan) ctx->Flush();
     }
     presentTimes_.swap = msSince(t); t = Clock::now();
     // No maximo kMaxFramesInFlight quadros na fila: espera a GPU terminar o quadro N-2 (normalmente ja terminou: custo zero).
@@ -1276,6 +1310,24 @@ public:
   bool supportsRayTracing() const override {
     if (!device) return false;
     return device->GetDeviceInfo().Features.RayTracing == dl::DEVICE_FEATURE_STATE_ENABLED;
+  }
+  // Capacidades reais deste backend Diligent.
+  RenderCapabilities capabilities() const override {
+    RenderCapabilities c;
+    c.supportsCompute = supportsCompute();
+    c.supportsIndirect = supportsIndirect();
+    c.supportsRayTracing = supportsRayTracing();
+    c.supportsInlineRT = c.supportsRayTracing;
+#if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
+    c.supportsPersistentPsoCache = (kind == Backend::Vulkan || kind == Backend::D3D12) && stateCache_ != nullptr;
+#else
+    c.supportsPersistentPsoCache = false;
+#endif
+    c.supportsReversedZ = (kind != Backend::GLES);
+    c.supportsBindless = (kind == Backend::D3D12 || kind == Backend::Vulkan);
+    c.supportsAsyncCompute = false;
+    c.maxIndirectDraws = (kind == Backend::Vulkan ? 1u : 65535u);
+    return c;
   }
 
   // Leitura sincrona de um buffer: copia para um buffer STAGING reaproveitado, espera a GPU e copia para a CPU.
@@ -1767,6 +1819,7 @@ std::unique_ptr<IDevice> createDiligentDevice(const DeviceInfo& info, std::strin
   scd.Width = info.width; scd.Height = info.height;
   scd.ColorBufferFormat = info.srgbSwapchain ? dl::TEX_FORMAT_RGBA8_UNORM_SRGB : dl::TEX_FORMAT_RGBA8_UNORM;
   scd.DepthBufferFormat = dl::TEX_FORMAT_D32_FLOAT;
+  if (info.backend == Backend::D3D12 || info.backend == Backend::Vulkan) scd.BufferCount = 3;   // triple buffering evita trava DXGI/Vulkan em Present com kMaxFramesInFlight = 2
   dl::NativeWindow win; fillWindow(win, info);
   const bool wantSwap = info.nativeWindow != nullptr;
 

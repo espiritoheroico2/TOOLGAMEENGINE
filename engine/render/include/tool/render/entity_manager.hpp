@@ -282,6 +282,25 @@ public:
   // Cria um proxy. Malha ou material invalidos: handle nulo. Cresce em O(1) amortizado; reserve() evita realocar em lote.
   ProxyHandle add(const ProxyDesc& d) {
     if (d.mesh == kEmNone || d.mesh >= meshes_.size() || meshes_[d.mesh].lodCount == 0 || d.material == kEmNone || d.material >= materials_.size()) return kNullHandle;
+    // Garante capacidade antes de qualquer mutacao (strong exception safety em bad_alloc).
+    const size_t nextDense = slotOf_.size() + 1;
+    ensureCap(slotOf_, nextDense);
+    ensureCap(world_, nextDense);
+    ensureCap(params_, nextDense);
+    ensureCap(mesh_, nextDense);
+    ensureCap(mat_, nextDense);
+    ensureCap(group_, nextDense);
+    ensureCap(flags_, nextDense);
+    ensureCap(owner_, nextDense);
+    ensureCap(dirty_, nextDense);
+    ensureCap(dirtyList_, dirtyList_.size() + 1);
+    if (motion_) { ensureCap(prevWorld_, nextDense); ensureCap(movedAt_, nextDense); }
+    if (freeSlots_.empty()) {
+      ensureCap(slotGen_, slotGen_.size() + 1);
+      ensureCap(slotDense_, slotDense_.size() + 1);
+    }
+    ensureCap(activeGroups_, groups_.size() + 1);
+    const EmGroupId g = groupFor(d.mesh, d.material);
     u32 slot;
     if (!freeSlots_.empty()) { slot = freeSlots_.back(); freeSlots_.pop_back(); }
     else { slot = static_cast<u32>(slotGen_.size()); slotGen_.push_back(0); slotDense_.push_back(kEmNone); }
@@ -291,7 +310,6 @@ public:
     world_.push_back(toMat34(d.world));
     params_.push_back(d.params);
     mesh_.push_back(d.mesh); mat_.push_back(d.material);
-    const EmGroupId g = groupFor(d.mesh, d.material);
     group_.push_back(g);
     flags_.push_back(d.flags); owner_.push_back(d.owner);
     dirty_.push_back(0);
@@ -306,7 +324,9 @@ public:
   }
   void reserve(size_t n) {
     slotOf_.reserve(n); world_.reserve(n); params_.reserve(n); mesh_.reserve(n); mat_.reserve(n);
-    group_.reserve(n); flags_.reserve(n); owner_.reserve(n); dirty_.reserve(n); slotDense_.reserve(n); slotGen_.reserve(n);
+    group_.reserve(n); flags_.reserve(n); owner_.reserve(n); dirty_.reserve(n); dirtyList_.reserve(n);
+    slotDense_.reserve(n); slotGen_.reserve(n);
+    if (motion_) { prevWorld_.reserve(n); movedAt_.reserve(n); movedList_.reserve(n); }
   }
 
   bool alive(ProxyHandle h) const { return h.index < slotGen_.size() && slotGen_[h.index] == h.generation && slotDense_[h.index] != kEmNone; }
@@ -536,6 +556,14 @@ public:
   EmStats& statsMutable() { return stats_; }
 
 private:
+  // Crescimento geometrico (1.5x): reserve(size() + 1) no MSVC evita crescimento exponencial e causa O(N^2).
+  template <class V>
+  static void ensureCap(V& v, size_t need) {
+    if (need <= v.capacity()) return;
+    const size_t cur = v.capacity();
+    const size_t grown = cur ? (cur + (cur >> 1) + 1) : 16;
+    v.reserve(std::max(need, grown));
+  }
   static u64 nextUid() { static u64 n = 0; return ++n; }
   static u64 hashKey(const EmMaterialKey& k) {
     u64 h = reinterpret_cast<std::uintptr_t>(k.albedo) * 0x9E3779B97F4A7C15ull;
@@ -549,10 +577,12 @@ private:
     auto it = groupIndex_.find(key);
     if (it != groupIndex_.end()) return it->second;
     const EmGroupId g = static_cast<EmGroupId>(groups_.size());
+    ensureCap(groups_, groups_.size() + 1);
+    ensureCap(activePos_, activePos_.size() + 1);
+    groupIndex_.emplace(key, g);   // aloca no mapa antes de alterar os vetores para manter estado integro em bad_alloc
     EmGroup ng; ng.mesh = mesh; ng.material = mat;
     groups_.push_back(ng);
     activePos_.push_back(kEmNone);
-    groupIndex_.emplace(key, g);
     ++layoutVersion_;
     return g;
   }

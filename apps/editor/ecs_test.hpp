@@ -467,8 +467,14 @@ inline void Editor::startCrowdTest(long long n) {
   if (!emStore_) emSyncScene();
   if (!emStore_) emStore_ = std::make_unique<tool::render::EntityManager>();
   const std::size_t count = static_cast<std::size_t>(n);
-  emStore_->reserve(emStore_->size() + count);
-  emCrowd_.reserve(count);
+  try {
+    emStore_->reserve(emStore_->size() + count);
+    emCrowd_.reserve(count);
+  } catch (const std::bad_alloc&) {
+    clearCrowdTest();
+    tool::logError("test crowd: memoria insuficiente para " + std::to_string(count) + " proxies.");
+    return;
+  }
 
   crowdJob_ = CrowdJob{};
   crowdJob_.active = true;
@@ -599,8 +605,10 @@ inline void Editor::tickProgressiveTests() {
   if (crowdJob_.active) {
     if (!emStore_) { crowdJob_.active = false; }
     else {
+      const double frameT0 = ecs_detail::nowSec();
       const std::size_t batch = std::min(crowdJob_.perFrame, crowdJob_.total - crowdJob_.spawned);
       tool::Material mat{}; mat.roughness = 0.45f; mat.metallic = 0.05f;
+      std::size_t made = 0;
       try {
         for (std::size_t i = 0; i < batch; ++i) {
           const std::size_t idx = crowdJob_.spawned + i;
@@ -621,9 +629,12 @@ inline void Editor::tickProgressiveTests() {
           pd.owner = 0xC00D000000000000ull | static_cast<std::uint64_t>(idx);
           const auto h = emStore_->add(pd);
           if (emStore_->alive(h)) emCrowd_.push_back(h);
+          ++made;
+          if ((i & 63u) == 63u && ecs_detail::nowSec() - frameT0 >= 0.0025) break;   // cede o quadro se passar de 2.5 ms (zero stutter)
         }
-        crowdJob_.spawned += batch;
+        crowdJob_.spawned += made;
       } catch (const std::bad_alloc&) {
+        crowdJob_.spawned += made;
         crowdJob_.active = false;
         tool::logWarn("test crowd: out of memory after " + std::to_string(emCrowd_.size()) + " GPU proxies.");
       }

@@ -275,6 +275,7 @@ public:
     if (!loadHlsl(hlslDir, "shadow_point.hlsl", shp)) { debug().report("TOOL-E140", Severity::Error, "nao achei shadow_point.hlsl em " + hlslDir); release(); return false; }
     if (!loadHlsl(hlslDir, "shadow_clear.hlsl", shClear)) { debug().report("TOOL-E140", Severity::Error, "nao achei shadow_clear.hlsl em " + hlslDir); release(); return false; }
 
+    const rhi::RenderCapabilities caps = dev.capabilities();
     const bool gl = dev.backend() == rhi::Backend::GLES;
     if (gl) {
       debug().report("TOOL-W142", Severity::Warning, "OpenGL: pipeline em GLSL 430 (gerado de HLSL). Pendente: bloom e sombra pontual ainda diferem do Vulkan; use Vulkan ou D3D12 para a versao final.");
@@ -303,7 +304,7 @@ public:
     rhi::ShaderDesc vs; vs.stage = rhi::ShaderStage::Vertex; vs.entry = "VSMain"; vs.name = "pbr.vs"; vs.source = src; vs.separateSamplers = !gl;
     rhi::ShaderDesc ps; ps.stage = rhi::ShaderStage::Pixel; ps.entry = "PSMain"; ps.name = "pbr.ps"; ps.source = src; ps.separateSamplers = !gl;
     vs_ = mk(vs); ps_ = mk(ps);
-    reversedZ_ = !gl;   // Reversed-Z (near 1.0 -> far 0.0, GREATER_EQUAL) em Vulkan/D3D12/D3D11 para 10-20 km sem z-fighting
+    reversedZ_ = caps.supportsReversedZ;   // Reversed-Z (near 1.0 -> far 0.0, GREATER_EQUAL) em Vulkan/D3D12/D3D11 para 10-20 km sem z-fighting
     rhi::PipelineDesc pd; pd.vs = vs_; pd.ps = ps_; pd.name = "pbr";
     pd.depthReverse = reversedZ_;
     pd.layout = {{3, 0}, {3, 12}, {2, 24}}; pd.vertexStride = 32;
@@ -1023,34 +1024,66 @@ public:
     }
     buildRtPipelines();
   }
+  // Pre-aquece shaders e PSOs de compute/RT em segundo plano antes do Play (nao bloqueia).
+  void warmUpForPlay() {
+    if (dev_ && lazyRt_ && !rtPipesBuilt_ && !rtWarmStarted_) startRtWarm();
+  }
 
 private:
-  // Aquece (compila para o cache) os shaders de RT numa thread. Os ShaderDesc DEVEM ser iguais aos de buildRtPipelines
-  // (nome, entrada, estagio, fonte, rayQuery): a chave do cache e o hash disso. Sem cache o aquecimento nao serve: nao lanca.
+  // Aquece (compila para o cache) os shaders e PSOs de compute de RT numa thread. Os descs DEVEM ser iguais aos de buildRtPipelines
+  // (nome, entrada, estagio, fonte, rayQuery, slots): a chave do cache e o hash disso. Sem cache o aquecimento nao serve: nao lanca.
   void startRtWarm() {
     rtWarmStarted_ = true;
+    const rhi::RenderCapabilities caps = dev_->capabilities();
+    if (!caps.supportsPersistentPsoCache) return;
     const bool gl = dev_->backend() == rhi::Backend::GLES;
-    std::vector<rhi::ShaderDesc> v;
-    auto add = [&](const char* file, rhi::ShaderStage st, const char* entry, const char* name, bool rq) {
+    struct WarmEntry { rhi::ShaderDesc sd; rhi::PipelineDesc pd; bool isCompute = false; };
+    std::vector<WarmEntry> v;
+    auto addShader = [&](const char* file, rhi::ShaderStage st, const char* entry, const char* name, bool rq) {
       std::string src;
       if (!loadHlsl(hlslDir_, file, src)) return;
-      rhi::ShaderDesc d; d.stage = st; d.entry = entry; d.name = name; d.source = std::move(src); d.rayQuery = rq;
-      v.push_back(std::move(d));
+      WarmEntry e; e.sd.stage = st; e.sd.entry = entry; e.sd.name = name; e.sd.source = std::move(src); e.sd.rayQuery = rq;
+      v.push_back(std::move(e));
     };
-    if ((dev_->backend() == rhi::Backend::D3D12 || dev_->backend() == rhi::Backend::Vulkan) && dev_->supportsCompute() && dev_->supportsRayTracing()) {
-      add("sunvis.hlsl", rhi::ShaderStage::Compute, "SunVisCS", "sunvis.cs", true);
-      add("sunvis_copy.hlsl", rhi::ShaderStage::Pixel, "SunVisCopyPS", "sunvis.copy.ps", false);
-      add("rt_refl.hlsl", rhi::ShaderStage::Compute, "RtReflCS", "rt_refl.cs", true);
+    auto addCompute = [&](const char* file, const char* entry, const char* name, bool rq, rhi::PipelineDesc pd) {
+      std::string src;
+      if (!loadHlsl(hlslDir_, file, src)) return;
+      WarmEntry e; e.sd.stage = rhi::ShaderStage::Compute; e.sd.entry = entry; e.sd.name = name; e.sd.source = std::move(src); e.sd.rayQuery = rq;
+      e.pd = std::move(pd); e.isCompute = true;
+      v.push_back(std::move(e));
+    };
+    if ((dev_->backend() == rhi::Backend::D3D12 || dev_->backend() == rhi::Backend::Vulkan) && caps.supportsCompute && caps.supportsRayTracing) {
+      {
+        rhi::PipelineDesc svp; svp.name = "sunvis";
+        svp.uniformNames = {"SunCB"}; svp.textureNames = {"GBuf"}; svp.storageRWNames = {"SunVis"}; svp.accelNames = {"SunTlas"};
+        addCompute("sunvis.hlsl", "SunVisCS", "sunvis.cs", true, std::move(svp));
+      }
+      addShader("sunvis_copy.hlsl", rhi::ShaderStage::Pixel, "SunVisCopyPS", "sunvis.copy.ps", false);
+      {
+        rhi::PipelineDesc rrp; rrp.name = "rt_refl";
+        rrp.uniformNames = {"RtReflCB"}; rrp.textureNames = {"GBuf", "Src"}; rrp.storageNames = {"RtInst", "RtLights", "LpEm"};
+        rrp.storageRWNames = {"RtReflOut"}; rrp.accelNames = {"SceneTlas"};
+        addCompute("rt_refl.hlsl", "RtReflCS", "rt_refl.cs", true, std::move(rrp));
+      }
     }
-    if (!gl && dev_->supportsCompute()) {
-      add("rt_lightprism.hlsl", rhi::ShaderStage::Compute, "RtLightPrismCS", "rt_lightprism.cs", false);
-      add("rt_refl_comp.hlsl", rhi::ShaderStage::Pixel, "RtReflCompPS", "rt_refl_comp.ps", false);
+    if (!gl && caps.supportsCompute) {
+      {
+        rhi::PipelineDesc lpp; lpp.name = "rt_lightprism";
+        lpp.uniformNames = {"RtReflCB"}; lpp.textureNames = {"GBuf", "Src"};
+        lpp.storageNames = {"BvhNodes", "BvhVerts", "BvhTriMat", "RtLights", "LpEm", "TlasNodes", "BvhInst"};
+        lpp.storageRWNames = {"RtReflOut"};
+        addCompute("rt_lightprism.hlsl", "RtLightPrismCS", "rt_lightprism.cs", false, std::move(lpp));
+      }
+      addShader("rt_refl_comp.hlsl", rhi::ShaderStage::Pixel, "RtReflCompPS", "rt_refl_comp.ps", false);
     }
     if (v.empty()) return;
     rhi::IDevice* d = dev_;
     rtWarmFut_ = std::async(std::launch::async, [d, v = std::move(v)]() {
       bool any = false;
-      for (const rhi::ShaderDesc& sd : v) any = d->precompileShader(sd) || any;
+      for (const WarmEntry& e : v) {
+        if (e.isCompute) any = d->precompileComputePipeline(e.sd, e.pd) || any;
+        else any = d->precompileShader(e.sd) || any;
+      }
       if (any) d->saveShaderCache();
     });
   }
@@ -2577,6 +2610,7 @@ public:
     if (!dev_) return false;
     std::vector<u8> raw;
     if (persistReady_ && !persistArgs_.isNull()) return dev_->readBuffer(persistArgs_, raw);
+    if (!emDrawArgs_.isNull()) return dev_->readBuffer(emDrawArgs_, raw);
     if (!drawArgs_.isNull()) return dev_->readBuffer(drawArgs_, raw);
     if (!cullArgsBuf_.isNull()) return dev_->readBuffer(cullArgsBuf_, raw);
     return false;

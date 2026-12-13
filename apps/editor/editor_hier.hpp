@@ -146,14 +146,17 @@ inline void Editor::wmLink(std::uint32_t c, std::uint32_t p) {
   if (wmFirstChild_[p] != kNone) wmPrevSib_[wmFirstChild_[p]] = c;
   wmFirstChild_[p] = c;
 }
+// Marca i como movido para a coleta incremental da BVH de RT. Acima de 65536 vira coleta completa.
+inline void Editor::wmMarkRtMoved(std::uint32_t i) {
+  if (rtMovedAll_) return;
+  if (rtMovedFlag_.size() <= i) rtMovedFlag_.resize(static_cast<std::size_t>(i) + 1 + (i >> 1), 0);
+  if (!rtMovedFlag_[i]) { rtMovedFlag_[i] = 1; rtMoved_.push_back(i); }
+  if (rtMoved_.size() > 65536) { for (std::uint32_t d : rtMoved_) rtMovedFlag_[d] = 0; rtMoved_.clear(); rtMovedAll_ = true; }
+}
 // Marca a matriz de i como mudada para o consumidor (em_sync). Lista limitada: acima de ~1/4 da cena vira "tudo mudou".
 inline void Editor::wmMarkDirty(std::uint32_t i) {
   // Segundo consumidor: a coleta incremental da BVH de RT (pode rodar em quadros diferentes do em_sync).
-  if (!rtMovedAll_) {
-    if (rtMovedFlag_.size() <= i) rtMovedFlag_.resize(static_cast<std::size_t>(i) + 1 + (i >> 1), 0);
-    if (!rtMovedFlag_[i]) { rtMovedFlag_[i] = 1; rtMoved_.push_back(i); }
-    if (rtMoved_.size() > 65536) { for (std::uint32_t d : rtMoved_) rtMovedFlag_[d] = 0; rtMoved_.clear(); rtMovedAll_ = true; }
-  }
+  wmMarkRtMoved(i);
   if (wmDirtyAll_) return;
   if (wmDirtyFlag_.size() <= i) wmDirtyFlag_.resize(static_cast<std::size_t>(i) + 1 + (i >> 1), 0);
   if (wmDirtyFlag_[i]) return;
@@ -240,13 +243,54 @@ inline void Editor::beginWorldMatFrame() {
   const std::uint64_t te = cw.epochOf<Transform>(), pe = cw.epochOf<Parent>(), se = cw.structuralEpoch();
   if (worldMatBuilt_ && te == worldTxEpoch_ && pe == worldParEpoch_ && se == worldStructEpoch_) return;
   const bool gpuMotionAll = gpuMotion && gpuMotionLive_;
+  const bool structChanged = se != worldStructEpoch_;
   // Carimbo ANTES de olhar: o que mudar depois dele entra na proxima atualizacao (o que mudou antes e visto agora).
   const std::uint64_t mark = scene.world().changeMark();
   worldTxEpoch_ = te; worldParEpoch_ = pe; worldStructEpoch_ = se;
   ++worldMatRebuilds_;
   // TOOL_INC=0 desliga a atualizacao incremental (comparacao A/B: cache completo e sincronizacao completa do EM a cada mudanca).
-  if (!devFlags().incOff && worldMatBuilt_ && wmIncValid_ && !gpuMotionAll && wmUpdateIncremental()) {
+  if (!devFlags().incOff && worldMatBuilt_ && wmIncValid_ && !wmCacheStale_ && !gpuMotionAll && wmUpdateIncremental()) {
     ++worldMatIncremental_;
+    wmChangeMark_ = mark;
+    return;
+  }
+  // --gpu-motion com TODA a cena na GPU: coleta so o delta de Transform/Parent para a BVH de RT (sem reconstruir matrizes na CPU).
+  if (gpuMotionAll && !devFlags().incOff && worldMatBuilt_ && wmIncValid_ && !structChanged) {
+    constexpr std::uint32_t kNone = ~0u;
+    constexpr std::size_t kMaxRtMoved = 65536u;
+    wmScratch_.clear(); wmParChanged_.clear();
+    bool tooMany = false;
+    const auto push = [&](std::uint32_t i) { if (wmScratch_.size() <= kMaxRtMoved) wmScratch_.push_back(i); else tooMany = true; };
+    bool ok = cw.changedSince<Transform>(wmChangeMark_, push) &&
+              cw.changedSince<Parent>(wmChangeMark_, [&](std::uint32_t i) { wmParChanged_.push_back(i); push(i); }) &&
+              !tooMany && wmParChanged_.size() <= kMaxRtMoved;
+    if (ok) {
+      for (const std::uint32_t i : wmParChanged_) {
+        const Parent* par = cw.getByIndex<Parent>(i);
+        if (par) wmLink(i, par->e.index); else wmUnlink(i);
+      }
+      const std::size_t budget = std::max<std::size_t>(kMaxRtMoved, tv.n / 4);
+      std::size_t work = 0;
+      wmStack_.clear();
+      for (const std::uint32_t root : wmScratch_) {
+        wmStack_.push_back(root);
+        while (!wmStack_.empty()) {
+          const std::uint32_t i = wmStack_.back(); wmStack_.pop_back();
+          if (++work > budget) { ok = false; break; }
+          wmMarkRtMoved(i);
+          if (i < wmFirstChild_.size()) for (std::uint32_t c = wmFirstChild_[i]; c != kNone; c = wmNextSib_[c]) wmStack_.push_back(c);
+        }
+        if (!ok) break;
+      }
+    }
+    if (!ok) {
+      for (const std::uint32_t d : rtMoved_) if (d < rtMovedFlag_.size()) rtMovedFlag_[d] = 0;
+      rtMoved_.clear(); rtMovedAll_ = true;
+    }
+    for (const std::uint32_t d : wmDirty_) if (d < wmDirtyFlag_.size()) wmDirtyFlag_[d] = 0;
+    wmDirty_.clear(); wmDirtyAll_ = true;
+    wmCacheStale_ = true;
+    bumpStamp();
     wmChangeMark_ = mark;
     return;
   }
@@ -275,8 +319,15 @@ inline void Editor::beginWorldMatFrame() {
   // --gpu-motion com TODA a cena na GPU: a CPU nao precisa das matrizes de N objetos. Invalida o cache em O(1) e deixa worldMat() calcular
   // sob demanda (correto, sem gravar) so o que a CPU ainda pedir (luzes, selecionado). Sem isto, o Transform de 2 corpos de fisica
   // mudando todo quadro reconstruiria as N matrizes a cada quadro.
-  if (gpuMotionAll) return;
-  if (tv.n == 0) { wmIncValid_ = true; wmChangeMark_ = mark; return; }
+  if (gpuMotionAll) {
+    // Primeiro quadro ou mudanca estrutural: prepara indice de filhos para os deltas de RT sem montar matrizes na CPU.
+    std::fill(wmParent_.begin(), wmParent_.end(), ~0u); std::fill(wmNextSib_.begin(), wmNextSib_.end(), ~0u);
+    std::fill(wmPrevSib_.begin(), wmPrevSib_.end(), ~0u); std::fill(wmFirstChild_.begin(), wmFirstChild_.end(), ~0u);
+    { const auto pvw = cw.denseView<Parent>(); for (std::size_t p = 0; p < pvw.n; ++p) wmLink(pvw.idx[p], pvw.data[p].e.index); }
+    wmIncValid_ = true; wmCacheStale_ = true; wmChangeMark_ = mark;
+    return;
+  }
+  if (tv.n == 0) { wmIncValid_ = true; wmCacheStale_ = false; wmChangeMark_ = mark; return; }
   tool::u32 maxIdx = 0; for (std::size_t p = 0; p < tv.n; ++p) maxIdx = std::max(maxIdx, tv.idx[p]);
   if (renderWorldMatCache_.size() <= maxIdx) renderWorldMatCache_.resize(static_cast<std::size_t>(maxIdx) + 1);
   const std::uint32_t stamp = renderWorldMatStamp_;
@@ -314,7 +365,7 @@ inline void Editor::beginWorldMatFrame() {
   std::fill(wmParent_.begin(), wmParent_.end(), ~0u); std::fill(wmNextSib_.begin(), wmNextSib_.end(), ~0u);
   std::fill(wmPrevSib_.begin(), wmPrevSib_.end(), ~0u); std::fill(wmFirstChild_.begin(), wmFirstChild_.end(), ~0u);
   { const auto pvw = cw.denseView<Parent>(); for (std::size_t p = 0; p < pvw.n; ++p) wmLink(pvw.idx[p], pvw.data[p].e.index); }
-  wmIncValid_ = true; wmChangeMark_ = mark;
+  wmIncValid_ = true; wmCacheStale_ = false; wmChangeMark_ = mark;
 }
 
 // Somas por VALOR dos vetores densos (O(N), paralelas). Nao e o mecanismo de invalidacao: e o VERIFICADOR que pega escrita feita

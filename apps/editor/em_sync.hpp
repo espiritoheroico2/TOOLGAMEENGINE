@@ -179,7 +179,7 @@ inline void Editor::emSyncScene() {
     emEntry_.clear(); emChunks_.clear(); emCpuList_.clear(); emShadowList_.clear(); emPrevSelected_ = {};
     emStaticBatches_.clear(); emStaticMembers_.clear(); emStaticDirty_ = true;
   }
-  const std::array<std::uint64_t, 12> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<RenderLayerComp>() * 1099511628211ull) ^ (cw.epochOf<PlanarMirrorComp>() * 0x9E3779B97F4A7C15ull), cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<Inactive>(),
+  const std::array<std::uint64_t, 12> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<RenderLayerComp>() * 1099511628211ull) ^ (cw.epochOf<PlanarMirrorComp>() * 0x9E3779B97F4A7C15ull) ^ (cw.epochOf<MeshImportFix>() * 0xBF58476D1CE4E5B9ull), cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<Inactive>(),
                                              (static_cast<std::uint64_t>(selected.index) << 32) | selected.generation, lib.serial(), materials.serial(),
                                              meshSig ^ (static_cast<std::uint64_t>(lib.meshCount()) << 48), projSettings.renderLayers.reflectionSignature(), cw.storageCount<Transform>(), cw.epochOf<VoxelChunk>()};
   if (emKeyValid_ && key == emKey_) { syncGrassToEm(); return; }   // cena parada: custo O(1)
@@ -222,6 +222,7 @@ inline void Editor::emSyncScene() {
     const bool ok = cw.changedSince<MeshRenderer>(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); }) &&
                     cw.changedSince<RenderLayerComp>(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); }) &&
                     cw.changedSince<PlanarMirrorComp>(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); }) &&
+                    cw.changedSince<MeshImportFix>(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); }) &&
                     cw.changedSince<Inactive>(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); }) &&
                     cw.entitiesChangedSince(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); });
     if (ok) for (const std::uint32_t d : wmDirty_) addCand(d, 0);
@@ -260,6 +261,12 @@ inline void Editor::emSyncScene() {
     const std::uint32_t lid = entityRenderLayer(e);
     return (static_cast<std::uint64_t>(lid) | (static_cast<std::uint64_t>(projSettings.renderLayers.reflectionBitsOf(lid)) << 8)) * 1099511628211ull;
   };
+  const auto mrSigOf = [&](std::uint32_t i, std::uint32_t gen, const MeshRenderer& mr) -> std::uint64_t {
+    std::uint64_t h = em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ layerSig(tool::Entity{i, gen});
+    if (cw.hasByIndex<PlanarMirrorComp>(i)) h ^= 0x517CC1B727220A95ull;
+    if (const auto* fx = cw.getByIndex<MeshImportFix>(i)) h ^= em_detail::hashBytes(fx, sizeof(MeshImportFix)) * 0x9E3779B97F4A7C15ull;
+    return h;
+  };
   const auto classify = [&](std::uint32_t i, const MeshRenderer& mr, bool mrCheck, std::vector<Work>& out) {
     EmEntry& en = emEntry_[i];
     const std::uint32_t gen = cw.generationAt(i);
@@ -267,8 +274,7 @@ inline void Editor::emSyncScene() {
     const bool selNow = i == selIdx && gen == selGen;
     const bool inactNow = cw.hasByIndex<Inactive>(i);                      // virou/deixou de ser inativo: muda de destino (estado 3)
     const bool mirrorNow = cw.hasByIndex<PlanarMirrorComp>(i);             // espelho planar fica na emCpuList_ (drawMirror) sem desligar o EM
-    const std::uint64_t mirrorBit = mirrorNow ? 0x517CC1B727220A95ull : 0ull;
-    const bool mrChanged = mrCheck && (((em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ layerSig(tool::Entity{i, gen}) ^ mirrorBit)) != en.sigMr);
+    const bool mrChanged = mrCheck && (mrSigOf(i, gen, mr) != en.sigMr);
     if (fresh || mrChanged || (inactNow != (en.state == 3)) || (mirrorNow && (en.state == 1 || en.state == 4))) { out.push_back({i, 1, {}}); return; }
     if (en.state == 4) {
       // No batcheado: selecao isolada nao desmonta o lote; so mudanca de Transform/Parent exige refazer.
@@ -284,6 +290,7 @@ inline void Editor::emSyncScene() {
       const tool::Mat4* wp;
       if (sl && sl->stamp == renderWorldMatStamp_ && sl->gen == gen) wp = &sl->m;
       else { wtmp = worldMat(tool::Entity{i, gen}); wp = &wtmp; }
+      if (const auto* fx = cw.getByIndex<MeshImportFix>(i)) { wtmp = (*wp) * importFixMatrix(*fx); wp = &wtmp; }
       const tool::render::Mat34& cur = emr.worldAt(d);
       bool same = true;
       for (int c = 0; c < 4; ++c) same = same && wp->m[c][0] == cur.c[c][0] && wp->m[c][1] == cur.c[c][1] && wp->m[c][2] == cur.c[c][2];
@@ -356,6 +363,7 @@ inline void Editor::emSyncScene() {
   MaterialMemo memo;
   struct SubPartSpec { tool::render::EmMeshId mesh = tool::render::kEmNone; tool::Material mat; };
   std::vector<SubPartSpec> extraSpecs;
+  if (first && mv.n > 0) emr.reserve(emr.size() + mv.n);
   const auto applyWorkEntity = [&](std::uint32_t i, bool selOnly = false) {
     if (!cw.aliveIndex(i)) return;
     const tool::Entity e{i, cw.generationAt(i)};
@@ -364,6 +372,9 @@ inline void Editor::emSyncScene() {
     const MeshRenderer& mr = *mrp;
     EmEntry& en = emEntry_[i];
     const tool::Mat4 w = worldMat(e);
+    const auto* fx = cw.getByIndex<MeshImportFix>(i);
+    const tool::Mat4 emW = fx ? drawMat(e) : w;
+    const bool oddFlip = fx && (fx->flip[0] * fx->flip[1] * fx->flip[2] < 0.f);
     if (en.gen != e.generation) {
       if (!en.h.isNull()) { emr.remove(en.h); en.h = tool::kNullHandle; }
       if (auto mp = emMultiParts_.find(i); mp != emMultiParts_.end()) {
@@ -377,12 +388,12 @@ inline void Editor::emSyncScene() {
     tool::render::EmMeshId meshId = tool::render::kEmNone;
     extraSpecs.clear();
     if (cw.has<Inactive>(e)) state = 3;                              // inativo: nem o EM nem a CPU desenham
-    // Selecionado, espelho planar ou com ajuste de pivo/eixos: a CPU desenha (a GPU do EM nao conhece o ajuste da matriz).
-    else if (e == selected || cw.hasByIndex<PlanarMirrorComp>(i) || cw.hasByIndex<MeshImportFix>(i)) state = 2;
+    // Selecionado ou espelho planar: a CPU desenha.
+    else if (e == selected || cw.hasByIndex<PlanarMirrorComp>(i)) state = 2;
     else if (mr.shape == 3 && mr.node >= 0) {
       // No de modelo 3D importado (1 ou N materiais/submeshes do Blender): envia TODOS os submeshes opacos direto ao EntityManager GPU!
       const auto* lm = lib.model(mr.modelPath());
-      if (lm && static_cast<std::size_t>(mr.node) < lm->data.nodes.size() && !cw.hasByIndex<PartOverrides>(i) && tool::render::isAffineFinite(w)) {
+      if (lm && static_cast<std::size_t>(mr.node) < lm->data.nodes.size() && !cw.hasByIndex<PartOverrides>(i) && tool::render::isAffineFinite(emW)) {
         const auto& np = lm->data.nodes[static_cast<std::size_t>(mr.node)].parts;
         if (!np.empty()) {
           bool allOk = true;
@@ -395,6 +406,7 @@ inline void Editor::emSyncScene() {
             pm.opacity = std::min(pm.opacity, mr.opacity);
             applyFog(pm, mr);
             pm.sspEnabled = mr.sspEnabled;   // flags por objeto (bit 21 do texInfo.z) nas partes de modelo
+            if (oddFlip) pm.doubleSided = true;   // espelho impar inverte o winding: evita backface culling invertido
             if (np.size() == 1) {
               if (mr.textureId != 0) pm.albedoMap = lib.texture(mr.texturePath());
               if (mr.normalMapId != 0) { pm.normalMap = lib.texture(mr.normalMapPath()); pm.normalStrength = mr.normalStrength; }
@@ -410,10 +422,11 @@ inline void Editor::emSyncScene() {
       }
     } else if (const tool::Mesh* mesh = meshOf(mr)) {
       mat = materialFor(e, mr, memo, false);
+      if (oddFlip) mat.doubleSided = true;
       const tool::Vec3 em3 = mat.emissive;
       const bool emissive = em3.x > 0.f || em3.y > 0.f || em3.z > 0.f;
       meshId = emr.registerMesh(*mesh);
-      if (meshId != tool::render::kEmNone && mat.opacity >= 1.f && !mat.alphaBlend && !emissive && tool::render::isAffineFinite(w)) state = 1;
+      if (meshId != tool::render::kEmNone && mat.opacity >= 1.f && !mat.alphaBlend && !emissive && tool::render::isAffineFinite(emW)) state = 1;
     }
     en.casts = 0;
     if (state == 1) {
@@ -424,10 +437,10 @@ inline void Editor::emSyncScene() {
       tool::render::setProxyReflectionBits(params, projSettings.renderLayers.reflectionBitsOf(lid));
       const std::uint32_t flags = tool::render::kProxyVisible | (mat.castShadow ? tool::render::kProxyCastShadow : 0u) | (lid << 8);
       if (emr.alive(en.h)) {
-        emr.setMeshMaterial(en.h, meshId, matId); emr.setParams(en.h, params, flags); emr.setWorld(en.h, w); ++emSync_.refreshed;
+        emr.setMeshMaterial(en.h, meshId, matId); emr.setParams(en.h, params, flags); emr.setWorld(en.h, emW); ++emSync_.refreshed;
       } else {
         tool::render::EntityManager::ProxyDesc d;
-        d.mesh = meshId; d.material = matId; d.world = w; d.params = params; d.flags = flags; d.owner = (static_cast<std::uint64_t>(e.generation) << 32) | i;
+        d.mesh = meshId; d.material = matId; d.world = emW; d.params = params; d.flags = flags; d.owner = (static_cast<std::uint64_t>(e.generation) << 32) | i;
         en.h = emr.add(d); ++emSync_.added;
         if (en.h.isNull()) state = 2;
       }
@@ -443,10 +456,10 @@ inline void Editor::emSyncScene() {
           tool::render::setProxyReflectionBits(eparams, projSettings.renderLayers.reflectionBitsOf(lid));
           const std::uint32_t eflags = tool::render::kProxyVisible | (extraSpecs[ei].mat.castShadow ? tool::render::kProxyCastShadow : 0u) | (lid << 8);
           if (emr.alive(vec[ei])) {
-            emr.setMeshMaterial(vec[ei], extraSpecs[ei].mesh, ematId); emr.setParams(vec[ei], eparams, eflags); emr.setWorld(vec[ei], w);
+            emr.setMeshMaterial(vec[ei], extraSpecs[ei].mesh, ematId); emr.setParams(vec[ei], eparams, eflags); emr.setWorld(vec[ei], emW);
           } else {
             tool::render::EntityManager::ProxyDesc d;
-            d.mesh = extraSpecs[ei].mesh; d.material = ematId; d.world = w; d.params = eparams; d.flags = eflags;
+            d.mesh = extraSpecs[ei].mesh; d.material = ematId; d.world = emW; d.params = eparams; d.flags = eflags;
             d.owner = (static_cast<std::uint64_t>(e.generation) << 32) | i;
             vec[ei] = emr.add(d); ++emSync_.added;
           }
@@ -464,7 +477,7 @@ inline void Editor::emSyncScene() {
       }
     }
     en.state = state; en.gen = e.generation; en.sel = (e == selected) ? 1 : 0;
-    en.sigMr = em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ layerSig(e) ^ (cw.hasByIndex<PlanarMirrorComp>(i) ? 0x517CC1B727220A95ull : 0ull);
+    en.sigMr = mrSigOf(i, e.generation, mr);
     if (!selOnly && (oldState == 4 || (state == 1 && mr.shape == 3 && mr.node >= 0))) staticBatchDirty = true;
     if (state == 2 || oldState == 2 || en.casts != oldCasts || (state == 1) != (oldState == 1)) listsDirty = true;
   };

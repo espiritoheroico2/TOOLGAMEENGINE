@@ -68,6 +68,7 @@ struct AiRuntime {
     std::vector<T> data;
     void take(const tool::World& w) {
       const auto v = w.denseView<T>();
+      if (v.n == 0 || !v.idx || !v.data) { idx.clear(); data.clear(); gen.clear(); return; }
       idx.assign(v.idx, v.idx + v.n);
       data.assign(v.data, v.data + v.n);
       gen.resize(v.n);
