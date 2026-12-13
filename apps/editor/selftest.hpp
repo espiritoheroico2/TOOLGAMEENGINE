@@ -2847,6 +2847,7 @@ void main() {
     auto& L = ed.sceneInfo.render.lighting;
     const bool savedRt = L.rtShadows, savedShadows = L.shadows, savedRay = L.rayTracing;
     L.rayTracing = true;
+    ed.gpu.ensureRtPipelines(true);   // selftest sincrono: garante shaders/pipelines de RT prontos antes do frameSum
     tool::Entity lightE = ed.makeGlobalLight();
     tool::Entity ground = ed.makeMesh("RtSunGround", 0, 0.f, -1.f, 0.f);
     tool::Entity block = ed.makeMesh("RtSunBlock", 0, 0.f, 1.f, 0.f);

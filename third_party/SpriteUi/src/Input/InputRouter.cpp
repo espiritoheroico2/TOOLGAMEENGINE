@@ -1,16 +1,34 @@
 #include "SpriteUi/Input/InputRouter.hpp"
 
+#include "SpriteUi/Rendering/PanelSdf.hpp"
+
 #include <algorithm>
 #include <cmath>
 
 namespace ToolEngine::SpriteUi::Input {
 
+namespace {
+
+[[nodiscard]] bool IsLocalPointInside(const HitTarget& target, Vec2 local) noexcept {
+    if (!IsFinite(local) || local.x < 0.0f || local.y < 0.0f ||
+        local.x >= target.localSize.x || local.y >= target.localSize.y) {
+        return false;
+    }
+    if (target.cornerRadius > 0.0f) {
+        const Vec2 halfSize = target.localSize * 0.5f;
+        return Rendering::EvaluatePanelSdf(local - halfSize, halfSize, target.cornerRadius) <= 0.0f;
+    }
+    return true;
+}
+
+} // namespace
+
 const HitTarget* UIEventRouter::FindTarget(
-    std::span<const HitTarget> targets, UIHandle handle) noexcept
+    std::span<const HitTarget> targets, UIHandle handle, bool requireEnabled) noexcept
 {
     if (!handle.IsValid()) return nullptr;
     for (const HitTarget& target : targets) {
-        if (target.handle == handle && target.visible && target.enabled &&
+        if (target.handle == handle && target.visible && (!requireEnabled || target.enabled) &&
             IsFinite(target.localSize) && target.localSize.x > 0.0f &&
             target.localSize.y > 0.0f && target.localToScreen.IsFinite()) {
             return &target;
@@ -29,7 +47,7 @@ const HitTarget* UIEventRouter::HitTest(
     if (!IsFinite(screenPosition)) return nullptr;
 
     for (const HitTarget& target : targets) {
-        if (!target.visible || !target.handle.IsValid() ||
+        if (!target.visible || target.pointerEventsNone || !target.handle.IsValid() ||
             !IsFinite(target.localSize) || target.localSize.x <= 0.0f ||
             target.localSize.y <= 0.0f || !target.localToScreen.IsFinite()) {
             continue;
@@ -39,8 +57,7 @@ const HitTarget* UIEventRouter::HitTest(
         if (!screenToLocal) continue;
 
         const Vec2 local = screenToLocal->TransformPoint(screenPosition);
-        if (local.x < 0.0f || local.y < 0.0f ||
-            local.x >= target.localSize.x || local.y >= target.localSize.y) {
+        if (!IsLocalPointInside(target, local)) {
             continue;
         }
 
@@ -79,7 +96,7 @@ bool UIEventRouter::BlocksInput(
     for (std::size_t depth = 0; current && depth <= targets.size(); ++depth) {
         if (current->blocksInput) return true;
         if (!current->parent.IsValid()) break;
-        current = FindTarget(targets, current->parent);
+        current = FindTarget(targets, current->parent, false);
     }
     return false;
 }
@@ -99,14 +116,13 @@ bool UIEventRouter::PushBubbledEvent(
         bool inside = false;
         if (const auto inverse = current->localToScreen.Inverse()) {
             local = inverse->TransformPoint(input.pointerPositionLogical);
-            inside = IsFinite(local) && local.x >= 0.0f && local.y >= 0.0f &&
-                     local.x < current->localSize.x && local.y < current->localSize.y;
+            inside = IsLocalPointInside(*current, local);
             if (inside && current->clipEnabled)
                 inside = current->clipRectLogical.Contains(input.pointerPositionLogical);
         }
         PushEvent(events, type, *current, input, local, delta, inside);
         consumed = consumed || current->blocksInput;
-        if (!current->parent.IsValid()) break;
+        if (current->stopsPropagation || !current->parent.IsValid()) break;
         current = FindTarget(targets, current->parent);
     }
     return consumed;
@@ -182,18 +198,35 @@ std::vector<UIEvent> UIEventRouter::Process(
     }
 
     Vec2 hoveredLocal{};
-    const HitTarget* topmost = HitTest(targets, input.pointerPositionLogical, &hoveredLocal);
-    // A disabled target covers the pointer but neither receives nor passes events on.
-    const bool coveredByDisabled = topmost && !topmost->enabled;
-    const HitTarget* hovered = coveredByDisabled ? nullptr : topmost;
-    const UIHandle newHovered = hovered ? hovered->handle : InvalidUIHandle;
+    const HitTarget* hovered = nullptr;
+    if (capture && !input.primaryPressed) {
+        // Mantem hover travado no alvo capturado durante drag ativo; evita PointerEnter em terceiros.
+        hovered = capture;
+        if (const auto inverse = capture->localToScreen.Inverse()) {
+            hoveredLocal = inverse->TransformPoint(input.pointerPositionLogical);
+        }
+        if (state_.hoveredEntity != capture->handle) {
+            if (oldHover) PushEvent(events, UIEventType::PointerLeave, *oldHover, input, {});
+            const bool insideCapture = IsLocalPointInside(*capture, hoveredLocal) &&
+                (!capture->clipEnabled || capture->clipRectLogical.Contains(input.pointerPositionLogical));
+            PushEvent(events, UIEventType::PointerEnter, *capture, input, hoveredLocal, {}, insideCapture);
+            state_.hoveredEntity = capture->handle;
+        }
+        state_.consumedThisFrame = BlocksInput(*capture, targets);
+    } else {
+        const HitTarget* topmost = HitTest(targets, input.pointerPositionLogical, &hoveredLocal);
+        // A disabled target covers the pointer but neither receives nor passes events on.
+        const bool coveredByDisabled = topmost && !topmost->enabled;
+        hovered = coveredByDisabled ? nullptr : topmost;
+        const UIHandle newHovered = hovered ? hovered->handle : InvalidUIHandle;
 
-    if (newHovered != state_.hoveredEntity) {
-        if (oldHover) PushEvent(events, UIEventType::PointerLeave, *oldHover, input, {});
-        if (hovered) PushEvent(events, UIEventType::PointerEnter, *hovered, input, hoveredLocal, {}, true);
-        state_.hoveredEntity = newHovered;
+        if (newHovered != state_.hoveredEntity) {
+            if (oldHover) PushEvent(events, UIEventType::PointerLeave, *oldHover, input, {});
+            if (hovered) PushEvent(events, UIEventType::PointerEnter, *hovered, input, hoveredLocal, {}, true);
+            state_.hoveredEntity = newHovered;
+        }
+        state_.consumedThisFrame = coveredByDisabled || (hovered && BlocksInput(*hovered, targets));
     }
-    state_.consumedThisFrame = coveredByDisabled || (hovered && BlocksInput(*hovered, targets));
 
     if (input.primaryPressed) {
         if (hovered) {
@@ -230,8 +263,8 @@ std::vector<UIEvent> UIEventRouter::Process(
         bool inside = false;
         if (const auto inverse = capture->localToScreen.Inverse()) {
             const Vec2 local = inverse->TransformPoint(input.pointerPositionLogical);
-            inside = IsFinite(local) && local.x >= 0.0f && local.y >= 0.0f &&
-                     local.x < capture->localSize.x && local.y < capture->localSize.y;
+            inside = IsLocalPointInside(*capture, local) &&
+                     (!capture->clipEnabled || capture->clipRectLogical.Contains(input.pointerPositionLogical));
         }
 
         state_.consumedThisFrame = PushBubbledEvent(

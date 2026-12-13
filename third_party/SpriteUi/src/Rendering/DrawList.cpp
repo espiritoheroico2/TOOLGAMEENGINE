@@ -1,4 +1,5 @@
 #include "SpriteUi/Rendering/DrawList.hpp"
+#include "SpriteUi/Rendering/RenderFlags.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -7,11 +8,15 @@
 namespace ToolEngine::SpriteUi::Rendering {
 namespace {
 
+[[nodiscard]] std::uint32_t EffectiveItemFlags(const UIRenderItem& item) noexcept {
+    return item.flags | (item.cornerRadius > 0.0f ? FlagRoundedPanel : 0u);
+}
+
 [[nodiscard]] bool SameBatch(const DrawBatch& batch, const UIRenderItem& item) noexcept {
     return batch.textureSlice == item.textureSlice &&
            batch.materialIndex == item.materialIndex &&
            batch.clipIndex == item.clipIndex &&
-           batch.flags == item.flags;
+           batch.flags == EffectiveItemFlags(item);
 }
 
 [[nodiscard]] bool ValidClip(const ClipRectGPU& clip) noexcept {
@@ -203,10 +208,11 @@ void RenderExtractor::BuildInto(
         instance.tint[1] = tint.y;
         instance.tint[2] = tint.z;
         instance.tint[3] = tint.w;
+        const std::uint32_t effFlags = EffectiveItemFlags(*item);
         instance.resourceIds[0] = item->textureSlice;
         instance.resourceIds[1] = item->materialIndex;
         instance.resourceIds[2] = item->clipIndex;
-        instance.resourceIds[3] = item->flags;
+        instance.resourceIds[3] = effFlags;
 
         if (packet.instances.size() >= std::numeric_limits<std::uint32_t>::max()) {
             ++localStats.skippedInvalid;
@@ -218,7 +224,7 @@ void RenderExtractor::BuildInto(
         if (packet.batches.empty() || !SameBatch(packet.batches.back(), *item)) {
             packet.batches.push_back(DrawBatch{
                 instanceIndex, 1u, item->textureSlice, item->materialIndex,
-                item->clipIndex, item->flags
+                item->clipIndex, effFlags
             });
         } else {
             ++packet.batches.back().instanceCount;

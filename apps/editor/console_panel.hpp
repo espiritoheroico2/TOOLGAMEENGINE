@@ -785,6 +785,7 @@ class ConsolePanel {
     addSolid(px, py, panelW_, panelH_, colors_.panel, 0.f, panelClip);
     if (const float r = std::min(std::max(0.f, editor::ui_style::windowRadius() - 1.f), panelH_); r > 0.f && !items_.empty()) {
       items_.back().cornerRadius = r;   // cantos de baixo arredondados como a moldura; a tampa reta cobre os de cima
+      items_.back().flags |= SR::FlagRoundedPanel;
       addSolid(px, py, panelW_, panelH_ - r, colors_.panel, 0.f, panelClip);
     }
     addText(px + panelW_ - Theme::kPad, py + Theme::kRowH * 0.5f, rightText_, Theme::kSmallFont, colors_.textDim,

@@ -57,7 +57,8 @@ Vec2 ButtonPressOffset(const Button& button, const ButtonStyle& style) noexcept 
 }
 
 std::vector<Rendering::UIRenderItem> BuildButtonBackground(const Button& button, const ButtonStyle& style,
-                                                           float zOrder, std::uint64_t paintOrder) {
+                                                           float zOrder, std::uint64_t paintOrder,
+                                                           std::uint32_t clipIndex) {
     std::vector<Rendering::UIRenderItem> out;
     if (!IsFinite(button.border.position) || !IsFinite(button.border.size)) return out;
 
@@ -69,9 +70,9 @@ std::vector<Rendering::UIRenderItem> BuildButtonBackground(const Button& button,
     // O anel de foco segue a caixa (inclusive o deslocamento do pressionado) e acompanha os cantos arredondados.
     if (button.states.focused && !button.states.disabled) {
         AppendBox(button.handle, box, button.cornerRadius, style.focusRingWidth, color, style.focusRing,
-                  Rendering::NoClipIndex, zOrder, paint, out);
+                  clipIndex, zOrder, paint, out);
     } else {
-        AppendFill(button.handle, box, button.cornerRadius, color, Rendering::NoClipIndex, zOrder, paint, out);
+        AppendFill(button.handle, box, button.cornerRadius, color, clipIndex, zOrder, paint, out);
     }
     return out;
 }

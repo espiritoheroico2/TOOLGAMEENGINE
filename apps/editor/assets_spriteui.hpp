@@ -1313,6 +1313,7 @@ class View {
       it.handle = panelHandle_;
       it.layout.resolvedPosition = r.position; it.layout.resolvedSize = r.size;
       it.tintPremultipliedLinear = col; it.zOrder = z; it.cornerRadius = rad;
+      if (rad > 0.f) it.flags |= SR::FlagRoundedPanel;
       it.textureSlice = SR::WhiteTextureSlice;
       it.clipIndex = SR::NoClipIndex; it.paintOrder = paint++;
       out.push_back(it);

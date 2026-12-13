@@ -6,6 +6,7 @@
 #include "SpriteUi/Elements/Checkbox.hpp"
 #include "SpriteUi/Elements/Slider.hpp"
 #include "SpriteUi/Elements/Label.hpp"
+#include "SpriteUi/Elements/Paint.hpp"
 #include "SpriteUi/Elements/TextField.hpp"
 #include "SpriteUi/Text/TextLayout.hpp"
 #include "SyntheticTextLayout.hpp"
@@ -745,6 +746,22 @@ void TestArrangeUsesParentContentRect() {
     CHECK(SameRect(tree.Get(child)->border, {{10, 10}, {180, 80}}));
 }
 
+void TestPremultipliedLightenAndClipOutline() {
+    const Vec4 lit = LightenColor({0.25f, 0.25f, 0.25f, 0.5f}, 0.5f);
+    CHECK(Near(lit.w, 0.5f));
+    CHECK(lit.x <= lit.w && lit.y <= lit.w && lit.z <= lit.w);
+    CHECK(Near(lit.x, 0.375f));
+
+    std::vector<Rendering::UIRenderItem> items;
+    std::uint64_t paint = 1;
+    AppendBox(UIHandle{9, 1}, {{0.0f, 0.0f}, {60.0f, 30.0f}}, 0.0f, 2.0f,
+              {0.2f, 0.2f, 0.2f, 1.0f}, {0.8f, 0.8f, 0.8f, 1.0f}, 7u, 1.0f, paint, items);
+    CHECK(items.size() == 5);
+    for (const auto& item : items) {
+        CHECK(item.clipIndex == 7u);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -755,6 +772,7 @@ int main() {
     TestTreeHandlesAndDestroy();
     TestPaintOrderAndBringToFront();
     TestArrangeUsesParentContentRect();
+    TestPremultipliedLightenAndClipOutline();
     TestLabelAlignment();
     TestButtonClickRules();
     TestButtonHoldAndKeyboard();

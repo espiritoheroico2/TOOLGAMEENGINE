@@ -29,15 +29,15 @@ Rect Shifted(Rect rect, Vec2 delta) noexcept {
 }
 
 // Desenha o traco de um botao: linha horizontal para minimizar, X para fechar.
-void AppendGlyph(const Window& window, WindowButton button, const WindowStyle& style, float zOrder,
-                 std::uint64_t& paint, std::vector<Rendering::UIRenderItem>& out) {
+void AppendGlyph(const Window& window, WindowButton button, const WindowStyle& style, std::uint32_t clipIndex,
+                 float zOrder, std::uint64_t& paint, std::vector<Rendering::UIRenderItem>& out) {
     const Rect rect = WindowButtonRect(window, button);
     const Vec2 c{rect.position.x + 0.5f * rect.size.x, rect.position.y + 0.5f * rect.size.y};
     const float h = style.glyphHalfSize;
     const float t = style.glyphThickness;
     if (button == WindowButton::Minimize) {
         if (auto line = Rendering::MakeLine(window.handle, {c.x - h, c.y + h}, {c.x + h, c.y + h}, t, style.glyph,
-                                            Rendering::NoClipIndex, zOrder, paint++)) {
+                                            clipIndex, zOrder, paint++)) {
             out.push_back(*line);
         }
         return;
@@ -45,7 +45,7 @@ void AppendGlyph(const Window& window, WindowButton button, const WindowStyle& s
     if (button == WindowButton::Close) {
         for (const auto& [from, to] : {std::pair{Vec2{c.x - h, c.y - h}, Vec2{c.x + h, c.y + h}},
                                        std::pair{Vec2{c.x + h, c.y - h}, Vec2{c.x - h, c.y + h}}}) {
-            if (auto line = Rendering::MakeLine(window.handle, from, to, t, style.glyph, Rendering::NoClipIndex,
+            if (auto line = Rendering::MakeLine(window.handle, from, to, t, style.glyph, clipIndex,
                                                 zOrder, paint++)) {
                 out.push_back(*line);
             }
@@ -188,23 +188,24 @@ Rect TitleBarInside(const Window& window, float borderWidth) noexcept {
 }
 
 std::vector<Rendering::UIRenderItem> BuildWindowItems(const Window& window, const WindowStyle& style, float zOrder,
-                                                      std::uint64_t paintOrder, std::int32_t layer) {
+                                                      std::uint64_t paintOrder, std::int32_t layer,
+                                                      std::uint32_t clipIndex) {
     std::vector<Rendering::UIRenderItem> out;
     const Rect box = window.border;
     if (!IsFinite(box.position) || !IsFinite(box.size)) return out;
 
     std::uint64_t paint = paintOrder;
     AppendBox(window.handle, box, style.cornerRadius, style.borderWidth, style.frame, style.frameBorder,
-              Rendering::NoClipIndex, zOrder, paint, out);
+              clipIndex, zOrder, paint, out);
     const float innerRadius = std::max(0.0f, style.cornerRadius - style.borderWidth);
     AppendFill(window.handle, TitleBarInside(window, style.borderWidth), innerRadius, style.titleBar,
-               Rendering::NoClipIndex, zOrder, paint, out);
+               clipIndex, zOrder, paint, out);
     for (WindowButton button : {WindowButton::Minimize, WindowButton::Close}) {
         const Rect rect = WindowButtonRect(window, button);
         if (rect.size.x <= 0.0f) continue;
-        out.push_back(Rendering::MakeSolidRect(window.handle, rect, style.buttonBackground, Rendering::NoClipIndex,
+        out.push_back(Rendering::MakeSolidRect(window.handle, rect, style.buttonBackground, clipIndex,
                                                zOrder, paint++));
-        AppendGlyph(window, button, style, zOrder, paint, out);
+        AppendGlyph(window, button, style, clipIndex, zOrder, paint, out);
     }
     for (Rendering::UIRenderItem& item : out) item.layer = layer;
     return out;

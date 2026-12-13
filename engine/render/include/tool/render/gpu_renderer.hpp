@@ -1035,8 +1035,9 @@ private:
   void startRtWarm() {
     rtWarmStarted_ = true;
     const rhi::RenderCapabilities caps = dev_->capabilities();
-    if (!caps.supportsPersistentPsoCache) return;
     const bool gl = dev_->backend() == rhi::Backend::GLES;
+    // Sem cache em disco (DILIGENT_NO_ARCHIVER), D3D12 e Vulkan ainda aquecem os shaders no cache em memoria da RHI fora da thread principal.
+    if (!caps.supportsPersistentPsoCache && dev_->backend() != rhi::Backend::D3D12 && dev_->backend() != rhi::Backend::Vulkan) return;
     struct WarmEntry { rhi::ShaderDesc sd; rhi::PipelineDesc pd; bool isCompute = false; };
     std::vector<WarmEntry> v;
     auto addShader = [&](const char* file, rhi::ShaderStage st, const char* entry, const char* name, bool rq) {
@@ -1078,13 +1079,14 @@ private:
     }
     if (v.empty()) return;
     rhi::IDevice* d = dev_;
-    rtWarmFut_ = std::async(std::launch::async, [d, v = std::move(v)]() {
+    const bool saveDiskCache = caps.supportsPersistentPsoCache;
+    rtWarmFut_ = std::async(std::launch::async, [d, saveDiskCache, v = std::move(v)]() {
       bool any = false;
       for (const WarmEntry& e : v) {
         if (e.isCompute) any = d->precompileComputePipeline(e.sd, e.pd) || any;
         else any = d->precompileShader(e.sd) || any;
       }
-      if (any) d->saveShaderCache();
+      if (any && saveDiskCache) d->saveShaderCache();
     });
   }
   // Cria shaders e pipelines de RT (sunvis, rt_refl, Light Prism RT). Chamado uma vez: no init (modo normal) ou pelo ensureRtPipelines.
@@ -4774,6 +4776,7 @@ private:
         }
       }
       cl->end(); dev_->submit(*cl);
+      dev_->transitionToShaderResource(hz->lvl[0]);
     }
     {   // 2) reducao da piramide Hi-Z (maximo 2x2 por nivel)
       GpuZoneScope zone(dev_, "hiz");
@@ -4791,11 +4794,13 @@ private:
         cl->setVertexBuffer(fsVb_); cl->setIndexBuffer(fsIb_);
         cl->drawIndexed(3, 1);
         cl->end(); dev_->submit(*cl);
+        dev_->transitionToShaderResource(hz->lvl[l]);
         sw = dw; sh = dh;
       }
     }
     {   // 3) teste de oclusao no compute (EmOcclusionCullCS)
       GpuZoneScope zone(dev_, "occlusion");
+      for (u32 l = 0; l < hz->n; ++l) dev_->transitionToShaderResource(hz->lvl[l]);
       scene_.resetArgs(emOccArgs_);
       OccCB oc{};
       oc.view = view;
@@ -4863,6 +4868,7 @@ private:
         cl->drawIndexedIndirect(cullArgsBuf_, i * static_cast<u32>(sizeof(rhi::DrawIndexedIndirectArgs)));   // instanceCount = o que o frustum deixou
       }
       cl->end(); dev_->submit(*cl);
+      dev_->transitionToShaderResource(hz->lvl[0]);
     }
     {   // 2) piramide: cada nivel e o maximo 2x2 do anterior
       GpuZoneScope zone(dev_, "hiz");
@@ -4879,11 +4885,13 @@ private:
         cl->setVertexBuffer(fsVb_); cl->setIndexBuffer(fsIb_);
         cl->drawIndexed(3, 1);
         cl->end(); dev_->submit(*cl);
+        dev_->transitionToShaderResource(hz->lvl[l]);
         sw = dw; sh = dh;
       }
     }
     {   // 3) teste de oclusao no compute
       GpuZoneScope zone(dev_, "occlusion");
+      for (u32 l = 0; l < hz->n; ++l) dev_->transitionToShaderResource(hz->lvl[l]);
       OccCB oc{};
       oc.view = view;
       oc.proj[0] = proj.m[0][0]; oc.proj[1] = proj.m[1][1]; oc.proj[2] = cam_zNear_; oc.proj[3] = 1e-4f;

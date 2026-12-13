@@ -300,6 +300,8 @@ public:
   virtual void present() = 0;
   // Envia ja para a GPU o que foi gravado, sem esperar: ela trabalha enquanto a CPU monta o resto do quadro.
   virtual void flushCommands() {}
+  // Garante barreira explicita para leitura em shader/compute (ex.: piramide Hi-Z antes do compute de oclusao).
+  virtual void transitionToShaderResource(TextureId) {}
   // Copia `src` na GPU para uma textura propria (mesmo tamanho e formato, so para amostrar). `reuse` = copia anterior: e reaproveitada se
   // ainda serve, ou destruida e trocada. Devolve a textura da copia; nulo em falha ou sem suporte (`reuse` continua valida).
   virtual TextureId copyTexture(TextureId /*src*/, TextureId /*reuse*/) { return kNullHandle; }

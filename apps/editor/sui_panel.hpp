@@ -251,6 +251,7 @@ class Canvas {
     out.push_back(solidItem(x, y, w, h, color, z, owner, clip, paint++));
     if (r <= 0.f) return;
     out.back().cornerRadius = r;
+    out.back().flags |= SR::FlagRoundedPanel;
     out.push_back(solidItem(x, y, w, h - r, color, z, owner, clip, paint++));   // tampa os cantos de cima (retos)
   }
 

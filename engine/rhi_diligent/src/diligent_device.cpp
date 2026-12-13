@@ -139,6 +139,7 @@ public:
   std::atomic<int> cacheMiss_{0};   // compilacoes novas desde o ultimo save: so grava em disco se houve
   std::mutex warmMu_;
   std::vector<dl::RefCntAutoPtr<dl::IShader>> warm_;   // shaders aquecidos em segundo plano; o cache so guarda referencia fraca
+  std::unordered_map<u64, dl::RefCntAutoPtr<dl::IShader>> warmShaderMap_;   // reuso O(1) mesmo sem IRenderStateCache
   std::vector<dl::RefCntAutoPtr<dl::IPipelineState>> warmPsos_;   // PSOs de compute aquecidos em segundo plano
   std::string adapter;
   std::vector<std::string> tlasInstNames_;
@@ -152,7 +153,7 @@ public:
   // depois: se a anterior ainda estivesse viva (DXGI), o Vulkan falhava com ERROR_FORMAT_NOT_SUPPORTED.
   ~DiligentDevice() override {
     saveShaderCache();
-    { std::lock_guard<std::mutex> g(warmMu_); warm_.clear(); warmPsos_.clear(); }
+    { std::lock_guard<std::mutex> g(warmMu_); warm_.clear(); warmShaderMap_.clear(); warmPsos_.clear(); }
 #if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
     stateCache_.Release();
 #endif
@@ -450,27 +451,56 @@ public:
       ci.ShaderCompiler = dl::SHADER_COMPILER_DXC;
     }
   }
-  // Pode rodar em outra thread: so usa o cache (com mutex proprio) e o device (livre de thread no Diligent); nao mexe em ids_/objs_.
+  static u64 shaderWarmKey(const ShaderDesc& d) {
+    u64 h = 14695981039346656037ull;
+    auto mixByte = [&](u8 v) { h ^= v; h *= 1099511628211ull; };
+    auto mixStr = [&](const std::string& s) {
+      for (unsigned char c : s) mixByte(c);
+      mixByte(0xffu);
+    };
+    mixByte(static_cast<u8>(d.stage));
+    mixByte(static_cast<u8>(d.lang));
+    mixByte(d.rayQuery ? 1u : 0u);
+    mixByte(d.separateSamplers ? 1u : 0u);
+    mixStr(d.entry);
+    mixStr(d.name);
+    mixStr(d.source);
+    return h;
+  }
+
+  // Pode rodar em outra thread: aquece no cache em disco (se ativo) e no cache em memoria; nao mexe em ids_/objs_.
   bool precompileShader(const ShaderDesc& d) override {
+    if (d.source.empty() || !device) return false;
+    const bool allowMemWarm = (kind == Backend::D3D12 || kind == Backend::Vulkan);
 #if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
-    if (!stateCache_ || d.source.empty()) return false;
+    if (!stateCache_ && !allowMemWarm) return false;
+#else
+    if (!allowMemWarm) return false;
+#endif
+    const u64 key = shaderWarmKey(d);
+    {
+      std::lock_guard<std::mutex> g(warmMu_);
+      if (warmShaderMap_.count(key)) return true;
+    }
     dl::ShaderCreateInfo ci; fillShaderCI(d, ci);
     CompileScope cs(shaderPending_, shaderDone_);
     dl::RefCntAutoPtr<dl::IShader> s;
-    if (!stateCache_->CreateShader(ci, &s)) ++cacheMiss_;
+#if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
+    if (stateCache_ && !stateCache_->CreateShader(ci, &s)) ++cacheMiss_;
+#endif
+    if (!s && allowMemWarm) device->CreateShader(ci, &s);
     if (!s) return false;
     std::lock_guard<std::mutex> g(warmMu_);
+    warmShaderMap_.emplace(key, s);
     warm_.push_back(std::move(s));
     return true;
-#else
-    (void)d; return false;
-#endif
   }
 
   // Aquece shader + PSO de compute no cache em disco/memoria (seguro fora da thread principal).
   bool precompileComputePipeline(const ShaderDesc& d, const PipelineDesc& pd) override {
 #if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
-    if (!stateCache_ || d.source.empty() || !supportsCompute()) return false;
+    if (!stateCache_) return supportsCompute() ? precompileShader(d) : false;
+    if (d.source.empty() || !supportsCompute()) return false;
     dl::ShaderCreateInfo ci; fillShaderCI(d, ci);
     dl::RefCntAutoPtr<dl::IShader> s;
     {
@@ -492,19 +522,29 @@ public:
     }
     if (!cpso) return false;
     std::lock_guard<std::mutex> g(warmMu_);
+    warmShaderMap_.emplace(shaderWarmKey(d), s);
     warm_.push_back(std::move(s));
     warmPsos_.push_back(std::move(cpso));
     return true;
 #else
-    (void)d; (void)pd; return false;
+    (void)pd;
+    return supportsCompute() ? precompileShader(d) : false;
 #endif
   }
 
-  // Compila o shader a partir do HLSL (ou GLSL) em d.source. Bytecode pre-compilado ainda nao e suportado.
+  // Compila o shader a partir do HLSL (ou GLSL) em d.source, reaproveitando o shader pre-aquecido se ja existir.
   ShaderId createShader(const ShaderDesc& d) override {
     if (d.source.empty()) { debug().report("TOOL-E132", Severity::Error, "shader sem codigo-fonte HLSL (bytecode pre-compilado ainda nao suportado)"); return kNullHandle; }
-    dl::ShaderCreateInfo ci; fillShaderCI(d, ci);
-    dl::RefCntAutoPtr<dl::IShader> s = makeShader(ci);
+    dl::RefCntAutoPtr<dl::IShader> s;
+    {
+      const u64 key = shaderWarmKey(d);
+      std::lock_guard<std::mutex> g(warmMu_);
+      if (auto it = warmShaderMap_.find(key); it != warmShaderMap_.end()) s = it->second;
+    }
+    if (!s) {
+      dl::ShaderCreateInfo ci; fillShaderCI(d, ci);
+      s = makeShader(ci);
+    }
     if (!s) { debug().report("TOOL-E152", Severity::Error, "falha ao compilar shader '" + d.name + "' (" + d.entry + ")"); return kNullHandle; }
     Handle h = ids_.create();
     put(h.index, Kind::Shader, s, 0);
@@ -700,8 +740,12 @@ public:
   void submit(ICommandList&) override {
     ++stats_.submitCount;
   }
-  // Zera as estatisticas e marca o quadro como ativo.
+  // Zera as estatisticas e marca o quadro como ativo; espera frame N-kMaxFramesInFlight no inicio para menor latencia.
   void beginFrame() override {
+    using Clock = std::chrono::steady_clock;
+    const auto tWait = Clock::now();
+    if (frameFence_ && frameFenceValue_ > kMaxFramesInFlight) frameFence_->Wait(frameFenceValue_ - kMaxFramesInFlight);
+    presentTimes_.gpuWait = std::chrono::duration<double, std::milli>(Clock::now() - tWait).count();
     stats_ = {}; frameActive_ = true; ++frameNo_;
     gpuFrameIdx_ = gpuOpen("frame_total");   // zona do quadro inteiro (nao entra na pilha nem em gpuZones)
     // Libera o cemiterio (ver destroy): objetos destruidos ha mais de kGraveFrames quadros.
@@ -939,6 +983,13 @@ public:
   PresentTimes presentTimes() const override { return presentTimes_; }
   PresentTimes presentTimes_;
   void flushCommands() override { ctx->Flush(); ++stats_.flushCount; }
+  void transitionToShaderResource(TextureId t) override {
+    if (!ctx) return;
+    auto* tex = obj<dl::ITexture>(t, Kind::Texture);
+    if (!tex) return;
+    dl::StateTransitionDesc st{tex, dl::RESOURCE_STATE_UNKNOWN, dl::RESOURCE_STATE_SHADER_RESOURCE, dl::STATE_TRANSITION_FLAG_UPDATE_STATE};
+    ctx->TransitionResourceStates(1, &st);
+  }
   TextureId copyTexture(TextureId src, TextureId reuse) override {
     auto* s = obj<dl::ITexture>(src, Kind::Texture);
     if (!s) return kNullHandle;
@@ -986,9 +1037,7 @@ public:
       if (kind == Backend::Vulkan) ctx->Flush();
     }
     presentTimes_.swap = msSince(t); t = Clock::now();
-    // No maximo kMaxFramesInFlight quadros na fila: espera a GPU terminar o quadro N-2 (normalmente ja terminou: custo zero).
-    if (frameFence_ && frameFenceValue_ > kMaxFramesInFlight) frameFence_->Wait(frameFenceValue_ - kMaxFramesInFlight);
-    presentTimes_.gpuWait = msSince(t); t = Clock::now();
+    // Pacing de quadro movido para beginFrame() para desacoplar Present da leitura de input do quadro seguinte.
     ctx->FinishFrame();
     // Sem swapchain (editor offscreen): o Present da swapchain e quem chama ReleaseStaleResources no Diligent. Sem esta
     // chamada o D3D12 nao devolve o espaco do heap de descritores dinamicos e trava ("GPU descriptor heap is exhausted").
@@ -1621,7 +1670,10 @@ public:
     if (auto* var = pipe_->storageRWVars[slot]) {
       var->Set(view);
       const auto bf = buf->GetDesc().BindFlags;
-      if ((bf & (dl::BIND_VERTEX_BUFFER | dl::BIND_INDIRECT_DRAW_ARGS)) && uavPostCount_ < 4) uavPost_[uavPostCount_++] = buf;
+      if ((bf & (dl::BIND_VERTEX_BUFFER | dl::BIND_INDIRECT_DRAW_ARGS | dl::BIND_SHADER_RESOURCE)) && uavPostCount_ < 8) {
+        const bool alreadyQueued = std::find(uavPost_, uavPost_ + uavPostCount_, buf) != (uavPost_ + uavPostCount_);
+        if (!alreadyQueued) uavPost_[uavPostCount_++] = buf;
+      }
     } else d_.err("setStorageRW: nome nao encontrado no shader");
   }
   // Liga um TLAS ao slot de ray query do compute (PipelineDesc::accelNames). O TLAS precisa estar construido (buildTlas).
@@ -1642,11 +1694,14 @@ public:
     dl::DispatchComputeAttribs da; da.ThreadGroupCountX = gx; da.ThreadGroupCountY = gy; da.ThreadGroupCountZ = gz;
     d_.ctx->DispatchCompute(da);
     if (uavPostCount_ > 0) {
-      dl::StateTransitionDesc st[4];
+      dl::StateTransitionDesc st[8];
       dl::Uint32 n = 0;
       for (u32 i = 0; i < uavPostCount_; ++i) {
         const auto bf = uavPost_[i]->GetDesc().BindFlags;
-        const dl::RESOURCE_STATE dst = (bf & dl::BIND_INDIRECT_DRAW_ARGS) ? dl::RESOURCE_STATE_INDIRECT_ARGUMENT : dl::RESOURCE_STATE_VERTEX_BUFFER;
+        const dl::RESOURCE_STATE dst =
+            (bf & dl::BIND_INDIRECT_DRAW_ARGS) ? dl::RESOURCE_STATE_INDIRECT_ARGUMENT :
+            (bf & dl::BIND_VERTEX_BUFFER)      ? dl::RESOURCE_STATE_VERTEX_BUFFER :
+                                                 dl::RESOURCE_STATE_SHADER_RESOURCE;
         st[n++] = dl::StateTransitionDesc(uavPost_[i], dl::RESOURCE_STATE_UNKNOWN, dst, dl::STATE_TRANSITION_FLAG_UPDATE_STATE);
       }
       d_.ctx->TransitionResourceStates(n, st);
@@ -1768,7 +1823,7 @@ private:
   dl::ITextureView* dsv_ = nullptr;
   u32 targetW_ = 0, targetH_ = 0; // tamanho do alvo do begin() atual
   DiligentDevice::PipelineData* pipe_ = nullptr;
-  dl::IBuffer* uavPost_[4] = {};
+  dl::IBuffer* uavPost_[8] = {};
   u32 uavPostCount_ = 0;
 };
 

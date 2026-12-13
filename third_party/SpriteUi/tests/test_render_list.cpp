@@ -3,6 +3,7 @@
 // sujos. Sem janela.
 #include "SpriteUi/Rendering/DrawList.hpp"
 #include "SpriteUi/Rendering/Primitives.hpp"
+#include "SpriteUi/Rendering/RenderFlags.hpp"
 #include "SpriteUi/Rendering/RenderListCache.hpp"
 #include "SpriteUi/Rendering/Sprite.hpp"
 
@@ -254,6 +255,24 @@ void TestBuildIntoPreservesPaintOrder() {
     CHECK(packet.instances[0].transformRow0[2] == second.layout.resolvedPosition.x);
 }
 
+void TestRoundedItemAutoEnablesFlagRoundedPanel() {
+    auto straight = R::MakeSolidRect(UIHandle{1, 1}, {{0.0f, 0.0f}, {20.0f, 20.0f}}, {1.0f, 1.0f, 1.0f, 1.0f});
+    straight.paintOrder = 1;
+    auto rounded = R::MakeSolidRect(UIHandle{2, 1}, {{30.0f, 0.0f}, {20.0f, 20.0f}}, {1.0f, 1.0f, 1.0f, 1.0f});
+    rounded.cornerRadius = 8.0f;
+    rounded.paintOrder = 2;
+
+    const std::vector<R::UIRenderItem> items{straight, rounded};
+    R::FramePacket packet;
+    R::RenderExtractionScratch scratch;
+    R::RenderExtractor{}.BuildInto(packet, 1, items, nullptr, {}, &scratch);
+    CHECK(packet.instances.size() == 2);
+    CHECK((packet.instances[0].resourceIds[3] & R::FlagRoundedPanel) == 0u);
+    CHECK((packet.instances[1].resourceIds[3] & R::FlagRoundedPanel) == R::FlagRoundedPanel);
+    CHECK(packet.batches.size() == 2);
+    CHECK((packet.batches[1].flags & R::FlagRoundedPanel) == R::FlagRoundedPanel);
+}
+
 } // namespace
 
 int main() {
@@ -266,6 +285,7 @@ int main() {
     TestCacheBuilderFailureDoesNotPublishPartialUpdate();
     TestBuildIntoReusesStorageAndClearsData();
     TestBuildIntoPreservesPaintOrder();
+    TestRoundedItemAutoEnablesFlagRoundedPanel();
 
     std::printf("RenderList: %d checks, %d falhas\n", run, failed);
     return failed == 0 ? 0 : 1;

@@ -17,7 +17,8 @@ namespace ToolEngine::SpriteUi::Elements {
 // Quatro retangulos finos de largura width que formam o contorno de box, por dentro da caixa. Cada item usa
 // paint e avanca um; zOrder e comum a todos.
 void AppendOutlineItems(UIHandle owner, Rect box, float width, Vec4 color, float zOrder, std::uint64_t& paint,
-                        std::vector<Rendering::UIRenderItem>& out);
+                        std::vector<Rendering::UIRenderItem>& out,
+                        std::uint32_t clipIndex = Rendering::NoClipIndex);
 
 // Retangulo de cantos totalmente arredondados (circulo ou pilula): raio = metade do menor lado. Um item.
 void AppendRoundedItem(UIHandle owner, Rect rect, Vec4 color, float zOrder, std::uint64_t& paint,

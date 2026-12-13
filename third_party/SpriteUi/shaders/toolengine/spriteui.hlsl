@@ -38,9 +38,11 @@ VSOut VSMain(VSIn i) {
 float4 PSMain(VSOut i) : SV_Target {
   float cov = 1.0;
   if (i.radius > 0.0) {
-    float2 q = abs(i.local) - (i.halfSize - i.radius);
-    float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - i.radius;
-    cov = saturate(0.5 - d);  // 1 px de anti-aliasing
+    float r = clamp(i.radius, 0.0, min(i.halfSize.x, i.halfSize.y));
+    float2 q = abs(i.local) - (i.halfSize - r);
+    float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    float aa = max(fwidth(d), 1e-4);
+    cov = saturate(0.5 - d / aa);
   }
   float4 t = atlasTex.Load(int3(int2(floor(i.uv)), 0));
   t.rgb *= t.a;               // premultiplica a cobertura do atlas

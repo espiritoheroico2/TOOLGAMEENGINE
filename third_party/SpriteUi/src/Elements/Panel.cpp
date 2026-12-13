@@ -54,14 +54,14 @@ bool Panel::ChildVisible(const Element& child) const noexcept {
 }
 
 std::vector<Rendering::UIRenderItem> BuildPanelItems(const Panel& panel, const PanelStyle& style, float zOrder,
-                                                     std::uint64_t paintOrder) {
+                                                     std::uint64_t paintOrder, std::uint32_t clipIndex) {
     std::vector<Rendering::UIRenderItem> out;
     const Rect box = panel.border;
     if (!IsFinite(box.position) || !IsFinite(box.size)) return out;
 
     std::uint64_t paint = paintOrder;
     AppendBox(panel.handle, box, style.cornerRadius, style.borderWidth, style.background, style.border,
-              Rendering::NoClipIndex, zOrder, paint, out);
+              clipIndex, zOrder, paint, out);
     const Rect area = panel.ContentRect();
     const float maxScrollY = panel.MaxScroll().y;
     if (maxScrollY > 0.0f && area.size.y > 0.0f) {
@@ -72,7 +72,7 @@ std::vector<Rendering::UIRenderItem> BuildPanelItems(const Panel& panel, const P
         const Rect thumb{{area.position.x + area.size.x - style.thumbInset - style.thumbWidth,
                           area.position.y + ratio * (area.size.y - thumbHeight)},
                          {style.thumbWidth, thumbHeight}};
-        out.push_back(Rendering::MakeSolidRect(panel.handle, thumb, style.thumb, Rendering::NoClipIndex, zOrder,
+        out.push_back(Rendering::MakeSolidRect(panel.handle, thumb, style.thumb, clipIndex, zOrder,
                                                paint++));
     }
     return out;

@@ -41,9 +41,11 @@ float3 ToSrgb(float3 c) {
 float4 PSMain(VSOut i) : SV_Target {
   float cov = 1.0;
   if (i.mode.x > 0.0) {
-    float2 q = abs(i.shape.xy) - (i.shape.zw - i.mode.x);
-    float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - i.mode.x;
-    cov = saturate(0.5 - d);
+    float r = clamp(i.mode.x, 0.0, min(i.shape.z, i.shape.w));
+    float2 q = abs(i.shape.xy) - (i.shape.zw - r);
+    float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    float aa = max(fwidth(d), 1e-4);
+    cov = saturate(0.5 - d / aa);
   }
   uint tw, th;
   uiTex.GetDimensions(tw, th);

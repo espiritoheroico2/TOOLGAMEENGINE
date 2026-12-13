@@ -69,6 +69,7 @@ class Button final : public Element {
 // deslocamento de ButtonPressOffset somado a sua area util.
 [[nodiscard]] std::vector<Rendering::UIRenderItem> BuildButtonBackground(const Button& button,
                                                                          const ButtonStyle& style,
-                                                                         float zOrder, std::uint64_t paintOrder);
+                                                                         float zOrder, std::uint64_t paintOrder,
+                                                                         std::uint32_t clipIndex = Rendering::NoClipIndex);
 
 } // namespace ToolEngine::SpriteUi::Elements

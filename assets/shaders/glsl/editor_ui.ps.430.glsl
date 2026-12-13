@@ -13,9 +13,11 @@ void main()
     float _639;
     if (i_mode.x > 0.0)
     {
-        vec2 _384 = abs(i_shape.xy) - (i_shape.zw - vec2(i_mode.x));
-        vec2 _351 = _384;
-        _639 = clamp(0.5 - ((length(max(_384, vec2(0.0))) + min(max(_351.x, _351.y), 0.0)) - i_mode.x), 0.0, 1.0);
+        float _r = clamp(i_mode.x, 0.0, min(i_shape.z, i_shape.w));
+        vec2 _384 = abs(i_shape.xy) - (i_shape.zw - vec2(_r));
+        float _d = (length(max(_384, vec2(0.0))) + min(max(_384.x, _384.y), 0.0)) - _r;
+        float _aa = max(fwidth(_d), 0.0001);
+        _639 = clamp(0.5 - _d / _aa, 0.0, 1.0);
     }
     else
     {

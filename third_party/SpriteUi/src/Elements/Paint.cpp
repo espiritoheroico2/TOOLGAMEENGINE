@@ -7,8 +7,9 @@
 namespace ToolEngine::SpriteUi::Elements {
 
 Vec4 LightenColor(Vec4 color, float amount) noexcept {
-    return {color.x + (1.0f - color.x) * amount, color.y + (1.0f - color.y) * amount,
-            color.z + (1.0f - color.z) * amount, color.w};
+    // Cor premultiplicada exige RGB <= Alpha para manter brilho valido sem estourar saturacao.
+    return {color.x + (color.w - color.x) * amount, color.y + (color.w - color.y) * amount,
+            color.z + (color.w - color.z) * amount, color.w};
 }
 
 Vec4 DarkenColor(Vec4 color, float amount) noexcept {
@@ -16,7 +17,7 @@ Vec4 DarkenColor(Vec4 color, float amount) noexcept {
 }
 
 void AppendOutlineItems(UIHandle owner, Rect box, float width, Vec4 color, float zOrder, std::uint64_t& paint,
-                        std::vector<Rendering::UIRenderItem>& out) {
+                        std::vector<Rendering::UIRenderItem>& out, std::uint32_t clipIndex) {
     const Vec2 p = box.position;
     const Vec2 s = box.size;
     const float innerHeight = std::max(0.0f, s.y - 2.0f * width);
@@ -27,7 +28,7 @@ void AppendOutlineItems(UIHandle owner, Rect box, float width, Vec4 color, float
         {{p.x + s.x - width, p.y + width}, {width, innerHeight}},
     };
     for (const Rect& edge : edges) {
-        out.push_back(Rendering::MakeSolidRect(owner, edge, color, Rendering::NoClipIndex, zOrder, paint++));
+        out.push_back(Rendering::MakeSolidRect(owner, edge, color, clipIndex, zOrder, paint++));
     }
 }
 
@@ -68,7 +69,7 @@ void AppendBox(UIHandle owner, Rect box, float radius, float borderWidth, Vec4 f
                std::vector<Rendering::UIRenderItem>& out) {
     if (!(radius > 0.0f)) {  // Inclui NaN: sem raio valido, caixa reta.
         AppendFill(owner, box, 0.0f, fill, clipIndex, zOrder, paint, out);
-        AppendOutlineItems(owner, box, borderWidth, border, zOrder, paint, out);
+        AppendOutlineItems(owner, box, borderWidth, border, zOrder, paint, out, clipIndex);
         return;
     }
     AppendFill(owner, box, radius, border, clipIndex, zOrder, paint, out);

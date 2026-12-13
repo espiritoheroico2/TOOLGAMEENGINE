@@ -66,6 +66,7 @@ class Panel final : public Element {
 
 // Itens do painel: fundo e contorno na caixa externa; barra de rolagem so quando o conteudo rola.
 [[nodiscard]] std::vector<Rendering::UIRenderItem> BuildPanelItems(const Panel& panel, const PanelStyle& style,
-                                                                   float zOrder, std::uint64_t paintOrder);
+                                                                   float zOrder, std::uint64_t paintOrder,
+                                                                   std::uint32_t clipIndex = Rendering::NoClipIndex);
 
 } // namespace ToolEngine::SpriteUi::Elements

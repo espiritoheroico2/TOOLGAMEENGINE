@@ -44,6 +44,9 @@ struct HitTarget {
     bool enabled = true;
     bool focusable = false;
     bool blocksInput = true; // Consumes input from the world; UI events still bubble to parents.
+    float cornerRadius = 0.0f;
+    bool pointerEventsNone = false;
+    bool stopsPropagation = false;
 };
 
 enum class UIEventType : std::uint8_t {
@@ -95,7 +98,7 @@ public:
 
 private:
     [[nodiscard]] static const HitTarget* FindTarget(
-        std::span<const HitTarget> targets, UIHandle handle) noexcept;
+        std::span<const HitTarget> targets, UIHandle handle, bool requireEnabled = true) noexcept;
 
     [[nodiscard]] static const HitTarget* HitTest(
         std::span<const HitTarget> targets, Vec2 screenPosition, Vec2* outLocal) noexcept;

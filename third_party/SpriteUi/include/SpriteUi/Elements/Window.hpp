@@ -115,6 +115,7 @@ class Window final : public Element {
 // `layer` (UILayer) vai para todos os itens: janela flutuante usa Floating, para ficar acima das encaixadas.
 [[nodiscard]] std::vector<Rendering::UIRenderItem> BuildWindowItems(const Window& window, const WindowStyle& style,
                                                                     float zOrder, std::uint64_t paintOrder,
-                                                                    std::int32_t layer = 0);
+                                                                    std::int32_t layer = 0,
+                                                                    std::uint32_t clipIndex = Rendering::NoClipIndex);
 
 } // namespace ToolEngine::SpriteUi::Elements
