@@ -739,6 +739,7 @@ struct Editor {
   std::vector<EmStaticBatch> emStaticBatches_;       // lotes espaciais 16m de nos estaticos (shape=3, node>=0) com count==1
   std::vector<std::uint32_t> emStaticMembers_;       // entidades absorvidas pelos lotes atuais (state == 4)
   bool emStaticDirty_ = true;
+  bool emDeferStaticBatch = false;
   std::size_t emStaticBatchCount() const { return emStaticBatches_.size(); }
   std::vector<tool::Entity> emCpuList_;            // MeshRenderer que o EM NAO cobre (translucidos, emissivos, selecionado, no de modelo, sem malha): a CPU desenha
   std::vector<tool::Entity> emShadowList_;         // donos de proxy que projetam sombra: a CPU manda so a sombra (EM3 move isso para a GPU)
@@ -820,6 +821,126 @@ struct Editor {
   struct EmSyncStats { std::uint64_t syncs = 0, added = 0, removed = 0, moved = 0, refreshed = 0; std::uint64_t mrDirtySyncs = 0, cleanSyncs = 0; double cleanScanMs = 0.0, cleanApplyMs = 0.0; double lastMs = 0.0, totalMs = 0.0, scanMs = 0.0, applyMs = 0.0; std::uint64_t incSyncs = 0, fullSyncs = 0, candidates = 0; } emSync_;   // scanMs = passada paralela, applyMs = passada serial
   void emReset();                                  // descarta o Entity Manager (nova cena / nova GPU): o proximo emSyncScene recria tudo
   void emSyncScene();                              // registra/remove/atualiza proxies das entidades que mudaram (em_sync.hpp)
+  // Tabela por objeto de SSS/SSP (slot 0 = mundo/desligado, 1..63 = perfis locais deduplicados para GPU & EntityManager).
+  static constexpr std::size_t kMaxSssProfiles = 64u;
+  std::array<tool::SssProfileGPU, kMaxSssProfiles> sssProfileTable_{};
+  tool::u32 sssProfileCount_ = 1u;
+  bool anyPhysicalSss_ = false;
+  std::uint64_t sssTableSig_ = 0;
+  std::array<std::uint64_t, 4> sssBuildKey_{};
+  bool sssBuildKeyValid_ = false;
+  std::vector<tool::u8> sssSlotByEntity_;
+  std::vector<tool::Entity> physicalSssEntities_;
+  std::uint64_t sssCurveHash() const {
+    std::uint64_t h = sssCurve.enabled ? 0xA0761D6478BD642Full : 0x517CC1B727220A95ull;
+    auto mixF = [&](float f) {
+      std::uint32_t u = 0;
+      std::memcpy(&u, &f, sizeof u);
+      h = (h ^ u) * 0x9E3779B97F4A7C15ull;
+    };
+    mixF(sssCurve.shadow.x); mixF(sssCurve.shadow.y); mixF(sssCurve.shadow.z);
+    mixF(sssCurve.neutral.x); mixF(sssCurve.neutral.y); mixF(sssCurve.neutral.z);
+    mixF(sssCurve.highlight.x); mixF(sssCurve.highlight.y); mixF(sssCurve.highlight.z);
+    mixF(sssCurve.wrap); mixF(sssCurve.strength);
+    return h;
+  }
+  bool fillLocalSss(tool::Entity e, const MeshRenderer& mr, tool::Material::LocalSss& out) const {
+    out = tool::Material::LocalSss{};
+    if (!mr.sspEnabled) return false;
+    const SssLocalComp* sl = std::as_const(scene.world()).get<SssLocalComp>(e);
+    const int slMode = sl ? ((sl->curve.mode != 0) ? std::clamp(sl->curve.mode, 0, 2) : (sl->curve.enabled ? 2 : 0)) : 0;
+    if (sl && slMode != 0) {
+      out.enabled = true;
+      out.mode = slMode;
+      out.preset = std::clamp(sl->curve.preset, 0, 4);
+      out.scatterColor = {sl->curve.scatterColor[0], sl->curve.scatterColor[1], sl->curve.scatterColor[2]};
+      out.radius = sl->curve.radius;
+      out.transmission = sl->curve.transmission;
+      out.thickness = sl->curve.thickness;
+      out.distortion = sl->curve.distortion;
+      out.power = sl->curve.power;
+      out.shadow = {sl->curve.shadow.x, sl->curve.shadow.y, sl->curve.shadow.z};
+      out.neutral = {sl->curve.neutral.x, sl->curve.neutral.y, sl->curve.neutral.z};
+      out.highlight = {sl->curve.highlight.x, sl->curve.highlight.y, sl->curve.highlight.z};
+      out.wrap = sl->curve.wrap;
+      out.strength = sl->curve.strength;
+      return true;
+    }
+    if (!sssCurve.enabled || sssCurve.strength <= 0.001f) {
+      out.enabled = true;
+      out.mode = 2;
+      out.shadow = {sssCurve.shadow.x, sssCurve.shadow.y, sssCurve.shadow.z};
+      out.neutral = {sssCurve.neutral.x, sssCurve.neutral.y, sssCurve.neutral.z};
+      out.highlight = {sssCurve.highlight.x, sssCurve.highlight.y, sssCurve.highlight.z};
+      out.wrap = sssCurve.wrap;
+      out.strength = (sssCurve.strength > 0.001f) ? sssCurve.strength : 1.f;
+      return true;
+    }
+    return false;
+  }
+  void applyLocalSssToMaterial(tool::Entity e, const MeshRenderer& mr, tool::Material& m) const {
+    if (fillLocalSss(e, mr, m.localSss)) {
+      m.localSss.profileIdx = (e.index < sssSlotByEntity_.size()) ? sssSlotByEntity_[e.index] : 0u;
+    } else {
+      m.localSss = tool::Material::LocalSss{};
+    }
+  }
+  void rebuildSssProfileTable() {
+    const tool::World& cw = std::as_const(scene.world());
+    const std::uint64_t ch = sssCurveHash();
+    const std::array<std::uint64_t, 4> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>(), cw.epochOf<SssLocalComp>(), ch};
+    if (sssBuildKeyValid_ && key == sssBuildKey_) return;
+    sssBuildKey_ = key;
+    sssBuildKeyValid_ = true;
+    sssProfileTable_[0] = tool::SssProfileGPU{};
+    sssProfileCount_ = 1u;
+    anyPhysicalSss_ = false;
+    physicalSssEntities_.clear();
+    const auto mv = cw.denseView<MeshRenderer>();
+    std::uint32_t maxIdx = 0;
+    for (std::size_t p = 0; p < mv.n; ++p) maxIdx = std::max(maxIdx, mv.idx[p]);
+    if (mv.n == 0) sssSlotByEntity_.clear();
+    else sssSlotByEntity_.assign(static_cast<std::size_t>(maxIdx) + 1u, 0u);
+    struct ActiveSss { std::uint32_t idx; std::uint32_t gen; tool::Material::LocalSss ls; };
+    std::vector<ActiveSss> active;
+    for (std::size_t p = 0; p < mv.n; ++p) {
+      const std::uint32_t i = mv.idx[p];
+      if (!cw.aliveIndex(i)) continue;
+      const tool::Entity e{i, cw.generationAt(i)};
+      tool::Material::LocalSss ls;
+      if (fillLocalSss(e, mv.data[p], ls)) active.push_back({i, e.generation, ls});
+    }
+    std::sort(active.begin(), active.end(), [](const ActiveSss& a, const ActiveSss& b) { return a.idx < b.idx; });
+    for (const ActiveSss& item : active) {
+      const tool::SssProfileGPU gp = item.ls.toGpu();
+      tool::u8 slot = 0;
+      for (tool::u32 s = 1u; s < sssProfileCount_; ++s) {
+        if (std::memcmp(&sssProfileTable_[s], &gp, sizeof(gp)) == 0) { slot = static_cast<tool::u8>(s); break; }
+      }
+      if (slot == 0) {
+        if (sssProfileCount_ < kMaxSssProfiles) {
+          slot = static_cast<tool::u8>(sssProfileCount_);
+          sssProfileTable_[sssProfileCount_++] = gp;
+        } else {
+          slot = static_cast<tool::u8>(kMaxSssProfiles - 1u);
+        }
+      }
+      sssSlotByEntity_[item.idx] = slot;
+      if (item.ls.mode == 1) {
+        anyPhysicalSss_ = true;
+        physicalSssEntities_.push_back(tool::Entity{item.idx, item.gen});
+      }
+    }
+    std::uint64_t sig = ch ^ (static_cast<std::uint64_t>(sssProfileCount_) * 0x9E3779B97F4A7C15ull) ^ (anyPhysicalSss_ ? 0xBF58476D1CE4E5B9ull : 0ull);
+    for (tool::u32 s = 1u; s < sssProfileCount_; ++s) {
+      const auto* w = reinterpret_cast<const std::uint32_t*>(&sssProfileTable_[s]);
+      for (std::size_t k = 0; k < sizeof(tool::SssProfileGPU) / 4u; ++k) {
+        sig = (sig ^ w[k]) * 0x9E3779B97F4A7C15ull;
+        sig ^= sig >> 29;
+      }
+    }
+    sssTableSig_ = sig;
+  }
   // GI por sondas (gi_sync.hpp): copia da cena entregue a thread das sondas e a ultima grade retirada.
   struct GiTrack { tool::RestTracker rest; std::uint32_t stamp = 0; };
   struct GiMeshCopy { std::shared_ptr<const tool::GiMesh> mesh; std::uint32_t revision = 0; std::size_t verts = 0, indices = 0; std::uint64_t used = 0; };
@@ -2500,27 +2621,7 @@ private:
     // preparacao de vista (nenhum asset e recarregado no meio dela), entao nao ha resultado velho.
     MaterialMemo memo;
     auto applyLocalSss = [&](tool::Entity e, const MeshRenderer& mr, tool::Material& m) {
-      if (!mr.sspEnabled) {
-        m.localSss.enabled = false;
-        return;
-      }
-      if (const auto* sl = std::as_const(scene.world()).get<SssLocalComp>(e); sl && sl->curve.enabled) {
-        m.localSss.enabled = true;
-        m.localSss.shadow = {sl->curve.shadow.x, sl->curve.shadow.y, sl->curve.shadow.z};
-        m.localSss.neutral = {sl->curve.neutral.x, sl->curve.neutral.y, sl->curve.neutral.z};
-        m.localSss.highlight = {sl->curve.highlight.x, sl->curve.highlight.y, sl->curve.highlight.z};
-        m.localSss.wrap = sl->curve.wrap;
-        m.localSss.strength = sl->curve.strength;
-      } else if (!sssCurve.enabled || sssCurve.strength <= 0.001f) {
-        m.localSss.enabled = true;
-        m.localSss.shadow = {sssCurve.shadow.x, sssCurve.shadow.y, sssCurve.shadow.z};
-        m.localSss.neutral = {sssCurve.neutral.x, sssCurve.neutral.y, sssCurve.neutral.z};
-        m.localSss.highlight = {sssCurve.highlight.x, sssCurve.highlight.y, sssCurve.highlight.z};
-        m.localSss.wrap = sssCurve.wrap;
-        m.localSss.strength = (sssCurve.strength > 0.001f) ? sssCurve.strength : 1.f;
-      } else {
-        m.localSss.enabled = false;
-      }
+      applyLocalSssToMaterial(e, mr, m);
     };
     auto material = [&](tool::Entity e, const MeshRenderer& mr) {
       tool::Material m = materialFor(e, mr, memo, highlight);
@@ -3112,6 +3213,7 @@ private:
       gpu.setPersistentTime(static_cast<float>(gpuMotionTime_));
       gpuMotionLive_ = gpu.persistentReady() && !gpuMotionBuildFailed_;
     } else gpuMotionLive_ = false;
+    rebuildSssProfileTable();
     // Entity Manager (EM2): em Vulkan/D3D12 ele e o dono das instancias opacas. Sincroniza so o que mudou (por versao, O(1) com cena parada),
     // e o GpuRenderer faz scatter, culling por frustum + tamanho + LOD em compute e draw indireto. A vista Scene com isolamento ativo desenha a
     // cena filtrada pela CPU (o EM tem todos os objetos). OpenGL, modo CPU, --gpu-motion e TOOL_EM=0 ficam no caminho da lista da CPU.
@@ -3516,6 +3618,36 @@ private:
                             {sssCurve.neutral.x, sssCurve.neutral.y, sssCurve.neutral.z},
                             {sssCurve.highlight.x, sssCurve.highlight.y, sssCurve.highlight.z},
                             sssCurve.wrap, sssCurve.strength);
+        bool anyVisiblePhysicalSss = false;
+        if (anyPhysicalSss_) {
+          const auto& cw2 = std::as_const(scene.world());
+          for (const tool::Entity pe : physicalSssEntities_) {
+            if (!cw2.alive(pe) || cw2.has<Inactive>(pe) || cw2.dormantAt(pe.index) || hiddenInView(pe)) continue;
+            const MeshRenderer* pmr = cw2.get<MeshRenderer>(pe);
+            const SssLocalComp* psl = cw2.get<SssLocalComp>(pe);
+            if (!pmr || !pmr->sspEnabled || !psl) continue;
+            anyVisiblePhysicalSss = true;
+            const tool::Vec3 sc{psl->curve.scatterColor[0], psl->curve.scatterColor[1], psl->curve.scatterColor[2]};
+            const float rad = psl->curve.radius;
+            const tool::Mat4 wm = drawMat(pe);
+            const auto* fx = cw2.get<MeshImportFix>(pe);
+            const bool dbl = pmr->doubleSided || (fx && (fx->flip[0] * fx->flip[1] * fx->flip[2] < 0.f));
+            if (pmr->shape == 3 && pmr->node >= 0) {
+              const auto* lm = lib.model(pmr->modelPath());
+              if (lm && static_cast<size_t>(pmr->node) < lm->data.nodes.size()) {
+                for (int pi : lm->data.nodes[static_cast<size_t>(pmr->node)].parts) {
+                  if (pi < 0 || static_cast<size_t>(pi) >= lm->data.parts.size()) continue;
+                  const tool::Mesh& m = pickMesh(lm->data.parts[static_cast<size_t>(pi)].meshRef(), pe, cam);
+                  if (!skipCulled(pe, m, *pmr)) gpu.drawSssMask(m, wm, sc, rad, dbl);
+                }
+              }
+            } else if (const tool::Mesh* base = lodMeshOf(pe, *pmr, cam)) {
+              const tool::Mesh& m = pickMesh(*base, pe, cam);
+              if (!skipCulled(pe, m, *pmr)) gpu.drawSssMask(m, wm, sc, rad, dbl);
+            }
+          }
+        }
+        gpu.setSssProfiles(sssProfileTable_.data(), sssProfileCount_, anyVisiblePhysicalSss);
         gpu.setFxaa(aaMode == 1);
         gpu.setTextureFilter(sceneInfo.render.textureFilter);
         // Pos-processamento na GPU: so se o ceu tambem ja foi desenhado la (o da CPU entra DEPOIS do pos-processamento no caminho da CPU).

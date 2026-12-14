@@ -995,7 +995,16 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
   if (auto* sl = w.get<SssLocalComp>(e)) {
     Json o = Json::object();
     auto v3 = [&](const sss::V3& v) { float a[3] = {v.x, v.y, v.z}; return ser::vec(a, 3); };
+    const int effMode = (sl->curve.mode != 0) ? std::clamp(sl->curve.mode, 0, 2) : (sl->curve.enabled ? 2 : 0);
     o.set("enabled", sl->curve.enabled);
+    o.set("mode", effMode);
+    o.set("preset", std::clamp(sl->curve.preset, 0, 4));
+    o.set("scatterColor", ser::vec(sl->curve.scatterColor, 3));
+    o.set("radius", static_cast<double>(sl->curve.radius));
+    o.set("transmission", static_cast<double>(sl->curve.transmission));
+    o.set("thickness", static_cast<double>(sl->curve.thickness));
+    o.set("distortion", static_cast<double>(sl->curve.distortion));
+    o.set("power", static_cast<double>(sl->curve.power));
     o.set("shadow", v3(sl->curve.shadow));
     o.set("neutral", v3(sl->curve.neutral));
     o.set("highlight", v3(sl->curve.highlight));
@@ -1259,6 +1268,22 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
     SssLocalComp sl;
     const auto& o = j["sssLocal"];
     sl.curve.enabled = ser::flag(o, "enabled", true);
+    if (o.has("mode") && o["mode"].isNumber()) {
+      sl.curve.mode = std::clamp(static_cast<int>(o["mode"].asNumber(0)), 0, 2);
+      sl.curve.enabled = (sl.curve.mode != 0);
+    } else {
+      sl.curve.mode = sl.curve.enabled ? 2 : 0;
+    }
+    sl.curve.preset = std::clamp(static_cast<int>(o["preset"].asNumber(0)), 0, 4);
+    if (o.has("scatterColor")) {
+      ser::readVec(o["scatterColor"], sl.curve.scatterColor, 3);
+      for (float& c : sl.curve.scatterColor) c = std::clamp(c, 0.f, 1.f);
+    }
+    sl.curve.radius = ser::clampNum(o, "radius", 0.012f, 0.0005f, 1.f);
+    sl.curve.transmission = ser::clampNum(o, "transmission", 0.35f, 0.f, 2.f);
+    sl.curve.thickness = ser::clampNum(o, "thickness", 0.5f, 0.01f, 5.f);
+    sl.curve.distortion = ser::clampNum(o, "distortion", 0.25f, 0.f, 1.f);
+    sl.curve.power = ser::clampNum(o, "power", 4.f, 1.f, 16.f);
     auto readV3 = [&](const char* k, sss::V3& dst) {
       float a[3] = {dst.x, dst.y, dst.z};
       ser::readVec(o[k], a, 3);

@@ -9,6 +9,7 @@
 // Desligado por padrao (sem custo quando inativo). O SSS matematico (difusao real) fica para depois.
 
 #include <algorithm>
+#include <cmath>
 
 namespace editor::sss {
 
@@ -18,15 +19,64 @@ struct V3 {
 inline V3 mix(V3 a, V3 b, float t) { return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t}; }
 inline V3 mul(V3 a, V3 b) { return {a.x * b.x, a.y * b.y, a.z * b.z}; }
 
-// Curva de tres tons. Os pontos ficam em t = 0 (sombra), t = 0.5 (neutro) e t = 1 (highlight).
+// Curva de tres tons (SSP) e parametros fisicos (Burley SSS).
 struct Curve {
-  bool enabled = false;          // ligado nas Configuracoes (efeito global) e no material (curva propria)
+  bool enabled = false;          // ligado nas Configuracoes (efeito global) e no material (perfil/curva propria)
+  int mode = 0;                  // 0 = Off, 1 = Physical (Burley SSS), 2 = Stylized (SSP)
+  int preset = 0;                // 0 = Skin, 1 = Wax, 2 = Marble, 3 = Foliage, 4 = Custom
+  float scatterColor[3] = {1.0f, 0.35f, 0.20f};
+  float radius = 0.012f;
+  float transmission = 0.35f;
+  float thickness = 0.5f;
+  float distortion = 0.25f;
+  float power = 4.0f;
   V3 shadow{0.25f, 0.18f, 0.35f};    // cor da sombra (roxo frio, como no subsurface estilizado)
   V3 neutral{0.7f, 0.6f, 0.55f};     // cor do meio-tom
   V3 highlight{1.f, 0.95f, 0.8f};    // cor do highlight (quente)
   float wrap = 0.3f;             // 0 = terminador seco; maior = a luz passa mais alem do terminador (0..1)
   float strength = 1.f;          // 0 = difuso comum, 1 = so a curva de tons (0..1)
 };
+
+inline void applyPhysicalPreset(Curve& c, int preset) {
+  c.preset = std::clamp(preset, 0, 4);
+  if (c.preset >= 0 && c.preset <= 3) {
+    switch (c.preset) {
+      case 0: // Skin
+        c.scatterColor[0] = 1.0f; c.scatterColor[1] = 0.35f; c.scatterColor[2] = 0.20f;
+        c.radius = 0.012f; c.transmission = 0.35f; c.thickness = 0.5f; c.distortion = 0.25f; c.power = 4.0f;
+        break;
+      case 1: // Wax
+        c.scatterColor[0] = 1.0f; c.scatterColor[1] = 0.82f; c.scatterColor[2] = 0.45f;
+        c.radius = 0.035f; c.transmission = 0.65f; c.thickness = 0.35f; c.distortion = 0.35f; c.power = 3.0f;
+        break;
+      case 2: // Marble
+        c.scatterColor[0] = 0.85f; c.scatterColor[1] = 0.90f; c.scatterColor[2] = 0.95f;
+        c.radius = 0.025f; c.transmission = 0.25f; c.thickness = 0.8f; c.distortion = 0.20f; c.power = 5.0f;
+        break;
+      case 3: // Foliage
+        c.scatterColor[0] = 0.45f; c.scatterColor[1] = 0.95f; c.scatterColor[2] = 0.20f;
+        c.radius = 0.018f; c.transmission = 1.10f; c.thickness = 0.15f; c.distortion = 0.50f; c.power = 2.5f;
+        break;
+    }
+  }
+  c.enabled = (c.mode != 0);
+}
+
+inline bool matchesPhysicalPreset(const Curve& c, int preset) {
+  if (preset < 0 || preset > 3) return false;
+  Curve ref;
+  ref.mode = c.mode;
+  applyPhysicalPreset(ref, preset);
+  constexpr float kEps = 1e-4f;
+  return std::fabs(c.scatterColor[0] - ref.scatterColor[0]) < kEps &&
+         std::fabs(c.scatterColor[1] - ref.scatterColor[1]) < kEps &&
+         std::fabs(c.scatterColor[2] - ref.scatterColor[2]) < kEps &&
+         std::fabs(c.radius - ref.radius) < kEps &&
+         std::fabs(c.transmission - ref.transmission) < kEps &&
+         std::fabs(c.thickness - ref.thickness) < kEps &&
+         std::fabs(c.distortion - ref.distortion) < kEps &&
+         std::fabs(c.power - ref.power) < kEps;
+}
 
 // Embrulho da luz difusa: N.L de -1..1 vira 0..1 com a faixa de passagem `wrap`. wrap 0 = max(N.L, 0) (faixa 0..1).
 inline float wrapDiffuse(float ndotl, float wrap) {

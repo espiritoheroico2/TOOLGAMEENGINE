@@ -155,6 +155,7 @@ inline void Editor::emSyncScene() {
   using Clock = std::chrono::steady_clock;
   const auto t0 = Clock::now();
   const tool::World& cw = std::as_const(scene.world());
+  rebuildSssProfileTable();
   // O cache de matrizes mundiais precisa estar valido e ativo (renderScene ja o prepara; o autoteste chama direto).
   const bool cacheWasActive = renderWorldMatCacheActive_;
   renderWorldMatCacheActive_ = true;
@@ -174,8 +175,8 @@ inline void Editor::emSyncScene() {
   }
   const std::array<std::uint64_t, 12> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<RenderLayerComp>() * 1099511628211ull) ^ (cw.epochOf<PlanarMirrorComp>() * 0x9E3779B97F4A7C15ull) ^ (cw.epochOf<MeshImportFix>() * 0xBF58476D1CE4E5B9ull) ^ (cw.epochOf<SssLocalComp>() * 0xD6E8FEB86659FD93ull), cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<Inactive>(),
                                              (static_cast<std::uint64_t>(selected.index) << 32) | selected.generation, lib.serial(), materials.serial(),
-                                             meshSig ^ (static_cast<std::uint64_t>(lib.meshCount()) << 48), projSettings.renderLayers.reflectionSignature() ^ (sssCurve.enabled ? 0xA0761D6478BD642Full : 0ull), cw.storageCount<Transform>(), cw.epochOf<VoxelChunk>()};
-  if (emKeyValid_ && key == emKey_) { syncGrassToEm(); return; }   // cena parada: custo O(1)
+                                             meshSig ^ (static_cast<std::uint64_t>(lib.meshCount()) << 48), projSettings.renderLayers.reflectionSignature() ^ sssTableSig_, cw.storageCount<Transform>(), cw.epochOf<VoxelChunk>()};
+  if (emKeyValid_ && key == emKey_ && !(emStaticDirty_ && !emDeferStaticBatch)) { syncGrassToEm(); return; }   // cena parada: custo O(1)
   // Os ponteiros de malha/textura guardados nos proxies ficam velhos se um asset saiu do cache ou uma malha interna mudou: recomeca limpo.
   const bool assetsChanged = emKeyValid_ && (key[6] != emKey_[6] || key[8] != emKey_[8]);
   if (assetsChanged) {
@@ -259,9 +260,13 @@ inline void Editor::emSyncScene() {
     std::uint64_t h = em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ layerSig(tool::Entity{i, gen});
     if (cw.hasByIndex<PlanarMirrorComp>(i)) h ^= 0x517CC1B727220A95ull;
     if (const auto* fx = cw.getByIndex<MeshImportFix>(i)) h ^= em_detail::hashBytes(fx, sizeof(MeshImportFix)) * 0x9E3779B97F4A7C15ull;
-    const SssLocalComp* sl = cw.getByIndex<SssLocalComp>(i);
-    const bool hasLocalSss = mr.sspEnabled && (!sssCurve.enabled || (sl && sl->curve.enabled));
-    if (hasLocalSss) h ^= 0x3C6EF372FE94F82Bull;
+    tool::Material::LocalSss ls{};
+    if (fillLocalSss(tool::Entity{i, gen}, mr, ls)) {
+      const tool::SssProfileGPU gp = ls.toGpu();
+      h ^= em_detail::hashBytes(&gp, sizeof(gp)) * 0x3C6EF372FE94F82Bull;
+      const tool::u8 slot = (i < sssSlotByEntity_.size()) ? sssSlotByEntity_[i] : 0u;
+      h ^= static_cast<std::uint64_t>(slot) * 0x94D049BB133111EBull;
+    }
     return h;
   };
   const auto classify = [&](std::uint32_t i, const MeshRenderer& mr, bool mrCheck, std::vector<Work>& out) {
@@ -384,11 +389,9 @@ inline void Editor::emSyncScene() {
     tool::Material mat;
     tool::render::EmMeshId meshId = tool::render::kEmNone;
     extraSpecs.clear();
-    const SssLocalComp* sl = cw.getByIndex<SssLocalComp>(i);
-    const bool hasLocalSss = mr.sspEnabled && (!sssCurve.enabled || (sl && sl->curve.enabled));
     if (cw.has<Inactive>(e)) state = 3;                              // inativo: nem o EM nem a CPU desenham
-    // Selecionado, espelho planar ou SSP local isolado: a CPU desenha.
-    else if (e == selected || cw.hasByIndex<PlanarMirrorComp>(i) || hasLocalSss) state = 2;
+    // Selecionado ou espelho planar: a CPU desenha. Objetos com SSS/SSP local permanecem GPU-driven no EntityManager!
+    else if (e == selected || cw.hasByIndex<PlanarMirrorComp>(i)) state = 2;
     else if (mr.shape == 3 && mr.node >= 0) {
       // No de modelo 3D importado (1 ou N materiais/submeshes do Blender): envia TODOS os submeshes opacos direto ao EntityManager GPU!
       const auto* lm = lib.model(mr.modelPath());
@@ -405,6 +408,7 @@ inline void Editor::emSyncScene() {
             pm.opacity = std::min(pm.opacity, mr.opacity);
             applyFog(pm, mr);
             pm.sspEnabled = mr.sspEnabled;   // flags por objeto (bit 21 do texInfo.z) nas partes de modelo
+            applyLocalSssToMaterial(e, mr, pm);
             if (oddFlip) pm.doubleSided = true;   // espelho impar inverte o winding: evita backface culling invertido
             if (np.size() == 1) {
               if (mr.textureId != 0) pm.albedoMap = lib.texture(mr.texturePath());
@@ -421,6 +425,7 @@ inline void Editor::emSyncScene() {
       }
     } else if (const tool::Mesh* mesh = meshOf(mr)) {
       mat = materialFor(e, mr, memo, false);
+      applyLocalSssToMaterial(e, mr, mat);
       if (oddFlip) mat.doubleSided = true;
       const tool::Vec3 em3 = mat.emissive;
       const bool emissive = em3.x > 0.f || em3.y > 0.f || em3.z > 0.f;
@@ -499,6 +504,9 @@ inline void Editor::emSyncScene() {
 
   // ---- Spatial Static Batching (celula 16m): funde nos estaticos (shape=3, node>=0) com count==1 em lotes GPU ----
   if (staticBatchDirty) {
+    if (emDeferStaticBatch && !first && !assetsChanged) {
+      emStaticDirty_ = true;
+    } else {
     for (auto& b : emStaticBatches_) {
       if (!b.h.isNull() && emr.remove(b.h)) ++emSync_.removed;
       if (b.meshId != tool::render::kEmNone) emr.releaseMesh(b.meshId);
@@ -649,6 +657,7 @@ inline void Editor::emSyncScene() {
     }
     emr.compactGroups();
     emStaticDirty_ = false;
+    }
   }
   { const double ms = std::chrono::duration<double, std::milli>(Clock::now() - tApply0).count(); emSync_.applyMs += ms; if (!mrDirty) emSync_.cleanApplyMs += ms; }
 

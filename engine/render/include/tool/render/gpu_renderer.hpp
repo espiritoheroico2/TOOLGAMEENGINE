@@ -100,6 +100,9 @@ struct ShadowInstanceGPU { Mat4 world; };
 // Instancia do prepasso (80 B): matriz de mundo + (metalico, rugosidade, -, -), lido por prepass.hlsl para gravar o material no GBuf.
 struct PrepassInstanceGPU { Mat4 world; f32 mat[4]; };
 struct BloomCB { f32 srcSize[2]; f32 haloSize[2]; f32 dir[2]; f32 threshold, strength; };
+struct SssSeparableCB { Mat4 viewProj; f32 screenInfo[4]; f32 blurDir[4]; };
+struct SssMaskInstGPU { Mat4 world; f32 scatterRadius[4]; };
+static_assert(sizeof(SssSeparableCB) == 96 && sizeof(SssMaskInstGPU) == 80, "layout do SSS separavel");
 // Culling GPU (frustum_cull.hlsl): planos do frustum e descritor de lote (32 B, igual a CullBatch do HLSL).
 struct CullCB { f32 planes[6][4]; };
 struct CullBatchGPU { u32 first, count, indexCount, argsIndex; f32 sphere[4]; };
@@ -251,7 +254,7 @@ inline const std::vector<rhi::ImmutableSampler>& pbrImmutableSamplers() {
 inline f32 packMaterialExtra(f32 normalStrength, f32 alphaCutoff) { return render::packMaterialExtra(normalStrength, alphaCutoff); }   // fonte unica em entity_manager.hpp
 inline f32 packShadowAndSss(bool receiveShadow, u8 sssProfileIdx = 0u) { return render::packShadowAndSss(receiveShadow, sssProfileIdx); }
 inline const std::vector<std::string>& pbrStorageNames() {
-  static const std::vector<std::string> n = {"PointLightsBuffer", "SpotLightsBuffer", "LightGrid", "LightIndexList", "Instances"};
+  static const std::vector<std::string> n = {"PointLightsBuffer", "SpotLightsBuffer", "LightGrid", "LightIndexList", "Instances", "SssProfiles"};
   return n;
 }
 
@@ -622,6 +625,42 @@ public:
       if (!ssrReady_) debug().report("TOOL-W150", Severity::Warning, "SSR indisponivel (ssr.hlsl nao carregou ou o pipeline falhou); reflexo desligado");
     }
 
+    // SSS separavel em espaco de tela (sss_separable.hlsl) + tabela de perfis SssProfiles (t22).
+    sssReady_ = false;
+    sssProfilesCpu_.fill(SssProfileGPU{});
+    sssProfilesBuf_ = dev.createBuffer({64u * sizeof(SssProfileGPU), rhi::BufferUsage::Storage, true, static_cast<u32>(sizeof(SssProfileGPU))}, nullptr);
+    if (!sssProfilesBuf_.isNull()) dev.updateBuffer(sssProfilesBuf_, sssProfilesCpu_.data(), sssProfilesCpu_.size() * sizeof(SssProfileGPU));
+    if (!gl) {
+      std::string sssSrc;
+      if (loadHlsl(hlslDir, "sss_separable.hlsl", sssSrc)) {
+        rhi::ShaderDesc mvs; mvs.stage = rhi::ShaderStage::Vertex; mvs.entry = "MaskVS"; mvs.name = "sss_mask.vs"; mvs.source = sssSrc;
+        rhi::ShaderDesc mps = mvs; mps.stage = rhi::ShaderStage::Pixel; mps.entry = "MaskPS"; mps.name = "sss_mask.ps";
+        rhi::ShaderDesc bvs = mvs; bvs.entry = "BlurVS"; bvs.name = "sss_blur.vs";
+        rhi::ShaderDesc bhps = mps; bhps.entry = "BlurH_PS"; bhps.name = "sss_blur_h.ps";
+        rhi::ShaderDesc bvps = mps; bvps.entry = "BlurV_PS"; bvps.name = "sss_blur_v.ps";
+        sssMaskVs_ = mk(mvs); sssMaskPs_ = mk(mps);
+        sssBlurVs_ = mk(bvs); sssBlurHPs_ = mk(bhps); sssBlurVPs_ = mk(bvps);
+        rhi::PipelineDesc mp; mp.vs = sssMaskVs_; mp.ps = sssMaskPs_; mp.name = "sss_mask";
+        mp.depthReverse = reversedZ_; mp.depthTest = true; mp.depthWrite = false;
+        mp.layout = {{3, 0}, {3, 12}, {2, 24}}; mp.vertexStride = 32; mp.instanceIndexSlot = true;
+        mp.uniformNames = {"SssCB"}; mp.storageNames = {"SssMaskInstances"};
+        mp.color = rhi::Format::RGBA16F; mp.cull = rhi::CullMode::Back;
+        sssMaskPipe_ = dev.createPipeline(mp);
+        rhi::PipelineDesc mpd = mp; mpd.name = "sss_mask_ds"; mpd.cull = rhi::CullMode::None;
+        sssMaskPipeDs_ = dev.createPipeline(mpd);
+        rhi::PipelineDesc bp; bp.vs = sssBlurVs_; bp.ps = sssBlurHPs_; bp.name = "sss_blur_h";
+        bp.depth = rhi::Format::None; bp.cull = rhi::CullMode::None;
+        bp.layout = {{3, 0}}; bp.vertexStride = 12;
+        bp.uniformNames = {"SssCB"}; bp.textureNames = {"SssMask", "GBuf", "Src"};
+        bp.color = rhi::Format::RGBA16F;
+        sssBlurHPipe_ = dev.createPipeline(bp);
+        rhi::PipelineDesc bvp = bp; bvp.ps = sssBlurVPs_; bvp.name = "sss_blur_v"; bvp.color = colorFmt_;
+        sssBlurVPipe_ = dev.createPipeline(bvp);
+        sssCb_ = dev.createBuffer({sizeof(SssSeparableCB), rhi::BufferUsage::Uniform, true}, nullptr);
+        sssReady_ = !sssMaskPipe_.isNull() && !sssBlurHPipe_.isNull() && !sssBlurVPipe_.isNull() && !sssCb_.isNull();
+      }
+    }
+
     // Vetores de movimento (motion.hlsl): passe de camera em tela cheia + passe dos objetos em movimento do EM. So os pipelines; o
     // alvo RG16F e criado quando setMotionVectorsWanted(true) (sem consumidor nada e criado nem desenhado).
     mvReady_ = false; mvObjReady_ = false;
@@ -880,7 +919,7 @@ public:
     }
 
     pointCb_ = dev.createBuffer({sizeof(PointShadowGPU), rhi::BufferUsage::Uniform, true}, nullptr);
-    if (prePipe_.isNull() || ssaoPipe_.isNull() || blurPipe_.isNull() || pointClearPipe_.isNull() || fsVb_.isNull() || fsIb_.isNull() || ssaoCb_.isNull() || pipe_.isNull() || transPipe_.isNull() || shPipe_.isNull() || ptPipe_.isNull() || frameCb_.isNull() || objCb_.isNull() || shCb_.isNull() || csmCb_.isNull() || iblCb_.isNull() || pointCb_.isNull()) { release(); return false; }
+    if (prePipe_.isNull() || ssaoPipe_.isNull() || blurPipe_.isNull() || pointClearPipe_.isNull() || fsVb_.isNull() || fsIb_.isNull() || ssaoCb_.isNull() || pipe_.isNull() || transPipe_.isNull() || shPipe_.isNull() || ptPipe_.isNull() || frameCb_.isNull() || objCb_.isNull() || shCb_.isNull() || csmCb_.isNull() || iblCb_.isNull() || pointCb_.isNull() || sssProfilesBuf_.isNull()) { release(); return false; }
     ensureShadowTargets(1024);
     ensurePointTargets(64);
     resize(w, h);
@@ -918,6 +957,7 @@ public:
     it->second.lastUse = frame_;
     color_ = it->second.color; depth_ = it->second.depth; gbuf_ = it->second.gbuf; aoRaw_ = it->second.aoRaw; ao_ = it->second.ao;
     bloomA_ = it->second.bloomA; bloomB_ = it->second.bloomB; outFull_ = it->second.out; glow_ = it->second.glow; ssr_ = it->second.ssr;
+    sssMask_ = it->second.sssMask; sssTmp_ = it->second.sssTmp;
     for (auto i = targets_.begin(); i != targets_.end();) {
       const u64 age = frame_ - i->second.lastUse;
       // Os 2 ultimos tamanhos ficam (Scene e Game): recriar os alvos a cada troca de aba custava 17 a 29 ms.
@@ -1525,12 +1565,18 @@ public:
     // Chave dos draws da CPU so com consumidor de velocidade (rtTemporalWanted vem do quadro anterior: setLighting roda depois de begin).
     mvKeyOn_ = (mvWanted_ || fsr4Use_ || rtTemporalWanted()) && mvReady_ && !cam.ortho;
     mvKey_ = 0; mvKeyOrd_ = 0;
-    draws_.clear(); tdraws_.clear(); pdraws_.clear(); mirrors_.clear(); shadowOn_ = false; shadowSkip_ = false; open_ = true;
+    draws_.clear(); tdraws_.clear(); pdraws_.clear(); mirrors_.clear(); sssMaskDraws_.clear(); anyPhysicalSss_ = false; shadowOn_ = false; shadowSkip_ = false; open_ = true;
     skyWanted_ = false;   // o skybox vale por quadro (drawSkybox)
     stats_ = {};
     stats_.valid = true;
     if ((frame_ & 63) == 0) for (auto it = meshes_.begin(); it != meshes_.end();) {
-      if (frame_ - it->second.lastUse > 1800) { freeMesh(it->second); it = meshes_.erase(it); emAccelValid_ = false; } else ++it;
+      if (frame_ - it->second.lastUse > 1800) {
+        if (emAccelValid_ && std::find(emAccelMeshes_.begin(), emAccelMeshes_.end(), it->first) != emAccelMeshes_.end()) {
+          emAccelValid_ = false;
+        }
+        freeMesh(it->second);
+        it = meshes_.erase(it);
+      } else ++it;
     }
   }
 
@@ -1568,6 +1614,14 @@ public:
     GpuMesh& g = upload(m);
     if (g.index.isNull()) return;
     addDraw(makeDraw(&g, world, mat));
+  }
+
+  // Registra uma malha para o passe de mascara do SSS fisico (Burley separavel em espaco de tela).
+  void drawSssMask(const Mesh& m, const Mat4& world, Vec3 scatterColor, f32 radius, bool doubleSided = false) {
+    if (!open_ || m.idx.empty()) return;
+    GpuMesh& g = upload(m);
+    if (g.index.isNull()) return;
+    sssMaskDraws_.push_back({&g, world, scatterColor, radius, doubleSided});
   }
 
   // Espelho planar (docs/planos/54): desenha o objeto como draw() e, se `s.on`, marca a superficie plana para receber a
@@ -1901,6 +1955,8 @@ public:
       return !render::sphereInFrustum(cameraFrustum, worldBounds);
     }), tdraws_.end());
 
+    prepareSssFrame(cameraFrustum);
+
     if (!ensureBuffer(instBuf_, instCap_, std::max(renderQueues_.opaque.size(), tdraws_.size()), sizeof(InstanceGPU))) {
       lastError_ = "storage buffer de instancias indisponivel";
       releaseImports();
@@ -1997,6 +2053,7 @@ public:
         renderQueues_.prepass.size(),
         renderQueues_.emissive.size(),
         tdraws_.size(),
+        sssMaskDraws_.size(),
         shadowInstances_.size(),
         static_cast<size_t>(persistReady_ ? persistCount_ : 0u),
         static_cast<size_t>(emFrame_ && em_ ? em_->visibleCapacity() : 0u),
@@ -2179,7 +2236,8 @@ public:
     const bool sunVisWanted = sunVisActive_;
     const bool rtScreenWanted = rtViewActive_ && anyScreenRtEffect && (useHybrid || useDxr || useLp) && !rtLightsBuf_.isNull() && !cam_.ortho && !gbuf_.isNull() && !ssr_.isNull();
     softReady_ = false;
-    if (ssaoOn_ || softWanted || ssrOn_ || sunVisWanted || rtScreenWanted || volOn_ || mvOn_ || giOn_) {   // o SSR, o RT, a luz volumetrica e a velocidade tambem precisam do GBuf deste quadro
+    const bool sssWanted = anyPhysicalSss_ && !sssMaskDraws_.empty() && sssReady_ && !gbuf_.isNull();
+    if (ssaoOn_ || softWanted || ssrOn_ || sunVisWanted || rtScreenWanted || volOn_ || mvOn_ || giOn_ || sssWanted) {   // o SSR, o RT, o SSS, a luz volumetrica e a velocidade tambem precisam do GBuf deste quadro
       planQueuedBatches(renderQueues_.prepass, prepassItemsScratch_, prepassPlan_, [&](u32 index) {
         return BatchItem{reinterpret_cast<u64>(draws_[index].mesh), 0u};
       }, 4096);
@@ -2278,6 +2336,7 @@ public:
       c->setStorage(1, imp_.spots);
       c->setStorage(2, imp_.cells);
       c->setStorage(3, imp_.indices);
+      c->setStorage(5, sssProfilesBuf_);
       for (u32 k = 0; k < 4; ++k) c->setTexture(1 + k, shColor_[k < shadowCount_ ? k : 0]);
       for (u32 i = 0; i < 4; ++i) c->setTexture(5 + i, pointStrip_[i < pointCount_ ? i : 0]);
       c->setTexture(9, ao_);
@@ -2291,7 +2350,7 @@ public:
     planQueuedBatches(renderQueues_.opaque, opaqueItemsScratch_, opaquePlan_, [&](u32 index) {
       const Draw& d = draws_[index];
       const u64 meshId = reinterpret_cast<u64>(d.mesh);
-      return BatchItem{meshId, textureKey(d) ^ (localSssKey(d.mat.localSss) * 0x9e3779b97f4a7c15ull)};
+      return BatchItem{meshId, textureKey(d)};
     }, 4096);
 
     // Empacotamento paralelo das instancias opacas no SSBO
@@ -2300,8 +2359,9 @@ public:
     if (opaqueCount > 0) {
       tool::parallelFor(opaqueCount, 256, [&](size_t b, size_t e) {
         for (size_t i = b; i < e; ++i) {
-          const Draw& d = draws_[renderQueues_.opaque[opaquePlan_.order[i]]];
-          instCpu_[i] = makeInstanceGPU(d, 1.f);
+          const u32 drawIdx = renderQueues_.opaque[opaquePlan_.order[i]];
+          const Draw& d = draws_[drawIdx];
+          instCpu_[i] = makeInstanceGPU(d, 1.f, drawSssSlots_[drawIdx]);
         }
       });
       if (!ensureBuffer(instBuf_, instCap_, instCpu_.size(), sizeof(InstanceGPU))) {
@@ -2341,7 +2401,6 @@ public:
 
     u32 batchIndex = 0;
     rhi::PipelineId curPipe = pipe_;   // pipeline ligado agora (pipe_ ou a variante dupla face)
-    u64 activeLocalSssKey = 0;
     for (const InstanceBatch& b : opaquePlan_.batches) {
       const Draw& d = draws_[renderQueues_.opaque[opaquePlan_.order[b.first]]];
       // Dupla face: troca para o pipeline sem cull (rebind da cena) quando o lote pede; volta ao normal no lote seguinte.
@@ -2352,16 +2411,6 @@ public:
           bindScene(cl_.get(), curPipe);
           cl_->setStorage(4, gpuCullFrame_ ? drawCompact_ : instBuf_);
         }
-      }
-      const u64 wantSssKey = localSssKey(d.mat.localSss);
-      if (wantSssKey != activeLocalSssKey) {
-        if (wantSssKey == 0) {
-          dev_->updateBuffer(frameCb_, &fc, sizeof fc);
-        } else {
-          const FrameCB localFc = applyLocalSssFrameCb(fc, d.mat.localSss);
-          dev_->updateBuffer(frameCb_, &localFc, sizeof localFc);
-        }
-        activeLocalSssKey = wantSssKey;
       }
       bindMaterialTextures(*cl_, d.tex, d.ntex, d.mat.textureNearest);
       cl_->setVertexBuffer(d.mesh->vertex); cl_->setIndexBuffer(d.mesh->index);
@@ -2375,7 +2424,6 @@ public:
       }
       ++batchIndex;
     }
-    if (activeLocalSssKey != 0) dev_->updateBuffer(frameCb_, &fc, sizeof fc);
     // Cena persistente: um draw indireto por lote (instanceCount vem do compute); sem nenhum Draw montado na CPU.
     if (persistFrame_) {
       bindScene(cl_.get(), pipe_);
@@ -2403,7 +2451,7 @@ public:
         if (sweep == 1 && !emHasDs_) break;
         bindScene(cl_.get(), sweep ? pipeEmDs_ : pipeEm_);
         cl_->setStorage(4, scene_.instances());
-        cl_->setStorage(5, emDrawVis_);
+        cl_->setStorage(6, emDrawVis_);
         recordEmDraws(*cl_, render::RenderPassId::Opaque, true, sweep, emDrawArgs_, emCull_.frustum ? &cameraFrustum : nullptr, false);
       }
     }
@@ -2477,13 +2525,14 @@ public:
       transparentItemsScratch_.reserve(tdraws_.size());
       for (const Draw& d : tdraws_) {
         const u64 meshId = reinterpret_cast<u64>(d.mesh);
-        transparentItemsScratch_.push_back({meshId, textureKey(d) ^ (localSssKey(d.mat.localSss) * 0x9e3779b97f4a7c15ull)});
+        transparentItemsScratch_.push_back({meshId, textureKey(d)});
       }
       planAdjacentInstanceBatches(transparentItemsScratch_, transparentPlan_, 4096);
       transCpu_.resize(transparentPlan_.order.size());
       for (size_t i = 0; i < transparentPlan_.order.size(); ++i) {
-        const Draw& d = tdraws_[transparentPlan_.order[i]];
-        transCpu_[i] = makeInstanceGPU(d, d.mat.opacity);
+        const u32 tIdx = transparentPlan_.order[i];
+        const Draw& d = tdraws_[tIdx];
+        transCpu_[i] = makeInstanceGPU(d, d.mat.opacity, tdrawSssSlots_[tIdx]);
       }
       if (!transCpu_.empty()) {
         if (!ensureBuffer(transInstBuf_, transInstCap_, transCpu_.size(), sizeof(InstanceGPU))) {
@@ -2499,7 +2548,6 @@ public:
       bindScene(tl.get(), transPipe_);
       if (!transCpu_.empty()) tl->setStorage(4, transInstBuf_);
       rhi::PipelineId curTrans = transPipe_;
-      u64 activeTransSssKey = 0;
       for (const InstanceBatch& b : transparentPlan_.batches) {
         const Draw& d = tdraws_[transparentPlan_.order[b.first]];
         {   // dupla face: pipeline transparente sem cull (rebind da cena quando o lote muda)
@@ -2510,16 +2558,6 @@ public:
             if (!transCpu_.empty()) tl->setStorage(4, transInstBuf_);
           }
         }
-        const u64 wantSssKey = localSssKey(d.mat.localSss);
-        if (wantSssKey != activeTransSssKey) {
-          if (wantSssKey == 0) {
-            dev_->updateBuffer(frameCb_, &fc, sizeof fc);
-          } else {
-            const FrameCB localFc = applyLocalSssFrameCb(fc, d.mat.localSss);
-            dev_->updateBuffer(frameCb_, &localFc, sizeof localFc);
-          }
-          activeTransSssKey = wantSssKey;
-        }
         bindMaterialTextures(*tl, d.tex, d.ntex, d.mat.textureNearest);
         tl->setVertexBuffer(d.mesh->vertex);
         tl->setIndexBuffer(d.mesh->index);
@@ -2527,7 +2565,12 @@ public:
         recordDraw(*tl, render::RenderPassId::Transparent, d.mesh->count, b.count, b.first);
       }
       tl->end(); dev_->submit(*tl);
-      if (activeTransSssKey != 0) dev_->updateBuffer(frameCb_, &fc, sizeof fc);
+    }
+
+    // SSS fisico separavel em espaco de tela (Burley): mascara apenas malhas modo 1 e suaviza color_ antes de RT/SSR/particulas/bloom.
+    if (sssWanted && softReady_) {
+      GpuZoneScope gpuZone(dev_, "sss");
+      runSssSeparable(view, proj);
     }
 
     // Passe de particulas: depois do opaco e do transparente, antes do bloom (o brilho das particulas entra no halo).
@@ -2631,6 +2674,16 @@ public:
     sssNeutral_[0] = neutral.x; sssNeutral_[1] = neutral.y; sssNeutral_[2] = neutral.z; sssNeutral_[3] = std::clamp(strength, 0.f, 1.f);
     sssHighlight_[0] = highlight.x; sssHighlight_[1] = highlight.y; sssHighlight_[2] = highlight.z; sssHighlight_[3] = enabled ? 1.f : 0.f;
   }
+  void setSssProfiles(const SssProfileGPU* profiles, u32 count, bool anyPhysicalSss) {
+    sssProfilesCpu_.fill(SssProfileGPU{});
+    const u32 n = profiles ? std::min(count, 64u) : 0u;
+    if (n > 0) std::memcpy(sssProfilesCpu_.data(), profiles, static_cast<size_t>(n) * sizeof(SssProfileGPU));
+    sssCallerCount_ = n;
+    sssCallerAnyPhysical_ = anyPhysicalSss;
+    sssCallerSet_ = true;
+    sssProfilesDirty_ = true;
+  }
+  bool sssAvailable() const { return sssReady_; }
   bool reversedZ() const { return reversedZ_; }
 
   // Escopo 06: pre-processamento em segundo plano (worker thread) + hot-reload atomico de pbr.hlsl / surface_common.hlsl.
@@ -2901,35 +2954,165 @@ private:
     auto pack = [](const rhi::TextureId& t) -> u64 { return t.isNull() ? 0u : (static_cast<u64>(t.generation & 0x7FFFu) << 16) | (t.index & 0xFFFFu); };
     return (static_cast<u64>(d.mat.textureNearest ? 1u : 0u) << 63) | (pack(d.tex) << 32) | (pack(d.ntex) << 1) | (d.mat.doubleSided ? 1u : 0u);
   }
-  static u64 localSssKey(const Material::LocalSss& s) {
-    if (!s.enabled) return 0ull;
-    u64 h = 14695981039346656037ull;
-    auto mixF = [&](f32 v) {
-      u32 u = 0;
-      std::memcpy(&u, &v, sizeof u);
-      h ^= u;
-      h *= 1099511628211ull;
-    };
-    mixF(s.shadow.x); mixF(s.shadow.y); mixF(s.shadow.z);
-    mixF(s.neutral.x); mixF(s.neutral.y); mixF(s.neutral.z);
-    mixF(s.highlight.x); mixF(s.highlight.y); mixF(s.highlight.z);
-    mixF(s.wrap); mixF(s.strength);
-    return h ? h : 1ull;
+  template <typename T, typename = void> struct HasSssMode : std::false_type {};
+  template <typename T> struct HasSssMode<T, std::void_t<decltype(std::declval<const T&>().mode)>> : std::true_type {};
+  template <typename T, typename = void> struct HasSssProfileIdx : std::false_type {};
+  template <typename T> struct HasSssProfileIdx<T, std::void_t<decltype(std::declval<const T&>().profileIdx)>> : std::true_type {};
+  template <typename T, typename = void> struct HasSssToGpu : std::false_type {};
+  template <typename T> struct HasSssToGpu<T, std::void_t<decltype(std::declval<const T&>().toGpu())>> : std::true_type {};
+
+  static u8 localSssMode(const Material::LocalSss& s) {
+    if constexpr (HasSssMode<Material::LocalSss>::value) {
+      if (s.mode != 0) return static_cast<u8>(std::clamp(s.mode, 0, 2));
+    }
+    return s.enabled ? 2u : 0u;
   }
-  static FrameCB applyLocalSssFrameCb(const FrameCB& base, const Material::LocalSss& s) {
-    FrameCB out = base;
-    out.sssShadow[0] = s.shadow.x; out.sssShadow[1] = s.shadow.y; out.sssShadow[2] = s.shadow.z;
-    out.sssShadow[3] = std::clamp(s.wrap, 0.f, 1.f);
-    out.sssNeutral[0] = s.neutral.x; out.sssNeutral[1] = s.neutral.y; out.sssNeutral[2] = s.neutral.z;
-    out.sssNeutral[3] = std::clamp(s.strength, 0.f, 1.f);
-    out.sssHighlight[0] = s.highlight.x; out.sssHighlight[1] = s.highlight.y; out.sssHighlight[2] = s.highlight.z;
-    out.sssHighlight[3] = 1.f;
-    return out;
+  static u8 localSssProfileIdx(const Material::LocalSss& s) {
+    if constexpr (HasSssProfileIdx<Material::LocalSss>::value) {
+      return s.profileIdx;
+    } else {
+      (void)s;
+      return 0u;
+    }
+  }
+  static SssProfileGPU localSssToGpu(const Material::LocalSss& s) {
+    const u8 m = localSssMode(s);
+    if (m == 0u) return SssProfileGPU{};
+    if constexpr (HasSssToGpu<Material::LocalSss>::value && HasSssMode<Material::LocalSss>::value) {
+      if (s.mode != 0) return s.toGpu();
+    }
+    SssProfileGPU g{};
+    g.p0[0] = 2.f;
+    g.p2[0] = s.shadow.x; g.p2[1] = s.shadow.y; g.p2[2] = s.shadow.z; g.p2[3] = std::clamp(s.wrap, 0.f, 1.f);
+    g.p3[0] = s.neutral.x; g.p3[1] = s.neutral.y; g.p3[2] = s.neutral.z; g.p3[3] = std::clamp(s.strength, 0.f, 1.f);
+    g.p4[0] = s.highlight.x; g.p4[1] = s.highlight.y; g.p4[2] = s.highlight.z; g.p4[3] = 0.f;
+    return g;
+  }
+  struct SssMaskDraw { const GpuMesh* mesh = nullptr; Mat4 world{}; Vec3 scatterColor{1.f, 0.35f, 0.2f}; f32 radius = 0.012f; bool doubleSided = false; };
+  void prepareSssFrame(const render::Frustum& cameraFrustum) {
+    frameSssProfiles_ = sssProfilesCpu_;
+    if (sssCallerCount_ == 0u) frameSssProfiles_[0] = SssProfileGPU{};
+    u32 nextSlot = std::max<u32>(1u, sssCallerCount_);
+    const u32 autoBase = nextSlot;
+    bool anyPhys = sssCallerAnyPhysical_ || !sssMaskDraws_.empty();
+    auto assignSlot = [&](const Material::LocalSss& s) -> u8 {
+      const u8 idx = localSssProfileIdx(s);
+      if (idx > 0u && idx < 64u) {
+        const SssProfileGPU& prof = frameSssProfiles_[idx];
+        if (prof.p0[0] > 0.5f && prof.p0[0] < 1.5f) anyPhys = true;
+        return idx;
+      }
+      if (localSssMode(s) == 0u) return 0u;
+      const SssProfileGPU g = localSssToGpu(s);
+      if (g.p0[0] > 0.5f && g.p0[0] < 1.5f) anyPhys = true;
+      for (u32 k = autoBase; k < nextSlot; ++k) {
+        if (std::memcmp(&frameSssProfiles_[k], &g, sizeof g) == 0) return static_cast<u8>(k);
+      }
+      if (nextSlot < 64u) {
+        frameSssProfiles_[nextSlot] = g;
+        return static_cast<u8>(nextSlot++);
+      }
+      return 0u;
+    };
+    drawSssSlots_.assign(draws_.size(), 0u);
+    for (size_t i = 0; i < draws_.size(); ++i) {
+      const Draw& d = draws_[i];
+      if (d.shadowOnly) continue;
+      const u8 slot = assignSlot(d.mat.localSss);
+      drawSssSlots_[i] = slot;
+      if (slot > 0u) {
+        const SssProfileGPU& prof = frameSssProfiles_[slot];
+        if (prof.p0[0] > 0.5f && prof.p0[0] < 1.5f) {
+          const render::SphereBounds wb = render::transformSphere(d.world.m, d.mesh->bounds);
+          if (render::sphereInFrustum(cameraFrustum, wb)) {
+            sssMaskDraws_.push_back({d.mesh, d.world, {prof.p1[0], prof.p1[1], prof.p1[2]}, prof.p0[1], d.mat.doubleSided});
+          }
+        }
+      }
+    }
+    tdrawSssSlots_.assign(tdraws_.size(), 0u);
+    for (size_t i = 0; i < tdraws_.size(); ++i) {
+      tdrawSssSlots_[i] = assignSlot(tdraws_[i].mat.localSss);
+    }
+    anyPhysicalSss_ = anyPhys || !sssMaskDraws_.empty();
+    if (!sssProfilesBuf_.isNull() && (nextSlot > autoBase || sssCallerSet_ || sssProfilesDirty_)) {
+      GpuZoneScope z(dev_, "upload");
+      dev_->updateBuffer(sssProfilesBuf_, frameSssProfiles_.data(), frameSssProfiles_.size() * sizeof(SssProfileGPU));
+      sssProfilesDirty_ = false;
+    }
+  }
+  void ensureSssTargets() {
+    if (!dev_) return;
+    const u64 key = (static_cast<u64>(w_) << 32) | h_;
+    auto it = targets_.find(key);
+    if (it == targets_.end()) return;
+    if (it->second.sssMask.isNull()) it->second.sssMask = dev_->createTexture({w_, h_, 1, rhi::Format::RGBA16F, true}, nullptr);
+    if (it->second.sssTmp.isNull()) it->second.sssTmp = dev_->createTexture({w_, h_, 1, rhi::Format::RGBA16F, true}, nullptr);
+    sssMask_ = it->second.sssMask;
+    sssTmp_ = it->second.sssTmp;
+  }
+  void runSssSeparable(const Mat4& view, const Mat4& proj) {
+    if (!sssReady_ || sssMaskDraws_.empty() || gbuf_.isNull()) return;
+    ensureSssTargets();
+    if (sssMask_.isNull() || sssTmp_.isNull()) return;
+    sssMaskInstCpu_.resize(sssMaskDraws_.size());
+    for (size_t i = 0; i < sssMaskDraws_.size(); ++i) {
+      const SssMaskDraw& d = sssMaskDraws_[i];
+      sssMaskInstCpu_[i].world = d.world;
+      sssMaskInstCpu_[i].scatterRadius[0] = std::max(d.scatterColor.x, 0.f);
+      sssMaskInstCpu_[i].scatterRadius[1] = std::max(d.scatterColor.y, 0.f);
+      sssMaskInstCpu_[i].scatterRadius[2] = std::max(d.scatterColor.z, 0.f);
+      sssMaskInstCpu_[i].scatterRadius[3] = std::max(d.radius, 0.f);
+    }
+    if (!ensureBuffer(sssMaskInstBuf_, sssMaskInstCap_, sssMaskInstCpu_.size(), sizeof(SssMaskInstGPU))) return;
+    dev_->updateBuffer(sssMaskInstBuf_, sssMaskInstCpu_.data(), sssMaskInstCpu_.size() * sizeof(SssMaskInstGPU));
+
+    SssSeparableCB cb{};
+    cb.viewProj = proj * view;
+    cb.screenInfo[0] = static_cast<f32>(w_);
+    cb.screenInfo[1] = static_cast<f32>(h_);
+    cb.screenInfo[2] = cam_.ortho
+      ? (static_cast<f32>(h_) / std::max(cam_.orthoHeight, 1e-3f))
+      : (0.5f * static_cast<f32>(h_) * proj.m[1][1]);
+    cb.screenInfo[3] = cam_.ortho ? 1.f : 0.f;
+    dev_->updateBuffer(sssCb_, &cb, sizeof cb);
+
+    {
+      auto c = dev_->beginCommands();
+      c->begin(sssMask_, depth_, 0.f, 0.f, 0.f, 0.f, rhi::kDepthLoad);
+      rhi::PipelineId cur = sssMaskPipe_;
+      c->setPipeline(cur);
+      c->setUniform(0, sssCb_);
+      c->setStorage(0, sssMaskInstBuf_);
+      for (size_t i = 0; i < sssMaskDraws_.size(); ++i) {
+        const SssMaskDraw& d = sssMaskDraws_[i];
+        const rhi::PipelineId want = (d.doubleSided && !sssMaskPipeDs_.isNull()) ? sssMaskPipeDs_ : sssMaskPipe_;
+        if (want != cur) {
+          cur = want;
+          c->setPipeline(cur);
+          c->setUniform(0, sssCb_);
+          c->setStorage(0, sssMaskInstBuf_);
+        }
+        c->setVertexBuffer(d.mesh->vertex);
+        c->setIndexBuffer(d.mesh->index);
+        if (!identityInstBuf_.isNull()) c->setInstanceBuffer(identityInstBuf_);
+        c->drawIndexed(d.mesh->count, 1, static_cast<u32>(i));
+      }
+      c->end(); dev_->submit(*c);
+    }
+
+    cb.blurDir[0] = 1.f; cb.blurDir[1] = 0.f;
+    dev_->updateBuffer(sssCb_, &cb, sizeof cb);
+    fullscreenPass(sssTmp_, sssBlurHPipe_, sssCb_, {sssMask_, gbuf_, color_});
+
+    cb.blurDir[0] = 0.f; cb.blurDir[1] = 1.f;
+    dev_->updateBuffer(sssCb_, &cb, sizeof cb);
+    fullscreenPass(color_, sssBlurVPipe_, sssCb_, {sssMask_, gbuf_, sssTmp_});
   }
   struct ShadowQueue { BatchPlan plan; std::vector<const Draw*> orderedDraws; size_t instanceBase = 0; };
   struct PointFaceSignature { u64 light = 0, casters = 0; bool operator==(const PointFaceSignature&) const = default; };
   struct PointFaceCache { PointFaceSignature signature{}; bool valid = false, targetResetPending = false, renderFailed = false; };
-  struct Target { rhi::TextureId color, depth, gbuf, aoRaw, ao, bloomA, bloomB, out, glow, ssr, motion, fsrDepth; u64 lastUse = 0; };   // motion: RG16F, so criado quando alguem pede velocidade
+  struct Target { rhi::TextureId color, depth, gbuf, aoRaw, ao, bloomA, bloomB, out, glow, ssr, motion, fsrDepth, sssMask, sssTmp; u64 lastUse = 0; };   // motion: RG16F; sssMask/sssTmp: RGBA16F lazy-created when physical SSS is active
   struct Imports { rhi::BufferId points, spots, globals, sun, grid, cells, indices; };
 
   static Mat4 toTool(const LightPrism::Mat4& m) { Mat4 r; for (int c = 0; c < 4; ++c) for (int k = 0; k < 4; ++k) r.m[c][k] = m.m[k][c]; return r; }
@@ -3721,7 +3904,7 @@ private:
         if (normalSlot_) c->setTexture(kGiMapSlot, giZero_);
         c->setUniform(0, mirrorFrameCb_[i]);
         c->setStorage(4, scene_.instances());
-        c->setStorage(5, scene_.visible());
+        c->setStorage(6, scene_.visible());
         recordEmDraws(*c, render::RenderPassId::Opaque, true, -1, scene_.args(), &mFrustum, false);
       }
       c->end(); dev_->submit(*c);
@@ -4524,7 +4707,7 @@ private:
     for (auto& [k, g] : dyn_) freeMesh(g);
     dyn_.clear();
     for (auto& [k, t] : targets_) destroyTarget(t);
-    targets_.clear(); color_ = depth_ = bloomA_ = bloomB_ = outFull_ = out_ = glow_ = ssr_ = postIn_ = partTarget_ = kNullHandle;
+    targets_.clear(); color_ = depth_ = bloomA_ = bloomB_ = outFull_ = out_ = glow_ = ssr_ = postIn_ = partTarget_ = sssMask_ = sssTmp_ = kNullHandle;
     for (auto& [k, t] : texs_) dev_->destroy(t);
     texs_.clear();
     for (auto& s : filterSamplers_) if (!s.isNull()) { dev_->destroy(s); s = kNullHandle; }
@@ -4547,7 +4730,7 @@ private:
     }
     for (auto* h : {&mirrorPipe_, &mirrorVs_, &mirrorPs_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     mirrorReady_ = false; mirrors_.clear();
-    for (auto* h : {&ssrCb_, &ssrPipe_, &ssrCompPipe_, &ssrPs_, &ssrCompPs_, &frameCb_, &objCb_, &identityInstBuf_, &instBuf_, &emiInstBuf_, &transInstBuf_, &shadowInstBuf_, &prepassInstBuf_, &shCb_, &csmCb_, &iblCb_, &pointCb_, &brdfTex_, &shDepth_, &pointDepth_, &pipe_, &shPipe_, &shDsPipe_, &ptPipe_, &pointClearPipe_, &vs_, &ps_, &legacyVs_, &legacyPs_, &shVs_, &shPs_, &ptVs_, &ptPs_, &pointClearPs_,
+    for (auto* h : {&ssrCb_, &ssrPipe_, &ssrCompPipe_, &ssrPs_, &ssrCompPs_, &sssProfilesBuf_, &sssCb_, &sssMaskInstBuf_, &sssMaskPipe_, &sssMaskPipeDs_, &sssBlurHPipe_, &sssBlurVPipe_, &sssMaskVs_, &sssMaskPs_, &sssBlurVs_, &sssBlurHPs_, &sssBlurVPs_, &frameCb_, &objCb_, &identityInstBuf_, &instBuf_, &emiInstBuf_, &transInstBuf_, &shadowInstBuf_, &prepassInstBuf_, &shCb_, &csmCb_, &iblCb_, &pointCb_, &brdfTex_, &shDepth_, &pointDepth_, &pipe_, &shPipe_, &shDsPipe_, &ptPipe_, &pointClearPipe_, &vs_, &ps_, &legacyVs_, &legacyPs_, &shVs_, &shPs_, &ptVs_, &ptPs_, &pointClearPs_,
                     &prePipe_, &ssaoPipe_, &blurPipe_, &fsVb_, &fsIb_, &ssaoCb_, &preVs_, &prePs_, &fsVs_, &ssaoPs_, &blurPs_,
                     &emiPipe_, &emiPs_, &transPipe_, &pipeDs_, &transPipeDs_, &bloomThrPipe_, &bloomBlurPipe_, &bloomCompPipe_, &bloomCbThr_, &bloomCbH_, &bloomCbV_, &bloomCbComp_, &bloomThrPs_, &bloomBlurPs_, &bloomCompPs_,
                     &partVs_, &partPsAlpha_, &partPsAdd_, &partPsGlow_, &partPipeAlpha_, &partPipeAdd_, &partPipeGlow_, &partVb_, &partIb_, &partCb_, &partBuf_,
@@ -4584,7 +4767,9 @@ private:
     for (auto& t : shColor_) if (!t.isNull()) { dev_->destroy(t); t = kNullHandle; }
     for (auto& t : pointStrip_) if (!t.isNull()) { dev_->destroy(t); t = kNullHandle; }
     pointW_ = 0; pointOn_ = false; pointCount_ = 0; pointFaceCache_ = {};
-    instCap_ = 0; emiInstCap_ = 0; transInstCap_ = 0; shadowInstCap_ = 0; prepassInstCap_ = 0; identityInstCap_ = 0;
+    instCap_ = 0; emiInstCap_ = 0; transInstCap_ = 0; shadowInstCap_ = 0; prepassInstCap_ = 0; identityInstCap_ = 0; sssMaskInstCap_ = 0;
+    sssReady_ = false; sssCallerCount_ = 0; sssCallerAnyPhysical_ = false; sssCallerSet_ = false; sssProfilesDirty_ = false; anyPhysicalSss_ = false;
+    sssMaskDraws_.clear(); sssMaskInstCpu_.clear(); drawSssSlots_.clear(); tdrawSssSlots_.clear();
     instCpu_.clear(); emiCpu_.clear(); transCpu_.clear();
     clusters_.reset(); lp_.reset();
     releaseSunAccel(); accelInst_.clear(); rtSun_ = false;
@@ -4986,11 +5171,13 @@ private:
   std::vector<Draw> tdraws_;
   std::vector<u32> sortOrder_, sortKeys_;       // indices e chaves da ordenacao de draws_ em end()
 
-  static InstanceGPU makeInstanceGPU(const Draw& d, f32 alpha) {
+  static InstanceGPU makeInstanceGPU(const Draw& d, f32 alpha, u8 sssSlot = 0u) {
     InstanceGPU inst;
     std::memcpy(inst.world, &d.world, sizeof inst.world);
     inst.color[0] = d.mat.albedo.x; inst.color[1] = d.mat.albedo.y; inst.color[2] = d.mat.albedo.z; inst.color[3] = alpha;
-    inst.metallic = d.mat.metallic; inst.roughness = d.mat.roughness; inst.receiveShadow = packShadowAndSss(d.mat.receiveShadow);
+    inst.metallic = d.mat.metallic; inst.roughness = d.mat.roughness;
+    const u8 profIdx = sssSlot ? sssSlot : localSssProfileIdx(d.mat.localSss);
+    inst.receiveShadow = packShadowAndSss(d.mat.receiveShadow, profIdx);
     // Material avancado nas sobras do layout de 160 B: tiling xy em pad/texInfo.w, offset xy em emissive.w/fogColor.w,
     // forca do normal map + alpha cutoff empacotados em fogParams.w.
     inst.pad = d.mat.uvTiling[0];
@@ -5467,7 +5654,17 @@ private:
   rhi::ShaderId bloomThrPs_, bloomBlurPs_, bloomCompPs_;
   rhi::PipelineId bloomThrPipe_, bloomBlurPipe_, bloomCompPipe_;
   rhi::BufferId bloomCbThr_, bloomCbH_, bloomCbV_, bloomCbComp_;
-  void destroyTarget(Target& t) { dev_->destroy(t.ssr); dev_->destroy(t.glow); dev_->destroy(t.color); dev_->destroy(t.depth); dev_->destroy(t.gbuf); dev_->destroy(t.aoRaw); dev_->destroy(t.ao); dev_->destroy(t.bloomA); dev_->destroy(t.bloomB); dev_->destroy(t.out); if (!t.motion.isNull()) dev_->destroy(t.motion); if (!t.fsrDepth.isNull()) dev_->destroy(t.fsrDepth); }
+  rhi::TextureId sssMask_, sssTmp_;
+  rhi::BufferId sssProfilesBuf_, sssCb_, sssMaskInstBuf_;
+  rhi::ShaderId sssMaskVs_, sssMaskPs_, sssBlurVs_, sssBlurHPs_, sssBlurVPs_;
+  rhi::PipelineId sssMaskPipe_, sssMaskPipeDs_, sssBlurHPipe_, sssBlurVPipe_;
+  std::array<SssProfileGPU, 64> sssProfilesCpu_{}, frameSssProfiles_{};
+  std::vector<SssMaskDraw> sssMaskDraws_;
+  std::vector<SssMaskInstGPU> sssMaskInstCpu_;
+  std::vector<u8> drawSssSlots_, tdrawSssSlots_;
+  u32 sssMaskInstCap_ = 0, sssCallerCount_ = 0;
+  bool sssReady_ = false, sssCallerAnyPhysical_ = false, sssCallerSet_ = false, sssProfilesDirty_ = false, anyPhysicalSss_ = false;
+  void destroyTarget(Target& t) { dev_->destroy(t.ssr); dev_->destroy(t.glow); dev_->destroy(t.color); dev_->destroy(t.depth); dev_->destroy(t.gbuf); dev_->destroy(t.aoRaw); dev_->destroy(t.ao); dev_->destroy(t.bloomA); dev_->destroy(t.bloomB); dev_->destroy(t.out); if (!t.motion.isNull()) dev_->destroy(t.motion); if (!t.fsrDepth.isNull()) dev_->destroy(t.fsrDepth); if (!t.sssMask.isNull()) dev_->destroy(t.sssMask); if (!t.sssTmp.isNull()) dev_->destroy(t.sssTmp); }
   rhi::Format colorFmt_ = rhi::Format::RGBA8_SRGB;
   std::unordered_map<u64, Target> targets_;
   u64 frame_ = 0;

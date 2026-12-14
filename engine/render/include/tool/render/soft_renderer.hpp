@@ -193,6 +193,15 @@ struct Mesh {
   }
 };
 
+struct SssProfileGPU {
+  f32 p0[4] = {0.f, 0.012f, 0.35f, 0.5f};       // x=mode (0=Off,1=Physical Burley,2=Stylized SSP), y=radius(m), z=transmission(0..2), w=thickness(0.01..5)
+  f32 p1[4] = {1.f, 0.35f, 0.20f, 0.25f};       // rgb=scatterColor (linear MFP tint), w=distortion(0..1)
+  f32 p2[4] = {0.25f, 0.18f, 0.35f, 4.0f};      // rgb=sssShadow (linear, mode 2), w=power(1..16) for mode 1 OR wrap(0..1) for mode 2
+  f32 p3[4] = {0.7f, 0.6f, 0.55f, 1.0f};        // rgb=sssNeutral (linear, mode 2), w=strength(0..1)
+  f32 p4[4] = {1.f, 0.95f, 0.8f, 0.0f};         // rgb=sssHighlight (linear, mode 2), w=pad
+};
+static_assert(sizeof(SssProfileGPU) == 80, "SssProfileGPU deve ter 80 bytes (5xfloat4)");
+
 // castShadow / receiveShadow: por objeto, independentes (ver lighting.hpp).
 // emissive: radiancia linear emitida pelo objeto (cor x intensidade); nao e iluminada, so soma na cor (e o bloom usa o brilho).
 struct Material { Vec3 albedo{0.8f, 0.8f, 0.8f}; f32 roughness = 0.5f; f32 metallic = 0.f; bool castShadow = true, receiveShadow = true;
@@ -213,10 +222,61 @@ struct Material { Vec3 albedo{0.8f, 0.8f, 0.8f}; f32 roughness = 0.5f; f32 metal
   bool sspEnabled = false;                 // true: aplica Subsurface Prismatic (curva de 3 tons) neste objeto
   struct LocalSss {
     bool enabled = false;
+    int mode = 0;       // 0 = Off, 1 = Physical Burley SSS, 2 = Stylized SSP
+    int preset = 0;     // 0 = Skin, 1 = Wax, 2 = Marble, 3 = Foliage, 4 = Custom
+    u8 profileIdx = 0;  // 0 = none/world, 1..63 = slot in GpuRenderer SssProfiles GPU table
+    Vec3 scatterColor{1.0f, 0.35f, 0.20f};
+    f32 radius = 0.012f;
+    f32 transmission = 0.35f;
+    f32 thickness = 0.5f;
+    f32 distortion = 0.25f;
+    f32 power = 4.0f;
     Vec3 shadow{0.25f, 0.18f, 0.35f};
     Vec3 neutral{0.7f, 0.6f, 0.55f};
     Vec3 highlight{1.f, 0.95f, 0.8f};
     f32 wrap = 0.3f, strength = 1.f;
+    static void applyPreset(LocalSss& s, int preset) {
+      s.preset = std::clamp(preset, 0, 4);
+      switch (s.preset) {
+        case 0: // Skin
+          s.scatterColor = {1.0f, 0.35f, 0.20f};
+          s.radius = 0.012f; s.transmission = 0.35f; s.thickness = 0.5f; s.distortion = 0.25f; s.power = 4.0f;
+          break;
+        case 1: // Wax
+          s.scatterColor = {1.0f, 0.82f, 0.45f};
+          s.radius = 0.035f; s.transmission = 0.65f; s.thickness = 0.35f; s.distortion = 0.35f; s.power = 3.0f;
+          break;
+        case 2: // Marble
+          s.scatterColor = {0.85f, 0.90f, 0.95f};
+          s.radius = 0.025f; s.transmission = 0.25f; s.thickness = 0.8f; s.distortion = 0.20f; s.power = 5.0f;
+          break;
+        case 3: // Foliage
+          s.scatterColor = {0.45f, 0.95f, 0.20f};
+          s.radius = 0.018f; s.transmission = 1.10f; s.thickness = 0.15f; s.distortion = 0.50f; s.power = 2.5f;
+          break;
+        default:
+          break;
+      }
+    }
+    SssProfileGPU toGpu() const {
+      const int effMode = (mode != 0) ? std::clamp(mode, 0, 2) : (enabled ? 2 : 0);
+      SssProfileGPU g;
+      g.p0[0] = static_cast<f32>(effMode);
+      g.p0[1] = std::clamp(radius, 0.f, 2.f);
+      g.p0[2] = std::clamp(transmission, 0.f, 2.f);
+      g.p0[3] = std::clamp(thickness, 0.01f, 5.f);
+      g.p1[0] = std::clamp(scatterColor.x, 0.f, 1.f);
+      g.p1[1] = std::clamp(scatterColor.y, 0.f, 1.f);
+      g.p1[2] = std::clamp(scatterColor.z, 0.f, 1.f);
+      g.p1[3] = std::clamp(distortion, 0.f, 1.f);
+      g.p2[0] = shadow.x; g.p2[1] = shadow.y; g.p2[2] = shadow.z;
+      g.p2[3] = (effMode == 1) ? std::clamp(power, 1.f, 16.f) : std::clamp(wrap, 0.f, 1.f);
+      g.p3[0] = neutral.x; g.p3[1] = neutral.y; g.p3[2] = neutral.z;
+      g.p3[3] = std::clamp(strength, 0.f, 1.f);
+      g.p4[0] = highlight.x; g.p4[1] = highlight.y; g.p4[2] = highlight.z;
+      g.p4[3] = 0.f;
+      return g;
+    }
   } localSss;
   bool alphaBlend = false;                 // true: vai para o passe transparente e o alfa da textura multiplica a opacidade (sprites)
   i32 sortOrder = 0;                       // so com alphaBlend: ordem de desenho entre sprites (maior = na frente)
@@ -759,10 +819,53 @@ private:
       sunVis = vis;
       col = col + sunRaw * vis;
     }
-    // Subsurface Prismatic (ajuste fino de cor por curva de 3 tons preservando sombras e luzes).
-    const bool useLocalSss = m.localSss.enabled && m.localSss.strength > 0.001f;
-    const bool useGlobalSss = !useLocalSss && (sssOn_ || m.sspEnabled) && sssStrength_ > 0.001f;
-    if ((useLocalSss || useGlobalSss) && m.shaderMode == 0) {
+    // Subsurface scattering local (modo 1 = transmissao fina/wrap fisica, modo 2 = curva SSP estilizada) ou SSP global.
+    const int localSssMode = (m.localSss.mode != 0) ? m.localSss.mode : (m.localSss.enabled ? 2 : 0);
+    const bool useLocalPhys = localSssMode == 1;
+    const bool useLocalSss = localSssMode == 2 && m.localSss.strength > 0.001f;
+    const bool useGlobalSss = !useLocalPhys && !useLocalSss && (sssOn_ || m.sspEnabled) && sssStrength_ > 0.001f;
+    if (useLocalPhys && m.shaderMode == 0) {
+      const f32 dielec = 1.f - std::clamp(m.metallic, 0.f, 1.f);
+      const f32 trans = std::clamp(m.localSss.transmission, 0.f, 2.f);
+      const f32 thick = std::clamp(m.localSss.thickness, 0.01f, 5.f);
+      const f32 disto = std::clamp(m.localSss.distortion, 0.f, 1.f);
+      const f32 pwr = std::clamp(m.localSss.power, 1.f, 16.f);
+      const f32 atten = std::exp(-thick * 0.85f);
+      const Vec3 sc{std::clamp(m.localSss.scatterColor.x, 0.f, 1.f),
+                    std::clamp(m.localSss.scatterColor.y, 0.f, 1.f),
+                    std::clamp(m.localSss.scatterColor.z, 0.f, 1.f)};
+      const f32 wrapW = std::clamp(m.localSss.radius * 12.f, 0.05f, 0.5f);
+      auto addThinLight = [&](const LightPrism::Vec3& L, const LightPrism::Vec3& rad) {
+        const f32 ndl = Nl.x * L.x + Nl.y * L.y + Nl.z * L.z;
+        const f32 wrapTerm = std::max((ndl + wrapW) / (1.f + wrapW), 0.f) - std::max(ndl, 0.f);
+        LightPrism::Vec3 H{L.x + Nl.x * disto, L.y + Nl.y * disto, L.z + Nl.z * disto};
+        const f32 hl = std::sqrt(H.x * H.x + H.y * H.y + H.z * H.z);
+        if (hl > 1e-6f) { H.x /= hl; H.y /= hl; H.z /= hl; }
+        const f32 vdh = std::max(-(Vl.x * H.x + Vl.y * H.y + Vl.z * H.z), 0.f);
+        const f32 backTerm = std::pow(vdh, pwr) * trans * atten;
+        const f32 weight = (backTerm + wrapTerm * 0.45f * (0.35f + 0.65f * trans)) * dielec;
+        col.x += rad.x * alb.x * sc.x * weight;
+        col.y += rad.y * alb.y * sc.y * weight;
+        col.z += rad.z * alb.z * sc.z * weight;
+      };
+      if (lf_.hasSun) {
+        const LightPrism::Vec3 sunL{-lf_.sun.direction.x, -lf_.sun.direction.y, -lf_.sun.direction.z};
+        const LightPrism::Vec3 sunC{lf_.sun.color.x * lf_.sun.intensity, lf_.sun.color.y * lf_.sun.intensity, lf_.sun.color.z * lf_.sun.intensity};
+        addThinLight(sunL, sunC);
+      }
+      for (size_t k = 0; k < lf_.points.size(); ++k) {
+        const auto& pl = lf_.points[k];
+        const LightPrism::Vec3 d{pl.position.x - P.x, pl.position.y - P.y, pl.position.z - P.z};
+        const f32 dist2 = d.x * d.x + d.y * d.y + d.z * d.z;
+        if (dist2 <= 1e-8f || dist2 > pl.radius * pl.radius) continue;
+        const f32 dist = std::sqrt(dist2);
+        const f32 u = dist / std::max(pl.radius, 1e-4f);
+        const f32 win = std::max(1.f - u * u, 0.f);
+        const f32 falloff = (win * win) / (dist2 + 1.f);
+        const LightPrism::Vec3 L{d.x / dist, d.y / dist, d.z / dist};
+        addThinLight(L, {pl.color.x * pl.intensity * falloff, pl.color.y * pl.intensity * falloff, pl.color.z * pl.intensity * falloff});
+      }
+    } else if ((useLocalSss || useGlobalSss) && m.shaderMode == 0) {
       const Vec3& sSh = useLocalSss ? m.localSss.shadow : sssShadow_;
       const Vec3& sNe = useLocalSss ? m.localSss.neutral : sssNeutral_;
       const Vec3& sHi = useLocalSss ? m.localSss.highlight : sssHighlight_;

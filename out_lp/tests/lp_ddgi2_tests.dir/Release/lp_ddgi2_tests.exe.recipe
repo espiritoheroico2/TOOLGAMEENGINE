@@ -1,0 +1,14 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project>
+  <ProjectOutputs>
+    <ProjectOutput>
+      <FullPath>C:\Users\espir\Downloads\ACTToolEngine-source\My game engine - TOOL ENGINE - EXPERIMENTAL\out_lp\x64\Release\ZERO_CHECK</FullPath>
+    </ProjectOutput>
+    <ProjectOutput>
+      <FullPath>C:\Users\espir\Downloads\ACTToolEngine-source\My game engine - TOOL ENGINE - EXPERIMENTAL\out_lp\tests\Release\lp_ddgi2_tests.exe</FullPath>
+    </ProjectOutput>
+  </ProjectOutputs>
+  <ContentFiles />
+  <SatelliteDlls />
+  <NonRecipeFileRefs />
+</Project>

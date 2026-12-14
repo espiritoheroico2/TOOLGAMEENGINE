@@ -11,6 +11,7 @@
 #include "../lightprism/Common/ClusterLighting.hlsli"
 #include "../lightprism/Common/Ibl.hlsli"
 #include "../lightprism/Common/Tonemap.hlsli"
+#include "../lightprism/Common/SssBurley.hlsli"
 #include "surface_common.hlsl"
 
 cbuffer FrameBuffer : register(b4) {
@@ -62,6 +63,7 @@ SamplerState TexAniso8    : register(s6);
 SamplerState TexAniso16   : register(s7);
 Texture2D<float4> GiMap : register(t21); // GI por sondas (gi_probes.hlsl): rgb = irradiancia/pi, a = quanto substitui o ambiente da cena (0 = desligada)
 Texture2D<float> AoMap : register(t14); // AO (gtao.hlsl ou ssao.hlsl): 1 = sem oclusao; so afeta a luz ambiente, como na Light Prism  // Load, sem sampler: amostragem "mais proximo" com repeticao
+StructuredBuffer<SssProfileGPU> SssProfiles : register(t22); // Perfis SSS por material (0 = Off, 1..63 = Physical Burley / Stylized SSP)
 
 struct VSIn  { float3 pos : ATTRIB0; float3 normal : ATTRIB1; float2 uv : ATTRIB2;
 #ifndef PBR_LEGACY_OBJECT
@@ -219,6 +221,20 @@ float4 SampleMat(Texture2D t, float2 uv, float2 dx, float2 dy, uint filter) {
   }
 }
 
+// Transmissao fina (Barre-Brisebois & Bouchard) + wrap difuso suave no terminador para modo fisico Burley.
+float3 EvalPhysicalSssLight(float3 N, float3 L, float3 V, float3 rad, float3 albedo,
+                            float3 scatterCol, float thick, float dist, float power,
+                            float trans, float wrap) {
+  float3 outCol = 0.0f;
+  if (trans > 0.001f) {
+    outCol += LpThinSubsurfaceTransmission(N, L, V, rad, albedo, scatterCol, thick, dist, power, trans);
+  }
+  float ndl = dot(N, L);
+  float wrapTerm = max(0.0f, (ndl + wrap) / (1.0f + wrap)) - max(0.0f, ndl);
+  outCol += rad * albedo * scatterCol * (wrapTerm / LP_PI) * 0.5f;
+  return outCol;
+}
+
 float4 PSMain(VSOut i) : SV_Target {
   // UV do material: uv * tiling + offset (tiling 0 vem de instancia sem material = 1). Vale para albedo e normal map.
   float2 tiling = float2(abs(i.uvXform.x) > 1e-6f ? i.uvXform.x : 1.0f, abs(i.uvXform.y) > 1e-6f ? i.uvXform.y : 1.0f);
@@ -248,7 +264,9 @@ float4 PSMain(VSOut i) : SV_Target {
   if (i.normalInfo.y > 0.0f && i.baseColor.a * texA < i.normalInfo.y) discard;
   float metal = i.material.x;
   float rough = i.material.y;
-  float receive = i.material.z;
+  uint packedSR = uint(floor(max(i.material.z, 0.0f) + 0.5f));
+  float receive = float(packedSR & 1u);
+  uint sssIdx = (packedSR >> 1u) & 63u;
   float3 N = normalize(i.normal);
   // Normal map em espaco tangente (forca 0 = sem mapa). Quadro de cotangentes (Schuler / "perturb normal"): T e B saem das
   // derivadas da posicao e da UV, sem precisar de tangentes na malha. Convencao OpenGL (verde para cima): o V da imagem
@@ -305,19 +323,66 @@ float4 PSMain(VSOut i) : SV_Target {
   // Luzes do sol, pontuais e spot: pelos clusters (e pelas cascatas do sol).
   gSunFromRt = i.sunFromRt;   // o sol usa a visibilidade por raio neste quadro (ver SunShadowVisibility)
   color += EvaluateClusteredLights(s, i.worldPos, i.clip.xy, i.viewDepth, receive);
-  // Subsurface Prismatic (ajuste fino de cor por curva de 3 tons preservando sombras, luzes e especular).
-  if ((i.sssH.w > 0.5f || objSsp) && shaderMode == 0 && i.sssN.w > 0.001f) {
-    float3 sunL = Globals.hasSun != 0u ? -SunLight.direction : normalize(float3(0.4, 0.8, 0.3));
-    float3 sunC = Globals.hasSun != 0u ? SunLight.color * SunLight.intensity : float3(1.0, 1.0, 1.0);
-    float lum = dot(color, float3(0.2126f, 0.7152f, 0.0722f));
-    float litRef = max(dot(albedo * sunC, float3(0.2126f, 0.7152f, 0.0722f)), 0.05f);
-    float wrap = saturate(i.sssS.w);
-    float ndotlWrap = saturate((dot(N, sunL) + wrap) / (1.0f + wrap));
-    float t = saturate(min(ndotlWrap, saturate(lum / litRef) + wrap * 0.15f));
-    float3 tone = t < 0.5f ? lerp(i.sssS.rgb, i.sssN.rgb, t * 2.0f) : lerp(i.sssN.rgb, i.sssH.rgb, (t - 0.5f) * 2.0f);
-    float toneLum = max(dot(tone, float3(0.2126f, 0.7152f, 0.0722f)), 0.15f);
-    float3 graded = color * (tone / toneLum);
-    color = lerp(color, graded, saturate(i.sssN.w) * (1.0f - metal));
+  // Subsurface Scattering (por perfil em SssProfiles[sssIdx] ou fallback legado no FrameBuffer).
+  if (shaderMode == 0) {
+    if (sssIdx > 0u) {
+      SssProfileGPU prof = SssProfiles[sssIdx];
+      if (prof.p0.x > 1.5f && prof.p3.w > 0.001f) {
+        float3 sunL = Globals.hasSun != 0u ? -SunLight.direction : normalize(float3(0.4f, 0.8f, 0.3f));
+        float3 sunC = Globals.hasSun != 0u ? SunLight.color * SunLight.intensity : float3(1.0f, 1.0f, 1.0f);
+        color = LpSspGrade(color, albedo, N, sunL, sunC, prof.p2.rgb, prof.p3.rgb, prof.p4.rgb, prof.p2.w, prof.p3.w, metal);
+      } else if (prof.p0.x > 0.5f) {
+        float3 scatterCol = max(prof.p1.rgb, 0.0f);
+        float trans = max(prof.p0.z, 0.0f);
+        float thick = max(prof.p0.w, 0.01f);
+        float dist = saturate(prof.p1.w);
+        float power = max(prof.p2.w, 0.5f);
+        float wrap = saturate(prof.p0.y * 10.0f) * 0.35f;
+        float dielec = 1.0f - saturate(metal);
+        if (dielec > 0.001f) {
+          float3 sssAccum = 0.0f;
+          if (Globals.hasSun != 0u) {
+            float sunVis = (receive > 0.5f) ? SunShadowVisibility(i.worldPos, N, i.viewDepth, i.clip.xy) : 1.0f;
+            sssAccum += EvalPhysicalSssLight(N, -SunLight.direction, s.V, SunLight.color * SunLight.intensity * sunVis,
+                                             albedo, scatterCol, thick, dist, power, trans, wrap);
+          }
+          ClusterCell cell = LightGrid[ClusterIndexForPixel(ClusterGridData, i.clip.xy, i.viewDepth)];
+          uint np = ClusterGridData.numPointLights;
+          for (uint liIdx = 0u; liIdx < cell.count; ++liIdx) {
+            uint li = LightIndexList[cell.offset + liIdx];
+            if (li < np) {
+              PointLight pl = PointLightsBuffer[li];
+              float3 toL = pl.position - i.worldPos;
+              float d = length(toL);
+              float3 L = toL / max(d, 1e-4f);
+              float att = DistanceAttenuation(d, pl.radius);
+              if (att > 0.0f) {
+                float vis = (trans > 0.001f && receive > 0.5f) ? PointShadowForLightIndex(pl.shadowIndex, pl.position, 0u, i.worldPos, N, receive) : 1.0f;
+                sssAccum += EvalPhysicalSssLight(N, L, s.V, pl.color * pl.intensity * att * vis,
+                                                 albedo, scatterCol, thick, dist, power, trans, wrap);
+              }
+            } else {
+              SpotLight sl = SpotLightsBuffer[li - np];
+              float3 toL = sl.position - i.worldPos;
+              float d = length(toL);
+              float3 L = toL / max(d, 1e-4f);
+              float cosAngle = dot(-L, sl.direction);
+              float att = DistanceAttenuation(d, sl.radius) * SpotAttenuation(cosAngle, sl.spotScale, sl.spotOffset);
+              if (att > 0.0f) {
+                float vis = (trans > 0.001f && receive > 0.5f) ? PointShadowForLightIndex(sl.shadowIndex, sl.position, 1u, i.worldPos, N, receive) : 1.0f;
+                sssAccum += EvalPhysicalSssLight(N, L, s.V, sl.color * sl.intensity * att * vis,
+                                                 albedo, scatterCol, thick, dist, power, trans, wrap);
+              }
+            }
+          }
+          color += sssAccum * dielec;
+        }
+      }
+    } else if ((i.sssH.w > 0.5f || objSsp) && i.sssN.w > 0.001f) {
+      float3 sunL = Globals.hasSun != 0u ? -SunLight.direction : normalize(float3(0.4f, 0.8f, 0.3f));
+      float3 sunC = Globals.hasSun != 0u ? SunLight.color * SunLight.intensity : float3(1.0f, 1.0f, 1.0f);
+      color = LpSspGrade(color, albedo, N, sunL, sunC, i.sssS.rgb, i.sssN.rgb, i.sssH.rgb, i.sssS.w, i.sssN.w, metal);
+    }
   }
   color += i.emissive;   // emissao do proprio objeto: nao recebe AO nem sombra; o bloom usa o brilho depois do tone mapping
   // Biblioteca de shaders basicos (surface_common.hlsl): 0=pbr, 1=unlit, 2=glossy, 3=reflective, 4=hologram, 5=toon, 6=emissive

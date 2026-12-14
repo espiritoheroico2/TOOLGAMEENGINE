@@ -80,6 +80,22 @@ std::vector<std::string> assetsOfKind(const Editor& ed, ed_::AssetKind kind) {
   return c.list;
 }
 
+// Lista (sem extensao) os materiais de <projeto>/Materials em cache.
+// A varredura do disco so roda quando o projeto, assetsRevision(), materials.serial() mudam ou a cada 2 s.
+std::vector<std::string> cachedMaterialNames(const Editor& ed) {
+  struct Cache { unsigned rev = ~0u; std::uint64_t matSerial = ~0ull; double t = -1e9; std::string root; std::vector<std::string> list; };
+  static Cache c;
+  const std::string root = ed.project.root.string();
+  const double now = static_cast<double>(SDL_GetTicks()) / 1000.0;
+  if (c.rev == ed_::assetsRevision() && c.matSerial == ed.materials.serial() && c.root == root && now - c.t < 2.0) return c.list;
+  c.rev = ed_::assetsRevision();
+  c.matSerial = ed.materials.serial();
+  c.t = now;
+  c.root = root;
+  c.list = editor::material_asset::listNames(root);
+  return c.list;
+}
+
 // Script do objeto: caminho, abrir/editar o texto, salvar.
 using editor::ScriptIssue;
 using editor::checkScriptSource;
@@ -961,6 +977,7 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   }
   c.transform = w.get<ed_::Transform>(e);
   c.mesh = w.get<ed_::MeshRenderer>(e);
+  c.sssLocal = w.has<ed_::SssLocalComp>(e) ? w.get<ed_::SssLocalComp>(e) : nullptr;
   c.overrides = w.get<ed_::PartOverrides>(e);
   c.importFix = w.get<ed_::MeshImportFix>(e);
   c.meshSlots = w.get<ed_::MeshSlotsComp>(e);
@@ -1135,7 +1152,33 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
     ed.lib.invalidate(rel);
   };
   // Materiais (<projeto>/Materials): lista, avisos de recurso nao suportado e "criar a partir do objeto".
-  h.materialNames = [&ed] { return editor::material_asset::listNames(ed.project.root.string()); };
+  h.materialNames = [&ed] { return cachedMaterialNames(ed); };
+  h.setLocalSssMode = [&ed](int mode) {
+    if (!ed.scene.world().alive(ed.selected)) return;
+    if (auto* mr = ed.scene.world().get<ed_::MeshRenderer>(ed.selected)) mr->sspEnabled = (mode != 0);
+    if (mode == 0) {
+      if (auto* sl = ed.scene.world().get<ed_::SssLocalComp>(ed.selected)) {
+        sl->curve.mode = 0;
+        sl->curve.enabled = false;
+      }
+      return;
+    }
+    auto* sl = ed.scene.world().get<ed_::SssLocalComp>(ed.selected);
+    if (!sl) {
+      ed_::SssLocalComp init;
+      init.curve = ed.sssCurve;
+      init.curve.mode = mode;
+      init.curve.enabled = true;
+      if (mode == 1) editor::sss::applyPhysicalPreset(init.curve, init.curve.preset);
+      ed.scene.world().add<ed_::SssLocalComp>(ed.selected, init);
+    } else {
+      sl->curve.mode = mode;
+      sl->curve.enabled = true;
+      if (mode == 1 && sl->curve.preset >= 0 && sl->curve.preset <= 3) {
+        editor::sss::applyPhysicalPreset(sl->curve, sl->curve.preset);
+      }
+    }
+  };
   h.materialFlags = [&ed](const std::string& name) {
     const auto* a = ed.materials.find(ed.project.root.string(), name);
     if (!a) return 1;
@@ -1555,7 +1598,8 @@ void selectObjectNamed(Editor& ed, const std::string& name) {
 editor::statusbar::Info statusBarInfo(Editor& ed) {
   editor::statusbar::Info info;
   info.api = ed.apiStatus;
-  info.frameMs = tool::debug().lastFrameMs();
+  const double profAvg = ed.prof.displayAvgMs();
+  info.frameMs = profAvg > 0.0 ? profAvg : tool::debug().lastFrameMs();
   info.scene = ed.sceneInfo.name;
   info.entities = ed.scene.world().liveCount();
   info.errors = tool::debug().count(tool::Severity::Error);

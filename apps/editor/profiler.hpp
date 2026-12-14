@@ -137,6 +137,8 @@ struct FrameProfiler {
   using Clock = std::chrono::steady_clock;
 
   std::array<float, kHistory> frameMs{};                                         // tempo total do quadro (inclui esperas de VSync)
+  std::array<float, 60> liveFrameMs_{};
+  int liveHead_ = 0, liveFilled_ = 0;
   std::array<float, kHistory> activeMs{};                                        // frameMs sem o sono ocioso (base do jitter exibido)
   std::array<float, kHistory> workMs{};                                          // so trabalho da CPU: zonas menos Present (VSync) e menos a espera ociosa
   std::array<float, kHistory> untrackedHist{};                                   // tempo do quadro fora de qualquer zona (ver untrackedMs)
@@ -177,9 +179,13 @@ struct FrameProfiler {
     ++frameIndex;
     if (spikeThresholdMs > 0.f && ms - waitMs >= spikeThresholdMs) logSpike(ms);   // a espera ociosa ou do limite de FPS nao e lentidao
     if (spikeDetail) (void)spikeDetail(true);
+    const float curFrameMs = std::max(0.f, ms - idleWaitMs);
+    liveFrameMs_[static_cast<size_t>(liveHead_)] = curFrameMs;
+    liveHead_ = (liveHead_ + 1) % 60;
+    liveFilled_ = std::min(liveFilled_ + 1, 60);
     if (!paused) {
       const float active = std::max(0.f, ms - waitMs);
-      frameMs[static_cast<size_t>(head)] = std::max(0.f, ms - idleWaitMs);   // sono ocioso do Pacer nao entra no grafico de frametime / p99 / 1% low
+      frameMs[static_cast<size_t>(head)] = curFrameMs;   // sono ocioso do Pacer nao entra no grafico de frametime / p99 / 1% low
       for (size_t z = 0; z < static_cast<size_t>(Zone::Count); ++z) {
         zoneMs[z][static_cast<size_t>(head)] = cur[z];
       }
@@ -204,6 +210,21 @@ struct FrameProfiler {
   void add(Zone z, float ms) { cur[static_cast<int>(z)] += ms; }
   void addWait(float ms) { waitMs += std::max(0.f, ms); }
   void addIdleWait(float ms) { const float w = std::max(0.f, ms); waitMs += w; idleWaitMs += w; }
+
+  // Media de frametime exibida (barra de status): identica a stats().avg quando ativo, ou anel vivo de 60 quadros quando pausado.
+  double displayAvgMs() const {
+    if (!paused && filled > 0) {
+      double sum = 0.0;
+      for (int i = 0; i < filled; ++i) sum += frameMs[static_cast<size_t>(i)];
+      return sum / filled;
+    }
+    if (paused && liveFilled_ > 0) {
+      double sum = 0.0;
+      for (int i = 0; i < liveFilled_; ++i) sum += liveFrameMs_[static_cast<size_t>(i)];
+      return sum / liveFilled_;
+    }
+    return 0.0;
+  }
 
   // Resumo estatistico dos ultimos `filled` quadros.
   struct Stats { float avg = 0, min = 0, max = 0, p99 = 0, fps = 0, low1 = 0, jitter = 0, workAvg = 0, workJitter = 0, workMax = 0; };

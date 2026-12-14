@@ -1,7 +1,9 @@
 // Modelo da barra de status (SpriteUI): textos, tons, limite de 4 refreshes por segundo e troca de idioma.
 // Nao usa SDL. Roda no ctest como Editor.StatusBarModel.
 #include "statusbar_model.hpp"
+#include "profiler.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -162,6 +164,21 @@ void TestShaderProgressSegment() {
   CHECK(busy.segments().size() == 6);
 }
 
+void TestProfilerDisplayAvgMatchesStatsAndLiveWhenPaused() {
+  current = "TestProfilerDisplayAvgMatchesStatsAndLiveWhenPaused";
+  editor::FrameProfiler prof;
+  CHECK(prof.displayAvgMs() == 0.0);
+  prof.frameMs[0] = 10.0f;
+  prof.frameMs[1] = 20.0f;
+  prof.filled = 2;
+  CHECK(std::fabs(prof.displayAvgMs() - static_cast<double>(prof.stats().avg)) < 1e-5);
+  prof.paused = true;
+  prof.liveFrameMs_[0] = 25.0f;
+  prof.liveFrameMs_[1] = 35.0f;
+  prof.liveFilled_ = 2;
+  CHECK(std::fabs(prof.displayAvgMs() - 30.0) < 1e-6);
+}
+
 int main() {
   TestFpsDotThresholds();
   TestSegmentsInOrderWithText();
@@ -173,6 +190,7 @@ int main() {
   TestNoChangeReturnsFalse();
   TestLanguageChangeAloneRefreshes();
   TestTranslatorIsUsedForLabels();
+  TestProfilerDisplayAvgMatchesStatsAndLiveWhenPaused();
   std::printf("Editor.StatusBarModel: %d checks, %d failed\n", run, failed);
   return failed == 0 ? 0 : 1;
 }

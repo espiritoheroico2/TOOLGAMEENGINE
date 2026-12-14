@@ -686,6 +686,8 @@ set_tests_properties(editor_selftest PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dum
 
 # Copia o que o editor precisa para rodar para "Projeto Final" (ver CMakeLists.txt da raiz)
 add_custom_command(TARGET tool_editor POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_SOURCE_DIR}/assets/shaders/lightprism/Common"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/LightPrism/shaders/Common/SssBurley.hlsli" "${CMAKE_SOURCE_DIR}/assets/shaders/lightprism/Common/SssBurley.hlsli"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/third_party/LightPrism/shaders/Rt/Ddgi2" "${TOOL_FINAL_DIR}/assets/shaders/lightprism/Rt/Ddgi2"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets" "${TOOL_FINAL_DIR}/assets"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/docs/referencia/LEIA_ME_PROJETO_FINAL.txt" "${TOOL_FINAL_DIR}/LEIA-ME.txt"

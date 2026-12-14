@@ -1139,3 +1139,119 @@ TEST(soft_renderer_local_sss_isolates_single_object) {
   CHECK(leftIdentical);
   CHECK(rightChanged);
 }
+
+TEST(sss_profile_gpu_packing_and_presets) {
+  static_assert(sizeof(SssProfileGPU) == 80, "SssProfileGPU must be 80 bytes");
+  CHECK(sizeof(SssProfileGPU) == 80);
+
+  // Exact float32 roundtrip of packShadowAndSss -> unpackReceiveShadow / unpackSssProfile
+  const f32 p17 = render::packShadowAndSss(true, 17);
+  CHECK(render::unpackReceiveShadow(p17));
+  CHECK(render::unpackSssProfile(p17) == 17);
+
+  const f32 p63 = render::packShadowAndSss(false, 63);
+  CHECK(!render::unpackReceiveShadow(p63));
+  CHECK(render::unpackSssProfile(p63) == 63);
+
+  const f32 p0 = render::packShadowAndSss(true, 0);
+  CHECK(p0 == 1.0f);
+  CHECK(render::unpackReceiveShadow(p0));
+  CHECK(render::unpackSssProfile(p0) == 0);
+
+  // Presets (Skin, Wax, Marble, Foliage) & toGpu()
+  Material::LocalSss s;
+  s.mode = 1;
+  Material::LocalSss::applyPreset(s, 0);
+  CHECK(s.preset == 0 && std::abs(s.radius - 0.012f) < 1e-6f && std::abs(s.scatterColor.x - 1.0f) < 1e-6f);
+  SssProfileGPU g0 = s.toGpu();
+  CHECK(g0.p0[0] == 1.0f && std::abs(g0.p0[1] - 0.012f) < 1e-6f && std::abs(g0.p2[3] - 4.0f) < 1e-6f);
+
+  Material::LocalSss::applyPreset(s, 1);
+  CHECK(s.preset == 1 && std::abs(s.radius - 0.035f) < 1e-6f && std::abs(s.transmission - 0.65f) < 1e-6f);
+
+  Material::LocalSss::applyPreset(s, 2);
+  CHECK(s.preset == 2 && std::abs(s.thickness - 0.8f) < 1e-6f && std::abs(s.power - 5.0f) < 1e-6f);
+
+  Material::LocalSss::applyPreset(s, 3);
+  CHECK(s.preset == 3 && std::abs(s.transmission - 1.10f) < 1e-6f && std::abs(s.distortion - 0.50f) < 1e-6f);
+
+  // Legacy backward compatibility: enabled=true with mode=0 packs effective mode 2 (wrap in p2.w)
+  Material::LocalSss legacy;
+  legacy.enabled = true;
+  legacy.mode = 0;
+  legacy.wrap = 0.42f;
+  const SssProfileGPU gl = legacy.toGpu();
+  CHECK(gl.p0[0] == 2.0f && std::abs(gl.p2[3] - 0.42f) < 1e-6f);
+}
+
+TEST(entity_manager_proxy_params_preserves_sss_profile_idx) {
+  Material neighborMat;
+  neighborMat.receiveShadow = true;
+  neighborMat.localSss.profileIdx = 0;
+
+  Material isolatedSssMat;
+  isolatedSssMat.receiveShadow = true;
+  isolatedSssMat.sspEnabled = true;
+  isolatedSssMat.localSss.enabled = true;
+  isolatedSssMat.localSss.mode = 1;
+  isolatedSssMat.localSss.profileIdx = 17;
+
+  const render::ProxyParams pNeighbor = render::makeProxyParams(neighborMat);
+  const render::ProxyParams pIsolated = render::makeProxyParams(isolatedSssMat);
+
+  CHECK(render::unpackReceiveShadow(pNeighbor.receiveShadow));
+  CHECK(render::unpackSssProfile(pNeighbor.receiveShadow) == 0);
+
+  CHECK(render::unpackReceiveShadow(pIsolated.receiveShadow));
+  CHECK(render::unpackSssProfile(pIsolated.receiveShadow) == 17);
+
+  render::ProxyParams updated = pNeighbor;
+  render::setProxySssProfile(updated, false, 42);
+  CHECK(!render::unpackReceiveShadow(updated.receiveShadow));
+  CHECK(render::unpackSssProfile(updated.receiveShadow) == 42);
+}
+
+TEST(soft_renderer_physical_sss_isolates_single_object) {
+  constexpr u32 W = 160, H = 90;
+  Camera cam; cam.eye = {0.f, 0.f, 5.f}; cam.target = {0.f, 0.f, 0.f}; cam.up = {0.f, 1.f, 0.f};
+  Light sun; sun.type = LightType::Directional; sun.direction = {-0.2f, -0.3f, 1.f}; sun.intensity = 3.f; // backlit to exercise thin transmission
+  LightRig rig; lightFrame(rig, {sun}, {0.08f, 0.08f, 0.08f}, cam, W, H);
+  const Mesh cubeMesh = Mesh::cube(0.5f);
+  const Mat4 leftM = Mat4::translation({-1.5f, 0.f, 0.f});
+  const Mat4 rightM = Mat4::translation({1.5f, 0.f, 0.f});
+  const Material plainMat{{0.8f, 0.8f, 0.8f}, 0.7f, 0.f, false, false};
+
+  SoftRenderer ref(W, H);
+  ref.begin(cam, {0.f, 0.f, 0.f}, 1.f);
+  ref.setLighting(rig.frame(), false, false);
+  ref.draw(cubeMesh, leftM, plainMat);
+  ref.draw(cubeMesh, rightM, plainMat);
+  const std::vector<u8> refPix(ref.pixels(), ref.pixels() + size_t(W) * H * 4);
+
+  Material physMat = plainMat;
+  physMat.sspEnabled = true;
+  physMat.localSss.enabled = true;
+  physMat.localSss.mode = 1;
+  Material::LocalSss::applyPreset(physMat.localSss, 1); // Wax
+
+  SoftRenderer test(W, H);
+  test.begin(cam, {0.f, 0.f, 0.f}, 1.f);
+  test.setLighting(rig.frame(), false, false);
+  test.draw(cubeMesh, leftM, plainMat);
+  test.draw(cubeMesh, rightM, physMat);
+  const std::vector<u8> testPix(test.pixels(), test.pixels() + size_t(W) * H * 4);
+
+  bool leftIdentical = true;
+  bool rightChanged = false;
+  for (u32 y = 0; y < H; ++y) {
+    for (u32 x = 0; x < W; ++x) {
+      const size_t idx = (size_t(y) * W + x) * 4;
+      const bool diff = testPix[idx + 0] != refPix[idx + 0] || testPix[idx + 1] != refPix[idx + 1] ||
+                        testPix[idx + 2] != refPix[idx + 2] || testPix[idx + 3] != refPix[idx + 3];
+      if (x < W / 2) { if (diff) leftIdentical = false; }
+      else { if (diff) rightChanged = true; }
+    }
+  }
+  CHECK(leftIdentical);
+  CHECK(rightChanged);
+}

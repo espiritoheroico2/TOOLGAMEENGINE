@@ -1064,7 +1064,8 @@ public:
     gpuFrameIdx_ = kNoZone;
     if (!frameFence_) { dl::FenceDesc fd; fd.Name = "tool frame fence"; device->CreateFence(fd, &frameFence_); }
     if (frameFence_) ctx->EnqueueSignal(frameFence_, ++frameFenceValue_);   // marca o fim deste quadro na GPU
-    ctx->Flush(); ++stats_.flushCount;
+    // Em D3D12 com swapchain, SwapChainD3D12Impl::Present() ja transiciona o backbuffer para PRESENT e chama Flush() em um unico submit.
+    if (!(swapchain && kind == Backend::D3D12)) { ctx->Flush(); ++stats_.flushCount; }
     presentTimes_.flush = msSince(t); t = Clock::now();
     // OpenGL com janela oculta (cena lida por textura) nao troca buffers; com a janela do editor (presentToWindow_) troca.
     if (swapchain && (kind != Backend::GLES || presentToWindow_)) {
@@ -1941,7 +1942,8 @@ std::unique_ptr<IDevice> createDiligentDevice(const DeviceInfo& info, std::strin
   scd.Width = info.width; scd.Height = info.height;
   scd.ColorBufferFormat = info.srgbSwapchain ? dl::TEX_FORMAT_RGBA8_UNORM_SRGB : dl::TEX_FORMAT_RGBA8_UNORM;
   scd.DepthBufferFormat = dl::TEX_FORMAT_D32_FLOAT;
-  if (info.backend == Backend::D3D12 || info.backend == Backend::Vulkan) scd.BufferCount = 3;   // triple buffering evita trava DXGI/Vulkan em Present com kMaxFramesInFlight = 2
+  if (info.backend == Backend::D3D12) scd.BufferCount = 4;        // 1 latente no DWM + 2 em voo + 1 livre evita stall em Present(0) no modo FLIP_DISCARD em janela
+  else if (info.backend == Backend::Vulkan) scd.BufferCount = 3;   // triple buffering evita trava Vulkan em Present com kMaxFramesInFlight = 2
   dl::NativeWindow win; fillWindow(win, info);
   const bool wantSwap = info.nativeWindow != nullptr;
 

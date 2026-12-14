@@ -1230,6 +1230,7 @@ static int runEditorMain(int argc, char** argv) {
     const bool mouseHeld = frameIn.held[0];
     const bool deleteHeld = SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_DELETE] != 0;
     ed.undoTick(mouseHeld || deleteHeld || ed.freeFly); // fim de interacao = novo passo do historico
+    ed.emDeferStaticBatch = !ed.playing && mouseHeld;
     beginViewsFrame();
     const int gameViews = static_cast<int>(std::clamp<std::size_t>(ed.principalCameras().size(), 1, 2));   // Game dividido: uma vista por camera
     ed.active3dViews = playerMode ? gameViews : -1;
@@ -1264,10 +1265,12 @@ static int runEditorMain(int argc, char** argv) {
             if (!sl) {
               ed_::SssLocalComp init;
               init.curve = ed.sssCurve;
+              init.curve.mode = 2;
               init.curve.enabled = true;
               ed.scene.world().add<ed_::SssLocalComp>(ed.selected, init);
               sl = ed.scene.world().get<ed_::SssLocalComp>(ed.selected);
-            } else if (!sl->curve.enabled) {
+            } else {
+              sl->curve.mode = 2;
               sl->curve.enabled = true;
             }
             const auto* nm = ed.scene.world().get<ed_::Name>(ed.selected);
@@ -1285,7 +1288,7 @@ static int runEditorMain(int argc, char** argv) {
           const std::uint64_t sig = cacheable ? inspectorSignature(ed, gInspectorBody.w, inspPanel->scrollY()) : 0ull;
           const bool force = gInspDirty || inspPanel->popupOpen() || inspPanel->labelsChanged() || gPanelRouter.pressOwner(editor::panel_router::kMousePointer) == editor::panel_router::kInspectorHandle;
           const double nowSec = static_cast<double>(SDL_GetTicksNS()) * 1e-9;
-          const bool playThrottleOk = !ed.playing || force || ed.selected != lastPlayInspEnt || (nowSec - lastPlayInspBuild >= 0.10);
+          const bool playThrottleOk = (!ed.playing && !mouseHeld) || force || ed.selected != lastPlayInspEnt || (nowSec - lastPlayInspBuild >= 0.10);
           if (!cacheable || (inspGate.needsRebuild(sig, force) && playThrottleOk)) {
             tool::CpuPassScope prepCpu(ed.gpuDev.get(), "ui:InspPrepare");
             inspPanel->prepare(inspectorContext(ed), std::move(hooks), gInspectorBody.w);   // monta os controles do quadro

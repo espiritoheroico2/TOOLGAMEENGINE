@@ -121,6 +121,7 @@ struct Context {
     LightProbeComp* lightProbe = nullptr;
     LightWindowComp* lightWindow = nullptr;
     PlanarMirrorComp* planarMirror = nullptr;   // espelho planar do objeto (secao de malha)
+    SssLocalComp* sssLocal = nullptr;           // SSS/SSP local do objeto (nullptr: ainda nao criado)
     SpriteRenderer* sprite = nullptr;
     GlobalLight* global = nullptr;
     CameraComp* camera = nullptr;
@@ -191,6 +192,7 @@ struct Hooks {
     std::function<void(bool)> setPlanarMirror;                     // liga/desliga o espelho planar do objeto selecionado
     std::function<void(bool)> setImportFix;                        // liga/desliga o ajuste de pivo e eixos do objeto selecionado
     std::function<void()> editLocalSss;                            // abre a janela SSP para editar a curva local do objeto
+    std::function<void(int)> setLocalSssMode;                      // cria/atualiza SssLocalComp e o modo (0=Off, 1=Physical, 2=Stylized)
     std::function<void()> addMeshSlot;                             // cria o multimaterial (2 slots) ou adiciona um slot
     std::function<void()> removeMeshSlot;                          // remove o ultimo slot extra (faces dele voltam ao slot 0)
     std::function<void()> syncMeshSlots;                           // um slot mudou de material: manda o Mesh Editor recarregar
@@ -693,7 +695,7 @@ class InspectorPanel {
     // digitado (Enter ou sair do campo confirma, com o mesmo limite do deslizante; Esc cancela).
     // `typed`: limites do valor digitado no campo ao lado (vazio = os do deslizante). O deslizante continua em `range`;
     // quem digita um valor fora dele nao e cortado, como pedido para tamanhos de fonte.
-    void slider(const char* text, float* target, im::Range range, bool enabled = true, im::Range typed = {}) {
+    void slider(const char* text, float* target, im::Range range, bool enabled = true, im::Range typed = {}, std::function<void()> onChange = {}) {
         label(y_, text);
         tipRow(text);   // dica da linha
         const float sw = ctrlW_ - Metrics::kValueW;
@@ -701,7 +703,7 @@ class InspectorPanel {
         c.disabled = disabled_ || !enabled;
         c.value = *target;
         c.range = range;
-        c.setF = [target](float v) { *target = v; };
+        c.setF = [target, onChange](float v) { *target = v; if (onChange) onChange(); };
         const float vx = ctrlX_ + sw + 4.f;
         const float vw = Metrics::kValueW - 4.f;
         Control& v = add(Kind::Num, rect(vx, y_, vw, Metrics::kRowH), nextKey());
@@ -711,7 +713,7 @@ class InspectorPanel {
         v.decimals = 2;
         v.range = typed.max > typed.min ? typed : range;
         v.text = im::FormatNumber(*target, 2);
-        v.setF = [target](float x) { *target = x; };
+        v.setF = [target, onChange](float x) { *target = x; if (onChange) onChange(); };
         if (!editing(v.key)) {
             const bool hot = !v.disabled && hoverLocal_.x >= vx && hoverLocal_.x < vx + vw && hoverLocal_.y >= y_ && hoverLocal_.y < y_ + Metrics::kRowH;
             drawFieldBox(vx, y_, vw, Metrics::kRowH, v.disabled, hot);
@@ -1145,12 +1147,57 @@ class InspectorPanel {
         endSub(top);
 
         if (sub(im::Section::MeshSubLighting, T("Lighting & Effects"), top)) {
-            checkField(T("Subsurface Prismatic (SSP)"), &m.sspEnabled);
-            if (m.sspEnabled && hooks_.editLocalSss) {
-                label(y_, T("SSP curve"));
-                tipRow(T("SSP curve"));
-                button(ctrlX_, T("Edit curve"), hooks_.editLocalSss, ctrlW_);
-                nextRow();
+            SssLocalComp* sl = ctx_.sssLocal;
+            int sssMode = 0;
+            if (m.sspEnabled) {
+                if (sl) {
+                    sssMode = (sl->curve.mode != 0) ? std::clamp(sl->curve.mode, 0, 2) : (sl->curve.enabled ? 2 : 0);
+                } else {
+                    sssMode = 2;
+                }
+            }
+            drop(T("Subsurface (SSS)"), tr({"Off", "Physical (Burley SSS)", "Stylized (SSP)"}),
+                 static_cast<std::size_t>(sssMode), [this, &m, sl](std::size_t idx) {
+                     const int newMode = static_cast<int>(std::clamp<std::size_t>(idx, 0, 2));
+                     m.sspEnabled = (newMode != 0);
+                     if (hooks_.setLocalSssMode) {
+                         hooks_.setLocalSssMode(newMode);
+                     } else if (sl) {
+                         sl->curve.mode = newMode;
+                         sl->curve.enabled = (newMode != 0);
+                         if (newMode == 1 && sl->curve.preset >= 0 && sl->curve.preset <= 3) {
+                             editor::sss::applyPhysicalPreset(sl->curve, sl->curve.preset);
+                         }
+                     }
+                 });
+            if (sssMode == 1 && sl) {
+                if (sl->curve.preset >= 0 && sl->curve.preset <= 3 && !editor::sss::matchesPhysicalPreset(sl->curve, sl->curve.preset)) {
+                    sl->curve.preset = 4;
+                }
+                drop(T("SSS preset"), tr({"Skin", "Wax", "Marble", "Foliage", "Custom"}),
+                     static_cast<std::size_t>(std::clamp(sl->curve.preset, 0, 4)), [sl](std::size_t idx) {
+                         const int p = static_cast<int>(std::clamp<std::size_t>(idx, 0, 4));
+                         if (p <= 3) editor::sss::applyPhysicalPreset(sl->curve, p);
+                         else sl->curve.preset = 4;
+                     });
+                auto markCustom = [sl] { sl->curve.preset = 4; };
+                swatch(T("Scatter color"), sl->curve.scatterColor);
+                slider(T("Radius (m)"), &sl->curve.radius, {0.0005f, 0.2f}, true, {0.0005f, 1.f}, markCustom);
+                slider(T("Transmission"), &sl->curve.transmission, {0.f, 2.f}, true, {}, markCustom);
+                slider(T("Thickness"), &sl->curve.thickness, {0.01f, 5.f}, true, {}, markCustom);
+                slider(T("Distortion"), &sl->curve.distortion, {0.f, 1.f}, true, {}, markCustom);
+                slider(T("Power"), &sl->curve.power, {1.f, 16.f}, true, {}, markCustom);
+            } else if (sssMode == 2) {
+                if (sl) {
+                    slider(T("SSS wrap"), &sl->curve.wrap, {0.f, 1.f});
+                    slider(T("SSS strength"), &sl->curve.strength, {0.f, 1.f});
+                }
+                if (hooks_.editLocalSss) {
+                    label(y_, T("SSP curve"));
+                    tipRow(T("SSP curve"));
+                    button(ctrlX_, T("Edit curve"), hooks_.editLocalSss, ctrlW_);
+                    nextRow();
+                }
             }
             checkField(T("Cast shadow"), &m.castShadow);
             checkField(T("Receive shadow"), &m.receiveShadow);
