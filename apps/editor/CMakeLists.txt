@@ -686,6 +686,7 @@ set_tests_properties(editor_selftest PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dum
 
 # Copia o que o editor precisa para rodar para "Projeto Final" (ver CMakeLists.txt da raiz)
 add_custom_command(TARGET tool_editor POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/third_party/LightPrism/shaders/Rt/Ddgi2" "${TOOL_FINAL_DIR}/assets/shaders/lightprism/Rt/Ddgi2"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets" "${TOOL_FINAL_DIR}/assets"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/docs/referencia/LEIA_ME_PROJETO_FINAL.txt" "${TOOL_FINAL_DIR}/LEIA-ME.txt"
   COMMAND_EXPAND_LISTS VERBATIM)
@@ -724,3 +725,9 @@ add_executable(editor_command_history_tests tests/test_command_history.cpp)
 target_include_directories(editor_command_history_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(editor_command_history_tests PRIVATE tool::core)
 add_test(NAME Editor.CommandHistory COMMAND editor_command_history_tests)
+
+# Wave 3A-1: cache O(1) por epoca de nomes para ToolKind::FollowTarget (follow_target_cache.hpp). Sem janela.
+add_executable(editor_follow_target_cache_tests tests/test_follow_target_cache.cpp)
+target_include_directories(editor_follow_target_cache_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(editor_follow_target_cache_tests PRIVATE tool::ecs)
+add_test(NAME Editor.FollowTargetCache COMMAND editor_follow_target_cache_tests)

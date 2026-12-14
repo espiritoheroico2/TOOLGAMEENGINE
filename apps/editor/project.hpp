@@ -616,6 +616,10 @@ inline tool::Json saveLightingSettings(const tool::LightingSettings& s) {
   o.set("ssao", s.ssao); o.set("aoMethod", s.aoMethod); o.set("ssaoKernel", static_cast<double>(s.ssaoKernel)); o.set("ssaoRadius", static_cast<double>(s.ssaoRadius));
   o.set("ssaoBias", static_cast<double>(s.ssaoBias)); o.set("ssaoPower", static_cast<double>(s.ssaoPower));
   o.set("probeGi", s.probeGi); o.set("probeGiIntensity", static_cast<double>(s.probeGiIntensity)); o.set("probeGiMinAmbient", static_cast<double>(s.probeGiMinAmbient)); o.set("probeGiSpacing", static_cast<double>(s.probeGiSpacing));
+  o.set("probeGiFarSpacing", static_cast<double>(s.probeGiFarSpacing));
+  o.set("probeGiDualCascade", s.probeGiDualCascade);
+  o.set("probeGiMultiBounce", s.probeGiMultiBounce);
+  o.set("probeGiContactGi", static_cast<double>(s.probeGiContactGi));
   o.set("probeGiPreset", s.probeGiPreset); o.set("probeGiGridPreset", s.probeGiGridPreset);
   o.set("probeGiRaysPerProbe", static_cast<double>(s.probeGiRaysPerProbe)); o.set("probeGiBudget", static_cast<double>(s.probeGiBudget));
   o.set("probeGiHysteresis", static_cast<double>(s.probeGiHysteresis));
@@ -671,6 +675,10 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.probeGiIntensity = ser::clampNum(o, "probeGiIntensity", 1.f, 0.f, 4.f);
   s.probeGiMinAmbient = ser::clampNum(o, "probeGiMinAmbient", 0.2f, 0.f, 1.f);
   s.probeGiSpacing = ser::clampNum(o, "probeGiSpacing", 2.f, 1.f, 4.f);
+  s.probeGiFarSpacing = ser::clampNum(o, "probeGiFarSpacing", 4.5f, 2.5f, 12.0f);
+  s.probeGiDualCascade = ser::flag(o, "probeGiDualCascade", true);
+  s.probeGiMultiBounce = ser::flag(o, "probeGiMultiBounce", true);
+  s.probeGiContactGi = ser::clampNum(o, "probeGiContactGi", 0.0f, 0.0f, 1.0f);
   s.probeGiPreset = std::clamp(static_cast<int>(ser::num(o, "probeGiPreset", 4.f)), 0, 4);
   s.probeGiGridPreset = std::clamp(static_cast<int>(ser::num(o, "probeGiGridPreset", 0.f)), 0, 2);
   s.probeGiRaysPerProbe = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "probeGiRaysPerProbe", 64.f)), 32, 256));
@@ -679,7 +687,7 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.probeGiNormalBiasScale = ser::clampNum(o, "probeGiNormalBiasScale", 1.0f, 0.25f, 2.5f);
   s.probeGiViewBiasScale = ser::clampNum(o, "probeGiViewBiasScale", 1.0f, 0.25f, 2.5f);
   s.probeGiWallMaskStrict = ser::clampNum(o, "probeGiWallMaskStrict", 1.0f, 0.0f, 1.0f);
-  s.probeGiVisSharpness = ser::clampNum(o, "probeGiVisSharpness", 3.0f, 1.0f, 6.0f);
+  s.probeGiVisSharpness = ser::clampNum(o, "probeGiVisSharpness", 50.0f, 1.0f, 64.0f);
   s.ssr = ser::flag(o, "ssr", false);   // projeto antigo sem o campo: SSR desligado (padrao do usuario)
   s.ssrStrength = ser::clampNum(o, "ssrStrength", 1.f, 0.f, 1.f);
   s.ssrSteps = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "ssrSteps", 64.f)), 1, 64));

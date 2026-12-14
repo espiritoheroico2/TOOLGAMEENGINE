@@ -23,6 +23,7 @@ add_library(LightPrism STATIC
     src/Rt/Bvh.cpp
     src/Rt/Transfer.cpp
     src/Rt/ProbeGrid.cpp
+    src/Rt/DdgiVolume.cpp
     src/Rhi/NullDevice.cpp
 )
 add_library(LightPrism::LightPrism ALIAS LightPrism)

@@ -832,6 +832,8 @@ struct Editor {
     std::uint64_t sig = 0, gather = 0; std::uint32_t stamp = 0;
     bool lightSent = false, geoSent = false, pending = false, warned = false;   // pending = ha objeto em movimento esperando para voltar
     std::chrono::steady_clock::time_point nextCheck{}, seen[2]{};
+    tool::Vec3 ddgiFocus{};
+    bool ddgiFocusSet = false;
     tool::GiProbes probes;
   } gi_;
   void giReset();
@@ -3329,8 +3331,10 @@ private:
         const tool::LightingSettings& lset = sceneInfo.render.lighting;
         const bool anyRtFx = lset.rayTracing && (lset.rtShadows || lset.rtLocalShadows || lset.rtReflections || lset.rtGi || lset.rtAo);
         const bool hasDxr = gpuDev && gpuDev->supportsRayTracing() && gpu.rtReflectionsReady();
-        const bool dxrOnlyGi = anyRtFx && lset.rtGi && (lset.rtBackend == 2 || (lset.rtBackend == 0 && hasDxr));
+        const bool wantDdgi2Bvh = !sceneInfo.twoD && lset.probeGi && gpu.ddgi2Available();
+        const bool dxrOnlyGi = !wantDdgi2Bvh && anyRtFx && lset.rtGi && (lset.rtBackend == 2 || (lset.rtBackend == 0 && hasDxr));
         const bool wantLpGpu = anyRtFx && !dxrOnlyGi && (lset.rtBackend == 1 || lset.rtBackend == 3 || (lset.rtBackend == 0 && !hasDxr));
+        const bool wantLpTwoLevelOnly = wantDdgi2Bvh && !(wantLpGpu && gpu.rtLightPrismReady());
         if (dxrOnlyGi) {
           ZoneTimer bvhTimer(prof, Zone::RtBvh);
           tool::CpuPassScope bvhCpu(gpuDev.get(), "cpu:rt emitters");
@@ -3368,13 +3372,13 @@ private:
             lpEmSentSig_ = sig;
             lpEmSentValid_ = true;
           }
-        } else if (wantLpGpu && gpu.rtLightPrismReady()) {
+        } else if ((wantLpGpu && gpu.rtLightPrismReady()) || wantDdgi2Bvh) {
           ZoneTimer bvhTimer(prof, Zone::RtBvh);
           tool::CpuPassScope bvhCpu(gpuDev.get(), "cpu:rt bvh");
           auto tp = std::chrono::steady_clock::now();
           const std::uint64_t sig = rtSignature();
           if (rtProfOn_) { rtProf_.sig += rtMsSince(tp); }
-          if (!rtFlat_) {
+          if (!rtFlat_ || wantLpTwoLevelOnly) {
             // Dois niveis (padrao): BLAS por malha + TLAS por instancia. Por quadro so sobem o TLAS e as instancias (e a BLAS nova, se houver).
             syncRtTwoLevel(sig);
             if (rtProfOn_) tp = std::chrono::steady_clock::now();
@@ -3399,8 +3403,8 @@ private:
           if (rtProfOn_) tp = std::chrono::steady_clock::now();
           // O resultado plano de um job pode chegar no mesmo quadro em que o proximo job leva a arvore (rtBvh_ nulo): com o objeto
           // andando todo quadro isso era SEMPRE, e a GPU nunca recebia nada. Por isso o resultado plano pronto basta para enviar.
-          const bool flatReady = rtFlat_ && rtLastFlatValid_ && rtLastFlatSig_ == rtSig_;
-          if (rtFlat_ && lpGpuSentSig_ != rtSig_ && (flatReady || (rtHave_ && rtBvh_))) {
+          const bool flatReady = !wantLpTwoLevelOnly && rtFlat_ && rtLastFlatValid_ && rtLastFlatSig_ == rtSig_;
+          if (!wantLpTwoLevelOnly && rtFlat_ && lpGpuSentSig_ != rtSig_ && (flatReady || (rtHave_ && rtBvh_))) {
             rt2SentSig_ = 0;   // a GPU passa a ter o formato plano: voltar ao de dois niveis reenvia tudo
             if (flatReady) {
               gpu.setLightPrismBvh(rtLastFlat_, rtLastLeafMats_, rtSig_, &rtLastVerts4_);

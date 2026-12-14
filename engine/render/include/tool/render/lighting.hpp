@@ -96,7 +96,11 @@ struct LightingSettings {
   f32 probeGiNormalBiasScale = 1.0f;    // 0.25..2.5
   f32 probeGiViewBiasScale = 0.65f;     // 0.25..2.5
   f32 probeGiWallMaskStrict = 1.0f;     // 0.0..1.0
-  f32 probeGiVisSharpness = 1.8f;       // 1.0..6.0
+  f32 probeGiVisSharpness = 50.0f;      // 1.0..64.0 (DDGI 2.0 cosine power sharpness)
+  f32 probeGiFarSpacing = 4.5f;         // 2.5..12.0 m (Far cascade spacing)
+  bool probeGiDualCascade = true;       // Near + Far clipmap cascades (smooth zero-popping range)
+  bool probeGiMultiBounce = true;       // GPU multi-bounce irradiance feedback
+  f32 probeGiContactGi = 0.0f;          // 0..1 screen-space short-range contact GI boost (Ultra)
   int probeGiDebugMode = 0;             // 0=Off, 1=Irradiance, 2=Probe State, 3=WallMask & BorderFade; nao persistido em cena
   // SSR = reflexo por tela (ssr.hlsl): so superficies visiveis na tela, com a cor ja desenhada. Liga com o prepasso.
   bool ssr = false;
@@ -147,19 +151,25 @@ struct LightingSettings {
   int tonemapMode = 0;                  // 0 = ACES Film, 1 = AgX, 2 = Khronos PBR Neutral
 };
 
-// Aplica um preset de qualidade de GI por sondas (0=Low, 1=Medium, 2=High, 3=Ultra, 4=Custom).
+// Aplica um preset de qualidade de GI por sondas LP-GI 2.0 (0=Low, 1=Medium, 2=High, 3=Ultra, 4=Custom).
 inline void applyProbeGiPreset(int preset, LightingSettings& s) {
   const int p = std::clamp(preset, 0, 4);
   s.probeGiPreset = p;
   if (p == 4) return;
-  static constexpr int kGrid[4]    = {0, 0, 1, 2};
-  static constexpr f32 kSpacing[4] = {2.5f, 1.75f, 1.25f, 1.0f};
-  static constexpr u32 kRays[4]    = {32u, 64u, 128u, 256u};
-  static constexpr u32 kBudget[4]  = {64u, 128u, 192u, 320u};
-  static constexpr f32 kHyst[4]     = {0.90f, 0.92f, 0.94f, 0.96f};
-  static constexpr f32 kVisSharp[4] = {1.4f, 1.6f, 1.8f, 2.0f};
+  static constexpr int kGrid[4]         = {0, 0, 1, 2};
+  static constexpr f32 kSpacing[4]      = {2.0f, 1.5f, 1.5f, 1.25f};
+  static constexpr f32 kFarSpacing[4]   = {5.0f, 4.5f, 4.5f, 4.0f};
+  static constexpr bool kDualCascade[4] = {false, false, true, true};
+  static constexpr u32 kRays[4]         = {64u, 96u, 96u, 128u};
+  static constexpr u32 kBudget[4]       = {64u, 96u, 128u, 160u};
+  static constexpr f32 kHyst[4]         = {0.94f, 0.95f, 0.95f, 0.96f};
+  static constexpr f32 kVisSharp[4]     = {40.0f, 50.0f, 50.0f, 55.0f};
+  static constexpr bool kMultiBounce[4] = {true, true, true, true};
+  static constexpr f32 kContactGi[4]    = {0.0f, 0.0f, 0.0f, 0.5f};
   s.probeGiGridPreset = kGrid[p];
   s.probeGiSpacing = kSpacing[p];
+  s.probeGiFarSpacing = kFarSpacing[p];
+  s.probeGiDualCascade = kDualCascade[p];
   s.probeGiRaysPerProbe = kRays[p];
   s.probeGiBudget = kBudget[p];
   s.probeGiHysteresis = kHyst[p];
@@ -167,6 +177,8 @@ inline void applyProbeGiPreset(int preset, LightingSettings& s) {
   s.probeGiViewBiasScale = 0.65f;
   s.probeGiWallMaskStrict = 1.0f;
   s.probeGiVisSharpness = kVisSharp[p];
+  s.probeGiMultiBounce = kMultiBounce[p];
+  s.probeGiContactGi = kContactGi[p];
 }
 
 // Converte as configuracoes da engine nas da LightPrism.

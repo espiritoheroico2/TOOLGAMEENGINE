@@ -94,10 +94,14 @@ inline std::vector<Entry> build() {
   TS_FLOAT("probeGiIntensity", lighting.probeGiIntensity, 0.0, 4.0);
   TS_FLOAT("probeGiMinAmbient", lighting.probeGiMinAmbient, 0.0, 1.0);
   TS_FLOAT("probeGiSpacing", lighting.probeGiSpacing, 1.0, 4.0);
+  TS_FLOAT("probeGiFarSpacing", lighting.probeGiFarSpacing, 2.5, 12.0);
+  TS_BOOL("probeGiDualCascade", lighting.probeGiDualCascade);
+  TS_BOOL("probeGiMultiBounce", lighting.probeGiMultiBounce);
+  TS_FLOAT("probeGiContactGi", lighting.probeGiContactGi, 0.0, 1.0);
   TS_FLOAT("probeGiNormalBiasScale", lighting.probeGiNormalBiasScale, 0.25, 2.5);
   TS_FLOAT("probeGiViewBiasScale", lighting.probeGiViewBiasScale, 0.25, 2.5);
   TS_FLOAT("probeGiWallMaskStrict", lighting.probeGiWallMaskStrict, 0.0, 1.0);
-  TS_FLOAT("probeGiVisSharpness", lighting.probeGiVisSharpness, 1.0, 6.0);
+  TS_FLOAT("probeGiVisSharpness", lighting.probeGiVisSharpness, 1.0, 64.0);
   add("probeGiDebug", Kind::Bool, 0, 1,
       [](const RS& r) { return (r.lighting.probeGiDebug || r.lighting.probeGiDebugMode != 0) ? 1.0 : 0.0; },
       [](RS& r, double v) {

@@ -939,23 +939,34 @@ TEST(lighting_apply_probe_gi_preset_and_defaults) {
   CHECK(!def.probeGi && def.probeGiSpacing == 2.0f && def.probeGiPreset == 4);
   CHECK(!def.probeGiDebug && def.probeGiDebugMode == 0);
   CHECK(def.probeGiGridPreset == 0 && def.probeGiRaysPerProbe == 64u && def.probeGiBudget == 32u);
+  CHECK(std::fabs(def.probeGiVisSharpness - 50.0f) < 1e-5f);
+  CHECK(std::fabs(def.probeGiFarSpacing - 4.5f) < 1e-5f);
+  CHECK(def.probeGiDualCascade && def.probeGiMultiBounce && std::fabs(def.probeGiContactGi - 0.0f) < 1e-5f);
 
   LightingSettings s;
   applyProbeGiPreset(0, s);  // Low
-  CHECK(s.probeGiPreset == 0 && s.probeGiGridPreset == 0 && std::fabs(s.probeGiSpacing - 2.5f) < 1e-5f);
-  CHECK(s.probeGiRaysPerProbe == 32u && s.probeGiBudget == 64u && std::fabs(s.probeGiHysteresis - 0.90f) < 1e-5f);
+  CHECK(s.probeGiPreset == 0 && s.probeGiGridPreset == 0 && std::fabs(s.probeGiSpacing - 2.0f) < 1e-5f);
+  CHECK(std::fabs(s.probeGiFarSpacing - 5.0f) < 1e-5f && !s.probeGiDualCascade);
+  CHECK(s.probeGiRaysPerProbe == 64u && s.probeGiBudget == 64u && std::fabs(s.probeGiHysteresis - 0.94f) < 1e-5f);
+  CHECK(std::fabs(s.probeGiVisSharpness - 40.0f) < 1e-5f && s.probeGiMultiBounce && std::fabs(s.probeGiContactGi - 0.0f) < 1e-5f);
 
   applyProbeGiPreset(1, s);  // Medium
-  CHECK(s.probeGiPreset == 1 && s.probeGiGridPreset == 0 && std::fabs(s.probeGiSpacing - 1.75f) < 1e-5f);
-  CHECK(s.probeGiRaysPerProbe == 64u && s.probeGiBudget == 128u && std::fabs(s.probeGiHysteresis - 0.92f) < 1e-5f);
+  CHECK(s.probeGiPreset == 1 && s.probeGiGridPreset == 0 && std::fabs(s.probeGiSpacing - 1.5f) < 1e-5f);
+  CHECK(std::fabs(s.probeGiFarSpacing - 4.5f) < 1e-5f && !s.probeGiDualCascade);
+  CHECK(s.probeGiRaysPerProbe == 96u && s.probeGiBudget == 96u && std::fabs(s.probeGiHysteresis - 0.95f) < 1e-5f);
+  CHECK(std::fabs(s.probeGiVisSharpness - 50.0f) < 1e-5f && s.probeGiMultiBounce && std::fabs(s.probeGiContactGi - 0.0f) < 1e-5f);
 
   applyProbeGiPreset(2, s);  // High
-  CHECK(s.probeGiPreset == 2 && s.probeGiGridPreset == 1 && std::fabs(s.probeGiSpacing - 1.25f) < 1e-5f);
-  CHECK(s.probeGiRaysPerProbe == 128u && s.probeGiBudget == 192u && std::fabs(s.probeGiHysteresis - 0.94f) < 1e-5f);
+  CHECK(s.probeGiPreset == 2 && s.probeGiGridPreset == 1 && std::fabs(s.probeGiSpacing - 1.5f) < 1e-5f);
+  CHECK(std::fabs(s.probeGiFarSpacing - 4.5f) < 1e-5f && s.probeGiDualCascade);
+  CHECK(s.probeGiRaysPerProbe == 96u && s.probeGiBudget == 128u && std::fabs(s.probeGiHysteresis - 0.95f) < 1e-5f);
+  CHECK(std::fabs(s.probeGiVisSharpness - 50.0f) < 1e-5f && s.probeGiMultiBounce && std::fabs(s.probeGiContactGi - 0.0f) < 1e-5f);
 
   applyProbeGiPreset(3, s);  // Ultra
-  CHECK(s.probeGiPreset == 3 && s.probeGiGridPreset == 2 && std::fabs(s.probeGiSpacing - 1.00f) < 1e-5f);
-  CHECK(s.probeGiRaysPerProbe == 256u && s.probeGiBudget == 320u && std::fabs(s.probeGiHysteresis - 0.96f) < 1e-5f);
+  CHECK(s.probeGiPreset == 3 && s.probeGiGridPreset == 2 && std::fabs(s.probeGiSpacing - 1.25f) < 1e-5f);
+  CHECK(std::fabs(s.probeGiFarSpacing - 4.0f) < 1e-5f && s.probeGiDualCascade);
+  CHECK(s.probeGiRaysPerProbe == 128u && s.probeGiBudget == 160u && std::fabs(s.probeGiHysteresis - 0.96f) < 1e-5f);
+  CHECK(std::fabs(s.probeGiVisSharpness - 55.0f) < 1e-5f && s.probeGiMultiBounce && std::fabs(s.probeGiContactGi - 0.5f) < 1e-5f);
 
   s.probeGiSpacing = 3.25f;
   applyProbeGiPreset(4, s);  // Custom preserves custom tuning

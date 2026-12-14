@@ -31,11 +31,14 @@
 #include "EngineFactoryD3D11.h"
 #endif
 
+#include "../../render/include/tool/render/pass_cpu_log.hpp"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <cstdlib>
 #include <filesystem>
@@ -282,6 +285,14 @@ public:
     return sd;
   }
 
+  static std::vector<dl::ImmutableSamplerDesc> buildImmutableSamplers(dl::SHADER_TYPE stage, const std::vector<ImmutableSampler>& src) {
+    std::vector<dl::ImmutableSamplerDesc> out;
+    out.reserve(src.size());
+    for (const auto& s : src)
+      out.emplace_back(stage, s.name.c_str(), toDlSamplerDesc(s.desc));
+    return out;
+  }
+
   // Cria amostrador (filtro e enderecamento) para ligar via setTextureSampler.
   SamplerId createSampler(const SamplerDesc& d) override {
     const dl::SamplerDesc sd = toDlSamplerDesc(d);
@@ -408,32 +419,49 @@ public:
     if (ec) { std::filesystem::remove(cachePath_, ec); std::filesystem::rename(tmp, cachePath_, ec); }   // Windows nao sobrescreve em alguns casos
 #endif
   }
+  // Mede o tempo de compilacao/criacao de shader e PSO; registra em passCpuLog e avisa (TOOL-W206) se travar um frame (> 8 ms).
+  void recordCompileTime(const char* logTag, const char* what, const char* name, std::chrono::steady_clock::time_point t0) {
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (ms >= 0.05) tool::passCpuLog().add(logTag, ms);
+    if (frameNo_ > 0 && ms > 8.0) {
+      char msg[256];
+      std::snprintf(msg, sizeof msg, "runtime %s '%s' (%s) took %.2f ms",
+                    what, (name && name[0]) ? name : "(unnamed)", toString(kind), ms);
+      debug().report("TOOL-W206", Severity::Warning, msg);
+    }
+  }
   // Cria o shader pelo cache (se houver); se o cache falhar, cai no CreateShader direto.
   dl::RefCntAutoPtr<dl::IShader> makeShader(const dl::ShaderCreateInfo& ci) {
     CompileScope cs(shaderPending_, shaderDone_);
+    const auto t0 = std::chrono::steady_clock::now();
     dl::RefCntAutoPtr<dl::IShader> s;
 #if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
     if (stateCache_ && !stateCache_->CreateShader(ci, &s)) ++cacheMiss_;
 #endif
     if (!s) device->CreateShader(ci, &s);
+    recordCompileTime("rhi:shader", "shader", ci.Desc.Name, t0);
     return s;
   }
   dl::RefCntAutoPtr<dl::IPipelineState> makeGraphicsPso(const dl::GraphicsPipelineStateCreateInfo& ci) {
     CompileScope cs(shaderPending_, shaderDone_);
+    const auto t0 = std::chrono::steady_clock::now();
     dl::RefCntAutoPtr<dl::IPipelineState> p;
 #if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
     if (stateCache_ && !stateCache_->CreateGraphicsPipelineState(ci, &p)) ++cacheMiss_;
 #endif
     if (!p) device->CreateGraphicsPipelineState(ci, &p);
+    recordCompileTime("rhi:pso", "graphics PSO", ci.PSODesc.Name, t0);
     return p;
   }
   dl::RefCntAutoPtr<dl::IPipelineState> makeComputePso(const dl::ComputePipelineStateCreateInfo& ci) {
     CompileScope cs(shaderPending_, shaderDone_);
+    const auto t0 = std::chrono::steady_clock::now();
     dl::RefCntAutoPtr<dl::IPipelineState> p;
 #if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
     if (stateCache_ && !stateCache_->CreateComputePipelineState(ci, &p)) ++cacheMiss_;
 #endif
     if (!p) device->CreateComputePipelineState(ci, &p);
+    recordCompileTime("rhi:pso", "compute PSO", ci.PSODesc.Name, t0);
     return p;
   }
   static void fillShaderCI(const ShaderDesc& d, dl::ShaderCreateInfo& ci) {
@@ -513,6 +541,12 @@ public:
     cci.PSODesc.Name = pd.name.empty() ? "tool compute pipeline" : pd.name.c_str();
     cci.PSODesc.PipelineType = dl::PIPELINE_TYPE_COMPUTE;
     cci.PSODesc.ResourceLayout.DefaultVariableType = dl::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC;
+    std::vector<dl::ImmutableSamplerDesc> immSamplers;
+    if (!pd.immutableSamplers.empty()) {
+      immSamplers = buildImmutableSamplers(dl::SHADER_TYPE_COMPUTE, pd.immutableSamplers);
+      cci.PSODesc.ResourceLayout.NumImmutableSamplers = static_cast<dl::Uint32>(immSamplers.size());
+      cci.PSODesc.ResourceLayout.ImmutableSamplers = immSamplers.data();
+    }
     cci.pCS = s;
     dl::RefCntAutoPtr<dl::IPipelineState> cpso;
     {
@@ -561,6 +595,12 @@ public:
       cci.PSODesc.Name = d.name.empty() ? "tool compute pipeline" : d.name.c_str();
       cci.PSODesc.PipelineType = dl::PIPELINE_TYPE_COMPUTE;
       cci.PSODesc.ResourceLayout.DefaultVariableType = dl::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC;
+      std::vector<dl::ImmutableSamplerDesc> immSamplers;
+      if (!d.immutableSamplers.empty()) {
+        immSamplers = buildImmutableSamplers(dl::SHADER_TYPE_COMPUTE, d.immutableSamplers);
+        cci.PSODesc.ResourceLayout.NumImmutableSamplers = static_cast<dl::Uint32>(immSamplers.size());
+        cci.PSODesc.ResourceLayout.ImmutableSamplers = immSamplers.data();
+      }
       cci.pCS = cs;
       dl::RefCntAutoPtr<dl::IPipelineState> cpso;
       cpso = makeComputePso(cci);
@@ -628,10 +668,7 @@ public:
     // Samplers imutaveis (D3D12 static / Vulkan immutable): nao consomem descritores dinamicos por draw.
     std::vector<dl::ImmutableSamplerDesc> immSamplers;
     if (!d.immutableSamplers.empty()) {
-      immSamplers.reserve(d.immutableSamplers.size());
-      for (const auto& s : d.immutableSamplers) {
-        immSamplers.emplace_back(dl::SHADER_TYPE_PIXEL, s.name.c_str(), toDlSamplerDesc(s.desc));
-      }
+      immSamplers = buildImmutableSamplers(dl::SHADER_TYPE_PIXEL, d.immutableSamplers);
       pci.PSODesc.ResourceLayout.NumImmutableSamplers = static_cast<dl::Uint32>(immSamplers.size());
       pci.PSODesc.ResourceLayout.ImmutableSamplers = immSamplers.data();
     }
@@ -1311,6 +1348,7 @@ public:
     std::vector<std::array<dl::IShaderResourceVariable*, 3>> storageVars;
     std::vector<dl::IShaderResourceVariable*> textureVars;
     std::vector<dl::IShaderResourceVariable*> storageRWVars;
+    std::vector<dl::IShaderResourceVariable*> textureRWVars;
     std::vector<dl::IShaderResourceVariable*> accelVars;
     bool compute = false;
   };
@@ -1342,6 +1380,9 @@ public:
       pd.storageRWVars.resize(d.storageRWNames.size());
       for (size_t i = 0; i < d.storageRWNames.size(); ++i)
         pd.storageRWVars[i] = var(dl::SHADER_TYPE_COMPUTE, d.storageRWNames[i]);
+      pd.textureRWVars.resize(d.textureRWNames.size());
+      for (size_t i = 0; i < d.textureRWNames.size(); ++i)
+        pd.textureRWVars[i] = var(dl::SHADER_TYPE_COMPUTE, d.textureRWNames[i]);
       pd.accelVars.resize(d.accelNames.size());
       for (size_t i = 0; i < d.accelNames.size(); ++i)
         pd.accelVars[i] = var(dl::SHADER_TYPE_COMPUTE, d.accelNames[i]);
@@ -1676,6 +1717,26 @@ public:
       }
     } else d_.err("setStorageRW: nome nao encontrado no shader");
   }
+  // Liga a textura como UAV (escrita pela GPU) ao slot no compute shader.
+  void setTextureRW(u32 slot, TextureId t) override {
+    if (!okBind()) return;
+    auto* tex = d_.obj<dl::ITexture>(t, DiligentDevice::Kind::Texture);
+    if (!tex) { d_.err("textureRW textura invalida"); return; }
+    if (!pipe_ || !pipe_->compute || slot >= pipe_->textureRWVars.size()) {
+      d_.err("setTextureRW: exige pipeline de compute e slot nomeado (PipelineDesc::textureRWNames)");
+      return;
+    }
+    auto* view = tex->GetDefaultView(dl::TEXTURE_VIEW_UNORDERED_ACCESS);
+    if (!view) { d_.err("setTextureRW: textura sem UAV (use TextureDesc::storage = true)"); return; }
+    if (auto* var = pipe_->textureRWVars[slot]) {
+      var->Set(view);
+      const auto bf = tex->GetDesc().BindFlags;
+      if ((bf & dl::BIND_SHADER_RESOURCE) && texUavPostCount_ < 8) {
+        const bool alreadyQueued = std::find(texUavPost_, texUavPost_ + texUavPostCount_, tex) != (texUavPost_ + texUavPostCount_);
+        if (!alreadyQueued) texUavPost_[texUavPostCount_++] = tex;
+      }
+    } else d_.err("setTextureRW: nome nao encontrado no shader");
+  }
   // Liga um TLAS ao slot de ray query do compute (PipelineDesc::accelNames). O TLAS precisa estar construido (buildTlas).
   void setAccel(u32 slot, AccelId a) override {
     if (!okBind()) return;
@@ -1693,8 +1754,8 @@ public:
     d_.ctx->CommitShaderResources(pipe_->srb, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     dl::DispatchComputeAttribs da; da.ThreadGroupCountX = gx; da.ThreadGroupCountY = gy; da.ThreadGroupCountZ = gz;
     d_.ctx->DispatchCompute(da);
-    if (uavPostCount_ > 0) {
-      dl::StateTransitionDesc st[8];
+    if (uavPostCount_ > 0 || texUavPostCount_ > 0) {
+      dl::StateTransitionDesc st[16];
       dl::Uint32 n = 0;
       for (u32 i = 0; i < uavPostCount_; ++i) {
         const auto bf = uavPost_[i]->GetDesc().BindFlags;
@@ -1704,8 +1765,12 @@ public:
                                                  dl::RESOURCE_STATE_SHADER_RESOURCE;
         st[n++] = dl::StateTransitionDesc(uavPost_[i], dl::RESOURCE_STATE_UNKNOWN, dst, dl::STATE_TRANSITION_FLAG_UPDATE_STATE);
       }
+      for (u32 i = 0; i < texUavPostCount_; ++i) {
+        st[n++] = dl::StateTransitionDesc(texUavPost_[i], dl::RESOURCE_STATE_UNKNOWN, dl::RESOURCE_STATE_SHADER_RESOURCE, dl::STATE_TRANSITION_FLAG_UPDATE_STATE);
+      }
       d_.ctx->TransitionResourceStates(n, st);
       uavPostCount_ = 0;
+      texUavPostCount_ = 0;
     }
   }
   // Draw indexado com argumentos vindos de um buffer escrito pela GPU. O buffer passa de UAV para INDIRECT_ARGUMENT (TRANSITION).
@@ -1825,6 +1890,8 @@ private:
   DiligentDevice::PipelineData* pipe_ = nullptr;
   dl::IBuffer* uavPost_[8] = {};
   u32 uavPostCount_ = 0;
+  dl::ITexture* texUavPost_[8] = {};
+  u32 texUavPostCount_ = 0;
 };
 
 // Cria a DiligentCommands deste dispositivo.

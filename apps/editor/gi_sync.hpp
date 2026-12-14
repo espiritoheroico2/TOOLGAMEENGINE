@@ -84,8 +84,55 @@ inline void Editor::giSync(const tool::Camera& cam, int vi, const tool::Light* s
   if (!L.probeGi || sceneInfo.twoD || !gpu.probeGiAvailable()) {
     if (gi_.probes.running()) giReset();
     gpu.setProbeGi(false, 1.f, nullptr);
+    gpu.setDdgi2Params({});
     return;
   }
+  if (gpu.ddgi2Available()) {
+    if (gi_.probes.running()) giReset();
+    gpu.setProbeGi(false, 1.f, nullptr);
+    if (cam.ortho || probeBaking_) {
+      gpu.setDdgi2Params({});
+      return;
+    }
+    const auto now = Clock::now();
+    gi_.seen[vi] = now;
+    const int pref = playing ? 1 : 0;
+    if (!gi_.ddgiFocusSet || vi == pref || now - gi_.seen[pref] > std::chrono::milliseconds(500)) {
+      gi_.ddgiFocus = cam.eye;
+      gi_.ddgiFocusSet = true;
+    }
+    tool::GpuRenderer::Ddgi2Settings s;
+    s.enabled = true;
+    s.dualCascade = true;
+    s.multiBounce = true;
+    s.intensity = std::clamp(L.probeGiIntensity, 0.f, 8.f);
+    s.minAmbient = std::clamp(L.probeGiMinAmbient, 0.f, 1.f);
+    s.spacingNear = std::clamp(L.probeGiSpacing, 0.5f, 4.f);
+    s.spacingFar = std::max(s.spacingNear * 3.f, 4.5f);
+    s.raysPerProbe = std::clamp<tool::u32>(L.probeGiRaysPerProbe, 32u, 256u);
+    s.budget = std::clamp<tool::u32>(L.probeGiBudget, 16u, 512u);
+    s.hysteresis = std::clamp(L.probeGiHysteresis, 0.80f, 0.98f);
+    s.normalBiasScale = std::clamp(L.probeGiNormalBiasScale, 0.25f, 2.5f);
+    s.viewBiasScale = std::clamp(L.probeGiViewBiasScale, 0.25f, 2.5f);
+    s.visSharpness = std::clamp(L.probeGiVisSharpness * 25.f, 16.f, 150.f);
+    s.contactGi = L.ssao ? 0.f : 0.25f;
+    const tool::Vec3 skyBase = ambient * L.ambientIntensity;
+    s.skyZenith = skyBase * 1.15f;
+    s.skyHorizon = skyBase * 0.95f;
+    s.skyGround = skyBase * 0.35f;
+    if (sun && sun->intensity > 0.f) {
+      const tool::Vec3 to = tool::normalize(sun->direction) * -1.f;
+      s.sunToLight = to;
+      s.sunIrradiance = sun->color * (sun->intensity * L.preExposure);
+      s.hasSun = true;
+    }
+    s.focusPos = gi_.ddgiFocus;
+    s.hasFocusPos = true;
+    gpu.setDdgi2Params(s);
+    if (gpu.ddgi2WarmingUp()) requestViews();
+    return;
+  }
+  gpu.setDdgi2Params({});
   const tool::ProbeGiQualityParams qp{
     std::clamp(L.probeGiWallMaskStrict, 0.f, 1.f),
     std::clamp(L.probeGiVisSharpness, 1.f, 6.f),
@@ -96,14 +143,16 @@ inline void Editor::giSync(const tool::Camera& cam, int vi, const tool::Light* s
 
   tool::GiProbesDesc d;
   d.spacing = std::clamp(L.probeGiSpacing, 1.f, 4.f);
+  // Cap temporario no caminho legado em CPU (max 16x8x16 = 2.048 sondas, 128 raios);
+  // Wave 3C remove esse limite quando o DDGI 2.0 rodar 100% em compute na GPU.
   const int gridPreset = std::clamp(L.probeGiGridPreset, 0, 2);
   static constexpr std::uint32_t kGridNx[3] = {16u, 24u, 32u};
   static constexpr std::uint32_t kGridNy[3] = {8u,  12u, 12u};
   static constexpr std::uint32_t kGridNz[3] = {16u, 24u, 32u};
-  d.nx = kGridNx[gridPreset];
-  d.ny = kGridNy[gridPreset];
-  d.nz = kGridNz[gridPreset];
-  d.raysPerProbe = std::clamp<std::uint32_t>(L.probeGiRaysPerProbe, 32u, 256u);
+  d.nx = std::min<std::uint32_t>(kGridNx[gridPreset], 16u);
+  d.ny = std::min<std::uint32_t>(kGridNy[gridPreset], 8u);
+  d.nz = std::min<std::uint32_t>(kGridNz[gridPreset], 16u);
+  d.raysPerProbe = std::clamp<std::uint32_t>(L.probeGiRaysPerProbe, 32u, 128u);
   d.budgetPerStep = std::clamp<std::uint32_t>(L.probeGiBudget, 16u, 512u);
   const float hyst = std::clamp(L.probeGiHysteresis, 0.80f, 0.98f);
   d.smoothTau = 0.08f + (0.35f - 0.08f) * ((hyst - 0.80f) / 0.18f);
@@ -259,7 +308,42 @@ inline float giHalfToFloat(std::uint16_t h) {
 inline void Editor::drawGiDebugProbes(const tool::Camera& cam, const tool::Frustum& frustum) {
   const tool::LightingSettings& L = sceneInfo.render.lighting;
   const int mode = L.probeGiDebugMode != 0 ? std::clamp(L.probeGiDebugMode, 0, 3) : (L.probeGiDebug ? 1 : 0);
-  if (cam.ortho || !L.probeGi || mode == 0 || probeBaking_ || gi_.pub.packed.empty()) return;
+  if (cam.ortho || !L.probeGi || mode == 0 || probeBaking_) return;
+
+  if (gpu.ddgi2Active()) {
+    tool::u32 nx = 0, ny = 0, nz = 0;
+    gpu.ddgi2NearDim(nx, ny, nz);
+    const float spacing = gpu.ddgi2NearSpacing();
+    if (nx == 0u || ny == 0u || nz == 0u || !(spacing > 0.f) || !std::isfinite(spacing)) return;
+    const tool::Vec3 origin = gpu.ddgi2NearOrigin();
+    const float r = 0.09f * spacing;
+    const tool::Vec3 col = (mode == 2) ? tool::Vec3{0.10f, 0.85f, 0.25f}
+                         : (mode == 3) ? tool::Vec3{0.10f, 0.75f, 0.65f}
+                                       : tool::Vec3{0.35f, 0.75f, 0.95f};
+    tool::Material mat{};
+    mat.albedo = col;
+    mat.shaderMode = 1;
+    mat.emissive = {0.f, 0.f, 0.f};
+    mat.castShadow = false;
+    mat.receiveShadow = false;
+    for (tool::u32 z = 0; z < nz; ++z) {
+      for (tool::u32 y = 0; y < ny; ++y) {
+        for (tool::u32 x = 0; x < nx; ++x) {
+          const tool::Vec3 pos{
+            origin.x + static_cast<float>(x) * spacing,
+            origin.y + static_cast<float>(y) * spacing,
+            origin.z + static_cast<float>(z) * spacing,
+          };
+          if (!frustum.intersectsSphere(pos, std::max(r, 0.5f * spacing))) continue;
+          const tool::Mat4 world = tool::Mat4::translation(pos) * tool::Mat4::scale({2.f * r, 2.f * r, 2.f * r});
+          gpu.draw(sphereFar, world, mat);
+        }
+      }
+    }
+    return;
+  }
+
+  if (gi_.pub.packed.empty()) return;
 
   const std::uint32_t nx = gi_.pub.nx, ny = gi_.pub.ny, nz = gi_.pub.nz;
   const float spacing = gi_.pub.spacing;

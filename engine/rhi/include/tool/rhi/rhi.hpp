@@ -115,13 +115,14 @@ struct PipelineDesc {
   std::vector<std::string> textureNames; // slot i -> textura no shader de pixel; esta interface nao expoe sampler (Load/texelFetch = Nearest)
   std::vector<std::string> storageNames; // slot i -> nome de um StructuredBuffer somente leitura (SRV) em VS e PS (setStorage)
   std::vector<std::string> accelNames;   // slot i -> nome de um RaytracingAccelerationStructure no compute (setAccel; ray query)
-  std::vector<ImmutableSampler> immutableSamplers; // samplers fixos no estagio pixel (D3D12 static / Vulkan immutable)
+  std::vector<ImmutableSampler> immutableSamplers; // samplers fixos no estagio pixel ou compute (D3D12 static / Vulkan immutable)
   std::string name;
   // Pipeline de COMPUTE: se `cs` nao for nulo, vs/ps sao ignorados e o pipeline e de compute. Os slots usam
-  // uniformNames (cbuffer), storageNames (SRV de leitura), storageRWNames (UAV, setStorageRW) e textureNames (textura lida
-  // com Texture2D.Load no compute; setTexture; so texturas de cor/renderTarget, a profundidade D32F nao e legivel).
+  // uniformNames (cbuffer), storageNames (SRV de leitura), storageRWNames (UAV, setStorageRW), textureRWNames (RWTexture2D UAV, setTextureRW)
+  // e textureNames (textura lida no compute; setTexture; so texturas de cor/renderTarget, a profundidade D32F nao e legivel).
   Handle cs;
   std::vector<std::string> storageRWNames; // slot i -> nome de um RWStructuredBuffer/RWByteAddressBuffer no compute
+  std::vector<std::string> textureRWNames; // slot i -> nome de uma RWTexture2D (UAV, TextureDesc::storage=true) no compute
 };
 
 using BufferId = Handle;
@@ -203,6 +204,8 @@ public:
   virtual void dispatch(u32 /*gx*/, u32 /*gy*/, u32 /*gz*/) {}
   // Liga o buffer (BufferUsage::StorageRW ou Indirect) como UAV ao slot de PipelineDesc::storageRWNames.
   virtual void setStorageRW(u32 /*slot*/, BufferId /*b*/) {}
+  // Liga uma textura (TextureDesc::storage=true) como UAV ao slot de PipelineDesc::textureRWNames.
+  virtual void setTextureRW(u32 /*slot*/, TextureId /*t*/) {}
   // Liga um TLAS (buildTlas) ao nome do slot em PipelineDesc::accelNames, para ray query no compute. Sem efeito no Null.
   virtual void setAccel(u32 /*slot*/, AccelId /*a*/) {}
   // Liga o buffer de indices de instancia (slot 1, PER_INSTANCE, uint32) para Multi-Draw Indirect. Chamar apos setVertexBuffer.

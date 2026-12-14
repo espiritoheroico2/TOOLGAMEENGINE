@@ -196,6 +196,7 @@ enum FormId : int {
   kGi = 3910, kGiIntensity, kGiSpacing, kGiMinAmbient, kGiDebug,   // GI por sondas: 3910 a 3914
   kGiPreset = 3915, kGiGridRes = 3916, kGiRays = 3917, kGiBudget = 3918, kGiHysteresis = 3919,
   kGiNormalBias = 3920, kGiViewBias = 3921, kGiWallMask = 3922, kGiVisSharp = 3923, kGiDebugMode = 3924,
+  kGiFarSpacing = 3925, kGiDualCascade = 3926, kGiMultiBounce = 3927, kGiContactGi = 3928,
   kLitBloom = 780, kLitBloomStrength,
   kLitAmbient = 790, kLitPreExposure,
   kLitPostEnabled = 800, kLitPostExposure, kLitPostContrast, kLitPostSaturation, kLitPostTintR, kLitPostTintG,
@@ -775,9 +776,12 @@ inline void addAdvancedLightRows(editor::Editor& ed, editor::settings_form::Rows
   rows.push_back(Slide(kVolDustScale, T("Dust scale"), L.volDustScale, 0.05f, 2.f, false, {}, L.volDust > 0.f));
   rows.push_back(Slide(kVolDustSpeed, T("Dust speed"), L.volDustSpeed, 0.f, 10.f, false, {}, L.volDust > 0.f));
   rows.push_back(Slide(kVolSteps, T("Beam steps (quality)"), u32f(L.volSteps), 8.f, 32.f, true));
-  const int giRaysIdx = (L.probeGiRaysPerProbe <= 48u) ? 0 : (L.probeGiRaysPerProbe <= 96u ? 1 : (L.probeGiRaysPerProbe <= 192u ? 2 : 3));
+  const int giRaysIdx = (L.probeGiRaysPerProbe <= 48u) ? 0
+                      : (L.probeGiRaysPerProbe <= 80u ? 1
+                      : (L.probeGiRaysPerProbe <= 112u ? 2
+                      : (L.probeGiRaysPerProbe <= 192u ? 3 : 4)));
   const int giDbgMode = L.probeGiDebugMode != 0 ? std::clamp(L.probeGiDebugMode, 0, 3) : (L.probeGiDebug ? 1 : 0);
-  rows.push_back(Head(T("Global illumination (light probes)")));
+  rows.push_back(Head(T("Global illumination (Light Prism DDGI 2.0)")));
   rows.push_back(Check(kGi, T("Global illumination without ray tracing"), L.probeGi));
   rows.push_back(Drop(kGiPreset, T("GI quality preset"),
                       {T("Low"), T("Medium"), T("High"), T("Ultra"), T("Custom")},
@@ -788,13 +792,17 @@ inline void addAdvancedLightRows(editor::Editor& ed, editor::settings_form::Rows
   rows.push_back(Slide(kGiIntensity, T("Indirect light intensity"), L.probeGiIntensity, 0.f, 4.f, false, {}, L.probeGi));
   rows.push_back(Slide(kGiMinAmbient, T("Minimum ambient light"), L.probeGiMinAmbient, 0.f, 1.f, false, {}, L.probeGi));
   rows.push_back(Slide(kGiSpacing, T("Probe spacing (m)"), L.probeGiSpacing, 1.f, 4.f, false, {}, L.probeGi));
-  rows.push_back(Drop(kGiRays, T("Rays per probe"), {T("32"), T("64"), T("128"), T("256")}, giRaysIdx, L.probeGi));
+  rows.push_back(Check(kGiDualCascade, T("Dual cascade (near + far clipmap)"), L.probeGiDualCascade, L.probeGi));
+  rows.push_back(Slide(kGiFarSpacing, T("Far cascade spacing (m)"), L.probeGiFarSpacing, 2.5f, 12.f, false, {}, L.probeGi && L.probeGiDualCascade));
+  rows.push_back(Check(kGiMultiBounce, T("Multi-bounce irradiance feedback"), L.probeGiMultiBounce, L.probeGi));
+  rows.push_back(Slide(kGiContactGi, T("Screen-space contact GI"), L.probeGiContactGi, 0.f, 1.f, false, {}, L.probeGi));
+  rows.push_back(Drop(kGiRays, T("Rays per probe"), {T("32"), T("64"), T("96"), T("128"), T("256")}, giRaysIdx, L.probeGi));
   rows.push_back(Slide(kGiBudget, T("Probes / step budget"), u32f(L.probeGiBudget), 16.f, 512.f, true, {}, L.probeGi));
   rows.push_back(Slide(kGiHysteresis, T("Temporal hysteresis"), L.probeGiHysteresis, 0.80f, 0.98f, false, {}, L.probeGi));
   rows.push_back(Slide(kGiNormalBias, T("Normal bias scale"), L.probeGiNormalBiasScale, 0.25f, 2.5f, false, {}, L.probeGi));
   rows.push_back(Slide(kGiViewBias, T("View bias scale"), L.probeGiViewBiasScale, 0.25f, 2.5f, false, {}, L.probeGi));
   rows.push_back(Slide(kGiWallMask, T("Wall-mask strictness"), L.probeGiWallMaskStrict, 0.f, 1.f, false, {}, L.probeGi));
-  rows.push_back(Slide(kGiVisSharp, T("Visibility sharpness"), L.probeGiVisSharpness, 1.f, 6.f, false, {}, L.probeGi));
+  rows.push_back(Slide(kGiVisSharp, T("Visibility sharpness"), L.probeGiVisSharpness, 1.f, 64.f, false, {}, L.probeGi));
   rows.push_back(Check(kGiDebug, T("Debug: show GI probes"), giDbgMode != 0, L.probeGi));
   rows.push_back(Drop(kGiDebugMode, T("Debug visualization mode"),
                       {T("Off"), T("Irradiance"), T("Probe State"), T("WallMask & BorderFade")},
@@ -1371,8 +1379,8 @@ inline bool applyLightingFormRequest(editor::Editor& ed, int id, float value, bo
       L.probeGiPreset = 4;
       ed.settingsDirty = true; ed.requestFrame(); return true;
     case kGiRays: {
-      static constexpr tool::u32 kRays[4] = {32u, 64u, 128u, 256u};
-      L.probeGiRaysPerProbe = kRays[std::clamp(index, 0, 3)];
+      static constexpr tool::u32 kRays[5] = {32u, 64u, 96u, 128u, 256u};
+      L.probeGiRaysPerProbe = kRays[std::clamp(index, 0, 4)];
       L.probeGiPreset = 4;
       ed.settingsDirty = true; ed.requestFrame(); return true;
     }
@@ -1397,7 +1405,23 @@ inline bool applyLightingFormRequest(editor::Editor& ed, int id, float value, bo
       L.probeGiPreset = 4;
       ed.settingsDirty = true; ed.requestFrame(); return true;
     case kGiVisSharp:
-      L.probeGiVisSharpness = std::clamp(value, 1.f, 6.f);
+      L.probeGiVisSharpness = std::clamp(value, 1.f, 64.f);
+      L.probeGiPreset = 4;
+      ed.settingsDirty = true; ed.requestFrame(); return true;
+    case kGiFarSpacing:
+      L.probeGiFarSpacing = std::clamp(value, 2.5f, 12.f);
+      L.probeGiPreset = 4;
+      ed.settingsDirty = true; ed.requestFrame(); return true;
+    case kGiDualCascade:
+      L.probeGiDualCascade = on;
+      L.probeGiPreset = 4;
+      ed.settingsDirty = true; ed.requestFrame(); return true;
+    case kGiMultiBounce:
+      L.probeGiMultiBounce = on;
+      L.probeGiPreset = 4;
+      ed.settingsDirty = true; ed.requestFrame(); return true;
+    case kGiContactGi:
+      L.probeGiContactGi = std::clamp(value, 0.f, 1.f);
       L.probeGiPreset = 4;
       ed.settingsDirty = true; ed.requestFrame(); return true;
     case kGiDebugMode:

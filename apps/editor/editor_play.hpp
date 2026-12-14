@@ -9,11 +9,17 @@
 //   5. trata eventos de colisao (Tool OnCollision) e apaga objetos pedidos; ao parar o Play a cena volta ao estado de antes.
 #pragma once
 #include "editor_state.hpp"
+#include "follow_target_cache.hpp"
 
 #include <cstring>
 #include <utility>
 
 namespace editor {
+
+inline FollowTargetNameCache<Name>& followTargetNameCache() {
+  thread_local FollowTargetNameCache<Name> cache;
+  return cache;
+}
 
 inline Newtoon::Collider Editor::colliderFor(tool::Entity e) {
   Newtoon::Collider c; auto& w = scene.world();
@@ -152,6 +158,7 @@ inline void stepPhysics2D(tool::World& w, Physics2DRuntime& p2, float dt) {
 }
 
 inline void Editor::startPhysics() {
+  followTargetNameCache().invalidate();
   play.built = false;
   auto& w = scene.world();
   std::vector<std::pair<std::pair<float, float>, uint16_t>> mats; // (atrito, quique) -> id
@@ -268,10 +275,8 @@ inline void Editor::stepPlay(float dt) {
           if (it.b != 0.f && dyn && len > 0.1f) { play.tf[static_cast<size_t>(bi)].rotation = eulerToQuat(nt.rot); rb->angularVelocity = {}; play.world.NotifyBodyDirty(static_cast<Newtoon::Entity>(bi)); }
         } break;
         case ToolKind::FollowTarget: { // target = nome do objeto; (a,b,c) = deslocamento; d = suavizacao (0 = grude); mode 1 = tambem olha para o alvo
-          tool::Entity tgt;
-          w.eachRead<Name>([&](tool::Entity o, const Name& n) {
-            if (!w.alive(tgt) && o != e && std::strncmp(n.text, it.target, sizeof n.text) == 0) tgt = o;
-          });
+          const tool::Entity tgt = followTargetNameCache().resolve(
+              cw, e, follow_detail::boundedNameView(it.target));
           const Transform* tt = w.alive(tgt) ? cw.get<Transform>(tgt) : nullptr; if (!tt) break;
           const float want[3] = {tt->pos[0] + it.a, tt->pos[1] + it.b, tt->pos[2] + it.c};
           const float k = it.d > 0.f ? 1.f - std::exp(-it.d * dt) : 1.f;

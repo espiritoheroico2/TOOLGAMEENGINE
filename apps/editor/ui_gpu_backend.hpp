@@ -715,6 +715,19 @@ class UiGpuBackend final : public UiGpuSink {
     return kawaseTexB_;
   }
 
+  struct GpuZoneGuard {
+    tool::rhi::IDevice* dev = nullptr;
+    explicit GpuZoneGuard(tool::rhi::IDevice* d, const char* name)
+        : dev(d && d->gpuTimersEnabled() ? d : nullptr) {
+      if (dev) dev->gpuZoneBegin(name);
+    }
+    ~GpuZoneGuard() {
+      if (dev) dev->gpuZoneEnd();
+    }
+    GpuZoneGuard(const GpuZoneGuard&) = delete;
+    GpuZoneGuard& operator=(const GpuZoneGuard&) = delete;
+  };
+
   void recordPass(tool::rhi::TextureId target, bool backbuffer, float r, float g, float b) {
     tool::u32 tw = 0, th = 0;
     if (backbuffer) {
@@ -727,6 +740,8 @@ class UiGpuBackend final : public UiGpuSink {
       tw = static_cast<tool::u32>(std::max(offW_, 0));
       th = static_cast<tool::u32>(std::max(offH_, 0));
     }
+    // Wrap the active backbuffer UI pass (Kawase backdrop blur + main UI command list) before present().
+    const GpuZoneGuard gpuZone(backbuffer && !target.isNull() ? &dev_ : nullptr, "ui");
     const tool::rhi::TextureId backdrop = hasBackdropBlur_ ? runKawaseIfNeeded(tw, th, backbuffer) : white_;
 
     std::unique_ptr<tool::rhi::ICommandList> cl = dev_.beginCommands();

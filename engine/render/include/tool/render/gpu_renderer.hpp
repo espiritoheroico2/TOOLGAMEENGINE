@@ -27,6 +27,7 @@
 #include "LightPrism/Backends/DiligentDevice.hpp"
 #include "LightPrism/Cluster/ClusterSystem.hpp"
 #include "LightPrism/Rt/Bvh.hpp"
+#include "LightPrism/Rt/DdgiVolume.hpp"
 #include "LightPrism/Rt/TwoLevel.hpp"
 #include "LightPrism/Shadow/CascadeCache.hpp"
 
@@ -248,6 +249,7 @@ inline const std::vector<rhi::ImmutableSampler>& pbrImmutableSamplers() {
 // Empacota forca do normal map (0..2) e alpha cutoff (0..1) em UM float exato (24 bits): forcaQ*1024 + cutoffQ, cada metade
 // 0..1023. Vai em InstanceGPU.fogParams[3] (sobra do layout de 160 B); o VS do pbr.hlsl desfaz (UnpackNormalCutoff).
 inline f32 packMaterialExtra(f32 normalStrength, f32 alphaCutoff) { return render::packMaterialExtra(normalStrength, alphaCutoff); }   // fonte unica em entity_manager.hpp
+inline f32 packShadowAndSss(bool receiveShadow, u8 sssProfileIdx = 0u) { return render::packShadowAndSss(receiveShadow, sssProfileIdx); }
 inline const std::vector<std::string>& pbrStorageNames() {
   static const std::vector<std::string> n = {"PointLightsBuffer", "SpotLightsBuffer", "LightGrid", "LightIndexList", "Instances"};
   return n;
@@ -261,6 +263,23 @@ public:
   GpuRenderer& operator=(const GpuRenderer&) = delete;
   void shutdown() { release(); }
 
+private:
+  struct DdgiSampleGpuCB {
+    f32 cam[4], camRight[4], camUp[4], camFwd[4], params[4];
+    f32 nearOriginSpacing[4]; i32 nearScrollGamma[4]; u32 nearDimMaxDist[4]; f32 nearAtlasInv[4];
+    f32 farOriginSpacing[4];  i32 farScrollGamma[4];  u32 farDimMaxDist[4];  f32 farAtlasInv[4];
+  };
+  static_assert(sizeof(DdgiSampleGpuCB) == 208, "DdgiSampleGpuCB deve bater com cbuffer DdgiSampleCB (208 B)");
+  struct DdgiCascadeGpu {
+    LightPrism::Rt::DdgiVolumeState state;
+    rhi::TextureId irrAtlas, distAtlas;
+    rhi::BufferId probeStateBuf, probeListBuf, probeListCb, rayOutBuf, cb;
+    u32 stateCap = 0, listCap = 0, rayCap = 0;
+    u32 irrW = 0, irrH = 0, distW = 0, distH = 0;
+    bool initialized = false;
+  };
+
+public:
   bool init(rhi::IDevice& dev, std::unique_ptr<LightPrism::IGraphicsDevice> lp, const std::string& shaderDir, u32 w, u32 h) {
     release();
     if (!lp) { debug().report("TOOL-E142", Severity::Error, "dispositivo Light Prism indisponivel (backend sem Diligent)"); return false; }
@@ -459,6 +478,103 @@ public:
       }
       if (!gtaoReady_) debug().report("TOOL-W155", Severity::Warning, "GTAO indisponivel (gtao.hlsl nao carregou ou o pipeline falhou); usando o SSAO");
       if (!giReady_) debug().report("TOOL-W156", Severity::Warning, "GI por sondas indisponivel (gi_probes.hlsl nao carregou ou o pipeline falhou); usando o ambiente uniforme");
+
+      // LP-GI 2.0 (DDGI 2.0): compute shaders (trace/relocate/blend) + half-res sampling/upsampling (ddgi_sample.hlsl).
+      ddgi2Ready_ = false;
+      if (dev.supportsCompute()) {
+        const std::string ddgiDir = shaderDir + "/lightprism/Rt/Ddgi2";
+        std::string trSrc, rcSrc, biSrc, bdSrc, dsSrc;
+        if (loadHlsl(ddgiDir, "DdgiTrace.compute.hlsl", trSrc) &&
+            loadHlsl(ddgiDir, "DdgiRelocateClassify.compute.hlsl", rcSrc) &&
+            loadHlsl(ddgiDir, "DdgiBlendIrradiance.compute.hlsl", biSrc) &&
+            loadHlsl(ddgiDir, "DdgiBlendDistance.compute.hlsl", bdSrc) &&
+            loadHlsl(hlslDir, "ddgi_sample.hlsl", dsSrc)) {
+          auto mkCs = [&](const char* name, const std::string& s, bool sepSamplers) {
+            rhi::ShaderDesc sd;
+            sd.stage = rhi::ShaderStage::Compute;
+            sd.entry = "main";
+            sd.name = name;
+            sd.source = s;
+            sd.separateSamplers = sepSamplers;
+            return dev.createShader(sd);
+          };
+          ddgiTraceCs_ = mkCs("ddgi_trace.cs", trSrc, true);
+          ddgiRelocCs_ = mkCs("ddgi_reloc.cs", rcSrc, false);
+          ddgiBlendIrrCs_ = mkCs("ddgi_blend_irr.cs", biSrc, false);
+          ddgiBlendDistCs_ = mkCs("ddgi_blend_dist.cs", bdSrc, false);
+
+          if (!ddgiTraceCs_.isNull()) {
+            rhi::PipelineDesc cp;
+            cp.cs = ddgiTraceCs_; cp.name = "ddgi_trace";
+            cp.uniformNames = {"DdgiCB", "DdgiProbeListCB"};
+            cp.storageNames = {"TlasNodes", "BvhNodes", "BvhVerts", "BvhInst", "g_PointLights", "g_SpotLights", "g_ProbeState"};
+            cp.textureNames = {"g_PrevIrrAtlas"};
+            cp.storageRWNames = {"g_RayOut"};
+            cp.immutableSamplers = {{"g_LinearClamp", {rhi::FilterMode::Bilinear, rhi::AddressMode::Clamp, rhi::AddressMode::Clamp, 1}}};
+            ddgiTracePipe_ = dev.createPipeline(cp);
+          }
+          if (!ddgiRelocCs_.isNull()) {
+            rhi::PipelineDesc cp;
+            cp.cs = ddgiRelocCs_; cp.name = "ddgi_reloc";
+            cp.uniformNames = {"DdgiCB"};
+            cp.storageNames = {"g_ProbeList", "g_RayResults"};
+            cp.storageRWNames = {"g_ProbeState"};
+            ddgiRelocPipe_ = dev.createPipeline(cp);
+          }
+          if (!ddgiBlendIrrCs_.isNull()) {
+            rhi::PipelineDesc cp;
+            cp.cs = ddgiBlendIrrCs_; cp.name = "ddgi_blend_irr";
+            cp.uniformNames = {"DdgiCB"};
+            cp.storageNames = {"g_ProbeList", "g_RayResults", "g_ProbeState"};
+            cp.textureRWNames = {"g_IrrAtlas"};
+            ddgiBlendIrrPipe_ = dev.createPipeline(cp);
+          }
+          if (!ddgiBlendDistCs_.isNull()) {
+            rhi::PipelineDesc cp;
+            cp.cs = ddgiBlendDistCs_; cp.name = "ddgi_blend_dist";
+            cp.uniformNames = {"DdgiCB"};
+            cp.storageNames = {"g_ProbeList", "g_RayResults", "g_ProbeState"};
+            cp.textureRWNames = {"g_DistAtlas"};
+            ddgiBlendDistPipe_ = dev.createPipeline(cp);
+          }
+
+          rhi::ShaderDesc dps = ssP;
+          dps.source = dsSrc;
+          dps.separateSamplers = true;
+          dps.entry = "DdgiSamplePS"; dps.name = "ddgi_sample.ps"; ddgiSamplePs_ = mk(dps);
+          dps.entry = "DdgiUpsamplePS"; dps.name = "ddgi_upsample.ps"; ddgiUpPs_ = mk(dps);
+
+          rhi::PipelineDesc sp2 = hp;
+          sp2.color = rhi::Format::RGBA16F;
+          sp2.uniformNames = {"DdgiSampleCB"};
+          sp2.ps = ddgiSamplePs_; sp2.name = "ddgi_sample";
+          sp2.textureNames = {"GBuf", "NearIrrAtlas", "NearDistAtlas", "FarIrrAtlas", "FarDistAtlas"};
+          sp2.storageNames = {"NearProbeState", "FarProbeState"};
+          sp2.immutableSamplers = {{"LinearClamp", {rhi::FilterMode::Bilinear, rhi::AddressMode::Clamp, rhi::AddressMode::Clamp, 1}}};
+          ddgiSamplePipe_ = dev.createPipeline(sp2);
+
+          rhi::PipelineDesc up2 = hp;
+          up2.color = rhi::Format::RGBA16F;
+          up2.uniformNames = {"DdgiSampleCB"};
+          up2.ps = ddgiUpPs_; up2.name = "ddgi_upsample";
+          up2.textureNames = {"GBuf", "GiHalf"};
+          up2.storageNames = {};
+          up2.immutableSamplers = {};
+          ddgiUpPipe_ = dev.createPipeline(up2);
+
+          ddgiSampleCb_ = dev.createBuffer({sizeof(DdgiSampleGpuCB), rhi::BufferUsage::Uniform, true}, nullptr);
+          for (auto& cas : ddgiCascades_) {
+            cas.cb = dev.createBuffer({sizeof(LightPrism::Rt::DdgiConstants), rhi::BufferUsage::Uniform, true}, nullptr);
+            cas.probeListCb = dev.createBuffer({512u * sizeof(u32), rhi::BufferUsage::Uniform, true}, nullptr);
+          }
+          ddgi2Ready_ = !ddgiTraceCs_.isNull() && !ddgiRelocCs_.isNull() && !ddgiBlendIrrCs_.isNull() && !ddgiBlendDistCs_.isNull() &&
+                        !ddgiSamplePs_.isNull() && !ddgiUpPs_.isNull() &&
+                        !ddgiTracePipe_.isNull() && !ddgiRelocPipe_.isNull() && !ddgiBlendIrrPipe_.isNull() && !ddgiBlendDistPipe_.isNull() &&
+                        !ddgiSamplePipe_.isNull() && !ddgiUpPipe_.isNull() &&
+                        !ddgiSampleCb_.isNull() && !ddgiCascades_[0].cb.isNull() && !ddgiCascades_[1].cb.isNull() &&
+                        !ddgiCascades_[0].probeListCb.isNull() && !ddgiCascades_[1].probeListCb.isNull();
+        }
+      }
     }
 
     {
@@ -964,13 +1080,16 @@ public:
       sg.roughCutoff = fr.ssrRoughCutoff; sg.blur = fr.ssrBlur;
       dev_->updateBuffer(ssrCb_, &sg, sizeof sg);
     }
+    ddgiPointCount_ = static_cast<u32>(std::min<size_t>(fr.points.size(), 64u));
+    ddgiSpotCount_ = static_cast<u32>(std::min<size_t>(fr.spots.size(), 64u));
     updateVolumetric(fr, view, proj);
     ssaoOn_ = fr.ssaoOn;
     aoMethod_ = std::clamp(fr.aoMethod, 0, 1);
     updateProbeGi(view, proj);
-    if (giOn_) rtGi_ = false;   // as sondas ja trazem o ceu e a luz rebatida: somar a GI por raio contaria a mesma luz duas vezes
+    updateDdgi2(view, proj);
+    if (giOn_ || ddgi2On_) rtGi_ = false;   // as sondas ja trazem o ceu e a luz rebatida: somar a GI por raio contaria a mesma luz duas vezes
     // AO por raio so quando nada mais faz AO: GTAO/SSAO ou as sondas ja escurecem os cantos (os mesmos raios seriam pagos duas vezes).
-    rtAoSkipped_ = rtAo_ && (ssaoOn_ || giOn_);
+    rtAoSkipped_ = rtAo_ && (ssaoOn_ || giOn_ || ddgi2On_);
     if (rtAoSkipped_) rtAo_ = false;
     if (gtaoActive()) {
       const LightPrism::Gtao::GtaoGPU gg = LightPrism::Gtao::MakeGtaoGPU(fr.gtao, w_, h_, proj.m[0][0], proj.m[1][1]);
@@ -990,9 +1109,56 @@ public:
   // Sombra do sol por raio ativa no ultimo quadro (TLAS montado e visibilidade gravada); usado pelo selftest.
   bool sunShadowActive() const { return sunVisActive_; }
   bool rtReflectionsActive() const { return rtReflActive_; }
-  // GI por sondas (gi_probes.hpp). `fresh` = grade nova da thread das sondas, ou nullptr para seguir com a ultima. Chamar antes de setLighting.
-  bool probeGiAvailable() const { return giReady_; }
-  bool probeGiActive() const { return giOn_; }
+  struct Ddgi2Settings {
+    bool enabled = false;
+    bool dualCascade = true;
+    bool multiBounce = true;
+    f32 intensity = 1.f;
+    f32 minAmbient = 0.2f;
+    f32 spacingNear = 1.5f;
+    f32 spacingFar = 4.5f;
+    u32 raysPerProbe = 64;
+    u32 budget = 96;
+    f32 hysteresis = 0.95f;
+    f32 normalBiasScale = 1.f;
+    f32 viewBiasScale = 0.8f;
+    f32 visSharpness = 50.f;
+    f32 contactGi = 0.f;
+    Vec3 skyZenith{0.25f, 0.38f, 0.60f};
+    Vec3 skyHorizon{0.55f, 0.65f, 0.75f};
+    Vec3 skyGround{0.12f, 0.11f, 0.10f};
+    Vec3 sunToLight{0.f, 1.f, 0.f};
+    Vec3 sunIrradiance{0.f, 0.f, 0.f};
+    bool hasSun = false;
+    Vec3 focusPos{0.f, 0.f, 0.f};
+    bool hasFocusPos = false;
+  };
+  bool ddgi2Available() const { return ddgi2Ready_; }
+  bool ddgi2Active() const { return ddgi2On_; }
+  bool ddgi2WarmingUp() const {
+    if (!ddgi2Wanted_ || !ddgi2Ready_) return false;
+    if (!ddgiCascades_[0].initialized || ddgiCascades_[0].state.DirtyCount() > 0u || ddgiCascades_[0].state.Frame() < 10u) return true;
+    if (ddgi2Settings_.dualCascade && (!ddgiCascades_[1].initialized || ddgiCascades_[1].state.DirtyCount() > 0u || ddgiCascades_[1].state.Frame() < 10u)) return true;
+    return false;
+  }
+  void setDdgi2Params(const Ddgi2Settings& s) {
+    ddgi2Settings_ = s;
+    ddgi2Wanted_ = s.enabled && ddgi2Ready_;
+  }
+  Vec3 ddgi2NearOrigin() const {
+    if (!ddgiCascades_[0].initialized) return {0.f, 0.f, 0.f};
+    const auto o = ddgiCascades_[0].state.Origin();
+    return {o.x, o.y, o.z};
+  }
+  f32 ddgi2NearSpacing() const { return ddgiCascades_[0].initialized ? ddgiCascades_[0].state.Desc().spacing : ddgi2Settings_.spacingNear; }
+  void ddgi2NearDim(u32& nx, u32& ny, u32& nz) const {
+    if (!ddgiCascades_[0].initialized) { nx = 16u; ny = 8u; nz = 16u; return; }
+    const auto& d = ddgiCascades_[0].state.Desc();
+    nx = d.nx; ny = d.ny; nz = d.nz;
+  }
+  // GI por sondas (gi_probes.hpp / DDGI 2.0). `fresh` = grade nova da thread das sondas, ou nullptr para seguir com a ultima. Chamar antes de setLighting.
+  bool probeGiAvailable() const { return ddgi2Ready_ || giReady_; }
+  bool probeGiActive() const { return ddgi2On_ || giOn_; }
   bool rtGiActive() const { return rtGi_; }
   bool rtAoActive() const { return rtAo_; }               // estado efetivo (apos a regra de AO duplicado)
   bool rtAoSkipped() const { return rtAoSkipped_; }       // RT AO pedido mas desligado por SSAO/GTAO ou GI por sondas
@@ -1003,7 +1169,7 @@ public:
   bool gtaoActive() const { return ssaoOn_ && aoMethod_ == 0 && gtaoReady_; }
   bool gtaoAvailable() const { return gtaoReady_; }
   // Desliga o GI so neste quadro, mantendo a grade ja recebida (vista isolada do Mesh Editor; a Scene religa no quadro dela).
-  void suspendProbeGi() { giWanted_ = false; }
+  void suspendProbeGi() { giWanted_ = false; ddgi2Wanted_ = false; }
   // `minAmbient` (0..1) = parte do ambiente da cena que fica em qualquer lugar.
   void setProbeGi(bool on, f32 intensity, const GiPublished* fresh, f32 minAmbient = 0.f, const ProbeGiQualityParams& quality = {}) {
     giWanted_ = on && giReady_;
@@ -1016,7 +1182,8 @@ public:
     if (!on) { giHas_ = false; return; }   // ao religar, espera uma grade nova: a antiga pode ser de outra cena
     if (!giReady_ || !fresh || fresh->packed.empty()) return;
     const size_t rows = fresh->packed.size() / 4;
-    if (!ensureBuffer(giBuf_, giCap_, rows, 16)) { giHas_ = false; return; }
+    // Storage + dynamic=true (USAGE_DYNAMIC + MAP_DISCARD): evita UpdateBuffer sincrono e barreira D3D12 a cada ~20 ms.
+    if (!ensureBuffer(giBuf_, giCap_, rows, 16, rhi::BufferUsage::Storage, true)) { giHas_ = false; return; }
     dev_->updateBuffer(giBuf_, fresh->packed.data(), rows * 16);
     LightPrism::Rt::ProbeGridDesc d; d.spacing = fresh->spacing; d.TightVisibility();   // os mesmos recuos da CPU
     giGrid_.cam[3] = d.surfaceBias; giGrid_.fwd[3] = d.viewBias; giGrid_.params[2] = d.maxVisSigma;
@@ -1044,6 +1211,7 @@ public:
     buildRtPipelines();
   }
   // Pre-aquece shaders e PSOs de compute/RT em segundo plano antes do Play (nao bloqueia).
+  // prepass, gtao, bloom, volumetric, fxaa, ssr, postFx, motion (e depth/copy do FSR4) e fsr1 ja sao compilados em init().
   void warmUpForPlay() {
     if (dev_ && lazyRt_ && !rtPipesBuilt_ && !rtWarmStarted_) startRtWarm();
   }
@@ -1265,7 +1433,7 @@ public:
       dev_->updateBuffer(lpTlasNodes_, &wrapNode, sizeof wrapNode);   // 32 e 96 bytes por envio: mais barato que comparar
       dev_->updateBuffer(lpInst_, &wrapInst, sizeof wrapInst);
       lpMirrorTlas_.clear(); lpMirrorInst_.clear();
-      lpBvhValid_ = true; lpBvhSig_ = sig;
+      lpBvhValid_ = true; lpBvhSig_ = sig; lpTlasCount_ = 1u;
       // Lista de emissores (triangulos com emissao) na mesma ordem das folhas: alimenta a amostragem direta de luz do GI.
       std::vector<RtEmTri> em;
       const size_t nTris = std::min(triMats.size(), flat.verts.size() / 9);
@@ -1279,7 +1447,7 @@ public:
       }
       uploadEmitters(em, sig);
     } else {
-      lpBvhValid_ = false; lpBvhSig_ = 0;
+      lpBvhValid_ = false; lpBvhSig_ = 0; lpTlasCount_ = 0u;
     }
   }
   // BVH de dois niveis (TLAS por instancia + BLAS por malha, ver LightPrism/Rt/TwoLevel.hpp). A BLAS (nos e triangulos, concatenadas)
@@ -1293,8 +1461,8 @@ public:
     const LightPrism::Rt::TlInst* inst = nullptr; size_t instCount = 0;
   };
   bool setLightPrismTwoLevel(const LpTwoLevelUpload& up, u64 sig) {
-    if (!dev_ || !lpRtReady_) { lpBvhValid_ = false; return false; }
-    if (up.blasNodeCount == 0 || up.blasTriCount == 0 || up.tlasNodeCount == 0 || up.instCount == 0) { lpBvhValid_ = false; lpBvhSig_ = 0; return false; }
+    if (!dev_ || (!lpRtReady_ && !ddgi2Ready_)) { lpBvhValid_ = false; lpTlasCount_ = 0u; return false; }
+    if (up.blasNodeCount == 0 || up.blasTriCount == 0 || up.tlasNodeCount == 0 || up.instCount == 0) { lpBvhValid_ = false; lpBvhSig_ = 0; lpTlasCount_ = 0u; return false; }
     if (lpBvhValid_ && lpTwoLevel_ && lpBvhSig_ == sig) return true;
     const u32 capN0 = lpBvhNodesCap_, capV0 = lpBvhVertsCap_, capM0 = lpBvhMatsCap_, capT0 = lpTlasCap_, capI0 = lpInstCap_;
     const bool ok = ensureBuffer(lpBvhNodes_, lpBvhNodesCap_, up.blasNodeCount, sizeof(LightPrism::Rt::BvhNode)) &&
@@ -1302,7 +1470,7 @@ public:
                     ensureBuffer(lpBvhMats_, lpBvhMatsCap_, 1, sizeof(RtInstInfo)) &&
                     ensureBuffer(lpTlasNodes_, lpTlasCap_, up.tlasNodeCount, sizeof(LightPrism::Rt::BvhNode)) &&
                     ensureBuffer(lpInst_, lpInstCap_, up.instCount, sizeof(LightPrism::Rt::TlInst));
-    if (!ok) { lpBvhValid_ = false; lpBvhSig_ = 0; return false; }
+    if (!ok) { lpBvhValid_ = false; lpBvhSig_ = 0; lpTlasCount_ = 0u; return false; }
     const bool freshMode = !lpTwoLevel_ || !lpBvhValid_;   // veio do plano (ou do nada): o conteudo dos buffers e de outro formato
     if (freshMode || capM0 != lpBvhMatsCap_) {
       const RtInstInfo zero{};
@@ -1322,7 +1490,7 @@ public:
     // Buffer recriado ou vindo do modo plano = envio inteiro; senao so os blocos de 64 KB diferentes do ultimo envio.
     uploadChanged(lpTlasNodes_, lpMirrorTlas_, up.tlasNodes, up.tlasNodeCount * kNodeB, freshMode || capT0 != lpTlasCap_);
     uploadChanged(lpInst_, lpMirrorInst_, up.inst, up.instCount * sizeof(LightPrism::Rt::TlInst), freshMode || capI0 != lpInstCap_);
-    lpTwoLevel_ = true; lpBvhValid_ = true; lpBvhSig_ = sig;
+    lpTwoLevel_ = true; lpBvhValid_ = true; lpBvhSig_ = sig; lpTlasCount_ = static_cast<u32>(up.tlasNodeCount);
     return true;
   }
   bool lightPrismTwoLevel() const { return lpTwoLevel_ && lpBvhValid_; }
@@ -2057,7 +2225,8 @@ public:
       if (mvOn_) runMotionVectors(view, proj, vp);   // velocidade logo apos o prepasso (usa o GBuf e o depth dele)
       if (sunVisWanted) { GpuZoneScope z(dev_, "sunvis"); dispatchSunVis(view); }   // visibilidade do sol por raio, logo apos o prepasso
 
-      giTex_ = giOn_ ? runProbeGi() : rhi::TextureId{kNullHandle};
+      if (ddgi2On_) giTex_ = runDdgi2(view, proj);
+      else giTex_ = giOn_ ? runProbeGi() : rhi::TextureId{kNullHandle};
       // Sem GTAO disponivel (OpenGL) ou com SSAO escolhido (aoMethod_ == 1), pula o GTAO por completo e roda o SSAO em resolucao cheia.
       const bool gtaoDone = gtaoActive() && runGtao();
       if (ssaoOn_ && !gtaoActive()) {
@@ -3843,6 +4012,239 @@ private:
     return full;
   }
 
+  LightPrism::Rt::DdgiVolumeDesc makeDdgi2Desc(f32 spacing) const {
+    LightPrism::Rt::DdgiVolumeDesc d;
+    d.nx = 16u; d.ny = 8u; d.nz = 16u;
+    d.spacing = std::clamp(spacing, 0.25f, 64.f);
+    d.raysPerProbe = std::clamp(ddgi2Settings_.raysPerProbe, 16u, 256u);
+    d.hysteresis = std::clamp(ddgi2Settings_.hysteresis, 0.5f, 0.99f);
+    d.normalBias = 0.25f * std::clamp(ddgi2Settings_.normalBiasScale, 0.1f, 4.f);
+    d.viewBias = 0.8f * std::clamp(ddgi2Settings_.viewBiasScale, 0.1f, 4.f);
+    d.visSharpness = std::clamp(ddgi2Settings_.visSharpness, 1.f, 200.f);
+    d.maxDistance = 2.5f * d.spacing;
+    d.multiBounce = ddgi2Settings_.multiBounce ? 0.85f : 0.f;
+    d.classify = true;
+    d.relocate = true;
+    d.irradianceGamma = 5.0f;
+    return d;
+  }
+
+  void updateDdgi2(const Mat4&, const Mat4&) {
+    const f32 weight = indirectOn_ ? 1.f - indirectWeight_ : 1.f;
+    ddgi2On_ = ddgi2Wanted_ && ddgi2Ready_ && !cam_.ortho && !gbuf_.isNull() && lpBvhValid_ && lpTwoLevel_ && weight > 0.f;
+  }
+
+  bool prepareDdgiCascade(DdgiCascadeGpu& c, const LightPrism::Rt::DdgiVolumeDesc& desc, const LightPrism::Vec3& focus) {
+    const bool needInit = !c.initialized || c.state.Desc().nx != desc.nx || c.state.Desc().ny != desc.ny ||
+                          c.state.Desc().nz != desc.nz || std::abs(c.state.Desc().spacing - desc.spacing) > 1e-4f;
+    bool zeroState = false;
+    if (needInit) {
+      c.state.Init(desc, focus);
+      c.initialized = true;
+      zeroState = true;
+    } else {
+      const bool wasDirtyAll = (c.state.DirtyCount() == c.state.Count());
+      const auto prevOrigin = c.state.Origin();
+      c.state.Recenter(focus);
+      const auto newOrigin = c.state.Origin();
+      const bool moved = (prevOrigin.x != newOrigin.x || prevOrigin.y != newOrigin.y || prevOrigin.z != newOrigin.z);
+      if (moved && !wasDirtyAll && c.state.DirtyCount() == c.state.Count()) {
+        zeroState = true;
+      }
+    }
+
+    u32 irrW = 0u, irrH = 0u, distW = 0u, distH = 0u;
+    c.state.AtlasSizeIrr(irrW, irrH);
+    c.state.AtlasSizeDist(distW, distH);
+    if (c.irrAtlas.isNull() || c.distAtlas.isNull() || c.irrW != irrW || c.irrH != irrH || c.distW != distW || c.distH != distH) {
+      if (!c.irrAtlas.isNull()) { dev_->destroy(c.irrAtlas); c.irrAtlas = kNullHandle; }
+      if (!c.distAtlas.isNull()) { dev_->destroy(c.distAtlas); c.distAtlas = kNullHandle; }
+      c.irrAtlas = dev_->createTexture({irrW, irrH, 1, rhi::Format::RGBA16F, true, true}, nullptr);
+      c.distAtlas = dev_->createTexture({distW, distH, 1, rhi::Format::RG16F, true, true}, nullptr);
+      c.irrW = irrW; c.irrH = irrH; c.distW = distW; c.distH = distH;
+      if (c.irrAtlas.isNull() || c.distAtlas.isNull()) return false;
+      auto cl = dev_->beginCommands();
+      cl->begin(c.irrAtlas, kNullHandle, 0.f, 0.f, 0.f, 0.f);
+      cl->end();
+      cl->begin(c.distAtlas, kNullHandle, 0.f, 0.f, 0.f, 0.f);
+      cl->end();
+      dev_->submit(*cl);
+    }
+
+    const u32 cap0 = c.stateCap;
+    if (!ensureBuffer(c.probeStateBuf, c.stateCap, c.state.Count(), 16u, rhi::BufferUsage::StorageRW, false)) return false;
+    if (zeroState || cap0 != c.stateCap) {
+      std::vector<f32> zeros(static_cast<size_t>(c.stateCap) * 4u, 0.f);
+      dev_->updateBuffer(c.probeStateBuf, zeros.data(), zeros.size() * sizeof(f32));
+    }
+    return true;
+  }
+
+  void dispatchDdgiCascade(DdgiCascadeGpu& c, const LightPrism::Rt::DdgiVolumeDesc& desc, u32 budget) {
+    if (budget == 0u) return;
+    constexpr u32 kDdgiMaxRaysPerFrame = 8192u;
+    constexpr u32 kDdgiMaxRaysWarmup = 12288u;
+    const bool dirty = c.state.DirtyCount() > 0u;
+    const u32 maxRays = dirty ? kDdgiMaxRaysWarmup : kDdgiMaxRaysPerFrame;
+    const u32 rayCappedBudget = std::clamp(maxRays / std::max(desc.raysPerProbe, 32u), 16u, 192u);
+    if (dirty) budget = std::max(budget, rayCappedBudget);
+    budget = std::min({budget, rayCappedBudget, c.state.Count(), 512u});
+    const u32 n = c.state.BuildDispatchList(budget, ddgiPackedScratch_, ddgiToroidalScratch_);
+    if (n == 0u) return;
+
+    if (!ensureBuffer(c.probeListBuf, c.listCap, n, sizeof(u32), rhi::BufferUsage::Storage, true)) return;
+    dev_->updateBuffer(c.probeListBuf, ddgiPackedScratch_.data(), static_cast<size_t>(n) * sizeof(u32));
+    std::array<u32, 512> listCbCpu{};
+    std::memcpy(listCbCpu.data(), ddgiPackedScratch_.data(), static_cast<size_t>(n) * sizeof(u32));
+    dev_->updateBuffer(c.probeListCb, listCbCpu.data(), sizeof listCbCpu);
+
+    const size_t rayElems = static_cast<size_t>(n) * desc.raysPerProbe;
+    if (!ensureBuffer(c.rayOutBuf, c.rayCap, rayElems, 32u, rhi::BufferUsage::StorageRW, false)) return;
+
+    LightPrism::Rt::DdgiConstants cb = c.state.BuildConstants(0u, n);
+    cb.raysPerProbe = desc.raysPerProbe;
+    cb.hysteresis = desc.hysteresis;
+    cb.normalBias = desc.normalBias;
+    cb.viewBias = desc.viewBias;
+    cb.visSharpness = desc.visSharpness;
+    cb.multiBounce = desc.multiBounce;
+    if (ddgi2Settings_.multiBounce) cb.flags |= 4u;
+    cb.sunToLight[0] = ddgi2Settings_.sunToLight.x; cb.sunToLight[1] = ddgi2Settings_.sunToLight.y; cb.sunToLight[2] = ddgi2Settings_.sunToLight.z;
+    cb.hasSun = ddgi2Settings_.hasSun ? 1.f : 0.f;
+    cb.sunIrradiance[0] = ddgi2Settings_.sunIrradiance.x; cb.sunIrradiance[1] = ddgi2Settings_.sunIrradiance.y; cb.sunIrradiance[2] = ddgi2Settings_.sunIrradiance.z;
+    cb.skyZenith[0] = ddgi2Settings_.skyZenith.x; cb.skyZenith[1] = ddgi2Settings_.skyZenith.y; cb.skyZenith[2] = ddgi2Settings_.skyZenith.z;
+    cb.skyHorizon[0] = ddgi2Settings_.skyHorizon.x; cb.skyHorizon[1] = ddgi2Settings_.skyHorizon.y; cb.skyHorizon[2] = ddgi2Settings_.skyHorizon.z;
+    cb.skyGround[0] = ddgi2Settings_.skyGround.x; cb.skyGround[1] = ddgi2Settings_.skyGround.y; cb.skyGround[2] = ddgi2Settings_.skyGround.z;
+    cb.numPointLights = ddgiPointCount_;
+    cb.numSpotLights = ddgiSpotCount_;
+    cb.tlasNodeCount = lpTlasCount_;
+    dev_->updateBuffer(c.cb, &cb, sizeof cb);
+
+    auto cl = dev_->beginCommands();
+    cl->setPipeline(ddgiTracePipe_);
+    cl->setUniform(0, c.cb);
+    cl->setUniform(1, c.probeListCb);
+    cl->setStorage(0, lpTlasNodes_);
+    cl->setStorage(1, lpBvhNodes_);
+    cl->setStorage(2, lpBvhVerts_);
+    cl->setStorage(3, lpInst_);
+    cl->setStorage(4, imp_.points);
+    cl->setStorage(5, imp_.spots);
+    cl->setStorage(6, c.probeStateBuf);
+    cl->setTexture(0, c.irrAtlas);
+    cl->setStorageRW(0, c.rayOutBuf);
+    cl->dispatch((desc.raysPerProbe + 63u) / 64u, n, 1u);
+
+    cl->setPipeline(ddgiRelocPipe_);
+    cl->setUniform(0, c.cb);
+    cl->setStorage(0, c.probeListBuf);
+    cl->setStorage(1, c.rayOutBuf);
+    cl->setStorageRW(0, c.probeStateBuf);
+    cl->dispatch((n + 63u) / 64u, 1u, 1u);
+
+    cl->setPipeline(ddgiBlendIrrPipe_);
+    cl->setUniform(0, c.cb);
+    cl->setStorage(0, c.probeListBuf);
+    cl->setStorage(1, c.rayOutBuf);
+    cl->setStorage(2, c.probeStateBuf);
+    cl->setTextureRW(0, c.irrAtlas);
+    cl->dispatch(n, 1u, 1u);
+
+    cl->setPipeline(ddgiBlendDistPipe_);
+    cl->setUniform(0, c.cb);
+    cl->setStorage(0, c.probeListBuf);
+    cl->setStorage(1, c.rayOutBuf);
+    cl->setStorage(2, c.probeStateBuf);
+    cl->setTextureRW(0, c.distAtlas);
+    cl->dispatch(n, 1u, 1u);
+
+    dev_->submit(*cl);
+    c.state.AdvanceFrame();
+  }
+
+  rhi::TextureId runDdgi2(const Mat4& view, const Mat4& proj) {
+    if (imp_.points.isNull() || imp_.spots.isNull() || lpTlasNodes_.isNull() || lpBvhNodes_.isNull() ||
+        lpBvhVerts_.isNull() || lpInst_.isNull() || lpBvhMats_.isNull()) {
+      return kNullHandle;
+    }
+    const Vec3 focusTool = ddgi2Settings_.hasFocusPos ? ddgi2Settings_.focusPos : cam_.eye;
+    const LightPrism::Vec3 focus{focusTool.x, focusTool.y, focusTool.z};
+
+    const LightPrism::Rt::DdgiVolumeDesc nearDesc = makeDdgi2Desc(ddgi2Settings_.spacingNear);
+    const f32 farSpacing = std::max(nearDesc.spacing * 2.f, ddgi2Settings_.spacingFar);
+    const LightPrism::Rt::DdgiVolumeDesc farDesc = makeDdgi2Desc(farSpacing);
+
+    if (!prepareDdgiCascade(ddgiCascades_[0], nearDesc, focus)) return kNullHandle;
+    const bool dual = ddgi2Settings_.dualCascade;
+    if (dual && !prepareDdgiCascade(ddgiCascades_[1], farDesc, focus)) return kNullHandle;
+
+    const u32 hw = std::max(1u, w_ / 2u), hh = std::max(1u, h_ / 2u);
+    const rhi::TextureId half = cachedTarget(giHalfLru_, hw, hh, rhi::Format::RGBA16F, false),
+                         full = cachedTarget(giLru_, w_, h_, rhi::Format::RGBA16F, false);
+    if (half.isNull() || full.isNull()) return kNullHandle;
+
+    GpuZoneScope gpuZone(dev_, "probe_gi");
+
+    const u32 totalBudget = std::clamp(ddgi2Settings_.budget, 16u, 512u);
+    const bool updateNear = !dual || ddgiCascades_[0].state.DirtyCount() > 0u || (frame_ & 1u) == 0u;
+    if (updateNear) dispatchDdgiCascade(ddgiCascades_[0], nearDesc, totalBudget);
+    else dispatchDdgiCascade(ddgiCascades_[1], farDesc, totalBudget);
+
+    const f32 weight = indirectOn_ ? 1.f - indirectWeight_ : 1.f;
+    DdgiSampleGpuCB scb{};
+    auto setVec4 = [](f32 (&d)[4], const Vec3& v, f32 w) { d[0] = v.x; d[1] = v.y; d[2] = v.z; d[3] = w; };
+    setVec4(scb.cam, cam_.eye, nearDesc.normalBias);
+    setVec4(scb.camRight, Vec3{view.m[0][0], view.m[1][0], view.m[2][0]} * (1.f / proj.m[0][0]), static_cast<f32>(w_));
+    setVec4(scb.camUp, Vec3{view.m[0][1], view.m[1][1], view.m[2][1]} * (1.f / proj.m[1][1]), static_cast<f32>(h_));
+    setVec4(scb.camFwd, Vec3{-view.m[0][2], -view.m[1][2], -view.m[2][2]}, nearDesc.viewBias);
+    scb.params[0] = std::clamp(ddgi2Settings_.intensity, 0.f, 8.f);
+    scb.params[1] = weight * (1.f - std::clamp(ddgi2Settings_.minAmbient, 0.f, 1.f));
+    scb.params[2] = dual ? 1.f : 0.f;
+    scb.params[3] = std::clamp(ddgi2Settings_.contactGi, 0.f, 1.f);
+
+    auto fillCascadeCb = [](const DdgiCascadeGpu& cas, const LightPrism::Rt::DdgiVolumeDesc& d,
+                            f32 (&originSpacing)[4], i32 (&scrollGamma)[4], u32 (&dimMaxDist)[4], f32 (&atlasInv)[4]) {
+      const LightPrism::Rt::DdgiConstants k = cas.state.BuildConstants(0u, 0u);
+      originSpacing[0] = k.origin[0]; originSpacing[1] = k.origin[1]; originSpacing[2] = k.origin[2]; originSpacing[3] = k.spacing;
+      scrollGamma[0] = k.scroll[0]; scrollGamma[1] = k.scroll[1]; scrollGamma[2] = k.scroll[2];
+      std::memcpy(&scrollGamma[3], &d.irradianceGamma, sizeof(f32));
+      dimMaxDist[0] = k.dim[0]; dimMaxDist[1] = k.dim[1]; dimMaxDist[2] = k.dim[2];
+      const f32 maxD = d.EffectiveMaxDistance();
+      std::memcpy(&dimMaxDist[3], &maxD, sizeof(f32));
+      atlasInv[0] = k.irrAtlasInvSize[0]; atlasInv[1] = k.irrAtlasInvSize[1];
+      atlasInv[2] = k.distAtlasInvSize[0]; atlasInv[3] = k.distAtlasInvSize[1];
+    };
+    fillCascadeCb(ddgiCascades_[0], nearDesc, scb.nearOriginSpacing, scb.nearScrollGamma, scb.nearDimMaxDist, scb.nearAtlasInv);
+    if (dual) {
+      fillCascadeCb(ddgiCascades_[1], farDesc, scb.farOriginSpacing, scb.farScrollGamma, scb.farDimMaxDist, scb.farAtlasInv);
+    } else {
+      fillCascadeCb(ddgiCascades_[0], nearDesc, scb.farOriginSpacing, scb.farScrollGamma, scb.farDimMaxDist, scb.farAtlasInv);
+    }
+    dev_->updateBuffer(ddgiSampleCb_, &scb, sizeof scb);
+
+    const auto& nearC = ddgiCascades_[0];
+    const auto& farC = dual ? ddgiCascades_[1] : ddgiCascades_[0];
+    {
+      auto c = dev_->beginCommands();
+      c->begin(half, kNullHandle, 0.f, 0.f, 0.f, 0.f);
+      c->setPipeline(ddgiSamplePipe_);
+      c->setUniform(0, ddgiSampleCb_);
+      c->setTexture(0, gbuf_);
+      c->setTexture(1, nearC.irrAtlas);
+      c->setTexture(2, nearC.distAtlas);
+      c->setTexture(3, farC.irrAtlas);
+      c->setTexture(4, farC.distAtlas);
+      c->setStorage(0, nearC.probeStateBuf);
+      c->setStorage(1, farC.probeStateBuf);
+      c->setVertexBuffer(fsVb_); c->setIndexBuffer(fsIb_);
+      c->drawIndexed(3, 1);
+      c->end();
+      dev_->submit(*c);
+    }
+    fullscreenPass(full, ddgiUpPipe_, ddgiSampleCb_, {gbuf_, half});
+    return full;
+  }
+
   // Parametros da luz volumetrica deste quadro (volumetric.hlsl) e se ha algo para desenhar.
   void updateVolumetric(const LightFrame& fr, const Mat4& view, const Mat4& proj) {
     volOn_ = volReady_ && !cam_.ortho && !gbuf_.isNull() && (fr.volSunOn || !fr.volLocals.empty() || !fr.volWindows.empty());
@@ -4151,6 +4553,8 @@ private:
                     &partVs_, &partPsAlpha_, &partPsAdd_, &partPsGlow_, &partPipeAlpha_, &partPipeAdd_, &partPipeGlow_, &partVb_, &partIb_, &partCb_, &partBuf_,
                     &fxaaPs_, &fxaaPipe_, &fxaaCb_, &postFxPs_, &postFxPipe_, &postFxCb_,
                     &gtaoPs_, &gtaoBlurPs_, &gtaoUpPs_, &gtaoPipe_, &gtaoBlurPipe_, &gtaoUpPipe_, &gtaoCb_, &giPs_, &giBlurHPs_, &giBlurVPs_, &giUpPs_, &giPipe_, &giBlurHPipe_, &giBlurVPipe_, &giUpPipe_, &giCb_, &giBuf_, &giZero_,
+                    &ddgiTraceCs_, &ddgiRelocCs_, &ddgiBlendIrrCs_, &ddgiBlendDistCs_, &ddgiSamplePs_, &ddgiUpPs_,
+                    &ddgiTracePipe_, &ddgiRelocPipe_, &ddgiBlendIrrPipe_, &ddgiBlendDistPipe_, &ddgiSamplePipe_, &ddgiUpPipe_, &ddgiSampleCb_,
                     &volMarchPs_, &volBlurPs_, &volApplyPs_, &volMarchPipe_, &volBlurPipe_, &volApplyPipe_, &volCb_,
                     &skyPs_, &skyPipe_, &skyCb_, &sunVisCs_, &sunVisPipe_, &sunVisCb_, &sunVisBuf_, &sunVisCopyPs_, &sunVisCopyPipe_,
                     &rtReflCs_, &rtReflPipe_, &rtReflCb_, &rtReflBuf_, &rtReflCompPs_, &rtReflCompPipe_, &rtInstBuf_, &rtLightsBuf_,
@@ -4165,6 +4569,15 @@ private:
     rtReflCap_ = 0; rtInstCap_ = 0; rtInstSig_ = 0; rtLightsCap_ = 0; lpBvhNodesCap_ = lpBvhVertsCap_ = lpBvhMatsCap_ = lpTlasCap_ = lpInstCap_ = 0; lpTwoLevel_ = false; lpBlasGen_ = 0; lpMirrorNodes_.clear(); lpMirrorVerts_.clear(); lpMirrorMats_.clear(); lpMirrorTlas_.clear(); lpMirrorInst_.clear(); lpEmCap_ = lpEmCount_ = 0; rtLocalLightCount_ = 0; rtInstCpu_.clear(); rtLightsCpu_.clear();
     partCap_ = 0; partReady_ = false; pdraws_.clear(); partCpu_.clear();
     gtaoReady_ = giReady_ = giWanted_ = giHas_ = giOn_ = false; aoMethod_ = 0; giCap_ = 0; giTex_ = kNullHandle;
+    for (auto& cas : ddgiCascades_) {
+      for (auto* h : {&cas.irrAtlas, &cas.distAtlas, &cas.probeStateBuf, &cas.probeListBuf, &cas.probeListCb, &cas.rayOutBuf, &cas.cb}) {
+        if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
+      }
+      cas = DdgiCascadeGpu{};
+    }
+    ddgi2Ready_ = ddgi2Wanted_ = ddgi2On_ = false;
+    lpTlasCount_ = ddgiPointCount_ = ddgiSpotCount_ = 0u;
+    ddgi2Settings_ = {}; ddgiPackedScratch_.clear(); ddgiToroidalScratch_.clear();
     fxaaReady_ = false;
     postFxReady_ = false; postFxOn_ = false; postFxApplied_ = false;
     skyReady_ = false; skyWanted_ = false;
@@ -4456,6 +4869,15 @@ private:
   rhi::BufferId giCb_, giBuf_;
   u32 giCap_ = 0;
   rhi::TextureId giTex_, giZero_;       // GiMap deste quadro (do cache de alvos) e a textura zerada
+  // LP-GI 2.0 (DDGI 2.0): Dual-cascade compute GI + half-res sampling & upsampling.
+  bool ddgi2Ready_ = false, ddgi2Wanted_ = false, ddgi2On_ = false;
+  u32 lpTlasCount_ = 0, ddgiPointCount_ = 0, ddgiSpotCount_ = 0;
+  Ddgi2Settings ddgi2Settings_{};
+  DdgiCascadeGpu ddgiCascades_[2];
+  rhi::ShaderId ddgiTraceCs_, ddgiRelocCs_, ddgiBlendIrrCs_, ddgiBlendDistCs_, ddgiSamplePs_, ddgiUpPs_;
+  rhi::PipelineId ddgiTracePipe_, ddgiRelocPipe_, ddgiBlendIrrPipe_, ddgiBlendDistPipe_, ddgiSamplePipe_, ddgiUpPipe_;
+  rhi::BufferId ddgiSampleCb_;
+  std::vector<u32> ddgiPackedScratch_, ddgiToroidalScratch_;
   // Luz volumetrica: mesmo layout do cbuffer VolCB de volumetric.hlsl.
   struct VolGPU {
     f32 cam[4], right[4], up[4], fwd[4], params[4], counts[4], sunTo[4], sunColor[4], sunExtra[4];
@@ -4568,7 +4990,7 @@ private:
     InstanceGPU inst;
     std::memcpy(inst.world, &d.world, sizeof inst.world);
     inst.color[0] = d.mat.albedo.x; inst.color[1] = d.mat.albedo.y; inst.color[2] = d.mat.albedo.z; inst.color[3] = alpha;
-    inst.metallic = d.mat.metallic; inst.roughness = d.mat.roughness; inst.receiveShadow = d.mat.receiveShadow ? 1.f : 0.f;
+    inst.metallic = d.mat.metallic; inst.roughness = d.mat.roughness; inst.receiveShadow = packShadowAndSss(d.mat.receiveShadow);
     // Material avancado nas sobras do layout de 160 B: tiling xy em pad/texInfo.w, offset xy em emissive.w/fogColor.w,
     // forca do normal map + alpha cutoff empacotados em fogParams.w.
     inst.pad = d.mat.uvTiling[0];
