@@ -280,6 +280,18 @@ void TestGraphScaleRisesAtOnceAndFallsSlowly() {
   CHECK(prev >= 16.7f - 1e-4f);           // nunca abaixo do piso
 }
 
+void TestWorkGraphScaleTracksWorkMaxSpike() {
+  current = "TestWorkGraphScaleTracksWorkMaxSpike";
+  pm::ProfilerModel m;
+  FrameProfiler p;
+  SysSnapshot sys;
+  pm::Extras ex;
+  SetFrames(p, 16.0f);                    // workMs = 4.0 ms em todos os quadros
+  p.workMs[5] = 40.0f;                    // pico isolado de CPU work
+  m.refresh(0.0, p, sys, ex, Identity);
+  CHECK(m.graphScale(1) >= 44.0f - 1e-3f);
+}
+
 void TestStableScaleFunction() {
   current = "TestStableScaleFunction";
   CHECK(std::fabs(pm::ProfilerModel::stableScale(50.f, 20.f, 16.7f) - 48.5f) < 1e-3f);   // 50 * 0,97
@@ -406,6 +418,7 @@ int main() {
   TestEmptyProfilerShowsDashes();
   TestNanDoesNotBreakTextOrGraphs();
   TestGraphScaleRisesAtOnceAndFallsSlowly();
+  TestWorkGraphScaleTracksWorkMaxSpike();
   TestStableScaleFunction();
   TestRowBufferDoesNotMove();
   TestZoneBarFractionsAreBounded();

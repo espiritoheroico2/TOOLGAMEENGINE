@@ -39,6 +39,7 @@
 #include "tool/render/motion_vectors.hpp"   // vetores de movimento da camera (passo 1)
 #include <algorithm>
 #include <functional>
+#include <string_view>
 
 namespace editor {
 
@@ -50,9 +51,36 @@ inline std::function<void(Editor&, const SelfTestCheck&)>& selfTestExtra() {
   return f;
 }
 
-inline int runSelfTest(const std::string& samplesDir) {
-  int fails = 0, checks = 0;
-  auto check = [&](bool ok, const char* what) { ++checks; if (!ok) { ++fails; std::printf("  FAIL: %s\n", what); } else std::printf("  ok:   %s\n", what); std::fflush(stdout); };
+// Filtro por substring (sem diferenciar maiusculas/minusculas) usado por --selftest-filter.
+inline bool matchesSelfTestFilter(const char* what, std::string_view filter) {
+  if (filter.empty()) return true;
+  if (!what) return false;
+  const std::string_view hay(what);
+  if (filter.size() > hay.size()) return false;
+  auto lower = [](unsigned char c) -> unsigned char {
+    return (c >= 'A' && c <= 'Z') ? static_cast<unsigned char>(c + ('a' - 'A')) : c;
+  };
+  for (std::size_t i = 0; i + filter.size() <= hay.size(); ++i) {
+    bool eq = true;
+    for (std::size_t j = 0; j < filter.size(); ++j) {
+      if (lower(static_cast<unsigned char>(hay[i + j])) != lower(static_cast<unsigned char>(filter[j]))) {
+        eq = false;
+        break;
+      }
+    }
+    if (eq) return true;
+  }
+  return false;
+}
+
+inline int runSelfTest(const std::string& samplesDir, const std::string& filter = {}) {
+  int fails = 0, checks = 0, skipped = 0;
+  auto check = [&](bool ok, const char* what) {
+    if (!matchesSelfTestFilter(what, filter)) { ++skipped; return; }
+    ++checks;
+    if (!ok) { ++fails; std::printf("  FAIL: %s\n", what); } else std::printf("  ok:   %s\n", what);
+    std::fflush(stdout);
+  };
   tool::Logger::get().setSink([](tool::LogLevel, std::string_view) {});
 
   { // janela de inicio: criar e abrir projeto (nome, autor, pasta)
@@ -4229,8 +4257,8 @@ void main() {
         // Light Prism GPU BVH (rtBackend=1, Half res + Denoiser bilateral) + Modo Hibrido (rtBackend=3: DXR + Light Prism)
         if (gr.rtLightPrismReady()) {
           std::vector<LightPrism::Rt::Triangle> btris;
-          btris.push_back({{-5.f, 0.f, -5.f}, {5.f, 0.f, -5.f}, {5.f, 0.f, 5.f}});
-          btris.push_back({{-5.f, 0.f, -5.f}, {5.f, 0.f, 5.f}, {-5.f, 0.f, 5.f}});
+          btris.push_back({{-5.f, 0.f, -5.f}, {5.f, 0.f, 5.f}, {5.f, 0.f, -5.f}});
+          btris.push_back({{-5.f, 0.f, -5.f}, {-5.f, 0.f, 5.f}, {5.f, 0.f, 5.f}});
           btris.push_back({{-0.5f, 0.5f, -0.5f}, {0.5f, 0.5f, -0.5f}, {0.5f, 1.5f, -0.5f}});
           LightPrism::Rt::Bvh lbvh; lbvh.Build(btris);
           const LightPrism::Rt::FlatBvh lflat = LightPrism::Rt::ExportFlat(lbvh);
@@ -5053,7 +5081,12 @@ void main() {
 
   fs::remove_all(tmp, ec);
   tool::Logger::get().setSink(nullptr);
-  std::printf("editor selftest: %d checks, %d failed\n", checks, fails);
+  if (filter.empty()) {
+    std::printf("editor selftest: %d checks, %d failed\n", checks, fails);
+  } else {
+    std::printf("editor selftest: %d checks, %d failed (%d skipped by filter \"%s\")\n",
+                checks, fails, skipped, filter.c_str());
+  }
   return fails ? 1 : 0;
 }
 

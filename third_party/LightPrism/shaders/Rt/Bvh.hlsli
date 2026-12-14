@@ -27,7 +27,8 @@ float BvhSlabNear(BvhNode n, float3 o, float3 inv, float tMin, float tMax)
     float3 ta = (n.bmin - o) * inv;
     float3 tb = (n.bmax - o) * inv;
     float3 lo = min(ta, tb);
-    float3 hi = max(ta, tb) * 1.0000004f;
+    float3 hi = max(ta, tb);
+    hi += abs(hi) * 1e-6f + 1e-7f;
     float t0 = tMin, t1 = tMax;
     t0 = lo.x > t0 ? lo.x : t0;  t1 = hi.x < t1 ? hi.x : t1;
     t0 = lo.y > t0 ? lo.y : t0;  t1 = hi.y < t1 ? hi.y : t1;

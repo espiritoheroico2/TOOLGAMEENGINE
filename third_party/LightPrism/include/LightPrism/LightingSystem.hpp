@@ -70,6 +70,8 @@ public:
 
     // Cria/redimensiona buffers conforme necessário e envia os dados. Retorna false em falha.
     [[nodiscard]] bool UploadToGPU(IGraphicsDevice& device);
+    // Variante que envia uma FrameLightView externa (ex.: com shadowIndex preenchido fora da LightPrism) num único upload.
+    [[nodiscard]] bool UploadToGPU(IGraphicsDevice& device, const FrameLightView& view);
 
     IGpuBuffer* PointLightBuffer() const;
     IGpuBuffer* SpotLightBuffer() const;

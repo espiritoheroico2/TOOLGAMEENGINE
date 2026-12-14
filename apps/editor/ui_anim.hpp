@@ -46,6 +46,8 @@ class Transitions {
  public:
   void setEnabled(bool on) { enabled_ = on; }
   [[nodiscard]] bool enabled() const { return enabled_; }
+  void setReducedMotion(bool on) { reducedMotion_ = on; }
+  [[nodiscard]] bool reducedMotion() const { return reducedMotion_; }
 
   // Chamar uma vez por quadro, antes de desenhar. Avanca o relogio, zera busy e esquece ids parados e nao vistos.
   void beginFrame(float dt) {
@@ -64,7 +66,7 @@ class Transitions {
   // Alvo falso de id desconhecido nao cria entrada (as linhas sem hover custam so uma busca).
   float level(std::uint64_t id, bool target, bool startAtTarget = false) {
     const float goal = target ? 1.f : 0.f;
-    if (!enabled_) return goal;
+    if (!enabled_ || reducedMotion_) return goal;
     auto it = map_.find(id);
     if (it == map_.end()) {
       if (!target && !startAtTarget) return 0.f;
@@ -94,6 +96,7 @@ class Transitions {
   float dt_ = 0.f;
   bool busy_ = false;
   bool enabled_ = true;
+  bool reducedMotion_ = false;
 };
 
 inline Transitions& anim() {
@@ -104,11 +107,17 @@ inline Transitions& anim() {
 // Atalhos para os paineis.
 inline float level(std::uint64_t id, bool target, bool startAtTarget = false) { return anim().level(id, target, startAtTarget); }
 inline bool enabled() { return anim().enabled(); }
+inline bool reducedMotion() { return anim().reducedMotion(); }
 
 // Liga/desliga todas as animacoes (transicoes e troca de tema).
 inline void setEnabled(bool on) {
   anim().setEnabled(on);
-  palette::fade().enabled = on;
+  palette::fade().enabled = on && !anim().reducedMotion();
+}
+
+inline void setReducedMotion(bool on) {
+  anim().setReducedMotion(on);
+  palette::fade().enabled = anim().enabled() && !on;
 }
 
 }  // namespace editor::uianim

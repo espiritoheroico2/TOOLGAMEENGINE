@@ -277,6 +277,11 @@ class ProfilerPanel {
     viewportH_ = panelH;
     maxScroll_ = std::max(0.f, contentH_ - viewportH_);
     scroll_ = std::clamp(scroll_, 0.f, maxScroll_);
+    if (model_.rowCount() > 0 &&
+        ((scroll_ < builtWinTop_ + 40.f && builtWinTop_ > 0.f) ||
+         (scroll_ + viewportH_ > builtWinBot_ - 40.f && builtWinBot_ < contentH_))) {
+      rebuild();
+    }
     panelBounds_ = {panelX, panelY, panelW, panelH};
     setSize(panel_, panelW, panelH);
     tree_.Layout({{panelX, panelY}, {panelW, panelH}});
@@ -452,8 +457,28 @@ class ProfilerPanel {
 
   // Negrito simulado (nao ha fonte em negrito nos assets): o mesmo texto desenhado de novo, 0,7 px ao lado.
   float addBold(float x, float y, const std::string& s, float size, SU::Vec4 color, float maxW, bool alignRight = false) {
-    const float w = addText(x, y, s, size, color, maxW, alignRight);
-    addText(x + 0.7f, y, s, size, color, maxW, alignRight);
+    if (s.empty() || maxW <= 0.f) return 0.f;
+    const std::string shown = fit(s, size, maxW);
+    sui::TextAtlasSet::LinePtr lay = layoutOf(shown, size);
+    const float w = lay->size.x;
+    const float px = alignRight ? x - w : x;
+    const float h = lay->lineHeight;
+    const std::uint32_t textIdx = static_cast<std::uint32_t>(texts_.size());
+    const std::uint32_t slice = text_.sliceFor(size);
+    texts_.push_back(std::move(lay));
+    for (const float dx : {0.f, 0.7f}) {
+      Prim p;
+      p.kind = Prim::Kind::Text;
+      p.x = px + dx;
+      p.y = y;
+      p.w = w;
+      p.h = h;
+      p.color = color;
+      p.z = 0.9f;
+      p.text = textIdx;
+      p.slice = slice;
+      prims_.push_back(p);
+    }
     return w;
   }
 
@@ -513,112 +538,138 @@ class ProfilerPanel {
     const float lhFont = lineHeight(Theme::kFont);
     const float lhSmall = lineHeight(Theme::kSmallFont);
     const float rowH = lhFont + 4.f;
+    const float winTop = std::max(0.f, scroll_ - 160.f);
+    const float winBot = scroll_ + std::max(viewportH_, 400.f) + 160.f;
     float y = Theme::kPad * 0.5f;
 
     for (int i = 0; i < model_.rowCount(); ++i) {
       const pm::Row& r = model_.row(i);
+      float rowEnd = y;
       switch (r.kind) {
         case pm::RowKind::Gap:
-          y += Theme::kGap;
+          rowEnd = y + Theme::kGap;
           break;
-
         case pm::RowKind::Heading:
-          y += Theme::kGap;
-          if (r.emphasis) {
-            addBold(x0, y, r.text, Theme::kEmphasisHeading, colors_.heading, inner);
-            y += lineHeight(Theme::kEmphasisHeading) + 3.f;
-          } else {
-            addText(x0, y, r.text, Theme::kHeadingFont, colors_.heading, inner);
-            y += lineHeight(Theme::kHeadingFont) + 3.f;
-          }
-          addSolid(x0, y, inner, 1.f, colors_.divider, 0.2f);
-          y += 6.f;
+          rowEnd = y + Theme::kGap + lineHeight(r.emphasis ? Theme::kEmphasisHeading : Theme::kHeadingFont) + 3.f + 6.f;
           break;
-
         case pm::RowKind::Text:
-          addText(x0, y, r.text, Theme::kFont, colors_.text, inner);
-          y += rowH;
+        case pm::RowKind::Bar:
+          rowEnd = y + rowH;
           break;
-
-        case pm::RowKind::Graph: {
-          // Legenda a esquerda; "max <valor>" a direita; depois o grafico de colunas (um por quadro).
-          const std::string maxText = r.cellCount > 0 ? std::string(r.cells[0].label) + " " + trimmed(r.cells[0].value) : std::string();
-          const float maxW = addText(x1, y, maxText, Theme::kSmallFont, colors_.textDim, inner * 0.6f, true);
-          addText(x0, y, r.text, Theme::kSmallFont, colors_.textDim, inner - maxW - 10.f);
-          y += lhSmall + 4.f;
-          addSolid(x0, y, inner, Theme::kGraphH, colors_.graphBg, 0.1f);
-          for (int line = 1; line < 4; ++line) {   // grade fina: meio e quartos, em hairline
-            const float gridY = y + Theme::kGraphH * static_cast<float>(line) / 4.f;
-            addSolid(x0, gridY, inner, 1.f, colors_.hairline, 0.15f);
-          }
-          if (r.graph >= 0 && r.graph < pm::kGraphCount) {
-            const float* samples = model_.graph(r.graph);
-            const float scale = model_.graphScale(r.graph);
-            const float colW = inner / static_cast<float>(model_.graphSamples());
-            const SU::Vec4 colour = r.graph == 0 ? colors_.graphA : colors_.graphB;
-            for (int s = 0; s < model_.graphSamples(); ++s) {
-              const float sample = std::isfinite(samples[s]) ? samples[s] : 0.f;
-              const float frac = scale > 0.f && std::isfinite(scale) ? std::clamp(sample / scale, 0.f, 1.f) : 0.f;
-              const float h = frac * Theme::kGraphH;
-              // Colunas com 1 px de respiro (quando ha espaco) e o quadro mais recente em tom mais claro.
-              const bool newest = s == model_.graphSamples() - 1;
-              const float gap = colW >= 3.f ? 1.f : 0.f;
-              if (h >= 0.5f) addSolid(x0 + static_cast<float>(s) * colW, y + Theme::kGraphH - h, std::max(1.f, colW - gap), h, newest ? colors_.graphNow : colour, 0.2f);
-            }
-            addSolid(x0, y + Theme::kGraphH - 1.f, inner, 1.f, colors_.hairline, 0.25f);   // linha de base
-          }
-          y += Theme::kGraphH + 6.f;
+        case pm::RowKind::Graph:
+          rowEnd = y + lhSmall + 4.f + Theme::kGraphH + 6.f;
           break;
-        }
-
-        case pm::RowKind::Bar: {
-          // Rotulo, barra e valor na mesma linha. A barra preenche `fraction` (0..1).
-          const float ty = y + (rowH - lhFont) * 0.5f;
-          const float labelW = std::min(Theme::kLabelW, inner * 0.48f);
-          const float valueW = std::min(Theme::kBarValueW, inner * 0.24f);
-          addText(x0, ty, r.text, Theme::kFont, colors_.text, labelW);
-          const std::string value = r.cellCount > 0 ? trimmed(r.cells[0].value) : std::string();
-          addText(x1, ty, value, Theme::kFont, colors_.text, valueW, true);
-          const float trackX = x0 + labelW + 8.f;
-          const float trackW = inner - labelW - 8.f - valueW - 8.f;
-          const float trackY = y + (rowH - Theme::kBarH) * 0.5f;
-          addSolid(trackX, trackY, trackW, Theme::kBarH, colors_.track, 0.2f);
-          addSolid(trackX, trackY, trackW * std::clamp(r.fraction, 0.f, 1.f), Theme::kBarH, colors_.barFill, 0.3f);
-          y += rowH;
-          break;
-        }
-
         case pm::RowKind::Cells: {
           const int n = r.cellCount;
-          if (n == 1 && r.cells[0].valueWidth == 0) {
-            // Uma linha de texto ("API: Vulkan"): rotulo a esquerda, valor a direita, numa linha.
-            const float vw = addText(x1, y, r.cells[0].value, Theme::kFont, colors_.text, inner * 0.6f, true);
-            addText(x0, y, r.cells[0].label, Theme::kFont, colors_.textDim, inner - vw - 10.f);
-            y += rowH;
-          } else if (n > 0) {
-            // Varias celulas: rotulo pequeno em cima, valor embaixo, cada um na sua coluna.
-            // Prioridade (r.emphasis): valor maior e em negrito; rotulo um degrau maior.
-            const float labelSize = r.emphasis ? Theme::kFont : Theme::kSmallFont;
-            const float valueSize = r.emphasis ? Theme::kEmphasisFont : Theme::kFont;
-            const float lhLabel = lineHeight(labelSize);
-            const float lhValue = lineHeight(valueSize);
-            const float colW = inner / static_cast<float>(n);
-            for (int c = 0; c < n; ++c) {
-              const float cx = x0 + colW * static_cast<float>(c);
-              addText(cx, y, r.cells[c].label, labelSize, colors_.textDim, colW - 6.f);
-              if (r.emphasis) addBold(cx, y + lhLabel + 1.f, r.cells[c].value, valueSize, colors_.text, colW - 6.f);
-              else addText(cx, y + lhLabel + 1.f, r.cells[c].value, valueSize, colors_.text, colW - 6.f);
-            }
-            y += lhLabel + 1.f + lhValue + 6.f;
+          if (n == 1 && r.cells[0].valueWidth == 0) rowEnd = y + rowH;
+          else if (n > 0) {
+            rowEnd = y + (r.emphasis ? lineHeight(Theme::kFont) : lineHeight(Theme::kSmallFont)) + 1.f +
+                     (r.emphasis ? lineHeight(Theme::kEmphasisFont) : lineHeight(Theme::kFont)) + 6.f;
           } else {
-            y += rowH;
+            rowEnd = y + rowH;
           }
           break;
         }
       }
+
+      if (rowEnd >= winTop && y <= winBot) {
+        switch (r.kind) {
+          case pm::RowKind::Gap:
+            break;
+
+          case pm::RowKind::Heading: {
+            float hy = y + Theme::kGap;
+            if (r.emphasis) {
+              addBold(x0, hy, r.text, Theme::kEmphasisHeading, colors_.heading, inner);
+              hy += lineHeight(Theme::kEmphasisHeading) + 3.f;
+            } else {
+              addText(x0, hy, r.text, Theme::kHeadingFont, colors_.heading, inner);
+              hy += lineHeight(Theme::kHeadingFont) + 3.f;
+            }
+            addSolid(x0, hy, inner, 1.f, colors_.divider, 0.2f);
+            break;
+          }
+
+          case pm::RowKind::Text:
+            addText(x0, y, r.text, Theme::kFont, colors_.text, inner);
+            break;
+
+          case pm::RowKind::Graph: {
+            // Legenda a esquerda; "max <valor>" a direita; depois o grafico de colunas (um por quadro).
+            const std::string maxText = r.cellCount > 0 ? std::string(r.cells[0].label) + " " + trimmed(r.cells[0].value) : std::string();
+            const float maxW = addText(x1, y, maxText, Theme::kSmallFont, colors_.textDim, inner * 0.6f, true);
+            addText(x0, y, r.text, Theme::kSmallFont, colors_.textDim, inner - maxW - 10.f);
+            const float gy = y + lhSmall + 4.f;
+            addSolid(x0, gy, inner, Theme::kGraphH, colors_.graphBg, 0.1f);
+            for (int line = 1; line < 4; ++line) {   // grade fina: meio e quartos, em hairline
+              const float gridY = gy + Theme::kGraphH * static_cast<float>(line) / 4.f;
+              addSolid(x0, gridY, inner, 1.f, colors_.hairline, 0.15f);
+            }
+            if (r.graph >= 0 && r.graph < pm::kGraphCount) {
+              const float* samples = model_.graph(r.graph);
+              const float scale = model_.graphScale(r.graph);
+              const float colW = inner / static_cast<float>(model_.graphSamples());
+              const SU::Vec4 colour = r.graph == 0 ? colors_.graphA : colors_.graphB;
+              for (int s = 0; s < model_.graphSamples(); ++s) {
+                const float sample = std::isfinite(samples[s]) ? samples[s] : 0.f;
+                const float frac = scale > 0.f && std::isfinite(scale) ? std::clamp(sample / scale, 0.f, 1.f) : 0.f;
+                const float h = frac * Theme::kGraphH;
+                // Colunas com 1 px de respiro (quando ha espaco) e o quadro mais recente em tom mais claro.
+                const bool newest = s == model_.graphSamples() - 1;
+                const float gap = colW >= 3.f ? 1.f : 0.f;
+                if (h >= 0.5f) addSolid(x0 + static_cast<float>(s) * colW, gy + Theme::kGraphH - h, std::max(1.f, colW - gap), h, newest ? colors_.graphNow : colour, 0.2f);
+              }
+              addSolid(x0, gy + Theme::kGraphH - 1.f, inner, 1.f, colors_.hairline, 0.25f);   // linha de base
+            }
+            break;
+          }
+
+          case pm::RowKind::Bar: {
+            // Rotulo, barra e valor na mesma linha. A barra preenche `fraction` (0..1).
+            const float ty = y + (rowH - lhFont) * 0.5f;
+            const float labelW = std::min(Theme::kLabelW, inner * 0.48f);
+            const float valueW = std::min(Theme::kBarValueW, inner * 0.24f);
+            addText(x0, ty, r.text, Theme::kFont, colors_.text, labelW);
+            const std::string value = r.cellCount > 0 ? trimmed(r.cells[0].value) : std::string();
+            addText(x1, ty, value, Theme::kFont, colors_.text, valueW, true);
+            const float trackX = x0 + labelW + 8.f;
+            const float trackW = inner - labelW - 8.f - valueW - 8.f;
+            const float trackY = y + (rowH - Theme::kBarH) * 0.5f;
+            addSolid(trackX, trackY, trackW, Theme::kBarH, colors_.track, 0.2f);
+            addSolid(trackX, trackY, trackW * std::clamp(r.fraction, 0.f, 1.f), Theme::kBarH, colors_.barFill, 0.3f);
+            break;
+          }
+
+          case pm::RowKind::Cells: {
+            const int n = r.cellCount;
+            if (n == 1 && r.cells[0].valueWidth == 0) {
+              // Uma linha de texto ("API: Vulkan"): rotulo a esquerda, valor a direita, numa linha.
+              const float vw = addText(x1, y, r.cells[0].value, Theme::kFont, colors_.text, inner * 0.6f, true);
+              addText(x0, y, r.cells[0].label, Theme::kFont, colors_.textDim, inner - vw - 10.f);
+            } else if (n > 0) {
+              // Varias celulas: rotulo pequeno em cima, valor embaixo, cada um na sua coluna.
+              // Prioridade (r.emphasis): valor maior e em negrito; rotulo um degrau maior.
+              const float labelSize = r.emphasis ? Theme::kFont : Theme::kSmallFont;
+              const float valueSize = r.emphasis ? Theme::kEmphasisFont : Theme::kFont;
+              const float lhLabel = lineHeight(labelSize);
+              const float colW = inner / static_cast<float>(n);
+              for (int c = 0; c < n; ++c) {
+                const float cx = x0 + colW * static_cast<float>(c);
+                addText(cx, y, r.cells[c].label, labelSize, colors_.textDim, colW - 6.f);
+                if (r.emphasis) addBold(cx, y + lhLabel + 1.f, r.cells[c].value, valueSize, colors_.text, colW - 6.f);
+                else addText(cx, y + lhLabel + 1.f, r.cells[c].value, valueSize, colors_.text, colW - 6.f);
+              }
+            }
+            break;
+          }
+        }
+      }
+      y = rowEnd;
     }
     contentH_ = y + Theme::kPad * 0.5f;
     builtWidth_ = contentWidth_;
+    builtWinTop_ = winTop;
+    builtWinBot_ = winBot;
   }
 
   // ---------- Quadro: retangulos e textos da lista (deslocados pela rolagem) ----------
@@ -649,9 +700,10 @@ class ProfilerPanel {
     const SU::Rect list = nodeRect(list_);
     bar_.layout({list.position.x + list.size.x - ui_scrollbar::kWidth - ui_scrollbar::kInset, list.position.y, ui_scrollbar::kWidth, viewportH_},
                 contentH_, viewportH_);
+    std::uint64_t barPaint = 990;
     for (const ui_scrollbar::Quad& q : bar_.quads(palette::active(), scroll_)) {
       if (q.rect.w <= 0.f || q.rect.h <= 0.f) continue;
-      out.push_back(solidItem(q.rect.x, q.rect.y, q.rect.w, q.rect.h, Srgb(q.color.r, q.color.g, q.color.b, q.color.a), 0.4f, listClip, 990));
+      out.push_back(solidItem(q.rect.x, q.rect.y, q.rect.w, q.rect.h, Srgb(q.color.r, q.color.g, q.color.b, q.color.a), 0.4f, listClip, barPaint++));
     }
   }
 
@@ -687,6 +739,7 @@ class ProfilerPanel {
   struct Bounds { float x = 0.f, y = 0.f, w = 0.f, h = 0.f; };
   ui_scrollbar::Scrollbar bar_;
   float contentH_ = 0.f, viewportH_ = 0.f, maxScroll_ = 0.f, scroll_ = 0.f;
+  float builtWinTop_ = 0.f, builtWinBot_ = 0.f;
   float contentWidth_ = Theme::kWidth, builtWidth_ = Theme::kWidth;
   Bounds panelBounds_{};
   std::uint64_t frameId_ = 0;

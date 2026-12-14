@@ -94,6 +94,18 @@ void TestSplitIndexRoundTrip() {
   CHECK(!SplitIsVertical(SplitIndex(false)));
 }
 
+void TestTonemapModeLimits() {
+  CHECK(kTonemapModeCount == 3);
+  CHECK(std::strcmp(kTonemapModeNames[0], "ACES Film") == 0);
+  CHECK(std::strcmp(kTonemapModeNames[1], "AgX") == 0);
+  CHECK(std::strcmp(kTonemapModeNames[2], "Khronos PBR Neutral") == 0);
+  CHECK(ClampTonemapMode(-1) == 0);
+  CHECK(ClampTonemapMode(0) == 0);
+  CHECK(ClampTonemapMode(1) == 1);
+  CHECK(ClampTonemapMode(2) == 2);
+  CHECK(ClampTonemapMode(99) == 2);
+}
+
 } // namespace
 
 int main() {
@@ -105,6 +117,7 @@ int main() {
   TestCustomSizeIsClamped();
   TestShadowQualityRoundTrip();
   TestSplitIndexRoundTrip();
+  TestTonemapModeLimits();
 
   std::printf("settings model: %d checks, %d failed\n", run, failed);
   return failed == 0 ? 0 : 1;

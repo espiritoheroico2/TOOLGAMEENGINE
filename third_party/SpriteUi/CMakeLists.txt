@@ -491,6 +491,10 @@ if(SPRITEUI_BUILD_TESTS)
     target_link_libraries(spriteui_render_list_tests PRIVATE SpriteUi::SpriteUI)
     add_test(NAME SpriteUI.RenderList COMMAND spriteui_render_list_tests)
 
+    add_executable(spriteui_evolution_stages_tests tests/test_evolution_stages.cpp)
+    target_link_libraries(spriteui_evolution_stages_tests PRIVATE SpriteUi::SpriteUI)
+    add_test(NAME SpriteUI.EvolutionStages COMMAND spriteui_evolution_stages_tests)
+
     # Demonstracao visual dos componentes novos (tests/Visual/ComponentsShowcase.cpp): cinco cenas em PNG com
     # checagem de pixels, pelo renderizador de software do harness.
     add_executable(spriteui_components_showcase tests/Visual/ComponentsShowcase.cpp)

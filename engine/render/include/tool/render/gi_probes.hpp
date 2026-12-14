@@ -104,6 +104,8 @@ struct GiProbesDesc {
   float spacing = 2.f;
   std::uint32_t raysPerProbe = 64, maxSamples = 48;
   std::uint32_t maxTriangles = 400000;
+  std::uint32_t budgetPerStep = 32;
+  float smoothTau = 0.18f;
   bool operator==(const GiProbesDesc&) const = default;
 };
 
@@ -325,18 +327,21 @@ private:
         }
         if (!haveGeo || !haveLight) continue;
 
-        grid.Update(bvh, env, 32);   // fatia pequena: pedido novo ou parada sao vistos em poucos ms
-        dirty = true;
+        if (!grid.IsConverged()) {
+          grid.Update(bvh, env, d_.budgetPerStep);   // fatia pequena: pedido novo ou parada sao vistos em poucos ms
+          dirty = true;
+        }
         const bool done = grid.IsConverged() && !scrolling;
         if (first && grid.InvalidCount() != 0) continue;   // a primeira imagem ja sai com a grade inteira
+        if (!first && !done) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         const auto now = Clock::now();
-        if (!first && (!done || smoothing) && now - lastPub < std::chrono::milliseconds(60)) {
+        if (!first && (!done || smoothing) && now - lastPub < std::chrono::milliseconds(20)) {
           if (done) std::this_thread::sleep_for(std::chrono::milliseconds(8));   // so falta a suavizacao: nao gira em vazio
           continue;
         }
         GiPublished p;
         const float dt = first ? 1.f : std::chrono::duration<float>(now - lastPub).count();
-        smoothing = grid.PackGpuSmooth(p.packed, ProbeGrid::SmoothAlpha(dt, 0.18f));   // histerese temporal: ~90% em 0,4 s, sem salto
+        smoothing = grid.PackGpuSmooth(p.packed, ProbeGrid::SmoothAlpha(dt, d_.smoothTau), dt);   // histerese temporal: ~90% em 0,4 s, sem salto
         p.origin = grid.Desc().origin; p.spacing = d_.spacing; p.nx = d_.nx; p.ny = d_.ny; p.nz = d_.nz;
         p.generation = ++gen; p.request = request; p.truncated = truncated; p.converged = done && !smoothing;
         p.triangles = static_cast<std::uint32_t>(tris.size()); p.dead = grid.DeadCount();

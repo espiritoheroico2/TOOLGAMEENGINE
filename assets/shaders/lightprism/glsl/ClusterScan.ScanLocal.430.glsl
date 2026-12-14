@@ -22,7 +22,7 @@ struct ClusterGrid
 layout(binding = 0, std140) uniform ClusterGridCB
 {
     ClusterGrid Grid;
-} _93;
+} _149;
 
 layout(binding = 0, std430) buffer ClusterCounts
 {
@@ -38,27 +38,42 @@ shared uint gsScan[1024];
 
 void main()
 {
-    uint _285 = (_93.Grid.gridX * _93.Grid.gridY) * _93.Grid.gridZ;
-    uint _251 = ClusterCounts_1._data[gl_GlobalInvocationID.x];
-    uint _252 = (gl_GlobalInvocationID.x < _285) ? _251 : 0u;
-    gsScan[gl_LocalInvocationID.x] = _252;
-    barrier();
-    for (uint _335 = 1u; _335 < 256u; _335 = _335 << uint(1))
+    uint _341 = (_149.Grid.gridX * _149.Grid.gridY) * _149.Grid.gridZ;
+    uint _307 = ClusterCounts_1._data[gl_GlobalInvocationID.x];
+    uint _308 = (gl_GlobalInvocationID.x < _341) ? _307 : 0u;
+    gsScan[gl_LocalInvocationID.x] = _308;
+    for (uint _447 = 1u; _447 < 256u; _447 = _447 << uint(1))
     {
-        bool _301 = gl_LocalInvocationID.x >= _335;
-        uint _304 = gl_LocalInvocationID.x - _335;
-        uint _306 = gsScan[_304];
         barrier();
-        gsScan[gl_LocalInvocationID.x] += (_301 ? _306 : 0u);
-        barrier();
+        uint _363 = ((gl_LocalInvocationID.x + 1u) * (_447 << uint(1))) - 1u;
+        if (_363 < 256u)
+        {
+            gsScan[_363] += gsScan[_363 - _447];
+        }
     }
-    if (gl_GlobalInvocationID.x < _285)
+    if (gl_LocalInvocationID.x == 0u)
     {
-        ClusterCounts_1._data[gl_GlobalInvocationID.x] = gsScan[gl_LocalInvocationID.x] - _252;
+        gsScan[255u] = 0u;
+    }
+    for (uint _448 = 128u; _448 > 0u; _448 = _448 >> uint(1))
+    {
+        barrier();
+        uint _402 = ((gl_LocalInvocationID.x + 1u) * (_448 << uint(1))) - 1u;
+        if (_402 < 256u)
+        {
+            uint _411 = gsScan[_402 - _448];
+            gsScan[_402 - _448] = gsScan[_402];
+            gsScan[_402] += _411;
+        }
+    }
+    barrier();
+    if (gl_GlobalInvocationID.x < _341)
+    {
+        ClusterCounts_1._data[gl_GlobalInvocationID.x] = gsScan[gl_LocalInvocationID.x];
     }
     if (gl_LocalInvocationID.x == 255u)
     {
-        GroupSums_1._data[gl_WorkGroupID.x] = gsScan[gl_LocalInvocationID.x];
+        GroupSums_1._data[gl_WorkGroupID.x] = gsScan[gl_LocalInvocationID.x] + _308;
     }
 }
 

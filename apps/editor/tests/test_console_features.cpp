@@ -17,10 +17,10 @@ void Check(bool ok, const char* what) {
 // Estado completo que as features tocam (RenderSettings + extras do Editor).
 struct World {
   editor::RenderSettings rs;
-  bool skybox = true, sss = false, renderScaleSet = false;
+  bool skybox = true, sss = false, vsync = false, renderScaleSet = false;
   int fpsMode = 4;
   float renderScale = 1.f;
-  editor::console_features::Ctx ctx() { return {&rs, &skybox, &sss, &fpsMode, &renderScale, &renderScaleSet}; }
+  editor::console_features::Ctx ctx() { return {&rs, &skybox, &sss, &fpsMode, &vsync, &renderScale, &renderScaleSet}; }
 };
 }  // namespace
 
@@ -83,7 +83,11 @@ int main() {
     Check(cf::set(c, "occlusion", "on").empty() && w.rs.occlusionMode == "gpu" && cf::find("occlusion")->get(c) == "gpu", "occlusion on = gpu");
     Check(!cf::set(c, "occlusion", "xyz").empty(), "occlusion invalido recusado");
     Check(cf::set(c, "fpsLimit", "60").empty() && w.fpsMode == 2 && cf::find("fpsLimit")->get(c) == "60", "fpsLimit 60");
-    Check(cf::set(c, "vsync", "on").empty() && w.fpsMode == 0 && cf::set(c, "vsync", "off").empty() && w.fpsMode == 4, "vsync on/off");
+    Check(cf::set(c, "vsync", "on").empty() && w.vsync && w.fpsMode == 2 && cf::find("vsync")->get(c) == "on", "vsync on keeps fpsLimit");
+    Check(cf::set(c, "vsync", "off").empty() && !w.vsync && w.fpsMode == 2 && cf::find("vsync")->get(c) == "off", "vsync off keeps fpsLimit");
+    Check(cf::set(c, "fpsLimit", "120").empty() && w.fpsMode == 3 && !w.vsync && cf::find("fpsLimit")->get(c) == "120", "fpsLimit 120 keeps vsync off");
+    Check(cf::set(c, "fpsLimit", "unlimited").empty() && w.fpsMode == 4 && !w.vsync && cf::find("fpsLimit")->get(c) == "unlimited", "fpsLimit unlimited");
+    Check(cf::set(c, "fpsLimit", "vsync").empty() && w.fpsMode == 4 && w.vsync && cf::find("fpsLimit")->get(c) == "unlimited", "fpsLimit vsync alias");
     Check(cf::set(c, "renderScale", "0.5").empty() && std::fabs(w.renderScale - 0.5f) < 1e-5f && w.renderScaleSet, "renderScale 0.5 marca renderScaleSet");
     Check(!cf::set(c, "renderScale", "0.1").empty() && !cf::set(c, "renderScale", "2").empty() && !cf::set(c, "renderScale", "x").empty() && std::fabs(w.renderScale - 0.5f) < 1e-5f, "renderScale fora da faixa/invalido recusado");
   }

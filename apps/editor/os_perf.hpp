@@ -157,4 +157,33 @@ inline std::string describe(const Applied& applied) {
   return s;
 }
 
+// Resolucao dinamica de 1 ms para o timer do Windows enquanto o limitador manual de FPS estiver ativo.
+// Seguro para chamar a cada quadro: so invoca timeBeginPeriod/timeEndPeriod na transicao e reverte no destrutor.
+class DynamicTimer1ms {
+public:
+  DynamicTimer1ms() = default;
+  ~DynamicTimer1ms() { set(false); }
+  DynamicTimer1ms(const DynamicTimer1ms&) = delete;
+  DynamicTimer1ms& operator=(const DynamicTimer1ms&) = delete;
+
+  bool set(bool enable) {
+    if (enable == active_) return active_;
+#ifdef _WIN32
+    if (enable) {
+      if (::timeBeginPeriod(1) == TIMERR_NOERROR) active_ = true;
+    } else {
+      ::timeEndPeriod(1);
+      active_ = false;
+    }
+#else
+    active_ = enable;
+#endif
+    return active_;
+  }
+  bool active() const { return active_; }
+
+private:
+  bool active_ = false;
+};
+
 }  // namespace editor::os_perf

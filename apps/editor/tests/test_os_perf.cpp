@@ -80,6 +80,13 @@ int main() {
     Check(op::describe(a) == "prio=off eco=off timer=default mmcss=on", "describe com eco desligado e mmcss ligado");
   }
 
+  {
+    op::DynamicTimer1ms dyn;
+    Check(!dyn.active(), "DynamicTimer1ms comeca desligado");
+    Check(dyn.set(true) == dyn.active(), "DynamicTimer1ms set(true) consistente com active()");
+    Check(!dyn.set(false) && !dyn.active(), "DynamicTimer1ms set(false) desliga");
+  }
+
   std::printf("%d falha(s)\n", gFailures);
   return gFailures == 0 ? 0 : 1;
 }

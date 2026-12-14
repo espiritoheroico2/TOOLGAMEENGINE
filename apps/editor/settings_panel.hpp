@@ -95,7 +95,8 @@ struct Values {
     int aa = 0;
     int textureFilter = 5;
     bool pixelFilter = false;
-    int fps = 0;
+    bool vsync = false;
+    int fps = 4;
     int palette = 0;          // indice da paleta em uso (Configuracoes > Appearance)
     float buttonRadius = 3.f; // raio dos botoes (px)
     float windowRadius = 8.f; // raio dos cantos das janelas (px)
@@ -734,7 +735,9 @@ class SettingsPanel {
         y += Metrics::kRowH + Metrics::kGap;
         controlRow(textureFilter_, y, T("Texture filtering"), "Controls how 3D textures are smoothed when viewed at a distance or steep angles. Nearest keeps sharp pixels; Anisotropic 8x is recommended.");
         y += Metrics::kRowH + Metrics::kGap;
-        controlRow(fps_, y, T("Frame rate limit"), "Limits how many frames per second the editor draws. VSync follows the monitor.");
+        checkRow(vsync_, y, T("VSync (sync to monitor refresh)"), "Locks presentation to the monitor refresh rate to prevent tearing. Turn off for lowest latency and highest FPS.", v.vsync);
+        y += Metrics::kRowH + Metrics::kGap;
+        controlRow(fps_, y, T("Frame rate limit"), "Caps maximum frames per second independently of VSync.");
         y += Metrics::kRowH + Metrics::kGap;
         checkRow(pixel_, y, T("Sharp pixels when enlarging (no smoothing)"), "Keeps hard pixel edges when the image is enlarged, good for pixel art.", v.pixelFilter);
         y += Metrics::kRowH + Metrics::kGap;
@@ -937,7 +940,9 @@ class SettingsPanel {
         sb::SyncDropdown(upscale_, {T("Off (SDL linear)"), T("Bilinear"), T("Bicubic (Catmull-Rom)"), T("Lanczos2")}, v.upscale);
         sb::SyncDropdown(aa_, {T("Off"), T("FXAA")}, v.aa);
         sb::SyncDropdown(textureFilter_, {T("Nearest (pixel art)"), T("Bilinear"), T("Trilinear"), T("Anisotropic 2x"), T("Anisotropic 4x"), T("Anisotropic 8x"), T("Anisotropic 16x")}, v.textureFilter);
-        sb::SyncDropdown(fps_, {T("VSync"), T("30 FPS"), T("60 FPS"), T("120 FPS"), T("Unlimited")}, v.fps);
+        sb::SyncCheckbox(vsync_, v.vsync);
+        const int fpsDropIdx = (v.fps >= 1 && v.fps <= 3) ? v.fps : 0;
+        sb::SyncDropdown(fps_, {T("Unlimited"), T("30 FPS"), T("60 FPS"), T("120 FPS")}, fpsDropIdx);
         sb::SyncRenderScale(scale_, v.renderScale);
         sb::SyncCheckbox(pixel_, v.pixelFilter);
         sb::SyncCheckbox(shadows_, v.shadows);
@@ -1771,6 +1776,7 @@ class SettingsPanel {
         if (open_[kQualityTab]) {   // categoria Quality
             applyDropdown(aa_, phase, p, sc::Field::Aa);
             applyDropdown(textureFilter_, phase, p, sc::Field::TextureFilter);
+            applyCheck(vsync_, phase, p, sc::Field::Vsync);
             applyDropdown(fps_, phase, p, sc::Field::Fps);
             applyCheck(pixel_, phase, p, sc::Field::PixelFilter);
         }
@@ -1926,6 +1932,7 @@ class SettingsPanel {
     Elm::Dropdown aa_;
     Elm::Dropdown textureFilter_;
     Elm::Checkbox pixel_;
+    Elm::Checkbox vsync_;
     Elm::Dropdown fps_;
     Elm::Checkbox shadows_;
 

@@ -76,6 +76,13 @@ public:
     virtual bool Dispatch(IComputePipeline& pipeline, uint32_t groupsX, uint32_t groupsY = 1, uint32_t groupsZ = 1) = 0;
     // Barreira UAV: escritas anteriores neste buffer ficam visíveis para os comandos seguintes.
     virtual void UavBarrier(IGpuBuffer& buffer) = 0;
+    // Barreiras UAV em lote: equivalente a chamar UavBarrier para cada buffer não-nulo.
+    virtual void UavBarriers(IGpuBuffer* const* buffers, uint32_t count) {
+        if (!buffers) return;
+        for (uint32_t i = 0; i < count; ++i) {
+            if (buffers[i]) UavBarrier(*buffers[i]);
+        }
+    }
     // Copia size bytes do início de src para o início de dst (ex.: Stats -> Readback).
     virtual bool CopyBuffer(IGpuBuffer& src, IGpuBuffer& dst, uint64_t size) = 0;
 };

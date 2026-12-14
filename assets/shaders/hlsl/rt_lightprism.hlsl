@@ -48,7 +48,7 @@ struct RtLocalLight {
 
 struct RtPixelOut {
   float4 refl; // rgb = cor refletida, a = peso (0..1)
-  float4 giAo; // rgb = GI aditivo - sombra local, a = fator AO * sombra do sol (0..1)
+  float4 giAo; // rgb = GI aditivo - sombras (local/sol), a = fator AO puro (0..1)
 };
 
 Texture2D<float4> GBuf : register(t0);
@@ -64,8 +64,7 @@ StructuredBuffer<LpBvhNode> TlasNodes : register(t7);   // nos do TLAS (folha = 
 StructuredBuffer<LpInst> BvhInst : register(t8);        // BvhNodes/BvhVerts agora guardam todas as BLAS concatenadas (nos locais a cada BLAS)
 RWStructuredBuffer<RtPixelOut> RtReflOut : register(u0);
 
-// Pilha de 32: a BVH de SAH de ate 300 mil triangulos fica bem abaixo; metade da memoria privada por thread (era 64).
-#define LP_STACK 64   // LBVH de 300 mil triangulos passa de 32 niveis; pilha cheia descartaria geometria (vazamento)
+#define LP_STACK 48   // pilha plana unica compartilhada entre TLAS e BLAS (192 B/thread)
 
 float SmoothStep01(float t) { t = saturate(t); return t * t * (3.0 - 2.0 * t); }
 
@@ -105,10 +104,13 @@ float BvhSlabNear(LpBvhNode n, float3 o, float3 inv, float tMin, float tMax) {
   float3 ta = (n.bmin - o) * inv;
   float3 tb = (n.bmax - o) * inv;
   float3 lo = min(ta, tb);
-  float3 hi = max(ta, tb) * 1.0000004;
-  float t0 = max(tMin, max(lo.x, max(lo.y, lo.z)));
-  float t1 = min(tMax, min(hi.x, min(hi.y, hi.z)));
-  return t0 <= t1 ? t0 : 1e38;
+  float3 hi = max(ta, tb);
+  hi += abs(hi) * 1e-6f + 1e-7f;
+  float t0 = tMin, t1 = tMax;
+  t0 = lo.x > t0 ? lo.x : t0;  t1 = hi.x < t1 ? hi.x : t1;
+  t0 = lo.y > t0 ? lo.y : t0;  t1 = hi.y < t1 ? hi.y : t1;
+  t0 = lo.z > t0 ? lo.z : t0;  t1 = hi.z < t1 ? hi.z : t1;
+  return t0 <= t1 ? t0 : 1e38f;
 }
 
 // Normal geometrica (nao normalizada) do triangulo: cross(e1, e2), o mesmo enrolamento dos vertices enviados (a CPU usa a mesma conta em xformTri).
@@ -140,136 +142,187 @@ float BvhTri(uint tri, float3 o, float3 dir, float tMin, float tMax) {
 float3 InstPoint(LpInst I, float3 p) { return float3(dot(I.w2o0.xyz, p) + I.w2o0.w, dot(I.w2o1.xyz, p) + I.w2o1.w, dot(I.w2o2.xyz, p) + I.w2o2.w); }
 float3 InstDir(LpInst I, float3 d) { return float3(dot(I.w2o0.xyz, d), dot(I.w2o1.xyz, d), dot(I.w2o2.xyz, d)); }
 
-// Percorre UMA BLAS (nos locais: somam `root`; triangulos locais: somam `triBase`). Raio ja no espaco do objeto.
-// hitT entra com o limite atual e sai com o t do acerto mais proximo; so escreve hitTri se achou.
-bool BlasIntersect(uint root, uint triBase, float3 o, float3 dir, float tMin, inout float hitT, inout uint hitTri) {
-  bool foundAny = false;
-  float3 inv = BvhInvDir(dir);
-  if (BvhSlabNear(BvhNodes[root], o, inv, tMin, hitT) > hitT) return false;
-  uint stack[LP_STACK]; float stackT[LP_STACK]; uint sp = 0u;
-  uint cur = 0u;
-  [loop] for (uint iter = 0u; iter < 512u; ++iter) {
-    LpBvhNode n = BvhNodes[root + cur];
-    bool popNext = true;
-    if (n.count > 0u) {
-      for (uint i = 0u; i < n.count; ++i) {
-        uint tri = triBase + n.leftOrFirst + i;
-        float t = BvhTri(tri, o, dir, tMin, hitT);
-        if (t >= 0.0) { hitT = t; hitTri = tri; foundAny = true; }
-      }
-    } else {
-      uint c0 = n.leftOrFirst, c1 = c0 + 1u;
-      float ta = BvhSlabNear(BvhNodes[root + c0], o, inv, tMin, hitT);
-      float tb = BvhSlabNear(BvhNodes[root + c1], o, inv, tMin, hitT);
-      bool ha = ta <= hitT, hb = tb <= hitT;
-      if (ha && hb) {
-        bool aFirst = ta <= tb;
-        if (sp < LP_STACK) { stack[sp] = aFirst ? c1 : c0; stackT[sp] = aFirst ? tb : ta; ++sp; }
-        cur = aFirst ? c0 : c1; popNext = false;
-      } else if (ha || hb) { cur = ha ? c0 : c1; popNext = false; }
-    }
-    if (popNext) {
-      bool ok = false;
-      while (sp > 0u && !ok) { --sp; if (stackT[sp] <= hitT) { cur = stack[sp]; ok = true; } }
-      if (!ok) break;
-    }
-  }
-  return foundAny;
-}
-
-// Qualquer acerto (sombra/AO): sai no primeiro triangulo.
-bool BlasOccluded(uint root, uint triBase, float3 o, float3 dir, float tMin, float tMax) {
-  float3 inv = BvhInvDir(dir);
-  if (BvhSlabNear(BvhNodes[root], o, inv, tMin, tMax) > tMax) return false;
-  uint stack[LP_STACK]; uint sp = 0u;
-  uint cur = 0u;
-  [loop] for (uint iter = 0u; iter < 512u; ++iter) {
-    LpBvhNode n = BvhNodes[root + cur];
-    bool popNext = true;
-    if (n.count > 0u) {
-      for (uint i = 0u; i < n.count; ++i)
-        if (BvhTri(triBase + n.leftOrFirst + i, o, dir, tMin, tMax) >= 0.0) return true;
-    } else {
-      uint c0 = n.leftOrFirst, c1 = c0 + 1u;
-      float ta = BvhSlabNear(BvhNodes[root + c0], o, inv, tMin, tMax);
-      float tb = BvhSlabNear(BvhNodes[root + c1], o, inv, tMin, tMax);
-      bool ha = ta <= tMax, hb = tb <= tMax;
-      if (ha && hb) {
-        bool aFirst = ta <= tb;
-        if (sp < LP_STACK) stack[sp++] = aFirst ? c1 : c0;
-        cur = aFirst ? c0 : c1; popNext = false;
-      } else if (ha || hb) { cur = ha ? c0 : c1; popNext = false; }
-    }
-    if (popNext) {
-      if (sp == 0u) return false;
-      cur = stack[--sp];
-    }
-  }
-  return false;
-}
-
-// Acerto mais proximo: percorre o TLAS e, em cada folha, entra na BLAS de cada instancia com o raio no espaco do objeto.
+// Acerto mais proximo: percorre TLAS+BLAS com pilha plana unica (sem pilhas aninhadas, evita register spilling).
 // hitTri = triangulo global (indice em BvhVerts/3), hitInst = instancia em BvhInst.
 bool BvhIntersect(float3 o, float3 dir, float tMin, float tMax, out float hitT, out uint hitTri, out uint hitInst) {
   hitT = tMax; hitTri = 0u; hitInst = 0u;
   bool foundAny = false;
-  float3 inv = BvhInvDir(dir);
+  const float3 inv = BvhInvDir(dir);
   if (BvhSlabNear(TlasNodes[0], o, inv, tMin, hitT) > hitT) return false;
-  uint stack[LP_STACK]; float stackT[LP_STACK]; uint sp = 0u;
-  uint cur = 0u;
-  [loop] for (uint iter = 0u; iter < 512u; ++iter) {
-    LpBvhNode n = TlasNodes[cur];
+  uint stack[LP_STACK];
+  uint tlasSp = 0u, sp = 0u;
+  bool inBlas = false;
+  uint cur = 0u, instCur = 0u, instEnd = 0u, blasRoot = 0u, blasTriBase = 0u;
+  float3 rayO = o, rayD = dir, rayInv = inv;
+  [loop] for (uint iter = 0u; iter < 2048u; ++iter) {
+    LpBvhNode n;
+    if (inBlas) n = BvhNodes[blasRoot + cur];
+    else        n = TlasNodes[cur];
     bool popNext = true;
+    bool enterInst = false;
     if (n.count > 0u) {
-      for (uint i = 0u; i < n.count; ++i) {
-        uint ii = n.leftOrFirst + i;
-        LpInst I = BvhInst[ii];
-        uint tri = 0u;
-        if (BlasIntersect(I.info.x, I.info.y, InstPoint(I, o), InstDir(I, dir), tMin, hitT, tri)) { hitTri = tri; hitInst = ii; foundAny = true; }
+      if (inBlas) {
+        for (uint i = 0u; i < n.count; ++i) {
+          const uint tri = blasTriBase + n.leftOrFirst + i;
+          const float t = BvhTri(tri, rayO, rayD, tMin, hitT);
+          if (t >= 0.0) { hitT = t; hitTri = tri; hitInst = instCur; foundAny = true; }
+        }
+      } else {
+        instCur = n.leftOrFirst;
+        instEnd = instCur + n.count;
+        tlasSp = sp;
+        inBlas = true;
+        enterInst = true;
+        popNext = false;
       }
     } else {
-      uint c0 = n.leftOrFirst, c1 = c0 + 1u;
-      float ta = BvhSlabNear(TlasNodes[c0], o, inv, tMin, hitT);
-      float tb = BvhSlabNear(TlasNodes[c1], o, inv, tMin, hitT);
-      bool ha = ta <= hitT, hb = tb <= hitT;
+      const uint c0 = n.leftOrFirst, c1 = c0 + 1u;
+      LpBvhNode na, nb;
+      if (inBlas) { na = BvhNodes[blasRoot + c0]; nb = BvhNodes[blasRoot + c1]; }
+      else        { na = TlasNodes[c0];           nb = TlasNodes[c1]; }
+      const float ta = BvhSlabNear(na, rayO, rayInv, tMin, hitT);
+      const float tb = BvhSlabNear(nb, rayO, rayInv, tMin, hitT);
+      const bool ha = ta <= hitT, hb = tb <= hitT;
       if (ha && hb) {
-        bool aFirst = ta <= tb;
-        if (sp < LP_STACK) { stack[sp] = aFirst ? c1 : c0; stackT[sp] = aFirst ? tb : ta; ++sp; }
-        cur = aFirst ? c0 : c1; popNext = false;
-      } else if (ha || hb) { cur = ha ? c0 : c1; popNext = false; }
+        const bool aFirst = ta <= tb;
+        if (sp < LP_STACK) stack[sp++] = aFirst ? c1 : c0;
+        cur = aFirst ? c0 : c1;
+        popNext = false;
+      } else if (ha || hb) {
+        cur = ha ? c0 : c1;
+        popNext = false;
+      }
+    }
+    if (popNext && inBlas) {
+      while (sp > tlasSp) {
+        const uint cand = stack[--sp];
+        if (BvhSlabNear(BvhNodes[blasRoot + cand], rayO, rayInv, tMin, hitT) <= hitT) {
+          cur = cand;
+          popNext = false;
+          break;
+        }
+      }
+      if (popNext) {
+        ++instCur;
+        enterInst = true;
+        popNext = false;
+      }
+    }
+    if (enterInst) {
+      popNext = true;
+      while (instCur < instEnd) {
+        const LpInst I = BvhInst[instCur];
+        const float3 io = InstPoint(I, o);
+        const float3 id = InstDir(I, dir);
+        const float3 iinv = BvhInvDir(id);
+        if (BvhSlabNear(BvhNodes[I.info.x], io, iinv, tMin, hitT) <= hitT) {
+          blasRoot = I.info.x;
+          blasTriBase = I.info.y;
+          rayO = io; rayD = id; rayInv = iinv;
+          cur = 0u;
+          popNext = false;
+          break;
+        }
+        ++instCur;
+      }
+      if (popNext) {
+        inBlas = false;
+        sp = tlasSp;
+        rayO = o; rayD = dir; rayInv = inv;
+      }
     }
     if (popNext) {
-      bool ok = false;
-      while (sp > 0u && !ok) { --sp; if (stackT[sp] <= hitT) { cur = stack[sp]; ok = true; } }
-      if (!ok) break;
+      while (sp > 0u) {
+        const uint cand = stack[--sp];
+        if (BvhSlabNear(TlasNodes[cand], o, inv, tMin, hitT) <= hitT) {
+          cur = cand;
+          popNext = false;
+          break;
+        }
+      }
+      if (popNext) break;
     }
   }
   return foundAny;
 }
 
+// Qualquer acerto (sombra/AO): sai no primeiro triangulo usando a mesma pilha plana unica.
 bool BvhOccluded(float3 o, float3 dir, float tMin, float tMax) {
-  float3 inv = BvhInvDir(dir);
+  const float3 inv = BvhInvDir(dir);
   if (BvhSlabNear(TlasNodes[0], o, inv, tMin, tMax) > tMax) return false;
-  uint stack[LP_STACK]; uint sp = 0u;
-  uint cur = 0u;
-  [loop] for (uint iter = 0u; iter < 512u; ++iter) {
-    LpBvhNode n = TlasNodes[cur];
+  uint stack[LP_STACK];
+  uint tlasSp = 0u, sp = 0u;
+  bool inBlas = false;
+  uint cur = 0u, instCur = 0u, instEnd = 0u, blasRoot = 0u, blasTriBase = 0u;
+  float3 rayO = o, rayD = dir, rayInv = inv;
+  [loop] for (uint iter = 0u; iter < 2048u; ++iter) {
+    LpBvhNode n;
+    if (inBlas) n = BvhNodes[blasRoot + cur];
+    else        n = TlasNodes[cur];
     bool popNext = true;
+    bool enterInst = false;
     if (n.count > 0u) {
-      for (uint i = 0u; i < n.count; ++i) {
-        LpInst I = BvhInst[n.leftOrFirst + i];
-        if (BlasOccluded(I.info.x, I.info.y, InstPoint(I, o), InstDir(I, dir), tMin, tMax)) return true;
+      if (inBlas) {
+        for (uint i = 0u; i < n.count; ++i)
+          if (BvhTri(blasTriBase + n.leftOrFirst + i, rayO, rayD, tMin, tMax) >= 0.0) return true;
+      } else {
+        instCur = n.leftOrFirst;
+        instEnd = instCur + n.count;
+        tlasSp = sp;
+        inBlas = true;
+        enterInst = true;
+        popNext = false;
       }
     } else {
-      uint c0 = n.leftOrFirst, c1 = c0 + 1u;
-      float ta = BvhSlabNear(TlasNodes[c0], o, inv, tMin, tMax);
-      float tb = BvhSlabNear(TlasNodes[c1], o, inv, tMin, tMax);
-      bool ha = ta <= tMax, hb = tb <= tMax;
+      const uint c0 = n.leftOrFirst, c1 = c0 + 1u;
+      LpBvhNode na, nb;
+      if (inBlas) { na = BvhNodes[blasRoot + c0]; nb = BvhNodes[blasRoot + c1]; }
+      else        { na = TlasNodes[c0];           nb = TlasNodes[c1]; }
+      const float ta = BvhSlabNear(na, rayO, rayInv, tMin, tMax);
+      const float tb = BvhSlabNear(nb, rayO, rayInv, tMin, tMax);
+      const bool ha = ta <= tMax, hb = tb <= tMax;
       if (ha && hb) {
-        bool aFirst = ta <= tb;
+        const bool aFirst = ta <= tb;
         if (sp < LP_STACK) stack[sp++] = aFirst ? c1 : c0;
-        cur = aFirst ? c0 : c1; popNext = false;
-      } else if (ha || hb) { cur = ha ? c0 : c1; popNext = false; }
+        cur = aFirst ? c0 : c1;
+        popNext = false;
+      } else if (ha || hb) {
+        cur = ha ? c0 : c1;
+        popNext = false;
+      }
+    }
+    if (popNext && inBlas) {
+      if (sp > tlasSp) {
+        cur = stack[--sp];
+        popNext = false;
+      } else {
+        ++instCur;
+        enterInst = true;
+        popNext = false;
+      }
+    }
+    if (enterInst) {
+      popNext = true;
+      while (instCur < instEnd) {
+        const LpInst I = BvhInst[instCur];
+        const float3 io = InstPoint(I, o);
+        const float3 id = InstDir(I, dir);
+        const float3 iinv = BvhInvDir(id);
+        if (BvhSlabNear(BvhNodes[I.info.x], io, iinv, tMin, tMax) <= tMax) {
+          blasRoot = I.info.x;
+          blasTriBase = I.info.y;
+          rayO = io; rayD = id; rayInv = iinv;
+          cur = 0u;
+          popNext = false;
+          break;
+        }
+        ++instCur;
+      }
+      if (popNext) {
+        inBlas = false;
+        sp = tlasSp;
+        rayO = o; rayD = dir; rayInv = inv;
+      }
     }
     if (popNext) {
       if (sp == 0u) return false;
@@ -277,6 +330,19 @@ bool BvhOccluded(float3 o, float3 dir, float tMin, float tMax) {
     }
   }
   return false;
+}
+
+// Normal geometrica real do acerto no espaco do mundo (transposta 3x3 de w2o = cofatores, orientada contra rayDir).
+float3 BvhHitNormalWorld(uint inst, uint tri, float3 rayDir) {
+  const LpInst I = BvhInst[inst];
+  const float3 nObj = BvhTriNormal(tri);
+  float3 nW = I.w2o0.xyz * nObj.x + I.w2o1.xyz * nObj.y + I.w2o2.xyz * nObj.z;
+  if ((I.info.z & 2u) != 0u) nW = -nW;
+  const float len2 = dot(nW, nW);
+  if (len2 < 1e-20) return -normalize(rayDir);
+  nW *= rsqrt(len2);
+  if (dot(nW, rayDir) > 0.0) nW = -nW;
+  return nW;
 }
 
 // Material do acerto: por triangulo no caminho plano (BvhTriMat), senao o da instancia.
@@ -377,7 +443,7 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
         }
         if (!usedScreen) {
           const RtInstInfo info = BvhHitInfo(hitInst, hitTri);
-          const float3 hitN = normalize(lerp(-R, float3(0.0, 1.0, 0.0), 0.35));
+          const float3 hitN = BvhHitNormalWorld(hitInst, hitTri, R);
           float sunVis = 1.0;
           if (sunColor.w > 0.5 && dot(hitN, sunDir.xyz) > 0.0)
             sunVis = BvhOccluded(hitP + hitN * 0.03, sunDir.xyz, 0.003, max(1.0, fwd.w)) ? 0.0 : 1.0;
@@ -401,12 +467,26 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
     const uint nGiFull = clamp((uint)(aoGiParams.z + 0.5), 1u, 16u);
     const uint nGi = max(1u, (uint)(lerp((float)nGiFull, max(1.0, (float)nGiFull * 0.25), budgetT) + 0.5));
     const float giDist = max(0.5, aoGiParams.w);
-    // Emissao por acerto so entra quando a amostragem direta esta desligada (senao contaria duas vezes).
+    // Emissao por acerto e NEE combinadas com MIS (Power Heuristic, beta=2).
     const uint nEm = (uint)max(0.0, budgetParams.z + 0.5);
     const bool directEm = (flags & 32u) != 0u && nEm > 0u;
+    float totalEmPower = 0.0;
+    if (directEm) {
+      for (uint ek = 0u; ek < nEm; ++ek) {
+        if (LpEm[ek].e1.w > 0.0) {
+          const LpEmTri em0 = LpEm[ek];
+          const float area0 = 0.5 * length(cross(em0.e1.xyz, em0.e2.xyz));
+          const float lum0 = dot(em0.emis.rgb, float3(0.2126, 0.7152, 0.0722));
+          if (area0 > 1e-8) totalEmPower = max(lum0, 1e-6) * area0 / em0.e1.w;
+          break;
+        }
+      }
+    }
     float3 giSum = float3(0.0, 0.0, 0.0);
     [loop] for (uint s = 0u; s < nGi; ++s) {
       const float3 dir = CosineHemisphere(s, nGi, rot + 1.17, N, T, B);
+      const float cosTheta = max(0.0, dot(N, dir));
+      const float pBsdf = cosTheta / 3.14159265;
       float hitT; uint hitTri; uint hitInst;
       if (BvhIntersect(origin, dir, 0.005, giDist, hitT, hitTri, hitInst)) {
         const float3 hitP = origin + dir * hitT;
@@ -415,21 +495,29 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
         // So no GI: no AO e na sombra ignorar costas deixaria passar luz/sol por paredes e telhados de face unica.
         const bool backHit = BvhBackHit(hitInst, hitTri, dir);
         if (!backHit) {
-        const float3 hitN = normalize(lerp(-dir, float3(0.0, 1.0, 0.0), 0.35));
+        const float3 hitN = BvhHitNormalWorld(hitInst, hitTri, dir);
         float sunVis = 1.0;
         if (sunColor.w > 0.5 && dot(hitN, sunDir.xyz) > 0.0)
           sunVis = BvhOccluded(hitP + hitN * 0.03, sunDir.xyz, 0.003, giDist * 2.0) ? 0.0 : 1.0;
         const float ndl = max(0.0, dot(hitN, sunDir.xyz));
         const float3 direct = (sunColor.w > 0.5) ? (info.albedoRough.rgb * sunColor.rgb * (sunDir.w * ndl * sunVis / 3.14159265)) : float3(0,0,0);
         const float3 amb = info.albedoRough.rgb * skyColor.rgb * 0.25;
+        float3 hitEm = info.emissiveMetal.rgb;
+        if (directEm && totalEmPower > 0.0 && any(hitEm > 0.0)) {
+          const float lumHit = max(dot(hitEm, float3(0.2126, 0.7152, 0.0722)), 1e-6);
+          const float cosLHit = abs(dot(hitN, -dir));
+          const float pNeeHit = (lumHit / totalEmPower) * (hitT * hitT) / max(cosLHit, 1e-5);
+          const float wBsdf = (pBsdf * pBsdf) / max(pBsdf * pBsdf + pNeeHit * pNeeHit, 1e-12);
+          hitEm *= wBsdf;
+        }
         const float att = 1.0 - SmoothStep01(hitT / giDist);
-        giSum += (direct + amb + (directEm ? float3(0.0, 0.0, 0.0) : info.emissiveMetal.rgb)) * att;
+        giSum += ((direct + amb) * (1.0 - saturate(info.emissiveMetal.w)) + hitEm) * att;
         }
       } else {
         giSum += skyColor.rgb * 0.18;
       }
       // Amostragem direta de emissor: sorteia um triangulo emissor (escolha proporcional a potencia) e um ponto nele, com raio de sombra.
-      // Estimador por luz de (1/pi) * Le * cosS * cosL * area * N / d^2 (o mesmo sentido de unidade do termo por acerto).
+      // Estimador por luz de (1/pi) * Le * cosS * cosL * area * N / d^2 ponderado pelo Power Heuristic MIS.
       if (directEm) {
         const float r1 = Ign(float2(id.xy) + float2(s * 7.31, 1.17) + seedOff);
         const float r2 = Ign(float2(id.yx) + float2(s * 3.17, 5.83) + seedOff);
@@ -451,15 +539,19 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
           const float cosS = dot(N, wi);
           const float cosL = abs(dot(nL, wi));
           if (cosS > 0.0 && cosL > 1e-4 && dl < giDist && !BvhOccluded(origin, wi, 0.005, dl - 0.02)) {
+            const float area = 0.5 * area2;
+            const float pNee = em.e1.w * d2 / max(area * cosL, 1e-5);
+            const float pBsdfNee = cosS / 3.14159265;
+            const float wNee = (pNee * pNee) / max(pNee * pNee + pBsdfNee * pBsdfNee, 1e-12);
             const float att = 1.0 - SmoothStep01(dl / giDist);
             // 1/p do emissor sorteado (p = potencia relativa, ver weightEmitters em gpu_renderer.hpp).
             const float invP = 1.0 / max(em.e1.w, 1e-12);
-            giSum += em.emis.rgb * (cosS * cosL * (0.5 * area2) * invP / (3.14159265 * d2)) * att;
+            giSum += em.emis.rgb * (cosS * cosL * area * invP / (3.14159265 * d2)) * wNee * att;
           }
         }
       }
     }
-    o.giAo.rgb += (giSum / float(nGi)) * (0.45 * (1.0 - metal * 0.6));
+    o.giAo.rgb += (giSum / float(nGi)) * (0.45 * (1.0 - metal));
   }
 
   // 3) Oclusao Ambiente via Light Prism BVH (bit 2)
@@ -512,9 +604,15 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
   }
 
   // 5) Sombra do Sol via Light Prism BVH (bit 4: quando nao ha DXR ou modo Light Prism puro)
-  if ((flags & 16u) != 0u && sunColor.w > 0.5 && dot(N, sunDir.xyz) > 0.0) {
-    if (BvhOccluded(origin, sunDir.xyz, 0.005, max(1.0, fwd.w))) {
-      o.giAo.a *= 0.35;
+  // Mantem o.giAo.a como AO puro e atenua apenas a iluminacao direta do sol via o.giAo.rgb.
+  if ((flags & 16u) != 0u && sunColor.w > 0.5) {
+    const float ndl = dot(N, sunDir.xyz);
+    if (ndl > 0.0 && BvhOccluded(origin, sunDir.xyz, 0.005, max(1.0, fwd.w))) {
+      const float3 base = Src.Load(int3(fullP, 0)).rgb;
+      const float3 sunDirect = sunColor.rgb * (sunDir.w * ndl / 3.14159265);
+      const float3 skyAmb = max(skyColor.rgb * (0.35 + 0.25 * max(0.0, N.y)), float3(0.03, 0.03, 0.03));
+      const float3 sunShare = sunDirect / max(sunDirect + skyAmb, float3(1e-4, 1e-4, 1e-4));
+      o.giAo.rgb -= min(base * sunShare, sunDirect * 0.88) * o.giAo.a;
     }
   }
 

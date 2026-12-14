@@ -1,6 +1,8 @@
 #include "SpriteUi/SpriteUi.hpp"
 #include "SpriteUi/Rendering/PanelSdf.hpp"
 #include "SpriteUi/Text/DebugShaper.hpp"
+#include "SpriteUi/Text/MsdfAtlas.hpp"
+#include "SpriteUi/Widgets/WindowFramePaint.hpp"
 
 #include "TestHarness.hpp"
 #include "TestSuites.hpp"
@@ -529,6 +531,177 @@ void TestVisualBaselineAlignmentWithText() {
     CHECK(PixelIs(image, 10 + 270, baselineY, Magenta, 30));
 }
 
+// ---------------------------------------------------------------- Etapa 5: Uber-SDF, rounded clip, disjoint border, 2-corner header, MSDF
+void TestVisualUberRoundedCornersDpiScaling() {
+    Scene scene;
+    auto& panel = scene.Raw({{20.0f, 20.0f}, {120.0f, 80.0f}}, Blue);
+    panel.flags = SU::Rendering::FlagRoundedPanel;
+    panel.cornerRadii[0] = panel.cornerRadii[1] = panel.cornerRadii[2] = panel.cornerRadii[3] = 16.0f;
+
+    const float scales[] = {1.0f, 1.5f, 2.0f};
+    for (float d : scales) {
+        const Image img = scene.RenderScaled(
+            static_cast<int>(std::lround(160.0f * d)),
+            static_cast<int>(std::lround(120.0f * d)),
+            d);
+        if (Near(d, 1.5f)) Note(SaveSnapshot(img, "10_uber_rounded_dpi1_5"));
+
+        const auto sx = [d](float lx) { return static_cast<int>(lx * d); };
+        const auto sy = [d](float ly) { return static_cast<int>(ly * d); };
+        CHECK(PixelIs(img, sx(80.0f), sy(60.0f), Blue));      // centre filled
+        CHECK(PixelIs(img, sx(80.0f), sy(22.0f), Blue));      // straight top edge filled
+        CHECK(PixelIs(img, sx(21.0f), sy(21.0f), Background)); // TL corner cut
+        CHECK(PixelIs(img, sx(138.0f), sy(21.0f), Background)); // TR corner cut
+        CHECK(PixelIs(img, sx(138.0f), sy(98.0f), Background)); // BR corner cut
+        CHECK(PixelIs(img, sx(21.0f), sy(98.0f), Background)); // BL corner cut
+    }
+}
+
+void TestVisualRoundedClipVolumeHover() {
+    Scene scene;
+    SU::Rendering::ClipVolumeGPU clipVol{};
+    clipVol.rect[0] = 20.0f; clipVol.rect[1] = 20.0f;
+    clipVol.rect[2] = 160.0f; clipVol.rect[3] = 120.0f;
+    clipVol.cornerRadii[0] = clipVol.cornerRadii[1] = clipVol.cornerRadii[2] = clipVol.cornerRadii[3] = 24.0f;
+    const std::uint32_t clipId = scene.AddClipVolume(clipVol);
+
+    auto& container = scene.Raw({{20.0f, 20.0f}, {140.0f, 100.0f}}, Panel);
+    container.flags = SU::Rendering::FlagRoundedPanel;
+    container.cornerRadii[0] = container.cornerRadii[1] = container.cornerRadii[2] = container.cornerRadii[3] = 24.0f;
+
+    // Unrounded hover rect fills the full box, relying strictly on ClipVolumeGPU to clip all 4 rounded corners.
+    scene.Rect({{20.0f, 20.0f}, {140.0f, 100.0f}}, Orange, SU::Rendering::WhiteTextureSlice, 0u, 0.0f, clipId);
+
+    const Image image = scene.Render(180, 140);
+    Note(SaveSnapshot(image, "11_rounded_clip_volume_hover"));
+
+    CHECK(PixelIs(image, 90, 70, Orange));
+    for (int y = 20; y < 44; ++y) {
+        for (int x = 20; x < 44; ++x) {
+            if (std::hypot(44.0f - (static_cast<float>(x) + 0.75f),
+                           44.0f - (static_cast<float>(y) + 0.75f)) > 24.5f) {
+                CHECK(PixelIs(image, x, y, Background, 0));
+            }
+        }
+    }
+    CHECK(PixelIs(image, 158, 21, Background, 0));
+    CHECK(PixelIs(image, 21, 118, Background, 0));
+    CHECK(PixelIs(image, 158, 118, Background, 0));
+}
+
+void TestVisualDisjointBorderWithTranslucentFill() {
+    Scene scene;
+    auto& box = scene.Raw({{20.0f, 20.0f}, {140.0f, 90.0f}}, {Blue.x, Blue.y, Blue.z, 0.4f});
+    box.flags = SU::Rendering::FlagRoundedPanel;
+    box.cornerRadii[0] = box.cornerRadii[1] = box.cornerRadii[2] = box.cornerRadii[3] = 14.0f;
+    box.borderWidth = 3.0f;
+    box.borderColor = SU::Rendering::SrgbStraightToLinearPremultiplied(Red);
+
+    const Image image = scene.Render(180, 130);
+    Note(SaveSnapshot(image, "12_disjoint_border_translucent_fill"));
+
+    const SU::Vec4 expectedFill = OverSrgb(Background, Blue, 0.4f);
+    const SU::Vec4 bleedIfNotDisjoint = OverSrgb(Red, Blue, 0.4f);
+    CHECK(PixelIs(image, 90, 65, expectedFill));
+    CHECK(!PixelIs(image, 90, 65, bleedIfNotDisjoint, 8));
+    CHECK(PixelIs(image, 90, 21, Red));
+    CHECK(PixelIs(image, 21, 21, Background));
+}
+
+void TestVisualTwoCornerRoundedHeader() {
+    SU::Widgets::WindowFrameMetrics metrics;
+    metrics.headerHeight = 36.0f;
+    metrics.borderWidth = 0.0f;
+    metrics.cornerRadius = 10.0f;
+    metrics.buttonSize = 0.0f;
+
+    SU::Widgets::WindowFrameState state;
+    state.active = true;
+
+    SU::Widgets::WindowFrameColors colors;
+    colors.body = {0.0f, 0.0f, 0.0f, 0.0f};
+    colors.border = {0.0f, 0.0f, 0.0f, 0.0f};
+    colors.headerActive = SU::Rendering::SrgbStraightToLinearPremultiplied({Cyan.x, Cyan.y, Cyan.z, 0.6f});
+
+    const auto items = SU::Widgets::BuildWindowFrameItems(
+        {1, 1}, {{20.0f, 20.0f}, {160.0f, 100.0f}}, metrics, state, colors, 0.0f, 0);
+    CHECK(items.size() == 3);
+    const auto& headerItem = items.back();
+    CHECK(Near(headerItem.cornerRadii[0], 10.0f) && Near(headerItem.cornerRadii[1], 10.0f));
+    CHECK(Near(headerItem.cornerRadii[2], 0.0f) && Near(headerItem.cornerRadii[3], 0.0f));
+
+    const SU::Rendering::FramePacket packet = SU::Rendering::RenderExtractor{}.Build(1, items);
+    Image image(200, 80, {0.0f, 0.0f, 0.0f, 0.0f});
+    SoftwareRenderBackend backend(image);
+    CHECK(backend.Submit(packet));
+    Note(SaveSnapshot(image, "13_two_corner_translucent_header"));
+
+    // Top corners are rounded out; bottom corners are square and bottom rows have uniform alpha (0.6).
+    CHECK(Near(image.Pixel(21, 21)[3], 0.0f));
+    CHECK(Near(image.Pixel(178, 21)[3], 0.0f));
+    CHECK(Near(image.Pixel(21, 54)[3], 0.6f));
+    CHECK(Near(image.Pixel(178, 54)[3], 0.6f));
+    for (int x = 21; x <= 178; ++x) {
+        CHECK(Near(image.Pixel(x, 48)[3], 0.6f));
+        CHECK(Near(image.Pixel(x, 54)[3], 0.6f));
+    }
+}
+
+void TestVisualMsdfTextSampling() {
+    SU::Text::MsdfAtlasDesc atlas;
+    atlas.textureSlice = 1;
+    atlas.atlasWidth = 512.0f;
+    atlas.atlasHeight = 512.0f;
+    atlas.pxRange = 4.0f;
+    atlas.baseEmSize = 32.0f;
+
+    // Synthetic 3-channel MSDF of a square [8, 24]^2 in a 32x32 atlas cell.
+    // R encodes horizontal edge distance, G encodes vertical edge distance, B encodes max(dx, dy).
+    const TextureFunction msdfAtlas = [atlas](std::uint32_t slice, SU::Vec2 uv) -> SU::Vec4 {
+        if (slice != atlas.textureSlice) return {1.0f, 1.0f, 1.0f, 1.0f};
+        const float ax = uv.x * atlas.atlasWidth;
+        const float ay = uv.y * atlas.atlasHeight;
+        const float dx = std::abs(ax - 16.0f) - 8.0f;
+        const float dy = std::abs(ay - 16.0f) - 8.0f;
+        const float r = SU::Clamp01(0.5f - dx / atlas.pxRange);
+        const float g = SU::Clamp01(0.5f - dy / atlas.pxRange);
+        const float b = SU::Clamp01(0.5f - std::max(dx, dy) / atlas.pxRange);
+        return {r, g, b, 1.0f};
+    };
+
+    SU::Text::MsdfGlyphMetrics glyph;
+    glyph.advancePx = 32.0f;
+    glyph.planeMinX = 0.0f; glyph.planeMinY = 0.0f;
+    glyph.planeMaxX = 32.0f; glyph.planeMaxY = 32.0f;
+    glyph.uvRect[0] = 0.0f; glyph.uvRect[1] = 0.0f;
+    glyph.uvRect[2] = 32.0f / atlas.atlasWidth;
+    glyph.uvRect[3] = 32.0f / atlas.atlasHeight;
+
+    const SU::Vec4 whitePremul = SU::Rendering::SrgbStraightToLinearPremultiplied(White);
+
+    Scene scene1x;
+    scene1x.Items().push_back(SU::Text::MakeMsdfGlyphItem({1, 1}, {20.0f, 20.0f}, glyph, 1.0f, atlas, whitePremul));
+    const Image img1x = scene1x.Render(100, 100, 1.0f, msdfAtlas, nullptr, atlas);
+    Note(SaveSnapshot(img1x, "14_msdf_text_1x"));
+
+    Scene scene2x;
+    scene2x.Items().push_back(SU::Text::MakeMsdfGlyphItem({2, 1}, {20.0f, 20.0f}, glyph, 2.0f, atlas, whitePremul));
+    const Image img2x = scene2x.Render(100, 100, 1.0f, msdfAtlas, nullptr, atlas);
+    Note(SaveSnapshot(img2x, "15_msdf_text_2x"));
+
+    // 1x: glyph spans [28, 44]^2. Note (36, 26) has R=1.0 but Median(R,G,B)<0.5, proving median is used.
+    CHECK(PixelIs(img1x, 36, 36, White));
+    CHECK(PixelIs(img1x, 29, 36, White));
+    CHECK(PixelIs(img1x, 26, 36, Background));
+    CHECK(PixelIs(img1x, 36, 26, Background));
+
+    // 2x: glyph spans [36, 68]^2 with crisp 1-screen-px edge contrast.
+    CHECK(PixelIs(img2x, 52, 52, White));
+    CHECK(PixelIs(img2x, 37, 52, White));
+    CHECK(PixelIs(img2x, 34, 52, Background));
+    CHECK(PixelIs(img2x, 52, 34, Background));
+}
+
 } // namespace
 
 void RunVisualTests() {
@@ -542,6 +715,11 @@ void RunVisualTests() {
     TestVisualMenuThroughTheRealPipeline();
     TestVisualFlexWrapAlignContent();
     TestVisualBaselineAlignmentWithText();
+    TestVisualUberRoundedCornersDpiScaling();
+    TestVisualRoundedClipVolumeHover();
+    TestVisualDisjointBorderWithTranslucentFill();
+    TestVisualTwoCornerRoundedHeader();
+    TestVisualMsdfTextSampling();
 }
 
 } // namespace SpriteUiTests

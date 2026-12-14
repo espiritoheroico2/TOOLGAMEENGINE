@@ -136,4 +136,12 @@ inline constexpr int kShadowQualityCount = 4;
     return index == 0;
 }
 
+// Tone mapping HDR -> display: 0 = ACES Film, 1 = AgX, 2 = Khronos PBR Neutral.
+inline constexpr int kTonemapModeCount = 3;
+inline constexpr const char* kTonemapModeNames[kTonemapModeCount] = {
+    "ACES Film", "AgX", "Khronos PBR Neutral"};
+[[nodiscard]] inline int ClampTonemapMode(int mode) noexcept {
+    return ClampChoice(mode, kTonemapModeCount);
+}
+
 } // namespace editor::settings_model

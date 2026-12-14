@@ -22,7 +22,7 @@ struct ClusterGrid
 layout(binding = 0, std140) uniform ClusterGridCB
 {
     ClusterGrid Grid;
-} _94;
+} _150;
 
 layout(binding = 1, std430) buffer GroupSums
 {
@@ -38,39 +38,53 @@ shared uint gsScan[1024];
 
 void main()
 {
-    uint _283 = (((_94.Grid.gridX * _94.Grid.gridY) * _94.Grid.gridZ) + 255u) / 256u;
-    uint _287 = (_283 + 1023u) / 1024u;
-    uint _290 = gl_LocalInvocationID.x * _287;
-    uint _295 = min((_290 + _287), _283);
-    uint _404;
-    _404 = 0u;
-    uint _307;
-    for (uint _403 = _290; _403 < _295; _404 = _307, _403++)
+    uint _339 = (((_150.Grid.gridX * _150.Grid.gridY) * _150.Grid.gridZ) + 255u) / 256u;
+    uint _343 = (_339 + 1023u) / 1024u;
+    uint _346 = gl_LocalInvocationID.x * _343;
+    uint _351 = min((_346 + _343), _339);
+    uint _516;
+    _516 = 0u;
+    uint _363;
+    for (uint _515 = _346; _515 < _351; _516 = _363, _515++)
     {
-        _307 = _404 + GroupSums_1._data[_403];
+        _363 = _516 + GroupSums_1._data[_515];
     }
-    gsScan[gl_LocalInvocationID.x] = _404;
+    gsScan[gl_LocalInvocationID.x] = _516;
+    for (uint _517 = 1u; _517 < 1024u; _517 = _517 << uint(1))
+    {
+        barrier();
+        uint _431 = ((gl_LocalInvocationID.x + 1u) * (_517 << uint(1))) - 1u;
+        if (_431 < 1024u)
+        {
+            gsScan[_431] += gsScan[_431 - _517];
+        }
+    }
+    if (gl_LocalInvocationID.x == 0u)
+    {
+        gsScan[1023u] = 0u;
+    }
+    for (uint _518 = 512u; _518 > 0u; _518 = _518 >> uint(1))
+    {
+        barrier();
+        uint _470 = ((gl_LocalInvocationID.x + 1u) * (_518 << uint(1))) - 1u;
+        if (_470 < 1024u)
+        {
+            uint _479 = gsScan[_470 - _518];
+            gsScan[_470 - _518] = gsScan[_470];
+            gsScan[_470] += _479;
+        }
+    }
     barrier();
-    for (uint _405 = 1u; _405 < 1024u; _405 = _405 << uint(1))
+    uint _387;
+    for (uint _519 = _346, _524 = gsScan[gl_LocalInvocationID.x]; _519 < _351; _524 = _387, _519++)
     {
-        bool _369 = gl_LocalInvocationID.x >= _405;
-        uint _372 = gl_LocalInvocationID.x - _405;
-        uint _374 = gsScan[_372];
-        barrier();
-        gsScan[gl_LocalInvocationID.x] += (_369 ? _374 : 0u);
-        barrier();
-    }
-    uint _317 = gsScan[gl_LocalInvocationID.x] - _404;
-    uint _333;
-    for (uint _407 = _290, _408 = _317; _407 < _295; _408 = _333, _407++)
-    {
-        uint _327 = GroupSums_1._data[_407];
-        GroupSums_1._data[_407] = _408;
-        _333 = _408 + _327;
+        uint _381 = GroupSums_1._data[_519];
+        GroupSums_1._data[_519] = _524;
+        _387 = _524 + _381;
     }
     if (gl_LocalInvocationID.x == 1023u)
     {
-        Stats_1._data[0] = gsScan[gl_LocalInvocationID.x];
+        Stats_1._data[0] = gsScan[gl_LocalInvocationID.x] + _516;
     }
 }
 

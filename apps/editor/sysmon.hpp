@@ -30,7 +30,11 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#ifndef PSAPI_VERSION
+#define PSAPI_VERSION 2   // GetProcessMemoryInfo vem do kernel32 (nenhuma biblioteca extra para linkar)
+#endif
 #include <windows.h>
+#include <psapi.h>
 #include <dxgi1_4.h>
 #include <ctime>
 #elif defined(__linux__)
@@ -60,6 +64,7 @@ struct SysSnapshot {
   // RAM
   bool ramOk = false;
   double ramTotalMB = 0, ramUsedMB = 0; // sistema inteiro
+  double processMemMB = 0;              // memoria residente do processo (amostrada na thread do SysMonitor)
   // VRAM (uso do processo, como o driver informa)
   bool vramOk = false;
   double vramUsedMB = 0, vramBudgetMB = 0;
@@ -307,6 +312,10 @@ private:
       next_.ramUsedMB = static_cast<double>(m.ullTotalPhys - m.ullAvailPhys) / (1024.0 * 1024.0);
       next_.ramOk = true;
     }
+    PROCESS_MEMORY_COUNTERS pmc{};
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof pmc)) {
+      next_.processMemMB = static_cast<double>(pmc.WorkingSetSize) / (1024.0 * 1024.0);
+    }
 #elif defined(__linux__)
     if (FILE* f = std::fopen("/proc/meminfo", "r")) {
       char line[256];
@@ -321,6 +330,12 @@ private:
         next_.ramUsedMB = static_cast<double>(total - std::min(avail, total)) / 1024.0;
         next_.ramOk = true;
       }
+    }
+    if (FILE* f = std::fopen("/proc/self/statm", "r")) {
+      long total = 0, resident = 0;
+      if (std::fscanf(f, "%ld %ld", &total, &resident) != 2) resident = 0;
+      std::fclose(f);
+      if (resident > 0) next_.processMemMB = static_cast<double>(resident) * 4096.0 / (1024.0 * 1024.0);
     }
 #endif
   }

@@ -1,115 +1,33 @@
 # Índice da documentação
 
-Atualizado em 2026-12-09. As contagens de itens feitos e abertos ficam só em `planos/62_FILA_DE_TRABALHO.md`; o estado de cada item, em `planos/00_CHECKLIST.md`. A retomada vigente é `planos/73_REVISAO_ARQUITETURA_2026-12-09.md`.
+Atualizado em 2026-12-14. A fonte única de verdade para o planejamento ativo é [`planos/00_MASTER_INDICE_E_ROADMAP.md`](planos/00_MASTER_INDICE_E_ROADMAP.md), que consolida todo o trabalho em aberto em **6 Planos Mestres (`00`..`05`)**. Os planos e registros já executados foram arquivados em [`finalizados/README.md`](finalizados/README.md) (**34 documentos concluídos**).
 
 ## Estrutura e nomes
 
-| Pasta | Conteúdo | Padrão de nome |
-|-------|----------|----------------|
-| `planos/` | Trabalho a fazer ou em andamento | `NN_NOME_EM_MAIUSCULAS.md` (número = ordem de criação) |
-| `planos/00_*` | Painéis de acompanhamento (não são etapas) | `00_NOME.md` |
-| `planos/arquivo/` | Planos superados ou históricos | igual ao original |
-| `estudos/` | Análises e decisões ainda abertas, sem número | `NOME_EM_MAIUSCULAS.md` |
+| Pasta | Conteúdo | Padrão / Índice |
+|-------|----------|------------------|
+| `planos/` | Trabalho ativo consolidado em 6 Planos Mestres (`00`..`05`) | [`00_MASTER_INDICE_E_ROADMAP.md`](planos/00_MASTER_INDICE_E_ROADMAP.md) |
+| `finalizados/` | 34 documentos concluídos (inclui Planos `84`–`88` e 20 planos executados consolidados) | [`finalizados/README.md`](finalizados/README.md) |
+| `estudos/` | Análises técnicas e decisões ainda abertas, sem número | `NOME_EM_MAIUSCULAS.md` |
 | `referencia/` | Guias e histórico que não mudam com frequência | `NOME_EM_MAIUSCULAS.md` |
+| `diag/` | Diagnósticos e baselines de desempenho (`perf_roteiro/baseline_20261210_042135.md`) | `baseline_<timestamp>` |
+| `livro/` | `Engine_Book.docx` e fontes em `em_andamento/` (`bk*_out.md`, `bk_facts.md`, `mkbook.py`) | `bkNN_out.md` |
 | `imagens/` | Capturas de tela | `minusculas_com_underscore.png` |
 
-Regra: nomes em maiúsculas com `_`, sem hífen e sem acento. Um documento fica em uma pasta só. Lacunas na numeração: 05 e 63 estão em `arquivo/`; o 31 não existe.
+## Planos Mestres Ativos (`planos/`)
 
-## Planos (`planos/`)
+| Ordem | Documento | Prioridade | Escopo |
+|---|---|---|---|
+| `00` | [`00_MASTER_INDICE_E_ROADMAP.md`](planos/00_MASTER_INDICE_E_ROADMAP.md) | Governança | Índice mestre, dependências entre frentes, portões de avanço e mapeamento dos planos históricos consolidados |
+| `01` | [`01_AUDITORIA_ENGENHARIA_E_REFATORACAO_EDITOR.md`](planos/01_AUDITORIA_ENGENHARIA_E_REFATORACAO_EDITOR.md) | **#1 — Fundação** | Auditoria de engenharia, modularidade e split de headers/TUs `.cpp`, Command Undo/Redo delta, resource handles e migração de schema, contratos de erro/`Result`, logging estruturado e telemetria |
+| `02` | [`02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md`](planos/02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md) | **#2 — Iluminação & GI** | Probe GI / DDGI em 3 fases: correção de popping em câmera, `wallMask` e vazamentos, DDGI compute 100% GPU + dual-cascade toroidal e controles expandidos em Settings |
+| `03` | [`03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md`](planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) | **#3 — GPU & Shaders** | Reparo de shaders (incl. OpenGL `SPIRV_Cross_Combined*` + avisos FXC), `RenderGraph` declarativo + split de `gpu_renderer.hpp`, ativação ponta a ponta de GPU DDGI / Froxel Fog / ReSTIR / ShadowAtlas e backlog GPU/Bistro/FSR |
+| `04` | [`04_PLANO_ECS_FISICA_E_ESCALA.md`](planos/04_PLANO_ECS_FISICA_E_ESCALA.md) | **#4 — ECS & Física** | Escala para 100k–1M entidades (`World`, `em_sync`, streaming), solver/broadphase/sleep por ilha no Newtoon, partículas ECS GPU no editor e runtime de IA |
+| `05` | [`05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md`](planos/05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md) | **#5 — Ferramentas & Futuro** | Mesh Editor (PolyMesh/UV), Sprite Editor/2D/Pong, Shader Graph + `.tmat`, Level Maker, animação esqueletal, áudio/scripting/navegação e backlog de IA local |
 
-| Número | Documento | Status |
-|--------|-----------|--------|
-| 00 | [`00_CHECKLIST.md`](planos/00_CHECKLIST.md): Checklist mestre (estado de cada item) | vivo |
-| 00 | [`00_PENDENCIAS_1_0.md`](planos/00_PENDENCIAS_1_0.md): Pendências da 1.0.0 | vivo; contagens vêm do 62 |
-| 00 | [`00_ROADMAP.md`](planos/00_ROADMAP.md): Roteiro consolidado | vivo; cabeçalho de 12-03 |
-| 01 | [`01_FALHAS_E_AVISOS_ENGINE.md`](planos/01_FALHAS_E_AVISOS_ENGINE.md): Falhas e avisos da engine | parcial |
-| 02 | [`02_RENDER_DRAW_CALLS.md`](planos/02_RENDER_DRAW_CALLS.md): Draw calls e pipeline de render | parcial |
-| 03 | [`03_DESEMPENHO_EDITOR.md`](planos/03_DESEMPENHO_EDITOR.md): Desempenho do editor (0.7.7) | parcial |
-| 04 | [`04_PENDENCIAS_EDITOR.md`](planos/04_PENDENCIAS_EDITOR.md): Pendências do editor | parcial |
-| 06 | [`06_SPRITEUI.md`](planos/06_SPRITEUI.md): SpriteUi: plano | desatualizado (cita ImGui como fallback) |
-| 07 | [`07_UI_DE_JOGO.md`](planos/07_UI_DE_JOGO.md): UI de jogo | feito (descritivo) |
-| 09 | [`09_TEXTURAS_E_MATERIAIS.md`](planos/09_TEXTURAS_E_MATERIAIS.md): Texturas e materiais (v0.6) | desatualizado; citado por strings de idioma, por isso não arquivado |
-| 10 | [`10_FISICA.md`](planos/10_FISICA.md): Física (Newtoon integrada) | feito (descritivo) |
-| 11 | [`11_USABILIDADE_SPRITEUI.md`](planos/11_USABILIDADE_SPRITEUI.md): Usabilidade do SpriteUI | parcial |
-| 12 | [`12_OTIMIZACAO_FISICA_ECS.md`](planos/12_OTIMIZACAO_FISICA_ECS.md): Otimização de física e ECS | parcial; sobreposto por 19, 42, 50, 51 |
-| 13 | [`13_FUNCIONALIDADES_FUTURAS.md`](planos/13_FUNCIONALIDADES_FUTURAS.md): Funcionalidades futuras | backlog |
-| 14 | [`14_LIMPEZA_DO_REPOSITORIO.md`](planos/14_LIMPEZA_DO_REPOSITORIO.md): Limpeza do repositório | parcial; duplica o 60 |
-| 15 | [`15_RECURSOS_DE_REFERENCIA_E_LEVEL_MAKER.md`](planos/15_RECURSOS_DE_REFERENCIA_E_LEVEL_MAKER.md): Recursos de referência e Level maker | pendente |
-| 16 | [`16_ANALISE_USABILIDADE.md`](planos/16_ANALISE_USABILIDADE.md): Usabilidade das janelas | parcial |
-| 18 | [`18_REVISAO_SETTINGS.md`](planos/18_REVISAO_SETTINGS.md): Revisão da janela Settings | parcial |
-| 19 | [`19_ESCALA_ECS.md`](planos/19_ESCALA_ECS.md): Escala do ECS até 1 milhão | parcial |
-| 20 | [`20_COLISAO_CASCO_LOD.md`](planos/20_COLISAO_CASCO_LOD.md): Casco convexo e LOD de colisão | feito |
-| 22 | [`22_RAYCAST_CILINDRO.md`](planos/22_RAYCAST_CILINDRO.md): Cilindro e raycast único | feito |
-| 26 | [`26_FISICA_GPU_PROTOTIPO.md`](planos/26_FISICA_GPU_PROTOTIPO.md): Protótipo de física na GPU | protótipo |
-| 27 | [`27_FISICA_HIBRIDA.md`](planos/27_FISICA_HIBRIDA.md): Física híbrida GPU/CPU | parcial |
-| 28 | [`28_PARTICULAS_BIBLIOTECA_V2.md`](planos/28_PARTICULAS_BIBLIOTECA_V2.md): Partículas: biblioteca v2 | feito |
-| 29 | [`29_ITEM3_VERSAO_API.md`](planos/29_ITEM3_VERSAO_API.md): Versão por API (assinatura de sombra) | feito |
-| 30 | [`30_PARTICULAS_EDITOR.md`](planos/30_PARTICULAS_EDITOR.md): Partículas v2 no editor | feito |
-| 32 | [`32_INVENTARIO_CPU_GPU.md`](planos/32_INVENTARIO_CPU_GPU.md): Inventário CPU para GPU | parcial |
-| 33 | [`33_TEMPO_GPU.md`](planos/33_TEMPO_GPU.md): Tempo de GPU por passe | feito (Vulkan e D3D12) |
-| 34 | [`34_OCLUSAO_GPU.md`](planos/34_OCLUSAO_GPU.md): Oclusão por GPU (HiZ) | código pronto, sem medição |
-| 35 | [`35_PLANO_V09.md`](planos/35_PLANO_V09.md): Plano da versão 0.9 | antigo; citado por README e CHANGELOG |
-| 36 | [`36_MIGRACAO_PARTICULAS.md`](planos/36_MIGRACAO_PARTICULAS.md): Migração do sistema antigo de partículas | feito; citado pelo código |
-| 37 | [`37_FSR_DX12_E_FRAMEGEN.md`](planos/37_FSR_DX12_E_FRAMEGEN.md): FSR no DX12 e frame generation | pesquisa |
-| 38 | [`38_PIPELINE_GRAFICA.md`](planos/38_PIPELINE_GRAFICA.md): Pipeline gráfica fora da CPU | feito em grande parte |
-| 39 | [`39_SPRITEUI_E_SPRITE_RENDERER.md`](planos/39_SPRITEUI_E_SPRITE_RENDERER.md): SpriteUI e SpriteRenderer | parcial |
-| 40 | [`40_ENTITY_MANAGER.md`](planos/40_ENTITY_MANAGER.md): Entity Manager rumo a 1M | parcial |
-| 41 | [`41_TAREFAS_PEQUENAS.md`](planos/41_TAREFAS_PEQUENAS.md): Tarefas pequenas | feito (rodada) |
-| 42 | [`42_PLANO_1M_OBJETOS.md`](planos/42_PLANO_1M_OBJETOS.md): Plano de 1 milhão de objetos | parcial |
-| 44 | [`44_LISTA_PROBLEMAS_REFATORACAO.md`](planos/44_LISTA_PROBLEMAS_REFATORACAO.md): Problemas para refatorar | parcial |
-| 45 | [`45_PESQUISA_FERRAMENTAS_E_UI.md`](planos/45_PESQUISA_FERRAMENTAS_E_UI.md): Pesquisa de ferramentas e UI | pesquisa |
-| 46 | [`46_OTIMIZACAO_SPRITEUI.md`](planos/46_OTIMIZACAO_SPRITEUI.md): Otimização da SpriteUI | proposta |
-| 48 | [`48_SSR_HIBRIDO_PLANO.md`](planos/48_SSR_HIBRIDO_PLANO.md): SSR híbrido | parcial |
-| 49 | [`49_FLUXO_CRIACAO_PONG.md`](planos/49_FLUXO_CRIACAO_PONG.md): Fluxo de criação do Pong | pendente |
-| 50 | [`50_ESTUDO_OTIMIZACAO_FISICA.md`](planos/50_ESTUDO_OTIMIZACAO_FISICA.md): Estudo de otimização da física | parcial |
-| 51 | [`51_DESIGN_FAIXA_LENTA_FISICA.md`](planos/51_DESIGN_FAIXA_LENTA_FISICA.md): Faixa lenta e sono da física | A e B feitos, C pendente |
-| 52 | [`52_REFINAMENTO_ARQUITETURA.md`](planos/52_REFINAMENTO_ARQUITETURA.md): Refinamento de arquitetura | feito |
-| 53 | [`53_PLANO_FERRAMENTAS_MESH_E_SPRITE_EDITOR.md`](planos/53_PLANO_FERRAMENTAS_MESH_E_SPRITE_EDITOR.md): Mesh Editor e Sprite Editor | parcial |
-| 54 | [`54_REFLEXOS_E_RAYTRACING.md`](planos/54_REFLEXOS_E_RAYTRACING.md): Reflexos e ray tracing | parcial |
-| 55 | [`55_PARTICULAS_ECS.md`](planos/55_PARTICULAS_ECS.md): Partículas ECS | fases 1 e 2 feitas |
-| 56 | [`56_RAYTRACING_POS_EFEITOS_E_GIZMOS.md`](planos/56_RAYTRACING_POS_EFEITOS_E_GIZMOS.md): RT nativo, pós-efeitos e gizmos | parcialmente executado |
-| 57 | [`57_VISTORIA_ARQUITETURA.md`](planos/57_VISTORIA_ARQUITETURA.md): Vistoria de arquitetura (inglês) | leitura |
-| 58 | [`58_PEDIDOS_NOVOS_RECURSOS.md`](planos/58_PEDIDOS_NOVOS_RECURSOS.md): Pedidos novos | parcial |
-| 59 | [`59_MELHORIAS_LIGHT_PRISM.md`](planos/59_MELHORIAS_LIGHT_PRISM.md): Melhorias da Light Prism | proposta |
-| 60 | [`60_ORGANIZACAO_E_LIMPEZA.md`](planos/60_ORGANIZACAO_E_LIMPEZA.md): Organização e limpeza de docs | parcial |
-| 61 | [`61_CONSOLE_INTERATIVO.md`](planos/61_CONSOLE_INTERATIVO.md): Console interativo | etapas A a C feitas, D pendente |
-| 62 | [`62_FILA_DE_TRABALHO.md`](planos/62_FILA_DE_TRABALHO.md): Fila de trabalho (Q-xxx) | vivo; fonte de verdade das contagens |
-| 64 | [`64_ARQUITETURA_FPS.md`](planos/64_ARQUITETURA_FPS.md): Arquitetura do quadro e FPS | parcial |
-| 65 | [`65_FRAME_PACING.md`](planos/65_FRAME_PACING.md): Frame pacing | pesquisa |
-| 66 | [`66_LUZ_VOLUMETRICA.md`](planos/66_LUZ_VOLUMETRICA.md): Luz volumétrica | feito e medido |
-| 67 | [`67_ESTUDO_SOLIS.md`](planos/67_ESTUDO_SOLIS.md): Estudo do Solis | estudo |
-| 68 | [`68_GI_SONDAS_E_GTAO.md`](planos/68_GI_SONDAS_E_GTAO.md): GI por sondas e GTAO | feito |
-| 69 | [`69_RETOMADA_2026-12-07.md`](planos/69_RETOMADA_2026-12-07.md): Retomada de 12-07 | vigente até o 73 |
-| 70 | [`70_SSAO_REFLEXOS_LUZ_SOMBRA.md`](planos/70_SSAO_REFLEXOS_LUZ_SOMBRA.md): Reflexos DXR, SSAO e poeira | feito |
-| 71 | [`71_FILTRO_E_MIPMAPS.md`](planos/71_FILTRO_E_MIPMAPS.md): Filtro e mipmaps (Q-171) | feito |
-| 72 | [`72_REESTRUTURACAO_GPU_PARA_CENA.md`](planos/72_REESTRUTURACAO_GPU_PARA_CENA.md): Reestruturação GPU para Cena | proposta, sem Q-id |
-| 73 | [`73_REVISAO_ARQUITETURA_2026-12-09.md`](planos/73_REVISAO_ARQUITETURA_2026-12-09.md): Revisão de arquitetura e próximas etapas | vigente |
-| SHADERS | [`SHADERS_E_MATERIAIS.md`](planos/SHADERS_E_MATERIAIS.md): Shaders e live editor | plano |
-| SPRITEUI | [`SPRITEUI_NA.md`](planos/SPRITEUI_NA.md): Auditoria da SpriteUI | diagnóstico não validado |
-| motion | [`motion_vectors.md`](planos/motion_vectors.md): Vetores de movimento | passos 1 a 5 feitos |
-| novas | [`novas_tecnicas.md`](planos/novas_tecnicas.md): Novas técnicas (Abyssal Garden) | backlog |
-| settings | [`settings_reorganizacao.md`](planos/settings_reorganizacao.md): Inventário da Settings | aplicado em 12-06 |
+## Documentos Finalizados (`finalizados/`)
 
-## Planos arquivados (`planos/arquivo/`)
-
-| Documento | Motivo |
-|---|---|
-| [`08_PARTICULAS.md`](planos/arquivo/08_PARTICULAS.md) | partículas antigas (cita ParticleComp removido) |
-| [`17_SISTEMA_DE_PARTICULAS.md`](planos/arquivo/17_SISTEMA_DE_PARTICULAS.md) | planejamento de partículas, superado por 28, 30, 36 e 55 |
-| [`21_REVISAO_OPUS_ECS.md`](planos/arquivo/21_REVISAO_OPUS_ECS.md) | revisões Opus do ECS (21, 23, 24, 25), históricas |
-| [`23_REVISAO_OPUS_ECS_2.md`](planos/arquivo/23_REVISAO_OPUS_ECS_2.md) | idem |
-| [`24_REVISAO_OPUS_ECS_3.md`](planos/arquivo/24_REVISAO_OPUS_ECS_3.md) | idem |
-| [`25_REVISAO_OPUS_ECS_4.md`](planos/arquivo/25_REVISAO_OPUS_ECS_4.md) | idem |
-| [`43_PEDIDO_FORMALIZADO.md`](planos/arquivo/43_PEDIDO_FORMALIZADO.md) | superado pelo 62 |
-| [`47_BACKLOG_CONSOLIDADO.md`](planos/arquivo/47_BACKLOG_CONSOLIDADO.md) | superado pelo 62 |
-| [`56_DOCUMENTO_EXECUCAO_PENDENCIAS.md`](planos/arquivo/56_DOCUMENTO_EXECUCAO_PENDENCIAS.md) | superado pelo 62 |
-| [`63_RETOMADA_2026-12-06.md`](planos/arquivo/63_RETOMADA_2026-12-06.md) | histórico, superado pelo 69 |
-| [`66_ANEXO_GEMINI.md`](planos/arquivo/66_ANEXO_GEMINI.md) | resposta bruta do Gemini, com erros conhecidos |
-| [`00_ROADMAP_EXECUCAO.md`](planos/arquivo/00_ROADMAP_EXECUCAO.md) | antigo |
-| [`05_REMOVER_IMGUI.md`](planos/arquivo/05_REMOVER_IMGUI.md) | processo concluído |
-| [`06_REMOCAO_IMGUI_CONCLUIDA.md`](planos/arquivo/06_REMOCAO_IMGUI_CONCLUIDA.md) | ImGui removido |
-
-Não arquivados de propósito: 06, 09, 11, 12, 14, 35 e 36 (ainda têm itens abertos ou são citados pelo código, README ou textos de idioma); 56_RAYTRACING e 66_LUZ_VOLUMETRICA são os dois ativos dos números repetidos (os outros 56 e 66 foram arquivados).
+- [`finalizados/README.md`](finalizados/README.md): índice completo dos **34 documentos concluídos**, reunindo os 14 registros anteriores (incl. `20`, `30`, `33`, `36`, `51`, `66`, `68`–`71`, `85`, `86`, `88`, `settings_reorganizacao`) e os 20 documentos executados movidos de `planos/` (`06`, `07`, `09`, `10`, `22`, `26`–`29`, `34`, `35`, `48`, `54`, `55`, `61`, `80`, `81`, `84`, `87`, `SPRITEUI_NA`).
 
 ## Estudos (decisões abertas)
 
@@ -117,33 +35,28 @@ Estes documentos não são etapas. Servem para decidir se e quando algo entra no
 
 | Documento | Decisão a tomar |
 |-----------|-----------------|
-| `estudos/AUDITORIA_SHADERS.md` | Corrigir divergências GLSL/HLSL e o limite de buffers do Vulkan. Antes da etapa 02. |
-| `estudos/MATRIZ_APIS_SHADER.md` | Quais APIs gráficas validar. Antes da etapa 02. |
-| `estudos/AUDITORIA_DESEMPENHO.md` | Achados de desempenho do núcleo. Base do plano 03. |
-| `estudos/ESCALONAMENTO_RENDER.md` | Escala e antisserrilhado por software. Base para `AMD_FSR.md`. |
-| `estudos/AMD_FSR.md` | Entrar ou não com FSR. |
-| `estudos/NVIDIA_NTC.md` | Viabilidade de compressão neural de textura. Depende de 09. |
-| `estudos/DIRECTX12_DXR.md` | Ray tracing em DX12. |
-| `estudos/SEGURANCA_ARQUIVOS.md` | Revisão de segurança de arquivos (v0.4). Revisar antes de liberar mods. |
-| `estudos/JS_VS_CPP.md` e `estudos/RUNTIME_CODIGO.md` | Runtime de script. Decidir antes de mexer no ToolObject. |
-| `estudos/BIBLIOTECAS_TERCEIROS.md` | Bibliotecas candidatas, nenhuma incluída ainda. |
-| `estudos/PESO_REPOSITORIO.md` | Peso do repositório e o que pode sair do histórico. |
-| `estudos/REVISAO_ILUMINACAO.md` e `estudos/LIGHT_PRISM.md` | Estado da iluminação. Referência para o plano 02. |
-| `estudos/DESIGN_JANELAS.md` | Referência visual das janelas do editor (cores estimadas, não medidas). |
+| [`estudos/AUDITORIA_SHADERS.md`](estudos/AUDITORIA_SHADERS.md) | Divergências GLSL/HLSL e limite de buffers do Vulkan (referência para o Plano 03) |
+| [`estudos/MATRIZ_APIS_SHADER.md`](estudos/MATRIZ_APIS_SHADER.md) | Quais APIs gráficas validar e matriz de shaders (referência para o Plano 03) |
+| [`estudos/AUDITORIA_DESEMPENHO.md`](estudos/AUDITORIA_DESEMPENHO.md) | Achados de desempenho do núcleo (base histórica para os Planos 01 e 03) |
+| [`estudos/ESCALONAMENTO_RENDER.md`](estudos/ESCALONAMENTO_RENDER.md) | Escala e antisserrilhado por software (base para `AMD_FSR.md`) |
+| [`estudos/AMD_FSR.md`](estudos/AMD_FSR.md) | Integração e custo/benefício de FSR (`UPSCALERS_FSR4_DLSS_XESS.md`, `UPSCALING_FSR_XESS.md`) |
+| [`estudos/NVIDIA_NTC.md`](estudos/NVIDIA_NTC.md) | Viabilidade de compressão neural de textura (`ntbc` e evolução de materiais) |
+| [`estudos/DIRECTX12_DXR.md`](estudos/DIRECTX12_DXR.md) | Ray tracing em DirectX 12 (`RAYTRACING.md`) |
+| [`estudos/SEGURANCA_ARQUIVOS.md`](estudos/SEGURANCA_ARQUIVOS.md) | Revisão de segurança de arquivos (v0.4), revisar antes de liberar mods |
+| [`estudos/JS_VS_CPP.md`](estudos/JS_VS_CPP.md) e [`estudos/RUNTIME_CODIGO.md`](estudos/RUNTIME_CODIGO.md) | Histórico e decisões do runtime de script (C++ nativo adotado) |
+| [`estudos/BIBLIOTECAS_TERCEIROS.md`](estudos/BIBLIOTECAS_TERCEIROS.md) | Bibliotecas candidatas |
+| [`estudos/PESO_REPOSITORIO.md`](estudos/PESO_REPOSITORIO.md) | Peso do repositório e limpeza |
+| [`estudos/REVISAO_ILUMINACAO.md`](estudos/REVISAO_ILUMINACAO.md) e [`estudos/LIGHT_PRISM.md`](estudos/LIGHT_PRISM.md) | Estado e arquitetura da iluminação (referência para o Plano 02) |
+| [`estudos/DESIGN_JANELAS.md`](estudos/DESIGN_JANELAS.md) | Referência visual das janelas do editor |
 
-## Referência (não tem prioridade)
+## Referência e Diagnósticos
 
-- `referencia/COMPILAR.md`: como compilar.
-- `referencia/CHANGELOG.md`: histórico de versões.
-- `referencia/ECS.md`: API do ECS.
-- `referencia/ERROS_SCRIPT.md`: códigos de erro de script.
-- `referencia/IDIOMAS_E_TEMAS.md`: idiomas e temas do editor.
-- `referencia/LEIA_ME_PROJETO_FINAL.txt`: copiado para a pasta final pelo CMake.
-
-## Referências quebradas (arquivos citados que não existem)
-
-Já existiam antes desta reorganização. Decidir se o documento volta, se a citação sai ou se aponta para outro arquivo:
-
-- `docs/RENDER_PERF.md` (citado em `assets/lang/*.json`, `apps/editor/extra_ui.hpp`)
-- `docs/SHADOWS.md`, `docs/CLUSTERS.md`, `docs/IBL.md`, `docs/diagnostics.md`
-- `docs/ALPHA.md`, `docs/BETA.md`, `docs/BUILD_TIME.md`, `docs/ESTADO_ATUAL.md`, `docs/IMPLEMENTATION_STATUS.md`, `docs/NEXT_STEPS.md` (citados no `ROADMAP` antigo)
+- [`referencia/COMPILAR.md`](referencia/COMPILAR.md): como compilar ([`HOW_TO_BUILD_EN.txt`](referencia/HOW_TO_BUILD_EN.txt) em inglês).
+- [`referencia/CHANGELOG.md`](referencia/CHANGELOG.md): histórico de versões e entregas.
+- [`referencia/ECS.md`](referencia/ECS.md): API do ECS.
+- [`referencia/ERROS_SCRIPT.md`](referencia/ERROS_SCRIPT.md): códigos de erro de script.
+- [`referencia/IDIOMAS_E_TEMAS.md`](referencia/IDIOMAS_E_TEMAS.md): idiomas e temas do editor.
+- [`referencia/CANVAS_EVENTOS.md`](referencia/CANVAS_EVENTOS.md): eventos de UI de jogo (`UiCanvas`).
+- [`referencia/LEIA_ME_PROJETO_FINAL.txt`](referencia/LEIA_ME_PROJETO_FINAL.txt): copiado para a pasta final pelo CMake.
+- [`NARRATIVE_30_FLUXOS.md`](NARRATIVE_30_FLUXOS.md) e [`SETTINGS_INVENTARIO.md`](SETTINGS_INVENTARIO.md): fluxos de narrativa e inventário de configurações.
+- [`diag/perf_roteiro/baseline_20261210_042135.md`](diag/perf_roteiro/baseline_20261210_042135.md): baseline preservado do roteiro de desempenho.

@@ -26,7 +26,8 @@ struct Ctx {
   RenderSettings* rs = nullptr;
   bool* skybox = nullptr;        // SceneInfo::sky.enabled
   bool* sss = nullptr;           // Editor::sssCurve.enabled
-  int* fpsMode = nullptr;        // 0 VSync, 1 = 30, 2 = 60, 3 = 120, 4 = sem limite
+  int* fpsMode = nullptr;        // 1 = 30, 2 = 60, 3 = 120, 4 = sem limite
+  bool* vsync = nullptr;         // Editor::vsync (isolado do limite de FPS)
   float* renderScale = nullptr;
   bool* renderScaleSet = nullptr;
 };
@@ -189,27 +190,36 @@ inline std::vector<Feature> build() {
         if (c.renderScaleSet) *c.renderScaleSet = true;
         return {};
       });
-  add("vsync", "VSync (off = sem limite de FPS)", "on", "off",
-      [](const Ctx& c) { return c.fpsMode ? std::string(onOff(*c.fpsMode == 0)) : std::string("n/a"); },
+  add("vsync", "VSync (independente do limite de FPS)", "on", "off",
+      [](const Ctx& c) { return c.vsync ? std::string(onOff(*c.vsync)) : std::string("n/a"); },
       [](Ctx& c, std::string_view v) -> std::string {
         bool b = false;
-        if (!c.fpsMode) return "vsync: indisponivel";
+        if (!c.vsync) return "vsync: indisponivel";
         if (!parseBool(v, b)) return "vsync: esperado on/off (ou true/false, 1/0)";
-        *c.fpsMode = b ? 0 : 4;
+        *c.vsync = b;
         return {};
       });
-  add("fpsLimit", "limite de FPS: vsync, 30, 60, 120 ou unlimited", "", "",
+  add("fpsLimit", "limite de FPS: 30, 60, 120 ou unlimited (independente do VSync)", "", "",
       [](const Ctx& c) {
-        static const char* const k[] = {"vsync", "30", "60", "120", "unlimited"};
-        return c.fpsMode && *c.fpsMode >= 0 && *c.fpsMode <= 4 ? std::string(k[*c.fpsMode]) : std::string("n/a");
+        if (!c.fpsMode || *c.fpsMode < 0 || *c.fpsMode > 4) return std::string("n/a");
+        if (*c.fpsMode == 1) return std::string("30");
+        if (*c.fpsMode == 2) return std::string("60");
+        if (*c.fpsMode == 3) return std::string("120");
+        return std::string("unlimited");
       },
       [](Ctx& c, std::string_view v) -> std::string {
-        static const char* const k[] = {"vsync", "30", "60", "120", "unlimited"};
         if (!c.fpsMode) return "fpsLimit: indisponivel";
         const std::string l = console_settings::lower(v);
-        for (int i = 0; i < 5; ++i)
-          if (l == k[i]) { *c.fpsMode = i; return {}; }
-        return "fpsLimit: esperado vsync/30/60/120/unlimited";
+        if (l == "unlimited") { *c.fpsMode = 4; return {}; }
+        if (l == "30") { *c.fpsMode = 1; return {}; }
+        if (l == "60") { *c.fpsMode = 2; return {}; }
+        if (l == "120") { *c.fpsMode = 3; return {}; }
+        if (l == "vsync") {
+          *c.fpsMode = 4;
+          if (c.vsync) *c.vsync = true;
+          return {};
+        }
+        return "fpsLimit: esperado 30/60/120/unlimited";
       });
   sv("textureFilter", "textureFilter", "filtro de texturas: nearest, bilinear, trilinear, aniso2..aniso16", "", "");
   extraBool("fog", "Height Fog + Aerial Perspective", [](const Ctx& c) { return c.rs ? &c.rs->aerialFog.enabled : nullptr; });

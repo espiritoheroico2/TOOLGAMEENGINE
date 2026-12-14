@@ -2,8 +2,11 @@
 #pragma once
 #include "tool/core/types.hpp"
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdio>
 #include <functional>
 #include <mutex>
@@ -27,6 +30,75 @@ inline const char* toString(LogLevel l) {
   case LogLevel::Error: return "ERROR";
   }
   return "?";
+}
+
+// Subsistema emissor do registro estruturado.
+enum class LogSubsystem : u8 { Core, Scene, Assets, Rhi, Render, Physics, Audio, Script, Editor, Ui };
+
+// Nome legivel do subsistema (ex.: "Render").
+inline const char* logSubsystemName(LogSubsystem s) {
+  switch (s) {
+  case LogSubsystem::Core: return "Core";
+  case LogSubsystem::Scene: return "Scene";
+  case LogSubsystem::Assets: return "Assets";
+  case LogSubsystem::Rhi: return "Rhi";
+  case LogSubsystem::Render: return "Render";
+  case LogSubsystem::Physics: return "Physics";
+  case LogSubsystem::Audio: return "Audio";
+  case LogSubsystem::Script: return "Script";
+  case LogSubsystem::Editor: return "Editor";
+  case LogSubsystem::Ui: return "Ui";
+  }
+  return "?";
+}
+
+// Limite da fila assincrona: evita crescimento sem teto de RAM sob rajadas de log sem bloquear a thread chamadora.
+inline constexpr std::size_t kMaxPendingLogs = 4096;
+
+// Q-249: remove prefixos pessoais de caminho (C:\Users\<nome>\..., /home/<nome>/..., /Users/<nome>/...) ao exportar diagnosticos.
+inline std::string sanitizeLogPath(std::string_view text) {
+  auto isAlpha = [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };
+  auto toLow = [](char c) -> char { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : c; };
+  auto eqI = [&](std::string_view a, std::string_view b) {
+    if (a.size() != b.size()) return false;
+    for (std::size_t k = 0; k < a.size(); ++k) if (toLow(a[k]) != toLow(b[k])) return false;
+    return true;
+  };
+  auto isNameEnd = [](char c) {
+    return c == '/' || c == '\\' || c == ' ' || c == '\t' || c == '\r' || c == '\n' ||
+           c == '"' || c == '\'' || c == ',' || c == ';' || c == ')' || c == ']' || c == '>';
+  };
+  std::string out;
+  out.reserve(text.size());
+  for (std::size_t i = 0; i < text.size();) {
+    std::size_t prefixLen = 0;
+    // Windows: <drive>:\Users\<name> ou <drive>:/Users/<name>
+    if (i + 9 <= text.size() && isAlpha(text[i]) && text[i + 1] == ':' &&
+        (text[i + 2] == '\\' || text[i + 2] == '/') &&
+        eqI(text.substr(i + 3, 5), "users") &&
+        (text[i + 8] == '\\' || text[i + 8] == '/')) {
+      prefixLen = 9;
+    } else if (text[i] == '/') {
+      const bool boundary = (i == 0) ||
+                            (!std::isalnum(static_cast<unsigned char>(text[i - 1])) && text[i - 1] != '_' && text[i - 1] != '/') ||
+                            (i >= 2 && text[i - 1] == '/' && text[i - 2] == '/');
+      if (boundary) {
+        if (i + 6 <= text.size() && text.substr(i, 6) == "/home/") prefixLen = 6;
+        else if (i + 7 <= text.size() && text.substr(i, 7) == "/Users/") prefixLen = 7;
+      }
+    }
+    if (prefixLen > 0) {
+      std::size_t j = i + prefixLen;
+      while (j < text.size() && !isNameEnd(text[j])) ++j;
+      if (j > i + prefixLen) {
+        out.append("<user>");
+        i = j;
+        continue;
+      }
+    }
+    out.push_back(text[i++]);
+  }
+  return out;
 }
 
 // Logger global (singleton). Sem sink definido, imprime em stdout (Trace/Info) ou stderr (Warn/Error).
@@ -60,6 +132,8 @@ public:
     if (async_) return;
     stop_ = false;
     async_ = true;
+    dropped_.store(0, std::memory_order_relaxed);
+    queue_.reserve(std::min<std::size_t>(kMaxPendingLogs, 256));
     worker_ = std::thread([this] { run(); });
   }
   // Entrega tudo o que falta e volta ao modo sincrono. Chamar ao sair e em erro fatal.
@@ -92,6 +166,10 @@ public:
     {
       std::lock_guard lk(qmu_);
       if (async_ && !stop_) {
+        if (queue_.size() >= kMaxPendingLogs) {
+          dropped_.fetch_add(1, std::memory_order_relaxed);
+          return;
+        }
         queue_.emplace_back(l, std::string(msg));
         cv_.notify_one();
         return;
@@ -99,6 +177,9 @@ public:
     }
     deliver(l, msg);
   }
+
+  // Quantidade de mensagens descartadas por saturacao da fila assincrona (kMaxPendingLogs).
+  std::size_t droppedLogCount() const { return dropped_.load(std::memory_order_relaxed); }
 
   ~Logger() { stopAsync(); }
 
@@ -132,6 +213,7 @@ private:
   std::condition_variable cv_;
   std::vector<Item> queue_;
   std::thread worker_;
+  std::atomic<std::size_t> dropped_{0};
   bool async_ = false, stop_ = false;
 };
 
@@ -141,5 +223,22 @@ inline void logInfo(std::string_view m) { Logger::get().log(LogLevel::Info, m); 
 inline void logWarn(std::string_view m) { Logger::get().log(LogLevel::Warn, m); }
 // Atalho para log de nivel Error.
 inline void logError(std::string_view m) { Logger::get().log(LogLevel::Error, m); }
+// Quantidade de logs descartados pela fila assincrona saturada.
+inline std::size_t droppedLogCount() { return Logger::get().droppedLogCount(); }
+// Log estruturado com codigo e subsistema: "[code][Subsystem] msg".
+inline void logStructured(LogSubsystem sub, LogLevel lvl, std::string_view code, std::string_view msg) {
+  std::string formatted;
+  formatted.reserve(code.size() + 24 + msg.size());
+  if (!code.empty()) {
+    formatted.push_back('[');
+    formatted.append(code);
+    formatted.push_back(']');
+  }
+  formatted.push_back('[');
+  formatted.append(logSubsystemName(sub));
+  formatted.append("] ");
+  formatted.append(msg);
+  Logger::get().log(lvl, formatted);
+}
 
 } // namespace tool

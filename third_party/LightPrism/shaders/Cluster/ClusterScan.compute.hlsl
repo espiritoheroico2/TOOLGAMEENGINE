@@ -14,16 +14,37 @@ RWStructuredBuffer<uint> Stats         : register(u2);
 
 groupshared uint gsScan[LP_SCAN_SUMS_THREADS];
 
-// Hillis-Steele inclusivo. Todas as threads do grupo DEVEM chamar (usa barreiras). n = threads do grupo.
-uint BlockInclusiveScan(uint t, uint v, uint n) {
+// Blelloch work-efficient exclusivo (up-sweep + zero na raiz + down-sweep).
+// Todas as threads do grupo DEVEM chamar (usa barreiras uniformes). n = threads do grupo (potencia de 2).
+uint BlockExclusiveScan(uint t, uint v, uint n) {
     gsScan[t] = v;
-    GroupMemoryBarrierWithGroupSync();
-    for (uint offset = 1; offset < n; offset <<= 1) {
-        uint add = (t >= offset) ? gsScan[t - offset] : 0u;
+
+    // Up-sweep (reducao)
+    for (uint stride = 1u; stride < n; stride <<= 1) {
         GroupMemoryBarrierWithGroupSync();
-        gsScan[t] += add;
-        GroupMemoryBarrierWithGroupSync();
+        uint idx = (t + 1u) * (stride << 1) - 1u;
+        if (idx < n) {
+            gsScan[idx] += gsScan[idx - stride];
+        }
     }
+
+    // Zera a raiz (na ultima iteracao do up-sweep apenas t == 0 escreveu gsScan[n - 1])
+    if (t == 0u) {
+        gsScan[n - 1u] = 0u;
+    }
+
+    // Down-sweep
+    for (uint stride = n >> 1; stride > 0u; stride >>= 1) {
+        GroupMemoryBarrierWithGroupSync();
+        uint idx = (t + 1u) * (stride << 1) - 1u;
+        if (idx < n) {
+            uint left = gsScan[idx - stride];
+            gsScan[idx - stride] = gsScan[idx];
+            gsScan[idx] += left;
+        }
+    }
+
+    GroupMemoryBarrierWithGroupSync();
     return gsScan[t];
 }
 
@@ -33,10 +54,10 @@ void ScanLocal(uint3 id : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID, ui
     uint i = id.x;
     uint v = (i < n) ? ClusterCounts[i] : 0u;
 
-    uint inclusive = BlockInclusiveScan(gtid.x, v, LP_SCAN_GROUP);
+    uint exclusive = BlockExclusiveScan(gtid.x, v, LP_SCAN_GROUP);
 
-    if (i < n) ClusterCounts[i] = inclusive - v;                 // exclusivo local
-    if (gtid.x == LP_SCAN_GROUP - 1) GroupSums[gid.x] = inclusive; // soma do grupo
+    if (i < n) ClusterCounts[i] = exclusive;                             // exclusivo local
+    if (gtid.x == LP_SCAN_GROUP - 1) GroupSums[gid.x] = exclusive + v;   // soma do grupo
 }
 
 [numthreads(LP_SCAN_SUMS_THREADS, 1, 1)]
@@ -50,13 +71,13 @@ void ScanGroupSums(uint3 gtid : SV_GroupThreadID) {
     uint sum = 0;
     for (uint g = b; g < e; ++g) sum += GroupSums[g];
 
-    uint inclusive = BlockInclusiveScan(t, sum, LP_SCAN_SUMS_THREADS);
+    uint exclusive = BlockExclusiveScan(t, sum, LP_SCAN_SUMS_THREADS);
 
-    uint run = inclusive - sum;
+    uint run = exclusive;
     for (uint h = b; h < e; ++h) {
         uint v = GroupSums[h];
         GroupSums[h] = run;
         run += v;
     }
-    if (t == LP_SCAN_SUMS_THREADS - 1) Stats[0] = inclusive;
+    if (t == LP_SCAN_SUMS_THREADS - 1) Stats[0] = exclusive + sum;
 }

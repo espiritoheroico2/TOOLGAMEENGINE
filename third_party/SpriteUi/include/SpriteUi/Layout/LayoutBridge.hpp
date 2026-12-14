@@ -1,13 +1,17 @@
 #pragma once
 
+#include "SpriteUi/Core/DirtyFlags.hpp"
 #include "SpriteUi/Core/Handle.hpp"
 #include "SpriteUi/Core/Transform2D.hpp"
 #include "SpriteUi/Input/InputRouter.hpp"
 #include "SpriteUi/Layout/LayoutTree.hpp"
 #include "SpriteUi/Rendering/DrawList.hpp"
+#include "SpriteUi/Rendering/RenderListCache.hpp"
 
 #include <cstdint>
+#include <span>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace ToolEngine::SpriteUi {
@@ -31,7 +35,18 @@ struct SceneExtractionResult {
     std::vector<Rendering::UIRenderItem> renderItems;
     std::vector<Input::HitTarget> hitTargets;
     Rendering::ClipHierarchyResult clipHierarchy;
+    std::vector<Rendering::ClipVolumeGPU> clipVolumes;
 };
+
+// Conecta DirtyFlags por no ao RenderListCache, remarcando apenas segmentos com DirtyDrawData.
+inline void SyncDirtyNodesToCache(std::span<const std::pair<std::size_t, UIDirtyState>> nodeStates,
+                                  Rendering::RenderListCache& cache) {
+    for (const auto& [nodeIndex, dirty] : nodeStates) {
+        if (dirty.Has(UIDirtyBits::DrawData) || dirty.Has(UIDirtyBits::Measure) || dirty.Has(UIDirtyBits::Arrange)) {
+            cache.MarkDirty(nodeIndex);
+        }
+    }
+}
 
 // Generates render items, hit targets, and hierarchical clip nodes automatically from LayoutTree.
 class LayoutSceneBridge {

@@ -372,6 +372,7 @@ public:
   }
 
   void collectPool(double now) {
+    if (dormantCount_ == 0) return;
     for (auto& [signature, entries] : pool_) {
       while (!entries.empty() && now - entries.front().since >= policy_.maxIdleSeconds) {
         freeDormant(entries.popFront());

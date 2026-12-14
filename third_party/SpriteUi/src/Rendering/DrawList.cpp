@@ -1,5 +1,6 @@
 #include "SpriteUi/Rendering/DrawList.hpp"
 #include "SpriteUi/Rendering/RenderFlags.hpp"
+#include "SpriteUi/Rendering/UIPrimitiveGPU.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -9,7 +10,11 @@ namespace ToolEngine::SpriteUi::Rendering {
 namespace {
 
 [[nodiscard]] std::uint32_t EffectiveItemFlags(const UIRenderItem& item) noexcept {
-    return item.flags | (item.cornerRadius > 0.0f ? FlagRoundedPanel : 0u);
+    bool hasRoundedCorner = item.cornerRadius > 0.0f;
+    for (float r : item.cornerRadii) {
+        if (r > 0.0f) hasRoundedCorner = true;
+    }
+    return item.flags | (hasRoundedCorner ? FlagRoundedPanel : 0u);
 }
 
 [[nodiscard]] bool SameBatch(const DrawBatch& batch, const UIRenderItem& item) noexcept {
@@ -143,6 +148,17 @@ void RenderExtractor::BuildInto(
     packet.instances.clear();
     packet.batches.clear();
     packet.clipRects.assign(clipRects.begin(), clipRects.end());
+    packet.uberPrimitives.clear();
+    packet.clipVolumes.clear();
+    packet.clipVolumes.reserve(clipRects.size());
+    for (const ClipRectGPU& cr : clipRects) {
+        ClipVolumeGPU cv{};
+        cv.rect[0] = cr.minX;
+        cv.rect[1] = cr.minY;
+        cv.rect[2] = cr.maxX;
+        cv.rect[3] = cr.maxY;
+        packet.clipVolumes.push_back(cv);
+    }
 
     ExtractionStats localStats{};
     RenderExtractionScratch localScratch;
@@ -177,6 +193,7 @@ void RenderExtractor::BuildInto(
     }
 
     packet.instances.reserve(storage.ordered.size());
+    packet.uberPrimitives.reserve(storage.ordered.size());
     packet.batches.reserve(storage.ordered.size());
 
     for (const UIRenderItem* item : storage.ordered) {
@@ -218,8 +235,26 @@ void RenderExtractor::BuildInto(
             ++localStats.skippedInvalid;
             continue;
         }
-        const auto instanceIndex = static_cast<std::uint32_t>(packet.instances.size());
+        const std::uint32_t instanceIndex = static_cast<std::uint32_t>(packet.instances.size());
         packet.instances.push_back(instance);
+
+        const float alphaOp = Clamp01(item->opacity);
+        const float borderCol[4] = {
+            item->borderColor.x * alphaOp, item->borderColor.y * alphaOp,
+            item->borderColor.z * alphaOp, item->borderColor.w * alphaOp};
+        const float fillCol1[4] = {
+            item->fillColor1.x * alphaOp, item->fillColor1.y * alphaOp,
+            item->fillColor1.z * alphaOp, item->fillColor1.w * alphaOp};
+        const bool hasFill1 = (effFlags & (FlagGradient | FlagDropShadow)) != 0u;
+        const bool hasCustomRadii =
+            item->cornerRadii[0] > 0.0f || item->cornerRadii[1] > 0.0f ||
+            item->cornerRadii[2] > 0.0f || item->cornerRadii[3] > 0.0f;
+        packet.uberPrimitives.push_back(MakeUIPrimitiveFromInstance(
+            instance,
+            hasCustomRadii ? item->cornerRadii : nullptr,
+            item->borderWidth,
+            borderCol,
+            hasFill1 ? fillCol1 : nullptr));
 
         if (packet.batches.empty() || !SameBatch(packet.batches.back(), *item)) {
             packet.batches.push_back(DrawBatch{

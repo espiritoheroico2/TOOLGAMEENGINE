@@ -28,7 +28,7 @@ namespace editor::profiler_model {
 
 constexpr int kGraphSamples = FrameProfiler::kHistory;   // 240 quadros
 constexpr int kGraphCount = 2;                            // 0 = tempo de quadro, 1 = trabalho da CPU
-constexpr int kMaxRows = 160;
+constexpr int kMaxRows = 192;
 constexpr int kMaxCells = 4;
 constexpr int kLabelChars = 48;
 constexpr int kTextChars = 200;
@@ -144,7 +144,7 @@ class ProfilerModel {
     copyGraph(0, prof.frameMs, prof);
     copyGraph(1, prof.workMs, prof);
     const float targetFrame = std::max(kFrameScaleFloor, have ? st.max * 1.1f : 0.f);
-    const float targetWork = std::max(kWorkScaleFloor, have ? st.workAvg * 2.f : 0.f);
+    const float targetWork = std::max(kWorkScaleFloor, have ? st.workMax * 1.1f : 0.f);
     scale_[0] = stableScale(scale_[0], targetFrame, kFrameScaleFloor);
     scale_[1] = stableScale(scale_[1], targetWork, kWorkScaleFloor);
 
@@ -166,11 +166,13 @@ class ProfilerModel {
       cell(r, tr("CPU work ms"), num(st.workAvg), 2, 7);
       cell(r, tr("GPU zone ms"), num(prof.zoneAvg(editor::Zone::GpuRender)), 2, 7);
     }
+    const double procMemMB = prof.memoryMB > 0.0 ? prof.memoryMB : sys.processMemMB;
+    const double procPeakMB = std::max(prof.peakMemoryMB, procMemMB);
     {
       Row& r = beginRow(RowKind::Cells); r.emphasis = true;
       const float renderMs = prof.zoneAvg(editor::Zone::SceneRender) + prof.zoneAvg(editor::Zone::GameRender) + prof.zoneAvg(editor::Zone::Ui);
       cell(r, tr("render ms"), num(renderMs), 2, 7);
-      cell(r, tr("process MB"), prof.memoryMB, 0, 6);
+      cell(r, tr("process MB"), procMemMB, 0, 6);
       cell(r, tr("VRAM MB"), sys.vramUsedMB, 0, 7);
     }
     {
@@ -208,8 +210,8 @@ class ProfilerModel {
       cell(r, tr("CPU work avg ms"), num(st.workAvg), 2, 7);
       cell(r, tr("work jitter ms"), num(st.workJitter), 2, 7);
     }
-    graphRow(1, tr("CPU work per frame (ms)"), st.workAvg);
-    text(tr("CPU work only (no VSync wait)"));
+    graphRow(1, tr("CPU work per frame (ms)"), st.workMax);
+    text(tr("CPU work only (excludes Present / FPS cap wait)"));
 
     // ---- Tempo por zona
     heading(tr("Time per zone (average ms)"));
@@ -367,8 +369,8 @@ class ProfilerModel {
       Row& r = beginRow(RowKind::Cells);
       cell(r, tr("RAM used MB"), sys.ramUsedMB, 0, 7);
       cell(r, tr("RAM total MB"), sys.ramTotalMB, 0, 7);
-      cell(r, tr("editor MB"), prof.memoryMB, 0, 6);
-      cell(r, tr("editor peak MB"), prof.peakMemoryMB, 0, 6);
+      cell(r, tr("editor MB"), procMemMB, 0, 6);
+      cell(r, tr("editor peak MB"), procPeakMB, 0, 6);
     } else {
       text(tr("RAM (system): not available on this platform"));
     }
@@ -416,10 +418,10 @@ class ProfilerModel {
       cell(r, tr("sounds"), static_cast<double>(ex.sounds), 0, 6);
       cell(r, tr("tags"), static_cast<double>(ex.tags), 0, 6);
     }
-    if (prof.memoryMB > 0) {
+    if (procMemMB > 0) {
       Row& r = beginRow(RowKind::Cells);
-      cell(r, tr("process memory MB"), prof.memoryMB, 0, 6);
-      cell(r, tr("peak MB"), prof.peakMemoryMB, 0, 6);
+      cell(r, tr("process memory MB"), procMemMB, 0, 6);
+      cell(r, tr("peak MB"), procPeakMB, 0, 6);
     } else {
       text(tr("process memory: not available on this platform"));
     }

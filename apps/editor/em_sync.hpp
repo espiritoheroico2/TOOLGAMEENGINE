@@ -33,14 +33,6 @@ inline std::uint64_t hashBytes(const void* p, std::size_t bytes) {
   for (std::size_t i = 0, n = bytes / 4; i < n; ++i) { h ^= w[i]; h *= 0x9E3779B97F4A7C15ull; h ^= h >> 29; }
   return h;
 }
-struct GridKeyHash {
-  std::size_t operator()(const std::array<int, 3>& k) const noexcept {
-    std::uint64_t h = static_cast<std::uint32_t>(k[0]);
-    h = (h * 0x9E3779B97F4A7C15ull) ^ static_cast<std::uint32_t>(k[1]);
-    h = (h * 0x9E3779B97F4A7C15ull) ^ static_cast<std::uint32_t>(k[2]);
-    return static_cast<std::size_t>(h ^ (h >> 29));
-  }
-};
 struct StaticBatchKey {
   tool::render::EmMaterialId matId = 0;
   tool::render::ProxyParams params{};
@@ -155,6 +147,7 @@ inline void Editor::emReset() {
   }
   emStaticBatches_.clear(); emStaticMembers_.clear(); emStaticDirty_ = true;
   emStore_.reset(); emEntry_.clear(); emMultiParts_.clear(); emChunks_.clear(); emCrowd_.clear(); emGrass_.clear(); emGrassStoreUid_ = 0; emCpuList_.clear(); emShadowList_.clear();
+  emScratch_.work.clear(); emScratch_.grid.clear();
   emKeyValid_ = false; emFailed_ = false; emPrevSelected_ = {};
 }
 
@@ -179,9 +172,9 @@ inline void Editor::emSyncScene() {
     emEntry_.clear(); emChunks_.clear(); emCpuList_.clear(); emShadowList_.clear(); emPrevSelected_ = {};
     emStaticBatches_.clear(); emStaticMembers_.clear(); emStaticDirty_ = true;
   }
-  const std::array<std::uint64_t, 12> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<RenderLayerComp>() * 1099511628211ull) ^ (cw.epochOf<PlanarMirrorComp>() * 0x9E3779B97F4A7C15ull) ^ (cw.epochOf<MeshImportFix>() * 0xBF58476D1CE4E5B9ull), cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<Inactive>(),
+  const std::array<std::uint64_t, 12> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<RenderLayerComp>() * 1099511628211ull) ^ (cw.epochOf<PlanarMirrorComp>() * 0x9E3779B97F4A7C15ull) ^ (cw.epochOf<MeshImportFix>() * 0xBF58476D1CE4E5B9ull) ^ (cw.epochOf<SssLocalComp>() * 0xD6E8FEB86659FD93ull), cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<Inactive>(),
                                              (static_cast<std::uint64_t>(selected.index) << 32) | selected.generation, lib.serial(), materials.serial(),
-                                             meshSig ^ (static_cast<std::uint64_t>(lib.meshCount()) << 48), projSettings.renderLayers.reflectionSignature(), cw.storageCount<Transform>(), cw.epochOf<VoxelChunk>()};
+                                             meshSig ^ (static_cast<std::uint64_t>(lib.meshCount()) << 48), projSettings.renderLayers.reflectionSignature() ^ (sssCurve.enabled ? 0xA0761D6478BD642Full : 0ull), cw.storageCount<Transform>(), cw.epochOf<VoxelChunk>()};
   if (emKeyValid_ && key == emKey_) { syncGrassToEm(); return; }   // cena parada: custo O(1)
   // Os ponteiros de malha/textura guardados nos proxies ficam velhos se um asset saiu do cache ou uma malha interna mudou: recomeca limpo.
   const bool assetsChanged = emKeyValid_ && (key[6] != emKey_[6] || key[8] != emKey_[8]);
@@ -223,6 +216,7 @@ inline void Editor::emSyncScene() {
                     cw.changedSince<RenderLayerComp>(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); }) &&
                     cw.changedSince<PlanarMirrorComp>(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); }) &&
                     cw.changedSince<MeshImportFix>(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); }) &&
+                    cw.changedSince<SssLocalComp>(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); }) &&
                     cw.changedSince<Inactive>(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); }) &&
                     cw.entitiesChangedSince(emChangeMark_, [&](std::uint32_t i) { addCand(i, 1); });
     if (ok) for (const std::uint32_t d : wmDirty_) addCand(d, 0);
@@ -247,10 +241,10 @@ inline void Editor::emSyncScene() {
   if (mrDirty) ++emSync_.mrDirtySyncs;
   if (incremental) { ++emSync_.incSyncs; emSync_.candidates += emCandScratch_.size(); } else ++emSync_.fullSyncs;
   // ---- Passo 1: quem precisa de trabalho? kind 1 = reclassificar/registrar, 2 = so a matriz ----
-  struct Work { std::uint32_t idx; std::uint8_t kind; tool::render::Mat34 m; };   // m: matriz nova (kind 2), ja calculada na passada
+  using Work = EmSyncWork;   // m: matriz nova (kind 2), ja calculada na passada
   // Vetores REUSADOS entre quadros (a capacidade fica): alocar e liberar ~1 MB por sincronizacao custava mais do que a propria passada
-  // (faltas de pagina). `local` e um por thread; `work` junta tudo em ordem de termino.
-  static std::vector<Work> work;
+  // (faltas de pagina). `local` e um por thread; `emScratch_.work` junta tudo em ordem de termino.
+  auto& work = emScratch_.work;
   work.clear();
   std::mutex mu;
   const std::uint32_t selIdx = selected.index, selGen = selected.generation;
@@ -265,6 +259,9 @@ inline void Editor::emSyncScene() {
     std::uint64_t h = em_detail::hashBytes(&mr, sizeof(MeshRenderer)) ^ layerSig(tool::Entity{i, gen});
     if (cw.hasByIndex<PlanarMirrorComp>(i)) h ^= 0x517CC1B727220A95ull;
     if (const auto* fx = cw.getByIndex<MeshImportFix>(i)) h ^= em_detail::hashBytes(fx, sizeof(MeshImportFix)) * 0x9E3779B97F4A7C15ull;
+    const SssLocalComp* sl = cw.getByIndex<SssLocalComp>(i);
+    const bool hasLocalSss = mr.sspEnabled && (!sssCurve.enabled || (sl && sl->curve.enabled));
+    if (hasLocalSss) h ^= 0x3C6EF372FE94F82Bull;
     return h;
   };
   const auto classify = [&](std::uint32_t i, const MeshRenderer& mr, bool mrCheck, std::vector<Work>& out) {
@@ -387,9 +384,11 @@ inline void Editor::emSyncScene() {
     tool::Material mat;
     tool::render::EmMeshId meshId = tool::render::kEmNone;
     extraSpecs.clear();
+    const SssLocalComp* sl = cw.getByIndex<SssLocalComp>(i);
+    const bool hasLocalSss = mr.sspEnabled && (!sssCurve.enabled || (sl && sl->curve.enabled));
     if (cw.has<Inactive>(e)) state = 3;                              // inativo: nem o EM nem a CPU desenham
-    // Selecionado ou espelho planar: a CPU desenha.
-    else if (e == selected || cw.hasByIndex<PlanarMirrorComp>(i)) state = 2;
+    // Selecionado, espelho planar ou SSP local isolado: a CPU desenha.
+    else if (e == selected || cw.hasByIndex<PlanarMirrorComp>(i) || hasLocalSss) state = 2;
     else if (mr.shape == 3 && mr.node >= 0) {
       // No de modelo 3D importado (1 ou N materiais/submeshes do Blender): envia TODOS os submeshes opacos direto ao EntityManager GPU!
       const auto* lm = lib.model(mr.modelPath());
@@ -658,7 +657,7 @@ inline void Editor::emSyncScene() {
                            key[11] != emKey_[11] || key[0] != emKey_[0] || key[2] != emKey_[2] || key[3] != emKey_[3] || key[4] != emKey_[4];
   const auto cv = cw.denseView<VoxelChunk>();
   if (chunksDirty && (cv.n > 0 || !emChunks_.empty())) {
-    static std::unordered_map<std::array<int, 3>, const VoxelChunk*, em_detail::GridKeyHash> grid;
+    auto& grid = emScratch_.grid;
     grid.clear();
     grid.reserve(cv.n);
     for (std::size_t p = 0; p < cv.n; ++p) {
@@ -742,6 +741,7 @@ inline void Editor::emSyncScene() {
         ++it;
       }
     }
+    grid.clear();
   }
 
   // ---- listas da CPU: so refeitas quando alguem entrou/saiu delas ----

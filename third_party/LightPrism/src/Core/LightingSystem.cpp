@@ -207,13 +207,17 @@ const FrameLightView& LightingSystem::BuildFrame(const FrameParams& p) {
 }
 
 bool LightingSystem::UploadToGPU(IGraphicsDevice& dev) {
+    return UploadToGPU(dev, m_impl->view);
+}
+
+bool LightingSystem::UploadToGPU(IGraphicsDevice& dev, const FrameLightView& v) {
     Impl& s = *m_impl;
     if (s.boundDevice != &dev) { // dispositivo trocado: recria tudo
         s.pointBuf.reset(); s.spotBuf.reset(); s.sunBuf.reset(); s.globalsBuf.reset();
         s.pointCap = s.spotCap = s.sunCap = s.globalsCap = 0;
         s.boundDevice = &dev;
     }
-    const FrameLightView& v = s.view;
+    if ((v.pointCount && !v.points) || (v.spotCount && !v.spots)) return false;
 
     if (!EnsureBuffer<PointLightGPU>(dev, s.pointBuf, s.pointCap, std::max(v.pointCount, 1u), BufferKind::Structured, "LP_PointLights")) return false;
     if (!EnsureBuffer<SpotLightGPU>(dev, s.spotBuf, s.spotCap, std::max(v.spotCount, 1u), BufferKind::Structured, "LP_SpotLights")) return false;
@@ -221,8 +225,19 @@ bool LightingSystem::UploadToGPU(IGraphicsDevice& dev) {
     if (!EnsureBuffer<GlobalLightingGPU>(dev, s.globalsBuf, s.globalsCap, 1, BufferKind::Uniform, "LP_Globals")) return false;
 
     bool ok = true;
-    if (v.pointCount) ok &= s.pointBuf->Update(v.points, uint64_t(v.pointCount) * sizeof(PointLightGPU));
-    if (v.spotCount)  ok &= s.spotBuf->Update(v.spots, uint64_t(v.spotCount) * sizeof(SpotLightGPU));
+    // Buffers USAGE_DYNAMIC precisam de Map/DISCARD ao menos uma vez por quadro antes de serem ligados como SRV no D3D12/Vulkan.
+    if (v.pointCount) {
+        ok &= s.pointBuf->Update(v.points, uint64_t(v.pointCount) * sizeof(PointLightGPU));
+    } else {
+        const PointLightGPU zero{};
+        ok &= s.pointBuf->Update(&zero, sizeof(zero));
+    }
+    if (v.spotCount) {
+        ok &= s.spotBuf->Update(v.spots, uint64_t(v.spotCount) * sizeof(SpotLightGPU));
+    } else {
+        const SpotLightGPU zero{};
+        ok &= s.spotBuf->Update(&zero, sizeof(zero));
+    }
     ok &= s.sunBuf->Update(&v.sun, sizeof(DirectionalLightGPU));
     ok &= s.globalsBuf->Update(&v.globals, sizeof(GlobalLightingGPU));
     return ok;

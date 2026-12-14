@@ -15,7 +15,7 @@ namespace editor::settings_changes {
 
 // Campo que o usuario mexeu.
 enum class Field : std::uint8_t {
-    Tab, Api, ResMode, CustomW, CustomH, RenderScale, Upscale, Aa, TextureFilter, PixelFilter, Fps,
+    Tab, Api, ResMode, CustomW, CustomH, RenderScale, Upscale, Aa, TextureFilter, PixelFilter, Vsync, Fps,
     Shadows, ShadowQuality, RayTracing, RtAo, RtShadows, ChunkCacheMax, InterfaceScale, IdleRendering, Palette,
     ButtonRadius, WindowRadius, TextScale,
     CustomColor,   // paleta Custom: index = slot * 3 + canal (slots 0..4 cor-base, 5..12 token); value = 0..1
@@ -52,6 +52,7 @@ void ApplyChanges(Target& target, const Requests& requests) {
             case Field::Aa: target.setAa(c.index); break;
             case Field::TextureFilter: target.setTextureFilter(c.index); break;
             case Field::PixelFilter: target.setPixelFilter(c.on); break;
+            case Field::Vsync: target.setVsync(c.on); break;
             case Field::Fps: target.setFps(c.index); break;
             case Field::Shadows: target.setShadows(c.on); break;
             case Field::ShadowQuality: target.setShadowQuality(c.index); break;

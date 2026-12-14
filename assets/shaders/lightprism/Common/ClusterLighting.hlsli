@@ -43,13 +43,13 @@ float3 EvaluateClusteredLights(SurfaceData s, float3 worldPos, float2 pixelPos, 
         if (li < np) {
             float3 c = EvaluatePointLight(PointLightsBuffer[li], s, worldPos);
 #ifdef LP_ENABLE_POINT_SHADOWS
-            if (any(c > 0.0f)) c *= PointShadowForLight(PointLightsBuffer[li].position, 0u, worldPos, s.N, receiveShadow);
+            if (any(c > 0.0f)) c *= PointShadowForLightIndex(PointLightsBuffer[li].shadowIndex, PointLightsBuffer[li].position, 0u, worldPos, s.N, receiveShadow);
 #endif
             total += c;
         } else {
             float3 c = EvaluateSpotLight(SpotLightsBuffer[li - np], s, worldPos);
 #ifdef LP_ENABLE_POINT_SHADOWS
-            if (any(c > 0.0f)) c *= PointShadowForLight(SpotLightsBuffer[li - np].position, 1u, worldPos, s.N, receiveShadow);
+            if (any(c > 0.0f)) c *= PointShadowForLightIndex(SpotLightsBuffer[li - np].shadowIndex, SpotLightsBuffer[li - np].position, 1u, worldPos, s.N, receiveShadow);
 #endif
             total += c;
         }

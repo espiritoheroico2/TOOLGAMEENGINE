@@ -86,9 +86,27 @@ inline void Editor::giSync(const tool::Camera& cam, int vi, const tool::Light* s
     gpu.setProbeGi(false, 1.f, nullptr);
     return;
   }
-  if (cam.ortho || probeBaking_) { gpu.setProbeGi(true, L.probeGiIntensity, nullptr, L.probeGiMinAmbient); return; }   // esta vista nao usa; a grade continua
+  const tool::ProbeGiQualityParams qp{
+    std::clamp(L.probeGiWallMaskStrict, 0.f, 1.f),
+    std::clamp(L.probeGiVisSharpness, 1.f, 6.f),
+    std::clamp(L.probeGiNormalBiasScale, 0.25f, 2.5f),
+    std::clamp(L.probeGiViewBiasScale, 0.25f, 2.5f),
+  };
+  if (cam.ortho || probeBaking_) { gpu.setProbeGi(true, L.probeGiIntensity, nullptr, L.probeGiMinAmbient, qp); return; }   // esta vista nao usa; a grade continua
 
-  tool::GiProbesDesc d; d.spacing = std::clamp(L.probeGiSpacing, 1.f, 4.f);
+  tool::GiProbesDesc d;
+  d.spacing = std::clamp(L.probeGiSpacing, 1.f, 4.f);
+  const int gridPreset = std::clamp(L.probeGiGridPreset, 0, 2);
+  static constexpr std::uint32_t kGridNx[3] = {16u, 24u, 32u};
+  static constexpr std::uint32_t kGridNy[3] = {8u,  12u, 12u};
+  static constexpr std::uint32_t kGridNz[3] = {16u, 24u, 32u};
+  d.nx = kGridNx[gridPreset];
+  d.ny = kGridNy[gridPreset];
+  d.nz = kGridNz[gridPreset];
+  d.raysPerProbe = std::clamp<std::uint32_t>(L.probeGiRaysPerProbe, 32u, 256u);
+  d.budgetPerStep = std::clamp<std::uint32_t>(L.probeGiBudget, 16u, 512u);
+  const float hyst = std::clamp(L.probeGiHysteresis, 0.80f, 0.98f);
+  d.smoothTau = 0.08f + (0.35f - 0.08f) * ((hyst - 0.80f) / 0.18f);
   if (!gi_.probes.running() || !(gi_.probes.desc() == d)) { giReset(); gi_.probes.start(d); gpu.setProbeGi(false, 1.f, nullptr); }
 
   // Uma grade so: segue o Game durante o Play e a Scene fora dele; se essa vista nao esta sendo desenhada, segue a outra.
@@ -205,7 +223,7 @@ inline void Editor::giSync(const tool::Camera& cam, int vi, const tool::Light* s
     gi_.warned = true;
     tool::debug().report("TOOL-W157", tool::Severity::Warning, "GI por sondas: a cena passa de 400 mil triangulos; os objetos mais distantes da camera ficaram fora");
   }
-  gpu.setProbeGi(true, L.probeGiIntensity, fresh ? &gi_.pub : nullptr, L.probeGiMinAmbient);
+  gpu.setProbeGi(true, L.probeGiIntensity, fresh ? &gi_.pub : nullptr, L.probeGiMinAmbient, qp);
   // Editor parado: continua desenhando ate uma checagem ver a ultima mudanca e a luz assentar.
   if (!check || !gi_.probes.settled() || gi_.pending) requestViews();
 }
@@ -237,9 +255,11 @@ inline float giHalfToFloat(std::uint16_t h) {
 }  // namespace
 
 // Desenha esferas coloridas nas sondas de GI visiveis para debug (sem sombra, sem bloom e sem entrar na BVH).
+// Modos: 0=Off, 1=Irradiance, 2=Probe State (Valid/Relocated/Dead/Unborn), 3=WallMask & BorderFade.
 inline void Editor::drawGiDebugProbes(const tool::Camera& cam, const tool::Frustum& frustum) {
   const tool::LightingSettings& L = sceneInfo.render.lighting;
-  if (cam.ortho || !L.probeGi || !L.probeGiDebug || probeBaking_ || gi_.pub.packed.empty()) return;
+  const int mode = L.probeGiDebugMode != 0 ? std::clamp(L.probeGiDebugMode, 0, 3) : (L.probeGiDebug ? 1 : 0);
+  if (cam.ortho || !L.probeGi || mode == 0 || probeBaking_ || gi_.pub.packed.empty()) return;
 
   const std::uint32_t nx = gi_.pub.nx, ny = gi_.pub.ny, nz = gi_.pub.nz;
   const float spacing = gi_.pub.spacing;
@@ -252,6 +272,39 @@ inline void Editor::drawGiDebugProbes(const tool::Camera& cam, const tool::Frust
   const LightPrism::Vec3 origin = gi_.pub.origin;
   constexpr float kSh0Scale = 0.28209479f * 3.14159265f;
   auto finiteOrZero = [](float v) { return std::isfinite(v) ? v : 0.f; };
+  auto smooth01 = [](float t) {
+    t = std::clamp(t, 0.f, 1.f);
+    return t * t * (3.f - 2.f * t);
+  };
+  auto drawSegment = [&](const tool::Vec3& a, const tool::Vec3& b, const tool::Vec3& color, float thick) {
+    const tool::Vec3 delta = b - a;
+    const float len = tool::length(delta);
+    if (len <= 1e-4f) return;
+    const tool::Vec3 dir = delta * (1.f / len);
+    const tool::Vec3 upRef = std::abs(dir.y) > 0.99f ? tool::Vec3{1.f, 0.f, 0.f} : tool::Vec3{0.f, 1.f, 0.f};
+    const tool::Vec3 right = tool::normalize(tool::cross(upRef, dir));
+    const tool::Vec3 orthoUp = tool::cross(dir, right);
+    const tool::Vec3 mid = (a + b) * 0.5f;
+    tool::Mat4 world;
+    world.m[0][0] = right.x * thick;   world.m[0][1] = right.y * thick;   world.m[0][2] = right.z * thick;   world.m[0][3] = 0.f;
+    world.m[1][0] = orthoUp.x * thick; world.m[1][1] = orthoUp.y * thick; world.m[1][2] = orthoUp.z * thick; world.m[1][3] = 0.f;
+    world.m[2][0] = dir.x * len;       world.m[2][1] = dir.y * len;       world.m[2][2] = dir.z * len;       world.m[2][3] = 0.f;
+    world.m[3][0] = mid.x;             world.m[3][1] = mid.y;             world.m[3][2] = mid.z;             world.m[3][3] = 1.f;
+    tool::Material mat{};
+    mat.albedo = color;
+    mat.shaderMode = 1;
+    mat.castShadow = false;
+    mat.receiveShadow = false;
+    gpu.draw(cube, world, mat);
+  };
+
+  const tool::Vec3 halfReach{
+    (static_cast<float>(nx) * 0.5f - 1.5f) * spacing,
+    (static_cast<float>(ny) * 0.5f - 1.5f) * spacing,
+    (static_cast<float>(nz) * 0.5f - 1.5f) * spacing,
+  };
+  const float fadeW = std::max(2.0f * spacing, 1e-3f);
+  static constexpr int kAxisDirs[6][3] = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
 
   for (std::uint32_t z = 0; z < nz; ++z) {
     for (std::uint32_t y = 0; y < ny; ++y) {
@@ -261,33 +314,83 @@ inline void Editor::drawGiDebugProbes(const tool::Camera& cam, const tool::Frust
         const std::uint16_t flags = static_cast<std::uint16_t>(p[0] & 0xFFFFu);
         const bool valid = (flags & LightPrism::Rt::kProbeFlagValid) != 0u;
         const bool dead = (flags & LightPrism::Rt::kProbeFlagDead) != 0u;
+        const std::uint8_t wallMask = static_cast<std::uint8_t>((flags >> 2) & 0x3Fu);
 
         const float offX = finiteOrZero(giHalfToFloat(static_cast<std::uint16_t>(p[0] >> 16)));
         const float offY = finiteOrZero(giHalfToFloat(static_cast<std::uint16_t>(p[1] & 0xFFFFu)));
         const float offZ = finiteOrZero(giHalfToFloat(static_cast<std::uint16_t>(p[1] >> 16)));
-        const tool::Vec3 pos{
-          origin.x + static_cast<float>(x) * spacing + offX,
-          origin.y + static_cast<float>(y) * spacing + offY,
-          origin.z + static_cast<float>(z) * spacing + offZ,
+        const tool::Vec3 gridPos{
+          origin.x + static_cast<float>(x) * spacing,
+          origin.y + static_cast<float>(y) * spacing,
+          origin.z + static_cast<float>(z) * spacing,
         };
+        const tool::Vec3 pos{gridPos.x + offX, gridPos.y + offY, gridPos.z + offZ};
+        const bool relocated = (offX * offX + offY * offY + offZ * offZ) > (1e-4f * spacing * spacing);
         const float r = (dead || !valid) ? 0.04f * spacing : 0.10f * spacing;
-        if (!frustum.intersectsSphere(pos, r)) continue;
+        if (!frustum.intersectsSphere(pos, std::max(r, 0.5f * spacing))) continue;
 
         tool::Vec3 col{};
-        if (dead) {
-          col = {0.45f, 0.04f, 0.04f};
-        } else if (!valid) {
-          col = {0.40f, 0.35f, 0.05f};
+        if (mode == 2) {
+          const float birthWeight = std::clamp(finiteOrZero(giHalfToFloat(static_cast<std::uint16_t>(p[15] >> 16))), 0.f, 1.f);
+          if (dead) {
+            col = {0.45f, 0.04f, 0.04f};
+          } else if (!valid || birthWeight < 0.99f) {
+            col = {0.95f, 0.50f, 0.08f};
+          } else if (relocated) {
+            col = {0.95f, 0.85f, 0.12f};
+            drawSegment(gridPos, pos, {0.10f, 0.85f, 0.95f}, 0.025f * spacing);
+          } else {
+            col = {0.10f, 0.85f, 0.25f};
+          }
+        } else if (mode == 3) {
+          const float fx = smooth01((halfReach.x - std::fabs(pos.x - cam.eye.x)) / fadeW);
+          const float fy = smooth01((halfReach.y - std::fabs(pos.y - cam.eye.y)) / fadeW);
+          const float fz = smooth01((halfReach.z - std::fabs(pos.z - cam.eye.z)) / fadeW);
+          const float borderFade = std::min({fx, fy, fz});
+          if (dead) {
+            col = {0.45f, 0.04f, 0.04f};
+          } else if (!valid) {
+            col = {0.40f, 0.35f, 0.05f};
+          } else {
+            // Magenta no limite externo de BorderFade (0) ate verde-agua no miolo (1).
+            col = {
+              0.75f * (1.f - borderFade) + 0.10f * borderFade,
+              0.15f * (1.f - borderFade) + 0.75f * borderFade,
+              0.85f * (1.f - borderFade) + 0.65f * borderFade,
+            };
+          }
+          const float edgeThick = 0.025f * spacing;
+          for (int b = 0; b < 6; ++b) {
+            if ((wallMask & static_cast<std::uint8_t>(1u << b)) == 0u) continue;
+            const int nxIdx = static_cast<int>(x) + kAxisDirs[b][0];
+            const int nyIdx = static_cast<int>(y) + kAxisDirs[b][1];
+            const int nzIdx = static_cast<int>(z) + kAxisDirs[b][2];
+            if (nxIdx < 0 || nxIdx >= static_cast<int>(nx) ||
+                nyIdx < 0 || nyIdx >= static_cast<int>(ny) ||
+                nzIdx < 0 || nzIdx >= static_cast<int>(nz)) continue;
+            const tool::Vec3 end{
+              pos.x + static_cast<float>(kAxisDirs[b][0]) * (0.5f * spacing),
+              pos.y + static_cast<float>(kAxisDirs[b][1]) * (0.5f * spacing),
+              pos.z + static_cast<float>(kAxisDirs[b][2]) * (0.5f * spacing),
+            };
+            drawSegment(pos, end, {0.95f, 0.08f, 0.08f}, edgeThick);
+          }
         } else {
-          const float c0r = std::max(0.f, finiteOrZero(giHalfToFloat(static_cast<std::uint16_t>(p[2] & 0xFFFFu))));
-          const float c0g = std::max(0.f, finiteOrZero(giHalfToFloat(static_cast<std::uint16_t>(p[2] >> 16))));
-          const float c0b = std::max(0.f, finiteOrZero(giHalfToFloat(static_cast<std::uint16_t>(p[3] & 0xFFFFu))));
-          const float gain = kSh0Scale * L.probeGiIntensity;
-          col = {
-            std::max(0.02f, c0r * gain),
-            std::max(0.02f, c0g * gain),
-            std::max(0.02f, c0b * gain),
-          };
+          if (dead) {
+            col = {0.45f, 0.04f, 0.04f};
+          } else if (!valid) {
+            col = {0.40f, 0.35f, 0.05f};
+          } else {
+            const float c0r = std::max(0.f, finiteOrZero(giHalfToFloat(static_cast<std::uint16_t>(p[2] & 0xFFFFu))));
+            const float c0g = std::max(0.f, finiteOrZero(giHalfToFloat(static_cast<std::uint16_t>(p[2] >> 16))));
+            const float c0b = std::max(0.f, finiteOrZero(giHalfToFloat(static_cast<std::uint16_t>(p[3] & 0xFFFFu))));
+            const float gain = kSh0Scale * L.probeGiIntensity;
+            col = {
+              std::max(0.02f, c0r * gain),
+              std::max(0.02f, c0g * gain),
+              std::max(0.02f, c0b * gain),
+            };
+          }
         }
 
         tool::Material mat{};

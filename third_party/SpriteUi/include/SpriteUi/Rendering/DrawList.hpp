@@ -3,6 +3,7 @@
 #include "SpriteUi/Core/Handle.hpp"
 #include "SpriteUi/Core/Transform2D.hpp"
 #include "SpriteUi/Rendering/SpriteInstanceGPU.hpp"
+#include "SpriteUi/Rendering/UIPrimitiveGPU.hpp"
 
 #include <cstdint>
 #include <span>
@@ -30,6 +31,11 @@ struct UIRenderItem {
     // Corner radius in logical pixels, used when flags has FlagRoundedPanel. Packed into the
     // reserved slot SpriteInstanceGPU::transformRow1[3]. Negative values are treated as 0.
     float cornerRadius = 0.0f;
+    // Per-corner radii (TL, TR, BR, BL) + border/gradient for the Uber-SDF pipeline.
+    float cornerRadii[4]{0.0f, 0.0f, 0.0f, 0.0f};
+    float borderWidth = 0.0f;
+    Vec4 borderColor{0.0f, 0.0f, 0.0f, 0.0f};
+    Vec4 fillColor1{0.0f, 0.0f, 0.0f, 0.0f};
 
     std::int32_t layer = 0;
     float zOrder = 0.0f;
@@ -76,6 +82,8 @@ struct FramePacket {
     std::vector<SpriteInstanceGPU> instances;
     std::vector<DrawBatch> batches;
     std::vector<ClipRectGPU> clipRects;
+    std::vector<UIPrimitiveGPU> uberPrimitives;
+    std::vector<ClipVolumeGPU> clipVolumes;
 };
 
 struct ExtractionStats {

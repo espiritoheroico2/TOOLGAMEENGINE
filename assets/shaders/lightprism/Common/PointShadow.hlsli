@@ -66,14 +66,18 @@ float PointShadowVisibility(uint slot, float3 worldPos, float3 N, float receive)
     int y0 = (int)f * R, y1 = y0 + R - 1;  // faixa da face dentro da textura empilhada
     float depth = c.w, bias = 0.02 + 0.0015 * depth;
     float lit = 0.0;
-    [unroll] for (int dy = -1; dy <= 1; ++dy)
-    [unroll] for (int dx = -1; dx <= 1; ++dx) {
-        int x = clamp(cx + dx, 0, R - 1);
-        int y = clamp(cy + dy, 0, R - 1) + y0;
-        y = clamp(y, y0, y1);
-        lit += PointShadowTexel(slot, int2(x, y)) >= depth - bias ? 1.0 : 0.0;
+    [unroll] for (int dy = -1; dy <= 1; ++dy) {
+        float wy = dy == 0 ? 2.0 : 1.0;
+        [unroll] for (int dx = -1; dx <= 1; ++dx) {
+            float wx = dx == 0 ? 2.0 : 1.0;
+            int x = clamp(cx + dx, 0, R - 1);
+            int y = clamp(cy + dy, 0, R - 1) + y0;
+            y = clamp(y, y0, y1);
+            float tap = PointShadowTexel(slot, int2(x, y)) >= depth - bias ? 1.0 : 0.0;
+            lit += tap * (wx * wy);
+        }
     }
-    return lit / 9.0;
+    return lit / 16.0;
 }
 
 // Visibilidade da luz que tem a posicao `lightPos` (a PointLightGPU/SpotLightGPU da cena). Sem sombra = 1.
@@ -84,6 +88,12 @@ float PointShadowForLight(float3 lightPos, uint type, float3 worldPos, float3 N,
         if (dot(e, e) > 1e-8) continue;
         return PointShadowVisibility(k, worldPos, N, receive);
     }
+    return 1.0;
+}
+
+float PointShadowForLightIndex(uint shadowIndex, float3 lightPos, uint type, float3 worldPos, float3 N, float receive) {
+    if (shadowIndex < pointShadowCount) return PointShadowVisibility(shadowIndex, worldPos, N, receive);
+    if (shadowIndex == 0xFFFFFFFFu) return PointShadowForLight(lightPos, type, worldPos, N, receive);
     return 1.0;
 }
 

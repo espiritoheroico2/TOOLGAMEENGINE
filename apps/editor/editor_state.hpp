@@ -803,6 +803,19 @@ struct Editor {
   std::uint64_t emChangeMark_ = 0;                 // cursor do World::changeMark da ultima sincronizacao do EM (so o que mudou depois dele)
   std::uint32_t emCandStamp_ = 0;                  // carimbo de candidatos da sincronizacao incremental atual
   std::vector<std::uint32_t> emCandScratch_;       // candidatos (indices de entidade) reusados entre quadros
+  struct EmSyncWork { std::uint32_t idx = 0; std::uint8_t kind = 0; tool::render::Mat34 m{}; };
+  struct EmGridKeyHash {
+    std::size_t operator()(const std::array<int, 3>& k) const noexcept {
+      std::uint64_t h = static_cast<std::uint32_t>(k[0]);
+      h = (h * 0x9E3779B97F4A7C15ull) ^ static_cast<std::uint32_t>(k[1]);
+      h = (h * 0x9E3779B97F4A7C15ull) ^ static_cast<std::uint32_t>(k[2]);
+      return static_cast<std::size_t>(h ^ (h >> 29));
+    }
+  };
+  struct EmSyncScratch {
+    std::vector<EmSyncWork> work;
+    std::unordered_map<std::array<int, 3>, const VoxelChunk*, EmGridKeyHash> grid;
+  } emScratch_;
   tool::Entity emPrevSelected_{};
   struct EmSyncStats { std::uint64_t syncs = 0, added = 0, removed = 0, moved = 0, refreshed = 0; std::uint64_t mrDirtySyncs = 0, cleanSyncs = 0; double cleanScanMs = 0.0, cleanApplyMs = 0.0; double lastMs = 0.0, totalMs = 0.0, scanMs = 0.0, applyMs = 0.0; std::uint64_t incSyncs = 0, fullSyncs = 0, candidates = 0; } emSync_;   // scanMs = passada paralela, applyMs = passada serial
   void emReset();                                  // descarta o Entity Manager (nova cena / nova GPU): o proximo emSyncScene recria tudo
@@ -912,7 +925,8 @@ struct Editor {
   // Resolucao do jogo (janela Game): 0 = acompanha a janela x escala; 1..4 = fixa (640x360, 1280x720, 1920x1080, 2560x1440); 5 = personalizada
   int resMode = 0, customW = 1280, customH = 720;
   bool pixelFilter = false; // ampliar a imagem com pixels nitidos (nearest) em vez de suave (linear)
-  int fpsMode = 4;          // 0 = VSync; 1 = 30; 2 = 60; 3 = 120; 4 = sem limite (padrao)
+  bool vsync = false;       // VSync isolado do limite de FPS (padrao: desligado)
+  int fpsMode = 4;          // 1 = 30; 2 = 60; 3 = 120; 4 = sem limite (padrao)
   bool idleRendering = true; // economiza redesenho quando a interface e a cena estao paradas
   // Ocioso: sem evento (mouse, teclado, janela) ha 3 quadros e sem Play, as vistas 3D nao sao redesenhadas (economiza GPU/CPU).
   int idleFrames = 0;
@@ -2483,20 +2497,32 @@ private:
     // Resolucao de assets por quadro SEM lookup de string por objeto (ver materialFor/MaterialMemo): vale so dentro desta
     // preparacao de vista (nenhum asset e recarregado no meio dela), entao nao ha resultado velho.
     MaterialMemo memo;
+    auto applyLocalSss = [&](tool::Entity e, const MeshRenderer& mr, tool::Material& m) {
+      if (!mr.sspEnabled) {
+        m.localSss.enabled = false;
+        return;
+      }
+      if (const auto* sl = std::as_const(scene.world()).get<SssLocalComp>(e); sl && sl->curve.enabled) {
+        m.localSss.enabled = true;
+        m.localSss.shadow = {sl->curve.shadow.x, sl->curve.shadow.y, sl->curve.shadow.z};
+        m.localSss.neutral = {sl->curve.neutral.x, sl->curve.neutral.y, sl->curve.neutral.z};
+        m.localSss.highlight = {sl->curve.highlight.x, sl->curve.highlight.y, sl->curve.highlight.z};
+        m.localSss.wrap = sl->curve.wrap;
+        m.localSss.strength = sl->curve.strength;
+      } else if (!sssCurve.enabled || sssCurve.strength <= 0.001f) {
+        m.localSss.enabled = true;
+        m.localSss.shadow = {sssCurve.shadow.x, sssCurve.shadow.y, sssCurve.shadow.z};
+        m.localSss.neutral = {sssCurve.neutral.x, sssCurve.neutral.y, sssCurve.neutral.z};
+        m.localSss.highlight = {sssCurve.highlight.x, sssCurve.highlight.y, sssCurve.highlight.z};
+        m.localSss.wrap = sssCurve.wrap;
+        m.localSss.strength = (sssCurve.strength > 0.001f) ? sssCurve.strength : 1.f;
+      } else {
+        m.localSss.enabled = false;
+      }
+    };
     auto material = [&](tool::Entity e, const MeshRenderer& mr) {
       tool::Material m = materialFor(e, mr, memo, highlight);
-      if (mr.sspEnabled) {
-        if (const auto* sl = scene.world().get<SssLocalComp>(e); sl && sl->curve.enabled) {
-          const sss::V3 tone = sss::toneAt(sl->curve, 0.5f + 0.25f * sl->curve.wrap);
-          const float toneLum = std::max(0.2126f * tone.x + 0.7152f * tone.y + 0.0722f * tone.z, 0.15f);
-          const float k = std::clamp(sl->curve.strength, 0.f, 1.f) * (1.f - m.metallic);
-          m.albedo = {
-            std::clamp(m.albedo.x * ((1.f - k) + k * (tone.x / toneLum)), 0.f, 1.f),
-            std::clamp(m.albedo.y * ((1.f - k) + k * (tone.y / toneLum)), 0.f, 1.f),
-            std::clamp(m.albedo.z * ((1.f - k) + k * (tone.z / toneLum)), 0.f, 1.f)
-          };
-        }
-      }
+      applyLocalSss(e, mr, m);
       return m;
     };
     // Pedacos desenhados por um objeto: um por parte (no de modelo, cada parte com o seu material; a cor editada
@@ -2513,6 +2539,7 @@ private:
           const tool::assets::ModelPart& part = lm->data.parts[static_cast<size_t>(pi)];
           tool::Material m = part.material;
           m.castShadow = mr.castShadow; m.receiveShadow = mr.receiveShadow;
+          m.sspEnabled = mr.sspEnabled;
           m.emissive = emissionOf(mr); m.opacity = mr.opacity; applyFog(m, mr);
           const PartOverride* override = nullptr;
           if (po) for (const PartOverride& ov : po->items) if (ov.part == pi) {
@@ -2523,6 +2550,7 @@ private:
           else if (singlePart && mr.textureId != 0) m.albedoMap = lib.texture(mr.texturePath());
           if (singlePart && mr.normalMapId != 0) { m.normalMap = lib.texture(mr.normalMapPath()); m.normalStrength = mr.normalStrength; }
           if (highlight && e == selected) m.albedo = m.albedo * 1.25f;
+          applyLocalSss(e, mr, m);
           fn(pickMesh(part.meshRef(), e, cam), m);
         }
         return;
@@ -3479,14 +3507,11 @@ private:
         const float bloomStr = probeBloom ? std::max(sceneBloom, 0.5f * probeBloomW_) : sceneInfo.render.lighting.bloomStrength;
         gpu.setBloom((sceneInfo.render.lighting.bloom || probeBloom) && !cam.ortho, sceneInfo.render.lighting.bloomThreshold, bloomStr);   // camera 2D: sem bloom
         { auto fog = sceneInfo.render.aerialFog; if (meshStudioView) fog.enabled = false; gpu.setAerialFog(fog); }   // estudio: sem neblina da cena
-        const SssLocalComp* selSss = scene.world().alive(selected) ? scene.world().get<SssLocalComp>(selected) : nullptr;
-        const bool useSelSss = !sssCurve.enabled && selSss && selSss->curve.enabled;
-        const auto& sc = useSelSss ? selSss->curve : sssCurve;
-        gpu.setSssPrismatic(sc.enabled && !cam.ortho,
-                            {sc.shadow.x, sc.shadow.y, sc.shadow.z},
-                            {sc.neutral.x, sc.neutral.y, sc.neutral.z},
-                            {sc.highlight.x, sc.highlight.y, sc.highlight.z},
-                            sc.wrap, sc.strength);
+        gpu.setSssPrismatic(sssCurve.enabled && !cam.ortho,
+                            {sssCurve.shadow.x, sssCurve.shadow.y, sssCurve.shadow.z},
+                            {sssCurve.neutral.x, sssCurve.neutral.y, sssCurve.neutral.z},
+                            {sssCurve.highlight.x, sssCurve.highlight.y, sssCurve.highlight.z},
+                            sssCurve.wrap, sssCurve.strength);
         gpu.setFxaa(aaMode == 1);
         gpu.setTextureFilter(sceneInfo.render.textureFilter);
         // Pos-processamento na GPU: so se o ceu tambem ja foi desenhado la (o da CPU entra DEPOIS do pos-processamento no caminho da CPU).
@@ -3599,13 +3624,11 @@ private:
     const bool reCpu = shadows && sigCpuValid[vi] && sigCpu[vi] == sigNow;
     const bool rePoint = pointShadows && psigCpuValid[vi] && psigCpu[vi] == psigNow;
     renderer.setLighting(lf, reCpu, rePoint);
-    const SssLocalComp* selSssCpu = scene.world().alive(selected) ? scene.world().get<SssLocalComp>(selected) : nullptr;
-    const auto& scCpu = (!sssCurve.enabled && selSssCpu && selSssCpu->curve.enabled) ? selSssCpu->curve : sssCurve;
-    renderer.setSssPrismatic(scCpu.enabled && !cam.ortho,
-                             {scCpu.shadow.x, scCpu.shadow.y, scCpu.shadow.z},
-                             {scCpu.neutral.x, scCpu.neutral.y, scCpu.neutral.z},
-                             {scCpu.highlight.x, scCpu.highlight.y, scCpu.highlight.z},
-                             scCpu.wrap, scCpu.strength);
+    renderer.setSssPrismatic(sssCurve.enabled && !cam.ortho,
+                             {sssCurve.shadow.x, sssCurve.shadow.y, sssCurve.shadow.z},
+                             {sssCurve.neutral.x, sssCurve.neutral.y, sssCurve.neutral.z},
+                             {sssCurve.highlight.x, sssCurve.highlight.y, sssCurve.highlight.z},
+                             sssCurve.wrap, sssCurve.strength);
     if (shadows) { sigCpu[vi] = sigNow; sigCpuValid[vi] = true; if (renderer.shadowPassSkipped()) ++prof.counters.shadowReused; }
     if (pointShadows) { psigCpu[vi] = psigNow; psigCpuValid[vi] = true; } else psigCpuValid[vi] = false;
     if (depthGrid) {

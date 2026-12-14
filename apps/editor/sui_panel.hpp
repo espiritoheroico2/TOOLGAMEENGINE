@@ -247,12 +247,15 @@ class Canvas {
   // para o canto da janela aparecer. O raio vem de ui_style::windowRadius() a cada quadro. Avanca `paint` por item.
   static void appendBody(std::vector<SR::UIRenderItem>& out, float x, float y, float w, float h, SU::Vec4 color, float z,
                          SU::UIHandle owner, std::uint32_t clip, std::uint64_t& paint) {
-    const float r = std::min({std::max(0.f, editor::ui_style::windowRadius() - 1.f), w * 0.5f, h});
+    const float r = std::min({std::max(0.f, editor::ui_style::windowRadius() - 1.f), w * 0.5f, h * 0.5f});
     out.push_back(solidItem(x, y, w, h, color, z, owner, clip, paint++));
     if (r <= 0.f) return;
     out.back().cornerRadius = r;
+    out.back().cornerRadii[0] = 0.f;
+    out.back().cornerRadii[1] = 0.f;
+    out.back().cornerRadii[2] = r;
+    out.back().cornerRadii[3] = r;
     out.back().flags |= SR::FlagRoundedPanel;
-    out.push_back(solidItem(x, y, w, h - r, color, z, owner, clip, paint++));   // tampa os cantos de cima (retos)
   }
 
   static SR::UIRenderItem solidItem(float x, float y, float w, float h, SU::Vec4 color, float z, SU::UIHandle owner, std::uint32_t clip,

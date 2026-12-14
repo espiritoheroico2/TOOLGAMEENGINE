@@ -349,28 +349,30 @@ inline void Editor::stepPlay(float dt) {
     if (play.world.enableInterpolation) {
       play.world.GetInterpolatedTransforms(play.tf, play.renderTf);
       play.syncPhysicsToEcsParallel(w, 1.f, &play.renderTf);
-    } else {
+    } else if (play.world.stats.steps > 0) {
       play.syncPhysicsToEcsParallel(w, 1.f);
     }
 
     // 5) eventos de colisao -> Tool OnCollision
-    for (const auto& ev : play.world.GetCollisionEvents()) {
-      if (ev.type != Newtoon::CollisionType::Enter || ev.entityA >= play.ents.size() || ev.entityB >= play.ents.size()) continue;
-      for (int side = 0; side < 2; ++side) {
-        const size_t self = side ? ev.entityB : ev.entityA, other = side ? ev.entityA : ev.entityB;
-        const tool::Entity es = play.ents[self], eo = play.ents[other]; if (!w.alive(es) || !w.alive(eo)) continue;
-        auto* tl = w.get<ToolsComp>(es); if (!tl) continue;
-        for (int i = 0; i < tl->count; ++i) {
-          ToolItem& it = tl->items[i]; if (!it.enabled || it.kind != static_cast<int>(ToolKind::OnCollision)) continue;
-          if (it.target[0] && !(scene.tags().find(it.target) != tool::kInvalidIndex && w.tagMask(eo).test(scene.tags().find(it.target)))) continue; // filtro por tag
-          const Name* ns = w.get<Name>(es); const Name* no = w.get<Name>(eo);
-          if (it.mode == 0) tool::logInfo(std::string("Collision: ") + (ns ? ns->text : "?") + " hit " + (no ? no->text : "?"));
-          else if (it.mode == 1) play.destroyQueue.push_back(eo);
-          else if (it.mode == 2) play.destroyQueue.push_back(es);
-          else if (it.mode == 3 && play.rb[self].IsDynamic()) {
-            play.rb[self].AddImpulse({0.f, (it.a > 0.f ? it.a : 5.f) / play.rb[self].inverseMass, 0.f}); // quica: a = velocidade vertical (m/s)
-            play.wasSleeping[self] = 0;
-            play.world.NotifyBodyAwake(static_cast<Newtoon::Entity>(self));
+    if (w.storageCount<ToolsComp>() > 0 && !play.world.GetCollisionEvents().empty()) {
+      for (const auto& ev : play.world.GetCollisionEvents()) {
+        if (ev.type != Newtoon::CollisionType::Enter || ev.entityA >= play.ents.size() || ev.entityB >= play.ents.size()) continue;
+        for (int side = 0; side < 2; ++side) {
+          const size_t self = side ? ev.entityB : ev.entityA, other = side ? ev.entityA : ev.entityB;
+          const tool::Entity es = play.ents[self], eo = play.ents[other]; if (!w.alive(es) || !w.alive(eo)) continue;
+          const auto* tl = cw.get<ToolsComp>(es); if (!tl) continue;
+          for (int i = 0; i < tl->count; ++i) {
+            const ToolItem& it = tl->items[i]; if (!it.enabled || it.kind != static_cast<int>(ToolKind::OnCollision)) continue;
+            if (it.target[0] && !(scene.tags().find(it.target) != tool::kInvalidIndex && w.tagMask(eo).test(scene.tags().find(it.target)))) continue; // filtro por tag
+            const Name* ns = cw.get<Name>(es); const Name* no = cw.get<Name>(eo);
+            if (it.mode == 0) tool::logInfo(std::string("Collision: ") + (ns ? ns->text : "?") + " hit " + (no ? no->text : "?"));
+            else if (it.mode == 1) play.destroyQueue.push_back(eo);
+            else if (it.mode == 2) play.destroyQueue.push_back(es);
+            else if (it.mode == 3 && play.rb[self].IsDynamic()) {
+              play.rb[self].AddImpulse({0.f, (it.a > 0.f ? it.a : 5.f) / play.rb[self].inverseMass, 0.f}); // quica: a = velocidade vertical (m/s)
+              play.wasSleeping[self] = 0;
+              play.world.NotifyBodyAwake(static_cast<Newtoon::Entity>(self));
+            }
           }
         }
       }

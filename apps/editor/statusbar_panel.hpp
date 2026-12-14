@@ -8,6 +8,7 @@
 #include "statusbar_model.hpp"
 #include "theme_colors.hpp"
 #include "ui_style.hpp"
+#include "SpriteUi/Core/ThemeTokens.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -65,7 +66,8 @@ class StatusBarPanel {
       first = false;
       if (segment.dot != Dot::None) {   // bolinha viva (FPS): cor do semaforo do tema
         const palette::Rgb& c = segment.dot == Dot::Good ? tc.good : segment.dot == Dot::Warn ? tc.warn : tc.bad;
-        canvas_.addSolid(x, (barHeight - kDotSize) * 0.5f, kDotSize, kDotSize, sui::PaletteColor(c), 0.3f, kDotSize * 0.5f);
+        const float dotRadius = SU::ConcentricRadius(tokens_.radiusSm, 0.f);
+        canvas_.addSolid(x, (barHeight - kDotSize) * 0.5f, kDotSize, kDotSize, sui::PaletteColor(c), 0.3f, dotRadius);
         x += kDotSize + kDotGap;
         // Slot de largura fixa (o maior valor esperado): o texto seguinte nao treme quando o FPS muda de digitos.
         const float slot = canvas_.layout("888 FPS", fontSize).size.x;
@@ -76,9 +78,10 @@ class StatusBarPanel {
       x += canvas_.addText(x, textY, segment.text, fontSize, colorOf(segment.tone), windowW * 0.5f);
       if (segment.progress >= 0.f) {   // barra de progresso (shaders): trilho + preenchimento
         const float by = (barHeight - kBarH) * 0.5f;
+        const float barRadius = SU::ConcentricRadius(tokens_.radiusSm, 1.f);
         x += kDotGap;
-        canvas_.addSolid(x, by, kBarW, kBarH, hairline, 0.2f, kBarH * 0.5f);
-        canvas_.addSolid(x, by, std::max(kBarH, kBarW * segment.progress), kBarH, sui::PaletteColor(tc.good), 0.3f, kBarH * 0.5f);
+        canvas_.addSolid(x, by, kBarW, kBarH, hairline, 0.2f, barRadius);
+        canvas_.addSolid(x, by, std::max(kBarH, kBarW * segment.progress), kBarH, sui::PaletteColor(tc.good), 0.3f, barRadius);
         x += kBarW;
       }
     }
@@ -105,6 +108,7 @@ class StatusBarPanel {
 
   sui::Canvas canvas_;
   sui::SpriteUiSdlRenderer& sdl_;
+  SU::ThemeTokens tokens_ = SU::ThemeTokens::Dark();
   sui::Theme theme_;
   StatusBarModel model_;
   SR::RenderExtractor extractor_;

@@ -293,6 +293,16 @@ bool UIConfigManager::ValidateAndStage(
                     json.Restore(mark);
                     if (!json.SkipValue()) return false;
                 }
+            } else if (*key == "reducedMotion") {
+                const std::size_t mark = json.Position();
+                if (const auto b = json.ParseBool()) {
+                    staged.reducedMotion = *b;
+                } else {
+                    json.Restore(mark);
+                    if (!json.SkipValue()) return false;
+                }
+            } else if (*key == "radiusMd") {
+                staged.radiusMd = ReadFloatOr(json, 8.0f, 0.0f, 64.0f);
             } else if (*key == "windows") {
                 if (!json.Consume('[')) return false;
                 if (!json.Consume(']')) {
@@ -335,6 +345,8 @@ std::string UIConfigManager::Serialize(const UISettingsConfig& config) {
     ss << "  \"globalScale\": " << finiteOr(config.globalScale, 1.0f) << ",\n";
     ss << "  \"activeTheme\": " << config.activeTheme << ",\n";
     ss << "  \"enableVSync\": " << (config.enableVSync ? "true" : "false") << ",\n";
+    ss << "  \"reducedMotion\": " << (config.reducedMotion ? "true" : "false") << ",\n";
+    ss << "  \"radiusMd\": " << finiteOr(config.radiusMd, 8.0f) << ",\n";
     ss << "  \"windows\": [\n";
 
     for (std::size_t i = 0; i < config.windows.size(); ++i) {

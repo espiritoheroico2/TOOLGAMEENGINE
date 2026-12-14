@@ -10,6 +10,7 @@
 #define LP_ENABLE_POINT_SHADOWS // sombras de pontuais/spot da engine (lightprism/Common/PointShadow.hlsli)
 #include "../lightprism/Common/ClusterLighting.hlsli"
 #include "../lightprism/Common/Ibl.hlsli"
+#include "../lightprism/Common/Tonemap.hlsli"
 #include "surface_common.hlsl"
 
 cbuffer FrameBuffer : register(b4) {
@@ -195,21 +196,14 @@ VSOut VSMainEm(VSIn i) {
 }
 #endif
 
-// ACES (Narkowicz). O alvo final e sRGB: o hardware converte; por isso so o ACES aqui (como pede a LightPrism).
-float3 ToneMapACESFilm(float3 x) { return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)); }
+// ACES (Narkowicz). O alvo final e sRGB: o hardware converte; por isso so o tone mapping linear aqui (como pede a LightPrism).
+float3 ToneMapACESFilm(float3 x) { return ACESFilm3(x); }
 
 // LUT da BRDF (split-sum) gerada pela LightPrism (Ibl::BuildBrdfLut, 32x32): x = NoV, y = rugosidade; R = A, G = B.
-// Interpolacao bilinear igual a Ibl::SampleBrdfLut (feita com Load, pois o RHI da engine nao tem amostrador).
 static const float LUT_SIZE = 32.0f;
 float2 BrdfLutBilinear(float NoV, float rough) {
-  float fx = clamp(saturate(NoV) * LUT_SIZE - 0.5f, 0.0f, LUT_SIZE - 1.0f);
-  float fy = clamp(saturate(rough) * LUT_SIZE - 0.5f, 0.0f, LUT_SIZE - 1.0f);
-  int x0 = int(fx), y0 = int(fy);
-  int x1 = min(x0 + 1, int(LUT_SIZE) - 1), y1 = min(y0 + 1, int(LUT_SIZE) - 1);
-  float tx = fx - float(x0), ty = fy - float(y0);
-  float2 p00 = IblBrdfLut.Load(int3(x0, y0, 0)), p10 = IblBrdfLut.Load(int3(x1, y0, 0));
-  float2 p01 = IblBrdfLut.Load(int3(x0, y1, 0)), p11 = IblBrdfLut.Load(int3(x1, y1, 0));
-  return lerp(lerp(p00, p10, tx), lerp(p01, p11, tx), ty);
+  float2 lutUv = clamp(float2(saturate(NoV), saturate(rough)), 0.5f / LUT_SIZE, 1.0f - 0.5f / LUT_SIZE);
+  return IblBrdfLut.SampleLevel(TexBilinear, lutUv, 0.0f);
 }
 
 // Amostra AlbedoMap/NormalMap com o sampler fixo do filtro ativo; derivadas ja calculadas fora de ramo.
@@ -278,16 +272,24 @@ float4 PSMain(VSOut i) : SV_Target {
   s.V = normalize(i.toCam);
   s.albedo = albedo;
   s.metallic = metal;
-  s.roughness = max(rough, LP_MIN_ROUGHNESS);
+  // Geometric Specular AA: suaviza especular em arestas e micro-triangulos via variancia da normal na tela.
+  float3 dndu = ddx(N), dndv = ddy(N);
+  float geomRoughVar = min(0.18f, 0.25f * (dot(dndu, dndu) + dot(dndv, dndv)));
+  s.roughness = sqrt(saturate(rough * rough + geomRoughVar));
+  s.roughness = max(s.roughness, LP_MIN_ROUGHNESS);
 
-  // Luz ambiente (IBL, como Ibl::IblEvaluate da LightPrism). O ambiente atual e uniforme: a irradiancia SH9 e a radiancia
-  // refletida sao a mesma cor, entao o especular e exato. Com cubemap, a radiancia de R vira o cubemap pre-filtrado.
+  // Luz ambiente (IBL, como Ibl::IblEvaluate da LightPrism) com compensacao de multiplo espalhamento (Fdez-Aguera).
   float ao = AoMap.Load(int3(int2(i.clip.xy), 0));
   float NoV = max(dot(N, s.V), 1e-4f);
   float3 F0 = lerp(float3(0.04f, 0.04f, 0.04f), albedo, metal);
   float2 ab = BrdfLutBilinear(NoV, s.roughness);            // A = escala de F0, B = vies (split-sum)
-  float3 Fss = F0 * ab.x + ab.y;
-  float3 kD = (1.0f - min(Fss, 1.0f)) * (1.0f - metal);     // energia que nao vira especular
+  float3 FssEss = F0 * ab.x + ab.y;
+  float Ess = saturate(ab.x + ab.y);
+  float Ems = 1.0f - Ess;
+  float3 Favg = F0 + (1.0f - F0) / 21.0f;
+  float3 FmsEms = (FssEss * Favg * Ems) / max(1.0f - Favg * Ems, 1e-4f);
+  float3 kS = FssEss + FmsEms;
+  float3 kD = max(1.0f - kS, 0.0f) * (1.0f - metal);        // energia que nao vira especular
   float3 R = normalize(lerp(N, N * (2.0f * dot(N, s.V)) - s.V, IblDominantDirFactor(s.roughness)));
   // Luz indireta: a irradiancia SH9 do ambiente. Dentro de uma Indirect Light Probe, o editor troca essa SH pela
   // irradiancia capturada na sonda (gpu_renderer, setIndirectProbe). Sem reflexo de sonda: so difuso indireto.
@@ -296,7 +298,9 @@ float4 PSMain(VSOut i) : SV_Target {
   // GI por sondas: a irradiancia do ponto no lugar do ambiente uniforme (ceu tapado por paredes e cor rebatida). O especular usa a mesma
   // irradiancia: dentro de uma sala fechada ele nao pode refletir um ceu que ninguem ve.
   float4 gi = GiMap.Load(int3(int2(i.clip.xy), 0));
-  float3 ambient = kD * albedo * lerp(IblEvaluateIrradiance(N), gi.rgb, gi.a) * ao + Fss * lerp(IblEvaluateIrradiance(R), gi.rgb, gi.a) * IblSpecularOcclusion(NoV, ao, s.roughness);
+  float3 irr = lerp(IblEvaluateIrradiance(N) * Ibl.intensity, gi.rgb, gi.a);
+  float3 specEnv = lerp(IblEvaluateIrradiance(R) * Ibl.intensity, gi.rgb, gi.a);
+  float3 ambient = kD * albedo * irr * ao + kS * specEnv * IblSpecularOcclusion(NoV, ao, s.roughness);
   float3 color = ambient;
   // Luzes do sol, pontuais e spot: pelos clusters (e pelas cascatas do sol).
   gSunFromRt = i.sunFromRt;   // o sol usa a visibilidade por raio neste quadro (ver SunShadowVisibility)
@@ -369,7 +373,8 @@ float4 PSMain(VSOut i) : SV_Target {
     }
     color = lerp(color, fogCol, saturate(fogAmt));
   }
-  return float4(ToneMapACESFilm(color), outAlpha);   // alfa do material / transmissao (a mascara do ceu depende disso)
+  const uint tonemapMode = (Globals.qualityFlags >> 8u) & 0xFFu;
+  return float4(EvaluateTonemap(color, tonemapMode), outAlpha);   // alfa do material / transmissao (a mascara do ceu depende disso)
 }
 
 // Passe de emissao (bloom): so a radiancia emissiva do objeto, sem luz nem tone mapping. Usa o mesmo VS do PBR, para a

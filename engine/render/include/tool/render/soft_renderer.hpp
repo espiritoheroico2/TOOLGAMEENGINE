@@ -211,6 +211,13 @@ struct Material { Vec3 albedo{0.8f, 0.8f, 0.8f}; f32 roughness = 0.5f; f32 metal
   f32 clearcoat = 0.f;                     // 0..1: verniz especular dieletrico estilo Blender Principled BSDF
   f32 transmission = 0.f;                  // 0..1: transmissao/vidro com reflexo Fresnel estilo Blender Principled BSDF
   bool sspEnabled = false;                 // true: aplica Subsurface Prismatic (curva de 3 tons) neste objeto
+  struct LocalSss {
+    bool enabled = false;
+    Vec3 shadow{0.25f, 0.18f, 0.35f};
+    Vec3 neutral{0.7f, 0.6f, 0.55f};
+    Vec3 highlight{1.f, 0.95f, 0.8f};
+    f32 wrap = 0.3f, strength = 1.f;
+  } localSss;
   bool alphaBlend = false;                 // true: vai para o passe transparente e o alfa da textura multiplica a opacidade (sprites)
   i32 sortOrder = 0;                       // so com alphaBlend: ordem de desenho entre sprites (maior = na frente)
   bool transparent() const { return opacity < 1.f || alphaBlend; }
@@ -506,7 +513,9 @@ public:
       for (size_t i = b; i < e; ++i) {
         if (!tCovered_[i]) continue;
         // Mistura em linear (como a GPU, que blenda no formato sRGB): decodifica, mistura e codifica de volta.
-        const LightPrism::Vec3 o = LightPrism::Reference::TonemapToSRGB(LightRig::lp(tDirect_[i] + tAmb_[i]));
+        const LightPrism::Vec3 o = LightPrism::Reference::TonemapToSRGB(
+            LightRig::lp(tDirect_[i] + tAmb_[i]),
+            static_cast<LightPrism::TonemapMode>(std::clamp(lf_.tonemapMode, 0, 2)));
         const f32 a = std::clamp(tAlpha_[i], 0.f, 1.f);
         u8* px = &color_[i * 4];
         const f32 src[3] = {o.x, o.y, o.z};
@@ -751,7 +760,14 @@ private:
       col = col + sunRaw * vis;
     }
     // Subsurface Prismatic (ajuste fino de cor por curva de 3 tons preservando sombras e luzes).
-    if ((sssOn_ || m.sspEnabled) && m.shaderMode == 0 && sssStrength_ > 0.001f) {
+    const bool useLocalSss = m.localSss.enabled && m.localSss.strength > 0.001f;
+    const bool useGlobalSss = !useLocalSss && (sssOn_ || m.sspEnabled) && sssStrength_ > 0.001f;
+    if ((useLocalSss || useGlobalSss) && m.shaderMode == 0) {
+      const Vec3& sSh = useLocalSss ? m.localSss.shadow : sssShadow_;
+      const Vec3& sNe = useLocalSss ? m.localSss.neutral : sssNeutral_;
+      const Vec3& sHi = useLocalSss ? m.localSss.highlight : sssHighlight_;
+      const f32 sWrap = useLocalSss ? m.localSss.wrap : sssWrap_;
+      const f32 sStr = useLocalSss ? m.localSss.strength : sssStrength_;
       const LightPrism::Vec3 sunL = lf_.hasSun ? LightPrism::Vec3{-lf_.sun.direction.x, -lf_.sun.direction.y, -lf_.sun.direction.z}
                                                : LightPrism::Vec3{0.424264f, 0.848528f, 0.318198f};
       const LightPrism::Vec3 sunC = lf_.hasSun ? LightPrism::Vec3{lf_.sun.color.x * lf_.sun.intensity, lf_.sun.color.y * lf_.sun.intensity, lf_.sun.color.z * lf_.sun.intensity}
@@ -759,13 +775,13 @@ private:
       const f32 lum = 0.2126f * col.x + 0.7152f * col.y + 0.0722f * col.z;
       const f32 litRef = std::max(0.2126f * alb.x * sunC.x + 0.7152f * alb.y * sunC.y + 0.0722f * alb.z * sunC.z, 0.05f);
       const f32 ndotl = s.N.x * sunL.x + s.N.y * sunL.y + s.N.z * sunL.z;
-      const f32 w = std::clamp(sssWrap_, 0.f, 1.f);
+      const f32 w = std::clamp(sWrap, 0.f, 1.f);
       const f32 ndotlWrap = std::clamp((ndotl + w) / (1.f + w), 0.f, 1.f);
       const f32 t = std::clamp(std::min(ndotlWrap, std::clamp(lum / litRef, 0.f, 1.f) + w * 0.15f), 0.f, 1.f);
       auto mix3 = [](const Vec3& a, const Vec3& b, f32 u) { return Vec3{a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u, a.z + (b.z - a.z) * u}; };
-      const Vec3 tone = t < 0.5f ? mix3(sssShadow_, sssNeutral_, t * 2.f) : mix3(sssNeutral_, sssHighlight_, (t - 0.5f) * 2.f);
+      const Vec3 tone = t < 0.5f ? mix3(sSh, sNe, t * 2.f) : mix3(sNe, sHi, (t - 0.5f) * 2.f);
       const f32 toneLum = std::max(0.2126f * tone.x + 0.7152f * tone.y + 0.0722f * tone.z, 0.15f);
-      const f32 k = std::clamp(sssStrength_, 0.f, 1.f) * (1.f - m.metallic);
+      const f32 k = std::clamp(sStr, 0.f, 1.f) * (1.f - m.metallic);
       const LightPrism::Vec3 graded{col.x * (tone.x / toneLum), col.y * (tone.y / toneLum), col.z * (tone.z / toneLum)};
       col = col * (1.f - k) + graded * k;
     }
@@ -959,9 +975,11 @@ private:
     }
     return d;
   }
-  // Tonemap ACES + sRGB exato (Reference::TonemapToSRGB, o mesmo do HLSL). A exposicao ja esta nas intensidades.
+  // Tonemap selecionado (Reference::TonemapToSRGB, o mesmo do HLSL) + sRGB exato. A exposicao ja esta nas intensidades.
   void put(size_t i, Vec3 c) const {
-    const LightPrism::Vec3 o = LightPrism::Reference::TonemapToSRGB(LightRig::lp(c));
+    const LightPrism::Vec3 o = LightPrism::Reference::TonemapToSRGB(
+        LightRig::lp(c),
+        static_cast<LightPrism::TonemapMode>(std::clamp(lf_.tonemapMode, 0, 2)));
     u8* px = &color_[i * 4];
     px[0] = toByte(o.x); px[1] = toByte(o.y); px[2] = toByte(o.z); px[3] = 255;
   }

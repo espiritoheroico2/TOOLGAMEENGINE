@@ -207,12 +207,26 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
     const uint nGiFull = clamp((uint)(aoGiParams.z + 0.5), 1u, 16u);
     const uint nGi = max(1u, (uint)(lerp((float)nGiFull, max(1.0, (float)nGiFull * 0.25), budgetT) + 0.5));
     const float giDist = max(0.5, aoGiParams.w);
-    // Com amostragem direta (flag 32 e lista de emissores), a emissao nao entra no acerto: o bloco abaixo cobre os emissores.
+    // Emissao por acerto e NEE combinadas com MIS (Power Heuristic, beta=2).
     const uint nEm = (uint)max(0.0, budgetParams.z + 0.5);
     const bool directEm = (flags & 32u) != 0u && nEm > 0u;
+    float totalEmPower = 0.0;
+    if (directEm) {
+      for (uint ek = 0u; ek < nEm; ++ek) {
+        if (LpEm[ek].e1.w > 0.0) {
+          const LpEmTri em0 = LpEm[ek];
+          const float area0 = 0.5 * length(cross(em0.e1.xyz, em0.e2.xyz));
+          const float lum0 = dot(em0.emis.rgb, float3(0.2126, 0.7152, 0.0722));
+          if (area0 > 1e-8) totalEmPower = max(lum0, 1e-6) * area0 / em0.e1.w;
+          break;
+        }
+      }
+    }
     float3 giSum = float3(0.0, 0.0, 0.0);
     [loop] for (uint s = 0u; s < nGi; ++s) {
       const float3 dir = CosineHemisphere(s, nGi, rot + 1.17, N, T, B);
+      const float cosTheta = max(0.0, dot(N, dir));
+      const float pBsdf = cosTheta / 3.14159265;
       RayDesc gray;
       gray.Origin = origin;
       gray.Direction = dir;
@@ -222,7 +236,8 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
       gq.TraceRayInline(SceneTlas, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, 0xFF, gray);
       while (gq.Proceed()) { }
       if (gq.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
-        const float3 hitP = gray.Origin + dir * gq.CommittedRayT();
+        const float hitT = gq.CommittedRayT();
+        const float3 hitP = gray.Origin + dir * hitT;
         const RtInstInfo info = RtInst[gq.CommittedInstanceID()];
         // Acerto por tras (bit 64 do flags, opt-in: a convencao de frente do DXR depende do backend; bit 128 inverte o sentido): preto, nao iluminado.
         // Dupla face (layer.x) nao entra: o RtInstInfo por instancia ainda nao carrega o flag do material.
@@ -243,13 +258,21 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
         const float ndl = max(0.0, dot(hitN, sunDir.xyz));
         const float3 direct = (sunColor.w > 0.5) ? (info.albedoRough.rgb * sunColor.rgb * (sunDir.w * ndl * sunVis / 3.14159265)) : float3(0.0, 0.0, 0.0);
         const float3 amb = info.albedoRough.rgb * skyColor.rgb * 0.25;
-        const float att = 1.0 - SmoothStep01(gq.CommittedRayT() / giDist);
-        if (!backHit) giSum += (direct + amb + (directEm ? float3(0.0, 0.0, 0.0) : info.emissiveMetal.rgb)) * att;
+        float3 hitEm = info.emissiveMetal.rgb;
+        if (directEm && totalEmPower > 0.0 && any(hitEm > 0.0)) {
+          const float lumHit = max(dot(hitEm, float3(0.2126, 0.7152, 0.0722)), 1e-6);
+          const float cosLHit = abs(dot(hitN, -dir));
+          const float pNeeHit = (lumHit / totalEmPower) * (hitT * hitT) / max(cosLHit, 1e-5);
+          const float wBsdf = (pBsdf * pBsdf) / max(pBsdf * pBsdf + pNeeHit * pNeeHit, 1e-12);
+          hitEm *= wBsdf;
+        }
+        const float att = 1.0 - SmoothStep01(hitT / giDist);
+        if (!backHit) giSum += ((direct + amb) * (1.0 - saturate(info.emissiveMetal.w)) + hitEm) * att;
       } else {
         giSum += skyColor.rgb * 0.18;
       }
       // Amostragem direta de emissor: sorteia um triangulo (escolha por potencia, busca binaria na CDF em v0.w) e um ponto nele,
-      // com raio de sombra contra o TLAS. Estimador (1/pi) * Le * cosS * cosL * area / d^2, dividido pela probabilidade p (e1.w).
+      // com raio de sombra contra o TLAS. Estimador (1/pi) * Le * cosS * cosL * area / d^2, dividido pela probabilidade p (e1.w), ponderado pelo Power Heuristic MIS.
       if (directEm) {
         const float r1 = Ign(float2(id.xy) + float2(s * 7.31, 1.17) + seedOff);
         const float r2 = Ign(float2(id.yx) + float2(s * 3.17, 5.83) + seedOff);
@@ -279,15 +302,19 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
             eq.TraceRayInline(SceneTlas, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, 0xFF, eray);
             while (eq.Proceed()) { }
             if (eq.CommittedStatus() != COMMITTED_TRIANGLE_HIT) {
+              const float area = 0.5 * area2;
+              const float pNee = em.e1.w * d2 / max(area * cosL, 1e-5);
+              const float pBsdfNee = cosS / 3.14159265;
+              const float wNee = (pNee * pNee) / max(pNee * pNee + pBsdfNee * pBsdfNee, 1e-12);
               const float att = 1.0 - SmoothStep01(dl / giDist);
               const float invP = 1.0 / max(em.e1.w, 1e-12);   // 1/p do emissor sorteado
-              giSum += em.emis.rgb * (cosS * cosL * (0.5 * area2) * invP / (3.14159265 * d2)) * att;
+              giSum += em.emis.rgb * (cosS * cosL * area * invP / (3.14159265 * d2)) * wNee * att;
             }
           }
         }
       }
     }
-    o.giAo.rgb += (giSum / float(nGi)) * (0.45 * (1.0 - metal * 0.6));
+    o.giAo.rgb += (giSum / float(nGi)) * (0.45 * (1.0 - metal));
   }
 
   // 3) Oclusao Ambiente RT (bit 2): hemisferio com any-hit

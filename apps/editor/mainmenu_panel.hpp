@@ -5,7 +5,7 @@
 #include "sui_panel.hpp"
 #include "theme_colors.hpp"
 
-#include "SpriteUi/Widgets/Legacy/MenuBar.hpp"
+#include "SpriteUi/Widgets/MenuBar.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -20,8 +20,8 @@
 namespace editor::mainmenu {
 
 namespace SU = ToolEngine::SpriteUi;
-// Menu da barra principal: a API antiga do MenuBar fica em Widgets::Legacy na SpriteUI atual.
-namespace SW = ToolEngine::SpriteUi::Widgets::Legacy;
+// Menu da barra principal: consome Widgets::MenuBar unificado da SpriteUI.
+namespace SW = ToolEngine::SpriteUi::Widgets;
 namespace SR = ToolEngine::SpriteUi::Rendering;
 namespace ST = ToolEngine::SpriteUi::Text;
 

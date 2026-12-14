@@ -10,9 +10,13 @@ inline bool hasFlag(int argc, char** argv, const char* flag) {
   return false;
 }
 
-// Valor do ultimo "flag valor" da linha de comando (nullptr se a flag nao existir ou nao tiver valor).
+// Valor do ultimo "flag valor" ou "flag=valor" da linha de comando (nullptr se a flag nao existir ou nao tiver valor).
 inline const char* argValue(int argc, char** argv, const char* flag) {
   const char* value = nullptr;
-  for (int i = 1; i + 1 < argc; ++i) if (std::strcmp(argv[i], flag) == 0) value = argv[i + 1];
+  const std::size_t n = std::strlen(flag);
+  for (int i = 1; i < argc; ++i) {
+    if (std::strcmp(argv[i], flag) == 0 && i + 1 < argc) value = argv[i + 1];
+    else if (std::strncmp(argv[i], flag, n) == 0 && argv[i][n] == '=') value = argv[i] + n + 1;
+  }
   return value;
 }

@@ -12,7 +12,9 @@
 
 #include "SpriteUi/Rendering/PanelSdf.hpp"
 #include "SpriteUi/Rendering/RenderFlags.hpp"
+#include "SpriteUi/Rendering/UIPrimitiveGPU.hpp"
 #include "SpriteUi/SpriteUi.hpp"
+#include "SpriteUi/Text/MsdfAtlas.hpp"
 
 #include <algorithm>
 #include <array>
@@ -206,14 +208,23 @@ using TextureFunction = std::function<SU::Vec4(std::uint32_t slice, SU::Vec2 uv)
 
 class SoftwareRenderBackend final : public R::IRenderBackend {
 public:
-    SoftwareRenderBackend(Image& target, float dpiScale = 1.0f, TextureFunction texture = WhiteTexture)
-        : target_(target), dpi_(dpiScale > 0.0f ? dpiScale : 1.0f), texture_(std::move(texture)) {}
+    SoftwareRenderBackend(Image& target, float dpiScale = 1.0f, TextureFunction texture = WhiteTexture,
+                          SU::Text::MsdfAtlasDesc msdfAtlas = {})
+        : target_(target),
+          dpi_(dpiScale > 0.0f ? dpiScale : 1.0f),
+          texture_(std::move(texture)),
+          msdfAtlas_(msdfAtlas) {}
 
     bool Submit(const R::FramePacket& packet) override {
         if (!R::IsFramePacketValid(packet)) return false;
+        const bool useUber = !packet.uberPrimitives.empty() && packet.uberPrimitives.size() == packet.instances.size();
         for (const R::DrawBatch& batch : packet.batches) {
             for (std::uint32_t i = 0; i < batch.instanceCount; ++i) {
-                Rasterize(packet.instances[batch.firstInstance + i], packet.clipRects);
+                const std::uint32_t idx = batch.firstInstance + i;
+                const R::UIPrimitiveGPU prim = useUber
+                    ? packet.uberPrimitives[idx]
+                    : R::MakeUIPrimitiveFromInstance(packet.instances[idx]);
+                Rasterize(prim, packet.instances[idx].resourceIds[2], packet.clipRects, packet.clipVolumes);
             }
         }
         ++frames_;
@@ -223,9 +234,14 @@ public:
     [[nodiscard]] std::size_t FramesSubmitted() const noexcept { return frames_; }
 
 private:
-    void Rasterize(const R::SpriteInstanceGPU& inst, const std::vector<R::ClipRectGPU>& clips) {
-        const float m00 = inst.transformRow0[0] * dpi_, m01 = inst.transformRow0[1] * dpi_, tx = inst.transformRow0[2] * dpi_;
-        const float m10 = inst.transformRow1[0] * dpi_, m11 = inst.transformRow1[1] * dpi_, ty = inst.transformRow1[2] * dpi_;
+    static bool HasAnyRoundedCorner(const float radii[4]) noexcept {
+        return radii[0] > 0.0f || radii[1] > 0.0f || radii[2] > 0.0f || radii[3] > 0.0f;
+    }
+
+    void Rasterize(const R::UIPrimitiveGPU& prim, std::uint32_t clipIndex, const std::vector<R::ClipRectGPU>& clips,
+                   const std::vector<R::ClipVolumeGPU>& clipVolumes) {
+        const float m00 = prim.transformRow0[0] * dpi_, m01 = prim.transformRow0[1] * dpi_, tx = prim.transformRow0[2] * dpi_;
+        const float m10 = prim.transformRow1[0] * dpi_, m11 = prim.transformRow1[1] * dpi_, ty = prim.transformRow1[2] * dpi_;
         const float det = m00 * m11 - m01 * m10;
         if (std::abs(det) < 1.0e-9f) return;
 
@@ -236,16 +252,39 @@ private:
         const int y0 = std::max(0, static_cast<int>(std::floor(*std::min_element(ys, ys + 4))));
         const int y1 = std::min(target_.height - 1, static_cast<int>(std::ceil(*std::max_element(ys, ys + 4))));
 
-        const std::uint32_t slice = inst.resourceIds[0];
-        const std::uint32_t clipIndex = inst.resourceIds[2];
-        const std::uint32_t flags = inst.resourceIds[3];
-        const bool clipped = clipIndex != R::NoClipIndex && clipIndex < clips.size();
-        const R::ClipRectGPU clip = clipped ? clips[clipIndex] : R::ClipRectGPU{};
+        const std::uint32_t slice = prim.meta[0];
+        const std::uint32_t flags = prim.meta[3];
+        const bool hasClipVol = clipIndex != R::NoClipVolumeId && clipIndex < clipVolumes.size();
+        const bool hasClipRect = !hasClipVol && clipIndex != R::NoClipIndex && clipIndex < clips.size();
+        const R::ClipVolumeGPU clipVol = hasClipVol ? clipVolumes[clipIndex] : R::ClipVolumeGPU{};
+        const R::ClipRectGPU clip = hasClipRect ? clips[clipIndex] : R::ClipRectGPU{};
+        const bool clipVolRounded = hasClipVol && HasAnyRoundedCorner(clipVol.cornerRadii);
+        const SU::Vec2 clipHalf = hasClipVol
+            ? SU::Vec2{(clipVol.rect[2] - clipVol.rect[0]) * 0.5f, (clipVol.rect[3] - clipVol.rect[1]) * 0.5f}
+            : SU::Vec2{};
+        const SU::Vec2 clipCenter = hasClipVol
+            ? SU::Vec2{(clipVol.rect[0] + clipVol.rect[2]) * 0.5f, (clipVol.rect[1] + clipVol.rect[3]) * 0.5f}
+            : SU::Vec2{};
 
         const float sizeX = std::sqrt(m00 * m00 + m10 * m10) / dpi_;   // logical px
         const float sizeY = std::sqrt(m01 * m01 + m11 * m11) / dpi_;
-        const float radius = inst.transformRow1[3];
         const SU::Vec2 halfSize{sizeX * 0.5f, sizeY * 0.5f};
+        const float borderWidth = std::max(0.0f, prim.transformRow1[3]);
+        const bool hasRounded = (flags & R::FlagRoundedPanel) != 0u || HasAnyRoundedCorner(prim.cornerRadii);
+        const bool hasBorder = borderWidth > 0.0f;
+
+        float msdfScreenPxRange = 1.0f;
+        if ((flags & R::FlagMsdfText) != 0u) {
+            const float duDx = std::abs(m11 / det) * std::abs(prim.uvRect[2]);
+            const float duDy = std::abs(m01 / det) * std::abs(prim.uvRect[2]);
+            const float dvDx = std::abs(m10 / det) * std::abs(prim.uvRect[3]);
+            const float dvDy = std::abs(m00 / det) * std::abs(prim.uvRect[3]);
+            const float fwU = std::max(duDx + duDy, 1.0e-5f);
+            const float fwV = std::max(dvDx + dvDy, 1.0e-5f);
+            const float unitX = msdfAtlas_.pxRange / std::max(msdfAtlas_.atlasWidth, 1.0f);
+            const float unitY = msdfAtlas_.pxRange / std::max(msdfAtlas_.atlasHeight, 1.0f);
+            msdfScreenPxRange = std::max(0.5f * (unitX / fwU + unitY / fwV), 1.0f);
+        }
 
         static constexpr float offsets[2] = {0.25f, 0.75f}; // 2x2 supersampling = the edge anti-aliasing
         for (int y = y0; y <= y1; ++y) {
@@ -259,22 +298,52 @@ private:
                         const float u = (m11 * dx - m01 * dy) / det;
                         const float v = (-m10 * dx + m00 * dy) / det;
                         if (u < 0.0f || u >= 1.0f || v < 0.0f || v >= 1.0f) continue;
-                        if (clipped && (px < clip.minX * dpi_ || px >= clip.maxX * dpi_ ||
-                                        py < clip.minY * dpi_ || py >= clip.maxY * dpi_)) continue;
-                        if ((flags & R::FlagRoundedPanel) != 0u) {
+
+                        if (hasClipVol) {
+                            if (px < clipVol.rect[0] * dpi_ || px >= clipVol.rect[2] * dpi_ ||
+                                py < clipVol.rect[1] * dpi_ || py >= clipVol.rect[3] * dpi_) continue;
+                            if (clipVolRounded) {
+                                if (clipHalf.x <= 0.0f || clipHalf.y <= 0.0f) continue;
+                                const SU::Vec2 clipLocal{px / dpi_ - clipCenter.x, py / dpi_ - clipCenter.y};
+                                if (R::EvaluateRoundedBox4Sdf(clipLocal, clipHalf, clipVol.cornerRadii) > 0.0f) continue;
+                            }
+                        } else if (hasClipRect) {
+                            if (px < clip.minX * dpi_ || px >= clip.maxX * dpi_ ||
+                                py < clip.minY * dpi_ || py >= clip.maxY * dpi_) continue;
+                        }
+
+                        float outerCov = 1.0f;
+                        float innerCov = 1.0f;
+                        if (hasRounded || hasBorder) {
                             const SU::Vec2 local{(u - 0.5f) * sizeX, (v - 0.5f) * sizeY};
-                            if (R::EvaluatePanelSdf(local, halfSize, radius) > 0.0f) continue;
+                            const float outerDist = R::EvaluateRoundedBox4Sdf(local, halfSize, prim.cornerRadii);
+                            if (outerDist > 0.0f) continue;
+                            if (hasBorder) {
+                                innerCov = (outerDist + borderWidth <= 0.0f) ? 1.0f : 0.0f;
+                            }
                         }
-                        const SU::Vec2 uv{inst.uvRect[0] + u * inst.uvRect[2], inst.uvRect[1] + v * inst.uvRect[3]};
+                        const float borderCov = outerCov - innerCov;
+                        const float fillCov = innerCov;
+
+                        const SU::Vec2 uv{prim.uvRect[0] + u * prim.uvRect[2], prim.uvRect[1] + v * prim.uvRect[3]};
                         const SU::Vec4 texel = texture_(slice, uv);
-                        SU::Vec4 c{inst.tint[0], inst.tint[1], inst.tint[2], inst.tint[3]};
+                        SU::Vec4 fill{prim.fillColor0[0], prim.fillColor0[1], prim.fillColor0[2], prim.fillColor0[3]};
                         if ((flags & R::FlagMsdfText) != 0u) {
-                            c = {c.x * texel.x, c.y * texel.x, c.z * texel.x, c.w * texel.x}; // r channel = coverage
+                            const float median = std::max(std::min(texel.x, texel.y), std::min(std::max(texel.x, texel.y), texel.z));
+                            const float sd = median - 0.5f + SU::Text::ComputeOpticalWeightBias(msdfScreenPxRange);
+                            const float textAlpha = std::clamp(sd * msdfScreenPxRange + 0.5f, 0.0f, 1.0f);
+                            fill = {fill.x * textAlpha, fill.y * textAlpha, fill.z * textAlpha, fill.w * textAlpha};
                         } else if ((flags & R::FlagBitmapText) != 0u) {
-                            c = {c.x * texel.x, c.y * texel.x, c.z * texel.x, c.w * texel.x};
+                            fill = {fill.x * texel.x, fill.y * texel.x, fill.z * texel.x, fill.w * texel.x};
                         } else {
-                            c = {c.x * texel.x, c.y * texel.y, c.z * texel.z, c.w * texel.w};
+                            fill = {fill.x * texel.x, fill.y * texel.y, fill.z * texel.z, fill.w * texel.w};
                         }
+                        const SU::Vec4 c{
+                            fill.x * fillCov + prim.borderColor[0] * borderCov,
+                            fill.y * fillCov + prim.borderColor[1] * borderCov,
+                            fill.z * fillCov + prim.borderColor[2] * borderCov,
+                            fill.w * fillCov + prim.borderColor[3] * borderCov
+                        };
                         sum = {sum.x + c.x, sum.y + c.y, sum.z + c.z, sum.w + c.w};
                     }
                 }
@@ -293,6 +362,7 @@ private:
     Image& target_;
     float dpi_;
     TextureFunction texture_;
+    SU::Text::MsdfAtlasDesc msdfAtlas_;
     std::size_t frames_ = 0;
 };
 
@@ -359,6 +429,13 @@ public:
 
     std::uint32_t AddClip(const R::ClipRectGPU& clip) {
         clips_.push_back(clip);
+        clipRadii_.push_back({0.0f, 0.0f, 0.0f, 0.0f});
+        return static_cast<std::uint32_t>(clips_.size() - 1);
+    }
+
+    std::uint32_t AddClipVolume(const R::ClipVolumeGPU& volume) {
+        clips_.push_back({volume.rect[0], volume.rect[1], volume.rect[2], volume.rect[3]});
+        clipRadii_.push_back({volume.cornerRadii[0], volume.cornerRadii[1], volume.cornerRadii[2], volume.cornerRadii[3]});
         return static_cast<std::uint32_t>(clips_.size() - 1);
     }
 
@@ -371,15 +448,24 @@ public:
     [[nodiscard]] std::vector<R::UIRenderItem>& Items() noexcept { return items_; }
 
     [[nodiscard]] R::FramePacket Build(R::ExtractionStats* stats = nullptr) const {
-        return R::RenderExtractor{}.Build(1, items_, stats, clips_);
+        R::FramePacket packet = R::RenderExtractor{}.Build(1, items_, stats, clips_);
+        for (std::size_t i = 0; i < clipRadii_.size() && i < packet.clipVolumes.size(); ++i) {
+            std::copy(clipRadii_[i].begin(), clipRadii_[i].end(), packet.clipVolumes[i].cornerRadii);
+        }
+        return packet;
     }
 
     [[nodiscard]] Image Render(int width, int height, float dpi = 1.0f, TextureFunction texture = WhiteTexture,
-                               R::ExtractionStats* stats = nullptr) const {
+                               R::ExtractionStats* stats = nullptr, SU::Text::MsdfAtlasDesc msdfAtlas = {}) const {
         Image image(width, height, R::SrgbStraightToLinearPremultiplied(clearSrgb_));
-        SoftwareRenderBackend backend(image, dpi, std::move(texture));
+        SoftwareRenderBackend backend(image, dpi, std::move(texture), msdfAtlas);
         backend.Submit(Build(stats));
         return image;
+    }
+
+    [[nodiscard]] Image RenderScaled(int width, int height, float dpiScale, TextureFunction texture = WhiteTexture,
+                                     R::ExtractionStats* stats = nullptr, SU::Text::MsdfAtlasDesc msdfAtlas = {}) const {
+        return Render(width, height, dpiScale, std::move(texture), stats, msdfAtlas);
     }
 
 private:
@@ -396,6 +482,7 @@ private:
     SU::Vec4 clearSrgb_;
     std::vector<R::UIRenderItem> items_;
     std::vector<R::ClipRectGPU> clips_;
+    std::vector<std::array<float, 4>> clipRadii_;
     std::uint32_t handleCounter_ = 0;
     std::uint64_t paintOrder_ = 0;
 };

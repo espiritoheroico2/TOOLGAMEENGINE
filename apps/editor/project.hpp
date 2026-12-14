@@ -11,6 +11,7 @@
 #include "components.hpp"
 #include "image_io.hpp"
 #include "project_paths.hpp"
+#include "settings_model.hpp"
 #include "skybox.hpp"
 #include "tool/assets/import.hpp"
 #include "tool/assets/model_cache.hpp"
@@ -382,7 +383,7 @@ private:
 };
 
 // --- Arquivo de cena -------------------------------------------------------------------------------------------
-// { "version":1, "name":"Main", "splitVertical":true, "assets":["Assets/a.glb",...], "render":{"lighting":{...},"post":{...}}, "entities":[ ... ] }
+// { "version":2, "name":"Main", "splitVertical":true, "assets":["Assets/a.glb",...], "render":{"lighting":{...},"post":{...}}, "entities":[ ... ] }
 // Configuracao de iluminacao/render DA CENA (Settings > Light, Shadows e Advanced Light): Light Prism (luzes, clusters, CSM) e pos-processamento GLOBAL.
 struct RenderSettings {
   tool::LightingSettings lighting; // Light Prism: qualidade, orcamento de luzes, sombras em cascata, ambiente
@@ -512,19 +513,19 @@ inline void applyGraphicsPreset(int preset, RenderSettings& r, float& renderScal
       L.tier = 2; L.shadows = true; L.csmCascades = 3; L.shadowMapResolution = 2048; L.pcfTaps = 4;
       L.pointShadowLights = 2; L.pointShadowResolution = 512;
       L.maxPointLights = 32; L.maxSpotLights = 16; L.shadowDistance = 140.f;
-      L.ssao = true; L.ssaoKernel = 16; L.probeGi = true; L.bloom = true; aaMode = 1; r.textureFilter = 5; targetScale = 1.f;
+      L.ssao = true; L.ssaoKernel = 16; L.probeGi = true; tool::applyProbeGiPreset(1, L); L.bloom = true; aaMode = 1; r.textureFilter = 5; targetScale = 1.f;
       break;
     case 4: // Ultra
       L.tier = 3; L.shadows = true; L.csmCascades = 4; L.shadowMapResolution = 2048; L.pcfTaps = 9;
       L.pointShadowLights = 4; L.pointShadowResolution = 512;
       L.maxPointLights = 64; L.maxSpotLights = 32; L.shadowDistance = 200.f;
-      L.ssao = true; L.ssaoKernel = 16; L.probeGi = true; L.bloom = true; aaMode = 1; r.textureFilter = 5; targetScale = 1.f;
+      L.ssao = true; L.ssaoKernel = 16; L.probeGi = true; tool::applyProbeGiPreset(2, L); L.bloom = true; aaMode = 1; r.textureFilter = 5; targetScale = 1.f;
       break;
     default: // 5: Ultimate
       L.tier = 3; L.shadows = true; L.csmCascades = 4; L.shadowMapResolution = 4096; L.pcfTaps = 9;
       L.pointShadowLights = 8; L.pointShadowResolution = 1024;
       L.maxPointLights = 128; L.maxSpotLights = 64; L.shadowDistance = 300.f;
-      L.ssao = true; L.ssaoKernel = 32; L.probeGi = true; L.bloom = true; aaMode = 1; r.textureFilter = 6; targetScale = 1.f;
+      L.ssao = true; L.ssaoKernel = 32; L.probeGi = true; tool::applyProbeGiPreset(3, L); L.bloom = true; aaMode = 1; r.textureFilter = 6; targetScale = 1.f;
       break;
   }
   if (!r.fsr1 && !r.fsr4) { renderScale = targetScale; renderScaleSet = true; }
@@ -615,6 +616,13 @@ inline tool::Json saveLightingSettings(const tool::LightingSettings& s) {
   o.set("ssao", s.ssao); o.set("aoMethod", s.aoMethod); o.set("ssaoKernel", static_cast<double>(s.ssaoKernel)); o.set("ssaoRadius", static_cast<double>(s.ssaoRadius));
   o.set("ssaoBias", static_cast<double>(s.ssaoBias)); o.set("ssaoPower", static_cast<double>(s.ssaoPower));
   o.set("probeGi", s.probeGi); o.set("probeGiIntensity", static_cast<double>(s.probeGiIntensity)); o.set("probeGiMinAmbient", static_cast<double>(s.probeGiMinAmbient)); o.set("probeGiSpacing", static_cast<double>(s.probeGiSpacing));
+  o.set("probeGiPreset", s.probeGiPreset); o.set("probeGiGridPreset", s.probeGiGridPreset);
+  o.set("probeGiRaysPerProbe", static_cast<double>(s.probeGiRaysPerProbe)); o.set("probeGiBudget", static_cast<double>(s.probeGiBudget));
+  o.set("probeGiHysteresis", static_cast<double>(s.probeGiHysteresis));
+  o.set("probeGiNormalBiasScale", static_cast<double>(s.probeGiNormalBiasScale));
+  o.set("probeGiViewBiasScale", static_cast<double>(s.probeGiViewBiasScale));
+  o.set("probeGiWallMaskStrict", static_cast<double>(s.probeGiWallMaskStrict));
+  o.set("probeGiVisSharpness", static_cast<double>(s.probeGiVisSharpness));
   o.set("ssr", s.ssr); o.set("ssrStrength", static_cast<double>(s.ssrStrength));   // reflexo por tela (SSR)
   o.set("ssrSteps", static_cast<double>(s.ssrSteps)); o.set("ssrMaxDist", static_cast<double>(s.ssrMaxDist));
   o.set("ssrThickness", static_cast<double>(s.ssrThickness)); o.set("ssrRoughCutoff", static_cast<double>(s.ssrRoughCutoff));
@@ -634,6 +642,7 @@ inline tool::Json saveLightingSettings(const tool::LightingSettings& s) {
   o.set("rtGi", s.rtGi); o.set("rtGiRays", static_cast<double>(s.rtGiRays)); o.set("rtGiDistance", static_cast<double>(s.rtGiDistance));
   o.set("bloom", s.bloom); o.set("bloomThreshold", static_cast<double>(s.bloomThreshold)); o.set("bloomStrength", static_cast<double>(s.bloomStrength));
   o.set("ambientIntensity", static_cast<double>(s.ambientIntensity)); o.set("preExposure", static_cast<double>(s.preExposure));
+  o.set("tonemapMode", settings_model::ClampTonemapMode(s.tonemapMode));
   return o;
 }
 // JSON -> Light Prism; cada valor preso a uma faixa segura e com padrao quando a chave falta.
@@ -662,6 +671,15 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.probeGiIntensity = ser::clampNum(o, "probeGiIntensity", 1.f, 0.f, 4.f);
   s.probeGiMinAmbient = ser::clampNum(o, "probeGiMinAmbient", 0.2f, 0.f, 1.f);
   s.probeGiSpacing = ser::clampNum(o, "probeGiSpacing", 2.f, 1.f, 4.f);
+  s.probeGiPreset = std::clamp(static_cast<int>(ser::num(o, "probeGiPreset", 4.f)), 0, 4);
+  s.probeGiGridPreset = std::clamp(static_cast<int>(ser::num(o, "probeGiGridPreset", 0.f)), 0, 2);
+  s.probeGiRaysPerProbe = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "probeGiRaysPerProbe", 64.f)), 32, 256));
+  s.probeGiBudget = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "probeGiBudget", 32.f)), 16, 512));
+  s.probeGiHysteresis = ser::clampNum(o, "probeGiHysteresis", 0.90f, 0.80f, 0.98f);
+  s.probeGiNormalBiasScale = ser::clampNum(o, "probeGiNormalBiasScale", 1.0f, 0.25f, 2.5f);
+  s.probeGiViewBiasScale = ser::clampNum(o, "probeGiViewBiasScale", 1.0f, 0.25f, 2.5f);
+  s.probeGiWallMaskStrict = ser::clampNum(o, "probeGiWallMaskStrict", 1.0f, 0.0f, 1.0f);
+  s.probeGiVisSharpness = ser::clampNum(o, "probeGiVisSharpness", 3.0f, 1.0f, 6.0f);
   s.ssr = ser::flag(o, "ssr", false);   // projeto antigo sem o campo: SSR desligado (padrao do usuario)
   s.ssrStrength = ser::clampNum(o, "ssrStrength", 1.f, 0.f, 1.f);
   s.ssrSteps = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "ssrSteps", 64.f)), 1, 64));
@@ -711,6 +729,7 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.snapToTexels = ser::flag(o, "snapToTexels", true);
   s.ambientIntensity = ser::clampNum(o, "ambientIntensity", 1.f, 0.f, 10.f);
   s.preExposure = ser::clampNum(o, "preExposure", 1.f, 0.01f, 16.f);
+  s.tonemapMode = settings_model::ClampTonemapMode(static_cast<int>(ser::num(o, "tonemapMode", 0.f)));
   return s;
 }
 
@@ -814,10 +833,49 @@ inline SkyboxSettings loadSkybox(const tool::Json& o) {
   return s;
 }
 
-// Grava a cena em Scenes/<nome>.scene.json (versao 1): configuracoes + todas as entidades.
+inline constexpr int kSceneSchemaVersion = 2;
+
+// Migra cenas legadas (sem versao ou version == 1) para o schema v2, isolando normalizacoes de campos antigos.
+inline void upgradeSceneSchemaV1ToV2(tool::Json& j) {
+  if (!j.isObject()) return;
+  const bool is2d = j.has("sceneType") && j["sceneType"].isString() && j["sceneType"].asString() == "2d";
+  if (!j.has("sceneType") || !j["sceneType"].isString()) {
+    j.set("sceneType", "3d");
+  }
+  if (!j.has("background") || !j["background"].isArray()) {
+    const float bg[3] = {is2d ? 1.f : 0.08f, is2d ? 1.f : 0.09f, is2d ? 1.f : 0.11f};
+    j.set("background", ser::vec(bg, 3));
+  }
+  if (j.has("render") && j["render"].isObject()) {
+    tool::Json r = j["render"];
+    if (!r.has("lighting") && r.has("shadow") && r["shadow"].isObject()) {
+      const auto& s = r["shadow"];
+      tool::Json lit = tool::Json::object();
+      lit.set("shadows", ser::flag(s, "enabled", true));
+      lit.set("shadowMapResolution", static_cast<double>(std::clamp(static_cast<int>(ser::num(s, "resolution", 2048.f)), 256, 4096)));
+      const int pcf = static_cast<int>(ser::num(s, "pcf", 1.f));
+      lit.set("pcfTaps", static_cast<double>(pcf <= 0 ? 1 : (pcf == 1 ? 4 : 9)));
+      r.set("lighting", std::move(lit));
+    }
+    if (!r.has("fsrSharpness") && r.has("fsr1Sharpness")) {
+      r.set("fsrSharpness", r["fsr1Sharpness"]);
+    }
+    if (r.has("lighting") && r["lighting"].isObject()) {
+      tool::Json lit = r["lighting"];
+      if (!lit.has("volumetric") && lit.has("tyndall")) {
+        lit.set("volumetric", lit["tyndall"]);
+      }
+      r.set("lighting", std::move(lit));
+    }
+    j.set("render", std::move(r));
+  }
+  j.set("version", kSceneSchemaVersion);
+}
+
+// Grava a cena em Scenes/<nome>.scene.json (versao kSceneSchemaVersion): configuracoes + todas as entidades.
 inline bool saveSceneFile(const Project& proj, tool::Scene& sc, const SceneFile& info) {
   tool::Json j = tool::Json::object(), as = tool::Json::array();
-  j.set("version", 1); j.set("name", info.name); j.set("splitVertical", info.splitVertical); j.set("splitFill", info.splitFill);
+  j.set("version", kSceneSchemaVersion); j.set("name", info.name); j.set("splitVertical", info.splitVertical); j.set("splitFill", info.splitFill);
   j.set("skybox", saveSkybox(info.sky));
   for (auto& a : info.assets) as.push(a);
   j.set("assets", as); j.set("render", saveRenderSettings(info.render)); j.set("physics", savePhysicsSettings(info.physics));
@@ -838,12 +896,32 @@ inline void clearScene(tool::Scene& sc, bool keepTransient = false) {
   sc.flushPool();
 }
 
-// Carrega uma cena: limpa a atual, le configuracoes e recria as entidades. false e *err se o arquivo for invalido.
+// Carrega uma cena: valida a versao do schema antes de limpar a atual, migra v1->v2 se necessario e recria as entidades.
 inline bool loadSceneFile(const Project& proj, tool::Scene& sc, const std::string& name, SceneFile& info, std::string* err = nullptr) {
   std::string text;
   if (!readTextFile(proj.scenePath(name), text)) { if (err) *err = "cannot read scene '" + name + "'"; return false; }
   auto j = tool::Json::parse(text);
   if (!j || !j->isObject()) { if (err) *err = "scene file is not valid JSON"; return false; }
+  int version = 1;
+  if (j->has("version")) {
+    const tool::Json& vj = (*j)["version"];
+    if (!vj.isNumber() || !std::isfinite(vj.asNumber()) || vj.asNumber() < 0.0 || std::floor(vj.asNumber()) != vj.asNumber()) {
+      const std::string msg = "invalid scene schema version in '" + name + "'";
+      if (err) *err = msg;
+      tool::logError(msg);
+      return false;
+    }
+    const double vd = vj.asNumber();
+    if (vd > static_cast<double>(kSceneSchemaVersion)) {
+      const std::string msg = "unsupported scene schema version " + std::to_string(static_cast<long long>(vd)) +
+                              " (max supported: " + std::to_string(kSceneSchemaVersion) + ") in '" + name + "'";
+      if (err) *err = msg;
+      tool::logError(msg);
+      return false;
+    }
+    version = static_cast<int>(vd);
+  }
+  if (version < kSceneSchemaVersion) upgradeSceneSchemaV1ToV2(*j);
   clearScene(sc);
   info = SceneFile{};
   info.name = name;

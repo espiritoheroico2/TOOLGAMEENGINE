@@ -5,8 +5,10 @@
 #include "SpriteUi/Elements/Window.hpp"
 #include "SpriteUi/Widgets/DockInteraction.hpp"
 #include "SpriteUi/Widgets/Widgets.hpp"
+#include "SpriteUi/Behavior/UxPrimitives.hpp"
 #include "SpriteUi/Core/DrawOrder.hpp"
 #include "SpriteUi/Input/InputRouter.hpp"
+#include "SpriteUi/Input/PointerSession.hpp"
 #include "SpriteUi/Layout/LayoutBridge.hpp"
 #include "SpriteUi/Layout/LayoutTree.hpp"
 #include "SpriteUi/Rendering/DrawList.hpp"
@@ -361,6 +363,72 @@ void TestEtapa0StopsPropagationHoverLockAndClipRelease() {
     CHECK(!router.GetState().capturedEntity.IsValid());
 }
 
+// Etapa 5: SafeTriangle, FocusTrap, RovingTabIndex, PointerSession + LayerPressArbitrator e FocusVisualBridge.
+void TestEtapa5InputAndFocusPrimitives() {
+    current = "TestEtapa5InputAndFocusPrimitives";
+
+    Behavior::SafeTriangle tri;
+    tri.itemRect = {{0.0f, 0.0f}, {100.0f, 24.0f}};
+    tri.submenuRect = {{104.0f, 0.0f}, {120.0f, 100.0f}};
+    tri.pointerStart = {50.0f, 12.0f};
+    tri.pointerNow = {95.0f, 40.0f};
+    CHECK(tri.IsInsideTriangle());
+    CHECK(!tri.IsInsideTriangle({50.0f, 80.0f}));
+
+    Behavior::FocusTrap trap;
+    const UIHandle prior{50, 1};
+    const UIHandle f1{51, 1};
+    const UIHandle f2{52, 1};
+    trap.PushScope({f1, f2}, prior);
+    CHECK(trap.IsActive());
+    CHECK(trap.Next(f1, false) == f2);
+    CHECK(trap.Next(f2, false) == f1);
+    CHECK(trap.Next(f1, true) == f2);
+    CHECK(trap.PopScope() == prior);
+    CHECK(!trap.IsActive());
+
+    Behavior::RovingTabIndex roving;
+    const Behavior::RovingItem items[] = {
+        {UIHandle{60, 1}, true},
+        {UIHandle{61, 1}, false},
+        {UIHandle{62, 1}, true}
+    };
+    CHECK(roving.MoveNext(items) == 2);
+    CHECK(roving.MovePrev(items) == 0);
+
+    PointerSession session;
+    const UIHandle dragged{70, 1};
+    session.BeginPress(dragged, {20.0f, 20.0f});
+    CHECK(session.IsCaptured());
+    CHECK(!session.UpdateMove({22.0f, 20.0f}, true));
+    CHECK(!session.IsDragging());
+    CHECK(!session.UpdateMove({25.0f, 20.0f}, true));
+    CHECK(session.IsDragging());
+    CHECK(session.EndPress() == dragged);
+    CHECK(!session.IsCaptured());
+
+    LayerPressArbitrator arb;
+    CHECK(!arb.LowerLayerMaySee(LayerPhase::Down, 0, true));
+    CHECK(!arb.LowerLayerMaySee(LayerPhase::Move, 0, false));
+    CHECK(!arb.LowerLayerMaySee(LayerPhase::Up, 0, false));
+    CHECK(arb.LowerLayerMaySee(LayerPhase::Down, 0, false));
+    CHECK(arb.LowerLayerMaySee(LayerPhase::Up, 0, true));
+
+    Behavior::FocusVisualBridge focusBridge;
+    const UIHandle navA{80, 1};
+    const UIHandle navB{81, 1};
+    const UIFocusCandidate cands[] = {
+        {navA, {{0.0f, 0.0f}, {80.0f, 24.0f}}, true, true, true, 0},
+        {navB, {{0.0f, 30.0f}, {80.0f, 24.0f}}, true, true, true, 1}
+    };
+    focusBridge.NotifyKeyboardNav(navA);
+    CHECK(focusBridge.IsFocusRingVisible(navA));
+    (void)focusBridge.NotifyKeyboardNav(UINavigationCommand::Down, cands);
+    CHECK(focusBridge.IsFocusRingVisible(navB));
+    focusBridge.NotifyPointerInput();
+    CHECK(!focusBridge.IsFocusRingVisible(navB));
+}
+
 } // namespace
 
 int main() {
@@ -377,6 +445,7 @@ int main() {
     TestWindowGripIsOnlyLeftIcon();
     TestEtapa0HitTestSdfAndPointerEventsNone();
     TestEtapa0StopsPropagationHoverLockAndClipRelease();
+    TestEtapa5InputAndFocusPrimitives();
     std::printf("layers and input: %d/%d checks passed\n", run - failed, run);
     return failed == 0 ? 0 : 1;
 }

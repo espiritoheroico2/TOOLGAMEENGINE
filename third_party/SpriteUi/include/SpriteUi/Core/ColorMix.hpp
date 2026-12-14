@@ -18,4 +18,14 @@ namespace ToolEngine::SpriteUi {
 // Cores com alfa reto (rgb independente do alfa, como em StylePalette). Saida com alfa reto.
 [[nodiscard]] Vec4 MixOklabStraight(Vec4 a, Vec4 b, float t) noexcept;
 
+// Ajusta a luminosidade em OKLCH (preservando matiz, croma e alfa) sobre cor linear premultiplicada.
+// Preserva o invariante premultiplicado (RGB <= Alpha) e devolve {} em entrada nao finita.
+[[nodiscard]] Vec4 AdjustLightnessOklch(Vec4 linearPremultiplied, float deltaL) noexcept;
+
+// Deriva cor de hover ajustando luminosidade em OKLCH (clareia em superficies escuras, escurece em muito claras).
+[[nodiscard]] Vec4 DeriveHoverColor(Vec4 linearPremultiplied, float amount = 0.06f) noexcept;
+
+// Deriva cor de pressionado ajustando luminosidade em OKLCH (escurece por padrao, clareia em muito escuras).
+[[nodiscard]] Vec4 DerivePressedColor(Vec4 linearPremultiplied, float amount = 0.08f) noexcept;
+
 } // namespace ToolEngine::SpriteUi

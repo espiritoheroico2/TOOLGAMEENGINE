@@ -88,6 +88,16 @@ struct LightingSettings {
   f32 probeGiMinAmbient = 0.2f;         // 0..1: parte da luz ambiente que chega a qualquer lugar; 0 = fisico (sala sem janela fica preta)
   f32 probeGiSpacing = 2.f;             // 1..4 m entre sondas: a grade cobre 16 x 8 x 16 sondas ao redor da camera
   bool probeGiDebug = false;            // debug visual das sondas de GI; nao persistido em cena
+  int probeGiPreset = 4;                // 0=Low, 1=Medium, 2=High, 3=Ultra, 4=Custom
+  int probeGiGridPreset = 0;            // 0=16x8x16, 1=24x12x24, 2=32x12x32
+  u32 probeGiRaysPerProbe = 64;         // 32..256
+  u32 probeGiBudget = 32;               // 16..512 sondas por passo
+  f32 probeGiHysteresis = 0.90f;        // 0.80..0.98 (mapeado para smoothTau)
+  f32 probeGiNormalBiasScale = 1.0f;    // 0.25..2.5
+  f32 probeGiViewBiasScale = 0.65f;     // 0.25..2.5
+  f32 probeGiWallMaskStrict = 1.0f;     // 0.0..1.0
+  f32 probeGiVisSharpness = 1.8f;       // 1.0..6.0
+  int probeGiDebugMode = 0;             // 0=Off, 1=Irradiance, 2=Probe State, 3=WallMask & BorderFade; nao persistido em cena
   // SSR = reflexo por tela (ssr.hlsl): so superficies visiveis na tela, com a cor ja desenhada. Liga com o prepasso.
   bool ssr = false;
   f32 ssrStrength = 1.f;                // 0..1: intensidade maxima do reflexo (o Fresnel escala por angulo; 0.6 deixava fraco)
@@ -134,7 +144,30 @@ struct LightingSettings {
   // Luz ambiente (irradiancia uniforme em SH9, pela LightPrism)
   f32 ambientIntensity = 1.f;
   f32 preExposure = 1.f;
+  int tonemapMode = 0;                  // 0 = ACES Film, 1 = AgX, 2 = Khronos PBR Neutral
 };
+
+// Aplica um preset de qualidade de GI por sondas (0=Low, 1=Medium, 2=High, 3=Ultra, 4=Custom).
+inline void applyProbeGiPreset(int preset, LightingSettings& s) {
+  const int p = std::clamp(preset, 0, 4);
+  s.probeGiPreset = p;
+  if (p == 4) return;
+  static constexpr int kGrid[4]    = {0, 0, 1, 2};
+  static constexpr f32 kSpacing[4] = {2.5f, 1.75f, 1.25f, 1.0f};
+  static constexpr u32 kRays[4]    = {32u, 64u, 128u, 256u};
+  static constexpr u32 kBudget[4]  = {64u, 128u, 192u, 320u};
+  static constexpr f32 kHyst[4]     = {0.90f, 0.92f, 0.94f, 0.96f};
+  static constexpr f32 kVisSharp[4] = {1.4f, 1.6f, 1.8f, 2.0f};
+  s.probeGiGridPreset = kGrid[p];
+  s.probeGiSpacing = kSpacing[p];
+  s.probeGiRaysPerProbe = kRays[p];
+  s.probeGiBudget = kBudget[p];
+  s.probeGiHysteresis = kHyst[p];
+  s.probeGiNormalBiasScale = 1.0f;
+  s.probeGiViewBiasScale = 0.65f;
+  s.probeGiWallMaskStrict = 1.0f;
+  s.probeGiVisSharpness = kVisSharp[p];
+}
 
 // Converte as configuracoes da engine nas da LightPrism.
 inline LightPrism::QualitySettings makeQuality(const LightingSettings& s) {
@@ -276,6 +309,7 @@ struct LightFrame {
   f32 ssrRoughCutoff = 0.55f, ssrBlur = 1.f;
   u32 ssrSteps = 64;
   u32 pointShadowResolution = 512;
+  int tonemapMode = 0;                  // 0 = ACES Film, 1 = AgX, 2 = Khronos PBR Neutral
   bool shadows() const { return csm.gpu.cascadeCount > 0; }
 };
 
@@ -371,7 +405,11 @@ public:
     out_.spots.assign(v.spots, v.spots + v.spotCount);
     out_.sun = v.sun; out_.hasSun = haveSun && v.sun.intensity > 0.f;
     if (haveSun) out_.sunToward = Vec3{-sunDir.x, -sunDir.y, -sunDir.z};
-    out_.globals = v.globals; out_.droppedLights = v.droppedLights;
+    const u32 tonemap = static_cast<u32>(std::clamp(cfg_.tonemapMode, 0, 2));
+    out_.tonemapMode = static_cast<int>(tonemap);
+    out_.globals = v.globals;
+    out_.globals.qualityFlags = (v.globals.qualityFlags & 0xFFu) | (tonemap << 8);
+    out_.droppedLights = v.droppedLights;
     out_.ssaoOn = cfg_.ssao; out_.aoMethod = std::clamp(cfg_.aoMethod, 0, 1); out_.ssao = makeSsaoConfig(cfg_); out_.gtao = makeGtaoConfig(cfg_);
     const bool rtOn = cfg_.rayTracing;
     out_.rtBackend = std::clamp(cfg_.rtBackend, 0, 3);
@@ -390,6 +428,7 @@ public:
     out_.ssrThickness = cfg_.ssrThickness; out_.ssrSteps = cfg_.ssrSteps;
     out_.ssrRoughCutoff = cfg_.ssrRoughCutoff; out_.ssrBlur = cfg_.ssrBlur;
     lastView_ = v;
+    lastView_.globals = out_.globals;
 
     // Sombras: so o sol que projeta, com a camera vinda da view e da projecao (a LightPrism so precisa de P00/P11).
     out_.csm = LightPrism::CsmResult{};
@@ -405,6 +444,13 @@ public:
     if (cfg_.pointShadowLights > 0) buildPointShadows(lights, cameraPos);
     mapShadowLights(out_.points, LightType::Point, out_.pointShadowOf);
     mapShadowLights(out_.spots, LightType::Spot, out_.spotShadowOf);
+    for (size_t i = 0; i < out_.points.size(); ++i)
+      out_.points[i].shadowIndex = out_.pointShadowOf[i] >= 0 ? static_cast<u32>(out_.pointShadowOf[i]) : 0xFFFFFFFFu;
+    for (size_t i = 0; i < out_.spots.size(); ++i)
+      out_.spots[i].shadowIndex = out_.spotShadowOf[i] >= 0 ? static_cast<u32>(out_.spotShadowOf[i]) : 0xFFFFFFFFu;
+    // Aponta lastView_ para out_.points/out_.spots (que ja contem shadowIndex) para evitar segundo UploadToGPU por quadro.
+    lastView_.points = out_.points.empty() ? nullptr : out_.points.data();
+    lastView_.spots = out_.spots.empty() ? nullptr : out_.spots.data();
 
     buildVolumetric(lights, cameraPos, view);
 

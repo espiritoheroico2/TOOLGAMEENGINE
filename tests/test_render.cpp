@@ -2,7 +2,12 @@
 #include "tool/render/lighting.hpp"
 #include "tool/render/occlusion.hpp"
 #include "LightPrism/Rt/Bvh.hpp"
+#include "LightPrism/Rt/ProbeGrid.hpp"
+#include "LightPrism/Rt/Restir.hpp"
 #include "LightPrism/Rt/RtEffects.hpp"
+#include "LightPrism/Reference/Tonemap.hpp"
+#include "LightPrism/Shadow/CascadeCache.hpp"
+#include "LightPrism/Shadow/ShadowAtlas.hpp"
 #include "tool/render/postfx.hpp"
 #include "tool/render/bloom.hpp"
 #include "tool/render/mipmap.hpp"
@@ -729,4 +734,397 @@ TEST(rhi_null_sampler_and_mips) {
   dev->destroy(smp);
   dev->destroy(tex);
   CHECK(debug().count(Severity::Error) == 0);
+}
+
+TEST(restir_reservoir_layout_and_weighted_merge) {
+  static_assert(sizeof(LightPrism::RtReservoir) == 32, "RtReservoir must be 32 bytes");
+  static_assert(alignof(LightPrism::RtReservoir) == 16, "RtReservoir must be 16-byte aligned");
+  CHECK(sizeof(LightPrism::RtReservoir) == 32);
+
+  // Constant estimator check: two reservoirs sampling f(x)=C with pdf=1 must preserve unbiased W=1 after merge.
+  LightPrism::RtReservoir r1, r2;
+  const LightPrism::Vec3 radA{2.0f, 4.0f, 1.0f};
+  const LightPrism::Vec3 radB{2.0f, 4.0f, 1.0f};
+  const float pA = LightPrism::RestirTargetPdf(radA);
+  const float pB = LightPrism::RestirTargetPdf(radB);
+  CHECK(r1.Update({1.0f, 2.0f, 3.0f}, radA, pA, 0.25f, {0.0f, 1.0f, 0.0f}));
+  r1.Finalize(pA);
+  CHECK(r2.Update({-2.0f, 1.0f, 4.0f}, radB, pB, 0.75f, {0.0f, 0.0f, 1.0f}));
+  r2.Finalize(pB);
+  CHECK(r1.M == 1 && r2.M == 1);
+  CHECK(std::fabs(r1.weight - 1.0f) < 1e-4f && std::fabs(r2.weight - 1.0f) < 1e-4f);
+
+  LightPrism::RtReservoir merged;
+  CHECK(LightPrism::Merge(merged, r1, pA, 0.1f));
+  LightPrism::Merge(merged, r2, pB, 0.9f);
+  LightPrism::Finalize(merged, LightPrism::RestirTargetPdf(merged.Radiance()));
+  CHECK(merged.M == 2);
+  CHECK(std::fabs(merged.weight - 1.0f) < 1e-2f);
+
+  // Weighted merge favors high-weight candidate and respects firefly clamp & solid-angle Jacobian.
+  LightPrism::RtReservoir lo, hi;
+  lo.Update({1.0f, 0.0f, 0.0f}, {0.1f, 0.1f, 0.1f}, 0.1f, 0.0f);
+  lo.Finalize(0.1f);
+  hi.Update({2.0f, 0.0f, 0.0f}, {10.0f, 10.0f, 10.0f}, 10.0f, 0.0f);
+  hi.Finalize(10.0f);
+  LightPrism::RtReservoir out;
+  LightPrism::Merge(out, lo, 0.1f, 0.0f);
+  CHECK(LightPrism::Merge(out, hi, 10.0f, 0.5f)); // 10 / 10.1 > 0.5 -> selects hi
+  CHECK(std::fabs(out.hitPos.x - 2.0f) < 1e-4f && out.M == 2);
+
+  const LightPrism::Vec3 clamped = LightPrism::ClampRestirRadiance({100.0f, 50.0f, 25.0f}, 10.0f);
+  CHECK(std::fabs(LightPrism::RestirTargetPdf(clamped) - 10.0f) < 1e-3f);
+  const float jacSame = LightPrism::ComputeSolidAngleJacobian({0, 0, 0}, {0, 0, 0}, {0, 0, -5}, {0, 0, 1});
+  CHECK(std::fabs(jacSame - 1.0f) < 1e-4f);
+}
+
+TEST(shadow_atlas_allocates_more_than_four_lights_without_overlap) {
+  LightPrism::ShadowAtlas atlas(2048u, 128u);
+  std::vector<LightPrism::ShadowLightRequest> reqs;
+  // 8 simultaneous local shadow lights spanning close/high-priority to far/low-priority
+  for (uint32_t i = 0; i < 8; ++i) {
+    reqs.push_back({100u + i, 2.0f + float(i) * 5.0f, i < 2 ? 2.0f : 1.0f, 0u});
+  }
+  atlas.AllocateFrame(reqs);
+  CHECK(atlas.Tiles().size() == 8);
+  CHECK(atlas.DroppedCount() == 0);
+
+  // Verify every tile is within [0, 2048], power of 2, and has zero overlap with any other tile.
+  const auto& tiles = atlas.Tiles();
+  for (size_t i = 0; i < tiles.size(); ++i) {
+    const auto& a = tiles[i];
+    CHECK(a.valid && a.size >= 128u && (a.size & (a.size - 1u)) == 0u);
+    CHECK(a.x + a.size <= 2048u && a.y + a.size <= 2048u);
+    for (size_t j = i + 1; j < tiles.size(); ++j) {
+      const auto& b = tiles[j];
+      const bool disjoint = (a.x + a.size <= b.x) || (b.x + b.size <= a.x) ||
+                            (a.y + a.size <= b.y) || (b.y + b.size <= a.y);
+      CHECK(disjoint);
+    }
+  }
+  const auto* hero = atlas.FindTile(100u);
+  const auto* farL = atlas.FindTile(107u);
+  CHECK(hero != nullptr && farL != nullptr && hero->size > farL->size);
+
+  // Stress: 10 very close lights demanding 1024x1024 scale down gracefully so >4 lights still fit with zero overlap.
+  std::vector<LightPrism::ShadowLightRequest> crowded;
+  for (uint32_t i = 0; i < 10; ++i) crowded.push_back({i + 1u, 1.0f, 10.0f - float(i), 0u});
+  atlas.AllocateFrame(crowded);
+  CHECK(atlas.Tiles().size() == 10 && atlas.DroppedCount() == 0);
+  for (size_t i = 0; i < atlas.Tiles().size(); ++i) {
+    for (size_t j = i + 1; j < atlas.Tiles().size(); ++j) {
+      const auto& a = atlas.Tiles()[i];
+      const auto& b = atlas.Tiles()[j];
+      const bool disjoint = (a.x + a.size <= b.x) || (b.x + b.size <= a.x) ||
+                            (a.y + a.size <= b.y) || (b.y + b.size <= a.y);
+      CHECK(disjoint);
+    }
+  }
+}
+
+TEST(cascade_cache_skips_static_distant_cascades_and_invalidates_on_change) {
+  LightPrism::CsmConfig cfg;
+  cfg.cascadeCount = 3;
+  cfg.shadowMapSize = 1024;
+  cfg.shadowDistance = 250.0f;
+  cfg.snapToTexels = true;
+
+  auto csmAt = [&](LightPrism::Vec3 eye) {
+    LightPrism::CsmCameraInput cam;
+    cam.view = LightPrism::LookAtRH(eye, eye + LightPrism::Vec3{0.0f, -0.2f, -1.0f}, {0.0f, 1.0f, 0.0f});
+    cam.proj00 = 1.0f;
+    cam.proj11 = 1.0f;
+    cam.zNear = 0.1f;
+    cam.zFar = 250.0f;
+    return LightPrism::ComputeCsm(cfg, cam, LightPrism::Normalize({0.3f, -1.0f, 0.2f})).gpu;
+  };
+
+  LightPrism::CascadeCache cache;
+  const LightPrism::CsmGPU g0 = csmAt({0.0f, 2.0f, 5.0f});
+  // First frame renders all 3 cascades.
+  CHECK(cache.Update(g0, false) == 0x7u);
+  // Static camera + static geometry skips all cascades.
+  CHECK(cache.Update(g0, false) == 0u);
+
+  // Small camera step shifts near cascade across texels while distant cascade stays texel-snapped (skipped).
+  const LightPrism::CsmGPU gSmallStep = csmAt({0.15f, 2.0f, 5.0f});
+  const uint32_t stepMask = cache.Update(gSmallStep, false);
+  CHECK((stepMask & 0x1u) != 0u);   // cascade 0 updated
+  CHECK((stepMask & 0x4u) == 0u);   // distant cascade 2 skipped
+
+  // Dynamic casters trigger periodic refresh up to maxStride; Invalidate() forces full re-render.
+  uint32_t dynHits2 = 0;
+  for (int f = 0; f < 4; ++f) {
+    if ((cache.Update(gSmallStep, true, 4) & 0x4u) != 0u) ++dynHits2;
+  }
+  CHECK(dynHits2 == 1);
+  cache.Invalidate();
+  CHECK(cache.Update(gSmallStep, false) == 0x7u);
+}
+
+TEST(probe_grid_recenter_persists_overlapping_irradiance) {
+  LightPrism::Rt::ProbeGridDesc d;
+  d.origin = {-3.0f, -2.0f, -3.0f};
+  d.spacing = 2.0f;
+  d.nx = 4; d.ny = 3; d.nz = 4;
+  d.raysPerProbe = 32;
+  d.maxSamples = 4;
+
+  LightPrism::Rt::Bvh emptyBvh;
+  LightPrism::Rt::ProbeEnvironment env;
+  env.sky = [](const LightPrism::Vec3&) { return LightPrism::Vec3{0.4f, 0.6f, 0.8f}; };
+
+  LightPrism::Rt::ProbeGrid grid;
+  grid.Init(d);
+  for (int s = 0; s < 4; ++s) grid.Update(emptyBvh, env);
+  CHECK(grid.IsConverged() && grid.InvalidCount() == 0);
+
+  const LightPrism::Vec3 samplePt{0.0f, 0.0f, 0.0f};
+  const LightPrism::Vec3 before = grid.Irradiance(samplePt, {0.0f, 1.0f, 0.0f}, false);
+  CHECK(before.x > 0.35f && before.y > 0.55f && before.z > 0.75f);
+
+  // Shift by +1 cell along X: 3x3x4 = 36 overlapping probes persist; only 3x4 = 12 border probes invalidate.
+  grid.Recenter(d.origin + LightPrism::Vec3{d.spacing, 0.0f, 0.0f});
+  CHECK(grid.InvalidCount() == d.ny * d.nz);
+  const LightPrism::Vec3 after = grid.Irradiance(samplePt, {0.0f, 1.0f, 0.0f}, false);
+  CHECK(std::fabs(after.x - before.x) < 1e-3f &&
+        std::fabs(after.y - before.y) < 1e-3f &&
+        std::fabs(after.z - before.z) < 1e-3f);
+
+  // Jumping completely outside the previous volume invalidates all probes.
+  grid.Recenter(d.origin + LightPrism::Vec3{100.0f, 0.0f, 0.0f});
+  CHECK(grid.InvalidCount() == grid.Count());
+}
+
+TEST(tonemap_modes_produce_bounded_srgb_output) {
+  const LightPrism::Vec3 hdr{4.5f, 1.2f, 0.3f};
+  for (auto mode : {LightPrism::TonemapMode::ACESFilm,
+                    LightPrism::TonemapMode::AgX,
+                    LightPrism::TonemapMode::KhronosPBRNeutral}) {
+    const LightPrism::Vec3 out = LightPrism::Reference::TonemapToSRGB(hdr, mode);
+    CHECK(out.x >= 0.0f && out.x <= 1.0f);
+    CHECK(out.y >= 0.0f && out.y <= 1.0f);
+    CHECK(out.z >= 0.0f && out.z <= 1.0f);
+    CHECK(out.x > out.y && out.y > out.z);
+  }
+}
+
+namespace {
+float unpackHalfTest(uint16_t h) {
+  const uint32_t sign = uint32_t(h & 0x8000u) << 16;
+  const uint32_t exp = (h >> 10) & 0x1Fu;
+  const uint32_t mant = h & 0x03FFu;
+  uint32_t bits = 0;
+  if (exp == 0u) {
+    if (mant == 0u) bits = sign;
+    else {
+      uint32_t e = 127u - 15u + 1u;
+      uint32_t m = mant;
+      while ((m & 0x0400u) == 0u) { m <<= 1; --e; }
+      bits = sign | (e << 23) | ((m & 0x03FFu) << 13);
+    }
+  } else if (exp == 0x1Fu) {
+    bits = sign | 0x7F800000u | (mant << 13);
+  } else {
+    bits = sign | ((exp + (127u - 15u)) << 23) | (mant << 13);
+  }
+  float out = 0.0f;
+  std::memcpy(&out, &bits, sizeof(out));
+  return out;
+}
+}  // namespace
+
+TEST(lighting_apply_probe_gi_preset_and_defaults) {
+  LightingSettings def;
+  CHECK(!def.probeGi && def.probeGiSpacing == 2.0f && def.probeGiPreset == 4);
+  CHECK(!def.probeGiDebug && def.probeGiDebugMode == 0);
+  CHECK(def.probeGiGridPreset == 0 && def.probeGiRaysPerProbe == 64u && def.probeGiBudget == 32u);
+
+  LightingSettings s;
+  applyProbeGiPreset(0, s);  // Low
+  CHECK(s.probeGiPreset == 0 && s.probeGiGridPreset == 0 && std::fabs(s.probeGiSpacing - 2.5f) < 1e-5f);
+  CHECK(s.probeGiRaysPerProbe == 32u && s.probeGiBudget == 64u && std::fabs(s.probeGiHysteresis - 0.90f) < 1e-5f);
+
+  applyProbeGiPreset(1, s);  // Medium
+  CHECK(s.probeGiPreset == 1 && s.probeGiGridPreset == 0 && std::fabs(s.probeGiSpacing - 1.75f) < 1e-5f);
+  CHECK(s.probeGiRaysPerProbe == 64u && s.probeGiBudget == 128u && std::fabs(s.probeGiHysteresis - 0.92f) < 1e-5f);
+
+  applyProbeGiPreset(2, s);  // High
+  CHECK(s.probeGiPreset == 2 && s.probeGiGridPreset == 1 && std::fabs(s.probeGiSpacing - 1.25f) < 1e-5f);
+  CHECK(s.probeGiRaysPerProbe == 128u && s.probeGiBudget == 192u && std::fabs(s.probeGiHysteresis - 0.94f) < 1e-5f);
+
+  applyProbeGiPreset(3, s);  // Ultra
+  CHECK(s.probeGiPreset == 3 && s.probeGiGridPreset == 2 && std::fabs(s.probeGiSpacing - 1.00f) < 1e-5f);
+  CHECK(s.probeGiRaysPerProbe == 256u && s.probeGiBudget == 320u && std::fabs(s.probeGiHysteresis - 0.96f) < 1e-5f);
+
+  s.probeGiSpacing = 3.25f;
+  applyProbeGiPreset(4, s);  // Custom preserves custom tuning
+  CHECK(s.probeGiPreset == 4 && std::fabs(s.probeGiSpacing - 3.25f) < 1e-5f);
+
+  applyProbeGiPreset(-10, s);
+  CHECK(s.probeGiPreset == 0);
+  applyProbeGiPreset(99, s);
+  CHECK(s.probeGiPreset == 4);
+}
+
+TEST(probe_grid_recenter_conservative_border_and_birth_weight_ramp) {
+  LightPrism::Rt::ProbeGridDesc d;
+  d.origin = {-3.0f, -2.0f, -3.0f};
+  d.spacing = 2.0f;
+  d.nx = 4; d.ny = 3; d.nz = 4;
+  d.raysPerProbe = 32;
+  d.maxSamples = 4;
+
+  LightPrism::Rt::Bvh emptyBvh;
+  LightPrism::Rt::ProbeEnvironment env;
+  env.sky = [](const LightPrism::Vec3&) { return LightPrism::Vec3{0.5f, 0.5f, 0.5f}; };
+
+  LightPrism::Rt::ProbeGrid grid;
+  grid.Init(d);
+  for (int s = 0; s < 4; ++s) grid.Update(emptyBvh, env);
+  std::vector<uint32_t> packed;
+  for (int k = 0; k < 40; ++k) grid.PackGpuSmooth(packed, 0.35f);
+
+  // Shift by +1 cell along X: x == nx - 1 slice holds newly created border probes.
+  grid.Recenter(d.origin + LightPrism::Vec3{d.spacing, 0.0f, 0.0f});
+  grid.PackGpuSmooth(packed, 0.25f);
+
+  bool borderVisConservative = true;
+  for (uint32_t z = 0; z < d.nz; ++z) {
+    for (uint32_t y = 0; y < d.ny; ++y) {
+      const uint32_t i = (d.nx - 1u) + d.nx * (y + d.ny * z);
+      const uint32_t* p = &packed[size_t(i) * LightPrism::Rt::kProbeGpuUints];
+      for (int t = 0; t < 64; ++t) {
+        const float m1 = unpackHalfTest(uint16_t(p[16 + t] & 0xFFFFu));
+        if (m1 > d.spacing + 1e-3f) borderVisConservative = false;
+      }
+    }
+  }
+  CHECK(borderVisConservative);
+
+  // Update border probes so they become valid, then verify birthWeight ramps monotonically without jumping to 1.0 on step 1.
+  grid.Update(emptyBvh, env);
+  const uint32_t borderProbe = (d.nx - 1u) + d.nx * (1u + d.ny * 1u);
+  auto readBirthWeight = [&](const std::vector<uint32_t>& buf) {
+    return unpackHalfTest(uint16_t(buf[size_t(borderProbe) * LightPrism::Rt::kProbeGpuUints + 15] >> 16));
+  };
+
+  std::vector<uint32_t> stepBuf;
+  grid.PackGpuSmooth(stepBuf, 0.25f);
+  const float bw0 = readBirthWeight(stepBuf);
+  CHECK(bw0 >= 0.0f && bw0 < 0.99f);
+
+  float prev = bw0;
+  bool monotonic = true;
+  for (int step = 0; step < 30; ++step) {
+    grid.PackGpuSmooth(stepBuf, 0.25f);
+    const float bw = readBirthWeight(stepBuf);
+    if (bw + 1e-5f < prev || bw > 1.01f) monotonic = false;
+    prev = bw;
+  }
+  CHECK(monotonic && prev > bw0 && prev >= 0.95f);
+}
+
+TEST(probe_grid_sh9_windowing_suppresses_ringing) {
+  LightPrism::Rt::ProbeGridDesc d;
+  d.origin = {-2.0f, -2.0f, -2.0f};
+  d.spacing = 2.0f;
+  d.nx = 3; d.ny = 3; d.nz = 3;
+  d.raysPerProbe = 128;
+  d.maxSamples = 8;
+
+  LightPrism::Rt::Bvh emptyBvh;
+  LightPrism::Rt::ProbeEnvironment env;
+  env.sky = [](const LightPrism::Vec3& dir) {
+    return dir.y > 0.7f ? LightPrism::Vec3{40.0f, 40.0f, 40.0f} : LightPrism::Vec3{0.0f, 0.0f, 0.0f};
+  };
+
+  LightPrism::Rt::ProbeGrid grid;
+  grid.Init(d);
+  for (int s = 0; s < 8; ++s) grid.Update(emptyBvh, env);
+
+  const LightPrism::Vec3 center = d.origin + LightPrism::Vec3{d.spacing, d.spacing, d.spacing};
+  const LightPrism::Vec3 upIrr = grid.Irradiance(center, {0.0f, 1.0f, 0.0f}, false);
+  const LightPrism::Vec3 downIrr = grid.Irradiance(center, {0.0f, -1.0f, 0.0f}, false);
+  CHECK(std::isfinite(upIrr.x) && upIrr.x > 1.0f);
+  CHECK(downIrr.x >= 0.0f && downIrr.x < upIrr.x * 0.25f);
+
+  // Evaluate raw unclamped SH9 at oblique backward direction (cos(theta) = -0.5) to ensure windowing prevents severe negative Gibbs ringing.
+  std::vector<uint32_t> packed;
+  grid.PackGpu(packed);
+  const uint32_t ci = 1u + d.nx * (1u + d.ny * 1u);
+  const uint32_t* p = &packed[size_t(ci) * LightPrism::Rt::kProbeGpuUints];
+  auto h2f = [&](uint32_t word, int hi) { return unpackHalfTest(uint16_t(hi ? (word >> 16) : (word & 0xFFFFu))); };
+  const float c0 = h2f(p[2], 0);
+  const float c1 = h2f(p[3], 1);
+  const float c2 = h2f(p[5], 0);
+  const float c3 = h2f(p[6], 1);
+  const float c4 = h2f(p[8], 0);
+  const float c5 = h2f(p[9], 1);
+  const float c6 = h2f(p[11], 0);
+  const float c7 = h2f(p[12], 1);
+  const float c8 = h2f(p[14], 0);
+
+  const LightPrism::Vec3 n{0.0f, -0.5f, 0.8660254f};
+  const float rawEval =
+      c0 * 0.282095f +
+      c1 * (0.488603f * n.y) + c2 * (0.488603f * n.z) + c3 * (0.488603f * n.x) +
+      c4 * (1.092548f * n.x * n.y) + c5 * (1.092548f * n.y * n.z) +
+      c6 * (0.315392f * (3.0f * n.z * n.z - 1.0f)) +
+      c7 * (1.092548f * n.x * n.z) + c8 * (0.546274f * (n.x * n.x - n.y * n.y));
+  const float dcTerm = c0 * 0.282095f;
+  CHECK(dcTerm > 0.0f && rawEval >= -0.05f * dcTerm);
+}
+
+TEST(soft_renderer_local_sss_isolates_single_object) {
+  constexpr u32 W = 160, H = 90;
+  Camera cam; cam.eye = {0.f, 0.f, 5.f}; cam.target = {0.f, 0.f, 0.f}; cam.up = {0.f, 1.f, 0.f};
+  Light sun; sun.type = LightType::Directional; sun.direction = {-0.4f, -0.5f, -1.f}; sun.intensity = 3.f;
+  LightRig rig; lightFrame(rig, {sun}, {0.1f, 0.1f, 0.1f}, cam, W, H);
+  const Mesh cubeMesh = Mesh::cube(0.5f);
+  const Mat4 leftM = Mat4::translation({-1.5f, 0.f, 0.f});
+  const Mat4 rightM = Mat4::translation({1.5f, 0.f, 0.f});
+  const Material plainMat{{0.8f, 0.8f, 0.8f}, 0.7f, 0.f, false, false};
+
+  SoftRenderer ref(W, H);
+  ref.begin(cam, {0.f, 0.f, 0.f}, 1.f);
+  ref.setLighting(rig.frame(), false, false);
+  ref.setSssPrismatic(false, {0.2f, 0.1f, 0.9f}, {0.7f, 0.5f, 0.4f}, {1.f, 0.95f, 0.6f}, 0.4f, 1.f);
+  ref.draw(cubeMesh, leftM, plainMat);
+  ref.draw(cubeMesh, rightM, plainMat);
+  const std::vector<u8> refPix(ref.pixels(), ref.pixels() + size_t(W) * H * 4);
+
+  Material localMat = plainMat;
+  localMat.sspEnabled = true;
+  localMat.localSss.enabled = true;
+  localMat.localSss.shadow = {0.2f, 0.1f, 0.9f};
+  localMat.localSss.neutral = {0.9f, 0.3f, 0.2f};
+  localMat.localSss.highlight = {1.f, 0.95f, 0.5f};
+  localMat.localSss.wrap = 0.5f;
+  localMat.localSss.strength = 1.f;
+
+  SoftRenderer test(W, H);
+  test.begin(cam, {0.f, 0.f, 0.f}, 1.f);
+  test.setLighting(rig.frame(), false, false);
+  test.setSssPrismatic(false, {0.2f, 0.1f, 0.9f}, {0.7f, 0.5f, 0.4f}, {1.f, 0.95f, 0.6f}, 0.4f, 1.f);
+  test.draw(cubeMesh, leftM, plainMat);
+  test.draw(cubeMesh, rightM, localMat);
+  const std::vector<u8> testPix(test.pixels(), test.pixels() + size_t(W) * H * 4);
+
+  bool leftIdentical = true;
+  bool rightChanged = false;
+  for (u32 y = 0; y < H; ++y) {
+    for (u32 x = 0; x < W; ++x) {
+      const size_t idx = (size_t(y) * W + x) * 4;
+      const bool diff = testPix[idx + 0] != refPix[idx + 0] || testPix[idx + 1] != refPix[idx + 1] ||
+                        testPix[idx + 2] != refPix[idx + 2] || testPix[idx + 3] != refPix[idx + 3];
+      if (x < W / 2) {
+        if (diff) leftIdentical = false;
+      } else {
+        if (diff) rightChanged = true;
+      }
+    }
+  }
+  CHECK(leftIdentical);
+  CHECK(rightChanged);
 }

@@ -1,0 +1,47 @@
+# Protocolo reutilizavel de benchmark completo (~5 min / ~300 s) para --console-script
+# Cobre: (1) Cidade Procedural + IA, (2) ECS + Fisica Newtoon, (3) ECS em Massa sem fisica.
+#
+# Pre-requisito: cena com uma camera Principal ativa (necessaria para perf.soak e perf.bench orbit=1 em Play).
+# Uso recomendado (d3d12 ou vulkan, sem janela bloqueada por VSync):
+#   ToolEditor.exe --project "<pasta>" --scene Main --api d3d12 --ui-gpu --console-script tools/perf_protocol_5min.txt
+
+# -----------------------------------------------------------------------------
+# Baseline destravado (sem VSync e sem limite de FPS)
+# -----------------------------------------------------------------------------
+feature.set vsync off
+feature.set fpsLimit unlimited
+
+# -----------------------------------------------------------------------------
+# Fase 1 (~100 s) - Cidade Procedural + IA (wb.build)
+# -----------------------------------------------------------------------------
+wb.build preset=medium seed=42
+play
+wait 30
+perf.snapshot frames=120 warmup=20
+perf.soak 90
+wb.ai.stats
+cull.stats
+stop
+wb.clear
+
+# -----------------------------------------------------------------------------
+# Fase 2 (~100 s) - ECS + Fisica (5.000 esferas com corpos Newtoon)
+# Nota: SpawnerComp cria ~N/240 esferas por quadro (~240 quadros no total);
+# wait 60 + perf.snapshot mede a rampa inicial e perf.soak/perf.bench medem o regime permanente.
+# -----------------------------------------------------------------------------
+ecs.spawn count=5000 physics=1
+wait 60
+perf.snapshot frames=120 warmup=20
+perf.soak 90
+perf.bench quadros=180 orbit=1
+stop
+
+# -----------------------------------------------------------------------------
+# Fase 3 (~100 s) - ECS em Massa (20.000 esferas com MoverComp, sem fisica)
+# -----------------------------------------------------------------------------
+ecs.spawn count=20000 physics=0
+wait 60
+perf.snapshot frames=120 warmup=20
+perf.soak 90
+cull.stats
+stop

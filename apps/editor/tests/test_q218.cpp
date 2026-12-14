@@ -35,6 +35,16 @@ int main() {
     p.beginFrame();
     CHECK(p.activeMs[0] <= p.frameMs[0] - 49.f || p.frameMs[0] < 50.f);
   }
+  {  // addIdleWait sai de frameMs e de activeMs (sono ocioso do Pacer nao cria picos no grafico/p99)
+    editor::FrameProfiler p;
+    p.frameStart = editor::FrameProfiler::Clock::now() - std::chrono::milliseconds(100);
+    p.addIdleWait(90.f);
+    p.addWait(4.f);
+    p.beginFrame();
+    CHECK(p.frameMs[0] < 30.f);
+    CHECK(p.activeMs[0] <= p.frameMs[0]);
+    CHECK(p.idleWaitMs == 0.f && p.waitMs == 0.f);
+  }
   {  // fila de log: tudo entregue, em ordem, mesmo com varias threads (ordem por thread)
     auto& lg = tool::Logger::get();
     std::vector<std::string> got;

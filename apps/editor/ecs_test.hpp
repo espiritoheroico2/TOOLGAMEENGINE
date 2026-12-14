@@ -301,18 +301,23 @@ inline void Editor::startEcsTest(long long n, bool physics) {
   sp.armed = true;
   sp.seed = 2463534242u ^ static_cast<uint32_t>(n);
   w.add<SpawnerComp>(call, sp);
+  // SpawnerComp e adicionado antes de startPlay() para garantir logic=true e play.hasSnapshot=true:
+  // ao chamar stopPlay(), restoreState() restaura o snapshot (removendo todas as esferas criadas) e play.clear() limpa os corpos Newtoon.
   if (!playing) {
     startPlay();   // o teste roda no Play; o Stop desfaz as esferas
   } else {
     tool::logInfo("ECS test armed while playing.");
   }
-  play.ents.reserve(play.ents.size() + static_cast<size_t>(n));
-  play.tf.reserve(play.tf.size() + static_cast<size_t>(n));
-  play.rb.reserve(play.rb.size() + static_cast<size_t>(n));
-  play.col.reserve(play.col.size() + static_cast<size_t>(n));
-  play.dead.reserve(play.dead.size() + static_cast<size_t>(n));
-  play.culled.reserve(play.culled.size() + static_cast<size_t>(n));
-  play.indexOf.reserve(play.indexOf.size() + static_cast<size_t>(n));
+  if (physics) {
+    play.ents.reserve(play.ents.size() + static_cast<size_t>(n));
+    play.tf.reserve(play.tf.size() + static_cast<size_t>(n));
+    play.rb.reserve(play.rb.size() + static_cast<size_t>(n));
+    play.col.reserve(play.col.size() + static_cast<size_t>(n));
+    play.dead.reserve(play.dead.size() + static_cast<size_t>(n));
+    play.culled.reserve(play.culled.size() + static_cast<size_t>(n));
+    play.wasSleeping.reserve(play.wasSleeping.size() + static_cast<size_t>(n));
+    play.indexOf.reserve(play.indexOf.size() + static_cast<size_t>(n));
+  }
 }
 
 // --instances N (benchmark de render, sem fisica): N entidades planas (sem Parent) com Name, Transform e MeshRenderer,

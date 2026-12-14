@@ -28,6 +28,7 @@
 #include "LightPrism/Cluster/ClusterSystem.hpp"
 #include "LightPrism/Rt/Bvh.hpp"
 #include "LightPrism/Rt/TwoLevel.hpp"
+#include "LightPrism/Shadow/CascadeCache.hpp"
 
 #include <cstdlib>
 #include <cstring>
@@ -189,6 +190,13 @@ struct PointShadowGPU { u32 count; u32 pad[3]; PointShadowLightGPU lights[kMaxPo
 static_assert(sizeof(PointShadowLightGPU) == 416 && sizeof(PointShadowGPU) == 16 + 4 * 416, "layout de PointShadowCB");
 static_assert(sizeof(LightPrism::CsmGPU) == 352 && sizeof(LightPrism::Ibl::IblGPU) == 160, "layout dos cbuffers da Light Prism");
 
+struct ProbeGiQualityParams {
+  f32 wallMaskStrict = 1.f;
+  f32 visSharpness = 3.f;
+  f32 normalBiasScale = 1.f;
+  f32 viewBiasScale = 1.f;
+};
+
 // Zona de tempo de GPU em escopo (RAII): marca o inicio no construtor e o fim no destrutor (ou em stop()). So faz algo com
 // IDevice::setGpuTimers(true) num backend com timestamps; desligado custa uma chamada virtual no construtor e nenhuma depois.
 // A zona vive no dispositivo, entao cobre varias listas de comandos (um passe com varios submits).
@@ -261,6 +269,7 @@ public:
     hlslDir_ = hlslDir;
     LightPrism::ClusterSystemDesc cd;
     cd.shaderDirectory = shaderDir + "/lightprism";
+    cd.adaptiveIndexBudget = false;
     clusters_ = std::make_unique<LightPrism::ClusterSystem>(cd);
 
     std::string src;
@@ -436,12 +445,17 @@ public:
       if (loadHlsl(hlslDir, "gi_probes.hlsl", giSrc)) {
         rhi::ShaderDesc d = ssP; d.source = giSrc;
         d.entry = "GiMain"; d.name = "giprobes.ps"; giPs_ = mk(d);
+        d.entry = "GiBlurH"; d.name = "giblurh.ps"; giBlurHPs_ = mk(d);
+        d.entry = "GiBlurV"; d.name = "giblurv.ps"; giBlurVPs_ = mk(d);
         d.entry = "GiUpsample"; d.name = "giup.ps"; giUpPs_ = mk(d);
         hp.uniformNames = {"GiCB"}; hp.color = rhi::Format::RGBA16F;
         hp.ps = giPs_; hp.name = "giprobes"; hp.textureNames = {"GBuf"}; hp.storageNames = {"Probes"}; giPipe_ = dev.createPipeline(hp);
+        hp.ps = giBlurHPs_; hp.name = "giblurh"; hp.textureNames = {"GBuf", "GiHalf"}; hp.storageNames = {}; giBlurHPipe_ = dev.createPipeline(hp);
+        hp.ps = giBlurVPs_; hp.name = "giblurv"; hp.textureNames = {"GBuf", "GiHalf"}; hp.storageNames = {}; giBlurVPipe_ = dev.createPipeline(hp);
         hp.ps = giUpPs_; hp.name = "giup"; hp.textureNames = {"GBuf", "GiHalf"}; hp.storageNames = {}; giUpPipe_ = dev.createPipeline(hp);
         giCb_ = dev.createBuffer({sizeof(GiGPU), rhi::BufferUsage::Uniform, true}, nullptr);
-        giReady_ = !giPs_.isNull() && !giUpPs_.isNull() && !giPipe_.isNull() && !giUpPipe_.isNull() && !giCb_.isNull();
+        giReady_ = !giPs_.isNull() && !giBlurHPs_.isNull() && !giBlurVPs_.isNull() && !giUpPs_.isNull() &&
+                   !giPipe_.isNull() && !giBlurHPipe_.isNull() && !giBlurVPipe_.isNull() && !giUpPipe_.isNull() && !giCb_.isNull();
       }
       if (!gtaoReady_) debug().report("TOOL-W155", Severity::Warning, "GTAO indisponivel (gtao.hlsl nao carregou ou o pipeline falhou); usando o SSAO");
       if (!giReady_) debug().report("TOOL-W156", Severity::Warning, "GI por sondas indisponivel (gi_probes.hlsl nao carregou ou o pipeline falhou); usando o ambiente uniforme");
@@ -803,7 +817,7 @@ public:
     CpuPassScope cpuLighting(dev_, "cpu:lighting");
     const LightFrame& fr = rig.frame();
     LightPrism::LightingSystem& sys = rig.system();
-    if (!sys.UploadToGPU(*lp_)) { lastError_ = "Light Prism: falha ao enviar as luzes para a GPU"; return false; }
+    if (!sys.UploadToGPU(*lp_, rig.lastView())) { lastError_ = "Light Prism: falha ao enviar as luzes para a GPU"; return false; }
     LightPrism::ClusterCamera cam = LightPrism::MakeClusterCamera(LightRig::toLp(view), LightRig::toLp(proj), w_, h_, cam_zNear_, cam_zFar_);
     // Passa a textura de profundidade da cena para permitir compactacao de clusters ativos via Z-Prepass quando disponivel
     if (!clusters_->Execute(*lp_, sys, rig.lastView(), cam)) { lastError_ = "Light Prism clusters: " + clusters_->LastError(); return false; }
@@ -832,35 +846,35 @@ public:
     const bool sameLayout = on && res == static_cast<int>(shW_) && count == shadowCount_;
     shadowOn_ = on; shadowCount_ = count;
     if (on) ensureShadowTargets(static_cast<u32>(res));
-    if (!sameLayout || !shadowValid_) for (bool& v : cascadeValid_) v = false;
-    LightPrism::CsmGPU csmGpu = fr.csm.gpu;   // copia: cascata adiada precisa subir a matriz com que foi desenhada
-    // Cache por cascata: refaz so se a matriz (passos do snap de texel) ou o conteudo dos casters mudou.
-    // Adiar (cadencia 1/2/4) so vale na MESMA vista da ultima renderizacao: Scene e Game dividem shColor_ e, com
-    // cameras diferentes, a matriz guardada seria a da outra vista.
-    const bool sameView = viewId >= 0 && viewId == shadowView_;
+    const bool cacheInvalid = !on || !reuse || !sameLayout || !shadowValid_ || !csmKeyValid_ || casterKey == 0 || casterKey != csmCasterKey_;
+    if (cacheInvalid) {
+      csmCache_.Invalidate();
+      csmKeyValid_ = false;
+    }
+    const u32 csmMask = on ? csmCache_.Update(fr.csm.gpu, false, 4) : 0u;
+    LightPrism::CsmGPU csmGpu = fr.csm.gpu;   // copia: cascata reaproveitada precisa subir a matriz com que foi desenhada
+    // Cache por cascata via LightPrism::CascadeCache: refaz so quando a matriz (texel snapping), layout ou assinatura de cena/luz muda.
     bool anyRender = false;
     for (u32 k = 0; k < count; ++k) {
       cascadeVp_[k] = toTool(fr.csm.gpu.cascades[k].viewProj);
       const LightPrism::CsmCascadeGPU& now = fr.csm.gpu.cascades[k];
-      const bool keyOk = reuse && cascadeValid_[k] && cascadeKey_[k] == casterKey;
-      const bool same = keyOk && std::memcmp(&now.viewProj, &cascadeRendered_[k].viewProj, sizeof now.viewProj) == 0;
-      const u32 cadence = k == 0 ? 1u : (k == 1 ? 2u : 4u);
-      cascadeRender_[k] = !same;
-      if (same) { cascadeAge_[k] = 0; ++stats_.shadowCache.csmCascadesReused; }
-      else if (keyOk && sameView && cascadeAge_[k] + 1 < cadence) {
-        cascadeRender_[k] = false; ++cascadeAge_[k]; ++stats_.shadowCache.csmCascadesDeferred;
-      }
+      cascadeRender_[k] = (csmMask & (1u << k)) != 0u;
       if (cascadeRender_[k]) {
-        cascadeRendered_[k] = now; cascadeValid_[k] = true; cascadeKey_[k] = casterKey; cascadeAge_[k] = 0; anyRender = true;
+        cascadeRendered_[k] = now; anyRender = true;
         cascadeTexel_[k] = now.texelWorldSize;
         ++stats_.shadowCache.csmCascadesRendered;
       } else {
+        ++stats_.shadowCache.csmCascadesReused;
         // shader amostra o mapa com a matriz usada para desenha-lo (viewProj/texel/profundidade; splits seguem os novos)
         LightPrism::CsmCascadeGPU& c = csmGpu.cascades[k];
         c.viewProj = cascadeRendered_[k].viewProj; c.texelWorldSize = cascadeRendered_[k].texelWorldSize; c.depthRange = cascadeRendered_[k].depthRange;
       }
     }
-    if (on) shadowView_ = viewId;
+    if (on) {
+      shadowView_ = viewId;
+      csmCasterKey_ = casterKey;
+      csmKeyValid_ = reuse && casterKey != 0;
+    }
     shadowSkip_ = on && !anyRender;
     dev_->updateBuffer(csmCb_, &csmGpu, sizeof(LightPrism::CsmGPU));
 
@@ -991,9 +1005,14 @@ public:
   // Desliga o GI so neste quadro, mantendo a grade ja recebida (vista isolada do Mesh Editor; a Scene religa no quadro dela).
   void suspendProbeGi() { giWanted_ = false; }
   // `minAmbient` (0..1) = parte do ambiente da cena que fica em qualquer lugar.
-  void setProbeGi(bool on, f32 intensity, const GiPublished* fresh, f32 minAmbient = 0.f) {
+  void setProbeGi(bool on, f32 intensity, const GiPublished* fresh, f32 minAmbient = 0.f, const ProbeGiQualityParams& quality = {}) {
     giWanted_ = on && giReady_;
     giIntensity_ = std::clamp(intensity, 0.f, 8.f); giMinAmbient_ = std::clamp(minAmbient, 0.f, 1.f);
+    giGrid_.extra[0] = quality.wallMaskStrict;
+    giGrid_.extra[1] = quality.visSharpness;
+    giGrid_.extra[2] = quality.normalBiasScale;
+    giGrid_.extra[3] = quality.viewBiasScale;
+    giGrid_.dim[3] = static_cast<u32>(frame_);
     if (!on) { giHas_ = false; return; }   // ao religar, espera uma grade nova: a antiga pode ser de outra cena
     if (!giReady_ || !fresh || fresh->packed.empty()) return;
     const size_t rows = fresh->packed.size() / 4;
@@ -2103,7 +2122,7 @@ public:
     planQueuedBatches(renderQueues_.opaque, opaqueItemsScratch_, opaquePlan_, [&](u32 index) {
       const Draw& d = draws_[index];
       const u64 meshId = reinterpret_cast<u64>(d.mesh);
-      return BatchItem{meshId, textureKey(d)};
+      return BatchItem{meshId, textureKey(d) ^ (localSssKey(d.mat.localSss) * 0x9e3779b97f4a7c15ull)};
     }, 4096);
 
     // Empacotamento paralelo das instancias opacas no SSBO
@@ -2153,6 +2172,7 @@ public:
 
     u32 batchIndex = 0;
     rhi::PipelineId curPipe = pipe_;   // pipeline ligado agora (pipe_ ou a variante dupla face)
+    u64 activeLocalSssKey = 0;
     for (const InstanceBatch& b : opaquePlan_.batches) {
       const Draw& d = draws_[renderQueues_.opaque[opaquePlan_.order[b.first]]];
       // Dupla face: troca para o pipeline sem cull (rebind da cena) quando o lote pede; volta ao normal no lote seguinte.
@@ -2163,6 +2183,16 @@ public:
           bindScene(cl_.get(), curPipe);
           cl_->setStorage(4, gpuCullFrame_ ? drawCompact_ : instBuf_);
         }
+      }
+      const u64 wantSssKey = localSssKey(d.mat.localSss);
+      if (wantSssKey != activeLocalSssKey) {
+        if (wantSssKey == 0) {
+          dev_->updateBuffer(frameCb_, &fc, sizeof fc);
+        } else {
+          const FrameCB localFc = applyLocalSssFrameCb(fc, d.mat.localSss);
+          dev_->updateBuffer(frameCb_, &localFc, sizeof localFc);
+        }
+        activeLocalSssKey = wantSssKey;
       }
       bindMaterialTextures(*cl_, d.tex, d.ntex, d.mat.textureNearest);
       cl_->setVertexBuffer(d.mesh->vertex); cl_->setIndexBuffer(d.mesh->index);
@@ -2176,6 +2206,7 @@ public:
       }
       ++batchIndex;
     }
+    if (activeLocalSssKey != 0) dev_->updateBuffer(frameCb_, &fc, sizeof fc);
     // Cena persistente: um draw indireto por lote (instanceCount vem do compute); sem nenhum Draw montado na CPU.
     if (persistFrame_) {
       bindScene(cl_.get(), pipe_);
@@ -2277,7 +2308,7 @@ public:
       transparentItemsScratch_.reserve(tdraws_.size());
       for (const Draw& d : tdraws_) {
         const u64 meshId = reinterpret_cast<u64>(d.mesh);
-        transparentItemsScratch_.push_back({meshId, textureKey(d)});
+        transparentItemsScratch_.push_back({meshId, textureKey(d) ^ (localSssKey(d.mat.localSss) * 0x9e3779b97f4a7c15ull)});
       }
       planAdjacentInstanceBatches(transparentItemsScratch_, transparentPlan_, 4096);
       transCpu_.resize(transparentPlan_.order.size());
@@ -2299,6 +2330,7 @@ public:
       bindScene(tl.get(), transPipe_);
       if (!transCpu_.empty()) tl->setStorage(4, transInstBuf_);
       rhi::PipelineId curTrans = transPipe_;
+      u64 activeTransSssKey = 0;
       for (const InstanceBatch& b : transparentPlan_.batches) {
         const Draw& d = tdraws_[transparentPlan_.order[b.first]];
         {   // dupla face: pipeline transparente sem cull (rebind da cena quando o lote muda)
@@ -2309,6 +2341,16 @@ public:
             if (!transCpu_.empty()) tl->setStorage(4, transInstBuf_);
           }
         }
+        const u64 wantSssKey = localSssKey(d.mat.localSss);
+        if (wantSssKey != activeTransSssKey) {
+          if (wantSssKey == 0) {
+            dev_->updateBuffer(frameCb_, &fc, sizeof fc);
+          } else {
+            const FrameCB localFc = applyLocalSssFrameCb(fc, d.mat.localSss);
+            dev_->updateBuffer(frameCb_, &localFc, sizeof localFc);
+          }
+          activeTransSssKey = wantSssKey;
+        }
         bindMaterialTextures(*tl, d.tex, d.ntex, d.mat.textureNearest);
         tl->setVertexBuffer(d.mesh->vertex);
         tl->setIndexBuffer(d.mesh->index);
@@ -2316,6 +2358,7 @@ public:
         recordDraw(*tl, render::RenderPassId::Transparent, d.mesh->count, b.count, b.first);
       }
       tl->end(); dev_->submit(*tl);
+      if (activeTransSssKey != 0) dev_->updateBuffer(frameCb_, &fc, sizeof fc);
     }
 
     // Passe de particulas: depois do opaco e do transparente, antes do bloom (o brilho das particulas entra no halo).
@@ -2531,7 +2574,7 @@ public:
   // Liga o FSR 4 neste quadro (vale se o backend existe, setFsr1 pediu upscale e o render e menor que a saida). Desligado: nada muda.
   void setFsr4Wanted(bool on) { fsr4Wanted_ = on; }
   // Texturas de pos-processo criadas desde o inicio (Q-006). Em regime estavel o delta por quadro deve ser 0.
-  u64 postTargetCreates() const { return sunVisLru_.creates() + fxaaLru_.creates() + postFxLru_.creates() + ssrHalfLru_.creates() + volHalfLru_.creates() + volBlurLru_.creates() + volLru_.creates() + gtaoRawLru_.creates() + gtaoBlurLru_.creates() + giHalfLru_.creates() + giLru_.creates() + fsr4Lru_.creates(); }
+  u64 postTargetCreates() const { return sunVisLru_.creates() + fxaaLru_.creates() + postFxLru_.creates() + ssrHalfLru_.creates() + volHalfLru_.creates() + volBlurLru_.creates() + volLru_.creates() + gtaoRawLru_.creates() + gtaoBlurLru_.creates() + giHalfLru_.creates() + giBlurLru_.creates() + giLru_.creates() + fsr4Lru_.creates(); }
   bool fsr4Active() const { return fsr4Ran_; }             // o ultimo end() usou o FSR 4
   bool fsr4Jittering() const { return fsr4Use_; }          // o ultimo begin() aplicou jitter a projecao
   void fsr4JitterPixels(f32& x, f32& y) const { x = fsr4JitPx_[0]; y = fsr4JitPx_[1]; }
@@ -2688,6 +2731,31 @@ private:
   static u64 textureKey(const Draw& d) {
     auto pack = [](const rhi::TextureId& t) -> u64 { return t.isNull() ? 0u : (static_cast<u64>(t.generation & 0x7FFFu) << 16) | (t.index & 0xFFFFu); };
     return (static_cast<u64>(d.mat.textureNearest ? 1u : 0u) << 63) | (pack(d.tex) << 32) | (pack(d.ntex) << 1) | (d.mat.doubleSided ? 1u : 0u);
+  }
+  static u64 localSssKey(const Material::LocalSss& s) {
+    if (!s.enabled) return 0ull;
+    u64 h = 14695981039346656037ull;
+    auto mixF = [&](f32 v) {
+      u32 u = 0;
+      std::memcpy(&u, &v, sizeof u);
+      h ^= u;
+      h *= 1099511628211ull;
+    };
+    mixF(s.shadow.x); mixF(s.shadow.y); mixF(s.shadow.z);
+    mixF(s.neutral.x); mixF(s.neutral.y); mixF(s.neutral.z);
+    mixF(s.highlight.x); mixF(s.highlight.y); mixF(s.highlight.z);
+    mixF(s.wrap); mixF(s.strength);
+    return h ? h : 1ull;
+  }
+  static FrameCB applyLocalSssFrameCb(const FrameCB& base, const Material::LocalSss& s) {
+    FrameCB out = base;
+    out.sssShadow[0] = s.shadow.x; out.sssShadow[1] = s.shadow.y; out.sssShadow[2] = s.shadow.z;
+    out.sssShadow[3] = std::clamp(s.wrap, 0.f, 1.f);
+    out.sssNeutral[0] = s.neutral.x; out.sssNeutral[1] = s.neutral.y; out.sssNeutral[2] = s.neutral.z;
+    out.sssNeutral[3] = std::clamp(s.strength, 0.f, 1.f);
+    out.sssHighlight[0] = s.highlight.x; out.sssHighlight[1] = s.highlight.y; out.sssHighlight[2] = s.highlight.z;
+    out.sssHighlight[3] = 1.f;
+    return out;
   }
   struct ShadowQueue { BatchPlan plan; std::vector<const Draw*> orderedDraws; size_t instanceBase = 0; };
   struct PointFaceSignature { u64 light = 0, casters = 0; bool operator==(const PointFaceSignature&) const = default; };
@@ -3753,6 +3821,7 @@ private:
     set(g.right, Vec3{view.m[0][0], view.m[1][0], view.m[2][0]} * (1.f / proj.m[0][0])); g.right[3] = static_cast<f32>(w_);
     set(g.up, Vec3{view.m[0][1], view.m[1][1], view.m[2][1]} * (1.f / proj.m[1][1])); g.up[3] = static_cast<f32>(h_);
     set(g.fwd, Vec3{-view.m[0][2], -view.m[1][2], -view.m[2][2]});   // a linha 2 da vista aponta para tras
+    g.dim[3] = static_cast<u32>(frame_);
     g.params[0] = giIntensity_; g.params[1] = weight * (1.f - giMinAmbient_);
     dev_->updateBuffer(giCb_, &g, sizeof g);
   }
@@ -3760,10 +3829,16 @@ private:
   // Le a grade em meia resolucao e amplia. Nulo se um alvo nao pode ser criado: o quadro sai com o ambiente uniforme.
   rhi::TextureId runProbeGi() {
     const u32 hw = std::max(1u, w_ / 2), hh = std::max(1u, h_ / 2);
-    const rhi::TextureId half = cachedTarget(giHalfLru_, hw, hh, rhi::Format::RGBA16F, false), full = cachedTarget(giLru_, w_, h_, rhi::Format::RGBA16F, false);
+    const rhi::TextureId half = cachedTarget(giHalfLru_, hw, hh, rhi::Format::RGBA16F, false),
+                         blur = cachedTarget(giBlurLru_, hw, hh, rhi::Format::RGBA16F, false),
+                         full = cachedTarget(giLru_, w_, h_, rhi::Format::RGBA16F, false);
     if (half.isNull() || full.isNull()) return kNullHandle;
     GpuZoneScope gpuZone(dev_, "probe_gi");
     fullscreenPass(half, giPipe_, giCb_, {gbuf_}, giBuf_);
+    if (!blur.isNull() && !giBlurHPipe_.isNull() && !giBlurVPipe_.isNull()) {
+      fullscreenPass(blur, giBlurHPipe_, giCb_, {gbuf_, half});
+      fullscreenPass(half, giBlurVPipe_, giCb_, {gbuf_, blur});
+    }
     fullscreenPass(full, giUpPipe_, giCb_, {gbuf_, half});
     return full;
   }
@@ -4014,6 +4089,7 @@ private:
     for (u32 k = 0; k < LightPrism::kMaxCsmCascades; ++k) shColor_[k] = dev_->createTexture({res, res, 1, rhi::Format::R32F, true}, nullptr);
     shDepth_ = dev_->createTexture({res, res, 1, rhi::Format::D32F, true}, nullptr);
     shW_ = res; shRes_ = static_cast<int>(res); shadowValid_ = false;
+    csmCache_.Invalidate(); csmKeyValid_ = false;
   }
 
   void ensurePointTargets(u32 res) {
@@ -4074,7 +4150,7 @@ private:
                     &emiPipe_, &emiPs_, &transPipe_, &pipeDs_, &transPipeDs_, &bloomThrPipe_, &bloomBlurPipe_, &bloomCompPipe_, &bloomCbThr_, &bloomCbH_, &bloomCbV_, &bloomCbComp_, &bloomThrPs_, &bloomBlurPs_, &bloomCompPs_,
                     &partVs_, &partPsAlpha_, &partPsAdd_, &partPsGlow_, &partPipeAlpha_, &partPipeAdd_, &partPipeGlow_, &partVb_, &partIb_, &partCb_, &partBuf_,
                     &fxaaPs_, &fxaaPipe_, &fxaaCb_, &postFxPs_, &postFxPipe_, &postFxCb_,
-                    &gtaoPs_, &gtaoBlurPs_, &gtaoUpPs_, &gtaoPipe_, &gtaoBlurPipe_, &gtaoUpPipe_, &gtaoCb_, &giPs_, &giUpPs_, &giPipe_, &giUpPipe_, &giCb_, &giBuf_, &giZero_,
+                    &gtaoPs_, &gtaoBlurPs_, &gtaoUpPs_, &gtaoPipe_, &gtaoBlurPipe_, &gtaoUpPipe_, &gtaoCb_, &giPs_, &giBlurHPs_, &giBlurVPs_, &giUpPs_, &giPipe_, &giBlurHPipe_, &giBlurVPipe_, &giUpPipe_, &giCb_, &giBuf_, &giZero_,
                     &volMarchPs_, &volBlurPs_, &volApplyPs_, &volMarchPipe_, &volBlurPipe_, &volApplyPipe_, &volCb_,
                     &skyPs_, &skyPipe_, &skyCb_, &sunVisCs_, &sunVisPipe_, &sunVisCb_, &sunVisBuf_, &sunVisCopyPs_, &sunVisCopyPipe_,
                     &rtReflCs_, &rtReflPipe_, &rtReflCb_, &rtReflBuf_, &rtReflCompPs_, &rtReflCompPipe_, &rtInstBuf_, &rtLightsBuf_,
@@ -4099,7 +4175,9 @@ private:
     instCpu_.clear(); emiCpu_.clear(); transCpu_.clear();
     clusters_.reset(); lp_.reset();
     releaseSunAccel(); accelInst_.clear(); rtSun_ = false;
-    shW_ = 0; shRes_ = 0; shadowCount_ = 0; shadowValid_ = false; draws_.clear(); dev_ = nullptr;
+    shW_ = 0; shRes_ = 0; shadowCount_ = 0; shadowValid_ = false;
+    csmCache_.Invalidate(); csmCasterKey_ = 0; csmKeyValid_ = false;
+    draws_.clear(); dev_ = nullptr;
   }
 
   rhi::IDevice* dev_ = nullptr;
@@ -4314,7 +4392,7 @@ private:
   // Q-006: alvos de pos-processo por tamanho (Scene e Game renderizam em tamanhos diferentes no mesmo quadro). Os membros
   // sunVisTex_/fxaaOut_/postFxOut_/volOut_/fsr4Raw_/fsr4Final_ apontam para a entrada da vista atual; quem libera e o cache.
   struct Fsr4Pair { rhi::TextureId raw, final; bool isNull() const { return raw.isNull() || final.isNull(); } };
-  render::SizeLru<rhi::TextureId, 3> sunVisLru_, fxaaLru_, postFxLru_, ssrHalfLru_, volHalfLru_, volBlurLru_, volLru_, gtaoRawLru_, gtaoBlurLru_, giHalfLru_, giLru_;
+  render::SizeLru<rhi::TextureId, 3> sunVisLru_, fxaaLru_, postFxLru_, ssrHalfLru_, volHalfLru_, volBlurLru_, volLru_, gtaoRawLru_, gtaoBlurLru_, giHalfLru_, giBlurLru_, giLru_;
   render::SizeLru<Fsr4Pair, 3> fsr4Lru_;
   // Cria o alvo (w, h, fmt) so se ainda nao existe para esse tamanho; devolve o handle (nulo se a criacao falhar).
   rhi::TextureId cachedTarget(render::SizeLru<rhi::TextureId, 3>& lru, u32 w, u32 h, rhi::Format fmt, bool storage) {
@@ -4325,7 +4403,7 @@ private:
   void releaseTargetCaches() {
     auto drop = [&](rhi::TextureId t) { dev_->destroy(t); };
     sunVisLru_.clear(drop); fxaaLru_.clear(drop); postFxLru_.clear(drop); ssrHalfLru_.clear(drop); volHalfLru_.clear(drop); volBlurLru_.clear(drop); volLru_.clear(drop);
-    gtaoRawLru_.clear(drop); gtaoBlurLru_.clear(drop); giHalfLru_.clear(drop); giLru_.clear(drop); giTex_ = kNullHandle;
+    gtaoRawLru_.clear(drop); gtaoBlurLru_.clear(drop); giHalfLru_.clear(drop); giBlurLru_.clear(drop); giLru_.clear(drop); giTex_ = kNullHandle;
     fsr4Lru_.clear([&](Fsr4Pair o) { dev_->destroy(o.raw); dev_->destroy(o.final); });
     sunVisTex_ = fxaaOut_ = postFxOut_ = volOut_ = fsr4Raw_ = fsr4Final_ = kNullHandle;
   }
@@ -4368,13 +4446,13 @@ private:
   rhi::ShaderId gtaoPs_, gtaoBlurPs_, gtaoUpPs_;
   rhi::PipelineId gtaoPipe_, gtaoBlurPipe_, gtaoUpPipe_;
   rhi::BufferId gtaoCb_;
-  struct GiGPU { f32 cam[4], right[4], up[4], fwd[4], grid[4]; u32 dim[4]; f32 params[4]; };
-  static_assert(sizeof(GiGPU) == 112, "layout do cbuffer GiCB");
+  struct GiGPU { f32 cam[4], right[4], up[4], fwd[4], grid[4]; u32 dim[4]; f32 params[4], extra[4]; };
+  static_assert(sizeof(GiGPU) == 128, "layout do cbuffer GiCB");
   bool giReady_ = false, giWanted_ = false, giHas_ = false, giOn_ = false;
   f32 giIntensity_ = 1.f, giMinAmbient_ = 0.f;
   GiGPU giGrid_{};                      // parte fixa da grade atual; a camera entra a cada quadro
-  rhi::ShaderId giPs_, giUpPs_;
-  rhi::PipelineId giPipe_, giUpPipe_;
+  rhi::ShaderId giPs_, giBlurHPs_, giBlurVPs_, giUpPs_;
+  rhi::PipelineId giPipe_, giBlurHPipe_, giBlurVPipe_, giUpPipe_;
   rhi::BufferId giCb_, giBuf_;
   u32 giCap_ = 0;
   rhi::TextureId giTex_, giZero_;       // GiMap deste quadro (do cache de alvos) e a textura zerada
@@ -4473,12 +4551,12 @@ private:
   u32 shadowCount_ = 0;
   bool shadowOn_ = false, open_ = false, shadowSkip_ = false, shadowValid_ = false;
   Mat4 cascadeVp_[LightPrism::kMaxCsmCascades];
-  // Cache por cascata (ver setLighting): ultimo viewProj/texel/profundidade desenhados, chave dos casters, idade (adiadas)
+  // Cache por cascata (LightPrism::CascadeCache): ultimo viewProj/texel/profundidade desenhados e assinatura dos casters.
+  LightPrism::CascadeCache csmCache_;
   LightPrism::CsmCascadeGPU cascadeRendered_[LightPrism::kMaxCsmCascades]{};
-  u64 cascadeKey_[LightPrism::kMaxCsmCascades]{};
-  u32 cascadeAge_[LightPrism::kMaxCsmCascades]{};
+  u64 csmCasterKey_ = 0;
   f32 cascadeTexel_[LightPrism::kMaxCsmCascades]{};
-  bool cascadeValid_[LightPrism::kMaxCsmCascades]{}, cascadeRender_[LightPrism::kMaxCsmCascades]{};
+  bool cascadeRender_[LightPrism::kMaxCsmCascades]{}, csmKeyValid_ = false;
   int shadowView_ = -1;
   std::string lastError_;
   Camera cam_; Vec3 clear_; f32 clearAlpha_ = 1.f; f32 cam_zNear_ = 0.1f, cam_zFar_ = 100.f;

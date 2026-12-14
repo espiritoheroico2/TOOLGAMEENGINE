@@ -41,11 +41,14 @@ struct UISettingsConfig {
     float globalScale = 1.0f;
     std::int32_t activeTheme = 0;
     bool enableVSync = true;
+    bool reducedMotion = false;
+    float radiusMd = 8.0f;
     std::vector<UIWindowConfig> windows;
 
     [[nodiscard]] bool IsValid() const noexcept {
         return schemaVersion == CurrentSchemaVersion &&
-               std::isfinite(globalScale) && globalScale > 0.0f;
+               std::isfinite(globalScale) && globalScale > 0.0f &&
+               std::isfinite(radiusMd) && radiusMd >= 0.0f;
     }
 };
 

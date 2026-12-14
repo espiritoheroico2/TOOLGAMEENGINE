@@ -25,6 +25,7 @@ namespace {
 struct TraversalState {
     std::uint64_t paintCounter = 0;
     std::vector<Rendering::ClipNode> clipNodes;
+    std::vector<float> clipNodeRadii;
     std::unordered_map<std::uint64_t, std::uint32_t> elementClipNodeIndices;
     std::vector<std::pair<UIHandle, std::uint32_t>> elementInheritedClip;
 };
@@ -53,6 +54,7 @@ void CollectClipsAndPaint(
 
         const std::uint32_t nodeIdx = static_cast<std::uint32_t>(state.clipNodes.size());
         state.clipNodes.push_back(node);
+        state.clipNodeRadii.push_back(std::max(0.0f, visual->cornerRadius));
         state.elementClipNodeIndices[id.Pack()] = nodeIdx;
         currentClipNodeIdx = nodeIdx;
     }
@@ -75,6 +77,22 @@ SceneExtractionResult LayoutSceneBridge::Extract(const LayoutTree& tree) const {
     }
 
     result.clipHierarchy = Rendering::BuildClipHierarchy(state.clipNodes);
+    result.clipVolumes.resize(result.clipHierarchy.effectiveRects.size());
+    for (std::size_t idx = 0; idx < result.clipHierarchy.effectiveRects.size(); ++idx) {
+        const auto& cr = result.clipHierarchy.effectiveRects[idx];
+        auto& cv = result.clipVolumes[idx];
+        cv.rect[0] = cr.minX;
+        cv.rect[1] = cr.minY;
+        cv.rect[2] = cr.maxX;
+        cv.rect[3] = cr.maxY;
+    }
+    for (std::size_t nodeIdx = 0; nodeIdx < state.clipNodes.size() && nodeIdx < result.clipHierarchy.nodeClipIndices.size(); ++nodeIdx) {
+        const std::uint32_t eff = result.clipHierarchy.nodeClipIndices[nodeIdx];
+        if (eff != Rendering::NoClipIndex && eff < result.clipVolumes.size()) {
+            const float r = state.clipNodeRadii[nodeIdx];
+            for (float& cr : result.clipVolumes[eff].cornerRadii) cr = r;
+        }
+    }
 
     std::unordered_map<std::uint64_t, std::uint32_t> elementEffectiveClipIndex;
     for (const auto& [handle, clipNodeIdx] : state.elementInheritedClip) {
@@ -117,6 +135,7 @@ SceneExtractionResult LayoutSceneBridge::Extract(const LayoutTree& tree) const {
             target.enabled = true;
             target.blocksInput = visual ? visual->blocksInput : true;
             target.focusable = visual ? visual->focusable : false;
+            target.cornerRadius = visual ? visual->cornerRadius : 0.0f;
 
             if (effectiveClip != Rendering::NoClipIndex && effectiveClip < result.clipHierarchy.effectiveRects.size()) {
                 const auto& cr = result.clipHierarchy.effectiveRects[effectiveClip];

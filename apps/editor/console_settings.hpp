@@ -84,10 +84,37 @@ inline std::vector<Entry> build() {
   TS_FLOAT("ssaoRadius", lighting.ssaoRadius, 0.01, 5.0);
   TS_FLOAT("ssaoPower", lighting.ssaoPower, 0.1, 4.0);
   TS_BOOL("probeGi", lighting.probeGi);
+  add("probeGiPreset", Kind::Int, 0, 4,
+      [](const RS& r) { return static_cast<double>(std::clamp(r.lighting.probeGiPreset, 0, 4)); },
+      [](RS& r, double v) { tool::applyProbeGiPreset(static_cast<int>(std::llround(v)), r.lighting); });
+  TS_INT("probeGiGridPreset", lighting.probeGiGridPreset, 0, 2);
+  TS_INT("probeGiRaysPerProbe", lighting.probeGiRaysPerProbe, 32, 256);
+  TS_INT("probeGiBudget", lighting.probeGiBudget, 16, 512);
+  TS_FLOAT("probeGiHysteresis", lighting.probeGiHysteresis, 0.80, 0.98);
   TS_FLOAT("probeGiIntensity", lighting.probeGiIntensity, 0.0, 4.0);
   TS_FLOAT("probeGiMinAmbient", lighting.probeGiMinAmbient, 0.0, 1.0);
   TS_FLOAT("probeGiSpacing", lighting.probeGiSpacing, 1.0, 4.0);
-  TS_BOOL("probeGiDebug", lighting.probeGiDebug);
+  TS_FLOAT("probeGiNormalBiasScale", lighting.probeGiNormalBiasScale, 0.25, 2.5);
+  TS_FLOAT("probeGiViewBiasScale", lighting.probeGiViewBiasScale, 0.25, 2.5);
+  TS_FLOAT("probeGiWallMaskStrict", lighting.probeGiWallMaskStrict, 0.0, 1.0);
+  TS_FLOAT("probeGiVisSharpness", lighting.probeGiVisSharpness, 1.0, 6.0);
+  add("probeGiDebug", Kind::Bool, 0, 1,
+      [](const RS& r) { return (r.lighting.probeGiDebug || r.lighting.probeGiDebugMode != 0) ? 1.0 : 0.0; },
+      [](RS& r, double v) {
+        const bool on = v != 0.0;
+        r.lighting.probeGiDebug = on;
+        r.lighting.probeGiDebugMode = on ? (r.lighting.probeGiDebugMode != 0 ? std::clamp(r.lighting.probeGiDebugMode, 1, 3) : 1) : 0;
+      });
+  add("probeGiDebugMode", Kind::Int, 0, 3,
+      [](const RS& r) {
+        return static_cast<double>(r.lighting.probeGiDebugMode != 0 ? std::clamp(r.lighting.probeGiDebugMode, 0, 3)
+                                                                    : (r.lighting.probeGiDebug ? 1 : 0));
+      },
+      [](RS& r, double v) {
+        const int m = std::clamp(static_cast<int>(std::llround(v)), 0, 3);
+        r.lighting.probeGiDebugMode = m;
+        r.lighting.probeGiDebug = (m != 0);
+      });
   TS_BOOL("ssr", lighting.ssr);
   TS_BOOL("volumetric", lighting.volumetric);
   TS_FLOAT("volIntensity", lighting.vol.intensity, 0.0, 10.0);
@@ -102,6 +129,10 @@ inline std::vector<Entry> build() {
   TS_FLOAT("bloomStrength", lighting.bloomStrength, 0.0, 4.0);
   TS_FLOAT("ambientIntensity", lighting.ambientIntensity, 0.0, 10.0);
   TS_FLOAT("preExposure", lighting.preExposure, 0.01, 16.0);
+  add("tonemapMode", Kind::Enum, 0, 2,
+      [](const RS& r) { return static_cast<double>(settings_model::ClampTonemapMode(r.lighting.tonemapMode)); },
+      [](RS& r, double v) { r.lighting.tonemapMode = settings_model::ClampTonemapMode(static_cast<int>(std::llround(v))); },
+      {"aces", "agx", "neutral"});
   TS_BOOL("rayTracing", lighting.rayTracing);
   TS_INT("rtBackend", lighting.rtBackend, 0, 3);
   TS_INT("rtScale", lighting.rtScale, 0, 2);

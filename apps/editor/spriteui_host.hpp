@@ -577,17 +577,8 @@ class SpriteUiSdlRenderer {
   }
 
   static float encode(float linear) {
-    linear = std::clamp(linear, 0.f, 1.f);
-    static const auto table = [] {
-      std::array<float, 256> values{};
-      for (std::size_t i = 0; i < values.size(); ++i) {
-        const float v = static_cast<float>(i) / 255.f;
-        values[i] = v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.f / 2.4f) - 0.055f;
-      }
-      return values;
-    }();
-    const int index = static_cast<int>(linear * 255.f + 0.5f);
-    return table[std::clamp(index, 0, 255)];
+    const float v = std::clamp(linear, 0.f, 1.f);
+    return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.f / 2.4f) - 0.055f;
   }
 
   static constexpr int kCornerSegments = 6;   // segmentos de cada arco de canto (fan do retangulo arredondado)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SpriteUi/Core/Math.hpp"
+#include "SpriteUi/Widgets/Menu.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,36 +12,6 @@
 #include <vector>
 
 namespace ToolEngine::SpriteUi::Widgets {
-
-enum class MenuItemKind : std::uint8_t {
-    Action,
-    Separator
-};
-
-struct MenuItem {
-    std::string label;
-    std::string shortcut;
-    MenuItemKind kind = MenuItemKind::Action;
-    bool disabled = false;
-    bool operator==(const MenuItem&) const = default;
-};
-
-struct MenuBarEntry {
-    std::string label;
-    std::vector<MenuItem> items;
-    bool operator==(const MenuBarEntry&) const = default;
-};
-
-enum class MenuKey : std::uint8_t {
-    Up,
-    Down,
-    Left,
-    Right,
-    Home,
-    End,
-    Enter,
-    Escape
-};
 
 struct MenuBarEvents {
     bool handled = false;

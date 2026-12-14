@@ -313,18 +313,24 @@ struct ClusterSystem::Impl {
 
         // 3a) Scan local por grupo de 256
         if (!ctx.Dispatch(*pScanLocal, scanGroups)) return Fail("dispatch ScanLocal falhou");
-        ctx.UavBarrier(*counts);
-        ctx.UavBarrier(*groupSums);
+        {
+            IGpuBuffer* barriers[] = {counts.get(), groupSums.get()};
+            ctx.UavBarriers(barriers, 2);
+        }
 
         // 3b) Scan das somas dos grupos (1 grupo de 1024 threads) + total em Stats[0]
         if (!ctx.Dispatch(*pScanSums, 1)) return Fail("dispatch ScanGroupSums falhou");
-        ctx.UavBarrier(*groupSums);
-        ctx.UavBarrier(*stats);
+        {
+            IGpuBuffer* barriers[] = {groupSums.get(), stats.get()};
+            ctx.UavBarriers(barriers, 2);
+        }
 
         // 4) Preenche LightIndexList + LightGrid
         if (!ctx.Dispatch(*pFill, cullGroups)) return Fail("dispatch Fill falhou");
-        ctx.UavBarrier(*lightIndex);
-        ctx.UavBarrier(*lightGrid);
+        {
+            IGpuBuffer* barriers[] = {lightIndex.get(), lightGrid.get()};
+            ctx.UavBarriers(barriers, 2);
+        }
 
         // 5) Stats -> readback (lido alguns frames depois, sem travar a GPU)
         if (!ctx.CopyBuffer(*stats, *readback, 4)) return Fail("CopyBuffer de Stats falhou");

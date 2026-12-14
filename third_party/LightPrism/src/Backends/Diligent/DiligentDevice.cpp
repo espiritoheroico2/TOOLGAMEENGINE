@@ -5,6 +5,7 @@
 #include <iterator>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "Buffer.h"
 #include "BufferView.h"
@@ -34,8 +35,19 @@ public:
     const BufferDesc& Desc() const override { return m_desc; }
 
     bool Update(const void* data, uint64_t size, uint64_t offset) override {
-        if (!m_buffer || m_desc.kind == BufferKind::Readback || offset + size > m_desc.sizeBytes) return false;
+        if (!m_buffer || m_desc.kind == BufferKind::Readback) return false;
+        if (offset > m_desc.sizeBytes || size > m_desc.sizeBytes - offset) return false;
         if (size == 0) return true;
+        if (!data) return false;
+        if (m_buffer->GetDesc().Usage == DG::USAGE_DYNAMIC) {
+            if (offset != 0) return false; // Map/DISCARD descarta o buffer inteiro; escrita parcial com offset != 0 é inválida
+            DG::PVoid mapped = nullptr;
+            m_context->MapBuffer(m_buffer.RawPtr(), DG::MAP_WRITE, DG::MAP_FLAG_DISCARD, mapped);
+            if (!mapped) return false;
+            std::memcpy(mapped, data, static_cast<size_t>(size));
+            m_context->UnmapBuffer(m_buffer.RawPtr(), DG::MAP_WRITE);
+            return true;
+        }
         m_context->UpdateBuffer(m_buffer.RawPtr(), offset, size, data, DG::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         return true;
     }
@@ -129,11 +141,29 @@ public:
     }
 
     void UavBarrier(IGpuBuffer& buffer) override {
-        DG::IBuffer* raw = static_cast<DiligentBuffer&>(buffer).Raw();
-        // OldState == NewState == UNORDERED_ACCESS emite uma barreira UAV (escritas anteriores ficam visíveis).
-        const DG::StateTransitionDesc barrier{raw, DG::RESOURCE_STATE_UNORDERED_ACCESS, DG::RESOURCE_STATE_UNORDERED_ACCESS,
-                                              DG::STATE_TRANSITION_FLAG_NONE};
-        m_context->TransitionResourceStates(1, &barrier);
+        IGpuBuffer* b = &buffer;
+        UavBarriers(&b, 1);
+    }
+
+    void UavBarriers(IGpuBuffer* const* buffers, uint32_t count) override {
+        if (!buffers || count == 0) return;
+        constexpr uint32_t kStackMax = 8;
+        DG::StateTransitionDesc stackBarriers[kStackMax];
+        std::vector<DG::StateTransitionDesc> heapBarriers;
+        DG::StateTransitionDesc* barriers = stackBarriers;
+        if (count > kStackMax) {
+            heapBarriers.resize(count);
+            barriers = heapBarriers.data();
+        }
+        DG::Uint32 n = 0;
+        for (uint32_t i = 0; i < count; ++i) {
+            if (!buffers[i]) continue;
+            DG::IBuffer* raw = static_cast<DiligentBuffer*>(buffers[i])->Raw();
+            // OldState == NewState == UNORDERED_ACCESS emite uma barreira UAV (escritas anteriores ficam visíveis).
+            barriers[n++] = {raw, DG::RESOURCE_STATE_UNORDERED_ACCESS, DG::RESOURCE_STATE_UNORDERED_ACCESS,
+                             DG::STATE_TRANSITION_FLAG_NONE};
+        }
+        if (n > 0) m_context->TransitionResourceStates(n, barriers);
     }
 
     bool CopyBuffer(IGpuBuffer& src, IGpuBuffer& dst, uint64_t size) override {
@@ -179,19 +209,27 @@ public:
         DG::BufferDesc bd;
         bd.Name = d.debugName;
         bd.Size = d.sizeBytes;
-        bd.Usage = DG::USAGE_DEFAULT; // atualizado via UpdateBuffer / escrito pela GPU
+        bd.Usage = DG::USAGE_DEFAULT; // padrão: escrito pela GPU (UAV) ou cópia
         switch (d.kind) {
         case BufferKind::Structured:
         case BufferKind::StructuredRW:
             if (d.strideBytes == 0 || d.sizeBytes % d.strideBytes != 0) return nullptr;
             bd.BindFlags = DG::BIND_SHADER_RESOURCE;
-            if (d.kind == BufferKind::StructuredRW) bd.BindFlags |= DG::BIND_UNORDERED_ACCESS;
+            if (d.kind == BufferKind::StructuredRW) {
+                bd.BindFlags |= DG::BIND_UNORDERED_ACCESS;
+            } else {
+                // Upload-only (SRV sem UAV nem CopyDst): USAGE_DYNAMIC evita staging + CopyBufferRegion + barreiras por quadro.
+                bd.Usage = DG::USAGE_DYNAMIC;
+                bd.CPUAccessFlags = DG::CPU_ACCESS_WRITE;
+            }
             bd.Mode = DG::BUFFER_MODE_STRUCTURED;
             bd.ElementByteStride = d.strideBytes;
             break;
         case BufferKind::Uniform:
             if (d.sizeBytes % 16 != 0) return nullptr; // exigência de cbuffer (D3D)
             bd.BindFlags = DG::BIND_UNIFORM_BUFFER;
+            bd.Usage = DG::USAGE_DYNAMIC;
+            bd.CPUAccessFlags = DG::CPU_ACCESS_WRITE;
             break;
         case BufferKind::Readback:
             bd.Usage = DG::USAGE_STAGING;

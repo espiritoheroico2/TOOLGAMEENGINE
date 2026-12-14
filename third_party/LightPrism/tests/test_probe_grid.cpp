@@ -205,7 +205,11 @@ void TestPack() {
         ++live;
         Ibl::Sh9 sh; float f[28];
         for (int k = 0; k < 14; ++k) { f[k * 2] = Half(d[2 + k] & 0xFFFFu); f[k * 2 + 1] = Half(d[2 + k] >> 16); }
-        for (int k = 0; k < 9; ++k) sh.c[k] = {f[k * 3], f[k * 3 + 1], f[k * 3 + 2]};
+        CHECK(f[27] == 1.0f);
+        for (int k = 0; k < 9; ++k) {
+            const float invW = (k == 0) ? 1.0f : (k <= 3 ? (1.0f / 0.90f) : (1.0f / 0.62f));
+            sh.c[k] = {f[k * 3] * invW, f[k * 3 + 1] * invW, f[k * 3 + 2] * invW};
+        }
         const Vec3 off{Half(d[0] >> 16), Half(d[1] & 0xFFFFu), Half(d[1] >> 16)};
         CHECK(Length(off) <= 0.45f * 2 + 1e-2f);
         // Em cima da propria sonda nao deslocada (descontado o recuo da superficie) o trilinear da peso so a ela.
@@ -318,7 +322,9 @@ void TestSmooth() {
     World w; w.Room(true); w.Finish({1, 1, 1});
     ProbeGrid g; g.Init(Desc()); Converge(g, w);
     std::vector<uint32_t> before, mid, target;
-    CHECK(!g.PackGpuSmooth(before, 0.5f));   // primeira vez: valor calculado direto
+    CHECK(g.PackGpuSmooth(before, 0.5f));    // primeira vez com dt padrao: birthWeight inicia suave (< 1)
+    for (int k = 0; k < 20 && g.PackGpuSmooth(before, 0.5f); ++k) {}
+    CHECK(!g.PackGpuSmooth(before, 0.5f));   // birthWeight convergiu para 1
     g.PackGpu(target);
     for (uint32_t i = 0; i < g.Count(); ++i) if (!IsDead(target, i)) CHECK(ShWord(before, i, 0) == ShWord(target, i, 0));
     w.Finish({3, 3, 3}); g.Touch(0); Converge(g, w);
@@ -352,7 +358,7 @@ void TestScrollKeepsValues() {
         const uint32_t src = std::min(x + 1, nx - 1) + nx * (y + ny * z);
         if (IsDead(a, src)) continue;
         for (int k = 0; k < 27; k += 5) CHECK(ShWord(b, dst, k) == ShWord(a, src, k));
-        if (x + 1 < nx) ++kept; else { ++seeded; CHECK(b[size_t(dst) * kProbeGpuUints] & kProbeFlagValid); }   // borda nova ja aparece, sem buraco
+        if (x + 1 < nx) ++kept; else { ++seeded; CHECK(b[size_t(dst) * kProbeGpuUints] & kProbeFlagValid); CHECK(Half(b[size_t(dst) * kProbeGpuUints + 15] >> 16) == 0.0f); }   // borda nova ja aparece, sem buraco e birthWeight = 0
     }
     CHECK(kept > 100 && seeded > 10);
 }

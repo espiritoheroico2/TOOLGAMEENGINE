@@ -190,6 +190,28 @@ static void TestTonemap() {
     CHECK_NEAR(LinearToSRGB(0.5f), 0.735357, 1e-4);
     // Continuidade no ponto de junção da curva sRGB.
     CHECK_NEAR(LinearToSRGB(0.0031308f), LinearToSRGB(0.0031309f), 1e-4);
+
+    // AgX e Khronos PBR Neutral (Etapa 4A)
+    const Vec3 blackAgx = AgX({0.0f, 0.0f, 0.0f});
+    CHECK_NEAR(blackAgx.x, 0.0f, 1e-6); CHECK_NEAR(blackAgx.y, 0.0f, 1e-6); CHECK_NEAR(blackAgx.z, 0.0f, 1e-6);
+    const Vec3 hiAgx = AgX({100.0f, 20.0f, 5.0f});
+    CHECK(hiAgx.x >= 0.0f && hiAgx.x <= 1.0f && hiAgx.y >= 0.0f && hiAgx.y <= 1.0f && hiAgx.z >= 0.0f && hiAgx.z <= 1.0f);
+
+    const Vec3 blackKhr = KhronosPBRNeutral({0.0f, 0.0f, 0.0f});
+    CHECK_NEAR(blackKhr.x, 0.0f, 1e-6); CHECK_NEAR(blackKhr.y, 0.0f, 1e-6); CHECK_NEAR(blackKhr.z, 0.0f, 1e-6);
+    const Vec3 midKhr = KhronosPBRNeutral({0.5f, 0.3f, 0.2f});
+    CHECK_NEAR(midKhr.x, 0.46f, 1e-5); CHECK_NEAR(midKhr.y, 0.26f, 1e-5); CHECK_NEAR(midKhr.z, 0.16f, 1e-5);
+    const Vec3 hiKhr = KhronosPBRNeutral({50.0f, 10.0f, 1.0f});
+    CHECK(hiKhr.x >= 0.0f && hiKhr.x <= 1.0f && hiKhr.y >= 0.0f && hiKhr.y <= 1.0f && hiKhr.z >= 0.0f && hiKhr.z <= 1.0f);
+
+    const Vec3 sample{1.5f, 0.8f, 0.3f};
+    const Vec3 acesSrgb = TonemapToSRGB(sample, TonemapMode::ACESFilm);
+    const Vec3 acesDef = TonemapToSRGB(sample);
+    CHECK_NEAR(acesSrgb.x, acesDef.x, 1e-6); CHECK_NEAR(acesSrgb.y, acesDef.y, 1e-6); CHECK_NEAR(acesSrgb.z, acesDef.z, 1e-6);
+    const Vec3 agxSrgb = TonemapToSRGB(sample, TonemapMode::AgX);
+    CHECK(agxSrgb.x >= 0.0f && agxSrgb.x <= 1.0f);
+    const Vec3 khrSrgb = TonemapToSRGB(sample, TonemapMode::KhronosPBRNeutral);
+    CHECK(khrSrgb.x >= 0.0f && khrSrgb.x <= 1.0f);
 }
 
 int main() {

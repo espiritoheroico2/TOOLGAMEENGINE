@@ -1,5 +1,6 @@
 #include "SpriteUi/Core/ColorMix.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace ToolEngine::SpriteUi {
@@ -33,6 +34,17 @@ Vec4 FromOklab(Lab lab, float alpha) noexcept {
             Clamp01(-0.0041960863f * l3 - 0.7034186147f * m3 + 1.7076147010f * s3), alpha};
 }
 
+bool UnpremultiplyClamped(Vec4 linearPremultiplied, float& outR, float& outG, float& outB, float& outAlpha) noexcept {
+    if (!IsFinite(linearPremultiplied)) return false;
+    outAlpha = Clamp01(linearPremultiplied.w);
+    if (outAlpha <= 0.0f) return false;
+    const float inv = 1.0f / outAlpha;
+    outR = Clamp01(linearPremultiplied.x * inv);
+    outG = Clamp01(linearPremultiplied.y * inv);
+    outB = Clamp01(linearPremultiplied.z * inv);
+    return true;
+}
+
 } // namespace
 
 Vec4 MixOklabStraight(Vec4 a, Vec4 b, float t) noexcept {
@@ -63,6 +75,39 @@ Vec4 MixOklabPremultiplied(Vec4 a, Vec4 b, float t) noexcept {
     };
     const Vec4 m = MixOklabStraight(straight(a), straight(b), t);
     return {m.x * m.w, m.y * m.w, m.z * m.w, m.w};
+}
+
+Vec4 AdjustLightnessOklch(Vec4 linearPremultiplied, float deltaL) noexcept {
+    if (!IsFinite(deltaL)) return {};
+    float r = 0.0f, g = 0.0f, b = 0.0f, alpha = 0.0f;
+    if (!UnpremultiplyClamped(linearPremultiplied, r, g, b, alpha)) return {};
+
+    Lab lab = ToOklab(r, g, b);
+    lab.l = Clamp01(lab.l + deltaL);
+    if (lab.l <= 0.0f || lab.l >= 1.0f) {
+        lab.a = 0.0f;
+        lab.b = 0.0f;
+    }
+    const Vec4 straight = FromOklab(lab, alpha);
+    return {straight.x * alpha, straight.y * alpha, straight.z * alpha, alpha};
+}
+
+Vec4 DeriveHoverColor(Vec4 linearPremultiplied, float amount) noexcept {
+    if (!IsFinite(amount)) return {};
+    float r = 0.0f, g = 0.0f, b = 0.0f, alpha = 0.0f;
+    if (!UnpremultiplyClamped(linearPremultiplied, r, g, b, alpha)) return {};
+    const Lab lab = ToOklab(r, g, b);
+    const float delta = (lab.l > 0.85f) ? -amount : amount;
+    return AdjustLightnessOklch(linearPremultiplied, delta);
+}
+
+Vec4 DerivePressedColor(Vec4 linearPremultiplied, float amount) noexcept {
+    if (!IsFinite(amount)) return {};
+    float r = 0.0f, g = 0.0f, b = 0.0f, alpha = 0.0f;
+    if (!UnpremultiplyClamped(linearPremultiplied, r, g, b, alpha)) return {};
+    const Lab lab = ToOklab(r, g, b);
+    const float delta = (lab.l < 0.15f) ? amount : -amount;
+    return AdjustLightnessOklch(linearPremultiplied, delta);
 }
 
 } // namespace ToolEngine::SpriteUi

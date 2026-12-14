@@ -34,6 +34,7 @@ struct RecordingTarget {
   int textureFilter = -1;
   float renderScale = -1.f;
   bool shadows = false;
+  bool vsync = false;
   bool rayTracing = true;
   bool rtAo = false;
   bool rtShadows = false;
@@ -61,6 +62,7 @@ struct RecordingTarget {
   void setAa(int) { ++calls; }
   void setTextureFilter(int i) { textureFilter = i; ++calls; }
   void setPixelFilter(bool) { ++calls; }
+  void setVsync(bool on) { vsync = on; ++calls; }
   void setFps(int) { ++calls; }
   void setShadows(bool on) { shadows = on; ++calls; }
   void setRayTracing(bool on) { rayTracing = on; ++calls; }
@@ -169,6 +171,16 @@ void TestEmptyRequestsDoNothing() {
   CHECK(t.calls == 0);
 }
 
+void TestVsyncPassesBool() {
+  RecordingTarget t;
+  ApplyChanges(t, Requests{Change{Field::Vsync, 0, 0.f, true}});
+  CHECK(t.vsync);
+  CHECK(t.calls == 1);
+  ApplyChanges(t, Requests{Change{Field::Vsync, 0, 0.f, false}});
+  CHECK(!t.vsync);
+  CHECK(t.calls == 2);
+}
+
 } // namespace
 
 int main() {
@@ -182,6 +194,7 @@ int main() {
   TestFormTextAndButtonPassText();
   TestClampSliderValue();
   TestEmptyRequestsDoNothing();
+  TestVsyncPassesBool();
   std::printf("settings changes: %d/%d checks passed\n", run - failed, run);
   return failed == 0 ? 0 : 1;
 }

@@ -12,6 +12,7 @@
 #include <cmath>
 #include <memory>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace editor {
@@ -225,8 +226,10 @@ struct PlayRuntime {
     const bool hasPrev = prevTf.size() == count && alpha < 0.9999f;
     const float t = std::clamp(alpha, 0.f, 1.f);
     const bool useRender = render && render->size() == count;
+    const auto& cw = std::as_const(ecsWorld);
 
     tool::parallelFor(count, 256, [&](size_t b, size_t e) {
+      constexpr float kPoseEps = 1e-6f;
       for (size_t i = b; i < e; ++i) {
         if ((i < dead.size() && dead[i]) || (i < culled.size() && culled[i])) continue;
         if (i >= rb.size() || !rb[i].IsDynamic()) continue;
@@ -237,26 +240,43 @@ struct PlayRuntime {
 
         const tool::Entity ent = ents[i];
         if (!ecsWorld.alive(ent) || ecsWorld.isDormant(ent)) continue;
-        auto* tr = ecsWorld.getByIndex<Transform>(ent.index);
-        if (!tr) continue;
+        const Transform* curTr = cw.getByIndex<Transform>(ent.index);
+        if (!curTr) continue;
 
+        float nx = 0.f, ny = 0.f, nz = 0.f;
+        float nrot[3] = {};
         const Newtoon::Transform& cur = tf[i];
         if (useRender && !sleepingNow) {
           const Newtoon::Transform& rt = (*render)[i];
-          tr->pos[0] = rt.position.x; tr->pos[1] = rt.position.y; tr->pos[2] = rt.position.z;
-          quatToEuler(rt.rotation, tr->rot);
+          nx = rt.position.x; ny = rt.position.y; nz = rt.position.z;
+          quatToEuler(rt.rotation, nrot);
         } else if (hasPrev && !sleepingNow) {
           const Newtoon::Transform& prv = prevTf[i];
-          tr->pos[0] = prv.position.x + (cur.position.x - prv.position.x) * t;
-          tr->pos[1] = prv.position.y + (cur.position.y - prv.position.y) * t;
-          tr->pos[2] = prv.position.z + (cur.position.z - prv.position.z) * t;
+          nx = prv.position.x + (cur.position.x - prv.position.x) * t;
+          ny = prv.position.y + (cur.position.y - prv.position.y) * t;
+          nz = prv.position.z + (cur.position.z - prv.position.z) * t;
           const Newtoon::Quat q = slerpQuat(prv.rotation, cur.rotation, t);
-          quatToEuler(q, tr->rot);
+          quatToEuler(q, nrot);
         } else {
-          tr->pos[0] = cur.position.x;
-          tr->pos[1] = cur.position.y;
-          tr->pos[2] = cur.position.z;
-          quatToEuler(cur.rotation, tr->rot);
+          nx = cur.position.x;
+          ny = cur.position.y;
+          nz = cur.position.z;
+          quatToEuler(cur.rotation, nrot);
+        }
+
+        // So dispara escrita mutavel (epoch + ChangeTracker) se a pose mudou de fato.
+        const bool changed =
+            std::fabs(curTr->pos[0] - nx) > kPoseEps ||
+            std::fabs(curTr->pos[1] - ny) > kPoseEps ||
+            std::fabs(curTr->pos[2] - nz) > kPoseEps ||
+            std::fabs(curTr->rot[0] - nrot[0]) > kPoseEps ||
+            std::fabs(curTr->rot[1] - nrot[1]) > kPoseEps ||
+            std::fabs(curTr->rot[2] - nrot[2]) > kPoseEps;
+        if (!changed) continue;
+
+        if (auto* tr = ecsWorld.getByIndex<Transform>(ent.index)) {
+          tr->pos[0] = nx; tr->pos[1] = ny; tr->pos[2] = nz;
+          tr->rot[0] = nrot[0]; tr->rot[1] = nrot[1]; tr->rot[2] = nrot[2];
         }
       }
     });

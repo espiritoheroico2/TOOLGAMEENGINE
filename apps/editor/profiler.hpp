@@ -19,7 +19,9 @@
 #include "sysmon.hpp"
 
 #if defined(_WIN32)
+#ifndef PSAPI_VERSION
 #define PSAPI_VERSION 2   // GetProcessMemoryInfo vem do kernel32 (nenhuma biblioteca extra para linkar)
+#endif
 #include <windows.h>
 #include <psapi.h>
 #endif
@@ -51,6 +53,11 @@ enum class Zone : int {
   RtBvh,               // dentro de GpuRender: montar/ajustar a BVH do Light Prism e enviar para a GPU
   LoopGap,             // nivel 1: topo do laco antes de beginFrame + fim do quadro (perf warnings, limite de fps), sem a espera ociosa
   AiTick,              // subzona: ticks da IA (World Builder) + TransformSync dentro de Editor::tick (doc 81)
+  // Q-244: subzonas dentro de Update (mantidas no fim para preservar indices z0..z26 existentes).
+  UpdateAudio,         // dentro de Update: atualizacao do audio / listeners
+  UpdateJobs,          // dentro de Update: despacho e espera do pool de jobs
+  UpdateComponents,    // dentro de Update: scripts, particulas e ferramentas por componente
+  UpdateScene,         // dentro de Update: manutencao da cena, relogio, coleta do pool e imports
   Count
 };
 // Tempo do quadro fora de qualquer zona de nivel 1 (Events, Update, Hierarchy, SceneRender, GameRender, Ui, Present): e onde o
@@ -67,14 +74,18 @@ inline const char* zoneName(Zone z) {
   static const char* n[] = {"Events + input", "Update (audio, pool)", "Panels (hierarchy, inspector...)", "Scene view render",
                             "Scene preparation (culling, shadows)", "CPU rasterization", "GPU render/submit", "GPU readback",
                             "Game view render", "Post-processing (FXAA, sharpen)", "Skybox (images)", "UI draw",
-                            "Present (VSync)", "Physics simulation",
+                            "Present (GPU / VSync)", "Physics simulation",
                             "  Scene prep > lights, shadow signature", "  Scene prep > occlusion buffer",
                             "  Render > culling + draw list",
                             "  Physics > integrate", "  Physics > prepare", "  Physics > broadphase", "  Physics > narrowphase",
                             "  Physics > solver", "  Physics > CCD", "  Physics > finish",
                             "  Render > ray tracing BVH",
                             "Loop gap (poll, perf warnings, pacing)",
-                            "  Play > AI tick (+ transform sync)"};
+                            "  Play > AI tick (+ transform sync)",
+                            "  Update > audio",
+                            "  Update > jobs",
+                            "  Update > components",
+                            "  Update > scene"};
   static_assert(sizeof(n) / sizeof(n[0]) == static_cast<size_t>(Zone::Count), "um nome por zona");
   return n[static_cast<int>(z)];
 }
@@ -132,7 +143,8 @@ struct FrameProfiler {
   std::array<std::array<float, kHistory>, static_cast<size_t>(Zone::Count)> zoneMs{};
   int head = 0, filled = 0;                                                      // anel circular
   float cur[static_cast<size_t>(Zone::Count)] = {};                              // zonas do quadro em andamento
-  float waitMs = 0;                                                               // espera ociosa/limite de FPS, fora das zonas de trabalho
+  float waitMs = 0;                                                               // espera total (ociosa + limite de FPS), fora das zonas de trabalho
+  float idleWaitMs = 0;                                                           // parte de waitMs que foi sono ocioso do Pacer (excluida do historico de frameMs)
   FrameCounters counters, last;                                                  // `last` = quadro anterior (para mostrar)
   double memoryMB = 0, peakMemoryMB = 0;
   SysMonitor sys;                                                                // CPU, nucleos, RAM, VRAM e cache (amostra a cada 0,5 s)
@@ -166,32 +178,43 @@ struct FrameProfiler {
     if (spikeThresholdMs > 0.f && ms - waitMs >= spikeThresholdMs) logSpike(ms);   // a espera ociosa ou do limite de FPS nao e lentidao
     if (spikeDetail) (void)spikeDetail(true);
     if (!paused) {
-      frameMs[static_cast<size_t>(head)] = ms;
+      const float active = std::max(0.f, ms - waitMs);
+      frameMs[static_cast<size_t>(head)] = std::max(0.f, ms - idleWaitMs);   // sono ocioso do Pacer nao entra no grafico de frametime / p99 / 1% low
       for (size_t z = 0; z < static_cast<size_t>(Zone::Count); ++z) {
         zoneMs[z][static_cast<size_t>(head)] = cur[z];
       }
-      activeMs[static_cast<size_t>(head)] = std::max(0.f, ms - waitMs);
-      workMs[static_cast<size_t>(head)] = std::max(0.f, ms - waitMs - cur[static_cast<size_t>(Zone::Present)]);
+      activeMs[static_cast<size_t>(head)] = active;
+      workMs[static_cast<size_t>(head)] = std::max(0.f, active - cur[static_cast<size_t>(Zone::Present)]);
       untrackedHist[static_cast<size_t>(head)] = untrackedMs(ms, waitMs, cur);
       head = (head + 1) % kHistory; filled = std::min(filled + 1, kHistory);
     }
     waitMs = 0;
+    idleWaitMs = 0;
     std::memset(cur, 0, sizeof cur);
     last = counters; counters = FrameCounters{};
     const auto sysStart = Clock::now();
     sys.update(std::chrono::duration<double>(now.time_since_epoch()).count());
     sysMs = std::chrono::duration<float, std::milli>(Clock::now() - sysStart).count();
-    if ((++memTick & 31) == 1) { memoryMB = processMemoryMB(); peakMemoryMB = std::max(peakMemoryMB, memoryMB); } // memoria: 1 leitura a cada 32 quadros
+    const double procMB = sys.get().processMemMB;   // coletado em outra thread pelo SysMonitor (sem syscall no fio principal)
+    if (procMB > 0.0) {
+      memoryMB = procMB;
+      peakMemoryMB = std::max(peakMemoryMB, memoryMB);
+    }
   }
   void add(Zone z, float ms) { cur[static_cast<int>(z)] += ms; }
   void addWait(float ms) { waitMs += std::max(0.f, ms); }
+  void addIdleWait(float ms) { const float w = std::max(0.f, ms); waitMs += w; idleWaitMs += w; }
 
   // Resumo estatistico dos ultimos `filled` quadros.
-  struct Stats { float avg = 0, min = 0, max = 0, p99 = 0, fps = 0, low1 = 0, jitter = 0, workAvg = 0, workJitter = 0; };
+  struct Stats { float avg = 0, min = 0, max = 0, p99 = 0, fps = 0, low1 = 0, jitter = 0, workAvg = 0, workJitter = 0, workMax = 0; };
   Stats stats() const {
     Stats s; if (filled == 0) return s;
     double wsum = 0, wvar = 0;
-    for (int i = 0; i < filled; ++i) wsum += workMs[static_cast<size_t>(i)];
+    for (int i = 0; i < filled; ++i) {
+      const float w = workMs[static_cast<size_t>(i)];
+      wsum += w;
+      s.workMax = std::max(s.workMax, w);
+    }
     s.workAvg = static_cast<float>(wsum / filled);
     for (int i = 0; i < filled; ++i) { const double d = static_cast<double>(workMs[static_cast<size_t>(i)]) - s.workAvg; wvar += d * d; }
     s.workJitter = static_cast<float>(std::sqrt(wvar / filled));   // oscilacao so do trabalho da CPU (sem VSync)
@@ -219,9 +242,6 @@ struct FrameProfiler {
   template <class Arr> void ordered(const Arr& src, float* out) const {
     for (int i = 0; i < kHistory; ++i) out[i] = src[static_cast<size_t>((head + i) % kHistory)];
   }
-
-private:
-  unsigned memTick = 0;
 };
 
 // Mede uma zona enquanto o objeto existir.

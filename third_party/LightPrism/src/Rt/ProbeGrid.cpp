@@ -73,18 +73,21 @@ uint32_t Pack2Halves(float a, float b) {
 }
 } // namespace
 
-void ProbeGrid::ResetProbe(Probe& p, uint32_t idx) {
+void ProbeGrid::ResetProbe(Probe& p, uint32_t storageIdx) {
     p = Probe{};
     const float vd = 2.0f * d_.spacing;
     for (int o = 0; o < kVisTexels; ++o) {
         p.m1[o] = vd;
         p.m2[o] = vd * vd;
     }
-    valid_[idx] = 0;
+    valid_[storageIdx] = 0;
 }
 
 void ProbeGrid::Init(const ProbeGridDesc& d) {
     d_ = d;
+    scrollX_ = 0;
+    scrollY_ = 0;
+    scrollZ_ = 0;
     probes_.resize(Count());
     valid_.assign(Count(), 0);
     shown_.assign(Count(), Shown{});
@@ -96,7 +99,8 @@ void ProbeGrid::Init(const ProbeGridDesc& d) {
 }
 
 void ProbeGrid::UpdateOne(const Bvh& bvh, const ProbeEnvironment& env, uint32_t i) {
-    Probe& p = probes_[i];
+    const uint32_t si = FlatIndex(i);
+    Probe& p = probes_[si];
     const Vec3 pos = Position(i) + p.offset;
 
     // Modo progressivo: a rotacao depende so da contagem. Uma luz que muda sem parar (Touch repetido) repete os mesmos raios e nao tremula.
@@ -226,7 +230,7 @@ void ProbeGrid::UpdateOne(const Bvh& bvh, const ProbeEnvironment& env, uint32_t 
     // (isso levava a luz do outro lado da parede): fica desligada, peso zero.
     if (d_.classify && backHits * 4u > uint32_t(dirs_.size())) {
         p.dead = true;
-        valid_[i] = 1;   // resolvido: nao conta como pendente
+        valid_[si] = 1;   // resolvido: nao conta como pendente
         p.count = d_.maxSamples > 0 ? d_.maxSamples : 1;
         return;
     }
@@ -240,7 +244,7 @@ void ProbeGrid::UpdateOne(const Bvh& bvh, const ProbeEnvironment& env, uint32_t 
         const float move = std::min(0.25f * d_.spacing - closestFrontDist, room);
         const Vec3 off = p.offset + closestFrontN * move;
         if (move > 0.02f * d_.spacing && Length(off) <= 0.45f * d_.spacing) {
-            ResetProbe(p, i);
+            ResetProbe(p, si);
             p.offset = off;
             p.relocated = true;
             return;
@@ -254,7 +258,7 @@ void ProbeGrid::UpdateOne(const Bvh& bvh, const ProbeEnvironment& env, uint32_t 
         // Primeira metade: peso >= minBlend, para a luz se propagar pelos rebatimentos. Segunda: media, para tirar o ruido.
         const uint32_t half = d_.maxSamples / 2u;
         newW = p.count < half ? std::max(1.0f / float(p.count + 1u), d_.minBlend) : 1.0f / (1.0f / d_.minBlend + float(p.count - half));
-    } else if (valid_[i]) {
+    } else if (valid_[si]) {
         newW = 1.0f - d_.hysteresis;
     }
     const float oldW = 1.0f - newW;
@@ -267,7 +271,7 @@ void ProbeGrid::UpdateOne(const Bvh& bvh, const ProbeEnvironment& env, uint32_t 
             p.m2[t] = (sum2[t] / wsum[t]) * newW + p.m2[t] * oldW;
         }
     }
-    valid_[i] = 1;
+    valid_[si] = 1;
     if (d_.maxSamples == 0 || p.count < d_.maxSamples) ++p.count;
 
     // Marca paredes nos 6 eixos (-X, +X, -Y, +Y, -Z, +Z) para a leitura nao misturar sondas separadas por parede.
@@ -279,7 +283,8 @@ void ProbeGrid::UpdateOne(const Bvh& bvh, const ProbeEnvironment& env, uint32_t 
             const int nx = int(ix) + dirs[b][0], ny = int(iy) + dirs[b][1], nz = int(iz) + dirs[b][2];
             if (nx < 0 || nx >= int(d_.nx) || ny < 0 || ny >= int(d_.ny) || nz < 0 || nz >= int(d_.nz)) continue;
             const uint32_t j = uint32_t(nx) + d_.nx * (uint32_t(ny) + d_.ny * uint32_t(nz));
-            const Vec3 npos = Position(j) + probes_[j].offset;
+            const uint32_t sj = CellToStorage(nx, ny, nz);
+            const Vec3 npos = Position(j) + probes_[sj].offset;
             const Vec3 dpos = npos - pos;
             const float len = Length(dpos);
             bool blocked = false;
@@ -289,8 +294,8 @@ void ProbeGrid::UpdateOne(const Bvh& bvh, const ProbeEnvironment& env, uint32_t 
             }
             if (blocked) mask |= uint8_t(1u << b);
             const uint8_t opp = uint8_t(1u << (b ^ 1));
-            if (blocked) probes_[j].wallMask |= opp;
-            else probes_[j].wallMask &= ~opp;
+            if (blocked) probes_[sj].wallMask |= opp;
+            else probes_[sj].wallMask &= ~opp;
         }
         p.wallMask = mask;
     }
@@ -305,7 +310,8 @@ uint32_t ProbeGrid::Update(const Bvh& bvh, const ProbeEnvironment& env, uint32_t
     // 1) Probes sem amostra (count == 0) tem prioridade.
     for (uint32_t k = 0; k < n && done < limit; ++k) {
         const uint32_t idx = (cursor_ + k) % n;
-        if (!probes_[idx].dead && probes_[idx].count == 0) {
+        const uint32_t si = FlatIndex(idx);
+        if (!probes_[si].dead && probes_[si].count == 0) {
             UpdateOne(bvh, env, idx);
             ++done;
         }
@@ -314,7 +320,8 @@ uint32_t ProbeGrid::Update(const Bvh& bvh, const ProbeEnvironment& env, uint32_t
     // 2) Probes ainda nao convergidos (ou todos se maxSamples == 0).
     for (uint32_t k = 0; k < n && done < limit; ++k) {
         const uint32_t idx = (cursor_ + k) % n;
-        const Probe& p = probes_[idx];
+        const uint32_t si = FlatIndex(idx);
+        const Probe& p = probes_[si];
         if (p.dead) continue;
         if (d_.maxSamples > 0 && p.count >= d_.maxSamples) continue;
         UpdateOne(bvh, env, idx);
@@ -333,8 +340,9 @@ uint32_t ProbeGrid::InvalidateRegion(const Aabb& changed) {
     for (uint32_t i = 0; i < Count(); ++i) {
         const Vec3 p = Position(i);
         if (p.x < reach.lo.x || p.x > reach.hi.x || p.y < reach.lo.y || p.y > reach.hi.y || p.z < reach.lo.z || p.z > reach.hi.z) continue;
-        if (valid_[i] || probes_[i].count > 0) {
-            ResetProbe(probes_[i], i);
+        const uint32_t si = FlatIndex(i);
+        if (valid_[si] || probes_[si].count > 0) {
+            ResetProbe(probes_[si], si);
             ++n;
         }
     }
@@ -360,45 +368,93 @@ void ProbeGrid::Touch(uint32_t keep) {
 }
 
 void ProbeGrid::Recenter(const Vec3& newOrigin) {
+    if (Count() == 0) return;
     const int dx = int(std::lround((newOrigin.x - d_.origin.x) / d_.spacing));
     const int dy = int(std::lround((newOrigin.y - d_.origin.y) / d_.spacing));
     const int dz = int(std::lround((newOrigin.z - d_.origin.z) / d_.spacing));
     if (dx == 0 && dy == 0 && dz == 0) return;
 
+    const int nx = int(d_.nx), ny = int(d_.ny), nz = int(d_.nz);
     const Vec3 snapped = d_.origin + Vec3{float(dx), float(dy), float(dz)} * d_.spacing;
-    std::vector<Probe> nextP(Count());
-    std::vector<uint8_t> nextV(Count(), 0);
-    std::vector<Shown> nextS(Count());
-    const float vd = 2.0f * d_.spacing;
+    auto wrapAdd = [](int s, int d, int dim) -> int {
+        const int md = ((d % dim) + dim) % dim;
+        return (s + md) % dim;
+    };
 
-    for (uint32_t z = 0; z < d_.nz; ++z) {
-        for (uint32_t y = 0; y < d_.ny; ++y) {
-            for (uint32_t x = 0; x < d_.nx; ++x) {
-                const uint32_t dst = x + d_.nx * (y + d_.ny * z);
-                const int sx = int(x) + dx, sy = int(y) + dy, sz = int(z) + dz;
-                if (sx >= 0 && sx < int(d_.nx) && sy >= 0 && sy < int(d_.ny) && sz >= 0 && sz < int(d_.nz)) {
-                    const uint32_t src = uint32_t(sx) + d_.nx * (uint32_t(sy) + d_.ny * uint32_t(sz));
-                    nextP[dst] = probes_[src];
-                    nextV[dst] = valid_[src];
-                    nextS[dst] = shown_[src];
-                } else {
-                    // Sonda nova na borda: nasce com a luz da vizinha mais proxima que ficou (aparece suave; a propria sonda corrige em seguida).
-                    const int cx = std::max(0, std::min(sx, int(d_.nx) - 1)), cy = std::max(0, std::min(sy, int(d_.ny) - 1)), cz = std::max(0, std::min(sz, int(d_.nz) - 1));
-                    const Shown& nb = shown_[uint32_t(cx) + d_.nx * (uint32_t(cy) + d_.ny * uint32_t(cz))];
-                    if (nb.has) { nextS[dst].irr = nb.irr; nextS[dst].has = true; }
-                    for (int o = 0; o < kVisTexels; ++o) { nextS[dst].m1[o] = vd; nextS[dst].m2[o] = vd * vd; }
+    const int oldScrollX = scrollX_, oldScrollY = scrollY_, oldScrollZ = scrollZ_;
+    scrollX_ = wrapAdd(scrollX_, dx, nx);
+    scrollY_ = wrapAdd(scrollY_, dy, ny);
+    scrollZ_ = wrapAdd(scrollZ_, dz, nz);
+    d_.origin = snapped;
+
+    // Quando o salto cobre toda a grade, nenhuma sonda sobrevive: guarda shown_ antigo uma vez para semear a borda.
+    if (std::abs(dx) >= nx || std::abs(dy) >= ny || std::abs(dz) >= nz) {
+        std::vector<Shown> oldShown = std::move(shown_);
+        shown_.assign(Count(), Shown{});
+        for (int lz = 0; lz < nz; ++lz) {
+            for (int ly = 0; ly < ny; ++ly) {
+                for (int lx = 0; lx < nx; ++lx) {
+                    const uint32_t si = CellToStorage(lx, ly, lz);
+                    ResetProbe(probes_[si], si);
+                    const int cx = std::max(0, std::min(lx + dx, nx - 1));
+                    const int cy = std::max(0, std::min(ly + dy, ny - 1));
+                    const int cz = std::max(0, std::min(lz + dz, nz - 1));
+                    const uint32_t osi = uint32_t((cx + oldScrollX) % nx) + d_.nx * (uint32_t((cy + oldScrollY) % ny) + d_.ny * uint32_t((cz + oldScrollZ) % nz));
+                    const Shown& nb = oldShown[osi];
+                    if (nb.has) { shown_[si].irr = nb.irr; shown_[si].has = true; }
+                    shown_[si].birthWeight = 0.0f;
                     for (int o = 0; o < kVisTexels; ++o) {
-                        nextP[dst].m1[o] = vd;
-                        nextP[dst].m2[o] = vd * vd;
+                        const float m1 = nb.has ? std::min(nb.m1[o], 0.75f * d_.spacing) : 0.5f * d_.spacing;
+                        shown_[si].m1[o] = m1;
+                        shown_[si].m2[o] = m1 * m1;
                     }
                 }
             }
         }
+        return;
     }
-    d_.origin = snapped;
-    probes_ = std::move(nextP);
-    valid_ = std::move(nextV);
-    shown_ = std::move(nextS);
+
+    // Sem alocacao/copia: apenas as fatias novas na borda sao reiniciadas e semeadas da vizinha sobrevivente mais proxima.
+    auto resetBorder = [&](int lx, int ly, int lz) {
+        const uint32_t si = CellToStorage(lx, ly, lz);
+        ResetProbe(probes_[si], si);
+        const int cx = std::max(0, std::min(lx + dx, nx - 1));
+        const int cy = std::max(0, std::min(ly + dy, ny - 1));
+        const int cz = std::max(0, std::min(lz + dz, nz - 1));
+        const uint32_t osi = uint32_t((cx + oldScrollX) % nx) + d_.nx * (uint32_t((cy + oldScrollY) % ny) + d_.ny * uint32_t((cz + oldScrollZ) % nz));
+        const Shown& nb = shown_[osi];
+        shown_[si] = Shown{};
+        if (nb.has) { shown_[si].irr = nb.irr; shown_[si].has = true; }
+        shown_[si].birthWeight = 0.0f;
+        for (int o = 0; o < kVisTexels; ++o) {
+            const float m1 = nb.has ? std::min(nb.m1[o], 0.75f * d_.spacing) : 0.5f * d_.spacing;
+            shown_[si].m1[o] = m1;
+            shown_[si].m2[o] = m1 * m1;
+        }
+    };
+
+    const int xSurv0 = std::max(0, -dx), xSurv1 = std::min(nx, nx - dx);
+    const int ySurv0 = std::max(0, -dy), ySurv1 = std::min(ny, ny - dy);
+    const int zSurv0 = std::max(0, -dz), zSurv1 = std::min(nz, nz - dz);
+
+    for (int lz = 0; lz < nz; ++lz) {
+        for (int ly = 0; ly < ny; ++ly) {
+            for (int lx = 0; lx < xSurv0; ++lx) resetBorder(lx, ly, lz);
+            for (int lx = xSurv1; lx < nx; ++lx) resetBorder(lx, ly, lz);
+        }
+    }
+    for (int lz = 0; lz < nz; ++lz) {
+        for (int ly = 0; ly < ySurv0; ++ly)
+            for (int lx = xSurv0; lx < xSurv1; ++lx) resetBorder(lx, ly, lz);
+        for (int ly = ySurv1; ly < ny; ++ly)
+            for (int lx = xSurv0; lx < xSurv1; ++lx) resetBorder(lx, ly, lz);
+    }
+    for (int lz = 0; lz < zSurv0; ++lz)
+        for (int ly = ySurv0; ly < ySurv1; ++ly)
+            for (int lx = xSurv0; lx < xSurv1; ++lx) resetBorder(lx, ly, lz);
+    for (int lz = zSurv1; lz < nz; ++lz)
+        for (int ly = ySurv0; ly < ySurv1; ++ly)
+            for (int lx = xSurv0; lx < xSurv1; ++lx) resetBorder(lx, ly, lz);
 }
 
 bool ProbeGrid::IsConverged() const {
@@ -470,9 +526,11 @@ Vec3 ProbeGrid::Irradiance(const Vec3& p, const Vec3& n, bool useVisibility, con
     float bestW = 0.0f;
     for (int c = 0; c < 8; ++c) {
         const int dx = c & 1, dy = (c >> 1) & 1, dz = (c >> 2) & 1;
-        const uint32_t i = uint32_t(x0 + dx) + d_.nx * (uint32_t(y0 + dy) + d_.ny * uint32_t(z0 + dz));
-        const Probe& pr = probes_[i];
-        if (!valid_[i] || pr.dead) continue;
+        const int lx = x0 + dx, ly = y0 + dy, lz = z0 + dz;
+        const uint32_t i = uint32_t(lx) + d_.nx * (uint32_t(ly) + d_.ny * uint32_t(lz));
+        const uint32_t si = CellToStorage(lx, ly, lz);
+        const Probe& pr = probes_[si];
+        if (!valid_[si] || pr.dead) continue;
 
         const float tri = (dx ? fx : 1.0f - fx) * (dy ? fy : 1.0f - fy) * (dz ? fz : 1.0f - fz);
         const Vec3 ev = Ibl::EvalSh(pr.irr, n);
@@ -554,8 +612,8 @@ Vec3 ProbeGrid::Irradiance(const Vec3& p, const Vec3& n, bool useVisibility, con
             for (int oy = 0; oy < 4; ++oy) {
                 for (int ox = 0; ox < 4; ++ox) {
                     const int b = ox + 4 * (oy + 4 * oz);
-                    const uint32_t i = uint32_t(ix[ox]) + d_.nx * (uint32_t(iy[oy]) + d_.ny * uint32_t(iz[oz]));
-                    bMask[b] = probes_[i].wallMask;
+                    const uint32_t si = CellToStorage(ix[ox], iy[oy], iz[oz]);
+                    bMask[b] = probes_[si].wallMask;
                     if (ix[ox] == seedX && iy[oy] == seedY && iz[oz] == seedZ) {
                         bReach[b] = true;
                         haveSeed = true;
@@ -594,8 +652,9 @@ Vec3 ProbeGrid::Irradiance(const Vec3& p, const Vec3& n, bool useVisibility, con
                     const int b = ox + 4 * (oy + 4 * oz);
                     if (haveSeed && !bReach[b]) continue;
                     const uint32_t i = uint32_t(ix[ox]) + d_.nx * (uint32_t(iy[oy]) + d_.ny * uint32_t(iz[oz]));
-                    const Probe& pr = probes_[i];
-                    if (!valid_[i] || pr.dead) continue;
+                    const uint32_t si = CellToStorage(ix[ox], iy[oy], iz[oz]);
+                    const Probe& pr = probes_[si];
+                    if (!valid_[si] || pr.dead) continue;
                     const float ahead = PlaneWeight(Position(i) + pr.offset, p, n, d_.spacing);
                     if (ahead <= 0.0f) continue;
                     const float w = bw * probeSeen(i, pr, ahead);
@@ -615,27 +674,34 @@ Vec3 ProbeGrid::Irradiance(const Vec3& p, const Vec3& n, bool useVisibility, con
 
 void ProbeGrid::PackGpu(std::vector<uint32_t>& out) const { PackImpl(out, false); }
 
-bool ProbeGrid::PackGpuSmooth(std::vector<uint32_t>& out, float alpha) {
+bool ProbeGrid::PackGpuSmooth(std::vector<uint32_t>& out, float alpha, float dt) {
     bool moving = false;
+    const float birthStep = std::max(dt, 0.008f) / 0.35f;
     for (uint32_t i = 0; i < Count(); ++i) {
         const Probe& p = probes_[i];
         Shown& s = shown_[i];
-        if (p.dead) { s.has = false; continue; }
+        if (p.dead) { s.has = false; s.birthWeight = 0.0f; continue; }
         if (!valid_[i]) continue;   // recalculando: mantem o ultimo valor mostrado
         if (!s.has) {
-            s.irr = p.irr; std::memcpy(s.m1, p.m1, sizeof s.m1); std::memcpy(s.m2, p.m2, sizeof s.m2); s.has = true;
-            continue;
+            s.irr = p.irr;
+            std::memcpy(s.m1, p.m1, sizeof s.m1);
+            std::memcpy(s.m2, p.m2, sizeof s.m2);
+            s.birthWeight = 0.0f;
+            s.has = true;
+        } else {
+            for (int k = 0; k < 9; ++k) {
+                const Vec3 d = p.irr.c[k] - s.irr.c[k];
+                s.irr.c[k] = s.irr.c[k] + d * alpha;
+                const Vec3 r = p.irr.c[k] - s.irr.c[k];
+                if (std::fabs(r.x) + std::fabs(r.y) + std::fabs(r.z) > 1e-2f * (1.0f + std::fabs(p.irr.c[k].x) + std::fabs(p.irr.c[k].y) + std::fabs(p.irr.c[k].z))) moving = true;
+            }
+            for (int t = 0; t < kVisTexels; ++t) {
+                s.m1[t] += (p.m1[t] - s.m1[t]) * alpha;
+                s.m2[t] += (p.m2[t] - s.m2[t]) * alpha;
+            }
         }
-        for (int k = 0; k < 9; ++k) {
-            const Vec3 d = p.irr.c[k] - s.irr.c[k];
-            s.irr.c[k] = s.irr.c[k] + d * alpha;
-            const Vec3 r = p.irr.c[k] - s.irr.c[k];
-            if (std::fabs(r.x) + std::fabs(r.y) + std::fabs(r.z) > 1e-2f * (1.0f + std::fabs(p.irr.c[k].x) + std::fabs(p.irr.c[k].y) + std::fabs(p.irr.c[k].z))) moving = true;
-        }
-        for (int t = 0; t < kVisTexels; ++t) {
-            s.m1[t] += (p.m1[t] - s.m1[t]) * alpha;
-            s.m2[t] += (p.m2[t] - s.m2[t]) * alpha;
-        }
+        s.birthWeight = std::min(1.0f, s.birthWeight + birthStep);
+        if (s.birthWeight < 0.999f) moving = true;
     }
     PackImpl(out, true);
     return moving;
@@ -644,26 +710,35 @@ bool ProbeGrid::PackGpuSmooth(std::vector<uint32_t>& out, float alpha) {
 void ProbeGrid::PackImpl(std::vector<uint32_t>& out, bool shown) const {
     const uint32_t n = Count();
     out.resize(size_t(n) * kProbeGpuUints);
-    for (uint32_t i = 0; i < n; ++i) {
-        const Probe& pr = probes_[i];
-        uint32_t* dst = out.data() + size_t(i) * kProbeGpuUints;
+    uint32_t i = 0;
+    for (int lz = 0; lz < int(d_.nz); ++lz) {
+        for (int ly = 0; ly < int(d_.ny); ++ly) {
+            for (int lx = 0; lx < int(d_.nx); ++lx, ++i) {
+                const uint32_t si = CellToStorage(lx, ly, lz);
+                const Probe& pr = probes_[si];
+                uint32_t* dst = out.data() + size_t(i) * kProbeGpuUints;
 
-        uint16_t flags = uint16_t(pr.wallMask) << 2;
-        const Shown& sh9 = shown_[i];
-        if (shown ? sh9.has : valid_[i] != 0) flags |= kProbeFlagValid;
-        if (pr.dead) flags |= kProbeFlagDead;
+                uint16_t flags = uint16_t(pr.wallMask) << 2;
+                const Shown& sh9 = shown_[si];
+                if (shown ? sh9.has : valid_[si] != 0) flags |= kProbeFlagValid;
+                if (pr.dead) flags |= kProbeFlagDead;
 
-        dst[0] = uint32_t(flags) | (uint32_t(FloatToHalf(pr.offset.x)) << 16);
-        dst[1] = Pack2Halves(pr.offset.y, pr.offset.z);
+                dst[0] = uint32_t(flags) | (uint32_t(FloatToHalf(pr.offset.x)) << 16);
+                dst[1] = Pack2Halves(pr.offset.y, pr.offset.z);
 
-        float sh[28]{};
-        for (int k = 0; k < 9; ++k) {
-            sh[k * 3 + 0] = (shown ? sh9.irr : pr.irr).c[k].x;
-            sh[k * 3 + 1] = (shown ? sh9.irr : pr.irr).c[k].y;
-            sh[k * 3 + 2] = (shown ? sh9.irr : pr.irr).c[k].z;
+                float sh[28]{};
+                const Ibl::Sh9& srcSh = shown ? sh9.irr : pr.irr;
+                for (int k = 0; k < 9; ++k) {
+                    const float w = (k == 0) ? 1.0f : (k <= 3 ? 0.90f : 0.62f);
+                    sh[k * 3 + 0] = srcSh.c[k].x * w;
+                    sh[k * 3 + 1] = srcSh.c[k].y * w;
+                    sh[k * 3 + 2] = srcSh.c[k].z * w;
+                }
+                sh[27] = shown ? sh9.birthWeight : 1.0f;
+                for (int k = 0; k < 14; ++k) dst[2 + k] = Pack2Halves(sh[k * 2], sh[k * 2 + 1]);
+                for (int k = 0; k < kVisTexels; ++k) dst[16 + k] = Pack2Halves((shown ? sh9.m1 : pr.m1)[k], (shown ? sh9.m2 : pr.m2)[k]);
+            }
         }
-        for (int k = 0; k < 14; ++k) dst[2 + k] = Pack2Halves(sh[k * 2], sh[k * 2 + 1]);
-        for (int k = 0; k < kVisTexels; ++k) dst[16 + k] = Pack2Halves((shown ? sh9.m1 : pr.m1)[k], (shown ? sh9.m2 : pr.m2)[k]);
     }
 }
 

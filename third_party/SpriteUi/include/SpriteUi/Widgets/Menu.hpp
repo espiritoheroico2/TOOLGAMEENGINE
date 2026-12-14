@@ -31,6 +31,7 @@ struct MenuItem {
     MenuItemKind kind = MenuItemKind::Action;
     bool disabled = false;
     std::vector<MenuItem> children; // Usado apenas por MenuItemKind::Submenu.
+    bool operator==(const MenuItem&) const = default;
 };
 
 enum class MenuKey : std::uint8_t { Up, Down, Left, Right, Home, End, Enter, Escape };
@@ -93,6 +94,8 @@ struct MenuBarEntry {
     std::string label;
     std::vector<MenuItem> items;
     bool disabled = false;
+
+    bool operator==(const MenuBarEntry&) const = default;
 };
 
 // Barra de menus: uma fileira de cabecalhos, cada um com um menu. Com um menu aberto, passar o ponteiro sobre

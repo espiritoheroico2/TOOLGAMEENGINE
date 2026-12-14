@@ -7,7 +7,7 @@
 // So o GI/AO (giAo) e acumulado. O reflexo passa sem mexer: a velocidade e a da superficie, nao a da imagem refletida,
 // entao reprojetar o reflexo deixaria rastro em espelhos com a camera em movimento.
 // Limites: a historia de GI/AO atrasa ~1/alfaMin quadros quando uma luz se mexe; a normal do GBuf e em view space, entao giro
-// rapido de camera (>~36 graus por quadro) rejeita a historia; sem grampo de vizinhanca.
+// rapido de camera (>~36 graus por quadro) rejeita a historia; com grampo 3x3 por variancia (media +- 1.5 * desvio padrao) em RGB/GI.
 
 cbuffer RtAccumCB : register(b0) {
   float4 sizeParams;  // x = rtW, y = rtH, z = fullW, w = fullH
@@ -80,7 +80,28 @@ void RtAccumCS(uint3 id : SV_DispatchThreadID) {
     if (wSum > 0.05) {   // vizinhos aceitos cobrem o suficiente do pixel reprojetado; senao, so o atual (historia rejeitada)
       const float cnt = cSum / wSum;
       const float alpha = max(1.0 / (cnt + 1.0), accumParams.x);
-      outGi = lerp(hSum / wSum, c.giAo, alpha);
+      float4 histGi = hSum / wSum;
+      // Grampo 3x3 por variancia em Cur (media +- 1.5 * desvio padrao para RGB/GI) antes do blend temporal.
+      float3 m1 = float3(0.0, 0.0, 0.0);
+      float3 m2 = float3(0.0, 0.0, 0.0);
+      float nValid = 0.0;
+      [unroll] for (int dy = -1; dy <= 1; ++dy) {
+        [unroll] for (int dx = -1; dx <= 1; ++dx) {
+          const int2 np = clamp(int2(id.xy) + int2(dx, dy), int2(0, 0), int2((int)rtW - 1, (int)rtH - 1));
+          const float3 nc = Cur[(uint)np.y * rtW + (uint)np.x].giAo.rgb;
+          if (!all(nc == nc)) continue;
+          m1 += nc;
+          m2 += nc * nc;
+          nValid += 1.0;
+        }
+      }
+      if (nValid > 0.0) {
+        const float3 mean = m1 / nValid;
+        const float3 var = max(m2 / nValid - mean * mean, 0.0);
+        const float3 sd = 1.5 * sqrt(var);
+        histGi.rgb = clamp(histGi.rgb, mean - sd, mean + sd);
+      }
+      outGi = lerp(histGi, c.giAo, alpha);
       count = min(cnt + 1.0, ACCUM_MAX_COUNT);
     }
   }

@@ -37,22 +37,29 @@ SpriteUI não depende de Dear ImGui. A remoção do ImGui do editor da ToolEngin
 - Shader HLSL de referência alinhado à ABI.
 - `NullRenderBackend`, exemplo CLI e testes automatizados.
 
+### Evolução SpriteUI (Etapas 1 a 5)
+
+- **Pipeline Uber-SDF & GPU (`Rendering`)**: `UIPrimitiveGPU` (128 bytes), `ClipVolumeGPU` (32 bytes), `RenderFlags` (`FlagDropShadow`, `FlagBackdropBlur`, `FlagGradient`, `FlagLinearFilter`, `FlagSrgbTexture`, `FlagPointFilter`), `DrawList`/`FramePacket` com `uberPrimitives` e `clipVolumes`, `RetainedPrimitiveTracker` (`RetainedGpuBuffer.hpp`), além dos shaders `spriteui_uber` (HLSL/GLSL 430), `ui_kawase_blur` (Dual Kawase 1/4-res) e `ui_cull.hlsl` (compute culling com `DrawIndexedIndirect`).
+- **Janelas, Input & Consolidação (`Widgets`, `Input`, `Layout`)**: `Widgets/MenuBar.hpp` unificado (substituindo `Legacy/MenuBar.hpp` e `Menu.hpp`), `WindowChrome`, `PointerSession` / `LayerPressArbitrator` (`PointerSession.hpp`) e propagação de `ClipVolumeGPU` com cantos arredondados em `LayoutBridge`.
+- **Design System, Cor & Layout 2D (`Core`, `Layout`, `Fluent`)**: `ThemeTokens::Dark()`, `StyleScope`, `ConcentricRadius`, `ContainerSizeClass` (`Core/ThemeTokens.hpp`), `AdjustLightnessOklch` / `DeriveHoverColor` / `DerivePressedColor` (`ColorMix`), `GridLayout`, `PortalManager` / `ComputeSmartPopoverRect` (`Portal.hpp`) e `UIBuilder` (`Fluent/UIBuilder.hpp`).
+- **Tipografia MTSDF, Motion & UX (`Text`, `Animation`, `Widgets`)**: `MsdfAtlas` (`Text/MsdfAtlas.hpp`), `SpringPresets` / `TransitionSpec` / `StyleAnimator` (`Animation/Transitions.hpp`), `reducedMotion` / `radiusMd` em `UIConfig`, e `UxPrimitives.hpp` (`FocusTrap`, `RovingTabIndex`, `SafeTriangle`, `NumericScrubber` + `EvaluateMathExpression`, `CommandPalette`, `FocusVisualBridge`).
+
 ## Ainda não implementado
 
 | Módulo | Estado |
 |---|---|
 | Flexbox | Wrap, `alignContent`, baseline, `justifyContent` e grow/shrink com limites implementados; não cobre toda a especificação CSS |
 | Adaptador para o ECS próprio da ToolEngine | Pendente; não adicionar Flecs para essa integração |
-| Backend via RHI da ToolEngine | Implementado no repositório da engine (módulo `ui_sprite`, opcional). Limites: atlas único em alfa, sem SDF/MSDF real, validado em OpenGL; Vulkan e D3D12 ainda sem teste de pixels |
+| Backend via RHI da ToolEngine | Implementado no host da engine (`apps/editor/ui_gpu_backend.hpp`) com Uber-SDF instanciado, Dual Kawase 1/4-res, compute culling `ui_cull.hlsl` (`drawIndexedIndirect` com fallback `identityInstBuf_`/`drawIndexed`) e validado em D3D12, Vulkan e OpenGL via `--ui-gpu`; no pacote standalone da SpriteUI segue apenas `NullRenderBackend` + SDL3 CPU |
 | SDL3 | Wrapper opcional, mouse/foco, touch/finger multi-pointer, navegação por teclado/gamepad, entrada de texto/IME e clipboard; GLFW pendente |
 | GLFW | Pendente |
-| Widgets visuais (desenho), drag & drop de docking | Pendente (lógica de widgets, janelas, abas e dock tree implementada) |
-| HarfBuzz, FreeType e atlas MSDF de produção | Pendente. Há um atlas stb_truetype opcional (alfa, sem kerning; ver abaixo) |
+| Widgets visuais (desenho), drag & drop de docking | Pendente no standalone (lógica de widgets, janelas, abas e dock tree implementada; o editor host desenha via `apps/editor/ui_gpu_backend.hpp`) |
+| HarfBuzz, FreeType e atlas MSDF de produção | Pendente para shaping complexo/produção (há estrutura `Text/MsdfAtlas.hpp` e atlas `stb_truetype` opcional em alfa, sem kerning) |
 | Playback/looping de timeline, editor de keyframes e integração ECS | Pendente; a amostragem stateless de keyframes está implementada |
 | KTX2/Basis, streaming e eviction por fences | Pendente |
-| Light Prism ClusterLit, Bloom, Acrylic Blur e sombras | Pendente |
+| Light Prism ClusterLit e Bloom | Pendente na UI (`FlagBackdropBlur` Dual Kawase 1/4-res e `FlagDropShadow` já implementados no Uber-SDF do host) |
 | Partículas e nodes de editor | Pendente |
-| QuickJS sandbox e FFI | Pendente |
+| QuickJS sandbox e FFI | Pendente (fora do escopo do core) |
 
 O estado completo e os limites verificados estão em `docs/IMPLEMENTATION_STATUS.md`. Os documentos de arquitetura descrevem também funcionalidades planejadas; consulte neles as seções de estado antes de tratar uma integração como concluída. Esses dois documentos e as revisões antigas (V3, V4.2) foram movidos para `docs/arquivo/` (histórico).
 

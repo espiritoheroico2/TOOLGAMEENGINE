@@ -834,7 +834,7 @@ class ConsoleHost {
   static constexpr std::uint64_t kScriptOrigin = 1ull << 40;
 
   console_features::Ctx featCtx() {
-    return {&ed_.sceneInfo.render, &ed_.sceneInfo.sky.enabled, &ed_.sssCurve.enabled, &ed_.fpsMode, &ed_.renderScale, &ed_.renderScaleSet};
+    return {&ed_.sceneInfo.render, &ed_.sceneInfo.sky.enabled, &ed_.sssCurve.enabled, &ed_.fpsMode, &ed_.vsync, &ed_.renderScale, &ed_.renderScaleSet};
   }
   void featApplied() { ed_.settingsDirty = true; ed_.fpsDirty = true; ed_.requestViews(); ed_.requestFrame(); }
 
@@ -1639,6 +1639,37 @@ inline void ConsoleHost::registerCommands() {
                              ",\"emIndirectDraws\":" + std::to_string(gpuOn ? ed_.gpu.entityDraws() : 0u) + ",\"cpuListSize\":" + std::to_string(ed_.emCpuList_.size()) +
                              ",\"drawCalls\":" + std::to_string(bt.backendDrawCalls) + ",\"triangles\":" + std::to_string(bt.backendTriangles) + "}";
     return okText(b, data);
+  }});
+
+  // ------------------------------------------------------------------ ECS + Fisica (ecs_test.hpp)
+  // Se ja estiver em Play, para primeiro via stopPlay() para restaurar o snapshot anterior (removendo esferas/corpos de
+  // execucoes previas) antes de startEcsTest() armar um novo SpawnerComp e iniciar um Play limpo com snapshot garantido.
+  reg_.add(Command{"ecs.spawn", "ecs", "cria N esferas de teste do ECS e inicia o Play (stop restaura a cena): count=1..1000000 (padrao 10000) physics=0|1 (padrao 0)",
+                   Perm::Edit, {Arg{"count", false, "1..1000000 (padrao 10000)"}, Arg{"physics", false, "0 ou 1 (padrao 0)"}},
+                   [this](const Parsed& p) -> Result {
+    if (bench_.active || sweep_.active || soak_.active) return fail("busy", "medicao em andamento");
+    const std::size_t maxPos = (p.named.count("count") ? 0u : 1u) + (p.named.count("physics") ? 0u : 1u);
+    if (p.pos.size() > maxPos) return fail("bad_arg", "argumento sobrando: " + p.pos[maxPos]);
+    long long count = 10000;
+    long long physics = 0;
+    if (const std::string* s = arg(p, {"count", "physics"}, "count")) {
+      if (!parseInt(*s, count) || count < 1 || count > 1000000)
+        return fail("bad_arg", "count: inteiro de 1 a 1000000");
+    }
+    if (const std::string* s = arg(p, {"count", "physics"}, "physics")) {
+      if (!parseInt(*s, physics) || (physics != 0 && physics != 1))
+        return fail("bad_arg", "physics: 0 ou 1");
+    }
+    if (ed_.playing) {
+      cancelOrbit("ecs.spawn");
+      ed_.stopPlay();
+      restoreCameraIfStopped();
+    }
+    ed_.startEcsTest(count, physics != 0);
+    ed_.requestFrame();
+    const bool phys = (physics != 0);
+    return okText("ecs.spawn: " + std::to_string(count) + " esferas (" + (phys ? "com fisica" : "sem fisica") + ")",
+                  "{\"count\":" + std::to_string(count) + ",\"physics\":" + jb(phys) + "}");
   }});
 
   registerWorldBuilderCommands(reg_, ed_);   // wb.build/rebuild/clear/stats/lock_statics + recusas das fases futuras

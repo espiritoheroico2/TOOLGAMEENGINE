@@ -105,7 +105,7 @@ public:
 
     // Como PackGpu, mas empacota o valor MOSTRADO: cada sonda anda `alpha` (0..1) do valor mostrado ate o calculado. Sonda sem valor mostrado
     // (nova ou recem-ligada) recebe o calculado direto. Devolve true se algum valor ainda anda (publique de novo ate parar).
-    bool PackGpuSmooth(std::vector<uint32_t>& out, float alpha);
+    bool PackGpuSmooth(std::vector<uint32_t>& out, float alpha, float dt = 0.033f);
     // alpha de um passo de `dt` segundos com constante de tempo `tau` (tau = 0,18 s: ~90% em 0,4 s); independente da taxa de publicacao.
     static float SmoothAlpha(float dt, float tau) { return dt <= 0.0f ? 0.0f : 1.0f - std::exp(-dt / (tau > 1e-4f ? tau : 1e-4f)); }
     // Peso de plano: 0 se a sonda esta atras do plano da superficie (ponto p, normal n), 1 se bem a frente. Mesma conta do shader.
@@ -141,19 +141,35 @@ private:
         bool relocated = false;
     };
 
-    void ResetProbe(Probe& p, uint32_t idx);
+    void ResetProbe(Probe& p, uint32_t storageIdx);
     void PackImpl(std::vector<uint32_t>& out, bool shown) const;
     void UpdateOne(const Bvh& bvh, const ProbeEnvironment& env, uint32_t i);
+
+    uint32_t CellToStorage(int lx, int ly, int lz) const {
+        const int nx = int(d_.nx), ny = int(d_.ny), nz = int(d_.nz);
+        const int sx = ((lx + scrollX_) % nx + nx) % nx;
+        const int sy = ((ly + scrollY_) % ny + ny) % ny;
+        const int sz = ((lz + scrollZ_) % nz + nz) % nz;
+        return uint32_t(sx) + d_.nx * (uint32_t(sy) + d_.ny * uint32_t(sz));
+    }
+    uint32_t FlatIndex(uint32_t logicalIdx) const {
+        const int lx = int(logicalIdx % d_.nx);
+        const int ly = int((logicalIdx / d_.nx) % d_.ny);
+        const int lz = int(logicalIdx / (d_.nx * d_.ny));
+        return CellToStorage(lx, ly, lz);
+    }
 
     // Valor que a GPU ve: persegue o calculado sem salto (histerese temporal na publicacao). Acompanha a rolagem da grade.
     struct Shown {
         Ibl::Sh9 irr{};
         float m1[kVisTexels]{};
         float m2[kVisTexels]{};
+        float birthWeight = 0.0f;
         bool has = false;
     };
 
     ProbeGridDesc d_;
+    int scrollX_ = 0, scrollY_ = 0, scrollZ_ = 0;
     std::vector<Shown> shown_;
     std::vector<Probe> probes_;
     std::vector<uint8_t> valid_;
