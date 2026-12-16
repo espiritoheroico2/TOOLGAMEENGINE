@@ -345,6 +345,7 @@ inline const char* Lookup(std::string_view id) {
         {"Script variables", "Script variables marked with //[visible]. The value you set here is the one the script starts with in Play."},
         {"Script variable (number)", "Number variable of the script. The script starts with the value set here."},
         {"Script variable (text)", "Text variable of the script. The script starts with the text set here."},
+        {"Script variable (reference)", "Reference variable ([ref]). Drag an object from the Hierarchy or an asset from Assets onto the field; the script gets its name or path. x clears."},
         {"Script variable (yes/no)", "On/off variable of the script. The script starts with the choice set here."},
         {"Script variable (color)", "Color variable of the script (#RRGGBB). Click the swatch to open the color picker."},
         // Tags

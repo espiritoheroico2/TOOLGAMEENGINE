@@ -151,15 +151,15 @@ inline const std::vector<tool_shell::ToolSpec>& toolRegistry() {
     {kActGizmoRotate,     Z::Left, "Xform", "Rotate",       I(tool_icons::Icon::Rotate),    "R",      K::Manipulation, true},
     {kActGizmoScale,      Z::Left, "Xform", "Scale",        I(tool_icons::Icon::Scale),     "S",      K::Manipulation, true},
     {kActExtrude,         Z::Left, "Topo",  "Extrude",      I(tool_icons::Icon::Extrude),   "E",      K::Manipulation, true},
-    {kActInset,           Z::Left, "Topo",  "Inset",        I(tool_icons::Icon::Crop),      "I",      K::Manipulation, true},
-    {kActBevel,           Z::Left, "Topo",  "Bevel",        I(tool_icons::Icon::Cut),       "Ctrl+B", K::Manipulation, true},
-    {kActLoopCut,         Z::Left, "Topo",  "Loop Cut",     I(tool_icons::Icon::Grid),      "Ctrl+R", K::Manipulation, true},
+    {kActInset,           Z::Left, "Topo",  "Inset",        I(tool_icons::Icon::Inset),      "I",      K::Manipulation, true},
+    {kActBevel,           Z::Left, "Topo",  "Bevel",        I(tool_icons::Icon::Bevel),       "Ctrl+B", K::Manipulation, true},
+    {kActLoopCut,         Z::Left, "Topo",  "Loop Cut",     I(tool_icons::Icon::LoopCut),      "Ctrl+R", K::Manipulation, true},
     {kActSubdivide,       Z::Left, "Topo",  "Subdivide",    I(tool_icons::Icon::Subdivide), "",       K::Manipulation, true},
-    {kActFillHoles,       Z::Left, "Topo",  "Fill Holes",   I(tool_icons::Icon::Face),      "",       K::Manipulation, true},
+    {kActFillHoles,       Z::Left, "Topo",  "Fill Holes",   I(tool_icons::Icon::FillHoles),      "",       K::Manipulation, true},
     {kActMergeCenter,     Z::Left, "Clean", "Merge",        I(tool_icons::Icon::Merge),     "M",      K::Manipulation, true},
     {kActFlipNormals,     Z::Left, "Clean", "Flip Normals", I(tool_icons::Icon::Normals),   "Alt+N",  K::Manipulation, true},
-    {kActRemoveDoubles,   Z::Left, "Clean", "Weld",         I(tool_icons::Icon::Merge),     "Alt+M",  K::Manipulation, true},   // merge by distance (Q-224)
-    {kActDissolve,        Z::Left, "Clean", "Dissolve",     I(tool_icons::Icon::Delete),    "Ctrl+X", K::Manipulation, true},   // vertices/arestas/faces (Q-224)
+    {kActRemoveDoubles,   Z::Left, "Clean", "Weld",         I(tool_icons::Icon::Weld),     "Alt+M",  K::Manipulation, true},   // merge by distance (Q-224)
+    {kActDissolve,        Z::Left, "Clean", "Dissolve",     I(tool_icons::Icon::Dissolve),    "Ctrl+X", K::Manipulation, true},   // vertices/arestas/faces (Q-224)
     {kActDeleteFaces,     Z::Left, "Clean", "Delete",       I(tool_icons::Icon::Delete),    "Del",    K::Manipulation, true},
     // Inferior (recolhivel): Textura / UV Checker
     {kActToggleUvChecker, Z::Bottom, "Tex", "UV Checker",   I(tool_icons::Icon::UV),        "",       K::Paint, true},

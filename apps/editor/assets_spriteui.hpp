@@ -1,5 +1,6 @@
 #pragma once
 
+#include "drag_ref.hpp"
 #include "ui_scrollbar.hpp"
 #include "file_panel_colors.hpp"
 #include "ui_style.hpp"
@@ -318,6 +319,24 @@ class View {
   [[nodiscard]] SU::UIHandle confirmHandle() const { return confirm_; }
   [[nodiscard]] SU::UIHandle cancelHandle() const { return cancel_; }
   [[nodiscard]] SU::Rect helpRect() const { return helpRectNow(); }
+  // Payload de arraste do item sob o ponto (quadro anterior): tipo "asset-*" e caminho; tipo vazio = nao arrastavel.
+  [[nodiscard]] std::pair<std::string, std::string> dragPayloadAt(float x, float y) const {
+    for (int r = 0; r < kMaxRows; ++r) {
+      for (int c = 0; c < kMaxCols; ++c) {
+        const SU::Rect cr = nodeRect(cell_[r][c]);
+        if (x < cr.position.x || x > cr.position.x + cr.size.x || y < cr.position.y || y > cr.position.y + cr.size.y) continue;
+        const std::size_t v = cellVisible(r, c);
+        if (v == kNone || visible_[v] >= state_.items.size()) return {};
+        const auto& it = state_.items[visible_[v]];
+        if (!dragref::materialNameOf(it.rel).empty()) return {"asset-material", it.rel};
+        if (it.kind == AssetKind::Image) return {"asset-image", it.rel};
+        if (it.kind == AssetKind::Model) return {"asset-mesh", it.rel};
+        return {};
+      }
+    }
+    return {};
+  }
+
   [[nodiscard]] SU::Rect rectOf(SU::UIHandle handle) const { return nodeRect(handle); }
 
   // Dica de um controle: retangulo em coordenadas de tela e texto ja traduzido.

@@ -7,9 +7,11 @@
 #include "dev_flags.hpp"
 #include "bench_report.hpp"
 #include "assets_panel.hpp"
+#include "drag_ref.hpp"
 #include <cctype>
 #include "editor_state.hpp"
 #include "export_panel.hpp"
+#include "mcp_bridge.hpp"
 #include "frame_pacing.hpp"
 #include "input_map_panel.hpp"
 #include "node_panel.hpp"
@@ -158,6 +160,13 @@ static const auto gProcT0 = std::chrono::steady_clock::now();   // Q-197: relogi
 static long long procMs() { return static_cast<long long>(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gProcT0).count()); }
 
 int main(int argc, char** argv) {
+#if defined(_WIN32)
+  // --mcp: ponte MCP por stdio para um editor ja aberto (--console-server). Sai antes de SDL/janela/GPU.
+  if (hasFlag(argc, argv, "--mcp")) {
+    const char* proj = argValue(argc, argv, "--project");
+    return editor::mcp_bridge::run(proj ? proj : "");
+  }
+#endif
   try {
     return runEditorMain(argc, argv);
   } catch (const std::bad_alloc&) {
@@ -954,6 +963,15 @@ static int runEditorMain(int argc, char** argv) {
     while (SDL_PollEvent(&e)) {
       trailingAt = static_cast<double>(SDL_GetTicksNS()) * 1e-9 + 0.45;   // quadro extra depois da ultima atividade (prazos de 0,4 s)
       editor::frameInput().onEvent(e);   // entrada do quadro (SDL), para a Scene e o Game
+      // Arraste de referencia (Assets/Hierarchy -> campo do Inspector): acompanha o ponteiro e, ao soltar, entrega ao campo.
+      if (e.type == SDL_EVENT_MOUSE_MOTION) { editor::dragref::motion(e.motion.x, e.motion.y); if (editor::dragref::active()) ed.requestFrame(); }
+      else if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE) editor::dragref::clear();
+      else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) {
+        const auto& dr = editor::dragref::st();
+        if (dr.active && inspPanel && dockShown(editor::dock_host::Kind::Inspector, ed.showInspector) &&
+            inspPanel->tryDrop(e.button.x, e.button.y, dr.type, dr.data)) { gInspDirty = true; ed.requestFrame(); }
+        editor::dragref::clear();
+      }
       if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) editor::pointer_guard::observeLeft(gPointerGuard, true);
       if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) editor::pointer_guard::observeLeft(gPointerGuard, false);
       // Movimento do mouse sem botao (so passar por cima) nao conta como atividade: senao a cena nunca fica ociosa

@@ -100,3 +100,59 @@
    - Geração local de mapas PBR (*normal*, *roughness*, *AO* sem emenda) a partir de foto;
    - conversor **imagem -> modelo 3D** em janela dedicada (modelos abertos compatíveis com 8 GB de VRAM);
    - **autocomplete local de código** no painel Coding (modelo pequeno quantizado com LoRA ajustado no Colab).
+
+---
+
+## 6. Lote 2026-12-16 — Pedidos do Usuário (Editores, Mesh na Cena, Referências, Animação, Rigging, MCP)
+
+> Planejado com Opus em 2026-12-16. Execução por subagentes Sonnet (lógica) / Haiku (mecânico), cada prompt iniciando pela skill `ponytail`. Regra de build mantida: editar tudo, **um** build Release por onda no PowerShell (`cmake --build out --config Release --parallel 5 -- /nr:false /v:m /p:CL_MPCount=2`), editor fechado, nunca dois builds juntos — por isso a execução é em **ondas sequenciais com conjuntos de arquivos disjuntos**. Testes de estresse ficam para uma bateria após o core (regra do usuário); cada onda fecha com `--selftest` + teste pequeno direcionado (baseline `1110 checks, 0 failed`; `gpu_test_opengl` é falha pré-existente conhecida).
+
+### 6.1 Referências pesquisadas (base do design)
+
+- **ProBuilder (edição de malha na cena):** modos Object vs Element (Vértice / Aresta / Face); as ferramentas mudam conforme o tipo de seleção; *Extrude* = `Shift`+arrastar o gizmo; também *Bevel*, *Insert Edge Loop*, *Smart Subdivide*, *Inset* (`Shift`+escala).
+- **Aseprite (sprite):** linha do tempo de quadros/cels, *onion skin*, grupos de camadas, *tags* de animação, *slices*, exportação de *sheet*/GIF, modos RGBA/Indexado.
+- **Unity Animator (animator graph):** *State* contém um clipe **ou** uma *Blend Tree*; *Transition* define duração do blend + condições por parâmetro + *exit time*; *Any State* replica uma transição para todos os estados; *Blend Tree* 1D/2D mistura movimentos similares por peso.
+- **Rigging esquelético:** malha (skin) + árvore de ossos (cada osso = transform relativo à *bind pose* + pai); *skin weights* por vértice (<=4 ossos, normalizados para 1.0); *skinning* linear na GPU por *matrix palette* no vertex shader; FK vs IK (efetor final). Fluxo: terminar malha -> montar ossos -> *bind* -> *weight paint* -> testar.
+- **MCP embutido:** `stdio` para subprocesso local, *Streamable HTTP* para servidor embutido no app; registrar ferramentas por handler; sob `stdio` o stdout e o protocolo (logs vao para stderr/arquivo). **Na build usaremos stdio + o pipe nomeado existente do console (SEM TCP), por politica de seguranca do projeto** — ver o comentario de topo de `console_server.hpp` (pipe com DACL por usuario; TCP em loopback deixaria qualquer processo do PC bater na porta).
+
+### 6.2 Mapeamento pedido -> documento -> arquivos
+
+| # | Pedido do usuário | Já nos docs? | Arquivos-base (reúso) | Onda |
+|---|---|---|---|---|
+| 4 | Sinalização clara do selecionado **na cena** (contorno/cor) | **Novo** (Hierarchy já tem `rowSel`; falta na viewport) | `view_overlays.hpp`, `scene_view_panel.hpp` | 1 |
+| 5 | Olho oculta os **filhos** junto | **Novo** (hoje `ToggleHidden` por objeto) | `hierarchy_model.hpp`, `mesh_visibility.hpp`, host (apply) | 1 |
+| 6 | Campos de **referência** por arrastar (objeto/material/imagem) | Parcial (3.2 Assets GUID; `DragDrop` já existe) | `inspector_panel.hpp`, `inspector_model.hpp`, `components.hpp`, `assets_panel.hpp` | 2 |
+| 9 | **MCP na build** (IA p/ usuário final) | **Novo** (hoje só `--console-server` no dev) | `console_server.hpp`, `console_proto.hpp`, `cli_args.hpp`, `main.cpp`, Settings, novo `mcp_bridge.hpp` (stdio) | 3 |
+| 1 | Melhorar **Sprite Editor** (visual + uso) | Sim (2.1 + 2.3) | `sprite_editor_panel.hpp`, `sprite_slicing.hpp`, `sprite_paint.hpp`, `sprite_anim.hpp`, `tool_icons.hpp` | 4 |
+| 2 | Melhorar **Mesh Editor** (visual + uso) | Sim (2.1 + 2.2) | `mesh_editor_panel.hpp`, `mesh_edit.hpp`, `mesh_poly.hpp`, `tool_icons.hpp` | 4 |
+| 3 | Editar **mesh na cena** (ProBuilder) | Parcial (2.1 P3a + 3.1.3) | `mesh_editor_panel.hpp`, `scene_view_model.hpp`, `view_overlays.hpp`, `viewport_tools.hpp` | 5 |
+| 7 | **Animator Graph** (nodes + arquivo + componente) | Parcial (seção 4 — Q-201) | `node_model.hpp`/`shader_graph.hpp` (reúso), novo `engine/anim`, novo painel | 6 |
+| 8 | **Rigging** esquelético + skinning | Parcial (seção 4 — Q-201) | novo `engine/anim` (skeleton, skinning GPU), integração mesh editor | 7 |
+
+### 6.3 Design dos itens novos/afinados
+
+**(4) Contorno de seleção na cena.** Indicador visual claro do objeto selecionado na viewport (contorno por aresta ou realce de cor), reusando o desenho de overlay de `view_overlays.hpp`. Custo zero quando nada selecionado; não atrapalha no Play. Escolher a opção mais barata que leia claro em tema claro e escuro.
+
+**(5) Olho oculta filhos.** Visibilidade efetiva = próprio visível **e** nenhum ancestral oculto (modelo do Unity — não perde o estado individual do filho). Preferir calcular na consulta de visibilidade (uma função) a propagar flag; se a visibilidade for só flag armazenada, propagar para descendentes. O ícone do olho reflete o resultado.
+
+**(6) Campos de referência (arrastar asset/objeto).** Alvos de *drop* no Inspector com o widget `DragDrop` do SpriteUI (já usado na Hierarchy). *Payloads*: `hier-entity`, `asset-material`, `asset-image`, `asset-mesh`. Arrastar um material da pasta de assets sobre um objeto/campo aplica a referência. Serialização por GUID/nome estável (casa com 3.2).
+
+**(9) MCP na build.** Transporte **stdio** (`ToolEditor.exe --mcp`), uma **ponte fina** que reusa o **pipe nomeado + token** do `console_server` já existente (o projeto rejeita TCP de propósito; o pipe tem DACL por usuário). O modo `--mcp` não abre janela: fala MCP JSON-RPC 2.0 por linhas no stdout (logs em arquivo/stderr), descobre o editor em execução pelo `session-<pid>.json` em `%LOCALAPPDATA%\ToolEngine\console`, lê pipe+token e relaya cada `tools/call` como uma linha de comando do console (`{"id","token","cmd"}`), devolvendo `data`/`error` como resultado da ferramenta. Ferramentas MVP: `run_console_command` (expõe toda a superfície de comando) e `list_console_commands`. Reusa `console_proto.hpp` — não duplica lógica nem abre porta de rede. Uma opção em Settings liga o `console_server` (desligado por padrão). O usuário final aponta o cliente de IA para `ToolEditor.exe --mcp`. O jogo exportado fica para depois.
+
+**(7) Animator Graph.** Reusa a infra de nodes do Shader Graph (`node_model.hpp`): tipos de node de animação — *State* (clipe ou Blend Tree), *Transition* (duração + condições de parâmetro + exit time), *Blend Tree* 1D/2D, *Parameter* (float/int/bool/trigger), *Entry*/*Any State*/*Exit*. Grafo salvo como **arquivo único** (`.toolanim`) e referenciado por um componente `Animator` na entidade. Runtime da FSM em `engine/anim` (data-driven, sem alocação por tick). IK depois.
+
+**(8) Rigging + skinning.** Novo em `engine/anim`: `Skeleton` (árvore de ossos, bind pose), `SkinBinding` (pesos <=4/vértice normalizados), *skinning* linear na GPU (matrix palette no vertex shader) com fallback CPU. Autoria no editor: criar/editar hierarquia de ossos, *bind*, *weight paint* simples. Importação de esqueleto/pesos de glTF/FBX (casa com Q-201). O `Animator` (7) dirige o `Skeleton`.
+
+### 6.4 Ondas de execução (sequenciais; 1 build cada; arquivos disjuntos)
+
+| Onda | Conteúdo | Modelo | Risco |
+|---|---|---|---|
+| **1** | (4) contorno de seleção + (5) olho->filhos | Sonnet | baixo |
+| **2** | (6) campos de referência drag-drop no Inspector | Sonnet | médio |
+| **3** | (9) MCP na build (isolado: rede + ponte de comando + Settings) | Sonnet | médio |
+| **4** | (1)+(2) reforma visual/ícones/usabilidade Sprite+Mesh Editor | Sonnet (lógica) + Haiku (ícones/mecânico) | médio |
+| **5** | (3) edição de mesh na cena (ProBuilder) | Sonnet | médio-alto |
+| **6** | (7) Animator Graph (`engine/anim` + painel de nodes) | Sonnet | alto (grande) |
+| **7** | (8) Rigging + skinning GPU (pareia com animação) | Sonnet | alto (grande) |
+
+Cada onda: subagente edita tudo -> **um** build Release (PowerShell) -> `--selftest` -> relato. A verificação visual (contorno, editores, gizmos na cena) em janela real fica registrada e é conferida no editor aberto antes de marcar a onda como concluída.

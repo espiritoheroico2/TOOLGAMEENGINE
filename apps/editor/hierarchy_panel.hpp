@@ -21,6 +21,7 @@
 // Cor cheia = ligado; cor apagada = desligado. Exemplo: com a Parede oculta, o olho fica apagado; com a Parede
 // travada, o cadeado fica laranja.
 
+#include "drag_ref.hpp"
 #include "window_palette.hpp"
 #include "theme_colors.hpp"
 #include "console_model.hpp"   // LineEdit: o campo de renomear usa o mesmo editor de linha do Console
@@ -615,6 +616,7 @@ class HierarchyPanel {
         if (doubleClick) pending_.push_back(Action{Act::Activate, id});
         (void)drag_.PointerDown(sui::handleFor(static_cast<std::uint32_t>(row + 1)), SU::Vec2{x - rect_.x, y - rect_.y},
                                 Dd::DragPayload{"hier-entity", std::to_string(id)});
+        if (const hm::Item* it = model_.Find(id)) dragref::press("hier-entity", it->label, x, y);   // campos de referencia do Inspector
         return true;
     }
 

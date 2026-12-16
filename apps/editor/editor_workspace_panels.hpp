@@ -312,8 +312,7 @@ void applyHierarchyRequests(Editor& ed, const editor::hierarchy_panel::Requests&
       case A::Detach: if (alive && !locked) ed.setParent(e, tool::Entity{}, true); break;
       case A::ToggleHidden:
         if (!alive) break;
-        if (w.has<ed_::Inactive>(e)) w.remove<ed_::Inactive>(e);
-        else w.add<ed_::Inactive>(e, ed_::Inactive{});
+        ed.setHiddenTree(e, !w.has<ed_::Inactive>(e));
         break;
       case A::ToggleLocked:
         if (!alive) break;
@@ -1212,9 +1211,7 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
   h.stopSound = [&ed] { ed.mixer.stop(ed.previewVoice); };
   h.hasNamed = [&ed](const std::string& name) { tool::Entity found = ed.selected; return ed.findNamed(name, found); };
   h.setActive = [&ed](bool on) {
-    tool::World& w = ed.scene.world();
-    if (on) { if (w.has<ed_::Inactive>(ed.selected)) w.remove<ed_::Inactive>(ed.selected); }
-    else if (!w.has<ed_::Inactive>(ed.selected)) w.tryAdd<ed_::Inactive>(ed.selected, ed_::Inactive{});
+    ed.setHiddenTree(ed.selected, !on);
   };
   h.setLocked = [&ed](bool on) {
     tool::World& w = ed.scene.world();

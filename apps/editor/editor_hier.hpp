@@ -458,6 +458,21 @@ inline bool Editor::isDescendant(tool::Entity e, tool::Entity anc) {
   return false;
 }
 
+// Olho/Active: o flag Inactive e lido em dezenas de pontos de render/fisica (e nas chaves de cache),
+// entao propaga para a subarvore em vez de consultar ancestrais. Ao ocultar so marca quem ainda nao estava.
+// shortcut: reexibir o pai reexibe tambem filhos que ja estavam ocultos sozinhos; upgrade = consulta de ancestrais.
+inline void Editor::setHiddenTree(tool::Entity e, bool hide) {
+  auto& w = scene.world();
+  if (!w.alive(e)) return;
+  std::vector<tool::Entity> sub;
+  w.eachEntity([&](tool::Entity c) { if (isDescendant(c, e)) sub.push_back(c); });   // inclui o proprio e
+  for (const tool::Entity c : sub) {
+    const bool has = w.has<Inactive>(c);
+    if (hide && !has) w.add<Inactive>(c, Inactive{});
+    else if (!hide && has) w.remove<Inactive>(c);
+  }
+}
+
 inline bool Editor::setParent(tool::Entity child, tool::Entity parent, bool keepWorld) {
   auto& w = scene.world();
   if (!w.alive(child)) return false;

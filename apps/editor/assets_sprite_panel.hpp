@@ -46,6 +46,7 @@ class Panel {
         pressed_ = true;
         down_ = true;
         owned_ = true;
+        if (auto [type, rel] = view_.dragPayloadAt(x_, y_); !type.empty()) dragref::press(type, rel, x_, y_);   // soltar num campo do Inspector
         return true;
       case SDL_EVENT_MOUSE_BUTTON_UP:
         if (e.button.button != SDL_BUTTON_LEFT) return false;

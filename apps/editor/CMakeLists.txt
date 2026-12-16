@@ -374,6 +374,9 @@ add_test(NAME Editor.ConsoleExec COMMAND editor_console_exec_tests)
 add_executable(editor_console_proto_tests tests/test_console_proto.cpp)
 target_include_directories(editor_console_proto_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME Editor.ConsoleProto COMMAND editor_console_proto_tests)
+add_executable(editor_mcp_bridge_tests tests/test_mcp_bridge.cpp)
+target_include_directories(editor_mcp_bridge_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.McpBridge COMMAND editor_mcp_bridge_tests)
 
 # Registro de quadros lentos (spike_log.hpp, TOOL_SPIKE_LOG): linha de texto por quadro lento. Funcao pura, sem janela.
 add_executable(editor_spike_log_tests tests/test_spike_log.cpp)

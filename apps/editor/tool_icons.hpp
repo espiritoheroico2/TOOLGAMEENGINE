@@ -65,6 +65,12 @@ enum class Icon : unsigned char {
   Line,        // segmento diagonal com nos nas pontas (ferramenta Linha)
   RectShape,   // retangulo vazado (ferramenta Retangulo)
   Import,      // bandeja inferior + seta entrando (importar imagem)
+  Inset,       // quad externo + quad interno (inset de face)
+  Bevel,       // canto com chanfro diagonal
+  LoopCut,     // quad com laco de corte central e nos nas bordas
+  Weld,        // dois nos convergindo para um so
+  Dissolve,    // quad com X interno (dissolver sem deixar buraco)
+  FillHoles,   // contorno aberto preenchido no centro
 };
 
 // Desenha um contorno retangular com quatro segmentos nitidos.
@@ -389,6 +395,45 @@ inline void drawIcon(view::ShapeList& out, Icon kind, const sui::Box& box, view:
       out.line(P(0, -0.88f), P(0, 0.45f), th * 1.2f, col);
       out.line(P(0, 0.45f), P(-0.42f, 0.0f), th * 1.15f, col);
       out.line(P(0, 0.45f), P(0.42f, 0.0f), th * 1.15f, col);
+      break;
+    case Icon::Inset:
+      strokeRect(out, P(-0.9f, -0.9f), P(0.9f, 0.9f), th, col);
+      out.rectFilled(P(-0.42f, -0.42f), P(0.42f, 0.42f), soft, 1.f);
+      strokeRect(out, P(-0.42f, -0.42f), P(0.42f, 0.42f), th * 0.9f, col);
+      break;
+    case Icon::Bevel:
+      out.line(P(-0.9f, 0.9f), P(-0.9f, -0.25f), th * 1.15f, col);
+      out.line(P(-0.9f, -0.25f), P(-0.25f, -0.9f), th * 1.15f, col);
+      out.line(P(-0.25f, -0.9f), P(0.9f, -0.9f), th * 1.15f, col);
+      out.line(P(-0.9f, 0.9f), P(0.9f, 0.9f), th * 1.15f, soft);
+      out.line(P(0.9f, 0.9f), P(0.9f, -0.9f), th * 1.15f, soft);
+      break;
+    case Icon::LoopCut:
+      strokeRect(out, P(-0.9f, -0.9f), P(0.9f, 0.9f), th, soft);
+      out.line(P(-0.9f, 0), P(0.9f, 0), th * 1.2f, col);
+      out.circleFilled(P(-0.9f, 0), s * 0.24f, col);
+      out.circleFilled(P(0.9f, 0), s * 0.24f, col);
+      out.line(P(0, -0.9f), P(0, 0.9f), th * 0.8f, soft);
+      break;
+    case Icon::Weld:
+      out.line(P(-0.9f, -0.6f), P(0, 0), th, col);
+      out.line(P(-0.9f, 0.6f), P(0, 0), th, col);
+      out.circleFilled(P(-0.9f, -0.6f), s * 0.2f, soft);
+      out.circleFilled(P(-0.9f, 0.6f), s * 0.2f, soft);
+      out.line(P(0, 0), P(0.9f, 0), th * 1.2f, col);
+      out.circleFilled(P(0, 0), s * 0.3f, col);
+      break;
+    case Icon::Dissolve:
+      strokeRect(out, P(-0.85f, -0.85f), P(0.85f, 0.85f), th, soft);
+      out.line(P(-0.5f, -0.5f), P(0.5f, 0.5f), th * 1.2f, col);
+      out.line(P(0.5f, -0.5f), P(-0.5f, 0.5f), th * 1.2f, col);
+      break;
+    case Icon::FillHoles:
+      out.line(P(-0.85f, -0.85f), P(0.85f, -0.85f), th, col);
+      out.line(P(0.85f, -0.85f), P(0.85f, 0.85f), th, col);
+      out.line(P(-0.85f, 0.85f), P(-0.85f, -0.85f), th, col);
+      out.line(P(-0.85f, 0.85f), P(-0.2f, 0.85f), th, col);
+      out.rectFilled(P(-0.45f, -0.45f), P(0.5f, 0.5f), col, 1.5f);
       break;
   }
 }

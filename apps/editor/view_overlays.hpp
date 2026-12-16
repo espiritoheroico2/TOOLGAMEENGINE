@@ -370,6 +370,26 @@ inline void buildCulled(Editor& ed, const vm::Projection& proj, sui::Box area, v
   });
 }
 
+// Contorno do objeto selecionado: caixa orientada (OBB) da malha. Laranja sobre um halo escuro: le em tema claro e escuro.
+// Custo zero sem selecao. shortcut: so a malha do proprio objeto (filhos nao), upgrade = unir os bounds dos descendentes.
+inline void buildSelection(Editor& ed, const vm::Projection& proj, view::ShapeList& out) {
+  tool::World& w = ed.scene.world();
+  if (!w.alive(ed.selected) || w.has<Inactive>(ed.selected)) return;
+  const auto* mr = std::as_const(w).get<MeshRenderer>(ed.selected);
+  const tool::Mesh* m = mr ? ed.meshOf(*mr) : nullptr;
+  if (!m) return;
+  const Editor::Bounds bd = ed.meshBounds(*m);
+  const tool::Mat4 wm = ed.worldMat(ed.selected);
+  const tool::Vec3 lo = bd.lo, hi = bd.hi;
+  const tool::Vec3 k[8] = {{lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {hi.x, hi.y, lo.z}, {lo.x, hi.y, lo.z},
+                           {lo.x, lo.y, hi.z}, {hi.x, lo.y, hi.z}, {hi.x, hi.y, hi.z}, {lo.x, hi.y, hi.z}};
+  tool::Vec3 c[8];
+  for (int i = 0; i < 8; ++i) c[i] = wm.transformPoint(k[i]);
+  static const int edges[12][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6}, {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+  for (const auto& pr : edges) axisSeg(proj, c[pr[0]], c[pr[1]], view::Rgba(0, 0, 0, 150), 4.f, out);
+  for (const auto& pr : edges) axisSeg(proj, c[pr[0]], c[pr[1]], view::Rgba(255, 150, 20, 255), 2.f, out);
+}
+
 // Grade do chao e os eixos X, Y, Z (Scene e Jogo com a grade ligada).
 inline void buildGrid(const tool::Camera& cam, const vm::Projection& proj, view::ShapeList& out) {
   for (const vm::GridLine& l : vm::gridLines(cam.eye)) {

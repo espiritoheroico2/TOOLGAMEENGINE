@@ -234,6 +234,7 @@ inline void buildSceneValues(Editor& ed, const tool::Camera& cam, editor::sui::B
       if (ed.sceneView2D || cam.ortho) vo::buildGrid2D(cam, proj, v.grid);   // camera ortografica 2D (nao so a vista 2D do editor)
       else vo::buildGrid(cam, proj, v.grid);
     }
+    if (!ed.playing) vo::buildSelection(ed, proj, v.above);
     if (ed.showCulled) vo::buildCulled(ed, proj, img, v.above);
     if (ed.showGizmos) {
       vo::buildSceneIcons(ed, proj, v.above);
@@ -265,7 +266,7 @@ inline void applySceneContext(Editor& ed, scene_panel::CtxAct act, tool::Entity 
       if (!locked && !snapToContact(ed, e)) ed.statusLine = T("Nothing to snap to here");
       break;
     case scene_panel::CtxAct::ToggleHidden:
-      if (hidden) w.remove<ed_::Inactive>(e); else w.add<ed_::Inactive>(e, ed_::Inactive{});
+      ed.setHiddenTree(e, !hidden);
       break;
     case scene_panel::CtxAct::ToggleLocked:
       if (locked) w.remove<ed_::Locked>(e); else w.add<ed_::Locked>(e, ed_::Locked{});

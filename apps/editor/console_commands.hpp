@@ -526,6 +526,7 @@ class ConsoleHost {
   struct RtCnt {
     std::uint32_t blas = 0, tlasB = 0, tlasR = 0, bvhB = 0, bvhR = 0;
     std::uint32_t tlasSah = 0, tlasStruct = 0;   // motivo do rebuild de TLAS (auditoria P0)
+    std::uint32_t structCollects = 0, structReason = 255;   // coletas estruturais completas e a ultima chave que as disparou (diagnostico do stutter)
     std::size_t inst = 0;
     bool valid = false, twoLevel = false, flat = false;
   };
@@ -533,6 +534,7 @@ class ConsoleHost {
     RtCnt c;
     c.blas = ed_.blasBuilds; c.tlasB = ed_.tlasBuilds; c.tlasR = ed_.tlasRefits; c.bvhB = ed_.rtBvhBuilds; c.bvhR = ed_.rtBvhRefits;
     c.tlasSah = ed_.tlasBuildSah; c.tlasStruct = ed_.tlasBuildStruct;
+    c.structCollects = ed_.rtStructCollects_; c.structReason = ed_.rtStructReasonLast_;
     c.inst = ed_.rt2Inst_.size(); c.valid = ed_.rt2Valid_; c.twoLevel = ed_.gpu.lightPrismTwoLevel(); c.flat = ed_.rtFlat_;
     return c;
   }
@@ -540,6 +542,7 @@ class ConsoleHost {
     return ",\"blasBuilds\":" + std::to_string(c.blas) + ",\"tlasBuilds\":" + std::to_string(c.tlasB) + ",\"tlasRefits\":" + std::to_string(c.tlasR) +
            ",\"bvhBuilds\":" + std::to_string(c.bvhB) + ",\"bvhRefits\":" + std::to_string(c.bvhR) + ",\"rtInst\":" + std::to_string(c.inst) +
            ",\"tlasBuildSah\":" + std::to_string(c.tlasSah) + ",\"tlasBuildStruct\":" + std::to_string(c.tlasStruct) +
+           ",\"rtStructCollects\":" + std::to_string(c.structCollects) + ",\"rtStructReason\":" + std::to_string(c.structReason) +
            ",\"rt2Valid\":" + (c.valid ? "true" : "false") + ",\"rtTwoLevel\":" + (c.twoLevel ? "true" : "false") + ",\"rtFlat\":" + (c.flat ? "true" : "false");
   }
   static std::string csmFrag(double r, double u, double d) {

@@ -59,10 +59,12 @@ inline std::string trim(const std::string& s) {
 }
 
 // true se a linha e a diretiva "//[visible]" (aceita espaco depois de "//").
-inline bool isDirective(const std::string& line) {
+// Devolve 0 (nao e diretiva), 1 ("[visible]") ou 2 ("[ref]": variavel texto que recebe objeto/asset arrastado).
+inline int isDirective(const std::string& line) {
   const std::string t = trim(line);
-  if (t.size() < 2 || t[0] != '/' || t[1] != '/') return false;
-  return trim(t.substr(2)) == "[visible]";
+  if (t.size() < 2 || t[0] != '/' || t[1] != '/') return 0;
+  const std::string w = trim(t.substr(2));
+  return w == "[visible]" ? 1 : w == "[ref]" ? 2 : 0;
 }
 
 // Valor de um literal de texto ('..' ou "..") ja sem aspas, com os escapes comuns resolvidos.
@@ -159,23 +161,24 @@ inline std::vector<VisibleDecl> parseVisibleVars(const std::string& src) {
   namespace d = script_vars_detail;
   std::vector<VisibleDecl> out;
   size_t pos = 0; int lineNo = 0;
-  bool armed = false;   // a linha anterior (nao vazia) era a diretiva
+  int armed = 0;   // a linha anterior (nao vazia) era a diretiva (1 = visible, 2 = ref)
   while (pos <= src.size()) {
     size_t nl = src.find('\n', pos);
     if (nl == std::string::npos) nl = src.size();
     const std::string line = src.substr(pos, nl - pos);
     ++lineNo;
-    if (d::isDirective(line)) armed = true;
+    if (const int dir = d::isDirective(line)) armed = dir;
     else if (!d::trim(line).empty()) {
       if (armed && out.size() < static_cast<size_t>(kMaxScriptVars)) {
         VisibleDecl dc; dc.line = lineNo;
         bool dup = false;
         if (d::parseDecl(line, pos, dc)) {
+          if (armed == 2 && dc.type == ScriptVarType::Text) dc.type = ScriptVarType::Ref;   // "[ref]" so vale para texto
           for (const VisibleDecl& o : out) if (o.name == dc.name) dup = true;
           if (!dup) out.push_back(dc);
         }
       }
-      armed = false;
+      armed = 0;
     }
     pos = nl + 1;
   }
@@ -191,6 +194,7 @@ inline void scriptVarFromDecl(const VisibleDecl& d, ScriptVar& v) {
   switch (d.type) {
     case ScriptVarType::Number: v.num = static_cast<float>(std::strtod(d.literal.c_str(), nullptr)); break;
     case ScriptVarType::Bool: v.flag = d.literal == "true"; break;
+    case ScriptVarType::Ref:
     case ScriptVarType::Text: std::snprintf(v.text, sizeof v.text, "%s", sd::unquote(d.literal).c_str()); break;
     case ScriptVarType::Color: sd::parseHexColor(sd::unquote(d.literal), v.rgb); break;
   }
@@ -222,6 +226,7 @@ inline std::string scriptVarLiteral(const ScriptVar& v) {
     case ScriptVarType::Number: { char b[40]; std::snprintf(b, sizeof b, "%.9g", static_cast<double>(v.num)); return b; }
     case ScriptVarType::Bool: return v.flag ? "true" : "false";
     case ScriptVarType::Color: return "\"" + sd::hexOf(v.rgb) + "\"";
+    case ScriptVarType::Ref:
     case ScriptVarType::Text: {
       std::string s = "\"";
       for (const char c : std::string(v.text)) {

@@ -23,7 +23,11 @@ inline FollowTargetNameCache<Name>& followTargetNameCache() {
 
 inline Newtoon::Collider Editor::colliderFor(tool::Entity e) {
   Newtoon::Collider c; auto& w = scene.world();
-  const Transform* t = w.get<Transform>(e); const PhysicsComp* p = w.get<PhysicsComp>(e); const SolidBodyComp* sb = w.get<SolidBodyComp>(e); const MeshRenderer* m = w.get<MeshRenderer>(e);
+  // So leitura: usa o get<> CONST (std::as_const) para nao subir as epocas. O get<> nao-const marca o componente como alterado,
+  // e como colliderFor roda por quadro no overlay de colisor (view_overlays) e por objeto selecionado, subir epochOf<MeshRenderer>
+  // forcava a coleta RT estrutural completa todo quadro (stutter "laranja+azul", em Play e no editor).
+  const auto& cw = std::as_const(w);
+  const Transform* t = cw.get<Transform>(e); const PhysicsComp* p = cw.get<PhysicsComp>(e); const SolidBodyComp* sb = cw.get<SolidBodyComp>(e); const MeshRenderer* m = cw.get<MeshRenderer>(e);
   const float sx = t ? std::fabs(t->scale[0]) : 1.f, sy = t ? std::fabs(t->scale[1]) : 1.f, sz = t ? std::fabs(t->scale[2]) : 1.f;
   int kind = p ? p->collider : (sb ? sb->collider : 0);
   const bool useHull = p ? p->simplifiedHull : (sb && sb->simplifiedHull);

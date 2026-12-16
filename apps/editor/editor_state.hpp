@@ -633,6 +633,8 @@ struct Editor {
   bool rt2Valid_ = false, rt2RecsValid_ = false, rt2EmDirty_ = true, rt2BudgetWarned_ = false;
   std::uint32_t blasBuilds = 0, tlasBuilds = 0, tlasRefits = 0;   // contadores do caminho de dois niveis (diagnostico e testes)
   std::uint32_t tlasBuildSah = 0, tlasBuildStruct = 0;            // motivo do rebuild de TLAS: SAH degradado (dinamico) vs mudanca estrutural (auditoria P0)
+  std::uint32_t rtStructCollects_ = 0;                            // coletas estruturais completas do TLAS (diagnostico do stutter "laranja+azul": quantas vezes o portao incremental caiu)
+  std::uint8_t rtStructReasonLast_ = 255;                         // ultima chave que forcou a coleta: 0..16 = indice de rtSignature (makeKey); 200=malha, 201=rtMovedAll, 202=rt2RecsValid, 203=1a vez
   std::uint64_t psigCpu[2] = {0, 0}; bool psigCpuValid[2] = {false, false};   // assinatura das sombras de pontual/spot (CPU), por vista (0 = Scene, 1 = Game)
  std::vector<std::string> uiEvents;
   // Particulas (biblioteca tool::particles, componente ParticleFxComp): sistema CPU por entidade + quads do ultimo quadro.
@@ -1688,6 +1690,7 @@ struct Editor {
   bool findNamed(const std::string& name, tool::Entity& out);  // primeiro objeto com esse nome (Name)
   tool::Vec3 lightDir(tool::Entity le, const LightComp& lc);   // direcao efetiva: sincronizada com o Transform ou a propria
   bool isDescendant(tool::Entity e, tool::Entity anc);
+  void setHiddenTree(tool::Entity e, bool hide);   // liga/desliga Inactive em e e em todos os descendentes
   bool setParent(tool::Entity child, tool::Entity parent, bool keepWorld = true); // parent invalido = solta (raiz)
   void bakeWorld(tool::Entity e);                   // grava o transform de mundo no local e solta do pai
   tool::Camera cameraFor(tool::Entity e);           // camera do renderizador a partir do objeto (considera os pais)
@@ -2978,12 +2981,13 @@ private:
       };
       // Coleta incremental: desde a ultima coleta completa so mudaram Transform/Parent (as outras 15 posicoes da chave iguais) e nenhuma malha foi editada.
       bool incr = rt2Valid_ && rt2RecsValid_ && !rtMovedAll_;
+      std::uint8_t structReason = !rt2Valid_ ? 203 : (!rt2RecsValid_ ? 202 : (rtMovedAll_ ? 201 : 255));   // por que o portao caiu (diagnostico do stutter)
       if (incr)
         for (std::size_t k = 0; k < rt2GatherKey_.size(); ++k)
-          if (k != 1 && k != 2 && rt2GatherKey_[k] != rtSigCache_.key[k]) { incr = false; break; }   // 1, 2 = Transform, Parent
+          if (k != 1 && k != 2 && rt2GatherKey_[k] != rtSigCache_.key[k]) { incr = false; structReason = static_cast<std::uint8_t>(k); break; }   // 1, 2 = Transform, Parent
       if (incr)
         for (const RtSigMesh& sm : rtSigCache_.meshes)
-          if (sm.m->revision != sm.revision || sm.m->pos.size() != sm.pos || sm.m->idx.size() != sm.idx) { incr = false; break; }
+          if (sm.m->revision != sm.revision || sm.m->pos.size() != sm.pos || sm.m->idx.size() != sm.idx) { incr = false; structReason = 200; break; }   // malha editada
       if (incr) {
         bool any = false, emMoved = false;
         for (const std::uint32_t d : rtMoved_) {
@@ -3014,6 +3018,7 @@ private:
       }
 
       // Coleta completa.
+      ++rtStructCollects_; rtStructReasonLast_ = structReason;   // diagnostico: o portao incremental caiu; structReason diz por que (qual chave churnou todo quadro)
       ++rt2Epoch_;
       rt2Inst_.clear(); rt2Recs_.clear(); rt2Emissive_.clear();
       std::fill(rt2RecOf_.begin(), rt2RecOf_.end(), -1);
@@ -3125,7 +3130,10 @@ private:
         boxes[ii] = place(rt2Inst_[ii]);
         if (isEmissive(rt2Inst_[ii])) rt2Emissive_.push_back(static_cast<std::uint32_t>(ii));
       }
-      rt2Tlas_.Build(boxes, rt2Inst_.size() > kLbvhAbove ? LPR::BvhBuild::Lbvh : LPR::BvhBuild::BinnedSah);
+      // Recoleta de cena ja valida (churn dinamico, ex.: Inactive/material/structuralEpoch subindo versao) usa LBVH (O(N), ~ms) no lugar de
+      // BinnedSah (recursivo, ate ~1.4 s): quando a coleta completa repete, o custo de reconstrucao domina e a qualidade de travessia do SAH
+      // nao compensa. So a 1a coleta (fria: rt2Valid_ falso) e as cenas enormes (> kLbvhAbove) usam SAH/LBVH como antes.
+      rt2Tlas_.Build(boxes, (rt2Valid_ || rt2Inst_.size() > kLbvhAbove) ? LPR::BvhBuild::Lbvh : LPR::BvhBuild::BinnedSah);
       ++tlasBuilds; ++tlasBuildStruct;   // coleta completa: o conjunto de instancias mudou (auditoria P0)
       repack();
       rt2EmDirty_ = true;

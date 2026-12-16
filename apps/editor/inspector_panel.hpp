@@ -35,6 +35,7 @@
 #include "free_values.hpp"
 
 #include "components.hpp"
+#include "drag_ref.hpp"
 #include "material_asset.hpp"
 #include "render_layers.hpp"
 #include "canvas_elems_model.hpp"
@@ -278,6 +279,7 @@ class InspectorPanel {
         overlay_.setFontScale(editor::ui_style::textScale());
         width_ = std::max(140.f, width);
         controls_.clear();
+        dropZones_.clear();
         tips_.clear();             // dicas do quadro (refeitas junto com os controles)
         detail::KeyOf().clear();   // anotacoes texto traduzido -> chave: valem so para este quadro
         tipKey_ = nullptr;
@@ -535,7 +537,40 @@ class InspectorPanel {
         }
     }
 
+    // Soltar de um arraste entre paineis (dragref): o primeiro campo sob o ponteiro que aceita o tipo recebe o dado.
+    bool tryDrop(float x, float y, const std::string& type, const std::string& data) {
+        if (!shown_ || !sui::Box{visible_.x, visible_.y, visible_.w, visible_.h}.contains(x, y)) return false;
+        const float lx = x - origin_.x, ly = y - origin_.y;
+        for (auto it = dropZones_.rbegin(); it != dropZones_.rend(); ++it) {
+            if (lx < it->box.position.x || ly < it->box.position.y || lx >= it->box.position.x + it->box.size.x ||
+                ly >= it->box.position.y + it->box.size.y) continue;
+            if ((" " + it->types + " ").find(" " + type + " ") == std::string::npos) continue;
+            it->apply(data);
+            return true;
+        }
+        return false;
+    }
+
   private:
+    // Campo que aceita arraste: caixa local, tipos aceitos (separados por espaco) e o que fazer com o dado.
+    struct DropZone {
+        SU::Rect box{};
+        std::string types;
+        std::function<void(const std::string&)> apply;
+    };
+    std::vector<DropZone> dropZones_;
+
+    // Registra o campo como alvo de soltar e, durante um arraste compativel, destaca a borda com a cor de realce.
+    void dropZone(const SU::Rect& box, const char* types, std::function<void(const std::string&)> apply) {
+        dropZones_.push_back({box, types, std::move(apply)});
+        if (!dragref::active() || !dragref::accepts(types)) return;
+        const float x = box.position.x, y = box.position.y, w = box.size.x, h = box.size.y, t = 2.f, z = Metrics::kZControl + 0.05f;
+        canvas_.addSolid(x - t, y - t, w + 2 * t, t, theme_.accent, z);
+        canvas_.addSolid(x - t, y + h, w + 2 * t, t, theme_.accent, z);
+        canvas_.addSolid(x - t, y, t, h, theme_.accent, z);
+        canvas_.addSolid(x + w, y, t, h, theme_.accent, z);
+    }
+
     // ------------------------------------------------------------------ tipos
     // Tipo de controle desenhado numa linha do inspetor.
     enum class Kind : std::uint8_t { Header, Slider, Check, Drop, Swatch, Num, Text, Button, Cell };
@@ -989,8 +1024,14 @@ class InspectorPanel {
         }
         if (curMat[0] && selected == 0) { options.push_back(curMat); selected = options.size() - 1; }   // material que sumiu: mostra o nome
         const std::vector<std::string> list = options;
+        const float matY = y_;
         drop(T("Material"), std::move(options), selected, [&m, list](std::size_t i) {
             m.setMaterialName(i == 0 || i >= list.size() ? std::string() : list[i]);
+        });
+        // Arrastar um material do Assets (Materials/*.json) para o campo aplica pelo nome.
+        dropZone(rect(ctrlX_, matY, ctrlW_, Metrics::kRowH), "asset-material", [&m](const std::string& rel) {
+            const std::string n = dragref::materialNameOf(rel);
+            if (!n.empty()) m.setMaterialName(n);
         });
         button(ctrlX_, T("Create from object"), [this] { if (hooks_.materialFromObject) hooks_.materialFromObject(); }, Metrics::kButtonW + 24.f);
         tipKey_ = "Clear material";   // "Clear" tambem existe no Voxel: id proprio da dica
@@ -1241,8 +1282,15 @@ class InspectorPanel {
             static const char* const kSlotLabels[] = {"Slot 1 material", "Slot 2 material", "Slot 3 material", "Slot 4 material",
                                                        "Slot 5 material", "Slot 6 material", "Slot 7 material", "Slot 8 material"};
             const char* label = kSlotLabels[std::min<std::size_t>(i - 1, 7)];
+            const float slotY = y_;
             drop(label, options, cur, [this, ms, i, options](std::size_t k) {
                 ms->materials[i] = k == 0 ? std::string() : options[k];
+                if (hooks_.syncMeshSlots) hooks_.syncMeshSlots();
+            });
+            dropZone(rect(ctrlX_, slotY, ctrlW_, Metrics::kRowH), "asset-material", [this, ms, i](const std::string& rel) {
+                const std::string n = dragref::materialNameOf(rel);
+                if (n.empty()) return;
+                ms->materials[i] = n;
                 if (hooks_.syncMeshSlots) hooks_.syncMeshSlots();
             });
         }
@@ -2258,9 +2306,32 @@ class InspectorPanel {
                 case ScriptVarType::Text: tipKey_ = "Script variable (text)"; textRow(v.name, v.text, sizeof v.text); break;
                 case ScriptVarType::Bool: tipKey_ = "Script variable (yes/no)"; label(y_, v.name); checkField("", &v.flag); break;
                 case ScriptVarType::Color: tipKey_ = "Script variable (color)"; swatch(v.name, v.rgb); break;
+                case ScriptVarType::Ref: tipKey_ = "Script variable (reference)"; refRow(v); break;
             }
             tipKey_ = nullptr;
         }
+    }
+
+    // Campo de referencia: recebe objeto da Hierarchy ou asset (imagem, material, malha) arrastado; "x" limpa.
+    // O valor e o nome do objeto / caminho do asset (texto no script); digitar tambem funciona.
+    void refRow(ScriptVar& v) {
+        constexpr float kClearW = 22.f;
+        const float fy = y_, fw = ctrlW_ - kClearW - 4.f;
+        label(y_, v.name);
+        tipRow(v.name);
+        Control& c = add(Kind::Text, rect(ctrlX_, fy, fw, Metrics::kRowH), nextKey());
+        c.text = v.text;
+        char* buf = v.text;
+        c.setText = [buf](const std::string& s) { std::snprintf(buf, sizeof ScriptVar::text, "%s", s.c_str()); };
+        if (!editing(c.key)) {
+            canvas_.addSolid(ctrlX_, fy, fw, Metrics::kRowH, c.disabled ? fieldDisabled_ : fieldColor_, Metrics::kZField);
+            const bool empty = !v.text[0];
+            canvas_.addText(ctrlX_ + 6.f, fy + 5.f, empty ? T("None (drag here)") : v.text, Metrics::kFont, empty ? theme_.textDim : theme_.text, fw - 10.f);
+        }
+        button(ctrlX_ + fw + 4.f, "x", [buf] { buf[0] = '\0'; }, kClearW);
+        dropZone(rect(ctrlX_, fy, fw, Metrics::kRowH), "hier-entity asset-image asset-material asset-mesh", [buf](const std::string& d) {
+            std::snprintf(buf, sizeof ScriptVar::text, "%s", d.c_str());
+        });
     }
 
     // Tags do objeto: uma linha por tag atribuida (Remove). Duplo clique no nome abre a renomeacao (Enter confirma,

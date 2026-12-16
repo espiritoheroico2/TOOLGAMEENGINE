@@ -430,7 +430,7 @@ struct EntityManagerTag {
 
 // Variavel de script marcada com "//[visible]" (M9): aparece no Inspector do objeto que tem o script.
 // O valor editado fica na cena (por objeto) e entra no codigo do script ao dar Play (ver script_vars.hpp).
-enum class ScriptVarType : int { Number = 0, Text = 1, Bool = 2, Color = 3 };
+enum class ScriptVarType : int { Number = 0, Text = 1, Bool = 2, Color = 3, Ref = 4 };   // Ref: texto com nome de objeto ou caminho de asset (arrastar no Inspector)
 struct ScriptVar {
   char name[40] = "";       // nome da variavel no script
   int type = 0;             // ScriptVarType

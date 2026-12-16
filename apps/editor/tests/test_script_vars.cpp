@@ -72,6 +72,14 @@ int main() {
   tool::Entity c2 = loadEntity(scene, saveEntity(scene, e));
   check(w.has<EntityManagerTag>(c2), "the Entity Manager mark survives save and load of the scene");
 
+  // [ref]: variavel texto que recebe nome de objeto/asset arrastado no Inspector.
+  const std::string rsrc = "//[ref]\nlet target = \"\";\n//[ref]\nlet n = 3;\n";
+  const auto rd = parseVisibleVars(rsrc);
+  check(rd.size() == 2 && rd[0].type == ScriptVarType::Ref && rd[1].type == ScriptVarType::Number, "[ref] on a text variable gives type Ref (on a number it stays a number)");
+  ScriptVars rv; (void)syncScriptVars(rv, rd);
+  std::snprintf(rv.items[0].text, sizeof rv.items[0].text, "%s", "Player");
+  check(applyScriptVars(rsrc, rv).find("let target = \"Player\";") != std::string::npos, "dropped reference reaches the script as a string");
+
   if (g_fail == 0) std::printf("OK: script_vars\n");
   return g_fail == 0 ? 0 : 1;
 }
