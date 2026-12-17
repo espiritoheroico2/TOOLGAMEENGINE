@@ -1,0 +1,8 @@
+{"version":1,"entry":0,
+"params":[{"name":"spin","type":"float","default":0}],
+"clips":[
+{"name":"bob","length":1,"loop":true,"tracks":[{"prop":"pos.y","keys":[{"t":0,"v":0,"i":"smooth"},{"t":0.5,"v":1,"i":"smooth"},{"t":1,"v":0,"i":"smooth"}]}]},
+{"name":"spin","length":2,"loop":true,"tracks":[{"prop":"rot.y","keys":[{"t":0,"v":0,"i":"linear"},{"t":2,"v":360,"i":"linear"}]}]}],
+"trees":[],
+"states":[{"name":"Bob","clip":0,"tree":-1,"speed":1},{"name":"Spin","clip":1,"tree":-1,"speed":1}],
+"transitions":[{"from":0,"to":1,"duration":0.3,"hasExitTime":false,"exitTime":1,"conds":[{"param":"spin","op":"gt","value":0.5}]}]}

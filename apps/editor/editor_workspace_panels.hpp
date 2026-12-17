@@ -915,7 +915,7 @@ std::uint64_t inspectorSignature(Editor& ed, float width, float scrollY) {
       .add(cw.epochOf<ed_::ScriptComp>()).add(cw.epochOf<ed_::CanvasComp>()).add(cw.epochOf<ed_::Transform>()).add(cw.epochOf<ed_::MeshRenderer>())
       .add(cw.epochOf<ed_::PartOverrides>()).add(cw.epochOf<ed_::MeshImportFix>()).add(cw.epochOf<ed_::MeshSlotsComp>()).add(cw.epochOf<ed_::LightComp>())
       .add(cw.epochOf<ed_::LightProbeComp>()).add(cw.epochOf<ed_::LightWindowComp>()).add(cw.epochOf<ed_::PlanarMirrorComp>()).add(cw.epochOf<ed_::SpriteRenderer>())
-      .add(cw.epochOf<ed_::GlobalLight>()).add(cw.epochOf<ed_::CameraComp>()).add(cw.epochOf<ed_::AudioSource>()).add(cw.epochOf<ed_::ToolsComp>())
+      .add(cw.epochOf<ed_::GlobalLight>()).add(cw.epochOf<ed_::CameraComp>()).add(cw.epochOf<ed_::AudioSource>()).add(cw.epochOf<ed_::AnimatorComp>()).add(cw.epochOf<ed_::RigComp>()).add(cw.epochOf<ed_::ToolsComp>())
       .add(cw.epochOf<ed_::PhysicsComp>()).add(cw.epochOf<ed_::SolidBodyComp>()).add(cw.epochOf<ed_::RigidBody2DComp>()).add(cw.epochOf<ed_::VoxelChunk>())
       .add(cw.epochOf<ed_::ParticleFxComp>()).add(cw.epochOf<ed_::RenderLayerComp>()).add(cw.epochOf<ed_::SssLocalComp>()).add(cw.epochOf<ed_::Parent>());
   const auto bits = [](float f) { std::uint32_t u; std::memcpy(&u, &f, sizeof u); return static_cast<std::uint64_t>(u); };
@@ -999,6 +999,12 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   c.principalCount = ed.principalCameras().size();
   c.splitVertical = ed.sceneInfo.splitVertical;
   c.audio = w.get<ed_::AudioSource>(e);
+  if ((c.animator = w.get<ed_::AnimatorComp>(e))) {
+    const auto g = ed.animGraph(c.animator->graph);
+    c.animGraphBad = c.animator->graph[0] && !g;
+    if (g && !ed.playing) editor::animplay::syncParams(*c.animator, *g);   // parametros do arquivo -> campos do Inspector
+  }
+  if ((c.rig = w.get<ed_::RigComp>(e))) c.rigBad = c.rig->rig[0] && !ed.rigFile(c.rig->rig);   // .toolrig ausente ou invalido
   if (w.has<ed_::EntityManagerTag>(e)) {   // Entity Manager: ajustes e estado (docs/planos/40)
     c.emTag = w.get<ed_::EntityManagerTag>(e);
     if (const auto* emp = ed.emStore_.get()) {
@@ -1044,6 +1050,8 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   if (!w.has<ed_::GlobalLight>(e)) addR(R::GlobalLight); else remR(R::GlobalLight);
   if (!w.has<ed_::CameraComp>(e)) addR(R::Camera); else remR(R::Camera);
   if (!w.has<ed_::AudioSource>(e)) addR(R::Audio); else remR(R::Audio);
+  if (!w.has<ed_::AnimatorComp>(e)) addR(R::Animator); else remR(R::Animator);
+  if (!w.has<ed_::RigComp>(e)) addR(R::Rig); else remR(R::Rig);
   if (!w.has<ed_::ParticleFxComp>(e)) addR(R::ParticlesFx); else remR(R::ParticlesFx);
   if (!w.has<ed_::ScriptComp>(e)) addR(R::Script); else remR(R::Script);
   if (!w.has<ed_::CanvasComp>(e)) addR(R::Canvas); else remR(R::Canvas);
@@ -1450,6 +1458,10 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
       w.add<ed_::CameraComp>(sel);
     } else if (r == R::Audio) {
       w.add<ed_::AudioSource>(sel);
+    } else if (r == R::Animator) {
+      w.add<ed_::AnimatorComp>(sel);
+    } else if (r == R::Rig) {
+      w.add<ed_::RigComp>(sel);
     } else if (r == R::ParticlesFx) {
       auto& pf = w.add<ed_::ParticleFxComp>(sel);   // fumaca por padrao; grava Effects/*.json se ainda nao existem
       editor::fxlib::applyPreset(ed, pf, 0);
@@ -1507,6 +1519,8 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
         if (auto* a = w.get<ed_::AudioSource>(sel)) ed.mixer.stop(a->voice);
         w.remove<ed_::AudioSource>(sel);
         break;
+      case R::Animator: w.remove<ed_::AnimatorComp>(sel); break;
+      case R::Rig: w.remove<ed_::RigComp>(sel); break;
       case R::ParticlesFx: w.remove<ed_::ParticleFxComp>(sel); break;
       case R::Canvas: w.remove<ed_::CanvasComp>(sel); break;
       case R::Voxel: w.remove<ed_::VoxelChunk>(sel); break;

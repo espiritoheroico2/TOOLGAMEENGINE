@@ -26,6 +26,8 @@ inline const char* Lookup(std::string_view id) {
         {"Camera", "Camera settings for this object. Click to open or close."},
         {"Post-processing (this camera)", "Screen effects applied only to this camera (exposure, contrast, vignette...). Click to open or close."},
         {"Audio Source", "Plays a sound from this object. Click to open or close."},
+        {"Rig", "Deforms this object's mesh during Play using a .toolrig (bones + skin weights). Drag the file from Assets into Rig file. Bone angles come from Animator parameters named bone:<i>.rx / ry / rz."},
+        {"Animator", "Runs an Animator Graph (.toolanim) on this object during Play. Drag the file from Assets into Controller."},
         {"Entity Manager (GPU scene)", "Owns every mesh instance of the scene. On Vulkan/D3D12 it keeps them on the GPU and culls and picks LODs there. Click to open or close."},
         {"GPU-driven rendering", "On: static objects live on the GPU and cost the CPU almost nothing per frame (Vulkan/D3D12). Off: the CPU builds the draw list every frame. Env TOOL_EM=0 also turns it off."},
         {"Min size (px radius)", "Objects whose projected radius is smaller than this many pixels are not drawn."},

@@ -179,6 +179,11 @@ inline void canvas_regions_refresh(ed_::CanvasComp& c) {
   }
 }
 
+// "Editar malha na cena" (definidos junto do Mesh Editor, mais abaixo): a Scene so os chama.
+inline void buildSceneMeshValues(Editor& ed, const tool::Camera& cam, editor::sui::Box img, scene_panel::Values& v);
+inline void applySceneMeshMode(Editor& ed, int mode);
+inline void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r);
+
 // Monta os dados da Scene do quadro: flags, selecao, particulas (abaixo), grade, cortados e icones (acima).
 inline void buildSceneValues(Editor& ed, const tool::Camera& cam, editor::sui::Box img, editor::sui::ViewImage tex, int tw, int th) {
   scene_panel::Values v;
@@ -209,6 +214,7 @@ inline void buildSceneValues(Editor& ed, const tool::Camera& cam, editor::sui::B
   v.dottedLine = ed.dottedLine;
   v.selLine = ed.selLine;
   v.lineFrom = ed.lineFrom;
+  buildSceneMeshValues(ed, cam, img, v);
   // Canvas da UI de jogo: todos seguem para a janela (ela desenha os visiveis); o selecionado ganha destaque.
   ed.scene.world().each<ed_::CanvasComp>([&](tool::Entity e, ed_::CanvasComp& c) {
     scene_panel::Values::CanvasBox cb;
@@ -234,7 +240,7 @@ inline void buildSceneValues(Editor& ed, const tool::Camera& cam, editor::sui::B
       if (ed.sceneView2D || cam.ortho) vo::buildGrid2D(cam, proj, v.grid);   // camera ortografica 2D (nao so a vista 2D do editor)
       else vo::buildGrid(cam, proj, v.grid);
     }
-    if (!ed.playing) vo::buildSelection(ed, proj, v.above);
+    if (!ed.playing && ed.showSelectionOutline) vo::buildSelection(ed, proj, v.above);
     if (ed.showCulled) vo::buildCulled(ed, proj, img, v.above);
     if (ed.showGizmos) {
       vo::buildSceneIcons(ed, proj, v.above);
@@ -288,7 +294,9 @@ inline void applySceneRequests(Editor& ed, const scene_panel::Requests& r) {
   if (r.postFx) ed.showPostInScene = *r.postFx;
   if (r.gameMode) { ed.sceneGameMode = *r.gameMode; ed.sceneTex.w = 0; }
   if (r.colliders) { ed.sceneInfo.physics.drawColliders = *r.colliders; ed.settingsDirty = true; }   // marca a cena como modificada
-  if (r.gizmoMode) ed.gizmoMode = *r.gizmoMode;
+  if (r.gizmoMode) (ed.meshSceneEdit ? ed.meshGizmoMode : ed.gizmoMode) = *r.gizmoMode;   // modo malha: Move/Rotate/Scale mudam o gizmo da malha
+  if (r.meshEditMode) applySceneMeshMode(ed, *r.meshEditMode);
+  if (ed.meshSceneEdit) applyMeshRequests(ed, r.mesh);   // mesmas funcoes do Mesh Editor isolado: selecao, gizmo, extrude, UM commit
   if (r.localSpace) ed.gizmoLocal = *r.localSpace;
   if (r.snapOn) ed.snapOn = *r.snapOn;
   if (r.snapStep) ed.snapStep = *r.snapStep;
@@ -415,7 +423,7 @@ inline void sceneKeysAndNavigation(Editor& ed, bool hovered, const tool::Camera&
     if (in.wheel != 0.f) ed.flySpeed = std::clamp(ed.flySpeed * (1.f + in.wheel * 0.15f), 0.5f, 500.f);
     return;
   }
-  if (!typing && focused) sceneMenuKeys(ed);
+  if (!typing && focused && !ed.meshSceneEdit) sceneMenuKeys(ed);   // modo malha: W/E/R/Q dao lugar aos atalhos do Mesh Editor (E = extrude)
   // O arrasto da camera so vale se o botao foi pressionado DENTRO desta vista (um clique que vem de outro painel
   // nao gira a camera sozinho).
   static bool navRight = false, navMid = false;
@@ -727,6 +735,69 @@ inline void buildMeshOverlay(Editor& ed, tool::Entity sel, const tool::Camera& c
   for (std::size_t i = 0; i < v.ids.size(); ++i) v.sel[i] = flags[v.ids[i]];
 }
 
+// P3a: gizmo no pivo da selecao (so com vertices selecionados). `area` = retangulo da imagem na janela, onde `cam` projeta.
+inline void fillMeshGizmo(Editor& ed, tool::Entity sel, const tool::Camera& cam, const tool::Mesh& mesh,
+                          const std::vector<std::uint8_t>& vmask, vm::Area area, editor::mesh_editor_panel::Values& v) {
+  if (!std::any_of(vmask.begin(), vmask.end(), [](std::uint8_t f) { return f != 0; })) return;
+  const tool::Mat4 wm = ed.worldMat(sel);
+  const tool::Vec3 piv = wm.transformPoint(editor::mesh_edit::computePivot(mesh, vmask, static_cast<editor::mesh_edit::PivotMode>(ed.meshPivotMode)));
+  v.gizmoOk = true;
+  v.gizmoMode = ed.meshGizmoMode;
+  v.gizmoLocal = ed.gizmoLocal;
+  v.gizmo.origin = piv;
+  v.gizmo.len = vm::axisLength(piv, cam.eye);
+  v.gizmo.axes = ed.gizmoLocal ? vm::localAxes(wm) : vm::worldAxes();
+  v.cam = cam;
+  v.area = area;
+}
+
+// Sai de "Editar malha na cena": descarta arrasto/operador em curso e grava a edicao pendente (UM passo em arquivo).
+inline void meshSceneExit(Editor& ed) {
+  editor::meshOpEnd(ed, false);
+  editor::meshGizmoEnd(ed, false);
+  editor::meshPolyFlush(ed);
+  ed.meshSceneEdit = false;
+  ed.requestViews();
+}
+
+// Botoes Object/Vertex/Edge/Face da Scene: -1 sai do modo, 0/1/2 entra (ou troca o elemento).
+inline void applySceneMeshMode(Editor& ed, int mode) {
+  if (mode < 0) { if (ed.meshSceneEdit) meshSceneExit(ed); return; }
+  if (ed.playing) return;
+  ed.meshSceneEdit = true;
+  ed.meshMode = std::clamp(mode, 0, 2);
+  ed.requestViews();
+}
+
+// "Editar malha na cena" (estilo ProBuilder): os elementos da malha selecionada sao projetados com a camera da Scene, na
+// posicao real do objeto. Mesma conta do Mesh Editor isolado (buildMeshOverlay), so que a "imagem" e a propria Scene 1:1.
+inline void buildSceneMeshValues(Editor& ed, const tool::Camera& cam, editor::sui::Box img, scene_panel::Values& v) {
+  auto& w = ed.scene.world();
+  const tool::Entity sel = ed.selected;
+  const ed_::MeshRenderer* mr = w.alive(sel) ? w.get<ed_::MeshRenderer>(sel) : nullptr;
+  // Sprite vira modelo ao gravar e parte de modelo importado nao e editavel: ficam fora (o Mesh Editor isolado ja os recusa).
+  v.canEditMesh = mr && !ed.playing && mr->shape != ed_::kSpriteShape && !(mr->shape == 3 && mr->node >= 0);
+  if (!v.canEditMesh) { if (ed.meshSceneEdit) meshSceneExit(ed); return; }
+  if (!ed.meshSceneEdit) return;
+  namespace mp = editor::mesh_editor_panel;
+  mp::Values& m = v.mesh;
+  v.meshEdit = true;
+  v.gizmoMode = ed.meshGizmoMode;   // a barra flutuante mostra o modo do gizmo da malha
+  m.shown = m.hasMesh = true;
+  m.mode = std::clamp(ed.meshMode, 0, 2);
+  m.xray = ed.meshXRay;
+  m.wireframe = ed.meshWireframe;
+  m.texW = std::max(1.f, img.w);
+  m.texH = std::max(1.f, img.h);
+  buildMeshOverlay(ed, sel, cam, static_cast<int>(m.texW), static_cast<int>(m.texH), img, m);
+  m.modalActive = ed.meshOp.kind != 0;
+  m.canExtrude = m.mode == 2 && std::any_of(ed.meshSel[2].begin(), ed.meshSel[2].end(), [](std::uint8_t f) { return f != 0; });
+  const tool::Mesh* mesh = ed.meshOf(*mr);
+  if (!mesh || !m.note.empty()) return;   // malha grande demais: sem overlay, sem gizmo
+  const auto vmask = editor::mesh_edit::selectedVertexMask(*mesh, ed.meshMode, ed.meshSel[static_cast<std::size_t>(m.mode)], meshEdgesOf(ed, *mesh));
+  fillMeshGizmo(ed, sel, cam, *mesh, vmask, {img.x, img.y, img.w, img.h}, m);
+}
+
 inline void drawMeshSui(Editor& ed, SDL_Renderer* sdl) {
   int winW = 0, winH = 0;
   SDL_GetWindowSize(editor::sui::UiWindowOf(sdl), &winW, &winH);
@@ -810,21 +881,9 @@ inline void drawMeshSui(Editor& ed, SDL_Renderer* sdl) {
         v.bounds = editor::mesh_edit::selectionBounds(*mesh, vmask);
         v.selEdgesLen = editor::mesh_edit::selectedEdgesLength(*mesh, edges, ed.meshSel[1]);
         ed.meshMaterials.syncFaces(mesh->idx.size() / 3);
-        // P3a: gizmo no pivo da selecao (so com vertices selecionados). A area da imagem usa o ajuste Conter, como o overlay.
-        if (v.hasMesh && std::any_of(vmask.begin(), vmask.end(), [](std::uint8_t f) { return f != 0; })) {
-          namespace sv = editor::scene_view_model;
-          const tool::Mat4 wm = ed.worldMat(sel);
-          const tool::Vec3 piv = wm.transformPoint(editor::mesh_edit::computePivot(*mesh, vmask, static_cast<editor::mesh_edit::PivotMode>(ed.meshPivotMode)));
-          const float fit = std::min(body.w / v.texW, body.h / v.texH);
-          v.gizmoOk = true;
-          v.gizmoMode = ed.meshGizmoMode;
-          v.gizmoLocal = ed.gizmoLocal;
-          v.gizmo.origin = piv;
-          v.gizmo.len = sv::axisLength(piv, cam.eye);
-          v.gizmo.axes = ed.gizmoLocal ? sv::localAxes(wm) : sv::worldAxes();
-          v.cam = cam;
-          v.area = {body.x + (body.w - v.texW * fit) * 0.5f, body.y + (body.h - v.texH * fit) * 0.5f, v.texW * fit, v.texH * fit};
-        }
+        // A area da imagem usa o ajuste Conter, como o overlay.
+        const float fit = std::min(body.w / v.texW, body.h / v.texH);
+        if (v.hasMesh) fillMeshGizmo(ed, sel, cam, *mesh, vmask, {body.x + (body.w - v.texW * fit) * 0.5f, body.y + (body.h - v.texH * fit) * 0.5f, v.texW * fit, v.texH * fit}, v);
       }
     }
   }
@@ -887,6 +946,7 @@ inline void applyMeshGizmo(Editor& ed, const editor::mesh_editor_panel::Requests
     const tool::Mesh* cur = mr ? ed.meshOf(*mr) : nullptr;
     if (cur) {
       auto vmask = me::selectedVertexMask(*cur, mode, ed.meshSel[mode], meshEdgesOf(ed, *cur));
+      me::expandMaskToCoincident(*cur, vmask);   // move os coincidentes juntos: a face nao descola ao arrastar
       editor::meshGizmoBegin(ed, ed.selected, std::move(vmask), static_cast<sv::Mode>(std::clamp(r.gizmoMode, 0, 2)),
                              static_cast<sv::Handle>(r.gizmoHandle), r.gizmoStartMouse, r.gizmo, r.gizmoEye, r.gizmoLocal);
     }
@@ -947,7 +1007,7 @@ inline void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Reque
   namespace me = editor::mesh_edit;
   namespace mpoly = editor::mesh_poly;
   // Operador modal (Q-223): janela fechada ou outro objeto selecionado cancela; senao o painel so manda mouse/teclas/fim.
-  if (ed.meshOp.kind && (!ed.showEditMesh || !(ed.selected == ed.meshRingOwner))) editor::meshOpEnd(ed, false);
+  if (ed.meshOp.kind && (!(ed.showEditMesh || ed.meshSceneEdit) || !(ed.selected == ed.meshRingOwner))) editor::meshOpEnd(ed, false);
   if (ed.meshOp.kind) {
     editor::meshOpUpdate(ed, r.opDx, r.opKeys);
     if (r.opEnd != 0) editor::meshOpEnd(ed, r.opEnd == 1);
@@ -1013,21 +1073,24 @@ inline void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Reque
       break;
     case mp::kActMovePos: case mp::kActMoveNeg:
       meshMutate(ed, "Mesh Editor: moved selection.", nullptr, [&](tool::Mesh& m) {
-        const auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], meshEdgesOf(ed, m));
+        auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], meshEdgesOf(ed, m));
+        me::expandMaskToCoincident(m, vmask);   // move os coincidentes juntos: a face nao descola
         const float step = (r.action == mp::kActMovePos ? 0.2f : -0.2f);
         return me::translateVertices(m, vmask, {0.f, step, 0.f}, ed.meshSnapOn ? 0.25f : 0.f, ed.meshMirrorAxis);
       });
       break;
     case mp::kActRotatePos:
       meshMutate(ed, "Mesh Editor: rotated selection 15 deg.", nullptr, [&](tool::Mesh& m) {
-        const auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], meshEdgesOf(ed, m));
+        auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], meshEdgesOf(ed, m));
+        me::expandMaskToCoincident(m, vmask);   // gira os coincidentes juntos: a face nao descola
         const tool::Vec3 piv = me::computePivot(m, vmask, static_cast<me::PivotMode>(ed.meshPivotMode));
         return me::rotateVertices(m, vmask, 1, 15.f, piv);
       });
       break;
     case mp::kActScaleUp: case mp::kActScaleDown:
       meshMutate(ed, "Mesh Editor: scaled selection.", nullptr, [&](tool::Mesh& m) {
-        const auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], meshEdgesOf(ed, m));
+        auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], meshEdgesOf(ed, m));
+        me::expandMaskToCoincident(m, vmask);   // escala os coincidentes juntos: a face nao descola
         const tool::Vec3 piv = me::computePivot(m, vmask, static_cast<me::PivotMode>(ed.meshPivotMode));
         const float f = r.action == mp::kActScaleUp ? 1.15f : 0.87f;
         return me::scaleVertices(m, vmask, {f, f, f}, piv);

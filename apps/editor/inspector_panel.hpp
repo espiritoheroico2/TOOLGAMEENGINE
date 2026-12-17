@@ -130,6 +130,10 @@ struct Context {
     std::size_t principalCount = 0;
     bool splitVertical = true;
     AudioSource* audio = nullptr;
+    AnimatorComp* animator = nullptr;   // Animator Graph do objeto (nullptr: nao tem)
+    bool animGraphBad = false;          // o .toolanim apontado nao existe ou nao e valido
+    RigComp* rig = nullptr;             // Rig do objeto (nullptr: nao tem)
+    bool rigBad = false;                // o .toolrig apontado nao existe ou nao e valido
     EntityManagerTag* emTag = nullptr;   // ajustes do Entity Manager (nullptr: o objeto nao e o Entity Manager)
     std::string emStatus;                // resumo do estado do Entity Manager (proxies, grupos, caminho em uso)
     RenderLayerRegistry* renderLayers = nullptr;   // camadas do projeto (project.json)
@@ -192,6 +196,7 @@ struct Hooks {
     std::function<void()> bakeProbe;                               // refaz a captura da luz indireta da sonda do objeto selecionado
     std::function<void(bool)> setPlanarMirror;                     // liga/desliga o espelho planar do objeto selecionado
     std::function<void(bool)> setImportFix;                        // liga/desliga o ajuste de pivo e eixos do objeto selecionado
+    std::function<void()> editAnimGraph;                           // abre o editor de nos do .toolanim do Animator
     std::function<void()> editLocalSss;                            // abre a janela SSP para editar a curva local do objeto
     std::function<void(int)> setLocalSssMode;                      // cria/atualiza SssLocalComp e o modo (0=Off, 1=Physical, 2=Stylized)
     std::function<void()> addMeshSlot;                             // cria o multimaterial (2 slots) ou adiciona um slot
@@ -339,6 +344,8 @@ class InspectorPanel {
         if (ctx.global) global();
         if (ctx.camera) camera();
         if (ctx.audio) audio();
+        if (ctx.animator) animatorSection();
+        if (ctx.rig) rigSection();
         if (ctx.emTag) entityManagerSection();
         if (ctx.physics) physics();
         if (ctx.solidBody) solidBodySection();
@@ -1938,7 +1945,7 @@ class InspectorPanel {
             "Physics body (Newtoon)", "Tool: Jump", "Tool: Move", "Tool: Follow Target", "Tool: Spin", "Tool: On Collision",
             "Mesh (cube)", "Point Light", "Camera", "Audio Source", "ToolObject Script",
             "Canvas (game UI)", "Voxel chunk (blocks)", "Tools (all)", "Global Light", "Particle FX", "SolidBody (static rigid)", "Indirect Light Probe",
-            "Sprite", "Rigidbody 2D", "Light Window (sun beam)"};
+            "Sprite", "Rigidbody 2D", "Light Window (sun beam)", "Animator (.toolanim)", "Rig (.toolrig)"};
         const std::size_t i = static_cast<std::size_t>(id);
         return i < std::size(names) ? names[i] : "";
     }
@@ -2314,24 +2321,27 @@ class InspectorPanel {
 
     // Campo de referencia: recebe objeto da Hierarchy ou asset (imagem, material, malha) arrastado; "x" limpa.
     // O valor e o nome do objeto / caminho do asset (texto no script); digitar tambem funciona.
-    void refRow(ScriptVar& v) {
+    void refRow(ScriptVar& v) { refField(v.name, v.text, sizeof v.text, "hier-entity asset-image asset-material asset-mesh"); }
+
+    // Campo de referencia generico: texto em `buf` (cap bytes) + zona de soltar para os tipos de payload `types`.
+    void refField(const char* name, char* buf, std::size_t cap, const char* types) {
         constexpr float kClearW = 22.f;
         const float fy = y_, fw = ctrlW_ - kClearW - 4.f;
-        label(y_, v.name);
-        tipRow(v.name);
+        label(y_, name);
+        tipRow(name);
         Control& c = add(Kind::Text, rect(ctrlX_, fy, fw, Metrics::kRowH), nextKey());
-        c.text = v.text;
-        char* buf = v.text;
-        c.setText = [buf](const std::string& s) { std::snprintf(buf, sizeof ScriptVar::text, "%s", s.c_str()); };
+        c.text = buf;
+        c.setText = [buf, cap](const std::string& s) { std::snprintf(buf, cap, "%s", s.c_str()); };
         if (!editing(c.key)) {
             canvas_.addSolid(ctrlX_, fy, fw, Metrics::kRowH, c.disabled ? fieldDisabled_ : fieldColor_, Metrics::kZField);
-            const bool empty = !v.text[0];
-            canvas_.addText(ctrlX_ + 6.f, fy + 5.f, empty ? T("None (drag here)") : v.text, Metrics::kFont, empty ? theme_.textDim : theme_.text, fw - 10.f);
+            const bool empty = !buf[0];
+            canvas_.addText(ctrlX_ + 6.f, fy + 5.f, empty ? T("None (drag here)") : buf, Metrics::kFont, empty ? theme_.textDim : theme_.text, fw - 10.f);
         }
         button(ctrlX_ + fw + 4.f, "x", [buf] { buf[0] = '\0'; }, kClearW);
-        dropZone(rect(ctrlX_, fy, fw, Metrics::kRowH), "hier-entity asset-image asset-material asset-mesh", [buf](const std::string& d) {
-            std::snprintf(buf, sizeof ScriptVar::text, "%s", d.c_str());
+        dropZone(rect(ctrlX_, fy, fw, Metrics::kRowH), types, [buf, cap](const std::string& d) {
+            std::snprintf(buf, cap, "%s", d.c_str());
         });
+        nextRow();   // faltava no refRow original: a linha seguinte ficava por cima
     }
 
     // Tags do objeto: uma linha por tag atribuida (Remove). Duplo clique no nome abre a renomeacao (Enter confirma,
@@ -2668,6 +2678,29 @@ class InspectorPanel {
                              sliceBefore[2] != s.sliceIndex || animBefore != s.animClip || animOnBefore != s.animPlayOnStart ||
                              animSpeedBefore != s.animSpeed;
         if (changed && hooks_.syncSprite) hooks_.syncSprite();
+        endSection();
+    }
+
+    // Secao Animator: arquivo .toolanim (arraste do Assets) e valor inicial de cada parametro do grafo.
+    void animatorSection() {
+        AnimatorComp& a = *ctx_.animator;
+        if (!beginSection(im::Section::Animator, T("Animator"))) return;
+        refField(T("Controller"), a.graph, sizeof a.graph, "asset-anim");
+        checkField(T("Enabled"), &a.enabled);
+        slider(T("Speed"), &a.speed, {0.f, 4.f}, true, {-100.f, 100.f});
+        if (ctx_.animGraphBad) note(T("Controller file not found or not a valid .toolanim."), theme_.error);
+        if (a.graph[0] && hooks_.editAnimGraph) { button(ctrlX_, T("Edit graph"), hooks_.editAnimGraph, Metrics::kButtonW); nextRow(); }   // avanca a linha: sem isto o 1o parametro cai sobre o botao e rouba o clique
+        for (AnimParam& p : a.params) numberRow(p.name, &p.value, 3);
+        endSection();
+    }
+
+    // Secao Rig: arquivo .toolrig (arraste do Assets). O skinning roda no Play; ossos giram por parametros "bone:<i>.rx|ry|rz" do Animator.
+    void rigSection() {
+        RigComp& r = *ctx_.rig;
+        if (!beginSection(im::Section::Rig, T("Rig"))) return;
+        refField(T("Rig file"), r.rig, sizeof r.rig, "asset-rig");
+        checkField(T("Enabled"), &r.enabled);
+        if (ctx_.rigBad) note(T("Rig file not found or not a valid .toolrig."), theme_.error);
         endSection();
     }
 

@@ -8,7 +8,7 @@ if(WIN32)
   target_sources(tool_editor PRIVATE tool_editor.rc)
 endif()
 target_include_directories(tool_editor PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
-target_link_libraries(tool_editor PRIVATE tool::scene tool::canvas tool::render tool::narrative tool::physics tool::input tool::rhi tool::audio tool::assets tool::pack tool::mod tool::particles tool::ai SDL3::SDL3-static)
+target_link_libraries(tool_editor PRIVATE tool::scene tool::canvas tool::render tool::narrative tool::physics tool::input tool::rhi tool::audio tool::assets tool::pack tool::mod tool::particles tool::ai tool::anim SDL3::SDL3-static)
 if(TOOL_WITH_MINIAUDIO)
   target_link_libraries(tool_editor PRIVATE tool::audio_miniaudio)
 endif()
@@ -114,7 +114,7 @@ if(TOOL_WITH_SPRITEUI)
   # Input Map, Export, Help e Test map na moldura padrao e no dock (registro, cabecalho, grip, "?", X, borda).
   add_executable(editor_framed_windows_tests tests/test_framed_windows.cpp)
   target_include_directories(editor_framed_windows_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-  target_link_libraries(editor_framed_windows_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool::canvas tool::scene tool::render tool::narrative tool::physics tool::input tool::rhi tool::audio tool::assets tool::pack tool::mod)
+  target_link_libraries(editor_framed_windows_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool::canvas tool::anim tool::scene tool::render tool::narrative tool::physics tool::input tool::rhi tool::audio tool::assets tool::pack tool::mod)
   add_test(NAME Editor.FramedWindows COMMAND editor_framed_windows_tests)
 
   # Limites de janela solta e guarda do botao do mouse: funcoes puras, sem janela.
@@ -269,6 +269,12 @@ if(TOOL_WITH_SPRITEUI)
     target_link_libraries(editor_scenes_view_tests PRIVATE tool::audio_miniaudio)
   endif()
   add_test(NAME Editor.ScenesView COMMAND editor_scenes_view_tests)
+
+  # Modelo do editor de nos do Animator Graph (animator_graph_model.hpp): Graph <-> posicoes, edicao e .toolanim. Sem janela.
+  add_executable(editor_anim_graph_model_tests tests/test_animator_graph_model.cpp)
+  target_include_directories(editor_anim_graph_model_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(editor_anim_graph_model_tests PRIVATE tool::anim)
+  add_test(NAME Editor.AnimGraphModel COMMAND editor_anim_graph_model_tests)
 
   # Overlay do Mesh Editor (mesh_editor_panel.hpp): arestas unicas, distancia ao segmento e escolha do clique. Sem janela.
   add_executable(editor_mesh_overlay_tests tests/test_mesh_editor_overlay.cpp)

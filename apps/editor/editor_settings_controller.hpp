@@ -153,7 +153,7 @@ enum FormId : int {
   // Config presets (50): topo de Settings (os numeros batem com settings_form::DefaultTip)
   kCfgEdit = 50, kCfgName, kCfgSave, kCfgDelete,
   // Game (100)
-  kGameGridScene = 100, kGameGridGame, kGameGizmos, kGameSplit, kGameSplitFill, kGameSkyEnabled,
+  kGameGridScene = 100, kGameGridGame, kGameGizmos, kGameSplit, kGameSplitFill, kGameSkyEnabled, kGameSelOutline,
   kGameSkyFace0 = 110,                       // 110 a 115: um combo por lado do cubo
   kGameSkyRed = 120, kGameSkyGreen, kGameSkyBlue, kGameSkyAlpha,
   // Physics (200)
@@ -401,6 +401,7 @@ inline void addGameRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
   rows.push_back(Check(kGameGridScene, T("Show grid in the Scene window"), ed.showGridScene));
   rows.push_back(Check(kGameGridGame, T("Show grid in the Game window"), ed.showGridGame));
   rows.push_back(Check(kGameGizmos, T("Show gizmos (cameras, lights, sounds)"), ed.showGizmos));
+  rows.push_back(Check(kGameSelOutline, T("Show selection outline on the object"), ed.showSelectionOutline));
   rows.push_back(Dim(T("The grid is an editor aid: it only appears in the Game window if you turn it on here.")));
   rows.push_back(Head(T("Split screen")));
   rows.push_back(Drop(kGameSplit, T("Split screen"),
@@ -1052,6 +1053,7 @@ inline bool applyGameFormRequest(editor::Editor& ed, int id, float value, bool o
     case kGameGridScene: ed.showGridScene = on; ed.settingsDirty = true; return true;
     case kGameGridGame: ed.showGridGame = on; ed.settingsDirty = true; return true;
     case kGameGizmos: ed.showGizmos = on; ed.settingsDirty = true; return true;
+    case kGameSelOutline: ed.showSelectionOutline = on; ed.settingsDirty = true; return true;
     case kGameSplit:
       ed.sceneInfo.splitVertical = ::editor::settings_model::SplitIsVertical(index);
       ed.settingsDirty = true;

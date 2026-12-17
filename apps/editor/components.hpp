@@ -603,6 +603,16 @@ struct AudioSource {
   tool::VoiceId voice{};
 };
 
+// Animator (Onda 6b): aponta para um .toolanim e guarda o valor inicial de cada parametro do grafo.
+// params espelha Graph::params (syncAnimParams); o runtime (Play) vive em anim_play.hpp, nada dele e salvo.
+struct AnimParam { char name[40] = ""; float value = 0.f; };
+struct AnimatorComp { char graph[160] = ""; float speed = 1.f; bool enabled = true; std::vector<AnimParam> params; };
+constexpr int kMaxAnimParams = 64;
+
+// Rig (Onda 7b): aponta para um .toolrig; no Play a malha do objeto e deformada na CPU (rig_play.hpp).
+// Definido aqui (nao em engine/anim) porque muitos alvos de teste incluem components.hpp sem linkar tool::anim.
+struct RigComp { char rig[160] = ""; bool enabled = true; };
+
 // Matriz local->mundo: T * Ry * Rx * Rz * S (rotacao em graus, ordem Y, X, Z).
 inline tool::Mat4 worldMatrix(const Transform& t) {
   return tool::Mat4::translation({t.pos[0], t.pos[1], t.pos[2]}) * tool::Mat4::rotationY(t.rot[1] * kDeg2Rad) * tool::Mat4::rotationX(t.rot[0] * kDeg2Rad) *
@@ -1071,6 +1081,13 @@ inline tool::Json saveEntity(tool::Scene& sc, tool::Entity e) {
     Json o = Json::object(); o.set("clip", std::string(a->clip)); o.set("volume", static_cast<double>(a->volume)); o.set("loop", a->loop); o.set("playOnStart", a->playOnStart);
     o.set("spatial", a->spatial); o.set("minDistance", static_cast<double>(a->minDistance)); o.set("maxDistance", static_cast<double>(a->maxDistance)); j.set("audio", o);
   }
+  if (auto* an = w.get<AnimatorComp>(e)) {
+    Json o = Json::object(); o.set("graph", std::string(an->graph)); o.set("speed", static_cast<double>(an->speed)); o.set("enabled", an->enabled);
+    Json arr = Json::array();
+    for (const AnimParam& p : an->params) { Json po = Json::object(); po.set("name", std::string(p.name)); po.set("value", static_cast<double>(p.value)); arr.push(po); }
+    o.set("params", arr); j.set("animator", o);
+  }
+  if (auto* rg = w.get<RigComp>(e)) { Json o = Json::object(); o.set("rig", std::string(rg->rig)); o.set("enabled", rg->enabled); j.set("rigComp", o); }
   if (w.has<Inactive>(e)) j.set("inactive", true);
   if (w.has<Locked>(e)) j.set("locked", true);
   if (w.has<EntityManagerTag>(e)) {   // Entity Manager da cena (M8) + ajustes do caminho de GPU
@@ -1380,6 +1397,17 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
     a.loop = ser::flag(o, "loop", true); a.playOnStart = ser::flag(o, "playOnStart", true); a.spatial = ser::flag(o, "spatial", true);
     a.minDistance = ser::num(o, "minDistance", 1.f); a.maxDistance = ser::num(o, "maxDistance", 30.f); w.add<AudioSource>(e, a);
   }
+  if (j.has("animator") && j["animator"].isObject()) {   // entrada nao confiavel: limita parametros e prende a velocidade
+    AnimatorComp an; const auto& o = j["animator"];
+    ser::copyStr(an.graph, sizeof an.graph, o["graph"].asString()); an.speed = std::clamp(ser::num(o, "speed", 1.f), -100.f, 100.f); an.enabled = ser::flag(o, "enabled", true);
+    if (o.has("params")) for (auto& po : o["params"].items()) {
+      if (an.params.size() >= static_cast<size_t>(kMaxAnimParams) || !po.isObject()) break;
+      AnimParam p; ser::copyStr(p.name, sizeof p.name, po["name"].asString()); p.value = std::clamp(ser::num(po, "value", 0.f), -1e9f, 1e9f);
+      if (p.name[0]) an.params.push_back(p);
+    }
+    w.add<AnimatorComp>(e, an);
+  }
+  if (j.has("rigComp") && j["rigComp"].isObject()) { RigComp rg; const auto& o = j["rigComp"]; ser::copyStr(rg.rig, sizeof rg.rig, o["rig"].asString()); rg.enabled = ser::flag(o, "enabled", true); w.add<RigComp>(e, rg); }
   if (j["inactive"].isBool() && j["inactive"].asBool()) w.add<Inactive>(e, Inactive{});
   if (j["locked"].isBool() && j["locked"].asBool()) w.add<Locked>(e, Locked{});
   if (j["entityManager"].isBool() && j["entityManager"].asBool()) {

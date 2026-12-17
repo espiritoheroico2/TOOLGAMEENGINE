@@ -39,7 +39,7 @@ inline void syncThemeBaseFrom(Editor& ed) {
 inline void saveSettings(Editor& ed) {
   tool::Json j = tool::Json::object();
   j.set("language", editor::I18n::get().code());
-  j.set("showGridScene", ed.showGridScene); j.set("showGridGame", ed.showGridGame); j.set("showGizmos", ed.showGizmos);
+  j.set("showGridScene", ed.showGridScene); j.set("showGridGame", ed.showGridGame); j.set("showGizmos", ed.showGizmos); j.set("showSelectionOutline", ed.showSelectionOutline);
   j.set("graphicsApi", ed.apiRequested);
   j.set("resMode", ed.resMode); j.set("customW", ed.customW); j.set("customH", ed.customH); j.set("pixelFilter", ed.pixelFilter);
   j.set("vsync", ed.vsync);
@@ -97,7 +97,7 @@ inline int loadSettings(Editor& ed, std::string& lastScene, std::string& lastPro
     std::stringstream ss; ss << f.rdbuf();
     if (auto j = tool::Json::parse(ss.str())) {
       editor::I18n::get().selectOrDefault((*j)["language"].asString());   // sem idioma salvo: ingles
-      ed.showGridScene = editor::ser::flag(*j, "showGridScene", true); ed.showGridGame = editor::ser::flag(*j, "showGridGame", false); ed.showGizmos = editor::ser::flag(*j, "showGizmos", true);
+      ed.showGridScene = editor::ser::flag(*j, "showGridScene", true); ed.showGridGame = editor::ser::flag(*j, "showGridGame", false); ed.showGizmos = editor::ser::flag(*j, "showGizmos", true); ed.showSelectionOutline = editor::ser::flag(*j, "showSelectionOutline", true);
       ed.resMode = std::clamp(static_cast<int>(editor::ser::num(*j, "resMode", 0.f)), 0, 5);
       ed.customW = static_cast<int>(editor::ser::num(*j, "customW", 1280.f)); ed.customH = static_cast<int>(editor::ser::num(*j, "customH", 720.f));
       ed.pixelFilter = editor::ser::flag(*j, "pixelFilter", false);

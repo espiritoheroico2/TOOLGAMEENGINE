@@ -391,7 +391,7 @@ inline void Editor::emSyncScene() {
     extraSpecs.clear();
     if (cw.has<Inactive>(e)) state = 3;                              // inativo: nem o EM nem a CPU desenham
     // Selecionado ou espelho planar: a CPU desenha. Objetos com SSS/SSP local permanecem GPU-driven no EntityManager!
-    else if (e == selected || cw.hasByIndex<PlanarMirrorComp>(i)) state = 2;
+    else if (e == selected || cw.hasByIndex<PlanarMirrorComp>(i) || isSkinned(e)) state = 2;   // skinning muda a malha todo quadro: so a CPU acompanha
     else if (mr.shape == 3 && mr.node >= 0) {
       // No de modelo 3D importado (1 ou N materiais/submeshes do Blender): envia TODOS os submeshes opacos direto ao EntityManager GPU!
       const auto* lm = lib.model(mr.modelPath());

@@ -25,6 +25,7 @@
 #include "canvas_division.hpp"
 #include "canvas_regions.hpp"
 #include "scene_view_model.hpp"
+#include "mesh_editor_panel.hpp"   // modo "editar malha na cena": reusa Values/Requests e o desenho do Mesh Editor
 #include "spriteui_host.hpp"
 #include "sui_panel.hpp"
 #include "view_painter.hpp"
@@ -170,6 +171,10 @@ struct Values {
   bool dottedLine = false;   // estilo das linhas novas: pontilhada
   int selLine = -1;          // linha selecionada (-1: nenhuma)
   int lineFrom = -1;         // primeiro ponto escolhido no modo Linha (-1: nenhum)
+  // Editar malha na cena: `mesh` traz pontos/arestas ja projetados NA JANELA (mesmo Values do Mesh Editor isolado).
+  bool canEditMesh = false;  // o selecionado tem malha: mostra a fileira Object/Vertex/Edge/Face
+  bool meshEdit = false;     // modo ligado: o mouse edita elementos em vez de mover o objeto
+  mesh_editor_panel::Values mesh;
   view::ShapeList below;
   view::ShapeList grid;   // vazio quando a grade esta desligada
   view::ShapeList above;
@@ -218,6 +223,8 @@ struct Requests {
   std::optional<int> selLine, lineFrom;
   std::optional<bool> divisionAdd;
   std::optional<int> selDivision;
+  std::optional<int> meshEditMode;                        // -1 = Object (sai do modo malha); 0/1/2 = Vertex/Edge/Face (entra)
+  mesh_editor_panel::Requests mesh;                       // gestos do modo malha (selecao, caixa, gizmo, extrude): o host aplica
   bool close = false, help = false;                       // X e "?" da moldura (o host fecha ou abre a Help)
 };
 
@@ -249,6 +256,7 @@ public:
         break;
       case SDL_EVENT_KEY_DOWN:
         if (!e.key.repeat && e.key.key == SDLK_ESCAPE) queue_.push_back({In::Kind::Escape, 0, 0.f, 0.f});
+        else if (!e.key.repeat) queue_.push_back({In::Kind::Key, 0, 0.f, 0.f, e.key.key, e.key.mod});   // modo malha: 1/2/3 e atalhos do Mesh Editor
         break;
       default: break;
     }
@@ -290,16 +298,20 @@ public:
       dragging_ = false;
       canvasDragging_ = false;
       canvasUp_ = false;
+      mg_ = MGest::None;
+      mBodyDown_ = false;
       frame_.reset();
       return true;
     }
     if (!frame_.placed()) return true;   // prepare() ainda nao rodou neste quadro
     const bool minimized = frame_.minimized();
     const sui::Box img = imageArea(rect_);
+    meshFrameBegin(v, out);
     if (!minimized) {
       for (const In& ev : queue_) process(ev, v, img, out);
     }
     queue_.clear();
+    meshFrameEnd(v, out);
     if (dragging_) updateDrag(v, out);
     if (canvasDragging_ && !minimized) {
       // Delta desde o quadro anterior; o soltar fecha o arrasto depois de mandar o ultimo pedaco.
@@ -325,7 +337,8 @@ public:
       overlay.append(v.grid);
       overlay.append(v.above);
       buildCanvases(v, img, overlay);
-      if (v.showGizmos && !v.playing && v.sel.present) addGizmo(v, proj, overlay);
+      if (v.showGizmos && !v.playing && v.sel.present && !v.meshEdit) addGizmo(v, proj, overlay);
+      if (meshOn(v)) addMeshOverlay(v, img, overlay);
     }
     view::ShapeList chrome;
     if (!minimized) {
@@ -363,19 +376,21 @@ public:
 
   // Ponteiro sobre a imagem da cena no ultimo quadro.
   [[nodiscard]] bool hovered() const { return visible_ && imageArea(rect_).contains(mouse_.x, mouse_.y); }
-  [[nodiscard]] bool dragging() const { return dragging_; }
+  [[nodiscard]] bool dragging() const { return dragging_ || mg_ != MGest::None; }   // gesto de malha tambem segura a camera
 
 private:
   // Evento de mouse/teclado enfileirado (movimento, apertar, soltar, Esc) com posicao.
   struct In {
-    enum class Kind : std::uint8_t { Move, Down, Up, Escape };
+    enum class Kind : std::uint8_t { Move, Down, Up, Escape, Key };
     Kind kind = Kind::Move;
     int button = 0;
     float x = 0.f, y = 0.f;
+    SDL_Keycode key = 0;   // Key: tecla e modificadores do momento
+    SDL_Keymod mod = 0;
   };
 
   // Botoes da barra e da barra flutuante. O id diz o que o clique faz.
-  enum class Btn : std::uint8_t { PlayStop, Pause, Step, Grid, Gizmos, Culled, PostFx, GameMode, Colliders, Mode0, Mode1, Mode2, Magnet, Space, SnapContact, EditCanvas, AddPoint, RemovePoint, AddLine, DottedLine, RemoveLine };
+  enum class Btn : std::uint8_t { PlayStop, Pause, Step, Grid, Gizmos, Culled, PostFx, GameMode, Colliders, Mode0, Mode1, Mode2, Magnet, Space, SnapContact, EditCanvas, AddPoint, RemovePoint, AddLine, DottedLine, RemoveLine, MeshObj, MeshVert, MeshEdge, MeshFace };
   // Botao da barra: caixa, acao e se esta habilitado.
   struct Button {
     sui::Box box;
@@ -394,6 +409,7 @@ private:
     switch (ev.kind) {
       case In::Kind::Move:
         mouse_ = p;
+        if (mBodyDown_ && mg_ == MGest::None && mesh_editor_panel::isBoxDrag(p.x - mPress_.x, p.y - mPress_.y)) mg_ = MGest::Box;   // passou do limiar: vira caixa
         if (floatDragging_) {
           floatOffset_.x = floatDragOrigin_.x + p.x - floatDragStart_.x - (img.x + kFloatMargin);
           floatOffset_.y = floatDragOrigin_.y + p.y - floatDragStart_.y - (img.y + img.h - kFloatMargin - kFloatH);
@@ -402,15 +418,24 @@ private:
         break;
       case In::Kind::Escape:
         ctx_.Close();
+        if (meshOn(v)) {   // Esc cancela o gesto de malha; sem gesto, sai do modo (volta a Object)
+          if (mg_ != MGest::None) meshCancel(out);
+          else if (img.contains(mouse_.x, mouse_.y)) out.meshEditMode = -1;
+        }
+        break;
+      case In::Kind::Key:
+        if (meshOn(v) && img.contains(mouse_.x, mouse_.y)) meshKey(ev, v, out);
         break;
       case In::Kind::Down:
         if (ev.button == SDL_BUTTON_LEFT) onLeftDown(p, v, img, out);
         else if (ev.button == SDL_BUTTON_RIGHT) {
+          if (meshOn(v) && mg_ != MGest::None) meshCancel(out);   // botao direito cancela o gesto de malha
           rightDown_ = true;
           rightStart_ = p;
         }
         break;
       case In::Kind::Up:
+        if (ev.button == SDL_BUTTON_LEFT && meshOn(v)) meshLeftUp(p, v, img, out);
         if (ev.button == SDL_BUTTON_LEFT) {
           dragging_ = false;
           sliderDrag_ = false;
@@ -421,7 +446,7 @@ private:
         if (ev.button == SDL_BUTTON_RIGHT && rightDown_) {
           rightDown_ = false;
           const float dx = p.x - rightStart_.x, dy = p.y - rightStart_.y;
-          if (dx * dx + dy * dy < kClickSlop * kClickSlop && img.contains(p.x, p.y) && !v.freeFly) openMenu(p, v, out);
+          if (dx * dx + dy * dy < kClickSlop * kClickSlop && img.contains(p.x, p.y) && !v.freeFly && !v.meshEdit) openMenu(p, v, out);
         }
         break;
     }
@@ -492,6 +517,7 @@ private:
     if (img.contains(p.x, p.y)) {
       if (v.canvasEdit && startCanvas(p, v, img, out)) return;
       if (v.freeFly) return;
+      if (meshOn(v)) { meshLeftDown(p, v, out); return; }   // modo malha: o clique e dos elementos, nao do objeto
       if (startGizmo(p, v)) return;
       const Probe hit = v.probe ? v.probe(p) : Probe{};
       if (hit.found) out.select = hit.id;
@@ -636,6 +662,10 @@ private:
       case Btn::Magnet: out.snapOn = !v.snapOn; break;
       case Btn::Space: out.localSpace = !v.localSpace; break;
       case Btn::SnapContact: out.snapToContact = true; break;
+      case Btn::MeshObj: out.meshEditMode = -1; break;
+      case Btn::MeshVert: out.meshEditMode = 0; break;
+      case Btn::MeshEdge: out.meshEditMode = 1; break;
+      case Btn::MeshFace: out.meshEditMode = 2; break;
       case Btn::EditCanvas: out.canvasEdit = !v.canvasEdit; break;
       case Btn::AddPoint: out.divisionAdd = !v.divisionAdd; break;
       case Btn::AddLine: out.divisionLine = !v.divisionLine; out.lineFrom = -1; break;
@@ -737,6 +767,146 @@ private:
     add(hit.locked ? T("Unlock") : T("Lock"), "", false, true, CtxAct::ToggleLocked);
     ctxPos_ = p;
     ctx_.Open(items);
+  }
+
+  // ---------- Editar malha na cena ----------
+  // Os elementos ja chegam projetados na janela (Values::mesh); aqui so se acham gestos (clique, caixa, gizmo, extrude) e
+  // eles voltam em Requests::mesh, o mesmo formato do Mesh Editor isolado: o host aplica com as mesmas funcoes.
+  [[nodiscard]] static bool meshOn(const Values& v) { return v.meshEdit && v.mesh.hasMesh; }
+
+  // Inicio do quadro: guarda o gizmo de malha do quadro (para o clique achar a alca) e acompanha o operador modal do host.
+  void meshFrameBegin(const Values& v, Requests& out) {
+    mgz_ = {};
+    if (!meshOn(v)) {   // modo desligado no meio de um gesto: descarta sem gravar
+      if (mg_ == MGest::Gizmo) out.mesh.gizmoEnd = 4;
+      if (mg_ == MGest::Extrude) out.mesh.opEnd = 2;
+      mg_ = MGest::None;
+      mBodyDown_ = false;
+      return;
+    }
+    if (v.mesh.gizmoOk) {
+      mgz_.g = v.mesh.gizmo;
+      mgz_.proj = vm::Projection::make(v.mesh.cam, v.mesh.area);
+      mgz_.ok = mgz_.proj.point(mgz_.g.origin, mgz_.g.center);   // pivo atras da camera: sem gizmo
+      mgz_.mode = std::clamp(v.mesh.gizmoMode, 0, 2);
+      mgz_.local = v.mesh.gizmoLocal;
+      mgz_.eye = v.mesh.cam.eye;
+    }
+    if (mg_ == MGest::Extrude) {   // o host abre o operador no quadro do pedido; se nao abriu (sem faces), larga o gesto
+      if (mgArm_) mgArm_ = false;
+      else if (!v.mesh.modalActive) mg_ = MGest::None;
+    } else if (v.mesh.modalActive && mg_ == MGest::None) {   // E/I pelo teclado: o mouse passa a dirigir o operador
+      mg_ = MGest::Extrude;
+      mgLastX_ = mouse_.x;
+    }
+  }
+
+  // Fim da fila: monta o arrasto do gizmo (fase 1 no inicio, 2 depois; a projecao e o gizmo vao congelados) e o delta do modal.
+  void meshFrameEnd(const Values& v, Requests& out) {
+    if (!meshOn(v)) return;
+    mesh_editor_panel::Requests& m = out.mesh;
+    if (mg_ == MGest::Gizmo || m.gizmoEnd != 0) {
+      m.gizmoPhase = mgStart_ ? 1 : (m.gizmoEnd == 4 ? 0 : 2);
+      mgStart_ = false;
+      m.gizmoHandle = mgHandle_;
+      m.gizmoStartMouse = mgStartMouse_;
+      m.gizmoMouse = mouse_;
+      m.gizmo = mgzDrag_.g;
+      m.gizmoProj = mgzDrag_.proj;
+      m.gizmoEye = mgzDrag_.eye;
+      m.gizmoMode = mgzDrag_.mode;
+      m.gizmoLocal = mgzDrag_.local;
+      m.gizmoCtrl = (SDL_GetModState() & SDL_KMOD_CTRL) != 0;
+    }
+    if (mg_ == MGest::Extrude && v.mesh.modalActive) {
+      m.opDx += mouse_.x - mgLastX_;
+      mgLastX_ = mouse_.x;
+    }
+  }
+
+  void meshCancel(Requests& out) {
+    if (mg_ == MGest::Gizmo) out.mesh.gizmoEnd = 4;
+    else if (mg_ == MGest::Extrude) out.mesh.opEnd = 2;
+    mg_ = MGest::None;
+    mBodyDown_ = false;
+  }
+
+  // Botao esquerdo no modo malha: alca do gizmo (Shift = extrude das faces), senao clique/caixa de selecao.
+  void meshLeftDown(vm::Pixel p, const Values& v, Requests& out) {
+    if (mg_ == MGest::Extrude) { out.mesh.opEnd = 1; mg_ = MGest::None; return; }   // operador iniciado por tecla: clique confirma
+    mPress_ = p;
+    if (mgz_.ok) {
+      const vm::Handle hot = vm::hitTest(mgz_.proj, mgz_.g, static_cast<vm::Mode>(mgz_.mode), p);
+      if (hot != vm::Handle::None) {
+        if ((SDL_GetModState() & SDL_KMOD_SHIFT) != 0 && v.mesh.canExtrude) {   // Shift+arrastar a alca: extrude (operador modal do host)
+          mg_ = MGest::Extrude;
+          mgArm_ = true;
+          mgLastX_ = p.x;
+          out.mesh.action = mesh_editor_panel::kActExtrude;
+          return;
+        }
+        mg_ = MGest::Gizmo;
+        mgzDrag_ = mgz_;
+        mgHandle_ = static_cast<int>(hot);
+        mgStartMouse_ = p;
+        mgStart_ = true;
+        return;
+      }
+    }
+    mBodyDown_ = true;
+  }
+
+  void meshLeftUp(vm::Pixel p, const Values& v, const sui::Box& img, Requests& out) {
+    mouse_ = p;
+    const SDL_Keymod mods = SDL_GetModState();
+    if (mg_ == MGest::Gizmo) {
+      out.mesh.gizmoEnd = 3;   // soltou: o host grava UM passo
+    } else if (mg_ == MGest::Extrude) {
+      if (!mgArm_) out.mesh.opEnd = 1;   // Shift+arrastar solto: confirma (se ja soltou antes do host abrir, o clique confirma depois)
+      else return;
+    } else if (mg_ == MGest::Box) {
+      mesh_edit::BoxRect r = mesh_edit::makeBox(mPress_.x, mPress_.y, p.x, p.y);
+      r.x0 = std::max(r.x0, img.x); r.y0 = std::max(r.y0, img.y);
+      r.x1 = std::min(r.x1, img.x + img.w); r.y1 = std::min(r.y1, img.y + img.h);
+      out.mesh.box = true;
+      out.mesh.boxOp = mesh_editor_panel::boxOpFor((mods & SDL_KMOD_CTRL) != 0, (mods & SDL_KMOD_SHIFT) != 0);
+      out.mesh.boxIds = mesh_edit::boxSelectIds(v.mesh.px, v.mesh.pxB, v.mesh.ids, r);
+    } else if (mBodyDown_) {
+      const int i = mesh_editor_panel::nearestIndex(v.mesh, p);
+      out.mesh.select = true;
+      out.mesh.selectAdd = (mods & (SDL_KMOD_CTRL | SDL_KMOD_SHIFT)) != 0;
+      out.mesh.selectIndex = i >= 0 && static_cast<std::size_t>(i) < v.mesh.ids.size() ? static_cast<int>(v.mesh.ids[static_cast<std::size_t>(i)]) : -1;
+    }
+    mg_ = MGest::None;
+    mBodyDown_ = false;
+  }
+
+  // Teclas com o mouse sobre a cena: operador modal (digitos, Enter) ou 1/2/3 e a tabela de atalhos do Mesh Editor.
+  void meshKey(const In& ev, const Values& v, Requests& out) {
+    if (mg_ == MGest::Extrude) {
+      if (ev.key == SDLK_RETURN || ev.key == SDLK_KP_ENTER) out.mesh.opEnd = 1;
+      else if (ev.key == SDLK_BACKSPACE) out.mesh.opKeys += '\b';
+      else if (ev.key >= SDLK_0 && ev.key <= SDLK_9) out.mesh.opKeys += static_cast<char>('0' + (ev.key - SDLK_0));
+      else if (ev.key >= SDLK_KP_0 && ev.key <= SDLK_KP_9) out.mesh.opKeys += static_cast<char>('0' + (ev.key - SDLK_KP_0));
+      else if (ev.key == SDLK_PERIOD || ev.key == SDLK_KP_PERIOD) out.mesh.opKeys += '.';
+      else if (ev.key == SDLK_MINUS || ev.key == SDLK_KP_MINUS) out.mesh.opKeys += '-';
+      return;
+    }
+    if (mg_ != MGest::None || v.mesh.modalActive) return;
+    if (ev.key == SDLK_1) out.mesh.setMode = 0;
+    else if (ev.key == SDLK_2) out.mesh.setMode = 1;
+    else if (ev.key == SDLK_3) out.mesh.setMode = 2;
+    else out.mesh.action = mesh_editor_panel::MeshEditorPanel::actionForKey(ev.key, ev.mod);
+  }
+
+  // Elementos, gizmo e caixa sobre a imagem, desenhados pelas mesmas funcoes do Mesh Editor isolado, mais uma dica.
+  void addMeshOverlay(const Values& v, const sui::Box& img, view::ShapeList& out) const {
+    using P = mesh_editor_panel::MeshEditorPanel;
+    P::addElements(v.mesh, out);
+    if (v.mesh.gizmoOk) P::addGizmoShape(v.mesh, mg_ == MGest::Gizmo ? mgHandle_ : -1, mg_ == MGest::None && hovered() && !floatRect_.contains(mouse_.x, mouse_.y), mouse_, out);
+    if (mg_ == MGest::Box) P::addBoxShape(mesh_edit::makeBox(mPress_.x, mPress_.y, mouse_.x, mouse_.y), out);
+    out.text({img.x + 10.f, img.y + 8.f}, T("Edit Mesh: 1/2/3 element | G/R/S gizmo | Shift+drag handle: extrude | E/I modal | Esc: exit"), kFont, kTextDim);
+    if (!v.mesh.note.empty()) out.text({img.x + 10.f, img.y + 26.f}, v.mesh.note, kFont, kTextDim);
   }
 
   // ---------- Geometria ----------
@@ -902,6 +1072,13 @@ private:
     addButton(out, x, y, kBtnH, T("Gizmos"), Btn::Gizmos, v.showGizmos, true, 9.f);
     addButton(out, x, y, kBtnH, T("Culled"), Btn::Culled, v.showCulled, true, 9.f);
     addButton(out, x, y, kBtnH, T("Post-fx"), Btn::PostFx, v.showPostFx, true, 9.f);
+    if (v.canEditMesh) {   // elemento da malha: Object = modo normal; Vertex/Edge/Face editam a malha na posicao real da cena
+      x += 8.f;
+      addButton(out, x, y, kBtnH, T("Object"), Btn::MeshObj, !v.meshEdit, true, 9.f);
+      addButton(out, x, y, kBtnH, T("Vertex (1)"), Btn::MeshVert, v.meshEdit && v.mesh.mode == 0, !v.playing, 9.f);
+      addButton(out, x, y, kBtnH, T("Edge (2)"), Btn::MeshEdge, v.meshEdit && v.mesh.mode == 1, !v.playing, 9.f);
+      addButton(out, x, y, kBtnH, T("Face (3)"), Btn::MeshFace, v.meshEdit && v.mesh.mode == 2, !v.playing, 9.f);
+    }
     // Q-198: a dica longa saiu da barra. Navegando livre ela e estado (as teclas mudam), entao fica a linha curta;
     // no resto vira o balao de um "?" pequeno no canto direito (overflow_tips: o host mostra no hover).
     const float right = rect_.x + rect_.w - kPad;
@@ -1059,6 +1236,25 @@ private:
   vm::Pixel floatDragOrigin_{};
   bool rightDown_ = false;
   vm::Pixel rightStart_{};
+
+  // Modo malha: gesto do botao esquerdo (nada, gizmo, caixa ou operador modal) e o gizmo do quadro / congelado no inicio do arrasto.
+  enum class MGest : std::uint8_t { None, Gizmo, Box, Extrude };
+  struct MeshGizmoCache {
+    bool ok = false;
+    vm::Gizmo g{};
+    vm::Projection proj{};
+    int mode = 0;
+    bool local = false;
+    tool::Vec3 eye{};
+  };
+  MGest mg_ = MGest::None;
+  MeshGizmoCache mgz_{}, mgzDrag_{};
+  int mgHandle_ = -1;
+  vm::Pixel mgStartMouse_{}, mPress_{};
+  float mgLastX_ = 0.f;
+  bool mgStart_ = false;       // proximo quadro leva a fase 1 (inicio do arrasto)
+  bool mgArm_ = false;         // extrude pedido neste quadro: o host abre o operador antes de o painel cobrar modalActive
+  bool mBodyDown_ = false;     // apertou fora do gizmo: clique ou caixa
 
   Wd::MenuControl ctx_;
   std::vector<CtxSlot> ctxActs_;

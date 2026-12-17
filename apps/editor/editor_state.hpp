@@ -10,6 +10,8 @@
 #include <chrono>
 #include "inspector_cache.hpp"
 #include "components.hpp"
+#include "rig_play.hpp"    // Rig no Play (Onda 7b): skinning na CPU da malha do objeto
+#include "anim_play.hpp"    // Animator Graph no Play (Onda 6b): pose do tool::anim::Runtime -> Transform
 #include "defaults_2d.hpp"
 #include "dev_flags.hpp"
 #include "drs.hpp"          // resolucao dinamica (Q-013)
@@ -235,7 +237,7 @@ struct Editor {
   bool showHierarchy = true, showInspector = true, showConsole = true, showProfiler = true, showScene = true, showGame = true;
   bool showEditMesh = true, showPaintMesh = false;   // janelas de recursos futuros (so aviso de "em desenvolvimento")
   bool showAssets = true, showScenes = true, showCoding = true, showNarrative = true, showSettings = true, showInputMap = false;
-  bool showShaderGraph = false, showFluid = false, showSssCurve = false;   // janelas novas: fechadas ao abrir o editor
+  bool showShaderGraph = false, showFluid = false, showSssCurve = false, showAnimGraph = false;   // janelas novas: fechadas ao abrir o editor
   // Mesh Editor (plano 43, escopo 3): a flag showEditMesh abre a janela; a camera orbital e o modo sao do editor.
   float meshYaw = 0.6f, meshPitch = 0.35f, meshDist = 3.f;
   std::uint64_t meshFramedKey = 0;      // entidade (indice+geracao+1) cuja camera ja foi enquadrada na malha
@@ -299,6 +301,7 @@ struct Editor {
   } meshOp;
   // P3a: gizmo do Mesh Editor. Modo (0 mover, 1 girar, 2 escalar) e sessao de arrasto com a malha de previa em memoria.
   int meshGizmoMode = 0;
+  bool meshSceneEdit = false;   // "Editar malha na cena": edita a malha selecionada na Scene, na posicao real (sem isolar)
   mesh_edit::GizmoDrag meshDrag;
   tool::Entity meshDragEntity{};                       // objeto que esta sendo arrastado
   const MeshRenderer* meshPreviewFor = nullptr; // MeshRenderer que enxerga a previa (so comparado, nunca lido)
@@ -429,6 +432,7 @@ struct Editor {
   float yaw = 0.6f, pitch = 0.35f, dist = 9.f;
   tool::Vec3 target{0, 0.5f, 0};
   bool showGridScene = true, showGridGame = false, showGizmos = true;
+  bool showSelectionOutline = true;   // contorno laranja do objeto selecionado na cena (pode desligar no Settings)
   bool showPostInScene = true; // aplicar o pos-processamento GLOBAL tambem na janela Scene
   bool sceneGameMode = false;  // Scene: usar culling/layers/post-fx da camera principal do jogo (sem grade/gizmos)
   tool::render::FrameRenderStats renderFrameStats;
@@ -1653,7 +1657,7 @@ struct Editor {
     copy(Name{}); copy(Transform{}); copy(MeshRenderer{}); copy(PartOverrides{}); copy(MeshImportFix{}); copy(MeshSlotsComp{});
     copy(LightComp{}); copy(GlobalLight{}); copy(CameraComp{}); copy(RenderLayerComp{});
     copy(PhysicsComp{}); copy(SolidBodyComp{}); copy(RigidBody2DComp{}); copy(ToolsComp{}); copy(ScriptComp{});
-    copy(AudioSource{}); copy(Inactive{}); copy(Locked{}); copy(ScriptVars{});
+    copy(AnimatorComp{}); copy(RigComp{}); copy(AudioSource{}); copy(Inactive{}); copy(Locked{}); copy(ScriptVars{});
     copy(VoxelChunk{}); copy(CanvasComp{}); copy(ParticleFxComp{});
     if (auto* a = w.get<AudioSource>(dst)) a->voice = {};   // zera voz ativa de runtime
     return dst;
@@ -2069,6 +2073,7 @@ struct Editor {
   const tool::Mesh* meshOf(const MeshRenderer& mr, tool::Vec3* tint = nullptr) {
     if (meshPreviewOn && &mr == meshPreviewFor) return &meshDrag.preview;   // P3a: durante o arrasto do gizmo, mostra a previa
     if (polyLiveOn && &mr == polyLiveFor) return &polyLive;                 // Q-223: malha do anel de undo (ainda nao gravada)
+    if (!rigInsts_.empty()) if (const tool::Mesh* sk = skinnedMeshOf(mr)) return sk;   // Rig no Play (7b): malha deformada
     if (mr.shape == 3) return mr.node >= 0 ? lib.nodeMesh(mr.modelPath(), mr.node) : lib.mesh(mr.modelPath(), tint);
     switch (mr.shape) {
       case 1: return &sphere;
@@ -3906,6 +3911,8 @@ public:
     scene.world().each<ToolsComp>([&](tool::Entity, ToolsComp&) { logic = true; });
     scene.world().each<RigidBody2DComp>([&](tool::Entity, RigidBody2DComp&) { logic = true; });   // o corpo 2D move o Transform: Stop restaura
     scene.world().each<SpawnerComp>([&](tool::Entity, SpawnerComp&) { logic = true; });
+    if (hasRigs()) logic = true;   // parametros de osso editados durante o Play nao podem ficar na cena
+    if (hasAnimators()) logic = true;   // o Animator escreve no Transform: o Stop precisa restaurar
     if (hasSpriteAnims()) logic = true;   // a animacao troca o recorte do sprite: o Stop precisa restaurar a cena   // o Stop precisa desfazer as esferas criadas
     if (logic) { /* snapshot abaixo cobre o bake */ }
     motionTeleport();   // o Play pode reposicionar tudo no primeiro quadro
@@ -3918,6 +3925,8 @@ public:
     playSec = 0.0;
     wbAi.snapshot(scene.world());   // tick 0 dos agentes (R74); sem agentes nao faz nada
     startSpriteAnims();
+    startAnimators();
+    startRigs();
     playing = true; paused = false; stepOnce = false; sunRuntime = 0.f; objectInbox.clear(); narrPending.clear();
     updateListener();
     scene.world().each<AudioSource>([&](tool::Entity e, AudioSource& a) { if (a.playOnStart) playSource(e); });
@@ -3929,6 +3938,8 @@ public:
     clearGrassTest();
     narrRun.reset();
     stopScripts();
+    animInsts_.clear();
+    stopRigs();
     playing = false; paused = false; stepOnce = false; sunRuntime = 0.f;
     scene.world().each<AudioSource>([&](tool::Entity, AudioSource& a) { mixer.stop(a.voice); a.voice = {}; });
     if (play.hasSnapshot) { restoreState(UndoState{play.snapshot, play.snapshotSel}); statusLine = "Play stopped: scene restored"; }
@@ -3941,6 +3952,95 @@ public:
     mixer.stop(previewVoice);
     if (tool::SoundPtr s = lib.sound(rel)) { tool::PlayParams p; mixer.setBusVolume(tool::BusId::Master, 1.f); previewVoice = mixer.play(s, p); }
   }
+  // --- Animator Graph (Onda 6b): .toolanim por caminho (cache compartilhado) e instancias do Play ---
+  // Invalida o cache de um caminho (ou tudo, com ""): chamar depois de salvar o .toolanim.
+  std::string animEditRequest;   // .toolanim que o Inspector pediu para abrir no editor de nos (o main consome)
+  void dropAnimGraph(const std::string& rel = {}) { if (rel.empty()) animGraphs_.clear(); else animGraphs_.erase(rel); }
+  // nullptr se o arquivo nao existe ou nao e um .toolanim valido (falha tambem fica no cache: nao relê todo quadro).
+  std::shared_ptr<const tool::anim::Graph> animGraph(const std::string& rel) {
+    if (rel.empty()) return nullptr;
+    auto it = animGraphs_.find(rel);
+    if (it == animGraphs_.end()) {
+      std::shared_ptr<const tool::anim::Graph> g;
+      std::string text;
+      if (readTextFile(project.resolve(rel), text)) if (auto parsed = tool::anim::fromText(text)) g = std::make_shared<const tool::anim::Graph>(std::move(*parsed));
+      it = animGraphs_.emplace(rel, std::move(g)).first;
+    }
+    return it->second;
+  }
+  // Play: uma instancia por entidade com Animator ativo e grafo valido.
+  void startAnimators() {
+    animGraphs_.clear(); animInsts_.clear();   // le o arquivo de novo: o usuario pode ter editado antes do Play
+    scene.world().eachRead<AnimatorComp>([&](tool::Entity e, const AnimatorComp& a) {
+      if (!a.enabled || scene.world().has<Inactive>(e)) return;
+      if (auto g = animGraph(a.graph)) animInsts_.push_back(animplay::makeInst(e, a, std::move(g)));
+    });
+  }
+  bool hasAnimators() { bool any = false; scene.world().eachRead<AnimatorComp>([&](tool::Entity, const AnimatorComp&) { any = true; }); return any; }
+  void tickAnimators(float dt) {
+    tool::World& w = scene.world();
+    const auto& cw = std::as_const(w);
+    for (auto& in : animInsts_) {
+      if (!w.alive(in.e) || w.has<Inactive>(in.e)) continue;
+      const Transform* cur = cw.get<Transform>(in.e);
+      Transform next;
+      if (cur && animplay::tick(in, *cur, next, dt)) if (Transform* t = w.get<Transform>(in.e)) *t = next;
+    }
+  }
+  std::unordered_map<std::string, std::shared_ptr<const tool::anim::Graph>> animGraphs_;
+
+  // --- Rig (Onda 7b): .toolrig por caminho (cache compartilhado) e skinning na CPU no Play ---
+  // nullptr se o arquivo nao existe ou nao e um .toolrig valido (falha tambem fica no cache).
+  std::shared_ptr<const tool::anim::Rig> rigFile(const std::string& rel) {
+    if (rel.empty()) return nullptr;
+    auto it = rigFiles_.find(rel);
+    if (it == rigFiles_.end()) {
+      std::shared_ptr<const tool::anim::Rig> r;
+      std::string text;
+      if (readTextFile(project.resolve(rel), text)) if (auto parsed = tool::anim::rigFromText(text)) r = std::make_shared<const tool::anim::Rig>(std::move(*parsed));
+      it = rigFiles_.emplace(rel, std::move(r)).first;
+    }
+    return it->second;
+  }
+  bool hasRigs() { bool any = false; scene.world().eachRead<RigComp>([&](tool::Entity, const RigComp&) { any = true; }); return any; }
+  // Play: uma instancia por objeto com Rig ativo, malha e rig compativeis. A malha original e copiada antes de o meshOf ser desviado.
+  void startRigs() {
+    rigFiles_.clear(); rigInsts_.clear();
+    std::vector<tool::Entity> todo;
+    scene.world().eachRead<RigComp>([&](tool::Entity e, const RigComp& r) { if (r.enabled && !scene.world().has<Inactive>(e)) todo.push_back(e); });
+    for (tool::Entity e : todo) {
+      MeshRenderer* mr = scene.world().get<MeshRenderer>(e);   // nao-const: sobe a epoca e o em_sync reavalia (objeto vai para o caminho de CPU)
+      const tool::Mesh* base = mr ? meshOf(*mr) : nullptr;
+      const RigComp* rc = std::as_const(scene.world()).get<RigComp>(e);
+      auto in = base && rc ? rigplay::makeInst(e, rigFile(rc->rig), *base) : nullptr;
+      if (!in) { if (rc && rc->rig[0]) statusLine = std::string("Rig skipped (missing file or vertex count differs from mesh): ") + rc->rig; continue; }
+      in->mr = mr;
+      rigInsts_.push_back(std::move(in));
+    }
+    tickRigs();
+  }
+  void stopRigs() {
+    for (auto& in : rigInsts_) if (scene.world().alive(in->e)) scene.world().get<MeshRenderer>(in->e);   // epoca: volta ao caminho normal
+    rigInsts_.clear();
+  }
+  void tickRigs() {
+    tool::World& w = scene.world();
+    for (auto& in : rigInsts_) {
+      if (!w.alive(in->e) || w.has<Inactive>(in->e)) continue;
+      in->mr = std::as_const(w).get<MeshRenderer>(in->e);
+      rigplay::tick(*in, std::as_const(w).get<AnimatorComp>(in->e));
+    }
+  }
+  // Malha deformada do MeshRenderer (nullptr: nao tem rig ativo). Linear: poucos objetos com rig por cena.
+  const tool::Mesh* skinnedMeshOf(const MeshRenderer& mr) const {
+    for (const auto& in : rigInsts_) if (in->mr == &mr) return &in->out;
+    return nullptr;
+  }
+  bool isSkinned(tool::Entity e) const { for (const auto& in : rigInsts_) if (in->e == e) return true; return false; }
+  std::unordered_map<std::string, std::shared_ptr<const tool::anim::Rig>> rigFiles_;
+  std::vector<std::unique_ptr<rigplay::Inst>> rigInsts_;
+  std::vector<animplay::Inst> animInsts_;
+
   // --- Animacao de sprites (Q-213) ---
   // Asset do sprite (<imagem>.sprite.json) lido do projeto uma vez por Play; nullptr se nao existe ou nao le.
   std::unordered_map<std::string, std::shared_ptr<sprite_anim::Asset>> spriteAssets_;
@@ -4030,6 +4130,8 @@ public:
     tickSpawners(static_cast<float>(dt));
     tickMovers(static_cast<float>(dt));
     tickSpriteAnims(static_cast<float>(dt));
+    tickAnimators(static_cast<float>(dt));
+    tickRigs();
     { tool::CpuPassScope cs(gpuDev.get(), "tick:physics"); stepPlay(static_cast<float>(dt)); }
     updateListener();
   }

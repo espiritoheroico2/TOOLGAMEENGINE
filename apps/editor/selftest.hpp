@@ -875,6 +875,82 @@ inline int runSelfTest(const std::string& samplesDir, const std::string& filter 
     const RigidBody2DComp* c2 = ed.scene.world().alive(cp) ? ed.scene.world().get<RigidBody2DComp>(cp) : nullptr;
     check(c2 && c2->mass == 2.f && c2->halfExtents[1] == 2.f && c2->shape == 1 && c2->radius == 0.75f, "2D rigidbody: duplicate keeps the component values");
   }
+  { // Animator (Onda 6b): .toolanim -> parametros no componente -> JSON da cena -> Play move o Transform -> Stop restaura.
+    namespace A = tool::anim;
+    auto& w = ed.scene.world();
+    A::Graph g; g.params.push_back({"go", A::ParamType::Float, 0.f});
+    A::Clip c; c.name = "mv"; A::Track tr; tr.prop = g.propIndex("pos.x"); tr.keys = {{0.f, 0.f, A::Interp::Linear}, {1.f, 10.f, A::Interp::Linear}};
+    c.tracks.push_back(tr); c.updateLength(); g.clips.push_back(c); g.states.push_back({"S", 0, -1, 1.f});
+    const std::string rel = "Assets/anim_selftest.toolanim";
+    ed.project.ensure(); writeTextFile(ed.project.resolve(rel), A::toText(g));
+    const tool::Entity an = ed.makeMesh("AnimSelf", 0, 0.f, 0.f, 0.f);
+    { AnimatorComp ac; ser::copyStr(ac.graph, sizeof ac.graph, rel); w.add<AnimatorComp>(an, ac); }
+    const auto gp = ed.animGraph(rel);
+    AnimatorComp* ap = w.get<AnimatorComp>(an);
+    check(gp && animplay::syncParams(*ap, *gp) && ap->params.size() == 1 && std::string(ap->params[0].name) == "go", "animator: parameters of the .toolanim appear in the component");
+    check(!animplay::syncParams(*ap, *gp), "animator: syncing again changes nothing");
+    ap->params[0].value = 0.5f;
+    const UndoState st = ed.captureState(); ed.restoreState(st);   // JSON da cena: salva e recarrega o componente
+    tool::Entity an2{};
+    ed.scene.world().each<Name>([&](tool::Entity e, Name& n) { if (std::string(n.text) == "AnimSelf") an2 = e; });
+    const AnimatorComp* a2 = ed.scene.world().alive(an2) ? ed.scene.world().get<AnimatorComp>(an2) : nullptr;
+    check(a2 && rel == a2->graph && a2->params.size() == 1 && a2->params[0].value == 0.5f, "animator: component survives the scene JSON round trip");
+    ed.injectInput = true; ed.startPlay();
+    for (int i = 0; i < 30; ++i) ed.tick(1.0 / 60.0);
+    const float x = ed.scene.world().get<Transform>(an2)->pos[0];
+    check(std::fabs(x - 5.f) < 0.3f, "animator: Play moves pos.x along the clip (0.5 s of a 0..10 in 1 s track)");
+    ed.stopPlay(); ed.injectInput = false;
+    tool::Entity an3{};
+    ed.scene.world().each<Name>([&](tool::Entity e, Name& n) { if (std::string(n.text) == "AnimSelf") an3 = e; });
+    check(ed.scene.world().alive(an3) && std::fabs(ed.scene.world().get<Transform>(an3)->pos[0]) < 1e-4f, "animator: Stop restores the original position");
+    // pose -> Transform: NaN = nao animado (mantem), nomes desconhecidos ficam de fora
+    std::vector<signed char> map{animplay::slotOf("rot.y"), animplay::slotOf("scale.z"), animplay::slotOf("hp")};
+    Transform t; t.rot[1] = 1.f; t.scale[2] = 1.f;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    check(animplay::applyPose(map, {90.f, nan, 7.f}, t) && t.rot[1] == 90.f && t.scale[2] == 1.f && animplay::slotOf("hp") == -1, "animator: pose writes only animated Transform fields");
+    check(!animplay::applyPose(map, {90.f, nan, 7.f}, t), "animator: unchanged pose reports no change");
+  }
+  { // Rig (Onda 7b): .toolrig -> RigComp -> JSON da cena -> Play deforma a malha na CPU -> Stop devolve a original.
+    namespace A = tool::anim;
+    auto& w = ed.scene.world();
+    A::Rig rg;   // 2 ossos: base em y=-0.5 e topo (filho) em y=0; a metade de cima do cubo segue o topo
+    rg.skeleton.bones = {{"base", -1, {}}, {"top", 0, {}}};
+    rg.skeleton.bones[0].bind.pos[1] = -0.5f; rg.skeleton.bones[1].bind.pos[1] = 0.5f;
+    rg.skeleton.bake();
+    for (const auto& p : ed.cube.pos) { A::VertexSkin v; v.bone[0] = p.y > 0 ? 1 : 0; v.w[0] = 1; rg.skin.push_back(v); }
+    const std::string rel = "Assets/rig_selftest.toolrig";
+    ed.project.ensure(); writeTextFile(ed.project.resolve(rel), A::toText(rg));
+    const tool::Entity re = ed.makeMesh("RigSelf", 0, 0.f, 0.f, 0.f);
+    { RigComp rc; ser::copyStr(rc.rig, sizeof rc.rig, rel); w.add<RigComp>(re, rc);
+      AnimatorComp ac; AnimParam p; ser::copyStr(p.name, sizeof p.name, "bone:1.rz"); ac.params.push_back(p); w.add<AnimatorComp>(re, ac); }
+    check(ed.rigFile(rel) && !ed.rigFile("Assets/nao_existe.toolrig"), "rig: valid .toolrig loads and a missing one is rejected");
+    int b = 0, ax = 0;
+    check(rigplay::parseBoneParam("bone:12.ry", b, ax) && b == 12 && ax == 1 && !rigplay::parseBoneParam("bone:1.rw", b, ax) && !rigplay::parseBoneParam("bone:1.rxx", b, ax) && !rigplay::parseBoneParam("speed", b, ax), "rig: bone:<i>.r? parameter names parse strictly");
+    const UndoState st = ed.captureState(); ed.restoreState(st);   // JSON da cena: salva e recarrega o componente
+    tool::Entity r2{};
+    ed.scene.world().each<Name>([&](tool::Entity e, Name& n) { if (std::string(n.text) == "RigSelf") r2 = e; });
+    const RigComp* rc2 = ed.scene.world().alive(r2) ? ed.scene.world().get<RigComp>(r2) : nullptr;
+    check(rc2 && rel == rc2->rig && rc2->enabled, "rig: component survives the scene JSON round trip");
+    const tool::Entity dup = ed.duplicate(r2);
+    check(ed.scene.world().alive(dup) && ed.scene.world().has<RigComp>(dup), "rig: duplicate keeps the component");
+    ed.scene.world().destroy(dup);   // so o original segue (o nome repetido confundiria a busca depois do Stop)
+    ed.injectInput = true; ed.startPlay();
+    ed.scene.world().get<AnimatorComp>(r2)->params[0].value = 90.f;   // depois do snapshot: o Stop tem que desfazer
+    for (int i = 0; i < 3; ++i) ed.tick(1.0 / 60.0);
+    const MeshRenderer* rmr = ed.scene.world().get<MeshRenderer>(r2);
+    const tool::Mesh* sk = rmr ? ed.meshOf(*rmr) : nullptr;
+    float topMoved = 0.f, botMoved = 0.f;
+    if (sk && sk->pos.size() == ed.cube.pos.size()) for (size_t i = 0; i < sk->pos.size(); ++i) {
+      const float d = std::fabs(sk->pos[i].x - ed.cube.pos[i].x) + std::fabs(sk->pos[i].y - ed.cube.pos[i].y);
+      (ed.cube.pos[i].y > 0 ? topMoved : botMoved) = std::max(ed.cube.pos[i].y > 0 ? topMoved : botMoved, d);
+    }
+    check(sk && sk != &ed.cube && topMoved > 0.1f && botMoved < 1e-4f, "rig: Play deforms only the vertices bound to the rotated bone");
+    ed.stopPlay(); ed.injectInput = false;
+    tool::Entity r3{};
+    ed.scene.world().each<Name>([&](tool::Entity e, Name& n) { if (std::string(n.text) == "RigSelf") r3 = e; });
+    const MeshRenderer* mr3 = ed.scene.world().alive(r3) ? ed.scene.world().get<MeshRenderer>(r3) : nullptr;
+    check(mr3 && ed.meshOf(*mr3) == &ed.cube && ed.scene.world().get<AnimatorComp>(r3)->params[0].value == 0.f, "rig: Stop restores the original mesh and parameters");
+  }
   { // Slider da Hierarchy: escala do texto da lista limitada a [0.8, 2.0]; o slider mapeia posicao 0..1 para essa faixa.
     namespace hts = editor::hierarchy_text_scale;
     check(hts::clampScale(5.f) == 2.f && hts::clampScale(0.1f) == 0.8f && hts::clampScale(1.f) == 1.f, "hierarchy slider: text scale is limited to 0.8..2.0");

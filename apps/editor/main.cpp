@@ -66,6 +66,7 @@ editor::modal::ConfirmModal* gModal = nullptr;   // popup modal reutilizavel (co
 #include "canvas_division.hpp"
 #include "canvas_regions.hpp"
 #include "game_view_panel.hpp"
+#include "animator_graph_panel.hpp"
 #include "mesh_editor_panel.hpp"
 #include "mesh_edit.hpp"
 #include "mesh_visibility.hpp"
@@ -695,11 +696,13 @@ static int runEditorMain(int argc, char** argv) {
   std::unique_ptr<editor::ShaderGraphPanel> shaderGraphPanel;
   std::unique_ptr<editor::FluidPanel> fluidPanel;
   std::unique_ptr<editor::SssCurvePanel> sssPanel;
+  std::unique_ptr<editor::AnimatorGraphPanel> animGraphPanel;   // editor de nos do .toolanim (aberto pelo Inspector)
   tool::Entity sssLocalTarget{};
   if (uiReady) {
     shaderGraphPanel = std::make_unique<editor::ShaderGraphPanel>(uiText, uiRenderer, ed.shaderGraph);
     fluidPanel = std::make_unique<editor::FluidPanel>(uiText, uiRenderer, ed.fluidSim);
     sssPanel = std::make_unique<editor::SssCurvePanel>(uiText, uiRenderer, ed.sssCurve);
+    animGraphPanel = std::make_unique<editor::AnimatorGraphPanel>(uiText, uiRenderer);
   }
   std::unique_ptr<editor::infoui::Panel> editorInfoPanel;   // Editor info em SpriteUI (rascunho em editor_info_model.hpp)
   if (uiReady) editorInfoPanel = std::make_unique<editor::infoui::Panel>(uiText, uiRenderer);
@@ -739,6 +742,7 @@ static int runEditorMain(int argc, char** argv) {
     addDockWindow(*dockOwner, Kind::ShaderGraph, [] { return std::string(T("Shader Graph")); }, [&ed]() -> bool& { return ed.showShaderGraph; }, [&] { return shaderGraphPanel ? &shaderGraphPanel->chrome() : nullptr; });
     addDockWindow(*dockOwner, Kind::Fluid, [] { return std::string(T("Fluid Mechanics")); }, [&ed]() -> bool& { return ed.showFluid; }, [&] { return fluidPanel ? &fluidPanel->chrome() : nullptr; });
     addDockWindow(*dockOwner, Kind::SssCurve, [] { return std::string(T("Subsurface Prismatic")); }, [&ed]() -> bool& { return ed.showSssCurve; }, [&] { return sssPanel ? &sssPanel->chrome() : nullptr; });
+    addDockWindow(*dockOwner, Kind::AnimGraph, [] { return std::string(T("Animator Graph")); }, [&ed]() -> bool& { return ed.showAnimGraph; }, [&] { return animGraphPanel ? &animGraphPanel->chrome() : nullptr; });
     addDockWindow(*dockOwner, Kind::InputMap, [] { return std::string(T("Input Map")); }, [&ed]() -> bool& { return ed.showInputMap; }, [&] { return inputPanel ? &inputPanel->chrome() : nullptr; });
     addDockWindow(*dockOwner, Kind::Export, [] { return std::string(T("Export game")); }, [&ed]() -> bool& { return ed.showExport; }, [&] { return exportPanel ? &exportPanel->chrome() : nullptr; });
     addDockWindow(*dockOwner, Kind::Help, [] { return std::string(T("Help")); }, []() -> bool& { return editor::helpState().open; }, [&] { return helpPanel ? &helpPanel->chrome() : nullptr; });
@@ -900,6 +904,10 @@ static int runEditorMain(int argc, char** argv) {
     if (sssPanel && ed.showSssCurve && sssPanel->chrome().visible() && !sssPanel->chrome().minimized()) {
       const auto r = sssPanel->chrome().frameRect();
       addDock({r.position.x, r.position.y, r.size.x, r.size.y}, DK::SssCurve, pr::kSssCurveHandle);
+    }
+    if (animGraphPanel && ed.showAnimGraph && animGraphPanel->chrome().visible() && !animGraphPanel->chrome().minimized()) {
+      const auto r = animGraphPanel->chrome().frameRect();
+      addDock({r.position.x, r.position.y, r.size.x, r.size.y}, DK::AnimGraph, pr::kAnimGraphHandle);
     }
     // Inspector, Console e Profiler tambem entram no roteador (antes recebiam tudo sem perguntar).
     // Mesh Editor e Sprite Editor (Q-216): tambem entram no roteador, como os outros paineis.
@@ -1145,6 +1153,9 @@ static int runEditorMain(int argc, char** argv) {
         }
         if (gate(pr::kSssCurveHandle, [&](const SDL_Event& ev) { return !shortcutKey && sssPanel->handleEvent(ev); }, [&] { sssPanel->releaseKeyboard(); })) { newPanelHandled = true; ed.requestFrame(); }
       }
+      if (!dockHandled && !newPanelHandled && animGraphPanel && dockShown(editor::dock_host::Kind::AnimGraph, ed.showAnimGraph)) {
+        if (gate(pr::kAnimGraphHandle, [&](const SDL_Event& ev) { return !shortcutKey && animGraphPanel->handleEvent(ev); }, [&] { animGraphPanel->releaseKeyboard(); })) newPanelHandled = true;
+      }
       if (newPanelHandled) ed.requestFrame();
       const bool inspHandled = !dockHandled && !hierHandled && !newPanelHandled && inspPanel && dockShown(editor::dock_host::Kind::Inspector, ed.showInspector) && gateSimple(editor::panel_router::kInspectorHandle, [&](const SDL_Event& ev) { return inspPanel->handleEvent(ev); });
       if (inspHandled) gInspDirty = true;   // clique/tecla/roda no Inspector: valor pode ter mudado por ponteiro (sem epoca)
@@ -1277,6 +1288,9 @@ static int runEditorMain(int argc, char** argv) {
         gInspectorFrame = gInspectorBody.h > 0.f;
         if (inspPanel && gInspectorFrame) {
           auto hooks = inspectorHooks(ed);
+          hooks.editAnimGraph = [&] {
+            if (const auto* an = ed.scene.world().get<ed_::AnimatorComp>(ed.selected)) { ed.animEditRequest = an->graph; ed.requestFrame(); }
+          };
           hooks.editLocalSss = [&] {
             if (!sssPanel || !ed.scene.world().alive(ed.selected)) return;
             auto* sl = ed.scene.world().get<ed_::SssLocalComp>(ed.selected);
@@ -1611,6 +1625,31 @@ static int runEditorMain(int argc, char** argv) {
         if (narrativePanel->chrome().consumeHelp()) editor::openHelp("narrative");
       } else if (narrativePanel->chrome().visible()) {
         narrativePanel->chrome().hide();
+      }
+    }
+    if (animGraphPanel && onPass(editor::dock_host::Kind::AnimGraph)) {   // suspenso quando oculto/aba inativa
+      tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:AnimGraph");
+      if (!ed.animEditRequest.empty()) {   // pedido do Inspector: le o .toolanim (ausente = grafo novo) e abre a janela
+        std::string text;
+        const bool exists = editor::readTextFile(ed.project.resolve(ed.animEditRequest), text);
+        animGraphPanel->open(ed.animEditRequest, text, exists);
+        ed.animEditRequest.clear();
+        ed.showAnimGraph = true;
+      }
+      std::string saveRel, saveText;
+      if (animGraphPanel->consumeSave(saveRel, saveText)) {
+        const bool ok = editor::writeTextFile(ed.project.resolve(saveRel), saveText);
+        if (ok) ed.dropAnimGraph(saveRel);   // o cache e o Play recarregam o arquivo novo
+        animGraphPanel->setStatus(ok ? std::string(T("Saved ")) + saveRel : std::string(T("Could not write ")) + saveRel);
+      }
+      const bool shown = dockShown(editor::dock_host::Kind::AnimGraph, ed.showAnimGraph);
+      if (shown) {
+        int nw = 0, nh = 0;
+        SDL_GetWindowSize(window, &nw, &nh);
+        if (!animGraphPanel->draw(renderer, static_cast<float>(nw), static_cast<float>(nh), true)) tool::logError(std::string("Animator Graph render failed: ") + SDL_GetError());
+        if (animGraphPanel->chrome().consumeClose()) ed.showAnimGraph = false;
+      } else if (animGraphPanel->chrome().visible()) {
+        animGraphPanel->chrome().hide();
       }
     }
     if (shaderGraphPanel && onPass(editor::dock_host::Kind::ShaderGraph)) {   // suspenso quando oculto/aba inativa

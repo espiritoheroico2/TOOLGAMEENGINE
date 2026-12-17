@@ -329,6 +329,8 @@ class View {
         if (v == kNone || visible_[v] >= state_.items.size()) return {};
         const auto& it = state_.items[visible_[v]];
         if (!dragref::materialNameOf(it.rel).empty()) return {"asset-material", it.rel};
+        if (it.rel.size() > 9 && it.rel.compare(it.rel.size() - 9, 9, ".toolanim") == 0) return {"asset-anim", it.rel};
+        if (it.rel.size() > 8 && it.rel.compare(it.rel.size() - 8, 8, ".toolrig") == 0) return {"asset-rig", it.rel};
         if (it.kind == AssetKind::Image) return {"asset-image", it.rel};
         if (it.kind == AssetKind::Model) return {"asset-mesh", it.rel};
         return {};

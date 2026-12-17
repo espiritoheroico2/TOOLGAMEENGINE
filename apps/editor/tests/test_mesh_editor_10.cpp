@@ -48,6 +48,22 @@ int main() {
     Check(hidden[0] == 0, "unhideAll reexibe elementos");
   }
 
+  // 1b) Coincidentes: o cubo de 24 verts tem 3 vertices por canto; a mascara deve expandir para todos (anti-descolamento).
+  {
+    std::vector<std::uint8_t> mask(m.pos.size(), 0);
+    mask[0] = 1;
+    const tool::Vec3 p0 = m.pos[0];
+    me::expandMaskToCoincident(m, mask);
+    int same = 0, diff = 0;
+    for (std::size_t i = 0; i < m.pos.size(); ++i) {
+      const bool coincident = std::fabs(m.pos[i].x - p0.x) < 1e-5f && std::fabs(m.pos[i].y - p0.y) < 1e-5f && std::fabs(m.pos[i].z - p0.z) < 1e-5f;
+      if (coincident) { ++same; Check(mask[i] == 1, "expandMaskToCoincident marca cada coincidente do canto"); }
+      else if (mask[i]) ++diff;
+    }
+    Check(same >= 2, "expandMaskToCoincident encontra >=2 coincidentes no canto do cubo");
+    Check(diff == 0, "expandMaskToCoincident nao seleciona vertices de outra posicao");
+  }
+
   // 2) Transformacao (translate + snap + rotate + scale) com Undo/Redo.
   {
     const float y0 = m.pos[0].y;

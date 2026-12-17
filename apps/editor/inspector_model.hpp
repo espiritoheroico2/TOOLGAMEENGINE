@@ -39,9 +39,11 @@ enum class Section : std::uint8_t {
     MeshSubSurface, // MeshRenderer subgrupo: superficie, PBR, shader e normal/UV
     MeshSubLighting,// MeshRenderer subgrupo: emissao, neblina, sombras e SSP
     MeshSubPivot,   // MeshRenderer subgrupo: pivo e eixos
-    LightWindow     // janela de luz: feixe do sol que sai de um vao
+    LightWindow,    // janela de luz: feixe do sol que sai de um vao
+    Animator,       // Animator Graph (.toolanim) + valores iniciais dos parametros
+    Rig             // Rig (.toolrig): esqueleto + skin da malha, deformada na CPU no Play
 };
-inline constexpr std::size_t kSectionCount = 31;
+inline constexpr std::size_t kSectionCount = 33;
 
 // Recursos que o menu Add / Remove Resource adiciona e tira do objeto. As ferramentas tem uma entrada por tipo, na
 // mesma ordem de ToolKind (Jump, Move, Follow Target, Spin, On Collision).
@@ -53,7 +55,9 @@ enum class Resource : std::uint8_t {
     LightProbe,     // sonda de iluminacao / mapa de reflexo
     SpriteRenderer, // sprite 2D (imagem e cor)
     RigidBody2D,    // corpo rigido 2D
-    LightWindow     // janela de luz (fim da lista: os valores antigos nao mudam)
+    LightWindow,    // janela de luz (fim da lista: os valores antigos nao mudam)
+    Animator,       // Animator Graph
+    Rig             // Rig (.toolrig)
 };
 
 // Estado de aberto e fechado de cada secao.

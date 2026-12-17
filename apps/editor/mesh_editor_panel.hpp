@@ -296,6 +296,67 @@ public:
     return {};
   }
 
+  // Acao da tabela de atalhos para a tecla (-1 = nenhuma). Compartilhada com a Scene em modo "editar malha".
+  static int actionForKey(SDL_Keycode key, SDL_Keymod mod) {
+    const auto& reg = toolRegistry();
+    return tool_shell::matchToolShortcut(reg.data(), reg.size(), sdlKeyName(key), (mod & SDL_KMOD_CTRL) != 0,
+                                         (mod & SDL_KMOD_SHIFT) != 0, (mod & SDL_KMOD_ALT) != 0);
+  }
+
+  // Pontos/arestas do modo atual e contorno da selecao. Estatico: a Scene desenha igual sobre a cena real.
+  static void addElements(const Values& v, view::ShapeList& out) {
+    const bool lines = v.mode == 1 && v.pxB.size() == v.px.size();
+    for (std::size_t i = 0; i < v.px.size(); ++i) {
+      const bool on = i < v.sel.size() && v.sel[i] != 0;
+      if (lines) out.line(v.px[i], v.pxB[i], on ? 2.5f : (v.wireframe ? 1.4f : 1.f), on ? kSelEdge : kEdge);
+      else out.circleFilled(v.px[i], on ? 4.f : 2.5f, on ? (v.mode == 2 ? kSelFace : kSelVert) : kDot);
+    }
+    const std::size_t nc = std::min(v.contourA.size(), v.contourB.size());
+    for (std::size_t i = 0; i < nc; ++i) out.line(v.contourA[i], v.contourB[i], 2.5f, kSelFace);
+  }
+
+  // Retangulo da caixa de selecao em andamento: preenchimento translucido e borda.
+  static void addBoxShape(const mesh_edit::BoxRect& r, view::ShapeList& out) {
+    out.rectFilled({r.x0, r.y0}, {r.x1, r.y1}, view::Rgba(90, 150, 255, 40), 0.f);
+    const view::Color edge = view::Rgba(120, 175, 255, 230);
+    out.line({r.x0, r.y0}, {r.x1, r.y0}, 1.f, edge);   // topo
+    out.line({r.x1, r.y0}, {r.x1, r.y1}, 1.f, edge);   // direita
+    out.line({r.x1, r.y1}, {r.x0, r.y1}, 1.f, edge);   // base
+    out.line({r.x0, r.y1}, {r.x0, r.y0}, 1.f, edge);   // esquerda
+  }
+
+  // Gizmo no pivo da selecao: tracos do modelo da Scene (vm::strokes), pontas de seta/quadrado e o centro.
+  // `dragged` = alca em arrasto (-1 nenhuma); sem arrasto, `hover` liga o realce da alca sob `mouse`.
+  static void addGizmoShape(const Values& v, int dragged, bool hover, vm::Pixel mouse, view::ShapeList& out) {
+    const vm::Projection proj = vm::Projection::make(v.cam, v.area);
+    vm::Gizmo g = v.gizmo;
+    if (!proj.point(g.origin, g.center)) return;   // pivo atras da camera
+    const vm::Mode mode = static_cast<vm::Mode>(std::clamp(v.gizmoMode, 0, 2));
+    vm::Handle shown = vm::Handle::None;           // alca destacada: a arrastada ou a que esta sob o mouse
+    if (dragged >= 0) shown = static_cast<vm::Handle>(dragged);
+    else if (hover) shown = vm::hitTest(proj, g, mode, mouse);
+    for (const vm::Stroke& s : vm::strokes(proj, g, mode, shown)) out.line(s.a, s.b, s.highlighted ? 3.5f : 2.5f, handleColor(s.handle, s.highlighted));
+    if (mode != vm::Mode::Rotate) {
+      for (int i = 0; i < 3; ++i) {
+        vm::Pixel tip{};
+        if (!proj.point(g.origin + g.axes[static_cast<std::size_t>(i)] * g.len, tip)) continue;
+        const vm::Handle h = static_cast<vm::Handle>(i);
+        const view::Color col = handleColor(h, shown == h);
+        if (mode == vm::Mode::Move) {   // mover: seta em V na ponta
+          const float dx = tip.x - g.center.x, dy = tip.y - g.center.y, l = std::max(1.f, std::hypot(dx, dy));
+          const float ux = dx / l, uy = dy / l;
+          const vm::Pixel back{tip.x - ux * 10.f, tip.y - uy * 10.f};
+          out.line(tip, {back.x - uy * 5.f, back.y + ux * 5.f}, 2.5f, col);
+          out.line(tip, {back.x + uy * 5.f, back.y - ux * 5.f}, 2.5f, col);
+        } else {                         // escalar: quadrado na ponta
+          out.rectFilled({tip.x - 5.f, tip.y - 5.f}, {tip.x + 5.f, tip.y + 5.f}, col, 0.f);
+        }
+      }
+    }
+    const view::Color c = mode == vm::Mode::Scale && shown == vm::Handle::Center ? view::Rgba(255, 235, 120, 255) : view::Rgba(255, 255, 255, 220);
+    out.rectFilled({g.center.x - 3.f, g.center.y - 3.f}, {g.center.x + 3.f, g.center.y + 3.f}, c, 0.f);   // centro (escala uniforme)
+  }
+
   // Operador modal (Q-223): enquanto ativo, nada chega aos outros gestos. Mouse = valor, clique/Enter = ok, Esc/direito = cancela.
   bool handleModalEvent(const SDL_Event& e) {
     switch (e.type) {
@@ -336,12 +397,7 @@ public:
           if (e.key.key == SDLK_1) { pendingMode_ = 0; return true; }
           if (e.key.key == SDLK_2) { pendingMode_ = 1; return true; }
           if (e.key.key == SDLK_3) { pendingMode_ = 2; return true; }
-          const std::string kn = sdlKeyName(e.key.key);
-          const bool ctrl = (e.key.mod & SDL_KMOD_CTRL) != 0;
-          const bool shift = (e.key.mod & SDL_KMOD_SHIFT) != 0;
-          const bool alt = (e.key.mod & SDL_KMOD_ALT) != 0;
-          const auto& reg = toolRegistry();
-          const int hit = tool_shell::matchToolShortcut(reg.data(), reg.size(), kn, ctrl, shift, alt);
+          const int hit = actionForKey(e.key.key, e.key.mod);
           if (hit >= 0) { pendingAction_ = hit; return true; }
         }
         break;
@@ -948,28 +1004,9 @@ private:
 
   void buildOverlay(const Values& v, view::ShapeList& out) const {
     if (!v.hasMesh) return;
-    const bool lines = v.mode == 1 && v.pxB.size() == v.px.size();
-    for (std::size_t i = 0; i < v.px.size(); ++i) {
-      const bool on = i < v.sel.size() && v.sel[i] != 0;
-      if (lines) out.line(v.px[i], v.pxB[i], on ? 2.5f : (v.wireframe ? 1.4f : 1.f), on ? kSelEdge : kEdge);
-      else out.circleFilled(v.px[i], on ? 4.f : 2.5f, on ? (v.mode == 2 ? kSelFace : kSelVert) : kDot);
-    }
-    // Contorno visivel ao redor da area selecionada (arestas de borda das faces selecionadas).
-    const std::size_t nc = std::min(v.contourA.size(), v.contourB.size());
-    for (std::size_t i = 0; i < nc; ++i) out.line(v.contourA[i], v.contourB[i], 2.5f, kSelFace);
-    if (v.gizmoOk) addGizmo(v, out);
-    if (gest_ == Gest::Box) addBox(out);
-  }
-
-  // Retangulo da caixa de selecao em andamento: preenchimento translucido e borda.
-  void addBox(view::ShapeList& out) const {
-    const mesh_edit::BoxRect r = mesh_edit::makeBox(pressAt_.x, pressAt_.y, mouse_.x, mouse_.y);
-    out.rectFilled({r.x0, r.y0}, {r.x1, r.y1}, view::Rgba(90, 150, 255, 40), 0.f);
-    const view::Color edge = view::Rgba(120, 175, 255, 230);
-    out.line({r.x0, r.y0}, {r.x1, r.y0}, 1.f, edge);   // topo
-    out.line({r.x1, r.y0}, {r.x1, r.y1}, 1.f, edge);   // direita
-    out.line({r.x1, r.y1}, {r.x0, r.y1}, 1.f, edge);   // base
-    out.line({r.x0, r.y1}, {r.x0, r.y0}, 1.f, edge);   // esquerda
+    addElements(v, out);
+    if (v.gizmoOk) addGizmoShape(v, gest_ == Gest::Gizmo ? gizmoHandle_ : -1, gest_ == Gest::None && body_.contains(mouse_.x, mouse_.y), mouse_, out);
+    if (gest_ == Gest::Box) addBoxShape(mesh_edit::makeBox(pressAt_.x, pressAt_.y, mouse_.x, mouse_.y), out);
   }
 
   // Cor da alca: realce amarelo se destacada, senao vermelho/verde/azul por eixo (como na janela Scene).
@@ -981,37 +1018,6 @@ private:
       case vm::Handle::Z: return view::Rgba(80, 120, 245, 255);
       default: return view::Rgba(230, 230, 230, 255);
     }
-  }
-
-  // Gizmo no pivo da selecao: tracos do modelo da Scene (vm::strokes), pontas de seta/quadrado e o centro.
-  void addGizmo(const Values& v, view::ShapeList& out) const {
-    const vm::Projection proj = vm::Projection::make(v.cam, v.area);
-    vm::Gizmo g = v.gizmo;
-    if (!proj.point(g.origin, g.center)) return;   // pivo atras da camera
-    const vm::Mode mode = static_cast<vm::Mode>(std::clamp(v.gizmoMode, 0, 2));
-    vm::Handle shown = vm::Handle::None;           // alca destacada: a arrastada ou a que esta sob o mouse
-    if (gest_ == Gest::Gizmo) shown = static_cast<vm::Handle>(gizmoHandle_);
-    else if (gest_ == Gest::None && body_.contains(mouse_.x, mouse_.y)) shown = vm::hitTest(proj, g, mode, mouse_);
-    for (const vm::Stroke& s : vm::strokes(proj, g, mode, shown)) out.line(s.a, s.b, s.highlighted ? 3.5f : 2.5f, handleColor(s.handle, s.highlighted));
-    if (mode != vm::Mode::Rotate) {
-      for (int i = 0; i < 3; ++i) {
-        vm::Pixel tip{};
-        if (!proj.point(g.origin + g.axes[static_cast<std::size_t>(i)] * g.len, tip)) continue;
-        const vm::Handle h = static_cast<vm::Handle>(i);
-        const view::Color col = handleColor(h, shown == h);
-        if (mode == vm::Mode::Move) {   // mover: seta em V na ponta
-          const float dx = tip.x - g.center.x, dy = tip.y - g.center.y, l = std::max(1.f, std::hypot(dx, dy));
-          const float ux = dx / l, uy = dy / l;
-          const vm::Pixel back{tip.x - ux * 10.f, tip.y - uy * 10.f};
-          out.line(tip, {back.x - uy * 5.f, back.y + ux * 5.f}, 2.5f, col);
-          out.line(tip, {back.x + uy * 5.f, back.y - ux * 5.f}, 2.5f, col);
-        } else {                         // escalar: quadrado na ponta
-          out.rectFilled({tip.x - 5.f, tip.y - 5.f}, {tip.x + 5.f, tip.y + 5.f}, col, 0.f);
-        }
-      }
-    }
-    const view::Color c = mode == vm::Mode::Scale && shown == vm::Handle::Center ? view::Rgba(255, 235, 120, 255) : view::Rgba(255, 255, 255, 220);
-    out.rectFilled({g.center.x - 3.f, g.center.y - 3.f}, {g.center.x + 3.f, g.center.y + 3.f}, c, 0.f);   // centro (escala uniforme)
   }
 
   // Cancela caixa ou arrasto do gizmo (Esc ou botao direito): o host descarta a previa sem gravar.

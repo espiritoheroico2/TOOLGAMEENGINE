@@ -60,6 +60,14 @@ add_test(NAME ParticlesEcs.Core COMMAND tool_particles_ecs_tests)
 add_executable(tool_ai_tests main.cpp test_ai_core.cpp)
 target_link_libraries(tool_ai_tests PRIVATE tool::ai)
 add_test(NAME Ai.Core COMMAND tool_ai_tests)
+# Animacao (engine/anim, onda 6a): clipes, FSM, blend trees e round-trip do .toolanim; headless.
+add_executable(tool_anim_tests main.cpp test_anim.cpp)
+target_link_libraries(tool_anim_tests PRIVATE tool::anim)
+add_test(NAME Anim.Core COMMAND tool_anim_tests)
+# Rigging (engine/anim/rig.hpp, onda 7a): FK, matrix palette, skinning CPU e round-trip do .toolrig; headless.
+add_executable(tool_rig_tests main.cpp test_rig.cpp)
+target_link_libraries(tool_rig_tests PRIVATE tool::anim)
+add_test(NAME Rig.Core COMMAND tool_rig_tests)
 # Backend GPU: compara com a CPU. So existe com Diligent ligado (precisa de adaptador Vulkan com compute).
 if(TOOL_WITH_DILIGENT)
   add_executable(tool_particles_gpu_tests main.cpp test_particles_gpu.cpp)

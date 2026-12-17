@@ -1,0 +1,1 @@
+{"version":1,"entry":0,"params":[{"name":"bone:1.rz","type":"float","default":0}],"clips":[{"name":"idle","length":1,"loop":true,"tracks":[]}],"trees":[],"states":[{"name":"Idle","clip":0,"tree":-1,"speed":1}],"transitions":[]}

@@ -238,6 +238,37 @@ inline std::vector<std::uint8_t> selectedVertexMask(const tool::Mesh& m, int mod
   return mask;
 }
 
+// Expande a mascara para incluir todos os vertices coincidentes (mesma posicao, dentro de eps).
+// Primitivos de face plana (cubo = 24 verts, cilindro, etc.) duplicam cada canto por face para ter normais rigidas;
+// sem isto, mover/girar/escalar um vertice selecionado deixava os coincidentes das faces vizinhas para tras e a face
+// "descolava" (buraco). Agrupa por posicao ordenada (O(n log n)); roda UMA vez por operacao (inicio do arrasto/move),
+// nunca por quadro. shortcut: agrupa por posicao exata/eps; nao solda topologia (normais e UVs seguem por face).
+inline void expandMaskToCoincident(const tool::Mesh& m, std::vector<std::uint8_t>& mask, float eps = 1e-5f) {
+  const std::size_t n = m.pos.size();
+  if (mask.size() != n || n == 0) return;
+  std::vector<std::uint32_t> order(n);
+  for (std::uint32_t i = 0; i < n; ++i) order[i] = i;
+  std::sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) {
+    const tool::Vec3& pa = m.pos[a]; const tool::Vec3& pb = m.pos[b];
+    if (pa.x != pb.x) return pa.x < pb.x;
+    if (pa.y != pb.y) return pa.y < pb.y;
+    return pa.z < pb.z;
+  });
+  std::size_t i = 0;
+  while (i < n) {
+    const tool::Vec3& p = m.pos[order[i]];
+    std::size_t j = i + 1;
+    while (j < n) {   // corre o grupo de posicoes iguais a `p` (dentro de eps)
+      const tool::Vec3& q = m.pos[order[j]];
+      if (std::fabs(q.x - p.x) <= eps && std::fabs(q.y - p.y) <= eps && std::fabs(q.z - p.z) <= eps) ++j; else break;
+    }
+    bool anySel = false;
+    for (std::size_t k = i; k < j; ++k) if (mask[order[k]]) { anySel = true; break; }
+    if (anySel) for (std::size_t k = i; k < j; ++k) mask[order[k]] = 1;   // 1 coincidente selecionado seleciona todos
+    i = j;
+  }
+}
+
 // --- 1.2 Transformacao (#9, #10, #11, #12, #16) ---
 
 enum class PivotMode : std::uint8_t { Median = 0, Cursor3D = 1, IndividualOrigins = 2 };
