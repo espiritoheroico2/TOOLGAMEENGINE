@@ -177,7 +177,8 @@ struct FrameProfiler {
     const float ms = std::chrono::duration<float, std::milli>(now - frameStart).count();
     frameStart = now;
     ++frameIndex;
-    if (spikeThresholdMs > 0.f && ms - waitMs >= spikeThresholdMs) logSpike(ms);   // a espera ociosa ou do limite de FPS nao e lentidao
+    // frameIndex 1 = da criacao do editor ate o 1o quadro (abertura do projeto), nao um quadro: fora do spikes.log.
+    if (frameIndex > 1 && spikeThresholdMs > 0.f && ms - waitMs >= spikeThresholdMs) logSpike(ms);   // a espera ociosa ou do limite de FPS nao e lentidao
     if (spikeDetail) (void)spikeDetail(true);
     const float curFrameMs = std::max(0.f, ms - idleWaitMs);
     liveFrameMs_[static_cast<size_t>(liveHead_)] = curFrameMs;

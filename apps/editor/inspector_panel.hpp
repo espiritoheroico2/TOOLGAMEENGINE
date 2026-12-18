@@ -528,6 +528,10 @@ class InspectorPanel {
                 return pointer(Elm::PointerPhase::Move, e.motion.x, e.motion.y, e.motion.windowID);
             case SDL_EVENT_TEXT_INPUT:
                 if (popup_.editingHex()) return popup_.text(e.text.text, SDL_GetWindowFromID(e.text.windowID));
+                if (Elm::Dropdown* dd = openDropdown()) {   // combo aberto: digitar filtra a lista (busca)
+                    if (e.text.text) dd->TypeSearch(e.text.text);
+                    return true;
+                }
                 if (field_kind_ == FieldKind::None) return false;
                 if (e.text.text) {
                     field_.Edit().InsertText(e.text.text);
@@ -536,6 +540,10 @@ class InspectorPanel {
                 return true;
             case SDL_EVENT_KEY_DOWN:
                 if (popup_.editingHex()) return popup_.keyDown(e.key.key, static_cast<SDL_Keymod>(e.key.mod), SDL_GetWindowFromID(e.key.windowID));
+                if (Elm::Dropdown* dd = openDropdown()) {   // combo aberto: Backspace apaga a busca, Escape fecha
+                    if (e.key.key == SDLK_BACKSPACE) { dd->BackspaceSearch(); return true; }
+                    if (e.key.key == SDLK_ESCAPE) { (void)dd->CloseOutside(); return true; }
+                }
                 if (field_kind_ == FieldKind::None) return false;
                 keyInField(e.key.key, static_cast<SDL_Keymod>(e.key.mod), e.key.windowID);
                 return true;
@@ -859,7 +867,11 @@ class InspectorPanel {
         c.options = std::move(options);
         c.index = index;
         c.setIndex = std::move(set);
-        if (index < c.options.size()) {   // texto do valor escolhido: entra no canvas do quadro (antes do desenho)
+        // Com a lista aberta e busca digitada, o botao mostra a busca ("> texto"); senao, o valor escolhido.
+        auto it = drops_.find(c.key);
+        if (it != drops_.end() && it->second.control.open && !it->second.searchQuery.empty()) {
+            canvas_.addText(ctrlX_ + 8.f, y_ + 5.f, "> " + it->second.searchQuery, Metrics::kFont, theme_.text, ctrlW_ - 24.f);
+        } else if (index < c.options.size()) {   // texto do valor escolhido: entra no canvas do quadro (antes do desenho)
             canvas_.addText(ctrlX_ + 8.f, y_ + 5.f, c.options[index], Metrics::kFont, theme_.text, ctrlW_ - 24.f);
         }
         nextRow();
@@ -2802,11 +2814,12 @@ class InspectorPanel {
         return rect(r.position.x + origin_.x, r.position.y + origin_.y, r.size.x, r.size.y);
     }
 
-    // Texto de cada opcao de uma lista aberta (por cima dos controles).
+    // Texto de cada opcao de uma lista aberta (por cima dos controles). So as opcoes visiveis (filtro da busca).
     void dropdownRowTexts(const Elm::Dropdown& dd) {
-        for (std::size_t i = 0; i < dd.control.options.size(); ++i) {
+        const std::size_t n = dd.VisibleCount();
+        for (std::size_t i = 0; i < n; ++i) {
             const SU::Rect r = Elm::DropdownRowRect(dd, i);
-            overlay_.addText(r.position.x + 8.f, r.position.y + 6.f, dd.control.options[i], Metrics::kFont, theme_.text, r.size.x - 16.f);
+            overlay_.addText(r.position.x + 8.f, r.position.y + 6.f, dd.control.options[dd.VisibleToOriginal(i)], Metrics::kFont, theme_.text, r.size.x - 16.f);
         }
     }
 
@@ -2843,7 +2856,7 @@ class InspectorPanel {
     // Fecha o popup de cor e todas as listas abertas.
     void closePopups() {
         popup_.close();
-        for (auto& [k, dd] : drops_) (void)dd.control.Close();
+        for (auto& [k, dd] : drops_) { (void)dd.control.Close(); dd.searchQuery.clear(); }   // fechar limpa a busca
     }
 
     // Visual do popup de cor a partir das cores do painel.
@@ -2873,6 +2886,12 @@ class InspectorPanel {
         if (popup_.isOpen()) return true;
         for (const auto& [k, dd] : drops_) if (dd.control.open) return true;
         return false;
+    }
+
+    // Combo aberto agora, ou nullptr. Usado para rotear a busca digitada na lista aberta.
+    Elm::Dropdown* openDropdown() {
+        for (auto& [k, dd] : drops_) if (dd.control.open) return &dd;
+        return nullptr;
     }
 
     bool pointer(Elm::PointerPhase phase, float x, float y, SDL_WindowID windowId) {
@@ -3045,7 +3064,7 @@ class InspectorPanel {
         }
         if (ev.opened) {
             for (auto& [k, other] : drops_) {
-                if (&other != &dd) (void)other.control.Close();
+                if (&other != &dd) { (void)other.control.Close(); other.searchQuery.clear(); }   // fechar limpa a busca
             }
         }
         if (ev.valueChanged && c.setIndex) c.setIndex(dd.control.selectedIndex);

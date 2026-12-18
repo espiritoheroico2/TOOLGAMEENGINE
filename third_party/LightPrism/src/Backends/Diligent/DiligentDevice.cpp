@@ -1,6 +1,10 @@
 #include "LightPrism/Backends/DiligentDevice.hpp"
 
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -186,7 +190,7 @@ private:
 class DiligentDevice final : public IGraphicsDevice {
 public:
     DiligentDevice(DG::IRenderDevice* device, DG::IDeviceContext* context, const DiligentDeviceOptions& opt)
-        : m_device(device), m_context(context), m_commands(context, &m_caps) {
+        : m_device(device), m_context(context), m_cacheDir(opt.bytecodeCacheDir), m_commands(context, &m_caps) {
         const DG::RenderDeviceInfo& info = device->GetDeviceInfo();
         m_caps.computeShaders = info.Features.ComputeShaders != DG::DEVICE_FEATURE_STATE_DISABLED;
         m_caps.fp16Arithmetic = info.Features.ShaderFloat16 != DG::DEVICE_FEATURE_STATE_DISABLED;
@@ -288,8 +292,30 @@ public:
         sci.Desc.UseCombinedTextureSamplers = false;
 
         DG::RefCntAutoPtr<DG::IShader> shader;
-        m_device->CreateShader(sci, &shader);
-        if (!shader) return nullptr;
+        const std::string cached = useGlsl ? std::string() : CachePath(root, d.shaderFile, sci.EntryPoint);
+        if (!cached.empty()) {   // quente: cria do bytecode salvo, sem compilar o HLSL
+            std::ifstream f(cached, std::ios::binary);
+            std::vector<char> blob((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            if (!blob.empty()) {
+                DG::ShaderCreateInfo bci = sci;
+                bci.FilePath = nullptr;   // Diligent prefere fonte/arquivo ao bytecode: tem que ficar nulo
+                bci.pShaderSourceStreamFactory = nullptr;
+                bci.ByteCode = blob.data(); bci.ByteCodeSize = blob.size();
+                m_device->CreateShader(bci, &shader);
+            }
+        }
+        if (!shader) {
+            m_device->CreateShader(sci, &shader);
+            if (!shader) return nullptr;
+            const void* bc = nullptr; DG::Uint64 n = 0;
+            if (!cached.empty()) shader->GetBytecode(&bc, n);
+            if (bc && n) {   // grava atomico (.tmp + rename) para a proxima partida
+                const std::string tmp = cached + ".tmp";
+                { std::ofstream o(tmp, std::ios::binary | std::ios::trunc); o.write(static_cast<const char*>(bc), static_cast<std::streamsize>(n)); }
+                std::error_code ec; std::filesystem::rename(tmp, cached, ec);
+                if (ec) { std::filesystem::remove(cached, ec); std::filesystem::rename(tmp, cached, ec); }
+            }
+        }
 
         DG::ComputePipelineStateCreateInfo pci;
         pci.PSODesc.Name = d.debugName;
@@ -309,8 +335,47 @@ public:
     }
 
 private:
+    static uint64_t Fnv(uint64_t h, const void* p, size_t n) {
+        const auto* b = static_cast<const unsigned char*>(p);
+        for (size_t i = 0; i < n; ++i) h = (h ^ b[i]) * 1099511628211ull;
+        return h;
+    }
+    // Caminho do bytecode no cache; vazio se desligado. A chave cobre TODOS os .hlsl/.hlsli da raiz (includes inclusos):
+    // editar qualquer shader invalida tudo, sem precisar seguir #include.
+    std::string CachePath(const std::string& root, const char* file, const char* entry) {
+        if (m_cacheDir.empty()) return {};
+        if (m_rootKey == 0 || m_rootKeyDir != root) {
+            namespace fs = std::filesystem;
+            std::vector<fs::path> files;
+            std::error_code ec;
+            for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+                const auto ext = it->path().extension().string();
+                if (ext == ".hlsl" || ext == ".hlsli") files.push_back(it->path());
+            }
+            std::sort(files.begin(), files.end());
+            uint64_t h = 1469598103934665603ull;
+            for (const auto& f : files) {
+                std::ifstream in(f, std::ios::binary);
+                const std::string txt((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                const std::string rel = f.lexically_relative(root).generic_string();
+                h = Fnv(Fnv(h, rel.data(), rel.size()), txt.data(), txt.size());
+            }
+            m_rootKey = h; m_rootKeyDir = root;
+            fs::create_directories(m_cacheDir, ec);
+        }
+        const int type = static_cast<int>(m_device->GetDeviceInfo().Type);
+        uint64_t h = Fnv(m_rootKey, &type, sizeof type);
+        h = Fnv(h, file, std::strlen(file));
+        h = Fnv(h, entry, std::strlen(entry));
+        char name[32]; std::snprintf(name, sizeof name, "lp_%016llx.bin", static_cast<unsigned long long>(h));
+        return (std::filesystem::path(m_cacheDir) / name).string();
+    }
+
     DG::RefCntAutoPtr<DG::IRenderDevice> m_device;
     DG::RefCntAutoPtr<DG::IDeviceContext> m_context;
+    std::string m_cacheDir;
+    std::string m_rootKeyDir;
+    uint64_t m_rootKey = 0;
     DeviceCaps m_caps;
     DiligentContext m_commands; // referencia m_caps: declarado depois dele
 };

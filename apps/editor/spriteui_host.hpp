@@ -45,7 +45,7 @@ inline constexpr int kMaterialCell = 128;
 // Texturas de vista (imagem da Scene e do Jogo): slices a partir de kViewSliceBase, uma por slot. O painel liga o
 // SDL_Texture ao slot antes de desenhar; a Image da SpriteUI usa o slice do slot.
 inline constexpr std::uint32_t kViewSliceBase = 8u;
-inline constexpr std::uint32_t kViewSlots = 4u;
+inline constexpr std::uint32_t kViewSlots = 5u;   // 0 Scene, 1..2 Game, 3 Mesh Editor, 4 Sprite Editor (slot fora da faixa = imagem branca)
 
 // Contador de chamadas SDL_RenderGeometry feitas pela SpriteUI (todos os renderizadores). Medicao de draw calls:
 // tool_editor --frames N imprime a media por quadro no fim.

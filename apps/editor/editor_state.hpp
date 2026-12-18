@@ -635,6 +635,11 @@ struct Editor {
   std::array<std::uint64_t, 17> rt2GatherKey_{};
   std::uint64_t rt2Sig_ = 0, rt2SentSig_ = 0, rt2Epoch_ = 0;
   bool rt2Valid_ = false, rt2RecsValid_ = false, rt2EmDirty_ = true, rt2BudgetWarned_ = false;
+  // Build assincrono de BLAS grande (dois niveis): a thread principal nao trava no join do Prepare da malha enorme (ex.: Bistro).
+  // Malhas acima de rt2AsyncTris_ constroem o BVH fora da thread principal; ficam fora do RT por 1-3 quadros ate o Commit, como o caminho flat.
+  struct Rt2Pending { const tool::Mesh* mesh = nullptr; unsigned revision = 0; std::size_t pos = 0, idx = 0; std::uint64_t hash = 0; std::future<LightPrism::Rt::BlasArena::Built> fut; };
+  std::vector<Rt2Pending> rt2Pending_;
+  std::size_t rt2AsyncTris_ = 80000;   // acima disto a BLAS vai para segundo plano (testes baixam o valor para exercitar o caminho)
   std::uint32_t blasBuilds = 0, tlasBuilds = 0, tlasRefits = 0;   // contadores do caminho de dois niveis (diagnostico e testes)
   std::uint32_t tlasBuildSah = 0, tlasBuildStruct = 0;            // motivo do rebuild de TLAS: SAH degradado (dinamico) vs mudanca estrutural (auditoria P0)
   std::uint32_t rtStructCollects_ = 0;                            // coletas estruturais completas do TLAS (diagnostico do stutter "laranja+azul": quantas vezes o portao incremental caiu)
@@ -2623,7 +2628,7 @@ private:
     tool::u64 tris = 0; unsigned draws = 0, casters = 0;
     // Materiais do projeto: o cache le o disco uma vez e confere mudancas 1x por segundo (nunca por objeto/quadro).
     const std::string matRoot = project.root.string();
-    materials.poll(matRoot);
+    { tool::CpuPassScope c(gpuDev.get(), "prep:materials"); materials.poll(matRoot); }
     matRoot_ = matRoot;
     // Resolucao de assets por quadro SEM lookup de string por objeto (ver materialFor/MaterialMemo): vale so dentro desta
     // preparacao de vista (nenhum asset e recarregado no meio dela), entao nao ha resultado velho.
@@ -2951,6 +2956,25 @@ private:
       namespace LPR = LightPrism::Rt;
       constexpr std::size_t kMaxRt2Tris = 6000000u;     // teto de triangulos nas BLAS (vivas + mortas): ~64 B cada = ~380 MB
       constexpr std::size_t kLbvhAbove = 80000u;        // acima disso LBVH (mais rapido de construir), como na BVH achatada
+      // Pickup dos BLAS grandes construidos em segundo plano: Commit na thread principal (so aqui mexe no arena) e recoleta para a malha entrar no TLAS.
+      for (std::size_t k = 0; k < rt2Pending_.size();) {
+        Rt2Pending& p = rt2Pending_[k];
+        if (!p.fut.valid() || p.fut.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++k; continue; }
+        LPR::BlasArena::Built b = p.fut.get();
+        auto it = rt2BlasOf_.find(p.mesh);
+        if (it != rt2BlasOf_.end()) {
+          Rt2Blas& bl = it->second;
+          if (bl.id != LPR::BlasArena::kNone) { rt2Arena_.Remove(bl.id); bl.id = LPR::BlasArena::kNone; }
+          const std::size_t add = b.flat.verts.size() / 9;
+          if (rt2Arena_.TriCount() + add > kMaxRt2Tris) rt2Arena_.Compact();
+          if (rt2Arena_.TriCount() + add <= kMaxRt2Tris) {
+            bl.id = rt2Arena_.Commit(b);
+            if (bl.id != LPR::BlasArena::kNone) { ++blasBuilds; bl.built = true; bl.revision = p.revision; bl.pos = p.pos; bl.idx = p.idx; bl.hash = p.hash; }
+          }
+        }
+        rt2Valid_ = false;   // forca recoleta: a malha pronta entra no TLAS no proximo quadro
+        rt2Pending_.erase(rt2Pending_.begin() + static_cast<std::ptrdiff_t>(k));
+      }
       if (rt2Valid_ && sig == rt2Sig_) return;
       const auto tGather = std::chrono::steady_clock::now();
       // Mat4 (coluna-maior) -> 3 linhas (3x3 | translacao), o formato de TlInvertAffine/TlWorldBox.
@@ -3077,29 +3101,46 @@ private:
         rt2RecOf_[e.index] = static_cast<std::int32_t>(rt2Recs_.size());
         rt2Recs_.push_back({e.generation, static_cast<std::uint32_t>(recFirst), static_cast<std::uint32_t>(n)});
       });
-      // BLAS novas ou editadas: constroi em paralelo (uma malha por tarefa) e anexa em serie. So estas pagam o custo de BVH de triangulos.
-      std::vector<LPR::BlasArena::Built> built(todo.size());
-      tool::parallelFor(todo.size(), 1, [&](std::size_t b0, std::size_t b1) {
+      // Extrai os triangulos de uma malha para o formato do BVH (compartilhado pelo build sincrono e pelo assincrono).
+      auto extractTris = [](const tool::Mesh& m) {
         std::vector<LPR::Triangle> tris;
-        for (std::size_t k = b0; k < b1; ++k) {
-          const tool::Mesh& m = *todo[k];
-          tris.clear();
-          tris.reserve(m.idx.size() / 3);
-          for (std::size_t i = 0; i + 2 < m.idx.size(); i += 3) {
-            const tool::u32 i0 = m.idx[i], i1 = m.idx[i + 1], i2 = m.idx[i + 2];
-            if (i0 >= m.pos.size() || i1 >= m.pos.size() || i2 >= m.pos.size()) continue;
-            const tool::Vec3 a = m.pos[i0], bb = m.pos[i1], c = m.pos[i2];
-            tris.push_back({{a.x, a.y, a.z}, {bb.x, bb.y, bb.z}, {c.x, c.y, c.z}});
-          }
-          built[k] = LPR::BlasArena::Prepare(tris, tris.size() > kLbvhAbove ? LPR::BvhBuild::Lbvh : LPR::BvhBuild::BinnedSah);
+        tris.reserve(m.idx.size() / 3);
+        for (std::size_t i = 0; i + 2 < m.idx.size(); i += 3) {
+          const tool::u32 i0 = m.idx[i], i1 = m.idx[i + 1], i2 = m.idx[i + 2];
+          if (i0 >= m.pos.size() || i1 >= m.pos.size() || i2 >= m.pos.size()) continue;
+          const tool::Vec3 a = m.pos[i0], bb = m.pos[i1], c = m.pos[i2];
+          tris.push_back({{a.x, a.y, a.z}, {bb.x, bb.y, bb.z}, {c.x, c.y, c.z}});
         }
-      });
+        return tris;
+      };
       bool needFilter = false;
+      // BLAS novas ou editadas: a malha grande (> rt2AsyncTris_) constroi em segundo plano (nao trava o quadro no join); as pequenas constroem agora, em paralelo.
+      std::vector<std::size_t> todoSync; todoSync.reserve(todo.size());
       for (std::size_t k = 0; k < todo.size(); ++k) {
         const tool::Mesh& m = *todo[k];
+        if (std::any_of(rt2Pending_.begin(), rt2Pending_.end(), [&](const Rt2Pending& p) { return p.mesh == &m; })) { needFilter = true; continue; }   // ja em construcao: fica fora deste quadro
+        if (m.idx.size() / 3 > rt2AsyncTris_) {
+          Rt2Pending p; p.mesh = &m; p.revision = m.revision; p.pos = m.pos.size(); p.idx = m.idx.size(); p.hash = meshHash(m);
+          const auto mode = (m.idx.size() / 3) > kLbvhAbove ? LPR::BvhBuild::Lbvh : LPR::BvhBuild::BinnedSah;
+          p.fut = std::async(std::launch::async, [tris = extractTris(m), mode]() mutable { return LPR::BlasArena::Prepare(tris, mode); });
+          rt2Pending_.push_back(std::move(p));
+          needFilter = true;   // as instancias desta malha ficam fora ate o Commit no pickup
+          continue;
+        }
+        todoSync.push_back(k);
+      }
+      std::vector<LPR::BlasArena::Built> built(todoSync.size());
+      tool::parallelFor(todoSync.size(), 1, [&](std::size_t b0, std::size_t b1) {
+        for (std::size_t j = b0; j < b1; ++j) {
+          auto tris = extractTris(*todo[todoSync[j]]);
+          built[j] = LPR::BlasArena::Prepare(tris, tris.size() > kLbvhAbove ? LPR::BvhBuild::Lbvh : LPR::BvhBuild::BinnedSah);
+        }
+      });
+      for (std::size_t j = 0; j < todoSync.size(); ++j) {
+        const tool::Mesh& m = *todo[todoSync[j]];
         Rt2Blas& b = rt2BlasOf_[&m];
         if (b.id != LPR::BlasArena::kNone) { rt2Arena_.Remove(b.id); b.id = LPR::BlasArena::kNone; }
-        const std::size_t add = built[k].flat.verts.size() / 9;
+        const std::size_t add = built[j].flat.verts.size() / 9;
         if (rt2Arena_.TriCount() + add > kMaxRt2Tris) rt2Arena_.Compact();   // so as mortas saem; compactar sobe tudo, mas so quando o teto aperta
         if (rt2Arena_.TriCount() + add > kMaxRt2Tris) {
           b.built = false; needFilter = true;   // sem orcamento: as instancias dessa malha ficam fora ate sobrar espaco
@@ -3109,7 +3150,7 @@ private:
           }
           continue;
         }
-        b.id = rt2Arena_.Commit(built[k]);
+        b.id = rt2Arena_.Commit(built[j]);
         if (b.id != LPR::BlasArena::kNone) ++blasBuilds; else needFilter = true;
         b.built = true; b.revision = m.revision; b.pos = m.pos.size(); b.idx = m.idx.size(); b.hash = meshHash(m);
       }
@@ -3183,6 +3224,7 @@ private:
     // Transform/Parent editados, selecao) e, nos quadros estaveis, so envia o tempo uniforme. As entidades que entram ficam marcadas
     // em gpuDriven_ e os lacos por objeto abaixo (oclusao e lista de desenho) as pulam, ou sao pulados por inteiro quando todas entraram.
     // Espelho planar na cena: apenas o proprio objeto espelho fica em gpuCpuList_/emCpuList_ (drawMirror), mantendo --gpu-motion e EntityManager ativos!
+    tool::CpuPassScope motionCpu(gpuDev.get(), "prep:gpu motion");   // medidor do preparo (spikes.log)
     if (gpuMotion && apiActive != 0 && gpu.persistentSupported()) {
       const auto& cw = std::as_const(scene.world());
       const std::array<std::uint64_t, 9> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<PlanarMirrorComp>() * 0x9E3779B97F4A7C15ull), playing ? 0ull : cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<MoverComp>(),
@@ -3226,7 +3268,8 @@ private:
       gpu.setPersistentTime(static_cast<float>(gpuMotionTime_));
       gpuMotionLive_ = gpu.persistentReady() && !gpuMotionBuildFailed_;
     } else gpuMotionLive_ = false;
-    rebuildSssProfileTable();
+    motionCpu.stop();
+    { tool::CpuPassScope c(gpuDev.get(), "prep:sss table"); rebuildSssProfileTable(); }
     // Entity Manager (EM2): em Vulkan/D3D12 ele e o dono das instancias opacas. Sincroniza so o que mudou (por versao, O(1) com cena parada),
     // e o GpuRenderer faz scatter, culling por frustum + tamanho + LOD em compute e draw indireto. A vista Scene com isolamento ativo desenha a
     // cena filtrada pela CPU (o EM tem todos os objetos). OpenGL, modo CPU, --gpu-motion e TOOL_EM=0 ficam no caminho da lista da CPU.
@@ -3234,7 +3277,8 @@ private:
     emTeleport_ = motionTeleport_; motionTeleport_ = false;
     if (emTeleport_) gpu.resetMotionObjects();
     emLive_ = false;
-    updateRegionStreaming(cam.eye);
+    { tool::CpuPassScope c(gpuDev.get(), "prep:region streaming"); updateRegionStreaming(cam.eye); }
+    tool::CpuPassScope emCpu(gpuDev.get(), "prep:entity manager");
     if (apiActive != 0) {
       if (!gpuMotion && !emFailed_ && emWantedByUser() && gpu.entityManagerSupported() && !(renderIsolated_ && scene.world().alive(isolatedRoot))) {
         // Vetores de movimento: um "quadro" do EM por rodada de vistas (Scene = 0 antes de Game = 1; se so uma vista desenha, cada chamada
@@ -3269,6 +3313,7 @@ private:
         gpu.setEntityManager(emStore_.get());
       } else gpu.setEntityManager(nullptr);
     }
+    emCpu.stop();
     // Modo de oclusao do quadro (RenderSettings::occlusionMode): "gpu" = HiZ no compute de culling (precisa de GPU ativa com culling
     // GPU, camera em perspectiva); "cpu" = buffer por software (teste e medicao); "off". "gpu" sem suporte cai em "cpu".
     // A mesma interface para os dois: quem decide se o objeto aparece e o teste conservador de esfera/caixa contra os oclusores

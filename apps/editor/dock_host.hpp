@@ -226,6 +226,7 @@ class Host {
           cancelGestures(pointer_);
           return false;
         }
+        if (reorder_.IsValid()) reorderMove(pointer_);
         if (drag_.IsPressed()) drag_.Move(pointer_);
         if (resizing_) pendingResize_ = true;
         if (divider_) pendingDivider_ = true;
@@ -591,6 +592,8 @@ class Host {
       model_.select(tabs[index]);
       lastActive_ = tabs[index];
       raise(tabs[index]);
+      reorder_ = tabs[index];   // corpo da aba: se o mouse andar na barra, reordena (ver reorderMove)
+      reorderStart_ = p;
       return true;
     }
     // Bordas de janela flutuante (vem antes de tudo que esta embaixo dela), de cima para baixo.
@@ -661,6 +664,10 @@ class Host {
       pendingDivider_ = false;
       return true;
     }
+    if (reorder_.IsValid()) {   // fim do arraste de aba: a ordem ja foi aplicada ao vivo
+      reorder_ = {};
+      return true;
+    }
     if (!drag_.IsPressed()) return false;
     const bool wasDragging = drag_.IsDragging();
     (void)model_.release(drag_, p);   // encerra o gesto; a decisao e do host (dropAt): so titulo/abas/centro juntam
@@ -703,7 +710,34 @@ class Host {
     return true;
   }
 
-  bool gestureActive() const { return drag_.IsPressed() || resizing_ || divider_ != nullptr; }
+  bool gestureActive() const { return drag_.IsPressed() || reorder_.IsValid() || resizing_ || divider_ != nullptr; }
+
+  // Arraste de aba dentro da barra: ao cruzar o meio da aba vizinha, troca a ordem na hora.
+  // Saiu da faixa do cabecalho (vertical): vira o arraste normal de destacar/re-docar, a partir do ponto do clique.
+  void reorderMove(SU::Vec2 p) {
+    for (const SW::DockLeafRect& leaf : model_.leaves()) {
+      const std::vector<SU::UIHandle> tabs = model_.tabsOf(leaf.leaf);
+      const auto at = std::find(tabs.begin(), tabs.end(), reorder_);
+      if (at == tabs.end()) continue;
+      const bool inBar = p.y >= leaf.bounds.position.y && p.y < leaf.bounds.position.y + kHeaderH;
+      if (!inBar) {
+        drag_.BeginPress(reorder_, reorderStart_, true);
+        activeWin_ = lastActive_ = reorder_;
+        grabOffset_ = {reorderStart_.x - leaf.bounds.position.x, reorderStart_.y - leaf.bounds.position.y};
+        grabSize_ = leaf.bounds.size;
+        reorder_ = {};
+        return;
+      }
+      const std::optional<TabCells> c = tabCells(leaf);
+      if (!c) return;
+      const std::size_t cur = static_cast<std::size_t>(at - tabs.begin());
+      const std::size_t to = c->indexAt(p.x);
+      const float mid = c->x(to) + c->w[to] * 0.5f;   // so troca depois do meio da vizinha: evita vai-e-volta
+      if ((to > cur && p.x >= mid) || (to < cur && p.x <= mid)) (void)model_.moveTab(reorder_, to);
+      return;
+    }
+    reorder_ = {};   // a aba sumiu (fechada/movida): encerra
+  }
 
   // Aplica no quadro o movimento acumulado: a moldura redimensionada e a divisoria movida.
   void applyPendingGestures() {
@@ -728,6 +762,7 @@ class Host {
     pendingResize_ = false;
     pendingDivider_ = false;
     divider_ = nullptr;
+    reorder_ = {};
   }
 
   // Gesto interrompido (soltura perdida ou janela sem foco): termina o arraste na posicao atual e solta os gestos.
@@ -875,6 +910,8 @@ class Host {
   dock_layout::Model model_;
   SW::DockDragController drag_{};
   SU::UIHandle activeWin_{};
+  SU::UIHandle reorder_{};      // aba sendo reordenada na barra (invalida = sem gesto)
+  SU::Vec2 reorderStart_{};     // onde o clique comecou: ancora do arraste se virar destacar
   bool sceneStartupPending_ = true;   // a Scene ainda nao foi selecionada no inicio (selectSceneAtStartup)
   SU::UIHandle lastActive_{};   // ultimo grupo tocado: janela nova entra nele
   std::vector<SU::UIHandle> raised_;   // ordem de ativacao (o fim e a janela tocada por ultimo)

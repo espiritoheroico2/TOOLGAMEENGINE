@@ -186,9 +186,38 @@ void TestDropdownItems() {
     CHECK(CountTint(popup, style.selectedRow) == 1 && CountTint(popup, style.highlight) == 1);
 }
 
+// Filtro de busca: substring sem diferenciar caixa ASCII; query vazia = todas as opcoes, em ordem.
+void TestSearchFilter() {
+    std::vector<std::string> opts = {"Vermelho", "Verde", "Azul", "Amarelo"};
+    auto all = DropdownVisibleOptions(opts, "");
+    CHECK(all.size() == 4 && all[0] == 0 && all[3] == 3);
+    auto ver = DropdownVisibleOptions(opts, "ver");   // casa Vermelho e Verde
+    CHECK(ver.size() == 2 && ver[0] == 0 && ver[1] == 1);
+    auto am = DropdownVisibleOptions(opts, "AM");      // casa Amarelo (ignora caixa)
+    CHECK(am.size() == 1 && am[0] == 3);
+    CHECK(DropdownVisibleOptions(opts, "xyz").empty());
+}
+
+// Lista aberta com busca: digitar filtra as opcoes; navegacao e escolha andam sobre o conjunto filtrado.
+void TestSearchNarrowsAndChooses() {
+    Dropdown dd;
+    SetUpDropdown(dd, 3);   // "opcao 0", "opcao 1", "opcao 2"
+    dd.control.options = {"Maca", "Banana", "Manga", "Uva"};
+    CHECK(dd.KeyPressed(DropdownKey::Down, kWindow).opened);
+    dd.TypeSearch("ma");    // casa "Maca" e "Manga"
+    CHECK(dd.VisibleCount() == 2);
+    // Escolhe a primeira visivel: deve virar o indice original de "Maca" (0).
+    const Rect r0 = DropdownRowRect(dd, 0);
+    auto ev = dd.ChooseAt({r0.position.x + 5.f, r0.position.y + 5.f}, kWindow);
+    CHECK(ev.valueChanged && dd.control.selectedIndex == 0);
+    CHECK(!dd.control.open && dd.searchQuery.empty());   // fechar limpa a busca
+}
+
 } // namespace
 
 int main() {
+    TestSearchFilter();
+    TestSearchNarrowsAndChooses();
     TestPointerOpenAndClose();
     TestKeyboardChooseAndEscape();
     TestChooseAtRow();

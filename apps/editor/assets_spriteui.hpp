@@ -1245,7 +1245,40 @@ class View {
       thumb(owner, r, uv, 0.45f);
       return;
     }
+    // Icone proprio por tipo (nota musical p/ som, figura correndo p/ animacao): so na grade (icone grande),
+    // na lista de 16px fica o bloco simples como antes. Animacao vem da extensao porque o AssetKind nao a distingue.
+    if (!it.dir && r.size.x >= 40.f) {
+      if (it.kind == AssetKind::Audio) { drawAudioIcon(solid, owner, r); return; }
+      if (isAnimExt(it.rel)) { drawAnimIcon(solid, owner, r); return; }
+    }
     drawIcon(solid, text, owner, r, it.kind, it.dir, withTag);
+  }
+
+  // .toolanim pela extensao (o AssetKind cai em Text/generico, por isso detectamos pelo nome).
+  static bool isAnimExt(const std::string& rel) {
+    return rel.size() > 9 && rel.compare(rel.size() - 9, 9, ".toolanim") == 0;
+  }
+
+  // Nota musical (colcheia) feita so de retangulos: cabeca, haste e bandeira. Cor = verde do audio.
+  template <typename SolidFn>
+  void drawAudioIcon(SolidFn& solid, SU::UIHandle owner, SU::Rect r) {
+    solid(owner, r, Srgb(0.431f, 0.784f, 0.510f), 0.45f);
+    const float x = r.position.x, y = r.position.y, w = r.size.x, h = r.size.y;
+    solid(owner, {{x + 0.30f * w, y + 0.58f * h}, {0.22f * w, 0.20f * h}}, colors_.ink, 0.46f);  // cabeca
+    solid(owner, {{x + 0.48f * w, y + 0.26f * h}, {0.06f * w, 0.44f * h}}, colors_.ink, 0.46f);  // haste
+    solid(owner, {{x + 0.48f * w, y + 0.26f * h}, {0.20f * w, 0.08f * h}}, colors_.ink, 0.46f);  // bandeira
+  }
+
+  // Figura correndo (boneco) so de retangulos: cabeca, tronco, pernas abertas e braco. Cor = laranja da animacao.
+  template <typename SolidFn>
+  void drawAnimIcon(SolidFn& solid, SU::UIHandle owner, SU::Rect r) {
+    solid(owner, r, Srgb(0.902f, 0.584f, 0.235f), 0.45f);
+    const float x = r.position.x, y = r.position.y, w = r.size.x, h = r.size.y;
+    solid(owner, {{x + 0.42f * w, y + 0.12f * h}, {0.16f * w, 0.15f * h}}, colors_.ink, 0.46f);  // cabeca
+    solid(owner, {{x + 0.45f * w, y + 0.27f * h}, {0.10f * w, 0.28f * h}}, colors_.ink, 0.46f);  // tronco
+    solid(owner, {{x + 0.30f * w, y + 0.52f * h}, {0.17f * w, 0.07f * h}}, colors_.ink, 0.46f);  // perna de tras (recuada)
+    solid(owner, {{x + 0.53f * w, y + 0.52f * h}, {0.07f * w, 0.28f * h}}, colors_.ink, 0.46f);  // perna da frente
+    solid(owner, {{x + 0.55f * w, y + 0.30f * h}, {0.16f * w, 0.06f * h}}, colors_.ink, 0.46f);  // braco adiantado
   }
 
   // Icone do tipo: pasta (aba + corpo) ou bloco colorido com a sigla do tipo (3D, SND, SCN, IMG, TXT).

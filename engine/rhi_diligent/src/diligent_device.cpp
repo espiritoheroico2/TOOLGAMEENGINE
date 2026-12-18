@@ -131,6 +131,7 @@ public:
   dl::RefCntAutoPtr<dl::IRenderStateCache> stateCache_;
 #endif
   std::string cachePath_;
+  std::string byteCacheDir_;   // cache de bytecode proprio (compile frio uma vez). Independente do archiver (que e instavel)
   std::atomic<unsigned> shaderPending_{0}, shaderDone_{0};   // progresso das compilacoes (rodape do editor)
   struct CompileScope {   // conta uma compilacao em andamento; ao fim, soma em done e zera o lote quando nada resta
     std::atomic<unsigned>& pend; std::atomic<unsigned>& done;
@@ -139,6 +140,8 @@ public:
   };
   unsigned pendingShaderCompiles() const override { return shaderPending_; }
   unsigned doneShaderCompiles() const override { return shaderDone_; }
+  std::atomic<unsigned> byteCacheLoads_{0};   // shaders criados do bytecode em disco (cache quente); para teste/diagnostico
+  unsigned byteCacheLoads() const override { return byteCacheLoads_; }
   std::atomic<int> cacheMiss_{0};   // compilacoes novas desde o ultimo save: so grava em disco se houve
   std::mutex warmMu_;
   std::vector<dl::RefCntAutoPtr<dl::IShader>> warm_;   // shaders aquecidos em segundo plano; o cache so guarda referencia fraca
@@ -419,6 +422,66 @@ public:
     if (ec) { std::filesystem::remove(cachePath_, ec); std::filesystem::rename(tmp, cachePath_, ec); }   // Windows nao sobrescreve em alguns casos
 #endif
   }
+  // Prepara o diretorio do cache de bytecode (so D3D12/Vulkan, que expoem bytecode). Diferente do archiver: aqui guardamos
+  // o bytecode que o PROPRIO device gerou (DXBC no D3D12, SPIRV no Vulkan) e devolvemos pelo caminho ByteCode, sem o archiver.
+  void initByteCache() {
+    if (kind != Backend::D3D12 && kind != Backend::Vulkan) return;
+    if (const char* off = std::getenv("TOOL_SHADER_CACHE")) if (off[0] == '0') return;
+    namespace fs = std::filesystem;
+    fs::path dir;
+    if (const char* la = std::getenv("LOCALAPPDATA")) dir = fs::path(la) / "ToolEngine" / "shadercache";
+    else dir = fs::path("shadercache");   // sem LOCALAPPDATA (Linux): pasta ao lado do exe/cwd
+    dir /= std::string("bc_") + (kind == Backend::D3D12 ? "d3d12" : "vulkan") + "_v" + std::to_string(kShaderCacheVersion) + "_" + std::to_string(DILIGENT_API_VERSION);
+    std::error_code ec; fs::create_directories(dir, ec);
+    if (!ec) byteCacheDir_ = dir.string();
+  }
+  // Caminho do bytecode em disco para este shader; vazio quando o cache esta desligado. A chave (shaderWarmKey) ja inclui a fonte.
+  std::string byteCachePath(const ShaderDesc& d) const {
+    if (byteCacheDir_.empty()) return {};
+    char hex[17]; std::snprintf(hex, sizeof hex, "%016llx", static_cast<unsigned long long>(shaderWarmKey(d)));
+    return (std::filesystem::path(byteCacheDir_) / (std::string(hex) + ".bin")).string();
+  }
+  // Compila o shader do HLSL/GLSL OU reusa o bytecode salvo em disco (elimina o compile frio na proxima partida). Sem archiver.
+  dl::RefCntAutoPtr<dl::IShader> makeShaderCached(const ShaderDesc& d) {
+    dl::ShaderCreateInfo ci; fillShaderCI(d, ci);
+    CompileScope cs(shaderPending_, shaderDone_);
+    const auto t0 = std::chrono::steady_clock::now();
+    dl::RefCntAutoPtr<dl::IShader> s;
+    const std::string path = byteCachePath(d);
+    if (!path.empty()) {   // tenta carregar o bytecode salvo (sem recompilar)
+      std::ifstream f(path, std::ios::binary | std::ios::ate);
+      if (f) {
+        const std::streamsize n = f.tellg();
+        if (n > 0) {
+          std::vector<char> blob(static_cast<size_t>(n));
+          f.seekg(0); f.read(blob.data(), n);
+          if (f) {
+            dl::ShaderCreateInfo bci = ci;
+            bci.Source = nullptr;
+            bci.ByteCode = blob.data(); bci.ByteCodeSize = blob.size();   // SourceLength e ByteCodeSize sao a mesma union
+            device->CreateShader(bci, &s);
+            if (s) ++byteCacheLoads_;   // criado do bytecode salvo, sem recompilar
+          }
+        }
+      }
+    }
+    if (!s) {   // frio: compila do fonte e grava o bytecode (atomico: .tmp + rename) para a proxima partida
+      device->CreateShader(ci, &s);
+      if (s && !path.empty()) {
+        const void* bc = nullptr; dl::Uint64 n = 0;
+        s->GetBytecode(&bc, n);
+        if (bc && n) {
+          const std::string tmp = path + ".tmp";
+          { std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+            if (o) o.write(static_cast<const char*>(bc), static_cast<std::streamsize>(n)); }
+          std::error_code ec; std::filesystem::rename(tmp, path, ec);
+          if (ec) { std::filesystem::remove(path, ec); std::filesystem::rename(tmp, path, ec); }   // Windows nao sobrescreve em alguns casos
+        }
+      }
+    }
+    recordCompileTime("rhi:shader", "shader", ci.Desc.Name, t0);
+    return s;
+  }
   // Mede o tempo de compilacao/criacao de shader e PSO; registra em passCpuLog e avisa (TOOL-W206) se travar um frame (> 8 ms).
   void recordCompileTime(const char* logTag, const char* what, const char* name, std::chrono::steady_clock::time_point t0) {
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -510,13 +573,7 @@ public:
       std::lock_guard<std::mutex> g(warmMu_);
       if (warmShaderMap_.count(key)) return true;
     }
-    dl::ShaderCreateInfo ci; fillShaderCI(d, ci);
-    CompileScope cs(shaderPending_, shaderDone_);
-    dl::RefCntAutoPtr<dl::IShader> s;
-#if DILIGENT_RENDER_STATE_CACHE_SUPPORTED
-    if (stateCache_ && !stateCache_->CreateShader(ci, &s)) ++cacheMiss_;
-#endif
-    if (!s && allowMemWarm) device->CreateShader(ci, &s);
+    dl::RefCntAutoPtr<dl::IShader> s = makeShaderCached(d);   // usa/preenche o cache de bytecode em disco
     if (!s) return false;
     std::lock_guard<std::mutex> g(warmMu_);
     warmShaderMap_.emplace(key, s);
@@ -575,10 +632,7 @@ public:
       std::lock_guard<std::mutex> g(warmMu_);
       if (auto it = warmShaderMap_.find(key); it != warmShaderMap_.end()) s = it->second;
     }
-    if (!s) {
-      dl::ShaderCreateInfo ci; fillShaderCI(d, ci);
-      s = makeShader(ci);
-    }
+    if (!s) s = makeShaderCached(d);
     if (!s) { debug().report("TOOL-E152", Severity::Error, "falha ao compilar shader '" + d.name + "' (" + d.entry + ")"); return kNullHandle; }
     Handle h = ids_.create();
     put(h.index, Kind::Shader, s, 0);
@@ -2033,6 +2087,7 @@ std::unique_ptr<IDevice> createDiligentDevice(const DeviceInfo& info, std::strin
   dev->gpuSupported_ = (info.backend == Backend::Vulkan || info.backend == Backend::D3D12) &&
                        dev->device->GetDeviceInfo().Features.TimestampQueries == dl::DEVICE_FEATURE_STATE_ENABLED;
   dev->initShaderCache();
+  dev->initByteCache();
   if (info.gpuTimers) dev->setGpuTimers(true);
   return dev;
 }

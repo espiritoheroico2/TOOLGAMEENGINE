@@ -203,6 +203,10 @@ class SettingsPanel {
                 return true;
             case SDL_EVENT_TEXT_INPUT:
                 if (colorPopup_.editingHex()) return colorPopup_.text(e.text.text, window_);
+                if (Elm::Dropdown* dd = openDropdown()) {   // combo aberto: digitar filtra a lista (busca)
+                    if (e.text.text) dd->TypeSearch(e.text.text);
+                    return true;
+                }
                 if (FormSlot* s = focusedSlot()) {
                     if (e.text.text) s->edit.InsertText(e.text.text);
                     return true;
@@ -210,6 +214,10 @@ class SettingsPanel {
                 return false;
             case SDL_EVENT_KEY_DOWN:
                 if (colorPopup_.editingHex()) return colorPopup_.keyDown(e.key.key, static_cast<SDL_Keymod>(e.key.mod), window_);
+                if (Elm::Dropdown* dd = openDropdown()) {   // combo aberto: Backspace apaga a busca, Escape fecha
+                    if (e.key.key == SDLK_BACKSPACE) { dd->BackspaceSearch(); return true; }
+                    if (e.key.key == SDLK_ESCAPE) { (void)dd->CloseOutside(); return true; }
+                }
                 return textKey(e.key.key);
             case SDL_EVENT_MOUSE_BUTTON_UP:
                 if (sbar_.pointerUp()) {   // soltou o polegar da barra de rolagem
@@ -863,8 +871,14 @@ class SettingsPanel {
         }
     }
 
-    // Texto da opcao escolhida dentro da caixa do combo.
+    // Texto da opcao escolhida dentro da caixa do combo. Com a lista aberta e busca digitada, mostra a busca ("lupa").
     void dropdownValue(const Elm::Dropdown& dd) {
+        const SU::Rect rb = dd.border;
+        if (dd.control.open && !dd.searchQuery.empty()) {
+            const float w = std::max(0.f, rb.size.x - 8.f - dropdownStyle_.arrowAreaWidth - 8.f);
+            text(rb.position.x + 8.f, rb.position.y + 6.f, "> " + dd.searchQuery, Metrics::kFont, w);   // "> " marca a busca
+            return;
+        }
         const std::size_t sel = dd.control.selectedIndex;
         if (sel >= dd.control.options.size()) return;
         const SU::Rect r = dd.border;
@@ -893,13 +907,14 @@ class SettingsPanel {
         });
     }
 
-    // Textos da lista aberta do combo (so quando aberto).
+    // Textos da lista aberta do combo (so quando aberto). Mostra so as opcoes visiveis (filtro da busca).
     void popupTexts(const Elm::Dropdown& dd) {
         if (!dd.control.open) return;
-        for (std::size_t i = 0; i < dd.control.options.size(); ++i) {
+        const std::size_t n = dd.VisibleCount();
+        for (std::size_t i = 0; i < n; ++i) {
             const SU::Rect r = Elm::DropdownRowRect(dd, i);
-            overlay_.addText(r.position.x + 8.f, r.position.y + 6.f, dd.control.options[i], Metrics::kFont, theme_.text,
-                             r.size.x - 16.f);
+            overlay_.addText(r.position.x + 8.f, r.position.y + 6.f, dd.control.options[dd.VisibleToOriginal(i)],
+                             Metrics::kFont, theme_.text, r.size.x - 16.f);
         }
     }
 
@@ -1449,6 +1464,15 @@ class SettingsPanel {
         return false;
     }
 
+    // Combo aberto agora (fixo da aba Graficos ou de linha generica), ou nullptr. Usado para rotear a busca digitada.
+    [[nodiscard]] Elm::Dropdown* openDropdown() {
+        for (Elm::Dropdown* dd : allDropdownsMutable()) {
+            if (dd->control.open) return dd;
+        }
+        if (FormSlot* s = openFormDropdown()) return &s->dropdown;
+        return nullptr;
+    }
+
     // Combo aberto de alguma linha generica, ou nullptr.
     [[nodiscard]] FormSlot* openFormDropdown() {
         for (std::size_t i = 0; i < sm::kTabCount; ++i) {
@@ -1840,10 +1864,13 @@ class SettingsPanel {
     // Fecha todos os combos exceto `keep` (so um aberto por vez).
     void closeOthers(const Elm::Dropdown* keep) {
         for (const DropdownSlot& slot : dropdownSlots()) {
-            if (slot.dd != keep) slot.dd->control.Close();
+            if (slot.dd != keep) { slot.dd->control.Close(); slot.dd->searchQuery.clear(); }   // fechar limpa a busca
         }
         forEachFormSlot([&](FormSlot& s) {
-            if (s.kind == settings_form::RowKind::Dropdown && &s.dropdown != keep) s.dropdown.control.Close();
+            if (s.kind == settings_form::RowKind::Dropdown && &s.dropdown != keep) {
+                s.dropdown.control.Close();
+                s.dropdown.searchQuery.clear();
+            }
         });
     }
 

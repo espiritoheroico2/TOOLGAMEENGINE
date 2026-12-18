@@ -30,6 +30,8 @@
 #include "SpriteUi/Widgets/Controls.hpp"
 
 #include <cstdint>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace ToolEngine::SpriteUi::Elements {
@@ -66,6 +68,7 @@ class Dropdown final : public Element {
     Widgets::DropdownControl control;
     float rowHeight = 24.0f;
     float popupScrollY = 0.0f;
+    std::string searchQuery;   // filtro digitado com a lista aberta; vazio = todas as opcoes. Limpo ao fechar.
 
     // Click no botao abre ou fecha. Janela e a area onde a lista pode aparecer (coordenadas do canvas).
     [[nodiscard]] DropdownEvents OnPointer(const PointerEvent& event, Rect window) noexcept;
@@ -79,6 +82,16 @@ class Dropdown final : public Element {
     // Tecla com foco. Ver a regra no topo do arquivo.
     [[nodiscard]] DropdownEvents KeyPressed(DropdownKey key, Rect window) noexcept;
 
+    // Busca: digitar com a lista aberta filtra as opcoes (substring, ignora caixa). O destaque vai para a 1a visivel.
+    void TypeSearch(std::string_view text) noexcept;
+    void BackspaceSearch() noexcept;   // apaga o ultimo caractere do filtro
+
+    // Opcoes visiveis apos o filtro, como indices dentro de control.options (vazio no filtro = todas, em ordem).
+    [[nodiscard]] std::vector<std::size_t> VisibleIndices() const noexcept;
+    [[nodiscard]] std::size_t VisibleCount() const noexcept;
+    // Indice original (em control.options) da linha visivel; NoControlIndex se fora do intervalo.
+    [[nodiscard]] std::size_t VisibleToOriginal(std::size_t visibleRow) const noexcept;
+
     // Recalcula a lista aberta para a janela dada (a janela pode ter mudado de tamanho). Fechada: nada.
     void Layout(Rect window) noexcept;
 
@@ -88,10 +101,16 @@ class Dropdown final : public Element {
   private:
     void OpenAt(Rect window) noexcept;
     void EnsureHighlightVisible() noexcept;
+    void MoveHighlight(int dir) noexcept;      // move o destaque dentro do conjunto visivel (sem volta circular)
+    void AfterSearchChanged() noexcept;        // destaca a 1a visivel e zera a rolagem
 
     PressGesture gesture_;
     Rect popup_{};
 };
+
+// Indices de options que contem query (substring, ignorando caixa ASCII). Query vazia = todos, em ordem.
+[[nodiscard]] std::vector<std::size_t> DropdownVisibleOptions(const std::vector<std::string>& options,
+                                                              std::string_view query);
 
 // Lista aberta para a janela: abaixo do botao se couber, senao acima; largura do botao; altura do conteudo ou do
 // espaco disponivel (o menor); horizontalmente dentro da janela.

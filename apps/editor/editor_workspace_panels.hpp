@@ -59,38 +59,38 @@ using editor::W;
 namespace ed_ = editor;
 
 // Lista (caminhos relativos ao projeto) os assets de um tipo, para os menus de escolha do Inspector.
-// Cache por tipo: a varredura recursiva so roda ao mudar a pasta de Assets, ao haver operacao de arquivo
-// (ed_::assetsRevision) ou a cada 2 s. Antes rodava a cada abertura de combo.
+// UMA varredura recursiva serve todos os tipos, e so roda quando a pasta de Assets ou ed_::assetsRevision() muda
+// (ProjectWatch em main.cpp sobe a revisao quando um arquivo e criado/apagado/renomeado). Sem relogio: a reconferencia
+// "a cada 2 s" varria o disco uma vez por tipo dentro do Inspector e dava um quadro de ~200 ms a cada 2 s.
 std::vector<std::string> assetsOfKind(const Editor& ed, ed_::AssetKind kind) {
-  struct Cache { unsigned rev = ~0u; double t = -1e9; std::string root; std::vector<std::string> list; };
-  static Cache caches[8];
-  const size_t slot = static_cast<size_t>(kind) < 8 ? static_cast<size_t>(kind) : 7;
-  Cache& c = caches[slot];
+  struct Cache { unsigned rev = ~0u; std::string root; std::vector<std::string> lists[8]; };
+  static Cache c;
   const std::string root = ed.project.assetsDir().string();
-  const double now = static_cast<double>(SDL_GetTicks()) / 1000.0;
-  if (c.rev == ed_::assetsRevision() && c.root == root && now - c.t < 2.0) return c.list;
-  c.rev = ed_::assetsRevision(); c.t = now; c.root = root; c.list.clear();
+  const size_t slot = static_cast<size_t>(kind) < 8 ? static_cast<size_t>(kind) : 7;
+  if (c.rev == ed_::assetsRevision() && c.root == root) return c.lists[slot];
+  c.rev = ed_::assetsRevision(); c.root = root;
+  for (auto& l : c.lists) l.clear();
   std::error_code ec;
-  if (!std::filesystem::exists(ed.project.assetsDir(), ec)) return c.list;
+  if (!std::filesystem::exists(ed.project.assetsDir(), ec)) return c.lists[slot];
   for (auto& e : std::filesystem::recursive_directory_iterator(ed.project.assetsDir(), std::filesystem::directory_options::skip_permission_denied, ec)) {
-    if (c.list.size() >= 500) break;
-    if (e.is_regular_file(ec) && ed_::kindOf(e.path(), false) == kind) c.list.push_back(ed.project.relative(e.path()));
+    if (!e.is_regular_file(ec)) continue;
+    const size_t k = static_cast<size_t>(ed_::kindOf(e.path(), false));
+    auto& l = c.lists[k < 8 ? k : 7];
+    if (l.size() < 500) l.push_back(ed.project.relative(e.path()));
   }
-  std::sort(c.list.begin(), c.list.end());
-  return c.list;
+  for (auto& l : c.lists) std::sort(l.begin(), l.end());
+  return c.lists[slot];
 }
 
 // Lista (sem extensao) os materiais de <projeto>/Materials em cache.
-// A varredura do disco so roda quando o projeto, assetsRevision(), materials.serial() mudam ou a cada 2 s.
+// A varredura do disco so roda quando o projeto, assetsRevision() (vigia de arquivos) ou materials.serial() mudam.
 std::vector<std::string> cachedMaterialNames(const Editor& ed) {
-  struct Cache { unsigned rev = ~0u; std::uint64_t matSerial = ~0ull; double t = -1e9; std::string root; std::vector<std::string> list; };
+  struct Cache { unsigned rev = ~0u; std::uint64_t matSerial = ~0ull; std::string root; std::vector<std::string> list; };
   static Cache c;
   const std::string root = ed.project.root.string();
-  const double now = static_cast<double>(SDL_GetTicks()) / 1000.0;
-  if (c.rev == ed_::assetsRevision() && c.matSerial == ed.materials.serial() && c.root == root && now - c.t < 2.0) return c.list;
+  if (c.rev == ed_::assetsRevision() && c.matSerial == ed.materials.serial() && c.root == root) return c.list;
   c.rev = ed_::assetsRevision();
   c.matSerial = ed.materials.serial();
-  c.t = now;
   c.root = root;
   c.list = editor::material_asset::listNames(root);
   return c.list;
@@ -376,15 +376,11 @@ editor::nodeui::Source nodeSource(Editor& ed) {
 void syncScenesPanel(Editor& ed, editor::scenesui::Panel& panel) {
   namespace SM = editor::scenes_model;
   SM::Model& m = panel.model();
-  // A lista acompanha a pasta de cenas: reconfere a cada 2 s e quando os assets mudam (cena criada ou apagada fora do editor).
+  // A lista acompanha a pasta de cenas: reconfere so quando os assets mudam (vigia de arquivos, inclusive fora do editor).
   static unsigned scenesRev = ~0u;
-  static double scenesAt = -1e9;
-  const double scenesNow = static_cast<double>(SDL_GetTicks()) / 1000.0;
-  // No Play a conferencia periodica para: sao ~6-11 ms de disco de uma vez, um quadro perdido a cada 2 s.
-  const bool recheck = ed.sceneList.empty() || scenesRev != ed_::assetsRevision() || (!ed.playing && scenesNow - scenesAt >= 2.0);
+  const bool recheck = ed.sceneList.empty() || scenesRev != ed_::assetsRevision();
   if (recheck) {
     scenesRev = ed_::assetsRevision();
-    scenesAt = scenesNow;
     ed.refreshScenes();
   }
   // Config por cena (engrenagem): pasta do projeto e a config guardada na cena aberta (relativa ao projeto ou absoluta).
@@ -516,7 +512,6 @@ void syncAssetsPanel(Editor& ed, editor::assetsui::Panel& panel) {
   AM::State& s = panel.model();
   static std::string listedFolder;
   static unsigned listedRev = ~0u;
-  static double listedAt = -1e9;
   static std::filesystem::path kitRoot;
   // Arquivos de apoio do VS Code + estrutura de pastas: uma vez por raiz de projeto (nunca por quadro!).
   if (kitRoot != ed.project.root) {
@@ -525,14 +520,12 @@ void syncAssetsPanel(Editor& ed, editor::assetsui::Panel& panel) {
     ed_::ensureScriptKit(kitRoot);
     ed_::writeVsCodeSnippets(kitRoot);
   }
-  const double now = static_cast<double>(SDL_GetTicks()) / 1000.0;
-  const bool stale = listedFolder != s.folder || listedRev != ed_::assetsRevision() || (!ed.playing && now - listedAt >= 2.0);
+  const bool stale = listedFolder != s.folder || listedRev != ed_::assetsRevision();   // vigia de arquivos sobe a revisao
   if (stale) {
     std::error_code ec;
     if (!std::filesystem::exists(ed.project.root / s.folder, ec)) s.folder = std::string(AM::kRoot);
     listedFolder = s.folder;
     listedRev = ed_::assetsRevision();
-    listedAt = now;
     s.items.clear();
     for (const auto& de : std::filesystem::directory_iterator(ed.project.root / s.folder,
                                                               std::filesystem::directory_options::skip_permission_denied, ec)) {

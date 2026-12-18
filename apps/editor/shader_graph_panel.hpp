@@ -398,6 +398,7 @@ private:
 
     // Parametros do grafo.
     float y = listBox_.y + listH + 8.f;
+    const float paramHeaderY = y;   // guardar p/ o contador "N total" ficar nesta linha, nao sobre os botoes de tipo
     canvas_.addText(leftX, y, editor::T("Parameters"), kLabelSize, text, leftW);
     y += 20.f;
     const char* kinds[6] = {"F", "V2", "V3", "Col", "V4", "Tex"};
@@ -414,7 +415,7 @@ private:
       button(leftX, y + static_cast<float>(r) * 19.f, leftW, 18.f, p.name + "  (" + sg::paramKindName(p.kind) + ")", "psel:" + std::to_string(i), i == paramSel_);
     }
     if (total == 0) canvas_.addText(leftX + 2.f, y + 2.f, editor::T("no parameters"), kFontSize, dim, leftW);
-    else if (total > kParamRows) canvas_.addText(leftX + leftW - 60.f, y - 20.f, std::to_string(total) + " total", kFontSize - 1.f, dim, 60.f, false);
+    else if (total > kParamRows) canvas_.addText(leftX + leftW - 60.f, paramHeaderY, std::to_string(total) + " total", kFontSize - 1.f, dim, 60.f, false);
     y += paramBox_.h + 8.f;
 
     // Previa.

@@ -106,8 +106,13 @@ endif()
 
 if(TOOL_WITH_DILIGENT)
   set(DILIGENT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-  # Archiver desligado: o IRenderStateCache (cache de shaders em disco) segfaulta no Vulkan (gpu_test vulkan).
-  # Religar so depois de corrigir o crash; ver docs/planos/79.
+  # Archiver DESLIGADO (estado estavel). Sem o IRenderStateCache a partida recompila shaders a frio, mas religar nao e viavel:
+  # o round-trip do cache nativo e defeituoso no DiligentCore v2.5.6 fixado. Investigado a fundo em 2026-12-17:
+  #   - WriteToBlob serializa e grava o blob certo (d3d12 ~1,8 MB), e o conserto de ordem de destruicao removeu o crash de shutdown;
+  #   - mas ao RECARREGAR, DeviceObjectArchive::Merge falha ("Failed to deserialize PSO shader indices") e crasha, no D3D12 E no Vulkan
+  #     (Vulkan ja crashava antes no remap; o D3D12 crasha so com cache cheio, load parcial pequeno passava).
+  # Consertar exigiria patch/upgrade do DiligentCore (mudanca grande e arriscada na dependencia fixada). O ganho de partida, se
+  # desejado, deve vir de um cache de bytecode proprio na engine que NAO usa o archiver. Ate la, desligado mantem a engine verde.
   set(DILIGENT_NO_ARCHIVER ON CACHE BOOL "" FORCE)
   if(WIN32 AND TOOL_WITH_D3D11)
     set(DILIGENT_NO_DIRECT3D11 OFF CACHE BOOL "" FORCE)

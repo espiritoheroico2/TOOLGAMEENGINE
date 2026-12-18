@@ -17,6 +17,9 @@
 | **Escala Individual & Texto Dinâmico (`13.d`, `49`, `58`)** | Escala por elemento individual dentro do Canvas sem refazer layout vizinho (`hit-test` na área escalada), setter de texto de UI no ABI de script (`native_script_api.hpp`), ação de narrativa para texto e substituição de variáveis (`{score}`). | Animar escala de elemento via script com zero reconstruções de layout; placar atualiza ao vivo em Play. |
 | **UI Madura de Jogo (`15.2.3`)** | Layout groups automáticos (horizontal, vertical, grade), texto rico (negrito/cor/ícone inline), data binding de variáveis, tooltips de jogo e localização in-game (estender `i18n.hpp` além do editor). | Menus/inventários responsivos em múltiplas resoluções e troca de idioma em runtime no jogo exportado. |
 | **Polimento da UI do Editor (`38`, `45`, `58`)** | Verificação visual no editor aberto do tema claro (`theme_colors::Active()`), docking por abas (`U01`) e scrollbars (`U02`); exibir `spriteui_diagnostics` no modo GPU; evitar reupload completo do atlas (4 MB) em `uploadMaterialThumb`; adotar atlas de ícones tintáveis (`IconButton`/`ImageButton`, 9-slice, header padrão — doc 45 sec. 3). | Zero regressão visual no tema claro; miniaturas sem pico de upload. |
+| **Reordenar abas arrastando (lote 2026-12-17)** | Arrastar uma aba na horizontal dentro da barra da leaf muda a ordem (ao vivo, cruzando o meio da célula vizinha); sair da faixa do cabeçalho devolve ao arraste de destacar/re-docar. `dock_host.hpp` + método `moveTabTo` no modelo de dock (`DockInteraction.hpp`). **Em andamento neste lote** (não buildado). | Reordenar sem destacar/fechar por engano; ordem persiste na serialização do layout. |
+| **Busca + scrollbar + ícones nos dropdowns; contorno de seleção desligável; ícones de asset (lote 2026-12-17)** | FEITO (não buildado): busca com filtro nos combos (Settings + Inspector), scrollbar visível, nota musical/boneco para som/animação, toggle do contorno de seleção, 2 correções de texto sobreposto (Shader Graph, barra de status). | Validar no build único do lote. |
+| **Toggle MCP em Settings (backlog)** | Expor liga/desliga do servidor MCP embutido na janela Settings (hoje só via CLI `--mcp`). Depende do item 9 (MCP na build, sec. 6.2). | Ligar/desligar MCP pela UI sem reiniciar. |
 
 ### 1.2 Modo 2D & Fluxo Completo Pong 2D/3D (docs 13, 49, 58)
 
@@ -160,3 +163,40 @@
 | **7** | (8) Rigging + skinning GPU (pareia com animação) | Sonnet | alto (grande) |
 
 Cada onda: subagente edita tudo -> **um** build Release (PowerShell) -> `--selftest` -> relato. A verificação visual (contorno, editores, gizmos na cena) em janela real fica registrada e é conferida no editor aberto antes de marcar a onda como concluída.
+
+## 7. Lote 2026-12-18 — Estabilidade: Sprite Editor, Tela Inicial, Abertura de Projeto, Decal
+
+Pedido do usuário (foco total em estabilidade): Sprite Editor não mostrava/pintava a imagem, câmera do Mesh Editor invertida,
+abertura de projeto lenta, tela inicial feia e dividida em duas, objeto decal ("Stencyl") que se deforma com o mesh.
+Ordem aprovada: Sprite Editor -> tela inicial -> abertura em segundo plano -> decal -> build + selftest + verificação visual.
+
+### 7.1 Feito (código; buildado e conferido na tela onde indicado)
+
+| Item | Causa raiz | Correção | Estado |
+|---|---|---|---|
+| **Sprite Editor: imagem branca, pintura invisível** | A vista usava o slot 4, mas `kViewSlots = 4`: `setView`/`bindView` descartavam o slot sem aviso (a pintura funcionava; o PNG salvo estava certo). | `kViewSlots = 5` (`spriteui_host.hpp`) + `static_assert(kSpriteSlot < kViewSlots)` (`sprite_editor_panel.hpp`). | Conferido em D3D12 (imagem nova + pincel ao vivo). |
+| **Sprite Editor: cores tingidas ao pintar** | Véus translúcidos (célula atual amarela, slice verde) cobriam a imagem toda em modo pintura. | Véus só fora do modo pintura. | Código; entra no próximo build. |
+| **Tela inicial quebrada/feia** | Larguras `Flex` em linha não são repartidas pela SpriteUI: cartão "Criar" vazava, campo de abrir sumia, segmentos espalhados. | Larguras calculadas (colunas, campos, segmentos); redesenho (skill unslop): cantos 16/12/8, campos com contorno e foco em acento, um único primário "Create project", cartão "Continuar de onde parou" com nome do projeto + filete de acento; textos curtos com tradução pt-BR/es; fundo da janela segue o tema. | Conferido na tela. Pendência: faixa vazia no rodapé do painel (reservada ao erro). |
+| **Abria em CPU (quadros de 1,2 s)** | A tela inicial grava as configurações antes de a API subir; `apiRequested` padrão 0 gravava "Software". | `main.cpp`: `apiRequested` recebe a API de partida (ou -1 = automática). `editor_settings.json` do usuário corrigido para D3D12 (cópia em scratchpad). | Código. |
+| **Shaders da Light Prism recompilavam a cada abertura** | Os 5 compute de clusters criavam o shader do HLSL direto (`LightPrism/.../DiligentDevice.cpp`), fora do cache de bytecode do RHI. | Cache de bytecode próprio (`DiligentDeviceOptions::bytecodeCacheDir`, chave = hash de todos os `.hlsl/.hlsli` + arquivo + entry + tipo de device), ligado pela ponte (`lightprism_bridge.cpp`) em `%LOCALAPPDATA%/ToolEngine/shadercache/lightprism`; `TOOL_SHADER_CACHE=0` desliga. | Medido: `cpu:lighting` do 2º quadro 775 -> 99-136 ms; quadro 1979 -> ~1240 ms. |
+| **"Quadro 1" de ~1 s no spikes.log** | Era o tempo da criação do editor até o 1º quadro (abertura), não uma travada. | `profiler.hpp`: não registra o frameIndex 1. | Código. |
+| **LODs da Entity Manager na thread principal** | `buildMesh` simplificava 3 níveis por malha de forma síncrona. | `EntityManager::setAsyncLods(true)` no editor: LOD0 imediato, cadeia em `std::async`, integrada em `takeUpdates` (`finishLods`). Teste `em_async_lods_arrive_later`; selftest do terreno espera com `finishLods(true)`. | Código ok, mas **não era o gargalo medido** desta cena (malhas fora da faixa de simplificação). Mantido por ser correto para cenas grandes. |
+
+### 7.2 Em investigação (parado aqui, 2026-12-18)
+
+- **2º quadro da abertura ~1,24 s** (cena `Meu Jogo2`, D3D12). Medidores novos no spikes.log (`TOOL_SPIKE_LOG=40`):
+  `prep:*` no preparo da cena e `em:pre/scan/apply/static batch/post` + `em:model/tex/register/material` na sincronização da Entity Manager.
+- Resultado até agora: `prep:entity manager` ~650 ms, todo em `em:apply`. Hipótese em teste: modelos/texturas carregados
+  preguiçosamente no 1º sync (`lib.model` na thread principal), apesar de `preloadSceneAssets` na abertura. O build com o detalhamento
+  `em:model/tex/register/material` foi disparado; **ler o resultado antes de mudar código**.
+- Solução final prevista (se confirmado): carregamento de modelo em segundo plano (import + decodificação de texturas em job;
+  finalização na thread principal; `lib.serial()` sobe e o EM sincroniza; objeto aparece quando pronto).
+- Restante do 2º quadro: `cpu:lighting to end` ~265 ms e `untracked` ~280 ms ainda sem dono.
+
+### 7.3 Próximos passos
+
+1. Ler o detalhamento `em:*` e atacar a causa (sem novo workaround).
+2. Objeto decal: `DecalComp` (textura, caixa, opacidade, tint) coletado como `LightComp`; `StructuredBuffer` de decais + atlas no
+   `pbr.hlsl` (`PSMain`, antes da luz, projeção em caixa — acompanha a forma do mesh); setter no `GpuRenderer`; paridade GLSL (OpenGL).
+3. Build único + selftest + verificação visual (tela inicial, Mesh Editor câmera+gizmo, Sprite Editor pintar sem tinta dos véus).
+4. Remover os medidores `em:model/tex/register/material` se ficarem sem uso (os de fase podem ficar).

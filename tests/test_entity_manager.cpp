@@ -122,6 +122,24 @@ TEST(em_rebuild_when_most_is_dirty) {
   CHECK(up.rebuild);
 }
 
+// LODs em segundo plano: a malha entra so com o LOD0; a cadeia chega depois e muda o layout dos grupos.
+TEST(em_async_lods_arrive_later) {
+  EntityManager em;
+  em.setAsyncLods(true);
+  const Mesh sphere = Mesh::sphere(0.5f, 24, 12);
+  const EmMeshId id = em.registerMesh(sphere);
+  CHECK(em.mesh(id).lodCount == 1 && em.mesh(id).lod[0].indexCount == sphere.idx.size());
+  CHECK(em.pendingLods() == 1);
+  const u32 v0 = em.mesh(id).version;
+  em.finishLods(true);
+  CHECK(em.pendingLods() == 0);
+  CHECK(em.mesh(id).lodCount >= 3 && em.mesh(id).version > v0);
+  for (u32 l = 1; l < em.mesh(id).lodCount; ++l) CHECK(em.mesh(id).lod[l].indexCount < em.mesh(id).lod[l - 1].indexCount);
+  EmUpdates up;
+  em.takeUpdates(up);
+  CHECK(up.meshesChanged);
+}
+
 TEST(em_mesh_registry_builds_lod_chain_once) {
   EntityManager em;
   const Mesh sphere = Mesh::sphere(0.5f, 24, 12);

@@ -61,6 +61,7 @@ inline constexpr float kBtnH = 22.f;
 inline constexpr float kTitleFont = 12.f;
 // Slot da imagem do sprite no SpriteUI (0 = Scene, 1..2 = Game, 3 = Mesh Editor).
 inline constexpr std::uint32_t kSpriteSlot = 4;
+static_assert(kSpriteSlot < sui::kViewSlots, "slot fora de kViewSlots: setView descarta e a imagem sai branca");
 inline constexpr float kMaxZoom = 32.f;    // pixel art: um pixel da imagem chega a ocupar dezenas de pixels da tela
 inline constexpr float kStripH = 76.f;     // faixa da fila de quadros (Animation strip) no pe da viewport
 
@@ -1177,7 +1178,7 @@ private:
     for (int r = 0; r <= v.rows; ++r) out.line({img.x, img.y + ch * r}, {img.x + img.w, img.y + ch * r}, 1.f, kGrid);
     const int fc = v.frame % std::max(1, v.cols), fr = v.frame / std::max(1, v.cols);
     const float x0 = img.x + cw * fc, y0 = img.y + ch * fr;
-    out.rectFilled({x0, y0}, {x0 + cw, y0 + ch}, kFrame);
+    if (!v.paintMode) out.rectFilled({x0, y0}, {x0 + cw, y0 + ch}, kFrame);   // pintando: o veu tingiria as cores pintadas
     // Cruz do pivo (#27)
     const float px = x0 + cw * v.pivotX, py = y0 + ch * v.pivotY;
     const view::Color pc = v.pivotMode ? kPivotOn : kPivot;
@@ -1215,7 +1216,7 @@ private:
       for (const auto& sl : v.sheet->slices) {
         const vm::Pixel a{img.x + sl.rect.x * sx, img.y + sl.rect.y * sy};
         const vm::Pixel b{a.x + sl.rect.w * sx, a.y + sl.rect.h * sy};
-        if (sl.selected) out.rectFilled(a, b, view::Rgba(90, 220, 140, 40));
+        if (sl.selected && !v.paintMode) out.rectFilled(a, b, view::Rgba(90, 220, 140, 40));
         if (sl.collider.kind == sprite_slicing::ColliderKind::Box) {
           const float cx = (a.x + b.x) * 0.5f + sl.collider.offsetX * sx;
           const float cy = (a.y + b.y) * 0.5f + sl.collider.offsetY * sy;

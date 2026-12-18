@@ -1233,7 +1233,7 @@ inline void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Reque
       break;
     default: break;
   }
-  ed.meshYaw += r.orbitX * 0.01f;
+  ed.meshYaw -= r.orbitX * 0.01f;   // mesmo sentido da Scene (yaw -= dx): com += o giro horizontal ficava invertido
   ed.meshPitch = std::clamp(ed.meshPitch + r.orbitY * 0.01f, -1.5f, 1.5f);
   ed.meshDist = std::clamp(ed.meshDist * std::pow(0.9f, r.zoom), 0.3f, 200.f);
   if (r.select) {

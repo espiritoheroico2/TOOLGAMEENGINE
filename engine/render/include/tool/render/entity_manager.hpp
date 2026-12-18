@@ -30,7 +30,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <chrono>
 #include <deque>
+#include <future>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -226,6 +228,27 @@ public:
   // Registro de malhas e materiais
   // ---------------------------------------------------------------------------------------------------------------
   void setLodSettings(const EmLodSettings& s) { lodSettings_ = s; }
+  // LODs em segundo plano: a malha entra so com o LOD0 e os niveis simplificados chegam num quadro seguinte (takeUpdates).
+  // Sem isto a 1a sincronizacao de uma cena simplificava tudo na thread principal (~650 ms medidos na abertura).
+  void setAsyncLods(bool on) { asyncLods_ = on; }
+  // Integra os LODs prontos; wait = espera os pendentes (testes e quem precisa da cadeia completa ja).
+  void finishLods(bool wait = false) {
+    for (std::size_t i = 0; i < lodJobs_.size();) {
+      LodJob& j = lodJobs_[i];
+      if (!wait && j.fut.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++i; continue; }
+      std::vector<Mesh> lods = j.fut.get();
+      if (j.id < meshes_.size()) {
+        EmMeshRecord& r = meshes_[j.id];
+        if (r.version == j.version && r.lodCount == 1 && !lods.empty()) {   // a malha nao foi refeita/liberada enquanto o job rodava
+          for (const Mesh& lm : lods) r.lod[r.lodCount++] = appendLod(r.combined, lm, j.withUv);
+          ++r.version; r.combined.revision = r.version;
+          meshesChanged_ = true; ++layoutVersion_;   // lodCount mudou: as faixas dos grupos mudam junto
+        }
+      }
+      lodJobs_[i] = std::move(lodJobs_.back()); lodJobs_.pop_back();
+    }
+  }
+  std::size_t pendingLods() const { return lodJobs_.size(); }
   const EmLodSettings& lodSettings() const { return lodSettings_; }
 
   // Registra a malha (ou devolve o id ja registrado). Se a mesma malha mudou (revisao/tamanho), a malha combinada e refeita no
@@ -236,7 +259,7 @@ public:
     if (it != meshIndex_.end()) {
       EmMeshRecord& r = meshes_[it->second];
       if (r.srcRevision == m.revision && r.srcVerts == m.pos.size() && r.srcIdx == m.idx.size()) return it->second;
-      buildMesh(r, m, generateLods);
+      buildMesh(it->second, m, generateLods);
       meshesChanged_ = true; ++layoutVersion_;
       return it->second;
     }
@@ -249,7 +272,7 @@ public:
       id = static_cast<EmMeshId>(meshes_.size());
       meshes_.emplace_back();
     }
-    buildMesh(meshes_[id], m, generateLods);
+    buildMesh(id, m, generateLods);
     meshIndex_[&m] = id;
     meshesChanged_ = true;
     return id;
@@ -538,6 +561,7 @@ public:
 
   // Entrega o que mudou desde a ultima chamada e zera as marcas. Muita coisa suja (mais da metade e acima de 4096): rebuild.
   void takeUpdates(EmUpdates& out) {
+    if (!lodJobs_.empty()) finishLods();
     out.full.clear(); out.xform.clear();
     out.instanceCount = size();
     out.layoutChanged = layout() || layoutReported_ != layoutBuilt_;
@@ -649,6 +673,26 @@ private:
   }
 
   // Anexa um nivel (malha `lm`) a malha combinada e devolve a faixa dele.
+  // Cadeia LOD1..3 (cada nivel simplifica o anterior); para quando quase nao simplifica ou falha.
+  static std::vector<Mesh> simplifyChain(const Mesh& m, const EmLodSettings& set) {
+    std::vector<Mesh> out;
+    out.reserve(3);   // prev aponta para out.back(): sem realocar
+    const u32 tris = static_cast<u32>(m.idx.size() / 3);
+    u32 prevTris = tris;
+    const f32 keeps[3] = {set.keep1, set.keep2, set.keep3};
+    const f32 hardDeg[3] = {60.f, 75.f, 95.f};   // relaxa quinas internas nos LODs distantes; bordas abertas continuam 100% travadas
+    const Mesh* prev = &m;
+    for (int k = 0; k < 3; ++k) {
+      const f32 relKeep = std::clamp((static_cast<f32>(tris) * keeps[k]) / static_cast<f32>(std::max(1u, prevTris)), 0.05f, 0.9f);
+      Mesh s = SimplifyMesh(*prev, relKeep, hardDeg[k]);
+      const u32 st = static_cast<u32>(s.idx.size() / 3);
+      if (st == 0 || s.normal.size() != s.pos.size() || st * 10u >= prevTris * 9u) break;
+      prevTris = st;
+      out.push_back(std::move(s));
+      prev = &out.back();
+    }
+    return out;
+  }
   static EmMeshLod appendLod(Mesh& dst, const Mesh& lm, bool withUv) {
     EmMeshLod l;
     l.baseVertex = static_cast<i32>(dst.pos.size());
@@ -664,7 +708,8 @@ private:
     return l;
   }
 
-  void buildMesh(EmMeshRecord& r, const Mesh& m, bool generateLods = true) {
+  void buildMesh(EmMeshId id, const Mesh& m, bool generateLods = true) {
+    EmMeshRecord& r = meshes_[id];
     r.source = &m; r.srcRevision = m.revision; r.srcVerts = m.pos.size(); r.srcIdx = m.idx.size();
     r.bounds = boundsOf(m);
     r.lodCount = 1;
@@ -677,18 +722,14 @@ private:
       r.lod[0] = appendLod(r.combined, m, withUv);
       const u32 tris = static_cast<u32>(m.idx.size() / 3);
       if (tris >= lodSettings_.minTriangles && tris <= lodSettings_.maxTriangles) {
-        u32 prevTris = tris;
-        const f32 keeps[3] = {lodSettings_.keep1, lodSettings_.keep2, lodSettings_.keep3};
-        const f32 hardDeg[3] = {60.f, 75.f, 95.f};   // relaxa quinas internas nos LODs distantes; bordas abertas continuam 100% travadas
-        Mesh prevMesh = m;
-        for (int k = 0; k < 3; ++k) {
-          const f32 relKeep = std::clamp((static_cast<f32>(tris) * keeps[k]) / static_cast<f32>(std::max(1u, prevTris)), 0.05f, 0.9f);
-          Mesh s = SimplifyMesh(prevMesh, relKeep, hardDeg[k]);
-          const u32 st = static_cast<u32>(s.idx.size() / 3);
-          if (st == 0 || s.normal.size() != s.pos.size() || st * 10u >= prevTris * 9u) break;   // quase nao simplificou (ou falhou): para a cadeia
-          r.lod[r.lodCount++] = appendLod(r.combined, s, withUv);
-          prevTris = st;
-          prevMesh = std::move(s);
+        if (!asyncLods_) {
+          for (const Mesh& lm : simplifyChain(m, lodSettings_)) r.lod[r.lodCount++] = appendLod(r.combined, lm, withUv);
+        } else {
+          ++r.version; r.combined.revision = r.version;
+          // Copia a fonte: o chamador pode trocar/liberar a malha antes do job acabar.
+          lodJobs_.push_back({id, r.version, withUv,
+                              std::async(std::launch::async, [src = m, set = lodSettings_] { return simplifyChain(src, set); })});
+          return;
         }
       }
     }
@@ -725,6 +766,9 @@ private:
   u32 visCapacity_ = 0;
   bool meshesChanged_ = false, rebuildAll_ = false;
   EmLodSettings lodSettings_;
+  struct LodJob { EmMeshId id; u32 version; bool withUv; std::future<std::vector<Mesh>> fut; };
+  std::vector<LodJob> lodJobs_;   // ultimo membro: destruido primeiro, espera os jobs antes do resto sumir
+  bool asyncLods_ = false;
   EmStats stats_;
   u64 uid_ = 0;
 };

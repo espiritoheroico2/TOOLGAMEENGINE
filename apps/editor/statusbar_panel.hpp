@@ -57,6 +57,9 @@ class StatusBarPanel {
     const SU::Vec4 hairline = sui::PaletteColor(tc.hairline);
     canvas_.addSolid(0.f, 0.f, windowW, 1.f, hairline, 0.2f);   // filete de cima: separa a barra do dock
     float x = kPad;
+    // Idioma fica a direita (linha 88). Limita cada segmento ao espaco antes dele, senao um segmento longo o cobre.
+    const float langW = canvas_.layout(model_.language(), fontSize).size.x;
+    const float rightLimit = windowW - kPad - langW - kSeparatorGap;
     bool first = true;
     for (const Segment& segment : model_.segments()) {
       if (!first) {
@@ -71,11 +74,11 @@ class StatusBarPanel {
         x += kDotSize + kDotGap;
         // Slot de largura fixa (o maior valor esperado): o texto seguinte nao treme quando o FPS muda de digitos.
         const float slot = canvas_.layout("888 FPS", fontSize).size.x;
-        const float w = canvas_.addText(x, textY, segment.text, fontSize, colorOf(segment.tone), windowW * 0.5f);
+        const float w = canvas_.addText(x, textY, segment.text, fontSize, colorOf(segment.tone), std::max(0.f, rightLimit - x));
         x += std::max(w, slot);
         continue;
       }
-      x += canvas_.addText(x, textY, segment.text, fontSize, colorOf(segment.tone), windowW * 0.5f);
+      x += canvas_.addText(x, textY, segment.text, fontSize, colorOf(segment.tone), std::max(0.f, rightLimit - x));
       if (segment.progress >= 0.f) {   // barra de progresso (shaders): trilho + preenchimento
         const float by = (barHeight - kBarH) * 0.5f;
         const float barRadius = SU::ConcentricRadius(tokens_.radiusSm, 1.f);

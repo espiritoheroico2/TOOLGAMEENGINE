@@ -7,6 +7,7 @@
 #include "dev_flags.hpp"
 #include "bench_report.hpp"
 #include "assets_panel.hpp"
+#include "project_watch.hpp"
 #include "drag_ref.hpp"
 #include <cctype>
 #include "editor_state.hpp"
@@ -359,6 +360,9 @@ static int runEditorMain(int argc, char** argv) {
   // rasterizacao de CPU). Agora tenta a GPU na ordem Vulkan -> Direct3D 12 -> OpenGL; so cai na CPU se as tres falharem.
   const bool autoApi = startApi < 0 && savedApi < 0;
   if (startApi < 0) startApi = std::max(savedApi, 0);
+  // A tela de inicio grava as configuracoes ANTES da API subir (UI no Diligent): com o padrao 0 gravava "CPU" e,
+  // se a sessao morresse sem a gravacao da saida, a proxima abria no renderizador de software (quadros de ~1,2 s).
+  ed.apiRequested = autoApi ? -1 : startApi;   // -1 = automatico (loadSettings le assim)
   auto applyStartApi = [&] {
     if (!autoApi) { ed.applyApi(startApi); return; }
     for (int choice : {1, 3, 2}) {   // 1 = Vulkan, 3 = Direct3D 12, 2 = OpenGL (ver Editor::apiName)
@@ -1198,6 +1202,7 @@ static int runEditorMain(int argc, char** argv) {
       }
       if (ed.logKeys && e.type == SDL_EVENT_TEXT_INPUT) tool::logInfo(std::string("[keys] text '") + (e.text.text ? e.text.text : "") + "'");
       if (e.type == SDL_EVENT_MOUSE_MOTION && ed.freeFly) { ed.mouseDX += e.motion.xrel; ed.mouseDY += e.motion.yrel; } // navegacao livre: mouse capturado
+      if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED) editor::touchAssets();   // voltou de outro app: reconfere as listas (rede de seguranca do vigia)
       if (e.type == SDL_EVENT_QUIT || (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e.window.windowID == SDL_GetWindowID(window))) {
         if (!headless && maxFrames <= 0 && !playerMode && gModal) {
           gModal->openConfirm("Fechar a ToolEngine?", "Deseja realmente sair do editor?", "Sair", "Cancelar",
@@ -1234,6 +1239,10 @@ static int runEditorMain(int argc, char** argv) {
       ed.updateFx(static_cast<float>(benchDt > 0.0 ? benchDt : frameClock.dt()));   // particulas v2 (no bench, passo fixo = reproduzivel)
     }
     { tool::CpuPassScope cs(ed.gpuDev.get(), "upd:imports"); editor::processImports(ed); tickNtbc(ed); }
+    {   // arquivo criado/apagado/renomeado no projeto (fora do editor tambem): as listas de assets/cenas se refazem
+      static editor::ProjectWatch projectWatch;
+      if (projectWatch.poll(ed.project.root)) { editor::touchAssets(); ed.requestFrame(); }
+    }
     {
       std::string nextProj;
       { std::lock_guard<std::mutex> lk(editor::gOpenProjectMutex); if (!editor::gPendingOpenProject.empty()) nextProj.swap(editor::gPendingOpenProject); }

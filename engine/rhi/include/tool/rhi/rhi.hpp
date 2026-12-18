@@ -270,6 +270,8 @@ public:
   // done volta a 0 quando pending chega a 0. Backends sem contagem devolvem 0.
   virtual unsigned pendingShaderCompiles() const { return 0; }
   virtual unsigned doneShaderCompiles() const { return 0; }
+  // Quantos shaders foram criados a partir do bytecode em disco (cache quente) em vez de recompilados. Para teste/diagnostico.
+  virtual unsigned byteCacheLoads() const { return 0; }
   // Grava o cache de shaders/PSOs em disco (no-op se nao ha cache). Chamar ao fechar e apos compilacoes novas.
   virtual void saveShaderCache() {}
   // Libera o recurso do handle. Handle obsoleto gera aviso e nao faz nada.

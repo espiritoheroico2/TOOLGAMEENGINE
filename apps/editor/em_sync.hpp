@@ -170,6 +170,7 @@ inline void Editor::emSyncScene() {
   const bool first = !emStore_;
   if (first) {
     emStore_ = std::make_unique<tool::render::EntityManager>();
+    emStore_->setAsyncLods(true);   // LODs simplificados em segundo plano: abrir a cena nao trava o 1o quadro
     emEntry_.clear(); emChunks_.clear(); emCpuList_.clear(); emShadowList_.clear(); emPrevSelected_ = {};
     emStaticBatches_.clear(); emStaticMembers_.clear(); emStaticDirty_ = true;
   }
@@ -189,6 +190,7 @@ inline void Editor::emSyncScene() {
     }
     emStaticBatches_.clear(); emStaticMembers_.clear(); emStaticDirty_ = true;
     emStore_ = std::make_unique<tool::render::EntityManager>();
+    emStore_->setAsyncLods(true);   // LODs simplificados em segundo plano: abrir a cena nao trava o 1o quadro
     emEntry_.clear(); emMultiParts_.clear(); emChunks_.clear(); emGrass_.clear(); emGrassStoreUid_ = 0; emCpuList_.clear(); emShadowList_.clear();
   }
   tool::render::EntityManager& emr = *emStore_;
@@ -239,6 +241,8 @@ inline void Editor::emSyncScene() {
   const std::uint32_t stamp = emSeenStamp_;
 
   const auto tScan0 = Clock::now();
+  auto emMark = [](const char* n, Clock::time_point a) { tool::passCpuLog().add(n, std::chrono::duration<double, std::milli>(Clock::now() - a).count()); };   // spikes.log
+  emMark("em:pre", t0);
   if (mrDirty) ++emSync_.mrDirtySyncs;
   if (incremental) { ++emSync_.incSyncs; emSync_.candidates += emCandScratch_.size(); } else ++emSync_.fullSyncs;
   // ---- Passo 1: quem precisa de trabalho? kind 1 = reclassificar/registrar, 2 = so a matriz ----
@@ -345,6 +349,9 @@ inline void Editor::emSyncScene() {
   }
 
   const auto tApply0 = Clock::now();
+  emMark("em:scan", tScan0);
+  double msModel = 0, msTex = 0, msReg = 0, msMat = 0;   // spikes.log: onde a aplicacao pesa
+  auto acc = [](double& m, Clock::time_point a) { m += std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
   { const double ms = std::chrono::duration<double, std::milli>(tApply0 - tScan0).count(); emSync_.scanMs += ms; if (!mrDirty) { emSync_.cleanScanMs += ms; ++emSync_.cleanSyncs; } }
   // ---- Passada 2 (serial): registra/atualiza/remove no Entity Manager ----
   bool staticBatchDirty = emStaticDirty_ || first || assetsChanged || reflChanged || mrDirty;
@@ -394,7 +401,7 @@ inline void Editor::emSyncScene() {
     else if (e == selected || cw.hasByIndex<PlanarMirrorComp>(i) || isSkinned(e)) state = 2;   // skinning muda a malha todo quadro: so a CPU acompanha
     else if (mr.shape == 3 && mr.node >= 0) {
       // No de modelo 3D importado (1 ou N materiais/submeshes do Blender): envia TODOS os submeshes opacos direto ao EntityManager GPU!
-      const auto* lm = lib.model(mr.modelPath());
+      auto tm = Clock::now(); const auto* lm = lib.model(mr.modelPath()); acc(msModel, tm);
       if (lm && static_cast<std::size_t>(mr.node) < lm->data.nodes.size() && !cw.hasByIndex<PartOverrides>(i) && tool::render::isAffineFinite(emW)) {
         const auto& np = lm->data.nodes[static_cast<std::size_t>(mr.node)].parts;
         if (!np.empty()) {
@@ -410,12 +417,15 @@ inline void Editor::emSyncScene() {
             pm.sspEnabled = mr.sspEnabled;   // flags por objeto (bit 21 do texInfo.z) nas partes de modelo
             applyLocalSssToMaterial(e, mr, pm);
             if (oddFlip) pm.doubleSided = true;   // espelho impar inverte o winding: evita backface culling invertido
+            tm = Clock::now();
             if (np.size() == 1) {
               if (mr.textureId != 0) pm.albedoMap = lib.texture(mr.texturePath());
               if (mr.normalMapId != 0) { pm.normalMap = lib.texture(mr.normalMapPath()); pm.normalStrength = mr.normalStrength; }
             }
             const bool emissive = pm.emissive.x > 0.f || pm.emissive.y > 0.f || pm.emissive.z > 0.f;
+            acc(msTex, tm); tm = Clock::now();
             const tool::render::EmMeshId pmid = emr.registerMesh(part.meshRef(), /*generateLods=*/mv.n < 16);
+            acc(msReg, tm);
             if (pmid == tool::render::kEmNone || pm.opacity < 1.f || emissive) { allOk = false; break; }
             if (pi == 0) { meshId = pmid; mat = pm; }
             else extraSpecs.push_back({pmid, pm});
@@ -423,13 +433,16 @@ inline void Editor::emSyncScene() {
           if (allOk && meshId != tool::render::kEmNone) state = 1;
         }
       }
-    } else if (const tool::Mesh* mesh = meshOf(mr)) {
+    } else if (const tool::Mesh* mesh = [&] { const auto t = Clock::now(); const tool::Mesh* r = meshOf(mr); acc(msModel, t); return r; }()) {
+      auto tm = Clock::now();
       mat = materialFor(e, mr, memo, false);
       applyLocalSssToMaterial(e, mr, mat);
       if (oddFlip) mat.doubleSided = true;
       const tool::Vec3 em3 = mat.emissive;
       const bool emissive = em3.x > 0.f || em3.y > 0.f || em3.z > 0.f;
+      acc(msMat, tm); tm = Clock::now();
       meshId = emr.registerMesh(*mesh);
+      acc(msReg, tm);
       if (meshId != tool::render::kEmNone && mat.opacity >= 1.f && !mat.alphaBlend && !emissive && tool::render::isAffineFinite(emW)) state = 1;
     }
     en.casts = 0;
@@ -501,6 +514,9 @@ inline void Editor::emSyncScene() {
     applyWorkEntity(i, wk.kind == 3);
   }
   emPrevSelected_ = selected;
+  emMark("em:apply", tApply0);
+  for (auto [n, v] : {std::pair{"em:model", msModel}, {"em:tex", msTex}, {"em:register", msReg}, {"em:material", msMat}}) if (v > 0.5) tool::passCpuLog().add(n, v);
+  const auto tBatch0 = Clock::now();
 
   // ---- Spatial Static Batching (celula 16m): funde nos estaticos (shape=3, node>=0) com count==1 em lotes GPU ----
   if (staticBatchDirty) {
@@ -659,6 +675,8 @@ inline void Editor::emSyncScene() {
     emStaticDirty_ = false;
     }
   }
+  emMark("em:static batch", tBatch0);
+  const auto tPost0 = Clock::now();
   { const double ms = std::chrono::duration<double, std::milli>(Clock::now() - tApply0).count(); emSync_.applyMs += ms; if (!mrDirty) emSync_.cleanApplyMs += ms; }
 
   // ---- Chunks de blocos (VoxelChunk) -> EntityManager (Mega-Buffer + GPU Culling + LOD0/1/2 + CSM GPU) ----
@@ -770,6 +788,7 @@ inline void Editor::emSyncScene() {
   emKey_ = key; emKeyValid_ = true;
   syncGrassToEm();
   ++emSync_.syncs;
+  emMark("em:post", tPost0);
   emSync_.lastMs = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
   emSync_.totalMs += emSync_.lastMs;
 }

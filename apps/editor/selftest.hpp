@@ -2059,6 +2059,27 @@ void main() {
     }
   }
 
+  // Cache de bytecode: criar o MESMO shader duas vezes deve trazer a 2a do bytecode salvo em disco (sem recompilar), nos 2 backends.
+  // Fonte unica por execucao (timestamp no comentario entra no hash) para nunca colidir com um .bin de uma run anterior.
+  for (auto be : { tool::rhi::Backend::D3D12, tool::rhi::Backend::Vulkan }) {
+    tool::rhi::DeviceInfo di; di.backend = be; di.width = 64; di.height = 64;
+    auto gpu = tool::rhi::createDiligentDevice(di);
+    if (!gpu) continue;
+    const long long stamp = static_cast<long long>(std::chrono::system_clock::now().time_since_epoch().count());
+    const std::string src = "// bytecache-test " + std::to_string(stamp) + "\n"
+                            "RWStructuredBuffer<float> Out;\n[numthreads(1,1,1)]\nvoid main(){ Out[0] = 1.0; }\n";
+    tool::rhi::ShaderDesc sd; sd.stage = tool::rhi::ShaderStage::Compute; sd.entry = "main"; sd.name = "bytecache_test"; sd.source = src;
+    const unsigned loads0 = gpu->byteCacheLoads();
+    const tool::rhi::ShaderId s1 = gpu->createShader(sd);   // frio: compila e grava o .bin
+    const unsigned loads1 = gpu->byteCacheLoads();
+    const tool::rhi::ShaderId s2 = gpu->createShader(sd);   // quente: carrega do bytecode, sem recompilar
+    const unsigned loads2 = gpu->byteCacheLoads();
+    check(!s1.isNull() && !s2.isNull() && loads1 == loads0 && loads2 == loads1 + 1,
+          be == tool::rhi::Backend::D3D12
+            ? "cache de bytecode (d3d12): 2a criacao do mesmo shader vem do bytecode salvo, sem recompilar"
+            : "cache de bytecode (vulkan): 2a criacao do mesmo shader vem do bytecode salvo, sem recompilar");
+  }
+
   // F1c do ray tracing: isola os dois fatores do F1b. Cada variante e um TLAS novo (sem reconstrucao) ou reconstruido com menos
   // instancias, com vertices de 12 ou 32 bytes. Mostra qual combinacao acerta.
   {
@@ -2735,6 +2756,7 @@ void main() {
     // Verifica tambem que o EntityManager gera cadeia de LOD simplificada (LOD0 -> LOD1 -> LOD2 -> LOD3) para o tile de terreno.
     if (m0 && ed.emStore_) {
       const auto mid = ed.emStore_->registerMesh(*m0);
+      ed.emStore_->finishLods(true);   // LODs saem em segundo plano no editor: espera a cadeia
       const auto& rec = ed.emStore_->mesh(mid);
       check(rec.lodCount >= 3 && rec.lod[rec.lodCount - 1].indexCount < rec.lod[0].indexCount,
             "dissolve lod: terrain tile simplifies cleanly across multiple LOD levels without vanishing");
@@ -3181,6 +3203,22 @@ void main() {
       std::printf("  rt2 %s %s: blas %u->%u tlasB %u->%u tlasR %u->%u flat %u->%u inst %zu\n", api, "malha", bb1, ed.blasBuilds, tb0, ed.tlasBuilds, tr0, ed.tlasRefits, fl0, ed.rtBvhBuilds + ed.rtBvhRefits, ed.rt2Inst_.size());
       // shortcut: confere so que a BLAS da malha editada foi refeita; hoje sao 5 BLAS e 2 coletas completas (Q-184), apertar para bb1 + 1 quando corrigir.
       check(ed.blasBuilds > bb1 && std::fabs(down(63.f, 0.f) - 9.5f) < 1e-3f, (std::string("RT 2 niveis (") + api + "): malha editada refaz a BLAS dela").c_str());
+      // BLAS grande assincrona: baixando o limiar, os cubos (12 tris) passam a construir em segundo plano (nao travam a thread principal).
+      // A malha fica fora do RT por alguns quadros (rt2Pending_) e entra depois do Commit; os raios voltam a acertar. Modela o caso real (Bistro): o build pesado sai da thread principal.
+      ed.rt2AsyncTris_ = 4;                       // cubo = 12 tris > 4 -> caminho assincrono
+      ed.rt2BlasOf_.clear(); ed.rt2Valid_ = false; ed.rt2Sig_ = 0;   // forca recoleta: a BLAS do cubo vai para segundo plano
+      bool sawPending = false;
+      int fAsync = 0;
+      for (; fAsync < 200; ++fAsync) {
+        (void)ed.renderView(cam, 32, 32, false, Zone::GameRender, nullptr);
+        if (!ed.rt2Pending_.empty()) sawPending = true;   // a BLAS grande saiu da thread principal (nao travou o quadro)
+        if (ed.rt2Valid_ && ed.rt2Pending_.empty() && ed.rt2Sig_ == ed.rtSigCache_.sig && ed.rt2SentSig_ == ed.rt2Sig_ && std::fabs(down(63.f, 0.f) - 9.5f) < 1e-3f) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      }
+      // down(63): cubo vizinho nao movido (o cubo 0 em x=60 foi levantado para y=2 acima); 9.5 confirma que a BLAS assincrona entrou no TLAS.
+      check(sawPending && fAsync < 200 && std::fabs(down(63.f, 0.f) - 9.5f) < 1e-3f,
+            (std::string("RT 2 niveis async (") + api + "): BLAS grande constroi em segundo plano (rt2Pending_) e os raios voltam a acertar depois do Commit").c_str());
+      ed.rt2AsyncTris_ = 80000;                   // restaura o limiar padrao
       ed.destroy(extra);
       for (tool::Entity c : cubes) ed.destroy(c);
       L = savedL;

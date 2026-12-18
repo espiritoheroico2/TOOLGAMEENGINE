@@ -90,6 +90,27 @@ class Model {
     return leaf && leaf->tabs.SelectContent(w);
   }
 
+  // Move a aba `w` para a posicao `newIndex` da propria folha (erase+insert; indice preso ao fim). A aba ativa
+  // continua a mesma. False (sem mudar nada) se `w` nao esta em grupo de abas ou o indice ja e o dela.
+  // Refaz o grupo porque a lista de abas do SpriteUi e privada (sem mexer na biblioteca).
+  bool moveTab(SU::UIHandle w, std::size_t newIndex) {
+    SW::UIDockNode* leaf = find(root_, w);
+    if (!leaf || leaf->tabs.TabCount() < 2) return false;
+    std::vector<SW::UITab> t = leaf->tabs.GetTabs();
+    const auto it = std::find_if(t.begin(), t.end(), [&](const SW::UITab& x) { return x.contentHandle == w; });
+    if (it == t.end()) return false;
+    newIndex = std::min(newIndex, t.size() - 1);
+    if (static_cast<std::size_t>(it - t.begin()) == newIndex) return false;
+    const SU::UIHandle active = leaf->tabs.GetActiveContent();
+    const SW::UITab moved = *it;
+    t.erase(it);
+    t.insert(t.begin() + static_cast<std::ptrdiff_t>(newIndex), moved);
+    leaf->tabs = SW::UITabGroupComponent{};
+    for (const SW::UITab& x : t) (void)leaf->tabs.AddTab(x.title, x.contentHandle, x.closeable);
+    (void)leaf->tabs.SelectContent(active);
+    return true;
+  }
+
   // Folhas com o conteudo visivel e o retangulo da folha: entrada do DockDragController.
   [[nodiscard]] std::vector<SW::DockLeafRect> leaves() const {
     std::vector<SW::DockLeafRect> out;
