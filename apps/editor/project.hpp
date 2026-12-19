@@ -21,6 +21,8 @@
 
 #include <chrono>
 #include <algorithm>
+#include <deque>
+#include <future>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -265,7 +267,7 @@ public:
     if (auto it = models_.find(rel); it != models_.end()) { forget(*it->second); models_.erase(it); }
     sounds_.erase(rel); failed_.erase(rel); tint_.erase(rel);
     if (auto it = textures_.find(rel); it != textures_.end()) { if (onTextureForget && it->second) onTextureForget(it->second->id); textures_.erase(it); }   // libera a textura da GPU
-    failedTex_.erase(rel);
+    failedTex_.erase(rel); dropTexJob(rel);
   }
   // Esvazia todos os caches, avisando o renderizador de GPU de cada malha e textura que some.
   void clear() {
@@ -274,6 +276,7 @@ public:
     models_.clear(); sounds_.clear(); failed_.clear(); tint_.clear();
     if (onTextureForget) for (auto& [k, t] : textures_) if (t) onTextureForget(t->id);
     textures_.clear(); failedTex_.clear();
+    texJobs_.clear(); texQueue_.clear(); texRunning_ = 0;   // o destrutor do future espera a decodificacao em curso
   }
 
   // Textura de albedo (PNG, JPG, BMP, TGA) do projeto. Falha fica em cache para nao repetir a cada quadro.
@@ -291,6 +294,39 @@ public:
     textures_[rel] = std::move(t);
     return out;
   }
+  // Abertura sem travar: a textura e decodificada em segundo plano e, ate ficar pronta, volta nullptr (o objeto aparece sem
+  // ela por alguns quadros). pollTextures() integra as prontas. Desligado (sincrono) no selftest e nos benchmarks headless.
+  void setAsyncTextures(bool on) { asyncTex_ = on; }
+  const tool::Texture* textureAsync(const std::string& rel) {
+    if (!asyncTex_) return texture(rel);
+    if (auto it = textures_.find(rel); it != textures_.end()) return it->second.get();
+    if (rel.empty() || failedTex_.count(rel) || texJobs_.count(rel)) return nullptr;
+    texJobs_[rel];   // na fila; comeca quando houver vaga (startTexJobs)
+    texQueue_.push_back(rel);
+    startTexJobs();
+    return nullptr;
+  }
+  // Uma vez por quadro: integra as texturas decodificadas. true se alguma chegou (quem a usa refaz o material).
+  bool pollTextures() {
+    bool arrived = false;
+    for (auto it = texJobs_.begin(); it != texJobs_.end();) {
+      TexJob& j = it->second;
+      if (!j.fut.valid() || j.fut.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++it; continue; }
+      TexDecoded d = j.fut.get(); --texRunning_;
+      if (textures_.count(it->first)) {}   // texture() sincrono ja carregou: o ponteiro dele fica, este resultado sai
+      else if (d.tex) { textures_[it->first] = std::move(d.tex); arrived = true; }
+      else { failedTex_.insert(it->first); tool::logError("could not load texture '" + it->first + "': " + d.err); }
+      it = texJobs_.erase(it);
+    }
+    startTexJobs();
+    if (arrived) ++texArrivals_;
+    return arrived;
+  }
+  // Sobe quando uma textura assincrona chega (nenhum ponteiro antigo fica velho, diferente de serial()).
+  std::uint64_t textureArrivals() const { return texArrivals_; }
+  std::size_t pendingTextures() const { return texJobs_.size(); }
+  // Espera todas as pendentes (testes).
+  void finishTextures() { while (!texJobs_.empty()) { for (auto& [k, j] : texJobs_) if (j.fut.valid()) j.fut.wait(); pollTextures(); } }
   // Esquece a textura de um caminho (depois de gravar a imagem): a proxima consulta recarrega do disco. O serial sobe
   // para o Entity Manager refazer os ponteiros, e o aviso de GPU sai pelo mesmo caminho do cache.
   void reloadTexture(const std::string& rel) {
@@ -299,7 +335,7 @@ public:
       textures_.erase(it);
       ++serial_;
     }
-    failedTex_.erase(rel);
+    failedTex_.erase(rel); dropTexJob(rel);
   }
   size_t meshCount() const { return models_.size(); }
   // Sobe quando um asset sai do cache (malha/textura recarregada ou descartada): ponteiros guardados antes ficam velhos.
@@ -369,6 +405,30 @@ private:
     for (auto& [k, v] : m.nodeMeshes) onMeshForget(v.get());
     for (auto& p : m.data.parts) onMeshForget(&p.meshRef());
   }
+  struct TexDecoded { std::unique_ptr<tool::Texture> tex; std::string err; };
+  struct TexJob { std::future<TexDecoded> fut; };   // fut invalido = ainda na fila
+  static constexpr int kMaxTexJobs = 4;   // texturas grandes ocupam dezenas de MB cada: poucas ao mesmo tempo
+  void startTexJobs() {
+    while (texRunning_ < kMaxTexJobs && !texQueue_.empty()) {
+      const std::string rel = std::move(texQueue_.front()); texQueue_.pop_front();
+      const auto it = texJobs_.find(rel);
+      if (it == texJobs_.end()) continue;   // descartada (invalidate) enquanto esperava
+      const fs::path path = proj_->resolve(rel);
+      it->second.fut = std::async(std::launch::async, [path] {
+        TexDecoded d; d.tex = std::make_unique<tool::Texture>();
+        if (path.empty() || !loadImageFile(path.string(), *d.tex, &d.err)) { d.tex.reset(); if (d.err.empty()) d.err = "invalid path"; }
+        return d;
+      });
+      ++texRunning_;
+    }
+  }
+  void dropTexJob(const std::string& rel) {
+    const auto it = texJobs_.find(rel);
+    if (it == texJobs_.end()) return;
+    if (it->second.fut.valid()) --texRunning_;
+    texJobs_.erase(it);   // espera a decodificacao em curso (rara: so ao regravar a imagem)
+    std::erase(texQueue_, rel);
+  }
   // Guarda a falha no cache (nao tenta de novo a cada quadro) e escreve no log.
   void fail(const std::string& rel, const std::string& why) { failed_.insert(rel); tool::logError("could not load '" + rel + "': " + why); }
   const Project* proj_;
@@ -379,6 +439,11 @@ private:
   std::set<std::string> failed_;
   std::map<std::string, std::unique_ptr<tool::Texture>> textures_;
   std::set<std::string> failedTex_;
+  bool asyncTex_ = false;
+  std::map<std::string, TexJob> texJobs_;
+  std::deque<std::string> texQueue_;
+  int texRunning_ = 0;
+  std::uint64_t texArrivals_ = 0;
   double texMs_ = 0; int texN_ = 0;   // medida de abertura (Q-197): tempo e contagem de texturas decodificadas
 };
 

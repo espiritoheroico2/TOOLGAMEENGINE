@@ -220,6 +220,7 @@ inline void Editor::giSync(const tool::Camera& cam, int vi, const tool::Light* s
       pending = pending || !in;
       if (in) sig += (h ^ (mh * 0x9E3779B97F4A7C15ull) ^ (e.index * 0xD6E8FEB86659FD93ull)) | 1ull;   // soma: nao depende da ordem de visita
     });
+    sig += lib.textureArrivals() * 0xA24BAED4963EE407ull;   // textura que chegou do segundo plano muda o albedo da GI
     for (auto it = gi_.tracks.begin(); it != gi_.tracks.end();) it = it->second.stamp == gi_.stamp ? std::next(it) : gi_.tracks.erase(it);
     gi_.pending = pending;
     if (!gi_.geoSent || sig != gi_.sig) {

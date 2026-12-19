@@ -182,20 +182,22 @@ Ordem aprovada: Sprite Editor -> tela inicial -> abertura em segundo plano -> de
 | **"Quadro 1" de ~1 s no spikes.log** | Era o tempo da criação do editor até o 1º quadro (abertura), não uma travada. | `profiler.hpp`: não registra o frameIndex 1. | Código. |
 | **LODs da Entity Manager na thread principal** | `buildMesh` simplificava 3 níveis por malha de forma síncrona. | `EntityManager::setAsyncLods(true)` no editor: LOD0 imediato, cadeia em `std::async`, integrada em `takeUpdates` (`finishLods`). Teste `em_async_lods_arrive_later`; selftest do terreno espera com `finishLods(true)`. | Código ok, mas **não era o gargalo medido** desta cena (malhas fora da faixa de simplificação). Mantido por ser correto para cenas grandes. |
 
-### 7.2 Em investigação (parado aqui, 2026-12-18)
+### 7.2 Abertura: resolvido o `em:material`, restante em aberto
 
-- **2º quadro da abertura ~1,24 s** (cena `Meu Jogo2`, D3D12). Medidores novos no spikes.log (`TOOL_SPIKE_LOG=40`):
-  `prep:*` no preparo da cena e `em:pre/scan/apply/static batch/post` + `em:model/tex/register/material` na sincronização da Entity Manager.
-- Resultado até agora: `prep:entity manager` ~650 ms, todo em `em:apply`. Hipótese em teste: modelos/texturas carregados
-  preguiçosamente no 1º sync (`lib.model` na thread principal), apesar de `preloadSceneAssets` na abertura. O build com o detalhamento
-  `em:model/tex/register/material` foi disparado; **ler o resultado antes de mudar código**.
-- Solução final prevista (se confirmado): carregamento de modelo em segundo plano (import + decodificação de texturas em job;
-  finalização na thread principal; `lib.serial()` sobe e o EM sincroniza; objeto aparece quando pronto).
-- Restante do 2º quadro: `cpu:lighting to end` ~265 ms e `untracked` ~280 ms ainda sem dono.
+- **Causa dos 640 ms de `em:material`:** um objeto simples da cena `Main` usa como normal map um PNG 4096x4096 de 26 MB
+  (`Furey...baseColor.png`), decodificado na thread principal por `lib.texture` dentro de `materialFor`.
+- **Correção (final, não workaround):** `AssetLib::textureAsync` decodifica em segundo plano (fila, até 4 threads) e devolve
+  `nullptr` até chegar; `pollTextures()` integra uma vez por quadro em `prepareScene`; `textureArrivals()` entra na chave do `em_sync`
+  (força sincronização completa, sem recriar a EM) e na assinatura da GI. `materialFor` usa o caminho assíncrono. Só com janela
+  (`setAsyncTextures(!noWindow)`); selftest e benchmarks headless continuam síncronos. Selftest: 3 checks `async texture`.
+- **Medido (D3D12, `Meu Jogo2`):** `em:material` 640 -> 1,9 ms; 2º quadro 1240 -> 655 ms; sem queda visível quando a textura chega.
+- **Crash achado no caminho (pré-existente desde 17/12):** estouro de pilha no `amdvlk64.dll` ao criar pipelines Vulkan na troca de
+  API do selftest. `/STACK:8388608` no `tool_editor`. Selftest 1130/0.
+- **Restante do 2º quadro (655 ms):** `ui:Scenes` 134 ms, `cpu:lighting` 129 ms, `cpu:lighting to end` 173 ms, ~276 ms sem zona.
 
 ### 7.3 Próximos passos
 
-1. Ler o detalhamento `em:*` e atacar a causa (sem novo workaround).
+1. Medir e atacar o restante do 2º quadro: `ui:Scenes` (1ª montagem da janela Scenes), `cpu:lighting` e a parte sem zona.
 2. Objeto decal: `DecalComp` (textura, caixa, opacidade, tint) coletado como `LightComp`; `StructuredBuffer` de decais + atlas no
    `pbr.hlsl` (`PSMain`, antes da luz, projeção em caixa — acompanha a forma do mesh); setter no `GpuRenderer`; paridade GLSL (OpenGL).
 3. Build único + selftest + verificação visual (tela inicial, Mesh Editor câmera+gizmo, Sprite Editor pintar sem tinta dos véus).

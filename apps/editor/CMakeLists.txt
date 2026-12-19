@@ -18,6 +18,9 @@ if(TOOL_WITH_MINIAUDIO)
 endif()
 if(MSVC)
   target_compile_options(tool_editor PRIVATE /bigobj)
+  # Pilha de 8 MB na thread principal: o compilador de shader do driver Vulkan da AMD (amdvlk64) recursa fundo e estourava
+  # o padrao de 1 MB ao criar pipelines (0xC00000FD na troca de API do selftest).
+  target_link_options(tool_editor PRIVATE /STACK:8388608)
 endif()
 # Scripts 100% C++ nativos com hot-reload por DLL (QuickJS removido).
 if(TOOL_WITH_DILIGENT)

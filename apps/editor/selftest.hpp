@@ -384,6 +384,19 @@ inline int runSelfTest(const std::string& samplesDir, const std::string& filter 
     check(forgotten.size() == 2, "texture reload: invalidating an unloaded texture releases nothing");
     ed.lib.onTextureForget = nullptr;
   }
+  { // textura em segundo plano: nullptr ate chegar, depois o ponteiro e o contador de chegadas sobem (abertura sem travar)
+    ed.lib.invalidate("Assets/tx_reload.png");
+    ed.lib.setAsyncTextures(true);
+    const std::uint64_t arr0 = ed.lib.textureArrivals();
+    const tool::Texture* a0 = ed.lib.textureAsync("Assets/tx_reload.png");
+    check(a0 == nullptr && ed.lib.pendingTextures() == 1, "async texture: first request returns null and queues the decode");
+    ed.lib.finishTextures();
+    const tool::Texture* a1 = ed.lib.textureAsync("Assets/tx_reload.png");
+    check(a1 && a1->w == 256 && ed.lib.textureArrivals() == arr0 + 1 && ed.lib.pendingTextures() == 0, "async texture: arrives after poll and bumps textureArrivals");
+    check(ed.lib.textureAsync("Assets/never_there.png") == nullptr && (ed.lib.finishTextures(), ed.lib.textureAsync("Assets/never_there.png") == nullptr), "async texture: a missing file fails once and stays null");
+    ed.lib.setAsyncTextures(false);
+    ed.lib.invalidate("Assets/tx_reload.png");
+  }
   { // permutacao no lugar (ordenacao de Draws por indices): igual ao std::stable_sort sobre pares {chave, id}
     struct KV { std::uint32_t key, id; };
     auto sortedBoth = [](std::vector<KV> v) {

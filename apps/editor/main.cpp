@@ -363,6 +363,7 @@ static int runEditorMain(int argc, char** argv) {
   // A tela de inicio grava as configuracoes ANTES da API subir (UI no Diligent): com o padrao 0 gravava "CPU" e,
   // se a sessao morresse sem a gravacao da saida, a proxima abria no renderizador de software (quadros de ~1,2 s).
   ed.apiRequested = autoApi ? -1 : startApi;   // -1 = automatico (loadSettings le assim)
+  ed.lib.setAsyncTextures(!noWindow);   // janela: texturas em segundo plano; selftest/benchmark headless: sincrono (resultado deterministico)
   auto applyStartApi = [&] {
     if (!autoApi) { ed.applyApi(startApi); return; }
     for (int choice : {1, 3, 2}) {   // 1 = Vulkan, 3 = Direct3D 12, 2 = OpenGL (ver Editor::apiName)

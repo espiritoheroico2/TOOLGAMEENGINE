@@ -810,7 +810,7 @@ struct Editor {
     tool::render::EmMaterialId matId = tool::render::kEmNone;
   } crowdJob_;
   std::uint32_t emChunkSeenStamp_ = 0;
-  std::array<std::uint64_t, 12> emKey_{}; bool emKeyValid_ = false;   // versoes da ultima sincronizacao: igual = nada a fazer (O(1))
+  std::array<std::uint64_t, 13> emKey_{}; bool emKeyValid_ = false;   // versoes da ultima sincronizacao: igual = nada a fazer (O(1))
   std::uint32_t emSeenStamp_ = 0;
   std::uint64_t emChangeMark_ = 0;                 // cursor do World::changeMark da ultima sincronizacao do EM (so o que mudou depois dele)
   std::uint32_t emCandStamp_ = 0;                  // carimbo de candidatos da sincronizacao incremental atual
@@ -2568,8 +2568,8 @@ private:
     if (mr.shape == kSpriteShape) { m.alphaBlend = true; m.sortOrder = mr.sortOrder; }   // Q-213: passe transparente, alfa da imagem vale
     if (m.transmission > 0.01f && m.opacity >= 0.999f) m.opacity = 0.96f;
     if (ma) { applyMaterialAsset(m, *ma); m.shaderMode = material_asset::shaderModeOf(ma->shader); }
-    if (const char* tex = textureOf(mr, ma); tex[0]) m.albedoMap = static_cast<decltype(m.albedoMap)>(memoLookup(memo.tex, tex, [&]() -> const void* { return lib.texture(tex); }));
-    if (const char* nm = ma ? normalMapOf(ma) : mr.normalMapPath(); nm[0]) m.normalMap = static_cast<decltype(m.normalMap)>(memoLookup(memo.nm, nm, [&]() -> const void* { return lib.texture(nm); }));   // normal map (nullptr se nao carregou)
+    if (const char* tex = textureOf(mr, ma); tex[0]) m.albedoMap = static_cast<decltype(m.albedoMap)>(memoLookup(memo.tex, tex, [&]() -> const void* { return lib.textureAsync(tex); }));
+    if (const char* nm = ma ? normalMapOf(ma) : mr.normalMapPath(); nm[0]) m.normalMap = static_cast<decltype(m.normalMap)>(memoLookup(memo.nm, nm, [&]() -> const void* { return lib.textureAsync(nm); }));   // normal map (nullptr se nao carregou)
     if (highlightSel && e == selected) m.albedo = m.albedo * 1.25f;
     return m;
   }
@@ -3278,6 +3278,7 @@ private:
     if (emTeleport_) gpu.resetMotionObjects();
     emLive_ = false;
     { tool::CpuPassScope c(gpuDev.get(), "prep:region streaming"); updateRegionStreaming(cam.eye); }
+    lib.pollTextures();   // texturas decodificadas em segundo plano entram aqui, antes do EM e da GI
     tool::CpuPassScope emCpu(gpuDev.get(), "prep:entity manager");
     if (apiActive != 0) {
       if (!gpuMotion && !emFailed_ && emWantedByUser() && gpu.entityManagerSupported() && !(renderIsolated_ && scene.world().alive(isolatedRoot))) {

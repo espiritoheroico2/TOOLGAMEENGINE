@@ -174,9 +174,9 @@ inline void Editor::emSyncScene() {
     emEntry_.clear(); emChunks_.clear(); emCpuList_.clear(); emShadowList_.clear(); emPrevSelected_ = {};
     emStaticBatches_.clear(); emStaticMembers_.clear(); emStaticDirty_ = true;
   }
-  const std::array<std::uint64_t, 12> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<RenderLayerComp>() * 1099511628211ull) ^ (cw.epochOf<PlanarMirrorComp>() * 0x9E3779B97F4A7C15ull) ^ (cw.epochOf<MeshImportFix>() * 0xBF58476D1CE4E5B9ull) ^ (cw.epochOf<SssLocalComp>() * 0xD6E8FEB86659FD93ull), cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<Inactive>(),
+  const std::array<std::uint64_t, 13> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<RenderLayerComp>() * 1099511628211ull) ^ (cw.epochOf<PlanarMirrorComp>() * 0x9E3779B97F4A7C15ull) ^ (cw.epochOf<MeshImportFix>() * 0xBF58476D1CE4E5B9ull) ^ (cw.epochOf<SssLocalComp>() * 0xD6E8FEB86659FD93ull), cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<Inactive>(),
                                              (static_cast<std::uint64_t>(selected.index) << 32) | selected.generation, lib.serial(), materials.serial(),
-                                             meshSig ^ (static_cast<std::uint64_t>(lib.meshCount()) << 48), projSettings.renderLayers.reflectionSignature() ^ sssTableSig_, cw.storageCount<Transform>(), cw.epochOf<VoxelChunk>()};
+                                             meshSig ^ (static_cast<std::uint64_t>(lib.meshCount()) << 48), projSettings.renderLayers.reflectionSignature() ^ sssTableSig_, cw.storageCount<Transform>(), cw.epochOf<VoxelChunk>(), lib.textureArrivals()};
   if (emKeyValid_ && key == emKey_ && !(emStaticDirty_ && !emDeferStaticBatch)) { syncGrassToEm(); return; }   // cena parada: custo O(1)
   // Os ponteiros de malha/textura guardados nos proxies ficam velhos se um asset saiu do cache ou uma malha interna mudou: recomeca limpo.
   const bool assetsChanged = emKeyValid_ && (key[6] != emKey_[6] || key[8] != emKey_[8]);
@@ -204,7 +204,8 @@ inline void Editor::emSyncScene() {
   const std::uint64_t mark = wmut.changeMark();   // carimbo ANTES de olhar: o que mudar depois entra na proxima sincronizacao
   // Trocar os bits de reflexo de uma camada (key[9]) vale para todos os objetos dela: sincronizacao completa.
   const bool reflChanged = emKeyValid_ && key[9] != emKey_[9];
-  bool incremental = !first && emKeyValid_ && !assetsChanged && !wmDirtyAll_ && !reflChanged;
+  const bool texArrived = emKeyValid_ && key[12] != emKey_[12];   // textura chegou do segundo plano: refaz os materiais (completa)
+  bool incremental = !first && emKeyValid_ && !assetsChanged && !wmDirtyAll_ && !reflChanged && !texArrived;
   bool bulkFallback = false;                      // consulta de mudanca nao enumeravel (escrita em massa / cursor velho): hash completo do MeshRenderer
   emCandScratch_.clear();
   if (incremental) {
@@ -227,7 +228,7 @@ inline void Editor::emSyncScene() {
     if (!ok || emCandScratch_.size() > maxCand) { incremental = false; bulkFallback = !ok; }
   }
   // O que invalida o MeshRenderer de TODOS (so no modo completo): versao dele, estrutura, Inactive, assets.
-  const bool mrDirty = !incremental && (bulkFallback || first || !emKeyValid_ || reflChanged || key[0] != emKey_[0] || key[1] != emKey_[1] || key[4] != emKey_[4] ||
+  const bool mrDirty = !incremental && (bulkFallback || first || !emKeyValid_ || reflChanged || texArrived || key[0] != emKey_[0] || key[1] != emKey_[1] || key[4] != emKey_[4] ||
                                         key[6] != emKey_[6] || key[7] != emKey_[7] || key[8] != emKey_[8]);
 
   const auto mv = cw.denseView<MeshRenderer>();
