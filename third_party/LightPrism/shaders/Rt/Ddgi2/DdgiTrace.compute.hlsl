@@ -443,6 +443,13 @@ void main(uint3 id : SV_DispatchThreadID)
                     E += ddgiSunIrradiance * (ndl * kInvPi);
             }
 
+            // Score local lights by unoccluded luminance contribution and trace BVH shadow rays only for the top-8.
+            uint  topId[8];
+            float topScore[8];
+            uint  topCount = 0u;
+            uint  minSlot = 0u;
+            float minScore = 1e30f;
+
             [loop] for (uint pi = 0u; pi < ddgiNumPointLights; ++pi)
             {
                 PointLight pl = g_PointLights[pi];
@@ -454,11 +461,31 @@ void main(uint3 id : SV_DispatchThreadID)
                 float3 ldir = toL / ld;
                 float lndl = dot(hitN, ldir);
                 if (lndl <= 0.0f) continue;
-                if (DdgiBvhOccluded(biasPos, ldir, 1e-3f, max(1e-3f, ld - 2.0f * shadowBias))) continue;
                 float rr = ld / pl.radius;
                 float win = saturate(1.0f - rr * rr * rr * rr);
                 float att = (win * win) / max(d2, 1e-4f);
-                E += pl.color * (pl.intensity * att * lndl * kInvPi);
+                float3 unocc = pl.color * (pl.intensity * att * lndl * kInvPi);
+                float score = dot(unocc, float3(0.2126f, 0.7152f, 0.0722f));
+                if (score <= 1e-6f) continue;
+
+                if (topCount < 8u)
+                {
+                    topId[topCount] = pi;
+                    topScore[topCount] = score;
+                    if (score < minScore) { minScore = score; minSlot = topCount; }
+                    ++topCount;
+                }
+                else if (score > minScore)
+                {
+                    topId[minSlot] = pi;
+                    topScore[minSlot] = score;
+                    minScore = topScore[0];
+                    minSlot = 0u;
+                    [unroll] for (uint k = 1u; k < 8u; ++k)
+                    {
+                        if (topScore[k] < minScore) { minScore = topScore[k]; minSlot = k; }
+                    }
+                }
             }
 
             [loop] for (uint si = 0u; si < ddgiNumSpotLights; ++si)
@@ -475,11 +502,71 @@ void main(uint3 id : SV_DispatchThreadID)
                 float cone = saturate(dot(-ldir, sl.direction) * sl.spotScale + sl.spotOffset);
                 cone *= cone;
                 if (cone <= 1e-5f) continue;
-                if (DdgiBvhOccluded(biasPos, ldir, 1e-3f, max(1e-3f, ld - 2.0f * shadowBias))) continue;
                 float rr = ld / sl.radius;
                 float win = saturate(1.0f - rr * rr * rr * rr);
                 float att = (win * win) / max(d2, 1e-4f);
-                E += sl.color * (sl.intensity * att * cone * lndl * kInvPi);
+                float3 unocc = sl.color * (sl.intensity * att * cone * lndl * kInvPi);
+                float score = dot(unocc, float3(0.2126f, 0.7152f, 0.0722f));
+                if (score <= 1e-6f) continue;
+
+                uint encoded = 0x80000000u | si;
+                if (topCount < 8u)
+                {
+                    topId[topCount] = encoded;
+                    topScore[topCount] = score;
+                    if (score < minScore) { minScore = score; minSlot = topCount; }
+                    ++topCount;
+                }
+                else if (score > minScore)
+                {
+                    topId[minSlot] = encoded;
+                    topScore[minSlot] = score;
+                    minScore = topScore[0];
+                    minSlot = 0u;
+                    [unroll] for (uint k = 1u; k < 8u; ++k)
+                    {
+                        if (topScore[k] < minScore) { minScore = topScore[k]; minSlot = k; }
+                    }
+                }
+            }
+
+            [loop] for (uint li = 0u; li < topCount; ++li)
+            {
+                uint enc = topId[li];
+                if ((enc & 0x80000000u) == 0u)
+                {
+                    PointLight pl = g_PointLights[enc];
+                    float3 toL = pl.position - hp;
+                    float d2 = dot(toL, toL);
+                    float ld = sqrt(max(d2, 1e-8f));
+                    float3 ldir = toL / ld;
+                    float lndl = dot(hitN, ldir);
+                    if (!DdgiBvhOccluded(biasPos, ldir, 1e-3f, max(1e-3f, ld - 2.0f * shadowBias)))
+                    {
+                        float rr = ld / pl.radius;
+                        float win = saturate(1.0f - rr * rr * rr * rr);
+                        float att = (win * win) / max(d2, 1e-4f);
+                        E += pl.color * (pl.intensity * att * lndl * kInvPi);
+                    }
+                }
+                else
+                {
+                    SpotLight sl = g_SpotLights[enc & 0x7FFFFFFFu];
+                    float3 toL = sl.position - hp;
+                    float d2 = dot(toL, toL);
+                    float ld = sqrt(max(d2, 1e-8f));
+                    float3 ldir = toL / ld;
+                    float lndl = dot(hitN, ldir);
+                    float cone = saturate(dot(-ldir, sl.direction) * sl.spotScale + sl.spotOffset);
+                    cone *= cone;
+                    if (!DdgiBvhOccluded(biasPos, ldir, 1e-3f, max(1e-3f, ld - 2.0f * shadowBias)))
+                    {
+                        float rr = ld / sl.radius;
+                        float win = saturate(1.0f - rr * rr * rr * rr);
+                        float att = (win * win) / max(d2, 1e-4f);
+                        E += sl.color * (sl.intensity * att * cone * lndl * kInvPi);
+                    }
+                }
             }
 
             if (ddgiMultiBounce > 0.0f && (ddgiFlags & 4u) != 0u)

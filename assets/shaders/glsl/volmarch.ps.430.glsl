@@ -70,6 +70,7 @@ layout(binding = 4, std140) uniform VolCB
     vec4 SunExtra;
     VolLocal Locals[4];
     VolWindow Windows[4];
+    vec4 Motes;
 } _389;
 
 layout(binding = 2, std140) uniform CsmCB

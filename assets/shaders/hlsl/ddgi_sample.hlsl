@@ -34,24 +34,39 @@ SamplerState             LinearClamp    : register(s0);
 DDGI_DECLARE_SAMPLE_VOLUME(DdgiSampleNearVolume, NearIrrAtlas, NearDistAtlas, NearProbeState, LinearClamp)
 DDGI_DECLARE_SAMPLE_VOLUME(DdgiSampleFarVolume,  FarIrrAtlas,  FarDistAtlas,  FarProbeState,  LinearClamp)
 
+float DdgiCamVolumeFade(float3 worldPos, float3 camPos, float3 origin, float spacing, uint3 dim)
+{
+    if (spacing <= 1e-6f || any(dim < 2u))
+        return 0.0f;
+
+    float3 halfExtent = 0.5f * float3(dim - 1u) * spacing;
+    float3 gridCenter = origin + halfExtent;
+    float3 camDrift = abs(camPos - gridCenter) / spacing;
+    float track = 1.0f - smoothstep(1.6f, 2.5f, max(camDrift.x, max(camDrift.y, camDrift.z)));
+
+    float3 q = (worldPos - origin) / spacing;
+    float3 physEdge = saturate(min(q, float3(dim - 1u) - q) * float3(0.5f, 1.0f, 0.5f));
+    float physFade = min(physEdge.x, min(physEdge.y, physEdge.z));
+    physFade = physFade * physFade * (3.0f - 2.0f * physFade);
+
+    float3 camHalf = max(halfExtent - 1.5f * spacing, 0.5f * spacing);
+    float3 camDist = camHalf - abs(worldPos - camPos);
+    float camFade = smoothstep(0.0f, 1.5f * spacing, min(camDist.x, min(camDist.y, camDist.z)));
+
+    return lerp(physFade, camFade, track);
+}
+
 float DdgiSampleDual(
     DdgiSampleParams nearP,
     DdgiSampleParams farP,
     float3 worldPos,
     float3 N,
     float3 V,
+    float3 camPos,
     out float3 outIrradiance)
 {
     outIrradiance = float3(0.0f, 0.0f, 0.0f);
-    float nearCascadeFactor = 0.0f;
-    if (nearP.spacing > 1e-6f && all(nearP.dim >= 2u))
-    {
-        float3 nearMin = nearP.origin;
-        float3 nearMax = nearP.origin + float3(nearP.dim - 1u) * nearP.spacing;
-        float3 minEdgeDist = min(worldPos - nearMin, nearMax - worldPos);
-        float edgeDist = min(minEdgeDist.x, min(minEdgeDist.y, minEdgeDist.z));
-        nearCascadeFactor = smoothstep(0.0f, 1.5f * nearP.spacing, edgeDist);
-    }
+    float nearCascadeFactor = DdgiCamVolumeFade(worldPos, camPos, nearP.origin, nearP.spacing, nearP.dim);
 
     float3 nearIrr = float3(0.0f, 0.0f, 0.0f);
     float nearWeight = 0.0f;
@@ -124,10 +139,7 @@ float4 DdgiSamplePS(VSOut i) : SV_Target
     float3 boxOrigin = dualCascade ? FarOriginSpacing.xyz : NearOriginSpacing.xyz;
     float  boxSpacing = dualCascade ? FarOriginSpacing.w : NearOriginSpacing.w;
     uint3  boxDim = dualCascade ? FarDimMaxDist.xyz : NearDimMaxDist.xyz;
-    float3 q = (worldPos - boxOrigin) / max(boxSpacing, 1e-4f);
-    float3 boxEdge = saturate(min(q, float3(boxDim - 1u) - q) * float3(0.5f, 1.0f, 0.5f));
-    float boxW = min(boxEdge.x, min(boxEdge.y, boxEdge.z));
-    boxW = boxW * boxW * (3.0f - 2.0f * boxW);
+    float boxW = DdgiCamVolumeFade(worldPos, Cam.xyz, boxOrigin, boxSpacing, boxDim);
     if (boxW <= 1e-5f)
         return float4(0.0f, 0.0f, 0.0f, 0.0f);
 
@@ -142,7 +154,7 @@ float4 DdgiSamplePS(VSOut i) : SV_Target
     if (dualCascade)
     {
         DdgiSampleParams farP = MakeCascadeParams(FarOriginSpacing, FarScrollGamma, FarDimMaxDist, FarAtlasInv);
-        weight = DdgiSampleDual(nearP, farP, worldPos, worldN, V, irr);
+        weight = DdgiSampleDual(nearP, farP, worldPos, worldN, V, Cam.xyz, irr);
     }
     else
     {

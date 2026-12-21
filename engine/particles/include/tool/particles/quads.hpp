@@ -64,22 +64,124 @@ inline u32 mulRgba(u32 a, u32 b) {
   return out;
 }
 
+// Empacotamento de 32 bits em QuadInstance::material:
+//   [1:0]   shaderMode (0 = volumetrico/fumaca, 1 = blackbody fogo, 2 = faisca/liquido esticado, 3 = residuo em superficie)
+//   [9:2]   noiseSeed  (8 bits)
+//   [17:10] stretchAspect (billboard: 1.0..8.0) ou wetness (residuo: 0..1) (8 bits)
+//   [31:18] kind/flags (14 bits):
+//           - billboard: bit0=blackbody, [4:1]=noiseErosion(4b), [8:5]=litStrength(4b), bit9=isLiquid, [13:10]=material&15
+//           - residuo:   [2:0]=ResidueKind(3b), [6:3]=roughness(4b)
+inline u32 packQuadMaterial(u8 shaderMode, u8 noiseSeed, u8 stretchOrWet, u16 flags14) {
+  return (static_cast<u32>(shaderMode) & 3u) |
+         ((static_cast<u32>(noiseSeed) & 0xFFu) << 2) |
+         ((static_cast<u32>(stretchOrWet) & 0xFFu) << 10) |
+         ((static_cast<u32>(flags14) & 0x3FFFu) << 18);
+}
+
+inline u32 packBillboardMaterial(const Effect& fx, u32 particleSeed, f32 stretchAspect) {
+  if (fx.material != 0u && fx.shaderMode == 0u && fx.velStretch == 0.0f && !fx.blackbody) {
+    return fx.material;   // compatibilidade exata com IDs de material explicitos em cenas/testes antigos
+  }
+  const u8 mode = fx.shaderMode & 3u;
+  const u8 seed8 = static_cast<u8>(particleSeed & 0xFFu);
+  const u8 stretch8 = static_cast<u8>(std::clamp((stretchAspect - 1.0f) / 7.0f, 0.0f, 1.0f) * 255.0f + 0.5f);
+  const u16 bb = (fx.blackbody || mode == 1u) ? 1u : 0u;
+  const u16 ero4 = static_cast<u16>(std::clamp(fx.noiseErosion, 0.0f, 1.0f) * 15.0f + 0.5f);
+  const u16 lit4 = fx.lit ? static_cast<u16>(std::clamp(fx.litStrength / 2.0f, 0.0f, 1.0f) * 15.0f + 0.5f) : 0u;
+  const u16 liq = (mode == 2u && fx.shader == ShaderKind::Alpha) ? 1u : 0u;
+  const u16 mat4 = static_cast<u16>(fx.material & 0xFu);
+  const u16 flags14 = static_cast<u16>(bb | (ero4 << 1) | (lit4 << 5) | (liq << 9) | (mat4 << 10));
+  return packQuadMaterial(mode, seed8, stretch8, flags14);
+}
+
+inline u32 packResidueMaterial(u8 kind, u8 noiseSeed, f32 wetness, f32 roughness) {
+  const u8 wet8 = static_cast<u8>(std::clamp(wetness, 0.0f, 1.0f) * 255.0f + 0.5f);
+  const u16 rough4 = static_cast<u16>(std::clamp(roughness, 0.0f, 1.0f) * 15.0f + 0.5f);
+  const u16 flags14 = static_cast<u16>((static_cast<u16>(kind) & 7u) | ((rough4 & 0xFu) << 3));
+  return packQuadMaterial(3u, noiseSeed, wet8, flags14);
+}
+
+// Codifica normal unitaria em 28 bits octaedricos (14+14) dentro de f32 nao-NaN (expoente 0x80..0x8F) para QuadInstance::temp.
+inline f32 packNormalOcta30(Vec3 n) {
+  const f32 len = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+  if (len > 1e-6f) { n.x /= len; n.y /= len; n.z /= len; } else { n = {0.0f, 1.0f, 0.0f}; }
+  const f32 invL1 = 1.0f / (std::fabs(n.x) + std::fabs(n.y) + std::fabs(n.z));
+  f32 ox = n.x * invL1, oy = n.y * invL1;
+  if (n.z < 0.0f) {
+    const f32 tx = (1.0f - std::fabs(oy)) * (ox >= 0.0f ? 1.0f : -1.0f);
+    const f32 ty = (1.0f - std::fabs(ox)) * (oy >= 0.0f ? 1.0f : -1.0f);
+    ox = tx; oy = ty;
+  }
+  const u32 qx = static_cast<u32>(std::clamp((ox * 0.5f + 0.5f) * 16383.0f + 0.5f, 0.0f, 16383.0f));
+  const u32 qy = static_cast<u32>(std::clamp((oy * 0.5f + 0.5f) * 16383.0f + 0.5f, 0.0f, 16383.0f));
+  const u32 bits = 0x40000000u | (qx & 0x3FFFu) | ((qy & 0x3FFFu) << 14);
+  f32 out = 0.0f;
+  std::memcpy(&out, &bits, sizeof(f32));
+  return out;
+}
+
 // Preenche `out` (nao escreve alem de c.count itens) com os quads do chunk.
 inline void buildChunkQuads(const Chunk& c, const Effect& fx, const QuadView& view, QuadInstance* out) {
   const u32 n = c.count;
   const f32 z = view.planeZ;
   const bool flat = view.is2D;
+  const bool doStretch = fx.velStretch > 0.0f;
   for (u32 i = 0; i < n; ++i) {
     QuadInstance& q = out[i];
     q.cx = c.px[i]; q.cy = c.py[i]; q.cz = flat ? z : c.pz[i];
     q.size = c.size[i];
-    q.rot = c.rot[i];
+    f32 rot = c.rot[i];
+    f32 aspect = 1.0f;
+    if (doStretch) {
+      const f32 vr = c.vx[i] * view.right[0] + c.vy[i] * view.right[1] + c.vz[i] * view.right[2];
+      const f32 vu = c.vx[i] * view.up[0] + c.vy[i] * view.up[1] + c.vz[i] * view.up[2];
+      const f32 proj = std::sqrt(vr * vr + vu * vu);
+      if (proj > 1e-4f) {
+        rot = std::atan2(vu, vr);
+        aspect = 1.0f + std::min(7.0f, proj * fx.velStretch);
+      }
+    }
+    q.rot = rot;
     const u32 col = mulRgba(c.color[i], fx.tint);   // material: tint multiplica a cor da particula (branco nao muda)
     const f32 a = std::min(1.0f, std::max(0.0f, c.alpha[i]));
     const u32 a8 = static_cast<u32>(static_cast<f32>(col >> 24) * a + 0.5f);
     q.color = (col & 0x00FFFFFFu) | (a8 << 24);
-    q.material = fx.material;
+    q.material = packBillboardMaterial(fx, c.seed[i], aspect);
     q.temp = c.temp[i];
+  }
+}
+
+// Gera quads alinhados a superficie (offset +0.005 m ao longo da normal contra z-fighting) para todos os residuos ativos.
+inline void buildResidueQuads(const ParticleSystem& s, std::vector<QuadInstance>& out) {
+  out.clear();
+  const size_t n = s.residueCount();
+  if (n == 0) return;
+  out.reserve(n);
+  constexpr f32 kSurfaceOffset = 0.005f;
+  for (size_t i = 0; i < n; ++i) {
+    const SurfaceResidue& r = s.residueAt(i);
+    if (r.age >= r.lifetime) continue;
+    f32 fade = 1.0f;
+    if (r.fadeOut > 1e-5f) {
+      const f32 fadeStart = std::max(0.0f, r.lifetime - r.fadeOut);
+      if (r.age > fadeStart) {
+        fade = std::clamp(1.0f - (r.age - fadeStart) / std::max(1e-5f, r.lifetime - fadeStart), 0.0f, 1.0f);
+      }
+    }
+    if (fade <= 0.0f) continue;
+    Vec3 nrm = r.normal;
+    const f32 nl = std::sqrt(nrm.x * nrm.x + nrm.y * nrm.y + nrm.z * nrm.z);
+    if (nl > 1e-6f) { nrm.x /= nl; nrm.y /= nl; nrm.z /= nl; } else { nrm = {0.0f, 1.0f, 0.0f}; }
+    QuadInstance q{};
+    q.cx = r.pos.x + nrm.x * kSurfaceOffset;
+    q.cy = r.pos.y + nrm.y * kSurfaceOffset;
+    q.cz = r.pos.z + nrm.z * kSurfaceOffset;
+    q.size = std::max(0.01f, r.radius * 2.0f);
+    q.rot = r.rot;
+    q.color = packColor(r.color[0], r.color[1], r.color[2], r.color[3] * fade);
+    q.material = packResidueMaterial(r.kind, static_cast<u8>(r.seed & 0xFFu), r.wetness, r.roughness);
+    q.temp = packNormalOcta30(nrm);
+    out.push_back(q);
   }
 }
 

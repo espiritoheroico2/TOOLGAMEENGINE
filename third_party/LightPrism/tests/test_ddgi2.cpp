@@ -266,6 +266,82 @@ void TestToroidalRecenterAndDispatch() {
     vol.Recenter({200.0f, 0.0f, 0.0f});
     CHECK(vol.Scroll()[0] == 0 && vol.Scroll()[1] == 0 && vol.Scroll()[2] == 0);
     CHECK(vol.DirtyCount() == desc.Count());
+    CHECK(vol.RecycledSlots().empty());
+}
+
+void TestRecycledSlotsAndVisSharpness() {
+    DdgiVolumeDesc desc;
+    desc.nx = 8u;
+    desc.ny = 4u;
+    desc.nz = 6u;
+    desc.spacing = 2.0f;
+
+    DdgiVolumeState vol;
+    vol.Init(desc, {0.3f, 0.7f, -0.2f});
+    CHECK(vol.RecycledSlots().empty());
+
+    // Sub-cell movement must not recycle any slots.
+    vol.Recenter({1.1f, 0.8f, -0.3f});
+    CHECK(vol.RecycledSlots().empty());
+
+    // 1-cell +X scroll recycles exactly ny * nz slots matching gx == nx - 1.
+    vol.Recenter({2.3f, 0.7f, -0.2f});
+    CHECK(vol.RecycledSlots().size() == desc.ny * desc.nz);
+    {
+        std::unordered_set<uint32_t> expected;
+        for (uint32_t gz = 0; gz < desc.nz; ++gz) {
+            for (uint32_t gy = 0; gy < desc.ny; ++gy) {
+                expected.insert(vol.ToroidalIndex(static_cast<int>(desc.nx - 1u), static_cast<int>(gy), static_cast<int>(gz)));
+            }
+        }
+        std::unordered_set<uint32_t> got(vol.RecycledSlots().begin(), vol.RecycledSlots().end());
+        CHECK(got.size() == desc.ny * desc.nz);
+        CHECK(got == expected);
+    }
+    vol.ClearRecycledSlots();
+    CHECK(vol.RecycledSlots().empty());
+
+    // Multi-cell scroll (+2 in X, -1 in Z): newly wrapped slab count = 2*ny*nz + (nx - 2)*ny*1.
+    vol.Recenter({6.3f, 0.7f, -2.2f});
+    const uint32_t expectedMultiCount = 2u * desc.ny * desc.nz + (desc.nx - 2u) * desc.ny;
+    CHECK(vol.RecycledSlots().size() == expectedMultiCount);
+    {
+        std::unordered_set<uint32_t> expected;
+        for (uint32_t gz = 0; gz < desc.nz; ++gz) {
+            for (uint32_t gy = 0; gy < desc.ny; ++gy) {
+                for (uint32_t gx = desc.nx - 2u; gx < desc.nx; ++gx) {
+                    expected.insert(vol.ToroidalIndex(static_cast<int>(gx), static_cast<int>(gy), static_cast<int>(gz)));
+                }
+            }
+        }
+        for (uint32_t gy = 0; gy < desc.ny; ++gy) {
+            for (uint32_t gx = 0; gx < desc.nx - 2u; ++gx) {
+                expected.insert(vol.ToroidalIndex(static_cast<int>(gx), static_cast<int>(gy), 0));
+            }
+        }
+        std::unordered_set<uint32_t> got(vol.RecycledSlots().begin(), vol.RecycledSlots().end());
+        CHECK(got.size() == expectedMultiCount);
+        CHECK(got == expected);
+    }
+
+    // Full teleport (>= dim) resets cleanly and leaves RecycledSlots() empty.
+    vol.Recenter({500.0f, 0.0f, 0.0f});
+    CHECK(vol.Scroll()[0] == 0 && vol.Scroll()[1] == 0 && vol.Scroll()[2] == 0);
+    CHECK(vol.DirtyCount() == desc.Count());
+    CHECK(vol.RecycledSlots().empty());
+
+    // visSharpness clamping keeps values in [1, 64].
+    for (float raw : {-5.0f, 0.25f, 1.0f, 50.0f, 64.0f, 150.0f, 1250.0f}) {
+        DdgiVolumeDesc d = desc;
+        d.visSharpness = raw;
+        DdgiVolumeState v;
+        v.Init(d, {0.0f, 0.0f, 0.0f});
+        const DdgiConstants cb = v.BuildConstants(0u, 16u);
+        CHECK(cb.visSharpness >= 1.0f && cb.visSharpness <= 64.0f);
+        if (raw <= 1.0f) CHECK(std::fabs(cb.visSharpness - 1.0f) < 1e-6f);
+        else if (raw >= 64.0f) CHECK(std::fabs(cb.visSharpness - 64.0f) < 1e-6f);
+        else CHECK(std::fabs(cb.visSharpness - raw) < 1e-6f);
+    }
 }
 
 } // namespace
@@ -275,6 +351,7 @@ int main() {
     TestOctahedralRoundtrip();
     TestBorderSourceTexels();
     TestToroidalRecenterAndDispatch();
+    TestRecycledSlotsAndVisSharpness();
     std::printf(g_failures ? "DDGI 2.0 tests: %d failure(s).\n" : "DDGI 2.0 tests: all passed.\n", g_failures);
     return g_failures ? 1 : 0;
 }

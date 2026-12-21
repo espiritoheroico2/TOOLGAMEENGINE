@@ -1,6 +1,7 @@
 #pragma once
 // GPU DDGI 2.0 (LP-GI 2.0): volume state, toroidal scrolling, dispatch scheduling,
 // and bit-exact HLSL constant buffer & octahedral/atlas reference math.
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <vector>
@@ -97,6 +98,11 @@ public:
     uint32_t Cursor() const noexcept { return cursor_; }
     uint32_t Frame() const noexcept { return frame_; }
     uint32_t DirtyCount() const noexcept { return static_cast<uint32_t>(dirtyQueue_.size()); }
+    const std::vector<uint32_t>& RecycledSlots() const noexcept { return recycledSlots_; }
+    void ClearRecycledSlots() noexcept {
+        recycledSlots_.clear();
+        std::fill(recycledSet_.begin(), recycledSet_.end(), 0u);
+    }
     Vec3 ProbePosition(uint32_t gx, uint32_t gy, uint32_t gz) const noexcept {
         return origin_ + Vec3{static_cast<float>(gx), static_cast<float>(gy), static_cast<float>(gz)} * desc_.spacing;
     }
@@ -121,6 +127,8 @@ private:
     uint32_t frame_ = 0u;
     std::deque<uint32_t> dirtyQueue_;
     std::vector<uint8_t> dirtySet_;
+    std::vector<uint32_t> recycledSlots_;
+    std::vector<uint8_t> recycledSet_;
 };
 
 } // namespace LightPrism::Rt

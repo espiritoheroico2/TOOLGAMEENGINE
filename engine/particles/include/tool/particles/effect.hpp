@@ -31,6 +31,37 @@ enum class ShaderKind : u8 { Alpha, Additive, Bloom };
 // Esta biblioteca so guarda a escolha; o renderer escolhe a malha a desenhar.
 enum class MeshKind : u8 { Sprite, Cube, Sphere };
 
+// Gatilho para sub-emissores e residuos persistentes.
+enum class SubTrigger : u8 { OnBirth = 0, OnDeath = 1, OnCollision = 2 };
+
+// Sub-emissor encadeado a eventos do emissor pai (profundidade maxima = 2).
+struct SubEmitterDesc {
+  bool enabled = false;
+  SubTrigger trigger = SubTrigger::OnDeath;
+  std::string preset = "smoke";
+  u32 count = 4;
+  f32 probability = 1.0f;
+  f32 inheritVel = 0.25f;
+};
+
+// Tipo visual de residuo persistente depositado sobre superficies.
+enum class ResidueKind : u8 { Soot = 0, Scorch = 1, Blood = 2, Splatter = 3, Puddle = 4 };
+
+// Emissor de residuos persistentes em superficie (fuligem, chamuscado, sangue, respingo, poca).
+struct PersistentEmitterDesc {
+  bool enabled = false;
+  SubTrigger trigger = SubTrigger::OnCollision;
+  ResidueKind kind = ResidueKind::Soot;
+  f32 persistLifetime = 15.0f;
+  f32 fadeOutDuration = 3.0f;
+  f32 radiusMin = 0.25f;
+  f32 radiusMax = 0.65f;
+  f32 color[4] = {0.06f, 0.05f, 0.05f, 0.85f};
+  f32 wetness = 0.1f;
+  f32 roughness = 0.85f;
+  u32 maxResidueBudget = 256;
+};
+
 // Efeito de particulas (dado puro, sem estado de execucao).
 struct Effect {
   std::string name;
@@ -44,9 +75,22 @@ struct Effect {
   u32 material = 0;     // indice do material do efeito (copiado para cada quad)
   f32 soft = 0;         // distancia (m) do fade suave perto de superficies ("soft particles"); 0 = desligado
   u32 form = 0;         // forma do sprite: 0 bolinha, 1 quadrado, 2 triangulo, 3 estrela, 4 anel, 5 risco, 6 fumaca (so a vista por software a desenha; o shader da GPU usa o sprite padrao)
+  // Sombreamento volumetrico (empacotado em q.material para o shader HLSL):
+  // shaderMode: 0 = fumaca/nuvem volumetrica iluminada, 1 = fogo blackbody, 2 = faisca/liquido esticado por velocidade, 3 = residuo em superficie
+  u8 shaderMode = 0;
+  f32 velStretch = 0.0f;
+  f32 noiseErosion = 0.35f;
+  f32 litStrength = 0.7f;
+  bool blackbody = false;
+  // Orcamento de desempenho:
+  u32 maxParticles = 2048;
+  f32 cullDistance = 120.0f;
+  f32 updateRateHz = 60.0f;
   EmitterDesc emitter;
   InitParams init;
   std::vector<Module> modules;   // aplicados na ordem da lista (por fase)
+  SubEmitterDesc subEmitter;
+  PersistentEmitterDesc persistent;
 };
 
 namespace detail {
@@ -68,6 +112,61 @@ inline u32 color(const Json& j, u32 d) {
   const auto& a = j.items();
   if (a.size() < 3) return d;
   return packColor(num(a[0], 1), num(a[1], 1), num(a[2], 1), a.size() > 3 ? num(a[3], 1) : 1.0f);
+}
+// Le uma cor [r,g,b,a] em floats 0..1.
+inline void color4f(const Json& j, f32 out[4]) {
+  const auto& a = j.items();
+  if (a.size() < 3) return;
+  for (int k = 0; k < 3; ++k) out[k] = std::clamp(num(a[static_cast<size_t>(k)], out[k]), 0.0f, 1.0f);
+  if (a.size() > 3) out[3] = std::clamp(num(a[3], out[3]), 0.0f, 1.0f);
+}
+inline bool parseTrigger(const Json& j, SubTrigger& out) {
+  if (j.isNull()) return true;
+  if (j.isNumber()) {
+    const double v = j.asNumber(-1.0);
+    if (!(v >= 0.0 && v <= 2.0)) return false;
+    out = static_cast<SubTrigger>(static_cast<u8>(v));
+    return true;
+  }
+  const std::string& s = j.asString();
+  if (s == "onBirth" || s == "OnBirth") { out = SubTrigger::OnBirth; return true; }
+  if (s == "onDeath" || s == "OnDeath") { out = SubTrigger::OnDeath; return true; }
+  if (s == "onCollision" || s == "OnCollision") { out = SubTrigger::OnCollision; return true; }
+  return false;
+}
+inline const char* triggerStr(SubTrigger t) {
+  switch (t) {
+    case SubTrigger::OnBirth: return "onBirth";
+    case SubTrigger::OnDeath: return "onDeath";
+    case SubTrigger::OnCollision: return "onCollision";
+  }
+  return "onDeath";
+}
+inline bool parseResidueKind(const Json& j, ResidueKind& out) {
+  if (j.isNull()) return true;
+  if (j.isNumber()) {
+    const double v = j.asNumber(-1.0);
+    if (!(v >= 0.0 && v <= 4.0)) return false;
+    out = static_cast<ResidueKind>(static_cast<u8>(v));
+    return true;
+  }
+  const std::string& s = j.asString();
+  if (s == "soot" || s == "Soot") { out = ResidueKind::Soot; return true; }
+  if (s == "scorch" || s == "Scorch") { out = ResidueKind::Scorch; return true; }
+  if (s == "blood" || s == "Blood") { out = ResidueKind::Blood; return true; }
+  if (s == "splatter" || s == "Splatter") { out = ResidueKind::Splatter; return true; }
+  if (s == "puddle" || s == "Puddle") { out = ResidueKind::Puddle; return true; }
+  return false;
+}
+inline const char* residueKindStr(ResidueKind k) {
+  switch (k) {
+    case ResidueKind::Soot: return "soot";
+    case ResidueKind::Scorch: return "scorch";
+    case ResidueKind::Blood: return "blood";
+    case ResidueKind::Splatter: return "splatter";
+    case ResidueKind::Puddle: return "puddle";
+  }
+  return "soot";
 }
 } // namespace detail
 
@@ -124,6 +223,78 @@ inline std::optional<Effect> effectFromJson(const Json& j) {
     else if (m == "cube") fx.mesh = MeshKind::Cube;
     else if (m == "sphere") fx.mesh = MeshKind::Sphere;
     else return std::nullopt;
+  }
+  if (j.has("shaderMode")) {
+    if (j["shaderMode"].isNumber()) {
+      const double sm = j["shaderMode"].asNumber(-1.0);
+      if (!(sm >= 0.0 && sm <= 3.0)) return std::nullopt;
+      fx.shaderMode = static_cast<u8>(sm);
+    } else {
+      const std::string& sm = j["shaderMode"].asString();
+      if (sm == "volumetric") fx.shaderMode = 0;
+      else if (sm == "blackbody") fx.shaderMode = 1;
+      else if (sm == "streak") fx.shaderMode = 2;
+      else if (sm == "residue") fx.shaderMode = 3;
+      else return std::nullopt;
+    }
+  }
+  fx.velStretch = detail::num(j["velStretch"], fx.velStretch);
+  if (!(fx.velStretch >= 0.0f && fx.velStretch <= 20.0f)) return std::nullopt;
+  fx.noiseErosion = detail::num(j["noiseErosion"], fx.noiseErosion);
+  if (!(fx.noiseErosion >= 0.0f && fx.noiseErosion <= 1.0f)) return std::nullopt;
+  fx.litStrength = detail::num(j["litStrength"], fx.litStrength);
+  if (!(fx.litStrength >= 0.0f && fx.litStrength <= 4.0f)) return std::nullopt;
+  fx.blackbody = j["blackbody"].asBool(fx.blackbody);
+  if (j.has("maxParticles")) {
+    const double mp = j["maxParticles"].asNumber(-1.0);
+    if (!(mp >= 1.0 && mp <= 1000000.0)) return std::nullopt;
+    fx.maxParticles = static_cast<u32>(mp);
+  }
+  fx.cullDistance = detail::num(j["cullDistance"], fx.cullDistance);
+  if (!(fx.cullDistance >= 0.0f && fx.cullDistance <= 100000.0f)) return std::nullopt;
+  fx.updateRateHz = detail::num(j["updateRateHz"], fx.updateRateHz);
+  if (!(fx.updateRateHz >= 1.0f && fx.updateRateHz <= 240.0f)) return std::nullopt;
+  if (j.has("subEmitter")) {
+    const Json& se = j["subEmitter"];
+    if (!se.isObject()) return std::nullopt;
+    fx.subEmitter.enabled = se["enabled"].asBool(fx.subEmitter.enabled);
+    if (!detail::parseTrigger(se["trigger"], fx.subEmitter.trigger)) return std::nullopt;
+    if (se.has("preset")) fx.subEmitter.preset = se["preset"].asString();
+    if (se.has("count")) {
+      const double cnt = se["count"].asNumber(-1.0);
+      if (!(cnt >= 0.0 && cnt <= 1000.0)) return std::nullopt;
+      fx.subEmitter.count = static_cast<u32>(cnt);
+    }
+    fx.subEmitter.probability = detail::num(se["probability"], fx.subEmitter.probability);
+    if (!(fx.subEmitter.probability >= 0.0f && fx.subEmitter.probability <= 1.0f)) return std::nullopt;
+    fx.subEmitter.inheritVel = detail::num(se["inheritVel"], fx.subEmitter.inheritVel);
+    if (!(fx.subEmitter.inheritVel >= -5.0f && fx.subEmitter.inheritVel <= 5.0f)) return std::nullopt;
+  }
+  if (j.has("persistent")) {
+    const Json& ps = j["persistent"];
+    if (!ps.isObject()) return std::nullopt;
+    fx.persistent.enabled = ps["enabled"].asBool(fx.persistent.enabled);
+    if (!detail::parseTrigger(ps["trigger"], fx.persistent.trigger)) return std::nullopt;
+    if (!detail::parseResidueKind(ps["kind"], fx.persistent.kind)) return std::nullopt;
+    fx.persistent.persistLifetime = detail::num(ps["persistLifetime"], fx.persistent.persistLifetime);
+    if (!(fx.persistent.persistLifetime >= 0.05f && fx.persistent.persistLifetime <= 3600.0f)) return std::nullopt;
+    fx.persistent.fadeOutDuration = detail::num(ps["fadeOutDuration"], fx.persistent.fadeOutDuration);
+    if (!(fx.persistent.fadeOutDuration >= 0.0f && fx.persistent.fadeOutDuration <= 600.0f)) return std::nullopt;
+    fx.persistent.radiusMin = detail::num(ps["radiusMin"], fx.persistent.radiusMin);
+    fx.persistent.radiusMax = detail::num(ps["radiusMax"], fx.persistent.radiusMax);
+    if (!(fx.persistent.radiusMin >= 0.01f && fx.persistent.radiusMin <= 50.0f &&
+          fx.persistent.radiusMax >= 0.01f && fx.persistent.radiusMax <= 50.0f)) return std::nullopt;
+    if (fx.persistent.radiusMax < fx.persistent.radiusMin) std::swap(fx.persistent.radiusMin, fx.persistent.radiusMax);
+    detail::color4f(ps["color"], fx.persistent.color);
+    fx.persistent.wetness = detail::num(ps["wetness"], fx.persistent.wetness);
+    if (!(fx.persistent.wetness >= 0.0f && fx.persistent.wetness <= 1.0f)) return std::nullopt;
+    fx.persistent.roughness = detail::num(ps["roughness"], fx.persistent.roughness);
+    if (!(fx.persistent.roughness >= 0.0f && fx.persistent.roughness <= 1.0f)) return std::nullopt;
+    if (ps.has("maxResidueBudget")) {
+      const double mb = ps["maxResidueBudget"].asNumber(-1.0);
+      if (!(mb >= 1.0 && mb <= 8192.0)) return std::nullopt;
+      fx.persistent.maxResidueBudget = static_cast<u32>(mb);
+    }
   }
   for (const Json& b : em["bursts"].items())
     fx.emitter.bursts.push_back({detail::num(b["time"], 0), static_cast<u32>(std::max(0.0, b["count"].asNumber()))});
@@ -200,6 +371,19 @@ inline std::optional<Effect> effectFromJson(const Json& j) {
       detail::vec3(m["axis"], mod.axis);
       mod.swirlTurns = detail::num(m["turns"], 1.5f); mod.swirlRadius = detail::num(m["radius"], 0.6f); mod.swirlHeight = detail::num(m["height"], 2.0f);
       if (!(std::fabs(mod.swirlTurns) <= 100 && mod.swirlRadius >= 0 && mod.swirlRadius <= 1e4f && std::fabs(mod.swirlHeight) <= 1e4f)) return std::nullopt;
+    } else if (t == "curlTurbulence") {
+      mod.kind = ModuleKind::CurlTurbulence;
+      mod.amp = detail::num(m["strength"], detail::num(m["amplitude"], 1.0f));
+      mod.freq = detail::num(m["frequency"], 0.5f);
+      mod.scroll = detail::num(m["speed"], detail::num(m["scroll"], 0.3f));
+      mod.curlTime = detail::num(m["time"], 0.0f);
+      mod.noiseSeed = static_cast<u32>(std::max(0.0, m["seed"].asNumber()));
+      if (!(mod.freq > 0.0f) || !(std::fabs(mod.amp) <= 1000.0f) || !(std::fabs(mod.scroll) <= 1000.0f)) return std::nullopt;
+      if (m.has("every")) {
+        const double ev = m["every"].asNumber(1);
+        if (!(ev >= 1 && ev <= 64)) return std::nullopt;
+        mod.every = static_cast<u32>(ev);
+      }
     } else return std::nullopt;   // modulo desconhecido: falha fechada
     fx.modules.push_back(mod);
   }
@@ -241,6 +425,59 @@ inline Json effectToJson(const Effect& fx) {
     mt.set("tint", tint);
     mt.set("lit", fx.lit);
     j.set("mat", mt);
+  }
+  if (fx.shaderMode != 0) j.set("shaderMode", static_cast<double>(fx.shaderMode));
+  if (fx.velStretch != 0.0f) j.set("velStretch", static_cast<double>(fx.velStretch));
+  if (std::fabs(fx.noiseErosion - 0.35f) > 1e-5f) j.set("noiseErosion", static_cast<double>(fx.noiseErosion));
+  if (std::fabs(fx.litStrength - 0.7f) > 1e-5f) j.set("litStrength", static_cast<double>(fx.litStrength));
+  if (fx.blackbody) j.set("blackbody", true);
+  if (fx.maxParticles != 2048u) j.set("maxParticles", static_cast<double>(fx.maxParticles));
+  if (std::fabs(fx.cullDistance - 120.0f) > 1e-4f) j.set("cullDistance", static_cast<double>(fx.cullDistance));
+  if (std::fabs(fx.updateRateHz - 60.0f) > 1e-4f) j.set("updateRateHz", static_cast<double>(fx.updateRateHz));
+  {
+    const SubEmitterDesc defSub;
+    const bool subNonDefault = fx.subEmitter.enabled || fx.subEmitter.trigger != defSub.trigger ||
+                               fx.subEmitter.preset != defSub.preset || fx.subEmitter.count != defSub.count ||
+                               std::fabs(fx.subEmitter.probability - defSub.probability) > 1e-5f ||
+                               std::fabs(fx.subEmitter.inheritVel - defSub.inheritVel) > 1e-5f;
+    if (subNonDefault) {
+      Json se = Json::object();
+      se.set("enabled", fx.subEmitter.enabled);
+      se.set("trigger", detail::triggerStr(fx.subEmitter.trigger));
+      se.set("preset", fx.subEmitter.preset);
+      se.set("count", static_cast<double>(fx.subEmitter.count));
+      se.set("probability", static_cast<double>(fx.subEmitter.probability));
+      se.set("inheritVel", static_cast<double>(fx.subEmitter.inheritVel));
+      j.set("subEmitter", se);
+    }
+    const PersistentEmitterDesc defPer;
+    bool colDiff = false;
+    for (int k = 0; k < 4; ++k) if (std::fabs(fx.persistent.color[k] - defPer.color[k]) > 1e-5f) colDiff = true;
+    const bool perNonDefault = fx.persistent.enabled || fx.persistent.trigger != defPer.trigger ||
+                               fx.persistent.kind != defPer.kind ||
+                               std::fabs(fx.persistent.persistLifetime - defPer.persistLifetime) > 1e-5f ||
+                               std::fabs(fx.persistent.fadeOutDuration - defPer.fadeOutDuration) > 1e-5f ||
+                               std::fabs(fx.persistent.radiusMin - defPer.radiusMin) > 1e-5f ||
+                               std::fabs(fx.persistent.radiusMax - defPer.radiusMax) > 1e-5f ||
+                               colDiff ||
+                               std::fabs(fx.persistent.wetness - defPer.wetness) > 1e-5f ||
+                               std::fabs(fx.persistent.roughness - defPer.roughness) > 1e-5f ||
+                               fx.persistent.maxResidueBudget != defPer.maxResidueBudget;
+    if (perNonDefault) {
+      Json ps = Json::object();
+      ps.set("enabled", fx.persistent.enabled);
+      ps.set("trigger", detail::triggerStr(fx.persistent.trigger));
+      ps.set("kind", detail::residueKindStr(fx.persistent.kind));
+      ps.set("persistLifetime", static_cast<double>(fx.persistent.persistLifetime));
+      ps.set("fadeOutDuration", static_cast<double>(fx.persistent.fadeOutDuration));
+      ps.set("radiusMin", static_cast<double>(fx.persistent.radiusMin));
+      ps.set("radiusMax", static_cast<double>(fx.persistent.radiusMax));
+      ps.set("color", detail::jvec(fx.persistent.color, 4));
+      ps.set("wetness", static_cast<double>(fx.persistent.wetness));
+      ps.set("roughness", static_cast<double>(fx.persistent.roughness));
+      ps.set("maxResidueBudget", static_cast<double>(fx.persistent.maxResidueBudget));
+      j.set("persistent", ps);
+    }
   }
   Json em = Json::object();
   em.set("rate", static_cast<double>(fx.emitter.rate));
@@ -296,6 +533,15 @@ inline Json effectToJson(const Effect& fx) {
     case ModuleKind::AlphaOverLife:
       o.set("type", "alphaOverLife"); o.set("from", static_cast<double>(m.a0)); o.set("to", static_cast<double>(m.a1));
       if (m.delay > 0) o.set("delay", static_cast<double>(m.delay));
+      break;
+    case ModuleKind::CurlTurbulence:
+      o.set("type", "curlTurbulence");
+      o.set("strength", static_cast<double>(m.amp));
+      o.set("frequency", static_cast<double>(m.freq));
+      o.set("speed", static_cast<double>(m.scroll));
+      if (m.curlTime != 0.0f) o.set("time", static_cast<double>(m.curlTime));
+      o.set("seed", static_cast<double>(m.noiseSeed));
+      o.set("every", static_cast<double>(m.every));
       break;
     }
     ms.push(o);

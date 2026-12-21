@@ -197,6 +197,55 @@ void TestVisibleRangeEdges() {
     CHECK(last.first == 0 && last.count == 10);                // mais linhas que a janela cabem todas
 }
 
+void TestSelectAndRevealExpandsCollapsedAncestors() {
+    std::vector<Item> items = SmallScene();
+    items[0].startCollapsed = true;
+    items[1].startCollapsed = true;
+    HierarchyModel m;
+    m.Sync(items);
+    CHECK(m.RowCount() == 2);
+    const Outcome out = m.SelectAndReveal(3);
+    CHECK(out.selectionChanged);
+    CHECK(m.Selected() == 3);
+    CHECK(m.RowCount() == 4);
+    CHECK(m.RowExpanded(0) && m.RowExpanded(1));
+    // Sobrevive a rebuild apos revelar (startCollapsed virou opened_)
+    items.push_back(Obj(8, NoId, "Extra"));
+    CHECK(m.Sync(items));
+    CHECK(m.Selected() == 3);
+    CHECK(m.RowCount() == 5);
+}
+
+void TestCollapseAndReexpandPreservesDesiredSelection() {
+    HierarchyModel m;
+    m.Sync(SmallScene());
+    CHECK(m.Select(3).selectionChanged);
+    CHECK(m.Selected() == 3);
+    const Outcome collapsed = m.Toggle(1);
+    CHECK(collapsed.selectionChanged);
+    CHECK(m.Selected() == 1);
+    CHECK(m.RowCount() == 2);
+    const Outcome expanded = m.Toggle(1);
+    CHECK(expanded.selectionChanged);
+    CHECK(m.Selected() == 3);
+    CHECK(m.RowCount() == 4);
+}
+
+void TestSelectSurvivesRebuild() {
+    HierarchyModel m;
+    m.Sync(SmallScene());
+    m.Select(3);
+    m.Toggle(1);
+    CHECK(m.Selected() == 1);
+    std::vector<Item> more = SmallScene();
+    more.push_back(Obj(8, NoId, "Extra"));
+    CHECK(m.Sync(more));
+    CHECK(m.Selected() == 1);
+    const Outcome expanded = m.Toggle(1);
+    CHECK(expanded.selectionChanged);
+    CHECK(m.Selected() == 3);
+}
+
 }  // namespace
 
 int main() {
@@ -215,6 +264,9 @@ int main() {
     TestReparentRefusesCyclesAndSelf();
     TestLargeTreeHasOnlyVisibleRowsInTheWindow();
     TestVisibleRangeEdges();
+    TestSelectAndRevealExpandsCollapsedAncestors();
+    TestCollapseAndReexpandPreservesDesiredSelection();
+    TestSelectSurvivesRebuild();
 
     std::printf("hierarchy model: %d checks, %d failed\n", run, failed);
     return failed == 0 ? 0 : 1;

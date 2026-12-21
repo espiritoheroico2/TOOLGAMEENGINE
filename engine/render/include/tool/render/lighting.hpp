@@ -28,6 +28,19 @@ namespace tool {
 // Tipo de luz da cena (componente LightComp e Global Light). Mesmos valores de antes, para a serializacao continuar lendo.
 enum class LightType : u32 { Directional = 0, Point = 1, Spot = 2 };
 
+// Pipeline de renderizacao da GPU (Settings > Quality > Renderer).
+enum class RenderPath : u8 { Forward = 0, ForwardPlus = 1, Deferred = 2, PrismPlus = 3 };
+
+inline const char* renderPathName(RenderPath p) noexcept {
+  switch (p) {
+    case RenderPath::Forward: return "Forward";
+    case RenderPath::ForwardPlus: return "Forward+";
+    case RenderPath::Deferred: return "Deferred";
+    case RenderPath::PrismPlus: return "Prism+";
+  }
+  return "Forward+";
+}
+
 // Luz da cena (componente Light ou Global Light). direction e normalizada ao montar o quadro.
 struct Light {
   LightType type = LightType::Point;
@@ -51,6 +64,7 @@ inline const LightPrism::Ibl::BrdfLut& sharedBrdfLut() {
 // Presets: tier 0 Mobile, 1 Baixo, 2 Medio, 3 Alto (MakeQualitySettings da LightPrism). Com custom = true, os campos
 // abaixo valem no lugar do preset (cada um e um parametro direto da LightPrism).
 struct LightingSettings {
+  RenderPath renderPath = RenderPath::ForwardPlus;
   int tier = 2;
   bool custom = false;
   bool shadows = true;                  // liga as cascatas de sombra do sol
@@ -97,7 +111,7 @@ struct LightingSettings {
   f32 probeGiViewBiasScale = 0.65f;     // 0.25..2.5
   f32 probeGiWallMaskStrict = 1.0f;     // 0.0..1.0
   f32 probeGiVisSharpness = 50.0f;      // 1.0..64.0 (DDGI 2.0 cosine power sharpness)
-  f32 probeGiFarSpacing = 4.5f;         // 2.5..12.0 m (Far cascade spacing)
+  f32 probeGiFarSpacing = 4.5f;         // 2.5..24.0 m (Far cascade spacing)
   bool probeGiDualCascade = true;       // Near + Far clipmap cascades (smooth zero-popping range)
   bool probeGiMultiBounce = true;       // GPU multi-bounce irradiance feedback
   f32 probeGiContactGi = 0.0f;          // 0..1 screen-space short-range contact GI boost (Ultra)
@@ -118,6 +132,11 @@ struct LightingSettings {
   f32 volDustScale = 0.25f;             // 0.05..2 (1/m): maior = graos menores
   f32 volDustSpeed = 1.f;               // 0..10: 1 = velocidade padrao, 0 = parada
   u32 volSteps = 8;                    // 8..32: passos do sol por pixel (ponto, spot e janela usam metade, no minimo 8)
+  bool volMotes = false;                // particulas finas flutuando dentro dos feixes de luz
+  f32 volMotesDensity = 0.55f;          // 0..2: quantidade de particulas no ar
+  f32 volMotesSize = 0.035f;            // 0.005..0.15 m: tamanho medio de cada particula
+  f32 volMotesSpeed = 0.35f;            // 0..3: velocidade de flutuacao
+  f32 volMotesBrightness = 1.6f;        // 0..5: brilho das particulas iluminadas pelo feixe
   // Ray tracing (CPU): oclusao ambiente por raios reais (BVH da LightPrism) no lugar do SSAO. So o renderizador de software;
   // sombras do sol e objetos de voxel ainda nao sao ray traced.
   bool rayTracing = true;                // mestre global: false desativa a construcao e o uso de efeitos RT
@@ -317,6 +336,9 @@ struct LightFrame {
   std::vector<LightWindow> volWindows;      // ate kMaxLightWindows; so com sol
   f32 volDust = 0.f, volDustScale = 0.25f, volDustSpeed = 1.f;
   u32 volSteps = 8;
+  bool volMotes = false;
+  f32 volMotesDensity = 0.55f, volMotesSize = 0.035f, volMotesSpeed = 0.35f, volMotesBrightness = 1.6f;
+  RenderPath renderPath = RenderPath::ForwardPlus;
   f32 ssrStrength = 1.f, ssrMaxDist = 40.f, ssrThickness = 0.14f;
   f32 ssrRoughCutoff = 0.55f, ssrBlur = 1.f;
   u32 ssrSteps = 64;
@@ -422,6 +444,7 @@ public:
     out_.globals = v.globals;
     out_.globals.qualityFlags = (v.globals.qualityFlags & 0xFFu) | (tonemap << 8);
     out_.droppedLights = v.droppedLights;
+    out_.renderPath = static_cast<RenderPath>(std::clamp(static_cast<int>(cfg_.renderPath), 0, 3));
     out_.ssaoOn = cfg_.ssao; out_.aoMethod = std::clamp(cfg_.aoMethod, 0, 1); out_.ssao = makeSsaoConfig(cfg_); out_.gtao = makeGtaoConfig(cfg_);
     const bool rtOn = cfg_.rayTracing;
     out_.rtBackend = std::clamp(cfg_.rtBackend, 0, 3);
@@ -557,6 +580,11 @@ private:
     out_.volDustScale = std::clamp(cfg_.volDustScale, 0.05f, 2.f);
     out_.volDustSpeed = std::clamp(cfg_.volDustSpeed, 0.f, 10.f);
     out_.volSteps = std::clamp<u32>(cfg_.volSteps, 8u, 32u);
+    out_.volMotes = cfg_.volMotes;
+    out_.volMotesDensity = std::clamp(cfg_.volMotesDensity, 0.f, 2.f);
+    out_.volMotesSize = std::clamp(cfg_.volMotesSize, 0.005f, 0.15f);
+    out_.volMotesSpeed = std::clamp(cfg_.volMotesSpeed, 0.f, 3.f);
+    out_.volMotesBrightness = std::clamp(cfg_.volMotesBrightness, 0.f, 5.f);
     auto mul = [](const Vec3& a, const Vec3& b) { return Vec3{a.x * b.x, a.y * b.y, a.z * b.z}; };
     const Vec3 fwd{-view.m[0][2], -view.m[1][2], -view.m[2][2]};
     bool sunSeen = false;

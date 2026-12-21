@@ -118,6 +118,7 @@ struct ViewTex {
   bool external = false;
   bool ownImage = false;      // external, mas numa copia so desta vista (Editor::attachView): outra vista nao a sobrescreve
   std::uint64_t serial = 0;   // quadro que esta textura mostra (Editor::viewSerial); 0 = desconhecido
+  std::uint64_t viewSerial = 0;   // revisao de conteudo do Editor (viewsDirtySerial_) que esta textura reflete
   // true se ha uma imagem valida no backend atual (SDL ou GPU).
   bool valid() const {
     if (tex) return true;
@@ -192,6 +193,7 @@ struct ViewTex {
     gpu = 0;
     external = false;
     serial = 0;
+    viewSerial = 0;
     w = h = 0;
   }
 };
@@ -1080,8 +1082,9 @@ struct Editor {
   // (inclusive outra thread) chama requestFrame() para forcar o proximo quadro.
   std::atomic<bool> frameRequested{false};
   void requestFrame() { frameRequested.store(true, std::memory_order_relaxed); }
+  std::uint64_t viewsDirtySerial_ = 1;
   // So na thread principal: alem do quadro da interface, redesenha as vistas 3D (requestFrame sozinho reaproveita a imagem quando ocioso).
-  void requestViews() { idleFrames = 0; requestFrame(); }
+  void requestViews() { ++viewsDirtySerial_; idleFrames = 0; requestFrame(); }
   bool fpsDirty = true;
   int gpuBadFrames = 0;
   // Tamanho fixo escolhido (retorna false se o modo e "acompanha a janela").
@@ -1163,6 +1166,7 @@ struct Editor {
     }
     t.attachGpu(img, viewOutW, viewOutH);
     t.ownImage = copy;
+    t.viewSerial = viewsDirtySerial_;
   }
   // Pos-processamento de imagem (exposicao, vinheta...) na GPU: renderView guarda o fx do pedido; renderScene o entrega ao GpuRenderer
   // antes de end(); gpuPostDone_ diz que a imagem devolvida ja saiu com ele aplicado (a CPU, applyPostFx, so roda sem isso).
@@ -3128,7 +3132,11 @@ private:
           Rt2Inst in;
           in.blas = b;
           toRows(wm, in.o2w);
-          in.rec.albedoRough[0] = mat.albedo.x; in.rec.albedoRough[1] = mat.albedo.y; in.rec.albedoRough[2] = mat.albedo.z; in.rec.albedoRough[3] = 0.5f;
+          const tool::Vec3 tm = giTextureMean(mat.albedoMap);
+          in.rec.albedoRough[0] = std::clamp(mat.albedo.x * tm.x, 0.f, 0.95f);
+          in.rec.albedoRough[1] = std::clamp(mat.albedo.y * tm.y, 0.f, 0.95f);
+          in.rec.albedoRough[2] = std::clamp(mat.albedo.z * tm.z, 0.f, 0.95f);
+          in.rec.albedoRough[3] = 0.5f;
           in.rec.emissiveMetal[0] = mat.emissive.x; in.rec.emissiveMetal[1] = mat.emissive.y; in.rec.emissiveMetal[2] = mat.emissive.z;
           in.rec.flags = mat.doubleSided ? LPR::kTlDouble : 0u;
           rt2Inst_.push_back(in);
@@ -3827,7 +3835,7 @@ private:
           }
           gpuPixels[vi].swap(gpuScaled);
           gpuPixW[vi] = ow; gpuPixH[vi] = oh;
-          if (!newPixels) { gpuPixSerial_[vi] = viewSerial; viewStale_ = true; }   // so mudou de tamanho: precisa subir, sem refazer ceu/pos
+          if (!newPixels) { gpuPixSerial_[vi] = viewSerial; viewStale_ = true; idleFrames = 0; requestFrame(); }   // so mudou de tamanho: precisa subir, sem refazer ceu/pos
         }
         const bool haveFrame = rd >= 0 && gpuPixW[vi] == ow && gpuPixH[vi] == oh && !gpuPixels[vi].empty();
         if (apiActive != 0 && haveFrame) {
@@ -3839,7 +3847,7 @@ private:
           prof.counters.tris += tris; prof.counters.draws += draws; prof.counters.shadowCasters += casters;
           viewOutW = ow; viewOutH = oh;   // tamanho real do buffer (renderView usa para sky e pos-processamento)
           if (newPixels) gpuPixSerial_[vi] = viewSerial;
-          else { viewStale_ = true; viewSerial = gpuPixSerial_[vi]; }
+          else { viewStale_ = true; viewSerial = gpuPixSerial_[vi]; idleFrames = 0; requestFrame(); }
           return gpuPixels[vi].data();
         }
         // Sem quadro da GPU ainda (primeiros quadros ou tamanho mudou): este quadro sai pela CPU e a API continua.

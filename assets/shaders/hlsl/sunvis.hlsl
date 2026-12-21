@@ -12,6 +12,7 @@ cbuffer SunCB : register(b0) {
   float4 sunTo;    // xyz = direcao do ponto da superficie em direcao ao sol (mundo, unitaria)
   float4 size;     // x = largura, y = altura, z = Proj00, w = Proj11 (projecao perspectiva)
   float4 params;   // x = distancia maxima do raio (metros), y = fator do bias, z = coneHalfAngle (rad), w = samples (1..8)
+  float4 fullSize; // x = largura cheia da tela, y = altura cheia da tela (para SunVisCopy)
 };
 
 Texture2D<float4> GBuf : register(t5);
@@ -26,22 +27,29 @@ float3 OctDecode(float2 e) {
 
 float Ign(float2 p) { return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715)))); }
 
-float3 ViewPos(int2 p, float d) {
-  float2 ndc = (float2(p) + 0.5) / size.xy * 2.0 - 1.0;
+float3 ViewPos(int2 p, float2 fullSize, float d) {
+  float2 ndc = (float2(p) + 0.5) / fullSize * 2.0 - 1.0;
   ndc.y = -ndc.y;
   return float3(ndc.x * d / size.z, ndc.y * d / size.w, -d);
 }
 
 [numthreads(8, 8, 1)]
 void SunVisCS(uint3 id : SV_DispatchThreadID) {
-  const uint w = (uint)size.x, h = (uint)size.y;
-  if (id.x >= w || id.y >= h) return;
-  const uint idx = id.y * w + id.x;
-  const float4 g = GBuf.Load(int3(id.xy, 0));
-  if (g.w <= 0.0) { SunVis[idx] = 1.0; return; }
+  const uint outW = max(1u, (uint)size.x), outH = max(1u, (uint)size.y);
+  if (id.x >= outW || id.y >= outH) return;
+  const uint idx = id.y * outW + id.x;
+
+  uint fullW = outW, fullH = outH;
+  GBuf.GetDimensions(fullW, fullH);
+  const float2 fullSize = float2(max(1u, fullW), max(1u, fullH));
+  const float2 uv = (float2(id.xy) + 0.5) / float2(outW, outH);
+  const int2 fullP = min(int2(uv * fullSize), int2((int)fullW - 1, (int)fullH - 1));
+
+  const float4 g = GBuf.Load(int3(fullP, 0));
+  if (g.w <= 0.0 || !(g.w < 1e6)) { SunVis[idx] = 1.0; return; }
 
   const float d = g.w;
-  const float3 pv = ViewPos(int2(id.xy), d);
+  const float3 pv = ViewPos(fullP, fullSize, d);
   const float3 P = eye.xyz + right.xyz * pv.x + up.xyz * pv.y + fwd.xyz * d;
   const float3 nv = OctDecode(g.xy * 2.0 - 1.0);
   const float3 N = normalize(right.xyz * nv.x + up.xyz * nv.y - fwd.xyz * nv.z);

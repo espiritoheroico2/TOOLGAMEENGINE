@@ -543,7 +543,16 @@ struct ParticleFxComp {
   bool lightCastShadow = false;
   // Campos que o Inspector edita por ponteiro estavel e que NAO existem assim no efeito (cores sao RGBA8 la; `every` e u32):
   // fxPull copia efeito -> ui (quando !synced) e fxPush copia ui -> efeito (todo quadro, em Editor::updateFx). Nao serializado.
-  struct Ui { float start[3] = {1.f, 1.f, 1.f}, from[3] = {1.f, 1.f, 1.f}, to[3] = {1.f, 1.f, 1.f}, mid1[3] = {1.f, 1.f, 1.f}, mid2[3] = {1.f, 1.f, 1.f}; int every = 1; bool synced = false; } ui;
+  struct Ui {
+    float start[3] = {1.f, 1.f, 1.f}, from[3] = {1.f, 1.f, 1.f}, to[3] = {1.f, 1.f, 1.f}, mid1[3] = {1.f, 1.f, 1.f}, mid2[3] = {1.f, 1.f, 1.f};
+    int every = 1;
+    int curlEvery = 1;
+    char subPreset[64] = "smoke";
+    int subCount = 4;
+    int residueBudget = 256;
+    int fxMaxParticles = 2048;
+    bool synced = false;
+  } ui;
 };
 
 // Modulos do efeito: achar, ligar e desligar por tipo (o Inspector mostra uma caixa "ligado" por modulo).
@@ -560,6 +569,7 @@ inline Module* set(Effect& fx, ModuleKind k, bool on) {
   Module m; m.kind = k;
   if (k == ModuleKind::Drag) m.drag = 0.5f;
   if (k == ModuleKind::Turbulence) { m.amp = 1.f; m.freq = 0.5f; m.scroll = 0.3f; m.every = 1; }
+  if (k == ModuleKind::CurlTurbulence) { m.amp = 1.f; m.freq = 0.5f; m.scroll = 0.3f; m.every = 1; }
   if (k == ModuleKind::Buoyancy) { m.amp = 1.f; m.cooling = 0.f; }
   if (k == ModuleKind::AlphaOverLife) { m.a0 = 1.f; m.a1 = 0.f; }
   if (k == ModuleKind::Floor) { m.floorY = 0.f; m.bounce = 0.5f; m.friction = 0.9f; }
@@ -574,14 +584,20 @@ inline std::uint32_t fxPackRgb(const float rgb[3], std::uint32_t keepAlphaFrom) 
   auto q = [](float v) { return static_cast<std::uint32_t>(std::clamp(v, 0.f, 1.f) * 255.f + 0.5f); };
   return q(rgb[0]) | (q(rgb[1]) << 8) | (q(rgb[2]) << 16) | (keepAlphaFrom & 0xFF000000u);
 }
-// Efeito -> campos do Inspector (cores e taxa de amostragem da turbulencia).
+// Efeito -> campos do Inspector (cores, taxa da turbulencia, sub-emissor e orcamento).
 inline void fxPull(ParticleFxComp& p) {
   fxUnpackRgb(p.fx.init.color, p.ui.start);
   if (auto* m = fxmod::find(p.fx, fxmod::ModuleKind::ColorOverLife)) {
     fxUnpackRgb(m->c0, p.ui.from); fxUnpackRgb(m->c1, p.ui.to); fxUnpackRgb(m->c2, p.ui.mid1); fxUnpackRgb(m->c3, p.ui.mid2);
   } else for (int k = 0; k < 3; ++k) p.ui.from[k] = p.ui.to[k] = p.ui.mid1[k] = p.ui.mid2[k] = p.ui.start[k];
   p.ui.every = 1;
+  p.ui.curlEvery = 1;
   if (auto* m = fxmod::find(p.fx, fxmod::ModuleKind::Turbulence)) p.ui.every = static_cast<int>(m->every);
+  if (auto* cm = fxmod::find(p.fx, fxmod::ModuleKind::CurlTurbulence)) p.ui.curlEvery = static_cast<int>(cm->every);
+  std::snprintf(p.ui.subPreset, sizeof p.ui.subPreset, "%s", p.fx.subEmitter.preset.c_str());
+  p.ui.subCount = static_cast<int>(p.fx.subEmitter.count);
+  p.ui.residueBudget = static_cast<int>(p.fx.persistent.maxResidueBudget);
+  p.ui.fxMaxParticles = static_cast<int>(p.fx.maxParticles);
   p.ui.synced = true;
 }
 // Campos do Inspector -> efeito.
@@ -592,6 +608,11 @@ inline void fxPush(ParticleFxComp& p) {
     if (m->stops >= 4) { m->c2 = fxPackRgb(p.ui.mid1, m->c2); m->c3 = fxPackRgb(p.ui.mid2, m->c3); }
   }
   if (auto* m = fxmod::find(p.fx, fxmod::ModuleKind::Turbulence)) m->every = static_cast<std::uint32_t>(std::clamp(p.ui.every, 1, 64));
+  if (auto* cm = fxmod::find(p.fx, fxmod::ModuleKind::CurlTurbulence)) cm->every = static_cast<std::uint32_t>(std::clamp(p.ui.curlEvery, 1, 64));
+  p.fx.subEmitter.preset = p.ui.subPreset;
+  p.fx.subEmitter.count = static_cast<std::uint32_t>(std::clamp(p.ui.subCount, 0, 1000));
+  p.fx.persistent.maxResidueBudget = static_cast<std::uint32_t>(std::clamp(p.ui.residueBudget, 1, 8192));
+  p.fx.maxParticles = static_cast<std::uint32_t>(std::clamp(p.ui.fxMaxParticles, 1, 1000000));
 }
 
 // Fonte de som: arquivo, volume, loop, 3D (spatial) com distancias minima/maxima; voice e o som tocando agora.

@@ -429,7 +429,7 @@ inline void Editor::emSyncScene() {
             acc(msTex, tm); tm = Clock::now();
             const tool::render::EmMeshId pmid = emr.registerMesh(part.meshRef(), /*generateLods=*/mv.n < 16);
             acc(msReg, tm);
-            if (pmid == tool::render::kEmNone || pm.opacity < 1.f || emissive) { allOk = false; break; }
+            if (pmid == tool::render::kEmNone || pm.opacity < 1.f || emissive || pm.shaderMode != 0 || pm.transmission > 0.004f || pm.fogAmount > 0.f) { allOk = false; break; }
             if (pi == 0) { meshId = pmid; mat = pm; }
             else extraSpecs.push_back({pmid, pm});
           }
@@ -446,7 +446,7 @@ inline void Editor::emSyncScene() {
       acc(msMat, tm); tm = Clock::now();
       meshId = emr.registerMesh(*mesh);
       acc(msReg, tm);
-      if (meshId != tool::render::kEmNone && mat.opacity >= 1.f && !mat.alphaBlend && !emissive && tool::render::isAffineFinite(emW)) state = 1;
+      if (meshId != tool::render::kEmNone && mat.opacity >= 1.f && !mat.alphaBlend && !emissive && mat.shaderMode == 0 && mat.transmission <= 0.004f && mat.fogAmount <= 0.f && tool::render::isAffineFinite(emW)) state = 1;
     }
     en.casts = 0;
     if (state == 1) {

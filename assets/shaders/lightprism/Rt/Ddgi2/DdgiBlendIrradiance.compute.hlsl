@@ -82,8 +82,9 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint gidx : SV_
         uint2 atlasCoord = tileOrigin + gtid.xy;
         float3 prevEnc = max(g_IrrAtlas[atlasCoord].rgb, 0.0f);
 
-        // First valid sample uses zero hysteresis (covers both pre- and post-RelocateClassify dispatch orders).
-        float h = (sampleCount <= 1u) ? 0.0f : saturate(ddgiHysteresis);
+        // First valid sample uses zero hysteresis; newborn probes ramp smoothly from 0.55 to baseHyst over 16 samples.
+        float baseHyst = saturate(ddgiHysteresis);
+        float h = (sampleCount <= 1u) ? 0.0f : lerp(min(0.55f, baseHyst), baseHyst, saturate(float(sampleCount) / 16.0f));
         if (h > 0.0f)
         {
             float3 diff = abs(newEnc - prevEnc);

@@ -119,20 +119,63 @@ class HierarchyModel {
     // Id do objeto selecionado, ou NoId. Selecao escondida (dentro de um no recolhido) nao aparece.
     [[nodiscard]] Id Selected() const noexcept { return idOfNode(tree_.Selected()); }
 
-    // Seleciona um objeto visivel. Id escondido ou inexistente nao muda nada.
+    // Seleciona um objeto visivel. Id escondido ou inexistente nao muda a arvore, mas guarda o id desejado.
     Outcome Select(Id id) {
+        desiredSelectedId_ = id;
         const Id before = Selected();
         const auto it = nodeOf_.find(id);
         if (it != nodeOf_.end()) (void)tree_.Select(it->second);
         return afterTreeChange(before);
     }
 
-    // Alternador de um no (clique na seta). Recolher pode mover a selecao para o no recolhido.
+    // Expande todos os ancestrais de `id` (protegendo contra ciclos) para que o no fique visivel na arvore.
+    bool ExpandAncestorsOf(Id id) {
+        if (id == NoId || !index_.count(id)) return false;
+        std::vector<Id> ancestors;
+        std::unordered_set<Id> seen{id};
+        const Item* cur = Find(id);
+        while (cur && cur->parent != NoId) {
+            const Id pid = cur->parent;
+            if (!seen.insert(pid).second) break;   // ciclo
+            const Item* pitem = Find(pid);
+            if (!pitem) break;
+            ancestors.push_back(pid);
+            cur = pitem;
+        }
+        bool expandedAny = false;
+        // Expande de cima para baixo (raiz ate o pai direto) para que cada ancestral ja tenha linha ao inserir filhos.
+        for (auto it = ancestors.rbegin(); it != ancestors.rend(); ++it) {
+            const Id aid = *it;
+            const Item* aitem = Find(aid);
+            if (aitem && aitem->startCollapsed) opened_.insert(aid);
+            else collapsed_.erase(aid);
+            const auto nit = nodeOf_.find(aid);
+            if (nit != nodeOf_.end() && tree_.SetExpanded(nit->second, true)) {
+                expandedAny = true;
+            }
+        }
+        return expandedAny;
+    }
+
+    // Expande ancestrais necessarios e seleciona o objeto.
+    Outcome SelectAndReveal(Id id) {
+        (void)ExpandAncestorsOf(id);
+        return Select(id);
+    }
+
+    // Alternador de um no (clique na seta). Recolher pode mover a selecao para o no recolhido;
+    // reabrir restaura a selecao desejada se ela voltar a ficar visivel.
     Outcome Toggle(Id id) {
         const auto it = nodeOf_.find(id);
         if (it == nodeOf_.end()) return {};
         const Id before = Selected();
         if (!tree_.Toggle(it->second)) return {};
+        if (desiredSelectedId_ != NoId) {
+            const auto dit = nodeOf_.find(desiredSelectedId_);
+            if (dit != nodeOf_.end() && dit->second != tree_.Selected() && isNodeVisible(dit->second)) {
+                (void)tree_.Select(dit->second);
+            }
+        }
         return afterTreeChange(before);
     }
 
@@ -141,7 +184,9 @@ class HierarchyModel {
         if (key == Wd::TreeKey::Enter && isLeafSelected()) return Outcome{false, Selected()};
         const Id before = Selected();
         if (!tree_.Key(key)) return {};
-        return afterTreeChange(before);
+        const Outcome out = afterTreeChange(before);
+        if (out.selectionChanged) desiredSelectedId_ = selectedId_;
+        return out;
     }
 
     // Reparentar: child vira filho de parent. Recusa o proprio objeto e qualquer ancestral da arvore (ciclo).
@@ -172,6 +217,13 @@ class HierarchyModel {
 
     [[nodiscard]] Id idOfNode(std::size_t node) const noexcept {
         return node < idOfNode_.size() ? idOfNode_[node] : NoId;
+    }
+
+    [[nodiscard]] bool isNodeVisible(std::size_t node) const noexcept {
+        for (const Wd::TreeRow& r : tree_.VisibleRows()) {
+            if (r.node == node) return true;
+        }
+        return false;
     }
 
     [[nodiscard]] bool isLeafSelected() const {
@@ -222,7 +274,17 @@ class HierarchyModel {
             // startCollapsed: so abre se o usuario abriu (opened_); os demais so fecham se o usuario fechou
             tree_.SetExpanded(node, item && item->startCollapsed ? opened_.count(id) != 0 : !collapsed_.count(id));
         }
-        if (selectedId_ != NoId && nodeOf_.count(selectedId_)) (void)tree_.Select(nodeOf_[selectedId_]);
+        if (desiredSelectedId_ != NoId && nodeOf_.count(desiredSelectedId_)) {
+            const std::size_t dnode = nodeOf_[desiredSelectedId_];
+            if (isNodeVisible(dnode)) {
+                if (tree_.Selected() != dnode) (void)tree_.Select(dnode);
+            } else if (selectedId_ != NoId && nodeOf_.count(selectedId_)) {
+                (void)tree_.Select(nodeOf_[selectedId_]);
+            }
+        } else if (selectedId_ != NoId && nodeOf_.count(selectedId_)) {
+            (void)tree_.Select(nodeOf_[selectedId_]);
+        }
+        selectedId_ = Selected();
     }
 
     [[nodiscard]] std::vector<std::size_t> unplacedIndices(const std::vector<bool>& placed) const {
@@ -259,6 +321,7 @@ class HierarchyModel {
     std::unordered_set<Id> collapsed_;            // nos recolhidos (os demais ficam abertos)
     std::unordered_set<Id> opened_;               // nos startCollapsed que o usuario abriu
     Id selectedId_ = NoId;
+    Id desiredSelectedId_ = NoId;
 };
 
 }  // namespace editor::hierarchy_model

@@ -103,19 +103,22 @@ inline void Editor::giSync(const tool::Camera& cam, int vi, const tool::Light* s
     }
     tool::GpuRenderer::Ddgi2Settings s;
     s.enabled = true;
-    s.dualCascade = true;
-    s.multiBounce = true;
+    s.dualCascade = L.probeGiDualCascade;
+    s.multiBounce = L.probeGiMultiBounce;
+    s.gridPreset = std::clamp(L.probeGiGridPreset, 0, 2);
     s.intensity = std::clamp(L.probeGiIntensity, 0.f, 8.f);
     s.minAmbient = std::clamp(L.probeGiMinAmbient, 0.f, 1.f);
     s.spacingNear = std::clamp(L.probeGiSpacing, 0.5f, 4.f);
-    s.spacingFar = std::max(s.spacingNear * 3.f, 4.5f);
+    s.spacingFar = (L.probeGiFarSpacing > 0.01f)
+        ? std::clamp(L.probeGiFarSpacing, s.spacingNear, 24.0f)
+        : std::max(s.spacingNear * 3.f, 4.5f);
     s.raysPerProbe = std::clamp<tool::u32>(L.probeGiRaysPerProbe, 32u, 256u);
     s.budget = std::clamp<tool::u32>(L.probeGiBudget, 16u, 512u);
     s.hysteresis = std::clamp(L.probeGiHysteresis, 0.80f, 0.98f);
     s.normalBiasScale = std::clamp(L.probeGiNormalBiasScale, 0.25f, 2.5f);
     s.viewBiasScale = std::clamp(L.probeGiViewBiasScale, 0.25f, 2.5f);
-    s.visSharpness = std::clamp(L.probeGiVisSharpness * 25.f, 16.f, 150.f);
-    s.contactGi = L.ssao ? 0.f : 0.25f;
+    s.visSharpness = std::clamp(L.probeGiVisSharpness, 1.f, 64.f);
+    s.contactGi = std::clamp(L.probeGiContactGi, 0.f, 1.f);
     const tool::Vec3 skyBase = ambient * L.ambientIntensity;
     s.skyZenith = skyBase * 1.15f;
     s.skyHorizon = skyBase * 0.95f;

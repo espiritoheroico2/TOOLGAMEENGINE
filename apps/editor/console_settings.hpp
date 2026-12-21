@@ -70,6 +70,12 @@ inline std::vector<Entry> build() {
       [](RS& r, double v) { r.textureFilter = clampTextureFilter(static_cast<int>(std::llround(v))); },
       {"nearest", "bilinear", "trilinear", "aniso2", "aniso4", "aniso8", "aniso16"});
   // Light Prism (render.lighting)
+  add("renderPath", Kind::Enum, 0, 3,
+      [](const RS& r) { return static_cast<double>(std::clamp(static_cast<int>(r.lighting.renderPath), 0, 3)); },
+      [](RS& r, double v) {
+        r.lighting.renderPath = static_cast<tool::RenderPath>(std::clamp(static_cast<int>(std::llround(v)), 0, 3));
+      },
+      {"forward", "forward+", "deferred", "prism+"});
   TS_BOOL("shadows", lighting.shadows);
   TS_INT("tier", lighting.tier, 0, 3);
   TS_INT("csmCascades", lighting.csmCascades, 1, 4);
@@ -94,7 +100,7 @@ inline std::vector<Entry> build() {
   TS_FLOAT("probeGiIntensity", lighting.probeGiIntensity, 0.0, 4.0);
   TS_FLOAT("probeGiMinAmbient", lighting.probeGiMinAmbient, 0.0, 1.0);
   TS_FLOAT("probeGiSpacing", lighting.probeGiSpacing, 1.0, 4.0);
-  TS_FLOAT("probeGiFarSpacing", lighting.probeGiFarSpacing, 2.5, 12.0);
+  TS_FLOAT("probeGiFarSpacing", lighting.probeGiFarSpacing, 2.5, 24.0);
   TS_BOOL("probeGiDualCascade", lighting.probeGiDualCascade);
   TS_BOOL("probeGiMultiBounce", lighting.probeGiMultiBounce);
   TS_FLOAT("probeGiContactGi", lighting.probeGiContactGi, 0.0, 1.0);
@@ -129,6 +135,11 @@ inline std::vector<Entry> build() {
   TS_FLOAT("volDustScale", lighting.volDustScale, 0.05, 2.0);
   TS_FLOAT("volDustSpeed", lighting.volDustSpeed, 0.0, 10.0);
   TS_INT("volSteps", lighting.volSteps, 8, 32);
+  TS_BOOL("volMotes", lighting.volMotes);
+  TS_FLOAT("volMotesDensity", lighting.volMotesDensity, 0.0, 2.0);
+  TS_FLOAT("volMotesSize", lighting.volMotesSize, 0.005, 0.15);
+  TS_FLOAT("volMotesSpeed", lighting.volMotesSpeed, 0.0, 3.0);
+  TS_FLOAT("volMotesBrightness", lighting.volMotesBrightness, 0.0, 5.0);
   TS_BOOL("bloom", lighting.bloom);
   TS_FLOAT("bloomStrength", lighting.bloomStrength, 0.0, 4.0);
   TS_FLOAT("ambientIntensity", lighting.ambientIntensity, 0.0, 10.0);
@@ -231,7 +242,11 @@ inline std::string set(const Entry& e, RenderSettings& rs, std::string_view text
       return {};
     }
     case Kind::Enum: {
-      const std::string l = lower(t);
+      std::string l = lower(t);
+      if (e.key == "renderPath") {
+        if (l == "forwardplus") l = "forward+";
+        else if (l == "prismplus") l = "prism+";
+      }
       for (std::size_t i = 0; i < e.choices.size(); ++i)
         if (lower(e.choices[i]) == l) { e.set(rs, static_cast<double>(i)); return {}; }
       char* end = nullptr;

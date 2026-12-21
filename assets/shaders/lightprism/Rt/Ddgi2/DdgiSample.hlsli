@@ -67,6 +67,7 @@ float FnName(DdgiSampleParams P, float3 worldPos, float3 N, out float3 outIrradi
         DdgiUnpackProbeState(ProbeBuf[tidx], offset, flags, sampleCount); \
         if ((flags & DDGI_FLAG_DEAD) != 0u || sampleCount == 0u) \
             continue; \
+        float birthWeight = saturate(float(sampleCount) / 8.0f); \
         float3 probePos = P.origin + float3(coord) * P.spacing + offset; \
         float3 toProbe = probePos - worldPos; \
         float dist = length(toProbe); \
@@ -74,7 +75,7 @@ float FnName(DdgiSampleParams P, float3 worldPos, float3 N, out float3 outIrradi
         float wrap = (dot(dirToProbe, N) + 1.0f) * 0.5f; \
         float w = pow(max(0.0001f, wrap), 2.0f) + 0.2f; \
         float3 tri = lerp(1.0f - alpha, alpha, float3(o)); \
-        w *= tri.x * tri.y * tri.z; \
+        w *= tri.x * tri.y * tri.z * birthWeight; \
         if (w <= 1e-6f) \
             continue; \
         float2 irrUv = DdgiAtlasUv(tc, P.dim, DDGI_IRR_TILE, DDGI_IRR_INTERIOR, P.irrAtlasInvSize, N); \
@@ -127,6 +128,7 @@ float FnName(DdgiSampleParams P, float3 worldPos, float3 N, float3 V, out float3
         DdgiUnpackProbeState(ProbeBuf[tidx], offset, flags, sampleCount); \
         if ((flags & DDGI_FLAG_DEAD) != 0u || sampleCount == 0u) \
             continue; \
+        float birthWeight = saturate(float(sampleCount) / 8.0f); \
         float3 probePos = P.origin + float3(coord) * P.spacing + offset; \
         float3 toProbe = probePos - worldPos; \
         float distUnbiased = length(toProbe); \
@@ -153,7 +155,7 @@ float FnName(DdgiSampleParams P, float3 worldPos, float3 N, float3 V, out float3
         if (w < crushThreshold) \
             w *= (w * w) * (1.0f / (crushThreshold * crushThreshold)); \
         float3 tri = lerp(1.0f - alpha, alpha, float3(o)); \
-        w *= tri.x * tri.y * tri.z; \
+        w *= tri.x * tri.y * tri.z * birthWeight; \
         if (w <= 1e-6f) \
             continue; \
         float2 irrUv = DdgiAtlasUv(tc, P.dim, DDGI_IRR_TILE, DDGI_IRR_INTERIOR, P.irrAtlasInvSize, N); \
@@ -217,6 +219,7 @@ float DdgiSampleIrradianceOnly(
         DdgiUnpackProbeState(probeState[tidx], offset, flags, sampleCount);
         if ((flags & DDGI_FLAG_DEAD) != 0u || sampleCount == 0u)
             continue;
+        float birthWeight = saturate(float(sampleCount) / 8.0f);
 
         float3 probePos = P.origin + float3(coord) * P.spacing + offset;
         float3 toProbe = probePos - worldPos;
@@ -227,7 +230,7 @@ float DdgiSampleIrradianceOnly(
         float w = pow(max(0.0001f, wrap), 2.0f) + 0.2f;
 
         float3 tri = lerp(1.0f - alpha, alpha, float3(o));
-        w *= tri.x * tri.y * tri.z;
+        w *= tri.x * tri.y * tri.z * birthWeight;
         if (w <= 1e-6f)
             continue;
 
@@ -297,6 +300,7 @@ float DdgiSampleVolume(
         DdgiUnpackProbeState(probeState[tidx], offset, flags, sampleCount);
         if ((flags & DDGI_FLAG_DEAD) != 0u || sampleCount == 0u)
             continue;
+        float birthWeight = saturate(float(sampleCount) / 8.0f);
 
         float3 probePos = P.origin + float3(coord) * P.spacing + offset;
 
@@ -329,7 +333,7 @@ float DdgiSampleVolume(
             w *= (w * w) * (1.0f / (crushThreshold * crushThreshold));
 
         float3 tri = lerp(1.0f - alpha, alpha, float3(o));
-        w *= tri.x * tri.y * tri.z;
+        w *= tri.x * tri.y * tri.z * birthWeight;
         if (w <= 1e-6f)
             continue;
 

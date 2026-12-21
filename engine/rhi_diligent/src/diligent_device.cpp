@@ -675,8 +675,20 @@ public:
     pci.PSODesc.Name = d.name.empty() ? "tool pipeline" : d.name.c_str();
     pci.PSODesc.PipelineType = dl::PIPELINE_TYPE_GRAPHICS;
     auto& gp = pci.GraphicsPipeline;
-    gp.NumRenderTargets = 1;
-    gp.RTVFormats[0] = toDl(d.color);
+    if (!d.colorFormats.empty()) {
+      const dl::Uint8 nrt = static_cast<dl::Uint8>(std::min<size_t>(d.colorFormats.size(), 8));
+      gp.NumRenderTargets = nrt;
+      for (dl::Uint8 i = 0; i < nrt; ++i) {
+        gp.RTVFormats[i] = toDl(d.colorFormats[i]);
+        if (i > 0) gp.BlendDesc.RenderTargets[i].BlendEnable = false;
+      }
+      if (nrt > 1 && (d.blend || d.blendPremultiplied || d.blendAdditive || d.blendUnder)) {
+        gp.BlendDesc.IndependentBlendEnable = true;
+      }
+    } else {
+      gp.NumRenderTargets = 1;
+      gp.RTVFormats[0] = toDl(d.color);
+    }
     gp.DSVFormat = toDl(d.depth);
     gp.PrimitiveTopology = dl::PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     gp.RasterizerDesc.CullMode = d.cull == CullMode::None ? dl::CULL_MODE_NONE : d.cull == CullMode::Back ? dl::CULL_MODE_BACK : dl::CULL_MODE_FRONT;
@@ -1619,21 +1631,35 @@ public:
     else if (auto* t = d_.obj<dl::ITexture>(target, DiligentDevice::Kind::Texture)) rtv = t->GetDefaultView(dl::TEXTURE_VIEW_RENDER_TARGET);
     if (!rtv) { d_.err("begin() com alvo invalido"); open_ = false; return; }
     if (!depth.isNull()) { if (auto* t = d_.obj<dl::ITexture>(depth, DiligentDevice::Kind::Texture)) dsv = t->GetDefaultView(dl::TEXTURE_VIEW_DEPTH_STENCIL); }
-    dsv_ = dsv;
     dl::ITextureView* rtvs[] = {rtv};
-    d_.ctx->SetRenderTargets(1, rtvs, dsv, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    // Viewport/scissor = tamanho do alvo. Alvos de tamanhos diferentes no mesmo quadro (mapa de sombra 1024^2 e imagem
-    // 320x180) deixavam o viewport do alvo anterior no OpenGL, cortando o desenho; por isso e definido explicitamente.
-    {
-      const auto& td = rtv->GetTexture()->GetDesc();
-      dl::Viewport vp; vp.Width = static_cast<float>(td.Width); vp.Height = static_cast<float>(td.Height);
-      d_.ctx->SetViewports(1, &vp, td.Width, td.Height);
-    }
-    targetW_ = static_cast<u32>(rtv->GetTexture()->GetDesc().Width); targetH_ = static_cast<u32>(rtv->GetTexture()->GetDesc().Height);
-    defineScissorDoAlvo();
+    applyRenderTargets(rtvs, 1, dsv);
     const float clear[4] = {r, g, b, a};
     d_.ctx->ClearRenderTarget(rtv, clear, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     if (dsv && clearDepthVal >= 0.f) d_.ctx->ClearDepthStencil(dsv, dl::CLEAR_DEPTH_FLAG, clearDepthVal, 0, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);   // < 0 = kDepthLoad: mantem o depth do prepasso
+  }
+  // Abre a lista em modo MRT (1..8 alvos), define viewport/scissor pelo tamanho de RT0, limpa cada RTV (se `clears` != nullptr) e limpa DSV (se >= 0).
+  void beginMrt(const TextureId* targets, u32 count, TextureId depth, const f32 (*clears)[4], f32 clearDepthVal = 1.f) override {
+    if (open_) d_.err("beginMrt() dentro de begin()");
+    open_ = true;
+    if (!targets || count == 0 || count > 8) { d_.err("beginMrt() com contagem invalida (1..8)"); open_ = false; return; }
+    dl::ITextureView* rtvs[8] = {};
+    for (u32 i = 0; i < count; ++i) {
+      if (d_.isBackbuffer(targets[i]) && d_.swapchain) rtvs[i] = d_.swapchain->GetCurrentBackBufferRTV();
+      else if (auto* t = d_.obj<dl::ITexture>(targets[i], DiligentDevice::Kind::Texture)) rtvs[i] = t->GetDefaultView(dl::TEXTURE_VIEW_RENDER_TARGET);
+      if (!rtvs[i]) { d_.err("beginMrt() com alvo invalido"); open_ = false; return; }
+    }
+    dl::ITextureView* dsv = nullptr;
+    if (!depth.isNull()) {
+      if (auto* t = d_.obj<dl::ITexture>(depth, DiligentDevice::Kind::Texture)) dsv = t->GetDefaultView(dl::TEXTURE_VIEW_DEPTH_STENCIL);
+      if (!dsv) { d_.err("beginMrt() com profundidade invalida"); open_ = false; return; }
+    }
+    applyRenderTargets(rtvs, count, dsv);
+    if (clears) {
+      for (u32 i = 0; i < count; ++i)
+        d_.ctx->ClearRenderTarget(rtvs[i], clears[i], dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    }
+    if (dsv && clearDepthVal >= 0.f)
+      d_.ctx->ClearDepthStencil(dsv, dl::CLEAR_DEPTH_FLAG, clearDepthVal, 0, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
   }
   // Abre a lista sem limpar o alvo. Resolve o alvo como begin() (inclusive o backbuffer) e define viewport,
   // scissor do alvo inteiro e o tamanho do alvo, que o recorte e setScissor usam.
@@ -1645,14 +1671,8 @@ public:
     else if (auto* t = d_.obj<dl::ITexture>(target, DiligentDevice::Kind::Texture)) rtv = t->GetDefaultView(dl::TEXTURE_VIEW_RENDER_TARGET);
     if (!rtv) { d_.err("beginKeep() com alvo invalido"); open_ = false; return; }
     if (!depth.isNull()) { if (auto* t = d_.obj<dl::ITexture>(depth, DiligentDevice::Kind::Texture)) dsv = t->GetDefaultView(dl::TEXTURE_VIEW_DEPTH_STENCIL); }
-    dsv_ = dsv;
     dl::ITextureView* rtvs[] = {rtv};
-    d_.ctx->SetRenderTargets(1, rtvs, dsv, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    const auto& td = rtv->GetTexture()->GetDesc();
-    dl::Viewport vp; vp.Width = static_cast<float>(td.Width); vp.Height = static_cast<float>(td.Height);
-    d_.ctx->SetViewports(1, &vp, td.Width, td.Height);
-    targetW_ = static_cast<u32>(td.Width); targetH_ = static_cast<u32>(td.Height);
-    defineScissorDoAlvo();
+    applyRenderTargets(rtvs, 1, dsv);
   }
   // Troca o alvo de cor e profundidade sem limpar nada.
   // Atualiza targetW_/targetH_, viewport e scissor correspondentes ao novo alvo.
@@ -1662,14 +1682,8 @@ public:
     if (auto* t = d_.obj<dl::ITexture>(target, DiligentDevice::Kind::Texture)) rtv = t->GetDefaultView(dl::TEXTURE_VIEW_RENDER_TARGET);
     if (!rtv) { d_.err("setTargets() com alvo invalido"); return; }
     if (!depth.isNull()) { if (auto* t = d_.obj<dl::ITexture>(depth, DiligentDevice::Kind::Texture)) dsv = t->GetDefaultView(dl::TEXTURE_VIEW_DEPTH_STENCIL); }
-    dsv_ = dsv;
     dl::ITextureView* rtvs[] = {rtv};
-    d_.ctx->SetRenderTargets(1, rtvs, dsv, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    const auto& td = rtv->GetTexture()->GetDesc();
-    dl::Viewport vp; vp.Width = static_cast<float>(td.Width); vp.Height = static_cast<float>(td.Height);
-    d_.ctx->SetViewports(1, &vp, td.Width, td.Height);
-    targetW_ = static_cast<u32>(td.Width); targetH_ = static_cast<u32>(td.Height);
-    defineScissorDoAlvo();
+    applyRenderTargets(rtvs, 1, dsv);
   }
   // Limpa a profundidade do alvo atual, sem tocar na cor.
   void clearDepth(f32 depth) override {
@@ -1932,6 +1946,16 @@ private:
   // Diligent nao define o scissor em SetViewports: sem isto, no Vulkan e no D3D12 o retangulo fica vazio e nada e
   // desenhado (Scene e Jogo ficam pretos ao trocar a API). No GL o padrao seria o tamanho da janela, que corta alvos
   // offscreen maiores que ela. O retangulo inteiro e simetrico em Y, entao vale para as duas convencoes de origem.
+  void applyRenderTargets(dl::ITextureView** rtvs, u32 count, dl::ITextureView* dsv) {
+    dsv_ = dsv;
+    d_.ctx->SetRenderTargets(static_cast<dl::Uint32>(count), rtvs, dsv, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    // Viewport/scissor = tamanho de RT0 (alvos de tamanhos diferentes no mesmo quadro deixavam viewport antigo no OpenGL).
+    const auto& td = rtvs[0]->GetTexture()->GetDesc();
+    dl::Viewport vp; vp.Width = static_cast<float>(td.Width); vp.Height = static_cast<float>(td.Height);
+    d_.ctx->SetViewports(1, &vp, td.Width, td.Height);
+    targetW_ = static_cast<u32>(td.Width); targetH_ = static_cast<u32>(td.Height);
+    defineScissorDoAlvo();
+  }
   void defineScissorDoAlvo() {
     dl::Rect r;
     r.left = 0; r.top = 0;

@@ -87,13 +87,19 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint gidx : SV_
     {
         uint2 atlasCoord = tileOrigin + gtid.xy;
         float2 prev = g_DistAtlas[atlasCoord];
-        float h = (sampleCount <= 1u) ? 0.0f : saturate(ddgiHysteresis);
+        float baseHyst = saturate(ddgiHysteresis);
+        float h = (sampleCount <= 1u) ? 0.0f : lerp(min(0.55f, baseHyst), baseHyst, saturate(float(sampleCount) / 16.0f));
 
         float2 blended;
         if (wsum > 1e-6f)
         {
             float mean = sum1 / wsum;
             float meanSq = sum2 / wsum;
+            if (h > 0.0f)
+            {
+                float distDelta = abs(mean - prev.x) / max(ddgiSpacing, 0.25f);
+                h *= (1.0f - 0.70f * smoothstep(0.25f, 1.25f, distDelta));
+            }
             blended = lerp(float2(mean, meanSq), prev, h);
         }
         else

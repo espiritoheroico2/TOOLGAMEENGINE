@@ -665,3 +665,274 @@ TEST(particles_material_tint_and_lit) {
   // Padrao: nao grava o bloco.
   CHECK(!effectToJson(Effect{}).has("mat"));
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Volumetrico, CurlTurbulence, Sub-emissores (maxDepth=2), Residuos persistentes e 6 presets.
+// ---------------------------------------------------------------------------------------------------------------
+
+TEST(particles_curl_turbulence_deterministic_and_div_free) {
+  auto make = [](u32 seed, bool on) {
+    Effect fx = burstEffect(2000, EmitShape::Sphere);
+    fx.emitter.radius = 2.0f;
+    if (on) {
+      Module m;
+      m.kind = ModuleKind::CurlTurbulence;
+      m.amp = 3.5f;
+      m.freq = 0.6f;
+      m.scroll = 0.4f;
+      m.noiseSeed = seed;
+      fx.modules.push_back(m);
+    }
+    return fx;
+  };
+  ParticleSystem a(make(7, true), 4000), b(make(7, true), 4000), c(make(8, true), 4000), n(make(7, false), 4000);
+  for (int i = 0; i < 20; ++i) {
+    a.update(1.0f / 60.0f, false);
+    b.update(1.0f / 60.0f, true);
+    c.update(1.0f / 60.0f, false);
+    n.update(1.0f / 60.0f, false);
+  }
+  CHECK(positions(a) == positions(b));
+  CHECK(positions(a) != positions(c));
+  CHECK(positions(a) != positions(n));
+
+  // Divergencia numerica de curlNoise3 deve ser proxima de zero (campo solenoidal).
+  const f32 h = 0.02f;
+  double maxAbsDiv = 0.0;
+  for (int k = 0; k < 25; ++k) {
+    const f32 x = 0.37f * static_cast<f32>(k) - 2.1f;
+    const f32 y = 0.51f * static_cast<f32>(k) + 0.7f;
+    const f32 z = -0.29f * static_cast<f32>(k) + 1.3f;
+    f32 xp[3], xm[3], yp[3], ym[3], zp[3], zm[3];
+    curlNoise3(x + h, y, z, 11, xp); curlNoise3(x - h, y, z, 11, xm);
+    curlNoise3(x, y + h, z, 11, yp); curlNoise3(x, y - h, z, 11, ym);
+    curlNoise3(x, y, z + h, 11, zp); curlNoise3(x, y, z - h, 11, zm);
+    const double div = ((xp[0] - xm[0]) + (yp[1] - ym[1]) + (zp[2] - zm[2])) / (2.0 * h);
+    maxAbsDiv = std::max(maxAbsDiv, std::fabs(div));
+  }
+  CHECK(maxAbsDiv < 0.05);
+}
+
+TEST(particles_sub_emitter_triggers_and_depth_cap) {
+  // 1) OnBirth
+  {
+    Effect fx = baseEffect(0.0f, 5.0f);
+    fx.emitter.bursts.push_back({0.0f, 3});
+    fx.subEmitter.enabled = true;
+    fx.subEmitter.trigger = SubTrigger::OnBirth;
+    fx.subEmitter.preset = "smoke";
+    fx.subEmitter.count = 4;
+    fx.subEmitter.probability = 1.0f;
+    ParticleSystem s(fx, 1024);
+    s.update(1.0f / 60.0f, false);
+    CHECK(s.alive() == 3);
+    CHECK(s.birthEvents().size() == 3);
+    CHECK(s.child() != nullptr && s.child()->depth() == 1);
+    CHECK(s.child()->alive() == 12);
+    CHECK(s.totalAlive() == 15);
+  }
+
+  // 2) OnDeath + inheritVel
+  {
+    Effect fx = baseEffect(0.0f, 0.1f);
+    fx.emitter.bursts.push_back({0.0f, 2});
+    fx.init.dir[0] = 1; fx.init.dir[1] = 0; fx.init.dir[2] = 0;
+    fx.init.speedMin = fx.init.speedMax = 10.0f;
+    fx.subEmitter.enabled = true;
+    fx.subEmitter.trigger = SubTrigger::OnDeath;
+    fx.subEmitter.preset = "smoke";
+    fx.subEmitter.count = 3;
+    fx.subEmitter.inheritVel = 0.5f;
+    ParticleSystem s(fx, 1024);
+    s.update(0.05f, false);
+    CHECK(s.alive() == 2 && s.deathEvents().empty());
+    s.update(0.06f, false);   // expira em 0.11s > 0.1s
+    CHECK(s.alive() == 0);
+    CHECK(s.deathEvents().size() == 2);
+    CHECK(s.child() != nullptr && s.child()->alive() == 6);
+    CHECK(s.child()->pool().chunk(0).vx[0] > 4.0f);   // herdou ~5 m/s em +X
+  }
+
+  // 3) OnCollision (Floor + notifyCollision) + maxDepth = 2 (nao cria depth 3)
+  {
+    Effect fx = baseEffect(0.0f, 5.0f);
+    fx.subEmitter.enabled = true;
+    fx.subEmitter.trigger = SubTrigger::OnCollision;
+    fx.subEmitter.preset = "smoke";
+    fx.subEmitter.count = 2;
+    ParticleSystem s(fx, 512);
+    s.setPresetResolver([](const std::string& name) -> std::optional<Effect> {
+      if (name == "chain") {
+        Effect c = baseEffect(0.0f, 5.0f);
+        c.subEmitter.enabled = true;
+        c.subEmitter.trigger = SubTrigger::OnBirth;
+        c.subEmitter.preset = "chain";
+        c.subEmitter.count = 2;
+        return c;
+      }
+      return std::nullopt;
+    });
+    Effect chainFx = baseEffect(0.0f, 5.0f);
+    chainFx.subEmitter.enabled = true;
+    chainFx.subEmitter.trigger = SubTrigger::OnCollision;
+    chainFx.subEmitter.preset = "chain";
+    chainFx.subEmitter.count = 2;
+    s.setEffect(chainFx);
+    s.notifyCollision({1.0f, 0.0f, 2.0f}, {0.0f, -5.0f, 0.0f}, {0.0f, 1.0f, 0.0f});
+    s.update(1.0f / 60.0f, false);
+    CHECK(s.collisionEvents().size() == 1);
+    CHECK(s.child() != nullptr && s.child()->depth() == 1 && s.child()->alive() == 2);
+    CHECK(s.child()->child() != nullptr && s.child()->child()->depth() == 2 && s.child()->child()->alive() == 4);
+    CHECK(s.child()->child()->child() == nullptr);   // maxDepth = 2 respeitado!
+
+    s.clear();
+    CHECK(s.alive() == 0 && s.totalAlive() == 0);
+    CHECK(s.birthEvents().empty() && s.deathEvents().empty() && s.collisionEvents().empty());
+  }
+}
+
+TEST(particles_persistent_residue_spawn_fade_and_budget) {
+  Effect fx = baseEffect(0.0f, 5.0f);
+  fx.persistent.enabled = true;
+  fx.persistent.trigger = SubTrigger::OnCollision;
+  fx.persistent.kind = ResidueKind::Blood;
+  fx.persistent.persistLifetime = 2.0f;
+  fx.persistent.fadeOutDuration = 1.0f;
+  fx.persistent.radiusMin = 0.3f;
+  fx.persistent.radiusMax = 0.3f;
+  fx.persistent.color[0] = 0.4f; fx.persistent.color[1] = 0.02f; fx.persistent.color[2] = 0.02f; fx.persistent.color[3] = 1.0f;
+  fx.persistent.wetness = 0.85f;
+  fx.persistent.roughness = 0.2f;
+  fx.persistent.maxResidueBudget = 4;
+
+  ParticleSystem s(fx, 64);
+  for (int i = 0; i < 7; ++i) {
+    s.notifyCollision({static_cast<f32>(i), 0.0f, 0.0f}, {0.0f, -3.0f, 0.0f}, {0.0f, 1.0f, 0.0f});
+  }
+  // Ring buffer limitado ao orcamento 4 (os 3 mais antigos foram descartados, restam x = 3,4,5,6).
+  CHECK(s.residueCount() == 4);
+  CHECK(std::fabs(s.residueAt(0).pos.x - 3.0f) < 1e-5f);
+  CHECK(std::fabs(s.residueAt(3).pos.x - 6.0f) < 1e-5f);
+
+  std::vector<QuadInstance> rq;
+  buildResidueQuads(s, rq);
+  CHECK(rq.size() == 4);
+  CHECK(std::fabs(rq[0].cy - 0.005f) < 1e-5f);   // offset de 0.005m ao longo da normal
+  CHECK((rq[0].material & 3u) == 3u);            // shaderMode = 3
+  CHECK((rq[0].color >> 24) == 255u);            // alfa cheio antes do fadeOut
+
+  // Avanca 1.5s: metade do fadeOut [1.0, 2.0] -> alfa ~ 128.
+  s.update(1.5f, false);
+  buildResidueQuads(s, rq);
+  CHECK(rq.size() == 4);
+  const u32 midA = rq[0].color >> 24;
+  CHECK(midA >= 120u && midA <= 135u);
+
+  // Avanca mais 0.6s (total 2.1s >= 2.0s): residuos expiram e sao removidos.
+  s.update(0.6f, false);
+  CHECK(s.residueCount() == 0);
+  buildResidueQuads(s, rq);
+  CHECK(rq.empty());
+
+  // Tambem dispara via modulo Floor automatico.
+  Module g; g.kind = ModuleKind::Gravity; fx.modules.push_back(g);
+  Module fl; fl.kind = ModuleKind::Floor; fl.floorY = 0.0f; fl.bounce = 0.2f; fx.modules.push_back(fl);
+  fx.emitter.bursts.push_back({0.0f, 1});
+  ParticleSystem sf(fx, 64);
+  sf.setOrigin(0.0f, 0.5f, 0.0f);
+  for (int i = 0; i < 60; ++i) sf.update(1.0f / 60.0f, false);
+  CHECK(sf.residueCount() >= 1);
+  sf.reset();
+  CHECK(sf.residueCount() == 0);
+}
+
+TEST(particles_json_roundtrip_volumetric_sub_persistent_and_presets) {
+  Effect fx = baseEffect(50.0f, 2.5f);
+  fx.shaderMode = 2;
+  fx.velStretch = 0.75f;
+  fx.noiseErosion = 0.6f;
+  fx.litStrength = 1.25f;
+  fx.blackbody = true;
+  fx.maxParticles = 4096;
+  fx.cullDistance = 85.0f;
+  fx.updateRateHz = 30.0f;
+  Module curl; curl.kind = ModuleKind::CurlTurbulence; curl.amp = 2.2f; curl.freq = 0.8f; curl.scroll = 0.5f; curl.noiseSeed = 17; curl.every = 2;
+  fx.modules.push_back(curl);
+  fx.subEmitter.enabled = true;
+  fx.subEmitter.trigger = SubTrigger::OnCollision;
+  fx.subEmitter.preset = "sparks";
+  fx.subEmitter.count = 6;
+  fx.subEmitter.probability = 0.75f;
+  fx.subEmitter.inheritVel = 0.4f;
+  fx.persistent.enabled = true;
+  fx.persistent.trigger = SubTrigger::OnCollision;
+  fx.persistent.kind = ResidueKind::Scorch;
+  fx.persistent.persistLifetime = 22.0f;
+  fx.persistent.fadeOutDuration = 5.0f;
+  fx.persistent.radiusMin = 0.4f;
+  fx.persistent.radiusMax = 0.9f;
+  fx.persistent.color[0] = 0.1f; fx.persistent.color[1] = 0.08f; fx.persistent.color[2] = 0.07f; fx.persistent.color[3] = 0.9f;
+  fx.persistent.wetness = 0.35f;
+  fx.persistent.roughness = 0.7f;
+  fx.persistent.maxResidueBudget = 128;
+
+  const std::string dumped = effectToJson(fx).dump();
+  auto back = effectFromText(dumped);
+  CHECK(back.has_value());
+  CHECK(effectToJson(*back).dump() == dumped);
+  CHECK(back->shaderMode == 2 && std::fabs(back->velStretch - 0.75f) < 1e-5f);
+  CHECK(std::fabs(back->noiseErosion - 0.6f) < 1e-5f && std::fabs(back->litStrength - 1.25f) < 1e-5f && back->blackbody);
+  CHECK(back->maxParticles == 4096 && std::fabs(back->cullDistance - 85.0f) < 1e-4f && std::fabs(back->updateRateHz - 30.0f) < 1e-4f);
+  CHECK(back->subEmitter.enabled && back->subEmitter.trigger == SubTrigger::OnCollision && back->subEmitter.preset == "sparks" && back->subEmitter.count == 6);
+  CHECK(back->persistent.enabled && back->persistent.kind == ResidueKind::Scorch && back->persistent.maxResidueBudget == 128);
+  CHECK(back->modules.size() == 1 && back->modules[0].kind == ModuleKind::CurlTurbulence && back->modules[0].every == 2);
+
+  // Todos os 6 presets principais (+ fluid) carregam e fazem ida e volta identica.
+  for (const char* name : {"smoke", "fire", "fluid_blood", "sparks", "explosion_soot", "clouds", "fluid"}) {
+    const char* txt = presetJson(name);
+    CHECK(txt != nullptr);
+    auto p = effectFromText(txt);
+    CHECK(p.has_value());
+    const std::string pDump = effectToJson(*p).dump();
+    auto pAgain = effectFromText(pDump);
+    CHECK(pAgain.has_value() && effectToJson(*pAgain).dump() == pDump);
+  }
+  auto blood = effectFromText(presetJson("fluid_blood"));
+  CHECK(blood->persistent.enabled && blood->persistent.kind == ResidueKind::Blood && blood->persistent.wetness > 0.8f);
+  auto expl = effectFromText(presetJson("explosion_soot"));
+  CHECK(expl->subEmitter.enabled && expl->subEmitter.preset == "smoke" && expl->persistent.enabled && expl->persistent.kind == ResidueKind::Soot);
+
+  // Valores invalidos sao recusados (fail-closed).
+  CHECK(!effectFromText(R"({"shaderMode":9})").has_value());
+  CHECK(!effectFromText(R"({"velStretch":-1})").has_value());
+  CHECK(!effectFromText(R"({"subEmitter":{"trigger":"invalid"}})").has_value());
+  CHECK(!effectFromText(R"({"persistent":{"kind":"lava"}})").has_value());
+  CHECK(!effectFromText(R"({"persistent":{"maxResidueBudget":0}})").has_value());
+}
+
+TEST(particles_quad_32_bytes_and_packing) {
+  static_assert(sizeof(QuadInstance) == 32, "QuadInstance deve ter exatamente 32 bytes");
+  CHECK(sizeof(QuadInstance) == 32);
+
+  Effect fx = baseEffect(0.0f, 5.0f);
+  fx.emitter.bursts.push_back({0.0f, 1});
+  fx.shader = ShaderKind::Alpha;
+  fx.shaderMode = 2;
+  fx.velStretch = 0.5f;
+  fx.noiseErosion = 0.4f;
+  fx.litStrength = 1.0f;
+  fx.init.dir[0] = 0; fx.init.dir[1] = 1; fx.init.dir[2] = 0;
+  fx.init.speedMin = fx.init.speedMax = 4.0f;
+  ParticleSystem s(fx, 16);
+  s.update(0.01f, false);
+  const f32 R[3] = {1, 0, 0}, U[3] = {0, 1, 0}, F[3] = {0, 0, -1};
+  QuadBatch b;
+  buildQuads(s, QuadView::billboard(R, U, F), b, false);
+  CHECK(b.quads.size() == 1);
+  const QuadInstance& q = b.quads[0];
+  CHECK((q.material & 3u) == 2u);                   // shaderMode = 2
+  CHECK(((q.material >> 10) & 255u) > 0u);          // stretchAspect > 1.0
+  CHECK(((q.material >> 27) & 1u) == 1u);           // flag isLiquid ligada (shaderMode=2 + Alpha)
+  // Velocidade puramente em +Y (eixo U da camera): rotacao deve alinhar em +pi/2 radianos.
+  CHECK(std::fabs(q.rot - 1.5707963f) < 1e-3f);
+}

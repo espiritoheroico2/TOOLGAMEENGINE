@@ -455,7 +455,8 @@ inline editor::sui::ViewImage updateSceneTexture(Editor& ed, SDL_Renderer* sdl, 
   const bool fsr = ed.fsr1Usable();     // FSR 1 / FSR 4 na GPU: amplia na GPU para w x h
   tw = (soft || fsr) ? w : rw;
   th = (soft || fsr) ? h : rh;
-  const bool reuse = ed.viewsIdle() && ed.viewImageKept(ed.sceneTex) && ed.sceneTex.w == tw && ed.sceneTex.h == th;
+  const bool reuse = ed.viewsIdle() && ed.viewImageKept(ed.sceneTex) && ed.sceneTex.w == tw && ed.sceneTex.h == th &&
+                     ed.sceneTex.viewSerial == ed.viewsDirtySerial_;
   if (!reuse) {
     // FSR 1 (GPU): a imagem volta ja ampliada para w x h; viewOutW/H diz o tamanho real do buffer devolvido.
     ed.fsrOutW = fsr ? w : 0; ed.fsrOutH = fsr ? h : 0;
@@ -485,6 +486,7 @@ inline editor::sui::ViewImage updateSceneTexture(Editor& ed, SDL_Renderer* sdl, 
     } else if (raw) {
       const tool::u8* pixels = soft ? ed.finishView(ed.sceneUp, raw, ed.viewOutW, ed.viewOutH, w, h) : raw;
       if (!ed.sceneTex.uploadIfNew(sdl, pixels, tw, th, soft ? 0 : ed.viewSerial)) ++ed.viewUploadsSkipped;   // SDL_Texture, ou textura dinamica do Diligent no modo UI GPU
+      if (!ed.viewStale_) ed.sceneTex.viewSerial = ed.viewsDirtySerial_;
     }
   }
   return ed.sceneTex.image(soft || ed.pixelFilter);   // filtro: vizinho mais proximo (pixel filter / ampliacao por software) ou linear
@@ -529,7 +531,8 @@ inline editor::sui::ViewImage updateGameTexture(Editor& ed, SDL_Renderer* sdl, s
                                               int w, int h, int rw, int rh, bool soft, bool fsr, int& tw, int& th, std::uint64_t layerMask = ~0ull) {
   tw = (soft || fsr) ? w : rw;
   th = (soft || fsr) ? h : rh;
-  const bool reuse = ed.viewsIdle() && ed.viewImageKept(ed.gameTex[i]) && ed.gameTex[i].w == tw && ed.gameTex[i].h == th;
+  const bool reuse = ed.viewsIdle() && ed.viewImageKept(ed.gameTex[i]) && ed.gameTex[i].w == tw && ed.gameTex[i].h == th &&
+                     ed.gameTex[i].viewSerial == ed.viewsDirtySerial_;
   if (!reuse) {
     ed.fsrOutW = fsr ? w : 0; ed.fsrOutH = fsr ? h : 0;   // FSR 1 (GPU), ver updateSceneTexture
     const tool::u8* raw = ed.renderView(cam, rw, rh, false, editor::Zone::GameRender, &fx, i, layerMask);
@@ -540,6 +543,7 @@ inline editor::sui::ViewImage updateGameTexture(Editor& ed, SDL_Renderer* sdl, s
     } else if (raw) {
       const tool::u8* pixels = soft ? ed.finishView(ed.gameUp[i], raw, ed.viewOutW, ed.viewOutH, w, h) : raw;
       if (!ed.gameTex[i].uploadIfNew(sdl, pixels, tw, th, soft ? 0 : ed.viewSerial)) ++ed.viewUploadsSkipped;   // soft: o AA/ampliacao pode mudar sem quadro novo
+      if (!ed.viewStale_) ed.gameTex[i].viewSerial = ed.viewsDirtySerial_;
     }
   }
   return ed.gameTex[i].image(soft || ed.pixelFilter);

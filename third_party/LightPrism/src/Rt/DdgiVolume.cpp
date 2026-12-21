@@ -103,6 +103,8 @@ void DdgiVolumeState::Init(const DdgiVolumeDesc& d, const Vec3& focusPos) {
     const uint32_t total = Count();
     dirtyQueue_.clear();
     dirtySet_.assign(total, 1u);
+    recycledSlots_.clear();
+    recycledSet_.assign(total, 0u);
     for (uint32_t i = 0u; i < total; ++i) {
         dirtyQueue_.push_back(i);
     }
@@ -118,6 +120,10 @@ void DdgiVolumeState::EnqueueSliceRange(int dx, int dy, int dz) {
 
     auto enqueue = [&](int gx, int gy, int gz) {
         const uint32_t ti = ToroidalIndex(gx, gy, gz);
+        if (ti < recycledSet_.size() && !recycledSet_[ti]) {
+            recycledSet_[ti] = 1u;
+            recycledSlots_.push_back(ti);
+        }
         if (!dirtySet_[ti]) {
             dirtySet_[ti] = 1u;
             dirtyQueue_.push_back(ti);
@@ -278,7 +284,7 @@ DdgiConstants DdgiVolumeState::BuildConstants(uint32_t probeOffset, uint32_t pro
     c.normalBias = desc_.normalBias;
     c.viewBias = desc_.viewBias;
     c.hysteresis = desc_.hysteresis;
-    c.visSharpness = desc_.visSharpness;
+    c.visSharpness = std::isfinite(desc_.visSharpness) ? std::clamp(desc_.visSharpness, 1.0f, 64.0f) : 50.0f;
     c.frame = frame_;
     c.probeOffset = probeOffset;
     c.probeCount = probeCount;

@@ -10,6 +10,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 
 namespace editor {
 
@@ -88,6 +89,51 @@ inline tool::Entity makeParticleObject(Editor& ed, int preset) {
   return e;
 }
 
+// Buffer auxiliar por entidade para sub-emissores (depth <= 2) e residuos persistentes (mantem ponteiros validos ate GpuRenderer::end()).
+struct FxAuxBuffers {
+  uint32_t gen = 0;
+  tool::particles::QuadBatch childBatch[2];
+  std::vector<tool::particles::QuadInstance> childSorted[2];
+  std::vector<tool::particles::QuadInstance> residueQuads;
+  std::vector<tool::particles::QuadInstance> residueSorted;
+};
+
+inline std::unordered_map<uint32_t, FxAuxBuffers>& fxAuxMap() {
+  static std::unordered_map<uint32_t, FxAuxBuffers> map;
+  return map;
+}
+
+// Coleta todos os quads combinados (billboards pai + sub-emissores depth <= 2 + residuos em superficie) em `out`.
+inline void collectCombinedQuads(const tool::particles::ParticleSystem& sys, const tool::particles::QuadView& view,
+                                 std::vector<tool::particles::QuadInstance>& out) {
+  out.clear();
+  tool::particles::QuadBatch tmp;
+  const tool::particles::ParticleSystem* cur = &sys;
+  for (int d = 0; d <= static_cast<int>(tool::particles::ParticleSystem::kMaxSubDepth) && cur != nullptr; ++d) {
+    if (cur->alive() > 0) {
+      tool::particles::buildQuads(*cur, view, tmp, false);
+      out.insert(out.end(), tmp.quads.begin(), tmp.quads.end());
+    }
+    cur = cur->child();
+  }
+  if (sys.residueCount() > 0) {
+    std::vector<tool::particles::QuadInstance> res;
+    tool::particles::buildResidueQuads(sys, res);
+    out.insert(out.end(), res.begin(), res.end());
+  }
+}
+
+inline void collectCombinedQuads(const tool::particles::ParticleSystem& sys, const tool::Camera& cam, bool mode2D,
+                                 float z2d, std::vector<tool::particles::QuadInstance>& out) {
+  const tool::Vec3 fwd = tool::normalize(cam.target - cam.eye);
+  const tool::Vec3 right = tool::normalize(tool::cross(fwd, cam.up));
+  const tool::Vec3 upv = tool::cross(right, fwd);
+  const tool::f32 R[3] = {right.x, right.y, right.z}, U[3] = {upv.x, upv.y, upv.z}, F[3] = {fwd.x, fwd.y, fwd.z};
+  const tool::particles::QuadView view = mode2D ? tool::particles::QuadView::plane2D(z2d)
+                                                : tool::particles::QuadView::billboard(R, U, F);
+  collectCombinedQuads(sys, view, out);
+}
+
 // Quads do fluido: cada particula viva vira um quad (billboard) no proprio ponto. Cor pela velocidade (azul parado,
 // branco rapido) e alfa que some nos ultimos 0.25 s de vida. Tamanho = meio raio do kernel, para as particulas se tocarem.
 // O Light Prism desenha esses quads pelo mesmo caminho das outras particulas.
@@ -159,7 +205,9 @@ inline void Editor::updateFx(float dt) {
         pRead = pc;
       }
     }
-    const tool::u32 cap = static_cast<tool::u32>(std::clamp(pRead->maxParticles, 1, 1000000));
+    const tool::u32 rawCap = static_cast<tool::u32>(std::clamp(pRead->maxParticles, 1, 1000000));
+    const tool::u32 fxCap = static_cast<tool::u32>(std::clamp<tool::u32>(pRead->fx.maxParticles, 1u, 1000000u));
+    const tool::u32 cap = std::min(rawCap, fxCap);
     const bool inactive = cw.has<Inactive>(e);
 
     // Fluido: a simulacao SPH substitui o efeito desta entidade. Play/Pause/Stop valem para o fluido tambem.
@@ -254,7 +302,19 @@ inline void Editor::updateFx(float dt) {
       rt.effectSynced = false;
     }
 
-    if (!rt.sys || rt.cap != cap) { rt.sys = std::make_unique<tool::particles::ParticleSystem>(pRead->fx, cap); rt.cap = cap; rt.effectSynced = false; }
+    if (!rt.sys || rt.cap != cap) {
+      rt.sys = std::make_unique<tool::particles::ParticleSystem>(pRead->fx, cap);
+      rt.sys->setPresetResolver([this](const std::string& name) -> std::optional<tool::particles::Effect> {
+        const std::filesystem::path p = fxlib::effectPath(*this, "Effects/" + name + ".json");
+        if (!p.empty()) {
+          if (auto fx = tool::particles::loadEffectFile(p.string())) return fx;
+        }
+        if (const char* txt = tool::particles::presetJson(name)) return tool::particles::effectFromText(txt);
+        return std::nullopt;
+      });
+      rt.cap = cap;
+      rt.effectSynced = false;
+    }
     if (needMut) {
       if (ParticleFxComp* pc = w.get<ParticleFxComp>(e)) {
         switch (pc->cmd) {
@@ -303,15 +363,54 @@ inline void Editor::updateFx(float dt) {
     fxAnimating = true;
     if (fxUpdateBatch_.size() >= 4) {
       tool::parallelFor(fxUpdateBatch_.size(), 4, [&](std::size_t b, std::size_t e) {
-        for (std::size_t i = b; i < e; ++i) fxUpdateBatch_[i]->update(dt, false);
+        for (std::size_t i = b; i < e; ++i) fxUpdateBatch_[i]->updateBudgeted(dt, false);
       });
     } else {
-      for (auto* sys : fxUpdateBatch_) sys->update(dt, true);
+      for (auto* sys : fxUpdateBatch_) sys->updateBudgeted(dt, true);
+    }
+    // Colisoes contra colliders do Newtoon Physics (durante o Play) alimentam notifyCollision() para residuos e sub-emissores.
+    if (!play.ents.empty() && play.world.stats.steps > 0) {
+      for (tool::particles::ParticleSystem* sys : fxUpdateBatch_) {
+        const auto& fx = sys->effect();
+        const bool wantColl =
+            (fx.persistent.enabled && fx.persistent.trigger == tool::particles::SubTrigger::OnCollision) ||
+            (fx.subEmitter.enabled && fx.subEmitter.trigger == tool::particles::SubTrigger::OnCollision);
+        if (!wantColl || sys->alive() == 0) continue;
+        tool::u32 budget = 64u;
+        const tool::u32 nc = sys->pool().chunkCount();
+        for (tool::u32 c = 0; c < nc && budget > 0u; ++c) {
+          tool::particles::Chunk& ch = sys->pool().chunk(c);
+          const tool::u32 stride = ch.count > budget ? (ch.count / budget) : 1u;
+          for (tool::u32 i = 0; i < ch.count && budget > 0u; i += stride) {
+            const float vx = ch.vx[i], vy = ch.vy[i], vz = ch.vz[i];
+            const float sp2 = vx * vx + vy * vy + vz * vz;
+            if (sp2 < 0.04f) continue;
+            const float sp = std::sqrt(sp2);
+            const float stepLen = sp * std::max(dt, 1.0f / 60.0f) + 0.03f;
+            const Newtoon::Vec3 orig{ch.px[i] - vx * dt, ch.py[i] - vy * dt, ch.pz[i] - vz * dt};
+            const Newtoon::Vec3 dir{vx / sp, vy / sp, vz / sp};
+            const Newtoon::RaycastHit hit = play.world.Raycast(orig, dir, stepLen);
+            if (hit.hit) {
+              sys->notifyCollision({hit.point.x, hit.point.y, hit.point.z}, {vx, vy, vz},
+                                   {hit.normal.x, hit.normal.y, hit.normal.z});
+              ch.px[i] = hit.point.x + hit.normal.x * 0.01f;
+              ch.py[i] = hit.point.y + hit.normal.y * 0.01f;
+              ch.pz[i] = hit.point.z + hit.normal.z * 0.01f;
+              ch.vx[i] *= 0.35f;
+              ch.vy[i] = -vy * 0.2f;
+              ch.vz[i] *= 0.35f;
+              --budget;
+            }
+          }
+        }
+      }
     }
   }
+  auto& auxMap = fxlib::fxAuxMap();
   for (auto it = fxRt.begin(); it != fxRt.end();) {
     if (it->second.touched != fxFrame) {
       if (it->second.usingEcs && fxEcsWorld) fxEcsWorld->destroy(it->second.ecsHandle);
+      auxMap.erase(it->first);
       it = fxRt.erase(it);
     } else {
       ++it;
@@ -351,6 +450,7 @@ inline void Editor::submitFx(const tool::Camera& cam) {
   const tool::f32 eye[3] = {cam.eye.x, cam.eye.y, cam.eye.z};
   struct FxDrawJob {
     FxRuntime* rt = nullptr;
+    fxlib::FxAuxBuffers* aux = nullptr;
     const ParticleFxComp* pc = nullptr;
     float z2d = 0.f;
     bool mode2D = false;
@@ -358,11 +458,23 @@ inline void Editor::submitFx(const tool::Camera& cam) {
   };
   std::vector<FxDrawJob> jobs;
   jobs.reserve(fxRt.size());
+  auto& auxMap = fxlib::fxAuxMap();
   w.eachRead<ParticleFxComp>([&](tool::Entity e, const ParticleFxComp& pc) {
     if (cw.has<Inactive>(e) || hiddenInView(e)) return;
     auto it = fxRt.find(e.index);
-    if (it == fxRt.end() || fxRuntimeAlive(it->second) == 0) return;
-    jobs.push_back({&it->second, &pc, pc.mode2D ? worldMat(e).m[3][2] : 0.f, pc.mode2D, pc.fx.mesh});
+    if (it == fxRt.end()) return;
+    const bool hasSysContent = it->second.sys && (it->second.sys->totalAlive() > 0 || it->second.sys->residueCount() > 0);
+    if (!hasSysContent && fxRuntimeAlive(it->second) == 0) return;
+    const tool::Mat4 wm = worldMat(e);
+    if (pc.fx.cullDistance > 0.f) {
+      const float dx = wm.m[3][0] - cam.eye.x;
+      const float dy = wm.m[3][1] - cam.eye.y;
+      const float dz = wm.m[3][2] - cam.eye.z;
+      if (dx * dx + dy * dy + dz * dz > pc.fx.cullDistance * pc.fx.cullDistance) return;
+    }
+    fxlib::FxAuxBuffers& aux = auxMap[e.index];
+    if (aux.gen != e.generation) { aux = fxlib::FxAuxBuffers{}; aux.gen = e.generation; }
+    jobs.push_back({&it->second, &aux, &pc, pc.mode2D ? wm.m[3][2] : 0.f, pc.mode2D, pc.fx.mesh});
   });
   if (jobs.empty()) return;
 
@@ -380,6 +492,13 @@ inline void Editor::submitFx(const tool::Camera& cam) {
 
   auto buildOne = [&](FxDrawJob& jb) {
     FxRuntime& rt = *jb.rt;
+    fxlib::FxAuxBuffers& aux = *jb.aux;
+    aux.childBatch[0].quads.clear();
+    aux.childBatch[1].quads.clear();
+    aux.childSorted[0].clear();
+    aux.childSorted[1].clear();
+    aux.residueQuads.clear();
+    aux.residueSorted.clear();
     const tool::particles::QuadView view = jb.mode2D ? tool::particles::QuadView::plane2D(jb.z2d)
                                                      : tool::particles::QuadView::billboard(R, U, F);
     if (rt.fluidSim) {
@@ -401,6 +520,27 @@ inline void Editor::submitFx(const tool::Camera& cam) {
       tool::particles_ecs::buildQuadsFromBatch(db, jb.pc->fx, view, rt.batch, false);
     } else if (rt.sys) {
       tool::particles::buildQuads(*rt.sys, view, rt.batch);
+      // Sub-emissores (depth 1 e 2)
+      const tool::particles::ParticleSystem* ch = rt.sys->child();
+      for (int d = 0; d < 2 && ch != nullptr; ++d, ch = ch->child()) {
+        if (ch->alive() > 0) {
+          tool::particles::buildQuads(*ch, view, aux.childBatch[d], false);
+          if (aux.childBatch[d].shader == tool::particles::ShaderKind::Alpha && !jb.mode2D) {
+            tool::particles::sortQuadsBackToFront(aux.childBatch[d].quads, eye, F, aux.childSorted[d], rt.scratch);
+          }
+          if (jb.pc->useShaderGraph) {
+            applyParticleGraph(aux.childBatch[d].quads, jb.pc->graph);
+            if (!aux.childSorted[d].empty()) applyParticleGraph(aux.childSorted[d], jb.pc->graph);
+          }
+        }
+      }
+      // Residuos persistentes em superficie
+      if (rt.sys->residueCount() > 0) {
+        tool::particles::buildResidueQuads(*rt.sys, aux.residueQuads);
+        if (!aux.residueQuads.empty()) {
+          tool::particles::sortQuadsBackToFront(aux.residueQuads, eye, F, aux.residueSorted, rt.scratch);
+        }
+      }
     } else {
       rt.batch.quads.clear();
       return;
@@ -467,15 +607,44 @@ inline void Editor::submitFx(const tool::Camera& cam) {
       continue;
     }
     const auto* list = (rt.batch.shader == tool::particles::ShaderKind::Alpha && !jb.mode2D) ? &rt.sorted : &rt.batch.quads;
-    if (list->empty()) continue;
     static_assert(sizeof(tool::particles::QuadInstance) == sizeof(tool::ParticleQuadGPU), "layout do quad: biblioteca x renderer");
-    tool::ParticleDraw d;
-    d.quads = reinterpret_cast<const tool::ParticleQuadGPU*>(list->data());
-    d.count = static_cast<tool::u32>(list->size());
-    d.shader = rt.batch.shader == tool::particles::ShaderKind::Alpha ? 0u : rt.batch.shader == tool::particles::ShaderKind::Additive ? 1u : 2u;
-    d.emissive = rt.batch.emissive; d.soft = rt.batch.soft; d.is2D = jb.mode2D;
-    gpu.drawParticles(d);
-    fxQuadsLast += d.count;
+    if (!list->empty()) {
+      tool::ParticleDraw d;
+      d.quads = reinterpret_cast<const tool::ParticleQuadGPU*>(list->data());
+      d.count = static_cast<tool::u32>(list->size());
+      d.shader = rt.batch.shader == tool::particles::ShaderKind::Alpha ? 0u : rt.batch.shader == tool::particles::ShaderKind::Additive ? 1u : 2u;
+      d.emissive = rt.batch.emissive; d.soft = rt.batch.soft; d.is2D = jb.mode2D;
+      gpu.drawParticles(d);
+      fxQuadsLast += d.count;
+    }
+    const fxlib::FxAuxBuffers& aux = *jb.aux;
+    for (int dIdx = 0; dIdx < 2; ++dIdx) {
+      const auto* clist = (aux.childBatch[dIdx].shader == tool::particles::ShaderKind::Alpha && !jb.mode2D)
+                              ? &aux.childSorted[dIdx]
+                              : &aux.childBatch[dIdx].quads;
+      if (clist->empty()) continue;
+      tool::ParticleDraw cd;
+      cd.quads = reinterpret_cast<const tool::ParticleQuadGPU*>(clist->data());
+      cd.count = static_cast<tool::u32>(clist->size());
+      cd.shader = aux.childBatch[dIdx].shader == tool::particles::ShaderKind::Alpha ? 0u
+                  : aux.childBatch[dIdx].shader == tool::particles::ShaderKind::Additive ? 1u : 2u;
+      cd.emissive = aux.childBatch[dIdx].emissive;
+      cd.soft = aux.childBatch[dIdx].soft;
+      cd.is2D = jb.mode2D;
+      gpu.drawParticles(cd);
+      fxQuadsLast += cd.count;
+    }
+    if (!aux.residueSorted.empty()) {
+      tool::ParticleDraw rd;
+      rd.quads = reinterpret_cast<const tool::ParticleQuadGPU*>(aux.residueSorted.data());
+      rd.count = static_cast<tool::u32>(aux.residueSorted.size());
+      rd.shader = 0u;   // modo 3 tratado dentro de PSAlpha (e PSSurfaceResidue na Fase 2)
+      rd.emissive = 0.f;
+      rd.soft = 0.f;    // decals de superficie nao sofrem soft-fade contra a propria superficie
+      rd.is2D = false;
+      gpu.drawParticles(rd);
+      fxQuadsLast += rd.count;
+    }
   }
 }
 

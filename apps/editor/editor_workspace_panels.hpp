@@ -1148,9 +1148,17 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
     ed.sanitizeDeletedRenderLayers();
     ed.projSettings.save(ed.project);
   };
-  h.assetChosen = [&ed](ed_::AssetKind, const std::string& rel) {
-    if (!rel.empty()) ed.assignAsset(rel);
-    ed.lib.invalidate(rel);
+  h.assetChosen = [&ed](ed_::AssetKind kind, const std::string& rel) {
+    if (!rel.empty()) {
+      ed.assignAsset(rel);
+      if (kind == ed_::AssetKind::Image) {
+        ed.lib.clearFailedTexture(rel);
+        (void)ed.lib.textureAsync(rel);
+      } else {
+        ed.lib.invalidate(rel);
+      }
+    }
+    ed.requestViews();
   };
   // Materiais (<projeto>/Materials): lista, avisos de recurso nao suportado e "criar a partir do objeto".
   h.materialNames = [&ed] { return cachedMaterialNames(ed); };

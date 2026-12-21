@@ -197,6 +197,8 @@ enum FormId : int {
   kGiPreset = 3915, kGiGridRes = 3916, kGiRays = 3917, kGiBudget = 3918, kGiHysteresis = 3919,
   kGiNormalBias = 3920, kGiViewBias = 3921, kGiWallMask = 3922, kGiVisSharp = 3923, kGiDebugMode = 3924,
   kGiFarSpacing = 3925, kGiDualCascade = 3926, kGiMultiBounce = 3927, kGiContactGi = 3928,
+  kLitRenderPath = 3929,
+  kVolMotes = 3930, kVolMotesDensity = 3931, kVolMotesSize = 3932, kVolMotesSpeed = 3933, kVolMotesBrightness = 3934,
   kLitBloom = 780, kLitBloomStrength,
   kLitAmbient = 790, kLitPreExposure,
   kLitPostEnabled = 800, kLitPostExposure, kLitPostContrast, kLitPostSaturation, kLitPostTintR, kLitPostTintG,
@@ -456,6 +458,11 @@ inline void addQualityRows(editor::Editor& ed, editor::settings_form::Rows& rows
   rows.push_back(Drop(kLitTier, T("Quality preset"),
                       {std::string(T("Mobile")), std::string(T("Low")), std::string(T("Medium")), std::string(T("High"))},
                       L.tier));
+  rows.push_back(Drop(kLitRenderPath, T("Renderer"),
+                      {std::string(T("Forward")), std::string(T("Forward+")),
+                       std::string(T("Deferred")), std::string(T("Prism+"))},
+                      std::clamp(static_cast<int>(L.renderPath), 0, 3)));
+  rows.push_back(Dim(T("Forward: single-pass lights. Forward+: clustered lights (default). Deferred: G-Buffer multi-pass. Prism+: Light Prism hybrid pipeline.")));
 }
 
 // Bloco "Upscaling FSR" (categoria Optimization And Tools; o Graphics preset foi para Quality).
@@ -777,6 +784,11 @@ inline void addAdvancedLightRows(editor::Editor& ed, editor::settings_form::Rows
   rows.push_back(Slide(kVolDustScale, T("Dust scale"), L.volDustScale, 0.05f, 2.f, false, {}, L.volDust > 0.f));
   rows.push_back(Slide(kVolDustSpeed, T("Dust speed"), L.volDustSpeed, 0.f, 10.f, false, {}, L.volDust > 0.f));
   rows.push_back(Slide(kVolSteps, T("Beam steps (quality)"), u32f(L.volSteps), 8.f, 32.f, true));
+  rows.push_back(Toggle(kVolMotes, T("Light beam motes"), L.volMotes));
+  rows.push_back(Slide(kVolMotesDensity, T("Motes amount"), L.volMotesDensity, 0.f, 2.f, false, {}, L.volMotes));
+  rows.push_back(Slide(kVolMotesSize, T("Motes size"), L.volMotesSize, 0.005f, 0.15f, false, {}, L.volMotes));
+  rows.push_back(Slide(kVolMotesSpeed, T("Motes speed"), L.volMotesSpeed, 0.f, 3.f, false, {}, L.volMotes));
+  rows.push_back(Slide(kVolMotesBrightness, T("Motes brightness"), L.volMotesBrightness, 0.f, 5.f, false, {}, L.volMotes));
   const int giRaysIdx = (L.probeGiRaysPerProbe <= 48u) ? 0
                       : (L.probeGiRaysPerProbe <= 80u ? 1
                       : (L.probeGiRaysPerProbe <= 112u ? 2
@@ -794,7 +806,7 @@ inline void addAdvancedLightRows(editor::Editor& ed, editor::settings_form::Rows
   rows.push_back(Slide(kGiMinAmbient, T("Minimum ambient light"), L.probeGiMinAmbient, 0.f, 1.f, false, {}, L.probeGi));
   rows.push_back(Slide(kGiSpacing, T("Probe spacing (m)"), L.probeGiSpacing, 1.f, 4.f, false, {}, L.probeGi));
   rows.push_back(Check(kGiDualCascade, T("Dual cascade (near + far clipmap)"), L.probeGiDualCascade, L.probeGi));
-  rows.push_back(Slide(kGiFarSpacing, T("Far cascade spacing (m)"), L.probeGiFarSpacing, 2.5f, 12.f, false, {}, L.probeGi && L.probeGiDualCascade));
+  rows.push_back(Slide(kGiFarSpacing, T("Far cascade spacing (m)"), L.probeGiFarSpacing, 2.5f, 24.f, false, {}, L.probeGi && L.probeGiDualCascade));
   rows.push_back(Check(kGiMultiBounce, T("Multi-bounce irradiance feedback"), L.probeGiMultiBounce, L.probeGi));
   rows.push_back(Slide(kGiContactGi, T("Screen-space contact GI"), L.probeGiContactGi, 0.f, 1.f, false, {}, L.probeGi));
   rows.push_back(Drop(kGiRays, T("Rays per probe"), {T("32"), T("64"), T("96"), T("128"), T("256")}, giRaysIdx, L.probeGi));
@@ -1304,6 +1316,11 @@ inline bool applyLightingFormRequest(editor::Editor& ed, int id, float value, bo
     }
     // Qualidade e clusters
     case kLitTier: L.tier = index; ed.settingsDirty = true; return true;
+    case kLitRenderPath:
+      L.renderPath = static_cast<tool::RenderPath>(std::clamp(index, 0, 3));
+      ed.settingsDirty = true;
+      ed.requestFrame();
+      return true;
     case kLitCustom: L.custom = on; ed.settingsDirty = true; return true;
     case kLitCascades: L.csmCascades = u32v(value); ed.settingsDirty = true; return true;
     case kLitShadowRes: L.shadowMapResolution = 512u << ::editor::settings_model::ClampChoice(index, 4); ed.settingsDirty = true; return true;
@@ -1411,7 +1428,7 @@ inline bool applyLightingFormRequest(editor::Editor& ed, int id, float value, bo
       L.probeGiPreset = 4;
       ed.settingsDirty = true; ed.requestFrame(); return true;
     case kGiFarSpacing:
-      L.probeGiFarSpacing = std::clamp(value, 2.5f, 12.f);
+      L.probeGiFarSpacing = std::clamp(value, 2.5f, 24.f);
       L.probeGiPreset = 4;
       ed.settingsDirty = true; ed.requestFrame(); return true;
     case kGiDualCascade:
@@ -1439,6 +1456,11 @@ inline bool applyLightingFormRequest(editor::Editor& ed, int id, float value, bo
     case kVolDustScale: L.volDustScale = value; ed.settingsDirty = true; ed.requestFrame(); return true;
     case kVolDustSpeed: L.volDustSpeed = std::clamp(value, 0.f, 10.f); ed.settingsDirty = true; ed.requestFrame(); return true;
     case kVolSteps: L.volSteps = u32v(value); ed.settingsDirty = true; ed.requestFrame(); return true;
+    case kVolMotes: L.volMotes = on; ed.settingsDirty = true; ed.requestFrame(); return true;
+    case kVolMotesDensity: L.volMotesDensity = std::clamp(value, 0.f, 2.f); ed.settingsDirty = true; ed.requestFrame(); return true;
+    case kVolMotesSize: L.volMotesSize = std::clamp(value, 0.005f, 0.15f); ed.settingsDirty = true; ed.requestFrame(); return true;
+    case kVolMotesSpeed: L.volMotesSpeed = std::clamp(value, 0.f, 3.f); ed.settingsDirty = true; ed.requestFrame(); return true;
+    case kVolMotesBrightness: L.volMotesBrightness = std::clamp(value, 0.f, 5.f); ed.settingsDirty = true; ed.requestFrame(); return true;
     case kLitBloom: L.bloom = on; ed.settingsDirty = true; ed.requestFrame(); return true;
     case kLitBloomStrength: L.bloomStrength = value; ed.settingsDirty = true; ed.requestFrame(); return true;
     case kLitAmbient: L.ambientIntensity = value; ed.settingsDirty = true; return true;
@@ -1711,8 +1733,9 @@ inline void selfTestSettingsLayout(editor::Editor& ed, const editor::SelfTestChe
   check(heads(quality) == std::vector<std::string>{"Graphics preset", "Preset RayTracing", "Light Prism: quality"},
         "Settings layout: Quality has the groups Graphics preset, Preset RayTracing and Light Prism: quality, in this order");
   check(indexOfId(quality, kOptGraphicsPreset) >= 0 && indexOfId(quality, kRtPreset) > indexOfId(quality, kOptGraphicsPreset) &&
-            indexOfId(quality, kLitTier) > indexOfId(quality, kRtPreset),
-        "Settings layout: Quality holds the Graphics preset, RT preset and Light Prism quality combos in order");
+            indexOfId(quality, kLitTier) > indexOfId(quality, kRtPreset) &&
+            indexOfId(quality, kLitRenderPath) > indexOfId(quality, kLitTier),
+        "Settings layout: Quality holds the Graphics preset, RT preset, Light Prism quality and Renderer combos in order");
   check(indexOfId(opt, kOptGraphicsPreset) < 0 && indexOfHead(opt, "Graphics preset") < 0,
         "Settings layout: Optimization And Tools no longer has the Graphics preset");
   check(indexOfId(rt, kRtPreset) < 0 && indexOfHead(rt, "Preset") < 0,
@@ -1741,7 +1764,8 @@ inline void selfTestSettingsLayout(editor::Editor& ed, const editor::SelfTestChe
                            kLitDepthBias, kLitNormalBias, kLitSnap, kLitPointShadowLights, kLitPointShadowRes, kLitAmbient, kLitPreExposure,
                            kLitSsr, kLitSsrStrength, kLitSsrSteps, kLitSsrMaxDist, kLitSsrThickness, kLitSsrRoughCutoff, kLitSsrBlur,
                            kLitSsrIgnoreCullDist, kVol, kVolIntensity, kVolDistance, kVolDensity, kVolAnisotropy, kVolDust, kVolDustScale,
-                           kVolDustSpeed, kVolSteps, kGi, kGiIntensity, kGiMinAmbient, kGiSpacing, kGiDebug,
+                           kVolDustSpeed, kVolSteps, kVolMotes, kVolMotesDensity, kVolMotesSize, kVolMotesSpeed, kVolMotesBrightness,
+                           kGi, kGiIntensity, kGiMinAmbient, kGiSpacing, kGiDebug,
                            kGiPreset, kGiGridRes, kGiRays, kGiBudget, kGiHysteresis, kGiNormalBias, kGiViewBias, kGiWallMask, kGiVisSharp, kGiDebugMode,
                            kLitSsao, kLitAoMethod,
                            kLitSsaoKernel, kLitSsaoRadius, kLitSsaoBias, kLitSsaoPower, kLitSssPrismatic, kLitSssOpen};

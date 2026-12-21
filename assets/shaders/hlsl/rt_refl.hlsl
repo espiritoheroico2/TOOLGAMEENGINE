@@ -17,6 +17,7 @@ cbuffer RtReflCB : register(b0) {
   float4 aoGiParams;  // x = aoRays, y = aoRadius, z = giRays, w = giDist
   float4 lightParams; // x = localLightCount
   float4 budgetParams; // x = distancia (m) em que o orcamento de raios comeca a cair, y = distancia em que chega ao minimo; w = semente por quadro (0 = ruido fixo, sem acumulacao temporal)
+  float4 emParams;     // x = totalEmPower precomputado na CPU (<= 0 desativa NEE de emissores)
 };
 
 struct RtInstInfo {
@@ -87,11 +88,13 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
   o.refl = float4(0.0, 0.0, 0.0, 0.0);
   o.giAo = float4(0.0, 0.0, 0.0, 1.0);
 
+  const uint flags = (uint)(eye.w + 0.5);
+  if ((flags & 15u) == 0u) { RtReflOut[idx] = o; return; }
+
   const int2 fullP = min(int2((float2(id.xy) + 0.5) * (sizeParams.xy / lightParams.yz)), int2(sizeParams.xy) - 1);
   const float4 g = GBuf.Load(int3(fullP, 0));
-  if (g.w <= 0.0) { RtReflOut[idx] = o; return; }
+  if (g.w <= 0.0 || !(g.w < 1e6)) { RtReflOut[idx] = o; return; }
 
-  const uint flags = (uint)(eye.w + 0.5);
   const uint zb = uint(g.z + 0.5);
   const uint reflBits = (zb >> 6u) & 3u;
   const float rough = float(zb & 15u) / 15.0;
@@ -102,14 +105,18 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
   const float3 nv = OctDecode(g.xy * 2.0 - 1.0);
   const float3 N = normalize(right.xyz * nv.x + up.xyz * nv.y - fwd.xyz * nv.z);
   const float3 origin = P + N * (0.02 + d * 0.001);
-  // Semente por quadro (acumulacao temporal): desloca o ruido do GI/AO/emissor a cada quadro; w = 0 mantem o ruido fixo por pixel.
+
+  const float roughCut = max(0.20, sizeParams.z);
+  const bool doRefl = (flags & 1u) != 0u && (reflBits & 1u) != 0u && rough < roughCut && skyColor.w > 0.001;
+  const bool doGi = (flags & 2u) != 0u && metal < 0.999;
+  const bool doAo = (flags & 4u) != 0u;
+  float3 T = float3(0.0, 0.0, 0.0), B = float3(0.0, 0.0, 0.0);
+  if (doGi || doAo || (doRefl && rough > 0.02)) BuildBasis(N, T, B);
   const float2 seedOff = float2(5.588238, 5.588238) * budgetParams.w;
-  const float rot = Ign(float2(id.xy) + seedOff) * 6.2831853;
-  float3 T, B;
-  BuildBasis(N, T, B);
+  const float rot = (doGi || doAo) ? (Ign(float2(id.xy) + seedOff) * 6.2831853) : 0.0;
 
   // 1) Reflexos por Ray Tracing (bit 0)
-  if ((flags & 1u) != 0u && (reflBits & 1u) != 0u) {
+  if (doRefl) {
     const float3 V = normalize(eye.xyz - P);
     const float NdotV = saturate(dot(N, V));
     const float F0 = lerp(0.04, 1.0, metal);
@@ -200,28 +207,17 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
   }
 
   // 2) Iluminacao Global RT (bit 1): rebatimento difuso de cor (sol + emissivos + ceu)
-  if ((flags & 2u) != 0u) {
+  if (doGi) {
     // Orcamento por distancia: perto da camera usa todos os raios de GI; longe cai para um quarto (minimo 1).
     // Objetos distantes ocupam poucos pixels, entao o ruido extra quase nao aparece e o custo cai bastante.
     const float budgetT = SmoothStep01((d - budgetParams.x) / max(1.0, budgetParams.y - budgetParams.x));
     const uint nGiFull = clamp((uint)(aoGiParams.z + 0.5), 1u, 16u);
     const uint nGi = max(1u, (uint)(lerp((float)nGiFull, max(1.0, (float)nGiFull * 0.25), budgetT) + 0.5));
     const float giDist = max(0.5, aoGiParams.w);
-    // Emissao por acerto e NEE combinadas com MIS (Power Heuristic, beta=2).
+    // Emissao por acerto e NEE combinadas com MIS (Power Heuristic, beta=2). totalEmPower vem precomputado da CPU em emParams.x.
     const uint nEm = (uint)max(0.0, budgetParams.z + 0.5);
-    const bool directEm = (flags & 32u) != 0u && nEm > 0u;
-    float totalEmPower = 0.0;
-    if (directEm) {
-      for (uint ek = 0u; ek < nEm; ++ek) {
-        if (LpEm[ek].e1.w > 0.0) {
-          const LpEmTri em0 = LpEm[ek];
-          const float area0 = 0.5 * length(cross(em0.e1.xyz, em0.e2.xyz));
-          const float lum0 = dot(em0.emis.rgb, float3(0.2126, 0.7152, 0.0722));
-          if (area0 > 1e-8) totalEmPower = max(lum0, 1e-6) * area0 / em0.e1.w;
-          break;
-        }
-      }
-    }
+    const float totalEmPower = emParams.x;
+    const bool directEm = (flags & 32u) != 0u && nEm > 0u && totalEmPower > 0.0;
     float3 giSum = float3(0.0, 0.0, 0.0);
     [loop] for (uint s = 0u; s < nGi; ++s) {
       const float3 dir = CosineHemisphere(s, nGi, rot + 1.17, N, T, B);
@@ -259,7 +255,7 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
         const float3 direct = (sunColor.w > 0.5) ? (info.albedoRough.rgb * sunColor.rgb * (sunDir.w * ndl * sunVis / 3.14159265)) : float3(0.0, 0.0, 0.0);
         const float3 amb = info.albedoRough.rgb * skyColor.rgb * 0.25;
         float3 hitEm = info.emissiveMetal.rgb;
-        if (directEm && totalEmPower > 0.0 && any(hitEm > 0.0)) {
+        if (directEm && any(hitEm > 0.0)) {
           const float lumHit = max(dot(hitEm, float3(0.2126, 0.7152, 0.0722)), 1e-6);
           const float cosLHit = abs(dot(hitN, -dir));
           const float pNeeHit = (lumHit / totalEmPower) * (hitT * hitT) / max(cosLHit, 1e-5);
@@ -318,7 +314,7 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
   }
 
   // 3) Oclusao Ambiente RT (bit 2): hemisferio com any-hit
-  if ((flags & 4u) != 0u) {
+  if (doAo) {
     // Mesmo orcamento por distancia para a AO (ate 32 raios perto, um quarto longe).
     const float budgetAo = SmoothStep01((d - budgetParams.x) / max(1.0, budgetParams.y - budgetParams.x));
     const uint nAoFull = clamp((uint)(aoGiParams.x + 0.5), 1u, 32u);
@@ -341,9 +337,10 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
   }
 
   // 4) Sombras Locais RT (bit 3): Point e Spot contra o TLAS com any-hit
-  if ((flags & 8u) != 0u) {
+  if ((flags & 8u) != 0u && lightParams.x >= 0.5) {
     const uint nLights = min((uint)(lightParams.x + 0.5), 32u);
-    const float3 base = Src.Load(int3(fullP, 0)).rgb;
+    float3 base = float3(0.0, 0.0, 0.0);
+    bool hasBase = false;
     float3 shadowSub = float3(0.0, 0.0, 0.0);
     [loop] for (uint li = 0u; li < nLights; ++li) {
       const RtLocalLight L = RtLights[li];
@@ -373,6 +370,7 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
       lq.TraceRayInline(SceneTlas, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, 0xFF, lray);
       while (lq.Proceed()) { }
       if (lq.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
+        if (!hasBase) { base = Src.Load(int3(fullP, 0)).rgb; hasBase = true; }
         const float rr = dist / rad;
         const float win = max(0.0, 1.0 - rr * rr * rr * rr);
         const float att = (win * win) * spotAtt / max(d2, 0.01);

@@ -1255,3 +1255,123 @@ TEST(soft_renderer_physical_sss_isolates_single_object) {
   CHECK(leftIdentical);
   CHECK(rightChanged);
 }
+
+TEST(lighting_render_path_defaults_and_names) {
+  LightingSettings def;
+  CHECK(def.renderPath == RenderPath::ForwardPlus);
+  CHECK(std::string(renderPathName(RenderPath::Forward)) == "Forward");
+  CHECK(std::string(renderPathName(RenderPath::ForwardPlus)) == "Forward+");
+  CHECK(std::string(renderPathName(RenderPath::Deferred)) == "Deferred");
+  CHECK(std::string(renderPathName(RenderPath::PrismPlus)) == "Prism+");
+
+  def.probeGiFarSpacing = 24.0f;
+  CHECK(std::fabs(def.probeGiFarSpacing - 24.0f) < 1e-5f);
+
+  LightRig rig;
+  LightingSettings s;
+  s.renderPath = RenderPath::PrismPlus;
+  rig.configure(s);
+  const Mat4 v = Mat4::lookAt({0, 1, 4}, {0, 0, 0}, {0, 1, 0});
+  rig.build({}, {}, {0, 1, 4}, v, 1.f, 1.f, 0.1f, 100.f);
+  CHECK(rig.frame().renderPath == RenderPath::PrismPlus);
+}
+
+TEST(rhi_null_device_mrt_pipeline_and_validation) {
+  Quiet q;
+  auto dev = createNullDevice();
+  float verts[9] = {};
+  unsigned idx[3] = {0, 1, 2};
+  auto vb = dev->createBuffer({sizeof verts, BufferUsage::Vertex, false}, verts);
+  auto ib = dev->createBuffer({sizeof idx, BufferUsage::Index, false}, idx);
+  ShaderDesc sd;
+  sd.bytecode = {1, 2, 3};
+  auto vs = dev->createShader(sd), ps = dev->createShader(sd);
+
+  PipelineDesc pd;
+  pd.vs = vs;
+  pd.ps = ps;
+  pd.colorFormats = {Format::RGBA16F, Format::RGBA8, Format::RGBA16F};
+  pd.depth = Format::D32F;
+  auto mrtPipe = dev->createPipeline(pd);
+  CHECK(!mrtPipe.isNull());
+
+  auto rt0 = dev->createTexture({64, 64, 1, Format::RGBA16F, true}, nullptr);
+  auto rt1 = dev->createTexture({64, 64, 1, Format::RGBA8, true}, nullptr);
+  auto rt2 = dev->createTexture({64, 64, 1, Format::RGBA16F, true}, nullptr);
+  auto depth = dev->createTexture({64, 64, 1, Format::D32F, true}, nullptr);
+
+  const TextureId rts[3] = {rt0, rt1, rt2};
+  const f32 clears[3][4] = {{0.f, 0.f, 0.f, 0.f}, {0.f, 0.f, 0.f, 0.f}, {0.f, 0.f, 0.f, 1.f}};
+  auto cl = dev->beginCommands();
+  cl->beginMrt(rts, 3, depth, clears, 1.f);
+  cl->setPipeline(mrtPipe);
+  cl->setVertexBuffer(vb);
+  cl->setIndexBuffer(ib);
+  cl->drawIndexed(3, 1);
+  cl->end();
+  dev->submit(*cl);
+  CHECK(debug().count(Severity::Error) == 0);
+  CHECK(dev->frameStats().draws == 1 && dev->frameStats().triangles == 1);
+
+  // Invalid target handle inside MRT list is rejected cleanly.
+  const TextureId badRts[3] = {rt0, kNullHandle, rt2};
+  auto clBadTarget = dev->beginCommands();
+  clBadTarget->beginMrt(badRts, 3, depth, nullptr);
+  clBadTarget->end();
+  CHECK(debug().hasCode("TOOL-E135"));
+
+  // Invalid count (0) and invalid depth handle are rejected cleanly.
+  debug().reset();
+  auto clBadCount = dev->beginCommands();
+  clBadCount->beginMrt(rts, 0, depth, nullptr);
+  clBadCount->end();
+  CHECK(debug().hasCode("TOOL-E135"));
+
+  debug().reset();
+  TextureId staleDepth = depth;
+  dev->destroy(depth);
+  auto clBadDepth = dev->beginCommands();
+  clBadDepth->beginMrt(rts, 3, staleDepth, nullptr);
+  clBadDepth->end();
+  CHECK(debug().hasCode("TOOL-E135"));
+}
+
+TEST(lighting_volumetric_motes_defaults_and_clamping) {
+  LightingSettings def;
+  CHECK(!def.volMotes);
+  CHECK(std::fabs(def.volMotesDensity - 0.55f) < 1e-5f);
+  CHECK(std::fabs(def.volMotesSize - 0.035f) < 1e-5f);
+  CHECK(std::fabs(def.volMotesSpeed - 0.35f) < 1e-5f);
+  CHECK(std::fabs(def.volMotesBrightness - 1.6f) < 1e-5f);
+
+  const Mat4 v = Mat4::lookAt({0, 1, 4}, {0, 0, 0}, {0, 1, 0});
+  LightRig rig;
+
+  LightingSettings low;
+  low.volMotes = true;
+  low.volMotesDensity = -1.f;
+  low.volMotesSize = 0.f;
+  low.volMotesSpeed = -2.f;
+  low.volMotesBrightness = -1.f;
+  rig.configure(low);
+  rig.build({}, {}, {0, 1, 4}, v, 1.f, 1.f, 0.1f, 100.f);
+  CHECK(rig.frame().volMotes);
+  CHECK(std::fabs(rig.frame().volMotesDensity - 0.f) < 1e-5f);
+  CHECK(std::fabs(rig.frame().volMotesSize - 0.005f) < 1e-5f);
+  CHECK(std::fabs(rig.frame().volMotesSpeed - 0.f) < 1e-5f);
+  CHECK(std::fabs(rig.frame().volMotesBrightness - 0.f) < 1e-5f);
+
+  LightingSettings high;
+  high.volMotes = true;
+  high.volMotesDensity = 9.f;
+  high.volMotesSize = 2.f;
+  high.volMotesSpeed = 9.f;
+  high.volMotesBrightness = 99.f;
+  rig.configure(high);
+  rig.build({}, {}, {0, 1, 4}, v, 1.f, 1.f, 0.1f, 100.f);
+  CHECK(rig.frame().volMotes);
+  CHECK(std::fabs(rig.frame().volMotesDensity - 2.f) < 1e-5f);
+  CHECK(std::fabs(rig.frame().volMotesSize - 0.15f) < 1e-5f);
+  CHECK(std::fabs(rig.frame().volMotesSpeed - 3.f) < 1e-5f);
+  CHECK(std::fabs(rig.frame().volMotesBrightness - 5.f) < 1e-5f);
+}

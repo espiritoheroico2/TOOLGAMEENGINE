@@ -127,6 +127,17 @@ private:
       hasDepth_ = !depth.isNull();
       if (hasDepth_ && !d_.valid(depth, Kind::Texture)) d_.err("begin() com profundidade invalida");
     }
+    // Abre a lista em modo MRT (1..8 alvos). Valida count, todos os alvos e profundidade opcional.
+    void beginMrt(const TextureId* targets, u32 count, TextureId depth, const f32 (*)[4], f32 = 1.f) override {
+      if (open_) d_.err("beginMrt() dentro de begin()");
+      open_ = true;
+      if (!targets || count == 0 || count > 8) { d_.err("beginMrt() com contagem invalida (1..8)"); hasDepth_ = false; return; }
+      for (u32 i = 0; i < count; ++i) {
+        if (!d_.valid(targets[i], Kind::Texture)) d_.err("beginMrt() com alvo invalido");
+      }
+      hasDepth_ = !depth.isNull();
+      if (hasDepth_ && !d_.valid(depth, Kind::Texture)) d_.err("beginMrt() com profundidade invalida");
+    }
     // Como begin(), mas sem limpar a cor.
     void beginKeep(TextureId t, TextureId d) override {
       if (open_) d_.err("beginKeep() dentro de begin()");

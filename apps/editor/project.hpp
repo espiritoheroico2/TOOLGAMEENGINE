@@ -325,6 +325,7 @@ public:
   // Sobe quando uma textura assincrona chega (nenhum ponteiro antigo fica velho, diferente de serial()).
   std::uint64_t textureArrivals() const { return texArrivals_; }
   std::size_t pendingTextures() const { return texJobs_.size(); }
+  void clearFailedTexture(const std::string& rel) { failedTex_.erase(rel); }
   // Espera todas as pendentes (testes).
   void finishTextures() { while (!texJobs_.empty()) { for (auto& [k, j] : texJobs_) if (j.fut.valid()) j.fut.wait(); pollTextures(); } }
   // Esquece a textura de um caminho (depois de gravar a imagem): a proxima consulta recarrega do disco. O serial sobe
@@ -668,6 +669,7 @@ inline PhysicsSettings loadPhysicsSettings(const tool::Json& o) {
 // num .scene.json editado a mao.
 inline tool::Json saveLightingSettings(const tool::LightingSettings& s) {
   tool::Json o = tool::Json::object();
+  o.set("renderPath", std::clamp(static_cast<int>(s.renderPath), 0, 3));
   o.set("tier", s.tier); o.set("custom", s.custom); o.set("shadows", s.shadows);
   o.set("maxPointLights", static_cast<double>(s.maxPointLights)); o.set("maxSpotLights", static_cast<double>(s.maxSpotLights));
   o.set("autoRadiusCutoff", static_cast<double>(s.autoRadiusCutoff));
@@ -701,6 +703,11 @@ inline tool::Json saveLightingSettings(const tool::LightingSettings& s) {
   o.set("volDust", static_cast<double>(s.volDust)); o.set("volDustScale", static_cast<double>(s.volDustScale));
   o.set("volDustSpeed", static_cast<double>(s.volDustSpeed));
   o.set("volSteps", static_cast<double>(s.volSteps));
+  o.set("volMotes", s.volMotes);
+  o.set("volMotesDensity", static_cast<double>(s.volMotesDensity));
+  o.set("volMotesSize", static_cast<double>(s.volMotesSize));
+  o.set("volMotesSpeed", static_cast<double>(s.volMotesSpeed));
+  o.set("volMotesBrightness", static_cast<double>(s.volMotesBrightness));
   o.set("rayTracing", s.rayTracing); o.set("rtBackend", s.rtBackend); o.set("rtScale", s.rtScale);
   o.set("rtDenoise", s.rtDenoise); o.set("rtDenoiseStrength", static_cast<double>(s.rtDenoiseStrength)); o.set("rtTemporal", s.rtTemporal);
   o.set("rtAo", s.rtAo); o.set("rtAoRays", static_cast<double>(s.rtAoRays)); o.set("rtAoRadius", static_cast<double>(s.rtAoRadius));
@@ -717,6 +724,7 @@ inline tool::Json saveLightingSettings(const tool::LightingSettings& s) {
 // JSON -> Light Prism; cada valor preso a uma faixa segura e com padrao quando a chave falta.
 inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   tool::LightingSettings s;
+  s.renderPath = static_cast<tool::RenderPath>(std::clamp(static_cast<int>(ser::num(o, "renderPath", 1.f)), 0, 3));
   s.tier = std::clamp(static_cast<int>(ser::num(o, "tier", 2.f)), 0, 3);
   s.custom = ser::flag(o, "custom", false); s.shadows = ser::flag(o, "shadows", true);
   s.maxPointLights = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "maxPointLights", 4096.f)), 1, 65536));
@@ -740,7 +748,7 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.probeGiIntensity = ser::clampNum(o, "probeGiIntensity", 1.f, 0.f, 4.f);
   s.probeGiMinAmbient = ser::clampNum(o, "probeGiMinAmbient", 0.2f, 0.f, 1.f);
   s.probeGiSpacing = ser::clampNum(o, "probeGiSpacing", 2.f, 1.f, 4.f);
-  s.probeGiFarSpacing = ser::clampNum(o, "probeGiFarSpacing", 4.5f, 2.5f, 12.0f);
+  s.probeGiFarSpacing = ser::clampNum(o, "probeGiFarSpacing", 4.5f, 2.5f, 24.0f);
   s.probeGiDualCascade = ser::flag(o, "probeGiDualCascade", true);
   s.probeGiMultiBounce = ser::flag(o, "probeGiMultiBounce", true);
   s.probeGiContactGi = ser::clampNum(o, "probeGiContactGi", 0.0f, 0.0f, 1.0f);
@@ -768,6 +776,11 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.volDustScale = ser::clampNum(o, "volDustScale", 0.25f, 0.05f, 2.f);
   s.volDustSpeed = ser::clampNum(o, "volDustSpeed", 1.f, 0.f, 10.f);
   s.volSteps = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "volSteps", 8.f)), 8, 32));
+  s.volMotes = ser::flag(o, "volMotes", false);
+  s.volMotesDensity = ser::clampNum(o, "volMotesDensity", 0.55f, 0.f, 2.f);
+  s.volMotesSize = ser::clampNum(o, "volMotesSize", 0.035f, 0.005f, 0.15f);
+  s.volMotesSpeed = ser::clampNum(o, "volMotesSpeed", 0.35f, 0.f, 3.f);
+  s.volMotesBrightness = ser::clampNum(o, "volMotesBrightness", 1.6f, 0.f, 5.f);
   s.rayTracing = ser::flag(o, "rayTracing", true);
   s.rtBackend = std::clamp(static_cast<int>(ser::num(o, "rtBackend", 0.f)), 0, 3);
   s.rtScale = std::clamp(static_cast<int>(ser::num(o, "rtScale", 1.f)), 0, 2);

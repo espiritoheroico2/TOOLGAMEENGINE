@@ -30,6 +30,7 @@ layout(binding = 4, std140) uniform VolCB
     vec4 SunExtra;
     VolLocal Locals[4];
     VolWindow Windows[4];
+    vec4 Motes;
 } _77;
 
 uniform sampler2D Vol;

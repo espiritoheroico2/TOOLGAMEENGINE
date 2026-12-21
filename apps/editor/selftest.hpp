@@ -5290,8 +5290,16 @@ void main() {
       ctx.sprite = ed.scene.world().get<SpriteRenderer>(sp);
       inspector_panel::Hooks hooks;
       hooks.assets = [](AssetKind) -> std::vector<std::string> { return {"Assets/sprite_test.tga"}; };
-      hooks.assetChosen = [&](AssetKind, const std::string& rel) { ed.lib.invalidate(rel); };
-      hooks.syncSprite = [&]() { syncSpriteMesh(ed.scene.world(), sp); };
+      hooks.assetChosen = [&](AssetKind kind, const std::string& rel) {
+        if (kind == AssetKind::Image) {
+          ed.lib.clearFailedTexture(rel);
+          (void)ed.lib.textureAsync(rel);
+        } else {
+          ed.lib.invalidate(rel);
+        }
+        ed.requestViews();
+      };
+      hooks.syncSprite = [&]() { syncSpriteMesh(ed.scene.world(), sp); ed.requestViews(); };
       SDL_Surface* surf = SDL_CreateSurface(400, 800, SDL_PIXELFORMAT_RGBA32);
       SDL_Renderer* swRen = surf ? SDL_CreateSoftwareRenderer(surf) : nullptr;
       insp.prepare(ctx, hooks, 360.f);
@@ -5308,6 +5316,10 @@ void main() {
         SDL_Event ev{}; ev.type = SDL_EVENT_KEY_DOWN; ev.key.key = k;
         insp.handleEvent(ev);
       };
+      const std::uint64_t dirtyBefore = ed.viewsDirtySerial_;
+      const std::uint64_t prevGameSerial = ed.gameTex[0].viewSerial;
+      ed.gameTex[0].viewSerial = dirtyBefore;
+      ed.idleFrames = 10;
       sendMouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 250.f, imageY);
       sendMouse(SDL_EVENT_MOUSE_BUTTON_UP, 250.f, imageY);
       sendKey(SDLK_DOWN);
@@ -5315,6 +5327,9 @@ void main() {
       const MeshRenderer* spMr = ed.scene.world().get<MeshRenderer>(sp);
       check(spMr && std::string(spMr->texturePath()) == "Assets/sprite_test.tga",
             "sprite inspector: choosing Image in InspectorPanel syncs derived MeshRenderer texture");
+      check(ed.viewsDirtySerial_ > dirtyBefore && ed.idleFrames == 0 && ed.gameTex[0].viewSerial != ed.viewsDirtySerial_,
+            "sprite inspector: choosing Image calls requestViews() and increments viewsDirtySerial_ to invalidate stale ViewTex");
+      ed.gameTex[0].viewSerial = prevGameSerial;
       const float flipXY = imageY + 5.f * (inspector_panel::Metrics::kRowH + inspector_panel::Metrics::kGap);
       insp.prepare(ctx, hooks, 360.f);
       if (swRen) insp.draw(swRen, {0.f, 0.f, 360.f, 800.f}, {0.f, 0.f, 360.f, 800.f}, true);

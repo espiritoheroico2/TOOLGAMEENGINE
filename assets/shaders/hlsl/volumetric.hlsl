@@ -27,12 +27,13 @@ cbuffer VolCB : register(b4) {
   float4 CamUp;        // eixo * tan(meio fov vertical); w = altura em pixels
   float4 CamFwd;       // w = limite de distancia para o ceu
   float4 Params;       // x = passos do sol; y = passos por luz local e janela; z = poeira 0..1; w = escala da poeira (1/m)
-  float4 Counts;       // x = luzes locais; y = janelas; z = 1 se o sol tem feixe
+  float4 Counts;       // x = luzes locais; y = janelas; z = 1 se o sol tem feixe; w = 1 se particulas (motes) ligadas
   float4 SunTo;        // xyz = direcao ate o sol; w = fim do feixe do sol em metros
   float4 SunColor;     // rgb; w = densidade
   float4 SunExtra;     // x = g; yz = posicao do disco na tela (0..1); w = forca do disco (0 = sem disco)
   VolLocal Locals[4];
   VolWindow Windows[4];
+  float4 Motes;        // x = densidade (0..2); y = tamanho (m); z = brilho (0..5); w = fase acumulada (s)
 };
 Texture2D<float4> GBuf : register(t0);   // w = distancia de view (0 = ceu)
 Texture2D<float4> Src  : register(t1);
@@ -229,6 +230,107 @@ float4 VolBlurMain(PSIn i) : SV_Target {
   return float4(sum / wsum, a);
 }
 
+// Hash deterministico por celula 3D para particulas nos feixes (sem artefatos de seno em coordenadas grandes).
+float4 VolMoteHash4(float3 p) {
+  float4 p4 = frac(float4(p.xyzx) * float4(0.1031, 0.1030, 0.0973, 0.1099));
+  p4 += dot(p4, p4.wzxy + 33.33);
+  return frac((p4.xxyz + p4.yzzw) * p4.zywx);
+}
+
+// Particulas finas flutuando em resolucao cheia, estritamente dentro dos feixes de luz iluminados.
+float3 VolMotes(int2 pix, float depth, float3 volCol) {
+  if (Counts.w < 0.5 || Motes.x <= 0.001 || Motes.z <= 0.001) return 0.0;
+  float volLuma = dot(volCol, float3(0.299, 0.587, 0.114));
+  if (volLuma < 0.002) return 0.0;
+
+  float2 ndc = float2((pix.x + 0.5) / CamRight.w * 2.0 - 1.0, 1.0 - (pix.y + 0.5) / CamUp.w * 2.0);
+  float3 ray = CamFwd.xyz + CamRight.xyz * ndc.x + CamUp.xyz * ndc.y;
+  float perpToView = length(ray);
+  float3 dir = ray / max(perpToView, 1e-6);
+  float sceneDist = (depth > 0.0 ? depth : CamFwd.w) * perpToView;
+  float tEnd = min(sceneDist, 28.0);
+  if (tEnd <= 0.35) return 0.0;
+
+  static const float kStratMin[4] = { 0.35, 2.50, 6.50, 14.00 };
+  static const float kStratMax[4] = { 2.50, 6.50, 14.00, 28.00 };
+  static const float kCellSize[4] = { 0.55, 1.05, 1.85, 3.20 };
+
+  float3 safeDir = float3(abs(dir.x) < 1e-6 ? 1e-6 : dir.x,
+                          abs(dir.y) < 1e-6 ? 1e-6 : dir.y,
+                          abs(dir.z) < 1e-6 ? 1e-6 : dir.z);
+  float3 stepDir = float3(dir.x >= 0.0 ? 1.0 : -1.0,
+                          dir.y >= 0.0 ? 1.0 : -1.0,
+                          dir.z >= 0.0 ? 1.0 : -1.0);
+  float3 invAbsDir = 1.0 / abs(safeDir);
+  float pxWorldPerMeter = 2.0 * length(CamUp.xyz) / max(CamUp.w, 1.0);
+  float spawnProb = saturate(Motes.x * 0.5);
+  float ph = Motes.w;
+  float accum = 0.0;
+
+  [unroll] for (int s = 0; s < 4; ++s) {
+    float t0 = kStratMin[s];
+    float t1 = min(tEnd, kStratMax[s]);
+    if (t1 <= t0) break;
+
+    float cs = kCellSize[s];
+    float invCs = 1.0 / cs;
+    float3 pStart = (CamPos.xyz + dir * t0) * invCs;
+    float3 cell = floor(pStart);
+    float3 tDelta = cs * invAbsDir;
+    float3 fracDist = float3(
+      dir.x >= 0.0 ? (cell.x + 1.0 - pStart.x) : (pStart.x - cell.x),
+      dir.y >= 0.0 ? (cell.y + 1.0 - pStart.y) : (pStart.y - cell.y),
+      dir.z >= 0.0 ? (cell.z + 1.0 - pStart.z) : (pStart.z - cell.z)
+    );
+    float3 tNext = t0 + max(fracDist, 0.0) * tDelta;
+    float tCur = t0;
+
+    [loop] for (int stepIdx = 0; stepIdx < 14; ++stepIdx) {
+      if (tCur >= t1) break;
+      float4 h = VolMoteHash4(cell + float3(s * 19.0, s * 37.0, s * 53.0));
+      if (h.w < spawnProb) {
+        float3 drift = float3(
+          sin(ph * 1.10 + h.x * 6.2831853 + cell.y * 0.7),
+          cos(ph * 0.85 + h.y * 6.2831853 + cell.z * 0.9) + sin(ph * 0.40 + h.z * 6.2831853) * 0.5,
+          sin(ph * 0.95 + h.z * 6.2831853 + cell.x * 0.8)
+        ) * 0.11;
+        float3 localPos = 0.5 + (h.xyz - 0.5) * 0.52 + drift;
+        float3 moteWorld = (cell + localPos) * cs;
+        float3 toMote = moteWorld - CamPos.xyz;
+        float tMote = dot(toMote, dir);
+        if (tMote >= t0 && tMote < t1) {
+          float3 perp = toMote - dir * tMote;
+          float dist = length(perp);
+          float pxWorld = tMote * pxWorldPerMeter;
+          float rWorld = min(Motes.y * 0.22, pxWorld * 6.0);
+          float rEff = max(rWorld, pxWorld * 0.7);
+          if (dist < rEff) {
+            float core = smoothstep(rEff, rEff * 0.12, dist);
+            core *= core;
+            float aaScale = saturate(rWorld / rEff);
+            float twinkle = 0.72 + 0.28 * sin(ph * 2.4 + h.w * 43.0 + h.x * 17.0);
+            float nearFade = smoothstep(0.35, 1.0, tMote);
+            float farFade = smoothstep(28.0, 18.0, tMote);
+            accum += core * aaScale * twinkle * nearFade * farFade;
+          }
+        }
+      }
+
+      if (tNext.x <= tNext.y && tNext.x <= tNext.z) {
+        tCur = tNext.x; tNext.x += tDelta.x; cell.x += stepDir.x;
+      } else if (tNext.y <= tNext.z) {
+        tCur = tNext.y; tNext.y += tDelta.y; cell.y += stepDir.y;
+      } else {
+        tCur = tNext.z; tNext.z += tDelta.z; cell.z += stepDir.z;
+      }
+    }
+  }
+
+  float beamGate = smoothstep(0.002, 0.012, volLuma);
+  float3 beamTint = lerp(volCol, float3(1.0, 0.96, 0.88) * max(volCol.r, max(volCol.g, volCol.b)), 0.55);
+  return beamTint * (accum * Motes.z * 2.5 * beamGate);
+}
+
 float4 VolApplyMain(PSIn i) : SV_Target {
   int2 pix = int2(i.clip.xy);
   float4 base = Src.Load(int3(pix, 0));
@@ -246,8 +348,10 @@ float4 VolApplyMain(PSIn i) : SV_Target {
       sum += v.rgb * (w * min(1.0, z / VolDepth(v.a)));
       wsum += w;
     }
+  float3 volCol = sum / wsum;
   // O alvo e LDR: a luz do ar se aproxima do branco sem estourar.
-  float3 outc = 1.0 - (1.0 - saturate(base.rgb)) * exp(-sum / wsum);
+  float3 outc = 1.0 - (1.0 - saturate(base.rgb)) * exp(-volCol);
+  outc += VolMotes(pix, depth, volCol);
 
   // Disco do sol com halo, so sobre o ceu.
   if (depth == 0.0 && SunExtra.w > 0.0) {

@@ -107,6 +107,8 @@ struct PipelineDesc {
   // que preenche o fundo depois da cena sem tocar na geometria. Tem prioridade sobre blendPremultiplied e blend.
   bool blendUnder = false;
   Format color = Format::RGBA8_SRGB, depth = Format::D32F;
+  // Se vazio, alvo unico (`color`). Se nao vazio, MRT com ate 8 alvos (blend desabilitado em RT1..N-1).
+  std::vector<Format> colorFormats;
   CullMode cull = CullMode::Back;
   std::vector<VertexAttrib> layout; u32 vertexStride = 0;
   // Quando true, adiciona ATTRIB<layout.size()> no slot 1 (PER_INSTANCE, uint32) para Multi-Draw Indirect (VisIdx).
@@ -165,6 +167,16 @@ public:
   // clearDepthVal < 0 (kDepthLoad) NAO limpa a profundidade: o passe reaproveita o depth ja gravado (prepasso).
   // Abre a lista limpando o alvo com a cor (r, g, b, a) e profundidade `clearDepthVal` (0.0 para Reversed-Z). Depth pode ser nulo.
   virtual void begin(TextureId target, TextureId depth, f32 r, f32 g, f32 b, f32 a, f32 clearDepthVal = 1.f) = 0; // depth pode ser nulo
+  // Abre a lista com ate 8 alvos de cor (MRT) e profundidade opcional. Se `clears` nao for nulo, limpa cada RT[i] com clears[i].
+  virtual void beginMrt(const TextureId* targets, u32 count, TextureId depth, const f32 (*clears)[4], f32 clearDepthVal = 1.f) {
+    if (count >= 1 && targets) {
+      if (clears) begin(targets[0], depth, clears[0][0], clears[0][1], clears[0][2], clears[0][3], clearDepthVal);
+      else {
+        beginKeep(targets[0], depth);
+        if (!depth.isNull() && clearDepthVal >= 0.f) clearDepth(clearDepthVal);
+      }
+    }
+  }
   // Troca o alvo sem limpar nada (para passes que reaproveitam a profundidade). depth pode ser nulo.
   virtual void setTargets(TextureId, TextureId) {}
   // Abre a lista SEM limpar o alvo (passes extras, como o transparente): equivale a begin() sem clear.

@@ -57,18 +57,18 @@ mat4 spvWorkaroundRowMajor(mat4 wrap) { return wrap; }
 
 void main_inner()
 {
-    vec4 _452 = _108.fogParams;
-    precise vec4 _496 = vec4(i_pos, 1.0) * spvWorkaroundRowMajor(_108.world);
-    mat3 _456 = mat3(spvWorkaroundRowMajor(_108.world)[0].xyz, spvWorkaroundRowMajor(_108.world)[1].xyz, spvWorkaroundRowMajor(_108.world)[2].xyz);
-    precise vec4 _518 = _496 * spvWorkaroundRowMajor(_193.viewProj);
-    float _626 = floor(_452.w + 0.5);
-    float _629 = floor(_626 * 0.0009765625);
-    gl_Position = _518;
-    _entryPointOutput_worldPos = _496.xyz;
-    _entryPointOutput_normal = normalize(vec3(dot(cross(_456[1], _456[2]), i_normal), dot(cross(_456[2], _456[0]), i_normal), dot(cross(_456[0], _456[1]), i_normal))) * ((dot(_456[0], cross(_456[1], _456[2])) < 0.0) ? (-1.0) : 1.0);
+    vec4 _457 = _108.fogParams;
+    precise vec4 _501 = vec4(i_pos, 1.0) * spvWorkaroundRowMajor(_108.world);
+    mat3 _461 = mat3(spvWorkaroundRowMajor(_108.world)[0].xyz, spvWorkaroundRowMajor(_108.world)[1].xyz, spvWorkaroundRowMajor(_108.world)[2].xyz);
+    precise vec4 _523 = _501 * spvWorkaroundRowMajor(_193.viewProj);
+    float _631 = floor(_457.w + 0.5);
+    float _634 = floor(_631 * 0.0009765625);
+    gl_Position = _523;
+    _entryPointOutput_worldPos = _501.xyz;
+    _entryPointOutput_normal = normalize(vec3(dot(cross(_461[1], _461[2]), i_normal), dot(cross(_461[2], _461[0]), i_normal), dot(cross(_461[0], _461[1]), i_normal))) * ((dot(_461[0], cross(_461[1], _461[2])) < 0.0) ? (-1.0) : 1.0);
     _entryPointOutput_uv = i_uv;
-    _entryPointOutput_toCam = _193.cameraPos - _496.xyz;
-    _entryPointOutput_viewDepth = -(_496 * spvWorkaroundRowMajor(_193.view)).z;
+    _entryPointOutput_toCam = _193.cameraPos - _501.xyz;
+    _entryPointOutput_viewDepth = -(_501 * spvWorkaroundRowMajor(_193.view)).z;
     _entryPointOutput_baseColor = _108.baseColor;
     _entryPointOutput_material = vec4(_108.metallic, _108.roughness, _108.receiveShadow, 0.0);
     _entryPointOutput_texInfo = _108.texInfo;
@@ -76,7 +76,7 @@ void main_inner()
     _entryPointOutput_fogColor = _108.fogColor;
     _entryPointOutput_fogParams = _108.fogParams;
     _entryPointOutput_uvXform = vec4(_108._pad1, _108.texInfo.w, _108.emissive.w, _108.fogColor.w);
-    _entryPointOutput_normalInfo = vec2(_629 * 0.00195503421127796173095703125, (_626 - (_629 * 1024.0)) * 0.000977517105638980865478515625);
+    _entryPointOutput_normalInfo = vec2(_634 * 0.00195503421127796173095703125, (_631 - (_634 * 1024.0)) * 0.000977517105638980865478515625);
     _entryPointOutput_aerialColor = _193.aerialColor;
     _entryPointOutput_aerialParams = _193.aerialParams;
     _entryPointOutput_sssS = _193.sssShadow;

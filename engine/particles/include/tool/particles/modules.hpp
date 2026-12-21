@@ -4,11 +4,26 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 #include "tool/particles/emitter.hpp"
 #include "tool/particles/pool.hpp"
 
 namespace tool::particles {
+
+// Vetor 3D leve (a biblioteca tool::particles depende apenas de tool::core).
+struct Vec3 {
+  f32 x = 0.0f;
+  f32 y = 0.0f;
+  f32 z = 0.0f;
+};
+
+// Evento de nascimento, morte ou colisao de particula (consumido por sub-emissores e residuos persistentes).
+struct SpawnEvent {
+  Vec3 pos;
+  Vec3 vel;
+  Vec3 normal;
+};
 
 // Empacota RGBA (0..1) em u32 (R no byte baixo).
 inline u32 packColor(f32 r, f32 g, f32 b, f32 a) {
@@ -82,7 +97,7 @@ inline void initRange(Chunk& c, u32 first, u32 count, u64 baseIndex, const Emitt
 
 // Tipos de modulo de atualizacao.
 // Floor (chao com rebote), Route (trajetoria por pontos) e Swirl (redemoinho) vieram do sistema antigo de particulas.
-enum class ModuleKind : u8 { Gravity, Drag, ColorOverLife, SizeOverLife, Turbulence, Buoyancy, AlphaOverLife, Floor, Route, Swirl };
+enum class ModuleKind : u8 { Gravity, Drag, ColorOverLife, SizeOverLife, Turbulence, Buoyancy, AlphaOverLife, Floor, Route, Swirl, CurlTurbulence };
 
 // Maximo de pontos da trajetoria (Route).
 constexpr u32 kMaxRoutePoints = 8;
@@ -116,6 +131,7 @@ struct Module {
   f32 swirlTurns = 1.5f;      // Swirl: voltas por segundo
   f32 swirlRadius = 0.6f;     // Swirl: raio base (abre em funil ao longo da vida)
   f32 swirlHeight = 2.0f;     // Swirl: altura que sobe ao longo da vida
+  f32 curlTime = 0.0f;        // CurlTurbulence: deslocamento inicial de tempo (s)
 };
 
 // Ruido de gradiente 3D deterministico (estilo Perlin, gradientes por hash: sem tabelas nem alocacao). Saida ~[-1, 1].
@@ -154,6 +170,69 @@ inline void modTurbulence(Chunk& c, const Module& m, f32 time, f32 dt) {
   }
 }
 
+// Campo vetorial curl 3D aproximado (livre de divergencia: rotacional de um potencial de ruido gradNoise3 C2).
+// Diferencas centrais com passo eps = 0.05 no espaco do ruido garantem redemoinhos organicos sem fontes nem sumidouros.
+inline void curlNoise3(f32 x, f32 y, f32 z, u32 seed, f32 out[3]) {
+  constexpr f32 kEps = 0.05f;
+  constexpr f32 kInv2Eps = 1.0f / (2.0f * kEps);
+  auto psiX = [seed](f32 px, f32 py, f32 pz) { return gradNoise3(px, py, pz, seed); };
+  auto psiY = [seed](f32 px, f32 py, f32 pz) { return gradNoise3(px + 31.4f, py + 17.2f, pz + 53.1f, seed); };
+  auto psiZ = [seed](f32 px, f32 py, f32 pz) { return gradNoise3(px + 71.9f, py + 11.3f, pz + 29.7f, seed); };
+
+  const f32 dPz_dy = (psiZ(x, y + kEps, z) - psiZ(x, y - kEps, z)) * kInv2Eps;
+  const f32 dPy_dz = (psiY(x, y, z + kEps) - psiY(x, y, z - kEps)) * kInv2Eps;
+  const f32 dPx_dz = (psiX(x, y, z + kEps) - psiX(x, y, z - kEps)) * kInv2Eps;
+  const f32 dPz_dx = (psiZ(x + kEps, y, z) - psiZ(x - kEps, y, z)) * kInv2Eps;
+  const f32 dPy_dx = (psiY(x + kEps, y, z) - psiY(x - kEps, y, z)) * kInv2Eps;
+  const f32 dPx_dy = (psiX(x, y + kEps, z) - psiX(x, y - kEps, z)) * kInv2Eps;
+
+  out[0] = dPz_dy - dPy_dz;
+  out[1] = dPx_dz - dPz_dx;
+  out[2] = dPy_dx - dPx_dy;
+}
+
+// Parametros diretos de turbulencia curl 3D (uso por modulo ou direto em testes).
+struct CurlTurbulence {
+  f32 strength = 1.0f;
+  f32 frequency = 0.5f;
+  f32 speed = 0.3f;
+  f32 time = 0.0f;
+  u32 seed = 0;
+
+  void sample(f32 px, f32 py, f32 pz, f32 out[3]) const {
+    const f32 t = time * speed;
+    curlNoise3(px * frequency + t, py * frequency + t * 0.37f, pz * frequency - t * 0.53f, seed, out);
+    out[0] *= strength;
+    out[1] *= strength;
+    out[2] *= strength;
+  }
+
+  void apply(Chunk& c, f32 dt) const {
+    const u32 n = c.count;
+    const f32 k = strength * dt;
+    const f32 f = frequency;
+    const f32 t = time * speed;
+    f32 curl[3];
+    for (u32 i = 0; i < n; ++i) {
+      curlNoise3(c.px[i] * f + t, c.py[i] * f + t * 0.37f, c.pz[i] * f - t * 0.53f, seed, curl);
+      c.vx[i] += k * curl[0];
+      c.vy[i] += k * curl[1];
+      c.vz[i] += k * curl[2];
+    }
+  }
+};
+
+// Turbulencia Curl 3D sobre um chunk: redemoinho continuo e livre de divergencia para fumaca, fogo e brasas.
+inline void modCurlTurbulence(Chunk& c, const Module& m, f32 time, f32 dt) {
+  CurlTurbulence ct;
+  ct.strength = m.amp;
+  ct.frequency = m.freq;
+  ct.speed = m.scroll;
+  ct.time = time + m.curlTime;
+  ct.seed = m.noiseSeed;
+  ct.apply(c, dt);
+}
+
 // Empuxo: v.y += amp * temperatura * dt; depois a temperatura esfria exponencialmente.
 inline void modBuoyancy(Chunk& c, f32 amp, f32 cooling, f32 dt) {
   const u32 n = c.count;
@@ -174,11 +253,20 @@ inline void modAlphaOverLife(Chunk& c, f32 a0, f32 a1, f32 delay = 0) {
 }
 
 // Chao com rebote: a particula que passa de floorY volta para o chao e devolve `bounce` da velocidade vertical (invertida);
-// a velocidade horizontal e multiplicada por `friction`.
-inline void modFloor(Chunk& c, f32 floorY, f32 bounce, f32 friction) {
+// a velocidade horizontal e multiplicada por `friction`. Opcionalmente registra colisoes reais (vy < -0.35 m/s) em `hits`.
+inline void modFloor(Chunk& c, f32 floorY, f32 bounce, f32 friction, std::vector<SpawnEvent>* hits = nullptr) {
   const u32 n = c.count;
   for (u32 i = 0; i < n; ++i) {
-    if (c.py[i] < floorY) { c.py[i] = floorY; c.vy[i] = -c.vy[i] * bounce; c.vx[i] *= friction; c.vz[i] *= friction; }
+    if (c.py[i] < floorY) {
+      const f32 preVy = c.vy[i];
+      if (hits && preVy < -0.35f) {
+        hits->push_back({{c.px[i], floorY, c.pz[i]}, {c.vx[i], preVy, c.vz[i]}, {0.0f, 1.0f, 0.0f}});
+      }
+      c.py[i] = floorY;
+      c.vy[i] = -preVy * bounce;
+      c.vx[i] *= friction;
+      c.vz[i] *= friction;
+    }
   }
 }
 

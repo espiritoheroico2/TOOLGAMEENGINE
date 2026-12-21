@@ -814,6 +814,7 @@ static int runEditorMain(int argc, char** argv) {
       const auto secNow = [] { return static_cast<double>(SDL_GetTicksNS()) * 1e-9; };
       for (;;) {
         SDL_PumpEvents();
+        if (ed.lib.pollTextures()) ed.requestViews();
         const double nowS = secNow();
         PollSig sig;
         sig.console = ed.consoleSerial; sig.assetsRev = editor::assetsRevision(); sig.loads = ed.sceneLoads;
@@ -839,6 +840,8 @@ static int runEditorMain(int argc, char** argv) {
           deadline = std::min(deadline, lastDrawSec + 0.25);   // Q-220: 4 Hz, igual ao refresh do painel
         // Botao esquerdo preso: a guarda do botao precisa conferir o SDL (soltura perdida) sem esperar um evento.
         if (gPointerGuard.leftHeld) deadline = std::min(deadline, lastDrawSec + 0.05);
+        // Decodificacao de texturas em segundo plano: acorda em <= 16 ms para integrar e redesenhar assim que terminar.
+        if (ed.lib.pendingTextures() > 0) deadline = std::min(deadline, nowS + 0.016);
         in.deadlineSec = deadline;
         const editor::frame_pacing::Decision d = pacer.decide(in);
         if (d.render) {
@@ -1347,6 +1350,7 @@ static int runEditorMain(int argc, char** argv) {
     const bool deleteHeld = SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_DELETE] != 0;
     ed.undoTick(mouseHeld || deleteHeld || ed.freeFly); // fim de interacao = novo passo do historico
     ed.emDeferStaticBatch = !ed.playing && mouseHeld;
+    if (ed.lib.pollTextures()) ed.requestViews();
     beginViewsFrame();
     const int gameViews = static_cast<int>(std::clamp<std::size_t>(ed.principalCameras().size(), 1, 2));   // Game dividido: uma vista por camera
     ed.active3dViews = playerMode ? gameViews : -1;
@@ -1536,7 +1540,7 @@ static int runEditorMain(int argc, char** argv) {
       const float inner = ed.prof.cur[static_cast<int>(editor::Zone::SceneRender)] + ed.prof.cur[static_cast<int>(editor::Zone::GameRender)] + ed.prof.cur[static_cast<int>(editor::Zone::PostFx)] + ed.prof.cur[static_cast<int>(editor::Zone::Sky)];
       ed.prof.add(editor::Zone::Hierarchy, std::max(0.f, total - inner));
     }
-    if (themeFading || editor::palette::fade().t < 1.f || editor::uianim::anim().busy()) ed.requestFrame();   // anima so enquanto algo se move; assentou = volta a dormir
+    if (themeFading || editor::palette::fade().t < 1.f) ed.requestFrame();   // anima so enquanto algo se move; assentou = volta a dormir
     zone.restart(editor::Zone::Ui);
     // Slider de texto da Hierarchy mudou: guarda a escala no Editor e marca para gravar ao soltar o mouse.
     if (hierPanel && hierPanel->textScale() != ed.hierarchyTextScale) { ed.hierarchyTextScale = hierPanel->textScale(); ed.settingsDirty = true; }
@@ -2063,6 +2067,7 @@ static int runEditorMain(int argc, char** argv) {
       SDL_GetWindowSize(window, &mw, &mh);
       (void)gModal->draw(renderer, static_cast<float>(mw), static_cast<float>(mh));
     }
+    if (editor::uianim::anim().busy()) ed.requestFrame();   // anima so enquanto algo se move (avaliado apos toda a UI + popups/menus desenharem)
     const bool wantShot = !screenshotPath.empty() && maxFrames > 0 && frame + 1 >= maxFrames;
     if (uiGpu) {   // UI no Diligent: um unico envio com a UI inteira; depois o Present da swapchain (dentro do endFrame do dispositivo)
       const auto bg = editor::palette::active().panel;

@@ -1844,15 +1844,22 @@ class InspectorPanel {
         button(innerX_, T("Load effect"), [this] { hooks_.fxLoad(); }, 84.f);
         button(innerX_ + 88.f, T("Save effect"), [this] { hooks_.fxSave(); }, 84.f);
         nextRow();
-        button(innerX_, T("Preset: smoke"), [this] { hooks_.fxPreset(0); }, 90.f);
-        button(innerX_ + 94.f, T("Preset: fire"), [this] { hooks_.fxPreset(1); }, 84.f);
-        button(innerX_ + 182.f, T("Preset: fluid"), [this] { hooks_.fxPreset(2); }, 90.f);
-        nextRow();
+        {
+            std::size_t presetIdx = 0;
+            for (int k = 0; k < tool::particles::kPresetCount; ++k) {
+                if (fx.name == tool::particles::kPresetNames[k]) { presetIdx = static_cast<std::size_t>(k); break; }
+            }
+            drop(T("Preset"), tr({"Smoke", "Fire", "Fluid (Water)", "Fluid (Blood)", "Sparks", "Explosion + Soot", "Clouds"}),
+                 presetIdx, [this](std::size_t i) { hooks_.fxPreset(static_cast<int>(i)); });
+        }
         check(T("2D mode (XY plane)"), p.mode2D, [&p](bool on) { p.mode2D = on; p.auto2D = false; });   // escolha explicita: sai do automatico
         checkField(T("Auto 2D/3D (follows the scene)"), &p.auto2D);
         checkField(T("Fluid (SPH)"), &p.fluid);   // fluido: simulacao SPH no lugar do efeito
         checkField(T("ECS Pool (SoA / GPU Compute)"), &p.useEcs);
         intRow(T("Pool size (max alive)"), &p.maxParticles, 1, 1000000);
+        intRow(T("Max particles (budget)"), &p.ui.fxMaxParticles, 1, 1000000);
+        numberRow(T("Cull distance (m)"), &fx.cullDistance, 1, {0.f, 5000.f});
+        slider(T("Update rate (Hz)"), &fx.updateRateHz, {5.f, 120.f});
 
         float top = 0.f;
         if (sub(im::Section::FxEmitter, T("FX emitter"), top)) {
@@ -1893,6 +1900,13 @@ class InspectorPanel {
                 numberRow(T("Turbulence scale"), &m->freq, 3, {0.001f, 20.f});
                 numberRow(T("Turbulence evolution"), &m->scroll, 2, {0.f, 20.f});
                 intRow(T("Turbulence update every N frames"), &p.ui.every, 1, 64);
+            }
+            check(T("Curl turbulence (swirl)"), fm::find(fx, MK::CurlTurbulence) != nullptr, [&fx](bool on) { fm::set(fx, MK::CurlTurbulence, on); });
+            if (auto* m = fm::find(fx, MK::CurlTurbulence)) {
+                slider(T("Curl strength"), &m->amp, {0.f, 20.f});
+                numberRow(T("Curl frequency"), &m->freq, 3, {0.001f, 20.f});
+                numberRow(T("Curl speed"), &m->scroll, 2, {0.f, 20.f});
+                intRow(T("Curl update every N frames"), &p.ui.curlEvery, 1, 64);
             }
             check(T("Buoyancy (heat rise)"), fm::find(fx, MK::Buoyancy) != nullptr, [&fx](bool on) { fm::set(fx, MK::Buoyancy, on); });
             if (auto* m = fm::find(fx, MK::Buoyancy)) {
@@ -2009,6 +2023,13 @@ class InspectorPanel {
             drop(T("Blend shader"), tr({"Alpha (sorted)", "Additive", "Bloom (additive + glow)"}),
                  static_cast<std::size_t>(std::clamp(static_cast<int>(fx.shader), 0, 2)),
                  [&fx](std::size_t i) { fx.shader = static_cast<tool::particles::ShaderKind>(i); });
+            drop(T("Shading mode"), tr({"Volumetric smoke / cloud", "Blackbody fire", "Velocity-stretched spark / liquid", "Surface residue"}),
+                 static_cast<std::size_t>(std::clamp(static_cast<int>(fx.shaderMode), 0, 3)),
+                 [&fx](std::size_t i) { fx.shaderMode = static_cast<tool::u8>(i); });
+            slider(T("Velocity stretch"), &fx.velStretch, {0.f, 5.f});
+            slider(T("Noise erosion"), &fx.noiseErosion, {0.f, 1.f});
+            slider(T("Lit strength"), &fx.litStrength, {0.f, 2.f});
+            checkField(T("Blackbody emission"), &fx.blackbody);
             numberRow(T("Emissive (glow)"), &fx.emissive, 2, {0.f, 1000.f});
             numberRow(T("Soft particle distance (m)"), &fx.soft, 2, {0.f, 100.f});
             canvas_.addText(innerX_, y_, T("Drawn with depth test on and depth write off: they never cover objects in front. Glow needs Bloom on in the scene lighting."),
@@ -2016,6 +2037,41 @@ class InspectorPanel {
             nextRow();
         }
         endSub(top);
+
+        // Sub-emissor encadeado (OnBirth / OnDeath / OnCollision, profundidade maxima = 2).
+        canvas_.addText(innerX_, y_, T("Sub-emitter (max depth 2)"), Metrics::kFont, theme_.accent, width_ - innerX_ - Metrics::kPad);
+        nextRow();
+        checkField(T("Enable sub-emitter"), &fx.subEmitter.enabled);
+        if (fx.subEmitter.enabled) {
+            drop(T("Sub-emitter trigger"), tr({"On Birth", "On Death", "On Collision"}),
+                 static_cast<std::size_t>(std::clamp(static_cast<int>(fx.subEmitter.trigger), 0, 2)),
+                 [&fx](std::size_t i) { fx.subEmitter.trigger = static_cast<tool::particles::SubTrigger>(i); });
+            textRow(T("Sub-emitter preset"), p.ui.subPreset, sizeof p.ui.subPreset);
+            intRow(T("Spawn count"), &p.ui.subCount, 1, 64);
+            slider(T("Probability"), &fx.subEmitter.probability, {0.f, 1.f});
+            slider(T("Inherit velocity"), &fx.subEmitter.inheritVel, {-2.f, 2.f});
+        }
+
+        // Emissor persistente de residuos em superficie (fuligem, chamuscado, sangue, respingo, poca).
+        canvas_.addText(innerX_, y_, T("Persistent Surface Residue"), Metrics::kFont, theme_.accent, width_ - innerX_ - Metrics::kPad);
+        nextRow();
+        checkField(T("Enable persistent residue"), &fx.persistent.enabled);
+        if (fx.persistent.enabled) {
+            drop(T("Residue trigger"), tr({"On Birth", "On Death", "On Collision"}),
+                 static_cast<std::size_t>(std::clamp(static_cast<int>(fx.persistent.trigger), 0, 2)),
+                 [&fx](std::size_t i) { fx.persistent.trigger = static_cast<tool::particles::SubTrigger>(i); });
+            drop(T("Residue kind"), tr({"Soot", "Scorch", "Blood", "Splatter", "Puddle"}),
+                 static_cast<std::size_t>(std::clamp(static_cast<int>(fx.persistent.kind), 0, 4)),
+                 [&fx](std::size_t i) { fx.persistent.kind = static_cast<tool::particles::ResidueKind>(i); });
+            numberRow(T("Persist lifetime (s)"), &fx.persistent.persistLifetime, 1, {0.1f, 600.f});
+            numberRow(T("Fade-out duration (s)"), &fx.persistent.fadeOutDuration, 1, {0.f, 120.f});
+            numberRow(T("Radius min (m)"), &fx.persistent.radiusMin, 2, {0.01f, 10.f});
+            numberRow(T("Radius max (m)"), &fx.persistent.radiusMax, 2, {0.01f, 10.f});
+            swatch(T("Residue color"), fx.persistent.color, true, &fx.persistent.color[3]);
+            slider(T("Wetness"), &fx.persistent.wetness, {0.f, 1.f});
+            slider(T("Roughness"), &fx.persistent.roughness, {0.f, 1.f});
+            intRow(T("Max residue budget"), &p.ui.residueBudget, 1, 4096);
+        }
 
         button(ctrlX_, T("Remove Particle FX"), [this] { hooks_.removeResource(static_cast<int>(im::Resource::ParticlesFx)); }, Metrics::kRemoveW);
         nextRow();

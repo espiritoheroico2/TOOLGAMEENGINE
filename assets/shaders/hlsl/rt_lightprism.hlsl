@@ -15,6 +15,7 @@ cbuffer RtReflCB : register(b0) {
   float4 aoGiParams;  // x = aoRays, y = aoRadius, z = giRays, w = giDist
   float4 lightParams; // x = localLightCount, y = rtW, z = rtH, w = denoiseOn (1/0)
   float4 budgetParams; // x,y = faixa de orcamento GI/AO; z = numero de emissores (amostragem direta do GI); w = semente por quadro (0 = ruido fixo, sem acumulacao temporal)
+  float4 emParams;     // x = totalEmPower precomputado na CPU (<= 0 desativa NEE de emissores)
 };
 
 struct LpBvhNode {
@@ -65,6 +66,7 @@ StructuredBuffer<LpInst> BvhInst : register(t8);        // BvhNodes/BvhVerts ago
 RWStructuredBuffer<RtPixelOut> RtReflOut : register(u0);
 
 #define LP_STACK 48   // pilha plana unica compartilhada entre TLAS e BLAS (192 B/thread)
+#define LP_OSTACK 32  // pilha compacta para raios de oclusao/sombra (128 B/thread)
 
 float SmoothStep01(float t) { t = saturate(t); return t * t * (3.0 - 2.0 * t); }
 
@@ -139,8 +141,15 @@ float BvhTri(uint tri, float3 o, float3 dir, float tMin, float tMax) {
 }
 
 // Raio mundo -> objeto da instancia. A direcao NAO e normalizada: o t do objeto e o do mundo (nada a converter na volta).
-float3 InstPoint(LpInst I, float3 p) { return float3(dot(I.w2o0.xyz, p) + I.w2o0.w, dot(I.w2o1.xyz, p) + I.w2o1.w, dot(I.w2o2.xyz, p) + I.w2o2.w); }
 float3 InstDir(LpInst I, float3 d) { return float3(dot(I.w2o0.xyz, d), dot(I.w2o1.xyz, d), dot(I.w2o2.xyz, d)); }
+
+// Carrega apenas a matriz w2o e o cabecalho da BLAS durante a travessia (evita manter albedo/emissive vivos nos registradores).
+void InstTransformRay(uint inst, float3 o, float3 d, out float3 io, out float3 id, out uint2 blasInfo) {
+  const LpInst I = BvhInst[inst];
+  io = float3(dot(I.w2o0.xyz, o) + I.w2o0.w, dot(I.w2o1.xyz, o) + I.w2o1.w, dot(I.w2o2.xyz, o) + I.w2o2.w);
+  id = float3(dot(I.w2o0.xyz, d), dot(I.w2o1.xyz, d), dot(I.w2o2.xyz, d));
+  blasInfo = I.info.xy;
+}
 
 // Acerto mais proximo: percorre TLAS+BLAS com pilha plana unica (sem pilhas aninhadas, evita register spilling).
 // hitTri = triangulo global (indice em BvhVerts/3), hitInst = instancia em BvhInst.
@@ -211,13 +220,12 @@ bool BvhIntersect(float3 o, float3 dir, float tMin, float tMax, out float hitT, 
     if (enterInst) {
       popNext = true;
       while (instCur < instEnd) {
-        const LpInst I = BvhInst[instCur];
-        const float3 io = InstPoint(I, o);
-        const float3 id = InstDir(I, dir);
+        float3 io, id; uint2 blasInfo;
+        InstTransformRay(instCur, o, dir, io, id, blasInfo);
         const float3 iinv = BvhInvDir(id);
-        if (BvhSlabNear(BvhNodes[I.info.x], io, iinv, tMin, hitT) <= hitT) {
-          blasRoot = I.info.x;
-          blasTriBase = I.info.y;
+        if (BvhSlabNear(BvhNodes[blasInfo.x], io, iinv, tMin, hitT) <= hitT) {
+          blasRoot = blasInfo.x;
+          blasTriBase = blasInfo.y;
           rayO = io; rayD = id; rayInv = iinv;
           cur = 0u;
           popNext = false;
@@ -246,11 +254,11 @@ bool BvhIntersect(float3 o, float3 dir, float tMin, float tMax, out float hitT, 
   return foundAny;
 }
 
-// Qualquer acerto (sombra/AO): sai no primeiro triangulo usando a mesma pilha plana unica.
+// Qualquer acerto (sombra/AO): sai no primeiro triangulo usando pilha compacta (LP_OSTACK = 32).
 bool BvhOccluded(float3 o, float3 dir, float tMin, float tMax) {
   const float3 inv = BvhInvDir(dir);
   if (BvhSlabNear(TlasNodes[0], o, inv, tMin, tMax) > tMax) return false;
-  uint stack[LP_STACK];
+  uint ostack[LP_OSTACK];
   uint tlasSp = 0u, sp = 0u;
   bool inBlas = false;
   uint cur = 0u, instCur = 0u, instEnd = 0u, blasRoot = 0u, blasTriBase = 0u;
@@ -283,7 +291,7 @@ bool BvhOccluded(float3 o, float3 dir, float tMin, float tMax) {
       const bool ha = ta <= tMax, hb = tb <= tMax;
       if (ha && hb) {
         const bool aFirst = ta <= tb;
-        if (sp < LP_STACK) stack[sp++] = aFirst ? c1 : c0;
+        if (sp < LP_OSTACK) ostack[sp++] = aFirst ? c1 : c0;
         cur = aFirst ? c0 : c1;
         popNext = false;
       } else if (ha || hb) {
@@ -293,7 +301,7 @@ bool BvhOccluded(float3 o, float3 dir, float tMin, float tMax) {
     }
     if (popNext && inBlas) {
       if (sp > tlasSp) {
-        cur = stack[--sp];
+        cur = ostack[--sp];
         popNext = false;
       } else {
         ++instCur;
@@ -304,13 +312,12 @@ bool BvhOccluded(float3 o, float3 dir, float tMin, float tMax) {
     if (enterInst) {
       popNext = true;
       while (instCur < instEnd) {
-        const LpInst I = BvhInst[instCur];
-        const float3 io = InstPoint(I, o);
-        const float3 id = InstDir(I, dir);
+        float3 io, id; uint2 blasInfo;
+        InstTransformRay(instCur, o, dir, io, id, blasInfo);
         const float3 iinv = BvhInvDir(id);
-        if (BvhSlabNear(BvhNodes[I.info.x], io, iinv, tMin, tMax) <= tMax) {
-          blasRoot = I.info.x;
-          blasTriBase = I.info.y;
+        if (BvhSlabNear(BvhNodes[blasInfo.x], io, iinv, tMin, tMax) <= tMax) {
+          blasRoot = blasInfo.x;
+          blasTriBase = blasInfo.y;
           rayO = io; rayD = id; rayInv = iinv;
           cur = 0u;
           popNext = false;
@@ -326,16 +333,14 @@ bool BvhOccluded(float3 o, float3 dir, float tMin, float tMax) {
     }
     if (popNext) {
       if (sp == 0u) return false;
-      cur = stack[--sp];
+      cur = ostack[--sp];
     }
   }
   return false;
 }
 
 // Normal geometrica real do acerto no espaco do mundo (transposta 3x3 de w2o = cofatores, orientada contra rayDir).
-float3 BvhHitNormalWorld(uint inst, uint tri, float3 rayDir) {
-  const LpInst I = BvhInst[inst];
-  const float3 nObj = BvhTriNormal(tri);
+float3 BvhHitNormalWorldInst(LpInst I, float3 nObj, float3 rayDir) {
   float3 nW = I.w2o0.xyz * nObj.x + I.w2o1.xyz * nObj.y + I.w2o2.xyz * nObj.z;
   if ((I.info.z & 2u) != 0u) nW = -nW;
   const float len2 = dot(nW, nW);
@@ -346,8 +351,7 @@ float3 BvhHitNormalWorld(uint inst, uint tri, float3 rayDir) {
 }
 
 // Material do acerto: por triangulo no caminho plano (BvhTriMat), senao o da instancia.
-RtInstInfo BvhHitInfo(uint inst, uint tri) {
-  const LpInst I = BvhInst[inst];
+RtInstInfo BvhHitInfoInst(LpInst I, uint tri) {
   if ((I.info.z & 4u) != 0u) return BvhTriMat[tri];
   RtInstInfo r;
   r.albedoRough = I.albedoRough;
@@ -356,15 +360,10 @@ RtInstInfo BvhHitInfo(uint inst, uint tri) {
   return r;
 }
 
-// Acerto por tras de malha de face unica: normal do OBJETO x direcao do raio no objeto; instancia espelhada (det < 0) inverte o sinal
-// (a normal de mundo do caminho plano sai do enrolamento ja espelhado).
-bool BvhBackHit(uint inst, uint tri, float3 dir) {
-  const LpInst I = BvhInst[inst];
-  const bool perTri = (I.info.z & 4u) != 0u;
-  // Indice 0 fora do plano: em dois niveis BvhTriMat tem 1 entrada e a carga pode rodar mesmo com perTri falso (fora do buffer = GPU trava).
-  const float dbl = perTri ? BvhTriMat[perTri ? tri : 0u].layer.x : (((I.info.z & 1u) != 0u) ? 1.0 : 0.0);
+// Acerto por tras de malha de face unica usando LpInst e normal de objeto ja carregados.
+bool BvhBackHitInst(LpInst I, float3 nObj, float3 dir, float dbl) {
   if (dbl >= 0.5) return false;
-  float f = dot(InstDir(I, dir), BvhTriNormal(tri));
+  float f = dot(InstDir(I, dir), nObj);
   if ((I.info.z & 2u) != 0u) f = -f;
   return f > 0.0;
 }
@@ -379,11 +378,13 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
   o.refl = float4(0.0, 0.0, 0.0, 0.0);
   o.giAo = float4(0.0, 0.0, 0.0, 1.0);
 
+  const uint flags = (uint)(eye.w + 0.5);
+  if ((flags & 31u) == 0u) { RtReflOut[idx] = o; return; }
+
   const int2 fullP = min(int2((float2(id.xy) + 0.5) * (sizeParams.xy / lightParams.yz)), int2(sizeParams.xy) - 1);
   const float4 g = GBuf.Load(int3(fullP, 0));
-  if (g.w <= 0.0) { RtReflOut[idx] = o; return; }
+  if (g.w <= 0.0 || !(g.w < 1e6)) { RtReflOut[idx] = o; return; }
 
-  const uint flags = (uint)(eye.w + 0.5);
   const uint zb = uint(g.z + 0.5);
   const uint reflBits = (zb >> 6u) & 3u;
   const float rough = float(zb & 15u) / 15.0;
@@ -394,14 +395,18 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
   const float3 nv = OctDecode(g.xy * 2.0 - 1.0);
   const float3 N = normalize(right.xyz * nv.x + up.xyz * nv.y - fwd.xyz * nv.z);
   const float3 origin = P + N * (0.025 + d * 0.0012);
-  // Semente por quadro (acumulacao temporal): desloca o ruido do GI/AO/emissor a cada quadro; w = 0 mantem o ruido fixo por pixel.
+
+  const float roughCut = max(0.20, sizeParams.z);
+  const bool doRefl = (flags & 1u) != 0u && (reflBits & 1u) != 0u && rough < roughCut && skyColor.w > 0.001;
+  const bool doGi = (flags & 2u) != 0u && metal < 0.999;
+  const bool doAo = (flags & 4u) != 0u;
+  float3 T = float3(0.0, 0.0, 0.0), B = float3(0.0, 0.0, 0.0);
+  if (doGi || doAo || (doRefl && rough > 0.02)) BuildBasis(N, T, B);
   const float2 seedOff = float2(5.588238, 5.588238) * budgetParams.w;
-  const float rot = Ign(float2(id.xy) + seedOff) * 6.2831853;
-  float3 T, B;
-  BuildBasis(N, T, B);
+  const float rot = (doGi || doAo) ? (Ign(float2(id.xy) + seedOff) * 6.2831853) : 0.0;
 
   // 1) Reflexos via Light Prism BVH (bit 0)
-  if ((flags & 1u) != 0u && (reflBits & 1u) != 0u) {
+  if (doRefl) {
     const float3 V = normalize(eye.xyz - P);
     const float NdotV = saturate(dot(N, V));
     const float F0 = lerp(0.04, 1.0, metal);
@@ -442,8 +447,9 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
           }
         }
         if (!usedScreen) {
-          const RtInstInfo info = BvhHitInfo(hitInst, hitTri);
-          const float3 hitN = BvhHitNormalWorld(hitInst, hitTri, R);
+          const LpInst hitI = BvhInst[hitInst];
+          const RtInstInfo info = BvhHitInfoInst(hitI, hitTri);
+          const float3 hitN = BvhHitNormalWorldInst(hitI, BvhTriNormal(hitTri), R);
           float sunVis = 1.0;
           if (sunColor.w > 0.5 && dot(hitN, sunDir.xyz) > 0.0)
             sunVis = BvhOccluded(hitP + hitN * 0.03, sunDir.xyz, 0.003, max(1.0, fwd.w)) ? 0.0 : 1.0;
@@ -462,26 +468,15 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
   }
 
   // 2) Iluminacao Global via Light Prism BVH (bit 1)
-  if ((flags & 2u) != 0u) {
+  if (doGi) {
     const float budgetT = SmoothStep01((d - budgetParams.x) / max(1.0, budgetParams.y - budgetParams.x));
     const uint nGiFull = clamp((uint)(aoGiParams.z + 0.5), 1u, 16u);
     const uint nGi = max(1u, (uint)(lerp((float)nGiFull, max(1.0, (float)nGiFull * 0.25), budgetT) + 0.5));
     const float giDist = max(0.5, aoGiParams.w);
-    // Emissao por acerto e NEE combinadas com MIS (Power Heuristic, beta=2).
+    // Emissao por acerto e NEE combinadas com MIS (Power Heuristic, beta=2). totalEmPower vem precomputado da CPU em emParams.x.
     const uint nEm = (uint)max(0.0, budgetParams.z + 0.5);
-    const bool directEm = (flags & 32u) != 0u && nEm > 0u;
-    float totalEmPower = 0.0;
-    if (directEm) {
-      for (uint ek = 0u; ek < nEm; ++ek) {
-        if (LpEm[ek].e1.w > 0.0) {
-          const LpEmTri em0 = LpEm[ek];
-          const float area0 = 0.5 * length(cross(em0.e1.xyz, em0.e2.xyz));
-          const float lum0 = dot(em0.emis.rgb, float3(0.2126, 0.7152, 0.0722));
-          if (area0 > 1e-8) totalEmPower = max(lum0, 1e-6) * area0 / em0.e1.w;
-          break;
-        }
-      }
-    }
+    const float totalEmPower = emParams.x;
+    const bool directEm = (flags & 32u) != 0u && nEm > 0u && totalEmPower > 0.0;
     float3 giSum = float3(0.0, 0.0, 0.0);
     [loop] for (uint s = 0u; s < nGi; ++s) {
       const float3 dir = CosineHemisphere(s, nGi, rot + 1.17, N, T, B);
@@ -490,12 +485,14 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
       float hitT; uint hitTri; uint hitInst;
       if (BvhIntersect(origin, dir, 0.005, giDist, hitT, hitTri, hitInst)) {
         const float3 hitP = origin + dir * hitT;
-        const RtInstInfo info = BvhHitInfo(hitInst, hitTri);
+        const LpInst hitI = BvhInst[hitInst];
+        const float3 nObj = BvhTriNormal(hitTri);
+        const RtInstInfo info = BvhHitInfoInst(hitI, hitTri);
         // Acerto por tras de malha de face unica (dot(raio, normal geometrica) > 0): conta como oclusor preto, nao como superficie iluminada (vazamento de luz por paredes finas).
         // So no GI: no AO e na sombra ignorar costas deixaria passar luz/sol por paredes e telhados de face unica.
-        const bool backHit = BvhBackHit(hitInst, hitTri, dir);
+        const bool backHit = BvhBackHitInst(hitI, nObj, dir, info.layer.x);
         if (!backHit) {
-        const float3 hitN = BvhHitNormalWorld(hitInst, hitTri, dir);
+        const float3 hitN = BvhHitNormalWorldInst(hitI, nObj, dir);
         float sunVis = 1.0;
         if (sunColor.w > 0.5 && dot(hitN, sunDir.xyz) > 0.0)
           sunVis = BvhOccluded(hitP + hitN * 0.03, sunDir.xyz, 0.003, giDist * 2.0) ? 0.0 : 1.0;
@@ -503,7 +500,7 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
         const float3 direct = (sunColor.w > 0.5) ? (info.albedoRough.rgb * sunColor.rgb * (sunDir.w * ndl * sunVis / 3.14159265)) : float3(0,0,0);
         const float3 amb = info.albedoRough.rgb * skyColor.rgb * 0.25;
         float3 hitEm = info.emissiveMetal.rgb;
-        if (directEm && totalEmPower > 0.0 && any(hitEm > 0.0)) {
+        if (directEm && any(hitEm > 0.0)) {
           const float lumHit = max(dot(hitEm, float3(0.2126, 0.7152, 0.0722)), 1e-6);
           const float cosLHit = abs(dot(hitN, -dir));
           const float pNeeHit = (lumHit / totalEmPower) * (hitT * hitT) / max(cosLHit, 1e-5);
@@ -555,7 +552,7 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
   }
 
   // 3) Oclusao Ambiente via Light Prism BVH (bit 2)
-  if ((flags & 4u) != 0u) {
+  if (doAo) {
     const float budgetAo = SmoothStep01((d - budgetParams.x) / max(1.0, budgetParams.y - budgetParams.x));
     const uint nAoFull = clamp((uint)(aoGiParams.x + 0.5), 1u, 32u);
     const uint nAo = max(1u, (uint)(lerp((float)nAoFull, max(1.0, (float)nAoFull * 0.25), budgetAo) + 0.5));
@@ -568,10 +565,12 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
     o.giAo.a *= (1.0 - (occ / float(nAo)) * 0.72);
   }
 
+  float3 base = float3(0.0, 0.0, 0.0);
+  bool hasBase = false;
+
   // 4) Sombras Locais via Light Prism BVH (bit 3)
-  if ((flags & 8u) != 0u) {
+  if ((flags & 8u) != 0u && lightParams.x >= 0.5) {
     const uint nLights = min((uint)(lightParams.x + 0.5), 32u);
-    const float3 base = Src.Load(int3(fullP, 0)).rgb;
     float3 shadowSub = float3(0.0, 0.0, 0.0);
     [loop] for (uint li = 0u; li < nLights; ++li) {
       const RtLocalLight L = RtLights[li];
@@ -593,6 +592,7 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
         spotAtt = sa * sa;
       }
       if (BvhOccluded(origin, ldir, 0.005, max(0.01, dist - 0.04))) {
+        if (!hasBase) { base = Src.Load(int3(fullP, 0)).rgb; hasBase = true; }
         const float rr = dist / rad;
         const float win = max(0.0, 1.0 - rr * rr * rr * rr);
         const float att = (win * win) * spotAtt / max(d2, 0.01);
@@ -605,10 +605,10 @@ void RtLightPrismCS(uint3 id : SV_DispatchThreadID) {
 
   // 5) Sombra do Sol via Light Prism BVH (bit 4: quando nao ha DXR ou modo Light Prism puro)
   // Mantem o.giAo.a como AO puro e atenua apenas a iluminacao direta do sol via o.giAo.rgb.
-  if ((flags & 16u) != 0u && sunColor.w > 0.5) {
+  if ((flags & 16u) != 0u && sunColor.w > 0.5 && sunDir.w > 0.0) {
     const float ndl = dot(N, sunDir.xyz);
     if (ndl > 0.0 && BvhOccluded(origin, sunDir.xyz, 0.005, max(1.0, fwd.w))) {
-      const float3 base = Src.Load(int3(fullP, 0)).rgb;
+      if (!hasBase) { base = Src.Load(int3(fullP, 0)).rgb; hasBase = true; }
       const float3 sunDirect = sunColor.rgb * (sunDir.w * ndl / 3.14159265);
       const float3 skyAmb = max(skyColor.rgb * (0.35 + 0.25 * max(0.0, N.y)), float3(0.03, 0.03, 0.03));
       const float3 sunShare = sunDirect / max(sunDirect + skyAmb, float3(1e-4, 1e-4, 1e-4));

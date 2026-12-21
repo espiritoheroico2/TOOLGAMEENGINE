@@ -530,9 +530,12 @@ class HierarchyPanel {
 
     // ---------- Sincronia com o Editor ----------
     void syncSelection(hm::Id scenePick) {
+        for (const Action& a : pending_) {
+            if (a.act == Act::Select) return;
+        }
         if (scenePick == lastScenePick_) return;
-        lastScenePick_ = scenePick;
-        (void)model_.Select(scenePick);
+        (void)model_.SelectAndReveal(scenePick);
+        if (scenePick == hm::NoId || model_.Selected() == scenePick) lastScenePick_ = scenePick;
     }
 
     // Rola a lista ate a linha do objeto selecionado aparecer.
@@ -551,7 +554,10 @@ class HierarchyPanel {
 
     // Converte o resultado do modelo (selecao mudou, duplo clique, reparent...) em pedidos para o Editor.
     void applyOutcome(const hm::Outcome& out) {
-        if (out.selectionChanged) pending_.push_back(Action{Act::Select, model_.Selected()});
+        if (out.selectionChanged) {
+            lastScenePick_ = model_.Selected();
+            pending_.push_back(Action{Act::Select, model_.Selected()});
+        }
         if (out.activate != hm::NoId && !hm::IsElemId(out.activate)) pending_.push_back(Action{Act::Activate, out.activate});
     }
 
@@ -655,6 +661,7 @@ class HierarchyPanel {
         lastClickId_ = id;
         lastClickMs_ = ticks;
         applyOutcome(model_.Select(id));
+        lastScenePick_ = model_.Selected();
         if (isElem) {   // clicar no elemento sempre pede a selecao (mesmo se a linha ja estava marcada no modelo)
             pending_.push_back(Action{Act::Select, id});
             return true;
@@ -1185,8 +1192,9 @@ class HierarchyPanel {
         // Hover e selecao entram e saem em ~0,1 s (alfa do fundo); o id da linha e o do objeto, nao a posicao.
         const float hov = editor::uianim::level(editor::uianim::key(editor::uianim::kHierRow, id), !selected && row == hoverRow_);
         const float sel = editor::uianim::level(editor::uianim::key(editor::uianim::kHierSel, id), selected);
+        const float drawSel = selected ? std::max(sel, 0.72f) : sel;
         if (hov > 0.005f) list_.addSolid(0.f, y, list.w, rowH(), colors_.rowHover * hov, 0.15f);
-        if (sel > 0.005f) list_.addSolid(0.f, y, list.w, rowH(), colors_.rowSel * sel, 0.15f);
+        if (drawSel > 0.005f) list_.addSolid(0.f, y, list.w, rowH(), colors_.rowSel * drawSel, 0.15f);
         if (drag_.Phase() == Dd::DragPhase::Dragging && drag_.HoveredTarget() && drag_.HoveredTarget()->index == row + 1) {
             list_.addSolid(0.f, y, list.w, rowH(), colors_.dropOn, 0.16f);
         }
