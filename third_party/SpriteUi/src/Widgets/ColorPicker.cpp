@@ -189,7 +189,9 @@ bool ColorPickerControl::SetChannel(ColorChannel channel, int value) noexcept {
                                       Channel(ColorChannel::Blue)};
     if (bytes[Index(channel)] == byte) return false;
     bytes[Index(channel)] = byte;
-    return SetHsv(ToHsv(UnitRgbFromBytes(bytes), hsv_.hue));
+    if (!SetHsv(ToHsv(UnitRgbFromBytes(bytes), hsv_.hue))) return false;
+    selectedSwatch_ = kNoColorSwatch;
+    return true;
 }
 
 bool ColorPickerControl::SetChannelText(ColorChannel channel, std::string_view text) noexcept {
@@ -209,17 +211,25 @@ bool ColorPickerControl::SetHex(std::string_view text) noexcept {
     if (!parsed) return false;
     const bool colorChanged = SetHsv(ToHsv(UnitRgbFromBytes(parsed->rgb), hsv_.hue));
     const bool alphaChanged = SetAlpha(static_cast<float>(parsed->alpha) / kMaxChannel);
-    return colorChanged || alphaChanged;
+    if (colorChanged || alphaChanged) {
+        selectedSwatch_ = kNoColorSwatch;
+        return true;
+    }
+    return false;
 }
 
 bool ColorPickerControl::DragHue(float hue) noexcept {
     if (disabled || !IsFinite(hue)) return false;
-    return SetHsv({WrapHue(hue), hsv_.saturation, hsv_.value});
+    if (!SetHsv({WrapHue(hue), hsv_.saturation, hsv_.value})) return false;
+    selectedSwatch_ = kNoColorSwatch;
+    return true;
 }
 
 bool ColorPickerControl::DragSaturationValue(float saturation, float value) noexcept {
     if (disabled || !IsFinite(saturation) || !IsFinite(value)) return false;
-    return SetHsv({hsv_.hue, Clamp01(saturation), Clamp01(value)});
+    if (!SetHsv({hsv_.hue, Clamp01(saturation), Clamp01(value)})) return false;
+    selectedSwatch_ = kNoColorSwatch;
+    return true;
 }
 
 bool ColorPickerControl::SetAlpha(float alpha) noexcept {
@@ -227,6 +237,7 @@ bool ColorPickerControl::SetAlpha(float alpha) noexcept {
     const float next = Clamp01(alpha);
     if (next == alpha_) return false;
     alpha_ = next;
+    selectedSwatch_ = kNoColorSwatch;
     return true;
 }
 
@@ -235,14 +246,154 @@ bool ColorPickerControl::SetColor(Vec4 color) noexcept {
     const Rgb rgb{Clamp01(color.x), Clamp01(color.y), Clamp01(color.z)};
     const bool colorChanged = SetHsv(ToHsv(rgb, hsv_.hue));
     const bool alphaChanged = SetAlpha(color.w);
-    return colorChanged || alphaChanged;
+    if (colorChanged || alphaChanged) {
+        selectedSwatch_ = kNoColorSwatch;
+        return true;
+    }
+    return false;
 }
 
 bool ColorPickerControl::Revert() noexcept {
     if (current() == original_) return false;
     hsv_ = original_.hsv;
     alpha_ = original_.alpha;
+    selectedSwatch_ = kNoColorSwatch;
     return true;
+}
+
+void ColorPickerControl::SetSwatches(std::vector<Vec4> swatches) {
+    swatches_.clear();
+    swatches_.reserve(swatches.size());
+    for (const Vec4& c : swatches) {
+        if (!IsFinite(c)) continue;
+        swatches_.push_back({Clamp01(c.x), Clamp01(c.y), Clamp01(c.z), Clamp01(c.w)});
+    }
+    selectedSwatch_ = kNoColorSwatch;
+}
+
+bool ColorPickerControl::SelectSwatch(std::size_t index) noexcept {
+    if (disabled || index >= swatches_.size()) return false;
+    const Vec4 target = swatches_[index];
+    const bool wasSelected = (selectedSwatch_ == index);
+    const bool colorChanged = SetColor(target);
+    selectedSwatch_ = index;
+    return colorChanged || !wasSelected;
+}
+
+bool ColorPickerControl::AddSwatch(Vec4 color) {
+    if (!IsFinite(color)) return false;
+    swatches_.push_back({Clamp01(color.x), Clamp01(color.y), Clamp01(color.z), Clamp01(color.w)});
+    selectedSwatch_ = swatches_.size() - 1;
+    return true;
+}
+
+bool ColorPickerControl::AddCurrentSwatch() {
+    return AddSwatch(Sample());
+}
+
+bool ColorPickerControl::RemoveSwatch(std::size_t index) noexcept {
+    if (index >= swatches_.size()) return false;
+    swatches_.erase(swatches_.begin() + static_cast<std::ptrdiff_t>(index));
+    if (selectedSwatch_ == index) {
+        selectedSwatch_ = kNoColorSwatch;
+    } else if (selectedSwatch_ != kNoColorSwatch && selectedSwatch_ > index) {
+        --selectedSwatch_;
+    }
+    return true;
+}
+
+ColorPickerPointerResult ColorPickerControl::OnPointer(const Elements::PointerEvent& event,
+                                                       const ColorPickerLayout& layout) noexcept {
+    ColorPickerPointerResult result;
+    if (disabled) {
+        activeDrag_ = ColorPickerDragTarget::None;
+        return result;
+    }
+
+    if (event.phase == Elements::PointerPhase::Up || event.phase == Elements::PointerPhase::Cancel) {
+        result.consumed = (activeDrag_ != ColorPickerDragTarget::None);
+        activeDrag_ = ColorPickerDragTarget::None;
+        return result;
+    }
+
+    const auto applySv = [&](Vec2 pos) noexcept {
+        if (layout.saturationValue.size.x <= 0.0f || layout.saturationValue.size.y <= 0.0f) return;
+        const float s = Clamp01((pos.x - layout.saturationValue.position.x) / layout.saturationValue.size.x);
+        const float v = Clamp01(1.0f - (pos.y - layout.saturationValue.position.y) / layout.saturationValue.size.y);
+        result.colorChanged = DragSaturationValue(s, v);
+    };
+    const auto applyHue = [&](Vec2 pos) noexcept {
+        if (layout.hue.size.x <= 0.0f) return;
+        const float h = Clamp01((pos.x - layout.hue.position.x) / layout.hue.size.x);
+        result.colorChanged = DragHue(h);
+    };
+    const auto applyAlpha = [&](Vec2 pos) noexcept {
+        if (layout.alpha.size.x <= 0.0f) return;
+        const float a = Clamp01((pos.x - layout.alpha.position.x) / layout.alpha.size.x);
+        result.colorChanged = SetAlpha(a);
+    };
+
+    if (event.phase == Elements::PointerPhase::Down) {
+        if (layout.saturationValue.Contains(event.position)) {
+            activeDrag_ = ColorPickerDragTarget::SaturationValue;
+            applySv(event.position);
+            result.consumed = true;
+            return result;
+        }
+        if (layout.hue.Contains(event.position)) {
+            activeDrag_ = ColorPickerDragTarget::Hue;
+            applyHue(event.position);
+            result.consumed = true;
+            return result;
+        }
+        if (layout.alpha.Contains(event.position)) {
+            activeDrag_ = ColorPickerDragTarget::Alpha;
+            applyAlpha(event.position);
+            result.consumed = true;
+            return result;
+        }
+        if (layout.hexField.Contains(event.position)) {
+            result.hexFieldClicked = true;
+            result.consumed = true;
+            return result;
+        }
+        if (layout.sampleOriginal.Contains(event.position)) {
+            result.colorChanged = Revert();
+            result.revertClicked = true;
+            result.consumed = true;
+            return result;
+        }
+        const std::size_t count = std::min(layout.swatches.size(), swatches_.size());
+        for (std::size_t i = 0; i < count; ++i) {
+            if (!layout.swatches[i].Contains(event.position)) continue;
+            const Vec4 before = Sample();
+            result.swatchSelected = SelectSwatch(i);
+            const Vec4 after = Sample();
+            result.colorChanged = (before.x != after.x || before.y != after.y ||
+                                   before.z != after.z || before.w != after.w);
+            result.consumed = true;
+            return result;
+        }
+        return result;
+    }
+
+    if (event.phase == Elements::PointerPhase::Move && activeDrag_ != ColorPickerDragTarget::None) {
+        switch (activeDrag_) {
+        case ColorPickerDragTarget::SaturationValue:
+            applySv(event.position);
+            break;
+        case ColorPickerDragTarget::Hue:
+            applyHue(event.position);
+            break;
+        case ColorPickerDragTarget::Alpha:
+            applyAlpha(event.position);
+            break;
+        case ColorPickerDragTarget::None:
+            break;
+        }
+        result.consumed = true;
+    }
+    return result;
 }
 
 bool ColorPickerControl::SetHsv(HsvColor next) noexcept {
@@ -256,8 +407,19 @@ ColorPickerLayout LayoutColorPicker(Rect bounds, const ColorPickerStyle& style) 
     const float x = bounds.position.x;
     const float width = std::max(0.0f, bounds.size.x);
     const float gap = style.gap;
-    // Quatro vaos (antes do matiz, do alfa, da linha HEX e da linha RGBA) e as duas faixas e as duas linhas de campos.
-    const float fixedHeight = 2.0f * style.stripHeight + 2.0f * style.fieldHeight + 4.0f * gap;
+
+    const bool hasPalette = style.showPalette && style.swatchCount > 0 && style.swatchColumns > 0;
+    const std::size_t cols = hasPalette ? static_cast<std::size_t>(style.swatchColumns) : 0;
+    const std::size_t rows = hasPalette ? (style.swatchCount + cols - 1) / cols : 0;
+    const float swatchSz = std::max(0.0f, style.swatchSize);
+    const float swatchGap = std::max(0.0f, style.swatchGap);
+    const float paletteHeight = hasPalette
+                                    ? static_cast<float>(rows) * swatchSz +
+                                          static_cast<float>(rows > 0 ? rows - 1 : 0) * swatchGap + gap
+                                    : 0.0f;
+
+    // Quatro vaos (antes do matiz, do alfa, da linha HEX e da linha RGBA) mais a paleta opcional.
+    const float fixedHeight = 2.0f * style.stripHeight + 2.0f * style.fieldHeight + 4.0f * gap + paletteHeight;
     const float areaHeight = std::max(0.0f, bounds.size.y - fixedHeight);
 
     float y = bounds.position.y;
@@ -276,6 +438,18 @@ ColorPickerLayout LayoutColorPicker(Rect bounds, const ColorPickerStyle& style) 
     for (std::size_t channel = 0; channel < layout.channelFields.size(); ++channel) {
         layout.channelFields[channel] = {{x + static_cast<float>(channel) * (channelWidth + gap), y},
                                          {channelWidth, style.fieldHeight}};
+    }
+
+    if (hasPalette) {
+        y += style.fieldHeight + gap;
+        layout.swatches.reserve(style.swatchCount);
+        for (std::size_t i = 0; i < style.swatchCount; ++i) {
+            const std::size_t row = i / cols;
+            const std::size_t col = i % cols;
+            const float sx = x + static_cast<float>(col) * (swatchSz + swatchGap);
+            const float sy = y + static_cast<float>(row) * (swatchSz + swatchGap);
+            layout.swatches.push_back({{sx, sy}, {swatchSz, swatchSz}});
+        }
     }
     return layout;
 }
@@ -427,6 +601,28 @@ void AddStripMarker(std::vector<Rendering::UIRenderItem>& out, UIHandle owner, V
     AddMarkerBox(out, owner, outer, style, zOrder, paint);
 }
 
+// Swatches da paleta: fundo com borda padrao, e destaque duplo quando selecionado.
+void AddSwatches(std::vector<Rendering::UIRenderItem>& out, UIHandle owner, const ColorPickerLayout& layout,
+                 const ColorPickerControl& picker, const ColorPickerStyle& style, float zOrder,
+                 std::uint64_t& paint) {
+    const auto& swatches = picker.Swatches();
+    const std::size_t count = std::min(layout.swatches.size(), swatches.size());
+    for (std::size_t i = 0; i < count; ++i) {
+        const Rect& rect = layout.swatches[i];
+        if (!IsFinite(rect.position) || !IsFinite(rect.size) || rect.size.x <= 0.0f || rect.size.y <= 0.0f) continue;
+        if (swatches[i].w < 1.0f) {
+            AddChecker(out, owner, rect, style, zOrder, paint);
+        }
+        AddSolid(out, owner, rect, swatches[i], zOrder, paint);
+        if (i == picker.SelectedSwatch()) {
+            AppendOutlineItems(owner, rect, 1.0f, ItemColor(style.markerEdge), zOrder, paint, out);
+            AppendOutlineItems(owner, GrowRect(rect, -1.0f), 1.0f, ItemColor(style.markerFill), zOrder, paint, out);
+        } else {
+            AppendOutlineItems(owner, rect, 1.0f, ItemColor(style.fieldBorder), zOrder, paint, out);
+        }
+    }
+}
+
 } // namespace
 
 std::vector<Rendering::UIRenderItem> BuildColorPickerItems(const ColorPickerControl& picker,
@@ -440,6 +636,7 @@ std::vector<Rendering::UIRenderItem> BuildColorPickerItems(const ColorPickerCont
     AddAlphaStrip(out, owner, layout.alpha, picker.Sample(), style, zOrder, paint);
     AddSamples(out, owner, layout, picker, style, zOrder, paint);
     AddFields(out, owner, layout, style, zOrder, paint);
+    AddSwatches(out, owner, layout, picker, style, zOrder, paint);
     AddSquareMarker(out, owner, SaturationValueMarkerCenter(picker, layout), style, zOrder, paint);
     AddStripMarker(out, owner, HueMarkerCenter(picker, layout), layout.hue, style, zOrder, paint);
     AddStripMarker(out, owner, AlphaMarkerCenter(picker, layout), layout.alpha, style, zOrder, paint);

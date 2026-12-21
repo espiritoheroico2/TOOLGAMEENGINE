@@ -16,7 +16,7 @@ Todo o trabalho em aberto da engine e do editor passa a ser governado exclusivam
 | **02** | [`02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md`](02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md) | **#2 — Iluminação & GI** | Correções de vazamento/estabilidade de GI, evolução de DDGI em compute GPU, controles de qualidade/orçamento da Light Prism, paridade DXR/LightPrism e fechamento das etapas pendentes de iluminação. | **Ativo** |
 | **03** | `03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md` | **#3 — GPU & Shaders** | Decomposição de `gpu_renderer.hpp` (4.986 linhas atuais / 4.812 baseline), RenderGraph declarativo com aliasing transiente, pipeline *GPU-driven* (`ExecuteIndirect` / `BatchCB` / Hi-Z em sombras), fonte única HLSL/GLSL, paridade OpenGL/D3D12 e upscalers. | *Planejado (Série Master)* |
 | **04** | `04_PLANO_ECS_FISICA_E_ESCALA.md` | **#4 — ECS & Física** | Escala para 100k–1M entidades (`World`/arquétipos, `em_sync`, streaming de regiões), solver/broadphase/sleep por ilha no Newtoon, partículas ECS GPU no editor e runtime de IA do World Builder (`engine/ai`). | *Planejado (Série Master)* |
-| **05** | `05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md` | **#5 — Ferramentas & Backlog** | PolyMesh/UV no Mesh Editor, Sprite Editor/2D completo, Shader Graph conectado a materiais `.tmat`, animação esqueletal/Importador glTF-FBX, scripting por arquivo, multitouch, IA local e plataformas futuras. | *Planejado (Série Master)* |
+| **05** | `05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md` | **#5 — Ferramentas & Backlog** | PolyMesh/UV no Mesh Editor, Sprite Editor/2D completo, Shader Nodes conectado a materiais `.tmat`, animação esqueletal/Importador glTF-FBX, scripting por arquivo, multitouch, IA local e plataformas futuras. | *Planejado (Série Master)* |
 
 > **Nota sobre dependência estrutural:** O **Plano 01 (Prioridade #1)** é pré-requisito de produtividade e segurança para os Planos 02–05. Isolar `editor_state.hpp`, `selftest.hpp` e os painéis em `.cpp` dedicados elimina cascatas de recompilação (`/LTCG` / `CMAKE_INTERPROCEDURAL_OPTIMIZATION`) e cria as fronteiras limpas necessárias para evoluir renderização, ECS e ferramentas sem regressões cruzadas.
 
@@ -42,7 +42,7 @@ flowchart LR
 | **Marco 2 — Iluminação Sólida** | **02** | Estabilizar DDGI/Sondas, controle de orçamento e qualidade RT/GI sem *light leaking* ou stalls de BVH/TLAS. | `perf.bench` e `perf.soak` estáveis em D3D12 e Vulkan dentro do orçamento de quadro; paridade visual validada entre modos. |
 | **Marco 3 — GPU End-to-End** | **03** | Dividir `gpu_renderer.hpp`, adotar RenderGraph declarativo com aliasing, unificar pipeline de shaders e fechar lacunas OpenGL/D3D12/FSR/XeSS. | `gpu_test` 100% verde em D3D12, Vulkan e OpenGL; `occlusion_gpu_vulkan` sem intermitência; `BatchCB`/Hi-Z/culling unificados. |
 | **Marco 4 — Escala de Simulação** | **04** | Escalar `World` + `EntityManager` + `Newtoon` + `particles_ecs` + `engine/ai` para dezenas/centenas de milhares de objetos sem picos > 16,67 ms. | `--ecs 100000` e `wb.build` medidos com perfil estável e 0 alocações por tick em estado estacionário. |
-| **Marco 5 — Produção & Ferramentas** | **05** | Completar fluxos autorais (PolyMesh/UV, Sprite/2D, `.tmat` + Shader Graph, animação esqueletal, scripts por arquivo, multitouch). | Fluxos ponta a ponta testados no editor real + suíte automatizada por domínio. |
+| **Marco 5 — Produção & Ferramentas** | **05** | Completar fluxos autorais (PolyMesh/UV, Sprite/2D, `.tmat` + Shader Nodes, animação esqueletal, scripts por arquivo, multitouch). | Fluxos ponta a ponta testados no editor real + suíte automatizada por domínio. |
 
 ---
 
@@ -56,7 +56,7 @@ Tudo o que foi executado e verificado permanece documentado em [`docs/finalizado
   - **Plano 86** ([`86_MODULARIZACAO_MAIN_SOLID_E_UI_CULL_2026-12-13.md`](../finalizados/86_MODULARIZACAO_MAIN_SOLID_E_UI_CULL_2026-12-13.md)): Primeira extração SOLID de `apps/editor/main.cpp` (7.137 → ~2.069 linhas via 5 headers controladores), validação Dual Kawase 4K e infraestrutura de culling compute UI (`ui_cull.hlsl`).
   - **Plano 87** ([`87_LIGHTPRISM_UI_AUDITORIA_E_PROTOCOLO_5MIN_2026-12-13.md`](../finalizados/87_LIGHTPRISM_UI_AUDITORIA_E_PROTOCOLO_5MIN_2026-12-13.md)): Light Prism Etapas 0–1 (travessia BVH watertight com pilha única, anti-bleeding de sondas, `PointShadowForLightIndex` O(1), Fdez-Agüera multi-scattering, Blelloch `ClusterScan`), eliminação de causas raiz de UI piscando/escura (restauração de *Painter's Order* determinística em `ui_gpu_backend.hpp`), `DynamicTimer1ms`, worker `sysmon`, correções de Play ECS/Física e protocolo de 5 min (`tools/perf_protocol_5min.txt`).
   - **Plano 88** ([`88_LIGHTPRISM_ETAPAS_2_A_4_2026-12-13.md`](../finalizados/88_LIGHTPRISM_ETAPAS_2_A_4_2026-12-13.md)): RT Shadows/MIS Power Heuristic/SVGF À-Trous + variance clamping, `ProbeGrid` toroidal O(1), Tonemap (`AgX`/`KhronosPBRNeutral`), `CascadeCache` e fundações modulares (GPU DDGI, Froxel Fog, ReSTIR, Shadow Atlas).
-- **Marcos anteriores consolidados em `docs/finalizados/`:** Remoção integral do ImGui, `TOOL_GPU_TIMERS=1`, readback assíncrono / cópia por vista na GPU, luz volumétrica 3D (`66`), GI por sondas + GTAO (`68`), SSAO/DXR (`70`), filtragem anisotrópica + mipmaps + `.ntbc` v3/v4 (`71`), partículas v2 (`30`, `36`), Newtoon colisão convexa LOD + remoção da faixa lenta (`20`, `51`), `Q-203`..`Q-214` (UI/2D/Shader Graph/Sprite Editor base).
+- **Marcos anteriores consolidados em `docs/finalizados/`:** Remoção integral do ImGui, `TOOL_GPU_TIMERS=1`, readback assíncrono / cópia por vista na GPU, luz volumétrica 3D (`66`), GI por sondas + GTAO (`68`), SSAO/DXR (`70`), filtragem anisotrópica + mipmaps + `.ntbc` v3/v4 (`71`), partículas v2 (`30`, `36`), Newtoon colisão convexa LOD + remoção da faixa lenta (`20`, `51`), `Q-203`..`Q-214` (UI/2D/Shader Nodes/Sprite Editor base).
 
 ---
 
@@ -84,3 +84,9 @@ Os documentos anteriores (`00_CHECKLIST.md`, `00_PENDENCIAS_1_0.md`, `00_ROADMAP
    - Para otimizações: medição **antes e depois** no mesmo cenário e hardware (ex.: `perf.snapshot` / `perf.soak` / `tools/perf_protocol_5min.txt`).
 2. **Sem duplicação nem atalhos:** Toda correção deve atacar a causa raiz arquitetural; código novo compartilhado não deve ser copiado entre painéis, scripts ou shaders.
 3. **Integridade de dados e contratos:** Interfaces públicas e formatos persistidos (`.scene.json`, `.ntbc`, `editor_settings.json`, `project.json`) exigem validação explícita de versão/limites e testes de regressão.
+
+| **07** | `07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md` | **Rota Gemini** | Ordem e regras para executar os planos 08, 09 e 10 com Neon e Hydrogen. | *Em execução (20/12/2026)* |
+| **08** | `08_PLANO_GI_LIGHTPRISM_V2.md` | **GI Light Prism v2** | LP-GI 3.0 e melhorias no GI do RT. | *Em execução: lotes iniciais* |
+| **09** | `09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md` | **Sprite e Sprite Editor** | Sprite branco e editor novo sobre o SpriteUI. | *Em execução: lotes iniciais* |
+| **10** | `10_PLANO_ANIMACAO.md` | **Animacao** | Timeline, glTF com ossos, skinning GPU, API de script. | *Planejado (20/12/2026)* |
+| **11** | `11_PLANO_MCP_FERRAMENTAS.md` | **MCP e ferramentas** | Expansão da ponte MCP: mais comandos e acesso aos scripts. | *Em execução: Lote 1 (20/12/2026)* |

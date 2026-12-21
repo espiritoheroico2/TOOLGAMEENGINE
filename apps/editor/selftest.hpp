@@ -7,11 +7,13 @@
 #include "mesh_edit.hpp"
 #include "selftest_p3a.hpp"   // P3a: autoteste da caixa de selecao e do gizmo do Mesh Editor
 #include "assets_panel.hpp"
+#include "inspector_panel.hpp"
 #include "color_popup.hpp"
 #include "drag_number.hpp"
 #include "settings_model.hpp"
 #include "editor_state.hpp"
 #include "shader_graph.hpp"   // grafo de nos do material: avaliacao, validacao e codigo HLSL/GLSL
+#include "shader_bake.hpp"    // bake CPU de Shader Nodes para texturas de material
 #include "fluid_mechanics.hpp"   // Fluid mechanics: emissores e fluido SPH
 #include "sss_prismatic.hpp"     // subsurface prismatic: curva de tres tons e embrulho da luz
 #include "mainmenu_model.hpp"
@@ -36,6 +38,8 @@
 #include "export.hpp"
 #include "spriteui_diagnostics.hpp"
 #include "selftest_p1.hpp"   // P1 (plano 56): efeitos de camera no PostFx
+#include "selftest_gi_measure.hpp"   // Lote 2b (plano 08): mede suavidade e custo do GI do Light Prism
+#include "selftest_mcp_scene.hpp"   // Plano 11 (MCP): comandos de edicao de cena com undo/redo
 #include "tool/render/motion_vectors.hpp"   // vetores de movimento da camera (passo 1)
 #include <algorithm>
 #include <functional>
@@ -3469,6 +3473,8 @@ void main() {
 
   runP3aChecks(ed, check);   // P3a: caixa de selecao e gizmo do Mesh Editor (selftest_p3a.hpp)
   runP1Checks(ed, check);   // P1: aberracao cromatica, granulado, filtro de cor, P&B e mira (CPU e GPU)
+  runGiMeasureChecks(ed, check);   // Lote 2b: so mede (numeros no log), sem limiar ate o lote 3
+  runMcpSceneChecks(ed, check);   // Plano 11 (MCP): criar, mover, duplicar, reparentar, undo e redo pelo console
   { // Escopo 19D: selecao de face inteira coplanar e contorno da area selecionada no Mesh Editor
     const tool::Mesh cube = tool::Mesh::cube(1.f);
     const auto group = editor::mesh_edit::coplanarFaceGroup(cube, 0);
@@ -5204,6 +5210,205 @@ void main() {
     check(tool::render::ntbc::encode(rgb16.data(), 16, 16, v1Stream) && ntbc_import::decodeToTexture(v1Stream, ntV1) &&
           ntV1.hasBc1() && !ntV1.hasBc1Mips(),
           "NTBC v1 legado: decodeToTexture preserva hasBc1() sem bc1Mips para GpuRenderer gerar mips");
+  }
+
+  { // T3: Shader Nodes em materiais (bake CPU -> texturas + cache + MaterialAsset)
+    namespace sg = editor::shader_graph;
+    namespace sb = editor::shader_bake;
+    sg::Graph g;
+    const int c = g.add(sg::Op::Constant, "Color");
+    g.nodes[static_cast<std::size_t>(c)].value = {0.2f, 0.6f, 0.8f};
+    const int o = g.add(sg::Op::Output, "Material Output");
+    g.nodes[static_cast<std::size_t>(o)].in[sg::kOutAlbedo] = c;
+
+    sb::BakedMaterial baked;
+    const bool okBake = sb::bakeGraph(g, 16, {}, baked);
+    bool pxOk = okBake && !baked.hasNormal && baked.albedoOpacity.w == 16u && baked.albedoOpacity.h == 16u && baked.albedoOpacity.hasRgba();
+    for (std::size_t i = 0; pxOk && i < 16u * 16u; ++i) {
+      const tool::u8* p = &baked.albedoOpacity.rgba[i * 4u];
+      if (std::abs(static_cast<int>(p[0]) - 51) > 1 || std::abs(static_cast<int>(p[1]) - 153) > 1 ||
+          std::abs(static_cast<int>(p[2]) - 204) > 1 || p[3] != 255u) {
+        pxOk = false;
+      }
+    }
+    check(pxOk, "ShaderBake: grafo cor solida (0.2, 0.6, 0.8) assa textura 16x16 com RGB esperado");
+
+    const fs::path gRel = "Materials/selftest_graph.shadernodes.json";
+    const fs::path gAbs = ed.project.resolve(gRel.string());
+    std::error_code sec;
+    fs::create_directories(gAbs.parent_path(), sec);
+    {
+      std::ofstream gf(gAbs, std::ios::binary | std::ios::trunc);
+      gf << sg::toJson(g).dump();
+    }
+    material_asset::MaterialAsset mat;
+    mat.name = "SelfTestShaderGraph";
+    mat.shaderGraph = gRel.string();
+    mat.bakeRes = 16;
+    std::string merr;
+    check(material_asset::save(ed.project.root.string(), mat, merr), "ShaderBake: material com shaderGraph salvo");
+    ed.materials.invalidate();
+
+    const sb::BakedMaterial* cached = ed.shaderBakeCache.get(gAbs.string(), 16, 1.0, {});
+    check(cached != nullptr && cached->albedoOpacity.id != 0, "ShaderBake: BakeCache assa e armazena textura");
+    const tool::u64 oldId = cached ? cached->albedoOpacity.id : 0;
+    ed.shaderBakeCache.invalidate(gAbs.string());
+    const sb::BakedMaterial* rebaked = ed.shaderBakeCache.get(gAbs.string(), 16, 1.5, {});
+    check(rebaked != nullptr && rebaked->albedoOpacity.id != 0 && rebaked->albedoOpacity.id != oldId, "ShaderBake: invalidate gera novo id de textura");
+  }
+
+  { // Lote 1A/1B: Sprite branco (Inspector -> MeshRenderer derivado + SoftRenderer)
+    const fs::path tgaPath = ed.project.resolve("Assets/sprite_test.tga");
+    std::error_code tec;
+    fs::create_directories(tgaPath.parent_path(), tec);
+    {
+      unsigned char hdr[18] = {};
+      hdr[2] = 2; hdr[12] = 8; hdr[14] = 8; hdr[16] = 32; hdr[17] = 0x28;   // TGA 32-bit BGRA, origem topo-esquerda
+      std::vector<unsigned char> bgra(8u * 8u * 4u, 0u);
+      for (int y = 2; y < 6; ++y) {
+        for (int x = 2; x < 6; ++x) {
+          const std::size_t o = (static_cast<std::size_t>(y) * 8u + static_cast<std::size_t>(x)) * 4u;
+          bgra[o + 0] = 30u; bgra[o + 1] = 40u; bgra[o + 2] = 220u; bgra[o + 3] = 255u;   // centro vermelho opaco
+        }
+      }
+      std::ofstream tf(tgaPath, std::ios::binary | std::ios::trunc);
+      tf.write(reinterpret_cast<const char*>(hdr), 18);
+      tf.write(reinterpret_cast<const char*>(bgra.data()), static_cast<std::streamsize>(bgra.size()));
+    }
+
+    const tool::Entity sp = ed.makeSprite("SpriteInspectorTest", 0.f, 0.5f, 0.f);
+    {
+      sui::TextAtlasSet textAtlases;
+      sui::SpriteUiSdlRenderer suiSdl;
+      inspector_panel::InspectorPanel insp{textAtlases, suiSdl};
+      insp.setAllSections(true);
+      inspector_panel::Context ctx;
+      ctx.world = &ed.scene.world();
+      ctx.hasObject = true;
+      ctx.entityIndex = sp.index;
+      ctx.entityGeneration = sp.generation;
+      ctx.sprite = ed.scene.world().get<SpriteRenderer>(sp);
+      inspector_panel::Hooks hooks;
+      hooks.assets = [](AssetKind) -> std::vector<std::string> { return {"Assets/sprite_test.tga"}; };
+      hooks.assetChosen = [&](AssetKind, const std::string& rel) { ed.lib.invalidate(rel); };
+      hooks.syncSprite = [&]() { syncSpriteMesh(ed.scene.world(), sp); };
+      SDL_Surface* surf = SDL_CreateSurface(400, 800, SDL_PIXELFORMAT_RGBA32);
+      SDL_Renderer* swRen = surf ? SDL_CreateSoftwareRenderer(surf) : nullptr;
+      insp.prepare(ctx, hooks, 360.f);
+      if (swRen) insp.draw(swRen, {0.f, 0.f, 360.f, 800.f}, {0.f, 0.f, 360.f, 800.f}, true);
+      const float imageY = inspector_panel::Metrics::kPad + (inspector_panel::Metrics::kRowH - 4.f) +
+                           2.f * (inspector_panel::Metrics::kRowH + inspector_panel::Metrics::kGap) +
+                           inspector_panel::Metrics::kHeadH + inspector_panel::Metrics::kGap +
+                           inspector_panel::Metrics::kRowH * 0.5f;
+      auto sendMouse = [&](Uint32 type, float mx, float my) {
+        SDL_Event ev{}; ev.type = type; ev.button.button = SDL_BUTTON_LEFT; ev.button.x = mx; ev.button.y = my;
+        insp.handleEvent(ev);
+      };
+      auto sendKey = [&](SDL_Keycode k) {
+        SDL_Event ev{}; ev.type = SDL_EVENT_KEY_DOWN; ev.key.key = k;
+        insp.handleEvent(ev);
+      };
+      sendMouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 250.f, imageY);
+      sendMouse(SDL_EVENT_MOUSE_BUTTON_UP, 250.f, imageY);
+      sendKey(SDLK_DOWN);
+      sendKey(SDLK_RETURN);
+      const MeshRenderer* spMr = ed.scene.world().get<MeshRenderer>(sp);
+      check(spMr && std::string(spMr->texturePath()) == "Assets/sprite_test.tga",
+            "sprite inspector: choosing Image in InspectorPanel syncs derived MeshRenderer texture");
+      const float flipXY = imageY + 5.f * (inspector_panel::Metrics::kRowH + inspector_panel::Metrics::kGap);
+      insp.prepare(ctx, hooks, 360.f);
+      if (swRen) insp.draw(swRen, {0.f, 0.f, 360.f, 800.f}, {0.f, 0.f, 360.f, 800.f}, true);
+      sendMouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 250.f, flipXY);
+      sendMouse(SDL_EVENT_MOUSE_BUTTON_UP, 250.f, flipXY);
+      const SpriteRenderer* spSr = ed.scene.world().get<SpriteRenderer>(sp);
+      spMr = ed.scene.world().get<MeshRenderer>(sp);
+      check(spSr && spSr->flipX && spMr && spMr->uvTiling[0] < 0.f,
+            "sprite inspector: toggling Flip X updates SpriteRenderer and derived uvTiling");
+      // Restaura flipX para o teste de renderizacao abaixo.
+      insp.prepare(ctx, hooks, 360.f);
+      if (swRen) insp.draw(swRen, {0.f, 0.f, 360.f, 800.f}, {0.f, 0.f, 360.f, 800.f}, true);
+      sendMouse(SDL_EVENT_MOUSE_BUTTON_DOWN, 250.f, flipXY);
+      sendMouse(SDL_EVENT_MOUSE_BUTTON_UP, 250.f, flipXY);
+      if (swRen) SDL_DestroyRenderer(swRen);
+      if (surf) SDL_DestroySurface(surf);
+    }
+
+    // (b) Renderizacao de sprite com textura vermelha sintetica e borda alfa 0 no Software (e GPU se ativo).
+    ed.scene.world().get<Transform>(sp)->scale[0] = 3.f;
+    ed.scene.world().get<Transform>(sp)->scale[1] = 3.f;
+    (void)ed.lib.texture("Assets/sprite_test.tga");
+    tool::Camera scam; scam.eye = {0.f, 0.5f, 1.5f}; scam.target = {0.f, 0.5f, 0.f}; scam.up = {0.f, 1.f, 0.f};
+    const int savedApiSp = ed.apiActive;
+    const bool savedTwoDSp = ed.sceneInfo.twoD;
+    const float savedBg[3] = {ed.sceneInfo.background[0], ed.sceneInfo.background[1], ed.sceneInfo.background[2]};
+    ed.sceneInfo.twoD = true;
+    ed.sceneInfo.background[0] = 0.1f; ed.sceneInfo.background[1] = 0.2f; ed.sceneInfo.background[2] = 0.8f;
+    ed.apiActive = 0;
+    const tool::u8* swPix = ed.renderView(scam, 64, 64, false, Zone::GameRender, nullptr);
+    auto pxAt = [](const tool::u8* p, int x, int y) -> const tool::u8* {
+      return p + (static_cast<std::size_t>(y) * 64u + static_cast<std::size_t>(x)) * 4u;
+    };
+    const tool::u8* cPx = swPix ? pxAt(swPix, 32, 32) : nullptr;
+    const tool::u8* bPx = swPix ? pxAt(swPix, 4, 4) : nullptr;
+    check(cPx && cPx[0] > 180 && cPx[1] < 80 && cPx[2] < 80,
+          "sprite software: textured red sprite renders red at center (not white)");
+    check(bPx && bPx[2] > bPx[0] && bPx[2] > 150,
+          "sprite software: alpha=0 texture border preserves background color");
+#ifdef TOOL_EDITOR_GPU
+    if (savedApiSp != 0) {
+      ed.apiActive = savedApiSp;
+      const tool::u8* gpuPix = ed.renderView(scam, 64, 64, false, Zone::GameRender, nullptr);
+      if (gpuPix) {
+        const tool::u8* gc = pxAt(gpuPix, 32, 32);
+        const tool::u8* gb = pxAt(gpuPix, 4, 4);
+        check(gc[0] > 180 && gc[1] < 80 && gc[2] < 80 && gb[2] > gb[0] && gb[2] > 150,
+              "sprite gpu: textured red sprite renders red at center and preserves background on alpha=0");
+      }
+    }
+#endif
+    ed.apiActive = savedApiSp;
+    ed.sceneInfo.twoD = savedTwoDSp;
+    ed.sceneInfo.background[0] = savedBg[0]; ed.sceneInfo.background[1] = savedBg[1]; ed.sceneInfo.background[2] = savedBg[2];
+    ed.destroy(sp);
+
+    // (c) flipX e recorte (uvTiling/uvOffset) no SoftRenderer.
+    tool::Texture atlas;
+    atlas.w = 2; atlas.h = 2; atlas.id = 99991u;
+    atlas.rgba = {
+        220, 30, 30, 255,   30, 220, 30, 255,
+        30, 30, 220, 255,   220, 220, 30, 255
+    };
+    tool::Mesh quad;
+    quad.pos = {{-1.f, -1.f, 0.f}, {1.f, -1.f, 0.f}, {1.f, 1.f, 0.f}, {-1.f, 1.f, 0.f}};
+    quad.normal = {{0.f, 0.f, 1.f}, {0.f, 0.f, 1.f}, {0.f, 0.f, 1.f}, {0.f, 0.f, 1.f}};
+    quad.uv = {0.f, 1.f, 1.f, 1.f, 1.f, 0.f, 0.f, 0.f};
+    quad.idx = {0, 1, 2, 0, 2, 3};
+    tool::SoftRenderer sr;
+    sr.resize(64, 64);
+    tool::Camera rcam; rcam.eye = {0.f, 0.f, 1.5f}; rcam.target = {0.f, 0.f, 0.f}; rcam.ortho = true; rcam.orthoHeight = 2.f;
+    tool::LightFrame lf;
+    auto renderQuad = [&](float tu, float tv, float ou, float ov) {
+      tool::Material mat;
+      mat.albedo = {1.f, 1.f, 1.f};
+      mat.albedoMap = &atlas;
+      mat.shaderMode = 1;
+      mat.alphaBlend = true;
+      mat.doubleSided = true;
+      mat.uvTiling[0] = tu; mat.uvTiling[1] = tv;
+      mat.uvOffset[0] = ou; mat.uvOffset[1] = ov;
+      sr.begin(rcam, {0.f, 0.f, 0.f});
+      sr.setLighting(lf);
+      sr.draw(quad, tool::Mat4::identity(), mat);
+      return sr.pixels();
+    };
+    const tool::u8* qNorm = renderQuad(1.f, 1.f, 0.f, 0.f);
+    const tool::u8* qFlip = renderQuad(-1.f, 1.f, 1.f, 0.f);
+    const tool::u8* qCrop = renderQuad(0.5f, 0.5f, 0.f, 0.5f);
+    check(qNorm && pxAt(qNorm, 16, 16)[0] > 180 && pxAt(qNorm, 48, 16)[1] > 180 &&
+          qFlip && pxAt(qFlip, 16, 16)[1] > 180 && pxAt(qFlip, 48, 16)[0] > 180,
+          "sprite software: flipX mirrors horizontal UV sampling");
+    check(qCrop && pxAt(qCrop, 32, 32)[2] > 180 && pxAt(qCrop, 32, 32)[0] < 80 && pxAt(qCrop, 32, 32)[1] < 80,
+          "sprite software: uvTiling/uvOffset crops spritesheet cell");
   }
 
   fs::remove_all(tmp, ec);

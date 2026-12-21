@@ -29,10 +29,10 @@ T|657|3|2|Culling por GPU de sombras, prepasso e transparentes; impostores; vali
 T|657|4|2|OpenGL em GLSL; corrigir falha conhecida Q-152 (`gpu_test_vulkan` e `gpu_test_opengl`).
 T|657|5|1|Modos Light Prism (compute), DXR e Híbrido (corrigido para GI e AO rodarem antes dos reflexos), com GI, AO, reflexos e acumulação temporal opcional (`rtTemporal`).
 T|657|5|2|ReSTIR, SVGF e frame generation.
-T|657|6|1|Editor inteiro em SpriteUI (ImGui removido), com docking, tooltips, Settings por categorias (incluindo NTBC), console interativo e painéis Sprite Editor, Mesh Editor, Fluid mechanics, Shader Graph e SSS Prismatic.
+T|657|6|1|Editor inteiro em SpriteUI (ImGui removido), com docking, tooltips, Settings por categorias (incluindo NTBC), console interativo e painéis Sprite Editor, Mesh Editor, Fluid mechanics, Shader Nodes e SSS Prismatic.
 T|657|10|1|Scripts em C++ nativo (QuickJS removido), compilados com `cl /LD /std:c++20`, cache em `%TEMP%/ToolEngine_CppScripts`, hot-reload ao salvar com Ctrl+S e isolamento de falhas (`TOOL-C005`).
 T|657|10|2|Esclarecer PhysicsComp em Play e medir custo de script.
-T|657|11|1|Materiais como arquivo, múltiplos materiais por malha, Shader Graph, biblioteca de 7 modos de shader, hot-reload de shader e compressão de textura NTBC.
+T|657|11|1|Materiais como arquivo, múltiplos materiais por malha, Shader Nodes, biblioteca de 7 modos de shader, hot-reload de shader e compressão de textura NTBC.
 T|657|11|2|Mistura aditiva e sem iluminação no renderizador; mipmaps e sRGB de texturas; normal map em OpenGL.
 T|657|13|1|FSR 1 funciona em todas as APIs de GPU; FSR 4 real funciona no Vulkan (custa cerca de 14 ms a 1080p na RX 6500 XT).
 T|657|13|2|Otimizar custo do FSR 4; frame generation.

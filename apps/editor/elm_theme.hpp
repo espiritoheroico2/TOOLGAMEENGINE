@@ -55,6 +55,7 @@ inline void apply(Elm::TabBarStyle& s, const theme_colors::Colors& t) {
   s.focusRing = sui::PaletteColor(t.accent);
 }
 inline void apply(Elm::DropdownStyle& s, const theme_colors::Colors& t) {
+  s.cornerRadius = 6.0f;
   s.popup = sui::PaletteColor(t.panel);
   s.popup.w = 1.f;   // o popup e opaco
   s.popupBorder = sui::PaletteColor(t.hairline);
@@ -63,6 +64,13 @@ inline void apply(Elm::DropdownStyle& s, const theme_colors::Colors& t) {
   s.selectedRow = sui::PaletteColor(t.selection);
   s.highlight = sui::PaletteColor(t.btnHover);
   s.chevron = sui::PaletteColor(t.textDim);
+  s.focusRing = sui::PaletteColor(t.accent);
+  s.searchBackground = sui::PaletteColor(t.field);
+  s.searchBorder = sui::PaletteColor(t.hairline);
+  s.separator = sui::PaletteColor(t.hairline);
+  s.scrollTrack = sui::PaletteColor(theme_colors::WithAlpha(t.surface, 0.6f));
+  s.scrollThumb = sui::PaletteColor(theme_colors::WithAlpha(t.scroll, 0.55f));
+  s.scrollThumbHover = sui::PaletteColor(palette::mixRgb(t.scroll, t.text, 0.25f));
 }
 inline void apply(Elm::PanelStyle& s, const theme_colors::Colors& t) {
   s.background = sui::PaletteColor(palette::mixRgb(t.panel, t.surface, 0.55f));

@@ -13,6 +13,7 @@
 #include "editor_state.hpp"
 #include "export_panel.hpp"
 #include "mcp_bridge.hpp"
+#include "mcp_panel.hpp"
 #include "frame_pacing.hpp"
 #include "input_map_panel.hpp"
 #include "node_panel.hpp"
@@ -604,7 +605,8 @@ static int runEditorMain(int argc, char** argv) {
       ed.requestFrame();
       return true;
     };
-    if (hasFlag(argc, argv, "--console-server")) {
+    if (hasFlag(argc, argv, "--console-readonly")) ed.mcpReadOnly = true;
+    if (hasFlag(argc, argv, "--console-server") || (!headless && ed.autoStartConsoleServer)) {
       std::string serverErr;
       if (ch.startServer(serverErr)) tool::logInfo("Console server: " + ch.pipeName() + " (session-<pid>.json under LOCALAPPDATA/ToolEngine/console)");
       else tool::logError("Console server failed: " + serverErr);
@@ -621,6 +623,27 @@ static int runEditorMain(int argc, char** argv) {
     modalPanel = std::make_unique<editor::modal::ConfirmModal>(uiText, uiRenderer);
     gModal = modalPanel.get();
   }
+  bool mcpConfirmActive = false;
+  std::function<void()> mcpConfirmCancel;
+  if (uiReady) {
+    editor::consoleHostOf(ed).requestConfirm = [&](const std::string& title, const std::string& message,
+                                                   std::function<void()> onConfirm, std::function<void()> onCancel) {
+      if (!gModal || gModal->isOpen()) {
+        if (onCancel) onCancel();
+        return;
+      }
+      mcpConfirmActive = true;
+      mcpConfirmCancel = std::move(onCancel);
+      gModal->openConfirm(title, message, "Permitir", "Recusar",
+                          [&mcpConfirmActive, &mcpConfirmCancel, okCb = std::move(onConfirm)]() {
+                            mcpConfirmActive = false;
+                            mcpConfirmCancel = {};
+                            if (okCb) okCb();
+                          },
+                          true);
+      ed.requestFrame();
+    };
+  }
   std::unique_ptr<editor::help::HelpPanel> helpPanel;
   if (uiReady) helpPanel = std::make_unique<editor::help::HelpPanel>(uiText, uiRenderer);
   std::unique_ptr<editor::testmap::TestMapPanel> testMapPanel;
@@ -631,6 +654,8 @@ static int runEditorMain(int argc, char** argv) {
   if (uiReady) inputPanel = std::make_unique<editor::inputui::Panel>(uiText, uiRenderer);
   std::unique_ptr<editor::nodeui::Panel> nodePanel;       // Node em SpriteUI (isolamento: ed.isolatedRoot)
   if (uiReady) nodePanel = std::make_unique<editor::nodeui::Panel>(uiText, uiRenderer);
+  std::unique_ptr<editor::mcp_panel::McpPanel> mcpPanel;  // MCP Server em SpriteUI (mcp_panel.hpp)
+  if (uiReady) mcpPanel = std::make_unique<editor::mcp_panel::McpPanel>(uiText, uiRenderer);
   bool testMapGenerate = false;   // o botao "Generate map" so marca; o mapa e gerado depois do quadro
   bool exportRequested = false;   // o botao "Export game" so marca; a exportacao roda depois do quadro
   std::unique_ptr<editor::console_panel::ConsolePanel> consolePanel;
@@ -679,6 +704,12 @@ static int runEditorMain(int argc, char** argv) {
     if (ed.codeFontSize > 0.f) codingPanel->setFontSize(ed.codeFontSize);
     if (ed.listFontSize > 0.f) codingPanel->setListFontSize(ed.listFontSize);
     ed.codeFontSize = codingPanel->fontSize(); ed.listFontSize = codingPanel->listFontSize();
+    ed.onMcpFileChanged = [&codingPanel, &ed](const std::filesystem::path& absPath, std::string_view kind) -> std::string {
+      if (!codingPanel) return "not_open";
+      const auto st = codingPanel->onExternalFileChanged(absPath, kind);
+      ed.requestFrame();
+      return std::string(editor::coding::Panel::externalStatusName(st));
+    };
   }
   std::unique_ptr<editor::script_window::Panel> scriptPanel;
   if (uiReady) scriptPanel = std::make_unique<editor::script_window::Panel>(uiText, uiRenderer);
@@ -705,6 +736,15 @@ static int runEditorMain(int argc, char** argv) {
   tool::Entity sssLocalTarget{};
   if (uiReady) {
     shaderGraphPanel = std::make_unique<editor::ShaderGraphPanel>(uiText, uiRenderer, ed.shaderGraph);
+    shaderGraphPanel->onSaved = [&ed](const std::string& relPath) {
+      const std::filesystem::path p = ed.project.resolve(relPath);
+      if (!p.empty()) {
+        ed.shaderBakeCache.invalidate(p.string(), [&ed](tool::u64 id) {
+          if (ed.apiActive != 0) ed.gpu.forgetTexture(id);
+        });
+      }
+      ed.requestViews();
+    };
     fluidPanel = std::make_unique<editor::FluidPanel>(uiText, uiRenderer, ed.fluidSim);
     sssPanel = std::make_unique<editor::SssCurvePanel>(uiText, uiRenderer, ed.sssCurve);
     animGraphPanel = std::make_unique<editor::AnimatorGraphPanel>(uiText, uiRenderer);
@@ -744,7 +784,7 @@ static int runEditorMain(int argc, char** argv) {
     addDockWindow(*dockOwner, Kind::Settings, [] { return std::string(T("Settings")); }, [&ed]() -> bool& { return ed.showSettings; }, [&] { return settingsPanel ? &settingsPanel->chrome() : nullptr; });
     addDockWindow(*dockOwner, Kind::Coding, [] { return std::string(T("Coding")); }, [&ed]() -> bool& { return ed.showCoding; }, [&] { return codingPanel ? &codingPanel->chrome() : nullptr; });
     addDockWindow(*dockOwner, Kind::Narrative, [] { return std::string(T("Narrative Controller")); }, [&ed]() -> bool& { return ed.showNarrative; }, [&] { return narrativePanel ? &narrativePanel->chrome() : nullptr; });
-    addDockWindow(*dockOwner, Kind::ShaderGraph, [] { return std::string(T("Shader Graph")); }, [&ed]() -> bool& { return ed.showShaderGraph; }, [&] { return shaderGraphPanel ? &shaderGraphPanel->chrome() : nullptr; });
+    addDockWindow(*dockOwner, Kind::ShaderGraph, [] { return std::string(T("Shader Nodes")); }, [&ed]() -> bool& { return ed.showShaderGraph; }, [&] { return shaderGraphPanel ? &shaderGraphPanel->chrome() : nullptr; });
     addDockWindow(*dockOwner, Kind::Fluid, [] { return std::string(T("Fluid Mechanics")); }, [&ed]() -> bool& { return ed.showFluid; }, [&] { return fluidPanel ? &fluidPanel->chrome() : nullptr; });
     addDockWindow(*dockOwner, Kind::SssCurve, [] { return std::string(T("Subsurface Prismatic")); }, [&ed]() -> bool& { return ed.showSssCurve; }, [&] { return sssPanel ? &sssPanel->chrome() : nullptr; });
     addDockWindow(*dockOwner, Kind::AnimGraph, [] { return std::string(T("Animator Graph")); }, [&ed]() -> bool& { return ed.showAnimGraph; }, [&] { return animGraphPanel ? &animGraphPanel->chrome() : nullptr; });
@@ -753,6 +793,7 @@ static int runEditorMain(int argc, char** argv) {
     addDockWindow(*dockOwner, Kind::Help, [] { return std::string(T("Help")); }, []() -> bool& { return editor::helpState().open; }, [&] { return helpPanel ? &helpPanel->chrome() : nullptr; });
     addDockWindow(*dockOwner, Kind::TestMap, [] { return std::string(T("Test map of chunks")); }, []() -> bool& { return editor::testMapState().open; }, [&] { return testMapPanel ? &testMapPanel->chrome() : nullptr; });
     addDockWindow(*dockOwner, Kind::Node, [] { return std::string(T("Node")); }, [&ed]() -> bool& { return ed.showNode; }, [&] { return nodePanel ? &nodePanel->chrome() : nullptr; });
+    addDockWindow(*dockOwner, Kind::McpServer, [] { return std::string(T("MCP Server")); }, [&ed]() -> bool& { return ed.showMcpServer; }, [&] { return mcpPanel ? &mcpPanel->chrome() : nullptr; });
     dockOwner->load(kDockLayoutFile);   // organizacao salva na sessao anterior (se houver e for valida)
   }
   // Ritmo dos quadros (frame_pacing.hpp): ocioso e sem nada pedindo, o laco dorme em vez de refazer a interface a cada ~16 ms.
@@ -939,6 +980,7 @@ static int runEditorMain(int argc, char** argv) {
     routeFramed(exportPanel ? &exportPanel->chrome() : nullptr, editor::dock_host::Kind::Export, ed.showExport);
     routeFramed(testMapPanel ? &testMapPanel->chrome() : nullptr, editor::dock_host::Kind::TestMap, editor::testMapState().open);
     routeFramed(nodePanel ? &nodePanel->chrome() : nullptr, editor::dock_host::Kind::Node, ed.showNode);
+    routeFramed(mcpPanel ? &mcpPanel->chrome() : nullptr, editor::dock_host::Kind::McpServer, ed.showMcpServer);
     routeFramed(helpPanel ? &helpPanel->chrome() : nullptr, editor::dock_host::Kind::Help, editor::helpState().open);
     if (scriptPlayer) {
       static auto lastStart = std::chrono::steady_clock::now();
@@ -1130,7 +1172,36 @@ static int runEditorMain(int argc, char** argv) {
       if (nodeResult.kind == editor::nodeui::Result::Kind::Select) { ed.selected = hierarchyEntity(nodeResult.key); ed.selectedUiElem = ed_::UiElemSel{}; }
       if (nodeResult.kind == editor::nodeui::Result::Kind::Exit) ed.isolatedRoot = tool::Entity{};
       if (nodeResult.kind != editor::nodeui::Result::Kind::None) ed.requestFrame();
-      if (helpHandled || inputHandled || testMapAction != editor::testmap::Action::None || exportAction != editor::exportui::Action::None) ed.requestFrame();
+      editor::mcp_panel::Action mcpAction = editor::mcp_panel::Action::None;
+      if (mcpPanel) (void)framedGate(DockKind::McpServer, [&](const SDL_Event& ev) {
+        const auto a = mcpPanel->handleEvent(ev, ed.showMcpServer);
+        if (&ev == &e) mcpAction = a;
+        return a != editor::mcp_panel::Action::None;
+      });
+      if (mcpAction == editor::mcp_panel::Action::ToggleServer) {
+        editor::ConsoleHost& ch = editor::consoleHostOf(ed);
+        if (ch.serverRunning()) {
+          ch.stopServer();
+          mcpPanel->setServerError({});
+          tool::logInfo("Console server stopped");
+        } else {
+          std::string err;
+          if (ch.startServer(err)) {
+            mcpPanel->setServerError({});
+            tool::logInfo("Console server: " + ch.pipeName() + " (session-<pid>.json under LOCALAPPDATA/ToolEngine/console)");
+          } else {
+            mcpPanel->setServerError(err);
+            tool::logError("Console server failed: " + err);
+          }
+        }
+      } else if (mcpAction == editor::mcp_panel::Action::ToggleAutoStart) {
+        ed.autoStartConsoleServer = !ed.autoStartConsoleServer;
+        ed.settingsDirty = true;
+      } else if (mcpAction == editor::mcp_panel::Action::ToggleReadOnly) {
+        ed.mcpReadOnly = !ed.mcpReadOnly;
+        tool::logInfo(std::string("MCP read-only mode: ") + (ed.mcpReadOnly ? "ON" : "OFF"));
+      }
+      if (helpHandled || inputHandled || testMapAction != editor::testmap::Action::None || exportAction != editor::exportui::Action::None || mcpAction != editor::mcp_panel::Action::None) ed.requestFrame();
       [[maybe_unused]] const bool consoleHandled = !dockHandled && consolePanel && gateSimple(editor::dock_host::idOf(editor::dock_host::Kind::Console), [&](const SDL_Event& ev) { return consolePanel->handleEvent(ev, dockShown(editor::dock_host::Kind::Console, ed.showConsole)); });
       [[maybe_unused]] const bool hierHandled = !dockHandled && hierPanel && dockShown(editor::dock_host::Kind::Hierarchy, ed.showHierarchy) && gateSimple(editor::panel_router::kHierarchyHandle, [&](const SDL_Event& ev) { return hierPanel->handleEvent(ev); });
       // Teclas com Ctrl, Alt ou Gui (atalhos) nunca vao ao campo de texto da janela: o painel consome toda tecla com o
@@ -1167,7 +1238,7 @@ static int runEditorMain(int argc, char** argv) {
       if (inspHandled && !ed.selectedMaterialPath.empty() && !ed.scene.world().alive(ed.selected) &&
           (e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_KEY_DOWN)) {
         std::string err;
-        if (editor::material_asset::save(ed.project.resolve(ed.selectedMaterialPath).string(), ed.selectedMaterialAsset, err)) {
+        if (editor::material_asset::save(ed.project.root.string(), ed.selectedMaterialAsset, err)) {
           ed.materials.poll(ed.project.root.string());
         }
       }
@@ -1177,13 +1248,13 @@ static int runEditorMain(int argc, char** argv) {
       [[maybe_unused]] const bool scnHandled = !dockHandled && !hierHandled && !newPanelHandled && scenesPanel && gateSimple(editor::panel_router::kScenesHandle, [&](const SDL_Event& ev) { return scenesPanel->handleEvent(ev, dockShown(editor::dock_host::Kind::Scenes, ed.showScenes)); });
       [[maybe_unused]] const bool asstHandled = !dockHandled && !hierHandled && !newPanelHandled && assetsPanel && gateSimple(editor::panel_router::kAssetsHandle, [&](const SDL_Event& ev) { return assetsPanel->handleEvent(ev, dockShown(editor::dock_host::Kind::Assets, ed.showAssets)); });
       const bool uiConsumedClick = hierHandled || inspHandled || setHandled || scrHandled || codHandled || scnHandled || asstHandled || consoleHandled || profHandled;
-      if (e.type == SDL_EVENT_MOUSE_WHEEL && (dockHandled || newPanelHandled || narHandled || uiConsumedClick || helpHandled || inputHandled || eiHandled)) {
+      if (e.type == SDL_EVENT_MOUSE_WHEEL && (dockHandled || newPanelHandled || narHandled || uiConsumedClick || helpHandled || inputHandled || eiHandled || mcpAction != editor::mcp_panel::Action::None)) {
         editor::frameInput().wheel -= e.wheel.y;
       }
       // Regra unica: o clique e de quem o tomou (aba, grip, janela, lista, menu) do pressionar ao soltar; a vista de baixo nao o ve.
       const bool uiOwnsPointer = dockHandled || newPanelHandled || uiConsumedClick || narHandled || helpHandled || inputHandled || eiHandled ||
                                  testMapAction != editor::testmap::Action::None || exportAction != editor::exportui::Action::None ||
-                                 nodeResult.kind != editor::nodeui::Result::Kind::None || popupOnArrival;
+                                 nodeResult.kind != editor::nodeui::Result::Kind::None || mcpAction != editor::mcp_panel::Action::None || popupOnArrival;
       const bool viewMaySee = pointerEvt ? trackPointer(uiOwnsPointer) : (!dockHandled && !newPanelHandled && !uiConsumedClick);
       // Q-206: o dono do clique (press owner) decide: pressionar/soltar/rolar que e da UI nao acorda as vistas.
       // Settings, Script e janelas novas (shader graph, fluido, sss) continuam acordando: mexem em dados que a vista mostra.
@@ -1229,6 +1300,12 @@ static int runEditorMain(int argc, char** argv) {
     ed.scene.collectPool(ed.time);
     ed.uiTyping = SDL_TextInputActive(window);
     if (!ed.playing) ed.tickProgressiveTests();
+    if (mcpConfirmActive && (!gModal || !gModal->isOpen())) {
+      mcpConfirmActive = false;
+      auto cancelCb = std::move(mcpConfirmCancel);
+      mcpConfirmCancel = {};
+      if (cancelCb) cancelCb();
+    }
     { tool::CpuPassScope cs(ed.gpuDev.get(), "upd:console"); editor::consoleTick(ed); }   // fila do console: orbit, bench, export, canal externo e comandos do painel
     if (!consoleScript.empty() && editor::consoleScriptDone(ed)) quit = true;   // --console-script: acabou o roteiro
     { tool::CpuPassScope cs(ed.gpuDev.get(), "upd:play tick"); ed.tick(benchDt > 0.0 ? benchDt : frameClock.dt()); }
@@ -1664,15 +1741,23 @@ static int runEditorMain(int argc, char** argv) {
     }
     if (shaderGraphPanel && onPass(editor::dock_host::Kind::ShaderGraph)) {   // suspenso quando oculto/aba inativa
       tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:ShaderGraph");
+      if (!ed.shaderGraphEditRequest.empty()) {
+        shaderGraphPanel->setBaseDir(ed.project.root.string());
+        shaderGraphPanel->openFile(ed.shaderGraphEditRequest);
+        ed.shaderGraphEditRequest.clear();
+        ed.showShaderGraph = true;
+        if (gDock) gDock->show(editor::dock_host::idOf(editor::dock_host::Kind::ShaderGraph));
+      }
       const bool shown = dockShown(editor::dock_host::Kind::ShaderGraph, ed.showShaderGraph);
       if (shown) {
         int nw = 0, nh = 0;
         SDL_GetWindowSize(window, &nw, &nh);
         shaderGraphPanel->setBaseDir(ed.project.root.string());
-        if (!shaderGraphPanel->draw(renderer, static_cast<float>(nw), static_cast<float>(nh), true)) tool::logError(std::string("Shader Graph render failed: ") + SDL_GetError());
+        if (!shaderGraphPanel->draw(renderer, static_cast<float>(nw), static_cast<float>(nh), true)) tool::logError(std::string("Shader Nodes render failed: ") + SDL_GetError());
         if (shaderGraphPanel->chrome().consumeClose()) ed.showShaderGraph = false;
         if (shaderGraphPanel->chrome().consumeHelp()) editor::openHelp("shadergraph");
       } else if (shaderGraphPanel->chrome().visible()) {
+        shaderGraphPanel->releaseKeyboard();
         shaderGraphPanel->chrome().hide();
       }
     }
@@ -1871,6 +1956,25 @@ static int runEditorMain(int argc, char** argv) {
         if (exportRequested) exportPanel->setResult(editor::exportui::runExport(ed));
         if (exportPanel->chrome().consumeClose()) ed.showExport = false;
         if (exportPanel->chrome().consumeHelp()) editor::openHelp("export");
+      }
+    }
+    if (mcpPanel && onPass(editor::dock_host::Kind::McpServer)) {   // MCP Server na moldura padrao
+      tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:McpServer");
+      editor::ConsoleHost& ch = editor::consoleHostOf(ed);
+      editor::mcp_panel::State st;
+      st.serverRunning = ch.serverRunning();
+      st.pipeName = ch.serverRunning() ? ch.pipeName() : std::string();
+      st.autoStart = ed.autoStartConsoleServer;
+      st.readOnly = ed.mcpReadOnly;
+      st.projectPath = ed.project.root.string();
+      st.exePath = editor::mcp_panel::defaultExePath();
+      st.language = editor::I18n::get().code();
+      if (!mcpPanel->draw(renderer, window, dockShown(editor::dock_host::Kind::McpServer, ed.showMcpServer), st)) {
+        tool::logError(std::string("MCP Server SpriteUI render failed: ") + SDL_GetError());
+        mcpPanel.reset();
+      } else {
+        if (mcpPanel->chrome().consumeClose()) ed.showMcpServer = false;
+        if (mcpPanel->chrome().consumeHelp()) editor::openHelp("start");
       }
     }
     // Fim da passada 0 (docked): desenha as faixas de abas acopladas ANTES das janelas flutuantes (pass 1).

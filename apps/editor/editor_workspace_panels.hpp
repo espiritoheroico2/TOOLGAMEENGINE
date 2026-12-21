@@ -927,6 +927,7 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   editor::inspector_panel::Context c;
   syncUiElemSelection(ed);
   tool::World& w = ed.scene.world();
+  c.world = &w;
   c.hasObject = w.alive(ed.selected);
   if (c.hasObject) {
     ed.selectedMaterialPath.clear();
@@ -1377,14 +1378,21 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
     ed.requestFrame();
   };
   h.syncMeshSlots = [&ed] { ed.meshMatOwner = tool::Entity{}; ed.requestFrame(); };
-  h.syncSprite = [&ed] { ed_::syncSpriteMesh(ed.scene.world(), ed.selected); };
+  h.syncSprite = [&ed] { ed_::syncSpriteMesh(ed.scene.world(), ed.selected); ed.requestViews(); };
   h.saveMaterialAsset = [&ed] {
     if (ed.selectedMaterialPath.empty()) return;
     std::string err;
-    if (editor::material_asset::save(ed.project.resolve(ed.selectedMaterialPath).string(), ed.selectedMaterialAsset, err)) {
+    if (editor::material_asset::save(ed.project.root.string(), ed.selectedMaterialAsset, err)) {
+      ed.materials.invalidate();
       ed.materials.poll(ed.project.root.string());
-      ed.requestFrame();
+      ed.requestViews();
     }
+  };
+  h.openShaderGraph = [&ed](const std::string& rel) {
+    if (rel.empty()) return;
+    ed.shaderGraphEditRequest = rel;
+    ed.showShaderGraph = true;
+    ed.requestFrame();
   };
   h.removePhysics = [&ed] { ed.scene.world().remove<ed_::PhysicsComp>(ed.selected); };
   h.removeSolidBody = [&ed] { ed.scene.world().remove<ed_::SolidBodyComp>(ed.selected); };

@@ -513,7 +513,8 @@ public:
       Tri r;
       r.x[0] = sx(a); r.y[0] = sy(a); r.x[1] = sx(b); r.y[1] = sy(b); r.x[2] = sx(c); r.y[2] = sy(c);
       r.area = (r.x[1] - r.x[0]) * (r.y[2] - r.y[0]) - (r.y[1] - r.y[0]) * (r.x[2] - r.x[0]);
-      if (r.area * detSign >= 0.f) continue; // culling de faces traseiras (det < 0 inverte o enrolamento na tela)
+      if (std::abs(r.area) < 1e-6f) continue;
+      if (!mat.doubleSided && r.area * detSign >= 0.f) continue; // doubleSided desenha frente e costas (sprites espelhados)
       r.x0 = std::max(0, static_cast<int>(std::floor(std::min({r.x[0], r.x[1], r.x[2]})))); r.x1 = std::min(static_cast<int>(w_) - 1, static_cast<int>(std::ceil(std::max({r.x[0], r.x[1], r.x[2]}))));
       r.y0 = std::max(0, static_cast<int>(std::floor(std::min({r.y[0], r.y[1], r.y[2]})))); r.y1 = std::min(static_cast<int>(h_) - 1, static_cast<int>(std::ceil(std::max({r.y[0], r.y[1], r.y[2]}))));
       if (r.x0 > r.x1 || r.y0 > r.y1) continue; // fora da tela
@@ -521,7 +522,7 @@ public:
       const V* vs[3] = {&a, &b, &c};
       for (int k = 0; k < 3; ++k) { r.iw[k] = 1.f / vs[k]->w; r.zw[k] = vs[k]->z / vs[k]->w; r.wp[k] = vs[k]->wp; r.n[k] = vs[k]->n; r.uv[k][0] = vs[k]->u; r.uv[k][1] = vs[k]->v; }
       r.mat = matIdx;
-      (mat.opacity < 1.f ? pendingT_ : pending_).push_back(r);
+      (mat.transparent() ? pendingT_ : pending_).push_back(r);
     }
   }
 
@@ -547,7 +548,10 @@ public:
     for (u64 c : shadedPer) shaded_ += c;
     resolve();
     pending_.clear();
-    if (!pendingT_.empty()) { // transparentes: rasterizados depois do opaco, com profundidade do opaco, e misturados por cima
+    if (!pendingT_.empty()) { // transparentes: ordena por sortOrder (sprites), depois rasteriza sobre a profundidade do opaco
+      std::stable_sort(pendingT_.begin(), pendingT_.end(), [&](const Tri& a, const Tri& b) {
+        return mats_[a.mat].sortOrder < mats_[b.mat].sortOrder;
+      });
       auto workT = [&](int band) {
         const int y0 = H * band / nT, y1 = H * (band + 1) / nT - 1;
         u64 count = 0;
@@ -754,18 +758,33 @@ private:
         if (w0 < 0 || w1 < 0 || w2 < 0) continue;
         const f32 z = w0 * t.zw[0] + w1 * t.zw[1] + w2 * t.zw[2];
         const size_t di = static_cast<size_t>(y) * w_ + static_cast<size_t>(x);
-        if (transparent) { if (z < 0 || z >= depth_[di] || z >= tdepth_[di]) continue; tdepth_[di] = z; } // nao escreve no opaco
-        else { if (z < 0 || z >= depth_[di]) continue; depth_[di] = z; }
+        if (transparent) { if (z < 0 || z >= depth_[di] || z > tdepth_[di]) continue; } // z == tdepth_ permite sobrepor por sortOrder
+        else { if (z < 0 || z >= depth_[di]) continue; }
         // interpolacao com correcao de perspectiva
         const f32 p0 = w0 * t.iw[0], p1 = w1 * t.iw[1], p2 = w2 * t.iw[2], inv = 1.f / (p0 + p1 + p2);
         const Vec3 wp = (t.wp[0] * p0 + t.wp[1] * p1 + t.wp[2] * p2) * inv;
         const Vec3 n = normalize((t.n[0] * p0 + t.n[1] * p1 + t.n[2] * p2) * inv);
-        if (mat.albedoMap && mat.albedoMap->valid()) { // textura: multiplica a cor do material pelo texel (mais proximo)
-          const f32 uu = (t.uv[0][0] * p0 + t.uv[1][0] * p1 + t.uv[2][0] * p2) * inv, vv = (t.uv[0][1] * p0 + t.uv[1][1] * p1 + t.uv[2][1] * p2) * inv;
-          u8 tx[4]; mat.albedoMap->texel(uu, vv, tx);
-          Material mm = mat; mm.albedo = {mat.albedo.x * tx[0] / 255.f, mat.albedo.y * tx[1] / 255.f, mat.albedo.z * tx[2] / 255.f};
-          emitPixel(transparent, di, shade(wp, n, mm), wp, n, mat.opacity);
-        } else emitPixel(transparent, di, shade(wp, n, mat), wp, n, mat.opacity);
+        if (mat.albedoMap && mat.albedoMap->valid()) { // textura: aplica uvTiling/uvOffset (fallback 1 como pbr.hlsl) e alfa
+          const f32 uu = (t.uv[0][0] * p0 + t.uv[1][0] * p1 + t.uv[2][0] * p2) * inv;
+          const f32 vv = (t.uv[0][1] * p0 + t.uv[1][1] * p1 + t.uv[2][1] * p2) * inv;
+          const f32 tx = std::fabs(mat.uvTiling[0]) > 1e-6f ? mat.uvTiling[0] : 1.f;
+          const f32 ty = std::fabs(mat.uvTiling[1]) > 1e-6f ? mat.uvTiling[1] : 1.f;
+          u8 px[4]; mat.albedoMap->texel(uu * tx + mat.uvOffset[0], vv * ty + mat.uvOffset[1], px);
+          f32 alpha = mat.opacity;
+          if (mat.alphaBlend) alpha *= static_cast<f32>(px[3]) / 255.f;
+          if (mat.alphaCutoff > 0.f && alpha < mat.alphaCutoff) continue;
+          if (transparent && alpha < 0.004f) continue; // descarta antes de gravar profundidade para nao tampar o fundo
+          if (transparent) tdepth_[di] = z;
+          else depth_[di] = z;
+          Material mm = mat; mm.albedo = {mat.albedo.x * px[0] / 255.f, mat.albedo.y * px[1] / 255.f, mat.albedo.z * px[2] / 255.f};
+          emitPixel(transparent, di, shade(wp, n, mm), wp, n, alpha);
+        } else {
+          if (mat.alphaCutoff > 0.f && mat.opacity < mat.alphaCutoff) continue;
+          if (transparent && mat.opacity < 0.004f) continue;
+          if (transparent) tdepth_[di] = z;
+          else depth_[di] = z;
+          emitPixel(transparent, di, shade(wp, n, mat), wp, n, mat.opacity);
+        }
         ++count;
       }
   }
@@ -776,6 +795,15 @@ private:
   // por cascata que ja entrou em `direct`; o ray tracing troca essa visibilidade. alb/metal/rough/env: dados para os reflexos e a GI.
   struct Lit { Vec3 direct, amb; Vec3 emit; LightPrism::Vec3 sun{}; f32 sunVis = 1.f; LightPrism::Vec3 alb{}; f32 metal = 0.f, rough = 1.f; LightPrism::Vec3 env{}; };
   Lit shade(Vec3 p, Vec3 n, const Material& m) const {
+    if (m.shaderMode == 1) { // Unlit: cor direta + emissao, sem sol, luzes ou AO (igual pbr.hlsl)
+      Vec3 col = m.albedo + m.emissive;
+      if (m.fogAmount > 0.f) {
+        const f32 d = length(p - cam_.eye);
+        const f32 f = std::clamp((d - m.fogStart) / std::max(m.fogEnd - m.fogStart, 0.001f), 0.f, 1.f) * m.fogAmount;
+        col = col * (1.f - f) + m.fogColor * f;
+      }
+      return {col, {0.f, 0.f, 0.f}, m.emissive, {}, 1.f, LightPrism::Vec3{m.albedo.x, m.albedo.y, m.albedo.z}, 0.f, 1.f, {}};
+    }
     namespace R = LightPrism::Reference;
     const Vec3 V = normalize(cam_.eye - p);
     R::SurfaceData s;

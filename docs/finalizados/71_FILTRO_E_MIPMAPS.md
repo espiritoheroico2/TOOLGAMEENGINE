@@ -20,7 +20,7 @@ Fatos observados diretamente nos arquivos lidos:
 | SoftRenderer (CPU) | `engine/render/include/tool/render/soft_renderer.hpp:690-694`, `engine/render/include/tool/render/texture.hpp:30-37` | `Texture::texel(u, v)` (vizinho mais proximo com `u - floor(u)`) | **Manter em Nearest**: renderizador de referencia/fallback da CPU |
 | Prepasso (GBuf) | `assets/shaders/hlsl/prepass.hlsl:1-80` | Nao le `AlbedoMap` nem `NormalMap` | **Nao muda** (nao usa textura hoje) |
 | Sombras (CSM e Pontual) | `assets/shaders/hlsl/shadow.hlsl:1-26`, `assets/shaders/hlsl/shadow_point.hlsl:1-28` | Nao leem `AlbedoMap` (sem alpha cutoff em sombra hoje) | **Nao muda** nesta tarefa |
-| Shader Graph | `apps/editor/shader_graph.hpp:24-37` | Nos disponiveis: `Constant, Uv, Time, Multiply, Add, Mix, Sine, Clamp, Output, ParticleColor, ParticleTemp, Ssp` | **Nao muda**: nao possui no de textura / `AlbedoMap` |
+| Shader Nodes | `apps/editor/shader_graph.hpp:24-37` | Nos disponiveis: `Constant, Uv, Time, Multiply, Add, Mix, Sine, Clamp, Output, ParticleColor, ParticleTemp, Ssp` | **Nao muda**: nao possui no de textura / `AlbedoMap` |
 | Particulas (v2) | `assets/shaders/hlsl/particles.hlsl:40-52` | Forma procedural `Shape(uv)` + `GBuf.Load` para soft fade | **Manter** (sem textura de material) |
 | UI do jogo (SpriteUI) | `assets/shaders/hlsl/spriteui.hlsl:44` | `atlasTex.Load(...)` em pixels exatos | **Manter em Nearest** (fontes e atlas de UI) |
 | UI do editor | `assets/shaders/hlsl/editor_ui.hlsl:46-57`, `apps/editor/ui_gpu_backend.hpp:1-15` | `uiTex.Load(...)` (nearest ou bilinear manual controlado por `i.mode.y`) | **Manter como esta** |

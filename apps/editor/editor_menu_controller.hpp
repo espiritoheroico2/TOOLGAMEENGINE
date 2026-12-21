@@ -46,6 +46,7 @@ inline editor::mainmenu::MenuState menuStateOf(Editor& ed) {
   s.fluid = ed.showFluid;
   s.sssCurve = ed.showSssCurve;
   s.inputMap = ed.showInputMap;
+  s.mcpServer = ed.showMcpServer;
   s.node = ed.showNode;
   s.spriteUiDiagnostics = ed.showSpriteUiDiagnostics;
   s.help = editor::helpState().open;
@@ -79,6 +80,7 @@ inline bool toggleFromMenu(Editor& ed, editor::mainmenu::Command c) {
     case C::ToggleFluid: flag = &ed.showFluid; break;
     case C::ToggleSssCurve: flag = &ed.showSssCurve; break;
     case C::ToggleInputMap: flag = &ed.showInputMap; break;
+    case C::ToggleMcpServer: flag = &ed.showMcpServer; break;
     case C::ToggleNode: flag = &ed.showNode; ed.isolatedRoot = tool::Entity{}; break;   // Window > Node abre/fecha sem isolamento
     case C::ToggleSpriteUiDiagnostics: flag = &ed.showSpriteUiDiagnostics; break;
     case C::ToggleHelp: flag = &editor::helpState().open; break;

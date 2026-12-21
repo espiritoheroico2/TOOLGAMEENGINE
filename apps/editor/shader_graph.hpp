@@ -934,8 +934,8 @@ inline std::string generate(const Graph& g, bool hlsl) {
   body += "}\n";
 
   std::string s;
-  s += hlsl ? "// Gerado pelo Shader Graph (HLSL). Nao editar a mao: altere o grafo e gere de novo.\n"
-            : "// Gerado pelo Shader Graph (GLSL). Nao editar a mao: altere o grafo e gere de novo.\n";
+  s += hlsl ? "// Gerado pelo Shader Nodes (HLSL). Nao editar a mao: altere o grafo e gere de novo.\n"
+            : "// Gerado pelo Shader Nodes (GLSL). Nao editar a mao: altere o grafo e gere de novo.\n";
   if (needHash || needValue || needGrad || needVor) s += kHelperHash;
   if (needValue) s += kHelperValue;
   if (needGrad) s += kHelperGradient;
@@ -949,7 +949,7 @@ inline std::string generate(const Graph& g, bool hlsl) {
 }
 
 // ---- Arquivo ---------------------------------------------------------------------------------------------------
-// Grafo -> JSON (arquivo do projeto, ex.: Materials/nome.shadergraph.json). Cada no guarda o tipo, o rotulo, o valor,
+// Grafo -> JSON (arquivo do projeto, ex.: Materials/nome.shadernodes.json ou .shadergraph.json). Cada no guarda o tipo, o rotulo, o valor,
 // os limites do Clamp, as ligacoes (indice do no de origem, ou -1 + qual saida) e o valor inline de cada entrada.
 inline tool::Json toJson(const Graph& g) {
   tool::Json root = tool::Json::object();

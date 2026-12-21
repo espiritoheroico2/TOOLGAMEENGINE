@@ -43,6 +43,8 @@ struct Event {
   std::uint64_t conn = 0;
   std::int64_t id = 0;
   std::string cmd;          // Request: comando; Audit: comando (ou descricao) auditado
+  std::string tool;         // Request: ferramenta MCP estruturada (alternativa a cmd)
+  std::string argsJson;     // Request: objeto JSON bruto de "args"
   std::string code;         // Audit: code da recusa
   bool denied = false;      // Audit: conta no agregador de recusas repetidas
 };
@@ -119,6 +121,11 @@ class ConsoleServer {
     stopFlag_.store(true);
     SetEvent(stopEv_);
     if (thread_.joinable()) thread_.join();
+    {
+      std::lock_guard<std::mutex> lk(mu_);
+      inbox_.clear();
+      outbox_.clear();
+    }
     std::error_code ec;
     std::filesystem::remove(sessionFile_, ec);
     closeHandles();
@@ -134,11 +141,12 @@ class ConsoleServer {
 
   // Thread principal: resposta (sem '\n') para a conexao `conn`. Se ela ja foi embora, a thread de I/O descarta.
   void respond(std::uint64_t conn, std::string line) {
+    if (!running_.load()) return;   // servidor parado: evita enfileirar resposta velha ou sinalizar evento fechado
     {
       std::lock_guard<std::mutex> lk(mu_);
       outbox_.emplace_back(conn, std::move(line));
     }
-    SetEvent(respEv_);
+    if (respEv_) SetEvent(respEv_);
   }
 
  private:
@@ -250,6 +258,7 @@ class ConsoleServer {
     bool awaiting = false;
     bool readPending = false;
     bool alive = true;
+    bool authed = false;
     DWORD idleStart = GetTickCount();
     char rbuf[4096];
     HANDLE readEv = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -262,7 +271,10 @@ class ConsoleServer {
         std::size_t nl = buf.find('\n');
         std::string line;
         if (nl == std::string::npos) {
-          if (buf.size() <= console_proto::kMaxLineBytes) return;
+          // A ponte MCP envia o token na propria linha do pedido; antes de autenticar aceitamos ate kMaxFrameBytes
+          // e Session::onLine derruba a conexao caso o token seja invalido acima de kMaxCmdBytes.
+          const std::size_t limit = authed ? console_proto::kMaxFrameBytes : console_proto::kMaxFrameBytes;
+          if (buf.size() <= limit) return;
           line = std::move(buf);   // sem '\n' e ja acima do limite: linha longa
           buf.clear();
         } else {
@@ -284,11 +296,14 @@ class ConsoleServer {
           if (d.kind == console_proto::Decision::ReplyAndClose) { alive = false; return; }
           continue;
         }
+        authed = true;
         Event r;
         r.kind = Event::Request;
         r.conn = conn;
         r.id = d.id.value_or(0);
         r.cmd = d.cmd;
+        r.tool = d.tool;
+        r.argsJson = d.argsJson;
         push(std::move(r));
         awaiting = true;
       }

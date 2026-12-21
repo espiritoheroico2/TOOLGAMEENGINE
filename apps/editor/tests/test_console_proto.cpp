@@ -106,6 +106,38 @@ int main() {
     cp::Session s("t");
     Check(s.onLine("{\"id\":1,\"token\":\"t\",\"cmd\":\"\"}").auditCode == "parse", "cmd vazio -> parse");
   }
+  {  // pedido tool + args (inclusive multilinha > 4 KB e aspas/barras)
+    std::string bigNew;
+    for (int i = 0; i < 600; ++i) bigNew += "int x = 1; // linha \\\"teste\\\" \\\\ ok\\n";
+    const std::string line = "{\"id\":10,\"token\":\"segredo\",\"tool\":\"project_edit_file\",\"args\":{\"path\":\"Assets/Scripts/P.tool.cpp\",\"oldText\":\"a\",\"newText\":\"" + bigNew + "\"}}";
+    Check(line.size() > cp::kMaxLineBytes && line.size() < cp::kMaxFrameBytes, "payload tool > 4 KB e < 512 KB");
+    const cp::Request r = cp::parseRequest(line);
+    Check(r.error.empty() && r.id && *r.id == 10 && r.tool == "project_edit_file" && Contains(r.argsJson, "\"path\":\"Assets/Scripts/P.tool.cpp\""),
+          "parseRequest le tool e args bruto");
+    cp::Session s("segredo");
+    const cp::Decision d = s.onLine(line);
+    Check(d.kind == cp::Decision::Enqueue && d.tool == "project_edit_file" && Contains(d.argsJson, "Assets/Scripts/P.tool.cpp"),
+          "Session autenticado enfileira tool > 4 KB");
+    cp::Session sBad("segredo");
+    const std::string badLine = "{\"id\":11,\"token\":\"errado\",\"tool\":\"project_edit_file\",\"args\":{\"path\":\"a\",\"oldText\":\"b\",\"newText\":\"" + bigNew + "\"}}";
+    const cp::Decision dBad = sBad.onLine(badLine);
+    Check(dBad.kind == cp::Decision::ReplyAndClose && dBad.auditCode == "denied",
+          "Session nao autenticado com frame > 4 KB recusa e fecha");
+  }
+  {  // tool sem args, tool + cmd juntos, args nao-objeto, cmd > 4096 autenticado, frame > 512 KB
+    const cp::Request noArgs = cp::parseRequest("{\"id\":12,\"token\":\"t\",\"tool\":\"project_list_files\"}");
+    Check(noArgs.error.empty() && noArgs.tool == "project_list_files" && noArgs.argsJson == "{}", "tool sem args assume {}");
+    Check(!cp::parseRequest("{\"id\":13,\"token\":\"t\",\"cmd\":\"help\",\"tool\":\"project_list_files\"}").error.empty(),
+          "cmd e tool juntos recusado");
+    Check(!cp::parseRequest("{\"id\":14,\"token\":\"t\",\"tool\":\"project_list_files\",\"args\":[1,2]}").error.empty(),
+          "args array recusado");
+    cp::Session s("segredo");
+    const std::string bigCmd = "{\"id\":15,\"token\":\"segredo\",\"cmd\":\"" + std::string(4200, 'a') + "\"}";
+    Check(s.onLine(bigCmd).kind == cp::Decision::ReplyAndClose, "cmd autenticado > 4096 bytes continua recusado");
+    cp::Session s2("segredo");
+    const std::string overFrame(cp::kMaxFrameBytes + 16, 'a');
+    Check(s2.onLine(overFrame).kind == cp::Decision::ReplyAndClose, "frame > 512 KB recusado e fecha");
+  }
 
   {  // auditoria: escape e formato de uma linha
     const std::string line = cp::formatAuditLine("2026-12-06 10:00:00", "canal#3", "echo \"a\"\nrm\t-rf \x01", "ok");

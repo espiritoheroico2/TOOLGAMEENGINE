@@ -214,10 +214,7 @@ class SettingsPanel {
                 return false;
             case SDL_EVENT_KEY_DOWN:
                 if (colorPopup_.editingHex()) return colorPopup_.keyDown(e.key.key, static_cast<SDL_Keymod>(e.key.mod), window_);
-                if (Elm::Dropdown* dd = openDropdown()) {   // combo aberto: Backspace apaga a busca, Escape fecha
-                    if (e.key.key == SDLK_BACKSPACE) { dd->BackspaceSearch(); return true; }
-                    if (e.key.key == SDLK_ESCAPE) { (void)dd->CloseOutside(); return true; }
-                }
+                if (dropdownKey(e.key.key)) return true;
                 return textKey(e.key.key);
             case SDL_EVENT_MOUSE_BUTTON_UP:
                 if (sbar_.pointerUp()) {   // soltou o polegar da barra de rolagem
@@ -268,7 +265,7 @@ class SettingsPanel {
     bool draw(SDL_Renderer* renderer, sui::Box rect, bool visible, const Values& v, sc::Requests& out) {
         rect_ = rect;
         visible_ = visible;
-        if (!visible) { tips_.clear(); return true; }
+        if (!visible) { tips_.clear(); closeAllDropdowns(); return true; }
         out.insert(out.end(), pending_.begin(), pending_.end());
         pending_.clear();
         strip_.clear();
@@ -907,14 +904,27 @@ class SettingsPanel {
         });
     }
 
-    // Textos da lista aberta do combo (so quando aberto). Mostra so as opcoes visiveis (filtro da busca).
+    // Textos da lista aberta do combo (so quando aberto). Mostra campo de busca (quando > 12 itens) e opcoes visiveis.
     void popupTexts(const Elm::Dropdown& dd) {
         if (!dd.control.open) return;
+        if (dd.HasSearchBar()) {
+            const SU::Rect sr = Elm::DropdownSearchRect(dd, dropdownStyle_);
+            if (sr.size.y > 0.f && sr.size.x > 12.f) {
+                const bool empty = dd.searchQuery.empty();
+                const std::string& label = empty ? std::string(T("Search...")) : dd.searchQuery;
+                overlay_.addText(sr.position.x + 6.f, sr.position.y + 3.f, label, Metrics::kFont,
+                                 empty ? theme_.textDim : theme_.text, sr.size.x - 12.f);
+            }
+        }
+        const SU::Rect list = Elm::DropdownListRect(dd);
+        const float scrollReserve = dd.HasScrollbar() ? (dropdownStyle_.scrollbarWidth + dropdownStyle_.scrollbarInset * 2.f) : 0.f;
         const std::size_t n = dd.VisibleCount();
         for (std::size_t i = 0; i < n; ++i) {
             const SU::Rect r = Elm::DropdownRowRect(dd, i);
+            // Pula linhas cortadas na borda para o texto nao vazar sobre a busca ou fora do fundo.
+            if (r.position.y < list.position.y || r.position.y + r.size.y > list.position.y + list.size.y) continue;
             overlay_.addText(r.position.x + 8.f, r.position.y + 6.f, dd.control.options[dd.VisibleToOriginal(i)],
-                             Metrics::kFont, theme_.text, r.size.x - 16.f);
+                             Metrics::kFont, theme_.text, std::max(0.f, r.size.x - 16.f - scrollReserve));
         }
     }
 
@@ -1392,7 +1402,10 @@ class SettingsPanel {
         focusSection_ = i;
         focusIndex_ = k;
         s.edit.MoveEnd();
-        if (window_) SDL_StartTextInput(window_);
+        if (window_) {
+            SDL_StartTextInput(window_);
+            textInputOn_ = true;
+        }
     }
 
     // Solta o foco sem confirmar. O texto volta ao valor da janela na proxima sincronia.
@@ -1400,7 +1413,10 @@ class SettingsPanel {
         if (focusSection_ == npos) return;
         focusSection_ = npos;
         focusIndex_ = npos;
-        if (window_) SDL_StopTextInput(window_);
+        if (window_ && textInputOn_ && !colorPopup_.editingHex() && !openDropdown()) {
+            SDL_StopTextInput(window_);
+            textInputOn_ = false;
+        }
     }
 
     // Confirma o texto em edicao: manda o pedido so se o valor mudou, e solta o foco.
@@ -1464,6 +1480,43 @@ class SettingsPanel {
         return false;
     }
 
+    // Teclas para o combo aberto: setas navegam, Enter escolhe, Backspace edita busca, Esc fecha.
+    bool dropdownKey(SDL_Keycode key) {
+        Elm::Dropdown* active = nullptr;
+        // Captura antes de KeyPressed fechar o combo com Enter.
+        FormSlot* const activeForm = openFormDropdown();
+        auto emitChoice = [&](const Elm::Dropdown& dd) {
+            for (const DropdownSlot& slot : dropdownSlots()) {
+                if (slot.dd == &dd) {
+                    pending_.push_back({slot.field, static_cast<int>(dd.control.selectedIndex), 0.f, false});
+                    return;
+                }
+            }
+            if (activeForm && &activeForm->dropdown == &dd) {
+                pending_.push_back(formChange(activeForm->id, 0.f, false, static_cast<int>(dd.control.selectedIndex), ""));
+            }
+        };
+        active = openDropdown();
+        if (!active) return false;
+        active->states.focused = true;
+        if (key == SDLK_BACKSPACE) { active->BackspaceSearch(); return true; }
+        Elm::DropdownKey dk{};
+        bool mapped = true;
+        switch (key) {
+            case SDLK_UP: dk = Elm::DropdownKey::Up; break;
+            case SDLK_DOWN: dk = Elm::DropdownKey::Down; break;
+            case SDLK_RETURN:
+            case SDLK_KP_ENTER: dk = Elm::DropdownKey::Enter; break;
+            case SDLK_ESCAPE: dk = Elm::DropdownKey::Escape; break;
+            default: mapped = false; break;
+        }
+        if (!mapped) return false;
+        const Elm::DropdownEvents ev = active->KeyPressed(dk, windowRect());
+        if (ev.valueChanged) emitChoice(*active);
+        if (ev.closed) syncTextInput(false);
+        return true;
+    }
+
     // Combo aberto agora (fixo da aba Graficos ou de linha generica), ou nullptr. Usado para rotear a busca digitada.
     [[nodiscard]] Elm::Dropdown* openDropdown() {
         for (Elm::Dropdown* dd : allDropdownsMutable()) {
@@ -1487,7 +1540,12 @@ class SettingsPanel {
     // Combo de linha: mesma regra dos combos da aba Graficos. Devolve true se o evento foi dele.
     bool formDropdownPointer(FormSlot& s, Elm::PointerPhase phase, const SU::Vec2& p) {
         const Elm::DropdownEvents ev = dropdownEvents(s.dropdown, phase, p);
-        if (ev.opened) closeOthers(&s.dropdown);
+        if (ev.opened) {
+            closeOthers(&s.dropdown);
+            syncTextInput(true);   // ativa SDL_EVENT_TEXT_INPUT para a busca digitada no combo
+        } else if (ev.closed) {
+            syncTextInput(false);
+        }
         if (ev.valueChanged) {
             pending_.push_back(formChange(s.id, 0.f, false, static_cast<int>(s.dropdown.control.selectedIndex), ""));
         }
@@ -1744,10 +1802,16 @@ class SettingsPanel {
         return true;
     }
 
-    // Roda sobre a faixa rola as abas; sobre o conteudo rola o conteudo (todas as secoes ficam na mesma lista
-    // rolavel). Fora da janela, a roda nao e consumida (false).
+    // Roda sobre combo aberto rola a lista; sobre a faixa rola as abas; sobre o conteudo rola o conteudo.
     bool wheel(float x, float y, float dy) {
         if (!inside(x, y)) return false;
+        if (Elm::Dropdown* dd = openDropdown()) {
+            const SU::Vec2 p{x - rect_.x, y - rect_.y};
+            if (contains(dd->Popup(), p)) {
+                dd->ScrollPopup(-dy * dd->rowHeight * 2.f);
+                return true;
+            }
+        }
         const float delta = -dy * Metrics::kWheelStep;
         if (y - rect_.y < Metrics::kStripH) {
             tabs_.scrollX += delta;
@@ -1806,12 +1870,25 @@ class SettingsPanel {
         }
     }
 
-    // Botao: OnPointer abre ou fecha. Lista aberta: o soltar numa linha escolhe a opcao (ChooseAt). Clique fora do
-    // botao e da lista fecha a lista sem escolher.
+    // Botao: OnPointer abre ou fecha. Lista aberta: barra de rolagem arrasta/pagina, soltar escolhe (ChooseAt),
+    // mover destaca a linha sob o mouse. Clique fora do botao e da lista fecha a lista sem escolher.
     [[nodiscard]] Elm::DropdownEvents dropdownEvents(Elm::Dropdown& dd, Elm::PointerPhase phase, const SU::Vec2& p) {
+        if (dd.control.open) {
+            if (dd.ScrollbarDragging()) {
+                if (phase == Elm::PointerPhase::Move) (void)dd.PopupPointerMove(p, dropdownStyle_);
+                else if (phase == Elm::PointerPhase::Up) (void)dd.PopupPointerUp();
+                return {};
+            }
+        }
         const bool onList = dd.control.open && contains(dd.Popup(), p);
         Elm::DropdownEvents ev;
         if (onList) {
+            if (phase == Elm::PointerPhase::Down && dd.PopupPointerDown(p, dropdownStyle_)) return ev;
+            if (phase == Elm::PointerPhase::Move) {
+                (void)dd.PopupPointerMove(p, dropdownStyle_);
+                if (!dd.ScrollbarDragging()) (void)dd.HoverAt(p);
+                return ev;
+            }
             if (phase == Elm::PointerPhase::Up) ev = dd.ChooseAt(p, windowRect());
         } else if (dd.control.open && phase == Elm::PointerPhase::Down && !contains(dd.border, p)) {
             ev = dd.CloseOutside();
@@ -1824,7 +1901,12 @@ class SettingsPanel {
     // Aplica o evento do combo e, se o valor mudou, enfileira o pedido.
     void applyDropdown(Elm::Dropdown& dd, Elm::PointerPhase phase, const SU::Vec2& p, sc::Field field) {
         const Elm::DropdownEvents ev = dropdownEvents(dd, phase, p);
-        if (ev.opened) closeOthers(&dd);
+        if (ev.opened) {
+            closeOthers(&dd);
+            syncTextInput(true);   // ativa SDL_EVENT_TEXT_INPUT para a busca digitada no combo
+        } else if (ev.closed) {
+            syncTextInput(false);
+        }
         if (ev.valueChanged) pending_.push_back({field, static_cast<int>(dd.control.selectedIndex), 0.f, false});
     }
 
@@ -1861,17 +1943,29 @@ class SettingsPanel {
         return true;
     }
 
+    // Liga ou desliga o texto do SDL so quando este painel e o dono, para nao apagar a digitacao de outro painel.
+    void syncTextInput(bool start) {
+        if (!window_) return;
+        if (start) {
+            SDL_StartTextInput(window_);
+            textInputOn_ = true;
+        } else if (textInputOn_ && !focusedSlot() && !colorPopup_.editingHex() && !openDropdown()) {
+            SDL_StopTextInput(window_);
+            textInputOn_ = false;
+        }
+    }
+
     // Fecha todos os combos exceto `keep` (so um aberto por vez).
     void closeOthers(const Elm::Dropdown* keep) {
         for (const DropdownSlot& slot : dropdownSlots()) {
-            if (slot.dd != keep) { slot.dd->control.Close(); slot.dd->searchQuery.clear(); }   // fechar limpa a busca
+            if (slot.dd != keep) (void)slot.dd->CloseOutside();   // limpa popup, busca e arraste de scroll
         }
         forEachFormSlot([&](FormSlot& s) {
             if (s.kind == settings_form::RowKind::Dropdown && &s.dropdown != keep) {
-                s.dropdown.control.Close();
-                s.dropdown.searchQuery.clear();
+                (void)s.dropdown.CloseOutside();
             }
         });
+        if (!keep) syncTextInput(false);
     }
 
     // Lista dos 5 combos fixos com o campo que cada um altera.
@@ -1931,6 +2025,7 @@ class SettingsPanel {
     std::size_t focusSection_ = npos;   // campo de texto com foco (secao e linha); npos = nenhum
     std::size_t focusIndex_ = npos;
     SDL_Window* window_ = nullptr;      // janela do ultimo clique: liga e desliga o texto do SDL
+    bool textInputOn_ = false;          // true quando este painel ligou SDL_StartTextInput
 
     W::UIScrollViewComponent scroll_;
     ui_scrollbar::Scrollbar sbar_;

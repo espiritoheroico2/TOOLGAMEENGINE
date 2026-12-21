@@ -38,10 +38,12 @@
 #include "window_frame.hpp"
 #include "window_help_icon.hpp"
 
+#include "SpriteUi/Elements/Dropdown.hpp"
 #include "SpriteUi/Rendering/Sprite.hpp"
 #include "SpriteUi/Widgets/DragDrop.hpp"
 #include "SpriteUi/Widgets/WindowFrame.hpp"
 #include "SpriteUi/Widgets/WindowFramePaint.hpp"
+#include "elm_theme.hpp"
 
 #include <optional>
 #include <SDL3/SDL.h>
@@ -212,7 +214,7 @@ class HierarchyPanel {
         // Moldura primeiro: X fecha, so o grip arrasta. Soltar o botao encerra o arraste.
         if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) {
             const wf::Event ev = frame_.buttonAt({e.button.x, e.button.y});
-            if (ev == wf::Event::Close) closeRequested_ = true;
+            if (ev == wf::Event::Close) { closeMenus(); closeRequested_ = true; }
             if (ev == wf::Event::Help) helpRequested_ = true;
             if (ev != wf::Event::None) return true;
         }
@@ -227,8 +229,7 @@ class HierarchyPanel {
                 return onUp(e.button.x, e.button.y);
             case SDL_EVENT_MOUSE_WHEEL:
                 if (menuOpen_ && menuBox().contains(e.wheel.mouse_x - rect_.x, e.wheel.mouse_y - rect_.y)) {
-                    // Roda do mouse sobre o menu Create: rola a lista de tipos, sem mexer na lista da janela.
-                    menuFirst_ = std::clamp(menuFirst_ - static_cast<int>(e.wheel.y), 0, maxMenuFirst());
+                    createDropdown_.ScrollPopup(-e.wheel.y * Metrics::kRowH * 2.f);
                     return true;
                 }
                 if (!contains(e.wheel.mouse_x, e.wheel.mouse_y)) return false;
@@ -237,6 +238,13 @@ class HierarchyPanel {
             case SDL_EVENT_KEY_DOWN:
                 return onKey(e.key.key, static_cast<SDL_Keymod>(e.key.mod));
             case SDL_EVENT_TEXT_INPUT:
+                if (menuOpen_) {
+                    if (e.text.text) {
+                        createDropdown_.TypeSearch(e.text.text);
+                        createDropdown_.Layout(menuWindowRect());
+                    }
+                    return true;
+                }
                 if (!renaming_) return false;
                 rename_.insert(e.text.text);
                 return true;
@@ -271,10 +279,12 @@ class HierarchyPanel {
         visible_ = visible;
         window_ = window;
         menuItems_.clear();   // o menu deste quadro e refeito abaixo (drawMenus o desenha depois de todas as janelas)
-        if (!visible) return true;
+        if (!visible) { closeMenus(); return true; }
         int winW = 0, winH = 0;
         SDL_GetWindowSize(window, &winW, &winH);
         if (winW <= 0 || winH <= 0) return true;
+        winW_ = winW;
+        winH_ = winH;
         // Primeira posicao: a esquerda, na parte de baixo, com a altura da lista (cabe ~10 linhas).
         frame_.placeIn(static_cast<float>(winW), static_cast<float>(winH), dock_, kFrameW, kFrameH, 16.f);
         const SU::Rect content = frame_.content();
@@ -309,6 +319,17 @@ class HierarchyPanel {
         appendIcons(items, paint);
         // Menu (overlay): sai deste pacote e vai para menuItems_, desenhado por drawMenus por ultimo no quadro.
         // Sem isso, janelas desenhadas depois (ex.: Scene) cobriam o menu Create e os submenus.
+        if (menuOpen_) {
+            auto ddItems = ToolEngine::SpriteUi::Elements::BuildDropdownPopupItems(createDropdown_, dropdownStyle_, 0u, Metrics::kMenuZ, paint);
+            for (SR::UIRenderItem& it : ddItems) {
+                it.handle = owner;
+                it.clipIndex = 0u;
+                it.layout.resolvedPosition.x += rect_.x;
+                it.layout.resolvedPosition.y += rect_.y;
+            }
+            paint += ddItems.size() + 1;
+            menuItems_.insert(menuItems_.end(), ddItems.begin(), ddItems.end());
+        }
         overlay_.appendItems(menuItems_, rect_.x, rect_.y, 0.f, -1e6f, 1e6f, owner, 0u, paint);
         subOverlay_.appendItems(menuItems_, rect_.x, rect_.y, 0.f, -1e6f, 1e6f, owner, 0u, paint);
 
@@ -402,17 +423,6 @@ class HierarchyPanel {
         return Button::None;
     }
 
-    // Indice do item do menu Create sob o ponto, ou -1.
-    [[nodiscard]] int menuItemAt(float x, float y) const {
-        if (!menuOpen_) return -1;
-        const sui::Box menu = menuBox();
-        const float lx = x - rect_.x;
-        const float ly = y - rect_.y;
-        if (!menu.contains(lx, ly)) return -1;
-        const int index = menuFirst_ + static_cast<int>((ly - menu.y) / Metrics::kRowH);
-        return index < kMenuRows ? index : -1;
-    }
-
     // Indice do item do menu de contexto sob o ponto, ou -1.
     [[nodiscard]] int contextItemAt(float x, float y) const {
         if (!contextOpen_) return -1;
@@ -443,7 +453,14 @@ class HierarchyPanel {
         float rowY = 0.f;
         if (subOpen_ == 2) {
             parent = menuBox();
-            rowY = parent.y + Metrics::kRowH * static_cast<float>(kCreateCount);
+            rowY = parent.y;
+            const auto vis = createDropdown_.VisibleIndices();
+            for (std::size_t i = 0; i < vis.size(); ++i) {
+                if (vis[i] == static_cast<std::size_t>(kCreateCount)) {
+                    rowY = ToolEngine::SpriteUi::Elements::DropdownRowRect(createDropdown_, i).position.y;
+                    break;
+                }
+            }
         } else {
             parent = contextMenuBox();
             int at = 0;
@@ -455,25 +472,43 @@ class HierarchyPanel {
         return {x, std::clamp(rowY, 0.f, std::max(0.f, rect_.h - h)), w, h};
     }
 
-    // Maior valor de menuFirst_: quantas linhas ficam fora da janela visivel do menu Create.
-    [[nodiscard]] int maxMenuFirst() const { return std::max(0, kMenuRows - Metrics::kMenuVisibleRows); }
+    // Area da janela SDL em coordenadas locais do painel, para o popup do Dropdown poder sair da moldura.
+    [[nodiscard]] SU::Rect menuWindowRect() const {
+        return {{-rect_.x, -rect_.y}, {static_cast<float>(winW_), static_cast<float>(winH_)}};
+    }
+
+    // Sincroniza as opcoes do menu "+ Create" no Dropdown comum (altura maxima 12, busca automatica e rolagem).
+    void syncCreateDropdown() {
+        createDropdown_.control.options.clear();
+        createDropdown_.control.options.reserve(static_cast<std::size_t>(kMenuRows));
+        for (int i = 0; i < kCreateCount; ++i) {
+            createDropdown_.control.options.emplace_back(T(editor::kCreateRegistry[i].label));
+        }
+        createDropdown_.control.options.emplace_back(std::string(T("Canvas element")) + "  >");
+        createDropdown_.rowHeight = Metrics::kRowH;
+        createDropdown_.maxVisibleRows = 12;
+        createDropdown_.searchThreshold = 12;
+        createDropdown_.minPopupWidth = std::min(Metrics::kMenuW, std::max(160.f, rect_.w - Metrics::kPad));
+        const float btnH = Metrics::kToolbarBtnH;
+        const float btnY = (Metrics::kToolbarH - btnH) * 0.5f;
+        const float btnW = !buttons_.empty() ? buttons_[0].first.w : 80.f;
+        createDropdown_.border = {{createX_, btnY}, {btnW, btnH}};
+    }
 
     // Fecha os menus (Create, contexto e submenu).
     void closeMenus() {
+        if (menuOpen_ && window_ && !renaming_) SDL_StopTextInput(window_);
+        (void)createDropdown_.CloseOutside();
         menuOpen_ = false;
-        menuFirst_ = 0;
         contextOpen_ = false;
         subOpen_ = 0;
         hoverSub_ = -1;
     }
 
-    // Caixa do menu Create (pode sair abaixo do painel: drawMenus usa recorte da janela inteira).
+    // Caixa do menu Create (gerenciada pelo Dropdown comum).
     [[nodiscard]] sui::Box menuBox() const {
-        const float rows = static_cast<float>(std::min(kMenuRows, Metrics::kMenuVisibleRows));
-        const float h = Metrics::kRowH * rows + 8.f;
-        const float w = std::min(Metrics::kMenuW, std::max(160.f, rect_.w - Metrics::kPad));
-        return {std::clamp(createX_, 0.f, std::max(0.f, rect_.w - w)),
-                Metrics::kToolbarH, w, h};
+        const SU::Rect p = createDropdown_.Popup();
+        return {p.position.x, p.position.y, p.size.x, p.size.y};
     }
 
     // Caixa do menu de contexto (clique direito), presa dentro da janela.
@@ -527,7 +562,6 @@ class HierarchyPanel {
             if (sub >= 0) {
                 pending_.push_back(Action{Act::AddElem, subOpen_ == 1 ? contextTarget_ : hm::NoId, hm::NoId, sub, {}});
                 closeMenus();
-                hoverCreateItem_ = -1;
                 return true;
             }
         }
@@ -546,15 +580,20 @@ class HierarchyPanel {
             return true;
         }
         if (menuOpen_) {
-            const int item = menuItemAt(x, y);
-            if (item == kCreateCount) {   // "Canvas element >": abre o submenu e mantem o menu
+            const SU::Vec2 lp{x - rect_.x, y - rect_.y};
+            if (createDropdown_.PopupPointerDown(lp, dropdownStyle_)) return true;
+            const std::size_t over = createDropdown_.HoverAt(lp);
+            if (over == static_cast<std::size_t>(kCreateCount)) {   // "Canvas element >": abre o submenu e mantem o menu
                 subOpen_ = 2;
                 return true;
             }
+            const auto ev = createDropdown_.ChooseAt(lp, menuWindowRect());
+            // Clique na busca ou area vazia da lista mantem o menu aberto.
+            if (!ev.closed && menuBox().contains(lp.x, lp.y)) return true;
+            const std::size_t sel = createDropdown_.control.selectedIndex;
             closeMenus();
-            hoverCreateItem_ = -1;
-            if (item >= 0) {
-                pending_.push_back(Action{Act::Create, hm::NoId, hm::NoId, item, {}});
+            if (ev.closed && sel < static_cast<std::size_t>(kCreateCount)) {
+                pending_.push_back(Action{Act::Create, hm::NoId, hm::NoId, static_cast<int>(sel), {}});
                 return true;
             }
             if (!contains(x, y)) { focused_ = false; return false; }
@@ -583,7 +622,14 @@ class HierarchyPanel {
             return true;
         }
         switch (buttonAt(x, y)) {
-            case Button::Create: menuOpen_ = true; menuFirst_ = 0; hoverCreateItem_ = -1; return true;
+            case Button::Create:
+                syncCreateDropdown();
+                createDropdown_.control.selectedIndex = ToolEngine::SpriteUi::Widgets::NoControlIndex;
+                createDropdown_.states.focused = true;
+                (void)createDropdown_.KeyPressed(ToolEngine::SpriteUi::Elements::DropdownKey::Down, menuWindowRect());
+                menuOpen_ = createDropdown_.control.open;
+                if (menuOpen_ && window_) SDL_StartTextInput(window_);
+                return true;
             case Button::Duplicate:
                 if (model_.Selected() != hm::NoId) pending_.push_back(Action{Act::Duplicate, model_.Selected()});
                 return true;
@@ -685,9 +731,12 @@ class HierarchyPanel {
             return true;
         }
         if (menuOpen_) {
-            const int over = menuItemAt(x, y);
-            if (over >= 0) subOpen_ = over == kCreateCount ? 2 : (subOpen_ == 2 ? 0 : subOpen_);   // passar no "Canvas element" abre o submenu
-            if (over >= 0 || subItemAt(x, y) < 0) hoverCreateItem_ = over;
+            const SU::Vec2 lp{x - rect_.x, y - rect_.y};
+            if (createDropdown_.PopupPointerMove(lp, dropdownStyle_)) return true;
+            const std::size_t over = createDropdown_.HoverAt(lp);
+            if (over != ToolEngine::SpriteUi::Widgets::NoControlIndex) {
+                subOpen_ = over == static_cast<std::size_t>(kCreateCount) ? 2 : (subOpen_ == 2 ? 0 : subOpen_);
+            }
         }
         if (subOpen_ != 0) hoverSub_ = subItemAt(x, y);
         const bool dragging = drag_.Phase() != Dd::DragPhase::Idle;
@@ -705,6 +754,7 @@ class HierarchyPanel {
 
     // Soltar o botao: encerra arrasto (barra, selecao de texto ou linha) e aplica o resultado.
     bool onUp(float x, float y) {
+        if (menuOpen_ && createDropdown_.PopupPointerUp()) return true;
         if (scaleDrag_) { scaleDrag_ = false; return true; }
         if (bar_.pointerUp()) return true;
         if (renameDragging_) {
@@ -749,6 +799,33 @@ class HierarchyPanel {
     bool onKey(SDL_Keycode key, SDL_Keymod mod) {
         if (renaming_) {
             renameKey(key, mod);
+            return true;
+        }
+        if (menuOpen_) {
+            using DK = ToolEngine::SpriteUi::Elements::DropdownKey;
+            createDropdown_.states.focused = true;
+            if (key == SDLK_BACKSPACE) {
+                createDropdown_.BackspaceSearch();
+                createDropdown_.Layout(menuWindowRect());
+                return true;
+            }
+            if (key == SDLK_UP) { (void)createDropdown_.KeyPressed(DK::Up, menuWindowRect()); return true; }
+            if (key == SDLK_DOWN) { (void)createDropdown_.KeyPressed(DK::Down, menuWindowRect()); return true; }
+            if (key == SDLK_RETURN || key == SDLK_KP_ENTER) {
+                const auto ev = createDropdown_.KeyPressed(DK::Enter, menuWindowRect());
+                const std::size_t sel = createDropdown_.control.selectedIndex;
+                if (sel == static_cast<std::size_t>(kCreateCount)) {
+                    (void)createDropdown_.KeyPressed(DK::Down, menuWindowRect());
+                    subOpen_ = 2;
+                    return true;
+                }
+                closeMenus();
+                if (ev.closed && sel < static_cast<std::size_t>(kCreateCount)) {
+                    pending_.push_back(Action{Act::Create, hm::NoId, hm::NoId, static_cast<int>(sel), {}});
+                }
+                return true;
+            }
+            if (key == SDLK_ESCAPE) { closeMenus(); return true; }
             return true;
         }
         if (!focused_) return false;
@@ -1162,39 +1239,38 @@ class HierarchyPanel {
         }
     }
 
-    // Menu "+ Create": so existe com o botao aberto. Fica acima da lista (canvas proprio).
+    // Menu "+ Create": usa o Dropdown comum (busca, limite de 12 linhas e barra de rolagem); textos no overlay.
     void buildOverlay() {
         overlay_.clear();
+        editor::elm_theme::apply(dropdownStyle_, editor::theme_colors::Active());
         const SU::Vec4 menuHoverCol = sui::PaletteColor(editor::theme_colors::Active().toggleOn);   // Q-198: hover neutro, sem o destaque
         if (menuOpen_) {
-            const sui::Box menu = menuBox();
-            overlay_.addSolid(menu.x - 1.f, menu.y - 1.f, menu.w + 2.f, menu.h + 2.f, theme_.divider, Metrics::kMenuZ - 0.002f, 4.f);
-            overlay_.addSolid(menu.x, menu.y, menu.w, menu.h, colors_.menu, Metrics::kMenuZ, 3.f);
-            // So as linhas a partir de menuFirst_ cabem na caixa; o resto aparece ao rolar.
-            const int visible = std::min(kMenuRows, Metrics::kMenuVisibleRows);
-            for (int r = 0; r < visible; ++r) {
-                const int i = menuFirst_ + r;
-                const float y = menu.y + static_cast<float>(r) * Metrics::kRowH;
-                if (i == hoverCreateItem_) {
-                    overlay_.addSolid(menu.x + 2.f, y + 1.f, menu.w - 4.f - Metrics::kMenuScrollW, Metrics::kRowH - 2.f, menuHoverCol, Metrics::kMenuHoverZ, 3.f);
+            createDropdown_.Layout(menuWindowRect());
+            if (createDropdown_.HasSearchBar()) {
+                const SU::Rect sr = ToolEngine::SpriteUi::Elements::DropdownSearchRect(createDropdown_, dropdownStyle_);
+                if (sr.size.y > 0.f && sr.size.x > 12.f) {
+                    const bool empty = createDropdown_.searchQuery.empty();
+                    const std::string& label = empty ? std::string(T("Search...")) : createDropdown_.searchQuery;
+                    overlay_.addText(sr.position.x + 6.f, sr.position.y + (sr.size.y - overlay_.lineHeight(Metrics::kFont)) * 0.5f,
+                                     label, Metrics::kFont, empty ? theme_.textDim : theme_.text, sr.size.x - 12.f);
                 }
-                const float textY = y + (Metrics::kRowH - overlay_.lineHeight(Metrics::kFont)) * 0.5f;
-                const std::string text = i < kCreateCount ? std::string(T(editor::kCreateRegistry[i].label)) : std::string(T("Canvas element")) + "  >";
-                overlay_.addText(menu.x + Metrics::kPad, textY, text, Metrics::kFont, theme_.text, menu.w - 2.f * Metrics::kPad - Metrics::kMenuScrollW);
             }
-            // Barra de rolagem do menu (so quando ha mais itens que linhas visiveis).
-            if (kMenuRows > visible) {
-                // Mesma cor e geometria da barra unica (ui_scrollbar): trilho e polegar da paleta
-                const float trackX = menu.x + menu.w - Metrics::kMenuScrollW - 2.f;
-                const ui_scrollbar::Rect track{trackX, menu.y + 2.f, Metrics::kMenuScrollW, menu.h - 4.f};
-                const float contentRows = static_cast<float>(kMenuRows) * Metrics::kRowH, viewRows = static_cast<float>(visible) * Metrics::kRowH;
-                const ui_scrollbar::Rect th = ui_scrollbar::thumbRect(track, contentRows, viewRows, static_cast<float>(menuFirst_) * Metrics::kRowH);
-                palette::Rgb trk = palette::active().surface;
-                trk.a = 0.6f;
-                palette::Rgb thm = palette::active().scroll;
-                thm.a = 0.55f;
-                overlay_.addSolid(track.x, track.y, track.w, track.h, sui::PaletteColor(trk), Metrics::kMenuHoverZ);
-                overlay_.addSolid(th.x + 1.f, th.y + 1.f, th.w - 2.f, th.h - 2.f, sui::PaletteColor(thm), Metrics::kMenuHoverZ);
+            const SU::Rect list = ToolEngine::SpriteUi::Elements::DropdownListRect(createDropdown_);
+            const float scrollReserve = createDropdown_.HasScrollbar()
+                                            ? (dropdownStyle_.scrollbarWidth + dropdownStyle_.scrollbarInset * 2.f)
+                                            : 0.f;
+            const auto vis = createDropdown_.VisibleIndices();
+            for (std::size_t r = 0; r < vis.size(); ++r) {
+                const SU::Rect rr = ToolEngine::SpriteUi::Elements::DropdownRowRect(createDropdown_, r);
+                // Pula linhas cortadas na borda para o texto nao vazar sobre a busca ou fora do fundo.
+                if (rr.position.y < list.position.y || rr.position.y + rr.size.y > list.position.y + list.size.y) continue;
+                const std::size_t orig = vis[r];
+                const float textY = rr.position.y + (Metrics::kRowH - overlay_.lineHeight(Metrics::kFont)) * 0.5f;
+                const std::string text = orig < static_cast<std::size_t>(kCreateCount)
+                                             ? std::string(T(editor::kCreateRegistry[orig].label))
+                                             : std::string(T("Canvas element")) + "  >";
+                overlay_.addText(rr.position.x + Metrics::kPad, textY, text, Metrics::kFont, theme_.text,
+                                 std::max(0.f, rr.size.x - 2.f * Metrics::kPad - scrollReserve));
             }
         }
         if (contextOpen_) {
@@ -1278,14 +1354,15 @@ class HierarchyPanel {
     std::vector<std::pair<sui::Box, Button>> buttons_;
     float createX_ = 0.f;
     bool menuOpen_ = false;
-    int hoverCreateItem_ = -1;
+    ToolEngine::SpriteUi::Elements::Dropdown createDropdown_;
+    ToolEngine::SpriteUi::Elements::DropdownStyle dropdownStyle_;
+    int winW_ = 1280, winH_ = 720;
     bool contextOpen_ = false;
     hm::Id contextTarget_ = hm::NoId;
     float contextX_ = 0.f;
     float contextY_ = 0.f;
     int hoverContextItem_ = -1;
     std::vector<CtxItem> contextItems_;   // itens do menu de contexto aberto
-    int menuFirst_ = 0;                   // primeiro item visivel do menu Create (rolagem)
     int subOpen_ = 0;                     // submenu de tipos: 0 fechado, 1 do menu de contexto, 2 do Create
     int hoverSub_ = -1;
     bool focused_ = false;

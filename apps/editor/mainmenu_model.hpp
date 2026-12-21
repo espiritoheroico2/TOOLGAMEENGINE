@@ -53,6 +53,7 @@ enum class Command : std::uint8_t {
   ToggleFluid,
   ToggleSssCurve,
   ToggleInputMap,
+  ToggleMcpServer,
   ToggleNode,
   ToggleSpriteUiDiagnostics,
   ToggleHelp,
@@ -97,6 +98,7 @@ struct MenuState {
   bool fluid = false;
   bool sssCurve = false;
   bool inputMap = false;
+  bool mcpServer = false;
   bool node = false;
   bool spriteUiDiagnostics = false;
   bool help = false;
@@ -174,10 +176,11 @@ inline const std::vector<MenuDef>& definitions() {
         {"Coding", "", Command::ToggleCoding, 0},
         {"Settings", "", Command::ToggleSettings, 0},
         {"Narrative Controller", "", Command::ToggleNarrative, 0},
-        {"Shader Graph", "", Command::ToggleShaderGraph, 0},
+        {"Shader Nodes", "", Command::ToggleShaderGraph, 0},
         {"Fluid Mechanics", "", Command::ToggleFluid, 0},
         {"Subsurface Prismatic", "", Command::ToggleSssCurve, 0},
         {"Input Map", "", Command::ToggleInputMap, 0},
+        {"MCP Server", "", Command::ToggleMcpServer, 0},
         {"Node", "", Command::ToggleNode, 0},
         {"SpriteUI diagnostics", "", Command::ToggleSpriteUiDiagnostics, 0},
         {"Help", "F1", Command::ToggleHelp, 0},
@@ -226,6 +229,7 @@ inline std::optional<bool> toggleValue(const MenuState& s, Command c) {
     case Command::ToggleFluid: return s.fluid;
     case Command::ToggleSssCurve: return s.sssCurve;
     case Command::ToggleInputMap: return s.inputMap;
+    case Command::ToggleMcpServer: return s.mcpServer;
     case Command::ToggleNode: return s.node;
     case Command::ToggleSpriteUiDiagnostics: return s.spriteUiDiagnostics;
     case Command::ToggleHelp: return s.help;

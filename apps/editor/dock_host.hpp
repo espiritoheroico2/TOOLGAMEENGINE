@@ -50,7 +50,7 @@ inline view::Pixel px(SU::Vec2 v) { return view::Pixel{v.x, v.y}; }
 // Janelas SpriteUI acopláveis. Os ids sao estaveis: o modelo de dock os guarda.
 // ShaderGraph, Fluid e SssCurve (janelas novas) ficam depois de SpriteEditor, pelo mesmo motivo.
 // MeshEditor e SpriteEditor vao por ultimo: os ids das outras janelas (idOf) e os layouts salvos continuam iguais.
-enum class Kind : std::uint32_t { Hierarchy, Scene, Game, Scenes, Assets, Console, Profiler, Inspector, Settings, Coding, Narrative, InputMap, Export, Help, TestMap, Node, MeshEditor, SpriteEditor, ShaderGraph, Fluid, SssCurve, AnimGraph };
+enum class Kind : std::uint32_t { Hierarchy, Scene, Game, Scenes, Assets, Console, Profiler, Inspector, Settings, Coding, Narrative, InputMap, Export, Help, TestMap, Node, MeshEditor, SpriteEditor, ShaderGraph, Fluid, SssCurve, AnimGraph, McpServer };
 inline SU::UIHandle idOf(Kind k) { return SU::UIHandle{0xE0000010u + static_cast<std::uint32_t>(k), 1u}; }
 
 inline constexpr float kStripFont = 12.f;

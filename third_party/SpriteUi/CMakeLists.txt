@@ -62,6 +62,7 @@ add_library(SpriteUI
     src/Widgets/Tooltip.cpp
     src/Widgets/Modal.cpp
     src/Widgets/ColorPicker.cpp
+    src/Widgets/Toolbar.cpp
     src/Widgets/ProgressBar.cpp
     src/Widgets/TextArea.cpp
     src/Widgets/DragDrop.cpp
@@ -461,6 +462,11 @@ if(SPRITEUI_BUILD_TESTS)
     add_executable(spriteui_color_picker_tests tests/test_color_picker.cpp)
     target_link_libraries(spriteui_color_picker_tests PRIVATE SpriteUi::SpriteUI)
     add_test(NAME SpriteUI.ColorPicker COMMAND spriteui_color_picker_tests)
+
+    # Barra de ferramentas (Toolbar.hpp): orientacao, selecao exclusiva, itens desabilitados, hit-test e itens.
+    add_executable(spriteui_toolbar_tests tests/test_toolbar.cpp)
+    target_link_libraries(spriteui_toolbar_tests PRIVATE SpriteUi::SpriteUI)
+    add_test(NAME SpriteUI.Toolbar COMMAND spriteui_toolbar_tests)
 
     # Barra de progresso e separador (ProgressBar.hpp, Separator.hpp): faixa, valor, preenchimento e linha centrada.
     add_executable(spriteui_progress_tests tests/test_progress_separator.cpp)

@@ -1,6 +1,8 @@
 // ToolEngine Editor - protocolo do canal externo do Console (parte pura, sem Windows, sem Editor).
 //
-// Pedido (uma linha JSON, ate 4096 bytes):  {"id":1,"token":"...","cmd":"camera.orbit quadros=300"}
+// Pedido (uma linha JSON):
+//   - comando texto (ate 4096 bytes): {"id":1,"token":"...","cmd":"camera.orbit quadros=300"}
+//   - chamada de ferramenta (ate 512 KB): {"id":1,"token":"...","tool":"project_edit_file","args":{...}}
 // Resposta (uma linha JSON, console_cmd::responseJson): {"id":1,"ok":true,"code":"ok","data":...}
 //                                                      {"id":1,"ok":false,"code":"denied","error":"token invalido"}
 // `id` e inteiro de 64 bits; sem id inteiro o pedido vira code "parse" (resposta com "id":null).
@@ -19,6 +21,8 @@
 namespace editor::console_proto {
 
 inline constexpr std::size_t kMaxLineBytes = 4096;
+inline constexpr std::size_t kMaxCmdBytes = kMaxLineBytes;
+inline constexpr std::size_t kMaxFrameBytes = 512u * 1024u;
 inline constexpr int kMaxBadTokens = 5;
 inline constexpr double kDeniedWindowSec = 10.0;
 
@@ -26,7 +30,9 @@ struct Request {
   std::optional<std::int64_t> id;
   std::string token;
   std::string cmd;
-  std::string error;   // vazio = pedido bem formado
+  std::string tool;      // ferramenta MCP estruturada (alternativa a cmd)
+  std::string argsJson;  // objeto JSON bruto de "args"
+  std::string error;     // vazio = pedido bem formado
 };
 
 namespace detail {
@@ -155,6 +161,8 @@ inline Request parseRequest(std::string_view line) {
   if (c.eof() || c.s[c.i] != '{') { r.error = "pedido nao e um objeto JSON"; return r; }
   ++c.i;
   bool haveCmd = false;
+  bool haveTool = false;
+  bool haveArgs = false;
   c.ws();
   if (!c.eof() && c.s[c.i] == '}') { ++c.i; }
   else {
@@ -174,6 +182,15 @@ inline Request parseRequest(std::string_view line) {
       } else if (key == "cmd") {
         if (!detail::readString(c, r.cmd)) { r.error = "cmd deve ser string"; return r; }
         haveCmd = true;
+      } else if (key == "tool") {
+        if (!detail::readString(c, r.tool)) { r.error = "tool deve ser string"; return r; }
+        haveTool = true;
+      } else if (key == "args") {
+        if (c.eof() || c.s[c.i] != '{') { r.error = "args deve ser objeto JSON"; return r; }
+        const std::size_t argsStart = c.i;
+        if (!detail::skipValue(c)) { r.error = "args JSON invalido"; return r; }
+        r.argsJson = std::string(c.s.substr(argsStart, c.i - argsStart));
+        haveArgs = true;
       } else if (!detail::skipValue(c)) {
         r.error = "JSON invalido";
         return r;
@@ -188,7 +205,9 @@ inline Request parseRequest(std::string_view line) {
   c.ws();
   if (!c.eof()) { r.error = "texto depois do objeto"; return r; }
   if (!r.id) { r.error = "falta id inteiro"; return r; }
-  if (!haveCmd) { r.error = "falta cmd"; return r; }
+  if (!haveCmd && !haveTool) { r.error = "falta cmd ou tool"; return r; }
+  if (haveCmd && haveTool) { r.error = "cmd e tool sao mutuamente exclusivos"; return r; }
+  if (haveTool && !haveArgs) r.argsJson = "{}";
   return r;
 }
 
@@ -205,7 +224,9 @@ struct Decision {
   Kind kind = Reply;
   std::string reply;               // linha de resposta (Reply/ReplyAndClose)
   std::optional<std::int64_t> id;
-  std::string cmd;                 // so em Enqueue
+  std::string cmd;                 // so em Enqueue (pedido "cmd")
+  std::string tool;                // so em Enqueue (pedido "tool")
+  std::string argsJson;            // so em Enqueue (objeto JSON de "args")
   std::string auditCode;           // code para a auditoria de recusas ("parse", "denied"); vazio em Enqueue
   bool countAsDenied = false;      // entra no agregador de recusas repetidas
 };
@@ -217,7 +238,7 @@ class Session {
 
   Decision onLine(std::string_view line) {
     Decision d;
-    if (line.size() > kMaxLineBytes) {
+    if (line.size() > kMaxFrameBytes) {
       d.kind = Decision::ReplyAndClose;
       d.auditCode = "parse";
       d.reply = console_cmd::responseJson(console_cmd::fail("parse", "linha longa demais"), std::nullopt);
@@ -229,6 +250,7 @@ class Session {
       d.auditCode = "parse";
       d.id = rq.id;
       d.reply = console_cmd::responseJson(console_cmd::fail("parse", rq.error), rq.id);
+      if (line.size() > kMaxCmdBytes) { d.kind = Decision::ReplyAndClose; closed_ = true; }
       return d;
     }
     d.id = rq.id;
@@ -237,7 +259,21 @@ class Session {
       d.auditCode = "denied";
       d.countAsDenied = true;
       d.reply = console_cmd::responseJson(console_cmd::fail("denied", "token invalido"), rq.id);
-      if (bad_ >= kMaxBadTokens) { d.kind = Decision::ReplyAndClose; closed_ = true; }
+      // Desconecta tambem se cliente nao autenticado tentar mandar frame > 4 KB.
+      if (bad_ >= kMaxBadTokens || line.size() > kMaxCmdBytes) { d.kind = Decision::ReplyAndClose; closed_ = true; }
+      return d;
+    }
+    if (!rq.tool.empty()) {
+      d.kind = Decision::Enqueue;
+      d.tool = std::move(rq.tool);
+      d.argsJson = rq.argsJson.empty() ? std::string("{}") : std::move(rq.argsJson);
+      return d;
+    }
+    if (line.size() > kMaxCmdBytes) {
+      d.kind = Decision::ReplyAndClose;
+      d.auditCode = "parse";
+      d.reply = console_cmd::responseJson(console_cmd::fail("parse", "comando longo demais"), rq.id);
+      closed_ = true;
       return d;
     }
     if (rq.cmd.empty()) {

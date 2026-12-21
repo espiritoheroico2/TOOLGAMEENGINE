@@ -46,12 +46,20 @@ struct DropdownStyle {
     Vec4 selectedRow{0.17f, 0.19f, 0.24f, 1.0f};
     Vec4 chevron{0.85f, 0.87f, 0.92f, 1.0f};
     Vec4 focusRing{0.95f, 0.8f, 0.3f, 1.0f};
+    Vec4 searchBackground{0.08f, 0.08f, 0.10f, 1.0f};
+    Vec4 searchBorder{0.25f, 0.27f, 0.32f, 1.0f};
+    Vec4 separator{0.22f, 0.24f, 0.28f, 1.0f};
+    Vec4 scrollTrack{0.14f, 0.14f, 0.16f, 0.6f};
+    Vec4 scrollThumb{0.45f, 0.47f, 0.52f, 0.55f};
+    Vec4 scrollThumbHover{0.60f, 0.62f, 0.68f, 0.85f};
     float arrowAreaWidth = 24.0f;     // Faixa da seta, a direita do botao; fora dela fica o valor.
     float chevronHalfWidth = 5.0f;
     float chevronHalfHeight = 3.0f;
     float chevronThickness = 2.0f;
     float focusRingWidth = 2.0f;
     float popupBorderWidth = 1.0f;
+    float scrollbarWidth = 8.0f;      // mesma largura da barra padrao do editor
+    float scrollbarInset = 2.0f;
     float hoverAmount = 0.10f;
 };
 
@@ -68,6 +76,10 @@ class Dropdown final : public Element {
     Widgets::DropdownControl control;
     float rowHeight = 24.0f;
     float popupScrollY = 0.0f;
+    std::size_t maxVisibleRows = 12;  // altura maxima do popup em linhas (padrao ~12)
+    std::size_t searchThreshold = 12; // mostra campo de busca quando options.size() > searchThreshold
+    float searchBarHeight = 28.0f;    // faixa de busca no topo do popup (grade de 4 px)
+    float minPopupWidth = 0.0f;       // largura minima do popup (0 = largura do botao)
     std::string searchQuery;   // filtro digitado com a lista aberta; vazio = todas as opcoes. Limpo ao fechar.
 
     // Click no botao abre ou fecha. Janela e a area onde a lista pode aparecer (coordenadas do canvas).
@@ -86,6 +98,20 @@ class Dropdown final : public Element {
     void TypeSearch(std::string_view text) noexcept;
     void BackspaceSearch() noexcept;   // apaga o ultimo caractere do filtro
 
+    // Roda do mouse e barra de rolagem do popup aberto.
+    void ScrollPopup(float deltaY) noexcept;
+    [[nodiscard]] std::size_t HoverAt(Vec2 point) noexcept;
+    [[nodiscard]] bool PopupPointerDown(Vec2 point, const DropdownStyle& style) noexcept;
+    bool PopupPointerMove(Vec2 point, const DropdownStyle& style) noexcept;
+    bool PopupPointerUp() noexcept;
+    [[nodiscard]] bool ScrollbarDragging() const noexcept { return scrollDragging_; }
+    [[nodiscard]] bool ScrollbarHovered() const noexcept { return scrollHover_; }
+
+    // Estado da barra de busca e rolagem.
+    [[nodiscard]] bool HasSearchBar() const noexcept { return control.options.size() > searchThreshold; }
+    [[nodiscard]] float SearchAreaHeight() const noexcept { return HasSearchBar() ? searchBarHeight : 0.0f; }
+    [[nodiscard]] bool HasScrollbar() const noexcept;
+
     // Opcoes visiveis apos o filtro, como indices dentro de control.options (vazio no filtro = todas, em ordem).
     [[nodiscard]] std::vector<std::size_t> VisibleIndices() const noexcept;
     [[nodiscard]] std::size_t VisibleCount() const noexcept;
@@ -103,9 +129,13 @@ class Dropdown final : public Element {
     void EnsureHighlightVisible() noexcept;
     void MoveHighlight(int dir) noexcept;      // move o destaque dentro do conjunto visivel (sem volta circular)
     void AfterSearchChanged() noexcept;        // destaca a 1a visivel e zera a rolagem
+    void ResetScrollDrag() noexcept { scrollDragging_ = false; scrollHover_ = false; }
 
     PressGesture gesture_;
     Rect popup_{};
+    bool scrollDragging_ = false;
+    bool scrollHover_ = false;
+    float scrollGrab_ = 0.0f;
 };
 
 // Indices de options que contem query (substring, ignorando caixa ASCII). Query vazia = todos, em ordem.
@@ -115,6 +145,16 @@ class Dropdown final : public Element {
 // Lista aberta para a janela: abaixo do botao se couber, senao acima; largura do botao; altura do conteudo ou do
 // espaco disponivel (o menor); horizontalmente dentro da janela.
 [[nodiscard]] Rect DropdownPopupRect(const Dropdown& dropdown, Rect window) noexcept;
+
+// Retangulo da area do campo de busca no topo do popup (vazio se HasSearchBar() for false).
+[[nodiscard]] Rect DropdownSearchRect(const Dropdown& dropdown, const DropdownStyle& style) noexcept;
+
+// Retangulo da area rolavel das opcoes dentro do popup (abaixo da busca).
+[[nodiscard]] Rect DropdownListRect(const Dropdown& dropdown) noexcept;
+
+// Retangulos do trilho e polegar da barra de rolagem do popup (vazios sem rolagem).
+[[nodiscard]] Rect DropdownScrollbarTrackRect(const Dropdown& dropdown, const DropdownStyle& style) noexcept;
+[[nodiscard]] Rect DropdownScrollbarThumbRect(const Dropdown& dropdown, const DropdownStyle& style) noexcept;
 
 // Retangulo da opcao i na tela, ja com a rolagem da lista. Fora da lista aberta, retorna o retangulo mesmo assim.
 [[nodiscard]] Rect DropdownRowRect(const Dropdown& dropdown, std::size_t index) noexcept;

@@ -28,6 +28,7 @@ inline constexpr SU::UIHandle kShaderGraphHandle{0xE0000007u, 1u};   // Shader G
 inline constexpr SU::UIHandle kFluidHandle{0xE0000008u, 1u};        // Fluid Mechanics (janela SpriteUI)
 inline constexpr SU::UIHandle kSssCurveHandle{0xE0000009u, 1u};     // Subsurface Prismatic: curvas (janela SpriteUI)
 inline constexpr SU::UIHandle kAnimGraphHandle{0xE000000Du, 1u};    // Animator Graph (janela SpriteUI)
+inline constexpr SU::UIHandle kMcpServerHandle{0xE000000Eu, 1u};    // MCP Server (janela SpriteUI)
 inline constexpr SU::UIHandle kHierarchyHandle{0xE000000Au, 1u};    // Hierarchy (janela SpriteUI + menus flutuantes)
 inline constexpr SU::UIHandle kInspectorHandle{0xE000000Bu, 1u};    // Inspector (janela + listas/seletor de cor)
 inline constexpr SU::UIHandle kModalHandle{0xE000000Cu, 1u};        // popup modal (confirmar, nova cena...)

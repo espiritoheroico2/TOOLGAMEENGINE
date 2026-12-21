@@ -5338,6 +5338,7 @@ private:
     if (occVs_.isNull() || occPs_.isNull() || hizPs_.isNull() || occCs_.isNull() || fsVs_.isNull()) { debug().report("TOOL-W147", Severity::Warning, "falha ao compilar os shaders da oclusao GPU"); return; }
     rhi::PipelineDesc od; od.vs = occVs_; od.ps = occPs_; od.name = "occluder"; od.depthReverse = reversedZ_;
     od.layout = {{3, 0}, {3, 12}, {2, 24}}; od.vertexStride = 32;
+    od.instanceIndexSlot = true;   // ATTRIB3 evita divergencia de SV_InstanceID com firstInstance no Vulkan
     od.uniformNames = {"FrameBuffer", "OccBatchBuffer"}; od.storageNames = {"Instances"};
     od.color = rhi::Format::R32F; od.cull = rhi::CullMode::Back;
     occDepthPipe_ = dev.createPipeline(od);
@@ -5533,7 +5534,8 @@ private:
     HizSet* hz = ensureHiz();
     if (!hz) return false;
     if (!ensureBuffer(occCompactBuf_, occCompactCap_, opaqueCount, sizeof(InstanceGPU), rhi::BufferUsage::StorageRW, false) ||
-        !ensureBuffer(occArgsBuf_, occArgsCap_, nb, sizeof(rhi::DrawIndexedIndirectArgs), rhi::BufferUsage::Indirect, false)) return false;
+        !ensureBuffer(occArgsBuf_, occArgsCap_, nb, sizeof(rhi::DrawIndexedIndirectArgs), rhi::BufferUsage::Indirect, false) ||
+        !ensureIdentityInstBuf(static_cast<u32>(std::min<size_t>(opaqueCount, 0xFFFFFFFFu)))) return false;
     const u32 W = w_, H = h_;
     {   // 1) profundidade dos oclusores (nivel 0)
       GpuZoneScope zone(dev_, "occ_depth");
@@ -5542,6 +5544,7 @@ private:
       cl->setPipeline(occDepthPipe_);
       cl->setUniform(0, frameCb_);
       cl->setStorage(0, compactBuf_);
+      cl->setInstanceBuffer(identityInstBuf_);
       for (u32 i : occBatches) {
         const InstanceBatch& b = opaquePlan_.batches[i];
         const Draw& d = draws_[renderQueues_.opaque[opaquePlan_.order[b.first]]];

@@ -175,7 +175,7 @@ inline void Editor::emSyncScene() {
     emStaticBatches_.clear(); emStaticMembers_.clear(); emStaticDirty_ = true;
   }
   const std::array<std::uint64_t, 13> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<RenderLayerComp>() * 1099511628211ull) ^ (cw.epochOf<PlanarMirrorComp>() * 0x9E3779B97F4A7C15ull) ^ (cw.epochOf<MeshImportFix>() * 0xBF58476D1CE4E5B9ull) ^ (cw.epochOf<SssLocalComp>() * 0xD6E8FEB86659FD93ull), cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<Inactive>(),
-                                             (static_cast<std::uint64_t>(selected.index) << 32) | selected.generation, lib.serial(), materials.serial(),
+                                             (static_cast<std::uint64_t>(selected.index) << 32) | selected.generation, lib.serial(), materials.serial() ^ (shaderBakeCache.serial() * 0x9E3779B97F4A7C15ull),
                                              meshSig ^ (static_cast<std::uint64_t>(lib.meshCount()) << 48), projSettings.renderLayers.reflectionSignature() ^ sssTableSig_, cw.storageCount<Transform>(), cw.epochOf<VoxelChunk>(), lib.textureArrivals()};
   if (emKeyValid_ && key == emKey_ && !(emStaticDirty_ && !emDeferStaticBatch)) { syncGrassToEm(); return; }   // cena parada: custo O(1)
   // Os ponteiros de malha/textura guardados nos proxies ficam velhos se um asset saiu do cache ou uma malha interna mudou: recomeca limpo.
@@ -205,7 +205,8 @@ inline void Editor::emSyncScene() {
   // Trocar os bits de reflexo de uma camada (key[9]) vale para todos os objetos dela: sincronizacao completa.
   const bool reflChanged = emKeyValid_ && key[9] != emKey_[9];
   const bool texArrived = emKeyValid_ && key[12] != emKey_[12];   // textura chegou do segundo plano: refaz os materiais (completa)
-  bool incremental = !first && emKeyValid_ && !assetsChanged && !wmDirtyAll_ && !reflChanged && !texArrived;
+  const bool matChanged = emKeyValid_ && key[7] != emKey_[7];     // material ou shader bake mudou: reler materiais sem recriar EntityManager
+  bool incremental = !first && emKeyValid_ && !assetsChanged && !wmDirtyAll_ && !reflChanged && !texArrived && !matChanged;
   bool bulkFallback = false;                      // consulta de mudanca nao enumeravel (escrita em massa / cursor velho): hash completo do MeshRenderer
   emCandScratch_.clear();
   if (incremental) {
@@ -274,6 +275,7 @@ inline void Editor::emSyncScene() {
     }
     return h;
   };
+  const bool forceMat = texArrived || matChanged;   // Asset/bake mudou fora do MeshRenderer: forca releitura dos materiais
   const auto classify = [&](std::uint32_t i, const MeshRenderer& mr, bool mrCheck, std::vector<Work>& out) {
     EmEntry& en = emEntry_[i];
     const std::uint32_t gen = cw.generationAt(i);
@@ -282,7 +284,7 @@ inline void Editor::emSyncScene() {
     const bool inactNow = cw.hasByIndex<Inactive>(i);                      // virou/deixou de ser inativo: muda de destino (estado 3)
     const bool mirrorNow = cw.hasByIndex<PlanarMirrorComp>(i);             // espelho planar fica na emCpuList_ (drawMirror) sem desligar o EM
     const bool mrChanged = mrCheck && (mrSigOf(i, gen, mr) != en.sigMr);
-    if (fresh || mrChanged || (inactNow != (en.state == 3)) || (mirrorNow && (en.state == 1 || en.state == 4))) { out.push_back({i, 1, {}}); return; }
+    if (fresh || forceMat || mrChanged || (inactNow != (en.state == 3)) || (mirrorNow && (en.state == 1 || en.state == 4))) { out.push_back({i, 1, {}}); return; }
     if (en.state == 4) {
       // No batcheado: selecao isolada nao desmonta o lote; so mudanca de Transform/Parent exige refazer.
       if (incremental || wmDirtyAll_ || !emKeyValid_ || key[2] != emKey_[2] || key[3] != emKey_[3]) out.push_back({i, 1, {}});

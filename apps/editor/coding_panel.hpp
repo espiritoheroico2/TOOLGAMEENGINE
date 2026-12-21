@@ -33,6 +33,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -183,6 +184,81 @@ class Panel {
     }
   }
 
+  enum class ExternalStatus { Reloaded, ConflictUserDirty, NotOpen };
+
+  static constexpr const char* externalStatusName(ExternalStatus s) noexcept {
+    switch (s) {
+      case ExternalStatus::Reloaded: return "reloaded";
+      case ExternalStatus::ConflictUserDirty: return "conflict_user_dirty";
+      case ExternalStatus::NotOpen: return "not_open";
+    }
+    return "not_open";
+  }
+
+  // Notifica alteracao externa no disco (ex.: agente MCP): recarrega se limpo ou exibe faixa de conflito se sujo.
+  ExternalStatus onExternalFileChanged(const fs::path& absPath, std::string_view kind = "edit") {
+    const bool isStructural = (kind == "create" || kind == "rename" || kind == "trash" || kind == "undo");
+    const bool isCurrent = current_ >= 0 && static_cast<std::size_t>(current_) < files_.size() &&
+                           sameFilePath(files_[static_cast<std::size_t>(current_)].abs, absPath);
+    if (isCurrent) {
+      if (dirty_) {
+        externalConflict_ = true;
+        externalNotice_ = false;
+        return ExternalStatus::ConflictUserDirty;
+      }
+      const std::size_t prevCaret = field_->Edit().Caret();
+      const float prevScroll = field_->ScrollY();
+      if (isStructural) {
+        rescan();
+        for (std::size_t i = 0; i < files_.size(); ++i) {
+          if (sameFilePath(files_[i].abs, absPath)) {
+            current_ = static_cast<int>(i);
+            break;
+          }
+        }
+        if (current_ < 0) return ExternalStatus::NotOpen;
+      }
+      reloadCurrentFromDisk(true, prevCaret, prevScroll);
+      externalConflict_ = false;
+      externalNotice_ = true;
+      return ExternalStatus::Reloaded;
+    }
+
+    if (isStructural) {
+      fs::path openAbs;
+      std::string openText;
+      std::size_t openCaret = 0;
+      float openScroll = 0.f;
+      const bool wasDirty = dirty_;
+      const bool wasCrlf = crlf_;
+      const bool wasConflict = externalConflict_;
+      const bool wasNotice = externalNotice_;
+      if (current_ >= 0 && static_cast<std::size_t>(current_) < files_.size()) {
+        openAbs = files_[static_cast<std::size_t>(current_)].abs;
+        openText = field_->Edit().Text();
+        openCaret = field_->Edit().Caret();
+        openScroll = field_->ScrollY();
+      }
+      rescan();
+      if (!openAbs.empty()) {
+        for (std::size_t i = 0; i < files_.size(); ++i) {
+          if (sameFilePath(files_[i].abs, openAbs)) {
+            current_ = static_cast<int>(i);
+            crlf_ = wasCrlf;
+            dirty_ = wasDirty;
+            externalConflict_ = wasConflict;
+            externalNotice_ = wasNotice;
+            setText(openText, std::min(openCaret, openText.size()));
+            field_->KeepCaretVisible(fieldLayout(), contentSize(), style_);
+            if (openScroll > 0.f) (void)field_->Wheel(openScroll - field_->ScrollY());
+            break;
+          }
+        }
+      }
+    }
+    return ExternalStatus::NotOpen;
+  }
+
   // Pasta do projeto: varre os codigos quando ela muda. Trocar de projeto salva o arquivo aberto antes.
   void setRoot(const fs::path& root) {
     if (scanned_ && root == projectRoot_) return;
@@ -251,7 +327,8 @@ class Panel {
 
   // Retangulos de cada parte da janela, recalculados a cada quadro em layoutAll.
   struct Layout {
-    SU::Rect save, viewMode, toggle, slider, sizeBox, list, listHead, listSlider, listBox, pane, gutter, editor, diagnostics;
+    SU::Rect save, viewMode, toggle, slider, sizeBox, list, listHead, listSlider, listBox, pane, banner, bannerReload,
+        bannerKeep, gutter, editor, diagnostics;
     float sizeLabelX = 0.f;
     bool listShown = false;
   };
@@ -401,15 +478,29 @@ class Panel {
     }
     const float paneW = std::max(0.f, b.x + b.w - paneX);
     layout_.pane = rect(paneX, top, paneW, areaH);
-    const float diagnosticH = isToolScript() ? std::min(66.f, areaH * 0.32f) : 0.f;
-    const float editorH = std::max(0.f, areaH - diagnosticH);
-    if (diagnosticH > 0.f) layout_.diagnostics = rect(paneX, top + editorH, paneW, diagnosticH);
+    const float bannerH = (externalConflict_ || externalNotice_) ? std::min(28.f, areaH) : 0.f;
+    if (bannerH > 0.f) {
+      layout_.banner = rect(paneX, top, paneW, bannerH);
+      const float fs = editor::ui_style::uiFont(kFont);
+      const float keepW = textWidth(externalConflict_ ? "Manter minha edicao" : "OK", fs) + 16.f;
+      layout_.bannerKeep = rect(paneX + paneW - kPad - keepW, top + 3.f, keepW, std::max(0.f, bannerH - 6.f));
+      if (externalConflict_) {
+        const float relW = textWidth("Recarregar", fs) + 16.f;
+        layout_.bannerReload =
+            rect(layout_.bannerKeep.position.x - 6.f - relW, top + 3.f, relW, std::max(0.f, bannerH - 6.f));
+      }
+    }
+    const float paneTop = top + bannerH;
+    const float paneAreaH = std::max(0.f, areaH - bannerH);
+    const float diagnosticH = isToolScript() ? std::min(66.f, paneAreaH * 0.32f) : 0.f;
+    const float editorH = std::max(0.f, paneAreaH - diagnosticH);
+    if (diagnosticH > 0.f) layout_.diagnostics = rect(paneX, paneTop + editorH, paneW, diagnosticH);
 
     const std::size_t lines = lineCount(field_->Edit().Text());
     const float digits = static_cast<float>(std::max<std::size_t>(2, std::to_string(lines).size()));
     const float gutterW = std::min(paneW * 0.5f, std::max(40.f, digits * codeFont_ * 0.62f + 14.f));
-    layout_.gutter = rect(paneX, top, gutterW, editorH);
-    layout_.editor = rect(paneX + gutterW, top + 2.f, std::max(0.f, paneW - gutterW), std::max(0.f, editorH - 4.f));
+    layout_.gutter = rect(paneX, paneTop, gutterW, editorH);
+    layout_.editor = rect(paneX + gutterW, paneTop + 2.f, std::max(0.f, paneW - gutterW), std::max(0.f, editorH - 4.f));
     editorBox_ = layout_.editor;
     listScroll_ = std::clamp(listScroll_, 0.f, maxListScroll());
     if (layout_.listShown) {
@@ -540,6 +631,25 @@ class Panel {
     const SU::Rect p = layout_.pane;
     if (p.size.x <= 0.f || p.size.y <= 0.f) return;
     s.rectFilled({p.position.x, p.position.y}, {p.position.x + p.size.x, p.position.y + p.size.y}, ink_.field, 0.f);
+    if ((externalConflict_ || externalNotice_) && layout_.banner.size.y > 0.f) {
+      const SU::Rect bn = layout_.banner;
+      const float fs = editor::ui_style::uiFont(kFont);
+      s.rectFilled({bn.position.x, bn.position.y}, {bn.position.x + bn.size.x, bn.position.y + bn.size.y}, ink_.list, 0.f);
+      s.rectFilled({bn.position.x, bn.position.y + bn.size.y - 1.f}, {bn.position.x + bn.size.x, bn.position.y + bn.size.y},
+                   externalConflict_ ? ink_.warning : ink_.ok, 0.f);
+      if (externalConflict_) {
+        const float maxW = std::max(10.f, layout_.bannerReload.position.x - bn.position.x - kPad * 2.f);
+        s.text({bn.position.x + kPad, bn.position.y + (bn.size.y - fs) * 0.5f - 1.f},
+               "O agente MCP alterou este arquivo no disco", fs, ink_.warning, false, maxW);
+        button(s, layout_.bannerReload, "Recarregar");
+        button(s, layout_.bannerKeep, "Manter minha edicao");
+      } else {
+        const float maxW = std::max(10.f, layout_.bannerKeep.position.x - bn.position.x - kPad * 2.f);
+        s.text({bn.position.x + kPad, bn.position.y + (bn.size.y - fs) * 0.5f - 1.f},
+               "Atualizado pelo agente MCP", fs, ink_.ok, false, maxW);
+        button(s, layout_.bannerKeep, "OK");
+      }
+    }
     if (current_ < 0) {
       s.text({p.position.x + kPad, p.position.y + kPad}, T("Choose a code file in the list to edit it."), editor::ui_style::uiFont(kFont), ink_.dim,
              false, p.size.x - 2.f * kPad);
@@ -764,6 +874,21 @@ class Panel {
       return false;
     }
     if (inside(layout_.save, x, y)) { save(); return true; }
+    if (externalConflict_) {
+      if (inside(layout_.bannerReload, x, y)) {
+        reloadCurrentFromDisk(false, 0, 0.f);
+        externalConflict_ = false;
+        externalNotice_ = false;
+        return true;
+      }
+      if (inside(layout_.bannerKeep, x, y)) {
+        externalConflict_ = false;
+        return true;
+      }
+    } else if (externalNotice_ && inside(layout_.bannerKeep, x, y)) {
+      externalNotice_ = false;
+      return true;
+    }
     if (inside(layout_.viewMode, x, y)) {
       folderView_ = !folderView_;
       rebuildVisibleRows();
@@ -1041,10 +1166,53 @@ class Panel {
     }
     current_ = static_cast<int>(index);
     dirty_ = false;
+    externalConflict_ = false;
+    externalNotice_ = false;
     setText(text, 0);
     issues_.clear();
     issuesPending_ = false;
     if (isToolScript()) issues_ = checkScriptSource(text, files_[index].rel);
+  }
+
+  // Recarrega o arquivo aberto do disco mantendo caret e scroll quando solicitado.
+  void reloadCurrentFromDisk(bool preserveView, std::size_t prevCaret, float prevScroll) {
+    if (current_ < 0 || static_cast<std::size_t>(current_) >= files_.size()) return;
+    std::ifstream f(files_[static_cast<std::size_t>(current_)].abs, std::ios::binary);
+    if (!f) return;
+    std::stringstream ss;
+    ss << f.rdbuf();
+    const std::string raw = ss.str();
+    crlf_ = raw.find("\r\n") != std::string::npos;
+    std::string text;
+    text.reserve(raw.size());
+    for (char c : raw) {
+      if (c != '\r') text.push_back(c);
+    }
+    dirty_ = false;
+    setText(text, preserveView ? std::min(prevCaret, text.size()) : 0);
+    issues_.clear();
+    issuesPending_ = false;
+    if (isToolScript()) issues_ = checkScriptSource(text, files_[static_cast<std::size_t>(current_)].rel);
+    if (preserveView) {
+      field_->KeepCaretVisible(fieldLayout(), contentSize(), style_);
+      if (prevScroll > 0.f) (void)field_->Wheel(prevScroll - field_->ScrollY());
+    }
+  }
+
+  static bool sameFilePath(const fs::path& a, const fs::path& b) {
+    if (a.empty() || b.empty()) return false;
+    std::error_code ec;
+    if (fs::equivalent(a, b, ec) && !ec) return true;
+    std::string sa = a.lexically_normal().generic_string();
+    std::string sb = b.lexically_normal().generic_string();
+#ifdef _WIN32
+    auto lower = [](std::string& s) {
+      for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    };
+    lower(sa);
+    lower(sb);
+#endif
+    return sa == sb;
   }
 
   // Grava o arquivo aberto (restaura CRLF se era o original) e limpa o marcador de alterado.
@@ -1064,6 +1232,8 @@ class Panel {
     if (!f) return;   // falha ao salvar: o texto continua na tela e o arquivo fica marcado
     f << out;
     dirty_ = false;
+    externalConflict_ = false;
+    externalNotice_ = false;
     if (isToolScript()) {
       issues_ = checkScriptSource(field_->Edit().Text(), files_[static_cast<std::size_t>(current_)].rel);
       issuesPending_ = false;
@@ -1104,6 +1274,8 @@ class Panel {
   int current_ = -1;
   bool crlf_ = false;
   bool dirty_ = false;
+  bool externalConflict_ = false;
+  bool externalNotice_ = false;
   bool issuesPending_ = false;
   double issuesChangedAt_ = -10.0;
   std::vector<ScriptIssue> issues_;

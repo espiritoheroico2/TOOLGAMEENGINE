@@ -17,7 +17,7 @@ A|291|li|**Scene** e **Game**: exibem a cena no modo de edição e pela câmera 
 A|291|li|**Assets** e **Scenes**: gerenciam os arquivos do projeto e a lista de cenas.
 A|291|li|**Console** e **Profiler**: mostram mensagens, comandos interativos e medições de desempenho.
 A|291|li|**Settings**, **Help** e **Editor info**: reúnem as configurações, a ajuda e informações do editor.
-A|291|li|**Coding**, **Node** e **Shader Graph**: permitem editar scripts em C++, fluxos de nós e gráficos de shaders (materiais visuais).
+A|291|li|**Coding**, **Node** e **Shader Nodes**: permitem editar scripts em C++, fluxos de nós e gráficos de shaders (materiais visuais).
 A|291|li|**Sprite Editor** e **Mesh Editor**: editam sprites 2D e malhas 3D.
 A|291|li|**Narrative Controller**, **Input Map** e **Export**: controlam narrativa, mapeamento de entradas e exportação do jogo.
 A|291|li|**Fluid mechanics**, **SSS Prismatic** e **Test map of chunks**: concentram ferramentas de fluidos, dispersão de luz estilizada em 3 tons e testes de mapas em blocos (chunks).

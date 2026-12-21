@@ -14,10 +14,13 @@
 #include "console_exec.hpp"
 #include "console_features.hpp"
 #include "console_proto.hpp"
+#include "console_scene_cmds.hpp"
 #include "console_server.hpp"
 #include "console_settings.hpp"
+#include "mcp_files.hpp"
 #include "perf_stats.hpp"
 #include "rt_dump.hpp"
+#include "script_check.hpp"
 #include "world_builder_cmds.hpp"   // wb.* (plano 80); depende de Editor completo, como o resto deste arquivo
 #include "tool/core/log.hpp"
 #include "tool/core/parallel.hpp"
@@ -125,6 +128,9 @@ inline bool isLegacyCommand(std::string_view raw) {
 
 // Loga o texto de um resultado (Info se ok, Error se falhou), uma linha do log por linha de texto.
 inline void logResult(const console_cmd::Result& r) {
+  if (r.ok) {
+    if (r.text.empty()) return;
+  }
   if (r.text.empty()) return;
   std::size_t start = 0;
   while (start <= r.text.size()) {
@@ -137,6 +143,91 @@ inline void logResult(const console_cmd::Result& r) {
     if (nl == std::string::npos) break;
     start = nl + 1;
   }
+}
+
+// Helpers JSON leves reusando console_proto::detail para parsear args de chamadas MCP "tool".
+inline std::optional<std::string_view> jsonField(std::string_view obj, std::string_view key) {
+  console_proto::detail::Cursor c{obj, 0};
+  c.ws();
+  if (c.eof() || c.s[c.i] != '{') return std::nullopt;
+  ++c.i;
+  c.ws();
+  if (!c.eof() && c.s[c.i] == '}') return std::nullopt;
+  while (true) {
+    std::string k;
+    c.ws();
+    if (!console_proto::detail::readString(c, k)) return std::nullopt;
+    c.ws();
+    if (c.eof() || c.s[c.i++] != ':') return std::nullopt;
+    c.ws();
+    const std::size_t b = c.i;
+    if (!console_proto::detail::skipValue(c)) return std::nullopt;
+    if (k == key) return obj.substr(b, c.i - b);
+    c.ws();
+    if (c.eof() || c.s[c.i++] != ',') return std::nullopt;
+  }
+}
+
+inline std::optional<std::string> jsonStr(std::string_view obj, std::string_view key) {
+  const auto raw = jsonField(obj, key);
+  if (!raw) return std::nullopt;
+  console_proto::detail::Cursor c{*raw, 0};
+  std::string out;
+  if (!console_proto::detail::readString(c, out)) return std::nullopt;
+  return out;
+}
+
+inline bool jsonBool(std::string_view obj, std::string_view key, bool defVal) {
+  const auto raw = jsonField(obj, key);
+  if (!raw) return defVal;
+  if (*raw == "true") return true;
+  if (*raw == "false") return false;
+  return defVal;
+}
+
+inline std::optional<std::size_t> jsonSizeT(std::string_view obj, std::string_view key) {
+  const auto raw = jsonField(obj, key);
+  if (!raw) return std::nullopt;
+  console_proto::detail::Cursor c{*raw, 0};
+  std::int64_t v = 0;
+  if (!console_proto::detail::readInt64(c, v) || v < 0) return std::nullopt;
+  return static_cast<std::size_t>(v);
+}
+
+inline bool isScriptCheckTarget(std::string_view relPath) {
+  std::string low;
+  low.reserve(relPath.size());
+  for (char ch : relPath) low.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+  auto endsWith = [&](std::string_view suf) {
+    return low.size() >= suf.size() && low.compare(low.size() - suf.size(), suf.size(), suf) == 0;
+  };
+  return endsWith(".tool.cpp") || endsWith(".tool.js");
+}
+
+inline std::string issuesToJson(const std::vector<ScriptIssue>& issues) {
+  std::string out = "[";
+  for (std::size_t i = 0; i < issues.size(); ++i) {
+    if (i > 0) out.push_back(',');
+    const ScriptIssue& is = issues[i];
+    const char* sev = is.sev == tool::Severity::Error ? "error"
+                    : is.sev == tool::Severity::Warning ? "warning" : "info";
+    out += "{\"line\":" + std::to_string(is.line) +
+           ",\"col\":" + std::to_string(is.col) +
+           ",\"severity\":" + q(sev) +
+           ",\"code\":" + q(is.code) +
+           ",\"message\":" + q(is.msg) + "}";
+  }
+  out.push_back(']');
+  return out;
+}
+
+inline std::string injectJsonFields(std::string_view objJson, std::string_view extraFields) {
+  if (extraFields.empty()) return std::string(objJson);
+  const std::size_t close = objJson.rfind('}');
+  if (close == std::string_view::npos) return std::string(objJson);
+  std::string base = trimCopy(objJson.substr(0, close));
+  if (base == "{") return "{" + std::string(extraFields) + "}";
+  return base + "," + std::string(extraFields) + "}";
 }
 
 }  // namespace console_detail
@@ -194,6 +285,9 @@ class ConsoleHost {
   std::function<bool(bool game)> viewVisible;         // a vista esta mesmo na tela (aberta e aba ativa, ou flutuante)
   std::function<bool()> showBothViews;                // Scene e Game lado a lado no dock; false sem dock
   std::function<bool(bool game)> showView;            // abre a vista e ativa a aba dela; false sem dock
+  // ---- confirmacao interativa para Perm::Danger / sobrescrita / lixeira via canal externo (main.cpp -> ConfirmModal)
+  std::function<void(const std::string& title, const std::string& message,
+                     std::function<void()> onConfirm, std::function<void()> onCancel)> requestConfirm;
 
   // ---- entrada
   // Painel Console: ecoa "> linha" e enfileira (origem 0). Comandos legados (test ..., preset: N, scripts) rodam na hora.
@@ -257,13 +351,15 @@ class ConsoleHost {
     stepRtDump();
     restoreCameraIfStopped();
     serverEvents();
+    stepConfirms();
     exec_.beginFrame();
     exec_.runFrame();
     if (busy()) ed_.requestFrame();
   }
 
   [[nodiscard]] bool busy() const {
-    return exec_.busy() || orbit_.active || bench_.active || sweep_.active || soak_.active || exportActive_ || rtDump_.active;
+    return exec_.busy() || orbit_.active || bench_.active || sweep_.active || soak_.active || exportActive_ || rtDump_.active ||
+           !pendingConfirms_.empty();
   }
 
   console_cmd::Registry& registry() { return reg_; }
@@ -302,23 +398,263 @@ class ConsoleHost {
         tool::logInfo("legado: test ecs: N | test ecsf: N | test chunk: N | test terrain: N:T | test clouds: N | test crowd: N | preset: N | scripts");
       }
     } else {
+      echoMcp(rq.line, res.ok, res.text);
       server_.respond(rq.origin, console_cmd::responseJson(res, rq.id));
     }
     ed_.requestFrame();
   }
 
+  static double monoSec() {
+    return static_cast<double>(std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch()).count()) / 1000.0;
+  }
+
+  static void echoMcp(std::string_view summary, bool ok, std::string_view errMsg = {}) {
+    std::string s(summary.size() > 140 ? summary.substr(0, 140) : summary);
+    if (summary.size() > 140) s += "...";
+    if (ok) tool::logInfo("[MCP] " + s);
+    else tool::logWarn("[MCP] " + s + " -> " + std::string(errMsg));
+  }
+
+  static std::string buildToolSummary(const std::string& tool, const std::string& argsJson, std::size_t bytes = 0) {
+    std::string s = tool;
+    if (const auto p = console_detail::jsonStr(argsJson, "path")) s += " path=" + console_detail::q(*p);
+    if (const auto f = console_detail::jsonStr(argsJson, "from")) s += " from=" + console_detail::q(*f);
+    if (const auto t = console_detail::jsonStr(argsJson, "to")) s += " to=" + console_detail::q(*t);
+    if (const auto d = console_detail::jsonStr(argsJson, "dir")) s += " dir=" + console_detail::q(*d);
+    if (bytes > 0) s += " bytes=" + std::to_string(bytes);
+    return s;
+  }
+
+  Result executeTool(const std::string& tool, const std::string& argsJson, Perm maxPerm, std::string& outSummary) {
+    using namespace console_cmd;
+    using namespace console_detail;
+    outSummary = buildToolSummary(tool, argsJson);
+    if (ed_.project.root.empty()) return fail("no_project", "nenhum projeto aberto");
+
+    Perm needPerm = Perm::Read;
+    bool overwrite = false;
+    if (tool == "project_list_files" || tool == "project_read_file") {
+      needPerm = Perm::Read;
+    } else if (tool == "project_create_file") {
+      overwrite = jsonBool(argsJson, "overwrite", false);
+      needPerm = overwrite ? Perm::Danger : Perm::Edit;
+    } else if (tool == "project_edit_file" || tool == "project_rename_file") {
+      needPerm = Perm::Edit;
+    } else if (tool == "project_trash_file") {
+      needPerm = Perm::Danger;
+    } else {
+      return fail("unknown", "ferramenta desconhecida: " + tool);
+    }
+
+    if (static_cast<std::uint8_t>(needPerm) > static_cast<std::uint8_t>(maxPerm)) {
+      return fail("denied", ed_.mcpReadOnly ? "editor em modo somente leitura (MCP)" : ("permissao negada: " + tool));
+    }
+
+    mcp_files::FileResult fr;
+    std::string extraJson;
+    if (tool == "project_list_files") {
+      const std::string dir = jsonStr(argsJson, "dir").value_or("");
+      const std::string ext = jsonStr(argsJson, "ext").value_or("");
+      const bool rec = jsonBool(argsJson, "recursive", true);
+      const std::size_t maxN = jsonSizeT(argsJson, "max").value_or(200);
+      fr = mcp_files::listFiles(ed_.project.root, dir, ext, rec, maxN);
+    } else if (tool == "project_read_file") {
+      const auto p = jsonStr(argsJson, "path");
+      if (!p || p->empty()) return fail("missing_arg", "falta argumento: path");
+      fr = mcp_files::readFile(ed_.project.root, *p, jsonSizeT(argsJson, "startLine"), jsonSizeT(argsJson, "endLine"));
+      outSummary = buildToolSummary(tool, argsJson, fr.bytes);
+    } else if (tool == "project_create_file") {
+      const auto p = jsonStr(argsJson, "path");
+      const auto content = jsonStr(argsJson, "content");
+      if (!p || p->empty()) return fail("missing_arg", "falta argumento: path");
+      if (!content) return fail("missing_arg", "falta argumento: content");
+      const bool check = jsonBool(argsJson, "check", true);
+      fr = mcp_files::createFile(ed_.project.root, *p, *content, overwrite, &fileUndo_);
+      outSummary = buildToolSummary(tool, argsJson, fr.bytes);
+      if (fr.ok) {
+        editor::touchAssets();
+        std::string codingStatus = "not_open";
+        if (ed_.onMcpFileChanged) codingStatus = ed_.onMcpFileChanged(ed_.project.root / fr.path, "create");
+        extraJson = "\"codingStatus\":" + q(codingStatus);
+        if (check && isScriptCheckTarget(fr.path)) {
+          const auto issues = checkScriptSource(*content, fr.path);
+          extraJson += ",\"issues\":" + issuesToJson(issues);
+        }
+      }
+    } else if (tool == "project_edit_file") {
+      const auto p = jsonStr(argsJson, "path");
+      const auto oldText = jsonStr(argsJson, "oldText");
+      const auto newText = jsonStr(argsJson, "newText");
+      if (!p || p->empty()) return fail("missing_arg", "falta argumento: path");
+      if (!oldText) return fail("missing_arg", "falta argumento: oldText");
+      if (!newText) return fail("missing_arg", "falta argumento: newText");
+      const bool replaceAll = jsonBool(argsJson, "replaceAll", false);
+      const bool check = jsonBool(argsJson, "check", true);
+      fr = mcp_files::editFilePatch(ed_.project.root, *p, *oldText, *newText, replaceAll, &fileUndo_);
+      outSummary = buildToolSummary(tool, argsJson, fr.bytes);
+      if (fr.ok) {
+        editor::touchAssets();
+        std::string codingStatus = "not_open";
+        if (ed_.onMcpFileChanged) codingStatus = ed_.onMcpFileChanged(ed_.project.root / fr.path, "edit");
+        extraJson = "\"codingStatus\":" + q(codingStatus);
+        if (check && isScriptCheckTarget(fr.path)) {
+          const mcp_files::FileResult rd = mcp_files::readFile(ed_.project.root, fr.path);
+          const auto issues = rd.ok ? checkScriptSource(rd.content, fr.path) : std::vector<ScriptIssue>{};
+          extraJson += ",\"issues\":" + issuesToJson(issues);
+        }
+      }
+    } else if (tool == "project_rename_file") {
+      const auto from = jsonStr(argsJson, "from");
+      const auto to = jsonStr(argsJson, "to");
+      if (!from || from->empty()) return fail("missing_arg", "falta argumento: from");
+      if (!to || to->empty()) return fail("missing_arg", "falta argumento: to");
+      fr = mcp_files::renameFile(ed_.project.root, *from, *to, &fileUndo_);
+      if (fr.ok) {
+        editor::touchAssets();
+        std::string codingStatus = "not_open";
+        if (ed_.onMcpFileChanged) codingStatus = ed_.onMcpFileChanged(ed_.project.root / fr.to, "rename");
+        extraJson = "\"codingStatus\":" + q(codingStatus);
+      }
+    } else if (tool == "project_trash_file") {
+      const auto p = jsonStr(argsJson, "path");
+      if (!p || p->empty()) return fail("missing_arg", "falta argumento: path");
+      fr = mcp_files::trashFile(ed_.project.root, *p, &fileUndo_);
+      if (fr.ok) {
+        editor::touchAssets();
+        std::string codingStatus = "not_open";
+        if (ed_.onMcpFileChanged) codingStatus = ed_.onMcpFileChanged(ed_.project.root / fr.path, "trash");
+        extraJson = "\"codingStatus\":" + q(codingStatus);
+      }
+    }
+
+    if (!fr.ok) return fail(fr.code, fr.message);
+    return okText(outSummary, injectJsonFields(fr.dataJson, extraJson));
+  }
+
+  void enqueueConfirm(std::uint64_t origin, std::int64_t reqId, std::string cmd, std::string tool,
+                      std::string argsJson, std::string summary, std::string title, std::string message) {
+    PendingConfirm pc;
+    pc.id = nextConfirmId_++;
+    pc.origin = origin;
+    pc.reqId = reqId;
+    pc.cmd = std::move(cmd);
+    pc.tool = std::move(tool);
+    pc.argsJson = std::move(argsJson);
+    pc.summary = std::move(summary);
+    pc.title = std::move(title);
+    pc.message = std::move(message);
+    pc.deferKey = "confirm#" + std::to_string(pc.id);
+    pc.deadlineSec = monoSec() + 60.0;
+    pendingConfirms_.push_back(std::move(pc));
+    ed_.requestFrame();
+  }
+
+  void resolveConfirm(std::uint64_t cid, bool accepted) {
+    auto it = std::find_if(pendingConfirms_.begin(), pendingConfirms_.end(),
+                           [cid](const PendingConfirm& p) { return p.id == cid; });
+    if (it == pendingConfirms_.end()) return;
+    PendingConfirm pc = std::move(*it);
+    pendingConfirms_.erase(it);
+    if (!accepted) {
+      const Result r = console_cmd::fail("rejected", "acao rejeitada pelo usuario");
+      audit_.write(originName(pc.origin), pc.summary, "rejected");
+      echoMcp(pc.summary, false, r.text);
+      server_.respond(pc.origin, console_cmd::responseJson(r, pc.reqId));
+      ed_.requestFrame();
+      return;
+    }
+    if (!pc.tool.empty()) {
+      std::string summary;
+      Result res = executeTool(pc.tool, pc.argsJson, Perm::Danger, summary);
+      audit_.write(originName(pc.origin), summary, res.code);
+      echoMcp(summary, res.ok, res.text);
+      server_.respond(pc.origin, console_cmd::responseJson(res, pc.reqId));
+    } else {
+      Result res = reg_.execute(pc.cmd, Perm::Danger);
+      audit_.write(originName(pc.origin), pc.cmd, res.code);
+      echoMcp(pc.cmd, res.ok, res.text);
+      server_.respond(pc.origin, console_cmd::responseJson(res, pc.reqId));
+    }
+    ed_.requestFrame();
+  }
+
+  void stepConfirms() {
+    const double now = monoSec();
+    while (!pendingConfirms_.empty() && now >= pendingConfirms_.front().deadlineSec) {
+      PendingConfirm pc = std::move(pendingConfirms_.front());
+      pendingConfirms_.pop_front();
+      const Result r = console_cmd::fail("rejected", "confirmacao expirada (timeout 60 s)");
+      audit_.write(originName(pc.origin), pc.summary, "rejected");
+      echoMcp(pc.summary, false, r.text);
+      server_.respond(pc.origin, console_cmd::responseJson(r, pc.reqId));
+    }
+    if (pendingConfirms_.empty() || pendingConfirms_.front().shown) return;
+    if (!requestConfirm) {
+      while (!pendingConfirms_.empty()) {
+        PendingConfirm pc = std::move(pendingConfirms_.front());
+        pendingConfirms_.pop_front();
+        const Result r = console_cmd::fail("denied", "confirmacao interativa indisponivel");
+        audit_.write(originName(pc.origin), pc.summary, "denied");
+        echoMcp(pc.summary, false, r.text);
+        server_.respond(pc.origin, console_cmd::responseJson(r, pc.reqId));
+      }
+      return;
+    }
+    PendingConfirm& pc = pendingConfirms_.front();
+    pc.shown = true;
+    const std::uint64_t cid = pc.id;
+    requestConfirm(pc.title, pc.message,
+                   [this, cid]() { resolveConfirm(cid, true); },
+                   [this, cid]() { resolveConfirm(cid, false); });
+  }
+
   void serverEvents() {
     if (!server_.running()) return;
-    const double now = static_cast<double>(std::chrono::duration_cast<std::chrono::milliseconds>(
-                           std::chrono::steady_clock::now().time_since_epoch()).count()) / 1000.0;
+    const double now = monoSec();
     for (console_server::Event& e : server_.drain()) {
       switch (e.kind) {
         case console_server::Event::Request: {
+          const Perm maxPerm = ed_.mcpReadOnly ? Perm::Read : Perm::Edit;
+          if (!e.tool.empty()) {
+            const bool isTrash = (e.tool == "project_trash_file");
+            const bool isOverwrite = (e.tool == "project_create_file" &&
+                                      console_detail::jsonBool(e.argsJson, "overwrite", false));
+            if ((isTrash || isOverwrite) && !ed_.mcpReadOnly) {
+              const std::string summary = buildToolSummary(e.tool, e.argsJson);
+              const std::string targetPath = console_detail::jsonStr(e.argsJson, "path").value_or("");
+              const std::string title = isTrash ? "Confirmar envio para lixeira (MCP)" : "Confirmar sobrescrita de arquivo (MCP)";
+              const std::string msg = isTrash
+                  ? ("Agente MCP pediu para mover '" + targetPath + "' para .tool_trash/. Permitir?")
+                  : ("Agente MCP pediu para sobrescrever '" + targetPath + "'. Permitir?");
+              enqueueConfirm(e.conn, e.id, {}, e.tool, e.argsJson, summary, title, msg);
+              break;
+            }
+            std::string summary;
+            Result res = executeTool(e.tool, e.argsJson, maxPerm, summary);
+            audit_.write(originName(e.conn), summary, res.code);
+            echoMcp(summary, res.ok, res.text);
+            server_.respond(e.conn, console_cmd::responseJson(res, e.id));
+            ed_.requestFrame();
+            break;
+          }
+
+          if (!ed_.mcpReadOnly) {
+            const auto parsed = console_cmd::parse(e.cmd);
+            const auto* cmdDef = parsed.error.empty() && !parsed.name.empty() ? reg_.find(parsed.name) : nullptr;
+            if (cmdDef && cmdDef->perm == Perm::Danger) {
+              enqueueConfirm(e.conn, e.id, e.cmd, {}, {}, e.cmd,
+                             "Confirmar acao destrutiva (MCP)",
+                             "Agente MCP pediu para executar: " + e.cmd);
+              break;
+            }
+          }
+
           console_exec::Request rq;
           rq.origin = e.conn;
           rq.id = e.id;
           rq.line = e.cmd;
-          rq.maxPerm = Perm::Edit;   // Danger nunca pelo canal
+          rq.maxPerm = maxPerm;
           if (!exec_.submit(std::move(rq))) {
             audit_.write(originName(e.conn), e.cmd, "busy");
             server_.respond(e.conn, console_cmd::responseJson(console_cmd::fail("busy", "fila cheia"), e.id));
@@ -327,6 +663,10 @@ class ConsoleHost {
         }
         case console_server::Event::Disconnect:
           exec_.dropOrigin(e.conn);   // resposta pendente e descartada; camera/estado nao voltam
+          pendingConfirms_.erase(
+              std::remove_if(pendingConfirms_.begin(), pendingConfirms_.end(),
+                             [&](const PendingConfirm& p) { return p.origin == e.conn; }),
+              pendingConfirms_.end());
           break;
         case console_server::Event::Audit:
           if (e.denied) denied_.add();
@@ -1073,12 +1413,30 @@ class ConsoleHost {
   // ---------------------------------------------------------------- registro dos comandos
   void registerCommands();
 
+  struct PendingConfirm {
+    std::uint64_t id = 0;
+    std::uint64_t origin = 0;
+    std::int64_t reqId = 0;
+    std::string cmd;
+    std::string tool;
+    std::string argsJson;
+    std::string summary;
+    std::string title;
+    std::string message;
+    std::string deferKey;
+    double deadlineSec = 0.0;
+    bool shown = false;
+  };
+
   Editor& ed_;
   console_cmd::Registry reg_;
   console_exec::Executor exec_;
   console_server::ConsoleServer server_;
   ConsoleAudit audit_;
   console_proto::DeniedAggregator denied_;
+  mcp_files::FileUndoStack fileUndo_;
+  std::deque<PendingConfirm> pendingConfirms_;
+  std::uint64_t nextConfirmId_ = 1;
   Orbit orbit_;
   Bench bench_;
   Sweep sweep_;
@@ -1675,6 +2033,20 @@ inline void ConsoleHost::registerCommands() {
                   "{\"count\":" + std::to_string(count) + ",\"physics\":" + jb(phys) + "}");
   }});
 
+  reg_.add(Command{"file.undo", "file", "desfaz a ultima alteracao de arquivo feita pelo MCP", Perm::Edit, {},
+                   [this](const Parsed&) -> Result {
+    if (ed_.project.root.empty()) return fail("no_project", "nenhum projeto aberto");
+    if (fileUndo_.size() == 0) return fail("empty", "nenhuma alteracao de arquivo para desfazer");
+    const mcp_files::FileResult fr = fileUndo_.undo(ed_.project.root);
+    if (!fr.ok) return fail(fr.code, fr.message);
+    editor::touchAssets();
+    std::string codingStatus = "not_open";
+    if (ed_.onMcpFileChanged) codingStatus = ed_.onMcpFileChanged(ed_.project.root / fr.path, "undo");
+    const std::string data = "{\"reverted\":true,\"path\":" + q(fr.path) + ",\"codingNotified\":" + q(codingStatus) + "}";
+    return okText("file.undo: revertido " + fr.path + " (coding: " + codingStatus + ")", data);
+  }});
+
+  scene_cmds::registerSceneCommands(reg_, ed_);
   registerWorldBuilderCommands(reg_, ed_);   // wb.build/rebuild/clear/stats/lock_statics + recusas das fases futuras
 }
 

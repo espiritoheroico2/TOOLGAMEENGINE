@@ -1,11 +1,11 @@
-# Design: Shader Graph, pivô/eixos, multimaterial, Fluid mechanics, SSS prismatic
+# Design: Shader Nodes, pivô/eixos, multimaterial, Fluid mechanics, SSS prismatic
 
 Data: 2026-12-04. Status: aprovado pelo pedido do usuário ("faça todos, em sequência, sem interrupção").
 Tamanho: projeto (sete entregas independentes, feitas uma por vez, na ordem do plano).
 
 ## Intenção e o porquê
 
-- **Shader Graph**: criar shaders por nodes, com preview em tempo real, e exportar o grafo como HLSL ou GLSL para usar nos objetos. Inspiração: Blender (Shader Editor) e Unity (Shader Graph).
+- **Shader Nodes**: criar shaders por nodes, com preview em tempo real, e exportar o grafo como HLSL ou GLSL para usar nos objetos. Inspiração: Blender (Shader Editor) e Unity (Shader Graph).
 - **Pivô e eixos de objeto importado**: corrigir assets cujo eixo Y vem invertido ou cujo pivô está no lugar errado. Deve aparecer no inspector ao selecionar qualquer objeto com malha.
 - **Multimaterial**: um MeshRenderer com mais de um material, um por slot, como no Blender.
 - **Fluid mechanics**: sistema de emissores estilo Niagara (vários emissores, efeitos, fluidos), mantendo o sistema de partículas atual.
@@ -16,7 +16,7 @@ Tamanho: projeto (sete entregas independentes, feitas uma por vez, na ordem do p
 
 1. Pivô e eixos editáveis por objeto, sem alterar o arquivo importado.
 2. Slots de material por MeshRenderer, com compatibilidade para cenas antigas (um material).
-3. Shader Graph com nodes, preview e exportação HLSL/GLSL.
+3. Shader Nodes com nodes, preview e exportação HLSL/GLSL.
 4. Partícula com shader substituindo o dot, mantendo o caminho atual quando não há shader.
 5. Fluid mechanics como sistema separado, que reutiliza o ECS e o Light Prism.
 6. SSS prismatic desligado por padrão, sem custo quando inativo.
@@ -56,7 +56,7 @@ Escolha minha: B. A matriz final de desenho é `W * F`, onde `W` é a matriz de 
 
 Escolha minha: A, com um componente `MaterialSlots` por entidade (índice → nome de material), para não mexer no guarda do `MeshRenderer`.
 
-### Shader Graph (entrega 3)
+### Shader Nodes (entrega 3)
 
 - **A. Grafo de nodes interpretado em tempo de execução (CPU) com preview por raster simples.** Rápido de fazer, mas não gera código de verdade.
 - **B. Grafo com geração de código HLSL/GLSL e preview compilado pelo RHI que já existe.** Escolhida. O grafo é a fonte; o código é derivado. O preview usa o caminho de shader do editor.
@@ -85,7 +85,7 @@ Escolha minha: B. Emissores com módulos (spawn, força, colisão, cor ao longo 
 
 1. Pivô e eixos (`MeshImportFix`) + inspector + testes.
 2. Multimaterial (`MaterialSlots`) + inspector + testes.
-3. Shader Graph: modelo de grafo, geração HLSL/GLSL, testes; janela com preview.
+3. Shader Nodes: modelo de grafo, geração HLSL/GLSL, testes; janela com preview.
 4. Partícula com shader.
 5. Fluid mechanics.
 6. SSS prismatic: Settings, curva por material, aplicação no Light Prism.

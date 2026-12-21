@@ -32,7 +32,11 @@ int main() {
   }
   {  // tools/list
     const std::string r = mb::handleLine("{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":\"tools/list\"}", be);
-    Check(Contains(r, "\"id\":\"a\"") && Contains(r, "run_console_command") && Contains(r, "list_console_commands") && Contains(r, "inputSchema"), "tools/list: duas ferramentas e id string ecoado");
+    Check(Contains(r, "\"id\":\"a\"") && Contains(r, "run_console_command") && Contains(r, "list_console_commands") &&
+              Contains(r, "project_list_files") && Contains(r, "project_read_file") &&
+              Contains(r, "project_create_file") && Contains(r, "project_edit_file") &&
+              Contains(r, "project_rename_file") && Contains(r, "project_trash_file") && Contains(r, "inputSchema"),
+          "tools/list: 8 ferramentas e id string ecoado");
   }
   {  // tools/call -> comando
     const std::string r = mb::handleLine("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"run_console_command\",\"arguments\":{\"cmd\":\"camera.orbit quadros=300\"}}}", be);
@@ -63,6 +67,37 @@ int main() {
     Check(ok.ok && ok.text == "{\"n\":2}", "data objeto volta como JSON");
     const auto s = mb::parseSession("{\"pid\":12,\"pipe\":\"\\\\\\\\.\\\\pipe\\\\toolengine-12\",\"token\":\"abc\",\"project\":\"C:\\\\p\"}");
     Check(s && s->pipe == "\\\\.\\pipe\\toolengine-12" && s->token == "abc" && s->project == "C:\\p", "parseSession le pipe/token/project");
+  }
+  {  // project_edit_file com payload multilinha > 4 KB, aspas e barras; round-trip com console_proto
+    editorUp = true;
+    fakeReply = "{\"id\":20,\"ok\":true,\"code\":\"ok\",\"data\":{\"path\":\"Assets/Scripts/A.tool.cpp\",\"replacements\":1}}";
+    std::string bigNew;
+    for (int i = 0; i < 200; ++i) bigNew += "auto s = \\\"oi\\\\n\\\";\\n";
+    const std::string call =
+        "{\"jsonrpc\":\"2.0\",\"id\":20,\"method\":\"tools/call\",\"params\":{\"name\":\"project_edit_file\","
+        "\"arguments\":{\"path\":\"Assets/Scripts/A.tool.cpp\",\"oldText\":\"old\",\"newText\":\"" + bigNew + "\"}}}";
+    Check(call.size() > 4096, "chamada project_edit_file > 4 KB");
+    const std::string resp = mb::handleLine(call, be);
+    Check(Contains(resp, "\"isError\":false") && Contains(resp, "Assets/Scripts/A.tool.cpp"),
+          "project_edit_file devolve resultado ok");
+    Check(lastCmd.rfind("{\"tool\":\"project_edit_file\",\"args\":", 0) == 0, "frame repassado com tool e args");
+
+    const mb::ToolCall tc = mb::mapToolCall("project_edit_file",
+        "{\"name\":\"project_edit_file\",\"arguments\":{\"path\":\"Assets/Scripts/A.tool.cpp\",\"oldText\":\"old\",\"newText\":\"" + bigNew + "\"}}");
+    Check(tc.ok && tc.tool == "project_edit_file", "mapToolCall monta tool/args");
+    const std::string frame = mb::buildToolRequest(20, "tok", tc.tool, tc.argsJson);
+    Check(frame.size() > 4096, "buildToolRequest aceita > 4096 bytes");
+    const auto parsed = editor::console_proto::parseRequest(frame);
+    Check(parsed.error.empty() && parsed.tool == "project_edit_file" && Contains(parsed.argsJson, "Assets/Scripts/A.tool.cpp"),
+          "buildToolRequest e aceito por console_proto::parseRequest");
+
+    // Validacao de argumentos obrigatorios nas ferramentas de arquivo
+    Check(Contains(mb::handleLine("{\"id\":21,\"method\":\"tools/call\",\"params\":{\"name\":\"project_read_file\",\"arguments\":{}}}", be), "-32602"),
+          "project_read_file sem path -> -32602");
+    Check(Contains(mb::handleLine("{\"id\":22,\"method\":\"tools/call\",\"params\":{\"name\":\"project_edit_file\",\"arguments\":{\"path\":\"a\",\"oldText\":\"\"}}}", be), "-32602"),
+          "project_edit_file sem newText/oldText vazio -> -32602");
+    Check(Contains(mb::handleLine("{\"id\":23,\"method\":\"tools/call\",\"params\":{\"name\":\"project_list_files\"}}", be), "\"isError\":false"),
+          "project_list_files sem arguments passa");
   }
 
   std::printf("%s\n", gFailures == 0 ? "todos os testes passaram" : "HA FALHAS");

@@ -23,7 +23,7 @@ Atualizado em 2026-12-14. A fonte única de verdade para o planejamento ativo é
 | `02` | [`02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md`](planos/02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md) | **#2 — Iluminação & GI** | Probe GI / DDGI em 3 fases: correção de popping em câmera, `wallMask` e vazamentos, DDGI compute 100% GPU + dual-cascade toroidal e controles expandidos em Settings |
 | `03` | [`03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md`](planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) | **#3 — GPU & Shaders** | Reparo de shaders (incl. OpenGL `SPIRV_Cross_Combined*` + avisos FXC), `RenderGraph` declarativo + split de `gpu_renderer.hpp`, ativação ponta a ponta de GPU DDGI / Froxel Fog / ReSTIR / ShadowAtlas e backlog GPU/Bistro/FSR |
 | `04` | [`04_PLANO_ECS_FISICA_E_ESCALA.md`](planos/04_PLANO_ECS_FISICA_E_ESCALA.md) | **#4 — ECS & Física** | Escala para 100k–1M entidades (`World`, `em_sync`, streaming), solver/broadphase/sleep por ilha no Newtoon, partículas ECS GPU no editor e runtime de IA |
-| `05` | [`05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md`](planos/05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md) | **#5 — Ferramentas & Futuro** | Mesh Editor (PolyMesh/UV), Sprite Editor/2D/Pong, Shader Graph + `.tmat`, Level Maker, animação esqueletal, áudio/scripting/navegação e backlog de IA local |
+| `05` | [`05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md`](planos/05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md) | **#5 — Ferramentas & Futuro** | Mesh Editor (PolyMesh/UV), Sprite Editor/2D/Pong, Shader Nodes + `.tmat`, Level Maker, animação esqueletal, áudio/scripting/navegação e backlog de IA local |
 
 ## Documentos Finalizados (`finalizados/`)
 
@@ -60,3 +60,9 @@ Estes documentos não são etapas. Servem para decidir se e quando algo entra no
 - [`referencia/LEIA_ME_PROJETO_FINAL.txt`](referencia/LEIA_ME_PROJETO_FINAL.txt): copiado para a pasta final pelo CMake.
 - [`NARRATIVE_30_FLUXOS.md`](NARRATIVE_30_FLUXOS.md) e [`SETTINGS_INVENTARIO.md`](SETTINGS_INVENTARIO.md): fluxos de narrativa e inventário de configurações.
 - [`diag/perf_roteiro/baseline_20261210_042135.md`](diag/perf_roteiro/baseline_20261210_042135.md): baseline preservado do roteiro de desempenho.
+
+| `07` | [`07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md`](planos/07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md) | **Rota Gemini (20/12/2026)** | Ordem dos lotes, regras e comandos `agy` para os planos 08, 09 e 10 |
+| `08` | [`08_PLANO_GI_LIGHTPRISM_V2.md`](planos/08_PLANO_GI_LIGHTPRISM_V2.md) | **GI do Light Prism v2 (LP-GI 3.0)** | Fim dos saltos de tom, espacamento configuravel, volumes de GI, custo menor que o do RT; melhorias no GI do RT |
+| `09` | [`09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md`](planos/09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md) | **Sprite e Sprite Editor** | Bug do Sprite branco (causa no Inspector) e Sprite Editor novo com controles na raiz do SpriteUI |
+| `10` | [`10_PLANO_ANIMACAO.md`](planos/10_PLANO_ANIMACAO.md) | **Animacao** | Auditoria do que existe e lotes para timeline, glTF com ossos, skinning na GPU e API de script |
+| `11` | [`11_PLANO_MCP_FERRAMENTAS.md`](planos/11_PLANO_MCP_FERRAMENTAS.md) | **MCP e ferramentas do editor** | Ponte MCP (`ToolEditor.exe --mcp`) com mais comandos e acesso aos scripts; 124 comandos planejados em 20 grupos |

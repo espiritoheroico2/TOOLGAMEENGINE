@@ -15,13 +15,14 @@ cbuffer OccBatchBuffer : register(b6) {
   float4 params;       // x = 0.5 * altura * P11 (pixels por unidade a distancia 1), y = tamanho minimo em pixels, z = near
 };
 
-struct VSIn { float3 pos : ATTRIB0; float3 normal : ATTRIB1; float2 uv : ATTRIB2; uint iid : SV_InstanceID; };
+struct VSIn { float3 pos : ATTRIB0; float3 normal : ATTRIB1; float2 uv : ATTRIB2; uint iid : ATTRIB3; };
 struct VSInEm { float3 pos : ATTRIB0; float3 normal : ATTRIB1; float2 uv : ATTRIB2; uint iid : ATTRIB3; };
 struct VSOut { float4 clip : SV_Position; float depthView : TEXCOORD0; };
 
 VSOut VSMain(VSIn i) {
   VSOut o;
-  InstanceData inst = Instances[batchInfo.x + i.iid];
+  // ATTRIB3 (identityInstBuf_) ja entrega firstInstance + k no Vulkan e no D3D12 (SV_InstanceID varia por backend).
+  InstanceData inst = Instances[i.iid];
   float4x4 world = inst.world;
   float3 c; float r;
   bool ok = WorldSphere(world, sphere, c, r);

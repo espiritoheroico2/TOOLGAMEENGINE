@@ -229,6 +229,127 @@ void TestItemsAreDeterministic() {
     CHECK(first.size() == second.size());
 }
 
+void TestSwatchesAddSelectRemove() {
+    ColorPickerControl picker(Vec4{1.0f, 0.0f, 0.0f, 1.0f});
+    picker.SetSwatches({Vec4{0.0f, 1.0f, 0.0f, 1.0f}, Vec4{0.0f, 0.0f, 1.0f, 0.5f}});
+    CHECK(picker.Swatches().size() == 2);
+    CHECK(picker.SelectedSwatch() == kNoColorSwatch);
+
+    CHECK(picker.SelectSwatch(1));
+    CHECK(picker.SelectedSwatch() == 1);
+    CHECK(picker.Channel(ColorChannel::Blue) == 255);
+    CHECK(picker.Channel(ColorChannel::Alpha) == 128);
+    CHECK(!picker.SelectSwatch(99));
+
+    CHECK(picker.SetColor(Vec4{1.0f, 1.0f, 0.0f, 1.0f}));
+    CHECK(picker.SelectedSwatch() == kNoColorSwatch); // edicao manual limpa o swatch ativo
+    CHECK(picker.AddCurrentSwatch());
+    CHECK(picker.Swatches().size() == 3);
+    CHECK(picker.SelectedSwatch() == 2);
+
+    // Remover indice anterior ajusta o indice selecionado.
+    CHECK(picker.RemoveSwatch(0));
+    CHECK(picker.Swatches().size() == 2);
+    CHECK(picker.SelectedSwatch() == 1);
+    CHECK(picker.RemoveSwatch(1));
+    CHECK(picker.SelectedSwatch() == kNoColorSwatch);
+    CHECK(!picker.RemoveSwatch(10));
+}
+
+void TestPointerInteractionSvHueAlphaAndSwatches() {
+    ColorPickerStyle style;
+    style.showPalette = true;
+    style.swatchColumns = 4;
+    style.swatchCount = 2;
+    const ColorPickerLayout layout = LayoutColorPicker(Rect{{0.0f, 0.0f}, {240.0f, 340.0f}}, style);
+    CHECK(layout.swatches.size() == 2);
+
+    ColorPickerControl picker(Vec4{1.0f, 0.0f, 0.0f, 1.0f});
+    picker.SetSwatches({Vec4{0.0f, 1.0f, 0.0f, 1.0f}, Vec4{0.0f, 0.0f, 1.0f, 1.0f}});
+
+    // Clique e arrasto na area SV (canto inferior esquerdo -> S=0, V=0 -> preto).
+    const Vec2 svCenter{layout.saturationValue.position.x + 0.5f * layout.saturationValue.size.x,
+                        layout.saturationValue.position.y + 0.5f * layout.saturationValue.size.y};
+    auto r = picker.OnPointer({Elements::PointerPhase::Down, svCenter, 0, true}, layout);
+    CHECK(r.consumed);
+    CHECK(r.colorChanged);
+    CHECK(picker.ActiveDrag() == ColorPickerDragTarget::SaturationValue);
+    CHECK(Near(picker.Saturation(), 0.5f, 0.01f));
+    CHECK(Near(picker.Value(), 0.5f, 0.01f));
+
+    // Arrasto continua mesmo se ponteiro sair da caixa, prendido em [0, 1].
+    r = picker.OnPointer({Elements::PointerPhase::Move,
+                          {layout.saturationValue.position.x - 20.0f, layout.saturationValue.position.y},
+                          0, false},
+                         layout);
+    CHECK(r.consumed);
+    CHECK(Near(picker.Saturation(), 0.0f, 1.0e-5f));
+    CHECK(Near(picker.Value(), 1.0f, 1.0e-5f));
+
+    r = picker.OnPointer({Elements::PointerPhase::Up, {0.0f, 0.0f}, 0, false}, layout);
+    CHECK(r.consumed);
+    CHECK(picker.ActiveDrag() == ColorPickerDragTarget::None);
+
+    // Clique e arrasto na barra de Hue (meio -> ciano, hue ~ 0.5).
+    const Vec2 hueMid{layout.hue.position.x + 0.5f * layout.hue.size.x,
+                      layout.hue.position.y + 0.5f * layout.hue.size.y};
+    r = picker.OnPointer({Elements::PointerPhase::Down, hueMid, 0, true}, layout);
+    CHECK(r.consumed && r.colorChanged);
+    CHECK(picker.ActiveDrag() == ColorPickerDragTarget::Hue);
+    CHECK(Near(picker.Hue(), 0.5f, 0.01f));
+    (void)picker.OnPointer({Elements::PointerPhase::Up, hueMid, 0, true}, layout);
+
+    // Clique na barra de Alfa (25%).
+    const Vec2 alphaQuarter{layout.alpha.position.x + 0.25f * layout.alpha.size.x,
+                            layout.alpha.position.y + 0.5f * layout.alpha.size.y};
+    r = picker.OnPointer({Elements::PointerPhase::Down, alphaQuarter, 0, true}, layout);
+    CHECK(r.consumed && r.colorChanged);
+    CHECK(Near(picker.Sample().w, 0.25f, 0.01f));
+    (void)picker.OnPointer({Elements::PointerPhase::Up, alphaQuarter, 0, true}, layout);
+
+    // Clique no swatch 1 (azul opaco).
+    const Vec2 sw1{layout.swatches[1].position.x + 2.0f, layout.swatches[1].position.y + 2.0f};
+    r = picker.OnPointer({Elements::PointerPhase::Down, sw1, 0, true}, layout);
+    CHECK(r.consumed && r.swatchSelected && r.colorChanged);
+    CHECK(picker.SelectedSwatch() == 1);
+    CHECK(picker.Channel(ColorChannel::Blue) == 255);
+
+    // Clique no campo HEX e na amostra original (reverter).
+    const Vec2 hexPt{layout.hexField.position.x + 4.0f, layout.hexField.position.y + 4.0f};
+    r = picker.OnPointer({Elements::PointerPhase::Down, hexPt, 0, true}, layout);
+    CHECK(r.consumed && r.hexFieldClicked);
+
+    const Vec2 origPt{layout.sampleOriginal.position.x + 4.0f, layout.sampleOriginal.position.y + 4.0f};
+    r = picker.OnPointer({Elements::PointerPhase::Down, origPt, 0, true}, layout);
+    CHECK(r.consumed && r.revertClicked && r.colorChanged);
+    CHECK(picker.Channel(ColorChannel::Red) == 255);
+
+    // Controle desabilitado ignora ponteiro.
+    picker.disabled = true;
+    r = picker.OnPointer({Elements::PointerPhase::Down, sw1, 0, true}, layout);
+    CHECK(!r.consumed && !r.swatchSelected);
+}
+
+void TestBuildItemsWithSwatches() {
+    ColorPickerStyle style;
+    style.showPalette = true;
+    style.swatchColumns = 4;
+    style.swatchCount = 2;
+    const ColorPickerLayout layout = LayoutColorPicker(Rect{{0.0f, 0.0f}, {240.0f, 340.0f}}, style);
+    ColorPickerControl picker(Vec4{1.0f, 0.0f, 0.0f, 1.0f});
+    picker.SetSwatches({Vec4{0.0f, 1.0f, 0.0f, 1.0f}, Vec4{0.0f, 0.0f, 1.0f, 0.5f}});
+    (void)picker.SelectSwatch(1);
+
+    const auto items = BuildColorPickerItems(picker, layout, UIHandle{}, style, 0.0f, 0);
+    ColorPickerStyle noPaletteStyle;
+    const auto baseLayout = LayoutColorPicker(Rect{{0.0f, 0.0f}, {240.0f, 340.0f}}, noPaletteStyle);
+    const auto baseItems = BuildColorPickerItems(picker, baseLayout, UIHandle{}, noPaletteStyle, 0.0f, 0);
+    CHECK(items.size() > baseItems.size());
+    for (const auto& item : items) {
+        CHECK(IsFinite(item.layout.resolvedPosition) && IsFinite(item.layout.resolvedSize));
+    }
+}
+
 } // namespace
 
 int main() {
@@ -251,6 +372,9 @@ int main() {
     TestMarkerCentersFollowValues();
     TestBuildItemsCoverEveryArea();
     TestItemsAreDeterministic();
+    TestSwatchesAddSelectRemove();
+    TestPointerInteractionSvHueAlphaAndSwatches();
+    TestBuildItemsWithSwatches();
 
     std::printf("color picker: %d checks, %d failed\n", run, failed);
     return failed == 0 ? 0 : 1;

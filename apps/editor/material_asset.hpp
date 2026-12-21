@@ -33,6 +33,8 @@ struct MaterialAsset {
   float uvOffset[2] = {0.f, 0.f};           // deslocamento da UV
   float alphaCutoff = 0.f;                  // 0..1; > 0 descarta pixels com alfa menor (so vale em Blend::Alpha)
   bool textureNearest = false;              // true: forca filtro Nearest (pixel art)
+  std::string shaderGraph;                  // caminho relativo do grafo Shader Nodes (.shadernodes.json); vazio = shader fixo
+  int bakeRes = 512;                        // resolucao do bake CPU quando shaderGraph esta preenchido (16..2048)
 };
 
 // True se o nome do shader esta na biblioteca suportada (pbr, unlit, glossy, reflective, hologram, toon, emissive).
@@ -86,6 +88,7 @@ inline MaterialAsset clamped(MaterialAsset m) {
   for (float& t : m.uvTiling) t = (t != t || t <= 0.f) ? 1.f : std::min(t, 1000.f);
   for (float& o : m.uvOffset) o = (o != o) ? 0.f : std::clamp(o, -1000.f, 1000.f);
   m.alphaCutoff = c01(m.alphaCutoff);
+  m.bakeRes = (m.bakeRes <= 0) ? 512 : std::clamp(m.bakeRes, 16, 2048);
   return m;
 }
 
@@ -109,10 +112,20 @@ inline bool fromJson(const std::string& text, MaterialAsset& out, std::string& e
     const std::string& b = (*j)["blend"].asString();
     m.blend = b == "alpha" ? Blend::Alpha : b == "additive" ? Blend::Additive : Blend::Opaque;
   }
+  if (j->has("shaderGraph")) m.shaderGraph = (*j)["shaderGraph"].asString();
   if (j->has("shader")) {
-    m.shader = (*j)["shader"].asString();
-    if (!isKnownShader(m.shader)) err = "unknown shader '" + m.shader + "', using 'pbr'";
+    const std::string& sh = (*j)["shader"].asString();
+    if (isKnownShader(sh)) {
+      m.shader = sh;
+    } else if (sh.size() > 5 && sh.compare(sh.size() - 5, 5, ".json") == 0) {
+      // Compatibilidade: se "shader" vier com caminho .json, trata como grafo de nos.
+      if (m.shaderGraph.empty()) m.shaderGraph = sh;
+    } else {
+      m.shader = sh;
+      err = "unknown shader '" + sh + "', using 'pbr'";
+    }
   }
+  m.bakeRes = static_cast<int>((*j)["bakeRes"].asNumber(m.bakeRes));
   m.doubleSided = (*j)["doubleSided"].asBool(m.doubleSided);
   // Campos novos: chave ausente (material antigo) = padrao.
   if (j->has("normalMap")) m.normalMap = (*j)["normalMap"].asString();
@@ -154,6 +167,8 @@ inline std::string toJson(const MaterialAsset& m) {
   j.set("uvOffset", of);
   j.set("alphaCutoff", static_cast<double>(m.alphaCutoff));
   j.set("textureNearest", m.textureNearest);
+  j.set("shaderGraph", m.shaderGraph);
+  j.set("bakeRes", static_cast<double>(m.bakeRes));
   return j.dump();
 }
 

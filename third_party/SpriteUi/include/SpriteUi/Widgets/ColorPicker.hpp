@@ -25,10 +25,13 @@
 
 #include "SpriteUi/Core/Handle.hpp"
 #include "SpriteUi/Core/Math.hpp"
+#include "SpriteUi/Elements/PointerEvent.hpp"
 #include "SpriteUi/Rendering/DrawList.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -44,6 +47,20 @@ struct HsvColor {
     float value = 1.0f;
     [[nodiscard]] bool operator==(const HsvColor& other) const noexcept = default;
 };
+
+inline constexpr std::size_t kNoColorSwatch = std::numeric_limits<std::size_t>::max();
+
+enum class ColorPickerDragTarget : std::uint8_t { None, SaturationValue, Hue, Alpha };
+
+struct ColorPickerPointerResult {
+    bool colorChanged = false;
+    bool swatchSelected = false;
+    bool hexFieldClicked = false;
+    bool revertClicked = false;
+    bool consumed = false;
+};
+
+struct ColorPickerLayout;
 
 class ColorPickerControl {
 public:
@@ -83,6 +100,20 @@ public:
     // Volta a cor original (cancelar). Retorna true se mudou.
     [[nodiscard]] bool Revert() noexcept;
 
+    // Paleta de swatches: selecao, adicao e remocao.
+    [[nodiscard]] const std::vector<Vec4>& Swatches() const noexcept { return swatches_; }
+    [[nodiscard]] std::size_t SelectedSwatch() const noexcept { return selectedSwatch_; }
+    void SetSwatches(std::vector<Vec4> swatches);
+    [[nodiscard]] bool SelectSwatch(std::size_t index) noexcept;
+    [[nodiscard]] bool AddSwatch(Vec4 color);
+    [[nodiscard]] bool AddCurrentSwatch();
+    [[nodiscard]] bool RemoveSwatch(std::size_t index) noexcept;
+
+    // Interacao completa de ponteiro (clique e arrasto) sobre SV, Hue, Alfa, amostra e swatches.
+    [[nodiscard]] ColorPickerPointerResult OnPointer(const Elements::PointerEvent& event,
+                                                     const ColorPickerLayout& layout) noexcept;
+    [[nodiscard]] ColorPickerDragTarget ActiveDrag() const noexcept { return activeDrag_; }
+
 private:
     struct State {
         HsvColor hsv{};
@@ -96,6 +127,9 @@ private:
     HsvColor hsv_{};
     float alpha_ = 1.0f;
     State original_{};
+    std::vector<Vec4> swatches_{};
+    std::size_t selectedSwatch_ = kNoColorSwatch;
+    ColorPickerDragTarget activeDrag_ = ColorPickerDragTarget::None;
 };
 
 // Retangulos do seletor, em coordenadas absolutas. Os campos R, G, B e A ficam numa linha; o HEX e a amostra
@@ -108,6 +142,7 @@ struct ColorPickerLayout {
     Rect sampleCurrent;
     Rect hexField;
     std::array<Rect, 4> channelFields{}; // Ordem: Red, Green, Blue, Alpha.
+    std::vector<Rect> swatches{};        // Grade de swatches (vazia quando showPalette e false).
 };
 
 // Cores do estilo sao sRGB sem premultiplicar, como as da amostra. Medidas em pixels logicos.
@@ -125,6 +160,12 @@ struct ColorPickerStyle {
     Vec4 markerEdge{0.0f, 0.0f, 0.0f, 1.0f};
     Vec4 checkerLight{0.85f, 0.85f, 0.85f, 1.0f};
     Vec4 checkerDark{0.55f, 0.55f, 0.55f, 1.0f};
+    // Novos campos com padrao no fim para manter compatibilidade com chamadas existentes.
+    bool showPalette = false;
+    int swatchColumns = 8;
+    float swatchSize = 16.0f;
+    float swatchGap = 4.0f;
+    std::size_t swatchCount = 0;
 };
 
 // Divide bounds nas areas do seletor. A area 2D ocupa o espaco que sobra acima das faixas e das linhas fixas.

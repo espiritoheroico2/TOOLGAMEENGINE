@@ -27,6 +27,7 @@
 #include "game_grid.hpp"
 #include "narrative_model.hpp"
 #include "shader_graph.hpp"
+#include "shader_bake.hpp"
 #include "fluid_mechanics.hpp"
 #include "sss_prismatic.hpp"
 #include "node_model.hpp"
@@ -226,6 +227,8 @@ struct Editor {
   // Janelas novas (dados): grafo do Shader Graph, simulacao do Fluid Mechanics e a curva do Subsurface Prismatic.
   // As janelas SpriteUI leem e alteram estes dados; a simulacao so anda quando o Play da janela Fluid esta ligado.
   ::editor::shader_graph::Graph shaderGraph;
+  ::editor::shader_bake::BakeCache shaderBakeCache;
+  std::string shaderGraphEditRequest;
   ::editor::fluid::Sim fluidSim;
   ::editor::sss::Curve sssCurve;
   std::string selectedMaterialPath;   // material selecionado no Assets para edicao no Inspector
@@ -238,6 +241,11 @@ struct Editor {
   bool showEditMesh = true, showPaintMesh = false;   // janelas de recursos futuros (so aviso de "em desenvolvimento")
   bool showAssets = true, showScenes = true, showCoding = true, showNarrative = true, showSettings = true, showInputMap = false;
   bool showShaderGraph = false, showFluid = false, showSssCurve = false, showAnimGraph = false;   // janelas novas: fechadas ao abrir o editor
+  bool showMcpServer = false;         // janela Window > MCP Server
+  bool autoStartConsoleServer = false; // liga ConsoleServer automaticamente ao abrir o editor (sem headless)
+  bool mcpReadOnly = false;           // restringe canal externo/MCP a comandos e ferramentas de leitura
+  // Hook na thread principal para avisar a janela Coding quando o MCP altera um arquivo no disco.
+  std::function<std::string(const std::filesystem::path& absPath, std::string_view kind)> onMcpFileChanged;
   // Mesh Editor (plano 43, escopo 3): a flag showEditMesh abre a janela; a camera orbital e o modo sao do editor.
   float meshYaw = 0.6f, meshPitch = 0.35f, meshDist = 3.f;
   std::uint64_t meshFramedKey = 0;      // entidade (indice+geracao+1) cuja camera ja foi enquadrada na malha
@@ -2545,6 +2553,14 @@ private:
     memo.ptr = resolve(); memo.valid = true; memo.key = key;
     return memo.ptr;
   }
+  // Amostra uma textura do projeto para o bake CPU do Shader Graph (PNG/JPG/etc via AssetLib).
+  shader_graph::V4 sampleProjectTexture(const std::string& rel, float u, float v) {
+    const tool::Texture* t = lib.texture(rel);
+    if (!t || !t->valid()) return {1.f, 1.f, 1.f, 1.f};
+    tool::u8 px[4]{255, 255, 255, 255};
+    t->texel(u, v, px);
+    return {px[0] / 255.f, px[1] / 255.f, px[2] / 255.f, px[3] / 255.f};
+  }
   std::string matRoot_;   // raiz do projeto em string (atualizada em renderScene): evita converter o caminho a cada objeto
   // Material de um MeshRenderer (campos locais + material do projeto + texturas). `highlightSel` realca o objeto selecionado.
   // Fonte unica: o desenho da CPU (renderScene) e o Entity Manager (em_sync.hpp) usam esta funcao, entao os dois desenham igual.
@@ -2568,8 +2584,30 @@ private:
     if (mr.shape == kSpriteShape) { m.alphaBlend = true; m.sortOrder = mr.sortOrder; }   // Q-213: passe transparente, alfa da imagem vale
     if (m.transmission > 0.01f && m.opacity >= 0.999f) m.opacity = 0.96f;
     if (ma) { applyMaterialAsset(m, *ma); m.shaderMode = material_asset::shaderModeOf(ma->shader); }
-    if (const char* tex = textureOf(mr, ma); tex[0]) m.albedoMap = static_cast<decltype(m.albedoMap)>(memoLookup(memo.tex, tex, [&]() -> const void* { return lib.textureAsync(tex); }));
-    if (const char* nm = ma ? normalMapOf(ma) : mr.normalMapPath(); nm[0]) m.normalMap = static_cast<decltype(m.normalMap)>(memoLookup(memo.nm, nm, [&]() -> const void* { return lib.textureAsync(nm); }));   // normal map (nullptr se nao carregou)
+    bool bakedApplied = false;
+    if (ma && !ma->shaderGraph.empty()) {
+      const fs::path gpath = project.resolve(ma->shaderGraph);
+      if (!gpath.empty()) {
+        const auto* baked = shaderBakeCache.get(
+            gpath.string(), ma->bakeRes, time,
+            [this](const std::string& rel) -> const tool::Texture* { return lib.texture(rel); },
+            [this](tool::u64 id) { if (apiActive != 0) gpu.forgetTexture(id); });
+        if (baked) {
+          m.albedoMap = &baked->albedoOpacity;
+          m.albedo = {1.f, 1.f, 1.f};
+          m.normalMap = baked->hasNormal ? &baked->normal : nullptr;
+          m.roughness = baked->avgRoughness;
+          m.metallic = baked->avgMetallic;
+          m.emissive = emissionOf(mr) + baked->avgEmissive;
+          m.opacity = ma->blend == material_asset::Blend::Opaque ? 1.f : baked->avgOpacity;
+          bakedApplied = true;
+        }
+      }
+    }
+    if (!bakedApplied) {
+      if (const char* tex = textureOf(mr, ma); tex[0]) m.albedoMap = static_cast<decltype(m.albedoMap)>(memoLookup(memo.tex, tex, [&]() -> const void* { return lib.textureAsync(tex); }));
+      if (const char* nm = ma ? normalMapOf(ma) : mr.normalMapPath(); nm[0]) m.normalMap = static_cast<decltype(m.normalMap)>(memoLookup(memo.nm, nm, [&]() -> const void* { return lib.textureAsync(nm); }));   // normal map (nullptr se nao carregou)
+    }
     if (highlightSel && e == selected) m.albedo = m.albedo * 1.25f;
     return m;
   }

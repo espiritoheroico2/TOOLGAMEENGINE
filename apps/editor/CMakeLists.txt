@@ -386,6 +386,10 @@ add_test(NAME Editor.ConsoleProto COMMAND editor_console_proto_tests)
 add_executable(editor_mcp_bridge_tests tests/test_mcp_bridge.cpp)
 target_include_directories(editor_mcp_bridge_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME Editor.McpBridge COMMAND editor_mcp_bridge_tests)
+# Arquivos do projeto pelo MCP (mcp_files.hpp): confinamento a pasta, lixeira e desfazer. Funcoes puras.
+add_executable(editor_mcp_files_tests tests/test_mcp_files.cpp)
+target_include_directories(editor_mcp_files_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.McpFiles COMMAND editor_mcp_files_tests)
 
 # Registro de quadros lentos (spike_log.hpp, TOOL_SPIKE_LOG): linha de texto por quadro lento. Funcao pura, sem janela.
 add_executable(editor_spike_log_tests tests/test_spike_log.cpp)
@@ -734,6 +738,12 @@ target_include_directories(editor_shader_graph_tests PRIVATE ${CMAKE_CURRENT_SOU
 target_link_libraries(editor_shader_graph_tests PRIVATE tool::core)
 add_test(NAME Editor.ShaderGraph COMMAND editor_shader_graph_tests)
 
+# T3: bake CPU de Shader Nodes em texturas (shader_bake.hpp) e compatibilidade de MaterialAsset. Sem janela.
+add_executable(editor_shader_bake_tests tests/test_shader_bake.cpp)
+target_include_directories(editor_shader_bake_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(editor_shader_bake_tests PRIVATE tool::scene tool::render tool::narrative tool::physics tool::input tool::rhi tool::audio tool::assets tool::pack tool::mod tool::core tool::canvas)
+add_test(NAME Editor.ShaderBake COMMAND editor_shader_bake_tests)
+
 # Plano 01: Result<T,E>, CommandHistory, TransformDeltaCmd, CompositeCmd e ActionRegistry. Sem janela.
 add_executable(editor_command_history_tests tests/test_command_history.cpp)
 target_include_directories(editor_command_history_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -745,3 +755,19 @@ add_executable(editor_follow_target_cache_tests tests/test_follow_target_cache.c
 target_include_directories(editor_follow_target_cache_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(editor_follow_target_cache_tests PRIVATE tool::ecs)
 add_test(NAME Editor.FollowTargetCache COMMAND editor_follow_target_cache_tests)
+
+# T4: geracao de JSON da janela Window > MCP Server (mcp_panel.hpp), sem janela.
+if(TOOL_WITH_SPRITEUI)
+  add_executable(editor_mcp_panel_tests tests/test_mcp_panel.cpp)
+  target_include_directories(editor_mcp_panel_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(editor_mcp_panel_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool::scene tool::render tool::narrative tool::physics tool::input tool::rhi tool::audio tool::assets tool::pack tool::mod tool::canvas)
+  add_test(NAME Editor.McpPanel COMMAND editor_mcp_panel_tests)
+  # Dropdown da SpriteUI: altura maxima, busca e scroll bar (sem janela).
+  add_executable(editor_dropdown_search_scroll_tests tests/test_dropdown_search_scroll.cpp)
+  target_link_libraries(editor_dropdown_search_scroll_tests PRIVATE SpriteUi::SpriteUI)
+  add_test(NAME Editor.DropdownSearchScroll COMMAND editor_dropdown_search_scroll_tests)
+  # Combo "Game resolution" de SettingsPanel: clique (Down+Up) abre a lista com popup visivel.
+  add_executable(editor_settings_resolution_dropdown_tests tests/test_settings_resolution_dropdown.cpp)
+  target_link_libraries(editor_settings_resolution_dropdown_tests PRIVATE SpriteUi::SpriteUI)
+  add_test(NAME Editor.SettingsResolutionDropdown COMMAND editor_settings_resolution_dropdown_tests)
+endif()

@@ -249,7 +249,7 @@ class View {
     }
     std::uint64_t paint = 1000;
     addFrame(extra, paint);
-    addContent(extra, paint);
+    addContent(extra, paint, frameClip);
     addScrollbar(extra, paint, bar_, scroll_);
     addScrollbar(extra, paint, listBar_, listScroll_);
     scene.renderItems.insert(scene.renderItems.end(), extra.begin(), extra.end());
@@ -677,17 +677,19 @@ class View {
     return s;
   }
 
-  // Corta o texto com "..." no fim para caber em `maxWidth` (nunca invade o que vem depois).
+  // Corta o texto com "..." no fim para caber em `maxWidth` (nunca vaza da celula em janela estreita).
   Shaped shapeFit(const std::string& utf8, float size, float maxWidth) const {
+    if (maxWidth <= 0.f) return Shaped{};
     Shaped s = shape(utf8, size);
-    if (maxWidth <= 0.f || s.layout.size.x <= maxWidth) return s;
+    if (s.layout.size.x <= maxWidth) return s;
     std::string cut = utf8;
     while (!cut.empty()) {
       SM::PopUtf8(cut);
       s = shape(cut + "...", size);
       if (s.layout.size.x <= maxWidth) return s;
     }
-    return shape("...", size);
+    const Shaped dots = shape("...", size);
+    return dots.layout.size.x <= maxWidth ? dots : Shaped{};
   }
   // Altura do conteudo da lista (todas as cenas) e da area visivel (kMaxRows linhas), para a barra da lista.
   float listContentH() const { return static_cast<float>(rows_.size()) * Theme::kRowHeight; }
@@ -991,7 +993,7 @@ class View {
   }
 
   // Gera os itens de desenho do conteudo: textos, botoes, campo de nome com cursor e lista de assets.
-  void addContent(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint) {
+  void addContent(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint, std::uint32_t frameClip) {
     auto solid = [&](SU::UIHandle owner, SU::Rect r, SU::Vec4 color, float z) {
       SR::UIRenderItem item;
       item.handle = owner;
@@ -999,17 +1001,18 @@ class View {
       item.layout.resolvedSize = r.size;
       item.tintPremultipliedLinear = color;
       item.textureSlice = SR::WhiteTextureSlice;
-      item.clipIndex = SR::NoClipIndex;
+      item.clipIndex = frameClip;
       item.zOrder = z;
       item.paintOrder = paint++;
       out.push_back(item);
     };
-    auto text = [&](SU::UIHandle owner, const Shaped& shaped, SU::Vec2 origin, SU::Vec4 color, float z) {
+    auto text = [&](SU::UIHandle owner, const Shaped& shaped, SU::Vec2 origin, SU::Vec4 color, float z,
+                    std::uint32_t clip = SR::NoClipIndex) {
       if (shaped.utf8.empty()) return;
       SU::UILayoutRect box;
       box.resolvedPosition = origin;
       box.resolvedSize = {shaped.layout.size.x, shaped.layout.size.y};
-      auto items = ST::GenerateTextRenderItems(shaped.layout, box, color, shaped.slice, SR::NoClipIndex, z, paint, owner, 0u);
+      auto items = ST::GenerateTextRenderItems(shaped.layout, box, color, shaped.slice, clip, z, paint, owner, 0u);
       paint += items.size() + 1;
       out.insert(out.end(), items.begin(), items.end());
     };
@@ -1020,14 +1023,14 @@ class View {
       const Shaped s = shapeFit(label, Theme::kFontSize, r.size.x - 2.f * Theme::kGapIn);   // margem curta: 5 botoes dividem a linha
       if (s.utf8 != label) editor::tooltip::overflow().add(r.position.x, r.position.y, r.size.x, r.size.y, label);   // cortado: dica
       text(h, s, {r.position.x + (r.size.x - s.layout.size.x) * 0.5f, r.position.y + (r.size.y - s.layout.lineHeight) * 0.5f},
-           isEnabled(h) ? colors_.text : colors_.textDim, 0.9f);
+           isEnabled(h) ? colors_.text : colors_.textDim, 0.9f, frameClip);
     };
     // Texto alinhado a esquerda, centrado na altura da linha, cortado com "..." antes de `reserve` px do fim.
     auto line = [&](SU::UIHandle h, const std::string& label, SU::Vec4 color, float size = Theme::kLabelSize, float reserve = 0.f) {
       const SU::Rect r = nodeRect(h);
       const Shaped s = shapeFit(label, size, r.size.x - 2.f * Theme::kFieldInset - reserve);
       if (s.utf8 != label) editor::tooltip::overflow().add(r.position.x, r.position.y, r.size.x - reserve, r.size.y, label);   // cortado: dica
-      text(h, s, {r.position.x + Theme::kFieldInset, r.position.y + (r.size.y - s.layout.lineHeight) * 0.5f}, color, 0.9f);
+      text(h, s, {r.position.x + Theme::kFieldInset, r.position.y + (r.size.y - s.layout.lineHeight) * 0.5f}, color, 0.9f, frameClip);
     };
 
     line(label_, model_.current.empty() ? T("(none)") : model_.current, colors_.text, Theme::kLabelSize + 2.f);
@@ -1091,7 +1094,7 @@ class View {
       const Shaped q = shapeFit(T("Delete '") + model_.selected + T("'? This cannot be undone."), Theme::kFontSize,
                                 fr.size.x - 2.f * Theme::kFieldInset);
       text(nameField_, q, {fr.position.x + Theme::kFieldInset, fr.position.y + (fr.size.y - q.layout.lineHeight) * 0.5f},
-           colors_.warning, 0.9f);
+           colors_.warning, 0.9f, frameClip);
     } else {
       const bool placeholder = model_.name.empty();
       const std::string shown = placeholder ? (model_.mode == NameMode::None ? T("Click New scene... or Rename...") : T("Scene name"))
@@ -1104,21 +1107,25 @@ class View {
         const SU::Rect caret = ST::GetCaretRect(fs.layout, offset);
         solid(nameField_, {{origin.x + caret.position.x, origin.y}, {1.5f, fs.layout.lineHeight}}, colors_.caret, 0.6f);
       }
-      text(nameField_, fs, origin, placeholder ? colors_.textDim : colors_.text, 0.9f);
+      text(nameField_, fs, origin, placeholder ? colors_.textDim : colors_.text, 0.9f, frameClip);
     }
 
     // Assets: nome, "(missing)" se o arquivo nao existe, e o "x" para tirar.
     line(assetsLabel_, T("Assets in this scene") + (model_.assets.empty() ? T(" (none)") : std::string{}), colors_.textDim);
-    for (std::size_t i = 0; i < model_.assets.size(); ++i) {
+    const std::size_t assetCount = std::min(model_.assets.size(), Theme::kMaxAssets);
+    for (std::size_t i = 0; i < assetCount; ++i) {
       const SU::Rect r = nodeRect(assetName_[i]);
-      const Shaped name = shapeFit(model_.assets[i], Theme::kLabelSize, r.size.x - 2.f * Theme::kFieldInset - 70.f);
+      const bool missing = i < model_.assetMissing.size() && model_.assetMissing[i];
+      const Shaped miss = missing ? shape(T("(missing)"), Theme::kLabelSize) : Shaped{};
+      const float missingReserve = missing ? (miss.layout.size.x + 10.f) : 0.f;
+      const Shaped name = shapeFit(model_.assets[i], Theme::kLabelSize, r.size.x - 2.f * Theme::kFieldInset - missingReserve);
+      if (name.utf8 != model_.assets[i]) editor::tooltip::overflow().add(r.position.x, r.position.y, r.size.x, r.size.y, model_.assets[i]);
       text(assetName_[i], name, {r.position.x + Theme::kFieldInset, r.position.y + (r.size.y - name.layout.lineHeight) * 0.5f},
-           colors_.text, 0.9f);
-      if (i < model_.assetMissing.size() && model_.assetMissing[i]) {
-        const Shaped miss = shape(T("(missing)"), Theme::kLabelSize);
+           colors_.text, 0.9f, frameClip);
+      if (missing && r.size.x > 2.f * Theme::kFieldInset + miss.layout.size.x) {
         text(assetName_[i], miss,
              {r.position.x + Theme::kFieldInset + name.layout.size.x + 10.f, r.position.y + (r.size.y - miss.layout.lineHeight) * 0.5f},
-             colors_.warning, 0.9f);
+             colors_.warning, 0.9f, frameClip);
       }
       button(assetRemove_[i], "x");
     }
@@ -1133,7 +1140,7 @@ class View {
       solid(panelHandle_, popRect_, panelColor_, 1.2f);   // fundo
       const Shaped title = shapeFit(std::string(T("Scene config")) + ": " + popupScene_, Theme::kFontSize, popRect_.size.x - 2.f * pad);
       text(panelHandle_, title, {popRect_.position.x + pad, popRect_.position.y + pad + (24.f - title.layout.lineHeight) * 0.5f},
-           colors_.text, 1.5f);
+           colors_.text, 1.5f, frameClip);
       const auto cur = presets_.find(popupScene_);
       // Config atual da cena (vazio = padrao). O valor guardado pode ser relativo ao projeto: vira absoluto para comparar.
       const std::string current = cur == presets_.end() ? std::string{}
@@ -1150,7 +1157,7 @@ class View {
         const Shaped s = shapeFit(label, Theme::kFontSize, it.r.size.x - 2.f * Theme::kGap);
         const float tx = isButton ? it.r.position.x + (it.r.size.x - s.layout.size.x) * 0.5f : it.r.position.x + Theme::kFieldInset;
         text(panelHandle_, s, {tx, it.r.position.y + (it.r.size.y - s.layout.lineHeight) * 0.5f},
-             active ? colors_.help : colors_.text, 1.5f);
+             active ? colors_.help : colors_.text, 1.5f, frameClip);
       }
     }
   }

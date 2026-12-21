@@ -146,8 +146,8 @@ void TestListGrowsAndScrolls() {
     CHECK(Near(dd.popupScrollY, 0.0f));
     for (int i = 0; i < 40; ++i) (void)dd.KeyPressed(DropdownKey::Down, kWindow);
     CHECK(dd.control.highlightedIndex == 40);
-    // Linha 40 termina em 41 * 24 = 984: a rolagem para em 984 - 250 = 734.
-    CHECK(Near(dd.popupScrollY, 734.0f));
+    // Linha 40 termina em 41 * 24 = 984; com busca (28 px), a lista tem 250 - 28 = 222 px e a rolagem para em 984 - 222 = 762.
+    CHECK(Near(dd.popupScrollY, 762.0f));
     for (int i = 0; i < 40; ++i) (void)dd.KeyPressed(DropdownKey::Up, kWindow);
     CHECK(dd.control.highlightedIndex == 0 && Near(dd.popupScrollY, 0.0f));
 }

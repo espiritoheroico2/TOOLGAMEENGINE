@@ -55,6 +55,7 @@ inline void saveSettings(Editor& ed) {
     for (std::size_t k = 0; k < 13; ++k) { const editor::palette::Rgb& col = k < 5 ? c.base[k] : c.token[k - 5]; pc.push(col.r); pc.push(col.g); pc.push(col.b); }
     j.set("paletteCustom", pc); }
   j.set("lockInterface", ed.lockInterface); j.set("dockWithShift", ed.dockWithShift);
+  j.set("autoStartConsoleServer", ed.autoStartConsoleServer);
   j.set("hierarchyTextScale", static_cast<double>(ed.hierarchyTextScale));   // slider de texto da Hierarchy
   j.set("codeFontSize", static_cast<double>(ed.codeFontSize)); j.set("listFontSize", static_cast<double>(ed.listFontSize));   // Coding
   j.set("dockLockV2", true); j.set("dockLockV3", true);
@@ -138,6 +139,7 @@ inline int loadSettings(Editor& ed, std::string& lastScene, std::string& lastPro
           ? editor::ser::flag(*j, "lockInterface", false)
           : false;
       ed.dockWithShift = editor::ser::flag(*j, "dockWithShift", false);
+      ed.autoStartConsoleServer = editor::ser::flag(*j, "autoStartConsoleServer", false);
       // Ausente (arquivo antigo): escala padrao 1.0. A faixa e prendida pelo proprio painel ao aplicar.
       ed.hierarchyTextScale = editor::hierarchy_text_scale::clampScale(editor::ser::num(*j, "hierarchyTextScale", 1.f));
       ed.codeFontSize = editor::ser::num(*j, "codeFontSize", 0.f); ed.listFontSize = editor::ser::num(*j, "listFontSize", 0.f);   // 0 = padrao

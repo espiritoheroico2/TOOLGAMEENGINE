@@ -1,7 +1,7 @@
 # correcoes minhas, aplicadas por cima das edicoes do Gemini
 R|6|Prefácio, introdução, capítulos 1 a 24 e Parte II
 R|7|Versão da engine descrita: 0.9 beta, com o histórico desde a 0.8
-R|8|Nota: revisado em 18 de dezembro de 2026. As medições antigas foram mantidas com a versão em que foram feitas. A Parte II traz o estado do projeto em resumo.
+R|8|Nota: revisado em 20 de dezembro de 2026. As medições antigas foram mantidas com a versão em que foram feitas. A Parte II traz o estado do projeto em resumo.
 A|26|p|Cada capítulo começa com uma caixa azul, "Em palavras simples", que diz o que o assunto resolve para quem faz um jogo. Quem está começando pode ler só as caixas, as figuras e os fechamentos, e voltar aos detalhes quando precisar.
 A|26|fig|fig18_por_onde_ler.png|Figura 0.1. Três trilhas de leitura, conforme o que você quer fazer.
 A|49|p|A figura seguinte mostra o mesmo conjunto do ponto de vista de quem joga: o que acontece entre apertar um botão e ver o resultado na tela.
@@ -50,3 +50,21 @@ A|963|p|No mesmo lote apareceu um travamento antigo: ao trocar de API ao vivo, o
 A|963|h2|O que ainda falta
 A|963|p|O segundo quadro ainda gasta cerca de 134 ms montando a janela Scenes, 129 ms na iluminação e 276 ms em trechos sem medidor. Também faltam o objeto decal (um adesivo projetado que acompanha a forma do mesh) e a conferência da câmera do Mesh Editor.
 A|963|p|Fechamento: você viu que medir antes de corrigir evitou duas correções no lugar errado (o modelo 3D e os níveis de detalhe não eram o gargalo da cena; era uma única textura grande), e que uma vaga de imagem faltando explicava sozinha o Sprite Editor que não mostrava a pintura.
+A|963|h1|II.20 Shader Nodes nos materiais, MCP e listas (20/12/2026)
+A|963|box|Quem cria um material quer ligar um grafo de nós nele sem precisar escrever shader na mão; quem usa um assistente de IA quer ligar o servidor sem abrir terminal; e quem navega em listas grandes precisa rolar e buscar sem texto vazando. Este lote resolveu esses três pontos e fechou a falha da oclusão GPU no Vulkan.
+A|963|h2|Oclusão GPU no Vulkan: o início do lote somado duas vezes
+A|963|p|O teste de oclusão no Vulkan escondia 0 de 72 objetos atrás da parede, e o defeito ia e voltava conforme a execução. O shader `occluder.hlsl` somava o início do lote duas vezes, porque no Vulkan `SV_InstanceID` já traz `firstInstance` embutido. Quando a parede caía no segundo lote, ela ficava fora do mapa de profundidade e nada atrás dela era escondido; a intermitência vinha da ordem dos lotes, que mudava conforme o endereço da malha na memória.
+A|963|p|A correção trocou a leitura pelo atributo `ATTRIB3` junto do `identityInstBuf` (`gpu_renderer.hpp`), igual aos outros pipelines da engine.
+A|963|h2|Shader Graph vira Shader Nodes
+A|963|p|A ferramenta passou a se chamar **Shader Nodes** nos menus, janelas, textos de ajuda e documentos. Os arquivos novos usam a extensão `.shadernodes.json`, mas os antigos `.shadergraph.json` continuam abrindo normalmente. Identificadores internos e chaves JSON foram mantidos para não quebrar cenas salvas.
+A|963|h2|Shader Nodes aplicados aos materiais
+A|963|p|Antes, o grafo só recoloria partículas, porque o código HLSL/GLSL gerado nunca era compilado. Agora o material ganhou os campos `shaderGraph` (caminho do grafo) e `bakeRes` (resolução padrão `512`).
+A|963|p|O grafo é assado na CPU (`shader_bake.hpp`, `BakeCache`) com `Time = 0` em duas texturas: albedo com opacidade e normal. Como o `Material` só possui `albedoMap` e `normalMap`, rugosidade, metálico e emissão entram pela média do grafo. A solução vale em todos os backends gráficos, no ray tracing e na iluminação global. O cache confere a data do arquivo uma vez por segundo e é invalidado ao salvar o grafo. No Inspector, o material ganhou campo para o arquivo, escolha de resolução e botão para abrir direto no editor de nós.
+A|963|p|Ficam como próximos passos os mapas por pixel de rugosidade, metálico e emissão no PBR, além de um pipeline por grafo na GPU para grafos animados (`Time`).
+A|963|h2|Janela MCP Server no editor
+A|963|p|A nova janela **Window > MCP Server** (`mcp_panel.hpp`) mostra o estado do servidor do Console, botões de Start e Stop, a opção de ligar ao abrir o editor (salva nas configurações) e a lista de ferramentas expostas. Ela também traz blocos JSON prontos para Claude Desktop/Claude Code e Antigravity/Gemini CLI com botão Copiar, mantendo o token da sessão oculto.
+A|963|h2|Listas com rolagem e busca, e nomes na janela Scenes
+A|963|p|O `Dropdown` da SpriteUI ganhou altura máxima de 12 linhas, barra de rolagem arrastável, suporte à roda do mouse e ao teclado, e um campo de busca quando passa de 12 itens. O recurso foi adotado no Settings, no `+ Create` da Hierarchy, nos combos do Inspector e no menu de criar nó do Shader Nodes. Na janela Scenes, nomes longos de assets passaram a ser cortados com `"..."`, com tooltip mostrando o nome inteiro ao passar o mouse.
+A|963|h2|Fechamento e verificação
+A|963|p|O lote foi planejado pelo Gemini Neon, programado pelo Gemini Hydrogen com agentes em paralelo em arquivos separados e revisado pelo Neon e pelo Claude. A bateria de build, selftest e ctest fica registrada como: build Release compilado, selftest com 1134 verificações e nenhuma falha, ctest com 136 de 137 testes (só o gpu_test_opengl, uma falha antiga do OpenGL) e o teste de oclusão no Vulkan passando 3 vezes seguidas, escondendo 72 de 72 objetos atrás da parede (antes, 0).
+A|963|p|Fechamento: você viu que um detalhe de índice de instância explicava a oclusão intermitente no Vulkan, que assar o grafo na CPU levou o Shader Nodes aos materiais em todos os backends sem esperar compilador por grafo, e que listas e servidor MCP ganharam controle direto na interface.

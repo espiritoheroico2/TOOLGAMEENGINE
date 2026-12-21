@@ -106,6 +106,7 @@ inline const char* EnglishKey(const char* shown) {
 
 // Dados do objeto que o painel le. Os ponteiros valem so no quadro; o main.cpp monta a cada quadro.
 struct Context {
+    tool::World* world = nullptr;   // opcional: revalida entidade viva nos callbacks entre quadros
     bool hasObject = false;
     bool active = true;
     bool locked = false;
@@ -229,6 +230,7 @@ struct Hooks {
     std::function<void(std::uint32_t)> setRenderLayer;             // define a RenderLayer do objeto e propaga para filhos
     std::function<void()> saveRenderLayers;                        // grava project.json e limpa camadas removidas nos objetos
     std::function<void()> saveMaterialAsset;                       // grava o material editado no Inspector
+    std::function<void(const std::string&)> openShaderGraph;       // abre o grafo de Shader Nodes no editor de nos
 };
 
 // Metricas do painel, em pixels logicos.
@@ -406,10 +408,11 @@ class InspectorPanel {
     bool draw(SDL_Renderer* renderer, sui::Box origin, sui::Box visible, bool shown) {
       theme_ = sui::Theme{};   // cores da paleta em uso (Configuracoes > Appearance)
       refreshColors();
+        window_ = sui::UiWindowOf(renderer);
         origin_ = origin;
         visible_ = visible;
         shown_ = shown && visible.w > 0.f && visible.h > 0.f;   // sem objeto, o proprio bloco mostra o aviso
-        if (!shown_) return true;
+        if (!shown_) { closePopups(); return true; }
         // Permite que listas suspensas (+ Add Resource, materiais, etc.) se estendam alem da borda inferior
         // do Inspector sem serem cortadas pela janela Settings embaixo.
         const SU::Rect window = dropWindow();
@@ -515,16 +518,25 @@ class InspectorPanel {
         switch (e.type) {
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
                 if (e.button.button != SDL_BUTTON_LEFT) return false;
+                window_ = SDL_GetWindowFromID(e.button.windowID);
                 return pointer(Elm::PointerPhase::Down, e.button.x, e.button.y, e.button.windowID);
             case SDL_EVENT_MOUSE_BUTTON_UP:
                 if (e.button.button != SDL_BUTTON_LEFT) return false;
                 return pointer(Elm::PointerPhase::Up, e.button.x, e.button.y, e.button.windowID);
-            case SDL_EVENT_MOUSE_WHEEL:
+            case SDL_EVENT_MOUSE_WHEEL: {
+                if (Elm::Dropdown* dd = openDropdown()) {
+                    const SU::Vec2 p{e.wheel.mouse_x - origin_.x, e.wheel.mouse_y - origin_.y};
+                    if (contains(dd->Popup(), p)) {
+                        dd->ScrollPopup(-e.wheel.y * dd->rowHeight * 2.f);
+                        return true;
+                    }
+                }
                 if (!sui::Box{visible_.x, visible_.y, visible_.w, visible_.h}.contains(e.wheel.mouse_x, e.wheel.mouse_y)) return false;
                 scrollBy(-e.wheel.y * kWheelStep);
                 return true;
+            }
             case SDL_EVENT_MOUSE_MOTION:
-                if (!captured_) return false;
+                if (!captured_ && !openDropdown()) return false;
                 return pointer(Elm::PointerPhase::Move, e.motion.x, e.motion.y, e.motion.windowID);
             case SDL_EVENT_TEXT_INPUT:
                 if (popup_.editingHex()) return popup_.text(e.text.text, SDL_GetWindowFromID(e.text.windowID));
@@ -539,11 +551,9 @@ class InspectorPanel {
                 }
                 return true;
             case SDL_EVENT_KEY_DOWN:
-                if (popup_.editingHex()) return popup_.keyDown(e.key.key, static_cast<SDL_Keymod>(e.key.mod), SDL_GetWindowFromID(e.key.windowID));
-                if (Elm::Dropdown* dd = openDropdown()) {   // combo aberto: Backspace apaga a busca, Escape fecha
-                    if (e.key.key == SDLK_BACKSPACE) { dd->BackspaceSearch(); return true; }
-                    if (e.key.key == SDLK_ESCAPE) { (void)dd->CloseOutside(); return true; }
-                }
+                window_ = SDL_GetWindowFromID(e.key.windowID);
+                if (popup_.editingHex()) return popup_.keyDown(e.key.key, static_cast<SDL_Keymod>(e.key.mod), window_);
+                if (dropdownKey(e.key.key)) return true;
                 if (field_kind_ == FieldKind::None) return false;
                 keyInField(e.key.key, static_cast<SDL_Keymod>(e.key.mod), e.key.windowID);
                 return true;
@@ -745,25 +755,26 @@ class InspectorPanel {
     // digitado (Enter ou sair do campo confirma, com o mesmo limite do deslizante; Esc cancela).
     // `typed`: limites do valor digitado no campo ao lado (vazio = os do deslizante). O deslizante continua em `range`;
     // quem digita um valor fora dele nao e cortado, como pedido para tamanhos de fonte.
-    void slider(const char* text, float* target, im::Range range, bool enabled = true, im::Range typed = {}, std::function<void()> onChange = {}) {
+    // Deslizante por valor + setter explicito: evita ponteiro para variavel local em callbacks de handleEvent.
+    void sliderVal(const char* text, float val, im::Range range, std::function<void(float)> set, bool enabled = true, im::Range typed = {}) {
         label(y_, text);
         tipRow(text);   // dica da linha
         const float sw = ctrlW_ - Metrics::kValueW;
         Control& c = add(Kind::Slider, rect(ctrlX_, y_, sw, Metrics::kRowH), nextKey());
         c.disabled = disabled_ || !enabled;
-        c.value = *target;
+        c.value = val;
         c.range = range;
-        c.setF = [target, onChange](float v) { *target = v; if (onChange) onChange(); };
+        c.setF = set;
         const float vx = ctrlX_ + sw + 4.f;
         const float vw = Metrics::kValueW - 4.f;
         Control& v = add(Kind::Num, rect(vx, y_, vw, Metrics::kRowH), nextKey());
         v.disabled = c.disabled;
         v.sliderValue = true;
-        v.value = *target;
+        v.value = val;
         v.decimals = 2;
         v.range = typed.max > typed.min ? typed : range;
-        v.text = im::FormatNumber(*target, 2);
-        v.setF = [target, onChange](float x) { *target = x; if (onChange) onChange(); };
+        v.text = im::FormatNumber(val, 2);
+        v.setF = std::move(set);
         if (!editing(v.key)) {
             const bool hot = !v.disabled && hoverLocal_.x >= vx && hoverLocal_.x < vx + vw && hoverLocal_.y >= y_ && hoverLocal_.y < y_ + Metrics::kRowH;
             drawFieldBox(vx, y_, vw, Metrics::kRowH, v.disabled, hot);
@@ -771,6 +782,13 @@ class InspectorPanel {
             dragOutline(v.key, vx, y_, vw, Metrics::kRowH);
         }
         nextRow();
+    }
+
+    void slider(const char* text, float* target, im::Range range, bool enabled = true, im::Range typed = {}, std::function<void()> onChange = {}) {
+        sliderVal(text, *target, range, [target, onChange = std::move(onChange)](float v) {
+            *target = v;
+            if (onChange) onChange();
+        }, enabled, typed);
     }
 
     // Campo numerico: digitado. Escreve no objeto so quando o texto e um numero valido dentro do intervalo.
@@ -892,19 +910,24 @@ class InspectorPanel {
         nextRow();
     }
 
-    // Campo de texto (nome, alvo da luz). Escreve a cada tecla no buffer do componente.
-    void textRow(const char* text, char* buf, std::size_t cap, bool enabled = true) {
+    // Campo de texto por valor + callback: permite revalidar a entidade e disparar sync na hora da edicao.
+    void textRowVal(const char* text, const char* cur, std::function<void(const std::string&)> set, bool enabled = true) {
         label(y_, text);
         tipRow(text);   // dica da linha
         Control& c = add(Kind::Text, rect(ctrlX_, y_, ctrlW_, Metrics::kRowH), nextKey());
         c.disabled = disabled_ || !enabled;
-        c.text = buf;
-        c.setText = [buf, cap](const std::string& s) { std::snprintf(buf, cap, "%s", s.c_str()); };
+        c.text = cur ? cur : "";
+        c.setText = std::move(set);
         if (!editing(c.key)) {
             canvas_.addSolid(ctrlX_, y_, ctrlW_, Metrics::kRowH, c.disabled ? fieldDisabled_ : fieldColor_, Metrics::kZField);
             canvas_.addText(ctrlX_ + 6.f, y_ + 5.f, c.text, Metrics::kFont, c.disabled ? theme_.textDim : theme_.text, ctrlW_ - 10.f);
         }
         nextRow();
+    }
+
+    // Campo de texto (nome, alvo da luz). Escreve a cada tecla no buffer do componente.
+    void textRow(const char* text, char* buf, std::size_t cap, bool enabled = true) {
+        textRowVal(text, buf, [buf, cap](const std::string& s) { std::snprintf(buf, cap, "%s", s.c_str()); }, enabled);
     }
 
     // Botao com rotulo. Fica na area de controles, a partir de x.
@@ -931,7 +954,7 @@ class InspectorPanel {
         drop(text, std::move(options), selected, [this, kind, set = std::move(set), list](std::size_t i) {
             const std::string chosen = i == 0 || i >= list.size() ? std::string() : list[i];
             set(chosen);
-            hooks_.assetChosen(kind, chosen);
+            if (hooks_.assetChosen) hooks_.assetChosen(kind, chosen);
         });
     }
 
@@ -1151,6 +1174,54 @@ class InspectorPanel {
         check(T("Pixel art (no filtering)"), ma.textureNearest, [&ma, saveNow](bool on) { ma.textureNearest = on; saveNow(); });
         swatch(T("Emission color"), ma.emissive, true, &ma.emissive[3]);
         slider(T("Emission intensity"), &ma.emissiveStrength, {0.f, 50.f});
+        // Shader Nodes (bake CPU -> texturas do material): escolha por lista ou arraste do Assets.
+        {
+            std::vector<std::string> sgOpts{T("(none)")};
+            std::size_t sgSel = 0;
+            if (hooks_.assets) {
+                for (const std::string& rel : hooks_.assets(editor::AssetKind::Text)) {
+                    const bool isSg = (rel.size() > 17 && rel.compare(rel.size() - 17, 17, ".shadernodes.json") == 0) ||
+                                      (rel.size() > 17 && rel.compare(rel.size() - 17, 17, ".shadergraph.json") == 0);
+                    if (!isSg) continue;
+                    if (rel == ma.shaderGraph) sgSel = sgOpts.size();
+                    sgOpts.push_back(rel);
+                }
+            }
+            if (!ma.shaderGraph.empty() && sgSel == 0) {
+                sgOpts.push_back(ma.shaderGraph);
+                sgSel = sgOpts.size() - 1;
+            }
+            const std::vector<std::string> sgList = sgOpts;
+            const float sgY = y_;
+            drop(T("Shader Nodes"), std::move(sgOpts), sgSel, [&ma, saveNow, sgList](std::size_t i) {
+                ma.shaderGraph = (i == 0 || i >= sgList.size()) ? std::string() : sgList[i];
+                saveNow();
+            });
+            dropZone(rect(ctrlX_, sgY, ctrlW_, Metrics::kRowH), "asset-shadergraph", [&ma, saveNow](const std::string& rel) {
+                ma.shaderGraph = rel;
+                saveNow();
+            });
+            if (!ma.shaderGraph.empty()) {
+                static constexpr int kBakeRes[] = {128, 256, 512, 1024};
+                std::size_t resIdx = 2;
+                for (std::size_t i = 0; i < 4; ++i) if (ma.bakeRes == kBakeRes[i]) resIdx = i;
+                drop(T("Bake resolution"), {"128", "256", "512", "1024"}, resIdx, [&ma, saveNow](std::size_t i) {
+                    ma.bakeRes = kBakeRes[std::min<std::size_t>(i, 3)];
+                    saveNow();
+                });
+                button(ctrlX_, T("Open in Shader Nodes"), [this, &ma] {
+                    if (hooks_.openShaderGraph) hooks_.openShaderGraph(ma.shaderGraph);
+                }, Metrics::kButtonW + 46.f);
+                button(ctrlX_ + Metrics::kButtonW + 52.f, T("Clear"), [&ma, saveNow] {
+                    ma.shaderGraph.clear();
+                    saveNow();
+                }, 54.f);
+                nextRow();
+                canvas_.addText(innerX_, y_, T("Shader Nodes bake on CPU (Time = 0). Roughness/metallic/emission use graph average."),
+                                Metrics::kSmallFont, theme_.textDim, width_ - innerX_ - Metrics::kPad);
+                nextRow();
+            }
+        }
         endSection();
     }
 
@@ -2641,55 +2712,90 @@ class InspectorPanel {
     }
 
     // Secao Sprite (plano 43, escopo 6): imagem do projeto, cor RGBA (alfa = opacidade), espelho, pivo e ordem.
-    // Qualquer mudanca chama hooks_.syncSprite, que refaz o MeshRenderer derivado; sem mudanca, nada e refeito.
+    // Todos os callbacks escrevem direto no SpriteRenderer revalidado e disparam hooks_.syncSprite na hora da mudanca.
     void spriteSection() {
-        SpriteRenderer& s = *ctx_.sprite;
+        const SpriteRenderer& s = *ctx_.sprite;
         if (!beginSection(im::Section::SpriteRenderer, T("Sprite"))) return;
-        const float before[4] = {s.color[0], s.color[1], s.color[2], s.color[3]};
-        const float pivotBefore[2] = {s.pivot[0], s.pivot[1]};
-        const bool flipBefore[2] = {s.flipX, s.flipY};
-        const int orderBefore = s.order;
-        const int sliceBefore[3] = {s.sliceCols, s.sliceRows, s.sliceIndex};
-        const std::string animBefore = s.animClip;
-        const bool animOnBefore = s.animPlayOnStart;
-        const float animSpeedBefore = s.animSpeed;
-        char image[256] = "";
-        std::snprintf(image, sizeof image, "%s", s.texturePath());
-        const std::string imageBefore = image;
-        assetRow(T("Image"), editor::AssetKind::Image, image, sizeof image);
-        if (imageBefore != image) s.setTexturePath(image);
-        slider(T("Red"), &s.color[0], {0.f, 1.f});
-        slider(T("Green"), &s.color[1], {0.f, 1.f});
-        slider(T("Blue"), &s.color[2], {0.f, 1.f});
-        slider(T("Alpha"), &s.color[3], {0.f, 1.f});
-        checkField(T("Flip X"), &s.flipX);
-        checkField(T("Flip Y"), &s.flipY);
-        slider(T("Pivot X"), &s.pivot[0], {0.f, 1.f});
-        slider(T("Pivot Y"), &s.pivot[1], {0.f, 1.f});
-        float order = static_cast<float>(s.order);
-        slider(T("Order"), &order, {-100.f, 100.f});
-        s.order = static_cast<int>(std::lround(order));
+        const tool::Entity ent{ctx_.entityIndex, ctx_.entityGeneration};
+        auto spritePtr = [this, ent]() -> SpriteRenderer* {
+            if (!ctx_.sprite) return nullptr;
+            if (ctx_.world) return ctx_.world->alive(ent) ? ctx_.world->get<SpriteRenderer>(ent) : nullptr;
+            return ctx_.sprite;
+        };
+        auto sync = [this] { if (hooks_.syncSprite) hooks_.syncSprite(); };
+        assetRowStr(T("Image"), editor::AssetKind::Image, s.texturePath(), [spritePtr, sync](const std::string& rel) {
+            if (SpriteRenderer* sp = spritePtr()) {
+                sp->setTexturePath(rel);
+                sp->useUvRect = false;
+                sync();
+            }
+        });
+        sliderVal(T("Red"), s.color[0], {0.f, 1.f}, [spritePtr, sync](float v) {
+            if (SpriteRenderer* sp = spritePtr()) { sp->color[0] = v; sync(); }
+        });
+        sliderVal(T("Green"), s.color[1], {0.f, 1.f}, [spritePtr, sync](float v) {
+            if (SpriteRenderer* sp = spritePtr()) { sp->color[1] = v; sync(); }
+        });
+        sliderVal(T("Blue"), s.color[2], {0.f, 1.f}, [spritePtr, sync](float v) {
+            if (SpriteRenderer* sp = spritePtr()) { sp->color[2] = v; sync(); }
+        });
+        sliderVal(T("Alpha"), s.color[3], {0.f, 1.f}, [spritePtr, sync](float v) {
+            if (SpriteRenderer* sp = spritePtr()) { sp->color[3] = v; sync(); }
+        });
+        check(T("Flip X"), s.flipX, [spritePtr, sync](bool on) {
+            if (SpriteRenderer* sp = spritePtr()) { sp->flipX = on; sync(); }
+        });
+        check(T("Flip Y"), s.flipY, [spritePtr, sync](bool on) {
+            if (SpriteRenderer* sp = spritePtr()) { sp->flipY = on; sync(); }
+        });
+        sliderVal(T("Pivot X"), s.pivot[0], {0.f, 1.f}, [spritePtr, sync](float v) {
+            if (SpriteRenderer* sp = spritePtr()) { sp->pivot[0] = v; sync(); }
+        });
+        sliderVal(T("Pivot Y"), s.pivot[1], {0.f, 1.f}, [spritePtr, sync](float v) {
+            if (SpriteRenderer* sp = spritePtr()) { sp->pivot[1] = v; sync(); }
+        });
+        sliderVal(T("Order"), static_cast<float>(s.order), {-100.f, 100.f}, [spritePtr, sync](float v) {
+            if (SpriteRenderer* sp = spritePtr()) { sp->order = static_cast<int>(std::lround(v)); sync(); }
+        });
         // Folha de sprites: colunas e linhas (1 a 64) e o frame da celula (0 a colunas x linhas - 1).
-        float cols = static_cast<float>(s.sliceCols), rows = static_cast<float>(s.sliceRows);
-        slider(T("Columns"), &cols, {1.f, 64.f});
-        slider(T("Rows"), &rows, {1.f, 64.f});
-        s.sliceCols = std::clamp(static_cast<int>(std::lround(cols)), 1, 64);
-        s.sliceRows = std::clamp(static_cast<int>(std::lround(rows)), 1, 64);
-        float frame = static_cast<float>(s.sliceIndex);
-        slider(T("Frame"), &frame, {0.f, static_cast<float>(std::max(1, s.sliceCols * s.sliceRows - 1))});   // max > 0 mesmo com 1 celula
-        s.sliceIndex = std::clamp(static_cast<int>(std::lround(frame)), 0, s.sliceCols * s.sliceRows - 1);
+        sliderVal(T("Columns"), static_cast<float>(s.sliceCols), {1.f, 64.f}, [spritePtr, sync](float v) {
+            if (SpriteRenderer* sp = spritePtr()) {
+                sp->sliceCols = std::clamp(static_cast<int>(std::lround(v)), 1, 64);
+                sp->sliceIndex = std::clamp(sp->sliceIndex, 0, sp->sliceCols * sp->sliceRows - 1);
+                sync();
+            }
+        });
+        sliderVal(T("Rows"), static_cast<float>(s.sliceRows), {1.f, 64.f}, [spritePtr, sync](float v) {
+            if (SpriteRenderer* sp = spritePtr()) {
+                sp->sliceRows = std::clamp(static_cast<int>(std::lround(v)), 1, 64);
+                sp->sliceIndex = std::clamp(sp->sliceIndex, 0, sp->sliceCols * sp->sliceRows - 1);
+                sync();
+            }
+        });
+        sliderVal(T("Frame"), static_cast<float>(s.sliceIndex), {0.f, static_cast<float>(std::max(1, s.sliceCols * s.sliceRows - 1))},
+                  [spritePtr, sync](float v) {
+                      if (SpriteRenderer* sp = spritePtr()) {
+                          const int cols = std::clamp(sp->sliceCols, 1, 64);
+                          const int rows = std::clamp(sp->sliceRows, 1, 64);
+                          sp->sliceIndex = std::clamp(static_cast<int>(std::lround(v)), 0, cols * rows - 1);
+                          sync();
+                      }
+                  });
         // Animacao (Q-213): nome do clipe criado no Sprite Editor; o Play anima o sprite com o clipe do <imagem>.sprite.json.
-        textRow(T("Animation clip"), s.animClip, sizeof s.animClip);
-        checkField(T("Play on start"), &s.animPlayOnStart);
-        slider(T("Animation speed"), &s.animSpeed, {0.f, 4.f});
+        textRowVal(T("Animation clip"), s.animClip, [spritePtr, sync](const std::string& v) {
+            if (SpriteRenderer* sp = spritePtr()) {
+                std::snprintf(sp->animClip, sizeof sp->animClip, "%s", v.c_str());
+                sync();
+            }
+        });
+        check(T("Play on start"), s.animPlayOnStart, [spritePtr, sync](bool on) {
+            if (SpriteRenderer* sp = spritePtr()) { sp->animPlayOnStart = on; sync(); }
+        });
+        sliderVal(T("Animation speed"), s.animSpeed, {0.f, 4.f}, [spritePtr, sync](float v) {
+            if (SpriteRenderer* sp = spritePtr()) { sp->animSpeed = v; sync(); }
+        });
         button(ctrlX_, T("Generate image"), [this] { if (hooks_.generateSpriteImage) hooks_.generateSpriteImage(); }, Metrics::kButtonW + 40.f);
         nextRow();
-        const bool changed = before[0] != s.color[0] || before[1] != s.color[1] || before[2] != s.color[2] || before[3] != s.color[3] ||
-                             pivotBefore[0] != s.pivot[0] || pivotBefore[1] != s.pivot[1] || flipBefore[0] != s.flipX || flipBefore[1] != s.flipY ||
-                             orderBefore != s.order || imageBefore != image || sliceBefore[0] != s.sliceCols || sliceBefore[1] != s.sliceRows ||
-                             sliceBefore[2] != s.sliceIndex || animBefore != s.animClip || animOnBefore != s.animPlayOnStart ||
-                             animSpeedBefore != s.animSpeed;
-        if (changed && hooks_.syncSprite) hooks_.syncSprite();
         endSection();
     }
 
@@ -2814,12 +2920,26 @@ class InspectorPanel {
         return rect(r.position.x + origin_.x, r.position.y + origin_.y, r.size.x, r.size.y);
     }
 
-    // Texto de cada opcao de uma lista aberta (por cima dos controles). So as opcoes visiveis (filtro da busca).
+    // Texto da busca (quando > 12 itens) e opcoes visiveis recortadas pela area da lista.
     void dropdownRowTexts(const Elm::Dropdown& dd) {
+        if (dd.HasSearchBar()) {
+            const SU::Rect sr = Elm::DropdownSearchRect(dd, dropdownStyle_);
+            if (sr.size.y > 0.f && sr.size.x > 12.f) {
+                const bool empty = dd.searchQuery.empty();
+                const std::string& label = empty ? std::string(T("Search...")) : dd.searchQuery;
+                overlay_.addText(sr.position.x + 6.f, sr.position.y + 3.f, label, Metrics::kFont,
+                                 empty ? theme_.textDim : theme_.text, sr.size.x - 12.f);
+            }
+        }
+        const SU::Rect list = Elm::DropdownListRect(dd);
+        const float scrollReserve = dd.HasScrollbar() ? (dropdownStyle_.scrollbarWidth + dropdownStyle_.scrollbarInset * 2.f) : 0.f;
         const std::size_t n = dd.VisibleCount();
         for (std::size_t i = 0; i < n; ++i) {
             const SU::Rect r = Elm::DropdownRowRect(dd, i);
-            overlay_.addText(r.position.x + 8.f, r.position.y + 6.f, dd.control.options[dd.VisibleToOriginal(i)], Metrics::kFont, theme_.text, r.size.x - 16.f);
+            // Pula linhas cortadas na borda para o texto nao vazar sobre a busca ou fora do fundo.
+            if (r.position.y < list.position.y || r.position.y + r.size.y > list.position.y + list.size.y) continue;
+            overlay_.addText(r.position.x + 8.f, r.position.y + 6.f, dd.control.options[dd.VisibleToOriginal(i)],
+                             Metrics::kFont, theme_.text, std::max(0.f, r.size.x - 16.f - scrollReserve));
         }
     }
 
@@ -2853,10 +2973,23 @@ class InspectorPanel {
         return rect(ctrlX_, Metrics::kPad, Metrics::kSwatchW, Metrics::kRowH);
     }
 
+    // Liga ou desliga o texto do SDL so quando este painel e o dono, para nao apagar a digitacao de outro painel.
+    void syncTextInput(bool start) {
+        if (!window_) return;
+        if (start) {
+            SDL_StartTextInput(window_);
+            textInputOn_ = true;
+        } else if (textInputOn_ && field_kind_ == FieldKind::None && !popup_.editingHex() && !openDropdown()) {
+            SDL_StopTextInput(window_);
+            textInputOn_ = false;
+        }
+    }
+
     // Fecha o popup de cor e todas as listas abertas.
     void closePopups() {
-        popup_.close();
-        for (auto& [k, dd] : drops_) { (void)dd.control.Close(); dd.searchQuery.clear(); }   // fechar limpa a busca
+        popup_.close(window_);
+        for (auto& [k, dd] : drops_) (void)dd.CloseOutside();   // limpa popup, busca e arraste de scroll
+        syncTextInput(false);
     }
 
     // Visual do popup de cor a partir das cores do painel.
@@ -3051,21 +3184,64 @@ class InspectorPanel {
         return ev.pressStarted || ev.clicked;
     }
 
-    // Aplica o ponteiro a uma lista (dropdown): abrir, escolher uma opcao ou fechar.
+    // Teclas para o combo aberto: setas navegam, Enter escolhe, Backspace edita busca, Esc fecha.
+    bool dropdownKey(SDL_Keycode key) {
+        for (Control& c : controls_) {
+            if (c.kind != Kind::Drop) continue;
+            Elm::Dropdown& dd = drops_[c.key];
+            if (!dd.control.open) continue;
+            dd.states.focused = true;
+            if (key == SDLK_BACKSPACE) { dd.BackspaceSearch(); return true; }
+            Elm::DropdownKey dk{};
+            bool mapped = true;
+            switch (key) {
+                case SDLK_UP: dk = Elm::DropdownKey::Up; break;
+                case SDLK_DOWN: dk = Elm::DropdownKey::Down; break;
+                case SDLK_RETURN:
+                case SDLK_KP_ENTER: dk = Elm::DropdownKey::Enter; break;
+                case SDLK_ESCAPE: dk = Elm::DropdownKey::Escape; break;
+                default: mapped = false; break;
+            }
+            if (!mapped) return false;
+            const Elm::DropdownEvents ev = dd.KeyPressed(dk, dropWindow());
+            if (ev.valueChanged && c.setIndex) c.setIndex(dd.control.selectedIndex);
+            if (ev.closed) syncTextInput(false);
+            return true;
+        }
+        return false;
+    }
+
+    // Aplica o ponteiro a uma lista (dropdown): barra de rolagem, hover, escolher ou fechar.
     void applyDrop(Control& c, Elm::PointerPhase phase, SU::Vec2 p) {
         Elm::Dropdown& dd = drops_[c.key];
         const SU::Rect window = dropWindow();   // mesma janela do Layout: a lista clicada e a lista desenhada tem que ser a mesma
+        if (dd.control.open && dd.ScrollbarDragging()) {
+            if (phase == Elm::PointerPhase::Move) (void)dd.PopupPointerMove(p, dropdownStyle_);
+            else if (phase == Elm::PointerPhase::Up) (void)dd.PopupPointerUp();
+            return;
+        }
         const bool onList = dd.control.open && contains(dd.Popup(), p);
         Elm::DropdownEvents ev;
         if (onList) {
+            if (phase == Elm::PointerPhase::Down && dd.PopupPointerDown(p, dropdownStyle_)) return;
+            if (phase == Elm::PointerPhase::Move) {
+                (void)dd.PopupPointerMove(p, dropdownStyle_);
+                if (!dd.ScrollbarDragging()) (void)dd.HoverAt(p);
+                return;
+            }
             if (phase == Elm::PointerPhase::Up) ev = dd.ChooseAt(p, window);
+        } else if (dd.control.open && phase == Elm::PointerPhase::Down && !contains(dd.border, p)) {
+            ev = dd.CloseOutside();
         } else {
             ev = dd.OnPointer(event(phase, p, dd.border), window);
         }
         if (ev.opened) {
             for (auto& [k, other] : drops_) {
-                if (&other != &dd) { (void)other.control.Close(); other.searchQuery.clear(); }   // fechar limpa a busca
+                if (&other != &dd) (void)other.CloseOutside();   // limpa popup, busca e arraste de scroll
             }
+            syncTextInput(true);   // ativa SDL_EVENT_TEXT_INPUT para a busca digitada no combo
+        } else if (ev.closed) {
+            syncTextInput(false);
         }
         if (ev.valueChanged && c.setIndex) c.setIndex(dd.control.selectedIndex);
     }
@@ -3110,7 +3286,10 @@ class InspectorPanel {
         edit_set_text_ = c.setText;
         edit_on_enter_ = c.onEnter;
         edit_on_cancel_ = c.onCancel;
-        if (window) SDL_StartTextInput(window);
+        if (window) {
+            SDL_StartTextInput(window);
+            textInputOn_ = true;
+        }
     }
 
     // Encerra a edicao do campo de texto (sem aplicar) e desliga a entrada de texto do SDL.
@@ -3124,7 +3303,10 @@ class InspectorPanel {
         edit_set_text_ = nullptr;
         edit_on_enter_ = nullptr;
         edit_on_cancel_ = nullptr;
-        if (window) SDL_StopTextInput(window);
+        if (window && textInputOn_ && !popup_.editingHex() && !openDropdown()) {
+            SDL_StopTextInput(window);
+            textInputOn_ = false;
+        }
     }
 
     // Escreve o texto digitado no objeto. Numero invalido ou fora do texto nao escreve nada.
@@ -3202,6 +3384,8 @@ class InspectorPanel {
     sui::Box visible_;
     bool shown_ = false;
     bool captured_ = false;
+    SDL_Window* window_ = nullptr;
+    bool textInputOn_ = false;   // true quando este painel ligou SDL_StartTextInput
 
     im::Expanders expanders_;
     std::vector<Control> controls_;

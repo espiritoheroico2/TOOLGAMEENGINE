@@ -1,5 +1,5 @@
 #pragma once
-// Janela do Shader Graph em SpriteUI (estilo Blender/Unity): monta um material ligando nos e mostra uma previa animada.
+// Janela do Shader Nodes em SpriteUI (estilo Blender/Unity): monta um material ligando nos e mostra uma previa animada.
 // Dados e regras: shader_graph.hpp. A janela so le e altera o grafo recebido por referencia.
 //
 // Layout do corpo (coordenadas locais):
@@ -11,10 +11,11 @@
 //
 // Mouse: a captura (pointer_capture.hpp) decide o arraste. Clique direito numa entrada ligada a desliga.
 // Teclado: digitacao so quando um campo esta focado; Delete apaga o no selecionado (a saida nao); Esc cancela.
-// Exportar gera <nome>.hlsl e <nome>.glsl na mesma pasta do arquivo .shadergraph.json (funcoes de sombreamento).
+// Exportar gera <nome>.hlsl e <nome>.glsl na mesma pasta do arquivo .shadernodes.json (ou .shadergraph.json).
 // Zoom abaixo de ~70%: os rotulos dos pinos e os campos somem e o balao de dica mostra o rotulo ao passar o mouse.
 
 #include "color_popup.hpp"
+#include "elm_theme.hpp"
 #include "framed_window.hpp"
 #include "i18n.hpp"
 #include "image_io.hpp"
@@ -26,8 +27,10 @@
 #include "sui_panel.hpp"
 #include "spriteui_host.hpp"
 #include "text_atlas_set.hpp"
+#include "theme_colors.hpp"
 #include "ui_style.hpp"
 
+#include "SpriteUi/Elements/Dropdown.hpp"
 #include "SpriteUi/Rendering/DrawList.hpp"
 #include "SpriteUi/Rendering/RenderFlags.hpp"
 #include "SpriteUi/Rendering/SpriteInstanceGPU.hpp"
@@ -76,6 +79,16 @@ public:
   // Pasta do projeto: o caminho do campo e relativo a ela (Materials/... fica dentro do projeto).
   void setBaseDir(const std::string& dir) { baseDir_ = dir; }
 
+  // Chamado apos gravar o grafo em disco (usado para invalidar o cache de bake nos materiais).
+  std::function<void(const std::string& relPath)> onSaved;
+
+  // Abre um arquivo de grafo pelo caminho relativo ao projeto (ex.: botao no Inspector do material).
+  void openFile(const std::string& relPath) {
+    if (relPath.empty()) return;
+    path_ = relPath;
+    openFile();
+  }
+
   // Eventos do SDL. True quando a janela usou o evento.
   bool handleEvent(const SDL_Event& e) {
     if (chrome_.handleEvent(e)) return true;
@@ -98,6 +111,24 @@ public:
           } else {
             popup_.close(window_);
           }
+          return true;
+        }
+        if (nodeMenu_.control.open) {   // menu de criar no aberto: clique na lista ou fecha fora
+          if (e.button.button == SDL_BUTTON_LEFT) {
+            if (nodeMenu_.Popup().Contains(SU::Vec2{x, y})) {
+              (void)nodeMenu_.PopupPointerDown(SU::Vec2{x, y}, dropdownStyle_);
+              capture_.down();
+            } else {
+              (void)nodeMenu_.CloseOutside();
+            }
+            return true;
+          }
+          if (e.button.button == SDL_BUTTON_RIGHT) {
+            (void)nodeMenu_.CloseOutside();
+            rightClick(x, y);
+            return true;
+          }
+          (void)nodeMenu_.CloseOutside();
           return true;
         }
         if (e.button.button == SDL_BUTTON_MIDDLE) {
@@ -130,6 +161,22 @@ public:
           return true;
         }
         if (e.button.button != SDL_BUTTON_LEFT) return false;
+        if (nodeMenu_.control.open) {
+          (void)capture_.up();
+          if (nodeMenu_.ScrollbarDragging()) {
+            (void)nodeMenu_.PopupPointerUp();
+            return true;
+          }
+          const SU::Vec2 p{e.button.x - body_.x, e.button.y - body_.y};
+          if (nodeMenu_.Popup().Contains(p)) {
+            const Elm::DropdownEvents ev = nodeMenu_.ChooseAt(p, menuWindow());
+            if (ev.valueChanged && nodeMenu_.control.selectedIndex < menuOps_.size()) {
+              addNode(menuOps_[nodeMenu_.control.selectedIndex], graphPoint(menuAt_.x, menuAt_.y));
+              revalidate();
+            }
+          }
+          return true;
+        }
         if (!capture_.up()) return false;
         pointerUp(e.button.x - body_.x, e.button.y - body_.y);
         return true;
@@ -143,6 +190,20 @@ public:
           if (!down) popupPressed_ = false;
           popup_.pointer(down ? Elm::PointerPhase::Move : Elm::PointerPhase::Up, SU::Vec2{x, y}, window_);
           return true;
+        }
+        if (nodeMenu_.control.open) {
+          if (nodeMenu_.ScrollbarDragging()) {
+            const bool down = (e.motion.state & SDL_BUTTON_LMASK) != 0;
+            if (down) (void)nodeMenu_.PopupPointerMove(SU::Vec2{x, y}, dropdownStyle_);
+            else (void)nodeMenu_.PopupPointerUp();
+            return true;
+          }
+          if (nodeMenu_.Popup().Contains(SU::Vec2{x, y})) {
+            (void)nodeMenu_.PopupPointerMove(SU::Vec2{x, y}, dropdownStyle_);
+            if (!nodeMenu_.ScrollbarDragging()) (void)nodeMenu_.HoverAt(SU::Vec2{x, y});
+            return true;
+          }
+          return false;
         }
         if (midPan_) {
           if ((e.motion.state & SDL_BUTTON_MMASK) == 0) { midPan_ = false; drag_ = Drag::None; return true; }
@@ -159,6 +220,10 @@ public:
       }
       case SDL_EVENT_MOUSE_WHEEL: {
         const float mx = e.wheel.mouse_x - body_.x, my = e.wheel.mouse_y - body_.y;
+        if (nodeMenu_.control.open && nodeMenu_.Popup().Contains(SU::Vec2{mx, my})) {
+          nodeMenu_.ScrollPopup(-e.wheel.y * nodeMenu_.rowHeight * 2.f);
+          return true;
+        }
         if (listBox_.contains(mx, my)) {   // lista de nos: rola
           leftScroll_ -= e.wheel.y * 28.f;
           return true;
@@ -176,6 +241,7 @@ public:
       case SDL_EVENT_TEXT_INPUT:
         if (!keyboardOwned_ || !e.text.text) return false;
         if (popup_.editingHex()) return popup_.text(e.text.text, window_);
+        if (nodeMenu_.control.open) { nodeMenu_.TypeSearch(e.text.text); return true; }
         if (focus_ == Focus::None) return false;
         buffer_ += e.text.text;
         return true;
@@ -186,35 +252,54 @@ public:
     }
   }
 
+  // Desliga o foco de texto SDL quando o painel perde foco, oculta ou minimiza.
+  void stopTextInput() {
+    if (window_ && textInputOn_) {
+      SDL_StopTextInput(window_);
+      textInputOn_ = false;
+    }
+  }
+
   // Clique em outra janela (ou fora daqui): solta o teclado e aplica o campo em edicao.
   void releaseKeyboard() {
     commitFocus();
     popup_.close(window_);
     popupPressed_ = false;
-    menu_ = false;
+    (void)nodeMenu_.CloseOutside();
+    stopTextInput();
     keyboardOwned_ = false;
   }
 
   // Desenha a janela. Fica escondida (sem moldura) quando `visible` e falso.
   bool draw(SDL_Renderer* renderer, float winW, float winH, bool visible) {
     if (!visible) {
+      commitFocus();
       popup_.close(window_);
+      (void)nodeMenu_.CloseOutside();
+      stopTextInput();   // evita foco de texto do SDL preso ao ocultar o painel
       chrome_.hide();
       return true;
     }
     const sui::Box body = chrome_.prepare(winW, winH, kWindowW, kWindowH);
-    if (body.w <= 0.f || body.h <= 0.f) return true;   // minimizada
+    if (body.w <= 0.f || body.h <= 0.f) {
+      popup_.close(window_);
+      (void)nodeMenu_.CloseOutside();
+      stopTextInput();
+      return true;   // minimizada
+    }
     body_ = body;
     window_ = sui::UiWindowOf(renderer);
-    const bool wantText = focus_ != Focus::None || popup_.editingHex();
+    const bool wantText = focus_ != Focus::None || popup_.editingHex() || nodeMenu_.control.open;
     if (window_ && wantText != textInputOn_) {
       if (wantText) SDL_StartTextInput(window_);
       else SDL_StopTextInput(window_);
       textInputOn_ = wantText;
     }
-    if (!chrome_.draw(renderer, editor::T("Shader Graph"))) return false;
+    if (!chrome_.draw(renderer, editor::T("Shader Nodes"))) return false;
 
     theme_ = sui::Theme{};
+    editor::elm_theme::apply(dropdownStyle_, editor::theme_colors::Active());
+    dropdownStyle_.cornerRadius = editor::ui_style::buttonRadius();
     hits_.clear();
     canvas_.clear();
     graphCanvas_.clear();
@@ -238,6 +323,19 @@ public:
     graphCanvas_.appendItems(items, body.x, body.y, 0.f, top, bottom, owner, kGraphClip, paint);
     popup_.setLook(popupLook());
     popup_.append(items, paint, owner, SU::Vec2{body.x, body.y}, kBodyClip, SU::Rect{{body.x, body.y}, {body.w, body.h}});
+    if (nodeMenu_.control.open) {
+      nodeMenu_.Layout(menuWindow());
+      drawMenuTexts();
+      std::vector<SR::UIRenderItem> built = Elm::BuildDropdownPopupItems(nodeMenu_, dropdownStyle_, kBodyClip, 0.95f, paint);
+      for (SR::UIRenderItem& item : built) {
+        item.handle = owner;
+        item.clipIndex = kBodyClip;
+        item.layout.resolvedPosition.x += body.x;
+        item.layout.resolvedPosition.y += body.y;
+      }
+      paint += built.size() + 1;
+      items.insert(items.end(), built.begin(), built.end());
+    }
     overlay_.appendItems(items, body.x, body.y, 0.f, top, bottom, owner, kBodyClip, paint);
 
     packet_ = extractor_.Build(++frameId_, items, nullptr, clipsFor(body));
@@ -247,7 +345,7 @@ public:
 
 private:
   enum class Focus : std::uint8_t { None, Path, Search, Num, Text };
-  enum class Hit : std::uint8_t { Button, Field, Swatch, Grip, Node, InPort, OutPort, Canvas, MenuItem };
+  enum class Hit : std::uint8_t { Button, Field, Swatch, Grip, Node, InPort, OutPort, Canvas };
   enum class Drag : std::uint8_t { None, Node, Link, Pan, Scrub };
 
   struct HitItem {
@@ -350,7 +448,6 @@ private:
     drawLinks();
     drawNodes();
     drawLinkPreview();
-    if (menu_) drawMenu();
     // Botoes de zoom (- / +) no canto superior direito da area de nodes (sempre acima do grid).
     {
       const float zx = graphBox_.x + graphBox_.w - 98.f, zy = graphBox_.y + 8.f;
@@ -959,51 +1056,53 @@ private:
     editor::tooltip::overflow().add(body_.x + x, body_.y + y, w, h, text);
   }
 
-  // Menu de criar no (clique direito no fundo do canvas): categorias; clicar numa abre a lista dos nos dela ao lado.
-  void drawMenu() {
-    const float mw = 130.f, rowH = 20.f, headH = 6.f;
-    const sui::Box m{menuAt_.x, menuAt_.y, mw, headH * 2.f + rowH * static_cast<float>(sg::kCategoryCount)};
-    graphCanvas_.addSolid(m.x - 1.f, m.y - 1.f, m.w + 2.f, m.h + 2.f, theme_.divider, 0.59f, 5.f);
-    graphCanvas_.addSolid(m.x, m.y, m.w, m.h, theme_.surface, 0.6f, 4.f);
-    for (int c = 0; c < sg::kCategoryCount; ++c) {
-      const sui::Box row{m.x + 2.f, m.y + headH + rowH * static_cast<float>(c), mw - 4.f, rowH};
-      if (c == menuCat_ || mouseIn(row)) graphCanvas_.addSolid(row.x, row.y, row.w, row.h, theme_.accent, 0.62f, 3.f);
-      graphCanvas_.setTextZ(0.64f);
-      graphCanvas_.addText(row.x + 6.f, row.y + 4.f, editor::T(sg::categoryName(c)), kFontSize, theme_.text, mw - 24.f);
-      graphCanvas_.addText(row.x + row.w - 12.f, row.y + 4.f, ">", kFontSize, theme_.textDim, 10.f);
-      hits_.push_back({row, Hit::MenuItem, "c:" + std::to_string(c), -1, -1});
+  // Area da janela onde o Dropdown de criar no pode abrir (coordenadas locais ao corpo).
+  SU::Rect menuWindow() const { return SU::Rect{{0.f, 0.f}, {body_.w, body_.h}}; }
+
+  // Abre o menu de criar no (Elm::Dropdown com busca e rolagem) no ponto do clique direito.
+  void openNodeMenu(float x, float y) {
+    menuAt_ = {x, y};
+    menuOps_.clear();
+    nodeMenu_.control.options.clear();
+    for (sg::Op op : addable()) {
+      menuOps_.push_back(op);
+      nodeMenu_.control.options.push_back(std::string(editor::T(sg::categoryName(sg::category(op)))) + " / " + sg::opName(op));
     }
-    hits_.push_back({m, Hit::Canvas, "menu", -1, -1});   // dentro do menu nao clica no canvas
-    if (menuCat_ < 0) return;
-    std::vector<sg::Op> ops;
-    for (sg::Op op : addable()) if (sg::category(op) == menuCat_) ops.push_back(op);
-    const float sw = 160.f, sh = 6.f + rowH * static_cast<float>(ops.size());
-    sui::Box sub{m.x + m.w + 2.f, m.y + headH + rowH * static_cast<float>(menuCat_), sw, sh};
-    sub.y = std::max(graphBox_.y, std::min(sub.y, graphBox_.y + graphBox_.h - sh));
-    graphCanvas_.addSolid(sub.x - 1.f, sub.y - 1.f, sub.w + 2.f, sub.h + 2.f, theme_.divider, 0.59f, 5.f);
-    graphCanvas_.addSolid(sub.x, sub.y, sub.w, sub.h, theme_.surface, 0.6f, 4.f);
-    for (std::size_t i = 0; i < ops.size(); ++i) {
-      const sui::Box row{sub.x + 2.f, sub.y + 3.f + rowH * static_cast<float>(i), sw - 4.f, rowH};
-      if (mouseIn(row)) graphCanvas_.addSolid(row.x, row.y, row.w, row.h, theme_.accent, 0.62f, 3.f);
-      graphCanvas_.setTextZ(0.64f);
-      graphCanvas_.addText(row.x + 6.f, row.y + 4.f, sg::opName(ops[i]), kFontSize, theme_.text, sw - 12.f);
-      hits_.push_back({row, Hit::MenuItem, std::to_string(static_cast<int>(ops[i])), -1, -1});
+    nodeMenu_.control.selectedIndex = SU::Widgets::NoControlIndex;
+    nodeMenu_.searchQuery.clear();
+    nodeMenu_.popupScrollY = 0.f;
+    nodeMenu_.minPopupWidth = 210.f;
+    nodeMenu_.border = {{x, y}, {0.f, 0.f}};
+    nodeMenu_.control.Open();
+    nodeMenu_.Layout(menuWindow());
+  }
+
+  // Textos do menu de criar no: busca no topo (quando > 12 itens) e linhas visiveis recortadas pela lista.
+  void drawMenuTexts() {
+    if (!nodeMenu_.control.open) return;
+    if (nodeMenu_.HasSearchBar()) {
+      const SU::Rect sr = Elm::DropdownSearchRect(nodeMenu_, dropdownStyle_);
+      if (sr.size.y > 0.f && sr.size.x > 12.f) {
+        const bool empty = nodeMenu_.searchQuery.empty();
+        const std::string& label = empty ? std::string(editor::T("Search...")) : nodeMenu_.searchQuery;
+        overlay_.addText(sr.position.x + 6.f, sr.position.y + 3.f, label, kFontSize,
+                         empty ? theme_.textDim : theme_.text, sr.size.x - 12.f);
+      }
     }
-    hits_.push_back({sub, Hit::Canvas, "menu", -1, -1});
+    const SU::Rect list = Elm::DropdownListRect(nodeMenu_);
+    const float scrollReserve = nodeMenu_.HasScrollbar() ? (dropdownStyle_.scrollbarWidth + dropdownStyle_.scrollbarInset * 2.f) : 0.f;
+    const std::size_t n = nodeMenu_.VisibleCount();
+    for (std::size_t i = 0; i < n; ++i) {
+      const SU::Rect r = Elm::DropdownRowRect(nodeMenu_, i);
+      // Pula linhas cortadas na borda para o texto nao vazar sobre a busca ou fora do fundo.
+      if (r.position.y < list.position.y || r.position.y + r.size.y > list.position.y + list.size.y) continue;
+      overlay_.addText(r.position.x + 8.f, r.position.y + 6.f, nodeMenu_.control.options[nodeMenu_.VisibleToOriginal(i)],
+                       kFontSize, theme_.text, std::max(0.f, r.size.x - 16.f - scrollReserve));
+    }
   }
 
   // ---- Eventos -----------------------------------------------------------------------------------------
   void pointerDown(float x, float y) {
-    if (menu_) {
-      for (auto it = hits_.rbegin(); it != hits_.rend(); ++it) {
-        if (it->kind != Hit::MenuItem || !it->box.contains(x, y)) continue;
-        if (it->key.rfind("c:", 0) == 0) { menuCat_ = std::atoi(it->key.c_str() + 2); return; }   // escolhe a categoria; o menu fica
-        addNode(static_cast<sg::Op>(std::atoi(it->key.c_str())), graphPoint(menuAt_.x, menuAt_.y));
-        break;
-      }
-      menu_ = false;
-      return;
-    }
     const HitItem* hit = topHit(x, y, {Hit::Button, Hit::Field, Hit::Swatch, Hit::InPort, Hit::OutPort, Hit::Grip, Hit::Node, Hit::Canvas});
     if (!hit) {
       commitFocus();
@@ -1147,14 +1246,34 @@ private:
       selected_ = hit->index;
       paramSel_ = -1;
     } else if (hit->kind == Hit::Canvas && hit->key != "list") {
-      menu_ = true;
-      menuCat_ = -1;
-      menuAt_ = {x, y};
+      openNodeMenu(x, y);
     }
   }
 
   bool keyDown(SDL_Keycode key, SDL_Keymod mod) {
     if (popup_.editingHex()) return popup_.keyDown(key, mod, window_);
+    if (nodeMenu_.control.open) {
+      nodeMenu_.states.focused = true;
+      if (key == SDLK_BACKSPACE) { nodeMenu_.BackspaceSearch(); return true; }
+      Elm::DropdownKey dk{};
+      bool mapped = true;
+      switch (key) {
+        case SDLK_UP: dk = Elm::DropdownKey::Up; break;
+        case SDLK_DOWN: dk = Elm::DropdownKey::Down; break;
+        case SDLK_RETURN:
+        case SDLK_KP_ENTER: dk = Elm::DropdownKey::Enter; break;
+        case SDLK_ESCAPE: dk = Elm::DropdownKey::Escape; break;
+        default: mapped = false; break;
+      }
+      if (mapped) {
+        const Elm::DropdownEvents ev = nodeMenu_.KeyPressed(dk, menuWindow());
+        if (ev.valueChanged && nodeMenu_.control.selectedIndex < menuOps_.size()) {
+          addNode(menuOps_[nodeMenu_.control.selectedIndex], graphPoint(menuAt_.x, menuAt_.y));
+          revalidate();
+        }
+      }
+      return true;
+    }
     if (focus_ != Focus::None) {
       if (key == SDLK_BACKSPACE) {
         panel_common::popUtf8(buffer_);
@@ -1172,7 +1291,7 @@ private:
       return true;   // com campo em edicao, a janela consome as teclas
     }
     if (key == SDLK_ESCAPE) {
-      menu_ = false;
+      (void)nodeMenu_.CloseOutside();
       drag_ = Drag::None;
       popup_.close(window_);
       return true;
@@ -1471,7 +1590,7 @@ private:
 
   bool selectedValid() const { return selected_ >= 0 && selected_ < static_cast<int>(graph_.nodes.size()); }
 
-  // Abre um arquivo .shadergraph.json (caminho do campo). Erro aparece no status.
+  // Abre um arquivo .shadernodes.json ou .shadergraph.json (caminho do campo). Erro aparece no status.
   void openFile() {
     std::ifstream f(resolved(path_), std::ios::binary);
     if (!f) {
@@ -1502,10 +1621,16 @@ private:
       return;
     }
     f << sg::toJson(graph_).dump();
+    f.close();   // descarrega no disco antes do callback ler ou checar timestamp
+    if (!f) {
+      status_ = editor::T("could not write");
+      return;
+    }
     status_ = editor::T("saved");
+    if (onSaved) onSaved(path_);
   }
 
-  // Gera o codigo HLSL ou GLSL ao lado do arquivo (mesmo nome, sem .shadergraph.json). Grafo com erro nao exporta.
+  // Gera o codigo HLSL ou GLSL ao lado do arquivo (mesmo nome, sem .shadernodes.json/.shadergraph.json). Grafo com erro nao exporta.
   void exportCode(bool hlsl) {
     revalidate();
     if (!errors_.empty()) {
@@ -1514,7 +1639,7 @@ private:
     }
     std::filesystem::path p = resolved(path_);
     std::string stem = p.filename().string();
-    for (const char* suffix : {".shadergraph.json", ".json"}) {
+    for (const char* suffix : {".shadernodes.json", ".shadergraph.json", ".json"}) {
       const std::string s = suffix;
       if (stem.size() > s.size() && stem.compare(stem.size() - s.size(), s.size(), s) == 0) {
         stem.erase(stem.size() - s.size());
@@ -1607,16 +1732,18 @@ private:
   std::size_t dragIdx_ = 0;
   int linkFrom_ = -1;
   int linkFromPin_ = 0;
-  int menuCat_ = -1;
+  Elm::Dropdown nodeMenu_;
+  Elm::DropdownStyle dropdownStyle_;
+  std::vector<sg::Op> menuOps_;
   SU::Vec2 cursor_{0.f, 0.f}, menuAt_{0.f, 0.f};
   float grabX_ = 0.f, grabY_ = 0.f, lastX_ = -1.f, lastY_ = -1.f;
-  bool menu_ = false;
   bool textInputOn_ = false;
   bool keyboardOwned_ = false;
 
   Focus focus_ = Focus::None;
   std::string focusKey_, buffer_, search_;
-  std::string path_ = "Materials/shader_graph.shadergraph.json";   // arquivo do grafo (relativo a pasta do projeto)
+  // Padrao novo usa .shadernodes.json; .shadergraph.json continua abrindo normalmente.
+  std::string path_ = "Materials/shader_nodes.shadernodes.json";   // arquivo do grafo (relativo a pasta do projeto)
   std::string baseDir_;   // pasta do projeto (vazia = pasta atual)
   std::string status_;
 
