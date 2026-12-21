@@ -134,6 +134,13 @@ struct Module {
   f32 curlTime = 0.0f;        // CurlTurbulence: deslocamento inicial de tempo (s)
 };
 
+// Gradiente de hash 3D para gradNoise3 / gradNoise3Deriv (12 direcoes simetricas do Perlin 3D).
+inline u32 gradHash3(i32 cx, i32 cy, i32 cz, u32 seed) {
+  u32 h = seed ^ (static_cast<u32>(cx) * 0x8DA6B343u) ^ (static_cast<u32>(cy) * 0xD8163841u) ^ (static_cast<u32>(cz) * 0xCB1AB31Fu);
+  h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
+  return h & 15u;
+}
+
 // Ruido de gradiente 3D deterministico (estilo Perlin, gradientes por hash: sem tabelas nem alocacao). Saida ~[-1, 1].
 inline f32 gradNoise3(f32 x, f32 y, f32 z, u32 seed) {
   const f32 fx = std::floor(x), fy = std::floor(y), fz = std::floor(z);
@@ -141,9 +148,7 @@ inline f32 gradNoise3(f32 x, f32 y, f32 z, u32 seed) {
   const f32 u = x - fx, v = y - fy, w = z - fz;
   auto fade = [](f32 t) { return t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f); };
   auto grad = [seed](i32 cx, i32 cy, i32 cz, f32 dx, f32 dy, f32 dz) {
-    u32 h = seed ^ (static_cast<u32>(cx) * 0x8DA6B343u) ^ (static_cast<u32>(cy) * 0xD8163841u) ^ (static_cast<u32>(cz) * 0xCB1AB31Fu);
-    h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
-    h &= 15u;
+    const u32 h = gradHash3(cx, cy, cz, seed);
     const f32 a = h < 8 ? dx : dy;
     const f32 b = h < 4 ? dy : ((h == 12 || h == 14) ? dx : dz);
     return ((h & 1u) ? -a : a) + ((h & 2u) ? -b : b);
@@ -155,6 +160,51 @@ inline f32 gradNoise3(f32 x, f32 y, f32 z, u32 seed) {
   const f32 x01 = lerp(su, grad(ix, iy, iz + 1, u, v, w - 1), grad(ix + 1, iy, iz + 1, u - 1, v, w - 1));
   const f32 x11 = lerp(su, grad(ix, iy + 1, iz + 1, u, v - 1, w - 1), grad(ix + 1, iy + 1, iz + 1, u - 1, v - 1, w - 1));
   return lerp(sw, lerp(sv, x00, x10), lerp(sv, x01, x11));
+}
+
+// Derivadas parciais analiticas (dN/dx, dN/dy, dN/dz) de gradNoise3 (continuas C1/C2 em toda a grade).
+inline void gradNoise3Deriv(f32 x, f32 y, f32 z, u32 seed, f32 dOut[3]) {
+  const f32 fx = std::floor(x), fy = std::floor(y), fz = std::floor(z);
+  const i32 ix = static_cast<i32>(fx), iy = static_cast<i32>(fy), iz = static_cast<i32>(fz);
+  const f32 u = x - fx, v = y - fy, w = z - fz;
+  auto fade = [](f32 t) { return t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f); };
+  auto dfade = [](f32 t) { return 30.0f * t * t * (t * (t - 2.0f) + 1.0f); };
+  auto lerp = [](f32 t, f32 a, f32 b) { return a + t * (b - a); };
+  auto corner = [seed](i32 cx, i32 cy, i32 cz, f32 dx, f32 dy, f32 dz, f32& gx, f32& gy, f32& gz) {
+    const u32 h = gradHash3(cx, cy, cz, seed);
+    const f32 sa = (h & 1u) ? -1.0f : 1.0f;
+    const f32 sb = (h & 2u) ? -1.0f : 1.0f;
+    gx = gy = gz = 0.0f;
+    (h < 8 ? gx : gy) += sa;
+    (h < 4 ? gy : ((h == 12 || h == 14) ? gx : gz)) += sb;
+    return gx * dx + gy * dy + gz * dz;
+  };
+  f32 gx000, gy000, gz000, gx100, gy100, gz100, gx010, gy010, gz010, gx110, gy110, gz110;
+  f32 gx001, gy001, gz001, gx101, gy101, gz101, gx011, gy011, gz011, gx111, gy111, gz111;
+  const f32 c000 = corner(ix, iy, iz, u, v, w, gx000, gy000, gz000);
+  const f32 c100 = corner(ix + 1, iy, iz, u - 1, v, w, gx100, gy100, gz100);
+  const f32 c010 = corner(ix, iy + 1, iz, u, v - 1, w, gx010, gy010, gz010);
+  const f32 c110 = corner(ix + 1, iy + 1, iz, u - 1, v - 1, w, gx110, gy110, gz110);
+  const f32 c001 = corner(ix, iy, iz + 1, u, v, w - 1, gx001, gy001, gz001);
+  const f32 c101 = corner(ix + 1, iy, iz + 1, u - 1, v, w - 1, gx101, gy101, gz101);
+  const f32 c011 = corner(ix, iy + 1, iz + 1, u, v - 1, w - 1, gx011, gy011, gz011);
+  const f32 c111 = corner(ix + 1, iy + 1, iz + 1, u - 1, v - 1, w - 1, gx111, gy111, gz111);
+
+  const f32 su = fade(u), sv = fade(v), sw = fade(w);
+  const f32 dsu = dfade(u), dsv = dfade(v), dsw = dfade(w);
+  const f32 x00 = lerp(su, c000, c100), x10 = lerp(su, c010, c110);
+  const f32 x01 = lerp(su, c001, c101), x11 = lerp(su, c011, c111);
+  const f32 y0 = lerp(sv, x00, x10), y1 = lerp(sv, x01, x11);
+
+  dOut[0] = dsu * lerp(sw, lerp(sv, c100 - c000, c110 - c010), lerp(sv, c101 - c001, c111 - c011)) +
+            lerp(sw, lerp(sv, lerp(su, gx000, gx100), lerp(su, gx010, gx110)),
+                     lerp(sv, lerp(su, gx001, gx101), lerp(su, gx011, gx111)));
+  dOut[1] = dsv * lerp(sw, x10 - x00, x11 - x01) +
+            lerp(sw, lerp(sv, lerp(su, gy000, gy100), lerp(su, gy010, gy110)),
+                     lerp(sv, lerp(su, gy001, gy101), lerp(su, gy011, gy111)));
+  dOut[2] = dsw * (y1 - y0) +
+            lerp(sw, lerp(sv, lerp(su, gz000, gz100), lerp(su, gz010, gz110)),
+                     lerp(sv, lerp(su, gz001, gz101), lerp(su, gz011, gz111)));
 }
 
 // Turbulencia: acelera cada particula pelo campo de ruido avaliado na sua posicao (3 amostras deslocadas = 3 eixos).
@@ -170,25 +220,17 @@ inline void modTurbulence(Chunk& c, const Module& m, f32 time, f32 dt) {
   }
 }
 
-// Campo vetorial curl 3D aproximado (livre de divergencia: rotacional de um potencial de ruido gradNoise3 C2).
-// Diferencas centrais com passo eps = 0.05 no espaco do ruido garantem redemoinhos organicos sem fontes nem sumidouros.
+// Campo vetorial curl 3D (livre de divergencia: rotacional exato de um potencial de ruido gradNoise3 C2).
+// Derivadas analiticas garantem campo solenoidal sem erro de truncamento de diferencas finitas e com 4x menos amostras.
 inline void curlNoise3(f32 x, f32 y, f32 z, u32 seed, f32 out[3]) {
-  constexpr f32 kEps = 0.05f;
-  constexpr f32 kInv2Eps = 1.0f / (2.0f * kEps);
-  auto psiX = [seed](f32 px, f32 py, f32 pz) { return gradNoise3(px, py, pz, seed); };
-  auto psiY = [seed](f32 px, f32 py, f32 pz) { return gradNoise3(px + 31.4f, py + 17.2f, pz + 53.1f, seed); };
-  auto psiZ = [seed](f32 px, f32 py, f32 pz) { return gradNoise3(px + 71.9f, py + 11.3f, pz + 29.7f, seed); };
+  f32 dPx[3], dPy[3], dPz[3];
+  gradNoise3Deriv(x, y, z, seed, dPx);
+  gradNoise3Deriv(x + 31.4f, y + 17.2f, z + 53.1f, seed, dPy);
+  gradNoise3Deriv(x + 71.9f, y + 11.3f, z + 29.7f, seed, dPz);
 
-  const f32 dPz_dy = (psiZ(x, y + kEps, z) - psiZ(x, y - kEps, z)) * kInv2Eps;
-  const f32 dPy_dz = (psiY(x, y, z + kEps) - psiY(x, y, z - kEps)) * kInv2Eps;
-  const f32 dPx_dz = (psiX(x, y, z + kEps) - psiX(x, y, z - kEps)) * kInv2Eps;
-  const f32 dPz_dx = (psiZ(x + kEps, y, z) - psiZ(x - kEps, y, z)) * kInv2Eps;
-  const f32 dPy_dx = (psiY(x + kEps, y, z) - psiY(x - kEps, y, z)) * kInv2Eps;
-  const f32 dPx_dy = (psiX(x, y + kEps, z) - psiX(x, y - kEps, z)) * kInv2Eps;
-
-  out[0] = dPz_dy - dPy_dz;
-  out[1] = dPx_dz - dPz_dx;
-  out[2] = dPy_dx - dPx_dy;
+  out[0] = dPz[1] - dPy[2];
+  out[1] = dPx[2] - dPz[0];
+  out[2] = dPy[0] - dPx[1];
 }
 
 // Parametros diretos de turbulencia curl 3D (uso por modulo ou direto em testes).

@@ -1310,6 +1310,7 @@ TEST(rhi_null_device_mrt_pipeline_and_validation) {
   cl->drawIndexed(3, 1);
   cl->end();
   dev->submit(*cl);
+  dev->present();
   CHECK(debug().count(Severity::Error) == 0);
   CHECK(dev->frameStats().draws == 1 && dev->frameStats().triangles == 1);
 

@@ -52,6 +52,7 @@ public:
     birthEvents_.reserve(256);
     deathEvents_.reserve(256);
     collisionEvents_.reserve(256);
+    pendingBirthEvents_.reserve(64);
     pendingCollisionEvents_.reserve(64);
     ensureResidueCapacity(fx_.persistent.maxResidueBudget);
     syncChildEmitter();
@@ -73,6 +74,7 @@ public:
     birthEvents_.clear();
     deathEvents_.clear();
     collisionEvents_.clear();
+    pendingBirthEvents_.clear();
     pendingCollisionEvents_.clear();
     residueHead_ = 0;
     residueCount_ = 0;
@@ -140,8 +142,10 @@ public:
         ch.vx[i] += baseVel.x;
         ch.vy[i] += baseVel.y;
         ch.vz[i] += baseVel.z;
-        if (birthEvents_.size() < 4096u) {
-          birthEvents_.push_back({{ch.px[i], ch.py[i], ch.pz[i]}, {ch.vx[i], ch.vy[i], ch.vz[i]}, {0.0f, 1.0f, 0.0f}});
+        if (pendingBirthEvents_.size() < 4096u) {
+          const SpawnEvent bev{{ch.px[i], ch.py[i], ch.pz[i]}, {ch.vx[i], ch.vy[i], ch.vz[i]}, {0.0f, 1.0f, 0.0f}};
+          pendingBirthEvents_.push_back(bev);
+          if (birthEvents_.size() < 4096u) birthEvents_.push_back(bev);
         }
       }
       idx += sp.count;
@@ -170,6 +174,9 @@ public:
   // chamadora (mesmo resultado, util para teste e comparacao).
   void update(f32 dt, bool parallel = true) {
     birthEvents_.clear();
+    if (!pendingBirthEvents_.empty()) {
+      birthEvents_.swap(pendingBirthEvents_);
+    }
     deathEvents_.clear();
     collisionEvents_.clear();
     const size_t externalCollCount = pendingCollisionEvents_.size();
@@ -474,6 +481,7 @@ private:
   std::vector<SpawnEvent> birthEvents_;
   std::vector<SpawnEvent> deathEvents_;
   std::vector<SpawnEvent> collisionEvents_;
+  std::vector<SpawnEvent> pendingBirthEvents_;
   std::vector<SpawnEvent> pendingCollisionEvents_;
   std::vector<std::vector<SpawnEvent>> chunkDeathEvents_;
   std::vector<std::vector<SpawnEvent>> chunkCollisionEvents_;

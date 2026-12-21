@@ -21,6 +21,7 @@ inline constexpr const char* kPresetSmoke = R"JSON({
             "size": [0.7, 1.1], "color": [0.62, 0.62, 0.65, 1], "temperature": 1, "rotation": [0, 360] },
   "modules": [
     { "type": "buoyancy", "value": 1.3, "cooling": 0.35 },
+    { "type": "turbulence", "amplitude": 0.35, "frequency": 0.3, "scroll": 0.2, "seed": 5, "every": 1 },
     { "type": "curlTurbulence", "strength": 1.8, "frequency": 0.35, "speed": 0.28, "seed": 5, "every": 1 },
     { "type": "drag", "value": 0.55 },
     { "type": "sizeOverLife", "from": 1.0, "to": 3.4 },
@@ -38,6 +39,7 @@ inline constexpr const char* kPresetFire = R"JSON({
             "size": [0.55, 0.85], "color": [1.0, 0.85, 0.35, 1], "temperature": 1.0, "rotation": [0, 360] },
   "modules": [
     { "type": "buoyancy", "value": 4.0, "cooling": 0.9 },
+    { "type": "turbulence", "amplitude": 0.45, "frequency": 0.8, "scroll": 0.6, "seed": 3, "every": 1 },
     { "type": "curlTurbulence", "strength": 2.8, "frequency": 1.15, "speed": 1.0, "seed": 3, "every": 1 },
     { "type": "sizeOverLife", "from": 1.0, "to": 0.15 },
     { "type": "colorOverLife", "from": [1.0, 0.85, 0.35, 1], "to": [0.9, 0.1, 0.02, 1] },
