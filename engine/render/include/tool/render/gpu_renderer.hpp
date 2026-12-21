@@ -1231,7 +1231,7 @@ public:
     }
     partSunIntensity_ = fr.hasSun ? fr.sun.intensity : 0.f;
     partSunColor_ = {fr.sun.color.x, fr.sun.color.y, fr.sun.color.z};
-    partAmbColor_ = {std::max(0.f, ibl.sh[0].x), std::max(0.f, ibl.sh[0].y), std::max(0.f, ibl.sh[0].z)};
+    partAmbColor_ = {std::max(0.f, ibl.sh[0][0]), std::max(0.f, ibl.sh[0][1]), std::max(0.f, ibl.sh[0][2])};
     rtLightsCpu_.clear();
     if (rtLocalShadows_) {
       for (const auto& pl : fr.points) {

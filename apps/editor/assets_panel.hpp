@@ -28,9 +28,7 @@ struct AssetsUi {
 };
 inline AssetsUi& ui() { static AssetsUi u; return u; }
 
-// Revisao da pasta Assets: cada operacao de arquivo chama touchAssets(), e os caches recarregam.
-inline unsigned& assetsRevision() { static unsigned r = 0; return r; }
-inline void touchAssets() { ++assetsRevision(); }
+// assetsRevision() e touchAssets() vivem em editor_state.hpp (incluido acima) para evitar ciclo com console_commands.hpp.
 
 inline const char* kindLabel(AssetKind k) {
   switch (k) {

@@ -204,6 +204,11 @@ struct UiElemSel {
   int index = -1;          // posicao do elemento em CanvasComp::items
 };
 
+// Revisao da pasta Assets: cada operacao de arquivo chama touchAssets(), e os caches recarregam.
+// Definida aqui (antes de ecs_test.hpp/console_commands.hpp) para evitar ciclo de inclusao com assets_panel.hpp.
+inline unsigned& assetsRevision() { static unsigned r = 0; return r; }
+inline void touchAssets() { ++assetsRevision(); }
+
 class ConsoleHost;   // console_commands.hpp
 struct Editor;
 inline void meshPolyFlush(Editor& ed);   // grava a malha em memoria do Mesh Editor (definida junto das operacoes de malha)

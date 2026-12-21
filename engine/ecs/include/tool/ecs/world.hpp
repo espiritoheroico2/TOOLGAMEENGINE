@@ -243,11 +243,11 @@ public:
   }
 
   // Igual a each, mas entrega referencias CONST e NAO sobe a versao (uso: render, assinaturas, qualquer leitura por quadro).
-  template <class... Ts, class F> void eachRead(F&& fn) {
+  template <class... Ts, class F> void eachRead(F&& fn) const {
     static_assert(sizeof...(Ts) > 0);
     const auto storages = std::tuple{findStorage<Ts>()...};
     if (std::apply([](auto*... s) { return ((s == nullptr) || ...); }, storages)) return;
-    std::apply([&](Storage<Ts>*... st) {
+    std::apply([&](const Storage<Ts>*... st) {
       const auto& idx = smallestIndices(st...);
       for (u32 i : idx) {
         if (dormant_[i] || !ids_.aliveIndex(i) || !(st->has(i) && ...)) continue;

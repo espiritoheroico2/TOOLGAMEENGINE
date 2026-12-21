@@ -1,0 +1,96 @@
+# Auditoria Profunda — Assets, Texturas, Hierarquia Pai/Filhos e Inconsistências de Runtime
+
+Este documento consolida os achados da auditoria estática e dinâmica de leitura profunda (**Commit `7d2564e5`**) sobre o pipeline de ativos (`gltf.hpp`, `fbx.hpp`, `obj.hpp`), resolução de texturas em [`project.hpp`](../../../apps/editor/project.hpp), sincronização com o Entity Manager (`em_sync.hpp`), limites de importação (`TOOL-E241`), e consistência de instanciamento e RHI.
+
+---
+
+## 1. Texturas Falhando ao Carregar ou Sendo Ignoradas
+
+### A. glTF / GLB (`engine/assets/include/tool/assets/gltf.hpp`)
+- `gltf.hpp:425`: `[WARN] ... texturas ignoradas (so cor/metalico/rugosidade por enquanto)`. O parser nunca popula `ModelPart::albedoTex`, `normalTex`, `specularTex` ou `emissiveTex` ([`model.hpp:73`](../../../engine/assets/include/tool/assets/model.hpp)).
+- `materialOf()` (`gltf.hpp:213-222`) lê apenas `baseColorFactor`, `metallicFactor`, `roughnessFactor`. Ignora `baseColorTexture`, `metallicRoughnessTexture`, `normalTexture`, `occlusionTexture`, `emissiveTexture`, `emissiveFactor`, `alphaMode`, `alphaCutoff`, `doubleSided`, `KHR_texture_transform`, `KHR_materials_*`, e imagens embutidas (`data:` base64 / GLB BIN `bufferView`).
+- `loadBuffers()` (`gltf.hpp:342-358`): não decodifica percent-encoding (`%20`).
+
+### B. FBX (`engine/assets/include/tool/assets/fbx.hpp`)
+- `parseProp()` (`fbx.hpp:229`): descarta blobs `'R'` > 4096 bytes (texturas embutidas em nós `Video`).
+- `readTexPath()` (`fbx.hpp:348-356`): `RelativeFilename` cai em `FileName` (caminho absoluto do artista).
+- `fbx.hpp:408-415`: ignora `Roughness`, `Metallic`, `TransparentColor`, `Opacity`.
+- `applySlotMaterial()` (`fbx.hpp:460-486`): ignora `Metallic`, `Roughness`, `TransparencyFactor`, `Opacity`.
+- `fbx.hpp:483-484` + `model_cache.hpp:132` preenchem/persistem `specularTex`/`emissiveTex`, mas `project.hpp:167` resolve apenas `{&p.albedoTex, &p.normalTex}` (campos mortos no pipeline).
+
+### C. OBJ / MTL (`engine/assets/include/tool/assets/obj.hpp`, `apps/editor/project.hpp`)
+- `parseMtl()` (`obj.hpp:29-70`) ignora `map_Kd`, `map_Bump`/`bump`, `norm`, `map_Ks`, `map_Ke`, `map_Pr`, `map_Pm`.
+- Segurança: `obj.hpp:195` junta `baseDir / rel` para `mtllib` sem validar path traversal (diferente de `gltf.hpp:344-351`).
+- `kindOf()` (`project.hpp:51`) omite `.obj` (aceito em `import.hpp:21`).
+- `obj.hpp:225`: overflow silencioso em chave de 21 bits acima de 2.097.151 índices.
+
+### D. Resolução, Cache e Bypass de `.ntbc`
+- `project.hpp:174-187`: limpa `albedoTex`/`normalTex` silenciosamente sem `logWarn`.
+- `resolveModelTexture()` (`project.hpp:364-390`): descarta absolutos e não checa `../Textures/`, subpastas aninhadas ou diferença de caixa.
+- `project.hpp:285, 349, 399`: chama `loadImageFile()` em vez de `loadTextureFile()` (`image_io.cpp:165`), ignorando `.ntbc`.
+- `editor_hier.hpp:497-498`: trunca/descarta texturas > 159 chars; `editor_hier.hpp:522` só copia textura se `parts.size() == 1`.
+- `image_io.cpp:113-122`: DDS duplica mip 0 em RAM (~75% extra).
+
+### E. Divergências MaterialAsset / MeshRenderer / EM / CPU
+- `em_sync.hpp:422-426` e `editor_state.hpp:2707-2708`: ignoram overrides quando `np.size() != 1`.
+- `em_sync.hpp:408-438` e `editor_state.hpp:2690-2712`: caminho `shape == 3 && mr.node >= 0` não chama `materialFor()`.
+- CPU vs EM: `emissive` (`=` vs `+`), `opacity` (`mr.opacity` vs `min`), `oddFlip` (`doubleSided`), `MipMode::AlphaCutoff` vs `Color` (`gpu_renderer.hpp:5625` vs `5719`).
+- `editor_state.hpp:2613`: `normalMap` sem fallback para `mr.normalMapPath()` quando `ma` não define normal map.
+- `em_sync.hpp:177, 208-211, 244`: cada lote de `textureAsync` (`kMaxTexJobs = 4`) derruba e reconstrói todos os `emStaticBatches_` globais.
+- `em_sync.hpp:408, 431`: `PartOverrides` ou 1 parte translúcida expulsa o nó inteiro para CPU.
+- `gpu_renderer.hpp:2022, 2037`: BC3/BC5 sem mips sobem com `mips = 1`.
+- `model_cache.hpp:29`: `kModelImporterVersion = 1` precisa subir ao mudar parsers; `load()` (`167-171`) duplica pico de RAM.
+
+---
+
+## 2. Assets Hierárquicos (Pai + Filhos) e `TOOL-E241`
+- `model.hpp:36, 41-47`: `kImportLimit = "TOOL-E241"`, `maxFileBytes = 256 MB`, `maxTotalBytes = 512 MB`, `maxVertices = 8u << 20` (8.388.608), `maxNodes = 100.000`, `maxDepth = 64`.
+- Causas de `BistroExterior.fbx` estourar `TOOL-E241`:
+  1. `fbx.hpp:560`: explosão por canto de polígono sem welding (3x–6x).
+  2. `fbx.hpp:582-593`: split multi-material copia vértices por canto de triângulo (desindexado).
+  3. `fbx.hpp:507`: teto monolítico soma a cena inteira.
+  4. `model.hpp:107-116`: `md.vertexCount()` O(N²) sem `checkedAdd`.
+  5. `gltf.hpp:147, 252`, `import.hpp:43`, `fbx.hpp:186`: emitem `TOOL-E240` em vez de `TOOL-E241`.
+  6. `fbx.hpp:623`: libera DOM só após construir todas as malhas (pico 2x–3x RAM).
+  7. `model.hpp:126`: `bounds()` acessa `world[p.node]` sem checar bounds.
+
+### Veredito Arquitetural
+**SIM** — separar pai (manifesto leve `.tman`: nós/TRS/bounds/materiais/MeshIDs) dos filhos (`.tmesh` independentes, indexados/soldados, streaming LRU) na memória, e agrupar na GPU (`EntityManager` + `GpuScene` mega-buffer com free-list + `EmCullCS` + MDI + dirty por célula 16m + BLAS/TLAS por filho destrutível).
+
+Hoje uma malha chega a ter **6–7 cópias** (`parts`, `whole`, `nodeMeshes`, `em.combined`, staging `uploadMeshes`, `GpuRenderer::meshes_`, `rtBvh_`). Além disso `em_sync.hpp:429` desliga LODs quando `mv.n >= 16`.
+
+### Diagrama de Arquitetura de Ativos (Pai / Filhos & Pipeline GPU)
+```mermaid
+flowchart LR
+  Disk[".tman / .tmesh / FBX / GLTF"] --> RAM["RAM ECS / MeshCache LRU"]
+  RAM --> MegaBuf["GPU Mega-Buffer (VRAM)"]
+  MegaBuf --> EM["Entity Manager"]
+  EM --> EmCull["EmCullCS (GPU Culling)"]
+  EmCull --> MDI["Multi-Draw Indirect (MDI)"]
+  MDI --> TLAS["RT / TLAS por Filho Destrutível"]
+```
+
+---
+
+## 3. Outras Inconsistências Críticas
+- **P0 DXR BLAS corrompida + 2x VRAM** (`gpu_renderer.hpp:3563-3570, 3647-3648`): `ensureBlas(upload(mr.combined))` duplica `megaVb_`/`megaIb_` e mistura índices base-0 de LOD1..3 com vértices do LOD0.
+- **P1 `TOOL-W206` (`sunvis.cs` ~313 ms)**: `precompileComputePipeline()` (`diligent_device.cpp:585-623`) ignora `makeShaderCached()`; `warmPsos_` nunca é consultado em `createPipeline()` (`650-666`); `recordCompileTime()` (`485-495`) avisa mesmo em thread de background; `warmUpForPlay()` não roda ao abrir cena com RT ligado.
+- **P1 Hang OpenGL (`graphicsApi: 2`) + UI-GPU**: `main.cpp:128, 265` cria `mainSdl` (DXGI `direct3d11`/`12`) no `mainWindow` e depois `CreateDeviceAndSwapChainGL` (`diligent_device.cpp:2062`) reutiliza o mesmo HWND para WGL.
+- **P2**: Vulkan `maxPerCall = 1u` (`diligent_device.cpp:1871`); `lib.serial()` reconstrói todo EM (`em_sync.hpp:185`); sem overflow-guard em `GpuScene::uploadMeshes` (`gpu_scene.hpp:269-271`); sem LRU de VRAM para `texs_`/`meshes_`.
+
+---
+
+## 4. Plano de Correção Priorizado (P0 / P1 / P2)
+
+1. **[P0] Corrigir BLAS DXR Duplicada e Corrupção de Índices (`gpu_renderer.hpp`)**: Desacoplar `ensureBlas` do mega-buffer combinado e usar sub-ranges indexados por LOD corretos.
+2. **[P0] Preencher Texturas PBR no Parser glTF (`gltf.hpp`)**: Mapear `baseColorTexture`, `metallicRoughnessTexture`, `normalTexture`, `emissiveTexture` para os campos de `ModelPart`.
+3. **[P0] Corrigir Parsing de Materiais e Texturas FBX (`fbx.hpp`)**: Suportar roughness, metallic, opacity e resolver caminhos relativos em subpastas com normalização de caixa/barras.
+4. **[P0] Parser de MTL Completo (`obj.hpp`)**: Implementar leitura de `map_Kd`, `map_Bump`/`norm`, `map_Ks`, `map_Pr`, `map_Pm` com proteção rigorosa contra Path Traversal.
+5. **[P1] Pipeline `.ntbc` Universal (`project.hpp`, `image_io.cpp`)**: Garantir que toda resolução de textura passe por `loadTextureFile()` com cache `.ntbc` e suporte a mips corretos (BC3/BC5).
+6. **[P1] Caching Inteligente e Desacoplamento do MeshCache (`model_cache.hpp`)**: Incrementar `kModelImporterVersion = 2`, otimizar pico de RAM durante carregamento e evitar reconstrução global do EM a cada carregamento assíncrono de textura.
+7. **[P1] Separar Manifesto (.tman) de Malhas (.tmesh)**: Implementar formato hierárquico leve para cenas pesadas (Bistro) evitando o estouro de `TOOL-E241` e cópias redundantes em RAM.
+8. **[P1] Otimizar Precompilação de Shaders Compute (`diligent_device.cpp`)**: Conectar `makeShaderCached()` e `warmPsos_` para eliminar o travamento de `TOOL-W206` no primeiro dispatch.
+9. **[P1] Blindar Inicialização OpenGL / UI-GPU (`main.cpp`)**: Evitar reutilização incorreta de HWND Direct3D em WGL ao alternar para OpenGL.
+10. **[P2] Otimizar Concorrência e Batches do EntityManager (`em_sync.hpp`)**: Adicionar dirty tracking granular por nó/parte e evitar reenvio estático global.
+11. **[P2] Blindar Limites de Índices e Buffers RHI (`gpu_scene.hpp`, `diligent_device.cpp`)**: Adicionar travas de overflow em chaves de 21+ bits e submeter lotes maiores que `maxPerCall = 1u` no Vulkan.
+12. **[P2] Implementar LRU de VRAM para Texturas e Malhes**: Evitar retenção infinita de recursos inativos em memória de vídeo.
