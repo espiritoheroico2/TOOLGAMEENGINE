@@ -163,7 +163,9 @@ inline f32 gradNoise3(f32 x, f32 y, f32 z, u32 seed) {
 }
 
 // Derivadas parciais analiticas (dN/dx, dN/dy, dN/dz) de gradNoise3 (continuas C1/C2 em toda a grade).
-inline void gradNoise3Deriv(f32 x, f32 y, f32 z, u32 seed, f32 dOut[3]) {
+// SkipAxis in {0, 1, 2} omite o calculo da derivada correspondente (usado pelo curlNoise3 para evitar 3 derivadas inuteis).
+template <int SkipAxis = -1>
+inline void gradNoise3DerivSkip(f32 x, f32 y, f32 z, u32 seed, f32 dOut[3]) {
   const f32 fx = std::floor(x), fy = std::floor(y), fz = std::floor(z);
   const i32 ix = static_cast<i32>(fx), iy = static_cast<i32>(fy), iz = static_cast<i32>(fz);
   const f32 u = x - fx, v = y - fy, w = z - fz;
@@ -191,20 +193,32 @@ inline void gradNoise3Deriv(f32 x, f32 y, f32 z, u32 seed, f32 dOut[3]) {
   const f32 c111 = corner(ix + 1, iy + 1, iz + 1, u - 1, v - 1, w - 1, gx111, gy111, gz111);
 
   const f32 su = fade(u), sv = fade(v), sw = fade(w);
-  const f32 dsu = dfade(u), dsv = dfade(v), dsw = dfade(w);
   const f32 x00 = lerp(su, c000, c100), x10 = lerp(su, c010, c110);
   const f32 x01 = lerp(su, c001, c101), x11 = lerp(su, c011, c111);
-  const f32 y0 = lerp(sv, x00, x10), y1 = lerp(sv, x01, x11);
 
-  dOut[0] = dsu * lerp(sw, lerp(sv, c100 - c000, c110 - c010), lerp(sv, c101 - c001, c111 - c011)) +
-            lerp(sw, lerp(sv, lerp(su, gx000, gx100), lerp(su, gx010, gx110)),
-                     lerp(sv, lerp(su, gx001, gx101), lerp(su, gx011, gx111)));
-  dOut[1] = dsv * lerp(sw, x10 - x00, x11 - x01) +
-            lerp(sw, lerp(sv, lerp(su, gy000, gy100), lerp(su, gy010, gy110)),
-                     lerp(sv, lerp(su, gy001, gy101), lerp(su, gy011, gy111)));
-  dOut[2] = dsw * (y1 - y0) +
-            lerp(sw, lerp(sv, lerp(su, gz000, gz100), lerp(su, gz010, gz110)),
-                     lerp(sv, lerp(su, gz001, gz101), lerp(su, gz011, gz111)));
+  if constexpr (SkipAxis != 0) {
+    const f32 dsu = dfade(u);
+    dOut[0] = dsu * lerp(sw, lerp(sv, c100 - c000, c110 - c010), lerp(sv, c101 - c001, c111 - c011)) +
+              lerp(sw, lerp(sv, lerp(su, gx000, gx100), lerp(su, gx010, gx110)),
+                       lerp(sv, lerp(su, gx001, gx101), lerp(su, gx011, gx111)));
+  }
+  if constexpr (SkipAxis != 1) {
+    const f32 dsv = dfade(v);
+    dOut[1] = dsv * lerp(sw, x10 - x00, x11 - x01) +
+              lerp(sw, lerp(sv, lerp(su, gy000, gy100), lerp(su, gy010, gy110)),
+                       lerp(sv, lerp(su, gy001, gy101), lerp(su, gy011, gy111)));
+  }
+  if constexpr (SkipAxis != 2) {
+    const f32 dsw = dfade(w);
+    const f32 y0 = lerp(sv, x00, x10), y1 = lerp(sv, x01, x11);
+    dOut[2] = dsw * (y1 - y0) +
+              lerp(sw, lerp(sv, lerp(su, gz000, gz100), lerp(su, gz010, gz110)),
+                       lerp(sv, lerp(su, gz001, gz101), lerp(su, gz011, gz111)));
+  }
+}
+
+inline void gradNoise3Deriv(f32 x, f32 y, f32 z, u32 seed, f32 dOut[3]) {
+  gradNoise3DerivSkip<-1>(x, y, z, seed, dOut);
 }
 
 // Turbulencia: acelera cada particula pelo campo de ruido avaliado na sua posicao (3 amostras deslocadas = 3 eixos).
@@ -221,12 +235,12 @@ inline void modTurbulence(Chunk& c, const Module& m, f32 time, f32 dt) {
 }
 
 // Campo vetorial curl 3D (livre de divergencia: rotacional exato de um potencial de ruido gradNoise3 C2).
-// Derivadas analiticas garantem campo solenoidal sem erro de truncamento de diferencas finitas e com 4x menos amostras.
+// Derivadas analiticas garantem campo solenoidal sem erro de truncamento de diferencas finitas e com apenas 6 parciais.
 inline void curlNoise3(f32 x, f32 y, f32 z, u32 seed, f32 out[3]) {
-  f32 dPx[3], dPy[3], dPz[3];
-  gradNoise3Deriv(x, y, z, seed, dPx);
-  gradNoise3Deriv(x + 31.4f, y + 17.2f, z + 53.1f, seed, dPy);
-  gradNoise3Deriv(x + 71.9f, y + 11.3f, z + 29.7f, seed, dPz);
+  f32 dPx[3]{}, dPy[3]{}, dPz[3]{};
+  gradNoise3DerivSkip<0>(x, y, z, seed, dPx);
+  gradNoise3DerivSkip<1>(x + 31.4f, y + 17.2f, z + 53.1f, seed, dPy);
+  gradNoise3DerivSkip<2>(x + 71.9f, y + 11.3f, z + 29.7f, seed, dPz);
 
   out[0] = dPz[1] - dPy[2];
   out[1] = dPx[2] - dPz[0];

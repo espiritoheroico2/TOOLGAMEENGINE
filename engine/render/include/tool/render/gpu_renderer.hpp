@@ -996,7 +996,7 @@ public:
           rhi::PipelineDesc dg;
           dg.vs = defGbufVs_; dg.ps = defGbufPs_; dg.name = "deferred_gbuf";
           dg.depthReverse = reversedZ_; dg.depth = rhi::Format::D32F;
-          dg.colorFormats = {rhi::Format::RGBA8, rhi::Format::RGBA16F, rhi::Format::RGBA16F, rhi::Format::R32F};
+          dg.colorFormats = {rhi::Format::RGBA8_SRGB, rhi::Format::RGBA16F, rhi::Format::RGBA16F, rhi::Format::R32F};
           dg.layout = {{3, 0}, {3, 12}, {2, 24}}; dg.vertexStride = 32; dg.instanceIndexSlot = true;
           dg.uniformNames = {"FrameBuffer"};
           dg.textureNames = {"AlbedoMap", "NormalMap"};
@@ -1504,7 +1504,7 @@ private:
         if (!sunVisCopyPs_.isNull()) {
           rhi::PipelineDesc cpd; cpd.vs = fsVs_; cpd.ps = sunVisCopyPs_; cpd.name = "sunvis_copy";
           cpd.layout = {{3, 0}}; cpd.vertexStride = 12; cpd.depth = rhi::Format::None;
-          cpd.uniformNames = {"SunCB"}; cpd.storageNames = {"SunVisSrc"}; cpd.color = rhi::Format::R8; cpd.cull = rhi::CullMode::None;
+          cpd.uniformNames = {"SunCB"}; cpd.textureNames = {"GBuf"}; cpd.storageNames = {"SunVisSrc"}; cpd.color = rhi::Format::R8; cpd.cull = rhi::CullMode::None;
           sunVisCopyPipe_ = dev.createPipeline(cpd);
         }
       }
@@ -1728,9 +1728,6 @@ public:
     stats_.valid = true;
     if ((frame_ & 63) == 0) for (auto it = meshes_.begin(); it != meshes_.end();) {
       if (frame_ - it->second.lastUse > 1800) {
-        if (emAccelValid_ && std::find(emAccelMeshes_.begin(), emAccelMeshes_.end(), it->first) != emAccelMeshes_.end()) {
-          emAccelValid_ = false;
-        }
         freeMesh(it->second);
         it = meshes_.erase(it);
       } else ++it;
@@ -3587,10 +3584,12 @@ private:
     mixDrawU(draws_.size());
     for (const Draw& d : draws_) {
       if (d.mesh->dynamic || d.mesh->count == 0) continue;
-      mixDrawU((static_cast<u64>(d.mesh->blas.generation) << 32) | d.mesh->blas.index);
       mixDrawU((static_cast<u64>(d.mesh->vertex.generation) << 32) | d.mesh->vertex.index);
+      mixDrawU((static_cast<u64>(d.mesh->index.generation) << 32) | d.mesh->index.index);
+      mixDrawU(d.mesh->count);
       for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) mixDrawF(d.world.m[c][r]);
       mixDrawU(d.mat.castShadow ? 1u : 0u);
+      mixDrawU(d.mat.doubleSided ? 1u : 0u);
       mixDrawF(d.mat.albedo.x); mixDrawF(d.mat.albedo.y); mixDrawF(d.mat.albedo.z); mixDrawF(d.mat.roughness);
       mixDrawF(d.mat.emissive.x); mixDrawF(d.mat.emissive.y); mixDrawF(d.mat.emissive.z); mixDrawF(d.mat.metallic);
     }
@@ -3601,17 +3600,11 @@ private:
     const u64 lSer = emActive ? scene_.layoutSerial() : 0ull;
     const u64 uid = emActive ? em_->uid() : 0ull;
     const bool emCacheHit = emActive
-      ? (emAccelValid_ && emAccelUid_ == uid && emAccelContentSerial_ == cSer && emAccelLayoutSerial_ == lSer &&
+      ? (lastEmActive_ && emAccelValid_ && emAccelUid_ == uid && emAccelContentSerial_ == cSer && emAccelLayoutSerial_ == lSer &&
          emAccelNonCasters_ == needNonCasters && emAccelLayerMask_ == rtLayerMask_)
       : !lastEmActive_;
     if (emCacheHit && drawSig == lastDrawSig_ && !tlas_.isNull() && !(forceEvery && dev_->backend() == rhi::Backend::D3D12) &&
         (!needInstBuf || (!rtInstBuf_.isNull() && rtInstSig_ == tlasSig_))) {
-      if (emActive) {
-        for (const Mesh* m : emAccelMeshes_) {
-          auto it = meshes_.find(m);
-          if (it != meshes_.end()) it->second.lastUse = frame_;
-        }
-      }
       return;
     }
 
@@ -3630,14 +3623,23 @@ private:
       RtInstInfo info{};
       info.albedoRough[0] = d.mat.albedo.x; info.albedoRough[1] = d.mat.albedo.y; info.albedoRough[2] = d.mat.albedo.z; info.albedoRough[3] = d.mat.roughness;
       info.emissiveMetal[0] = d.mat.emissive.x; info.emissiveMetal[1] = d.mat.emissive.y; info.emissiveMetal[2] = d.mat.emissive.z; info.emissiveMetal[3] = d.mat.metallic;
+      info.layer[0] = d.mat.doubleSided ? 1.f : 0.f;
       rtInstCpu_.push_back(info);
     }
     if (emActive) {
+      const rhi::BufferId megaVb = scene_.megaVb();
+      const rhi::BufferId megaIb = scene_.megaIb();
+      if (emBlasUid_ != uid || emBlasLayoutSerial_ != lSer || emBlasVb_ != megaVb || emBlasIb_ != megaIb) {
+        releaseEmBlasCache();
+        emBlasUid_ = uid;
+        emBlasLayoutSerial_ = lSer;
+        emBlasVb_ = megaVb;
+        emBlasIb_ = megaIb;
+      }
       if (!emAccelValid_ || emAccelUid_ != uid || emAccelContentSerial_ != cSer || emAccelLayoutSerial_ != lSer ||
           emAccelNonCasters_ != needNonCasters || emAccelLayerMask_ != rtLayerMask_) {
         emAccelInst_.clear();
         emRtInstCpu_.clear();
-        emAccelMeshes_.clear();
         const u32 nEm = em_->size();
         for (u32 p = 0; p < nEm; ++p) {
           const u32 fl = em_->flagsAt(p);
@@ -3645,14 +3647,40 @@ private:
           if (!needNonCasters && (fl & render::kProxyCastShadow) == 0u) continue;
           const u32 lid = (fl >> 8u) & 63u;
           if ((rtLayerMask_ & (1ull << lid)) == 0ull) continue;
-          const render::EmMeshRecord& mr = em_->mesh(em_->meshAt(p));
-          if (mr.combined.pos.size() < 3 || mr.combined.idx.size() < 3) continue;
-          const GpuMesh& gm = upload(mr.combined);
-          const rhi::AccelId blas = ensureBlas(gm);
-          if (blas.isNull()) continue;
-          if (std::find(emAccelMeshes_.begin(), emAccelMeshes_.end(), &mr.combined) == emAccelMeshes_.end()) {
-            emAccelMeshes_.push_back(&mr.combined);
+          const render::EmMeshId meshId = em_->meshAt(p);
+          const render::EmMeshRecord& mr = em_->mesh(meshId);
+          const render::GpuScene::MeshGpu* mg = scene_.meshGpu(meshId);
+          if (!mg || megaVb.isNull() || megaIb.isNull() || mr.lodCount == 0 || mr.lod[0].indexCount < 3 || mr.combined.pos.size() < 3) continue;
+          const u32 lod0VertCount = (mr.lodCount > 1 && mr.lod[1].baseVertex > mr.lod[0].baseVertex)
+              ? static_cast<u32>(mr.lod[1].baseVertex - mr.lod[0].baseVertex)
+              : static_cast<u32>(mr.srcVerts > 0 ? mr.srcVerts : mr.combined.pos.size());
+          if (mg->vertexOffset < 0 || mr.lod[0].baseVertex < 0 || lod0VertCount < 3) continue;
+
+          rhi::AccelId blas = kNullHandle;
+          auto itBlas = emBlasCache_.find(meshId);
+          if (itBlas != emBlasCache_.end() && itBlas->second.version == mg->version &&
+              itBlas->second.vertexOffset == mg->vertexOffset && itBlas->second.indexOffset == mg->indexOffset &&
+              !itBlas->second.blas.isNull()) {
+            blas = itBlas->second.blas;
+          } else {
+            if (itBlas != emBlasCache_.end() && !itBlas->second.blas.isNull()) {
+              dev_->destroyAccel(itBlas->second.blas);
+            }
+            rhi::AccelGeometry geo;
+            geo.vertices = megaVb;
+            geo.vertexStride = 32u;
+            geo.vertexCount = lod0VertCount;
+            geo.vertexOffsetBytes = static_cast<u64>(mg->vertexOffset + mr.lod[0].baseVertex) * 32ull;
+            geo.indices = megaIb;
+            geo.indexCount = mr.lod[0].indexCount;
+            geo.indexOffsetBytes = static_cast<u64>(mg->indexOffset + mr.lod[0].firstIndex) * sizeof(u32);
+            geo.indices16 = false;
+            blas = dev_->buildBlas(geo);
+            if (!blas.isNull()) emBlasCache_[meshId] = EmBlasEntry{blas, mg->version, mg->vertexOffset, mg->indexOffset};
+            else if (itBlas != emBlasCache_.end()) emBlasCache_.erase(itBlas);
           }
+          if (blas.isNull()) continue;
+
           rhi::AccelInstance inst;
           inst.blas = blas;
           const render::Mat34& wm = em_->worldAt(p);
@@ -3663,6 +3691,7 @@ private:
           RtInstInfo info{};
           info.albedoRough[0] = pr.color[0]; info.albedoRough[1] = pr.color[1]; info.albedoRough[2] = pr.color[2]; info.albedoRough[3] = pr.roughness;
           info.emissiveMetal[0] = pr.emissive[0]; info.emissiveMetal[1] = pr.emissive[1]; info.emissiveMetal[2] = pr.emissive[2]; info.emissiveMetal[3] = pr.metallic;
+          info.layer[0] = em_->material(em_->materialAt(p)).doubleSided ? 1.f : 0.f;
           emRtInstCpu_.push_back(info);
         }
         emAccelUid_ = uid;
@@ -3671,12 +3700,6 @@ private:
         emAccelNonCasters_ = needNonCasters;
         emAccelLayerMask_ = rtLayerMask_;
         emAccelValid_ = true;
-      } else {
-        // Mantem os GpuMesh usados pelo cache ativos para o GC de meshes_ nao destruir o BLAS.
-        for (const Mesh* m : emAccelMeshes_) {
-          auto it = meshes_.find(m);
-          if (it != meshes_.end()) it->second.lastUse = frame_;
-        }
       }
       const u32 baseId = static_cast<u32>(rtInstCpu_.size());
       const size_t nCached = emAccelInst_.size();
@@ -3703,13 +3726,19 @@ private:
       const RtInstInfo& m = rtInstCpu_[i];
       for (f32 f : m.albedoRough) mixF(f);
       for (f32 f : m.emissiveMetal) mixF(f);
+      for (f32 f : m.layer) mixF(f);
     }
     // Q-005: so reconstroi quando a assinatura (BLAS + transformacoes + materiais) muda, em qualquer backend. Antes o D3D12
     // reconstruia todo quadro (selftest "gpu RT sun shadow (D3D12)" falhava sem isso; causa nao confirmada). Se esse selftest
     // voltar a falhar, TOOL_RT_TLAS_EVERY_FRAME=1 restaura o comportamento antigo para isolar a causa.
     const bool tlasChanged = tlas_.isNull() || tlasSig_ != sig;
     if (tlasChanged || (forceEvery && dev_->backend() == rhi::Backend::D3D12)) {
-      if (!tlas_.isNull() && tlasCap_ < n) releaseSunAccel();
+      if (!tlas_.isNull() && tlasCap_ < n) {
+        dev_->destroyAccel(tlas_);
+        tlas_ = kNullHandle;
+        tlasCap_ = 0;
+        tlasSig_ = 0;
+      }
       if (tlas_.isNull()) tlasCap_ = n;
       tlas_ = dev_->buildTlas(accelInst_.data(), n, tlas_);
       if (tlas_.isNull()) { tlasCap_ = 0; tlasSig_ = 0; lastDrawSig_ = 0; lastEmActive_ = false; return; }
@@ -3762,6 +3791,7 @@ private:
     cp->begin(sunVisTex_, kNullHandle, 1.f, 1.f, 1.f, 1.f);
     cp->setPipeline(sunVisCopyPipe_);
     cp->setUniform(0, sunVisCb_);
+    cp->setTexture(0, gbuf_);
     cp->setStorage(0, sunVisBuf_);
     cp->setVertexBuffer(fsVb_); cp->setIndexBuffer(fsIb_);
     cp->drawIndexed(3, 1);
@@ -3950,13 +3980,25 @@ private:
     return v.color[wr];
   }
 
+  void releaseEmBlasCache() {
+    if (dev_) {
+      for (auto& kv : emBlasCache_) {
+        if (!kv.second.blas.isNull()) dev_->destroyAccel(kv.second.blas);
+      }
+    }
+    emBlasCache_.clear();
+    emBlasLayoutSerial_ = 0; emBlasUid_ = 0;
+    emBlasVb_ = kNullHandle; emBlasIb_ = kNullHandle;
+  }
+
   void releaseSunAccel() {
     if (!tlas_.isNull() && dev_) dev_->destroyAccel(tlas_);
     tlas_ = kNullHandle; tlasCap_ = 0; tlasSig_ = 0;
     lastDrawSig_ = 0; lastEmActive_ = false;
-    emAccelInst_.clear(); emRtInstCpu_.clear(); emAccelMeshes_.clear();
+    emAccelInst_.clear(); emRtInstCpu_.clear();
     emAccelContentSerial_ = 0; emAccelLayoutSerial_ = 0; emAccelLayerMask_ = 0; emAccelUid_ = 0;
     emAccelValid_ = false; emAccelNonCasters_ = false;
+    releaseEmBlasCache();
   }
 
   // Desenha os lotes de particulas pedidos no quadro. Teste de profundidade ligado e escrita desligada (nao tapam nada que
@@ -4611,20 +4653,11 @@ private:
   bool prepareDdgiCascade(DdgiCascadeGpu& c, const LightPrism::Rt::DdgiVolumeDesc& desc, const LightPrism::Vec3& focus) {
     const bool needInit = !c.initialized || c.state.Desc().nx != desc.nx || c.state.Desc().ny != desc.ny ||
                           c.state.Desc().nz != desc.nz || std::abs(c.state.Desc().spacing - desc.spacing) > 1e-4f;
-    bool zeroState = false;
     if (needInit) {
       c.state.Init(desc, focus);
       c.initialized = true;
-      zeroState = true;
     } else {
-      const bool wasDirtyAll = (c.state.DirtyCount() == c.state.Count());
-      const auto prevOrigin = c.state.Origin();
       c.state.Recenter(focus);
-      const auto newOrigin = c.state.Origin();
-      const bool moved = (prevOrigin.x != newOrigin.x || prevOrigin.y != newOrigin.y || prevOrigin.z != newOrigin.z);
-      if (moved && !wasDirtyAll && c.state.DirtyCount() == c.state.Count()) {
-        zeroState = true;
-      }
     }
 
     u32 irrW = 0u, irrH = 0u, distW = 0u, distH = 0u;
@@ -4647,10 +4680,35 @@ private:
 
     const u32 cap0 = c.stateCap;
     if (!ensureBuffer(c.probeStateBuf, c.stateCap, c.state.Count(), 16u, rhi::BufferUsage::StorageRW, false)) return false;
-    if (zeroState || cap0 != c.stateCap) {
+    const bool doFullReset = c.state.FullResetPending() || (cap0 != c.stateCap);
+    if (doFullReset) {
       std::vector<f32> zeros(static_cast<size_t>(c.stateCap) * 4u, 0.f);
       dev_->updateBuffer(c.probeStateBuf, zeros.data(), zeros.size() * sizeof(f32));
-      c.state.ClearRecycledSlots();
+
+      const u32 total = c.state.Count();
+      if (total == 0u) {
+        c.state.ClearRecycledSlots();
+        c.state.ClearFullResetPending();
+      } else if (!ddgiClearPipe_.isNull() && !c.clearCb.isNull() &&
+                 ensureBuffer(c.recycledBuf, c.recycledCap, total, sizeof(u32), rhi::BufferUsage::Storage, true)) {
+        std::vector<u32> allSlots(total);
+        for (u32 i = 0u; i < total; ++i) allSlots[i] = i;
+        dev_->updateBuffer(c.recycledBuf, allSlots.data(), static_cast<size_t>(total) * sizeof(u32));
+        const DdgiClearGpuCB ccb{{desc.nx, desc.ny, desc.nz, total}, {c.irrW, c.irrH, c.distW, c.distH}};
+        dev_->updateBuffer(c.clearCb, &ccb, sizeof ccb);
+        auto cl = dev_->beginCommands();
+        cl->setPipeline(ddgiClearPipe_);
+        cl->setUniform(0, c.clearCb);
+        cl->setStorage(0, c.recycledBuf);
+        cl->setStorageRW(0, c.probeStateBuf);
+        cl->setTextureRW(0, c.irrAtlas);
+        cl->setTextureRW(1, c.distAtlas);
+        cl->dispatch(total, 1u, 1u);
+        cl->end();
+        dev_->submit(*cl);
+        c.state.ClearRecycledSlots();
+        c.state.ClearFullResetPending();
+      }
     }
     return true;
   }
@@ -4666,7 +4724,7 @@ private:
     if (dirty) budget = std::max(budget, rayCappedBudget);
     budget = std::min({budget, rayCappedBudget, c.state.Count(), 512u});
 
-    // Clear recycled toroidal slots (state + irradiance/distance atlas tiles) BEFORE BuildDispatchList/DdgiTrace.
+    // Hoist ALL ensureBuffer / updateBuffer calls BEFORE beginCommands() (RHI hygiene).
     const auto& recycled = c.state.RecycledSlots();
     const bool doClear = !recycled.empty() && !ddgiClearPipe_.isNull() && !c.clearCb.isNull();
     u32 clearCount = 0u;
@@ -4683,7 +4741,39 @@ private:
     }
 
     const u32 n = c.state.BuildDispatchList(budget, ddgiPackedScratch_, ddgiToroidalScratch_);
-    if (n == 0u && clearCount == 0u) return;
+    bool doDispatch = false;
+    if (n > 0u) {
+      const size_t rayElems = static_cast<size_t>(n) * desc.raysPerProbe;
+      if (ensureBuffer(c.probeListBuf, c.listCap, n, sizeof(u32), rhi::BufferUsage::Storage, true) &&
+          ensureBuffer(c.rayOutBuf, c.rayCap, rayElems, 32u, rhi::BufferUsage::StorageRW, false)) {
+        dev_->updateBuffer(c.probeListBuf, ddgiPackedScratch_.data(), static_cast<size_t>(n) * sizeof(u32));
+        std::array<u32, 512> listCbCpu{};
+        std::memcpy(listCbCpu.data(), ddgiPackedScratch_.data(), static_cast<size_t>(n) * sizeof(u32));
+        dev_->updateBuffer(c.probeListCb, listCbCpu.data(), sizeof listCbCpu);
+
+        LightPrism::Rt::DdgiConstants cb = c.state.BuildConstants(0u, n);
+        cb.raysPerProbe = desc.raysPerProbe;
+        cb.hysteresis = desc.hysteresis;
+        cb.normalBias = desc.normalBias;
+        cb.viewBias = desc.viewBias;
+        cb.visSharpness = desc.visSharpness;
+        cb.multiBounce = desc.multiBounce;
+        if (ddgi2Settings_.multiBounce) cb.flags |= 4u;
+        cb.sunToLight[0] = ddgi2Settings_.sunToLight.x; cb.sunToLight[1] = ddgi2Settings_.sunToLight.y; cb.sunToLight[2] = ddgi2Settings_.sunToLight.z;
+        cb.hasSun = ddgi2Settings_.hasSun ? 1.f : 0.f;
+        cb.sunIrradiance[0] = ddgi2Settings_.sunIrradiance.x; cb.sunIrradiance[1] = ddgi2Settings_.sunIrradiance.y; cb.sunIrradiance[2] = ddgi2Settings_.sunIrradiance.z;
+        cb.skyZenith[0] = ddgi2Settings_.skyZenith.x; cb.skyZenith[1] = ddgi2Settings_.skyZenith.y; cb.skyZenith[2] = ddgi2Settings_.skyZenith.z;
+        cb.skyHorizon[0] = ddgi2Settings_.skyHorizon.x; cb.skyHorizon[1] = ddgi2Settings_.skyHorizon.y; cb.skyHorizon[2] = ddgi2Settings_.skyHorizon.z;
+        cb.skyGround[0] = ddgi2Settings_.skyGround.x; cb.skyGround[1] = ddgi2Settings_.skyGround.y; cb.skyGround[2] = ddgi2Settings_.skyGround.z;
+        cb.numPointLights = ddgiPointCount_;
+        cb.numSpotLights = ddgiSpotCount_;
+        cb.tlasNodeCount = lpTlasCount_;
+        dev_->updateBuffer(c.cb, &cb, sizeof cb);
+        doDispatch = true;
+      }
+    }
+
+    if (clearCount == 0u && !doDispatch) return;
 
     auto cl = dev_->beginCommands();
     if (clearCount > 0u) {
@@ -4696,35 +4786,7 @@ private:
       cl->dispatch(clearCount, 1u, 1u);
     }
 
-    if (n > 0u) {
-      if (!ensureBuffer(c.probeListBuf, c.listCap, n, sizeof(u32), rhi::BufferUsage::Storage, true)) { dev_->submit(*cl); return; }
-      dev_->updateBuffer(c.probeListBuf, ddgiPackedScratch_.data(), static_cast<size_t>(n) * sizeof(u32));
-      std::array<u32, 512> listCbCpu{};
-      std::memcpy(listCbCpu.data(), ddgiPackedScratch_.data(), static_cast<size_t>(n) * sizeof(u32));
-      dev_->updateBuffer(c.probeListCb, listCbCpu.data(), sizeof listCbCpu);
-
-      const size_t rayElems = static_cast<size_t>(n) * desc.raysPerProbe;
-      if (!ensureBuffer(c.rayOutBuf, c.rayCap, rayElems, 32u, rhi::BufferUsage::StorageRW, false)) { dev_->submit(*cl); return; }
-
-      LightPrism::Rt::DdgiConstants cb = c.state.BuildConstants(0u, n);
-      cb.raysPerProbe = desc.raysPerProbe;
-      cb.hysteresis = desc.hysteresis;
-      cb.normalBias = desc.normalBias;
-      cb.viewBias = desc.viewBias;
-      cb.visSharpness = desc.visSharpness;
-      cb.multiBounce = desc.multiBounce;
-      if (ddgi2Settings_.multiBounce) cb.flags |= 4u;
-      cb.sunToLight[0] = ddgi2Settings_.sunToLight.x; cb.sunToLight[1] = ddgi2Settings_.sunToLight.y; cb.sunToLight[2] = ddgi2Settings_.sunToLight.z;
-      cb.hasSun = ddgi2Settings_.hasSun ? 1.f : 0.f;
-      cb.sunIrradiance[0] = ddgi2Settings_.sunIrradiance.x; cb.sunIrradiance[1] = ddgi2Settings_.sunIrradiance.y; cb.sunIrradiance[2] = ddgi2Settings_.sunIrradiance.z;
-      cb.skyZenith[0] = ddgi2Settings_.skyZenith.x; cb.skyZenith[1] = ddgi2Settings_.skyZenith.y; cb.skyZenith[2] = ddgi2Settings_.skyZenith.z;
-      cb.skyHorizon[0] = ddgi2Settings_.skyHorizon.x; cb.skyHorizon[1] = ddgi2Settings_.skyHorizon.y; cb.skyHorizon[2] = ddgi2Settings_.skyHorizon.z;
-      cb.skyGround[0] = ddgi2Settings_.skyGround.x; cb.skyGround[1] = ddgi2Settings_.skyGround.y; cb.skyGround[2] = ddgi2Settings_.skyGround.z;
-      cb.numPointLights = ddgiPointCount_;
-      cb.numSpotLights = ddgiSpotCount_;
-      cb.tlasNodeCount = lpTlasCount_;
-      dev_->updateBuffer(c.cb, &cb, sizeof cb);
-
+    if (doDispatch) {
       const bool useDxr = dev_->supportsRayTracing() && (rtBackend_ != 1) && !tlas_.isNull() && !rtInstBuf_.isNull() && ddgiDxrPipeReady_;
       if (useDxr) {
         cl->setPipeline(ddgiTraceDxrPipe_);
@@ -4779,6 +4841,7 @@ private:
       c.state.AdvanceFrame();
     }
 
+    cl->end();
     dev_->submit(*cl);
   }
 
@@ -5260,7 +5323,10 @@ private:
   bool emAccelValid_ = false, emAccelNonCasters_ = false;
   std::vector<rhi::AccelInstance> emAccelInst_;
   std::vector<RtInstInfo> emRtInstCpu_;
-  std::vector<const Mesh*> emAccelMeshes_;
+  struct EmBlasEntry { rhi::AccelId blas; u32 version = 0; i32 vertexOffset = 0; u32 indexOffset = 0; };
+  std::unordered_map<u32, EmBlasEntry> emBlasCache_;
+  u64 emBlasLayoutSerial_ = 0, emBlasUid_ = 0;
+  rhi::BufferId emBlasVb_, emBlasIb_;
   bool rtSun_ = false;
   u64 rtLayerMask_ = ~0ull;
   // Visibilidade do sol por pixel (sunvis.hlsl): pipeline de compute, buffer de saida (um f32 por pixel) e o estado do quadro.
@@ -6150,7 +6216,7 @@ private:
     auto it = targets_.find(key);
     if (it == targets_.end()) return false;
     Target& t = it->second;
-    if (t.defGbuf0.isNull()) t.defGbuf0 = dev_->createTexture({w_, h_, 1, rhi::Format::RGBA8, true}, nullptr);
+    if (t.defGbuf0.isNull()) t.defGbuf0 = dev_->createTexture({w_, h_, 1, rhi::Format::RGBA8_SRGB, true}, nullptr);
     if (t.defGbuf1.isNull()) t.defGbuf1 = dev_->createTexture({w_, h_, 1, rhi::Format::RGBA16F, true}, nullptr);
     if (t.defGbuf2.isNull()) t.defGbuf2 = dev_->createTexture({w_, h_, 1, rhi::Format::RGBA16F, true}, nullptr);
     if (t.defDepth.isNull()) t.defDepth = dev_->createTexture({w_, h_, 1, rhi::Format::R32F, true}, nullptr);

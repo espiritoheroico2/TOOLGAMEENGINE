@@ -10,9 +10,10 @@
 //   [1:0]   shaderMode (0 = volumetrico/fumaca, 1 = blackbody fogo, 2 = faisca/liquido esticado, 3 = residuo em superficie)
 //   [9:2]   noiseSeed  (8 bits)
 //   [17:10] stretchAspect (billboard: 1.0..8.0) ou wetness (residuo: 0..1) (8 bits)
-//   [31:18] kind/flags (14 bits):
-//           billboard -> bit0=blackbody, [4:1]=noiseErosion(4b), [8:5]=litStrength(4b), bit9=isLiquid, [13:10]=mat
+//   [30:18] kind/flags (13 bits):
+//           billboard -> bit0=blackbody, [4:1]=noiseErosion(4b), [8:5]=litStrength(4b), bit9=isLiquid, [12:10]=mat
 //           residuo   -> [2:0]=ResidueKind(0..4), [6:3]=roughness(4b)
+//   [31]    kMatPackedBit (1 = empacotado, 0 = ID de material legado tratado como modo 0)
 //
 // Codificacao de normal para residuos (shaderMode == 3):
 //   QuadInstance::temp carrega 28 bits octaedricos (14+14) com prefixo 0x40000000 (float finito garantido, sem NaN/Inf).
@@ -43,9 +44,13 @@ struct VSOut {
   nointerpolation float temp : TEXCOORD4;
   float3 worldPos : TEXCOORD5;
   float3 worldNormal : TEXCOORD6;
+  float2 rotUv : TEXCOORD7;
 };
 
 float3 SrgbToLinear(float3 c) { return pow(max(c, 0.0), 2.2); }
+
+// Compressao HDR suave antes de gravar em alvo RGBA8_SRGB para o sol forte nao clipar gradientes de fumaca.
+float3 SoftClampHdr(float3 col) { return col / (1.0 + max(col - 0.8, 0.0)); }
 
 float3 DecodeOctaNormal(float packedFloat) {
   uint enc = asuint(packedFloat);
@@ -60,11 +65,13 @@ float3 DecodeOctaNormal(float packedFloat) {
 
 VSOut VSMain(VSIn i) {
   QuadInstance q = Quads[flags.x + i.iid];
-  uint mode = q.material & 3u;
+  bool isPacked = (q.material & 0x80000000u) != 0u;
+  uint mode = isPacked ? (q.material & 3u) : 0u;
   float3 R = float3(1.0, 0.0, 0.0);
   float3 U = float3(0.0, 1.0, 0.0);
   float3 N = float3(0.0, 0.0, 1.0);
-  float2 c = i.corner.xy;
+  float2 rawUv = i.corner.xy;
+  float2 c = rawUv;
 
   if (mode == 3u) {
     N = DecodeOctaNormal(q.temp);
@@ -90,13 +97,14 @@ VSOut VSMain(VSIn i) {
 
   VSOut o;
   o.clip = mul(viewProj, float4(wp, 1.0));
-  o.uv = i.corner.xy;
+  o.uv = rawUv;
   o.col = float4((q.color & 255u), (q.color >> 8) & 255u, (q.color >> 16) & 255u, (q.color >> 24) & 255u) / 255.0;
   o.depth = -mul(view, float4(q.center, 1.0)).z;
   o.mat = q.material;
   o.temp = q.temp;
   o.worldPos = wp;
   o.worldNormal = N;
+  o.rotUv = float2(rawUv.x * cs - rawUv.y * sn, rawUv.x * sn + rawUv.y * cs);
   return o;
 }
 
@@ -170,13 +178,14 @@ float3 Blackbody(float t) {
 }
 
 void EvalBillboard(VSOut i, out float3 outCol, out float outAlpha) {
-  uint mode = i.mat & 3u;
-  uint seed8 = (i.mat >> 2) & 255u;
-  uint flags14 = (i.mat >> 18) & 0x3FFFu;
-  bool isBlackbody = ((flags14 & 1u) != 0u) || (mode == 1u);
-  float noiseErosion = float((flags14 >> 1) & 15u) / 15.0;
-  float litStrength = float((flags14 >> 5) & 15u) / 15.0 * 1.5;
-  bool isLiquid = ((flags14 >> 9) & 1u) != 0u;
+  bool isPacked = (i.mat & 0x80000000u) != 0u;
+  uint mode = isPacked ? (i.mat & 3u) : 0u;
+  uint seed8 = isPacked ? ((i.mat >> 2) & 255u) : 0u;
+  uint flags13 = isPacked ? ((i.mat >> 18) & 0x1FFFu) : 0u;
+  bool isBlackbody = isPacked && (((flags13 & 1u) != 0u) || (mode == 1u));
+  float noiseErosion = isPacked ? (float((flags13 >> 1) & 15u) / 15.0) : 0.0;
+  float litStrength = isPacked ? (float((flags13 >> 5) & 15u) / 15.0 * 2.0) : 0.0;
+  bool isLiquid = isPacked && (((flags13 >> 9) & 1u) != 0u);
 
   float2 seedOff = float2(float(seed8 & 15u) * 7.31, float((seed8 >> 4) & 15u) * 11.17);
   float3 baseLin = SrgbToLinear(i.col.rgb);
@@ -203,7 +212,7 @@ void EvalBillboard(VSOut i, out float3 outCol, out float outAlpha) {
       float sunInt;
       GetLighting(sunDir, sunInt, sunCol, ambCol);
       float nz = sqrt(saturate(1.0 - d2));
-      float3 nView = normalize(float3(i.uv.x, i.uv.y, nz));
+      float3 nView = normalize(float3(i.rotUv.x, i.rotUv.y, nz));
       float3 R = (flags.y == 0u) ? view[0].xyz : float3(1.0, 0.0, 0.0);
       float3 U = (flags.y == 0u) ? view[1].xyz : float3(0.0, 1.0, 0.0);
       float3 F = (flags.y == 0u) ? view[2].xyz : float3(0.0, 0.0, 1.0);
@@ -233,7 +242,7 @@ void EvalBillboard(VSOut i, out float3 outCol, out float outAlpha) {
     float sunInt;
     GetLighting(sunDir, sunInt, sunCol, ambCol);
     float nz = sqrt(saturate(1.0 - min(r2, 0.999)));
-    float3 nView = normalize(float3(i.uv.x + (n1 - 0.5) * 0.35, i.uv.y + (n2 - 0.5) * 0.35, nz));
+    float3 nView = normalize(float3(i.rotUv.x + (n1 - 0.5) * 0.35, i.rotUv.y + (n2 - 0.5) * 0.35, nz));
     float3 R = (flags.y == 0u) ? view[0].xyz : float3(1.0, 0.0, 0.0);
     float3 U = (flags.y == 0u) ? view[1].xyz : float3(0.0, 1.0, 0.0);
     float3 F = (flags.y == 0u) ? view[2].xyz : float3(0.0, 0.0, 1.0);
@@ -257,9 +266,9 @@ float4 PSSurfaceResidue(VSOut i) : SV_Target {
 
   uint seed8 = (i.mat >> 2) & 255u;
   float wetness = float((i.mat >> 10) & 255u) / 255.0;
-  uint flags14 = (i.mat >> 18) & 0x3FFFu;
-  uint kind = flags14 & 7u;
-  float roughness = float((flags14 >> 3) & 15u) / 15.0;
+  uint flags13 = (i.mat >> 18) & 0x1FFFu;
+  uint kind = flags13 & 7u;
+  float roughness = float((flags13 >> 3) & 15u) / 15.0;
 
   float2 seedOff = float2(float(seed8 & 15u) * 9.13, float((seed8 >> 4) & 15u) * 6.79);
   float n = Fbm2(i.uv * 3.1 + seedOff);
@@ -306,16 +315,16 @@ float4 PSSurfaceResidue(VSOut i) : SV_Target {
   float ndl = saturate(dot(N, sunDir) * 0.5 + 0.5);
   float3 baseLin = SrgbToLinear(i.col.rgb);
   float3 lit = baseLin * (sunCol * sunInt * ndl + ambCol) + sunCol * sunInt * spec + ambCol * fresnel;
-  return float4(lit, a);
+  return float4(SoftClampHdr(lit), a);
 }
 
 float4 PSAlpha(VSOut i) : SV_Target {
-  if ((i.mat & 3u) == 3u) return PSSurfaceResidue(i);
+  if (((i.mat & 0x80000000u) != 0u) && ((i.mat & 3u) == 3u)) return PSSurfaceResidue(i);
   float3 col;
   float a;
   EvalBillboard(i, col, a);
   if (a <= 0.002) discard;
-  return float4(col, a);
+  return float4(SoftClampHdr(col), a);
 }
 
 float4 PSAdditive(VSOut i) : SV_Target {
@@ -323,7 +332,7 @@ float4 PSAdditive(VSOut i) : SV_Target {
   float a;
   EvalBillboard(i, col, a);
   if (a <= 0.002) discard;
-  return float4(col * a, 0.0);
+  return float4(SoftClampHdr(col * a), 0.0);
 }
 
 float4 PSGlow(VSOut i) : SV_Target {

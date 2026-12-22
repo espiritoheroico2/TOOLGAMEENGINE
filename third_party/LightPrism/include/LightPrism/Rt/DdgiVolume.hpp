@@ -98,6 +98,8 @@ public:
     uint32_t Cursor() const noexcept { return cursor_; }
     uint32_t Frame() const noexcept { return frame_; }
     uint32_t DirtyCount() const noexcept { return static_cast<uint32_t>(dirtyQueue_.size()); }
+    bool FullResetPending() const noexcept { return fullResetPending_; }
+    void ClearFullResetPending() noexcept { fullResetPending_ = false; }
     const std::vector<uint32_t>& RecycledSlots() const noexcept { return recycledSlots_; }
     void ClearRecycledSlots() noexcept {
         recycledSlots_.clear();
@@ -129,6 +131,7 @@ private:
     std::vector<uint8_t> dirtySet_;
     std::vector<uint32_t> recycledSlots_;
     std::vector<uint8_t> recycledSet_;
+    bool fullResetPending_ = false;
 };
 
 } // namespace LightPrism::Rt

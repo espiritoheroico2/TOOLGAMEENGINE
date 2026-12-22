@@ -213,8 +213,12 @@ public:
   rhi::BufferId visible() const { return vis_; }
   rhi::BufferId args() const { return args_; }
   // Mega-Buffer Unificado: todas as malhas do EntityManager em 1 VB + 1 IB globais (baseVertex/firstIndex em EmGroupGPU).
+  struct MeshGpu { i32 vertexOffset = 0; u32 indexOffset = 0; u32 version = 0; };
   rhi::BufferId megaVertex() const { return megaVb_; }
   rhi::BufferId megaIndex() const { return megaIb_; }
+  rhi::BufferId megaVb() const { return megaVb_; }
+  rhi::BufferId megaIb() const { return megaIb_; }
+  const MeshGpu* meshGpu(u32 id) const { return id < meshes_.size() ? &meshes_[id] : nullptr; }
   rhi::BufferId meshVertex(EmMeshId id) const { return id < meshes_.size() ? megaVb_ : kNullHandle; }
   rhi::BufferId meshIndex(EmMeshId id) const { return id < meshes_.size() ? megaIb_ : kNullHandle; }
   // Faixa do LOD 0 de uma malha no mega-buffer (indice e vertice ja somados aos deslocamentos globais). Usada pelo passe de velocidade
@@ -255,7 +259,6 @@ public:
   }
 
 private:
-  struct MeshGpu { i32 vertexOffset = 0; u32 indexOffset = 0; u32 version = 0; };
   static constexpr size_t kScatterChunk = 16384;          // entradas por dispatch de scatter (cada pacote cabe no heap dinamico)
   static constexpr size_t kScatterMaxPerFrame = 131072;   // acima disto, regrava tudo em fatias (menos pressao no heap dinamico)
 
@@ -340,15 +343,16 @@ private:
       iOff += static_cast<u32>(m.idx.size());
     }
     const size_t vbBytes = vb.size() * sizeof(f32), ibBytes = ib.size() * sizeof(u32);
+    const bool rt = dev_->supportsRayTracing();
     if (vbBytes > megaVbCap_ || megaVb_.isNull()) {
       if (!megaVb_.isNull()) dev_->destroy(megaVb_);
       megaVbCap_ = std::max<size_t>(vbBytes + vbBytes / 2u, std::max<size_t>(megaVbCap_ + megaVbCap_ / 2u, 65536u));
-      megaVb_ = dev_->createBuffer({megaVbCap_, rhi::BufferUsage::Vertex, false}, nullptr);
+      megaVb_ = dev_->createBuffer({megaVbCap_, rhi::BufferUsage::Vertex, false, 0u, false, rt}, nullptr);
     }
     if (ibBytes > megaIbCap_ || megaIb_.isNull()) {
       if (!megaIb_.isNull()) dev_->destroy(megaIb_);
       megaIbCap_ = std::max<size_t>(ibBytes + ibBytes / 2u, std::max<size_t>(megaIbCap_ + megaIbCap_ / 2u, 32768u));
-      megaIb_ = dev_->createBuffer({megaIbCap_, rhi::BufferUsage::Index, false}, nullptr);
+      megaIb_ = dev_->createBuffer({megaIbCap_, rhi::BufferUsage::Index, false, 0u, false, rt}, nullptr);
     }
     if (!megaVb_.isNull() && !megaIb_.isNull()) {
       dev_->updateBuffer(megaVb_, vb.data(), vbBytes);

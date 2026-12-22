@@ -3,6 +3,20 @@
 > Histórico de versões. Para o estado atual consolidado e o que fazer em seguida, veja
 > [`../planos/00_MASTER_INDICE_E_ROADMAP.md`](../planos/00_MASTER_INDICE_E_ROADMAP.md), [`../finalizados/README.md`](../finalizados/README.md) e [`../../BOOK.md`](../../BOOK.md).
 
+## Não lançado — 2026-12-22 (Estabilização H-1 / H-2 / H-3 — Implementada e Validada Estaticamente; Build/Runtime Pendentes)
+
+- **H-1 — DXR BLAS LOD0-Only, DDGI RHI, SunVis & Deferred sRGB:**
+  - `gpu_renderer.hpp` / `rhi.hpp` / `diligent_device.cpp`: BLAS DXR LOD0-only direto de `GpuScene::megaVb_`/`megaIb_` (`AccelGeometry::vertexOffsetBytes`/`indexOffsetBytes`, `rayTracing = supportsRayTracing()`, `emBlasCache_`, remoção de `upload(mr.combined)`, fix evitando `releaseSunAccel()` destruir BLAS no crescimento do TLAS), `RtInstInfo::layer[0]` (`doubleSided`), `lastEmActive_` em `emCacheHit` e `drawSig` usando `vertex`/`index`/`count`.
+  - `DdgiTraceDxr.compute.hlsl` espelhado nos 3 diretórios (`SHA-256: 86B1E0F8BAA32EC6311B2CA1DDC100CA55378425625B9F6CC5398C0E9FF234E1`), higiene RHI em `dispatchDdgiCascade` (`ensureBuffer`/`updateBuffer` antes de `beginCommands()` + `cl->end()` antes de `submit()`) e `fullResetPending_` em `DdgiVolume` (limpo só após `DdgiClear` rodar ou `total == 0`).
+  - `sunvis.hlsl` sem shadowing (`gbufSize`), `sunvis_copy.hlsl` bilateral 2×2 ponderado por `GBuf`, `defGbuf0` e os 4 pipelines Deferred em `RGBA8_SRGB`.
+- **H-2 — Selftest GI, Hierarchy, Viewport & Deferred EM:**
+  - `selftest_gi_measure.hpp` (`dev->beginFrame()`/`dev->endFrame()` + timeout `2 s` em `probes`); `hierarchy_model.hpp` (`Select(NoId)` limpa `tree_` via `rebuild()` quando `desiredSelectedId_ == NoId`); `hierarchy_panel.hpp` (`ensureSelectedVisible()` + `lastScenePick_` para itens ocultos/filtrados); `editor_state.hpp` (`viewStaleRetries_ < 4`); `em_sync.hpp` (exclui `sspEnabled` dos batches Deferred EM).
+- **H-3 — Partículas, Sub-emissores, Resíduos & GLSL:**
+  - `presets.hpp` (removeu `turbulence` duplicado em `smoke`/`fire`), `selftest.hpp` (`findTurb`), `quads.hpp` (`kMatPackedBit = 0x80000000u`), `particles.hlsl` (`rotUv` rotacionado, `litStrength * 2.0`, `SoftClampHdr` em `RGBA8_SRGB`, dispatch `PSSurfaceResidue` protegido por `kMatPackedBit`), `system.hpp` (resolver passado ao construtor do `child_` para depth-2, cap `kMaxEventQueue = 4096u`, `totalResidueCount()`), `fx_particles.hpp` (coleta resíduos de sub-emissores depth 1 e 2), `modules.hpp` (`gradNoise3DerivSkip` em `curlNoise3`) e GLSL regenerado via `build_glsl.py`.
+- **Validação Estática vs Pendência de Build/Runtime:**
+  - **Validado estaticamente:** `dxc`, `check_bindings.py` e `build_glsl.py --check` (`exit 0`), além de paridade SHA-256 de `DdgiTraceDxr.compute.hlsl` nos 3 diretórios.
+  - **Pendente (build interrompida a pedido do usuário em `2026-12-22`):** compilação `Release` (`out` + `out_lp`) e re-execução de `lp_ddgi2_tests`, `lp_sss_tests` e `ToolEditor --selftest` pós-correções.
+
 ## Não lançado — 2026-12-14 (Onda 3: `LP-GI 2.0` GPU DDGI Dual-Cascade, Burley SSS & SSP Isolado, DXGI SwapChain/Telemetria UI, FPS Sync & Fim do Stutter ao Arrastar)
 
 - **Wave 3A — Telemetria UI GPU, Cache `FollowTarget`, Benchmark Editor Aberto & Instrumentação RHI**:

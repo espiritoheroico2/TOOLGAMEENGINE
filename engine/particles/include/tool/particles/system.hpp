@@ -41,12 +41,14 @@ struct SurfaceResidue {
 class ParticleSystem {
 public:
   static constexpr u8 kMaxSubDepth = 2;
+  static constexpr size_t kMaxEventQueue = 4096u;
   using PresetResolver = std::function<std::optional<Effect>(const std::string&)>;
 
   // Cria o sistema para o efeito, com capacidade maxima de `maxParticles` e profundidade de recursao `depth`.
   // O pool cresce em chunks de kChunkSize, mas nunca ficam vivas mais que `maxParticles` (o excedente e descartado).
-  ParticleSystem(Effect fx, u32 maxParticles, u8 depth = 0)
-      : fx_(std::move(fx)), pool_(std::max<u32>(1u, maxParticles)), limit_(std::max<u32>(1u, maxParticles)), depth_(depth) {
+  ParticleSystem(Effect fx, u32 maxParticles, u8 depth = 0, PresetResolver resolver = {})
+      : fx_(std::move(fx)), pool_(std::max<u32>(1u, maxParticles)), limit_(std::max<u32>(1u, maxParticles)),
+        depth_(depth), resolver_(std::move(resolver)) {
     std::stable_sort(fx_.emitter.bursts.begin(), fx_.emitter.bursts.end(),
                      [](const Burst& a, const Burst& b) { return a.time < b.time; });
     birthEvents_.reserve(256);
@@ -105,7 +107,7 @@ public:
   void setPresetResolver(PresetResolver fn) {
     resolver_ = std::move(fn);
     if (child_) child_->setPresetResolver(resolver_);
-    syncChildEmitter();
+    syncChildEmitter(true);
   }
 
   // Origem atual do emissor (x, y, z).
@@ -114,8 +116,8 @@ public:
   // Notifica colisao externa (ex.: Newtoon Physics ou teste direto). Gera evento OnCollision e residuo se habilitado.
   void notifyCollision(Vec3 pos, Vec3 vel, Vec3 normal) {
     const SpawnEvent ev{pos, vel, normal};
-    collisionEvents_.push_back(ev);
-    pendingCollisionEvents_.push_back(ev);
+    if (collisionEvents_.size() < kMaxEventQueue) collisionEvents_.push_back(ev);
+    if (pendingCollisionEvents_.size() < kMaxEventQueue) pendingCollisionEvents_.push_back(ev);
     if (fx_.persistent.enabled && fx_.persistent.trigger == SubTrigger::OnCollision) {
       spawnResidue(pos, normal);
     }
@@ -142,10 +144,10 @@ public:
         ch.vx[i] += baseVel.x;
         ch.vy[i] += baseVel.y;
         ch.vz[i] += baseVel.z;
-        if (pendingBirthEvents_.size() < 4096u) {
+        if (pendingBirthEvents_.size() < kMaxEventQueue) {
           const SpawnEvent bev{{ch.px[i], ch.py[i], ch.pz[i]}, {ch.vx[i], ch.vy[i], ch.vz[i]}, {0.0f, 1.0f, 0.0f}};
           pendingBirthEvents_.push_back(bev);
-          if (birthEvents_.size() < 4096u) birthEvents_.push_back(bev);
+          if (birthEvents_.size() < kMaxEventQueue) birthEvents_.push_back(bev);
         }
       }
       idx += sp.count;
@@ -223,7 +225,7 @@ public:
       runRange(spans_.size(), parallel, [&](size_t b, size_t e) { for (size_t s = b; s < e; ++s) initSpan(s); });
       for (const Span& sp : spans_) {
         const Chunk& ch = pool_.chunk(sp.chunk);
-        for (u32 k = 0; k < sp.count && birthEvents_.size() < 4096u; ++k) {
+        for (u32 k = 0; k < sp.count && birthEvents_.size() < kMaxEventQueue; ++k) {
           const u32 i = sp.first + k;
           birthEvents_.push_back({{ch.px[i], ch.py[i], ch.pz[i]}, {ch.vx[i], ch.vy[i], ch.vz[i]}, {0.0f, 1.0f, 0.0f}});
         }
@@ -247,10 +249,19 @@ public:
       }
     });
     for (u32 c = 0; c < nc; ++c) {
-      if (!chunkDeathEvents_[c].empty())
-        deathEvents_.insert(deathEvents_.end(), chunkDeathEvents_[c].begin(), chunkDeathEvents_[c].end());
-      if (!chunkCollisionEvents_[c].empty())
-        collisionEvents_.insert(collisionEvents_.end(), chunkCollisionEvents_[c].begin(), chunkCollisionEvents_[c].end());
+      if (!chunkDeathEvents_[c].empty()) {
+        const size_t room = deathEvents_.size() < kMaxEventQueue ? kMaxEventQueue - deathEvents_.size() : 0u;
+        const size_t take = std::min(room, chunkDeathEvents_[c].size());
+        if (take > 0u)
+          deathEvents_.insert(deathEvents_.end(), chunkDeathEvents_[c].begin(), chunkDeathEvents_[c].begin() + take);
+      }
+      if (!chunkCollisionEvents_[c].empty()) {
+        const size_t room = collisionEvents_.size() < kMaxEventQueue ? kMaxEventQueue - collisionEvents_.size() : 0u;
+        const size_t take = std::min(room, chunkCollisionEvents_[c].size());
+        if (take > 0u)
+          collisionEvents_.insert(collisionEvents_.end(), chunkCollisionEvents_[c].begin(),
+                                  chunkCollisionEvents_[c].begin() + take);
+      }
     }
     simTime_ += dt;
     ++frame_;
@@ -301,6 +312,7 @@ public:
   const SystemStats& stats() const { return stats_; }
   u32 alive() const { return pool_.alive(); }
   u32 totalAlive() const { return pool_.alive() + (child_ ? child_->totalAlive() : 0u); }
+  size_t totalResidueCount() const { return residueCount_ + (child_ ? child_->totalResidueCount() : 0u); }
   u8 depth() const { return depth_; }
   ParticleSystem* child() { return child_.get(); }
   const ParticleSystem* child() const { return child_.get(); }
@@ -399,13 +411,13 @@ private:
     return std::nullopt;
   }
 
-  void syncChildEmitter() {
+  void syncChildEmitter(bool force = false) {
     if (!fx_.subEmitter.enabled || depth_ >= kMaxSubDepth || fx_.subEmitter.preset.empty()) {
       child_.reset();
       childPresetName_.clear();
       return;
     }
-    if (child_ && childPresetName_ == fx_.subEmitter.preset) return;
+    if (!force && child_ && childPresetName_ == fx_.subEmitter.preset) return;
     auto subFx = resolvePreset(fx_.subEmitter.preset);
     if (!subFx) {
       child_.reset();
@@ -416,8 +428,8 @@ private:
     subFx->emitter.rate = 0.0f;
     subFx->emitter.bursts.clear();
     const u32 childCap = std::max<u32>(64u, std::min<u32>(limit_, subFx->maxParticles));
-    child_ = std::make_unique<ParticleSystem>(std::move(*subFx), childCap, static_cast<u8>(depth_ + 1));
-    if (resolver_) child_->setPresetResolver(resolver_);
+    // Passa resolver_ no construtor para que child_->syncChildEmitter() (depth 2) ja use presets customizados.
+    child_ = std::make_unique<ParticleSystem>(std::move(*subFx), childCap, static_cast<u8>(depth_ + 1), resolver_);
     childPresetName_ = fx_.subEmitter.preset;
   }
 
@@ -453,7 +465,7 @@ private:
       else if (m.kind == ModuleKind::SizeOverLife) modSizeOverLife(c, m.s0, m.s1);
       else if (m.kind == ModuleKind::AlphaOverLife) modAlphaOverLife(c, m.a0, m.a1, m.delay);
     }
-    for (u32 i = 0; i < c.count; ++i) {
+    for (u32 i = 0; i < c.count && deaths.size() < kMaxEventQueue; ++i) {
       if (c.age[i] >= c.life[i]) {
         deaths.push_back({{c.px[i], c.py[i], c.pz[i]}, {c.vx[i], c.vy[i], c.vz[i]}, {0.0f, 1.0f, 0.0f}});
       }

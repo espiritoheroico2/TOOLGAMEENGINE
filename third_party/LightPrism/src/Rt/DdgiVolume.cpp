@@ -105,6 +105,7 @@ void DdgiVolumeState::Init(const DdgiVolumeDesc& d, const Vec3& focusPos) {
     dirtySet_.assign(total, 1u);
     recycledSlots_.clear();
     recycledSet_.assign(total, 0u);
+    fullResetPending_ = true;
     for (uint32_t i = 0u; i < total; ++i) {
         dirtyQueue_.push_back(i);
     }

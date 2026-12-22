@@ -130,9 +130,12 @@ struct PipelineDesc {
 using BufferId = Handle;
 // Estrutura de aceleracao (BLAS ou TLAS) para ray tracing por GPU: handle opaco criado pelo IDevice.
 using AccelId = Handle;
-// Geometria de triangulos de um BLAS. Os vertices ficam em `vertices` (posicao float3 no inicio de cada stride); os indices em
-// `indices` (u32, ou u16 se indices16). indexCount 0 = triangulos sem indice (vertexCount/3).
-struct AccelGeometry { BufferId vertices{}; u32 vertexStride = 0; u32 vertexCount = 0; BufferId indices{}; u32 indexCount = 0; bool indices16 = false; };
+// Geometria de triangulos de um BLAS. Os vertices ficam em `vertices` (posicao float3 no inicio de cada stride) a partir de
+// `vertexOffsetBytes`; os indices em `indices` (u32, ou u16 se indices16) a partir de `indexOffsetBytes`. indexCount 0 = sem indice (vertexCount/3).
+struct AccelGeometry {
+  BufferId vertices{}; u32 vertexStride = 0; u32 vertexCount = 0; u64 vertexOffsetBytes = 0;
+  BufferId indices{}; u32 indexCount = 0; u64 indexOffsetBytes = 0; bool indices16 = false;
+};
 // Instancia de um TLAS: BLAS + transformacao 3x4 (linha-maior, como o Mat4 do motor sem a ultima linha) + id de usuario (24 bits).
 struct AccelInstance { AccelId blas{}; float transform[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}; u32 userId = 0; };
 using TextureId = Handle;

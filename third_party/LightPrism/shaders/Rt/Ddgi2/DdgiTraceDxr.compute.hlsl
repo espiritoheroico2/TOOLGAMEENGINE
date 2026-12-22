@@ -96,7 +96,8 @@ void main(uint3 id : SV_DispatchThreadID)
         uint hitInst = rq.CommittedInstanceID();
         DdgiRtInstInfo instInfo = g_RtInst[hitInst];
         // ToolEngine meshes use CCW front faces while TLAS instances use default CW DXR convention (Flags=0).
-        bool isBack = (instInfo.layer.x < 0.5f) && rq.CommittedTriangleFrontFace();
+        const bool doubleSided = (instInfo.layer.x >= 0.5f);
+        const bool isBack = !doubleSided && rq.CommittedTriangleFrontFace();
         float3 hitN = normalize(lerp(-dir, float3(0.0f, 1.0f, 0.0f), 0.35f));
 
         if (isBack)

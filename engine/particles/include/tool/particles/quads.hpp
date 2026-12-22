@@ -64,18 +64,23 @@ inline u32 mulRgba(u32 a, u32 b) {
   return out;
 }
 
+// Bit 31 identifica material empacotado; valores sem este bit sao IDs de material legados (tratados como modo 0).
+inline constexpr u32 kMatPackedBit = 0x80000000u;
+
 // Empacotamento de 32 bits em QuadInstance::material:
 //   [1:0]   shaderMode (0 = volumetrico/fumaca, 1 = blackbody fogo, 2 = faisca/liquido esticado, 3 = residuo em superficie)
 //   [9:2]   noiseSeed  (8 bits)
 //   [17:10] stretchAspect (billboard: 1.0..8.0) ou wetness (residuo: 0..1) (8 bits)
-//   [31:18] kind/flags (14 bits):
-//           - billboard: bit0=blackbody, [4:1]=noiseErosion(4b), [8:5]=litStrength(4b), bit9=isLiquid, [13:10]=material&15
+//   [30:18] kind/flags (13 bits):
+//           - billboard: bit0=blackbody, [4:1]=noiseErosion(4b), [8:5]=litStrength(4b), bit9=isLiquid, [12:10]=material&7
 //           - residuo:   [2:0]=ResidueKind(3b), [6:3]=roughness(4b)
-inline u32 packQuadMaterial(u8 shaderMode, u8 noiseSeed, u8 stretchOrWet, u16 flags14) {
-  return (static_cast<u32>(shaderMode) & 3u) |
+//   [31]    kMatPackedBit (1 = empacotado, 0 = material legado)
+inline u32 packQuadMaterial(u8 shaderMode, u8 noiseSeed, u8 stretchOrWet, u16 flags13) {
+  return kMatPackedBit |
+         (static_cast<u32>(shaderMode) & 3u) |
          ((static_cast<u32>(noiseSeed) & 0xFFu) << 2) |
          ((static_cast<u32>(stretchOrWet) & 0xFFu) << 10) |
-         ((static_cast<u32>(flags14) & 0x3FFFu) << 18);
+         ((static_cast<u32>(flags13) & 0x1FFFu) << 18);
 }
 
 inline u32 packBillboardMaterial(const Effect& fx, u32 particleSeed, f32 stretchAspect) {
@@ -89,16 +94,16 @@ inline u32 packBillboardMaterial(const Effect& fx, u32 particleSeed, f32 stretch
   const u16 ero4 = static_cast<u16>(std::clamp(fx.noiseErosion, 0.0f, 1.0f) * 15.0f + 0.5f);
   const u16 lit4 = fx.lit ? static_cast<u16>(std::clamp(fx.litStrength / 2.0f, 0.0f, 1.0f) * 15.0f + 0.5f) : 0u;
   const u16 liq = (mode == 2u && fx.shader == ShaderKind::Alpha) ? 1u : 0u;
-  const u16 mat4 = static_cast<u16>(fx.material & 0xFu);
-  const u16 flags14 = static_cast<u16>(bb | (ero4 << 1) | (lit4 << 5) | (liq << 9) | (mat4 << 10));
-  return packQuadMaterial(mode, seed8, stretch8, flags14);
+  const u16 mat3 = static_cast<u16>(fx.material & 0x7u);
+  const u16 flags13 = static_cast<u16>(bb | (ero4 << 1) | (lit4 << 5) | (liq << 9) | (mat3 << 10));
+  return packQuadMaterial(mode, seed8, stretch8, flags13);
 }
 
 inline u32 packResidueMaterial(u8 kind, u8 noiseSeed, f32 wetness, f32 roughness) {
   const u8 wet8 = static_cast<u8>(std::clamp(wetness, 0.0f, 1.0f) * 255.0f + 0.5f);
   const u16 rough4 = static_cast<u16>(std::clamp(roughness, 0.0f, 1.0f) * 15.0f + 0.5f);
-  const u16 flags14 = static_cast<u16>((static_cast<u16>(kind) & 7u) | ((rough4 & 0xFu) << 3));
-  return packQuadMaterial(3u, noiseSeed, wet8, flags14);
+  const u16 flags13 = static_cast<u16>((static_cast<u16>(kind) & 7u) | ((rough4 & 0xFu) << 3));
+  return packQuadMaterial(3u, noiseSeed, wet8, flags13);
 }
 
 // Codifica normal unitaria em 28 bits octaedricos (14+14) dentro de f32 nao-NaN (expoente 0x80..0x8F) para QuadInstance::temp.

@@ -916,12 +916,27 @@ public:
     if (!supportsRayTracing()) return kNullHandle;
     auto* vb = obj<dl::IBuffer>(g.vertices, Kind::Buffer);
     if (!vb || g.vertexStride < 12 || g.vertexCount < 3) { debug().report("TOOL-E160", Severity::Error, "BLAS sem vertices validos"); return kNullHandle; }
+    const dl::Uint64 vbSize = vb->GetDesc().Size;
+    const dl::Uint64 needVbBytes = static_cast<dl::Uint64>(g.vertexCount) * static_cast<dl::Uint64>(g.vertexStride);
+    if (g.vertexOffsetBytes > vbSize || needVbBytes > vbSize - g.vertexOffsetBytes) {
+      debug().report("TOOL-E160", Severity::Error, "BLAS com vertices fora dos limites do buffer");
+      return kNullHandle;
+    }
     dl::IBuffer* ib = nullptr;
     if (g.indexCount) {
+      if (g.indexCount < 3) { debug().report("TOOL-E160", Severity::Error, "BLAS com menos de 3 indices"); return kNullHandle; }
       ib = obj<dl::IBuffer>(g.indices, Kind::Buffer);
       if (!ib) { debug().report("TOOL-E160", Severity::Error, "BLAS com indices invalidos"); return kNullHandle; }
+      const dl::Uint64 ibSize = ib->GetDesc().Size;
+      const dl::Uint64 idxStride = g.indices16 ? 2ull : 4ull;
+      const dl::Uint64 needIbBytes = static_cast<dl::Uint64>(g.indexCount) * idxStride;
+      if (g.indexOffsetBytes > ibSize || needIbBytes > ibSize - g.indexOffsetBytes) {
+        debug().report("TOOL-E160", Severity::Error, "BLAS com indices fora dos limites do buffer");
+        return kNullHandle;
+      }
     }
-    // Buffers criados com BufferDesc::rayTracing ja servem ao BLAS; os outros sao copiados para um buffer com BIND_RAY_TRACING.
+    // Buffers criados com BufferDesc::rayTracing ja servem ao BLAS (inclusive com offset nao-nulo dentro de mega-buffers);
+    // os outros sao copiados na integra para um buffer com BIND_RAY_TRACING preservando os mesmos offsets.
     const bool vbRt = (vb->GetDesc().BindFlags & dl::BIND_RAY_TRACING) != 0;
     const bool ibRt = !ib || (ib->GetDesc().BindFlags & dl::BIND_RAY_TRACING) != 0;
     auto rv = vbRt ? dl::RefCntAutoPtr<dl::IBuffer>(vb) : rtCopy(vb, dl::BIND_NONE);
@@ -952,11 +967,13 @@ public:
     td.pVertexBuffer = rv;
     td.VertexStride = g.vertexStride;
     td.VertexCount = g.vertexCount;
+    td.VertexOffset = g.vertexOffsetBytes;
     td.VertexValueType = dl::VT_FLOAT32;
     td.VertexComponentCount = 3;
     td.PrimitiveCount = tri.MaxPrimitiveCount;
     td.pIndexBuffer = ri;
     td.IndexType = tri.IndexType;
+    td.IndexOffset = ri ? g.indexOffsetBytes : 0;
     // Opaco: sem isso o RayQuery so reporta o candidato e nao confirma o hit (CommittedStatus = nada), mesmo com a geometria certa.
     td.Flags = dl::RAYTRACING_GEOMETRY_FLAG_OPAQUE;
     dl::BuildBLASAttribs ba;

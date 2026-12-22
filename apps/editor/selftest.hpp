@@ -1713,11 +1713,15 @@ inline int runSelfTest(const std::string& samplesDir, const std::string& filter 
     tool::World& w = ed.scene.world();
     const tool::Entity fe = ed.make("FxSmoke");
     ParticleFxComp& pf = w.add<ParticleFxComp>(fe);
-    check(fxlib::applyPreset(ed, pf, 0) && pf.fx.shader == tool::particles::ShaderKind::Alpha && fxmod::find(pf.fx, tool::particles::ModuleKind::Turbulence) != nullptr,
+    auto findTurb = [](tool::particles::Effect& fx) -> tool::particles::Module* {
+      if (auto* m = fxmod::find(fx, tool::particles::ModuleKind::CurlTurbulence)) return m;
+      return fxmod::find(fx, tool::particles::ModuleKind::Turbulence);
+    };
+    check(fxlib::applyPreset(ed, pf, 0) && pf.fx.shader == tool::particles::ShaderKind::Alpha && findTurb(pf.fx) != nullptr,
           "particle fx: the smoke preset loads (alpha shader, turbulence module)");
     check(fs::exists(ed.project.root / "Effects" / "smoke.json") && fs::exists(ed.project.root / "Effects" / "fire.json") && fs::exists(ed.project.root / "Effects" / "fluid.json"),
           "particle fx: the presets are written to <project>/Effects");
-    check(fxmod::find(pf.fx, tool::particles::ModuleKind::Turbulence)->every == 1, "particle fx: turbulence updates every frame by default (every = 1)");
+    check(findTurb(pf.fx)->every == 1, "particle fx: turbulence updates every frame by default (every = 1)");
     for (int i = 0; i < 60; ++i) ed.updateFx(1.f / 30.f);
     auto itFx = ed.fxRt.find(fe.index);
     check(itFx != ed.fxRt.end() && itFx->second.sys && itFx->second.sys->alive() > 0, "particle fx: after N frames there are live particles");
@@ -1756,13 +1760,13 @@ inline int runSelfTest(const std::string& samplesDir, const std::string& filter 
     check(fxlib::loadFile(ed, pf, "Effects/fire.json") && pf.fx.shader == tool::particles::ShaderKind::Bloom && pf.fx.emissive > 0.f, "particle fx: a valid effect file loads (fire: bloom shader with emissive)");
     // Cena: ida e volta do componente (efeito completo) e cena antiga so com ParticleComp
     pf.maxParticles = 1234; pf.mode2D = true;
-    fxmod::find(pf.fx, tool::particles::ModuleKind::Turbulence)->every = 3;
+    findTurb(pf.fx)->every = 3;
     const tool::Json saved = saveEntity(ed.scene, fe);
     check(saved.has("particlesFx") && !saved.has("particles"), "particle fx: the scene saves the component under particlesFx");
     const tool::Entity fe2 = loadEntity(ed.scene, saved);
     ParticleFxComp* back = w.get<ParticleFxComp>(fe2);
     check(back && back->maxParticles == 1234 && back->mode2D && back->fx.shader == tool::particles::ShaderKind::Bloom &&
-              fxmod::find(back->fx, tool::particles::ModuleKind::Turbulence)->every == 3,
+              findTurb(back->fx)->every == 3,
           "particle fx: the component survives save and load (shader, 2D mode, pool size, turbulence rate)");
     // Fluido no componente: a flag vai na cena, e o sistema de fluido gera quads (uma particula viva = um quad).
     pf.fluid = true;
@@ -1785,7 +1789,7 @@ inline int runSelfTest(const std::string& samplesDir, const std::string& filter 
     w.destroy(fe); w.destroy(fe2); w.destroy(fe3); ed.fxRt.clear();
     // Taxa de amostragem: every = 4 aplica a turbulencia em 1 de cada 4 quadros (por chunk); o padrao (1) e o de sempre.
     tool::particles::Effect e1 = *tool::particles::effectFromText(tool::particles::kPresetSmoke);
-    tool::particles::Effect e4 = e1; fxmod::find(e4, tool::particles::ModuleKind::Turbulence)->every = 4;
+    tool::particles::Effect e4 = e1; findTurb(e4)->every = 4;
     tool::particles::ParticleSystem s1(e1, 2000), s4(e4, 2000), s1b(e1, 2000);
     for (int i = 0; i < 40; ++i) { s1.update(1.f / 30.f, false); s4.update(1.f / 30.f, false); s1b.update(1.f / 30.f, false); }
     auto sumX = [](const tool::particles::ParticleSystem& s) { double t = 0; for (tool::u32 c = 0; c < s.pool().chunkCount(); ++c) for (tool::u32 i = 0; i < s.pool().chunk(c).count; ++i) t += s.pool().chunk(c).px[i]; return t; };

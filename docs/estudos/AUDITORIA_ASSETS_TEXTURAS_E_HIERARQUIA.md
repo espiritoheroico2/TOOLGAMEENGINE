@@ -73,16 +73,43 @@ flowchart LR
 ---
 
 ## 3. Outras Inconsistências Críticas
-- **P0 DXR BLAS corrompida + 2x VRAM** (`gpu_renderer.hpp:3563-3570, 3647-3648`): `ensureBlas(upload(mr.combined))` duplica `megaVb_`/`megaIb_` e mistura índices base-0 de LOD1..3 com vértices do LOD0.
-- **P1 `TOOL-W206` (`sunvis.cs` ~313 ms)**: `precompileComputePipeline()` (`diligent_device.cpp:585-623`) ignora `makeShaderCached()`; `warmPsos_` nunca é consultado em `createPipeline()` (`650-666`); `recordCompileTime()` (`485-495`) avisa mesmo em thread de background; `warmUpForPlay()` não roda ao abrir cena com RT ligado.
-- **P1 Hang OpenGL (`graphicsApi: 2`) + UI-GPU**: `main.cpp:128, 265` cria `mainSdl` (DXGI `direct3d11`/`12`) no `mainWindow` e depois `CreateDeviceAndSwapChainGL` (`diligent_device.cpp:2062`) reutiliza o mesmo HWND para WGL.
+- **P0 DXR BLAS corrompida + 2x VRAM `[IMPLEMENTADO — pendente build/runtime 2026-12-22]`** (`gpu_renderer.hpp`, `rhi.hpp`, `diligent_device.cpp`): substituído `ensureBlas(upload(mr.combined))` por BLAS LOD0-only direto de `GpuScene::megaVb_`/`megaIb_` (`AccelGeometry::vertexOffsetBytes`/`indexOffsetBytes`, `rayTracing = supportsRayTracing()`, `emBlasCache_`, sem `upload(mr.combined)`, e fix evitando `releaseSunAccel()` destruir BLAS no crescimento do TLAS). Inclui `RtInstInfo::layer[0]` (`doubleSided`), `lastEmActive_` em `emCacheHit` e `drawSig` usando `vertex`/`index`/`count`.
+- **P1 `TOOL-W206` (`sunvis.cs` ~313 ms) — Pendente para próxima sessão**: `precompileComputePipeline()` (`diligent_device.cpp:585-623`) ignora `makeShaderCached()`; `warmPsos_` nunca é consultado em `createPipeline()` (`650-666`); `recordCompileTime()` (`485-495`) avisa mesmo em thread de background; `warmUpForPlay()` não roda ao abrir cena com RT ligado.
+- **P1 Hang OpenGL (`graphicsApi: 2`) + UI-GPU — Pendente para próxima sessão**: `main.cpp:128, 265` cria `mainSdl` (DXGI `direct3d11`/`12`) no `mainWindow` e depois `CreateDeviceAndSwapChainGL` (`diligent_device.cpp:2062`) reutiliza o mesmo HWND para WGL.
 - **P2**: Vulkan `maxPerCall = 1u` (`diligent_device.cpp:1871`); `lib.serial()` reconstrói todo EM (`em_sync.hpp:185`); sem overflow-guard em `GpuScene::uploadMeshes` (`gpu_scene.hpp:269-271`); sem LRU de VRAM para `texs_`/`meshes_`.
 
 ---
 
-## 4. Plano de Correção Priorizado (P0 / P1 / P2)
+## 4. Plano de Correção Priorizado (P0 / P1 / P2) & Status (2026-12-22)
 
-1. **[P0] Corrigir BLAS DXR Duplicada e Corrupção de Índices (`gpu_renderer.hpp`)**: Desacoplar `ensureBlas` do mega-buffer combinado e usar sub-ranges indexados por LOD corretos.
+> **Status em 2026-12-22:** Os lotes de estabilização **H-1**, **H-2** e **H-3** foram **implementados no código e validados estaticamente** (`dxc`, `check_bindings.py`, `build_glsl.py --check` exit `0`, paridade SHA-256 de `DdgiTraceDxr.compute.hlsl`), **pendentes de build e teste de runtime** (a build `out` + `out_lp` foi interrompida a pedido do usuário em `2026-12-22`).
+
+### Implementado — `[IMPLEMENTADO — pendente build/runtime 2026-12-22]`
+- **H-1 (DXR BLAS, DDGI RHI, Deferred sRGB & SunVis):**
+  - P0 DXR BLAS LOD0-only direto de `GpuScene::megaVb_`/`megaIb_` (`AccelGeometry::vertexOffsetBytes`/`indexOffsetBytes`, `rayTracing = supportsRayTracing()`, `emBlasCache_`, sem `upload(mr.combined)`, fix evitando `releaseSunAccel()` destruir BLAS no crescimento do TLAS), `RtInstInfo::layer[0]` (`doubleSided`), `lastEmActive_` em `emCacheHit`, `drawSig` usando `vertex`/`index`/`count`.
+  - `DdgiTraceDxr.compute.hlsl` espelhado nos 3 diretórios (`SHA-256: 86B1E0F8BAA32EC6311B2CA1DDC100CA55378425625B9F6CC5398C0E9FF234E1`).
+  - Higiene RHI em `dispatchDdgiCascade` (`ensureBuffer`/`updateBuffer` antes de `beginCommands()` + `cl->end()` antes de `submit()`), `fullResetPending_` em `DdgiVolume` (limpo só após `DdgiClear` rodar ou `total == 0`).
+  - `sunvis.hlsl` sem shadowing (`gbufSize`), `sunvis_copy.hlsl` bilateral 2×2 ponderado por `GBuf`, `defGbuf0` e os 4 pipelines Deferred em `RGBA8_SRGB`.
+- **H-2 (Selftest GI, Hierarchy, Viewport & Deferred EM):**
+  - `selftest_gi_measure.hpp` (`dev->beginFrame()`/`dev->endFrame()` + timeout `2 s` em `probes`).
+  - `hierarchy_model.hpp` (`Select(NoId)` limpa `tree_` via `rebuild()` quando `desiredSelectedId_ == NoId`) e `hierarchy_panel.hpp` (`ensureSelectedVisible()` + `lastScenePick_` para itens ocultos/filtrados).
+  - `editor_state.hpp` (`viewStaleRetries_ < 4`) e `em_sync.hpp` (exclui `sspEnabled` dos batches Deferred EM).
+- **H-3 (Partículas, Resíduos, Sub-emissores & GLSL):**
+  - `presets.hpp` (removeu `turbulence` duplicado em `smoke`/`fire`), `selftest.hpp` (helper `findTurb`), `quads.hpp` (`kMatPackedBit = 0x80000000u`).
+  - `particles.hlsl` (`rotUv` rotacionado, `litStrength * 2.0`, `SoftClampHdr` em `RGBA8_SRGB`, dispatch `PSSurfaceResidue` protegido por `kMatPackedBit`).
+  - `system.hpp` (resolver passado ao construtor do `child_` para depth-2, cap `kMaxEventQueue = 4096u`, `totalResidueCount()`), `fx_particles.hpp` (coleta resíduos de sub-emissores depth 1 e 2), `modules.hpp` (`gradNoise3DerivSkip` pulando as 3 derivadas diagonais em `curlNoise3`), GLSL regenerado via `build_glsl.py`.
+
+### Pendente para próxima sessão
+- **Welding de vértices no FBX** (`fbx.hpp:507,560,582-593`) para destravar `BistroExterior.fbx` (`TOOL-E241`).
+- **Carregamento de texturas em glTF/GLB** (`gltf.hpp:213-222, 425`), decode de `%20`, imagens embutidas, `specularTex`/`emissiveTex`, `.ntbc`, OBJ/MTL `map_*` + fix de path traversal (`obj.hpp:195`), e bump de `kModelImporterVersion`.
+- **Correção do hang OpenGL (`graphicsApi:2`) + UI-GPU** (DXGI→WGL no mesmo HWND).
+- **Investigação do salto em `presentSwapMs`** (`6.5 ms → 22.5 ms`) em D3D12 no `Deferred`/`Prism+`.
+- **`TOOL-W206`** (`precompileComputePipeline()` ignorando `makeShaderCached()` e `warmPsos_` não consultado).
+- **`DdgiTraceDxr`** ainda dependente dos buffers da BVH software da LightPrism + normal aproximada (`lerp(-dir, up, 0.35)`).
+
+### Backlog Original (P0 / P1 / P2)
+
+1. ~~**[P0] Corrigir BLAS DXR Duplicada e Corrupção de Índices (`gpu_renderer.hpp`)**~~ `[IMPLEMENTADO — pendente build/runtime 2026-12-22]`: Desacoplado de `upload(mr.combined)`, usando `megaVb_`/`megaIb_` LOD0-only com `emBlasCache_`.
 2. **[P0] Preencher Texturas PBR no Parser glTF (`gltf.hpp`)**: Mapear `baseColorTexture`, `metallicRoughnessTexture`, `normalTexture`, `emissiveTexture` para os campos de `ModelPart`.
 3. **[P0] Corrigir Parsing de Materiais e Texturas FBX (`fbx.hpp`)**: Suportar roughness, metallic, opacity e resolver caminhos relativos em subpastas com normalização de caixa/barras.
 4. **[P0] Parser de MTL Completo (`obj.hpp`)**: Implementar leitura de `map_Kd`, `map_Bump`/`norm`, `map_Ks`, `map_Pr`, `map_Pm` com proteção rigorosa contra Path Traversal.

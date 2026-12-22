@@ -120,9 +120,15 @@ class HierarchyModel {
     [[nodiscard]] Id Selected() const noexcept { return idOfNode(tree_.Selected()); }
 
     // Seleciona um objeto visivel. Id escondido ou inexistente nao muda a arvore, mas guarda o id desejado.
+    // NoId limpa a selecao da arvore e o id desejado.
     Outcome Select(Id id) {
         desiredSelectedId_ = id;
         const Id before = Selected();
+        if (id == NoId) {
+            selectedId_ = NoId;
+            if (tree_.Selected() != Wd::NoControlIndex) rebuild();
+            return afterTreeChange(before);
+        }
         const auto it = nodeOf_.find(id);
         if (it != nodeOf_.end()) (void)tree_.Select(it->second);
         return afterTreeChange(before);
@@ -274,15 +280,17 @@ class HierarchyModel {
             // startCollapsed: so abre se o usuario abriu (opened_); os demais so fecham se o usuario fechou
             tree_.SetExpanded(node, item && item->startCollapsed ? opened_.count(id) != 0 : !collapsed_.count(id));
         }
-        if (desiredSelectedId_ != NoId && nodeOf_.count(desiredSelectedId_)) {
-            const std::size_t dnode = nodeOf_[desiredSelectedId_];
-            if (isNodeVisible(dnode)) {
-                if (tree_.Selected() != dnode) (void)tree_.Select(dnode);
+        if (desiredSelectedId_ != NoId) {
+            if (nodeOf_.count(desiredSelectedId_)) {
+                const std::size_t dnode = nodeOf_[desiredSelectedId_];
+                if (isNodeVisible(dnode)) {
+                    if (tree_.Selected() != dnode) (void)tree_.Select(dnode);
+                } else if (selectedId_ != NoId && nodeOf_.count(selectedId_)) {
+                    (void)tree_.Select(nodeOf_[selectedId_]);
+                }
             } else if (selectedId_ != NoId && nodeOf_.count(selectedId_)) {
                 (void)tree_.Select(nodeOf_[selectedId_]);
             }
-        } else if (selectedId_ != NoId && nodeOf_.count(selectedId_)) {
-            (void)tree_.Select(nodeOf_[selectedId_]);
         }
         selectedId_ = Selected();
     }

@@ -535,7 +535,14 @@ class HierarchyPanel {
         }
         if (scenePick == lastScenePick_) return;
         (void)model_.SelectAndReveal(scenePick);
-        if (scenePick == hm::NoId || model_.Selected() == scenePick) lastScenePick_ = scenePick;
+        if (scenePick == hm::NoId) {
+            lastScenePick_ = scenePick;
+        } else if (model_.Selected() == scenePick) {
+            ensureSelectedVisible();
+            lastScenePick_ = scenePick;
+        } else if (!model_.Find(scenePick)) {
+            lastScenePick_ = scenePick;
+        }
     }
 
     // Rola a lista ate a linha do objeto selecionado aparecer.

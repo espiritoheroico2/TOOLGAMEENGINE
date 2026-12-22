@@ -33,7 +33,7 @@ layout(binding = 4, std140) uniform FrameBuffer
     layout(row_major) mat4 view;
     vec3 camPos;
     float pad0;
-} _186;
+} _197;
 
 layout(location = 0) in vec3 i_corner;
 #ifdef GL_ARB_shader_draw_parameters
@@ -48,71 +48,74 @@ layout(location = 3) flat out uint _entryPointOutput_mat;
 layout(location = 4) flat out float _entryPointOutput_temp;
 layout(location = 5) out vec3 _entryPointOutput_worldPos;
 layout(location = 6) out vec3 _entryPointOutput_worldNormal;
+layout(location = 7) out vec2 _entryPointOutput_rotUv;
 
 mat4 spvWorkaroundRowMajor(mat4 wrap) { return wrap; }
 
 void main_inner()
 {
-    uint _399 = _111.flags.x + uint((gl_InstanceID + SPIRV_Cross_BaseInstance));
-    uint _416 = Quads_1._data[_399].material & 3u;
-    vec3 _382 = vec3(0.0, 0.0, 1.0);
-    vec2 _383 = i_corner.xy;
-    vec3 _678;
-    vec3 _681;
-    if (_416 == 3u)
+    uint _433 = _111.flags.x + uint((gl_InstanceID + SPIRV_Cross_BaseInstance));
+    uint _456 = ((Quads_1._data[_433].material & 2147483648u) != 0u) ? (Quads_1._data[_433].material & 3u) : 0u;
+    vec3 _415 = vec3(0.0, 0.0, 1.0);
+    vec2 _416 = i_corner.xy;
+    vec2 _417 = i_corner.xy;
+    vec3 _741;
+    vec3 _744;
+    if (_456 == 3u)
     {
-        uint _576 = floatBitsToUint(Quads_1._data[_399].temp);
-        vec2 _570 = ((vec2(float(_576 & 16383u), float((_576 >> uint(14)) & 16383u)) * vec2(6.10388815402984619140625e-05)) * 2.0) - vec2(1.0);
-        vec3 _571 = vec3(_570.x, _570.y, (1.0 - abs(_570.x)) - abs(_570.y));
-        if (_571.z < 0.0)
+        uint _635 = floatBitsToUint(Quads_1._data[_433].temp);
+        vec2 _629 = ((vec2(float(_635 & 16383u), float((_635 >> uint(14)) & 16383u)) * vec2(6.10388815402984619140625e-05)) * 2.0) - vec2(1.0);
+        vec3 _630 = vec3(_629.x, _629.y, (1.0 - abs(_629.x)) - abs(_629.y));
+        if (_630.z < 0.0)
         {
-            float _608 = _571.x;
-            float _612 = _571.y;
-            vec3 _616 = _571;
-            vec2 _622 = (vec2(1.0) - abs(_616.yx)) * vec2((_608 >= 0.0) ? 1.0 : (-1.0), (_612 >= 0.0) ? 1.0 : (-1.0));
-            _571.x = _622.x;
-            _571.y = _622.y;
+            float _667 = _630.x;
+            float _671 = _630.y;
+            vec3 _675 = _630;
+            vec2 _681 = (vec2(1.0) - abs(_675.yx)) * vec2((_667 >= 0.0) ? 1.0 : (-1.0), (_671 >= 0.0) ? 1.0 : (-1.0));
+            _630.x = _681.x;
+            _630.y = _681.y;
         }
-        vec3 _629 = normalize(_571);
-        _382 = _629;
-        bvec3 _430 = bvec3(abs(_382.y) < 0.9900000095367431640625);
-        vec3 _435 = normalize(cross(vec3(_430.x ? vec3(0.0, 1.0, 0.0).x : vec3(1.0, 0.0, 0.0).x, _430.y ? vec3(0.0, 1.0, 0.0).y : vec3(1.0, 0.0, 0.0).y, _430.z ? vec3(0.0, 1.0, 0.0).z : vec3(1.0, 0.0, 0.0).z), _629));
-        _681 = cross(_629, _435);
-        _678 = _435;
+        vec3 _688 = normalize(_630);
+        _415 = _688;
+        bvec3 _471 = bvec3(abs(_415.y) < 0.9900000095367431640625);
+        vec3 _476 = normalize(cross(vec3(_471.x ? vec3(0.0, 1.0, 0.0).x : vec3(1.0, 0.0, 0.0).x, _471.y ? vec3(0.0, 1.0, 0.0).y : vec3(1.0, 0.0, 0.0).y, _471.z ? vec3(0.0, 1.0, 0.0).z : vec3(1.0, 0.0, 0.0).z), _688));
+        _744 = cross(_688, _476);
+        _741 = _476;
     }
     else
     {
-        vec3 _680;
-        vec3 _683;
+        vec3 _743;
+        vec3 _746;
         if (_111.flags.y == 0u)
         {
-            _382 = _186.view[2].xyz;
-            _683 = _186.view[1].xyz;
-            _680 = _186.view[0].xyz;
+            _415 = _197.view[2].xyz;
+            _746 = _197.view[1].xyz;
+            _743 = _197.view[0].xyz;
         }
         else
         {
-            _683 = vec3(0.0, 1.0, 0.0);
-            _680 = vec3(1.0, 0.0, 0.0);
+            _746 = vec3(0.0, 1.0, 0.0);
+            _743 = vec3(1.0, 0.0, 0.0);
         }
-        if (_416 == 2u)
+        if (_456 == 2u)
         {
-            _383.x *= (1.0 + (float((Quads_1._data[_399].material >> uint(10)) & 255u) * 0.0274509824812412261962890625));
+            _417.x *= (1.0 + (float((Quads_1._data[_433].material >> uint(10)) & 255u) * 0.0274509824812412261962890625));
         }
-        _681 = _683;
-        _678 = _680;
+        _744 = _746;
+        _741 = _743;
     }
-    float _474 = cos(Quads_1._data[_399].rot);
-    float _477 = sin(Quads_1._data[_399].rot);
-    vec3 _509 = Quads_1._data[_399].center + (((_678 * ((_383.x * _474) - (_383.y * _477))) + (_681 * ((_383.x * _477) + (_383.y * _474)))) * (Quads_1._data[_399].size * 0.5));
-    gl_Position = vec4(_509, 1.0) * spvWorkaroundRowMajor(_186.viewProj);
+    float _515 = cos(Quads_1._data[_433].rot);
+    float _518 = sin(Quads_1._data[_433].rot);
+    vec3 _550 = Quads_1._data[_433].center + (((_741 * ((_417.x * _515) - (_417.y * _518))) + (_744 * ((_417.x * _518) + (_417.y * _515)))) * (Quads_1._data[_433].size * 0.5));
+    gl_Position = vec4(_550, 1.0) * spvWorkaroundRowMajor(_197.viewProj);
     _entryPointOutput_uv = i_corner.xy;
-    _entryPointOutput_col = vec4(float(Quads_1._data[_399].color & 255u), float((Quads_1._data[_399].color >> uint(8)) & 255u), float((Quads_1._data[_399].color >> uint(16)) & 255u), float((Quads_1._data[_399].color >> uint(24)) & 255u)) * vec4(0.0039215688593685626983642578125);
-    _entryPointOutput_depth = -(vec4(Quads_1._data[_399].center, 1.0) * spvWorkaroundRowMajor(_186.view)).z;
-    _entryPointOutput_mat = Quads_1._data[_399].material;
-    _entryPointOutput_temp = Quads_1._data[_399].temp;
-    _entryPointOutput_worldPos = _509;
-    _entryPointOutput_worldNormal = _382;
+    _entryPointOutput_col = vec4(float(Quads_1._data[_433].color & 255u), float((Quads_1._data[_433].color >> uint(8)) & 255u), float((Quads_1._data[_433].color >> uint(16)) & 255u), float((Quads_1._data[_433].color >> uint(24)) & 255u)) * vec4(0.0039215688593685626983642578125);
+    _entryPointOutput_depth = -(vec4(Quads_1._data[_433].center, 1.0) * spvWorkaroundRowMajor(_197.view)).z;
+    _entryPointOutput_mat = Quads_1._data[_433].material;
+    _entryPointOutput_temp = Quads_1._data[_433].temp;
+    _entryPointOutput_worldPos = _550;
+    _entryPointOutput_worldNormal = _415;
+    _entryPointOutput_rotUv = vec2((_416.x * _515) - (_416.y * _518), (_416.x * _518) + (_416.y * _515));
 }
 
 

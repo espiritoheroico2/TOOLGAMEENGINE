@@ -188,9 +188,15 @@ inline void runGiMeasureChecks(Editor& ed, Check&& check) {
         probes.submitLight(std::move(gl));
         probes.submitGeometry(std::move(inst));
         tool::GiPublished pub;
-        for (int i = 0; i < 20000 && !probes.settled(); ++i) {
+        const auto waitDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!probes.settled() && std::chrono::steady_clock::now() < waitDeadline) {
           probes.tryTake(pub);
           std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        probes.tryTake(pub);
+        if (!probes.settled() && pub.packed.empty()) {
+          probes.stop();
+          return false;
         }
         gr.setProbeGi(true, 1.f, &pub, 0.2f);
       }
@@ -198,6 +204,7 @@ inline void runGiMeasureChecks(Editor& ed, Check&& check) {
       tool::LightRig rig;
       rig.configure(ls);
       (void)rig.build({sun}, amb, cam.eye, vm, pm.m[0][0], pm.m[1][1], cam.nearZ, cam.farZ);
+      dev->beginFrame();
       gr.begin(cam, {0.02f, 0.02f, 0.02f});
       gr.setLighting(rig, vm, pm, false);
       for (const Box& b : scene) {
@@ -211,6 +218,10 @@ inline void runGiMeasureChecks(Editor& ed, Check&& check) {
       const double cpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cpuT0).count();
       giRanAny = giRanAny || gr.ddgi2Active() || gr.probeGiActive();
 
+      px.clear();
+      const bool okReadFrame = gr.readback(px, rw, rh);
+      dev->endFrame();
+
       if (collectCost) {
         cpuMsSum += cpuMs;
         ++cpuSamples;
@@ -219,8 +230,7 @@ inline void runGiMeasureChecks(Editor& ed, Check&& check) {
           if (gMs > 0.0) { gpuMsSum += gMs; ++gpuSamples; }
         }
       }
-      px.clear();
-      return gr.readback(px, rw, rh);
+      return okReadFrame && rw > 0u && rh > 0u && px.size() >= static_cast<std::size_t>(rw) * static_cast<std::size_t>(rh) * 4u;
     };
 
     // Luminancia media (0..1) de uma regiao 5x5 em torno de um ponto estatico do mundo.

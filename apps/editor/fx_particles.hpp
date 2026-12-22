@@ -108,18 +108,18 @@ inline void collectCombinedQuads(const tool::particles::ParticleSystem& sys, con
                                  std::vector<tool::particles::QuadInstance>& out) {
   out.clear();
   tool::particles::QuadBatch tmp;
+  std::vector<tool::particles::QuadInstance> res;
   const tool::particles::ParticleSystem* cur = &sys;
   for (int d = 0; d <= static_cast<int>(tool::particles::ParticleSystem::kMaxSubDepth) && cur != nullptr; ++d) {
     if (cur->alive() > 0) {
       tool::particles::buildQuads(*cur, view, tmp, false);
       out.insert(out.end(), tmp.quads.begin(), tmp.quads.end());
     }
+    if (cur->residueCount() > 0) {
+      tool::particles::buildResidueQuads(*cur, res);
+      out.insert(out.end(), res.begin(), res.end());
+    }
     cur = cur->child();
-  }
-  if (sys.residueCount() > 0) {
-    std::vector<tool::particles::QuadInstance> res;
-    tool::particles::buildResidueQuads(sys, res);
-    out.insert(out.end(), res.begin(), res.end());
   }
 }
 
@@ -463,7 +463,7 @@ inline void Editor::submitFx(const tool::Camera& cam) {
     if (cw.has<Inactive>(e) || hiddenInView(e)) return;
     auto it = fxRt.find(e.index);
     if (it == fxRt.end()) return;
-    const bool hasSysContent = it->second.sys && (it->second.sys->totalAlive() > 0 || it->second.sys->residueCount() > 0);
+    const bool hasSysContent = it->second.sys && (it->second.sys->totalAlive() > 0 || it->second.sys->totalResidueCount() > 0);
     if (!hasSysContent && fxRuntimeAlive(it->second) == 0) return;
     const tool::Mat4 wm = worldMat(e);
     if (pc.fx.cullDistance > 0.f) {
@@ -534,12 +534,17 @@ inline void Editor::submitFx(const tool::Camera& cam) {
           }
         }
       }
-      // Residuos persistentes em superficie
-      if (rt.sys->residueCount() > 0) {
-        tool::particles::buildResidueQuads(*rt.sys, aux.residueQuads);
-        if (!aux.residueQuads.empty()) {
-          tool::particles::sortQuadsBackToFront(aux.residueQuads, eye, F, aux.residueSorted, rt.scratch);
+      // Residuos persistentes em superficie (raiz + sub-emissores depth 1 e 2)
+      std::vector<tool::particles::QuadInstance> tmpRes;
+      const tool::particles::ParticleSystem* rcur = rt.sys.get();
+      for (int d = 0; d <= static_cast<int>(tool::particles::ParticleSystem::kMaxSubDepth) && rcur != nullptr; ++d, rcur = rcur->child()) {
+        if (rcur->residueCount() > 0) {
+          tool::particles::buildResidueQuads(*rcur, tmpRes);
+          aux.residueQuads.insert(aux.residueQuads.end(), tmpRes.begin(), tmpRes.end());
         }
+      }
+      if (!aux.residueQuads.empty()) {
+        tool::particles::sortQuadsBackToFront(aux.residueQuads, eye, F, aux.residueSorted, rt.scratch);
       }
     } else {
       rt.batch.quads.clear();

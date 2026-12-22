@@ -1089,7 +1089,7 @@ struct Editor {
   void requestFrame() { frameRequested.store(true, std::memory_order_relaxed); }
   std::uint64_t viewsDirtySerial_ = 1;
   // So na thread principal: alem do quadro da interface, redesenha as vistas 3D (requestFrame sozinho reaproveita a imagem quando ocioso).
-  void requestViews() { ++viewsDirtySerial_; idleFrames = 0; requestFrame(); }
+  void requestViews() { ++viewsDirtySerial_; idleFrames = 0; viewStaleRetries_ = 0; requestFrame(); }
   bool fpsDirty = true;
   int gpuBadFrames = 0;
   // Tamanho fixo escolhido (retorna false se o modo e "acompanha a janela").
@@ -1214,6 +1214,7 @@ struct Editor {
   // os mesmos pixels. Uma serie (e nao um "novo: sim/nao") porque duas texturas podem dividir o mesmo slot de leitura.
   std::uint64_t viewSerial = 0, viewSerialNext_ = 0, gpuPixSerial_[2] = {0, 0};
   bool viewStale_ = false;                      // renderScene devolveu pixels ja processados pelo ceu/pos da CPU
+  int viewStaleRetries_ = 0;
   std::uint32_t viewUploadsSkipped = 0;        // envios evitados (perf.bench)
   std::vector<tool::u8> gpuPixels[2];          // ultimo quadro lido da GPU, por vista (0 = Scene, 1 = Game)
   int gpuPixW[2] = {0, 0}, gpuPixH[2] = {0, 0};
@@ -3840,7 +3841,7 @@ private:
           }
           gpuPixels[vi].swap(gpuScaled);
           gpuPixW[vi] = ow; gpuPixH[vi] = oh;
-          if (!newPixels) { gpuPixSerial_[vi] = viewSerial; viewStale_ = true; idleFrames = 0; requestFrame(); }   // so mudou de tamanho: precisa subir, sem refazer ceu/pos
+          if (!newPixels) { gpuPixSerial_[vi] = viewSerial; viewStale_ = true; if (viewStaleRetries_ < 4) { ++viewStaleRetries_; idleFrames = 0; requestFrame(); } }   // so mudou de tamanho: precisa subir, sem refazer ceu/pos
         }
         const bool haveFrame = rd >= 0 && gpuPixW[vi] == ow && gpuPixH[vi] == oh && !gpuPixels[vi].empty();
         if (apiActive != 0 && haveFrame) {
@@ -3851,8 +3852,8 @@ private:
           }
           prof.counters.tris += tris; prof.counters.draws += draws; prof.counters.shadowCasters += casters;
           viewOutW = ow; viewOutH = oh;   // tamanho real do buffer (renderView usa para sky e pos-processamento)
-          if (newPixels) gpuPixSerial_[vi] = viewSerial;
-          else { viewStale_ = true; viewSerial = gpuPixSerial_[vi]; idleFrames = 0; requestFrame(); }
+          if (newPixels) { gpuPixSerial_[vi] = viewSerial; viewStaleRetries_ = 0; }
+          else { viewStale_ = true; viewSerial = gpuPixSerial_[vi]; if (viewStaleRetries_ < 4) { ++viewStaleRetries_; idleFrames = 0; requestFrame(); } }
           return gpuPixels[vi].data();
         }
         // Sem quadro da GPU ainda (primeiros quadros ou tamanho mudou): este quadro sai pela CPU e a API continua.
@@ -3861,6 +3862,7 @@ private:
       tris = 0; draws = 0; casters = 0; // a CPU vai contar de novo
     }
     viewStale_ = false;   // daqui em diante a imagem e da CPU, sempre nova
+    viewStaleRetries_ = 0;
     ZoneTimer cpuTimer(prof, Zone::CpuRender);
     // Um renderizador e uma assinatura de sombra por vista: Scene e Game nao apagam o shadow map uma da outra.
     if (static_cast<int>(renderer.width()) != w || static_cast<int>(renderer.height()) != h) renderer.resize(static_cast<tool::u32>(w), static_cast<tool::u32>(h));
