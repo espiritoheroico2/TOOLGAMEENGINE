@@ -37,30 +37,6 @@ editor::sui::ViewImage updateMeshTexture(Editor& ed, SDL_Renderer* sdl, const to
 // modo. Elementos acima de kMeshOverlayMax desligam o overlay (o desenho de muitos marcadores pesa na UI).
 constexpr std::size_t kMeshOverlayMax = 20000;
 
-// Triangulos por face da malha mostrada (vazio = so triangulos): o anel adiantado, senao os quads gravados no OBJ.
-std::vector<tool::u32> meshGroupsOf(Editor& ed) {
-  if (!ed.meshRing.empty() && ed.meshRing.at() > 0 && ed.meshRingOwner == ed.selected) return ed.meshRing.cur().faceTris();
-  const auto* mr = ed.scene.world().alive(ed.selected) ? ed.scene.world().get<ed_::MeshRenderer>(ed.selected) : nullptr;
-  if (!mr || mr->shape != 3 || mr->node >= 0) return {};
-  return editor::mesh_poly::objFileFaceTris(ed.project.resolve(mr->modelPath()));
-}
-
-// Arestas unicas da malha sem as diagonais dos quads, em cache por (ponteiro, revisao, quantidade de triangulos).
-const std::vector<std::pair<tool::u32, tool::u32>>& meshEdgesOf(Editor& ed, const tool::Mesh& m) {
-  const std::size_t tris = m.idx.size() / 3;
-  if (ed.meshEdgesOf != &m || ed.meshEdgesRev != m.revision || ed.meshEdgesTris != tris) {
-    std::vector<int> faceOf;
-    const auto groups = meshGroupsOf(ed);
-    for (std::size_t f = 0; f < groups.size(); ++f) faceOf.insert(faceOf.end(), groups[f], static_cast<int>(f));
-    if (faceOf.size() != tris) faceOf.clear();
-    ed.meshEdges = editor::mesh_poly::visibleEdges(m.idx, faceOf);
-    ed.meshEdgesOf = &m;
-    ed.meshEdgesRev = m.revision;
-    ed.meshEdgesTris = tris;
-  }
-  return ed.meshEdges;
-}
-
 // Preenche v.px/pxB/ids/sel do modo atual. Os pontos sao mapeados pelo ajuste Conter da imagem dentro do corpo (body).
 void buildMeshOverlay(Editor& ed, tool::Entity sel, const tool::Camera& cam, int w, int h, const editor::sui::Box& body, editor::mesh_editor_panel::Values& v) {
   using Pixel = editor::scene_view_model::Pixel;
@@ -74,7 +50,8 @@ void buildMeshOverlay(Editor& ed, tool::Entity sel, const tool::Camera& cam, int
   const std::size_t verts = mesh->pos.size(), tris = mesh->idx.size() / 3;
   if (verts > kMeshOverlayMax || tris > kMeshOverlayMax) { v.note = T("Overlay off: mesh has more than 20000 elements"); return; }
   const int mode = std::clamp(v.mode, 0, 2);
-  const std::vector<std::pair<tool::u32, tool::u32>>* edges = mode == 1 ? &meshEdgesOf(ed, *mesh) : nullptr;
+  const auto& topo = editor::meshTopology(ed, *mesh);
+  const std::vector<std::pair<tool::u32, tool::u32>>* edges = mode == 1 ? &topo.edges : nullptr;
   if (edges && edges->size() > kMeshOverlayMax) { v.note = T("Overlay off: mesh has more than 20000 elements"); return; }
   const std::size_t total = mode == 0 ? verts : mode == 1 ? edges->size() : tris;
 
@@ -108,15 +85,23 @@ void buildMeshOverlay(Editor& ed, tool::Entity sel, const tool::Camera& cam, int
   Pixel a{}, b{};
   if (mode == 0) {
     for (std::size_t i = 0; i < verts; ++i)
-      if (toWin(mesh->pos[i], a)) { v.px.push_back(a); v.ids.push_back(static_cast<std::uint32_t>(i)); }
+      if (topo.firstCopy[i] && toWin(mesh->pos[i], a)) { v.px.push_back(a); v.ids.push_back(static_cast<std::uint32_t>(i)); }
   } else if (mode == 1) {
     for (std::size_t k = 0; k < edges->size(); ++k) {
       const auto [ia, ib] = (*edges)[k];
       if (toWin(mesh->pos[ia], a) && toWin(mesh->pos[ib], b)) { v.px.push_back(a); v.pxB.push_back(b); v.ids.push_back(static_cast<std::uint32_t>(k)); }
     }
   } else {
-    for (std::size_t t = 0; t < tris; ++t) {
-      const tool::Vec3 c = (mesh->pos[mesh->idx[t * 3]] + mesh->pos[mesh->idx[t * 3 + 1]] + mesh->pos[mesh->idx[t * 3 + 2]]) * (1.f / 3.f);
+    std::vector<std::uint8_t> shownFace(topo.poly.f.size(), 0);   // um marcador por face, no meio dela (e nao um por triangulo)
+    for (std::size_t t = 0; t < tris && t < topo.triFace.size(); ++t) {
+      if (topo.triFace[t] < 0) continue;
+      const auto fi = static_cast<std::size_t>(topo.triFace[t]);
+      if (shownFace[fi]) continue;
+      shownFace[fi] = 1;
+      tool::Vec3 c{0.f, 0.f, 0.f};
+      const auto& loops = topo.poly.f[fi].loops;
+      if (mesh == &ed.meshDrag.preview) c = (mesh->pos[mesh->idx[t * 3]] + mesh->pos[mesh->idx[t * 3 + 1]] + mesh->pos[mesh->idx[t * 3 + 2]]) * (1.f / 3.f);   // no arrasto so a previa tem a posicao nova
+      else { for (const auto& l : loops) c = c + topo.poly.v[l.v]; c = c * (1.f / static_cast<float>(loops.size())); }
       if (toWin(c, a)) { v.px.push_back(a); v.ids.push_back(static_cast<std::uint32_t>(t)); }
     }
     // Contorno da area selecionada: projeta as arestas de borda dos triangulos selecionados.
@@ -158,7 +143,7 @@ void fillMeshGizmo(Editor& ed, tool::Entity sel, const tool::Camera& cam, const 
 void meshSceneExit(Editor& ed) {
   editor::meshOpEnd(ed, false);
   editor::meshGizmoEnd(ed, false);
-  editor::meshPolyFlush(ed);
+  if (!editor::meshPolyFlush(ed)) return;   // nao gravou: continua no modo para nao perder a edicao
   ed.meshSceneEdit = false;
   ed.requestViews();
 }
@@ -199,7 +184,7 @@ void buildSceneMeshValues(Editor& ed, const tool::Camera& cam, editor::sui::Box 
   m.canExtrude = m.mode == 2 && std::any_of(ed.meshSel[2].begin(), ed.meshSel[2].end(), [](std::uint8_t f) { return f != 0; });
   const tool::Mesh* mesh = ed.meshOf(*mr);
   if (!mesh || !m.note.empty()) return;   // malha grande demais: sem overlay, sem gizmo
-  const auto vmask = editor::mesh_edit::selectedVertexMask(*mesh, ed.meshMode, ed.meshSel[static_cast<std::size_t>(m.mode)], meshEdgesOf(ed, *mesh));
+  const auto vmask = editor::mesh_edit::selectedVertexMask(*mesh, ed.meshMode, ed.meshSel[static_cast<std::size_t>(m.mode)], editor::meshTopology(ed, *mesh).edges);
   fillMeshGizmo(ed, sel, cam, *mesh, vmask, {img.x, img.y, img.w, img.h}, m);
 }
 
@@ -281,9 +266,14 @@ void drawMeshSui(Editor& ed, SDL_Renderer* sdl) {
     v.activeMatSlot = ed.meshActiveMatSlot;
     if (const ed_::MeshRenderer* mr = ed.scene.world().get<ed_::MeshRenderer>(sel)) {
       if (const tool::Mesh* mesh = ed.meshOf(*mr)) {
-        const auto& edges = meshEdgesOf(ed, *mesh);
+        const auto& topo = editor::meshTopology(ed, *mesh);
+        const auto& edges = topo.edges;
         v.stats = editor::mesh_edit::computeStats(*mesh, edges, ed.meshSel[0], ed.meshSel[1], ed.meshSel[2]);
-        v.diag = editor::mesh_edit::diagnoseMesh(*mesh);
+        v.stats.vertices = topo.poly.v.size();   // conta os elementos da malha, nao as copias da tela
+        v.stats.faces = topo.poly.f.size();
+        const auto faces = editor::mesh_poly::faceSelFromTris(ed.meshSel[2], topo.triFace, topo.poly.f.size());
+        v.stats.selFaces = static_cast<std::size_t>(std::count(faces.begin(), faces.end(), std::uint8_t{1}));
+        v.diag = topo.diag;
         const auto vmask = editor::mesh_edit::selectedVertexMask(*mesh, ed.meshMode, ed.meshSel[std::clamp(ed.meshMode, 0, 2)], edges);
         v.bounds = editor::mesh_edit::selectionBounds(*mesh, vmask);
         v.selEdgesLen = editor::mesh_edit::selectedEdgesLength(*mesh, edges, ed.meshSel[1]);
@@ -297,66 +287,35 @@ void drawMeshSui(Editor& ed, SDL_Renderer* sdl) {
   gMeshValues = std::move(v);
 }
 
-// Operacoes de malha (D01): extrudir, desfazer, refazer e salvar. Cada operacao grava um OBJ novo em Meshes/edit/ e
-// aponta o MeshRenderer para ele (o caminho ja e o do modelo importado). Ver editor::mesh_edit e meshHist.
-constexpr float kMeshExtrudeStep = 0.25f;   // unidades da malha (antes da escala do objeto)
-
-// (meshEditRel, setMeshModel, meshEditEnsureBase, meshEditCommit e meshStep foram para editor_state.hpp: P3a, para o selftest.)
-[[maybe_unused]] void meshExtrude(Editor& ed) {
-  const tool::Entity e = ed.selected;
-  auto* mr = ed.scene.world().alive(e) ? ed.scene.world().get<ed_::MeshRenderer>(e) : nullptr;
-  if (!mr) return;
-  if (!meshEditEnsureBase(ed, e)) return;
-  const tool::Mesh* cur = ed.meshOf(*mr);
-  if (!cur) return;
-  tool::Mesh next = *cur;   // copia: a malha do cache nao muda
-  if (!editor::mesh_edit::extrudeFaces(next, ed.meshSel[editor::mesh_editor_panel::kModeCount - 1], kMeshExtrudeStep)) {
-    ed.statusLine = "Mesh Editor: select faces (Face mode) to extrude.";
-    return;
-  }
-  if (meshEditCommit(ed, e, next)) ed.statusLine = "Mesh Editor: faces extruded.";
-}
-
 void meshSave(Editor& ed) {
   ed.saveScene();
   ed.statusLine = "Mesh Editor: scene saved with the mesh.";
-}
-
-// Helper generico para aplicar uma mutacao na malha selecionada registrando Undo no historico.
-template <typename Fn>
-void meshMutate(Editor& ed, const char* okMsg, const char* failMsg, Fn&& fn) {
-  const tool::Entity e = ed.selected;
-  auto* mr = ed.scene.world().alive(e) ? ed.scene.world().get<ed_::MeshRenderer>(e) : nullptr;
-  if (!mr || ed.meshOp.kind) return;
-  const bool ring = !ed.meshRing.empty() && ed.meshRingOwner == e;   // Q-223: depois de uma operacao de PolyMesh, tudo segue no anel
-  if (!ring && !meshEditEnsureBase(ed, e)) return;
-  const tool::Mesh* cur = ed.meshOf(*mr);
-  if (!cur) return;
-  tool::Mesh next = *cur;
-  if (!fn(next)) { if (failMsg) ed.statusLine = failMsg; return; }
-  if (ring) {
-    const auto groups = next.idx == cur->idx ? meshGroupsOf(ed) : std::vector<tool::u32>{};   // topologia igual: mantem os quads
-    std::vector<int> triFace;
-    auto p = editor::mesh_poly::fromMesh(next, &triFace, &groups);
-    if (const auto* ms = ed.scene.world().get<ed_::MeshSlotsComp>(e)) editor::mesh_poly::setFaceSlots(p, triFace, ms->faceSlot);
-    editor::meshPolyCommit(ed, e, std::move(p), nullptr);
-    if (okMsg) ed.statusLine = okMsg;
-    return;
-  }
-  if (meshEditCommit(ed, e, next) && okMsg) ed.statusLine = okMsg;
 }
 
 // P3a: caixa de selecao e arrasto do gizmo. O arrasto mexe numa previa em memoria e grava UM passo de historico ao soltar.
 void applyMeshGizmo(Editor& ed, const editor::mesh_editor_panel::Requests& r, int mode) {
   namespace sv = editor::scene_view_model;
   namespace me = editor::mesh_edit;
-  if (r.box) me::applyBoxOp(ed.meshSel[mode], r.boxIds, r.boxOp);   // caixa: ids resolvidos pelo painel
+  if (r.box) {   // caixa: ids resolvidos pelo painel
+    std::vector<std::uint32_t> hits = r.boxIds;
+    const auto* bmr = ed.scene.world().alive(ed.selected) ? ed.scene.world().get<ed_::MeshRenderer>(ed.selected) : nullptr;
+    const tool::Mesh* shown = bmr ? ed.meshOf(*bmr) : nullptr;
+    if (mode == 2 && shown) {   // o marcador e um por face: marca todos os triangulos dela
+      const auto& topo = editor::meshTopology(ed, *shown);
+      std::vector<std::uint8_t> tri(topo.triFace.size(), 0);
+      for (const auto t : r.boxIds) if (t < tri.size()) tri[t] = 1;
+      const auto all = editor::mesh_poly::trisFromFaceSel(editor::mesh_poly::faceSelFromTris(tri, topo.triFace, topo.poly.f.size()), topo.triFace);
+      hits.clear();
+      for (std::size_t t = 0; t < all.size(); ++t) if (all[t]) hits.push_back(static_cast<std::uint32_t>(t));
+    }
+    me::applyBoxOp(ed.meshSel[mode], hits, r.boxOp);
+  }
   if (ed.meshDrag.active && ed.meshDragEntity != ed.selected) editor::meshGizmoEnd(ed, false);   // trocou de objeto: descarta
   if (r.gizmoPhase == 1) {   // inicio: copia a malha e monta o arrasto com a selecao atual
     const auto* mr = ed.scene.world().alive(ed.selected) ? ed.scene.world().get<ed_::MeshRenderer>(ed.selected) : nullptr;
     const tool::Mesh* cur = mr ? ed.meshOf(*mr) : nullptr;
     if (cur) {
-      auto vmask = me::selectedVertexMask(*cur, mode, ed.meshSel[mode], meshEdgesOf(ed, *cur));
+      auto vmask = me::selectedVertexMask(*cur, mode, ed.meshSel[mode], editor::meshTopology(ed, *cur).edges);
       me::expandMaskToCoincident(*cur, vmask);   // move os coincidentes juntos: a face nao descola ao arrastar
       editor::meshGizmoBegin(ed, ed.selected, std::move(vmask), static_cast<sv::Mode>(std::clamp(r.gizmoMode, 0, 2)),
                              static_cast<sv::Handle>(r.gizmoHandle), r.gizmoStartMouse, r.gizmo, r.gizmoEye, r.gizmoLocal);
@@ -429,11 +388,11 @@ void meshTrisToQuads(Editor& ed) {
     p = ed.meshRing.cur();
     triFace = p.triFaceMap();
   } else {
-    auto groups = meshGroupsOf(ed);
+    auto groups = editor::meshEditFaceTris(ed, *mr);
     if (groups.empty()) groups.assign(mesh->idx.size() / 3, 1u);
-    p = mpoly::fromMesh(*mesh, &triFace, &groups);
+    const auto* ms = ed.scene.world().get<ed_::MeshSlotsComp>(e);
+    p = mpoly::fromMesh(*mesh, &triFace, &groups, ms ? &ms->faceSlot : nullptr);
   }
-  if (const auto* ms = ed.scene.world().get<ed_::MeshSlotsComp>(e)) mpoly::setFaceSlots(p, triFace, ms->faceSlot);
   const auto fsel = ed.meshMode == 2 ? mpoly::faceSelFromTris(ed.meshSel[2], triFace, p.f.size()) : std::vector<std::uint8_t>{};
   std::vector<std::uint8_t> out;
   const std::size_t n = mpoly::trisToQuads(p, fsel, kTrisToQuadsMaxAngle, &out);
@@ -469,10 +428,13 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r)
   const tool::Mesh* curMesh = mr ? ed.meshOf(*mr) : nullptr;
   const int mode = std::clamp(ed.meshMode, 0, 2);
 
+  // Copia: a operacao refaz o cache da malha no meio do caminho.
+  const auto edgesShown = curMesh && r.action >= 0 ? editor::meshTopology(ed, *curMesh).edges : std::vector<std::pair<tool::u32, tool::u32>>{};
+
   switch (r.action) {
-    case mp::kActExtrude: editor::meshOpBegin(ed, 1); break;   // E: modal (arrasta/digita, clique confirma)
-    case mp::kActUndo: meshStep(ed, -1); break;
-    case mp::kActRedo: meshStep(ed, 1); break;
+    case mp::kActExtrude: editor::meshOpBegin(ed, editor::kMeshOpExtrude); break;   // E: modal (arrasta/digita, clique confirma)
+    case mp::kActUndo: editor::meshStep(ed, -1); break;
+    case mp::kActRedo: editor::meshStep(ed, 1); break;
     case mp::kActSave: meshSave(ed); break;
     case mp::kActExportObj:
       if (curMesh) {
@@ -490,120 +452,105 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r)
       break;
     case mp::kActSelectAll:
       if (curMesh) {
-        const std::size_t total = mode == 0 ? curMesh->pos.size() : mode == 1 ? meshEdgesOf(ed, *curMesh).size() : curMesh->idx.size() / 3;
+        const std::size_t total = mode == 0 ? curMesh->pos.size() : mode == 1 ? editor::meshTopology(ed, *curMesh).edges.size() : curMesh->idx.size() / 3;
         me::selectAll(ed.meshSel[mode], total);
       }
       break;
     case mp::kActSelectNone:
       if (curMesh) {
-        const std::size_t total = mode == 0 ? curMesh->pos.size() : mode == 1 ? meshEdgesOf(ed, *curMesh).size() : curMesh->idx.size() / 3;
+        const std::size_t total = mode == 0 ? curMesh->pos.size() : mode == 1 ? editor::meshTopology(ed, *curMesh).edges.size() : curMesh->idx.size() / 3;
         me::selectNone(ed.meshSel[mode], total);
       }
       break;
     case mp::kActSelectInvert:
       if (curMesh) {
-        const std::size_t total = mode == 0 ? curMesh->pos.size() : mode == 1 ? meshEdgesOf(ed, *curMesh).size() : curMesh->idx.size() / 3;
+        const std::size_t total = mode == 0 ? curMesh->pos.size() : mode == 1 ? editor::meshTopology(ed, *curMesh).edges.size() : curMesh->idx.size() / 3;
         me::selectInvert(ed.meshSel[mode], total);
       }
       break;
-    case mp::kActSelectLinked:
-      if (curMesh) me::selectLinkedVertices(*curMesh, ed.meshSel[0]);
-      break;
-    case mp::kActSelectMore:
-      if (curMesh) me::selectMoreVertices(*curMesh, ed.meshSel[0]);
-      break;
-    case mp::kActSelectLess:
-      if (curMesh) me::selectLessVertices(*curMesh, ed.meshSel[0]);
+    case mp::kActSelectLinked: case mp::kActSelectMore: case mp::kActSelectLess:   // valem nos tres modos
+      if (curMesh) {
+        const auto& topo = editor::meshTopology(ed, *curMesh);
+        const auto cur = mpoly::captureSel(topo, ed.meshSel);
+        const auto next = r.action == mp::kActSelectLinked ? mpoly::linkedSel(topo.poly, cur, mode)
+                        : r.action == mp::kActSelectMore ? mpoly::growSel(topo.poly, cur, mode) : mpoly::shrinkSel(topo.poly, cur, mode);
+        mpoly::applySel(topo, next, ed.meshSel);
+      }
       break;
     case mp::kActMovePos: case mp::kActMoveNeg:
-      meshMutate(ed, "Mesh Editor: moved selection.", nullptr, [&](tool::Mesh& m) {
-        auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], meshEdgesOf(ed, m));
+      editor::meshPointsApply(ed, "Mesh Editor: moved selection.", nullptr, [&](tool::Mesh& m) {
+        auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], edgesShown);
         me::expandMaskToCoincident(m, vmask);   // move os coincidentes juntos: a face nao descola
         const float step = (r.action == mp::kActMovePos ? 0.2f : -0.2f);
         return me::translateVertices(m, vmask, {0.f, step, 0.f}, ed.meshSnapOn ? 0.25f : 0.f, ed.meshMirrorAxis);
       });
       break;
     case mp::kActRotatePos:
-      meshMutate(ed, "Mesh Editor: rotated selection 15 deg.", nullptr, [&](tool::Mesh& m) {
-        auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], meshEdgesOf(ed, m));
+      editor::meshPointsApply(ed, "Mesh Editor: rotated selection 15 deg.", nullptr, [&](tool::Mesh& m) {
+        auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], edgesShown);
         me::expandMaskToCoincident(m, vmask);   // gira os coincidentes juntos: a face nao descola
         const tool::Vec3 piv = me::computePivot(m, vmask, static_cast<me::PivotMode>(ed.meshPivotMode));
         return me::rotateVertices(m, vmask, 1, 15.f, piv);
       });
       break;
     case mp::kActScaleUp: case mp::kActScaleDown:
-      meshMutate(ed, "Mesh Editor: scaled selection.", nullptr, [&](tool::Mesh& m) {
-        auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], meshEdgesOf(ed, m));
+      editor::meshPointsApply(ed, "Mesh Editor: scaled selection.", nullptr, [&](tool::Mesh& m) {
+        auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], edgesShown);
         me::expandMaskToCoincident(m, vmask);   // escala os coincidentes juntos: a face nao descola
         const tool::Vec3 piv = me::computePivot(m, vmask, static_cast<me::PivotMode>(ed.meshPivotMode));
         const float f = r.action == mp::kActScaleUp ? 1.15f : 0.87f;
         return me::scaleVertices(m, vmask, {f, f, f}, piv);
       });
       break;
-    case mp::kActInset: editor::meshOpBegin(ed, 2); break;   // I: modal
-    case mp::kActBevel:
-      meshMutate(ed, "Mesh Editor: beveled edges.", "Mesh Editor: select edges to bevel.", [&](tool::Mesh& m) {
-        return me::bevelEdges(m, meshEdgesOf(ed, m), ed.meshSel[1], 0.1f, 1);
-      });
-      break;
-    case mp::kActLoopCut:
-      meshMutate(ed, "Mesh Editor: loop cut applied.", nullptr, [&](tool::Mesh& m) {
-        return me::loopCutByPlane(m, 1, 0.f);
-      });
-      break;
+    case mp::kActInset: editor::meshOpBegin(ed, editor::kMeshOpInset); break;       // I: modal
+    case mp::kActBevel: editor::meshOpBegin(ed, editor::kMeshOpBevel); break;       // Ctrl+B: modal
+    case mp::kActLoopCut: editor::meshOpBegin(ed, editor::kMeshOpLoopCut); break;   // Ctrl+R: modal, pela aresta selecionada
     case mp::kActSubdivide:
-      meshMutate(ed, "Mesh Editor: subdivided faces.", "Mesh Editor: select faces to subdivide.", [&](tool::Mesh& m) {
-        return me::subdivideFaces(m, ed.meshSel[2], 0.f);
-      });
+      editor::meshPolyApply(ed, "Mesh Editor: subdivided faces.", "Mesh Editor: select faces (Face mode) to subdivide.",
+        [](mpoly::PolyMesh& p, const mpoly::ElementSel& s, std::vector<std::uint8_t>* out) { return mpoly::subdivideFaces(p, s.faces, out); });
       break;
     case mp::kActFillHoles:
-      meshMutate(ed, "Mesh Editor: filled holes.", "Mesh Editor: no open holes found.", [&](tool::Mesh& m) {
-        return me::fillHoles(m);
-      });
+      editor::meshPolyApply(ed, "Mesh Editor: filled holes.", "Mesh Editor: no open holes found.",
+        [](mpoly::PolyMesh& p, const mpoly::ElementSel&, std::vector<std::uint8_t>*) { return mpoly::fillHoles(p) > 0; });
       break;
     case mp::kActMergeCenter:
-      meshMutate(ed, "Mesh Editor: merged vertices.", "Mesh Editor: select 2+ vertices to merge.", [&](tool::Mesh& m) {
-        const auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], meshEdgesOf(ed, m));
-        return me::mergeVertices(m, vmask, me::MergeMode::Center);
-      });
+      editor::meshPolyApply(ed, "Mesh Editor: merged vertices.", "Mesh Editor: select 2+ vertices to merge.",
+        [mode](mpoly::PolyMesh& p, const mpoly::ElementSel& s, std::vector<std::uint8_t>*) { return mpoly::mergeVerts(p, mpoly::vertsOfSel(p, s, mode)) > 0; });
       break;
     case mp::kActRemoveDoubles: editor::meshPolyWeld(ed, 1e-4f); break;   // Alt+M: merge by distance
     case mp::kActDissolve:   // Ctrl+X: vertices (n-gon ao redor), arestas (une as 2 faces) ou faces (funde a selecao)
-      if (curMesh) {
-        const tool::Mesh* disp = curMesh;
-        const auto vmask = me::selectedVertexMask(*disp, mode, ed.meshSel[mode], meshEdgesOf(ed, *disp));
-        editor::meshPolyApply(ed, "Mesh Editor: dissolved selection.", "Mesh Editor: select vertices, edges or faces to dissolve.",
-          [&](mpoly::PolyMesh& p, const std::vector<std::uint8_t>& fsel, std::vector<std::uint8_t>*) {
-            const auto pm = mpoly::vertMaskFromMesh(p, *disp, vmask);
-            if (mode == 0) return mpoly::dissolveVerts(p, pm) > 0;
-            if (mode == 1) return mpoly::dissolveEdges(p, mpoly::edgesInMask(p, pm)) > 0;
-            return mpoly::dissolveEdges(p, mpoly::edgesBetweenSelected(p, fsel)) > 0;
-          });
-      }
+      editor::meshPolyApply(ed, "Mesh Editor: dissolved selection.", "Mesh Editor: select vertices, edges or faces to dissolve.",
+        [mode](mpoly::PolyMesh& p, const mpoly::ElementSel& s, std::vector<std::uint8_t>*) {
+          if (mode == 0) return mpoly::dissolveVerts(p, s.verts) > 0;
+          return mpoly::dissolveEdges(p, mode == 1 ? s.edges : mpoly::edgesBetweenSelected(p, s.faces)) > 0;
+        });
       break;
     case mp::kActTrisToQuads: meshTrisToQuads(ed); break;   // Alt+J
-    case mp::kActDeleteFaces:
-      meshMutate(ed, "Mesh Editor: deleted selection.", nullptr, [&](tool::Mesh& m) {
-        if (mode == 0) return me::deleteByType(m, me::DeleteKind::Vertices, ed.meshSel[0]);
-        return me::deleteByType(m, me::DeleteKind::Faces, ed.meshSel[2]);
-      });
+    case mp::kActDeleteFaces:   // apaga o que o modo mostra: vertices, arestas ou faces
+      editor::meshPolyApply(ed, "Mesh Editor: deleted selection.", "Mesh Editor: nothing selected to delete.",
+        [mode](mpoly::PolyMesh& p, const mpoly::ElementSel& s, std::vector<std::uint8_t>*) {
+          if (mode == 0) return mpoly::deleteVerts(p, s.verts) > 0;
+          return (mode == 1 ? mpoly::deleteEdges(p, s.edges) : mpoly::deleteFaces(p, s.faces)) > 0;
+        });
       break;
     case mp::kActRecalcNormals:
-      meshMutate(ed, "Mesh Editor: normals recalculated outwards.", nullptr, [&](tool::Mesh& m) {
-        return me::recalculateNormalsOutward(m);
-      });
+      editor::meshPolyApply(ed, "Mesh Editor: normals recalculated outwards.", "Mesh Editor: normals already point outwards.",
+        [](mpoly::PolyMesh& p, const mpoly::ElementSel&, std::vector<std::uint8_t>*) { return mpoly::orientOutward(p) > 0; });
       break;
     case mp::kActFlipNormals: editor::meshPolyFlip(ed); break;   // Alt+N
-    case mp::kActShadeSmooth:
-      meshMutate(ed, "Mesh Editor: shade smooth.", nullptr, [&](tool::Mesh& m) { return me::shadeSmooth(m); });
-      break;
-    case mp::kActShadeFlat:
-      meshMutate(ed, "Mesh Editor: shade flat.", nullptr, [&](tool::Mesh& m) { return me::shadeFlat(m); });
+    case mp::kActShadeSmooth: case mp::kActShadeFlat:
+      editor::meshPolyApply(ed, r.action == mp::kActShadeSmooth ? "Mesh Editor: shade smooth." : "Mesh Editor: shade flat.", "Mesh Editor: shading is already like this.",
+        [smooth = r.action == mp::kActShadeSmooth](mpoly::PolyMesh& p, const mpoly::ElementSel&, std::vector<std::uint8_t>*) {
+          return std::exchange(p.smooth, smooth) != smooth;
+        });
       break;
     case mp::kActDeleteLoose:
-      meshMutate(ed, "Mesh Editor: loose geometry removed.", "Mesh Editor: no loose vertices.", [&](tool::Mesh& m) {
-        return me::deleteLooseGeometry(m) > 0;
-      });
+      editor::meshPolyApply(ed, "Mesh Editor: loose geometry removed.", "Mesh Editor: no loose vertices.",
+        [](mpoly::PolyMesh& p, const mpoly::ElementSel&, std::vector<std::uint8_t>*) {
+          const std::size_t before = p.v.size();
+          p.compact();
+          return p.v.size() != before;
+        });
       break;
     case mp::kActGizmoMove: ed.meshGizmoMode = 0; break;     // G/R/S e os botoes do trilho escolhem o modo do gizmo
     case mp::kActGizmoRotate: ed.meshGizmoMode = 1; break;
@@ -619,7 +566,7 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r)
     case mp::kActViewTop: me::viewPresetAngles(me::ViewPreset::Top, ed.meshYaw, ed.meshPitch); break;
     case mp::kActFrameSel:
       if (curMesh) {
-        const auto vmask = me::selectedVertexMask(*curMesh, mode, ed.meshSel[mode], meshEdgesOf(ed, *curMesh));
+        const auto vmask = me::selectedVertexMask(*curMesh, mode, ed.meshSel[mode], editor::meshTopology(ed, *curMesh).edges);
         ed.meshDist = me::frameDistanceForBounds(me::selectionBounds(*curMesh, vmask));
       }
       break;
@@ -628,22 +575,19 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r)
     case mp::kActModAddTriangulate: ed.meshModifiers.push_back({me::ModifierKind::Triangulate, true, 0, 1.f}); break;
     case mp::kActModClear: ed.meshModifiers.clear(); break;
     case mp::kActModApplyAll:
-      meshMutate(ed, "Mesh Editor: applied modifiers.", nullptr, [&](tool::Mesh& m) {
-        if (ed.meshModifiers.empty()) return false;
-        m = me::evaluateModifiers(m, ed.meshModifiers);
+      if (editor::meshPolyApply(ed, "Mesh Editor: applied modifiers.", "Mesh Editor: no modifier applies to this mesh.",
+            [&ed](mpoly::PolyMesh& p, const mpoly::ElementSel&, std::vector<std::uint8_t>*) { return editor::meshModifiersApply(p, ed.meshModifiers); }))
         ed.meshModifiers.clear();
-        return true;
-      });
       break;
     case mp::kActUvRotate90:
-      meshMutate(ed, "Mesh Editor: rotated UVs 90 deg.", nullptr, [&](tool::Mesh& m) {
-        const auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], meshEdgesOf(ed, m));
+      editor::meshPointsApply(ed, "Mesh Editor: rotated UVs 90 deg.", nullptr, [&](tool::Mesh& m) {
+        const auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], edgesShown);
         return me::transformUvs(m, vmask, 0.f, 0.f, 90.f, 1.f, 1.f);
       });
       break;
     case mp::kActUvScaleUp:
-      meshMutate(ed, "Mesh Editor: scaled UVs.", nullptr, [&](tool::Mesh& m) {
-        const auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], meshEdgesOf(ed, m));
+      editor::meshPointsApply(ed, "Mesh Editor: scaled UVs.", nullptr, [&](tool::Mesh& m) {
+        const auto vmask = me::selectedVertexMask(m, mode, ed.meshSel[mode], edgesShown);
         return me::transformUvs(m, vmask, 0.f, 0.f, 0.f, 1.25f, 1.25f);
       });
       break;
@@ -667,7 +611,7 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r)
       if (curMesh) me::selectByMaterialSlot(ed.meshMaterials, curMesh->idx.size() / 3, static_cast<std::uint16_t>(std::max(0, ed.meshActiveMatSlot)), ed.meshSel[2]);
       break;
     case mp::kActApplyTransform:
-      meshMutate(ed, "Mesh Editor: applied object transform.", nullptr, [&](tool::Mesh& m) {
+      editor::meshPointsApply(ed, "Mesh Editor: applied object transform.", nullptr, [&](tool::Mesh& m) {
         auto* tr = ed.scene.world().get<ed_::Transform>(sel);
         if (!tr) return false;
         m = me::applyTransformToMesh(m, {tr->scale[0], tr->scale[1], tr->scale[2]}, {tr->rot[0], tr->rot[1], tr->rot[2]});
@@ -687,10 +631,11 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r)
     if (r.selectIndex >= 0 && static_cast<std::size_t>(r.selectIndex) < f.size()) {
       const std::uint8_t nextVal = r.selectAdd ? static_cast<std::uint8_t>(f[static_cast<std::size_t>(r.selectIndex)] ^ 1) : std::uint8_t{1};
       if (mode == 2 && curMesh) {
-        // Modo Face: seleciona/desmarca toda a face logica coplanar conectada por aresta.
-        for (std::size_t t : me::coplanarFaceGroup(*curMesh, static_cast<std::size_t>(r.selectIndex))) {
-          if (t < f.size()) f[t] = nextVal;
-        }
+        // Modo Face: a face clicada inteira, e so ela. O grupo coplanar juntava as partes de um corte ou de uma subdivisao.
+        const auto& triFace = editor::meshTopology(ed, *curMesh).triFace;
+        const auto hit = static_cast<std::size_t>(r.selectIndex);
+        for (std::size_t t = 0; t < triFace.size() && t < f.size(); ++t)
+          if (t == hit || (hit < triFace.size() && triFace[hit] >= 0 && triFace[t] == triFace[hit])) f[t] = nextVal;
       } else {
         f[static_cast<std::size_t>(r.selectIndex)] = nextVal;
       }

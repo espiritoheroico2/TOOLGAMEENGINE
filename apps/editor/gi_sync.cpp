@@ -113,6 +113,7 @@ void Editor::giSync(const tool::Camera& cam, int vi, const tool::Light* sun, con
         : std::max(s.spacingNear * 3.f, 4.5f);
     s.raysPerProbe = std::clamp<tool::u32>(L.probeGiRaysPerProbe, 32u, 256u);
     s.budget = std::clamp<tool::u32>(L.probeGiBudget, 16u, 512u);
+    s.frameRays = std::clamp(L.probeGiFrameRays, tool::render::kDdgiMinFrameRays, tool::render::kDdgiMaxFrameRays);
     s.hysteresis = std::clamp(L.probeGiHysteresis, 0.80f, 0.98f);
     s.normalBiasScale = std::clamp(L.probeGiNormalBiasScale, 0.25f, 2.5f);
     s.viewBiasScale = std::clamp(L.probeGiViewBiasScale, 0.25f, 2.5f);
@@ -314,11 +315,10 @@ void Editor::drawGiDebugProbes(const tool::Camera& cam, const tool::Frustum& fru
   if (cam.ortho || !L.probeGi || mode == 0 || probeBaking_) return;
 
   if (gpu.ddgi2Active()) {
-    tool::u32 nx = 0, ny = 0, nz = 0;
-    gpu.ddgi2NearDim(nx, ny, nz);
-    const float spacing = gpu.ddgi2NearSpacing();
+    const auto [nx, ny, nz] = gpu.ddgi().nearDim();
+    const float spacing = gpu.ddgi().nearSpacing();
     if (nx == 0u || ny == 0u || nz == 0u || !(spacing > 0.f) || !std::isfinite(spacing)) return;
-    const tool::Vec3 origin = gpu.ddgi2NearOrigin();
+    const tool::Vec3 origin = gpu.ddgi().nearOrigin();
     const float r = 0.09f * spacing;
     const tool::Vec3 col = (mode == 2) ? tool::Vec3{0.10f, 0.85f, 0.25f}
                          : (mode == 3) ? tool::Vec3{0.10f, 0.75f, 0.65f}

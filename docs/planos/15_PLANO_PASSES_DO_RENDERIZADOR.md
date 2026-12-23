@@ -1,6 +1,6 @@
 # 15 — Passes fora do `gpu_renderer.hpp` (passos 4, 5 e parte do 6 do plano 03)
 
-> Planejado em 23/12/2026 por Claude (Opus, esforço alto), só por leitura do código. **Estado:** em execução; nada integrado ainda. O bug 1 da seção 6 foi conferido no código pelo coordenador.
+> Planejado em 23/12/2026 por Claude (Opus, esforço alto), só por leitura do código. **Estado:** integrado em 23/12. `gpu_renderer.hpp` foi de 6.132 para 5.574 linhas. `pass_snapshot_test` contra a referência tirada antes: diferença máxima 0 em Vulkan (20 imagens), D3D12 (20) e OpenGL (17; 3 não existem ali). **Tempo no Bistro (duas medições de 300 quadros):** Vulkan 4,55 a 4,70 ms antes e 4,47 a 4,54 ms depois; D3D12 4,01 a 4,05 ms e 4,02 a 4,05 ms. Sem diferença além da variação; o ganho deste passo é de organização, não de velocidade. **Falta:** o teste não cobre GI/DDGI, ray tracing, FSR 4, vetores de movimento, espelho, céu, modo diferido, recarga de shader nem mudança de tamanho. O bug 1 da seção 6 foi conferido no código pelo coordenador.
 
 **Meta:** tirar FXAA, pós, volumétrico, SSR, SSS, SSAO/GTAO, partículas e emissão do `gpu_renderer.hpp`, um passe por classe, com a cauda do quadro declarada no `RenderGraph`.
 **Arquitetura:** cada passe é dono de shaders, pipelines, cbuffers e alvos próprios; o renderer só decide ligar/desligar e passa imagens. Uma "onda 0" do coordenador cria os 3 arquivos compartilhados. Depois, 5 agentes trabalham em paralelo só com arquivos novos.
@@ -8,7 +8,7 @@
 
 GR = `engine/render/include/tool/render/gpu_renderer.hpp`. As linhas citadas são do arquivo com 6.132 linhas (23/12/2026).
 
-**Só li código.** Não compilei, não rodei teste e não alterei arquivo. O código deste plano nunca foi compilado.
+**Na data do plano, só li código.** Não compilei, não rodei teste e não alterei arquivo. O código deste plano nunca foi compilado.
 
 ---
 ## 1. Mapa real
@@ -418,6 +418,8 @@ TEST(emission_pass_adopt_frees_the_previous_program)       // liveResources nao 
 4. **Desenhos que não entram nas estatísticas:** GTAO, FXAA, pós, volumétrico e SSS. Mantido; anotar.
 5. **Memória presa:** `sssMask/sssTmp` (3333-3334, dois RGBA16F de tela cheia) ficam até o tamanho ser descartado, mesmo com o SSS desligado. Candidatos a `LazyTarget`.
 6. **Menores:** `bloomThr_` (6076) é guardado e nunca usado; comentário de partículas em cima do skybox (3950-3952); TOOL-W146 serve para partículas (857, 878) e para falha do FSR 4 (4466).
+
+**Atualização de 23/12, noite:** 2 a 6 corrigidos: aviso único `TOOL-W167`, estatísticas completas, SSS em `LazyTarget`, `bloomThr_` removido e `TOOL-W166` para o FSR 4. No item 2, se o GTAO falhar em um quadro, o quadro sai sem oclusão e com aviso; não troca sozinho para SSAO.
 
 Leitura e escrita da mesma imagem: não achei caso novo. O que existia (SSR falho antes do bloom) já é tratado por `spare` no BloomPass.
 

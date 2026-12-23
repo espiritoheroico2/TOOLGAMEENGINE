@@ -20,7 +20,7 @@ public:
   bool ready() const { return !ps_.isNull() && !pipe_.isNull() && !cb_.isNull(); }
   static void declare(RenderGraph& graph, ImageBit source, ImageBit out);
   // Nulo = o alvo nao pode ser criado; a entrada segue valendo.
-  rhi::TextureId run(rhi::IDevice& dev, rhi::TextureId source, const FullscreenTriangle& tri, u32 width, u32 height, const PostFx& settings);
+  rhi::TextureId run(rhi::IDevice& dev, rhi::TextureId source, const FullscreenTriangle& tri, u32 width, u32 height, const PostFx& settings, PassStats* stat = nullptr);
 
 private:
   rhi::ShaderId ps_;

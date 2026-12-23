@@ -418,7 +418,7 @@ void main(uint3 id : SV_DispatchThreadID)
     res.normalFlags = float4(0.0f, 0.0f, 0.0f, 0.0f);
 
     float hitT; uint hitTri; uint hitInst;
-    if (DdgiBvhIntersect(origin, dir, 1e-3f, ddgiMaxDistance, hitT, hitTri, hitInst))
+    if (DdgiBvhIntersect(origin, dir, 1e-3f, DDGI_RAY_LENGTH, hitT, hitTri, hitInst))
     {
         float3 hitN = DdgiHitNormalWorld(hitInst, hitTri, dir);
         bool isBack = DdgiBackHit(hitInst, hitTri, dir);
@@ -439,7 +439,7 @@ void main(uint3 id : SV_DispatchThreadID)
             if (ddgiHasSun > 0.5f)
             {
                 float ndl = dot(hitN, ddgiSunToLight);
-                if (ndl > 0.0f && !DdgiBvhOccluded(biasPos, ddgiSunToLight, 1e-3f, ddgiMaxDistance))
+                if (ndl > 0.0f && !DdgiBvhOccluded(biasPos, ddgiSunToLight, 1e-3f, DDGI_RAY_LENGTH))
                     E += ddgiSunIrradiance * (ndl * kInvPi);
             }
 

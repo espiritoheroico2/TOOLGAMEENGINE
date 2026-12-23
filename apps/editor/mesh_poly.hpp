@@ -8,7 +8,9 @@
 
 #include "mesh_edit.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -16,6 +18,7 @@
 #include <functional>
 #include <map>
 #include <sstream>
+#include <utility>
 #include <vector>
 
 namespace editor::mesh_poly {
@@ -35,6 +38,8 @@ struct HalfEdges {
 };
 
 namespace detail {
+// Tolerancia de distancia para a orelha do triangulate: mesma escala de quant (1e-4 de unidade de malha).
+inline constexpr float kEarTol = 1e-4f;
 inline float comp(const Vec3& a, int i) { return i == 0 ? a.x : (i == 1 ? a.y : a.z); }
 inline Vec3 cross(const Vec3& a, const Vec3& b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
 inline Vec3 unit(const Vec3& a) {
@@ -60,26 +65,38 @@ inline void triangulate(const std::vector<Vec3>& pts, const Vec3& n, std::vector
   auto X = [&](int i) { return comp(pts[static_cast<std::size_t>(i)], ia); };
   auto Y = [&](int i) { return comp(pts[static_cast<std::size_t>(i)], ib); };
   auto cr = [&](int a, int b, int c) { return ((X(b) - X(a)) * (Y(c) - Y(b)) - (Y(b) - Y(a)) * (X(c) - X(b))) * sgn; };
+  auto len = [&](int i, int j) { return std::sqrt((X(j) - X(i)) * (X(j) - X(i)) + (Y(j) - Y(i)) * (Y(j) - Y(i))); };
+  // Orelha (a,b,c): nenhum outro vertice a menos de `tol` do triangulo e nenhuma aresta cruza a diagonal a-c.
+  // Distancia a aresta = cr / comprimento; ponto quase sobre a borda conta como dentro (P7: 1e-7 para fora).
+  auto earOk = [&](const std::vector<int>& ring, int a, int b, int c, float tol) {
+    const float tab = tol * len(a, b), tbc = tol * len(b, c), tca = tol * len(c, a);
+    const std::size_t n = ring.size();
+    for (std::size_t k = 0; k < n; ++k) {
+      const int q = ring[k], v = ring[(k + 1) % n];
+      if (q != a && q != b && q != c && cr(a, b, q) >= -tab && cr(b, c, q) >= -tbc && cr(c, a, q) >= -tca) return false;
+      if (q == a || q == c || v == a || v == c) continue;   // arestas encostadas em a ou c nao cruzam a diagonal
+      if (cr(a, c, q) * cr(a, c, v) < 0.f && cr(q, v, a) * cr(q, v, c) < 0.f) return false;
+    }
+    return true;
+  };
+  // Primeira orelha valida. tol > 0: triangulo com altura > tol; tol = 0: so o minimo de 1e-12 (criterio antigo).
+  auto findEar = [&](std::vector<int>& ring, float tol) {
+    const int sz = static_cast<int>(ring.size());
+    for (int i = 0; i < sz; ++i) {
+      const int a = ring[static_cast<std::size_t>((i + sz - 1) % sz)], b = ring[static_cast<std::size_t>(i)], c = ring[static_cast<std::size_t>((i + 1) % sz)];
+      const float need = tol > 0.f ? tol * len(a, c) : 1e-12f;
+      if (cr(a, b, c) <= need) continue;   // reflexo, colinear ou sem altura: nao e orelha
+      if (!earOk(ring, a, b, c, tol)) continue;
+      out.push_back({a, b, c});
+      ring.erase(ring.begin() + i);
+      return true;
+    }
+    return false;
+  };
   std::vector<int> idx(static_cast<std::size_t>(cnt));
   for (int i = 0; i < cnt; ++i) idx[static_cast<std::size_t>(i)] = i;
   while (idx.size() > 3) {
-    const int sz = static_cast<int>(idx.size());
-    bool found = false;
-    for (int i = 0; i < sz && !found; ++i) {
-      const int a = idx[static_cast<std::size_t>((i + sz - 1) % sz)], b = idx[static_cast<std::size_t>(i)], c = idx[static_cast<std::size_t>((i + 1) % sz)];
-      if (cr(a, b, c) <= 1e-12f) continue;   // reflexo ou colinear: nao e orelha
-      bool inside = false;
-      for (int k = 0; k < sz && !inside; ++k) {
-        const int q = idx[static_cast<std::size_t>(k)];
-        if (q == a || q == b || q == c) continue;
-        if (cr(a, b, q) > 0.f && cr(b, c, q) > 0.f && cr(c, a, q) > 0.f) inside = true;
-      }
-      if (inside) continue;
-      out.push_back({a, b, c});
-      idx.erase(idx.begin() + i);
-      found = true;
-    }
-    if (!found) break;
+    if (!findEar(idx, kEarTol) && !findEar(idx, 0.f)) break;
   }
   if (idx.size() == 3) { out.push_back({idx[0], idx[1], idx[2]}); return; }
   for (std::size_t k = 1; k + 1 < idx.size(); ++k) out.push_back({idx[0], idx[k], idx[k + 1]});   // leque de emergencia
@@ -293,19 +310,27 @@ inline std::vector<std::pair<u32, u32>> visibleEdges(const std::vector<u32>& idx
   return out;
 }
 
-// tool::Mesh -> PolyMesh. Solda posicoes iguais (1e-4) e junta pares de triangulos coplanares em quad convexo.
-// `triFace` (opcional): para cada triangulo de entrada, a face que o contem (-1 = descartado por degenerado).
-// `groups` (opcional): triangulos consecutivos por face; se casar com a malha, manda no lugar da heuristica.
-inline PolyMesh fromMesh(const tool::Mesh& m, std::vector<int>* triFace = nullptr, const std::vector<u32>* groups = nullptr) {
-  PolyMesh p;
-  p.hasUv = !m.pos.empty() && m.uv.size() >= m.pos.size() * 2;
+namespace detail {
+
+// Triangulo de entrada ja soldado: cantos na PolyMesh, UV por canto, normal, indice de origem e material.
+struct ImportTri { u32 c[3]; float uv[6]; bool used = false; Vec3 n; int src = 0; std::uint16_t slot = 0; };
+
+inline Loop cornerLoop(const ImportTri& tr, u32 vid) {
+  Loop l;
+  l.v = vid;
+  for (int k = 0; k < 3; ++k) if (tr.c[k] == vid) { l.u = tr.uv[k * 2]; l.w = tr.uv[k * 2 + 1]; }
+  return l;
+}
+
+// Solda posicoes iguais em `p` e decide se a malha e suave. Devolve vertice de entrada -> vertice soldado.
+inline std::vector<u32> weldVerts(const tool::Mesh& m, PolyMesh& p) {
   std::map<std::array<long long, 3>, u32> weld;
   std::vector<u32> remap(m.pos.size());
   std::vector<Vec3> firstN;
   std::vector<std::uint8_t> disagree;
   const bool hasN = m.normal.size() == m.pos.size();
   for (std::size_t i = 0; i < m.pos.size(); ++i) {
-    const auto ins = weld.emplace(detail::quant(m.pos[i]), static_cast<u32>(p.v.size()));
+    const auto ins = weld.emplace(quant(m.pos[i]), static_cast<u32>(p.v.size()));
     if (ins.second) { p.v.push_back(m.pos[i]); if (hasN) { firstN.push_back(m.normal[i]); disagree.push_back(0); } }
     else if (hasN && mesh_edit::vecDot(firstN[ins.first->second], m.normal[i]) < 0.99f) disagree[ins.first->second] = 1;
     remap[i] = ins.first->second;
@@ -315,12 +340,14 @@ inline PolyMesh fromMesh(const tool::Mesh& m, std::vector<int>* triFace = nullpt
     for (const auto d : disagree) bad += d;
     p.smooth = bad * 10 < p.v.size();
   }
-  struct Tri { u32 c[3]; float uv[6]; bool used = false; Vec3 n; int src = 0; };
-  std::vector<Tri> tris;
-  const std::size_t nt = m.idx.size() / 3;
-  if (triFace) triFace->assign(nt, -1);
-  for (std::size_t t = 0; t < nt; ++t) {
-    Tri tr;
+  return remap;
+}
+
+// Triangulos validos de `m` sobre os vertices soldados; os degenerados ficam de fora.
+inline std::vector<ImportTri> importTris(const tool::Mesh& m, const PolyMesh& p, const std::vector<u32>& remap, const std::vector<std::uint16_t>* triSlot) {
+  std::vector<ImportTri> tris;
+  for (std::size_t t = 0; t < m.idx.size() / 3; ++t) {
+    ImportTri tr;
     bool ok = true;
     for (int k = 0; k < 3; ++k) {
       const u32 i = m.idx[t * 3 + static_cast<std::size_t>(k)];
@@ -333,105 +360,130 @@ inline PolyMesh fromMesh(const tool::Mesh& m, std::vector<int>* triFace = nullpt
     tr.n = mesh_edit::triangleNormal(p.v[tr.c[0]], p.v[tr.c[1]], p.v[tr.c[2]]);
     if (mesh_edit::vecLen(tr.n) < 1e-12f) continue;
     tr.src = static_cast<int>(t);
+    if (triSlot && t < triSlot->size()) tr.slot = (*triSlot)[t];
     tris.push_back(tr);
   }
-  auto cornerUv = [](const Tri& tr, u32 vid, Loop& l) {
-    l.v = vid;
-    for (int k = 0; k < 3; ++k) if (tr.c[k] == vid) { l.u = tr.uv[k * 2]; l.w = tr.uv[k * 2 + 1]; }
-  };
-  std::size_t total = 0;
-  if (groups) for (const u32 g : *groups) total += g;
-  if (groups && !groups->empty() && total == nt) {
-    std::vector<int> bySrc(nt, -1);
-    for (std::size_t t = 0; t < tris.size(); ++t) bySrc[static_cast<std::size_t>(tris[t].src)] = static_cast<int>(t);
-    std::vector<int> faceOf(nt, -1);
-    bool ok = true;
-    std::size_t first = 0;
-    for (std::size_t gi = 0; gi < groups->size() && ok; first += (*groups)[gi], ++gi) {
-      const std::size_t g = (*groups)[gi];
-      std::map<std::uint64_t, int> own;   // aresta direcionada -> triangulo do grupo
-      for (std::size_t s = first; s < first + g; ++s) {
-        const int t = bySrc[s];
-        if (t < 0) { ok = g == 1; continue; }
-        for (int k = 0; k < 3; ++k) ok = own.emplace(detail::dkey(tris[static_cast<std::size_t>(t)].c[k], tris[static_cast<std::size_t>(t)].c[(k + 1) % 3]), t).second && ok;
-      }
-      if (!ok || own.empty()) continue;
-      std::map<u32, std::pair<u32, int>> next;   // borda do grupo: de -> (para, triangulo)
-      for (const auto& [key, t] : own) {
-        const u32 a = static_cast<u32>(key >> 32), b = static_cast<u32>(key & 0xffffffffu);
-        if (!own.count(detail::dkey(b, a))) ok = next.emplace(a, std::make_pair(b, t)).second && ok;
-      }
-      if (!ok || next.size() != g + 2) { ok = false; continue; }
-      u32 start = next.begin()->first;
-      if (g == 2) {   // comeca no canto oposto a diagonal: toMesh recria a mesma diagonal
-        const Tri& A = tris[static_cast<std::size_t>(bySrc[first])];
-        const Tri& B = tris[static_cast<std::size_t>(bySrc[first + 1])];
-        for (const u32 c : A.c) if (c != B.c[0] && c != B.c[1] && c != B.c[2]) start = c;
-      }
-      Face face;
-      u32 cur = start;
-      do {
-        const auto it = next.find(cur);
-        if (it == next.end()) break;
-        Loop l;
-        cornerUv(tris[static_cast<std::size_t>(it->second.second)], cur, l);
-        face.loops.push_back(l);
-        cur = it->second.first;
-      } while (cur != start && face.loops.size() < next.size());
-      if (cur != start || face.loops.size() != g + 2) { ok = false; continue; }
-      for (std::size_t s = first; s < first + g; ++s) faceOf[s] = static_cast<int>(p.f.size());
-      p.f.push_back(std::move(face));
+  return tris;
+}
+
+// Contorno de um grupo de triangulos vizinhos (indices em `g`). Vazio = o grupo nao forma um poligono simples.
+inline std::vector<Loop> groupLoops(const std::vector<ImportTri>& tris, const std::vector<int>& g) {
+  std::map<std::uint64_t, int> own;   // aresta direcionada -> triangulo do grupo
+  for (const int t : g)
+    for (int k = 0; k < 3; ++k) {
+      const auto& c = tris[static_cast<std::size_t>(t)].c;
+      if (!own.emplace(dkey(c[k], c[(k + 1) % 3]), t).second) return {};
     }
-    if (ok) { if (triFace) *triFace = faceOf; return p; }
-    p.f.clear();   // grupos velhos (a topologia mudou): cai na heuristica
+  std::map<u32, std::pair<u32, int>> next;   // borda do grupo: de -> (para, triangulo)
+  for (const auto& [key, t] : own) {
+    const u32 a = static_cast<u32>(key >> 32), b = static_cast<u32>(key & 0xffffffffu);
+    if (!own.count(dkey(b, a)) && !next.emplace(a, std::make_pair(b, t)).second) return {};
   }
+  if (next.size() != g.size() + 2) return {};
+  u32 start = next.begin()->first;
+  if (g.size() == 2) {   // comeca no canto oposto a diagonal: toMesh recria a mesma diagonal
+    const ImportTri& A = tris[static_cast<std::size_t>(g[0])];
+    const ImportTri& B = tris[static_cast<std::size_t>(g[1])];
+    for (const u32 c : A.c) if (c != B.c[0] && c != B.c[1] && c != B.c[2]) start = c;
+  }
+  std::vector<Loop> loops;
+  u32 cur = start;
+  do {
+    const auto it = next.find(cur);
+    if (it == next.end()) return {};
+    loops.push_back(cornerLoop(tris[static_cast<std::size_t>(it->second.second)], cur));
+    cur = it->second.first;
+  } while (cur != start && loops.size() < next.size());
+  return cur == start && loops.size() == next.size() ? loops : std::vector<Loop>{};
+}
+
+// Faces pelos grupos gravados. false = os grupos nao casam com a malha (a topologia mudou) e `p.f` fica vazio.
+inline bool facesFromGroups(const std::vector<ImportTri>& tris, const std::vector<u32>& groups, std::size_t nt, PolyMesh& p, std::vector<int>& faceOf) {
+  std::size_t total = 0;
+  for (const u32 g : groups) total += g;
+  if (groups.empty() || total != nt) return false;
+  std::vector<int> bySrc(nt, -1);
+  for (std::size_t t = 0; t < tris.size(); ++t) bySrc[static_cast<std::size_t>(tris[t].src)] = static_cast<int>(t);
+  std::vector<int> out(nt, -1), g;
+  std::size_t first = 0;
+  for (const u32 n : groups) {
+    g.assign(bySrc.begin() + static_cast<std::ptrdiff_t>(first), bySrc.begin() + static_cast<std::ptrdiff_t>(first + n));
+    const std::size_t at = std::exchange(first, first + n);
+    if (n == 0 || (n == 1 && g[0] < 0)) continue;   // triangulo degenerado sozinho: so some
+    Face face;
+    if (std::find(g.begin(), g.end(), -1) == g.end()) face.loops = groupLoops(tris, g);
+    if (face.loops.empty()) { p.f.clear(); return false; }
+    face.slot = tris[static_cast<std::size_t>(g[0])].slot;
+    std::fill_n(out.begin() + static_cast<std::ptrdiff_t>(at), n, static_cast<int>(p.f.size()));
+    p.f.push_back(std::move(face));
+  }
+  faceOf = std::move(out);
+  return true;
+}
+
+// Quad de dois triangulos pela aresta a-b do primeiro. Vazio = nao coplanares ou quad nao convexo.
+inline std::vector<Loop> quadLoops(const PolyMesh& p, const ImportTri& t, const ImportTri& u, int k) {
+  const u32 a = t.c[k], b = t.c[(k + 1) % 3], r = t.c[(k + 2) % 3];
+  u32 s = 0;
+  for (int j = 0; j < 3; ++j) if (u.c[j] != a && u.c[j] != b) s = u.c[j];
+  if (s == r) return {};   // dois triangulos identicos de lados opostos
+  const Vec3 nn = unit(t.n);
+  if (mesh_edit::vecDot(nn, unit(u.n)) < 0.99999f) return {};   // nao coplanares
+  const u32 q[4] = {a, s, b, r};   // a->s->b->r: anti-horario, sem a aresta compartilhada
+  for (int j = 0; j < 4; ++j) {
+    const Vec3 e1 = mesh_edit::vecSub(p.v[q[(j + 1) % 4]], p.v[q[j]]);
+    const Vec3 e2 = mesh_edit::vecSub(p.v[q[(j + 2) % 4]], p.v[q[(j + 1) % 4]]);
+    const float den = mesh_edit::vecLen(e1) * mesh_edit::vecLen(e2);
+    if (den < 1e-12f || mesh_edit::vecDot(detail::cross(e1, e2), nn) / den < 1e-4f) return {};   // reflexo ou colinear
+  }
+  return {cornerLoop(u, a), cornerLoop(u, s), cornerLoop(u, b), cornerLoop(t, r)};
+}
+
+// Faces pela heuristica: junta pares vizinhos do mesmo material em quads; o resto fica triangulo.
+inline void facesFromPairs(std::vector<ImportTri>& tris, PolyMesh& p, std::vector<int>& faceOf) {
   std::map<std::uint64_t, int> dirCount, dirOwner;
   for (std::size_t t = 0; t < tris.size(); ++t)
     for (int k = 0; k < 3; ++k) {
-      const std::uint64_t key = detail::dkey(tris[t].c[k], tris[t].c[(k + 1) % 3]);
+      const std::uint64_t key = dkey(tris[t].c[k], tris[t].c[(k + 1) % 3]);
       ++dirCount[key];
       dirOwner[key] = static_cast<int>(t);
     }
-  for (std::size_t t = 0; t < tris.size(); ++t) {
-    if (tris[t].used) continue;
-    tris[t].used = true;
+  for (auto& t : tris) {
+    if (t.used) continue;
+    t.used = true;
     Face face;
-    bool merged = false;
-    for (int k = 0; k < 3 && !merged; ++k) {
-      const u32 a = tris[t].c[k], b = tris[t].c[(k + 1) % 3], r = tris[t].c[(k + 2) % 3];
-      if (dirCount[detail::dkey(a, b)] != 1 || dirCount[detail::dkey(b, a)] != 1) continue;   // aresta nao manifold: nao junta
-      const auto it = dirOwner.find(detail::dkey(b, a));
-      if (it == dirOwner.end()) continue;
-      Tri& u = tris[static_cast<std::size_t>(it->second)];
-      if (u.used) continue;
-      u32 s = 0;
-      for (int j = 0; j < 3; ++j) if (u.c[j] != a && u.c[j] != b) s = u.c[j];
-      if (s == r) continue;   // dois triangulos identicos de lados opostos
-      if (mesh_edit::vecDot(detail::unit(tris[t].n), detail::unit(u.n)) < 0.99999f) continue;   // nao coplanares
-      const u32 q[4] = {a, s, b, r};   // a->s->b->r: anti-horario, sem a aresta compartilhada
-      const Vec3 nn = detail::unit(tris[t].n);
-      bool convex = true;
-      for (int j = 0; j < 4 && convex; ++j) {
-        const Vec3 e1 = mesh_edit::vecSub(p.v[q[(j + 1) % 4]], p.v[q[j]]);
-        const Vec3 e2 = mesh_edit::vecSub(p.v[q[(j + 2) % 4]], p.v[q[(j + 1) % 4]]);
-        const float den = mesh_edit::vecLen(e1) * mesh_edit::vecLen(e2);
-        if (den < 1e-12f || mesh_edit::vecDot(detail::cross(e1, e2), nn) / den < 1e-4f) convex = false;   // reflexo ou colinear
-      }
-      if (!convex) continue;
+    face.slot = t.slot;
+    for (int k = 0; k < 3 && face.loops.empty(); ++k) {
+      const u32 a = t.c[k], b = t.c[(k + 1) % 3];
+      if (dirCount[dkey(a, b)] != 1 || dirCount[dkey(b, a)] != 1) continue;   // aresta nao manifold: nao junta
+      ImportTri& u = tris[static_cast<std::size_t>(dirOwner[dkey(b, a)])];
+      if (u.used || u.slot != t.slot) continue;   // materiais diferentes nao viram uma face so
+      face.loops = quadLoops(p, t, u, k);
+      if (face.loops.empty()) continue;
       u.used = true;
-      Loop la, ls, lb, lr;
-      cornerUv(u, a, la); cornerUv(u, s, ls); cornerUv(u, b, lb); cornerUv(tris[t], r, lr);
-      face.loops = {la, ls, lb, lr};
-      if (triFace) (*triFace)[static_cast<std::size_t>(u.src)] = static_cast<int>(p.f.size());
-      merged = true;
+      faceOf[static_cast<std::size_t>(u.src)] = static_cast<int>(p.f.size());
     }
-    if (!merged) {
-      face.loops.resize(3);
-      for (int k = 0; k < 3; ++k) cornerUv(tris[t], tris[t].c[k], face.loops[static_cast<std::size_t>(k)]);
-    }
-    if (triFace) (*triFace)[static_cast<std::size_t>(tris[t].src)] = static_cast<int>(p.f.size());
+    if (face.loops.empty()) face.loops = {cornerLoop(t, t.c[0]), cornerLoop(t, t.c[1]), cornerLoop(t, t.c[2])};
+    faceOf[static_cast<std::size_t>(t.src)] = static_cast<int>(p.f.size());
     p.f.push_back(std::move(face));
   }
+}
+
+}  // namespace detail
+
+// tool::Mesh -> PolyMesh. Solda posicoes iguais (1e-4) e junta pares de triangulos coplanares em quad convexo.
+// `triFace` (opcional): para cada triangulo de entrada, a face que o contem (-1 = descartado por degenerado).
+// `groups` (opcional): triangulos consecutivos por face; se casar com a malha, manda no lugar da heuristica.
+// `triSlot` (opcional): material por triangulo; vai para Face::slot, e a heuristica nao junta materiais diferentes.
+inline PolyMesh fromMesh(const tool::Mesh& m, std::vector<int>* triFace = nullptr, const std::vector<u32>* groups = nullptr,
+                         const std::vector<std::uint16_t>* triSlot = nullptr) {
+  PolyMesh p;
+  p.hasUv = !m.pos.empty() && m.uv.size() >= m.pos.size() * 2;
+  const auto remap = detail::weldVerts(m, p);
+  auto tris = detail::importTris(m, p, remap, triSlot);
+  std::vector<int> faceOf(m.idx.size() / 3, -1);
+  if (!groups || !detail::facesFromGroups(tris, *groups, faceOf.size(), p, faceOf)) detail::facesFromPairs(tris, p, faceOf);
+  if (triFace) *triFace = std::move(faceOf);
   return p;
 }
 
@@ -450,19 +502,6 @@ inline std::vector<std::uint8_t> trisFromFaceSel(const std::vector<std::uint8_t>
   for (std::size_t t = 0; t < triFaceMap.size(); ++t) {
     const auto fi = static_cast<std::size_t>(triFaceMap[t]);
     out[t] = fi < faceSel.size() && faceSel[fi] ? 1 : 0;
-  }
-  return out;
-}
-
-// Mascara de vertices da PolyMesh a partir de uma mascara de vertices de tool::Mesh (casa por posicao soldada).
-inline std::vector<std::uint8_t> vertMaskFromMesh(const PolyMesh& p, const tool::Mesh& m, const std::vector<std::uint8_t>& meshMask) {
-  std::map<std::array<long long, 3>, u32> at;
-  for (std::size_t i = 0; i < p.v.size(); ++i) at.emplace(detail::quant(p.v[i]), static_cast<u32>(i));
-  std::vector<std::uint8_t> out(p.v.size(), 0);
-  for (std::size_t i = 0; i < m.pos.size() && i < meshMask.size(); ++i) {
-    if (!meshMask[i]) continue;
-    const auto it = at.find(detail::quant(m.pos[i]));
-    if (it != at.end()) out[it->second] = 1;
   }
   return out;
 }

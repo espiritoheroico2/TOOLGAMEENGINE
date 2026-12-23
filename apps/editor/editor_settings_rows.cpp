@@ -1,5 +1,6 @@
 // Janela Settings: construtores das linhas de cada secao (add*Rows).
 #include "editor_settings_internal.hpp"
+#include "settings_render_status.hpp"
 
 void addGameRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
   using namespace formrow;
@@ -266,6 +267,12 @@ void addLightRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
   rows.push_back(Slide(kLitAutoRadius, T("Auto radius cutoff"), L.autoRadiusCutoff, 0.f, 0.2f, false, {}, L.custom));
 }
 
+// De onde sai a sombra do sol. So no renderizador por GPU: o de CPU nao tem o plano.
+static void addSunStatus(editor::Editor& ed, editor::settings_form::Rows& rows) {
+  if (ed.apiActive == 0) return;
+  rows.push_back(formrow::Dim(editor::T(editor::settings_status::sunKey(ed.gpu.sunShadowPlan(), ed.sceneInfo.render.lighting.shadows))));
+}
+
 void addShadowsRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
   using namespace formrow;
   using editor::T;
@@ -279,6 +286,7 @@ void addShadowsRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Check(kLitSunShadow, T("Sun casts shadows"), g->castShadow));
   }
   rows.push_back(Check(kLitShadows, T("Enable shadows light prism"), L.shadows));
+  addSunStatus(ed, rows);
   rows.push_back(Slide(kLitShadowDistance, T("Max shadow distance (m, 0 = camera far)"), L.shadowDistance, 0.f, 500.f, false, {}, L.shadows));
   rows.push_back(Slide(kLitSplitLambda, T("Cascade split (0 uniform - 1 logarithmic)"), L.splitLambda, 0.f, 1.f, false, {}, L.shadows));
   rows.push_back(Slide(kLitBlend, T("Cascade blend"), L.blendFraction, 0.f, 0.5f, false, {}, L.shadows));
@@ -313,6 +321,10 @@ void addShadowsRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
   rows.push_back(Head(T("Ambient Occlusion (GTAO / SSAO)")));
   const bool canGtao = ed.apiActive != 0 && ed.gpuDev && ed.gpuDev->backend() != tool::rhi::Backend::GLES && ed.gpu.gtaoAvailable();
   rows.push_back(Check(kLitSsao, T("Ambient occlusion"), L.ssao));
+  if (ed.apiActive != 0) {
+    const auto& g = ed.gpu;
+    rows.push_back(Dim(T(editor::settings_status::aoKey({g.gtaoActive(), g.ssaoActive() && !g.gtaoActive(), g.rtAoActive(), g.probeGiActive()}))));
+  }
   rows.push_back(Drop(kLitAoMethod, T("Ambient occlusion method"),
                       {std::string(T("GTAO (half resolution)")), std::string(T("SSAO (full resolution)"))},
                       L.aoMethod, L.ssao && canGtao));
@@ -326,6 +338,7 @@ void addShadowsRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
 void addAdvancedLightRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
   using namespace formrow;
   using editor::T;
+  using editor::F;
   auto& L = ed.sceneInfo.render.lighting;
   auto u32f = [](tool::u32 v) { return static_cast<float>(v); };
   rows.push_back(Head(T("Screen-Space Reflections (SSR)")));
@@ -391,6 +404,12 @@ void addAdvancedLightRows(editor::Editor& ed, editor::settings_form::Rows& rows)
   rows.push_back(Slide(kGiContactGi, T("Screen-space contact GI"), L.probeGiContactGi, 0.f, 1.f, false, {}, L.probeGi));
   rows.push_back(Drop(kGiRays, T("Rays per probe"), {T("32"), T("64"), T("96"), T("128"), T("256")}, giRaysIdx, L.probeGi));
   rows.push_back(Slide(kGiBudget, T("Probes / step budget"), u32f(L.probeGiBudget), 16.f, 512.f, true, {}, L.probeGi));
+  rows.push_back(Slide(kGiFrameRays, T("Ray limit per frame"), u32f(L.probeGiFrameRays), 1024.f, 32768.f, true, {}, L.probeGi));
+  if (L.probeGi) {
+    const auto cost = editor::settings_status::giCost(L);
+    rows.push_back(Dim(F("Cost: %u probes and %u rays per frame.", cost.probes, cost.rays)));
+    if (cost.limited) rows.push_back(Dim(T("The ray limit is holding the probe budget back. Raise the limit for faster light, lower it for more FPS.")));
+  }
   rows.push_back(Slide(kGiHysteresis, T("Temporal hysteresis"), L.probeGiHysteresis, 0.80f, 0.98f, false, {}, L.probeGi));
   rows.push_back(Slide(kGiNormalBias, T("Normal bias scale"), L.probeGiNormalBiasScale, 0.25f, 2.5f, false, {}, L.probeGi));
   rows.push_back(Slide(kGiViewBias, T("View bias scale"), L.probeGiViewBiasScale, 0.25f, 2.5f, false, {}, L.probeGi));
@@ -436,6 +455,7 @@ void addRaytracingRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
   }
   rows.push_back(Head(T("Sun shadows")));
   rows.push_back(Check(kLitRtShadows, T("Ray-traced sun shadows (GPU & Light Prism)"), L.rtShadows, L.rayTracing));
+  addSunStatus(ed, rows);
   rows.push_back(Slide(kLitRtShadowDist, T("RT shadow distance (m)"), L.rtShadowDistance, 1.f, 200.f, false, {}, L.rayTracing && L.rtShadows));
   rows.push_back(Slide(kLitRtShadowSoft, T("RT shadow softness (rad)"), L.rtShadowSoftness, 0.f, 0.15f, false, {}, L.rayTracing && L.rtShadows));
   rows.push_back(Slide(kLitRtShadowSamples, T("RT shadow samples"), u32f(L.rtShadowSamples), 1.f, 8.f, true, {}, L.rayTracing && L.rtShadows));
@@ -446,7 +466,7 @@ void addRaytracingRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
                            ? T("Ray-traced ambient occlusion (Light Prism) - inactive: SSAO/GTAO or probe GI is on")
                            : T("Ray-traced ambient occlusion (Light Prism)"),
                        L.rtAo, L.rayTracing));
-  rows.push_back(Slide(kLitRtAoRays, T("RT AO rays per pixel"), u32f(L.rtAoRays), 1.f, 64.f, true, {}, L.rayTracing && L.rtAo));
+  rows.push_back(Slide(kLitRtAoRays, T("RT AO rays per pixel"), u32f(L.rtAoRays), 1.f, u32f(tool::kMaxRtAoRays), true, {}, L.rayTracing && L.rtAo));
   rows.push_back(Slide(kLitRtAoRadius, T("RT AO radius (m)"), L.rtAoRadius, 0.05f, 5.f, false, {}, L.rayTracing && L.rtAo));
   rows.push_back(Head(T("Reflections and illumination")));
   rows.push_back(Check(kLitRtRefl, T("Ray-traced reflections (Light Prism)"), L.rtReflections, L.rayTracing));

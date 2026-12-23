@@ -145,8 +145,8 @@ inline bool objectMemoryIsExact(TopView& v) {
   const tool::u64 after = mem->total() - base;
   // Bloom: os alvos nascem quando ele liga (brilho e saida, 4 bytes por pixel; dois de meia resolucao, 8) e saem ao desligar.
   draw(); const tool::u64 idle = mem->total(), wantBloom = 320u * 180u * 8u + 160u * 90u * 16u;
-  v.gpu.setBloom(true, 0.75f, 0.f); draw(); const tool::u64 bloom = mem->total() - idle;
-  v.gpu.setBloom(false, 0.75f, 0.f); settle(); draw(); const tool::u64 left = mem->total() - idle; v.gpu.forget(plane); v.quiet = false;
+  v.gpu.setBloom(true, 0.f); draw(); const tool::u64 bloom = mem->total() - idle;
+  v.gpu.setBloom(false, 0.f); settle(); draw(); const tool::u64 left = mem->total() - idle; v.gpu.forget(plane); v.quiet = false;
   std::printf("alvos do bloom: %llu bytes ligado (esperado %llu), %llu depois de desligar\n", static_cast<unsigned long long>(bloom),
               static_cast<unsigned long long>(wantBloom), static_cast<unsigned long long>(left));
   std::printf("memoria por objeto: malha %llu, textura %llu (esperado %llu), 20 quadros depois %llu, ao soltar %llu\n",

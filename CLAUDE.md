@@ -29,6 +29,12 @@ Fale em português do Brasil. O usuário (João) decide; as leis abaixo valem pa
 
 Um grupo de arquivos por vez, sem dois escritores no mesmo arquivo. Entrega: objetivo, commit-base, arquivos, decisões, testes feitos, testes **não** feitos, riscos e como reverter. Quem coordena lê o diff e repete os testes; o relatório sozinho não aprova nada.
 
+**Juiz** ([`.claude/agents/juiz.md`](.claude/agents/juiz.md), Haiku): julga e corrige processos pelas 140 leis. Quem coordena escreve os autos em `docs/processos/`, confere a sentença e registra o resultado no [`LIVRO_DO_JUIZ.md`](docs/processos/LIVRO_DO_JUIZ.md). Plano só entra em produção finalizado e sem lacunas.
+
+## Testes
+
+No meio do lote: `python tools/testes/run_tests.py` (novos, instáveis e ligados à mudança). Ao fechar uma feature: `--completo`. Detalhes em [`docs/referencia/TESTES.md`](docs/referencia/TESTES.md).
+
 ## Estilo do código
 
 Comentários em português, ASCII, curtos, dizendo o porquê (nos patches do Diligent, em inglês). Mantenha o fim de linha de cada arquivo. Toda interface do editor é feita no SpriteUI.

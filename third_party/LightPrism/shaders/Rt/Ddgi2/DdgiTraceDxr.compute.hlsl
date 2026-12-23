@@ -85,7 +85,7 @@ void main(uint3 id : SV_DispatchThreadID)
     ray.Origin = origin;
     ray.Direction = dir;
     ray.TMin = 1e-3f;
-    ray.TMax = ddgiMaxDistance;
+    ray.TMax = DDGI_RAY_LENGTH;
     RayQuery<RAY_FLAG_NONE> rq;
     rq.TraceRayInline(g_SceneTlas, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, 0xFF, ray);
     while (rq.Proceed()) { }
@@ -118,7 +118,7 @@ void main(uint3 id : SV_DispatchThreadID)
             if (ddgiHasSun > 0.5f)
             {
                 float ndl = dot(hitN, ddgiSunToLight);
-                if (ndl > 0.0f && !DdgiDxrOccluded(biasPos, ddgiSunToLight, 1e-3f, ddgiMaxDistance))
+                if (ndl > 0.0f && !DdgiDxrOccluded(biasPos, ddgiSunToLight, 1e-3f, DDGI_RAY_LENGTH))
                     E += ddgiSunIrradiance * (ndl * kInvPi);
             }
 

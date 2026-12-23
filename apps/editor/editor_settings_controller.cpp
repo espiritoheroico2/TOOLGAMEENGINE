@@ -361,7 +361,7 @@ void selfTestSettingsLayout(editor::Editor& ed, const editor::SelfTestCheck& che
                            kLitSsrIgnoreCullDist, kVol, kVolIntensity, kVolDistance, kVolDensity, kVolAnisotropy, kVolDust, kVolDustScale,
                            kVolDustSpeed, kVolSteps, kVolMotes, kVolMotesDensity, kVolMotesSize, kVolMotesSpeed, kVolMotesBrightness,
                            kGi, kGiIntensity, kGiMinAmbient, kGiSpacing, kGiDebug,
-                           kGiPreset, kGiGridRes, kGiRays, kGiBudget, kGiHysteresis, kGiNormalBias, kGiViewBias, kGiWallMask, kGiVisSharp, kGiDebugMode,
+                           kGiPreset, kGiGridRes, kGiRays, kGiBudget, kGiFrameRays, kGiHysteresis, kGiNormalBias, kGiViewBias, kGiWallMask, kGiVisSharp, kGiDebugMode,
                            kLitSsao, kLitAoMethod,
                            kLitSsaoKernel, kLitSsaoRadius, kLitSsaoBias, kLitSsaoPower, kLitSssPrismatic, kLitSssOpen};
   bool allPresent = true;

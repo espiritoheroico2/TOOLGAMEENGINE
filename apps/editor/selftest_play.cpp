@@ -652,25 +652,25 @@ void selfTestPlay(SelfTestContext& t) {
     check(ed.colliderFor(coneE).type == Newtoon::ShapeType::CustomConvex && ed.colliderFor(capE).type == Newtoon::ShapeType::CustomConvex,
           "collider: cone and capsule primitives use their convex hull");
     check(ed.colliderFor(cubeE).type == Newtoon::ShapeType::Box, "collider: cube primitive keeps the box collider");
-  { // Mesh Editor (D01): extrude de uma face do cubo. 3 vertices novos, 6 triangulos de parede, paredes para fora
-    tool::Mesh m = tool::Mesh::cube(0.5f);
-    const std::size_t v0 = m.pos.size(), t0 = m.idx.size() / 3;
-    const tool::u32 rev0 = m.revision;
-    std::vector<std::uint8_t> none(t0, 0);
-    check(!editor::mesh_edit::extrudeFaces(m, none, 0.25f), "mesh edit: extrude without a selected face does nothing");
-    std::vector<std::uint8_t> one(t0, 0);
-    one[0] = 1;
-    const bool ok = editor::mesh_edit::extrudeFaces(m, one, 0.25f);
-    check(ok && m.pos.size() == v0 + 3 && m.idx.size() / 3 == t0 + 6, "mesh edit: extrude one face adds 3 vertices and 6 wall triangles");
+  { // Mesh Editor (D01): extrude de uma face do cubo. 4 vertices novos e 4 paredes, todas para fora
+    auto m = editor::mesh_poly::fromMesh(tool::Mesh::cube(0.5f));
+    const std::size_t v0 = m.v.size(), f0 = m.f.size();
+    std::vector<std::uint8_t> sel(f0, 0);
+    check(!editor::mesh_poly::extrudeRegion(m, sel, 0.25f, nullptr), "mesh edit: extrude without a selected face does nothing");
+    sel[0] = 1;
+    const bool ok = editor::mesh_poly::extrudeRegion(m, sel, 0.25f, nullptr);
+    check(ok && m.v.size() == v0 + 4 && m.f.size() == f0 + 4 && m.isClosedManifold(), "mesh edit: extrude one face adds 4 vertices and 4 walls, still closed");
     bool outward = true;
-    for (std::size_t t = t0; t < t0 + 6; ++t) {
-      const tool::Vec3 n = editor::mesh_edit::triangleNormal(m.pos[m.idx[t * 3]], m.pos[m.idx[t * 3 + 1]], m.pos[m.idx[t * 3 + 2]]);
-      const tool::Vec3 c = (m.pos[m.idx[t * 3]] + m.pos[m.idx[t * 3 + 1]] + m.pos[m.idx[t * 3 + 2]]) * (1.f / 3.f);
+    for (std::size_t fi = 0; fi < m.f.size(); ++fi) {
+      tool::Vec3 c{0.f, 0.f, 0.f};
+      for (const auto& l : m.f[fi].loops) c = c + m.v[l.v];
+      const tool::Vec3 n = m.faceNormal(fi);
       if (n.x * c.x + n.y * c.y + n.z * c.z < -1e-6f) outward = false;   // o centro do cubo e a origem
     }
-    check(outward, "mesh edit: wall triangles face outwards");
-    check(m.normal.size() == m.pos.size() && m.revision == rev0 + 1u, "mesh edit: normals rebuilt and revision bumped");
-    const std::string obj = editor::mesh_edit::toObj(m);
+    check(outward, "mesh edit: every face points outwards after the extrude");
+    const tool::Mesh out = m.toMesh();
+    check(out.normal.size() == out.pos.size(), "mesh edit: normals rebuilt");
+    const std::string obj = editor::mesh_edit::toObj(out);
     check(obj.find("\nf ") != std::string::npos && obj.find("\nvn ") != std::string::npos, "mesh edit: OBJ text has faces and normals");
   }
   { // Plano 53: casca 4-zonas + Sprite Editor 1.0 + Mesh Editor 1.0 (operacao -> verificacao -> undo)
@@ -707,23 +707,16 @@ void selfTestPlay(SelfTestContext& t) {
           editor::sprite_paint::undo(sp) && sp.layers.size() == 2,
           "plan 53 sprite layers: add + flatten + undo");
 
-    // Mesh Editor 1.0: inset + loop cut + modificadores + glTF + undo.
-    tool::Mesh cm = tool::Mesh::cube(0.5f);
-    const std::size_t ct0 = cm.idx.size() / 3;
-    editor::tool_shell::UndoStack<tool::Mesh> mUndo(16);
-    std::vector<std::uint8_t> f0(ct0, 0); f0[0] = 1;
-    mUndo.push(cm);
-    const bool inOk = editor::mesh_edit::insetFaces(cm, f0, 0.25f);
-    check(inOk && cm.idx.size() / 3 == ct0 + 6 && mUndo.undo(cm) && cm.idx.size() / 3 == ct0,
-          "plan 53 mesh: inset faces + undo");
-    mUndo.push(cm);
-    const bool lcOk = editor::mesh_edit::loopCutByPlane(cm, 1, 0.f);
-    check(lcOk && cm.idx.size() / 3 > ct0 && mUndo.undo(cm) && cm.idx.size() / 3 == ct0,
-          "plan 53 mesh: loop cut + undo");
-    const tool::Mesh mir = editor::mesh_edit::evaluateModifiers(cm, {{editor::mesh_edit::ModifierKind::Mirror, true, 0, 1.f}});
-    check(mir.idx.size() == cm.idx.size() * 2 &&
-          editor::mesh_edit::toGltf(cm).find("\"version\": \"2.0\"") != std::string::npos,
-          "plan 53 mesh: non-destructive Mirror modifier + glTF 2.0 export");
+    // Mesh Editor 1.0: modificadores + glTF. Inset, loop cut e desfazer: test_mesh_editor_10 e selftest_mesh.hpp.
+    namespace me = editor::mesh_edit;
+    const auto cube = editor::mesh_poly::fromMesh(tool::Mesh::cube(0.5f));
+    auto mir = cube, tri = cube, dec = editor::mesh_poly::fromMesh(tool::Mesh::sphere(0.5f, 24, 12)), off = cube;
+    const std::size_t decFaces = dec.toMesh().idx.size() / 3;
+    check(editor::meshModifiersApply(mir, {{me::ModifierKind::Mirror, true, 0, 1.f}}) && mir.isClosedManifold(), "plan 53 mesh: Mirror modifier keeps the cube closed");
+    check(editor::meshModifiersApply(tri, {{me::ModifierKind::Triangulate, true, 0, 1.f}}) && tri.f.size() == 12 && tri.isClosedManifold(), "plan 53 mesh: Triangulate gives 12 closed triangles");
+    check(editor::meshModifiersApply(dec, {{me::ModifierKind::Decimate, true, 0, 0.5f}}) && dec.f.size() < decFaces && dec.isClosedManifold(), "plan 53 mesh: Decimate reduces the sphere and keeps it closed");
+    check(!editor::meshModifiersApply(off, {{me::ModifierKind::Mirror, false, 0, 1.f}}) && off.hash() == cube.hash(), "plan 53 mesh: a disabled modifier does nothing");
+    check(me::toGltf(cube.toMesh()).find("\"version\": \"2.0\"") != std::string::npos, "plan 53 mesh: glTF 2.0 export");
   }
   }
   { // bloco padrao da cena no Narrative: um unico bloco fixo com o nome da cena, que acompanha a renomeacao

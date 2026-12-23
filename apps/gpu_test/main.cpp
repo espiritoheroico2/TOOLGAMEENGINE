@@ -283,13 +283,13 @@ int main(int argc, char** argv) {
   auto gpuEm = [&](bool bloomOn, std::vector<u8>& out, const Material& mat, const Mat4& world) {
     auto r = aoRigFor(false);
     const Mat4 v = Mat4::lookAt(ac.eye, ac.target, ac.up), p = ac.projection(320, 180);
-    gpu.setBloom(bloomOn, 0.75f, 0.8f);
+    gpu.setBloom(bloomOn, 0.8f);
     gpu.begin(ac, emBg);
     if (!gpu.setLighting(*r, v, p)) return false;
     gpu.draw(emBox, world, mat);
     gpu.end(); dev->present();
     u32 ew = 0, eh = 0; gpu.readback(out, ew, eh);
-    gpu.setBloom(false, 0.75f, 0.8f);
+    gpu.setBloom(false, 0.8f);
     return true;
   };
   auto cpuEm = [&](bool bloomOn) {

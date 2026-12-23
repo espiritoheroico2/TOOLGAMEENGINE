@@ -382,6 +382,10 @@ bool applyLightingFormRequest(editor::Editor& ed, int id, float value, bool on, 
       L.probeGiBudget = std::clamp(u32v(value), 16u, 512u);
       L.probeGiPreset = 4;
       ed.settingsDirty = true; ed.requestFrame(); return true;
+    case kGiFrameRays:
+      L.probeGiFrameRays = std::clamp(u32v(value), tool::render::kDdgiMinFrameRays, tool::render::kDdgiMaxFrameRays);
+      L.probeGiPreset = 4;
+      ed.settingsDirty = true; ed.requestFrame(); return true;
     case kGiHysteresis:
       L.probeGiHysteresis = std::clamp(value, 0.80f, 0.98f);
       L.probeGiPreset = 4;

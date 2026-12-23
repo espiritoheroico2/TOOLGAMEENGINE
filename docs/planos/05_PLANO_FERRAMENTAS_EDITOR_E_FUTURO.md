@@ -43,6 +43,8 @@
 
 ### 2.1 Reparos Obrigatórios da `1.0` — Mesh Editor & Visual (doc 56 sec. 6, doc 53 sec. 6.5)
 
+> **Mesh Editor em 23/12:** Link/More/Less nos três modos, Delete no modo Aresta e Loop Cut pela seleção foram corrigidos no [processo 001](../processos/001_MESH_EDITOR.md), junto com as operações que abriam a malha. Hide/Unhide/Isolate, `Alt+A`, prévia de modificadores e a conferência na tela estão no [processo 002](../processos/002_MESH_EDITOR_FLUXO.md).
+
 - **Gizmo interativo + Caixa de seleção (`P3a`):** reutilizar `scene_view_model.hpp` (`Mode`, `Handle`, `hitTest`, `dragEdit`) dentro de `mesh_editor_panel.hpp`; adicionar seleção por retângulo (arrasto > 4 px fora do gizmo, com `Shift` soma / `Ctrl` subtrai / `Esc` cancela); aplicar prévia em memória durante o arrasto (`ed.meshPreview`) e gravar **exatamente 1 arquivo de histórico** (`meshEditCommit`) ao soltar. Teclas `G/R/S` trocam o modo do gizmo.
 - **Ferramentas mortas e bugs da `1.0` (`P3b`):**
   - ligar casos faltantes: `Select None` (`Alt+A`), `Hide/Unhide/Isolate` (`H`/`Alt+H`/`Shift+H` com máscara `meshHidden[3]`), `Dissolve` (`X`);

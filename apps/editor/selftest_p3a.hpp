@@ -88,6 +88,12 @@ inline void runP3aChecks(Editor& ed, Check&& check) {
     // Arrasto de mover: inicio, 3 atualizacoes, fim. O mouse vai do centro ate a ponta do eixo X (1 comprimento = g.len).
     sv::DragFrame f;
     f.proj = proj;
+    const tool::Entity selBefore = ed.selected;
+    ed.selected = e;
+    ed.meshSel[1].assign(meshTopology(ed, *ed.meshOf(*mr)).edges.size(), 0);
+    ed.meshSel[0] = all;
+    ed.meshSel[2].assign(base.idx.size() / 3, 0);
+    ed.meshSel[2][0] = ed.meshSel[2][1] = 1;   // uma face do cubo
     check(meshGizmoBegin(ed, e, all, sv::Mode::Move, sv::Handle::X, g.center, g, cam.eye, false), "P3a gizmo: move drag starts");
     for (int k = 1; k <= 3; ++k) {   // tres quadros: 1/3, 2/3 e o ponto final
       f.mouse = {g.center.x + (tipX.x - g.center.x) * static_cast<float>(k) / 3.f, g.center.y + (tipX.y - g.center.y) * static_cast<float>(k) / 3.f};
@@ -107,6 +113,11 @@ inline void runP3aChecks(Editor& ed, Check&& check) {
     const tool::Mesh* after = ed.meshOf(*mr);
     check(after != &ed.meshDrag.preview && after && after->pos.size() == base.pos.size() && closeTo(after->pos[0].x, base.pos[0].x + g.len),
           "P3a gizmo: after the commit the edited mesh is loaded from the history file");
+    // A tela marca um ponto por vertice, nao cada copia: o cubo tem 8.
+    check(std::count(ed.meshSel[0].begin(), ed.meshSel[0].end(), std::uint8_t{1}) == 8 &&
+              std::count(ed.meshSel[2].begin(), ed.meshSel[2].end(), std::uint8_t{1}) == 2,
+          "P3a gizmo: the selection survives the first drag, when the mesh moves to a file");
+    ed.selected = selBefore;
     meshStep(ed, -1);   // Undo
     const tool::Mesh* undone = ed.meshOf(*mr);
     bool backOk = undone && undone->pos.size() == base.pos.size();

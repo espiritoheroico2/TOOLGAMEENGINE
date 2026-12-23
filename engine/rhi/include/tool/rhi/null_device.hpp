@@ -6,6 +6,7 @@
 
 #include <cstring>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace tool::rhi {
@@ -49,12 +50,12 @@ public:
   PipelineId createPipeline(const PipelineDesc& d) override {
     if (!d.cs.isNull()) { // pipeline de compute: so valida o shader (supportsCompute() do Null e falso; dispatch e no-op)
       if (!valid(d.cs, Kind::Shader)) { debug().report("TOOL-E133", Severity::Error, "pipeline com shader invalido"); return kNullHandle; }
-      Handle h = ids_.create(); kind_[h.index] = Kind::Pipeline; return h;
+      Handle h = ids_.create(); kind_[h.index] = Kind::Pipeline; compute_.insert(h.index); return h;
     }
     if (!valid(d.vs, Kind::Shader) || !valid(d.ps, Kind::Shader)) {
       debug().report("TOOL-E133", Severity::Error, "pipeline com shader invalido"); return kNullHandle;
     }
-    Handle h = ids_.create(); kind_[h.index] = Kind::Pipeline; return h;
+    Handle h = ids_.create(); kind_[h.index] = Kind::Pipeline; compute_.erase(h.index); return h;
   }
   // Libera o handle. Handle obsoleto gera aviso, nao erro.
   void destroy(Handle h) override {
@@ -150,8 +151,9 @@ private:
     void clearDepth(float) override { if (check() && !hasDepth_) d_.err("clearDepth sem alvo de profundidade"); }
     // Valida o pipeline e marca que ha um pipeline ligado.
     void setPipeline(PipelineId p) override {
+      if (!d_.valid(p, Kind::Pipeline)) { d_.err("setPipeline com handle invalido"); pipeline_ = computePipe_ = false; return; }
+      computePipe_ = d_.compute_.count(p.index) != 0;
       if (!check()) return;
-      if (!d_.valid(p, Kind::Pipeline)) { d_.err("setPipeline com handle invalido"); pipeline_ = false; return; }
       pipeline_ = true; ++d_.stats_.pipelineSwitches;
     }
     // Valida o vertex buffer.
@@ -198,10 +200,10 @@ private:
     void end() override { if (!open_) d_.err("end() sem begin()"); open_ = false; hasDepth_ = false; }
 
   private:
-    // Confirma que a lista esta aberta entre begin() e end(). Senao gera erro.
-    bool check() { if (!open_) d_.err("comando fora de begin()/end()"); return open_; }
+    // Confirma que a lista esta aberta entre begin() e end(). Senao gera erro. Compute roda fora do passe de desenho.
+    bool check() { const bool ok = open_ || computePipe_; if (!ok) d_.err("comando fora de begin()/end()"); return ok; }
     NullDevice& d_;
-    bool open_ = false, hasDepth_ = false, pipeline_ = false, vb_ = false, ib_ = false;
+    bool open_ = false, hasDepth_ = false, computePipe_ = false, pipeline_ = false, vb_ = false, ib_ = false;
   };
 
   // Reporta erro de uso da API (codigo TOOL-E135).
@@ -209,6 +211,7 @@ private:
 
   HandleAllocator ids_;
   std::unordered_map<u32, Kind> kind_;
+  std::unordered_set<u32> compute_;   // indices dos pipelines de compute
   std::unordered_map<u32, size_t> bufSize_;
   std::unordered_map<u32, std::vector<u8>> bufData_;
   std::unordered_map<u32, bool> bufDynamic_;

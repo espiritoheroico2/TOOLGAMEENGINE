@@ -20,6 +20,7 @@
 #include "sprite_anim.hpp"    // clipes de animacao, pontos nomeados e JSON do asset do sprite (Q-213)
 #include "sprite_slicing.hpp" // recortes, pivo, colisor 2D, validacao e JSON do Sprite Editor (plano 53)
 #include "mesh_edit.hpp"      // operacoes 1.0 de malha, modificadores, UV, materiais e diagnostico (plano 53)
+#include "mesh_poly_select.hpp"
 #include "mesh_poly.hpp"      // PolyMesh (n-gons), undo em anel e operadores de modelagem (Q-223/Q-224)
 #include "mesh_studio_rig.hpp"  // luz de estudio fixa do Mesh Editor (Q-217)
 #include "mesh_slots.hpp"     // multimaterial por faces: separa a malha em um pedaco por slot de material
@@ -208,7 +209,7 @@ inline void touchAssets() { ++assetsRevision(); }
 
 class ConsoleHost;   // console_commands.hpp
 struct Editor;
-inline void meshPolyFlush(Editor& ed);   // grava a malha em memoria do Mesh Editor (definida junto das operacoes de malha)
+inline bool meshPolyFlush(Editor& ed);   // false = nao gravou e a edicao continua em memoria. Grava a malha em memoria do Mesh Editor (definida junto das operacoes de malha)
 struct Editor {
   tool::Scene scene;
   tool::Entity selected;
@@ -304,12 +305,13 @@ struct Editor {
   std::uint32_t polyLiveRev = 0;
   // Operador modal (meshOp): tecla inicia, arrasto muda o valor, clique/Enter confirma, Esc/botao direito cancela.
   struct MeshOp {
-    int kind = 0;               // 0 nenhum, 1 extrude, 2 inset, 3 weld
+    int kind = 0;               // kMeshOp* de mesh_edit_session.hpp; 0 = nenhum
     float amount = 0.f;
     bool typed = false;         // valor digitado: o mouse para de mexer
     std::string text;
     mesh_poly::PolyMesh start;  // snapshot em que a operacao parte (Esc volta para ele)
-    std::vector<std::uint8_t> faceSel;
+    std::vector<std::uint8_t> faceSel;                                // extrude e inset
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> edges;       // bevel e loop cut
   } meshOp;
   // P3a: gizmo do Mesh Editor. Modo (0 mover, 1 girar, 2 escalar) e sessao de arrasto com a malha de previa em memoria.
   int meshGizmoMode = 0;
@@ -318,11 +320,12 @@ struct Editor {
   tool::Entity meshDragEntity{};                       // objeto que esta sendo arrastado
   const MeshRenderer* meshPreviewFor = nullptr; // MeshRenderer que enxerga a previa (so comparado, nunca lido)
   bool meshPreviewOn = false;                          // meshOf devolve a previa enquanto o arrasto mudou a malha
-  // Arestas unicas da malha em cache, refeitas quando a malha, a revisao ou a contagem mudam.
-  std::vector<std::pair<std::uint32_t, std::uint32_t>> meshEdges;
-  const tool::Mesh* meshEdgesOf = nullptr;
-  tool::u32 meshEdgesRev = 0;
-  std::size_t meshEdgesTris = 0;
+  // Malha mostrada ligada a de poligonos, em cache: refeita quando a malha, a revisao ou a contagem mudam (meshTopology).
+  mesh_poly::ShownTopology meshTopo;
+  const tool::Mesh* meshTopoOf = nullptr;
+  const std::uint32_t* meshTopoIdx = nullptr;   // o endereco da malha pode ser reaproveitado; o dos indices confirma
+  tool::u32 meshTopoRev = 0;
+  std::size_t meshTopoTris = 0;
   bool showSpriteUiDiagnostics = false;
   bool showNode = false;   // janela Node (edicao individual)
   // Isolamento da janela Node: objeto raiz cuja subarvore e a unica desenhada/clicavel na Scene (vazio = sem isolamento).
@@ -1573,11 +1576,11 @@ struct Editor {
   // ---------------------------------------------------------------- cenas
   void refreshScenes() { sceneList = project.listScenes(); }
   bool saveScene() {
-    meshPolyFlush(*this);   // edicao de malha so em memoria vai para o arquivo antes de salvar a cena
+    const bool meshOk = meshPolyFlush(*this);   // edicao de malha so em memoria vai para o arquivo antes de salvar a cena
     ensureSceneCode(); openSceneNarrative();
     if (!sceneInfo.narrative.empty() && narrative.path() == project.resolve(sceneInfo.narrative).string()) narrative.save();
-    const bool ok = saveSceneFile(project, scene, sceneInfo);
-    statusLine = ok ? "Scene saved: " + sceneInfo.name : "Failed to save scene";
+    const bool ok = saveSceneFile(project, scene, sceneInfo) && meshOk;
+    if (meshOk) statusLine = ok ? "Scene saved: " + sceneInfo.name : "Failed to save scene";   // senao fica o aviso da malha
     if (ok) tool::logInfo(statusLine); else tool::logError(statusLine);
     refreshScenes();
     return ok;
@@ -3073,7 +3076,7 @@ private:
         const tool::LightingSettings& lset = sceneInfo.render.lighting;
         const bool anyRtFx = lset.rayTracing && (lset.rtShadows || lset.rtLocalShadows || lset.rtReflections || lset.rtGi || lset.rtAo);
         const bool hasDxr = gpuDev && gpuDev->supportsRayTracing() && gpu.rtReflectionsReady();
-        const bool wantDdgi2Bvh = !sceneInfo.twoD && lset.probeGi && gpu.ddgi2Available();
+        const bool wantDdgi2Bvh = !sceneInfo.twoD && lset.probeGi && gpu.ddgi2NeedsBvh();
         const bool dxrOnlyGi = !wantDdgi2Bvh && anyRtFx && lset.rtGi && (lset.rtBackend == 2 || (lset.rtBackend == 0 && hasDxr));
         const bool wantLpGpu = anyRtFx && !dxrOnlyGi && (lset.rtBackend == 1 || lset.rtBackend == 3 || (lset.rtBackend == 0 && !hasDxr));
         const bool wantLpTwoLevelOnly = wantDdgi2Bvh && !(wantLpGpu && gpu.rtLightPrismReady());
@@ -3251,7 +3254,7 @@ private:
         const float sceneBloom = sceneInfo.render.lighting.bloom ? sceneInfo.render.lighting.bloomStrength : 0.f;
         // Forca do bloom da sonda: a da cena quando ela esta ligada, senao 0.5 (sem controle proprio; so o liga/desliga da sonda).
         const float bloomStr = probeBloom ? std::max(sceneBloom, 0.5f * probeBloomW_) : sceneInfo.render.lighting.bloomStrength;
-        gpu.setBloom((sceneInfo.render.lighting.bloom || probeBloom) && !cam.ortho, sceneInfo.render.lighting.bloomThreshold, bloomStr);   // camera 2D: sem bloom
+        gpu.setBloom((sceneInfo.render.lighting.bloom || probeBloom) && !cam.ortho, bloomStr);   // camera 2D: sem bloom
         { auto fog = sceneInfo.render.aerialFog; if (meshStudioView) fog.enabled = false; gpu.setAerialFog(fog); }   // estudio: sem neblina da cena
         gpu.setSssPrismatic(sssCurve.enabled && !cam.ortho,
                             {sssCurve.shadow.x, sssCurve.shadow.y, sssCurve.shadow.z},
@@ -3761,314 +3764,4 @@ public:
 } // namespace editor
 #include "editor_world_mat.hpp"   // inline por objeto; nao inclui nada de volta
 
-// --- Mesh Editor: historico em arquivos e arrasto do gizmo (P3a). Ficam aqui (e nao no main.cpp) para o selftest alcancar. ---
-namespace editor {
-tool::Mat4 inverseAffine(const tool::Mat4& a);   // corpo em editor_hier.cpp
-
-// Caminho relativo do passo `n` do historico do objeto `e`.
-inline std::string meshEditRel(tool::Entity e, std::size_t n) {
-  return "Meshes/edit/e" + std::to_string(e.index) + "g" + std::to_string(e.generation) + "_" + std::to_string(n) + ".obj";
-}
-
-// Aponta o MeshRenderer para um OBJ do historico (modelo importado).
-inline void setMeshModel(Editor& ed, tool::Entity e, const std::string& rel) {
-  auto* mr = ed.scene.world().get<MeshRenderer>(e);
-  if (!mr) return;
-  mr->shape = 3;   // modelo importado: a malha vem do arquivo do historico
-  mr->node = -1;
-  mr->setModelPath(rel);
-}
-
-// Quads gravados no OBJ que o objeto mostra hoje (vazio = so triangulos).
-inline std::vector<std::uint32_t> meshEditFaceTris(Editor& ed, const MeshRenderer& mr) {
-  if (mr.shape != 3 || mr.node >= 0) return {};
-  return mesh_poly::objFileFaceTris(ed.project.resolve(mr.modelPath()));
-}
-
-// Garante o historico do objeto: a primeira operacao grava a malha atual (primitiva ou importada) como base.
-inline bool meshEditEnsureBase(Editor& ed, tool::Entity e) {
-  auto& h = ed.meshHist[e.index];
-  if (!h.files.empty()) return true;
-  auto* mr = ed.scene.world().get<MeshRenderer>(e);
-  if (!mr) return false;
-  if (mr->shape == 3 && mr->node >= 0) { ed.statusLine = "Mesh Editor: edit a whole model, not one part of it."; return false; }
-  const tool::Mesh* cur = ed.meshOf(*mr);
-  if (!cur || cur->pos.empty()) return false;
-  const std::string rel = meshEditRel(e, 0);
-  if (!writeTextFile(ed.project.resolve(rel), mesh_edit::toObj(*cur, meshEditFaceTris(ed, *mr)))) { ed.statusLine = "Mesh Editor: could not write " + rel; return false; }
-  h.files.push_back(rel);
-  h.at = 0;
-  return true;
-}
-
-// Grava `next` como novo passo do historico (descarta o que estava para refazer) e mostra o novo modelo.
-// `faceTris` = faces de `next`; sem ele, mantem os quads do arquivo atual se a topologia nao mudou.
-inline bool meshEditCommit(Editor& ed, tool::Entity e, const tool::Mesh& next, const std::vector<std::uint32_t>* faceTris = nullptr) {
-  std::vector<std::uint32_t> keep;
-  if (faceTris) keep = *faceTris;
-  else if (const auto* mr = ed.scene.world().get<MeshRenderer>(e)) {
-    if (const tool::Mesh* cur = ed.meshOf(*mr); cur && cur->idx == next.idx) keep = meshEditFaceTris(ed, *mr);
-  }
-  auto& h = ed.meshHist[e.index];
-  h.files.resize(h.at + 1);
-  const std::string rel = meshEditRel(e, h.files.size());
-  if (!writeTextFile(ed.project.resolve(rel), mesh_edit::toObj(next, keep))) { ed.statusLine = "Mesh Editor: could not write " + rel; return false; }
-  h.files.push_back(rel);
-  h.at = h.files.size() - 1;
-  setMeshModel(ed, e, rel);
-  return true;
-}
-
-// --- Q-223: undo em memoria (anel de PolyMesh) e operador modal ---------------------------------------------------------
-// Mostra `p` no lugar da malha em arquivo (sem OBJ, sem recarregar): o arquivo so e gravado em meshPolyFlush.
-inline void polyShowMesh(Editor& ed, tool::Entity e, const mesh_poly::PolyMesh& p) {
-  auto* mr = ed.scene.world().alive(e) ? ed.scene.world().get<MeshRenderer>(e) : nullptr;
-  if (!mr) return;
-  ed.polyLive = p.toMesh();
-  ed.polyLive.revision = ++ed.polyLiveRev;   // GPU/BVH/bounds so reenviam quando a revisao muda
-  ed.polyLiveFor = mr;
-  ed.polyLiveOn = true;
-  ed.requestFrame();
-}
-
-// Snapshot atual do anel: o 0 e a malha do arquivo (nao precisa de malha viva).
-inline void polyShowRing(Editor& ed, tool::Entity e) {
-  // Multimaterial: faceSlot e por triangulo, entao segue a ordem de triangulos de cada snapshot (inclusive no undo).
-  auto* ms = ed.scene.world().alive(e) ? ed.scene.world().get<MeshSlotsComp>(e) : nullptr;
-  if (ms && ms->materials.size() > 1 && !ed.meshRing.empty()) {
-    const auto& cur = ed.meshRing.cur();
-    if (ed.meshRing.at() == 0) {   // base: ordem do arquivo
-      ms->faceSlot.resize(ed.meshRingTriFace.size(), 0);
-      for (std::size_t t = 0; t < ed.meshRingTriFace.size(); ++t)
-        if (const int f = ed.meshRingTriFace[t]; f >= 0) ms->faceSlot[t] = cur.f[static_cast<std::size_t>(f)].slot;
-    } else {
-      ms->faceSlot = cur.triSlots();
-    }
-    if (ed.meshMatOwner == e) ed.meshMaterials.faceSlot = ms->faceSlot;
-  }
-  if (ed.meshRing.empty() || ed.meshRing.at() == 0) { ed.polyLiveOn = false; ed.requestFrame(); return; }
-  polyShowMesh(ed, e, ed.meshRing.cur());
-}
-
-// Grava a malha em memoria como UM passo do historico em arquivo e encerra a sessao do anel (salvar, trocar de objeto,
-// ferramenta antiga). A selecao vira invalida: a malha recarregada tem outra ordem de vertices.
-inline void meshPolyFlush(Editor& ed) {
-  if (ed.meshRing.empty()) return;
-  const tool::Entity e = ed.meshRingOwner;
-  if (ed.meshRing.at() > 0 && ed.scene.world().alive(e)) {
-    const tool::Mesh m = ed.meshRing.cur().toMesh();
-    ed.polyLiveOn = false;
-    const auto faceTris = ed.meshRing.cur().faceTris();
-    meshEditCommit(ed, e, m, &faceTris);
-  }
-  ed.polyLiveOn = false;
-  ed.meshRing.clear();
-  ed.meshOp.kind = 0;
-  for (auto& s : ed.meshSel) s.clear();
-}
-
-// Cria o anel do objeto na 1a operacao: base = malha mostrada, soldada e com quads.
-inline bool meshPolyEnsure(Editor& ed, tool::Entity e) {
-  if (!ed.meshRing.empty() && ed.meshRingOwner == e) return true;
-  meshPolyFlush(ed);   // outro objeto podia ter edicao pendente
-  auto* mr = ed.scene.world().alive(e) ? ed.scene.world().get<MeshRenderer>(e) : nullptr;
-  if (!mr || !meshEditEnsureBase(ed, e)) return false;   // base em arquivo: o passo 0 do historico antigo
-  ed.meshPreviewOn = false;
-  const tool::Mesh* cur = ed.meshOf(*mr);
-  if (!cur || cur->pos.empty()) return false;
-  auto groups = meshEditFaceTris(ed, *mr);
-  const auto* ms = ed.scene.world().get<MeshSlotsComp>(e);
-  if (groups.empty() && ms && ms->materials.size() > 1) groups.assign(cur->idx.size() / 3, 1u);   // nao juntar materiais diferentes
-  auto base = mesh_poly::fromMesh(*cur, &ed.meshRingTriFace, &groups);
-  if (ms) mesh_poly::setFaceSlots(base, ed.meshRingTriFace, ms->faceSlot);
-  ed.meshRing.reset(std::move(base));
-  ed.meshRingOwner = e;
-  return true;
-}
-
-// Triangulo da malha mostrada -> face da PolyMesh atual (a selecao da UI e por triangulo).
-inline std::vector<int> meshPolyTriMap(const Editor& ed) {
-  return ed.meshRing.at() == 0 ? ed.meshRingTriFace : ed.meshRing.cur().triFaceMap();
-}
-
-// Confirma `p` como novo snapshot. `outFaceSel` (por face de p) vira a nova selecao de faces; sem ele a selecao e limpa.
-inline void meshPolyCommit(Editor& ed, tool::Entity e, mesh_poly::PolyMesh p, const std::vector<std::uint8_t>* outFaceSel) {
-  ed.meshRing.push(std::move(p));
-  polyShowRing(ed, e);
-  ed.meshSel[0].clear();
-  ed.meshSel[1].clear();
-  ed.meshSel[2] = outFaceSel ? mesh_poly::trisFromFaceSel(*outFaceSel, ed.meshRing.cur().triFaceMap()) : std::vector<std::uint8_t>{};
-}
-
-// Aplica uma operacao de PolyMesh ao objeto selecionado: fn(PolyMesh&, faceSel, outFaceSel*) -> bool.
-template <typename Fn>
-bool meshPolyApply(Editor& ed, const char* okMsg, const char* failMsg, Fn&& fn) {
-  const tool::Entity e = ed.selected;
-  if (ed.meshOp.kind || !meshPolyEnsure(ed, e)) return false;
-  mesh_poly::PolyMesh p = ed.meshRing.cur();
-  const auto fsel = mesh_poly::faceSelFromTris(ed.meshSel[2], meshPolyTriMap(ed), p.f.size());
-  std::vector<std::uint8_t> out;
-  if (!fn(p, fsel, &out)) { if (failMsg) ed.statusLine = failMsg; return false; }
-  meshPolyCommit(ed, e, std::move(p), out.empty() ? nullptr : &out);
-  if (okMsg) ed.statusLine = okMsg;
-  return true;
-}
-
-inline bool meshPolyFlip(Editor& ed) {
-  return meshPolyApply(ed, "Mesh Editor: flipped selected faces.", "Mesh Editor: select faces to flip.",
-                       [](mesh_poly::PolyMesh& p, const std::vector<std::uint8_t>& sel, std::vector<std::uint8_t>* out) {
-                         *out = sel;
-                         return mesh_poly::flipFaces(p, sel);
-                       });
-}
-
-inline bool meshPolyWeld(Editor& ed, float dist) {
-  return meshPolyApply(ed, "Mesh Editor: merged vertices by distance.", "Mesh Editor: no vertices within the distance.",
-                       [dist](mesh_poly::PolyMesh& p, const std::vector<std::uint8_t>&, std::vector<std::uint8_t>*) {
-                         return mesh_poly::weldByDistance(p, dist) > 0;
-                       });
-}
-
-// Aplica a operacao modal ao snapshot de partida (sempre a partir dele: o valor pode subir e descer sem acumular erro).
-inline bool meshOpApply(const Editor::MeshOp& op, mesh_poly::PolyMesh& p, std::vector<std::uint8_t>* outSel) {
-  p = op.start;
-  if (op.kind == 1) return mesh_poly::extrudeRegion(p, op.faceSel, op.amount, outSel);
-  if (op.kind == 2) return mesh_poly::insetRegion(p, op.faceSel, std::max(op.amount, 0.f), 0.f, outSel);
-  return false;
-}
-
-inline void meshOpPreview(Editor& ed) {
-  auto& op = ed.meshOp;
-  mesh_poly::PolyMesh p;
-  const bool ok = meshOpApply(op, p, nullptr);
-  polyShowMesh(ed, ed.meshRingOwner, ok ? p : op.start);
-  char buf[160];
-  std::snprintf(buf, sizeof buf, "Mesh Editor: %s %s  (drag or type a value, click/Enter = apply, Esc/right-click = cancel)",
-                op.kind == 1 ? "Extrude" : "Inset", op.typed ? op.text.c_str() : std::to_string(op.amount).c_str());
-  ed.statusLine = buf;
-}
-
-// Tecla E (kind 1) ou I (kind 2): parte do snapshot atual e mostra a previa com valor 0.
-inline bool meshOpBegin(Editor& ed, int kind) {
-  if (ed.meshOp.kind) return false;
-  const tool::Entity e = ed.selected;
-  if (!meshPolyEnsure(ed, e)) return false;
-  auto& op = ed.meshOp;
-  op.start = ed.meshRing.cur();
-  op.faceSel = mesh_poly::faceSelFromTris(ed.meshSel[2], meshPolyTriMap(ed), op.start.f.size());
-  if (std::none_of(op.faceSel.begin(), op.faceSel.end(), [](std::uint8_t f) { return f != 0; })) {
-    ed.statusLine = "Mesh Editor: select faces (Face mode) first.";
-    return false;
-  }
-  op.kind = kind;
-  op.amount = 0.f;
-  op.typed = false;
-  op.text.clear();
-  meshOpPreview(ed);
-  return true;
-}
-
-// Um quadro do operador: `dx` = pixels que o mouse andou; `keys` = teclas digitadas (0-9 . - e '\b' apaga).
-inline void meshOpUpdate(Editor& ed, float dx, const std::string& keys) {
-  auto& op = ed.meshOp;
-  if (!op.kind) return;
-  for (const char c : keys) {
-    if (c == '\b') { if (!op.text.empty()) op.text.pop_back(); }
-    else if ((c >= '0' && c <= '9') || c == '.' || c == '-') op.text.push_back(c);
-    op.typed = true;
-  }
-  if (op.typed) op.amount = op.text.empty() ? 0.f : static_cast<float>(std::atof(op.text.c_str()));
-  else op.amount += dx * 0.01f;   // 100 px = 1 unidade da malha
-  if (dx != 0.f || !keys.empty()) meshOpPreview(ed);
-}
-
-// Clique/Enter (confirm) ou Esc/botao direito (cancela e volta ao snapshot de partida).
-inline bool meshOpEnd(Editor& ed, bool confirm) {
-  auto& op = ed.meshOp;
-  if (!op.kind) return false;
-  const tool::Entity e = ed.meshRingOwner;
-  mesh_poly::PolyMesh p;
-  std::vector<std::uint8_t> out;
-  const bool ok = confirm && std::fabs(op.amount) > 1e-6f && meshOpApply(op, p, &out);   // valor 0 = nada a fazer
-  const int kind = op.kind;
-  op.kind = 0;
-  op.start = {};
-  if (!ok) { polyShowRing(ed, e); ed.statusLine = confirm ? "Mesh Editor: nothing to apply." : "Mesh Editor: operation cancelled."; return false; }
-  meshPolyCommit(ed, e, std::move(p), &out);
-  ed.statusLine = kind == 1 ? "Mesh Editor: faces extruded." : "Mesh Editor: faces inset.";
-  return true;
-}
-
-// Ctrl+Z / Ctrl+Y no anel. true = tratou. Ao chegar na base (0) o anel se desfaz e o proximo desfazer usa o historico em arquivo.
-inline bool meshPolyStep(Editor& ed, int dir) {
-  if (ed.meshOp.kind || ed.meshRing.empty() || !(ed.meshRingOwner == ed.selected)) return false;
-  if (dir < 0) {
-    if (!ed.meshRing.undo()) { ed.meshRing.clear(); ed.polyLiveOn = false; return false; }
-  } else if (!ed.meshRing.redo()) {
-    return false;
-  }
-  polyShowRing(ed, ed.selected);
-  for (auto& s : ed.meshSel) s.clear();   // a topologia mudou: indices da selecao nao valem mais
-  return true;
-}
-
-// Desfazer (dir < 0) ou refazer (dir > 0): troca o modelo entre os arquivos do historico.
-inline void meshStep(Editor& ed, int dir) {
-  if (meshPolyStep(ed, dir)) return;   // Q-223: operacoes de modelagem desfazem pelo anel em memoria
-  const tool::Entity e = ed.selected;
-  auto it = ed.meshHist.find(e.index);
-  if (it == ed.meshHist.end() || !ed.scene.world().alive(e)) return;
-  auto& h = it->second;
-  if (h.files.empty()) return;
-  if (dir < 0) { if (h.at == 0) return; --h.at; }
-  else { if (h.at + 1 >= h.files.size()) return; ++h.at; }
-  setMeshModel(ed, e, h.files[h.at]);
-}
-
-// Comeca o arrasto do gizmo no objeto `e`. `mask` = vertices da selecao (ja convertida do modo atual). Nao grava nada.
-inline bool meshGizmoBegin(Editor& ed, tool::Entity e, std::vector<std::uint8_t> mask, scene_view_model::Mode mode,
-                           scene_view_model::Handle handle, scene_view_model::Pixel mouse0, const scene_view_model::Gizmo& g,
-                           tool::Vec3 eye, bool localAxes) {
-  ed.meshPreviewOn = false;   // a malha lida abaixo e a real, nao uma previa antiga
-  auto* mr = ed.scene.world().alive(e) ? ed.scene.world().get<MeshRenderer>(e) : nullptr;
-  const tool::Mesh* cur = mr ? ed.meshOf(*mr) : nullptr;
-  if (!cur || cur->pos.empty()) return false;
-  const tool::Vec3 piv = mesh_edit::computePivot(*cur, mask, static_cast<mesh_edit::PivotMode>(ed.meshPivotMode));
-  const tool::Mat4 world = ed.worldMat(e);
-  if (!mesh_edit::gizmoBegin(ed.meshDrag, *cur, std::move(mask), piv, world, inverseAffine(world), mode, handle, mouse0, g, eye,
-                             localAxes, ed.meshMirrorAxis))
-    return false;
-  ed.meshDragEntity = e;
-  ed.meshPreviewFor = mr;
-  return true;
-}
-
-// Um quadro do arrasto: atualiza a previa em memoria (sem arquivo, sem historico).
-inline void meshGizmoUpdate(Editor& ed, const scene_view_model::DragFrame& f) {
-  if (!ed.meshDrag.active) return;
-  if (mesh_edit::gizmoUpdate(ed.meshDrag, f)) ed.meshPreviewOn = true;
-}
-
-// Fim do arrasto. commit = soltou o botao (grava UM passo se a malha mudou); senao descarta a previa. true se gravou.
-inline bool meshGizmoEnd(Editor& ed, bool commit) {
-  if (!ed.meshDrag.active) return false;
-  ed.meshDrag.active = false;
-  ed.meshPreviewOn = false;   // a partir daqui meshOf volta a malha real
-  const bool had = commit && ed.meshDrag.changed;
-  ed.meshPreviewFor = nullptr;
-  if (!had) return false;     // clique sem mover ou cancelado: nenhum arquivo, nenhum passo de Undo
-  mesh_edit::gizmoFinish(ed.meshDrag);
-  if (!ed.meshRing.empty() && ed.meshRingOwner == ed.meshDragEntity) {   // Q-223: com o anel ativo o gizmo vira mais um snapshot
-    const auto* mr = ed.scene.world().get<MeshRenderer>(ed.meshDragEntity);
-    const auto groups = ed.meshRing.at() > 0 ? ed.meshRing.cur().faceTris() : mr ? meshEditFaceTris(ed, *mr) : std::vector<std::uint32_t>{};
-    std::vector<int> triFace;
-    auto p = mesh_poly::fromMesh(ed.meshDrag.preview, &triFace, &groups);
-    if (const auto* ms = ed.scene.world().get<MeshSlotsComp>(ed.meshDragEntity)) mesh_poly::setFaceSlots(p, triFace, ms->faceSlot);
-    meshPolyCommit(ed, ed.meshDragEntity, std::move(p), nullptr);
-    return true;
-  }
-  if (!meshEditEnsureBase(ed, ed.meshDragEntity)) return false;
-  return meshEditCommit(ed, ed.meshDragEntity, ed.meshDrag.preview);
-}
-
-} // namespace editor
+#include "mesh_edit_session.hpp"   // sessao do Mesh Editor: historico, operador modal e gizmo

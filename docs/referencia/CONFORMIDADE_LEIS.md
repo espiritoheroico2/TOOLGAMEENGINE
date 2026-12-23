@@ -51,14 +51,13 @@ As datas são proposta, com folga, e dependem do aceite do usuário.
 
 | Arquivo | Linhas |
 |---|---:|
-| `engine/render/include/tool/render/gpu_renderer.hpp` | 6.132 |
-| `apps/editor/editor_state.hpp` | 4.074 |
+| `engine/render/include/tool/render/gpu_renderer.hpp` | 5.120 |
+| `apps/editor/editor_state.hpp` | 3.767 |
 | `third_party/Newtoon/include/tool/physics/newtoon_world.hpp` | 2.742 |
 | `engine/rhi_diligent/src/diligent_device.cpp` | 2.336 |
 | `apps/editor/help_content.hpp` | 2.251 |
 | `apps/editor/main.cpp` | 2.243 |
 | `apps/editor/shader_graph_panel.hpp` | 1.755 |
-| `apps/editor/mesh_edit.hpp` | 1.738 |
 | `third_party/SpriteUi/tests/test_main.cpp` | 1.637 |
 | `apps/editor/components.hpp` | 1.590 |
 | `apps/editor/sprite_editor_panel.hpp` | 1.570 |
@@ -95,7 +94,7 @@ As datas são proposta, com folga, e dependem do aceite do usuário.
 | Lei | Enunciado | Situação | Evidência |
 |---:|---|---|---|
 | 13 | Nenhum arquivo fonte pode ultrapassar 1.200 linhas. | Não cumpre | 25 arquivos acima do limite (lista abaixo). O verificador impede que cresçam |
-| 14 | Todo monólito (`gpu_renderer.hpp`, `selftest.hpp`, `editor_state.hpp`) deve ser quebrado em no máximo 6 meses. | Não cumpre | `gpu_renderer.hpp` 6.132, `editor_state.hpp` 4.074 linhas. `selftest.hpp` dividido em 23/12. Blocos E e F |
+| 14 | Todo monólito (`gpu_renderer.hpp`, `selftest.hpp`, `editor_state.hpp`) deve ser quebrado em no máximo 6 meses. | Não cumpre | `gpu_renderer.hpp` 5.120, `editor_state.hpp` 3.767 linhas. `selftest.hpp` dividido em 23/12. Blocos E e F |
 | 15 | A regra de dependência “para baixo” deve ser enforceada por ferramenta (ou script de CI). | Cumpre | `tools/leis/check_laws.py` reprova dependência para cima. Roda no `ctest`; não há CI |
 | 16 | O núcleo (`engine/core` + `engine/ecs` + `engine/rhi`) deve compilar e passar testes sem o editor. | Parcial | O preset `test` compila sem o editor. Não foi executado nesta rodada |
 | 17 | Interfaces públicas devem ser estáveis. Mudanças que quebram a API pública exigem major version bump. | Não cumpre | Versão fixa em 1.0.0. Nada acusa quebra da API pública |

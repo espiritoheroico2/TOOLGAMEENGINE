@@ -81,7 +81,7 @@ enum FormId : int {
   kGi = 3910, kGiIntensity, kGiSpacing, kGiMinAmbient, kGiDebug,   // GI por sondas: 3910 a 3914
   kGiPreset = 3915, kGiGridRes = 3916, kGiRays = 3917, kGiBudget = 3918, kGiHysteresis = 3919,
   kGiNormalBias = 3920, kGiViewBias = 3921, kGiWallMask = 3922, kGiVisSharp = 3923, kGiDebugMode = 3924,
-  kGiFarSpacing = 3925, kGiDualCascade = 3926, kGiMultiBounce = 3927, kGiContactGi = 3928,
+  kGiFarSpacing = 3925, kGiDualCascade = 3926, kGiMultiBounce = 3927, kGiContactGi = 3928, kGiFrameRays = 3935,
   kLitRenderPath = 3929,
   kVolMotes = 3930, kVolMotesDensity = 3931, kVolMotesSize = 3932, kVolMotesSpeed = 3933, kVolMotesBrightness = 3934,
   kLitBloom = 780, kLitBloomStrength,

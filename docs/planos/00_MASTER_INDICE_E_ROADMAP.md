@@ -5,16 +5,16 @@
 
 ---
 
-## 1. Planos ativos (`00`..`05` e `07`..`14`)
+## 1. Planos ativos (`00`..`05` e `07`..`17`)
 
-Os planos `00` a `05` são a consolidação de 14/12; os planos `07` a `14` vieram depois. Os estados foram conferidos no código em 22/12/2026; o detalhe está no topo de cada plano.
+Os planos `00` a `05` são a consolidação de 14/12; os planos `07` a `17` vieram depois. Os estados foram conferidos no código em 22/12/2026; o detalhe está no topo de cada plano.
 
 | Ordem | Documento | Prioridade | Escopo Consolidado | Estado |
 |---|---|---|---|---|
 | **00** | [`00_MASTER_INDICE_E_ROADMAP.md`](00_MASTER_INDICE_E_ROADMAP.md) | **Governança** | Índice mestre, dependências entre frentes, critérios globais de aceite e ponte para documentos finalizados/legados. | **Ativo** |
 | **01** | [`01_AUDITORIA_ENGENHARIA_E_REFATORACAO_EDITOR.md`](01_AUDITORIA_ENGENHARIA_E_REFATORACAO_EDITOR.md) | **#1 — Fundação** | Auditoria de engenharia de software do Editor/Core, quebra de *God Files* em TUs `.cpp`, sub-contextos explícitos, Undo/Redo delta com *merge*, `ActionRegistry`, contratos de erro (`Result`), observabilidade unificada, versionamento de schema e higiene de build/UI. | **Ativo**: split em `.cpp` pendente (22/12) |
 | **02** | [`02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md`](02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md) | **#2 — Iluminação & GI** | Correções de vazamento/estabilidade de GI, evolução de DDGI em compute GPU, controles de qualidade/orçamento da Light Prism, paridade DXR/LightPrism e fechamento das etapas pendentes de iluminação. | **Ativo**: DDGI em GPU feito; o restante segue no 08 (22/12) |
-| **03** | [`03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md`](03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) | **#3 — GPU & Shaders** | Decomposição de `gpu_renderer.hpp` (6.132 linhas em 23/12; 4.812 no baseline), RenderGraph declarativo com aliasing transiente, pipeline *GPU-driven* (`ExecuteIndirect` / `BatchCB` / Hi-Z em sombras), fonte única HLSL/GLSL, paridade OpenGL/D3D12 e upscalers. | *Parcial; RenderGraph e OpenGL abertos (22/12)* |
+| **03** | [`03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md`](03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) | **#3 — GPU & Shaders** | Decomposição de `gpu_renderer.hpp` (5.574 linhas em 23/12; 4.812 no baseline), RenderGraph declarativo com aliasing transiente, pipeline *GPU-driven* (`ExecuteIndirect` / `BatchCB` / Hi-Z em sombras), fonte única HLSL/GLSL, paridade OpenGL/D3D12 e upscalers. | *Parcial; RenderGraph e OpenGL abertos (22/12)* |
 | **04** | [`04_PLANO_ECS_FISICA_E_ESCALA.md`](04_PLANO_ECS_FISICA_E_ESCALA.md) | **#4 — ECS & Física** | Escala para 100k–1M entidades (`World`/arquétipos, `em_sync`, streaming de regiões), solver/broadphase/sleep por ilha no Newtoon, partículas ECS GPU no editor e runtime de IA do World Builder (`engine/ai`). | *Parcial (22/12)* |
 | **05** | [`05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md`](05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md) | **#5 — Ferramentas & Backlog** | PolyMesh/UV no Mesh Editor, Sprite Editor/2D completo, Shader Nodes conectado a materiais `.tmat`, animação esqueletal/Importador glTF-FBX, scripting por arquivo, multitouch, IA local e plataformas futuras. | *Parcial (22/12)* |
 | **07** | [`07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md`](07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md) | **Rota Gemini** | Ordem e regras para executar os planos 08, 09 e 10 com Neon e Hydrogen. | *Lotes 0, 1, 2a e 2b feitos; 3 parcial (22/12)* |
@@ -25,6 +25,9 @@ Os planos `00` a `05` são a consolidação de 14/12; os planos `07` a `14` vier
 | **12** | [`12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md`](12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) | **Arquitetura** | Ordem e critérios das 10 etapas, a partir das duas auditorias externas. | *Etapas 1 e 2 escritas; Etapa 3 parcial (22/12)* |
 | **13** | [`13_PLANO_NEWTOON_GPU.md`](13_PLANO_NEWTOON_GPU.md) | **Física** | Física simples na GPU, com botão "Newtoon on GPU" em Settings e escolha por objeto. | *Planejado, sem código (22/12)* |
 | **14** | [`14_PLANO_PENDENCIAS_E_ESTABILIDADE.md`](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) | **Ordem atual** | Pendências, estabilidade e travadas. | *Em execução; inclui as duas auditorias de 22/12, conferidas no código* |
+| **15** | [`15_PLANO_PASSES_DO_RENDERIZADOR.md`](15_PLANO_PASSES_DO_RENDERIZADOR.md) | **Render graph** | Passes de efeito fora do `gpu_renderer.hpp`. | *Integrado; imagens idênticas e tempo igual (23/12)* |
+| **16** | [`16_ESTUDO_SDF.md`](16_ESTUDO_SDF.md) | **Estudo** | Signed Distance Field: usos, custos e etapas. Revisão 2 (23/12) avalia a proposta de VFX, vegetação, clima e volumetria. | *Só estudo; espera decisões D1 a D10 do usuário* |
+| **17** | [`17_PLANO_CABELOS.md`](17_PLANO_CABELOS.md) | **Estudo e plano** | Cabelo em mechas, fios no zoom e física em cinco níveis. | *Não liberado para produção; espera decisões do usuário* |
 
 **Planos acrescentados depois:** [07](07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md), [08](08_PLANO_GI_LIGHTPRISM_V2.md), [09](09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md), [10](10_PLANO_ANIMACAO.md), [11](11_PLANO_MCP_FERRAMENTAS.md), [12](12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md), [13](13_PLANO_NEWTOON_GPU.md) e [14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). **A ordem de trabalho atual está no plano 14**; o 12 detalha as etapas de arquitetura.
 

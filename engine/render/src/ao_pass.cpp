@@ -90,14 +90,13 @@ bool AoPass::run(rhi::IDevice& dev, Method method, const Images& img, const Full
   const rhi::TextureId raw = cachedTarget(dev, gtaoRaw_, hw, hh, rhi::Format::R8);
   const rhi::TextureId blur = cachedTarget(dev, gtaoBlur_, hw, hh, rhi::Format::R8);
   if (raw.isNull() || blur.isNull()) return false;
-  // Os desenhos do GTAO nunca entraram nas estatisticas, so o tempo.
   {
     PassTimer t{main};
-    drawFullscreen(dev, tri, raw, {}, gtaoPipe_, {gtaoCb_}, {img.gbuf});
+    drawFullscreen(dev, tri, raw, {}, gtaoPipe_, {gtaoCb_}, {img.gbuf}, kNullHandle, &main);
   }
   PassTimer t{blurStat};
-  drawFullscreen(dev, tri, blur, {}, gtaoBlurPipe_, {gtaoCb_}, {img.gbuf, raw});
-  drawFullscreen(dev, tri, img.out, {}, gtaoUpPipe_, {gtaoCb_}, {img.gbuf, blur});
+  drawFullscreen(dev, tri, blur, {}, gtaoBlurPipe_, {gtaoCb_}, {img.gbuf, raw}, kNullHandle, &blurStat);
+  drawFullscreen(dev, tri, img.out, {}, gtaoUpPipe_, {gtaoCb_}, {img.gbuf, blur}, kNullHandle, &blurStat);
   return true;
 }
 

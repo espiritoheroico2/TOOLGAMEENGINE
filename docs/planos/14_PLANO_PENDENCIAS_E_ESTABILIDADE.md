@@ -187,14 +187,19 @@ Divide `gpu_renderer.hpp` por passe, com identificador estável no lugar de pont
 
 - **Mudança de ordem (23/12):** o item 7 deixou de ser o último. O grafo mínimo nasce com o primeiro passe extraído, o bloom, e cada passe seguinte já entra nele. A tabela dos passos está no [plano 03](03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md). O item 2 (cache de geometria) não depende disso e segue pendente.
 
+- **Estado (23/12, noite):** itens 3 e 4 feitos e o 7 começado; ver o [plano 15](15_PLANO_PASSES_DO_RENDERIZADOR.md). **Faltam os itens 2 (cache de geometria), 5 (sombras e reflexos) e 6 (geometria e submissão).** `gpu_renderer.hpp` está com 5.120 linhas.
+- **Item 4, DDGI:** `ddgi_pass.hpp` e `ddgi_pass.cpp`, com oito testes sem GPU. Com ray tracing por hardware, as sondas deixaram de exigir a BVH de software, e o editor não a monta mais só por causa delas.
+- **Sombra do sol, uma fonte por quadro (pedido do usuário):** `sun_shadow_plan.hpp` decide. Com o sol por ray tracing, as cascatas não são desenhadas, exceto se um feixe de luz do sol ou um espelho precisar delas. Antes, no modo Light Prism, a sombra era contada duas vezes.
+  - **Limites:** no modo Light Prism, um objeto fora da BVH, ou em movimento, pode perder ou atrasar a sombra do sol, que antes vinha das cascatas. Transparentes leem a sombra do opaco que está atrás deles (defeito antigo).
+- **Defeitos fechados:** falha de um efeito avisa uma vez (`TOOL-W167`); GTAO, GI, SSS, volumétrico, FXAA e pós entram nas estatísticas; as duas imagens do SSS só ocupam memória quando ele é usado; `bloomThr_` e o campo `bloomThreshold` saíram; o FSR 4 tem código próprio (`TOOL-W166`).
 - **Aceite:** imagem e tempos iguais, dentro do ruído, em cada API.
 
 ### Bloco G — GI, RT e desempenho (etapas 9 e 10 do plano 12)
 
 | Item | O que fazer primeiro |
 |---|---|
-| GI antigo na CPU (`gi_sync.hpp` e `gi_probes.hpp`, 885 linhas) | Provar que nenhuma API ou opção ainda depende dele; só então remover |
-| `DdgiTraceDxr` preso à BVH de software, sem a normal real | Mapear junto com o item acima |
+| GI antigo na CPU (`gi_sync.cpp` e `gi_probes.hpp`) | **Provado em 23/12:** com os shaders do DDGI prontos, `giSync` sai antes dele, e no OpenGL nenhum dos dois existe. Só roda se o DDGI falhar ao compilar. O DDGI ganhou o teste da sala fechada, que só existia para o antigo, e o teste achou um defeito: a luz do céu entrava. Corrigido no mesmo dia (`DDGI_RAY_LENGTH`). **Falta remover** |
+| `DdgiTraceDxr` preso à BVH de software | **Feito em 23/12** (item 4 do bloco F). **Continua aberto:** a normal do ponto atingido é aproximada, porque o shader não lê os vértices |
 | Compilação de `sunvis.cs` durante o uso (`TOOL-W206`) | Confirmar se `createPipeline` reaproveita o que foi aquecido |
 | Espera de 10 a 41 ms ao abrir a vista Game | Remedir com o Anti-Lag desligado |
 | Salto de `presentSwapMs` no modo diferido | Remedir com o Anti-Lag desligado |

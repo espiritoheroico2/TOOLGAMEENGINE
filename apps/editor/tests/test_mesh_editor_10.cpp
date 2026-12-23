@@ -3,6 +3,9 @@
 #include "test_summary.hpp"
 #include "mesh_edit.hpp"
 #include "mesh_editor_panel.hpp"
+#include "mesh_poly_cut.hpp"
+#include "mesh_poly_ops.hpp"
+#include "mesh_poly_select.hpp"
 #include "tool_editor_shell.hpp"
 
 #include <cmath>
@@ -21,6 +24,7 @@ void Check(bool ok, const char* what) {
 
 namespace me = editor::mesh_edit;
 namespace mp = editor::mesh_editor_panel;
+namespace poly = editor::mesh_poly;
 
 } // namespace
 
@@ -28,7 +32,7 @@ int main() {
   tool::Mesh m = tool::Mesh::cube(0.5f);
   editor::tool_shell::UndoStack<tool::Mesh> undo(32);
 
-  // 1) Selecao: all, none, invert, linked, more, less, hide/isolate, material.
+  // 1) Selecao: all, none, invert, hide/isolate, material (more, less e linked: test_mesh_poly_select).
   {
     std::vector<std::uint8_t> sel;
     me::selectAll(sel, m.pos.size());
@@ -36,11 +40,6 @@ int main() {
     me::selectInvert(sel, m.pos.size());
     Check(sel[0] == 0, "selectInvert limpa quando todos estavam marcados");
     sel[0] = 1;
-    me::selectMoreVertices(m, sel);
-    int cntMore = 0;
-    for (auto f : sel) cntMore += f;
-    Check(cntMore > 1, "selectMoreVertices expande para vizinhos");
-    me::selectLinkedVertices(m, sel);
     std::vector<std::uint8_t> hidden;
     me::isolateSelected(sel, hidden);
     Check(hidden.size() == sel.size() && hidden[0] == 0, "isolateSelected mantem selecao visivel");
@@ -85,69 +84,61 @@ int main() {
     Check(undo.undo(m), "undo desfaz escala");
   }
 
-  // 3) Topologia: Inset, Subdivide, Bevel, Loop Cut, Fill Holes e Slide Vertex com Undo.
+  // 3) Topologia sobre PolyMesh, com desfazer: cada operacao muda a malha, deixa-a fechada e volta ao cubo.
+  poly::PolyMesh p = poly::fromMesh(m);
   {
-    const std::size_t baseTris = m.idx.size() / 3;
-    std::vector<std::uint8_t> oneFace(baseTris, 0);
+    editor::tool_shell::UndoStack<poly::PolyMesh> steps(32);
+    const std::size_t faces = p.f.size();
+    const std::uint64_t start = p.hash();
+    std::vector<std::uint8_t> oneFace(faces, 0);
     oneFace[0] = 1;
-
-    undo.push(m);
-    Check(me::insetFaces(m, oneFace, 0.3f) && m.idx.size() / 3 == baseTris + 6, "insetFaces cria anel interno (+6 triangulos)");
-    Check(undo.undo(m) && m.idx.size() / 3 == baseTris, "undo desfaz inset");
-
-    undo.push(m);
-    Check(me::subdivideFaces(m, oneFace, 0.2f) && m.idx.size() / 3 == baseTris + 3, "subdivideFaces divide 1 triangulo em 4");
-    Check(undo.undo(m) && m.idx.size() / 3 == baseTris, "undo desfaz subdivisao");
-
-    undo.push(m);
-    const auto edges = mp::uniqueEdges(m.idx);
-    std::vector<std::uint8_t> oneEdge(edges.size(), 0);
-    oneEdge[0] = 1;
-    Check(me::bevelEdges(m, edges, oneEdge, 0.1f, 2) && m.idx.size() / 3 > baseTris, "bevelEdges chanfra aresta selecionada");
-    Check(undo.undo(m) && m.idx.size() / 3 == baseTris, "undo desfaz bevel");
-
-    undo.push(m);
-    Check(me::loopCutByPlane(m, 1, 0.f) && m.idx.size() / 3 > baseTris, "loopCutByPlane corta a malha no eixo Y");
-    Check(undo.undo(m) && m.idx.size() / 3 == baseTris, "undo desfaz loop cut");
-
-    // Deletar 1 face abre buraco; fillHoles fecha o buraco.
-    undo.push(m);
-    Check(me::deleteByType(m, me::DeleteKind::Faces, oneFace) && m.idx.size() / 3 == baseTris - 1, "deleteByType remove face");
-    Check(me::fillHoles(m) && m.idx.size() / 3 > baseTris - 1, "fillHoles fecha o buraco aberto");
-    Check(undo.undo(m) && m.idx.size() / 3 == baseTris, "undo restaura malha antes de deletar/preencher");
-
-    // Deslizar vertice ao longo da aresta.
-    undo.push(m);
-    const tool::Vec3 beforeSlide = m.pos[0];
-    Check(me::slideVertex(m, 0, 1, 0.5f) && me::vecLen(me::vecSub(m.pos[0], beforeSlide)) > 1e-4f, "slideVertex desliza vertice");
-    Check(undo.undo(m), "undo desfaz deslize de vertice");
+    const auto edge = p.edges().front();
+    std::vector<std::uint8_t> edgeEnds(p.v.size(), 0);
+    edgeEnds[edge.first] = edgeEnds[edge.second] = 1;
+    const auto step = [&](const char* what, std::size_t expected, auto&& op) {
+      steps.push(p);
+      Check(op() && p.isClosedManifold() && p.f.size() == expected, what);
+      Check(steps.undo(p) && p.hash() == start, what);
+    };
+    step("inset: anel de 4 faces, fechada, desfaz", faces + 4, [&] { return poly::insetRegion(p, oneFace, 0.1f, 0.f, nullptr); });
+    step("extrude: 4 paredes, fechada, desfaz", faces + 4, [&] { return poly::extrudeRegion(p, oneFace, 0.25f, nullptr); });
+    step("subdivide: 1 face vira 4, fechada, desfaz", faces + 3, [&] { return poly::subdivideFaces(p, oneFace, nullptr); });
+    step("bevel: 1 faixa nova, fechada, desfaz", faces + 1, [&] { return poly::bevelEdges(p, {edge}, 0.1f, nullptr); });
+    step("loop cut: 4 faces divididas, fechada, desfaz", faces + 4, [&] { return poly::loopCut(p, {edge}, 0.f) > 0; });
+    step("apagar e fechar o buraco volta a 6 faces, desfaz", faces, [&] { return poly::deleteFaces(p, oneFace) == 1 && p.f.size() == faces - 1 && poly::fillHoles(p) == 1; });
+    step("juntar 2 vertices, fechada, desfaz", faces, [&] { return poly::mergeVerts(p, edgeEnds) == 1; });
   }
 
-  // 4) Limpeza: removeDoubles, mergeVertices, flipNormals, recalculateNormalsOutward, shadeFlat/Smooth, deleteLoose.
+  // 4) Limpeza: vertice solto, sombreamento plano e liso, inverter e recalcular normais.
   {
     tool::Mesh dirty = tool::Mesh::cube(0.5f);
     dirty.pos.push_back({9.f, 9.f, 9.f}); // vertice solto
     Check(me::diagnoseMesh(dirty).looseVertices == 1, "diagnoseMesh detecta vertice solto");
-    Check(me::deleteLooseGeometry(dirty) == 1 && me::diagnoseMesh(dirty).looseVertices == 0, "deleteLooseGeometry remove vertice solto");
+    poly::PolyMesh c = p;
+    c.v.push_back({9.f, 9.f, 9.f});
+    c.compact();
+    Check(c.v.size() == p.v.size(), "compact remove vertice solto");
 
-    const std::size_t vertsBefore = dirty.pos.size();
-    Check(me::shadeFlat(dirty) && dirty.pos.size() == dirty.idx.size(), "shadeFlat descompartilha vertices por face");
-    Check(me::shadeSmooth(dirty) && dirty.pos.size() <= vertsBefore, "shadeSmooth solda duplicados e suaviza");
+    c.smooth = false;
+    Check(c.toMesh().pos.size() == 24, "sombreamento plano repete o vertice por face");
+    c.smooth = true;
+    c.hasUv = false;
+    for (auto& f : c.f) for (auto& l : f.loops) l.u = l.w = 0.f;   // sem costura de UV sobra um vertice por canto
+    Check(c.toMesh().pos.size() == 8, "sombreamento liso compartilha o vertice");
 
-    std::vector<std::uint8_t> f0(dirty.idx.size() / 3, 0);
+    std::vector<std::uint8_t> f0(c.f.size(), 0);
     f0[0] = 1;
-    Check(me::flipSelectedNormals(dirty, f0), "flipSelectedNormals inverte face selecionada");
-    Check(me::recalculateNormalsOutward(dirty), "recalculateNormalsOutward reorienta faces para fora");
+    Check(poly::flipFaces(c, f0) && !c.isClosedManifold(), "flipFaces inverte a face selecionada");
+    Check(poly::orientOutward(c) == 1 && c.isClosedManifold(), "orientOutward desvira a face");
   }
 
-  // 5) Modificadores nao destrutivos (Mirror, Decimate, Triangulate), UV, Materiais, Medicao e IO (OBJ/glTF).
+  // 5) Mirror, UV, Materiais, Medicao e IO (OBJ/glTF).
   {
-    std::vector<me::Modifier> stack = {
-      {me::ModifierKind::Mirror, true, 0, 1.f},
-      {me::ModifierKind::Triangulate, true, 0, 1.f},
-    };
-    const tool::Mesh evaluated = me::evaluateModifiers(m, stack);
-    Check(evaluated.idx.size() == m.idx.size() * 2, "Mirror + Triangulate dobra triangulos sem alterar a malha base");
+    poly::PolyMesh side = p;
+    for (auto& v : side.v) v.x += 2.f;   // todo do lado positivo: o espelho e uma segunda peca
+    Check(poly::mirror(side, 0) && side.f.size() == p.f.size() * 2 && side.isClosedManifold(), "mirror duplica a peca que nao toca o plano");
+    poly::PolyMesh centered = p;
+    Check(poly::mirror(centered, 0) && centered.isClosedManifold(), "mirror do cubo centrado solda no plano");
 
     const auto checker = me::generateUvCheckerRgba(32, 4);
     Check(checker.size() == 32 * 32 * 4, "generateUvCheckerRgba gera textura xadrez 32x32");

@@ -28,7 +28,7 @@ void PostFxPass::release(rhi::IDevice& dev) {
 
 void PostFxPass::declare(RenderGraph& graph, ImageBit source, ImageBit out) { graph.add({"postfx", source, out}); }
 
-rhi::TextureId PostFxPass::run(rhi::IDevice& dev, rhi::TextureId source, const FullscreenTriangle& tri, u32 width, u32 height, const PostFx& settings) {
+rhi::TextureId PostFxPass::run(rhi::IDevice& dev, rhi::TextureId source, const FullscreenTriangle& tri, u32 width, u32 height, const PostFx& settings, PassStats* stat) {
   if (!ready() || source.isNull() || width == 0 || height == 0) return kNullHandle;
   const rhi::TextureId out = cachedTarget(dev, targets_, width, height, color_);
   if (out.isNull()) return kNullHandle;
@@ -50,7 +50,7 @@ rhi::TextureId PostFxPass::run(rhi::IDevice& dev, rhi::TextureId source, const F
     0.f, 0.f, 0.f, 0.f};                                                                                          // Pad: reservado
   static_assert(sizeof cb == kCbBytes, "layout do PostFxCB (postfx.hlsl)");
   dev.updateBuffer(cb_, cb, sizeof cb);
-  drawFullscreen(dev, tri, out, {0.f, 0.f, 0.f, 1.f}, pipe_, {cb_}, {source});
+  drawFullscreen(dev, tri, out, {0.f, 0.f, 0.f, 1.f}, pipe_, {cb_}, {source}, kNullHandle, stat);
   return out;
 }
 

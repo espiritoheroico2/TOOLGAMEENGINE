@@ -289,6 +289,14 @@ if(TOOL_WITH_SPRITEUI)
   target_link_libraries(editor_mesh_poly_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
   add_test(NAME Editor.MeshPoly COMMAND editor_mesh_poly_tests)
 
+  # Processo 001: operacoes de topologia (ops), bevel e loop cut (cut) e selecao (select) sobre PolyMesh. Sem janela.
+  foreach(_part ops cut select)
+    add_executable(editor_mesh_poly_${_part}_tests tests/test_mesh_poly_${_part}.cpp)
+    target_include_directories(editor_mesh_poly_${_part}_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(editor_mesh_poly_${_part}_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
+    add_test(NAME Editor.MeshPoly.${_part} COMMAND editor_mesh_poly_${_part}_tests)
+  endforeach()
+
   # Q-216/Q-217: cache de imagens (falha com retry, replace sem vazar), paint na coluna esquerda e rig de estudio do Mesh Editor.
   add_executable(editor_q216_q217_tests tests/test_q216_q217.cpp)
   target_include_directories(editor_q216_q217_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -627,6 +635,11 @@ add_test(NAME Editor.ModelTextures COMMAND editor_model_textures_tests)
 add_executable(editor_texture_cache_tests tests/test_texture_cache.cpp)
 target_link_libraries(editor_texture_cache_tests PRIVATE tool_editor_state)
 add_test(NAME Editor.TextureCache COMMAND editor_texture_cache_tests)
+
+# Janela Settings: linhas "em uso agora", custo do GI e teto de raios no JSON. Sem janela e sem GPU.
+add_executable(editor_settings_status_tests tests/test_settings_render_status.cpp)
+target_link_libraries(editor_settings_status_tests PRIVATE tool_editor_state)
+add_test(NAME Editor.SettingsStatus COMMAND editor_settings_status_tests)
 
 # Preserve image (encaixe com proporcao), imagens dos slots do Inventory e campos novos no JSON.
 add_executable(editor_canvas_preserve_tests tests/test_canvas_preserve.cpp)

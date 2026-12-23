@@ -1,6 +1,7 @@
 // Autoteste do editor (selftest.hpp), parte: sombras, sondas, luz volumetrica, vetores de movimento e FSR.
 #include "selftest_context.hpp"
 #include "mesh_edit.hpp"
+#include "selftest_mesh.hpp"
 #include "selftest_p3a.hpp"
 #include "settings_model.hpp"
 #include "shader_graph.hpp"
@@ -256,15 +257,18 @@ void selfTestLight(SelfTestContext& t) {
   }
 
   runP3aChecks(ed, check);   // P3a: caixa de selecao e gizmo do Mesh Editor (selftest_p3a.hpp)
+  runMeshEditorChecks(ed, check);   // operacoes do Mesh Editor de ponta a ponta (selftest_mesh.hpp)
   runP1Checks(ed, check);   // P1: aberracao cromatica, granulado, filtro de cor, P&B e mira (CPU e GPU)
   runGiMeasureChecks(ed, check);   // Lote 2b: so mede (numeros no log), sem limiar ate o lote 3
   runMcpSceneChecks(ed, check);   // Plano 11 (MCP): criar, mover, duplicar, reparentar, undo e redo pelo console
-  { // Escopo 19D: selecao de face inteira coplanar e contorno da area selecionada no Mesh Editor
+  { // Escopo 19D: selecao de face inteira e contorno da area selecionada no Mesh Editor
     const tool::Mesh cube = tool::Mesh::cube(1.f);
-    const auto group = editor::mesh_edit::coplanarFaceGroup(cube, 0);
-    check(group.size() == 2, "mesh editor: coplanarFaceGroup selects both triangles of a cube quad face");
-    std::vector<std::uint8_t> fmask(cube.idx.size() / 3, 0);
-    for (std::size_t t : group) fmask[t] = 1;
+    std::vector<int> triFace;
+    const auto poly = editor::mesh_poly::fromMesh(cube, &triFace);
+    std::vector<std::uint8_t> one(poly.f.size(), 0);
+    one[0] = 1;
+    const auto fmask = editor::mesh_poly::trisFromFaceSel(one, triFace);
+    check(std::count(fmask.begin(), fmask.end(), std::uint8_t{1}) == 2, "mesh editor: one cube face covers its two triangles");
     const auto bEdges = editor::mesh_edit::selectionBoundaryEdges(cube, fmask);
     check(bEdges.size() == 4, "mesh editor: selectionBoundaryEdges returns 4 perimeter edges for a selected quad face");
   }
@@ -429,8 +433,12 @@ void selfTestLight(SelfTestContext& t) {
         tool::LightingSettings offRt = off; offRt.rayTracing = true; offRt.rtShadows = true; offRt.rtLocalShadows = true;
         frame(offRt, {sun}); frame(offRt, {sun});   // 2 quadros: TLAS e pipelines de RT prontos
         const float rtBase = at(inBeam);
+        const auto casc = [&] { const auto& st = gr.renderStats().shadowCache; return std::pair{st.csmCascadesSkipped, st.csmCascadesRendered}; };
+        const auto rayOnly = casc();
+        check(!gr.sunShadowPlan().cascades && rayOnly.first > 0 && rayOnly.second == 0, ("Volumetric (" + tag + "): ray-traced sun shadow turns the cascades off").c_str());
         frame(onRt, {sun}); frame(onRt, {sun});
         const float rtIn = at(inBeam), rtA = at(shadeA);
+        check(gr.sunShadowPlan().cascades && casc().first == 0, ("Volumetric (" + tag + "): the sun beam keeps the cascades on").c_str());
         const bool sunRt = gr.sunShadowActive();   // prova que a sombra do sol saiu mesmo do raio (DXR) neste quadro
         std::printf("  volumetrica %s com RT: sol por raio %d, fresta %.1f (base RT %.1f, sem RT %.1f), atras da parede %.1f (base %.1f)\n", tag.c_str(), sunRt ? 1 : 0, rtIn, rtBase, sIn, rtA, baseA);
         check(sunRt, ("Volumetric (" + tag + "): the RT case really uses the ray-traced sun shadow").c_str());
@@ -624,6 +632,31 @@ void selfTestLight(SelfTestContext& t) {
       frame(redWall, base, {sun}, true);  const float n1 = at(nearWall, 0) - at(nearWall, 1);
       std::printf("  GI %s: vermelho a mais no chao perto da parede %.1f -> %.1f\n", tag.c_str(), n0, n1);
       check(std::abs(n0) <= 2.f && n1 > 5.f, ("Probe GI (" + tag + "): a sunlit red wall tints the floor").c_str());
+
+      // O caminho em uso (DDGI na GPU) passa pelas mesmas cenas. Sem BVH da Light Prism: com raios por hardware ela nao e exigida.
+      if (gr.ddgi().hardwareReady()) {
+        auto ddgi = [&](const std::vector<Box>& boxes, const std::vector<tool::Light>& lv) {
+          tool::GpuRenderer::Ddgi2Settings s;
+          s.enabled = true; s.dualCascade = false; s.minAmbient = 0.f; s.spacingNear = 1.f; s.hysteresis = 0.8f;
+          s.budget = 512; s.frameRays = tool::render::kDdgiMaxFrameRays;
+          s.skyZenith = s.skyHorizon = s.skyGround = amb;
+          s.focusPos = {0.f, 1.5f, 0.f}; s.hasFocusPos = true;
+          for (const tool::Light& l : lv) { s.sunToLight = tool::normalize(l.direction) * -1.f; s.sunIrradiance = l.color * l.intensity; s.hasSun = true; }
+          for (int i = 0; i < 80; ++i) { gr.setDdgi2Params(s); frame(boxes, base, lv, false); }
+        };
+        cam.eye = {0.f, 1.6f, 2.2f}; cam.target = {0.f, 1.2f, -2.5f};
+        ddgi(room, {});
+        const float d0 = at(wall), d1 = at(ground);
+        std::printf("  DDGI %s: sala fechada parede %.1f -> %.1f, chao %.1f -> %.1f\n", tag.c_str(), r0, d0, r1, d1);
+        check(gr.ddgi2Active() && !gr.ddgi2NeedsBvh(), ("DDGI (" + tag + "): hardware rays run without the software BVH").c_str());
+        check(d0 < r0 * 0.4f && d1 < r1 * 0.4f, ("DDGI (" + tag + "): sky light does not enter a closed room").c_str());
+        cam.eye = {0.f, 2.f, 4.f}; cam.target = {0.f, 0.f, 0.f};
+        ddgi(redWall, {sun});
+        const float d2 = at(nearWall, 0) - at(nearWall, 1);
+        std::printf("  DDGI %s: vermelho a mais no chao perto da parede %.1f -> %.1f\n", tag.c_str(), n0, d2);
+        check(d2 > 5.f, ("DDGI (" + tag + "): a sunlit red wall tints the floor").c_str());
+        gr.setDdgi2Params({});
+      }
 
       // GTAO: canto entre chao e parede escurece, chao aberto nao muda.
       tool::LightingSettings ao = base; ao.ssao = true;

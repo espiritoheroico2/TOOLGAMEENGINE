@@ -63,6 +63,8 @@ inline const LightPrism::Ibl::BrdfLut& sharedBrdfLut() {
 // Configuracao de iluminacao da CENA (Settings > Light, Shadows e Advanced Light, salva no project.json em render.lighting).
 // Presets: tier 0 Mobile, 1 Baixo, 2 Medio, 3 Alto (MakeQualitySettings da LightPrism). Com custom = true, os campos
 // abaixo valem no lugar do preset (cada um e um parametro direto da LightPrism).
+inline constexpr u32 kMaxRtAoRays = 32;   // limite do shader; a janela, o console e o arquivo usam o mesmo
+
 struct LightingSettings {
   RenderPath renderPath = RenderPath::ForwardPlus;
   int tier = 2;
@@ -106,6 +108,7 @@ struct LightingSettings {
   int probeGiGridPreset = 0;            // 0=16x8x16, 1=24x12x24, 2=32x12x32
   u32 probeGiRaysPerProbe = 64;         // 32..256
   u32 probeGiBudget = 32;               // 16..512 sondas por passo
+  u32 probeGiFrameRays = 8192;          // 1024..32768: teto de raios por quadro, o limite real do custo
   f32 probeGiHysteresis = 0.90f;        // 0.80..0.98 (mapeado para smoothTau)
   f32 probeGiNormalBiasScale = 1.0f;    // 0.25..2.5
   f32 probeGiViewBiasScale = 0.65f;     // 0.25..2.5
@@ -146,7 +149,7 @@ struct LightingSettings {
   f32 rtDenoiseStrength = 0.85f;         // 0..1: forca do denoiser bilateral
   bool rtTemporal = true;                // acumulacao temporal do GI/AO do RT (rt_accum.hlsl); liga a semente por quadro e o passe de velocidade
   bool rtAo = false;
-  u32 rtAoRays = 3;                     // raios por pixel (1..64); padrao baixo porque a acumulacao temporal refina ao longo dos quadros
+  u32 rtAoRays = 3;                     // raios por pixel (1..kMaxRtAoRays); padrao baixo porque a acumulacao temporal refina ao longo dos quadros
   // Efeitos por raios: sombra do sol, sombras locais, reflexos e iluminacao indireta (GI).
   bool rtShadows = false;               // sombra do sol por raio (no lugar da sombra por cascata)
   bool rtLocalShadows = false;          // sombras locais (Point/Spot) por ray tracing (Light Prism BVH)
@@ -161,7 +164,6 @@ struct LightingSettings {
   f32 rtGiDistance = 8.f;               // metros: alcance dos raios de GI
   // Bloom (halo): o brilho acima do limiar (objetos emissivos e superficies muito claras) vira um halo ao redor.
   bool bloom = false;
-  f32 bloomThreshold = 0.75f;           // limiar de luminancia linear (0..1)
   f32 bloomStrength = 0.8f;             // quanto do halo soma na imagem
   f32 rtAoRadius = 0.6f;                // metros: objetos mais longe que isso nao escurecem o pixel
   // Luz ambiente (irradiancia uniforme em SH9, pela LightPrism)
@@ -181,6 +183,7 @@ inline void applyProbeGiPreset(int preset, LightingSettings& s) {
   static constexpr bool kDualCascade[4] = {false, false, true, true};
   static constexpr u32 kRays[4]         = {64u, 96u, 96u, 128u};
   static constexpr u32 kBudget[4]       = {64u, 96u, 128u, 160u};
+  static constexpr u32 kFrameRays[4]    = {4096u, 8192u, 8192u, 8192u};
   static constexpr f32 kHyst[4]         = {0.94f, 0.95f, 0.95f, 0.96f};
   static constexpr f32 kVisSharp[4]     = {40.0f, 50.0f, 50.0f, 55.0f};
   static constexpr bool kMultiBounce[4] = {true, true, true, true};
@@ -191,6 +194,7 @@ inline void applyProbeGiPreset(int preset, LightingSettings& s) {
   s.probeGiDualCascade = kDualCascade[p];
   s.probeGiRaysPerProbe = kRays[p];
   s.probeGiBudget = kBudget[p];
+  s.probeGiFrameRays = kFrameRays[p];
   s.probeGiHysteresis = kHyst[p];
   s.probeGiNormalBiasScale = 1.0f;
   s.probeGiViewBiasScale = 0.65f;

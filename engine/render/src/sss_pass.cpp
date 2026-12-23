@@ -50,7 +50,7 @@ void SssPass::declare(RenderGraph& graph, const Bits& b) {
 }
 
 bool SssPass::run(rhi::IDevice& dev, std::span<const Mask> masks, const Images& img, const View& view, rhi::BufferId identity,
-                  const FullscreenTriangle& tri) {
+                  const FullscreenTriangle& tri, PassStats* stat) {
   if (!ready() || masks.empty() || img.gbuf.isNull() || img.mask.isNull() || img.tmp.isNull()) return false;
   inst_.resize(masks.size());
   for (size_t i = 0; i < masks.size(); ++i) {
@@ -87,17 +87,18 @@ bool SssPass::run(rhi::IDevice& dev, std::span<const Mask> masks, const Images& 
       c->setIndexBuffer(m.index);
       if (!identity.isNull()) c->setInstanceBuffer(identity);
       c->drawIndexed(m.indexCount, 1, static_cast<u32>(i));
+      if (stat) stat->recordDraw(m.indexCount, 1);
     }
     c->end(); dev.submit(*c);
   }
 
   cb.blurDir[0] = 1.f; cb.blurDir[1] = 0.f;
   dev.updateBuffer(cb_, &cb, sizeof cb);
-  drawFullscreen(dev, tri, img.tmp, {}, blurHPipe_, {cb_}, {img.mask, img.gbuf, img.color});
+  drawFullscreen(dev, tri, img.tmp, {}, blurHPipe_, {cb_}, {img.mask, img.gbuf, img.color}, kNullHandle, stat);
 
   cb.blurDir[0] = 0.f; cb.blurDir[1] = 1.f;
   dev.updateBuffer(cb_, &cb, sizeof cb);
-  drawFullscreen(dev, tri, img.color, {}, blurVPipe_, {cb_}, {img.mask, img.gbuf, img.tmp});
+  drawFullscreen(dev, tri, img.color, {}, blurVPipe_, {cb_}, {img.mask, img.gbuf, img.tmp}, kNullHandle, stat);
   return true;
 }
 

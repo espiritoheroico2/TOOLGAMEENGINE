@@ -1411,6 +1411,18 @@
   "Anisotropic 16x": "Anisotrópico 16x",
   "Controls how 3D textures are smoothed when viewed at a distance or steep angles. Nearest keeps sharp pixels; Anisotropic 8x is recommended.": "Controla como as texturas 3D são suavizadas à distância ou em ângulos rasos. Nearest mantém pixels nítidos; Anisotrópico 8x é o recomendado.",
   "Pixel art (no filtering)": "Pixel art (sem filtro)",
-  "Draws this material's texture with sharp pixels (Nearest), even when the scene uses mipmaps or anisotropic filtering.": "Desenha a textura deste material com pixels nítidos (Nearest), mesmo quando a cena usa mipmaps ou filtro anisotrópico."
+  "Draws this material's texture with sharp pixels (Nearest), even when the scene uses mipmaps or anisotropic filtering.": "Desenha a textura deste material com pixels nítidos (Nearest), mesmo quando a cena usa mipmaps ou filtro anisotrópico.",
+  "In use now: GTAO": "Em uso agora: GTAO",
+  "In use now: SSAO": "Em uso agora: SSAO",
+  "In use now: ray-traced ambient occlusion": "Em uso agora: oclusão ambiente por ray tracing",
+  "In use now: only the GI probes darken corners": "Em uso agora: só as sondas de GI escurecem os cantos",
+  "In use now: no ambient occlusion": "Em uso agora: nenhuma oclusão ambiente",
+  "In use now: shadow cascades": "Em uso agora: sombras em cascata",
+  "In use now: no sun shadow": "Em uso agora: sol sem sombra",
+  "In use now: ray-traced sun shadow. Cascades stay on for light beams or mirrors": "Em uso agora: sombra do sol por ray tracing. As cascatas continuam ligadas para os feixes de luz ou espelhos",
+  "In use now: ray-traced sun shadow. Cascades are off to save time": "Em uso agora: sombra do sol por ray tracing. Cascatas desligadas para ganhar desempenho",
+  "Ray limit per frame": "Limite de raios por quadro",
+  "Cost: %u probes and %u rays per frame.": "Custo: %u sondas e %u raios por quadro.",
+  "The ray limit is holding the probe budget back. Raise the limit for faster light, lower it for more FPS.": "O limite de raios está segurando o número de sondas. Aumente o limite para a luz reagir mais rápido; diminua para ganhar FPS."
  }
 }

@@ -24,6 +24,11 @@ enum class RenderPassId : std::uint8_t {
   BloomBlurH,
   BloomBlurV,
   BloomComposite,
+  ProbeGi,       // sondas: leitura da grade em meia resolucao, borrao e ampliacao
+  Sss,
+  Volumetric,
+  Fxaa,
+  PostFx,
   Count
 };
 
@@ -32,6 +37,7 @@ enum class RenderViewId : std::uint8_t { Scene, Game, Count };
 
 // Quantidade de passes, para dimensionar arrays.
 inline constexpr std::size_t kRenderPassCount = static_cast<std::size_t>(RenderPassId::Count);
+static_assert(kRenderPassCount <= 32, "o renderer avisa falha de passe com um bit por passe em u32");
 // Quantidade de views, para dimensionar arrays.
 inline constexpr std::size_t kRenderViewCount = static_cast<std::size_t>(RenderViewId::Count);
 
@@ -53,6 +59,11 @@ inline const char* renderPassName(RenderPassId pass) {
     case RenderPassId::BloomBlurH: return "Bloom blur H";
     case RenderPassId::BloomBlurV: return "Bloom blur V";
     case RenderPassId::BloomComposite: return "Bloom composite";
+    case RenderPassId::ProbeGi: return "Probe GI";
+    case RenderPassId::Sss: return "Subsurface scattering";
+    case RenderPassId::Volumetric: return "Volumetric light";
+    case RenderPassId::Fxaa: return "FXAA";
+    case RenderPassId::PostFx: return "Post-processing";
     case RenderPassId::Count: break;
   }
   return "Unknown";
@@ -127,6 +138,7 @@ struct ShadowCacheStats {
   std::uint64_t pointFaceRenderFailures = 0;
   std::uint64_t csmCascadesRendered = 0;   // cascatas CSM redesenhadas
   std::uint64_t csmCascadesReused = 0;     // matriz e casters iguais: mapa mantido
+  std::uint64_t csmCascadesSkipped = 0;    // sol por raio e ninguem mais usa o mapa: nao desenhadas
   std::uint64_t csmCascadesDeferred = 0;   // matriz mudou mas adiada pela cadencia 1/2/4
 
   // Soma os contadores de outro cache de sombra.
@@ -140,6 +152,7 @@ struct ShadowCacheStats {
     pointFaceRenderFailures += other.pointFaceRenderFailures;
     csmCascadesRendered += other.csmCascadesRendered;
     csmCascadesReused += other.csmCascadesReused;
+    csmCascadesSkipped += other.csmCascadesSkipped;
     csmCascadesDeferred += other.csmCascadesDeferred;
   }
 };

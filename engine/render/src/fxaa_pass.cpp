@@ -25,13 +25,13 @@ void FxaaPass::release(rhi::IDevice& dev) {
 
 void FxaaPass::declare(RenderGraph& graph, ImageBit source, ImageBit out) { graph.add({"fxaa", source, out}); }
 
-rhi::TextureId FxaaPass::run(rhi::IDevice& dev, rhi::TextureId source, const FullscreenTriangle& tri, u32 width, u32 height) {
+rhi::TextureId FxaaPass::run(rhi::IDevice& dev, rhi::TextureId source, const FullscreenTriangle& tri, u32 width, u32 height, PassStats* stat) {
   if (!ready() || source.isNull() || width == 0 || height == 0) return kNullHandle;
   const rhi::TextureId out = cachedTarget(dev, targets_, width, height, color_);
   if (out.isNull()) return kNullHandle;
   const FxaaCB cb{{static_cast<f32>(width), static_cast<f32>(height)}, {1.f / static_cast<f32>(width), 1.f / static_cast<f32>(height)}};
   dev.updateBuffer(cb_, &cb, sizeof cb);
-  drawFullscreen(dev, tri, out, {0.f, 0.f, 0.f, 1.f}, pipe_, {cb_}, {source});
+  drawFullscreen(dev, tri, out, {0.f, 0.f, 0.f, 1.f}, pipe_, {cb_}, {source}, kNullHandle, stat);
   return out;
 }
 

@@ -96,6 +96,7 @@ inline std::vector<Entry> build() {
   TS_INT("probeGiGridPreset", lighting.probeGiGridPreset, 0, 2);
   TS_INT("probeGiRaysPerProbe", lighting.probeGiRaysPerProbe, 32, 256);
   TS_INT("probeGiBudget", lighting.probeGiBudget, 16, 512);
+  TS_INT("probeGiFrameRays", lighting.probeGiFrameRays, 1024, 32768);
   TS_FLOAT("probeGiHysteresis", lighting.probeGiHysteresis, 0.80, 0.98);
   TS_FLOAT("probeGiIntensity", lighting.probeGiIntensity, 0.0, 4.0);
   TS_FLOAT("probeGiMinAmbient", lighting.probeGiMinAmbient, 0.0, 1.0);
@@ -155,7 +156,7 @@ inline std::vector<Entry> build() {
   TS_FLOAT("rtDenoiseStrength", lighting.rtDenoiseStrength, 0.0, 1.0);
   TS_BOOL("rtTemporal", lighting.rtTemporal);
   TS_BOOL("rtAo", lighting.rtAo);
-  TS_INT("rtAoRays", lighting.rtAoRays, 1, 64);
+  TS_INT("rtAoRays", lighting.rtAoRays, 1, tool::kMaxRtAoRays);
   TS_FLOAT("rtAoRadius", lighting.rtAoRadius, 0.05, 5.0);
   TS_BOOL("rtShadows", lighting.rtShadows);
   TS_BOOL("rtLocalShadows", lighting.rtLocalShadows);

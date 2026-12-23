@@ -7,10 +7,33 @@
 
 ## Não lançado — 2026-12-23 (Leis de engenharia, som novo e correções)
 
-**Último build de 23/12 (com o passo 3 do render graph):** `Release` sem erros; selftest com 1.177 verificações e 0 falhas; `ctest` 171 de 171, incluindo `window_api_switch`.
+**Último build de 23/12, 16:00 (GI em arquivo próprio, sol por ray tracing sem cascatas):** `Release` sem erros; selftest com 1.223 verificações e 0 falhas; `ctest` 174 de 174 (156 de CPU e 18 de GPU), mais o teste novo `Editor.SettingsStatus`, que passou sozinho depois; imagens dos passes idênticas nas três APIs (3 cenas não suportadas no OpenGL). A primeira rodada do lote teve 2 falhas no selftest e 1 no `ctest`, corrigidas. **Não verificado:** nada disto foi olhado na tela.
+
+**Medição no Bistro, Vulkan, cena parada, uma medida de 200 quadros por caso:**
+
+| Caso | Antes | Depois |
+|---|---|---|
+| Sem ray tracing nem GI | 4,39 ms | 4,59 ms (dentro da variação de outras medições) |
+| Sol por ray tracing | 4,76 ms | 4,65 ms (dentro da variação) |
+| GI por sondas, 8.192 raios | 5,48 ms; p99 18,3 ms | 5,01 ms; p99 8,9 ms |
+| GI por sondas, 2.048 raios | não existia | 4,94 ms (igual a 8.192, dentro da variação) |
+
+Com a cena parada, as cascatas já eram reaproveitadas, por isso desligá-las quase não muda o tempo. O ganho esperado é com câmera ou objetos em movimento, e **não foi medido**. D3D12 também não foi medido neste lote.
+
+**Build anterior de 23/12 (passes separados e Mesh Editor):** `Release` sem erros; selftest com 1.207 verificações e 0 falhas; `ctest` 174 de 174 (156 de CPU e 18 de GPU). O Mesh Editor ainda não foi conferido na tela.
+
+**Build anterior de 23/12 (com o passo 3 do render graph):** `Release` sem erros; selftest com 1.177 verificações e 0 falhas; `ctest` 171 de 171, incluindo `window_api_switch`.
 
 **Build e testes de 23/12, 08:20:** build `Release` sem erros; selftest com 1.176 verificações e 0 falhas; `ctest` 169 de 170 (`window_api_switch` falhou porque a janela de outro programa cobria a do teste; no build das 07:54 passaram os 170). Falta ouvir o som novo e testar em Linux e macOS.
 
+- **Iluminação global, luz do céu dentro de sala fechada:** corrigido. O raio da sonda só ia até 2,5 vezes o espaçamento; parede mais longe que isso contava como céu. Na sala de teste, a parede caiu de 160 para 46 (sem GI é 181), igual em Vulkan e D3D12. Cenas internas com GI ligada ficam **mais escuras** que antes, e isso é o correto.
+- **Sombra do sol por ray tracing desliga as cascatas.** Elas continuam só se um feixe de luz do sol ou um espelho precisar. No modo Light Prism, a sombra deixa de ser contada duas vezes. A janela Settings mostra o que está em uso.
+- **Settings, GI:** novo "Limite de raios por quadro" (1.024 a 32.768; padrão 8.192), com o custo real em sondas e raios. Antes, a GPU cortava em 8.192 sem avisar. O preset Low passa a usar 4.096. O controle de raios de AO vai até 32, que é o limite do shader; antes ia até 64 sem efeito.
+- **GI com ray tracing por hardware** não monta mais a BVH de software só por causa das sondas.
+- **Efeito que falha avisa uma vez** (`TOOL-W167`). Falha do FSR 4 tem código próprio (`TOOL-W166`).
+- **Mesh Editor:** o primeiro clique depois de salvar a cena voltou a valer.
+- **Mesh Editor, malha que quebrava:** corrigido na origem. Bevel, Subdivide, Merge, Fill Holes, Mirror, Delete e Loop Cut trabalhavam em triângulos soltos e abriam frestas ou perdiam a UV. Agora todas usam a malha de polígonos, e os materiais seguem a face. Bevel e Loop Cut agem na aresta selecionada e aceitam valor digitado ou arrasto. Delete no modo Edge apaga as faces da aresta. Link, More e Less valem nos três modos. Mover pontos e desfazer mantêm a seleção. Processo [001](../processos/001_MESH_EDITOR.md). Se a gravação da malha falhar, a edição continua em memória e sai `TOOL-E163`; antes ela se perdia. Faces de 5 lados ou mais, quads de objeto com vários materiais e a seleção ao trocar de objeto também são mantidos. **Ainda abertos:** arrasto lento em malhas acima de 40 mil triângulos, Hide, Unhide e Isolate não existem, Select None não tem botão, e modificadores só agem ao clicar em Apply.
+- **Render graph:** emissão, partículas, volumétrico, FXAA, pós, oclusão, SSS e SSR saíram do `gpu_renderer.hpp` para arquivos próprios, com imagens idênticas nas três APIs.
 - **Leis:** [`140_LEIS_DE_ENGENHARIA.md`](../140_LEIS_DE_ENGENHARIA.md) substitui as regras anteriores. Estado real em [`CONFORMIDADE_LEIS.md`](CONFORMIDADE_LEIS.md). Verificador em `tools/leis/check_laws.py` (testes `Laws.Check` e `Laws.SelfTest`).
 - **Som:** a Principia Sound System passa a ser o único sistema de som. Lê também FLAC, Ogg Vorbis e o áudio de MKV/WebM. Sons longos tocam por streaming; um que não abre agora avisa (`TOOL-W110`). O volume cai de outro jeito no fim da distância.
 - **Scripts:** `ToolScript_Cleanup` passa a rodar (Stop, recarga, objeto apagado, script removido). Script removido no Inspector durante o Play para na hora. Criar uma cena durante o Play encerra o Play antes, sem salvar o estado do jogo.

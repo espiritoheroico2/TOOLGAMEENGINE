@@ -151,7 +151,7 @@ std::string shoot(rhi::IDevice& dev, Case c, Image& out) {
 
   const u32 outW = c.fsr ? 480u : kW, outH = c.fsr ? 270u : kH;
   for (int fr = 0; fr < kFrames; ++fr) {
-    gpu.setBloom(c.bloom, 0.75f, 0.8f);
+    gpu.setBloom(c.bloom, 0.8f);
     gpu.setFxaa(c.fxaa);
     gpu.setPostFx(c.fx);
     if (c.fsr) gpu.setFsr1(true, 0.8f, outW, outH);

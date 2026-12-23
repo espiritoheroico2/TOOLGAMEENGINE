@@ -97,6 +97,7 @@ void selfTestRt(SelfTestContext& t) {
         gr.draw(ed.plane, tool::Mat4::identity(), floorMat);
         gr.draw(ed.cube, tool::Mat4::translation({0.f, 1.f, 0.f}), boxMat);
         gr.end();
+        check(!gr.sunShadowPlan().cascades, (std::string("GPU RT completo (") + tag + "): cascades stay off while the sun shadow is ray-traced").c_str());
         check(gr.sunShadowActive() && gr.rtReflectionsActive(), (std::string("GPU RT completo (") + tag + "): SunSoft + Reflections + GI + AO + LocalShadows executam via RayQuery").c_str());
 
         { // Regressao lpEmBuf_: DXR Reflexos sem GI/Sombras (e sem BVH Light Prism) executa limpo

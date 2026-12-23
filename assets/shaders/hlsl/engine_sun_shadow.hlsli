@@ -94,10 +94,12 @@ float CsmVisibility(float3 worldPos, float3 N, float viewDepth) {
     return vis;
 }
 
-// Visibilidade do sol: sunFromRt = 1 usa o mapa por raio (sunvis.hlsl), 0 usa as cascatas.
+// Visibilidade do sol (sun_shadow_plan.hpp): 0 = cascatas, 1 = mapa por raio (sunvis.hlsl), 2 = sem sombra aqui, o passe
+// de tela da Light Prism escurece depois.
 // SunVisMap (R32F, 1 = luz, 0 = sombra) e lido pelo pixel, no tamanho da tela. Mesmo papel que CsmVisibility, sem o mapa de cascata.
 Texture2D<float> SunVisMap : register(t20);
 float SunShadowVisibility(float3 worldPos, float3 N, float viewDepth, float2 pixelPos, float sunFromRt) {
+    if (sunFromRt > 1.5f) return 1.0f;
     if (sunFromRt > 0.5f) return SunVisMap.Load(int3(int2(pixelPos), 0));
     return CsmVisibility(worldPos, N, viewDepth);
 }

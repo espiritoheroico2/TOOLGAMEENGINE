@@ -29,7 +29,7 @@ public:
 
   // `identity`: buffer de instancia identidade do renderer (pode ser nulo). False = nada foi desenhado.
   bool run(rhi::IDevice& dev, std::span<const Mask> masks, const Images& images, const View& view, rhi::BufferId identity,
-           const FullscreenTriangle& tri);
+           const FullscreenTriangle& tri, PassStats* stat = nullptr);
 
 private:
   rhi::ShaderId maskVs_, maskPs_, blurVs_, blurHPs_, blurVPs_;

@@ -13,6 +13,7 @@ Atualizado em 2026-12-23. O que já foi feito está no [`BOOK.md`](../BOOK.md) e
 
 | Documento | Quando consultar |
 |---|---|
+| [`processos/LIVRO_DO_JUIZ.md`](processos/LIVRO_DO_JUIZ.md) | Processos julgados pelo Juiz e suas sentenças |
 | [`planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md`](planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) | Ordem de trabalho atual: comece aqui |
 | [`planos/00_MASTER_INDICE_E_ROADMAP.md`](planos/00_MASTER_INDICE_E_ROADMAP.md) | Mapa dos planos, portões de aceite e pendências herdadas |
 | [`planos/01_AUDITORIA_ENGENHARIA_E_REFATORACAO_EDITOR.md`](planos/01_AUDITORIA_ENGENHARIA_E_REFATORACAO_EDITOR.md) | Refatoração do editor, undo, erros, logs |

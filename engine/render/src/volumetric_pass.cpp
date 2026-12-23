@@ -124,16 +124,16 @@ void VolumetricPass::declare(RenderGraph& graph, const Bits& b) {
 }
 
 rhi::TextureId VolumetricPass::run(rhi::IDevice& dev, const Images& im, const Shadows& shadows, const FullscreenTriangle& tri,
-                                   u32 width, u32 height) {
+                                   u32 width, u32 height, PassStats* stat) {
   const u32 hw = (width + 1) / 2, hh = (height + 1) / 2;
   const rhi::TextureId half = cachedTarget(dev, halfLru_, hw, hh, rhi::Format::RGBA16F);
   const rhi::TextureId blur = cachedTarget(dev, blurLru_, hw, hh, rhi::Format::RGBA16F);
   const rhi::TextureId out = cachedTarget(dev, outLru_, width, height, colorFmt_);
   if (half.isNull() || blur.isNull() || out.isNull()) return kNullHandle;
   drawFullscreen(dev, tri, half, {0.f, 0.f, 0.f, 0.f}, marchPipe_, {cb_, shadows.csm, shadows.point},
-                 {im.gbuf, im.csm[0], im.csm[1], im.csm[2], im.csm[3], im.point[0], im.point[1], im.point[2], im.point[3]});
-  drawFullscreen(dev, tri, blur, {0.f, 0.f, 0.f, 0.f}, blurPipe_, {cb_}, {half});
-  drawFullscreen(dev, tri, out, {0.f, 0.f, 0.f, 1.f}, applyPipe_, {cb_}, {im.gbuf, im.source, blur});
+                 {im.gbuf, im.csm[0], im.csm[1], im.csm[2], im.csm[3], im.point[0], im.point[1], im.point[2], im.point[3]}, kNullHandle, stat);
+  drawFullscreen(dev, tri, blur, {0.f, 0.f, 0.f, 0.f}, blurPipe_, {cb_}, {half}, kNullHandle, stat);
+  drawFullscreen(dev, tri, out, {0.f, 0.f, 0.f, 1.f}, applyPipe_, {cb_}, {im.gbuf, im.source, blur}, kNullHandle, stat);
   return out;
 }
 

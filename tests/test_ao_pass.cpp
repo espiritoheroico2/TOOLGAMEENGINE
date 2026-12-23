@@ -68,7 +68,7 @@ TEST(ao_pass_gtao_runs_half_resolution_then_upsamples) {
   CHECK(a.draws[0].tex[0] == r.img.gbuf && a.draws[0].tex[1].isNull());
   CHECK(b.draws[0].tex[0] == r.img.gbuf && b.draws[0].tex[1] == a.target);
   CHECK(c.draws[0].tex[0] == r.img.gbuf && c.draws[0].tex[1] == b.target);
-  CHECK(r.draws() == 0);   // o original nao conta os desenhos do GTAO
+  CHECK(stat(r, RenderPassId::Ssao).drawCalls == 1 && stat(r, RenderPassId::SsaoBlur).drawCalls == 2 && r.draws() == 3);
   const size_t live = r.dev.liveResources();
   CHECK(r.run(Method::Gtao) && r.dev.liveResources() == live);   // alvos de meia resolucao reaproveitados
   CHECK(r.clean());

@@ -30,7 +30,7 @@ public:
   static void declare(RenderGraph& graph, const Bits& bits);
 
   // Devolve a imagem escrita, ou nulo se um alvo nao pode ser criado (a imagem de entrada segue valendo).
-  rhi::TextureId run(rhi::IDevice& dev, const Images& images, const Shadows& shadows, const FullscreenTriangle& tri, u32 width, u32 height);
+  rhi::TextureId run(rhi::IDevice& dev, const Images& images, const Shadows& shadows, const FullscreenTriangle& tri, u32 width, u32 height, PassStats* stat = nullptr);
 
 private:
   bool ready_ = false;

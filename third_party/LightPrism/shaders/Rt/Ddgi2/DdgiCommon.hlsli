@@ -5,6 +5,9 @@
 
 #include "../../Common/LightTypes.hlsli"
 
+// Alcance dos raios das sondas, em metros. Separado de ddgiMaxDistance, que so limita a visibilidade guardada no atlas:
+// com um alcance curto, parede longe contava como ceu e a luz de fora entrava em sala fechada.
+#define DDGI_RAY_LENGTH 1000.0f
 #define DDGI_IRR_INTERIOR  8
 #define DDGI_IRR_TILE      10
 #define DDGI_DIST_INTERIOR 16

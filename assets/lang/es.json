@@ -1368,6 +1368,18 @@
   "Anisotropic 16x": "Anisotrópico 16x",
   "Controls how 3D textures are smoothed when viewed at a distance or steep angles. Nearest keeps sharp pixels; Anisotropic 8x is recommended.": "Controla cómo se suavizan las texturas 3D a distancia o en ángulos rasantes. Nearest mantiene píxeles nítidos; Anisotrópico 8x es lo recomendado.",
   "Pixel art (no filtering)": "Pixel art (sin filtro)",
-  "Draws this material's texture with sharp pixels (Nearest), even when the scene uses mipmaps or anisotropic filtering.": "Dibuja la textura de este material con píxeles nítidos (Nearest), incluso cuando la escena usa mipmaps o filtrado anisotrópico."
+  "Draws this material's texture with sharp pixels (Nearest), even when the scene uses mipmaps or anisotropic filtering.": "Dibuja la textura de este material con píxeles nítidos (Nearest), incluso cuando la escena usa mipmaps o filtrado anisotrópico.",
+  "In use now: GTAO": "En uso ahora: GTAO",
+  "In use now: SSAO": "En uso ahora: SSAO",
+  "In use now: ray-traced ambient occlusion": "En uso ahora: oclusión ambiental por ray tracing",
+  "In use now: only the GI probes darken corners": "En uso ahora: solo las sondas de GI oscurecen las esquinas",
+  "In use now: no ambient occlusion": "En uso ahora: sin oclusión ambiental",
+  "In use now: shadow cascades": "En uso ahora: sombras en cascada",
+  "In use now: no sun shadow": "En uso ahora: sol sin sombra",
+  "In use now: ray-traced sun shadow. Cascades stay on for light beams or mirrors": "En uso ahora: sombra del sol por ray tracing. Las cascadas siguen activas para los haces de luz o espejos",
+  "In use now: ray-traced sun shadow. Cascades are off to save time": "En uso ahora: sombra del sol por ray tracing. Cascadas apagadas para ganar rendimiento",
+  "Ray limit per frame": "Límite de rayos por fotograma",
+  "Cost: %u probes and %u rays per frame.": "Costo: %u sondas y %u rayos por fotograma.",
+  "The ray limit is holding the probe budget back. Raise the limit for faster light, lower it for more FPS.": "El límite de rayos está frenando el número de sondas. Súbelo para que la luz reaccione antes; bájalo para ganar FPS."
  }
 }

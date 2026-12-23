@@ -755,7 +755,7 @@ inline tool::Json saveLightingSettings(const tool::LightingSettings& s) {
   o.set("probeGiMultiBounce", s.probeGiMultiBounce);
   o.set("probeGiContactGi", static_cast<double>(s.probeGiContactGi));
   o.set("probeGiPreset", s.probeGiPreset); o.set("probeGiGridPreset", s.probeGiGridPreset);
-  o.set("probeGiRaysPerProbe", static_cast<double>(s.probeGiRaysPerProbe)); o.set("probeGiBudget", static_cast<double>(s.probeGiBudget));
+  o.set("probeGiRaysPerProbe", static_cast<double>(s.probeGiRaysPerProbe)); o.set("probeGiBudget", static_cast<double>(s.probeGiBudget)); o.set("probeGiFrameRays", static_cast<double>(s.probeGiFrameRays));
   o.set("probeGiHysteresis", static_cast<double>(s.probeGiHysteresis));
   o.set("probeGiNormalBiasScale", static_cast<double>(s.probeGiNormalBiasScale));
   o.set("probeGiViewBiasScale", static_cast<double>(s.probeGiViewBiasScale));
@@ -783,7 +783,7 @@ inline tool::Json saveLightingSettings(const tool::LightingSettings& s) {
   if (s.rtLayerMask != ~0ull) o.set("rtLayerMask", std::to_string(s.rtLayerMask));
   o.set("rtReflections", s.rtReflections); o.set("rtReflectionDistance", static_cast<double>(s.rtReflectionDistance));
   o.set("rtGi", s.rtGi); o.set("rtGiRays", static_cast<double>(s.rtGiRays)); o.set("rtGiDistance", static_cast<double>(s.rtGiDistance));
-  o.set("bloom", s.bloom); o.set("bloomThreshold", static_cast<double>(s.bloomThreshold)); o.set("bloomStrength", static_cast<double>(s.bloomStrength));
+  o.set("bloom", s.bloom); o.set("bloomStrength", static_cast<double>(s.bloomStrength));
   o.set("ambientIntensity", static_cast<double>(s.ambientIntensity)); o.set("preExposure", static_cast<double>(s.preExposure));
   o.set("tonemapMode", settings_model::ClampTonemapMode(s.tonemapMode));
   return o;
@@ -823,6 +823,7 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.probeGiGridPreset = std::clamp(static_cast<int>(ser::num(o, "probeGiGridPreset", 0.f)), 0, 2);
   s.probeGiRaysPerProbe = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "probeGiRaysPerProbe", 64.f)), 32, 256));
   s.probeGiBudget = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "probeGiBudget", 32.f)), 16, 512));
+  s.probeGiFrameRays = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "probeGiFrameRays", 8192.f)), 1024, 32768));
   s.probeGiHysteresis = ser::clampNum(o, "probeGiHysteresis", 0.90f, 0.80f, 0.98f);
   s.probeGiNormalBiasScale = ser::clampNum(o, "probeGiNormalBiasScale", 1.0f, 0.25f, 2.5f);
   s.probeGiViewBiasScale = ser::clampNum(o, "probeGiViewBiasScale", 1.0f, 0.25f, 2.5f);
@@ -855,7 +856,7 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.rtTemporal = ser::flag(o, "rtTemporal", true);
   s.rtDenoiseStrength = ser::clampNum(o, "rtDenoiseStrength", 0.85f, 0.f, 1.f);
   s.rtAo = ser::flag(o, "rtAo", false);
-  s.rtAoRays = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "rtAoRays", 3.f)), 1, 64));
+  s.rtAoRays = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "rtAoRays", 3.f)), 1, static_cast<int>(tool::kMaxRtAoRays)));
   s.rtAoRadius = ser::clampNum(o, "rtAoRadius", 0.6f, 0.05f, 5.f);
   s.rtShadows = ser::flag(o, "rtShadows", false);
   s.rtLocalShadows = ser::flag(o, "rtLocalShadows", false);
@@ -871,7 +872,6 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.rtGiRays = static_cast<tool::u32>(std::clamp(static_cast<int>(ser::num(o, "rtGiRays", 1.f)), 1, 16));
   s.rtGiDistance = ser::clampNum(o, "rtGiDistance", 8.f, 0.5f, 200.f);
   s.bloom = ser::flag(o, "bloom", false);
-  s.bloomThreshold = ser::clampNum(o, "bloomThreshold", 0.75f, 0.f, 1.f);
   s.bloomStrength = ser::clampNum(o, "bloomStrength", 0.8f, 0.f, 4.f);
   s.splitLambda = ser::clampNum(o, "splitLambda", 0.7f, 0.f, 1.f);
   s.shadowDistance = ser::clampNum(o, "shadowDistance", 100.f, 0.f, 5000.f);   // projeto sem o campo: 100 m (padrao novo)
