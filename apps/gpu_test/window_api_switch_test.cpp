@@ -27,6 +27,12 @@ static SR::FramePacket strip(float w) {
   return p;
 }
 static HWND hwnd(SDL_Window* w) { return (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(w), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr); }
+// Pontos cobertos por outro programa: o Windows so deixa por a janela na frente quem tem o primeiro plano. Nao medidos.
+static int covered = 0;
+static bool foreign(POINT p) {
+  DWORD pid = 0; if (HWND o = WindowFromPoint(p)) GetWindowThreadProcessId(o, &pid);
+  const bool f = pid != GetCurrentProcessId(); covered += f; return f;
+}
 static bool shows(HWND h, int r, int g, int b, const char* what, bool top = false) {
   RECT c; GetClientRect(h, &c); bool ok = true;
   SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);   // outro programa "sempre na frente" cobria a janela
@@ -35,13 +41,14 @@ static bool shows(HWND h, int r, int g, int b, const char* what, bool top = fals
   const POINT at[4] = {{c.right / 2, 10}, {c.right / 2, kStripH + 20}, {c.right / 2, c.bottom / 2}, {c.right - 10, c.bottom - 10}};
   const int back[3] = {r, g, b};
   for (POINT p : at) { const int* want = top && p.y < kStripH ? kStrip : back; r = want[0]; g = want[1]; b = want[2];
-    ClientToScreen(h, &p); COLORREF v = GetPixel(s, p.x, p.y);
+    ClientToScreen(h, &p); if (foreign(p)) continue;
+    COLORREF v = GetPixel(s, p.x, p.y);
     if (abs(GetRValue(v) - r) > 6 || abs(GetGValue(v) - g) > 6 || abs(GetBValue(v) - b) > 6) { std::printf("  %s: tela=%d,%d,%d pedido=%d,%d,%d\n", what, GetRValue(v), GetGValue(v), GetBValue(v), r, g, b); ok = false; } }
   ReleaseDC(nullptr, s);
   POINT m{c.right / 2, c.bottom / 2}; ClientToScreen(h, &m);
-  if (HWND over = WindowFromPoint(m); over != h) {   // diz quem esta na frente: pode ser um defeito nosso ou outro programa por cima
-    char cls[64] = "?"; DWORD pid = 0; GetClassNameA(over, cls, sizeof cls); GetWindowThreadProcessId(over, &pid);
-    std::printf("  %s: o mouse nao chega na janela principal (na frente: %s, %s)\n", what, cls, pid == GetCurrentProcessId() ? "deste teste" : "de outro programa"); ok = false;
+  if (HWND over = WindowFromPoint(m); over != h && !foreign(m)) {   // uma janela deste teste por cima da principal: defeito nosso
+    char cls[64] = "?"; GetClassNameA(over, cls, sizeof cls);
+    std::printf("  %s: o mouse nao chega na janela principal (na frente: %s, deste teste)\n", what, cls); ok = false;
   }
   return ok;
 }
@@ -80,5 +87,7 @@ int main(int argc, char** argv) {
   }
   sdl("SDL Direct3D 11 de volta");
   std::printf("%d falha(s), %d erro(s) da RHI\n", bad, (int)debug().count(Severity::Error));
-  pw.destroy(); SDL_DestroyWindow(win); SDL_Quit(); return bad ? 1 : 0;
+  pw.destroy(); SDL_DestroyWindow(win); SDL_Quit();
+  if (!bad && covered) { std::printf("%d ponto(s) cobertos por outro programa: teste pulado, nada foi aprovado\n", covered); return 77; }
+  return bad ? 1 : 0;
 }

@@ -1,4 +1,5 @@
 // Autoteste do editor (selftest.hpp), parte: fisica, Tools, Play e Stop, hierarquia, Shader Nodes e particulas.
+#include "script_check.hpp"
 #include "selftest_context.hpp"
 #include "hierarchy_text_scale.hpp"
 #include "mesh_edit.hpp"
@@ -178,7 +179,7 @@ void selfTestPlay(SelfTestContext& t) {
   { ed.sceneInfo.physics.gravity[0] = 1.5f; ed.sceneInfo.physics.gravity[2] = -3.f; ed.saveScene(); ed.openScene("Main", false);
     check(ed.sceneInfo.physics.gravity[0] == 1.5f && ed.sceneInfo.physics.gravity[2] == -3.f, "world gravity on any axis persists in the scene"); }
 
-  { tool::Entity ca = ed.principalCameras()[0]; ed.scene.world().removeTag(ca, ed.scene.tag("Principal")); ed.scene.world().addTag(ca, ed.scene.tag("camPrincipal"));
+  { tool::Entity ca = ed.makeCamera(false); ed.setPrincipal(ca, true); ed.scene.world().removeTag(ca, ed.scene.tag("Principal")); ed.scene.world().addTag(ca, ed.scene.tag("camPrincipal"));
     ed.projSettings.link("camPrincipal", "Principal");
     check(ed.principalCameras().size() >= 1 && ed.isPrincipal(ca), "a camera tagged with a Principal alias counts as Principal"); }
   { editor::FrameProfiler pf; for (int i = 0; i < 50; ++i) { pf.beginFrame(); pf.add(Zone::Ui, 2.f); pf.add(Zone::Physics, 1.f); } const auto st = pf.stats();

@@ -41,6 +41,7 @@ cbuffer DeferredFrameCB : register(b4) {
 Texture2D<float4> GBuffer0 : register(t0);
 Texture2D<float4> GBuffer1 : register(t7);
 Texture2D<float>  AoMap    : register(t14);
+#include "engine_ao.hlsli"
 Texture2D<float4> GBuffer2 : register(t17);
 Texture2D<float>  DepthTex : register(t18);
 Texture2D<float4> GiMap    : register(t21);
@@ -126,7 +127,7 @@ float4 PSMain(VSOut i) : SV_Target {
   s.roughness = rough;
 
   // Ambient IBL with Fdez-Aguera multi-scattering, DDGI GiMap, and Lagarde specular occlusion.
-  float ao = AoMap.Load(int3(px, 0));
+  float ao = EngineAo(px);
   float NoV = max(dot(N, s.V), 1e-4f);
   float3 F0 = lerp(float3(0.04f, 0.04f, 0.04f), albedo, metal);
   float2 ab = BrdfLutBilinear(NoV, s.roughness);

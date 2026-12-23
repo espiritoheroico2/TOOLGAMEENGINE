@@ -69,6 +69,7 @@ SamplerState TexAniso16   : register(s7);
 #endif
 Texture2D<float4> GiMap : register(t21); // GI por sondas (gi_probes.hlsl): rgb = irradiancia/pi, a = quanto substitui o ambiente da cena (0 = desligada)
 Texture2D<float> AoMap : register(t14); // AO (gtao.hlsl ou ssao.hlsl): 1 = sem oclusao; so afeta a luz ambiente, como na Light Prism  // Load, sem sampler: amostragem "mais proximo" com repeticao
+#include "engine_ao.hlsli"
 StructuredBuffer<SssProfileGPU> SssProfiles : register(t22); // Perfis SSS por material (0 = Off, 1..63 = Physical Burley / Stylized SSP)
 
 struct VSIn  { float3 pos : ATTRIB0; float3 normal : ATTRIB1; float2 uv : ATTRIB2;
@@ -324,7 +325,7 @@ float4 PSMain(VSOut i) : SV_Target {
   s.roughness = max(s.roughness, LP_MIN_ROUGHNESS);
 
   // Luz ambiente (IBL, como Ibl::IblEvaluate da LightPrism) com compensacao de multiplo espalhamento (Fdez-Aguera).
-  float ao = AoMap.Load(int3(int2(i.clip.xy), 0));
+  float ao = EngineAo(int2(i.clip.xy));
   float NoV = max(dot(N, s.V), 1e-4f);
   float3 F0 = lerp(float3(0.04f, 0.04f, 0.04f), albedo, metal);
   float2 ab = BrdfLutBilinear(NoV, s.roughness);            // A = escala de F0, B = vies (split-sum)

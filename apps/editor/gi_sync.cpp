@@ -5,7 +5,6 @@
 //
 // Objeto em movimento fica FORA da grade enquanto se move e volta quando para: a luz rebatida dele e pequena perto do custo de refazer a
 // BVH e reabrir a media de todas as sondas sem parar. Quem se move muito espera cada vez mais para voltar (RestTracker).
-#pragma once
 #include "editor_state.hpp"
 
 #include <algorithm>
@@ -15,14 +14,14 @@
 
 namespace editor {
 
-inline void Editor::giReset() {
+void Editor::giReset() {
   gi_.probes.stop();   // nao espera a thread: ela termina sozinha e o resultado velho e descartado
   gi_.tracks.clear(); gi_.meshes.clear(); gi_.lightSent = false; gi_.sig = 0; gi_.geoSent = false; gi_.pending = false;
   gi_.nextCheck = {};
 }
 
 // Media da textura: a sonda ve a cor do material, nao o texel. Amostra 16 x 16 pontos, uma vez por textura.
-inline tool::Vec3 Editor::giTextureMean(const tool::Texture* t) {
+tool::Vec3 Editor::giTextureMean(const tool::Texture* t) {
   if (!t || !t->valid() || t->id == 0) return {1.f, 1.f, 1.f};
   if (auto it = gi_.texMean.find(t->id); it != gi_.texMean.end()) return it->second;
   tool::Vec3 sum{};
@@ -34,7 +33,7 @@ inline tool::Vec3 Editor::giTextureMean(const tool::Texture* t) {
   return gi_.texMean[t->id] = sum * (1.f / 256.f);
 }
 
-inline std::shared_ptr<const tool::GiMesh> Editor::giMeshOf(const tool::Mesh& m) {
+std::shared_ptr<const tool::GiMesh> Editor::giMeshOf(const tool::Mesh& m) {
   auto& c = gi_.meshes[&m];
   c.used = gi_.gather;
   if (!c.mesh || c.revision != m.revision || c.verts != m.pos.size() || c.indices != m.idx.size()) {
@@ -78,7 +77,7 @@ template <class F> void Editor::giEachObject(F&& fn) {
 }
 
 // Chamado por vista, antes de gpu.setLighting. `sun` = luz direcional do quadro (nullptr = sem sol).
-inline void Editor::giSync(const tool::Camera& cam, int vi, const tool::Light* sun, const tool::Vec3& ambient) {
+void Editor::giSync(const tool::Camera& cam, int vi, const tool::Light* sun, const tool::Vec3& ambient) {
   using Clock = std::chrono::steady_clock;
   const tool::LightingSettings& L = sceneInfo.render.lighting;
   if (!L.probeGi || sceneInfo.twoD || !gpu.probeGiAvailable()) {
@@ -282,7 +281,7 @@ inline void Editor::giSync(const tool::Camera& cam, int vi, const tool::Light* s
 }
 
 namespace {
-inline float giHalfToFloat(std::uint16_t h) {
+float giHalfToFloat(std::uint16_t h) {
   const std::uint32_t sign = static_cast<std::uint32_t>(h & 0x8000u) << 16;
   const std::uint32_t exp = (h >> 10) & 0x1Fu;
   const std::uint32_t mant = h & 0x03FFu;
@@ -309,7 +308,7 @@ inline float giHalfToFloat(std::uint16_t h) {
 
 // Desenha esferas coloridas nas sondas de GI visiveis para debug (sem sombra, sem bloom e sem entrar na BVH).
 // Modos: 0=Off, 1=Irradiance, 2=Probe State (Valid/Relocated/Dead/Unborn), 3=WallMask & BorderFade.
-inline void Editor::drawGiDebugProbes(const tool::Camera& cam, const tool::Frustum& frustum) {
+void Editor::drawGiDebugProbes(const tool::Camera& cam, const tool::Frustum& frustum) {
   const tool::LightingSettings& L = sceneInfo.render.lighting;
   const int mode = L.probeGiDebugMode != 0 ? std::clamp(L.probeGiDebugMode, 0, 3) : (L.probeGiDebug ? 1 : 0);
   if (cam.ortho || !L.probeGi || mode == 0 || probeBaking_) return;

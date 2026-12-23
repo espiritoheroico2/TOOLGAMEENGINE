@@ -1,5 +1,5 @@
-// O que as partes do autoteste compartilham. Elas rodam em ordem, sobre o MESMO editor: uma parte ve os objetos
-// que a anterior deixou, entao trocar a ordem pode mudar o resultado.
+// O que as partes do autoteste compartilham. Na rodada completa elas usam o MESMO editor, em ordem; com --selftest-suite cada
+// uma roda sozinha, num editor novo. Uma parte nao pode depender do que a anterior deixou.
 #pragma once
 #include "selftest.hpp"
 #include "editor_state.hpp"

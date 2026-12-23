@@ -6,7 +6,7 @@
 >
 > **Estado (23/12, madrugada):**
 > - B, C, D, E1 e E2 compilados e testados em 23/12 (08:20): selftest 1.176/0, `ctest` 169 de 170 (`window_api_switch` depende de a janela do teste estar à frente).
-> - A (som) entregue e testado de forma automática; falta ouvir. O lote E3 está no código; E4 em andamento; depois E5, F e G.
+> - A (som) entregue e testado de forma automática; falta ouvir. Os lotes E3, E4 e as partes 1 e 2 do E5 estão no código; depois F (com `renderScene`) e G.
 > - Depois do G, o foco é a base (seção 4, bloco H).
 > - Entraram neste plano duas auditorias de 22/12, conferidas no código (seção 5).
 
@@ -156,14 +156,19 @@ Vem antes de qualquer refatoração, para a próxima regressão aparecer no test
 | E1 | `editor_hier`, `em_sync`, `editor_play`, `scene_logic`, `editor_scripts` e `ecs_test` | Desfaz o ciclo. Sem isso, cada `.cpp` novo arrastaria tudo junto |
 | E2 (feito em 23/12) | `selftest.hpp` (5.469 linhas) virou `selftest_context.hpp` e oito `.cpp` por tema | Só dois arquivos o incluíam |
 | E3 (no código em 23/12) | `settings_panel`, `inspector_panel`, `hierarchy_panel`, `scene_view_panel` e `assets_spriteui`: 9.656 linhas de cabeçalho viraram 3.006 de cabeçalho e dez `.cpp` | Poucos dependentes, entre 2 e 5 cada |
-| E4 | `editor_settings_controller`, `editor_workspace_panels` e `editor_view_panels` | Dependem do estado do `main.cpp`; precisam antes de um contexto explícito |
-| E5 | `Editor` dividido por responsabilidade (etapa 7) | Só depois que os lotes anteriores mostrarem quem usa o quê |
+| E4 (no código em 23/12) | `editor_settings_controller`, `editor_workspace_panels` e `editor_view_panels` viraram cabeçalhos curtos e onze `.cpp`. Com o E3, oito cabeçalhos que somavam 15.037 linhas | Dependem do estado do `main.cpp` |
+| E5, partes 1 e 2 (no código em 23/12) | Oito métodos do `Editor` foram para `.cpp` por tema, `gi_sync.hpp` virou `.cpp` e três includes sem uso saíram. `editor_state.hpp`: 4.530 → 4.074 linhas | Mover corpo não muda nenhum ponto de uso |
+| E5, parte 3 | `renderScene` (1.298 linhas) quebrado em passos | Só mover não basta: entra junto com o bloco F |
+| E5, parte 4 (etapa 7) | Grupos de campos em estruturas próprias | Tira poucas linhas e toca centenas de pontos; por isso fica por último |
 
 - **Medido no E2 (só compilar um arquivo, /O2):** `main.cpp` 125 → 118 s, e 113 s com o cabeçalho pré-compilado. `editor_play.cpp` 35 → 10 s. Build completo: 12,7 min. Ou seja, separar o selftest **não** resolveu o tempo do `main.cpp`; o que pesa ali são os painéis e o laço principal (E3 e E4). O outro custo é ler `editor_state.hpp` (cerca de 25 s por `.cpp`): o cabeçalho pré-compilado alivia, e o E5 é que resolve.
-- **`gi_sync.hpp` no E1:** ele também está no ciclo (medido em 22/12). Continua só cabeçalho, porque o bloco G decide se ele fica, mas sai do rodapé de `editor_state.hpp` e passa a ser incluído por quem usa.
+- **`gi_sync.hpp` no E1:** ele também está no ciclo (medido em 22/12). No E1 saiu do rodapé de `editor_state.hpp`. No E5 virou `gi_sync.cpp`, porque a biblioteca do editor precisava dele para ligar sozinha.
 - **Regra:** mover, sem mudar comportamento. Cada lote é compilado em separado; o build é o único do fim.
 - **Limites do desenho:** nenhum `editor_core.cpp` gigante, nenhum singleton e nenhum `EditorManager` que só troque o nome do problema.
-- **Antes do E5:** inventário dos campos de `Editor` por quem lê e quem escreve. A divisão sai dele, não do palpite.
+- **Inventário do `Editor` (23/12, por script, sem compilador):** 490 campos de dados, 164 métodos e cerca de 7 mil acessos.
+  - Os quatro contextos do plano 12 não batem com os dados: o de renderização sozinho teria cerca de 200 campos, e `scene` e `project` são lidos por quase todos os painéis.
+  - Primeiros grupos que dá para separar: edição do Canvas (7 campos, 23 usos), Sprite Editor (19 campos, 337 usos) e tabela de perfis SSS (9 campos, 32 usos). Os três juntos tiram cerca de 136 linhas.
+  - Oito campos parecem sem uso. Falta conferir um a um antes de apagar.
 - **Módulos `INTERFACE` da engine:** desenhar o grafo de dependências e converter no máximo dois pilotos para `.cpp`.
 - **Medir antes do E1 e depois de cada lote:** tempo para recompilar após tocar em `main.cpp`, em `settings_panel.hpp` e em `editor_state.hpp`.
 - **Aceite:** mesma contagem de verificações do selftest; nenhum ciclo de includes, conferido por um teste; tempo de recompilação menor.

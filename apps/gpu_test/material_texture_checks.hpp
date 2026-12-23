@@ -54,6 +54,37 @@ inline bool spriteKeepsTexture(TopView& v) {
   return ok;
 }
 
+// Espelho planar: uma caixa que so recebe luz ambiente. O reflexo usa a textura neutra de oclusao (1x1); lida fora do
+// tamanho, ela valia 0 e a caixa refletida saia preta.
+inline bool mirrorKeepsAmbient(TopView& v) {
+  const tool::Mesh floor = tool::Mesh::plane(4.f), box = tool::Mesh::cube(2.f);
+  v.gpu.forget(floor); v.gpu.forget(box);
+  tool::Material m{{0.8f, 0.8f, 0.8f}, 1.f, 0.f, false, false}; m.doubleSided = true;
+  tool::Material dark = m; dark.albedo = {0, 0, 0};
+  tool::render::mirror::Settings s; s.on = true; s.resScale = 1.f;
+  const tool::Camera saved = v.cam;
+  v.cam.eye = {0, 1.f, 2.f}; v.cam.up = {0, 1, 0};
+  const tool::Mat4 view = tool::Mat4::lookAt(v.cam.eye, v.cam.target, v.cam.up), proj = v.cam.projection(320, 180);
+  auto center = [&](bool withBox) {   // soma dos canais no centro; -1 = nao leu
+    std::vector<tool::u8> img; tool::u32 w = 0, h = 0;
+    for (int i = 0; i < 2; ++i) {
+      v.gpu.begin(v.cam, {0, 0, 0});
+      if (!v.gpu.setLighting(v.rig, view, proj)) return -1;
+      v.gpu.drawMirror(floor, tool::Mat4{}, dark, s);
+      if (withBox) v.gpu.draw(box, tool::Mat4::translation({0, 1.f, -3.f}), m);
+      v.gpu.end(); v.dev.present();
+    }
+    if (!v.gpu.readback(img, w, h) || img.size() != 320u * 180u * 4u) return -1;
+    const tool::u8* c = &img[(90u * 320u + 160u) * 4u];
+    return c[0] + c[1] + c[2];
+  };
+  const int empty = center(false), lit = center(true);
+  v.cam = saved; v.gpu.forget(floor); v.gpu.forget(box);
+  const bool ok = empty >= 0 && lit > empty + 60;
+  std::printf("luz ambiente no espelho: sem caixa %d, com caixa %d (esperado: bem mais claro) %s\n", empty, lit, ok ? "ok" : "FALHA");
+  return ok;
+}
+
 // Blocos do compressor nativo lidos pela GPU: BC7 com a cor certa e BC4 (1 canal) como cinza, nao como vermelho.
 inline bool nativeBlocksKeepColor(TopView& v) {
   const tool::Mesh plane = tool::Mesh::plane(1.f); v.gpu.forget(plane);
@@ -113,9 +144,9 @@ inline bool objectMemoryIsExact(TopView& v) {
   v.gpu.forget(plane); v.gpu.forgetTexture(t.id);
   const tool::u64 after = mem->total() - base;
   // Bloom: os alvos nascem quando ele liga (brilho e saida, 4 bytes por pixel; dois de meia resolucao, 8) e saem ao desligar.
-  const tool::u64 idle = mem->total(), wantBloom = 320u * 180u * 8u + 160u * 90u * 16u;
+  draw(); const tool::u64 idle = mem->total(), wantBloom = 320u * 180u * 8u + 160u * 90u * 16u;
   v.gpu.setBloom(true, 0.75f, 0.f); draw(); const tool::u64 bloom = mem->total() - idle;
-  v.gpu.setBloom(false, 0.75f, 0.f); settle(); const tool::u64 left = mem->total() - idle; v.gpu.forget(plane); v.quiet = false;
+  v.gpu.setBloom(false, 0.75f, 0.f); settle(); draw(); const tool::u64 left = mem->total() - idle; v.gpu.forget(plane); v.quiet = false;
   std::printf("alvos do bloom: %llu bytes ligado (esperado %llu), %llu depois de desligar\n", static_cast<unsigned long long>(bloom),
               static_cast<unsigned long long>(wantBloom), static_cast<unsigned long long>(left));
   std::printf("memoria por objeto: malha %llu, textura %llu (esperado %llu), 20 quadros depois %llu, ao soltar %llu\n",

@@ -4,6 +4,7 @@
 // O estado esta em editor_state.hpp; Assets/Scenes em assets_panel.hpp; componentes em components.hpp.
 // Uso: tool_editor [--frames N] [--api vulkan|opengl|d3d12|d3d11] [--bench-frames N] [--bench-warmup N] [--bench-dt S] [--no-occlusion] [--lang pt-BR] [--tab N] [--play] [--screenshot-tab ...]
 //   (N > 0 roda sem interacao e sai; usado nos testes automaticos)
+#include "perf_warnings.hpp"
 #include "dev_flags.hpp"
 #include "bench_report.hpp"
 #include "assets_panel.hpp"
@@ -12,7 +13,6 @@
 #include <cctype>
 #include "editor_state.hpp"
 #include "console_commands.hpp"   // consoleHostOf; via ecs_test.hpp: createInstanceScene, benchCamera
-#include "gi_sync.hpp"    // so cabecalho: quem desenha a cena inclui
 #include "export_panel.hpp"
 #include "mcp_bridge.hpp"
 #include "mcp_panel.hpp"
@@ -205,8 +205,8 @@ static int runEditorMain(int argc, char** argv) {
   editor::os_perf::DynamicTimer1ms fpsTimer1ms;
   if (selfTest) {
     editor::selfTestExtra() = selfTestSettingsLayout;
-    const char* filter = argValue(argc, argv, "--selftest-filter");
-    const int rc = editor::runSelfTest("assets/samples", filter ? filter : "");
+    const char *filter = argValue(argc, argv, "--selftest-filter"), *suite = argValue(argc, argv, "--selftest-suite");
+    const int rc = editor::runSelfTest("assets/samples", filter ? filter : "", suite ? suite : "");
     SDL_Quit(); return rc;
   } // sem janela
   SDL_Window* window = SDL_CreateWindow("ToolEngine Editor", 1600, 900, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);

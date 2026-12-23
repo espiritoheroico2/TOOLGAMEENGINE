@@ -15,6 +15,8 @@ using SelfTestCheck = std::function<void(bool, const char*)>;
 std::function<void(Editor&, const SelfTestCheck&)>& selfTestExtra();
 
 // Retorna 0 se tudo passou. `filter`: so as verificacoes cujo texto contem esse trecho (--selftest-filter).
-int runSelfTest(const std::string& samplesDir, const std::string& filter = {});
+// `suite`: roda so essa parte, com um editor novo (--selftest-suite project|play|world|render|light|rt|content). Nome errado
+// devolve 2: um erro de digitacao nao pode parecer um teste aprovado.
+int runSelfTest(const std::string& samplesDir, const std::string& filter = {}, const std::string& suite = {});
 
 } // namespace editor

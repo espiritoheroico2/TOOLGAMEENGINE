@@ -1,5 +1,7 @@
 // Autoteste do editor: monta o projeto temporario, roda as partes em ordem e conta o resultado.
 #include "selftest_context.hpp"
+#include <algorithm>
+#include <iterator>
 #include <string_view>
 
 namespace editor {
@@ -31,7 +33,16 @@ static bool matchesSelfTestFilter(const char* what, std::string_view filter) {
   return false;
 }
 
-int runSelfTest(const std::string& samplesDir, const std::string& filter) {
+int runSelfTest(const std::string& samplesDir, const std::string& filter, const std::string& suite) {
+  static constexpr struct { const char* name; void (*run)(SelfTestContext&); } kSuites[] = {
+    {"project", selfTestProject}, {"play", selfTestPlay}, {"world", selfTestWorld}, {"render", selfTestRender},
+    {"light", selfTestLight}, {"rt", selfTestRt}, {"content", selfTestContent}};
+  if (!suite.empty() && std::none_of(std::begin(kSuites), std::end(kSuites), [&](const auto& s) { return suite == s.name; })) {
+    std::printf("editor selftest: suite \"%s\" nao existe. Suites:", suite.c_str());
+    for (const auto& s : kSuites) std::printf(" %s", s.name);
+    std::printf("\n");
+    return 2;
+  }
   int fails = 0, checks = 0, skipped = 0;
   auto check = [&](bool ok, const char* what) {
     if (!matchesSelfTestFilter(what, filter)) { ++skipped; return; }
@@ -41,7 +52,7 @@ int runSelfTest(const std::string& samplesDir, const std::string& filter) {
   };
   tool::Logger::get().setSink([](tool::LogLevel, std::string_view) {});
 
-  { // janela de inicio: criar e abrir projeto (nome, autor, pasta)
+  if (suite.empty() || suite == "project") { // janela de inicio: criar e abrir projeto (nome, autor, pasta)
     const fs::path base = fs::temp_directory_path() / "toolengine_selftest_newproj";
     std::error_code e2; fs::remove_all(base, e2);
     std::string err;
@@ -58,22 +69,17 @@ int runSelfTest(const std::string& samplesDir, const std::string& filter) {
   }
 
   Editor ed;
-  const fs::path tmp = fs::temp_directory_path() / "toolengine_selftest";
+  const fs::path tmp = fs::temp_directory_path() / ("toolengine_selftest" + suite);   // uma pasta por parte: podem rodar juntas
   std::error_code ec; fs::remove_all(tmp, ec);
   ed.project.root = tmp; ed.project.ensure();
   SelfTestContext t{ed, tmp, samplesDir, check};
-  selfTestProject(t);
-  selfTestPlay(t);
-  selfTestWorld(t);
-  selfTestRender(t);
-  selfTestLight(t);
-  selfTestRt(t);
-  selfTestContent(t);
+  for (const auto& s : kSuites) if (suite.empty() || suite == s.name) s.run(t);
 
   fs::remove_all(tmp, ec);
   tool::Logger::get().setSink(nullptr);
+  if (checks == 0) { std::printf("editor selftest: nenhuma verificacao rodou\n"); return 2; }
   if (filter.empty()) {
-    std::printf("editor selftest: %d checks, %d failed\n", checks, fails);
+    std::printf("editor selftest%s%s: %d checks, %d failed\n", suite.empty() ? "" : " ", suite.c_str(), checks, fails);
   } else {
     std::printf("editor selftest: %d checks, %d failed (%d skipped by filter \"%s\")\n",
                 checks, fails, skipped, filter.c_str());

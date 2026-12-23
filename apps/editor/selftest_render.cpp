@@ -239,6 +239,7 @@ void selfTestRender(SelfTestContext& t) {
   // Tier::CrowdMass (Plano Diretor Parte 3.4): proxies direto no EntityManager sem criar entidades ECS
   {
     const std::size_t ecsBefore = ed.scene.world().liveCount();
+    ed.emSyncScene();   // com o Entity Manager vazio, o comando sincronizaria a cena no meio da conta
     const std::size_t emBefore = ed.emStore_ ? ed.emStore_->size() : 0;
     runConsoleCommand(ed, "test crowd: 250");
     ed.flushProgressiveTests();

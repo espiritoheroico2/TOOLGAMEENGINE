@@ -1,0 +1,275 @@
+// Paineis de workspace: Hierarchy e editor de nos.
+#include "editor_workspace_internal.hpp"
+
+namespace {
+
+// Janela Hierarchy em SpriteUI (hierarchy_panel.hpp). A moldura da janela (titulo, X e posicao) e a SpriteUI (framed::Chrome);
+// a lista, a selecao e o arraste sao do painel. Os pedidos do painel sao aplicados aqui, na cena.
+editor::sui::Box gHierarchyRect;   // area do conteudo, em pixels da janela
+
+// Id do objeto para o modelo: geracao e indice juntos (um objeto apagado e recriado tem outro id).
+editor::hierarchy_model::Id hierarchyKey(tool::Entity e) {
+  return (static_cast<editor::hierarchy_model::Id>(e.generation) << 32) | e.index;
+}
+
+}  // namespace
+
+tool::Entity hierarchyEntity(editor::hierarchy_model::Id id) {
+  tool::Entity e{};
+  e.index = static_cast<decltype(e.index)>(id & 0xFFFFFFFFu);
+  e.generation = static_cast<decltype(e.generation)>(id >> 32);
+  return e;
+}
+
+namespace {
+
+editor::hierarchy_model::Kind hierarchyKindOf(tool::World& w, tool::Entity e) {
+  using K = editor::hierarchy_model::Kind;
+  if (w.has<ed_::CameraComp>(e)) return K::Camera;
+  if (w.has<ed_::GlobalLight>(e) || w.has<ed_::LightComp>(e) || w.has<ed_::LightWindowComp>(e)) return K::Light;
+  if (w.has<ed_::AudioSource>(e)) return K::Audio;
+  if (w.has<ed_::ParticleFxComp>(e)) return K::Particles;
+  if (w.has<ed_::CanvasComp>(e)) return K::Canvas;
+  return K::Object;
+}
+
+// Canvas dono de uma linha de elemento de UI (pelo id de linha), ou entidade vazia se nao existe mais.
+tool::Entity canvasOfRow(Editor& ed, editor::hierarchy_model::Id rowId) {
+  tool::Entity found{};
+  ed.scene.world().each<ed_::CanvasComp>([&](tool::Entity e, ed_::CanvasComp&) {
+    if ((hierarchyKey(e) & editor::canvas_elems::kCanvasMask) == editor::canvas_elems::CanvasPartOfRow(rowId)) found = e;
+  });
+  return found;
+}
+
+}  // namespace
+
+void syncUiElemSelection(Editor& ed) {
+  ed_::UiElemSel& s = ed.selectedUiElem;
+  if (s.index < 0) return;
+  tool::World& w = ed.scene.world();
+  const ed_::CanvasComp* c = w.alive(s.canvas) ? w.get<ed_::CanvasComp>(s.canvas) : nullptr;
+  if (!c || !(ed.selected == s.canvas) || s.index >= c->count) s = ed_::UiElemSel{};
+}
+
+editor::hierarchy_panel::Source hierarchySource(Editor& ed) {
+  syncUiElemSelection(ed);
+  tool::World& w = ed.scene.world();
+  editor::hierarchy_panel::Source src;
+  // Chave de mudanca: tudo o que entra nas linhas. As versoes vem do World em O(1) (epochOf/structuralEpoch). Para os
+  // componentes que so decidem o icone (camera, luz, audio, particulas) usa a CONTAGEM: eles sao acessados de forma
+  // mutavel todo quadro (a versao subiria sempre), mas so a presenca muda o tipo da linha. Canvas tambem e acessado de
+  // forma mutavel todo quadro (animacao/estado da UI), entao entra um hash so do que vira linha: quantidade, tipo e nome de
+  // cada elemento (sao poucos canvases). A traducao de "(unnamed)" entra pelo endereco do texto (troca de idioma).
+  std::uint64_t canvasHash = 1469598103934665603ull;
+  w.eachRead<ed_::CanvasComp>([&](tool::Entity ce, const ed_::CanvasComp& c) {   // leitura: nao sobe a versao
+    const auto mix = [&](std::uint64_t v) { canvasHash = (canvasHash ^ v) * 1099511628211ull; };
+    mix(hierarchyKey(ce)); mix(static_cast<std::uint64_t>(c.count));
+    for (int i = 0; i < c.count && i < ed_::kMaxUi; ++i) {
+      mix(static_cast<std::uint64_t>(c.items[i].kind));
+      for (const char* p = c.items[i].name; *p; ++p) mix(static_cast<unsigned char>(*p));
+    }
+  });
+  const std::array<std::uint64_t, 13> key{
+      w.structuralEpoch(), w.epochOf<ed_::Parent>(), w.epochOf<ed_::Name>(), w.epochOf<ed_::Inactive>(),
+      w.epochOf<ed_::Locked>(), canvasHash,
+      static_cast<std::uint64_t>(std::as_const(w).count<ed_::CameraComp>()), static_cast<std::uint64_t>(std::as_const(w).count<ed_::GlobalLight>()),
+      static_cast<std::uint64_t>(std::as_const(w).count<ed_::LightComp>()), static_cast<std::uint64_t>(std::as_const(w).count<ed_::AudioSource>()),
+      static_cast<std::uint64_t>(std::as_const(w).count<ed_::ParticleFxComp>()), static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(T("(unnamed)"))),
+      static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&w))};   // cena trocada (outro World)
+  static std::array<std::uint64_t, 13> lastKey{};
+  static bool haveKey = false;
+  static std::uint64_t lastLargeRebuildMs = 0;
+  static editor::hierarchy_model::Id lastSelected = editor::hierarchy_model::NoId;
+  src.selected = w.alive(ed.selected) ? hierarchyKey(ed.selected) : editor::hierarchy_model::NoId;
+  if (ed.selectedUiElem.index >= 0 && w.alive(ed.selected)) src.selected = editor::canvas_elems::RowId(hierarchyKey(ed.selected), ed.selectedUiElem.index);
+  const bool same = haveKey && key == lastKey;
+  if (same) { src.unchanged = true; return src; }   // nada mudou: o painel reusa a arvore (sem varrer a cena)
+  // Cenas massivas (>512 entidades): limita rebuild da arvore SpriteUI a 4 Hz (evita picos de 200+ ms em spawns em massa).
+  const std::uint64_t nowMs = SDL_GetTicks();
+  if (haveKey && key[12] == lastKey[12] && src.selected == lastSelected &&
+      std::as_const(w).liveCount() > 512 && (nowMs - lastLargeRebuildMs) < 250) {
+    src.unchanged = true;
+    return src;
+  }
+  lastKey = key; haveKey = true; lastLargeRebuildMs = nowMs; lastSelected = src.selected;
+  src.items.reserve(std::as_const(w).liveCount());
+  w.eachEntity([&](tool::Entity e) {
+    editor::hierarchy_model::Item item;
+    item.id = hierarchyKey(e);
+    const tool::Entity par = ed.parentOf(e);
+    item.parent = w.alive(par) ? hierarchyKey(par) : editor::hierarchy_model::NoId;
+    const auto* nm = std::as_const(w).get<ed_::Name>(e);   // leitura const: nao sobe a versao de Name (senao a chave mudaria sempre)
+    item.label = nm ? std::string(nm->text) : std::string(T("(unnamed)"));
+    item.kind = hierarchyKindOf(w, e);
+    item.hidden = w.has<ed_::Inactive>(e);
+    item.locked = w.has<ed_::Locked>(e);
+    item.startCollapsed = w.has<ed_::WbTransient>(e) && !w.has<ed_::MeshRenderer>(e) && w.alive(par);   // grupos da cidade nascem recolhidos, raiz aberta (R72)
+    src.items.push_back(std::move(item));
+    if (const auto* cv = std::as_const(w).get<ed_::CanvasComp>(e)) editor::canvas_elems::AppendRows(src.items, hierarchyKey(e), *cv);
+  });
+  return src;
+}
+
+namespace {
+
+// Menu "+ Create": os objetos na ordem de editor::kCreateRegistry (10 = Particle, 11 = Particle (fire)).
+static_assert(editor::hierarchy_panel::kCreateCount == 16, "a lista do menu + Create mudou: confira createFromHierarchyMenu");
+void createFromHierarchyMenu(Editor& ed, int kind) {
+  switch (kind) {
+    case 0: ed.selected = ed.make("Empty"); break;
+    case 1: ed.selected = ed.makeMesh("Cube", 0, 0, 0.5f, 0); break;
+    case 2: ed.selected = ed.makeMesh("Sphere", 1, 0, 0.5f, 0); break;
+    case 3: ed.selected = ed.makeMesh("Plane", 2, 0, 0, 0); break;
+    case 4: ed.selected = ed.makeCamera(false); break;
+    case 5: ed.selected = ed.makeCamera(true); break;
+    case 6: ed.selected = ed.makeGlobalLight(); break;
+    case 7: ed.selected = ed.makePointLight(); break;
+    case 8: ed.selected = ed.makeAudio(""); break;
+    case 9: ed.selected = ed.makeCanvas(); break;
+    case 14: ed.selected = ed.makeCamera2D(); break;   // Camera 2D: ortografica, sem luz/sombra/SSAO/bloom (ver render)
+    case 10: case 11: {   // "Particle" (fumaca) e "Particle (fire)": objeto com ParticleFxComp ja com o preset (grava Effects/*.json se faltar)
+      ed.selected = editor::fxlib::makeParticleObject(ed, kind == 10 ? 0 : 1);
+      break;
+    }
+    case 12: {   // "Indirect Light Probe": captura a cena e aplica luz indireta difusa na regiao (Light Prism)
+      tool::Entity lp = ed.make("Indirect Light Probe");
+      if (auto* t = ed.scene.world().get<ed_::Transform>(lp)) t->pos[1] = 2.f;
+      ed.scene.world().add<ed_::LightProbeComp>(lp, ed_::LightProbeComp{});
+      ed.selected = lp;
+      break;
+    }
+    case 15: {
+      ed.selected = ed.make("Light Window");
+      if (auto* t = ed.scene.world().get<ed_::Transform>(ed.selected)) t->pos[1] = 1.5f;
+      ed.scene.world().add<ed_::LightWindowComp>(ed.selected, ed_::LightWindowComp{});
+      break;
+    }
+    case 13: ed.selected = ed.makeSprite("Sprite", 0, 0.5f, 0); break;   // "Sprite": objeto 2D com SpriteRenderer (escopo 6)
+    default: break;
+  }
+}
+
+// Pedido da Hierarchy sobre uma linha de elemento de UI (selecionar, renomear, duplicar, mover, apagar). Cada
+// mudanca na lista vira um passo de desfazer (a cena inteira e fotografada, como nas outras edicoes).
+void applyUiElemRequest(Editor& ed, const editor::hierarchy_panel::Action& a) {
+  using A = editor::hierarchy_panel::Act;
+  namespace ce = editor::canvas_elems;
+  tool::World& w = ed.scene.world();
+  const tool::Entity canvas = canvasOfRow(ed, a.id);
+  ed_::CanvasComp* cv = w.alive(canvas) ? w.get<ed_::CanvasComp>(canvas) : nullptr;
+  const int i = ce::IndexOfRow(a.id);
+  if (!cv || !ce::ValidIndex(*cv, i)) return;
+  if (a.act == A::Select) {
+    ed.selected = canvas;
+    ed.selectedUiElem = ed_::UiElemSel{canvas, i};
+    return;
+  }
+  if (w.has<ed_::Locked>(canvas)) { ed.statusLine = T("Canvas is locked: unlock it before editing its elements."); return; }
+  int sel = ed.selectedUiElem.index >= 0 && ed.selectedUiElem.canvas == canvas ? ed.selectedUiElem.index : ce::kNone;
+  ed.undoTick(true);
+  switch (a.act) {
+    case A::Rename: (void)ce::Rename(*cv, i, a.text); break;
+    case A::Duplicate: if (ce::Duplicate(*cv, i, sel) == ce::kNone) ed.statusLine = T("Canvas is full."); break;
+    case A::MoveUp: (void)ce::Move(*cv, i, -1, sel); break;
+    case A::MoveDown: (void)ce::Move(*cv, i, 1, sel); break;
+    case A::Delete: (void)ce::Delete(*cv, i, sel); break;
+    default: break;
+  }
+  ed.undoTick(false);
+  ed.selected = canvas;
+  ed.selectedUiElem = sel >= 0 ? ed_::UiElemSel{canvas, sel} : ed_::UiElemSel{};
+}
+
+// "Add element" (menu do Canvas ou Create): cria o elemento do tipo pedido, com os valores iniciais do tipo, e o seleciona.
+// id vazio = o canvas selecionado.
+void addUiElemFromHierarchy(Editor& ed, editor::hierarchy_model::Id id, int kind) {
+  tool::World& w = ed.scene.world();
+  const tool::Entity canvas = id != editor::hierarchy_model::NoId ? hierarchyEntity(id) : ed.selected;
+  ed_::CanvasComp* cv = w.alive(canvas) ? w.get<ed_::CanvasComp>(canvas) : nullptr;
+  if (!cv) { ed.statusLine = T("Select a Canvas first."); return; }
+  if (w.has<ed_::Locked>(canvas)) { ed.statusLine = T("Canvas is locked: unlock it before editing its elements."); return; }
+  int sel = ed_::UiElemSel{}.index;
+  ed.undoTick(true);
+  const int index = editor::canvas_elems::Add(*cv, kind, sel);
+  ed.undoTick(false);
+  if (index < 0) { ed.statusLine = T("Canvas is full."); return; }
+  ed.selected = canvas;
+  ed.selectedUiElem = ed_::UiElemSel{canvas, index};
+}
+
+}  // namespace
+
+void applyHierarchyRequests(Editor& ed, const editor::hierarchy_panel::Requests& reqs) {
+  using A = editor::hierarchy_panel::Act;
+  tool::World& w = ed.scene.world();
+  for (const editor::hierarchy_panel::Action& a : reqs) {
+    if (a.act == A::AddElem) { addUiElemFromHierarchy(ed, a.id, a.kind); continue; }
+    if (editor::hierarchy_model::IsElemId(a.id)) { applyUiElemRequest(ed, a); continue; }
+    if (a.act == A::MoveUp || a.act == A::MoveDown) continue;   // so valem para elementos de UI
+    const tool::Entity e = hierarchyEntity(a.id);
+    const bool alive = w.alive(e);
+    const bool locked = alive && w.has<ed_::Locked>(e);
+    switch (a.act) {
+      case A::Select: ed.selected = alive ? e : tool::Entity{}; ed.selectedUiElem = ed_::UiElemSel{}; break;
+      case A::Activate: if (alive) ed.focusOn(e); break;
+      case A::Reparent: {
+        const tool::Entity parent = hierarchyEntity(a.parent);
+        if (alive && w.alive(parent) && !locked) ed.setParent(e, parent, true);
+        break;
+      }
+      case A::Detach: if (alive && !locked) ed.setParent(e, tool::Entity{}, true); break;
+      case A::ToggleHidden:
+        if (!alive) break;
+        ed.setHiddenTree(e, !w.has<ed_::Inactive>(e));
+        break;
+      case A::ToggleLocked:
+        if (!alive) break;
+        if (w.has<ed_::Locked>(e)) w.remove<ed_::Locked>(e);
+        else w.add<ed_::Locked>(e, ed_::Locked{});
+        break;
+      case A::Rename:
+        if (alive && !a.text.empty()) if (auto* nm = w.get<ed_::Name>(e)) ed_::ser::copyStr(nm->text, sizeof nm->text, a.text.c_str());
+        break;
+      case A::Duplicate: if (alive) ed.selected = ed.duplicate(e); break;
+      case A::Delete:
+        if (!alive) break;
+        if (locked) ed.statusLine = T("Object is locked: unlock it (padlock) before deleting.");
+        else ed.destroy(e);
+        break;
+      case A::Create: createFromHierarchyMenu(ed, a.kind); break;
+      case A::EditIndividual:   // "Edit individual": isola o objeto (so ele e os filhos na Scene) e abre a janela Node
+        if (!alive) break;
+        ed.isolatedRoot = e;
+        ed.selected = e;
+        ed.selectedUiElem = ed_::UiElemSel{};
+        ed.showNode = true;
+        break;
+      default: break;
+    }
+  }
+}
+
+editor::nodeui::Source nodeSource(Editor& ed) {
+  namespace nm = editor::node_model;
+  editor::nodeui::Source src;
+  tool::World& w = ed.scene.world();
+  src.selected = w.alive(ed.selected) ? hierarchyKey(ed.selected) : 0;
+  if (!w.alive(ed.isolatedRoot)) return src;
+  std::vector<nm::Link<tool::Entity>> all;
+  w.eachEntity([&](tool::Entity e) {
+    nm::Link<tool::Entity> l;
+    l.id = e;
+    const tool::Entity par = ed.parentOf(e);
+    if (w.alive(par)) l.parent = par;
+    all.push_back(l);
+  });
+  src.isolated = true;
+  const auto* rootName = w.get<ed_::Name>(ed.isolatedRoot);
+  src.title = rootName ? std::string(rootName->text) : std::string(T("(unnamed)"));
+  for (const nm::Row<tool::Entity>& r : nm::CollectSubtree(ed.isolatedRoot, all)) {
+    const auto* nme = w.get<ed_::Name>(r.id);
+    src.rows.push_back({hierarchyKey(r.id), nme ? std::string(nme->text) : std::string(T("(unnamed)")), r.depth});
+  }
+  return src;
+}

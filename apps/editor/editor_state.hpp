@@ -34,7 +34,6 @@
 #include "sss_profile_slots.hpp"
 #include "node_model.hpp"
 #include "profiler.hpp"
-#include "perf_warnings.hpp"
 #include "project.hpp"
 #include "world_builder_types.hpp"   // wb::Config (membro wbLastCfg)
 #include "wb_ai_runtime.hpp"         // wb::AiRuntime (membro wbAi): IA dos agentes da cidade, so em Play (doc 81)
@@ -45,7 +44,6 @@
 #include "script.hpp"
 #include "script_vars.hpp"
 #include "script_host.hpp"
-#include "script_check.hpp"
 #include "input_map.hpp"
 #include "input_sampler.hpp"
 #include "play_runtime.hpp"
@@ -53,7 +51,7 @@
 #include "undo.hpp"
 #include "tool/audio/audio.hpp"
 #include "tool/particles/quads.hpp"   // particulas v2: sistema CPU + quads de billboard
-#include "tool/particles_ecs/bridge.hpp"
+#include "tool/particles_ecs/world.hpp"
 #if defined(TOOL_EDITOR_GPU)
 #include "tool/particles_ecs/gpu_backend.hpp"
 #endif
@@ -909,53 +907,8 @@ struct Editor {
       m.localSss = tool::Material::LocalSss{};
     }
   }
-  void rebuildSssProfileTable() {
-    const tool::World& cw = std::as_const(scene.world());
-    const std::uint64_t ch = sssCurveHash();
-    const std::array<std::uint64_t, 4> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>(), cw.epochOf<SssLocalComp>(), ch};
-    if (sssBuildKeyValid_ && key == sssBuildKey_) return;
-    sssBuildKey_ = key;
-    sssBuildKeyValid_ = true;
-    sssProfileTable_[0] = tool::SssProfileGPU{};
-    sssProfileCount_ = 1u;
-    anyPhysicalSss_ = false;
-    physicalSssEntities_.clear();
-    const auto mv = cw.denseView<MeshRenderer>();
-    std::uint32_t maxIdx = 0;
-    for (std::size_t p = 0; p < mv.n; ++p) maxIdx = std::max(maxIdx, mv.idx[p]);
-    if (mv.n == 0) sssSlotByEntity_.clear();
-    else sssSlotByEntity_.assign(static_cast<std::size_t>(maxIdx) + 1u, 0u);
-    struct ActiveSss { std::uint32_t idx; std::uint32_t gen; tool::Material::LocalSss ls; };
-    std::vector<ActiveSss> active;
-    for (std::size_t p = 0; p < mv.n; ++p) {
-      const std::uint32_t i = mv.idx[p];
-      if (!cw.aliveIndex(i)) continue;
-      const tool::Entity e{i, cw.generationAt(i)};
-      tool::Material::LocalSss ls;
-      if (fillLocalSss(e, mv.data[p], ls)) active.push_back({i, e.generation, ls});
-    }
-    std::sort(active.begin(), active.end(), [](const ActiveSss& a, const ActiveSss& b) { return a.idx < b.idx; });
-    std::vector<tool::SssProfileGPU> dropped;
-    for (const ActiveSss& item : active) {
-      sssSlotByEntity_[item.idx] = sssProfileSlot(sssProfileTable_, sssProfileCount_, dropped, item.ls.toGpu());
-      if (item.ls.mode == 1) {
-        anyPhysicalSss_ = true;
-        physicalSssEntities_.push_back(tool::Entity{item.idx, item.gen});
-      }
-    }
-    if (sssOverflowStarted(sssOverflowWarned_, dropped.size()))
-      tool::debug().report("TOOL-W160", tool::Severity::Warning, "Subsurface: limite de " + std::to_string(kMaxSssProfiles - 1u) + " perfis diferentes excedido na cena '" + sceneInfo.name + "'; " + std::to_string(dropped.size()) + " perfil(is) ficaram de fora (os objetos que os usam ficam sem perfil local)");
-    std::uint64_t sig = ch ^ (static_cast<std::uint64_t>(sssProfileCount_) * 0x9E3779B97F4A7C15ull) ^ (anyPhysicalSss_ ? 0xBF58476D1CE4E5B9ull : 0ull);
-    for (tool::u32 s = 1u; s < sssProfileCount_; ++s) {
-      const auto* w = reinterpret_cast<const std::uint32_t*>(&sssProfileTable_[s]);
-      for (std::size_t k = 0; k < sizeof(tool::SssProfileGPU) / 4u; ++k) {
-        sig = (sig ^ w[k]) * 0x9E3779B97F4A7C15ull;
-        sig ^= sig >> 29;
-      }
-    }
-    sssTableSig_ = sig;
-  }
-  // GI por sondas (gi_sync.hpp): copia da cena entregue a thread das sondas e a ultima grade retirada.
+  void rebuildSssProfileTable();
+  // GI por sondas (gi_sync.cpp): copia da cena entregue a thread das sondas e a ultima grade retirada.
   struct GiTrack { tool::RestTracker rest; std::uint32_t stamp = 0; };
   struct GiMeshCopy { std::shared_ptr<const tool::GiMesh> mesh; std::uint32_t revision = 0; std::size_t verts = 0, indices = 0; std::uint64_t used = 0; };
   struct GiState {
@@ -1324,114 +1277,7 @@ struct Editor {
     applyApi(c);
   }
   // Troca a API grafica em execucao; se falhar, volta para o renderizador em CPU e mostra o motivo.
-  void applyApi(int choice) {
-    // Diagnostico: se a troca travar, a ultima linha do console mostra ate onde chegou.
-    tool::logInfo(std::string("Graphics API: switching to ") + apiName(choice) + "...");
-    shutdownGpu();
-    apiRequested = choice;
-    apiChoice = choice;
-    if (choice == 0) {
-      apiStatus = fallbackReason_.empty() ? "Software (CPU)" : std::move(fallbackReason_);
-      fallbackReason_.clear();
-      if (!renderScaleSet) renderScale = 0.5f;
-      if (uiHook && uiGpuWanted) uiHook(UiPhase::UseSdl);   // a janela volta ao SDL_Renderer (o modo CPU nao tem dispositivo)
-      return;
-    }
-    fallbackReason_.clear();
-#ifdef TOOL_EDITOR_GPU
-    // UI no Diligent (so Windows por enquanto): o dispositivo nasce na janela principal, sem a janela oculta.
-#if defined(_WIN32)
-    const bool uiOnDevice = uiGpuWanted && uiHook && mainWindow != nullptr;
-#else
-    const bool uiOnDevice = false;
-#endif
-    // Falha do dispositivo: a janela precisa de um SDL_Renderer de novo (no modo UI GPU ela foi entregue ao Diligent).
-    const auto failToSdl = [&] { if (uiHook && uiGpuWanted) uiHook(UiPhase::UseSdl); };
-    tool::rhi::DeviceInfo info; info.width = 640; info.height = 360;
-    info.validation = devFlags().gpuValidation; // depuracao: TOOL_GPU_VALIDATION liga as camadas de validacao (mais lento)
-    info.backend = choice == 1 ? tool::rhi::Backend::Vulkan
-                  : choice == 2 ? tool::rhi::Backend::GLES
-                  : choice == 3 ? tool::rhi::Backend::D3D12
-                                : tool::rhi::Backend::D3D11;
-    if (uiOnDevice) {
-      // O SDL_Renderer da janela principal sai antes, e o dispositivo ganha uma janela filha so dele (ver present_window.hpp).
-      uiHook(UiPhase::ReleaseWindow);
-      int pw = 0, ph = 0;
-      SDL_GetWindowSizeInPixels(mainWindow, &pw, &ph);
-      info.width = static_cast<tool::u32>(std::max(pw, 1)); info.height = static_cast<tool::u32>(std::max(ph, 1));
-      info.srgbSwapchain = false;      // UNORM: a UI mistura em sRGB como o SDL_Renderer
-      info.presentToWindow = true;     // a swapchain aparece (o OpenGL tambem troca os buffers)
-      info.nativeWindow = presentHandle;
-      if (!info.nativeWindow) { apiStatus = "UI on GPU: could not create the presentation window"; apiChoice = 0; failToSdl(); return; }
-    } else if (info.backend == tool::rhi::Backend::GLES) {
-#if defined(_WIN32)
-      // Windows: o Diligent cria o contexto OpenGL sozinho a partir do HWND. A janela NAO pode ter sido
-      // preparada para OpenGL pelo SDL (o formato de pixel so pode ser definido uma vez por janela).
-      gpuWin = SDL_CreateWindow("gpu", 64, 64, SDL_WINDOW_HIDDEN);
-#else
-      // Linux: o Diligent usa o contexto GL que ESTIVER ativo; por isso o criamos aqui (4.3 core) via SDL.
-      SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4); SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-      SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-      gpuWin = SDL_CreateWindow("gpu", 64, 64, SDL_WINDOW_HIDDEN | SDL_WINDOW_OPENGL);
-      if (gpuWin) { glCtx = SDL_GL_CreateContext(gpuWin); if (!glCtx) std::fprintf(stderr, "SDL_GL_CreateContext: %s\n", SDL_GetError()); }
-#endif
-      if (!gpuWin) { apiStatus = std::string("OpenGL: could not create the context window: ") + SDL_GetError(); apiChoice = 0; return; }
-    }
-    if (uiOnDevice) { /* sem janela oculta: usa a principal (HWND acima) */ }
-    else
-    // D3D12 e D3D11: janela oculta com swapchain. O Present dela custa ~1,2 ms por quadro no D3D12 sem ninguem ver (a cena
-    // e lida por textura), mas SEM ela o D3D12 vaza o heap de descritores dinamicos e trava (medido: ~300 quadros com o heap
-    // padrao, ~8000 com 64k). Investigacao e o que ja foi descartado: docs/planos/38_PIPELINE_GRAFICA.md (item aberto).
-    if (info.backend == tool::rhi::Backend::D3D12 || info.backend == tool::rhi::Backend::D3D11) {
-#if defined(_WIN32)
-      gpuWin = SDL_CreateWindow("gpu", 64, 64, SDL_WINDOW_HIDDEN);
-#endif
-    }
-    if (gpuWin) {
-      const SDL_PropertiesID p = SDL_GetWindowProperties(gpuWin);
-#if defined(_WIN32)
-      info.nativeWindow = SDL_GetPointerProperty(p, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
-#else
-      info.nativeWindow = reinterpret_cast<void*>(static_cast<uintptr_t>(SDL_GetNumberProperty(p, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0)));
-      info.nativeDisplay = SDL_GetPointerProperty(p, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr);
-#endif
-    }
-    std::string err;
-    info.gpuTimers = devFlags().gpuTimers; // tempo de GPU por passe (docs/planos/33_TEMPO_GPU.md)
-    const auto tDev0 = std::chrono::steady_clock::now();
-    auto devMs = [&] { return std::to_string(static_cast<long long>(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tDev0).count())); };
-    gpuDev = tool::rhi::createDiligentDevice(info, &err);
-    tool::logInfo("Startup: dispositivo grafico criado em " + devMs() + " ms");
-    gpu.setRtGiDirectLight(!devFlags().rtGiDirectOff);
-    gpu.setLazyRt(true);   // pipelines de RT (DXC SM 6.5) so quando um efeito de RT ligar (Q-023)
-    if (!gpuDev || !gpu.init(*gpuDev, tool::rhi::createLightPrismDevice(*gpuDev), "assets/shaders", 640, 360)) {
-      apiStatus = "FAILED (" + (err.empty() ? std::string("shaders/pipeline") : err) + "): using CPU";
-      tool::logError("Graphics API " + std::string(apiName(choice)) + " failed: " + apiStatus);
-      shutdownGpu(); apiChoice = 0; failToSdl(); return;
-    }
-    tool::logInfo("Startup: renderizador (shaders/pipelines) pronto em " + devMs() + " ms (acumulado)");
-    if (uiOnDevice) {
-      // Backend de UI sobre o dispositivo novo (shaders, pipelines, atlas). Falhou: volta para a CPU com a UI no SDL.
-      if (!uiHook(UiPhase::GpuReady)) {
-        apiStatus = "FAILED (UI renderer on the GPU device): using CPU";
-        tool::logError("Graphics API " + std::string(apiName(choice)) + " failed: " + apiStatus);
-        shutdownGpu(); apiChoice = 0; failToSdl(); return;
-      }
-      uiGpuActive = true;
-    }
-    if (glCtx) SDL_GL_MakeCurrent(gpuWin, nullptr); // solta o contexto: ele so e usado dentro de renderView
-    gpuDev->saveShaderCache();   // pipelines novos (1a execucao ou shader mudado) vao para o disco: a proxima abertura sai do cache
-    tool::logInfo("Startup: UI e cache de shaders em " + devMs() + " ms (acumulado)");
-    probeFsr4();   // consulta real de suporte ao FSR 4 (so Vulkan); o toggle de Settings le o resultado
-    apiActive = choice; if (!renderScaleSet) renderScale = 1.f;
-    apiStatus = std::string(tool::rhi::toString(gpuDev->backend())) + " - " + gpuDev->deviceName();
-    tool::logInfo("Graphics API ready: " + apiStatus);
-    tool::logInfo("Startup: FSR4 e estado final em " + devMs() + " ms (acumulado)");
-    lib.clear(); // as malhas importadas sobem para a GPU de novo (os ponteiros mudam)
-#else
-    apiStatus = "This build has no GPU backends (use the editor-gpu preset)"; apiChoice = 0;
-#endif
-  }
+  void applyApi(int choice);
 
   // ---------------------------------------------------------------- objetos
   tool::Entity make(const char* name, bool withTransform = true) {
@@ -1454,63 +1300,7 @@ struct Editor {
   std::vector<std::uint32_t> subtreeVisited_;
   // Coleta subarvore em ordem topologica em O(K) quando wmFirstChild_/wmNextSib_ estao sincronizados (ou 1 passada O(N_parent + K) caso contrario),
   // com guarda de visitados O(1) contra qualquer ciclo corrompido em Parent.
-  void collectSubtree(tool::Entity root, std::vector<tool::Entity>& order, std::vector<int>* parentIdx = nullptr, bool skipEm = false) {
-    order.clear();
-    if (parentIdx) parentIdx->clear();
-    const tool::World& cw = scene.world();
-    if (!cw.alive(root)) return;
-    constexpr std::uint32_t kNone = ~0u;
-    const bool canUseWmIndex = wmIncValid_ && cw.epochOf<Parent>() == worldParEpoch_ && cw.structuralEpoch() == worldStructEpoch_;
-    std::vector<std::uint32_t> tmpFirst, tmpNext;
-    const std::uint32_t* firstChild = nullptr;
-    const std::uint32_t* nextSib = nullptr;
-    std::size_t firstCap = 0;
-    if (canUseWmIndex) {
-      firstChild = wmFirstChild_.data();
-      nextSib = wmNextSib_.data();
-      firstCap = wmFirstChild_.size();
-    } else {
-      const auto pv = cw.denseView<Parent>();
-      std::uint32_t maxIdx = root.index;
-      for (std::size_t p = 0; p < pv.n; ++p) maxIdx = std::max(maxIdx, std::max(pv.idx[p], pv.data[p].e.index));
-      firstCap = static_cast<std::size_t>(maxIdx) + 1u;
-      tmpFirst.assign(firstCap, kNone);
-      tmpNext.assign(firstCap, kNone);
-      for (std::size_t p = pv.n; p-- > 0;) {
-        const std::uint32_t ci = pv.idx[p];
-        const tool::Entity pe = pv.data[p].e;
-        if (!cw.aliveIndex(ci) || !cw.alive(pe) || ci == pe.index) continue;
-        tmpNext[ci] = tmpFirst[pe.index];
-        tmpFirst[pe.index] = ci;
-      }
-      firstChild = tmpFirst.data();
-      nextSib = tmpNext.data();
-    }
-    if (++subtreeVisitStamp_ == 0) { std::fill(subtreeVisited_.begin(), subtreeVisited_.end(), 0u); subtreeVisitStamp_ = 1; }
-    auto markVisited = [&](std::uint32_t idx) -> bool {
-      if (idx >= subtreeVisited_.size()) subtreeVisited_.resize(static_cast<std::size_t>(idx) + 64u, 0u);
-      if (subtreeVisited_[idx] == subtreeVisitStamp_) return false;
-      subtreeVisited_[idx] = subtreeVisitStamp_;
-      return true;
-    };
-    markVisited(root.index);
-    order.push_back(root);
-    if (parentIdx) parentIdx->push_back(-1);
-    for (std::size_t head = 0; head < order.size(); ++head) {
-      const tool::Entity cur = order[head];
-      if (cur.index >= firstCap) continue;
-      for (std::uint32_t ci = firstChild[cur.index]; ci != kNone; ci = nextSib[ci]) {
-        if (!cw.aliveIndex(ci)) continue;
-        const tool::Entity ch{ci, cw.generationAt(ci)};
-        const Parent* par = cw.getByIndex<Parent>(ci);
-        if (!par || par->e != cur) continue;
-        if (skipEm && cw.hasByIndex<EntityManagerTag>(ci)) continue;
-        if (!markVisited(ci)) continue;
-        order.push_back(ch);
-        if (parentIdx) parentIdx->push_back(static_cast<int>(head));
-      }
-    }
-  }
+  void collectSubtree(tool::Entity root, std::vector<tool::Entity>& order, std::vector<int>* parentIdx = nullptr, bool skipEm = false);
   // Define a RenderLayer do objeto e propaga para TODOS os descendentes (filhos) em O(K); mudar um filho NAO altera o pai.
   void setEntityRenderLayer(tool::Entity e, std::uint32_t layerId) {
     tool::World& w = scene.world();
@@ -2020,50 +1810,7 @@ struct Editor {
   // ceu, sondas de reflexo e GI da cena. O main liga/desliga em volta de renderView (RAII).
   bool meshStudioView = false;
   bool skyActive() const { return sceneInfo.sky.enabled && !meshStudioView; }
-  void collectLights(std::vector<tool::Light>& lights, tool::Vec3& ambient, int* sunIdx = nullptr) {
-    if (sunIdx) *sunIdx = -1;
-    if (meshStudioView) {
-      const int k = mesh_studio::fillRig(lights, ambient);
-      if (sunIdx) *sunIdx = k;
-      return;
-    }
-    ambient = {0.03f, 0.03f, 0.04f};
-    bool haveSun = false;
-    scene.world().eachRead<GlobalLight>([&](tool::Entity ge, const GlobalLight& g) {
-      if (haveSun || scene.world().has<Inactive>(ge)) return; // so a primeira Global Light vale
-      haveSun = true;
-      tool::Light l = sunLight(g, sunRuntime); l.castShadow = g.castShadow && sceneInfo.render.lighting.shadows;
-      if (sunIdx) *sunIdx = static_cast<int>(lights.size());
-      lights.push_back(l); ambient = {g.ambient[0], g.ambient[1], g.ambient[2]};
-    });
-    scene.world().eachRead<LightComp, Transform>([&](tool::Entity le, const LightComp& lc, const Transform&) { if (scene.world().has<Inactive>(le)) return; tool::Light l = lc.light; l.position = worldPos(le); if (lc.syncRot) l.direction = lightDir(le, lc); lights.push_back(l); }); // castShadow vem do inspector: as N luzes mais proximas recebem sombra (LightRig)
-    // Luzes emitidas por sistemas de particulas (ex.: fogo/faiscas) com ruido multi-oitava para movimento organico.
-    const double nowSec = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    scene.world().eachRead<ParticleFxComp, Transform>([&](tool::Entity pe, const ParticleFxComp& pf, const Transform&) {
-      if (!pf.emitLight || !pf.playing || pf.lightIntensity <= 0.f || scene.world().has<Inactive>(pe)) return;
-      const double seed = static_cast<double>(pe.index) * 1.73205 + 0.37;
-      const double t = nowSec * static_cast<double>(std::max(0.1f, pf.lightNoiseSpeed)) + seed;
-      const float n1 = static_cast<float>(std::sin(t) * 0.55 + std::sin(t * 2.17 + 1.3) * 0.30 + std::sin(t * 4.63 + 2.9) * 0.15);
-      const float amp = std::clamp(pf.lightNoise, 0.f, 1.f);
-      const float mult = std::max(0.05f, 1.f + n1 * amp);
-      const float jit = std::clamp(pf.lightJitter, 0.f, 2.f);
-      const float jx = static_cast<float>(std::sin(t * 1.41 + 0.7)) * jit;
-      const float jy = static_cast<float>(std::sin(t * 2.09 + 2.1)) * jit * 0.6f;
-      const float jz = static_cast<float>(std::cos(t * 1.73 + 1.1)) * jit;
-      tool::Vec3 wp = worldPos(pe);
-      tool::Light l;
-      l.type = tool::LightType::Point;
-      // Com sombra, a posicao e o alcance ficam fixos: a sombra e re-renderizada so quando a luz muda de verdade. Jitter e
-      // flicker de alcance invalidavam o cache das 6 faces a cada quadro (+draw calls). O flicker de intensidade continua.
-      if (pf.lightCastShadow) l.position = wp;
-      else l.position = {wp.x + jx, wp.y + jy, wp.z + jz};
-      l.color = {pf.lightColor[0], pf.lightColor[1], pf.lightColor[2]};
-      l.intensity = pf.lightIntensity * mult;
-      l.range = pf.lightCastShadow ? std::max(0.1f, pf.lightRange) : std::max(0.1f, pf.lightRange * (0.9f + 0.1f * mult));
-      l.castShadow = pf.lightCastShadow;
-      lights.push_back(l);
-    });
-  }
+  void collectLights(std::vector<tool::Light>& lights, tool::Vec3& ambient, int* sunIdx = nullptr);
   // Quad de sprite (shape 10) no plano XY, com o pivo em `pivot` (0..1). Tamanho 1 x 1 como o cubo. Um quad por pivo
   // (chave com 3 casas): std::map mantem os ponteiros validos enquanto o editor vive.
   const tool::Mesh* spriteMeshOf(int packedPivot) {
@@ -2116,67 +1863,7 @@ struct Editor {
   // Varrer 100 mil instancias (matriz + 16 floats cada) custava ~17 ms POR QUADRO mesmo com a cena parada (doc 74, P2b):
   // por isso o valor e guardado e so recalculado quando alguma VERSAO de componente/asset mudou (padrao do em_sync).
   // `full`: varre a cena para um hash por valor (usado pelo caminho de emissores DXR, que nao passa pela coleta da BVH).
-  std::uint64_t rtSignature(bool full = false) {
-    const tool::World& cw = std::as_const(scene.world());
-    const std::uint64_t isoKey = renderIsolated_ ? ((static_cast<std::uint64_t>(isolatedRoot.index) << 32) | isolatedRoot.generation) + 1u : 0u;
-    auto makeKey = [&] {
-      return std::array<std::uint64_t, 17>{cw.structuralEpoch(), cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<MeshRenderer>(), cw.epochOf<Inactive>(),
-                                           cw.epochOf<RenderLayerComp>(), cw.epochOf<MeshImportFix>(), cw.epochOf<MeshSlotsComp>(), lib.serial(), materials.serial(),
-                                           lib.meshCount(), sceneInfo.render.lighting.rtLayerMask, isoKey, renderLayerMask_,
-                                           (meshPreviewOn ? static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(meshPreviewFor)) : 0u) ^
-                                           (polyLiveOn ? static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(polyLiveFor)) * 3u + 1u : 0u), sceneLoads,
-                                           projSettings.renderLayers.reflectionSignature()};   // camada apagada/recriada muda hiddenInView/entityRenderLayer
-    };
-    if (rtSigCache_.valid && rtSigCache_.key == makeKey()) {
-      // Malha editada no lugar (revision++) nao mexe em componente: confere so as malhas distintas usadas (poucas), nao as instancias.
-      bool same = true;
-      // Confere mesmo com meshesValid falso: um movimento zera o flag mas nao troca as malhas (isso muda a chave), e sem a conferencia
-      // a edicao de malha depois de qualquer movimento nunca chegava ao RT.
-      if (!rtSigCache_.meshes.empty()) for (const RtSigMesh& s : rtSigCache_.meshes) if (s.m->revision != s.revision || s.m->pos.size() != s.pos || s.m->idx.size() != s.idx) { same = false; break; }
-      // Sem lista de malhas (a coleta ainda nao rodou) a chave basta: a coleta le as malhas no estado atual.
-      if (same && (rtSigCache_.meshesValid || !full)) return rtSigCache_.sig;
-    }
-    if (!full) {
-      // Mudou: a cena JA se sabe diferente, entao nao varre as instancias (17 ms com 100 mil): so um valor novo. Mudanca sem efeito
-      // real (versao subiu sem alterar valor) custa um Refit a mais, nunca um resultado velho.
-      std::uint64_t hs = 1469598103934665603ull;
-      for (const std::uint64_t k : makeKey()) { hs ^= k; hs *= 1099511628211ull; }
-      hs ^= ++rtSigCache_.changes; hs *= 1099511628211ull;
-      rtSigCache_.key = makeKey(); rtSigCache_.sig = hs; rtSigCache_.valid = true; rtSigCache_.meshesValid = false;
-      return hs;
-    }
-    ++rtSigFullHashes;
-    rtSigCache_.meshes.clear();
-    const tool::Mesh* lastMesh = nullptr;
-    std::unordered_set<const tool::Mesh*> seen;
-    std::uint64_t hs = 1469598103934665603ull;
-    auto mixu = [&](std::uint64_t v) { hs ^= v; hs *= 1099511628211ull; };
-    auto mixf = [&](float f) { std::uint32_t b; std::memcpy(&b, &f, 4); mixu(b); };
-    const std::uint64_t rtMask = sceneInfo.render.lighting.rtLayerMask;
-    mixu(rtMask);
-    scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
-      if ((cw.has<Inactive>(e) || hiddenInView(e))) return;
-      const auto* rl = cw.get<RenderLayerComp>(e);   // const: o get mutavel subiria a versao a cada chamada e anularia o cache
-      const std::uint32_t lid = rl ? std::min<std::uint32_t>(rl->layerId, 63u) : 0u;
-      if ((rtMask & (1ull << lid)) == 0ull) return;
-      const tool::Mesh* m = meshOf(mr); if (!m) return;
-      if (m != lastMesh) {
-        lastMesh = m;
-        if (seen.insert(m).second) rtSigCache_.meshes.push_back({m, m->revision, m->pos.size(), m->idx.size()});
-      }
-      mixu(e.index); mixu(e.generation); mixu(reinterpret_cast<std::uintptr_t>(m));
-      mixu(m->revision); mixu(m->pos.size()); mixu(m->idx.size());
-      const tool::Mat4 wm = drawMat(e);   // a coleta usa drawMat: pivo/eixos editados precisam invalidar a BVH
-      for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) mixf(wm.m[c][r]);
-      // Cor, emissao e material tambem entram: o RT le a cor base de cada triangulo.
-      for (int c = 0; c < 3; ++c) { mixf(mr.color[c]); mixf(mr.emissive[c]); }
-      mixf(mr.roughness); mixf(mr.metallic); mixu(static_cast<std::uint64_t>(mr.shaderMode));
-    });
-    // A chave e amostrada DEPOIS da varredura: se algum get mutavel subiu uma versao la dentro, o proximo quadro ve a versao nova.
-    rtSigCache_.key = makeKey();
-    rtSigCache_.sig = hs; rtSigCache_.valid = true; rtSigCache_.meshesValid = true;
-    return hs;
-  }
+  std::uint64_t rtSignature(bool full = false);
 
   // Assinatura do que define o mapa de sombras: sol, objetos ativos que projetam, camera e ajustes da Light Prism.
   // Igual ao quadro anterior = os mapas de sombra sao reaproveitados (ver renderScene).
@@ -2297,97 +1984,13 @@ struct Editor {
   }
 
   // Captura UMA face da primeira sonda pendente (chamado uma vez por quadro). Custo: um renderScene de face_size x face_size.
-  void captureProbeFace() {
-    namespace probe = tool::render::probe;
-    if (probeBaking_) return;
-    std::size_t idx = probeBakes_.size();
-    for (std::size_t i = 0; i < probeBakes_.size(); ++i)
-      if (probeBakes_[i].nextFace < probe::kFaces) { idx = i; break; }
-    if (idx == probeBakes_.size()) return;
-    ProbeBake& pb = probeBakes_[idx];
-    if (!scene.world().has<LightProbeComp>(pb.e)) { pb.nextFace = probe::kFaces; return; }   // entidade removida
-    const tool::u32 f = pb.nextFace;
-    const std::size_t sz = probe::kFaceSize;
-    const std::size_t faceBytes = sz * sz * 4;
-    const std::size_t rowBytes = sz * probe::kCols * 4;   // uma linha do atlas: 3 faces lado a lado
-    // Restaura o estado do editor ao sair: a captura usa todas as camadas e sem grade do jogo.
-    struct BakeState {
-      bool& baking; bool& grid; bool gridPrev; std::uint64_t& mask; std::uint64_t maskPrev;
-      ~BakeState() { baking = false; grid = gridPrev; mask = maskPrev; }
-    };
-    probeBaking_ = true;
-    BakeState st{probeBaking_, showGridGame, showGridGame, renderLayerMask_, renderLayerMask_};
-    renderLayerMask_ = ~0ull;
-    showGridGame = false;
-    const tool::Camera cam = probe::faceCamera(worldPos(pb.e), f, 0.05f, 200.f);
-    const int S = static_cast<int>(sz);
-    // Abordagem: a face e desenhada pelo renderizador por software (CPU), que devolve os pixels na mesma chamada. Antes a
-    // face saia da GPU por leitura (readback), e essa leitura falhava na vista do editor. A API fica desligada so durante esta
-    // captura (o RAII restaura no fim), e a CPU nao usa a sonda (probeBaking_), entao a face nao depende de estado da GPU.
-    struct ApiOff { int& a; int prev; ~ApiOff() { a = prev; } } apiOff{apiActive, apiActive};
-    apiActive = 0;
-    const tool::u8* pix = renderScene(cam, S, S, false, 1, 0);
-    if (!pix) {
-      tool::logWarn("Light Probe: o renderizador por software nao devolveu imagem; sonda desativada");
-      pb.nextFace = probe::kFaces;
-      return;
-    }
-    const std::vector<tool::u8> face(pix, pix + faceBytes);
-    const std::size_t ox = (f % probe::kCols) * sz * 4, oy = (f / probe::kCols) * sz;
-    for (std::size_t y = 0; y < sz; ++y)
-      std::copy_n(face.data() + y * sz * 4, sz * 4, pb.atlas.data() + (oy + y) * rowBytes + ox);
-    ++pb.nextFace;
-    // Atlas pronto: a luz indireta (SH9) e calculada uma vez; o atlas fica so como fonte dessa integracao.
-    if (pb.nextFace == probe::kFaces) { pb.complete = true; pb.sh = probe::indirectFromAtlas(pb.atlas.data(), probe::kFaceSize); }
-  }
+  void captureProbeFace();
 
   // Sonda do quadro: a mais proxima da camera dentro do raio de influencia (so as completas). O atlas so vai para a GPU quando a escolha muda.
   // Oclusao da sonda: a luz indireta so entra se nenhuma parede cortar o caminho entre a camera e o centro da sonda.
   // As paredes sao as caixas (AABB no mundo) das malhas da cena; a propria sonda e as caixas que contem a camera ou o centro
   // da sonda sao ignoradas. Aproximacao barata: uma caixa por objeto, sem teste triangulo a triangulo.
-  bool probeLineBlocked(tool::Vec3 a, tool::Vec3 b, tool::Entity self) {
-    const tool::Vec3 d{b.x - a.x, b.y - a.y, b.z - a.z};
-    bool blocked = false;
-    scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform&) {
-      if (blocked || e == self || mr.shape == kSpriteShape) return;
-      const tool::Mesh* m = meshOf(mr);
-      if (!m || m->pos.empty()) return;
-      tool::Vec3 lo{}, hi{};
-      auto& cache = probeAabbCache_[m];
-      if (cache.revision != m->revision || cache.count != m->pos.size()) {
-        lo = hi = m->pos[0];
-        for (const tool::Vec3& p : m->pos) {
-          lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
-          hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
-        }
-        cache = {m->revision, m->pos.size(), lo, hi};
-      }
-      lo = cache.lo; hi = cache.hi;
-      // Caixa local -> mundo: os 8 cantos transformados e a caixa que os envolve (conservadora para objetos girados).
-      const tool::Mat4 M = worldMat(e);
-      tool::Vec3 wlo{1e30f, 1e30f, 1e30f}, whi{-1e30f, -1e30f, -1e30f};
-      for (int k = 0; k < 8; ++k) {
-        const tool::Vec3 c{(k & 1) ? hi.x : lo.x, (k & 2) ? hi.y : lo.y, (k & 4) ? hi.z : lo.z};
-        const tool::Vec3 w = M.transformPoint(c);
-        wlo = {std::min(wlo.x, w.x), std::min(wlo.y, w.y), std::min(wlo.z, w.z)};
-        whi = {std::max(whi.x, w.x), std::max(whi.y, w.y), std::max(whi.z, w.z)};
-      }
-      auto inside = [&](tool::Vec3 p) { return p.x >= wlo.x && p.x <= whi.x && p.y >= wlo.y && p.y <= whi.y && p.z >= wlo.z && p.z <= whi.z; };
-      if (inside(a) || inside(b)) return;   // a camera ou a sonda dentro da caixa: nao conta como parede
-      // Teste segmento x caixa (slabs) para t em (0, 1).
-      float t0 = 0.f, t1 = 1.f;
-      const float o[3] = {a.x, a.y, a.z}, dd[3] = {d.x, d.y, d.z}, mn[3] = {wlo.x, wlo.y, wlo.z}, mx[3] = {whi.x, whi.y, whi.z};
-      for (int k = 0; k < 3; ++k) {
-        if (std::fabs(dd[k]) < 1e-9f) { if (o[k] < mn[k] || o[k] > mx[k]) return; continue; }
-        float ta = (mn[k] - o[k]) / dd[k], tb = (mx[k] - o[k]) / dd[k];
-        if (ta > tb) std::swap(ta, tb);
-        t0 = std::max(t0, ta); t1 = std::min(t1, tb);
-        if (t0 > t1) return;
-      }
-      if (t0 > 0.f && t0 < 1.f) blocked = true;
-    });
-    return blocked;
-  }
+  bool probeLineBlocked(tool::Vec3 a, tool::Vec3 b, tool::Entity self);
 
   // Sonda de luz indireta ativa para a camera. Dentro do raio a luz indireta tem peso que sobe na faixa de transicao (Transition),
   // e a oclusao (parede entre a camera e a sonda) nao corta a luz de uma vez: o fator de oclusao vai a 0 em occlusionFade segundos
@@ -2457,66 +2060,7 @@ struct Editor {
   std::chrono::steady_clock::time_point rtViewSeen_[2]{};
 
   const tool::u8* renderView(const tool::Camera& cam, int w, int h, bool highlight, Zone zone = Zone::SceneRender,
-                             const tool::PostFx* fx = nullptr, std::size_t gameGridSlot = 0, std::uint64_t layerMask = ~0ull) {
-    gpuOutOwner = nullptr;   // esta vista vai sobrescrever gpu.out_
-    const std::uint64_t prevLayerMask = renderLayerMask_;
-    renderLayerMask_ = layerMask;
-    struct LayerMaskRestore { std::uint64_t& m; std::uint64_t prev; ~LayerMaskRestore() { m = prev; } } layerMaskGuard{renderLayerMask_, prevLayerMask};
-    // Exposicao externa da sonda (EV): soma no pos-processamento desta vista. Copia local: o fx da cena nao muda.
-    tool::PostFx probeFx;
-    if (!meshStudioView && std::abs(probeExposureEv_) > 1e-4f) {
-      if (fx) probeFx = *fx;
-      probeFx.enabled = true;
-      probeFx.exposure += probeExposureEv_;
-      fx = &probeFx;
-    }
-    if (!probeBaking_ && !probeStepDone_) { probeStepDone_ = true; bakeAutoProbes(); captureProbeFace(); }   // um passo de captura por quadro, antes da vista
-    const tool::u8* out = nullptr;
-    const int vi = zone == Zone::GameRender ? 1 : 0;                       // vista: 0 = Scene, 1 = Game
-    gpu.setRtViewActive(rtViewShouldTrace(vi));   // Scene e Game juntas: so a vista em foco traca raios
-    tool::SoftRenderer& renderer = vi ? rendererGame : rendererScene;      // cada vista tem o seu renderizador CPU
-    viewOutW = w; viewOutH = h;   // renderScene troca por fsrOutW/H se o FSR 1 entregou a imagem ampliada
-    {
-      ZoneTimer zt(prof, zone);
-      pendingFx_ = (fx && fx->active()) ? fx : nullptr;
-      gpuPostDone_ = false;
-      // Sem GPU de pos-processamento (Software ou shader ausente), o zero-copy fica desligado: a CPU precisa da imagem.
-      renderViewHasCpuPost_ = pendingFx_ && !gpuPostPossible();
-      viewStale_ = false;
-      viewSerial = ++viewSerialNext_;
-      out = renderScene(cam, w, h, highlight, vi, gameGridSlot);
-      renderViewHasCpuPost_ = false;
-      pendingFx_ = nullptr;
-    }
-    if (viewStale_) return out;   // mesmos pixels do quadro anterior: ceu e pos da CPU ja estao neles (aplicar de novo somaria o efeito)
-    // Tamanho real do buffer devolvido (o FSR 1 amplia na GPU antes da leitura).
-    const int ow = viewOutW, oh = viewOutH;
-    // Imagem que veio da GPU com o skybox ja desenhado la: nada a fazer na CPU.
-    const bool skyDoneOnGpu = apiActive != 0 && out == gpuPixels[vi].data() && skyOnGpu_[vi];
-    if (out && skyActive() && !cam.ortho && !skyDoneOnGpu) { // skybox de imagens (CPU): preenche so o fundo (alfa 0), antes do pos-processamento
-      ZoneTimer zt(prof, Zone::Sky);
-      tool::u8* px = (apiActive != 0 && out == gpuPixels[vi].data()) ? gpuPixels[vi].data() : renderer.pixelsMutable();
-      SkyTextures skyTex{};
-      for (size_t i = 0; i < 6; ++i) if (sceneInfo.sky.face[i][0]) skyTex[i] = lib.texture(sceneInfo.sky.face[i]); // cache no AssetLib
-      applySkybox(px, ow, oh, cam, sceneInfo.sky, skyTex);
-      out = px;
-    }
-    // Bloom da CPU (o da GPU roda dentro do GpuRenderer, em end()). Depois do ceu e antes do pos-processamento.
-    if (out && sceneInfo.render.lighting.bloom && !cam.ortho && !(apiActive != 0 && out == gpuPixels[vi].data())) {   // camera 2D: sem bloom
-      ZoneTimer zt(prof, Zone::PostFx);
-      const tool::LightingSettings& L = sceneInfo.render.lighting;
-      tool::u8* px = renderer.pixelsMutable();
-      tool::applyGlowRgba8(px, static_cast<unsigned>(w), static_cast<unsigned>(h), renderer.glowLinear(), L.bloomStrength); // so o que emite brilha
-      out = px;
-    }
-    if (out && fx && fx->active() && !(gpuPostDone_ && apiActive != 0 && out == gpuPixels[vi].data())) {
-      ZoneTimer zt(prof, Zone::PostFx);
-      tool::u8* px = (apiActive != 0 && out == gpuPixels[vi].data()) ? gpuPixels[vi].data() : renderer.pixelsMutable();
-      tool::applyPostFx(px, ow, oh, *fx);
-      out = px;
-    }
-    return out;
-  }
+                             const tool::PostFx* fx = nullptr, std::size_t gameGridSlot = 0, std::uint64_t layerMask = ~0ull);
 
 private:
   // Isolamento vale so na vista Scene (vi == 0): o Game continua mostrando a cena toda. Ativo durante renderScene.

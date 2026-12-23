@@ -2,7 +2,6 @@
 #include "ecs_test.hpp"
 #include "console_commands.hpp"
 #include "dev_flags.hpp"
-#include "gi_sync.hpp"   // este .cpp emite shutdownGpu, que chama giReset
 #include "editor_hier.hpp"
 #include <algorithm>
 #include <chrono>

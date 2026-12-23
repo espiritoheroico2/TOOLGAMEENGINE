@@ -2,6 +2,7 @@
 #pragma once
 #include "tool/core/parallel.hpp"
 #include "tool/render/lazy_target.hpp"
+#include "tool/render/screen_plan.hpp"
 #include "tool/render/pass_cpu_log.hpp"
 #include "tool/render/lighting.hpp"
 #include "tool/render/gi_probes.hpp"
@@ -2054,7 +2055,7 @@ public:
         for (size_t i = 0; i < n; ++i) sortOrder_[i] = static_cast<u32>(i);
         std::stable_sort(sortOrder_.begin(), sortOrder_.end(), [&](u32 a, u32 b) { return sortKeys_[a] < sortKeys_[b]; });
         // Aplica a permutacao NO LUGAR (seguindo ciclos): so um Draw temporario, sem segundo vetor de ~300 B/objeto
-        // (a versao anterior guardava uma copia inteira e custava ~290 B por entidade de memoria privada).
+        for (MirrorDraw& md : mirrors_) md.drawIndex = static_cast<u32>(std::find(sortOrder_.begin(), sortOrder_.end(), md.drawIndex) - sortOrder_.begin());   // segue o objeto na ordem nova
         render::applyPermutationInPlace(draws_, sortOrder_);
       }
     }
@@ -2378,10 +2379,13 @@ public:
     const bool useHybrid = (rtBackend_ == 3) && dxrScreenAvail && lpScreenAvail;
     const bool useDxr = !useHybrid && (rtBackend_ == 2 || (rtBackend_ == 0 && dxrScreenAvail)) && dxrScreenAvail;
     const bool useLp = !useHybrid && !useDxr && (rtBackend_ == 1 || rtBackend_ == 0) && lpScreenAvail;
-    const bool anyScreenRtEffect = rtRefl_ || rtGi_ || rtAo_ || (rtLocalShadows_ && rtLocalLightCount_ > 0) || (useLp && rtSun_);
-    acquireEffectTargets(rtViewActive_ && anyScreenRtEffect);
+    const u32 rtFx = (rtRefl_ ? render::kRtRefl : 0u) | (rtGi_ ? render::kRtGi : 0u) | (rtAo_ ? render::kRtAo : 0u) |
+                     ((rtLocalShadows_ && rtLocalLightCount_ > 0) ? render::kRtLocalShadows : 0u) | ((useLp && rtSun_) ? render::kRtSun : 0u);
+    const bool rtPossible = rtViewActive_ && rtFx != 0u && (useHybrid || useDxr || useLp), ssrWanted = (!rtRefl_ || !rtViewActive_) && ssrOn_;   // vista sem RT cai no SSR
+    auto planScreen = [&](bool rt, bool ssr, bool hasFull) { return render::planScreenPasses({rt, useHybrid, useLp, rtFx, ssr, hasFull}); };
+    acquireEffectTargets(planScreen(rtPossible, ssrWanted, true));
     const bool sunVisWanted = sunVisActive_;
-    const bool rtScreenWanted = rtViewActive_ && anyScreenRtEffect && (useHybrid || useDxr || useLp) && !rtLightsBuf_.isNull() && !cam_.ortho && !gbuf_.isNull() && !ssr_.isNull();
+    const bool rtScreenWanted = rtPossible && !rtLightsBuf_.isNull() && !cam_.ortho && !gbuf_.isNull() && !ssr_.isNull();
     softReady_ = false; bool aoReady = false;
     const bool sssWanted = anyPhysicalSss_ && !sssMaskDraws_.empty() && sssReady_ && !gbuf_.isNull();
     if (ssaoOn_ || softWanted || ssrOn_ || sunVisWanted || rtScreenWanted || volOn_ || mvOn_ || giOn_ || ddgi2On_ || sssWanted) {   // o SSR, o RT, o SSS, o DDGI2, a luz volumetrica e a velocidade tambem precisam do GBuf deste quadro
@@ -2893,59 +2897,18 @@ public:
 
     // Passe de particulas: depois do opaco e do transparente, antes do bloom (o brilho das particulas entra no halo).
     partDrawn_ = 0;
-    // Passe unificado de RT (DXR, Light Prism GPU BVH ou Hibrido DXR+LightPrism) + denoiser bilateral + SSR antes das particulas.
+    // Passes de tela (RT e SSR) na ordem do plano; cada um le a imagem que o anterior deixou em partTarget_.
     rtReflActive_ = false; lpRtActive_ = false; rtAccumUsed_ = false;
-    const bool rtScreenNow = rtScreenWanted && softReady_;
-    const bool ssrNow = (!rtRefl_ || !rtViewActive_) && ssrOn_ && softReady_ && !ssr_.isNull();   // vista sem RT cai no SSR
-    if (rtScreenNow && useHybrid) {
-      // Modo Hibrido: DXR trata Reflexos (bit 0) e Sombra do Sol; Light Prism GPU BVH trata GI + AO + Sombras Locais (bits 1|2|3).
-      const u32 dxrFlags = rtRefl_ ? 1u : 0u;
-      const u32 lpFlags = (rtGi_ ? 2u : 0u) | (rtAo_ ? 4u : 0u) | ((rtLocalShadows_ && rtLocalLightCount_ > 0) ? 8u : 0u);
-      rhi::TextureId curSrc = color_;
-      if (dxrFlags != 0u && lpFlags != 0u && !outFull_.isNull()) {
-        // Light Prism (GI+AO+Sombras Locais) primeiro, DXR Reflexos depois: evita que AO/GI escurecam ou contaminem o reflexo especular.
-        { GpuZoneScope gpuZone(dev_, "rt_lp_giao"); dispatchRtPass(view, curSrc, outFull_, true, lpFlags); lpRtActive_ = true; }
-        { GpuZoneScope gpuZone(dev_, "rt_dxr_refl"); dispatchRtPass(view, outFull_, ssr_, false, dxrFlags); rtReflActive_ = true; }
-        partTarget_ = ssr_;
-      } else if (dxrFlags != 0u) {
-        { GpuZoneScope gpuZone(dev_, "rt_dxr_refl"); dispatchRtPass(view, curSrc, ssr_, false, dxrFlags); rtReflActive_ = true; }
-        partTarget_ = ssr_;
-      } else if (lpFlags != 0u) {
-        if (ssrNow && !outFull_.isNull()) {
-          { GpuZoneScope gpuZone(dev_, "rt_lp_giao"); dispatchRtPass(view, curSrc, outFull_, true, lpFlags); lpRtActive_ = true; }
-          bool ssrOk = false;
-          { GpuZoneScope gpuZone(dev_, "ssr"); ssrOk = runSsr(outFull_); }
-          partTarget_ = ssrOk ? ssr_ : outFull_;
-        } else {
-          { GpuZoneScope gpuZone(dev_, "rt_lp_giao"); dispatchRtPass(view, curSrc, ssr_, true, lpFlags); lpRtActive_ = true; }
-          partTarget_ = ssr_;
-        }
-      } else if (ssrNow) {
-        bool ssrOk = false;
-        { GpuZoneScope gpuZone(dev_, "ssr"); ssrOk = runSsr(color_); }
-        partTarget_ = ssrOk ? ssr_ : color_;
-      } else {
-        partTarget_ = color_;
-      }
-    } else if (rtScreenNow) {
-      const bool lp = useLp;
-      u32 flags = (rtRefl_ ? 1u : 0u) | (rtGi_ ? 2u : 0u) | (rtAo_ ? 4u : 0u) | ((rtLocalShadows_ && rtLocalLightCount_ > 0) ? 8u : 0u);
-      if (lp && rtSun_) flags |= 16u;
-      if (ssrNow && !outFull_.isNull()) {
-        { GpuZoneScope gpuZone(dev_, lp ? "rt_lightprism" : "rt_screen"); dispatchRtPass(view, color_, outFull_, lp, flags); if (lp) lpRtActive_ = true; else rtReflActive_ = true; }
-        bool ssrOk = false;
-        { GpuZoneScope gpuZone(dev_, "ssr"); ssrOk = runSsr(outFull_); }
-        partTarget_ = ssrOk ? ssr_ : outFull_;
-      } else {
-        { GpuZoneScope gpuZone(dev_, lp ? "rt_lightprism" : "rt_screen"); dispatchRtPass(view, color_, ssr_, lp, flags); if (lp) lpRtActive_ = true; else rtReflActive_ = true; }
-        partTarget_ = ssr_;
-      }
-    } else if (ssrNow) {
-      bool ssrOk = false;
-      { GpuZoneScope gpuZone(dev_, "ssr"); ssrOk = runSsr(color_); }
-      partTarget_ = ssrOk ? ssr_ : color_;
-    } else {
-      partTarget_ = color_;
+    partTarget_ = color_;
+    const render::ScreenPlan plan = planScreen(rtScreenWanted && softReady_, ssrWanted && softReady_ && !ssr_.isNull(), !outFull_.isNull());
+    for (u32 k = 0; k < plan.count; ++k) {
+      const render::ScreenPass& p = plan.pass[k];
+      GpuZoneScope gpuZone(dev_, p.zone);
+      if (p.kind == render::ScreenPassKind::Ssr) { if (runSsr(partTarget_)) partTarget_ = ssr_; continue; }   // falhou: segue a imagem de entrada
+      const bool lp = p.kind == render::ScreenPassKind::LightPrism;
+      const rhi::TextureId dst = p.out == render::ScreenImage::Full ? outFull_ : ssr_;
+      dispatchRtPass(view, partTarget_, dst, lp, p.effects);
+      partTarget_ = dst; (lp ? lpRtActive_ : rtReflActive_) = true;
     }
     if (!pdraws_.empty() && partReady_ && partEnabled_) { GpuZoneScope gpuZone(dev_, "particles"); renderParticles(); }
     // Luz volumetrica por cima do que ja foi desenhado (inclusive particulas); a saida vira a entrada do bloom.
@@ -3359,8 +3322,8 @@ private:
       sssProfilesDirty_ = false;
     }
   }
-  // Alvos dos efeitos deste quadro (lazy_target.hpp). `rt`: a vista tem algum efeito de ray tracing em tela cheia.
-  void acquireEffectTargets(bool rt) {
+  // Alvos dos efeitos deste quadro (lazy_target.hpp): so os que o plano dos passes de tela ou o bloom usam.
+  void acquireEffectTargets(const render::ScreenPlan& plan) {
     auto it = targets_.find((static_cast<u64>(w_) << 32) | h_);
     if (!dev_ || it == targets_.end()) return;
     Target& t = it->second;
@@ -3370,8 +3333,8 @@ private:
     bloomA_ = t.bloomA.acquire(*dev_, bloomOn_, {hw, hh, 1, rhi::Format::RGBA16F, true}, frame_);
     bloomB_ = t.bloomB.acquire(*dev_, bloomOn_, {hw, hh, 1, rhi::Format::RGBA16F, true}, frame_);
     glow_ = t.glow.acquire(*dev_, bloomOn_, {w_, h_, 1, rhi::Format::R11G11B10F, true}, frame_);
-    ssr_ = t.ssr.acquire(*dev_, ssrOn_ || rt, {w_, h_, 1, colorFmt_, true}, frame_);   // cena + reflexo
-    outFull_ = t.out.acquire(*dev_, bloomOn_ || rt, {w_, h_, 1, colorFmt_, true}, frame_);
+    ssr_ = t.ssr.acquire(*dev_, plan.uses(render::ScreenImage::Ssr), {w_, h_, 1, colorFmt_, true}, frame_);   // cena + reflexo
+    outFull_ = t.out.acquire(*dev_, bloomOn_ || plan.uses(render::ScreenImage::Full), {w_, h_, 1, colorFmt_, true}, frame_);
   }
   void ensureSssTargets() {
     if (!dev_) return;

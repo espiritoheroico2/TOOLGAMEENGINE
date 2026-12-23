@@ -506,4 +506,62 @@ tool::Camera Editor::cameraFor(tool::Entity e) {
   return withDrawDistance(cam);
 }
 
+void Editor::collectSubtree(tool::Entity root, std::vector<tool::Entity>& order, std::vector<int>* parentIdx, bool skipEm) {
+  order.clear();
+  if (parentIdx) parentIdx->clear();
+  const tool::World& cw = scene.world();
+  if (!cw.alive(root)) return;
+  constexpr std::uint32_t kNone = ~0u;
+  const bool canUseWmIndex = wmIncValid_ && cw.epochOf<Parent>() == worldParEpoch_ && cw.structuralEpoch() == worldStructEpoch_;
+  std::vector<std::uint32_t> tmpFirst, tmpNext;
+  const std::uint32_t* firstChild = nullptr;
+  const std::uint32_t* nextSib = nullptr;
+  std::size_t firstCap = 0;
+  if (canUseWmIndex) {
+    firstChild = wmFirstChild_.data();
+    nextSib = wmNextSib_.data();
+    firstCap = wmFirstChild_.size();
+  } else {
+    const auto pv = cw.denseView<Parent>();
+    std::uint32_t maxIdx = root.index;
+    for (std::size_t p = 0; p < pv.n; ++p) maxIdx = std::max(maxIdx, std::max(pv.idx[p], pv.data[p].e.index));
+    firstCap = static_cast<std::size_t>(maxIdx) + 1u;
+    tmpFirst.assign(firstCap, kNone);
+    tmpNext.assign(firstCap, kNone);
+    for (std::size_t p = pv.n; p-- > 0;) {
+      const std::uint32_t ci = pv.idx[p];
+      const tool::Entity pe = pv.data[p].e;
+      if (!cw.aliveIndex(ci) || !cw.alive(pe) || ci == pe.index) continue;
+      tmpNext[ci] = tmpFirst[pe.index];
+      tmpFirst[pe.index] = ci;
+    }
+    firstChild = tmpFirst.data();
+    nextSib = tmpNext.data();
+  }
+  if (++subtreeVisitStamp_ == 0) { std::fill(subtreeVisited_.begin(), subtreeVisited_.end(), 0u); subtreeVisitStamp_ = 1; }
+  auto markVisited = [&](std::uint32_t idx) -> bool {
+    if (idx >= subtreeVisited_.size()) subtreeVisited_.resize(static_cast<std::size_t>(idx) + 64u, 0u);
+    if (subtreeVisited_[idx] == subtreeVisitStamp_) return false;
+    subtreeVisited_[idx] = subtreeVisitStamp_;
+    return true;
+  };
+  markVisited(root.index);
+  order.push_back(root);
+  if (parentIdx) parentIdx->push_back(-1);
+  for (std::size_t head = 0; head < order.size(); ++head) {
+    const tool::Entity cur = order[head];
+    if (cur.index >= firstCap) continue;
+    for (std::uint32_t ci = firstChild[cur.index]; ci != kNone; ci = nextSib[ci]) {
+      if (!cw.aliveIndex(ci)) continue;
+      const tool::Entity ch{ci, cw.generationAt(ci)};
+      const Parent* par = cw.getByIndex<Parent>(ci);
+      if (!par || par->e != cur) continue;
+      if (skipEm && cw.hasByIndex<EntityManagerTag>(ci)) continue;
+      if (!markVisited(ci)) continue;
+      order.push_back(ch);
+      if (parentIdx) parentIdx->push_back(static_cast<int>(head));
+    }
+  }
+}
+
 } // namespace editor

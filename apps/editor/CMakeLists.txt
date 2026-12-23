@@ -5,8 +5,9 @@ target_link_libraries(tool_editor_engine INTERFACE tool::scene tool::canvas tool
 
 # Metodos do Editor que sairam dos cabecalhos (plano 14, lote E1). Os defines e links sao PUBLIC de proposito: o layout de
 # Editor muda com TOOL_EDITOR_GPU, entao quem liga esta biblioteca tem de compilar igual a ela.
-add_library(tool_editor_state STATIC editor_hier.cpp em_sync.cpp editor_play.cpp scene_logic.cpp editor_scripts.cpp ecs_test.cpp
+add_library(tool_editor_state STATIC editor_hier.cpp em_sync.cpp editor_play.cpp scene_logic.cpp editor_scripts.cpp ecs_test.cpp gi_sync.cpp
   console_scene_cmds.cpp console_host_cmds.cpp   # ecs_test.cpp usa o ConsoleHost
+  editor_state_api.cpp editor_state_view.cpp editor_state_light.cpp editor_state_rt.cpp editor_state_sss.cpp fx_particles.cpp
   image_io.cpp)   # editor_state.hpp chama loadImageFile. Sem estes a biblioteca nao liga sozinha
 target_include_directories(tool_editor_state PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
 target_link_libraries(tool_editor_state PUBLIC tool_editor_engine SDL3::SDL3-static)
@@ -41,7 +42,10 @@ endif()
 target_include_directories(tool_editor PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
 target_link_libraries(tool_editor PRIVATE tool_editor_state)
 # Implementacao dos paineis que saiu dos cabecalhos (plano 12, etapa 4). Direto no alvo: mesmos defines do main.cpp.
-target_sources(tool_editor PRIVATE hierarchy_panel.cpp scene_view_panel.cpp assets_spriteui.cpp)
+target_sources(tool_editor PRIVATE hierarchy_panel.cpp scene_view_panel.cpp assets_spriteui.cpp
+  editor_settings_controller.cpp editor_settings_rows.cpp editor_settings_requests.cpp
+  editor_workspace_panels.cpp editor_workspace_hierarchy.cpp editor_workspace_assets.cpp editor_workspace_inspector.cpp
+  editor_view_panels.cpp editor_view_scene.cpp editor_view_mesh.cpp editor_view_sprite.cpp)
 target_precompile_headers(tool_editor PRIVATE editor_state.hpp)
 if(MSVC)
   target_compile_options(tool_editor PRIVATE /bigobj)
