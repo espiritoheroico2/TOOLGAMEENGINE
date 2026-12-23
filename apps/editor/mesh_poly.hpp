@@ -11,8 +11,11 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
+#include <sstream>
 #include <vector>
 
 namespace editor::mesh_poly {
@@ -21,7 +24,7 @@ using Vec3 = tool::Vec3;
 using u32 = std::uint32_t;
 
 struct Loop { u32 v = 0; float u = 0.f, w = 0.f; };   // canto da face: vertice + UV proprio
-struct Face { std::vector<Loop> loops; };
+struct Face { std::vector<Loop> loops; std::uint16_t slot = 0; };   // slot = material (MeshSlotsComp e por triangulo)
 
 struct HalfEdge { u32 from = 0, to = 0; int face = -1, twin = -1, next = -1; };
 struct HalfEdges {
@@ -157,6 +160,20 @@ struct PolyMesh {
     return map;
   }
 
+  // Triangulos por face, na ordem de toMesh (e o que vai para o arquivo).
+  [[nodiscard]] std::vector<u32> faceTris() const {
+    std::vector<u32> out;
+    for (const auto& fc : f) if (fc.loops.size() >= 3) out.push_back(static_cast<u32>(fc.loops.size() - 2));
+    return out;
+  }
+
+  // Slot de material por triangulo, na ordem de toMesh.
+  [[nodiscard]] std::vector<std::uint16_t> triSlots() const {
+    std::vector<std::uint16_t> out;
+    for (const int fi : triFaceMap()) out.push_back(f[static_cast<std::size_t>(fi)].slot);
+    return out;
+  }
+
   // Hash de conteudo (posicoes, topologia, UV): undo/redo tem que devolver exatamente o mesmo valor.
   [[nodiscard]] std::uint64_t hash() const {
     std::uint64_t h = 1469598103934665603ull;
@@ -231,9 +248,55 @@ struct PolyMesh {
   }
 };
 
+// Slot por triangulo -> slot da face que o contem.
+inline void setFaceSlots(PolyMesh& p, const std::vector<int>& triFace, const std::vector<std::uint16_t>& triSlot) {
+  for (std::size_t t = 0; t < triFace.size() && t < triSlot.size(); ++t)
+    if (triFace[t] >= 0 && static_cast<std::size_t>(triFace[t]) < p.f.size()) p.f[static_cast<std::size_t>(triFace[t])].slot = triSlot[t];
+}
+
+// Triangulos por face do OBJ em disco (ver mesh_edit::objFaceTris), com cache: o overlay pergunta a cada mudanca de malha.
+inline const std::vector<u32>& objFileFaceTris(const std::filesystem::path& file) {
+  static std::filesystem::path lastFile;
+  static std::filesystem::file_time_type lastTime{};
+  static std::uintmax_t lastSize = 0;
+  static std::vector<u32> groups;
+  std::error_code ec;
+  const auto size = std::filesystem::file_size(file, ec);
+  const auto time = ec ? std::filesystem::file_time_type{} : std::filesystem::last_write_time(file, ec);
+  if (ec || file.extension() != ".obj") { lastFile.clear(); groups.clear(); return groups; }
+  if (file != lastFile || time != lastTime || size != lastSize) {
+    std::ifstream in(file, std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    groups = mesh_edit::objFaceTris(text.str());
+    lastFile = file; lastTime = time; lastSize = size;
+  }
+  return groups;
+}
+
+// Arestas unicas dos triangulos sem as internas de uma face (as diagonais dos quads). `triFace` vazio = todas.
+inline std::vector<std::pair<u32, u32>> visibleEdges(const std::vector<u32>& idx, const std::vector<int>& triFace) {
+  std::vector<std::pair<std::uint64_t, int>> keys;
+  keys.reserve(idx.size());
+  for (std::size_t t = 0; t + 2 < idx.size(); t += 3)
+    for (std::size_t k = 0; k < 3; ++k) {
+      const u32 a = idx[t + k], b = idx[t + (k + 1) % 3];
+      if (a != b) keys.push_back({a < b ? detail::dkey(a, b) : detail::dkey(b, a), t / 3 < triFace.size() ? triFace[t / 3] : -1});
+    }
+  std::sort(keys.begin(), keys.end());
+  std::vector<std::pair<u32, u32>> out;
+  for (std::size_t i = 0, j = 0; i < keys.size(); i = j) {
+    while (j < keys.size() && keys[j].first == keys[i].first) ++j;
+    if (j - i > 1 && keys[i].second >= 0 && keys[i].second == keys[j - 1].second) continue;
+    out.push_back({static_cast<u32>(keys[i].first >> 32), static_cast<u32>(keys[i].first & 0xffffffffu)});
+  }
+  return out;
+}
+
 // tool::Mesh -> PolyMesh. Solda posicoes iguais (1e-4) e junta pares de triangulos coplanares em quad convexo.
 // `triFace` (opcional): para cada triangulo de entrada, a face que o contem (-1 = descartado por degenerado).
-inline PolyMesh fromMesh(const tool::Mesh& m, std::vector<int>* triFace = nullptr) {
+// `groups` (opcional): triangulos consecutivos por face; se casar com a malha, manda no lugar da heuristica.
+inline PolyMesh fromMesh(const tool::Mesh& m, std::vector<int>* triFace = nullptr, const std::vector<u32>* groups = nullptr) {
   PolyMesh p;
   p.hasUv = !m.pos.empty() && m.uv.size() >= m.pos.size() * 2;
   std::map<std::array<long long, 3>, u32> weld;
@@ -272,6 +335,56 @@ inline PolyMesh fromMesh(const tool::Mesh& m, std::vector<int>* triFace = nullpt
     tr.src = static_cast<int>(t);
     tris.push_back(tr);
   }
+  auto cornerUv = [](const Tri& tr, u32 vid, Loop& l) {
+    l.v = vid;
+    for (int k = 0; k < 3; ++k) if (tr.c[k] == vid) { l.u = tr.uv[k * 2]; l.w = tr.uv[k * 2 + 1]; }
+  };
+  std::size_t total = 0;
+  if (groups) for (const u32 g : *groups) total += g;
+  if (groups && !groups->empty() && total == nt) {
+    std::vector<int> bySrc(nt, -1);
+    for (std::size_t t = 0; t < tris.size(); ++t) bySrc[static_cast<std::size_t>(tris[t].src)] = static_cast<int>(t);
+    std::vector<int> faceOf(nt, -1);
+    bool ok = true;
+    std::size_t first = 0;
+    for (std::size_t gi = 0; gi < groups->size() && ok; first += (*groups)[gi], ++gi) {
+      const std::size_t g = (*groups)[gi];
+      std::map<std::uint64_t, int> own;   // aresta direcionada -> triangulo do grupo
+      for (std::size_t s = first; s < first + g; ++s) {
+        const int t = bySrc[s];
+        if (t < 0) { ok = g == 1; continue; }
+        for (int k = 0; k < 3; ++k) ok = own.emplace(detail::dkey(tris[static_cast<std::size_t>(t)].c[k], tris[static_cast<std::size_t>(t)].c[(k + 1) % 3]), t).second && ok;
+      }
+      if (!ok || own.empty()) continue;
+      std::map<u32, std::pair<u32, int>> next;   // borda do grupo: de -> (para, triangulo)
+      for (const auto& [key, t] : own) {
+        const u32 a = static_cast<u32>(key >> 32), b = static_cast<u32>(key & 0xffffffffu);
+        if (!own.count(detail::dkey(b, a))) ok = next.emplace(a, std::make_pair(b, t)).second && ok;
+      }
+      if (!ok || next.size() != g + 2) { ok = false; continue; }
+      u32 start = next.begin()->first;
+      if (g == 2) {   // comeca no canto oposto a diagonal: toMesh recria a mesma diagonal
+        const Tri& A = tris[static_cast<std::size_t>(bySrc[first])];
+        const Tri& B = tris[static_cast<std::size_t>(bySrc[first + 1])];
+        for (const u32 c : A.c) if (c != B.c[0] && c != B.c[1] && c != B.c[2]) start = c;
+      }
+      Face face;
+      u32 cur = start;
+      do {
+        const auto it = next.find(cur);
+        if (it == next.end()) break;
+        Loop l;
+        cornerUv(tris[static_cast<std::size_t>(it->second.second)], cur, l);
+        face.loops.push_back(l);
+        cur = it->second.first;
+      } while (cur != start && face.loops.size() < next.size());
+      if (cur != start || face.loops.size() != g + 2) { ok = false; continue; }
+      for (std::size_t s = first; s < first + g; ++s) faceOf[s] = static_cast<int>(p.f.size());
+      p.f.push_back(std::move(face));
+    }
+    if (ok) { if (triFace) *triFace = faceOf; return p; }
+    p.f.clear();   // grupos velhos (a topologia mudou): cai na heuristica
+  }
   std::map<std::uint64_t, int> dirCount, dirOwner;
   for (std::size_t t = 0; t < tris.size(); ++t)
     for (int k = 0; k < 3; ++k) {
@@ -279,10 +392,6 @@ inline PolyMesh fromMesh(const tool::Mesh& m, std::vector<int>* triFace = nullpt
       ++dirCount[key];
       dirOwner[key] = static_cast<int>(t);
     }
-  auto cornerUv = [](const Tri& tr, u32 vid, Loop& l) {
-    l.v = vid;
-    for (int k = 0; k < 3; ++k) if (tr.c[k] == vid) { l.u = tr.uv[k * 2]; l.w = tr.uv[k * 2 + 1]; }
-  };
   for (std::size_t t = 0; t < tris.size(); ++t) {
     if (tris[t].used) continue;
     tris[t].used = true;
@@ -376,7 +485,7 @@ inline bool regionOffset(PolyMesh& p, const std::vector<std::uint8_t>& sel, std:
     const auto& L = p.f[fi].loops;
     for (std::size_t i = 0; i < L.size(); ++i) dirFace[detail::dkey(L[i].v, L[(i + 1) % L.size()].v)] = static_cast<int>(fi);
   }
-  struct Side { u32 a, b; Loop la, lb; };
+  struct Side { u32 a, b; Loop la, lb; std::uint16_t slot; };
   std::vector<Side> sides;
   std::vector<VertInfo> info(p.v.size());
   for (std::size_t fi = 0; fi < nf; ++fi) {
@@ -396,7 +505,7 @@ inline bool regionOffset(PolyMesh& p, const std::vector<std::uint8_t>& sel, std:
       const u32 a = L[i].v, b = L[(i + 1) % L.size()].v;
       const auto tw = dirFace.find(detail::dkey(b, a));
       if (tw == dirFace.end() || !selected(static_cast<std::size_t>(tw->second))) {   // borda da regiao
-        sides.push_back({a, b, L[i], L[(i + 1) % L.size()]});
+        sides.push_back({a, b, L[i], L[(i + 1) % L.size()], p.f[fi].slot});
         info[a].boundary = info[b].boundary = true;
       }
     }
@@ -416,6 +525,7 @@ inline bool regionOffset(PolyMesh& p, const std::vector<std::uint8_t>& sel, std:
     Face q;
     const u32 ca = static_cast<u32>(copy[s.a]), cb = static_cast<u32>(copy[s.b]);
     q.loops = {{s.a, s.la.u, s.la.w}, {s.b, s.lb.u, s.lb.w}, {cb, s.lb.u, s.lb.w}, {ca, s.la.u, s.la.w}};
+    q.slot = s.slot;
     p.f.push_back(std::move(q));
   }
   p.compact();
@@ -473,6 +583,7 @@ inline std::size_t weldByDistance(PolyMesh& p, float dist) {
   std::vector<Face> out;
   for (auto& fc : p.f) {
     Face nf;
+    nf.slot = fc.slot;
     for (const auto& l : fc.loops) {
       Loop nl = l;
       nl.v = rep[l.v];
@@ -507,6 +618,7 @@ inline std::size_t dissolveEdges(PolyMesh& p, const std::vector<std::pair<u32, u
     const auto& B = p.f[fb].loops;
     // A tem a->b em la: percorre A de b ate a; B tem b->a em lb: percorre B de a ate b, sem repetir os extremos.
     Face merged;
+    merged.slot = p.f[fa].slot;
     for (std::size_t k = 1; k <= A.size(); ++k) merged.loops.push_back(A[(la + k) % A.size()]);
     for (std::size_t k = 2; k < B.size(); ++k) merged.loops.push_back(B[(lb + k) % B.size()]);
     p.f[fa] = std::move(merged);
@@ -574,6 +686,7 @@ inline std::size_t dissolveVerts(PolyMesh& p, const std::vector<std::uint8_t>& v
     }
     if (!ok || to.size() < 3) continue;
     Face merged;
+    merged.slot = p.f[adj[0]].slot;
     const u32 start = to.begin()->first;
     u32 cur = start;
     do {
@@ -593,6 +706,79 @@ inline std::size_t dissolveVerts(PolyMesh& p, const std::vector<std::uint8_t>& v
     ++done;
   }
   if (done) p.compact();
+  return done;
+}
+
+// Tris to Quads: junta pares de triangulos vizinhos em quad convexo, os melhores primeiro (cantos perto de 90 graus e
+// pouca dobra). Sem selecao = malha toda. Nao atravessa aresta nao manifold, costura de UV nem troca de material.
+// Devolve quantos pares juntou; `outSel` = faces que continuam selecionadas (vazio se nao havia selecao).
+inline std::size_t trisToQuads(PolyMesh& p, const std::vector<std::uint8_t>& sel, float maxAngleDeg,
+                               std::vector<std::uint8_t>* outSel = nullptr) {
+  const bool anySel = std::any_of(sel.begin(), sel.end(), [](std::uint8_t s) { return s != 0; });
+  struct E { std::uint64_t key; std::size_t face; int k; };
+  std::vector<E> es;
+  for (std::size_t fi = 0; fi < p.f.size(); ++fi) {
+    const auto& L = p.f[fi].loops;
+    for (std::size_t k = 0; k < L.size(); ++k) {
+      const u32 a = L[k].v, b = L[(k + 1) % L.size()].v;
+      es.push_back({a < b ? detail::dkey(a, b) : detail::dkey(b, a), fi, static_cast<int>(k)});
+    }
+  }
+  std::sort(es.begin(), es.end(), [](const E& x, const E& y) { return x.key != y.key ? x.key < y.key : x.face < y.face; });
+  const float minDot = std::cos(maxAngleDeg * 0.01745329252f) - 1e-5f;
+  struct Cand { float score; std::size_t a, b; std::array<Loop, 4> q; };
+  std::vector<Cand> cands;
+  for (std::size_t i = 0, j = 0; i < es.size(); i = j) {
+    while (j < es.size() && es[j].key == es[i].key) ++j;
+    if (j - i != 2) continue;   // borda ou nao manifold
+    const E &x = es[i], &y = es[i + 1];
+    const Face &A = p.f[x.face], &B = p.f[y.face];
+    if (x.face == y.face || A.loops.size() != 3 || B.loops.size() != 3 || A.slot != B.slot) continue;
+    if (anySel && !(x.face < sel.size() && sel[x.face] && y.face < sel.size() && sel[y.face])) continue;
+    const Loop &a = A.loops[static_cast<std::size_t>(x.k)], &b = A.loops[static_cast<std::size_t>((x.k + 1) % 3)],
+               &r = A.loops[static_cast<std::size_t>((x.k + 2) % 3)];
+    const Loop &b2 = B.loops[static_cast<std::size_t>(y.k)], &a2 = B.loops[static_cast<std::size_t>((y.k + 1) % 3)],
+               &s = B.loops[static_cast<std::size_t>((y.k + 2) % 3)];
+    if (b2.v != b.v || a2.v != a.v || r.v == s.v) continue;   // enrolamentos opostos entre as faces
+    if (std::fabs(a.u - a2.u) > 1e-5f || std::fabs(a.w - a2.w) > 1e-5f || std::fabs(b.u - b2.u) > 1e-5f || std::fabs(b.w - b2.w) > 1e-5f) continue;
+    const Vec3 nA = p.faceNormal(x.face), nB = p.faceNormal(y.face);
+    const float bend = mesh_edit::vecDot(detail::unit(nA), detail::unit(nB));
+    if (bend < minDot) continue;
+    Cand c{std::acos(std::min(1.f, std::max(-1.f, bend))), x.face, y.face, {r, a, s, b}};   // diagonal a-b nas posicoes 1 e 3
+    const Vec3 nn = detail::unit(mesh_edit::vecAdd(nA, nB));
+    bool convex = true;
+    for (std::size_t k = 0; k < 4 && convex; ++k) {
+      const Vec3 e1 = mesh_edit::vecSub(p.v[c.q[(k + 1) % 4].v], p.v[c.q[k].v]);
+      const Vec3 e2 = mesh_edit::vecSub(p.v[c.q[(k + 2) % 4].v], p.v[c.q[(k + 1) % 4].v]);
+      const float den = mesh_edit::vecLen(e1) * mesh_edit::vecLen(e2);
+      if (den < 1e-12f || mesh_edit::vecDot(detail::cross(e1, e2), nn) / den < 1e-4f) { convex = false; break; }
+      const float corner = std::acos(std::min(1.f, std::max(-1.f, -mesh_edit::vecDot(e1, e2) / den)));
+      c.score += 0.25f * std::fabs(corner - 1.57079632679f);
+    }
+    if (convex) cands.push_back(c);
+  }
+  std::sort(cands.begin(), cands.end(), [](const Cand& x, const Cand& y) {
+    return x.score != y.score ? x.score < y.score : (x.a != y.a ? x.a < y.a : x.b < y.b);
+  });
+  std::vector<std::uint8_t> used(p.f.size(), 0), dead(p.f.size(), 0);
+  std::size_t done = 0;
+  for (const Cand& c : cands) {
+    if (used[c.a] || used[c.b]) continue;
+    used[c.a] = used[c.b] = 1;
+    p.f[c.a].loops.assign(c.q.begin(), c.q.end());
+    dead[c.b] = 1;
+    ++done;
+  }
+  if (outSel) outSel->clear();
+  if (!done) return 0;
+  std::vector<Face> out;
+  out.reserve(p.f.size() - done);
+  for (std::size_t fi = 0; fi < p.f.size(); ++fi) {
+    if (dead[fi]) continue;
+    out.push_back(std::move(p.f[fi]));
+    if (outSel && anySel) outSel->push_back(fi < sel.size() ? sel[fi] : 0);
+  }
+  p.f = std::move(out);
   return done;
 }
 
@@ -624,6 +810,10 @@ public:
       snaps_.erase(snaps_.begin());
       --at_;
     }
+  }
+  // "Assign material" com o anel ativo: o snapshot atual acompanha, senao o proximo passo desfaria a atribuicao.
+  void setCurSlots(const std::vector<int>& triFace, const std::vector<std::uint16_t>& triSlot) {
+    if (!snaps_.empty()) setFaceSlots(snaps_[at_], triFace, triSlot);
   }
   bool undo() { if (!canUndo()) return false; --at_; return true; }
   bool redo() { if (!canRedo()) return false; ++at_; return true; }

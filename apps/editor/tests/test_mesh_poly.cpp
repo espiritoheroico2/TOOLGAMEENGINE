@@ -2,6 +2,10 @@
 #include "test_summary.hpp"
 #include "mesh_poly.hpp"
 
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+
 #include <cmath>
 #include <cstdio>
 #include <set>
@@ -26,6 +30,55 @@ std::set<std::array<long long, 3>> posSet(const mp::PolyMesh& p) {
   std::set<std::array<long long, 3>> s;
   for (const auto& v : p.v) s.insert(mp::detail::quant(v));
   return s;
+}
+
+// Grade n x m no plano XZ (normal +Y), 2 triangulos por celula; altura y = h(x, z); UV = (x, z).
+template <typename H>
+tool::Mesh gridMesh(int n, int m, H h) {
+  tool::Mesh g;
+  for (int j = 0; j <= m; ++j)
+    for (int i = 0; i <= n; ++i) {
+      const float x = static_cast<float>(i), z = static_cast<float>(j);
+      g.pos.push_back({x, h(x, z), z});
+      g.uv.push_back(x);
+      g.uv.push_back(z);
+    }
+  for (int j = 0; j < m; ++j)
+    for (int i = 0; i < n; ++i) {
+      const std::uint32_t a = static_cast<std::uint32_t>(j * (n + 1) + i), b = a + 1, c = a + static_cast<std::uint32_t>(n) + 1, d = c + 1;
+      for (std::uint32_t k : {a, c, d, a, d, b}) g.idx.push_back(k);
+    }
+  return g;
+}
+
+// PolyMesh so de triangulos (o que o editor mostra antes da conversao).
+mp::PolyMesh rawTris(const tool::Mesh& m) {
+  const std::vector<std::uint32_t> ones(m.idx.size() / 3, 1u);
+  return mp::fromMesh(m, nullptr, &ones);
+}
+
+std::size_t countSides(const mp::PolyMesh& p, std::size_t sides) {
+  std::size_t n = 0;
+  for (const auto& f : p.f) n += f.loops.size() == sides ? 1 : 0;
+  return n;
+}
+
+float area(const tool::Mesh& m) {
+  float a = 0.f;
+  for (std::size_t t = 0; t + 2 < m.idx.size(); t += 3) a += 0.5f * me::vecLen(me::triangleNormal(m.pos[m.idx[t]], m.pos[m.idx[t + 1]], m.pos[m.idx[t + 2]]));
+  return a;
+}
+
+// Dois triangulos com a aresta comum (1,2); o 4o vertice define dobra/concavidade.
+mp::PolyMesh pairMesh(tool::Vec3 d) {
+  mp::PolyMesh p;
+  p.v = {{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, d};
+  mp::Face a, b;
+  a.loops = {{0, 0.f, 0.f}, {1, 1.f, 0.f}, {2, 0.f, 1.f}};
+  b.loops = {{2, 0.f, 1.f}, {1, 1.f, 0.f}, {3, 1.f, 1.f}};
+  p.f = {a, b};
+  p.hasUv = true;
+  return p;
 }
 
 }  // namespace
@@ -161,6 +214,155 @@ int main() {
     Check(ring.size() == 3 && !ring.canRedo() && ring.cur().hash() == h0, "push apos undo descarta o refazer");
     for (int i = 0; i < 100; ++i) ring.push(s1);
     Check(ring.size() <= mp::PolyRing::kMaxSnaps && ring.cur().hash() == h1, "anel limitado a 64 snapshots");
+  }
+
+  // 8) Tris to Quads: grade curva (celulas nao planas) vira so quads, sem mudar a superficie.
+  const auto wavy = [](float x, float z) { return 0.25f * std::sin(x * 0.9f) * std::cos(z * 0.7f); };
+  {
+    const tool::Mesh g = gridMesh(8, 6, wavy);
+    mp::PolyMesh q = rawTris(g);
+    Check(q.f.size() == 96 && countSides(q, 3) == 96, "groups de 1: fromMesh nao junta nada");
+    const std::size_t bound = q.halfEdges().boundary;
+    const float a0 = area(q.toMesh());
+    Check(mp::trisToQuads(q, {}, 40.f) == 48 && q.f.size() == 48 && countSides(q, 4) == 48, "grade curva vira 48 quads");
+    const tool::Mesh back = q.toMesh();
+    Check(std::fabs(area(back) - a0) < 1e-3f, "area total preservada (mesma diagonal)");
+    Check(q.halfEdges().boundary == bound && q.halfEdges().nonManifold == 0, "bordas preservadas, sem buraco");
+    Check(back.idx.size() == g.idx.size() && me::diagnoseMesh(q.toMesh(nullptr, true)).degenerateFaces == 0, "toMesh sem degeneradas");
+    bool uvOk = true;
+    for (const auto& f : q.f) for (const auto& l : f.loops) uvOk = uvOk && l.u == q.v[l.v].x && l.w == q.v[l.v].z;
+    Check(uvOk, "UV de cada canto preservada");
+    Check(q.faceNormal(0).y > 0.f, "winding preservado");
+    // ordena pelo melhor par: nenhum quad atravessa duas celulas (paralelogramo)
+    bool cells = true;
+    for (const auto& f : q.f) {
+      float x0 = 1e9f, x1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
+      for (const auto& l : f.loops) { x0 = std::min(x0, q.v[l.v].x); x1 = std::max(x1, q.v[l.v].x); z0 = std::min(z0, q.v[l.v].z); z1 = std::max(z1, q.v[l.v].z); }
+      cells = cells && x1 - x0 == 1.f && z1 - z0 == 1.f;
+    }
+    Check(cells, "melhor par: cada quad e uma celula da grade");
+  }
+
+  // 9) Esfera UV: so sobram triangulos nos polos.
+  {
+    const tool::Mesh sph = tool::Mesh::sphere(0.5f, 32, 16);
+    mp::PolyMesh q = rawTris(sph);
+    Check(mp::trisToQuads(q, {}, 40.f) > 0, "esfera junta pares");
+    bool polesOnly = true;
+    for (const auto& f : q.f) {
+      if (f.loops.size() != 3) continue;
+      bool pole = false;
+      for (const auto& l : f.loops) pole = pole || std::fabs(std::fabs(q.v[l.v].y) - 0.5f) < 1e-3f;
+      polesOnly = polesOnly && pole;
+    }
+    Check(polesOnly && countSides(q, 4) == 32u * 14u && countSides(q, 3) == 64, "esfera: quads, triangulos so nos polos");
+    Check(q.isClosedManifold(), "esfera continua fechada");
+  }
+
+  // 10) Casos que nao juntam.
+  {
+    mp::PolyMesh flat = pairMesh({1.f, 1.f, 0.f});
+    Check(mp::trisToQuads(flat, {}, 40.f) == 1 && flat.f.size() == 1, "par plano junta");
+    mp::PolyMesh fold = pairMesh({1.f, 1.f, 1.5f});
+    Check(mp::trisToQuads(fold, {}, 40.f) == 0 && fold.f.size() == 2, "dobra acima do limite nao junta");
+    mp::PolyMesh wide = pairMesh({1.f, 1.f, 1.5f});
+    Check(mp::trisToQuads(wide, {}, 90.f) == 1, "com limite maior a mesma dobra junta");
+    mp::PolyMesh conc = pairMesh({2.f, -0.5f, 0.f});
+    Check(mp::trisToQuads(conc, {}, 40.f) == 0, "quad concavo nao junta");
+    mp::PolyMesh seam = pairMesh({1.f, 1.f, 0.f});
+    seam.f[1].loops[0].u = 0.5f;
+    Check(mp::trisToQuads(seam, {}, 40.f) == 0, "costura de UV nao junta");
+    mp::PolyMesh mat = pairMesh({1.f, 1.f, 0.f});
+    mat.f[1].slot = 1;
+    Check(mp::trisToQuads(mat, {}, 40.f) == 0, "materiais diferentes nao juntam");
+    mp::PolyMesh nm = pairMesh({1.f, 1.f, 0.f});
+    nm.v.push_back({0.5f, 0.5f, 1.f});
+    mp::Face extra;
+    extra.loops = {{1, 1.f, 0.f}, {2, 0.f, 1.f}, {4, 0.f, 0.f}};
+    nm.f.push_back(extra);
+    Check(mp::trisToQuads(nm, {}, 40.f) == 0 && nm.f.size() == 3, "aresta nao manifold nao junta nem quebra");
+  }
+
+  // 11) Selecao respeitada e numero impar de triangulos.
+  {
+    mp::PolyMesh q = rawTris(gridMesh(2, 1, [](float, float) { return 0.f; }));
+    std::vector<std::uint8_t> sel = {1, 1, 0, 0}, out;
+    Check(mp::trisToQuads(q, sel, 40.f, &out) == 1 && q.f.size() == 3, "so junta entre selecionadas");
+    Check(out.size() == 3 && out[0] == 1 && out[1] == 0 && out[2] == 0, "selecao de saida = o quad novo");
+    mp::PolyMesh one = rawTris(gridMesh(2, 1, [](float, float) { return 0.f; }));
+    Check(mp::trisToQuads(one, {1, 0, 0, 0}, 40.f) == 0, "uma face so selecionada: nada");
+    mp::PolyMesh odd = rawTris(gridMesh(2, 1, [](float, float) { return 0.f; }));
+    odd.f.pop_back();
+    Check(mp::trisToQuads(odd, {}, 40.f) == 1 && countSides(odd, 4) == 1 && countSides(odd, 3) == 1, "impar deixa um triangulo");
+  }
+
+  // 12) Undo volta igual.
+  {
+    mp::PolyRing ring;
+    ring.reset(rawTris(gridMesh(4, 4, wavy)));
+    const auto h0 = ring.cur().hash();
+    mp::PolyMesh q = ring.cur();
+    mp::trisToQuads(q, {}, 40.f);
+    ring.push(q);
+    Check(ring.undo() && ring.cur().hash() == h0 && ring.redo() && ring.cur().f.size() == 16, "undo/redo da conversao");
+  }
+
+  // 13) Salvar e reabrir: o OBJ guarda os quads e o fromMesh os recupera (inclusive os curvos).
+  {
+    mp::PolyMesh q = rawTris(gridMesh(4, 3, wavy));
+    mp::trisToQuads(q, {}, 40.f);
+    const tool::Mesh m = q.toMesh();
+    const std::string obj = me::toObj(m, q.faceTris());
+    const auto groups = me::objFaceTris(obj);
+    Check(groups.size() == 12 && groups == q.faceTris(), "OBJ tem uma linha f por quad");
+    tool::Mesh re;
+    Check(me::fromObj(obj, re) && re.idx.size() == m.idx.size(), "OBJ com quads e lido (leque)");
+    const mp::PolyMesh back = mp::fromMesh(re, nullptr, &groups);
+    Check(back.f.size() == 12 && countSides(back, 4) == 12, "reabrir mantem os quads");
+    Check(std::fabs(area(back.toMesh()) - area(m)) < 1e-3f, "reabrir mantem a superficie");
+    Check(obj.find("\nvt ") != std::string::npos, "OBJ guarda UV");
+    // arquivo antigo (so triangulos): sem grupos, vale a heuristica de sempre
+    Check(me::objFaceTris(me::toObj(cube)).empty() && mp::fromMesh(cube).f.size() == 6, "OBJ antigo: comportamento igual");
+    // grupos velhos (topologia mudou): ignorados, sem quebrar
+    const std::vector<std::uint32_t> wrong = {2, 2};
+    Check(mp::fromMesh(cube, nullptr, &wrong).f.size() == 6, "grupos que nao casam sao ignorados");
+    const std::vector<std::uint32_t> apart = {2, 2, 2, 2, 2, 2};
+    tool::Mesh shuffled = cube;
+    std::swap_ranges(shuffled.idx.begin() + 3, shuffled.idx.begin() + 6, shuffled.idx.begin() + 6);
+    Check(mp::fromMesh(shuffled, nullptr, &apart).f.size() == 6, "par sem aresta comum: cai na heuristica");
+    // leitura do arquivo em cache, invalidada pelo conteudo
+    const std::filesystem::path f = std::filesystem::temp_directory_path() / "te_polytris_test.obj";
+    { std::ofstream(f, std::ios::binary) << obj; }
+    Check(mp::objFileFaceTris(f) == groups, "grupos lidos do arquivo");
+    { std::ofstream(f, std::ios::binary) << me::toObj(cube); }
+    Check(mp::objFileFaceTris(f).empty(), "cache acompanha o arquivo");
+    std::filesystem::remove(f);
+  }
+
+  // 14) Arestas visiveis do overlay (sem diagonal) e slots por triangulo.
+  {
+    mp::PolyMesh q = mp::fromMesh(cube);
+    std::vector<int> map;
+    const tool::Mesh m = q.toMesh(&map, true);
+    Check(mp::visibleEdges(m.idx, map).size() == 12, "cubo mostra 12 arestas, sem diagonais");
+    Check(mp::visibleEdges(m.idx, {}).size() == 18, "sem mapa de faces mostra os triangulos");
+    mp::setFaceSlots(q, map, {0, 0, 1, 1});
+    Check(q.f[0].slot == 0 && q.f[1].slot == 1 && q.triSlots().size() == 12 && q.triSlots()[2] == 1, "slots vao e voltam por face");
+    mp::PolyMesh d = q;
+    mp::dissolveEdges(d, {d.edges()[0]});
+    bool kept = false;
+    for (const auto& f : d.f) kept = kept || (f.loops.size() == 6 && f.slot == 0) || (f.loops.size() == 6 && f.slot == 1);
+    Check(kept, "dissolve mantem o slot de uma das faces");
+  }
+
+  // 15) Malha grande: so relata o tempo.
+  {
+    mp::PolyMesh q = rawTris(gridMesh(320, 320, wavy));
+    const auto t0 = std::chrono::steady_clock::now();
+    const std::size_t n = mp::trisToQuads(q, {}, 40.f);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    std::printf("trisToQuads: %zu triangulos em %.1f ms (%zu quads)\n", static_cast<std::size_t>(204800), ms, n);
+    Check(n == 102400, "malha grande vira toda quads");
   }
 
   return editor::tests::finish(gFailures);

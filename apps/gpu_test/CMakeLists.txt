@@ -81,3 +81,26 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/third_party/fidelityfx/include/ffx_api.hpp)
   add_test(NAME fsr4_vulkan COMMAND fsr4_test vulkan)
   set_tests_properties(fsr4_vulkan PROPERTIES LABELS gpu SKIP_REGULAR_EXPRESSION "SKIP: FSR 4" WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 endif()
+
+# Fumaca do editor em janela real: nenhum outro teste abre o ToolEditor com swapchain.
+find_package(Python3 COMPONENTS Interpreter)
+if(WIN32 AND Python3_Interpreter_FOUND)
+  foreach(_api d3d12 vulkan)
+    add_test(NAME gpu_window_smoke_${_api}
+      COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/gpu_window_smoke.py ${_api} --editor-dir "${CMAKE_SOURCE_DIR}/Projeto Final")
+    set_tests_properties(gpu_window_smoke_${_api} PROPERTIES LABELS gpu TIMEOUT 150 RUN_SERIAL TRUE
+      ENVIRONMENT PYTHONDONTWRITEBYTECODE=1 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+  endforeach()
+endif()
+
+# Perda do dispositivo no Vulkan: injetada no ponteiro global do volk (nada vai para a GPU, sem TDR).
+if(WIN32 AND TARGET Diligent-GraphicsEngineVk-static)
+  add_executable(device_loss_vk_test device_loss_vk_test.cpp)
+  target_link_libraries(device_loss_vk_test PRIVATE tool::rhi_diligent)
+  target_include_directories(device_loss_vk_test SYSTEM PRIVATE
+    ${diligentcore_SOURCE_DIR}/ThirdParty/volk ${diligentcore_SOURCE_DIR}/ThirdParty/Vulkan-Headers/include)
+  target_compile_definitions(device_loss_vk_test PRIVATE VK_USE_PLATFORM_WIN32_KHR=1)
+  tool_copy_vulkan_dxc_dlls(device_loss_vk_test)
+  add_test(NAME device_loss_vulkan COMMAND device_loss_vk_test)
+  set_tests_properties(device_loss_vulkan PROPERTIES LABELS gpu TIMEOUT 60 RUN_SERIAL TRUE WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+endif()

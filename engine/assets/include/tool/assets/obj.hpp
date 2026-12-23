@@ -1,5 +1,6 @@
 // ToolEngine - importador .obj + .mtl (multi-material estilo Blender).
-// Suporta v, vt, vn, f (triangulos, quads e n-gonos, indices negativos), o/g, mtllib e usemtl (Kd, Ke, d/Tr, Ns, Pr, Pm, Pc).
+// Suporta v, vt, vn, f (triangulos, quads e n-gonos, indices negativos), o/g, mtllib e usemtl (Kd, Ke, d/Tr, Ns, Pr, Pm, Pc,
+// map_Kd, map_Ks, map_Ke, map_Bump/bump/norm).
 #pragma once
 #include "tool/assets/model.hpp"
 
@@ -26,10 +27,40 @@ inline std::string trim(std::string_view sv) {
   return std::string(sv.substr(a, b - a));
 }
 
-inline void parseMtl(const std::string& text, std::unordered_map<std::string, Material>& mats) {
+struct MtlEntry { Material mat; std::string albedo, normal, specular, emissive; };
+
+// Nome de arquivo de um map_*: pula as opcoes ("-bm 0.5", "-s 1 1 1") e fica com o resto da linha
+// (pode ter espacos). Relativo vira relativo a pasta do modelo (mtlDir = pasta do .mtl dentro dela).
+inline std::string mapPath(std::istringstream& ls, const std::string& mtlDir) {
+  auto numeric = [](const std::string& s) { char* end = nullptr; std::strtod(s.c_str(), &end); return !s.empty() && !*end; };
+  std::string rest;
+  std::getline(ls, rest);
+  rest = trim(rest);
+  while (!rest.empty() && rest[0] == '-') {
+    std::istringstream o(rest);
+    std::string opt, arg;
+    o >> opt;
+    const bool vec = opt == "-o" || opt == "-s" || opt == "-t";
+    const int n = vec ? 3 : opt == "-mm" ? 2 : 1;
+    for (int i = 0; i < n; ++i) {
+      const auto at = o.tellg();
+      if (!(o >> arg) || (vec && i > 0 && !numeric(arg))) { o.clear(); o.seekg(at); break; }
+    }
+    rest.clear();
+    std::getline(o, rest);
+    rest = trim(rest);
+  }
+  if (rest.empty()) return {};
+  for (char& c : rest) if (c == '\\') c = '/';
+  const std::filesystem::path p(rest);
+  if (p.has_root_path() || rest.find(':') != std::string::npos) return rest; // absoluto: o editor procura pelo nome
+  return (std::filesystem::path(mtlDir) / p).lexically_normal().generic_string();
+}
+
+inline void parseMtl(const std::string& text, const std::string& mtlDir, std::unordered_map<std::string, MtlEntry>& mats) {
   std::istringstream ss(text);
   std::string line;
-  Material* cur = nullptr;
+  MtlEntry* cur = nullptr;
   while (std::getline(ss, line)) {
     std::string t = trim(line);
     if (t.empty() || t[0] == '#') continue;
@@ -42,33 +73,41 @@ inline void parseMtl(const std::string& text, std::unordered_map<std::string, Ma
       name = trim(name);
       if (name.empty()) name = "default";
       cur = &mats[name];
-      *cur = Material{};
+      *cur = MtlEntry{};
     } else if (!cur) {
       continue;
+    } else if (cmd == "map_Kd") {
+      cur->albedo = mapPath(ls, mtlDir);
+    } else if (cmd == "map_Ks") {
+      cur->specular = mapPath(ls, mtlDir);
+    } else if (cmd == "map_Ke") {
+      cur->emissive = mapPath(ls, mtlDir);
+    } else if (cmd == "map_Bump" || cmd == "map_bump" || cmd == "bump" || cmd == "norm") {
+      cur->normal = mapPath(ls, mtlDir);
     } else if (cmd == "Kd") {
       float r = 0.8f, g = 0.8f, b = 0.8f;
-      if (ls >> r >> g >> b) cur->albedo = {std::clamp(r, 0.f, 1.f), std::clamp(g, 0.f, 1.f), std::clamp(b, 0.f, 1.f)};
+      if (ls >> r >> g >> b) cur->mat.albedo = {std::clamp(r, 0.f, 1.f), std::clamp(g, 0.f, 1.f), std::clamp(b, 0.f, 1.f)};
     } else if (cmd == "Ke") {
       float r = 0.f, g = 0.f, b = 0.f;
-      if (ls >> r >> g >> b) cur->emissive = {std::max(0.f, r), std::max(0.f, g), std::max(0.f, b)};
+      if (ls >> r >> g >> b) cur->mat.emissive = {std::max(0.f, r), std::max(0.f, g), std::max(0.f, b)};
     } else if (cmd == "d") {
       float d = 1.f;
-      if (ls >> d) cur->opacity = std::clamp(d, 0.f, 1.f);
+      if (ls >> d) cur->mat.opacity = std::clamp(d, 0.f, 1.f);
     } else if (cmd == "Tr") {
       float tr = 0.f;
-      if (ls >> tr) cur->opacity = std::clamp(1.f - tr, 0.f, 1.f);
+      if (ls >> tr) cur->mat.opacity = std::clamp(1.f - tr, 0.f, 1.f);
     } else if (cmd == "Ns") {
       float ns = 32.f;
-      if (ls >> ns && ns >= 0.f) cur->roughness = std::clamp(std::sqrt(2.f / (ns + 2.f)), 0.04f, 1.f);
+      if (ls >> ns && ns >= 0.f) cur->mat.roughness = std::clamp(std::sqrt(2.f / (ns + 2.f)), 0.04f, 1.f);
     } else if (cmd == "Pr") {
       float pr = 0.5f;
-      if (ls >> pr) cur->roughness = std::clamp(pr, 0.04f, 1.f);
+      if (ls >> pr) cur->mat.roughness = std::clamp(pr, 0.04f, 1.f);
     } else if (cmd == "Pm") {
       float pm = 0.f;
-      if (ls >> pm) cur->metallic = std::clamp(pm, 0.f, 1.f);
+      if (ls >> pm) cur->mat.metallic = std::clamp(pm, 0.f, 1.f);
     } else if (cmd == "Pc") {
       float pc = 0.f;
-      if (ls >> pc) cur->clearcoat = std::clamp(pc, 0.f, 1.f);
+      if (ls >> pc) cur->mat.clearcoat = std::clamp(pc, 0.f, 1.f);
     }
   }
 }
@@ -141,7 +180,8 @@ inline ImportResult importObj(const std::vector<u8>& bytes, const std::string& b
   std::vector<Vec3> positions;
   std::vector<Vec3> normals;
   std::vector<std::pair<float, float>> uvs;
-  std::unordered_map<std::string, Material> mtls;
+  std::unordered_map<std::string, obj_detail::MtlEntry> mtls;
+  std::vector<std::string> warnings;
 
   struct Bucket {
     std::string matName;
@@ -193,10 +233,11 @@ inline ImportResult importObj(const std::vector<u8>& bytes, const std::string& b
       if (!rel.empty() && !baseDir.empty()) {
         std::vector<u8> mtlBytes;
         std::string err;
-        const std::string mtlPath = (std::filesystem::path(baseDir) / rel).string();
-        if (readFileBytes(mtlPath, opt.limits.maxFileBytes, mtlBytes, err)) {
-          obj_detail::parseMtl(std::string(reinterpret_cast<const char*>(mtlBytes.data()), mtlBytes.size()), mtls);
-        }
+        std::filesystem::path mtlPath;
+        if (resolveInsideDir(baseDir, rel, mtlPath) && readFileBytes(mtlPath.string(), opt.limits.maxFileBytes, mtlBytes, err)) {
+          obj_detail::parseMtl(std::string(reinterpret_cast<const char*>(mtlBytes.data()), mtlBytes.size()),
+                               std::filesystem::path(rel).parent_path().generic_string(), mtls);
+        } else warnings.push_back("mtllib '" + rel + "' nao lido (ausente, grande demais ou fora da pasta do modelo)");
       }
     } else if (cmd == "o" || cmd == "g") {
       std::string nm;
@@ -281,13 +322,19 @@ inline ImportResult importObj(const std::vector<u8>& bytes, const std::string& b
     part.name = b.matName;
     part.mesh = std::move(b.mesh);
     auto mit = mtls.find(b.matName);
-    if (mit != mtls.end()) part.material = mit->second;
+    if (mit != mtls.end()) {
+      const obj_detail::MtlEntry& e = mit->second;
+      part.material = e.mat;
+      part.albedoTex = e.albedo; part.normalTex = e.normal; part.specularTex = e.specular; part.emissiveTex = e.emissive;
+    }
     part.node = 0;
     root.parts.push_back(static_cast<int>(res.model.parts.size()));
     res.model.parts.push_back(std::move(part));
   }
   if (res.model.parts.empty()) return failure("arquivo OBJ nao contem geometria valida");
   res.model.nodes.push_back(std::move(root));
+  res.model.warnings = std::move(warnings);
+  for (auto& w : res.model.warnings) debug().report(code::kImportWarn, Severity::Warning, "OBJ: " + w);
   res.ok = true;
   return res;
 }

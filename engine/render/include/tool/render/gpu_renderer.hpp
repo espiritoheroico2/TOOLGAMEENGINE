@@ -356,7 +356,7 @@ public:
     const rhi::RenderCapabilities caps = dev.capabilities();
     const bool gl = dev.backend() == rhi::Backend::GLES;
     if (gl) {
-      debug().report("TOOL-W142", Severity::Warning, "OpenGL: pipeline em GLSL 430 (gerado de HLSL). Pendente: bloom e sombra pontual ainda diferem do Vulkan; use Vulkan ou D3D12 para a versao final.");
+      debug().report("TOOL-W142", Severity::Warning, "OpenGL: modo de compatibilidade (GLSL 430 gerado de HLSL, sem ray tracing nem tempo de GPU). Prefira Vulkan ou D3D12 para a versao final.");
       using rhi::FilterMode;
       using rhi::AddressMode;
       const rhi::SamplerDesc descs[7] = {

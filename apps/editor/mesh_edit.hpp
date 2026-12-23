@@ -1485,8 +1485,9 @@ inline tool::Mesh applyTransformToMesh(const tool::Mesh& in, const tool::Vec3& s
   return out;
 }
 
-// Texto OBJ da malha (v, vt, vn e f 1-based) (#93).
-inline std::string toObj(const tool::Mesh& m) {
+// Texto OBJ da malha (v, vt, vn e f 1-based) (#93). `faceTris` (opcional) = triangulos por face, na ordem de m.idx:
+// pares viram uma linha `f` de 4 cantos, que e como o quad sobrevive a salvar e reabrir (objFaceTris le de volta).
+inline std::string toObj(const tool::Mesh& m, const std::vector<std::uint32_t>& faceTris = {}) {
   std::string out = "# ToolEngine Mesh Editor\n";
   char buf[160];
   for (const tool::Vec3& p : m.pos) {
@@ -1498,12 +1499,66 @@ inline std::string toObj(const tool::Mesh& m) {
     std::snprintf(buf, sizeof buf, "vn %.6g %.6g %.6g\n", static_cast<double>(n.x), static_cast<double>(n.y), static_cast<double>(n.z));
     out += buf;
   }
-  for (std::size_t t = 0; t + 2 < m.idx.size(); t += 3) {
-    const unsigned a = m.idx[t] + 1u, b = m.idx[t + 1] + 1u, c = m.idx[t + 2] + 1u;
-    if (hasNormals) std::snprintf(buf, sizeof buf, "f %u//%u %u//%u %u//%u\n", a, a, b, b, c, c);
-    else std::snprintf(buf, sizeof buf, "f %u %u %u\n", a, b, c);
+  const bool hasUv = m.uv.size() == m.pos.size() * 2;
+  if (hasUv) for (std::size_t i = 0; i < m.pos.size(); ++i) {   // v invertido: o importador faz 1 - v
+    std::snprintf(buf, sizeof buf, "vt %.9g %.9g\n", static_cast<double>(m.uv[i * 2]), static_cast<double>(1.f - m.uv[i * 2 + 1]));
     out += buf;
   }
+  auto face = [&](const std::uint32_t* c, std::size_t n) {
+    out += 'f';
+    for (std::size_t k = 0; k < n; ++k) {
+      const unsigned a = c[k] + 1u;
+      if (hasNormals && hasUv) std::snprintf(buf, sizeof buf, " %u/%u/%u", a, a, a);
+      else if (hasNormals) std::snprintf(buf, sizeof buf, " %u//%u", a, a);
+      else if (hasUv) std::snprintf(buf, sizeof buf, " %u/%u", a, a);
+      else std::snprintf(buf, sizeof buf, " %u", a);
+      out += buf;
+    }
+    out += '\n';
+  };
+  std::size_t total = 0;
+  for (const std::uint32_t g : faceTris) total += g;
+  const bool grouped = total == m.idx.size() / 3;
+  for (std::size_t t = 0, f = 0; t + 2 < m.idx.size(); ++f) {
+    const std::size_t g = grouped ? faceTris[f] : 1;
+    if (g == 2) {   // a s b r: o leque do importador sai do canto 0 (a) ate o 2 (b) = mesma diagonal
+      const std::uint32_t* A = &m.idx[t];
+      const std::uint32_t* B = &m.idx[t + 3];
+      int k = 0;
+      for (; k < 3; ++k) {   // aresta a->b de A que aparece como b->a em B
+        const std::uint32_t a = A[k], b = A[(k + 1) % 3];
+        if ((B[0] == b && B[1] == a) || (B[1] == b && B[2] == a) || (B[2] == b && B[0] == a)) break;
+      }
+      if (k < 3) {
+        const std::uint32_t a = A[k], b = A[(k + 1) % 3], r = A[(k + 2) % 3];
+        const std::uint32_t s = B[0] != a && B[0] != b ? B[0] : (B[1] != a && B[1] != b ? B[1] : B[2]);
+        const std::uint32_t q[4] = {a, s, b, r};
+        face(q, 4);
+        t += 6;
+        continue;
+      }
+    }
+    for (std::size_t i = 0; i < std::max<std::size_t>(g, 1) && t + 2 < m.idx.size(); ++i, t += 3) face(&m.idx[t], 3);
+  }
+  return out;
+}
+
+// Triangulos por linha `f` (o importador faz leque, na ordem). Vazio = so triangulos (arquivo antigo): vale a heuristica.
+inline std::vector<std::uint32_t> objFaceTris(const std::string& text) {
+  std::vector<std::uint32_t> out;
+  bool poly = false;
+  std::istringstream is(text);
+  std::string line, tok;
+  while (std::getline(is, line)) {
+    if (line.size() < 2 || line[0] != 'f' || (line[1] != ' ' && line[1] != '\t')) continue;
+    std::istringstream ls(line.substr(2));
+    std::uint32_t n = 0;
+    while (ls >> tok) ++n;
+    if (n < 3) continue;
+    out.push_back(n - 2);
+    poly = poly || n > 3;
+  }
+  if (!poly) out.clear();
   return out;
 }
 

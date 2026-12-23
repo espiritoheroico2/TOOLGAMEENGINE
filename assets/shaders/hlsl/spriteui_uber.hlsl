@@ -39,7 +39,16 @@ StructuredBuffer<UIPrimitiveGPU> UIPrimitives : register(t0);
 StructuredBuffer<ClipVolumeGPU>  ClipVolumes  : register(t1);
 StructuredBuffer<UIMaterialGPU>  UIMaterials  : register(t2);
 Texture2D    uiTex         : register(t3);
-SamplerState uiTex_sampler : register(s0);
+#ifdef TOOL_COMBINED_SAMPLERS
+SamplerState uiTex_sampler : register(s0);   // OpenGL: textura e sampler sao um objeto so; a engine escolhe o filtro ao ligar
+#define SampleUi(uv, flags) uiTex.Sample(uiTex_sampler, uv)
+#else
+SamplerState UiLinear  : register(s0);
+SamplerState UiNearest : register(s2);
+float4 SampleUi(float2 uv, uint flags) {     // FlagLinearFilter
+  return (flags & 0x80u) != 0u ? uiTex.Sample(UiLinear, uv) : uiTex.Sample(UiNearest, uv);
+}
+#endif
 Texture2D    uiBackdropTex         : register(t4);
 SamplerState uiBackdropTex_sampler : register(s1);
 
@@ -200,7 +209,7 @@ float4 PSMain(VSOut i) : SV_Target {
   float4 borderCol = i.borderCol;
   bool srgbTexPath = false;
   if ((flags & 0x2u) != 0u) { // FlagMsdfText
-    float3 msd = uiTex.Sample(uiTex_sampler, i.uv).rgb;
+    float3 msd = SampleUi(i.uv, flags).rgb;
     float sd = Median(msd.r, msd.g, msd.b) - 0.5;
     uint tw, th;
     uiTex.GetDimensions(tw, th);
@@ -212,10 +221,10 @@ float4 PSMain(VSOut i) : SV_Target {
     float textCov = clamp((sd + opticalBias) * screenPxRange + 0.5, 0.0, 1.0);
     baseFill *= textCov;
   } else if ((flags & 0x8u) != 0u) { // FlagBitmapText
-    float cov = uiTex.Sample(uiTex_sampler, i.uv).r;
+    float cov = SampleUi(i.uv, flags).r;
     baseFill *= cov;
   } else {
-    float4 texel = uiTex.Sample(uiTex_sampler, i.uv);
+    float4 texel = SampleUi(i.uv, flags);
     // Backbuffer UNORM + textura UNORM sRGB (FlagSrgbTexture): modula em sRGB premultiplicado (paridade com editor_ui.hlsl e SDL_Renderer)
     // evitando halos escuros na filtragem bilinear e escurecimento da modulacao em linear.
     if (viewportAndSrgb.w > 0.5 && (flags & 0x100u) != 0u) {

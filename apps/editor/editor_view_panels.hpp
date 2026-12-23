@@ -650,11 +650,23 @@ inline editor::sui::ViewImage updateMeshTexture(Editor& ed, SDL_Renderer* sdl, c
 // modo. Elementos acima de kMeshOverlayMax desligam o overlay (o desenho de muitos marcadores pesa na UI).
 inline constexpr std::size_t kMeshOverlayMax = 20000;
 
-// Arestas unicas da malha, em cache por (ponteiro, revisao, quantidade de triangulos).
+// Triangulos por face da malha mostrada (vazio = so triangulos): o anel adiantado, senao os quads gravados no OBJ.
+inline std::vector<tool::u32> meshGroupsOf(Editor& ed) {
+  if (!ed.meshRing.empty() && ed.meshRing.at() > 0 && ed.meshRingOwner == ed.selected) return ed.meshRing.cur().faceTris();
+  const auto* mr = ed.scene.world().alive(ed.selected) ? ed.scene.world().get<ed_::MeshRenderer>(ed.selected) : nullptr;
+  if (!mr || mr->shape != 3 || mr->node >= 0) return {};
+  return editor::mesh_poly::objFileFaceTris(ed.project.resolve(mr->modelPath()));
+}
+
+// Arestas unicas da malha sem as diagonais dos quads, em cache por (ponteiro, revisao, quantidade de triangulos).
 inline const std::vector<std::pair<tool::u32, tool::u32>>& meshEdgesOf(Editor& ed, const tool::Mesh& m) {
   const std::size_t tris = m.idx.size() / 3;
   if (ed.meshEdgesOf != &m || ed.meshEdgesRev != m.revision || ed.meshEdgesTris != tris) {
-    ed.meshEdges = editor::mesh_editor_panel::uniqueEdges(m.idx);
+    std::vector<int> faceOf;
+    const auto groups = meshGroupsOf(ed);
+    for (std::size_t f = 0; f < groups.size(); ++f) faceOf.insert(faceOf.end(), groups[f], static_cast<int>(f));
+    if (faceOf.size() != tris) faceOf.clear();
+    ed.meshEdges = editor::mesh_poly::visibleEdges(m.idx, faceOf);
     ed.meshEdgesOf = &m;
     ed.meshEdgesRev = m.revision;
     ed.meshEdgesTris = tris;
@@ -932,7 +944,11 @@ void meshMutate(Editor& ed, const char* okMsg, const char* failMsg, Fn&& fn) {
   tool::Mesh next = *cur;
   if (!fn(next)) { if (failMsg) ed.statusLine = failMsg; return; }
   if (ring) {
-    editor::meshPolyCommit(ed, e, editor::mesh_poly::fromMesh(next), nullptr);
+    const auto groups = next.idx == cur->idx ? meshGroupsOf(ed) : std::vector<tool::u32>{};   // topologia igual: mantem os quads
+    std::vector<int> triFace;
+    auto p = editor::mesh_poly::fromMesh(next, &triFace, &groups);
+    if (const auto* ms = ed.scene.world().get<ed_::MeshSlotsComp>(e)) editor::mesh_poly::setFaceSlots(p, triFace, ms->faceSlot);
+    editor::meshPolyCommit(ed, e, std::move(p), nullptr);
     if (okMsg) ed.statusLine = okMsg;
     return;
   }
@@ -1001,7 +1017,38 @@ inline void storeMeshSlots(Editor& ed) {
   for (const auto& s : ed.meshMaterials.slots) ms->materials.push_back(s.materialPath);
   if (ms->materials.empty()) ms->materials.push_back(std::string());
   ms->faceSlot = ed.meshMaterials.faceSlot;
+  if (!ed.meshRing.empty() && ed.meshRingOwner == ed.meshMatOwner) ed.meshRing.setCurSlots(editor::meshPolyTriMap(ed), ms->faceSlot);
   ed.requestFrame();
+}
+
+inline constexpr float kTrisToQuadsMaxAngle = 40.f;   // graus entre as normais
+
+// Tris to Quads (Alt+J). Parte do que esta na tela: antes da 1a operacao sao os triangulos do arquivo, e nao os quads
+// coplanares que o anel montou por conta propria.
+inline void meshTrisToQuads(Editor& ed) {
+  namespace mpoly = editor::mesh_poly;
+  const tool::Entity e = ed.selected;
+  if (ed.meshOp.kind || !editor::meshPolyEnsure(ed, e)) return;
+  const auto* mr = ed.scene.world().get<ed_::MeshRenderer>(e);
+  const tool::Mesh* mesh = mr ? ed.meshOf(*mr) : nullptr;
+  if (!mesh) return;
+  std::vector<int> triFace;
+  mpoly::PolyMesh p;
+  if (ed.meshRing.at() > 0) {
+    p = ed.meshRing.cur();
+    triFace = p.triFaceMap();
+  } else {
+    auto groups = meshGroupsOf(ed);
+    if (groups.empty()) groups.assign(mesh->idx.size() / 3, 1u);
+    p = mpoly::fromMesh(*mesh, &triFace, &groups);
+  }
+  if (const auto* ms = ed.scene.world().get<ed_::MeshSlotsComp>(e)) mpoly::setFaceSlots(p, triFace, ms->faceSlot);
+  const auto fsel = ed.meshMode == 2 ? mpoly::faceSelFromTris(ed.meshSel[2], triFace, p.f.size()) : std::vector<std::uint8_t>{};
+  std::vector<std::uint8_t> out;
+  const std::size_t n = mpoly::trisToQuads(p, fsel, kTrisToQuadsMaxAngle, &out);
+  if (!n) { ed.statusLine = "Mesh Editor: no triangles could be joined into quads."; return; }
+  editor::meshPolyCommit(ed, e, std::move(p), out.empty() ? nullptr : &out);
+  ed.statusLine = "Mesh Editor: joined " + std::to_string(n) + " triangle pairs into quads.";
 }
 
 // Pedidos do Mesh Editor: troca de modo, orbita, zoom, o X da moldura (fecha a janela e a flag) e a selecao por clique.
@@ -1141,6 +1188,7 @@ inline void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Reque
           });
       }
       break;
+    case mp::kActTrisToQuads: meshTrisToQuads(ed); break;   // Alt+J
     case mp::kActDeleteFaces:
       meshMutate(ed, "Mesh Editor: deleted selection.", nullptr, [&](tool::Mesh& m) {
         if (mode == 0) return me::deleteByType(m, me::DeleteKind::Vertices, ed.meshSel[0]);

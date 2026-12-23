@@ -319,10 +319,6 @@ int main(int argc, char** argv) {
   const bool emOk = emRan && gpuHalo > 150 && cpuHalo > 150 &&
                     std::abs(static_cast<double>(gpuHalo) - static_cast<double>(cpuHalo)) <= 0.4 * static_cast<double>(std::max(gpuHalo, cpuHalo));
   std::printf("bloom: pixels com halo gpu=%zu cpu=%zu\n", gpuHalo, cpuHalo);
-  // OpenGL: sombra pontual e bloom ainda diferem do Vulkan (pendente, aviso TOOL-W142). Nesse caso o teste
-  // reporta PENDENTE e nao falha; o resto (objetos, texturas, SSAO, sombra do sol) continua valendo.
-  const bool gl = dev->backend() == rhi::Backend::GLES;
-  const bool glPending = gl && !(pointOk && emOk);
   // Transparencia: o mesmo cubo com opacidade 0.5. No centro da imagem, o vermelho tem de ficar entre o cubo solido e o
   // fundo, e GPU e CPU devem concordar (passe transparente de mistura nos dois caminhos).
   Material solidMat{{1.f, 0.2f, 0.2f}, 0.6f, 0.f};
@@ -481,9 +477,8 @@ int main(int argc, char** argv) {
     gpu.forgetTexture(texA.id);
     gpu.forgetTexture(texB.id);
   }
-  const bool ok = shadowOk && (pointOk || gl) && aoOk && (emOk || gl) && brightOk && trOk && gCount > 2000 && iou > 0.85 && texOk && filterNearOk && filterMipOk && filterSeamOk && manyDrawsOk && debug().count(Severity::Error) == 0;
-  if (ok && glPending) std::printf("PENDENTE (OpenGL): sombra pontual e bloom ainda nao batem com o Vulkan; o resto passou\n");
-  else std::printf(ok ? "OK\n" : "FALHA: imagem da GPU diverge do esperado\n");
+  const bool ok = shadowOk && pointOk && aoOk && emOk && brightOk && trOk && gCount > 2000 && iou > 0.85 && texOk && filterNearOk && filterMipOk && filterSeamOk && manyDrawsOk && debug().count(Severity::Error) == 0;
+  std::printf(ok ? "OK\n" : "FALHA: imagem da GPU diverge do esperado\n");
   gpu.shutdown(); // libera recursos antes de destruir o dispositivo
   dev.reset();
   if (win) { SDL_DestroyWindow(win); SDL_Quit(); }

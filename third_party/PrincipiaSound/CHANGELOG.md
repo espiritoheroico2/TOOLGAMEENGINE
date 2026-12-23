@@ -5,6 +5,9 @@ Mudanças notáveis da Principia Sound System. Formato inspirado em Keep a Chang
 ## Não lançado
 
 ### Adicionado
+- Roubo de voz por prioridade quando `maxVoices` está cheio (`MixerStats::stolenVoices`), `Mixer::release()` (para e larga a voz na hora) e `Mixer::setBusMuted()`.
+- WAV com IMA ADPCM, MS ADPCM, A-law e mu-law.
+- `pss::device` compila fora do Windows, com o `IAudioEndpoint` de quem usa.
 - `pss::device`: saída WASAPI própria, conversão de 48 kHz para a taxa do dispositivo e recuperação de perda de dispositivo.
 - `openDecoderFile` e `listTracksFile`: leitura em pedaços.
 - `pss::spatial`: HRTF por ambisonics (ordem 3, MagLS, cabeça esférica) e reverb FDN. No core: `ISpatializer`, envios por voz, ganho em três bandas, orientação do ouvinte.
@@ -12,7 +15,12 @@ Mudanças notáveis da Principia Sound System. Formato inspirado em Keep a Chang
 - `pss::procedural`, `pss::music`, `pss::codec` (ADPCM, arquivo "PSSA").
 - `pss_tool`: `play`, `tone`, `orbit`, `door`, `impact`, `steps`, `wind`, `engine`, `music`, `adpcm`; escala de formantes em `visemes`.
 
+### Alterado
+- Os testes no CTest têm o prefixo `Pss.`.
+- `play()` com todas as vozes ocupadas toma o lugar da menos importante; antes devolvia sempre handle inválido.
+
 ### Corrigido
+- `Mixer::render()` com ponteiro nulo não faz nada; antes derrubava o programa.
 - `for (... : bakeVoiceTrack(som).frames())` percorria um temporário destruído; `pss_tool visemes` e `notes` saíam vazios.
 
 ## 0.1.0

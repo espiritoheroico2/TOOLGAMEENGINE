@@ -101,7 +101,12 @@ COMBINED = re.compile(r"SPIRV_Cross_Combined(\w+?)(?:SPIRV_Cross_DummySampler|\1
 
 def fix_names(path):
     text = open(path, encoding="utf-8").read()
-    open(path, "w", encoding="utf-8").write(COMBINED.sub(r"\1", text))
+    text = COMBINED.sub(r"\1", text)
+    # Sobrou um par textura + sampler sem nome de HLSL: a engine nao acharia a variavel e a textura sairia preta.
+    left = sorted(set(re.findall(r"SPIRV_Cross_Combined\w+", text)))
+    if left:
+        raise RuntimeError(f"{os.path.basename(path)}: use um <Textura>_sampler por textura (TOOL_COMBINED_SAMPLERS): {', '.join(left)}")
+    open(path, "w", encoding="utf-8").write(text)
 
 
 # Vertex shaders: o Diligent inverte o Y do clip ao traduzir HLSL para GL (ver diligent_device.cpp, FrontCounterClockwise
@@ -131,7 +136,7 @@ def build(hlsl, stage, entry, name, tmp, out=OUT):
     with open(src, "w", encoding="utf-8") as f:
         f.write(flatten(os.path.join(HLSL, hlsl)))
     spv = os.path.join(tmp, name + ".spv")
-    run(["glslangValidator", "-D", "-V", "-S", stage, "-e", entry, "-o", spv, src])
+    run(["glslangValidator", "-D", "-V", "-DTOOL_COMBINED_SAMPLERS", "-S", stage, "-e", entry, "-o", spv, src])
     glsl = os.path.join(out, f"{name}.430.glsl")
     # saida: <nome>.430.glsl, com <nome> = pbr.vs, pbr.ps, bloom.thr, ... (como os arquivos ja existentes)
     run(["spirv-cross", "--version", "430", "--no-es", "--output", glsl, spv])

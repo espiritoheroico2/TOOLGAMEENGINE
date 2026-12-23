@@ -25,8 +25,14 @@ tool_module(platform DEPS tool_input tool_debug)
 # Som: um sistema so (tool::AudioSystem) sobre a Principia Sound System, que ja traz a saida do Windows.
 add_library(tool_audio STATIC audio/src/audio.cpp)
 target_include_directories(tool_audio PUBLIC audio/include)
-target_link_libraries(tool_audio PUBLIC tool_debug pss::core pss::formats pss::device pss::spatial pss::acoustics pss::procedural pss::music pss::analysis
-  PRIVATE tool_warnings)
+foreach(module FORMATS DEVICE)
+  string(TOLOWER ${module} target)
+  if(NOT TARGET pss::${target})
+    message(FATAL_ERROR "O som da ToolEngine precisa do modulo pss::${target}, mas PSS_BUILD_${module} esta desligada. "
+      "Ligue com -DPSS_BUILD_${module}=ON e configure de novo.")
+  endif()
+endforeach()
+target_link_libraries(tool_audio PUBLIC tool_debug pss::core pss::formats pss::device PRIVATE tool_warnings)
 if(TOOL_WITH_MINIAUDIO AND NOT WIN32)
   target_sources(tool_audio PRIVATE audio/src/miniaudio_endpoint.cpp)
   target_include_directories(tool_audio SYSTEM PRIVATE ${miniaudio_SOURCE_DIR})
@@ -43,8 +49,8 @@ target_include_directories(tool_physics INTERFACE ${CMAKE_SOURCE_DIR}/third_part
 target_sources(tool_physics INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/physics/src/newtoon_engine.cpp)
 tool_module(particles DEPS tool_core) # Particulas (pool SoA em chunks, emissor, modulos, efeitos JSON): so cabecalhos
 target_link_libraries(tool_particles INTERFACE Threads::Threads)
-# Particulas ECS (biblioteca nova, fase 1; ver docs/planos/55_PARTICULAS_ECS.md): pool SoA, emissor como componente,
-# modulos de dados, budget, backend CPU com parallelFor. Ainda NAO esta ligada ao editor (ParticleFx continua sendo o do editor).
+# Particulas ECS: pool SoA, emissor como componente, modulos de dados, budget, backend CPU com parallelFor. O editor a usa
+# (apps/editor/fx_particles.hpp) nos emissores com ParticleFxComp::useEcs; os demais seguem na tool_particles.
 add_library(tool_particles_ecs STATIC
   particles_ecs/src/types.cpp
   particles_ecs/src/pool.cpp

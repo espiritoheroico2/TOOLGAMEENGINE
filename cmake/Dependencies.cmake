@@ -109,10 +109,11 @@ if(TOOL_WITH_DILIGENT)
   FetchContent_MakeAvailable(DiligentCore)
   # Consertos nossos no DiligentCore, que fica fora do git: moram em cmake/patches e entram no configure, uma vez so.
   #   present: D3D12 em janela sem ficar preso ao monitor quando o VSync esta desligado.
+  #   opengl:  Flush() solta o pipeline junto com os recursos (sem isso o primeiro pipeline do quadro seguinte ficava sem recursos).
   #   vulkan:  perda de dispositivo informada (GetDeviceStatus), barreira da imagem da janela e RobustBufferAccess. A RHI usa essa
   #            API: sem o patch ela nem compila.
   find_package(Git REQUIRED)
-  foreach(tool_patch_name present vulkan)
+  foreach(tool_patch_name present opengl vulkan)
     set(tool_patch "${CMAKE_SOURCE_DIR}/cmake/patches/diligentcore-v2.5.6-${tool_patch_name}.patch")
     execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${tool_patch}"
       WORKING_DIRECTORY "${diligentcore_SOURCE_DIR}" RESULT_VARIABLE tool_patch_result OUTPUT_QUIET ERROR_QUIET)   # 0 = ja aplicado

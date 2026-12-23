@@ -9,6 +9,8 @@ Exemplo:
   python tools/perf_roteiro.py --project "C:\\Meu Jogo" --scene main --frames 120 --soak 60
 Tabela base do doc 76 sec. 6 (Q-189), um comando so (1080p, uma vista, qualidade maxima, sem FSR, D3D12 e Vulkan):
   python tools/perf_roteiro.py --baseline --project "%LOCALAPPDATA%\\Temp\\mj2_rt" --ecs-n 10000
+Troca de VSync em janela, medindo a troca e o regime separados (grava so em --out):
+  python tools/perf_roteiro.py --trocas --project "C:\\Meu Jogo" --scene Main
 Saida: codigo 0 se todas as APIs rodaram; 1 se alguma falhou ou passou do tempo; nada e gravado no projeto, so em --out.
 """
 import argparse
@@ -17,6 +19,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -159,6 +162,63 @@ def run_baseline(args, stamp):
     return ok
 
 
+# ---- modo --trocas: o Vulkan recria a swapchain ao trocar o VSync; medir logo depois mistura o engasgo com o regime.
+# Usa o editor em janela (--console-server): com --console-script ele fica sem janela e o VSync e ignorado.
+TROCAS = ("on", "off", "on", "off")
+
+
+def medir_trocas(args, api):
+    import bench_open_editor as b
+    editor_dir = os.path.dirname(os.path.abspath(args.exe))
+    settings = os.path.join(editor_dir, "editor_settings.json")
+    antes = None
+    if os.path.isfile(settings):
+        with open(settings, "rb") as fh:
+            antes = fh.read()
+    proc = subprocess.Popen([args.exe, "--project", args.project, "--scene", args.scene, "--api", api, "--console-server"],
+                            cwd=editor_dir, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    relogio = threading.Timer(args.timeout or 180, proc.kill)
+    relogio.start()
+    try:
+        sess = b.wait_for_session(proc.pid, proc, 90)[1]
+        with b.PipeClient(sess["pipe"], sess["token"]) as c:
+            bench = lambda n: c.send("perf.bench %d orbit=0" % n)
+            c.send("feature.set vsync off")
+            c.send("feature.set fpsLimit unlimited")
+            bench(args.descarte)
+            for v in TROCAS:
+                c.send("feature.set vsync %s" % v)
+                yield v, "troca", bench(args.curtos)
+                bench(args.descarte)   # descartado
+                yield v, "regime", bench(args.frames)
+    finally:
+        relogio.cancel()
+        b.terminate_process(proc)
+        if antes is not None:
+            with open(settings, "wb") as fh:
+                fh.write(antes)
+        elif os.path.isfile(settings):
+            os.remove(settings)
+
+
+def run_trocas(args, stamp):
+    ok = True
+    rows = ["| API | VSync | fase | fps | p50 ms | p99 ms |", "|---|---|---|---|---|---|"]
+    for api in [a.strip() for a in args.apis.split(",") if a.strip()]:
+        try:
+            for v, fase, d in medir_trocas(args, api):
+                rows.append("| %s | %s | %s | %.1f | %.2f | %.2f |" % (api, v, fase, d["fps"], d["p50Ms"], d["p99Ms"]))
+        except Exception as e:
+            print("%s: FALHOU %r" % (api, e))
+            ok = False
+    table = "\n".join(rows)
+    print(table)
+    os.makedirs(args.out, exist_ok=True)
+    with open(os.path.join(args.out, "trocas_%s.md" % stamp), "w", encoding="utf-8") as fh:
+        fh.write(table + "\n")
+    return ok
+
+
 def run_api(args, api, stamp):
     api_dir = os.path.join(args.out, api)
     os.makedirs(api_dir, exist_ok=True)
@@ -204,6 +264,9 @@ def main():
     ap.add_argument("--project", required=True, help="pasta do projeto")
     ap.add_argument("--scene", default="teste", help="nome da cena (Bistro: teste)")
     ap.add_argument("--baseline", action="store_true", help="tabela base do doc 76 sec. 6 (1080p, qualidade maxima, GI LP/DXR, bistro/ecs/ecsf)")
+    ap.add_argument("--trocas", action="store_true", help="liga/desliga o VSync e mede troca e regime separados (abre janela)")
+    ap.add_argument("--curtos", type=int, default=60, help="--trocas: quadros medidos logo apos cada troca")
+    ap.add_argument("--descarte", type=int, default=120, help="--trocas: quadros descartados entre a troca e o regime")
     ap.add_argument("--ecs-n", type=int, default=10000, help="N de test ecs/ecsf no --baseline (10000: o de BOOK.md)")
     ap.add_argument("--ecs-scene", default="Main", help="cena de test ecs/ecsf no --baseline (sem Bistro)")
     ap.add_argument("--res", default="1920x1080", help="resolucao da vista no --baseline (--bench-render)")
@@ -219,6 +282,8 @@ def main():
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     if args.baseline and args.frames == 120:   # padrao do roteiro normal; a tabela base usa 300 (doc 76 sec. 1)
         args.frames = 300
+    if args.trocas:
+        sys.exit(0 if run_trocas(args, stamp) else 1)
     if args.baseline:
         sys.exit(0 if run_baseline(args, stamp) else 1)
     results = [run_api(args, api.strip(), stamp) for api in args.apis.split(",") if api.strip()]

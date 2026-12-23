@@ -4,13 +4,13 @@ Biblioteca de áudio 3D em C++20, escrita do zero, independente de engine. Você
 
 ## Recursos
 
-- **Mixer em tempo real:** centenas de vozes, buses em árvore, limitador e vozes virtuais. O callback não aloca, não trava e não faz I/O.
+- **Mixer em tempo real:** centenas de vozes, buses em árvore com mudo, limitador, vozes virtuais e roubo de voz por prioridade. O callback não aloca, não trava e não faz I/O.
 - **Espaço:** distância, Doppler, absorção do ar (ISO 9613-1), oclusão por ganho e filtro.
 - **HRTF e reverb:** ambisonics de ordem 3 no bus (cabeça esférica calculada; o conjunto é trocável) e reverb FDN com envio por voz.
 - **Acústica:** oclusão por vários raios com transmissão em três bandas, salas e portais.
 - **Conteúdo:** impactos, passos, vento e motor gerados na hora; música em camadas na amostra exata; ADPCM próprio (3,8 vezes menor que PCM).
-- **Saída de som:** WASAPI próprio (Windows), que sobrevive à troca ou perda do dispositivo.
-- **Formatos, com leitores próprios:** WAV, FLAC, MP3, Ogg Vorbis e o áudio de MKV/WebM, inclusive escolha de trilha. Leitura do arquivo em pedaços e streaming por thread de trabalho.
+- **Saída de som:** WASAPI próprio (Windows), que sobrevive à troca ou perda do dispositivo. Nos outros sistemas, você fornece um `IAudioEndpoint`.
+- **Formatos, com leitores próprios:** WAV (PCM, float, IMA e MS ADPCM, A-law e mu-law), FLAC, MP3, Ogg Vorbis e o áudio de MKV/WebM, inclusive escolha de trilha. Leitura do arquivo em pedaços e streaming por thread de trabalho.
 - **Síntese:** seno, quadrada, serra e triangular sem aliasing audível, ruído branco, rosa e marrom, envelope ADSR.
 - **Análise:** nota com erro abaixo de 0,1 cent em sinal limpo, energia, bandas e visemas para animar personagens. Ligada só nas vozes que você escolher.
 - **SIMD:** SSE2 e AVX2 escolhidos em tempo de execução, com resultado idêntico ao escalar, bit a bit.
@@ -73,7 +73,7 @@ ctest --test-dir build -C Release --output-on-failure
 | `PSS_BUILD_FORMATS` | ON | `pss::formats` |
 | `PSS_BUILD_SYNTH` | ON | `pss::synth` |
 | `PSS_BUILD_ANALYSIS` | ON | `pss::analysis` |
-| `PSS_BUILD_DEVICE` | ON (só Windows) | `pss::device` |
+| `PSS_BUILD_DEVICE` | ON | `pss::device` (backend próprio só no Windows) |
 | `PSS_BUILD_SPATIAL`, `PSS_BUILD_ACOUSTICS` | ON | `pss::spatial`, `pss::acoustics` |
 | `PSS_BUILD_PROCEDURAL`, `PSS_BUILD_MUSIC`, `PSS_BUILD_CODEC` | ON | `pss::procedural`, `pss::music`, `pss::codec` |
 | `PSS_BUILD_TESTS`, `PSS_BUILD_TOOLS` | ON só como projeto principal | Testes, medição e `pss_tool` |
@@ -106,6 +106,7 @@ $t = ".\build\Release\pss_tool.exe"
 ```
 PrincipiaSound/
 ├── docs/PLANO.md          # arquitetura, contratos, orçamento, marcos, licenças
+├── docs/INTEGRACAO_TOOLENGINE.md  # como a ToolEngine usa a biblioteca
 ├── include/pss/
 │   ├── core/              # mixer, som, streaming, contas espaciais, fila SPSC, SIMD, FFT, notas
 │   ├── device/ spatial/ acoustics/ procedural/ music/ codec/
@@ -139,7 +140,7 @@ Rode `pss_bench tests/data` para medir na sua máquina.
 - Opus, AAC, AC-3 e DTS são reconhecidos, mas ainda não decodificam: o erro diz qual codec faltou.
 - Abrir um MKV percorre a trilha inteira uma vez.
 - Visemas TH, DD, kk, nn e RR ficam em zero; na voz sintética testada, e/i e o/u se confundem.
-- `pss::device` só existe no Windows. ARM usa o caminho escalar.
+- `pss::device` só tem backend próprio no Windows. ARM usa o caminho escalar.
 - Só foi compilada com MSVC (Visual Studio 18) em Windows x64.
 - Com `PSS_SANITIZE=ON` no MSVC, a pasta do `cl.exe` x64 precisa estar no `PATH` para rodar os testes (lá fica a DLL do AddressSanitizer).
 

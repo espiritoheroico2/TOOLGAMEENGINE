@@ -7,6 +7,8 @@ O que checa:
      Cada variante com #define (ex.: PBR_LEGACY_OBJECT) e checada separadamente.
   2) GLSL (assets/shaders/glsl/*.glsl): dois layout(binding = N) iguais no mesmo arquivo.
   3) Limite de UBO: no pbr, VS + PS nao podem passar de 8 cbuffers (limite do Vulkan, ver pbr.hlsl).
+  4) Samplers: todo SamplerState precisa ser imutavel (PipelineDesc::immutableSamplers). Fora disso ele gasta o heap de
+     samplers do D3D12 a cada desenho; o heap tem teto de 2048 na API e, cheio, derruba o programa.
 
 Uso: python3 tools/shaders/check_bindings.py   (sai com 1 se achar conflito)
 """
@@ -27,6 +29,8 @@ VARIANTS = {
 }
 # Arquivos de passe com entradas diferentes; checamos todos os .hlsl de primeiro nivel.
 UBO_LIMIT = 8
+# So a IblEvaluate da Light Prism o le, e nenhum shader da engine a chama: o compilador o remove.
+UNUSED_SAMPLERS = {"IblSampler"}
 
 
 def flatten(path, seen):
@@ -116,8 +120,23 @@ def check_glsl(errors):
                 errors.append(f"GLSL {name}: {kind} binding {b} usado por {', '.join(owners)}")
 
 
+def check_samplers(errors):
+    code = ""
+    for top in ("engine", "apps"):
+        for base, _, files in os.walk(os.path.join(ROOT, top)):
+            for f in files:
+                if f.endswith((".hpp", ".cpp")):
+                    code += open(os.path.join(base, f), encoding="utf-8", errors="replace").read()
+    fixed = set(re.findall(r'\{\s*"(\w+)"\s*,\s*\{\s*[\w:]*FilterMode::', code))
+    for name in sorted(f for f in os.listdir(HLSL) if f.endswith(".hlsl")):
+        src = active_lines(flatten(os.path.join(HLSL, name), set()), set())   # TOOL_COMBINED_SAMPLERS (OpenGL) fica de fora
+        for s in sorted(set(re.findall(r'^\s*SamplerState\s+(\w+)', src, re.M)) - fixed - UNUSED_SAMPLERS):
+            errors.append(f"HLSL {name}: sampler {s} fora de PipelineDesc::immutableSamplers")
+
+
 def main():
     errors = []
+    check_samplers(errors)
     check_hlsl(errors)
     check_glsl(errors)
     if errors:

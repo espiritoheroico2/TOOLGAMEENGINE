@@ -3947,7 +3947,7 @@ public:
     });
     audio.update();
   }
-  static pss::Vec3 audioVec(tool::Vec3 v) { return {v.x, v.y, v.z}; }
+  static tool::AudioVec3 audioVec(tool::Vec3 v) { return {v.x, v.y, v.z}; }
   // O "ouvido": camera Principal marcada como Sound Ear, senao qualquer camera com Sound Ear, senao a camera da janela Scene.
   void updateListener() {
     tool::Entity ear;
@@ -3956,7 +3956,7 @@ public:
     const bool hasEar = scene.world().alive(ear);
     const tool::Camera ec = hasEar ? cameraFor(ear) : sceneCamera();
     const tool::Vec3 f = tool::normalize(ec.target - ec.eye); const float n = std::sqrt(f.x * f.x + f.z * f.z);
-    pss::Listener l; l.position = audioVec(ec.eye);
+    tool::AudioListener l; l.position = audioVec(ec.eye);
     if (n > 1e-4f) l.right = {-f.z / n, 0.f, f.x / n};
     l.forward = audioVec(f);
     l.up = {-l.right.z * f.y, l.right.z * f.x - l.right.x * f.z, l.right.x * f.y};   // right x forward (right.y = 0)
@@ -3968,7 +3968,7 @@ public:
     if (!a || !t || !a->clip[0]) return;
     const tool::AudioClipPtr s = lib.sound(a->clip);
     if (!s) return;
-    pss::PlayParams p; p.gain = a->volume; p.loop = a->loop; p.spatial = a->spatial;
+    tool::PlayParams p; p.gain = a->volume; p.loop = a->loop; p.spatial = a->spatial;
     p.space.position = audioVec(worldPos(e)); p.space.minDistance = a->minDistance; p.space.maxDistance = a->maxDistance;
     audio.stop(a->voice);
     a->voice = audio.play(s, p);
@@ -4268,6 +4268,12 @@ inline void setMeshModel(Editor& ed, tool::Entity e, const std::string& rel) {
   mr->setModelPath(rel);
 }
 
+// Quads gravados no OBJ que o objeto mostra hoje (vazio = so triangulos).
+inline std::vector<std::uint32_t> meshEditFaceTris(Editor& ed, const MeshRenderer& mr) {
+  if (mr.shape != 3 || mr.node >= 0) return {};
+  return mesh_poly::objFileFaceTris(ed.project.resolve(mr.modelPath()));
+}
+
 // Garante o historico do objeto: a primeira operacao grava a malha atual (primitiva ou importada) como base.
 inline bool meshEditEnsureBase(Editor& ed, tool::Entity e) {
   auto& h = ed.meshHist[e.index];
@@ -4278,18 +4284,24 @@ inline bool meshEditEnsureBase(Editor& ed, tool::Entity e) {
   const tool::Mesh* cur = ed.meshOf(*mr);
   if (!cur || cur->pos.empty()) return false;
   const std::string rel = meshEditRel(e, 0);
-  if (!writeTextFile(ed.project.resolve(rel), mesh_edit::toObj(*cur))) { ed.statusLine = "Mesh Editor: could not write " + rel; return false; }
+  if (!writeTextFile(ed.project.resolve(rel), mesh_edit::toObj(*cur, meshEditFaceTris(ed, *mr)))) { ed.statusLine = "Mesh Editor: could not write " + rel; return false; }
   h.files.push_back(rel);
   h.at = 0;
   return true;
 }
 
 // Grava `next` como novo passo do historico (descarta o que estava para refazer) e mostra o novo modelo.
-inline bool meshEditCommit(Editor& ed, tool::Entity e, const tool::Mesh& next) {
+// `faceTris` = faces de `next`; sem ele, mantem os quads do arquivo atual se a topologia nao mudou.
+inline bool meshEditCommit(Editor& ed, tool::Entity e, const tool::Mesh& next, const std::vector<std::uint32_t>* faceTris = nullptr) {
+  std::vector<std::uint32_t> keep;
+  if (faceTris) keep = *faceTris;
+  else if (const auto* mr = ed.scene.world().get<MeshRenderer>(e)) {
+    if (const tool::Mesh* cur = ed.meshOf(*mr); cur && cur->idx == next.idx) keep = meshEditFaceTris(ed, *mr);
+  }
   auto& h = ed.meshHist[e.index];
   h.files.resize(h.at + 1);
   const std::string rel = meshEditRel(e, h.files.size());
-  if (!writeTextFile(ed.project.resolve(rel), mesh_edit::toObj(next))) { ed.statusLine = "Mesh Editor: could not write " + rel; return false; }
+  if (!writeTextFile(ed.project.resolve(rel), mesh_edit::toObj(next, keep))) { ed.statusLine = "Mesh Editor: could not write " + rel; return false; }
   h.files.push_back(rel);
   h.at = h.files.size() - 1;
   setMeshModel(ed, e, rel);
@@ -4310,6 +4322,19 @@ inline void polyShowMesh(Editor& ed, tool::Entity e, const mesh_poly::PolyMesh& 
 
 // Snapshot atual do anel: o 0 e a malha do arquivo (nao precisa de malha viva).
 inline void polyShowRing(Editor& ed, tool::Entity e) {
+  // Multimaterial: faceSlot e por triangulo, entao segue a ordem de triangulos de cada snapshot (inclusive no undo).
+  auto* ms = ed.scene.world().alive(e) ? ed.scene.world().get<MeshSlotsComp>(e) : nullptr;
+  if (ms && ms->materials.size() > 1 && !ed.meshRing.empty()) {
+    const auto& cur = ed.meshRing.cur();
+    if (ed.meshRing.at() == 0) {   // base: ordem do arquivo
+      ms->faceSlot.resize(ed.meshRingTriFace.size(), 0);
+      for (std::size_t t = 0; t < ed.meshRingTriFace.size(); ++t)
+        if (const int f = ed.meshRingTriFace[t]; f >= 0) ms->faceSlot[t] = cur.f[static_cast<std::size_t>(f)].slot;
+    } else {
+      ms->faceSlot = cur.triSlots();
+    }
+    if (ed.meshMatOwner == e) ed.meshMaterials.faceSlot = ms->faceSlot;
+  }
   if (ed.meshRing.empty() || ed.meshRing.at() == 0) { ed.polyLiveOn = false; ed.requestFrame(); return; }
   polyShowMesh(ed, e, ed.meshRing.cur());
 }
@@ -4322,7 +4347,8 @@ inline void meshPolyFlush(Editor& ed) {
   if (ed.meshRing.at() > 0 && ed.scene.world().alive(e)) {
     const tool::Mesh m = ed.meshRing.cur().toMesh();
     ed.polyLiveOn = false;
-    meshEditCommit(ed, e, m);
+    const auto faceTris = ed.meshRing.cur().faceTris();
+    meshEditCommit(ed, e, m, &faceTris);
   }
   ed.polyLiveOn = false;
   ed.meshRing.clear();
@@ -4339,7 +4365,12 @@ inline bool meshPolyEnsure(Editor& ed, tool::Entity e) {
   ed.meshPreviewOn = false;
   const tool::Mesh* cur = ed.meshOf(*mr);
   if (!cur || cur->pos.empty()) return false;
-  ed.meshRing.reset(mesh_poly::fromMesh(*cur, &ed.meshRingTriFace));
+  auto groups = meshEditFaceTris(ed, *mr);
+  const auto* ms = ed.scene.world().get<MeshSlotsComp>(e);
+  if (groups.empty() && ms && ms->materials.size() > 1) groups.assign(cur->idx.size() / 3, 1u);   // nao juntar materiais diferentes
+  auto base = mesh_poly::fromMesh(*cur, &ed.meshRingTriFace, &groups);
+  if (ms) mesh_poly::setFaceSlots(base, ed.meshRingTriFace, ms->faceSlot);
+  ed.meshRing.reset(std::move(base));
   ed.meshRingOwner = e;
   return true;
 }
@@ -4517,7 +4548,12 @@ inline bool meshGizmoEnd(Editor& ed, bool commit) {
   if (!had) return false;     // clique sem mover ou cancelado: nenhum arquivo, nenhum passo de Undo
   mesh_edit::gizmoFinish(ed.meshDrag);
   if (!ed.meshRing.empty() && ed.meshRingOwner == ed.meshDragEntity) {   // Q-223: com o anel ativo o gizmo vira mais um snapshot
-    meshPolyCommit(ed, ed.meshDragEntity, mesh_poly::fromMesh(ed.meshDrag.preview), nullptr);
+    const auto* mr = ed.scene.world().get<MeshRenderer>(ed.meshDragEntity);
+    const auto groups = ed.meshRing.at() > 0 ? ed.meshRing.cur().faceTris() : mr ? meshEditFaceTris(ed, *mr) : std::vector<std::uint32_t>{};
+    std::vector<int> triFace;
+    auto p = mesh_poly::fromMesh(ed.meshDrag.preview, &triFace, &groups);
+    if (const auto* ms = ed.scene.world().get<MeshSlotsComp>(ed.meshDragEntity)) mesh_poly::setFaceSlots(p, triFace, ms->faceSlot);
+    meshPolyCommit(ed, ed.meshDragEntity, std::move(p), nullptr);
     return true;
   }
   if (!meshEditEnsureBase(ed, ed.meshDragEntity)) return false;

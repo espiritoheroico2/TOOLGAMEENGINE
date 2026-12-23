@@ -358,6 +358,7 @@ class UiGpuBackend final : public UiGpuSink {
     d.source.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     d.lang = gl ? tool::rhi::ShaderLang::GLSL : tool::rhi::ShaderLang::HLSL;
     if (gl) d.entry = "main";
+    d.separateSamplers = !gl;
     return true;
   }
   tool::rhi::ShaderId loadShader(bool gl, tool::rhi::ShaderStage stage, const char* entry, const char* glName, const char* hlslName) {
@@ -404,6 +405,10 @@ class UiGpuBackend final : public UiGpuSink {
       pd.uniformNames = {"UberParams"};
       pd.storageNames = {"UIPrimitives", "ClipVolumes", "UIMaterials"};
       pd.textureNames = {"uiTex", "uiBackdropTex"};
+      // Imutaveis: um sampler ligado por desenho gasta o heap de samplers do D3D12 (teto de 2048), e a janela maximizada o esgotava.
+      if (!gl) pd.immutableSamplers = {{"UiLinear", {tool::rhi::FilterMode::Bilinear, tool::rhi::AddressMode::Clamp, tool::rhi::AddressMode::Clamp, 1}},
+                                       {"UiNearest", {tool::rhi::FilterMode::Nearest, tool::rhi::AddressMode::Clamp, tool::rhi::AddressMode::Clamp, 1}},
+                                       {"uiBackdropTex_sampler", {tool::rhi::FilterMode::Bilinear, tool::rhi::AddressMode::Clamp, tool::rhi::AddressMode::Clamp, 1}}};
       return dev_.createPipeline(pd);
     };
     uberPipeBack_ = mkUberPipe(backFormat_, tool::rhi::Format::D32F, "spriteui uber (backbuffer)");
@@ -414,11 +419,13 @@ class UiGpuBackend final : public UiGpuSink {
     unitVb_ = dev_.createBuffer({sizeof(kQuadVerts), tool::rhi::BufferUsage::Vertex, false}, kQuadVerts);
     unitIb_ = dev_.createBuffer({sizeof(kQuadIdx), tool::rhi::BufferUsage::Index, false}, kQuadIdx);
     uberParams_ = dev_.createBuffer({sizeof(UberParams), tool::rhi::BufferUsage::Uniform, true}, nullptr);
-    linSamp_ = dev_.createSampler({tool::rhi::FilterMode::Bilinear, tool::rhi::AddressMode::Clamp, tool::rhi::AddressMode::Clamp, 1});
-    ptSamp_ = dev_.createSampler({tool::rhi::FilterMode::Nearest, tool::rhi::AddressMode::Clamp, tool::rhi::AddressMode::Clamp, 1});
+    if (gl) {   // nas outras APIs ficam nulos: setTextureSampler liga so a textura
+      linSamp_ = dev_.createSampler({tool::rhi::FilterMode::Bilinear, tool::rhi::AddressMode::Clamp, tool::rhi::AddressMode::Clamp, 1});
+      ptSamp_ = dev_.createSampler({tool::rhi::FilterMode::Nearest, tool::rhi::AddressMode::Clamp, tool::rhi::AddressMode::Clamp, 1});
+    }
 
     uberReady_ = !uberPipeBack_.isNull() && !uberPipeOff_.isNull() && !unitVb_.isNull() &&
-                 !unitIb_.isNull() && !uberParams_.isNull() && !linSamp_.isNull() && !ptSamp_.isNull();
+                 !unitIb_.isNull() && !uberParams_.isNull() && (!gl || (!linSamp_.isNull() && !ptSamp_.isNull()));
   }
 
   void initKawasePipeline(bool gl) {
@@ -438,6 +445,7 @@ class UiGpuBackend final : public UiGpuSink {
     pd.vertexStride = sizeof(BlurVtx);
     pd.uniformNames = {"KawaseParams"};
     pd.textureNames = {"srcTex"};
+    if (!gl) pd.immutableSamplers = {{"srcTex_sampler", {tool::rhi::FilterMode::Bilinear, tool::rhi::AddressMode::Clamp, tool::rhi::AddressMode::Clamp, 1}}};
     kawasePipe_ = dev_.createPipeline(pd);
     static constexpr BlurVtx kBlurQuad[4] = {{0.f,0.f,0.f,0.f},{1.f,0.f,1.f,0.f},{1.f,1.f,1.f,1.f},{0.f,1.f,0.f,1.f}};
     kawaseVb_ = dev_.createBuffer({sizeof(kBlurQuad), tool::rhi::BufferUsage::Vertex, false}, kBlurQuad);

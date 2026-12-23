@@ -26,7 +26,7 @@
 namespace tool::assets::modelcache {
 
 // Sobe quando o importador (fbx/gltf/obj/model.hpp) passa a produzir dados diferentes para o mesmo arquivo.
-inline constexpr u32 kModelImporterVersion = 1;
+inline constexpr u32 kModelImporterVersion = 2; // 2: FBX soldado, texturas de glTF e MTL
 
 static_assert(std::is_trivially_copyable_v<Material> && std::is_trivially_copyable_v<Mat4> && sizeof(Vec3) == 3 * sizeof(f32), "cache copia estes tipos como bytes");
 

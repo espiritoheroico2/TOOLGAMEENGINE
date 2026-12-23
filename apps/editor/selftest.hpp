@@ -665,19 +665,22 @@ inline int runSelfTest(const std::string& samplesDir, const std::string& filter 
   check(ed.audio.activeVoices() == 0, "Stop silences it");
   {
     // A saida anda em outra thread: espera o nivel do barramento chegar onde deve, com ou sem placa de som.
-    const auto levelIs = [&](pss::BusId bus, bool loud) {
+    const auto levelIs = [&](tool::BusId bus, bool loud) {
       for (int i = 0; i < 600; ++i) {
         ed.tick(1.0 / 60.0);
-        if ((ed.audio.mixer().busPeak(bus) > 1e-4f) == loud) return true;
+        if ((ed.audio.busPeak(bus) > 1e-4f) == loud) return true;
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
       }
       return false;
     };
     auto& w = ed.scene.world();
-    AudioSource old = *w.get<AudioSource>(a);
-    auto* s = w.get<AudioSource>(a); s->volume = 0.02f; s->loop = true; s->spatial = true; s->minDistance = 1.f; s->maxDistance = 30.f;
-    std::vector<std::pair<tool::Entity, CameraComp>> ears;   // o ouvido desta cena, mudo: so o barramento Sfx importa
-    w.each<CameraComp>([&](tool::Entity e, CameraComp& c) { ears.push_back({e, c}); if (c.soundEar) c.earVolume = 0.f; });
+    // O Stop pode recriar a cena (restoreState), e os objetos trocam de id: procura de novo.
+    const auto findSource = [&] { a = {}; w.each<AudioSource>([&](tool::Entity e, AudioSource& c) { if (std::string(c.clip) == "Assets/bip.wav") a = e; }); return w.get<AudioSource>(a); };
+    AudioSource* s = findSource();
+    const AudioSource old = *s;
+    s->volume = 0.02f; s->loop = true; s->spatial = true; s->minDistance = 5.f; s->maxDistance = 1000.f;
+    std::vector<float> ears;   // o ouvido desta cena, mudo: so o barramento Sfx importa
+    w.each<CameraComp>([&](tool::Entity, CameraComp& c) { ears.push_back(c.earVolume); c.earVolume = 0.f; });
     const Transform where = *w.get<Transform>(a);
     ed.startPlay();
     const bool near1 = levelIs(tool::kBusSfx, true);
@@ -690,13 +693,13 @@ inline int runSelfTest(const std::string& samplesDir, const std::string& filter 
     w.add<AudioSource>(a, old);
     ed.stopPlay();
     // Preview: o volume do ouvido vale so no Play.
-    w.get<AudioSource>(a)->playOnStart = false;
+    findSource()->playOnStart = false;
     ed.startPlay(); ed.audio.setBusVolume(tool::kBusMaster, 0.f); ed.stopPlay();
     ed.previewSound("Assets/bip.wav");
     check(levelIs(tool::kBusMaster, true), "the preview is heard after a Play with a muted ear");
     ed.audio.stop(ed.previewVoice);
-    for (auto& [e, c] : ears) if (auto* cc = w.get<CameraComp>(e)) *cc = c;
-    if (auto* back = w.get<AudioSource>(a)) *back = old;
+    size_t ear = 0; w.each<CameraComp>([&](tool::Entity, CameraComp& c) { if (ear < ears.size()) c.earVolume = ears[ear++]; });
+    *findSource() = old;
   }
   for (const char* n : {"a.wav", "a.MP3", "a.flac", "a.ogg", "a.mka", "a.mkv", "a.webm"})
     check(kindOf(n, false) == AssetKind::Audio, (std::string("the Assets panel sees a sound in ") + n).c_str());

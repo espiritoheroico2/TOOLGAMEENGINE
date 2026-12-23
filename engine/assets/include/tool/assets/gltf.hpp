@@ -6,7 +6,8 @@
 //     nodes (hierarquia + transformacao) -> scenes. Lemos so o necessario para desenhar.
 //  3. Cada no do arquivo vira um ModelNode (pai + transformacao local). Cada primitive vira 1 ModelPart,
 //     presa ao no dela, com a malha no espaco local do no. A hierarquia e preservada para o editor.
-//  4. Material: pbrMetallicRoughness (baseColorFactor, metallicFactor, roughnessFactor). Texturas ainda nao.
+//  4. Material: pbrMetallicRoughness (baseColorFactor, metallicFactor, roughnessFactor). Texturas: so arquivos externos (cor, normal, emissiva);
+//     embutidas (data:/bufferView) ainda nao.
 //
 // SEGURANCA: URIs externas so podem apontar para DENTRO da pasta do modelo (sem "..", sem caminho absoluto);
 // todo acessor e conferido contra o tamanho real do buffer; limites de vertices/nos/profundidade.
@@ -72,14 +73,17 @@ struct Doc {
   const ImportOptions* opt = nullptr;
   ModelData* model = nullptr;
   std::string error;
+  bool limit = false;            // o erro foi um limite de seguranca (TOOL-E241)
+  bool skippedTexture = false;   // ha textura que nao carregamos (embutida, metalico/rugosidade, oclusao)
   size_t nodesVisited = 0;
   size_t bytesUsed = 0;
   // Cache de primitivas ja parseadas por (meshIdx, primIdx) para compartilhar tool::Mesh entre nos.
-  std::unordered_map<u64, std::pair<std::shared_ptr<const Mesh>, Material>> primCache;
+  std::unordered_map<u64, ModelPart> primCache; // sem nome e sem no
   bool chargeBytes(size_t add) {
     size_t next = 0;
     if (!checkedAdd(bytesUsed, add, next) || next > opt->limits.maxTotalBytes) {
       error = "glTF excede o orcamento total de memoria da importacao";
+      limit = true;
       return false;
     }
     bytesUsed = next;
@@ -144,7 +148,8 @@ bool readAccessor(Doc& d, size_t accIdx, int comps, std::vector<T>& out, size_t&
     return true;
   };
   const double cntD = acc["count"].asNumber(-1);
-  if (!exactNonNegInt(cntD, count) || count > d.opt->limits.maxVertices) { d.error = "accessor com contagem invalida ou acima do limite"; return false; }
+  if (!exactNonNegInt(cntD, count)) { d.error = "accessor com contagem invalida"; return false; }
+  if (count > d.opt->limits.maxVertices) { d.error = "accessor acima do limite"; d.limit = true; return false; }
   const bool norm = acc["normalized"].asBool();
   size_t elem = 0, totalElems = 0, outBytes = 0;
   if (!checkedMul(cs, static_cast<size_t>(nc), elem) || !checkedMul(count, static_cast<size_t>(nc), totalElems) || !checkedMul(totalElems, sizeof(T), outBytes)) {
@@ -227,14 +232,48 @@ inline Material materialOf(const Doc& d, const tool::Json& prim) {
   return m;
 }
 
+// "%20" etc. nas URIs (a especificacao manda codificar); "%00" fica como esta.
+inline std::string percentDecode(const std::string& s) {
+  auto hex = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
+  std::string out;
+  for (size_t i = 0; i < s.size(); ++i) {
+    if (s[i] == '%' && i + 2 < s.size() && hex(s[i + 1]) >= 0 && hex(s[i + 2]) >= 0 && (hex(s[i + 1]) | hex(s[i + 2]))) {
+      out += static_cast<char>(hex(s[i + 1]) * 16 + hex(s[i + 2]));
+      i += 2;
+    } else out += s[i];
+  }
+  return out;
+}
+
+// Caminho do arquivo externo de uma referencia de textura ({"index": n}); "" se ausente ou embutida.
+// O editor resolve o caminho dentro do projeto (ver project.hpp).
+inline std::string texturePath(Doc& d, const tool::Json& info) {
+  if (!info.isObject()) return {};
+  size_t ti = 0, ii = 0;
+  if (indexOk(info["index"], d.json["textures"].items().size(), ti) && indexOk(d.json["textures"].items()[ti]["source"], d.json["images"].items().size(), ii)) {
+    const std::string uri = d.json["images"].items()[ii]["uri"].asString();
+    if (!uri.empty() && uri.rfind("data:", 0) != 0) return percentDecode(uri);
+  }
+  d.skippedTexture = true;
+  return {};
+}
+
+inline void texturesOf(Doc& d, const tool::Json& prim, ModelPart& part) {
+  size_t mi;
+  if (!indexOk(prim["material"], d.json["materials"].items().size(), mi)) return;
+  const tool::Json& mat = d.json["materials"].items()[mi];
+  part.albedoTex = texturePath(d, mat["pbrMetallicRoughness"]["baseColorTexture"]);
+  part.normalTex = texturePath(d, mat["normalTexture"]);
+  part.emissiveTex = texturePath(d, mat["emissiveTexture"]);
+  if (mat["pbrMetallicRoughness"]["metallicRoughnessTexture"].isObject() || mat["occlusionTexture"].isObject()) d.skippedTexture = true;
+}
+
 // Converte uma primitive em malha. Modos: 4 triangulos, 5 tira, 6 leque (0..3 pontos/linhas sao ignorados).
 inline bool primitiveToPart(Doc& d, const tool::Json& prim, size_t meshIdx, size_t primIdx, int node, const std::string& name) {
   const u64 cacheKey = (static_cast<u64>(meshIdx) << 32) | static_cast<u64>(primIdx);
   if (auto it = d.primCache.find(cacheKey); it != d.primCache.end()) {
-    ModelPart part;
+    ModelPart part = it->second;
     part.name = name;
-    part.sharedMesh = it->second.first;
-    part.material = it->second.second;
     part.node = node;
     d.model->nodes[static_cast<size_t>(node)].parts.push_back(static_cast<int>(d.model->parts.size()));
     d.model->parts.push_back(std::move(part));
@@ -249,7 +288,7 @@ inline bool primitiveToPart(Doc& d, const tool::Json& prim, size_t meshIdx, size
   std::vector<f32> v;
   size_t n = 0;
   if (!readAccessor<f32>(d, acc, 3, v, n)) return false;
-  if (d.model->vertexCount() + n > d.opt->limits.maxVertices) { d.error = "modelo excede o limite de vertices"; return false; }
+  if (d.model->vertexCount() + n > d.opt->limits.maxVertices) { d.error = "modelo excede o limite de vertices"; d.limit = true; return false; }
   m.pos.resize(n);
   for (size_t i = 0; i < n; ++i) m.pos[i] = {v[3 * i], v[3 * i + 1], v[3 * i + 2]};
   if (indexOk(attrs["NORMAL"], d.json["accessors"].items().size(), acc)) {
@@ -285,12 +324,12 @@ inline bool primitiveToPart(Doc& d, const tool::Json& prim, size_t meshIdx, size
   if (!hadNormals) d.model->warnings.push_back("'" + name + "': sem normais no arquivo; calculadas automaticamente");
   // A malha fica no espaco local do no (a matriz do no e aplicada pela hierarquia, nao aqui).
   std::shared_ptr<const Mesh> shared = std::make_shared<Mesh>(std::move(m));
-  const Material mat = materialOf(d, prim);
-  d.primCache[cacheKey] = {shared, mat};
   ModelPart part;
-  part.name = name;
   part.sharedMesh = std::move(shared);
-  part.material = mat;
+  part.material = materialOf(d, prim);
+  texturesOf(d, prim, part);
+  d.primCache[cacheKey] = part;
+  part.name = name;
   part.node = node;
   d.model->nodes[static_cast<size_t>(node)].parts.push_back(static_cast<int>(d.model->parts.size()));
   d.model->parts.push_back(std::move(part));
@@ -300,8 +339,8 @@ inline bool primitiveToPart(Doc& d, const tool::Json& prim, size_t meshIdx, size
 // Percorre a hierarquia preservando-a: cada no do glTF vira um ModelNode (pai, transformacao local, partes).
 // `depth` evita ciclos (um no que e filho de si mesmo).
 inline bool visitNode(Doc& d, size_t idx, int parent, size_t depth) {
-  if (depth > d.opt->limits.maxDepth) { d.error = "hierarquia de nos profunda demais (ciclo?)"; return false; }
-  if (++d.nodesVisited > d.opt->limits.maxNodes) { d.error = "nos demais"; return false; }
+  if (depth > d.opt->limits.maxDepth) { d.error = "hierarquia de nos profunda demais (ciclo?)"; d.limit = true; return false; }
+  if (++d.nodesVisited > d.opt->limits.maxNodes) { d.error = "nos demais"; d.limit = true; return false; }
   const tool::Json& node = d.json["nodes"].items().at(idx);
   size_t mi;
   const bool hasMesh = indexOk(node["mesh"], d.json["meshes"].items().size(), mi);
@@ -337,23 +376,18 @@ inline bool loadBuffers(Doc& d) {
       const size_t comma = uri.find(',');
       const size_t remBudget = d.opt->limits.maxTotalBytes > d.bytesUsed ? d.opt->limits.maxTotalBytes - d.bytesUsed : 0;
       const size_t cap = std::min(d.opt->limits.maxFileBytes, remBudget);
-      if (comma == std::string::npos || !base64Decode(uri.substr(comma + 1), d.buffers[i], cap)) { d.error = "buffer base64 invalido ou acima do orcamento"; return false; }
+      if (comma == std::string::npos || !base64Decode(uri.substr(comma + 1), d.buffers[i], cap)) {
+        d.limit = comma != std::string::npos && (uri.size() - comma - 1) / 4 * 3 > cap + 2;
+        d.error = "buffer base64 invalido ou acima do orcamento"; return false;
+      }
       if (!d.chargeBytes(d.buffers[i].size())) return false;
     } else { // arquivo externo: so dentro da pasta do modelo (bloqueia symlink/junction escape)
-      std::filesystem::path rel(uri);
-      if (rel.is_absolute() || uri.find("..") != std::string::npos || uri.find(':') != std::string::npos) { d.error = "uri de buffer fora da pasta do modelo recusada: " + uri; return false; }
-      std::error_code ec;
-      const std::filesystem::path root = std::filesystem::weakly_canonical(std::filesystem::path(d.baseDir), ec);
-      const std::filesystem::path target = std::filesystem::weakly_canonical(root / rel, ec);
-      if (ec) { d.error = "uri de buffer invalida: " + uri; return false; }
-      auto rit = root.begin(), tit = target.begin();
-      for (; rit != root.end(); ++rit, ++tit) {
-        if (tit == target.end() || *tit != *rit) { d.error = "uri de buffer escapa da pasta do modelo (symlink): " + uri; return false; }
-      }
+      std::filesystem::path target; // decodifica antes de validar: "%2e%2e" nao pode escapar
+      if (!resolveInsideDir(d.baseDir, percentDecode(uri), target)) { d.error = "uri de buffer fora da pasta do modelo recusada: " + uri; return false; }
       const size_t remBudget = d.opt->limits.maxTotalBytes > d.bytesUsed ? d.opt->limits.maxTotalBytes - d.bytesUsed : 0;
       const size_t cap = std::min(d.opt->limits.maxFileBytes, remBudget);
       std::string err;
-      if (!readFileBytes(target.string(), cap, d.buffers[i], err)) { d.error = err; return false; }
+      if (!readFileBytes(target.string(), cap, d.buffers[i], err, &d.limit)) { d.error = err; return false; }
       if (!d.chargeBytes(d.buffers[i].size())) return false;
     }
     const double want = bufs[i]["byteLength"].asNumber(-1);
@@ -402,7 +436,8 @@ inline ImportResult importGltf(const std::vector<u8>& bytes, const std::string& 
   const auto& exts = d.json["extensionsRequired"].items();
   for (const auto& e : exts)
     if (e.asString() == "KHR_draco_mesh_compression" || e.asString() == "EXT_meshopt_compression") return failure("glTF exige a extensao " + e.asString() + " (compressao de malha), ainda nao suportada");
-  if (!loadBuffers(d)) return failure(d.error);
+  auto fail = [&] { return failure(d.error, d.limit ? code::kImportLimit : code::kImportFail); };
+  if (!loadBuffers(d)) return fail();
 
   // Cena: a "scene" padrao; senao, os nos que ninguem referencia como filho.
   std::vector<size_t> roots;
@@ -416,13 +451,13 @@ inline ImportResult importGltf(const std::vector<u8>& bytes, const std::string& 
     for (const auto& n : d.json["nodes"].items()) for (const auto& c : n["children"].items()) { size_t ci; if (indexOk(c, total, ci)) isChild[ci] = true; }
     for (size_t i = 0; i < total; ++i) if (!isChild[i]) roots.push_back(i);
   }
-  for (size_t r : roots) if (!visitNode(d, r, -1, 0)) return failure(d.error);
+  for (size_t r : roots) if (!visitNode(d, r, -1, 0)) return fail();
   if (res.model.parts.empty()) return failure("o arquivo nao tem malhas de triangulos");
   normalizeNodes(res.model);
 
   if (!d.json["animations"].items().empty()) res.model.warnings.push_back("animacoes ignoradas (ainda nao suportadas)");
   if (!d.json["skins"].items().empty()) res.model.warnings.push_back("skins/ossos ignorados");
-  if (!d.json["textures"].items().empty()) res.model.warnings.push_back("texturas ignoradas (so cor/metalico/rugosidade por enquanto)");
+  if (d.skippedTexture) res.model.warnings.push_back("texturas embutidas, metalico/rugosidade e oclusao ignoradas (so cor, normal e emissiva em arquivo externo)");
   for (auto& w : res.model.warnings) debug().report(code::kImportWarn, Severity::Warning, "glTF: " + w);
   res.ok = true;
   return res;

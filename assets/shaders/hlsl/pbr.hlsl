@@ -53,6 +53,11 @@ StructuredBuffer<InstanceData> Instances : register(t17); // t15 = IblBrdfLut (L
 #endif
 Texture2D AlbedoMap : register(t0);
 Texture2D NormalMap : register(t18); // mapa de normais em espaco tangente (material); so lido quando a forca (normalStrength) > 0
+#ifdef TOOL_COMBINED_SAMPLERS
+// OpenGL: textura e sampler sao um objeto so. A engine escolhe o filtro ao ligar a textura (setTextureSampler).
+SamplerState AlbedoMap_sampler;
+SamplerState NormalMap_sampler;
+#else
 // Samplers fixos na root signature (sem descritor dinamico por draw); s2 pertence a IblSampler (Ibl.hlsli).
 SamplerState TexNearest   : register(s0);
 SamplerState TexBilinear  : register(s1);
@@ -61,6 +66,7 @@ SamplerState TexAniso2    : register(s4);
 SamplerState TexAniso4    : register(s5);
 SamplerState TexAniso8    : register(s6);
 SamplerState TexAniso16   : register(s7);
+#endif
 Texture2D<float4> GiMap : register(t21); // GI por sondas (gi_probes.hlsl): rgb = irradiancia/pi, a = quanto substitui o ambiente da cena (0 = desligada)
 Texture2D<float> AoMap : register(t14); // AO (gtao.hlsl ou ssao.hlsl): 1 = sem oclusao; so afeta a luz ambiente, como na Light Prism  // Load, sem sampler: amostragem "mais proximo" com repeticao
 StructuredBuffer<SssProfileGPU> SssProfiles : register(t22); // Perfis SSS por material (0 = Off, 1..63 = Physical Burley / Stylized SSP)
@@ -213,9 +219,20 @@ float3 ToneMapACESFilm(float3 x) { return ACESFilm3(x); }
 static const float LUT_SIZE = 32.0f;
 float2 BrdfLutBilinear(float NoV, float rough) {
   float2 lutUv = clamp(float2(saturate(NoV), saturate(rough)), 0.5f / LUT_SIZE, 1.0f - 0.5f / LUT_SIZE);
+#ifdef TOOL_COMBINED_SAMPLERS
+  float2 p = lutUv * LUT_SIZE - 0.5f;   // ja limitado acima: p fica em 0..LUT_SIZE-1
+  int2 a = int2(p), b = min(a + 1, int(LUT_SIZE) - 1);
+  float2 f = p - a;
+  return lerp(lerp(IblBrdfLut.Load(int3(a, 0)).rg, IblBrdfLut.Load(int3(b.x, a.y, 0)).rg, f.x),
+              lerp(IblBrdfLut.Load(int3(a.x, b.y, 0)).rg, IblBrdfLut.Load(int3(b, 0)).rg, f.x), f.y);
+#else
   return IblBrdfLut.SampleLevel(TexBilinear, lutUv, 0.0f);
+#endif
 }
 
+#ifdef TOOL_COMBINED_SAMPLERS
+#define SampleMat(t, uv, dx, dy, filter) t.SampleGrad(t##_sampler, uv, dx, dy)
+#else
 // Amostra AlbedoMap/NormalMap com o sampler fixo do filtro ativo; derivadas ja calculadas fora de ramo.
 float4 SampleMat(Texture2D t, float2 uv, float2 dx, float2 dy, uint filter) {
   [branch] switch (filter) {
@@ -228,6 +245,7 @@ float4 SampleMat(Texture2D t, float2 uv, float2 dx, float2 dy, uint filter) {
     default: return t.SampleGrad(TexAniso16, uv, dx, dy);
   }
 }
+#endif
 
 // Transmissao fina (Barre-Brisebois & Bouchard) + wrap difuso suave no terminador para modo fisico Burley.
 float3 EvalPhysicalSssLight(float3 N, float3 L, float3 V, float3 rad, float3 albedo,

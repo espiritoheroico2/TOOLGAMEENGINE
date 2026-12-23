@@ -46,8 +46,14 @@ set(LP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(LP_BUILD_SOFT OFF CACHE BOOL "" FORCE)
 set(LP_ENABLE_DILIGENT ${TOOL_WITH_DILIGENT} CACHE BOOL "" FORCE)
 add_subdirectory(third_party/LightPrism)
-# Principia Sound System: todo o som da engine. Sem os testes e a ferramenta dela; so entra o que engine/audio liga.
-add_subdirectory(third_party/PrincipiaSound EXCLUDE_FROM_ALL)
+# Principia Sound System: todo o som da engine. So compila o que engine/audio liga, a nao ser que os testes dela entrem.
+option(TOOL_BUILD_PSS_TESTS "Testes da Principia Sound System no CTest (Pss.*); nenhum abre dispositivo de som" ${TOOL_BUILD_TESTS})
+set(PSS_BUILD_TESTS ${TOOL_BUILD_PSS_TESTS})
+if(TOOL_BUILD_PSS_TESTS)
+  add_subdirectory(third_party/PrincipiaSound)   # sem EXCLUDE_FROM_ALL: com ele o CTest acharia os testes sem executavel
+else()
+  add_subdirectory(third_party/PrincipiaSound EXCLUDE_FROM_ALL)
+endif()
 add_subdirectory(engine)
 option(TOOL_BUILD_FUZZ "Alvos libFuzzer (clang)" OFF)
 if(TOOL_BUILD_FUZZ)

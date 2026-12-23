@@ -1954,7 +1954,7 @@ public:
   void setViewport(u32 x, u32 y, u32 w, u32 h) override {
     if (!check()) return;
     if (w == 0 || h == 0 || x + w > targetW_ || y + h > targetH_) { d_.err("setViewport fora do alvo"); return; }
-    dl::Viewport vp; vp.TopLeftX = static_cast<float>(x); vp.TopLeftY = static_cast<float>(y);
+    dl::Viewport vp; vp.TopLeftX = static_cast<float>(x); vp.TopLeftY = static_cast<float>(nativeTop(y, h));
     vp.Width = static_cast<float>(w); vp.Height = static_cast<float>(h); vp.MinDepth = 0.f; vp.MaxDepth = 1.f;
     d_.ctx->SetViewports(1, &vp, targetW_, targetH_); // o viewport nao mexe no scissor: ele continua no alvo inteiro
   }
@@ -1973,19 +1973,11 @@ public:
   void setScissor(u32 x, u32 y, u32 w, u32 h) override {
     if (!check()) return;
     if (w == 0 || h == 0 || x + w > targetW_ || y + h > targetH_) { d_.err("setScissor fora do alvo"); return; }
-    // Contrato do RHI: origem no topo-esquerdo, como o viewport e o readback. No OpenGL o recorte do Diligent
-    // fica espelhado em Y para alvos offscreen (medido com spriteui_gpu_test: o Vulkan confere sem ajuste), entao
-    // o GL converte a faixa vertical antes de chamar o Diligent. Validado apenas para alvos offscreen.
     dl::Rect r;
     r.left = static_cast<int>(x);
     r.right = static_cast<int>(x + w);
-    if (d_.backend() == Backend::GLES) {
-      r.top = static_cast<int>(targetH_ - (y + h));
-      r.bottom = static_cast<int>(targetH_ - y);
-    } else {
-      r.top = static_cast<int>(y);
-      r.bottom = static_cast<int>(y + h);
-    }
+    r.top = static_cast<int>(nativeTop(y, h));
+    r.bottom = static_cast<int>(nativeTop(y, h) + h);
     d_.ctx->SetScissorRects(1, &r, targetW_, targetH_);
   }
   // Como drawIndexed(), a partir do indice first do index buffer.
@@ -2009,6 +2001,9 @@ private:
   // Confirma que a lista esta aberta. Senao gera erro.
   bool check() { if (!open_) d_.err("comando fora de begin()/end()"); return open_; }
   // Ligacao de recursos: com pipeline de compute ligado dispensa begin()/end(); senao exige lista aberta.
+  // Contrato do RHI: origem no topo-esquerdo (viewport, scissor e readback). No OpenGL os shaders gerados ja invertem Y,
+  // e o Diligent inverte de novo o retangulo; sem isto uma faixa parcial do alvo cairia na posicao espelhada.
+  u32 nativeTop(u32 y, u32 h) const { return d_.backend() == Backend::GLES ? targetH_ - (y + h) : y; }
   bool okBind() { return (pipe_ && pipe_->compute) || check(); }
   // Define o scissor como o alvo inteiro. Necessario porque ScissorEnable esta ligado em todas as pipelines e o
   // Diligent nao define o scissor em SetViewports: sem isto, no Vulkan e no D3D12 o retangulo fica vazio e nada e

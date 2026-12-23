@@ -63,29 +63,29 @@ mat4 spvWorkaroundRowMajor(mat4 wrap) { return wrap; }
 
 void main_inner()
 {
-    vec4 _708 = Instances_1._data[i_iid].texInfo;
-    vec4 _709 = Instances_1._data[i_iid].emissive;
-    vec4 _710 = Instances_1._data[i_iid].fogColor;
-    vec4 _491 = Instances_1._data[i_iid].fogParams;
-    precise vec4 _559 = vec4(i_pos, 1.0) * Instances_1._data[i_iid].world;
-    mat3 _495 = mat3(Instances_1._data[i_iid].world[0].xyz, Instances_1._data[i_iid].world[1].xyz, Instances_1._data[i_iid].world[2].xyz);
-    precise vec4 _581 = _559 * spvWorkaroundRowMajor(_219.viewProj);
-    float _689 = floor(_491.w + 0.5);
-    float _692 = floor(_689 * 0.0009765625);
-    gl_Position = _581;
-    _entryPointOutput_worldPos = _559.xyz;
-    _entryPointOutput_normal = normalize(vec3(dot(cross(_495[1], _495[2]), i_normal), dot(cross(_495[2], _495[0]), i_normal), dot(cross(_495[0], _495[1]), i_normal))) * ((dot(_495[0], cross(_495[1], _495[2])) < 0.0) ? (-1.0) : 1.0);
+    vec4 _703 = Instances_1._data[i_iid].texInfo;
+    vec4 _704 = Instances_1._data[i_iid].emissive;
+    vec4 _705 = Instances_1._data[i_iid].fogColor;
+    vec4 _486 = Instances_1._data[i_iid].fogParams;
+    precise vec4 _554 = vec4(i_pos, 1.0) * Instances_1._data[i_iid].world;
+    mat3 _490 = mat3(Instances_1._data[i_iid].world[0].xyz, Instances_1._data[i_iid].world[1].xyz, Instances_1._data[i_iid].world[2].xyz);
+    precise vec4 _576 = _554 * spvWorkaroundRowMajor(_219.viewProj);
+    float _684 = floor(_486.w + 0.5);
+    float _687 = floor(_684 * 0.0009765625);
+    gl_Position = _576;
+    _entryPointOutput_worldPos = _554.xyz;
+    _entryPointOutput_normal = normalize(vec3(dot(cross(_490[1], _490[2]), i_normal), dot(cross(_490[2], _490[0]), i_normal), dot(cross(_490[0], _490[1]), i_normal))) * ((dot(_490[0], cross(_490[1], _490[2])) < 0.0) ? (-1.0) : 1.0);
     _entryPointOutput_uv = i_uv;
-    _entryPointOutput_toCam = _219.cameraPos - _559.xyz;
-    _entryPointOutput_viewDepth = -(_559 * spvWorkaroundRowMajor(_219.view)).z;
+    _entryPointOutput_toCam = _219.cameraPos - _554.xyz;
+    _entryPointOutput_viewDepth = -(_554 * spvWorkaroundRowMajor(_219.view)).z;
     _entryPointOutput_baseColor = Instances_1._data[i_iid].baseColor;
     _entryPointOutput_material = vec4(Instances_1._data[i_iid].metallic, Instances_1._data[i_iid].roughness, Instances_1._data[i_iid].receiveShadow, 0.0);
     _entryPointOutput_texInfo = Instances_1._data[i_iid].texInfo;
     _entryPointOutput_emissive = Instances_1._data[i_iid].emissive.xyz;
     _entryPointOutput_fogColor = Instances_1._data[i_iid].fogColor;
     _entryPointOutput_fogParams = Instances_1._data[i_iid].fogParams;
-    _entryPointOutput_uvXform = vec4(Instances_1._data[i_iid]._pad1, _708.w, _709.w, _710.w);
-    _entryPointOutput_normalInfo = vec2(_692 * 0.00195503421127796173095703125, (_689 - (_692 * 1024.0)) * 0.000977517105638980865478515625);
+    _entryPointOutput_uvXform = vec4(Instances_1._data[i_iid]._pad1, _703.w, _704.w, _705.w);
+    _entryPointOutput_normalInfo = vec2(_687 * 0.00195503421127796173095703125, (_684 - (_687 * 1024.0)) * 0.000977517105638980865478515625);
     _entryPointOutput_aerialColor = _219.aerialColor;
     _entryPointOutput_aerialParams = _219.aerialParams;
     _entryPointOutput_sssS = _219.sssShadow;

@@ -403,6 +403,6 @@ TEST(audio_decode_wav_and_mp3) {
   CHECK(!loadAudioClip(sample("nao_existe.mp3"), &err) && !err.empty());
   CHECK(!loadAudioClip(sample("cubo.glb"), &err)); // nao e audio
   AudioSystem audio; audio.play(m);
-  std::vector<float> out(2 * 640); audio.mixer().render(out.data(), 640);   // 128 quadros sao o atraso do limitador
+  std::vector<float> out(2 * 640); audio.render(out.data(), 640);   // 128 quadros sao o atraso do limitador
   float mx = 0; for (float s : out) mx = std::max(mx, std::fabs(s)); CHECK(mx > 0.01f); // o mixer toca o som decodificado
 }

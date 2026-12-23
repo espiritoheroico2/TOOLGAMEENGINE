@@ -11,7 +11,7 @@
 // O QUE ESTE IMPORTADOR FAZ
 //  1. Le a arvore de nos (arrays inflados com tool::assets::zlibDecompress, com limite de saida).
 //  2. Para cada Model com Geometry: monta a malha, triangula poligonos em leque, expande atributos
-//     "por vertice-de-poligono" (cada canto do poligono vira um vertice: sem soldar, mas sempre correto).
+//     "por vertice-de-poligono" e solda na hora os cantos identicos (posicao, normal e uv iguais bit a bit).
 //  3. Transformacao local do Model = T * Rpre * R * inv(Rpost) * S (angulos em graus, ordem de Euler do
 //     arquivo); mundo = pai * local; a matriz de mundo e assada nos vertices.
 //  4. GlobalSettings: UnitScaleFactor (cm -> m) e UpAxis (Z-up -> Y-up) sao aplicados (opcional).
@@ -77,6 +77,7 @@ public:
   // Guarda referencias ao buffer e as opcoes: o buffer precisa ficar vivo durante o parse.
   Parser(const std::vector<u8>& d, const ImportOptions& o) : d_(d), opt_(o) {}
   std::string error;
+  bool limitHit = false; // o erro foi um limite de seguranca (TOOL-E241)
   size_t nodeCount = 0;
   u32 version = 0;
 
@@ -163,6 +164,7 @@ private:
     size_t next = 0;
     if (!checkedAdd(bytesUsed_, add, next) || next > opt_.limits.maxTotalBytes) {
       error = "FBX: orcamento total de memoria excedido";
+      limitHit = true;
       return false;
     }
     bytesUsed_ = next;
@@ -176,14 +178,14 @@ private:
 
   // Retorna 0 = no lido, 1 = registro nulo, -1 = erro.
   int parseNode(size_t& pos, Node& node, size_t depth) {
-    if (depth > opt_.limits.maxDepth) { error = "arvore FBX profunda demais"; return -1; }
+    if (depth > opt_.limits.maxDepth) { error = "arvore FBX profunda demais"; limitHit = true; return -1; }
     const bool wide = version >= 7500; // a partir da 7500 os campos de cabecalho sao de 64 bits
     const size_t fw = wide ? 8 : 4, hs = 3 * fw + 1;
     if (!have(pos, hs)) { error = "FBX truncado (cabecalho de no)"; return -1; }
     const u64 endOff = rdU(pos, static_cast<int>(fw)), numProps = rdU(pos + fw, static_cast<int>(fw)), propLen = rdU(pos + 2 * fw, static_cast<int>(fw));
     const size_t nameLen = d_[pos + 3 * fw];
     if (endOff == 0 && numProps == 0 && propLen == 0 && nameLen == 0) { pos += hs; return 1; }
-    if (++nodeCount > opt_.limits.maxNodes * 10) { error = "FBX com nos demais"; return -1; }
+    if (++nodeCount > opt_.limits.maxNodes * 10) { error = "FBX com nos demais"; limitHit = true; return -1; }
     if (endOff > d_.size() || endOff < pos + hs + nameLen || propLen > endOff - (pos + hs + nameLen)) { error = "FBX: tamanhos de no inconsistentes"; return -1; }
     node.name.assign(reinterpret_cast<const char*>(d_.data() + pos + hs), nameLen);
     pos += hs + nameLen;
@@ -238,7 +240,7 @@ private:
         pos += 12;
         const size_t es = (p.type == 'd' || p.type == 'l') ? 8 : (p.type == 'b' ? 1 : 4);
         const u64 raw = count * es; // count < 2^32 e es <= 8: nao estoura u64
-        if (count > opt_.limits.maxVertices * 8ull) { error = "FBX: array grande demais"; return false; }
+        if (count > opt_.limits.maxVertices * 8ull) { error = "FBX: array grande demais"; limitHit = true; return false; }
         const u64 stored = enc == 0 ? raw : clen;
         if ((enc != 0 && enc != 1) || !need(stored)) break;
         if (keepArrays || count <= 16) {
@@ -305,6 +307,49 @@ struct Model {
   std::vector<i64> materials; // materiais ligados ao modelo, na ordem do arquivo (a LayerElementMaterial aponta para eles)
 };
 
+// Malha em construcao que solda cantos identicos na chegada: a malha expandida (1 vertice por canto) nunca
+// existe inteira na memoria. Tabela aberta so com indices: 8 bytes por vertice, comparados contra a propria malha.
+struct Welder {
+  Mesh mesh;
+  std::vector<u32> table; // indice + 1; 0 = livre
+  static u64 hash(const Vec3& p, const Vec3& n, const f32* uv) {
+    u32 w[8] = {};
+    std::memcpy(w, &p, 12); std::memcpy(w + 3, &n, 12);
+    if (uv) std::memcpy(w + 6, uv, 8);
+    u64 h = 0x9E3779B97F4A7C15ull;
+    for (u32 v : w) { h = (h ^ v) * 0x100000001B3ull; h ^= h >> 29; }
+    return h;
+  }
+  // Acrescenta o indice do canto; true se ele criou um vertice novo. uv == nullptr: malha sem uv.
+  bool add(const Vec3& p, const Vec3& n, const f32* uv) {
+    if (mesh.pos.size() * 2 >= table.size()) grow(uv != nullptr);
+    const size_t mask = table.size() - 1;
+    for (size_t s = hash(p, n, uv) & mask;; s = (s + 1) & mask) {
+      if (!table[s]) {
+        table[s] = static_cast<u32>(mesh.pos.size()) + 1;
+        mesh.idx.push_back(static_cast<u32>(mesh.pos.size()));
+        mesh.pos.push_back(p); mesh.normal.push_back(n);
+        if (uv) mesh.uv.insert(mesh.uv.end(), uv, uv + 2);
+        return true;
+      }
+      const u32 i = table[s] - 1;
+      if (std::memcmp(&mesh.pos[i], &p, 12) == 0 && std::memcmp(&mesh.normal[i], &n, 12) == 0 && (!uv || std::memcmp(&mesh.uv[2 * i], uv, 8) == 0)) {
+        mesh.idx.push_back(i);
+        return false;
+      }
+    }
+  }
+  void grow(bool hasUv) {
+    table.assign(table.empty() ? 64 : table.size() * 2, 0);
+    const size_t mask = table.size() - 1;
+    for (size_t i = 0; i < mesh.pos.size(); ++i) {
+      size_t s = hash(mesh.pos[i], mesh.normal[i], hasUv ? &mesh.uv[2 * i] : nullptr) & mask;
+      while (table[s]) s = (s + 1) & mask;
+      table[s] = static_cast<u32>(i) + 1;
+    }
+  }
+};
+
 } // namespace fbx_detail
 
 // Importa um FBX binario em memoria. Aplica escala e eixo "up" se pedido em opt. Devolve erro para ASCII.
@@ -316,7 +361,7 @@ inline ImportResult importFbx(const std::vector<u8>& bytes, const ImportOptions&
   auto msSince = [](std::chrono::steady_clock::time_point t) { return static_cast<long long>(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count()); };
   Node root;
   Parser parser(bytes, opt);
-  if (!parser.parse(root)) return failure(parser.error);
+  if (!parser.parse(root)) return failure(parser.error, parser.limitHit ? code::kImportLimit : code::kImportFail);
   const long long msParse = msSince(tA);
   const auto tB = std::chrono::steady_clock::now();
   ImportResult res;
@@ -449,6 +494,7 @@ inline ImportResult importFbx(const std::vector<u8>& bytes, const ImportOptions&
   struct CachedFbxPart { int slotKey = 0; std::shared_ptr<const Mesh> mesh; };
   std::unordered_map<i64, std::vector<CachedFbxPart>> geomCache;
   size_t warnNoVerts = 0, warnDroppedPolys = 0, warnNoNormals = 0, warnEmptyMeshes = 0, warnBadTris = 0;
+  size_t totalVerts = 0; // vertices unicos ja criados (instancias nao contam de novo)
 
   for (auto& [id, m] : models) {
     if (m.geoms.empty()) continue;
@@ -504,7 +550,6 @@ inline ImportResult importFbx(const std::vector<u8>& bytes, const ImportOptions&
       const std::vector<f32>& V = vn->props[0].ad;
       const std::vector<i32>& P = pn->props[0].ai;
       const size_t nCtrl = V.size() / 3;
-      if (md.vertexCount() + P.size() > opt.limits.maxVertices) return failure("modelo excede o limite de vertices", code::kImportLimit);
 
       // Camada de atributo (normais/UV): como mapear "canto do poligono" -> valor.
       struct Layer { std::string map, ref; const std::vector<f32>* data = nullptr; const std::vector<i32>* index = nullptr; };
@@ -544,12 +589,27 @@ inline ImportResult importFbx(const std::vector<u8>& bytes, const ImportOptions&
         const size_t s = matMap == "AllSame" ? 0 : q;
         return (s < matIdx.size() && matIdx[s] >= 0) ? static_cast<int>(matIdx[s]) : 0;
       };
-      std::vector<int> triSlot; // material (slot) de cada triangulo emitido
 
-      Mesh mesh;
       const bool hasN = ln.data != nullptr, hasUv = lu.data != nullptr;
-      mesh.pos.reserve(P.size());
-      std::vector<u32> poly; // cantos do poligono corrente (indices de vertice expandido)
+      // Sem normais no arquivo a normal e plana. Com um so material o canto repetido no leque fica com a normal
+      // do ultimo triangulo que o usa; com varios, cada triangulo tem a sua. Precisa saber antes de soldar.
+      bool oneSlot = true;
+      if (!hasN && !matIdx.empty()) {
+        size_t n = 0, poly = 0;
+        int first = -1;
+        bool ok = true;
+        for (i32 v : P) {
+          const i64 c = v < 0 ? ~v : v;
+          ok = ok && static_cast<size_t>(c) < nCtrl;
+          ++n;
+          if (v >= 0) continue;
+          if (ok && n >= 3) { const int k = slotOf(poly); if (first < 0) first = k; oneSlot = oneSlot && k == first; }
+          n = 0; ok = true; ++poly;
+        }
+      }
+      struct Corner { Vec3 pos, normal; f32 uv[2]; };
+      std::map<int, Welder> bySlot; // uma sub-malha por material
+      std::vector<Corner> poly;     // cantos do poligono corrente
       bool polyOk = true;
       size_t q = 0, droppedPolys = 0;
       for (size_t p = 0; p < P.size(); ++p) {
@@ -559,53 +619,46 @@ inline ImportResult importFbx(const std::vector<u8>& bytes, const ImportOptions&
         const bool valid = ctrl64 >= 0 && static_cast<size_t>(ctrl64) < nCtrl;
         const size_t c = valid ? static_cast<size_t>(ctrl64) : 0;
         if (!valid) polyOk = false;
-        // Um vertice "expandido" por canto, na ordem de PolygonVertexIndex (ByPolygonVertex mapeia direto).
-        mesh.pos.push_back(valid ? Vec3{static_cast<f32>(V[3 * c]), static_cast<f32>(V[3 * c + 1]), static_cast<f32>(V[3 * c + 2])} : Vec3{});
+        Corner k{};
+        if (valid) k.pos = {V[3 * c], V[3 * c + 1], V[3 * c + 2]};
         size_t s = 0;
         if (hasN) {
           Vec3 n{0, 1, 0};
-          if (slot(ln, p, c, q, s) && 3 * s + 2 < ln.data->size()) n = {static_cast<f32>((*ln.data)[3 * s]), static_cast<f32>((*ln.data)[3 * s + 1]), static_cast<f32>((*ln.data)[3 * s + 2])};
-          mesh.normal.push_back(normalize(n));
+          if (slot(ln, p, c, q, s) && 3 * s + 2 < ln.data->size()) n = {(*ln.data)[3 * s], (*ln.data)[3 * s + 1], (*ln.data)[3 * s + 2]};
+          k.normal = normalize(n);
         }
-        if (hasUv) {
-          f32 u = 0, v = 0;
-          if (slot(lu, p, c, q, s) && 2 * s + 1 < lu.data->size()) { u = static_cast<f32>((*lu.data)[2 * s]); v = 1.f - static_cast<f32>((*lu.data)[2 * s + 1]); } // V invertido
-          mesh.uv.push_back(u); mesh.uv.push_back(v);
-        }
-        poly.push_back(static_cast<u32>(p));
-        if (endOfPoly) {
-          if (polyOk && poly.size() >= 3)
-            for (size_t k = 1; k + 1 < poly.size(); ++k) { mesh.idx.insert(mesh.idx.end(), {poly[0], poly[k], poly[k + 1]}); triSlot.push_back(slotOf(q)); } // leque
-          else ++droppedPolys;
-          poly.clear();
-          polyOk = true;
-          ++q;
-        }
+        if (hasUv && slot(lu, p, c, q, s) && 2 * s + 1 < lu.data->size()) { k.uv[0] = (*lu.data)[2 * s]; k.uv[1] = 1.f - (*lu.data)[2 * s + 1]; } // V invertido
+        poly.push_back(k);
+        if (!endOfPoly) continue;
+        if (polyOk && poly.size() >= 3) {
+          Welder& w = bySlot[slotOf(q)];
+          const size_t last = poly.size() - 2;
+          for (size_t t = 1; t <= last; ++t) // leque
+            for (size_t i : {size_t(0), t, t + 1}) {
+              Vec3 n = poly[i].normal;
+              if (!hasN) {
+                const size_t f = !oneSlot ? t : (i == 0 || i > last) ? last : i;
+                n = normalize(cross(poly[f].pos - poly[0].pos, poly[f + 1].pos - poly[0].pos));
+              }
+              if (w.add(poly[i].pos, n, hasUv ? poly[i].uv : nullptr) && ++totalVerts > opt.limits.maxVertices)
+                return failure("modelo excede o limite de vertices", code::kImportLimit);
+            }
+        } else ++droppedPolys;
+        poly.clear();
+        polyOk = true;
+        ++q;
       }
       if (droppedPolys) warnDroppedPolys += droppedPolys;
       if (!hasN) ++warnNoNormals;
-      // Uma sub-malha por material: se todos os triangulos usam o mesmo, a malha segue inteira (sem copia).
-      std::map<int, Mesh> bySlot;
-      bool oneSlot = true;
-      for (int k : triSlot) oneSlot = oneSlot && k == triSlot[0];
-      if (oneSlot) { if (!triSlot.empty()) bySlot[triSlot[0]] = std::move(mesh); }
-      else
-        for (size_t t = 0; t < triSlot.size(); ++t) {
-          Mesh& dst = bySlot[triSlot[t]];
-          for (size_t k = 0; k < 3; ++k) {
-            const u32 c = mesh.idx[3 * t + k];
-            dst.idx.push_back(static_cast<u32>(dst.pos.size()));
-            dst.pos.push_back(mesh.pos[c]);
-            if (hasN && c < mesh.normal.size()) dst.normal.push_back(mesh.normal[c]);
-            if (hasUv && 2 * static_cast<size_t>(c) + 1 < mesh.uv.size()) { dst.uv.push_back(mesh.uv[2 * c]); dst.uv.push_back(mesh.uv[2 * c + 1]); }
-          }
-        }
       if (bySlot.empty()) ++warnEmptyMeshes;
       auto& cached = geomCache[gid];
-      for (auto& [slotKey, sub] : bySlot) {
+      for (auto& [slotKey, w] : bySlot) {
+        Mesh sub = std::move(w.mesh);
+        w.table = {};
+        sub.pos.shrink_to_fit(); sub.normal.shrink_to_fit(); sub.uv.shrink_to_fit(); sub.idx.shrink_to_fit();
         const std::string partName = bySlot.size() > 1 ? m.name + "." + std::to_string(slotKey) : m.name;
         std::vector<std::string> partWarns;
-        const bool okMesh = finalizeMesh(sub, partWarns, partName, /*smooth=*/false);
+        const bool okMesh = finalizeMesh(sub, partWarns, partName, /*smooth=*/false); // normais ja preenchidas
         if (!partWarns.empty()) ++warnBadTris;
         if (!okMesh) { ++warnEmptyMeshes; continue; }
         std::shared_ptr<const Mesh> shared = std::make_shared<Mesh>(std::move(sub));

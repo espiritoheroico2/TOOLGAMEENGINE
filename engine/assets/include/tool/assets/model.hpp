@@ -13,7 +13,7 @@
 //    anti-horarios, UV com origem no canto superior esquerdo.
 //  * Entrada NAO CONFIAVEL: todo importador valida limites (ImportLimits), indices e tamanhos, e devolve
 //    erro (nunca crasha) em arquivo malformado. Existe fuzzer para isso em fuzz/.
-//  * Nao suportado ainda (avisos em ModelData::warnings): texturas, animacao, skin/ossos, cameras/luzes
+//  * Nao suportado ainda (avisos em ModelData::warnings): texturas embutidas, animacao, skin/ossos, cameras/luzes
 //    do arquivo, acessores esparsos, FBX em formato ASCII.
 #pragma once
 #include "tool/debug/debug.hpp"
@@ -21,6 +21,7 @@
 #include "tool/render/soft_renderer.hpp" // Mesh, Material
 
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -154,16 +155,32 @@ inline ImportResult failure(std::string msg, const char* diagCode = code::kImpor
   return r;
 }
 
-// Le o arquivo inteiro respeitando o limite de tamanho (fail-closed).
-inline bool readFileBytes(const std::string& path, size_t maxBytes, std::vector<u8>& out, std::string& err) {
+// Le o arquivo inteiro respeitando o limite de tamanho (fail-closed). tooBig separa limite (E241) de erro (E240).
+inline bool readFileBytes(const std::string& path, size_t maxBytes, std::vector<u8>& out, std::string& err, bool* tooBig = nullptr) {
   std::ifstream f(path, std::ios::binary | std::ios::ate);
   if (!f) { err = "nao foi possivel abrir " + path; return false; }
   const std::streamoff sz = f.tellg();
-  if (sz < 0 || static_cast<size_t>(sz) > maxBytes) { err = "arquivo maior que o limite de " + std::to_string(maxBytes >> 20) + " MB"; return false; }
+  if (sz < 0 || static_cast<size_t>(sz) > maxBytes) { if (tooBig) *tooBig = sz >= 0; err = "arquivo maior que o limite de " + std::to_string(maxBytes >> 20) + " MB"; return false; }
   out.resize(static_cast<size_t>(sz));
   f.seekg(0);
   f.read(reinterpret_cast<char*>(out.data()), sz);
   if (!f) { err = "falha ao ler " + path; return false; }
+  return true;
+}
+
+// Caminho citado dentro de um modelo (arquivo nao confiavel): so vale se ficar DENTRO da pasta do modelo
+// (sem "..", sem caminho absoluto, sem sair por symlink/junction).
+inline bool resolveInsideDir(const std::string& baseDir, const std::string& rel, std::filesystem::path& out) {
+  const std::filesystem::path r(rel);
+  if (rel.empty() || r.has_root_path() || rel.find(':') != std::string::npos) return false;
+  for (const auto& part : r) if (part == "..") return false;
+  std::error_code ec;
+  const std::filesystem::path root = std::filesystem::weakly_canonical(std::filesystem::path(baseDir), ec);
+  out = std::filesystem::weakly_canonical(root / r, ec);
+  if (ec) return false;
+  auto oit = out.begin();
+  for (auto rit = root.begin(); rit != root.end(); ++rit, ++oit)
+    if (oit == out.end() || *oit != *rit) return false;
   return true;
 }
 

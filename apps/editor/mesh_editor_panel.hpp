@@ -125,6 +125,7 @@ inline constexpr int kActApplyTransform = 54;
 inline constexpr int kActGizmoMove = 55;
 inline constexpr int kActGizmoRotate = 56;
 inline constexpr int kActGizmoScale = 57;
+inline constexpr int kActTrisToQuads = 58;
 // Distancia (pixels) acima da qual o arrasto no vazio vira caixa de selecao (abaixo disso e um clique).
 inline constexpr float kDragThreshold = 4.f;
 
@@ -160,6 +161,7 @@ inline const std::vector<tool_shell::ToolSpec>& toolRegistry() {
     {kActFlipNormals,     Z::Left, "Clean", "Flip Normals", I(tool_icons::Icon::Normals),   "Alt+N",  K::Manipulation, true},
     {kActRemoveDoubles,   Z::Left, "Clean", "Weld",         I(tool_icons::Icon::Weld),     "Alt+M",  K::Manipulation, true},   // merge by distance (Q-224)
     {kActDissolve,        Z::Left, "Clean", "Dissolve",     I(tool_icons::Icon::Dissolve),    "Ctrl+X", K::Manipulation, true},   // vertices/arestas/faces (Q-224)
+    {kActTrisToQuads,     Z::Left, "Clean", "Tris to Quads", I(tool_icons::Icon::Face),     "Alt+J",  K::Manipulation, true},
     {kActDeleteFaces,     Z::Left, "Clean", "Delete",       I(tool_icons::Icon::Delete),    "Del",    K::Manipulation, true},
     // Inferior (recolhivel): Textura / UV Checker
     {kActToggleUvChecker, Z::Bottom, "Tex", "UV Checker",   I(tool_icons::Icon::UV),        "",       K::Paint, true},

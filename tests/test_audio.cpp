@@ -27,7 +27,7 @@ f32 peak(const std::vector<f32>& b) { f32 m = 0; for (f32 x : b) m = std::max(m,
 // Os primeiros `n` quadros que saem de um sistema recem-criado, ja sem o atraso.
 std::vector<f32> frames(AudioSystem& a, u32 n) {
   std::vector<f32> out((pss::Mixer::latencyFrames() + n) * 2);
-  a.mixer().render(out.data(), pss::Mixer::latencyFrames() + n);
+  a.render(out.data(), pss::Mixer::latencyFrames() + n);
   a.update();
   out.erase(out.begin(), out.begin() + pss::Mixer::latencyFrames() * 2);
   return out;
@@ -160,7 +160,7 @@ TEST(audio_voice_stealing_by_priority) {
   const VoiceId a = m.play(tone(1000, 1.f), with(1));
   m.play(tone(1000, 1.f), with(5));
   const VoiceId c = m.play(tone(1000, 1.f), with(3)); // rouba a prioridade 1
-  CHECK(!m.playing(a) && m.playing(c) && m.mixer().stats().stolenVoices == 1);
+  CHECK(!m.playing(a) && m.playing(c) && m.stats().stolenVoices == 1);
   CHECK(!m.play(tone(1000, 1.f), with(0)));           // todas mais importantes
   CHECK(m.activeVoices() == 2);
 }
@@ -205,7 +205,7 @@ TEST(audit_audio_zero_voices_and_wav_overflow_safe) {
   AudioSystem a(cfg);
   CHECK(a.play(tone(32, 0.5f)));
   frames(a, 32);
-  a.mixer().render(nullptr, 32);
+  a.render(nullptr, 32);
   CHECK(!a.play(nullptr));
   CHECK(!a.play(std::make_shared<AudioClip>()));
   // WAV-01: ponteiro nulo e tamanho de chunk extremo (0xFFFFFFFF) rejeitados sem overflow
@@ -220,7 +220,7 @@ TEST(audio_bad_values_are_fixed_not_refused) {
   const f32 nan = std::numeric_limits<f32>::quiet_NaN(), inf = std::numeric_limits<f32>::infinity();
   const auto level = [&](const pss::PlayParams& p) {
     AudioSystem a;
-    CHECK(!a.mixer().play(tone(100, 0.1f)->sound, p));
+    CHECK(!pss::Mixer().play(tone(100, 0.1f)->sound, p));
     const VoiceId v = a.play(tone(100, 0.1f), p);
     CHECK(v);
     const auto out = settled(a);
@@ -282,14 +282,17 @@ TEST(audio_file_limits_and_messages) {
   fs::remove_all(dir);
 }
 
-// Mais de 60 s: nao decodifica tudo na memoria, e o fim do som ainda sai certo, sem falha.
+// Mais de 60 s: nao decodifica tudo na memoria, e o som sai inteiro, sem buraco e com o fim certo.
 TEST(audio_long_file_streams) {
   const fs::path dir = tempDir("tool_audio_long");
-  const u32 rate = 8000, seconds = 11 * 60; // o limite antigo era de 10 minutos
+  const u32 rate = 1000, seconds = 70; // taxa baixa: o buffer dura mais, e o teste nao depende da pressa do decodificador
   std::vector<f32> x(rate * seconds, 0.25f);
   std::fill(x.end() - rate * 2, x.end(), -0.5f); // os 2 segundos finais tem outro valor
   writeWav(dir / "longo.wav", x, rate);
+  writeWav(dir / "enorme.wav", std::vector<f32>(rate * 11 * 60, 0.25f), rate); // o limite antigo era de 10 minutos
   std::string err;
+  const auto huge = loadAudioClip(dir / "enorme.wav", &err);
+  CHECK(huge && !huge->sound && huge->file);
   const auto clip = loadAudioClip(dir / "longo.wav", &err);
   CHECK(clip && !clip->sound && clip->file);
   fs::remove_all(dir);
@@ -297,21 +300,25 @@ TEST(audio_long_file_streams) {
   if (!clip) return;
 
   AudioSystem a;
-  pss::PlayParams p; p.pitch = 16.f; p.pan = -1.f; // 41 s de saida, para o teste andar rapido
+  pss::PlayParams p; p.pitch = 16.f; p.pan = -1.f; // 4,4 s de saida
   const VoiceId v = a.play(clip, p);
   const VoiceId other = a.play(clip, p);           // o mesmo som duas vezes: cada voz tem o seu leitor
   CHECK(v && other);
   a.stop(other);
-  f32 low = 0.f, high = 0.f;
+  size_t body = 0, tail = 0, silent = 0;
   std::vector<f32> out(480 * 2);
-  size_t rendered = 0;
-  for (; rendered < 48000 * 60 && a.playing(v); rendered += 480) {
-    a.mixer().render(out.data(), 480);
+  for (int i = 0; i < 6000 && a.playing(v); ++i) {
+    a.render(out.data(), 480);
     a.update();
-    for (size_t i = 0; i < out.size(); i += 2) { low = std::min(low, out[i]); high = std::max(high, out[i]); }
-    if (rendered % 4800 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(6)); // da tempo ao decodificador
+    for (size_t k = 0; k < out.size(); k += 2) {
+      body += std::abs(out[k] - 0.25f) < 0.01f; tail += std::abs(out[k] + 0.5f) < 0.01f;
+      silent += a.playing(v) && std::abs(out[k]) < 0.01f; // depois do fim o silencio e certo
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(5)); // 10 ms de som a cada 5: o buffer tem 250
   }
-  CHECK(!a.playing(v) && std::abs(high - 0.25f) < 0.05f && std::abs(low + 0.5f) < 0.1f);
+  const auto expected = [&](f64 secs) { return secs * 48000 / 16; };
+  CHECK(!a.playing(v) && silent < 300);
+  CHECK(std::abs(f64(body) - expected(seconds - 2)) < 1000 && std::abs(f64(tail) - expected(2)) < 600);
 }
 
 TEST(audio_extensions) {

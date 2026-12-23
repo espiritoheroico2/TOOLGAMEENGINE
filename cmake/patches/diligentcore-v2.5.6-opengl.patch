@@ -1,0 +1,14 @@
+diff --git a/Graphics/GraphicsEngineOpenGL/src/DeviceContextGLImpl.cpp b/Graphics/GraphicsEngineOpenGL/src/DeviceContextGLImpl.cpp
+index 19a39b8..a2ac571 100644
+--- a/Graphics/GraphicsEngineOpenGL/src/DeviceContextGLImpl.cpp
++++ b/Graphics/GraphicsEngineOpenGL/src/DeviceContextGLImpl.cpp
+@@ -1506,6 +1506,9 @@ void DeviceContextGLImpl::Flush()
+     glFlush();
+ 
+     m_BindInfo = {};
++    // ToolEngine: like in Vulkan and D3D12, the pipeline must go together with the bindings. Otherwise setting the same
++    // PSO again returns early, ActiveSRBMask stays zero and no resource is bound until another PSO is set.
++    m_pPipelineState = nullptr;
+ }
+ 
+ void DeviceContextGLImpl::FinishFrame()

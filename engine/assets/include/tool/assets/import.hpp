@@ -40,7 +40,8 @@ inline ImportResult importModelFile(const std::string& path, const ImportOptions
   std::vector<u8> bytes;
   std::string err;
   const auto t0 = std::chrono::steady_clock::now();
-  if (!readFileBytes(path, opt.limits.maxFileBytes, bytes, err)) return failure(err);
+  bool tooBig = false;
+  if (!readFileBytes(path, opt.limits.maxFileBytes, bytes, err, &tooBig)) return failure(err, tooBig ? code::kImportLimit : code::kImportFail);
   const auto t1 = std::chrono::steady_clock::now();
   ImportResult r = importModelMemory(bytes, std::filesystem::path(path).parent_path().string(), opt);
   const auto t2 = std::chrono::steady_clock::now();

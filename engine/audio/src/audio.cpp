@@ -15,7 +15,7 @@ namespace {
 f32 fit(f32 v, f32 lo, f32 hi, f32 fallback) { return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback; }
 
 // O mixer recusa valor fora da faixa; aqui a cena ganha o valor valido mais perto.
-pss::PlayParams sane(pss::PlayParams p, u32 buses) {
+PlayParams sane(PlayParams p, u32 buses) {
   if (p.bus >= buses) p.bus = kBusSfx;
   p.gain = fit(p.gain, 0.f, 4.f, 1.f);
   p.pitch = fit(p.pitch, 1.f / 16.f, 16.f, 1.f);
@@ -69,7 +69,7 @@ AudioClipPtr loadAudioClip(const std::filesystem::path& path, std::string* err) 
 
 AudioSystem::AudioSystem(const pss::MixerConfig& cfg) : mixer_(cfg) {
   pss::AirParams air;
-  air.absorption = 0.f;   // as cenas foram feitas sem o ar abafar os agudos; quem quiser liga por mixer().setAir()
+  air.absorption = 0.f;   // as cenas foram feitas sem o ar abafar os agudos; a biblioteca ligaria por padrao
   mixer_.setAir(air);
 }
 
@@ -91,7 +91,7 @@ AudioSystem::Output AudioSystem::output() const {
   return device_->lastError().empty() ? Output::Opening : Output::Missing;
 }
 
-VoiceId AudioSystem::play(const AudioClipPtr& clip, pss::PlayParams p) {
+VoiceId AudioSystem::play(const AudioClipPtr& clip, PlayParams p) {
   if (!clip || (!clip->sound && !clip->file)) {
     debug().report("TOOL-W110", Severity::Warning, "play() com som vazio/nulo");
     return {};
@@ -109,7 +109,7 @@ VoiceId AudioSystem::play(const AudioClipPtr& clip, pss::PlayParams p) {
   return v;
 }
 
-void AudioSystem::setBusVolume(pss::BusId bus, f32 volume) { mixer_.setBusGain(bus, fit(volume, 0.f, 2.f, 1.f)); }
+void AudioSystem::setBusVolume(BusId bus, f32 volume) { mixer_.setBusGain(bus, fit(volume, 0.f, 2.f, 1.f)); }
 
 void AudioSystem::update() {
   mixer_.update();

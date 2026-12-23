@@ -2,7 +2,7 @@
 
 Biblioteca de áudio em C++20, escrita do zero, sem depender de engine nem de dispositivo de som. Quem usa entrega um callback; a PSS devolve estéreo em `float`. Nasce em `third_party/PrincipiaSound` e pode virar repositório próprio sem mudança.
 
-Situação em 22/12/2026: v0.1, v0.3 e v0.4 têm código e teste; da v0.2 existem a saída de som (`pss::device`) e a leitura em pedaços. Faltam o decodificador Opus, o NEON e a ligação com a engine. Nada foi avaliado de ouvido.
+Situação em 22/12/2026: v0.1, v0.3 e v0.4 têm código e teste; da v0.2 existem a saída de som (`pss::device`) e a leitura em pedaços. A ligação com a engine está feita. Faltam o decodificador Opus e o NEON. Nada foi avaliado de ouvido.
 
 ## 1. Decisões
 
@@ -28,7 +28,7 @@ Cada módulo é um alvo CMake com opção própria. Só o `core` é obrigatório
 | formats | `pss::formats` | v0.1 | WAV, FLAC, MP3, Ogg Vorbis; áudio de MKV/WebM |
 | synth | `pss::synth` | v0.1 | Seno, quadrada, serra, triangular, ruído, ADSR |
 | analysis | `pss::analysis` | v0.1 | Nota, energia, bandas, visemas, trilha pronta para fala gravada |
-| device | `pss::device` | v0.2 (só Windows) | Saída WASAPI própria, conversão de taxa, troca e perda de dispositivo |
+| device | `pss::device` | v0.2 | Saída WASAPI própria (Windows; fora dele, o `IAudioEndpoint` de quem usa), conversão de taxa, troca e perda de dispositivo |
 | spatial | `pss::spatial` | v0.3 | HRTF por ambisonics no bus, reverb FDN com envio por voz |
 | acoustics | `pss::acoustics` | v0.3 | Oclusão e transmissão por raios, salas e portais, RT60 estimado (Sabine) |
 | procedural | `pss::procedural` | v0.4 | Impacto por síntese modal, vento, motor, passos |
@@ -158,7 +158,7 @@ Vem antes do som espacial de propósito: troca de dispositivo, pausa e perda de 
 | Leitura de arquivo em pedaços | Feita |
 | Decodificador Opus | **Não feito.** `UnsupportedCodec`, como antes |
 | NEON | Não feito |
-| Adaptador em `engine/audio` (seção 9) | Não feito. Aceite: os testes de áudio da engine passam no novo, e uma hora de jogo não tem falha de leitura |
+| Adaptador em `engine/audio` (seção 9) | Feito. Falta o aceite de uma hora de jogo sem falha de leitura |
 | Visemas com falas reais em português | Não feito. Só voz sintética do Windows: a, e, i, o, u saem como aa, ih, ih, ou, ou |
 
 ### v0.3: espaço (feita, com uma ressalva)
@@ -200,7 +200,7 @@ Isto é leitura técnica, não parecer jurídico.
 
 Codec sem decodificador devolve `UnsupportedCodec` e uma frase com o nome dele, por exemplo `Opus (A_OPUS) na trilha 1`.
 
-**Fora da v0.1:** WAV comprimido (ADPCM, mu-law), Vorbis com floor 0 (só arquivos do ano 2000), MP3 free-format. Desde a v0.2, `openDecoderFile` lê o arquivo em pedaços (um MKV de 64 MB usa 250 KiB de pico); o MKV é percorrido uma vez na abertura, para validar. `openDecoder` sobre bytes continua recebendo o arquivo inteiro.
+**Fora da v0.1:** WAV comprimido (feito depois: ADPCM, A-law e mu-law), Vorbis com floor 0 (só arquivos do ano 2000), MP3 free-format. Desde a v0.2, `openDecoderFile` lê o arquivo em pedaços (um MKV de 64 MB usa 250 KiB de pico); o MKV é percorrido uma vez na abertura, para validar. `openDecoder` sobre bytes continua recebendo o arquivo inteiro.
 
 ## 8. Codec próprio: o que é realista
 
@@ -208,16 +208,9 @@ Codec sem decodificador devolve `UnsupportedCodec` e uma frase com o nome dele, 
 - **O que vale copiar** deles, e da NTC, é a quantização vetorial residual treinada por projeto. Sobre MDCT, decodificar vira busca em tabela mais uma IMDCT, que já existe aqui.
 - **Neural fica para fala**, decodificada antes de tocar, se houver NPU ou GPU livre.
 
-## 9. Ligação com a engine (v0.2)
+## 9. Ligação com a engine
 
-Nada foi alterado fora desta pasta. Quando for a hora:
-
-1. No `CMakeLists.txt` raiz, ao lado do Light Prism: `add_subdirectory(third_party/PrincipiaSound)`. Testes e ferramenta ficam desligados sozinhos.
-2. Em `engine/audio`, um adaptador fino liga `pss::core` e `pss::formats`. O callback do `miniaudio_device.cpp` passa a chamar `pss::Mixer::render(out, frames)`.
-3. `tool::BusId` vira filhos do master: Music 1, Sfx 2, Voice 3 (é o padrão de `busParents`).
-4. `mixer.update()` uma vez por quadro. O componente de áudio guarda `VoiceHandle`, posição e velocidade.
-5. O componente de personagem ganha a opção "analisar voz". Só ela cria tap ou `VoiceTrack`.
-6. O mixer atual, protegido por mutex, sai quando os testes de áudio da engine passarem no novo.
+Feita. O mapa, as decisões e o que falta estão em [INTEGRACAO_TOOLENGINE.md](INTEGRACAO_TOOLENGINE.md).
 
 ## 10. Riscos
 

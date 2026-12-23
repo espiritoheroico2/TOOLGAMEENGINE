@@ -18,10 +18,15 @@
 
 namespace tool {
 
+// Os nomes que quem usa o som precisa; fora de engine/audio e dos testes, nada cita pss::.
 using VoiceId = pss::VoiceHandle;
+using BusId = pss::BusId;
+using PlayParams = pss::PlayParams;
+using AudioListener = pss::Listener;
+using AudioVec3 = pss::Vec3;
 
-// Barramentos. Sfx e 1 para ser o padrao de pss::PlayParams.
-inline constexpr pss::BusId kBusMaster = pss::kMasterBus, kBusSfx = 1, kBusMusic = 2, kBusVoice = 3;
+// Barramentos. Sfx e 1 para ser o padrao de PlayParams.
+inline constexpr BusId kBusMaster = pss::kMasterBus, kBusSfx = 1, kBusMusic = 2, kBusVoice = 3;
 
 // Som pronto para tocar varias vezes: curto fica decodificado; longo fica como no arquivo e e decodificado aos poucos.
 struct AudioClip {
@@ -44,7 +49,7 @@ class AudioSystem {
 public:
   enum class Output { Closed, Opening, Ready, Missing };
 
-  // Padrao: pan estereo. HRTF e reverb entram por cfg.spatializer e cfg.sends.
+  // Padrao: pan estereo. A HRTF entra por cfg.spatializer (quem usa liga pss::spatial).
   explicit AudioSystem(const pss::MixerConfig& cfg = {});
 
   // Nao espera: a thread de saida abre o dispositivo e tenta de novo enquanto nao houver nenhum. Repetir nao faz nada.
@@ -53,22 +58,25 @@ public:
 
   // Valor invalido e corrigido, nunca recusado: cena antiga continua tocando.
   // Handle nulo: som vazio, ou todas as vozes ocupadas por sons mais importantes.
-  VoiceId play(const AudioClipPtr& clip, pss::PlayParams p = {});
+  VoiceId play(const AudioClipPtr& clip, PlayParams p = {});
   // Vale na hora, mesmo sem dispositivo; o som some em 10 ms.
   void stop(VoiceId v) { mixer_.release(v); }
   bool playing(VoiceId v) const { return mixer_.isAlive(v); }
   u32 activeVoices() const { return mixer_.aliveVoices(); }
 
-  void setPosition(VoiceId v, pss::Vec3 position) { mixer_.setPosition(v, position, {}); }
-  void setListener(const pss::Listener& l) { mixer_.setListener(l); }
-  void setBusVolume(pss::BusId bus, f32 volume);   // 0 a 2
-  void setBusMuted(pss::BusId bus, bool muted) { mixer_.setBusMuted(bus, muted); }
+  void setPosition(VoiceId v, AudioVec3 position) { mixer_.setPosition(v, position, {}); }
+  void setListener(const AudioListener& l) { mixer_.setListener(l); }
+  void setBusVolume(BusId bus, f32 volume);   // 0 a 2
+  void setBusMuted(BusId bus, bool muted) { mixer_.setBusMuted(bus, muted); }
 
   // Uma vez por quadro: recolhe as vozes que acabaram e avisa uma vez se nao ha dispositivo.
   void update();
 
-  // Oclusao, envios, passos, musica e visemas usam o mixer direto.
-  pss::Mixer& mixer() { return mixer_; }
+  // Pico do ultimo bloco (medidor de nivel), sem as vozes que passam pela HRTF.
+  f32 busPeak(BusId bus) const { return mixer_.busPeak(bus); }
+  pss::MixerStats stats() const { return mixer_.stats(); }
+  // Mixa `frames` quadros estereo sem dispositivo. So sem openDevice(): com ele, quem mixa e a thread de saida.
+  void render(f32* stereo, u32 frames) { mixer_.render(stereo, frames); }
 
 private:
   // A ordem importa: o dispositivo e destruido primeiro, porque a thread dele chama o mixer.
