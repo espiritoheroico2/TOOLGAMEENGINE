@@ -53,7 +53,7 @@ inline AssetKind kindOf(const fs::path& p, bool isDir) {
   if (isDir) return AssetKind::Folder;
   const std::string e = lowerExt(p);
   if (p.filename().string().size() > 11 && p.filename().string().rfind(".scene.json") == p.filename().string().size() - 11) return AssetKind::Scene;
-  if (e == ".glb" || e == ".gltf" || e == ".fbx") return AssetKind::Model;
+  if (tool::assets::isModelExtension(e)) return AssetKind::Model;
   if (tool::isAudioExtension(e)) return AssetKind::Audio;
   if (e == ".png" || e == ".jpg" || e == ".jpeg" || e == ".bmp" || e == ".tga" || e == ".dds") return AssetKind::Image;
   if (e == ".txt" || e == ".json" || e == ".md" || e == ".hlsl" || e == ".glsl" || e == ".csv" || e == ".ini" || e == ".lua" || e == ".js") return AssetKind::Text;
@@ -129,6 +129,7 @@ public:
     std::vector<tool::Mat4> worlds;
     std::unique_ptr<tool::Mesh> whole;
     std::map<int, std::unique_ptr<tool::Mesh>> nodeMeshes;
+    std::vector<char> nodeTextures;   // 1 = as texturas das partes do no ja estao nos materiais
   };
 
   // Carrega (ou pega do cache) o modelo; falha fica em cache.
@@ -151,47 +152,54 @@ public:
     }
     if (!anyTri) { fail(rel, "model has no triangles"); return nullptr; }
     const fs::path modelDir = fs::path(rel).parent_path();
-    const auto tTex0 = std::chrono::steady_clock::now(); const double texMs0 = texMs_; const int texN0 = texN_;
-    // Texturas: cada caminho distinto e resolvido uma vez (centenas de partes repetem as mesmas) e os arquivos novos sao
-    // decodificados em paralelo (teto de 6 threads: cada textura grande ocupa dezenas de MB). A insercao no cache e serial.
+    // So os caminhos: a imagem sobe quando um no que a usa e pedido (modelForNode). Cada caminho distinto e resolvido uma vez,
+    // porque centenas de partes repetem os mesmos.
     std::unordered_map<std::string, std::string> resolved;
-    auto resolveOnce = [&](const std::string& raw) -> const std::string& {
-      auto it = resolved.find(raw);
-      if (it == resolved.end()) it = resolved.emplace(raw, resolveModelTexture(modelDir, raw)).first;
-      return it->second;
-    };
-    std::vector<std::string> pending;
-    {
-      std::unordered_set<std::string> seen;
-      for (auto& p : lm->data.parts)
-        for (const std::string* raw : {&p.albedoTex, &p.normalTex}) {
-          const std::string& rel2 = resolveOnce(*raw);
-          if (!rel2.empty() && !textures_.count(rel2) && !failedTex_.count(rel2) && seen.insert(rel2).second) pending.push_back(rel2);
-        }
-    }
-    preloadTextures(pending);
-    for (auto& p : lm->data.parts) {
-      if (const std::string& rAlb = resolveOnce(p.albedoTex); !rAlb.empty()) {
-        const std::string keep = rAlb;
-        p.albedoTex = keep;
-        p.material.albedoMap = texture(keep);
-      } else {
-        p.albedoTex.clear();
+    for (auto& p : lm->data.parts)
+      for (std::string* tex : {&p.albedoTex, &p.normalTex}) {
+        auto it = resolved.find(*tex);
+        if (it == resolved.end()) it = resolved.emplace(*tex, resolveModelTexture(modelDir, *tex)).first;
+        *tex = it->second;
       }
-      if (const std::string& rNrm = resolveOnce(p.normalTex); !rNrm.empty()) {
-        const std::string keep = rNrm;
-        p.normalTex = keep;
-        p.material.normalMap = texture(keep);
-      } else {
-        p.normalTex.clear();
-      }
-    }
-    tool::logInfo("Startup: texturas de " + rel + ": " + std::to_string(texN_ - texN0) + " carregadas em " + std::to_string(static_cast<long long>(texMs_ - texMs0)) + " ms (total da secao " + std::to_string(static_cast<long long>(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tTex0).count())) + " ms)");
+    lm->nodeTextures.assign(lm->data.nodes.size(), 0);
     tint_[rel] = lm->data.parts[0].material.albedo;
     for (auto& w : lm->data.warnings) tool::logWarn(rel + ": " + w);
     LoadedModel* raw = lm.get();
     models_[rel] = std::move(lm);
     return raw;
+  }
+
+  // O modelo com as texturas do no prontas nos materiais das partes: e o que quem DESENHA pede. model() nao carrega imagem.
+  LoadedModel* modelForNode(const std::string& rel, int node) {
+    LoadedModel* lm = model(rel);
+    if (lm && node >= 0 && static_cast<size_t>(node) < lm->nodeTextures.size() && !lm->nodeTextures[static_cast<size_t>(node)]) {
+      std::vector<int> nodes{node};
+      if (const auto it = inUse_.find(rel); it != inUse_.end()) nodes.insert(nodes.end(), it->second.begin(), it->second.end());
+      loadNodeTextures(rel, nodes);
+    }
+    return lm;
+  }
+  // Varios nos de uma vez: os arquivos novos sao decodificados em paralelo (abrir cena, importar modelo).
+  void loadNodeTextures(const std::string& rel, const std::vector<int>& nodes) {
+    inUse_.erase(rel);
+    LoadedModel* lm = model(rel);
+    if (!lm) return;
+    std::vector<tool::assets::ModelPart*> parts;
+    std::vector<std::string> pending;
+    std::unordered_set<std::string> seen;
+    for (int n : nodes) {
+      if (n < 0 || static_cast<size_t>(n) >= lm->nodeTextures.size() || lm->nodeTextures[static_cast<size_t>(n)]) continue;
+      lm->nodeTextures[static_cast<size_t>(n)] = 1;
+      for (int pi : lm->data.nodes[static_cast<size_t>(n)].parts) {
+        if (pi < 0 || static_cast<size_t>(pi) >= lm->data.parts.size()) continue;
+        auto& p = lm->data.parts[static_cast<size_t>(pi)];
+        parts.push_back(&p);
+        for (const std::string* t : {&p.albedoTex, &p.normalTex})
+          if (!t->empty() && !textures_.count(*t) && !failedTex_.count(*t) && seen.insert(*t).second) pending.push_back(*t);
+      }
+    }
+    preloadTextures(pending);
+    for (auto* p : parts) { p->material.albedoMap = texture(p->albedoTex); p->material.normalMap = texture(p->normalTex); }
   }
 
   // Malha unica (todas as partes no mundo) + cor media do primeiro material (assada sob demanda).
@@ -267,12 +275,13 @@ public:
     if (auto it = models_.find(rel); it != models_.end()) { forget(*it->second); models_.erase(it); }
     sounds_.erase(rel); failed_.erase(rel); tint_.erase(rel);
     if (auto it = textures_.find(rel); it != textures_.end()) { if (onTextureForget && it->second) onTextureForget(it->second->id); textures_.erase(it); }   // libera a textura da GPU
+    forgetPartTexture(rel);
     failedTex_.erase(rel); dropTexJob(rel);
   }
   // Esvazia todos os caches, avisando o renderizador de GPU de cada malha e textura que some.
   void clear() {
     ++serial_;
-    for (auto& [k, m] : models_) forget(*m);
+    for (auto& [k, m] : models_) { rememberNodes(k, *m); forget(*m); }
     models_.clear(); sounds_.clear(); failed_.clear(); tint_.clear();
     if (onTextureForget) for (auto& [k, t] : textures_) if (t) onTextureForget(t->id);
     textures_.clear(); failedTex_.clear();
@@ -325,18 +334,21 @@ public:
   // Sobe quando uma textura assincrona chega (nenhum ponteiro antigo fica velho, diferente de serial()).
   std::uint64_t textureArrivals() const { return texArrivals_; }
   std::size_t pendingTextures() const { return texJobs_.size(); }
-  void clearFailedTexture(const std::string& rel) { failedTex_.erase(rel); }
+  // Tenta de novo um arquivo que falhou: o serial sobe porque o Entity Manager guardou o material sem a textura.
+  void clearFailedTexture(const std::string& rel) { if (failedTex_.count(rel)) reloadTexture(rel); }
   // Espera todas as pendentes (testes).
   void finishTextures() { while (!texJobs_.empty()) { for (auto& [k, j] : texJobs_) if (j.fut.valid()) j.fut.wait(); pollTextures(); } }
   // Esquece a textura de um caminho (depois de gravar a imagem): a proxima consulta recarrega do disco. O serial sobe
   // para o Entity Manager refazer os ponteiros, e o aviso de GPU sai pelo mesmo caminho do cache.
   void reloadTexture(const std::string& rel) {
+    bool known = failedTex_.erase(rel) > 0 || texJobs_.count(rel) > 0;   // falha ou fila: alguem ja montou o material sem ela
     if (auto it = textures_.find(rel); it != textures_.end()) {
       if (onTextureForget && it->second) onTextureForget(it->second->id);
       textures_.erase(it);
-      ++serial_;
+      known = true;
     }
-    failedTex_.erase(rel); dropTexJob(rel);
+    dropTexJob(rel);
+    if (known) { forgetPartTexture(rel); ++serial_; }
   }
   size_t meshCount() const { return models_.size(); }
   // Sobe quando um asset sai do cache (malha/textura recarregada ou descartada): ponteiros guardados antes ficam velhos.
@@ -399,6 +411,22 @@ private:
     }
     return {};
   }
+  // A textura saiu do cache: solta o ponteiro das partes que a usavam, e o proximo pedido do no a carrega de novo.
+  void forgetPartTexture(const std::string& rel) {
+    for (auto& [k, m] : models_)
+      for (auto& p : m->data.parts) {
+        if (p.albedoTex != rel && p.normalTex != rel) continue;
+        p.material.albedoMap = p.material.normalMap = nullptr;
+        for (size_t n = 0; n < m->nodeTextures.size(); ++n)
+          for (int pi : m->data.nodes[n].parts) if (pi >= 0 && static_cast<size_t>(pi) < m->data.parts.size() && &m->data.parts[static_cast<size_t>(pi)] == &p) m->nodeTextures[n] = 0;
+      }
+  }
+  // Guarda os nos com textura carregada: depois de clear() o primeiro pedido traz todos em paralelo, e nao um por quadro.
+  void rememberNodes(const std::string& rel, const LoadedModel& m) {
+    std::vector<int> nodes;
+    for (size_t n = 0; n < m.nodeTextures.size(); ++n) if (m.nodeTextures[n]) nodes.push_back(static_cast<int>(n));
+    if (!nodes.empty()) inUse_[rel] = std::move(nodes);
+  }
   // Avisa o renderizador de GPU de cada malha do modelo que vai sumir.
   void forget(LoadedModel& m) {
     if (!onMeshForget) return;
@@ -435,6 +463,7 @@ private:
   const Project* proj_;
   std::uint64_t serial_ = 1;
   std::map<std::string, std::unique_ptr<LoadedModel>> models_;
+  std::map<std::string, std::vector<int>> inUse_;   // nos com textura no momento do clear() (rememberNodes)
   std::map<std::string, tool::Vec3> tint_;
   std::map<std::string, tool::AudioClipPtr> sounds_;
   std::set<std::string> failed_;
@@ -959,7 +988,7 @@ inline void upgradeSceneSchemaV1ToV2(tool::Json& j) {
 }
 
 // Grava a cena em Scenes/<nome>.scene.json (versao kSceneSchemaVersion): configuracoes + todas as entidades.
-inline bool saveSceneFile(const Project& proj, tool::Scene& sc, const SceneFile& info) {
+inline tool::Json sceneFileHeader(const SceneFile& info) {
   tool::Json j = tool::Json::object(), as = tool::Json::array();
   j.set("version", kSceneSchemaVersion); j.set("name", info.name); j.set("splitVertical", info.splitVertical); j.set("splitFill", info.splitFill);
   j.set("skybox", saveSkybox(info.sky));
@@ -969,6 +998,18 @@ inline bool saveSceneFile(const Project& proj, tool::Scene& sc, const SceneFile&
   j.set("presetPath", info.presetPath);   // config personalizada da cena (vazio = padrao do jogo)
   j.set("sceneType", info.twoD ? "2d" : "3d");   // tipo da cena: 2D ou 3D (ver SceneFile::twoD)
   j.set("background", ser::vec(info.background, 3));   // cor de fundo da cena 2D (ver SceneFile::background)
+  return j;
+}
+
+// Cena completa a partir das entidades ja serializadas (instantaneo do Play).
+inline std::string sceneFileText(const SceneFile& info, const std::string& entities) {
+  std::string t = sceneFileHeader(info).dump();
+  t.back() = ',';   // troca o "}" final
+  return t + "\"entities\":" + entities + "}";
+}
+
+inline bool saveSceneFile(const Project& proj, tool::Scene& sc, const SceneFile& info) {
+  tool::Json j = sceneFileHeader(info);
   j.set("entities", saveAllEntities(sc));
   return writeTextFile(proj.scenePath(info.name), j.dump());
 }

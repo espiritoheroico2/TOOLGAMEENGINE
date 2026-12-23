@@ -1,7 +1,7 @@
 # Dependencias externas.
 #
-# SDL3, ImGui, imnodes e miniaudio ja vem COPIADOS em third_party/. SpriteUI e obtido
-# de um commit fixo quando habilitado; desative TOOL_WITH_SPRITEUI para compilar sem essa dependencia.
+# SDL3, SpriteUI, LightPrism, Newtoon, PrincipiaSound, stb e miniaudio ja vem COPIADOS em third_party/.
+# Desative TOOL_WITH_SPRITEUI para compilar sem a interface.
 # Opcoes (PADRAO = o que o editor precisa):
 #   TOOL_WITH_SDL3 / TOOL_WITH_MINIAUDIO / TOOL_WITH_EDITOR  ligados
 #   TOOL_WITH_DILIGENT (GPU: Vulkan/OpenGL)  DESLIGADO por padrao: e opcional, baixa ~200 MB e demora; o editor

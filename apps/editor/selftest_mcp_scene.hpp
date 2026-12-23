@@ -4,6 +4,7 @@
 #pragma once
 
 #include "editor_state.hpp"
+#include "console_commands.hpp"   // consoleHostOf
 #include "tool/core/json.hpp"
 
 #include <cmath>

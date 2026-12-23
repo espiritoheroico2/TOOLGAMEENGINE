@@ -5,6 +5,49 @@
 
 > Nas entradas antigas, nomes e caminhos de documentos são históricos: os concluídos foram arquivados em 22/12/2026 (ver [`../00_INDICE.md`](../00_INDICE.md)).
 
+## Não lançado — 2026-12-23 (Leis de engenharia, som novo e correções)
+
+**Build e testes de 23/12, 08:20:** build `Release` sem erros; selftest com 1.176 verificações e 0 falhas; `ctest` 169 de 170 (`window_api_switch` falhou porque a janela de outro programa cobria a do teste; no build das 07:54 passaram os 170). Falta ouvir o som novo e testar em Linux e macOS.
+
+- **Leis:** [`140_LEIS_DE_ENGENHARIA.md`](../140_LEIS_DE_ENGENHARIA.md) substitui as regras anteriores. Estado real em [`CONFORMIDADE_LEIS.md`](CONFORMIDADE_LEIS.md). Verificador em `tools/leis/check_laws.py` (testes `Laws.Check` e `Laws.SelfTest`).
+- **Som:** a Principia Sound System passa a ser o único sistema de som. Lê também FLAC, Ogg Vorbis e o áudio de MKV/WebM. Sons longos tocam por streaming; um que não abre agora avisa (`TOOL-W110`). O volume cai de outro jeito no fim da distância.
+- **Scripts:** `ToolScript_Cleanup` passa a rodar (Stop, recarga, objeto apagado, script removido). Script removido no Inspector durante o Play para na hora. Criar uma cena durante o Play encerra o Play antes, sem salvar o estado do jogo.
+- **Subsurface:** acima de 63 perfis diferentes, o excedente fica sem perfil e sai `TOOL-W160`. Antes usava o perfil de outro material.
+- **D3D12:** a interface não esgota mais o heap de samplers, que derrubava o editor ao maximizar.
+- **OpenGL:** objetos com textura deixam de sair pretos. A janela mostra a interface, que antes ficava parada na abertura, e sai na posição, na cor e com o recorte certos. Antes saía de cabeça para baixo e clara demais.
+- **Desempenho:** o importador de FBX une vértices iguais. No interior do Bistro, de 3,86 para 1,05 milhão de vértices; no editor, Vulkan de 140 para cerca de 225 fps e D3D12 de 144 para 251 fps, com imagem idêntica.
+- **Ponte MCP:** cada pedido tem prazo de 11 minutos. Antes, um editor travado deixava a ponte esperando para sempre.
+- **Depuração:** `TOOL_THREADS=1` roda o trabalho paralelo numa thread só. As tarefas em segundo plano continuam em threads próprias. O teste `Core.SingleThread` roda o núcleo assim.
+- **Sprite branco na GPU:** corrigido. As opções do material viajam num número de 24 bits, e o shader somava 0,5 antes de ler. Com o alfa do Sprite ligado, a soma apagava justamente o bit que diz "tem textura". Afetava Vulkan, D3D12 e OpenGL. O modo Software estava certo, e o teste de GPU do Sprite no selftest era pulado em silêncio; por isso ninguém viu.
+- **Relevo que sumia ao trocar de API:** corrigido. O contador que avisa "os grupos mudaram" voltava a zero junto com o Entity Manager novo, e as texturas do antigo continuavam em uso.
+- **Textura que não sobe para a GPU:** gera o aviso `TOOL-W163` uma vez. Antes o objeto ficava branco sem explicação.
+- **Queda ao compilar shaders em segundo plano:** corrigida. O registro de tempo por passe era escrito por duas threads sem trava e corrompia a memória (0xc0000374). Com seis processos juntos, `ui_gpu_test` em D3D12 caía 35 vezes em 90; depois, nenhuma em 150. O editor usa o mesmo caminho na abertura e ao ligar o ray tracing. Teste: `pass_cpu_log_accepts_many_threads`.
+- **Cache de shaders:** o arquivo temporário tem nome único, e uma escrita incompleta é descartada. Antes, dois editores abertos podiam gravar um por cima do outro.
+- **Testes:** `gpu_test` confere os três casos acima e agora roda também em D3D12.
+- **RHI:** a leitura de textura da GPU, que existia em duas cópias, virou uma só.
+- **Shaders:** a Light Prism volta a ter uma fonte só; `Shaders.Mirror` confere os 24 arquivos, sem exceções.
+- **Stop devolve a cena sempre.** Antes, a cópia de segurança do Play só existia se houvesse física, animação, rig, 2D, Tools ou Spawner. Numa cena em que só um script ou o Narrative mexia nos objetos, o Stop não desfazia nada e a alteração ia para o arquivo da cena. Agora todo Play guarda a cena.
+- **Memória de texturas:** o editor carrega só as imagens dos nós que a cena usa, e o DDS não guarda mais o mip 0 duas vezes. No D3D12, RAM em uso: cena `Main` de 1.926 para cerca de 590 a 670 MB; interior do Bistro de cerca de 1.158 para 905 MB.
+- **Textura que falhou ao carregar** volta a ser tentada quando é recarregada. Antes ficava ausente até reabrir o projeto. O vigia de arquivos ainda não faz isso sozinho.
+- **Normal map a partir de DDS:** corrigida uma leitura fora dos limites.
+- **`.sprite` e console:** uma só função de escape de JSON; quebras de linha e tabulações em nomes agora são gravadas certo.
+- **Editor:** os comandos do console saíram dos cabeçalhos para `console_scene_cmds.cpp` e `console_host_cmds.cpp`, com o mesmo código.
+- **Defeito conhecido, NTBC:** o `.ntbc` é gravado e nunca é lido pela cena. A qualidade medida também é ruim: 30,6 dB contra 36,7 dB de um BC1 simples na mesma imagem, com arquivo 4% menor.
+- **Defeito conhecido, memória no Vulkan:** com a cena vazia, 850 MB de RAM contra 244 MB no D3D12. Há dois blocos de 500 MB que só aparecem no Vulkan; o dono ainda não foi confirmado.
+- **Script preso:** depois de 5 segundos sem voltar, sai `TOOL-E005` com o nome do script, a cena de antes do Play é gravada como `<cena>.recovery` e uma caixa pergunta se quer esperar ou fechar. Quem escolhe esperar é avisado de novo mais tarde. O laço não é interrompido à força: isso corromperia a memória.
+- **Troca de API gráfica:** cada dispositivo apresenta numa janela filha própria (`present_window.hpp`). O bloqueio "Vulkan depois do D3D12" saiu.
+- **Editor, lote E1:** seis cabeçalhos viraram `.cpp` numa biblioteca (`tool_editor_state`), e o ciclo de includes acabou. O teste `Editor.IncludeCycles` impede a volta.
+- **Editor, lote E2:** `selftest.hpp` (5.469 linhas) virou um contexto pequeno e oito `.cpp` por tema. O corpo foi movido sem alteração, na mesma ordem. Mexer num teste recompila um arquivo (27 a 48 s), e não mais o `main.cpp` (125 s). O `main.cpp` quase não ganhou com isso: 118 s.
+- **Build:** `editor_state.hpp` passa a ser pré-compilado. Cada `.cpp` do editor compila de 5 a 25 s mais rápido, ao custo de cerca de 1,8 GB na pasta `out/`. Desliga com `-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON`.
+- **Sprite:** largura ou altura que não é número inteiro usa o padrão do projeto e avisa (`TOOL-W162`).
+- **Assets:** `.obj` agora aparece como modelo; antes caía em "outros".
+- **Partículas:** semente, forma ou tipo de módulo inválido no arquivo continua usando o padrão, mas agora avisa (`TOOL-W161`). Antes, "12abc" virava semente 12 e um tipo desconhecido virava gravidade, sem aviso.
+- **Núcleo sob AddressSanitizer:** preset `asan-msvc`. Primeira execução: 27 de 27 testes e 600 mil execuções dos 6 fuzzers, sem erro de memória. Os fuzzers não compilavam no Visual Studio.
+- **Newtoon:** teste novo prova o mesmo resultado, bit a bit, com 1, 3 ou todas as threads.
+- **EventBus:** contrato escrito (uma thread, síncrono, dono e vida do payload), com teste.
+- **Shaders:** `check_bindings.py` reprova mais de 8 buffers dinâmicos, o limite do Vulkan nesta GPU, em cada entrada de compute e na soma de VS e PS. O pior caso, `pbr_object`, está em 8.
+- **Mesh Editor:** opção "Tris to Quads". Faces de 5 lados ou mais ainda não são salvas.
+
 ## Não lançado — 2026-12-22 (Estabilidade: dispositivo de GPU, patches do DiligentCore e saída de build)
 
 - **Perda de dispositivo:** `IDevice::isLost()`, erro `TOOL-E155` e recriação do dispositivo pelo editor. Testes `Editor.DeviceRecovery` e `device_loss_d3d12` (a perda real só foi testada em D3D12, segundo o plano 12).

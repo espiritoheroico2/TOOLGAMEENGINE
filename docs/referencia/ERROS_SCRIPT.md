@@ -38,5 +38,14 @@ A API nativa (`engine/core/include/tool/core/native_script_api.hpp`) oferece `lo
 
 ## Funcoes de entrada
 
-O editor procura na DLL `ToolScript_Start`, `ToolScript_Update` e `ToolScript_OnEvent`
-(`apps/editor/script_host.hpp`).
+O editor procura na DLL `ToolScript_Start`, `ToolScript_Update`, `ToolScript_OnEvent` e
+`ToolScript_Cleanup` (`apps/editor/script_host.hpp`). Todas sao opcionais.
+
+`ToolScript_Cleanup(ToolScriptCtx* ctx)` roda uma vez por instancia que chegou a iniciar, quando o Play
+para, os scripts sao recarregados (salvar um script durante o Play ou "Reload scripts"), o objeto e
+apagado ou o componente de script e removido. Ao apagar o objeto ou remover o componente, os comandos
+enviados pela limpeza sao aplicados no quadro seguinte; no Stop e na recarga sao descartados.
+
+Limites atuais: uma instancia que ja falhou (TOOL-C005) nao executa a limpeza; `ctx->pos`, `rot` e
+`scale` trazem os valores da ultima chamada do script, e o que a limpeza escrever neles e ignorado; ao
+fechar o editor sem passar pelo Stop, `lookupPos` devolve falso.

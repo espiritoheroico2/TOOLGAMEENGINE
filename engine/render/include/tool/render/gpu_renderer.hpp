@@ -1971,7 +1971,7 @@ public:
     if (!dev_ || !t || !t->valid() || t->id == 0) return white_;
     tw = static_cast<f32>(t->w); th = static_cast<f32>(t->h);
     const TexCacheKey key{t->id, mode};
-    if (auto it = texs_.find(key); it != texs_.end()) return it->second;
+    if (auto it = texs_.find(key); it != texs_.end() && !it->second.isNull()) return it->second;
     rhi::TextureId id = kNullHandle;
     const bool hasRgba = t->rgba.size() == static_cast<size_t>(t->w) * t->h * 4u;
     auto bcBlockBytes = [](rhi::Format fmt) -> size_t {
@@ -2041,8 +2041,8 @@ public:
         id = dev_->createTextureMips({t->w, t->h, static_cast<u32>(subs.size()), rhi::Format::RGBA8, false}, subs.data());
       }
     }
-    if (id.isNull()) { tw = th = 0.f; return white_; }
-    texs_[key] = id;
+    const bool firstTry = texs_.insert_or_assign(key, id).second;   // falhou: guarda nulo (tenta de novo, mas avisa uma vez so)
+    if (id.isNull()) { tw = th = 0.f; if (firstTry) debug().report("TOOL-W163", Severity::Warning, "textura " + std::to_string(t->id) + " (" + std::to_string(t->w) + "x" + std::to_string(t->h) + ") nao foi para a GPU: o objeto aparece branco"); return white_; }
     return id;
   }
 
@@ -3259,7 +3259,7 @@ public:
     bool erased = false;
     for (auto m : {render::MipMode::Color, render::MipMode::Normal, render::MipMode::AlphaCutoff}) {
       auto it = texs_.find({id, m});
-      if (it != texs_.end()) { dev_->destroy(it->second); texs_.erase(it); erased = true; }
+      if (it != texs_.end()) { if (!it->second.isNull()) dev_->destroy(it->second); texs_.erase(it); erased = true; }
     }
     if (erased) emGroupSerial_ = ~0ull;   // os grupos do Entity Manager guardam handles de textura: refaz
   }
@@ -5232,7 +5232,7 @@ private:
     dyn_.clear();
     for (auto& [k, t] : targets_) destroyTarget(t);
     targets_.clear(); color_ = depth_ = bloomA_ = bloomB_ = outFull_ = out_ = glow_ = ssr_ = postIn_ = partTarget_ = sssMask_ = sssTmp_ = defGbuf0_ = defGbuf1_ = defGbuf2_ = defDepth_ = kNullHandle;
-    for (auto& [k, t] : texs_) dev_->destroy(t);
+    for (auto& [k, t] : texs_) if (!t.isNull()) dev_->destroy(t);
     texs_.clear();
     for (auto& s : filterSamplers_) if (!s.isNull()) { dev_->destroy(s); s = kNullHandle; }
     if (!white_.isNull()) { dev_->destroy(white_); white_ = kNullHandle; }

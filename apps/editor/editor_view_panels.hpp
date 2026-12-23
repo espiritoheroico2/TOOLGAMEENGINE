@@ -15,6 +15,7 @@
 #include "canvas_regions.hpp"
 #include "dock_host.hpp"
 #include "editor_state.hpp"
+#include "editor_hier.hpp"   // inverseAffine
 #include "frame_input.hpp"
 #include "game_view_panel.hpp"
 #include "i18n.hpp"
@@ -25,7 +26,6 @@
 #include "sprite_editor_panel.hpp"
 #include "view_overlays.hpp"
 #include "viewport_tools.hpp"
-
 #include <SDL3/SDL.h>
 
 #include <algorithm>

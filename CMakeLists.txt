@@ -33,6 +33,11 @@ find_program(TOOL_PYTHON python3)
 if(TOOL_PYTHON)
   add_test(NAME Shaders.Bindings COMMAND ${TOOL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/shaders/check_bindings.py)
   add_test(NAME Shaders.Mirror COMMAND ${TOOL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/shaders/check_mirror.py)
+  # Nenhum ciclo de includes no editor (plano 14, lote E1).
+  add_test(NAME Editor.IncludeCycles COMMAND ${TOOL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/editor/check_include_cycles.py)
+  # Leis que uma maquina confere (docs/140_LEIS_DE_ENGENHARIA.md); a divida antiga so pode diminuir.
+  add_test(NAME Laws.Check COMMAND ${TOOL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/leis/check_laws.py)
+  add_test(NAME Laws.SelfTest COMMAND ${TOOL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/leis/check_laws.py --self-test)
 endif()
 add_compile_definitions(TOOL_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_compile_definitions(TOOL_DYNAMIC_HEAP_MB=${TOOL_DYNAMIC_HEAP_MB})

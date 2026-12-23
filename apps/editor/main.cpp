@@ -11,6 +11,8 @@
 #include "drag_ref.hpp"
 #include <cctype>
 #include "editor_state.hpp"
+#include "console_commands.hpp"   // consoleHostOf; via ecs_test.hpp: createInstanceScene, benchCamera
+#include "gi_sync.hpp"    // so cabecalho: quem desenha a cena inclui
 #include "export_panel.hpp"
 #include "mcp_bridge.hpp"
 #include "mcp_panel.hpp"
@@ -61,6 +63,9 @@ editor::modal::ConfirmModal* gModal = nullptr;   // popup modal reutilizavel (co
 #include "ui_anim_color.hpp"   // transicoes de hover/selecao/aba e troca de tema suave (OKLab)
 #include "panel_router.hpp"
 #include "os_perf.hpp"
+#include "present_window.hpp"
+#include "script_hang_dialog.hpp"
+#include "sdl_ui_renderer.hpp"
 #include "press_owner.hpp"
 #include "scene_view_panel.hpp"
 #include "ui_gpu_backend.hpp"   // UI desenhada pelo Diligent (opt-in: TOOL_UI_GPU=1 / --ui-gpu)
@@ -83,10 +88,8 @@ editor::modal::ConfirmModal* gModal = nullptr;   // popup modal reutilizavel (co
 #include "tooltip.hpp"           // balao de ajuda (Settings e Scenes)
 #include "usability_hints.hpp"   // ConfirmArm: confirmacao em dois cliques do Delete
 #include <mutex>
-
 // Estado do botao esquerdo visto pelo editor (pointer_guard.hpp): detecta soltura perdida.
 static editor::pointer_guard::State gPointerGuard;
-
 
 #include <SDL3/SDL.h>
 
@@ -112,48 +115,6 @@ static editor::pointer_guard::State gPointerGuard;
 editor::dock_host::Host* gDock = nullptr;   // dono: main (unique_ptr); docking das janelas SpriteUI
 #include "editor_view_panels.hpp"
 #include "editor_settings_controller.hpp"
-
-namespace {
-// Renderer SDL da interface (SpriteUI). E independente da API da Cena e do Jogo (Diligent).
-// No Windows, Direct3D vem antes de OpenGL para evitar que o contexto OpenGL oculto da cena
-// substitua o contexto usado pelo SDL_Renderer da interface. Vulkan fica de fora porque a cena ja o usa.
-// avoidGl: modo UI no Diligent. A janela principal vai receber a swapchain do Diligent (e, no OpenGL, o contexto dele): o SDL nao
-// pode te-la preparado para OpenGL (o formato de pixel so se define uma vez por janela), entao os drivers GL ficam de fora.
-SDL_Renderer* createEditorRenderer(SDL_Window* window, bool forceSoftware, bool avoidGl = false) {
-  if (!window) return nullptr;
-  // TOOL_UI_DRIVER tem prioridade ate sobre o modo headless (--frames usa software): serve para capturar a interface com o
-  // driver real do SDL e compara-la com a UI desenhada pelo Diligent.
-  if (forceSoftware && editor::devFlags().uiDriver.empty()) return SDL_CreateRenderer(window, "software");
-#if defined(_WIN32)
-  static constexpr const char* kPreferred[] = {"direct3d11", "direct3d12", "opengl", "opengles2"};
-#else
-  static constexpr const char* kPreferred[] = {"opengl", "metal", "opengles2", "direct3d11", "direct3d12"};
-#endif
-  auto accept = [&](const char* driver) -> SDL_Renderer* {
-    if (avoidGl && std::strncmp(driver, "opengl", 6) == 0) return nullptr;   // opengl e opengles2
-    SDL_Renderer* renderer = SDL_CreateRenderer(window, driver);
-    if (renderer) tool::logInfo(std::string("Interface SpriteUI: driver de render ") + SDL_GetRendererName(renderer));
-    return renderer;
-  };
-  // TOOL_UI_DRIVER=<driver do SDL> (direct3d11, direct3d12, vulkan, opengl...): testa a interface em outro driver
-  // (medicao da disputa entre a API da interface e a da cena, docs/planos/38). Se falhar, segue a lista normal.
-  if (!editor::devFlags().uiDriver.empty()) {
-    if (SDL_Renderer* renderer = accept(editor::devFlags().uiDriver.c_str())) return renderer;
-  }
-  for (const char* driver : kPreferred) {
-    if (SDL_Renderer* renderer = accept(driver)) return renderer;
-  }
-  for (int i = 0; i < SDL_GetNumRenderDrivers(); ++i) {
-    const char* driver = SDL_GetRenderDriver(i);
-    if (!driver || std::strcmp(driver, "vulkan") == 0 || std::strcmp(driver, "software") == 0) continue;
-    if (avoidGl && std::strncmp(driver, "opengl", 6) == 0) continue;
-    if (SDL_Renderer* renderer = accept(driver)) return renderer;
-  }
-  tool::logWarn("Interface SpriteUI: nenhum driver de GPU abriu; usando software (CPU)");
-  return SDL_CreateRenderer(window, "software");
-}
-
-} // namespace
 
 // Sem isto, qualquer excecao nao tratada (ex.: falta de memoria com muitas esferas) fecha o editor sem aviso.
 // O relatorio vai para stderr e para crash_report.txt, na pasta de trabalho.
@@ -265,7 +226,7 @@ static int runEditorMain(int argc, char** argv) {
   // mainSdl = SDL_Renderer real da janela principal (nulo enquanto a janela pertence ao Diligent). `renderer` e o ponteiro que os
   // paineis recebem todo quadro: o real, ou um renderizador-fantasma (software, superficie 1x1) no modo UI GPU, para chamadas
   // SDL soltas (ex.: spriteui_diagnostics, que nao desenha no modo GPU) serem inofensivas.
-  SDL_Renderer* mainSdl = window ? createEditorRenderer(window, headless && !uiGpuWanted, uiGpuWanted) : nullptr;
+  SDL_Renderer* mainSdl = window ? editor::createEditorRenderer(window, headless && !uiGpuWanted, uiGpuWanted) : nullptr;
   SDL_Renderer* renderer = mainSdl;
   if (!window || !renderer) { std::fprintf(stderr, "window/renderer: %s\n", SDL_GetError()); return 1; }
   SDL_SetRenderVSync(renderer, 0); // o limite so e ativado se o usuario selecionar VSync ou um FPS fixo
@@ -277,8 +238,10 @@ static int runEditorMain(int argc, char** argv) {
   editor::sui::SpriteUiSdlRenderer uiRenderer;
   std::unique_ptr<editor::sui::UiGpuBackend> uiGpu;   // backend de UI no Diligent (nulo = UI no SDL)
 
+  editor::PresentWindow presentWindow;   // antes do Editor: o dispositivo morre primeiro, a janela dele depois
   Editor ed;
   ed.mainWindow = window;
+  if (!headless && !playerMode) ed.scriptWatchdog = editor::makeScriptWatchdog();
   ed.uiGpuWanted = uiGpuWanted;
   // Hook do Editor::applyApi para a UI no Diligent: acompanha o ciclo de vida do dispositivo (ver Editor::UiPhase).
   ed.uiHook = [&](Editor::UiPhase phase) -> bool {
@@ -296,6 +259,7 @@ static int runEditorMain(int argc, char** argv) {
         uiRenderer.destroy();
         if (mainSdl) { SDL_DestroyRenderer(mainSdl); mainSdl = nullptr; }
         renderer = dummyRenderer;
+        ed.presentHandle = presentWindow.recreate(SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
         return true;
       case P::GpuReady: {   // dispositivo pronto na janela principal: cria o backend e o liga a ponte da SpriteUI
         auto backend = std::make_unique<editor::sui::UiGpuBackend>(*ed.gpuDev);
@@ -309,7 +273,8 @@ static int runEditorMain(int argc, char** argv) {
       }
       case P::UseSdl:   // modo CPU ou falha: a janela volta a ter um SDL_Renderer
         if (!mainSdl) {
-          mainSdl = createEditorRenderer(window, maxFrames > 0, uiGpuWanted);
+          presentWindow.destroy(); ed.presentHandle = nullptr;   // o dispositivo ja morreu; a filha taparia o desenho do SDL
+          mainSdl = editor::createEditorRenderer(window, maxFrames > 0, uiGpuWanted);
           if (mainSdl) SDL_SetRenderVSync(mainSdl, 0);
           ed.fpsDirty = true;   // reaplica o vsync escolhido
         }
@@ -429,6 +394,7 @@ static int runEditorMain(int argc, char** argv) {
       SDL_GetWindowSizeInPixels(window, &pw, &ph);
       SDL_GetWindowSize(window, &lw, &lh);
       if (pw <= 0 || ph <= 0) return;   // minimizada
+      presentWindow.fit();
       const auto v = editor::load_spinner::build(static_cast<float>(lw), static_cast<float>(lh), now, track, arc);
       std::vector<editor::sui::UiVertex> gv;
       gv.reserve(v.size());
@@ -866,7 +832,7 @@ static int runEditorMain(int argc, char** argv) {
     tool::debug().beginFrame();
     ed.prof.spikeDetail = [](bool frameDone) -> std::string {   // spikes.log: qual painel ou etapa pesou naquele quadro
       if (!frameDone) return tool::passCpuLog().topFrame(20);
-      tool::passCpuLog().frame.clear();
+      tool::passCpuLog().clearFrame();
       return {};
     };
     drainLog();
@@ -879,7 +845,7 @@ static int runEditorMain(int argc, char** argv) {
       if (ed.gpuDev && ed.gpuDev->gpuTimersEnabled()) { float g = 0.f; for (const auto& z : ed.gpuDev->gpuZones()) g += static_cast<float>(z.second); if (g > 0.f) drsMs = g; }
       ed.drs.update(drsMs);
     }
-    tool::passCpuLog().perFrame = ed.prof.spikeThresholdMs > 0.f;
+    tool::passCpuLog().setPerFrame(ed.prof.spikeThresholdMs > 0.f);
     // Areas dos paineis SpriteUI para o roteador: vem do quadro anterior (o layout so muda ao redimensionar).
     gPanelRouter.beginFrame();
     if (tipLayer) {   // tooltip do Settings: tempo parado do mouse; botao apertado ou menu aberto escondem o balao
@@ -1564,6 +1530,7 @@ static int runEditorMain(int argc, char** argv) {
       int pw = 0, ph = 0, lw = 0, lh = 0;
       SDL_GetWindowSizeInPixels(window, &pw, &ph);
       SDL_GetWindowSize(window, &lw, &lh);
+      presentWindow.fit();   // antes do resize da swapchain, feito no beginFrame
       uiGpu->beginFrame(pw, ph, lw, lh);
     } else {
       const auto bg = editor::palette::active().panel; SDL_SetRenderDrawColor(renderer, static_cast<Uint8>(bg.r * 255), static_cast<Uint8>(bg.g * 255), static_cast<Uint8>(bg.b * 255), 255);
@@ -2090,15 +2057,15 @@ static int runEditorMain(int argc, char** argv) {
       zone.restart(editor::Zone::Present);
       ed.endRenderStatsFrame();   // Flush + Present da swapchain do dispositivo
       uiGpu->endFrame();
-      if (tool::passCpuLog().perFrame && ed.gpuDev) {   // spikes.log: em que parte do Present o quadro esperou
+      if (tool::passCpuLog().perFrame() && ed.gpuDev) {   // spikes.log: em que parte do Present o quadro esperou
         const auto pt = ed.gpuDev->presentTimes();
         tool::passCpuLog().add("present:flush", pt.flush);
         tool::passCpuLog().add("present:swap", pt.swap);
         tool::passCpuLog().add("present:gpu wait", pt.gpuWait);
         if (ed.gpuDev->gpuTimersEnabled()) {   // ~2 quadros de atraso
           double sum = 0;
-          for (const auto& z : ed.gpuDev->gpuZones()) { sum += z.second; tool::passCpuLog().frame.push_back({"gpu:" + z.first, z.second}); }
-          tool::passCpuLog().frame.push_back({"gpu:passes", sum});
+          for (const auto& z : ed.gpuDev->gpuZones()) { sum += z.second; tool::passCpuLog().addFrame("gpu:" + z.first, z.second); }
+          tool::passCpuLog().addFrame("gpu:passes", sum);
         }
       }
     } else {
@@ -2265,6 +2232,7 @@ static int runEditorMain(int argc, char** argv) {
   if (mainSdl) SDL_DestroyRenderer(mainSdl);
   if (dummyRenderer) SDL_DestroyRenderer(dummyRenderer);
   if (dummySurface) SDL_DestroySurface(dummySurface);
+  presentWindow.destroy();
   SDL_DestroyWindow(window); SDL_Quit();
   std::printf("editor exited after %d frames (t=%lld ms)\n", frame, procMs());
   {

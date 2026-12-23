@@ -31,6 +31,7 @@
 #include "shader_bake.hpp"
 #include "fluid_mechanics.hpp"
 #include "sss_prismatic.hpp"
+#include "sss_profile_slots.hpp"
 #include "node_model.hpp"
 #include "profiler.hpp"
 #include "perf_warnings.hpp"
@@ -430,7 +431,7 @@ struct Editor {
     side = std::clamp(side, 1, 256);
     std::vector<tool::Entity> old;
     scene.world().each<VoxelChunk>([&](tool::Entity e, VoxelChunk&) { old.push_back(e); });
-    for (tool::Entity e : old) scene.world().destroy(e);
+    for (tool::Entity e : old) { scriptHost.remove(e.index, e.generation); scene.world().destroy(e); }
     selected = {};
     const int half = side / 2;
     for (int z = 0; z < side; ++z)
@@ -480,6 +481,7 @@ struct Editor {
   std::unordered_map<uint32_t, std::vector<std::string>> objectInbox;
   std::vector<std::string> narrPending;   // eventos do Narrative a disparar DEPOIS do quadro (evita reentrar no runtime)
   // Scripts ToolObject (QuickJS): so ativos durante o Play. Pedidos dos scripts entram na fila e sao aplicados depois do quadro.
+  std::unique_ptr<ScriptWatchdog> scriptWatchdog;   // antes do scriptHost, que o usa ate no destrutor; nulo sem janela
   ScriptHost scriptHost;
   std::vector<std::pair<std::string, float>> scriptDelayed;   // destroy(nome, segundos) pendentes
   ScriptHost::Entry scriptEntryFor(tool::Entity e);
@@ -488,7 +490,7 @@ struct Editor {
   // copia um objeto (sem gravar arquivos de script novos). newName: nome da copia ("" = mantem o nome);
   // pos: posicao local da copia (nullptr = mantem a do original).
   tool::Entity spawnCopy(const std::string& name, const std::string& newName = std::string(), const float* pos = nullptr);
-  void stopScripts() { scriptHost.close(); scriptDelayed.clear(); }
+  void stopScripts() { scriptHost.close(); scriptDelayed.clear(); if (scriptWatchdog) scriptWatchdog->stop(); }
   // Teste de ECS (ecs_test.hpp): cria/atualiza o objeto ECScall com N esferas e da Play.
   bool pushRuntimeBody(tool::Entity e);   // corpo fisico para um objeto criado durante o Play (sem Rebuild)
   void pushVoxelChunkPhysics(tool::Entity e, const VoxelChunk& chunk, const Transform& t);   // colunas solidas -> caixas estaticas Newtoon
@@ -847,7 +849,7 @@ struct Editor {
   static constexpr std::size_t kMaxSssProfiles = 64u;
   std::array<tool::SssProfileGPU, kMaxSssProfiles> sssProfileTable_{};
   tool::u32 sssProfileCount_ = 1u;
-  bool anyPhysicalSss_ = false;
+  bool anyPhysicalSss_ = false, sssOverflowWarned_ = false;
   std::uint64_t sssTableSig_ = 0;
   std::array<std::uint64_t, 4> sssBuildKey_{};
   bool sssBuildKeyValid_ = false;
@@ -933,26 +935,16 @@ struct Editor {
       if (fillLocalSss(e, mv.data[p], ls)) active.push_back({i, e.generation, ls});
     }
     std::sort(active.begin(), active.end(), [](const ActiveSss& a, const ActiveSss& b) { return a.idx < b.idx; });
+    std::vector<tool::SssProfileGPU> dropped;
     for (const ActiveSss& item : active) {
-      const tool::SssProfileGPU gp = item.ls.toGpu();
-      tool::u8 slot = 0;
-      for (tool::u32 s = 1u; s < sssProfileCount_; ++s) {
-        if (std::memcmp(&sssProfileTable_[s], &gp, sizeof(gp)) == 0) { slot = static_cast<tool::u8>(s); break; }
-      }
-      if (slot == 0) {
-        if (sssProfileCount_ < kMaxSssProfiles) {
-          slot = static_cast<tool::u8>(sssProfileCount_);
-          sssProfileTable_[sssProfileCount_++] = gp;
-        } else {
-          slot = static_cast<tool::u8>(kMaxSssProfiles - 1u);
-        }
-      }
-      sssSlotByEntity_[item.idx] = slot;
+      sssSlotByEntity_[item.idx] = sssProfileSlot(sssProfileTable_, sssProfileCount_, dropped, item.ls.toGpu());
       if (item.ls.mode == 1) {
         anyPhysicalSss_ = true;
         physicalSssEntities_.push_back(tool::Entity{item.idx, item.gen});
       }
     }
+    if (sssOverflowStarted(sssOverflowWarned_, dropped.size()))
+      tool::debug().report("TOOL-W160", tool::Severity::Warning, "Subsurface: limite de " + std::to_string(kMaxSssProfiles - 1u) + " perfis diferentes excedido na cena '" + sceneInfo.name + "'; " + std::to_string(dropped.size()) + " perfil(is) ficaram de fora (os objetos que os usam ficam sem perfil local)");
     std::uint64_t sig = ch ^ (static_cast<std::uint64_t>(sssProfileCount_) * 0x9E3779B97F4A7C15ull) ^ (anyPhysicalSss_ ? 0xBF58476D1CE4E5B9ull : 0ull);
     for (tool::u32 s = 1u; s < sssProfileCount_; ++s) {
       const auto* w = reinterpret_cast<const std::uint32_t*>(&sssProfileTable_[s]);
@@ -1203,7 +1195,7 @@ struct Editor {
   std::uint64_t viewCopyRetryFrame_ = 0;
   const char* zcWhyLogged_[2] = {nullptr, nullptr};   // ultimo motivo logado por vista (evita repetir a cada quadro)
   SDL_Window* mainWindow = nullptr;
-  bool windowHadD3d12 = false;            // a janela principal ja recebeu uma swapchain D3D12 (ver applyApi)
+  void* presentHandle = nullptr;          // HWND em que o dispositivo apresenta; o uiHook preenche em ReleaseWindow (present_window.hpp)
   std::function<bool(UiPhase)> uiHook;
   SDL_GLContext glCtx = nullptr; // so Linux/OpenGL: contexto criado pelo SDL, ativado apenas durante o desenho da GPU
   // Serie do conteudo devolvido pelo ultimo renderView: muda a cada quadro novo e se repete quando a leitura assincrona devolveu
@@ -1349,15 +1341,7 @@ struct Editor {
 #ifdef TOOL_EDITOR_GPU
     // UI no Diligent (so Windows por enquanto): o dispositivo nasce na janela principal, sem a janela oculta.
 #if defined(_WIN32)
-    // Limitacao medida (AMD): depois de uma swapchain D3D12 na janela principal, o Vulkan nao consegue criar a dele nela
-    // (ERROR_FORMAT_NOT_SUPPORTED, nem passando por um SDL_Renderer). Nesse caso a UI fica no SDL ate a proxima troca
-    // (D3D12 -> OpenGL -> Vulkan funciona); o Vulkan roda sem swapchain, como antes da etapa 3.
-    const bool vulkanBlocked = choice == 1 && windowHadD3d12;
-    const bool uiOnDevice = uiGpuWanted && uiHook && mainWindow != nullptr && !vulkanBlocked;
-    if (uiGpuWanted && uiHook && vulkanBlocked) {
-      tool::logWarn("UI on the GPU: Vulkan cannot present on a window that used Direct3D 12 in this session; the editor UI stays on SDL for Vulkan (switch to OpenGL first, or restart)");
-      uiHook(UiPhase::UseSdl);   // a janela volta ao SDL_Renderer (o dispositivo Vulkan nasce sem swapchain)
-    }
+    const bool uiOnDevice = uiGpuWanted && uiHook && mainWindow != nullptr;
 #else
     const bool uiOnDevice = false;
 #endif
@@ -1370,18 +1354,15 @@ struct Editor {
                   : choice == 3 ? tool::rhi::Backend::D3D12
                                 : tool::rhi::Backend::D3D11;
     if (uiOnDevice) {
-      // O SDL_Renderer da janela principal precisa sair antes (uma janela so aceita uma swapchain). A janela tambem NAO pode
-      // ter sido preparada para OpenGL pelo SDL: o main nao cria renderer OpenGL no modo UI GPU.
+      // O SDL_Renderer da janela principal sai antes, e o dispositivo ganha uma janela filha so dele (ver present_window.hpp).
       uiHook(UiPhase::ReleaseWindow);
-      if (info.backend == tool::rhi::Backend::D3D12) windowHadD3d12 = true;
-      else if (info.backend == tool::rhi::Backend::GLES) windowHadD3d12 = false;   // o OpenGL deixa a janela limpa para o Vulkan (testado)
       int pw = 0, ph = 0;
       SDL_GetWindowSizeInPixels(mainWindow, &pw, &ph);
       info.width = static_cast<tool::u32>(std::max(pw, 1)); info.height = static_cast<tool::u32>(std::max(ph, 1));
       info.srgbSwapchain = false;      // UNORM: a UI mistura em sRGB como o SDL_Renderer
       info.presentToWindow = true;     // a swapchain aparece (o OpenGL tambem troca os buffers)
-      info.nativeWindow = SDL_GetPointerProperty(SDL_GetWindowProperties(mainWindow), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
-      if (!info.nativeWindow) { apiStatus = "UI on GPU: main window has no native handle"; apiChoice = 0; failToSdl(); return; }
+      info.nativeWindow = presentHandle;
+      if (!info.nativeWindow) { apiStatus = "UI on GPU: could not create the presentation window"; apiChoice = 0; failToSdl(); return; }
     } else if (info.backend == tool::rhi::Backend::GLES) {
 #if defined(_WIN32)
       // Windows: o Diligent cria o contexto OpenGL sozinho a partir do HWND. A janela NAO pode ter sido
@@ -1812,14 +1793,7 @@ struct Editor {
     return ok;
   }
   std::function<void(const std::string&)> loadProgress;   // abertura: avisa cada asset pesado (main.cpp bombeia eventos e mostra a etapa)
-  void preloadSceneAssets() {
-    for (auto& a : sceneInfo.assets) {
-      const auto k = tool::assets::isModelExtension(a) ? 1 : tool::isAudioExtension(fs::path(a).extension().string()) ? 2 : 0;
-      if (k == 1 && sceneInfo.twoD) continue;   // cena 2D: malhas 3D (pesadas) nao sao carregadas ao abrir
-      if (loadProgress && k != 0) loadProgress("loading " + a);
-      if (k == 1) lib.model(a); else if (k == 2) lib.sound(a);
-    }
-  }
+  void preloadSceneAssets();   // scene_logic.cpp
   bool openScene(const std::string& name, bool saveCurrent = true) {
     boundsCache_.clear();   // malhas da cena anterior nao valem mais (o cache e por endereco)
     if (playing) stopPlay();
@@ -1848,7 +1822,7 @@ struct Editor {
     tool::logInfo("Startup: assets da cena " + std::to_string(static_cast<long long>(std::chrono::duration<double, std::milli>(tPost - tPre).count())) + " ms, resto da abertura da cena " + std::to_string(static_cast<long long>(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tPost).count())) + " ms");
     statusLine = "Scene opened: " + name; tool::logInfo(statusLine);
     ++sceneLoads;
-    emReset();   // as entidades da cena antiga sumiram: o Entity Manager recomeca
+    emReset(); sssOverflowWarned_ = false;   // cena nova: o Entity Manager recomeca e o TOOL-W160 pode sair de novo
     return true;
   }
   // Define a config personalizada de uma cena (janela Scenes, engrenagem). `path` vazio = padrao do jogo.
@@ -1871,8 +1845,9 @@ struct Editor {
   bool newScene(const std::string& name, bool twoD = false) {
     if (!safeName(name)) { statusLine = "Invalid scene name"; return false; }
     if (fs::exists(project.scenePath(name))) { statusLine = "A scene with this name already exists"; return false; }
+    if (playing) stopPlay();   // como openScene: encerra os scripts e nao salva o estado do Play
     if (!sceneInfo.name.empty()) saveScene();
-    motionTeleport(); clearScene(scene); scriptVarsStamp_.clear();
+    motionTeleport(); clearScene(scene); scriptVarsStamp_.clear(); sssOverflowWarned_ = false;
     sceneInfo = SceneFile{}; sceneInfo.name = name; sceneInfo.twoD = twoD; clearProbeBakes();
     if (twoD) sceneInfo.background[0] = sceneInfo.background[1] = sceneInfo.background[2] = 1.f;   // cena 2D nova: fundo branco
     createDefaultContent();
@@ -2705,7 +2680,7 @@ private:
     // no inspector sobrepoe o material do arquivo) ou o objeto inteiro (formas e modelos antigos).
     auto pieces = [&](tool::Entity e, const MeshRenderer& mr, auto&& fn) {
       if (mr.shape == 3 && mr.node >= 0) {
-        const auto* lm = lib.model(mr.modelPath()); if (!lm) return;
+        const auto* lm = lib.modelForNode(mr.modelPath(), mr.node); if (!lm) return;
         if (static_cast<size_t>(mr.node) >= lm->data.nodes.size()) return;
         const PartOverrides* po = std::as_const(scene.world()).get<PartOverrides>(e);
         const auto& nodeParts = lm->data.nodes[static_cast<size_t>(mr.node)].parts;
@@ -4007,18 +3982,15 @@ public:
   void startPlay() {
     gpu.warmUpForPlay();
     { tool::CpuPassScope cs(gpuDev.get(), "play:audio"); audio.openDevice(); }
-    bool logic = false;
-    scene.world().each<PhysicsComp>([&](tool::Entity, PhysicsComp&) { logic = true; });
-    scene.world().each<ToolsComp>([&](tool::Entity, ToolsComp&) { logic = true; });
-    scene.world().each<RigidBody2DComp>([&](tool::Entity, RigidBody2DComp&) { logic = true; });   // o corpo 2D move o Transform: Stop restaura
-    scene.world().each<SpawnerComp>([&](tool::Entity, SpawnerComp&) { logic = true; });
-    if (hasRigs()) logic = true;   // parametros de osso editados durante o Play nao podem ficar na cena
-    if (hasAnimators()) logic = true;   // o Animator escreve no Transform: o Stop precisa restaurar
-    if (hasSpriteAnims()) logic = true;   // a animacao troca o recorte do sprite: o Stop precisa restaurar a cena   // o Stop precisa desfazer as esferas criadas
-    if (logic) { /* snapshot abaixo cobre o bake */ }
     motionTeleport();   // o Play pode reposicionar tudo no primeiro quadro
     play.clear(); vars.clear(); uiEvents.clear();
-    if (logic) { tool::CpuPassScope cs(gpuDev.get(), "play:snapshot"); const UndoState st = captureState(); play.snapshot = st.data; play.snapshotSel = st.selected; play.hasSnapshot = true; } // o Play pode mover/apagar objetos: ao parar, volta tudo
+    {   // Sempre: script, Narrative, animacao, fisica e console mudam objetos no Play, e o Stop devolve a cena de antes.
+      tool::CpuPassScope cs(gpuDev.get(), "play:snapshot");
+      const UndoState st = captureState();
+      play.snapshot = st.data; play.snapshotSel = st.selected; play.hasSnapshot = true;
+    }
+    if (scriptWatchdog) scriptWatchdog->start(sceneFileText(sceneInfo, play.snapshot), project.scenePath(sceneInfo.name + ".recovery"));
+    scriptHost.watchdog = scriptWatchdog.get();
     { std::vector<tool::Entity> bodies; scene.world().each<PhysicsComp>([&](tool::Entity e, PhysicsComp&) { if (scene.world().alive(parentOf(e))) bodies.push_back(e); });
       for (tool::Entity e : bodies) bakeWorld(e); } // corpo fisico dentro de um pai: solta do pai (a fisica trabalha em espaco de mundo); Stop restaura
     applyInputMap();
@@ -4243,16 +4215,11 @@ public:
 };
 
 } // namespace editor
-#include "editor_hier.hpp"
-#include "em_sync.hpp"
-#include "gi_sync.hpp"
-#include "editor_play.hpp"
-#include "scene_logic.hpp"
-#include "editor_scripts.hpp"
-#include "ecs_test.hpp"
+#include "editor_world_mat.hpp"   // inline por objeto; nao inclui nada de volta
 
 // --- Mesh Editor: historico em arquivos e arrasto do gizmo (P3a). Ficam aqui (e nao no main.cpp) para o selftest alcancar. ---
 namespace editor {
+tool::Mat4 inverseAffine(const tool::Mat4& a);   // corpo em editor_hier.cpp
 
 // Caminho relativo do passo `n` do historico do objeto `e`.
 inline std::string meshEditRel(tool::Entity e, std::size_t n) {

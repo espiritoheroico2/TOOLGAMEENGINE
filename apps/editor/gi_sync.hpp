@@ -223,7 +223,7 @@ inline void Editor::giSync(const tool::Camera& cam, int vi, const tool::Light* s
       pending = pending || !in;
       if (in) sig += (h ^ (mh * 0x9E3779B97F4A7C15ull) ^ (e.index * 0xD6E8FEB86659FD93ull)) | 1ull;   // soma: nao depende da ordem de visita
     });
-    sig += lib.textureArrivals() * 0xA24BAED4963EE407ull;   // textura que chegou do segundo plano muda o albedo da GI
+    sig += (lib.textureArrivals() + lib.serial()) * 0xA24BAED4963EE407ull;   // textura que chegou ou foi recarregada muda o albedo da GI
     for (auto it = gi_.tracks.begin(); it != gi_.tracks.end();) it = it->second.stamp == gi_.stamp ? std::next(it) : gi_.tracks.erase(it);
     gi_.pending = pending;
     if (!gi_.geoSent || sig != gi_.sig) {
@@ -246,7 +246,7 @@ inline void Editor::giSync(const tool::Camera& cam, int vi, const tool::Light* s
         if (cm) {
           for (int t = 1; t < kBlockTypes; ++t) push(cm->byType[t], {vc->palette[t][0], vc->palette[t][1], vc->palette[t][2]}, nullptr, {});
         } else if (mr->shape == 3 && mr->node >= 0) {   // no de modelo: uma malha e um material por parte
-          const auto* lm = lib.model(mr->modelPath());
+          const auto* lm = lib.modelForNode(mr->modelPath(), mr->node);
           if (!lm || static_cast<std::size_t>(mr->node) >= lm->data.nodes.size()) return;
           const PartOverrides* po = scene.world().get<PartOverrides>(e);
           for (int pi : lm->data.nodes[static_cast<std::size_t>(mr->node)].parts) {

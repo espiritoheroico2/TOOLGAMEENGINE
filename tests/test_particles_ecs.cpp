@@ -10,6 +10,7 @@
 #include "test.hpp"
 #include "tool/particles_ecs/material.hpp"
 #include "tool/particles_ecs/mesh.hpp"
+#include "tool/core/log.hpp"
 #include "tool/core/parallel.hpp"
 #include "tool/particles_ecs/fields.hpp"
 #include "tool/particles_ecs/bridge.hpp"
@@ -315,6 +316,23 @@ TEST(particles_ecs_json_defaults_and_unknown_kind) {
   CHECK(d.has_value() && d->modules.size() == 2);
   CHECK(d.has_value() && d->modules.size() == 2 && d->modules[0].kind == ModuleKind::Gravity);
   CHECK(d.has_value() && d->modules.size() == 2 && d->modules[1].kind == ModuleKind::Drag && d->modules[1].drag == 0.5f);
+}
+
+// Valor invalido no arquivo usa o padrao, mas avisa: em silencio, o efeito muda e ninguem sabe por que.
+TEST(particles_ecs_json_invalid_values_warn) {
+  int warns = 0;
+  tool::Logger::get().setSink([&warns](tool::LogLevel l, std::string_view m) { if (l == tool::LogLevel::Warn && m.find("TOOL-W161") != m.npos) ++warns; });
+  const auto bad = json_io::emitterFromText(
+      R"({"spawn":{"seed":"12abc","shape":"nope"},"modules":[{"kind":"nope"},{"kind":"noise","noise_seed":"-5"},{"kind":"noise","noise_seed":"99999999999999999999"}]})");
+  const int badWarns = warns;
+  warns = 0;
+  const auto good = json_io::emitterFromText(R"({"spawn":{"seed":"7","shape":"sphere"},"modules":[{"kind":"gravity"},{"kind":"noise","noise_seed":"9"},{}]})");
+  tool::Logger::get().setSink(nullptr);
+  CHECK(badWarns == 5);
+  CHECK(warns == 0);
+  CHECK(bad.has_value() && bad->spawn.seed == SpawnDesc{}.seed);
+  CHECK(bad.has_value() && bad->modules.size() == 3 && bad->modules[1].noiseSeed == ModuleDesc{}.noiseSeed && bad->modules[2].noiseSeed == ModuleDesc{}.noiseSeed);
+  CHECK(good.has_value() && good->spawn.seed == 7 && good->modules.size() == 3 && good->modules[1].noiseSeed == 9);
 }
 
 // (15) Paralelismo: o mesmo cenario com 1 thread e com o padrao da engine gera as mesmas posicoes e as mesmas mortes.

@@ -118,6 +118,8 @@ if(TOOL_WITH_DILIGENT)
   target_link_libraries(tool_rhi_diligent PUBLIC tool_rhi)
   set(_dl_libs Diligent-GraphicsEngineVk-static Diligent-GraphicsEngineOpenGL-static)
   target_compile_definitions(tool_rhi_diligent PRIVATE TOOL_HAS_VULKAN=1 TOOL_HAS_OPENGL=1)
+  find_package(OpenGL REQUIRED)   # gl_window_target.hpp chama glEnable/glDisable
+  target_link_libraries(tool_rhi_diligent PRIVATE OpenGL::GL)
   # vulkan.h para os handles nativos (VkDevice/VkImage/VkCommandBuffer) entregues ao FidelityFX
   target_include_directories(tool_rhi_diligent SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party/DiligentCore/ThirdParty/Vulkan-Headers/include)
   if(WIN32 AND TOOL_WITH_D3D11)

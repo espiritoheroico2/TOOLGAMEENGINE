@@ -179,7 +179,7 @@ Conferido em 22/12/2026 contra `apps/editor/settings_model.hpp`, `editor_setting
 - [x] **Live** (Telemetria em tempo real durante Play) — Ativo
 
 ## `Sound`
-Não inventariada nesta revisão: a biblioteca de áudio está sendo trocada.
+Não inventariada. A biblioteca de som já foi trocada; falta rever esta janela depois do build.
 
 ## `Interface`
 

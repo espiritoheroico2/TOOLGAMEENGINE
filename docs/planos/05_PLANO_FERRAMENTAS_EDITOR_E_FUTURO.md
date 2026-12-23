@@ -4,7 +4,7 @@
 >
 > - Feito: Mesh Editor com PolyMesh (`apps/editor/mesh_poly.hpp`, teste `test_mesh_poly.cpp`); ponte MCP; busca no Dropdown (entrou no build depois deste texto); ordem de desenho de sprite (`components.hpp`, `editor_state.hpp:2611`).
 > - Falta: decal (não há `DecalComp`); exemplo Pong (`samples/` tem só `Animator/` e `Projeto/`); animação esqueletal (ver [plano 10](10_PLANO_ANIMACAO.md)).
-> - Trechos de áudio: não revisados, há uma troca de biblioteca em andamento.
+> - Áudio: a engine usa a Principia Sound System desde 22/12. HRTF, oclusão, Doppler e reverb já existem na biblioteca, mas o editor ainda não os oferece.
 
 > **Escopo:** Consolidação concisa de todos os itens pendentes (não obsoletos) de UI/Canvas, modo 2D e fluxo Pong, Mesh Editor e Sprite Editor (`1.0` bugs + `pós-1.0`/`depois`), Level Maker, pipeline de assets/animação/áudio/scripting/navegação, limpeza/documentação e ferramentas de IA 100% locais.
 >

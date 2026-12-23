@@ -165,8 +165,8 @@ Legenda de permissão: `read` (leitura livre), `edit` (altera cena/editor; bloqu
 
 ### Grupo 13 — Áudio (5 comandos)
 87. `audio.set` | args: `target [clip] [volume] [loop=0|1] [playOnStart=0|1] [spatial=0|1] [minDist] [maxDist]` | retorna: `{index, clip, volume}` | perm: `edit` | reaproveita: `AudioSource` (`components.hpp`)
-88. `audio.preview` | args: `rel [volume=1]` | retorna: `{playing, rel}` | perm: `edit` | reaproveita: `Editor::mixer`, `Editor::previewVoice`, `AssetLib::sound()` (`editor_state.hpp`)
-89. `audio.stop_preview` | args: — | retorna: `{stopped}` | perm: `edit` | reaproveita: `Editor::mixer`, `Editor::previewVoice` (`editor_state.hpp`)
+88. `audio.preview` | args: `rel [volume=1]` | retorna: `{playing, rel}` | perm: `edit` | reaproveita: `Editor::audio` (`tool::AudioSystem`) e `AssetLib::sound()` (`editor_state.hpp`)
+89. `audio.stop_preview` | args: — | retorna: `{stopped}` | perm: `edit` | reaproveita: `Editor::audio` (`editor_state.hpp`)
 90. `audio.channels.get` | args: — | retorna: `{format, stereo, channels:[{name, volume, muted}]}` | perm: `read` | reaproveita: `ProjectSettings::audio` (`project_settings.hpp`)
 91. `audio.channel.set` | args: `name [volume] [muted=0|1]` | retorna: `{name, volume, muted}` | perm: `edit` | reaproveita: `ProjectSettings::audio` (`project_settings.hpp`)
 

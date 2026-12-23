@@ -11,7 +11,7 @@ WHAT YOU GET
   The default language is English; Portuguese (pt-BR) and Spanish are in
   Settings > Language.
 
-  SDL3 and miniaudio are already inside third_party/, and so is SpriteUi,
+  SDL3 and PrincipiaSound (audio) are already inside third_party/, and so is SpriteUi,
   which draws the whole editor. Ninja and Python are not needed for the CPU
   editor (preset "editor").
 
@@ -112,7 +112,8 @@ WHAT YOU GET
   apps/editor    the editor (this is what is built)
   engine/        engine modules (static libraries linked into the editor)
   assets/        shaders, language packs (assets/lang), themes (assets/themes)
-  third_party/   vendored SDL3, SpriteUi, LightPrism, Newtoon, miniaudio, stb
+  third_party/   vendored SDL3, SpriteUi, LightPrism, Newtoon, PrincipiaSound,
+                 stb, miniaudio (audio outside Windows, untested)
   cmake/, CMakeLists.txt, CMakePresets.json   build system
   tests/ (fuzz in tests/fuzz/), tools/, docs/                development extras (not built by
                                               the editor preset)

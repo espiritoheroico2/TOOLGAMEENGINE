@@ -2,7 +2,7 @@
 
 > **Estado conferido em 22/12/2026.** A ordem de trabalho atual está no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O texto abaixo mantém as decisões originais; números de linhas e "pendente" mais antigos valem menos que este quadro.
 >
-> - Aberto: OpenGL (corrigido em 22/12 e aprovado em teste isolado nas três APIs; falta o `ctest` do próximo build); 6 shaders da Light Prism divergem do espelho (`Shaders.Mirror` guarda os demais); `pbr_object.hlsl` continua em `tools/shaders/build_glsl.py:27-29`; não há RenderGraph.
+> - Aberto: OpenGL (corrigido, aprovado no build e no `ctest` de 23/12); os 6 shaders divergentes foram unificados em 23/12 (`Shaders.Mirror` guarda todos); `pbr_object.hlsl` continua em `tools/shaders/build_glsl.py:27-29`; não há RenderGraph.
 > - Tamanhos de hoje: `gpu_renderer.hpp` 6.241 linhas, `diligent_device.cpp` 2.366.
 > - DDGI na GPU: feito pelo caminho `Ddgi2`. Froxel fog, ReSTIR e atlas de sombras: há cabeçalhos na Light Prism e `assets/shaders/hlsl/rt_restir.hlsl`, sem uso em `engine/` ou `apps/`.
 > - Feito: resolução dinâmica (`apps/editor/drs.hpp`, teste `apps/editor/tests/test_drs.cpp`); a chave `TOOL_RT_DXR_BACKFACE` foi removida; linhas de ray tracing em Settings (`editor_settings_controller.hpp:833`).

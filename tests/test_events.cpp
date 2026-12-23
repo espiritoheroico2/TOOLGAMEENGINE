@@ -63,3 +63,16 @@ TEST(events_payload_delivered) {
   bus.emit(e, 0, 7);
   CHECK(got == 7);
 }
+
+// Contrato do cabecalho: a lista de handlers do emit em curso nao muda.
+TEST(events_subscribe_during_emit_waits_next_emit) {
+  Quiet q; EventBus bus;
+  const EventId e = bus.intern("spawn");
+  int late = 0;
+  bool added = false;
+  bus.subscribe(e, [&](const std::any&) { if (!added) { added = true; for (int i = 0; i < 64; ++i) bus.subscribe(e, [&](const std::any&) { ++late; }); } });
+  bus.emit(e, 0);
+  CHECK(late == 0);
+  bus.emit(e, 1);
+  CHECK(late == 64);
+}

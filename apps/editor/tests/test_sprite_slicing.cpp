@@ -65,6 +65,15 @@ int main() {
     Check(ss::alphaSlices({}, 0, 0, 0, 1).empty(), "imagem vazia nao tem regioes");
   }
 
+  // Nome com quebra de linha, tab e controle: o JSON tem de sair escapado, sem byte cru de controle.
+  {
+    ss::SpriteSlice s;
+    s.pivots.push_back({"a\nb\tc\x01", 0.5f, 0.5f, true});
+    const std::string j = ss::pivotsJson(s);
+    Check(j.find('\n') == std::string::npos && j.find('\t') == std::string::npos, "pivo com quebra e tab nao sai com byte cru");
+    Check(j.find("a\\nb\\tc\\u0001") != std::string::npos, "pivo com quebra, tab e controle sai escapado no JSON");
+  }
+
   std::printf("\n%d de %d verificacoes passaram\n", gChecks - gFailures, gChecks);
   return gFailures == 0 ? 0 : 1;
 }

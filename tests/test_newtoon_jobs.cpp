@@ -78,7 +78,8 @@ TEST(jobs_exception_on_worker_block_is_rethrown_after_all_finish) {
       }
     });
   } catch (const std::runtime_error&) { threw = true; }
-  CHECK(threw);
+  // Sem workers so existe o bloco 0, que aqui nao lanca: a excecao aparece se, e so se, ha outros blocos.
+  CHECK(threw == (JobSystem::Get().WorkerCount() > 0));
 }
 
 TEST(jobs_pool_still_works_after_exceptions) {

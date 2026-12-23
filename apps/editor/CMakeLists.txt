@@ -3,13 +3,39 @@
 add_library(tool_editor_engine INTERFACE)
 target_link_libraries(tool_editor_engine INTERFACE tool::scene tool::canvas tool::render tool::narrative tool::physics tool::input tool::rhi tool::audio tool::assets tool::pack tool::mod tool::particles tool::ai tool::anim)
 
-add_executable(tool_editor main.cpp image_io.cpp)
+# Metodos do Editor que sairam dos cabecalhos (plano 14, lote E1). Os defines e links sao PUBLIC de proposito: o layout de
+# Editor muda com TOOL_EDITOR_GPU, entao quem liga esta biblioteca tem de compilar igual a ela.
+add_library(tool_editor_state STATIC editor_hier.cpp em_sync.cpp editor_play.cpp scene_logic.cpp editor_scripts.cpp ecs_test.cpp
+  image_io.cpp)   # editor_state.hpp chama loadImageFile: sem isto a biblioteca nao liga sozinha
+target_include_directories(tool_editor_state PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
+target_link_libraries(tool_editor_state PUBLIC tool_editor_engine SDL3::SDL3-static)
+if(MSVC)
+  target_compile_options(tool_editor_state PRIVATE /bigobj)
+endif()
+if(TOOL_WITH_DILIGENT)
+  target_link_libraries(tool_editor_state PUBLIC tool::rhi_diligent tool::particles_ecs_gpu tool::fidelityfx)
+  target_compile_definitions(tool_editor_state PUBLIC TOOL_EDITOR_GPU=1)
+endif()
+if(TOOL_WITH_SPRITEUI)
+  target_link_libraries(tool_editor_state PUBLIC SpriteUi::SpriteUI SpriteUi::TextStb)
+  target_compile_definitions(tool_editor_state PUBLIC TOOL_WITH_SPRITEUI=1)
+endif()
+
+# editor_state.hpp custa cerca de 25 s de leitura por .cpp; pre-compilado, uma vez por alvo. Cada .cpp continua incluindo o que
+# usa: conferir com -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON.
+target_precompile_headers(tool_editor_state PRIVATE editor_state.hpp)
+set_source_files_properties(image_io.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)   # implementacao do stb, nao usa o editor
+
+# Autoteste (--selftest): um arquivo por tema, para mexer num teste sem recompilar o main.cpp (plano 14, lote E2).
+add_executable(tool_editor main.cpp selftest.cpp selftest_project.cpp selftest_play.cpp selftest_world.cpp selftest_render.cpp
+  selftest_light.cpp selftest_rt.cpp selftest_content.cpp console_scene_cmds.cpp console_host_cmds.cpp)
 # Versao e metadados do .exe (Windows). O .rc so entra no build do MSVC/Windows.
 if(WIN32)
   target_sources(tool_editor PRIVATE tool_editor.rc)
 endif()
 target_include_directories(tool_editor PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
-target_link_libraries(tool_editor PRIVATE tool_editor_engine SDL3::SDL3-static)
+target_link_libraries(tool_editor PRIVATE tool_editor_state)
+target_precompile_headers(tool_editor PRIVATE editor_state.hpp)
 if(MSVC)
   target_compile_options(tool_editor PRIVATE /bigobj)
   # Pilha de 8 MB na thread principal: o compilador de shader do driver Vulkan da AMD (amdvlk64) recursa fundo e estourava
@@ -17,13 +43,7 @@ if(MSVC)
   target_link_options(tool_editor PRIVATE /STACK:8388608)
 endif()
 # Scripts 100% C++ nativos com hot-reload por DLL (QuickJS removido).
-if(TOOL_WITH_DILIGENT)
-  target_link_libraries(tool_editor PRIVATE tool::rhi_diligent tool::particles_ecs_gpu tool::fidelityfx)   # fidelityfx: consulta de suporte ao FSR 4
-  target_compile_definitions(tool_editor PRIVATE TOOL_EDITOR_GPU=1)
-endif()
 if(TOOL_WITH_SPRITEUI)
-  target_link_libraries(tool_editor PRIVATE SpriteUi::SpriteUI)
-  target_link_libraries(tool_editor PRIVATE SpriteUi::TextStb)
   add_executable(editor_spriteui_native_widgets_tests tests/test_spriteui_native_widgets.cpp)
   target_link_libraries(editor_spriteui_native_widgets_tests PRIVATE SpriteUi::SpriteUI)
   add_test(NAME Editor.SpriteUiNativeWidgets COMMAND editor_spriteui_native_widgets_tests)
@@ -291,7 +311,6 @@ if(TOOL_WITH_SPRITEUI)
   target_link_libraries(editor_project_engine_settings_tests PRIVATE tool::core)
   add_test(NAME Editor.ProjectEngineSettings COMMAND editor_project_engine_settings_tests)
 
-  target_compile_definitions(tool_editor PRIVATE TOOL_WITH_SPRITEUI=1)
 endif()
 
 add_executable(tool_ui_test ui_test.cpp)
@@ -568,6 +587,30 @@ add_executable(editor_script_vars_tests tests/test_script_vars.cpp)
 target_include_directories(editor_script_vars_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(editor_script_vars_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
 add_test(NAME Editor.ScriptVars COMMAND editor_script_vars_tests)
+
+# ToolScript_Cleanup (script_host.hpp): compila DLLs com o MSVC e conta as chamadas. Sem janela; so Windows.
+if(WIN32)
+  add_executable(editor_script_cleanup_tests tests/test_script_cleanup.cpp)
+  target_include_directories(editor_script_cleanup_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(editor_script_cleanup_tests PRIVATE tool::core tool::debug)
+  add_test(NAME Editor.ScriptCleanup COMMAND editor_script_cleanup_tests)
+endif()
+
+# Vagas de perfil de subsurface (sss_profile_slots.hpp): deduplicacao, limite e trava do aviso TOOL-W160. Sem GPU.
+add_executable(editor_sss_profile_slots_tests tests/test_sss_profile_slots.cpp)
+target_include_directories(editor_sss_profile_slots_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.SssProfileSlots COMMAND editor_sss_profile_slots_tests)
+
+# Vigia de script preso (TOOL-E005) e tamanho de sprite digitado (TOOL-W162). Sem janela.
+add_executable(editor_script_watchdog_tests tests/test_script_watchdog.cpp)
+add_test(NAME Editor.ScriptWatchdog COMMAND editor_script_watchdog_tests)
+add_executable(editor_sprite_side_tests tests/test_sprite_side.cpp)
+target_link_libraries(editor_sprite_side_tests PRIVATE tool::core tool::debug)
+add_test(NAME Editor.SpriteSide COMMAND editor_sprite_side_tests)
+# Texturas de modelo carregadas so pelo no que as usa (AssetLib). Sem janela.
+add_executable(editor_model_textures_tests tests/test_model_textures.cpp)
+target_link_libraries(editor_model_textures_tests PRIVATE tool_editor_state)
+add_test(NAME Editor.ModelTextures COMMAND editor_model_textures_tests)
 
 # Preserve image (encaixe com proporcao), imagens dos slots do Inventory e campos novos no JSON.
 add_executable(editor_canvas_preserve_tests tests/test_canvas_preserve.cpp)

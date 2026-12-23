@@ -101,7 +101,11 @@ VoiceId AudioSystem::play(const AudioClipPtr& clip, PlayParams p) {
 
   std::unique_ptr<pss::IDecoder> decoder;
   std::shared_ptr<pss::StreamSource> stream;
-  if (pss::openDecoder(clip->file, decoder) != pss::Status::Ok || pss::StreamSource::create(std::move(decoder), p.loop, stream) != pss::Status::Ok) return {};
+  std::string why;
+  if (pss::openDecoder(clip->file, decoder, {}, &why) != pss::Status::Ok || pss::StreamSource::create(std::move(decoder), p.loop, stream) != pss::Status::Ok) {
+    debug().report("TOOL-W110", Severity::Warning, "play(): o som longo nao abriu (" + (why.empty() ? std::string("stream recusado") : why) + ")");
+    return {};
+  }
   const VoiceId v = mixer_.play(stream, p);
   if (!v) return v;
   if (!worker_) worker_ = std::make_unique<pss::StreamWorker>();

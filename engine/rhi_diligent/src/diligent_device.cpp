@@ -34,6 +34,10 @@
 #endif
 
 #include "../../render/include/tool/render/pass_cpu_log.hpp"
+#include "shader_desc.hpp"
+#if TOOL_HAS_OPENGL
+#include "gl_window_target.hpp"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -46,6 +50,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <thread>
 #include <atomic>
 #include <unordered_map>
 
@@ -107,6 +112,9 @@ public:
   dl::RefCntAutoPtr<dl::IDeviceContext> ctx;
   dl::RefCntAutoPtr<dl::ISwapChain> swapchain;
   dl::RefCntAutoPtr<dl::IBuffer> externalNudge;   // buffer auxiliar de d3d12EndExternal (so criado se o FFX rodar em D3D12)
+#if TOOL_HAS_OPENGL
+  GlWindowTarget glWindow_;
+#endif
   bool presentToWindow_ = false;   // a swapchain aparece na tela (UI do editor): o OpenGL tambem apresenta
   bool vsync_ = true;   // SyncInterval do Present: 1 espera o monitor; o editor desliga ao usar limite de FPS
   dl::RefCntAutoPtr<dl::ITexture> staging_;   // textura de leitura reaproveitada (readTexture)
@@ -173,6 +181,9 @@ public:
     tlasInstBuf_.Release(); tlasScratchBuf_.Release(); blasScratchBuf_.Release();
     tlasInstCap_ = tlasScratchCap_ = blasScratchCap_ = 0;
     staging_.Release(); readBufStaging_.Release(); readBufStagingCap_ = 0; asyncSlots_.clear(); fence_.Release(); frameFence_.Release();
+#if TOOL_HAS_OPENGL
+    glWindow_.release();
+#endif
     if (device) device->IdleGPU();
     swapchain.Release();
     if (ctx) { ctx->Flush(); ctx->WaitForIdle(); }
@@ -509,11 +520,13 @@ public:
         const void* bc = nullptr; dl::Uint64 n = 0;
         s->GetBytecode(&bc, n);
         if (bc && n) {
-          const std::string tmp = path + ".tmp";
+          // Nome temporario unico: outro editor aberto (ou outra thread) pode estar gravando o mesmo shader agora.
+          const std::string tmp = path + "." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "_" + std::to_string(std::hash<std::thread::id>{}(std::this_thread::get_id())) + ".tmp";
+          bool whole = false;
           { std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
-            if (o) o.write(static_cast<const char*>(bc), static_cast<std::streamsize>(n)); }
-          std::error_code ec; std::filesystem::rename(tmp, path, ec);
-          if (ec) { std::filesystem::remove(path, ec); std::filesystem::rename(tmp, path, ec); }   // Windows nao sobrescreve em alguns casos
+            if (o) { o.write(static_cast<const char*>(bc), static_cast<std::streamsize>(n)); o.close(); whole = !o.fail(); } }
+          std::error_code ec; if (whole) std::filesystem::rename(tmp, path, ec);
+          if (!whole || ec) std::filesystem::remove(tmp, ec);   // disco cheio ou arquivo em uso: fica sem cache, nunca com um pela metade
         }
       }
     }
@@ -564,37 +577,6 @@ public:
     if (!p) device->CreateComputePipelineState(ci, &p);
     recordCompileTime("rhi:pso", "compute PSO", ci.PSODesc.Name, t0);
     return p;
-  }
-  static void fillShaderCI(const ShaderDesc& d, dl::ShaderCreateInfo& ci) {
-    ci.Desc.Name = d.name.empty() ? "tool shader" : d.name.c_str();
-    ci.Desc.ShaderType = d.stage == ShaderStage::Vertex ? dl::SHADER_TYPE_VERTEX : d.stage == ShaderStage::Pixel ? dl::SHADER_TYPE_PIXEL : dl::SHADER_TYPE_COMPUTE;
-    ci.Desc.UseCombinedTextureSamplers = !d.separateSamplers;
-    const bool glsl = d.lang == ShaderLang::GLSL;
-    ci.EntryPoint = glsl ? "main" : d.entry.c_str();
-    ci.Source = d.source.c_str();
-    ci.SourceLength = d.source.size();
-    ci.SourceLanguage = glsl ? dl::SHADER_SOURCE_LANGUAGE_GLSL_VERBATIM : dl::SHADER_SOURCE_LANGUAGE_HLSL;
-    ci.ShaderCompiler = dl::SHADER_COMPILER_DEFAULT;
-    if (d.rayQuery) {   // RayQuery precisa de SM 6.5 (DXR 1.1) e so o DXC compila isso (o FXC para em SM 5.1)
-      ci.HLSLVersion.Major = 6; ci.HLSLVersion.Minor = 5;
-      ci.ShaderCompiler = dl::SHADER_COMPILER_DXC;
-    }
-  }
-  static u64 shaderWarmKey(const ShaderDesc& d) {
-    u64 h = 14695981039346656037ull;
-    auto mixByte = [&](u8 v) { h ^= v; h *= 1099511628211ull; };
-    auto mixStr = [&](const std::string& s) {
-      for (unsigned char c : s) mixByte(c);
-      mixByte(0xffu);
-    };
-    mixByte(static_cast<u8>(d.stage));
-    mixByte(static_cast<u8>(d.lang));
-    mixByte(d.rayQuery ? 1u : 0u);
-    mixByte(d.separateSamplers ? 1u : 0u);
-    mixStr(d.entry);
-    mixStr(d.name);
-    mixStr(d.source);
-    return h;
   }
 
   // Pode rodar em outra thread: aquece no cache em disco (se ativo) e no cache em memoria; nao mexe em ids_/objs_.
@@ -765,8 +747,8 @@ public:
     gp.InputLayout.NumElements = static_cast<dl::Uint32>(elems.size());
     pci.pVS = vs; pci.pPS = ps;
     // DYNAMIC em todos os recursos. O Vulkan conta cada cbuffer por estagio, e algumas GPUs aceitam so 8 buffers
-    // uniformes dinamicos. O PBR esta em 9 hoje: o PS le fogColor/fogParams de ObjectBuffer (b6), alem do VS
-    // (ver docs/estudos/AUDITORIA_SHADERS.md e assets/shaders/hlsl/pbr.hlsl).
+    // uniformes dinamicos. O pior caso e pbr_object, com 8 (medido no SPIR-V): sem folga. check_bindings.py reprova o nono
+    // (ver assets/shaders/hlsl/pbr.hlsl).
     // Trocar o tipo para MUTABLE quebrou sombras e texturas no gpu_test_vulkan: nao use essa via.
     pci.PSODesc.ResourceLayout.DefaultVariableType = dl::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC;
     // Samplers imutaveis (D3D12 static / Vulkan immutable): nao consomem descritores dinamicos por draw.
@@ -1181,6 +1163,9 @@ public:
     using Clock = std::chrono::steady_clock;
     const auto msSince = [](Clock::time_point a) { return std::chrono::duration<double, std::milli>(Clock::now() - a).count(); };
     auto t = Clock::now();
+#if TOOL_HAS_OPENGL
+    if (kind == Backend::GLES && presentToWindow_ && swapchain && !glWindow_.present(device, ctx, swapchain)) err("OpenGL: a copia do quadro para a janela falhou");
+#endif
     if (gpuFrameIdx_ != kNoZone && gpuOn_) { GpuSlot& gs = gpuCurrentSlot(); if (gpuFrameIdx_ < gs.used) { ctx->EndQuery(gs.samples[gpuFrameIdx_].q1); gs.samples[gpuFrameIdx_].ended = true; } }
     gpuFrameIdx_ = kNoZone;
     if (!frameFence_) { dl::FenceDesc fd; fd.Name = "tool frame fence"; device->CreateFence(fd, &frameFence_); }
@@ -1291,16 +1276,16 @@ public:
   // Redimensiona a swapchain. Devolve false se nao houver swapchain.
   bool resizeSwapchain(u32 w, u32 h) override { if (!swapchain) return false; swapchain->Resize(w, h); return true; }
 
-  // Le a textura ou o backbuffer para a CPU como RGBA8, esperando a GPU. Formatos fora de RGBA8/BGRA8 falham.
-  bool readTexture(TextureId t, std::vector<u8>& rgba, u32& w, u32& h) override {
-    dl::ITexture* tex = nullptr;
-    if (auto* t0 = obj<dl::ITexture>(t, Kind::Texture)) tex = t0;
-    else if (swapchain && t == backbufferHandle_) tex = swapchain->GetCurrentBackBufferRTV()->GetTexture();
-    if (!tex) return false;
+  // Meio-float para float; infinito e NaN viram +-1e30.
+  static float halfToFloat(std::uint16_t v) {
+    const int e = (v >> 10) & 31, mant = v & 1023;
+    const float f = e == 0 ? mant / 1024.f * (1.f / 16384.f) : (e == 31 ? 1e30f : (1.f + mant / 1024.f) * std::ldexp(1.f, e - 15));
+    return (v & 0x8000u) ? -f : f;
+  }
+  // Copia tex para a textura de leitura, espera a GPU e a deixa mapeada em staging_ (quem chama desmapeia).
+  bool mapReadback(dl::ITexture* tex, dl::MappedTextureSubresource& m) {
     const auto& td = tex->GetDesc();
-    const bool half4 = td.Format == dl::TEX_FORMAT_RGBA16_FLOAT; // convertido para RGBA8 (satura em 0..1) so para testes/diagnostico
-    if (!half4 && td.Format != dl::TEX_FORMAT_RGBA8_UNORM && td.Format != dl::TEX_FORMAT_RGBA8_UNORM_SRGB && td.Format != dl::TEX_FORMAT_BGRA8_UNORM && td.Format != dl::TEX_FORMAT_BGRA8_UNORM_SRGB) return false;
-    // A textura de leitura e reaproveitada enquanto o tamanho/formato nao mudam (criar uma por quadro era lento).
+    // Reaproveitada enquanto o tamanho/formato nao mudam (criar uma por quadro era lento).
     if (!staging_ || stagingW_ != td.Width || stagingH_ != td.Height || stagingFmt_ != td.Format) {
       dl::TextureDesc sd = td;
       sd.Name = "tool readback"; sd.Usage = dl::USAGE_STAGING; sd.BindFlags = dl::BIND_NONE; sd.CPUAccessFlags = dl::CPU_ACCESS_READ;
@@ -1309,13 +1294,23 @@ public:
       stagingW_ = td.Width; stagingH_ = td.Height; stagingFmt_ = td.Format;
     }
     if (!staging_) return false;
-    dl::ITexture* staging = staging_;
-    dl::CopyTextureAttribs ca(tex, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION, staging, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    dl::CopyTextureAttribs ca(tex, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION, staging_, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     ctx->CopyTexture(ca);
     ctx->WaitForIdle();
+    ctx->MapTextureSubresource(staging_, 0, 0, dl::MAP_READ, kind == Backend::GLES ? dl::MAP_FLAG_NONE : dl::MAP_FLAG_DO_NOT_WAIT, nullptr, m); // APIs nao-GL usam DO_NOT_WAIT
+    return m.pData != nullptr;
+  }
+  // Le a textura ou o backbuffer para a CPU como RGBA8, esperando a GPU. Formatos fora de RGBA8/BGRA8 falham.
+  bool readTexture(TextureId t, std::vector<u8>& rgba, u32& w, u32& h) override {
+    dl::ITexture* tex = nullptr;
+    if (auto* t0 = obj<dl::ITexture>(t, Kind::Texture)) tex = t0;
+    else if (isBackbuffer(t)) { if (auto* v = windowRtv()) tex = v->GetTexture(); }
+    if (!tex) return false;
+    const auto& td = tex->GetDesc();
+    const bool half4 = td.Format == dl::TEX_FORMAT_RGBA16_FLOAT; // convertido para RGBA8 (satura em 0..1) so para testes/diagnostico
+    if (!half4 && td.Format != dl::TEX_FORMAT_RGBA8_UNORM && td.Format != dl::TEX_FORMAT_RGBA8_UNORM_SRGB && td.Format != dl::TEX_FORMAT_BGRA8_UNORM && td.Format != dl::TEX_FORMAT_BGRA8_UNORM_SRGB) return false;
     dl::MappedTextureSubresource m;
-    ctx->MapTextureSubresource(staging, 0, 0, dl::MAP_READ, kind == Backend::GLES ? dl::MAP_FLAG_NONE : dl::MAP_FLAG_DO_NOT_WAIT, nullptr, m); // APIs nao-GL usam DO_NOT_WAIT
-    if (!m.pData) return false;
+    if (!mapReadback(tex, m)) return false;
     w = td.Width; h = td.Height;
     rgba.resize(static_cast<size_t>(w) * h * 4);
     const bool bgra = td.Format == dl::TEX_FORMAT_BGRA8_UNORM || td.Format == dl::TEX_FORMAT_BGRA8_UNORM_SRGB;
@@ -1325,18 +1320,15 @@ public:
       if (half4) { // 4 meios-floats por pixel -> RGBA8 saturado; NaN/negativo viram 0
         const auto* hs = reinterpret_cast<const std::uint16_t*>(src);
         for (u32 i = 0; i < w * 4; ++i) {
-          const std::uint16_t hv = hs[i];
-          const int e = (hv >> 10) & 31, mant = hv & 1023;
-          float f = e == 0 ? mant / 1024.f * (1.f / 16384.f) : (e == 31 ? (mant ? 0.f : 1e30f) : (1.f + mant / 1024.f) * std::ldexp(1.f, e - 15));
-          if (hv & 0x8000u) f = 0.f;
-          dst[i] = static_cast<u8>(f >= 1.f ? 255 : static_cast<int>(f * 255.f + 0.5f));
+          const float f = (hs[i] & 0x7FFFu) > 0x7C00u ? 0.f : std::clamp(halfToFloat(hs[i]), 0.f, 1.f);
+          dst[i] = static_cast<u8>(f * 255.f + 0.5f);
         }
         continue;
       }
       if (!bgra) std::memcpy(dst, src, static_cast<size_t>(w) * 4);
       else for (u32 x = 0; x < w; ++x) { dst[x * 4] = src[x * 4 + 2]; dst[x * 4 + 1] = src[x * 4 + 1]; dst[x * 4 + 2] = src[x * 4]; dst[x * 4 + 3] = src[x * 4 + 3]; }
     }
-    ctx->UnmapTextureSubresource(staging, 0, 0);
+    ctx->UnmapTextureSubresource(staging_, 0, 0);
     return true;
   }
 
@@ -1346,33 +1338,17 @@ public:
     if (!tex || (tex->GetDesc().Format != dl::TEX_FORMAT_RG16_FLOAT && tex->GetDesc().Format != dl::TEX_FORMAT_RGBA16_FLOAT)) return false;
     const auto& td = tex->GetDesc();
     const u32 nch = td.Format == dl::TEX_FORMAT_RGBA16_FLOAT ? 4u : 2u;   // RGBA16F tambem (Q-199: GBuf e cor pre-RT); out = w*h*nch floats
-    if (!staging_ || stagingW_ != td.Width || stagingH_ != td.Height || stagingFmt_ != td.Format) {
-      dl::TextureDesc sd = td;
-      sd.Name = "tool readback"; sd.Usage = dl::USAGE_STAGING; sd.BindFlags = dl::BIND_NONE; sd.CPUAccessFlags = dl::CPU_ACCESS_READ;
-      staging_.Release();
-      device->CreateTexture(sd, nullptr, &staging_);
-      stagingW_ = td.Width; stagingH_ = td.Height; stagingFmt_ = td.Format;
-    }
-    if (!staging_) return false;
-    dl::ITexture* staging = staging_;
-    dl::CopyTextureAttribs ca(tex, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION, staging, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    ctx->CopyTexture(ca);
-    ctx->WaitForIdle();
     dl::MappedTextureSubresource m;
-    ctx->MapTextureSubresource(staging, 0, 0, dl::MAP_READ, kind == Backend::GLES ? dl::MAP_FLAG_NONE : dl::MAP_FLAG_DO_NOT_WAIT, nullptr, m);
-    if (!m.pData) return false;
+    if (!mapReadback(tex, m)) return false;
     w = td.Width; h = td.Height;
     out.resize(static_cast<size_t>(w) * h * nch);
     for (u32 y = 0; y < h; ++y) {
       const auto* hs = reinterpret_cast<const std::uint16_t*>(static_cast<const u8*>(m.pData) + static_cast<size_t>(y) * m.Stride);
       for (u32 i = 0; i < w * nch; ++i) {
-        const std::uint16_t hv = hs[i];
-        const int e = (hv >> 10) & 31, mant = hv & 1023;
-        float f = e == 0 ? mant / 1024.f * (1.f / 16384.f) : (e == 31 ? 1e30f : (1.f + mant / 1024.f) * std::ldexp(1.f, e - 15));
-        out[static_cast<size_t>(y) * w * nch + i] = (hv & 0x8000u) ? -f : f;
+        out[static_cast<size_t>(y) * w * nch + i] = halfToFloat(hs[i]);
       }
     }
-    ctx->UnmapTextureSubresource(staging, 0, 0);
+    ctx->UnmapTextureSubresource(staging_, 0, 0);
     return true;
   }
 
@@ -1430,7 +1406,7 @@ public:
     AsyncBuf& s = slotObj.ring[freeIdx];
     dl::ITexture* tex = nullptr;
     if (auto* t0 = obj<dl::ITexture>(t, Kind::Texture)) tex = t0;
-    else if (swapchain && t == backbufferHandle_) tex = swapchain->GetCurrentBackBufferRTV()->GetTexture();
+    else if (isBackbuffer(t)) { if (auto* v = windowRtv()) tex = v->GetTexture(); }
     if (!tex) return result ? result : -1;
     const auto& td = tex->GetDesc();
     if (td.Format != dl::TEX_FORMAT_RGBA8_UNORM && td.Format != dl::TEX_FORMAT_RGBA8_UNORM_SRGB && td.Format != dl::TEX_FORMAT_BGRA8_UNORM && td.Format != dl::TEX_FORMAT_BGRA8_UNORM_SRGB) return -1;
@@ -1567,6 +1543,19 @@ public:
   }
   // Dados do pipeline do handle, ou nulo.
   PipelineData* pipelineData(Handle h) { auto it = pipelines_.find(h.index); return it == pipelines_.end() ? nullptr : &it->second; }
+  // Alvos da janela: os da swapchain, menos no OpenGL, onde sao texturas da engine (ver gl_window_target.hpp).
+  dl::ITextureView* windowRtv() {
+#if TOOL_HAS_OPENGL
+    if (kind == Backend::GLES) return glWindow_.ensure(device, swapchain) ? glWindow_.rtv() : nullptr;
+#endif
+    return swapchain->GetCurrentBackBufferRTV();
+  }
+  dl::ITextureView* windowDsv() {
+#if TOOL_HAS_OPENGL
+    if (kind == Backend::GLES) return glWindow_.dsv();
+#endif
+    return swapchain->GetDepthBufferDSV();
+  }
   // Verdadeiro se h e o handle do backbuffer desta swapchain.
   bool isBackbuffer(Handle h) const { return swapchain && h == backbufferHandle_ && !h.isNull(); }
   // Reporta erro de uso da API (TOOL-E135).
@@ -1675,7 +1664,7 @@ private:
   struct SamplerView { u32 samplerIdx = 0; dl::RefCntAutoPtr<dl::ITextureView> view; };
   struct Grave { dl::RefCntAutoPtr<dl::IDeviceObject> obj; dl::RefCntAutoPtr<dl::IShaderResourceBinding> pipe; std::vector<dl::RefCntAutoPtr<dl::ITextureView>> views; dl::Uint64 fence = 0; };   // fence = fim do quadro em que foi destruido
   std::vector<Grave> graveyard_;
-  u64 frameNo_ = 0;
+  std::atomic<u64> frameNo_{0};   // as threads que pre-compilam shaders tambem leem
   HandleAllocator ids_;
   std::unordered_map<u32, Kind> kinds_;
   std::unordered_map<u32, dl::RefCntAutoPtr<dl::IDeviceObject>> objs_;
@@ -1694,11 +1683,8 @@ public:
   void begin(TextureId target, TextureId depth, f32 r, f32 g, f32 b, f32 a, f32 clearDepthVal = 1.f) override {
     if (open_) d_.err("begin() dentro de begin()");
     open_ = true;
-    dl::ITextureView* rtv = nullptr; dl::ITextureView* dsv = nullptr;
-    if (d_.isBackbuffer(target)) { rtv = d_.swapchain->GetCurrentBackBufferRTV(); dsv = d_.swapchain->GetDepthBufferDSV(); }
-    else if (auto* t = d_.obj<dl::ITexture>(target, DiligentDevice::Kind::Texture)) rtv = t->GetDefaultView(dl::TEXTURE_VIEW_RENDER_TARGET);
+    auto [rtv, dsv] = views(target, depth);
     if (!rtv) { d_.err("begin() com alvo invalido"); open_ = false; return; }
-    if (!depth.isNull()) { if (auto* t = d_.obj<dl::ITexture>(depth, DiligentDevice::Kind::Texture)) dsv = t->GetDefaultView(dl::TEXTURE_VIEW_DEPTH_STENCIL); }
     dl::ITextureView* rtvs[] = {rtv};
     applyRenderTargets(rtvs, 1, dsv);
     const float clear[4] = {r, g, b, a};
@@ -1712,7 +1698,7 @@ public:
     if (!targets || count == 0 || count > 8) { d_.err("beginMrt() com contagem invalida (1..8)"); open_ = false; return; }
     dl::ITextureView* rtvs[8] = {};
     for (u32 i = 0; i < count; ++i) {
-      if (d_.isBackbuffer(targets[i]) && d_.swapchain) rtvs[i] = d_.swapchain->GetCurrentBackBufferRTV();
+      if (d_.isBackbuffer(targets[i]) && d_.swapchain) rtvs[i] = d_.windowRtv();
       else if (auto* t = d_.obj<dl::ITexture>(targets[i], DiligentDevice::Kind::Texture)) rtvs[i] = t->GetDefaultView(dl::TEXTURE_VIEW_RENDER_TARGET);
       if (!rtvs[i]) { d_.err("beginMrt() com alvo invalido"); open_ = false; return; }
     }
@@ -1734,11 +1720,8 @@ public:
   void beginKeep(TextureId target, TextureId depth) override {
     if (open_) d_.err("beginKeep() dentro de begin()");
     open_ = true;
-    dl::ITextureView* rtv = nullptr; dl::ITextureView* dsv = nullptr;
-    if (d_.isBackbuffer(target)) { rtv = d_.swapchain->GetCurrentBackBufferRTV(); dsv = d_.swapchain->GetDepthBufferDSV(); }
-    else if (auto* t = d_.obj<dl::ITexture>(target, DiligentDevice::Kind::Texture)) rtv = t->GetDefaultView(dl::TEXTURE_VIEW_RENDER_TARGET);
+    auto [rtv, dsv] = views(target, depth);
     if (!rtv) { d_.err("beginKeep() com alvo invalido"); open_ = false; return; }
-    if (!depth.isNull()) { if (auto* t = d_.obj<dl::ITexture>(depth, DiligentDevice::Kind::Texture)) dsv = t->GetDefaultView(dl::TEXTURE_VIEW_DEPTH_STENCIL); }
     dl::ITextureView* rtvs[] = {rtv};
     applyRenderTargets(rtvs, 1, dsv);
   }
@@ -1746,10 +1729,8 @@ public:
   // Atualiza targetW_/targetH_, viewport e scissor correspondentes ao novo alvo.
   void setTargets(TextureId target, TextureId depth) override {
     if (!check()) return;
-    dl::ITextureView* rtv = nullptr; dl::ITextureView* dsv = nullptr;
-    if (auto* t = d_.obj<dl::ITexture>(target, DiligentDevice::Kind::Texture)) rtv = t->GetDefaultView(dl::TEXTURE_VIEW_RENDER_TARGET);
+    auto [rtv, dsv] = views(target, depth);
     if (!rtv) { d_.err("setTargets() com alvo invalido"); return; }
-    if (!depth.isNull()) { if (auto* t = d_.obj<dl::ITexture>(depth, DiligentDevice::Kind::Texture)) dsv = t->GetDefaultView(dl::TEXTURE_VIEW_DEPTH_STENCIL); }
     dl::ITextureView* rtvs[] = {rtv};
     applyRenderTargets(rtvs, 1, dsv);
   }
@@ -1998,6 +1979,14 @@ public:
   void endGpuZone() override { d_.gpuZoneEnd(); }
 
 private:
+  // Vistas de cor e profundidade dos alvos. O backbuffer traz a profundidade dele; `depth`, se houver, tem prioridade.
+  std::pair<dl::ITextureView*, dl::ITextureView*> views(TextureId target, TextureId depth) {
+    dl::ITextureView* rtv = nullptr; dl::ITextureView* dsv = nullptr;
+    if (d_.isBackbuffer(target)) { rtv = d_.windowRtv(); dsv = d_.windowDsv(); }
+    else if (auto* t = d_.obj<dl::ITexture>(target, DiligentDevice::Kind::Texture)) rtv = t->GetDefaultView(dl::TEXTURE_VIEW_RENDER_TARGET);
+    if (!depth.isNull()) { if (auto* t = d_.obj<dl::ITexture>(depth, DiligentDevice::Kind::Texture)) dsv = t->GetDefaultView(dl::TEXTURE_VIEW_DEPTH_STENCIL); }
+    return {rtv, dsv};
+  }
   // Confirma que a lista esta aberta. Senao gera erro.
   bool check() { if (!open_) d_.err("comando fora de begin()/end()"); return open_; }
   // Ligacao de recursos: com pipeline de compute ligado dispensa begin()/end(); senao exige lista aberta.

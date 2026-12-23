@@ -101,7 +101,7 @@ public:
       if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     megaVbCap_ = megaIbCap_ = 0; megaVbUsed_ = megaIbUsed_ = 0;
     instCap_ = groupsCap_ = visCap_ = argsCap_ = fullPackCap_ = xformPackCap_ = 0;
-    count_ = groupCount_ = 0; ready_ = false; needBulk_ = true; layoutSerial_ = 0; emUid_ = 0;
+    count_ = groupCount_ = 0; ready_ = false; needBulk_ = true; emUid_ = 0;
     dev_ = nullptr;
   }
 
@@ -112,7 +112,7 @@ public:
     const auto t0 = std::chrono::steady_clock::now();
     bytesLast_ = 0; fullLast_ = xformLast_ = 0; bulkLast_ = false;
     if (em.uid() != emUid_) {   // outro Entity Manager (cena nova): nada do que a GPU guardou vale
-      meshes_.clear(); megaVbUsed_ = megaIbUsed_ = 0; needBulk_ = true; layoutSerial_ = 0; groupCount_ = 0; emUid_ = em.uid();
+      meshes_.clear(); megaVbUsed_ = megaIbUsed_ = 0; needBulk_ = true; groupCount_ = 0; emUid_ = em.uid();
     }
     EmUpdates up;
     em.takeUpdates(up);
@@ -232,7 +232,7 @@ public:
   }
   u32 instanceCount() const { return count_; }
   u32 groupCountGpu() const { return groupCount_; }
-  u64 layoutSerial() const { return layoutSerial_; }   // sobe quando a tabela de grupos/malhas foi regravada (o desenho refaz o que depende dela)
+  u64 layoutSerial() const { return layoutSerial_; }   // NUNCA volta (nem ao trocar de Entity Manager): quem guarda o ultimo valor compara so ele. Sobe quando a tabela de grupos/malhas foi regravada (o desenho refaz o que depende dela)
   u64 contentSerial() const { return contentSerial_; } // sobe quando instancias/transformacoes mudaram (invalida cache de point shadow)
 
   // ---- estatisticas do ultimo update ----

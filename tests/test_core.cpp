@@ -1,6 +1,8 @@
 #include "test.hpp"
 #include "tool/core/handle.hpp"
+#include "tool/core/parallel.hpp"
 #include "tool/core/tags.hpp"
+#include <algorithm>
 
 using namespace tool;
 
@@ -56,4 +58,10 @@ TEST(tag_registry_find_and_rename) {
   CHECK(t.rename(a, "jogador") && t.name(a) == "jogador" && t.find("jogador") == a && t.find("player") == kInvalidIndex);
   CHECK(!t.rename(a, "enemy") && !t.rename(a, "") && !t.rename(a, std::string(41, 'x')) && !t.rename(99, "x")); // duplicado/vazio/longo/id invalido
   CHECK(t.name(b) == "enemy" && t.intern("jogador") == a);
+}
+
+TEST(thread_budget_reads_setting) {
+  CHECK(threadBudget(nullptr, 8) == 8 && threadBudget("", 8) == 8 && threadBudget("1", 8) == 1 && threadBudget("3", 8) == 3);
+  CHECK(threadBudget("0", 8) == 8 && threadBudget("-1", 8) == 8 && threadBudget("2x", 8) == 8 && threadBudget("99", 8) == 8 && threadBudget("1", 0) == 1);
+  CHECK(ParallelPool::get().threads() == std::min(threadBudget(), ParallelPool::kMaxThreads));
 }

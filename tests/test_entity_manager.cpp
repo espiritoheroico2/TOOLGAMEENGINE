@@ -373,3 +373,16 @@ TEST(sim_lod_and_anim_state_contracts) {
   advanceAnim(a, 0.1f, 0.0f, true);
   CHECK(std::abs(a.time - 0.25f) < 1e-5f);
 }
+
+// Opcoes do material num float: com o bit 23 (alfa da textura) o valor passa de 2^23, onde somar 0,5 antes de converter
+// muda o inteiro. Trocar so os bits de reflexo nao pode apagar a textura nem o modo de sombreamento.
+TEST(proxy_reflection_bits_keep_sprite_options) {
+  tool::render::ProxyParams p;
+  p.texInfo[2] = tool::render::packShaderInfo(true, 1, 0.f, 0.f, 3u, false, false, true);
+  tool::render::setProxyReflectionBits(p, 0u);
+  const auto v = static_cast<tool::u32>(p.texInfo[2]);
+  CHECK((v & 1u) == 1u);
+  CHECK(((v >> 1u) & 15u) == 1u);
+  CHECK(((v >> tool::render::kProxyReflShift) & 3u) == 0u);
+  CHECK((v & tool::render::kProxyTexAlphaBit) != 0u);
+}

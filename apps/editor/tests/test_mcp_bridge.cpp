@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <string>
+#include <thread>
 
 namespace {
 int gFailures = 0;
@@ -99,6 +100,33 @@ int main() {
     Check(Contains(mb::handleLine("{\"id\":23,\"method\":\"tools/call\",\"params\":{\"name\":\"project_list_files\"}}", be), "\"isError\":false"),
           "project_list_files sem arguments passa");
   }
+
+#if defined(_WIN32)
+  {   // Editor preso: aceita a conexao e nunca responde. A ponte tem de voltar no prazo, e dizer que foi prazo.
+    const std::string pipe = "\\\\.\\pipe\\tool_mcp_bridge_test_" + std::to_string(GetCurrentProcessId());
+    HANDLE srv = CreateNamedPipeA(pipe.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED, PIPE_TYPE_BYTE, 1, 4096, 4096, 0, nullptr);
+    std::string reply;
+    const ULONGLONG t0 = GetTickCount64();
+    Check(mb::pipeRoundTrip({pipe, "tok", ""}, "{}", reply, 300) == mb::PipeResult::TimedOut, "servidor mudo -> TimedOut");
+    Check(GetTickCount64() - t0 < 5000, "servidor mudo nao prende a ponte");
+    CloseHandle(srv);
+    Check(mb::pipeRoundTrip({pipe, "tok", ""}, "{}", reply, 300) == mb::PipeResult::NoEditor, "sem servidor -> NoEditor");
+    // Servidor que responde: a leitura em duas partes tambem funciona.
+    srv = CreateNamedPipeA(pipe.c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE, 1, 4096, 4096, 0, nullptr);
+    std::thread th([srv] {
+      ConnectNamedPipe(srv, nullptr);
+      char b[64]; DWORD n = 0;
+      ReadFile(srv, b, sizeof b, &n, nullptr);
+      WriteFile(srv, "{\"ok\":", 6, &n, nullptr);
+      Sleep(50);
+      WriteFile(srv, "true}\n", 6, &n, nullptr);
+      FlushFileBuffers(srv);
+    });
+    Check(mb::pipeRoundTrip({pipe, "tok", ""}, "{}", reply, 5000) == mb::PipeResult::Ok && reply == "{\"ok\":true}", "resposta em duas partes");
+    th.join();
+    CloseHandle(srv);
+  }
+#endif
 
   std::printf("%s\n", gFailures == 0 ? "todos os testes passaram" : "HA FALHAS");
   return gFailures == 0 ? 0 : 1;

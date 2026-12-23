@@ -113,15 +113,13 @@ bool loadDdsMemory(const std::string& bytes, tool::Texture& out, std::string* er
     return !dst.empty();
   };
 
+  // So a cadeia de mips: ela ja tem o nivel 0, e uma copia em bcN dobraria a memoria dele.
   if (fmt == DdsFmt::Bc1) {
     if (!readMips(out.bc1Mips)) { if (err) *err = "empty DDS BC1 data"; return false; }
-    out.bc1 = out.bc1Mips[0];
   } else if (fmt == DdsFmt::Bc3) {
     if (!readMips(out.bc3Mips)) { if (err) *err = "empty DDS BC3 data"; return false; }
-    out.bc3 = out.bc3Mips[0];
   } else { // Bc5 (ATI2 / BC5U)
     if (!readMips(out.bc5Mips)) { if (err) *err = "empty DDS BC5 data"; return false; }
-    out.bc5 = out.bc5Mips[0];
   }
 
   out.id = gNextId++;

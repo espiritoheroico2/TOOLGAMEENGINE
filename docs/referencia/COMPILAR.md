@@ -12,7 +12,7 @@ Saida: `Projeto Final/ToolEditor(.exe)`. O registro fica em `build_log.txt`.
 
 **Atencao:** sem argumentos, o `build_editor.bat` usa o preset `editor-gpu-dx12` (Vulkan, OpenGL e Direct3D 12) e compila em `out/`. Ele precisa de Python 3, de Git (para aplicar `cmake/patches/`) e de `third_party/DiligentCore` (clonado ou baixado pelo CMake). Outras opcoes do script: `gpu nodx12` (preset `editor-gpu`) e `norun`.
 
-SDL3, SpriteUi, LightPrism, Newtoon, stb e miniaudio estao em `third_party/`. O ImGui foi removido.
+SDL3, SpriteUi, LightPrism, Newtoon, PrincipiaSound (som), stb e miniaudio (som fora do Windows, sem teste) estao em `third_party/`. O ImGui foi removido.
 
 ## Presets
 | Preset | Para que serve |
@@ -21,8 +21,12 @@ SDL3, SpriteUi, LightPrism, Newtoon, stb e miniaudio estao em `third_party/`. O 
 | `editor-gpu` | editor com Vulkan e OpenGL (DiligentCore) |
 | `editor-gpu-dx12` | o anterior mais Direct3D 12; grava em `out/` |
 | `editor-gpu-dx11` | editor-gpu com Direct3D 11; grava em `out-dx11/` |
-| `dev` / `test` / `release` / `asan` | nucleo, testes e sandbox, sem janela nem GPU |
+| `dev` / `test` / `release` / `asan` | nucleo, testes e sandbox, sem janela nem GPU (`asan` so com Clang ou GCC) |
+| `asan-msvc` | nucleo, testes e fuzzers com AddressSanitizer no Visual Studio |
 | `full` / `ci-full` / `beta` | tudo ligado, inclusive testes de GPU; `TOOL_OUTPUT_TO_FINAL=OFF` |
+
+**Oficiais** (usados e conferidos no Windows): `editor-gpu-dx12`, que gera o editor entregue, e `asan-msvc`.
+**Sem garantia:** os outros. Nenhum tem execucao registrada nesta fase do projeto; os de Clang/GCC, Linux e macOS nunca foram verificados aqui.
 
 Comandos: `cmake --preset <nome> && cmake --build --preset <nome>`. CMake 3.25 ou mais novo.
 
@@ -31,8 +35,10 @@ Comandos: `cmake --preset <nome> && cmake --build --preset <nome>`. CMake 3.25 o
 ## Testes
 - Nucleo: `cmake --preset dev && cmake --build --preset dev && ctest --preset dev`
 - Editor: `ctest --preset editor`, ou, no build de `out/`, `ctest --test-dir out -C Release`
+- Memoria e fuzzers (Windows): `cmake --preset asan-msvc && cmake --build --preset asan-msvc`; depois rode `tool_tests`, os outros executaveis de teste e `fuzz_<alvo> [iteracoes] [semente]` com `VC\Tools\MSVC\<versao>\bin\Hostx64\x64` no PATH (DLL do ASan)
 - Selftest do editor: `"Projeto Final/ToolEditor.exe" --selftest`
-- Estado no build de 22/12 (21:34): selftest 1.161/0; ctest 140/141 (so `gpu_test_opengl` falha, falha antiga).
+- Estado no build de 23/12 (08:20): selftest 1.176/0; ctest 169 de 170 (`window_api_switch` precisa da janela à frente).
+- O editor usa `editor_state.hpp` pré-compilado (cerca de 1,8 GB em `out/`). Para conferir includes ou poupar disco: `-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON`.
 
 ## GPU
 O DiligentCore v2.5.6 nao e versionado no repositorio. Se `third_party/DiligentCore` nao existir, o CMake tenta baixa-lo; para clonar a mao:

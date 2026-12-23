@@ -90,8 +90,8 @@ void main() {
     if (clipId != 0u) {
         vec2 cvHalf = max((cv.rect.zw - cv.rect.xy) * 0.5, vec2(0.0));
         vec2 cvCenter = (cv.rect.xy + cv.rect.zw) * 0.5;
-        vec2 fbCoord = vec2(gl_FragCoord.x, u_params.viewportAndSrgb.y - gl_FragCoord.y);
-        float dClip = sdRoundedBox4(fbCoord - cvCenter, cvHalf, cv.cornerRadii);
+        // Sem inverter: o vertice ja entrega a origem no topo, como no HLSL.
+        float dClip = sdRoundedBox4(gl_FragCoord.xy - cvCenter, cvHalf, cv.cornerRadii);
         float clipAa = max(fwidth(dClip), 0.0001);
         clipCov = clamp(0.5 - dClip / clipAa, 0.0, 1.0);
         if (clipCov <= 0.0001) discard;

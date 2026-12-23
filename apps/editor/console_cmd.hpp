@@ -4,8 +4,10 @@
 // pelos testes headless (Etapa A). Servira de base para leitura (B), controle (C) e canal externo (D).
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <exception>
 #include <functional>
 #include <map>
@@ -15,7 +17,24 @@
 #include <utility>
 #include <vector>
 
+#include "json_text.hpp"
+
 namespace editor::console_cmd {
+
+// Mesma funcao do json_text.hpp: uma fonte so para o console e o MCP.
+using ::editor::json_text::jsonEscape;
+
+// Numeros e booleanos em texto JSON (NaN vira 0); fonte unica para console e Cena.
+inline std::string jn(double v, int dec = 3) {
+  if (!std::isfinite(v)) v = 0.0;
+  char buf[48];
+  std::snprintf(buf, sizeof buf, "%.*f", dec, v);
+  return buf;
+}
+
+inline const char* jb(bool v) { return v ? "true" : "false"; }
+
+inline std::string q(std::string_view s) { return "\"" + jsonEscape(s) + "\""; }
 
 // Nivel de permissao do comando: Danger exige confirmacao (Etapa D/6); Read e Edit livres no painel.
 enum class Perm : std::uint8_t { Read, Edit, Danger };
@@ -86,33 +105,6 @@ inline const char* permName(Perm p) {
 }
 
 }  // namespace detail
-
-// Escapa conteudo para string JSON, sem aspas em volta.
-inline std::string jsonEscape(std::string_view s) {
-  static constexpr char kHex[] = "0123456789abcdef";
-  std::string out;
-  out.reserve(s.size());
-  for (char ch : s) {
-    const unsigned char uc = static_cast<unsigned char>(ch);
-    switch (uc) {
-      case '"': out += "\\\""; break;
-      case '\\': out += "\\\\"; break;
-      case '\n': out += "\\n"; break;
-      case '\r': out += "\\r"; break;
-      case '\t': out += "\\t"; break;
-      default:
-        if (uc < 0x20) {
-          out += "\\u00";
-          out.push_back(kHex[(uc >> 4) & 0x0f]);
-          out.push_back(kHex[uc & 0x0f]);
-        } else {
-          out.push_back(ch);
-        }
-        break;
-    }
-  }
-  return out;
-}
 
 inline Result okText(std::string text, std::string dataJson = "null") {
   Result r;

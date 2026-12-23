@@ -108,7 +108,7 @@ inline f32 packShaderInfo(bool hasTex, u8 shaderMode, f32 clearcoat = 0.f, f32 t
 }
 // Troca so os bits de reflexo de um proxy ja empacotado (texInfo.z), sem mexer no resto. Usado pelo EM por camada.
 inline void setProxyReflectionBits(ProxyParams& p, u32 reflBits) {
-  const u32 v = static_cast<u32>(p.texInfo[2] + 0.5f);
+  const u32 v = static_cast<u32>(p.texInfo[2]);   // inteiro exato: somar 0,5 mudaria o valor com o bit 23 ligado
   const u32 keep = v & (((1u << kProxyReflShift) - 1u) | kProxySspBit | kProxyNearestBit | kProxyTexAlphaBit);
   p.texInfo[2] = static_cast<f32>(keep | ((reflBits & 3u) << kProxyReflShift));
 }

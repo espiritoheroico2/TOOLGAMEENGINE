@@ -52,6 +52,9 @@ typedef struct ToolScriptCtx {
 typedef void (*ToolScriptStartFn)(ToolScriptCtx* ctx);
 typedef void (*ToolScriptUpdateFn)(ToolScriptCtx* ctx, float dt);
 typedef void (*ToolScriptEventFn)(ToolScriptCtx* ctx, const char* eventName);
+// ToolScript_Cleanup (opcional): uma vez por instancia iniciada, ao parar o Play, recarregar os scripts ou destruir o
+// objeto. No Stop e na recarga os comandos enviados por ele sao descartados.
+typedef void (*ToolScriptCleanupFn)(ToolScriptCtx* ctx);
 
 #ifdef __cplusplus
 }

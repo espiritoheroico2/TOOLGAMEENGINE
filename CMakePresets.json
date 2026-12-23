@@ -78,6 +78,17 @@
       }
     },
     {
+      "name": "asan-msvc",
+      "inherits": "base",
+      "displayName": "ASan no Visual Studio, com os fuzzers (Windows)",
+      "cacheVariables": {
+        "TOOL_DEBUG_LEVEL": "2",
+        "TOOL_BUILD_FUZZ": "ON",
+        "TOOL_BUILD_SANDBOX": "OFF",
+        "CMAKE_CXX_FLAGS": "-DWIN32 -D_WINDOWS -EHsc -fsanitize=address"
+      }
+    },
+    {
       "name": "full",
       "displayName": "Dev + SDL3 + som",
       "inherits": "dev",
@@ -149,6 +160,11 @@
     {
       "name": "asan",
       "configurePreset": "asan"
+    },
+    {
+      "name": "asan-msvc",
+      "configurePreset": "asan-msvc",
+      "configuration": "RelWithDebInfo"
     },
     {
       "name": "full",

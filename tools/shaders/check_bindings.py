@@ -6,9 +6,13 @@ O que checa:
      IblBrdfLut e Instances). O D3D11/D3D12 rejeita isso, e o GLSL gerado recebe um binding repetido.
      Cada variante com #define (ex.: PBR_LEGACY_OBJECT) e checada separadamente.
   2) GLSL (assets/shaders/glsl/*.glsl): dois layout(binding = N) iguais no mesmo arquivo.
-  3) Limite de UBO: no pbr, VS + PS nao podem passar de 8 cbuffers (limite do Vulkan, ver pbr.hlsl).
+  3) Limite por pipeline grafico: VS + PS somam no maximo 8 cbuffers e 8 buffers de armazenamento (limite de buffers
+     dinamicos da RX 6500 XT no Vulkan). Um buffer lido nos dois estagios conta duas vezes. pbr_object esta em 8.
   4) Samplers: todo SamplerState precisa ser imutavel (PipelineDesc::immutableSamplers). Fora disso ele gasta o heap de
      samplers do D3D12 a cada desenho; o heap tem teto de 2048 na API e, cheio, derruba o programa.
+
+  5) Limite de SSBO: cada entrada de compute que a engine carrega usa no maximo 8 buffers de armazenamento. O Diligent os
+     cria como dinamicos, e a RX 6500 XT aceita 8 por pipeline (maxDescriptorSetStorageBuffersDynamic).
 
 Uso: python3 tools/shaders/check_bindings.py   (sai com 1 se achar conflito)
 """
@@ -29,6 +33,7 @@ VARIANTS = {
 }
 # Arquivos de passe com entradas diferentes; checamos todos os .hlsl de primeiro nivel.
 UBO_LIMIT = 8
+SSBO_LIMIT = 8
 # So a IblEvaluate da Light Prism o le, e nenhum shader da engine a chama: o compilador o remove.
 UNUSED_SAMPLERS = {"IblSampler"}
 
@@ -87,12 +92,9 @@ def check_hlsl(errors):
             for key, owners in sorted(seen.items()):
                 if len(owners) > 1:
                     errors.append(f"HLSL {tag}: registrador {key[0]}{key[1]} usado por {', '.join(owners)}")
-            if name == "pbr.hlsl":
-                ubo = {}
-                for m in re.finditer(r'cbuffer\s+(\w+)\s*:\s*register\(\s*b(\d+)', src):
-                    ubo.setdefault(m.group(1), int(m.group(2)))
-                if len(ubo) > UBO_LIMIT:
-                    errors.append(f"HLSL {tag}: {len(ubo)} cbuffers (limite {UBO_LIMIT})")
+            for kind, limit, stages in graphics_buffers(src):
+                if sum(map(len, stages)) > limit:
+                    errors.append(f"HLSL {tag}: VS + PS usam {sum(map(len, stages))} {kind} (limite {limit}): VS {stages[0]}, PS {stages[1]}")
 
 
 def check_glsl(errors):
@@ -120,13 +122,17 @@ def check_glsl(errors):
                 errors.append(f"GLSL {name}: {kind} binding {b} usado por {', '.join(owners)}")
 
 
-def check_samplers(errors):
+def engine_code():
     code = ""
     for top in ("engine", "apps"):
         for base, _, files in os.walk(os.path.join(ROOT, top)):
             for f in files:
                 if f.endswith((".hpp", ".cpp")):
                     code += open(os.path.join(base, f), encoding="utf-8", errors="replace").read()
+    return code
+
+
+def check_samplers(errors, code):
     fixed = set(re.findall(r'\{\s*"(\w+)"\s*,\s*\{\s*[\w:]*FilterMode::', code))
     for name in sorted(f for f in os.listdir(HLSL) if f.endswith(".hlsl")):
         src = active_lines(flatten(os.path.join(HLSL, name), set()), set())   # TOOL_COMBINED_SAMPLERS (OpenGL) fica de fora
@@ -134,9 +140,76 @@ def check_samplers(errors):
             errors.append(f"HLSL {name}: sampler {s} fora de PipelineDesc::immutableSamplers")
 
 
+SSBO = re.compile(r'\b(?:RW)?(?:StructuredBuffer|ByteAddressBuffer)\b\s*(?:<[^;>]*>)?\s*(\w+)\s*(?::\s*register|;)')
+FUNC = re.compile(r'^[ \t]*(?:\[[^\]\n]*\]\s*)*(?:static\s+|inline\s+)*\w+\s+(\w+)\s*\([^;{}]*\)\s*(?::\s*\w+\s*)?\{', re.M)
+
+
+CBUFFER = re.compile(r'\bcbuffer\s+(\w+)[^{;]*\{(.*?)\}', re.S)
+LOCAL = re.compile(r'\b(?:float|half|int|uint|bool)(?:\d(?:x\d)?)?\s+(\w+[^;(){]*)')
+COMMENT = re.compile(r'//[^\n]*|/\*.*?\*/', re.S)
+
+
+def words_by_entry(src, is_entry):
+    """{entrada: palavras que ela alcanca, seguindo as chamadas de funcao}. src sem comentarios."""
+    words, entries = {}, []
+    for m in FUNC.finditer(src):
+        depth, i = 1, m.end()
+        while depth and i < len(src):
+            depth += (src[i] == '{') - (src[i] == '}')
+            i += 1
+        # Fora da conta: x.campo e o que a funcao declara (parametro ou variavel), que esconde o nome global.
+        local = {n for d in LOCAL.findall(src[m.start():i]) for n in re.findall(r'(\w+)\s*(?:=[^,;]*)?(?:,|$)', d)}
+        words.setdefault(m.group(1), set()).update(set(re.findall(r'(?<![\w.])\w+', src[m.end():i])) - local)   # sobrecargas juntas
+        if is_entry(m):
+            entries.append(m.group(1))
+    out = {}
+    for e in entries:
+        seen, todo = set(), [e]
+        while todo:
+            f = todo.pop()
+            if f not in seen:
+                seen.add(f)
+                todo += words[f] & words.keys()
+        out[e] = set().union(*(words[f] for f in seen))
+    return out
+
+
+def ssbos_by_entry(src):
+    """{entrada de compute: buffers de armazenamento que ela alcanca}."""
+    src = COMMENT.sub('', src)
+    buffers = set(SSBO.findall(src))
+    compute = lambda m: re.search(r'\[numthreads', src[max(0, m.start() - 80):m.start(1)], re.I)
+    return {e: sorted(buffers & w) for e, w in words_by_entry(src, compute).items()}
+
+
+def graphics_buffers(src):
+    """[(tipo, limite, (pior VS, pior PS))]. Nao sabe quais entradas formam par: soma o pior caso de cada estagio."""
+    src = COMMENT.sub('', src)
+    members = {name: set(re.findall(r'(\w+)\s*(?:\[[^\]]*\])?\s*;', body)) for name, body in CBUFFER.findall(src)}
+    ssbo = set(SSBO.findall(src))
+    ubo_of = lambda w: sorted(n for n, m in members.items() if m & w)
+    reach = {s: list(words_by_entry(src, lambda m, s=s: m.group(1).startswith(s) or m.group(1).endswith(s)).values()) or [set()]
+             for s in ("VS", "PS")}
+    worst = lambda f: tuple(max((f(w) for w in reach[s]), key=len) for s in ("VS", "PS"))
+    return [("cbuffers", UBO_LIMIT, worst(ubo_of)), ("buffers de armazenamento", SSBO_LIMIT, worst(lambda w: sorted(ssbo & w)))]
+
+
+def check_ssbos(errors, code):
+    for base, _, files in os.walk(SHADERS):
+        for f in sorted(files):
+            if not f.endswith(".hlsl") or f.split(".")[0] not in code or base == SHADERS:   # os da raiz nao sao carregados
+                continue
+            src = active_lines(flatten(os.path.join(base, f), set()), set())
+            for entry, used in ssbos_by_entry(src).items():
+                if len(used) > SSBO_LIMIT:
+                    errors.append(f"HLSL {f} [{entry}]: {len(used)} buffers de armazenamento (limite {SSBO_LIMIT}): {', '.join(used)}")
+
+
 def main():
     errors = []
-    check_samplers(errors)
+    code = engine_code()
+    check_samplers(errors, code)
+    check_ssbos(errors, code)
     check_hlsl(errors)
     check_glsl(errors)
     if errors:

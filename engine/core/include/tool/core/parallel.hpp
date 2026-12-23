@@ -14,6 +14,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <exception>
 #include <functional>
 #include <mutex>
@@ -46,8 +47,22 @@ template <class P> inline bool spinFor(std::chrono::microseconds limit, P&& pred
 }
 } // namespace detail
 
+// Threads que a engine usa em trabalho paralelo, a partir do valor de TOOL_THREADS (nulo, vazio ou invalido = todos os nucleos).
+inline unsigned threadBudget(const char* setting, unsigned cores) {
+  cores = std::max(1u, cores);
+  if (!setting || *setting < '0' || *setting > '9') return cores;
+  char* end = nullptr;
+  const unsigned long n = std::strtoul(setting, &end, 10);
+  return *end || n == 0 ? cores : static_cast<unsigned>(std::min<unsigned long>(n, cores));
+}
+// TOOL_THREADS=1 roda parallelFor e o rasterizador da CPU numa thread so, para depurar. Lida uma vez.
+inline unsigned threadBudget() {
+  static const unsigned n = threadBudget(std::getenv("TOOL_THREADS"), std::thread::hardware_concurrency());
+  return n;
+}
+
 // Pool de threads persistente (singleton) usado pelo parallelFor.
-// Usa hardware_concurrency - 1 workers, limitado a kMaxThreads threads no total (contando a thread chamadora).
+// Usa threadBudget() - 1 workers, limitado a kMaxThreads threads no total (contando a thread chamadora).
 class ParallelPool {
 public:
   // Teto de threads no total (chamador + workers).
@@ -135,10 +150,9 @@ public:
   }
 
 private:
-  // Cria os workers (hardware_concurrency - 1, limitado a kMaxThreads - 1).
+  // Cria os workers (threadBudget() - 1, limitado a kMaxThreads - 1).
   ParallelPool() {
-    const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
-    const unsigned n = std::min(hw, kMaxThreads) - 1;
+    const unsigned n = std::min(threadBudget(), kMaxThreads) - 1;
     for (unsigned i = 0; i < n; ++i) workers_.emplace_back([this, i] { loop(i); });
   }
 

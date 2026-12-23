@@ -1,7 +1,7 @@
 # 12 — Melhoria de arquitetura em 10 etapas (ToolEngine + Light Prism)
 
 > Criado em 2026-12-22. Planejado por Claude (Opus) e Gemini Neon, a partir de duas auditorias externas conferidas contra o código atual.
-> **Estado (22/12/2026):** Etapa 1 com build e testes feitos às 21:34 (selftest 1.161/0, ctest 140/141), faltando conferir os baselines S0 a S3; Etapa 2 escrita; Etapa 3 parcial (OpenGL corrigido em teste isolado; 6 shaders divergentes abertos). Etapas 4 a 10 não iniciadas. As duas auditorias de 22/12 estão conferidas na seção 5 do [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md).
+> **Estado (22/12/2026):** Etapa 1 com build e testes feitos às 21:34 (selftest 1.161/0, ctest 140/141), faltando conferir os baselines S0 a S3; Etapa 2 escrita; Etapa 3 parcial (OpenGL corrigido em teste isolado; shaders unificados em 23/12; falta o limite de buffers). Etapas 4 a 10 não iniciadas. As duas auditorias de 22/12 estão conferidas na seção 5 do [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md).
 
 **Fontes**
 
@@ -61,6 +61,8 @@ A ordem segue três regras:
 ---
 
 ## 4. Regras de execução
+
+Valem as [140 leis](../140_LEIS_DE_ENGENHARIA.md). Abaixo fica só o que é próprio deste plano.
 
 - **Papéis:** Opus e Gemini Neon planejam e revisam. Hydrogen e Helium programam, em arquivos disjuntos. Claude valida, compila e testa.
 - **Segunda opinião:** todo diagnóstico e toda conclusão de etapa passam pelo Neon, quando houver créditos. Sem ele, a conferência é na documentação oficial.
@@ -173,7 +175,7 @@ O `Present` é o sintoma. A amostragem da pilha da thread principal mostrou que 
 - **Objetivo:** uma origem para cada shader e três backends coerentes.
 - **Trabalho:**
   1. Fonte única em `third_party/LightPrism/shaders`. O espelho em `assets/` é gerado e conferido por SHA-256 no `ctest`.
-  2. Reconciliar os 6 divergentes: `ClusterCullCount`, `ClusterCullFill`, `Cluster.hlsli`, `ClusterLighting.hlsli`, `Ibl.hlsli`, `Shadow.hlsli`. O que é da engine vira macro ou vai para `engine_shadows.hlsli`. `PointShadow.hlsli` fica na engine.
+  2. **Feito em 23/12.** Reconciliar os 6 divergentes: `ClusterCullCount`, `ClusterCullFill`, `Cluster.hlsli`, `ClusterLighting.hlsli`, `Ibl.hlsli`, `Shadow.hlsli`. O que é da engine vira macro ou vai para `engine_shadows.hlsli`. `PointShadow.hlsli` fica na engine.
   3. Corrigir `gpu_test_opengl`. **Feito em 22/12,** provado em executável isolado nas três APIs; falta o `ctest` do build único.
   4. `check_bindings.py` reprova qualquer pipeline acima de 8 UBOs ou 8 SSBOs dinâmicos. Hoje a contagem não cobre todos os pipelines.
   5. Tratar os avisos X3571, X3577, X4000 e X4714.

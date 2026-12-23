@@ -9,9 +9,8 @@ Todas as dependências abaixo permitem uso comercial sem royalties. **Confira a 
 |---|---|---|---|---|
 | Newtoon Physics | João Vitor Dias da Silva (dono da engine) | github.com/espiritoheroico2/Newtoon-Physics-for-engine | MIT | Física 3D (`engine/physics`) — completada e modificada aqui, com autorização do autor |
 | SDL3 | Sam Lantinga / libsdl.org | github.com/libsdl-org/SDL | zlib | Janela, entrada, gamepad (XInput/WGI no Windows) |
-| Dear ImGui (docking) | Omar Cornut | github.com/ocornut/imgui | MIT | Interface do editor |
-| imnodes | Johann Muszynski | github.com/Nelarius/imnodes | MIT | Editor de nós do Narrative Controller |
-| miniaudio | David Reid | github.com/mackron/miniaudio | MIT-0 / domínio público | Áudio |
+| Principia Sound System | João Vitor Dias da Silva (dono da engine) | `third_party/PrincipiaSound` (repositório próprio previsto) | MIT | Som: mixer, leitura de WAV, FLAC, MP3, Ogg Vorbis e MKV/WebM, saída no Windows |
+| miniaudio | David Reid | github.com/mackron/miniaudio | MIT-0 / domínio público | Só a saída de som fora do Windows, sem teste |
 | DiligentCore | Diligent Graphics | github.com/DiligentGraphics/DiligentCore | Apache-2.0 | Vulkan / OpenGL / D3D12 (v2.5.6) |
 | stb (se usado) | Sean Barrett | github.com/nothings/stb | MIT / domínio público | — (não usado hoje) |
 

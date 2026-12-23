@@ -99,6 +99,12 @@ private:
 };
 
 // Barramento de eventos: nomes viram ids, handlers se inscrevem e emit() passa pelo arbitro antes de chamar os handlers.
+// Contrato (leis 24 e 109):
+//  - uma thread so: sem trava. Outra thread entrega o pedido a dona do barramento, que emite.
+//  - sincrono: emit() so volta depois de todos os handlers; nada fica guardado para o quadro seguinte.
+//  - o payload pertence a quem emite e so vale durante o emit(): o handler que precisar dele depois copia.
+//  - o barramento e dono dos handlers ate ser destruido (nao ha cancelamento): o que eles capturam tem de viver mais que ele.
+//  - handler inscrito durante um emit() so recebe a partir do emit() seguinte.
 class EventBus {
 public:
   using Handler = std::function<void(const std::any&)>;

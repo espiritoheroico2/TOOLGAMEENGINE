@@ -75,7 +75,7 @@ VSOut VSMainEm(PrepassVSIn i) {
   o.nView = mul((float3x3)view, WorldNormal((float3x3)inst.world, i.normal));
   o.depthView = -vp.z;
   // Bits de reflexo da camada ficam no texInfo.z (bits 19..20, ver packShaderInfo em entity_manager.hpp).
-  float reflBits = float((uint(inst.texInfo.z + 0.5) >> 19u) & 3u);
+  float reflBits = float((uint(inst.texInfo.z) >> 19u) & 3u);
   o.mat = float3(inst.mat.xy, reflBits);
   return o;
 }

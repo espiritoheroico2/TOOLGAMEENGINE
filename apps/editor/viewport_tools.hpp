@@ -10,6 +10,7 @@
 // Os valores sao gravados direto no Transform do objeto (os mesmos campos do Inspector).
 #pragma once
 #include "editor_state.hpp"
+#include "editor_hier.hpp"   // inverseAffine
 
 #include <algorithm>
 #include <cmath>

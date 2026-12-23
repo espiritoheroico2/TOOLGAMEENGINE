@@ -1,0 +1,42 @@
+{
+ "13": {
+  "apps/editor/assets_spriteui.hpp": 1403,
+  "apps/editor/coding_panel.hpp": 1296,
+  "apps/editor/components.hpp": 1590,
+  "apps/editor/console_commands.hpp": 2062,
+  "apps/editor/editor_settings_controller.hpp": 1893,
+  "apps/editor/editor_state.hpp": 4537,
+  "apps/editor/editor_view_panels.hpp": 1870,
+  "apps/editor/editor_workspace_panels.hpp": 1676,
+  "apps/editor/help_content.hpp": 2251,
+  "apps/editor/hierarchy_panel.hpp": 1403,
+  "apps/editor/inspector_panel.hpp": 3497,
+  "apps/editor/main.cpp": 2244,
+  "apps/editor/mesh_edit.hpp": 1738,
+  "apps/editor/scene_view_panel.hpp": 1282,
+  "apps/editor/scenes_spriteui.hpp": 1219,
+  "apps/editor/settings_panel.hpp": 2071,
+  "apps/editor/shader_graph_panel.hpp": 1757,
+  "apps/editor/sprite_editor_panel.hpp": 1570,
+  "engine/render/include/tool/render/gpu_renderer.hpp": 6241,
+  "engine/render/include/tool/render/soft_renderer.hpp": 1209,
+  "engine/rhi_diligent/src/diligent_device.cpp": 2350,
+  "tests/test_render.cpp": 1410,
+  "third_party/Newtoon/include/tool/physics/newtoon_world.hpp": 2742,
+  "third_party/SpriteUi/tests/Visual/ElementCaptures.cpp": 1504,
+  "third_party/SpriteUi/tests/test_main.cpp": 1637
+ },
+ "136": {},
+ "15": {},
+ "32": {},
+ "36": {
+  "engine/platform/src/sdl_window.cpp": 2,
+  "tests/test_ai_core.cpp": 2,
+  "third_party/PrincipiaSound/include/pss/core/spsc_ring.hpp": 1,
+  "third_party/PrincipiaSound/src/core/sound.cpp": 1,
+  "third_party/PrincipiaSound/src/spatial/hrtf.cpp": 1,
+  "third_party/PrincipiaSound/tests/alloc_guard.hpp": 6,
+  "third_party/PrincipiaSound/tests/test_bigfile.cpp": 3,
+  "third_party/PrincipiaSound/tests/test_mixer.cpp": 1
+ }
+}

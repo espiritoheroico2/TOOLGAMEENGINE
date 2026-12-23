@@ -4,11 +4,13 @@
 // Ids de malha, material e textura sao gravados como numero; kNone vira -1. A semente (u64) vai como string decimal,
 // para nao perder bits acima de 2^53 (double).
 #pragma once
+#include <charconv>
 #include <optional>
 #include <string>
 #include <string_view>
 
 #include "tool/core/json.hpp"
+#include "tool/core/log.hpp"
 #include "tool/particles_ecs/material.hpp"
 #include "tool/particles_ecs/descriptors.hpp"
 
@@ -26,6 +28,20 @@ inline u32 id(const Json& j, const char* k, u32 d) {
   const f64 v = j[k].asNumber(-1);
   if (v < 0 || v >= 4294967295.0) return kNone;
   return static_cast<u32>(v);
+}
+// O arquivo continua abrindo com o padrao, mas o autor precisa saber que o efeito mudou.
+inline void warnInvalid(const char* field, const std::string& text) {
+  logWarn(std::string("TOOL-W161 Particulas: valor invalido em '") + field + "': \"" + text.substr(0, 64) + "\". Usado o padrao.");
+}
+// Semente (u64) gravada como texto decimal, ou d.
+inline u64 seed(const Json& j, const char* k, u64 d) {
+  const std::string text = str(j, k, "");
+  if (text.empty()) return d;
+  u64 v = 0;
+  const auto [end, err] = std::from_chars(text.data(), text.data() + text.size(), v);
+  if (err == std::errc{} && end == text.data() + text.size()) return v;
+  warnInvalid(k, text);
+  return d;
 }
 // Vetor [x, y, z] do campo k, ou d.
 inline Vec3 vec3(const Json& j, const char* k, Vec3 d) {
@@ -71,6 +87,7 @@ inline ModuleKind moduleKindFrom(const std::string& s) {
   if (s == "noise") return ModuleKind::Noise;
   if (s == "stretch") return ModuleKind::Stretch;
   if (s == "fluid") return ModuleKind::Fluid;
+  if (s != "gravity") warnInvalid("kind", s);
   return ModuleKind::Gravity;
 }
 
@@ -85,6 +102,7 @@ inline const char* shapeName(EmitShape s) {
 inline EmitShape shapeFrom(const std::string& s) {
   if (s == "sphere") return EmitShape::Sphere;
   if (s == "box") return EmitShape::Box;
+  if (s != "point") warnInvalid("shape", s);
   return EmitShape::Point;
 }
 
@@ -132,14 +150,7 @@ inline ModuleDesc moduleFromJson(const Json& j) {
   m.colorEnd = color(j, "color_end", m.colorEnd);
   m.amp = static_cast<f32>(num(j, "amp", m.amp));
   m.freq = static_cast<f32>(num(j, "freq", m.freq));
-  const std::string seed = str(j, "noise_seed", "");
-  if (!seed.empty()) {
-    try {
-      m.noiseSeed = std::stoull(seed);
-    } catch (...) {
-      m.noiseSeed = ModuleDesc{}.noiseSeed;   // texto invalido mantem o padrao
-    }
-  }
+  m.noiseSeed = seed(j, "noise_seed", m.noiseSeed);
   m.stretchFactor = static_cast<f32>(num(j, "stretch_factor", m.stretchFactor));
   m.fluidRadius = static_cast<f32>(num(j, "radius", m.fluidRadius));
   m.stiffness = static_cast<f32>(num(j, "stiffness", m.stiffness));
@@ -185,14 +196,7 @@ inline SpawnDesc spawnFromJson(const Json& j) {
   s.sizeMin = static_cast<f32>(num(j, "size_min", s.sizeMin));
   s.sizeMax = static_cast<f32>(num(j, "size_max", s.sizeMax));
   s.color = color(j, "color", s.color);
-  const std::string seed = str(j, "seed", "");
-  if (!seed.empty()) {
-    try {
-      s.seed = std::stoull(seed);   // texto invalido mantem o padrao (excecao capturada abaixo)
-    } catch (...) {
-      s.seed = SpawnDesc{}.seed;
-    }
-  }
+  s.seed = seed(j, "seed", s.seed);
   return s;
 }
 

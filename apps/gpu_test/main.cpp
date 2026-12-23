@@ -2,6 +2,7 @@
 // Teste de fumaca das APIs graficas reais: renderiza a mesma cena na GPU (via RHI/Diligent) e no
 // SoftRenderer, le o resultado de volta e compara a cobertura (silhueta) dos objetos.
 // Uso: gpu_test <vulkan|opengl|d3d12> [saida.ppm]
+#include "material_texture_checks.hpp"
 #include "tool/render/gpu_renderer.hpp"
 #include "tool/render/bloom.hpp"
 #include "tool/rhi/diligent_device.hpp"
@@ -477,7 +478,12 @@ int main(int argc, char** argv) {
     gpu.forgetTexture(texA.id);
     gpu.forgetTexture(texB.id);
   }
-  const bool ok = shadowOk && pointOk && aoOk && emOk && brightOk && trOk && gCount > 2000 && iou > 0.85 && texOk && filterNearOk && filterMipOk && filterSeamOk && manyDrawsOk && debug().count(Severity::Error) == 0;
+  auto flatRig = aoRigFor(false);
+  gpu_checks::TopView topView{gpu, *dev, *flatRig};
+  const bool spriteOk = gpu_checks::spriteKeepsTexture(topView);
+  const bool emTexOk = gpu_checks::newEntityManagerKeepsItsTexture(topView);
+  const bool brokenOk = gpu_checks::brokenTextureWarnsOnce(topView);
+  const bool ok = brokenOk && spriteOk && emTexOk && shadowOk && pointOk && aoOk && emOk && brightOk && trOk && gCount > 2000 && iou > 0.85 && texOk && filterNearOk && filterMipOk && filterSeamOk && manyDrawsOk && debug().count(Severity::Error) == 0;
   std::printf(ok ? "OK\n" : "FALHA: imagem da GPU diverge do esperado\n");
   gpu.shutdown(); // libera recursos antes de destruir o dispositivo
   dev.reset();

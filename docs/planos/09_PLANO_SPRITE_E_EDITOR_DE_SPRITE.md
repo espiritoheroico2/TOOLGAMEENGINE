@@ -1,5 +1,7 @@
 # Plano: Correção do Sprite Branco (Tarefa A) e Redesenho do Sprite Editor na Raiz do SpriteUI (Tarefa B)
 
+> **23/12/2026: havia uma segunda causa, só na GPU, agora corrigida.** A causa A1 (Inspector) já estava resolvida, mas o Sprite seguia branco em Vulkan, D3D12 e OpenGL: o shader somava 0,5 às opções do material, e com o alfa da textura ligado (bit 23) isso apagava o bit da textura. O teste é o `spriteKeepsTexture`, no `gpu_test`, nas três APIs. O critério "selftest verde nas quatro APIs" nunca tinha sido cumprido: o trecho de GPU era pulado.
+
 > **Estado conferido em 22/12/2026.** A ordem de trabalho atual está no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O texto abaixo mantém as decisões originais; números de linhas e "pendente" mais antigos valem menos que este quadro.
 >
 > - Lotes 1A, 1B e 1C: feitos.

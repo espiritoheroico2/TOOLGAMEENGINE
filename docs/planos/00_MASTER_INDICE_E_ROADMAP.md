@@ -19,7 +19,7 @@ Os planos `00` a `05` são a consolidação de 14/12; os planos `07` a `14` vier
 | **05** | [`05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md`](05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md) | **#5 — Ferramentas & Backlog** | PolyMesh/UV no Mesh Editor, Sprite Editor/2D completo, Shader Nodes conectado a materiais `.tmat`, animação esqueletal/Importador glTF-FBX, scripting por arquivo, multitouch, IA local e plataformas futuras. | *Parcial (22/12)* |
 | **07** | [`07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md`](07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md) | **Rota Gemini** | Ordem e regras para executar os planos 08, 09 e 10 com Neon e Hydrogen. | *Lotes 0, 1, 2a e 2b feitos; 3 parcial (22/12)* |
 | **08** | [`08_PLANO_GI_LIGHTPRISM_V2.md`](08_PLANO_GI_LIGHTPRISM_V2.md) | **GI Light Prism v2** | LP-GI 3.0 e melhorias no GI do RT. | *Parcial: espaçamento e reinício de sondas feitos; filtro temporal e gamma pendentes (22/12)* |
-| **09** | [`09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md`](09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md) | **Sprite e Sprite Editor** | Sprite branco e editor novo sobre o SpriteUI. | *Parcial: lote 1 feito; editor novo pendente (22/12)* |
+| **09** | [`09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md`](09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md) | **Sprite e Sprite Editor** | Sprite branco (corrigido também na GPU em 23/12) e editor novo sobre o SpriteUI. | *Parcial: lote 1 feito; editor novo pendente (22/12)* |
 | **10** | [`10_PLANO_ANIMACAO.md`](10_PLANO_ANIMACAO.md) | **Animacao** | Timeline, glTF com ossos, skinning GPU, API de script. | *Planejado; nada dos lotes novos (22/12)* |
 | **11** | [`11_PLANO_MCP_FERRAMENTAS.md`](11_PLANO_MCP_FERRAMENTAS.md) | **MCP e ferramentas** | Expansão da ponte MCP: mais comandos e acesso aos scripts. | *Lote 1 feito; lotes 2 a 4 pendentes (22/12)* |
 | **12** | [`12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md`](12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) | **Arquitetura** | Ordem e critérios das 10 etapas, a partir das duas auditorias externas. | *Etapas 1 e 2 escritas; Etapa 3 parcial (22/12)* |
@@ -96,12 +96,6 @@ Os documentos anteriores (`00_CHECKLIST.md`, `00_PENDENCIAS_1_0.md`, `00_ROADMAP
 
 ---
 
-## 5. Regras de Execução e Verificação (Padrão do Projeto)
+## 5. Regras
 
-1. **Verificação antes de declarar concluído:** Nenhum item muda para concluído sem evidência objetiva após a edição final:
-   - Compilação limpa do alvo alterado (`Release` / `Debug` relevante).
-   - Execução de `tool_tests.exe`, `ToolEditor.exe --selftest` e `ctest` filtrado/completo pertinente.
-   - Para mudanças visuais/GPU: validação em janela real nos backends suportados (D3D12, Vulkan, OpenGL quando aplicável) e registro de captura/métrica.
-   - Para otimizações: medição **antes e depois** no mesmo cenário e hardware (ex.: `perf.snapshot` / `perf.soak` / `tools/perf_protocol_5min.txt`).
-2. **Sem duplicação nem atalhos:** Toda correção deve atacar a causa raiz arquitetural; código novo compartilhado não deve ser copiado entre painéis, scripts ou shaders.
-3. **Integridade de dados e contratos:** Interfaces públicas e formatos persistidos (`.scene.json`, `.ntbc`, `editor_settings.json`, `project.json`) exigem validação explícita de versão/limites e testes de regressão.
+Valem as [140 leis de engenharia](../140_LEIS_DE_ENGENHARIA.md), que substituíram as regras desta seção em 23/12/2026. O que ainda não é cumprido está em [CONFORMIDADE_LEIS](../referencia/CONFORMIDADE_LEIS.md).

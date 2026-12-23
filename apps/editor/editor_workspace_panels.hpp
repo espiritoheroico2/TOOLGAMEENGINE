@@ -2,6 +2,7 @@
 // molduras SpriteUI, Console e Profiler). Extraido de apps/editor/main.cpp (SRP).
 #pragma once
 
+#include "normal_map_gen.hpp"
 #include "assets_panel.hpp"
 #include "assets_sprite_panel.hpp"
 #include "canvas_elems_model.hpp"
@@ -9,6 +10,7 @@
 #include "console_panel.hpp"
 #include "editor_info_panel.hpp"
 #include "editor_state.hpp"
+#include "console_commands.hpp"   // consoleHostOf
 #include "extra_ui.hpp"
 #include "framed_window.hpp"
 #include "fx.hpp"
@@ -21,6 +23,7 @@
 #include "material_asset.hpp"
 #include "material_preview.hpp"
 #include "node_panel.hpp"
+#include "sprite_side.hpp"
 #include "profiler_model.hpp"
 #include "scenes_ops.hpp"
 #include "scenes_panel.hpp"
@@ -29,7 +32,6 @@
 #include "statusbar_panel.hpp"
 #include "theme_colors.hpp"
 #include "ui_style.hpp"
-
 #include <SDL3/SDL.h>
 
 #include <algorithm>
@@ -1089,15 +1091,6 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
 // Gerar imagem do Sprite (Inspector > Sprite > Generate image): cria Assets/Textures/sprite_N.png transparente e
 // aponta o SpriteRenderer selecionado para ela. Largura e altura vem de dois prompts (padrao: Project > Sprite).
 namespace {
-int parseSpriteSide(const std::string& text, int fallback) {
-  try {
-    const long v = std::stol(text);
-    return static_cast<int>(std::clamp(v, 1L, 8192L));
-  } catch (...) {
-    return fallback;
-  }
-}
-
 void createSpriteImage(Editor& ed, int w, int h) {
   auto& world = ed.scene.world();
   const tool::Entity sel = ed.selected;
@@ -1131,9 +1124,9 @@ void openSpriteImagePrompts(Editor& ed) {
   SDL_Window* win = SDL_GetKeyboardFocus();
   gModal->openPrompt(win, T("Generate image"), T("Width (px):"), std::to_string(ed.projSettings.spriteNewW), T("Next"), T("Cancel"),
     [&ed, win](const std::string& wText) {
-      const int w = parseSpriteSide(wText, ed.projSettings.spriteNewW);
+      const int w = editor::parseSpriteSide(wText, ed.projSettings.spriteNewW);
       gModal->openPrompt(win, T("Generate image"), T("Height (px):"), std::to_string(ed.projSettings.spriteNewH), T("Create"), T("Cancel"),
-        [&ed, w](const std::string& hText) { createSpriteImage(ed, w, parseSpriteSide(hText, ed.projSettings.spriteNewH)); });
+        [&ed, w](const std::string& hText) { createSpriteImage(ed, w, editor::parseSpriteSide(hText, ed.projSettings.spriteNewH)); });
     });
 }
 } // namespace
@@ -1263,15 +1256,7 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
     const int H = (srcTex && srcTex->valid()) ? static_cast<int>(srcTex->h) : 128;
     std::vector<float> height(static_cast<std::size_t>(W) * static_cast<std::size_t>(H), 0.5f);
     if (srcTex && srcTex->valid()) {
-      for (int y = 0; y < H; ++y) {
-        for (int x = 0; x < W; ++x) {
-          const std::size_t idx = (static_cast<std::size_t>(y) * static_cast<std::size_t>(W) + static_cast<std::size_t>(x)) * 4u;
-          const float r = srcTex->rgba[idx + 0] / 255.f;
-          const float g = srcTex->rgba[idx + 1] / 255.f;
-          const float b = srcTex->rgba[idx + 2] / 255.f;
-          height[static_cast<std::size_t>(y) * static_cast<std::size_t>(W) + static_cast<std::size_t>(x)] = 0.299f * r + 0.587f * g + 0.114f * b;
-        }
-      }
+      height = ed_::heightFromTexture(*srcTex);
     } else {
       // Sem textura atribuida: gera relevo procedural suave a partir da geometria/rugosidade do objeto.
       const float freq = 6.2831853f * (mr->shape == 2 ? 8.f : 4.f);
@@ -1534,7 +1519,7 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
       case R::Voxel: w.remove<ed_::VoxelChunk>(sel); break;
       case R::Script:
         if (ed.isEntityManager(sel)) { ed.statusLine = "The Entity Manager script cannot be removed."; break; }   // M8
-        w.remove<ed_::ScriptComp>(sel); w.remove<ed_::ScriptVars>(sel); break;
+        ed.scriptHost.remove(sel.index, sel.generation); w.remove<ed_::ScriptComp>(sel); w.remove<ed_::ScriptVars>(sel); break;
       default: break;
     }
   };

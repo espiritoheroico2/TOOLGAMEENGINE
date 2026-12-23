@@ -1,5 +1,7 @@
 # ToolEngine (nome de trabalho)
 
+*[English version](README_EN.md)*
+
 Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado inteiramente com SpriteUI (sem Dear ImGui). A estrutura do repositório foi pensada para o **Visual Studio Code**, e o núcleo e os testes compilam sem dependências externas.
 
 > **Status:** versão 1.0.0 · Autor: João Vitor Dias da Silva
@@ -18,37 +20,59 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 ![Espelho planar no chão](docs/imagens/espelho_planar_ultra.png)
 *Espelho planar: o cubo aparece refletido no chão (preset Ultra). Partículas ainda não entram no reflexo.*
 
+![Editor com o interior do Bistro](docs/imagens/editor_bistro_vulkan.png)
+*Interior do Bistro no editor em 23/12/2026: 1.443 objetos, Vulkan, RX 6500 XT.*
+
 ![Renderização 3D com Ray Tracing híbrido](docs/imagens/render_3d_sombras.png)
 *Cena Bistro com Ray Tracing híbrido (DXR + Light Prism), com as opções de RT nas Configurações.*
 
 ## Pontos fortes
 
 - **ECS com handles de geração:** `engine/core/include/tool/core/handle.hpp` e `engine/ecs`; referências antigas não apontam para objetos reaproveitados.
-- **RHI multi-backend:** Vulkan, Direct3D 12, Direct3D 11 (opcional) e OpenGL, via Diligent (`engine/rhi_diligent`), além de um renderizador por CPU (`SoftRenderer`). O OpenGL tem uma falha conhecida (ver abaixo).
+- **RHI multi-backend:** Vulkan, Direct3D 12, Direct3D 11 (opcional) e OpenGL, via Diligent (`engine/rhi_diligent`), além de um renderizador por CPU (`SoftRenderer`). A API pode ser trocada com o editor aberto.
 - **Perda de dispositivo:** o editor recria o dispositivo de GPU quando ele é perdido (`IDevice::isLost()`, `TOOL-E155`; teste `Editor.DeviceRecovery`).
 - **Editor 100% em SpriteUI:** inclusive a tela inicial de criar/abrir projeto.
 - **Pool de threads persistente:** `parallelFor` reaproveita as threads entre chamadas, sem criá-las a cada quadro.
-- **Física Newtoon** (`third_party/Newtoon`): solver paralelo por *graph coloring*, colisão convexa (cascos, cilindros, LOD de colisão por distância), raycast 3D e 2D por BVH e corpos rígidos 2D.
+- **Física Newtoon** (`third_party/Newtoon`): solver paralelo por *graph coloring*, colisão convexa (cascos, cilindros, LOD de colisão por distância), raycast 3D e 2D por BVH e corpos rígidos 2D. Um teste prova o mesmo resultado, bit a bit, com 1, 3 ou todas as threads.
 - **Entity Manager na GPU:** culling por compute, LODs gerados em segundo plano e oclusão Hi-Z (modos `gpu`, `cpu` e `off`).
 - **Iluminação:** Light Prism com luzes em clusters, sombras, GI por sondas (DDGI), ray tracing (DXR, RayQuery ou Light Prism), reflexos em espaço de tela, luz volumétrica, GTAO/SSAO e bloom.
 - **Partículas:** bibliotecas `engine/particles` e `engine/particles_ecs`, com presets e o objeto "Particles" no editor.
-- **Materiais PBR e NTBC:** materiais com clearcoat, transmission, metallic, roughness e emissão, `.obj`/`.mtl` multimaterial, Shader Nodes ligados a materiais (bake em textura na CPU) e compressão **NTBC** (`BC1_UNORM`).
+- **Materiais PBR e NTBC:** materiais com clearcoat, transmission, metallic, roughness e emissão, `.obj`/`.mtl` multimaterial, Shader Nodes ligados a materiais (bake em textura na CPU). A compressão própria **NTBC** existe, mas ainda não chega à cena (ver pontos fracos).
 - **Modos 3D, 2D e Híbrido + Canvas:** escolha na criação do projeto, botão `3D`/`2D` na barra superior e UI de jogo com Canvas.
-- **Scripts em C++ nativo** (`.tool.cpp`) com recarga de DLL (`apps/editor/script_host.hpp`); exige o compilador MSVC.
+- **Scripts em C++ nativo** (`.tool.cpp`) com recarga de DLL (`apps/editor/script_host.hpp`); exige o compilador MSVC. Uma queda no script é contida. Se ele travar, o editor grava uma cena de recuperação e pergunta se quer esperar ou fechar.
+- **Som próprio:** Principia Sound System (`third_party/PrincipiaSound`), com WAV, MP3, FLAC, Ogg Vorbis e o áudio de MKV/WebM.
 - **Narrative Controller + Narrative Code:** editor de grafos com 33 tipos de blocos, [30 fluxos prontos](docs/NARRATIVE_30_FLUXOS.md) e geração de código C++ em 6 fases.
 - **Console e MCP:** console com comandos, canal externo por pipe nomeado e ponte MCP (`ToolEditor.exe --mcp`) com acesso confinado aos arquivos do projeto.
-- **Testes:** `tests/` (núcleo), `apps/editor/tests/` (editor), `apps/gpu_test`, `ToolEditor --selftest` e fuzzers em `tests/fuzz/`. No build Release de 22/12/2026 (21:34): selftest com 1.161 verificações e nenhuma falha; `ctest` com 140 de 141 (falha só `gpu_test_opengl`).
+- **Testes:** `tests/` (núcleo), `apps/editor/tests/` (editor), `apps/gpu_test`, `ToolEditor --selftest` e fuzzers em `tests/fuzz/`. No build Release de 23/12/2026 (08:20): selftest com 1.176 verificações e nenhuma falha; `ctest` com 169 de 170. O que faltou, `window_api_switch`, falha quando outra janela cobre a do teste; no build anterior passou. Mais cedo no mesmo dia, o núcleo passou no AddressSanitizer (preset `asan-msvc`).
 
 ## Pontos fracos
 
-- **OpenGL:** `gpu_test_opengl` falha há tempo (textura e lote de desenhos saem errados). Ver o [plano 14](docs/planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md), bloco C.
-- **Arquivos muito grandes:** `gpu_renderer.hpp`, `selftest.hpp` e `editor_state.hpp` passam de 4 mil linhas, e o editor é compilado quase todo a partir de `apps/editor/main.cpp`.
-- **Animação esquelética:** o importador glTF ignora ossos, animações e texturas (`engine/assets/include/tool/assets/gltf.hpp`), o skinning roda só na CPU e não há timeline.
+- **NTBC não funciona de ponta a ponta:** o editor grava o `.ntbc`, mas o carregador de texturas nunca o lê; só os testes liam. Medido em 23/12: a imagem fica cerca de 6 dB pior que um BC1 simples e o arquivo é só 4% menor. O caminho está em revisão.
+- **Memória no Vulkan:** o editor vazio usa 850 MB de RAM, contra 244 MB no Direct3D 12. A causa está em investigação.
+- **OpenGL é um modo de compatibilidade:** sem ray tracing, sem Entity Manager na GPU e sem tempo de GPU, e mais lento que Vulkan e D3D12.
+- **Som sem escuta:** a biblioteca nova passa nos testes automáticos, mas ninguém ainda comparou o resultado de ouvido.
+- **Arquivos muito grandes:** `gpu_renderer.hpp` e `editor_state.hpp` passam de 4 mil linhas. Um verificador impede que cresçam. Seis cabeçalhos do editor e o autoteste já foram divididos.
+- **Animação esquelética:** o importador glTF ignora ossos, animações e parte das texturas (embutidas, metálico/rugosidade e oclusão) (`engine/assets/include/tool/assets/gltf.hpp`), o skinning roda só na CPU e não há timeline.
 - **Frame generation** não está integrada; a opção aparece desabilitada.
-- **Espelho planar:** partículas não entram no reflexo, e cenas com espelho desligam a cena persistente e o Entity Manager.
+- **Espelho planar:** partículas não entram no reflexo.
+- **Modo Software é só reserva:** cerca de 2 fps na cena de teste, e não desenha o relevo dos materiais (normal map).
+- **Script preso não é interrompido:** a cena de antes do Play é salva, mas o editor precisa fechar.
+- **Play e Stop** levam cerca de 0,2 s cada com 1.443 objetos, porque a cena inteira é copiada e devolvida.
+- **Sem testes automáticos em servidor,** sem imagens de referência por API e sem cobertura medida. O retrato completo está em [CONFORMIDADE_LEIS](docs/referencia/CONFORMIDADE_LEIS.md).
 - **Fonte única:** a interface usa `Xmind-Regular.ttf`; o projeto ainda não escolhe outras fontes.
 - Escala de 1 milhão de objetos com movimento ainda não foi atingida (ver o [plano 04](docs/planos/04_PLANO_ECS_FISICA_E_ESCALA.md)); não medido nesta revisão.
 - O Windows é a plataforma testada. Linux e macOS não foram verificados.
+
+## Desempenho medido
+
+Interior do Bistro no editor em janela, 1.443 objetos, 1,32 milhão de triângulos no modelo, RX 6500 XT, sem VSync:
+
+| Build | Direct3D 12 | Vulkan | OpenGL |
+|---|---|---|---|
+| 22/12, 21:34 | 143,8 fps | 140 fps | não mostrava a imagem |
+| 23/12 | 251 fps | 222 a 232 fps | 123 fps |
+
+O ganho vem do importador de FBX, que agora une vértices iguais: o mesmo modelo caiu de 3,86 para 1,05 milhão de vértices, com a imagem idêntica pixel a pixel (Vulkan). O p99 no Vulkan não melhorou: 8,0 a 8,5 ms antes, 8,3 a 8,9 ms depois. Outras cenas não foram medidas nesta revisão.
 
 ## O que falta
 
@@ -81,13 +105,13 @@ engine/debug    DebugTool: diagnósticos TOOL-Exxx/Wxxx, zonas, orçamentos, wat
 engine/ecs      ECS embutido (esparso/denso), tags, consultas
 engine/events   EventBus + EventArbiter (exclusão mútua, one-shot, cooldown, ciclos)
 engine/scene    Scene, ToolObject, Blueprint, DeleteAndReuse (pool)
-engine/input, platform, audio   entrada/gamepad, janela, mixer de áudio
+engine/input, platform, audio   entrada/gamepad, janela, som (sobre a Principia Sound System)
 engine/math, rhi, render        matemática, interface de GPU, iluminação, SoftRenderer (CPU)
 engine/rhi_diligent             backend de GPU (Diligent)
 engine/anim, canvas, assets     animação, UI de jogo, importadores
 engine/particles, particles_ecs partículas
 engine/narrative, mod, net, pack, ai   Controlador Narrativo, ModTool, NetTool, pacotes .tpak, IA
-third_party     SDL3, SpriteUi, LightPrism, Newtoon e outras bibliotecas (DiligentCore fora do git)
+third_party     SDL3, SpriteUi, LightPrism, Newtoon, PrincipiaSound e outras bibliotecas (DiligentCore fora do git)
 cmake/patches   correções no DiligentCore, aplicadas pelo CMake no configure
 apps/editor     editor (SpriteUI)
 apps/gpu_test   teste de GPU
@@ -102,6 +126,7 @@ Dependências apontam sempre para baixo: scene → events/ecs → debug → core
 
 ## Documentação
 
+- [`docs/140_LEIS_DE_ENGENHARIA.md`](docs/140_LEIS_DE_ENGENHARIA.md): as leis do projeto, e [`CONFORMIDADE_LEIS.md`](docs/referencia/CONFORMIDADE_LEIS.md): o que ainda não é cumprido.
 - [`docs/00_INDICE.md`](docs/00_INDICE.md): índice de toda a documentação.
 - [`docs/planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md`](docs/planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md): ordem de trabalho atual.
 - [`docs/referencia/COMPILAR.md`](docs/referencia/COMPILAR.md): guia de compilação; versão em inglês em [`HOW_TO_BUILD_EN.txt`](docs/referencia/HOW_TO_BUILD_EN.txt).

@@ -199,6 +199,16 @@ TEST(audio_without_device_still_runs) {
   CHECK(log.warnings == 1);
 }
 
+// Som longo que nao abre na hora de tocar tem de avisar: calado, vira "o som sumiu" sem pista.
+TEST(audio_stream_that_fails_to_open_is_reported) {
+  debug().reset();
+  AudioSystem a;
+  auto broken = std::make_shared<AudioClip>();
+  broken->file = std::make_shared<std::vector<u8>>(64, u8{0x55});
+  CHECK(!a.play(broken));
+  CHECK(debug().count(Severity::Warning) == 1);
+}
+
 TEST(audit_audio_zero_voices_and_wav_overflow_safe) {
   // AUD-01: maxVoices=0 e rate=0 sao normalizados com seguranca
   pss::MixerConfig cfg; cfg.sampleRate = 0; cfg.maxVoices = 0;

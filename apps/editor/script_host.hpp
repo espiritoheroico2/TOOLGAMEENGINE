@@ -1,11 +1,12 @@
 // script_host.hpp - Runtime 100% C++ Nativo com Hot-Reload por DLL (substitui QuickJS).
 //
 // Cada script .tool.cpp e compilado nativamente em uma DLL (cacheada por hash do codigo-fonte em .tool_script_cache/)
-// e carregada via LoadLibraryW / GetProcAddress (ToolScript_Start, ToolScript_Update, ToolScript_OnEvent).
+// e carregada via LoadLibraryW / GetProcAddress (ToolScript_Start, ToolScript_Update, ToolScript_OnEvent, ToolScript_Cleanup).
 // Zero ponte JS, zero interpretador, zero GC: o codigo do jogo roda em velocidade nativa C++20.
 #pragma once
 #include "tool/core/log.hpp"
 #include "tool/core/native_script_api.hpp"
+#include "script_watchdog.hpp"
 #include "tool/debug/debug.hpp"
 
 #include <algorithm>
@@ -242,6 +243,7 @@ public:
     ToolScriptStartFn fnStart = nullptr;
     ToolScriptUpdateFn fnUpdate = nullptr;
     ToolScriptEventFn fnEvent = nullptr;
+    ToolScriptCleanupFn fnCleanup = nullptr;   // opcional: script antigo nao exporta
     DllModule() = default;
     DllModule(const DllModule&) = delete;
     DllModule& operator=(const DllModule&) = delete;
@@ -283,7 +285,8 @@ public:
   ScriptHost() = default;
   ScriptHost(const ScriptHost&) = delete;
   ScriptHost& operator=(const ScriptHost&) = delete;
-  ~ScriptHost() { close(); }
+  // Sem stopScripts antes, o dono pode ja ter destruido o que lookup/exists capturam.
+  ~ScriptHost() { lookup = nullptr; exists = nullptr; close(); }
 
   void open(const std::vector<Entry>& list) {
     close();
@@ -337,6 +340,7 @@ public:
     mod->fnStart = reinterpret_cast<ToolScriptStartFn>(GetProcAddress(mod->dll, "ToolScript_Start"));
     mod->fnUpdate = reinterpret_cast<ToolScriptUpdateFn>(GetProcAddress(mod->dll, "ToolScript_Update"));
     mod->fnEvent = reinterpret_cast<ToolScriptEventFn>(GetProcAddress(mod->dll, "ToolScript_OnEvent"));
+    mod->fnCleanup = reinterpret_cast<ToolScriptCleanupFn>(GetProcAddress(mod->dll, "ToolScript_Cleanup"));
 #endif
     dllCache_[codeHash] = mod;
     in->mod = mod;
@@ -348,7 +352,19 @@ public:
     return true;
   }
 
+  // Entidade destruida ou sem o componente: limpa enquanto o objeto ainda existe. Os comandos ficam na fila.
+  // Nao chamar de dentro de um laco sobre instances().
+  void remove(uint32_t entity, uint32_t gen) {
+    for (auto it = insts_.begin(); it != insts_.end();) {
+      if ((*it)->entity != entity || (*it)->gen != gen) { ++it; continue; }
+      callCleanup(**it);
+      it = insts_.erase(it);
+    }
+  }
+
+  // Stop, recarga e saida. Os comandos que a limpeza enfileirar sao descartados de proposito: o jogo acabou.
   void close() {
+    for (auto& in : insts_) callCleanup(*in);   // antes do FreeLibrary (feito por ~DllModule)
     insts_.clear();
     dllCache_.clear();
     cmds.clear();
@@ -400,6 +416,7 @@ public:
     in.started = true;
     if (!in.fnStart) return true;
     in.phase = "start";
+    const ScriptWatchdog::Call guard(watchdog, in.name);
 #if defined(_WIN32)
     unsigned long sehCode = 0;
     if (!native_script_detail::sehCallStart(in.fnStart, &in.ctx, &sehCode)) {
@@ -416,6 +433,7 @@ public:
     if (in.failed) return false;
     if (!in.fnUpdate) return true;
     in.phase = "update";
+    const ScriptWatchdog::Call guard(watchdog, in.name);
 #if defined(_WIN32)
     unsigned long sehCode = 0;
     if (!native_script_detail::sehCallUpdate(in.fnUpdate, &in.ctx, dt, &sehCode)) {
@@ -432,6 +450,7 @@ public:
     if (in.failed) return false;
     if (!in.fnEvent) return true;
     in.phase = "OnEvent";
+    const ScriptWatchdog::Call guard(watchdog, in.name);
 #if defined(_WIN32)
     unsigned long sehCode = 0;
     if (!native_script_detail::sehCallEvent(in.fnEvent, &in.ctx, ev.c_str(), &sehCode)) {
@@ -482,6 +501,7 @@ public:
   std::function<bool(const std::string&, float out[3])> lookup;
   uint32_t spawnSeq = 0;
   std::function<bool(const std::string&)> exists;
+  ScriptWatchdog* watchdog = nullptr;   // do Editor; avisa quando um script nao volta
 
   bool checkTarget(Inst* in, const std::string& name, const char* fn) {
     if (!exists || exists(name)) return true;
@@ -500,6 +520,22 @@ public:
   }
 
 private:
+  // Uma vez por instancia iniciada. Instancia com falha nao executa mais nada do script.
+  void callCleanup(Inst& in) {
+    if (!in.started) return;
+    in.started = false;
+    if (in.failed || !in.mod || !in.mod->fnCleanup) return;
+    in.phase = "cleanup";
+    const ScriptWatchdog::Call guard(watchdog, in.name);
+#if defined(_WIN32)
+    unsigned long sehCode = 0;
+    // Mesma assinatura do Start: o mesmo wrapper SEH serve.
+    if (!native_script_detail::sehCallStart(in.mod->fnCleanup, &in.ctx, &sehCode)) reportCrash(in, "ToolScript_Cleanup", sehCode);
+#else
+    in.mod->fnCleanup(&in.ctx);
+#endif
+  }
+
   struct BgResult { bool ok = false; int errLine = 0; std::string errMsg; };
 
   static void cbLogInfo(void* h, const char* m) { if (m) tool::logInfo(std::string("[C++ Script] ") + m); (void)h; }

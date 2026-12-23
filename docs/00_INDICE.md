@@ -1,6 +1,13 @@
 # Índice da documentação
 
-Atualizado em 2026-12-22. O que já foi feito está no [`BOOK.md`](../BOOK.md) e no [`Engine_Book.docx`](livro/Engine_Book.docx). Documentos concluídos ou sem uso ficam fora do projeto, em `C:\Notused\docs\`.
+Atualizado em 2026-12-23. O que já foi feito está no [`BOOK.md`](../BOOK.md) e no [`Engine_Book.docx`](livro/Engine_Book.docx). Documentos concluídos ou sem uso ficam fora do projeto, em `C:\Notused\docs\`.
+
+## Regras
+
+| Documento | Quando consultar |
+|---|---|
+| [`140_LEIS_DE_ENGENHARIA.md`](140_LEIS_DE_ENGENHARIA.md) | Antes de qualquer trabalho. Substitui os protocolos anteriores |
+| [`referencia/CONFORMIDADE_LEIS.md`](referencia/CONFORMIDADE_LEIS.md) | O que a engine cumpre, o que não cumpre e o que nunca foi medido |
 
 ## Planos ativos
 

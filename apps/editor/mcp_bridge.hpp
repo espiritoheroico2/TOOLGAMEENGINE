@@ -323,30 +323,50 @@ inline std::vector<SessionInfo> findSessions(const std::string& project) {
 }
 
 // Uma conexao por chamada: o servidor desconecta clientes ociosos (60 s) e atende um por vez.
-// shortcut: leitura bloqueante sem timeout; se o editor travar, a ponte espera. Upgrade: overlapped + prazo.
-inline bool pipeRoundTrip(const SessionInfo& s, const std::string& request, std::string& reply) {
+// Prazo total por pedido (perf.soak acima de 10 min: so pelo Console do editor). Passou dele, o editor esta preso (laco em script, caixa
+// do Windows): a ponte responde com erro em vez de travar o cliente junto. O pedido pode ter sido executado: nao repetir.
+inline constexpr DWORD kReplyTimeoutMs = 11u * 60u * 1000u;
+enum class PipeResult { Ok, NoEditor, TimedOut };
+
+inline PipeResult pipeRoundTrip(const SessionInfo& s, const std::string& request, std::string& reply, DWORD timeoutMs = kReplyTimeoutMs) {
   const std::wstring name(s.pipe.begin(), s.pipe.end());   // nome do pipe e ASCII
   HANDLE h = INVALID_HANDLE_VALUE;
   for (int tries = 0; tries < 2; ++tries) {
-    h = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    h = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
     if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_PIPE_BUSY) break;
     WaitNamedPipeW(name.c_str(), 2000);   // outro cliente em atendimento
   }
-  if (h == INVALID_HANDLE_VALUE) return false;
+  if (h == INVALID_HANDLE_VALUE) return PipeResult::NoEditor;
+  OVERLAPPED ov{};
+  ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  const ULONGLONG deadline = GetTickCount64() + timeoutMs;
+  // Uma operacao dentro do que resta do prazo. No fim do prazo cancela e espera o cancelamento: `ov` e o buffer sao da pilha.
+  auto io = [&](auto start, DWORD& n) {
+    ResetEvent(ov.hEvent);
+    if (!start(&ov) && GetLastError() != ERROR_IO_PENDING) return PipeResult::NoEditor;
+    const ULONGLONG now = GetTickCount64();
+    const bool late = WaitForSingleObject(ov.hEvent, now < deadline ? static_cast<DWORD>(deadline - now) : 0) == WAIT_TIMEOUT;
+    if (late) CancelIoEx(h, &ov);
+    if (GetOverlappedResult(h, &ov, &n, TRUE)) return PipeResult::Ok;   // pode ter terminado junto com o cancelamento
+    return late ? PipeResult::TimedOut : PipeResult::NoEditor;
+  };
   const std::string out = request + "\n";
   DWORD n = 0;
-  bool ok = WriteFile(h, out.data(), static_cast<DWORD>(out.size()), &n, nullptr) != 0;
+  PipeResult r = io([&](OVERLAPPED* o) { return WriteFile(h, out.data(), static_cast<DWORD>(out.size()), nullptr, o); }, n);
   reply.clear();
-  while (ok) {
+  while (r == PipeResult::Ok) {
     char buf[4096];
-    if (!ReadFile(h, buf, sizeof buf, &n, nullptr) || n == 0) { ok = false; break; }
+    r = io([&](OVERLAPPED* o) { return ReadFile(h, buf, sizeof buf, nullptr, o); }, n);
+    if (r == PipeResult::Ok && n == 0) r = PipeResult::NoEditor;
+    if (r != PipeResult::Ok) break;
     reply.append(buf, n);
     const auto nl = reply.find('\n');
     if (nl != std::string::npos) { reply.resize(nl); break; }
   }
+  CloseHandle(ov.hEvent);
   CloseHandle(h);
   if (!reply.empty() && reply.back() == '\r') reply.pop_back();
-  return ok && !reply.empty();
+  return r == PipeResult::Ok && reply.empty() ? PipeResult::NoEditor : r;
 }
 
 // Laco da ponte. Retorna o codigo de saida do processo.
@@ -370,7 +390,12 @@ inline int run(const std::string& project) {
         reply = "pedido longo demais (limite " + std::to_string(lim) + " bytes)";
         return false;
       }
-      if (pipeRoundTrip(s, req, reply)) return true;
+      const PipeResult r = pipeRoundTrip(s, req, reply);
+      if (r == PipeResult::Ok) return true;
+      if (r == PipeResult::TimedOut) {
+        reply = "o editor nao respondeu no prazo; o comando pode ter sido executado. Veja a janela do editor antes de repetir";
+        return false;
+      }
     }
     reply = kNoEditorMsg;
     return false;

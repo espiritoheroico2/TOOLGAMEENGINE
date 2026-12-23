@@ -2,9 +2,12 @@
 
 > Criado em 22/12/2026. Complementa o plano 12: aqui fica a **ordem** para fechar o que está pendente sem abrir problema novo. O detalhe das etapas de arquitetura continua no plano 12.
 >
-> **Estado (22/12, noite):**
-> - B, C e D escritos e testados em separado; falta o build único para a prova completa. No C, os 6 shaders divergentes continuam abertos.
-> - A (som) em conferência. E é o próximo. F vem depois do E, e G só depois do build.
+> **Regras:** as [140 leis](../140_LEIS_DE_ENGENHARIA.md) valem para todo item. O que ainda não é cumprido está em [CONFORMIDADE_LEIS](../referencia/CONFORMIDADE_LEIS.md).
+>
+> **Estado (23/12, madrugada):**
+> - B, C, D, E1 e E2 compilados e testados em 23/12 (08:20): selftest 1.176/0, `ctest` 169 de 170 (`window_api_switch` depende de a janela do teste estar à frente).
+> - A (som) entregue e testado de forma automática; falta ouvir. Seguem os lotes E3 a E5, depois F e G.
+> - Depois do G, o foco é a base (seção 4, bloco H).
 > - Entraram neste plano duas auditorias de 22/12, conferidas no código (seção 5).
 
 ## 1. Por que uma correção abria outro problema
@@ -15,13 +18,14 @@
 | Nenhum teste abria o editor em janela | A queda do Vulkan passou por todos os testes automáticos | Bloco B |
 | Regras que o código não declara | A engine liga textura pelo nome; o gerador de GLSL mudou os nomes e nada acusou | Bloco C: a regra vira teste |
 | Falha conhecida que fica aberta | `gpu_test_opengl` falha desde o início de dezembro, e por isso um teste vermelho parecia normal | Bloco C: `ctest` sem nenhuma falha |
+| Teste pulado sem avisar | O Sprite saía branco nas três APIs de GPU, e o selftest pulava essa parte porque a API ativa ali é a de software | Todo teste roda ou diz que não rodou; o do Sprite foi para o `gpu_test` |
 | Medição curta tratada como defeito | O "engasgo do VSync no Vulkan" era a troca da opção, não o uso | Regra 1 da seção 2 |
 | Muita mudança acumulada sem commit | 76 arquivos alterados (+6.405 / −8.958 linhas) antes da integração do som | Um ponto de retorno por bloco |
 | Documento que não acompanha o código | A lista antiga ainda pedia para remover esperas da GPU que já não existem | Regra 6 |
 
 ## 2. Processo fixo
 
-Vale para todo item, inclusive os feitos por subagente.
+Aplica as leis 11, 46, 47, 56, 74, 92 e 99 ao trabalho deste plano, inclusive o dos subagentes. Se houver diferença, valem as leis.
 
 1. **Reproduzir.** Medir em regime, duas vezes, separado de troca de opção, abertura de cena e compilação de shader. Sem reprodução, o item é "a remedir", não "defeito".
 2. **Mapear do início ao fim.** Listar quem produz o dado, quem consome, nas três APIs, no editor, no Play, nos testes e nos projetos antigos.
@@ -63,23 +67,25 @@ flowchart LR
 
 C e D podem ser programados em paralelo, porque não usam os mesmos arquivos. O build é um só, depois de A a F e antes de G.
 
-### Bloco A — PSS como sistema principal de som (em andamento)
+### Bloco A — PSS como sistema principal de som (entregue; falta o build)
 
 Comparação feita antes da troca:
 
 | Recurso atual | Na PSS | Situação |
 |---|---|---|
 | WAV e MP3 | Sim, e também FLAC, Ogg Vorbis e o áudio de MKV/WebM | Ganho |
-| WAV comprimido (ADPCM, A-law, mu-law) | Não lê | **Lacuna:** implementar na PSS |
-| Prioridade quando as vozes acabam | Recusa o som novo em vez de tirar o menos importante | **Lacuna:** implementar na PSS |
-| Mudo por barramento | Só volume | **Lacuna:** implementar na PSS |
-| Saída no Linux e no macOS | Só Windows | **Lacuna:** saída por miniaudio apenas fora do Windows. Não há como testar aqui |
-| Caminho com acento | Espera UTF-8; o editor entrega o formato do Windows | Converter na fronteira, com teste |
-| Parar o som na hora | A voz termina no quadro seguinte | Ajustar o ciclo do Play |
-| Valor fora da faixa em cena antiga | Recusa o som | Validar na fronteira |
+| WAV comprimido (ADPCM, A-law, mu-law) | Não lia | **Feito** e comparado com arquivos de referência |
+| Prioridade quando as vozes acabam | Recusava o som novo | **Feito:** sai o som menos importante |
+| Mudo por barramento | Só volume | **Feito** |
+| Saída no Linux e no macOS | Só Windows | **Escrita** com miniaudio, só fora do Windows. **Nunca foi testada** |
+| Caminho com acento | Espera UTF-8; o editor entrega o formato do Windows | **Feito,** com teste |
+| Parar o som na hora | A voz termina no quadro seguinte | **Feito:** para em 10 ms |
+| Valor fora da faixa em cena antiga | Recusa o som | **Feito:** usa o valor válido mais próximo |
 | Abertura do dispositivo sem travar o Play | Sim, e reabre ao trocar de fone | Ganho |
 | Volume, tom, pan, loop, 3D, limitador | Sim | Igual ou melhor |
 
+- **Conferência (23/12):** diff lido; `Pss.*` 11/11 e testes do `AudioSystem` 18/18, em pasta separada. Achado e corrigido: um som longo que não abria falhava calado; agora sai `TOOL-W110`.
+- **Falta:** compilar e rodar o editor com o som novo, e ouvir. O volume cai de outro jeito nos últimos 20% da distância, e há limitador e 2,7 ms de atraso.
 - **Não bloqueia,** porque o som atual também não tem: Opus, AAC, AC-3 e DTS.
 - **Desligado por padrão:** HRTF. O modelo atual não diferencia bem frente e trás, e ninguém o avaliou de ouvido.
 - **Recursos de personagem** (notas, visemas, passos) ficam opcionais, só em quem usar. São o passo seguinte, não esta troca.
@@ -112,15 +118,23 @@ Vem antes de qualquer refatoração, para a próxima regressão aparecer no test
 
 **Prova, numa cópia dos shaders e com o mesmo executável:** com um sampler por textura, o vermelho da textura foi de 12 para 229 (o renderizador de CPU também dá 229), e o lote de 3.000 desenhos passou. O bloom já concordava com a CPU. Ainda falham os testes de filtro e a sombra pontual (28.850 pixels contra 1.527). 
 
-**Estado (22/12, noite):** itens 1 a 3 aplicados. O `gpu_test` passa nas três APIs, sem a tolerância "PENDENTE", num executável isolado. Item 5 aberto.
+**Estado (22/12, noite):** itens 1 a 3 aplicados. O `gpu_test` passa nas três APIs, sem a tolerância "PENDENTE", num executável isolado. Item 5 feito: os 24 shaders do espelho são iguais aos da biblioteca, e os três que eram da engine viraram `engine_sun_shadow`, `engine_point_shadow` e `engine_cluster_lighting`. O binário das 16 saídas afetadas ficou idêntico. Itens 4 e 6 abertos.
+
+**Queda do D3D12 ao maximizar, achada em 22/12.** Cada desenho da interface gastava um espaço do heap de samplers, que tem teto de 2.048. Os filtros agora são fixos no pipeline. Um teste novo (`ui_gpu_*`) derrubava a versão antiga e passa nas três APIs. Falta provar no editor.
 
 
 1. Teste que reprova todo GLSL com nome que a engine não conhece. Falha hoje, sem precisar de GPU.
 2. No OpenGL, o filtro passa a acompanhar a textura do material, e o shader usa um sampler por textura. D3D12 e Vulkan não mudam.
 3. Sombra pontual e bloom no OpenGL: remedir depois do item 2. O teste os trata como "PENDENTE" (`gpu_test/main.cpp:322-325`); essa tolerância sai.
-4. OpenGL com a interface na GPU trava: `main.cpp:268` cria o renderizador do SDL na mesma janela em que o Diligent depois abre o OpenGL. A janela precisa ter um dono só.
+4. **OpenGL com a interface na GPU: causa provada em 23/12.** O editor não trava: ele desenha, mas a tela fica parada no anel de abertura. A janela nasce com uma swapchain "flip" do Direct3D 11 (tela inicial, SDL), e o Windows não deixa outra API usar a mesma janela depois disso, [nem com a swapchain destruída](https://learn.microsoft.com/windows/win32/direct3ddxgi/dxgi-flip-model). O desvio `vulkanBlocked` (Vulkan depois do D3D12) existe pelo mesmo motivo.
+   - **Correção:** `apps/editor/present_window.hpp` dá ao Diligent uma janela filha nova por dispositivo. A janela do SDL não muda. O desvio do Vulkan sai.
+   - **Prova isolada:** SDL → OpenGL → D3D12 → Vulkan → D3D12 → OpenGL → Vulkan → SDL, com redimensionamento, conferindo a cor na tela: 0 falhas com a filha; 2 falhas, só no OpenGL, sem ela.
+   - **Testes novos:** `window_api_switch` e `gpu_window_smoke_opengl`, que agora lê a tela. No executável de 22/12 ele reprova o OpenGL (tela parada) e o D3D12 (queda ao redimensionar) e aprova o Vulkan.
+   - **Ligada no editor em 23/12.** Sete trocas de API com cliques em Settings funcionaram, inclusive Vulkan depois de D3D12.
+   - **Segundo defeito, achado ao olhar a tela:** no OpenGL a janela saía de cabeça para baixo, clara demais e sem parte do texto. Nenhum teste via isso: os de cor usavam tons puros, e o da janela só contava cores. Causas: a janela do OpenGL tem origem embaixo e converte sRGB na escrita, e o recorte da interface invertia Y duas vezes. Correção: o alvo da janela virou uma textura da engine, copiada no fim (`gl_window_target.hpp`). O `window_api_switch` agora desenha uma faixa recortada em tom médio: reprovava o OpenGL e passou a aprovar.
+   - **Falta:** medir se a janela filha aumenta a latência.
 5. Seis shaders diferentes entre a biblioteca e `assets/`: `ClusterCullCount`, `ClusterCullFill`, `Cluster`, `ClusterLighting`, `Ibl` e `Shadow`. Classificar cada um como cópia, adaptação da engine ou arquivo próprio; o que for adaptação vira macro ou extensão. Depois, incluí-los no `Shaders.Mirror`.
-6. Limite de 8 buffers dinâmicos do Vulkan conferido em todos os pipelines, não só no PBR.
+6. **Feito em 23/12.** Limite de 8 buffers dinâmicos do Vulkan: `check_bindings.py` segue as funções de cada entrada e reprova acima de 8, no compute e na soma de VS e PS. A conta bate com a do compilador nas entradas comparadas (9 de compute e 4 pipelines gráficos). **Sem folga:** `RtLightPrismCS`, `DdgiTrace` e `pbr_object` estão exatamente em 8. A suspeita de que o PBR usava 9 era falsa: vinha de um comentário antigo.
 
 - **Aceite:** `ctest` sem nenhuma falha; diferença máxima de 1/255 por canal em D3D12 e Vulkan.
 
@@ -140,11 +154,12 @@ Vem antes de qualquer refatoração, para a próxima regressão aparecer no test
 | Lote | O que sai para `.cpp` | Por quê nesta ordem |
 |---|---|---|
 | E1 | `editor_hier`, `em_sync`, `editor_play`, `scene_logic`, `editor_scripts` e `ecs_test` | Desfaz o ciclo. Sem isso, cada `.cpp` novo arrastaria tudo junto |
-| E2 | `selftest.hpp` (5.464 linhas) | Só dois arquivos o incluem; é o maior ganho com o menor risco |
+| E2 (feito em 23/12) | `selftest.hpp` (5.469 linhas) virou `selftest_context.hpp` e oito `.cpp` por tema | Só dois arquivos o incluíam |
 | E3 | `settings_panel`, `inspector_panel`, `hierarchy_panel`, `scene_view_panel` e `assets_spriteui` | Poucos dependentes, entre 2 e 5 cada |
 | E4 | `editor_settings_controller`, `editor_workspace_panels` e `editor_view_panels` | Dependem do estado do `main.cpp`; precisam antes de um contexto explícito |
 | E5 | `Editor` dividido por responsabilidade (etapa 7) | Só depois que os lotes anteriores mostrarem quem usa o quê |
 
+- **Medido no E2 (só compilar um arquivo, /O2):** `main.cpp` 125 → 118 s, e 113 s com o cabeçalho pré-compilado. `editor_play.cpp` 35 → 10 s. Build completo: 12,7 min. Ou seja, separar o selftest **não** resolveu o tempo do `main.cpp`; o que pesa ali são os painéis e o laço principal (E3 e E4). O outro custo é ler `editor_state.hpp` (cerca de 25 s por `.cpp`): o cabeçalho pré-compilado alivia, e o E5 é que resolve.
 - **`gi_sync.hpp` no E1:** ele também está no ciclo (medido em 22/12). Continua só cabeçalho, porque o bloco G decide se ele fica, mas sai do rodapé de `editor_state.hpp` e passa a ser incluído por quem usa.
 - **Regra:** mover, sem mudar comportamento. Cada lote é compilado em separado; o build é o único do fim.
 - **Limites do desenho:** nenhum `editor_core.cpp` gigante, nenhum singleton e nenhum `EditorManager` que só troque o nome do problema.
@@ -181,9 +196,25 @@ Divide `gpu_renderer.hpp` por passe, com identificador estável no lugar de pont
 | AO com cor rebatida (multi-bounce de Jimenez) | Conferir os coeficientes no artigo; medir antes e depois. O especular já tem oclusão própria |
 | Custo do RT em cena densa | Remedir com 20 mil objetos e aplicar o teto adaptativo da etapa 10 |
 
+### Bloco H — Base e fundamentos (leis)
+
+Começa quando as pendências acima fecharem. A ordem segue o risco para o usuário.
+
+| Item | Leis | Data proposta |
+|---|---|---|
+| Vigia de script preso: **feito em 23/12**, avisa, salva a cena de antes do Play e deixa fechar. Interromper o laço sem fechar exigiria rodar o script em outro processo | 83, 131 | a decidir |
+| Imagem de referência por API | 48 | 2027-03-31 |
+| Determinismo da Newtoon e modo de uma thread só | 75, 103, 110 | 2027-03-31 |
+| ASan, fuzzing, clang-tidy e cobertura em rotina; CI se o usuário aprovar | 29, 49 a 51, 53, 58 | 2027-03-31 |
+| Medir o que nunca foi medido, a começar pelo editor em cena vazia | 25, 34, 63, 65, 119 | 2027-03-31 |
+| Contratos escritos: threads e vida dos eventos, ordem de início e fim dos sistemas | 19, 24, 101, 109 | 2027-04-30 |
+| Ossos e animações do glTF, depois skinning na GPU | 76, 77 | 2027-05-31 |
+
+As datas são proposta e dependem do aceite do usuário.
+
 ### Defeito achado na conferência da documentação
 
-O gerador da narrativa cria `ToolScript_Cleanup` (`narrative_codegen.hpp:434`), mas `script_host.hpp:337-339` só carrega `Start`, `Update` e `OnEvent`. Os blocos de limpeza nunca rodam. **Em correção (22/12):** carregar a função, chamá-la ao parar o Play e ao recarregar o script, com teste que confira a execução, e não só o texto gerado.
+O gerador da narrativa cria `ToolScript_Cleanup` (`narrative_codegen.hpp:434`), mas `script_host.hpp:337-339` só carrega `Start`, `Update` e `OnEvent`. Os blocos de limpeza nunca rodam. **Corrigido em 23/12,** com teste que compila DLLs de verdade. A limpeza roda no Stop, na recarga, ao apagar o objeto e ao remover o script. Na mesma varredura apareceram e foram corrigidos: script que continuava rodando depois de removido no Inspector, e cena nova durante o Play que salvava o estado do jogo. **Falta:** teste dos pontos de chamada dentro do editor, a escrever no lote E2, quando o selftest for dividido. Projetos antigos com `ToolScript_Cleanup` executam esse código pela primeira vez.
 
 ### Pedido de 22/12: triângulos para quads no Mesh Editor
 
@@ -197,7 +228,7 @@ Fontes: "Nova Auditoria de Arquitetura" e "Investigação de fundamentos, Light 
 
 | Achado | Conferência | Onde |
 |---|---|---|
-| 65º perfil de subsurface usa o perfil de outro objeto, sem aviso | Confirmado em `editor_state.hpp`. A deduplicação já existe | Em correção |
+| 65º perfil de subsurface usa o perfil de outro objeto, sem aviso | Confirmado em `editor_state.hpp`. A deduplicação já existe | **Corrigido em 23/12:** o excedente fica sem perfil e sai `TOOL-W160`. Falta conferir a imagem |
 | Componentes e sincronização da cena moram em `apps/editor` | Confirmado. O jogo exportado é o próprio `ToolEditor.exe` | E5 e etapa 7 |
 | Uma imagem de saída para todas as vistas | Confirmado (`attachView` copia) | F, item 1 |
 | `ChangeTracker` satura em 4.096 mudanças | Confirmado; depois disso, varre tudo | Plano 04, fase 4 |

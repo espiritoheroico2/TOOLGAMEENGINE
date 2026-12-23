@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fumaca do ToolEditor em JANELA real: abre, monta uma cena, redimensiona, VSync, Play e fecha.
 
-  python gpu_window_smoke.py d3d12|vulkan [--editor-dir "Projeto Final"] [--defeito matar|rhi]
+  python gpu_window_smoke.py d3d12|vulkan|opengl [--editor-dir "Projeto Final"] [--defeito matar|rhi]
 
 Tudo roda numa copia do editor em pasta temporaria (settings, spikes.log, sessao e projeto ficam la).
 --defeito injeta uma falha para provar que o teste reprova. Codigo de saida: 0 aprovado, 1 reprovado.
@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.join(RAIZ, "tools"))
 import bench_open_editor as b  # noqa: E402  (sessao e pipe do Console)
 
 u = ctypes.windll.user32
+u.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # sem isto, com escala do Windows, a leitura da tela sai deslocada
 k = ctypes.windll.kernel32
 CACHE = os.path.join(tempfile.gettempdir(), "tool_smoke_shadercache")
 ERRO_RHI = re.compile(r"TOOL-E1\d\d|Vulkan device is lost")
@@ -75,6 +76,31 @@ def area_cliente(h):
     r = w.RECT()
     u.GetClientRect(h, ctypes.byref(r))
     return r.right, r.bottom
+
+
+def tons_na_tela(h):
+    """Cores diferentes que o usuario ve na janela. O OpenGL ja apresentou sem erro com a tela congelada na abertura."""
+    g = ctypes.windll.gdi32
+    for f in (g.CreateCompatibleDC, g.CreateCompatibleBitmap, g.SelectObject, u.GetDC):
+        f.restype = ctypes.c_void_p
+    larg, alt = area_cliente(h)
+    canto = w.POINT(0, 0)
+    u.ClientToScreen(h, ctypes.byref(canto))
+    tela = ctypes.c_void_p(u.GetDC(None))
+    dc = ctypes.c_void_p(g.CreateCompatibleDC(tela))
+    bmp = ctypes.c_void_p(g.CreateCompatibleBitmap(tela, larg, alt))
+    velho = ctypes.c_void_p(g.SelectObject(dc, bmp))
+    copiou = g.BitBlt(dc, 0, 0, larg, alt, tela, canto.x, canto.y, 0x00CC0020)
+    g.SelectObject(dc, velho)
+    cab = (ctypes.c_uint32 * 10)(40, larg, 0x100000000 - alt, 1 | 32 << 16)  # BITMAPINFOHEADER, de cima para baixo
+    px = (ctypes.c_uint32 * (larg * alt))()
+    linhas = g.GetDIBits(dc, bmp, 0, alt, px, cab, 0)
+    g.DeleteObject(bmp)
+    g.DeleteDC(dc)
+    u.ReleaseDC(None, tela)
+    if not copiou or not linhas:
+        raise Falha("nao consegui ler a tela (sessao bloqueada?)")
+    return len(set(px[::97]))
 
 
 class Teste:
@@ -153,6 +179,17 @@ def roteiro(t, cli, api, defeito):
 
     t.passo("redimensionar", 20, redimensionar)
 
+    def tela():
+        u.SetWindowPos(h, -1, 0, 0, 0, 0, 0x13)  # por cima das outras, sem roubar o foco
+        time.sleep(0.4)
+        tons = tons_na_tela(h)
+        u.SetWindowPos(h, -2, 0, 0, 0, 0, 0x13)
+        print(f"    {tons} tons", flush=True)
+        if tons < 150:  # medido: 540 com a interface, 27 com a tela parada na abertura
+            raise Falha(f"a tela mostra so {tons} tons: o editor desenha, mas o usuario nao ve")
+
+    t.passo("tela", 10, tela)
+
     def vsync():
         for estado in ("on", "off", "on", "off"):
             cli.send(f"feature.set vsync {estado}")
@@ -190,7 +227,7 @@ def roteiro(t, cli, api, defeito):
 
 
 def confere_api(info, api):
-    if api not in str(info.get("api", "")).lower().replace("direct3d", "d3d").replace(" ", ""):
+    if {"opengl": "gles"}.get(api, api) not in str(info.get("api", "")).lower().replace("direct3d", "d3d").replace(" ", ""):
         raise Falha(f"API pedida {api}, aberta {info.get('api')}")
 
 
@@ -200,7 +237,7 @@ def sem_janela():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("api", choices=("d3d12", "vulkan"))
+    ap.add_argument("api", choices=("d3d12", "vulkan", "opengl"))
     ap.add_argument("--editor-dir", default=os.path.join(RAIZ, "Projeto Final"))
     ap.add_argument("--defeito", choices=("matar", "rhi"))
     a = ap.parse_args()

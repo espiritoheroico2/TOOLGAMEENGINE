@@ -272,7 +272,8 @@ float4 PSMain(VSOut i) : SV_Target {
   float3 albedo = i.baseColor.rgb;
   float texA = 1.0f;
   // Desempacota packShaderInfo: bit0=hasTex, bits1..4=shaderMode, bits5..11=clearcoat (0..127), bits12..18=transmission (0..127).
-  uint packedInfo = uint(max(i.texInfo.z, 0.0f) + 0.5f);
+  // Inteiro exato (nointerpolation): sem somar 0,5, que acima de 2^23 (bit 23 ligado) nao cabe no float e muda o valor.
+  uint packedInfo = uint(max(i.texInfo.z, 0.0f));
   bool hasTex = (packedInfo & 1u) != 0u;
   int shaderMode = int((packedInfo >> 1u) & 15u);
   float clearcoat = float((packedInfo >> 5u) & 127u) / 127.0f;

@@ -22,6 +22,10 @@ else()
   add_test(NAME gpu_test_opengl COMMAND xvfb-run -a $<TARGET_FILE:gpu_test> opengl)
 endif()
 set_tests_properties(gpu_test_vulkan gpu_test_opengl PROPERTIES LABELS gpu WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+if(WIN32 AND TOOL_WITH_D3D12)   # mesma cena no D3D12, a API padrao do editor
+  add_test(NAME gpu_test_d3d12 COMMAND gpu_test d3d12)
+  set_tests_properties(gpu_test_d3d12 PROPERTIES LABELS gpu WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+endif()
 
 # Teste com GPU do backend SpriteUI (OpenGL via Xvfb no Linux). Pixels conferidos no proprio programa.
 if(TOOL_WITH_SPRITEUI)
@@ -97,10 +101,19 @@ if(WIN32 AND TOOL_WITH_SPRITEUI)
   endforeach()
 endif()
 
+# Troca de API na mesma janela do editor, conferida na tela. Pulado se a sessao estiver bloqueada (tela ilegivel).
+if(WIN32 AND TOOL_WITH_SPRITEUI AND TOOL_WITH_D3D12)
+  add_executable(window_api_switch_test window_api_switch_test.cpp)
+  target_link_libraries(window_api_switch_test PRIVATE SpriteUi::SpriteUI tool::rhi_diligent tool::render SDL3::SDL3-static)
+  tool_copy_vulkan_dxc_dlls(window_api_switch_test)
+  add_test(NAME window_api_switch COMMAND window_api_switch_test)
+  set_tests_properties(window_api_switch PROPERTIES LABELS gpu TIMEOUT 90 RUN_SERIAL TRUE SKIP_RETURN_CODE 77 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+endif()
+
 # Fumaca do editor em janela real: nenhum outro teste abre o ToolEditor com swapchain.
 find_package(Python3 COMPONENTS Interpreter)
 if(WIN32 AND Python3_Interpreter_FOUND)
-  foreach(_api d3d12 vulkan)
+  foreach(_api d3d12 vulkan opengl)
     add_test(NAME gpu_window_smoke_${_api}
       COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/gpu_window_smoke.py ${_api} --editor-dir "${CMAKE_SOURCE_DIR}/Projeto Final")
     set_tests_properties(gpu_window_smoke_${_api} PROPERTIES LABELS gpu TIMEOUT 150 RUN_SERIAL TRUE

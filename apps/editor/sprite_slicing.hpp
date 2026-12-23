@@ -4,6 +4,7 @@
 // Modulo puro (sem SDL e sem SpriteUI): roda direto nos testes unitarios (Editor.SpriteSlicing / Editor.SpriteEditor10)
 // e no selftest com verificacao de Undo/Redo.
 
+#include "json_text.hpp"
 #include "tool_editor_shell.hpp"
 
 #include <algorithm>
@@ -17,6 +18,8 @@
 #include <vector>
 
 namespace editor::sprite_slicing {
+
+using ::editor::json_text::jsonEscape;
 
 // Retangulo em pixels inteiros (canto superior esquerdo + tamanho).
 struct Rect {
@@ -314,17 +317,6 @@ inline void fitCollider(SpriteSlice& s, ColliderKind kind) {
   } else {
     s.collider.width = s.collider.height = s.collider.radius = 0.f;
   }
-}
-
-// Escapa string simples para JSON sem depender de biblioteca externa.
-inline std::string jsonEscape(const std::string& in) {
-  std::string out;
-  out.reserve(in.size() + 4);
-  for (char c : in) {
-    if (c == '"' || c == '\\') out.push_back('\\');
-    out.push_back(c);
-  }
-  return out;
 }
 
 // Lista de pontos nomeados em JSON: [{"name": "hand", "pos": [x, y], "main": false}, ...]. Vazia = [].

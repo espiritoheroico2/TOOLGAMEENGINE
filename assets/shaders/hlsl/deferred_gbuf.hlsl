@@ -135,7 +135,7 @@ PSOut PSMain(VSOut i, bool isFront : SV_IsFrontFace) {
   float3 dp1 = ddx(i.worldPos), dp2 = ddy(i.worldPos);
   float2 duv1 = ddx(uv), duv2 = ddy(uv);
 
-  uint packedInfo = uint(max(i.texInfo.z, 0.0f) + 0.5f);
+  uint packedInfo = uint(max(i.texInfo.z, 0.0f));
   bool hasTex = (packedInfo & 1u) != 0u;
   float clearcoat = float((packedInfo >> 5u) & 127u) / 127.0f;
   bool matNearest = (packedInfo & (1u << 22u)) != 0u;

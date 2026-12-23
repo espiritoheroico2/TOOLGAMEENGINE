@@ -2,7 +2,8 @@
 rem Build and run the editor on Windows.  Usage: build_editor.bat [gpu] [nodx12] [norun]
 rem   gpu          = Vulkan + OpenGL + Direct3D 12 (preset editor-gpu-dx12)
 rem   gpu nodx12   = Vulkan + OpenGL only (preset editor-gpu, faster build)
-rem No Git, Ninja or internet needed. Uses the newest Visual Studio found by CMake.
+rem Needs Python 3 and Git (patches DiligentCore); internet only if third_party\DiligentCore is missing. Ninja is not needed.
+rem Uses the newest Visual Studio found by CMake.
 setlocal
 cd /d "%~dp0"
 set PRESET=editor-gpu-dx12
@@ -29,6 +30,11 @@ if not "%PRESET%"=="editor" (
   if errorlevel 1 (
     echo ERROR: the GPU build needs Python 3 ^(DiligentCore uses it^). Install it from https://www.python.org/downloads/
     echo        and TICK "Add python.exe to PATH" in the installer, then open a NEW terminal and run again.
+    pause & exit /b 1
+  )
+  where git >nul 2>nul
+  if errorlevel 1 (
+    echo ERROR: the GPU build needs Git ^(it applies cmake\patches to DiligentCore^). Install it from https://git-scm.com/download/win
     pause & exit /b 1
   )
 )
