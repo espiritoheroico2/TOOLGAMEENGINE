@@ -1628,7 +1628,7 @@ Os links abaixo apontam para os principais pontos de inspeção e devem ser usad
 - [Adapter RHI ToolEngine](https://github.com/espiritoheroico2/TOOLGAMEENGINE/blob/main/third_party/SpriteUi/adapters/toolengine/include/SpriteUi/Adapters/ToolEngineRhi.hpp)
 - [Text atlas set do editor](https://github.com/espiritoheroico2/TOOLGAMEENGINE/blob/main/apps/editor/text_atlas_set.hpp)
 - [Status de implementação do SpriteUI](https://github.com/espiritoheroico2/TOOLGAMEENGINE/blob/main/third_party/SpriteUi/docs/IMPLEMENTATION_STATUS.md)
-- [Plano SpriteUI](https://github.com/espiritoheroico2/TOOLGAMEENGINE/blob/main/docs/planos/06_SPRITEUI.md)
+- Plano SpriteUI (`06_SPRITEUI.md`, arquivado)
 - [Auditoria de desempenho](https://github.com/espiritoheroico2/TOOLGAMEENGINE/blob/main/docs/estudos/AUDITORIA_DESEMPENHO.md)
 
 ### Referências técnicas externas recomendadas

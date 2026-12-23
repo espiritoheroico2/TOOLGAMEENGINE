@@ -5,7 +5,7 @@ Esta pasta e gerada pela compilacao. Tudo que o editor precisa para rodar esta a
   ToolEditor.exe   o editor (De dois cliques)
   assets/          shaders, idiomas, temas e arquivos de exemplo (mantenha ao lado do .exe)
   Project/         criada ao abrir o editor: suas cenas (Scenes/) e arquivos (Assets/)
-  editor_settings.json, editor_layout.ini   suas configuracoes e layout de janelas (criados ao fechar)
+  editor_settings.json, editor_theme.json   suas configuracoes e tema (criados pelo editor)
 
 Pode copiar esta pasta inteira para outro lugar ou computador (Windows 64 bits) e continuar usando.
 Para apagar tudo e recomecar, apague Project/ e os dois arquivos de configuracao.

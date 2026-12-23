@@ -1,6 +1,8 @@
 # Estudo: otimização de física para ganhar CPU
 
-Escopo: `engine/physics/include/tool/physics/` (Newtoon) e a ligação com o editor (`apps/editor/play_runtime.hpp`, `editor_play.hpp`). Estudo de planejamento; nenhuma mudança de código aqui. Documentos de base: `../planos/12_OTIMIZACAO_FISICA_ECS.md` e `../planos/10_FISICA.md`.
+> **Estado (22/12/2026):** registro de estudo; o Newtoon hoje está em `third_party/Newtoon`. Medições não repetidas.
+
+Escopo: `engine/physics/include/tool/physics/` (Newtoon) e a ligação com o editor (`apps/editor/play_runtime.hpp`, `editor_play.hpp`). Estudo de planejamento; nenhuma mudança de código aqui. Documentos de base: `../planos/12_OTIMIZACAO_FISICA_ECS.md` e o Engine Book, cap. 7.
 
 ## 1. Custo medido hoje
 
@@ -20,7 +22,7 @@ Dois experimentos já foram rejeitados e não devem ser repetidos sem fato novo:
 
 - **Passo fixo.** `PhysicsWorld::Simulate` acumula `dt` e executa `Step` a `fixedDt` (padrão 1/60 s, `stepHz` de 15 a 240 em `project.hpp`). Há limite de passos por quadro (`maxStepsPerFrame`); se estourar, o acumulador é zerado.
 - **Sono.** Em `Step`, corpo dinâmico com velocidade linear e angular abaixo de `sleepThreshold` por mais de 0,5 s passa a `isSleeping` e para de ser integrado. Um corpo acordado que toca um corpo dormindo acorda este (`WakeUp`).
-- **Passo ocioso.** Sem corpos dinâmicos ativos e sem cinemáticos em movimento, o passo pula a preparação de formas e a reconstrução da BVH (`10_FISICA.md`).
+- **Passo ocioso.** Sem corpos dinâmicos ativos e sem cinemáticos em movimento, o passo pula a preparação de formas e a reconstrução da BVH (Engine Book, cap. 7).
 - **Raio de simulação** (`simRadius`, Settings > Physics; `updateSimulationRadiusParallel` em `play_runtime.hpp`). Em volta da câmera principal (`cams[0]`), corpos dinâmicos fora do raio são marcados como dormindo, têm velocidade zerada e saem da simulação (`setSimulating(false)`) e do desenho de sincronização. Volta a simular quando entram em 90% do raio (histerese). O teste é paralelo, em blocos de 512. Valor 0 desliga. Limite: só considera a distância à câmera, não a importância do corpo para o jogo, e corpos zerados perdem a velocidade.
 - **Interpolação visual: peça existe, não está ligada.** `PlayRuntime` guarda `prevTf` e `capturePreviousTransforms()`, e `syncPhysicsToEcsParallel(ecsWorld, alpha)` interpola posição e faz slerp da rotação entre `prevTf` e `tf`. Mas `editor_play.hpp` chama `syncPhysicsToEcsParallel(w, 1.f)` e `capturePreviousTransforms` não tem chamadores (conferido por busca em `apps/`). Hoje a renderização usa a pose do último passo, sem interpolar.
 - **Paralelismo.** Solver por cores de restrição (`ConstraintColorGraph`, até 16 cores), narrow-phase paralela e `tool::ParallelPool` persistente (`12_OTIMIZACAO_FISICA_ECS.md`).

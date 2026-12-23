@@ -105,7 +105,7 @@ Pré-requisito do termo de rugosidade, da pirâmide de radiância (LOD por rugos
 - Alternativa descartada: codificar em canais separados após ampliar o RHI para MRT. É a solução "limpa", mas é trabalho de backend Diligent em D3D12/Vulkan/GL para um ganho que o empacotamento já entrega.
 
 ### 3.3 Medição por passe
-`GpuZoneScope` (`gpu_renderer.hpp:132`) já envolve SSR, SSAO, opaco, bloom, skybox, etc. **Faltam zonas** para o prepasso (só há `PassTimer` de CPU, linha 1135) e, nas fases novas, para cada sub-passe. Zonas de mesmo nome somam no quadro (`rhi.hpp:181-183`), então os sub-passes do SSR devem ter nomes próprios (`ssr_hiz`, `ssr_trace`, ...) e um total. Só funciona em Vulkan/D3D12 com `TOOL_GPU_TIMERS=1` (`docs/planos/33_TEMPO_GPU.md`; `rhi.hpp:276`); em OpenGL/D3D11 devolve 0.
+`GpuZoneScope` (`gpu_renderer.hpp:132`) já envolve SSR, SSAO, opaco, bloom, skybox, etc. **Faltam zonas** para o prepasso (só há `PassTimer` de CPU, linha 1135) e, nas fases novas, para cada sub-passe. Zonas de mesmo nome somam no quadro (`rhi.hpp:181-183`), então os sub-passes do SSR devem ter nomes próprios (`ssr_hiz`, `ssr_trace`, ...) e um total. Só funciona em Vulkan/D3D12 com `TOOL_GPU_TIMERS=1` (`BOOK.md`, "Referência herdada"; `rhi.hpp:276`); em OpenGL/D3D11 devolve 0.
 
 ### 3.4 [NOVO] Vetores de movimento (só para a Fase 5)
 Não existem (2.3-d). Como obter, por custo:

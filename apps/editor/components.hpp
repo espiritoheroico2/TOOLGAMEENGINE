@@ -6,7 +6,7 @@
 //   LightComp                  -> luz pontual/spot/direcional comum
 //   GlobalLight                -> "sol" do mundo: cor + direcao + ciclo dinamico (so um e usado)
 //   CameraComp                 -> camera do jogo; com a tag "Principal" ela e a camera ativa
-//   AudioSource                -> toca um som (wav/mp3) do projeto
+//   AudioSource                -> toca um som (ver tool::isAudioExtension) do projeto
 //   PhysicsComp                -> corpo fisico Newtoon (estatico/dinamico/cinematico) + collider + "vector physics"
 //   ToolsComp                  -> "Tools": comportamentos prontos acoplados ao objeto (Jump, Move, Follow, Spin, OnCollision, Script lib)
 //   ScriptComp                 -> script ToolObject (arquivo .tool.js em Assets/Scripts): start/update/OnDelete/DeleteAndReuse

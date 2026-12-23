@@ -1,5 +1,9 @@
 # 13 — Newtoon na GPU, com liga e desliga nas configurações
 
+> **Estado conferido em 22/12/2026.** A ordem de trabalho atual está no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O texto abaixo mantém as decisões originais; números de linhas e "pendente" mais antigos valem menos que este quadro.
+>
+> - Nada implementado: não existe `engine/physics_gpu`.
+
 > Criado em 2026-12-22 por Claude (Opus) e Gemini Neon. Base: `docs/estudos/NEWTOON_GPU.md`.
 > **Revisão do Neon:** aprovado com ressalvas, já incorporadas. Fases 0 e 1 liberadas; a fase 2 só começa com o contrato da seção 3 conferido no código.
 > **Estado:** planejado. Nada implementado. O botão só entra na interface quando fizer efeito de verdade (fase 3).

@@ -11,7 +11,7 @@ Biblioteca de iluminação e sombras 3D, leve e independente de engine e de API 
 - **Ray tracing:** BVH SAH e LBVH com limite de distância, layout plano (`FlatBvh`), sombra solar (dura ou suave), sombra de luz local, AO por raios, Refit. Detalhes em [docs/RAYTRACING.md](docs/RAYTRACING.md).
 - **Pós-processamento:** SSAO (bruto e blur bilateral, meia resolução), neblina volumétrica em froxels.
 - **Portabilidade:** núcleo em C++17 puro, sem engine nem API gráfica. Backend Diligent opcional (`LP_ENABLE_DILIGENT`) e renderizador por software para validar sem GPU.
-- **Testes sem GPU:** 11 executáveis (`ctest`) comparando cada técnica com uma referência (força bruta, integral analítica ou o renderizador de referência).
+- **Testes sem GPU:** 16 executáveis (`ctest`) comparando cada técnica com uma referência (força bruta, integral analítica ou o renderizador de referência).
 
 ## Galeria
 
@@ -64,7 +64,7 @@ LightPrism/
 │   ├── Post/Ssao.hpp              # SSAO (kernel, bruto + blur bilateral), SsaoGPU
 │   ├── Post/Gtao.hpp              # GTAO em meia resolução: referência CPU do shader (bruto, filtro, ampliação)
 │   ├── Shadow/Vsm.hpp, Sdf/Sdf.hpp, Volumetric/Fog.hpp  # Fase 6: VSM, SDF, neblina em froxels
-│   ├── Rt/                        # ProbeGrid (GI), Bvh (SAH/LBVH, FlatBvh, tMax = limite), RtEffects (sombra solar/local, AO), Transfer (PRT com cache)
+│   ├── Rt/                        # DdgiVolume (DDGI em compute), Restir, TwoLevel, ProbeGrid (GI), Bvh (SAH/LBVH, FlatBvh, tMax = limite), RtEffects (sombra solar/local, AO), Transfer (PRT com cache)
 │   ├── MemoryBudget.hpp           # estimador de memória por preset
 │   ├── Soft/                      # SoftRenderer, DemoScene, Png (renderizador por software)
 │   ├── Backends/DiligentDevice.hpp# CreateDiligentDevice(device, context)
@@ -82,7 +82,7 @@ LightPrism/
 │   ├── PostProcess/               # Ssao.compute.hlsl (bruto + blur)
 │   └── Cluster/                   # 4 compute shaders (prep, count, scan [2 kernels], fill)
 ├── tools/softrender/              # lp_softrender: gera PNGs + estatísticas
-└── tests/                         # 11 executáveis de teste (ctest)
+└── tests/                         # 16 executáveis de teste (ctest)
 ```
 
 ## Build, testes e imagens
@@ -108,6 +108,10 @@ biblioteca e prova que o culling em clusters dá exatamente a mesma imagem que p
 | `lp_opt_tests` | raio automático, clusters ativos, orçamento adaptativo, cache de cascatas, sombra planar, SSAO meia-res, empacotamento, SH L1, estimador de memória |
 | `lp_phase6_tests` | VSM (Chebyshev = limite superior, vazamento, acne, ponta a ponta no CSM), SDF (dura/suave vs RT, volume int8, rebake), neblina (solução analítica, vs marcha fina), probes de GI (vs verdade, vazamento, orçamento, invalidação) |
 | `lp_bvh_flat_tests` | layout plano (`FlatBvh`): `IntersectFlat`/`OccludedFlat` iguais a `Bvh` |
+| `lp_gtao_tests` | referência CPU do GTAO |
+| `lp_two_level_tests` | BVH de dois níveis |
+| `lp_ddgi2_tests` | DDGI: mapeamento octaédrico e layout das constantes |
+| `lp_sss_tests` | perfis de dispersão subsuperficial |
 | `lp_rt_tests` | BVH (SAH e LBVH) vs força bruta com e sem limite de distância, degenerados, Refit, AO/sombra solar RT vs verdade, sombra de luz local vs força bruta, PRT (consistência com IBL, vs força bruta, incremental == do zero) |
 
 ## Uso mínimo
@@ -136,6 +140,8 @@ clusters.Execute(*device, lights, frame, LightPrism::MakeClusterCamera(view, pro
 ```
 
 ## Roadmap
+
+Nota (22/12/2026): a tabela registra o estado dentro desta biblioteca quando foi escrita. A ToolEngine já compila e usa os HLSL, inclusive o DDGI em compute (`shaders/Rt/Ddgi2/`).
 
 | Fase | Conteúdo | Estado |
 |---|---|---|

@@ -91,7 +91,10 @@ Status OutputDevice::open(const DeviceConfig& cfg, RenderFn render, std::unique_
                           std::unique_ptr<IAudioEndpoint> endpoint) {
     out.reset();
     if (!render || cfg.mixRate < 8000 || cfg.mixRate > 192000) return Status::InvalidArgument;
+#if defined(_WIN32)
     if (!endpoint) endpoint = makeWasapiEndpoint();
+#endif
+    if (!endpoint) return Status::UnsupportedFeature;
     out.reset(new OutputDevice(cfg, std::move(render), std::move(endpoint)));
     return Status::Ok;
 }
@@ -128,7 +131,7 @@ void OutputDevice::run() noexcept {
                 endpoint_->close();
                 {
                     std::lock_guard lock(s.m);
-                    s.error = why;
+                    s.error = why.empty() ? "formato recusado" : why;
                 }
                 retryAt = Clock::now() + std::chrono::milliseconds(500);
             }

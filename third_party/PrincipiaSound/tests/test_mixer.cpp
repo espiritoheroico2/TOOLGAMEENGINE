@@ -72,6 +72,7 @@ void basics() {
         Mixer m;
         const auto h = m.play(make(src), left());
         CHECK(h);
+        m.render(nullptr, 128);
         const Out o = render(m, 6000, true);
         CHECK_LE(maxDiff(o.l, src, 5000), 1e-6); // sem reamostragem a voz passa intacta
         CHECK_LE(peakOf(o.r), 1e-7);
@@ -178,8 +179,97 @@ void basics() {
         Mixer m(c);
         const auto s = make(src);
         for (int i = 0; i < 4; ++i) CHECK(m.play(s));
-        CHECK(!m.play(s));
+        PlayParams p;
+        p.priority = 127; // abaixo das quatro
+        CHECK(!m.play(s, p) && m.aliveVoices() == 4 && m.stats().stolenVoices == 0);
     }
+}
+
+void stealing() {
+    MixerConfig c;
+    c.maxVoices = 3;
+    const auto loopAt = [](std::uint8_t priority, float gain = 0.1f) {
+        PlayParams p = left();
+        p.loop = true;
+        p.priority = priority;
+        p.gain = gain;
+        return p;
+    };
+    const auto dc = make(std::vector<float>(1000, 1.0f));
+    { // sai a de menor prioridade; no empate, a mais antiga; quem e menos importante que todas nao entra
+        Mixer m(c);
+        const auto a = m.play(dc, loopAt(5, 0.1f)), b = m.play(dc, loopAt(1, 0.2f)), d = m.play(dc, loopAt(1, 0.3f));
+        render(m, 4800);
+        const auto e = m.play(dc, loopAt(3, 0.05f));
+        CHECK(e && m.isAlive(a) && !m.isAlive(b) && m.isAlive(d) && m.isAlive(e));
+        CHECK(!m.setGain(b, 1.0f) && !m.stop(b)); // o handle roubado ja nao vale, antes de qualquer render()
+        CHECK(m.aliveVoices() == 3 && m.stats().stolenVoices == 1);
+        const Out o = render(m, 4800);
+        CHECK_NEAR(o.l.back(), 0.1 + 0.3 + 0.05, 1e-5);
+        CHECK_LE(maxStep(o.l), 0.2 / 480 * 1.01 + 0.05 * 1.01); // a roubada sai no fade; a nova entra direto
+        CHECK(m.play(dc, loopAt(2)) && !m.isAlive(d));
+        CHECK(!m.play(dc, loopAt(0)) && m.aliveVoices() == 3 && m.stats().stolenVoices == 2);
+        CHECK(!m.play(dc, [&] { auto p = loopAt(255); p.pitch = NAN; return p; }()) && m.aliveVoices() == 3); // play invalido nao rouba
+    }
+    { // rajada sem render(): cada roubo usa uma folga, e quando ela acaba o play recusa sem parar ninguem
+        Mixer m(c);
+        VoiceHandle last;
+        for (int i = 0; i < 6; ++i) CHECK(last = m.play(dc, loopAt(9)));
+        CHECK(!m.play(dc, loopAt(9)) && m.isAlive(last) && m.aliveVoices() == 3 && m.stats().stolenVoices == 3);
+        render(m, 1000);
+        CHECK(m.play(dc, loopAt(9)) && m.aliveVoices() == 3);
+        render(m, 1000);
+        m.update();
+        CHECK(m.aliveVoices() == 3);
+        CHECK_NEAR(render(m, 200).l.back(), 0.3, 1e-5); // so as tres vivas soam
+    }
+    { // a roubada solta a memoria em update(), nunca antes de a thread de audio largar o ponteiro
+        Mixer m(c);
+        auto s = make(std::vector<float>(1000, 0.1f));
+        const std::weak_ptr<const Sound> w = s;
+        m.play(std::move(s), loopAt(1));
+        for (int i = 0; i < 3; ++i) m.play(dc, loopAt(2));
+        m.update();
+        CHECK(!w.expired());
+        render(m, 1000);
+        CHECK(!w.expired());
+        m.update();
+        CHECK(w.expired());
+    }
+    { // release(): vale na hora, sem render(), e nao se perde com a fila lotada
+        c.commandCapacity = 16;
+        Mixer m(c);
+        const auto h = m.play(dc, loopAt(1)), k = m.play(dc, loopAt(1));
+        while (m.stop(k, 0.0f)) {}
+        CHECK(m.release(h) && !m.isAlive(h) && !m.release(h) && m.aliveVoices() == 1);
+        render(m, 1000);
+        m.update(); // k acabou, e o stop de h entra agora
+        render(m, 1000);
+        m.update();
+        CHECK(m.aliveVoices() == 0);
+        CHECK_LE(peakOf(render(m, 1000).l), 0.0);
+        for (int i = 0; i < 3; ++i) CHECK(m.play(dc, loopAt(1)));
+    }
+}
+
+void mute() {
+    Mixer m;
+    PlayParams p = left();
+    p.loop = true;
+    m.play(make(std::vector<float>(1000, 0.5f)), p);
+    m.setBusGain(1, 0.5f);
+    CHECK_NEAR(render(m, 48000).l.back(), 0.25, 1e-5);
+    CHECK(m.setBusMuted(1, true));
+    Out o = render(m, 48000);
+    CHECK_LE(maxStep(o.l), 0.02); // sem estalo
+    CHECK_LE(std::fabs(o.l.back()), 1e-6);
+    CHECK(m.setBusGain(1, 0.8f)); // mexer no volume nao tira do mudo
+    CHECK_LE(std::fabs(render(m, 4800).l.back()), 1e-6);
+    CHECK(m.setBusMuted(1, false));
+    CHECK_NEAR(render(m, 48000).l.back(), 0.4, 1e-5);
+    CHECK(m.setBusMuted(kMasterBus, true));
+    CHECK_LE(std::fabs(render(m, 48000).l.back()), 1e-6);
+    CHECK(!m.setBusMuted(4, true));
 }
 
 void clicks() {
@@ -511,11 +601,13 @@ void stress() {
     });
     t::Rng rng{5};
     std::vector<VoiceHandle> hs;
+    const auto burst = make(t::sine(300, 48000, 30000));
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
     std::uint64_t plays = 0;
     while (std::chrono::steady_clock::now() < until) {
         PlayParams p;
         p.loop = rng.below(4) == 0;
+        p.priority = std::uint8_t(rng.below(3));
         p.spatial = rng.below(2) == 0;
         p.pitch = 0.5f + float(rng.below(100)) / 40.0f;
         p.space.position = {rng.unit() * 50, 0, rng.unit() * 50};
@@ -525,14 +617,20 @@ void stress() {
             hs.push_back(h);
             ++plays;
         }
+        if (rng.below(50) == 0) // rajada bem acima do limite: rouba e recusa enquanto o audio mixa
+            for (int i = 0; i < 150; ++i) {
+                p.priority = std::uint8_t(rng.below(3));
+                if (const auto h = m.play(burst, p)) hs.push_back(h);
+            }
         for (int i = 0; i < 8 && !hs.empty(); ++i) {
             const auto h = hs[rng.below(std::uint32_t(hs.size()))];
-            switch (rng.below(6)) {
+            switch (rng.below(7)) {
             case 0: m.stop(h, 0.001f); break;
             case 1: m.setPitch(h, 0.25f + float(rng.below(100)) / 10.0f); break;
             case 2: m.setPosition(h, {rng.unit() * 9, rng.unit(), 0}, {rng.unit() * 400, 0, 0}); break;
             case 3: m.setPaused(h, rng.below(2) == 0); break;
             case 4: m.setOcclusion(h, 0.5f, 500.0f); break;
+            case 5: m.release(h, 0.002f); break;
             default: m.setGain(h, float(rng.below(100)) / 50.0f);
             }
         }
@@ -546,8 +644,9 @@ void stress() {
     }
     quit = true;
     audio.join();
-    std::printf("estresse: %llu vozes tocadas em 3 s, %ld operacoes de heap na thread de audio\n", static_cast<unsigned long long>(plays), heap);
-    CHECK(heap == 0 && finiteOut && plays > 1000);
+    std::printf("estresse: %llu vozes tocadas em 3 s, %llu roubadas, %ld operacoes de heap na thread de audio\n", static_cast<unsigned long long>(plays),
+                static_cast<unsigned long long>(m.stats().stolenVoices), heap);
+    CHECK(heap == 0 && finiteOut && plays > 1000 && m.stats().stolenVoices > 100);
     CHECK_LE(m.aliveVoices(), 0u);
 }
 
@@ -560,6 +659,8 @@ int main() {
         CHECK(g.ops() == 2);
     }
     basics();
+    stealing();
+    mute();
     clicks();
     virtualVoices();
     limiter();

@@ -1,5 +1,7 @@
 # Física do Newtoon na GPU: estudo de viabilidade
 
+> **Estado (22/12/2026):** vale: nada implementado; o plano de implementação é `../planos/13_PLANO_NEWTOON_GPU.md`.
+
 > Criado em 2026-12-22 por Claude (Opus) e Gemini Neon. Estudo para uso futuro: **nada foi implementado**.
 > Recurso proposto como experimental e desligado por padrão. Plano de implementação: `docs/planos/13_PLANO_NEWTOON_GPU.md`.
 
@@ -20,10 +22,10 @@ Dois protótipos existem em `tests/` e foram medidos na RX 6500 XT com Vulkan.
 
 | Teste (ms por passo, mediana) | 10 mil esferas | 100 mil esferas | Fonte |
 |---|---|---|---|
-| GPU pura, esperando o resultado | 0,42 | 2,74 | `docs/finalizados/26_FISICA_GPU_PROTOTIPO.md` |
+| GPU pura, esperando o resultado | 0,42 | 2,74 | Engine Book, cap. 7 |
 | GPU pura, sem esperar | 0,23 | 2,28 | idem |
 | Newtoon na CPU | cerca de 9,3 | cerca de 56,9 | idem |
-| Dividido entre GPU e CPU | 6,96 | 91,52 | `docs/finalizados/27_FISICA_HIBRIDA.md` |
+| Dividido entre GPU e CPU | 6,96 | 91,52 | Engine Book, cap. 7 |
 | Mesmo algoritmo na CPU, uma thread | 9,41 | 109,18 | idem |
 
 **Como ler:** a GPU aparece mais de 20 vezes mais rápida que o Newtoon, mas a comparação não é de qualidade igual. O protótipo só tem esferas do mesmo raio, sem rotação, sem atrito entre corpos, sem repouso, sem raycast e sem eventos. Com 100 mil esferas, a maior sobreposição chegou a 23,7% do diâmetro.

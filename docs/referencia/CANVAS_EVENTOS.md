@@ -1,6 +1,6 @@
 # Canvas e eventos (referência)
 
-Status: **projeto aprovado, ainda não implementado**. Este documento descreve a API que os scripts vão usar para criar elementos de UI no canvas e reagir a eles. Quando a implementação estiver pronta, ele vira a referência de ajuda da engine.
+Status (conferido em 22/12/2026): **parcialmente implementado**. No editor já existem as divisões e regiões do canvas e, em cada elemento, id, região e ordem Z (`apps/editor/components.hpp`, `UiElem`; testes `Editor.CanvasDivision` e `Editor.CanvasRegions`). A API de script descrita abaixo (`CreateElement` e eventos) **não existe**: não está em `engine/core/include/tool/core/native_script_api.hpp`. A sintaxe em JavaScript é a do projeto original; os scripts hoje são C++ (`.tool.cpp`).
 
 ## Ideia geral
 
@@ -95,4 +95,4 @@ O campo `action` do botão (`add_`, `sub_`, `reset_` sobre variáveis) continua 
 
 ## Próximo passo
 
-Implementar primeiro o canvas (divisões, regiões e ids) e depois a API de scripts descrita aqui. Um jogo demo só entra depois que o canvas estiver funcionando.
+Implementar a API de scripts descrita aqui, adaptada a C++. O canvas (divisões, regiões e ids) já existe.

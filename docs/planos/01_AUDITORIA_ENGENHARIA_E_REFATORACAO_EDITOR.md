@@ -1,5 +1,11 @@
 # 01 — Auditoria de Engenharia de Software e Refatoração do Editor/Core
 
+> **Estado conferido em 22/12/2026.** A ordem de trabalho atual está no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O texto abaixo mantém as decisões originais; números de linhas e "pendente" mais antigos valem menos que este quadro.
+>
+> - Existe no código: `Result`/`Error` (`engine/core/include/tool/core/result.hpp`), `command_history.hpp`, `action_registry.hpp` e o alvo CMake `tool_editor_engine` (`apps/editor/CMakeLists.txt:4-5`).
+> - Falta: dividir o editor em `.cpp` (o CMake compila só `main.cpp` e `image_io.cpp`); `add_editor_test` e `boot_sentinel` não existem.
+> - Tamanhos de hoje: `main.cpp` 2.276 linhas, `editor_state.hpp` 4.536, `selftest.hpp` 5.464.
+
 > **Plano Mestre #1 (Fundação)** — Prioridade máxima do [`00_MASTER_INDICE_E_ROADMAP.md`](00_MASTER_INDICE_E_ROADMAP.md).
 > Consolida exclusivamente dívidas técnicas **ainda abertas** de arquitetura, compilação, editor, Undo/Redo, serialização, contratos de erro, observabilidade, usabilidade, frame pacing, SpriteUI e higiene de build/testes (excluindo tudo o que já foi concluído em [`docs/finalizados/`](../finalizados/README.md) e nos Planos **84–88**).
 

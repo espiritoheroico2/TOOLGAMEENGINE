@@ -1,7 +1,7 @@
 // ToolEngine Editor - pastas do projeto, biblioteca de assets carregados e arquivos de cena.
 //
 // Estrutura em disco (criada automaticamente ao abrir o editor):
-//   Project/Assets/   modelos (.glb .gltf .fbx), sons (.wav .mp3), texturas, textos... (pastas livres)
+//   Project/Assets/   modelos (.glb .gltf .fbx), sons (.wav .mp3 .flac .ogg .mka .mkv .webm), texturas, textos... (pastas livres)
 //   Project/Assets/Scripts/   scripts ToolObject (.tool.js), um por objeto (ver script.hpp)
 //   Project/Scenes/   uma cena por arquivo: <nome>.scene.json
 //   Project/project.json   configuracoes do projeto (ligacoes de tags, preset de exportacao; ver project_settings.hpp)
@@ -15,7 +15,7 @@
 #include "skybox.hpp"
 #include "tool/assets/import.hpp"
 #include "tool/assets/model_cache.hpp"
-#include "tool/audio/decode.hpp"
+#include "tool/audio/audio.hpp"
 #include "tool/render/postfx.hpp"
 #include "tool/render/lighting.hpp"
 
@@ -54,7 +54,7 @@ inline AssetKind kindOf(const fs::path& p, bool isDir) {
   const std::string e = lowerExt(p);
   if (p.filename().string().size() > 11 && p.filename().string().rfind(".scene.json") == p.filename().string().size() - 11) return AssetKind::Scene;
   if (e == ".glb" || e == ".gltf" || e == ".fbx") return AssetKind::Model;
-  if (e == ".wav" || e == ".mp3") return AssetKind::Audio;
+  if (tool::isAudioExtension(e)) return AssetKind::Audio;
   if (e == ".png" || e == ".jpg" || e == ".jpeg" || e == ".bmp" || e == ".tga" || e == ".dds") return AssetKind::Image;
   if (e == ".txt" || e == ".json" || e == ".md" || e == ".hlsl" || e == ".glsl" || e == ".csv" || e == ".ini" || e == ".lua" || e == ".js") return AssetKind::Text;
   return AssetKind::Other;
@@ -250,13 +250,13 @@ public:
     lm->nodeMeshes[node] = std::move(m);
     return raw;
   }
-  // Som decodificado (WAV/MP3), com cache; falha tambem fica em cache e e registrada no log.
-  tool::SoundPtr sound(const std::string& rel) {
+  // Som pronto para tocar, com cache; falha tambem fica em cache e e registrada no log.
+  tool::AudioClipPtr sound(const std::string& rel) {
     if (auto it = sounds_.find(rel); it != sounds_.end()) return it->second;
     if (failed_.count(rel)) return nullptr;
     const fs::path path = proj_->resolve(rel);
     std::string err;
-    tool::SoundPtr s = path.empty() ? nullptr : tool::decodeAudioFile(path.string(), &err);
+    tool::AudioClipPtr s = path.empty() ? nullptr : tool::loadAudioClip(path, &err);
     if (!s) { fail(rel, err.empty() ? "invalid audio path" : err); return nullptr; }
     sounds_[rel] = s;
     return s;
@@ -436,7 +436,7 @@ private:
   std::uint64_t serial_ = 1;
   std::map<std::string, std::unique_ptr<LoadedModel>> models_;
   std::map<std::string, tool::Vec3> tint_;
-  std::map<std::string, tool::SoundPtr> sounds_;
+  std::map<std::string, tool::AudioClipPtr> sounds_;
   std::set<std::string> failed_;
   std::map<std::string, std::unique_ptr<tool::Texture>> textures_;
   std::set<std::string> failedTex_;

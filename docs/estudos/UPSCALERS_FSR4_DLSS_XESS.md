@@ -1,5 +1,7 @@
 # Upscalers: FSR 4 (versao real), DLSS (Streamline) e XeSS
 
+> **Estado (22/12/2026):** vale em parte: FSR 4 é opção no editor; geração de quadros não está integrada e não há DLSS nem XeSS.
+
 Data: 2026-12-09. Acesso as fontes web: 2026-12-09.
 Legenda: **[verificado]** = lido no repo, nos SDKs locais ou numa pagina oficial; **[hipotese]** = deducao minha, nao testada.
 Somente leitura: nenhum codigo, CMake ou third_party foi alterado.
@@ -19,7 +21,7 @@ Somente leitura: nenhum codigo, CMake ou third_party foi alterado.
 - Ou seja: **FSR 4.1.2, ja e a versao mais nova** que a AMD lista (ver abaixo). `third_party/fidelityfx/README.md` diz tag v2.4.0 (commit 7539ae8b): bate com as DLLs [verificado].
 - O README chama as DLLs de FG de "FSR 3.1", mas a versao de arquivo e 4.0.2 [verificado]. Corrigir o texto do README quando o dono liberar edicoes.
 - Consulta de versao no codigo: `engine/fidelityfx/src/fidelityfx.cpp` (initVulkan, linhas ~141-215) usa `ffxQuery` com `FFX_API_QUERY_DESC_TYPE_GET_VERSIONS`, escolhe o primeiro nome que `isFsr4Name` aceita e o fixa com `ffxOverrideVersion`. A string fica em `fsr4Version()` / `allUpscalerVersions()` [verificado]. Nenhum doc do repo registra o nome devolvido pelo driver na RX 6500 XT: **rodar `fsr4_test` e anotar** [hipotese: sera 4.1.x].
-- `docs/planos/motion_vectors.md` mede FSR 4 na RX 6500 XT em Vulkan, ~14 ms de GPU a 1080p [verificado no repo, nao refeito agora].
+- o `BOOK.md` (vetores de movimento, passo 6b) mede FSR 4 na RX 6500 XT em Vulkan, ~14 ms de GPU a 1080p [verificado no repo, nao refeito agora].
 
 **Qual release do SDK traz o 4.1.2 [verificado, web]:**
 - FidelityFX/FSR SDK **v2.4.0 (28 out)**: FSR Upscaling 4.1.2, FSR 3.1.6. Releases anteriores: v2.3.0 = 4.1.1, v2.2.0 = 4.1.0, v2.1.0 = 4.0.3, v2.0.0 = 4.0.2. A lista da pagina do FSR 4 da datas: 4.1.2 (2026-10-28), 4.1.1 (2026-06-24), 4.1.0 (2026-03-18), 4.0.3 (2025-12-10), 4.0.2 (2025-08-20). Nenhuma versao mais nova listada em 2026-12-09.
@@ -63,7 +65,7 @@ Pendencia real (nao e upgrade): `fidelityfx.hpp` declara e documenta `initDx12` 
 
 ## 4. Entradas comuns x o que a engine produz
 
-Fonte: `docs/planos/motion_vectors.md`, `fsr_support.hpp`, `fidelityfx.hpp` [verificado no repo].
+Fonte: o `BOOK.md` (vetores de movimento, passo 6b), `fsr_support.hpp`, `fidelityfx.hpp` [verificado no repo].
 
 | Entrada | Engine | FSR 4 | DLSS (SL) | XeSS |
 |---|---|---|---|---|

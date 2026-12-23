@@ -660,9 +660,55 @@ inline int runSelfTest(const std::string& samplesDir, const std::string& filter 
   // --- audio em Play + ouvido da camera
   ed.scene.world().get<AudioSource>(a)->playOnStart = true;
   ed.startPlay();
-  check(ed.mixer.activeVoices() >= 1, "Play starts the Audio Source");
+  check(ed.audio.activeVoices() >= 1, "Play starts the Audio Source");
   ed.stopPlay();
-  check(ed.mixer.activeVoices() == 0, "Stop silences it");
+  check(ed.audio.activeVoices() == 0, "Stop silences it");
+  {
+    // A saida anda em outra thread: espera o nivel do barramento chegar onde deve, com ou sem placa de som.
+    const auto levelIs = [&](pss::BusId bus, bool loud) {
+      for (int i = 0; i < 600; ++i) {
+        ed.tick(1.0 / 60.0);
+        if ((ed.audio.mixer().busPeak(bus) > 1e-4f) == loud) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+      return false;
+    };
+    auto& w = ed.scene.world();
+    AudioSource old = *w.get<AudioSource>(a);
+    auto* s = w.get<AudioSource>(a); s->volume = 0.02f; s->loop = true; s->spatial = true; s->minDistance = 1.f; s->maxDistance = 30.f;
+    std::vector<std::pair<tool::Entity, CameraComp>> ears;   // o ouvido desta cena, mudo: so o barramento Sfx importa
+    w.each<CameraComp>([&](tool::Entity e, CameraComp& c) { ears.push_back({e, c}); if (c.soundEar) c.earVolume = 0.f; });
+    const Transform where = *w.get<Transform>(a);
+    ed.startPlay();
+    const bool near1 = levelIs(tool::kBusSfx, true);
+    w.get<Transform>(a)->pos[0] += 5000.f;
+    check(near1 && levelIs(tool::kBusSfx, false) && ed.audio.activeVoices() == 1, "during Play the sound follows its object");
+    ed.paused = true; *w.get<Transform>(a) = where;
+    check(levelIs(tool::kBusSfx, true), "a source moved while paused is still updated");
+    w.remove<AudioSource>(a); ed.tick(1.0 / 60.0);
+    check(ed.audio.activeVoices() == 0, "removing the Audio Source during Play silences it");
+    w.add<AudioSource>(a, old);
+    ed.stopPlay();
+    // Preview: o volume do ouvido vale so no Play.
+    w.get<AudioSource>(a)->playOnStart = false;
+    ed.startPlay(); ed.audio.setBusVolume(tool::kBusMaster, 0.f); ed.stopPlay();
+    ed.previewSound("Assets/bip.wav");
+    check(levelIs(tool::kBusMaster, true), "the preview is heard after a Play with a muted ear");
+    ed.audio.stop(ed.previewVoice);
+    for (auto& [e, c] : ears) if (auto* cc = w.get<CameraComp>(e)) *cc = c;
+    if (auto* back = w.get<AudioSource>(a)) *back = old;
+  }
+  for (const char* n : {"a.wav", "a.MP3", "a.flac", "a.ogg", "a.mka", "a.mkv", "a.webm"})
+    check(kindOf(n, false) == AssetKind::Audio, (std::string("the Assets panel sees a sound in ") + n).c_str());
+  {
+    const fs::path src = fs::path(samplesDir) / "bip.wav", accented = tmp / u8"can\u00e7\u00e3o \u00e9.wav";
+    std::error_code cec; fs::copy_file(src, accented, fs::copy_options::overwrite_existing, cec);
+    const std::u8string utf8 = accented.u8string();
+    queueImport(reinterpret_cast<const char*>(utf8.c_str()));   // como o SDL entrega
+    processImports(ed);
+    check(fs::exists(tmp / "Assets" / u8"can\u00e7\u00e3o \u00e9.wav") && ed.lib.sound(ed.project.relative(tmp / "Assets" / u8"can\u00e7\u00e3o \u00e9.wav")) != nullptr,
+          "a sound with accents in its name imports and loads");
+  }
 
   // --- luz global dinamica
   GlobalLight g; g.dynamic = true; g.dayHours = 24.f;

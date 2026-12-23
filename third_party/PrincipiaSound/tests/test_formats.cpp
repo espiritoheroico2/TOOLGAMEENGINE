@@ -79,6 +79,12 @@ void valid() {
         against(n, p, decode(file((ref + ".ref.flac").c_str())), 90, ogg ? 512 : 0);
         if (ogg) CHECK(p.x.size() / p.ch == p.rate * (std::strcmp(n, "six.ogg") == 0 ? 0.25 : 0.6));
     }
+    for (const char* n : {"adpcm_ima_wav", "adpcm_ms", "pcm_alaw", "pcm_mulaw", "adpcm_ima_wav_mono", "adpcm_ms_mono"}) {
+        const Pcm p = decode(file((std::string(n) + ".wav").c_str()));
+        // O ffmpeg entrega tambem o que sobra do ultimo bloco de ADPCM; aqui o "fact" corta no tamanho do original.
+        against(n, p, decode(file((std::string(n) + ".ref.flac").c_str())), 999, std::strstr(n, "adpcm") ? 2048 : 0);
+        CHECK(p.x.size() == (std::strstr(n, "mono") ? mono : src).x.size());
+    }
     const Bytes mkv = file("multi.mkv");
     Container c;
     std::vector<TrackInfo> tr;
@@ -137,6 +143,47 @@ void wavRoundtrip() {
     }
 }
 
+// Bytes montados a mao pela especificacao: nao dependem do que o ffmpeg faz.
+void packedWav() {
+    const auto wav = [](std::uint32_t tag, std::uint32_t ch, std::uint32_t align, std::uint32_t bits, std::uint32_t perBlock,
+                        std::vector<std::uint8_t> data, std::uint32_t fact) {
+        std::vector<std::uint8_t> o;
+        const auto put = [&](std::uint32_t v, int n) { for (int i = 0; i < n; ++i) o.push_back(std::uint8_t(v >> (8 * i))); };
+        const auto tagged = [&](const char* s) { o.insert(o.end(), s, s + 4); };
+        tagged("RIFF"), put(0, 4), tagged("WAVE"), tagged("fmt "), put(20, 4), put(tag, 2), put(ch, 2), put(8000, 4), put(8000, 4);
+        put(align, 2), put(bits, 2), put(2, 2), put(perBlock, 2), tagged("fact"), put(4, 4), put(fact, 4), tagged("data");
+        put(std::uint32_t(data.size()), 4);
+        o.insert(o.end(), data.begin(), data.end());
+        return std::make_shared<std::vector<std::uint8_t>>(o);
+    };
+    const auto is = [](const Pcm& p, std::vector<int> want) {
+        if (!CHECK(p.x.size() == want.size())) return;
+        for (std::size_t i = 0; i < want.size(); ++i) CHECK_NEAR(p.x[i] * 32768.0f, want[i], 0.0);
+    };
+    is(decode(wav(6, 1, 1, 8, 0, {0xD5, 0x55, 0xAA, 0x2A}, 0)), {8, -8, 32256, -32256}); // extremos do G.711
+    is(decode(wav(7, 1, 1, 8, 0, {0xFF, 0x7F, 0x80, 0x00}, 0)), {0, 0, 32124, -32124});
+    // IMA: comeca em 100 com passo 7 (indice 0); nibbles 7, F, 0 e 8, o de baixo primeiro.
+    is(decode(wav(0x11, 1, 8, 4, 9, {100, 0, 0, 0, 0xF7, 0x80, 0, 0}, 5)), {100, 111, 81, 85, 82});
+    // MS: preditor 0 (repete a anterior), delta 16, amostras 200 e 100; nibbles 1 e F, o de cima primeiro.
+    is(decode(wav(2, 1, 8, 4, 4, {0, 16, 0, 200, 0, 100, 0, 0x1F}, 0)), {100, 200, 216, 200});
+
+    std::unique_ptr<IDecoder> d;
+    std::vector<float> buf(64);
+    const std::vector<std::uint8_t> block{100, 0, 0, 0, 0xF7, 0x80, 0, 0};
+    CHECK(openDecoder(wav(0x11, 1, 3, 4, 9, block, 0), d) == Status::Corrupt);  // bloco menor que o cabecalho
+    CHECK(openDecoder(wav(0x11, 1, 8, 4, 99, block, 0), d) == Status::Corrupt); // mais amostras do que cabem
+    CHECK(openDecoder(wav(0x11, 1, 8, 3, 9, block, 0), d) == Status::UnsupportedFeature);
+    CHECK(openDecoder(wav(2, 3, 24, 4, 0, std::vector<std::uint8_t>(24), 0), d) == Status::UnsupportedFeature);
+    auto bad = block;
+    bad[2] = 89; // indice fora da tabela
+    CHECK(openDecoder(wav(0x11, 1, 8, 4, 9, bad, 0), d) == Status::Ok && d->read(buf.data(), 9) == 0 && d->status() == Status::Corrupt);
+    CHECK(openDecoder(wav(2, 1, 8, 4, 4, {7, 16, 0, 200, 0, 100, 0, 0x1F}, 0), d) == Status::Ok && d->read(buf.data(), 4) == 0 &&
+          d->status() == Status::Corrupt);
+    std::string why;
+    CHECK(openDecoder(wav(0x31, 1, 65, 0, 320, std::vector<std::uint8_t>(65), 0), d, {}, &why) == Status::UnsupportedCodec); // GSM
+    CHECK(why.find("49") != std::string::npos);
+}
+
 void streaming() {
     const Pcm whole = decode(file("q4.ogg"));
     std::unique_ptr<IDecoder> d;
@@ -154,7 +201,7 @@ void streaming() {
 
 // A leitura em pedacos tem de dar exatamente o mesmo que a leitura da memoria.
 void fromDisk() {
-    for (const char* n : {"src.wav", "mono24.wav", "mono24.flac", "src16.flac", "cbr128.mp3", "vbr2.mp3", "mpeg2.mp3", "mpeg25.mp3",
+    for (const char* n : {"adpcm_ima_wav.wav", "adpcm_ms.wav", "pcm_alaw.wav", "pcm_mulaw.wav", "src.wav", "mono24.wav", "mono24.flac", "src16.flac", "cbr128.mp3", "vbr2.mp3", "mpeg2.mp3", "mpeg25.mp3",
                           "q4.ogg", "mono.ogg", "six.ogg", "multi.mkv", "live.webm"}) {
         const std::string path = dir + "/" + n;
         Container c;
@@ -223,7 +270,7 @@ void fixOggCrc(std::vector<std::uint8_t>& d) {
 void corrupted(double secondsPerFile) {
     double slowest = 0;
     std::uint64_t all = 0;
-    for (const char* n : {"src.wav", "mono24.flac", "src16.flac", "cbr128.mp3", "vbr2.mp3", "mpeg25.mp3", "q4.ogg", "six.ogg", "multi.mkv", "live.webm", "opus.ogg", "aac.m4a"}) {
+    for (const char* n : {"src.wav", "adpcm_ima_wav.wav", "adpcm_ms.wav", "pcm_alaw.wav", "mono24.flac", "src16.flac", "cbr128.mp3", "vbr2.mp3", "mpeg25.mp3", "q4.ogg", "six.ogg", "multi.mkv", "live.webm", "opus.ogg", "aac.m4a"}) {
         const auto good = *file(n);
         if (good.empty()) continue;
         t::Rng rng{std::uint32_t(good.size()) | 1u};
@@ -271,6 +318,7 @@ int main(int argc, char** argv) {
     valid();
     errors();
     wavRoundtrip();
+    packedWav();
     streaming();
     fromDisk();
     return t::report("formats");

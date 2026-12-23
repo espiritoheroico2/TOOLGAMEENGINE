@@ -1,5 +1,7 @@
 # Escalonamento e antisserrilhado por software
 
+> **Estado (22/12/2026):** vale para o upscaling por software (`engine/render/include/tool/render/upscale.hpp`); para GPU, ver FSR.
+
 Código: `engine/render/include/tool/render/upscale.hpp`. Integração: `apps/editor/editor_state.hpp` (`finishView`, `softScaling`) e `apps/editor/main.cpp` (Scene e Game). Configuração: **Settings → Graphics**.
 Testes: `tests/test_render.cpp` (4 testes, todos passam).
 
@@ -60,4 +62,4 @@ Os filtros acima rodam na CPU porque a imagem final já é lida da GPU para a CP
 2. Entradas de movimento e profundidade (vetores de movimento por objeto).
 3. Apresentação sem readback.
 
-Por isso o FSR fica para uma etapa posterior; não foi implementado nesta etapa. A análise de FSR (versões, licenças, o que faz sentido aqui) está em `AMD_FSR.md`; o desempenho consolidado está em `../planos/03_DESEMPENHO_EDITOR.md` e `AUDITORIA_DESEMPENHO.md`.
+Por isso o FSR fica para uma etapa posterior; não foi implementado nesta etapa. A análise de FSR (versões, licenças, o que faz sentido aqui) está em `UPSCALERS_FSR4_DLSS_XESS.md`; o desempenho consolidado está em `../planos/03_DESEMPENHO_EDITOR.md` e `AUDITORIA_DESEMPENHO.md`.

@@ -4,9 +4,6 @@
 #include "tool/assets/import.hpp"
 #include "tool/assets/model_cache.hpp"
 #include "tool/audio/audio.hpp"
-#ifdef TOOL_TEST_MINIAUDIO
-#include "tool/audio/decode.hpp"
-#endif
 
 #include <cmath>
 #include <cstring>
@@ -393,20 +390,19 @@ TEST(model_cache_stale_or_corrupt_falls_back_to_import) {
   { ImportOptions raw; raw.applyUnitScale = false; ImportResult r = modelcache::importModelFileCached(path, raw, &fromCache); CHECK(r.ok && !fromCache); }
 }
 
-#ifdef TOOL_TEST_MINIAUDIO
 TEST(audio_decode_wav_and_mp3) {
   Quiet2 q;
   std::string err;
-  SoundPtr w = decodeAudioFile(sample("bip.wav"), &err);
-  CHECK(w && w->frames() > 8000 && w->sampleRate == 22050 && w->channels == 1);
-  SoundPtr m = decodeAudioFile(sample("tom.mp3"), &err);
-  CHECK(m && m->frames() > 15000 && m->channels == 2);
-  float peak = 0; for (float s : m->samples) peak = std::max(peak, std::fabs(s));
+  AudioClipPtr w = loadAudioClip(sample("bip.wav"), &err);
+  CHECK(w && w->sound && w->sound->frames() > 8000 && w->sound->sampleRate() == 22050 && w->sound->channels() == 1);
+  AudioClipPtr m = loadAudioClip(sample("tom.mp3"), &err);
+  CHECK(m && m->sound && m->sound->frames() > 15000 && m->sound->channels() == 2);
+  if (!m || !m->sound) return;
+  float peak = 0; for (std::size_t i = 0; i < m->sound->frames() * 2; ++i) peak = std::max(peak, std::fabs(m->sound->i16()[i] / 32768.f));
   CHECK(peak > 0.05f && peak <= 1.01f);
-  CHECK(!decodeAudioFile(sample("nao_existe.mp3"), &err) && !err.empty());
-  CHECK(!decodeAudioFile(sample("cubo.glb"), &err)); // nao e audio
-  Mixer mixer; PlayParams p; mixer.play(m, p);
-  std::vector<float> out(2 * 512); mixer.render(out.data(), 512);
+  CHECK(!loadAudioClip(sample("nao_existe.mp3"), &err) && !err.empty());
+  CHECK(!loadAudioClip(sample("cubo.glb"), &err)); // nao e audio
+  AudioSystem audio; audio.play(m);
+  std::vector<float> out(2 * 640); audio.mixer().render(out.data(), 640);   // 128 quadros sao o atraso do limitador
   float mx = 0; for (float s : out) mx = std::max(mx, std::fabs(s)); CHECK(mx > 0.01f); // o mixer toca o som decodificado
 }
-#endif

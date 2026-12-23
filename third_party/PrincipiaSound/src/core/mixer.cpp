@@ -127,13 +127,13 @@ struct Mixer::Impl {
         std::atomic<float> peak{0};
     };
 
-    explicit Impl(const MixerConfig& cfg, std::uint32_t busCount)
+    explicit Impl(const MixerConfig& cfg, std::uint32_t busCount, std::size_t slots)
         : k(kernels(cfg.simd)), banks(sincBanks().data()), rate(cfg.sampleRate), maxReal(cfg.maxRealVoices), buses(busCount),
           ceiling(cfg.limiterCeiling), smooth(1.0f - std::exp(-float(kBlockFrames) / (0.015f * float(cfg.sampleRate)))),
           release(1.0f - std::exp(-float(kBlockFrames) / (0.13f * float(cfg.sampleRate)))),
           aLow(1.0f - std::exp(-2.0f * std::numbers::pi_v<float> * 800.0f / float(cfg.sampleRate))),
           aHigh(1.0f - std::exp(-2.0f * std::numbers::pi_v<float> * std::min(4000.0f, 0.4f * float(cfg.sampleRate)) / float(cfg.sampleRate))),
-          voices(cfg.maxVoices), order(cfg.maxVoices), commands(cfg.commandCapacity), endedVoices(cfg.maxVoices) {
+          voices(slots), order(slots), commands(cfg.commandCapacity), endedVoices(slots) {
         for (std::uint32_t i = 1; i < busCount; ++i) buses[i].parent = cfg.busParents[i - 1];
         air = makeAirCurve({});
         if (cfg.spatializer && cfg.spatializer->sampleRate() == rate) spatializer = cfg.spatializer.get();
@@ -675,11 +675,11 @@ MixerConfig checked(MixerConfig c) {
 } // namespace
 
 Mixer::Mixer(const MixerConfig& cfg)
-    : cfg_(checked(cfg)), busCount_(std::uint32_t(cfg_.busParents.size()) + 1), slots_(cfg_.maxVoices),
-      impl_(std::make_unique<Impl>(cfg_, busCount_)) {
+    : cfg_(checked(cfg)), busCount_(std::uint32_t(cfg_.busParents.size()) + 1), buses_(busCount_),
+      slots_(cfg_.maxVoices + std::min(cfg_.maxVoices, 256u)), impl_(std::make_unique<Impl>(cfg_, busCount_, slots_.size())) {
     static_assert(std::is_trivially_copyable_v<Command>);
-    freeSlots_.reserve(cfg_.maxVoices);
-    for (std::uint32_t i = cfg_.maxVoices; i-- > 0;) freeSlots_.push_back(i);
+    freeSlots_.reserve(slots_.size());
+    for (auto i = std::uint32_t(slots_.size()); i-- > 0;) freeSlots_.push_back(i);
 }
 
 Mixer::~Mixer() {
@@ -718,8 +718,16 @@ VoiceHandle Mixer::start(std::shared_ptr<const Sound> sound, std::shared_ptr<ISo
     if (p.spatial && !(okVec(s.position) && okVec(s.velocity) && s.minDistance > 0.0f && s.maxDistance > s.minDistance &&
                        std::isfinite(s.maxDistance) && s.dopplerFactor >= 0.0f && s.dopplerFactor <= 10.0f))
         return {};
-    if (freeSlots_.empty()) update();
-    if (freeSlots_.empty()) return {};
+    if (alive_ >= cfg_.maxVoices || freeSlots_.empty()) update();
+    // Confere tudo antes de tomar a voz de alguem: ninguem para a troco de um play que falha.
+    const SpscRing<Command>& q = impl_->commands;
+    if (freeSlots_.empty() || q.writable() <= q.capacity() / 4 + 1) return {};
+    if (alive_ >= cfg_.maxVoices) {
+        const std::uint32_t victim = victimFor(p.priority);
+        if (victim == slots_.size()) return {};
+        release({victim, slots_[victim].generation});
+        ++stolen_;
+    }
 
     const std::uint32_t i = freeSlots_.back();
     Slot& slot = slots_[i];
@@ -741,6 +749,8 @@ VoiceHandle Mixer::start(std::shared_ptr<const Sound> sound, std::shared_ptr<ISo
         return {};
     }
     slot.generation = gen;
+    slot.priority = p.priority;
+    slot.order = ++started_;
     slot.alive = true;
     if (slot.source) slot.source->bound_ = true;
     freeSlots_.pop_back();
@@ -753,6 +763,28 @@ bool Mixer::stop(VoiceHandle v, float fade) {
     Command c;
     c.data = CmdStop{fade};
     return send(v, c);
+}
+bool Mixer::release(VoiceHandle v, float fade) {
+    if (!isAlive(v) || !okSeconds(fade)) return false;
+    Slot& s = slots_[v.index];
+    if (!stop(v, fade)) {
+        s.stopPending = true;
+        ++stopsPending_;
+    }
+    s.alive = false;
+    --alive_;
+    return true;
+}
+std::uint32_t Mixer::victimFor(std::uint8_t priority) const noexcept {
+    auto best = std::uint32_t(slots_.size());
+    for (std::uint32_t i = 0; i < slots_.size(); ++i) {
+        const Slot& s = slots_[i];
+        if (!s.alive || s.priority > priority) continue;
+        if (best == slots_.size() || s.priority < slots_[best].priority ||
+            (s.priority == slots_[best].priority && s.order < slots_[best].order))
+            best = i;
+    }
+    return best;
 }
 bool Mixer::setPaused(VoiceHandle v, bool paused, float fade) {
     if (!okSeconds(fade)) return false;
@@ -803,10 +835,15 @@ bool Mixer::setSend(VoiceHandle v, std::uint32_t effect, float level) {
     return send(v, c);
 }
 bool Mixer::setBusGain(BusId bus, float gain) {
-    if (bus >= busCount_ || !okGain(gain)) return false;
+    return bus < busCount_ && okGain(gain) && postBus(bus, {gain, buses_[bus].muted});
+}
+bool Mixer::setBusMuted(BusId bus, bool muted) { return bus < busCount_ && postBus(bus, {buses_[bus].gain, muted}); }
+bool Mixer::postBus(BusId bus, BusState next) {
     Command c;
-    c.data = CmdBus{gain, bus};
-    return post(c);
+    c.data = CmdBus{next.muted ? 0.0f : next.gain, bus};
+    if (!post(c)) return false;
+    buses_[bus] = next;
+    return true;
 }
 bool Mixer::setListener(const Listener& l) {
     if (!okVec(l.position) || !okVec(l.velocity) || !okVec(l.right) || !okVec(l.forward) || !okVec(l.up)) return false;
@@ -831,9 +868,21 @@ void Mixer::update() {
         s.sound.reset();
         s.source.reset();
         s.tap.reset();
-        s.alive = false;
+        if (s.alive) --alive_;
+        if (s.stopPending) --stopsPending_;
+        s.alive = s.stopPending = false;
         freeSlots_.push_back(i);
-        --alive_;
+    }
+    for (i = 0; stopsPending_ > 0 && i < slots_.size(); ++i) {
+        Slot& s = slots_[i];
+        if (!s.stopPending) continue;
+        Command c;
+        c.voice = i;
+        c.generation = s.generation;
+        c.data = CmdStop{0.01f};
+        if (!impl_->commands.push(c)) break;
+        s.stopPending = false;
+        --stopsPending_;
     }
 }
 
@@ -843,7 +892,7 @@ bool Mixer::isAlive(VoiceHandle v) const noexcept {
 
 MixerStats Mixer::stats() const noexcept {
     return {impl_->statReal.load(std::memory_order_relaxed), impl_->statVirtual.load(std::memory_order_relaxed),
-            impl_->statPeak.load(std::memory_order_relaxed)};
+            impl_->statPeak.load(std::memory_order_relaxed), stolen_};
 }
 
 float Mixer::busPeak(BusId bus) const noexcept {
@@ -851,6 +900,7 @@ float Mixer::busPeak(BusId bus) const noexcept {
 }
 
 void Mixer::render(float* out, std::uint32_t frames) noexcept {
+    if (!out) return;
     const FlushDenormals ftz;
     while (frames > 0) {
         if (impl_->readyLeft == 0) impl_->renderBlock();

@@ -1,13 +1,19 @@
 # Plano: Correção do Sprite Branco (Tarefa A) e Redesenho do Sprite Editor na Raiz do SpriteUI (Tarefa B)
 
+> **Estado conferido em 22/12/2026.** A ordem de trabalho atual está no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O texto abaixo mantém as decisões originais; números de linhas e "pendente" mais antigos valem menos que este quadro.
+>
+> - Lotes 1A, 1B e 1C: feitos.
+> - Falta: 2A (sem `CanvasViewport`, `LayerList` e `ResizeDialog` no SpriteUi); 2B (`sprite_paint.hpp` sem dureza, opacidade do pincel, elipse, redimensionamento bilinear e de canvas); 3A.
+> - 2C parcial: `apps/editor/color_popup.hpp:400` usa o `ColorPickerControl`, mas ainda mantém a própria paleta (`color_popup.hpp:264-266`).
+
 > Plano gerado pelo Gemini 4 Neon em 20/12/2026 e revisado pelo Claude. Faz parte da rota [07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md](07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md).
 > Conferido no codigo pelo Claude: em `InspectorPanel::spriteSection()` o vetor local `char image[256]` vai para `assetRow`, e o callback do combo guarda o ponteiro `buf` (`inspector_panel.hpp:960`). Ele e chamado depois que a funcao terminou, entao a escolha de imagem nunca chega ao `SpriteRenderer`. Essa e a causa principal do Sprite branco.
-> Correcao de referencia: os documentos 06_SPRITEUI, 85_SPRITEUI e SPRITEUI_NA existem em `docs/finalizados/`, nao em `docs/planos/`. Leia-os antes do Lote 1C.
+> Correcao de referencia: `06_SPRITEUI` e `85_SPRITEUI` foram arquivados (resumo no Engine Book, cap. 25); `SPRITEUI_NA.md` continua em `docs/finalizados/` e deve ser lido antes do Lote 1C.
 
 
 > Documento pronto para `docs/planos/`. Foco em estabilidade, correção pela causa raiz e execução paralela por até 3 agentes **Gemini Hydrogen** com arquivos disjuntos (1 build Release por onda, ~9 min cada).
 >
-> **Nota sobre referências solicitadas:** `docs/planos/06_SPRITEUI.md`, `docs/planos/85_SPRITEUI_EVOLUCAO_ETAPAS_1_A_5_2026-12-13.md` e `SPRITEUI_NA.md` não existem no checkout atual; a arquitetura abaixo baseia-se no código vivo de `third_party/SpriteUi`, em [IMPLEMENTATION_STATUS.md] e em [TOOLENGINE_INTEGRATION_GUIDE.md].
+> **Nota sobre referências solicitadas:** os documentos antigos 06 e 85 estão arquivados (ver a correção acima); a arquitetura abaixo baseia-se no código vivo de `third_party/SpriteUi`, em [IMPLEMENTATION_STATUS.md] e em [TOOLENGINE_INTEGRATION_GUIDE.md].
 
 ---
 
@@ -223,4 +229,4 @@ Todos os novos controles seguem o padrão puro do SpriteUI (`namespace ToolEngin
 
 ---
 
-*O que não foi verificado / riscos:* não rodei build nem testes (modo somente leitura) e os 3 documentos antigos citados (`06_SPRITEUI.md`, `85_SPRITEUI_EVOLUCAO...md`, `SPRITEUI_NA.md`) não existem neste checkout. Risco principal na execução: qualquer outro ponto do editor que leia `SpriteRenderer` sem chamar `syncSpriteMesh()` (ex.: scripts/deserialização já chamam `syncSpriteMesh` em `components.hpp:1323`, mas vale confirmar no Lote 1A se há algum atalho de drag-and-drop de asset direto na viewport que pule `assignSpriteImage`).
+*O que não foi verificado / riscos:* não rodei build nem testes (modo somente leitura) e os documentos antigos 06 e 85 não foram lidos (arquivados). Risco principal na execução: qualquer outro ponto do editor que leia `SpriteRenderer` sem chamar `syncSpriteMesh()` (ex.: scripts/deserialização já chamam `syncSpriteMesh` em `components.hpp:1323`, mas vale confirmar no Lote 1A se há algum atalho de drag-and-drop de asset direto na viewport que pule `assignSpriteImage`).

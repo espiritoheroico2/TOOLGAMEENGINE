@@ -1,4 +1,4 @@
-// So compilado quando TOOL_WITH_SDL3 / TOOL_WITH_MINIAUDIO estao ligados (preset "full").
+// So compilado com TOOL_WITH_SDL3 (preset "full"); a saida de som e sempre testada.
 #include "test.hpp"
 
 #ifdef TOOL_TEST_SDL3
@@ -22,15 +22,24 @@ TEST(sdl3_window_headless_creates_and_pumps) {
 }
 #endif
 
-#ifdef TOOL_TEST_MINIAUDIO
-#include "tool/audio/miniaudio_device.hpp"
+#include "tool/audio/audio.hpp"
+#include <chrono>
+#include <thread>
 
-TEST(miniaudio_device_start_stop_does_not_crash) {
-  tool::Mixer m;
-  tool::MiniaudioDevice dev;
-  const bool ok = dev.start(m); // sem placa de som no CI: pode ser false, o importante e nao travar
-  (void)ok;
-  dev.stop();
-  CHECK(std::string(dev.backendName()) == "miniaudio");
+// Dispositivo de verdade, tocando silencio. Sem placa de som no CI fica Missing; o importante e nao travar nem quebrar.
+TEST(audio_device_start_stop_does_not_crash) {
+  using Out = tool::AudioSystem::Output;
+  { tool::AudioSystem now; now.openDevice(); } // fecha enquanto ainda abre
+  tool::AudioSystem a;
+  const auto t0 = std::chrono::steady_clock::now();
+  a.openDevice();
+  a.openDevice(); // repetir nao faz nada
+  CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(50)); // abrir nao segura o quadro do Play
+  for (int i = 0; i < 1000 && a.output() == Out::Opening; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  CHECK(a.output() == Out::Ready || a.output() == Out::Missing);
+  auto clip = std::make_shared<tool::AudioClip>();
+  CHECK(pss::Sound::create(48000, 1, std::vector<float>(480, 0.f), clip->sound) == pss::Status::Ok);
+  const tool::VoiceId v = a.play(clip);
+  for (int i = 0; i < 1000 && a.playing(v); ++i) { a.update(); std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
+  CHECK(!a.playing(v)); // a thread de saida andou
 }
-#endif

@@ -1,7 +1,7 @@
 # ECS do ToolEngine
 
 Arquivo principal: `engine/ecs/include/tool/ecs/world.hpp` (namespace `tool`). Handles: `engine/core/include/tool/core/handle.hpp`.
-Usado pelo editor (`apps/editor`) e pela cena (`engine/scene`). A interface foi escrita para poder trocar o backend por Flecs sem mudar o resto do código.
+Usado pelo editor (`apps/editor`) e pela cena (`engine/scene`). Conferido no código em 22/12/2026. A interface foi escrita para poder trocar o backend por Flecs sem mudar o resto do código.
 
 ## 1. Conceitos
 
@@ -43,12 +43,13 @@ w.eachEntity([&](tool::Entity e) { ... });
 
 Regras práticas:
 - `add` com o mesmo tipo **substitui** o valor. Guarde o ponteiro de `get`/`add` só até a próxima mudança do storage (o `std::vector` pode realocar).
-- `each` **copia** a lista de índices antes de percorrer, então a função pode criar ou apagar entidades sem quebrar o laço. O custo é uma cópia por chamada (ver seção 5).
+- `each` **copia** a lista de índices antes de percorrer (num buffer reaproveitado), então a função pode criar ou apagar entidades sem quebrar o laço.
+- Acesso mutável (`get` não const, `each`, `add`, `remove`) sobe a versão do componente. Quem só lê deve usar `eachRead` ou o `get` const. `epochOf<T>()` diz em O(1) se algum `T` pode ter mudado; para mudanças por entidade há o `ChangeTracker`.
 - Ao destruir um objeto no editor, use `Editor::destroy` (apaga filhos e o script). `world.destroy` é a operação de baixo nível.
 
 ## 3. Como o editor usa o ECS
 
-- Cada **ToolObject** é uma entidade. Componentes: `Name`, `Transform`, `MeshRenderer`, `LightComp`, `CameraComp`, `AudioSource`, `PhysicsComp`, `ToolsComp`, `ScriptComp` (caminho do script), `CanvasComp` (UI de jogo, com camera e elementos), `ParticleFxComp`, `Parent`, `Inactive` (objeto desativado).
+- Cada **ToolObject** é uma entidade. Componentes: `Name`, `Transform`, `MeshRenderer`, `LightComp`, `CameraComp`, `AudioSource`, `PhysicsComp`, `ToolsComp`, `ScriptComp` (caminho do script), `CanvasComp` (UI de jogo, com camera e elementos), `ParticleFxComp`, `Parent`, `Inactive` (objeto desativado). Há também, entre outros, `SpriteRenderer`, `AnimatorComp`, `RigComp`, `SolidBodyComp`, `RigidBody2DComp`, `CanvasComp` e `RenderLayerComp`; a lista completa está em `apps/editor/components.hpp`.
 - `Parent{e}` faz a hierarquia. O `Transform` de um filho é **local**; o mundo é pai × local.
 - Na cena (`.scene.json`) só entram componentes que o `saveEntity` conhece. Componentes de **execução** (como `SpawnerComp` do teste de ECS) não são salvos.
 - No Play, a física (Newtoon) tem arrays próprios (`play.ents`, `play.tf`, `play.rb`, `play.col`) e um mapa `indexOf[entidade] → corpo`. Corpos criados no Play entram com `Editor::pushRuntimeBody`.
@@ -67,9 +68,8 @@ Medições deste documento são **estimativas de código**, não benchmarks. Os 
 
 - **Bom:** cada tipo fica contíguo em memória (`data[]`). Um sistema que usa **um** componente percorre um array denso.
 - **Custa:** `each<A, B>` percorre o storage **menor** e, para cada entidade, faz busca esparsa nos outros. Com muitos componentes, isso espalha os acessos pela memória.
-- **Custa:** `each` copia o vetor de índices a cada chamada (uma alocação por sistema por quadro). Com 10 mil entidades e vários sistemas, isso aparece no Profiler.
+- **Custa:** `each` copia o vetor de índices a cada chamada. O buffer é reaproveitado, mas a cópia continua.
 - **Custa:** `eachTagged` percorre **todos** os índices até o maior já usado.
-- **Custa:** o painel Hierarquia percorre todas as entidades a cada quadro; com 10 mil filhos, a árvore fica pesada mesmo fechada.
 
 ## 6. ToolObject e componentes
 
@@ -97,28 +97,20 @@ por exemplo `object.transform()` ou `object.physics()`. Essas conveniencias pode
 ao componente ECS e nao devem chamar `World::get` em outros sistemas. Modulos arbitrarios continuam
 usando `component<T>()`, sem fila de "GetComponent" pelo nome.
 
-## 7. "Todo ToolObject como entidade otimizada" e "mesma tag + mesmo código = uma entidade só"
+## 7. Muitos objetos iguais
 
-Resposta direta: **a parte de "uma entidade só para muitos objetos" não é viável como você descreveu**, e o motivo importa.
+Cada objeto continua sendo uma entidade, com estado próprio (posição, corpo físico, script, pai). O ganho para objetos repetidos vem de:
 
-- Cada objeto tem estado próprio: posição, corpo físico, script, estado de UI, pai. Juntar 10 mil objetos numa "entidade" perderia esse estado individual.
-- Um script por objeto custa uma **contexto JS** (memória e tempo de criação). Hoje cada objeto com script tem o seu contexto (isolamento). Com 10 mil objetos com script, isso não cabe: o caminho é **um contexto por arquivo de script** e uma tabela de estado por objeto.
-
-O que **é viável** e dá o ganho que você procura:
-
-1. **Lote por mesh + material (instancing).** Objetos iguais viram **um** desenho instanciado na GPU (uma chamada, um array de matrizes). É o ganho de "mesma coisa, muitas vezes", sem perder os objetos individuais. Ainda não existe no renderer.
-2. **Arquétipos/chunks.** Entidades com o mesmo conjunto de componentes ficam em blocos contíguos. Isso melhora a iteração com vários componentes (hoje há busca esparsa). É uma mudança grande no `World`, mas a API pública pode continuar igual.
-3. **Contexto de script compartilhado por arquivo.** Mesma lógica → um contexto; estado por objeto → tabela.
-4. **Tags como consulta.** Já existe (`eachTagged`); falta um índice por tag para não percorrer tudo.
-
-Ordem sugerida (do mais barato ao mais caro): (a) `each` sem cópia quando a função não cria/apaga; (b) lote de instancing para meshes repetidas; (c) chunks; (d) contexto de script por arquivo.
+1. **Instancing.** Objetos com a mesma malha e material são desenhados em lote (`engine/render/include/tool/render/instance_batch.hpp`), e o Entity Manager faz culling e LOD na GPU (`entity_manager.hpp`).
+2. **Scripts.** São C++ nativo (`.tool.cpp`), compilados em DLL. O QuickJS foi removido.
+3. **Arquétipos/chunks.** Ainda não existem no `World`.
 
 ## 8. Teste de eficiência
 
-`test ECS: N` no Console (padrão 10 000, máximo 1 000 000):
-- Cria o objeto `ECScall` e as N esferas como filhas dele, nascendo no céu em alturas e posições aleatórias, com Newtoon (colisor de esfera).
-- Cria `perFrame = ceil(N / 240)` esferas por quadro (~4 s no total), não todas de uma vez.
-- Ao terminar, registra no Console o tempo de criação e o total de corpos. O Profiler mostra o tempo de cada zona por quadro.
-- Parar o Play (Stop) remove todas as esferas (snapshot).
+No Console (máximo de 1.000.000 de esferas):
+- `test ecsf: N`: esferas com física Newtoon (colisor de esfera).
+- `test ecs: N`: esferas sem física, oscilando em torno do ponto onde nascem.
+
+O comando cria o objeto `ECScall` com as esferas como filhas, nascendo aos poucos durante o Play. Stop remove tudo (snapshot). O código está em `apps/editor/ecs_test.hpp`.
 
 Para comparar: rode com N = 10 000, 50 000 e 100 000 e anote o FPS médio e o tempo da zona **Physics** e **Scene render** no Profiler.

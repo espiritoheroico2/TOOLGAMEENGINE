@@ -1,6 +1,10 @@
 // WASAPI em modo compartilhado, por eventos. O motor do Windows recebe float na taxa dele.
+#ifndef WIN32_LEAN_AND_MEAN // quem inclui a biblioteca pode definir os dois para o projeto todo
 #define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 
 #include <audioclient.h>

@@ -1,5 +1,7 @@
 # Estudo: sombra por silhueta em vez de sombra calculada a cada quadro
 
+> **Estado (22/12/2026):** estudo não implementado (nenhuma sombra por silhueta encontrada no renderer).
+
 Ideia proposta: desenhar a sombra em resolução maior, extrair a silhueta (o contorno geométrico) e desenhá-la como sombra, sem recalcular sombras reais o tempo todo. A silhueta poderia ser tingida e suavizada pela iluminação local que o Light Prism já entrega.
 
 ## 1. Estado atual (medido no código)

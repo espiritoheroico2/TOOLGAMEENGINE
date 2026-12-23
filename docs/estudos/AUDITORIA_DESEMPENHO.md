@@ -1,5 +1,7 @@
 # Auditoria de desempenho e núcleo da engine
 
+> **Estado (22/12/2026):** registro histórico; os achados não foram reconferidos um a um.
+
 Escopo desta etapa: núcleo (ECS, GPU, paralelismo), editor (cena e jogo), sistema de partículas e memória (ASan/UBSan/LSan).
 
 ## 1. Ambiente das medições

@@ -1,5 +1,7 @@
 # Impostores (LOD por imagem)
 
+> **Estado (22/12/2026):** vale: impostores não estão implementados.
+
 Status: estudo e formalização da ideia. Não implementado. Tarefa D3 do plano 0.9 (`docs/planos/35_PLANO_V09.md`), dependente de F8 (este documento) e D2 (LODs por objeto e AutoLOD).
 
 ## 1. Ideia

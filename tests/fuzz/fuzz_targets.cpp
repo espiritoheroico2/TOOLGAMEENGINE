@@ -21,7 +21,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* d, size_t n) {
 #if defined(FUZZ_JSON)
   Json::parse(std::string_view(reinterpret_cast<const char*>(d), n));
 #elif defined(FUZZ_WAV)
-  loadWav(d, n);
+  std::unique_ptr<pss::IDecoder> dec;
+  if (pss::openDecoder(std::make_shared<std::vector<uint8_t>>(d, d + n), dec) == pss::Status::Ok) {
+    float buf[8 * 256];
+    for (size_t all = 0, got; all < 200000 && (got = dec->read(buf, 256)) > 0; all += got) {}
+  }
 #elif defined(FUZZ_PACK)
   if (auto r = pack::Reader::open(d, n)) for (auto& e : r->entries()) (void)r->read(e.path);
 #elif defined(FUZZ_NET)

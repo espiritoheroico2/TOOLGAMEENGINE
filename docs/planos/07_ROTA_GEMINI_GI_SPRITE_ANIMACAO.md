@@ -1,5 +1,11 @@
 # 07 - Rota de trabalho do Gemini: GI do Light Prism, Sprite e Animação (2026-12-20)
 
+> **Estado conferido em 22/12/2026.** A ordem de trabalho atual está no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O texto abaixo mantém as decisões originais; números de linhas e "pendente" mais antigos valem menos que este quadro.
+>
+> - Lote 0 e Lote 1 (Sprite branco): feitos (`apps/editor/inspector_panel.hpp`, `engine/render/include/tool/render/soft_renderer.hpp:777-808`, `apps/editor/selftest.hpp:5268`).
+> - Lote 2a (ColorPicker e Toolbar no SpriteUI): feito (`third_party/SpriteUi`, testes `test_color_picker.cpp` e `test_toolbar.cpp`). Lote 2b (medição do GI): feito (`apps/editor/selftest_gi_measure.hpp`).
+> - Lote 3: parcial (ver planos 08 e 09). Lotes 4, 5 e 6: não feitos.
+
 Esta rota existe para o Gemini seguir sozinho, do começo ao fim, mesmo sem o Claude na sessão.
 Ela junta três planos feitos pelo Gemini Neon e revisados pelo Claude (as afirmações centrais de cada um foram conferidas no código):
 

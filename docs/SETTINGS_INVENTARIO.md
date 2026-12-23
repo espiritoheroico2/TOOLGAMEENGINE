@@ -2,85 +2,41 @@
 
 > Use este arquivo para revisar, marcar `[x]` (manter), `[ ]` (remover) ou anotar novos itens em cada categoria antes de aplicarmos a reorganização da janela Settings.
 
----
-
-## Aba 0 — `Graphics and API`
-
-### Seção: `Graphics API`
-- [x] **Active API** (texto informativo) — Ativo
-- [x] **Graphics API selector** (Radio: `Software (CPU)`, `Vulkan`, `OpenGL`, `Direct3D 12`, `Direct3D 11`) — Ativo
-
-### Seção: `Graphics preset`
-- [x] **Preset** (Dropdown: `Ultra Low`, `Low`, `Standard`, `High`, `Ultra`, `Ultimate`) — Ativo
-
-### Seção: `Upscaling FSR`
-- [x] **Upscaling FSR 1** (Toggle) — Ativo (Vulkan/D3D12)
-- [x] **Upscaling FSR 4** (Toggle) — Parcial (fallback GPU EASU+RCAS até entrarem motion vectors)
-- [ ] **Frame generation (FSR 3.1)** (Toggle, desabilitado) — *Placeholder / Não integrado*
-- [x] **FSR quality mode** (Dropdown: `Ultra Quality 1.3x`, `Quality 1.5x`, `Balanced 1.7x`, `Performance 2.0x`, `Ultra Performance 3.0x`, `Custom`) — Ativo
-- [x] **Custom render factor** (Slider `0.5..1.0`, aparece se `Custom`) — Ativo
-- [x] **Sharpness** (Slider `0.0..1.0`) — Ativo
-
-### Seção: `Resolution and frame rate`
-- [x] **Game resolution** (Dropdown: `Match window size`, `640x360`, `1280x720`, `1920x1080`, `2560x1440`, `Custom`) — Ativo
-- [x] **Width** (Stepper `160..3840`, passo `16`, se `Custom`) — Ativo
-- [x] **Height** (Stepper `90..2160`, passo `16`, se `Custom`) — Ativo
-- [x] **Render scale** (Slider `0.25..2.0`, travado quando FSR está ligado) — Ativo
-- [x] **Upscaling (software)** (Dropdown: `Off (SDL linear)`, `Bilinear`, `Bicubic`, `Lanczos2`) — Ativo
-- [x] **Frame rate limit** (Dropdown: `VSync`, `30 FPS`, `60 FPS`, `120 FPS`, `Unlimited`) — Ativo
+Conferido em 22/12/2026 contra `apps/editor/settings_model.hpp`, `editor_settings_controller.hpp` e `settings_panel.hpp`. Ordem das categorias: `Graphics API`, `Quality`, `Raytracing`, `Light`, `Shadows`, `Advanced Light`, `Post Processing`, `Optimization And Tools`, `Physics`, `Sound`, `Interface`, `Language`, `Project`, `Export Settings`, `Platform Settings`. As marcas `[x]`/`[ ]` de revisão foram mantidas; itens novos entram como `[x]`.
 
 ---
 
-## Aba 1 — `Quality`
+## `Graphics API`
+- [x] **Active API** (texto informativo)
+- [x] **Seletor de API** (`Software (CPU)`, `Vulkan`, `OpenGL`, `Direct3D 12`, `Direct3D 11`, conforme o que foi compilado)
+- [x] **Game resolution** (`Match window size`, `640x360`, `1280x720`, `1920x1080` e outras; com `Custom`, largura e altura)
+- [x] **Render scale** (travado quando o FSR está ligado)
+- [x] **Upscaling (software)** (`Off (SDL linear)`, `Bilinear`, `Bicubic (Catmull-Rom)`, `Lanczos2`)
 
-### Seção: `Anti-aliasing and filtering`
-- [x] **Anti-aliasing (FXAA GPU)** (Dropdown: `Off`, `FXAA`) — Ativo (100% GPU em Vulkan/D3D12/OpenGL)
-- [x] **Texture filtering** (Dropdown: `Nearest (pixel art)`, `Bilinear`, `Trilinear`, `Anisotropic 2x`, `Anisotropic 4x`, `Anisotropic 8x`, `Anisotropic 16x`) — Ativo (padrão `Anisotropic 8x`)
-- [x] **Sharp pixels when enlarging (no smoothing)** (Toggle) — Ativo
+## `Quality`
+- [x] **Anti-aliasing (FXAA GPU)**
+- [x] **Texture filtering**
+- [x] **VSync (sync to monitor refresh)** (separado do limite de quadros)
+- [x] **Frame rate limit** (`Unlimited`, `30 FPS`, `60 FPS`, `120 FPS`)
+- [x] **Sharp pixels when enlarging (no smoothing)**
+- [x] **Graphics preset** (`Ultra Low`, `Low`, `Standard`, `High`, `Ultra`, `Ultimate`)
+- [x] **Ray tracing preset** (`Ultra Low`, `Low`, `Standard`, `High`, `Ultra`, `Custom`)
+- [x] **Light Prism: Quality preset** (`Mobile`, `Low`, `Medium`, `High`)
+- [x] **Renderer** (`Forward`, `Forward+`, `Deferred`, `Prism+`)
 
-### Seção: `Shadows and ray tracing`
-- [x] **Enable shadows** (Toggle) — Ativo
-- [x] **Enable ray tracing** (Toggle) — Ativo só para RT AO CPU (GPU RT pendente)
-- [x] **Ray-traced ambient occlusion (CPU)** (Toggle) — Ativo só no renderer Software (CPU)
+## `Raytracing`
+- [x] **Enable ray tracing**
+- [x] **RT backend** (`Auto (DXR -> Light Prism GPU)`, `Light Prism (GPU BVH)`, `GPU DXR / Vulkan RayQuery`, `Hybrid (DXR + Light Prism)`)
+- [x] **RT resolution scale** (100%, 50%, 25%)
+- [x] **RT bilateral denoiser** e **RT denoiser strength**
+- [x] **RT temporal accumulation (GI/AO)**
+- [x] **Ray Tracing - Render Layers** (lista expansível)
+- [x] `Sun shadows`: **Ray-traced sun shadows**, distância, suavidade, amostras; **Ray-traced local shadows (Point/Spot)**
+- [x] `Ambient occlusion`: **Ray-traced ambient occlusion (Light Prism)**, raios por pixel, raio (inativo com SSAO/GTAO ou GI por sondas)
+- [x] `Reflections and illumination`: **Ray-traced reflections**, distância; **Ray-traced illumination (GI)**, raios, distância (inativo com GI por sondas)
 
-### Seção: `Image & Post-processing`
-- [x] **SSAO ambient occlusion** (Toggle) — Ativo *(duplicado em Lighting)*
-- [x] **Bloom glow** (Toggle) — Ativo *(duplicado em Lighting)*
-- [x] **Bloom strength** (Slider `0.0..4.0`, se Bloom ON) — Ativo *(duplicado em Lighting)*
-- [x] **Aerial perspective / Height fog** (Toggle) — Ativo na GPU *(duplicado em Lighting)*
-- [x] **Fog density** (Slider `0.0..0.02`, se Fog ON) — Ativo na GPU
-- [x] **Fog start distance (m)** (Slider `0.0..2000.0`, se Fog ON) — Ativo na GPU
-
-### Seção: `Performance & Culling`
-- [x] **Frustum culling** (Toggle) — Ativo *(duplicado em Lighting)*
-- [x] **Occlusion culling** (Dropdown: `GPU Hi-Z`, `CPU software`, `Off`) — Ativo
-- [x] **Draw distance (m, 0 = auto 8 km)** (Slider `0..20000`) — Ativo *(duplicado em Lighting)*
-
-### Seção: `Mesh cache`
-- [x] **Mesh chunk cache** (Slider `256..32768`) — Ativo
-
-### Seção: `Mesh simplification`
-- [x] **Simplify distant meshes** (Toggle) — Ativo (caminho CPU/não-EM)
-- [x] **Simplify beyond (m)** (Slider `10..500`) — Ativo (caminho CPU/não-EM)
-- [x] **Faces removed** (Slider `0.0..0.9`) — Ativo (caminho CPU/não-EM)
-
-### Seção: `Global post-processing` *(nota: hoje roda na CPU e desliga zero-copy quando ligado)*
-- [x] **Enable post-processing** (Toggle) — Ativo
-- [x] **Exposure (EV)** (Slider `-3.0..3.0`) — Ativo
-- [x] **Contrast** (Slider `0.5..1.8`) — Ativo
-- [x] **Saturation** (Slider `0.0..2.0`) — Ativo
-- [x] **Tint color** (Color Picker `#RRGGBB`) — Ativo
-- [x] **Tint strength** (Slider `0.0..1.0`) — Ativo
-- [x] **Vignette** (Slider `0.0..1.0`) — Ativo
-- [x] **Vignette size** (Slider `0.2..1.4`, se Vignette > 0) — Ativo
-- [x] **Sharpen** (Slider `0.0..1.0`) — Ativo
-- [x] **Reset effect** (Button) — Ativo
-
----
-
-## Luz — categorias `Light`, `Shadows` e `Advanced Light`
-
-*(Atualizado em 2026-12-07: a antiga `Light and Shadows` virou `Light` e `Shadows`; a oclusão ambiente saiu de `Advanced Light` para `Shadows`. Ver doc 70.)*
+## `Light`
+- [x] **Background color** (só em cena 2D)
 
 ### Light > `Sun (Global Light)` *(se houver Global Light na cena)*
 - [x] **Light color** (Color Picker) — Ativo
@@ -102,6 +58,8 @@
 - [x] **Max lights per cluster** (Slider `1..256`, se Custom) — Ativo
 - [x] **Light indices per cluster** (Slider `1..64`, se Custom) — Ativo
 - [x] **Auto radius cutoff** (Slider `0.0..0.2`, se Custom) — Ativo
+
+## `Shadows`
 
 ### Shadows > `Sun shadows`
 - [x] **Sun casts shadows** (Toggle) — Ativo
@@ -132,38 +90,74 @@
   - [x] **AO bias (m)** (Slider `0..0.2`)
   - [x] **AO power (contrast)** (Slider `0.1..4.0`)
 
-### Advanced Light
-- [x] **Volumetric light (all lights set to Use global)** (Toggle) — Ativo, sem RT
-  - [x] **Beam intensity** (Slider `0..10`), **Sun beam distance (m)** (`0..250`), **Air density** (`0.001..0.25`), **Directionality** (`-0.9..0.95`)
-  - [x] **Dust amount** (Slider `0..1`), **Dust scale** (`0.05..2`), **Dust speed** (`0..10`, padrao 1), **Beam steps (quality)** (`8..32`)
-- [x] **Global illumination without ray tracing** (Toggle) — Ativo em D3D12 e Vulkan
-  - [x] **Indirect light intensity** (Slider `0..4`)
-  - [x] **Minimum ambient light** (Slider `0..1`, padrao 0.2)
-  - [x] **Probe spacing (m)** (Slider `1..4`)
+## `Advanced Light`
 
-### Culling, atmosfera e outros itens da antiga aba *(lista anterior, posição não revista)*
-- [x] **Frustum culling** (Toggle) — Ativo
-- [x] **Occlusion culling** (Toggle) — Ativo
-- [x] **Draw distance (0 = each camera's Far)** (Slider `0..20000`) — Ativo
-- [x] **Aerial Perspective / Height Fog** (Toggle) — Ativo (GPU)
-  - [x] **Aerial density** (Slider `0.0..0.01`)
-  - [x] **Aerial start distance (m)** (Slider `0..2000`)
-  - [x] **Fog base height (m)** (Slider `-200..500`)
-  - [x] **Height falloff** (Slider `0.0..0.1`)
-  - [x] **Max haze opacity** (Slider `0.0..1.0`)
-- [x] **Quality preset** (Dropdown: `Mobile`, `Low`, `Medium`, `High`) — Ativo *(em Quality)*
-- [x] **Enable ray tracing** (Toggle) — Ativo só CPU RT AO
-  - [x] **Ray-traced ambient occlusion (CPU)** (Toggle)
-  - [x] **RT AO rays per pixel** (Slider `1..64`)
-  - [x] **RT AO radius (m)** (Slider `0.05..5.0`)
-- [x] **Bloom (glow of emissive objects)** (Toggle) — Ativo
-  - [x] **Bloom strength** (Slider `0..4.0`)
+### `Screen-Space Reflections (SSR)`
+- [x] **Screen-space reflections**, força, passos, distância, espessura, corte de rugosidade, suavização, distância para ignorar culling
+- [x] **Receive SSR / Emit SSR - Render Layers** (listas expansíveis)
 
----
+### `Volumetric light`
+- [x] **Volumetric light**, **Beam intensity**, **Sun beam distance (m)**, **Air density**, **Directionality**
+- [x] **Dust amount**, **Dust scale**, **Dust speed**, **Beam steps (quality)**
+- [x] **Light beam motes**, quantidade, tamanho, velocidade, brilho
 
-## Aba 3 — `Physics`
+### `Global illumination (Light Prism DDGI 2.0)`
+- [x] **Global illumination without ray tracing**
+- [x] **GI quality preset** (`Low`, `Medium`, `High`, `Ultra`, `Custom`)
+- [x] **Grid resolution** (`16x8x16`, `24x12x24`, `32x12x32`)
+- [x] **Indirect light intensity**, **Minimum ambient light**
+- [x] **Probe spacing (m)** (`1..4`), **Dual cascade**, **Far cascade spacing (m)** (`2.5..24`)
+- [x] **Multi-bounce irradiance feedback**, **Screen-space contact GI**
+- [x] **Rays per probe** (`32`, `64`, `96`, `128`, `256`), **Probes / step budget**, **Temporal hysteresis**
+- [x] **Normal bias scale**, **View bias scale**, **Wall-mask strictness**, **Visibility sharpness**
+- [x] **Debug: show GI probes**, **Debug visualization mode**
 
-- [x] **Physics enabled** (Toggle) — Ativo
+### `World Subsurface Prismatic (SSP)`
+- [x] **Subsurface Prismatic (stylized SSS)**, **Edit Subsurface curve**
+
+## `Post Processing`
+
+### `Tone mapping`
+- [x] **Tone mapping** (`ACES Film`, `AgX`, `Khronos PBR Neutral`)
+
+### `Bloom & Atmospheric Fog`
+- [x] **Bloom** e **Bloom strength**
+- [x] **Aerial Perspective / Height Fog**: densidade, distância inicial, altura base, queda, opacidade máxima
+
+### `Global post-processing`
+- [x] **Enable post-processing** (Toggle) — Ativo
+- [x] **Exposure (EV)** (Slider `-3.0..3.0`) — Ativo
+- [x] **Contrast** (Slider `0.5..1.8`) — Ativo
+- [x] **Saturation** (Slider `0.0..2.0`) — Ativo
+- [x] **Tint color** (Color Picker `#RRGGBB`) — Ativo
+- [x] **Tint strength** (Slider `0.0..1.0`) — Ativo
+- [x] **Vignette** (Slider `0.0..1.0`) — Ativo
+- [x] **Vignette size** (Slider `0.2..1.4`, se Vignette > 0) — Ativo
+- [x] **Sharpen** (Slider `0.0..1.0`) — Ativo
+- [x] **Reset effect** (Button) — Ativo
+
+## `Optimization And Tools`
+
+### `Upscaling FSR`
+- [x] **Upscaling FSR 1**
+- [x] **Upscaling FSR 4** (Vulkan ou D3D12; usa EASU + RCAS até haver motion vectors)
+- [ ] **Frame generation (FSR 3.1)** (desabilitado, não integrado)
+- [x] **FSR quality mode**, **Custom render factor**, **Sharpness**
+
+### `Performance & Culling`
+- [x] **Frustum culling**
+- [x] **Occlusion culling (Hi-Z / CPU)** (`GPU Hi-Z`, `CPU software`, `Off`)
+- [x] **Draw distance (m, 0 = auto 8 km)**
+
+### `Buffers & Mesh Cache` e `Mesh simplification (LOD & ECS)`
+- [x] **Mesh chunk cache**
+- [x] **Simplify distant meshes**, **Simplify beyond (m)**, **Faces removed**
+
+### `NTBC texture compression`
+- [x] **Compress textures on import**, **Compression quality**, **BC4 for single-channel maps**, **Compress all project textures**
+
+## `Physics`
+- [x] **Physics enabled**
 
 ### Seção: `World gravity (m/s2) - any axis`
 - [x] **Gravity X / Y / Z** (3 Sliders `-1000..1000`) — Ativo
@@ -184,9 +178,10 @@
 - [x] **Contact damping ratio** (Slider `0..5`) — Ativo
 - [x] **Live** (Telemetria em tempo real durante Play) — Ativo
 
----
+## `Sound`
+Não inventariada nesta revisão: a biblioteca de áudio está sendo trocada.
 
-## Aba 4 — `Interface`
+## `Interface`
 
 ### Seção: `Configuration presets`
 - [x] **Edit config** (Button — abrir `.json` em `Configs/`) — Ativo
@@ -207,9 +202,7 @@
 - [x] **Window corner radius** (Slider `0..16 px`) — Ativo
 - [x] **Interface text size** (Slider `80%..160%`) — Ativo
 
----
-
-## Aba 5 — `Language`
+## `Language`
 
 ### Seção: `Language packs`
 - [x] **Language** (Radio dinâmico: `English [en]` + pacotes `assets/lang/*.json`) — Ativo
@@ -218,14 +211,11 @@
 - [x] **Reload packs** (Button) — Ativo
 - [x] **Export template** (Button) — Ativo
 
----
+## `Project`
 
-## Aba 6 — `Project`
-
-### Seção: `Grid and gizmos`
-- [x] **Show grid in the Scene window** (Toggle) — Ativo
-- [x] **Show grid in the Game window** (Toggle) — Ativo
-- [x] **Show gizmos (cameras, lights, sounds)** (Toggle) — Ativo
+### `Grid and gizmos`
+- [x] **Show grid in the Scene window**, **Show grid in the Game window**
+- [x] **Show gizmos (cameras, lights, sounds)**, **Show selection outline on the object**
 
 ### Seção: `Split screen`
 - [x] **Split screen** (Dropdown: `Vertical split`, `Horizontal split`) — Ativo
@@ -246,5 +236,12 @@
 ### Seção: `External code editor`
 - [x] **Editor command** (Text input) — Ativo
 
-### Seção: `Export`
+### `Export` e `Sprite`
 - [x] *(Nota apontando para `File > Editor info` e `File > Export game`)*
+- [x] **New image width** e **New image height** (usados por Sprite > Generate image)
+
+## `Export Settings`
+- [x] **Target platform**, **Executable name**, **Compress assets**, **Strip editor data**, **Open Export Game window**
+
+## `Platform Settings`
+- [x] **DirectStorage streaming**, **Persistent GPU shader cache** (gravados em `project.json`)

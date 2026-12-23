@@ -1,13 +1,15 @@
 # Auditoria Profunda — Assets, Texturas, Hierarquia Pai/Filhos e Inconsistências de Runtime
 
-Este documento consolida os achados da auditoria estática e dinâmica de leitura profunda (**Commit `7d2564e5`**) sobre o pipeline de ativos (`gltf.hpp`, `fbx.hpp`, `obj.hpp`), resolução de texturas em [`project.hpp`](../../../apps/editor/project.hpp), sincronização com o Entity Manager (`em_sync.hpp`), limites de importação (`TOOL-E241`), e consistência de instanciamento e RHI.
+> **Estado (22/12/2026):** parcialmente aberto. O glTF continua ignorando texturas (`engine/assets/include/tool/assets/gltf.hpp:425`); os demais achados não foram reconferidos.
+
+Este documento consolida os achados da auditoria estática e dinâmica de leitura profunda (**Commit `7d2564e5`**) sobre o pipeline de ativos (`gltf.hpp`, `fbx.hpp`, `obj.hpp`), resolução de texturas em [`project.hpp`](../../apps/editor/project.hpp), sincronização com o Entity Manager (`em_sync.hpp`), limites de importação (`TOOL-E241`), e consistência de instanciamento e RHI.
 
 ---
 
 ## 1. Texturas Falhando ao Carregar ou Sendo Ignoradas
 
 ### A. glTF / GLB (`engine/assets/include/tool/assets/gltf.hpp`)
-- `gltf.hpp:425`: `[WARN] ... texturas ignoradas (so cor/metalico/rugosidade por enquanto)`. O parser nunca popula `ModelPart::albedoTex`, `normalTex`, `specularTex` ou `emissiveTex` ([`model.hpp:73`](../../../engine/assets/include/tool/assets/model.hpp)).
+- `gltf.hpp:425`: `[WARN] ... texturas ignoradas (so cor/metalico/rugosidade por enquanto)`. O parser nunca popula `ModelPart::albedoTex`, `normalTex`, `specularTex` ou `emissiveTex` ([`model.hpp:73`](../../engine/assets/include/tool/assets/model.hpp)).
 - `materialOf()` (`gltf.hpp:213-222`) lê apenas `baseColorFactor`, `metallicFactor`, `roughnessFactor`. Ignora `baseColorTexture`, `metallicRoughnessTexture`, `normalTexture`, `occlusionTexture`, `emissiveTexture`, `emissiveFactor`, `alphaMode`, `alphaCutoff`, `doubleSided`, `KHR_texture_transform`, `KHR_materials_*`, e imagens embutidas (`data:` base64 / GLB BIN `bufferView`).
 - `loadBuffers()` (`gltf.hpp:342-358`): não decodifica percent-encoding (`%20`).
 

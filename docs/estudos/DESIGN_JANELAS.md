@@ -1,5 +1,7 @@
 # Design das janelas do editor (referência visual)
 
+> **Estado (22/12/2026):** referência visual; as paletas atuais estão em `apps/editor/sui_palette.hpp` e não foram comparadas com os mockups.
+
 Fonte: mockups enviados pelo João Vitor em 2026-11-19 (duas imagens: Settings e Inspector; editor completo).
 Cores em hexadecimal são **estimativas a olho**, não medidas. Confirmar antes de fixar no tema.
 

@@ -50,14 +50,11 @@
 #include "play_runtime.hpp"
 #include "theme.hpp"
 #include "undo.hpp"
-#include "tool/audio/decode.hpp"
+#include "tool/audio/audio.hpp"
 #include "tool/particles/quads.hpp"   // particulas v2: sistema CPU + quads de billboard
 #include "tool/particles_ecs/bridge.hpp"
 #if defined(TOOL_EDITOR_GPU)
 #include "tool/particles_ecs/gpu_backend.hpp"
-#endif
-#if defined(TOOL_HAS_MINIAUDIO)
-#include "tool/audio/miniaudio_device.hpp"
 #endif
 #include "tool/render/gpu_renderer.hpp"
 #include "tool/render/occlusion.hpp"
@@ -710,12 +707,10 @@ struct Editor {
   std::vector<ProbeBake> probeBakes_;
   bool probeBaking_ = false;               // true durante a captura: renderScene nao escolhe sonda nem captura outra
   bool probeStepDone_ = false;             // uma face por quadro: reseta em beginRenderStatsFrame
-  tool::Mixer mixer;
-#if defined(TOOL_HAS_MINIAUDIO)
-  std::unique_ptr<tool::MiniaudioDevice> audioDev;
-#endif
-  bool audioTried = false, audioOk = false, audioSettled = false;   // settled: a abertura terminou (audioOk vale)
+  tool::AudioSystem audio;
   tool::VoiceId previewVoice{};
+  struct PlayingSource { tool::Entity e; tool::VoiceId voice; };
+  std::vector<PlayingSource> playingSources;   // sons do Play: acha os que ficaram sem dono (objeto apagado, componente tirado)
 
   // API grafica: 0 = Software (CPU); 1 = Vulkan; 2 = OpenGL; 3 = D3D12 (so Windows)
   int apiChoice = 0, apiActive = 0;   // apiActive: API em uso; apiChoice: o que esta ativo agora (0 = CPU)
@@ -3940,52 +3935,44 @@ private:
 
 public:
   // ---------------------------------------------------------------- audio / Play
-  void ensureAudio() {
-    if (audioTried) return;
-    audioTried = true;
-#if defined(TOOL_HAS_MINIAUDIO)
-    audioDev = std::make_unique<tool::MiniaudioDevice>();
-    audioDev->startAsync(mixer);   // ~100 ms para abrir: em outra thread, para o Play nao travar um quadro
-#endif
-    pollAudio();
+  // Unico passo de som por quadro, com ou sem Play (a pre-visualizacao toca fora dele).
+  void updateAudio() {
+    if (playing) updateListener();
+    std::erase_if(playingSources, [&](const PlayingSource& p) {
+      if (!audio.playing(p.voice)) return true;
+      const auto* a = scene.world().get<AudioSource>(p.e);
+      if (!a || a->voice != p.voice) { audio.stop(p.voice); return true; }
+      if (scene.world().has<Transform>(p.e)) audio.setPosition(p.voice, audioVec(worldPos(p.e)));
+      return false;
+    });
+    audio.update();
   }
-  // Acompanha a abertura da saida de audio; avisa uma vez se nao houver dispositivo (ou em build sem miniaudio).
-  void pollAudio() {
-    if (!audioTried || audioSettled) return;
-#if defined(TOOL_HAS_MINIAUDIO)
-    const auto s = audioDev->state();
-    if (s == tool::MiniaudioDevice::State::Opening) return;
-    audioOk = s == tool::MiniaudioDevice::State::Ready;
-#endif
-    audioSettled = true;
-    if (!audioOk) tool::logWarn("No audio output device available: sound is disabled.");
-  }
+  static pss::Vec3 audioVec(tool::Vec3 v) { return {v.x, v.y, v.z}; }
   // O "ouvido": camera Principal marcada como Sound Ear, senao qualquer camera com Sound Ear, senao a camera da janela Scene.
   void updateListener() {
     tool::Entity ear;
     for (auto e : principalCameras()) if (scene.world().get<CameraComp>(e)->soundEar) { ear = e; break; }
     if (!scene.world().alive(ear)) scene.world().eachRead<CameraComp, Transform>([&](tool::Entity e, const CameraComp& c, const Transform&) { if (!scene.world().alive(ear) && c.soundEar) ear = e; });
-    tool::Listener l; float vol = 1.f;
-    if (scene.world().alive(ear)) {
-      const tool::Camera ec = cameraFor(ear); l.x = ec.eye.x; l.y = ec.eye.y; l.z = ec.eye.z;
-      const tool::Vec3 f = tool::normalize(ec.target - ec.eye); const float n = std::sqrt(f.x * f.x + f.z * f.z);
-      if (n > 1e-4f) { l.rightX = -f.z / n; l.rightZ = f.x / n; }
-      vol = scene.world().get<CameraComp>(ear)->earVolume;
-    } else {
-      const tool::Camera c = sceneCamera(); l.x = c.eye.x; l.y = c.eye.y; l.z = c.eye.z;
-    }
-    mixer.setListener(l);
-    mixer.setBusVolume(tool::BusId::Master, vol);
+    const bool hasEar = scene.world().alive(ear);
+    const tool::Camera ec = hasEar ? cameraFor(ear) : sceneCamera();
+    const tool::Vec3 f = tool::normalize(ec.target - ec.eye); const float n = std::sqrt(f.x * f.x + f.z * f.z);
+    pss::Listener l; l.position = audioVec(ec.eye);
+    if (n > 1e-4f) l.right = {-f.z / n, 0.f, f.x / n};
+    l.forward = audioVec(f);
+    l.up = {-l.right.z * f.y, l.right.z * f.x - l.right.x * f.z, l.right.x * f.y};   // right x forward (right.y = 0)
+    audio.setListener(l);
+    audio.setBusVolume(tool::kBusMaster, hasEar ? scene.world().get<CameraComp>(ear)->earVolume : 1.f);
   }
   void playSource(tool::Entity e) {
     auto* a = scene.world().get<AudioSource>(e); auto* t = scene.world().get<Transform>(e);
     if (!a || !t || !a->clip[0]) return;
-    tool::SoundPtr s = lib.sound(a->clip);
+    const tool::AudioClipPtr s = lib.sound(a->clip);
     if (!s) return;
-    tool::PlayParams p; p.volume = a->volume; p.loop = a->loop; p.spatial = a->spatial; { const tool::Vec3 wp = worldPos(e); p.x = wp.x; p.y = wp.y; p.z = wp.z; }
-    p.minDistance = a->minDistance; p.maxDistance = a->maxDistance;
-    mixer.stop(a->voice);
-    a->voice = mixer.play(s, p);
+    pss::PlayParams p; p.gain = a->volume; p.loop = a->loop; p.spatial = a->spatial;
+    p.space.position = audioVec(worldPos(e)); p.space.minDistance = a->minDistance; p.space.maxDistance = a->maxDistance;
+    audio.stop(a->voice);
+    a->voice = audio.play(s, p);
+    if (a->voice) playingSources.push_back({e, a->voice});
   }
   // ---------------------------------------------------------------- desfazer / refazer
   UndoState captureState() {
@@ -4019,7 +4006,7 @@ public:
 
   void startPlay() {
     gpu.warmUpForPlay();
-    { tool::CpuPassScope cs(gpuDev.get(), "play:audio"); ensureAudio(); }
+    { tool::CpuPassScope cs(gpuDev.get(), "play:audio"); audio.openDevice(); }
     bool logic = false;
     scene.world().each<PhysicsComp>([&](tool::Entity, PhysicsComp&) { logic = true; });
     scene.world().each<ToolsComp>([&](tool::Entity, ToolsComp&) { logic = true; });
@@ -4055,16 +4042,19 @@ public:
     animInsts_.clear();
     stopRigs();
     playing = false; paused = false; stepOnce = false; sunRuntime = 0.f;
-    scene.world().each<AudioSource>([&](tool::Entity, AudioSource& a) { mixer.stop(a.voice); a.voice = {}; });
+    for (const PlayingSource& p : playingSources) audio.stop(p.voice);
+    playingSources.clear();
+    scene.world().each<AudioSource>([&](tool::Entity, AudioSource& a) { a.voice = {}; });
+    audio.setBusVolume(tool::kBusMaster, 1.f);   // o volume do ouvido e do jogo: nao pode ficar na pre-visualizacao
     if (play.hasSnapshot) { restoreState(UndoState{play.snapshot, play.snapshotSel}); statusLine = "Play stopped: scene restored"; }
     wbAi.restore(scene.world());   // depois do restoreState: agentes sao WbTransient e sobrevivem, entao so o estado deles volta
     play.clear();
   }
   // Ouve um arquivo de audio do projeto (pre-visualizacao no painel Assets), sem espacializacao.
   void previewSound(const std::string& rel) {
-    ensureAudio();
-    mixer.stop(previewVoice);
-    if (tool::SoundPtr s = lib.sound(rel)) { tool::PlayParams p; mixer.setBusVolume(tool::BusId::Master, 1.f); previewVoice = mixer.play(s, p); }
+    audio.openDevice();
+    audio.stop(previewVoice);
+    if (const tool::AudioClipPtr s = lib.sound(rel)) previewVoice = audio.play(s);
   }
   // --- Animator Graph (Onda 6b): .toolanim por caminho (cache compartilhado) e instancias do Play ---
   // Invalida o cache de um caminho (ou tudo, com ""): chamar depois de salvar o .toolanim.
@@ -4224,8 +4214,10 @@ public:
   }
   double playSec = 0.0;   // tempo de jogo desde o Play (soma dos dt): profiler.stats compara com o relogio
   void tick(double dt) {
-    pollAudio();
-    if (!playing) return;
+    if (playing) tickPlay(dt);
+    updateAudio();   // por ultimo: as fontes e o ouvinte ja estao na posicao deste quadro
+  }
+  void tickPlay(double dt) {
     if (paused) { if (!stepOnce) return; stepOnce = false; dt = 1.0 / 60.0; }
     playSec += dt;
     { ZoneTimer aiTimer(prof, Zone::AiTick); wbAi.step(scene.world(), dt); }   // IA dos agentes: so aqui (Play e fora de pausa); Step = dt 1/60 = 1 tick
@@ -4247,7 +4239,6 @@ public:
     tickAnimators(static_cast<float>(dt));
     tickRigs();
     { tool::CpuPassScope cs(gpuDev.get(), "tick:physics"); stepPlay(static_cast<float>(dt)); }
-    updateListener();
   }
 };
 

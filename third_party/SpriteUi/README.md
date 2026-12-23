@@ -4,7 +4,7 @@
 
 SpriteUI é o início executável de uma biblioteca de interface 2D orientada a dados. O núcleo matemático, input, widgets lógicos, animação e extração de comandos são independentes de ECS e de API gráfica. Na ToolEngine, a integração pretendida é com o ECS e o RHI próprios da engine; Flecs e um backend Diligent paralelo não são requisitos do core.
 
-SpriteUI não depende de Dear ImGui. A remoção do ImGui do editor da ToolEngine é um objetivo de integração separado e ainda não concluído; o caminho planejado é migrar as telas gradualmente e remover a dependência do host somente depois de validar a substituição.
+SpriteUI não depende de Dear ImGui. No editor da ToolEngine a migração terminou: o ImGui foi removido e a interface é toda desenhada com o SpriteUI. Os trechos abaixo que falam em fallback ImGui são o plano original.
 
 > Importante: o core não cria uma janela nem possui backend de produção. O visualizador SDL3 opcional demonstra uma cena em CPU; a integração com o RHI da ToolEngine, submissão a GPU real e shaping de fontes de produção ainda são etapas futuras.
 

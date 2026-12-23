@@ -3,7 +3,17 @@
 > Histórico de versões. Para o estado atual consolidado e o que fazer em seguida, veja
 > [`../planos/00_MASTER_INDICE_E_ROADMAP.md`](../planos/00_MASTER_INDICE_E_ROADMAP.md), [`../finalizados/README.md`](../finalizados/README.md) e [`../../BOOK.md`](../../BOOK.md).
 
-## Não lançado — 2026-12-22 (Estabilização H-1 / H-2 / H-3 — Implementada e Validada Estaticamente; Build/Runtime Pendentes)
+> Nas entradas antigas, nomes e caminhos de documentos são históricos: os concluídos foram arquivados em 22/12/2026 (ver [`../00_INDICE.md`](../00_INDICE.md)).
+
+## Não lançado — 2026-12-22 (Estabilidade: dispositivo de GPU, patches do DiligentCore e saída de build)
+
+- **Perda de dispositivo:** `IDevice::isLost()`, erro `TOOL-E155` e recriação do dispositivo pelo editor. Testes `Editor.DeviceRecovery` e `device_loss_d3d12` (a perda real só foi testada em D3D12, segundo o plano 12).
+- **DiligentCore:** correções versionadas em `cmake/patches/` (`present` e `vulkan`), aplicadas no configure; `robustBufferAccess` ligado por padrão.
+- **Build:** opção `TOOL_OUTPUT_TO_FINAL` (desligada em `full` e `beta`), alvo `tool_editor_engine` e teste `Shaders.Mirror`.
+- **Limpeza:** chave `TOOL_RT_DXR_BACKFACE` removida; chaves `TOOL_*` do editor reunidas em `dev_flags.hpp`.
+- **Build e testes de 22/12, 21:34:** build `Release` com 0 erros; selftest com 1.161 verificações e 0 falhas; `ctest` 140/141 (só `gpu_test_opengl`, falha antiga).
+
+## Não lançado — 2026-12-22 (Estabilização H-1 / H-2 / H-3)
 
 - **H-1 — DXR BLAS LOD0-Only, DDGI RHI, SunVis & Deferred sRGB:**
   - `gpu_renderer.hpp` / `rhi.hpp` / `diligent_device.cpp`: BLAS DXR LOD0-only direto de `GpuScene::megaVb_`/`megaIb_` (`AccelGeometry::vertexOffsetBytes`/`indexOffsetBytes`, `rayTracing = supportsRayTracing()`, `emBlasCache_`, remoção de `upload(mr.combined)`, fix evitando `releaseSunAccel()` destruir BLAS no crescimento do TLAS), `RtInstInfo::layer[0]` (`doubleSided`), `lastEmActive_` em `emCacheHit` e `drawSig` usando `vertex`/`index`/`count`.
@@ -13,9 +23,9 @@
   - `selftest_gi_measure.hpp` (`dev->beginFrame()`/`dev->endFrame()` + timeout `2 s` em `probes`); `hierarchy_model.hpp` (`Select(NoId)` limpa `tree_` via `rebuild()` quando `desiredSelectedId_ == NoId`); `hierarchy_panel.hpp` (`ensureSelectedVisible()` + `lastScenePick_` para itens ocultos/filtrados); `editor_state.hpp` (`viewStaleRetries_ < 4`); `em_sync.hpp` (exclui `sspEnabled` dos batches Deferred EM).
 - **H-3 — Partículas, Sub-emissores, Resíduos & GLSL:**
   - `presets.hpp` (removeu `turbulence` duplicado em `smoke`/`fire`), `selftest.hpp` (`findTurb`), `quads.hpp` (`kMatPackedBit = 0x80000000u`), `particles.hlsl` (`rotUv` rotacionado, `litStrength * 2.0`, `SoftClampHdr` em `RGBA8_SRGB`, dispatch `PSSurfaceResidue` protegido por `kMatPackedBit`), `system.hpp` (resolver passado ao construtor do `child_` para depth-2, cap `kMaxEventQueue = 4096u`, `totalResidueCount()`), `fx_particles.hpp` (coleta resíduos de sub-emissores depth 1 e 2), `modules.hpp` (`gradNoise3DerivSkip` em `curlNoise3`) e GLSL regenerado via `build_glsl.py`.
-- **Validação Estática vs Pendência de Build/Runtime:**
+- **Validação:**
   - **Validado estaticamente:** `dxc`, `check_bindings.py` e `build_glsl.py --check` (`exit 0`), além de paridade SHA-256 de `DdgiTraceDxr.compute.hlsl` nos 3 diretórios.
-  - **Pendente (build interrompida a pedido do usuário em `2026-12-22`):** compilação `Release` (`out` + `out_lp`) e re-execução de `lp_ddgi2_tests`, `lp_sss_tests` e `ToolEditor --selftest` pós-correções.
+  - **Build e testes (22/12, 21:34):** compilado e testado junto com os itens acima. `lp_ddgi2_tests` e `lp_sss_tests` rodados à parte: não verificado.
 
 ## Não lançado — 2026-12-14 (Onda 3: `LP-GI 2.0` GPU DDGI Dual-Cascade, Burley SSS & SSP Isolado, DXGI SwapChain/Telemetria UI, FPS Sync & Fim do Stutter ao Arrastar)
 

@@ -1,5 +1,7 @@
 # Guia de implementação do SpriteUI
 
+> **Estado (22/12/2026):** o editor da ToolEngine já removeu o ImGui; as etapas de migração abaixo são histórico.
+
 Objetivo: um pacote de UI independente, que serve à ToolEngine e a outros projetos. Ele desenha UI de editor e de jogo
 (janelas com docking, campos de texto, painéis) e também sprites e partículas 2D. A substituição do ImGui depende
 deste pacote estar pronto e testado por camadas.

@@ -1218,7 +1218,7 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
     ed.statusLine = "Material saved: " + a.name;
   };
   h.previewSound = [&ed](const std::string& rel) { ed.previewSound(rel); };
-  h.stopSound = [&ed] { ed.mixer.stop(ed.previewVoice); };
+  h.stopSound = [&ed] { ed.audio.stop(ed.previewVoice); };
   h.hasNamed = [&ed](const std::string& name) { tool::Entity found = ed.selected; return ed.findNamed(name, found); };
   h.setActive = [&ed](bool on) {
     ed.setHiddenTree(ed.selected, !on);
@@ -1525,8 +1525,7 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
       case R::GlobalLight: w.remove<ed_::GlobalLight>(sel); break;
       case R::Camera: w.remove<ed_::CameraComp>(sel); break;
       case R::Audio:
-        if (auto* a = w.get<ed_::AudioSource>(sel)) ed.mixer.stop(a->voice);
-        w.remove<ed_::AudioSource>(sel);
+        w.remove<ed_::AudioSource>(sel);   // no Play, updateAudio() cala o som que ficou sem componente
         break;
       case R::Animator: w.remove<ed_::AnimatorComp>(sel); break;
       case R::Rig: w.remove<ed_::RigComp>(sel); break;

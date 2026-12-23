@@ -10,13 +10,6 @@ if(WIN32)
 endif()
 target_include_directories(tool_editor PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
 target_link_libraries(tool_editor PRIVATE tool_editor_engine SDL3::SDL3-static)
-if(TOOL_WITH_MINIAUDIO)
-  target_link_libraries(tool_editor PRIVATE tool::audio_miniaudio)
-endif()
-# TOOL_HAS_MINIAUDIO=1 liga o dispositivo real; sem ele o editor roda sem saida de audio (ensureAudio).
-if(TOOL_WITH_MINIAUDIO)
-  target_compile_definitions(tool_editor PRIVATE TOOL_HAS_MINIAUDIO=1)
-endif()
 if(MSVC)
   target_compile_options(tool_editor PRIVATE /bigobj)
   # Pilha de 8 MB na thread principal: o compilador de shader do driver Vulkan da AMD (amdvlk64) recursa fundo e estourava
@@ -38,17 +31,11 @@ if(TOOL_WITH_SPRITEUI)
   add_executable(editor_start_screen_model_tests tests/test_start_screen_model.cpp)
   target_include_directories(editor_start_screen_model_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(editor_start_screen_model_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
-  if(TOOL_WITH_MINIAUDIO)
-    target_link_libraries(editor_start_screen_model_tests PRIVATE tool::audio_miniaudio)
-  endif()
   add_test(NAME Editor.StartScreenModel COMMAND editor_start_screen_model_tests)
 
   add_executable(editor_info_model_tests tests/test_editor_info_model.cpp)
   target_include_directories(editor_info_model_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(editor_info_model_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
-  if(TOOL_WITH_MINIAUDIO)
-    target_link_libraries(editor_info_model_tests PRIVATE tool::audio_miniaudio)
-  endif()
   add_test(NAME Editor.EditorInfoModel COMMAND editor_info_model_tests)
 
   # Testes de elementos da janela Editor info (X, grip, campo, Save, batches). Padrao para as outras janelas.
@@ -56,9 +43,6 @@ if(TOOL_WITH_SPRITEUI)
   target_include_directories(editor_info_view_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_compile_definitions(editor_info_view_tests PRIVATE EDITOR_FONT_PATH="${CMAKE_SOURCE_DIR}/assets/fonts/Xmind-Regular.ttf")
   target_link_libraries(editor_info_view_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
-  if(TOOL_WITH_MINIAUDIO)
-    target_link_libraries(editor_info_view_tests PRIVATE tool::audio_miniaudio)
-  endif()
   add_test(NAME Editor.EditorInfoView COMMAND editor_info_view_tests)
 
   # Cache de layout de texto do Canvas (sui_panel.hpp): igual ao calculo direto, invalidacao e limite. Sem janela.
@@ -66,9 +50,6 @@ if(TOOL_WITH_SPRITEUI)
   target_include_directories(editor_sui_text_cache_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_compile_definitions(editor_sui_text_cache_tests PRIVATE EDITOR_FONT_PATH="${CMAKE_SOURCE_DIR}/assets/fonts/Xmind-Regular.ttf")
   target_link_libraries(editor_sui_text_cache_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
-  if(TOOL_WITH_MINIAUDIO)
-    target_link_libraries(editor_sui_text_cache_tests PRIVATE tool::audio_miniaudio)
-  endif()
   add_test(NAME Editor.SuiTextCache COMMAND editor_sui_text_cache_tests)
 
   # Secao Tags do Inspector (inspector_panel.hpp): entra no bloco e ocupa altura. Sem janela.
@@ -76,9 +57,6 @@ if(TOOL_WITH_SPRITEUI)
   target_include_directories(editor_inspector_tags_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_compile_definitions(editor_inspector_tags_tests PRIVATE EDITOR_FONT_PATH="${CMAKE_SOURCE_DIR}/assets/fonts/Xmind-Regular.ttf")
   target_link_libraries(editor_inspector_tags_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
-  if(TOOL_WITH_MINIAUDIO)
-    target_link_libraries(editor_inspector_tags_tests PRIVATE tool::audio_miniaudio)
-  endif()
   add_test(NAME Editor.InspectorTags COMMAND editor_inspector_tags_tests)
 
   # Paleta da SpriteUI: padrao, fallback e contraste do texto (sem janela, sem SpriteUI).
@@ -151,9 +129,6 @@ if(TOOL_WITH_SPRITEUI)
   add_executable(editor_info_capture tools/editor_info_capture.cpp)
   target_include_directories(editor_info_capture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(editor_info_capture PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
-  if(TOOL_WITH_MINIAUDIO)
-    target_link_libraries(editor_info_capture PRIVATE tool::audio_miniaudio)
-  endif()
 
   # Captura headless da janela Assets (assets_spriteui.hpp): PPM por cenario, sem janela.
   # Captura headless da janela Narrative (SpriteUI): grafo de exemplo para conferir o desenho.
@@ -163,9 +138,6 @@ if(TOOL_WITH_SPRITEUI)
   add_executable(editor_assets_capture tools/assets_capture.cpp)
   target_include_directories(editor_assets_capture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(editor_assets_capture PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
-  if(TOOL_WITH_MINIAUDIO)
-    target_link_libraries(editor_assets_capture PRIVATE tool::audio_miniaudio)
-  endif()
 
   # Modelo da janela Help (help_model.hpp): blocos do texto, busca por idioma e edicao da busca.
   add_executable(editor_help_model_tests tests/test_help_model.cpp)
@@ -177,9 +149,6 @@ if(TOOL_WITH_SPRITEUI)
   add_executable(editor_scenes_model_tests tests/test_scenes_model.cpp)
   target_include_directories(editor_scenes_model_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(editor_scenes_model_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
-  if(TARGET tool::audio_miniaudio)
-    target_link_libraries(editor_scenes_model_tests PRIVATE tool::audio_miniaudio)
-  endif()
   add_test(NAME Editor.ScenesModel COMMAND editor_scenes_model_tests)
 
   # Regras puras de usabilidade (usability_hints.hpp): estados vazios, motivo de botao bloqueado e confirmacao em dois cliques.
@@ -191,81 +160,54 @@ if(TOOL_WITH_SPRITEUI)
   add_executable(editor_assets_model_tests tests/test_assets_model.cpp)
   target_include_directories(editor_assets_model_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(editor_assets_model_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
-  if(TOOL_WITH_MINIAUDIO)
-    target_link_libraries(editor_assets_model_tests PRIVATE tool::audio_miniaudio)
-  endif()
   add_test(NAME Editor.AssetsModel COMMAND editor_assets_model_tests)
 
   # Fisica da cena (project.hpp: PhysicsSettings, clamp, ida-e-volta JSON) e tabela de zonas do Profiler. Sem janela.
   add_executable(editor_physics_settings_tests tests/test_physics_settings.cpp)
   target_include_directories(editor_physics_settings_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(editor_physics_settings_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
-  if(TOOL_WITH_MINIAUDIO)
-    target_link_libraries(editor_physics_settings_tests PRIVATE tool::audio_miniaudio)
-  endif()
   add_test(NAME Editor.PhysicsSettings COMMAND editor_physics_settings_tests)
 
   # Tabela de configuracoes de render do Console (console_settings.hpp): get/set com tipo e faixa. Sem janela.
   add_executable(editor_console_settings_tests tests/test_console_settings.cpp)
   target_include_directories(editor_console_settings_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(editor_console_settings_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
-  if(TOOL_WITH_MINIAUDIO)
-    target_link_libraries(editor_console_settings_tests PRIVATE tool::audio_miniaudio)
-  endif()
   add_test(NAME Editor.ConsoleSettings COMMAND editor_console_settings_tests)
 
   # Features de render do Console (console_features.hpp): feature.on/off, preset.perf, argumentos do perf.snapshot e passos do perf.sweep.
   add_executable(editor_console_features_tests tests/test_console_features.cpp)
   target_include_directories(editor_console_features_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(editor_console_features_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
-  if(TOOL_WITH_MINIAUDIO)
-    target_link_libraries(editor_console_features_tests PRIVATE tool::audio_miniaudio)
-  endif()
   add_test(NAME Editor.ConsoleFeatures COMMAND editor_console_features_tests)
 
   # Presets de configuracao (config_preset.hpp): salvar/listar/carregar/apagar JSON de render + fisica. Sem janela.
   add_executable(editor_config_preset_tests tests/test_config_preset.cpp)
   target_include_directories(editor_config_preset_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(editor_config_preset_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
-  if(TOOL_WITH_MINIAUDIO)
-    target_link_libraries(editor_config_preset_tests PRIVATE tool::audio_miniaudio)
-  endif()
   add_test(NAME Editor.ConfigPreset COMMAND editor_config_preset_tests)
 
   # Material como asset (material_asset.hpp): JSON ida e volta, clamp, salvar/listar/carregar/apagar. Sem janela.
   add_executable(editor_material_asset_tests tests/test_material_asset.cpp)
   target_include_directories(editor_material_asset_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(editor_material_asset_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
-  if(TOOL_WITH_MINIAUDIO)
-    target_link_libraries(editor_material_asset_tests PRIVATE tool::audio_miniaudio)
-  endif()
   add_test(NAME Editor.MaterialAsset COMMAND editor_material_asset_tests)
 
   # Clipes de animacao, pontos nomeados e JSON do sprite (sprite_anim.hpp, Q-213). Sem janela.
   add_executable(editor_sprite_anim_tests tests/test_sprite_anim.cpp)
   target_include_directories(editor_sprite_anim_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(editor_sprite_anim_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
-  if(TOOL_WITH_MINIAUDIO)
-    target_link_libraries(editor_sprite_anim_tests PRIVATE tool::audio_miniaudio)
-  endif()
   add_test(NAME Editor.SpriteAnim COMMAND editor_sprite_anim_tests)
 
   # Miniatura de material (material_preview.hpp): 128x128 em CPU, cache por mtime, limite por quadro. Sem janela.
   add_executable(editor_material_preview_tests tests/test_material_preview.cpp)
   target_include_directories(editor_material_preview_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(editor_material_preview_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
-  if(TOOL_WITH_MINIAUDIO)
-    target_link_libraries(editor_material_preview_tests PRIVATE tool::audio_miniaudio)
-  endif()
   add_test(NAME Editor.MaterialPreview COMMAND editor_material_preview_tests)
 
   # Tooltip (tooltip.hpp): espera de 0,5 s, reinicio e posicao do balao. Sem janela.
   add_executable(editor_tooltip_tests tests/test_tooltip.cpp)
   target_include_directories(editor_tooltip_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(editor_tooltip_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
-  if(TOOL_WITH_MINIAUDIO)
-    target_link_libraries(editor_tooltip_tests PRIVATE tool::audio_miniaudio)
-  endif()
   add_test(NAME Editor.Tooltip COMMAND editor_tooltip_tests)
 
   # Janela Scenes em SpriteUI (scenes_spriteui.hpp): lista, botoes, campo de nome, assets, X e grip. Sem janela.
@@ -273,9 +215,6 @@ if(TOOL_WITH_SPRITEUI)
   target_include_directories(editor_scenes_view_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_compile_definitions(editor_scenes_view_tests PRIVATE EDITOR_FONT_PATH="${CMAKE_SOURCE_DIR}/assets/fonts/Xmind-Regular.ttf")
   target_link_libraries(editor_scenes_view_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
-  if(TOOL_WITH_MINIAUDIO)
-    target_link_libraries(editor_scenes_view_tests PRIVATE tool::audio_miniaudio)
-  endif()
   add_test(NAME Editor.ScenesView COMMAND editor_scenes_view_tests)
 
   # Modelo do editor de nos do Animator Graph (animator_graph_model.hpp): Graph <-> posicoes, edicao e .toolanim. Sem janela.
@@ -289,9 +228,6 @@ if(TOOL_WITH_SPRITEUI)
   target_include_directories(editor_mesh_overlay_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_compile_definitions(editor_mesh_overlay_tests PRIVATE EDITOR_FONT_PATH="${CMAKE_SOURCE_DIR}/assets/fonts/Xmind-Regular.ttf")
   target_link_libraries(editor_mesh_overlay_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
-  if(TOOL_WITH_MINIAUDIO)
-    target_link_libraries(editor_mesh_overlay_tests PRIVATE tool::audio_miniaudio)
-  endif()
   add_test(NAME Editor.MeshOverlay COMMAND editor_mesh_overlay_tests)
 
   # Fatiamento por alfa do Sprite Editor (sprite_slicing.hpp): funcao pura, sem SDL nem janela.
@@ -340,9 +276,6 @@ if(TOOL_WITH_SPRITEUI)
   add_executable(editor_scenes_colors_tests tests/test_scenes_colors.cpp)
   target_include_directories(editor_scenes_colors_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(editor_scenes_colors_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
-  if(TOOL_WITH_MINIAUDIO)
-    target_link_libraries(editor_scenes_colors_tests PRIVATE tool::audio_miniaudio)
-  endif()
   add_test(NAME Editor.ScenesColors COMMAND editor_scenes_colors_tests)
 
   # Janela Assets em SpriteUI (assets_spriteui.hpp): cliques, duplo clique, renomear, apagar, filtro, texto, rolagem.
@@ -350,9 +283,6 @@ if(TOOL_WITH_SPRITEUI)
   target_include_directories(editor_assets_view_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_compile_definitions(editor_assets_view_tests PRIVATE EDITOR_FONT_PATH="${CMAKE_SOURCE_DIR}/assets/fonts/Xmind-Regular.ttf")
   target_link_libraries(editor_assets_view_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
-  if(TOOL_WITH_MINIAUDIO)
-    target_link_libraries(editor_assets_view_tests PRIVATE tool::audio_miniaudio)
-  endif()
   add_test(NAME Editor.AssetsView COMMAND editor_assets_view_tests)
 
   # Bloco "engine" do project.json: modelo puro, limites e ida-e-volta JSON.

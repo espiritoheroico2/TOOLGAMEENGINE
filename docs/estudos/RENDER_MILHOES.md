@@ -1,5 +1,7 @@
 # Estudo: render de milhões de objetos
 
+> **Estado (22/12/2026):** parcialmente feito (culling e desenho indireto na GPU em `entity_manager.hpp`); os documentos de `planos/` citados abaixo não existem mais com esses nomes.
+
 Resumo do estudo de render de milhões de objetos (instâncias, células, culling na GPU, draw indireto). Estudo completo: https://claude.ai/artifact/25qA87cxSKVrK6HbRAX12N
 
 Documentos do repositório que tratam do mesmo assunto: `../planos/02_RENDER_DRAW_CALLS.md` (arquitetura-alvo e etapas P0 a P6), `../planos/00_ROADMAP.md` (seção "Pesquisa de milhões de objetos"), `../planos/12_OTIMIZACAO_FISICA_ECS.md`.

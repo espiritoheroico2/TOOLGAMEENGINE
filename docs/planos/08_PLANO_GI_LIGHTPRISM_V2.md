@@ -1,5 +1,11 @@
 # Plano — Novo Sistema de Global Illumination (`LP-GI 3.0`) para Light Prism e Evolução do GI em Ray Tracing
 
+> **Estado conferido em 22/12/2026.** A ordem de trabalho atual está no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O texto abaixo mantém as decisões originais; números de linhas e "pendente" mais antigos valem menos que este quadro.
+>
+> - Feito: reinício dos slots reciclados (`DdgiVolume.hpp:103`, `DdgiClear.compute.hlsl`); fim do multiplicador ×25 (`apps/editor/gi_sync.hpp:120`); espaçamento, cascata dupla e preset de grade configuráveis (`gi_sync.hpp:106-121`, `editor_settings_controller.hpp:799-809`); `birthWeight` (`DdgiSample.hlsli`).
+> - Falta: `irradianceGamma` segue em 5,0 (`DdgiVolume.hpp:49`); grupos de 10 e 18 texels (`DdgiCommon.hlsli:9,11`); `GiTemporal` e `GiVolumeComp` não existem; ReSTIR GI não está ligado.
+> - Novo depois do plano: `DdgiTraceDxr.compute.hlsl`.
+
 > Plano gerado pelo Gemini 4 Neon em 20/12/2026 e revisado pelo Claude. Faz parte da rota [07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md](07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md).
 > Conferido no codigo pelo Claude: o `* 25.f` em `apps/editor/gi_sync.hpp:117`, a grade fixa `d.nx = 16u; d.ny = 8u; d.nz = 16u;` em `gpu_renderer.hpp:4200` e `irradianceGamma = 5.0f` em `DdgiVolume.hpp:48`.
 > A mais: `gi_sync.hpp:138` prende o mesmo `probeGiVisSharpness` entre 1 e 6 em outro caminho. O Lote 1 deve unificar a escala nos dois pontos.
@@ -8,7 +14,7 @@
 
 **Projeto:** ToolEngine (C++20 / D3D12, Vulkan, OpenGL, Software)  
 **GPU de Referência:** AMD Radeon RX 6500 XT 8 GB (RDNA2, 16 CUs, barramento 64-bit, PCIe x4), 32 GB RAM  
-**Base Lida:** [BOOK.md], [02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md], [68_GI_SONDAS_E_GTAO.md], [87_LIGHTPRISM_UI_AUDITORIA_E_PROTOCOLO_5MIN_2026-12-13.md], [88_LIGHTPRISM_ETAPAS_2_A_4_2026-12-13.md], [DdgiVolume.hpp], [DdgiVolume.cpp], [gpu_renderer.hpp], [gi_sync.hpp], [lighting.hpp], shaders `Ddgi2/*`, [ddgi_sample.hlsl], [rt_lightprism.hlsl], [rt_accum.hlsl] e [rt_restir.hlsl].
+**Base Lida:** [BOOK.md], [02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md], Engine Book (cap. 24 e 25, antigos docs 68, 87 e 88), [DdgiVolume.hpp], [DdgiVolume.cpp], [gpu_renderer.hpp], [gi_sync.hpp], [lighting.hpp], shaders `Ddgi2/*`, [ddgi_sample.hlsl], [rt_lightprism.hlsl], [rt_accum.hlsl] e [rt_restir.hlsl].
 
 ---
 

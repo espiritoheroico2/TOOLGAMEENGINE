@@ -432,8 +432,10 @@ inline void addGameRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
     rows.push_back(Dim(T("Each side shows its image in the direction you look at. Used by the Scene and Game views; 2D cameras have no skybox.")));
   }
   rows.push_back(Head(T("Audio")));
+  using Out = tool::AudioSystem::Output;
+  const Out out = ed.audio.output();
   rows.push_back(Note(F("Audio output: %s",
-                        !ed.audioTried ? "starts on Play" : !ed.audioSettled ? "opening" : ed.audioOk ? "ready" : "not available")));
+                        out == Out::Closed ? "starts on Play" : out == Out::Opening ? "opening" : out == Out::Ready ? "ready" : "not available")));
 }
 
 // Categoria Quality (linhas depois dos controles fixos de AA/FPS/pixel): os tres presets de qualidade.

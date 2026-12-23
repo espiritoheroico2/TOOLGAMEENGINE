@@ -1,5 +1,7 @@
 # Estudo: desempenho do Ray Tracing, vazamento e saltos do GI, oclusão, travadas e abertura do projeto
 
+> **Estado (22/12/2026):** parcialmente tratado; o que segue aberto está no plano 14 (`../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md`). Itens não reconferidos um a um.
+
 Data: 2026-12-09. Somente leitura: nenhum código, shader, CMake ou binário foi alterado, nada foi compilado nem executado.
 Máquina de referência: RX 6500 XT 8 GB (RDNA2, 16 unidades de raio, PCIe 4.0 x4, 16 MB de Infinity Cache, barramento de 64 bits, ~128 GB/s).
 Cena do usuário: cópia em `%LOCALAPPDATA%\Temp\mj2_study` (`Scenes/teste.scene.json`, 766 KB).

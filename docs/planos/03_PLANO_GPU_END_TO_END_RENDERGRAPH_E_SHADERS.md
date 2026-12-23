@@ -1,5 +1,13 @@
 # 03 — Plano GPU End-to-End: RenderGraph, Correções de Shaders & Ativações Modulares
 
+> **Estado conferido em 22/12/2026.** A ordem de trabalho atual está no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O texto abaixo mantém as decisões originais; números de linhas e "pendente" mais antigos valem menos que este quadro.
+>
+> - Aberto: OpenGL (`gpu_test_opengl` falha no build de 22/12, 21:34); 6 shaders da Light Prism divergem do espelho (`Shaders.Mirror` guarda os demais); `pbr_object.hlsl` continua em `tools/shaders/build_glsl.py:27-29`; não há RenderGraph.
+> - Tamanhos de hoje: `gpu_renderer.hpp` 6.241 linhas, `diligent_device.cpp` 2.366.
+> - DDGI na GPU: feito pelo caminho `Ddgi2`. Froxel fog, ReSTIR e atlas de sombras: há cabeçalhos na Light Prism e `assets/shaders/hlsl/rt_restir.hlsl`, sem uso em `engine/` ou `apps/`.
+> - Feito: resolução dinâmica (`apps/editor/drs.hpp`, teste `apps/editor/tests/test_drs.cpp`); a chave `TOOL_RT_DXR_BACKFACE` foi removida; linhas de ray tracing em Settings (`editor_settings_controller.hpp:833`).
+> - Não verificado: completude do caminho D3D12 da FidelityFX e suporte a XeSS (nenhuma ocorrência de `XeSS` em `engine/` e `apps/`).
+
 > **Escopo:** Consolidação única e sequencial de todos os reparos pendentes de shader/multi-API, introdução de `RenderGraph` declarativo (estilo Frostbite `Setup -> Compile -> Execute`), decomposição arquitetural de [`gpu_renderer.hpp`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/engine/render/include/tool/render/gpu_renderer.hpp) e [`diligent_device.cpp`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/engine/rhi_diligent/src/diligent_device.cpp), ativação *end-to-end* das 4 fundações já prontas em shader/header (GPU DDGI, Froxel Volumetric Fog, ReSTIR DI/GI e Virtual Shadow Atlas) e backlog unificado de GPU/Bistro/FSR/Rendering Paths.
 >
 > **Fontes consolidadas:** `02_RENDER_DRAW_CALLS.md`, `32_INVENTARIO_CPU_GPU.md`, `37_FSR_DX12_E_FRAMEGEN.md`, `38_PIPELINE_GRAFICA.md`, `40_ENTITY_MANAGER.md`, `42_PLANO_1M_OBJETOS.md`, `56_RAYTRACING_POS_EFEITOS_E_GIZMOS.md`, `59_MELHORIAS_LIGHT_PRISM.md`, `67_ESTUDO_SOLIS.md`, `72_REESTRUTURACAO_GPU_PARA_CENA.md`, `74_TASK17_GARGALOS_E_RENDERING_PATHS.md`, `75_PLANO_DESEMPENHO_BISTRO.md`, `76_PLANO_GRAFO_DE_PASSES_E_GI.md`, `82_BAKE_SOMBRA_E_GTAO.md`, `motion_vectors.md`, `novas_tecnicas.md`, `SHADERS_E_MATERIAIS.md` e diagnóstico direto no código-fonte.

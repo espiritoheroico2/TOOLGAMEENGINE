@@ -12,7 +12,7 @@
 namespace pss {
 
 enum class Container : std::uint8_t { Unknown, Wav, Flac, Mp3, Ogg, Matroska, Mp4 };
-enum class Codec : std::uint8_t { Unknown, Pcm, Flac, Mp3, Vorbis, Opus, Aac, Ac3, Eac3, Dts, TrueHd, Alac, Mp2 };
+enum class Codec : std::uint8_t { Unknown, Pcm, Flac, Mp3, Vorbis, Opus, Aac, Ac3, Eac3, Dts, TrueHd, Alac, Mp2, ALaw, MuLaw, ImaAdpcm, MsAdpcm };
 
 const char* containerName(Container c) noexcept;
 const char* codecName(Codec c) noexcept;

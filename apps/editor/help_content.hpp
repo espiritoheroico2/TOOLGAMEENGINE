@@ -954,7 +954,7 @@ ToolEngine is a light 3D engine with an editor. Everything you see is a window y
 - Inspector: the components of the selected object (position, mesh, physics, tools, script, tags).
 - Scene: the editor view. Left click selects, W/E/R = Move/Rotate/Scale gizmo, right-drag looks around, middle-drag pans, wheel zooms.
 - Game: what the Principal camera sees. Press Play to run physics, tools and sound.
-- Assets: your project files. Drop .glb/.gltf/.fbx models and .wav/.mp3 sounds into the window to import them.
+- Assets: your project files. Drop .glb/.gltf/.fbx models and .wav/.mp3/.flac/.ogg/.mka/.mkv/.webm sounds into the window to import them.
 # Your first playable cube
 1. Create > Cube. In the Inspector press "Add Physics" (Dynamic). Move it up a little.
 2. Create > Plane, scale it to 14 x 14, press "Add Physics" and set Body = Static (it is the ground).
@@ -967,7 +967,7 @@ A ToolEngine e uma engine 3D leve com editor. Tudo que voce ve e uma janela que 
 - Inspector: os componentes do objeto selecionado (posicao, malha, fisica, tools, script, tags).
 - Scene: a visao do editor. Clique esquerdo seleciona, W/E/R = gizmo Mover/Girar/Escalar, arrastar com o direito gira a visao, botao do meio move, roda aproxima.
 - Game: o que a camera Principal ve. Aperte Play para rodar fisica, tools e som.
-- Assets: os arquivos do projeto. Solte modelos .glb/.gltf/.fbx e sons .wav/.mp3 na janela para importar.
+- Assets: os arquivos do projeto. Solte modelos .glb/.gltf/.fbx e sons .wav/.mp3/.flac/.ogg/.mka/.mkv/.webm na janela para importar.
 # Seu primeiro cubo jogavel
 1. Create > Cube. No Inspector aperte "Add Physics" (Dynamic). Suba-o um pouco.
 2. Create > Plane, escale para 14 x 14, aperte "Add Physics" e troque Body = Static (e o chao).

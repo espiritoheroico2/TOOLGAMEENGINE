@@ -1,5 +1,5 @@
 #pragma once
-// Saida para o dispositivo de som (WASAPI em modo compartilhado, so Windows).
+// Saida para o dispositivo de som: WASAPI em modo compartilhado no Windows; nos outros sistemas, o IAudioEndpoint de quem usa.
 // Uma thread propria chama render() na taxa do mixer e converte para a taxa do dispositivo. Se o dispositivo
 // sumir ou o padrao mudar, a mesma thread continua drenando render() ate conseguir reabrir.
 #include <atomic>
@@ -67,7 +67,7 @@ struct DeviceStats {
 
 class OutputDevice {
 public:
-    // Inicia a thread. `endpoint` nulo usa o WASAPI. Falta de dispositivo nao e erro: a thread fica drenando.
+    // Inicia a thread. `endpoint` nulo usa o WASAPI (fora do Windows: UnsupportedFeature). Falta de dispositivo nao e erro: a thread fica drenando.
     static Status open(const DeviceConfig& cfg, RenderFn render, std::unique_ptr<OutputDevice>& out,
                        std::unique_ptr<IAudioEndpoint> endpoint = nullptr);
     ~OutputDevice(); // para a thread; depois disso ninguem chama render
@@ -88,6 +88,6 @@ private:
     std::thread thread_;
 };
 
-std::unique_ptr<IAudioEndpoint> makeWasapiEndpoint();
+std::unique_ptr<IAudioEndpoint> makeWasapiEndpoint(); // so existe no Windows
 
 } // namespace pss

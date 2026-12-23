@@ -58,6 +58,13 @@ run("-i", "src.wav", "-i", "tmp_mono.wav", "-map", "0", "-map", "0", "-map", "1"
 run("-f", "lavfi", "-i", "testsrc=size=64x48:rate=10:duration=%g" % secs, "-i", "src.wav", "-c:v", "libvpx", "-b:v", "20k", "-c:a", "libvorbis",
     "-q:a", "1", "-f", "webm", "-live", "1", "live.webm")
 
+# WAV comprimido. O WAV que o ffmpeg decodifica de volta serve de referencia.
+for codec, src in [("adpcm_ima_wav", "src.wav"), ("adpcm_ms", "src.wav"), ("pcm_alaw", "src.wav"), ("pcm_mulaw", "src.wav"),
+                   ("adpcm_ima_wav", "tmp_mono.wav"), ("adpcm_ms", "tmp_mono.wav")]:
+    name = codec + ("_mono" if src == "tmp_mono.wav" else "")
+    run("-i", src, "-c:a", codec, name + ".wav")
+    run("-i", name + ".wav", "-c:a", "flac", "-sample_fmt", "s16", name + ".ref.flac")
+
 for f in ["cbr128.mp3", "vbr2.mp3", "mpeg2.mp3", "mpeg25.mp3", "q4.ogg", "mono.ogg", "six.ogg"]:
     run("-i", f, "-c:a", "flac", "-sample_fmt", "s32", "-bits_per_raw_sample", "24", f.replace(".", "_") + ".ref.flac")
 for f in ["tmp_mono.wav", "tmp_6ch.wav"]:

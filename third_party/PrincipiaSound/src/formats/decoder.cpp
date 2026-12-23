@@ -37,10 +37,20 @@ const char* codecName(Codec c) noexcept {
     case Codec::TrueHd: return "TrueHD";
     case Codec::Alac: return "ALAC";
     case Codec::Mp2: return "MPEG Layer I/II";
+    case Codec::ALaw: return "A-law";
+    case Codec::MuLaw: return "mu-law";
+    case Codec::ImaAdpcm: return "IMA ADPCM";
+    case Codec::MsAdpcm: return "MS ADPCM";
     default: return "codec desconhecido";
     }
 }
-bool canDecode(Codec c) noexcept { return c == Codec::Pcm || c == Codec::Flac || c == Codec::Mp3 || c == Codec::Vorbis; }
+bool canDecode(Codec c) noexcept {
+    switch (c) {
+    case Codec::Pcm: case Codec::Flac: case Codec::Mp3: case Codec::Vorbis:
+    case Codec::ALaw: case Codec::MuLaw: case Codec::ImaAdpcm: case Codec::MsAdpcm: return true;
+    default: return false;
+    }
+}
 
 namespace detail {
 

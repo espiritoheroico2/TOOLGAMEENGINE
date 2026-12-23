@@ -1,5 +1,12 @@
 # 04 — Plano de ECS, Física (Newtoon) e Escala
 
+> **Estado conferido em 22/12/2026.** A ordem de trabalho atual está no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O texto abaixo mantém as decisões originais; números de linhas e "pendente" mais antigos valem menos que este quadro.
+>
+> - `sizeof(MeshRenderer) == 652` não vale mais: o limite é 160 bytes (`apps/editor/components.hpp:125`).
+> - Feito: zonas de tempo no profiler; `physSteps` em `profiler.stats` (`apps/editor/console_commands.hpp`); `PhysicsWorld2D` usado no Play (`apps/editor/editor_play.hpp:125`); `castShadow` por objeto (`components.hpp:94`); colisão por casco convexo (`third_party/Newtoon/include/tool/physics/newtoon_convex.hpp`, incluído por `newtoon_world.hpp`).
+> - Falta: `CharacterController`; `setVelocity`/`addImpulse` na API de script (`engine/core/include/tool/core/native_script_api.hpp`).
+> - Escala de 100 mil a 1 milhão de entidades: não medida nesta revisão.
+
 > **Escopo:** Consolidação única e priorizada de todas as pendências de desempenho, arquitetura, recursos de simulação e escala rumo a 1 milhão de entidades no ECS e na biblioteca de física `Newtoon`.
 >
 > **Fontes consolidadas:** `12_OTIMIZACAO_FISICA_ECS.md`, `19_ESCALA_ECS.md`, `50_ESTUDO_OTIMIZACAO_FISICA.md` e itens correlatos abertos de `13_FUNCIONALIDADES_FUTURAS.md`, `15_RECURSOS_DE_REFERENCIA_E_LEVEL_MAKER.md`, `40_ENTITY_MANAGER.md`, `42_PLANO_1M_OBJETOS.md`, `49_FLUXO_CRIACAO_PONG.md`, `58_PEDIDOS_NOVOS_RECURSOS.md` e `83_AUDITORIA_PLANO_EXECUCAO.md`.

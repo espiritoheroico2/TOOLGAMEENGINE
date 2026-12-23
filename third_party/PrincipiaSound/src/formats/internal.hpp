@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstring>
 
 #include "input.hpp"
@@ -15,6 +16,15 @@ using DecoderPtr = std::unique_ptr<IDecoder>;
 // size = kUnknownLength: ate o fim da entrada.
 Status openPcm(InputPtr in, std::uint64_t offset, std::uint64_t size, const PcmFormat& f, DecoderPtr& out);
 Status openWav(InputPtr in, DecoderPtr& out, std::string& detail);
+
+inline constexpr std::uint32_t kWavMsAdpcm = 2, kWavALaw = 6, kWavMuLaw = 7, kWavIma = 0x11;
+struct PackedWav {
+    std::uint32_t tag = 0, sampleRate = 0, channels = 0, bits = 0, align = 0;
+    std::uint32_t samplesPerBlock = 0;              // 0 = pelo tamanho do bloco
+    std::uint64_t factFrames = 0;                   // bloco "fact"; 0 = ausente
+    std::vector<std::array<std::int16_t, 2>> coef;  // MS ADPCM; vazio = a tabela padrao
+};
+Status openPackedWav(InputPtr in, std::uint64_t offset, std::uint64_t size, PackedWav f, DecoderPtr& out);
 Status openFlac(InputPtr in, DecoderPtr& out, std::string& detail);
 Status openMp3(InputPtr in, DecoderPtr& out, std::string& detail);
 Status openVorbis(PacketSourcePtr p, DecoderPtr& out, std::string& detail); // os 3 primeiros pacotes sao os cabecalhos

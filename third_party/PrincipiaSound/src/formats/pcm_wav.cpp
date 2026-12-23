@@ -92,6 +92,7 @@ Status openWav(InputPtr in, DecoderPtr& out, std::string& detail) {
     std::uint64_t data64 = 0;
     PcmFormat f;
     std::uint32_t tag = 0, align = 0;
+    PackedWav packed;
     for (std::uint64_t pos = 12; n - pos >= 8;) {
         const auto head = in->view(pos, 48); // cabecalho do bloco e o que interessa do corpo
         if (head.size() < 8) return Status::Corrupt;
@@ -104,8 +105,16 @@ Status openWav(InputPtr in, DecoderPtr& out, std::string& detail) {
             if (rf64 && sz == 0xFFFFFFFFu) size = data64;
             else if (sz == 0xFFFFFFFFu) size = left; // gravado em pipe: o tamanho nunca foi preenchido
             if (size > left) return Status::Corrupt;
+            if (tag == kWavMsAdpcm || tag == kWavALaw || tag == kWavMuLaw || tag == kWavIma) {
+                packed.tag = tag;
+                packed.sampleRate = f.sampleRate;
+                packed.channels = f.channels;
+                packed.bits = f.bits;
+                packed.align = align;
+                return openPackedWav(std::move(in), body, size, std::move(packed), out);
+            }
             if (tag != 1 && tag != 3) {
-                detail = "WAV com formato " + std::to_string(tag) + " (so PCM e float)";
+                detail = "WAV com formato " + std::to_string(tag);
                 return Status::UnsupportedCodec;
             }
             f.isFloat = tag == 3;
@@ -122,6 +131,16 @@ Status openWav(InputPtr in, DecoderPtr& out, std::string& detail) {
             align = le16(d + 20);
             f.bits = le16(d + 22);
             if (tag == 0xFFFE && sz >= 40 && have >= 26) tag = le16(d + 32); // extensible: o formato real abre o GUID
+            if (sz >= 20 && have >= 20) packed.samplesPerBlock = le16(d + 26);
+            if (tag == kWavMsAdpcm && sz >= 22 && have >= 22) {
+                const std::size_t count = std::min<std::size_t>(le16(d + 28), (sz - 22) / 4);
+                const auto table = in->view(body + 22, count * 4); // `d` deixa de valer aqui
+                packed.coef.clear();
+                for (std::size_t i = 0; i + 4 <= table.size(); i += 4)
+                    packed.coef.push_back({std::int16_t(le16(&table[i])), std::int16_t(le16(&table[i + 2]))});
+            }
+        } else if (std::memcmp(d, "fact", 4) == 0 && sz >= 4 && have >= 4) {
+            packed.factFrames = le32(d + 8);
         } else if (std::memcmp(d, "ds64", 4) == 0 && sz >= 24 && have >= 16) {
             data64 = le64(d + 16);
         }

@@ -46,6 +46,8 @@ set(LP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(LP_BUILD_SOFT OFF CACHE BOOL "" FORCE)
 set(LP_ENABLE_DILIGENT ${TOOL_WITH_DILIGENT} CACHE BOOL "" FORCE)
 add_subdirectory(third_party/LightPrism)
+# Principia Sound System: todo o som da engine. Sem os testes e a ferramenta dela; so entra o que engine/audio liga.
+add_subdirectory(third_party/PrincipiaSound EXCLUDE_FROM_ALL)
 add_subdirectory(engine)
 option(TOOL_BUILD_FUZZ "Alvos libFuzzer (clang)" OFF)
 if(TOOL_BUILD_FUZZ)

@@ -1,5 +1,7 @@
 # Revisão de Arquitetura, Gargalos de Renderização e Rendering Paths Configuráveis
 
+> **Estado (22/12/2026):** parcialmente feito: os caminhos Forward, Forward+, Deferred e Prism+ já são opções em Settings.
+
 A inspeção da estrutura completa do repositório `espiritoheroico2/toolgameengine` (3.220 entradas, ~54 MB) revela um motor gráfico e editor em C++ com recursos modernos já implementados — como *Clustered Lighting* (`lightprism`), *GPU Culling*, *Hi-Z*, *GTAO*, *Ray Tracing* (`rt_lightprism`, `rt_refl`), *FSR1/FSR4* e uma camada própria de interface (`SpriteUI`) —, mas que sofre de **acoplamento estrutural** e **gargalos clássicos de submissão CPU/GPU** visíveis na própria organização dos arquivos.
 
 A inclusão de **Rendering Paths configuráveis**, a integração nativa com o **Light Prism** e a definição clara da camada de abstração gráfica (RHI) transformam o motor de uma arquitetura fixa em um pipeline escalável — capaz de rodar desde hardware legado em OpenGL 4.3 até GPUs modernas com *Visibility Buffer* e *Ray Tracing* em DX12/Vulkan.

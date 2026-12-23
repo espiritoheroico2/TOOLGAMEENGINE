@@ -89,6 +89,7 @@ struct Listener {
 struct MixerStats {
     std::uint32_t realVoices = 0, virtualVoices = 0;
     float masterPeak = 0; // do ultimo bloco, antes do limitador
+    std::uint64_t stolenVoices = 0; // desde a criacao do mixer
 };
 
 class Mixer {
@@ -99,13 +100,17 @@ public:
     Mixer& operator=(const Mixer&) = delete;
 
     // --- thread de controle ---
-    // Handle invalido: som nulo, parametro nao finito, fonte ja em uso, sem voz livre ou fila cheia.
+    // Com maxVoices tocando, toma o lugar da voz de menor prioridade (no empate, a mais antiga), que some em 10 ms.
+    // Handle invalido: som nulo, parametro invalido, fonte ja em uso, todas as vozes mais importantes ou fila cheia.
     VoiceHandle play(std::shared_ptr<const Sound> sound, const PlayParams& p = {});
     VoiceHandle play(std::shared_ptr<ISource> source, const PlayParams& p = {});
 
     // Devolvem false se a voz ja acabou, o valor e invalido ou a fila encheu (tente de novo no proximo quadro).
     // stop() tem um quarto da fila reservado. Posicoes ate 1e9 m; fades ate uma hora.
     bool stop(VoiceHandle v, float fadeSeconds = 0.01f);
+    // Para e larga a voz: o handle morre ja e ela deixa de contar em maxVoices; o som some no fade. Nunca se perde:
+    // com a fila cheia, o pedido segue em update(). Falso so se a voz ja acabou ou o fade e invalido.
+    bool release(VoiceHandle v, float fadeSeconds = 0.01f);
     bool setPaused(VoiceHandle v, bool paused, float fadeSeconds = 0.01f);
     bool setGain(VoiceHandle v, float gain);
     bool setPitch(VoiceHandle v, float pitch);
@@ -117,6 +122,7 @@ public:
     bool setBands(VoiceHandle v, float low, float mid, float high);
     bool setSend(VoiceHandle v, std::uint32_t effect, float level);
     bool setBusGain(BusId bus, float gain);
+    bool setBusMuted(BusId bus, bool muted); // o ganho fica guardado, e setBusGain() nao tira do mudo
     bool setListener(const Listener& l);
     bool setAir(const AirParams& p);
 
@@ -132,7 +138,7 @@ public:
     static constexpr std::uint32_t latencyFrames() noexcept { return kBlockFrames; }
 
     // --- thread de audio ---
-    void render(float* interleavedStereo, std::uint32_t frames) noexcept;
+    void render(float* interleavedStereo, std::uint32_t frames) noexcept; // ponteiro nulo: nao faz nada
 
 private:
     struct Impl;
@@ -142,15 +148,26 @@ private:
         std::shared_ptr<ISource> source;
         std::shared_ptr<AnalysisTap> tap;
         std::uint32_t generation = 0;
-        bool alive = false;
+        std::uint8_t priority = 0;
+        bool alive = false;       // falso com `sound` ou `source` preso: largada, ainda sumindo
+        bool stopPending = false; // o stop de release() nao coube na fila
+        std::uint64_t order = 0;  // de inicio, para achar a mais antiga
+    };
+    struct BusState {
+        float gain = 1.0f;
+        bool muted = false;
     };
     VoiceHandle start(std::shared_ptr<const Sound> sound, std::shared_ptr<ISource> source, const PlayParams& p);
     bool send(VoiceHandle v, Command& c);
     bool post(const Command& c);
+    bool postBus(BusId bus, BusState next);
+    std::uint32_t victimFor(std::uint8_t priority) const noexcept;
 
     MixerConfig cfg_;
-    std::uint32_t busCount_ = 1, alive_ = 0;
-    std::vector<Slot> slots_;
+    std::uint32_t busCount_ = 1, alive_ = 0, stopsPending_ = 0;
+    std::uint64_t started_ = 0, stolen_ = 0;
+    std::vector<BusState> buses_;
+    std::vector<Slot> slots_; // maxVoices e mais uma folga para as largadas que ainda somem
     std::vector<std::uint32_t> freeSlots_;
     std::unique_ptr<Impl> impl_;
 };

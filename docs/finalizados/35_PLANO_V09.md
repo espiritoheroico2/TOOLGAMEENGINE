@@ -11,7 +11,7 @@ Regra geral: tudo modular e configurável; a CPU trabalha em paralelo com o pool
 | F2 | Campos numéricos: arrastar com o mouse para mudar o valor (direita aumenta, esquerda diminui), contorno branco; clique comum edita como texto | feito: `apps/editor/drag_number.hpp` no Inspector e em Settings; teste `tests/test_drag_number.cpp` |
 | F3 | A janela Scene abre e fica selecionada ao iniciar a engine | feito: `Host::selectSceneAtStartup` em `apps/editor/dock_host.hpp` (vale também com layout salvo); teste no bloco 5 de `tests/test_dock_host.cpp` |
 | F4 | Criar objeto "Particle" pelo Hierarchy | feito: itens "Particle" e "Particle (fire)" do menu `+ Create` (`createFromHierarchyMenu`, `apps/editor/main.cpp`) |
-| F5 | Remover o sistema antigo de partículas (ParticleComp), migrando antes os recursos que só ele tem | feito: `ParticleComp` removido; cenas antigas são convertidas ao abrir (`36_MIGRACAO_PARTICULAS.md`) |
+| F5 | Remover o sistema antigo de partículas (ParticleComp), migrando antes os recursos que só ele tem | feito: `ParticleComp` removido; cenas antigas são convertidas ao abrir (`BOOK.md`, "Referência herdada") |
 | F6 | Uma única opção de qualidade de sombra, sob responsabilidade do Light Prism | |
 | F7 | Versão 0.9: changelog, README, documentos da engine | |
 | F8 | Documento do impostor (formalização da ideia) | |
@@ -47,7 +47,7 @@ Regra geral: tudo modular e configurável; a CPU trabalha em paralelo com o pool
 
 ## Pendências técnicas que já existem
 
-- Contadores de tempo na GPU: pronto, desligado por padrão (`docs/planos/33_TEMPO_GPU.md`).
+- Contadores de tempo na GPU: pronto, desligado por padrão (`BOOK.md`, "Referência herdada").
 - Inventário de trabalho da CPU e da GPU: pronto (`docs/planos/32_INVENTARIO_CPU_GPU.md`).
 - ECS rumo a 1 milhão: item 3 concluído; medição de 100 mil em movimento com a máquina ociosa: 155 a 157 ms.
 - Física híbrida, física de esferas na GPU e biblioteca de partículas v2: concluídas e documentadas.

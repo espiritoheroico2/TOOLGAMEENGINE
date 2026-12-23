@@ -38,7 +38,7 @@ option(TOOL_WITH_D3D12 "Backend Direct3D 12 (so Windows; AINDA NAO TESTADO)" OFF
 option(TOOL_WITH_D3D11 "Backend Direct3D 11 (so Windows; opcional)" OFF)
 option(TOOL_WITH_EDITOR "Editor ToolEngine em SpriteUI (requer TOOL_WITH_SDL3)" ON)
 option(TOOL_WITH_SPRITEUI "SpriteUI diagnostics and incremental editor UI migration" ON)
-option(TOOL_WITH_MINIAUDIO "Saida de audio real via miniaudio (dominio publico)" ON)
+option(TOOL_WITH_MINIAUDIO "Saida de som fora do Windows, via miniaudio (dominio publico). No Windows a saida e da PrincipiaSound" ON)
 
 option(TOOL_SDL_CONSOLE_BUILD "SDL3 sem X11/Wayland (CI/servidor sem pacotes de desktop)" OFF)
 if(TOOL_WITH_SDL3)
@@ -63,7 +63,7 @@ if(TOOL_WITH_SDL3)
 endif()
 
 # miniaudio e um arquivo unico (miniaudio.h): so precisamos da pasta de inclusao, sem rodar o CMake deles.
-if(TOOL_WITH_MINIAUDIO)
+if(TOOL_WITH_MINIAUDIO AND NOT WIN32)
   tool_use_local_header_dir(miniaudio_SOURCE_DIR miniaudio miniaudio.h)
   if(NOT miniaudio_SOURCE_DIR)
     FetchContent_Declare(miniaudio GIT_REPOSITORY https://github.com/mackron/miniaudio.git GIT_TAG 0.11.24 GIT_SHALLOW ON)

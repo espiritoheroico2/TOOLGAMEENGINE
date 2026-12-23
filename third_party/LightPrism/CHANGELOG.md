@@ -5,6 +5,8 @@ Mudanças notáveis da Light Prism. Formato inspirado em Keep a Changelog.
 ## Não lançado
 
 ### Adicionado
+- DDGI em compute: `Rt/DdgiVolume.hpp` e `shaders/Rt/Ddgi2/`, com o teste `lp_ddgi2_tests`.
+- `shaders/Common/SssBurley.hlsli` (dispersão subsuperficial), com o teste `lp_sss_tests`.
 - `Rt::RtLocalVisibility`: sombra de luz pontual/spot com saída antecipada (`Occluded`), descarte de luz atrás da superfície e de luz além de `maxDistance`. Testado contra força bruta (`lp_rt_tests`).
 - Layout plano `Rt::FlatBvh` (`ExportFlat`, `IntersectFlat`, `OccludedFlat`) para enviar o BVH a um `StructuredBuffer`, com teste de equivalência (`lp_bvh_flat_tests`).
 - `Rt::ProbeGrid`: modo progressivo (`maxSamples`, para ao convergir), luzes ponto/spot e material emissivo, `classify` (probe dentro de geometria sai ou é desligado), `TightVisibility()` contra vazamento e `PackGpu()` (320 B por probe). Testes em `lp_probe_grid_tests`, inclusive sala fechada com a grade em cinco posições.

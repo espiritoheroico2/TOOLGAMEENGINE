@@ -1,5 +1,7 @@
 # Guia de integração do SpriteUI na ToolEngine
 
+> **Estado (22/12/2026):** a migração descrita aqui terminou. O editor da ToolEngine não usa mais ImGui, então os passos de fallback são histórico.
+
 Este guia define um caminho incremental para hospedar o SpriteUI na ToolEngine sem uma segunda
 janela, sem um segundo event loop e sem tornar Dear ImGui uma dependência do núcleo. O repositório
 atual contém os contratos do SpriteUI, mas não contém o código-fonte da ToolEngine; nomes concretos

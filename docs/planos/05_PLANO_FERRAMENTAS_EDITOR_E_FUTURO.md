@@ -1,5 +1,11 @@
 # 05 — Plano de Ferramentas do Editor, Editores Especializados & Recursos Futuros
 
+> **Estado conferido em 22/12/2026.** A ordem de trabalho atual está no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O texto abaixo mantém as decisões originais; números de linhas e "pendente" mais antigos valem menos que este quadro.
+>
+> - Feito: Mesh Editor com PolyMesh (`apps/editor/mesh_poly.hpp`, teste `test_mesh_poly.cpp`); ponte MCP; busca no Dropdown (entrou no build depois deste texto); ordem de desenho de sprite (`components.hpp`, `editor_state.hpp:2611`).
+> - Falta: decal (não há `DecalComp`); exemplo Pong (`samples/` tem só `Animator/` e `Projeto/`); animação esqueletal (ver [plano 10](10_PLANO_ANIMACAO.md)).
+> - Trechos de áudio: não revisados, há uma troca de biblioteca em andamento.
+
 > **Escopo:** Consolidação concisa de todos os itens pendentes (não obsoletos) de UI/Canvas, modo 2D e fluxo Pong, Mesh Editor e Sprite Editor (`1.0` bugs + `pós-1.0`/`depois`), Level Maker, pipeline de assets/animação/áudio/scripting/navegação, limpeza/documentação e ferramentas de IA 100% locais.
 >
 > **Fontes consolidadas:** `13_FUNCIONALIDADES_FUTURAS.md`, `15_RECURSOS_DE_REFERENCIA_E_LEVEL_MAKER.md`, `45_PESQUISA_FERRAMENTAS_E_UI.md`, `49_FLUXO_CRIACAO_PONG.md`, `53_PLANO_FERRAMENTAS_MESH_E_SPRITE_EDITOR.md`, `56_RAYTRACING_POS_EFEITOS_E_GIZMOS.md` (seção 6), `58_PEDIDOS_NOVOS_RECURSOS.md` e `77_PLANO_IA_LOCAL.md`.

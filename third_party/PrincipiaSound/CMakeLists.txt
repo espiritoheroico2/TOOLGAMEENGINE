@@ -14,7 +14,7 @@ endif()
 option(PSS_BUILD_FORMATS  "Leitura de WAV, FLAC, MP3, Ogg Vorbis e audio de MKV/WebM" ON)
 option(PSS_BUILD_SYNTH    "Gerador de ondas, ruido e envelope" ON)
 option(PSS_BUILD_ANALYSIS "Notas, energia, bandas e visemas" ON)
-option(PSS_BUILD_DEVICE   "Saida para o dispositivo de som (WASAPI, so Windows)" ON)
+option(PSS_BUILD_DEVICE   "Saida para o dispositivo de som (WASAPI no Windows; fora dele, IAudioEndpoint de quem usa)" ON)
 option(PSS_BUILD_SPATIAL  "HRTF por ambisonics e reverb" ON)
 option(PSS_BUILD_ACOUSTICS "Oclusao por raios e portais" ON)
 option(PSS_BUILD_PROCEDURAL "Impacto, passos, vento e motor" ON)
@@ -80,6 +80,7 @@ if(PSS_BUILD_FORMATS)
         src/formats/decoder.cpp
         src/formats/input.cpp
         src/formats/pcm_wav.cpp
+        src/formats/packed_wav.cpp
         src/formats/flac.cpp
         src/formats/mp3.cpp
         src/formats/vorbis.cpp
@@ -108,15 +109,18 @@ endif()
 if(PSS_BUILD_CODEC)
     pss_module(codec src/codec/adpcm.cpp)
 endif()
-if(PSS_BUILD_DEVICE AND WIN32)
-    pss_module(device src/device/output.cpp src/device/wasapi.cpp)
-    target_link_libraries(pss_device PRIVATE ole32 avrt)
+if(PSS_BUILD_DEVICE)
+    pss_module(device src/device/output.cpp)
+    if(WIN32)
+        target_sources(pss_device PRIVATE src/device/wasapi.cpp)
+        target_link_libraries(pss_device PRIVATE ole32 avrt)
+    endif()
 endif()
 
 if(PSS_BUILD_TOOLS AND PSS_BUILD_FORMATS AND PSS_BUILD_ANALYSIS)
     add_executable(pss_tool tools/pss_tool.cpp)
     target_link_libraries(pss_tool PRIVATE pss_options pss::formats pss::analysis)
-    if(TARGET pss_device AND PSS_BUILD_SYNTH)
+    if(TARGET pss_device AND WIN32 AND PSS_BUILD_SYNTH)
         target_link_libraries(pss_tool PRIVATE pss::device pss::synth)
         target_compile_definitions(pss_tool PRIVATE PSS_HAS_DEVICE=1)
         if(TARGET pss_spatial AND TARGET pss_acoustics)

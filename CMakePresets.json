@@ -79,7 +79,7 @@
     },
     {
       "name": "full",
-      "displayName": "Dev + SDL3 + miniaudio",
+      "displayName": "Dev + SDL3 + som",
       "inherits": "dev",
       "binaryDir": "${sourceDir}/build/full",
       "cacheVariables": {

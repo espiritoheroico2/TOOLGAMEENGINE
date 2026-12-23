@@ -1,10 +1,12 @@
 # Estudo: fila unica de render, memoria e texturas para escalar objetos
 
+> **Estado (22/12/2026):** parcialmente feito (Entity Manager e lotes instanciados); não reconferido item a item.
+
 Data: 2026-11-27. Escopo: somente leitura do codigo. Nada foi compilado, executado ou alterado.
 
 Convencoes: **CONFIRMADA** = lida no codigo (caminho:linha). **MEDIDA** = resultado de medicao registrada no repositorio (origem citada). **ESTIMATIVA** = conta de ordem de grandeza ou suposicao, sem medicao nesta maquina.
 
-Estudos relacionados: `RENDER_MILHOES.md` (E0 a E7, culling por GPU, draw indireto), `ESCALONAMENTO_RENDER.md`, `UPSCALING_FSR_XESS.md`. Este documento detalha o que acontece no codigo hoje, por objeto e por quadro, e propoe a ordem das mudancas de memoria e textura que `RENDER_MILHOES.md` cita mas nao detalha.
+Estudos relacionados: `RENDER_MILHOES.md` (E0 a E7, culling por GPU, draw indireto), `ESCALONAMENTO_RENDER.md`, `UPSCALERS_FSR4_DLSS_XESS.md`. Este documento detalha o que acontece no codigo hoje, por objeto e por quadro, e propoe a ordem das mudancas de memoria e textura que `RENDER_MILHOES.md` cita mas nao detalha.
 
 ---
 
@@ -121,7 +123,7 @@ O armazenamento do ECS e um **sparse set**: `Storage<T>` tem `sparse`, `denseIdx
 
 - `frustum_cull.hlsl`: `SrcInstances` (SRV) e `DstInstances` (UAV) por lote (linhas 35 a 36), esfera por lote (`CullBatchGPU`, 32 B), e `DrawArgs` indireto. O compute roda sobre o buffer de **todos** os opacos a cada quadro (`runGpuCull`, dispatch em linha 1311).
 - O VS le `Instances[batchInfo.x + iid]` (`pbr.hlsl` linha 42; `prepass.hlsl` linha 13): o indice por lote e um deslocamento na faixa contigua. Isso e o que impede mover instancias no buffer sem recalcular o lote.
-- FSR no repositorio e **FSR 1** (`fsr1.hpp`: EASU + RCAS). Como citado em `UPSCALING_FSR_XESS.md`, FSR 1 nao precisa de motion vectors. Motion vectors so entram se um FSR 2 ou superior for adotado.
+- FSR no repositorio e **FSR 1** (`fsr1.hpp`: EASU + RCAS). Como citado em `UPSCALERS_FSR4_DLSS_XESS.md`, FSR 1 nao precisa de motion vectors. Motion vectors so entram se um FSR 2 ou superior for adotado.
 
 ---
 
@@ -229,7 +231,7 @@ Trocar os caminhos de `MeshRenderer` por ids `u32` com tabela de assets; manter 
 
 ### Etapa 4: texturas (opcao D), em ordem
 
-1. Amostragem com sampler e mips no RHI (`Format` e `TextureDesc.mips` ja existem; falta sampler). Aceite: imagem de referencia em distancia com tolerancia; `gpu_test vulkan` continua passando (o mesmo teste citado em `RAYTRACING.md`).
+1. Amostragem com sampler e mips no RHI (`Format` e `TextureDesc.mips` ja existem; falta sampler). Aceite: imagem de referencia em distancia com tolerancia; `gpu_test vulkan` continua passando .
 2. Liberar a copia da CPU em API GPU (com recarga ao trocar para Software). Aceite: memoria de textura cai ~50% medida.
 3. Array de texturas por tamanho, com indice em `texInfo[2]`. Aceite: draws por quadro com 50 mil objetos e 1000 texturas diferentes cai de ~mil lotes para o numero de malhas x classes (medido).
 4. Compressao BC7/BC5 offline, separada por backend (GLES usa ETC2 ou ASTC). Aceite: memoria de textura cai ~4x; imagem dentro de tolerancia para normal map.

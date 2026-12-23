@@ -1,5 +1,7 @@
 # Dependências de terceiros
 
+> **Nota (22/12/2026):** a ToolEngine já não usa ImGui em nenhuma parte.
+
 Este documento lista tudo que o SpriteUI usa, de onde vem, a licença e quando entra no build.
 Regra do pacote: **o núcleo não tem dependência obrigatória**. Cada item abaixo é opcional, salvo indicação.
 

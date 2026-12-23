@@ -1,115 +1,320 @@
+// Som: tool::AudioSystem sobre a Principia Sound System. O mixer atrasa a saida em um bloco (o limitador olha a
+// frente) e a voz so morre em update(), por isso frames() joga fora o atraso e recolhe as vozes.
 #include "test.hpp"
 #include "tool/audio/audio.hpp"
+#include "tool/debug/debug.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <fstream>
+#include <limits>
+#include <thread>
 
 using namespace tool;
+namespace fs = std::filesystem;
 
 namespace {
-SoundPtr tone(size_t frames, f32 v, u32 ch = 1) {
-  auto s = std::make_shared<SoundData>();
-  s->channels = ch; s->sampleRate = 48000;
-  s->samples.assign(frames * ch, v);
-  return s;
+
+AudioClipPtr tone(size_t frames, f32 v, u32 ch = 1) {
+  auto c = std::make_shared<AudioClip>();
+  CHECK(pss::Sound::create(48000, ch, std::vector<f32>(frames * ch, v), c->sound) == pss::Status::Ok);
+  return c;
 }
 f32 peak(const std::vector<f32>& b) { f32 m = 0; for (f32 x : b) m = std::max(m, std::abs(x)); return m; }
+
+// Os primeiros `n` quadros que saem de um sistema recem-criado, ja sem o atraso.
+std::vector<f32> frames(AudioSystem& a, u32 n) {
+  std::vector<f32> out((pss::Mixer::latencyFrames() + n) * 2);
+  a.mixer().render(out.data(), pss::Mixer::latencyFrames() + n);
+  a.update();
+  out.erase(out.begin(), out.begin() + pss::Mixer::latencyFrames() * 2);
+  return out;
+}
+// Deixa os ganhos chegarem ao alvo (15 ms de suavizacao) e devolve o fim.
+std::vector<f32> settled(AudioSystem& a) {
+  auto out = frames(a, 9600);
+  out.erase(out.begin(), out.end() - 256);
+  return out;
 }
 
+pss::PlayParams looping() { pss::PlayParams p; p.loop = true; return p; }
+pss::PlayParams at(f32 x, f32 minD, f32 maxD) {
+  pss::PlayParams p = looping();
+  p.spatial = true; p.space.position = {x, 0, 0}; p.space.minDistance = minD; p.space.maxDistance = maxD;
+  return p;
+}
+
+pss::Status decodeWav(const std::vector<u8>& w, std::shared_ptr<const pss::Sound>& s) {
+  s.reset();
+  return pss::loadSound(std::make_shared<std::vector<u8>>(w), s);
+}
+
+fs::path tempDir(const fs::path& name) {
+  const fs::path d = fs::temp_directory_path() / name;
+  fs::remove_all(d);
+  fs::create_directories(d);
+  return d;
+}
+void writeWav(const fs::path& p, const std::vector<f32>& mono, u32 rate) {
+  const auto b = pss::encodeWav(mono.data(), mono.size(), 1, rate, pss::SampleFormat::Int16);
+  std::ofstream(p, std::ios::binary).write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
+}
+
+template <class F> bool waitFor(F ok) {
+  for (int i = 0; i < 2000; ++i) { if (ok()) return true; std::this_thread::sleep_for(std::chrono::milliseconds(2)); }
+  return false;
+}
+
+// Conta os avisos de "sem dispositivo" enquanto vive.
+struct LogCount {
+  int warnings = 0;
+  LogCount() { Logger::get().setSink([this](LogLevel, std::string_view m) { if (m.find("No audio output") != m.npos) ++warnings; }); }
+  ~LogCount() { Logger::get().setSink(nullptr); }
+};
+
+struct NoDevice final : pss::IAudioEndpoint {
+  bool open(pss::DeviceFormat&, std::string& why) override { why = "sem placa"; return false; }
+  bool wait(std::uint32_t&, bool&) override { return false; }
+  float* lock(std::uint32_t) override { return nullptr; }
+  bool unlock(std::uint32_t) override { return false; }
+  void close() noexcept override {}
+};
+
+} // namespace
+
 TEST(audio_play_and_finish) {
-  Mixer m; std::vector<f32> out(128 * 2);
-  VoiceId v = m.play(tone(100, 0.5f));
-  CHECK(m.playing(v) && m.activeVoices() == 1);
-  m.render(out.data(), 128);
+  AudioSystem a;
+  const VoiceId v = a.play(tone(100, 0.5f));
+  CHECK(a.playing(v) && a.activeVoices() == 1);
+  const auto out = frames(a, 128);
   CHECK(peak(out) > 0.1f);
-  CHECK(!m.playing(v) && m.activeVoices() == 0); // acabou
+  CHECK(!a.playing(v) && a.activeVoices() == 0); // acabou
 }
 
 TEST(audio_loop_keeps_playing) {
-  Mixer m; std::vector<f32> out(512 * 2);
-  VoiceId v = m.play(tone(100, 0.5f), {.loop = true});
-  m.render(out.data(), 512);
-  CHECK(m.playing(v));
+  AudioSystem a;
+  const VoiceId v = a.play(tone(100, 0.5f), looping());
+  const auto out = frames(a, 512);
+  CHECK(a.playing(v));
   CHECK(out[1000] != 0.f);
 }
 
 TEST(audio_bus_volume_and_mute) {
-  Mixer m; std::vector<f32> out(64 * 2);
-  m.setBusVolume(BusId::Sfx, 0.f);
-  m.play(tone(200, 1.f), {.bus = BusId::Sfx});
-  m.render(out.data(), 64);
-  CHECK(peak(out) == 0.f);
-  m.setBusVolume(BusId::Sfx, 1.f);
-  m.setBusMuted(BusId::Master, true);
-  m.render(out.data(), 64);
-  CHECK(peak(out) == 0.f);
+  AudioSystem a;
+  CHECK(pss::PlayParams{}.bus == kBusSfx);
+  a.setBusVolume(kBusSfx, 0.f);
+  a.play(tone(200, 1.f), looping());
+  CHECK(peak(settled(a)) == 0.f);
+  a.setBusVolume(kBusSfx, 0.5f);
+  a.setBusMuted(kBusMaster, true);
+  CHECK(peak(settled(a)) == 0.f);
+  a.setBusMuted(kBusMaster, false);
+  a.setBusMuted(kBusSfx, true);
+  CHECK(peak(settled(a)) == 0.f);
+  a.setBusMuted(kBusSfx, false); // o mudo nao esqueceu o volume
+  CHECK(std::abs(peak(settled(a)) - 0.5f * std::sqrt(0.5f)) < 1e-3f);
 }
 
 TEST(audio_pan_left_right) {
-  Mixer m; std::vector<f32> out(32 * 2);
-  m.play(tone(100, 1.f), {.pan = -1.f});
-  m.render(out.data(), 32);
+  AudioSystem a;
+  pss::PlayParams p; p.pan = -1.f;
+  a.play(tone(100, 0.95f), p);
+  const auto out = frames(a, 32);
   CHECK(out[0] > 0.9f && std::abs(out[1]) < 0.01f);
 }
 
 TEST(audio_spatial_attenuation_and_side) {
-  Mixer m; std::vector<f32> out(16 * 2);
-  m.setListener({0, 0, 0, 1, 0});
-  m.play(tone(100, 1.f), {.spatial = true, .x = 10.f, .z = 0.f, .minDistance = 1.f, .maxDistance = 50.f});
-  m.render(out.data(), 16);
+  AudioSystem a;
+  a.setListener({});
+  a.play(tone(100, 1.f), at(10.f, 1.f, 50.f));
+  const auto out = frames(a, 16);
   CHECK(out[1] > out[0]);                 // fonte a direita
   CHECK(out[1] < 0.2f && out[1] > 0.f);   // atenuada por ~1/10
-  Mixer far; std::vector<f32> o2(16 * 2);
-  far.play(tone(100, 1.f), {.spatial = true, .x = 60.f});
-  far.render(o2.data(), 16);
-  CHECK(peak(o2) == 0.f);                 // alem do alcance maximo
+  AudioSystem far;
+  far.play(tone(100, 1.f), at(60.f, 1.f, 50.f));
+  CHECK(peak(frames(far, 16)) == 0.f);    // alem do alcance maximo
+}
+
+TEST(audio_moving_source_and_listener) {
+  AudioSystem a;
+  const VoiceId v = a.play(tone(100, 1.f), at(2.f, 1.f, 50.f));
+  auto out = settled(a);
+  CHECK(out[1] > 0.4f && out[0] < 0.01f);
+  a.setPosition(v, {-2.f, 0.f, 0.f});
+  out = settled(a);
+  CHECK(out[0] > 0.4f && out[1] < 0.01f); // passou para a esquerda
+  pss::Listener l; l.right = {-1.f, 0.f, 0.f}; l.forward = {0.f, 0.f, 1.f};
+  a.setListener(l);
+  out = settled(a);
+  CHECK(out[1] > 0.4f && out[0] < 0.01f); // o ouvinte virou de costas
+  a.setPosition(v, {-200.f, 0.f, 0.f});
+  CHECK(peak(settled(a)) < 1e-4f && a.playing(v));
 }
 
 TEST(audio_voice_stealing_by_priority) {
-  Mixer m(48000, 2);
-  VoiceId a = m.play(tone(1000, 1.f), {.priority = 1});
-  m.play(tone(1000, 1.f), {.priority = 5});
-  VoiceId c = m.play(tone(1000, 1.f), {.priority = 3}); // rouba a prioridade 1
-  CHECK(!m.playing(a) && m.playing(c) && m.stolenVoices() == 1);
-  VoiceId d = m.play(tone(1000, 1.f), {.priority = 0}); // todas mais importantes
-  CHECK(d.isNull());
+  pss::MixerConfig cfg; cfg.maxVoices = 2;
+  AudioSystem m(cfg);
+  const auto with = [](u8 priority) { pss::PlayParams p; p.priority = priority; return p; };
+  const VoiceId a = m.play(tone(1000, 1.f), with(1));
+  m.play(tone(1000, 1.f), with(5));
+  const VoiceId c = m.play(tone(1000, 1.f), with(3)); // rouba a prioridade 1
+  CHECK(!m.playing(a) && m.playing(c) && m.mixer().stats().stolenVoices == 1);
+  CHECK(!m.play(tone(1000, 1.f), with(0)));           // todas mais importantes
+  CHECK(m.activeVoices() == 2);
 }
 
 TEST(audio_pitch_changes_duration) {
-  Mixer m; std::vector<f32> out(64 * 2);
-  VoiceId v = m.play(tone(100, 1.f), {.pitch = 2.f});
-  m.render(out.data(), 40); // 40 quadros * 2 = 80 amostras > 100? ainda toca
-  CHECK(m.playing(v));
-  m.render(out.data(), 40);
-  CHECK(!m.playing(v));
+  AudioSystem a;
+  pss::PlayParams p; p.pitch = 2.f;
+  const VoiceId v = a.play(tone(1000, 1.f), p); // 500 quadros de saida
+  frames(a, 256);                               // 384 com o atraso: ainda toca
+  CHECK(a.playing(v));
+  frames(a, 64);
+  CHECK(!a.playing(v));
 }
 
 TEST(audio_wav_loader_valid_and_invalid) {
   std::vector<u8> w = {'R','I','F','F',0,0,0,0,'W','A','V','E','f','m','t',' ',16,0,0,0,1,0,1,0,0x80,0xBB,0,0,0,0x77,1,0,2,0,16,0,
                        'd','a','t','a',4,0,0,0,0,0x40,0,0xC0};
-  auto s = loadWav(w.data(), w.size());
-  CHECK(s && s->channels == 1 && s->sampleRate == 48000 && s->frames() == 2);
-  CHECK(s && std::abs(s->samples[0] - 0.5f) < 1e-3f && std::abs(s->samples[1] + 0.5f) < 1e-3f);
-  CHECK(loadWav(w.data(), 20) == nullptr);
+  std::shared_ptr<const pss::Sound> s;
+  CHECK(decodeWav(w, s) == pss::Status::Ok && s && s->channels() == 1 && s->sampleRate() == 48000 && s->frames() == 2);
+  CHECK(s && std::abs(s->i16()[0] / 32768.f - 0.5f) < 1e-3f && std::abs(s->i16()[1] / 32768.f + 0.5f) < 1e-3f);
+  CHECK(decodeWav({w.begin(), w.begin() + 20}, s) != pss::Status::Ok && !s);
   w[40] = 200; // chunk maior que o arquivo
-  CHECK(loadWav(w.data(), w.size()) == nullptr);
+  CHECK(decodeWav(w, s) != pss::Status::Ok && !s);
 }
 
-TEST(audio_null_device_pulls) {
-  Mixer m; NullAudioDevice dev; dev.start(m);
-  m.play(tone(50, 0.5f));
-  std::vector<f32> out(32 * 2);
-  dev.pull(out.data(), 32);
-  CHECK(peak(out) > 0.1f);
+// Sem placa de som o tempo anda do mesmo jeito: as vozes acabam, e o aviso sai uma vez so.
+TEST(audio_without_device_still_runs) {
+  LogCount log;
+  AudioSystem a;
+  CHECK(a.output() == AudioSystem::Output::Closed);
+  a.openDevice(std::make_unique<NoDevice>());
+  const VoiceId v = a.play(tone(4800, 0.5f));
+  CHECK(waitFor([&] { a.update(); return !a.playing(v); }));
+  CHECK(a.output() == AudioSystem::Output::Missing);
+  for (int i = 0; i < 10; ++i) a.update();
+  CHECK(log.warnings == 1);
 }
 
 TEST(audit_audio_zero_voices_and_wav_overflow_safe) {
-  // AUD-01: maxVoices=0 e rate=0 sao normalizados com seguranca (sem OOB em voices_[0] nem div/0)
-  Mixer m(0, 0);
-  const VoiceId v = m.play(tone(32, 0.5f));
-  CHECK(!v.isNull());
-  std::vector<f32> out(32 * 2, 0.f);
-  m.render(out.data(), 32);
-  m.render(nullptr, 32);
+  // AUD-01: maxVoices=0 e rate=0 sao normalizados com seguranca
+  pss::MixerConfig cfg; cfg.sampleRate = 0; cfg.maxVoices = 0;
+  AudioSystem a(cfg);
+  CHECK(a.play(tone(32, 0.5f)));
+  frames(a, 32);
+  a.mixer().render(nullptr, 32);
+  CHECK(!a.play(nullptr));
+  CHECK(!a.play(std::make_shared<AudioClip>()));
   // WAV-01: ponteiro nulo e tamanho de chunk extremo (0xFFFFFFFF) rejeitados sem overflow
-  CHECK(loadWav(nullptr, 100) == nullptr);
-  std::vector<u8> bad = {'R','I','F','F',0,0,0,0,'W','A','V','E','f','m','t',' ',0xFF,0xFF,0xFF,0xFF,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
-  CHECK(loadWav(bad.data(), bad.size()) == nullptr);
+  std::shared_ptr<const pss::Sound> s;
+  CHECK(pss::loadSound(nullptr, s) != pss::Status::Ok && !s);
+  const std::vector<u8> bad = {'R','I','F','F',0,0,0,0,'W','A','V','E','f','m','t',' ',0xFF,0xFF,0xFF,0xFF,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
+  CHECK(decodeWav(bad, s) != pss::Status::Ok && !s);
+}
+
+// Cena antiga com valor fora da faixa toca com o valor valido mais perto; o mixer sozinho recusaria.
+TEST(audio_bad_values_are_fixed_not_refused) {
+  const f32 nan = std::numeric_limits<f32>::quiet_NaN(), inf = std::numeric_limits<f32>::infinity();
+  const auto level = [&](const pss::PlayParams& p) {
+    AudioSystem a;
+    CHECK(!a.mixer().play(tone(100, 0.1f)->sound, p));
+    const VoiceId v = a.play(tone(100, 0.1f), p);
+    CHECK(v);
+    const auto out = settled(a);
+    for (f32 x : out) CHECK(std::isfinite(x));
+    return out[0];
+  };
+  const f32 mid = 0.1f * std::sqrt(0.5f);
+  pss::PlayParams p = looping(); p.gain = nan;
+  CHECK(std::abs(level(p) - mid) < 1e-4f);
+  p.gain = 100.f; CHECK(std::abs(level(p) - 4.f * mid) < 1e-4f);
+  p.gain = -3.f; CHECK(level(p) == 0.f);
+  p = looping(); p.pitch = 0.01f; CHECK(std::abs(level(p) - mid) < 1e-4f);
+  p = looping(); p.pitch = nan; CHECK(std::abs(level(p) - mid) < 1e-4f);
+  p = looping(); p.pan = -7.f; CHECK(std::abs(level(p) - 0.1f) < 1e-4f);
+  p = looping(); p.bus = 200; CHECK(std::abs(level(p) - mid) < 1e-4f);
+  CHECK(level(at(-2.f, 5.f, 1.f)) > 0.05f);   // maximo menor que o minimo: o Inspector deixa
+  CHECK(level(at(-2.f, nan, inf)) > 0.04f);
+  CHECK(level(at(-0.5f, -1.f, 50.f)) > 0.f);
+  CHECK(std::isfinite(level(at(nan, 1.f, 50.f))));
+}
+
+// Stop vale na hora, sem dispositivo e sem render, e a memoria do som volta em update().
+TEST(audio_stop_is_immediate) {
+  AudioSystem a;
+  auto clip = tone(1000, 0.5f);
+  const std::weak_ptr<const pss::Sound> alive = clip->sound;
+  const VoiceId v = a.play(clip, looping());
+  clip.reset();
+  a.stop(v);
+  CHECK(!a.playing(v) && a.activeVoices() == 0);
+  a.stop(v);
+  a.stop({});
+  const auto out = settled(a);
+  CHECK(peak(out) == 0.f && alive.expired());
+}
+
+TEST(audio_paths_with_accents) {
+  const fs::path dir = tempDir(u8"tool_\u00e1udio_\u00e7\u00e3o");
+  const fs::path file = dir / u8"can\u00e7\u00e3o_\u00e9.wav";
+  writeWav(file, std::vector<f32>(2205, 0.5f), 22050);
+  std::string err;
+  const auto clip = loadAudioClip(file, &err);
+  CHECK(clip && clip->sound && clip->sound->frames() == 2205 && err.empty());
+  CHECK(!loadAudioClip(dir / u8"n\u00e3o_h\u00e1.wav", &err) && err.find("file not found") == 0);
+  CHECK(!loadAudioClip(dir, &err) && !err.empty()); // pasta
+  fs::remove_all(dir);
+}
+
+TEST(audio_file_limits_and_messages) {
+  const fs::path dir = tempDir("tool_audio_limits");
+  std::string err;
+  { std::ofstream(dir / "grande.wav", std::ios::binary) << "RIFF"; }
+  fs::resize_file(dir / "grande.wav", kMaxAudioFileBytes + 1); // esparso: nao ocupa o disco
+  CHECK(!loadAudioClip(dir / "grande.wav", &err) && err.find("256 MB") != err.npos);
+  { std::ofstream(dir / "texto.mp3") << "isto nao e som"; }
+  CHECK(!loadAudioClip(dir / "texto.mp3", &err) && err.find("unsupported or corrupt") == 0);
+  { std::ofstream(dir / "vazio.ogg"); }
+  CHECK(!loadAudioClip(dir / "vazio.ogg", &err) && !err.empty());
+  fs::remove_all(dir);
+}
+
+// Mais de 60 s: nao decodifica tudo na memoria, e o fim do som ainda sai certo, sem falha.
+TEST(audio_long_file_streams) {
+  const fs::path dir = tempDir("tool_audio_long");
+  const u32 rate = 8000, seconds = 11 * 60; // o limite antigo era de 10 minutos
+  std::vector<f32> x(rate * seconds, 0.25f);
+  std::fill(x.end() - rate * 2, x.end(), -0.5f); // os 2 segundos finais tem outro valor
+  writeWav(dir / "longo.wav", x, rate);
+  std::string err;
+  const auto clip = loadAudioClip(dir / "longo.wav", &err);
+  CHECK(clip && !clip->sound && clip->file);
+  fs::remove_all(dir);
+  CHECK(!fs::exists(dir)); // o som nao segura o arquivo
+  if (!clip) return;
+
+  AudioSystem a;
+  pss::PlayParams p; p.pitch = 16.f; p.pan = -1.f; // 41 s de saida, para o teste andar rapido
+  const VoiceId v = a.play(clip, p);
+  const VoiceId other = a.play(clip, p);           // o mesmo som duas vezes: cada voz tem o seu leitor
+  CHECK(v && other);
+  a.stop(other);
+  f32 low = 0.f, high = 0.f;
+  std::vector<f32> out(480 * 2);
+  size_t rendered = 0;
+  for (; rendered < 48000 * 60 && a.playing(v); rendered += 480) {
+    a.mixer().render(out.data(), 480);
+    a.update();
+    for (size_t i = 0; i < out.size(); i += 2) { low = std::min(low, out[i]); high = std::max(high, out[i]); }
+    if (rendered % 4800 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(6)); // da tempo ao decodificador
+  }
+  CHECK(!a.playing(v) && std::abs(high - 0.25f) < 0.05f && std::abs(low + 0.5f) < 0.1f);
+}
+
+TEST(audio_extensions) {
+  for (const char* e : {".wav", ".MP3", ".flac", ".Ogg", ".mka", ".mkv", ".webm"}) CHECK(isAudioExtension(e));
+  for (const char* e : {"", "wav", ".wave", ".txt", ".glb"}) CHECK(!isAudioExtension(e));
 }

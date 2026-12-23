@@ -1,5 +1,7 @@
 # Auditoria dos shaders (HLSL -> GLSL e limite de buffers do Vulkan)
 
+> **Estado (22/12/2026):** registro de 10/11; o `--check` descrito existe (`tools/shaders/build_glsl.py`), mas as contagens de arquivos são daquela data.
+
 Data: 2026-11-10. Branch `spriteui-rhi-backend`.
 
 ## 1. GLSL commitado x HLSL

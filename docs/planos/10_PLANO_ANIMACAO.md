@@ -1,5 +1,10 @@
 # Plano de Auditoria e Completude do Sistema de Animação — ToolEngine
 
+> **Estado conferido em 22/12/2026.** A ordem de trabalho atual está no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O texto abaixo mantém as decisões originais; números de linhas e "pendente" mais antigos valem menos que este quadro.
+>
+> - Nada dos lotes novos foi feito: a API de script segue na versão 2 (`native_script_api.hpp:7`); não há widgets de timeline; o glTF ignora ossos e animações (`engine/assets/include/tool/assets/gltf.hpp:423-424`); o skinning é só na CPU.
+> - O que já existia (Animator e Rig na CPU) continua.
+
 > Plano gerado pelo Gemini 4 Neon em 20/12/2026 e revisado pelo Claude. Faz parte da rota [07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md](07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md).
 > Resposta curta a pergunta do usuario (o suporte a animacao ja existe?): existe em partes. Animacao de sprite, Animator Graph (maquina de estados com blend trees), keyframes de Transform e rig com skinning na CPU funcionam no Play. Faltam: importar animacao e ossos do glTF, animar cor/material/UI, timeline visual, preview fora do Play, API de script e skinning na GPU.
 > O Lote 1 de animacao so comeca depois do Lote 1 do plano 09 (Sprite branco), porque os dois mexem no Sprite.

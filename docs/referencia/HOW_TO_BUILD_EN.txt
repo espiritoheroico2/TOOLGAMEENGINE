@@ -1,19 +1,19 @@
 ==============================================================================
- ToolEngine - HOW TO BUILD AND RUN THE EDITOR  (v0.2.3-beta)
+ ToolEngine - HOW TO BUILD AND RUN THE EDITOR  (checked against the code on 2026-12-22)
  (Versao em portugues: docs/referencia/COMPILAR.md)
 ==============================================================================
 
 WHAT YOU GET
-  One program: Projeto Final\ToolEditor.exe  (the editor: ImGui interface, 3D viewport,
+  One program: Projeto Final\ToolEditor.exe  (the editor: SpriteUI interface, 3D viewport,
   hierarchy, inspector, Narrative Controller, Settings with themes/languages).
-  By default it renders on the CPU (SoftRenderer), so it runs on any PC.
+  The CPU renderer (SoftRenderer) runs on any PC; see section 2 for what the
+  script builds by default.
   The default language is English; Portuguese (pt-BR) and Spanish are in
   Settings > Language.
 
-  SDL3 and miniaudio are already inside third_party/. The
-  experimental SpriteUI diagnostics panel is fetched by CMake on the first
-  build (Git and internet required). For an offline build, configure with
-  -DTOOL_WITH_SPRITEUI=OFF. Ninja and Python are not needed for the CPU editor.
+  SDL3 and miniaudio are already inside third_party/, and so is SpriteUi,
+  which draws the whole editor. Ninja and Python are not needed for the CPU
+  editor (preset "editor").
 
 ------------------------------------------------------------------------------
  1. WHAT TO INSTALL (Windows 10/11, once)
@@ -37,7 +37,10 @@ WHAT YOU GET
   1. Unzip the project to a folder WITHOUT special characters if possible,
      e.g.  C:\dev\ToolEngine   (avoid very long paths).
   2. Double-click  build_editor.bat
-  3. Wait (first build: roughly 2-6 minutes). When it finishes the editor opens.
+     With no arguments it builds the GPU editor (preset "editor-gpu-dx12") in
+     out\, which needs section 5 (Git, Python 3, DiligentCore). For the CPU
+     editor only, use section 3.
+  3. Wait for the build. When it finishes the editor opens.
   4. The program is at   Projeto Final\ToolEditor.exe   - double-click it any time.
      It finds the project folder (assets/) by itself, from any location.
 
@@ -65,7 +68,7 @@ WHAT YOU GET
 ------------------------------------------------------------------------------
  5. OPTIONAL: GPU RENDERING (Vulkan / OpenGL / Direct3D via DiligentCore)
 ------------------------------------------------------------------------------
-  Not needed to test the editor. The DiligentCore sources (~200 MB) are NOT
+  Needed by the default run of build_editor.bat. The DiligentCore sources (~200 MB) are NOT
   included in the package. To enable them:
     1. Install Git and run, in the project folder:
          git clone --depth 1 --branch v2.5.6 --recurse-submodules ^
@@ -74,12 +77,13 @@ WHAT YOU GET
     DiligentCore needs it to configure; without it CMake says "Could NOT find Python3".
     2. Run:  build_editor.bat gpu        (preset "editor-gpu-dx12": Vulkan + OpenGL + Direct3D 12, ~10-15 min)
                  build_editor.bat gpu nodx12 (preset "editor-gpu": without Direct3D 12)
+       CMake applies cmake\patches\ to DiligentCore (Git required).
        Direct3D 11 can be enabled separately with:
          cmake --preset editor-gpu-dx11
          cmake --build --preset editor-gpu-dx11
     3. In the editor: Settings > Graphics > pick a compiled backend.
   If the GPU backend cannot start, the editor falls back to the CPU renderer.
-  Direct3D 11 and 12 are optional Windows backends and OFF in the default presets.
+  Direct3D 12 is ON in editor-gpu-dx12; Direct3D 11 is ON only in editor-gpu-dx11.
 
 ------------------------------------------------------------------------------
  6. TROUBLESHOOTING
@@ -93,7 +97,7 @@ WHAT YOU GET
   "CMake 3.25 required" (preset version error)
       Update CMake (cmake.org). Check with:  cmake --version
   Old/failed configure leaves a broken state
-      Delete the folder  build\  and run the script again.
+      Delete the preset build folder (out\ or build\) and run the script again.
   Antivirus blocks Projeto Final\ToolEditor.exe
       Allow it: it is an unsigned program you just compiled.
   The window opens but the 3D view is black / slow
@@ -108,9 +112,9 @@ WHAT YOU GET
   apps/editor    the editor (this is what is built)
   engine/        engine modules (static libraries linked into the editor)
   assets/        shaders, language packs (assets/lang), themes (assets/themes)
-  third_party/   vendored SDL3, miniaudio (no download)
+  third_party/   vendored SDL3, SpriteUi, LightPrism, Newtoon, miniaudio, stb
   cmake/, CMakeLists.txt, CMakePresets.json   build system
-  tests/, fuzz/, tools/, docs/                development extras (not built by
+  tests/ (fuzz in tests/fuzz/), tools/, docs/                development extras (not built by
                                               the editor preset)
   The sandbox demo and unit tests are OFF by default; presets "dev"/"test"
   turn them on for development (see docs/referencia/COMPILAR.md).

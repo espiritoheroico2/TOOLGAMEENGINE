@@ -1,5 +1,7 @@
 # Revisão de segurança de arquivos (v0.4)
 
+> **Estado (22/12/2026):** desatualizado quanto a scripts: hoje os `.tool.cpp` são compilados e executados, portanto um projeto de terceiros executa código. As outras proteções não foram reconferidas.
+
 Princípio: **todo arquivo do projeto é entrada não confiável** (pode ter sido baixado, editado à mão ou corrompido).
 
 | Entrada | Proteção | Onde |

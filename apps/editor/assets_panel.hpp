@@ -19,8 +19,10 @@ using editor::W;
 
 // Arquivos pedidos para importar (botao Import / arrastar e soltar). O dialogo do SDL responde em outra thread.
 inline std::mutex& importMutex() { static std::mutex m; return m; }
-inline std::vector<std::string>& importQueue() { static std::vector<std::string> q; return q; }
-inline void queueImport(const std::string& path) { std::lock_guard lk(importMutex()); importQueue().push_back(path); }
+inline std::vector<fs::path>& importQueue() { static std::vector<fs::path> q; return q; }
+inline void queueImport(const fs::path& path) { std::lock_guard lk(importMutex()); importQueue().push_back(path); }
+// Para o que vem do SDL (soltar na janela, dialogo de arquivos): char* em UTF-8, que fs::path leria como ANSI no Windows.
+inline void queueImport(const char* utf8) { queueImport(fs::path(reinterpret_cast<const char8_t*>(utf8))); }
 
 struct AssetsUi {
   std::string folder = "Assets";   // pasta atual, relativa ao projeto
@@ -123,10 +125,14 @@ inline void instantiateAsset(Editor& ed, const std::string& rel, bool atTarget =
 }
 
 inline void processImports(Editor& ed) {
-  std::vector<std::string> q;
+  std::vector<fs::path> q;
   { std::lock_guard lk(importMutex()); q.swap(importQueue()); }
   if (!q.empty()) touchAssets();
   for (auto& src : q) {
+    // O projeto guarda caminhos em ANSI: nome que nao cabe nele nao poderia ser aberto depois.
+    try { (void)src.string(); } catch (const std::exception&) {
+      ed.statusLine = "Import failed: the file path has characters this system cannot use. Rename it and try again."; tool::logError(ed.statusLine); continue;
+    }
     std::string err;
     const fs::path dst = ed.project.importFile(src, ed.project.root / ui().folder, &err);
     if (dst.empty()) { ed.statusLine = "Import failed: " + err; tool::logError(ed.statusLine); continue; }

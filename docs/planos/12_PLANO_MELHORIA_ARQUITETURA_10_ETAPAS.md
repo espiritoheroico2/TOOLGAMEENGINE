@@ -1,7 +1,7 @@
 # 12 — Melhoria de arquitetura em 10 etapas (ToolEngine + Light Prism)
 
 > Criado em 2026-12-22. Planejado por Claude (Opus) e Gemini Neon, a partir de duas auditorias externas conferidas contra o código atual.
-> **Estado (22/12/2026):** Etapa 1 quase concluída; Etapa 2 em andamento, com a causa encontrada. Etapas 3 a 10 não iniciadas.
+> **Estado (22/12/2026):** Etapa 1 com build e testes feitos às 21:34 (selftest 1.161/0, ctest 140/141), faltando conferir os baselines S0 a S3; Etapa 2 em andamento, com a causa encontrada. Etapas 3 a 10 não iniciadas.
 
 **Fontes**
 
@@ -104,9 +104,9 @@ As etapas 2, 3 e 4 podem ser programadas em paralelo, exceto nos arquivos `CMake
 ### Etapa 1 — Estabilização e baseline
 
 - **Objetivo:** suíte verde e números de partida.
-- **Feito, falta o build do projeto:** crash do selftest (atlas de texto não carregado); chamadas `end()` sem `begin()` no DDGI; teste de face invertido no `DdgiTraceDxr`, que matava as sondas ao ar livre no D3D12.
+- **Feito (no build de 22/12, 21:34):** crash do selftest (atlas de texto não carregado); chamadas `end()` sem `begin()` no DDGI; teste de face invertido no `DdgiTraceDxr`, que matava as sondas ao ar livre no D3D12.
 - **Também feito:** cor do material Unlit, que passava por tonemap e lavava os sprites; confiança das sondas, que caía perto do piso; cena de medição do GI, que não reagia ao defeito das sondas e agora falha quando ele volta.
-- **Falta:** build e testes completos com tudo junto; gravar S0 a S3.
+- **Falta:** gravar S0 a S3 (não verificado nesta revisão). Build e testes completos: feitos em 22/12, 21:34.
 - **Arquivos:** `selftest.hpp`, `selftest_gi_measure.hpp`, `gpu_renderer.hpp`, `soft_renderer.hpp`, `pbr.hlsl`, `DdgiTraceDxr.compute.hlsl` e `DdgiSample.hlsli` (cópias em `third_party/` e `assets/`).
 - **Aceite:** selftest sem falhas em D3D12 e Vulkan; no `ctest`, só `gpu_test_opengl` pode falhar (etapa 3); baselines gravados.
 - **Volta atrás:** reverter cada correção em separado.
@@ -153,7 +153,8 @@ O `Present` é o sintoma. A amostragem da pilha da thread principal mostrou que 
   - aceite em janela aprovado nas duas APIs, com 0 erros da RHI: Vulkan de 111 a 126 FPS, D3D12 de 112 a 130 FPS, VSync desligado;
   - Vulkan aberto 7 vezes (cenas `teste`, `Main` e `teste world builder`): nenhuma queda e nenhum `TOOL-E155`;
   - recuperação testada com perda real só em D3D12 (`device_loss_d3d12`). Falta o equivalente em Vulkan.
-- **Defeito aberto, VSync no Vulkan:** com VSync ligado fica em 56 FPS e p99 de 63 a 65 ms, nas duas medições; o D3D12 fica em 62 FPS e p99 de 17 ms. Causa ainda não investigada.
+- **VSync no Vulkan, corrigido em 22/12:** o registro anterior de defeito estava errado. Em regime são 60,0 FPS e p99 de 17,1 ms, igual ao D3D12. O engasgo medido (p99 perto de 68 ms) é só dos quadros logo após mudar a opção, quando o Vulkan recria a swapchain.
+- **Ordem das pendências:** ver o [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md).
 - **Auditoria de gambiarras, 22/12.** Corrigidas:
   - objetos da GPU liberados pela fence do quadro, e não por uma contagem de 4 quadros;
   - `TOOL_RT_TLAS_EVERY_FRAME`, `TOOL_RT_DXR_BACKFACE` e a global de shader `gSunFromRt` removidas; as outras chaves `TOOL_*` do editor lidas só em `dev_flags.hpp`;
@@ -243,6 +244,6 @@ O `Present` é o sintoma. A amostragem da pilha da thread principal mostrou que 
 
 ## 7. Depois deste plano
 
-- Física do Newtoon na GPU, experimental: ver `docs/estudos/NEWTOON_GPU.md`.
+- Física do Newtoon na GPU, experimental: ver o [plano 13](13_PLANO_NEWTOON_GPU.md) e `docs/estudos/NEWTOON_GPU.md`.
 - Escala de ECS e do Newtoon (repouso por ilha e `ChangeTracker`): continua no plano 04.
 - SSILVB, froxel, ReSTIR e atlas de sombras: reavaliar com os números da etapa 10.

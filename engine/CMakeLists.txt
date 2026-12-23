@@ -22,7 +22,18 @@ tool_module(canvas DEPS tool_core) # Canvas: layout por ancora e cache por dirty
 
 tool_module(input DEPS tool_core)
 tool_module(platform DEPS tool_input tool_debug)
-tool_module(audio DEPS tool_debug)
+# Som: um sistema so (tool::AudioSystem) sobre a Principia Sound System, que ja traz a saida do Windows.
+add_library(tool_audio STATIC audio/src/audio.cpp)
+target_include_directories(tool_audio PUBLIC audio/include)
+target_link_libraries(tool_audio PUBLIC tool_debug pss::core pss::formats pss::device pss::spatial pss::acoustics pss::procedural pss::music pss::analysis
+  PRIVATE tool_warnings)
+if(TOOL_WITH_MINIAUDIO AND NOT WIN32)
+  target_sources(tool_audio PRIVATE audio/src/miniaudio_endpoint.cpp)
+  target_include_directories(tool_audio SYSTEM PRIVATE ${miniaudio_SOURCE_DIR})
+  target_link_libraries(tool_audio PRIVATE ${CMAKE_DL_LIBS} m)
+  target_compile_definitions(tool_audio PRIVATE TOOL_AUDIO_MINIAUDIO=1)
+endif()
+add_library(tool::audio ALIAS tool_audio)
 tool_module(math DEPS tool_core)
 tool_module(physics DEPS tool_core) # Newtoon Physics: a biblioteca esta em third_party/Newtoon (so cabecalhos)
 find_package(Threads REQUIRED)
@@ -87,17 +98,11 @@ tool_module(net DEPS tool_debug)
 tool_module(pack DEPS tool_debug)
 tool_module(assets DEPS tool_render tool_debug) # importadores de modelo (glTF/GLB/FBX); so cabecalhos
 
-# Backends opcionais (ligados pelas opcoes TOOL_WITH_*). Linkam em tool_platform / tool_audio.
+# Backends opcionais (ligados pelas opcoes TOOL_WITH_*). Linkam em tool_platform.
 if(TOOL_WITH_SDL3)
   add_library(tool_platform_sdl3 STATIC platform/src/sdl_window.cpp)
   target_link_libraries(tool_platform_sdl3 PUBLIC tool_platform PRIVATE SDL3::SDL3-static)
   add_library(tool::platform_sdl3 ALIAS tool_platform_sdl3)
-endif()
-if(TOOL_WITH_MINIAUDIO)
-  add_library(tool_audio_miniaudio STATIC audio/src/miniaudio_device.cpp)
-  target_include_directories(tool_audio_miniaudio PRIVATE ${miniaudio_SOURCE_DIR})
-  target_link_libraries(tool_audio_miniaudio PUBLIC tool_audio ${CMAKE_DL_LIBS} Threads::Threads)
-  add_library(tool::audio_miniaudio ALIAS tool_audio_miniaudio)
 endif()
 
 # Backend grafico real (Diligent). Vulkan/OpenGL, D3D11 e D3D12 opcionais no Windows.

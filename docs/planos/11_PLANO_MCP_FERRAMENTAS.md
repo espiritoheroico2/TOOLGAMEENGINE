@@ -1,5 +1,11 @@
 # Plano de Expansão do MCP e Acesso a Scripts do ToolEngine
 
+> **Estado conferido em 22/12/2026.** A ordem de trabalho atual está no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O texto abaixo mantém as decisões originais; números de linhas e "pendente" mais antigos valem menos que este quadro.
+>
+> - Lote 1: feito. Seis ferramentas de arquivo (`apps/editor/mcp_bridge.hpp:146-211`, `mcp_files.hpp`), comandos de cena, objeto e seleção (`console_scene_cmds.hpp`), confirmação e modo somente leitura (`console_commands.hpp`).
+> - São 69 nomes de comando declarados em `apps/editor/*.hpp`, contra cerca de 50 citados abaixo.
+> - Lotes 2 a 4 (materiais, luzes, assets, prefabs): não feitos.
+
 > Plano gerado pelo Gemini 4 Neon em 20/12/2026 a pedido do usuário ("lista de mais de 100 funções úteis para o MCP" e "acesso à pasta dos arquivos para criar e editar os scripts junto ao usuário"), revisado pelo Claude.
 > Estado verificado em 20/12/2026: a ponte `ToolEditor.exe --mcp` funciona de ponta a ponta (handshake, `tools/list`, `scene.list`, `obj.info`). O argumento de `run_console_command` se chama `cmd`. Hoje existem ~50 comandos e nenhum cria, apaga ou altera objetos, nem salva a cena.
 > Execução: Lote 1 (trilhas 1A, 1B e 1C em paralelo, depois o fechamento) é o próximo trabalho do Gemini Hydrogen.
