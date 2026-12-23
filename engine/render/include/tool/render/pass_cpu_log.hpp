@@ -50,13 +50,14 @@ inline PassCpuLog& passCpuLog() { static PassCpuLog log; return log; }
 // Mede so a CPU de um trecho (RAII), na mesma tabela.
 class CpuPassScope {
 public:
-  CpuPassScope(const rhi::IDevice* dev, const char* name) : name_(passCpuLog().perFrame() || (dev && dev->gpuTimersEnabled()) ? name : nullptr) { if (name_) t0_ = std::chrono::steady_clock::now(); }
+  CpuPassScope(const rhi::IDevice* dev, const char* name) : name_(passCpuLog().perFrame() || (dev && dev->gpuTimersEnabled()) ? name : nullptr), prevOwner_(rhi::memoryOwner()) { rhi::memoryOwner() = name ? name : ""; if (name_) t0_ = std::chrono::steady_clock::now(); }
   ~CpuPassScope() { stop(); }
-  void stop() { if (name_) { passCpuLog().add(name_, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0_).count()); name_ = nullptr; } }
+  void stop() { if (prevOwner_) { rhi::memoryOwner() = prevOwner_; prevOwner_ = nullptr; } if (name_) { passCpuLog().add(name_, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0_).count()); name_ = nullptr; } }
   CpuPassScope(const CpuPassScope&) = delete;
   CpuPassScope& operator=(const CpuPassScope&) = delete;
 private:
   const char* name_;
+  const char* prevOwner_;   // dono dos recursos criados fora deste trecho
   std::chrono::steady_clock::time_point t0_;
 };
 

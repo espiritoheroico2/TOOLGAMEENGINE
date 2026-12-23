@@ -73,16 +73,18 @@ struct UpscalerConfig {
   bool reset = false;             // true no primeiro quadro / corte de camera
 };
 
-// Carrega o loader (amd_fidelityfx_loader_vk.dll), consulta o driver e, se houver FSR 4, cria o contexto de upscale.
-// Devolve true se o FSR 4 esta pronto. Em false, fsr4Status() traz o motivo exato. Pode ser chamado de novo (recria).
+// So consulta: carrega o loader (amd_fidelityfx_loader_vk.dll) e pergunta ao driver se ha FSR 4. Nao cria o contexto, que
+// custa cerca de 1 GB; ele nasce no primeiro ensureVulkanContext. Em false, fsr4Status() traz o motivo exato.
 // nonLinearColor = a cor de entrada e perceptual (sRGB, ex.: buffer LDR RGBA8). IMPORTANTE (medido na RX 6500 XT): com
 // cor LDR declarada como linear o FSR 4 devolve tudo zero; passe false so se a cor for linear/HDR (ex.: RGBA16F).
 // depthInverted = a profundidade e Reversed-Z (1 no near, 0 no far): vira o flag DEPTH_INVERTED do contexto (nao muda depois de criado).
+bool probeVulkan(const VulkanHandles& h, bool nonLinearColor = true, bool depthInverted = false);
+// probeVulkan + contexto ja criado nestes tamanhos. Pode ser chamado de novo (recria).
 bool initVulkan(const VulkanHandles& h, std::uint32_t maxRenderW, std::uint32_t maxRenderH,
                 std::uint32_t maxOutputW, std::uint32_t maxOutputH, bool nonLinearColor = true, bool depthInverted = false);
 // Garante um contexto Vulkan que caiba nestes tamanhos e nesta convencao de profundidade: se o atual ja serve nao faz nada;
-// senao recria com os handles guardados por initVulkan (sem historia: `recreated` avisa, e o chamador manda reset no despacho).
-// false se nao ha contexto/handles ou a recriacao falhou.
+// senao cria ou recria com os handles guardados na consulta (sem historia: `recreated` avisa, e o chamador manda reset no despacho).
+// false se o driver nao tem FSR 4 ou a criacao falhou.
 bool ensureVulkanContext(std::uint32_t renderW, std::uint32_t renderH, std::uint32_t outW, std::uint32_t outH, bool depthInverted, bool& recreated);
 // Mesmo papel de initVulkan, para o backend D3D12: carrega amd_fidelityfx_loader_dx12.dll, consulta o driver com o
 // ID3D12Device (tool::rhi::d3d12Device) e cria o contexto de upscale com ffxCreateBackendDX12Desc.
@@ -91,11 +93,13 @@ bool ensureVulkanContext(std::uint32_t renderW, std::uint32_t renderH, std::uint
 // (tool::rhi::d3d12Transition); depois, tool::rhi::d3d12EndExternal.
 bool initDx12(void* d3d12Device, std::uint32_t maxRenderW, std::uint32_t maxRenderH,
               std::uint32_t maxOutputW, std::uint32_t maxOutputH, bool nonLinearColor = true);
+// Espera a GPU e destroi so o contexto, devolvendo a memoria; o suporte consultado continua valendo.
+void releaseContext();
+bool hasContext();
 // Destroi o contexto e zera o estado (supportsFsr4() volta a false).
 void shutdown();
 
-// true somente se a consulta real ao driver devolveu pelo menos uma versao de FSR 4 E o contexto foi criado.
-// Sem contexto (initVulkan nao chamado ou falhou) devolve false.
+// true se a consulta real ao driver devolveu pelo menos uma versao de FSR 4 e nenhuma criacao de contexto falhou.
 bool supportsFsr4();
 // Texto de uma linha com o resultado: "FSR 4: suportado nesta GPU (versao X)" ou o motivo.
 const std::string& fsr4Status();

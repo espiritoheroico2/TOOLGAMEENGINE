@@ -1,7 +1,7 @@
 # 12 — Melhoria de arquitetura em 10 etapas (ToolEngine + Light Prism)
 
 > Criado em 2026-12-22. Planejado por Claude (Opus) e Gemini Neon, a partir de duas auditorias externas conferidas contra o código atual.
-> **Estado (22/12/2026):** Etapa 1 com build e testes feitos às 21:34 (selftest 1.161/0, ctest 140/141), faltando conferir os baselines S0 a S3; Etapa 2 escrita; Etapa 3 parcial (OpenGL corrigido em teste isolado; shaders unificados em 23/12; falta o limite de buffers). Etapas 4 a 10 não iniciadas. As duas auditorias de 22/12 estão conferidas na seção 5 do [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md).
+> **Estado (22/12/2026):** Etapa 1 com build e testes feitos às 21:34 (selftest 1.161/0, ctest 140/141), faltando conferir os baselines S0 a S3; Etapa 2 feita; Etapa 3 quase completa (OpenGL e shaders unificados aprovados no build de 23/12; faltam os avisos X3571, X3577, X4000 e X4714 do compilador). Etapa 4 em andamento (lotes E1 a E3 do plano 14 no código; E4 em andamento). Etapas 5 a 9 não iniciadas. Etapa 10: só o primeiro passo do render graph, os alvos sob demanda (ver plano 03). Os baselines S0 a S3 da etapa 1 continuam sem conferência. As duas auditorias de 22/12 estão conferidas na seção 5 do [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md).
 
 **Fontes**
 

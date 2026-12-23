@@ -51,29 +51,24 @@ As datas são proposta, com folga, e dependem do aceite do usuário.
 
 | Arquivo | Linhas |
 |---|---:|
-| `engine/render/include/tool/render/gpu_renderer.hpp` | 6.241 |
-| `apps/editor/editor_state.hpp` | 4.537 |
-| `apps/editor/inspector_panel.hpp` | 3.497 |
+| `engine/render/include/tool/render/gpu_renderer.hpp` | 6.240 |
+| `apps/editor/editor_state.hpp` | 4.530 |
 | `third_party/Newtoon/include/tool/physics/newtoon_world.hpp` | 2.742 |
-| `engine/rhi_diligent/src/diligent_device.cpp` | 2.350 |
-| `apps/editor/main.cpp` | 2.244 |
+| `engine/rhi_diligent/src/diligent_device.cpp` | 2.336 |
 | `apps/editor/help_content.hpp` | 2.251 |
-| `apps/editor/settings_panel.hpp` | 2.071 |
-| `apps/editor/console_commands.hpp` | 2.062 |
-| `apps/editor/editor_settings_controller.hpp` | 1.893 |
+| `apps/editor/main.cpp` | 2.243 |
 | `apps/editor/editor_view_panels.hpp` | 1.870 |
-| `apps/editor/shader_graph_panel.hpp` | 1.757 |
+| `apps/editor/editor_settings_controller.hpp` | 1.842 |
+| `apps/editor/shader_graph_panel.hpp` | 1.755 |
 | `apps/editor/mesh_edit.hpp` | 1.738 |
-| `apps/editor/editor_workspace_panels.hpp` | 1.676 |
+| `apps/editor/editor_workspace_panels.hpp` | 1.669 |
 | `third_party/SpriteUi/tests/test_main.cpp` | 1.637 |
 | `apps/editor/components.hpp` | 1.590 |
 | `apps/editor/sprite_editor_panel.hpp` | 1.570 |
 | `third_party/SpriteUi/tests/Visual/ElementCaptures.cpp` | 1.504 |
+| `apps/editor/console_commands.hpp` | 1.463 |
 | `tests/test_render.cpp` | 1.410 |
-| `apps/editor/assets_spriteui.hpp` | 1.403 |
-| `apps/editor/hierarchy_panel.hpp` | 1.403 |
 | `apps/editor/coding_panel.hpp` | 1.296 |
-| `apps/editor/scene_view_panel.hpp` | 1.282 |
 | `apps/editor/scenes_spriteui.hpp` | 1.219 |
 | `engine/render/include/tool/render/soft_renderer.hpp` | 1.209 |
 

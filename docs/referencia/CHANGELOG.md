@@ -32,8 +32,14 @@
 - **Normal map a partir de DDS:** corrigida uma leitura fora dos limites.
 - **`.sprite` e console:** uma só função de escape de JSON; quebras de linha e tabulações em nomes agora são gravadas certo.
 - **Editor:** os comandos do console saíram dos cabeçalhos para `console_scene_cmds.cpp` e `console_host_cmds.cpp`, com o mesmo código.
-- **Defeito conhecido, NTBC:** o `.ntbc` é gravado e nunca é lido pela cena. A qualidade medida também é ruim: 30,6 dB contra 36,7 dB de um BC1 simples na mesma imagem, com arquivo 4% menor.
-- **Defeito conhecido, memória no Vulkan:** com a cena vazia, 850 MB de RAM contra 244 MB no D3D12. Há dois blocos de 500 MB que só aparecem no Vulkan; o dono ainda não foi confirmado.
+- **Compressão nativa de texturas (escrita em 23/12, depois do build das 08:20):** substitui o NTBC, que gravava o arquivo e nunca o usava, com qualidade pior (30,6 dB contra 36,7 dB de um BC1 simples).
+  - **Formatos:** cor em BC7 (4x menos memória de vídeo que RGBA8) ou BC1 (8x menos, com perda visível); mapa cinza em BC4 (8x menos); transparência e relevo sempre em BC7.
+  - **Qualidade medida numa textura 4096x4096:** BC7 45,8 dB; BC1 34,1 dB.
+  - **Tempo:** a compressão roda numa thread em segundo plano, cerca de 5,4 s para uma imagem 4096x4096. A cópia fica em `.cache/`, ao lado da imagem, e é lida nas próximas aberturas. A imagem original nunca é alterada.
+  - **Exportação:** a opção "Compress assets" existia e não fazia nada. Agora o jogo leva as texturas já comprimidas. A primeira exportação fica mais lenta e o editor não responde enquanto ela comprime.
+  - **Limites:** imagens com menos de 64 pixels, ou com lado que não é múltiplo de 4, ficam sem compressão. No modo CPU a compressão fica desligada. O pacote exportado fica maior, porque leva a imagem original e a comprimida.
+- **Memória no Vulkan:** a causa dos dois blocos de 500 MB era o contexto do FSR 4, criado na abertura mesmo sem uso. Agora ele só é criado quando o FSR 4 é ligado.
+- **`gpu.memory` no console:** mostra quanto cada malha, textura e buffer ocupa na GPU e qual passe o criou.
 - **Script preso:** depois de 5 segundos sem voltar, sai `TOOL-E005` com o nome do script, a cena de antes do Play é gravada como `<cena>.recovery` e uma caixa pergunta se quer esperar ou fechar. Quem escolhe esperar é avisado de novo mais tarde. O laço não é interrompido à força: isso corromperia a memória.
 - **Troca de API gráfica:** cada dispositivo apresenta numa janela filha própria (`present_window.hpp`). O bloqueio "Vulkan depois do D3D12" saiu.
 - **Editor, lote E1:** seis cabeçalhos viraram `.cpp` numa biblioteca (`tool_editor_state`), e o ciclo de includes acabou. O teste `Editor.IncludeCycles` impede a volta.

@@ -16,6 +16,12 @@
 #include <string>
 #include <vector>
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <psapi.h>
+
 using namespace tool;
 
 namespace {
@@ -62,6 +68,13 @@ fidelityfx::NativeImage nativeImage(rhi::IDevice& dev, rhi::TextureId t, u32 w, 
   return im;
 }
 
+// Memoria privada do processo, em MB.
+double privateMB() {
+  PROCESS_MEMORY_COUNTERS_EX pmc{};
+  GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof pmc);
+  return static_cast<double>(pmc.PrivateUsage) / (1024.0 * 1024.0);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -85,7 +98,22 @@ int main(int argc, char** argv) {
   constexpr u32 kIn = 64, kOut = 128;
   fidelityfx::VulkanHandles vh;
   vh.instance = vn.instance; vh.physicalDevice = vn.physicalDevice; vh.device = vn.device;
-  const bool ready = fidelityfx::initVulkan(vh, kIn, kIn, kOut, kOut);
+  // A consulta roda em toda abertura do editor no Vulkan: nao pode custar a memoria do contexto (eram 1.000 MB).
+  const double mb0 = privateMB();
+  bool ready = fidelityfx::probeVulkan(vh);
+  const double mbProbe = privateMB() - mb0;
+  if (ready) {
+    check(!fidelityfx::hasContext() && mbProbe < 100.0, "a consulta nao cria o contexto nem gasta a memoria dele");
+    bool created = false;
+    ready = fidelityfx::ensureVulkanContext(kIn, kIn, kOut, kOut, false, created);
+    const double mbCtx = privateMB() - mb0;
+    check(ready && created && fidelityfx::hasContext(), "o contexto nasce no primeiro uso");
+    fidelityfx::releaseContext();
+    const double mbAfter = privateMB() - mb0;
+    std::printf("  memoria privada: consulta +%.0f MB, contexto +%.0f MB, depois de liberar +%.0f MB\n", mbProbe, mbCtx, mbAfter);
+    check(!fidelityfx::hasContext() && fidelityfx::supportsFsr4() && mbAfter < mbCtx * 0.5, "liberar devolve a memoria e mantem o suporte");
+    ready = fidelityfx::ensureVulkanContext(kIn, kIn, kOut, kOut, false, created);
+  }
   std::printf("versoes de upscaler listadas pelo driver: %s\n", fidelityfx::allUpscalerVersions().empty() ? "(nenhuma)" : fidelityfx::allUpscalerVersions().c_str());
   std::printf("%s\n", fidelityfx::fsr4Status().c_str());
   std::printf("supportsFsr4()=%d\n", fidelityfx::supportsFsr4() ? 1 : 0);

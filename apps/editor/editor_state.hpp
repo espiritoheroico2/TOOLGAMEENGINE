@@ -3511,7 +3511,7 @@ private:
         tool::debug().report("TOOL-W145", tool::Severity::Warning, "FSR 4 escolhido, mas esta API nao tem o upscaler FFX (so Vulkan com GPU compativel): usando FSR 1 na escala do modo de qualidade.");
       }
       gpu.setFsr1(fsrWant, sceneInfo.render.fsrSharpness, static_cast<tool::u32>(fsrOutW), static_cast<tool::u32>(fsrOutH));
-      gpu.setFsr4Wanted(sceneInfo.render.fsr4 && fsr4Native());   // jitter, velocidade e FFX so nesse caso; o renderer confere o resto (render menor que a saida)
+      gpu.setFsr4Wanted(fsrSupport.want(sceneInfo.render.fsr4 && fsr4Native()));   // jitter, velocidade e FFX so nesse caso; o renderer confere o resto (render menor que a saida)
       gpu.setGpuOcclusion(occGpu);   // HiZ no compute de culling (so vale se o culling GPU rodar no quadro)
       if (meshStudioView) gpu.setIndirectProbe(false, LightPrism::Ibl::Sh9{}, 0.f);   // sem sonda de reflexo da cena (a proxima vista Scene escolhe a dela)
       else if (!probeBaking_) { tool::CpuPassScope cs(gpuDev.get(), "cpu:probe"); selectActiveProbe(cam.eye); }   // sonda mais proxima da camera (so envia a GPU quando troca)

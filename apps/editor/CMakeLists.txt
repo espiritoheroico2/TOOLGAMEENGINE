@@ -6,7 +6,8 @@ target_link_libraries(tool_editor_engine INTERFACE tool::scene tool::canvas tool
 # Metodos do Editor que sairam dos cabecalhos (plano 14, lote E1). Os defines e links sao PUBLIC de proposito: o layout de
 # Editor muda com TOOL_EDITOR_GPU, entao quem liga esta biblioteca tem de compilar igual a ela.
 add_library(tool_editor_state STATIC editor_hier.cpp em_sync.cpp editor_play.cpp scene_logic.cpp editor_scripts.cpp ecs_test.cpp
-  image_io.cpp)   # editor_state.hpp chama loadImageFile: sem isto a biblioteca nao liga sozinha
+  console_scene_cmds.cpp console_host_cmds.cpp   # ecs_test.cpp usa o ConsoleHost
+  image_io.cpp)   # editor_state.hpp chama loadImageFile. Sem estes a biblioteca nao liga sozinha
 target_include_directories(tool_editor_state PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
 target_link_libraries(tool_editor_state PUBLIC tool_editor_engine SDL3::SDL3-static)
 if(MSVC)
@@ -19,6 +20,10 @@ endif()
 if(TOOL_WITH_SPRITEUI)
   target_link_libraries(tool_editor_state PUBLIC SpriteUi::SpriteUI SpriteUi::TextStb)
   target_compile_definitions(tool_editor_state PUBLIC TOOL_WITH_SPRITEUI=1)
+  # Paineis que sairam dos cabecalhos (plano 14, lote E3).
+  target_sources(tool_editor_state PRIVATE
+    settings_panel.cpp settings_panel_form.cpp settings_panel_input.cpp
+    inspector_panel.cpp inspector_panel_rows.cpp inspector_panel_object.cpp inspector_panel_components.cpp)
 endif()
 
 # editor_state.hpp custa cerca de 25 s de leitura por .cpp; pre-compilado, uma vez por alvo. Cada .cpp continua incluindo o que
@@ -28,13 +33,15 @@ set_source_files_properties(image_io.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON) 
 
 # Autoteste (--selftest): um arquivo por tema, para mexer num teste sem recompilar o main.cpp (plano 14, lote E2).
 add_executable(tool_editor main.cpp selftest.cpp selftest_project.cpp selftest_play.cpp selftest_world.cpp selftest_render.cpp
-  selftest_light.cpp selftest_rt.cpp selftest_content.cpp console_scene_cmds.cpp console_host_cmds.cpp)
+  selftest_light.cpp selftest_rt.cpp selftest_content.cpp)
 # Versao e metadados do .exe (Windows). O .rc so entra no build do MSVC/Windows.
 if(WIN32)
   target_sources(tool_editor PRIVATE tool_editor.rc)
 endif()
 target_include_directories(tool_editor PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
 target_link_libraries(tool_editor PRIVATE tool_editor_state)
+# Implementacao dos paineis que saiu dos cabecalhos (plano 12, etapa 4). Direto no alvo: mesmos defines do main.cpp.
+target_sources(tool_editor PRIVATE hierarchy_panel.cpp scene_view_panel.cpp assets_spriteui.cpp)
 target_precompile_headers(tool_editor PRIVATE editor_state.hpp)
 if(MSVC)
   target_compile_options(tool_editor PRIVATE /bigobj)
@@ -76,7 +83,7 @@ if(TOOL_WITH_SPRITEUI)
   add_executable(editor_inspector_tags_tests tests/test_inspector_tags.cpp)
   target_include_directories(editor_inspector_tags_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_compile_definitions(editor_inspector_tags_tests PRIVATE EDITOR_FONT_PATH="${CMAKE_SOURCE_DIR}/assets/fonts/Xmind-Regular.ttf")
-  target_link_libraries(editor_inspector_tags_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
+  target_link_libraries(editor_inspector_tags_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_state)
   add_test(NAME Editor.InspectorTags COMMAND editor_inspector_tags_tests)
 
   # Paleta da SpriteUI: padrao, fallback e contraste do texto (sem janela, sem SpriteUI).
@@ -155,7 +162,7 @@ if(TOOL_WITH_SPRITEUI)
   add_executable(editor_narrative_capture tools/narrative_capture.cpp)
   target_include_directories(editor_narrative_capture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(editor_narrative_capture PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
-  add_executable(editor_assets_capture tools/assets_capture.cpp)
+  add_executable(editor_assets_capture tools/assets_capture.cpp assets_spriteui.cpp)
   target_include_directories(editor_assets_capture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(editor_assets_capture PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
 
@@ -299,7 +306,7 @@ if(TOOL_WITH_SPRITEUI)
   add_test(NAME Editor.ScenesColors COMMAND editor_scenes_colors_tests)
 
   # Janela Assets em SpriteUI (assets_spriteui.hpp): cliques, duplo clique, renomear, apagar, filtro, texto, rolagem.
-  add_executable(editor_assets_view_tests tests/test_assets_view.cpp)
+  add_executable(editor_assets_view_tests tests/test_assets_view.cpp assets_spriteui.cpp)
   target_include_directories(editor_assets_view_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_compile_definitions(editor_assets_view_tests PRIVATE EDITOR_FONT_PATH="${CMAKE_SOURCE_DIR}/assets/fonts/Xmind-Regular.ttf")
   target_link_libraries(editor_assets_view_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
@@ -611,6 +618,11 @@ add_test(NAME Editor.SpriteSide COMMAND editor_sprite_side_tests)
 add_executable(editor_model_textures_tests tests/test_model_textures.cpp)
 target_link_libraries(editor_model_textures_tests PRIVATE tool_editor_state)
 add_test(NAME Editor.ModelTextures COMMAND editor_model_textures_tests)
+
+# Compressao nativa das texturas (BC1/BC4/BC7): cache em disco, troca em segundo plano e pacote exportado. Sem janela.
+add_executable(editor_texture_cache_tests tests/test_texture_cache.cpp)
+target_link_libraries(editor_texture_cache_tests PRIVATE tool_editor_state)
+add_test(NAME Editor.TextureCache COMMAND editor_texture_cache_tests)
 
 # Preserve image (encaixe com proporcao), imagens dos slots do Inventory e campos novos no JSON.
 add_executable(editor_canvas_preserve_tests tests/test_canvas_preserve.cpp)

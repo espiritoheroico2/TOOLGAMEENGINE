@@ -1,5 +1,7 @@
 #pragma once
 // Verificacoes de textura de material com GPU, usadas pelo gpu_test (320 x 180, plano visto de cima, le o pixel do centro).
+#include "tool/render/bc7.hpp"
+#include "tool/render/bc_encode.hpp"
 #include "tool/render/gpu_renderer.hpp"
 
 #include <cstdio>
@@ -11,6 +13,7 @@ namespace gpu_checks {
 struct TopView {
   tool::GpuRenderer& gpu; tool::rhi::IDevice& dev; tool::LightRig& rig;
   tool::Camera cam{};
+  bool quiet = false;   // lacos de muitos quadros: nao imprime cada um
 
   TopView(tool::GpuRenderer& g, tool::rhi::IDevice& d, tool::LightRig& r) : gpu(g), dev(d), rig(r) {
     cam.eye = {0, 2.5f, 0}; cam.target = {0, 0, 0}; cam.up = {0, 0, -1};
@@ -26,7 +29,7 @@ struct TopView {
     if (!gpu.readback(img, w, h) || img.size() != 320u * 180u * 4u) return false;
     const tool::u8* c = &img[(90u * 320u + 160u) * 4u];
     const bool ok = std::abs(c[0] - r) <= 3 && std::abs(c[1] - g) <= 3 && std::abs(c[2] - b) <= 3;
-    std::printf("%s: R=%d G=%d B=%d (esperado %d %d %d) %s\n", what, c[0], c[1], c[2], r, g, b, ok ? "ok" : "FALHA");
+    if (!quiet || !ok) std::printf("%s: R=%d G=%d B=%d (esperado %d %d %d) %s\n", what, c[0], c[1], c[2], r, g, b, ok ? "ok" : "FALHA");
     return ok;
   }
 };
@@ -51,6 +54,23 @@ inline bool spriteKeepsTexture(TopView& v) {
   return ok;
 }
 
+// Blocos do compressor nativo lidos pela GPU: BC7 com a cor certa e BC4 (1 canal) como cinza, nao como vermelho.
+inline bool nativeBlocksKeepColor(TopView& v) {
+  const tool::Mesh plane = tool::Mesh::plane(1.f); v.gpu.forget(plane);
+  bool ok = true;
+  auto test = [&](const char* what, tool::u64 id, int r, int g, int b, auto encode, std::vector<std::vector<tool::u8>> tool::Texture::*levels) {
+    std::vector<tool::u8> px(64u); for (size_t i = 0; i < 64u; i += 4) { px[i] = tool::u8(r); px[i + 1] = tool::u8(g); px[i + 2] = tool::u8(b); px[i + 3] = 255; }
+    tool::Texture t; t.w = t.h = 4; t.id = id; (t.*levels).resize(1); encode(px.data(), 4u, 4u, (t.*levels)[0]);
+    tool::Material m{{1, 1, 1}, 1.f, 0.f, false, false}; m.albedoMap = &t; m.shaderMode = 1;
+    ok = v.centerIs(what, r, g, b, [&] { v.gpu.draw(plane, tool::Mat4{}, m); }) && ok;
+    v.gpu.forgetTexture(id);
+  };
+  test("textura BC7", 10016u, 220, 40, 30, tool::render::encodeBc7, &tool::Texture::bc7Mips);
+  test("textura BC4 (cinza)", 10017u, 140, 140, 140, tool::render::bc::encodeBc4, &tool::Texture::bc4Mips);
+  v.gpu.forget(plane);
+  return ok;
+}
+
 // Textura que nao sobe para a GPU (aqui, um mip com tamanho errado): avisa UMA vez, nao a cada quadro nem em silencio.
 inline bool brokenTextureWarnsOnce(TopView& v) {
   tool::Texture t; t.w = 8; t.h = 8; t.id = 10014u; t.bc1Mips = {std::vector<tool::u8>(32u), std::vector<tool::u8>(3u)};
@@ -62,6 +82,46 @@ inline bool brokenTextureWarnsOnce(TopView& v) {
   std::printf("textura quebrada: %zu aviso(s) em 3 quadros (esperado 1)\n", warned);
   v.gpu.forget(plane); v.gpu.forgetTexture(t.id);
   return warned == 1u;
+}
+
+// Um objeto entregue direto ao renderer: a memoria de GPU cresce exatamente o que a malha e a textura pedem, e volta ao soltar.
+inline bool objectMemoryIsExact(TopView& v) {
+  const tool::rhi::MemoryLedger* mem = v.dev.memory();
+  if (!mem) { std::printf("memoria por objeto: este backend nao conta\n"); return false; }
+  const tool::Mesh plane = tool::Mesh::plane(1.f); v.gpu.forget(plane);
+  tool::Material m{{1, 1, 1}, 1.f, 0.f, false, false}; m.shaderMode = 1;
+  auto draw = [&] { v.centerIs("memoria por objeto", 255, 255, 255, [&] { v.gpu.draw(plane, tool::Mat4{}, m); }); };
+  v.quiet = true;   // deixa sair da memoria os alvos dos efeitos que os testes anteriores usaram (lazy_target.hpp)
+  auto settle = [&] { for (tool::u64 i = 0; i < tool::render::LazyTarget::kKeepFrames + 2; ++i) draw(); };
+  settle(); v.gpu.forget(plane);
+  const tool::u64 base = mem->total();
+  draw();
+  const tool::u64 mesh = mem->total() - base;
+  tool::Texture t; t.w = 1024; t.h = 1024; t.id = 10015u;   // BC1 branco: 512 KB no nivel 0, 699.064 bytes com os 11 mips
+  tool::u64 want = 0;
+  for (tool::u32 s = 1024;; s /= 2) {
+    const size_t blocks = static_cast<size_t>((s + 3) / 4) * ((s + 3) / 4);
+    std::vector<tool::u8> b(blocks * 8, 0); for (size_t i = 0; i < blocks; ++i) for (int k = 0; k < 4; ++k) b[i * 8 + k] = 255;
+    want += b.size(); t.bc1Mips.push_back(std::move(b));
+    if (s == 1) break;
+  }
+  m.albedoMap = &t;
+  draw();
+  const tool::u64 tex = mem->total() - base - mesh;
+  for (int i = 0; i < 20; ++i) draw();
+  const tool::u64 steady = mem->total() - base - mesh;
+  v.gpu.forget(plane); v.gpu.forgetTexture(t.id);
+  const tool::u64 after = mem->total() - base;
+  // Bloom: os alvos nascem quando ele liga (brilho e saida, 4 bytes por pixel; dois de meia resolucao, 8) e saem ao desligar.
+  const tool::u64 idle = mem->total(), wantBloom = 320u * 180u * 8u + 160u * 90u * 16u;
+  v.gpu.setBloom(true, 0.75f, 0.f); draw(); const tool::u64 bloom = mem->total() - idle;
+  v.gpu.setBloom(false, 0.75f, 0.f); settle(); const tool::u64 left = mem->total() - idle; v.gpu.forget(plane); v.quiet = false;
+  std::printf("alvos do bloom: %llu bytes ligado (esperado %llu), %llu depois de desligar\n", static_cast<unsigned long long>(bloom),
+              static_cast<unsigned long long>(wantBloom), static_cast<unsigned long long>(left));
+  std::printf("memoria por objeto: malha %llu, textura %llu (esperado %llu), 20 quadros depois %llu, ao soltar %llu\n",
+              static_cast<unsigned long long>(mesh), static_cast<unsigned long long>(tex), static_cast<unsigned long long>(want),
+              static_cast<unsigned long long>(steady), static_cast<unsigned long long>(after));
+  return mesh > 0 && mesh < 4096 && tex == want && steady == want && after == 0 && bloom >= wantBloom && bloom < wantBloom + 4096 && left < 4096;
 }
 
 // Entity Manager trocado por outro com a mesma quantidade de grupos (troca de API, recarga de assets): vale a textura do novo.

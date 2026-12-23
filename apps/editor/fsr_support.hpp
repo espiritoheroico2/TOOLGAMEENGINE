@@ -23,7 +23,7 @@ class FsrSupport {
     if (!tool::rhi::vulkanNative(dev, vn)) return;
     tool::fidelityfx::VulkanHandles vh;
     vh.instance = vn.instance; vh.physicalDevice = vn.physicalDevice; vh.device = vn.device;
-    (void)tool::fidelityfx::initVulkan(vh, 64, 64, 128, 128, true, true);   // Reversed-Z: o renderer usa em Vulkan (o contexto cresce sob demanda)
+    (void)tool::fidelityfx::probeVulkan(vh, true, true);   // Reversed-Z: o renderer usa em Vulkan. O contexto nasce no primeiro despacho
 #else
     (void)dev;
 #endif
@@ -73,6 +73,14 @@ class FsrSupport {
   }
 #endif
 
+  // Devolve a memoria do contexto (cerca de 1 GB) quando o FSR 4 nao esta em uso. Repassa `on`.
+  bool want(bool on) {
+#if defined(TOOL_EDITOR_GPU)
+    if (!on) tool::fidelityfx::releaseContext();
+#endif
+    return on;
+  }
+
   // Derruba o contexto FSR. Deve acontecer antes do dispositivo (o contexto usa o VkDevice).
   void release() {
 #if defined(TOOL_EDITOR_GPU)
@@ -80,7 +88,7 @@ class FsrSupport {
 #endif
   }
 
-  // true se o FSR 4 esta pronto nesta GPU (consulta real do driver e contexto criado).
+  // true se esta GPU tem FSR 4 (consulta real do driver).
   bool fsr4Ready() const {
 #if defined(TOOL_EDITOR_GPU)
     return tool::fidelityfx::supportsFsr4();

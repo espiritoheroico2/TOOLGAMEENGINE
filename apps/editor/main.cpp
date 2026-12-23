@@ -435,8 +435,7 @@ static int runEditorMain(int argc, char** argv) {
     tool::logInfo("Graphics API: " + ed.apiStatus + (ed.uiGpuActive ? " (editor UI drawn by the GPU device)" : ""));
   }
   loadStep("project settings");
-  ed.project.ensure();
-  ed.projSettings.load(ed.project);
+  ed.project.ensure(); ed.projSettings.load(ed.project); syncTextureCompression(ed);   // antes da cena: le o cache comprimido
   if (!ed.projSettings.projectName.empty()) SDL_SetWindowTitle(window, ("ToolEngine Editor - " + ed.projSettings.projectName).c_str()); // Project/project.json (ligacoes de tags, preset de exportacao); ausente = padrao
   if (!ed.inputMap.load(ed.project)) ed.inputMap = editor::InputMap::defaults(); // Project/input_map.json; ausente = mapa padrao
   ed.applyInputMap();
@@ -1285,7 +1284,7 @@ static int runEditorMain(int argc, char** argv) {
       tool::CpuPassScope cs(ed.gpuDev.get(), "upd:particles"); 
       ed.updateFx(static_cast<float>(benchDt > 0.0 ? benchDt : frameClock.dt()));   // particulas v2 (no bench, passo fixo = reproduzivel)
     }
-    { tool::CpuPassScope cs(ed.gpuDev.get(), "upd:imports"); editor::processImports(ed); tickNtbc(ed); }
+    { tool::CpuPassScope cs(ed.gpuDev.get(), "upd:imports"); editor::processImports(ed); syncTextureCompression(ed); }
     {   // arquivo criado/apagado/renomeado no projeto (fora do editor tambem): as listas de assets/cenas se refazem
       static editor::ProjectWatch projectWatch;
       if (projectWatch.poll(ed.project.root)) { editor::touchAssets(); ed.requestFrame(); }

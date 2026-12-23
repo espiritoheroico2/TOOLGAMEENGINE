@@ -6,7 +6,7 @@
 >
 > **Estado (23/12, madrugada):**
 > - B, C, D, E1 e E2 compilados e testados em 23/12 (08:20): selftest 1.176/0, `ctest` 169 de 170 (`window_api_switch` depende de a janela do teste estar à frente).
-> - A (som) entregue e testado de forma automática; falta ouvir. Seguem os lotes E3 a E5, depois F e G.
+> - A (som) entregue e testado de forma automática; falta ouvir. O lote E3 está no código; E4 em andamento; depois E5, F e G.
 > - Depois do G, o foco é a base (seção 4, bloco H).
 > - Entraram neste plano duas auditorias de 22/12, conferidas no código (seção 5).
 
@@ -67,7 +67,7 @@ flowchart LR
 
 C e D podem ser programados em paralelo, porque não usam os mesmos arquivos. O build é um só, depois de A a F e antes de G.
 
-### Bloco A — PSS como sistema principal de som (entregue; falta o build)
+### Bloco A — PSS como sistema principal de som (entregue e testado; falta ouvir)
 
 Comparação feita antes da troca:
 
@@ -155,7 +155,7 @@ Vem antes de qualquer refatoração, para a próxima regressão aparecer no test
 |---|---|---|
 | E1 | `editor_hier`, `em_sync`, `editor_play`, `scene_logic`, `editor_scripts` e `ecs_test` | Desfaz o ciclo. Sem isso, cada `.cpp` novo arrastaria tudo junto |
 | E2 (feito em 23/12) | `selftest.hpp` (5.469 linhas) virou `selftest_context.hpp` e oito `.cpp` por tema | Só dois arquivos o incluíam |
-| E3 | `settings_panel`, `inspector_panel`, `hierarchy_panel`, `scene_view_panel` e `assets_spriteui` | Poucos dependentes, entre 2 e 5 cada |
+| E3 (no código em 23/12) | `settings_panel`, `inspector_panel`, `hierarchy_panel`, `scene_view_panel` e `assets_spriteui`: 9.656 linhas de cabeçalho viraram 3.006 de cabeçalho e dez `.cpp` | Poucos dependentes, entre 2 e 5 cada |
 | E4 | `editor_settings_controller`, `editor_workspace_panels` e `editor_view_panels` | Dependem do estado do `main.cpp`; precisam antes de um contexto explícito |
 | E5 | `Editor` dividido por responsabilidade (etapa 7) | Só depois que os lotes anteriores mostrarem quem usa o quê |
 

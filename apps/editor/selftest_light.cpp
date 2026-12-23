@@ -984,6 +984,7 @@ void selfTestLight(SelfTestContext& t) {
           std::printf("  skip: FSR 4 real (%s: o upscaler FFX so tem backend Vulkan; D3D12 usa FSR 1)\n", tag);
         } else {
           FsrSupport fs; fs.probe(*dev);
+          check(!tool::fidelityfx::hasContext(), "FSR 4: a consulta nao cria o contexto (custa cerca de 1 GB)");
           if (!fs.fsr4Ready()) {
             std::printf("  skip: FSR 4 real (%s)\n", fs.status().c_str());
           } else {
@@ -1007,6 +1008,8 @@ void selfTestLight(SelfTestContext& t) {
               check(lit > 1000u && blackBad * 100u <= lit && alphaBad == 0u, "FSR 4 real (Vulkan): sem NaN (nenhum pixel preto onde ha luz) e alfa 255");
               check(sr > 0 && static_cast<double>(su) > 0.6 * static_cast<double>(sr) && static_cast<double>(su) < 1.6 * static_cast<double>(sr), "FSR 4 real (Vulkan): brilho medio parecido com o do FSR 1 (espaco de cor correto)");
             }
+            fs.want(false);
+            check(!tool::fidelityfx::hasContext() && fs.fsr4Ready(), "FSR 4: desligar devolve a memoria e mantem o suporte");
             fs.release();
           }
         }

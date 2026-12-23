@@ -56,7 +56,7 @@ bool loadDdsMemory(const std::string& bytes, tool::Texture& out, std::string* er
     return false;
   }
 
-  enum class DdsFmt { Bc1, Bc3, Bc5 };
+  enum class DdsFmt { Bc1, Bc3, Bc4, Bc5, Bc7 };
   DdsFmt fmt{};
   std::size_t dataOff = 128;
   auto fourCC = [](const char s[4]) {
@@ -71,7 +71,9 @@ bool loadDdsMemory(const std::string& bytes, tool::Texture& out, std::string* er
     dataOff = 148;
     if (dxgi == 71u || dxgi == 72u) fmt = DdsFmt::Bc1;
     else if (dxgi == 77u || dxgi == 78u) fmt = DdsFmt::Bc3;
+    else if (dxgi == 80u) fmt = DdsFmt::Bc4;
     else if (dxgi == 83u) fmt = DdsFmt::Bc5;
+    else if (dxgi == 98u || dxgi == 99u) fmt = DdsFmt::Bc7;
     else { if (err) *err = "unsupported DDS DXGI format"; return false; }
   } else if (pfFourCC == fourCC("DXT1")) {
     fmt = DdsFmt::Bc1;
@@ -85,7 +87,7 @@ bool loadDdsMemory(const std::string& bytes, tool::Texture& out, std::string* er
   }
 
   const std::uint32_t bw = (width + 3u) / 4u, bh = (height + 3u) / 4u;
-  const std::size_t blockBytes = (fmt == DdsFmt::Bc1) ? 8u : 16u;
+  const std::size_t blockBytes = (fmt == DdsFmt::Bc1 || fmt == DdsFmt::Bc4) ? 8u : 16u;
   const std::size_t mip0Bytes = static_cast<std::size_t>(bw) * bh * blockBytes;
   if (bytes.size() - dataOff < mip0Bytes) {
     if (err) *err = "truncated DDS mip 0";
@@ -118,6 +120,10 @@ bool loadDdsMemory(const std::string& bytes, tool::Texture& out, std::string* er
     if (!readMips(out.bc1Mips)) { if (err) *err = "empty DDS BC1 data"; return false; }
   } else if (fmt == DdsFmt::Bc3) {
     if (!readMips(out.bc3Mips)) { if (err) *err = "empty DDS BC3 data"; return false; }
+  } else if (fmt == DdsFmt::Bc4) {
+    if (!readMips(out.bc4Mips)) { if (err) *err = "empty DDS BC4 data"; return false; }
+  } else if (fmt == DdsFmt::Bc7) {
+    if (!readMips(out.bc7Mips)) { if (err) *err = "empty DDS BC7 data"; return false; }
   } else { // Bc5 (ATI2 / BC5U)
     if (!readMips(out.bc5Mips)) { if (err) *err = "empty DDS BC5 data"; return false; }
   }

@@ -5,6 +5,7 @@
 // dao o mesmo resultado. O carregamento de arquivos (PNG, JPG, BMP, TGA) fica no editor (apps/editor/image_io.hpp).
 #pragma once
 #include "tool/core/types.hpp"
+#include "tool/render/bc7.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -26,6 +27,7 @@ struct Texture {
   std::vector<std::vector<u8>> bc3Mips; // opcional (DDS DXT5 -> BC3_UNORM mipmaps 0..N-1)
   std::vector<std::vector<u8>> bc4Mips; // opcional (NTBC v4 -> BC4_UNORM mipmaps 0..N-1)
   std::vector<std::vector<u8>> bc5Mips; // opcional (DDS ATI2/BC5U -> BC5_UNORM mipmaps 0..N-1)
+  std::vector<std::vector<u8>> bc7Mips; // opcional (compressor nativo ou DDS BC7 -> BC7_UNORM mipmaps 0..N-1)
 
   bool hasRgba() const {
     return w > 0 && h > 0 && rgba.size() == static_cast<size_t>(w) * h * 4u;
@@ -58,10 +60,28 @@ struct Texture {
     return !bc5Mips.empty() && w > 0 && h > 0 &&
            bc5Mips[0].size() == static_cast<size_t>((w + 3u) / 4u) * ((h + 3u) / 4u) * 16u;
   }
+  bool hasBc7Mips() const {
+    return !bc7Mips.empty() && w > 0 && h > 0 &&
+           bc7Mips[0].size() == static_cast<size_t>((w + 3u) / 4u) * ((h + 3u) / 4u) * 16u;
+  }
+  // Niveis da cadeia comprimida (0 = so RGBA ou so o nivel 0).
+  size_t levels() const { return bc1Mips.size() + bc3Mips.size() + bc4Mips.size() + bc5Mips.size() + bc7Mips.size(); }
   // true se as dimensoes batem com o tamanho do buffer de pixels (RGBA8 ou BC1/BC3/BC4/BC5).
   bool valid() const {
     return hasRgba() || hasBc1() || hasBc3() || hasBc4() || hasBc5() ||
-           hasBc1Mips() || hasBc3Mips() || hasBc4Mips() || hasBc5Mips();
+           hasBc1Mips() || hasBc3Mips() || hasBc4Mips() || hasBc5Mips() || hasBc7Mips();
+  }
+
+  // Imagem inteira em RGBA8, em qualquer formato (textura de DDS nao tem rgba). Vazia se a textura for invalida.
+  void toRgba(std::vector<u8>& out) const {
+    if (hasRgba()) { out = rgba; return; }
+    out.clear();
+    if (!valid()) return;
+    out.resize(static_cast<size_t>(w) * h * 4u);
+    for (u32 y = 0; y < h; ++y)
+      for (u32 x = 0; x < w; ++x)
+        texel((static_cast<f32>(x) + 0.5f) / static_cast<f32>(w), (static_cast<f32>(y) + 0.5f) / static_cast<f32>(h),
+              &out[(static_cast<size_t>(y) * w + x) * 4u]);
   }
 
   // Le o texel de (u, v) em RGBA. Decodifica o bloco 4x4 sob demanda quando rgba esta vazio; branco se invalida.
@@ -144,7 +164,7 @@ struct Texture {
       out[0] = gx; out[1] = gy;
       out[2] = static_cast<u8>(std::clamp(nz * 127.5f + 127.5f + 0.5f, 0.f, 255.f));
       out[3] = 255;
-    } else {
+    } else if (!hasBc7Mips() || !render::bc7::texel(bc7Mips[0].data() + bi * 16u, tid, out)) {   // BC7 de outro programa: so a GPU le
       out[0] = out[1] = out[2] = out[3] = 255;
     }
   }

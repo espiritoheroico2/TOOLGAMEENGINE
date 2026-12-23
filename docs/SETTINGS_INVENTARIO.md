@@ -153,8 +153,10 @@ Conferido em 22/12/2026 contra `apps/editor/settings_model.hpp`, `editor_setting
 - [x] **Mesh chunk cache**
 - [x] **Simplify distant meshes**, **Simplify beyond (m)**, **Faces removed**
 
-### `NTBC texture compression`
-- [x] **Compress textures on import**, **Compression quality**, **BC4 for single-channel maps**, **Compress all project textures**
+### `Texture compression`
+- [x] **Compression mode** (Radio: `Off`, `Quality (BC7)`, `Memory (BC1)`; padrão `Quality`)
+- [x] **Compress textures on export** (a mesma opção aparece em Export; antes ela gravava o valor e nada a lia)
+- [x] **Recompress all textures** (apaga as cópias comprimidas e refaz a partir das imagens originais)
 
 ## `Physics`
 - [x] **Physics enabled**

@@ -482,7 +482,7 @@ int main(int argc, char** argv) {
   gpu_checks::TopView topView{gpu, *dev, *flatRig};
   const bool spriteOk = gpu_checks::spriteKeepsTexture(topView);
   const bool emTexOk = gpu_checks::newEntityManagerKeepsItsTexture(topView);
-  const bool brokenOk = gpu_checks::brokenTextureWarnsOnce(topView);
+  const bool brokenOk = gpu_checks::brokenTextureWarnsOnce(topView) && gpu_checks::objectMemoryIsExact(topView) && gpu_checks::nativeBlocksKeepColor(topView);
   const bool ok = brokenOk && spriteOk && emTexOk && shadowOk && pointOk && aoOk && emOk && brightOk && trOk && gCount > 2000 && iou > 0.85 && texOk && filterNearOk && filterMipOk && filterSeamOk && manyDrawsOk && debug().count(Severity::Error) == 0;
   std::printf(ok ? "OK\n" : "FALHA: imagem da GPU diverge do esperado\n");
   gpu.shutdown(); // libera recursos antes de destruir o dispositivo

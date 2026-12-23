@@ -4,6 +4,7 @@
 #include "tool/core/handle.hpp"
 #include "tool/core/types.hpp"
 #include "tool/debug/debug.hpp"
+#include "tool/rhi/memory_ledger.hpp"
 
 #include <memory>
 #include <string>
@@ -53,7 +54,7 @@ inline Backend chooseBackend(Platform p, const std::vector<Backend>& available, 
 // None = sem attachment de profundidade (PSO de passes so de cor, como o HiZ): sem isso o Diligent avisa que o DSV nao confere.
 // R8 (1 canal, 0..1) e R11G11B10F (HDR sem alfa, 4 bytes) existem para reduzir banda: AO, visibilidade do sol e glow.
 // RG16F (2 canais half) guarda os vetores de movimento (motion.hlsl).
-enum class Format : u8 { RGBA8, RGBA8_SRGB, BGRA8, RGBA16F, R32F, D32F, D24S8, BC1_UNORM, BC4_UNORM, BC3_UNORM, BC5_UNORM, R8, R11G11B10F, RG16F, None };
+enum class Format : u8 { RGBA8, RGBA8_SRGB, BGRA8, RGBA16F, R32F, D32F, D24S8, BC1_UNORM, BC4_UNORM, BC3_UNORM, BC5_UNORM, BC7_UNORM, R8, R11G11B10F, RG16F, None };
 // Descarte de faces: None, Back (padrao) ou Front.
 enum class CullMode : u8 { None, Back, Front };
 // Uso de um buffer: vertices, indices, uniform (cbuffer) ou storage (StructuredBuffer).
@@ -389,6 +390,8 @@ public:
   virtual void* nativeContext() const { return nullptr; }
   // Durante o quadro, as estatisticas acumuladas; depois de present(), as do ultimo quadro.
   virtual DrawStats frameStats() const = 0;
+  // Memoria de GPU por recurso vivo; nulo se o backend nao conta.
+  virtual const MemoryLedger* memory() const { return nullptr; }
 
   // ---- Tempo de GPU (contadores de timestamp). Desligado por padrao: sem custo. ----
   // O backend tem consultas de timestamp? Falso em Null, OpenGL e D3D11 (nesses, gpuZoneMs() devolve sempre 0).

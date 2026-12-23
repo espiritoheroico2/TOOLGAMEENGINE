@@ -208,7 +208,7 @@ enum FormId : int {
   kSndFormat = 890, kSndStereo, kSndMode, kSndNewName, kSndAdd,
   kExpPlatform = 910, kExpAppName, kExpCompress, kExpStrip, kExpOpenWindow,
   kPlatDirectStorage = 920, kPlatShaderCache,
-  kNtbcOnImport = 930, kNtbcSteps, kNtbcBc4, kNtbcCompressAll,   // Optimization And Tools > NTBC texture compression
+  kTexMode = 930, kTexOnExport, kTexRecompress,   // Optimization And Tools > Texture compression
   kLitSsrRecvBase = 3000, kLitSsrEmitBase = 3100,   // RenderLayers no SSR (id 0..63)
   kSndVolBase = 3200, kSndMuteBase = 3300, kSndDelBase = 3400,
   kLitRtLayerBase = 3700,   // RenderLayers no Ray Tracing (id 0..63)
@@ -348,33 +348,10 @@ inline std::vector<std::string> skyFaceOptions(editor::Editor& ed, int face) {
   return opts;
 }
 
-// Tamanho em bytes para a linha de status do NTBC: B, KB ou MB.
-inline std::string ntbcBytesText(std::uint64_t b) {
-  if (b < 1024ull) return editor::F("%llu B", static_cast<unsigned long long>(b));
-  if (b < 1024ull * 1024ull) return editor::F("%.1f KB", static_cast<double>(b) / 1024.0);
-  return editor::F("%.2f MB", static_cast<double>(b) / (1024.0 * 1024.0));
-}
-
-// Chamar uma vez por quadro (thread principal): entrega o resultado do lote que acabou, recarrega as texturas que ganharam
-// um .ntbc e comeca o proximo lote da fila (importacoes e "Compress all").
-inline void tickNtbc(editor::Editor& ed) {
-  namespace ni = ::editor::ntbc_import;
-  ni::Service& sv = ni::service();
-  ni::BatchSummary done;
-  if (sv.job.poll(done)) {
-    sv.last = std::move(done);
-    sv.hasLast = true;
-    for (const auto& f : sv.running) ed.lib.reloadTexture(ed.project.relative(f));
-    sv.running.clear();
-    ed.statusLine = editor::F("NTBC: %d of %d textures compressed.", sv.last.compressed, sv.last.total);
-    ed.requestFrame();
-  }
-  if (!sv.job.running() && !sv.pending.empty()) {
-    sv.running = std::move(sv.pending);
-    sv.pending.clear();
-    sv.job.start(sv.running, ed.projSettings.ntbc);
-  }
-  if (sv.job.running()) ed.requestFrame();   // o andamento do Settings atualiza sozinho
+// Uma vez por quadro: aplica o modo do projeto (muda ao abrir projeto, no Settings ou ao trocar de API). No modo CPU as
+// texturas ficam em RGBA8: descomprimir cada leitura no processador custaria mais do que a memoria que poupa.
+inline void syncTextureCompression(editor::Editor& ed) {
+  ed.lib.setTextureCompression(ed.apiChoice == 0 ? editor::texture_cache::Mode::Off : ed.projSettings.textureMode);
 }
 
 // ======================================================================================================
@@ -541,37 +518,20 @@ inline void addOptimizingRows(editor::Editor& ed, editor::settings_form::Rows& r
                        0.f, ::editor::settings_model::kSimplifyAmountMax));
 }
 
-// Grupo "NTBC texture compression" (fim da categoria Optimization And Tools). Opcoes em project.json (bloco "ntbc").
-inline void addNtbcRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
+// Grupo "Texture compression" (fim da categoria Optimization And Tools; texture_cache.hpp).
+inline void addTextureRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
   using namespace formrow;
   using editor::T;
   using editor::F;
-  namespace ni = ::editor::ntbc_import;
-  const ni::Settings& n = ed.projSettings.ntbc;
-  ni::Service& sv = ni::service();
   auto tip = [](Row r, const char* key) { r.tip = key; return r; };
-  rows.push_back(Head(T("NTBC texture compression")));
-  rows.push_back(tip(Check(kNtbcOnImport, T("Compress textures on import (NTBC)"), n.compressOnImport),
-                     "When you import an image into Assets, also creates its compressed .ntbc file next to it. The scenes keep pointing at the image."));
-  rows.push_back(tip(Slide(kNtbcSteps, T("Compression quality (training steps)"), static_cast<float>(n.trainSteps),
-                           static_cast<float>(ni::kStepsMin), static_cast<float>(ni::kStepsMax), true),
-                     "More training steps give better quality and take longer to compress."));
-  rows.push_back(tip(Check(kNtbcBc4, T("BC4 for single-channel maps"), n.bc4SingleChannel),
-                     "Gray maps (roughness, AO, height, masks: every pixel has R = G = B) use BC4 instead of BC1. This saves disk space only: on the GPU they still use RGBA8."));
-  rows.push_back(tip(Btn(kNtbcCompressAll, T("Compress all project textures"), !sv.job.running()),
-                     "Compresses every image in the project's Assets folder in the background. Images with transparency are skipped."));
-  if (sv.job.running()) {
-    rows.push_back(Note(F("Compressing textures: %d / %d", sv.job.done(), sv.job.total())));
-  } else if (sv.hasLast) {
-    const ni::BatchSummary& b = sv.last;
-    rows.push_back(Note(F("Last run: %d of %d textures compressed, %d skipped (transparency), %d errors.",
-                          b.compressed, b.total, b.skippedAlpha, b.errors)));
-    rows.push_back(Dim(F("Disk: %s (images) -> %s (.ntbc). Estimated VRAM saved: %s.",
-                         ntbcBytesText(b.bytesBefore).c_str(), ntbcBytesText(b.bytesAfter).c_str(),
-                         ntbcBytesText(b.vramSaved).c_str())));
-    if (b.errors > 0) rows.push_back(Dim(F("First error: %s", b.firstError.c_str())));
-  }
-  rows.push_back(Dim(T("BC1 makes a texture 8x smaller on the GPU. The .ntbc file is only used while it is newer than its image.")));
+  rows.push_back(Head(T("Texture compression")));
+  rows.push_back(tip(Radio(kTexMode, T("Compression mode"), {T("Off"), T("Quality (BC7)"), T("Memory (BC1)")}, static_cast<int>(ed.projSettings.textureMode)),
+                     "Quality uses 4x less video memory than the original image. Memory uses 8x less, with visible loss; transparent images and normal maps stay in BC7. Gray maps use BC4 (8x less) in both."));
+  rows.push_back(tip(Check(kTexOnExport, T("Compress textures on export"), ed.projSettings.exportPreset.compressAssets),
+                     "The exported game opens with the textures already compressed. With the mode Off, the export uses Quality."));
+  rows.push_back(tip(Btn(kTexRecompress, T("Recompress all textures"), ed.lib.compressingTextures()),
+                     "Use it if a texture looks wrong. Deletes the compressed copies and makes them again from the original images, which are never changed."));
+  if (const auto left = ed.lib.texturesCompressing()) rows.push_back(Note(F("Compressing textures: %d left", static_cast<int>(left))));
 }
 
 // Linhas da secao Language (drawLanguageTab).
@@ -955,7 +915,7 @@ inline void addExportRows(editor::Editor& ed, editor::settings_form::Rows& rows)
   rows.push_back(Head(T("Export Preset")));
   rows.push_back(Drop(kExpPlatform, T("Target platform"), std::move(plats), ex.platform));
   rows.push_back(Txt(kExpAppName, T("Executable name"), std::string(ex.appName)));
-  rows.push_back(Check(kExpCompress, T("Compress assets"), ex.compressAssets));
+  rows.push_back(Check(kExpCompress, T("Compress textures on export"), ex.compressAssets));
   rows.push_back(Check(kExpStrip, T("Strip editor data"), ex.stripEditorData));
   rows.push_back(Btn(kExpOpenWindow, T("Open Export Game window")));
 }
@@ -1577,20 +1537,10 @@ inline bool applyExportFormRequest(editor::Editor& ed, int id, bool on, int inde
   return false;
 }
 
-inline bool applyNtbcPlatformFormRequest(editor::Editor& ed, int id, float value, bool on) {
-  if (id == kNtbcOnImport) { ed.projSettings.ntbc.compressOnImport = on; ed.projSettings.save(ed.project); return true; }
-  if (id == kNtbcSteps) {
-    ed.projSettings.ntbc.trainSteps = ::editor::ntbc_import::Settings::clampSteps(static_cast<int>(value + 0.5f));
-    ed.projSettings.save(ed.project);
-    return true;
-  }
-  if (id == kNtbcBc4) { ed.projSettings.ntbc.bc4SingleChannel = on; ed.projSettings.save(ed.project); return true; }
-  if (id == kNtbcCompressAll) {
-    if (!::editor::ntbc_import::service().job.running())
-      ::editor::ntbc_import::enqueue(::editor::ntbc_import::listImages(ed.project.assetsDir()));
-    ed.requestFrame();
-    return true;
-  }
+inline bool applyTexturePlatformFormRequest(editor::Editor& ed, int id, bool on, int index) {
+  if (id == kTexMode) { ed.projSettings.textureMode = static_cast<editor::texture_cache::Mode>(std::clamp(index, 0, 2)); ed.projSettings.save(ed.project); return true; }
+  if (id == kTexOnExport) { ed.projSettings.exportPreset.compressAssets = on; ed.projSettings.save(ed.project); return true; }
+  if (id == kTexRecompress) { ed.lib.recompressTextures(); ed.requestFrame(); return true; }
   if (id == kPlatDirectStorage) { ed.projSettings.platform.directStorage = on; ed.projSettings.save(ed.project); return true; }
   if (id == kPlatShaderCache) { ed.projSettings.platform.shaderCache = on; ed.projSettings.save(ed.project); return true; }
   return false;
@@ -1613,7 +1563,7 @@ inline void applyFormRequest(editor::Editor& ed, int id, float value, bool on, i
   if (D::applyLightingFormRequest(ed, id, value, on, index)) return;
   if (D::applySoundFormRequest(ed, id, value, on, index, text)) return;
   if (D::applyExportFormRequest(ed, id, on, index, text)) return;
-  (void)D::applyNtbcPlatformFormRequest(ed, id, value, on);
+  (void)D::applyTexturePlatformFormRequest(ed, id, on, index);
 }
 
 // ======================================================================================================
@@ -1655,7 +1605,7 @@ inline editor::settings_panel::Values settingsValues(editor::Editor& ed,
   if (need(smod::kTabAdvancedLight)) v.form[smod::kTabAdvancedLight] = [&] { editor::settings_form::Rows rows; addAdvancedLightRows(ed, rows); return rows; }();
   if (need(smod::kTabPost)) v.form[smod::kTabPost] = [&] { editor::settings_form::Rows rows; addPostRows(ed, rows); return rows; }();
   if (need(smod::kTabOptimization)) v.form[smod::kTabOptimization] = [&] {
-    editor::settings_form::Rows rows; addFsrRows(ed, rows); addOptimizingRows(ed, rows); addNtbcRows(ed, rows); return rows;
+    editor::settings_form::Rows rows; addFsrRows(ed, rows); addOptimizingRows(ed, rows); addTextureRows(ed, rows); return rows;
   }();
   if (need(smod::kTabPhysics)) v.form[smod::kTabPhysics] = [&] { editor::settings_form::Rows rows; addPhysicsRows(ed, rows); return rows; }();
   if (need(smod::kTabSound)) v.form[smod::kTabSound] = [&] { editor::settings_form::Rows rows; addSoundRows(ed, rows); return rows; }();
@@ -1788,11 +1738,10 @@ inline void selfTestSettingsLayout(editor::Editor& ed, const editor::SelfTestChe
   check(indexOfHead(adv, "World Subsurface Prismatic (SSP)") >= 0,
         "Settings layout: Advanced Light names the SSP group World Subsurface Prismatic (SSP)");
   const auto optHeads = heads(opt);
-  check(!optHeads.empty() && optHeads.back() == "NTBC texture compression",
-        "Settings layout: NTBC texture compression is the last group of Optimization And Tools");
-  check(hasLabel(opt, "Compress textures on import (NTBC)") && hasLabel(opt, "Compression quality (training steps)") &&
-            hasLabel(opt, "BC4 for single-channel maps") && hasLabel(opt, "Compress all project textures"),
-        "Settings layout: the four NTBC options exist");
+  check(!optHeads.empty() && optHeads.back() == "Texture compression",
+        "Settings layout: Texture compression is the last group of Optimization And Tools");
+  check(hasLabel(opt, "Compression mode") && hasLabel(opt, "Compress textures on export") && hasLabel(opt, "Recompress all textures"),
+        "Settings layout: the texture compression options exist");
 }
 
 // ======================================================================================================

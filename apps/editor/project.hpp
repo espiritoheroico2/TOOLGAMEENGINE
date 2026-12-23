@@ -10,6 +10,7 @@
 #pragma once
 #include "components.hpp"
 #include "image_io.hpp"
+#include "texture_cache.hpp"
 #include "project_paths.hpp"
 #include "settings_model.hpp"
 #include "skybox.hpp"
@@ -285,7 +286,7 @@ public:
     models_.clear(); sounds_.clear(); failed_.clear(); tint_.clear();
     if (onTextureForget) for (auto& [k, t] : textures_) if (t) onTextureForget(t->id);
     textures_.clear(); failedTex_.clear();
-    texJobs_.clear(); texQueue_.clear(); texRunning_ = 0;   // o destrutor do future espera a decodificacao em curso
+    compressor_.stop(); texJobs_.clear(); texQueue_.clear(); texRunning_ = 0;   // o destrutor do future espera a decodificacao em curso
   }
 
   // Textura de albedo (PNG, JPG, BMP, TGA) do projeto. Falha fica em cache para nao repetir a cada quadro.
@@ -296,7 +297,7 @@ public:
     auto t = std::make_unique<tool::Texture>();
     std::string err;
     const auto tt0 = std::chrono::steady_clock::now();
-    const bool loadedOk = !path.empty() && loadImageFile(path.string(), *t, &err);
+    const bool loadedOk = !path.empty() && readTexture(rel, path, *t, &err);
     texMs_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tt0).count(); ++texN_;
     if (!loadedOk) { failedTex_.insert(rel); tool::logError("could not load texture '" + rel + "': " + (path.empty() ? "invalid path" : err)); return nullptr; }
     const tool::Texture* out = t.get();
@@ -306,6 +307,28 @@ public:
   // Abertura sem travar: a textura e decodificada em segundo plano e, ate ficar pronta, volta nullptr (o objeto aparece sem
   // ela por alguns quadros). pollTextures() integra as prontas. Desligado (sincrono) no selftest e nos benchmarks headless.
   void setAsyncTextures(bool on) { asyncTex_ = on; }
+  // Compressao em segundo plano (texture_cache.hpp). Fica desligada no modo sincrono, para o resultado nao depender do tempo.
+  void setTextureCompression(texture_cache::Mode m) {
+    if (!asyncTex_) m = texture_cache::Mode::Off;
+    if (m == texMode_) return;
+    texMode_ = m; compressor_.stop();
+    std::vector<std::string> loaded;
+    for (const auto& [rel, t] : textures_) loaded.push_back(rel);
+    for (const std::string& rel : loaded) reloadTexture(rel);
+  }
+  // Botao "Recompress": apaga os caches do projeto e refaz os das texturas em uso; as outras, quando forem usadas.
+  void recompressTextures() {
+    compressor_.stop();
+    texture_cache::forEachImage(proj_->root, [](const fs::path& p) {
+      std::error_code ec;
+      for (auto m : {texture_cache::Mode::Quality, texture_cache::Mode::Memory}) fs::remove(texture_cache::cachePath(p, m), ec);
+    });
+    std::vector<std::string> loaded;
+    for (const auto& [rel, t] : textures_) loaded.push_back(rel);
+    for (const std::string& rel : loaded) reloadTexture(rel);
+  }
+  bool compressingTextures() const { return texMode_ != texture_cache::Mode::Off; }
+  std::size_t texturesCompressing() const { return compressor_.pending(); }
   const tool::Texture* textureAsync(const std::string& rel) {
     if (!asyncTex_) return texture(rel);
     if (auto it = textures_.find(rel); it != textures_.end()) return it->second.get();
@@ -318,6 +341,12 @@ public:
   // Uma vez por quadro: integra as texturas decodificadas. true se alguma chegou (quem a usa refaz o material).
   bool pollTextures() {
     bool arrived = false;
+    for (auto& d : compressor_.take()) {   // troca no mesmo ponteiro: nenhum material perde a textura
+      const auto it = textures_.find(d.rel);
+      if (it == textures_.end() || !it->second || it->second->id != d.sourceId) continue;   // recarregada nesse meio tempo
+      if (onTextureForget) onTextureForget(d.sourceId);
+      *it->second = std::move(d.tex); ++serial_; arrived = true;
+    }
     for (auto it = texJobs_.begin(); it != texJobs_.end();) {
       TexJob& j = it->second;
       if (!j.fut.valid() || j.fut.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++it; continue; }
@@ -373,7 +402,7 @@ private:
         Slot& s = slots[i];
         if (s.path.empty()) { s.err = "invalid path"; continue; }
         auto t = std::make_unique<tool::Texture>();
-        if (loadImageFile(s.path.string(), *t, &s.err)) s.tex = std::move(t);
+        if (readTexture(rels[i], s.path, *t, &s.err)) s.tex = std::move(t);
       }
     });
     pool.setMaxActiveThreads(prevCap == pool.threads() ? 0 : prevCap);
@@ -434,6 +463,13 @@ private:
     for (auto& [k, v] : m.nodeMeshes) onMeshForget(v.get());
     for (auto& p : m.data.parts) onMeshForget(&p.meshRef());
   }
+  // Le o cache comprimido ou a imagem; sem cache, pede a compressao. Roda em varias threads.
+  bool readTexture(const std::string& rel, const fs::path& path, tool::Texture& t, std::string* err) {
+    if (texture_cache::load(path, texMode_, t)) return true;
+    if (!loadImageFile(path.string(), t, err)) return false;
+    if (texMode_ != texture_cache::Mode::Off && texture_cache::eligible(t)) compressor_.enqueue(rel, path, texMode_, t.id);
+    return true;
+  }
   struct TexDecoded { std::unique_ptr<tool::Texture> tex; std::string err; };
   struct TexJob { std::future<TexDecoded> fut; };   // fut invalido = ainda na fila
   static constexpr int kMaxTexJobs = 4;   // texturas grandes ocupam dezenas de MB cada: poucas ao mesmo tempo
@@ -443,9 +479,9 @@ private:
       const auto it = texJobs_.find(rel);
       if (it == texJobs_.end()) continue;   // descartada (invalidate) enquanto esperava
       const fs::path path = proj_->resolve(rel);
-      it->second.fut = std::async(std::launch::async, [path] {
+      it->second.fut = std::async(std::launch::async, [this, rel, path] {
         TexDecoded d; d.tex = std::make_unique<tool::Texture>();
-        if (path.empty() || !loadImageFile(path.string(), *d.tex, &d.err)) { d.tex.reset(); if (d.err.empty()) d.err = "invalid path"; }
+        if (path.empty() || !readTexture(rel, path, *d.tex, &d.err)) { d.tex.reset(); if (d.err.empty()) d.err = "invalid path"; }
         return d;
       });
       ++texRunning_;
@@ -470,6 +506,8 @@ private:
   std::map<std::string, std::unique_ptr<tool::Texture>> textures_;
   std::set<std::string> failedTex_;
   bool asyncTex_ = false;
+  std::atomic<texture_cache::Mode> texMode_{texture_cache::Mode::Off};
+  texture_cache::Compressor compressor_;   // antes de texJobs_: as leituras em curso ainda a usam ao destruir
   std::map<std::string, TexJob> texJobs_;
   std::deque<std::string> texQueue_;
   int texRunning_ = 0;

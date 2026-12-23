@@ -180,17 +180,8 @@ inline void bindCanvasImageLoader() {
         tool::Texture t;
         if (!loadImageFile(path, t, err)) return false;
         out.w = static_cast<int>(t.w); out.h = static_cast<int>(t.h);
-        if (!t.rgba.empty()) {
-          out.rgba = std::move(t.rgba);
-        } else if (t.valid()) {
-          out.rgba.resize(static_cast<std::size_t>(t.w) * t.h * 4u);
-          const float invW = 1.f / static_cast<float>(t.w), invH = 1.f / static_cast<float>(t.h);
-          for (tool::u32 y = 0; y < t.h; ++y) {
-            const float v = (static_cast<float>(y) + 0.5f) * invH;
-            for (tool::u32 x = 0; x < t.w; ++x)
-              t.texel((static_cast<float>(x) + 0.5f) * invW, v, &out.rgba[(static_cast<std::size_t>(y) * t.w + x) * 4u]);
-          }
-        }
+        if (!t.rgba.empty()) out.rgba = std::move(t.rgba);
+        else t.toRgba(out.rgba);
         return !out.rgba.empty();
       },
       [](const std::string& msg) { tool::logWarn(msg); });

@@ -31,7 +31,8 @@ struct State {
   std::string status = "FSR 4: nao inicializado (initVulkan nao foi chamado)";
   std::string version;      // versao em uso
   std::string allVersions;  // todas as versoes listadas pelo driver
-  bool fsr4 = false;        // resultado da consulta E contexto criado
+  std::uint64_t versionId = 0;   // versao de FSR 4 escolhida na consulta
+  bool fsr4 = false;        // o driver tem FSR 4 (o contexto so nasce no primeiro uso)
   bool nonLinear = true;    // cor de entrada perceptual (sRGB) em vez de linear
   bool depthInverted = false;   // flag DEPTH_INVERTED do contexto
   std::uint32_t maxRenderW = 0, maxRenderH = 0, maxOutW = 0, maxOutH = 0;   // tamanhos com que o contexto foi criado
@@ -44,6 +45,7 @@ struct State {
   PfnFfxQuery query = nullptr;
   PfnFfxDispatch dispatch = nullptr;
   ffxContext ctx = nullptr;
+  PFN_vkDeviceWaitIdle waitIdle = nullptr;
   VkDeviceContext vkdc{};  // precisa viver tanto quanto o contexto (ponteiros ficam guardados na descricao)
 #endif
 };
@@ -95,17 +97,26 @@ FfxApiResource makeResource(const NativeImage& im, std::uint32_t state, bool uav
 
 } // namespace
 
-void shutdown() {
-  if (g.ctx && g.destroyContext) g.destroyContext(&g.ctx, nullptr);
+bool hasContext() { return g.ctx != nullptr; }
+
+void releaseContext() {
+  if (!g.ctx) return;
+  // Um quadro ainda em voo pode usar os recursos do contexto: espera a GPU antes de destruir.
+  if (g.waitIdle) g.waitIdle(static_cast<VkDevice>(g.handles.device));
+  g.destroyContext(&g.ctx, nullptr);
   g.ctx = nullptr;
+  g.maxRenderW = g.maxRenderH = g.maxOutW = g.maxOutH = 0;
+}
+
+void shutdown() {
+  releaseContext();
   if (g.loader) FreeLibrary(g.loader);
   g = State{};
 }
 
-bool initVulkan(const VulkanHandles& h, std::uint32_t maxRenderW, std::uint32_t maxRenderH,
-                std::uint32_t maxOutputW, std::uint32_t maxOutputH, bool nonLinearColor, bool depthInverted) {
+bool probeVulkan(const VulkanHandles& h, bool nonLinearColor, bool depthInverted) {
   shutdown();
-  g.handles = h;
+  g.handles = h; g.nonLinear = nonLinearColor; g.depthInverted = depthInverted;
   if (!h.device || !h.physicalDevice) { setStatus("FSR 4: nao suportado, sem VkDevice/VkPhysicalDevice (device nao e Vulkan)", false); return false; }
 
   // 1) Carrega o loader. Procura primeiro ao lado do executavel e, na falta, na pasta bin do SDK (SetDllDirectory
@@ -137,6 +148,7 @@ bool initVulkan(const VulkanHandles& h, std::uint32_t maxRenderW, std::uint32_t 
   g.vkdc.vkDevice = static_cast<VkDevice>(h.device);
   g.vkdc.vkPhysicalDevice = static_cast<VkPhysicalDevice>(h.physicalDevice);
   g.vkdc.vkDeviceProcAddr = getDevProc;
+  g.waitIdle = reinterpret_cast<PFN_vkDeviceWaitIdle>(getDevProc(g.vkdc.vkDevice, "vkDeviceWaitIdle"));
 
   // 3) Consulta REAL ao driver: quais versoes de upscaler existem neste device. Duas chamadas: contagem e nomes.
   std::uint64_t count = 0;
@@ -160,22 +172,31 @@ bool initVulkan(const VulkanHandles& h, std::uint32_t maxRenderW, std::uint32_t 
     setStatus("FSR 4: nao suportado, a leitura dos nomes de versao falhou (codigo ffx " + std::to_string(rc) + ")", false);
     return false;
   }
-  std::uint64_t chosenId = 0;
   std::string chosenName;
   for (std::uint64_t i = 0; i < count; ++i) {
     const std::string n = names[i] ? names[i] : "?";
     g.allVersions += (i ? ", " : "") + n + " [id " + std::to_string(ids[i]) + "]";
-    if (chosenName.empty() && isFsr4Name(names[i])) { chosenId = ids[i]; chosenName = n; }
+    if (chosenName.empty() && isFsr4Name(names[i])) { g.versionId = ids[i]; chosenName = n; }
   }
   if (chosenName.empty()) {
     setStatus("FSR 4: nao suportado nesta GPU; o driver listou apenas: " + g.allVersions, false);
     return false;
   }
 
-  // 4) Cria o contexto de upscale com a versao FSR 4 escolhida. Cadeia: upscale -> backend VK -> override de versao.
+  g.version = chosenName;
+  g.fsr4 = true;
+  setStatus("FSR 4: suportado nesta GPU (versao " + chosenName + ")", true);
+  return true;
+}
+
+namespace {
+
+// Cria o contexto de upscale com a versao escolhida na consulta. Cadeia: upscale -> backend VK -> override de versao.
+// Custa cerca de 1 GB de memoria nesta GPU mesmo em 64x64 (medido em 2026-12-23): so chamar com o FSR 4 em uso.
+bool createVulkanContext(std::uint32_t maxRenderW, std::uint32_t maxRenderH, std::uint32_t maxOutputW, std::uint32_t maxOutputH) {
   ffxOverrideVersion ov{};
   ov.header.type = FFX_API_DESC_TYPE_OVERRIDE_VERSION;
-  ov.versionId = chosenId;
+  ov.versionId = g.versionId;
   ffxCreateBackendVKDesc be{};
   be.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK;
   be.header.pNext = &ov.header;
@@ -191,43 +212,47 @@ bool initVulkan(const VulkanHandles& h, std::uint32_t maxRenderW, std::uint32_t 
   // Auto exposicao: o renderer ainda nao fornece um recurso de exposicao 1x1 (pendencia da proxima rodada).
   cd.flags = FFX_UPSCALE_ENABLE_DEBUG_CHECKING | FFX_UPSCALE_ENABLE_AUTO_EXPOSURE;
   // MEDIDO nesta GPU: o FSR 4 devolve tudo zero se a cor perceptual (RGBA8 UNORM) for declarada como linear.
-  if (nonLinearColor) cd.flags |= FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE;
-  if (depthInverted) cd.flags |= FFX_UPSCALE_ENABLE_DEPTH_INVERTED;
-  g.nonLinear = nonLinearColor; g.depthInverted = depthInverted;
+  if (g.nonLinear) cd.flags |= FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE;
+  if (g.depthInverted) cd.flags |= FFX_UPSCALE_ENABLE_DEPTH_INVERTED;
   g.maxRenderW = maxRenderW; g.maxRenderH = maxRenderH; g.maxOutW = maxOutputW; g.maxOutH = maxOutputH;
   cd.maxRenderSize = {maxRenderW, maxRenderH};
   cd.maxUpscaleSize = {maxOutputW, maxOutputH};
   cd.fpMessage = &ffxMessage;
-  rc = g.createContext(&g.ctx, &cd.header, nullptr);
+  const ffxReturnCode_t rc = g.createContext(&g.ctx, &cd.header, nullptr);
   if (rc != FFX_API_RETURN_OK || !g.ctx) {
     g.ctx = nullptr;
-    setStatus("FSR 4: a consulta listou " + chosenName + " mas ffxCreateContext falhou (codigo ffx " + std::to_string(rc) + ")", false);
+    g.fsr4 = false;   // nao tenta de novo a cada quadro
+    setStatus("FSR 4: a consulta listou " + g.version + " mas ffxCreateContext falhou (codigo ffx " + std::to_string(rc) + ")", false);
     return false;
   }
-  g.version = chosenName;
-  g.fsr4 = true;
   { // quais recursos esta versao exige / aceita (bits de FfxApiQueryResourceIdentifiers): color=1 depth=2 mv=4 exposure=8 reactive=16 t&c=32
     ffxQueryDescUpscaleGetResourceRequirements rq{};
     rq.header.type = FFX_API_QUERY_DESC_TYPE_UPSCALE_GET_RESOURCE_REQUIREMENTS;
     if (g.query(&g.ctx, &rq.header) == FFX_API_RETURN_OK)
       debug().report("TOOL-I212", Severity::Info, "FSR upscaler: recursos obrigatorios=0x" + std::to_string(rq.required_resources) + " opcionais=0x" + std::to_string(rq.optional_resources));
   }
-  setStatus("FSR 4: suportado nesta GPU (versao " + chosenName + ")", true);
   return true;
 }
 
-bool supportsFsr4() { return g.fsr4 && g.ctx != nullptr; }
+} // namespace
+
+bool initVulkan(const VulkanHandles& h, std::uint32_t maxRenderW, std::uint32_t maxRenderH,
+                std::uint32_t maxOutputW, std::uint32_t maxOutputH, bool nonLinearColor, bool depthInverted) {
+  return probeVulkan(h, nonLinearColor, depthInverted) && createVulkanContext(maxRenderW, maxRenderH, maxOutputW, maxOutputH);
+}
+
+bool supportsFsr4() { return g.fsr4; }
 
 bool ensureVulkanContext(std::uint32_t renderW, std::uint32_t renderH, std::uint32_t outW, std::uint32_t outH, bool depthInverted, bool& recreated) {
   recreated = false;
-  if (!g.fsr4 || !g.ctx || !g.handles.device) return false;
-  if (renderW <= g.maxRenderW && renderH <= g.maxRenderH && outW <= g.maxOutW && outH <= g.maxOutH && depthInverted == g.depthInverted) return true;
-  const VulkanHandles h = g.handles;
-  const bool nl = g.nonLinear;
+  if (!g.fsr4) return false;
+  if (g.ctx && renderW <= g.maxRenderW && renderH <= g.maxRenderH && outW <= g.maxOutW && outH <= g.maxOutH && depthInverted == g.depthInverted) return true;
   // Margem de 25% para nao recriar a cada passo de um redimensionamento arrastado.
   const auto grow = [](std::uint32_t v) { return v + v / 4; };
+  releaseContext();
+  g.depthInverted = depthInverted;
   recreated = true;
-  return initVulkan(h, grow(renderW), grow(renderH), grow(outW), grow(outH), nl, depthInverted);
+  return createVulkanContext(grow(renderW), grow(renderH), grow(outW), grow(outH));
 }
 
 bool queryJitterOffset(int index, int phaseCount, float& x, float& y) {
@@ -282,6 +307,9 @@ bool initVulkan(const VulkanHandles&, std::uint32_t, std::uint32_t, std::uint32_
   setStatus("FSR 4: nao suportado, a build foi feita sem o SDK FidelityFX (third_party/fidelityfx ausente)", false);
   return false;
 }
+bool probeVulkan(const VulkanHandles& h, bool, bool) { return initVulkan(h, 0, 0, 0, 0, true, false); }
+void releaseContext() {}
+bool hasContext() { return false; }
 bool supportsFsr4() { return false; }
 bool ensureVulkanContext(std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, bool, bool& recreated) { recreated = false; return false; }
 bool queryJitterOffset(int, int, float&, float&) { return false; }

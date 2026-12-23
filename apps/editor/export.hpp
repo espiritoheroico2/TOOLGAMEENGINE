@@ -22,7 +22,7 @@
 namespace editor {
 namespace xp {
 
-struct Result { bool ok = false; fs::path folder; std::string err; uintmax_t bytes = 0; size_t files = 0; };
+struct Result { bool ok = false; fs::path folder; std::string err; uintmax_t bytes = 0; size_t files = 0, compressed = 0; };
 
 // Nome seguro para arquivo e pasta: letras, numeros, espaco, "-" e "_" (o resto sai). Nunca vazio.
 inline std::string baseName(const std::string& product) {
@@ -93,6 +93,17 @@ inline Result exportGame(const Project& proj, const ProjectSettings& s, int plat
   }
   if (!copyTree(editorDir / "assets", folder / "assets", r.err, r.bytes, r.files)) return r;
   if (!copyTree(proj.root, folder / "Data" / "Project", r.err, r.bytes, r.files)) return r;
+
+  // "Compress textures on export": o pacote leva os caches e o modo que os le; desligado, o jogo usa as imagens como estao.
+  {
+    ProjectSettings out = s;
+    Project packed; packed.root = folder / "Data" / "Project";
+    out.textureMode = !s.exportPreset.compressAssets ? texture_cache::Mode::Off
+                    : s.textureMode == texture_cache::Mode::Off ? texture_cache::Mode::Quality : s.textureMode;
+    bool ok = true;
+    if (out.textureMode != texture_cache::Mode::Off) r.compressed = texture_cache::package(proj.root, packed.root, out.textureMode, ok);
+    if (!ok || !out.save(packed)) { r.err = "Could not write the compressed textures."; return r; }
+  }
 
   // Atalho para abrir o jogo: o proprio executavel recebe --player e entra no modo de jogo.
   if (win) writeTextFile(folder / "Play.bat", "@echo off\r\ncd /d \"%~dp0\"\r\nstart \"\" \"" + exeName + "\" --player\r\n");

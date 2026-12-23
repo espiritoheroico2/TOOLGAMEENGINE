@@ -34,6 +34,7 @@
 #endif
 
 #include "../../render/include/tool/render/pass_cpu_log.hpp"
+#include "resource_desc.hpp"
 #include "shader_desc.hpp"
 #if TOOL_HAS_OPENGL
 #include "gl_window_target.hpp"
@@ -83,6 +84,7 @@ dl::TEXTURE_FORMAT toDl(Format f) {
   case Format::BC3_UNORM: return dl::TEX_FORMAT_BC3_UNORM;
   case Format::BC4_UNORM: return dl::TEX_FORMAT_BC4_UNORM;
   case Format::BC5_UNORM: return dl::TEX_FORMAT_BC5_UNORM;
+  case Format::BC7_UNORM: return dl::TEX_FORMAT_BC7_UNORM;
   case Format::R8: return dl::TEX_FORMAT_R8_UNORM;
   case Format::R11G11B10F: return dl::TEX_FORMAT_R11G11B10_FLOAT;
   case Format::RG16F: return dl::TEX_FORMAT_RG16_FLOAT;
@@ -97,7 +99,8 @@ u32 bcBlockBytes(Format f) {
   case Format::BC1_UNORM:
   case Format::BC4_UNORM: return 8u;
   case Format::BC3_UNORM:
-  case Format::BC5_UNORM: return 16u;
+  case Format::BC5_UNORM:
+  case Format::BC7_UNORM: return 16u;
   default: return 0u;
   }
 }
@@ -315,34 +318,6 @@ public:
     Handle h = ids_.create();
     put(h.index, Kind::Texture, t, 0);
     return h;
-  }
-
-  static dl::SamplerDesc toDlSamplerDesc(const SamplerDesc& d) {
-    dl::SamplerDesc sd;
-    switch (d.filter) {
-    case FilterMode::Nearest:
-      sd.MinFilter = dl::FILTER_TYPE_POINT; sd.MagFilter = dl::FILTER_TYPE_POINT; sd.MipFilter = dl::FILTER_TYPE_POINT; break;
-    case FilterMode::Bilinear:
-      sd.MinFilter = dl::FILTER_TYPE_LINEAR; sd.MagFilter = dl::FILTER_TYPE_LINEAR; sd.MipFilter = dl::FILTER_TYPE_POINT; break;
-    case FilterMode::Trilinear:
-      sd.MinFilter = dl::FILTER_TYPE_LINEAR; sd.MagFilter = dl::FILTER_TYPE_LINEAR; sd.MipFilter = dl::FILTER_TYPE_LINEAR; break;
-    case FilterMode::Anisotropic:
-      sd.MinFilter = dl::FILTER_TYPE_ANISOTROPIC; sd.MagFilter = dl::FILTER_TYPE_ANISOTROPIC; sd.MipFilter = dl::FILTER_TYPE_ANISOTROPIC;
-      sd.MaxAnisotropy = std::clamp<dl::Uint32>(d.maxAnisotropy, 1u, 16u);
-      break;
-    }
-    sd.AddressU = d.addressU == AddressMode::Clamp ? dl::TEXTURE_ADDRESS_CLAMP : dl::TEXTURE_ADDRESS_WRAP;
-    sd.AddressV = d.addressV == AddressMode::Clamp ? dl::TEXTURE_ADDRESS_CLAMP : dl::TEXTURE_ADDRESS_WRAP;
-    sd.AddressW = dl::TEXTURE_ADDRESS_WRAP;
-    return sd;
-  }
-
-  static std::vector<dl::ImmutableSamplerDesc> buildImmutableSamplers(dl::SHADER_TYPE stage, const std::vector<ImmutableSampler>& src) {
-    std::vector<dl::ImmutableSamplerDesc> out;
-    out.reserve(src.size());
-    for (const auto& s : src)
-      out.emplace_back(stage, s.name.c_str(), toDlSamplerDesc(s.desc));
-    return out;
   }
 
   // Cria amostrador (filtro e enderecamento) para ligar via setTextureSampler.
@@ -797,7 +772,7 @@ public:
     }
     if (auto it = objs_.find(h.index); it != objs_.end()) { g.obj = std::move(it->second); objs_.erase(it); }
     if (auto it = pipelines_.find(h.index); it != pipelines_.end()) { g.pipe = std::move(it->second.srb); pipelines_.erase(it); }
-    sizes_.erase(h.index); kinds_.erase(h.index); tlasMeta_.erase(h.index);
+    memory_.remove(h.index); sizes_.erase(h.index); kinds_.erase(h.index); tlasMeta_.erase(h.index);
     graveyard_.push_back(std::move(g));
     ids_.destroy(h);
   }
@@ -1646,20 +1621,28 @@ public:
     if (!defView) return nullptr;
     auto vd = defView->GetDesc();
     dl::RefCntAutoPtr<dl::ITextureView> view;
+    if (tex->GetDesc().Format == dl::TEX_FORMAT_BC4_UNORM) vd.Swizzle = {dl::TEXTURE_COMPONENT_SWIZZLE_R, dl::TEXTURE_COMPONENT_SWIZZLE_R, dl::TEXTURE_COMPONENT_SWIZZLE_R, dl::TEXTURE_COMPONENT_SWIZZLE_ONE};   // 1 canal = cinza
     tex->CreateView(vd, &view);
     if (!view) return nullptr;
-    view->SetSampler(samp);
+    if (samp) view->SetSampler(samp);
     if (texIdx >= texViews_.size()) texViews_.resize(static_cast<size_t>(texIdx) + 1u);
     texViews_[texIdx].push_back({sampIdx, view});
     return view.RawPtr();
   }
 
+  const MemoryLedger* memory() const override { return &memory_; }
   // Acesso somente leitura ao alocador de handles.
   const HandleAllocator& ids() const { return ids_; }
 
 private:
   // Registra o objeto, seu tipo e seu tamanho no indice de handle index.
-  void put(u32 index, Kind k, dl::IDeviceObject* o, size_t size) { kinds_[index] = k; objs_[index] = o; sizes_[index] = size; }
+  void put(u32 index, Kind k, dl::IDeviceObject* o, size_t size) {
+    kinds_[index] = k; objs_[index] = o; sizes_[index] = size;
+    if (k == Kind::Texture) { const auto& d = static_cast<dl::ITexture*>(o)->GetDesc(); memory_.add(index, textureLabel(d), textureBytes(d)); }
+    else if (k == Kind::Buffer) { const auto& d = static_cast<dl::IBuffer*>(o)->GetDesc(); memory_.add(index, bufferLabel(d), d.Size); }
+    else if (k == Kind::Blas || k == Kind::Tlas) memory_.add(index, "estrutura de RT (tamanho nao informado)", 0);
+  }
+  MemoryLedger memory_;
 
   struct SamplerView { u32 samplerIdx = 0; dl::RefCntAutoPtr<dl::ITextureView> view; };
   struct Grave { dl::RefCntAutoPtr<dl::IDeviceObject> obj; dl::RefCntAutoPtr<dl::IShaderResourceBinding> pipe; std::vector<dl::RefCntAutoPtr<dl::ITextureView>> views; dl::Uint64 fence = 0; };   // fence = fim do quadro em que foi destruido
@@ -1790,7 +1773,7 @@ public:
     auto* tex = d_.obj<dl::ITexture>(t, DiligentDevice::Kind::Texture);
     if (!tex) { d_.err("textura invalida"); return; }
     if (!pipe_ || slot >= pipe_->textureVars.size()) { d_.err("setTexture: slot sem nome (defina PipelineDesc::textureNames e chame setPipeline antes)"); return; }
-    if (auto* var = pipe_->textureVars[slot]) var->Set(tex->GetDefaultView(dl::TEXTURE_VIEW_SHADER_RESOURCE));
+    if (auto* var = pipe_->textureVars[slot]) var->Set(tex->GetDesc().Format == dl::TEX_FORMAT_BC4_UNORM ? d_.textureSamplerView(t.index, tex, ~0u, nullptr) : tex->GetDefaultView(dl::TEXTURE_VIEW_SHADER_RESOURCE));
   }
   // Liga textura + sampler (view clonada em cache por par textura/sampler). Sampler nulo cai em setTexture.
   void setTextureSampler(u32 slot, TextureId t, SamplerId s) override {
@@ -2086,6 +2069,7 @@ std::unique_ptr<IDevice> createDiligentDevice(const DeviceInfo& info, std::strin
     ci.DynamicHeapPageSize = 1u << 20;
     ci.RobustBufferAccess = info.robustBufferAccess;
     ci.EnableValidation = info.validation;          // se as camadas nao estiverem instaladas, o Diligent avisa e segue sem elas
+    requestTextureFeatures(ci);
     ci.Features.TimestampQueries = dl::DEVICE_FEATURE_STATE_OPTIONAL; // tempo de GPU (so custa algo se setGpuTimers(true))
     ci.Features.NativeMultiDraw = dl::DEVICE_FEATURE_STATE_OPTIONAL;  // habilita vkEnabledFeatures.multiDrawIndirect para MDI real
     ci.Features.RayTracing = dl::DEVICE_FEATURE_STATE_OPTIONAL;       // habilita VK_KHR_ray_query / acceleration_structure quando a GPU suporta
@@ -2106,6 +2090,7 @@ std::unique_ptr<IDevice> createDiligentDevice(const DeviceInfo& info, std::strin
     if (!wantSwap) return fail("OpenGL: precisa de uma janela nativa (mesmo oculta) para criar o contexto");
     auto* f = dl::GetEngineFactoryOpenGL();
     dl::EngineGLCreateInfo ci;
+    requestTextureFeatures(ci);
     ci.Window = win;
     ci.ZeroToOneNDZ = true; // projecoes com z de clip em 0..1, iguais ao D3D/Vulkan
     // O Diligent nao expoe tamanho de dynamic heap no OpenGL (dynamicHeapMB vale so para Vulkan).
@@ -2123,6 +2108,7 @@ std::unique_ptr<IDevice> createDiligentDevice(const DeviceInfo& info, std::strin
     auto* f = dl::GetEngineFactoryD3D12();
     dl::EngineD3D12CreateInfo ci;
     ci.EnableValidation = info.validation;   // o Diligent nao expoe tamanho total do heap dinamico no D3D12 (so o de pagina)
+    requestTextureFeatures(ci);
     ci.Features.TimestampQueries = dl::DEVICE_FEATURE_STATE_OPTIONAL; // tempo de GPU
     ci.Features.RayTracing = dl::DEVICE_FEATURE_STATE_OPTIONAL;       // habilita DXR Tier 1.1 (RayQuery) quando a GPU suporta
     // DXC (dxcompiler.dll) e o compilador de SM 6.0+: sem ele o Diligent cai no FXC, que para em SM 5.1 e recusa RayQuery.

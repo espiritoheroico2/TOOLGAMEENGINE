@@ -1,6 +1,7 @@
 // ToolEngine - GpuRenderer: desenha a cena 3D iluminada (PBR) sobre o RHI (Diligent: Vulkan / D3D12).
 #pragma once
 #include "tool/core/parallel.hpp"
+#include "tool/render/lazy_target.hpp"
 #include "tool/render/pass_cpu_log.hpp"
 #include "tool/render/lighting.hpp"
 #include "tool/render/gi_probes.hpp"
@@ -1081,19 +1082,11 @@ public:
       t.color = dev_->createTexture({w_, h_, 1, colorFmt_, true}, nullptr);
       t.depth = dev_->createTexture({w_, h_, 1, rhi::Format::D32F, true}, nullptr);
       t.gbuf = dev_->createTexture({w_, h_, 1, rhi::Format::RGBA16F, true}, nullptr);
-      t.aoRaw = dev_->createTexture({w_, h_, 1, rhi::Format::R8, true}, nullptr);
-      t.ao = dev_->createTexture({w_, h_, 1, rhi::Format::R8, true}, nullptr);
-      const u32 hw = std::max(1u, w_ / 2), hh = std::max(1u, h_ / 2);
-      t.bloomA = dev_->createTexture({hw, hh, 1, rhi::Format::RGBA16F, true}, nullptr);
-      t.bloomB = dev_->createTexture({hw, hh, 1, rhi::Format::RGBA16F, true}, nullptr);
-      t.out = dev_->createTexture({w_, h_, 1, colorFmt_, true}, nullptr);
-      t.glow = dev_->createTexture({w_, h_, 1, rhi::Format::R11G11B10F, true}, nullptr);
-      t.ssr = dev_->createTexture({w_, h_, 1, colorFmt_, true}, nullptr);   // saida do SSR (cor da cena + reflexo)
       it = targets_.emplace(key, t).first;
     }
     it->second.lastUse = frame_;
-    color_ = it->second.color; depth_ = it->second.depth; gbuf_ = it->second.gbuf; aoRaw_ = it->second.aoRaw; ao_ = it->second.ao;
-    bloomA_ = it->second.bloomA; bloomB_ = it->second.bloomB; outFull_ = it->second.out; glow_ = it->second.glow; ssr_ = it->second.ssr;
+    color_ = it->second.color; depth_ = it->second.depth; gbuf_ = it->second.gbuf;
+    aoRaw_ = ao_ = bloomA_ = bloomB_ = outFull_ = glow_ = ssr_ = kNullHandle;   // nascem no end(), so se o quadro usar (acquireEffectTargets)
     sssMask_ = it->second.sssMask; sssTmp_ = it->second.sssTmp;
     defGbuf0_ = it->second.defGbuf0; defGbuf1_ = it->second.defGbuf1; defGbuf2_ = it->second.defGbuf2; defDepth_ = it->second.defDepth;
     for (auto i = targets_.begin(); i != targets_.end();) {
@@ -1976,10 +1969,8 @@ public:
     const bool hasRgba = t->rgba.size() == static_cast<size_t>(t->w) * t->h * 4u;
     auto bcBlockBytes = [](rhi::Format fmt) -> size_t {
       switch (fmt) {
-      case rhi::Format::BC1_UNORM:
-      case rhi::Format::BC4_UNORM: return 8u;
-      case rhi::Format::BC3_UNORM:
-      case rhi::Format::BC5_UNORM: return 16u;
+      case rhi::Format::BC1_UNORM: case rhi::Format::BC4_UNORM: return 8u;
+      case rhi::Format::BC3_UNORM: case rhi::Format::BC5_UNORM: case rhi::Format::BC7_UNORM: return 16u;
       default: return 0u;
       }
     };
@@ -2000,6 +1991,7 @@ public:
     else if (t->hasBc3Mips()) id = uploadBcMips(t->bc3Mips, rhi::Format::BC3_UNORM);
     else if (t->hasBc4Mips()) id = uploadBcMips(t->bc4Mips, rhi::Format::BC4_UNORM);
     else if (t->hasBc5Mips()) id = uploadBcMips(t->bc5Mips, rhi::Format::BC5_UNORM);
+    else if (t->hasBc7Mips()) id = uploadBcMips(t->bc7Mips, rhi::Format::BC7_UNORM);
     if (id.isNull()) {
       if (t->hasBc1()) {
         if (hasRgba) {
@@ -2387,9 +2379,10 @@ public:
     const bool useDxr = !useHybrid && (rtBackend_ == 2 || (rtBackend_ == 0 && dxrScreenAvail)) && dxrScreenAvail;
     const bool useLp = !useHybrid && !useDxr && (rtBackend_ == 1 || rtBackend_ == 0) && lpScreenAvail;
     const bool anyScreenRtEffect = rtRefl_ || rtGi_ || rtAo_ || (rtLocalShadows_ && rtLocalLightCount_ > 0) || (useLp && rtSun_);
+    acquireEffectTargets(rtViewActive_ && anyScreenRtEffect);
     const bool sunVisWanted = sunVisActive_;
     const bool rtScreenWanted = rtViewActive_ && anyScreenRtEffect && (useHybrid || useDxr || useLp) && !rtLightsBuf_.isNull() && !cam_.ortho && !gbuf_.isNull() && !ssr_.isNull();
-    softReady_ = false;
+    softReady_ = false; bool aoReady = false;
     const bool sssWanted = anyPhysicalSss_ && !sssMaskDraws_.empty() && sssReady_ && !gbuf_.isNull();
     if (ssaoOn_ || softWanted || ssrOn_ || sunVisWanted || rtScreenWanted || volOn_ || mvOn_ || giOn_ || ddgi2On_ || sssWanted) {   // o SSR, o RT, o SSS, o DDGI2, a luz volumetrica e a velocidade tambem precisam do GBuf deste quadro
       planQueuedBatches(renderQueues_.prepass, prepassItemsScratch_, prepassPlan_, [&](u32 index) {
@@ -2441,7 +2434,7 @@ public:
       else giTex_ = giOn_ ? runProbeGi() : rhi::TextureId{kNullHandle};
       // Sem GTAO disponivel (OpenGL) ou com SSAO escolhido (aoMethod_ == 1), pula o GTAO por completo e roda o SSAO em resolucao cheia.
       const bool gtaoDone = gtaoActive() && runGtao();
-      if (ssaoOn_ && !gtaoActive()) {
+      if ((aoReady = gtaoDone || (ssaoOn_ && !gtaoActive())) && !gtaoActive()) {
       render::PassTimer ssaoTimer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Ssao)]};
       GpuZoneScope gpuZone(dev_, "ssao");   // SSAO + blur (o prepasso fica fora)
       auto sc = dev_->beginCommands();
@@ -2464,19 +2457,11 @@ public:
       bl->setVertexBuffer(fsVb_); bl->setIndexBuffer(fsIb_);
       recordDraw(*bl, render::RenderPassId::SsaoBlur, 3, 1);
       bl->end(); dev_->submit(*bl);
-      } else if (!gtaoDone) {   // so o prepasso (particulas): sem oclusao ambiente, o AO fica em 1 (branco)
-        auto cl = dev_->beginCommands();
-        cl->begin(ao_, kNullHandle, 1.f, 1.f, 1.f, 1.f);
-        cl->end(); dev_->submit(*cl);
       }
-    } else {
-      giTex_ = kNullHandle;
-      auto cl = dev_->beginCommands();
-      cl->begin(ao_, kNullHandle, 1.f, 1.f, 1.f, 1.f);
-      cl->end(); dev_->submit(*cl);
-    }
+    } else giTex_ = kNullHandle;
     if (giZero_.isNull()) { const u8 z[4] = {0, 0, 0, 0}; giZero_ = dev_->createTexture({1, 1, 1, rhi::Format::RGBA8, false}, z); }
     if (white_.isNull()) white_ = makeWhite();
+    const rhi::TextureId aoMap = aoReady ? ao_ : white_;   // sem oclusao ambiente: 1 em toda a tela
 
     auto bindScene = [&](rhi::ICommandList* c, rhi::PipelineId p) {
       c->setPipeline(p);
@@ -2494,7 +2479,7 @@ public:
       c->setStorage(5, sssProfilesBuf_);
       for (u32 k = 0; k < 4; ++k) c->setTexture(1 + k, shColor_[k < shadowCount_ ? k : 0]);
       for (u32 i = 0; i < 4; ++i) c->setTexture(5 + i, pointStrip_[i < pointCount_ ? i : 0]);
-      c->setTexture(9, ao_);
+      c->setTexture(9, aoMap);
       c->setTexture(10, brdfTex_);
       if (normalSlot_) c->setTexture(kSunVisMapSlot, sunVisActive_ ? sunVisTex_ : white_);
       if (normalSlot_) c->setTexture(kGiMapSlot, giTex_.isNull() ? giZero_ : giTex_);
@@ -2687,7 +2672,7 @@ public:
         dl->setStorage(4, sssProfilesBuf_);
         for (u32 k = 0; k < 4; ++k) dl->setTexture(k, shColor_[k < shadowCount_ ? k : 0]);
         for (u32 i = 0; i < 4; ++i) dl->setTexture(4 + i, pointStrip_[i < pointCount_ ? i : 0]);
-        dl->setTexture(8, ao_);
+        dl->setTexture(8, aoMap);
         dl->setTexture(9, brdfTex_);
         dl->setTexture(10, sunVisActive_ ? sunVisTex_ : white_);
         dl->setTexture(11, giTex_.isNull() ? giZero_ : giTex_);
@@ -3374,6 +3359,20 @@ private:
       sssProfilesDirty_ = false;
     }
   }
+  // Alvos dos efeitos deste quadro (lazy_target.hpp). `rt`: a vista tem algum efeito de ray tracing em tela cheia.
+  void acquireEffectTargets(bool rt) {
+    auto it = targets_.find((static_cast<u64>(w_) << 32) | h_);
+    if (!dev_ || it == targets_.end()) return;
+    Target& t = it->second;
+    const u32 hw = std::max(1u, w_ / 2), hh = std::max(1u, h_ / 2);
+    aoRaw_ = t.aoRaw.acquire(*dev_, ssaoOn_ && !gtaoActive(), {w_, h_, 1, rhi::Format::R8, true}, frame_);
+    ao_ = t.ao.acquire(*dev_, ssaoOn_, {w_, h_, 1, rhi::Format::R8, true}, frame_);
+    bloomA_ = t.bloomA.acquire(*dev_, bloomOn_, {hw, hh, 1, rhi::Format::RGBA16F, true}, frame_);
+    bloomB_ = t.bloomB.acquire(*dev_, bloomOn_, {hw, hh, 1, rhi::Format::RGBA16F, true}, frame_);
+    glow_ = t.glow.acquire(*dev_, bloomOn_, {w_, h_, 1, rhi::Format::R11G11B10F, true}, frame_);
+    ssr_ = t.ssr.acquire(*dev_, ssrOn_ || rt, {w_, h_, 1, colorFmt_, true}, frame_);   // cena + reflexo
+    outFull_ = t.out.acquire(*dev_, bloomOn_ || rt, {w_, h_, 1, colorFmt_, true}, frame_);
+  }
   void ensureSssTargets() {
     if (!dev_) return;
     const u64 key = (static_cast<u64>(w_) << 32) | h_;
@@ -3445,7 +3444,7 @@ private:
   struct ShadowQueue { BatchPlan plan; std::vector<const Draw*> orderedDraws; size_t instanceBase = 0; };
   struct PointFaceSignature { u64 light = 0, casters = 0; bool operator==(const PointFaceSignature&) const = default; };
   struct PointFaceCache { PointFaceSignature signature{}; bool valid = false, targetResetPending = false, renderFailed = false; };
-  struct Target { rhi::TextureId color, depth, gbuf, aoRaw, ao, bloomA, bloomB, out, glow, ssr, motion, fsrDepth, sssMask, sssTmp, defGbuf0, defGbuf1, defGbuf2, defDepth; u64 lastUse = 0; };   // motion: RG16F; sssMask/sssTmp: RGBA16F; defGbuf*/defDepth: lazy-created for Deferred
+  struct Target { render::LazyTarget aoRaw, ao, bloomA, bloomB, out, glow, ssr; rhi::TextureId color, depth, gbuf, motion, fsrDepth, sssMask, sssTmp, defGbuf0, defGbuf1, defGbuf2, defDepth; u64 lastUse = 0; };   // motion: RG16F; sssMask/sssTmp: RGBA16F; defGbuf*/defDepth: lazy-created for Deferred
   struct Imports { rhi::BufferId points, spots, globals, sun, grid, cells, indices; };
 
   static Mat4 toTool(const LightPrism::Mat4& m) { Mat4 r; for (int c = 0; c < 4; ++c) for (int k = 0; k < 4; ++k) r.m[c][k] = m.m[k][c]; return r; }
@@ -6227,7 +6226,7 @@ private:
   std::vector<BatchItem> defFwdItemsScratch_;
   BatchPlan defFwdPlan_;
   std::vector<InstanceGPU> defFwdInstCpu_;
-  void destroyTarget(Target& t) { dev_->destroy(t.ssr); dev_->destroy(t.glow); dev_->destroy(t.color); dev_->destroy(t.depth); dev_->destroy(t.gbuf); dev_->destroy(t.aoRaw); dev_->destroy(t.ao); dev_->destroy(t.bloomA); dev_->destroy(t.bloomB); dev_->destroy(t.out); if (!t.motion.isNull()) dev_->destroy(t.motion); if (!t.fsrDepth.isNull()) dev_->destroy(t.fsrDepth); if (!t.sssMask.isNull()) dev_->destroy(t.sssMask); if (!t.sssTmp.isNull()) dev_->destroy(t.sssTmp); if (!t.defGbuf0.isNull()) dev_->destroy(t.defGbuf0); if (!t.defGbuf1.isNull()) dev_->destroy(t.defGbuf1); if (!t.defGbuf2.isNull()) dev_->destroy(t.defGbuf2); if (!t.defDepth.isNull()) dev_->destroy(t.defDepth); }
+  void destroyTarget(Target& t) { for (auto* l : {&t.aoRaw, &t.ao, &t.bloomA, &t.bloomB, &t.out, &t.glow, &t.ssr}) l->release(*dev_); dev_->destroy(t.color); dev_->destroy(t.depth); dev_->destroy(t.gbuf); if (!t.motion.isNull()) dev_->destroy(t.motion); if (!t.fsrDepth.isNull()) dev_->destroy(t.fsrDepth); if (!t.sssMask.isNull()) dev_->destroy(t.sssMask); if (!t.sssTmp.isNull()) dev_->destroy(t.sssTmp); if (!t.defGbuf0.isNull()) dev_->destroy(t.defGbuf0); if (!t.defGbuf1.isNull()) dev_->destroy(t.defGbuf1); if (!t.defGbuf2.isNull()) dev_->destroy(t.defGbuf2); if (!t.defDepth.isNull()) dev_->destroy(t.defDepth); }
   rhi::Format colorFmt_ = rhi::Format::RGBA8_SRGB;
   std::unordered_map<u64, Target> targets_;
   u64 frame_ = 0;

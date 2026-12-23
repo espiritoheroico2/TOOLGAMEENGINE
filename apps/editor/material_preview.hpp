@@ -148,7 +148,7 @@ inline std::vector<std::uint8_t> fitImage(const tool::Texture& tex) {
       o[0] = o[1] = o[2] = backgroundGray(x, y);
       o[3] = 255;
     }
-  if (!tex.hasRgba()) return out;
+  if (!tex.valid()) return out;
   const float k = std::min(static_cast<float>(kSize) / static_cast<float>(tex.w), static_cast<float>(kSize) / static_cast<float>(tex.h));
   const int dw = std::clamp(static_cast<int>(std::lround(static_cast<float>(tex.w) * k)), 1, kSize);
   const int dh = std::clamp(static_cast<int>(std::lround(static_cast<float>(tex.h) * k)), 1, kSize);
@@ -165,7 +165,8 @@ inline std::vector<std::uint8_t> fitImage(const tool::Texture& tex) {
       int n = 0;
       for (std::uint32_t sy = sy0; sy < sy1 && sy < tex.h; sy += stepY)
         for (std::uint32_t sx = sx0; sx < sx1 && sx < tex.w; sx += stepX) {
-          const std::uint8_t* p = &tex.rgba[(static_cast<std::size_t>(sy) * tex.w + sx) * 4u];
+          std::uint8_t p[4];   // texel(): qualquer formato (DDS nao tem rgba)
+          tex.texel((static_cast<float>(sx) + 0.5f) / static_cast<float>(tex.w), (static_cast<float>(sy) + 0.5f) / static_cast<float>(tex.h), p);
           r += p[0]; g += p[1]; b += p[2]; a += p[3];
           ++n;
         }

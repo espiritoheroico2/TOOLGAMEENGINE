@@ -676,17 +676,15 @@ private:
     if (it != texCache_.end()) return it->second;
     TexEntry e;
     std::string err;
-    e.ok = !path.empty() && loadImageFile(resolved(path).string(), e.tex, &err) && e.tex.hasRgba();
+    e.ok = !path.empty() && loadImageFile(resolved(path).string(), e.tex, &err) && e.tex.valid();
     return texCache_.emplace(path, std::move(e)).first->second;
   }
   // Amostra mais proxima com repeticao (mesma regra de tool::Texture). Arquivo ruim: magenta, para ficar visivel.
   sg::V4 sampleTexture(const std::string& path, float u, float v) {
     const TexEntry& e = texEntry(path);
     if (!e.ok) return sg::V4{1.f, 0.f, 1.f, 1.f};
-    const float fu = u - std::floor(u), fv = v - std::floor(v);
-    const std::size_t ix = std::min<std::size_t>(e.tex.w - 1u, static_cast<std::size_t>(fu * static_cast<float>(e.tex.w)));
-    const std::size_t iy = std::min<std::size_t>(e.tex.h - 1u, static_cast<std::size_t>(fv * static_cast<float>(e.tex.h)));
-    const std::uint8_t* px = &e.tex.rgba[(iy * e.tex.w + ix) * 4u];
+    std::uint8_t px[4];
+    e.tex.texel(u, v, px);   // mesma repeticao de tool::Texture, em qualquer formato
     return sg::V4{px[0] / 255.f, px[1] / 255.f, px[2] / 255.f, px[3] / 255.f};
   }
 

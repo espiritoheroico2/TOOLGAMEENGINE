@@ -512,6 +512,23 @@ void ConsoleHost::registerRenderFeatureCommands() {
   reg_.add(Command{"perf.sweep", "perf", "perf.snapshot com cada feature pesada sozinha sobre o minimal (rt.gi, rt.ao, rt.reflections, rt.shadows, gi.probes, gtao, volumetric, shadows, bloom); restaura tudo; tabela de avg/delta/p99",
                    Perm::Edit, snapArgs, [snapStart](const Parsed& p) -> Result { return snapStart(p, true); }});
 
+  reg_.add(Command{"gpu.memory", "perf", "memoria de GPU por recurso vivo (alvos, texturas, malhas), com o trecho que criou; so o tamanho pedido, sem driver nem swapchain", Perm::Read,
+                   {Arg{"max", false, "linhas (padrao 30, 1..1000)"}}, [this](const Parsed& p) -> Result {
+    long long maxN = 30;
+    if (const std::string* s = arg(p, {"max"}, "max")) if (!parseInt(*s, maxN) || maxN < 1 || maxN > 1000) return fail("bad_arg", "max: inteiro de 1 a 1000");
+    const tool::rhi::MemoryLedger* mem = ed_.gpuDev ? ed_.gpuDev->memory() : nullptr;
+    if (!mem) return fail("no_gpu", "a API ativa nao conta memoria de GPU");
+    auto mb = [](tool::u64 b) { char t[32]; std::snprintf(t, sizeof t, "%.2f", static_cast<double>(b) / 1048576.0); return std::string(t); };
+    std::string text = "memoria de GPU: " + mb(mem->total()) + " MB em " + std::to_string(mem->count()) + " recursos (pico " + mb(mem->peak()) + " MB)", rows;
+    const auto groups = mem->groups();
+    for (size_t i = 0; i < groups.size() && i < static_cast<size_t>(maxN); ++i) {
+      const auto& g = groups[i];
+      text += "\n  " + mb(g.bytes) + " MB  " + std::to_string(g.count) + "x " + g.what + (g.owner.empty() ? "" : "  [" + g.owner + "]");
+      rows += (i ? "," : "") + std::string("{\"what\":") + q(g.what) + ",\"owner\":" + q(g.owner) + ",\"count\":" + std::to_string(g.count) + ",\"bytes\":" + std::to_string(g.bytes) + "}";
+    }
+    return okText(text, "{\"total\":" + std::to_string(mem->total()) + ",\"peak\":" + std::to_string(mem->peak()) + ",\"count\":" + std::to_string(mem->count()) + ",\"groups\":[" + rows + "]}");
+  }});
+
   reg_.add(Command{"perf.soak", "perf", "corrida longa com a camera orbitando (padrao 60 s, 5..14400): quedas por minuto (>25 ms e >16.7 ms), pior quadro com a zona mais cara, crescimento de RAM/VRAM",
                    Perm::Edit, {Arg{"segundos", false, "5..14400 (padrao 60)"}, Arg{"graus", false, "graus por quadro (padrao 0.5)"}},
                    [this](const Parsed& p) -> Result {

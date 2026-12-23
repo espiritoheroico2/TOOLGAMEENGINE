@@ -23,3 +23,25 @@ TEST(pass_cpu_log_accepts_many_threads) {
   log.clear(); log.clearFrame();
   CHECK(log.entries().empty() && log.topFrame(5).empty());
 }
+
+// O contador de memoria sabe quanto existe, quem pediu, e volta a zero.
+TEST(memory_ledger_tracks_live_bytes_and_owner) {
+  tool::rhi::MemoryLedger m;
+  {
+    tool::CpuPassScope outer(nullptr, "sombra");
+    m.add(1, "alvo", 100); m.add(2, "alvo", 100);
+    { tool::CpuPassScope inner(nullptr, "bloom"); m.add(3, "alvo", 700); }
+    m.add(4, "textura", 50);
+  }
+  m.add(5, "textura", 10);
+  const auto g = m.groups();
+  CHECK(m.total() == 960u && m.count() == 5u && g.size() == 4u);
+  CHECK(g[0].owner == "bloom" && g[0].bytes == 700u);
+  CHECK(g[1].owner == "sombra" && g[1].count == 2u && g[1].bytes == 200u);
+  CHECK(g[3].owner.empty() && g[3].bytes == 10u);
+  m.add(3, "alvo", 40);   // indice reciclado: troca, nao soma
+  CHECK(m.total() == 300u && m.peak() == 960u);
+  for (tool::u32 i = 1; i <= 5; ++i) m.remove(i);
+  m.remove(99);
+  CHECK(m.total() == 0u && m.count() == 0u && m.groups().empty());
+}

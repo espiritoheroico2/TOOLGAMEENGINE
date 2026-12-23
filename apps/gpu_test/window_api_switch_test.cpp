@@ -29,6 +29,7 @@ static SR::FramePacket strip(float w) {
 static HWND hwnd(SDL_Window* w) { return (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(w), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr); }
 static bool shows(HWND h, int r, int g, int b, const char* what, bool top = false) {
   RECT c; GetClientRect(h, &c); bool ok = true;
+  SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);   // outro programa "sempre na frente" cobria a janela
   Sleep(120);
   HDC s = GetDC(nullptr);
   const POINT at[4] = {{c.right / 2, 10}, {c.right / 2, kStripH + 20}, {c.right / 2, c.bottom / 2}, {c.right - 10, c.bottom - 10}};

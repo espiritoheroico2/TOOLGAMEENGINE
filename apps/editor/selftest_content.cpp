@@ -173,21 +173,17 @@ void selfTestContent(SelfTestContext& t) {
 
   if (selfTestExtra()) selfTestExtra()(ed, check);   // linhas da janela Settings (main.cpp)
 
-  { // NTBC no project.json (ntbc_import.hpp): padroes, ida e volta e projeto antigo sem o bloco
-    ProjectSettings fresh;
-    check(!fresh.ntbc.compressOnImport && fresh.ntbc.trainSteps == 60 && fresh.ntbc.bc4SingleChannel, "NTBC: ProjectSettings defaults (off, 60 steps, BC4 on)");
-    Project np; np.root = tmp / "ntbc_proj";
+  { // compressao de texturas no project.json: padrao, ida e volta e projeto antigo com o bloco do NTBC
+    using TexMode = editor::texture_cache::Mode;
+    Project np; np.root = tmp / "texmode_proj";
     std::error_code nec; fs::create_directories(np.root, nec);
-    ProjectSettings a; a.ntbc.compressOnImport = true; a.ntbc.trainSteps = 150; a.ntbc.bc4SingleChannel = false;
-    check(a.save(np), "NTBC: project.json saved");
-    ProjectSettings b;
-    check(b.load(np) && b.ntbc.compressOnImport && b.ntbc.trainSteps == 150 && !b.ntbc.bc4SingleChannel, "NTBC: settings survive the project.json round-trip");
-    // projeto antigo: project.json sem a chave "ntbc"
-    tool::Json oldJ = a.toJson(); tool::Json stripped = tool::Json::object();
-    stripped.set("name", std::string("Antigo"));
-    ProjectSettings c; c.fromJson(stripped);
-    check(!c.ntbc.compressOnImport && c.ntbc.trainSteps == 60 && c.ntbc.bc4SingleChannel, "NTBC: an old project.json without the block loads the defaults");
-    (void)oldJ;
+    ProjectSettings a, b, c;
+    check(a.textureMode == TexMode::Quality, "Textures: the default compression is Quality (BC7)");
+    a.textureMode = TexMode::Memory;
+    check(a.save(np) && b.load(np) && b.textureMode == TexMode::Memory, "Textures: the mode survives the project.json round-trip");
+    tool::Json old = tool::Json::object(); old.set("ntbc", tool::Json::object());
+    c.fromJson(old);
+    check(c.textureMode == TexMode::Quality, "Textures: an old project.json with the NTBC block loads the default");
 
     // NTBC v3/v4 mipmaps e compatibilidade v1 legado via ntbc_import
     std::vector<tool::u8> rgb16(16u * 16u * 4u, 255u), gray16(16u * 16u * 4u, 255u), outBytes;

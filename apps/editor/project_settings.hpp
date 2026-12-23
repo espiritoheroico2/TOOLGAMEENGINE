@@ -9,7 +9,7 @@
 //
 // SEGURANCA: o arquivo e texto editavel -> toda leitura limita tamanho/quantidade e so aceita alvos conhecidos.
 #pragma once
-#include "ntbc_import.hpp"
+#include "texture_cache.hpp"
 #include "project.hpp"
 #include "project_engine_settings.hpp"
 #include "render_layers.hpp"
@@ -89,8 +89,8 @@ struct ProjectSettings {
   EngineSettings engine;
   AudioSettings audio;
   PlatformSettings platform;
-  // Compressao de texturas NTBC (Settings > Optimization And Tools). Bloco "ntbc" do project.json.
-  ntbc_import::Settings ntbc;
+  // Compressao das texturas (Settings > Optimization And Tools, texture_cache.hpp). Bloco "textures" do project.json.
+  texture_cache::Mode textureMode = texture_cache::Mode::Quality;
   // Camadas de renderizacao e LOD Dissolve por camada (salvos em project.json).
   RenderLayerRegistry renderLayers;
 
@@ -183,7 +183,7 @@ struct ProjectSettings {
       pl.set("shaderCache", platform.shaderCache);
       j.set("platformSettings", pl);
     }
-    j.set("ntbc", ntbc.toJson());
+    { Json tx = Json::object(); tx.set("compression", static_cast<double>(textureMode)); j.set("textures", tx); }
     return j;
   }
   void fromJson(const tool::Json& j) {
@@ -233,7 +233,8 @@ struct ProjectSettings {
       platform.directStorage = ser::flag(pl, "directStorage", true);
       platform.shaderCache = ser::flag(pl, "shaderCache", true);
     }
-    if (j.has("ntbc") && j["ntbc"].isObject()) ntbc = ntbc_import::Settings::fromJson(j["ntbc"]);   // projeto antigo: padroes
+    if (j.has("textures") && j["textures"].isObject())   // projeto antigo (sem o bloco, ou com o do NTBC): padrao
+      textureMode = static_cast<texture_cache::Mode>(std::clamp(static_cast<int>(ser::num(j["textures"], "compression", 1)), 0, 2));
   }
   bool save(const Project& p) const { return writeTextFile(p.root / "project.json", toJson().dump()); }
   bool load(const Project& p) {

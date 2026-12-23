@@ -134,6 +134,13 @@ int main() {
     CHECK(cache.size() <= static_cast<std::size_t>(mp::kSlots) * 2 + 8);            // entradas sem slot nao crescem sem limite
   }
 
+  {   // imagem so com blocos (DDS ou .ntbc): a miniatura le pelo texel(), nao por rgba
+    tool::Texture bc; bc.w = 4; bc.h = 4; bc.bc1Mips = {{0x00, 0xF8, 0x00, 0xF8, 0, 0, 0, 0}};   // vermelho puro
+    const auto px = mp::fitImage(bc);
+    const std::size_t c = (static_cast<std::size_t>(mp::kSize / 2) * mp::kSize + mp::kSize / 2) * 4u;
+    CHECK(px[c] == 255 && px[c + 1] == 0 && px[c + 2] == 0);
+  }
+
   std::printf("%d verificacoes, %d falhas\n", run, failed);
   return failed ? 1 : 0;
 }

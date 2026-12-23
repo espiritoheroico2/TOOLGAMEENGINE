@@ -37,7 +37,8 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 - **Entity Manager na GPU:** culling por compute, LODs gerados em segundo plano e oclusão Hi-Z (modos `gpu`, `cpu` e `off`).
 - **Iluminação:** Light Prism com luzes em clusters, sombras, GI por sondas (DDGI), ray tracing (DXR, RayQuery ou Light Prism), reflexos em espaço de tela, luz volumétrica, GTAO/SSAO e bloom.
 - **Partículas:** bibliotecas `engine/particles` e `engine/particles_ecs`, com presets e o objeto "Particles" no editor.
-- **Materiais PBR e NTBC:** materiais com clearcoat, transmission, metallic, roughness e emissão, `.obj`/`.mtl` multimaterial, Shader Nodes ligados a materiais (bake em textura na CPU). A compressão própria **NTBC** existe, mas ainda não chega à cena (ver pontos fracos).
+- **Materiais PBR:** clearcoat, transmission, metallic, roughness e emissão, `.obj`/`.mtl` multimaterial e Shader Nodes ligados a materiais (bake em textura na CPU).
+- **Compressão de texturas:** BC7, BC4 e BC1 nativos, em segundo plano e com cache em disco, também na exportação. A imagem original não é alterada.
 - **Modos 3D, 2D e Híbrido + Canvas:** escolha na criação do projeto, botão `3D`/`2D` na barra superior e UI de jogo com Canvas.
 - **Scripts em C++ nativo** (`.tool.cpp`) com recarga de DLL (`apps/editor/script_host.hpp`); exige o compilador MSVC. Uma queda no script é contida. Se ele travar, o editor grava uma cena de recuperação e pergunta se quer esperar ou fechar.
 - **Som próprio:** Principia Sound System (`third_party/PrincipiaSound`), com WAV, MP3, FLAC, Ogg Vorbis e o áudio de MKV/WebM.
@@ -47,7 +48,7 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 
 ## Pontos fracos
 
-- **NTBC não funciona de ponta a ponta:** o editor grava o `.ntbc`, mas o carregador de texturas nunca o lê; só os testes liam. Medido em 23/12: a imagem fica cerca de 6 dB pior que um BC1 simples e o arquivo é só 4% menor. O caminho está em revisão.
+- **NTBC desativado:** a compressão própria perdia em qualidade para um BC1 simples. O código que lê `.ntbc` antigo continua, mas o editor não gera mais esses arquivos.
 - **Memória no Vulkan:** o editor vazio usa 850 MB de RAM, contra 244 MB no Direct3D 12. A causa está em investigação.
 - **OpenGL é um modo de compatibilidade:** sem ray tracing, sem Entity Manager na GPU e sem tempo de GPU, e mais lento que Vulkan e D3D12.
 - **Som sem escuta:** a biblioteca nova passa nos testes automáticos, mas ninguém ainda comparou o resultado de ouvido.
