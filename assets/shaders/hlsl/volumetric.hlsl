@@ -7,8 +7,8 @@
 // 3) VolApplyMain, em resolucao cheia: amplia com 4 leituras, soma a imagem e desenha o disco do sol.
 // O deslocamento dos passos e uma matriz 4x4: a media 4x4 junta os 16 valores e nao sobra granulado em area lisa.
 // O alfa da marcha guarda a profundidade do MESMO pixel cheio que a marcha usou, para a juncao nao vazar luz nas bordas.
-#include "../lightprism/Common/Shadow.hlsli"
-#include "../lightprism/Common/PointShadow.hlsli"
+#include "engine_sun_shadow.hlsli"
+#include "engine_point_shadow.hlsli"
 
 struct VolLocal {
   float4 posRange;     // xyz = posicao; w = alcance do feixe

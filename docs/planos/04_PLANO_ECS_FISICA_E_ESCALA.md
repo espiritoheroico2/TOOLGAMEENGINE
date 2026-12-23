@@ -83,4 +83,6 @@
 3. **Subida de Carga, Partida & Determinismo Multi-View:**
    - Otimizar registro/criação inicial em lote de `100k`–`1M` entidades (pré-alocação de `storages_`, `worldMat` e proxies do EM para reduzir tempo de partida serial de ~0,7 s–minutos com UI).
    - Investigar e eliminar o desvio de 1 pixel (3 bytes) entre processos na vista `Scene` reportado na revisão do doc 19 (garantindo determinismo de threads/rasterização).
-   - Reexecutar a matriz de validação (`10k`, `50k`, `100k`, `1M` em `--instances`, `--ecs-mover` e `--ecs` com física) em Vulkan e D3D12 medindo mediana, p99 e Working Set RAM privado.
+   - Reexecutar a matriz de validação (`10k`, `50k`, `100k`, `1M` em `--instances`, `--ecs-mover` e `--ecs` com física) em Vulkan e D3D12 medindo mediana, p95, p99 e Working Set RAM privado, com casos separados: parado, em movimento, animado e com física. Nenhum número de escala é prometido antes desta matriz.
+4. **`SimLod` no laço de simulação:** hoje só os testes o usam. Ligar por sistema (IA, animação e física), com medição, depois do item 2.
+5. **Precisão longe da origem:** medir a tremulação além de 8 km antes de decidir por setores de 64 bits com desenho relativo à câmera.

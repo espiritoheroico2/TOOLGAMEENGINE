@@ -1,3 +1,4 @@
+// Versao da ENGINE da ClusterLighting.hlsli da Light Prism: soma a sombra das luzes locais e a do sol por raio.
 // Lado do pixel: lê a lista compacta do cluster e avalia só as luzes que importam.
 // Substitui o laço global de ForwardLighting.hlsli. Funciona igual com a lista vinda da GPU ou do CPU fallback.
 //
@@ -5,18 +6,18 @@
 #ifndef LP_CLUSTER_LIGHTING_HLSLI
 #define LP_CLUSTER_LIGHTING_HLSLI
 
-#include "PBR.hlsli"
-#include "LightBindings.hlsli"
-#include "Cluster.hlsli"
+#include "../lightprism/Common/PBR.hlsli"
+#include "../lightprism/Common/LightBindings.hlsli"
+#include "../lightprism/Common/Cluster.hlsli"
 
-// Defina LP_ENABLE_CSM antes de incluir para aplicar as sombras em cascata ao sol (veja Shadow.hlsli).
+// Defina LP_ENABLE_CSM antes de incluir para aplicar as sombras em cascata ao sol (veja engine_sun_shadow.hlsli).
 #ifdef LP_ENABLE_CSM
-#include "Shadow.hlsli"
+#include "engine_sun_shadow.hlsli"
 #endif
 
-// Defina LP_ENABLE_POINT_SHADOWS para sombras de pontuais/spot feitas pela engine (PointShadow.hlsli).
+// Defina LP_ENABLE_POINT_SHADOWS para sombras de pontuais/spot feitas pela engine (engine_point_shadow.hlsli).
 #ifdef LP_ENABLE_POINT_SHADOWS
-#include "PointShadow.hlsli"
+#include "engine_point_shadow.hlsli"
 #endif
 
 cbuffer ClusterGridCB : register(b5) { ClusterGrid ClusterGridData; };

@@ -1,5 +1,5 @@
 // ToolEngine - shader PBR com a iluminacao da Light Prism (entradas: VSMain, PSMain).
-// Os modulos da LightPrism estao em assets/shaders/lightprism (copia de third_party/LightPrism/shaders; Shadow.hlsli adaptado).
+// Os modulos da LightPrism estao em assets/shaders/lightprism (copia fiel de third_party/LightPrism/shaders).
 // Registradores (unicos por tipo): t0 AlbedoMap; t1/t2 luzes pontuais/spot; t3..t6 mapas de sombra das cascatas;
 // t8/t9 clusters (LightGrid, LightIndexList); t17 Instances (VS); t15 IblBrdfLut; b0 Globals; b1 sol; b2 CSM; b3 ambiente (IBL SH9); b4 FrameBuffer (so VS);
 // b5 ClusterGrid; b6 ObjectBuffer (so VS); b7 PointShadowCB; t10..t13 mapas de sombra de pontuais/spot.
@@ -7,8 +7,8 @@
 // Contagem medida no SPIR-V (VS: b4, b6 = 2; PS: b0,b1,b2,b3,b5,b7 + b6 = 7; total 9). Para caber em 8, a neblina
 // (fogColor/fogParams, constantes por objeto) vai do VS para o PS por nointerpolation, e o PS NAO le b6: total 2 + 6 = 8.
 #define LP_ENABLE_CSM
-#define LP_ENABLE_POINT_SHADOWS // sombras de pontuais/spot da engine (lightprism/Common/PointShadow.hlsli)
-#include "../lightprism/Common/ClusterLighting.hlsli"
+#define LP_ENABLE_POINT_SHADOWS // sombras de pontuais/spot da engine (engine_point_shadow.hlsli)
+#include "engine_cluster_lighting.hlsli"
 #include "../lightprism/Common/Ibl.hlsli"
 #include "../lightprism/Common/Tonemap.hlsli"
 #include "../lightprism/Common/SssBurley.hlsli"

@@ -4,24 +4,24 @@
 //   t0  GBuffer0 (RGBA8: rgb=albedo, a=receiveShadow)
 //   t1  PointLightsBuffer (LightBindings.hlsli)
 //   t2  SpotLightsBuffer  (LightBindings.hlsli)
-//   t3..t6  CsmMap0..3    (Shadow.hlsli)
+//   t3..t6  CsmMap0..3    (engine_sun_shadow.hlsli)
 //   t7  GBuffer1 (RGBA16F: xy=OctEncode(N), z=roughness, w=metallic)
-//   t8  LightGrid         (ClusterLighting.hlsli)
-//   t9  LightIndexList    (ClusterLighting.hlsli)
-//   t10..t13 PointShadowMap0..3 (PointShadow.hlsli)
+//   t8  LightGrid         (engine_cluster_lighting.hlsli)
+//   t9  LightIndexList    (engine_cluster_lighting.hlsli)
+//   t10..t13 PointShadowMap0..3 (engine_point_shadow.hlsli)
 //   t14 AoMap
 //   t15 IblBrdfLut        (Ibl.hlsli)
 //   t16 IblPrefiltered    (Ibl.hlsli, unused by shader)
 //   t17 GBuffer2 (RGBA16F: rgb=emissive, a=packed(sssIdx | clearcoat2b<<6))
 //   t18 DepthTex (D32F/R32F depth)
-//   t20 SunVisMap         (Shadow.hlsli)
+//   t20 SunVisMap         (engine_sun_shadow.hlsli)
 //   t21 GiMap
 //   t22 SssProfiles
 //   s1  TexBilinear (BRDF LUT), s2 IblSampler (Ibl.hlsli)
 
 #define LP_ENABLE_CSM
 #define LP_ENABLE_POINT_SHADOWS
-#include "../lightprism/Common/ClusterLighting.hlsli"
+#include "engine_cluster_lighting.hlsli"
 #include "../lightprism/Common/Ibl.hlsli"
 #include "../lightprism/Common/Tonemap.hlsli"
 #include "../lightprism/Common/SssBurley.hlsli"

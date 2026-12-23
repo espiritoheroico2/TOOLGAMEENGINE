@@ -22,9 +22,9 @@ Os planos `00` a `05` são a consolidação de 14/12; os planos `07` a `14` vier
 | **09** | [`09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md`](09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md) | **Sprite e Sprite Editor** | Sprite branco e editor novo sobre o SpriteUI. | *Parcial: lote 1 feito; editor novo pendente (22/12)* |
 | **10** | [`10_PLANO_ANIMACAO.md`](10_PLANO_ANIMACAO.md) | **Animacao** | Timeline, glTF com ossos, skinning GPU, API de script. | *Planejado; nada dos lotes novos (22/12)* |
 | **11** | [`11_PLANO_MCP_FERRAMENTAS.md`](11_PLANO_MCP_FERRAMENTAS.md) | **MCP e ferramentas** | Expansão da ponte MCP: mais comandos e acesso aos scripts. | *Lote 1 feito; lotes 2 a 4 pendentes (22/12)* |
-| **12** | [`12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md`](12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) | **Arquitetura** | Ordem e critérios das 10 etapas, a partir das duas auditorias externas. | *Etapa 1: build e testes feitos; Etapa 2 em andamento (22/12)* |
+| **12** | [`12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md`](12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) | **Arquitetura** | Ordem e critérios das 10 etapas, a partir das duas auditorias externas. | *Etapas 1 e 2 escritas; Etapa 3 parcial (22/12)* |
 | **13** | [`13_PLANO_NEWTOON_GPU.md`](13_PLANO_NEWTOON_GPU.md) | **Física** | Física simples na GPU, com botão "Newtoon on GPU" em Settings e escolha por objeto. | *Planejado, sem código (22/12)* |
-| **14** | [`14_PLANO_PENDENCIAS_E_ESTABILIDADE.md`](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) | **Ordem atual** | Pendências, estabilidade e travadas. | *Em execução (22/12)* |
+| **14** | [`14_PLANO_PENDENCIAS_E_ESTABILIDADE.md`](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) | **Ordem atual** | Pendências, estabilidade e travadas. | *Em execução; inclui as duas auditorias de 22/12, conferidas no código* |
 
 **Planos acrescentados depois:** [07](07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md), [08](08_PLANO_GI_LIGHTPRISM_V2.md), [09](09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md), [10](10_PLANO_ANIMACAO.md), [11](11_PLANO_MCP_FERRAMENTAS.md), [12](12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md), [13](13_PLANO_NEWTOON_GPU.md) e [14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). **A ordem de trabalho atual está no plano 14**; o 12 detalha as etapas de arquitetura.
 

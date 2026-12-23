@@ -1,7 +1,7 @@
 # 12 — Melhoria de arquitetura em 10 etapas (ToolEngine + Light Prism)
 
 > Criado em 2026-12-22. Planejado por Claude (Opus) e Gemini Neon, a partir de duas auditorias externas conferidas contra o código atual.
-> **Estado (22/12/2026):** Etapa 1 com build e testes feitos às 21:34 (selftest 1.161/0, ctest 140/141), faltando conferir os baselines S0 a S3; Etapa 2 em andamento, com a causa encontrada. Etapas 3 a 10 não iniciadas.
+> **Estado (22/12/2026):** Etapa 1 com build e testes feitos às 21:34 (selftest 1.161/0, ctest 140/141), faltando conferir os baselines S0 a S3; Etapa 2 escrita; Etapa 3 parcial (OpenGL corrigido em teste isolado; 6 shaders divergentes abertos). Etapas 4 a 10 não iniciadas. As duas auditorias de 22/12 estão conferidas na seção 5 do [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md).
 
 **Fontes**
 
@@ -63,8 +63,8 @@ A ordem segue três regras:
 ## 4. Regras de execução
 
 - **Papéis:** Opus e Gemini Neon planejam e revisam. Hydrogen e Helium programam, em arquivos disjuntos. Claude valida, compila e testa.
-- **Segunda opinião:** todo diagnóstico e toda conclusão de etapa passam pelo Neon.
-- **Build:** um por lote, Release, `--parallel 5`, com o editor fechado.
+- **Segunda opinião:** todo diagnóstico e toda conclusão de etapa passam pelo Neon, quando houver créditos. Sem ele, a conferência é na documentação oficial.
+- **Build:** um só, depois das etapas 3 a 8 (ordem de 22/12), Release, `--parallel 5`, com o editor fechado. Antes dele, testes isolados fora de `out/`.
 - **Testes por bloco:** `ctest` completo e `ToolEditor.exe --selftest`. Nenhum check é afrouxado para passar.
 - **Git:** o usuário faz commit e push. Remoções vão para `C:\Notused`, com confirmação.
 - **Cena de medição:** `Meu Jogo2` pode ser aberta e medida, nunca salva.
@@ -174,7 +174,7 @@ O `Present` é o sintoma. A amostragem da pilha da thread principal mostrou que 
 - **Trabalho:**
   1. Fonte única em `third_party/LightPrism/shaders`. O espelho em `assets/` é gerado e conferido por SHA-256 no `ctest`.
   2. Reconciliar os 6 divergentes: `ClusterCullCount`, `ClusterCullFill`, `Cluster.hlsli`, `ClusterLighting.hlsli`, `Ibl.hlsli`, `Shadow.hlsli`. O que é da engine vira macro ou vai para `engine_shadows.hlsli`. `PointShadow.hlsli` fica na engine.
-  3. Corrigir `gpu_test_opengl`.
+  3. Corrigir `gpu_test_opengl`. **Feito em 22/12,** provado em executável isolado nas três APIs; falta o `ctest` do build único.
   4. `check_bindings.py` reprova qualquer pipeline acima de 8 UBOs ou 8 SSBOs dinâmicos. Hoje a contagem não cobre todos os pipelines.
   5. Tratar os avisos X3571, X3577, X4000 e X4714.
 - **Aceite:** `ctest` totalmente verde, incluindo OpenGL; editar só o espelho faz o teste falhar; diferença máxima de 1/255 por canal antes e depois, em D3D12 e em Vulkan.
@@ -204,6 +204,7 @@ O `Present` é o sintoma. A amostragem da pilha da thread principal mostrou que 
 ### Etapa 7 — Contextos do `Editor` e fronteira com a engine
 
 - **Objetivo:** dividir `Editor` por responsabilidade.
+- **Antes:** inventário dos campos de `Editor` por quem lê e quem escreve. Sem singletons nem `EditorManager`.
 - **Trabalho:** extrair, um por lote, `EditorUiContext`, `EditorSessionContext`, `EditorSceneContext` e `EditorRenderContext`; criar `tool::scene_components` e `tool::scene_sync`.
 - **Ajuste sobre a auditoria:** não mover `components.hpp` e `em_sync.hpp` direto para `tool::scene`, porque isso faria a cena depender de render, áudio e editor.
 - **Aceite:** projetos antigos abrem e salvam igual; ordem de destruição dos recursos de GPU preservada; painéis sem incluir `gpu_renderer.hpp`.

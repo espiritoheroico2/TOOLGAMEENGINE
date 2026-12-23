@@ -1,16 +1,15 @@
 // Sombras de luzes PONTUAIS e SPOT feitas pela engine (a Light Prism so tem CSM do sol).
 // Espelha o caminho da CPU (SoftRenderer::faceVisibility): mesma escolha de face, mesma projecao, mesmo PCF 3x3 e o
-// mesmo viés (ao longo da normal e constante em metros). Este arquivo fica em lightprism/Common so por organizacao:
-// NAO e um arquivo da biblioteca Light Prism.
+// mesmo viés (ao longo da normal e constante em metros).
 //
 // Layout: cada luz com sombra tem uma textura R x (6R) (R32F). As 6 faces ficam empilhadas em y (face f = linhas
 // [f*R, f*R+R)); spot usa so a face 0. Profundidade = distancia ao longo do eixo da face.
 //
-// Defina LP_ENABLE_POINT_SHADOWS antes de incluir ClusterLighting.hlsli (como LP_ENABLE_CSM).
+// Defina LP_ENABLE_POINT_SHADOWS antes de incluir engine_cluster_lighting.hlsli (como LP_ENABLE_CSM).
 #ifndef LP_POINT_SHADOW_HLSLI
 #define LP_POINT_SHADOW_HLSLI
 
-#include "LightTypes.hlsli"
+#include "../lightprism/Common/LightTypes.hlsli"
 
 #define LP_MAX_POINT_SHADOWS 4
 

@@ -257,7 +257,7 @@ static void TestShaderMirrors() {
     const std::string ibl = ReadFile(root + "/Common/Ibl.hlsli");
     const std::string ssao = ReadFile(root + "/PostProcess/Ssao.compute.hlsl");
     CHECK(!ibl.empty() && !ssao.empty());
-    for (const char* tok : {"register(b3)", "register(t3)", "register(t4)", "register(s2)", "float4 sh[9]", "float  intensity;",
+    for (const char* tok : {"register(b3)", "register(t16)", "register(t15)", "register(s2)", "float4 sh[9]", "float  intensity;",
                             "float  specularMaxMip;", "n.x * n.x - n.y * n.y", "3.0 * n.z * n.z - 1.0", "IblDominantDirFactor"})
         CHECK(ibl.find(tok) != std::string::npos);
     const std::string kernelDecl = "Kernel[LP_MAX_KERNEL]";

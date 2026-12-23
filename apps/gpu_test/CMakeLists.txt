@@ -82,6 +82,21 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/third_party/fidelityfx/include/ffx_api.hpp)
   set_tests_properties(fsr4_vulkan PROPERTIES LABELS gpu SKIP_REGULAR_EXPRESSION "SKIP: FSR 4" WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 endif()
 
+# Interface do editor na GPU: centenas de desenhos por quadro sem gastar o heap de samplers do D3D12, e o filtro de cada imagem.
+if(WIN32 AND TOOL_WITH_SPRITEUI)
+  add_executable(ui_gpu_test ui_gpu_test.cpp)
+  target_link_libraries(ui_gpu_test PRIVATE SpriteUi::SpriteUI tool::rhi_diligent tool::render SDL3::SDL3-static)
+  tool_copy_vulkan_dxc_dlls(ui_gpu_test)
+  set(_ui_apis vulkan opengl)
+  if(TOOL_WITH_D3D12)
+    list(APPEND _ui_apis d3d12)
+  endif()
+  foreach(_api ${_ui_apis})
+    add_test(NAME ui_gpu_${_api} COMMAND ui_gpu_test ${_api})
+    set_tests_properties(ui_gpu_${_api} PROPERTIES LABELS gpu TIMEOUT 60 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+  endforeach()
+endif()
+
 # Fumaca do editor em janela real: nenhum outro teste abre o ToolEditor com swapchain.
 find_package(Python3 COMPONENTS Interpreter)
 if(WIN32 AND Python3_Interpreter_FOUND)

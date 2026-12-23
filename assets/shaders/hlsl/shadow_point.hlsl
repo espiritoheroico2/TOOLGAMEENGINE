@@ -1,4 +1,4 @@
-// Passe de profundidade para sombras de luzes pontuais e spot (ver lightprism/Common/PointShadow.hlsli).
+// Passe de profundidade para sombras de luzes pontuais e spot (ver engine_point_shadow.hlsli).
 // Grava a DISTANCIA ao longo do eixo da face (clip.w da perspectiva), nao o z normalizado: o teste de sombra compara
 // distancias, igual a SoftRenderer (CPU), e assim o viés em metros fica o mesmo nos dois caminhos.
 cbuffer ShadowBuffer : register(b0) { float4x4 lightViewProj; };
