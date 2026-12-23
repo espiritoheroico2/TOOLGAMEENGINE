@@ -553,7 +553,10 @@ bool applyExportFormRequest(editor::Editor& ed, int id, bool on, int index, cons
 bool applyTexturePlatformFormRequest(editor::Editor& ed, int id, bool on, int index) {
   if (id == kTexMode) { ed.projSettings.textureMode = static_cast<editor::texture_cache::Mode>(std::clamp(index, 0, 2)); ed.projSettings.save(ed.project); return true; }
   if (id == kTexOnExport) { ed.projSettings.exportPreset.compressAssets = on; ed.projSettings.save(ed.project); return true; }
-  if (id == kTexRecompress) { ed.lib.recompressTextures(); ed.requestFrame(); return true; }
+  if (id == kTexRecompress) {
+    ed.lib.recompressTextures(); ed.requestFrame();
+    ed.statusLine = editor::T("Compressed copies deleted. The textures in use are being compressed again."); return true;
+  }
   if (id == kPlatDirectStorage) { ed.projSettings.platform.directStorage = on; ed.projSettings.save(ed.project); return true; }
   if (id == kPlatShaderCache) { ed.projSettings.platform.shaderCache = on; ed.projSettings.save(ed.project); return true; }
   return false;

@@ -150,7 +150,7 @@ void addTextureRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
   rows.push_back(Head(T("Texture compression")));
   rows.push_back(tip(Radio(kTexMode, T("Compression mode"), {T("Off"), T("Quality (BC7)"), T("Memory (BC1)")}, static_cast<int>(ed.projSettings.textureMode)),
                      "Quality uses 4x less video memory than the original image. Memory uses 8x less, with visible loss; transparent images and normal maps stay in BC7. Gray maps use BC4 (8x less) in both."));
-  rows.push_back(tip(Check(kTexOnExport, T("Compress textures on export"), ed.projSettings.exportPreset.compressAssets),
+  rows.push_back(tip(Check(kTexOnExport, T("Compress on export"), ed.projSettings.exportPreset.compressAssets),
                      "The exported game opens with the textures already compressed. With the mode Off, the export uses Quality."));
   rows.push_back(tip(Btn(kTexRecompress, T("Recompress all textures"), ed.lib.compressingTextures()),
                      "Use it if a texture looks wrong. Deletes the compressed copies and makes them again from the original images, which are never changed."));
@@ -529,7 +529,7 @@ void addExportRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
   rows.push_back(Head(T("Export Preset")));
   rows.push_back(Drop(kExpPlatform, T("Target platform"), std::move(plats), ex.platform));
   rows.push_back(Txt(kExpAppName, T("Executable name"), std::string(ex.appName)));
-  rows.push_back(Check(kExpCompress, T("Compress textures on export"), ex.compressAssets));
+  rows.push_back(Check(kExpCompress, T("Compress on export"), ex.compressAssets));
   rows.push_back(Check(kExpStrip, T("Strip editor data"), ex.stripEditorData));
   rows.push_back(Btn(kExpOpenWindow, T("Open Export Game window")));
 }

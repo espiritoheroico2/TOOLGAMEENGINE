@@ -1,7 +1,7 @@
 # 12 — Melhoria de arquitetura em 10 etapas (ToolEngine + Light Prism)
 
 > Criado em 2026-12-22. Planejado por Claude (Opus) e Gemini Neon, a partir de duas auditorias externas conferidas contra o código atual.
-> **Estado (22/12/2026):** Etapa 1 com build e testes feitos às 21:34 (selftest 1.161/0, ctest 140/141), faltando conferir os baselines S0 a S3; Etapa 2 feita; Etapa 3 quase completa (OpenGL e shaders unificados aprovados no build de 23/12; faltam os avisos X3571, X3577, X4000 e X4714 do compilador). Etapa 4 em andamento (lotes E1 a E3 do plano 14 no código; E4 em andamento). Etapas 5 a 9 não iniciadas. Etapa 10: só o primeiro passo do render graph, os alvos sob demanda (ver plano 03). Os baselines S0 a S3 da etapa 1 continuam sem conferência. As duas auditorias de 22/12 estão conferidas na seção 5 do [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md).
+> **Estado (23/12/2026):** Etapa 1 com build e testes feitos às 21:34 (selftest 1.161/0, ctest 140/141), faltando conferir os baselines S0 a S3; Etapa 2 feita; Etapa 3 quase completa (OpenGL e shaders unificados aprovados no build de 23/12; faltam os avisos X3571, X3577, X4000 e X4714 do compilador). Etapa 4 feita (lotes E1 a E4 do plano 14). Etapa 5 em andamento (E5, partes 1 e 2). Etapa 6 feita, menos o gate local único. Etapa 7 só com o inventário dos campos. Etapa 8 em andamento junto com o render graph da etapa 10, começando pelo bloom. Etapa 9 não iniciada. Etapa 10: passos 1 e 2 do render graph feitos (ver "Ordem de execução" no plano 03). Os baselines S0 a S3 da etapa 1 continuam sem conferência. As duas auditorias de 22/12 estão conferidas na seção 5 do [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md).
 
 **Fontes**
 
@@ -202,6 +202,7 @@ O `Present` é o sintoma. A amostragem da pilha da thread principal mostrou que 
 - **Objetivo:** rodar só a parte afetada durante o trabalho, sem perder a suíte completa.
 - **Trabalho:** `SelfTestRegistry` com 6 suítes (projeto e assets; cena, ECS e play; render; painéis; scripts; world builder); manter `--selftest-filter`; gate local único (build, bindings, `ctest`, selftest); atualizar índice, `BOOK.md`, `README.md` e comentários defasados do CMake.
 - **Aceite:** contagem total de checks igual ou maior; cada suíte roda sozinha; CI remota só se o usuário quiser.
+- **Estado (23/12):** feito com sete suítes, pelo tema dos arquivos que já existiam: `project` 214 verificações, `play` 242, `world` 80, `render` 90, `light` 335, `rt` 152 e `content` 64. A soma é 1.177, igual à rodada completa. Rodar separado mostrou dois testes que dependiam de objetos criados por outra parte; os dois foram corrigidos. Falta o gate local único.
 
 ### Etapa 7 — Contextos do `Editor` e fronteira com a engine
 
@@ -218,6 +219,7 @@ O `Present` é o sintoma. A amostragem da pilha da thread principal mostrou que 
 - **Trabalho:** trocar o cache de malhas por ponteiro (`const Mesh*`) por identificador com geração, para uma malha recriada no mesmo endereço não reaproveitar dados velhos; mover a implementação para `.cpp` em biblioteca estática; extrair primeiro pós-processo, AO, volumétrico/SSR e DDGI; depois RT, sombras/espelho e geometria.
 - **Aceite:** diferença máxima de 1/255 por canal antes e depois, em cada backend; tempos de CPU e GPU dentro do ruído; nenhuma mudança de comportamento no mesmo lote.
 - **Risco:** barreiras de recurso no Vulkan. Rodar com validação ligada.
+- **Junto com o render graph (decisão de 23/12):** cada passe extraído já declara leitura e escrita. A ordem dos passes está no [plano 03](03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md). O corte automático e o reaproveitamento de memória continuam na etapa 10.
 
 ### Etapa 9 — GI e AO da Light Prism
 

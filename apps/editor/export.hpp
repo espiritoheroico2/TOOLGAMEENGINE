@@ -94,7 +94,7 @@ inline Result exportGame(const Project& proj, const ProjectSettings& s, int plat
   if (!copyTree(editorDir / "assets", folder / "assets", r.err, r.bytes, r.files)) return r;
   if (!copyTree(proj.root, folder / "Data" / "Project", r.err, r.bytes, r.files)) return r;
 
-  // "Compress textures on export": o pacote leva os caches e o modo que os le; desligado, o jogo usa as imagens como estao.
+  // "Compress on export": o pacote leva os caches e o modo que os le; desligado, o jogo usa as imagens como estao.
   {
     ProjectSettings out = s;
     Project packed; packed.root = folder / "Data" / "Project";

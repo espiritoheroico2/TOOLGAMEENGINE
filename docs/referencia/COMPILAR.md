@@ -37,6 +37,7 @@ Comandos: `cmake --preset <nome> && cmake --build --preset <nome>`. CMake 3.25 o
 - Editor: `ctest --preset editor`, ou, no build de `out/`, `ctest --test-dir out -C Release`
 - Memoria e fuzzers (Windows): `cmake --preset asan-msvc && cmake --build --preset asan-msvc`; depois rode `tool_tests`, os outros executaveis de teste e `fuzz_<alvo> [iteracoes] [semente]` com `VC\Tools\MSVC\<versao>\bin\Hostx64\x64` no PATH (DLL do ASan)
 - Selftest do editor: `"Projeto Final/ToolEditor.exe" --selftest`
+- Só uma parte: acrescente `--selftest-suite project`, `play`, `world`, `render`, `light`, `rt` ou `content`. Antes de entregar, rode o completo: é ele que mostra se uma parte estraga a seguinte.
 - Estado no build de 23/12 (08:20): selftest 1.176/0; ctest 169 de 170 (`window_api_switch` precisa da janela à frente).
 - O editor usa `editor_state.hpp` pré-compilado (cerca de 1,8 GB em `out/`). Para conferir includes ou poupar disco: `-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON`.
 

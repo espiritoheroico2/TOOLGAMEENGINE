@@ -44,15 +44,15 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 - **Som próprio:** Principia Sound System (`third_party/PrincipiaSound`), com WAV, MP3, FLAC, Ogg Vorbis e o áudio de MKV/WebM.
 - **Narrative Controller + Narrative Code:** editor de grafos com 33 tipos de blocos, [30 fluxos prontos](docs/NARRATIVE_30_FLUXOS.md) e geração de código C++ em 6 fases.
 - **Console e MCP:** console com comandos, canal externo por pipe nomeado e ponte MCP (`ToolEditor.exe --mcp`) com acesso confinado aos arquivos do projeto.
-- **Testes:** `tests/` (núcleo), `apps/editor/tests/` (editor), `apps/gpu_test`, `ToolEditor --selftest` e fuzzers em `tests/fuzz/`. No build Release de 23/12/2026 (08:20): selftest com 1.176 verificações e nenhuma falha; `ctest` com 169 de 170. O que faltou, `window_api_switch`, falha quando outra janela cobre a do teste; no build anterior passou. Mais cedo no mesmo dia, o núcleo passou no AddressSanitizer (preset `asan-msvc`).
+- **Testes:** `tests/` (núcleo), `apps/editor/tests/` (editor), `apps/gpu_test`, `ToolEditor --selftest` e fuzzers em `tests/fuzz/`. No build Release de 23/12/2026 (11:48): selftest com 1.177 verificações e nenhuma falha; `ctest` com 171 de 171. O `window_api_switch` sai como pulado quando outra janela cobre a do teste. `--selftest-suite` roda uma parte só. Mais cedo no mesmo dia, o núcleo passou no AddressSanitizer (preset `asan-msvc`).
 
 ## Pontos fracos
 
 - **NTBC desativado:** a compressão própria perdia em qualidade para um BC1 simples. O código que lê `.ntbc` antigo continua, mas o editor não gera mais esses arquivos.
-- **Memória no Vulkan:** o editor vazio usa 850 MB de RAM, contra 244 MB no Direct3D 12. A causa está em investigação.
+- **Memória no Vulkan:** o editor quase vazio usa 359 MB de RAM, contra 251 MB no Direct3D 12. Antes eram 874 MB: o FSR 4 era preparado na abertura, mesmo desligado.
 - **OpenGL é um modo de compatibilidade:** sem ray tracing, sem Entity Manager na GPU e sem tempo de GPU, e mais lento que Vulkan e D3D12.
 - **Som sem escuta:** a biblioteca nova passa nos testes automáticos, mas ninguém ainda comparou o resultado de ouvido.
-- **Arquivos muito grandes:** `gpu_renderer.hpp` e `editor_state.hpp` passam de 4 mil linhas. Um verificador impede que cresçam. Seis cabeçalhos do editor e o autoteste já foram divididos.
+- **Arquivos muito grandes:** `gpu_renderer.hpp` e `editor_state.hpp` passam de 4 mil linhas. Um verificador impede que cresçam. O autoteste e a maior parte dos cabeçalhos grandes do editor já foram divididos.
 - **Animação esquelética:** o importador glTF ignora ossos, animações e parte das texturas (embutidas, metálico/rugosidade e oclusão) (`engine/assets/include/tool/assets/gltf.hpp`), o skinning roda só na CPU e não há timeline.
 - **Frame generation** não está integrada; a opção aparece desabilitada.
 - **Espelho planar:** partículas não entram no reflexo.

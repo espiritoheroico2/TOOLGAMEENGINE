@@ -1,5 +1,5 @@
 add_executable(tool_tests main.cpp test_core.cpp test_debug.cpp test_ecs.cpp test_events.cpp test_scene.cpp
-  test_input.cpp test_audio.cpp test_backends.cpp test_render.cpp test_json.cpp test_narrative.cpp test_mod.cpp test_net.cpp test_pack.cpp test_assets_smoke.cpp test_import_models.cpp test_import_weld.cpp test_physics.cpp test_project_paths.cpp test_newtoon_jobs.cpp test_newtoon_bvh.cpp test_newtoon_advanced.cpp test_newtoon_2d.cpp test_newtoon_module_smoke.cpp test_frustum_cull.cpp test_instance_batch.cpp test_render_helpers.cpp test_entity_manager.cpp test_pass_cpu_log.cpp test_ntbc.cpp test_bc_encode.cpp test_lazy_target.cpp test_screen_plan.cpp test_probe_atlas.cpp test_gi_probes.cpp)
+  test_input.cpp test_audio.cpp test_backends.cpp test_render.cpp test_json.cpp test_narrative.cpp test_mod.cpp test_net.cpp test_pack.cpp test_assets_smoke.cpp test_import_models.cpp test_import_weld.cpp test_physics.cpp test_project_paths.cpp test_newtoon_jobs.cpp test_newtoon_bvh.cpp test_newtoon_advanced.cpp test_newtoon_2d.cpp test_newtoon_module_smoke.cpp test_frustum_cull.cpp test_instance_batch.cpp test_render_helpers.cpp test_entity_manager.cpp test_pass_cpu_log.cpp test_ntbc.cpp test_bc_encode.cpp test_lazy_target.cpp test_screen_plan.cpp test_render_graph.cpp test_frame_graph.cpp test_post_passes.cpp test_volumetric_pass.cpp test_ssr_sss_pass.cpp test_ao_pass.cpp test_particle_emission_pass.cpp test_probe_atlas.cpp test_gi_probes.cpp)
 target_link_libraries(tool_tests PRIVATE tool::scene tool::platform tool::audio tool::render tool::narrative tool::mod tool::net tool::pack tool::assets tool::physics)
 if(TOOL_WITH_SDL3)
   target_link_libraries(tool_tests PRIVATE tool::platform_sdl3)
@@ -15,6 +15,8 @@ add_test(NAME tool_tests COMMAND tool_tests)
 # O nucleo inteiro numa thread so (lei 110): nada pode depender de haver workers.
 add_test(NAME Core.SingleThread COMMAND tool_tests)
 set_tests_properties(Core.SingleThread PROPERTIES ENVIRONMENT TOOL_THREADS=1)
+# Os dois rodam o mesmo executavel e usam as mesmas pastas temporarias: nunca ao mesmo tempo.
+set_tests_properties(tool_tests Core.SingleThread PROPERTIES RESOURCE_LOCK tool_tests_temp)
 
 # Teste de escala da fisica (100k corpos 3D/2D): alvo separado, sem add_test (rodar manualmente).
 add_executable(tool_newtoon_scale_test newtoon_scale_test.cpp)

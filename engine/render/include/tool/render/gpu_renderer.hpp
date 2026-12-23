@@ -1,6 +1,16 @@
 // ToolEngine - GpuRenderer: desenha a cena 3D iluminada (PBR) sobre o RHI (Diligent: Vulkan / D3D12).
 #pragma once
 #include "tool/core/parallel.hpp"
+#include "tool/render/ao_pass.hpp"
+#include "tool/render/bloom_pass.hpp"
+#include "tool/render/emission_pass.hpp"
+#include "tool/render/frame_graph.hpp"
+#include "tool/render/fxaa_pass.hpp"
+#include "tool/render/particle_pass.hpp"
+#include "tool/render/postfx_pass.hpp"
+#include "tool/render/ssr_pass.hpp"
+#include "tool/render/sss_pass.hpp"
+#include "tool/render/volumetric_pass.hpp"
 #include "tool/render/lazy_target.hpp"
 #include "tool/render/screen_plan.hpp"
 #include "tool/render/pass_cpu_log.hpp"
@@ -138,10 +148,6 @@ struct ShadowCB { Mat4 lightViewProj; };
 struct ShadowInstanceGPU { Mat4 world; };
 // Instancia do prepasso (80 B): matriz de mundo + (metalico, rugosidade, -, -), lido por prepass.hlsl para gravar o material no GBuf.
 struct PrepassInstanceGPU { Mat4 world; f32 mat[4]; };
-struct BloomCB { f32 srcSize[2]; f32 haloSize[2]; f32 dir[2]; f32 threshold, strength; };
-struct SssSeparableCB { Mat4 viewProj; f32 screenInfo[4]; f32 blurDir[4]; };
-struct SssMaskInstGPU { Mat4 world; f32 scatterRadius[4]; };
-static_assert(sizeof(SssSeparableCB) == 96 && sizeof(SssMaskInstGPU) == 80, "layout do SSS separavel");
 // Culling GPU (frustum_cull.hlsl): planos do frustum e descritor de lote (32 B, igual a CullBatch do HLSL).
 struct CullCB { f32 planes[6][4]; };
 struct CullBatchGPU { u32 first, count, indexCount, argsIndex; f32 sphere[4]; };
@@ -160,21 +166,9 @@ inline constexpr u32 kHizMaxLevels = 12;
 // no compute com Texture2D.Load (setTexture em pipeline de compute). Ver docs/planos/34_OCLUSAO_GPU.md.
 struct HizSet { rhi::TextureId lvl[kHizMaxLevels], depth; u32 n = 0; u64 lastUse = 0; };
 static_assert(sizeof(OccBatchCB) == 48 && sizeof(OccCB) == 96 && sizeof(HizCB) == 16, "layout dos cbuffers da oclusao GPU");
-static_assert(sizeof(FrameCB) == 256 && sizeof(ObjectCB) == 160 && sizeof(ShadowCB) == 64 && sizeof(ShadowInstanceGPU) == 64 && sizeof(BloomCB) == 32, "layout de cbuffer");
+static_assert(sizeof(FrameCB) == 256 && sizeof(ObjectCB) == 160 && sizeof(ShadowCB) == 64 && sizeof(ShadowInstanceGPU) == 64, "layout de cbuffer");
 static_assert(sizeof(InstanceGPU) == sizeof(ObjectCB), "layout de instancia deve bater com ObjectCB");
 
-// Particulas (particles.hlsl): um quad por particula (igual a tool::particles::QuadInstance, 32 B) e o pedido de desenho.
-struct ParticleQuadGPU { f32 c[3]; f32 size; f32 rot; u32 color; u32 material; f32 temp; };
-// Um lote de particulas de um efeito. `quads` fica valido ate o fim de GpuRenderer::end() (o renderer nao copia na chamada).
-// shader: 0 = alfa (quads ja ordenados de tras para frente), 1 = aditivo, 2 = bloom (aditivo + brilho para o bloom).
-struct ParticleDraw { const ParticleQuadGPU* quads = nullptr; u32 count = 0; u32 shader = 0; f32 emissive = 0; f32 soft = 0; bool is2D = false; };
-struct PartCB {
-  u32 first, is2D, hasSunExt, pad;
-  f32 soft[4];
-  f32 sunDirIntensity[4];
-  f32 sunColor[4];
-  f32 ambientColor[4];
-};
 // Visibilidade do sol por raio (sunvis.hlsl, SunCB): eixos da camera, direcao do sol, tamanho/projecao, parametros do raio e resolucao cheia.
 struct SunVisCB { f32 eye[4], right[4], up[4], fwd[4], sunTo[4], size[4], params[4], fullSize[4]; };
 static_assert(sizeof(SunVisCB) == 128, "layout do SunCB na GPU");
@@ -219,7 +213,6 @@ inline f32 weightEmitters(std::vector<RtEmTri>& em) {
   return total;
 }
 static_assert(sizeof(RtReflCB) == 192 && sizeof(RtInstInfo) == 48 && sizeof(RtLocalLight) == 64 && sizeof(RtPixelOut) == 32, "layout do RtRefl na GPU");
-static_assert(sizeof(ParticleQuadGPU) == 32 && sizeof(PartCB) == 80, "layout das particulas na GPU");
 
 // Constantes do skybox (skybox.hlsl, cbuffer SkyCB). Base da camera igual a do applySkybox da CPU.
 struct SkyCB {
@@ -400,12 +393,8 @@ public:
       pipeDs_ = dev.createPipeline(dd);
     }
 
-    rhi::ShaderDesc emi = ps; emi.entry = "EmissionPS"; emi.name = "pbr.emi";
-    emiPs_ = mk(emi);
-    rhi::PipelineDesc ed; ed.vs = vs_; ed.ps = emiPs_; ed.name = "emission"; ed.depthWrite = false; ed.depthTest = true; ed.depthReverse = reversedZ_;
-    ed.layout = pd.layout; ed.vertexStride = pd.vertexStride; ed.instanceIndexSlot = true; ed.color = rhi::Format::RGBA16F;
-    ed.uniformNames = {"FrameBuffer"}; ed.textureNames.clear(); ed.storageNames = {"Instances"};
-    emiPipe_ = dev.createPipeline(ed);
+    const rhi::ShaderId emiPs = mk(render::EmissionPass::shaderDesc(src, ps.separateSamplers));
+    emission_.adopt(dev, emiPs, dev.createPipeline(render::EmissionPass::pipelineDesc(vs_, emiPs, reversedZ_)));
 
     rhi::PipelineDesc td = pd; td.name = "transparent"; td.blend = true; td.depthWrite = false;
     transPipe_ = dev.createPipeline(td);
@@ -480,46 +469,27 @@ public:
     }
 
     rhi::ShaderDesc fsv; fsv.stage = rhi::ShaderStage::Vertex; fsv.entry = "VSMain"; fsv.name = "ssao.vs"; fsv.source = ssaoSrc;
-    rhi::ShaderDesc ssP = fsv; ssP.stage = rhi::ShaderStage::Pixel; ssP.entry = "SsaoMain"; ssP.name = "ssao.ps";
-    rhi::ShaderDesc blP = fsv; blP.stage = rhi::ShaderStage::Pixel; blP.entry = "SsaoBlur"; blP.name = "ssaoblur.ps";
-    fsVs_ = mk(fsv); ssaoPs_ = mk(ssP); blurPs_ = mk(blP);
+    rhi::ShaderDesc ssP = fsv; ssP.stage = rhi::ShaderStage::Pixel;   // base dos pixel shaders de tela cheia da GI
+    fsVs_ = mk(fsv);
     rhi::PipelineDesc clearDesc; clearDesc.vs = fsVs_; clearDesc.ps = pointClearPs_;
     clearDesc.name = "shadowclear"; clearDesc.layout = {{3, 0}}; clearDesc.vertexStride = 12;
     clearDesc.color = rhi::Format::R32F; clearDesc.depthTest = false; clearDesc.depthWrite = false; clearDesc.cull = rhi::CullMode::None;
     pointClearPipe_ = dev.createPipeline(clearDesc);
 
-    rhi::PipelineDesc sp; sp.vs = fsVs_; sp.ps = ssaoPs_; sp.name = "ssao"; sp.layout = {{3, 0}}; sp.vertexStride = 12;
-    sp.depth = rhi::Format::None;   // passe de tela cheia sem profundidade (o blur herda)
-    sp.uniformNames = {"SsaoCB"}; sp.textureNames = {"GBuf"}; sp.color = rhi::Format::R8; sp.cull = rhi::CullMode::None;   // AO em 1 canal (0..1)
-    ssaoPipe_ = dev.createPipeline(sp);
-    rhi::PipelineDesc bp = sp; bp.ps = blurPs_; bp.name = "ssaoblur"; bp.textureNames = {"GBuf", "RawAo"};
-    blurPipe_ = dev.createPipeline(bp);
+    aoPass_.initSsao(dev, ssaoSrc, fsVs_, mk);
 
     // GTAO em meia resolucao (gtao.hlsl) e GI por sondas (gi_probes.hlsl). No OpenGL, ou se falharem, ficam o SSAO e o ambiente uniforme.
-    gtaoReady_ = giReady_ = false;
+    giReady_ = false;
     if (!gl) {
       std::string aoSrc, giSrc;
-      rhi::PipelineDesc hp = sp;
-      if (loadHlsl(hlslDir, "gtao.hlsl", aoSrc)) {
-        rhi::ShaderDesc d = ssP; d.source = aoSrc;
-        d.entry = "GtaoMain"; d.name = "gtao.ps"; gtaoPs_ = mk(d);
-        d.entry = "GtaoBlur"; d.name = "gtaoblur.ps"; gtaoBlurPs_ = mk(d);
-        d.entry = "GtaoUpsample"; d.name = "gtaoup.ps"; gtaoUpPs_ = mk(d);
-        hp.uniformNames = {"GtaoCB"};
-        hp.ps = gtaoPs_; hp.name = "gtao"; hp.textureNames = {"GBuf"}; gtaoPipe_ = dev.createPipeline(hp);
-        hp.textureNames = {"GBuf", "RawAo"};
-        hp.ps = gtaoBlurPs_; hp.name = "gtaoblur"; gtaoBlurPipe_ = dev.createPipeline(hp);
-        hp.ps = gtaoUpPs_; hp.name = "gtaoup"; gtaoUpPipe_ = dev.createPipeline(hp);
-        gtaoCb_ = dev.createBuffer({sizeof(LightPrism::Gtao::GtaoGPU), rhi::BufferUsage::Uniform, true}, nullptr);
-        gtaoReady_ = !gtaoPs_.isNull() && !gtaoBlurPs_.isNull() && !gtaoUpPs_.isNull() && !gtaoPipe_.isNull() && !gtaoBlurPipe_.isNull() && !gtaoUpPipe_.isNull() && !gtaoCb_.isNull();
-      }
+      rhi::PipelineDesc hp = render::fullscreenPipeline("", fsVs_, {}, "GiCB", {}, rhi::Format::RGBA16F);
+      if (loadHlsl(hlslDir, "gtao.hlsl", aoSrc)) aoPass_.initGtao(dev, aoSrc, fsVs_, mk);
       if (loadHlsl(hlslDir, "gi_probes.hlsl", giSrc)) {
         rhi::ShaderDesc d = ssP; d.source = giSrc;
         d.entry = "GiMain"; d.name = "giprobes.ps"; giPs_ = mk(d);
         d.entry = "GiBlurH"; d.name = "giblurh.ps"; giBlurHPs_ = mk(d);
         d.entry = "GiBlurV"; d.name = "giblurv.ps"; giBlurVPs_ = mk(d);
         d.entry = "GiUpsample"; d.name = "giup.ps"; giUpPs_ = mk(d);
-        hp.uniformNames = {"GiCB"}; hp.color = rhi::Format::RGBA16F;
         hp.ps = giPs_; hp.name = "giprobes"; hp.textureNames = {"GBuf"}; hp.storageNames = {"Probes"}; giPipe_ = dev.createPipeline(hp);
         hp.ps = giBlurHPs_; hp.name = "giblurh"; hp.textureNames = {"GBuf", "GiHalf"}; hp.storageNames = {}; giBlurHPipe_ = dev.createPipeline(hp);
         hp.ps = giBlurVPs_; hp.name = "giblurv"; hp.textureNames = {"GBuf", "GiHalf"}; hp.storageNames = {}; giBlurVPipe_ = dev.createPipeline(hp);
@@ -528,7 +498,7 @@ public:
         giReady_ = !giPs_.isNull() && !giBlurHPs_.isNull() && !giBlurVPs_.isNull() && !giUpPs_.isNull() &&
                    !giPipe_.isNull() && !giBlurHPipe_.isNull() && !giBlurVPipe_.isNull() && !giUpPipe_.isNull() && !giCb_.isNull();
       }
-      if (!gtaoReady_) debug().report("TOOL-W155", Severity::Warning, "GTAO indisponivel (gtao.hlsl nao carregou ou o pipeline falhou); usando o SSAO");
+      if (!aoPass_.gtaoReady()) debug().report("TOOL-W155", Severity::Warning, "GTAO indisponivel (gtao.hlsl nao carregou ou o pipeline falhou); usando o SSAO");
       if (!giReady_) debug().report("TOOL-W156", Severity::Warning, "GI por sondas indisponivel (gi_probes.hlsl nao carregou ou o pipeline falhou); usando o ambiente uniforme");
 
       // LP-GI 2.0 (DDGI 2.0): compute shaders (clear/trace/relocate/blend) + half-res sampling/upsampling (ddgi_sample.hlsl).
@@ -664,82 +634,24 @@ public:
     {
       std::string bloomSrc;
       if (!loadHlsl(hlslDir, "bloom.hlsl", bloomSrc)) { debug().report("TOOL-E140", Severity::Error, "nao achei bloom.hlsl em " + hlslDir); release(); return false; }
-      rhi::ShaderDesc bs; bs.stage = rhi::ShaderStage::Pixel; bs.source = bloomSrc;
-      bs.name = "bloom.thr"; bs.entry = "BloomThreshold"; bloomThrPs_ = mk(bs);
-      bs.name = "bloom.blur"; bs.entry = "BloomBlur"; bloomBlurPs_ = mk(bs);
-      bs.name = "bloom.comp"; bs.entry = "BloomComposite"; bloomCompPs_ = mk(bs);
-      rhi::PipelineDesc tp; tp.vs = fsVs_; tp.ps = bloomThrPs_; tp.name = "bloomthr"; tp.layout = {{3, 0}}; tp.vertexStride = 12;
-      tp.depth = rhi::Format::None;   // bloom: passes de tela cheia sem profundidade (blur e composicao herdam)
-      tp.uniformNames = {"BloomCB"}; tp.textureNames = {"Src"}; tp.color = rhi::Format::RGBA16F; tp.cull = rhi::CullMode::None;
-      bloomThrPipe_ = dev.createPipeline(tp);
-      rhi::PipelineDesc bb = tp; bb.ps = bloomBlurPs_; bb.name = "bloomblur"; bb.textureNames = {"Halo"};
-      bloomBlurPipe_ = dev.createPipeline(bb);
-      rhi::PipelineDesc cp = tp; cp.ps = bloomCompPs_; cp.name = "bloomcomp"; cp.textureNames = {"Src", "Halo"}; cp.color = colorFmt_;
-      bloomCompPipe_ = dev.createPipeline(cp);
-      bloomCbThr_ = dev.createBuffer({sizeof(BloomCB), rhi::BufferUsage::Uniform, true}, nullptr);
-      bloomCbH_ = dev.createBuffer({sizeof(BloomCB), rhi::BufferUsage::Uniform, true}, nullptr);
-      bloomCbV_ = dev.createBuffer({sizeof(BloomCB), rhi::BufferUsage::Uniform, true}, nullptr);
-      bloomCbComp_ = dev.createBuffer({sizeof(BloomCB), rhi::BufferUsage::Uniform, true}, nullptr);
+      bloom_.init(dev, bloomSrc, fsVs_, colorFmt_, mk);
     }
 
     // SSR (reflexo por tela, ssr.hlsl): passe de tela cheia entre as particulas e o bloom. Usa o VS do SSAO (mesmo
     // triangulo). Se o arquivo ou o pipeline falhar, o SSR fica desligado e o resto da engine segue igual.
-    ssrReady_ = false;
     {
       std::string ssrSrc;
-      if (loadHlsl(hlslDir, "ssr.hlsl", ssrSrc)) {
-        rhi::ShaderDesc ssrDesc = fsv; ssrDesc.stage = rhi::ShaderStage::Pixel; ssrDesc.entry = "SsrMain";
-        ssrDesc.name = "ssr.ps"; ssrDesc.source = ssrSrc;
-        ssrPs_ = mk(ssrDesc);
-        rhi::ShaderDesc ssrCompDesc = ssrDesc; ssrCompDesc.entry = "SsrCompMain"; ssrCompDesc.name = "ssr_comp.ps";
-        ssrCompPs_ = mk(ssrCompDesc);
-        rhi::PipelineDesc rp; rp.vs = fsVs_; rp.ps = ssrPs_; rp.name = "ssr"; rp.layout = {{3, 0}}; rp.vertexStride = 12;
-        rp.depth = rhi::Format::None;   // tela cheia sem profundidade, como o bloom
-        rp.uniformNames = {"SsrCB"}; rp.textureNames = {"GBuf", "Src"}; rp.color = rhi::Format::RGBA16F; rp.cull = rhi::CullMode::None;
-        ssrPipe_ = dev.createPipeline(rp);
-        rhi::PipelineDesc rcp = rp; rcp.ps = ssrCompPs_; rcp.name = "ssr_comp";
-        rcp.textureNames = {"GBuf", "Src", "Refl"}; rcp.color = colorFmt_;
-        ssrCompPipe_ = dev.createPipeline(rcp);
-        ssrCb_ = dev.createBuffer({sizeof(SsrGPU), rhi::BufferUsage::Uniform, true}, nullptr);
-        ssrReady_ = !ssrPs_.isNull() && !ssrCompPs_.isNull() && !ssrPipe_.isNull() && !ssrCompPipe_.isNull() && !ssrCb_.isNull();
-      }
-      if (!ssrReady_) debug().report("TOOL-W150", Severity::Warning, "SSR indisponivel (ssr.hlsl nao carregou ou o pipeline falhou); reflexo desligado");
+      if (loadHlsl(hlslDir, "ssr.hlsl", ssrSrc)) ssrPass_.init(dev, ssrSrc, fsVs_, colorFmt_, mk);
+      if (!ssrPass_.ready()) debug().report("TOOL-W150", Severity::Warning, "SSR indisponivel (ssr.hlsl nao carregou ou o pipeline falhou); reflexo desligado");
     }
 
     // SSS separavel em espaco de tela (sss_separable.hlsl) + tabela de perfis SssProfiles (t22).
-    sssReady_ = false;
     sssProfilesCpu_.fill(SssProfileGPU{});
     sssProfilesBuf_ = dev.createBuffer({64u * sizeof(SssProfileGPU), rhi::BufferUsage::Storage, true, static_cast<u32>(sizeof(SssProfileGPU))}, nullptr);
     if (!sssProfilesBuf_.isNull()) dev.updateBuffer(sssProfilesBuf_, sssProfilesCpu_.data(), sssProfilesCpu_.size() * sizeof(SssProfileGPU));
     if (!gl) {
       std::string sssSrc;
-      if (loadHlsl(hlslDir, "sss_separable.hlsl", sssSrc)) {
-        rhi::ShaderDesc mvs; mvs.stage = rhi::ShaderStage::Vertex; mvs.entry = "MaskVS"; mvs.name = "sss_mask.vs"; mvs.source = sssSrc;
-        rhi::ShaderDesc mps = mvs; mps.stage = rhi::ShaderStage::Pixel; mps.entry = "MaskPS"; mps.name = "sss_mask.ps";
-        rhi::ShaderDesc bvs = mvs; bvs.entry = "BlurVS"; bvs.name = "sss_blur.vs";
-        rhi::ShaderDesc bhps = mps; bhps.entry = "BlurH_PS"; bhps.name = "sss_blur_h.ps";
-        rhi::ShaderDesc bvps = mps; bvps.entry = "BlurV_PS"; bvps.name = "sss_blur_v.ps";
-        sssMaskVs_ = mk(mvs); sssMaskPs_ = mk(mps);
-        sssBlurVs_ = mk(bvs); sssBlurHPs_ = mk(bhps); sssBlurVPs_ = mk(bvps);
-        rhi::PipelineDesc mp; mp.vs = sssMaskVs_; mp.ps = sssMaskPs_; mp.name = "sss_mask";
-        mp.depthReverse = reversedZ_; mp.depthTest = true; mp.depthWrite = false;
-        mp.layout = {{3, 0}, {3, 12}, {2, 24}}; mp.vertexStride = 32; mp.instanceIndexSlot = true;
-        mp.uniformNames = {"SssCB"}; mp.storageNames = {"SssMaskInstances"};
-        mp.color = rhi::Format::RGBA16F; mp.cull = rhi::CullMode::Back;
-        sssMaskPipe_ = dev.createPipeline(mp);
-        rhi::PipelineDesc mpd = mp; mpd.name = "sss_mask_ds"; mpd.cull = rhi::CullMode::None;
-        sssMaskPipeDs_ = dev.createPipeline(mpd);
-        rhi::PipelineDesc bp; bp.vs = sssBlurVs_; bp.ps = sssBlurHPs_; bp.name = "sss_blur_h";
-        bp.depth = rhi::Format::None; bp.cull = rhi::CullMode::None;
-        bp.layout = {{3, 0}}; bp.vertexStride = 12;
-        bp.uniformNames = {"SssCB"}; bp.textureNames = {"SssMask", "GBuf", "Src"};
-        bp.color = rhi::Format::RGBA16F;
-        sssBlurHPipe_ = dev.createPipeline(bp);
-        rhi::PipelineDesc bvp = bp; bvp.ps = sssBlurVPs_; bvp.name = "sss_blur_v"; bvp.color = colorFmt_;
-        sssBlurVPipe_ = dev.createPipeline(bvp);
-        sssCb_ = dev.createBuffer({sizeof(SssSeparableCB), rhi::BufferUsage::Uniform, true}, nullptr);
-        sssReady_ = !sssMaskPipe_.isNull() && !sssBlurHPipe_.isNull() && !sssBlurVPipe_.isNull() && !sssCb_.isNull();
-      }
+      if (loadHlsl(hlslDir, "sss_separable.hlsl", sssSrc)) sssPass_.init(dev, sssSrc, colorFmt_, reversedZ_, mk);
     }
 
     // Vetores de movimento (motion.hlsl): passe de camera em tela cheia + passe dos objetos em movimento do EM. So os pipelines; o
@@ -779,29 +691,10 @@ public:
     }
 
     // Luz volumetrica (volumetric.hlsl): marcha em meia resolucao e juncao. Se algo falhar, fica desligada.
-    volReady_ = false;
     {
       std::string vSrc;
-      if (loadHlsl(hlslDir, "volumetric.hlsl", vSrc)) {
-        rhi::ShaderDesc vd = fsv; vd.stage = rhi::ShaderStage::Pixel; vd.source = vSrc;
-        vd.entry = "VolMarchMain"; vd.name = "volmarch.ps"; volMarchPs_ = mk(vd);
-        vd.entry = "VolBlurMain"; vd.name = "volblur.ps"; volBlurPs_ = mk(vd);
-        vd.entry = "VolApplyMain"; vd.name = "volapply.ps"; volApplyPs_ = mk(vd);
-        rhi::PipelineDesc vp; vp.vs = fsVs_; vp.layout = {{3, 0}}; vp.vertexStride = 12;
-        vp.depth = rhi::Format::None; vp.cull = rhi::CullMode::None;
-        vp.ps = volMarchPs_; vp.name = "volmarch"; vp.color = rhi::Format::RGBA16F;
-        vp.uniformNames = {"VolCB", "CsmCB", "PointShadowCB"};
-        vp.textureNames = {"GBuf", "CsmMap0", "CsmMap1", "CsmMap2", "CsmMap3", "PointShadowMap0", "PointShadowMap1", "PointShadowMap2", "PointShadowMap3"};
-        volMarchPipe_ = dev.createPipeline(vp);
-        vp.uniformNames = {"VolCB"};
-        vp.ps = volBlurPs_; vp.name = "volblur"; vp.textureNames = {"Vol"};
-        volBlurPipe_ = dev.createPipeline(vp);
-        vp.ps = volApplyPs_; vp.name = "volapply"; vp.color = colorFmt_; vp.textureNames = {"GBuf", "Src", "Vol"};
-        volApplyPipe_ = dev.createPipeline(vp);
-        volCb_ = dev.createBuffer({sizeof(VolGPU), rhi::BufferUsage::Uniform, true}, nullptr);
-        volReady_ = !volMarchPs_.isNull() && !volBlurPs_.isNull() && !volApplyPs_.isNull() && !volMarchPipe_.isNull() && !volBlurPipe_.isNull() && !volApplyPipe_.isNull() && !volCb_.isNull();
-      }
-      if (!volReady_) debug().report("TOOL-W154", Severity::Warning, "Luz volumetrica indisponivel (volumetric.hlsl nao carregou ou o pipeline falhou); feixes desligados");
+      if (loadHlsl(hlslDir, "volumetric.hlsl", vSrc)) volumetric_.init(dev, vSrc, fsVs_, colorFmt_, mk);
+      if (!volumetric_.ready()) debug().report("TOOL-W154", Severity::Warning, "Luz volumetrica indisponivel (volumetric.hlsl nao carregou ou o pipeline falhou); feixes desligados");
     }
 
     // Espelho planar (mirror.hlsl, docs/planos/54): composicao da imagem refletida por cima do plano. Usa o alfa do shader
@@ -825,72 +718,33 @@ public:
     }
 
     // FXAA na GPU (fxaa.hlsl em Vulkan/D3D12/D3D11 e fxaa.ps.430.glsl em OpenGL): 100% GPU sem fallback de CPU.
-    fxaaReady_ = false;
     {
       std::string fxaaSrc;
       bool haveFxaa = false;
       if (gl) { std::ifstream f(shaderDir + "/glsl/fxaa.ps.430.glsl", std::ios::binary); haveFxaa = static_cast<bool>(f); }
       else haveFxaa = loadHlsl(hlslDir, "fxaa.hlsl", fxaaSrc);
-      if (haveFxaa) {
-        rhi::ShaderDesc fs; fs.stage = rhi::ShaderStage::Pixel; fs.source = fxaaSrc;
-        fs.name = "fxaa.ps"; fs.entry = "FxaaMain"; fxaaPs_ = mk(fs);
-        rhi::PipelineDesc fp; fp.vs = fsVs_; fp.ps = fxaaPs_; fp.name = "fxaa";
-        fp.layout = {{3, 0}}; fp.vertexStride = 12; fp.depth = rhi::Format::None;
-        fp.uniformNames = {"FxaaCB"}; fp.textureNames = {"Src"}; fp.color = colorFmt_; fp.cull = rhi::CullMode::None;
-        fxaaPipe_ = dev.createPipeline(fp);
-        fxaaCb_ = dev.createBuffer({16u, rhi::BufferUsage::Uniform, true}, nullptr);
-        fxaaReady_ = !fxaaPs_.isNull() && !fxaaPipe_.isNull() && !fxaaCb_.isNull();
-      }
+      if (haveFxaa) fxaa_.init(dev, fxaaSrc, fsVs_, colorFmt_, mk);
     }
 
     // Pos-processamento na GPU (postfx.hlsl / postfx.ps.430.glsl): exposicao, contraste, saturacao, tint, vinheta e nitidez
     // num passe de tela cheia depois do FXAA. Sem o shader, o editor continua com applyPostFx da CPU.
-    postFxReady_ = false;
     {
       std::string pfSrc;
       bool havePf = false;
       if (gl) { std::ifstream f(shaderDir + "/glsl/postfx.ps.430.glsl", std::ios::binary); havePf = static_cast<bool>(f); }
       else havePf = loadHlsl(hlslDir, "postfx.hlsl", pfSrc);
-      if (havePf) {
-        rhi::ShaderDesc fs; fs.stage = rhi::ShaderStage::Pixel; fs.source = pfSrc;
-        fs.name = "postfx.ps"; fs.entry = "PostFxMain"; postFxPs_ = mk(fs);
-        rhi::PipelineDesc fp; fp.vs = fsVs_; fp.ps = postFxPs_; fp.name = "postfx";
-        fp.layout = {{3, 0}}; fp.vertexStride = 12; fp.depth = rhi::Format::None;
-        fp.uniformNames = {"PostFxCB"}; fp.textureNames = {"Src"}; fp.color = colorFmt_; fp.cull = rhi::CullMode::None;
-        postFxPipe_ = dev.createPipeline(fp);
-        postFxCb_ = dev.createBuffer({160u, rhi::BufferUsage::Uniform, true}, nullptr);   // 10 x float4: grade + aberracao, filtro, P&B e mira
-        postFxReady_ = !postFxPs_.isNull() && !postFxPipe_.isNull() && !postFxCb_.isNull();
-      }
+      if (havePf) postFxPass_.init(dev, pfSrc, fsVs_, colorFmt_, mk);
     }
 
     // Particulas (particles.hlsl; no OpenGL, os GLSL particles.*.430.glsl gerados por tools/shaders/build_glsl.py).
     // Opcional: sem o shader o renderer segue sem elas. Antes o OpenGL ficava sempre sem particulas (faltava o GLSL).
-    partReady_ = false;
     {
       std::string partSrc;
       if (!gl && !loadHlsl(hlslDir, "particles.hlsl", partSrc)) {
         debug().report("TOOL-W146", Severity::Warning, "nao achei particles.hlsl em " + hlslDir + ": particulas desligadas");
       } else {
-        rhi::ShaderDesc pv; pv.stage = rhi::ShaderStage::Vertex; pv.entry = "VSMain"; pv.name = "particles.vs"; pv.source = partSrc;
-        rhi::ShaderDesc pp = pv; pp.stage = rhi::ShaderStage::Pixel;
-        pp.entry = "PSAlpha"; pp.name = "particles.alpha"; partPsAlpha_ = mk(pp);
-        pp.entry = "PSAdditive"; pp.name = "particles.add"; partPsAdd_ = mk(pp);
-        pp.entry = "PSGlow"; pp.name = "particles.glow"; partPsGlow_ = mk(pp);
-        partVs_ = mk(pv);
-        // Teste de profundidade ligado, escrita desligada, sem cull (billboards). Slot 0 = FrameBuffer, 1 = PartBuffer.
-        rhi::PipelineDesc q; q.vs = partVs_; q.name = "particles"; q.depthTest = true; q.depthWrite = false; q.depthReverse = reversedZ_; q.cull = rhi::CullMode::None;
-        q.layout = {{3, 0}}; q.vertexStride = 12; q.uniformNames = {"FrameBuffer", "PartBuffer"}; q.textureNames = {"GBuf"}; q.storageNames = {"Quads"};
-        q.color = colorFmt_;
-        q.ps = partPsAlpha_; q.blend = true; partPipeAlpha_ = dev.createPipeline(q);
-        q.ps = partPsAdd_; q.blend = false; q.blendAdditive = true; q.name = "particles_add"; partPipeAdd_ = dev.createPipeline(q);
-        q.ps = partPsGlow_; q.color = rhi::Format::R11G11B10F; q.name = "particles_glow"; partPipeGlow_ = dev.createPipeline(q);
-        static const float qv[12] = {-1.f, -1.f, 0.f, 1.f, -1.f, 0.f, 1.f, 1.f, 0.f, -1.f, 1.f, 0.f};
-        static const u32 qi[6] = {0, 1, 2, 0, 2, 3};
-        partVb_ = dev.createBuffer({sizeof qv, rhi::BufferUsage::Vertex, false}, qv);
-        partIb_ = dev.createBuffer({sizeof qi, rhi::BufferUsage::Index, false}, qi);
-        partCb_ = dev.createBuffer({sizeof(PartCB), rhi::BufferUsage::Uniform, true}, nullptr);
-        partReady_ = !partPipeAlpha_.isNull() && !partPipeAdd_.isNull() && !partPipeGlow_.isNull() && !partVb_.isNull() && !partIb_.isNull() && !partCb_.isNull();
-        if (!partReady_) debug().report("TOOL-W146", Severity::Warning, "pipelines de particulas indisponiveis: particulas desligadas");
+        particles_.init(dev, partSrc, colorFmt_, reversedZ_, mk);
+        if (!particles_.ready()) debug().report("TOOL-W146", Severity::Warning, "pipelines de particulas indisponiveis: particulas desligadas");
       }
     }
 
@@ -1040,7 +894,6 @@ public:
     static const u32 fsIdx[3] = {0, 1, 2};
     fsVb_ = dev.createBuffer({sizeof fsTri, rhi::BufferUsage::Vertex, false}, fsTri);
     fsIb_ = dev.createBuffer({sizeof fsIdx, rhi::BufferUsage::Index, false}, fsIdx);
-    ssaoCb_ = dev.createBuffer({sizeof(LightPrism::Ssao::SsaoGPU), rhi::BufferUsage::Uniform, true}, nullptr);
     frameCb_ = dev.createBuffer({sizeof(FrameCB), rhi::BufferUsage::Uniform, true}, nullptr);
     objCb_ = dev.createBuffer({sizeof(ObjectCB), rhi::BufferUsage::Uniform, true}, nullptr);
     shCb_ = dev.createBuffer({sizeof(ShadowCB), rhi::BufferUsage::Uniform, true}, nullptr);
@@ -1058,7 +911,7 @@ public:
     }
 
     pointCb_ = dev.createBuffer({sizeof(PointShadowGPU), rhi::BufferUsage::Uniform, true}, nullptr);
-    if (prePipe_.isNull() || ssaoPipe_.isNull() || blurPipe_.isNull() || pointClearPipe_.isNull() || fsVb_.isNull() || fsIb_.isNull() || ssaoCb_.isNull() || pipe_.isNull() || transPipe_.isNull() || shPipe_.isNull() || ptPipe_.isNull() || frameCb_.isNull() || objCb_.isNull() || shCb_.isNull() || csmCb_.isNull() || iblCb_.isNull() || pointCb_.isNull() || sssProfilesBuf_.isNull()) { release(); return false; }
+    if (prePipe_.isNull() || !aoPass_.ssaoReady() || pointClearPipe_.isNull() || fsVb_.isNull() || fsIb_.isNull() || pipe_.isNull() || transPipe_.isNull() || shPipe_.isNull() || ptPipe_.isNull() || frameCb_.isNull() || objCb_.isNull() || shCb_.isNull() || csmCb_.isNull() || iblCb_.isNull() || pointCb_.isNull() || sssProfilesBuf_.isNull()) { release(); return false; }
     ensureShadowTargets(1024);
     ensurePointTargets(64);
     resize(w, h);
@@ -1216,16 +1069,16 @@ public:
     rtLayerMask_ = fr.rtLayerMask;
     sunTo_ = fr.sunToward; sunMaxDist_ = fr.rtShadowDistance;
     renderPath_ = fr.renderPath;
-    partLightValid_ = true;
-    partSunHas_ = fr.hasSun;
+    partLight_.valid = true;
+    partLight_.hasSun = fr.hasSun;
     {
       const Vec3 st = fr.hasSun ? fr.sunToward : Vec3{0.45f, 0.80f, 0.35f};
       const f32 len = std::sqrt(dot(st, st));
-      partSunDir_ = (len > 1e-6f) ? Vec3{st.x / len, st.y / len, st.z / len} : Vec3{0.f, 1.f, 0.f};
+      partLight_.sunDir = (len > 1e-6f) ? Vec3{st.x / len, st.y / len, st.z / len} : Vec3{0.f, 1.f, 0.f};
     }
-    partSunIntensity_ = fr.hasSun ? fr.sun.intensity : 0.f;
-    partSunColor_ = {fr.sun.color.x, fr.sun.color.y, fr.sun.color.z};
-    partAmbColor_ = {std::max(0.f, ibl.sh[0][0]), std::max(0.f, ibl.sh[0][1]), std::max(0.f, ibl.sh[0][2])};
+    partLight_.sunIntensity = fr.hasSun ? fr.sun.intensity : 0.f;
+    partLight_.sunColor = {fr.sun.color.x, fr.sun.color.y, fr.sun.color.z};
+    partLight_.ambient = {std::max(0.f, ibl.sh[0][0]), std::max(0.f, ibl.sh[0][1]), std::max(0.f, ibl.sh[0][2])};
     rtLightsCpu_.clear();
     if (rtLocalShadows_) {
       for (const auto& pl : fr.points) {
@@ -1252,20 +1105,12 @@ public:
     if ((rtRefl_ || rtGi_ || rtAo_ || rtLocalShadows_ || rtSun_) && ensureBuffer(rtLightsBuf_, rtLightsCap_, rtLightsCpu_.size(), sizeof(RtLocalLight))) {
       dev_->updateBuffer(rtLightsBuf_, rtLightsCpu_.data(), rtLightsCpu_.size() * sizeof(RtLocalLight));
     }
-    ssrOn_ = fr.ssrOn && ssrReady_;
-    if (ssrOn_) {   // parametros do SSR deste quadro (a projecao vem da camera, como no SSAO)
-      SsrGPU sg{};
-      sg.proj00 = proj.m[0][0]; sg.proj11 = proj.m[1][1];
-      sg.invW = 1.f / static_cast<float>(w_); sg.invH = 1.f / static_cast<float>(h_);
-      sg.w = w_; sg.h = h_;
-      sg.steps = std::clamp<u32>(fr.ssrSteps, 1u, 64u);
-      sg.maxDist = fr.ssrMaxDist; sg.thickness = fr.ssrThickness; sg.strength = fr.ssrStrength;
-      sg.roughCutoff = fr.ssrRoughCutoff; sg.blur = fr.ssrBlur;
-      dev_->updateBuffer(ssrCb_, &sg, sizeof sg);
-    }
+    ssrOn_ = fr.ssrOn && ssrPass_.ready();
+    if (ssrOn_) ssrPass_.update(*dev_, {fr.ssrSteps, fr.ssrMaxDist, fr.ssrThickness, fr.ssrStrength, fr.ssrRoughCutoff, fr.ssrBlur}, proj, w_, h_);
     ddgiPointCount_ = static_cast<u32>(std::min<size_t>(fr.points.size(), 64u));
     ddgiSpotCount_ = static_cast<u32>(std::min<size_t>(fr.spots.size(), 64u));
-    updateVolumetric(fr, view, proj);
+    volOn_ = volumetric_.ready() && !cam_.ortho && !gbuf_.isNull() &&
+             volumetric_.update(*dev_, {fr, view, proj, cam_.eye, sunTo_, w_, h_, shadowCount_, pointCount_});
     ssaoOn_ = fr.ssaoOn;
     aoMethod_ = std::clamp(fr.aoMethod, 0, 1);
     updateProbeGi(view, proj);
@@ -1274,15 +1119,8 @@ public:
     // AO por raio so quando nada mais faz AO: GTAO/SSAO ou as sondas ja escurecem os cantos (os mesmos raios seriam pagos duas vezes).
     rtAoSkipped_ = rtAo_ && (ssaoOn_ || giOn_ || ddgi2On_);
     if (rtAoSkipped_) rtAo_ = false;
-    if (gtaoActive()) {
-      const LightPrism::Gtao::GtaoGPU gg = LightPrism::Gtao::MakeGtaoGPU(fr.gtao, w_, h_, proj.m[0][0], proj.m[1][1]);
-      dev_->updateBuffer(gtaoCb_, &gg, sizeof gg);
-    } else if (ssaoOn_) {
-      float proj4[4][4];
-      for (int r = 0; r < 4; ++r) for (int c = 0; c < 4; ++c) proj4[r][c] = proj.m[c][r];
-      const LightPrism::Ssao::SsaoGPU sg = LightPrism::Ssao::MakeSsaoGPU(fr.ssao, w_, h_, proj4);
-      dev_->updateBuffer(ssaoCb_, &sg, sizeof sg);
-    }
+    if (gtaoActive()) aoPass_.updateGtao(*dev_, fr.gtao, proj, w_, h_);
+    else if (ssaoOn_) aoPass_.updateSsao(*dev_, fr.ssao, proj, w_, h_);
     lastError_.clear();
     return true;
   }
@@ -1357,8 +1195,8 @@ public:
   // Chamar antes de begin(); o padrao e true. rtDispatchCount() conta os dispatches do passe de RT (selftest).
   void setRtViewActive(bool on) { rtViewActive_ = on; }
   u32 rtDispatchCount() const { return rtDispatchCount_; }
-  bool gtaoActive() const { return ssaoOn_ && aoMethod_ == 0 && gtaoReady_; }
-  bool gtaoAvailable() const { return gtaoReady_; }
+  bool gtaoActive() const { return ssaoOn_ && aoMethod_ == 0 && aoPass_.gtaoReady(); }
+  bool gtaoAvailable() const { return aoPass_.gtaoReady(); }
   // Desliga o GI so neste quadro, mantendo a grade ja recebida (vista isolada do Mesh Editor; a Scene religa no quadro dela).
   void suspendProbeGi() { giWanted_ = false; ddgi2Wanted_ = false; }
   // `minAmbient` (0..1) = parte do ambiente da cena que fica em qualquer lugar.
@@ -1738,12 +1576,12 @@ public:
   // Pede o desenho de um lote de particulas neste quadro (entre begin() e end()). Sem pipelines de particulas (OpenGL, shader
   // ausente) ou com o passe desligado (setParticlesEnabled), o pedido e ignorado.
   void drawParticles(const ParticleDraw& d) {
-    if (!open_ || !partReady_ || !partEnabled_ || !d.quads || d.count == 0) return;
+    if (!open_ || !particles_.ready() || !partEnabled_ || !d.quads || d.count == 0) return;
     pdraws_.push_back(d);
   }
   // Liga/desliga o passe de particulas (medicao A/B). Ligado por padrao.
   void setParticlesEnabled(bool on) { partEnabled_ = on; }
-  bool particlesAvailable() const { return partReady_; }
+  bool particlesAvailable() const { return particles_.ready(); }
 
   // ---- Skybox de 6 imagens na GPU ----
   // Pede o skybox no proximo end() (vale so para esse quadro: begin() limpa o pedido). Devolve false se o passe nao
@@ -2387,7 +2225,7 @@ public:
     const bool sunVisWanted = sunVisActive_;
     const bool rtScreenWanted = rtPossible && !rtLightsBuf_.isNull() && !cam_.ortho && !gbuf_.isNull() && !ssr_.isNull();
     softReady_ = false; bool aoReady = false;
-    const bool sssWanted = anyPhysicalSss_ && !sssMaskDraws_.empty() && sssReady_ && !gbuf_.isNull();
+    const bool sssWanted = anyPhysicalSss_ && !sssMaskDraws_.empty() && sssPass_.ready() && !gbuf_.isNull();
     if (ssaoOn_ || softWanted || ssrOn_ || sunVisWanted || rtScreenWanted || volOn_ || mvOn_ || giOn_ || ddgi2On_ || sssWanted) {   // o SSR, o RT, o SSS, o DDGI2, a luz volumetrica e a velocidade tambem precisam do GBuf deste quadro
       planQueuedBatches(renderQueues_.prepass, prepassItemsScratch_, prepassPlan_, [&](u32 index) {
         return BatchItem{reinterpret_cast<u64>(draws_[index].mesh), 0u};
@@ -2436,31 +2274,10 @@ public:
 
       if (ddgi2On_) giTex_ = runDdgi2(view, proj);
       else giTex_ = giOn_ ? runProbeGi() : rhi::TextureId{kNullHandle};
-      // Sem GTAO disponivel (OpenGL) ou com SSAO escolhido (aoMethod_ == 1), pula o GTAO por completo e roda o SSAO em resolucao cheia.
-      const bool gtaoDone = gtaoActive() && runGtao();
-      if ((aoReady = gtaoDone || (ssaoOn_ && !gtaoActive())) && !gtaoActive()) {
-      render::PassTimer ssaoTimer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Ssao)]};
-      GpuZoneScope gpuZone(dev_, "ssao");   // SSAO + blur (o prepasso fica fora)
-      auto sc = dev_->beginCommands();
-      sc->begin(aoRaw_, kNullHandle, 1.f, 1.f, 1.f, 1.f);
-      sc->setPipeline(ssaoPipe_);
-      sc->setUniform(0, ssaoCb_);
-      sc->setTexture(0, gbuf_);
-      sc->setVertexBuffer(fsVb_); sc->setIndexBuffer(fsIb_);
-      recordDraw(*sc, render::RenderPassId::Ssao, 3, 1);
-      sc->end(); dev_->submit(*sc);
-      ssaoTimer.stop();
-
-      render::PassTimer ssaoBlurTimer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::SsaoBlur)]};
-      auto bl = dev_->beginCommands();
-      bl->begin(ao_, kNullHandle, 1.f, 1.f, 1.f, 1.f);
-      bl->setPipeline(blurPipe_);
-      bl->setUniform(0, ssaoCb_);
-      bl->setTexture(0, gbuf_);
-      bl->setTexture(1, aoRaw_);
-      bl->setVertexBuffer(fsVb_); bl->setIndexBuffer(fsIb_);
-      recordDraw(*bl, render::RenderPassId::SsaoBlur, 3, 1);
-      bl->end(); dev_->submit(*bl);
+      if (ssaoOn_) {   // sem GTAO (OpenGL) ou com SSAO escolhido (aoMethod_ == 1): SSAO em resolucao cheia
+        const bool gtao = gtaoActive();
+        GpuZoneScope gpuZone(dev_, gtao ? "gtao" : "ssao");   // calculo + borrao (o prepasso fica fora)
+        aoReady = aoPass_.run(*dev_, gtao ? render::AoPass::Method::Gtao : render::AoPass::Method::Ssao, {gbuf_, aoRaw_, ao_}, screenTri(), w_, h_, stats_);
       }
     } else giTex_ = kNullHandle;
     if (giZero_.isNull()) { const u8 z[4] = {0, 0, 0, 0}; giZero_ = dev_->createTexture({1, 1, 1, rhi::Format::RGBA8, false}, z); }
@@ -2782,46 +2599,27 @@ public:
     opaqueTimer.stop();
     opaqueZone.stop();
 
-    // Passe de emissao: prepara e sobe emiInstBuf_ (USAGE_DEFAULT) fora do render pass (Vulkan proibe CopyBuffer dentro de pass).
-    if (bloomOn_ && !glow_.isNull()) {
-      render::PassTimer emissionTimer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Emission)]};
-      bool emiReady = false;
-      if (!emiPipe_.isNull()) {
-        planQueuedBatches(renderQueues_.emissive, emissionItemsScratch_, emissionPlan_, [&](u32 index) {
-          const Draw& d = draws_[index];
-          return BatchItem{reinterpret_cast<u64>(d.mesh), 0};
-        }, 4096);
-        emiCpu_.resize(emissionPlan_.order.size());
-        for (size_t i = 0; i < emissionPlan_.order.size(); ++i) {
-          const Draw& d = draws_[renderQueues_.emissive[emissionPlan_.order[i]]];
-          InstanceGPU inst{};
-          std::memcpy(inst.world, &d.world, sizeof d.world);
-          inst.emissive[0] = d.mat.emissive.x;
-          inst.emissive[1] = d.mat.emissive.y;
-          inst.emissive[2] = d.mat.emissive.z;
-          emiCpu_[i] = inst;
-        }
-        if (!emiCpu_.empty() && ensureBuffer(emiInstBuf_, emiInstCap_, emiCpu_.size(), sizeof(InstanceGPU))) {
-          dev_->updateBuffer(emiInstBuf_, emiCpu_.data(), emiCpu_.size() * sizeof(InstanceGPU));
-          emiReady = true;
-        }
-      }
-      auto gl = dev_->beginCommands();
-      gl->begin(glow_, kNullHandle, 0.f, 0.f, 0.f, 0.f);
-      if (emiReady) {
-        gl->setTargets(glow_, depth_);
-        gl->setPipeline(emiPipe_);
-        gl->setUniform(0, frameCb_);
-        gl->setStorage(0, emiInstBuf_);
-        for (const InstanceBatch& b : emissionPlan_.batches) {
-          const Draw& d = draws_[renderQueues_.emissive[emissionPlan_.order[b.first]]];
-          gl->setVertexBuffer(d.mesh->vertex);
-          gl->setIndexBuffer(d.mesh->index);
-          if (!identityInstBuf_.isNull()) gl->setInstanceBuffer(identityInstBuf_);
-          recordDraw(*gl, render::RenderPassId::Emission, d.mesh->count, b.count, b.first);
-        }
-      }
-      gl->end(); dev_->submit(*gl);
+    // O que falta do quadro (emissao ao pos-processamento) sai de um plano so; o grafo diz o que alguem ainda vai ler.
+    const render::ScreenPlan screen = planScreen(rtScreenWanted && softReady_, ssrWanted && softReady_ && !ssr_.isNull(), !outFull_.isNull());
+    render::FrameInput want; want.screen = screen;
+    want.emission = want.bloom = bloomOn_ && !glow_.isNull();
+    want.sss = sssWanted && softReady_;
+    want.particles = !pdraws_.empty() && particles_.ready() && partEnabled_;
+    want.particleGlow = want.particles && render::ParticlePass::wantsGlow(pdraws_);
+    want.volumetric = volOn_;
+    want.upscale = fsrWant_ && (fsrOutW_ != w_ || fsrOutH_ != h_);
+    want.fxaa = fxaaOn_ && fxaa_.ready();
+    want.postFx = postFxOn_ && postFxPass_.ready();
+    const render::FramePlan frame = render::planFrame(want);
+    if (!frame.plan.ok() && !framePlanWarned_) {
+      framePlanWarned_ = true;
+      debug().report("TOOL-E149", Severity::Error, std::string("plano do quadro invalido no passe '") + frame.errorName() + "'; todos os passes ligados vao rodar");
+    }
+    auto runs = [&](render::FramePass p, bool wanted) { return wanted && (!frame.plan.ok() || frame.runs(p)); };
+
+    if (runs(render::FramePass::Emission, want.emission)) {
+      planEmission();
+      if (!emission_.run(*dev_, {glow_, depth_, frameCb_, identityInstBuf_, emiCpu_, emiBatches_}, stats_)) lastError_ = "storage buffer de emissao indisponivel";
     }
 
     // Skybox: preenche o fundo (alfa 0) logo depois dos opacos, ANTES de transparentes e particulas. Ele mistura "por baixo"
@@ -2890,36 +2688,53 @@ public:
     }
 
     // SSS fisico separavel em espaco de tela (Burley): mascara apenas malhas modo 1 e suaviza color_ antes de RT/SSR/particulas/bloom.
-    if (sssWanted && softReady_) {
+    if (runs(render::FramePass::Sss, want.sss)) {
       GpuZoneScope gpuZone(dev_, "sss");
       runSssSeparable(view, proj);
     }
 
-    // Passe de particulas: depois do opaco e do transparente, antes do bloom (o brilho das particulas entra no halo).
-    partDrawn_ = 0;
-    // Passes de tela (RT e SSR) na ordem do plano; cada um le a imagem que o anterior deixou em partTarget_.
+    // Cada passe le a imagem que o anterior deixou em `lit`. Passes de tela: RT e SSR, na ordem do plano.
     rtReflActive_ = false; lpRtActive_ = false; rtAccumUsed_ = false;
-    partTarget_ = color_;
-    const render::ScreenPlan plan = planScreen(rtScreenWanted && softReady_, ssrWanted && softReady_ && !ssr_.isNull(), !outFull_.isNull());
-    for (u32 k = 0; k < plan.count; ++k) {
-      const render::ScreenPass& p = plan.pass[k];
+    rhi::TextureId lit = color_;
+    for (u32 k = 0; k < screen.count; ++k) {
+      const render::ScreenPass& p = screen.pass[k];
       GpuZoneScope gpuZone(dev_, p.zone);
-      if (p.kind == render::ScreenPassKind::Ssr) { if (runSsr(partTarget_)) partTarget_ = ssr_; continue; }   // falhou: segue a imagem de entrada
+      if (p.kind == render::ScreenPassKind::Ssr) {
+        if (ssrPass_.run(*dev_, gbuf_, lit, ssr_, screenTri(), w_, h_, stats_)) lit = ssr_;   // falhou: segue a imagem de entrada
+        continue;
+      }
       const bool lp = p.kind == render::ScreenPassKind::LightPrism;
       const rhi::TextureId dst = p.out == render::ScreenImage::Full ? outFull_ : ssr_;
-      dispatchRtPass(view, partTarget_, dst, lp, p.effects);
-      partTarget_ = dst; (lp ? lpRtActive_ : rtReflActive_) = true;
+      dispatchRtPass(view, lit, dst, lp, p.effects);
+      lit = dst; (lp ? lpRtActive_ : rtReflActive_) = true;
     }
-    if (!pdraws_.empty() && partReady_ && partEnabled_) { GpuZoneScope gpuZone(dev_, "particles"); renderParticles(); }
+    // Particulas: depois do transparente e antes do bloom (o brilho delas entra no halo).
+    partDrawn_ = 0;
+    if (runs(render::FramePass::Particles, want.particles)) {
+      GpuZoneScope gpuZone(dev_, "particles");
+      const rhi::TextureId glow = runs(render::FramePass::ParticleGlow, want.particleGlow && want.emission) ? glow_ : rhi::TextureId{};
+      if (!particles_.run(*dev_, pdraws_, {lit, depth_, gbuf_, glow}, frameCb_, partLight_, softReady_, stats_, partDrawn_)) lastError_ = "storage buffer de particulas indisponivel";
+    }
     // Luz volumetrica por cima do que ja foi desenhado (inclusive particulas); a saida vira a entrada do bloom.
-    if (volOn_) { GpuZoneScope gpuZone(dev_, "volumetric"); if (runVolumetric(partTarget_)) partTarget_ = volOut_; }
-    // Entrada do bloom e do FXAA = o alvo com as particulas (a saida do SSR, ou a cor, sem SSR).
-    postIn_ = partTarget_;
-    out_ = postIn_;
-    if (bloomOn_ && !bloomA_.isNull() && !bloomThrPipe_.isNull()) { { GpuZoneScope gpuZone(dev_, "bloom"); runBloom(); } out_ = outFull_; }
+    if (runs(render::FramePass::Volumetric, want.volumetric)) {
+      GpuZoneScope gpuZone(dev_, "volumetric");
+      render::VolumetricPass::Images images{gbuf_, lit, {}, {}};
+      for (u32 k = 0; k < 4; ++k) {   // vaga sem mapa neste quadro recebe a textura branca; o shader nao a le
+        images.csm[k] = k < shadowCount_ ? shColor_[k] : white_;
+        images.point[k] = k < pointCount_ ? pointStrip_[k] : white_;
+      }
+      const rhi::TextureId beams = volumetric_.run(*dev_, images, {csmCb_, pointCb_}, screenTri(), w_, h_);
+      if (!beams.isNull()) lit = beams;
+    }
+    out_ = lit;
+    if (runs(render::FramePass::Bloom, want.bloom)) {
+      GpuZoneScope gpuZone(dev_, "bloom");
+      const rhi::TextureId halo = bloom_.run(*dev_, {lit, glow_, bloomA_, bloomB_, outFull_, ssr_}, screenTri(), {w_, h_, bloomStr_}, stats_);
+      if (!halo.isNull()) out_ = halo;
+    }
     // FSR 1: amplia a imagem renderizada (w_ x h_) para o tamanho de saida pedido; a leitura (readback) passa a vir dela.
     fsrActive_ = false;
-    if (fsrWant_ && (fsrOutW_ != w_ || fsrOutH_ != h_)) {
+    if (runs(render::FramePass::Upscale, want.upscale)) {
       rhi::TextureId up;
       if (fsr4Use_) { GpuZoneScope gpuZone(dev_, "fsr4"); up = runFsr4(); fsr4Ran_ = !up.isNull(); }
       if (up.isNull() && fsrOk_) up = fsr_.run(out_, w_, h_, fsrOutW_, fsrOutH_, fsrSharp_);   // sem FSR 4 (ou ele falhou): FSR 1 de sempre
@@ -2930,9 +2745,18 @@ public:
         if (!fsrWarned_) { fsrWarned_ = true; debug().report("TOOL-W144", Severity::Warning, "FSR 1 desligado: " + fsrWhy_); }
       }
     }
-    if (fxaaOn_ && fxaaReady_) { GpuZoneScope gpuZone(dev_, "fxaa"); runFxaa(); }
+    const u32 outW = fsrActive_ ? fsrOutW_ : w_, outH = fsrActive_ ? fsrOutH_ : h_;
+    if (runs(render::FramePass::Fxaa, want.fxaa)) {
+      GpuZoneScope gpuZone(dev_, "fxaa");
+      const rhi::TextureId aa = fxaa_.run(*dev_, out_, screenTri(), outW, outH);
+      if (!aa.isNull()) out_ = aa;
+    }
     postFxApplied_ = false;
-    if (postFxOn_ && postFxReady_) { GpuZoneScope gpuZone(dev_, "Post-processing"); postFxApplied_ = runPostFx(); }
+    if (runs(render::FramePass::PostFx, want.postFx)) {
+      GpuZoneScope gpuZone(dev_, "Post-processing");
+      const rhi::TextureId graded = postFxPass_.run(*dev_, out_, screenTri(), outW, outH, postFx_);
+      if (!graded.isNull()) { out_ = graded; postFxApplied_ = true; }
+    }
     releaseImports();
     drawCount_ = static_cast<u32>(opaquePlan_.batches.size()) + emDraws_ + (useDeferred ? static_cast<u32>(defFwdPlan_.batches.size()) : 0u);
   }
@@ -2944,10 +2768,10 @@ public:
   void setTextureFilter(int mode) { texFilter_ = std::clamp(mode, 0, 6); }
   int textureFilter() const { return texFilter_; }
   void setFxaa(bool on) { fxaaOn_ = on; }
-  bool fxaaReady() const { return fxaaReady_; }
+  bool fxaaReady() const { return fxaa_.ready(); }
   // Pos-processamento de imagem na GPU (mesma matematica de applyPostFx). Vale so para o proximo end(); passe PostFx inativo para desligar.
   void setPostFx(const PostFx& fx) { postFxOn_ = fx.active(); postFx_ = fx; }
-  bool postFxReady() const { return postFxReady_; }
+  bool postFxReady() const { return postFxPass_.ready(); }
   bool postFxApplied() const { return postFxApplied_; }   // o ultimo end() ja aplicou o pos-processamento na imagem entregue
   void setAerialFog(const AerialFogSettings& f) { aerialFog_ = f; }
   void setSssPrismatic(bool enabled, Vec3 shadow, Vec3 neutral, Vec3 highlight, f32 wrap, f32 strength) {
@@ -2964,7 +2788,7 @@ public:
     sssCallerSet_ = true;
     sssProfilesDirty_ = true;
   }
-  bool sssAvailable() const { return sssReady_; }
+  bool sssAvailable() const { return sssPass_.ready(); }
   bool reversedZ() const { return reversedZ_; }
 
   // Escopo 06: pre-processamento em segundo plano (worker thread) + hot-reload atomico de pbr.hlsl / surface_common.hlsl.
@@ -2993,10 +2817,9 @@ public:
     const std::size_t errBefore = debug().count(Severity::Error);
     rhi::ShaderDesc vs; vs.stage = rhi::ShaderStage::Vertex; vs.entry = "VSMain"; vs.name = "pbr.vs"; vs.source = src; vs.separateSamplers = true;
     rhi::ShaderDesc ps; ps.stage = rhi::ShaderStage::Pixel; ps.entry = "PSMain"; ps.name = "pbr.ps"; ps.source = src; ps.separateSamplers = true;
-    rhi::ShaderDesc emi = ps; emi.entry = "EmissionPS"; emi.name = "pbr.emi";
     const rhi::ShaderId nVs = dev_->createShader(vs);
     const rhi::ShaderId nPs = dev_->createShader(ps);
-    const rhi::ShaderId nEmi = dev_->createShader(emi);
+    const rhi::ShaderId nEmi = dev_->createShader(render::EmissionPass::shaderDesc(src, true));
     rhi::ShaderId nVsEm = kNullHandle;
     if (emReady_) { rhi::ShaderDesc evs = vs; evs.entry = "VSMainEm"; evs.name = "pbr.vsem"; nVsEm = dev_->createShader(evs); }
     auto drop = [&](rhi::ShaderId s) { if (!s.isNull()) dev_->destroy(s); };
@@ -3018,10 +2841,7 @@ public:
     const rhi::PipelineId nTrans = dev_->createPipeline(td);
     rhi::PipelineDesc tds = td; tds.name = "transparent_ds"; tds.cull = rhi::CullMode::None;
     const rhi::PipelineId nTransDs = dev_->createPipeline(tds);
-    rhi::PipelineDesc ed; ed.vs = nVs; ed.ps = nEmi; ed.name = "emission"; ed.depthWrite = false; ed.depthTest = true; ed.depthReverse = reversedZ_;
-    ed.layout = pd.layout; ed.vertexStride = pd.vertexStride; ed.instanceIndexSlot = true; ed.color = rhi::Format::RGBA16F;
-    ed.uniformNames = {"FrameBuffer"}; ed.storageNames = {"Instances"};
-    const rhi::PipelineId nEmiPipe = dev_->createPipeline(ed);
+    const rhi::PipelineId nEmiPipe = dev_->createPipeline(render::EmissionPass::pipelineDesc(nVs, nEmi, reversedZ_));
     rhi::PipelineId nPipeEm = kNullHandle, nPipeEmDs = kNullHandle;
     if (emReady_) {
       rhi::PipelineDesc ep = pd; ep.vs = nVsEm; ep.name = "pbr_em"; ep.storageNames = pbrStorageNames(); ep.storageNames.push_back("VisIdx");
@@ -3036,10 +2856,10 @@ public:
       return -1;
     }
     // Troca atomica: libera handles antigos e ativa os novos pipelines
-    dropP(pipe_); dropP(pipeDs_); dropP(transPipe_); dropP(transPipeDs_); dropP(emiPipe_);
-    drop(vs_); drop(ps_); drop(emiPs_);
-    pipe_ = nPipe; pipeDs_ = nPipeDs; transPipe_ = nTrans; transPipeDs_ = nTransDs; emiPipe_ = nEmiPipe;
-    vs_ = nVs; ps_ = nPs; emiPs_ = nEmi;
+    dropP(pipe_); dropP(pipeDs_); dropP(transPipe_); dropP(transPipeDs_);
+    drop(vs_); drop(ps_);
+    pipe_ = nPipe; pipeDs_ = nPipeDs; transPipe_ = nTrans; transPipeDs_ = nTransDs;
+    vs_ = nVs; ps_ = nPs; emission_.adopt(*dev_, nEmi, nEmiPipe);
     if (emReady_) {
       dropP(pipeEm_); dropP(pipeEmDs_); drop(vsEm_);
       pipeEm_ = nPipeEm; pipeEmDs_ = nPipeEmDs; vsEm_ = nVsEm;
@@ -3076,8 +2896,6 @@ public:
   void setFsr4Backend(Fsr4Backend b) { fsr4_ = std::move(b); fsr4Failed_ = false; }
   // Liga o FSR 4 neste quadro (vale se o backend existe, setFsr1 pediu upscale e o render e menor que a saida). Desligado: nada muda.
   void setFsr4Wanted(bool on) { fsr4Wanted_ = on; }
-  // Texturas de pos-processo criadas desde o inicio (Q-006). Em regime estavel o delta por quadro deve ser 0.
-  u64 postTargetCreates() const { return sunVisLru_.creates() + fxaaLru_.creates() + postFxLru_.creates() + ssrHalfLru_.creates() + volHalfLru_.creates() + volBlurLru_.creates() + volLru_.creates() + gtaoRawLru_.creates() + gtaoBlurLru_.creates() + giHalfLru_.creates() + giBlurLru_.creates() + giLru_.creates() + fsr4Lru_.creates(); }
   bool fsr4Active() const { return fsr4Ran_; }             // o ultimo end() usou o FSR 4
   bool fsr4Jittering() const { return fsr4Use_; }          // o ultimo begin() aplicou jitter a projecao
   void fsr4JitterPixels(f32& x, f32& y) const { x = fsr4JitPx_[0]; y = fsr4JitPx_[1]; }
@@ -3347,62 +3165,32 @@ private:
     sssTmp_ = it->second.sssTmp;
   }
   void runSssSeparable(const Mat4& view, const Mat4& proj) {
-    if (!sssReady_ || sssMaskDraws_.empty() || gbuf_.isNull()) return;
     ensureSssTargets();
     if (sssMask_.isNull() || sssTmp_.isNull()) return;
-    sssMaskInstCpu_.resize(sssMaskDraws_.size());
-    for (size_t i = 0; i < sssMaskDraws_.size(); ++i) {
-      const SssMaskDraw& d = sssMaskDraws_[i];
-      sssMaskInstCpu_[i].world = d.world;
-      sssMaskInstCpu_[i].scatterRadius[0] = std::max(d.scatterColor.x, 0.f);
-      sssMaskInstCpu_[i].scatterRadius[1] = std::max(d.scatterColor.y, 0.f);
-      sssMaskInstCpu_[i].scatterRadius[2] = std::max(d.scatterColor.z, 0.f);
-      sssMaskInstCpu_[i].scatterRadius[3] = std::max(d.radius, 0.f);
+    sssMasks_.clear();
+    for (const SssMaskDraw& d : sssMaskDraws_) sssMasks_.push_back({d.mesh->vertex, d.mesh->index, d.mesh->count, d.world, d.scatterColor, d.radius, d.doubleSided});
+    sssPass_.run(*dev_, sssMasks_, {gbuf_, depth_, color_, sssMask_, sssTmp_},
+                 {proj * view, proj.m[1][1], cam_.orthoHeight, cam_.ortho, w_, h_}, identityInstBuf_, screenTri());
+  }
+  // Lotes dos emissivos do quadro em emiCpu_ e emiBatches_.
+  void planEmission() {
+    render::PassTimer timer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Emission)]};
+    emiCpu_.clear(); emiBatches_.clear();
+    if (!emission_.ready()) return;
+    planQueuedBatches(renderQueues_.emissive, emissionItemsScratch_, emissionPlan_, [&](u32 index) {
+      return BatchItem{reinterpret_cast<u64>(draws_[index].mesh), 0};
+    }, 4096);
+    for (const u32 item : emissionPlan_.order) {
+      const Draw& d = draws_[renderQueues_.emissive[item]];
+      InstanceGPU inst{};
+      std::memcpy(inst.world, &d.world, sizeof d.world);
+      inst.emissive[0] = d.mat.emissive.x; inst.emissive[1] = d.mat.emissive.y; inst.emissive[2] = d.mat.emissive.z;
+      emiCpu_.push_back(inst);
     }
-    if (!ensureBuffer(sssMaskInstBuf_, sssMaskInstCap_, sssMaskInstCpu_.size(), sizeof(SssMaskInstGPU))) return;
-    dev_->updateBuffer(sssMaskInstBuf_, sssMaskInstCpu_.data(), sssMaskInstCpu_.size() * sizeof(SssMaskInstGPU));
-
-    SssSeparableCB cb{};
-    cb.viewProj = proj * view;
-    cb.screenInfo[0] = static_cast<f32>(w_);
-    cb.screenInfo[1] = static_cast<f32>(h_);
-    cb.screenInfo[2] = cam_.ortho
-      ? (static_cast<f32>(h_) / std::max(cam_.orthoHeight, 1e-3f))
-      : (0.5f * static_cast<f32>(h_) * proj.m[1][1]);
-    cb.screenInfo[3] = cam_.ortho ? 1.f : 0.f;
-    dev_->updateBuffer(sssCb_, &cb, sizeof cb);
-
-    {
-      auto c = dev_->beginCommands();
-      c->begin(sssMask_, depth_, 0.f, 0.f, 0.f, 0.f, rhi::kDepthLoad);
-      rhi::PipelineId cur = sssMaskPipe_;
-      c->setPipeline(cur);
-      c->setUniform(0, sssCb_);
-      c->setStorage(0, sssMaskInstBuf_);
-      for (size_t i = 0; i < sssMaskDraws_.size(); ++i) {
-        const SssMaskDraw& d = sssMaskDraws_[i];
-        const rhi::PipelineId want = (d.doubleSided && !sssMaskPipeDs_.isNull()) ? sssMaskPipeDs_ : sssMaskPipe_;
-        if (want != cur) {
-          cur = want;
-          c->setPipeline(cur);
-          c->setUniform(0, sssCb_);
-          c->setStorage(0, sssMaskInstBuf_);
-        }
-        c->setVertexBuffer(d.mesh->vertex);
-        c->setIndexBuffer(d.mesh->index);
-        if (!identityInstBuf_.isNull()) c->setInstanceBuffer(identityInstBuf_);
-        c->drawIndexed(d.mesh->count, 1, static_cast<u32>(i));
-      }
-      c->end(); dev_->submit(*c);
+    for (const InstanceBatch& b : emissionPlan_.batches) {
+      const GpuMesh& m = *draws_[renderQueues_.emissive[emissionPlan_.order[b.first]]].mesh;
+      emiBatches_.push_back({m.vertex, m.index, m.count, b.count, b.first});
     }
-
-    cb.blurDir[0] = 1.f; cb.blurDir[1] = 0.f;
-    dev_->updateBuffer(sssCb_, &cb, sizeof cb);
-    fullscreenPass(sssTmp_, sssBlurHPipe_, sssCb_, {sssMask_, gbuf_, color_});
-
-    cb.blurDir[0] = 0.f; cb.blurDir[1] = 1.f;
-    dev_->updateBuffer(sssCb_, &cb, sizeof cb);
-    fullscreenPass(color_, sssBlurVPipe_, sssCb_, {sssMask_, gbuf_, sssTmp_});
   }
   struct ShadowQueue { BatchPlan plan; std::vector<const Draw*> orderedDraws; size_t instanceBase = 0; };
   struct PointFaceSignature { u64 light = 0, casters = 0; bool operator==(const PointFaceSignature&) const = default; };
@@ -4001,140 +3789,6 @@ private:
 
   void renderSkybox() { renderSkyboxTo(color_, w_, h_, cam_); }
 
-  void renderParticles() {
-    render::PassTimer timer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Particles)]};
-    size_t total = 0;
-    for (const ParticleDraw& d : pdraws_) total += d.count;
-    if (!ensureBuffer(partBuf_, partCap_, total, sizeof(ParticleQuadGPU))) { lastError_ = "storage buffer de particulas indisponivel"; return; }
-    // Um unico upload: com um lote so, direto da memoria do chamador; com varios, junta em partCpu_.
-    if (pdraws_.size() == 1) {
-      dev_->updateBuffer(partBuf_, pdraws_[0].quads, total * sizeof(ParticleQuadGPU));
-    } else {
-      partCpu_.resize(total);
-      size_t at = 0;
-      for (const ParticleDraw& d : pdraws_) { std::memcpy(partCpu_.data() + at, d.quads, d.count * sizeof(ParticleQuadGPU)); at += d.count; }
-      dev_->updateBuffer(partBuf_, partCpu_.data(), total * sizeof(ParticleQuadGPU));
-    }
-    // Liga tudo que o pipeline precisa (o setPipeline zera os slots) e desenha o lote.
-    auto drawBatch = [&](rhi::ICommandList& c, const ParticleDraw& d, u32 first, rhi::PipelineId pipe, bool glow) {
-      c.setPipeline(pipe);
-      c.setUniform(0, frameCb_);
-      c.setStorage(0, partBuf_);
-      c.setTexture(0, gbuf_);
-      PartCB pc{};
-      pc.first = first; pc.is2D = d.is2D ? 1u : 0u;
-      pc.hasSunExt = partLightValid_ ? 1u : 0u;
-      pc.soft[0] = d.soft; pc.soft[1] = glow ? d.emissive : 1.f; pc.soft[2] = softReady_ ? 1.f : 0.f;
-      if (partLightValid_) {
-        pc.sunDirIntensity[0] = partSunDir_.x; pc.sunDirIntensity[1] = partSunDir_.y; pc.sunDirIntensity[2] = partSunDir_.z;
-        pc.sunDirIntensity[3] = partSunHas_ ? partSunIntensity_ : 0.f;
-        pc.sunColor[0] = partSunColor_.x; pc.sunColor[1] = partSunColor_.y; pc.sunColor[2] = partSunColor_.z;
-        pc.ambientColor[0] = partAmbColor_.x; pc.ambientColor[1] = partAmbColor_.y; pc.ambientColor[2] = partAmbColor_.z;
-      }
-      dev_->updateBuffer(partCb_, &pc, sizeof pc);
-      c.setUniform(1, partCb_);
-      c.setVertexBuffer(partVb_); c.setIndexBuffer(partIb_);
-      recordDraw(c, render::RenderPassId::Particles, 6, d.count);
-    };
-    {
-      auto c = dev_->beginCommands();
-      c->beginKeep(partTarget_, depth_);
-      u32 first = 0;
-      for (size_t i = 0; i < pdraws_.size();) {
-        ParticleDraw merged = pdraws_[i];
-        size_t j = i + 1;
-        while (j < pdraws_.size() && pdraws_[j].shader == merged.shader && pdraws_[j].is2D == merged.is2D &&
-               std::fabs(pdraws_[j].soft - merged.soft) < 1e-5f) {
-          merged.count += pdraws_[j].count;
-          ++j;
-        }
-        drawBatch(*c, merged, first, merged.shader == 0 ? partPipeAlpha_ : partPipeAdd_, false);
-        first += merged.count; partDrawn_ += merged.count;
-        i = j;
-      }
-      c->end(); dev_->submit(*c);
-    }
-    bool anyGlow = false;
-    for (const ParticleDraw& d : pdraws_) anyGlow = anyGlow || (d.shader == 2 && d.emissive > 0.f);
-    if (anyGlow && bloomOn_ && !glow_.isNull()) {
-      auto c = dev_->beginCommands();
-      c->beginKeep(glow_, depth_);
-      u32 first = 0;
-      for (size_t i = 0; i < pdraws_.size();) {
-        if (!(pdraws_[i].shader == 2 && pdraws_[i].emissive > 0.f)) { first += pdraws_[i].count; ++i; continue; }
-        ParticleDraw merged = pdraws_[i];
-        size_t j = i + 1;
-        while (j < pdraws_.size() && pdraws_[j].shader == 2 && pdraws_[j].is2D == merged.is2D &&
-               std::fabs(pdraws_[j].soft - merged.soft) < 1e-5f && std::fabs(pdraws_[j].emissive - merged.emissive) < 1e-5f) {
-          merged.count += pdraws_[j].count;
-          ++j;
-        }
-        drawBatch(*c, merged, first, partPipeGlow_, true);
-        first += merged.count;
-        i = j;
-      }
-      c->end(); dev_->submit(*c);
-    }
-  }
-
-  void runFxaa() {
-    const u32 ow = fsrActive_ ? fsrOutW_ : w_, oh = fsrActive_ ? fsrOutH_ : h_;
-    if (ow == 0 || oh == 0) return;
-    fxaaOut_ = cachedTarget(fxaaLru_, ow, oh, colorFmt_, false);
-    if (fxaaOut_.isNull()) return;
-    const f32 sizeInfo[4] = {static_cast<f32>(ow), static_cast<f32>(oh), 1.f / static_cast<f32>(ow), 1.f / static_cast<f32>(oh)};
-    dev_->updateBuffer(fxaaCb_, sizeInfo, sizeof sizeInfo);
-    auto c = dev_->beginCommands();
-    c->begin(fxaaOut_, kNullHandle, 0.f, 0.f, 0.f, 1.f);
-    c->setPipeline(fxaaPipe_);
-    c->setUniform(0, fxaaCb_);
-    c->setTexture(0, out_);
-    c->setVertexBuffer(fsVb_);
-    c->setIndexBuffer(fsIb_);
-    c->drawIndexed(3, 1);
-    c->end();
-    dev_->submit(*c);
-    out_ = fxaaOut_;
-  }
-
-  // Pos-processamento na GPU: le out_ (depois do FXAA) e escreve em postFxOut_. Devolve true se o passe rodou.
-  bool runPostFx() {
-    const u32 ow = fsrActive_ ? fsrOutW_ : w_, oh = fsrActive_ ? fsrOutH_ : h_;
-    if (ow == 0 || oh == 0 || out_.isNull()) return false;
-    postFxOut_ = cachedTarget(postFxLru_, ow, oh, colorFmt_, false);
-    if (postFxOut_.isNull()) return false;
-    const PostFx fx = postFx_.clamped();   // campos novos limitados a faixas seguras (mesma regra da CPU)
-    const bool doSat = std::abs(fx.saturation - 1.f) > 1e-3f, doTint = fx.tintStrength > 1e-3f, doVig = fx.vignette > 1e-3f;
-    const f32 v0 = fx.vignetteSize * fx.vignetteSize;
-    const bool doChroma = fx.chromatic > 1e-3f && fx.chromaticOffset > 1e-3f;   // aberracao ligada?
-    const bool doCross = fx.crossStyle > 0 && fx.crossAlpha > 1e-3f;            // mira ligada?
-    const f32 cb[40] = {
-      static_cast<f32>(ow), static_cast<f32>(oh), 1.f / static_cast<f32>(ow), 1.f / static_cast<f32>(oh),
-      std::exp2(fx.exposure), fx.contrast, doSat ? fx.saturation : 1.f, doTint ? fx.tintStrength : 0.f,
-      fx.tint[0], fx.tint[1], fx.tint[2], doVig ? fx.vignette : 0.f,
-      v0, 1.f / 1.2f, fx.sharpen > 1e-3f ? fx.sharpen * 0.8f : 0.f, 0.f,
-      doChroma ? fx.chromatic * fx.chromaticOffset : 0.f, fx.grain > 1e-3f ? fx.grain : 0.f, static_cast<f32>(fx.grainSize), static_cast<f32>(fx.grainSeed),   // Chroma: deslocamento px, granulado, tamanho, semente
-      fx.filterColor[0], fx.filterColor[1], fx.filterColor[2], fx.filterStrength > 1e-3f ? fx.filterStrength : 0.f,   // Filter: cor e forca
-      fx.bw > 1e-3f ? fx.bw : 0.f, doCross ? static_cast<f32>(fx.crossStyle) : 0.f, fx.crossSize, fx.crossThickness,   // BwCross: P&B, estilo, tamanho, espessura
-      fx.crossGap, doCross ? fx.crossAlpha : 0.f, 0.f, 0.f,                                                          // CrossA: vao, opacidade
-      fx.crossColor[0], fx.crossColor[1], fx.crossColor[2], 0.f,                                                     // CrossCol: cor da mira
-      0.f, 0.f, 0.f, 0.f};                                                                                          // Pad: reservado
-    dev_->updateBuffer(postFxCb_, cb, sizeof cb);
-    auto c = dev_->beginCommands();
-    c->begin(postFxOut_, kNullHandle, 0.f, 0.f, 0.f, 1.f);
-    c->setPipeline(postFxPipe_);
-    c->setUniform(0, postFxCb_);
-    c->setTexture(0, out_);
-    c->setVertexBuffer(fsVb_);
-    c->setIndexBuffer(fsIb_);
-    c->drawIndexed(3, 1);
-    c->end();
-    dev_->submit(*c);
-    out_ = postFxOut_;
-    return true;
-  }
-
-  // Passe do SSR: le a cor (color_) e o GBuf do prepasso, e escreve em ssr_ a cena com o reflexo por cima.
   // Alvos de cor e profundidade do espelho i, na escala pedida. Recriados quando a tela muda de tamanho.
   void ensureMirrorTargets(u32 i, f32 resScale) {
     const f32 sc = std::clamp(resScale, 0.25f, 1.f);
@@ -4488,64 +4142,10 @@ private:
     return fsr4Final_;
   }
 
-  bool runSsr(rhi::TextureId srcTex) { return runSsr(srcTex, ssr_); }
-  // Mesmo passe, com destino escolhido: traca raios em meia resolucao e compoe com profundidade em dstTex.
-  bool runSsr(rhi::TextureId srcTex, rhi::TextureId dstTex) {
-    const u32 hw = std::max(1u, w_ / 2u), hh = std::max(1u, h_ / 2u);
-    const rhi::TextureId half = cachedTarget(ssrHalfLru_, hw, hh, rhi::Format::RGBA16F, false);
-    if (half.isNull()) return false;
-    render::PassTimer ssrTimer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Ssr)]};
-    {
-      auto c = dev_->beginCommands();
-      c->begin(half, kNullHandle, 0.f, 0.f, 0.f, 0.f);
-      c->setPipeline(ssrPipe_);
-      c->setUniform(0, ssrCb_);
-      c->setTexture(0, gbuf_);
-      c->setTexture(1, srcTex);
-      c->setVertexBuffer(fsVb_); c->setIndexBuffer(fsIb_);
-      recordDraw(*c, render::RenderPassId::Ssr, 3, 1);
-      c->end(); dev_->submit(*c);
-    }
-    auto c = dev_->beginCommands();
-    c->begin(dstTex, kNullHandle, 0.f, 0.f, 0.f, 0.f);
-    c->setPipeline(ssrCompPipe_);
-    c->setUniform(0, ssrCb_);
-    c->setTexture(0, gbuf_);
-    c->setTexture(1, srcTex);
-    c->setTexture(2, half);
-    c->setVertexBuffer(fsVb_); c->setIndexBuffer(fsIb_);
-    recordDraw(*c, render::RenderPassId::Ssr, 3, 1);
-    c->end(); dev_->submit(*c);
-    return true;
-  }
 
+  render::FullscreenTriangle screenTri() const { return {fsVb_, fsIb_}; }
   void fullscreenPass(rhi::TextureId target, rhi::PipelineId pipe, rhi::BufferId cb, std::initializer_list<rhi::TextureId> texs, rhi::BufferId storage = kNullHandle) {
-    auto c = dev_->beginCommands();
-    c->begin(target, kNullHandle, 0.f, 0.f, 0.f, 0.f);
-    c->setPipeline(pipe);
-    c->setUniform(0, cb);
-    if (!storage.isNull()) c->setStorage(0, storage);
-    u32 slot = 0;
-    for (rhi::TextureId t : texs) c->setTexture(slot++, t);
-    c->setVertexBuffer(fsVb_); c->setIndexBuffer(fsIb_);
-    c->drawIndexed(3, 1);
-    c->end(); dev_->submit(*c);
-  }
-
-  // GTAO: calculo e filtro em meia resolucao, ampliacao para ao_. False se um alvo nao pode ser criado.
-  bool runGtao() {
-    const u32 hw = std::max(1u, w_ / 2), hh = std::max(1u, h_ / 2);
-    const rhi::TextureId raw = cachedTarget(gtaoRawLru_, hw, hh, rhi::Format::R8, false), blur = cachedTarget(gtaoBlurLru_, hw, hh, rhi::Format::R8, false);
-    if (raw.isNull() || blur.isNull()) return false;
-    GpuZoneScope gpuZone(dev_, "gtao");
-    {
-      render::PassTimer t{stats_.passes[static_cast<std::size_t>(render::RenderPassId::Ssao)]};
-      fullscreenPass(raw, gtaoPipe_, gtaoCb_, {gbuf_});
-    }
-    render::PassTimer t{stats_.passes[static_cast<std::size_t>(render::RenderPassId::SsaoBlur)]};
-    fullscreenPass(blur, gtaoBlurPipe_, gtaoCb_, {gbuf_, raw});
-    fullscreenPass(ao_, gtaoUpPipe_, gtaoCb_, {gbuf_, blur});
-    return true;
+    render::drawFullscreen(*dev_, screenTri(), target, {}, pipe, {cb}, texs, storage);
   }
 
   // Parametros da GI por sondas deste quadro. Dentro de uma Indirect Light Probe posta pelo usuario, vale a sonda dele (pelo peso dela).
@@ -4909,172 +4509,6 @@ private:
     return full;
   }
 
-  // Parametros da luz volumetrica deste quadro (volumetric.hlsl) e se ha algo para desenhar.
-  void updateVolumetric(const LightFrame& fr, const Mat4& view, const Mat4& proj) {
-    volOn_ = volReady_ && !cam_.ortho && !gbuf_.isNull() && (fr.volSunOn || !fr.volLocals.empty() || !fr.volWindows.empty());
-    if (!volOn_) return;
-    constexpr f32 kLocalGain = 0.25f;   // escala artistica de ponto e spot: perto da lampada o feixe nao vira uma mancha branca
-    auto set = [](f32 (&d)[4], const Vec3& v, f32 w) { d[0] = v.x; d[1] = v.y; d[2] = v.z; d[3] = w; };
-    VolGPU g{};
-    const Vec3 right{view.m[0][0], view.m[1][0], view.m[2][0]}, up{view.m[0][1], view.m[1][1], view.m[2][1]};
-    const Vec3 fwd{-view.m[0][2], -view.m[1][2], -view.m[2][2]};   // a linha 2 da vista aponta para tras
-    const auto now = std::chrono::steady_clock::now();
-    if (volLast_.time_since_epoch().count() != 0) {
-      // Limita dt para evitar salto se a luz volumetrica ficou desligada por muito tempo.
-      const double dt = std::clamp(std::chrono::duration<double>(now - volLast_).count(), 0.0, 0.25);
-      volPhase_ += dt * static_cast<double>(fr.volDustSpeed);
-      volMotesPhase_ += dt * static_cast<double>(fr.volMotesSpeed);
-    }
-    volLast_ = now;
-    set(g.cam, cam_.eye, static_cast<f32>(volPhase_));
-    set(g.right, right * (1.f / proj.m[0][0]), static_cast<f32>(w_));
-    set(g.up, up * (1.f / proj.m[1][1]), static_cast<f32>(h_));
-    set(g.fwd, fwd, 1000.f);
-    g.params[0] = static_cast<f32>(fr.volSteps); g.params[1] = static_cast<f32>(std::max<u32>(8u, fr.volSteps / 2u));
-    g.params[2] = fr.volDust; g.params[3] = fr.volDustScale;
-
-    // Alem da ultima cascata a sombra responde "iluminado": o feixe do sol para no fim dela.
-    f32 sunEnd = fr.volSun.distance;
-    if (shadowCount_ > 0) sunEnd = std::min(sunEnd, fr.csm.gpu.cascades[shadowCount_ - 1].splitFar);
-    set(g.sunTo, sunTo_, sunEnd);
-    set(g.sunColor, fr.volSunColor, fr.volSun.density);
-    g.sunExtra[0] = fr.volSun.anisotropy;
-    g.counts[2] = fr.volSunOn ? 1.f : 0.f;
-    g.counts[3] = fr.volMotes ? 1.f : 0.f;
-    g.motes[0] = fr.volMotesDensity; g.motes[1] = fr.volMotesSize;
-    g.motes[2] = fr.volMotesBrightness; g.motes[3] = static_cast<f32>(volMotesPhase_);
-    const f32 sz = dot(sunTo_, fwd);
-    if (fr.volSunOn && sz > 1e-3f) {   // disco do sol: some quando sai bem da borda da tela
-      const f32 su = 0.5f + 0.5f * proj.m[0][0] * dot(sunTo_, right) / sz, sv = 0.5f - 0.5f * proj.m[1][1] * dot(sunTo_, up) / sz;
-      g.sunExtra[1] = su; g.sunExtra[2] = sv;
-      g.sunExtra[3] = std::clamp((1.6f - std::max(std::fabs(su - 0.5f), std::fabs(sv - 0.5f))) * 2.f, 0.f, 1.f);
-    }
-    u32 nw = 0;
-    for (const LightWindow& w : fr.volWindows) {
-      BeamSpace b;
-      if (nw >= kMaxLightWindows || !makeBeamSpace(w, sunTo_ * -1.f, b)) continue;
-      auto& d = g.windows[nw++];
-      set(d.u, b.u.n, b.u.w); set(d.v, b.v.n, b.v.w); set(d.t, b.t.n, b.t.w);
-      set(d.color, w.tint, w.params.density);
-      d.extra[0] = w.params.anisotropy;
-    }
-    u32 nl = 0;
-    for (const VolumetricLocal& l : fr.volLocals) {
-      if (nl >= kMaxVolumetricLocals) break;
-      auto& d = g.locals[nl++];
-      set(d.posRange, l.position, l.range);
-      set(d.color, l.color * kLocalGain, l.params.density);
-      set(d.dirCos, l.direction, l.spot ? l.cosOuter : -2.f);
-      d.extra[0] = l.params.anisotropy; d.extra[1] = l.coneScale; d.extra[2] = l.coneOffset;
-      const bool hasMap = l.shadowSlot >= 0 && l.shadowSlot < static_cast<int>(pointCount_);
-      d.shadow[0] = hasMap ? static_cast<u32>(l.shadowSlot) : 0u; d.shadow[1] = hasMap ? 1u : 0u;
-    }
-    g.counts[0] = static_cast<f32>(nl); g.counts[1] = static_cast<f32>(nw);
-    volOn_ = fr.volSunOn || nl > 0 || nw > 0;
-    if (volOn_) dev_->updateBuffer(volCb_, &g, sizeof g);
-  }
-
-  // Marcha em meia resolucao e juncao com `src` em volOut_. False se um alvo nao pode ser criado: o chamador segue com `src`.
-  bool runVolumetric(rhi::TextureId src) {
-    const u32 hw = (w_ + 1) / 2, hh = (h_ + 1) / 2;
-    const rhi::TextureId half = cachedTarget(volHalfLru_, hw, hh, rhi::Format::RGBA16F, false);
-    const rhi::TextureId blur = cachedTarget(volBlurLru_, hw, hh, rhi::Format::RGBA16F, false);
-    volOut_ = cachedTarget(volLru_, w_, h_, colorFmt_, false);
-    if (half.isNull() || blur.isNull() || volOut_.isNull()) return false;
-    if (white_.isNull()) white_ = makeWhite();
-    {
-      auto c = dev_->beginCommands();
-      c->begin(half, kNullHandle, 0.f, 0.f, 0.f, 0.f);
-      c->setPipeline(volMarchPipe_);
-      c->setUniform(0, volCb_); c->setUniform(1, csmCb_); c->setUniform(2, pointCb_);
-      c->setTexture(0, gbuf_);
-      for (u32 k = 0; k < 4; ++k) {   // vaga sem mapa neste quadro recebe a textura branca; o shader nao a le
-        c->setTexture(1 + k, k < shadowCount_ ? shColor_[k] : white_);
-        c->setTexture(5 + k, k < pointCount_ ? pointStrip_[k] : white_);
-      }
-      c->setVertexBuffer(fsVb_); c->setIndexBuffer(fsIb_);
-      c->drawIndexed(3, 1);
-      c->end(); dev_->submit(*c);
-    }
-    {
-      auto c = dev_->beginCommands();
-      c->begin(blur, kNullHandle, 0.f, 0.f, 0.f, 0.f);
-      c->setPipeline(volBlurPipe_);
-      c->setUniform(0, volCb_);
-      c->setTexture(0, half);
-      c->setVertexBuffer(fsVb_); c->setIndexBuffer(fsIb_);
-      c->drawIndexed(3, 1);
-      c->end(); dev_->submit(*c);
-    }
-    auto c = dev_->beginCommands();
-    c->begin(volOut_, kNullHandle, 0.f, 0.f, 0.f, 1.f);
-    c->setPipeline(volApplyPipe_);
-    c->setUniform(0, volCb_);
-    c->setTexture(0, gbuf_); c->setTexture(1, src); c->setTexture(2, blur);
-    c->setVertexBuffer(fsVb_); c->setIndexBuffer(fsIb_);
-    c->drawIndexed(3, 1);
-    c->end(); dev_->submit(*c);
-    return true;
-  }
-
-  void runBloom() {
-    BloomCB base{};
-    base.srcSize[0] = static_cast<f32>(w_); base.srcSize[1] = static_cast<f32>(h_);
-    base.haloSize[0] = static_cast<f32>(std::max(1u, w_ / 2)); base.haloSize[1] = static_cast<f32>(std::max(1u, h_ / 2));
-    base.threshold = 0.f; base.strength = bloomStr_;
-    BloomCB hz = base; hz.dir[0] = 1.f; hz.dir[1] = 0.f;
-    BloomCB vt = base; vt.dir[0] = 0.f; vt.dir[1] = 1.f;
-    dev_->updateBuffer(bloomCbThr_, &base, sizeof base);
-    dev_->updateBuffer(bloomCbH_, &hz, sizeof hz);
-    dev_->updateBuffer(bloomCbV_, &vt, sizeof vt);
-    dev_->updateBuffer(bloomCbComp_, &base, sizeof base);
-    auto fullscreen = [&](rhi::ICommandList& c, render::RenderPassId pass) {
-      c.setVertexBuffer(fsVb_); c.setIndexBuffer(fsIb_); recordDraw(c, pass, 3, 1);
-    };
-    {
-      render::PassTimer timer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::BloomExtract)]};
-      auto c = dev_->beginCommands();
-      c->begin(bloomA_, kNullHandle, 0.f, 0.f, 0.f, 1.f);
-      c->setPipeline(bloomThrPipe_); c->setUniform(0, bloomCbThr_); c->setTexture(0, glow_);
-      fullscreen(*c, render::RenderPassId::BloomExtract); c->end(); dev_->submit(*c);
-    }
-    {
-      render::PassTimer timer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::BloomBlurH)]};
-      auto c = dev_->beginCommands();
-      c->begin(bloomB_, kNullHandle, 0.f, 0.f, 0.f, 1.f);
-      c->setPipeline(bloomBlurPipe_); c->setUniform(0, bloomCbH_); c->setTexture(0, bloomA_);
-      fullscreen(*c, render::RenderPassId::BloomBlurH); c->end(); dev_->submit(*c);
-    }
-    {
-      render::PassTimer timer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::BloomBlurV)]};
-      auto c = dev_->beginCommands();
-      c->begin(bloomA_, kNullHandle, 0.f, 0.f, 0.f, 1.f);
-      c->setPipeline(bloomBlurPipe_); c->setUniform(0, bloomCbV_); c->setTexture(0, bloomB_);
-      fullscreen(*c, render::RenderPassId::BloomBlurV); c->end(); dev_->submit(*c);
-    }
-    // Segunda passada de blur mais ampla (passo 2 px): espalhamento atmosferico suave sem novas texturas.
-    {
-      BloomCB hz2 = base; hz2.dir[0] = 2.f; hz2.dir[1] = 0.f;
-      BloomCB vt2 = base; vt2.dir[0] = 0.f; vt2.dir[1] = 2.f;
-      dev_->updateBuffer(bloomCbH_, &hz2, sizeof hz2);
-      dev_->updateBuffer(bloomCbV_, &vt2, sizeof vt2);
-      auto c1 = dev_->beginCommands();
-      c1->begin(bloomB_, kNullHandle, 0.f, 0.f, 0.f, 1.f);
-      c1->setPipeline(bloomBlurPipe_); c1->setUniform(0, bloomCbH_); c1->setTexture(0, bloomA_);
-      fullscreen(*c1, render::RenderPassId::BloomBlurH); c1->end(); dev_->submit(*c1);
-      auto c2 = dev_->beginCommands();
-      c2->begin(bloomA_, kNullHandle, 0.f, 0.f, 0.f, 1.f);
-      c2->setPipeline(bloomBlurPipe_); c2->setUniform(0, bloomCbV_); c2->setTexture(0, bloomB_);
-      fullscreen(*c2, render::RenderPassId::BloomBlurV); c2->end(); dev_->submit(*c2);
-    }
-    {
-      render::PassTimer timer{stats_.passes[static_cast<std::size_t>(render::RenderPassId::BloomComposite)]};
-      auto c = dev_->beginCommands();
-      c->begin(outFull_, kNullHandle, 0.f, 0.f, 0.f, 1.f);
-      c->setPipeline(bloomCompPipe_); c->setUniform(0, bloomCbComp_); c->setTexture(0, postIn_); c->setTexture(1, bloomA_);
-      fullscreen(*c, render::RenderPassId::BloomComposite); c->end(); dev_->submit(*c);
-    }
-  }
 
   void releaseImports() {
     for (auto h : imports_) if (dev_) dev_->destroy(h);
@@ -5193,7 +4627,7 @@ private:
     for (auto& [k, g] : dyn_) freeMesh(g);
     dyn_.clear();
     for (auto& [k, t] : targets_) destroyTarget(t);
-    targets_.clear(); color_ = depth_ = bloomA_ = bloomB_ = outFull_ = out_ = glow_ = ssr_ = postIn_ = partTarget_ = sssMask_ = sssTmp_ = defGbuf0_ = defGbuf1_ = defGbuf2_ = defDepth_ = kNullHandle;
+    targets_.clear(); color_ = depth_ = bloomA_ = bloomB_ = outFull_ = out_ = glow_ = ssr_ = sssMask_ = sssTmp_ = defGbuf0_ = defGbuf1_ = defGbuf2_ = defDepth_ = kNullHandle;
     for (auto& [k, t] : texs_) if (!t.isNull()) dev_->destroy(t);
     texs_.clear();
     for (auto& s : filterSamplers_) if (!s.isNull()) { dev_->destroy(s); s = kNullHandle; }
@@ -5216,18 +4650,17 @@ private:
     }
     for (auto* h : {&mirrorPipe_, &mirrorVs_, &mirrorPs_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     mirrorReady_ = false; mirrors_.clear();
-    for (auto* h : {&ssrCb_, &ssrPipe_, &ssrCompPipe_, &ssrPs_, &ssrCompPs_, &sssProfilesBuf_, &sssCb_, &sssMaskInstBuf_, &sssMaskPipe_, &sssMaskPipeDs_, &sssBlurHPipe_, &sssBlurVPipe_, &sssMaskVs_, &sssMaskPs_, &sssBlurVs_, &sssBlurHPs_, &sssBlurVPs_, &defGbufVs_, &defGbufVsEm_, &defGbufPs_, &defLightPs_, &defGbufPipe_, &defGbufDsPipe_, &defGbufEmPipe_, &defGbufEmDsPipe_, &defLightPipe_, &defFrameCb_, &defFwdInstBuf_, &frameCb_, &objCb_, &identityInstBuf_, &instBuf_, &emiInstBuf_, &transInstBuf_, &shadowInstBuf_, &prepassInstBuf_, &shCb_, &csmCb_, &iblCb_, &pointCb_, &brdfTex_, &shDepth_, &pointDepth_, &pipe_, &shPipe_, &shDsPipe_, &ptPipe_, &pointClearPipe_, &vs_, &ps_, &legacyVs_, &legacyPs_, &shVs_, &shPs_, &ptVs_, &ptPs_, &pointClearPs_,
-                    &prePipe_, &ssaoPipe_, &blurPipe_, &fsVb_, &fsIb_, &ssaoCb_, &preVs_, &prePs_, &fsVs_, &ssaoPs_, &blurPs_,
-                    &emiPipe_, &emiPs_, &transPipe_, &pipeDs_, &transPipeDs_, &bloomThrPipe_, &bloomBlurPipe_, &bloomCompPipe_, &bloomCbThr_, &bloomCbH_, &bloomCbV_, &bloomCbComp_, &bloomThrPs_, &bloomBlurPs_, &bloomCompPs_,
-                    &partVs_, &partPsAlpha_, &partPsAdd_, &partPsGlow_, &partPipeAlpha_, &partPipeAdd_, &partPipeGlow_, &partVb_, &partIb_, &partCb_, &partBuf_,
-                    &fxaaPs_, &fxaaPipe_, &fxaaCb_, &postFxPs_, &postFxPipe_, &postFxCb_,
-                    &gtaoPs_, &gtaoBlurPs_, &gtaoUpPs_, &gtaoPipe_, &gtaoBlurPipe_, &gtaoUpPipe_, &gtaoCb_, &giPs_, &giBlurHPs_, &giBlurVPs_, &giUpPs_, &giPipe_, &giBlurHPipe_, &giBlurVPipe_, &giUpPipe_, &giCb_, &giBuf_, &giZero_,
+    for (auto* h : {&sssProfilesBuf_, &defGbufVs_, &defGbufVsEm_, &defGbufPs_, &defLightPs_, &defGbufPipe_, &defGbufDsPipe_, &defGbufEmPipe_, &defGbufEmDsPipe_, &defLightPipe_, &defFrameCb_, &defFwdInstBuf_, &frameCb_, &objCb_, &identityInstBuf_, &instBuf_, &transInstBuf_, &shadowInstBuf_, &prepassInstBuf_, &shCb_, &csmCb_, &iblCb_, &pointCb_, &brdfTex_, &shDepth_, &pointDepth_, &pipe_, &shPipe_, &shDsPipe_, &ptPipe_, &pointClearPipe_, &vs_, &ps_, &legacyVs_, &legacyPs_, &shVs_, &shPs_, &ptVs_, &ptPs_, &pointClearPs_,
+                    &prePipe_, &fsVb_, &fsIb_, &preVs_, &prePs_, &fsVs_, 
+                    &transPipe_, &pipeDs_, &transPipeDs_,
+                    &giPs_, &giBlurHPs_, &giBlurVPs_, &giUpPs_, &giPipe_, &giBlurHPipe_, &giBlurVPipe_, &giUpPipe_, &giCb_, &giBuf_, &giZero_,
                     &ddgiClearCs_, &ddgiTraceCs_, &ddgiTraceDxrCs_, &ddgiRelocCs_, &ddgiBlendIrrCs_, &ddgiBlendDistCs_, &ddgiSamplePs_, &ddgiUpPs_,
                     &ddgiClearPipe_, &ddgiTracePipe_, &ddgiTraceDxrPipe_, &ddgiRelocPipe_, &ddgiBlendIrrPipe_, &ddgiBlendDistPipe_, &ddgiSamplePipe_, &ddgiUpPipe_, &ddgiSampleCb_,
-                    &volMarchPs_, &volBlurPs_, &volApplyPs_, &volMarchPipe_, &volBlurPipe_, &volApplyPipe_, &volCb_,
                     &skyPs_, &skyPipe_, &skyCb_, &sunVisCs_, &sunVisPipe_, &sunVisCb_, &sunVisBuf_, &sunVisCopyPs_, &sunVisCopyPipe_,
                     &rtReflCs_, &rtReflPipe_, &rtReflCb_, &rtReflBuf_, &rtReflCompPs_, &rtReflCompPipe_, &rtInstBuf_, &rtLightsBuf_,
                     &lpRtCs_, &lpRtPipe_, &lpBvhNodes_, &lpBvhVerts_, &lpBvhMats_, &lpTlasNodes_, &lpInst_, &lpEmBuf_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
+    aoPass_.release(*dev_); bloom_.release(*dev_); emission_.release(*dev_); fxaa_.release(*dev_); particles_.release(*dev_);
+    postFxPass_.release(*dev_); ssrPass_.release(*dev_); sssPass_.release(*dev_); volumetric_.release(*dev_);
     for (auto& v : rtAccum_) { for (int i = 0; i < 2; ++i) for (auto* h : {&v.color[i], &v.meta[i]}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; } v = RtAccumView{}; }
     for (auto* h : {&rtAccumCs_, &rtAccumPipe_, &rtAccumCb_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
     rtAccumReady_ = false; rtAccumUsed_ = false;
@@ -5236,10 +4669,9 @@ private:
     rtReflReady_ = false; rtReflActive_ = false; lpRtReady_ = false; lpRtActive_ = false; lpBvhValid_ = false; lpBvhSig_ = 0; lpEmValid_ = false; lpEmSig_ = 0;
     rtRefl_ = false; rtAo_ = false; rtGi_ = false; rtLocalShadows_ = false;
     rtReflCap_ = 0; rtInstCap_ = 0; rtInstSig_ = 0; rtLightsCap_ = 0; lpBvhNodesCap_ = lpBvhVertsCap_ = lpBvhMatsCap_ = lpTlasCap_ = lpInstCap_ = 0; lpTwoLevel_ = false; lpBlasGen_ = 0; lpMirrorNodes_.clear(); lpMirrorVerts_.clear(); lpMirrorMats_.clear(); lpMirrorTlas_.clear(); lpMirrorInst_.clear(); lpEmCap_ = lpEmCount_ = 0; lpEmTotalPower_ = 0.f; rtLocalLightCount_ = 0; rtInstCpu_.clear(); rtLightsCpu_.clear();
-    partCap_ = 0; partReady_ = false; partLightValid_ = false; partSunHas_ = false; pdraws_.clear(); partCpu_.clear();
-    volPhase_ = 0.0; volMotesPhase_ = 0.0; volLast_ = {};
+    partLight_ = {}; pdraws_.clear(); emiBatches_.clear(); sssMasks_.clear(); framePlanWarned_ = false;
     defReady_ = false; defWarned_ = false; defFwdInstCap_ = 0; defFwdQueue_.clear(); defFwdInstCpu_.clear(); renderPath_ = RenderPath::ForwardPlus;
-    gtaoReady_ = giReady_ = giWanted_ = giHas_ = giOn_ = false; aoMethod_ = 0; giCap_ = 0; giTex_ = kNullHandle;
+    giReady_ = giWanted_ = giHas_ = giOn_ = false; aoMethod_ = 0; giCap_ = 0; giTex_ = kNullHandle;
     for (auto& cas : ddgiCascades_) {
       for (auto* h : {&cas.irrAtlas, &cas.distAtlas, &cas.probeStateBuf, &cas.probeListBuf, &cas.probeListCb, &cas.rayOutBuf, &cas.cb, &cas.recycledBuf, &cas.clearCb}) {
         if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
@@ -5249,15 +4681,14 @@ private:
     ddgi2Ready_ = ddgi2Wanted_ = ddgi2On_ = ddgiDxrPipeReady_ = false;
     lpTlasCount_ = ddgiPointCount_ = ddgiSpotCount_ = 0u;
     ddgi2Settings_ = {}; ddgiPackedScratch_.clear(); ddgiToroidalScratch_.clear();
-    fxaaReady_ = false;
-    postFxReady_ = false; postFxOn_ = false; postFxApplied_ = false;
+    postFxOn_ = false; postFxApplied_ = false;
     skyReady_ = false; skyWanted_ = false;
     for (auto& t : shColor_) if (!t.isNull()) { dev_->destroy(t); t = kNullHandle; }
     for (auto& t : pointStrip_) if (!t.isNull()) { dev_->destroy(t); t = kNullHandle; }
     pointW_ = 0; pointOn_ = false; pointCount_ = 0; pointFaceCache_ = {};
-    instCap_ = 0; emiInstCap_ = 0; transInstCap_ = 0; shadowInstCap_ = 0; prepassInstCap_ = 0; identityInstCap_ = 0; sssMaskInstCap_ = 0;
-    sssReady_ = false; sssCallerCount_ = 0; sssCallerAnyPhysical_ = false; sssCallerSet_ = false; sssProfilesDirty_ = false; anyPhysicalSss_ = false;
-    sssMaskDraws_.clear(); sssMaskInstCpu_.clear(); drawSssSlots_.clear(); tdrawSssSlots_.clear();
+    instCap_ = 0; transInstCap_ = 0; shadowInstCap_ = 0; prepassInstCap_ = 0; identityInstCap_ = 0;
+    sssCallerCount_ = 0; sssCallerAnyPhysical_ = false; sssCallerSet_ = false; sssProfilesDirty_ = false; anyPhysicalSss_ = false;
+    sssMaskDraws_.clear(); drawSssSlots_.clear(); tdrawSssSlots_.clear();
     instCpu_.clear(); emiCpu_.clear(); transCpu_.clear();
     clusters_.reset(); lp_.reset();
     releaseSunAccel(); accelInst_.clear(); rtSun_ = false;
@@ -5382,13 +4813,13 @@ private:
   f32 fsrSharp_ = 0.2f; u32 fsrOutW_ = 0, fsrOutH_ = 0; std::string fsrWhy_;
   std::unique_ptr<LightPrism::IGraphicsDevice> lp_;
   std::unique_ptr<LightPrism::ClusterSystem> clusters_;
-  rhi::ShaderId vs_, ps_, legacyVs_, legacyPs_, shVs_, shPs_, ptVs_, ptPs_, pointClearPs_, preVs_, prePs_, fsVs_, ssaoPs_, blurPs_;
-  rhi::PipelineId prePipe_, ssaoPipe_, blurPipe_;
-  rhi::BufferId fsVb_, fsIb_, ssaoCb_;
+  rhi::ShaderId vs_, ps_, legacyVs_, legacyPs_, shVs_, shPs_, ptVs_, ptPs_, pointClearPs_, preVs_, prePs_, fsVs_;
+  rhi::PipelineId prePipe_;
+  rhi::BufferId fsVb_, fsIb_;
   rhi::PipelineId pipe_, shPipe_, shDsPipe_, ptPipe_, pointClearPipe_;
   u64 batchCbUploads_ = 0;
-  rhi::BufferId frameCb_, objCb_, identityInstBuf_, instBuf_, emiInstBuf_, transInstBuf_, shadowInstBuf_, prepassInstBuf_, shCb_, csmCb_, iblCb_, pointCb_;
-  u32 identityInstCap_ = 0, instCap_ = 0, emiInstCap_ = 0, transInstCap_ = 0, shadowInstCap_ = 0, prepassInstCap_ = 0;
+  rhi::BufferId frameCb_, objCb_, identityInstBuf_, instBuf_, transInstBuf_, shadowInstBuf_, prepassInstBuf_, shCb_, csmCb_, iblCb_, pointCb_;
+  u32 identityInstCap_ = 0, instCap_ = 0, transInstCap_ = 0, shadowInstCap_ = 0, prepassInstCap_ = 0;
   // Culling GPU: pipeline de compute, cbuffer de planos, descritores de lote, buffer compactado (UAV+SRV) e args indiretos.
   rhi::ShaderId cullCs_; rhi::PipelineId cullPipe_;
   rhi::BufferId cullCb_, cullBatchBuf_, compactBuf_, cullArgsBuf_;
@@ -5427,6 +4858,7 @@ private:
   u64 persistBuildBytes_ = 0, persistBuilds_ = 0;
   u32 cpuVisibleOpaque_ = 0;
   std::vector<InstanceGPU> instCpu_, emiCpu_, transCpu_;
+  std::vector<render::EmissionPass::Batch> emiBatches_;
   std::vector<Mat4> ecsPartWorlds_;
   std::vector<Vec3> ecsPartAlbedo_, ecsPartEmissive_;
   std::vector<PrepassInstanceGPU> prepassCpu_;
@@ -5446,8 +4878,7 @@ private:
   rhi::TextureId pointStrip_[kMaxPointShadowLights], pointDepth_;
   u32 pointW_ = 0, pointCount_ = 0, pointRes_ = 512;
   bool pointOn_ = false, ssaoOn_ = false;
-  // SSR: ligado neste quadro, e se o pipeline do ssr.hlsl existe (sem ele o reflexo fica desligado).
-  bool ssrOn_ = false, ssrReady_ = false;
+  bool ssrOn_ = false;
   // ---- Vetores de movimento (motion.hlsl) ----
   // MotionCB (208 B): igual ao cbuffer do shader. Objeto em movimento: mundo atual e anterior (128 B), lido por Objs[batchInfo.x].
   struct MotionGPU { Mat4 viewProj, unjitViewProj, prevViewProj, invView; f32 proj[2]; f32 invSize[2]; f32 jitter[2]; f32 depthAB[2]; f32 depthFar[4]; };
@@ -5481,22 +4912,17 @@ private:
   int fsr4LastView_ = -1; u32 fsr4LastOutW_ = 0, fsr4LastOutH_ = 0;
   rhi::TextureId fsr4Depth_, fsr4Raw_, fsr4Final_;  // profundidade R32F (res. de render), saida do FFX RGBA16F e a copia no formato de cor (res. de saida)
   // Q-006: alvos de pos-processo por tamanho (Scene e Game renderizam em tamanhos diferentes no mesmo quadro). Os membros
-  // sunVisTex_/fxaaOut_/postFxOut_/volOut_/fsr4Raw_/fsr4Final_ apontam para a entrada da vista atual; quem libera e o cache.
+  // sunVisTex_/fsr4Raw_/fsr4Final_ apontam para a entrada da vista atual; quem libera e o cache.
   struct Fsr4Pair { rhi::TextureId raw, final; bool isNull() const { return raw.isNull() || final.isNull(); } };
-  render::SizeLru<rhi::TextureId, 3> sunVisLru_, fxaaLru_, postFxLru_, ssrHalfLru_, volHalfLru_, volBlurLru_, volLru_, gtaoRawLru_, gtaoBlurLru_, giHalfLru_, giBlurLru_, giLru_;
+  render::TargetLru sunVisLru_, giHalfLru_, giBlurLru_, giLru_;
   render::SizeLru<Fsr4Pair, 3> fsr4Lru_;
   // Cria o alvo (w, h, fmt) so se ainda nao existe para esse tamanho; devolve o handle (nulo se a criacao falhar).
-  rhi::TextureId cachedTarget(render::SizeLru<rhi::TextureId, 3>& lru, u32 w, u32 h, rhi::Format fmt, bool storage) {
-    return lru.get(w, h, static_cast<u32>(fmt) * 2u + (storage ? 1u : 0u),
-                   [&] { return dev_->createTexture({w, h, 1, fmt, true, storage}, nullptr); },
-                   [&](rhi::TextureId t) { dev_->destroy(t); });
-  }
+  rhi::TextureId cachedTarget(render::TargetLru& lru, u32 w, u32 h, rhi::Format fmt, bool storage) { return render::cachedTarget(*dev_, lru, w, h, fmt, storage); }
   void releaseTargetCaches() {
-    auto drop = [&](rhi::TextureId t) { dev_->destroy(t); };
-    sunVisLru_.clear(drop); fxaaLru_.clear(drop); postFxLru_.clear(drop); ssrHalfLru_.clear(drop); volHalfLru_.clear(drop); volBlurLru_.clear(drop); volLru_.clear(drop);
-    gtaoRawLru_.clear(drop); gtaoBlurLru_.clear(drop); giHalfLru_.clear(drop); giBlurLru_.clear(drop); giLru_.clear(drop); giTex_ = kNullHandle;
+    for (render::TargetLru* lru : {&sunVisLru_, &giHalfLru_, &giBlurLru_, &giLru_}) render::dropTargets(*dev_, *lru);
+    giTex_ = kNullHandle;
     fsr4Lru_.clear([&](Fsr4Pair o) { dev_->destroy(o.raw); dev_->destroy(o.final); });
-    sunVisTex_ = fxaaOut_ = postFxOut_ = volOut_ = fsr4Raw_ = fsr4Final_ = kNullHandle;
+    sunVisTex_ = fsr4Raw_ = fsr4Final_ = kNullHandle;
   }
   rhi::BufferId mvCb_, mvObjBuf_, mvArgsBuf_;
   u32 mvObjCap_ = 0, mvArgsCap_ = 0;
@@ -5518,25 +4944,8 @@ private:
   u32 mirrorInstCap_[kMaxMirrors] = {};
   Mat4 mirrorVp_[kMaxMirrors];
   bool mirrorActive_[kMaxMirrors] = {};
-  // Parametros do SSR por quadro: 48 bytes, mesmo layout do cbuffer SsrCB de ssr.hlsl (linhas de 16 bytes).
-  struct SsrGPU {
-    float proj00, proj11;      // P00 e P11 da projecao
-    float invW, invH;          // 1 / tamanho da imagem
-    u32 w, h, steps;           // tamanho e passos do raio
-    float maxDist;             // alcance do raio, metros de view
-    float thickness, strength; // espessura aceita e intensidade maxima
-    float roughCutoff, blur;   // rugosidade de corte e suavizacao 5-tap
-  };
-  static_assert(sizeof(SsrGPU) == 48, "SsrGPU deve ter o mesmo tamanho do cbuffer SsrCB (ssr.hlsl)");
-  rhi::ShaderId ssrPs_, ssrCompPs_;
-  rhi::PipelineId ssrPipe_, ssrCompPipe_;
-  rhi::BufferId ssrCb_;
-  // GTAO (gtao.hlsl) e GI por sondas (gi_probes.hlsl; GiGPU = cbuffer GiCB).
-  bool gtaoReady_ = false;
+  // GI por sondas (gi_probes.hlsl; GiGPU = cbuffer GiCB).
   int aoMethod_ = 0;
-  rhi::ShaderId gtaoPs_, gtaoBlurPs_, gtaoUpPs_;
-  rhi::PipelineId gtaoPipe_, gtaoBlurPipe_, gtaoUpPipe_;
-  rhi::BufferId gtaoCb_;
   struct GiGPU { f32 cam[4], right[4], up[4], fwd[4], grid[4]; u32 dim[4]; f32 params[4], extra[4]; };
   static_assert(sizeof(GiGPU) == 128, "layout do cbuffer GiCB");
   bool giReady_ = false, giWanted_ = false, giHas_ = false, giOn_ = false;
@@ -5556,45 +4965,12 @@ private:
   rhi::PipelineId ddgiClearPipe_, ddgiTracePipe_, ddgiTraceDxrPipe_, ddgiRelocPipe_, ddgiBlendIrrPipe_, ddgiBlendDistPipe_, ddgiSamplePipe_, ddgiUpPipe_;
   rhi::BufferId ddgiSampleCb_;
   std::vector<u32> ddgiPackedScratch_, ddgiToroidalScratch_;
-  // Luz volumetrica: mesmo layout do cbuffer VolCB de volumetric.hlsl.
-  struct VolGPU {
-    f32 cam[4], right[4], up[4], fwd[4], params[4], counts[4], sunTo[4], sunColor[4], sunExtra[4];
-    struct { f32 posRange[4], color[4], dirCos[4], extra[4]; u32 shadow[4]; } locals[kMaxVolumetricLocals];
-    struct { f32 u[4], v[4], t[4], color[4], extra[4]; } windows[kMaxLightWindows];
-    f32 motes[4];
-  };
-  static_assert(sizeof(VolGPU) == 800, "layout do cbuffer VolCB");
-  bool volOn_ = false, volReady_ = false;
-  rhi::ShaderId volMarchPs_, volBlurPs_, volApplyPs_;
-  rhi::PipelineId volMarchPipe_, volBlurPipe_, volApplyPipe_;
-  rhi::BufferId volCb_;
-  rhi::TextureId volOut_;
-  std::chrono::steady_clock::time_point volLast_{};
-  double volPhase_ = 0.0;        // fase acumulada da poeira (mudar velocidade nao causa salto)
-  double volMotesPhase_ = 0.0;   // fase acumulada das particulas finas (motes) nos feixes
-  // Particulas: pedidos do quadro, copia de juncao, shaders/pipelines e buffers (quads, quad unitario, indices, cbuffer).
-  std::vector<ParticleDraw> pdraws_;
-  std::vector<ParticleQuadGPU> partCpu_;
-  rhi::ShaderId partVs_, partPsAlpha_, partPsAdd_, partPsGlow_;
-  rhi::PipelineId partPipeAlpha_, partPipeAdd_, partPipeGlow_;
-  rhi::BufferId partVb_, partIb_, partCb_, partBuf_;
-  u32 partCap_ = 0, partDrawn_ = 0;
-  bool partReady_ = false, partEnabled_ = true, softReady_ = false;
-  bool partLightValid_ = false, partSunHas_ = false;
-  Vec3 partSunDir_{0.f, 1.f, 0.f}, partSunColor_{1.f, 1.f, 1.f}, partAmbColor_{0.28f, 0.33f, 0.42f};
-  f32 partSunIntensity_ = 0.f;
-  // FXAA na GPU (fxaa.hlsl)
-  rhi::ShaderId fxaaPs_;
-  rhi::PipelineId fxaaPipe_;
-  rhi::BufferId fxaaCb_;
-  rhi::TextureId fxaaOut_;
-  bool fxaaReady_ = false, fxaaOn_ = false;
-  // Pos-processamento de imagem na GPU (postfx.hlsl)
-  rhi::ShaderId postFxPs_;
-  rhi::PipelineId postFxPipe_;
-  rhi::BufferId postFxCb_;
-  rhi::TextureId postFxOut_;
-  bool postFxReady_ = false, postFxOn_ = false, postFxApplied_ = false;
+  bool volOn_ = false;
+  std::vector<ParticleDraw> pdraws_;   // pedidos do quadro
+  u32 partDrawn_ = 0;
+  bool partEnabled_ = true, softReady_ = false;
+  render::ParticlePass::Light partLight_;
+  bool fxaaOn_ = false, postFxOn_ = false, postFxApplied_ = false, framePlanWarned_ = false;
   PostFx postFx_;
   // Skybox na GPU (renderSkybox): shader, pipeline, constantes e o pedido do quadro (drawSkybox).
   rhi::ShaderId skyPs_;
@@ -5693,14 +5069,7 @@ private:
 
   bool ensureBuffer(rhi::BufferId& buf, u32& cap, size_t required, size_t stride,
                     rhi::BufferUsage usage = rhi::BufferUsage::Storage, bool dynamic = false, bool vertexBuffer = false) {
-    if (required == 0) return true;
-    if (required <= cap && !buf.isNull()) return true;
-    u32 newCap = cap ? cap : 64u;
-    while (newCap < required) newCap *= 2u;
-    if (!buf.isNull()) dev_->destroy(buf);
-    buf = dev_->createBuffer({static_cast<size_t>(newCap) * stride, usage, dynamic, usage == rhi::BufferUsage::Indirect ? 0u : static_cast<u32>(stride), vertexBuffer}, nullptr);
-    cap = newCap;
-    return !buf.isNull();
+    return render::growBuffer(*dev_, buf, cap, required, stride, usage, dynamic, vertexBuffer);
   }
 
   bool ensureIdentityInstBuf(u32 needed) {
@@ -6136,10 +5505,8 @@ private:
   rhi::PipelineId pipeDs_, transPipeDs_;   // variantes sem cull (material dupla face); nulas = cai no pipeline normal
   bool normalSlot_ = false;                // pipeline tem o slot kNormalMapSlot (normal map)
   rhi::TextureId color_, depth_, gbuf_, aoRaw_, ao_;
-  rhi::TextureId partTarget_;   // alvo das particulas deste quadro: a cor, ou a saida do SSR (ver o passe no render)
-  rhi::TextureId ssr_, postIn_;   // ssr_: saida do SSR; postIn_: entrada do bloom e do FXAA (cor ou ssr_)
+  rhi::TextureId ssr_;   // saida do SSR ou do RT
   rhi::TextureId glow_;
-  rhi::ShaderId emiPs_; rhi::PipelineId emiPipe_;
   rhi::TextureId bloomA_, bloomB_, outFull_;
   rhi::TextureId out_;
   bool bloomOn_ = false; f32 bloomThr_ = 0.75f, bloomStr_ = 0.8f;
@@ -6152,19 +5519,23 @@ private:
   bool shaderReloadBusy_ = false;
   std::future<std::string> shaderReloadFut_;
   render::RenderViewStats stats_{};
-  rhi::ShaderId bloomThrPs_, bloomBlurPs_, bloomCompPs_;
-  rhi::PipelineId bloomThrPipe_, bloomBlurPipe_, bloomCompPipe_;
-  rhi::BufferId bloomCbThr_, bloomCbH_, bloomCbV_, bloomCbComp_;
+  render::AoPass aoPass_;
+  render::BloomPass bloom_;
+  render::EmissionPass emission_;
+  render::FxaaPass fxaa_;
+  render::ParticlePass particles_;
+  render::PostFxPass postFxPass_;
+  render::SsrPass ssrPass_;
+  render::SssPass sssPass_;
+  render::VolumetricPass volumetric_;
   rhi::TextureId sssMask_, sssTmp_;
-  rhi::BufferId sssProfilesBuf_, sssCb_, sssMaskInstBuf_;
-  rhi::ShaderId sssMaskVs_, sssMaskPs_, sssBlurVs_, sssBlurHPs_, sssBlurVPs_;
-  rhi::PipelineId sssMaskPipe_, sssMaskPipeDs_, sssBlurHPipe_, sssBlurVPipe_;
+  rhi::BufferId sssProfilesBuf_;
   std::array<SssProfileGPU, 64> sssProfilesCpu_{}, frameSssProfiles_{};
   std::vector<SssMaskDraw> sssMaskDraws_;
-  std::vector<SssMaskInstGPU> sssMaskInstCpu_;
+  std::vector<render::SssPass::Mask> sssMasks_;
   std::vector<u8> drawSssSlots_, tdrawSssSlots_;
-  u32 sssMaskInstCap_ = 0, sssCallerCount_ = 0;
-  bool sssReady_ = false, sssCallerAnyPhysical_ = false, sssCallerSet_ = false, sssProfilesDirty_ = false, anyPhysicalSss_ = false;
+  u32 sssCallerCount_ = 0;
+  bool sssCallerAnyPhysical_ = false, sssCallerSet_ = false, sssProfilesDirty_ = false, anyPhysicalSss_ = false;
   bool ensureDeferredTargets() {
     if (!dev_ || w_ == 0 || h_ == 0) return false;
     const u64 key = (static_cast<u64>(w_) << 32) | h_;

@@ -7,6 +7,8 @@
 
 ## Não lançado — 2026-12-23 (Leis de engenharia, som novo e correções)
 
+**Último build de 23/12 (com o passo 3 do render graph):** `Release` sem erros; selftest com 1.177 verificações e 0 falhas; `ctest` 171 de 171, incluindo `window_api_switch`.
+
 **Build e testes de 23/12, 08:20:** build `Release` sem erros; selftest com 1.176 verificações e 0 falhas; `ctest` 169 de 170 (`window_api_switch` falhou porque a janela de outro programa cobria a do teste; no build das 07:54 passaram os 170). Falta ouvir o som novo e testar em Linux e macOS.
 
 - **Leis:** [`140_LEIS_DE_ENGENHARIA.md`](../140_LEIS_DE_ENGENHARIA.md) substitui as regras anteriores. Estado real em [`CONFORMIDADE_LEIS.md`](CONFORMIDADE_LEIS.md). Verificador em `tools/leis/check_laws.py` (testes `Laws.Check` e `Laws.SelfTest`).
@@ -39,15 +41,35 @@
   - **Exportação:** a opção "Compress assets" existia e não fazia nada. Agora o jogo leva as texturas já comprimidas. A primeira exportação fica mais lenta e o editor não responde enquanto ela comprime.
   - **Limites:** imagens com menos de 64 pixels, ou com lado que não é múltiplo de 4, ficam sem compressão. No modo CPU a compressão fica desligada. O pacote exportado fica maior, porque leva a imagem original e a comprimida.
 - **Memória no Vulkan:** a causa dos dois blocos de 500 MB era o contexto do FSR 4, criado na abertura mesmo sem uso. Agora ele só é criado quando o FSR 4 é ligado.
+  - **Medido em 23/12, antes → depois (RX 6500 XT, janela de 1600x900):**
+
+    | API e cena | RAM (MB) | Memória de vídeo (MB) | fps | p99 (ms) |
+    |---|---|---|---|---|
+    | Vulkan, quase vazia | 874 → 359 | 1.648 → 1.074 | 379 → 383 | 5,8 → 6,3 |
+    | Vulkan, Bistro | 1.668 → 1.123 | 2.147 → 1.589 | 218 → 223 | 8,8 → 8,8 |
+    | Direct3D 12, quase vazia | 252 → 251 | 732 → 723 | 404 → 432 | 5,3 → 5,2 |
+    | Direct3D 12, Bistro (média de 3) | 911 → 878 | 1.137 → 1.095 | 256 → 254 | 6,9 → 7,0 |
+    | OpenGL, quase vazia | 305 → 261 | 766 → 762 | 495 → 547 | 4,9 → 2,4 |
+    | OpenGL, Bistro | 838 → 817 | 1.483 → 1.456 | 111 → 108 | 21,2 → 16,5 |
+
+    Fora o Direct3D 12 com Bistro, é uma medição só por linha: diferenças de poucos fps são ruído. "Antes" é o build das 08:22, então a tabela soma tudo o que mudou no dia. As texturas do Bistro já vinham quase todas comprimidas; nelas o BC7 novo quase não aparece.
 - **`gpu.memory` no console:** mostra quanto cada malha, textura e buffer ocupa na GPU e qual passe o criou.
 - **Script preso:** depois de 5 segundos sem voltar, sai `TOOL-E005` com o nome do script, a cena de antes do Play é gravada como `<cena>.recovery` e uma caixa pergunta se quer esperar ou fechar. Quem escolhe esperar é avisado de novo mais tarde. O laço não é interrompido à força: isso corromperia a memória.
 - **Troca de API gráfica:** cada dispositivo apresenta numa janela filha própria (`present_window.hpp`). O bloqueio "Vulkan depois do D3D12" saiu.
 - **Editor, lote E1:** seis cabeçalhos viraram `.cpp` numa biblioteca (`tool_editor_state`), e o ciclo de includes acabou. O teste `Editor.IncludeCycles` impede a volta.
 - **Editor, lotes E3 e E4:** oito cabeçalhos grandes (15.037 linhas) viraram declarações curtas e `.cpp` por tema, sem mudar o código. A biblioteca `tool_editor_state` não ligava sozinha, porque faltavam os comandos do console; agora liga.
 - **Editor, lote E5 (partes 1 e 2):** oito métodos do `Editor`, o `gi_sync` e a simulação de partículas (`fx_particles`) saíram do cabeçalho para `.cpp`. `editor_state.hpp` foi de 4.530 para 4.074 linhas.
-- **Autoteste por partes:** `--selftest-suite project|play|world|render|light|rt|content` roda uma parte com um editor novo. Nome errado, ou nenhuma verificação, devolve erro.
+- **Autoteste por partes:** `--selftest-suite project|play|world|render|light|rt|content` roda uma parte com um editor novo. Nome errado, ou nenhuma verificação, devolve erro. As sete passam sozinhas e somam as 1.177 verificações da rodada completa.
+- **Teste `window_api_switch`:** quando outro programa cobre a janela do teste, ele sai como pulado, e não como falha. O Windows não deixa um programa em segundo plano ficar na frente. Se nada cobre, continua reprovando defeito nosso.
 - **Alvos de desenho sob demanda (render graph, passo 1):** bloom, oclusão ambiente, SSR e a saída intermediária só ocupam memória de vídeo enquanto o efeito está ligado, e a devolvem depois de 120 quadros sem uso. Antes, toda vista criava todos. Teste: `lazy_target_*` em `tool_tests` e a conta exata do bloom em `gpu_test`.
 - **Passes de tela por plano (render graph, passo 2):** a ordem entre Light Prism, DXR e SSR saiu de 60 linhas de `if` aninhado em `end()` para uma função pura (`screen_plan.hpp`), que devolve a lista de passes com entrada e saída. Deu o mesmo resultado da lógica antiga nas 1.024 combinações. A imagem intermediária só é criada quando o plano a usa. Testes: `screen_plan_*`.
+- **Bloom em arquivo próprio e núcleo do render graph (passo 3):** o bloom saiu do `gpu_renderer.hpp` para `bloom_pass.hpp` e `bloom_pass.cpp`. Seus seis passes declaram o que leem e escrevem em `render_graph.hpp`, que diz quais rodam e quando cada imagem começa e termina de ser usada.
+  - **Corrigido junto:** se o SSR falhasse logo depois do Light Prism, o bloom leria e escreveria a mesma imagem. Agora ele escreve em outra. Foi achado por leitura do código; o caso exige falta de memória de vídeo e não foi reproduzido na tela.
+  - **Erro novo:** `TOOL-E149` avisa, uma vez, quando a ordem declarada é inválida, e o quadro segue sem bloom.
+  - **Conferido em 23/12:** imagem do `gpu_test` idêntica, pixel a pixel, em Vulkan, Direct3D 12 e OpenGL. No Bistro, com bloom ligado, fps e memória ficaram dentro do ruído: Vulkan 216 a 232 fps, Direct3D 12 250 a 258, OpenGL 100 a 129, antes e depois. Este passo não traz ganho de desempenho; ele prepara os próximos.
+  - **Não explicado:** em duas medições o OpenGL mostrou 1.393 MB de memória de vídeo com o editor anterior, contra 1.456 MB com o novo. Repetindo lado a lado, os dois deram 1.456 MB, e a contagem interna é igual (96 bytes a menos no novo).
+  - **Testes:** `render_graph_*` e `bloom_pass_*` em `tool_tests`.
+  - **Limite:** o corte de passes e os tempos de uso só valem dentro do bloom por enquanto. Nenhuma memória é reaproveitada ainda.
 - **Luz ambiente no espelho planar:** corrigida. O reflexo usa uma textura neutra de 1x1 no lugar da oclusão, e o shader a lia fora do tamanho, onde o valor é 0: o que o espelho mostrava perdia toda a luz ambiente. O defeito era antigo e apareceu quando os alvos sob demanda passaram a usar a mesma textura (o selftest acusou 14 falhas).
 - **Objeto que sumia do espelho planar:** corrigido. A engine reordena os objetos por malha antes de desenhar, mas o espelho guardava a posição antiga e podia tirar outro objeto do reflexo no lugar dele mesmo. Atingia objetos desenhados pela lista da CPU; os do Entity Manager usam outro caminho. O teste novo do `gpu_test` falhava antes e passa em D3D12, Vulkan e OpenGL.
 - **Editor, lote E2:** `selftest.hpp` (5.469 linhas) virou um contexto pequeno e oito `.cpp` por tema. O corpo foi movido sem alteração, na mesma ordem. Mexer num teste recompila um arquivo (27 a 48 s), e não mais o `main.cpp` (125 s). O `main.cpp` quase não ganhou com isso: 118 s.

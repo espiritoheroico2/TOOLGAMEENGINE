@@ -76,7 +76,7 @@ inline void applyBloomRgba8(std::uint8_t* rgba, unsigned w, unsigned h, float th
     }
 }
 
-// Espelha runBloom (gpu_renderer.hpp) + bloom.hlsl: `glow` e o brilho linear por pixel (w x h x RGB, ver
+// Espelha BloomPass (bloom_pass.hpp) + bloom.hlsl: `glow` e o brilho linear por pixel (w x h x RGB, ver
 // SoftRenderer::glowLinear), sem limiar (Threshold = 0). Downsample com peso Karis (BloomThreshold, joelho 0.25),
 // blur 13 taps em passo 1 e depois de novo em passo 2 (H+V cada), composicao com rolloff h / (1 + h * 0.25) somada
 // em linear e volta para sRGB. Buffers reaproveitados.
@@ -116,7 +116,7 @@ inline void applyGlowRgba8(std::uint8_t* rgba, unsigned w, unsigned h, const flo
       a[q] = sum[0] * inv; a[q + 1] = sum[1] * inv; a[q + 2] = sum[2] * inv;
     }
   // 2) gaussiana 13 taps (horizontal e vertical), mesmos pesos do bloom.hlsl (sigma ~ 2.6).
-  // Passo 1 e depois passo 2 (offsets d*k*step), como as duas passadas de runBloom.
+  // Passo 1 e depois passo 2 (offsets d*k*step), como as duas passadas do BloomPass.
   static const float W[7] = {0.155341f, 0.144247f, 0.115727f, 0.080115f, 0.047855f, 0.024667f, 0.009718f};
   b.assign(need, 0.f);
   auto blur = [&](const std::vector<float>& src, std::vector<float>& dst, int dx, int dy, int step) {

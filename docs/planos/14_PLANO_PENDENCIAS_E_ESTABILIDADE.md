@@ -6,7 +6,7 @@
 >
 > **Estado (23/12, madrugada):**
 > - B, C, D, E1 e E2 compilados e testados em 23/12 (08:20): selftest 1.176/0, `ctest` 169 de 170 (`window_api_switch` depende de a janela do teste estar à frente).
-> - A (som) entregue e testado de forma automática; falta ouvir. Os lotes E3, E4 e as partes 1 e 2 do E5 estão no código; depois F (com `renderScene`) e G.
+> - A (som) entregue e testado de forma automática; falta ouvir. Os lotes E3, E4 e as partes 1 e 2 do E5 foram compilados e testados em 23/12; depois F (com `renderScene`) e G.
 > - Depois do G, o foco é a base (seção 4, bloco H).
 > - Entraram neste plano duas auditorias de 22/12, conferidas no código (seção 5).
 
@@ -155,9 +155,9 @@ Vem antes de qualquer refatoração, para a próxima regressão aparecer no test
 |---|---|---|
 | E1 | `editor_hier`, `em_sync`, `editor_play`, `scene_logic`, `editor_scripts` e `ecs_test` | Desfaz o ciclo. Sem isso, cada `.cpp` novo arrastaria tudo junto |
 | E2 (feito em 23/12) | `selftest.hpp` (5.469 linhas) virou `selftest_context.hpp` e oito `.cpp` por tema | Só dois arquivos o incluíam |
-| E3 (no código em 23/12) | `settings_panel`, `inspector_panel`, `hierarchy_panel`, `scene_view_panel` e `assets_spriteui`: 9.656 linhas de cabeçalho viraram 3.006 de cabeçalho e dez `.cpp` | Poucos dependentes, entre 2 e 5 cada |
-| E4 (no código em 23/12) | `editor_settings_controller`, `editor_workspace_panels` e `editor_view_panels` viraram cabeçalhos curtos e onze `.cpp`. Com o E3, oito cabeçalhos que somavam 15.037 linhas | Dependem do estado do `main.cpp` |
-| E5, partes 1 e 2 (no código em 23/12) | Oito métodos do `Editor` foram para `.cpp` por tema, `gi_sync.hpp` virou `.cpp` e três includes sem uso saíram. `editor_state.hpp`: 4.530 → 4.074 linhas | Mover corpo não muda nenhum ponto de uso |
+| E3 (feito em 23/12) | `settings_panel`, `inspector_panel`, `hierarchy_panel`, `scene_view_panel` e `assets_spriteui`: 9.656 linhas de cabeçalho viraram 3.006 de cabeçalho e dez `.cpp` | Poucos dependentes, entre 2 e 5 cada |
+| E4 (feito em 23/12) | `editor_settings_controller`, `editor_workspace_panels` e `editor_view_panels` viraram cabeçalhos curtos e onze `.cpp`. Com o E3, oito cabeçalhos que somavam 15.037 linhas | Dependem do estado do `main.cpp` |
+| E5, partes 1 e 2 (feito em 23/12) | Oito métodos do `Editor` e a simulação de partículas foram para `.cpp` por tema, `gi_sync.hpp` virou `.cpp` e três includes sem uso saíram. `editor_state.hpp`: 4.530 → 4.074 linhas | Mover corpo não muda nenhum ponto de uso |
 | E5, parte 3 | `renderScene` (1.298 linhas) quebrado em passos | Só mover não basta: entra junto com o bloco F |
 | E5, parte 4 (etapa 7) | Grupos de campos em estruturas próprias | Tira poucas linhas e toca centenas de pontos; por isso fica por último |
 
@@ -184,6 +184,8 @@ Divide `gpu_renderer.hpp` por passe, com identificador estável no lugar de pont
 5. Sombras e reflexos.
 6. Geometria e submissão.
 7. RenderGraph mínimo, sem reaproveitar memória no começo.
+
+- **Mudança de ordem (23/12):** o item 7 deixou de ser o último. O grafo mínimo nasce com o primeiro passe extraído, o bloom, e cada passe seguinte já entra nele. A tabela dos passos está no [plano 03](03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md). O item 2 (cache de geometria) não depende disso e segue pendente.
 
 - **Aceite:** imagem e tempos iguais, dentro do ruído, em cada API.
 

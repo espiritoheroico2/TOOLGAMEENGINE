@@ -51,7 +51,7 @@ As datas são proposta, com folga, e dependem do aceite do usuário.
 
 | Arquivo | Linhas |
 |---|---:|
-| `engine/render/include/tool/render/gpu_renderer.hpp` | 6.240 |
+| `engine/render/include/tool/render/gpu_renderer.hpp` | 6.132 |
 | `apps/editor/editor_state.hpp` | 4.074 |
 | `third_party/Newtoon/include/tool/physics/newtoon_world.hpp` | 2.742 |
 | `engine/rhi_diligent/src/diligent_device.cpp` | 2.336 |
@@ -95,7 +95,7 @@ As datas são proposta, com folga, e dependem do aceite do usuário.
 | Lei | Enunciado | Situação | Evidência |
 |---:|---|---|---|
 | 13 | Nenhum arquivo fonte pode ultrapassar 1.200 linhas. | Não cumpre | 25 arquivos acima do limite (lista abaixo). O verificador impede que cresçam |
-| 14 | Todo monólito (`gpu_renderer.hpp`, `selftest.hpp`, `editor_state.hpp`) deve ser quebrado em no máximo 6 meses. | Não cumpre | `gpu_renderer.hpp` 6.240, `editor_state.hpp` 4.074 linhas. `selftest.hpp` dividido em 23/12. Blocos E e F |
+| 14 | Todo monólito (`gpu_renderer.hpp`, `selftest.hpp`, `editor_state.hpp`) deve ser quebrado em no máximo 6 meses. | Não cumpre | `gpu_renderer.hpp` 6.132, `editor_state.hpp` 4.074 linhas. `selftest.hpp` dividido em 23/12. Blocos E e F |
 | 15 | A regra de dependência “para baixo” deve ser enforceada por ferramenta (ou script de CI). | Cumpre | `tools/leis/check_laws.py` reprova dependência para cima. Roda no `ctest`; não há CI |
 | 16 | O núcleo (`engine/core` + `engine/ecs` + `engine/rhi`) deve compilar e passar testes sem o editor. | Parcial | O preset `test` compila sem o editor. Não foi executado nesta rodada |
 | 17 | Interfaces públicas devem ser estáveis. Mudanças que quebram a API pública exigem major version bump. | Não cumpre | Versão fixa em 1.0.0. Nada acusa quebra da API pública |
@@ -250,7 +250,7 @@ As datas são proposta, com folga, e dependem do aceite do usuário.
 | 121 | Compile incremental do editor e dos scripts `.tool.cpp` deve ser prioridade alta. | Parcial | O editor ainda é uma unidade enorme. Lotes E1 a E5 |
 | 122 | O Profiler deve mostrar não só tempo, mas também contadores de alocação e draw calls. | Parcial | Mostra tempo e draw calls. Falta alocação |
 | 123 | Todo comando do console deve ter ajuda integrada (`help comando`). | Cumpre | `help <comando>` em `console_cmd.hpp` |
-| 124 | O selftest deve poder rodar em modo “rápido” (subset) e “completo”. | Parcial | Existe `--selftest-filter`. Falta um modo rápido pronto |
+| 124 | O selftest deve poder rodar em modo “rápido” (subset) e “completo”. | Cumpre | Completo: `--selftest`. Rápido: `--selftest-suite <parte>` roda uma das sete partes com um editor novo |
 | 125 | Mudanças que aumentam o tempo de compile do núcleo em mais de 15% precisam de justificativa. | Não medido | — |
 | 126 | O editor deve ter um modo “safe mode” que desliga features experimentais. | Não cumpre | Não existe |
 | 127 | Documentação de API deve ser gerada ou verificada automaticamente sempre que possível. | Não cumpre | Não existe |

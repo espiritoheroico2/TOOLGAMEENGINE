@@ -383,7 +383,7 @@ void selfTestSettingsLayout(editor::Editor& ed, const editor::SelfTestCheck& che
   const auto optHeads = heads(opt);
   check(!optHeads.empty() && optHeads.back() == "Texture compression",
         "Settings layout: Texture compression is the last group of Optimization And Tools");
-  check(hasLabel(opt, "Compression mode") && hasLabel(opt, "Compress textures on export") && hasLabel(opt, "Recompress all textures"),
+  check(hasLabel(opt, "Compression mode") && hasLabel(opt, "Compress on export") && hasLabel(opt, "Recompress all textures"),
         "Settings layout: the texture compression options exist");
 }
 

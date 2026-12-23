@@ -24,7 +24,7 @@ A lightweight multi-API 3D engine in C++20, with a full editor drawn entirely wi
 ## Weaknesses
 
 - **NTBC is disabled:** our own compression looked worse than a plain BC1. Textures now use native BC7, BC4 and BC1, compressed in the background and cached on disk.
-- **Vulkan memory:** the empty editor uses 850 MB of RAM, against 244 MB on Direct3D 12. The cause is under investigation.
+- **Vulkan memory:** the nearly empty editor uses 359 MB of RAM, against 251 MB on Direct3D 12. It was 874 MB: FSR 4 was set up at startup even when turned off.
 - **Huge files:** `gpu_renderer.hpp` and `editor_state.hpp` have more than 4,000 lines each. A checker keeps them from growing while they are split.
 - **Skeletal animation:** the glTF importer ignores bones and animations, skinning runs on the CPU and there is no timeline.
 - **OpenGL is a compatibility mode:** no ray tracing, no GPU-driven Entity Manager, no GPU timings, and slower than Vulkan and D3D12.

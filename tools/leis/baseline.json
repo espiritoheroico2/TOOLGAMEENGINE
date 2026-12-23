@@ -10,7 +10,7 @@
   "apps/editor/scenes_spriteui.hpp": 1219,
   "apps/editor/shader_graph_panel.hpp": 1755,
   "apps/editor/sprite_editor_panel.hpp": 1570,
-  "engine/render/include/tool/render/gpu_renderer.hpp": 6240,
+  "engine/render/include/tool/render/gpu_renderer.hpp": 6132,
   "engine/render/include/tool/render/soft_renderer.hpp": 1209,
   "engine/rhi_diligent/src/diligent_device.cpp": 2336,
   "tests/test_render.cpp": 1410,

@@ -3,8 +3,8 @@
 > **Estado conferido em 23/12/2026.** A ordem de trabalho atual está no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O texto abaixo mantém as decisões originais; números de linhas e "pendente" mais antigos valem menos que este quadro.
 >
 > - Aberto: OpenGL (corrigido, aprovado no build e no `ctest` de 23/12); os 6 shaders divergentes foram unificados em 23/12 (`Shaders.Mirror` guarda todos); `pbr_object.hlsl` continua em `tools/shaders/build_glsl.py:27-29`.
-> - RenderGraph: **ainda não existe.** Dois passos estão no código: cada efeito pede seus alvos por quadro (`lazy_target.hpp`), e quem está desligado não gasta memória; e a sequência Light Prism, DXR e SSR sai de um plano puro com entrada e saída de cada passe (`screen_plan.hpp`), que também decide se a imagem intermediária existe. Faltam separar os passes, declarar leitura e escrita, podar passes sem consumidor e reaproveitar memória entre alvos.
-> - Tamanhos de hoje: `gpu_renderer.hpp` 6.241 linhas, `diligent_device.cpp` 2.366.
+> - RenderGraph: **em construção.** O núcleo (`render_graph.hpp`) existe e só o bloom usa. Antes dele vieram dois passos: cada efeito pede seus alvos por quadro (`lazy_target.hpp`), e quem está desligado não gasta memória; e a sequência Light Prism, DXR e SSR sai de um plano puro com entrada e saída de cada passe (`screen_plan.hpp`), que também decide se a imagem intermediária existe. Faltam separar os passes, declarar leitura e escrita, podar passes sem consumidor e reaproveitar memória entre alvos. A ordem está na seção "Ordem de execução", no Bloco 2.
+> - Tamanhos de hoje: `gpu_renderer.hpp` 6.132 linhas, `diligent_device.cpp` 2.366.
 > - DDGI na GPU: feito pelo caminho `Ddgi2`. Froxel fog, ReSTIR e atlas de sombras: há cabeçalhos na Light Prism e `assets/shaders/hlsl/rt_restir.hlsl`, sem uso em `engine/` ou `apps/`.
 > - Feito: resolução dinâmica (`apps/editor/drs.hpp`, teste `apps/editor/tests/test_drs.cpp`); a chave `TOOL_RT_DXR_BACKFACE` foi removida; linhas de ray tracing em Settings (`editor_settings_controller.hpp:833`).
 > - Não verificado: completude do caminho D3D12 da FidelityFX e suporte a XeSS (nenhuma ocorrência de `XeSS` em `engine/` e `apps/`).
@@ -65,6 +65,30 @@ Avisos observados diretamente via `fxc.exe` que devem ser zerados para permitir 
 ---
 
 ## Bloco 2 — RenderGraph Declarativo (`Setup -> Compile -> Execute`) & Decomposição de `gpu_renderer.hpp`
+
+### Ordem de execução (decidida com o usuário em 23/12/2026)
+
+A divisão do `gpu_renderer.hpp` (etapa 8 do plano 12) e o render graph (etapa 10) andam juntos. Cada passe sai para arquivo próprio e, no mesmo lote, declara ao grafo o que lê e o que escreve. Assim cada passe é mexido uma vez só.
+
+| Passo | O que entra | Estado |
+|---|---|---|
+| 1 | Alvos sob demanda (`lazy_target.hpp`) | Feito |
+| 2 | Plano dos passes de tela: Light Prism, DXR e SSR (`screen_plan.hpp`) | Feito |
+| 3 | Núcleo do grafo e bloom em arquivo próprio | Feito em 23/12 |
+| 4 | Emissão e partículas brilhantes, que escrevem a imagem de brilho lida pelo bloom | Próximo |
+| 5 | Volumétrico, FXAA, pós-processamento e FSR | A fazer |
+| 6 | Oclusão ambiente, SSS, SSR e ray tracing de tela | A fazer |
+| 7 | Prepasse, sombras, espelho e opacos | A fazer |
+| 8 | Corte automático no quadro inteiro | Depende de 3 a 7 |
+| 9 | Reaproveitar a mesma memória entre alvos que não vivem ao mesmo tempo | Depende de 8 |
+
+**Passo 3 em detalhe**
+
+- `render_graph.hpp`: função pura, sem GPU. Recebe os passes na ordem, com leituras e escritas, e a lista de imagens que saem do quadro. Devolve quais passes rodam e o primeiro e o último uso de cada imagem. Um passe que lê e escreve a mesma imagem é erro.
+- `bloom_pass.hpp` e `bloom_pass.cpp`: shaders, pipelines, buffers e execução do bloom. O `.cpp` fica em biblioteca estática, para mexer no bloom sem recompilar quem inclui o renderizador.
+- **Problema achado no mapeamento:** se o SSR falhar no quadro em que o Light Prism já escreveu a imagem intermediária, o bloom lê e escreve essa mesma imagem. Achado por leitura do código, ainda não reproduzido na tela.
+- **Aceite (cumprido):** imagem do bloom igual antes e depois nas três APIs (tolerância de 1/255), mesma memória, tempos dentro do ruído e `gpu_renderer.hpp` menor.
+- **Fora deste passo:** o corte automático e o reaproveitamento de memória. O ganho de memória deles ainda não foi medido.
 
 ### 2.1 RenderGraph Declarativo (Arquitetura Estilo Frostbite)
 

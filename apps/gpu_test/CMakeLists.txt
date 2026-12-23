@@ -132,3 +132,8 @@ if(WIN32 AND TARGET Diligent-GraphicsEngineVk-static)
   add_test(NAME device_loss_vulkan COMMAND device_loss_vk_test)
   set_tests_properties(device_loss_vulkan PROPERTIES LABELS gpu TIMEOUT 60 RUN_SERIAL TRUE WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 endif()
+
+# Foto de cada efeito do GpuRenderer, para comparar antes/depois de mover passes. Fora do ctest por enquanto.
+add_executable(pass_snapshot_test pass_snapshot_test.cpp)
+target_link_libraries(pass_snapshot_test PRIVATE tool::render tool::rhi_diligent SDL3::SDL3-static)
+tool_copy_vulkan_dxc_dlls(pass_snapshot_test)

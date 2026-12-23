@@ -1,0 +1,29 @@
+{
+  "_leia": "Primeira regra cujo caminho casa (regex inteiro) vale. 'testes' = regex de nomes do ctest ('@gpu' = rotulo gpu); 'partes' = regex de partes do selftest (aceita \\1). Arquivo sem regra, ou em 'tudo', roda tudo. Fontes de teste saem sozinhas dos CMakeLists.",
+  "partes_selftest": ["project", "play", "world", "render", "light", "rt", "content"],
+  "sempre": "Laws\\..*|Editor\\.IncludeCycles",
+  "tudo": "(.*/)?CMakeLists\\.txt|.*\\.cmake",
+  "regras": [
+    {"caminho": "tools/testes/.*"},
+    {"caminho": "docs/.*|[^/]*\\.md", "testes": "Laws\\..*"},
+    {"caminho": "tools/leis/.*", "testes": "Laws\\..*"},
+    {"caminho": "tools/shaders/.*|tools/compile_shaders\\.py", "testes": "Shaders\\..*"},
+    {"caminho": "tools/editor/.*", "testes": "Editor\\.IncludeCycles"},
+    {"caminho": "assets/lang/.*", "testes": "Editor\\..*|ui_editor|tool_tests|Core\\.SingleThread", "partes": ".*"},
+    {"caminho": "assets/shaders/.*", "testes": "Shaders\\..*|tool_tests|Core\\.SingleThread|@gpu", "partes": "render|light|rt"},
+
+    {"caminho": "apps/editor/selftest_(project|play|world|render|light|rt|content)\\.cpp", "partes": "\\1"},
+    {"caminho": "apps/editor/tests/.*", "testes": "Editor\\..*|ui_editor"},
+    {"caminho": "apps/editor/.*", "testes": "Editor\\..*|ui_editor|gpu_window_smoke_.*|window_api_switch", "partes": ".*"},
+    {"caminho": "apps/gpu_test/.*", "testes": "@gpu"},
+    {"caminho": "tests/.*", "testes": "tool_.*|Core\\..*|Physics\\..*|Render\\..*|Particles.*|Ai\\.Core|Anim\\.Core|Rig\\.Core"},
+
+    {"caminho": "engine/(render|rhi|rhi_diligent|fidelityfx)/.*", "testes": "tool_tests|Core\\.SingleThread|Render\\..*|Shaders\\..*|Particles.*|Editor\\..*|ui_editor|@gpu", "partes": ".*"},
+    {"caminho": "engine/physics/.*", "testes": "tool_tests|Core\\.SingleThread|tool_physics_tests|Physics\\..*|Editor\\..*|ui_editor", "partes": ".*"},
+    {"caminho": "engine/(particles|particles_ecs)/.*", "testes": "tool_tests|Core\\.SingleThread|Particles.*|Render\\..*|Editor\\..*|ui_editor|@gpu", "partes": ".*"},
+    {"caminho": "engine/canvas/.*", "testes": "tool_canvas_tests|Editor\\..*|ui_editor", "partes": ".*"},
+    {"caminho": "engine/ai/.*", "testes": "Ai\\.Core|Editor\\..*|ui_editor", "partes": ".*"},
+    {"caminho": "engine/anim/.*", "testes": "Anim\\.Core|Rig\\.Core|Editor\\..*|ui_editor", "partes": ".*"},
+    {"caminho": "engine/(scene|input|platform|audio|narrative|mod|net|pack|assets)/.*", "testes": "tool_.*|Core\\..*|Editor\\..*|ui_editor", "partes": ".*"}
+  ]
+}
