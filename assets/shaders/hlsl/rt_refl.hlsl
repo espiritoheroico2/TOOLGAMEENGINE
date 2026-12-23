@@ -235,12 +235,9 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
         const float hitT = gq.CommittedRayT();
         const float3 hitP = gray.Origin + dir * hitT;
         const RtInstInfo info = RtInst[gq.CommittedInstanceID()];
-        // Acerto por tras (bit 64 do flags, opt-in: a convencao de frente do DXR depende do backend; bit 128 inverte o sentido): preto, nao iluminado.
-        // Dupla face (layer.x) nao entra: o RtInstInfo por instancia ainda nao carrega o flag do material.
-        const bool backHit = (flags & 64u) != 0u && (gq.CommittedTriangleFrontFace() == ((flags & 128u) != 0u)) && info.layer.x < 0.5;
         const float3 hitN = normalize(lerp(-dir, float3(0.0, 1.0, 0.0), 0.35));
         float sunVis = 1.0;
-        if (!backHit && sunColor.w > 0.5 && dot(hitN, sunDir.xyz) > 0.0) {
+        if (sunColor.w > 0.5 && dot(hitN, sunDir.xyz) > 0.0) {
           RayDesc sray;
           sray.Origin = hitP + hitN * 0.03;
           sray.Direction = sunDir.xyz;
@@ -263,7 +260,7 @@ void RtReflCS(uint3 id : SV_DispatchThreadID) {
           hitEm *= wBsdf;
         }
         const float att = 1.0 - SmoothStep01(hitT / giDist);
-        if (!backHit) giSum += ((direct + amb) * (1.0 - saturate(info.emissiveMetal.w)) + hitEm) * att;
+        giSum += ((direct + amb) * (1.0 - saturate(info.emissiveMetal.w)) + hitEm) * att;
       } else {
         giSum += skyColor.rgb * 0.18;
       }

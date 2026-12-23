@@ -1,0 +1,339 @@
+diff --git a/Graphics/GraphicsEngine/interface/GraphicsTypes.h b/Graphics/GraphicsEngine/interface/GraphicsTypes.h
+index 38f236e..40c80ad 100644
+--- a/Graphics/GraphicsEngine/interface/GraphicsTypes.h
++++ b/Graphics/GraphicsEngine/interface/GraphicsTypes.h
+@@ -4057,6 +4057,10 @@ struct EngineVkCreateInfo DILIGENT_DERIVE(EngineCreateInfo)
+     /// features when compiling shaders from HLSL.
+     const Char* pDxCompilerPath DEFAULT_INITIALIZER(nullptr);
+ 
++    /// ToolEngine: enables the robustBufferAccess feature if the device supports it, so that out-of-bounds buffer
++    /// accesses in shaders have defined results, as in Direct3D.
++    Bool RobustBufferAccess DEFAULT_INITIALIZER(False);
++
+ #if DILIGENT_CPP_INTERFACE
+     EngineVkCreateInfo() noexcept :
+         EngineVkCreateInfo{EngineCreateInfo{}}
+diff --git a/Graphics/GraphicsEngineVulkan/include/DeviceContextVkImpl.hpp b/Graphics/GraphicsEngineVulkan/include/DeviceContextVkImpl.hpp
+index 1a7ee9d..c2de4a2 100644
+--- a/Graphics/GraphicsEngineVulkan/include/DeviceContextVkImpl.hpp
++++ b/Graphics/GraphicsEngineVulkan/include/DeviceContextVkImpl.hpp
+@@ -335,6 +335,10 @@ public:
+                              RESOURCE_STATE    NewState,
+                              bool              UpdateInternalState);
+ 
++    // Stages that wait for the swap chain image to be acquired. The first layout transition of the image must include them in its
++    // source stages: otherwise it is not ordered after the presentation engine has finished reading the image.
++    static constexpr VkPipelineStageFlags SwapChainImageAcquireStages = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
++
+     void AddWaitSemaphore(ManagedSemaphore* pWaitSemaphore, VkPipelineStageFlags WaitDstStageMask)
+     {
+         VERIFY_EXPR(pWaitSemaphore != nullptr);
+diff --git a/Graphics/GraphicsEngineVulkan/include/RenderDeviceVkImpl.hpp b/Graphics/GraphicsEngineVulkan/include/RenderDeviceVkImpl.hpp
+index 2fafe47..cfd1b81 100644
+--- a/Graphics/GraphicsEngineVulkan/include/RenderDeviceVkImpl.hpp
++++ b/Graphics/GraphicsEngineVulkan/include/RenderDeviceVkImpl.hpp
+@@ -172,6 +172,9 @@ public:
+     /// Implementation of IRenderDeviceVk::GetVkVersion().
+     virtual Uint32 DILIGENT_CALL_TYPE GetVkVersion() override final { return m_PhysicalDevice->GetVkVersion(); }
+ 
++    /// Implementation of IRenderDeviceVk::GetDeviceStatus().
++    virtual VkResult DILIGENT_CALL_TYPE GetDeviceStatus() override final { return m_LogicalVkDevice->GetDeviceStatus(); }
++
+     /// Implementation of IRenderDeviceVk::CreateTextureFromVulkanImage().
+     virtual void DILIGENT_CALL_TYPE CreateTextureFromVulkanImage(VkImage            vkImage,
+                                                                  const TextureDesc& TexDesc,
+diff --git a/Graphics/GraphicsEngineVulkan/include/VulkanUtilities/VulkanLogicalDevice.hpp b/Graphics/GraphicsEngineVulkan/include/VulkanUtilities/VulkanLogicalDevice.hpp
+index 945612f..c1d1752 100644
+--- a/Graphics/GraphicsEngineVulkan/include/VulkanUtilities/VulkanLogicalDevice.hpp
++++ b/Graphics/GraphicsEngineVulkan/include/VulkanUtilities/VulkanLogicalDevice.hpp
+@@ -27,6 +27,7 @@
+ 
+ #pragma once
+ 
++#include <atomic>
+ #include <memory>
+ #include "VulkanPhysicalDevice.hpp"
+ 
+@@ -125,6 +126,13 @@ public:
+ 
+     void WaitIdle() const;
+ 
++    // ToolEngine: first fatal error reported by the driver (VK_SUCCESS while the device is healthy). A fatal error means that
++    // submitted work may never complete, so the application must destroy and recreate the device.
++    VkResult GetDeviceStatus() const { return m_DeviceStatus.load(); }
++    void     SetDeviceLost(VkResult Error, const char* Operation) const;
++    // Records VK_ERROR_DEVICE_LOST and returns Result unchanged.
++    VkResult CheckDeviceLost(VkResult Result, const char* Operation) const;
++
+     // clang-format off
+     CommandPoolWrapper  CreateCommandPool   (const VkCommandPoolCreateInfo& CmdPoolCI,   const char* DebugName = "") const;
+     BufferWrapper       CreateBuffer        (const VkBufferCreateInfo&      BufferCI,    const char* DebugName = "") const;
+@@ -263,6 +271,7 @@ private:
+     ExtensionFeatures                  m_EnabledExtFeatures = {};
+     std::vector<VkPipelineStageFlags>  m_SupportedStagesMask;
+     std::vector<VkAccessFlags>         m_SupportedAccessMask;
++    mutable std::atomic<VkResult>      m_DeviceStatus{VK_SUCCESS};
+ };
+ 
+ } // namespace VulkanUtilities
+diff --git a/Graphics/GraphicsEngineVulkan/interface/RenderDeviceVk.h b/Graphics/GraphicsEngineVulkan/interface/RenderDeviceVk.h
+index 93a800a..1fa6243 100644
+--- a/Graphics/GraphicsEngineVulkan/interface/RenderDeviceVk.h
++++ b/Graphics/GraphicsEngineVulkan/interface/RenderDeviceVk.h
+@@ -157,6 +157,11 @@ DILIGENT_BEGIN_INTERFACE(IRenderDeviceVk, IRenderDevice)
+                                                        VkSemaphore         vkTimelineSemaphore,
+                                                        const FenceDesc REF Desc,
+                                                        IFence**            ppFence) PURE;
++
++    /// ToolEngine: returns the first fatal error reported by the driver, or VK_SUCCESS while the device is healthy.
++
++    /// \note  After a fatal error the device must be destroyed and recreated.
++    VIRTUAL VkResult METHOD(GetDeviceStatus)(THIS) PURE;
+ };
+ DILIGENT_END_INTERFACE
+ 
+@@ -174,6 +179,7 @@ DILIGENT_END_INTERFACE
+ #    define IRenderDeviceVk_CreateBLASFromVulkanResource(This, ...)   CALL_IFACE_METHOD(RenderDeviceVk, CreateBLASFromVulkanResource,   This, __VA_ARGS__)
+ #    define IRenderDeviceVk_CreateTLASFromVulkanResource(This, ...)   CALL_IFACE_METHOD(RenderDeviceVk, CreateTLASFromVulkanResource,   This, __VA_ARGS__)
+ #    define IRenderDeviceVk_CreateFenceFromVulkanResource(This, ...)  CALL_IFACE_METHOD(RenderDeviceVk, CreateFenceFromVulkanResource,  This, __VA_ARGS__)
++#    define IRenderDeviceVk_GetDeviceStatus(This)                     CALL_IFACE_METHOD(RenderDeviceVk, GetDeviceStatus,                This)
+ 
+ // clang-format on
+ 
+diff --git a/Graphics/GraphicsEngineVulkan/src/CommandQueueVkImpl.cpp b/Graphics/GraphicsEngineVulkan/src/CommandQueueVkImpl.cpp
+index 0d4ced3..fd108ff 100644
+--- a/Graphics/GraphicsEngineVulkan/src/CommandQueueVkImpl.cpp
++++ b/Graphics/GraphicsEngineVulkan/src/CommandQueueVkImpl.cpp
+@@ -187,8 +187,8 @@ Uint64 CommandQueueVkImpl::Submit(const VkSubmitInfo& InSubmitInfo)
+         0;
+ 
+     auto err = vkQueueSubmit(m_VkQueue, SubmitCount, &SubmitInfo, NewSyncPoint->GetFence());
+-    DEV_CHECK_ERR(err == VK_SUCCESS, "Failed to submit command buffer to the command queue");
+-    (void)err;
++    if (err != VK_SUCCESS)
++        m_LogicalDevice->SetDeviceLost(err, "vkQueueSubmit");
+ 
+     VERIFY(m_pFence != nullptr, "Command queue fence has not been initialized");
+     m_pFence->AddPendingSyncPoint(m_CommandQueueId, FenceValue, NewSyncPoint);
+@@ -228,7 +228,7 @@ Uint64 CommandQueueVkImpl::WaitForIdle()
+     // Update last completed fence value to unlock all waiting events.
+     const auto FenceValue = m_NextFenceValue.fetch_add(1);
+ 
+-    vkQueueWaitIdle(m_VkQueue);
++    m_LogicalDevice->CheckDeviceLost(vkQueueWaitIdle(m_VkQueue), "vkQueueWaitIdle");
+     // For some reason after idling the queue not all fences are signaled
+     m_pFence->Wait(UINT64_MAX);
+     m_pFence->Reset(FenceValue);
+@@ -248,8 +248,8 @@ void CommandQueueVkImpl::EnqueueSignalFence(VkFence vkFence)
+     std::lock_guard<std::mutex> QueueGuard{m_QueueMutex};
+ 
+     auto err = vkQueueSubmit(m_VkQueue, 0, nullptr, vkFence);
+-    DEV_CHECK_ERR(err == VK_SUCCESS, "Failed to submit fence signal command to the command queue");
+-    (void)err;
++    if (err != VK_SUCCESS)
++        m_LogicalDevice->SetDeviceLost(err, "vkQueueSubmit (fence)");
+ }
+ 
+ void CommandQueueVkImpl::EnqueueSignal(VkSemaphore vkTimelineSemaphore, Uint64 Value)
+@@ -280,14 +280,18 @@ void CommandQueueVkImpl::InternalSignalSemaphore(VkSemaphore vkTimelineSemaphore
+     SubmitInfo.pSignalSemaphores    = &vkTimelineSemaphore;
+ 
+     auto err = vkQueueSubmit(m_VkQueue, 1, &SubmitInfo, VK_NULL_HANDLE);
+-    DEV_CHECK_ERR(err == VK_SUCCESS, "Failed to submit timeline semaphore signal command to the command queue");
+-    (void)err;
++    if (err != VK_SUCCESS)
++        m_LogicalDevice->SetDeviceLost(err, "vkQueueSubmit (timeline semaphore)");
+ }
+ 
+ VkResult CommandQueueVkImpl::Present(const VkPresentInfoKHR& PresentInfo)
+ {
+     std::lock_guard<std::mutex> QueueGuard{m_QueueMutex};
+-    return vkQueuePresentKHR(m_VkQueue, &PresentInfo);
++    const VkResult Result = vkQueuePresentKHR(m_VkQueue, &PresentInfo);
++    // An outdated swap chain is recreated by SwapChainVkImpl; after any other error the swap chain can't be used again.
++    if (Result != VK_SUCCESS && Result != VK_SUBOPTIMAL_KHR && Result != VK_ERROR_OUT_OF_DATE_KHR)
++        m_LogicalDevice->SetDeviceLost(Result, "vkQueuePresentKHR");
++    return Result;
+ }
+ 
+ Uint64 CommandQueueVkImpl::BindSparse(const VkBindSparseInfo& InBindInfo)
+@@ -323,8 +327,8 @@ Uint64 CommandQueueVkImpl::BindSparse(const VkBindSparseInfo& InBindInfo)
+     BindInfo.pSignalSemaphores    = m_TempSignalSemaphores.data();
+ 
+     auto err = vkQueueBindSparse(m_VkQueue, 1, &BindInfo, NewSyncPoint->GetFence());
+-    DEV_CHECK_ERR(err == VK_SUCCESS, "Failed to submit sparse bind commands to the command queue");
+-    (void)err;
++    if (err != VK_SUCCESS)
++        m_LogicalDevice->SetDeviceLost(err, "vkQueueBindSparse");
+ 
+     VERIFY(m_pFence != nullptr, "Command queue fence has not been initialized");
+     m_pFence->AddPendingSyncPoint(m_CommandQueueId, FenceValue, NewSyncPoint);
+diff --git a/Graphics/GraphicsEngineVulkan/src/DeviceContextVkImpl.cpp b/Graphics/GraphicsEngineVulkan/src/DeviceContextVkImpl.cpp
+index 79f004e..01b8490 100644
+--- a/Graphics/GraphicsEngineVulkan/src/DeviceContextVkImpl.cpp
++++ b/Graphics/GraphicsEngineVulkan/src/DeviceContextVkImpl.cpp
+@@ -2958,8 +2958,12 @@ void DeviceContextVkImpl::TransitionTextureState(TextureVkImpl&           Textur
+     const auto  FragDensityMap = ExtFeatures.FragmentDensityMap.fragmentDensityMap != VK_FALSE;
+     const auto  OldLayout      = (Flags & STATE_TRANSITION_FLAG_DISCARD_CONTENT) != 0 ? VK_IMAGE_LAYOUT_UNDEFINED : ResourceStateToVkImageLayout(OldState, /*IsInsideRenderPass = */ false, FragDensityMap);
+     const auto  NewLayout      = ResourceStateToVkImageLayout(NewState, /*IsInsideRenderPass = */ false, FragDensityMap);
+-    const auto  OldStages      = ResourceStateFlagsToVkPipelineStageFlags(OldState);
+     const auto  NewStages      = ResourceStateFlagsToVkPipelineStageFlags(NewState);
++    auto        OldStages      = ResourceStateFlagsToVkPipelineStageFlags(OldState);
++    // Only a swap chain image leaves the PRESENT state, and it leaves UNDEFINED the first time it is acquired. Other images have
++    // no previous work in the UNDEFINED state, so the extra source stages cost nothing.
++    if (OldState == RESOURCE_STATE_PRESENT || OldState == RESOURCE_STATE_UNDEFINED)
++        OldStages |= SwapChainImageAcquireStages;
+ 
+     if (((OldState & NewState) != NewState) || OldLayout != NewLayout || AfterWrite)
+     {
+diff --git a/Graphics/GraphicsEngineVulkan/src/EngineFactoryVk.cpp b/Graphics/GraphicsEngineVulkan/src/EngineFactoryVk.cpp
+index 8433d55..9b5cf0c 100644
+--- a/Graphics/GraphicsEngineVulkan/src/EngineFactoryVk.cpp
++++ b/Graphics/GraphicsEngineVulkan/src/EngineFactoryVk.cpp
+@@ -800,6 +800,7 @@ void EngineFactoryVkImpl::CreateDeviceAndContextsVk(const EngineVkCreateInfo& En
+ #undef ENABLE_VKFEATURE
+ 
+         // Enable features (if they are supported) that are not covered by DeviceFeatures but required for some operations.
++        vkEnabledFeatures.robustBufferAccess                      = EngineCI.RobustBufferAccess ? vkDeviceFeatures.robustBufferAccess : VK_FALSE;
+         vkEnabledFeatures.imageCubeArray                          = vkDeviceFeatures.imageCubeArray;
+         vkEnabledFeatures.samplerAnisotropy                       = vkDeviceFeatures.samplerAnisotropy;
+         vkEnabledFeatures.fullDrawIndexUint32                     = vkDeviceFeatures.fullDrawIndexUint32;
+diff --git a/Graphics/GraphicsEngineVulkan/src/SwapChainVkImpl.cpp b/Graphics/GraphicsEngineVulkan/src/SwapChainVkImpl.cpp
+index cb26809..d52eb57 100644
+--- a/Graphics/GraphicsEngineVulkan/src/SwapChainVkImpl.cpp
++++ b/Graphics/GraphicsEngineVulkan/src/SwapChainVkImpl.cpp
+@@ -647,13 +647,16 @@ VkResult SwapChainVkImpl::AcquireNextImage(DeviceContextVkImpl* pDeviceCtxVk)
+ 
+     auto res = vkAcquireNextImageKHR(LogicalDevice.GetVkDevice(), m_VkSwapChain, UINT64_MAX, ImageAcquiredSemaphore, ImageAcquiredFence, &m_BackBufferIndex);
+ 
++    if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR && res != VK_ERROR_OUT_OF_DATE_KHR)
++        LogicalDevice.SetDeviceLost(res, "vkAcquireNextImageKHR");
++
+     m_ImageAcquiredFenceSubmitted[m_SemaphoreIndex] = (res == VK_SUCCESS);
+     if (res == VK_SUCCESS)
+     {
+         // Next command in the device context must wait for the next image to be acquired.
+         // Unlike fences or events, the act of waiting for a semaphore also unsignals that semaphore (6.4.2).
+         // Swapchain image may be used as render target or as destination for copy command.
+-        pDeviceCtxVk->AddWaitSemaphore(m_ImageAcquiredSemaphores[m_SemaphoreIndex], VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT);
++        pDeviceCtxVk->AddWaitSemaphore(m_ImageAcquiredSemaphores[m_SemaphoreIndex], DeviceContextVkImpl::SwapChainImageAcquireStages);
+         if (!m_SwapChainImagesInitialized[m_BackBufferIndex])
+         {
+             // Vulkan validation layers do not like uninitialized memory.
+@@ -700,7 +703,9 @@ void SwapChainVkImpl::Present(Uint32 SyncInterval)
+ 
+     pImmediateCtxVk->Flush();
+ 
+-    if (!m_IsMinimized)
++    // After a fatal error the semaphores are never signaled: neither present nor acquire the next image.
++    const auto& LogicalDevice = pDeviceVk->GetLogicalDevice();
++    if (!m_IsMinimized && LogicalDevice.GetDeviceStatus() == VK_SUCCESS)
+     {
+         VkPresentInfoKHR PresentInfo = {};
+ 
+@@ -714,12 +719,12 @@ void SwapChainVkImpl::Present(Uint32 SyncInterval)
+         PresentInfo.pSwapchains     = &m_VkSwapChain;
+         PresentInfo.pImageIndices   = &m_BackBufferIndex;
+         VkResult Result             = VK_SUCCESS;
+-        PresentInfo.pResults        = &Result;
++        PresentInfo.pResults        = nullptr; // One swap chain: the return value is its result
+         pDeviceVk->LockCmdQueueAndRun(
+             pImmediateCtxVk->GetCommandQueueId(),
+-            [&PresentInfo](ICommandQueueVk* pCmdQueueVk) //
++            [&PresentInfo, &Result](ICommandQueueVk* pCmdQueueVk) //
+             {
+-                pCmdQueueVk->Present(PresentInfo);
++                Result = pCmdQueueVk->Present(PresentInfo);
+             } //
+         );
+ 
+@@ -728,10 +733,6 @@ void SwapChainVkImpl::Present(Uint32 SyncInterval)
+             RecreateVulkanSwapchain(pImmediateCtxVk);
+             m_SemaphoreIndex = m_SwapChainDesc.BufferCount - 1; // To start with 0 index when acquire next image
+         }
+-        else
+-        {
+-            DEV_CHECK_ERR(Result == VK_SUCCESS, "Present failed");
+-        }
+     }
+ 
+     if (m_SwapChainDesc.IsPrimary)
+@@ -740,7 +741,7 @@ void SwapChainVkImpl::Present(Uint32 SyncInterval)
+         pDeviceVk->ReleaseStaleResources();
+     }
+ 
+-    if (!m_IsMinimized)
++    if (!m_IsMinimized && LogicalDevice.GetDeviceStatus() == VK_SUCCESS)
+     {
+         ++m_SemaphoreIndex;
+         if (m_SemaphoreIndex >= m_SwapChainDesc.BufferCount)
+diff --git a/Graphics/GraphicsEngineVulkan/src/VulkanUtilities/VulkanLogicalDevice.cpp b/Graphics/GraphicsEngineVulkan/src/VulkanUtilities/VulkanLogicalDevice.cpp
+index 3e12fd1..fd0c38a 100644
+--- a/Graphics/GraphicsEngineVulkan/src/VulkanUtilities/VulkanLogicalDevice.cpp
++++ b/Graphics/GraphicsEngineVulkan/src/VulkanUtilities/VulkanLogicalDevice.cpp
+@@ -156,9 +156,23 @@ VkQueue VulkanLogicalDevice::GetQueue(HardwareQueueIndex queueFamilyIndex, uint3
+     return vkQueue;
+ }
+ 
++void VulkanLogicalDevice::SetDeviceLost(VkResult Error, const char* Operation) const
++{
++    VkResult Healthy = VK_SUCCESS;
++    if (m_DeviceStatus.compare_exchange_strong(Healthy, Error))
++        LOG_ERROR_MESSAGE("Vulkan device is lost: ", Operation, " returned ", VkResultToString(Error));
++}
++
++VkResult VulkanLogicalDevice::CheckDeviceLost(VkResult Result, const char* Operation) const
++{
++    if (Result == VK_ERROR_DEVICE_LOST)
++        SetDeviceLost(Result, Operation);
++    return Result;
++}
++
+ void VulkanLogicalDevice::WaitIdle() const
+ {
+-    auto err = vkDeviceWaitIdle(m_VkDevice);
++    auto err = CheckDeviceLost(vkDeviceWaitIdle(m_VkDevice), "vkDeviceWaitIdle");
+     DEV_CHECK_ERR(err == VK_SUCCESS, "Failed to idle device");
+     (void)err;
+ }
+@@ -649,7 +663,10 @@ VkResult VulkanLogicalDevice::FlushMappedMemoryRanges(uint32_t memoryRangeCount,
+ 
+ VkResult VulkanLogicalDevice::GetFenceStatus(VkFence fence) const
+ {
+-    return vkGetFenceStatus(m_VkDevice, fence);
++    // Fences of failed submissions are never signaled: do not wait for them.
++    if (GetDeviceStatus() != VK_SUCCESS)
++        return VK_ERROR_DEVICE_LOST;
++    return CheckDeviceLost(vkGetFenceStatus(m_VkDevice, fence), "vkGetFenceStatus");
+ }
+ 
+ VkResult VulkanLogicalDevice::ResetFence(VkFence fence) const
+@@ -664,13 +681,15 @@ VkResult VulkanLogicalDevice::WaitForFences(uint32_t       fenceCount,
+                                             VkBool32       waitAll,
+                                             uint64_t       timeout) const
+ {
+-    return vkWaitForFences(m_VkDevice, fenceCount, pFences, waitAll, timeout);
++    if (GetDeviceStatus() != VK_SUCCESS)
++        return VK_ERROR_DEVICE_LOST;
++    return CheckDeviceLost(vkWaitForFences(m_VkDevice, fenceCount, pFences, waitAll, timeout), "vkWaitForFences");
+ }
+ 
+ VkResult VulkanLogicalDevice::GetSemaphoreCounter(VkSemaphore TimelineSemaphore, uint64_t* pSemaphoreValue) const
+ {
+ #if DILIGENT_USE_VOLK
+-    return vkGetSemaphoreCounterValueKHR(m_VkDevice, TimelineSemaphore, pSemaphoreValue);
++    return CheckDeviceLost(vkGetSemaphoreCounterValueKHR(m_VkDevice, TimelineSemaphore, pSemaphoreValue), "vkGetSemaphoreCounterValue");
+ #else
+     UNSUPPORTED("vkGetSemaphoreCounterValueKHR is only available through Volk");
+     return VK_ERROR_FEATURE_NOT_PRESENT;
+@@ -692,7 +711,9 @@ VkResult VulkanLogicalDevice::WaitSemaphores(const VkSemaphoreWaitInfo& WaitInfo
+ {
+ #if DILIGENT_USE_VOLK
+     VERIFY_EXPR(WaitInfo.sType == VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO);
+-    return vkWaitSemaphoresKHR(m_VkDevice, &WaitInfo, Timeout);
++    if (GetDeviceStatus() != VK_SUCCESS)
++        return VK_ERROR_DEVICE_LOST;
++    return CheckDeviceLost(vkWaitSemaphoresKHR(m_VkDevice, &WaitInfo, Timeout), "vkWaitSemaphores");
+ #else
+     UNSUPPORTED("vkWaitSemaphoresKHR is only available through Volk");
+     return VK_ERROR_FEATURE_NOT_PRESENT;

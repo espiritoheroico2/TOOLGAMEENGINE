@@ -25,6 +25,12 @@ struct DevFlags {
   bool incOff = false;         // TOOL_INC=0: desliga a atualizacao incremental (cache de matrizes e sync do EM)
   bool emOff = false;          // TOOL_EM=0: desliga o caminho do Entity Manager
   bool fxMeshPrepass = false;   // TOOL_FX_MESH_PREPASS: particulas de malha tambem entram no prepasso de profundidade (diagnostico)
+  bool inspectorCacheOff = false;   // TOOL_INSPECTOR_CACHE=0: refaz o Inspector todo quadro
+  bool rtProf = false;         // TOOL_RT_PROF: imprime a media de cada etapa da zona RtBvh a cada 120 quadros
+  bool rtFlat = false;         // TOOL_RT_FLAT=1: comeca na BVH achatada (o comando rt.flat troca em execucao)
+  bool rtBvhRebuild = false;   // TOOL_RT_BVH_REBUILD: Build completo a cada mudanca, sem Refit
+  bool motionVectors = false;  // TOOL_MOTION_VECTORS=1: grava os vetores de movimento (ainda sem consumidor)
+  bool rtGiDirectOff = false;  // TOOL_RT_GI_DIRECT=0: GI por raio sem a amostragem direta de emissores (comparacao)
   std::string uiDriver;        // TOOL_UI_DRIVER=<driver do SDL>: testa a interface em outro driver
   std::string skyDump;         // TOOL_SKY_DUMP=<arquivo.ppm>: grava uma imagem do skybox para conferir
   std::string voxelShot;       // TOOL_VOXEL_SHOT=<arquivo.ppm>: imagem de conferencia dos chunks de voxel
@@ -56,6 +62,12 @@ inline DevFlags readDevFlags() {
   if (const char* v = envRaw("TOOL_INC")) f.incOff = v[0] == '0';
   if (const char* v = envRaw("TOOL_EM")) f.emOff = v[0] == '0';
   f.fxMeshPrepass = envRaw("TOOL_FX_MESH_PREPASS") != nullptr;   // "set": basta a variavel existir (mesma regra de antes)
+  if (const char* v = envRaw("TOOL_INSPECTOR_CACHE")) f.inspectorCacheOff = v[0] == '0';
+  if (const char* v = envRaw("TOOL_RT_GI_DIRECT")) f.rtGiDirectOff = v[0] == '0';
+  f.rtProf = envRaw("TOOL_RT_PROF") != nullptr;
+  if (const char* v = envRaw("TOOL_RT_FLAT")) f.rtFlat = v[0] == '1';
+  f.rtBvhRebuild = envRaw("TOOL_RT_BVH_REBUILD") != nullptr;
+  if (const char* v = envRaw("TOOL_MOTION_VECTORS")) f.motionVectors = v[0] == '1';
   if (const char* v = envRaw("TOOL_UI_DRIVER")) f.uiDriver = v;
   if (const char* v = envRaw("TOOL_SKY_DUMP")) f.skyDump = v;
   if (const char* v = envRaw("TOOL_VOXEL_SHOT")) f.voxelShot = v;

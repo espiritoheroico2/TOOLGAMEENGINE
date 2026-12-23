@@ -133,7 +133,6 @@ class View {
 
   // Calcula um quadro e devolve o pacote para desenhar. `actions` recebe o que foi pedido neste quadro.
   SR::FramePacket Frame(float windowWidth, float windowHeight, const FrameInput& in, std::vector<Action>& actions) {
-    frame_.refreshStyle();
     actions.clear();
     tips_.clear();   // as dicas sao refeitas a cada quadro (retangulos mudam com rolagem e layout)
     now_ = in.timeSeconds;

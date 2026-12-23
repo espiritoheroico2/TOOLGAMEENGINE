@@ -16,6 +16,7 @@ enum LightFlags : uint32_t {
     LightFlag_CastShadows = 1u << 0,
     LightFlag_Volumetric  = 1u << 1,
     LightFlag_StaticOnly  = 1u << 2, // candidata a bake/cache estático
+    LightFlag_HasShadowMap = 1u << 3, // resultado do quadro: shadowIndex aponta para um mapa. Quem atribui o mapa liga; a descrição da luz não
 };
 
 // Handle com geração: invalida referências antigas após Remove().
@@ -59,6 +60,8 @@ struct DirectionalLightDesc {
 
 // ---------------------------------------------------------------------------
 // Structs GPU (StructuredBuffer / cbuffer). Múltiplos de 16 bytes.
+// shadowIndex é sempre um índice válido da tabela de mapas (0 quando a luz não tem mapa): o shader pode ler antes de testar
+// LightFlag_HasShadowMap, porque um driver pode antecipar a leitura para antes do desvio.
 // ---------------------------------------------------------------------------
 struct alignas(16) PointLightGPU {
     Vec3 position;  float radius;

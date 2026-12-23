@@ -13,6 +13,7 @@
 #include "rig_play.hpp"    // Rig no Play (Onda 7b): skinning na CPU da malha do objeto
 #include "anim_play.hpp"    // Animator Graph no Play (Onda 6b): pose do tool::anim::Runtime -> Transform
 #include "defaults_2d.hpp"
+#include "device_recovery.hpp"   // decisao apos perder o dispositivo grafico
 #include "dev_flags.hpp"
 #include "drs.hpp"          // resolucao dinamica (Q-013)
 #include "sprite_paint.hpp"   // pintura do Sprite Editor (copia em memoria, camadas, undo e gravacao PNG)
@@ -189,7 +190,7 @@ struct ViewTex {
   void destroy() {
     if (tex) SDL_DestroyTexture(tex);
     tex = nullptr;
-    if (const sui::UiGpuSink* g = sui::ActiveUiGpu(); g && gpu != 0 && gen == g->generation()) const_cast<sui::UiGpuSink*>(g)->destroyDynamic(gpu);
+    if (sui::UiGpuSink* g = sui::ActiveUiGpu(); g && gpu != 0 && gen == g->generation()) g->destroyDynamic(gpu);
     gpu = 0;
     external = false;
     serial = 0;
@@ -584,7 +585,7 @@ struct Editor {
   std::uint32_t rtBvhBuilds = 0, rtBvhRefits = 0;                      // contadores para diagnostico e testes automatizados
   // TOOL_RT_PROF=1: media por quadro (ms) de cada etapa da zona RtBvh, impressa a cada 120 quadros (so diagnostico).
   struct { double sig = 0, gather = 0, refit = 0, flat = 0, upload = 0; int n = 0; } rtProf_;
-  const bool rtProfOn_ = std::getenv("TOOL_RT_PROF") != nullptr;
+  const bool rtProfOn_ = devFlags().rtProf;
   static double rtMsSince(std::chrono::steady_clock::time_point t0) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); }
   std::uint32_t rtSigFullHashes = 0;                                  // quantas vezes a assinatura varreu a cena inteira (O(N))
   struct RtSigMesh { const tool::Mesh* m; unsigned revision; std::size_t pos, idx; };
@@ -635,7 +636,7 @@ struct Editor {
   // BLAS por malha distinta (espaco do objeto, em cache por ponteiro + revision) e TLAS sobre as instancias (uma por peca de MeshRenderer).
   // Mover um objeto atualiza so o registro da instancia e faz Refit do TLAS (pequeno): sem recoletar triangulos nem tocar nas BLAS.
   // TOOL_RT_FLAT=1 volta a BVH achatada de antes (rtFlat_ pode ser trocado em teste). A CPU (SoftRenderer) segue na BVH achatada.
-  bool rtFlat_ = [] { const char* e = std::getenv("TOOL_RT_FLAT"); return e && e[0] == '1'; }();
+  bool rtFlat_ = devFlags().rtFlat;
   // hash = amostra do conteudo da malha: um Mesh novo no mesmo endereco, com mesma revision e tamanhos, nao reaproveita a BLAS velha.
   struct Rt2Blas { bool built = false; unsigned revision = 0; std::size_t pos = 0, idx = 0; std::uint64_t hash = 0; std::uint32_t id = LightPrism::Rt::BlasArena::kNone; std::uint64_t seen = 0; };
   struct Rt2Inst { Rt2Blas* blas = nullptr; float o2w[12]{}; LightPrism::Rt::TlInst rec{}; };   // rec: w2o, material e flags (offsets da BLAS entram ao empacotar)
@@ -705,7 +706,7 @@ struct Editor {
   // Sondas de reflexo (plano 43, escopo 2): uma entrada por LightProbeComp, com o atlas RGBA8 (3 x 2 faces) e o progresso.
   // sh = luz indireta da sonda (SH9 de irradiancia, E/pi) calculada do atlas quando a captura termina.
   struct ProbeBake { tool::Entity e{}; tool::u32 nextFace = 0; bool complete = false; std::vector<tool::u8> atlas; LightPrism::Ibl::Sh9 sh{};
-    tool::u32 failures = 0; };   // falhas seguidas de leitura da face (a sonda tenta de novo nos quadros seguintes)
+  };
   std::vector<ProbeBake> probeBakes_;
   bool probeBaking_ = false;               // true durante a captura: renderScene nao escolhe sonda nem captura outra
   bool probeStepDone_ = false;             // uma face por quadro: reseta em beginRenderStatsFrame
@@ -1276,6 +1277,7 @@ struct Editor {
   }
   std::string fallbackReason_;
   void fallbackToCpu(const std::string& reason) {
+    if (gpuDev && gpuDev->isLost()) return;   // nao e falha do renderizador: applyPendingApi recria o dispositivo
     gpuBadFrames = 0;
     if (uiGpuActive) {
       // Com UI no Diligent ativa, evita destruir uiGpu no meio da gravacao do quadro; aplica no inicio do proximo quadro.
@@ -1309,8 +1311,24 @@ struct Editor {
     apiPendingFrames = 0;
     apiStatus = std::string("Switching to ") + apiName(choice) + "...";
   }
+  // Dispositivo perdido: joga fora tudo que vive nele e cria outro (applyApi). Devolve true se havia perda.
+  std::chrono::steady_clock::time_point lastDeviceLoss_{};
+  bool recoverLostDevice() {
+    if (!gpuDev || !gpuDev->isLost()) return false;
+    const auto now = std::chrono::steady_clock::now();
+    const double since = lastDeviceLoss_.time_since_epoch().count() == 0 ? -1.0 : std::chrono::duration<double>(now - lastDeviceLoss_).count();
+    lastDeviceLoss_ = now;
+    const int requested = fallbackReason_.empty() ? apiPending : -1;   // fallbackReason_ preenchido = troca automatica, nao do usuario
+    const int target = editor::apiAfterDeviceLoss(apiActive, requested, since);
+    apiPending = -1; apiPendingFrames = 0;
+    if (target == 0 && requested != 0) fallbackReason_ = "Software (CPU) - the graphics driver reset twice in a row (see Console)";
+    tool::logWarn(std::string("Graphics device lost: recreating on ") + apiName(target));
+    applyApi(target);
+    return true;
+  }
   // Chamado no comeco de cada quadro: aplica a troca pendente depois de um quadro com o aviso.
   void applyPendingApi() {
+    if (recoverLostDevice()) return;
     if (apiPending < 0) return;
     if (apiPendingFrames++ < 1) return;
     const int c = apiPending;
@@ -1408,6 +1426,7 @@ struct Editor {
     auto devMs = [&] { return std::to_string(static_cast<long long>(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tDev0).count())); };
     gpuDev = tool::rhi::createDiligentDevice(info, &err);
     tool::logInfo("Startup: dispositivo grafico criado em " + devMs() + " ms");
+    gpu.setRtGiDirectLight(!devFlags().rtGiDirectOff);
     gpu.setLazyRt(true);   // pipelines de RT (DXC SM 6.5) so quando um efeito de RT ligar (Q-023)
     if (!gpuDev || !gpu.init(*gpuDev, tool::rhi::createLightPrismDevice(*gpuDev), "assets/shaders", 640, 360)) {
       apiStatus = "FAILED (" + (err.empty() ? std::string("shaders/pipeline") : err) + "): using CPU";
@@ -2339,13 +2358,11 @@ struct Editor {
     apiActive = 0;
     const tool::u8* pix = renderScene(cam, S, S, false, 1, 0);
     if (!pix) {
-      if (++pb.failures < 30) return;   // tenta de novo nos proximos quadros
-      tool::logWarn("Light Probe: a captura de uma face falhou 30 vezes seguidas (o renderizador por software nao devolveu imagem), sonda desativada");
+      tool::logWarn("Light Probe: o renderizador por software nao devolveu imagem; sonda desativada");
       pb.nextFace = probe::kFaces;
       return;
     }
     const std::vector<tool::u8> face(pix, pix + faceBytes);
-    pb.failures = 0;
     const std::size_t ox = (f % probe::kCols) * sz * 4, oy = (f / probe::kCols) * sz;
     for (std::size_t y = 0; y < sz; ++y)
       std::copy_n(face.data() + y * sz * 4, sz * 4, pb.atlas.data() + (oy + y) * rowBytes + ox);
@@ -2920,8 +2937,7 @@ private:
           });
       };
       const LightPrism::Rt::BvhBuild bvhMode = rtScratchTris_.size() > 80000u ? LightPrism::Rt::BvhBuild::Lbvh : LightPrism::Rt::BvhBuild::BinnedSah;
-      static const bool alwaysRebuild = std::getenv("TOOL_RT_BVH_REBUILD") != nullptr;   // diagnostico: volta ao Build completo a cada mudanca
-      const bool refitOk = !alwaysRebuild && rtBvh_ && rtHave_ && !rtScratchTris_.empty() && topo == rtTopoSig_ && rtScratchTris_.size() == rtBuiltTris_;
+      const bool refitOk = !devFlags().rtBvhRebuild && rtBvh_ && rtHave_ && !rtScratchTris_.empty() && topo == rtTopoSig_ && rtScratchTris_.size() == rtBuiltTris_;
       if (refitOk && wantFlat && rtScratchTris_.size() > kAsyncRtBvhThreshold) {
         // GPU + cena grande: Refit, ExportFlat e a conversao de vertices rodam em segundo plano; a thread principal so coleta e copia o resultado.
         // A arvore vai para o job (rtBvh_ fica nulo ate ele voltar) e a BVH da GPU anterior segue valendo: o RT atrasa 1 a 3 quadros atras do objeto.
@@ -3533,9 +3549,8 @@ private:
       const tool::Vec3 clearGpu = sceneInfo.twoD ? tool::Vec3{sceneInfo.background[0], sceneInfo.background[1], sceneInfo.background[2]} : tool::Vec3{0.02f, 0.025f, 0.035f};
       // Vetores de movimento: cada vista (0 = Scene, 1 = Game) guarda o proprio viewProj anterior. O alvo de velocidade so existe com
       // consumidor; enquanto o passo 6 (acumulacao temporal do RT, FSR 4) nao existe, TOOL_MOTION_VECTORS=1 liga so para teste/medicao.
-      static const bool motionVectorsEnv = [] { const char* e = std::getenv("TOOL_MOTION_VECTORS"); return e && e[0] == '1'; }();
       gpu.setMotionView(vi);
-      gpu.setMotionVectorsWanted(motionVectorsEnv);
+      gpu.setMotionVectorsWanted(devFlags().motionVectors);
       preCpu.stop();
       { tool::CpuPassScope cpuBegin(gpuDev.get(), "cpu:begin"); gpu.begin(cam, clearGpu, bgAlpha); }
       // Light Prism GPU BVH: sobe a BVH da cena para a GPU quando o usuario escolhe Light Prism (1), Hibrido (3) ou Auto sem DXR.

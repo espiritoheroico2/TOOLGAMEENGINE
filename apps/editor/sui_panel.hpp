@@ -77,7 +77,7 @@ struct Box {
 // Texto e retangulos ja medidos, em coordenadas locais do canvas.
 class Canvas {
  public:
-  explicit Canvas(const TextAtlasSet& text) : text_{text} {}
+  explicit Canvas(const TextAtlasSet& text) : text_{text}, atlasRevision_{text.revision()} {}
   // Slice do atlas deste tamanho de texto (o campo de texto da biblioteca precisa dele ao desenhar).
   std::uint32_t sliceFor(float size) const { return text_.sliceFor(size * fontScale_); }
   void setFontScale(float scale) {
@@ -110,7 +110,7 @@ class Canvas {
   void resetCacheStats() { hits_ = misses_ = 0; cache_.resetEvictions(); }
 
   // Esvazia o cache de medidas e o de altura de linha. Chamado ao mudar a escala da fonte; um conjunto de atlas
-  // recarregado (outra escala de tela, outra fonte) e detectado em clear() pela impressao digital dos atlas usados.
+  // recarregado (outra escala de tela, outra fonte) e detectado em clear() por TextAtlasSet::revision().
   void clearTextCache() const {
     cache_.clear();
     lineHeights_.clear();
@@ -332,16 +332,6 @@ class Canvas {
     Kind kind;
     const void* atlas;
   };
-  struct Fingerprint {
-    const void* ptr = nullptr;
-    std::uint32_t width = 0;
-    std::size_t glyphs = 0;
-    float advanceM = 0.f;
-    float rectM[8] = {};   // uvRect e planeBounds de 'M': mudam com o tamanho rasterizado do atlas
-    bool operator==(const Fingerprint& o) const {
-      return ptr == o.ptr && width == o.width && glyphs == o.glyphs && advanceM == o.advanceM && std::equal(std::begin(rectM), std::end(rectM), std::begin(o.rectM));
-    }
-  };
 
   static constexpr std::size_t kMaxEntries = 4096;   // por geracao (generation_cache.hpp)
   static constexpr std::size_t kMaxLineHeights = 16;
@@ -378,12 +368,10 @@ class Canvas {
     return cache_.insert(h, std::move(e));
   }
 
-  void noteAtlas(float effSize) const { usedSlots_ |= 1ull << (text_.sliceFor(effSize) - TextAtlasSet::kFirstSlice); }
 
   LayoutPtr cachedLayout(const std::string& utf8, float fontSize, Kind kind, float width) const {
     const float eff = fontSize * fontScale_;
     const ST::TruetypeAtlas& atlas = text_.atlasFor(eff);
-    noteAtlas(eff);
     const bool para = kind == Kind::Paragraph;
     const Probe k{utf8, std::bit_cast<std::uint32_t>(eff), para ? std::bit_cast<std::uint32_t>(width) : 0u, kind, &atlas};
     const std::uint64_t h = hashOf(k);
@@ -400,7 +388,6 @@ class Canvas {
   LayoutPtr fitShared(const std::string& s, float fontSize, float maxWidth, std::string* outText) const {
     const float eff = fontSize * fontScale_;
     const ST::TruetypeAtlas& atlas = text_.atlasFor(eff);
-    noteAtlas(eff);
     const Probe k{s, std::bit_cast<std::uint32_t>(eff), std::bit_cast<std::uint32_t>(maxWidth), Kind::Fit, &atlas};
     const std::uint64_t h = hashOf(k);
     if (const Entry* e = find(k, h)) {
@@ -459,32 +446,12 @@ class Canvas {
     return result;
   }
 
-  // Impressao digital de cada atlas usado: se o conjunto foi recarregado (outra escala de tela, outra fonte), o
-  // endereco, a largura da pagina, o numero de glifos ou a geometria de 'M' mudam e o cache inteiro e descartado.
+  // Conjunto recarregado (outra escala de tela, outra fonte): o cache inteiro e descartado. Comparar o endereco dos atlas nao
+  // bastava: o alocador pode devolver o mesmo endereco para o atlas novo.
   void validateAtlases() const {
-    std::uint64_t used = usedSlots_;
-    while (used) {
-      const std::uint32_t slot = static_cast<std::uint32_t>(std::countr_zero(used));
-      used &= used - 1;
-      const ST::TruetypeAtlas* a = text_.atlasForSlice(TextAtlasSet::kFirstSlice + slot);
-      Fingerprint fp;
-      if (a) {
-        fp.ptr = a;
-        fp.width = a->width;
-        fp.glyphs = a->glyphs.size();
-        const auto m = a->glyphs.find('M');
-        if (m != a->glyphs.end()) {
-          fp.advanceM = m->second.advance;
-          for (int i = 0; i < 4; ++i) {
-            fp.rectM[i] = m->second.uvRect[i];
-            fp.rectM[4 + i] = m->second.planeBounds[i];
-          }
-        }
-      }
-      Fingerprint& old = fingerprints_[slot];
-      if (old.ptr && !(old == fp)) clearTextCache();
-      old = fp;
-    }
+    if (atlasRevision_ == text_.revision()) return;
+    atlasRevision_ = text_.revision();
+    clearTextCache();
   }
 
   const TextAtlasSet& text_;
@@ -493,8 +460,7 @@ class Canvas {
   float fontScale_ = 1.f;
   mutable std::vector<std::pair<float, float>> lineHeights_;   // (tamanho, altura): uma entrada por tamanho
   mutable GenerationCache<Entry> cache_{kMaxEntries};
-  mutable std::array<Fingerprint, TextAtlasSet::kSlots> fingerprints_{};
-  mutable std::uint64_t usedSlots_ = 0;
+  mutable std::uint64_t atlasRevision_ = 0;
   mutable std::uint64_t hits_ = 0, misses_ = 0;
   std::vector<Prim> prims_;
   std::vector<LayoutPtr> texts_;

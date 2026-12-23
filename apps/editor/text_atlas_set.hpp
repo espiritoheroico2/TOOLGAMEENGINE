@@ -71,10 +71,14 @@ class TextAtlasSet {
     lines_.clear();   // medidas da fonte ou da escala anterior
     slots_.clear();
     slots_.resize(kSlots);
+    static std::uint64_t loads = 0;   // unico entre todos os conjuntos; so a thread da UI carrega
+    revision_ = ++loads;
     return !bytes_.empty();
   }
 
   [[nodiscard]] bool ready() const { return !bytes_.empty(); }
+  // Muda a cada load(): quem guarda medidas ou texturas dos atlas compara este numero, nunca o endereco.
+  [[nodiscard]] std::uint64_t revision() const { return revision_; }
 
   // Atlas do tamanho logico pedido (em pixels). Constroi na primeira vez que o tamanho aparece.
   [[nodiscard]] const ST::TruetypeAtlas& atlasFor(float size) const {
@@ -156,6 +160,7 @@ class TextAtlasSet {
 
   std::vector<std::uint8_t> bytes_;
   float scale_ = 1.f;
+  std::uint64_t revision_ = 0;
   mutable std::vector<std::unique_ptr<ST::TruetypeAtlas>> slots_;
   mutable GenerationCache<Line> lines_{4096};
 };

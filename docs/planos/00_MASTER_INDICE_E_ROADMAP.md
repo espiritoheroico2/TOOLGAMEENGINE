@@ -90,3 +90,5 @@ Os documentos anteriores (`00_CHECKLIST.md`, `00_PENDENCIAS_1_0.md`, `00_ROADMAP
 | **09** | `09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md` | **Sprite e Sprite Editor** | Sprite branco e editor novo sobre o SpriteUI. | *Em execução: lotes iniciais* |
 | **10** | `10_PLANO_ANIMACAO.md` | **Animacao** | Timeline, glTF com ossos, skinning GPU, API de script. | *Planejado (20/12/2026)* |
 | **11** | `11_PLANO_MCP_FERRAMENTAS.md` | **MCP e ferramentas** | Expansão da ponte MCP: mais comandos e acesso aos scripts. | *Em execução: Lote 1 (20/12/2026)* |
+| **12** | `12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md` | **Arquitetura** | Ordem e critérios das 10 etapas, a partir das duas auditorias externas. | *Em execução: Etapa 1 (22/12/2026)* |
+| **13** | `13_PLANO_NEWTOON_GPU.md` | **Física** | Física simples na GPU, com botão "Newtoon on GPU" em Settings e escolha por objeto. | *Planejado (22/12/2026)* |

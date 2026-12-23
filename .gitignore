@@ -20,8 +20,11 @@ Projeto Final/Export/
 # Log gerado pelos scripts build_editor (nao versionar)
 build_log.txt
 
-# Log de build (saida grande, nao versionar)
-build.log
+# Logs de build e de autoteste, e saidas dos builds secundarios (nao versionar)
+*.log
+out_lp/
+out-dx11/
+out_bench/
 
 # Worktrees e ajustes locais do Claude Code (nao versionar)
 .claude/worktrees/

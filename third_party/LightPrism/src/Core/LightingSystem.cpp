@@ -26,9 +26,9 @@ PointLightGPU ToGpu(const PointLightDesc& d, float cutoff, float exposure = 1.0f
     g.cullRadius = cutoff > 0.0f ? std::max(AutoLightRadius(g.radius, MaxComponent(d.color) * d.intensity * exposure, cutoff), 1e-3f) : 0.0f;
     g.color = d.color;
     g.intensity = d.intensity;
-    g.flags = d.flags;
+    g.flags = d.flags & ~static_cast<uint32_t>(LightFlag_HasShadowMap);
     g.layerMask = d.layerMask;
-    g.shadowIndex = 0xFFFFFFFFu; // sem sombra atribuída (Fase 3)
+    g.shadowIndex = 0; // sem mapa: quem o atribui liga LightFlag_HasShadowMap
     return g;
 }
 
@@ -45,9 +45,9 @@ SpotLightGPU ToGpu(const SpotLightDesc& d) {
     const float cosInner = std::cos(inner);
     g.spotScale = 1.0f / std::max(cosInner - cosOuter, kMinSpotRange);
     g.spotOffset = -cosOuter * g.spotScale;
-    g.flags = d.flags;
+    g.flags = d.flags & ~static_cast<uint32_t>(LightFlag_HasShadowMap);
     g.layerMask = d.layerMask;
-    g.shadowIndex = 0xFFFFFFFFu;
+    g.shadowIndex = 0;
     return g;
 }
 

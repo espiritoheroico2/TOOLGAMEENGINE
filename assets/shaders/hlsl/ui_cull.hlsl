@@ -11,7 +11,7 @@ struct UIPrimitiveGPU {
   float4 fillColor0;    // linear premultiplied RGBA (start / solid)
   float4 fillColor1;    // linear premultiplied RGBA (end) OR shadow params (ox, oy, blur, spread)
   float4 borderColor;   // linear premultiplied RGBA
-  uint4  meta;          // [0]=texSliceAndSampler, [1]=clipId, [2]=materialOrShadowId, [3]=flags
+  uint4  meta;          // [0]=texSliceAndSampler, [1]=recorte e [2]=material (0 = neutro), [3]=flags
 };
 
 struct ClipVolumeGPU {
@@ -22,7 +22,7 @@ struct ClipVolumeGPU {
 cbuffer UiCullCB : register(b0) {
   float4 viewport;      // xy = viewport width, height (fb px); zw = dpi scale (x, y)
   uint   primitiveCount;
-  uint   clipCount;
+  uint   reserved0;
   uint   firstPrimitive;
   uint   drawArgsByteOffset;
 };
@@ -60,16 +60,11 @@ void CSMain(uint3 dtid : SV_DispatchThreadID) {
     return;
   }
 
-  uint clipId = p.meta.y;
-  if (clipId != 0xFFFFFFFFu && clipId < clipCount) {
-    float4 clipRect = ClipVolumes[clipId].rect;
-    if (!all(isfinite(clipRect)) || clipRect.z <= clipRect.x || clipRect.w <= clipRect.y) {
-      return;
-    }
-    if (aabbMax.x <= clipRect.x || aabbMin.x >= clipRect.z ||
-        aabbMax.y <= clipRect.y || aabbMin.y >= clipRect.w) {
-      return;
-    }
+  float4 clipRect = ClipVolumes[p.meta.y].rect; // indice sempre valido; o neutro (posicao 0) nunca descarta
+  if (!all(isfinite(clipRect)) || clipRect.z <= clipRect.x || clipRect.w <= clipRect.y) return;
+  if (aabbMax.x <= clipRect.x || aabbMin.x >= clipRect.z ||
+      aabbMax.y <= clipRect.y || aabbMin.y >= clipRect.w) {
+    return;
   }
 
   uint slot = 0u;

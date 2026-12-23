@@ -3574,7 +3574,6 @@ private:
     const bool needInstBuf = rtRefl_ || rtGi_ || rtAo_ || rtLocalShadows_ || ddgiDxrWanted;
     const bool anyRt = (rtBackend_ != 1) && (rtSun_ || needInstBuf);
     if (!anyRt || !dev_->supportsRayTracing()) { releaseSunAccel(); return; }
-    static const bool forceEvery = [] { const char* v = std::getenv("TOOL_RT_TLAS_EVERY_FRAME"); return v && v[0] == '1'; }();
 
     // Dirty check rapido de draws_ + EM antes de copiar/re-hashar O(N) instancias.
     u64 drawSig = 1469598103934665603ull;
@@ -3603,7 +3602,7 @@ private:
       ? (lastEmActive_ && emAccelValid_ && emAccelUid_ == uid && emAccelContentSerial_ == cSer && emAccelLayoutSerial_ == lSer &&
          emAccelNonCasters_ == needNonCasters && emAccelLayerMask_ == rtLayerMask_)
       : !lastEmActive_;
-    if (emCacheHit && drawSig == lastDrawSig_ && !tlas_.isNull() && !(forceEvery && dev_->backend() == rhi::Backend::D3D12) &&
+    if (emCacheHit && drawSig == lastDrawSig_ && !tlas_.isNull() &&
         (!needInstBuf || (!rtInstBuf_.isNull() && rtInstSig_ == tlasSig_))) {
       return;
     }
@@ -3728,11 +3727,9 @@ private:
       for (f32 f : m.emissiveMetal) mixF(f);
       for (f32 f : m.layer) mixF(f);
     }
-    // Q-005: so reconstroi quando a assinatura (BLAS + transformacoes + materiais) muda, em qualquer backend. Antes o D3D12
-    // reconstruia todo quadro (selftest "gpu RT sun shadow (D3D12)" falhava sem isso; causa nao confirmada). Se esse selftest
-    // voltar a falhar, TOOL_RT_TLAS_EVERY_FRAME=1 restaura o comportamento antigo para isolar a causa.
+    // So reconstroi quando a assinatura (BLAS + transformacoes + materiais) muda, em qualquer backend.
     const bool tlasChanged = tlas_.isNull() || tlasSig_ != sig;
-    if (tlasChanged || (forceEvery && dev_->backend() == rhi::Backend::D3D12)) {
+    if (tlasChanged) {
       if (!tlas_.isNull() && tlasCap_ < n) {
         dev_->destroyAccel(tlas_);
         tlas_ = kNullHandle;
@@ -3824,9 +3821,7 @@ private:
       cb.fwd[k] = -view.m[k][2];
     }
     // Bit 5 (32): amostragem direta de emissor no GI (Light Prism e DXR usam a mesma lista de emissores).
-    // Bits 64/128 (so DXR, GI): acerto por tras = preto. Opt-in por TOOL_RT_DXR_BACKFACE=1 (sentido normal) ou 2 (invertido): a convencao de face frontal do DXR varia com o backend e nao foi medida.
-    static const u32 dxrBackface = [] { const char* e = std::getenv("TOOL_RT_DXR_BACKFACE"); return e && e[0] == '1' ? 64u : (e && e[0] == '2' ? 192u : 0u); }();
-    cb.eye[0] = cam_.eye.x; cb.eye[1] = cam_.eye.y; cb.eye[2] = cam_.eye.z; cb.eye[3] = static_cast<f32>(flags | (rtGiDirect_ ? 32u : 0u) | (useLightPrism ? 0u : dxrBackface));
+    cb.eye[0] = cam_.eye.x; cb.eye[1] = cam_.eye.y; cb.eye[2] = cam_.eye.z; cb.eye[3] = static_cast<f32>(flags | (rtGiDirect_ ? 32u : 0u));
     cb.right[3] = projNoRev.m[0][0];
     cb.up[3] = projNoRev.m[1][1];
     cb.fwd[3] = rtReflMaxDist_;
@@ -4704,7 +4699,6 @@ private:
         cl->setTextureRW(0, c.irrAtlas);
         cl->setTextureRW(1, c.distAtlas);
         cl->dispatch(total, 1u, 1u);
-        cl->end();
         dev_->submit(*cl);
         c.state.ClearRecycledSlots();
         c.state.ClearFullResetPending();
@@ -4841,7 +4835,6 @@ private:
       c.state.AdvanceFrame();
     }
 
-    cl->end();
     dev_->submit(*cl);
   }
 
@@ -5011,7 +5004,8 @@ private:
       set(d.color, l.color * kLocalGain, l.params.density);
       set(d.dirCos, l.direction, l.spot ? l.cosOuter : -2.f);
       d.extra[0] = l.params.anisotropy; d.extra[1] = l.coneScale; d.extra[2] = l.coneOffset;
-      d.extra[3] = static_cast<f32>(l.shadowSlot < static_cast<int>(pointCount_) ? l.shadowSlot : -1);
+      const bool hasMap = l.shadowSlot >= 0 && l.shadowSlot < static_cast<int>(pointCount_);
+      d.shadow[0] = hasMap ? static_cast<u32>(l.shadowSlot) : 0u; d.shadow[1] = hasMap ? 1u : 0u;
     }
     g.counts[0] = static_cast<f32>(nl); g.counts[1] = static_cast<f32>(nw);
     volOn_ = fr.volSunOn || nl > 0 || nw > 0;
@@ -5390,9 +5384,8 @@ private:
     lpEmValid_ = true;
     lpEmSig_ = sig;
   }
-  // Amostragem direta de emissor no GI do Light Prism (MIS). Desligue com a variavel de ambiente TOOL_RT_GI_DIRECT=0 para comparar.
-  static bool rtGiDirectFromEnv() { const char* v = std::getenv("TOOL_RT_GI_DIRECT"); return !(v && v[0] == '0'); }
-  bool rtGiDirect_ = rtGiDirectFromEnv();
+  // Amostragem direta de emissor no GI do Light Prism (MIS). setRtGiDirectLight(false) desliga, para comparar.
+  bool rtGiDirect_ = true;
   bool rtDxrNee_ = false;   // ultimo passe DXR usou a amostragem direta de emissor (ver rtDxrDirectEmitters)
   rhi::BufferId lpBvhNodes_, lpBvhVerts_, lpBvhMats_;
   rhi::BufferId lpTlasNodes_, lpInst_;   // TLAS e instancias (sempre ligados; no modo plano sao 1 folha e 1 instancia)
@@ -5604,11 +5597,11 @@ private:
   // Luz volumetrica: mesmo layout do cbuffer VolCB de volumetric.hlsl.
   struct VolGPU {
     f32 cam[4], right[4], up[4], fwd[4], params[4], counts[4], sunTo[4], sunColor[4], sunExtra[4];
-    struct { f32 posRange[4], color[4], dirCos[4], extra[4]; } locals[kMaxVolumetricLocals];
+    struct { f32 posRange[4], color[4], dirCos[4], extra[4]; u32 shadow[4]; } locals[kMaxVolumetricLocals];
     struct { f32 u[4], v[4], t[4], color[4], extra[4]; } windows[kMaxLightWindows];
     f32 motes[4];
   };
-  static_assert(sizeof(VolGPU) == 736, "layout do cbuffer VolCB");
+  static_assert(sizeof(VolGPU) == 800, "layout do cbuffer VolCB");
   bool volOn_ = false, volReady_ = false;
   rhi::ShaderId volMarchPs_, volBlurPs_, volApplyPs_;
   rhi::PipelineId volMarchPipe_, volBlurPipe_, volApplyPipe_;

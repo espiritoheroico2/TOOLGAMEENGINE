@@ -119,7 +119,15 @@ bool IsFramePacketValid(const FramePacket& packet) noexcept {
                 return false;
             }
             const std::uint32_t clipIndex = instance.resourceIds[2];
-            if (clipIndex != 0xFFFFFFFFu && clipIndex >= packet.clipRects.size()) return false;
+            if (clipIndex != NoClipIndex && clipIndex >= packet.clipRects.size()) return false;
+        }
+    }
+    // Pacote montado a mao pode nao ter a parte do uber-shader; se tiver, todo indice de recorte tem de existir na tabela.
+    if (!packet.uberPrimitives.empty()) {
+        if (packet.uberPrimitives.size() != packet.instances.size() ||
+            packet.clipVolumes.size() != packet.clipRects.size() + 1u) return false;
+        for (const UIPrimitiveGPU& prim : packet.uberPrimitives) {
+            if (prim.meta[1] >= packet.clipVolumes.size()) return false;
         }
     }
     return expectedFirst == packet.instances.size();
@@ -150,7 +158,8 @@ void RenderExtractor::BuildInto(
     packet.clipRects.assign(clipRects.begin(), clipRects.end());
     packet.uberPrimitives.clear();
     packet.clipVolumes.clear();
-    packet.clipVolumes.reserve(clipRects.size());
+    packet.clipVolumes.reserve(clipRects.size() + 1u);
+    packet.clipVolumes.push_back(NeutralClipVolume());
     for (const ClipRectGPU& cr : clipRects) {
         ClipVolumeGPU cv{};
         cv.rect[0] = cr.minX;
@@ -172,7 +181,7 @@ void RenderExtractor::BuildInto(
             continue;
         }
         if (!ValidItem(item) ||
-            (item.clipIndex != 0xFFFFFFFFu &&
+            (item.clipIndex != NoClipIndex &&
              (item.clipIndex >= clipRects.size() || !ValidClip(clipRects[item.clipIndex])))) {
             ++localStats.skippedInvalid;
             continue;

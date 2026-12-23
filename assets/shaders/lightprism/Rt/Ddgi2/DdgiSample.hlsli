@@ -92,6 +92,7 @@ float FnName(DdgiSampleParams P, float3 worldPos, float3 N, out float3 outIrradi
 }
 
 // Generates glslang/SPIR-V-safe Majercik 2019/2021 DDGI volume sampler referencing global resources directly.
+// Confianca = maturidade das sondas x visibilidade: sonda morta do outro lado do piso nao pode mais apagar o GI da superficie.
 #define DDGI_DECLARE_SAMPLE_VOLUME(FnName, IrrTex, DistTex, ProbeBuf, Samp) \
 float FnName(DdgiSampleParams P, float3 worldPos, float3 N, float3 V, out float3 outIrradiance) \
 { \
@@ -116,6 +117,7 @@ float FnName(DdgiSampleParams P, float3 worldPos, float3 N, float3 V, out float3
     float3 alpha = saturate(q - float3(baseCell)); \
     float3 sumIrr = float3(0.0f, 0.0f, 0.0f); \
     float sumWeight = 0.0f; \
+    float sumGeom = 0.0f; \
     [unroll] for (int c = 0; c < 8; ++c) \
     { \
         int3 o = int3(c & 1, (c >> 1) & 1, (c >> 2) & 1); \
@@ -155,7 +157,9 @@ float FnName(DdgiSampleParams P, float3 worldPos, float3 N, float3 V, out float3
         if (w < crushThreshold) \
             w *= (w * w) * (1.0f / (crushThreshold * crushThreshold)); \
         float3 tri = lerp(1.0f - alpha, alpha, float3(o)); \
-        w *= tri.x * tri.y * tri.z * birthWeight; \
+        w *= tri.x * tri.y * tri.z; \
+        sumGeom += w; \
+        w *= birthWeight; \
         if (w <= 1e-6f) \
             continue; \
         float2 irrUv = DdgiAtlasUv(tc, P.dim, DDGI_IRR_TILE, DDGI_IRR_INTERIOR, P.irrAtlasInvSize, N); \
@@ -163,13 +167,13 @@ float FnName(DdgiSampleParams P, float3 worldPos, float3 N, float3 V, out float3
         sumIrr += irrSample * w; \
         sumWeight += w; \
     } \
-    float minW = max(P.minWeight, 1e-6f); \
-    if (sumWeight <= minW) \
+    if (sumWeight <= 1e-5f) \
         return 0.0f; \
     float gamma = max(P.irradianceGamma, 1.0f); \
     outIrradiance = pow(max(sumIrr / sumWeight, 0.0f), gamma); \
-    float confidence = saturate(sumWeight / max(minW * 16.0f, 0.05f)); \
-    return saturate(boundsFade * confidence); \
+    float maturity = sumWeight / max(sumGeom, 1e-6f); \
+    float visible = smoothstep(0.1f * P.minWeight, 1.6f * P.minWeight, sumGeom); \
+    return saturate(boundsFade * maturity * visible); \
 }
 
 #ifndef DDGI_NO_RESOURCE_PARAMS
@@ -286,6 +290,7 @@ float DdgiSampleVolume(
 
     float3 sumIrr = float3(0.0f, 0.0f, 0.0f);
     float sumWeight = 0.0f;
+    float sumGeom = 0.0f;
 
     [unroll] for (int c = 0; c < 8; ++c)
     {
@@ -333,7 +338,9 @@ float DdgiSampleVolume(
             w *= (w * w) * (1.0f / (crushThreshold * crushThreshold));
 
         float3 tri = lerp(1.0f - alpha, alpha, float3(o));
-        w *= tri.x * tri.y * tri.z * birthWeight;
+        w *= tri.x * tri.y * tri.z;
+        sumGeom += w;
+        w *= birthWeight;
         if (w <= 1e-6f)
             continue;
 
@@ -343,14 +350,14 @@ float DdgiSampleVolume(
         sumWeight += w;
     }
 
-    float minW = max(P.minWeight, 1e-6f);
-    if (sumWeight <= minW)
+    if (sumWeight <= 1e-5f)
         return 0.0f;
 
     float gamma = max(P.irradianceGamma, 1.0f);
     outIrradiance = pow(max(sumIrr / sumWeight, 0.0f), gamma);
 
-    float confidence = saturate(sumWeight / max(minW * 16.0f, 0.05f));
+    float maturity = sumWeight / max(sumGeom, 1e-6f);
+    float confidence = maturity * smoothstep(0.1f * P.minWeight, 1.6f * P.minWeight, sumGeom);
     return saturate(boundsFade * confidence);
 }
 

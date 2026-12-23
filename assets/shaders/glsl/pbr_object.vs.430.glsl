@@ -12,7 +12,7 @@ layout(binding = 6, std140) uniform ObjectBuffer
     vec4 emissive;
     vec4 fogColor;
     vec4 fogParams;
-} _108;
+} _106;
 
 layout(binding = 4, std140) uniform FrameBuffer
 {
@@ -27,7 +27,7 @@ layout(binding = 4, std140) uniform FrameBuffer
     vec4 sssShadow;
     vec4 sssNeutral;
     vec4 sssHighlight;
-} _193;
+} _191;
 
 layout(location = 0) in vec3 i_pos;
 layout(location = 1) in vec3 i_normal;
@@ -57,33 +57,33 @@ mat4 spvWorkaroundRowMajor(mat4 wrap) { return wrap; }
 
 void main_inner()
 {
-    vec4 _457 = _108.fogParams;
-    precise vec4 _501 = vec4(i_pos, 1.0) * spvWorkaroundRowMajor(_108.world);
-    mat3 _461 = mat3(spvWorkaroundRowMajor(_108.world)[0].xyz, spvWorkaroundRowMajor(_108.world)[1].xyz, spvWorkaroundRowMajor(_108.world)[2].xyz);
-    precise vec4 _523 = _501 * spvWorkaroundRowMajor(_193.viewProj);
-    float _631 = floor(_457.w + 0.5);
-    float _634 = floor(_631 * 0.0009765625);
-    gl_Position = _523;
-    _entryPointOutput_worldPos = _501.xyz;
-    _entryPointOutput_normal = normalize(vec3(dot(cross(_461[1], _461[2]), i_normal), dot(cross(_461[2], _461[0]), i_normal), dot(cross(_461[0], _461[1]), i_normal))) * ((dot(_461[0], cross(_461[1], _461[2])) < 0.0) ? (-1.0) : 1.0);
+    vec4 _455 = _106.fogParams;
+    precise vec4 _499 = vec4(i_pos, 1.0) * spvWorkaroundRowMajor(_106.world);
+    mat3 _459 = mat3(spvWorkaroundRowMajor(_106.world)[0].xyz, spvWorkaroundRowMajor(_106.world)[1].xyz, spvWorkaroundRowMajor(_106.world)[2].xyz);
+    precise vec4 _521 = _499 * spvWorkaroundRowMajor(_191.viewProj);
+    float _629 = floor(_455.w + 0.5);
+    float _632 = floor(_629 * 0.0009765625);
+    gl_Position = _521;
+    _entryPointOutput_worldPos = _499.xyz;
+    _entryPointOutput_normal = normalize(vec3(dot(cross(_459[1], _459[2]), i_normal), dot(cross(_459[2], _459[0]), i_normal), dot(cross(_459[0], _459[1]), i_normal))) * ((dot(_459[0], cross(_459[1], _459[2])) < 0.0) ? (-1.0) : 1.0);
     _entryPointOutput_uv = i_uv;
-    _entryPointOutput_toCam = _193.cameraPos - _501.xyz;
-    _entryPointOutput_viewDepth = -(_501 * spvWorkaroundRowMajor(_193.view)).z;
-    _entryPointOutput_baseColor = _108.baseColor;
-    _entryPointOutput_material = vec4(_108.metallic, _108.roughness, _108.receiveShadow, 0.0);
-    _entryPointOutput_texInfo = _108.texInfo;
-    _entryPointOutput_emissive = _108.emissive.xyz;
-    _entryPointOutput_fogColor = _108.fogColor;
-    _entryPointOutput_fogParams = _108.fogParams;
-    _entryPointOutput_uvXform = vec4(_108._pad1, _108.texInfo.w, _108.emissive.w, _108.fogColor.w);
-    _entryPointOutput_normalInfo = vec2(_634 * 0.00195503421127796173095703125, (_631 - (_634 * 1024.0)) * 0.000977517105638980865478515625);
-    _entryPointOutput_aerialColor = _193.aerialColor;
-    _entryPointOutput_aerialParams = _193.aerialParams;
-    _entryPointOutput_sssS = _193.sssShadow;
-    _entryPointOutput_sssN = _193.sssNeutral;
-    _entryPointOutput_sssH = _193.sssHighlight;
-    _entryPointOutput_sunFromRt = _193.sunRt;
-    _entryPointOutput_texFilter = uint(max(_193.probeHalf.w, 0.0) + 0.5);
+    _entryPointOutput_toCam = _191.cameraPos - _499.xyz;
+    _entryPointOutput_viewDepth = -(_499 * spvWorkaroundRowMajor(_191.view)).z;
+    _entryPointOutput_baseColor = _106.baseColor;
+    _entryPointOutput_material = vec4(_106.metallic, _106.roughness, _106.receiveShadow, 0.0);
+    _entryPointOutput_texInfo = _106.texInfo;
+    _entryPointOutput_emissive = _106.emissive.xyz;
+    _entryPointOutput_fogColor = _106.fogColor;
+    _entryPointOutput_fogParams = _106.fogParams;
+    _entryPointOutput_uvXform = vec4(_106._pad1, _106.texInfo.w, _106.emissive.w, _106.fogColor.w);
+    _entryPointOutput_normalInfo = vec2(_632 * 0.00195503421127796173095703125, (_629 - (_632 * 1024.0)) * 0.000977517105638980865478515625);
+    _entryPointOutput_aerialColor = _191.aerialColor;
+    _entryPointOutput_aerialParams = _191.aerialParams;
+    _entryPointOutput_sssS = _191.sssShadow;
+    _entryPointOutput_sssN = _191.sssNeutral;
+    _entryPointOutput_sssH = _191.sssHighlight;
+    _entryPointOutput_sunFromRt = _191.sunRt;
+    _entryPointOutput_texFilter = uint(max(_191.probeHalf.w, 0.0) + 0.5);
 }
 
 

@@ -64,7 +64,6 @@ class Chrome {
   // Monta a moldura na janela (winW x winH) e devolve o corpo, abaixo do cabecalho. Minimizada, o corpo some.
   sui::Box prepare(float winW, float winH, float width, float height) {
     applyPalette();   // a paleta em uso (Configuracoes > Appearance) vale no quadro atual
-    frame_.refreshStyle();
     frame_.placeIn(winW, winH, dock_, width, height);
     visible_ = true;
     if (frame_.minimized()) return {};

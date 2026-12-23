@@ -36,9 +36,11 @@ int main() {
   }
 
   const auto& tools = mp::exposedTools();
-  Check(tools.size() == 2 && std::string(tools[0].name) == "run_console_command" &&
-            std::string(tools[1].name) == "list_console_commands",
-        "exposedTools espelha run_console_command e list_console_commands");
+  const char* const expected[] = {"run_console_command", "list_console_commands", "project_list_files", "project_read_file",
+                                  "project_create_file", "project_edit_file", "project_rename_file", "project_trash_file"};
+  bool same = tools.size() == std::size(expected);
+  for (std::size_t i = 0; same && i < tools.size(); ++i) same = std::string(tools[i].name) == expected[i];
+  Check(same, "exposedTools espelha as 8 ferramentas da ponte MCP (2 de console e 6 de arquivos)");
 
   std::printf("%s\n", gFailures == 0 ? "todos os testes passaram" : "HA FALHAS");
   return gFailures == 0 ? 0 : 1;

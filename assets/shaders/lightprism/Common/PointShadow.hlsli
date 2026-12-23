@@ -10,6 +10,8 @@
 #ifndef LP_POINT_SHADOW_HLSLI
 #define LP_POINT_SHADOW_HLSLI
 
+#include "LightTypes.hlsli"
+
 #define LP_MAX_POINT_SHADOWS 4
 
 struct PointShadowLight {
@@ -80,21 +82,10 @@ float PointShadowVisibility(uint slot, float3 worldPos, float3 N, float receive)
     return lit / 16.0;
 }
 
-// Visibilidade da luz que tem a posicao `lightPos` (a PointLightGPU/SpotLightGPU da cena). Sem sombra = 1.
-float PointShadowForLight(float3 lightPos, uint type, float3 worldPos, float3 N, float receive) {
-    [loop] for (uint k = 0u; k < pointShadowCount; ++k) {
-        if ((uint)PointShadows[k].posType.w != type) continue;
-        float3 e = PointShadows[k].posType.xyz - lightPos;
-        if (dot(e, e) > 1e-8) continue;
-        return PointShadowVisibility(k, worldPos, N, receive);
-    }
-    return 1.0;
-}
-
-float PointShadowForLightIndex(uint shadowIndex, float3 lightPos, uint type, float3 worldPos, float3 N, float receive) {
-    if (shadowIndex < pointShadowCount) return PointShadowVisibility(shadowIndex, worldPos, N, receive);
-    if (shadowIndex == 0xFFFFFFFFu) return PointShadowForLight(lightPos, type, worldPos, N, receive);
-    return 1.0;
+// Visibilidade de uma PointLight/SpotLight: a CPU ja diz em `flags` se ela tem mapa, e shadowIndex e sempre valido.
+float LightShadowVisibility(uint flags, uint shadowIndex, float3 worldPos, float3 N, float receive) {
+    if ((flags & LP_LIGHT_FLAG_HAS_SHADOW_MAP) == 0u) return 1.0;
+    return PointShadowVisibility(shadowIndex, worldPos, N, receive);
 }
 
 #endif

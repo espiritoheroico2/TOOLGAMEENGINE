@@ -183,6 +183,10 @@ int main() {
     atlas.load(EDITOR_FONT_PATH, 2.f);
     c2.clear();
     Check(c2.cacheStats().entries == 0, "atlas recarregado em outra escala: clear() descarta o cache");
+    c2.fitted(s, 14.f, 90.f);
+    atlas.load(EDITOR_FONT_PATH, 2.f);   // mesma escala: o atlas novo e identico e pode cair no mesmo endereco
+    c2.clear();
+    Check(c2.cacheStats().entries == 0, "atlas recarregado igual: clear() descarta o cache");
     const auto after = c2.fitted(s, 14.f, 90.f);
     Check(after.text == RefFit(c2, s, 14.f, 90.f) && after.width == before.width, "resultado igual a referencia apos recarregar (largura logica nao depende da escala do atlas)");
     atlas.load(EDITOR_FONT_PATH, 1.f);

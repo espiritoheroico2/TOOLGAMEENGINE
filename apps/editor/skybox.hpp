@@ -72,9 +72,16 @@ inline void colorOf(const SkyboxSettings& s, const SkyTextures& tex, float x, fl
   }
   for (int i = 0; i < 3; ++i) out[i] = static_cast<tool::u8>(std::clamp(s.solid[i], 0.f, 1.f) * 255.f + 0.5f);
 }
+// Soma, em luz linear, a cor sRGB `add` vezes `k` a cor sRGB `base`.
+inline tool::u8 addLinear(tool::u8 base, tool::u8 add, float k) {
+  auto dec = [](tool::u8 b) { const float v = b / 255.f; return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+  const float l = std::min(dec(base) + dec(add) * k, 1.f);
+  return static_cast<tool::u8>((l <= 0.0031308f ? 12.92f * l : 1.055f * std::pow(l, 1.f / 2.4f) - 0.055f) * 255.f + 0.5f);
+}
 } // namespace skydetail
 
-// Preenche os pixels de fundo (alfa 0) de uma imagem RGBA w x h com o skybox, vista pela camera `cam`.
+// Preenche os pixels de fundo (alfa 0) de uma imagem RGBA w x h com o skybox, vista pela camera `cam`. Alfa entre 0 e 255
+// = transparente sobre o fundo (cor ja multiplicada pelo alfa, ver SoftRenderer::resolveTransparent): o ceu entra atras.
 inline void applySkybox(tool::u8* px, int w, int h, const tool::Camera& cam, const SkyboxSettings& s, const SkyTextures& tex) {
   if (!px || !s.enabled || cam.ortho || w <= 0 || h <= 0) return;
   auto sub = [](tool::Vec3 a, tool::Vec3 b) { return tool::Vec3{a.x - b.x, a.y - b.y, a.z - b.z}; };
@@ -93,7 +100,7 @@ inline void applySkybox(tool::u8* px, int w, int h, const tool::Camera& cam, con
       const float ndcY = 1.f - 2.f * (static_cast<float>(y) + 0.5f) / static_cast<float>(h);
       for (int x = 0; x < w; ++x) {
         tool::u8* p = px + (y * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
-        if (p[3] != 0) continue;   // ja tem geometria
+        if (p[3] == 255) continue;   // geometria opaca
         const float ndcX = 2.f * (static_cast<float>(x) + 0.5f) / static_cast<float>(w) - 1.f;
         const float dx = f.x + r.x * ndcX * t * aspect + u.x * ndcY * t;
         const float dy = f.y + r.y * ndcX * t * aspect + u.y * ndcY * t;
@@ -101,7 +108,11 @@ inline void applySkybox(tool::u8* px, int w, int h, const tool::Camera& cam, con
         const float dl = std::sqrt(dx * dx + dy * dy + dz * dz);
         tool::u8 c[3];
         skydetail::colorOf(s, tex, dx / dl, dy / dl, dz / dl, c);
-        p[0] = c[0]; p[1] = c[1]; p[2] = c[2];
+        if (p[3] == 0) { p[0] = c[0]; p[1] = c[1]; p[2] = c[2]; }
+        else {
+          const float rest = 1.f - p[3] / 255.f;
+          for (int i = 0; i < 3; ++i) p[i] = skydetail::addLinear(p[i], c[i], rest);
+        }
         p[3] = 255;
       }
     }

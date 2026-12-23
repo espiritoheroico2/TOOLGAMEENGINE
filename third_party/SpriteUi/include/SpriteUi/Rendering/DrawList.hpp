@@ -25,7 +25,7 @@ struct UIRenderItem {
 
     std::uint32_t textureSlice = WhiteTextureSlice;
     std::uint32_t materialIndex = 0;
-    std::uint32_t clipIndex = 0xFFFFFFFFu;
+    std::uint32_t clipIndex = NoClipIndex;
     std::uint32_t flags = 0;
 
     // Corner radius in logical pixels, used when flags has FlagRoundedPanel. Packed into the
@@ -50,8 +50,6 @@ struct ClipRectGPU {
     float maxY = 0.0f;
 };
 
-inline constexpr std::uint32_t NoClipIndex = 0xFFFFFFFFu;
-
 struct ClipNode {
     ClipRectGPU rect{};
     std::uint32_t parentIndex = NoClipIndex;
@@ -73,7 +71,7 @@ struct DrawBatch {
     std::uint32_t instanceCount = 0;
     std::uint32_t textureSlice = WhiteTextureSlice;
     std::uint32_t materialIndex = 0;
-    std::uint32_t clipIndex = 0xFFFFFFFFu;
+    std::uint32_t clipIndex = NoClipIndex;
     std::uint32_t flags = 0;
 };
 
@@ -83,6 +81,7 @@ struct FramePacket {
     std::vector<DrawBatch> batches;
     std::vector<ClipRectGPU> clipRects;
     std::vector<UIPrimitiveGPU> uberPrimitives;
+    // clipVolumes[0] e o neutro; clipVolumes[i + 1] corresponde a clipRects[i].
     std::vector<ClipVolumeGPU> clipVolumes;
 };
 

@@ -325,6 +325,9 @@ public:
   // Copia `src` na GPU para uma textura propria (mesmo tamanho e formato, so para amostrar). `reuse` = copia anterior: e reaproveitada se
   // ainda serve, ou destruida e trocada. Devolve a textura da copia; nulo em falha ou sem suporte (`reuse` continua valida).
   virtual TextureId copyTexture(TextureId /*src*/, TextureId /*reuse*/) { return kNullHandle; }
+  // O driver perdeu o dispositivo (GPU travou, driver reiniciou ou foi trocado): nada mais e desenhado e as esperas voltam na hora.
+  // O dono deve destruir este IDevice e criar outro. O motivo sai uma vez no log (TOOL-E155).
+  virtual bool isLost() { return false; }
   // Vsync da apresentacao (SyncInterval 1 = espera o monitor; 0 = so o limite do Frame rate). Sem efeito no Null/CPU.
   // Sem isso, o Present do Diligent espera o vsync sempre: em 60 Hz, qualquer quadro acima de 16,7 ms cai para 30 FPS.
   virtual void setPresentVsync(bool) {}
@@ -432,6 +435,9 @@ struct DeviceInfo {
   // A swapchain e mostrada ao usuario (janela principal do editor): present() troca os buffers tambem no OpenGL. Falso = janela
   // oculta so para criar o contexto (a cena e lida por textura).
   bool presentToWindow = false;
+  // Leitura de buffer fora do limite em shader tem resultado definido (como no Direct3D) em vez de poder derrubar a GPU. So Vulkan tem
+  // essa escolha. Desligue nos testes para que um indice invalido apareca.
+  bool robustBufferAccess = true;
   bool gpuTimers = false;         // tempo de GPU por zona (timestamps). Desligado: sem custo. Ver IDevice::setGpuTimers
 };
 

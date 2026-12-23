@@ -447,6 +447,10 @@ inline int runSelfTest(const std::string& samplesDir, const std::string& filter 
     check(img[gi] == 10 && img[gi + 1] == 20 && img[gi + 2] == 30, "skybox keeps pixels that already have geometry");
     bool allOpaque = true; for (size_t i = 3; i < img.size(); i += 4) allOpaque = allOpaque && img[i] == 255;
     check(allOpaque, "skybox fills every background pixel (alpha 255 after the pass)");
+    std::vector<tool::u8> half{160, 0, 0, 128};   // transparente a 50% sobre o fundo: o ceu entra atras, somado em luz linear
+    editor::SkyboxSettings white; white.enabled = true; white.solid[0] = white.solid[1] = white.solid[2] = 1.f;
+    applySkybox(half.data(), 1, 1, cam, white, editor::SkyTextures{});
+    check(half[0] > 200 && std::abs(int(half[1]) - 188) <= 2 && half[3] == 255, "skybox: shows behind a half transparent pixel");
   }
   if (!devFlags().skyDump.empty()) { const char* dump = devFlags().skyDump.c_str(); // depuracao: grava uma imagem da cena (PPM) para conferir o skybox
     ed.sceneInfo.sky.enabled = true;
@@ -5282,7 +5286,7 @@ void main() {
 
     const tool::Entity sp = ed.makeSprite("SpriteInspectorTest", 0.f, 0.5f, 0.f);
     {
-      sui::TextAtlasSet textAtlases;
+      sui::TextAtlasSet textAtlases; textAtlases.load("", 1.f);   // sem fonte carregada o painel nao mede texto
       sui::SpriteUiSdlRenderer suiSdl;
       inspector_panel::InspectorPanel insp{textAtlases, suiSdl};
       insp.setAllSections(true);
@@ -5353,13 +5357,18 @@ void main() {
     }
 
     // (b) Renderizacao de sprite com textura vermelha sintetica e borda alfa 0 no Software (e GPU se ativo).
-    ed.scene.world().get<Transform>(sp)->scale[0] = 3.f;
-    ed.scene.world().get<Transform>(sp)->scale[1] = 3.f;
+    // Escala 2: a parte opaca da imagem cobre o centro e a borda transparente ainda cobre o pixel (4, 4).
+    ed.scene.world().get<Transform>(sp)->scale[0] = 2.f;
+    ed.scene.world().get<Transform>(sp)->scale[1] = 2.f;
+    // Longe da cena padrao: o cubo dela fica em (0, 0.5, 0) e tapava o sprite inteiro.
+    ed.scene.world().get<Transform>(sp)->pos[1] = 50.f;
     (void)ed.lib.texture("Assets/sprite_test.tga");
-    tool::Camera scam; scam.eye = {0.f, 0.5f, 1.5f}; scam.target = {0.f, 0.5f, 0.f}; scam.up = {0.f, 1.f, 0.f};
+    tool::Camera scam; scam.eye = {0.f, 50.f, 1.5f}; scam.target = {0.f, 50.f, 0.f}; scam.up = {0.f, 1.f, 0.f};
     const int savedApiSp = ed.apiActive;
     const bool savedTwoDSp = ed.sceneInfo.twoD;
     const float savedBg[3] = {ed.sceneInfo.background[0], ed.sceneInfo.background[1], ed.sceneInfo.background[2]};
+    const bool savedSky = ed.sceneInfo.sky.enabled;
+    ed.sceneInfo.sky.enabled = false;   // primeiro sem ceu: a borda tem de mostrar a cor de fundo
     ed.sceneInfo.twoD = true;
     ed.sceneInfo.background[0] = 0.1f; ed.sceneInfo.background[1] = 0.2f; ed.sceneInfo.background[2] = 0.8f;
     ed.apiActive = 0;
@@ -5367,12 +5376,21 @@ void main() {
     auto pxAt = [](const tool::u8* p, int x, int y) -> const tool::u8* {
       return p + (static_cast<std::size_t>(y) * 64u + static_cast<std::size_t>(x)) * 4u;
     };
+    auto nearRgb = [](const tool::u8* p, int r, int g, int b) {
+      return p && std::abs(int(p[0]) - r) <= 3 && std::abs(int(p[1]) - g) <= 3 && std::abs(int(p[2]) - b) <= 3;
+    };
     const tool::u8* cPx = swPix ? pxAt(swPix, 32, 32) : nullptr;
     const tool::u8* bPx = swPix ? pxAt(swPix, 4, 4) : nullptr;
-    check(cPx && cPx[0] > 180 && cPx[1] < 80 && cPx[2] < 80,
-          "sprite software: textured red sprite renders red at center (not white)");
-    check(bPx && bPx[2] > bPx[0] && bPx[2] > 150,
+    check(nearRgb(cPx, 220, 40, 30),
+          "sprite software: textured red sprite renders exact sRGB (220,40,30) at center");
+    check(nearRgb(bPx, 89, 124, 231),
           "sprite software: alpha=0 texture border preserves background color");
+    // Com ceu: o fundo nasce com alfa 0 e o ceu e pintado depois; ele nao pode cobrir o sprite (era o sprite invisivel na CPU).
+    ed.sceneInfo.sky.enabled = true;
+    const tool::u8* skyPix = ed.renderView(scam, 64, 64, false, Zone::GameRender, nullptr);
+    check(skyPix && nearRgb(pxAt(skyPix, 32, 32), 220, 40, 30) && !nearRgb(pxAt(skyPix, 4, 4), 220, 40, 30),
+          "sprite software: the sky is painted behind the sprite, not over it");
+    ed.sceneInfo.sky.enabled = false;
 #ifdef TOOL_EDITOR_GPU
     if (savedApiSp != 0) {
       ed.apiActive = savedApiSp;
@@ -5380,13 +5398,14 @@ void main() {
       if (gpuPix) {
         const tool::u8* gc = pxAt(gpuPix, 32, 32);
         const tool::u8* gb = pxAt(gpuPix, 4, 4);
-        check(gc[0] > 180 && gc[1] < 80 && gc[2] < 80 && gb[2] > gb[0] && gb[2] > 150,
-              "sprite gpu: textured red sprite renders red at center and preserves background on alpha=0");
+        check(nearRgb(gc, 220, 40, 30) && gb[2] > gb[0] && gb[2] > 150,
+              "sprite gpu: textured red sprite renders exact sRGB at center and preserves background on alpha=0");
       }
     }
 #endif
     ed.apiActive = savedApiSp;
     ed.sceneInfo.twoD = savedTwoDSp;
+    ed.sceneInfo.sky.enabled = savedSky;
     ed.sceneInfo.background[0] = savedBg[0]; ed.sceneInfo.background[1] = savedBg[1]; ed.sceneInfo.background[2] = savedBg[2];
     ed.destroy(sp);
 
@@ -5406,7 +5425,7 @@ void main() {
     sr.resize(64, 64);
     tool::Camera rcam; rcam.eye = {0.f, 0.f, 1.5f}; rcam.target = {0.f, 0.f, 0.f}; rcam.ortho = true; rcam.orthoHeight = 2.f;
     tool::LightFrame lf;
-    auto renderQuad = [&](float tu, float tv, float ou, float ov) {
+    auto renderQuad = [&](float tu, float tv, float ou, float ov) -> std::vector<tool::u8> {
       tool::Material mat;
       mat.albedo = {1.f, 1.f, 1.f};
       mat.albedoMap = &atlas;
@@ -5418,15 +5437,16 @@ void main() {
       sr.begin(rcam, {0.f, 0.f, 0.f});
       sr.setLighting(lf);
       sr.draw(quad, tool::Mat4::identity(), mat);
-      return sr.pixels();
+      const tool::u8* p = sr.pixels();
+      return p ? std::vector<tool::u8>(p, p + 64u * 64u * 4u) : std::vector<tool::u8>{};
     };
-    const tool::u8* qNorm = renderQuad(1.f, 1.f, 0.f, 0.f);
-    const tool::u8* qFlip = renderQuad(-1.f, 1.f, 1.f, 0.f);
-    const tool::u8* qCrop = renderQuad(0.5f, 0.5f, 0.f, 0.5f);
-    check(qNorm && pxAt(qNorm, 16, 16)[0] > 180 && pxAt(qNorm, 48, 16)[1] > 180 &&
-          qFlip && pxAt(qFlip, 16, 16)[1] > 180 && pxAt(qFlip, 48, 16)[0] > 180,
+    const std::vector<tool::u8> qNorm = renderQuad(1.f, 1.f, 0.f, 0.f);
+    const std::vector<tool::u8> qFlip = renderQuad(-1.f, 1.f, 1.f, 0.f);
+    const std::vector<tool::u8> qCrop = renderQuad(0.5f, 0.5f, 0.f, 0.5f);
+    check(!qNorm.empty() && pxAt(qNorm.data(), 16, 16)[0] > 180 && pxAt(qNorm.data(), 48, 16)[1] > 180 &&
+          !qFlip.empty() && pxAt(qFlip.data(), 16, 16)[1] > 180 && pxAt(qFlip.data(), 48, 16)[0] > 180,
           "sprite software: flipX mirrors horizontal UV sampling");
-    check(qCrop && pxAt(qCrop, 32, 32)[2] > 180 && pxAt(qCrop, 32, 32)[0] < 80 && pxAt(qCrop, 32, 32)[1] < 80,
+    check(!qCrop.empty() && nearRgb(pxAt(qCrop.data(), 32, 32), 30, 30, 220),
           "sprite software: uvTiling/uvOffset crops spritesheet cell");
   }
 

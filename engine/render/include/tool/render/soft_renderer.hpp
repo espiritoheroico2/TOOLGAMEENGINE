@@ -577,13 +577,23 @@ public:
       for (size_t i = b; i < e; ++i) {
         if (!tCovered_[i]) continue;
         // Mistura em linear (como a GPU, que blenda no formato sRGB): decodifica, mistura e codifica de volta.
-        const LightPrism::Vec3 o = LightPrism::Reference::TonemapToSRGB(
-            LightRig::lp(tDirect_[i] + tAmb_[i]),
-            static_cast<LightPrism::TonemapMode>(std::clamp(lf_.tonemapMode, 0, 2)));
+        // Unlit (tCovered_ == 2): cor ja esta em sRGB [0,1], sem tonemap.
+        LightPrism::Vec3 o;
+        if (tCovered_[i] == 2) {
+          o = {std::clamp(tDirect_[i].x, 0.f, 1.f), std::clamp(tDirect_[i].y, 0.f, 1.f), std::clamp(tDirect_[i].z, 0.f, 1.f)};
+        } else {
+          o = LightPrism::Reference::TonemapToSRGB(
+              LightRig::lp(tDirect_[i] + tAmb_[i]),
+              static_cast<LightPrism::TonemapMode>(std::clamp(lf_.tonemapMode, 0, 2)));
+        }
         const f32 a = std::clamp(tAlpha_[i], 0.f, 1.f);
         u8* px = &color_[i * 4];
         const f32 src[3] = {o.x, o.y, o.z};
-        for (int c = 0; c < 3; ++c) px[c] = toByte(srgbEncode(srgbDecode(px[c] / 255.f) * (1.f - a) + srgbDecode(src[c]) * a));
+        // Fundo com alfa 0 = ceu ainda nao pintado: nao entra na cor, e o alfa acumulado diz a applySkybox quanto ceu falta.
+        // Sem atualizar o alfa, o ceu cobria todo objeto transparente.
+        const f32 rest = (px[3] / 255.f) * (1.f - a);
+        for (int c = 0; c < 3; ++c) px[c] = toByte(srgbEncode(srgbDecode(px[c] / 255.f) * rest + srgbDecode(src[c]) * a));
+        px[3] = toByte(a + rest);
       }
     });
   }
@@ -793,7 +803,7 @@ private:
   // (Reference::CsmVisibility) e luz ambiente como irradiancia SH9 (Ibl::EvalSh). O tonemap fica em put().
   // emit: emissao do material (so ela alimenta o brilho/bloom). sun/sunVis: parte do sol (sem sombra) e a visibilidade da sombra
   // por cascata que ja entrou em `direct`; o ray tracing troca essa visibilidade. alb/metal/rough/env: dados para os reflexos e a GI.
-  struct Lit { Vec3 direct, amb; Vec3 emit; LightPrism::Vec3 sun{}; f32 sunVis = 1.f; LightPrism::Vec3 alb{}; f32 metal = 0.f, rough = 1.f; LightPrism::Vec3 env{}; };
+  struct Lit { Vec3 direct, amb; Vec3 emit; LightPrism::Vec3 sun{}; f32 sunVis = 1.f; LightPrism::Vec3 alb{}; f32 metal = 0.f, rough = 1.f; LightPrism::Vec3 env{}; bool unlit = false; };
   Lit shade(Vec3 p, Vec3 n, const Material& m) const {
     if (m.shaderMode == 1) { // Unlit: cor direta + emissao, sem sol, luzes ou AO (igual pbr.hlsl)
       Vec3 col = m.albedo + m.emissive;
@@ -802,7 +812,7 @@ private:
         const f32 f = std::clamp((d - m.fogStart) / std::max(m.fogEnd - m.fogStart, 0.001f), 0.f, 1.f) * m.fogAmount;
         col = col * (1.f - f) + m.fogColor * f;
       }
-      return {col, {0.f, 0.f, 0.f}, m.emissive, {}, 1.f, LightPrism::Vec3{m.albedo.x, m.albedo.y, m.albedo.z}, 0.f, 1.f, {}};
+      return {col, {0.f, 0.f, 0.f}, m.emissive, {}, 1.f, LightPrism::Vec3{m.albedo.x, m.albedo.y, m.albedo.z}, 0.f, 1.f, {}, true};
     }
     namespace R = LightPrism::Reference;
     const Vec3 V = normalize(cam_.eye - p);
@@ -930,11 +940,11 @@ private:
   // Pixel de um triangulo: opaco vai para o buffer principal; transparente vai para a camada de mistura.
   void emitPixel(bool transparent, size_t i, Lit c, Vec3 wp, Vec3 n, f32 alpha) const {
     if (!transparent) { store(i, c, wp, n); return; }
-    tDirect_[i] = c.direct; tAmb_[i] = c.amb; tAlpha_[i] = alpha; tCovered_[i] = 1;
+    tDirect_[i] = c.direct; tAmb_[i] = c.amb; tAlpha_[i] = alpha; tCovered_[i] = c.unlit ? u8{2} : u8{1};
   }
   // Grava o pixel vencedor (luz, emissao, profundidade e normal de view) para o AO e o resolve.
   void store(size_t i, Lit c, Vec3 wp, Vec3 n) const {
-    direct_[i] = c.direct; amb_[i] = c.amb; emit_[i] = c.emit; covered_[i] = 1; glowDirty_ = true;
+    direct_[i] = c.direct; amb_[i] = c.amb; emit_[i] = c.emit; covered_[i] = c.unlit ? u8{2} : u8{1}; glowDirty_ = true;
     sun_[i] = c.sun; sunVis_[i] = c.sunVis; alb_[i] = c.alb; metal_[i] = c.metal; rough_[i] = c.rough; env_[i] = c.env;
     posW_[i] = {wp.x, wp.y, wp.z}; nrmW_[i] = {n.x, n.y, n.z};
     const Vec4 vp = view_.mul({wp.x, wp.y, wp.z, 1});
@@ -955,7 +965,7 @@ private:
       // A funcao e pura (so le o BVH) e o raio depende so do indice do pixel: o resultado nao muda com as threads.
       parallelRange(n, [&](size_t b, size_t e) {
         for (size_t i = b; i < e; ++i)
-          ao_[i] = covered_[i] ? LightPrism::Rt::RtAmbientOcclusion(*rtBvh_, posW_[i], nrmW_[i], rtAo_, static_cast<uint32_t>(i)) : 1.f;
+          ao_[i] = (covered_[i] == 1) ? LightPrism::Rt::RtAmbientOcclusion(*rtBvh_, posW_[i], nrmW_[i], rtAo_, static_cast<uint32_t>(i)) : 1.f;
       });
     } else if (lf_.ssaoOn) {
       LightPrism::Ssao::SsaoInput in;
@@ -968,7 +978,8 @@ private:
         const size_t g = i * 3;
         if (!covered_[i]) { glow_[g] = glow_[g + 1] = glow_[g + 2] = 0.f; continue; }
         glow_[g] = emit_[i].x; glow_[g + 1] = emit_[i].y; glow_[g + 2] = emit_[i].z;
-        put(i, direct_[i] + amb_[i] * ao_[i]);
+        if (covered_[i] == 2) putUnlit(i, direct_[i]);
+        else put(i, direct_[i] + amb_[i] * ao_[i]);
       }
     });
     if (rtFxBvh_ && rtTris_ && (rtFx_.shadows || rtFx_.localShadows || rtFx_.reflections || rtFx_.gi)) {
@@ -976,7 +987,7 @@ private:
       // le o BVH e escreve o seu proprio pixel, entao o resultado nao depende das threads.
       parallelRange(n, [&](size_t b, size_t e) {
         for (size_t i = b; i < e; ++i) {
-          if (!covered_[i]) continue;
+          if (covered_[i] != 1) continue; // Unlit nao recebe RT (sombra, reflexo ou GI)
           const LightPrism::Vec3 d = rtDelta(i);
           if (d.x == 0.f && d.y == 0.f && d.z == 0.f) continue;
           put(i, direct_[i] + amb_[i] * ao_[i] + Vec3{d.x, d.y, d.z});
@@ -1106,6 +1117,11 @@ private:
     }
     return d;
   }
+  // Unlit: cor ja esta em sRGB [0,1], grava direto sem tonemap nem curva sRGB (igual ao pbr.hlsl).
+  void putUnlit(size_t i, Vec3 c) const {
+    u8* px = &color_[i * 4];
+    px[0] = toByte(c.x); px[1] = toByte(c.y); px[2] = toByte(c.z); px[3] = 255;
+  }
   // Tonemap selecionado (Reference::TonemapToSRGB, o mesmo do HLSL) + sRGB exato. A exposicao ja esta nas intensidades.
   void put(size_t i, Vec3 c) const {
     const LightPrism::Vec3 o = LightPrism::Reference::TonemapToSRGB(
@@ -1129,7 +1145,7 @@ private:
   mutable std::vector<f32> tdepth_, tAlpha_;
   // Luz direta e ambiente da camada transparente, por pixel.
   mutable std::vector<Vec3> tDirect_, tAmb_;
-  // 1 = pixel tem geometria transparente neste quadro.
+  // 1 = pixel tem geometria transparente Lit, 2 = Unlit.
   mutable std::vector<u8> tCovered_;
   // Materiais do quadro; cada Tri guarda o indice do seu material.
   std::vector<Material> mats_;
@@ -1156,7 +1172,7 @@ private:
   const LightPrism::Rt::Bvh* rtFxBvh_ = nullptr; RtEffects rtFx_{}; const std::vector<RtTriInfo>* rtTris_ = nullptr;
   mutable std::vector<f32> glow_;                  // emissao do pixel vencedor, RGB linear (ver glowLinear)
   mutable bool glowDirty_ = false;
-  // 1 = pixel tem geometria opaca neste quadro.
+  // 1 = pixel tem geometria opaca Lit, 2 = Unlit.
   mutable std::vector<u8> covered_;
   // Profundidade de view (0 = sem geometria) e AO por pixel.
   mutable std::vector<f32> depthV_, ao_;

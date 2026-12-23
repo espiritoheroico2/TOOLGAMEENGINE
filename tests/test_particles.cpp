@@ -316,7 +316,7 @@ TEST(particles_quads_billboard) {
   bool ok = true;
   for (size_t i = 0; i < b.quads.size(); ++i) {
     const QuadInstance& q = b.quads[i];
-    ok = ok && q.size == 0.5f && q.material == 7 && (q.color & 0x00FFFFFFu) == 0x0000FFu;
+    ok = ok && q.size == 0.5f && (q.material & 3u) == 0u && ((q.material >> 28) & 7u) == 7u && (q.color & 0x00FFFFFFu) == 0x0000FFu;
     ok = ok && std::fabs(q.rot - 30.0f * 0.017453292f) < 1e-5f;
     f32 cn[4][3];
     quadCorners(b.view, q, cn);

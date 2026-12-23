@@ -118,6 +118,9 @@ public:
   tool::Json* nodeList() { return graph_.find("nodes"); }
   tool::Json* linkList() { return graph_.find("links"); }
   tool::Json* varList() { return graph_.find("variables"); }
+  [[nodiscard]] const tool::Json* nodeList() const { return graph_.find("nodes"); }
+  [[nodiscard]] const tool::Json* linkList() const { return graph_.find("links"); }
+  [[nodiscard]] const tool::Json* varList() const { return graph_.find("variables"); }
 
   [[nodiscard]] static int findNode(const tool::Json& nodes, const std::string& id) {
     for (std::size_t i = 0; i < nodes.items().size(); ++i)

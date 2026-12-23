@@ -198,6 +198,14 @@ VSOut VSMainEm(VSIn i) {
 }
 #endif
 
+// Converte sRGB [0,1] para linear exato para compensar a recodificacao automatica do alvo RGBA8_SRGB.
+float3 SrgbToLinearExact(float3 c) {
+  c = saturate(c);
+  float3 lo = c / 12.92f;
+  float3 hi = pow((c + 0.055f) / 1.055f, 2.4f);
+  return lerp(hi, lo, step(c, 0.04045f));
+}
+
 // ACES (Narkowicz). O alvo final e sRGB: o hardware converte; por isso so o tone mapping linear aqui (como pede a LightPrism).
 float3 ToneMapACESFilm(float3 x) { return ACESFilm3(x); }
 
@@ -321,8 +329,7 @@ float4 PSMain(VSOut i) : SV_Target {
   float3 ambient = kD * albedo * irr * ao + kS * specEnv * IblSpecularOcclusion(NoV, ao, s.roughness);
   float3 color = ambient;
   // Luzes do sol, pontuais e spot: pelos clusters (e pelas cascatas do sol).
-  gSunFromRt = i.sunFromRt;   // o sol usa a visibilidade por raio neste quadro (ver SunShadowVisibility)
-  color += EvaluateClusteredLights(s, i.worldPos, i.clip.xy, i.viewDepth, receive);
+  color += EvaluateClusteredLights(s, i.worldPos, i.clip.xy, i.viewDepth, receive, i.sunFromRt);
   // Subsurface Scattering (por perfil em SssProfiles[sssIdx] ou fallback legado no FrameBuffer).
   if (shaderMode == 0) {
     if (sssIdx > 0u) {
@@ -342,7 +349,7 @@ float4 PSMain(VSOut i) : SV_Target {
         if (dielec > 0.001f) {
           float3 sssAccum = 0.0f;
           if (Globals.hasSun != 0u) {
-            float sunVis = (receive > 0.5f) ? SunShadowVisibility(i.worldPos, N, i.viewDepth, i.clip.xy) : 1.0f;
+            float sunVis = (receive > 0.5f) ? SunShadowVisibility(i.worldPos, N, i.viewDepth, i.clip.xy, i.sunFromRt) : 1.0f;
             sssAccum += EvalPhysicalSssLight(N, -SunLight.direction, s.V, SunLight.color * SunLight.intensity * sunVis,
                                              albedo, scatterCol, thick, dist, power, trans, wrap);
           }
@@ -357,7 +364,7 @@ float4 PSMain(VSOut i) : SV_Target {
               float3 L = toL / max(d, 1e-4f);
               float att = DistanceAttenuation(d, pl.radius);
               if (att > 0.0f) {
-                float vis = (trans > 0.001f && receive > 0.5f) ? PointShadowForLightIndex(pl.shadowIndex, pl.position, 0u, i.worldPos, N, receive) : 1.0f;
+                float vis = (trans > 0.001f && receive > 0.5f) ? LightShadowVisibility(pl.flags, pl.shadowIndex, i.worldPos, N, receive) : 1.0f;
                 sssAccum += EvalPhysicalSssLight(N, L, s.V, pl.color * pl.intensity * att * vis,
                                                  albedo, scatterCol, thick, dist, power, trans, wrap);
               }
@@ -369,7 +376,7 @@ float4 PSMain(VSOut i) : SV_Target {
               float cosAngle = dot(-L, sl.direction);
               float att = DistanceAttenuation(d, sl.radius) * SpotAttenuation(cosAngle, sl.spotScale, sl.spotOffset);
               if (att > 0.0f) {
-                float vis = (trans > 0.001f && receive > 0.5f) ? PointShadowForLightIndex(sl.shadowIndex, sl.position, 1u, i.worldPos, N, receive) : 1.0f;
+                float vis = (trans > 0.001f && receive > 0.5f) ? LightShadowVisibility(sl.flags, sl.shadowIndex, i.worldPos, N, receive) : 1.0f;
                 sssAccum += EvalPhysicalSssLight(N, L, s.V, sl.color * sl.intensity * att * vis,
                                                  albedo, scatterCol, thick, dist, power, trans, wrap);
               }
@@ -437,6 +444,9 @@ float4 PSMain(VSOut i) : SV_Target {
       fogCol = lerp(fogCol, SunLight.color * 1.15, sunAmt * 0.35);
     }
     color = lerp(color, fogCol, saturate(fogAmt));
+  }
+  if (shaderMode == 1) {
+    return float4(SrgbToLinearExact(color), outAlpha);   // Unlit: alvo sRGB recodifica e entrega cor exata sem tonemap
   }
   const uint tonemapMode = (Globals.qualityFlags >> 8u) & 0xFFu;
   return float4(EvaluateTonemap(color, tonemapMode), outAlpha);   // alfa do material / transmissao (a mascara do ceu depende disso)

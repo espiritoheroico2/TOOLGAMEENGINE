@@ -217,14 +217,11 @@ public:
 
     bool Submit(const R::FramePacket& packet) override {
         if (!R::IsFramePacketValid(packet)) return false;
-        const bool useUber = !packet.uberPrimitives.empty() && packet.uberPrimitives.size() == packet.instances.size();
+        if (packet.uberPrimitives.size() != packet.instances.size()) return false;
         for (const R::DrawBatch& batch : packet.batches) {
             for (std::uint32_t i = 0; i < batch.instanceCount; ++i) {
                 const std::uint32_t idx = batch.firstInstance + i;
-                const R::UIPrimitiveGPU prim = useUber
-                    ? packet.uberPrimitives[idx]
-                    : R::MakeUIPrimitiveFromInstance(packet.instances[idx]);
-                Rasterize(prim, packet.instances[idx].resourceIds[2], packet.clipRects, packet.clipVolumes);
+                Rasterize(packet.uberPrimitives[idx], packet.clipVolumes);
             }
         }
         ++frames_;
@@ -238,8 +235,7 @@ private:
         return radii[0] > 0.0f || radii[1] > 0.0f || radii[2] > 0.0f || radii[3] > 0.0f;
     }
 
-    void Rasterize(const R::UIPrimitiveGPU& prim, std::uint32_t clipIndex, const std::vector<R::ClipRectGPU>& clips,
-                   const std::vector<R::ClipVolumeGPU>& clipVolumes) {
+    void Rasterize(const R::UIPrimitiveGPU& prim, const std::vector<R::ClipVolumeGPU>& clipVolumes) {
         const float m00 = prim.transformRow0[0] * dpi_, m01 = prim.transformRow0[1] * dpi_, tx = prim.transformRow0[2] * dpi_;
         const float m10 = prim.transformRow1[0] * dpi_, m11 = prim.transformRow1[1] * dpi_, ty = prim.transformRow1[2] * dpi_;
         const float det = m00 * m11 - m01 * m10;
@@ -254,10 +250,8 @@ private:
 
         const std::uint32_t slice = prim.meta[0];
         const std::uint32_t flags = prim.meta[3];
-        const bool hasClipVol = clipIndex != R::NoClipVolumeId && clipIndex < clipVolumes.size();
-        const bool hasClipRect = !hasClipVol && clipIndex != R::NoClipIndex && clipIndex < clips.size();
-        const R::ClipVolumeGPU clipVol = hasClipVol ? clipVolumes[clipIndex] : R::ClipVolumeGPU{};
-        const R::ClipRectGPU clip = hasClipRect ? clips[clipIndex] : R::ClipRectGPU{};
+        const bool hasClipVol = prim.meta[1] != R::NeutralSlot;
+        const R::ClipVolumeGPU& clipVol = clipVolumes[prim.meta[1]]; // sempre valido (IsFramePacketValid)
         const bool clipVolRounded = hasClipVol && HasAnyRoundedCorner(clipVol.cornerRadii);
         const SU::Vec2 clipHalf = hasClipVol
             ? SU::Vec2{(clipVol.rect[2] - clipVol.rect[0]) * 0.5f, (clipVol.rect[3] - clipVol.rect[1]) * 0.5f}
@@ -307,9 +301,6 @@ private:
                                 const SU::Vec2 clipLocal{px / dpi_ - clipCenter.x, py / dpi_ - clipCenter.y};
                                 if (R::EvaluateRoundedBox4Sdf(clipLocal, clipHalf, clipVol.cornerRadii) > 0.0f) continue;
                             }
-                        } else if (hasClipRect) {
-                            if (px < clip.minX * dpi_ || px >= clip.maxX * dpi_ ||
-                                py < clip.minY * dpi_ || py >= clip.maxY * dpi_) continue;
                         }
 
                         float outerCov = 1.0f;
@@ -449,8 +440,8 @@ public:
 
     [[nodiscard]] R::FramePacket Build(R::ExtractionStats* stats = nullptr) const {
         R::FramePacket packet = R::RenderExtractor{}.Build(1, items_, stats, clips_);
-        for (std::size_t i = 0; i < clipRadii_.size() && i < packet.clipVolumes.size(); ++i) {
-            std::copy(clipRadii_[i].begin(), clipRadii_[i].end(), packet.clipVolumes[i].cornerRadii);
+        for (std::size_t i = 0; i < clipRadii_.size(); ++i) { // clipVolumes[0] e o neutro
+            std::copy(clipRadii_[i].begin(), clipRadii_[i].end(), packet.clipVolumes[i + 1].cornerRadii);
         }
         return packet;
     }

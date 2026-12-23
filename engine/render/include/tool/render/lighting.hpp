@@ -383,6 +383,7 @@ public:
       case LightType::Point: {
         LightPrism::PointLightDesc d;
         d.position = lp(l.position); d.radius = l.range; d.color = lp(l.color); d.intensity = l.intensity;
+        d.flags = l.castShadow ? LightPrism::LightFlag_CastShadows : LightPrism::LightFlag_None;
         if (relist) {
           const size_t slot = nextHandles.size();
           if (slot < handles_.size() && handleTypes_[slot] == LightType::Point) {
@@ -400,6 +401,7 @@ public:
         LightPrism::SpotLightDesc d;
         d.position = lp(l.position); d.radius = l.range; d.direction = lp(normalize(l.direction));
         d.innerAngleRad = l.innerAngle; d.outerAngleRad = l.outerAngle; d.color = lp(l.color); d.intensity = l.intensity;
+        d.flags = l.castShadow ? LightPrism::LightFlag_CastShadows : LightPrism::LightFlag_None;
         if (relist) {
           const size_t slot = nextHandles.size();
           if (slot < handles_.size() && handleTypes_[slot] == LightType::Spot) {
@@ -479,10 +481,6 @@ public:
     if (cfg_.pointShadowLights > 0) buildPointShadows(lights, cameraPos);
     mapShadowLights(out_.points, LightType::Point, out_.pointShadowOf);
     mapShadowLights(out_.spots, LightType::Spot, out_.spotShadowOf);
-    for (size_t i = 0; i < out_.points.size(); ++i)
-      out_.points[i].shadowIndex = out_.pointShadowOf[i] >= 0 ? static_cast<u32>(out_.pointShadowOf[i]) : 0xFFFFFFFFu;
-    for (size_t i = 0; i < out_.spots.size(); ++i)
-      out_.spots[i].shadowIndex = out_.spotShadowOf[i] >= 0 ? static_cast<u32>(out_.spotShadowOf[i]) : 0xFFFFFFFFu;
     // Aponta lastView_ para out_.points/out_.spots (que ja contem shadowIndex) para evitar segundo UploadToGPU por quadro.
     lastView_.points = out_.points.empty() ? nullptr : out_.points.data();
     lastView_.spots = out_.spots.empty() ? nullptr : out_.spots.data();
@@ -518,21 +516,26 @@ public:
   }
 
 private:
-  // Liga cada luz da LightPrism (points/spots, na ordem dela) a sua ShadowLight. Casa pela posicao e pelo tipo, mas cada
-  // ShadowLight so e usada uma vez: duas luzes na mesma posicao pegam cada uma o seu mapa de sombra.
+  // Liga cada luz da LightPrism (points/spots, na ordem dela) a sua ShadowLight e grava o resultado na propria luz (indice +
+  // LightFlag_HasShadowMap). Casa pela posicao e pelo tipo, so entre luzes que projetam sombra, e cada ShadowLight so e usada
+  // uma vez: duas luzes na mesma posicao pegam cada uma o seu mapa de sombra.
   template <class GpuLight>
-  void mapShadowLights(const std::vector<GpuLight>& ls, LightType type, std::vector<int>& out) {
+  void mapShadowLights(std::vector<GpuLight>& ls, LightType type, std::vector<int>& out) {
     out.assign(ls.size(), -1);
     std::vector<bool> used(out_.shadowLights.size(), false);
-    for (size_t i = 0; i < ls.size(); ++i)
+    for (size_t i = 0; i < ls.size(); ++i) {
+      if (!(ls[i].flags & LightPrism::LightFlag_CastShadows)) continue;
       for (size_t j = 0; j < out_.shadowLights.size(); ++j) {
         const ShadowLight& sl = out_.shadowLights[j];
         if (used[j] || sl.type != type) continue;
         const f32 dx = sl.position.x - ls[i].position.x, dy = sl.position.y - ls[i].position.y, dz = sl.position.z - ls[i].position.z;
         if (dx * dx + dy * dy + dz * dz > 1e-8f) continue;
         out[i] = static_cast<int>(j); used[j] = true;
+        ls[i].shadowIndex = static_cast<u32>(j);
+        ls[i].flags |= LightPrism::LightFlag_HasShadowMap;
         break;
       }
+    }
   }
 
   // Monta as faces de cada luz com sombra. Ordem das faces = a de SoftRenderer::shade() (eixo dominante).
@@ -642,7 +645,7 @@ private:
     auto mixf = [&](f32 f) { u32 b; std::memcpy(&b, &f, 4); mixu(b); };
     for (const Light& l : lights) {
       if (l.type == LightType::Directional) continue;   // o sol nao entra na lista de handles
-      mixu(static_cast<u64>(l.type));
+      mixu(static_cast<u64>(l.type) | (l.castShadow ? 256u : 0u));
       mixf(l.position.x); mixf(l.position.y); mixf(l.position.z);
       mixf(l.direction.x); mixf(l.direction.y); mixf(l.direction.z);
       mixf(l.color.x); mixf(l.color.y); mixf(l.color.z);

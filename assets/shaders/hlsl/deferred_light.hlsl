@@ -145,8 +145,7 @@ float4 PSMain(VSOut i) : SV_Target {
   float3 color = kD * albedo * irr * ao + kS * specEnv * IblSpecularOcclusion(NoV, ao, s.roughness);
 
   // Direct lighting (sun + clustered point/spot + CSM / RT sun visibility / point shadows).
-  gSunFromRt = sunRt;
-  color += EvaluateClusteredLights(s, worldPos, i.clip.xy, viewDepth, receive);
+  color += EvaluateClusteredLights(s, worldPos, i.clip.xy, viewDepth, receive, sunRt);
 
   // Subsurface Scattering (per-material profile from SssProfiles[sssIdx]).
   if (sssIdx > 0u) {
@@ -166,7 +165,7 @@ float4 PSMain(VSOut i) : SV_Target {
       if (dielec > 0.001f) {
         float3 sssAccum = 0.0f;
         if (Globals.hasSun != 0u) {
-          float sunVis = (receive > 0.5f) ? SunShadowVisibility(worldPos, N, viewDepth, i.clip.xy) : 1.0f;
+          float sunVis = (receive > 0.5f) ? SunShadowVisibility(worldPos, N, viewDepth, i.clip.xy, sunRt) : 1.0f;
           sssAccum += EvalPhysicalSssLight(N, -SunLight.direction, s.V, SunLight.color * SunLight.intensity * sunVis,
                                            albedo, scatterCol, thick, dist, power, trans, wrap);
         }
@@ -182,7 +181,7 @@ float4 PSMain(VSOut i) : SV_Target {
             float att = DistanceAttenuation(d, pl.radius);
             if (att > 0.0f) {
               float vis = (trans > 0.001f && receive > 0.5f)
-                        ? PointShadowForLightIndex(pl.shadowIndex, pl.position, 0u, worldPos, N, receive)
+                        ? LightShadowVisibility(pl.flags, pl.shadowIndex, worldPos, N, receive)
                         : 1.0f;
               sssAccum += EvalPhysicalSssLight(N, L, s.V, pl.color * pl.intensity * att * vis,
                                                albedo, scatterCol, thick, dist, power, trans, wrap);
@@ -196,7 +195,7 @@ float4 PSMain(VSOut i) : SV_Target {
             float att = DistanceAttenuation(d, sl.radius) * SpotAttenuation(cosAngle, sl.spotScale, sl.spotOffset);
             if (att > 0.0f) {
               float vis = (trans > 0.001f && receive > 0.5f)
-                        ? PointShadowForLightIndex(sl.shadowIndex, sl.position, 1u, worldPos, N, receive)
+                        ? LightShadowVisibility(sl.flags, sl.shadowIndex, worldPos, N, receive)
                         : 1.0f;
               sssAccum += EvalPhysicalSssLight(N, L, s.V, sl.color * sl.intensity * att * vis,
                                                albedo, scatterCol, thick, dist, power, trans, wrap);

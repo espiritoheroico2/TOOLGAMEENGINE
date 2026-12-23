@@ -64,29 +64,22 @@ inline u32 mulRgba(u32 a, u32 b) {
   return out;
 }
 
-// Bit 31 identifica material empacotado; valores sem este bit sao IDs de material legados (tratados como modo 0).
-inline constexpr u32 kMatPackedBit = 0x80000000u;
-
-// Empacotamento de 32 bits em QuadInstance::material:
+// Empacotamento de 32 bits em QuadInstance::material (0 = fumaca simples: sem erosao e sem luz):
 //   [1:0]   shaderMode (0 = volumetrico/fumaca, 1 = blackbody fogo, 2 = faisca/liquido esticado, 3 = residuo em superficie)
 //   [9:2]   noiseSeed  (8 bits)
 //   [17:10] stretchAspect (billboard: 1.0..8.0) ou wetness (residuo: 0..1) (8 bits)
 //   [30:18] kind/flags (13 bits):
 //           - billboard: bit0=blackbody, [4:1]=noiseErosion(4b), [8:5]=litStrength(4b), bit9=isLiquid, [12:10]=material&7
 //           - residuo:   [2:0]=ResidueKind(3b), [6:3]=roughness(4b)
-//   [31]    kMatPackedBit (1 = empacotado, 0 = material legado)
+//   [31]    livre
 inline u32 packQuadMaterial(u8 shaderMode, u8 noiseSeed, u8 stretchOrWet, u16 flags13) {
-  return kMatPackedBit |
-         (static_cast<u32>(shaderMode) & 3u) |
+  return (static_cast<u32>(shaderMode) & 3u) |
          ((static_cast<u32>(noiseSeed) & 0xFFu) << 2) |
          ((static_cast<u32>(stretchOrWet) & 0xFFu) << 10) |
          ((static_cast<u32>(flags13) & 0x1FFFu) << 18);
 }
 
 inline u32 packBillboardMaterial(const Effect& fx, u32 particleSeed, f32 stretchAspect) {
-  if (fx.material != 0u && fx.shaderMode == 0u && fx.velStretch == 0.0f && !fx.blackbody) {
-    return fx.material;   // compatibilidade exata com IDs de material explicitos em cenas/testes antigos
-  }
   const u8 mode = fx.shaderMode & 3u;
   const u8 seed8 = static_cast<u8>(particleSeed & 0xFFu);
   const u8 stretch8 = static_cast<u8>(std::clamp((stretchAspect - 1.0f) / 7.0f, 0.0f, 1.0f) * 255.0f + 0.5f);

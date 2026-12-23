@@ -95,9 +95,11 @@ void main(uint3 id : SV_DispatchThreadID)
         float hitT = rq.CommittedRayT();
         uint hitInst = rq.CommittedInstanceID();
         DdgiRtInstInfo instInfo = g_RtInst[hitInst];
-        // ToolEngine meshes use CCW front faces while TLAS instances use default CW DXR convention (Flags=0).
+        // CommittedTriangleFrontFace() = normal cross(v1-v0, v2-v0) voltada para a origem do raio, o mesmo criterio de
+        // DdgiBackHit no caminho por software: a "ordem horaria" do DXR vale em eixos canhotos, ou seja, anti-horaria nos nossos.
         const bool doubleSided = (instInfo.layer.x >= 0.5f);
-        const bool isBack = !doubleSided && rq.CommittedTriangleFrontFace();
+        // Manter como !(frente || dupla): "!dupla && !frente" da sempre verso no D3D12 (medido na RX 6500 XT, raio a raio).
+        const bool isBack = !(rq.CommittedTriangleFrontFace() || doubleSided);
         float3 hitN = normalize(lerp(-dir, float3(0.0f, 1.0f, 0.0f), 0.35f));
 
         if (isBack)

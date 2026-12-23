@@ -30,10 +30,12 @@ struct UIMaterialGPU {
 cbuffer UberParams : register(b0) {
   float4 viewportAndSrgb;   // x = pxW, y = pxH, z = scaleX, w = outToSrgb
   float4 scaleAndMsdf;      // x = scaleY, y = msdfPxRange, z = timeSec, w = hasBackdropBlur
-  float4 cursorAndCounts;   // x = cursorPxX, y = cursorPxY, z = numPrimitives, w = numClips
+  float4 cursor;            // x = cursorPxX, y = cursorPxY, zw = reservado
 };
 
 StructuredBuffer<UIPrimitiveGPU> UIPrimitives : register(t0);
+// Contrato das duas tabelas: a posicao 0 e o registro neutro e todo indice em meta e valido. Leia sem `if` em volta: o driver
+// pode antecipar a leitura para antes do desvio, e um indice invalido derruba a GPU.
 StructuredBuffer<ClipVolumeGPU>  ClipVolumes  : register(t1);
 StructuredBuffer<UIMaterialGPU>  UIMaterials  : register(t2);
 Texture2D    uiTex         : register(t3);
@@ -141,8 +143,8 @@ float4 PSMain(VSOut i) : SV_Target {
   // Clip arredondado por ClipVolumeGPU (avaliado antes de DropShadow para evitar vazamento de clipe)
   float clipCov = 1.0;
   uint clipId = i.meta.y;
-  if (clipId != 0xFFFFFFFFu && clipId < uint(cursorAndCounts.w)) {
-    ClipVolumeGPU cv = ClipVolumes[clipId];
+  ClipVolumeGPU cv = ClipVolumes[clipId];
+  if (clipId != 0u) { // o neutro nao corta: so economiza a conta
     float2 cvMin = cv.rect.xy;
     float2 cvMax = cv.rect.zw;
     float2 cvHalf = max((cvMax - cvMin) * 0.5, float2(0.0, 0.0));
@@ -233,8 +235,8 @@ float4 PSMain(VSOut i) : SV_Target {
 
   // Efeitos de Material de UI (UIMaterialGPU: Sheen, Ripple, Shimmer)
   uint matId = i.meta.z;
-  if (matId > 0u) {
-    UIMaterialGPU mat = UIMaterials[matId - 1u];
+  UIMaterialGPU mat = UIMaterials[matId];
+  if (matId != 0u) {
     uint fxBits = mat.textureIndicesAndFlags.x;
     float fxIntensity = mat.emissiveColorIntensity.w;
     if ((fxBits & 1u) != 0u) { // Hover Spotlight / Radial Sheen

@@ -14,7 +14,7 @@ struct UIMaterialGPU {
 layout(binding = 0, std140) uniform UberParams {
     vec4 viewportAndSrgb;
     vec4 scaleAndMsdf;
-    vec4 cursorAndCounts;
+    vec4 cursor;
 } u_params;
 
 layout(std430, binding = 1) readonly buffer ClipVolumes {
@@ -86,8 +86,8 @@ void main() {
 
     float clipCov = 1.0;
     uint clipId = v_meta.y;
-    if (clipId != 0xFFFFFFFFu && clipId < uint(u_params.cursorAndCounts.w)) {
-        ClipVolumeGPU cv = b_clips.items[clipId];
+    ClipVolumeGPU cv = b_clips.items[clipId]; // indice sempre valido: a posicao 0 e o neutro (ver spriteui_uber.hlsl)
+    if (clipId != 0u) {
         vec2 cvHalf = max((cv.rect.zw - cv.rect.xy) * 0.5, vec2(0.0));
         vec2 cvCenter = (cv.rect.xy + cv.rect.zw) * 0.5;
         vec2 fbCoord = vec2(gl_FragCoord.x, u_params.viewportAndSrgb.y - gl_FragCoord.y);
@@ -166,8 +166,8 @@ void main() {
     }
 
     uint matId = v_meta.z;
-    if (matId > 0u) {
-        UIMaterialGPU mat = b_mats.items[matId - 1u];
+    UIMaterialGPU mat = b_mats.items[matId];
+    if (matId != 0u) {
         uint fxBits = mat.textureIndicesAndFlags.x;
         float fxIntensity = mat.emissiveColorIntensity.w;
         if ((fxBits & 1u) != 0u) {

@@ -76,32 +76,6 @@ if(TOOL_WITH_EDITOR)
   if(NOT TOOL_WITH_SDL3)
     message(FATAL_ERROR "TOOL_WITH_EDITOR requer TOOL_WITH_SDL3=ON")
   endif()
-
-  if(TOOL_WITH_SPRITEUI)
-    set(SPRITEUI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-    set(SPRITEUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    set(SPRITEUI_BUILD_BENCHMARKS OFF CACHE BOOL "" FORCE)
-    set(SPRITEUI_BUILD_FUZZERS OFF CACHE BOOL "" FORCE)
-    set(SPRITEUI_BUILD_SDL3_ADAPTER OFF CACHE BOOL "" FORCE)
-    set(SPRITEUI_BUILD_VISUALIZER OFF CACHE BOOL "" FORCE)
-    set(SPRITEUI_BUILD_DOCS OFF CACHE BOOL "" FORCE)
-    set(SPRITEUI_WITH_TOOLENGINE_RHI ON CACHE BOOL "" FORCE)
-    set(SPRITEUI_TOOLENGINE_RHI_TARGET tool_rhi CACHE STRING "" FORCE)
-    set(SPRITEUI_ENABLE_WARNINGS OFF CACHE BOOL "" FORCE)
-    set(SPRITEUI_WITH_TEXT_STB ON CACHE BOOL "" FORCE)   # atlas de fonte (stb_truetype) para o texto da UI
-    if(EXISTS "${TOOL_THIRD_PARTY}/SpriteUi/CMakeLists.txt")
-      add_subdirectory("${TOOL_THIRD_PARTY}/SpriteUi" "${CMAKE_BINARY_DIR}/_deps/spriteui-build" EXCLUDE_FROM_ALL)
-    else()
-      FetchContent_Declare(spriteui
-        GIT_REPOSITORY https://github.com/espiritoheroico2/SpriteUi.git
-        GIT_TAG b9bef4a3eac6586f3cbef49b187196b62cce2260
-        GIT_SHALLOW FALSE
-      )
-      FetchContent_MakeAvailable(spriteui)
-    endif()
-  endif()
-
-
 endif()
 
 if(TOOL_WITH_DILIGENT)
@@ -133,10 +107,27 @@ if(TOOL_WITH_DILIGENT)
   endif()
   FetchContent_Declare(DiligentCore GIT_REPOSITORY https://github.com/DiligentGraphics/DiligentCore.git GIT_TAG v2.5.6 GIT_SHALLOW ON GIT_SUBMODULES_RECURSE ON)
   FetchContent_MakeAvailable(DiligentCore)
+  # Consertos nossos no DiligentCore, que fica fora do git: moram em cmake/patches e entram no configure, uma vez so.
+  #   present: D3D12 em janela sem ficar preso ao monitor quando o VSync esta desligado.
+  #   vulkan:  perda de dispositivo informada (GetDeviceStatus), barreira da imagem da janela e RobustBufferAccess. A RHI usa essa
+  #            API: sem o patch ela nem compila.
+  find_package(Git REQUIRED)
+  foreach(tool_patch_name present vulkan)
+    set(tool_patch "${CMAKE_SOURCE_DIR}/cmake/patches/diligentcore-v2.5.6-${tool_patch_name}.patch")
+    execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${tool_patch}"
+      WORKING_DIRECTORY "${diligentcore_SOURCE_DIR}" RESULT_VARIABLE tool_patch_result OUTPUT_QUIET ERROR_QUIET)   # 0 = ja aplicado
+    if(NOT tool_patch_result EQUAL 0)
+      execute_process(COMMAND "${GIT_EXECUTABLE}" apply "${tool_patch}"
+        WORKING_DIRECTORY "${diligentcore_SOURCE_DIR}" RESULT_VARIABLE tool_patch_result ERROR_VARIABLE tool_patch_error)
+      if(NOT tool_patch_result EQUAL 0)
+        message(FATAL_ERROR "DiligentCore: o patch ${tool_patch} nao entrou. ${tool_patch_error}")
+      endif()
+    endif()
+  endforeach()
 endif()
 
-# SpriteUI quando o editor esta desligado (ex.: teste com GPU do backend ui_sprite). Com o editor, o bloco acima ja baixa.
-if(TOOL_WITH_SPRITEUI AND NOT TOOL_WITH_EDITOR) # SpriteUI sem editor (ex.: teste com GPU do backend)
+# SpriteUI: usada pelo editor e pelos testes do backend dela.
+if(TOOL_WITH_SPRITEUI)
   set(SPRITEUI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
   set(SPRITEUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
   set(SPRITEUI_BUILD_BENCHMARKS OFF CACHE BOOL "" FORCE)
@@ -147,6 +138,7 @@ if(TOOL_WITH_SPRITEUI AND NOT TOOL_WITH_EDITOR) # SpriteUI sem editor (ex.: test
   set(SPRITEUI_WITH_TOOLENGINE_RHI ON CACHE BOOL "" FORCE)
   set(SPRITEUI_TOOLENGINE_RHI_TARGET tool_rhi CACHE STRING "" FORCE)
   set(SPRITEUI_ENABLE_WARNINGS OFF CACHE BOOL "" FORCE)
+  set(SPRITEUI_WITH_TEXT_STB ON CACHE BOOL "" FORCE)   # atlas de fonte (stb_truetype) para o texto da UI
   if(EXISTS "${TOOL_THIRD_PARTY}/SpriteUi/CMakeLists.txt")
     add_subdirectory("${TOOL_THIRD_PARTY}/SpriteUi" "${CMAKE_BINARY_DIR}/_deps/spriteui-build" EXCLUDE_FROM_ALL)
   else()

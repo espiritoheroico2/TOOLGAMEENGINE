@@ -13,7 +13,7 @@
 //   [30:18] kind/flags (13 bits):
 //           billboard -> bit0=blackbody, [4:1]=noiseErosion(4b), [8:5]=litStrength(4b), bit9=isLiquid, [12:10]=mat
 //           residuo   -> [2:0]=ResidueKind(0..4), [6:3]=roughness(4b)
-//   [31]    kMatPackedBit (1 = empacotado, 0 = ID de material legado tratado como modo 0)
+//   [31]    livre
 //
 // Codificacao de normal para residuos (shaderMode == 3):
 //   QuadInstance::temp carrega 28 bits octaedricos (14+14) com prefixo 0x40000000 (float finito garantido, sem NaN/Inf).
@@ -65,8 +65,7 @@ float3 DecodeOctaNormal(float packedFloat) {
 
 VSOut VSMain(VSIn i) {
   QuadInstance q = Quads[flags.x + i.iid];
-  bool isPacked = (q.material & 0x80000000u) != 0u;
-  uint mode = isPacked ? (q.material & 3u) : 0u;
+  uint mode = q.material & 3u;
   float3 R = float3(1.0, 0.0, 0.0);
   float3 U = float3(0.0, 1.0, 0.0);
   float3 N = float3(0.0, 0.0, 1.0);
@@ -178,14 +177,13 @@ float3 Blackbody(float t) {
 }
 
 void EvalBillboard(VSOut i, out float3 outCol, out float outAlpha) {
-  bool isPacked = (i.mat & 0x80000000u) != 0u;
-  uint mode = isPacked ? (i.mat & 3u) : 0u;
-  uint seed8 = isPacked ? ((i.mat >> 2) & 255u) : 0u;
-  uint flags13 = isPacked ? ((i.mat >> 18) & 0x1FFFu) : 0u;
-  bool isBlackbody = isPacked && (((flags13 & 1u) != 0u) || (mode == 1u));
-  float noiseErosion = isPacked ? (float((flags13 >> 1) & 15u) / 15.0) : 0.0;
-  float litStrength = isPacked ? (float((flags13 >> 5) & 15u) / 15.0 * 2.0) : 0.0;
-  bool isLiquid = isPacked && (((flags13 >> 9) & 1u) != 0u);
+  uint mode = i.mat & 3u;
+  uint seed8 = (i.mat >> 2) & 255u;
+  uint flags13 = (i.mat >> 18) & 0x1FFFu;
+  bool isBlackbody = ((flags13 & 1u) != 0u) || (mode == 1u);
+  float noiseErosion = float((flags13 >> 1) & 15u) / 15.0;
+  float litStrength = float((flags13 >> 5) & 15u) / 15.0 * 2.0;
+  bool isLiquid = ((flags13 >> 9) & 1u) != 0u;
 
   float2 seedOff = float2(float(seed8 & 15u) * 7.31, float((seed8 >> 4) & 15u) * 11.17);
   float3 baseLin = SrgbToLinear(i.col.rgb);
@@ -229,7 +227,7 @@ void EvalBillboard(VSOut i, out float3 outCol, out float outAlpha) {
     return;
   }
 
-  // Modo 0: fumaca / nuvem volumetrica iluminada (retrocompativel quando i.mat == 0).
+  // Modo 0: fumaca / nuvem volumetrica iluminada.
   float baseShape = Shape(i.uv);
   float n1 = Fbm2(i.uv * 2.2 + seedOff);
   float n2 = Fbm2(i.uv * 2.2 + seedOff + float2(5.7, 9.3));
@@ -319,7 +317,7 @@ float4 PSSurfaceResidue(VSOut i) : SV_Target {
 }
 
 float4 PSAlpha(VSOut i) : SV_Target {
-  if (((i.mat & 0x80000000u) != 0u) && ((i.mat & 3u) == 3u)) return PSSurfaceResidue(i);
+  if ((i.mat & 3u) == 3u) return PSSurfaceResidue(i);
   float3 col;
   float a;
   EvalBillboard(i, col, a);

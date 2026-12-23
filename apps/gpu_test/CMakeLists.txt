@@ -50,6 +50,14 @@ tool_copy_vulkan_dxc_dlls(gpu_time_test)
 add_test(NAME gpu_time_vulkan COMMAND gpu_time_test vulkan)
 set_tests_properties(gpu_time_vulkan PROPERTIES LABELS gpu WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
+# Perda do dispositivo: o D3D12 permite provocar uma de verdade (ID3D12Device5::RemoveDevice).
+if(WIN32 AND TOOL_WITH_D3D12)
+  add_executable(device_loss_test device_loss_test.cpp)
+  target_link_libraries(device_loss_test PRIVATE tool::rhi_diligent)
+  add_test(NAME device_loss_d3d12 COMMAND device_loss_test)
+  set_tests_properties(device_loss_d3d12 PROPERTIES LABELS gpu TIMEOUT 60 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+endif()
+
 # Corretude da oclusao por GPU (HiZ) contra a verdade geometrica e contra a oclusao por software (CPU): zero falsos ocultos.
 add_executable(occlusion_test occlusion_test.cpp)
 target_link_libraries(occlusion_test PRIVATE tool::rhi_diligent tool::render)

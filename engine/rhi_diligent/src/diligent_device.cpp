@@ -28,7 +28,9 @@
 #include "TextureD3D12.h"
 #endif
 #if TOOL_HAS_D3D11
+#include <d3d11.h>
 #include "EngineFactoryD3D11.h"
+#include "RenderDeviceD3D11.h"
 #endif
 
 #include "../../render/include/tool/render/pass_cpu_log.hpp"
@@ -177,6 +179,42 @@ public:
     ctx.Release();
     if (device) { device->IdleGPU(); device->ReleaseStaleResources(true); }
     device.Release();
+  }
+
+  // Erro fatal que a API grafica guardou; vazio = dispositivo saudavel. O OpenGL nao informa perda por este caminho.
+  std::string lossReason() const {
+    [[maybe_unused]] const auto hex = [](long hr) { char t[16]; std::snprintf(t, sizeof t, "0x%08lX", static_cast<unsigned long>(hr)); return std::string(t); };
+#if TOOL_HAS_VULKAN
+    if (kind == Backend::Vulkan) {
+      dl::RefCntAutoPtr<dl::IRenderDeviceVk> rd(device, dl::IID_RenderDeviceVk);
+      const VkResult r = rd ? rd->GetDeviceStatus() : VK_SUCCESS;
+      return r == VK_SUCCESS ? std::string() : "VkResult " + std::to_string(static_cast<int>(r));
+    }
+#endif
+#if TOOL_HAS_D3D12
+    if (kind == Backend::D3D12) {
+      dl::RefCntAutoPtr<dl::IRenderDeviceD3D12> rd(device, dl::IID_RenderDeviceD3D12);
+      const HRESULT hr = rd ? rd->GetD3D12Device()->GetDeviceRemovedReason() : S_OK;
+      return hr == S_OK ? std::string() : "HRESULT " + hex(hr);
+    }
+#endif
+#if TOOL_HAS_D3D11
+    if (kind == Backend::D3D11) {
+      dl::RefCntAutoPtr<dl::IRenderDeviceD3D11> rd(device, dl::IID_RenderDeviceD3D11);
+      const HRESULT hr = rd ? rd->GetD3D11Device()->GetDeviceRemovedReason() : S_OK;
+      return hr == S_OK ? std::string() : "HRESULT " + hex(hr);
+    }
+#endif
+    return {};
+  }
+  bool lost_ = false;
+  bool isLost() override {
+    if (lost_) return true;
+    const std::string why = lossReason();
+    if (why.empty()) return false;
+    lost_ = true;
+    debug().report("TOOL-E155", Severity::Error, std::string("dispositivo grafico perdido (") + toString(kind) + ", " + why + ")");
+    return true;
   }
 
   // Backend escolhido na criacao.
@@ -755,10 +793,10 @@ public:
   void destroy(Handle h) override {
     if (!ids_.alive(h)) { debug().report(diag::kStaleHandle, Severity::Warning, "RHI destroy() com handle obsoleto"); return; }
     // Antes: WaitForIdle por objeto. Um resize destroi ~9 alvos por tamanho e cada espera parava o editor inteiro (centenas de ms).
-    // Agora o objeto vai para um cemiterio e so e liberado kGraveFrames quadros depois (os comandos em voo ja terminaram;
-    // o Diligent ainda adia a liberacao real da GPU por conta propria). O handle e liberado ja.
+    // Agora o objeto vai para um cemiterio e so e liberado quando a GPU passa da fence do quadro em que ele foi destruido.
+    // O handle e liberado ja.
     if (h == backbufferHandle_) backbufferHandle_ = kNullHandle;
-    Grave g; g.frame = frameNo_;
+    Grave g; g.fence = frameFenceValue_ + 1;
     // Remove views cacheadas desta textura ou sampler antes de reciclar h.index (evita vazamento de VRAM e colisao de indice).
     if (auto kit = kinds_.find(h.index); kit != kinds_.end()) {
       if (kit->second == Kind::Texture && h.index < texViews_.size()) {
@@ -847,14 +885,13 @@ public:
   void beginFrame() override {
     using Clock = std::chrono::steady_clock;
     const auto tWait = Clock::now();
-    if (frameFence_ && frameFenceValue_ > kMaxFramesInFlight) frameFence_->Wait(frameFenceValue_ - kMaxFramesInFlight);
+    if (!isLost() && frameFence_ && frameFenceValue_ > kMaxFramesInFlight) frameFence_->Wait(frameFenceValue_ - kMaxFramesInFlight);
     presentTimes_.gpuWait = std::chrono::duration<double, std::milli>(Clock::now() - tWait).count();
     stats_ = {}; frameActive_ = true; ++frameNo_;
     gpuFrameIdx_ = gpuOpen("frame_total");   // zona do quadro inteiro (nao entra na pilha nem em gpuZones)
-    // Libera o cemiterio (ver destroy): objetos destruidos ha mais de kGraveFrames quadros.
-    size_t keep = 0;
-    for (auto& g : graveyard_) if (frameNo_ - g.frame <= kGraveFrames) graveyard_[keep++] = std::move(g);
-    graveyard_.resize(keep);
+    // Libera o cemiterio (ver destroy): os valores de fence so crescem, entao os ja terminados ficam no comeco.
+    const dl::Uint64 done = frameFence_ ? frameFence_->GetCompletedValue() : 0;
+    graveyard_.erase(graveyard_.begin(), std::find_if(graveyard_.begin(), graveyard_.end(), [done](const Grave& g) { return g.fence > done; }));
   }
   // Finaliza o quadro: chama present() e desativa a acumulacao.
   // Antes de apresentar, envia os comandos pendentes do contexto imediato (copias de buffer, destroys adiados).
@@ -907,8 +944,8 @@ public:
     return buf.RawPtr();
   }
 
-  // Segura um objeto usado por comandos ja gravados ate kGraveFrames quadros depois (mesmo cemiterio de destroy()).
-  void deferRelease(dl::IDeviceObject* o) { if (!o) return; Grave g; g.obj = o; g.frame = frameNo_; graveyard_.push_back(std::move(g)); }
+  // Segura um objeto usado por comandos ja gravados ate a GPU terminar o quadro atual (mesmo cemiterio de destroy()).
+  void deferRelease(dl::IDeviceObject* o) { if (!o) return; Grave g; g.obj = o; g.fence = frameFenceValue_ + 1; graveyard_.push_back(std::move(g)); }
 
   // BLAS: constroi uma geometria de triangulos a partir dos buffers do renderer. Nao espera a GPU: a construcao segue na fila
   // (as copias temporarias de geometria ficam no cemiterio). Devolve nulo se o dispositivo nao suporta ray tracing ou se algo falhar.
@@ -1138,6 +1175,7 @@ public:
     return out;
   }
   void present() override {
+    if (isLost()) { gpuFrameIdx_ = kNoZone; last_ = stats_; stats_ = {}; return; }   // nada mais chega a GPU: o dono recria o dispositivo
     // Flush unico do quadro (submit() nao faz mais Flush): envia tudo antes de apresentar e de FinishFrame. Sem isso o
     // Diligent acusa "outstanding commands in the immediate device context when finishing the frame" (TOOL-E150).
     using Clock = std::chrono::steady_clock;
@@ -1546,6 +1584,7 @@ public:
   static constexpr size_t kNoZone = ~size_t(0);
   size_t gpuFrameIdx_ = kNoZone;                // zona "frame_total" do quadro atual (aberta no beginFrame, fechada no present)
   double gpuFrameMs_ = 0.0, gpuIdleMs_ = 0.0;
+  int gpuResolvedNow_ = 0;                      // quadros resolvidos neste present() (ver a media em gpuResolveSlot)
   u64 gpuPrevEnd_ = 0, gpuPrevFrame_ = ~0ull;   // contador de GPU do fim do ultimo quadro resolvido (para a ociosidade entre quadros)
   bool gpuSupported_ = false, gpuOn_ = false, gpuWarned_ = false;
 
@@ -1577,9 +1616,21 @@ public:
     for (size_t i = 0; i < s.used; ++i) { s.samples[i].q0->Invalidate(); s.samples[i].q1->Invalidate(); }
     s.resolved = true;
     if (s.frame >= gpuResolvedFrame_) {
-      gpuFrameMs_ = 0.0;
-      for (size_t k = 0; k < out.size(); ++k) if (out[k].first == "frame_total") { gpuFrameMs_ = out[k].second; out.erase(out.begin() + static_cast<std::ptrdiff_t>(k)); break; }
-      gpuResolved_ = std::move(out); gpuResolvedFrame_ = s.frame;
+      double total = 0.0;
+      for (size_t k = 0; k < out.size(); ++k) if (out[k].first == "frame_total") { total = out[k].second; out.erase(out.begin() + static_cast<std::ptrdiff_t>(k)); break; }
+      // Dois quadros resolvidos no mesmo present(): vale a media. Ficar so com o ultimo escondia sempre o quadro caro
+      // quando o custo alterna (um quadro caro atrasa o present, e o barato seguinte chegava junto).
+      if (++gpuResolvedNow_ == 1) { gpuFrameMs_ = total; gpuResolved_ = std::move(out); }
+      else {
+        const double k = 1.0 / gpuResolvedNow_;
+        gpuFrameMs_ += (total - gpuFrameMs_) * k;
+        for (auto& z : gpuResolved_) z.second *= 1.0 - k;
+        for (auto& n : out) {
+          auto it = std::find_if(gpuResolved_.begin(), gpuResolved_.end(), [&](const auto& z) { return z.first == n.first; });
+          if (it != gpuResolved_.end()) it->second += n.second * k; else gpuResolved_.emplace_back(std::move(n.first), n.second * k);
+        }
+      }
+      gpuResolvedFrame_ = s.frame;
     }
     return true;
   }
@@ -1587,6 +1638,7 @@ public:
   void gpuEndFrame() {
     gpuStack_.clear();
     ++gpuFrame_;
+    gpuResolvedNow_ = 0;
     if (!gpuOn_) return;
     for (u64 age = kGpuSlots - 1; age >= 1; --age) {
       if (gpuFrame_ < age) continue;
@@ -1621,8 +1673,7 @@ private:
   void put(u32 index, Kind k, dl::IDeviceObject* o, size_t size) { kinds_[index] = k; objs_[index] = o; sizes_[index] = size; }
 
   struct SamplerView { u32 samplerIdx = 0; dl::RefCntAutoPtr<dl::ITextureView> view; };
-  struct Grave { dl::RefCntAutoPtr<dl::IDeviceObject> obj; dl::RefCntAutoPtr<dl::IShaderResourceBinding> pipe; std::vector<dl::RefCntAutoPtr<dl::ITextureView>> views; u64 frame = 0; };
-  static constexpr u64 kGraveFrames = 4;
+  struct Grave { dl::RefCntAutoPtr<dl::IDeviceObject> obj; dl::RefCntAutoPtr<dl::IShaderResourceBinding> pipe; std::vector<dl::RefCntAutoPtr<dl::ITextureView>> views; dl::Uint64 fence = 0; };   // fence = fim do quadro em que foi destruido
   std::vector<Grave> graveyard_;
   u64 frameNo_ = 0;
   HandleAllocator ids_;
@@ -2037,7 +2088,7 @@ std::unique_ptr<IDevice> createDiligentDevice(const DeviceInfo& info, std::strin
   scd.Width = info.width; scd.Height = info.height;
   scd.ColorBufferFormat = info.srgbSwapchain ? dl::TEX_FORMAT_RGBA8_UNORM_SRGB : dl::TEX_FORMAT_RGBA8_UNORM;
   scd.DepthBufferFormat = dl::TEX_FORMAT_D32_FLOAT;
-  if (info.backend == Backend::D3D12) scd.BufferCount = 4;        // 1 latente no DWM + 2 em voo + 1 livre evita stall em Present(0) no modo FLIP_DISCARD em janela
+  if (info.backend == Backend::D3D12) scd.BufferCount = 4;        // 1 latente no DWM + 2 em voo + 1 livre evita stall em Present(0) em janela
   else if (info.backend == Backend::Vulkan) scd.BufferCount = 3;   // triple buffering evita trava Vulkan em Present com kMaxFramesInFlight = 2
   dl::NativeWindow win; fillWindow(win, info);
   const bool wantSwap = info.nativeWindow != nullptr;
@@ -2049,6 +2100,7 @@ std::unique_ptr<IDevice> createDiligentDevice(const DeviceInfo& info, std::strin
     dl::EngineVkCreateInfo ci;
     ci.DynamicHeapSize = info.dynamicHeapMB << 20; // o padrao do Diligent e 8 MB; "Space in dynamic heap is exhausted" acontecia aqui
     ci.DynamicHeapPageSize = 1u << 20;
+    ci.RobustBufferAccess = info.robustBufferAccess;
     ci.EnableValidation = info.validation;          // se as camadas nao estiverem instaladas, o Diligent avisa e segue sem elas
     ci.Features.TimestampQueries = dl::DEVICE_FEATURE_STATE_OPTIONAL; // tempo de GPU (so custa algo se setGpuTimers(true))
     ci.Features.NativeMultiDraw = dl::DEVICE_FEATURE_STATE_OPTIONAL;  // habilita vkEnabledFeatures.multiDrawIndirect para MDI real

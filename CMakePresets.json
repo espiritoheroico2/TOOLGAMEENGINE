@@ -83,6 +83,7 @@
       "inherits": "dev",
       "binaryDir": "${sourceDir}/build/full",
       "cacheVariables": {
+        "TOOL_OUTPUT_TO_FINAL": "OFF",
         "TOOL_WITH_SDL3": "ON",
         "TOOL_WITH_MINIAUDIO": "ON",
         "TOOL_WITH_EDITOR": "ON"
@@ -103,6 +104,7 @@
       "inherits": "dev",
       "binaryDir": "${sourceDir}/build/beta",
       "cacheVariables": {
+        "TOOL_OUTPUT_TO_FINAL": "OFF",
         "TOOL_WITH_SDL3": "ON",
         "TOOL_WITH_MINIAUDIO": "ON",
         "TOOL_WITH_EDITOR": "ON",

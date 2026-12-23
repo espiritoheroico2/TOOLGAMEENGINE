@@ -70,9 +70,6 @@ class UiGpuBackend final : public UiGpuSink {
     // 2) Pipeline 100% GPU Uber-SDF Instanced (Etapa 1 / Etapa 4)
     initUberPipeline(gl);
     initKawasePipeline(gl);
-    // Compute culling (ui_cull) desativado: InterlockedAdd embaralhava a Painter's Order
-    // e emitia 2N barreiras UAV + UpdateBuffer(USAGE_DEFAULT) por frame.
-    cullReady_ = false;
 
     ready_ = true;
     return true;
@@ -149,7 +146,8 @@ class UiGpuBackend final : public UiGpuSink {
 
   // Materiais de efeitos de UI para o quadro atual (0 = sem efeito; indice N referencia materials[N - 1]).
   void setUiMaterials(std::span<const SR::UIMaterialGPU> mats) {
-    uberMats_.assign(mats.begin(), mats.end());
+    uberMats_.assign(1, SR::UIMaterialGPU{});   // posicao 0 = neutro
+    uberMats_.insert(uberMats_.end(), mats.begin(), mats.end());
   }
   void setFrameTimeSeconds(float t) noexcept { frameTimeSec_ = t; }
   void setCursorLogical(float x, float y) noexcept { cursorX_ = x * scaleX_; cursorY_ = y * scaleY_; }
@@ -159,7 +157,7 @@ class UiGpuBackend final : public UiGpuSink {
     vertices_.clear();
     indices_.clear();
     uberPrims_.clear();
-    uberClips_.clear();
+    uberClips_.assign(1, SR::NeutralClipVolume());
     hasBackdropBlur_ = false;
     draws_.clear();
     retain_.beginFrame();
@@ -325,7 +323,7 @@ class UiGpuBackend final : public UiGpuSink {
   struct UberParams {
     float viewportAndSrgb[4]; // pxW, pxH, scaleX, outToSrgb
     float scaleAndMsdf[4];    // scaleY, msdfPxRange, timeSec, hasBackdropBlur
-    float cursorAndCounts[4]; // cursorX, cursorY, numPrims, numClips
+    float cursor[4]; // cursorX, cursorY, reservado, reservado
   };
   static_assert(sizeof(UberParams) == 48);
   struct KawaseParams { float texelSizeAndOffset[4]; };
@@ -448,28 +446,28 @@ class UiGpuBackend final : public UiGpuSink {
   }
 
   bool drawPacketUber(const SR::FramePacket& packet) {
-    const std::uint32_t clipBase = static_cast<std::uint32_t>(uberClips_.size());
+    if (packet.instances.empty()) return true;
+    if (packet.uberPrimitives.size() != packet.instances.size() || packet.clipVolumes.size() != packet.clipRects.size() + 1) {
+      fail("FramePacket sem as tabelas do uber-shader (monte com RenderExtractor)");
+      return false;
+    }
+    for (const auto& batch : packet.batches)
+      if (batch.materialIndex >= uberMats_.size()) {
+        fail("material de UI " + std::to_string(batch.materialIndex) + " fora da tabela (chame setUiMaterials antes)");
+        return false;
+      }
+    // Junta os recortes do pacote na tabela do quadro. O neutro (posicao 0) e um so para o quadro inteiro.
+    const std::uint32_t clipShift = static_cast<std::uint32_t>(uberClips_.size()) - 1u;
     const float avgScale = 0.5f * (scaleX_ + scaleY_);
-    if (!packet.clipVolumes.empty()) {
-      uberClips_.reserve(uberClips_.size() + packet.clipVolumes.size());
-      for (const SR::ClipVolumeGPU& cv : packet.clipVolumes) {
-        SR::ClipVolumeGPU scaled = cv;
-        scaled.rect[0] *= scaleX_; scaled.rect[1] *= scaleY_;
-        scaled.rect[2] *= scaleX_; scaled.rect[3] *= scaleY_;
-        for (float& r : scaled.cornerRadii) r *= avgScale;
-        uberClips_.push_back(scaled);
-      }
-    } else if (!packet.clipRects.empty()) {
-      uberClips_.reserve(uberClips_.size() + packet.clipRects.size());
-      for (const SR::ClipRectGPU& cr : packet.clipRects) {
-        SR::ClipVolumeGPU scaled{};
-        scaled.rect[0] = cr.minX * scaleX_; scaled.rect[1] = cr.minY * scaleY_;
-        scaled.rect[2] = cr.maxX * scaleX_; scaled.rect[3] = cr.maxY * scaleY_;
-        uberClips_.push_back(scaled);
-      }
+    uberClips_.reserve(uberClips_.size() + packet.clipRects.size());
+    for (std::size_t c = 1; c < packet.clipVolumes.size(); ++c) {
+      SR::ClipVolumeGPU scaled = packet.clipVolumes[c];
+      scaled.rect[0] *= scaleX_; scaled.rect[1] *= scaleY_;
+      scaled.rect[2] *= scaleX_; scaled.rect[3] *= scaleY_;
+      for (float& r : scaled.cornerRadii) r *= avgScale;
+      uberClips_.push_back(scaled);
     }
 
-    const bool hasPrebuilt = packet.uberPrimitives.size() == packet.instances.size();
     uberPrims_.reserve(uberPrims_.size() + packet.instances.size());
     for (std::size_t b = 0; b < packet.batches.size(); ++b) {
       const auto& batch = packet.batches[b];
@@ -482,12 +480,8 @@ class UiGpuBackend final : public UiGpuSink {
         const std::uint32_t idx = batch.firstInstance + i;
         const auto& inst = packet.instances[idx];
         if (inst.tint[3] <= 0.f && (inst.resourceIds[3] & (SR::FlagDropShadow | SR::FlagBackdropBlur)) == 0u) continue;
-        SR::UIPrimitiveGPU prim = hasPrebuilt ? packet.uberPrimitives[idx] : SR::MakeUIPrimitiveFromInstance(inst);
-        if (prim.meta[1] != SR::NoClipIndex && prim.meta[1] < (uberClips_.size() - clipBase)) {
-          prim.meta[1] += clipBase;
-        } else {
-          prim.meta[1] = SR::NoClipVolumeId;
-        }
+        SR::UIPrimitiveGPU prim = packet.uberPrimitives[idx];
+        if (prim.meta[1] != SR::NeutralSlot) prim.meta[1] += clipShift;
         if (bt.textured && !bt.tex.srgb) prim.meta[3] |= SR::FlagSrgbTexture;
         if (linear) prim.meta[3] |= SR::FlagLinearFilter;
         if ((prim.meta[3] & SR::FlagBackdropBlur) != 0u) hasBackdropBlur_ = true;
@@ -636,12 +630,10 @@ class UiGpuBackend final : public UiGpuSink {
         fail("buffer UIPrimitives falhou");
         return false;
       }
-      if (uberClips_.empty()) uberClips_.push_back(SR::ClipVolumeGPU{});
       if (!ensureStorageDynamic(uberClipBuf_, uberClipCap_, uberClips_.size(), tool::rhi::BufferUsage::Storage, uberClips_.data())) {
         fail("buffer ClipVolumes falhou");
         return false;
       }
-      if (uberMats_.empty()) uberMats_.push_back(SR::UIMaterialGPU{});
       if (!ensureStorageDynamic(uberMatBuf_, uberMatCap_, uberMats_.size(), tool::rhi::BufferUsage::Storage, uberMats_.data())) {
         fail("buffer UIMaterials falhou");
         return false;
@@ -663,10 +655,8 @@ class UiGpuBackend final : public UiGpuSink {
       up.scaleAndMsdf[1] = 4.0f;
       up.scaleAndMsdf[2] = frameTimeSec_;
       up.scaleAndMsdf[3] = (hasBackdropBlur_ && kawaseReady_) ? 1.f : 0.f;
-      up.cursorAndCounts[0] = cursorX_;
-      up.cursorAndCounts[1] = cursorY_;
-      up.cursorAndCounts[2] = static_cast<float>(uberPrims_.size());
-      up.cursorAndCounts[3] = static_cast<float>(uberClips_.size());
+      up.cursor[0] = cursorX_;
+      up.cursor[1] = cursorY_;
       dev_.updateBuffer(uberParams_, &up, sizeof(up));
     }
 
@@ -818,7 +808,6 @@ class UiGpuBackend final : public UiGpuSink {
     ready_ = false;
     uberReady_ = false;
     kawaseReady_ = false;
-    cullReady_ = false;
     kawaseW_ = 0;
     kawaseH_ = 0;
   }
@@ -829,7 +818,6 @@ class UiGpuBackend final : public UiGpuSink {
   bool ready_ = false;
   bool uberReady_ = false;
   bool kawaseReady_ = false;
-  bool cullReady_ = false;
   bool hasBackdropBlur_ = false;
   tool::rhi::Format backFormat_ = tool::rhi::Format::RGBA8;
   tool::rhi::ShaderId vs_, ps_;
@@ -856,8 +844,9 @@ class UiGpuBackend final : public UiGpuSink {
   std::vector<Vtx> vertices_;
   std::vector<std::uint32_t> indices_;
   std::vector<SR::UIPrimitiveGPU> uberPrims_;
-  std::vector<SR::ClipVolumeGPU> uberClips_;
-  std::vector<SR::UIMaterialGPU> uberMats_;
+  // Tabelas lidas pelo shader: a posicao 0 e sempre o registro neutro (contrato em SpriteUi/Rendering/UIPrimitiveGPU.hpp).
+  std::vector<SR::ClipVolumeGPU> uberClips_{SR::NeutralClipVolume()};
+  std::vector<SR::UIMaterialGPU> uberMats_{SR::UIMaterialGPU{}};
   std::vector<Draw> draws_;
   Retained retain_;
   std::vector<BatchTex> batchTex_;

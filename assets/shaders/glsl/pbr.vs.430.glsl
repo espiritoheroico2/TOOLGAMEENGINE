@@ -32,7 +32,7 @@ layout(binding = 4, std140) uniform FrameBuffer
     vec4 sssShadow;
     vec4 sssNeutral;
     vec4 sssHighlight;
-} _221;
+} _219;
 
 layout(location = 0) in vec3 i_pos;
 layout(location = 1) in vec3 i_normal;
@@ -63,36 +63,36 @@ mat4 spvWorkaroundRowMajor(mat4 wrap) { return wrap; }
 
 void main_inner()
 {
-    vec4 _710 = Instances_1._data[i_iid].texInfo;
-    vec4 _711 = Instances_1._data[i_iid].emissive;
-    vec4 _712 = Instances_1._data[i_iid].fogColor;
-    vec4 _493 = Instances_1._data[i_iid].fogParams;
-    precise vec4 _561 = vec4(i_pos, 1.0) * Instances_1._data[i_iid].world;
-    mat3 _497 = mat3(Instances_1._data[i_iid].world[0].xyz, Instances_1._data[i_iid].world[1].xyz, Instances_1._data[i_iid].world[2].xyz);
-    precise vec4 _583 = _561 * spvWorkaroundRowMajor(_221.viewProj);
-    float _691 = floor(_493.w + 0.5);
-    float _694 = floor(_691 * 0.0009765625);
-    gl_Position = _583;
-    _entryPointOutput_worldPos = _561.xyz;
-    _entryPointOutput_normal = normalize(vec3(dot(cross(_497[1], _497[2]), i_normal), dot(cross(_497[2], _497[0]), i_normal), dot(cross(_497[0], _497[1]), i_normal))) * ((dot(_497[0], cross(_497[1], _497[2])) < 0.0) ? (-1.0) : 1.0);
+    vec4 _708 = Instances_1._data[i_iid].texInfo;
+    vec4 _709 = Instances_1._data[i_iid].emissive;
+    vec4 _710 = Instances_1._data[i_iid].fogColor;
+    vec4 _491 = Instances_1._data[i_iid].fogParams;
+    precise vec4 _559 = vec4(i_pos, 1.0) * Instances_1._data[i_iid].world;
+    mat3 _495 = mat3(Instances_1._data[i_iid].world[0].xyz, Instances_1._data[i_iid].world[1].xyz, Instances_1._data[i_iid].world[2].xyz);
+    precise vec4 _581 = _559 * spvWorkaroundRowMajor(_219.viewProj);
+    float _689 = floor(_491.w + 0.5);
+    float _692 = floor(_689 * 0.0009765625);
+    gl_Position = _581;
+    _entryPointOutput_worldPos = _559.xyz;
+    _entryPointOutput_normal = normalize(vec3(dot(cross(_495[1], _495[2]), i_normal), dot(cross(_495[2], _495[0]), i_normal), dot(cross(_495[0], _495[1]), i_normal))) * ((dot(_495[0], cross(_495[1], _495[2])) < 0.0) ? (-1.0) : 1.0);
     _entryPointOutput_uv = i_uv;
-    _entryPointOutput_toCam = _221.cameraPos - _561.xyz;
-    _entryPointOutput_viewDepth = -(_561 * spvWorkaroundRowMajor(_221.view)).z;
+    _entryPointOutput_toCam = _219.cameraPos - _559.xyz;
+    _entryPointOutput_viewDepth = -(_559 * spvWorkaroundRowMajor(_219.view)).z;
     _entryPointOutput_baseColor = Instances_1._data[i_iid].baseColor;
     _entryPointOutput_material = vec4(Instances_1._data[i_iid].metallic, Instances_1._data[i_iid].roughness, Instances_1._data[i_iid].receiveShadow, 0.0);
     _entryPointOutput_texInfo = Instances_1._data[i_iid].texInfo;
     _entryPointOutput_emissive = Instances_1._data[i_iid].emissive.xyz;
     _entryPointOutput_fogColor = Instances_1._data[i_iid].fogColor;
     _entryPointOutput_fogParams = Instances_1._data[i_iid].fogParams;
-    _entryPointOutput_uvXform = vec4(Instances_1._data[i_iid]._pad1, _710.w, _711.w, _712.w);
-    _entryPointOutput_normalInfo = vec2(_694 * 0.00195503421127796173095703125, (_691 - (_694 * 1024.0)) * 0.000977517105638980865478515625);
-    _entryPointOutput_aerialColor = _221.aerialColor;
-    _entryPointOutput_aerialParams = _221.aerialParams;
-    _entryPointOutput_sssS = _221.sssShadow;
-    _entryPointOutput_sssN = _221.sssNeutral;
-    _entryPointOutput_sssH = _221.sssHighlight;
-    _entryPointOutput_sunFromRt = _221.sunRt;
-    _entryPointOutput_texFilter = uint(max(_221.probeHalf.w, 0.0) + 0.5);
+    _entryPointOutput_uvXform = vec4(Instances_1._data[i_iid]._pad1, _708.w, _709.w, _710.w);
+    _entryPointOutput_normalInfo = vec2(_692 * 0.00195503421127796173095703125, (_689 - (_692 * 1024.0)) * 0.000977517105638980865478515625);
+    _entryPointOutput_aerialColor = _219.aerialColor;
+    _entryPointOutput_aerialParams = _219.aerialParams;
+    _entryPointOutput_sssS = _219.sssShadow;
+    _entryPointOutput_sssN = _219.sssNeutral;
+    _entryPointOutput_sssH = _219.sssHighlight;
+    _entryPointOutput_sunFromRt = _219.sunRt;
+    _entryPointOutput_texFilter = uint(max(_219.probeHalf.w, 0.0) + 0.5);
 }
 
 

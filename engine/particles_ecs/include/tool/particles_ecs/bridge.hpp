@@ -142,7 +142,7 @@ inline void buildQuadsFromBatch(const DrawBatch& b, const tool::particles::Effec
       q.size = b.size[i] + st * 0.25f;
       q.rot = 0.0f;
       q.color = b.color[i];
-      q.material = fx.material;
+      q.material = 0u;   // fumaca simples: o ParticleWorld nao tem semente nem temperatura por particula
       q.temp = 0.0f;
     }
   };

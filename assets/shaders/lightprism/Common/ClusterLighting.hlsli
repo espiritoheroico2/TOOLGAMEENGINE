@@ -25,13 +25,14 @@ StructuredBuffer<uint>        LightIndexList : register(t9);
 
 // pixelPos = SV_Position.xy; viewDepth = -viewPos.z (distância positiva ao longo do eixo da câmera).
 // receiveShadow: 1 = a superficie recebe sombra das luzes pontuais/spot (ObjectBuffer.receiveShadow).
-float3 EvaluateClusteredLights(SurfaceData s, float3 worldPos, float2 pixelPos, float viewDepth, float receiveShadow) {
+// sunFromRt: 1 = sombra do sol pelo mapa por raio, 0 = cascatas (SunShadowVisibility).
+float3 EvaluateClusteredLights(SurfaceData s, float3 worldPos, float2 pixelPos, float viewDepth, float receiveShadow, float sunFromRt) {
     float3 total = 0.0f;
     if (Globals.hasSun != 0u) {
         float3 sun = EvaluateDirectionalLight(SunLight, s);
 #ifdef LP_ENABLE_CSM
         // Q-047: de costas para a luz (NoL <= 0) o BRDF ja e zero; sem leitura de sombra o resultado e o mesmo.
-        if (receiveShadow > 0.5 && any(sun > 0.0f)) sun *= SunShadowVisibility(worldPos, s.N, viewDepth, pixelPos);
+        if (receiveShadow > 0.5 && any(sun > 0.0f)) sun *= SunShadowVisibility(worldPos, s.N, viewDepth, pixelPos, sunFromRt);
 #endif
         total += sun;
     }
@@ -43,13 +44,13 @@ float3 EvaluateClusteredLights(SurfaceData s, float3 worldPos, float2 pixelPos, 
         if (li < np) {
             float3 c = EvaluatePointLight(PointLightsBuffer[li], s, worldPos);
 #ifdef LP_ENABLE_POINT_SHADOWS
-            if (any(c > 0.0f)) c *= PointShadowForLightIndex(PointLightsBuffer[li].shadowIndex, PointLightsBuffer[li].position, 0u, worldPos, s.N, receiveShadow);
+            if (any(c > 0.0f)) c *= LightShadowVisibility(PointLightsBuffer[li].flags, PointLightsBuffer[li].shadowIndex, worldPos, s.N, receiveShadow);
 #endif
             total += c;
         } else {
             float3 c = EvaluateSpotLight(SpotLightsBuffer[li - np], s, worldPos);
 #ifdef LP_ENABLE_POINT_SHADOWS
-            if (any(c > 0.0f)) c *= PointShadowForLightIndex(SpotLightsBuffer[li - np].shadowIndex, SpotLightsBuffer[li - np].position, 1u, worldPos, s.N, receiveShadow);
+            if (any(c > 0.0f)) c *= LightShadowVisibility(SpotLightsBuffer[li - np].flags, SpotLightsBuffer[li - np].shadowIndex, worldPos, s.N, receiveShadow);
 #endif
             total += c;
         }

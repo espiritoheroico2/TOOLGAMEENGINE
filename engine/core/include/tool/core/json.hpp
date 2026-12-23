@@ -91,6 +91,7 @@ public:
   void removeAt(size_t i) { if (type_ == Type::Array && i < a_.size()) a_.erase(a_.begin() + static_cast<std::ptrdiff_t>(i)); }
   // Ponteiro para o membro k, ou nullptr se nao existir ou o valor nao for objeto.
   Json* find(const std::string& k) { if (type_ != Type::Object) return nullptr; auto it = o_.find(k); return it == o_.end() ? nullptr : &it->second; }
+  const Json* find(const std::string& k) const { if (type_ != Type::Object) return nullptr; auto it = o_.find(k); return it == o_.end() ? nullptr : &it->second; }
 
   // Serializa o valor em string JSON compacta.
   std::string dump() const { std::string out; write(out); return out; }

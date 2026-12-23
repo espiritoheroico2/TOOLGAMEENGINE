@@ -8,6 +8,9 @@
 
 namespace ToolEngine::SpriteUi::Rendering {
 
+// "Sem recorte" na API de CPU (UIRenderItem, ClipNode, DrawBatch, SpriteInstanceGPU). Nunca vai para um indice lido por shader.
+inline constexpr std::uint32_t NoClipIndex = 0xFFFFFFFFu;
+
 struct alignas(16) SpriteInstanceGPU final {
     float transformRow0[4]{}; // m00, m01, tx, depth
     float transformRow1[4]{}; // m10, m11, ty, cornerRadius (px, FlagRoundedPanel only)

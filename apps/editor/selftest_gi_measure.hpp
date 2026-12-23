@@ -46,11 +46,12 @@ inline void runGiMeasureChecks(Editor& ed, Check&& check) {
 
     const tool::Mesh cube = tool::Mesh::cube();
     struct Box { tool::Vec3 c, s, color; };
-    const tool::Vec3 white{0.8f, 0.8f, 0.8f}, red{0.8f, 0.05f, 0.05f}, amb{0.4f, 0.4f, 0.4f};
+    const tool::Vec3 white{0.8f, 0.8f, 0.8f}, red{0.8f, 0.05f, 0.05f}, amb{0.05f, 0.05f, 0.05f};
     const std::vector<Box> scene = {
       {{0.f, -0.25f, 0.f}, {30.f, 0.5f, 30.f}, white},
       {{-2.25f, 2.f, 0.f}, {0.5f, 4.f, 8.f}, red},
       {{0.f, 2.f, -3.f}, {6.f, 4.f, 0.5f}, white},
+      {{1.2f, 1.05f, -1.f}, {2.f, 0.2f, 3.5f}, white},   // toldo: deixa o ponto medido na sombra em todo o giro do sol
     };
 
     // Constroi a BVH de dois niveis uma vez para o caminho DDGI 2.0 na GPU.
@@ -121,7 +122,7 @@ inline void runGiMeasureChecks(Editor& ed, Check&& check) {
 
     tool::Light sun;
     sun.type = tool::LightType::Directional;
-    sun.direction = tool::normalize(tool::Vec3{-0.8f, -0.7f, -0.3f});
+    sun.direction = tool::normalize(tool::Vec3{-0.8f, -0.7f, 0.f});
     sun.intensity = 3.f;
     sun.castShadow = true;
 
@@ -147,11 +148,11 @@ inline void runGiMeasureChecks(Editor& ed, Check&& check) {
         s.dualCascade = true;
         s.multiBounce = true;
         s.intensity = 1.f;
-        s.minAmbient = 0.2f;
+        s.minAmbient = 0.02f;
         s.spacingNear = kSpacing;
         s.spacingFar = std::max(kSpacing * 3.f, 4.5f);
         s.raysPerProbe = 64u;
-        s.budget = 96u;
+        s.budget = 256u;
         s.hysteresis = 0.95f;
         s.normalBiasScale = 1.f;
         s.viewBiasScale = 0.8f;
@@ -233,7 +234,9 @@ inline void runGiMeasureChecks(Editor& ed, Check&& check) {
       return okReadFrame && rw > 0u && rh > 0u && px.size() >= static_cast<std::size_t>(rw) * static_cast<std::size_t>(rh) * 4u;
     };
 
-    // Luminancia media (0..1) de uma regiao 5x5 em torno de um ponto estatico do mundo.
+    // Luminancia media (0..1) de uma regiao 5x5 em torno de um ponto estatico do mundo. O ponto fica na sombra do toldo, de frente para a parede vermelha ao sol:
+    // sob sol direto a parte indireta some no brilho, e girar o sol em Y nao muda a incidencia no chao (media sempre 0).
+    double lumaMin = 1.0, lumaMax = 0.0;
     const tool::Vec3 staticPt{0.f, 0.f, -1.0f};
     auto staticLuma = [&]() -> double {
       const tool::Vec4 c = vpm.mul(tool::Vec4{staticPt.x, staticPt.y, staticPt.z, 1.f});
@@ -251,6 +254,8 @@ inline void runGiMeasureChecks(Editor& ed, Check&& check) {
           sum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
         }
       }
+      lumaMin = std::min(lumaMin, sum / 25.0);
+      lumaMax = std::max(lumaMax, sum / 25.0);
       return sum / 25.0;
     };
 
@@ -286,8 +291,8 @@ inline void runGiMeasureChecks(Editor& ed, Check&& check) {
     for (int s = 0; s < 8 && okRead; ++s) {
       if (!renderFrame(false)) { okRead = false; break; }
     }
-    constexpr int kLightFrames = 30;
-    constexpr float kDegStep = 1.5f * 3.14159265f / 180.f;
+    constexpr int kLightFrames = 48;
+    constexpr float kDegStep = 0.9f * 3.14159265f / 180.f;
     double lightMaxLumaDelta = 0.0;
     const tool::Vec3 baseDir = sun.direction;
     for (int f = 0; f < kLightFrames && okRead; ++f) {
@@ -308,12 +313,14 @@ inline void runGiMeasureChecks(Editor& ed, Check&& check) {
     const bool hasGpuTimer = gpuSamples > 0;
     const double costMs = hasGpuTimer ? (gpuMsSum / static_cast<double>(gpuSamples))
                                       : (cpuSamples > 0 ? cpuMsSum / static_cast<double>(cpuSamples) : 0.0);
-    std::printf("  GI measure (%s): cam maxLumaDelta=%.3f light maxLumaDelta=%.3f %s probe ms=%.2f\n",
-                tag.c_str(), camMaxLumaDelta, lightMaxLumaDelta, hasGpuTimer ? "gpu" : "cpu", costMs);
+    std::printf("  GI measure (%s): cam maxLumaDelta=%.4f light maxLumaDelta=%.4f luma=%.4f..%.4f %s probe ms=%.2f\n",
+                tag.c_str(), camMaxLumaDelta, lightMaxLumaDelta, lumaMin, lumaMax, hasGpuTimer ? "gpu" : "cpu", costMs);
 
     check(giRanAny, ("GI measure (" + tag + "): Probe GI pass ran").c_str());
     check(std::isfinite(camMaxLumaDelta) && std::isfinite(lightMaxLumaDelta) && std::isfinite(costMs) && costMs >= 0.0,
           ("GI measure (" + tag + "): metrics are finite").c_str());
+    check(lumaMin > 0.005 && lumaMax < 0.98 && lumaMax > lumaMin,
+          ("GI measure (" + tag + "): measured point is neither black, saturated nor frozen").c_str());
   }
 #else
   (void)check;

@@ -1,0 +1,8 @@
+* text=auto
+*.wav binary
+*.flac binary
+*.mp3 binary
+*.ogg binary
+*.mkv binary
+*.webm binary
+*.m4a binary

@@ -14,7 +14,8 @@ struct VolLocal {
   float4 posRange;     // xyz = posicao; w = alcance do feixe
   float4 colorDensity; // rgb = cor * intensidade; w = densidade
   float4 dirCos;       // xyz = direcao do spot; w = cosseno do angulo externo (-2 = ponto)
-  float4 extra;        // x = g; y = escala e z = deslocamento da borda do cone; w = vaga de sombra (-1 = sem sombra)
+  float4 extra;        // x = g; y = escala e z = deslocamento da borda do cone; w = reservado
+  uint4 shadow;        // x = indice em PointShadows, sempre valido; y = 1 se a luz tem mapa de sombra
 };
 struct VolWindow {
   float4 u, v, t;      // coordenadas afins do feixe (BeamSpace em volumetric.hpp)
@@ -78,8 +79,7 @@ float VolSunVis(float3 p, float viewDepth) {
 }
 
 // Sombra de ponto/spot com 1 leitura (mesma escolha de face de PointShadowVisibility).
-float VolLocalVis(int slot, float3 p) {
-  if (slot < 0) return 1.0;
+float VolLocalVis(uint slot, float3 p) {
   float4 posType = PointShadows[slot].posType;
   float3 d = p - posType.xyz, a = abs(d);
   uint f = 0u;
@@ -92,7 +92,7 @@ float VolLocalVis(int slot, float3 p) {
   if (c.w <= PointShadows[slot].params.x) return 1.0;
   int R = int(PointShadows[slot].params.z);
   int2 t = clamp(int2(float2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5) * R), int2(0, 0), int2(R - 1, R - 1));
-  return PointShadowTexel(uint(slot), int2(t.x, t.y + int(f) * R)) >= c.w - (0.02 + 0.0015 * c.w) ? 1.0 : 0.0;
+  return PointShadowTexel(slot, int2(t.x, t.y + int(f) * R)) >= c.w - (0.02 + 0.0015 * c.w) ? 1.0 : 0.0;
 }
 
 // Corta [a, b] ao trecho do raio dentro do cone. Vazio: b < a.
@@ -178,7 +178,7 @@ float3 VolMarchLocal(VolLocal l, float3 dir, float tEnd, float jitter) {
     if (spot) { cone = saturate(dot(Ld, l.dirCos.xyz) * l.extra.y + l.extra.z); cone *= cone; }
     float sigma = l.colorDensity.w * VolDust(p);
     float stepT = exp(-sigma * dist2 / D * dTh);            // dt = dist2 / D * dTh: cancela a queda de 1 / dist2
-    sum += trans * (1.0 - stepT) / dist2 * win * win * cone * VolPhase(-dot(Ld, dir), l.extra.x) * VolLocalVis(int(l.extra.w), p);
+    sum += trans * (1.0 - stepT) / dist2 * win * win * cone * VolPhase(-dot(Ld, dir), l.extra.x) * (l.shadow.y != 0u ? VolLocalVis(l.shadow.x, p) : 1.0);
     trans *= stepT;
   }
   return l.colorDensity.rgb * sum;

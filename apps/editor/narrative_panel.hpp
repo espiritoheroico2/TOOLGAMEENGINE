@@ -228,7 +228,7 @@ private:
     const float leftX = pad, topY = kToolbarH + 22.f;
     canvas_.addText(leftX, topY, editor::T("Variables"), kLabelSize, text, kLeftW - pad);
     float y = topY + 24.f;
-    if (const tool::Json* vars = const_cast<NarrativeModel&>(model_).varList()) {
+    if (const tool::Json* vars = model_.varList()) {
       for (const auto& [name, v] : vars->members()) {
         canvas_.addText(leftX, y + 4.f, name, kFontSize, dim, 76.f);
         const std::string value = numberText(v["value"].asNumber());
@@ -323,7 +323,7 @@ private:
 
   // Linhas de propriedades do no selecionado. Devolve a nova altura.
   float propertyRows(float x, float y, float w) {
-    const tool::Json* nodes = const_cast<NarrativeModel&>(model_).nodeList();
+    const tool::Json* nodes = model_.nodeList();
     const int idx = selectedIndex();
     if (!nodes || idx < 0) {
       canvas_.addText(x, y, editor::T("select a node"), kFontSize, theme_.textDim, w);
@@ -419,7 +419,7 @@ private:
   // Grafo: nos, com alca (grip) na barra de titulo, detalhe e portas.
   // Ordem dos alvos: no (corpo: so seleciona), alca (arrasta), portas (por cima de tudo).
   void drawNodes() {
-    const tool::Json* nodes = const_cast<NarrativeModel&>(model_).nodeList();
+    const tool::Json* nodes = model_.nodeList();
     if (!nodes) return;
     for (std::size_t i = 0; i < nodes->items().size(); ++i) {
       const tool::Json& nd = nodes->items()[i];
@@ -490,8 +490,8 @@ private:
   // Ligacoes: cada uma sai do ponto da porta de saida e chega ao ponto de entrada do no destino.
   void drawLinks() {
     curves_.clear();
-    const tool::Json* links = const_cast<NarrativeModel&>(model_).linkList();
-    const tool::Json* nodes = const_cast<NarrativeModel&>(model_).nodeList();
+    const tool::Json* links = model_.linkList();
+    const tool::Json* nodes = model_.nodeList();
     if (!links || !nodes) return;
     for (std::size_t l = 0; l < links->items().size(); ++l) {
       const tool::Json& lk = links->items()[l];
@@ -507,7 +507,7 @@ private:
   }
   void drawLinkPreview() {
     if (drag_ != Drag::Link) return;
-    const tool::Json* nodes = const_cast<NarrativeModel&>(model_).nodeList();
+    const tool::Json* nodes = model_.nodeList();
     if (!nodes) return;
     const int a = NarrativeModel::findNode(*nodes, linkFrom_);
     if (a < 0) return;
@@ -656,7 +656,7 @@ private:
       const float dx = (x - grabX_) / zoom_, dy = (y - grabY_) / zoom_;
       grabX_ = x;
       grabY_ = y;
-      if (const tool::Json* nodes = const_cast<NarrativeModel&>(model_).nodeList(); nodes && dragIdx_ < nodes->items().size()) {
+      if (const tool::Json* nodes = model_.nodeList(); nodes && dragIdx_ < nodes->items().size()) {
         const tool::Json& nd = nodes->items()[dragIdx_];
         model_.setNodeNumber(dragIdx_, "x", nd["x"].asNumber() + dx);
         model_.setNodeNumber(dragIdx_, "y", nd["y"].asNumber() + dy);
@@ -820,7 +820,7 @@ private:
     static const std::vector<std::string> ops{"==", "!=", "<", "<=", ">", ">="};
     static const std::vector<std::string> modes{"oneshot", "session", "reactivable"};
     const auto& options = key == "op" ? ops : modes;
-    const tool::Json* nodes = const_cast<NarrativeModel&>(model_).nodeList();
+    const tool::Json* nodes = model_.nodeList();
     const std::string cur = nodes->items()[static_cast<std::size_t>(idx)][key.c_str()].asString();
     std::size_t next = 0;
     for (std::size_t k = 0; k < options.size(); ++k) if (options[k] == cur) next = (k + 1) % options.size();
@@ -829,13 +829,13 @@ private:
 
   // ---- Auxiliares --------------------------------------------------------------------------------------
   void selectNode(std::size_t index) {
-    if (const tool::Json* nodes = const_cast<NarrativeModel&>(model_).nodeList(); nodes && index < nodes->items().size())
+    if (const tool::Json* nodes = model_.nodeList(); nodes && index < nodes->items().size())
       selectedId_ = nodes->items()[index]["id"].asString();
   }
   void closeMenu() { menu_ = false; menuFilter_.clear(); menuScroll_ = 0; }
 
   int selectedIndex() const {
-    const tool::Json* nodes = const_cast<NarrativeModel&>(model_).nodeList();
+    const tool::Json* nodes = model_.nodeList();
     if (!nodes || selectedId_.empty()) return -1;
     return NarrativeModel::findNode(*nodes, selectedId_);
   }
@@ -847,13 +847,13 @@ private:
   // Itens do auto-layout a partir do JSON: "placed" so se o no tem x e y gravados.
   std::vector<node_layout::Item> layoutItems(std::vector<node_layout::Edge>* edges = nullptr) const {
     std::vector<node_layout::Item> v;
-    const tool::Json* nodes = const_cast<NarrativeModel&>(model_).nodeList();
+    const tool::Json* nodes = model_.nodeList();
     if (!nodes) return v;
     for (const auto& nd : nodes->items())
       v.push_back({{static_cast<float>(nd["x"].asNumber(40.0)), static_cast<float>(nd["y"].asNumber(40.0)), kNodeW, kNodeH},
                    nd.has("x") && nd.has("y")});
     if (edges) {
-      const tool::Json* links = const_cast<NarrativeModel&>(model_).linkList();
+      const tool::Json* links = model_.linkList();
       if (links)
         for (const auto& l : links->items()) {
           const int a = NarrativeModel::findNode(*nodes, l["from"].asString()), b = NarrativeModel::findNode(*nodes, l["to"].asString());
@@ -907,19 +907,19 @@ private:
   bool mouseIn(const sui::Box& b) const { return b.contains(lastX_, lastY_); }
 
   double variableValue(const std::string& name) const {
-    const tool::Json* vars = const_cast<NarrativeModel&>(model_).varList();
+    const tool::Json* vars = model_.varList();
     if (!vars || !vars->has(name)) return 0.0;
     return vars->members().at(name)["value"].asNumber();
   }
   std::string nodeString(const char* key) const {
     const int idx = selectedIndex();
     if (idx < 0) return "";
-    return const_cast<NarrativeModel&>(model_).nodeList()->items()[static_cast<std::size_t>(idx)][key].asString();
+    return model_.nodeList()->items()[static_cast<std::size_t>(idx)][key].asString();
   }
   double nodeNumber(const char* key) const {
     const int idx = selectedIndex();
     if (idx < 0) return 0.0;
-    return const_cast<NarrativeModel&>(model_).nodeList()->items()[static_cast<std::size_t>(idx)][key].asNumber();
+    return model_.nodeList()->items()[static_cast<std::size_t>(idx)][key].asNumber();
   }
   std::string nodePropText(const std::string& key) const {
     return isNumericKey(key) ? numberText(nodeNumber(key.c_str())) : nodeString(key.c_str());

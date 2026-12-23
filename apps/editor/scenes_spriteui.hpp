@@ -143,7 +143,6 @@ class View {
   // Calcula um quadro e devolve o pacote para desenhar. `actions` recebe o que foi clicado neste quadro.
   // Calcula um quadro (layout, cliques, hover, rolagem) e devolve o pacote de desenho. `actions` recebe o que foi clicado.
   SR::FramePacket Frame(float windowWidth, float windowHeight, const FrameInput& in, std::vector<Action>& actions) {
-    frame_.refreshStyle();
     applyPalette();   // troca de tema vale ja neste quadro
     actions.clear();
     removed_ = kNone;

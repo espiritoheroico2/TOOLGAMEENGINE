@@ -119,8 +119,6 @@ class Frame {
   // Onde comeca o texto do titulo: depois do circulo do "?".
   [[nodiscard]] float titleTextX() const { return helpRect().position.x + helpRect().size.x + Metrics::kHelpGap; }
   [[nodiscard]] bool minimized() const { return minimized_; }
-  // Raio dos cantos vem de Configuracoes > Appearance: relido a cada quadro.
-  void refreshStyle() {}   // legado: o raio e lido ao desenhar (live())
   [[nodiscard]] const SW::WindowFrameMetrics& metrics() const { return live(); }
   [[nodiscard]] bool dragging() const { return dragging_; }
   [[nodiscard]] bool placed() const { return placed_; }

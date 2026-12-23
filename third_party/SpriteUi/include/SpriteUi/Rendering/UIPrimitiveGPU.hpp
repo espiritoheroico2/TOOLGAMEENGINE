@@ -12,7 +12,9 @@
 
 namespace ToolEngine::SpriteUi::Rendering {
 
-inline constexpr std::uint32_t NoClipVolumeId = 0xFFFFFFFFu;
+// Contrato das tabelas lidas pelo shader (recorte e material): a posicao 0 guarda um registro neutro, sempre presente, e todo
+// indice em UIPrimitiveGPU::meta e valido. O shader le sem desvio: um driver pode antecipar a leitura para antes de um `if`.
+inline constexpr std::uint32_t NeutralSlot = 0u;
 
 // Primitiva instanciada unificada do pipeline 100% GPU (128 bytes alinhados a 16B).
 // cornerRadii guarda (topLeft, topRight, bottomRight, bottomLeft) em pixels logicos.
@@ -24,7 +26,7 @@ struct alignas(16) UIPrimitiveGPU final {
     float fillColor0[4]{};    // RGBA linear premultiplicado (cor solida ou inicio de gradiente)
     float fillColor1[4]{};    // RGBA linear premultiplicado (fim do gradiente ou blur/shadow tint)
     float borderColor[4]{};   // RGBA linear premultiplicado (borda analitica disjunta)
-    std::uint32_t meta[4]{};  // [0]=texSliceAndSampler, [1]=clipId, [2]=materialOrShadowId, [3]=flags
+    std::uint32_t meta[4]{};  // [0]=texSliceAndSampler, [1]=recorte e [2]=material (0 = neutro), [3]=flags
 };
 
 static_assert(std::is_standard_layout_v<UIPrimitiveGPU>);
@@ -46,6 +48,11 @@ static_assert(std::is_standard_layout_v<ClipVolumeGPU>);
 static_assert(std::is_trivially_copyable_v<ClipVolumeGPU>);
 static_assert(sizeof(ClipVolumeGPU) == 32, "ClipVolumeGPU ABI must remain 32 bytes");
 static_assert(alignof(ClipVolumeGPU) == 16);
+
+// Recorte que nao corta nada (posicao NeutralSlot da tabela).
+[[nodiscard]] inline ClipVolumeGPU NeutralClipVolume() noexcept {
+    return ClipVolumeGPU{{-1.0e9f, -1.0e9f, 1.0e9f, 1.0e9f}, {}};
+}
 
 // Espelho em CPU de sdRoundedBox4 do uber-shader:
 // cornerRadii = {TL, TR, BR, BL}. samplePos relativo ao centro, halfSize >= 0.
@@ -90,7 +97,7 @@ static_assert(alignof(ClipVolumeGPU) == 16);
     }
     // SpriteInstanceGPU::resourceIds = {textureSlice, materialIndex, clipIndex, flags}
     out.meta[0] = inst.resourceIds[0];
-    out.meta[1] = inst.resourceIds[2];
+    out.meta[1] = inst.resourceIds[2] == NoClipIndex ? NeutralSlot : inst.resourceIds[2] + 1u;
     out.meta[2] = inst.resourceIds[1];
     out.meta[3] = inst.resourceIds[3];
 

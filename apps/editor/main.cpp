@@ -1406,8 +1406,7 @@ static int runEditorMain(int argc, char** argv) {
           static editor::inspector_cache::RebuildGate inspGate;
           static double lastPlayInspBuild = -1e9;
           static tool::Entity lastPlayInspEnt{};
-          static const bool cacheOn = [] { const char* v = std::getenv("TOOL_INSPECTOR_CACHE"); return !(v && v[0] == '0'); }();
-          const bool cacheable = cacheOn && ed.scene.world().alive(ed.selected) && !ed.isEntityManager(ed.selected);
+          const bool cacheable = !editor::devFlags().inspectorCacheOff && ed.scene.world().alive(ed.selected) && !ed.isEntityManager(ed.selected);
           const std::uint64_t sig = cacheable ? inspectorSignature(ed, gInspectorBody.w, inspPanel->scrollY()) : 0ull;
           const bool force = gInspDirty || inspPanel->popupOpen() || inspPanel->labelsChanged() || gPanelRouter.pressOwner(editor::panel_router::kMousePointer) == editor::panel_router::kInspectorHandle;
           const double nowSec = static_cast<double>(SDL_GetTicksNS()) * 1e-9;

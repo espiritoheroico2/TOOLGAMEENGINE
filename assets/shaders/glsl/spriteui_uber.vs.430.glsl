@@ -14,7 +14,7 @@ struct UIPrimitiveGPU {
 layout(binding = 0, std140) uniform UberParams {
     vec4 viewportAndSrgb;
     vec4 scaleAndMsdf;
-    vec4 cursorAndCounts;
+    vec4 cursor;
 } u_params;
 
 layout(std430, binding = 0) readonly buffer UIPrimitives {

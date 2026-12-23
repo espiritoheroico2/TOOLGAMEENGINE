@@ -135,6 +135,7 @@ Dependências apontam sempre para baixo: scene → events/ecs → debug → core
 - [`docs/planos/13_FUNCIONALIDADES_FUTURAS.md`](docs/planos/13_FUNCIONALIDADES_FUTURAS.md): funcionalidades pedidas, com prioridades.
 - [`docs/estudos/RENDER_MILHOES.md`](docs/estudos/RENDER_MILHOES.md): caminho para renderizar milhões de objetos.
 - [`docs/estudos/FISICA_OTIMIZACAO.md`](docs/estudos/FISICA_OTIMIZACAO.md): otimização da física.
+- [`docs/estudos/NEWTOON_GPU.md`](docs/estudos/NEWTOON_GPU.md): viabilidade da física na GPU (experimental).
 - [`docs/planos/14_LIMPEZA_DO_REPOSITORIO.md`](docs/planos/14_LIMPEZA_DO_REPOSITORIO.md): limpeza do repositório.
 - [`docs/referencia/COMPILAR.md`](docs/referencia/COMPILAR.md): guia de compilação (presets, testes e passo a passo); versão em inglês em `docs/referencia/HOW_TO_BUILD_EN.txt`.
 - [`docs/referencia/CHANGELOG.md`](docs/referencia/CHANGELOG.md): histórico de mudanças.

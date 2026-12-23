@@ -94,12 +94,11 @@ float CsmVisibility(float3 worldPos, float3 N, float viewDepth) {
     return vis;
 }
 
-// Visibilidade do sol da engine por raio (sunvis.hlsl): o pbr liga gSunFromRt antes de avaliar as luzes (0 = cascatas, padrao).
+// Visibilidade do sol: sunFromRt = 1 usa o mapa por raio (sunvis.hlsl), 0 usa as cascatas.
 // SunVisMap (R32F, 1 = luz, 0 = sombra) e lido pelo pixel, no tamanho da tela. Mesmo papel que CsmVisibility, sem o mapa de cascata.
-static float gSunFromRt = 0.0f;
 Texture2D<float> SunVisMap : register(t20);
-float SunShadowVisibility(float3 worldPos, float3 N, float viewDepth, float2 pixelPos) {
-    if (gSunFromRt > 0.5f) return SunVisMap.Load(int3(int2(pixelPos), 0));
+float SunShadowVisibility(float3 worldPos, float3 N, float viewDepth, float2 pixelPos, float sunFromRt) {
+    if (sunFromRt > 0.5f) return SunVisMap.Load(int3(int2(pixelPos), 0));
     return CsmVisibility(worldPos, N, viewDepth);
 }
 

@@ -346,9 +346,11 @@ bool runSynced(GpuSim& g, Result& r) {
   r.stepMs.clear();
   for (u32 s = 0; s < kSteps; ++s) {
     const auto t0 = Clock::now();
+    g.dev->beginFrame();   // um passo = um quadro: sem fim de quadro o D3D12 esgota os descritores dinamicos
     auto cl = g.dev->beginCommands();
     g.recordStep(*cl);
     g.dev->submit(*cl);
+    g.dev->endFrame();
     g.waitGpu();
     r.stepMs.push_back(msSince(t0));
   }
@@ -362,9 +364,11 @@ bool runPipelined(GpuSim& g, Result& r) {
   g.waitGpu();
   const auto t0 = Clock::now();
   for (u32 s = 0; s < kSteps; ++s) {
+    g.dev->beginFrame();   // um passo = um quadro: sem fim de quadro o D3D12 esgota os descritores dinamicos
     auto cl = g.dev->beginCommands();
     g.recordStep(*cl);
     g.dev->submit(*cl);
+    g.dev->endFrame();
   }
   g.waitGpu();
   r.pipelinedPerStep = msSince(t0) / kSteps;

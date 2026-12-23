@@ -2,6 +2,9 @@
 #ifndef LP_LIGHT_TYPES_HLSLI
 #define LP_LIGHT_TYPES_HLSLI
 
+// shadowIndex é sempre um índice válido (0 sem mapa); este bit de flags diz se a luz tem mapa de sombra neste quadro.
+#define LP_LIGHT_FLAG_HAS_SHADOW_MAP 8u
+
 struct PointLight {          // 48 bytes
     float3 position;  float radius;
     float3 color;     float intensity;

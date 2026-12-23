@@ -372,6 +372,38 @@ TEST(point_and_spot_shadow_plan_respects_budget_and_faces) {
   CHECK(rig.frame().shadowLights.empty());                         // orcamento 0 desliga
 }
 
+// Contrato lido pelo shader: shadowIndex sempre valido, e LightFlag_HasShadowMap diz se a luz tem mapa neste quadro.
+TEST(light_shadow_index_is_always_valid_and_flag_tells_the_map) {
+  Camera cam; cam.eye = {0, 0, 0}; cam.target = {0, 0, -1};
+  Light plain; plain.type = LightType::Point; plain.position = {0, 0, -3}; plain.range = 5.f; plain.castShadow = false;
+  Light caster = plain; caster.range = 7.f; caster.castShadow = true;    // mesma posicao: so esta tem mapa
+  Light spot; spot.type = LightType::Spot; spot.position = {2, 0, -5}; spot.direction = {0, 0, -1}; spot.outerAngle = 0.5f; spot.castShadow = true;
+  LightingSettings st; st.pointShadowLights = 4; LightRig rig; rig.configure(st);
+
+  auto contractHolds = [](const auto& lights, const std::vector<int>& mapOf) {
+    bool ok = lights.size() == mapOf.size();
+    for (size_t i = 0; ok && i < lights.size(); ++i) {
+      const bool flag = (lights[i].flags & LightPrism::LightFlag_HasShadowMap) != 0;
+      ok = lights[i].shadowIndex < tool::kMaxPointShadowLights && flag == (mapOf[i] >= 0) &&
+           (!flag || lights[i].shadowIndex == static_cast<u32>(mapOf[i]));
+    }
+    return ok;
+  };
+  lightFrame(rig, {plain, caster, spot}, {}, cam, 64, 64);
+  CHECK(rig.frame().shadowLights.size() == 2);
+  CHECK(contractHolds(rig.frame().points, rig.frame().pointShadowOf));
+  CHECK(contractHolds(rig.frame().spots, rig.frame().spotShadowOf));
+  CHECK(rig.frame().points.size() == 2);
+  for (const auto& p : rig.frame().points)
+    CHECK(((p.flags & LightPrism::LightFlag_HasShadowMap) != 0) == (p.radius > 6.f));
+
+  // Desligar a sombra tira o mapa no quadro seguinte, mesmo sem mudar mais nada na luz.
+  caster.castShadow = false;
+  lightFrame(rig, {plain, caster, spot}, {}, cam, 64, 64);
+  for (const auto& p : rig.frame().points) CHECK((p.flags & LightPrism::LightFlag_HasShadowMap) == 0 && p.shadowIndex == 0);
+  CHECK(contractHolds(rig.frame().spots, rig.frame().spotShadowOf));
+}
+
 // --- upscaling e antialiasing por software (engine/render/include/tool/render/upscale.hpp)
 #include "tool/render/upscale.hpp"
 

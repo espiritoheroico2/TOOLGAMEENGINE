@@ -422,7 +422,28 @@ void TestEtapa5BackdropBlur4KAndClipping() {
     const auto& p0 = packet.uberPrimitives[0];
     CHECK((p0.meta[3] & Rendering::FlagBackdropBlur) != 0u);
     CHECK((p0.meta[3] & Rendering::FlagRoundedPanel) != 0u);
-    CHECK(p0.meta[1] == 0u);
+    CHECK(p0.meta[1] == 1u); // clipRects[0] vira clipVolumes[1]
+    CHECK(packet.clipVolumes.size() == 2u);
+    const Rendering::ClipVolumeGPU neutral = Rendering::NeutralClipVolume();
+    CHECK(packet.clipVolumes[0].rect[0] == neutral.rect[0] && packet.clipVolumes[0].rect[2] == neutral.rect[2]);
+    CHECK(Near(packet.clipVolumes[1].rect[0], 100.0f) && Near(packet.clipVolumes[1].rect[2], 3740.0f));
+
+    // Sem recorte aponta para o neutro, e a tabela existe mesmo sem nenhum retangulo.
+    Rendering::UIRenderItem freeItem = clippedCard;
+    freeItem.clipIndex = Rendering::NoClipIndex;
+    const std::vector<Rendering::UIRenderItem> freeItems = {freeItem};
+    const Rendering::FramePacket freePacket = extractor.Build(2u, freeItems);
+    CHECK(freePacket.clipVolumes.size() == 1u);
+    CHECK(freePacket.uberPrimitives.size() == 1u && freePacket.uberPrimitives[0].meta[1] == Rendering::NeutralSlot);
+    CHECK(Rendering::IsFramePacketValid(freePacket));
+
+    // Indice fora da tabela e recusado antes de chegar a GPU.
+    Rendering::FramePacket broken = packet;
+    broken.uberPrimitives[1].meta[1] = Rendering::NoClipIndex;
+    CHECK(!Rendering::IsFramePacketValid(broken));
+    broken.uberPrimitives[1].meta[1] = 2u;
+    CHECK(!Rendering::IsFramePacketValid(broken));
+
     CHECK(Near(p0.transformRow0[0], 1280.0f) && Near(p0.transformRow1[1], 720.0f));
     CHECK(Near(p0.transformRow0[2], 320.0f) && Near(p0.transformRow1[2], 180.0f));
     CHECK(Near(p0.cornerRadii[0], 16.0f) && Near(p0.cornerRadii[3], 16.0f));
