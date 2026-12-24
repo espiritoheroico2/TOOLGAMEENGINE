@@ -80,7 +80,7 @@ inline std::string entityManagerTemplate() {
          "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_OnEvent(ToolScriptCtx* ctx, const char* name) { (void)ctx; (void)name; }\n";
 }
 
-// Cria <projeto>/Scripts/EntityManagerScript.js a partir do modelo, so se ainda nao existir. true se o arquivo existe depois.
+// Cria <projeto>/Scripts/EntityManagerScript.tool.cpp a partir do modelo, so se ainda nao existir. true se o arquivo existe depois.
 inline bool ensureEntityManagerScript(const Project& proj) {
   const fs::path p = proj.resolve(kEntityManagerScriptRel);
   if (p.empty()) return false;

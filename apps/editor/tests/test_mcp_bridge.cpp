@@ -111,6 +111,20 @@ int main() {
     Check(GetTickCount64() - t0 < 5000, "servidor mudo nao prende a ponte");
     CloseHandle(srv);
     Check(mb::pipeRoundTrip({pipe, "tok", ""}, "{}", reply, 300) == mb::PipeResult::NoEditor, "sem servidor -> NoEditor");
+    {   // Outro cliente em atendimento (instancia unica): ocupado nao e "editor fechado".
+      srv = CreateNamedPipeA(pipe.c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE, 1, 4096, 4096, 0, nullptr);
+      const HANDLE other = CreateFileA(pipe.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+      Check(other != INVALID_HANDLE_VALUE && mb::pipeRoundTrip({pipe, "tok", ""}, "{}", reply, 300) == mb::PipeResult::Busy, "canal ocupado -> Busy");
+      CloseHandle(other);
+      CloseHandle(srv);
+    }
+    {   // Troca de cliente: o pipe some por um instante e volta.
+      std::thread late([&] { Sleep(40); srv = CreateNamedPipeA(pipe.c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE, 1, 4096, 4096, 0, nullptr); });
+      Check(mb::pipeRoundTrip({pipe, "tok", ""}, "{}", reply, 400) == mb::PipeResult::TimedOut, "pipe recriado entre clientes -> conecta");
+      late.join();
+      CloseHandle(srv);
+    }
+    Check(mb::processAlive(GetCurrentProcessId()) && !mb::processAlive(0x7FFFFFF0), "sessao de processo morto e reconhecida");
     // Servidor que responde: a leitura em duas partes tambem funciona.
     srv = CreateNamedPipeA(pipe.c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE, 1, 4096, 4096, 0, nullptr);
     std::thread th([srv] {

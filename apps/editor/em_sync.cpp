@@ -385,7 +385,7 @@ void Editor::emSyncScene() {
     tool::render::EmMeshId meshId = tool::render::kEmNone;
     extraSpecs.clear();
     if (cw.has<Inactive>(e)) state = 3;                              // inativo: nem o EM nem a CPU desenham
-    // Selecionado ou espelho planar: a CPU desenha. Objetos com SSS/SSP local permanecem GPU-driven no EntityManager!
+    // Selecionado (a previa do arrasto de malha troca a malha dele) ou espelho planar: a CPU desenha. Objetos com SSS/SSP local permanecem GPU-driven no EntityManager!
     else if (e == selected || cw.hasByIndex<PlanarMirrorComp>(i) || isSkinned(e)) state = 2;   // skinning muda a malha todo quadro: so a CPU acompanha
     else if (mr.shape == 3 && mr.node >= 0) {
       // No de modelo 3D importado (1 ou N materiais/submeshes do Blender): envia TODOS os submeshes opacos direto ao EntityManager GPU!
@@ -423,7 +423,7 @@ void Editor::emSyncScene() {
       }
     } else if (const tool::Mesh* mesh = [&] { const auto t = Clock::now(); const tool::Mesh* r = meshOf(mr); acc(msModel, t); return r; }()) {
       auto tm = Clock::now();
-      mat = materialFor(e, mr, memo, false);
+      mat = materialFor(e, mr, memo);
       applyLocalSssToMaterial(e, mr, mat);
       if (oddFlip) mat.doubleSided = true;
       const tool::Vec3 em3 = mat.emissive;

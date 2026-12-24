@@ -414,7 +414,7 @@ struct Locked {};
 // Marca: objeto do World Builder (cidade). Nao e salvo, nao entra no undo e sobrevive ao undo/Stop (clearScene keepTransient).
 struct WbTransient {};
 // Marca: o Entity Manager da cena (M8). Toda cena tem exatamente um; ele nao pode ser apagado nem duplicado.
-// O script dele (Scripts/EntityManagerScript.js) e o lugar onde o jogo gerencia LODs, impostores e grupos de malhas.
+// O script dele (Scripts/EntityManagerScript.tool.cpp) e o lugar onde o jogo gerencia LODs, impostores e grupos de malhas.
 // Ajustes do Entity Manager (docs/planos/40): gpuDriven liga o caminho de GPU (cena persistente + culling/LOD em compute, so Vulkan/D3D12);
 // minPixels = raio projetado minimo (px) para um objeto ser desenhado; lodPixels1/2 = raio projetado (px) abaixo do qual usa o LOD1/LOD2.
 // Variavel de ambiente TOOL_EM=0 desliga o caminho de GPU (comparacao A/B) sem mexer na cena.
@@ -1140,10 +1140,10 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
   if (j.has("transform")) { Transform t; const auto& o = j["transform"]; ser::readVec(o["pos"], t.pos, 3); ser::readVec(o["rot"], t.rot, 3); ser::readVec(o["scale"], t.scale, 3); w.add<Transform>(e, t); }
   if (j.has("mesh")) {
     MeshRenderer m; const auto& o = j["mesh"]; m.shape = static_cast<int>(o["shape"].asNumber(0)); ser::readVec(o["color"], m.color, 3);
-    m.roughness = ser::num(o, "roughness", 0.5f); m.metallic = ser::num(o, "metallic", 0.f); m.setModelPath(o["model"].asString()); m.setTexturePath(o["texture"].asString());
+    m.roughness = ser::clampNum(o, "roughness", 0.5f, 0.f, 1.f); m.metallic = ser::clampNum(o, "metallic", 0.f, 0.f, 1.f); m.setModelPath(o["model"].asString()); m.setTexturePath(o["texture"].asString());
     m.castShadow = ser::flag(o, "castShadow", true); m.receiveShadow = ser::flag(o, "receiveShadow", true);
     m.node = static_cast<int>(o["node"].asNumber(-1));
-    ser::readVec(o["emissive"], m.emissive, 4); m.emissiveIntensity = ser::num(o, "emissiveIntensity", 0.f);
+    ser::readVec(o["emissive"], m.emissive, 4); m.emissiveIntensity = ser::clampNum(o, "emissiveIntensity", 0.f, 0.f, 1e6f);
     m.opacity = ser::clampNum(o, "opacity", 1.f, 0.f, 1.f);
     m.emissionOn = o.has("emissionOn") ? ser::flag(o, "emissionOn", false) : m.emissiveIntensity > 0.f;
     m.fogOn = ser::flag(o, "fogOn", false); ser::readVec(o["fogColor"], m.fogColor, 4);
@@ -1191,7 +1191,7 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
     PartOverrides po;
     for (const auto& o : j["partMaterials"].items()) {
       PartOverride it; it.part = static_cast<int>(o["part"].asNumber(0));
-      ser::readVec(o["color"], it.color, 3); it.roughness = ser::num(o, "roughness", 0.5f); it.metallic = ser::num(o, "metallic", 0.f);
+      ser::readVec(o["color"], it.color, 3); it.roughness = ser::clampNum(o, "roughness", 0.5f, 0.f, 1.f); it.metallic = ser::clampNum(o, "metallic", 0.f, 0.f, 1.f);
       ser::copyStr(it.texture, sizeof it.texture, o["texture"].asString());
       po.items.push_back(it);
     }
@@ -1218,14 +1218,14 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
   }
   if (j.has("light")) {
     tool::Light l; const auto& o = j["light"]; const int ty = static_cast<int>(o["type"].asNumber(1)); l.type = static_cast<tool::LightType>(ty < 0 || ty > 2 ? 1 : ty);
-    ser::readVec(o["color"], &l.color.x, 3); l.intensity = ser::num(o, "intensity", 1.f); l.range = ser::num(o, "range", 10.f); ser::readVec(o["direction"], &l.direction.x, 3); l.castShadow = ser::flag(o, "castShadow", false);
+    ser::readVec(o["color"], &l.color.x, 3); l.intensity = ser::clampNum(o, "intensity", 1.f, 0.f, 1e6f); l.range = ser::clampNum(o, "range", 10.f, 0.01f, 1e6f); ser::readVec(o["direction"], &l.direction.x, 3); l.castShadow = ser::flag(o, "castShadow", false);
     l.outerAngle = ser::clampNum(o, "outerAngle", l.outerAngle, 0.02f, 1.5f); l.innerAngle = ser::clampNum(o, "innerAngle", l.innerAngle, 0.f, l.outerAngle);
     l.volMode = ser::volumetricMode(o); l.vol = ser::readVolumetric(o["vol"], l.vol); if (o.has("volTint")) ser::readVec(o["volTint"], &l.volTint.x, 3);
     LightComp lcomp{l}; lcomp.syncRot = ser::flag(o, "syncRot", false); lcomp.colorAlpha = ser::clampNum(o, "colorAlpha", 1.f, 0.f, 1.f); ser::copyStr(lcomp.target, sizeof lcomp.target, o["target"].asString());
     w.add<LightComp>(e, lcomp);
   }
   if (j.has("globalLight")) {
-    GlobalLight g; const auto& o = j["globalLight"]; ser::readRgba(o["color"], g.color); g.intensity = ser::num(o, "intensity", g.intensity);
+    GlobalLight g; const auto& o = j["globalLight"]; ser::readRgba(o["color"], g.color); g.intensity = ser::clampNum(o, "intensity", g.intensity, 0.f, 1e6f);
     g.azimuth = ser::num(o, "azimuth", g.azimuth); g.elevation = ser::num(o, "elevation", g.elevation); ser::readVec(o["ambient"], g.ambient, 3);
     g.dynamic = ser::flag(o, "dynamic", false);
     g.dayHours = ser::clampNum(o, "dayHours", 24.f, 0.5f, 240.f);
@@ -1238,7 +1238,7 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
     g.castShadow = ser::flag(o, "castShadow", true); w.add<GlobalLight>(e, g);
   }
   if (j.has("camera")) {
-    CameraComp c; const auto& o = j["camera"]; c.fovDeg = ser::num(o, "fov", c.fovDeg); c.nearZ = ser::num(o, "near", c.nearZ); c.farZ = ser::num(o, "far", c.farZ);
+    CameraComp c; const auto& o = j["camera"]; c.fovDeg = ser::clampNum(o, "fov", c.fovDeg, 1.f, 179.f); c.nearZ = ser::clampNum(o, "near", c.nearZ, 0.001f, 1e5f); c.farZ = ser::clampNum(o, "far", c.farZ, c.nearZ * 1.01f, 1e7f);
     c.ortho2D = ser::flag(o, "ortho2D", false); c.orthoSize = ser::num(o, "orthoSize", c.orthoSize);
     c.soundEar = ser::flag(o, "soundEar", false); c.earVolume = ser::num(o, "earVolume", 1.f);
     if (o.has("layerMaskLo") || o.has("layerMaskHi")) {
@@ -1366,9 +1366,9 @@ inline tool::Entity loadEntity(tool::Scene& sc, const tool::Json& j) {
   }
   if (j.has("script")) { ScriptComp sc2; const auto& o = j["script"]; ser::copyStr(sc2.path, sizeof sc2.path, o["path"].asString()); sc2.enabled = ser::flag(o, "enabled", true); w.add<ScriptComp>(e, sc2); }
   if (j.has("audio")) {
-    AudioSource a; const auto& o = j["audio"]; ser::copyStr(a.clip, sizeof a.clip, o["clip"].asString()); a.volume = ser::num(o, "volume", 1.f);
+    AudioSource a; const auto& o = j["audio"]; ser::copyStr(a.clip, sizeof a.clip, o["clip"].asString()); a.volume = ser::clampNum(o, "volume", 1.f, 0.f, 100.f);
     a.loop = ser::flag(o, "loop", true); a.playOnStart = ser::flag(o, "playOnStart", true); a.spatial = ser::flag(o, "spatial", true);
-    a.minDistance = ser::num(o, "minDistance", 1.f); a.maxDistance = ser::num(o, "maxDistance", 30.f); w.add<AudioSource>(e, a);
+    a.minDistance = ser::clampNum(o, "minDistance", 1.f, 0.f, 1e6f); a.maxDistance = ser::clampNum(o, "maxDistance", 30.f, a.minDistance, 1e6f); w.add<AudioSource>(e, a);
   }
   if (j.has("animator") && j["animator"].isObject()) {   // entrada nao confiavel: limita parametros e prende a velocidade
     AnimatorComp an; const auto& o = j["animator"];

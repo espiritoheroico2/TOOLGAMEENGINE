@@ -29,8 +29,19 @@ struct TreeRow {
     std::size_t depth = 0; // Raiz = 0. O desenho recua o rotulo em depth * largura de indentacao.
 };
 
+// Um no da montagem em lote (TreeControl::Assign).
+struct TreeNodeSpec {
+    std::string label;
+    std::size_t parent = NoControlIndex; // Indice nesta mesma lista; precisa vir antes do filho, senao o no vira raiz.
+    bool expanded = false;
+};
+
 class TreeControl {
 public:
+    // Troca a arvore inteira de uma vez: as linhas visiveis sao montadas uma unica vez (AddNode as refaz a cada no, o
+    // que e quadratico em arvores grandes). O indice de cada no e a posicao dele em `nodes`. A selecao e limpa.
+    void Assign(std::vector<TreeNodeSpec> nodes);
+
     // Adiciona um no. parent = NoControlIndex cria uma raiz. Retorna o indice do no novo.
     // Um parent invalido vira raiz, para que nenhum no fique fora da arvore.
     std::size_t AddNode(std::string label, std::size_t parent = NoControlIndex);

@@ -20,6 +20,7 @@
 #include "window_palette.hpp"
 #include "theme_colors.hpp"
 #include "i18n.hpp"
+#include "selection_style.hpp"
 #include "scene_transform_menu.hpp"
 #include "canvas_edit.hpp"
 #include "canvas_division.hpp"
@@ -122,6 +123,8 @@ struct Values {
   bool playing = false, paused = false, freeFly = false, ctrlDown = false;
   bool canvasElementSelected = false;   // ha um elemento de canvas selecionado (a tecla Delete nao vale para o objeto)
   bool showGrid = false, showGizmos = false, showCulled = false, showPostFx = false;
+  int selectionStyle = 0;       // SelectionStyle: 0 contorno, 1 caixa, 2 nada
+  bool altHeld = false;         // Alt seguro: a camera olha em volta ate soltar
   bool gameMode = false;        // barra flutuante: camera da Scene usa recursos da camera de jogo (layers, culling, post-fx)
   bool showColliders = false;   // barra flutuante: "Ver collision shape" (sceneInfo.physics.drawColliders)
   int gizmoMode = 0;
@@ -166,6 +169,7 @@ struct Requests {
   std::optional<bool> grid, gizmos, culled, postFx, snapOn, localSpace, gameMode;
   std::optional<bool> colliders;   // novo valor de "Ver collision shape" (barra flutuante)
   std::optional<int> gizmoMode;
+  std::optional<int> selectionStyle;   // proximo estilo do destaque
   std::optional<float> snapStep;
   std::optional<std::uint64_t> select;
   std::optional<std::array<float, 3>> pos, rot, scale;   // arrasto do gizmo: Transform novo do quadro
@@ -260,7 +264,7 @@ private:
   };
 
   // Botoes da barra e da barra flutuante. O id diz o que o clique faz.
-  enum class Btn : std::uint8_t { PlayStop, Pause, Step, Grid, Gizmos, Culled, PostFx, GameMode, Colliders, Mode0, Mode1, Mode2, Magnet, Space, SnapContact, EditCanvas, AddPoint, RemovePoint, AddLine, DottedLine, RemoveLine, MeshObj, MeshVert, MeshEdge, MeshFace };
+  enum class Btn : std::uint8_t { PlayStop, Pause, Step, Grid, Gizmos, Culled, PostFx, SelStyle, GameMode, Colliders, Mode0, Mode1, Mode2, Magnet, Space, SnapContact, EditCanvas, AddPoint, RemovePoint, AddLine, DottedLine, RemoveLine, MeshObj, MeshVert, MeshEdge, MeshFace };
   // Botao da barra: caixa, acao e se esta habilitado.
   struct Button {
     sui::Box box;

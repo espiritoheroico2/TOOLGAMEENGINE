@@ -29,6 +29,7 @@ inline bool PhysicsWorld::VehicleUsable(const StepIO& io, const Vehicle& v) noex
 // Comando do jogo ou chao que se move acorda o carro parado.
 inline void PhysicsWorld::WakeVehicles(const StepIO& io) {
   vehicles_.ForEach([&](VehicleId, const Vehicle& v) {
+    if (v.chassis >= io.n && simError_.empty()) simError_ = "PhysicsWorld::Simulate: veiculo parado, o corpo do chassi nao existe";
     if (!VehicleUsable(io, v) || !io.rb[v.chassis].isSleeping) return;
     const bool turning = std::clamp(v.steer, -1.f, 1.f) != v.used.steer;   // o volante ainda anda; a suavizacao chega no valor exato
     bool wake = v.throttle != 0.f || turning || (v.rotor.enabled && !v.rotor.landed);

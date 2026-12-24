@@ -2,7 +2,7 @@
 //   tool::Object self(ctx);              // o dono do script
 //   tool::Object player(ctx, "Player");  // outro objeto, pelo nome
 //   player.ragdoll.trigger();            // ou player.ragdoll.enable = true / false
-// Vida util: o nome e copiado; o ctx nao. Crie o Object dentro da funcao do script e nao guarde em static:
+// Vida util: o alvo (nome, ou a referencia do proprio objeto) e copiado; o ctx nao. Crie o Object dentro da funcao do script e nao guarde em static:
 // a DLL e a mesma para todos os objetos que usam o script.
 // Os comandos sao aplicados depois do script, no mesmo quadro: ler enable logo apos escrever ainda da o valor antigo.
 #pragma once
@@ -18,6 +18,8 @@ public:
 
   explicit Object(ToolScriptCtx* ctx) : Object(ctx, ctx->name) {}
   Object(ToolScriptCtx* ctx, const char* name) : ctx_(ctx) {
+    // O proprio objeto vai por referencia (ABI 6): com nomes repetidos, o nome acertaria o primeiro deles.
+    if (name == ctx->name && ctx->apiVersion >= 6u && ctx->selfRef) name = ctx->selfRef;
     const size_t n = name ? strlen(name) : 0;
     // Nome que nao cabe nao e cortado: cortar podia acertar outro objeto.
     if (n >= kNameSize) ctx->logError(ctx->host, "tool::Object: nome com 40 caracteres ou mais");

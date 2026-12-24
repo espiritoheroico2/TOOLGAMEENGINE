@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define TOOL_SCRIPT_API_VERSION 5u
+#define TOOL_SCRIPT_API_VERSION 6u
 
 #if defined(_WIN32)
   #define TOOL_SCRIPT_EXPORT __declspec(dllexport)
@@ -61,6 +61,8 @@ typedef struct ToolScriptCtx {
   // ABI 5. Leituras: true se o ragdoll esta solto; vehicleState devolve false se o objeto nao e um veiculo.
   bool (*ragdollLoose)(void* host, const char* target);
   bool (*vehicleState)(void* host, const char* target, float* speed, float* rpm, int* gear);
+  // ABI 6. O proprio objeto como alvo: indice+geracao, nao o nome (nomes podem repetir).
+  const char* selfRef;
 } ToolScriptCtx;
 
 typedef void (*ToolScriptStartFn)(ToolScriptCtx* ctx);

@@ -30,7 +30,7 @@ void InspectorPanel::header() {
     lk.disabled = false;
     lk.checked = ctx_.locked;
     lk.setB = [this](bool on) { hooks_.setLocked(on); };
-    canvas_.addText(ctrlX_ + Metrics::kCheckBox + Metrics::kCheckGap, y_ + 5.f, T("Locked (editor only)"), Metrics::kFont, theme_.text,
+    canvas_.addText(ctrlX_ + Metrics::kCheckBox + Metrics::kCheckGap, y_ + 5.f, ctx_.lockedByParent ? T("Locked by the parent object") : T("Locked (editor only)"), Metrics::kFont, theme_.text,
                     ctrlW_ - Metrics::kCheckBox - Metrics::kCheckGap);
     nextRow();
 }

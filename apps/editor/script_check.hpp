@@ -203,7 +203,9 @@ inline std::vector<ScriptIssue> checkScriptSource(const std::string& source, con
   using S = tool::Severity;
 
   // 1. C++ nativo (.tool.cpp): valida direto com o compilador MSVC e retorna sem rodar regras de JS legado
-  const bool isCpp = source.find("#include") != std::string::npos ||
+  // A extensao decide; o texto so serve para quem confere um trecho sem arquivo.
+  const bool cppFile = name.size() >= 4 && name.compare(name.size() - 4, 4, ".cpp") == 0;
+  const bool isCpp = cppFile || source.find("#include") != std::string::npos ||
                      source.find("TOOL_SCRIPT_EXPORT") != std::string::npos ||
                      source.find("ToolScript_") != std::string::npos;
   if (isCpp) {

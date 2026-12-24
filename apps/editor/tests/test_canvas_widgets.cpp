@@ -90,6 +90,8 @@ int main() {
   check(l4.size() == 2 && l4[1] == "cd", "quebra forcada por newline");
   auto l5 = wrapLines("abcdefgh ij", 30.f, fake);
   check(l5.size() == 4 && l5[0] == "abc" && l5[1] == "def" && l5[2] == "gh" && l5[3] == "ij", "palavra longa e partida em pedacos de 3");
+  check(canvas_text::wrappedHeight("aaa bbb ccc", 50.f, 12.f, fake) == 36.f && canvas_text::wrappedHeight("aaa", 50.f, 12.f, fake) == 12.f,
+        "altura do texto quebrado: uma altura de linha por linha");
   check(wrapLines("", 50.f, fake).size() == 1, "texto vazio: uma linha vazia");
   auto l6 = wrapLines("a   b", 100.f, fake);
   check(l6.size() == 1 && l6[0] == "a b", "espacos repetidos colapsam");

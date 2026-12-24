@@ -81,6 +81,7 @@ editor::modal::ConfirmModal* gModal = nullptr;   // popup modal reutilizavel (co
 #include "dock_host.hpp"
 #include "input_script.hpp"
 #include "view_overlays.hpp"
+#include "ui_screenshot.hpp"
 #include "settings_model.hpp"
 #include "ui_style.hpp"
 #include "pointer_guard.hpp"
@@ -1462,7 +1463,7 @@ static int runEditorMain(int argc, char** argv) {
       const bool benchFsr = ed.fsr1Usable() && benchScale < 1.f;
       const int brw = benchFsr ? std::max(64, static_cast<int>(static_cast<float>(bw) * benchScale)) : bw, brh = benchFsr ? std::max(36, static_cast<int>(static_cast<float>(bh) * benchScale)) : bh;
       ed.fsrOutW = benchFsr ? bw : 0; ed.fsrOutH = benchFsr ? bh : 0;
-      const tool::u8* gameImg = ed.renderView(bc, brw, brh, false, editor::Zone::GameRender, &benchFx, 0, benchLayerMask);
+      const tool::u8* gameImg = ed.renderView(bc, brw, brh, editor::Zone::GameRender, &benchFx, 0, benchLayerMask);
       ed.fsrOutW = ed.fsrOutH = 0;
       // TOOL_BENCH_SYNC=1: espera a GPU acabar o quadro (leitura sincrona de um buffer pequeno) para o tempo incluir a GPU, nao so a CPU.
       const bool benchSyncGpu = editor::devFlags().benchSync;
@@ -1490,7 +1491,7 @@ static int runEditorMain(int argc, char** argv) {
         if (gameImg && benchArmed) benchImgHashGame = fnv(benchImgHashGame, gameImg, static_cast<std::size_t>(bw) * static_cast<std::size_t>(bh) * 4);
         if (sceneToo) {
           tool::Camera sc = bc; sc.eye = {sc.eye.x * 0.7f + 5.f, sc.eye.y * 0.9f, sc.eye.z * 0.7f}; sc.farZ = bc.farZ;
-          const tool::u8* sceneImg = ed.renderView(sc, bw, bh, false, editor::Zone::SceneRender, nullptr);
+          const tool::u8* sceneImg = ed.renderView(sc, bw, bh, editor::Zone::SceneRender, nullptr);
           if (imgDump && prevMeasured && sceneImg) dumpPpm(std::string(imgDump) + "_sceneprev.ppm", sceneImg);
           if (imgDump && lastMeasured && sceneImg) dumpPpm(std::string(imgDump) + "_scene.ppm", sceneImg);
           if (sceneImg && benchArmed) benchImgHashScene = fnv(benchImgHashScene, sceneImg, static_cast<std::size_t>(bw) * static_cast<std::size_t>(bh) * 4);
@@ -2034,20 +2035,9 @@ static int runEditorMain(int argc, char** argv) {
       const float cr = static_cast<float>(static_cast<Uint8>(bg.r * 255)) / 255.f, cg = static_cast<float>(static_cast<Uint8>(bg.g * 255)) / 255.f,
                   cb = static_cast<float>(static_cast<Uint8>(bg.b * 255)) / 255.f;
       { tool::CpuPassScope uiCpu(ed.gpuDev.get(), "ui:flush (total)"); uiGpu->flush(cr, cg, cb); }
-      if (wantShot) {   // captura: repete o quadro num alvo fora da tela, le de volta e grava o mesmo PPM do caminho SDL
-        std::vector<tool::u8> px; tool::u32 sw = 0, sh = 0;
-        if (uiGpu->captureOffscreen(cr, cg, cb, px, sw, sh)) {
-          if (FILE* f = std::fopen(screenshotPath.c_str(), "wb")) {
-            std::fprintf(f, "P6\n%u %u\n255\n", sw, sh);
-            std::vector<unsigned char> row(static_cast<std::size_t>(sw) * 3);
-            for (tool::u32 y = 0; y < sh; ++y) {
-              for (tool::u32 x = 0; x < sw; ++x) for (int c = 0; c < 3; ++c) row[static_cast<std::size_t>(x) * 3 + static_cast<std::size_t>(c)] = px[(static_cast<std::size_t>(y) * sw + x) * 4 + static_cast<std::size_t>(c)];
-              std::fwrite(row.data(), 1, row.size(), f);
-            }
-            std::fclose(f);
-          }
-        }
-      }
+      const auto grab = [&](editor::shot::Pixels& px) { return uiGpu->captureOffscreen(cr, cg, cb, px.rgba, px.w, px.h); };
+      if (wantShot) (void)editor::shot::save(screenshotPath, grab);
+      editor::shot::request().serve(grab);
       zone.restart(editor::Zone::Present);
       ed.endRenderStatsFrame();   // Flush + Present da swapchain do dispositivo
       uiGpu->endFrame();
@@ -2063,22 +2053,9 @@ static int runEditorMain(int argc, char** argv) {
         }
       }
     } else {
-      if (wantShot) {
-        if (SDL_Surface* shot = SDL_RenderReadPixels(renderer, nullptr)) {
-          if (SDL_Surface* rgb = SDL_ConvertSurface(shot, SDL_PIXELFORMAT_RGB24)) {
-            if (FILE* f = std::fopen(screenshotPath.c_str(), "wb")) {
-              std::fprintf(f, "P6\n%d %d\n255\n", rgb->w, rgb->h);
-              const auto* base = static_cast<const unsigned char*>(rgb->pixels);
-              for (int y = 0; y < rgb->h; ++y)
-                std::fwrite(base + static_cast<std::size_t>(y) * static_cast<std::size_t>(rgb->pitch), 1,
-                            static_cast<std::size_t>(rgb->w) * 3, f);
-              std::fclose(f);
-            }
-            SDL_DestroySurface(rgb);
-          }
-          SDL_DestroySurface(shot);
-        }
-      }
+      const auto grab = [&](editor::shot::Pixels& px) { return editor::shot::readRenderer(renderer, px); };
+      if (wantShot) (void)editor::shot::save(screenshotPath, grab);
+      editor::shot::request().serve(grab);
       zone.restart(editor::Zone::Present);
       ed.endRenderStatsFrame();   // Flush + espera da GPU pertencem ao Present/GPU Wait, nao ao UI draw
       SDL_RenderPresent(renderer);

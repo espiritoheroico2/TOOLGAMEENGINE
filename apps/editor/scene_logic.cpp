@@ -42,10 +42,9 @@ void Editor::openSceneNarrative() {
   narrative.setScene(sceneInfo.name); // bloco padrao da cena (nome da cena, indestrutivel)
 }
 
+// Tambem resolve o alvo de comando de script (referencia do proprio objeto); ver script_targets.hpp.
 tool::Entity Editor::findByName(const std::string& n) {
-  tool::Entity r{}; auto& w = scene.world();
-  w.each<Name>([&](tool::Entity e, Name& nm) { if (!w.alive(r) && n == nm.text) r = e; });
-  return r;
+  return findScriptTarget<Name, tool::Entity>(scene.world(), n, scriptHost.found);
 }
 
 void Editor::startNarrative() {

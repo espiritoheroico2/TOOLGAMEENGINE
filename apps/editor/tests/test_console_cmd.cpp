@@ -192,6 +192,29 @@ int main() {
           "excecao no run vira fail com code error");
   }
 
+  {  // numero: a engine guarda float; finito em double e infinito em float nao passa
+    double v = 7.0;
+    Check(cc::parseNum(" -2.5e3 ", v) && v == -2500.0, "parseNum aceita numero com espacos");
+    Check(cc::parseNum("3.4e38", v), "parseNum aceita o maior float");
+    v = 7.0;
+    Check(!cc::parseNum("1e39", v) && !cc::parseNum("-1e300", v) && !cc::parseNum("inf", v) && !cc::parseNum("nan", v) && v == 7.0,
+          "parseNum recusa o que nao cabe em float");
+    Check(!cc::parseNum("", v) && !cc::parseNum("12x", v), "parseNum recusa vazio e lixo no fim");
+  }
+
+  {  // confirmWhy: o mesmo comando pode ou nao precisar de confirmacao, conforme o pedido
+    cc::Registry reg;
+    int runs = 0;
+    reg.add(cc::Command{"save", "scene", "salva", cc::Perm::Edit, {cc::Arg{"name", false, ""}},
+                        [&runs](const cc::Parsed&) { ++runs; return cc::okText("salvo"); },
+                        [](const cc::Parsed& p) { return p.pos.empty() ? std::string() : std::string("apaga outra"); }});
+    Check(reg.execute("save", cc::Perm::Edit).ok && runs == 1, "sem motivo, roda com Edit");
+    const cc::Result no = reg.execute("save x", cc::Perm::Edit);
+    Check(!no.ok && no.code == "denied" && runs == 1, "com motivo, Edit nao roda");
+    Check(reg.execute("save x", cc::Perm::Danger).ok && runs == 2, "confirmado, roda");
+    Check(cc::Registry::confirmReason(*reg.find("save"), cc::parse("save x")) == "apaga outra", "motivo exibido ao usuario");
+  }
+
   {  // Builtins: help, echo, clear
     cc::Registry reg;
     int clearCalls = 0;

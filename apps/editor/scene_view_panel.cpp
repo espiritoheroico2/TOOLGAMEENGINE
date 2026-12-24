@@ -389,6 +389,7 @@ void ScenePanel::press(Btn b, const Values& v, Requests& out) {
     case Btn::Gizmos: out.gizmos = !v.showGizmos; break;
     case Btn::Culled: out.culled = !v.showCulled; break;
     case Btn::PostFx: out.postFx = !v.showPostFx; break;
+    case Btn::SelStyle: out.selectionStyle = static_cast<int>(editor::nextStyle(editor::styleAt(v.selectionStyle))); break;
     case Btn::GameMode: out.gameMode = !v.gameMode; break;
     case Btn::Colliders: out.colliders = !v.showColliders; break;
     case Btn::Mode0: out.gizmoMode = 0; break;
@@ -757,6 +758,7 @@ void ScenePanel::buildToolbar(const Values& v, view::ShapeList& out) {
   addButton(out, x, y, kBtnH, T("Gizmos"), Btn::Gizmos, v.showGizmos, true, 9.f);
   addButton(out, x, y, kBtnH, T("Culled"), Btn::Culled, v.showCulled, true, 9.f);
   addButton(out, x, y, kBtnH, T("Post-fx"), Btn::PostFx, v.showPostFx, true, 9.f);
+  addButton(out, x, y, kBtnH, std::string(T("Selection")) + ": " + T(editor::kSelectionStyleNames[static_cast<int>(editor::styleAt(v.selectionStyle))]), Btn::SelStyle, v.selectionStyle != 2, true, 9.f);
   if (v.canEditMesh) {   // elemento da malha: Object = modo normal; Vertex/Edge/Face editam a malha na posicao real da cena
     x += 8.f;
     addButton(out, x, y, kBtnH, T("Object"), Btn::MeshObj, !v.meshEdit, true, 9.f);
@@ -768,10 +770,11 @@ void ScenePanel::buildToolbar(const Values& v, view::ShapeList& out) {
   // no resto vira o balao de um "?" pequeno no canto direito (overflow_tips: o host mostra no hover).
   const float right = rect_.x + rect_.w - kPad;
   if (v.freeFly) {
-    const std::string hint = T("FREE NAVIGATION: WASD move, Q/E down/up, Shift fast, wheel speed, Alt/Esc exit");
+    const std::string hint = v.altHeld ? T("LOOKING AROUND: move the mouse; release Alt to go back")
+                                       : T("FREE NAVIGATION: WASD move, Q/E down/up, Shift fast, wheel speed, Alt/Esc exit");
     out.text({x + 8.f, rect_.y + (kToolbarH - kFont) * 0.5f}, hint, kFont, kTextDim, false, std::max(0.f, right - x - 8.f - 24.f));
   }
-  const std::string navHint = T("right: orbit | middle: pan | wheel: zoom | Alt: free navigation | double-click in Hierarchy: focus");
+  const std::string navHint = T("right: orbit | middle: pan | wheel: zoom | tap Alt: free navigation | hold Alt: look around | double-click in Hierarchy: focus");
   const float hs = 16.f;
   const sui::Box hb{right - hs, rect_.y + (kToolbarH - hs) * 0.5f, hs, hs};
   const bool hot = hb.contains(mouse_.x, mouse_.y);

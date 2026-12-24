@@ -78,6 +78,9 @@ inline bool PhysicsWorld::Simulate(std::vector<Transform>& tf, std::vector<Rigid
     if (acc_ >= cutDt) acc_ = std::fmod(acc_, cutDt);
   }
   stats.steps = steps;
+  if (stats.sanitizedBodies > 0 && simError_.empty()) {
+    simError_ = "PhysicsWorld::Simulate: corpo com NaN ou infinito na pose, velocidade ou forca; o valor foi zerado";
+  }
   if (steps == 0 && cache_.size() != n) {
     if (Prepare(tf, rb, col, n)) ++stats.broadphaseBuilds;
     else ++stats.broadphaseRefits;
@@ -452,7 +455,7 @@ inline bool PhysicsWorld::FilterActiveByLod(const StepIO& io) {
         if (r.useGravity && g.IsFinite()) r.velocity += g * (r.gravityScale * pdt);
         r.velocity *= 1.f / (1.f + std::max(0.f, r.linearDamping) * pdt);
         io.tf[i].position += r.velocity * pdt;
-        SanitizePose(io.tf[i]);
+        if (SanitizePose(io.tf[i])) ++stats.sanitizedBodies;
       }
     }
     // > proxyRadius => Dormant: velocidade e estado preservados na memoria com 0 custo de CPU.

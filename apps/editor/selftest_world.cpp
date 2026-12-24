@@ -76,7 +76,7 @@ void selfTestWorld(SelfTestContext& t) {
       for (int cz = 0; cz < 3; ++cz) for (int cx = 0; cx < 3; ++cx) grid.push_back(ed.makeVoxel("Chunk", cx, cz, true));
       tool::Camera cam; cam.eye = {16, 16, 40}; cam.target = {16, 4, 16}; cam.up = {0, 1, 0}; cam.fovY = 0.9f; cam.nearZ = 0.1f; cam.farZ = 300.f;
       const int W = 640, H = 360;
-      const tool::u8* px = ed.renderView(cam, W, H, false);
+      const tool::u8* px = ed.renderView(cam, W, H);
       if (px) if (std::FILE* f = std::fopen(shotPath, "wb")) {
         std::fprintf(f, "P6\n%d %d\n255\n", W, H);
         for (int i = 0; i < W * H; ++i) std::fwrite(px + i * 4, 1, 3, f);
@@ -544,7 +544,7 @@ void main() {
     ed.emSyncScene();
     check(ed.emStore_->size() == base + 2 && std::find(ed.emCpuList_.begin(), ed.emCpuList_.end(), ec2) != ed.emCpuList_.end(), "entity manager: a translucent object leaves the manager for the CPU list");
     ed.selected = eb; ed.emSyncScene();
-    check(ed.emStore_->size() == base + 1 && std::find(ed.emCpuList_.begin(), ed.emCpuList_.end(), eb) != ed.emCpuList_.end(), "entity manager: the selected object is drawn by the CPU (highlight)");
+    check(ed.emStore_->size() == base + 1 && std::find(ed.emCpuList_.begin(), ed.emCpuList_.end(), eb) != ed.emCpuList_.end(), "entity manager: the selected object is drawn by the CPU (mesh drag preview)");
     ed.selected = {}; ed.emSyncScene();
     check(ed.emStore_->size() == base + 2, "entity manager: deselecting returns the object to the manager");
     ed.scene.world().get<MeshRenderer>(ea)->castShadow = true;

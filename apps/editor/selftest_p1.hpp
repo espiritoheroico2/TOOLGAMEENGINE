@@ -213,7 +213,7 @@ inline void runP1Checks(Editor& ed, Check&& check) {
     tool::Camera cam; cam.eye = {3.f, 2.5f, 4.5f}; cam.target = {0.f, 0.5f, 0.f};
     auto grab = [&](const tool::PostFx* fx, int& ow, int& oh) {   // renderiza e copia a imagem (o ponteiro e reaproveitado no proximo quadro)
       const tool::u8* r = nullptr;                                // a leitura da GPU chega com atraso de quadros: repete ate estabilizar
-      for (int f = 0; f < 10; ++f) { r = ed.renderView(cam, 160, 90, false, Zone::GameRender, fx); std::this_thread::sleep_for(std::chrono::milliseconds(8)); }   // 10 quadros com pausa: a leitura assincrona precisa de tempo
+      for (int f = 0; f < 10; ++f) { r = ed.renderView(cam, 160, 90, Zone::GameRender, fx); std::this_thread::sleep_for(std::chrono::milliseconds(8)); }   // 10 quadros com pausa: a leitura assincrona precisa de tempo
       ow = ed.viewOutW; oh = ed.viewOutH;
       return r ? std::vector<tool::u8>(r, r + static_cast<size_t>(ow) * static_cast<size_t>(oh) * 4) : std::vector<tool::u8>();
     };

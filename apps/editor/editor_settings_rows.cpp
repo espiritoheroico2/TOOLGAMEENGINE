@@ -10,7 +10,9 @@ void addGameRows(editor::Editor& ed, editor::settings_form::Rows& rows) {
   rows.push_back(Check(kGameGridScene, T("Show grid in the Scene window"), ed.showGridScene));
   rows.push_back(Check(kGameGridGame, T("Show grid in the Game window"), ed.showGridGame));
   rows.push_back(Check(kGameGizmos, T("Show gizmos (cameras, lights, sounds)"), ed.showGizmos));
-  rows.push_back(Check(kGameSelOutline, T("Show selection outline on the object"), ed.showSelectionOutline));
+  std::vector<std::string> styles;
+  for (const char* n : editor::kSelectionStyleNames) styles.emplace_back(T(n));
+  rows.push_back(Drop(kGameSelOutline, T("Selected object in the Scene"), styles, static_cast<int>(ed.selectionStyle)));
   rows.push_back(Dim(T("The grid is an editor aid: it only appears in the Game window if you turn it on here.")));
   rows.push_back(Head(T("Split screen")));
   rows.push_back(Drop(kGameSplit, T("Split screen"),

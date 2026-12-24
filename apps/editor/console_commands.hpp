@@ -20,7 +20,7 @@
 #include "mcp_files.hpp"
 #include "perf_stats.hpp"
 #include "rt_dump.hpp"
-#include "script_check.hpp"
+#include "script_check_jobs.hpp"
 #include "world_builder_cmds.hpp"   // wb.* (plano 80); depende de Editor completo, como o resto deste arquivo
 #include "tool/core/log.hpp"
 #include "tool/core/parallel.hpp"
@@ -39,8 +39,10 @@
 #include <initializer_list>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -74,16 +76,7 @@ inline bool parseInt(std::string_view s, long long& out) {
   return true;
 }
 
-inline bool parseNum(std::string_view s, double& out) {
-  const std::string t = trimCopy(s);
-  if (t.empty()) return false;
-  char* end = nullptr;
-  const double v = std::strtod(t.c_str(), &end);
-  if (end == t.c_str() || *end != '\0' || !std::isfinite(v)) return false;
-  out = v;
-  return true;
-}
-
+using console_cmd::parseNum;
 using console_cmd::jb;
 using console_cmd::jn;
 using console_cmd::q;
@@ -306,6 +299,13 @@ class ConsoleHost {
   // Executa na hora, fora da fila (selftest e legado). Nao audita.
   Result runNow(const std::string& line, Perm maxPerm = Perm::Edit) { return reg_.execute(line, maxPerm); }
 
+  // Ferramenta de arquivo como se viesse do canal (autoteste). A resposta de um script sai depois, por tick().
+  void submitTool(const std::string& tool, const std::string& argsJson, Perm maxPerm = Perm::Edit) {
+    std::string summary;
+    const Result res = executeTool(tool, argsJson, maxPerm, summary);
+    finishTool(0, 0, res, summary);
+  }
+
   // ---- canal externo
   bool startServer(std::string& err) {
     return server_.start(console_server::defaultSessionDir(), ed_.project.root.string(), err);
@@ -342,9 +342,11 @@ class ConsoleHost {
     stepSoak();
     stepExport();
     stepRtDump();
+    stepShot();
     restoreCameraIfStopped();
     serverEvents();
     stepConfirms();
+    for (const ScriptCheckJob& job : scriptJobs_.poll()) finishScriptCheck(job);
     exec_.beginFrame();
     exec_.runFrame();
     if (busy()) ed_.requestFrame();
@@ -352,7 +354,7 @@ class ConsoleHost {
 
   [[nodiscard]] bool busy() const {
     return exec_.busy() || orbit_.active || bench_.active || sweep_.active || soak_.active || exportActive_ || rtDump_.active ||
-           !pendingConfirms_.empty();
+           !pendingConfirms_.empty() || scriptJobs_.busy();
   }
 
   console_cmd::Registry& registry() { return reg_; }
@@ -419,111 +421,14 @@ class ConsoleHost {
     return s;
   }
 
-  Result executeTool(const std::string& tool, const std::string& argsJson, Perm maxPerm, std::string& outSummary) {
-    using namespace console_cmd;
-    using namespace console_detail;
-    outSummary = buildToolSummary(tool, argsJson);
-    if (ed_.project.root.empty()) return fail("no_project", "nenhum projeto aberto");
-
-    Perm needPerm = Perm::Read;
-    bool overwrite = false;
-    if (tool == "project_list_files" || tool == "project_read_file") {
-      needPerm = Perm::Read;
-    } else if (tool == "project_create_file") {
-      overwrite = jsonBool(argsJson, "overwrite", false);
-      needPerm = overwrite ? Perm::Danger : Perm::Edit;
-    } else if (tool == "project_edit_file" || tool == "project_rename_file") {
-      needPerm = Perm::Edit;
-    } else if (tool == "project_trash_file") {
-      needPerm = Perm::Danger;
-    } else {
-      return fail("unknown", "ferramenta desconhecida: " + tool);
-    }
-
-    if (static_cast<std::uint8_t>(needPerm) > static_cast<std::uint8_t>(maxPerm)) {
-      return fail("denied", ed_.mcpReadOnly ? "editor em modo somente leitura (MCP)" : ("permissao negada: " + tool));
-    }
-
-    mcp_files::FileResult fr;
-    std::string extraJson;
-    if (tool == "project_list_files") {
-      const std::string dir = jsonStr(argsJson, "dir").value_or("");
-      const std::string ext = jsonStr(argsJson, "ext").value_or("");
-      const bool rec = jsonBool(argsJson, "recursive", true);
-      const std::size_t maxN = jsonSizeT(argsJson, "max").value_or(200);
-      fr = mcp_files::listFiles(ed_.project.root, dir, ext, rec, maxN);
-    } else if (tool == "project_read_file") {
-      const auto p = jsonStr(argsJson, "path");
-      if (!p || p->empty()) return fail("missing_arg", "falta argumento: path");
-      fr = mcp_files::readFile(ed_.project.root, *p, jsonSizeT(argsJson, "startLine"), jsonSizeT(argsJson, "endLine"));
-      outSummary = buildToolSummary(tool, argsJson, fr.bytes);
-    } else if (tool == "project_create_file") {
-      const auto p = jsonStr(argsJson, "path");
-      const auto content = jsonStr(argsJson, "content");
-      if (!p || p->empty()) return fail("missing_arg", "falta argumento: path");
-      if (!content) return fail("missing_arg", "falta argumento: content");
-      const bool check = jsonBool(argsJson, "check", true);
-      fr = mcp_files::createFile(ed_.project.root, *p, *content, overwrite, &fileUndo_);
-      outSummary = buildToolSummary(tool, argsJson, fr.bytes);
-      if (fr.ok) {
-        editor::touchAssets();
-        std::string codingStatus = "not_open";
-        if (ed_.onMcpFileChanged) codingStatus = ed_.onMcpFileChanged(ed_.project.root / fr.path, "create");
-        extraJson = "\"codingStatus\":" + q(codingStatus);
-        if (check && isScriptCheckTarget(fr.path)) {
-          const auto issues = checkScriptSource(*content, fr.path);
-          extraJson += ",\"issues\":" + issuesToJson(issues);
-        }
-      }
-    } else if (tool == "project_edit_file") {
-      const auto p = jsonStr(argsJson, "path");
-      const auto oldText = jsonStr(argsJson, "oldText");
-      const auto newText = jsonStr(argsJson, "newText");
-      if (!p || p->empty()) return fail("missing_arg", "falta argumento: path");
-      if (!oldText) return fail("missing_arg", "falta argumento: oldText");
-      if (!newText) return fail("missing_arg", "falta argumento: newText");
-      const bool replaceAll = jsonBool(argsJson, "replaceAll", false);
-      const bool check = jsonBool(argsJson, "check", true);
-      fr = mcp_files::editFilePatch(ed_.project.root, *p, *oldText, *newText, replaceAll, &fileUndo_);
-      outSummary = buildToolSummary(tool, argsJson, fr.bytes);
-      if (fr.ok) {
-        editor::touchAssets();
-        std::string codingStatus = "not_open";
-        if (ed_.onMcpFileChanged) codingStatus = ed_.onMcpFileChanged(ed_.project.root / fr.path, "edit");
-        extraJson = "\"codingStatus\":" + q(codingStatus);
-        if (check && isScriptCheckTarget(fr.path)) {
-          const mcp_files::FileResult rd = mcp_files::readFile(ed_.project.root, fr.path);
-          const auto issues = rd.ok ? checkScriptSource(rd.content, fr.path) : std::vector<ScriptIssue>{};
-          extraJson += ",\"issues\":" + issuesToJson(issues);
-        }
-      }
-    } else if (tool == "project_rename_file") {
-      const auto from = jsonStr(argsJson, "from");
-      const auto to = jsonStr(argsJson, "to");
-      if (!from || from->empty()) return fail("missing_arg", "falta argumento: from");
-      if (!to || to->empty()) return fail("missing_arg", "falta argumento: to");
-      fr = mcp_files::renameFile(ed_.project.root, *from, *to, &fileUndo_);
-      if (fr.ok) {
-        editor::touchAssets();
-        std::string codingStatus = "not_open";
-        if (ed_.onMcpFileChanged) codingStatus = ed_.onMcpFileChanged(ed_.project.root / fr.to, "rename");
-        extraJson = "\"codingStatus\":" + q(codingStatus);
-      }
-    } else if (tool == "project_trash_file") {
-      const auto p = jsonStr(argsJson, "path");
-      if (!p || p->empty()) return fail("missing_arg", "falta argumento: path");
-      fr = mcp_files::trashFile(ed_.project.root, *p, &fileUndo_);
-      if (fr.ok) {
-        editor::touchAssets();
-        std::string codingStatus = "not_open";
-        if (ed_.onMcpFileChanged) codingStatus = ed_.onMcpFileChanged(ed_.project.root / fr.path, "trash");
-        extraJson = "\"codingStatus\":" + q(codingStatus);
-      }
-    }
-
-    if (!fr.ok) return fail(fr.code, fr.message);
-    return okText(outSummary, injectJsonFields(fr.dataJson, extraJson));
-  }
+  // ---- ferramentas de arquivo do MCP (console_host_mcp.cpp)
+  struct ScriptEdit { std::string path, source; bool check = true; };
+  std::string fileChanged(const std::string& rel, std::string_view kind);
+  void scriptChanged(const std::string& rel, bool check);
+  void finishTool(std::uint64_t origin, std::int64_t reqId, const Result& res, const std::string& summary);
+  bool sceneUsesScript(const std::string& rel);
+  void finishScriptCheck(const ScriptCheckJob& job);
+  Result executeTool(const std::string& tool, const std::string& argsJson, Perm maxPerm, std::string& outSummary);
 
   void enqueueConfirm(std::uint64_t origin, std::int64_t reqId, std::string cmd, std::string tool,
                       std::string argsJson, std::string summary, std::string title, std::string message) {
@@ -559,10 +464,8 @@ class ConsoleHost {
     }
     if (!pc.tool.empty()) {
       std::string summary;
-      Result res = executeTool(pc.tool, pc.argsJson, Perm::Danger, summary);
-      audit_.write(originName(pc.origin), summary, res.code);
-      echoMcp(summary, res.ok, res.text);
-      server_.respond(pc.origin, console_cmd::responseJson(res, pc.reqId));
+      const Result res = executeTool(pc.tool, pc.argsJson, Perm::Danger, summary);
+      finishTool(pc.origin, pc.reqId, res, summary);
     } else {
       Result res = reg_.execute(pc.cmd, Perm::Danger);
       audit_.write(originName(pc.origin), pc.cmd, res.code);
@@ -624,21 +527,18 @@ class ConsoleHost {
               break;
             }
             std::string summary;
-            Result res = executeTool(e.tool, e.argsJson, maxPerm, summary);
-            audit_.write(originName(e.conn), summary, res.code);
-            echoMcp(summary, res.ok, res.text);
-            server_.respond(e.conn, console_cmd::responseJson(res, e.id));
-            ed_.requestFrame();
+            const Result res = executeTool(e.tool, e.argsJson, maxPerm, summary);
+            finishTool(e.conn, e.id, res, summary);
             break;
           }
 
           if (!ed_.mcpReadOnly) {
             const auto parsed = console_cmd::parse(e.cmd);
             const auto* cmdDef = parsed.error.empty() && !parsed.name.empty() ? reg_.find(parsed.name) : nullptr;
-            if (cmdDef && cmdDef->perm == Perm::Danger) {
+            if (const std::string why = cmdDef ? console_cmd::Registry::confirmReason(*cmdDef, parsed) : std::string(); !why.empty()) {
               enqueueConfirm(e.conn, e.id, e.cmd, {}, {}, e.cmd,
                              "Run destructive command? (MCP)",
-                             "The MCP agent wants to run: " + e.cmd);
+                             "The MCP agent wants to run: " + e.cmd + (cmdDef->perm == Perm::Danger ? std::string() : ". " + why));
               break;
             }
           }
@@ -655,6 +555,7 @@ class ConsoleHost {
           break;
         }
         case console_server::Event::Disconnect:
+          scriptJobs_.dropOrigin(e.conn);
           exec_.dropOrigin(e.conn);   // resposta pendente e descartada; camera/estado nao voltam
           pendingConfirms_.erase(
               std::remove_if(pendingConfirms_.begin(), pendingConfirms_.end(),
@@ -1411,6 +1312,9 @@ class ConsoleHost {
   void registerPerfCommands();
   void registerRenderFeatureCommands();
   void registerEcsPhysicsCommands();
+  void registerScriptCommands();   // console_script_cmds.cpp
+  void registerDiagCommands();     // console_diag_cmds.cpp
+  void stepShot();
 
   struct PendingConfirm {
     std::uint64_t id = 0;
@@ -1434,6 +1338,10 @@ class ConsoleHost {
   ConsoleAudit audit_;
   console_proto::DeniedAggregator denied_;
   mcp_files::FileUndoStack fileUndo_;
+  std::optional<ScriptEdit> scriptEdit_;   // alterado pela ferramenta em execucao; consumido por finishTool
+  ScriptCheckJobs scriptJobs_;
+  std::uint64_t nextCheckId_ = 1;
+  double shotDeadline_ = 0.0;   // view.screenshot em andamento: desiste nesta hora (0 = nenhum)
   std::deque<PendingConfirm> pendingConfirms_;
   std::uint64_t nextConfirmId_ = 1;
   Orbit orbit_;

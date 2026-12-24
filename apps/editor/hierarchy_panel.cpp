@@ -21,6 +21,7 @@ Colors::Colors() {
     menu = sui::PaletteColor(t.surface);
     field = sui::PaletteColor(t.field);
     caret = sui::PaletteColor(t.caret);
+    pinned = sui::PaletteColor(editor::theme_colors::EnsureContrast({1.f, 0.80f, 0.16f, 1.f}, t.panel, t.text, 4.5f));   // tema claro: escurece
 }
 
 HierarchyPanel::HierarchyPanel(const sui::TextAtlasSet& text, sui::SpriteUiSdlRenderer& sdl)
@@ -68,8 +69,10 @@ bool HierarchyPanel::handleEvent(const SDL_Event& e) {
                 }
                 return true;
             }
-            if (!renaming_) return false;
-            rename_.insert(e.text.text);
+            if (renaming_) { rename_.insert(e.text.text); return true; }
+            if (!searching_) return false;
+            search_.insert(e.text.text);
+            searchChanged();
             return true;
         default:
             return false;
@@ -102,13 +105,20 @@ bool HierarchyPanel::draw(SDL_Renderer* renderer, SDL_Window* window, bool visib
         iconsTried_ = true;
         loadIcons(renderer);
     }
-    if (!src.unchanged) model_.Sync(std::move(src.items));   // cena igual: a arvore atual continua valendo
+    if (src.pins) model_.LoadPins(*src.pins);
+    if (!src.unchanged) model_.Sync(std::move(src.items), src.playing);   // cena igual: a arvore atual continua valendo
     syncSelection(src.selected);
+    pinHiding_ = model_.PinHiding(lastScenePick_);
+    if (model_.Pins().TakeDirty()) {
+        pending_.emplace_back(Act::SavePins);
+        pending_.back().pins = model_.Pins().Paths();
+    }
     clampScroll();
     out.insert(out.end(), pending_.begin(), pending_.end());
     pending_.clear();
 
     buildToolbar();
+    buildSearch();
     buildList();
     buildOverlay();
 
@@ -252,7 +262,7 @@ void HierarchyPanel::syncCreateDropdown() {
 }
 
 void HierarchyPanel::closeMenus() {
-    if (menuOpen_ && window_ && !renaming_) SDL_StopTextInput(window_);
+    if (menuOpen_ && window_ && !renaming_ && !searching_) SDL_StopTextInput(window_);
     (void)createDropdown_.CloseOutside();
     menuOpen_ = false;
     contextOpen_ = false;
@@ -280,8 +290,8 @@ void HierarchyPanel::syncSelection(hm::Id scenePick) {
     } else if (model_.Selected() == scenePick) {
         ensureSelectedVisible();
         lastScenePick_ = scenePick;
-    } else if (!model_.Find(scenePick)) {
-        lastScenePick_ = scenePick;
+    } else if (!model_.Find(scenePick) || model_.Filtering() || model_.PinHiding(scenePick) != hm::NoId) {
+        lastScenePick_ = scenePick;   // sem linha para marcar: nao tenta de novo a cada quadro
     }
 }
 
@@ -352,11 +362,14 @@ bool HierarchyPanel::onDown(float x, float y, std::uint64_t ticks) {
     if (!contains(x, y)) {
         focused_ = false;
         if (renaming_) commitRename();
+        stopSearch();
         closeMenus();
         return false;
     }
     focused_ = true;
     if (renaming_ && !renameField().contains(x - rect_.x, y - rect_.y)) commitRename();
+    if (searchDown(x - rect_.x, y - rect_.y)) return true;
+    stopSearch();
     if (bar_.pointerDown(x - rect_.x, y - rect_.y, scrollY_)) {   // barra de rolagem unica: polegar arrasta, trilho pagina
         clampScroll();
         return true;
@@ -397,6 +410,13 @@ bool HierarchyPanel::onDown(float x, float y, std::uint64_t ticks) {
         applyOutcome(model_.Toggle(id));
         return true;
     }
+    // Icone: prende (fica recolhido) ou solta. Objeto sem filhos nao tem o que recolher.
+    const float iconX = iconXOfRow(row);
+    if (lx >= iconX - 2.f && lx < iconX + Metrics::kIcon + 2.f && (model_.RowHasChildren(row) || model_.Pinned(id))) {
+        model_.TogglePin(id);
+        clampScroll();
+        return true;
+    }
     const bool isElem = hm::IsElemId(id);   // linha de elemento de UI: sem olho, cadeado, foco nem arraste
     const int toggle = isElem ? -1 : toggleAt(lx);
     if (toggle == 0) { pending_.push_back(Action{Act::ToggleHidden, id}); return true; }
@@ -421,10 +441,12 @@ bool HierarchyPanel::onRightDown(float x, float y) {
     if (!contains(x, y)) {
         focused_ = false;
         if (renaming_) commitRename();
+        stopSearch();
         closeMenus();
         return false;
     }
     focused_ = true;
+    stopSearch();
     closeMenus();
     if (renaming_ && !renameField().contains(x - rect_.x, y - rect_.y)) commitRename();
     const std::size_t row = rowAt(x, y);
@@ -477,6 +499,7 @@ bool HierarchyPanel::onMotion(float x, float y) {
         moveRenameCaret(x, y);
         return true;
     }
+    if (searchDragging_) { searchCaretTo(x - rect_.x); return true; }
     if (menuOpen_) {
         const SU::Vec2 lp{x - rect_.x, y - rect_.y};
         if (createDropdown_.PopupPointerMove(lp, dropdownStyle_)) return true;
@@ -503,8 +526,8 @@ bool HierarchyPanel::onUp(float x, float y) {
     if (menuOpen_ && createDropdown_.PopupPointerUp()) return true;
     if (scaleDrag_) { scaleDrag_ = false; return true; }
     if (bar_.pointerUp()) return true;
-    if (renameDragging_) {
-        renameDragging_ = false;
+    if (renameDragging_ || searchDragging_) {
+        renameDragging_ = searchDragging_ = false;
         return true;
     }
     if (drag_.Phase() == Dd::DragPhase::Idle) return contains(x, y) || inAnyMenu(x, y);
@@ -566,6 +589,10 @@ bool HierarchyPanel::onKey(SDL_Keycode key, SDL_Keymod mod) {
         if (key == SDLK_ESCAPE) { closeMenus(); return true; }
         return true;
     }
+    if (searching_) {
+        searchKey(key, mod);
+        return true;
+    }
     if (!focused_) return false;
     switch (key) {
         case SDLK_UP: return navigate(Dd::TreeKey::Up);
@@ -583,6 +610,7 @@ bool HierarchyPanel::onKey(SDL_Keycode key, SDL_Keymod mod) {
         case SDLK_ESCAPE:
             if (drag_.Phase() != Dd::DragPhase::Idle) drag_.Cancel();
             closeMenus();
+            if (!search_.empty()) clearSearch();
             return true;
         default: return false;
     }
@@ -591,6 +619,7 @@ bool HierarchyPanel::onKey(SDL_Keycode key, SDL_Keymod mod) {
 void HierarchyPanel::beginRename(hm::Id id) {
     const hm::Item* item = model_.Find(id);
     if (!item) return;
+    stopSearch();
     renaming_ = true;
     renameDragging_ = false;
     renameId_ = id;
@@ -606,17 +635,23 @@ void HierarchyPanel::stopRename() {
 }
 
 void HierarchyPanel::renameKey(SDL_Keycode key, SDL_Keymod mod) {
+    if (key == SDLK_RETURN || key == SDLK_KP_ENTER) commitRename();
+    else if (key == SDLK_ESCAPE) stopRename();
+    else editKey(rename_, key, mod);
+}
+
+void HierarchyPanel::editKey(cm::LineEdit& field, SDL_Keycode key, SDL_Keymod mod) {
     const bool extend = (mod & SDL_KMOD_SHIFT) != 0;
     if ((mod & SDL_KMOD_CTRL) != 0) {
         switch (key) {
-            case SDLK_A: rename_.selectAll(); return;
+            case SDLK_A: field.selectAll(); return;
             case SDLK_C:
-                if (rename_.hasSelection()) SDL_SetClipboardText(rename_.selectedText().c_str());
+                if (field.hasSelection()) SDL_SetClipboardText(field.selectedText().c_str());
                 return;
             case SDLK_X:
-                if (rename_.hasSelection()) {
-                    SDL_SetClipboardText(rename_.selectedText().c_str());
-                    rename_.eraseSelection();
+                if (field.hasSelection()) {
+                    SDL_SetClipboardText(field.selectedText().c_str());
+                    field.eraseSelection();
                 }
                 return;
             case SDLK_V: {
@@ -624,22 +659,19 @@ void HierarchyPanel::renameKey(SDL_Keycode key, SDL_Keymod mod) {
                 if (!text) break;
                 const std::string pasted(text);
                 SDL_free(text);
-                rename_.insert(pasted.substr(0, pasted.find_first_of("\r\n")));
+                field.insert(pasted.substr(0, pasted.find_first_of("\r\n")));
                 return;
             }
             default: break;
         }
     }
     switch (key) {
-        case SDLK_RETURN:
-        case SDLK_KP_ENTER: commitRename(); break;
-        case SDLK_ESCAPE: stopRename(); break;
-        case SDLK_BACKSPACE: rename_.backspace(); break;
-        case SDLK_DELETE: rename_.del(); break;
-        case SDLK_LEFT: rename_.left(extend); break;
-        case SDLK_RIGHT: rename_.right(extend); break;
-        case SDLK_HOME: rename_.home(extend); break;
-        case SDLK_END: rename_.end(extend); break;
+        case SDLK_BACKSPACE: field.backspace(); break;
+        case SDLK_DELETE: field.del(); break;
+        case SDLK_LEFT: field.left(extend); break;
+        case SDLK_RIGHT: field.right(extend); break;
+        case SDLK_HOME: field.home(extend); break;
+        case SDLK_END: field.end(extend); break;
         default: break;
     }
 }
@@ -659,109 +691,19 @@ sui::Box HierarchyPanel::renameField() const {
     return {x, rowTop(row) + 2.f, listBox().w - x - Metrics::kToggle * 2.f - Metrics::kPad * 2.f, rowH() - 4.f};
 }
 
-void HierarchyPanel::loadIcons(SDL_Renderer* renderer) {
-    tool::Texture eye;
-    tool::Texture lock;
-    if (!loadImageFile(kEyePath, eye, nullptr) || !loadImageFile(kLockPath, lock, nullptr)) return;
-    if (!eye.hasRgba() || !lock.hasRgba() || !squareMultiple(eye) || !squareMultiple(lock)) return;   // packCell indexa rgba
-    std::vector<std::uint8_t> atlas(static_cast<std::size_t>(kAtlasW) * kIconCell * 4, 0);
-    packDot(atlas);
-    packSquare(atlas);
-    packTriangle(atlas);
-    packRing(atlas);
-    packCell(eye, kEyeCell, atlas);
-    packCell(lock, kLockCell, atlas);
-    iconsReady_ = sdl_.uploadIcons(renderer, kAtlasW, kIconCell, atlas.data());
-}
-
-void HierarchyPanel::packSquare(std::vector<std::uint8_t>& atlas) {
-    const float half = kIconCell * 0.5f, side = half - 2.f, radius = 4.f;
-    for (int y = 0; y < kIconCell; ++y) {
-        for (int x = 0; x < kIconCell; ++x) {
-            const float dx = std::fabs(x + 0.5f - half) - side + radius, dy = std::fabs(y + 0.5f - half) - side + radius;
-            const float outside = std::hypot(std::max(dx, 0.f), std::max(dy, 0.f)) + std::min(std::max(dx, dy), 0.f) - radius;
-            const float cover = std::clamp(0.5f - outside, 0.f, 1.f);
-            std::uint8_t* px = &atlas[(static_cast<std::size_t>(y) * kAtlasW + (kSquareCell * kIconCell) + x) * 4];
-            px[0] = px[1] = px[2] = 255;
-            px[3] = static_cast<std::uint8_t>(cover * 255.f + 0.5f);
-        }
-    }
-}
-
-void HierarchyPanel::packTriangle(std::vector<std::uint8_t>& atlas) {
-    const float apexX = kIconCell * 0.5f, apexY = 3.f, baseY = kIconCell - 4.f, halfBase = kIconCell * 0.4f;
-    for (int y = 0; y < kIconCell; ++y) {
-        for (int x = 0; x < kIconCell; ++x) {
-            const float py = y + 0.5f, px0 = x + 0.5f;
-            float cover = 0.f;
-            if (py >= apexY && py <= baseY) {
-                const float t = (py - apexY) / (baseY - apexY);       // 0 na ponta, 1 na base
-                const float half = halfBase * t;
-                cover = std::clamp(std::min(px0 - (apexX - half), (apexX + half) - px0) + 0.5f, 0.f, 1.f);
-            }
-            std::uint8_t* p = &atlas[(static_cast<std::size_t>(y) * kAtlasW + (kTriangleCell * kIconCell) + x) * 4];
-            p[0] = p[1] = p[2] = 255;
-            p[3] = static_cast<std::uint8_t>(cover * 255.f + 0.5f);
-        }
-    }
-}
-
-void HierarchyPanel::packRing(std::vector<std::uint8_t>& atlas) {
-    const float half = kIconCell * 0.5f, radius = half - 2.f, width = 2.2f;
-    for (int y = 0; y < kIconCell; ++y) {
-        for (int x = 0; x < kIconCell; ++x) {
-            const float d = std::hypot(x + 0.5f - half, y + 0.5f - half);
-            const float cover = std::clamp(width * 0.5f - std::fabs(d - radius) + 0.5f, 0.f, 1.f);
-            std::uint8_t* p = &atlas[(static_cast<std::size_t>(y) * kAtlasW + (kRingCell * kIconCell) + x) * 4];
-            p[0] = p[1] = p[2] = 255;
-            p[3] = static_cast<std::uint8_t>(cover * 255.f + 0.5f);
-        }
-    }
-}
-
-void HierarchyPanel::packDot(std::vector<std::uint8_t>& atlas) {
-    const float half = kIconCell * 0.5f;
-    const float radius = half - 1.f;
-    for (int y = 0; y < kIconCell; ++y) {
-        for (int x = 0; x < kIconCell; ++x) {
-            const float d = std::hypot(x + 0.5f - half, y + 0.5f - half);
-            const float cover = std::clamp(radius + 0.5f - d, 0.f, 1.f);
-            std::uint8_t* px = &atlas[(static_cast<std::size_t>(y) * kAtlasW + x) * 4];
-            px[0] = px[1] = px[2] = 255;
-            px[3] = static_cast<std::uint8_t>(cover * 255.f + 0.5f);
-        }
-    }
-}
-
-void HierarchyPanel::packCell(const tool::Texture& src, int cell, std::vector<std::uint8_t>& atlas) {
-    const int f = static_cast<int>(src.w) / kIconCell;
-    const double blocks = static_cast<double>(f) * f;
-    for (int y = 0; y < kIconCell; ++y) {
-        for (int x = 0; x < kIconCell; ++x) {
-            double alpha = 0.0;
-            for (int j = 0; j < f; ++j) {
-                for (int i = 0; i < f; ++i) {
-                    alpha += src.rgba[(static_cast<std::size_t>(y * f + j) * src.w + static_cast<std::size_t>(x * f + i)) * 4 + 3];
-                }
-            }
-            std::uint8_t* px = &atlas[(static_cast<std::size_t>(y) * kAtlasW + cell * kIconCell + x) * 4];
-            px[0] = px[1] = px[2] = 255;
-            px[3] = static_cast<std::uint8_t>(alpha / blocks + 0.5);
-        }
-    }
-}
-
-void HierarchyPanel::addKindIcon(float x, float y, hm::Kind kind) {
-    const SU::Vec4 tint = colors_.kinds[static_cast<std::size_t>(kind)];
+void HierarchyPanel::addKindIcon(float x, float y, hm::Kind kind, bool pinned, bool dim) {
+    const float alpha = dim ? 0.45f : 1.f;
+    IconCell cell = kDotCell;
     switch (kind) {
-        case hm::Kind::Canvas: addIcon(x, y, Metrics::kIcon, kSquareCell, tint); break;
-        case hm::Kind::Light: addIcon(x, y, Metrics::kIcon, kTriangleCell, tint); break;
-        case hm::Kind::Camera:
-            addIcon(x, y, Metrics::kIcon, kDotCell, tint);
-            addIcon(x, y, Metrics::kIcon, kRingCell, sui::Srgb(1.f, 1.f, 1.f));
-            break;
-        default: addIcon(x, y, Metrics::kIcon, kDotCell, tint); break;
+        case hm::Kind::Canvas: cell = kSquareCell; break;
+        case hm::Kind::Light: cell = kTriangleCell; break;
+        case hm::Kind::Audio: cell = kDiamondCell; break;
+        case hm::Kind::Particles: cell = kDotsCell; break;
+        default: break;
     }
+    if (pinned) addIcon(x - 2.f, y - 2.f, Metrics::kIcon + 4.f, cell, colors_.pinned);   // a mesma forma, maior, por baixo: vira a borda
+    addIcon(x, y, Metrics::kIcon, cell, colors_.kinds[static_cast<std::size_t>(kind)] * alpha);
+    if (kind == hm::Kind::Camera) addIcon(x, y, Metrics::kIcon, kRingCell, sui::Srgb(1.f, 1.f, 1.f) * alpha);
 }
 
 void HierarchyPanel::appendIcons(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint) const {
@@ -860,7 +802,7 @@ void HierarchyPanel::buildList() {
     const auto range = visibleRange();
     for (std::size_t row = range.first; row < range.first + range.count; ++row) addRow(row, list);
     // Cena sem objetos: diz o que fazer em vez de deixar a lista em branco.
-    if (const char* hint = editor::usability::HierarchyEmptyHint(model_.RowCount())) {
+    if (const char* hint = editor::usability::HierarchyEmptyHint(model_.RowCount(), model_.Filtering())) {
         list_.addParagraph(Metrics::kPad, Metrics::kHeadH + Metrics::kPad, T(hint), Metrics::kFont, theme_.textDim, list.w - 2.f * Metrics::kPad);
     }
     addScrollThumb(list);
@@ -879,47 +821,52 @@ void HierarchyPanel::addRow(std::size_t row, const sui::Box& list) {
     const float drawSel = selected ? std::max(sel, 0.72f) : sel;
     if (hov > 0.005f) list_.addSolid(0.f, y, list.w, rowH(), colors_.rowHover * hov, 0.15f);
     if (drawSel > 0.005f) list_.addSolid(0.f, y, list.w, rowH(), colors_.rowSel * drawSel, 0.15f);
+    if (id == pinHiding_ && !selected) list_.addSolid(0.f, y, list.w, rowH(), colors_.rowSel * 0.38f, 0.15f);   // o selecionado esta aqui dentro
     if (drag_.Phase() == Dd::DragPhase::Dragging && drag_.HoveredTarget() && drag_.HoveredTarget()->index == row + 1) {
         list_.addSolid(0.f, y, list.w, rowH(), colors_.dropOn, 0.16f);
     }
     const float textY = y + (rowH() - list_.lineHeight(listFont())) * 0.5f;
     const float expanderX = rowX + Metrics::kPad;
+    const bool pinned = model_.Pinned(id), onlyPath = model_.OnlyPath(*item);
+    const bool canToggle = !pinned && !model_.Filtering();
     if (model_.RowHasChildren(row)) {
-        list_.addText(expanderX, textY, model_.RowExpanded(row) ? "-" : "+", listFont(), theme_.text, Metrics::kExpander);
+        list_.addText(expanderX, textY, model_.RowExpanded(row) ? "-" : "+", listFont(), canToggle ? theme_.text : theme_.textDim, Metrics::kExpander);
     }
-    const float iconX = expanderX + Metrics::kExpander + 4.f;
+    const float iconX = iconXOfRow(row);
     const float iconY = y + (rowH() - Metrics::kIcon) * 0.5f;
-    addKindIcon(iconX, iconY, item->kind);
+    addKindIcon(iconX, iconY, item->kind, pinned, onlyPath);
     const float labelX = iconX + Metrics::kIcon + 6.f;
     const float lockX = list.w - Metrics::kToggle - Metrics::kPad;
     const bool isElem = item->kind == hm::Kind::Element;   // linha de acesso a elemento de UI: sem olho nem cadeado
     const float labelW = (isElem ? list.w - Metrics::kPad : lockX - Metrics::kToggleGap - Metrics::kToggle - Metrics::kPad) - labelX;
     const bool editing = renaming_ && id == renameId_;
-    if (!editing) list_.addTextTip(labelX, textY, item->label, listFont(), item->hidden ? theme_.textDim : theme_.text, labelW, rect_.x, rect_.y);   // cortado: dica com o nome inteiro
+    if (!editing) list_.addTextTip(labelX, textY, item->label, listFont(), pinned ? colors_.pinned : item->hidden || onlyPath ? theme_.textDim : theme_.text, labelW, rect_.x, rect_.y);   // cortado: dica com o nome inteiro
     if (editing) addRenameText(labelX, y);
     if (isElem) return;
     const float toggleY = y + (rowH() - Metrics::kToggle) * 0.5f;
     const float eyeX = lockX - Metrics::kToggle - Metrics::kToggleGap;
     addIcon(eyeX, toggleY, Metrics::kToggle, kEyeCell, item->hidden ? colors_.toggleOff : colors_.toggleOn);
-    addIcon(lockX, toggleY, Metrics::kToggle, kLockCell, item->locked ? colors_.lockOn : colors_.toggleOff);
+    addIcon(lockX, toggleY, Metrics::kToggle, kLockCell, item->locked ? colors_.lockOn : item->lockedByParent ? editor::uianim::mix(colors_.toggleOff, colors_.lockOn, 0.45f) : colors_.toggleOff);
+    if (row == hoverRow_) addRowTips(row, *item, lockX, y);
 }
 
 void HierarchyPanel::addRenameText(float labelX, float y) {
     const sui::Box field = renameField();
     list_.addSolid(field.x, field.y, field.w, field.h, colors_.field, 0.3f);
-    const float textY = y + (rowH() - list_.lineHeight(listFont())) * 0.5f;
-    const std::string& text = rename_.text();
-    const ST::TextLayoutResult layout = list_.layout(text, listFont());
-    if (rename_.hasSelection()) {
-        const auto [begin, end] = rename_.selectionRange();
-        const float firstX = ST::GetCaretRect(layout, static_cast<std::uint32_t>(begin)).position.x;
-        const float lastX = ST::GetCaretRect(layout, static_cast<std::uint32_t>(end)).position.x;
-        list_.addSolid(labelX + std::min(firstX, lastX), textY, std::abs(lastX - firstX), layout.lineHeight, colors_.rowSel,
-                       0.4f);
+    drawEdit(list_, {labelX, y, field.w, rowH()}, rename_, listFont(), true);
+}
+
+void HierarchyPanel::drawEdit(sui::Canvas& canvas, const sui::Box& box, const cm::LineEdit& field, float font, bool caret) {
+    const float textY = box.y + (box.h - canvas.lineHeight(font)) * 0.5f;
+    const ST::TextLayoutResult layout = canvas.layout(field.text(), font);
+    const auto caretX = [&](std::size_t at) { return box.x + ST::GetCaretRect(layout, static_cast<std::uint32_t>(at)).position.x; };
+    if (field.hasSelection()) {
+        const auto [begin, end] = field.selectionRange();
+        const float a = caretX(begin), b = caretX(end);
+        canvas.addSolid(std::min(a, b), textY, std::abs(b - a), layout.lineHeight, colors_.rowSel, 0.4f);
     }
-    list_.addText(labelX, textY, text, listFont(), theme_.text, field.w);
-    const float caretX = labelX + ST::GetCaretRect(layout, static_cast<std::uint32_t>(rename_.caret())).position.x;
-    list_.addSolid(caretX, y + 4.f, 1.f, rowH() - 8.f, colors_.caret, 0.4f);
+    canvas.addText(box.x, textY, field.text(), font, theme_.text, box.w);
+    if (caret) canvas.addSolid(caretX(field.caret()), box.y + 4.f, 1.f, box.h - 8.f, colors_.caret, 0.4f);
 }
 
 void HierarchyPanel::addScrollThumb(const sui::Box& list) {

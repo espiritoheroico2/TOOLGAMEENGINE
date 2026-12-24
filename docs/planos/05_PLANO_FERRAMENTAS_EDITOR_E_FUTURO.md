@@ -248,6 +248,8 @@ As etapas 7, 8 e 9 não dependem das outras.
 
 ### Etapa 12 — Cadeado vale para os filhos (P)
 
+**Pronto em 24/12/2026:** testado e visto na tela (Vulkan, tema escuro). `lock_state.hpp` responde sozinho para Hierarchy, Scene, Inspector, Mesh Editor e Console. Trancado também não entra nem sai de um pai trancado. Scripts continuam podendo mudar o objeto.
+
 | Campo | Conteúdo |
 |---|---|
 | Objetivo | Trancar um objeto tranca tudo que está dentro dele. |
@@ -262,6 +264,8 @@ As etapas 7, 8 e 9 não dependem das outras.
 | Como reverter | A pergunta única volta a olhar só o próprio objeto. |
 
 ### Etapa 13 — Destaque do objeto selecionado: achar e desligar (P)
+
+**Pronto em 24/12/2026:** testado e visto na tela (Vulkan, tema escuro). Botão "Selection" na barra da Scene e lista em Settings: Outline, Box e Nothing. O clareamento de 25% saiu (BUG-016). **Diferente do plano:** o contorno é calculado na CPU, a partir dos triângulos (`silhouette.hpp`), com cache; não usa a profundidade. Limites: ele aparece através de paredes, com a mesma força; acima de 60 mil triângulos a Scene mostra a caixa. O custo no Bistro não foi medido.
 
 | Campo | Conteúdo |
 |---|---|
@@ -278,6 +282,8 @@ As etapas 7, 8 e 9 não dependem das outras.
 
 ### Etapa 14 — Ícone da Hierarchy recolhe e marca (P)
 
+**Pronto em 24/12/2026:** testado e visto na tela (Vulkan, tema escuro). Os presos ficam em `hierarchy_pins.json`, na pasta do projeto, separados por cena. Um arquivo que não dá para ler não é sobrescrito.
+
 | Campo | Conteúdo |
 |---|---|
 | Objetivo | Clicar no ícone geométrico recolhe o objeto e o deixa marcado em amarelo. |
@@ -290,6 +296,8 @@ As etapas 7, 8 e 9 não dependem das outras.
 | Como reverter | Tirar a área de clique. |
 
 ### Etapa 15 — Busca e filtro na Hierarchy (M)
+
+**Pronto em 24/12/2026:** testado e visto na tela (Vulkan, tema escuro). Áudio ganhou o losango (`diamond`) e partículas, três pontos (`dots`). Medido com 10 mil objetos: de 40 a 60 ms por tecla para 0,7 a 2,9 ms, depois de corrigir a montagem da árvore na SpriteUI (`TreeControl::Assign`). O `obj.find` do Console ainda não usa o filtro.
 
 | Campo | Conteúdo |
 |---|---|
@@ -306,6 +314,8 @@ As etapas 7, 8 e 9 não dependem das outras.
 | Como reverter | Esconder o campo. |
 
 ### Etapa 16 — Alt: toque entra no modo livre, segurar olha em volta (P)
+
+**Pronto em 24/12/2026:** testado e visto na tela (Vulkan, tema escuro). A decisão fica em `alt_gesture.hpp`, com teste para toque, segurar e perda de foco.
 
 | Campo | Conteúdo |
 |---|---|

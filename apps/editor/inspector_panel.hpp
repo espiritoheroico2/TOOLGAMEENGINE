@@ -104,7 +104,8 @@ struct Context {
     tool::World* world = nullptr;   // opcional: revalida entidade viva nos callbacks entre quadros
     bool hasObject = false;
     bool active = true;
-    bool locked = false;
+    bool locked = false;           // cadeado proprio (a caixa mostra este)
+    bool lockedByParent = false;   // um pai esta trancado: tudo fica so de leitura (lock_state.hpp)
     unsigned entityIndex = 0;
     unsigned entityGeneration = 0;
     Name* name = nullptr;

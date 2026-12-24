@@ -6,6 +6,8 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cctype>
+#include <cstdlib>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
@@ -262,7 +264,23 @@ struct Command {
   Perm perm = Perm::Read;
   std::vector<Arg> args;
   std::function<Result(const Parsed&)> run;
+  // Opcional: motivo pelo qual ESTE pedido precisa de confirmacao, mesmo com perm menor (vazio = nao precisa).
+  std::function<std::string(const Parsed&)> confirmWhy = {};
 };
+
+// Numero de um argumento. A engine guarda float: valor finito em double que nao cabe em float viraria infinito.
+inline bool parseNum(std::string_view s, double& out) {
+  std::size_t a = 0, b = s.size();
+  while (a < b && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
+  while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+  const std::string t(s.substr(a, b - a));
+  if (t.empty()) return false;
+  char* end = nullptr;
+  const double v = std::strtod(t.c_str(), &end);
+  if (end == t.c_str() || *end != '\0' || !std::isfinite(static_cast<float>(v))) return false;
+  out = v;
+  return true;
+}
 
 // Resolve argumento conforme a regra 4: nome=valor preenche primeiro; depois posicionais
 // preenchem, na ordem de cmd.args, os que faltam.
@@ -298,6 +316,12 @@ class Registry {
     return it == cmds_.end() ? nullptr : &it->second;
   }
 
+  // Por que o pedido so pode rodar com confirmacao; vazio = pode rodar direto. Unica regra: quem executa e quem pergunta usam esta.
+  static std::string confirmReason(const Command& c, const Parsed& p) {
+    if (c.confirmWhy) if (std::string why = c.confirmWhy(p); !why.empty()) return why;
+    return c.perm != Perm::Danger ? std::string() : c.help.empty() ? c.name : c.help;
+  }
+
   std::vector<const Command*> list() const {
     std::vector<const Command*> out;
     out.reserve(cmds_.size());
@@ -329,6 +353,14 @@ class Registry {
       Result r = fail("denied", "permissao negada: " + cmd->name);
       r.command = cmd->name;
       return r;
+    }
+
+    if (maxPerm < Perm::Danger) {
+      if (const std::string why = confirmReason(*cmd, p); !why.empty()) {
+        Result r = fail("denied", "precisa de confirmacao: " + cmd->name + " (" + why + ")");
+        r.command = cmd->name;
+        return r;
+      }
     }
 
     // nome=valor que o comando nao declara: quase sempre erro de digitacao; ignorar faria a IA achar que o valor valeu.

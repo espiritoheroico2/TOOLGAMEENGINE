@@ -9,7 +9,16 @@
 // Exemplo: o Player com a Arma como filho. Recolher o Player esconde a Arma. Se a Arma estava selecionada, a
 // selecao sobe para o Player, e o resultado diz que a selecao mudou.
 //
+// Preso (clique no icone): o objeto fica recolhido e nada o abre, ate outro clique soltar. O que o usuario tinha aberto
+// ou fechado fica guardado e volta ao soltar.
+// Filtro (campo de busca): so aparecem os itens que combinam e os pais deles, todos abertos. Limpar devolve a arvore
+// como estava. Com o filtro ligado a expansao nao muda.
+//
 // Roda no ctest como Editor.HierarchyModel.
+
+#include "hierarchy_filter.hpp"
+#include "hierarchy_item.hpp"
+#include "hierarchy_pins.hpp"
 
 #include "SpriteUi/Widgets/TreeView.hpp"
 
@@ -26,44 +35,6 @@
 namespace editor::hierarchy_model {
 
 namespace Wd = ToolEngine::SpriteUi::Widgets;
-
-// Id estavel do objeto (o editor usa indice e geracao). 0 = nenhum.
-using Id = std::uint64_t;
-inline constexpr Id NoId = 0;
-// Id de um objeto da cena. O indice entra somado de 1: o primeiro objeto (indice 0, geracao 0) valia 0 = "nenhum" e nao
-// podia ser selecionado.
-[[nodiscard]] inline constexpr Id MakeId(std::uint32_t index, std::uint32_t generation) noexcept {
-    return (static_cast<Id>(generation) << 32) | static_cast<Id>(index + 1u);
-}
-// Volta do id; NoId vira o indice invalido (0xFFFFFFFF).
-[[nodiscard]] inline constexpr std::uint32_t IndexOf(Id id) noexcept { return static_cast<std::uint32_t>(id) - 1u; }
-[[nodiscard]] inline constexpr std::uint32_t GenerationOf(Id id) noexcept { return static_cast<std::uint32_t>(id >> 32); }
-
-// Tipo do objeto: so muda o icone e a cor. Object e o objeto vazio.
-// Element = linha de acesso a um elemento de UI dentro de um Canvas (nao e objeto da cena).
-enum class Kind : std::uint8_t { Object, Camera, Light, Audio, Particles, Canvas, Element };
-
-// Id de linha de elemento de UI: bit 63 ligado. Os ids de objeto reais nunca usam esse bit.
-inline constexpr Id kElemBit = Id{1} << 63;
-// A linha e um elemento de UI (acesso), e nao um objeto da cena?
-[[nodiscard]] inline constexpr bool IsElemId(Id id) noexcept { return (id & kElemBit) != 0; }
-
-// Nomes dos tipos de elemento de UI, na ordem de UiKind (usados nos menus e nas linhas).
-inline constexpr const char* kElemKindNames[] = {"Text", "Panel", "Button", "Bar", "Image",
-                                                 "Window", "Menu", "List", "Inventory", "List container"};
-// Quantidade de tipos de elemento de UI.
-inline constexpr int kElemKindCount = static_cast<int>(sizeof(kElemKindNames) / sizeof(kElemKindNames[0]));
-
-struct Item {
-    Id id = NoId;
-    Id parent = NoId;   // NoId = raiz. Pai fora da lista vira raiz.
-    std::string label;
-    Kind kind = Kind::Object;
-    bool hidden = false;
-    bool locked = false;
-    std::string editText;   // texto inicial do campo de renomear (vazio = usa label)
-    bool startCollapsed = false;   // nasce recolhido ate o usuario abrir (grupos do World Builder, R72)
-};
 
 // Resultado de uma acao sobre a arvore. activate = objeto a focar (duplo clique ou Enter numa folha).
 struct Outcome {
@@ -91,9 +62,11 @@ class HierarchyModel {
  public:
     // Recebe a lista de objetos do quadro. Refaz a arvore so se a estrutura ou um rotulo mudou; senao so guarda os
     // dados (icone, ocultar, travar). Retorna true se refez a arvore.
-    bool Sync(std::vector<Item> items) {
+    // playing: o jogo muda nomes e pais sozinho; o caminho guardado dos presos continua o da cena editada.
+    bool Sync(std::vector<Item> items, bool playing = false) {
         const std::size_t signature = structureSignature(items);
-        const bool changed = !built_ || signature != signature_;
+        // Com o filtro ligado, tipo, malha e script tambem decidem as linhas: refaz com qualquer lista nova.
+        const bool changed = !built_ || signature != signature_ || filter_.active();
         // O indice (id -> posicao) so muda se a sequencia de ids mudar. Comparar os ids e barato e nao aloca;
         // refazer o indice a cada quadro (clear + N insercoes) custava N alocacoes por quadro com o painel aberto.
         bool sameIds = !changed && items.size() == items_.size();
@@ -106,6 +79,8 @@ class HierarchyModel {
         if (changed) {
             signature_ = signature;
             built_ = true;
+            indexParents();
+            pins_.Resync(items_, index_, !playing);
             rebuild();
         }
         return changed;
@@ -128,6 +103,7 @@ class HierarchyModel {
     [[nodiscard]] Id Selected() const noexcept { return idOfNode(tree_.Selected()); }
 
     // Seleciona um objeto visivel. Id escondido ou inexistente nao muda a arvore, mas guarda o id desejado.
+    // Escondido por um preso ou pelo filtro: nenhuma linha fica marcada (a anterior nao e mais a selecao).
     // NoId limpa a selecao da arvore e o id desejado.
     Outcome Select(Id id) {
         desiredSelectedId_ = id;
@@ -137,10 +113,49 @@ class HierarchyModel {
             if (tree_.Selected() != Wd::NoControlIndex) rebuild();
             return afterTreeChange(before);
         }
-        const auto it = nodeOf_.find(id);
-        if (it != nodeOf_.end()) (void)tree_.Select(it->second);
+        (void)tree_.Select(nodeOf(id));   // sem no: a arvore ignora
+        if (index_.count(id) && Selected() != id && (filter_.active() || PinHiding(id) != NoId)) {
+            selectedId_ = NoId;
+            rebuild();
+        }
         return afterTreeChange(before);
     }
+
+    // ---- Presos ----
+    [[nodiscard]] bool Pinned(Id id) const { return pins_.Has(id); }
+    // Prende (recolhe e impede de abrir) ou solta. A selecao da cena nao muda.
+    void TogglePin(Id id) {
+        if (!pins_.Toggle(id, items_, index_)) return;
+        rebuild();
+    }
+    // O preso mais alto que esconde `id`, ou NoId.
+    [[nodiscard]] Id PinHiding(Id id) const {
+        Id top = NoId;
+        const Item* cur = Find(id);
+        for (std::size_t steps = 0; cur && cur->parent != NoId && steps < items_.size(); ++steps) {
+            if (pins_.Has(cur->parent)) top = cur->parent;
+            cur = Find(cur->parent);
+        }
+        return top;
+    }
+    // Troca de cena: presos lidos do projeto. A proxima lista os resolve.
+    void LoadPins(const std::vector<PinPath>& paths) {
+        pins_.Load(paths);
+        built_ = false;
+    }
+    [[nodiscard]] PinSet& Pins() noexcept { return pins_; }
+
+    // ---- Filtro ----
+    // Troca o filtro. true se as linhas mudaram.
+    bool SetFilter(hierarchy_filter::Filter filter) {
+        if (filter == filter_) return false;
+        filter_ = std::move(filter);
+        rebuild();
+        return true;
+    }
+    [[nodiscard]] bool Filtering() const noexcept { return filter_.active(); }
+    // Linha que so aparece para mostrar onde o resultado esta (nao combina com o filtro).
+    [[nodiscard]] bool OnlyPath(const Item& item) const { return filter_.active() && !filter_.matches(item); }
 
     // Expande todos os ancestrais de `id` (protegendo contra ciclos) para que o no fique visivel na arvore.
     bool ExpandAncestorsOf(Id id) {
@@ -160,11 +175,11 @@ class HierarchyModel {
         // Expande de cima para baixo (raiz ate o pai direto) para que cada ancestral ja tenha linha ao inserir filhos.
         for (auto it = ancestors.rbegin(); it != ancestors.rend(); ++it) {
             const Id aid = *it;
+            if (pins_.Has(aid)) break;   // preso nao abre nem para mostrar o selecionado
             const Item* aitem = Find(aid);
             if (aitem && aitem->startCollapsed) opened_.insert(aid);
             else collapsed_.erase(aid);
-            const auto nit = nodeOf_.find(aid);
-            if (nit != nodeOf_.end() && tree_.SetExpanded(nit->second, true)) {
+            if (tree_.SetExpanded(nodeOf(aid), true)) {
                 expandedAny = true;
             }
         }
@@ -180,22 +195,19 @@ class HierarchyModel {
     // Alternador de um no (clique na seta). Recolher pode mover a selecao para o no recolhido;
     // reabrir restaura a selecao desejada se ela voltar a ficar visivel.
     Outcome Toggle(Id id) {
-        const auto it = nodeOf_.find(id);
-        if (it == nodeOf_.end()) return {};
+        const std::size_t node = nodeOf(id);
+        if (node == Wd::NoControlIndex || filter_.active() || pins_.Has(id)) return {};
         const Id before = Selected();
-        if (!tree_.Toggle(it->second)) return {};
-        if (desiredSelectedId_ != NoId) {
-            const auto dit = nodeOf_.find(desiredSelectedId_);
-            if (dit != nodeOf_.end() && dit->second != tree_.Selected() && isNodeVisible(dit->second)) {
-                (void)tree_.Select(dit->second);
-            }
-        }
+        if (!tree_.Toggle(node)) return {};
+        if (desiredSelectedId_ != NoId) (void)tree_.Select(nodeOf(desiredSelectedId_));   // so marca se voltou a ter linha
         return afterTreeChange(before);
     }
 
     // Teclas de seta e Enter. Enter numa folha pede para focar o objeto (activate). Enter num no com filhos alterna.
     Outcome Key(Wd::TreeKey key) {
-        if (key == Wd::TreeKey::Enter && isLeafSelected()) return Outcome{false, Selected()};
+        if (key == Wd::TreeKey::Enter && (isLeafSelected() || (filter_.active() && Selected() != NoId))) return Outcome{false, Selected()};
+        const bool expands = key == Wd::TreeKey::Right || key == Wd::TreeKey::Enter;
+        if (filter_.active() ? expands || key == Wd::TreeKey::Left : expands && pins_.Has(Selected())) return {};
         const Id before = Selected();
         if (!tree_.Key(key)) return {};
         const Outcome out = afterTreeChange(before);
@@ -233,87 +245,103 @@ class HierarchyModel {
         return node < idOfNode_.size() ? idOfNode_[node] : NoId;
     }
 
-    [[nodiscard]] bool isNodeVisible(std::size_t node) const noexcept {
-        for (const Wd::TreeRow& r : tree_.VisibleRows()) {
-            if (r.node == node) return true;
-        }
-        return false;
-    }
-
     [[nodiscard]] bool isLeafSelected() const {
-        const auto it = nodeOf_.find(Selected());
-        return it != nodeOf_.end() && !tree_.HasChildren(it->second);
+        return tree_.Selected() != Wd::NoControlIndex && !tree_.HasChildren(tree_.Selected());
     }
 
     // Monta a arvore na ordem dos pais antes dos filhos (pilha, sem recursao: uma cadeia de 10 mil nos nao estoura).
     // Itens presos num ciclo viram raiz, para nenhum objeto sumir da janela.
     void rebuild() {
-        tree_ = Wd::TreeControl{};
-        nodeOf_.clear();
+        const std::vector<char> shown = shownItems();
+        const std::vector<std::vector<std::size_t>> kids = childrenOf(shown);
+        std::vector<Wd::TreeNodeSpec> nodes;
+        nodes.reserve(items_.size());
+        nodeOfItem_.assign(items_.size(), Wd::NoControlIndex);
         idOfNode_.clear();
-        std::unordered_map<Id, std::vector<std::size_t>> kids;
-        std::vector<std::size_t> roots;
+        idOfNode_.reserve(items_.size());
+        std::vector<char> placed(items_.size(), 0);
+        std::vector<std::pair<std::size_t, std::size_t>> stack;   // item e o no do pai
+        const auto place = [&](std::size_t start) {
+            if (placed[start]) return;
+            placed[start] = 1;
+            stack.push_back({start, Wd::NoControlIndex});
+            while (!stack.empty()) {
+                const auto [item, parentNode] = stack.back();
+                stack.pop_back();
+                const std::size_t node = nodes.size();
+                nodes.push_back({{}, parentNode, opensItem(items_[item])});   // o rotulo fica no Item: a janela o le de la
+                nodeOfItem_[item] = node;
+                idOfNode_.push_back(items_[item].id);
+                for (auto c = kids[item].rbegin(); c != kids[item].rend(); ++c) {
+                    if (placed[*c]) continue;
+                    placed[*c] = 1;
+                    stack.push_back({*c, node});
+                }
+            }
+        };
+        for (std::size_t i = 0; i < items_.size(); ++i) if (shown[i] && parentAt_[i] == kNoItem) place(i);
+        for (std::size_t i = 0; i < items_.size(); ++i) if (shown[i]) place(i);   // sobra dos ciclos
+        tree_.Assign(std::move(nodes));
+        restoreSelection();
+    }
+
+    // Filhos visiveis de cada item, na ordem da lista.
+    [[nodiscard]] std::vector<std::vector<std::size_t>> childrenOf(const std::vector<char>& shown) const {
+        std::vector<std::vector<std::size_t>> kids(items_.size());
         for (std::size_t i = 0; i < items_.size(); ++i) {
-            const Id parent = items_[i].parent;
-            if (parent != NoId && index_.count(parent) && parent != items_[i].id) kids[parent].push_back(i);
-            else roots.push_back(i);
+            if (shown[i] && parentAt_[i] != kNoItem) kids[parentAt_[i]].push_back(i);
         }
-        std::vector<bool> placed(items_.size(), false);
-        for (std::size_t pass = 0; pass < 2; ++pass) {
-            const std::vector<std::size_t> starts = pass == 0 ? roots : unplacedIndices(placed);
-            for (std::size_t start : starts) {
-                if (placed[start]) continue;
-                placed[start] = true;
-                std::vector<std::pair<std::size_t, std::size_t>> stack{{start, Wd::NoControlIndex}};
-                while (!stack.empty()) {
-                    const auto [item, parentNode] = stack.back();
-                    stack.pop_back();
-                    const std::size_t node = tree_.AddNode(items_[item].label, parentNode);
-                    nodeOf_[items_[item].id] = node;
-                    idOfNode_.push_back(items_[item].id);
-                    const auto it = kids.find(items_[item].id);
-                    if (it == kids.end()) continue;
-                    for (auto c = it->second.rbegin(); c != it->second.rend(); ++c) {
-                        if (placed[*c]) continue;
-                        placed[*c] = true;
-                        stack.push_back({*c, node});
-                    }
-                }
-            }
-        }
-        for (std::size_t node = 0; node < tree_.NodeCount(); ++node) {
-            if (!tree_.HasChildren(node)) continue;
-            const Id id = idOfNode(node);
-            const Item* item = Find(id);
-            // startCollapsed: so abre se o usuario abriu (opened_); os demais so fecham se o usuario fechou
-            tree_.SetExpanded(node, item && item->startCollapsed ? opened_.count(id) != 0 : !collapsed_.count(id));
-        }
-        if (desiredSelectedId_ != NoId) {
-            if (nodeOf_.count(desiredSelectedId_)) {
-                const std::size_t dnode = nodeOf_[desiredSelectedId_];
-                if (isNodeVisible(dnode)) {
-                    if (tree_.Selected() != dnode) (void)tree_.Select(dnode);
-                } else if (selectedId_ != NoId && nodeOf_.count(selectedId_)) {
-                    (void)tree_.Select(nodeOf_[selectedId_]);
-                }
-            } else if (selectedId_ != NoId && nodeOf_.count(selectedId_)) {
-                (void)tree_.Select(nodeOf_[selectedId_]);
-            }
-        }
+        return kids;
+    }
+
+    // O no nasce aberto? Com o filtro, sempre. Preso, nunca. startCollapsed: so se o usuario abriu (opened_); os demais
+    // so fecham se o usuario fechou (collapsed_).
+    [[nodiscard]] bool opensItem(const Item& item) const {
+        if (filter_.active()) return true;
+        if (pins_.Has(item.id)) return false;
+        return item.startCollapsed ? opened_.count(item.id) != 0 : !collapsed_.count(item.id);
+    }
+
+    // Volta a marcar o desejado se ele tem linha; senao, o que estava marcado antes.
+    void restoreSelection() {
+        if (desiredSelectedId_ != NoId && !tree_.Select(nodeOf(desiredSelectedId_))) (void)tree_.Select(nodeOf(selectedId_));
         selectedId_ = Selected();
     }
 
-    [[nodiscard]] std::vector<std::size_t> unplacedIndices(const std::vector<bool>& placed) const {
-        std::vector<std::size_t> out;
-        for (std::size_t i = 0; i < placed.size(); ++i) if (!placed[i]) out.push_back(i);
-        return out;
+    // Posicao do pai de cada item (kNoItem = raiz: sem pai, pai fora da lista ou ele mesmo).
+    void indexParents() {
+        parentAt_.assign(items_.size(), kNoItem);
+        for (std::size_t i = 0; i < items_.size(); ++i) {
+            if (items_[i].parent == NoId || items_[i].parent == items_[i].id) continue;
+            const auto it = index_.find(items_[i].parent);
+            if (it != index_.end()) parentAt_[i] = it->second;
+        }
+    }
+
+    // No da arvore desse id, ou NoControlIndex (nao existe ou o filtro esconde).
+    [[nodiscard]] std::size_t nodeOf(Id id) const {
+        const auto it = index_.find(id);
+        return it == index_.end() ? Wd::NoControlIndex : nodeOfItem_[it->second];
+    }
+
+    // Itens que viram linha: todos, ou os que combinam com o filtro e os pais deles.
+    [[nodiscard]] std::vector<char> shownItems() const {
+        if (!filter_.active()) return std::vector<char>(items_.size(), 1);
+        std::vector<char> shown(items_.size(), 0);
+        for (std::size_t i = 0; i < items_.size(); ++i) {
+            if (!filter_.matches(items_[i])) continue;
+            // Para no primeiro pai ja marcado: cada item e marcado uma vez (e um ciclo termina).
+            for (std::size_t cur = i; cur != kNoItem && !shown[cur]; cur = parentAt_[cur]) shown[cur] = 1;
+        }
+        return shown;
     }
 
     // Depois de uma acao na arvore: guarda a expansao (para a proxima reconstrucao) e diz o que mudou.
     Outcome afterTreeChange(Id before) {
-        for (std::size_t node = 0; node < tree_.NodeCount(); ++node) {
+        for (std::size_t node = 0; !filter_.active() && node < tree_.NodeCount(); ++node) {
             if (!tree_.HasChildren(node)) continue;
             const Id id = idOfNode(node);
+            if (pins_.Has(id)) continue;   // fechado por estar preso, nao por escolha: volta como estava ao soltar
             const Item* item = Find(id);
             if (item && item->startCollapsed) {
                 if (tree_.IsExpanded(node)) opened_.insert(id);
@@ -328,11 +356,15 @@ class HierarchyModel {
     }
 
     std::vector<Item> items_;
-    std::unordered_map<Id, std::size_t> index_;   // id -> posicao em items_
+    ItemIndex index_;   // id -> posicao em items_
+    PinSet pins_;
+    hierarchy_filter::Filter filter_;
     std::size_t signature_ = 0;
     bool built_ = false;
     Wd::TreeControl tree_;
-    std::unordered_map<Id, std::size_t> nodeOf_;  // id -> no da arvore
+    static constexpr std::size_t kNoItem = static_cast<std::size_t>(-1);
+    std::vector<std::size_t> parentAt_;           // item -> posicao do pai (indexParents)
+    std::vector<std::size_t> nodeOfItem_;         // item -> no da arvore
     std::vector<Id> idOfNode_;                    // no da arvore -> id
     std::unordered_set<Id> collapsed_;            // nos recolhidos (os demais ficam abertos)
     std::unordered_set<Id> opened_;               // nos startCollapsed que o usuario abriu

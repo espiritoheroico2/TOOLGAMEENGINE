@@ -7,6 +7,7 @@
 //   - Confirmar fechamento da engine (X da janela / File > Quit)
 // Enquanto aberto, consome TODOS os eventos de mouse/teclado para nada vazar por baixo.
 
+#include "canvas_text.hpp"
 #include "sui_palette.hpp"
 #include "spriteui_host.hpp"
 #include "text_atlas_set.hpp"
@@ -111,7 +112,12 @@ class ConfirmModal {
     auto col = [](const palette::Rgb& x, float a = 1.f) { return view::rgbaF(x.r, x.g, x.b, a); };
 
     const float boxW = std::min(420.f, winW - 40.f);
-    const float boxH = hasInput_ ? 186.f : 154.f;
+    // A mensagem inteira aparece (ela diz o que sera apagado ou substituido): a caixa cresce com as linhas.
+    constexpr float kMsg = 13.f;
+    const float textW = boxW - 40.f, lineH = painter_.lineHeight(kMsg);
+    const float extra = message_.empty() ? 0.f
+        : canvas_text::wrappedHeight(message_, textW, lineH, [&](const std::string& t) { return painter_.measure(t, kMsg); }) - lineH;
+    const float boxH = (hasInput_ ? 186.f : 154.f) + extra;
     const float bx = (winW - boxW) * 0.5f;
     const float by = (winH - boxH) * 0.5f;
 
@@ -129,12 +135,12 @@ class ConfirmModal {
     // Titulo e mensagem.
     s.text({bx + 20.f, by + 18.f}, title_, 16.f, col(p.text), false, boxW - 40.f);
     if (!message_.empty()) {
-      s.text({bx + 20.f, by + 48.f}, message_, 13.f, col(p.textDim), false, boxW - 40.f);
+      s.textWrapped({bx + 20.f, by + 48.f}, message_, kMsg, col(p.textDim), textW);
     }
 
     // Campo de texto (quando em modo Prompt, ex.: Nova Cena).
     if (hasInput_) {
-      const float fx = bx + 20.f, fy = by + 76.f, fw = boxW - 40.f, fh = 32.f;
+      const float fx = bx + 20.f, fy = by + 76.f + extra, fw = boxW - 40.f, fh = 32.f;
       s.rectFilled({fx - 1.f, fy - 1.f}, {fx + fw + 1.f, fy + fh + 1.f}, col(p.accent), 7.f);
       s.rectFilled({fx, fy}, {fx + fw, fy + fh}, col(p.surface), 6.f);
       const std::string shown = inputText_ + "|";

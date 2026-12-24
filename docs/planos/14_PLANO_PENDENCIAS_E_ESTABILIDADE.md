@@ -44,13 +44,16 @@ A ordem é proposta de quem coordena; o João pode trocar.
 
 | Ordem | Tarefa | Dono | Tam. | Situação real |
 |---:|---|---|---|---|
-| A | Fechar o lote atual: testes completos, cenas de física na tela, Juiz | 14 | M | Testes completos passaram e as seis cenas foram vistas (24/12). Falta a sentença da Newtoon (processo 005, autos a atualizar) |
-| A2 | Defeitos achados pelas revisões: a biblioteca Newtoon ([Flow 004](../flow/004_NEWTOON_BIBLIOTECA.md)) e a letra larga na SpriteUI ([processo 006](../processos/006_SPRITEUI_SEGUNDO_JULGAMENTO.md), passo 1) | [04](04_PLANO_ECS_FISICA_E_ESCALA.md) e 006 | M | Provados por programa; nada corrigido |
-| B | Hierarchy e Scene: cadeado para os filhos, destaque do selecionado, ícone que prende, Alt | [05](05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md), etapas 12, 13, 14 e 16 | P cada | Não começou |
-| C | Busca e filtro na Hierarchy | [05](05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md), etapa 15 | M | Não começou |
+| A | Fechar o lote atual: testes completos, cenas de física na tela, Juiz | 14 | M | Testes completos passaram e as seis cenas foram vistas (24/12). Sentença da Newtoon em 24/12: **REPROVADO**; três dos defeitos já corrigidos, os outros na linha A3 |
+| A2 | Defeitos achados pelas revisões: a biblioteca Newtoon ([Flow 004](../flow/004_NEWTOON_BIBLIOTECA.md)) e a letra larga na SpriteUI ([processo 006](../processos/006_SPRITEUI_SEGUNDO_JULGAMENTO.md), passo 1) | [04](04_PLANO_ECS_FISICA_E_ESCALA.md) e 006 | M | **Corrigidos em 24/12**, menos a D6 (`customMesh`) e o plano de raio do Flow 004 |
+| A3 | Fechar as sentenças do Juiz: resto da Newtoon ([005](../processos/005_NEWTOON_JUNTAS_E_DIVISAO.md), seção 13) e Light Prism ([007](../processos/007_LIGHT_PRISM.md), segunda versão do plano). Data alvo proposta: 31/01/2027 | 005 e 007 | M | As duas **REPROVADAS**. O passo 3 da Light Prism depende de o João decidir sobre o `ProbeGrid` |
+| A4 | Defeitos do MCP achados no teste prático (BUG-281 a 287) | [11](11_PLANO_MCP_FERRAMENTAS.md), seção 3.1 | M | **Pronto em 24/12:** os sete corrigidos. Aberto, BUG-288: fora do MCP, a janela de script do objeto e o início do Play com script novo ainda travam por alguns segundos |
+| A5 | Comandos que faltavam no MCP para montar um jogo | [11](11_PLANO_MCP_FERRAMENTAS.md), seção 3.3 | M | **Pronto em 24/12:** 16 comandos. Faltam materiais, assets, teclas e o que mais a seção lista |
+| B | Hierarchy e Scene: cadeado para os filhos, destaque do selecionado, ícone que prende, Alt | [05](05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md), etapas 12, 13, 14 e 16 | P cada | **Pronto em 24/12:** testado e visto na tela. Falta usar o Alt com mouse real, o tema claro e medir o contorno no Bistro |
+| C | Busca e filtro na Hierarchy | [05](05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md), etapa 15 | M | **Pronto em 24/12:** testado e visto na tela |
 | D | **G4. Travadas no Bistro com luz pontual no bar** | 14, ficha abaixo | M | Causa provável lida no código; não medida |
 | E | Sombra de luz pontual por ray tracing | [03](03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md), etapa 10 | M | Já há uma opção, mas é uma aproximação com defeitos |
-| F | Scripts: `tool::Object` e estado por objeto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md), etapas 1 a 5 | G | Aprovado em 24/12 |
+| F | Scripts: `tool::Object` e estado por objeto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md), etapas 1 a 5 | G | Etapa 1 pronta em 24/12; faltam as etapas 2 a 5 |
 | G | **H7. Interromper script preso** sem fechar o editor | 14, ficha abaixo | M | Hoje a única saída é fechar |
 | H | Fatiar `gpu_renderer.hpp` (5.021 linhas) e `editor_state.hpp` (3.753) e revisar as leis | [19](19_PLANO_DIVISAO_E_LEIS.md) | G | Plano escrito; reúne as ordens 5, 6, 7 e 13 de baixo |
 | I | Ossos e animações do glTF | H6 e [10](10_PLANO_ANIMACAO.md), A1 a A5 | G | O importador ignora os dois |

@@ -6,7 +6,7 @@ target_link_libraries(tool_editor_engine INTERFACE tool::scene tool::canvas tool
 # Metodos do Editor que sairam dos cabecalhos (plano 14, lote E1). Os defines e links sao PUBLIC de proposito: o layout de
 # Editor muda com TOOL_EDITOR_GPU, entao quem liga esta biblioteca tem de compilar igual a ela.
 add_library(tool_editor_state STATIC editor_hier.cpp em_sync.cpp editor_play.cpp play_body_sync.cpp physics_links.cpp physics_vehicle.cpp physics_ragdoll.cpp scene_logic.cpp editor_scripts.cpp ecs_test.cpp gi_sync.cpp
-  console_scene_cmds.cpp console_host_cmds.cpp   # ecs_test.cpp usa o ConsoleHost
+  console_scene_cmds.cpp console_host_cmds.cpp console_host_mcp.cpp console_script_cmds.cpp console_diag_cmds.cpp console_prop_cmds.cpp   # ecs_test.cpp usa o ConsoleHost
   editor_state_api.cpp editor_state_view.cpp editor_state_light.cpp editor_state_rt.cpp editor_state_sss.cpp fx_particles.cpp
   image_io.cpp)   # editor_state.hpp chama loadImageFile. Sem estes a biblioteca nao liga sozinha
 target_include_directories(tool_editor_state PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
@@ -43,7 +43,7 @@ endif()
 target_include_directories(tool_editor PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
 target_link_libraries(tool_editor PRIVATE tool_editor_state)
 # Implementacao dos paineis que saiu dos cabecalhos (plano 12, etapa 4). Direto no alvo: mesmos defines do main.cpp.
-target_sources(tool_editor PRIVATE hierarchy_panel.cpp scene_view_panel.cpp assets_spriteui.cpp
+target_sources(tool_editor PRIVATE hierarchy_panel.cpp hierarchy_panel_search.cpp hierarchy_icons.cpp scene_view_panel.cpp assets_spriteui.cpp
   editor_settings_controller.cpp editor_settings_rows.cpp editor_settings_requests.cpp
   editor_workspace_panels.cpp editor_workspace_hierarchy.cpp editor_workspace_assets.cpp editor_workspace_inspector.cpp
   editor_view_panels.cpp editor_view_scene.cpp editor_view_mesh.cpp editor_view_sprite.cpp)
@@ -561,6 +561,26 @@ add_executable(editor_hierarchy_index_tests tests/test_hierarchy_index.cpp)
 target_include_directories(editor_hierarchy_index_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(editor_hierarchy_index_tests PRIVATE SpriteUi::SpriteUI)
 add_test(NAME Editor.HierarchyIndex COMMAND editor_hierarchy_index_tests)
+
+# Busca (hierarchy_filter.hpp) e objetos presos (hierarchy_pins.hpp) da Hierarchy.
+add_executable(editor_hierarchy_filter_tests tests/test_hierarchy_filter.cpp)
+target_include_directories(editor_hierarchy_filter_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(editor_hierarchy_filter_tests PRIVATE SpriteUi::SpriteUI)
+add_test(NAME Editor.HierarchyFilter COMMAND editor_hierarchy_filter_tests)
+
+# Cadeado que vale para os filhos (lock_state.hpp).
+add_executable(editor_lock_state_tests tests/test_lock_state.cpp)
+target_include_directories(editor_lock_state_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(editor_lock_state_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
+add_test(NAME Editor.LockState COMMAND editor_lock_state_tests)
+
+# Alt sobre a Scene: toque ou segurar (alt_gesture.hpp). Contorno da selecao (silhouette.hpp).
+add_executable(editor_alt_gesture_tests tests/test_alt_gesture.cpp)
+target_include_directories(editor_alt_gesture_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.AltGesture COMMAND editor_alt_gesture_tests)
+add_executable(editor_silhouette_tests tests/test_silhouette.cpp)
+target_include_directories(editor_silhouette_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME Editor.Silhouette COMMAND editor_silhouette_tests)
 
 # Modelo do Inspector (inspector_model.hpp): expansores, limites de slider, NaN, numero digitado e cor HEX. Sem janela.
 add_executable(editor_inspector_model_tests tests/test_inspector_model.cpp)

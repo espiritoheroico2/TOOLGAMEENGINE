@@ -129,7 +129,14 @@ The list of everything in the scene.
 - "+ Create": adds an object.
 - Duplicate copies the selected one. Delete removes it.
 - Double-click: the Scene view goes to the object.
-- Eye: hides or shows it. Lock: stops you from editing it by accident (scripts can still change it).
+- Eye: hides or shows it. Lock: stops you from editing it by accident (scripts can still change it). Locking a parent locks everything inside it.
+- Icon: click it to keep the object collapsed (the name and the icon border turn yellow). Click again to release it.
+# Search
+Type in the field above the list. Part of a name finds objects; the icon name filters by type.
+- tri: lights. quad: Canvas. ring: cameras. circle: objects. diamond: audio. dots: particles.
+- mesh: has a mesh. script: has a script.
+- tri bar: lights with "bar" in the name. "tri" with quotes: always a name.
+- help: writes the rules in the Console. Esc or the X clears.
 # Advanced
 - F2 renames. Right-click has Focus, Edit individual, Rename, Duplicate, Delete, Hide / Show and Lock / Unlock.
 - Drag an object onto another to make it a child: it moves together with the parent.)H",
@@ -139,7 +146,14 @@ A lista de tudo que existe na cena.
 - "+ Criar": adiciona um objeto.
 - Duplicar copia o selecionado. Apagar remove.
 - Clique duplo: a janela Cena vai até o objeto.
-- Olho: esconde ou mostra. Cadeado: impede editar sem querer (os scripts ainda podem mudar).
+- Olho: esconde ou mostra. Cadeado: impede editar sem querer (os scripts ainda podem mudar). Trancar o pai tranca tudo o que está dentro dele.
+- Ícone: clique nele para o objeto ficar recolhido (o nome e a borda do ícone ficam amarelos). Clique de novo para soltar.
+# Busca
+Escreva no campo acima da lista. Parte do nome acha objetos; o nome do ícone filtra por tipo.
+- tri: luzes. quad: Canvas. ring: câmeras. circle: objetos. diamond: áudio. dots: partículas.
+- mesh: tem malha. script: tem script.
+- tri bar: luzes com "bar" no nome. "tri" entre aspas: sempre nome.
+- help: escreve as regras no Console. Esc ou o X limpa.
 # Avançado
 - F2 renomeia. O botão direito tem Focar, Edit individual, Renomear, Duplicar, Apagar, Hide / Show e Lock / Unlock.
 - Arraste um objeto sobre outro para virar filho: ele passa a se mover junto com o pai.)H"},
@@ -266,7 +280,8 @@ R"H(# Everywhere
 - W, E, R: move, rotate, scale.
 - Q: world or object axes.
 - Ctrl while dragging: snap.
-- Left Alt: free navigation (Esc leaves).
+- Left Alt, tap: free navigation (Alt or Esc leaves).
+- Left Alt, hold: look around with the mouse; release to go back.
 # Lists and editors
 - F2 in the Hierarchy: rename.
 - Ctrl+Space in the Script window: complete.
@@ -280,7 +295,8 @@ R"H(# Em qualquer lugar
 - W, E, R: mover, girar, escalar.
 - Q: eixos do mundo ou do objeto.
 - Ctrl ao arrastar: encaixar.
-- Alt da esquerda: navegação livre (Esc sai).
+- Alt da esquerda, toque: navegação livre (Alt ou Esc sai).
+- Alt da esquerda, segurar: olhar em volta com o mouse; soltar volta ao normal.
 # Listas e editores
 - F2 na Hierarquia: renomear.
 - Ctrl+Espaço na janela de Script: completar.

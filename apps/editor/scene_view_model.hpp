@@ -67,6 +67,19 @@ public:
     return true;
   }
 
+  // Triangulo recortado no plano da camera: 0 (todo atras), 3 ou 4 cantos em `out`, em ordem.
+  [[nodiscard]] int clipTriangle(tool::Vec3 a, tool::Vec3 b, tool::Vec3 c, Pixel (&out)[4]) const {
+    const tool::Vec4 v[3] = {vp_.mul({a.x, a.y, a.z, 1.f}), vp_.mul({b.x, b.y, b.z, 1.f}), vp_.mul({c.x, c.y, c.z, 1.f})};
+    int n = 0;
+    for (int i = 0; i < 3; ++i) {
+      const tool::Vec4 &p = v[i], &q = v[(i + 1) % 3];
+      const bool pin = p.w >= kNear, qin = q.w >= kNear;
+      if (pin) out[n++] = toPixel(p);
+      if (pin != qin) out[n++] = toPixel(lerp(p, q, (kNear - p.w) / (q.w - p.w)));
+    }
+    return n;
+  }
+
 private:
   static constexpr float kNear = 0.01f;
 

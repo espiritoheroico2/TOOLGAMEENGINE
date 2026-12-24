@@ -78,7 +78,7 @@ void Editor::captureProbeFace() {
   // captura (o RAII restaura no fim), e a CPU nao usa a sonda (probeBaking_), entao a face nao depende de estado da GPU.
   struct ApiOff { int& a; int prev; ~ApiOff() { a = prev; } } apiOff{apiActive, apiActive};
   apiActive = 0;
-  const tool::u8* pix = renderScene(cam, S, S, false, 1, 0);
+  const tool::u8* pix = renderScene(cam, S, S, 1, 0);
   if (!pix) {
     tool::logWarn("Light Probe: o renderizador por software nao devolveu imagem; sonda desativada");
     pb.nextFace = probe::kFaces;

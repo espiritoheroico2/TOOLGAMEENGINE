@@ -27,6 +27,10 @@
 #include "selftest_gi_measure.hpp"
 #include "selftest_physics_links.hpp"
 #include "selftest_scripts.hpp"
+#include "selftest_script_targets.hpp"
+#include "selftest_editor_usability.hpp"
+#include "selftest_mcp_scene.hpp"
+#include "selftest_mcp_cmds.hpp"
 #include <algorithm>
 
 namespace editor {
@@ -303,6 +307,7 @@ void selfTestPlay(SelfTestContext& t) {
       auto errors = [](const std::vector<ScriptIssue>& v) { int n = 0; for (const auto& i : v) if (i.sev == tool::Severity::Error) ++n; return n; };
       const auto good = checkScriptSource("export function update(obj, dt) {\n  obj.transform.rot[1] += 45 * dt;\n}\n", "Cubo");
       check(good.empty(), "check: a valid cube script has no problems");
+      check(checkScriptSource("int soma(int a, int b) { return a + b; }\n", "Assets/Scripts/Soma.tool.cpp").empty(), "check: a .cpp file without includes is checked as C++");
       const auto pos = checkScriptSource("export function update(obj, dt) {\n  obj.position[0] += 1;\n}\n", "Cubo");
       check(has(pos, "TOOL-S007") && firstLine(pos, "TOOL-S007") == 2, "check: obj.position is an error on the right line (S007)");
       check(has(checkScriptSource("class Cubo {}\n", "Cubo"), "TOOL-S008"), "check: class is an error (S008)");
@@ -747,8 +752,12 @@ void selfTestPlay(SelfTestContext& t) {
   }
   runScriptChecks(ed, check);
   runScriptPlayChecks(ed, check);
+  runScriptTargetChecks(ed, check);
+  runEditorUsabilityChecks(ed, check);
   selfTestPhysicsLinks(t);
   runPlayRestoreChecks(ed, check);
+  runMcpScriptChecks(ed, check);
+  runMcpCommandChecks(ed, check);
   { // teste de ECS: N esferas filhas do ECScall, criadas durante o Play; o Stop desfaz tudo
     tool::World& w = ed.scene.world();
     size_t physBefore = 0; w.each<PhysicsComp>([&](tool::Entity e, PhysicsComp&) { if (!w.has<Inactive>(e)) ++physBefore; });

@@ -65,4 +65,10 @@ std::vector<std::string> wrapLines(const std::string& text, float maxWidth, Meas
   return lines;
 }
 
+// Altura que o texto ocupa quebrado em `maxWidth`: quem desenha a caixa em volta cresce junto, sem cortar o texto.
+template <class Measure>
+float wrappedHeight(const std::string& text, float maxWidth, float lineHeight, Measure measure) {
+  return static_cast<float>(wrapLines(text, maxWidth, measure).size()) * lineHeight;
+}
+
 }  // namespace editor::canvas_text

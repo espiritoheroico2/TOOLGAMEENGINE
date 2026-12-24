@@ -40,7 +40,7 @@ bool applyGameFormRequest(editor::Editor& ed, int id, float value, bool on, int 
     case kGameGridScene: ed.showGridScene = on; ed.settingsDirty = true; return true;
     case kGameGridGame: ed.showGridGame = on; ed.settingsDirty = true; return true;
     case kGameGizmos: ed.showGizmos = on; ed.settingsDirty = true; return true;
-    case kGameSelOutline: ed.showSelectionOutline = on; ed.settingsDirty = true; return true;
+    case kGameSelOutline: ed.selectionStyle = editor::styleAt(index); ed.settingsDirty = true; return true;
     case kGameSplit:
       ed.sceneInfo.splitVertical = ::editor::settings_model::SplitIsVertical(index);
       ed.settingsDirty = true;

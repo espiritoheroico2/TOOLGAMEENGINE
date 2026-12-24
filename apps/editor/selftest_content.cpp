@@ -363,7 +363,7 @@ void selfTestContent(SelfTestContext& t) {
     ed.sceneInfo.twoD = true;
     ed.sceneInfo.background[0] = 0.1f; ed.sceneInfo.background[1] = 0.2f; ed.sceneInfo.background[2] = 0.8f;
     ed.apiActive = 0;
-    const tool::u8* swPix = ed.renderView(scam, 64, 64, false, Zone::GameRender, nullptr);
+    const tool::u8* swPix = ed.renderView(scam, 64, 64, Zone::GameRender, nullptr);
     auto pxAt = [](const tool::u8* p, int x, int y) -> const tool::u8* {
       return p + (static_cast<std::size_t>(y) * 64u + static_cast<std::size_t>(x)) * 4u;
     };
@@ -378,7 +378,7 @@ void selfTestContent(SelfTestContext& t) {
           "sprite software: alpha=0 texture border preserves background color");
     // Com ceu: o fundo nasce com alfa 0 e o ceu e pintado depois; ele nao pode cobrir o sprite (era o sprite invisivel na CPU).
     ed.sceneInfo.sky.enabled = true;
-    const tool::u8* skyPix = ed.renderView(scam, 64, 64, false, Zone::GameRender, nullptr);
+    const tool::u8* skyPix = ed.renderView(scam, 64, 64, Zone::GameRender, nullptr);
     check(skyPix && nearRgb(pxAt(skyPix, 32, 32), 220, 40, 30) && !nearRgb(pxAt(skyPix, 4, 4), 220, 40, 30),
           "sprite software: the sky is painted behind the sprite, not over it");
     ed.sceneInfo.sky.enabled = false;

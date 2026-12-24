@@ -17,8 +17,9 @@ namespace editor::usability {
 
 // ---------- Hierarchy ----------
 
-// Orientacao da lista vazia (sem nenhum objeto na cena).
-[[nodiscard]] inline const char* HierarchyEmptyHint(std::size_t rowCount) noexcept {
+// Orientacao da lista vazia: a cena nao tem objetos, ou a busca nao achou nenhum.
+[[nodiscard]] inline const char* HierarchyEmptyHint(std::size_t rowCount, bool searching = false) noexcept {
+  if (searching && rowCount == 0) return "Nothing matches the search. Type help to see the rules in the Console.";
   return rowCount == 0 ? "The scene is empty. Click \"+ Create\" above to add an object." : nullptr;
 }
 

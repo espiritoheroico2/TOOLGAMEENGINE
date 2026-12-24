@@ -1,5 +1,6 @@
 // Paineis de workspace: Inspector (copiar e colar componentes, contexto, acoes).
 #include "editor_workspace_internal.hpp"
+#include "lock_state.hpp"
 
 namespace {
 
@@ -124,6 +125,7 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   c.entityGeneration = e.generation;
   c.active = !w.has<ed_::Inactive>(e);
   c.locked = w.has<ed_::Locked>(e);
+  c.lockedByParent = editor::lockSource(w, e) == editor::LockSource::Parent;
   c.name = w.get<ed_::Name>(e);
   c.renderLayers = &ed.projSettings.renderLayers;
   c.entityLayerId = ed.entityRenderLayer(e);

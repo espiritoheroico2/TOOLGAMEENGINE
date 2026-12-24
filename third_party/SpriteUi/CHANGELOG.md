@@ -27,6 +27,7 @@ Notable changes to SpriteUI are documented here. This project has not published 
 - Added clickable visualizer tabs, a synthetic two-colour selected-tab gradient, floating action buttons, and an opacity fade driven by `ToonMotionSystem`.
 - Added atlas-region `UIIcon` metadata and icon-item construction without coupling the core to SVG/image decoding or a host renderer.
 - Added per-item opacity during render extraction, preserving premultiplied alpha and the existing 80-byte GPU instance ABI.
+- Added `TreeControl::Assign`, which replaces the whole tree and builds the visible rows once. Adding nodes one by one rebuilds them every time, which is quadratic on large trees.
 - Added `docs/TOOLENGINE_INTEGRATION_GUIDE.md` with host ownership boundaries, RHI/input/ECS integration phases, asset import guidance, and MVP acceptance criteria.
 - Added stateless validated keyframe timeline sampling; host-owned playback and ECS application remain explicit integration points.
 - Added host-clock-driven timeline playback controls for play, pause, stop, seek, and looping.

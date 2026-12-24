@@ -2,6 +2,8 @@
 #include "test.hpp"
 #include "tool/core/script.hpp"
 #include "../apps/editor/script_check.hpp"
+#include "../apps/editor/script_targets.hpp"
+#include "tool/ecs/world.hpp"
 
 #include <cstdio>
 #include <string>
@@ -157,5 +159,84 @@ TEST(script_object_runs_through_the_script_host) {
   CHECK(f.kind == K::Fly && f.v[0] == 1.f && f.v[1] == 0.5f && f.v[2] == -0.5f && f.v[3] == -1.f);
   const auto& p = host.cmds[2];
   CHECK(p.kind == K::SetPos && p.v[0] == 7.f && p.v[1] == 900.f && p.v[2] == -1.f);
+}
+#endif
+
+// Alvo do proprio objeto: indice+geracao, nao o nome (nomes repetidos sao comuns: duplicar mantem o nome).
+namespace {
+struct TName { char text[40]; };
+
+tool::Entity named(tool::World& w, const char* n) {
+  const tool::Entity e = w.create();
+  TName t{};
+  std::snprintf(t.text, sizeof t.text, "%s", n);
+  w.add<TName>(e, t);
+  return e;
+}
+tool::Entity target(tool::World& w, const std::string& n, const editor::ScriptFound& found = {}) {
+  return editor::findScriptTarget<TName, tool::Entity>(w, n, found);
+}
+}  // namespace
+
+TEST(script_target_by_name_is_a_const_read) {
+  tool::World w;
+  const tool::Entity first = named(w, "Enemy");
+  named(w, "Enemy");
+  const auto epoch = w.epochOf<TName>();
+  CHECK(target(w, "Enemy") == first);
+  CHECK(w.epochOf<TName>() == epoch);   // Hierarchy e Inspector usam esta versao como chave
+  CHECK(!w.alive(target(w, "Nada")));
+}
+
+TEST(script_target_reuses_what_the_check_found) {
+  tool::World w;
+  const tool::Entity first = named(w, "Enemy"), second = named(w, "Enemy");
+  const editor::ScriptFound found{{"Enemy", {second.index, second.generation}}};
+  CHECK(target(w, "Enemy", found) == second);   // valido: nao varre de novo
+  std::snprintf(w.get<TName>(second)->text, 40, "Boss");
+  CHECK(target(w, "Enemy", found) == first);    // renomeado: volta a procurar
+  std::snprintf(w.get<TName>(second)->text, 40, "Enemy");
+  w.setDormant(second, true);
+  CHECK(target(w, "Enemy", found) == first);    // apagado no editor (dormente)
+  w.destroy(second);
+  CHECK(target(w, "Enemy", found) == first);    // destruido
+}
+
+#if defined(_WIN32)
+namespace {
+const char* kSelf =
+    "#include \"tool/core/script.hpp\"\n"
+    "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) {\n"
+    "  tool::Object self(ctx);\n"
+    "  self.destroy();\n"
+    "  self.position(1.0f, 2.0f, 3.0f);\n"
+    "  self.body.impulse(0.0f, 1.0f, 0.0f);\n"
+    "  ctx->destroyObject(ctx->host, ctx->name, 2.0f);\n"
+    "  tool::Object(ctx, ctx->name).send(\"oi\");\n"
+    "  tool::Object(ctx, \"Enemy\").joint.motor(1.0f);\n"
+    "  ctx->spawnCopy(ctx->host, ctx->name, 0, 0);\n"
+    "}\n";
+}
+
+TEST(script_self_commands_hit_itself_among_equal_names) {
+  tool::World w;
+  const tool::Entity first = named(w, "Enemy"), second = named(w, "Enemy");
+  editor::ScriptHost host;
+  host.exists = [&](const std::string& n) { return w.alive(target(w, n)); };
+  editor::ScriptHost::Entry en;
+  en.entity = second.index; en.gen = second.generation; en.name = "Enemy"; en.source = kSelf;
+  host.open({en});
+  CHECK(!host.instances().empty() && !host.instances()[0]->failed);
+  if (host.instances().empty() || host.instances()[0]->failed) return;
+  host.callUpdate(*host.instances()[0], 0.016f);
+  CHECK(host.cmds.size() == 7);
+  if (host.cmds.size() != 7) return;
+  for (int i : {0, 1, 2, 3, 4, 6}) CHECK(target(w, host.cmds[i].a) == second);
+  CHECK(host.cmds[5].a == "Enemy" && target(w, host.cmds[5].a) == first);   // pelo nome: como sempre
+  CHECK(host.cmds[6].b == "Enemy#1");                                       // nome da copia como antes
+  CHECK(host.labelOf(host.cmds[0].a) == "Enemy");                           // avisos mostram o nome
+  CHECK(host.labelOf("Porta") == "Porta");
+  w.destroy(second);
+  CHECK(!w.alive(target(w, host.cmds[0].a)));   // destruido: nao cai no outro "Enemy"
 }
 #endif

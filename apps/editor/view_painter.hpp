@@ -209,6 +209,7 @@ public:
 
   // Largura de um texto na fonte `size` (pixels), para alinhar botoes e legendas antes de desenhar.
   [[nodiscard]] float measure(const std::string& s, float size) const { return text_.layout(s, size).size.x; }
+  [[nodiscard]] float lineHeight(float size) const { return text_.lineHeight(size); }
 
   // Grava as formas de `list` em `out`, com o recorte `clip`. Os textos do grupo saem no fim do grupo, ou antes de
   // um painel (assim o painel cobre o que veio antes dele).

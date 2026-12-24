@@ -8,26 +8,26 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 
 | Medida | Valor |
 |---|---:|
-| **Bugs identificados** | **278** |
-| **Bugs corrigidos** | **217** (78,1%) |
+| **Bugs identificados** | **290** |
+| **Bugs corrigidos** | **227** (78,3%) |
 | Corrigidos em parte | 8 |
-| Abertos | 39 |
-| Antigos, a reconferir | 14 |
+| Abertos | 43 |
+| Antigos, a reconferir | 12 |
 | Suspeitas sem prova (fora da conta) | 11 |
-| **Taxa de ocorrência por dia de trabalho** | **6,8** (41 dias com commit) |
-| **Taxa de ocorrência a cada 100 commits** | **87,7** (317 commits) |
+| **Taxa de ocorrência por dia de trabalho** | **7,1** (41 dias com commit) |
+| **Taxa de ocorrência a cada 100 commits** | **91,2** (318 commits) |
 
 ### Por área
 
 | Área | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
 |---|---:|---:|---:|---:|---:|---:|
-| Editor e UI | 80 | 70 | 1 | 8 | 1 | 87,5% |
+| Editor e UI | 82 | 73 | 1 | 7 | 1 | 89,0% |
 | Render | 68 | 55 | 2 | 5 | 6 | 80,9% |
-| Testes e build | 29 | 22 | 1 | 2 | 4 | 75,9% |
-| Física | 29 | 25 | 1 | 3 | 0 | 86,2% |
-| Scripts e Narrative | 25 | 9 | 0 | 16 | 0 | 36,0% |
-| Light Prism e RT | 21 | 15 | 2 | 2 | 2 | 71,4% |
-| Cena e arquivos | 12 | 10 | 1 | 1 | 0 | 83,3% |
+| Física | 30 | 25 | 1 | 4 | 0 | 83,3% |
+| Scripts e Narrative | 30 | 13 | 0 | 17 | 0 | 43,3% |
+| Testes e build | 29 | 22 | 1 | 4 | 2 | 75,9% |
+| Light Prism e RT | 22 | 15 | 2 | 3 | 2 | 68,2% |
+| Cena e arquivos | 15 | 13 | 1 | 1 | 0 | 86,7% |
 | Partículas | 7 | 6 | 0 | 0 | 1 | 85,7% |
 | Exportação | 3 | 1 | 0 | 2 | 0 | 33,3% |
 | Importação | 3 | 3 | 0 | 0 | 0 | 100,0% |
@@ -38,7 +38,7 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 | Período | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
 |---|---:|---:|---:|---:|---:|---:|
 | Versões 0.4 a 1.0 | 98 | 82 | 5 | 0 | 11 | 83,7% |
-| 2026-12 | 180 | 135 | 3 | 39 | 3 | 75,0% |
+| 2026-12 | 192 | 145 | 3 | 43 | 1 | 75,5% |
 
 <!-- numeros: fim -->
 
@@ -68,13 +68,15 @@ python tools/docs/bugcout.py
 
 | Nº | Data ou versão | Área | O bug em uma frase | Estado | Origem |
 |---|---|---|---|---|---|
+| BUG-279 | 2026-12-24 | Física | Um colisor com medida inválida (NaN) faz o corpo atravessar o chão sem nenhum aviso. | Aberto | [Processo 005](../processos/005_NEWTOON_JUNTAS_E_DIVISAO.md) |
+| BUG-280 | 2026-12-24 | Light Prism e RT | Com Scene e Game abertas, o limite de luzes por região da tela nunca se ajusta. | Aberto | [Processo 007](../processos/007_LIGHT_PRISM.md) |
+| BUG-288 | 2026-12-24 | Scripts e Narrative | Fora do MCP, a janela de script do objeto e o Play com script novo travam o editor por alguns segundos enquanto compilam. | Aberto | [Plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md) |
 | BUG-010 | 2026-12-24 | Testes e build | Um teste do autoteste estourava o limite de tempo quando três partes rodavam ao mesmo tempo. | Aberto | [CHANGELOG](CHANGELOG.md) |
 | BUG-011 | 2026-12-24 | Render | No Bistro, com luz pontual no bar, o editor dá travadas ao andar e editar. | Aberto | [Plano 14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) |
 | BUG-012 | 2026-12-24 | Render | A sombra por ray tracing das luzes pontuais sai clara ou escura demais, porque ignora a cor do material e tira no máximo 75% da luz. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
 | BUG-013 | 2026-12-24 | Render | Com mapas de sombra e sombra por raio ligados juntos, a sombra das luzes pontuais escurece duas vezes. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
 | BUG-014 | 2026-12-24 | Render | A sombra por raio ignora a opção de cada luz de não projetar sombra. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
 | BUG-015 | 2026-12-24 | Render | A sombra por raio considera só as 32 primeiras luzes, e não as mais importantes. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
-| BUG-016 | 2026-12-24 | Editor e UI | O objeto selecionado fica 25% mais claro mesmo com o contorno de seleção desligado. | Aberto | [Plano 05](../planos/05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md) |
 | BUG-017 | 2026-12-24 | Editor e UI | Um texto com {nome} dentro de entradas de inventário, lista ou menu do Canvas não mostra o valor da variável. | Aberto | [Flow 001](../flow/001_CANVAS_E_NARRATIVE_NO_CODIGO.md) |
 | BUG-018 | 2026-12-24 | Scripts e Narrative | Um script preso em laço infinito obriga a fechar o editor. | Aberto | [Plano 14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) |
 | BUG-019 | 2026-12-24 | Scripts e Narrative | Objetos com o mesmo script dividem as variáveis static, e um altera a vida do outro. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
@@ -115,13 +117,13 @@ python tools/docs/bugcout.py
 | BUG-054 | 0.9-beta | Render | O D3D12 ainda precisa de uma janela oculta para não vazar memória de descritores, ao custo de cerca de 1,2 ms por quadro. | Parcial | [CHANGELOG](CHANGELOG.md) |
 | BUG-055 | 0.7.19-beta | Testes e build | O teste de ECS com muitas esferas derrubava o editor, e a causa não foi reproduzida nem confirmada. | Parcial | [CHANGELOG](CHANGELOG.md) |
 | BUG-056 | 0.7.18-beta | Light Prism e RT | Scene e Game apagavam o mapa de sombra uma da outra; na CPU foi corrigido, na GPU ele ainda é compartilhado. | Parcial | [CHANGELOG](CHANGELOG.md) |
+| BUG-057 | 2026-12-13 | Testes e build | O teste isolado da grade de sondas da Light Prism falhava. | Aberto | [Processo 007](../processos/007_LIGHT_PRISM.md) |
+| BUG-058 | 2026-12-13 | Testes e build | O teste isolado de dois níveis da Light Prism falhava. | Aberto | [Processo 007](../processos/007_LIGHT_PRISM.md) |
 
 ## 5. Antigos, a reconferir
 
 | Nº | Data ou versão | Área | O bug em uma frase | Estado | Origem |
 |---|---|---|---|---|---|
-| BUG-057 | 2026-12-13 | Testes e build | O teste isolado da grade de sondas da Light Prism falhava. | Reconferir | [CHANGELOG](CHANGELOG.md) |
-| BUG-058 | 2026-12-13 | Testes e build | O teste isolado de dois níveis da Light Prism falhava. | Reconferir | [CHANGELOG](CHANGELOG.md) |
 | BUG-059 | 2026-12-09 | Testes e build | O editor não compilava no preset sem a biblioteca gráfica Diligent. | Reconferir | [CHANGELOG](CHANGELOG.md) |
 | BUG-060 | antes da 1.0 | Render | Com Game e Scene abertas, a sombra era refeita a cada quadro porque o reaproveitamento nunca funcionava. | Reconferir | [CHANGELOG](CHANGELOG.md) |
 | BUG-061 | 0.7.19-beta | Render | O shader principal voltou a passar do limite de 8 buffers dinâmicos do Vulkan (usa 9). | Reconferir | [CHANGELOG](CHANGELOG.md) |
@@ -139,8 +141,18 @@ python tools/docs/bugcout.py
 
 | Nº | Data ou versão | Área | O bug em uma frase | Estado | Origem |
 |---|---|---|---|---|---|
+| BUG-016 | 2026-12-24 | Editor e UI | O objeto selecionado fica 25% mais claro mesmo com o contorno de seleção desligado. | Corrigido | [CHANGELOG](CHANGELOG.md) |
 | BUG-277 | 2026-12-24 | Física | Virar o volante com o carro parado não mexia as rodas até acelerar. | Corrigido | [CHANGELOG](CHANGELOG.md) |
 | BUG-278 | 2026-12-24 | Editor e UI | Na SpriteUI, um traço com menos de um pixel, como o hífen, podia sumir. | Corrigido | [Processo 006](../processos/006_SPRITEUI_SEGUNDO_JULGAMENTO.md) |
+| BUG-281 | 2026-12-24 | Cena e arquivos | Pelo MCP ou Console, salvar com o nome de outra cena grava por cima dela sem perguntar. | Corrigido | [Plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md) |
+| BUG-282 | 2026-12-24 | Scripts e Narrative | Script editado pelo MCP durante o Play só passa a valer depois de parar e rodar de novo. | Corrigido | [Plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md) |
+| BUG-283 | 2026-12-24 | Editor e UI | Com o editor ocupado, o MCP responde que ele não está rodando. | Corrigido | [Plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md) |
+| BUG-284 | 2026-12-24 | Cena e arquivos | Pelo MCP ou Console, um número grande demais é aceito e se perde ao salvar a cena. | Corrigido | [Plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md) |
+| BUG-285 | 2026-12-24 | Scripts e Narrative | O Entity Manager de uma cena nova fica sem o script dele, que então não roda. | Corrigido | [Plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md) |
+| BUG-286 | 2026-12-24 | Scripts e Narrative | Um script C++ sem include é conferido como se fosse JavaScript. | Corrigido | [Plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md) |
+| BUG-287 | 2026-12-24 | Scripts e Narrative | Conferir um script trava o editor por cerca de 6 segundos. | Corrigido | [Plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md) |
+| BUG-289 | 2026-12-24 | Editor e UI | A janela de confirmação cortava a mensagem no fim da linha, até o aviso de que uma cena seria substituída. | Corrigido | [Plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md) |
+| BUG-290 | 2026-12-24 | Cena e arquivos | A leitura da cena aceitava valores sem sentido, como aspereza 9, luz negativa e campo de visão de 500 graus. | Corrigido | [Plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md) |
 | BUG-275 | 2026-12-24 | Física | O ragdoll atropelado por um corpo pesado sumia da tela, porque as velocidades iam ao infinito. | Corrigido | [CHANGELOG](CHANGELOG.md) |
 | BUG-276 | 2026-12-24 | Física | Partes finas do ragdoll atravessavam o chão depois de uma pancada forte. | Corrigido | [CHANGELOG](CHANGELOG.md) |
 | BUG-001 | 2026-12-24 | Física | Na biblioteca Newtoon 3D, em Release, empurrar um corpo que dorme não o move, e nada avisa. | Corrigido | [Flow 004](../flow/004_NEWTOON_BIBLIOTECA.md) |

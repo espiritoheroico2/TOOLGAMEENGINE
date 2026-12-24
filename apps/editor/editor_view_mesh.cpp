@@ -1,5 +1,6 @@
 // Mesh Editor e "Editar malha na cena".
 #include "editor_view_internal.hpp"
+#include "lock_state.hpp"
 
 namespace {
 
@@ -21,7 +22,7 @@ editor::sui::ViewImage updateMeshTexture(Editor& ed, SDL_Renderer* sdl, const to
     // Q-217: rig de estudio (sem luzes, ceu, sondas nem GI da cena) so durante esta vista.
     struct StudioRestore { bool& f; ~StudioRestore() { f = false; } } studio{ed.meshStudioView};
     ed.meshStudioView = true;
-    raw = ed.renderView(cam, w, h, false, editor::Zone::SceneRender, nullptr);
+    raw = ed.renderView(cam, w, h, editor::Zone::SceneRender, nullptr);
   }
   if (!raw && !ed.lastGpuViewTex.isNull()) {
     ed.attachView(ed.meshTex, 3);
@@ -173,7 +174,7 @@ void buildSceneMeshValues(Editor& ed, const tool::Camera& cam, editor::sui::Box 
   const tool::Entity sel = ed.selected;
   const ed_::MeshRenderer* mr = w.alive(sel) ? w.get<ed_::MeshRenderer>(sel) : nullptr;
   // Sprite vira modelo ao gravar e parte de modelo importado nao e editavel: ficam fora (o Mesh Editor isolado ja os recusa).
-  v.canEditMesh = mr && !ed.playing && mr->shape != ed_::kSpriteShape && !(mr->shape == 3 && mr->node >= 0);
+  v.canEditMesh = mr && !ed.playing && !editor::isLocked(w, sel) && mr->shape != ed_::kSpriteShape && !(mr->shape == 3 && mr->node >= 0);
   if (!v.canEditMesh) { if (ed.meshSceneEdit) meshSceneExit(ed); return; }
   if (!ed.meshSceneEdit) return;
   namespace mp = editor::mesh_editor_panel;
@@ -408,11 +409,23 @@ void meshTrisToQuads(Editor& ed) {
   ed.statusLine = "Mesh Editor: triangle pairs joined into quads: " + std::to_string(n);
 }
 
+// Objeto trancado (ou com o pai trancado): tira do pedido o que muda a malha; selecao, vista e exportar seguem.
+editor::mesh_editor_panel::Requests lockedMeshRequests(Editor& ed, editor::mesh_editor_panel::Requests r) {
+  if (!editor::isLocked(ed.scene.world(), ed.selected)) return r;
+  const bool edits = editor::mesh_editor_panel::actionEditsMesh(r.action);
+  if (edits || r.gizmoPhase == 1) ed.statusLine = T("Object is locked: unlock it (padlock) before editing.");
+  if (edits) r.action = -1;
+  r.gizmoPhase = 0;
+  if (ed.meshDrag.active) r.gizmoEnd = 4;   // trancado no meio do arrasto: descarta
+  return r;
+}
+
 }  // namespace
 
 // Pedidos do Mesh Editor: troca de modo, orbita, zoom, o X da moldura (fecha a janela e a flag) e a selecao por clique.
 // Clique sem Ctrl/Shift substitui a selecao; no vazio limpa; Ctrl/Shift alterna o elemento.
-void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r) {
+void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& asked) {
+  const editor::mesh_editor_panel::Requests r = lockedMeshRequests(ed, asked);
   namespace mp = editor::mesh_editor_panel;
   namespace me = editor::mesh_edit;
   namespace mpoly = editor::mesh_poly;

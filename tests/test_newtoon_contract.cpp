@@ -222,6 +222,42 @@ TEST(contract_ragdoll_without_build_is_refused_with_a_reason) {
   CHECK(doll.Joints().size() == 1);
 }
 
+TEST(contract_ragdoll_with_a_missing_parent_is_refused_with_a_reason) {
+  Scene s;
+  const Entity torso = s.box(0.f, 4.f), head = s.box(0.f, 4.6f);
+  RagdollController doll;
+  RagdollPart a, b;
+  a.body = torso;
+  b.body = head;
+  b.parent = 999;
+  b.anchor = {0.f, 4.3f, 0.f};
+  doll.parts = {a, b};
+  doll.Build(s.t);
+  CHECK(!doll.Enable(s.w, s.r, s.c));
+  CHECK(!doll.Active() && !s.w.LastError().empty());
+}
+
+TEST(contract_vehicle_without_a_chassis_body_explains_itself) {
+  Scene s;
+  Vehicle v;
+  v.chassis = 999;
+  v.wheels.resize(1);
+  CHECK(s.w.AddVehicle(v) != kNoVehicle);   // o corpo pode ser criado depois
+  s.run(1);
+  CHECK(s.w.LastError().find("chassi") != std::string::npos);
+}
+
+TEST(contract_nan_is_reported_and_other_bodies_go_on) {
+  Scene s;
+  const Entity good = s.box(0.f, 1.f), bad = s.box(5.f, 3.f);
+  s.t[bad].position.y = std::nanf("");
+  s.run(1);
+  CHECK(s.w.stats.sanitizedBodies == 1 && !s.w.LastError().empty());
+  s.run(120);
+  CHECK(s.w.LastError().empty());
+  CHECK(std::fabs(s.t[good].position.y - 1.f) < 0.05f);
+}
+
 TEST(contract_error_survives_the_next_good_simulate) {
   Scene s;
   CHECK(s.w.AddJoint(Joint{}) == kNoJoint);

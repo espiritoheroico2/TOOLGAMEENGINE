@@ -37,7 +37,7 @@ float InspectorPanel::prepare(const Context& ctx, const Hooks& hooks, float widt
         ~LabelFrameEnd() { self.labelsChanged_ = self.labels_.endFrame(); }
     } labelFrameEnd{*this};
     keySeq_ = 1;
-    disabled_ = ctx.locked;
+    disabled_ = ctx.locked || ctx.lockedByParent;
     y_ = Metrics::kPad - scrollY_;   // a rolagem sobe o conteudo; o recorte do corpo esconde o que sai
     if (!ctx.hasObject) {
         if (ctx.materialAsset) {

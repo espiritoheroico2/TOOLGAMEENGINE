@@ -170,6 +170,24 @@ void TestAddNodeAfterExpansionShowsRow() {
     CHECK(VisibleNodes(s.tree).back() == orphan);
 }
 
+// Montagem em lote: mesma arvore de AddNode + SetExpanded, com uma unica passada nas linhas.
+void TestAssignBuildsTheTreeOnce() {
+    TreeControl tree;
+    (void)tree.AddNode("old");
+    CHECK(tree.Select(0));
+    const std::size_t before = tree.RebuildCount();
+    tree.Assign({{"root", NoControlIndex, true}, {"child", 0, false}, {"leaf", 1, true}, {"other", 2, false}, {"orphan", 99, true}});
+    CHECK(tree.RebuildCount() == before + 1);
+    CHECK(tree.Selected() == NoControlIndex);
+    CHECK((VisibleNodes(tree) == std::vector<std::size_t>{0, 1, 4}));
+    CHECK(tree.Label(1) == "child" && tree.Parent(1) == 0 && tree.Parent(4) == NoControlIndex);
+    CHECK(!tree.IsExpanded(4)); // folha nao expande
+    CHECK(tree.SetExpanded(1, true));
+    CHECK((VisibleNodes(tree) == std::vector<std::size_t>{0, 1, 2, 3, 4}));
+    tree.Assign({});
+    CHECK(tree.NodeCount() == 0 && tree.VisibleRows().empty());
+}
+
 } // namespace
 
 int main() {
@@ -185,6 +203,7 @@ int main() {
     TestSelectRejectsHiddenAndDisabled();
     TestAddNodeAfterExpansionShowsRow();
     TestExpandAndCollapseDoNotRebuildRows();
+    TestAssignBuildsTheTreeOnce();
 
     std::printf("tree view: %d checks, %d failed\n", run, failed);
     return failed == 0 ? 0 : 1;

@@ -7,6 +7,7 @@
 #include "tool/core/log.hpp"
 #include "tool/core/native_script_api.hpp"
 #include "script_keys.hpp"
+#include "script_targets.hpp"
 #include "script_watchdog.hpp"
 #include "tool/debug/debug.hpp"
 
@@ -21,6 +22,7 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -167,6 +169,10 @@ inline bool compileCppToDll(const std::string& source, const std::string& cacheT
   (void)cacheTag;   // chave pura pelo codigo-fonte + versao da ABI: N entidades com o mesmo script compilam 1 unica vez
   errLine = 0; errMsg.clear();
 #if defined(_WIN32)
+  // Compilam: o Play (thread principal), o Coding e o MCP (segundo plano). O mesmo codigo usa os mesmos arquivos
+  // temporarios; em fila, o segundo ja encontra a DLL pronta.
+  static std::mutex oneAtATime;
+  const std::lock_guard<std::mutex> lock(oneAtATime);
   std::error_code ec;
   const std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "ToolEngine_CppScripts";
   std::filesystem::create_directories(cacheDir, ec);
@@ -263,6 +269,7 @@ public:
   struct Inst {
     uint32_t entity = 0, gen = 0; std::string name; bool started = false, failed = false; std::string error;
     std::string phase;
+    std::string selfRef;   // o proprio objeto como alvo de comando (script_targets.hpp)
     int errLine = 0, errCol = 0;
     ScriptHost* host = nullptr;
     ToolScriptCtx ctx{};
@@ -296,6 +303,7 @@ public:
     open_ = true;
     cmds.clear();
     warned_.clear();
+    found.clear();
     spawnSeq = 0;
     for (const Entry& en : list) add(en);
   }
@@ -372,6 +380,7 @@ public:
     dllCache_.clear();
     cmds.clear();
     warned_.clear();
+    found.clear();
     open_ = false;
   }
 
@@ -507,9 +516,18 @@ public:
   std::function<bool(const std::string&)> readLoose;                             // ragdoll solto?
   std::function<bool(const std::string&, float&, float&, int&)> readVehicle;   // velocidade, rpm, marcha
   ScriptWatchdog* watchdog = nullptr;   // do Editor; avisa quando um script nao volta
+  ScriptFound found;   // nomes ja achados neste quadro: a aplicacao do comando nao varre a cena de novo
+
+  // Para mensagens: a referencia do proprio objeto vira o nome dele.
+  std::string labelOf(const std::string& target) const {
+    ScriptRef ref;
+    if (!decodeScriptRef(target, ref)) return target;
+    for (const auto& in : insts_) if (in->entity == ref.index && in->gen == ref.generation) return in->name;
+    return "(objeto destruido)";
+  }
 
   bool checkTarget(Inst* in, const std::string& name, const char* fn) {
-    if (!exists || exists(name)) return true;
+    if (!exists || (in && name == in->selfRef) || exists(name)) return true;   // o proprio existe: esta rodando
     warn(in, "TOOL-S005", std::string(fn) + ": objeto '" + name + "' nao existe na cena");
     return false;
   }
@@ -560,9 +578,12 @@ private:
     auto* in = static_cast<Inst*>(h);
     return in && in->host && k && hasKey(in, in->host->input.pressed, k);
   }
+  // ctx->name passado como alvo (o mesmo ponteiro) e "eu mesmo", mesmo com nomes repetidos; outro texto e um nome.
+  static const char* own(const Inst* in, const char* target) { return target == in->ctx.name ? in->selfRef.c_str() : target; }
   static void cbSendEvent(void* h, const char* target, const char* ev) {
     auto* in = static_cast<Inst*>(h);
     if (!in || !in->host || !target || !ev) return;
+    target = own(in, target);
     const std::string_view to(target);   // "*" (todos) e "tag:<tag>" sao grupos (Editor::sendEvent), nao nomes de objeto
     if (to != "*" && to.rfind("tag:", 0) != 0 && !in->host->checkTarget(in, target, "sendEvent")) return;
     in->host->cmds.push_back({CmdKind::Send, target, ev});
@@ -570,17 +591,20 @@ private:
   static void cbSetActive(void* h, const char* target, bool on) {
     auto* in = static_cast<Inst*>(h);
     if (!in || !in->host || !target) return;
+    target = own(in, target);
     if (!in->host->checkTarget(in, target, "setActive")) return;
     in->host->cmds.push_back({CmdKind::SetActive, target, "", on});
   }
   static void cbDestroy(void* h, const char* target, float delaySec) {
     auto* in = static_cast<Inst*>(h);
     if (!in || !in->host || !target) return;
+    target = own(in, target);
     in->host->cmds.push_back({CmdKind::Destroy, target, "", false, std::max(0.f, delaySec)});
   }
   static void cbSetPos(void* h, const char* target, float x, float y, float z) {
     auto* in = static_cast<Inst*>(h);
     if (!in || !in->host || !target) return;
+    target = own(in, target);
     if (!in->host->checkTarget(in, target, "setPosition")) return;
     Cmd c{CmdKind::SetPos, target, ""}; c.v[0] = x; c.v[1] = y; c.v[2] = z;
     in->host->cmds.push_back(std::move(c));
@@ -588,6 +612,7 @@ private:
   static void cbSetRot(void* h, const char* target, float x, float y, float z) {
     auto* in = static_cast<Inst*>(h);
     if (!in || !in->host || !target) return;
+    target = own(in, target);
     if (!in->host->checkTarget(in, target, "setRotation")) return;
     Cmd c{CmdKind::SetRot, target, ""}; c.v[0] = x; c.v[1] = y; c.v[2] = z;
     in->host->cmds.push_back(std::move(c));
@@ -602,16 +627,17 @@ private:
   }
   static bool cbRagdollLoose(void* h, const char* target) {
     auto* in = static_cast<Inst*>(h);
-    return in && in->host && in->host->readLoose && target && in->host->readLoose(target);
+    return in && in->host && in->host->readLoose && target && in->host->readLoose(own(in, target));
   }
   static bool cbVehicleState(void* h, const char* target, float* speed, float* rpm, int* gear) {
     auto* in = static_cast<Inst*>(h);
     if (!in || !in->host || !in->host->readVehicle || !target || !speed || !rpm || !gear) return false;
-    return in->host->readVehicle(target, *speed, *rpm, *gear);
+    return in->host->readVehicle(own(in, target), *speed, *rpm, *gear);
   }
   static void pushMotion(void* h, CmdKind kind, const char* fn, const char* target, float x, float y, float z, float w = 0.f) {
     auto* in = static_cast<Inst*>(h);
     if (!in || !in->host || !target) return;
+    target = own(in, target);
     if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || !std::isfinite(w)) {
       in->host->warn(in, "TOOL-S006", std::string(fn) + ": valor NaN ou infinito ignorado");
       return;
@@ -623,6 +649,7 @@ private:
   static void cbSetColor(void* h, const char* target, float r, float g, float b) {
     auto* in = static_cast<Inst*>(h);
     if (!in || !in->host || !target) return;
+    target = own(in, target);
     if (!in->host->checkTarget(in, target, "setColor")) return;
     Cmd c{CmdKind::SetColor, target, ""}; c.v[0] = r; c.v[1] = g; c.v[2] = b;
     in->host->cmds.push_back(std::move(c));
@@ -631,6 +658,7 @@ private:
   static void cbSetMat(void* h, const char* target, const char* prop, float value) {
     auto* in = static_cast<Inst*>(h);
     if (!in || !in->host || !target || !prop) return;
+    target = own(in, target);
     const std::string p = prop;
     if (p != "roughness" && p != "metallic" && p != "emissive" && p != "opacity") {
       in->host->warn(in, "TOOL-S006", "setMaterialValue: propriedade '" + p + "' nao existe (use roughness, metallic, emissive ou opacity)");
@@ -643,12 +671,14 @@ private:
   static bool cbLookupPos(void* h, const char* target, float outPos[3]) {
     auto* in = static_cast<Inst*>(h);
     if (!in || !in->host || !in->host->lookup || !target || !outPos) return false;
-    return in->host->lookup(target, outPos);
+    return in->host->lookup(own(in, target), outPos);
   }
   static void cbSpawnCopy(void* h, const char* src, const char* newName, const float* pos3) {
     auto* in = static_cast<Inst*>(h);
     if (!in || !in->host || !src) return;
-    Cmd c{CmdKind::Instantiate, src, newName ? std::string(newName) : (std::string(src) + "#" + std::to_string(++in->host->spawnSeq))};
+    // O nome da copia sai do nome digitado, nao da referencia.
+    std::string copyName = newName ? std::string(newName) : (std::string(src) + "#" + std::to_string(++in->host->spawnSeq));
+    Cmd c{CmdKind::Instantiate, own(in, src), std::move(copyName)};
     if (pos3) { c.flag = true; c.v[0] = pos3[0]; c.v[1] = pos3[1]; c.v[2] = pos3[2]; }
     in->host->cmds.push_back(std::move(c));
   }
@@ -659,6 +689,8 @@ private:
     in.ctx.entityIndex = in.entity;
     in.ctx.entityGen = in.gen;
     in.ctx.name = in.name.c_str();
+    in.selfRef = scriptRefOf(in.entity, in.gen);
+    in.ctx.selfRef = in.selfRef.c_str();
     in.ctx.scale[0] = in.ctx.scale[1] = in.ctx.scale[2] = 1.f;
     in.ctx.host = &in;
     in.ctx.logInfo = &cbLogInfo;

@@ -103,7 +103,9 @@ Keep the mouse over the Scene view and press:
 # Advanced
 - Q switches the gizmo between world axes and the object's own axes.
 - Hold Ctrl while dragging to snap (jump in fixed steps): 0.25 m, 15 degrees, 0.1 of scale. The Magnet button keeps snapping on.
-- Free navigation: with the mouse over the Scene view, press the left Alt key. You fly like in a game: mouse looks, W A S D move, Q and E go down and up, Shift is faster, the wheel changes the speed. Esc or Alt leaves.
+- Look around: with the mouse over the Scene view, hold the left Alt key and move the mouse. Release it and the mouse goes back to normal.
+- Free navigation: tap the left Alt key instead (press and release at once). You fly like in a game: mouse looks, W A S D move, Q and E go down and up, Shift is faster, the wheel changes the speed. Esc or Alt leaves.
+- The "Selection" button in the bar changes how the selected object is marked: Outline, Box or Nothing.
 - Click an axis of the small compass in the corner to look straight along it.
 - Right-click an object in the Scene view for its menu.
 - Ctrl+Z undoes. Ctrl+Y or Ctrl+Shift+Z redoes.)H",
@@ -123,7 +125,9 @@ Deixe o mouse sobre a janela Cena e aperte:
 # Avançado
 - Q troca o gizmo entre os eixos do mundo e os eixos do próprio objeto.
 - Segure Ctrl ao arrastar para encaixar (andar em passos fixos): 0,25 m, 15 graus, 0,1 de escala. O botão Ímã (Magnet) deixa o encaixe sempre ligado.
-- Navegação livre: com o mouse sobre a janela Cena, aperte a tecla Alt da esquerda. Você voa como num jogo: o mouse olha, W A S D andam, Q e E descem e sobem, Shift acelera, a roda muda a velocidade. Esc ou Alt sai.
+- Olhar em volta: com o mouse sobre a janela Cena, segure a tecla Alt da esquerda e mova o mouse. Ao soltar, o mouse volta ao normal.
+- Navegação livre: dê só um toque na tecla Alt da esquerda (aperte e solte logo). Você voa como num jogo: o mouse olha, W A S D andam, Q e E descem e sobem, Shift acelera, a roda muda a velocidade. Esc ou Alt sai.
+- O botão "Seleção" da barra muda como o objeto selecionado é marcado: Contorno, Caixa ou Nada.
 - Clique num eixo da bússola no canto para olhar direto por ele.
 - Clique com o botão direito num objeto na janela Cena para abrir o menu dele.
 - Ctrl+Z desfaz. Ctrl+Y ou Ctrl+Shift+Z refaz.)H"},

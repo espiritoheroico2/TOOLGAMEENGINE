@@ -1,5 +1,7 @@
 // Paineis de workspace: Hierarchy e editor de nos.
 #include "editor_workspace_internal.hpp"
+#include "hierarchy_pins_file.hpp"
+#include "lock_state.hpp"
 
 namespace {
 
@@ -70,19 +72,27 @@ editor::hierarchy_panel::Source hierarchySource(Editor& ed) {
       for (const char* p = c.items[i].name; *p; ++p) mix(static_cast<unsigned char>(*p));
     }
   });
-  const std::array<std::uint64_t, 13> key{
+  const std::array<std::uint64_t, 15> key{
       w.structuralEpoch(), w.epochOf<ed_::Parent>(), w.epochOf<ed_::Name>(), w.epochOf<ed_::Inactive>(),
       w.epochOf<ed_::Locked>(), canvasHash,
       static_cast<std::uint64_t>(std::as_const(w).count<ed_::CameraComp>()), static_cast<std::uint64_t>(std::as_const(w).count<ed_::GlobalLight>()),
       static_cast<std::uint64_t>(std::as_const(w).count<ed_::LightComp>()), static_cast<std::uint64_t>(std::as_const(w).count<ed_::AudioSource>()),
       static_cast<std::uint64_t>(std::as_const(w).count<ed_::ParticleFxComp>()), static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(T("(unnamed)"))),
-      static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&w))};   // cena trocada (outro World)
-  static std::array<std::uint64_t, 13> lastKey{};
+      static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&w)),   // cena trocada (outro World)
+      static_cast<std::uint64_t>(std::as_const(w).count<ed_::MeshRenderer>()), static_cast<std::uint64_t>(std::as_const(w).count<ed_::ScriptComp>())};   // filtro "mesh" e "script"
+  static std::array<std::uint64_t, 15> lastKey{};
   static bool haveKey = false;
   static std::uint64_t lastLargeRebuildMs = 0;
   static editor::hierarchy_model::Id lastSelected = editor::hierarchy_model::NoId;
   src.selected = w.alive(ed.selected) ? hierarchyKey(ed.selected) : editor::hierarchy_model::NoId;
   if (ed.selectedUiElem.index >= 0 && w.alive(ed.selected)) src.selected = editor::canvas_elems::RowId(hierarchyKey(ed.selected), ed.selectedUiElem.index);
+  src.playing = ed.playing;
+  static std::string pinsOf;   // projeto e cena cujos presos ja foram lidos
+  if (const std::string scene = ed.project.root.string() + "|" + ed.sceneInfo.name; scene != pinsOf) {
+    pinsOf = scene;
+    src.pins = editor::hierarchy_pins::load(ed.project.root, ed.sceneInfo.name);
+    haveKey = false;   // manda a lista junto: os presos se resolvem nela
+  }
   const bool same = haveKey && key == lastKey;
   if (same) { src.unchanged = true; return src; }   // nada mudou: o painel reusa a arvore (sem varrer a cena)
   // Cenas massivas (>512 entidades): limita rebuild da arvore SpriteUI a 4 Hz (evita picos de 200+ ms em spawns em massa).
@@ -103,7 +113,11 @@ editor::hierarchy_panel::Source hierarchySource(Editor& ed) {
     item.label = nm ? std::string(nm->text) : std::string(T("(unnamed)"));
     item.kind = hierarchyKindOf(w, e);
     item.hidden = w.has<ed_::Inactive>(e);
-    item.locked = w.has<ed_::Locked>(e);
+    const editor::LockSource lock = editor::lockSource(w, e);
+    item.locked = lock == editor::LockSource::Own;
+    item.lockedByParent = lock == editor::LockSource::Parent;
+    item.hasMesh = w.has<ed_::MeshRenderer>(e);
+    item.hasScript = w.has<ed_::ScriptComp>(e);
     item.startCollapsed = w.has<ed_::WbTransient>(e) && !w.has<ed_::MeshRenderer>(e) && w.alive(par);   // grupos da cidade nascem recolhidos, raiz aberta (R72)
     src.items.push_back(std::move(item));
     if (const auto* cv = std::as_const(w).get<ed_::CanvasComp>(e)) editor::canvas_elems::AppendRows(src.items, hierarchyKey(e), *cv);
@@ -165,7 +179,7 @@ void applyUiElemRequest(Editor& ed, const editor::hierarchy_panel::Action& a) {
     ed.selectedUiElem = ed_::UiElemSel{canvas, i};
     return;
   }
-  if (w.has<ed_::Locked>(canvas)) { ed.statusLine = T("Canvas is locked: unlock it before editing its elements."); return; }
+  if (editor::isLocked(w, canvas)) { ed.statusLine = T("Canvas is locked: unlock it before editing its elements."); return; }
   int sel = ed.selectedUiElem.index >= 0 && ed.selectedUiElem.canvas == canvas ? ed.selectedUiElem.index : ce::kNone;
   ed.undoTick(true);
   switch (a.act) {
@@ -188,7 +202,7 @@ void addUiElemFromHierarchy(Editor& ed, editor::hierarchy_model::Id id, int kind
   const tool::Entity canvas = id != editor::hierarchy_model::NoId ? hierarchyEntity(id) : ed.selected;
   ed_::CanvasComp* cv = w.alive(canvas) ? w.get<ed_::CanvasComp>(canvas) : nullptr;
   if (!cv) { ed.statusLine = T("Select a Canvas first."); return; }
-  if (w.has<ed_::Locked>(canvas)) { ed.statusLine = T("Canvas is locked: unlock it before editing its elements."); return; }
+  if (editor::isLocked(w, canvas)) { ed.statusLine = T("Canvas is locked: unlock it before editing its elements."); return; }
   int sel = ed_::UiElemSel{}.index;
   ed.undoTick(true);
   const int index = editor::canvas_elems::Add(*cv, kind, sel);
@@ -209,16 +223,22 @@ void applyHierarchyRequests(Editor& ed, const editor::hierarchy_panel::Requests&
     if (a.act == A::MoveUp || a.act == A::MoveDown) continue;   // so valem para elementos de UI
     const tool::Entity e = hierarchyEntity(a.id);
     const bool alive = w.alive(e);
-    const bool locked = alive && w.has<ed_::Locked>(e);
+    const bool locked = alive && editor::isLocked(w, e);
     switch (a.act) {
       case A::Select: ed.selected = alive ? e : tool::Entity{}; ed.selectedUiElem = ed_::UiElemSel{}; break;
       case A::Activate: if (alive) ed.focusOn(e); break;
       case A::Reparent: {
         const tool::Entity parent = hierarchyEntity(a.parent);
-        if (alive && w.alive(parent) && !locked) ed.setParent(e, parent, true);
+        if (!alive || !w.alive(parent)) break;
+        if (locked || editor::isLocked(w, parent)) ed.statusLine = T("Object is locked: unlock it (padlock) before moving it in the tree.");
+        else ed.setParent(e, parent, true);
         break;
       }
-      case A::Detach: if (alive && !locked) ed.setParent(e, tool::Entity{}, true); break;
+      case A::Detach:
+        if (!alive) break;
+        if (locked) ed.statusLine = T("Object is locked: unlock it (padlock) before moving it in the tree.");
+        else ed.setParent(e, tool::Entity{}, true);
+        break;
       case A::ToggleHidden:
         if (!alive) break;
         ed.setHiddenTree(e, !w.has<ed_::Inactive>(e));
@@ -236,6 +256,9 @@ void applyHierarchyRequests(Editor& ed, const editor::hierarchy_panel::Requests&
         if (!alive) break;
         if (locked) ed.statusLine = T("Object is locked: unlock it (padlock) before deleting.");
         else ed.destroy(e);
+        break;
+      case A::SavePins:
+        if (!editor::hierarchy_pins::save(ed.project.root, ed.sceneInfo.name, a.pins)) ed.statusLine = T("Could not save the pinned objects of the Hierarchy.");
         break;
       case A::Create: createFromHierarchyMenu(ed, a.kind); break;
       case A::EditIndividual:   // "Edit individual": isola o objeto (so ele e os filhos na Scene) e abre a janela Node

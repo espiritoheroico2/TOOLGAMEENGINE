@@ -3,7 +3,7 @@
 
 namespace editor {
 
-const tool::u8* Editor::renderView(const tool::Camera& cam, int w, int h, bool highlight, Zone zone,
+const tool::u8* Editor::renderView(const tool::Camera& cam, int w, int h, Zone zone,
                            const tool::PostFx* fx, std::size_t gameGridSlot, std::uint64_t layerMask) {
   gpuOutOwner = nullptr;   // esta vista vai sobrescrever gpu.out_
   const std::uint64_t prevLayerMask = renderLayerMask_;
@@ -31,7 +31,7 @@ const tool::u8* Editor::renderView(const tool::Camera& cam, int w, int h, bool h
     renderViewHasCpuPost_ = pendingFx_ && !gpuPostPossible();
     viewStale_ = false;
     viewSerial = ++viewSerialNext_;
-    out = renderScene(cam, w, h, highlight, vi, gameGridSlot);
+    out = renderScene(cam, w, h, vi, gameGridSlot);
     renderViewHasCpuPost_ = false;
     pendingFx_ = nullptr;
   }

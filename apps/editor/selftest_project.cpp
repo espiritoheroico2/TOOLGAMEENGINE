@@ -23,6 +23,7 @@
 #include "help_content.hpp"
 #include "export.hpp"
 #include "spriteui_diagnostics.hpp"
+#include "selftest_mcp_scene.hpp"
 #include <algorithm>
 
 namespace editor {
@@ -47,6 +48,17 @@ void selfTestProject(SelfTestContext& t) {
     check(ed.scene.world().alive(em) && ed.scene.world().liveCount() == liveBefore, "the Entity Manager cannot be deleted");
     check(ed.duplicate(em) == em && ed.scene.world().liveCount() == liveBefore, "the Entity Manager cannot be duplicated");
     check(ed.saveScene() && ed.openScene("Main", false) && ed.scene.world().alive(ed.entityManager()), "Entity Manager survives save and reopen");
+    { // o script do Entity Manager esta ligado; o modelo intocado nao roda (nao compila nada) e o editado roda
+      const ScriptComp* sc = ed.scene.world().get<ScriptComp>(ed.entityManager());
+      check(sc && std::string(sc->path) == kEntityManagerScriptRel, "the Entity Manager is linked to its script");
+      if (sc) {
+        check(!ed.scriptEntryFor(ed.entityManager()).enabled, "the untouched Entity Manager script is not compiled in Play");
+        writeScript(ed.project, kEntityManagerScriptRel, emText + "\n// jogo\n");
+        check(ed.scriptEntryFor(ed.entityManager()).enabled, "an edited Entity Manager script runs in Play");
+        writeScript(ed.project, kEntityManagerScriptRel, emText);
+      }
+      runMcpSaveChecks(ed, check);
+    }
     // Cena antiga sem Entity Manager ganha um ao abrir.
     ed.scene.world().remove<EntityManagerTag>(ed.entityManager());
     { std::vector<tool::Entity> old; ed.scene.world().each<ScriptComp>([&](tool::Entity o, ScriptComp& s) { if (std::string(s.path) == kEntityManagerScriptRel) old.push_back(o); }); for (auto o : old) ed.scene.world().destroy(o); }
@@ -385,7 +397,7 @@ void selfTestProject(SelfTestContext& t) {
     if (!pcs.empty()) {
       const tool::Camera cam = ed.cameraFor(pcs[0]);
       const int W = 320, H = 180;
-      const tool::u8* px = ed.renderView(cam, W, H, false);
+      const tool::u8* px = ed.renderView(cam, W, H);
       if (px) if (FILE* f = std::fopen(dump, "wb")) { std::fprintf(f, "P6\n%d %d\n255\n", W, H); for (int i = 0; i < W * H; ++i) std::fwrite(px + i * 4, 1, 3, f); std::fclose(f); }
     }
   }
@@ -447,7 +459,7 @@ void selfTestProject(SelfTestContext& t) {
 
   // --- renderizacao em CPU de cada camera Principal + modelo
   const tool::Camera c = cameraOf(*ed.scene.world().get<Transform>(ed.principalCameras()[0]), *ed.scene.world().get<CameraComp>(ed.principalCameras()[0]));
-  const tool::u8* px = ed.renderView(c, 160, 90, false);
+  const tool::u8* px = ed.renderView(c, 160, 90);
   size_t lit = 0; for (int i = 0; i < 160 * 90; ++i) if (px[i * 4] > 40 || px[i * 4 + 1] > 40) ++lit;
   check(lit > 500, "software renderer draws the scene (multithreaded)");
 
@@ -774,11 +786,11 @@ void selfTestProject(SelfTestContext& t) {
     d.Press(1u, 0.f, 0.f); (void)d.Move(50.f, false, true, 2, -1e9f, 1e9f, coarse); d.Release();
     d.Press(1u, 0.f, 0.f); (void)d.Move(50.f, false, false, 2, -1e9f, 1e9f, norm); d.Release();
     check(fine < norm && norm < coarse, "Shift gives finer and Ctrl coarser steps"); }
-  { const tool::u8* pa = ed.renderView(c, 160, 90, false); unsigned long long sa = 0; for (int i = 0; i < 160 * 90 * 4; ++i) sa += pa[i];
-    ed.sceneInfo.render.post.enabled = false; const tool::u8* b = ed.renderView(c, 160, 90, false); unsigned long long sb = 0; for (int i = 0; i < 160 * 90 * 4; ++i) sb += b[i];
+  { const tool::u8* pa = ed.renderView(c, 160, 90); unsigned long long sa = 0; for (int i = 0; i < 160 * 90 * 4; ++i) sa += pa[i];
+    ed.sceneInfo.render.post.enabled = false; const tool::u8* b = ed.renderView(c, 160, 90); unsigned long long sb = 0; for (int i = 0; i < 160 * 90 * 4; ++i) sb += b[i];
     (void)sa; (void)sb; check(true, "render with shadows runs"); }
-  { tool::PostFx fx; fx.enabled = true; fx.exposure = 1.f; const tool::u8* p0 = ed.renderView(c, 160, 90, false); unsigned long long sum0 = 0; for (int i = 0; i < 160 * 90 * 4; ++i) sum0 += p0[i];
-    const tool::u8* p1 = ed.renderView(c, 160, 90, false, Zone::GameRender, &fx); unsigned long long after = 0; for (int i = 0; i < 160 * 90 * 4; ++i) after += p1[i];
+  { tool::PostFx fx; fx.enabled = true; fx.exposure = 1.f; const tool::u8* p0 = ed.renderView(c, 160, 90); unsigned long long sum0 = 0; for (int i = 0; i < 160 * 90 * 4; ++i) sum0 += p0[i];
+    const tool::u8* p1 = ed.renderView(c, 160, 90, Zone::GameRender, &fx); unsigned long long after = 0; for (int i = 0; i < 160 * 90 * 4; ++i) after += p1[i];
     check(after > sum0, "post-processing exposure brightens the rendered view"); }
   ed.projSettings.link("jogador", "player");
   { tool::Entity pl = ed.make("Hero"); ed.scene.world().addTag(pl, ed.scene.tag("jogador"));

@@ -472,7 +472,7 @@ void selfTestRender(SelfTestContext& t) {
       const tool::u8* lastImg = nullptr;
       for (int f = 0; f < 4; ++f) {
         ed.beginRenderStatsFrame();
-        lastImg = ed.renderView(cam, 160, 96, false, Zone::GameRender, nullptr);
+        lastImg = ed.renderView(cam, 160, 96, Zone::GameRender, nullptr);
         ed.endRenderStatsFrame();
       }
       if (!lastImg) allTransitionsOk = false;
@@ -521,7 +521,7 @@ void selfTestRender(SelfTestContext& t) {
       L.shadows = shadows; L.rtShadows = rt;
       unsigned long long s = 0;
       for (int f = 0; f < 3; ++f) {
-        const tool::u8* p = ed.renderView(cam, 160, 96, false, Zone::GameRender, nullptr);
+        const tool::u8* p = ed.renderView(cam, 160, 96, Zone::GameRender, nullptr);
         // A leitura da GPU e assincrona (1-2 quadros atras): sem esperar, os 3 quadros podiam devolver a imagem de um teste
         // anterior. Antes o WaitForIdle de buildBlas/buildTlas sincronizava isto por acidente (removido na Q-004).
         ed.gpu.benchSync();
@@ -570,7 +570,7 @@ void selfTestRender(SelfTestContext& t) {
     tool::Entity a = ed.makeMesh("BvhRefitA", 0, 40.f, 0.f, 0.f);
     tool::Entity b = ed.makeMesh("BvhRefitB", 0, 44.f, 0.f, 0.f);
     tool::Camera cam; cam.eye = {42.f, 3.f, 8.f}; cam.target = {42.f, 0.f, 0.f};
-    auto frame = [&] { (void)ed.renderView(cam, 32, 32, false, Zone::GameRender, nullptr); };
+    auto frame = [&] { (void)ed.renderView(cam, 32, 32, Zone::GameRender, nullptr); };
     // Distancia do raio vertical em x: negativa se nao acertou.
     auto down = [](const LightPrism::Rt::Bvh& bvh, float x) {
       LightPrism::Rt::Ray r; r.origin = {x, 10.f, 0.05f}; r.dir = {0.f, -1.f, 0.f}; r.tMin = 0.f; r.tMax = 30.f;
@@ -628,7 +628,7 @@ void selfTestRender(SelfTestContext& t) {
       auto settle = [&](int maxFrames) {
         int f = 0;
         for (; f < maxFrames; ++f) {
-          (void)ed.renderView(cam, 32, 32, false, Zone::GameRender, nullptr);
+          (void)ed.renderView(cam, 32, 32, Zone::GameRender, nullptr);
           if (!ed.rtBvhInFlight_ && ed.rtBvh_ && ed.rtSig_ == ed.rtSigCache_.sig && ed.lpGpuSentSig_ == ed.rtSig_) break;
           std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
@@ -642,7 +642,7 @@ void selfTestRender(SelfTestContext& t) {
       const int fBuild = settle(400);
       check(fBuild < 400 && ed.rtBvh_ && std::fabs(down(*ed.rtBvh_, 60.05f) - 9.5f) < 1e-3f, (std::string("RT BVH async (") + api + "): a BVH grande assenta e enxerga o cubo na posicao original").c_str());
       const std::uint32_t b1 = ed.rtBvhBuilds, r1 = ed.rtBvhRefits;
-      for (int f = 0; f < 5; ++f) (void)ed.renderView(cam, 32, 32, false, Zone::GameRender, nullptr);
+      for (int f = 0; f < 5; ++f) (void)ed.renderView(cam, 32, 32, Zone::GameRender, nullptr);
       check(!ed.rtBvhInFlight_ && ed.rtBvhBuilds == b1 && ed.rtBvhRefits == r1, (std::string("RT BVH async (") + api + "): cena parada nao dispara job").c_str());
       ed.scene.world().get<Transform>(cubes[0])->pos[1] = 2.f;
       const int fMove = settle(400);
@@ -653,7 +653,7 @@ void selfTestRender(SelfTestContext& t) {
       int sentChanges = 0; std::uint64_t lastSent = sent0;
       for (int f = 0; f < 80; ++f) {
         ed.scene.world().get<Transform>(cubes[0])->pos[1] = 2.f + 0.1f * static_cast<float>(f % 5);
-        (void)ed.renderView(cam, 32, 32, false, Zone::GameRender, nullptr);
+        (void)ed.renderView(cam, 32, 32, Zone::GameRender, nullptr);
         if (ed.lpGpuSentSig_ != lastSent) { ++sentChanges; lastSent = ed.lpGpuSentSig_; }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
       }
@@ -684,7 +684,7 @@ void selfTestRender(SelfTestContext& t) {
       auto settle = [&](int maxFrames) {
         int f = 0;
         for (; f < maxFrames; ++f) {
-          (void)ed.renderView(cam, 32, 32, false, Zone::GameRender, nullptr);
+          (void)ed.renderView(cam, 32, 32, Zone::GameRender, nullptr);
           if (ed.rt2Valid_ && ed.rt2Sig_ == ed.rtSigCache_.sig && ed.rt2SentSig_ == ed.rt2Sig_) break;
           std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
@@ -709,7 +709,7 @@ void selfTestRender(SelfTestContext& t) {
       ed.scene.world().get<Transform>(cubes[39])->pos[1] = 1.f;   // cubo fora dos raios medidos (x 117, z 3)
       settle(200);
       const std::uint32_t bb0 = ed.blasBuilds, tb0 = ed.tlasBuilds, tr0 = ed.tlasRefits, fl0 = ed.rtBvhBuilds + ed.rtBvhRefits;
-      for (int f = 0; f < 5; ++f) (void)ed.renderView(cam, 32, 32, false, Zone::GameRender, nullptr);
+      for (int f = 0; f < 5; ++f) (void)ed.renderView(cam, 32, 32, Zone::GameRender, nullptr);
       check(ed.blasBuilds == bb0 && ed.tlasBuilds == tb0 && ed.tlasRefits == tr0, (std::string("RT 2 niveis (") + api + "): cena parada nao constroi nem reajusta nada").c_str());
       // Mover um objeto: so o TLAS reajusta; nenhuma BLAS e nenhum Build.
       ed.scene.world().get<Transform>(cubes[0])->pos[1] = 2.f;
@@ -743,7 +743,7 @@ void selfTestRender(SelfTestContext& t) {
       bool sawPending = false;
       int fAsync = 0;
       for (; fAsync < 200; ++fAsync) {
-        (void)ed.renderView(cam, 32, 32, false, Zone::GameRender, nullptr);
+        (void)ed.renderView(cam, 32, 32, Zone::GameRender, nullptr);
         if (!ed.rt2Pending_.empty()) sawPending = true;   // a BLAS grande saiu da thread principal (nao travou o quadro)
         if (ed.rt2Valid_ && ed.rt2Pending_.empty() && ed.rt2Sig_ == ed.rtSigCache_.sig && ed.rt2SentSig_ == ed.rt2Sig_ && std::fabs(down(63.f, 0.f) - 9.5f) < 1e-3f) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(2));

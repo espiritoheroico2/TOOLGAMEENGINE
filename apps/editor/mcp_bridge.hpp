@@ -43,6 +43,9 @@ using Backend = std::function<bool(const std::string& cmd, std::string& reply)>;
 inline constexpr const char* kNoEditorMsg =
     "editor nao esta rodando, ou o MCP esta desligado: abra o ToolEditor com --console-server";
 
+inline constexpr const char* kBusyMsg =
+    "editor ocupado: ele esta atendendo outro cliente do MCP ou do Console. Este pedido nao foi executado; tente de novo";
+
 // Valor bruto (texto JSON) da chave `key` de um objeto JSON; nullopt se nao for objeto ou nao houver a chave.
 inline std::optional<std::string_view> field(std::string_view obj, std::string_view key) {
   detail::Cursor c{obj, 0};
@@ -277,6 +280,7 @@ inline std::string handleLine(const std::string& line, const Backend& be) {
 // Sessao do editor (session-<pid>.json gravado por ConsoleServer::start).
 struct SessionInfo {
   std::string pipe, token, project;
+  std::int64_t pid = 0;   // 0 = arquivo sem pid
 };
 
 inline std::optional<SessionInfo> parseSession(std::string_view json) {
@@ -284,6 +288,10 @@ inline std::optional<SessionInfo> parseSession(std::string_view json) {
   s.pipe = strOf(field(json, "pipe")).value_or("");
   s.token = strOf(field(json, "token")).value_or("");
   s.project = strOf(field(json, "project")).value_or("");
+  if (const auto pid = field(json, "pid")) {
+    detail::Cursor c{*pid, 0};
+    if (!detail::readInt64(c, s.pid)) s.pid = 0;
+  }
   if (s.pipe.empty() || s.token.empty()) return std::nullopt;
   return s;
 }
@@ -293,6 +301,15 @@ inline std::optional<SessionInfo> parseSession(std::string_view json) {
 inline std::string lower(std::string s) {
   for (char& ch : s) { if (ch == '/') ch = '\\'; ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch))); }
   return s;
+}
+
+// Editor fechado a forca deixa o arquivo da sessao para tras; sem este filtro cada pedido tentaria todos eles.
+inline bool processAlive(std::int64_t pid) {
+  const HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(pid));
+  if (!h) return GetLastError() == ERROR_ACCESS_DENIED;
+  const bool alive = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+  CloseHandle(h);
+  return alive;
 }
 
 // Sessoes do mais recente ao mais antigo; com `project`, so as que casam (contem uma a outra, sem diferenciar caixa).
@@ -309,7 +326,7 @@ inline std::vector<SessionInfo> findSessions(const std::string& project) {
     std::stringstream ss;
     ss << f.rdbuf();
     auto s = parseSession(ss.str());
-    if (!s) continue;
+    if (!s || (s->pid > 0 && !processAlive(s->pid))) continue;
     if (!project.empty()) {
       const std::string a = lower(s->project), b = lower(project);
       if (a.find(b) == std::string::npos && b.find(a) == std::string::npos) continue;
@@ -326,17 +343,29 @@ inline std::vector<SessionInfo> findSessions(const std::string& project) {
 // Prazo total por pedido (perf.soak acima de 10 min: so pelo Console do editor). Passou dele, o editor esta preso (laco em script, caixa
 // do Windows): a ponte responde com erro em vez de travar o cliente junto. O pedido pode ter sido executado: nao repetir.
 inline constexpr DWORD kReplyTimeoutMs = 11u * 60u * 1000u;
-enum class PipeResult { Ok, NoEditor, TimedOut };
+inline constexpr DWORD kBusyWaitMs = 10u * 1000u;   // quanto esperar a vez quando outro cliente esta em atendimento
+enum class PipeResult { Ok, NoEditor, TimedOut, Busy };
+
+// Conecta ao editor, esperando a vez. `h` so vale com Ok.
+inline PipeResult openPipe(const std::string& pipe, HANDLE& h, DWORD waitMs) {
+  const std::wstring name(pipe.begin(), pipe.end());   // nome do pipe e ASCII
+  const ULONGLONG deadline = GetTickCount64() + waitMs;
+  for (int missing = 0;;) {
+    h = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+    if (h != INVALID_HANDLE_VALUE) return PipeResult::Ok;
+    const DWORD err = GetLastError();
+    // Entre um cliente e outro o servidor fecha o pipe e cria o proximo: por um instante o nome nao existe.
+    if (err != ERROR_PIPE_BUSY && (err != ERROR_FILE_NOT_FOUND || ++missing > 5)) return PipeResult::NoEditor;
+    const ULONGLONG now = GetTickCount64();
+    if (now >= deadline) return err == ERROR_PIPE_BUSY ? PipeResult::Busy : PipeResult::NoEditor;
+    if (err == ERROR_PIPE_BUSY) WaitNamedPipeW(name.c_str(), static_cast<DWORD>(deadline - now));
+    else Sleep(20);
+  }
+}
 
 inline PipeResult pipeRoundTrip(const SessionInfo& s, const std::string& request, std::string& reply, DWORD timeoutMs = kReplyTimeoutMs) {
-  const std::wstring name(s.pipe.begin(), s.pipe.end());   // nome do pipe e ASCII
   HANDLE h = INVALID_HANDLE_VALUE;
-  for (int tries = 0; tries < 2; ++tries) {
-    h = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
-    if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_PIPE_BUSY) break;
-    WaitNamedPipeW(name.c_str(), 2000);   // outro cliente em atendimento
-  }
-  if (h == INVALID_HANDLE_VALUE) return PipeResult::NoEditor;
+  if (const PipeResult opened = openPipe(s.pipe, h, (std::min)(timeoutMs, kBusyWaitMs)); opened != PipeResult::Ok) return opened;
   OVERLAPPED ov{};
   ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   const ULONGLONG deadline = GetTickCount64() + timeoutMs;
@@ -392,6 +421,7 @@ inline int run(const std::string& project) {
       }
       const PipeResult r = pipeRoundTrip(s, req, reply);
       if (r == PipeResult::Ok) return true;
+      if (r == PipeResult::Busy) { reply = kBusyMsg; return false; }
       if (r == PipeResult::TimedOut) {
         reply = "o editor nao respondeu no prazo; o comando pode ter sido executado. Veja a janela do editor antes de repetir";
         return false;

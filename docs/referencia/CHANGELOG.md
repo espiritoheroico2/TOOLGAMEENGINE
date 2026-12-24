@@ -5,6 +5,26 @@
 
 > Nas entradas antigas, nomes e caminhos de documentos são históricos: os concluídos foram arquivados em 22/12/2026 (ver [`../00_INDICE.md`](../00_INDICE.md)).
 
+## Não lançado — 2026-12-24, terceiro lote (Hierarchy, Scene, scripts e MCP)
+
+**Estado:** `Release` sem erros (build 27); `ctest` de CPU 163 de 163 e de GPU 18 de 18; SpriteUI 47 de 47; `tool_physics_tests` 168 de 168; autoteste do editor com 1.427 verificações, sem falha; imagens dos passes idênticas nas três APIs no build 20 (3 cenas não suportadas no OpenGL), sem nova comparação depois. `Core.SingleThread` falhou uma vez, com três baterias rodando juntas; repetido quatro vezes, passou, e a causa não foi achada. Na tela (Vulkan, tema escuro), com cliques simulados: cadeado, ícone preso, busca, `help`, os três destaques, segurar e tocar o Alt. **Não visto:** girar a câmera com o Alt e um mouse de verdade, o tema claro e o contorno no Bistro.
+
+- **Cadeado vale para os filhos:** trancar um objeto tranca tudo dentro dele. O filho herda: ao destrancar o pai, cada um volta ao estado que tinha. Trancado não se move, não se apaga e não muda de pai. Na lista, o cadeado herdado aparece apagado.
+- **Destaque do selecionado:** botão "Selection" na barra da Scene, com contorno (padrão), caixa ou nada. Quem tinha desligado o contorno antigo continua sem destaque. O objeto selecionado não fica mais 25% mais claro.
+- **Busca na Hierarchy:** por nome ou por ícone (`tri`, `quad`, `circle`, `ring`, `diamond`, `dots`, `mesh`, `script`). `help` escreve as regras no Console. Áudio e partículas ganharam ícones próprios.
+- **Ícone que prende:** clicar no ícone deixa o objeto recolhido, com nome e borda amarelos, até outro clique. Fica guardado em `hierarchy_pins.json`, no projeto.
+- **Alt:** segurar olha em volta e soltar volta ao normal; um toque liga o modo livre, como antes. Sair com Alt agora funciona mesmo com o mouse fora da Scene.
+- **Scripts:** comando dado ao próprio objeto acerta sempre ele, mesmo com nomes repetidos ([Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md), etapa 1). A interface dos scripts subiu para a versão 6: cada um é recompilado uma vez, no próximo Play.
+- **Newtoon:** pai inexistente no ragdoll é recusado; chassi inexistente e NaN na pose, velocidade ou força agora aparecem em `LastError()`. O editor ainda não mostra esse aviso.
+- **Juiz:** Newtoon ([005](../processos/005_NEWTOON_JUNTAS_E_DIVISAO.md)) e Light Prism ([007](../processos/007_LIGHT_PRISM.md)) **reprovadas**. Na Light Prism nada foi corrigido ainda.
+- **MCP testado na prática** ([plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md), seções 3.1 e 3.2): montou cena, boneco e um mini-jogo em C++, e revelou sete defeitos.
+- **MCP corrigido (BUG-281 a 287):** salvar por cima de outra cena pede confirmação; script editado no Play vale assim que compila; conferir script não trava mais o editor (de 7,3 s para 0,2 s na maior pausa medida); editor atendendo outro cliente responde "ocupado"; número que não cabe é recusado; `.tool.cpp` é sempre conferido como C++; o Entity Manager roda o script dele quando você o edita. Provado pelo MCP numa cópia de projeto: as mesmas checagens falhavam antes.
+- **16 comandos novos no Console e no MCP** ([plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md), seção 3.3): ligar, conferir e configurar scripts; mudar qualquer propriedade gravada na cena; tags; ler o Console; pausar; capturar a janela. Um jogo simples foi montado e jogado só por eles.
+- **Leitura da cena** ajusta valores sem sentido em malha, luz, câmera e áudio (BUG-290). Nenhuma cena de `Meu Jogo2` nem de `samples` tinha valor assim.
+- **Janela de confirmação** mostra a mensagem inteira, em mais de uma linha se precisar (BUG-289).
+
+Limites conhecidos: o contorno aparece através de paredes; objeto com mais de 60 mil triângulos usa a caixa.
+
 ## Não lançado — 2026-12-24, segundo lote (Controle de veículo, helicóptero e simulação avançada)
 
 **Estado:** build 19 em `Release` sem erros; `ctest` de CPU 159 de 159 e de GPU 18 de 18; testes da SpriteUI 47 de 47; `tool_physics_tests` 165 de 165; autoteste do editor com 1.368 verificações, sem falha; imagens dos passes idênticas nas três APIs (3 cenas não suportadas no OpenGL). Na tela (Vulkan) foram vistos: os dois modos do helicóptero, carro realista, atropelamento do boneco, barco e o Inspector dos três componentes novos; na moto e no avião, só as posições foram conferidas. **Não verificado:** dirigir com o teclado de verdade (o autoteste simula as teclas), a ajuda nova na tela e o Inspector de Junta, Roda e Ragdoll. O teste de tempo que converte 30 fluxos do Narrative estourou o limite uma vez com quatro partes em paralelo; sozinho, passou.

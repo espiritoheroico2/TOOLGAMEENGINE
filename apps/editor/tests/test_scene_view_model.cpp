@@ -89,6 +89,16 @@ void TestSegmentClipsBehindCamera() {
   CHECK(!proj.segment({0, 0, 20.f}, {1, 0, 30.f}, a, b));   // os dois atras
 }
 
+// Triangulo recortado no plano da camera: um canto atras vira quadrilatero, dois atras viram triangulo menor.
+void TestTriangleClipsBehindCamera() {
+  const Projection proj = Projection::make(TestCamera(), kArea);
+  Pixel p[4]{};
+  CHECK(proj.clipTriangle({0, 0, 0}, {1, 0, 0}, {0, 1, 0}, p) == 3 && Within1px(p[0], ExpectedPixel({0, 0, 0})));
+  CHECK(proj.clipTriangle({0, 0, 0}, {1, 0, 0}, {0, 0, 20.f}, p) == 4);
+  CHECK(proj.clipTriangle({0, 0, 0}, {1, 0, 20.f}, {0, 0, 20.f}, p) == 3);
+  CHECK(proj.clipTriangle({0, 0, 20.f}, {1, 0, 20.f}, {0, 1, 20.f}, p) == 0);
+}
+
 // Mouse sobre a ponta do eixo X escolhe X; longe de tudo nao escolhe nada; escala no centro escolhe Center.
 void TestHitTestPicksHandle() {
   const Projection proj = Projection::make(TestCamera(), kArea);
@@ -266,6 +276,7 @@ int main() {
   TestProjectionMatchesObjectWithinOnePixel();
   TestGizmoCenterIsObjectPixel();
   TestSegmentClipsBehindCamera();
+  TestTriangleClipsBehindCamera();
   TestHitTestPicksHandle();
   TestRingHitAndStrokeCount();
   TestDragAlongAxisFollowsMouse();

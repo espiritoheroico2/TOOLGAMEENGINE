@@ -48,6 +48,14 @@ Há build em andamento: **não editar código, ajuda nem traduções**. Entregar
 - Script é **opcional** por objeto. A etapa 2 não pode impedir o futuro "sistema com complemento por entidade" ([plano 04](../planos/04_PLANO_ECS_FISICA_E_ESCALA.md), seção 8): o estado `T` fica separado da chamada, para um sistema poder percorrer vários de uma vez.
 - Narrative: plano [003](003_NARRATIVE_BLOCOS_QUE_NAO_RODAM.md).
 
+### Etapa 1: feita em 24/12, compilada e testada no Play
+
+- D2: `tool::Object self(ctx)` e `ctx->name` passado como alvo vão por índice e geração (`ctx->selfRef`, **ABI 6**, campo no fim da struct). Outro texto continua sendo busca por nome, como antes.
+- D4: o objeto achado na checagem é reaproveitado na aplicação (conferido por nome, vida e dormência). `lookupPos` e as leituras seguem com uma busca por chamada.
+- D5: a busca por nome usa `eachRead` e não sobe a versão de `Name`.
+- Código: `apps/editor/script_targets.hpp` (novo, sem dependência do editor). O `editor_script_api.cpp` não foi preciso.
+- Testes: 9 de `test_script_objects.cpp` e o de limpeza passam fora do repositório. `selftest_script_targets.hpp` roda no autoteste, no Play de verdade, e passa. O tempo da busca não foi medido de novo.
+
 ## 6. Aceite
 
 - Script que compila hoje continua compilando e fazendo o mesmo.

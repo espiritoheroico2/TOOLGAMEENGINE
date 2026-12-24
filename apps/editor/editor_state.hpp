@@ -16,6 +16,7 @@
 #include "device_recovery.hpp"   // decisao apos perder o dispositivo grafico
 #include "dev_flags.hpp"
 #include "drs.hpp"          // resolucao dinamica (Q-013)
+#include "selection_style.hpp"
 #include "sprite_paint_store.hpp"   // pintura do Sprite Editor (camadas, undo, PNG) e pinturas nao salvas de outras imagens
 #include "sprite_anim.hpp"    // clipes de animacao, pontos nomeados e JSON do asset do sprite (Q-213)
 #include "sprite_slicing.hpp" // recortes, pivo, colisor 2D, validacao e JSON do Sprite Editor (plano 53)
@@ -43,6 +44,7 @@
 #include "config_preset.hpp"   // config (render + fisica) por cena: aplicada ao abrir a cena
 #include "project_settings.hpp"
 #include "script.hpp"
+#include "entity_manager_script.hpp"
 #include "script_vars.hpp"
 #include "script_host.hpp"
 #include "input_map.hpp"
@@ -446,7 +448,7 @@ struct Editor {
   float yaw = 0.6f, pitch = 0.35f, dist = 9.f;
   tool::Vec3 target{0, 0.5f, 0};
   bool showGridScene = true, showGridGame = false, showGizmos = true;
-  bool showSelectionOutline = true;   // contorno laranja do objeto selecionado na cena (pode desligar no Settings)
+  SelectionStyle selectionStyle = SelectionStyle::Outline;   // destaque do selecionado na Scene (barra da Scene e Settings)
   bool showPostInScene = true; // aplicar o pos-processamento GLOBAL tambem na janela Scene
   bool sceneGameMode = false;  // Scene: usar culling/layers/post-fx da camera principal do jogo (sem grade/gizmos)
   tool::render::FrameRenderStats renderFrameStats;
@@ -736,7 +738,7 @@ struct Editor {
   bool gpuMotion = false;             // pedido (--gpu-motion)
   bool gpuMotionLive_ = false;        // a cena persistente esta valendo na ultima vista
   double gpuMotionTime_ = 0.0;        // tempo uniforme T (s) enviado ao compute; avanca em tickMovers
-  std::array<std::uint64_t, 9> gpuMotionKey_{};   // versoes/estado que geraram a cena persistente atual
+  std::array<std::uint64_t, 8> gpuMotionKey_{};   // versoes/estado que geraram a cena persistente atual
   bool gpuMotionKeyValid_ = false;
   std::vector<tool::Entity> gpuCpuList_;          // entidades que a cena persistente NAO cobre (translucidas, selecionada, com sombra, emissivas): a CPU as desenha
   bool gpuMotionBuildFailed_ = false;
@@ -1405,12 +1407,7 @@ struct Editor {
     std::vector<tool::Entity> extra;   // copias da marca (cena editada a mao): so o primeiro vale
     w.each<EntityManagerTag>([&](tool::Entity e, EntityManagerTag&) { if (e != em) extra.push_back(e); });
     for (tool::Entity e : extra) w.remove<EntityManagerTag>(e);
-    // O Entity Manager roda 100% em C++ nativo: remove ScriptComp .js legado de cenas antigas salvas.
-    if (const ScriptComp* sc = w.get<ScriptComp>(em)) {
-      const std::string sp(sc->path);
-      if (sp.size() >= 3 && sp.compare(sp.size() - 3, 3, ".js") == 0) w.remove<ScriptComp>(em);
-    }
-    (void)ensureEntityManagerScript(project);
+    linkEntityManagerScript(project, w, em);
     return em;
   }
   // [visible] (M9): relÃª o script do objeto e atualiza as variaveis do Inspector (so reanalisa se o arquivo mudou).
@@ -1936,7 +1933,7 @@ struct Editor {
     return hs;
   }
 
-  // Renderiza a cena para um buffer RGBA w*h. `highlight` realca o objeto selecionado (so na janela Scene).
+  // Renderiza a cena para um buffer RGBA w*h.
   // `zone` = onde contar o tempo no Profiler; `fx` = pos-processamento a aplicar na imagem pronta (nullptr = nenhum).
   // ---- Sondas de reflexo (plano 43, escopo 2) ----
   // Uma entrada por sonda. A captura anda uma face por quadro (nextFace); o atlas vai para a GPU com updateTexture (sem criar
@@ -2049,7 +2046,7 @@ struct Editor {
   }
   std::chrono::steady_clock::time_point rtViewSeen_[2]{};
 
-  const tool::u8* renderView(const tool::Camera& cam, int w, int h, bool highlight, Zone zone = Zone::SceneRender,
+  const tool::u8* renderView(const tool::Camera& cam, int w, int h, Zone zone = Zone::SceneRender,
                              const tool::PostFx* fx = nullptr, std::size_t gameGridSlot = 0, std::uint64_t layerMask = ~0ull);
 
 private:
@@ -2093,9 +2090,9 @@ private:
     return {px[0] / 255.f, px[1] / 255.f, px[2] / 255.f, px[3] / 255.f};
   }
   std::string matRoot_;   // raiz do projeto em string (atualizada em renderScene): evita converter o caminho a cada objeto
-  // Material de um MeshRenderer (campos locais + material do projeto + texturas). `highlightSel` realca o objeto selecionado.
+  // Material de um MeshRenderer (campos locais + material do projeto + texturas).
   // Fonte unica: o desenho da CPU (renderScene) e o Entity Manager (em_sync.hpp) usam esta funcao, entao os dois desenham igual.
-  tool::Material materialFor(tool::Entity e, const MeshRenderer& mr, MaterialMemo& memo, bool highlightSel) {
+  tool::Material materialFor(tool::Entity e, const MeshRenderer& mr, MaterialMemo& memo) {
     tool::Material m{{mr.color[0], mr.color[1], mr.color[2]}, mr.roughness, mr.metallic, mr.castShadow, mr.receiveShadow};
     m.emissive = emissionOf(mr); m.opacity = mr.opacity; applyFog(m, mr);
     // Com material atribuido (e encontrado) ele manda em cor, rugosidade, metalico, emissao e opacidade; sem ele, campos locais.
@@ -2139,11 +2136,10 @@ private:
       if (const char* tex = textureOf(mr, ma); tex[0]) m.albedoMap = static_cast<decltype(m.albedoMap)>(memoLookup(memo.tex, tex, [&]() -> const void* { return lib.textureAsync(tex); }));
       if (const char* nm = ma ? normalMapOf(ma) : mr.normalMapPath(); nm[0]) m.normalMap = static_cast<decltype(m.normalMap)>(memoLookup(memo.nm, nm, [&]() -> const void* { return lib.textureAsync(nm); }));   // normal map (nullptr se nao carregou)
     }
-    if (highlightSel && e == selected) m.albedo = m.albedo * 1.25f;
     return m;
   }
 
-  const tool::u8* renderScene(const tool::Camera& cam, int w, int h, bool highlight, int vi, std::size_t gameGridSlot) {
+  const tool::u8* renderScene(const tool::Camera& cam, int w, int h, int vi, std::size_t gameGridSlot) {
     renderIsolated_ = vi == 0;
     struct IsoGuard { bool& f; ~IsoGuard() { f = false; } } isoGuard{renderIsolated_};
     casterHashFrameValid_ = false;
@@ -2206,7 +2202,7 @@ private:
       applyLocalSssToMaterial(e, mr, m);
     };
     auto material = [&](tool::Entity e, const MeshRenderer& mr) {
-      tool::Material m = materialFor(e, mr, memo, highlight);
+      tool::Material m = materialFor(e, mr, memo);
       applyLocalSss(e, mr, m);
       return m;
     };
@@ -2234,7 +2230,6 @@ private:
           if (override && override->texture[0]) m.albedoMap = lib.texture(override->texture);
           else if (singlePart && mr.textureId != 0) m.albedoMap = lib.texture(mr.texturePath());
           if (singlePart && mr.normalMapId != 0) { m.normalMap = lib.texture(mr.normalMapPath()); m.normalStrength = mr.normalStrength; }
-          if (highlight && e == selected) m.albedo = m.albedo * 1.25f;
           applyLocalSss(e, mr, m);
           fn(pickMesh(part.meshRef(), e, cam), m);
         }
@@ -2799,20 +2794,20 @@ private:
     tool::CpuPassScope motionCpu(gpuDev.get(), "prep:gpu motion");   // medidor do preparo (spikes.log)
     if (gpuMotion && apiActive != 0 && gpu.persistentSupported()) {
       const auto& cw = std::as_const(scene.world());
-      const std::array<std::uint64_t, 9> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<PlanarMirrorComp>() * 0x9E3779B97F4A7C15ull), playing ? 0ull : cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<MoverComp>(),
+      const std::array<std::uint64_t, 8> key = {cw.structuralEpoch(), cw.epochOf<MeshRenderer>() ^ (cw.epochOf<PlanarMirrorComp>() * 0x9E3779B97F4A7C15ull), playing ? 0ull : cw.epochOf<Transform>(), cw.epochOf<Parent>(), cw.epochOf<MoverComp>(),
                                                 cw.epochOf<Inactive>(), (static_cast<std::uint64_t>(selected.index) << 32) | selected.generation,
-                                                highlight ? 1ull : 0ull, static_cast<std::uint64_t>(vi)};
+                                                static_cast<std::uint64_t>(vi)};
       if (!gpuMotionKeyValid_ || key != gpuMotionKey_ || (gpuMotionLive_ && !gpu.persistentReady())) {
         std::vector<tool::GpuRenderer::PersistentItem> items;
         items.reserve(cw.count<MeshRenderer>());
         gpuCpuList_.clear();
-        // Quem a cena persistente ainda NAO cobre fica na lista da CPU: translucidos, espelhos planares, selecionado em destaque, quem projeta sombra
+        // Quem a cena persistente ainda NAO cobre fica na lista da CPU: translucidos, espelhos planares, o selecionado (previa do arrasto de malha), quem projeta sombra
         // (o passe de sombras so le os Draw da CPU) e quem emite (passe de emissao/bloom). O resto vai para a GPU.
         const bool shadowPasses = shadows || !lf.shadowLights.empty();
         scene.world().eachRead<MeshRenderer, Transform>([&](tool::Entity e, const MeshRenderer& mr, const Transform& tr) {
           if (cw.has<Inactive>(e) || hiddenInView(e)) return;
           const tool::Vec3 em = emissionOf(mr);
-          if (mr.opacity < 1.f || mr.shape == kSpriteShape || cw.has<PlanarMirrorComp>(e) || cw.has<MeshImportFix>(e) || (highlight && e == selected) || (mr.castShadow && shadowPasses) || em.x > 0.f || em.y > 0.f || em.z > 0.f) { gpuCpuList_.push_back(e); return; }
+          if (mr.opacity < 1.f || mr.shape == kSpriteShape || cw.has<PlanarMirrorComp>(e) || cw.has<MeshImportFix>(e) || e == selected || (mr.castShadow && shadowPasses) || em.x > 0.f || em.y > 0.f || em.z > 0.f) { gpuCpuList_.push_back(e); return; }
           tool::Mat4 wm = worldMat(e);
           float motion[4] = {0.f, 0.f, 0.f, 0.f};
           if (const MoverComp* mv = cw.get<MoverComp>(e)) {

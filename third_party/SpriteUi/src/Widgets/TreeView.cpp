@@ -2,10 +2,30 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <utility>
 
 namespace ToolEngine::SpriteUi::Widgets {
 
-// Adicionar um no reconstroi as linhas (O(n)). Monte a arvore antes do laco de quadros.
+void TreeControl::Assign(std::vector<TreeNodeSpec> nodes) {
+    nodes_.clear();
+    roots_.clear();
+    selected_ = NoControlIndex;
+    nodes_.reserve(nodes.size());
+    for (TreeNodeSpec& spec : nodes) {
+        const std::size_t index = nodes_.size();
+        const bool parentValid = spec.parent < index;
+        Node node;
+        node.label = std::move(spec.label);
+        node.parent = parentValid ? spec.parent : NoControlIndex;
+        node.expanded = spec.expanded;
+        nodes_.push_back(std::move(node));
+        (parentValid ? nodes_[spec.parent].children : roots_).push_back(index);
+    }
+    for (Node& node : nodes_) node.expanded = node.expanded && !node.children.empty(); // folha nao expande
+    RebuildRows();
+}
+
+// Adicionar um no reconstroi as linhas (O(n)). Para montar uma arvore grande, use Assign.
 std::size_t TreeControl::AddNode(std::string label, std::size_t parent) {
     const bool parentValid = parent != NoControlIndex && parent < nodes_.size();
     const std::size_t index = nodes_.size();

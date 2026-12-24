@@ -2,6 +2,7 @@
 // O corpo saiu de console_commands.hpp sem mudar as linhas; so o cabecalho de cada metodo e novo.
 // Ordem de registro = ordem das chamadas em registerCommands (nao reordenar: o help e a lista dependem dela).
 #include "console_commands.hpp"
+#include "lock_state.hpp"
 
 namespace editor {
 
@@ -17,6 +18,8 @@ void ConsoleHost::registerCommands() {
   registerEcsPhysicsCommands();
 
   scene_cmds::registerSceneCommands(reg_, ed_);
+  registerScriptCommands();
+  registerDiagCommands();
   registerWorldBuilderCommands(reg_, ed_);   // wb.build/rebuild/clear/stats/lock_statics + recusas das fases futuras
 }
 
@@ -79,6 +82,7 @@ void ConsoleHost::registerReadCommands() {
     add(w.has<JointComp>(found), "Joint"); add(w.has<VehicleEngineComp>(found), "VehicleEngine"); add(w.has<WheelComp>(found), "Wheel");
     add(w.has<VehicleControllerComp>(found), "VehicleController"); add(w.has<VehicleEngineAdvancedComp>(found), "VehicleEngineAdvanced"); add(w.has<VehicleControllerAdvancedComp>(found), "VehicleControllerAdvanced");
     add(w.has<RagdollComp>(found), "Ragdoll"); add(w.has<Inactive>(found), "Inactive");
+    add(lockSource(w, found) == LockSource::Own, "Locked"); add(lockSource(w, found) == LockSource::Parent, "Locked (parent)");
     comps += "]";
     auto v3 = [&](const float* a) { return "[" + jn(a[0]) + "," + jn(a[1]) + "," + jn(a[2]) + "]"; };
     std::string mr = "null", mrText;
@@ -643,6 +647,12 @@ void ConsoleHost::registerEcsPhysicsCommands() {
     editor::touchAssets();
     std::string codingStatus = "not_open";
     if (ed_.onMcpFileChanged) codingStatus = ed_.onMcpFileChanged(ed_.project.root / fr.path, "undo");
+    scriptChanged(fr.path, false);
+    if (const auto edit = std::exchange(scriptEdit_, std::nullopt); edit && ed_.playing) {   // o Play volta junto com o arquivo
+      ScriptCheckJob job;
+      job.path = edit->path;
+      scriptJobs_.start(std::move(job), edit->source);
+    }
     const std::string data = "{\"reverted\":true,\"path\":" + q(fr.path) + ",\"codingNotified\":" + q(codingStatus) + "}";
     return okText("file.undo: revertido " + fr.path + " (coding: " + codingStatus + ")", data);
   }});

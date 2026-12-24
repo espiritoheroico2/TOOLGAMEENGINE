@@ -4,6 +4,7 @@
 
 
 #include "console_cmd.hpp"
+#include "console_scene_util.hpp"
 #include "ecs_test.hpp"      // worldToParentLocal
 #include "editor_hier.hpp"   // decomposeTRS
 #include "scenes_ops.hpp"
@@ -22,127 +23,7 @@
 
 namespace editor::scene_cmds {
 
-
-using console_cmd::Arg;
-using console_cmd::Command;
-using console_cmd::Parsed;
-using console_cmd::Perm;
-using console_cmd::Result;
-using console_cmd::fail;
-using console_cmd::jsonEscape;
-using console_cmd::okText;
-
 namespace detail {
-
-inline std::string trim(std::string_view s) {
-  std::size_t a = 0;
-  while (a < s.size() && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
-  std::size_t b = s.size();
-  while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
-  return std::string(s.substr(a, b - a));
-}
-
-inline std::string lower(std::string_view s) {
-  std::string out;
-  out.reserve(s.size());
-  for (char c : s) out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-  return out;
-}
-
-inline bool parseInt(std::string_view s, long long& out) {
-  const std::string t = trim(s);
-  if (t.empty()) return false;
-  char* end = nullptr;
-  const long long v = std::strtoll(t.c_str(), &end, 10);
-  if (end == t.c_str() || *end != '\0') return false;
-  out = v;
-  return true;
-}
-
-inline bool parseNum(std::string_view s, double& out) {
-  const std::string t = trim(s);
-  if (t.empty()) return false;
-  char* end = nullptr;
-  const double v = std::strtod(t.c_str(), &end);
-  if (end == t.c_str() || *end != '\0' || !std::isfinite(v)) return false;
-  out = v;
-  return true;
-}
-
-inline bool parseBool01(std::string_view s, bool& out) {
-  const std::string t = lower(trim(s));
-  if (t == "1" || t == "true" || t == "on") { out = true; return true; }
-  if (t == "0" || t == "false" || t == "off") { out = false; return true; }
-  return false;
-}
-
-using console_cmd::jb;
-using console_cmd::jn;
-using console_cmd::q;
-
-inline std::string v3Json(const float v[3]) {
-  return "[" + jn(v[0]) + "," + jn(v[1]) + "," + jn(v[2]) + "]";
-}
-
-inline const std::string* arg(const Parsed& p, std::initializer_list<const char*> order, const char* target) {
-  std::size_t posIdx = 0;
-  for (const char* name : order) {
-    const auto it = p.named.find(name);
-    const std::string* val = nullptr;
-    if (it != p.named.end()) val = &it->second;
-    else if (posIdx < p.pos.size()) val = &p.pos[posIdx++];
-    if (std::string_view(name) == target) return val;
-  }
-  return nullptr;
-}
-
-// Resolve objeto por nome exato ou por indice ("12" ou "#12"); nome tem prioridade se existir.
-inline bool resolveTarget(Editor& ed, std::string_view raw, tool::Entity& out, std::string& err) {
-  const std::string key = trim(raw);
-  if (key.empty()) { err = "alvo vazio"; return false; }
-  auto& w = ed.scene.world();
-  bool found = false;
-  w.eachRead<Name>([&](tool::Entity e, const Name& nm) {
-    if (!found && key == nm.text) { out = e; found = true; }
-  });
-  if (found) return true;
-
-  std::string_view num = key;
-  if (!num.empty() && num[0] == '#') num.remove_prefix(1);
-  long long idx = -1;
-  if (parseInt(num, idx) && idx >= 0 && idx <= 0xFFFFFFFFll) {
-    const auto u = static_cast<std::uint32_t>(idx);
-    if (w.aliveIndex(u)) {
-      const tool::Entity cand{u, w.generationAt(u)};
-      if (w.alive(cand)) { out = cand; return true; }
-    }
-  }
-  err = "objeto nao encontrado: " + key;
-  return false;
-}
-
-inline std::string entityName(const tool::World& w, tool::Entity e) {
-  if (!w.alive(e)) return {};
-  const Name* nm = w.get<Name>(e);
-  return nm ? std::string(nm->text) : std::string();
-}
-
-// Garante estado base no UndoStack caso a sessao ainda nao tenha chamado undoReset (ex.: testes headless).
-inline void beginSceneEdit(Editor& ed) {
-  if (!ed.playing && ed.undoStack.current().data.empty()) ed.undoReset();
-}
-
-// Registra a edicao no mesmo caminho de Ctrl+Z e pede redesenho das vistas.
-inline void commitSceneEdit(Editor& ed) {
-  if (!ed.playing) ed.undoStack.commit(ed.captureState());
-  ed.requestViews();
-}
-
-inline bool sceneDirty(Editor& ed) {
-  if (ed.settingsDirty) return true;
-  if (ed.undoStack.current().data.empty()) return false;
-  return ed.undoStack.canUndo() || ed.undoStack.current().data != ed.captureState().data;
-}
 
 struct CompDesc {
   const char* name;
@@ -262,16 +143,23 @@ static void registerSceneFileCommands(console_cmd::Registry& reg, Editor& ed) {
   reg.add(Command{"scene.save", "scene", "salva a cena atual (ou com outro nome)", Perm::Edit,
                   {Arg{"name", false, "nome opcional da cena"}},
                   [E](const Parsed& p) -> Result {
+    const std::string before = E->sceneInfo.name;
     if (const std::string* nm = arg(p, {"name"}, "name")) {
       if (!safeName(*nm)) return fail("bad_arg", "nome de cena invalido: " + *nm);
       E->sceneInfo.name = *nm;
     }
     if (!safeName(E->sceneInfo.name)) return fail("missing_arg", "cena sem nome; informe name");
     const bool ok = E->saveScene();
+    if (!ok) E->sceneInfo.name = before;   // nada foi salvo: a cena aberta continua sendo a mesma
     if (!ok) return fail("error", E->statusLine.empty() ? "falha ao salvar cena" : E->statusLine);
     const std::string path = E->project.scenePath(E->sceneInfo.name).generic_string();
     return okText("scene.save: " + E->sceneInfo.name,
                   "{\"name\":" + q(E->sceneInfo.name) + ",\"path\":" + q(path) + ",\"saved\":true}");
+  }, [E](const Parsed& p) -> std::string {   // salvar com o nome de OUTRA cena apaga a outra
+    const std::string* nm = arg(p, {"name"}, "name");
+    std::error_code ec;
+    if (!nm || !safeName(*nm) || *nm == E->sceneInfo.name || !std::filesystem::exists(E->project.scenePath(*nm), ec)) return {};
+    return F("The scene \"%s\" already exists and will be replaced.", nm->c_str());
   }});
 
   // fechamento: exigir confirmacao quando a cena atual estiver suja e force != 1
@@ -358,7 +246,7 @@ static void registerObjectCommands(console_cmd::Registry& reg, Editor& ed) {
     const char* axes[3] = {"x", "y", "z"};
     for (int i = 0; i < 3; ++i) {
       if (const std::string* s = arg(p, {"name", "shape", "x", "y", "z", "parent"}, axes[i])) {
-        if (!parseNum(*s, xyz[i])) return fail("bad_arg", std::string(axes[i]) + ": numero esperado");
+        if (!parseNum(*s, xyz[i])) return fail("bad_arg", std::string(axes[i]) + ": numero invalido ou grande demais");
       }
     }
 
@@ -514,7 +402,7 @@ static void registerObjectCommands(console_cmd::Registry& reg, Editor& ed) {
     const char* axes[3] = {"x", "y", "z"};
     for (int i = 0; i < 3; ++i) {
       if (const std::string* s = arg(p, {"target", "name", "x", "y", "z"}, axes[i])) {
-        if (!parseNum(*s, xyz[i])) return fail("bad_arg", std::string(axes[i]) + ": numero esperado");
+        if (!parseNum(*s, xyz[i])) return fail("bad_arg", std::string(axes[i]) + ": numero invalido ou grande demais");
         hasPos[i] = true;
       }
     }
@@ -668,7 +556,7 @@ static void registerTransformCommands(console_cmd::Registry& reg, Editor& ed) {
     const char* axes[3] = {"x", "y", "z"};
     for (int i = 0; i < 3; ++i) {
       const std::string* s = arg(p, {"target", "x", "y", "z", "space"}, axes[i]);
-      if (!s || !parseNum(*s, v[i])) return fail("bad_arg", std::string(axes[i]) + ": numero esperado");
+      if (!s || !parseNum(*s, v[i])) return fail("bad_arg", std::string(axes[i]) + ": numero invalido ou grande demais");
     }
     bool worldSpace = false;
     if (const std::string* sp = arg(p, {"target", "x", "y", "z", "space"}, "space")) {
@@ -682,14 +570,12 @@ static void registerTransformCommands(console_cmd::Registry& reg, Editor& ed) {
     Transform* t = E->scene.world().get<Transform>(e);
     if (!t) return fail("error", "objeto sem Transform");
 
-    beginSceneEdit(*E);
-    const float wpos[3] = {static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])};
+    float next[3] = {static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])};
     const tool::Entity par = E->parentOf(e);
-    if (worldSpace && E->scene.world().alive(par)) {
-      worldToParentLocal(E->worldMat(par), wpos, t->pos);
-    } else {
-      t->pos[0] = wpos[0]; t->pos[1] = wpos[1]; t->pos[2] = wpos[2];
-    }
+    if (worldSpace && E->scene.world().alive(par)) worldToParentLocal(E->worldMat(par), next, next);
+    if (!finite3(next)) return fail("bad_arg", "o resultado passa do limite de um numero da engine");
+    beginSceneEdit(*E);
+    std::copy_n(next, 3, t->pos);
     commitSceneEdit(*E);
     return okText("transform.set_pos: " + v3Json(t->pos),
                   "{\"index\":" + std::to_string(e.index) + ",\"pos\":" + v3Json(t->pos) + "}");
@@ -704,7 +590,7 @@ static void registerTransformCommands(console_cmd::Registry& reg, Editor& ed) {
     const char* axes[3] = {"dx", "dy", "dz"};
     for (int i = 0; i < 3; ++i) {
       const std::string* s = arg(p, {"target", "dx", "dy", "dz", "space"}, axes[i]);
-      if (!s || !parseNum(*s, d[i])) return fail("bad_arg", std::string(axes[i]) + ": numero esperado");
+      if (!s || !parseNum(*s, d[i])) return fail("bad_arg", std::string(axes[i]) + ": numero invalido ou grande demais");
     }
     bool worldSpace = false;
     if (const std::string* sp = arg(p, {"target", "dx", "dy", "dz", "space"}, "space")) {
@@ -718,15 +604,14 @@ static void registerTransformCommands(console_cmd::Registry& reg, Editor& ed) {
     Transform* t = E->scene.world().get<Transform>(e);
     if (!t) return fail("error", "objeto sem Transform");
 
-    beginSceneEdit(*E);
     const tool::Entity par = E->parentOf(e);
-    if (worldSpace && E->scene.world().alive(par)) {
-      const tool::Vec3 wp = E->worldPos(e);
-      const float nextW[3] = {wp.x + static_cast<float>(d[0]), wp.y + static_cast<float>(d[1]), wp.z + static_cast<float>(d[2])};
-      worldToParentLocal(E->worldMat(par), nextW, t->pos);
-    } else {
-      t->pos[0] += static_cast<float>(d[0]); t->pos[1] += static_cast<float>(d[1]); t->pos[2] += static_cast<float>(d[2]);
-    }
+    const bool viaWorld = worldSpace && E->scene.world().alive(par);
+    const tool::Vec3 from = viaWorld ? E->worldPos(e) : tool::Vec3{t->pos[0], t->pos[1], t->pos[2]};
+    float next[3] = {from.x + static_cast<float>(d[0]), from.y + static_cast<float>(d[1]), from.z + static_cast<float>(d[2])};
+    if (viaWorld) worldToParentLocal(E->worldMat(par), next, next);
+    if (!finite3(next)) return fail("bad_arg", "o resultado passa do limite de um numero da engine");
+    beginSceneEdit(*E);
+    std::copy_n(next, 3, t->pos);
     commitSceneEdit(*E);
     return okText("transform.translate: " + v3Json(t->pos),
                   "{\"index\":" + std::to_string(e.index) + ",\"pos\":" + v3Json(t->pos) + "}");
@@ -741,7 +626,7 @@ static void registerTransformCommands(console_cmd::Registry& reg, Editor& ed) {
     const char* axes[3] = {"x", "y", "z"};
     for (int i = 0; i < 3; ++i) {
       const std::string* s = arg(p, {"target", "x", "y", "z"}, axes[i]);
-      if (!s || !parseNum(*s, v[i])) return fail("bad_arg", std::string(axes[i]) + ": numero esperado");
+      if (!s || !parseNum(*s, v[i])) return fail("bad_arg", std::string(axes[i]) + ": numero invalido ou grande demais");
     }
     tool::Entity e{};
     std::string err;
@@ -765,7 +650,7 @@ static void registerTransformCommands(console_cmd::Registry& reg, Editor& ed) {
     const char* axes[3] = {"dx", "dy", "dz"};
     for (int i = 0; i < 3; ++i) {
       const std::string* s = arg(p, {"target", "dx", "dy", "dz"}, axes[i]);
-      if (!s || !parseNum(*s, d[i])) return fail("bad_arg", std::string(axes[i]) + ": numero esperado");
+      if (!s || !parseNum(*s, d[i])) return fail("bad_arg", std::string(axes[i]) + ": numero invalido ou grande demais");
     }
     tool::Entity e{};
     std::string err;
@@ -773,8 +658,10 @@ static void registerTransformCommands(console_cmd::Registry& reg, Editor& ed) {
     Transform* t = E->scene.world().get<Transform>(e);
     if (!t) return fail("error", "objeto sem Transform");
 
+    const float next[3] = {t->rot[0] + static_cast<float>(d[0]), t->rot[1] + static_cast<float>(d[1]), t->rot[2] + static_cast<float>(d[2])};
+    if (!finite3(next)) return fail("bad_arg", "o resultado passa do limite de um numero da engine");
     beginSceneEdit(*E);
-    t->rot[0] += static_cast<float>(d[0]); t->rot[1] += static_cast<float>(d[1]); t->rot[2] += static_cast<float>(d[2]);
+    std::copy_n(next, 3, t->rot);
     commitSceneEdit(*E);
     return okText("transform.rotate: " + v3Json(t->rot),
                   "{\"index\":" + std::to_string(e.index) + ",\"rot\":" + v3Json(t->rot) + "}");
@@ -789,11 +676,11 @@ static void registerTransformCommands(console_cmd::Registry& reg, Editor& ed) {
     const std::string* sz = arg(p, {"target", "x", "y", "z"}, "z");
     if (!tg || !sx) return fail("missing_arg", "uso: transform.set_scale <target> <x> [y z]");
     double x = 1.0, y = 1.0, z = 1.0;
-    if (!parseNum(*sx, x)) return fail("bad_arg", "x: numero esperado");
+    if (!parseNum(*sx, x)) return fail("bad_arg", "x: numero invalido ou grande demais");
     if (!sy && !sz) { y = x; z = x; }
     else if (sy && sz) {
-      if (!parseNum(*sy, y)) return fail("bad_arg", "y: numero esperado");
-      if (!parseNum(*sz, z)) return fail("bad_arg", "z: numero esperado");
+      if (!parseNum(*sy, y)) return fail("bad_arg", "y: numero invalido ou grande demais");
+      if (!parseNum(*sz, z)) return fail("bad_arg", "z: numero invalido ou grande demais");
     } else {
       return fail("missing_arg", "informe y e z juntos, ou apenas x para escala uniforme");
     }
@@ -819,7 +706,7 @@ static void registerTransformCommands(console_cmd::Registry& reg, Editor& ed) {
     const char* axes[3] = {"x", "y", "z"};
     for (int i = 0; i < 3; ++i) {
       const std::string* s = arg(p, {"target", "x", "y", "z"}, axes[i]);
-      if (!s || !parseNum(*s, v[i])) return fail("bad_arg", std::string(axes[i]) + ": numero esperado");
+      if (!s || !parseNum(*s, v[i])) return fail("bad_arg", std::string(axes[i]) + ": numero invalido ou grande demais");
     }
     tool::Entity e{};
     std::string err;
@@ -833,6 +720,7 @@ static void registerTransformCommands(console_cmd::Registry& reg, Editor& ed) {
     if (E->scene.world().alive(par)) {
       worldToParentLocal(E->worldMat(par), toPos, toPos);
     }
+    if (!finite3(toPos)) return fail("bad_arg", "o resultado passa do limite de um numero da engine");
     double dx = static_cast<double>(toPos[0]) - fromPos[0];
     double dy = static_cast<double>(toPos[1]) - fromPos[1];
     double dz = static_cast<double>(toPos[2]) - fromPos[2];
@@ -1096,6 +984,7 @@ void registerSceneCommands(console_cmd::Registry& reg, Editor& ed) {
   registerComponentCommands(reg, ed);
   registerSelectionCommands(reg, ed);
   registerUndoRedoCommands(reg, ed);
+  registerPropCommands(reg, ed);
 }
 
 }  // namespace editor::scene_cmds

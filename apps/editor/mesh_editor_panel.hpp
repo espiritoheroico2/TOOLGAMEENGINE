@@ -127,6 +127,11 @@ inline constexpr int kActGizmoMove = 55;
 inline constexpr int kActGizmoRotate = 56;
 inline constexpr int kActGizmoScale = 57;
 inline constexpr int kActTrisToQuads = 58;
+// A acao muda a malha ou os materiais do objeto? Num objeto trancado so passam selecao, vista, salvar e exportar.
+constexpr bool actionEditsMesh(int a) {
+  return a == kActExtrude || a == kActUndo || a == kActRedo || (a >= kActInset && a <= kActScaleDown) || (a >= kActModAddMirror && a <= kActModClear) ||
+         (a >= kActUvRotate90 && a <= kActMatAssign) || a == kActApplyTransform || a == kActTrisToQuads;
+}
 // Distancia (pixels) acima da qual o arrasto no vazio vira caixa de selecao (abaixo disso e um clique).
 inline constexpr float kDragThreshold = 4.f;
 

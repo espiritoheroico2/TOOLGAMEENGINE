@@ -1,10 +1,14 @@
 // Scene View: selecao, picking, overlays, pedidos, navegacao e textura.
 #include "editor_view_internal.hpp"
+#include "lock_state.hpp"
+#include "alt_gesture.hpp"
 #include "view_physics_links.hpp"
+#include "view_selection.hpp"
 
 namespace {
 
 editor::sui::Box gSceneRect;   // area da janela (pixels da janela)
+editor::alt_gesture::Gesture gAlt;
 
 // Entidade <-> id de 64 bits (o painel so guarda o id).
 std::uint64_t packEntity(tool::Entity e) {
@@ -24,7 +28,7 @@ scene_panel::Selection sceneSelection(Editor& ed) {
   const auto* t = w.get<ed_::Transform>(ed.selected);
   if (!t) return s;
   s.present = true;
-  s.locked = w.has<ed_::Locked>(ed.selected);
+  s.locked = editor::isLocked(w, ed.selected);
   for (std::size_t i = 0; i < 3; ++i) {
     s.pos[i] = t->pos[i];
     s.rot[i] = t->rot[i];
@@ -68,7 +72,7 @@ scene_panel::Probe sceneProbe(Editor& ed, const tool::Camera& cam, editor::sui::
   r.found = true;
   r.id = packEntity(e);
   if (const auto* nm = w.get<ed_::Name>(e)) r.name = nm->text;
-  r.locked = w.has<ed_::Locked>(e);
+  r.locked = editor::isLocked(w, e);
   r.hidden = w.has<ed_::Inactive>(e);
   return r;
 }
@@ -100,6 +104,8 @@ void buildSceneValues(Editor& ed, const tool::Camera& cam, editor::sui::Box img,
   v.showGizmos = ed.showGizmos && !ed.sceneGameMode;
   v.showCulled = ed.showCulled && !ed.sceneGameMode;
   v.showPostFx = ed.showPostInScene;
+  v.selectionStyle = static_cast<int>(ed.selectionStyle);
+  v.altHeld = gAlt.active();
   v.gameMode = ed.sceneGameMode;
   v.showColliders = ed.sceneInfo.physics.drawColliders;   // botao "Ver collision shape" da barra flutuante
   v.gizmoMode = ed.gizmoMode;
@@ -123,7 +129,7 @@ void buildSceneValues(Editor& ed, const tool::Camera& cam, editor::sui::Box img,
     cb.ref = ed_::kDesignRef;
     cb.selected = ed.selected.index == e.index && ed.selected.generation == e.generation;
     cb.visible = c.showInScene && !ed.scene.world().has<ed_::Inactive>(e);   // "Mostrar na Scene" e o olho da hierarquia
-    cb.locked = ed.scene.world().has<ed_::Locked>(e);                        // cadeado: sem mover nem editar
+    cb.locked = editor::isLocked(ed.scene.world(), e);                         // cadeado: sem mover nem editar
     cb.divisions = c.divisions;
     cb.divisionLines = c.divisionLines;
     canvas_regions_refresh(c);
@@ -140,7 +146,7 @@ void buildSceneValues(Editor& ed, const tool::Camera& cam, editor::sui::Box img,
       if (ed.sceneView2D || cam.ortho) vo::buildGrid2D(cam, proj, v.grid);   // camera ortografica 2D (nao so a vista 2D do editor)
       else vo::buildGrid(cam, proj, v.grid);
     }
-    if (!ed.playing && ed.showSelectionOutline) vo::buildSelection(ed, proj, v.above);
+    if (!ed.playing) vo::buildSelection(ed, cam, proj, img, v.above);
     if (ed.showCulled) vo::buildCulled(ed, proj, img, v.above);
     if (ed.showGizmos) {
       vo::buildSceneIcons(ed, proj, v.above);
@@ -160,7 +166,7 @@ void buildSceneValues(Editor& ed, const tool::Camera& cam, editor::sui::Box img,
 void applySceneContext(Editor& ed, scene_panel::CtxAct act, tool::Entity e) {
   auto& w = ed.scene.world();
   if (!w.alive(e)) return;
-  const bool locked = w.has<ed_::Locked>(e), hidden = w.has<ed_::Inactive>(e);
+  const bool locked = editor::isLocked(w, e), hidden = w.has<ed_::Inactive>(e);
   switch (act) {
     case scene_panel::CtxAct::Inspector: ed.showInspector = true; break;
     case scene_panel::CtxAct::Focus: ed.focusOn(e); break;
@@ -176,7 +182,7 @@ void applySceneContext(Editor& ed, scene_panel::CtxAct act, tool::Entity e) {
       ed.setHiddenTree(e, !hidden);
       break;
     case scene_panel::CtxAct::ToggleLocked:
-      if (locked) w.remove<ed_::Locked>(e); else w.add<ed_::Locked>(e, ed_::Locked{});
+      if (w.has<ed_::Locked>(e)) w.remove<ed_::Locked>(e); else w.add<ed_::Locked>(e, ed_::Locked{});
       break;
   }
 }
@@ -200,6 +206,7 @@ void applySceneRequests(Editor& ed, const scene_panel::Requests& r) {
   if (r.gizmoMode) (ed.meshSceneEdit ? ed.meshGizmoMode : ed.gizmoMode) = *r.gizmoMode;   // modo malha: Move/Rotate/Scale mudam o gizmo da malha
   if (r.meshEditMode) applySceneMeshMode(ed, *r.meshEditMode);
   if (ed.meshSceneEdit) applyMeshRequests(ed, r.mesh);   // mesmas funcoes do Mesh Editor isolado: selecao, gizmo, extrude, UM commit
+  if (r.selectionStyle) { ed.selectionStyle = editor::styleAt(*r.selectionStyle); ed.settingsDirty = true; }
   if (r.localSpace) ed.gizmoLocal = *r.localSpace;
   if (r.snapOn) ed.snapOn = *r.snapOn;
   if (r.snapStep) ed.snapStep = *r.snapStep;
@@ -212,7 +219,7 @@ void applySceneRequests(Editor& ed, const scene_panel::Requests& r) {
   if (r.lineFrom) ed.lineFrom = *r.lineFrom;
   if (r.line) {
     const tool::Entity ce = unpackEntity(r.line->id);
-    if (w.alive(ce) && !w.has<ed_::Locked>(ce)) {   // canvas travado nao muda
+    if (w.alive(ce) && !editor::isLocked(w, ce)) {   // canvas travado nao muda
       if (auto* c = w.get<ed_::CanvasComp>(ce)) {
         using Op = scene_panel::Requests::LineOp;
         if (r.line->op == Op::Pick) {
@@ -233,7 +240,7 @@ void applySceneRequests(Editor& ed, const scene_panel::Requests& r) {
   }
   if (r.division) {
     const tool::Entity ce = unpackEntity(r.division->id);
-    if (w.alive(ce) && !w.has<ed_::Locked>(ce)) {
+    if (w.alive(ce) && !editor::isLocked(w, ce)) {
       if (auto* c = w.get<ed_::CanvasComp>(ce)) {
         using Op = scene_panel::Requests::DivisionOp;
         if (r.division->op == Op::Add) {
@@ -254,14 +261,14 @@ void applySceneRequests(Editor& ed, const scene_panel::Requests& r) {
   }
   if (r.canvasDrag) {
     const tool::Entity ce = unpackEntity(r.canvasDrag->id);
-    if (w.alive(ce) && !w.has<ed_::Locked>(ce)) {
+    if (w.alive(ce) && !editor::isLocked(w, ce)) {
       if (auto* c = w.get<ed_::CanvasComp>(ce)) {
         editor::canvas_edit::drag(c->layout, r.canvasDrag->grip, r.canvasDrag->dx, r.canvasDrag->dy, r.canvasDrag->ppu);
       }
     }
   }
   if (r.select && w.alive(unpackEntity(*r.select))) ed.selected = unpackEntity(*r.select);
-  if (w.alive(ed.selected)) {
+  if ((r.pos || r.rot || r.scale) && w.alive(ed.selected) && !editor::isLocked(w, ed.selected)) {
     if (auto* t = w.get<ed_::Transform>(ed.selected)) {
       for (std::size_t i = 0; i < 3; ++i) {
         // Cena 2D: o gizmo trabalha no plano XY. Move e escala nao mexem em Z (a profundidade fica);
@@ -290,13 +297,32 @@ void sceneMenuKeys(Editor& ed) {
   }
 }
 
+// Alt sobre a Scene: toque liga ou desliga a navegacao livre; segurar olha em volta ate soltar (alt_gesture.hpp).
+void sceneAltKey(Editor& ed, bool hovered) {
+  const editor::FrameInput& in = editor::frameInput();
+  const auto flip = [&ed] { ed.toggleFreeFly(); ed.flyChanged = true; };
+  const double now = static_cast<double>(SDL_GetTicksNS()) * 1e-9;
+  if (gAlt.active() && !ed.freeFly) gAlt.cancel();   // saiu por outro caminho (gizmo da camera, Console)
+  if (!in.typing && editor::alt_gesture::canPress(hovered, ed.freeFly) && in.pressed[SDL_SCANCODE_LALT] && !gAlt.active()) {
+    if (!ed.freeFly) gAlt.press(now);
+    flip();
+    return;
+  }
+  if (!gAlt.active()) return;
+  bool used = in.clicked[0] || in.clicked[1] || in.clicked[2] || in.wheel != 0.f;
+  for (int k = 0; k < SDL_SCANCODE_COUNT; ++k) used = used || (k != SDL_SCANCODE_LALT && in.pressed[k]);
+  const auto done = gAlt.frame(now, ed.mouseDX, ed.mouseDY, used, in.down(SDL_SCANCODE_LALT), SDL_GetKeyboardFocus() != nullptr);
+  if (done == editor::alt_gesture::Result::StopLooking) flip();
+  ed.requestFrame();
+}
+
 // Teclado e navegacao da Scene. Alt = navegacao livre (WASD); fora dela, W/E/R/Q mudam o menu do gizmo e o botao
 // direito/meio movem a camera. Quem consome o clique no gizmo e o painel, entao aqui so vale fora do arrasto.
 void sceneKeysAndNavigation(Editor& ed, bool hovered, const tool::Camera& cam, editor::sui::Box img) {
   editor::FrameInput& in = editor::frameInput();
   const bool typing = in.typing;
   const bool focused = hovered;
-  if (!typing && focused && in.pressed[SDL_SCANCODE_LALT]) { ed.toggleFreeFly(); ed.flyChanged = true; }
+  sceneAltKey(ed, hovered);
   // Clique no gizmo de orientacao da camera (X/-X/Y/-Y/Z/-Z/Persp): alinha a camera instantaneamente.
   if (hovered && !ed.sceneGameMode && in.clicked[0] && !gScenePanel->dragging()) {
     float cmx = 0.f, cmy = 0.f;
@@ -384,7 +410,7 @@ editor::sui::ViewImage updateSceneTexture(Editor& ed, SDL_Renderer* sdl, const t
       }
       fxPtr = &gameFx;
     }
-    const tool::u8* raw = ed.renderView(useCam, rw, rh, !ed.sceneGameMode, editor::Zone::SceneRender, fxPtr, 0, layerMask);
+    const tool::u8* raw = ed.renderView(useCam, rw, rh, editor::Zone::SceneRender, fxPtr, 0, layerMask);
     ed.fsrOutW = ed.fsrOutH = 0;
     if (!raw && !ed.lastGpuViewTex.isNull()) {
       ed.attachView(ed.sceneTex, 0);

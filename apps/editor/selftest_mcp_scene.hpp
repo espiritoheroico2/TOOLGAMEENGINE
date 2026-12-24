@@ -7,8 +7,13 @@
 #include "console_commands.hpp"   // consoleHostOf
 #include "tool/core/json.hpp"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <string>
+#include <thread>
 
 namespace editor {
 
@@ -98,12 +103,82 @@ inline void runMcpSceneChecks(Editor& ed, Check&& check) {
         w.alive(renamedAfterRedo) && w.alive(parentAfterRedo) && ed.parentOf(renamedAfterRedo) == parentAfterRedo,
         "MCP scene: redo.run refaz o reparent com JSON valido");
 
+  // 8. Numero que nao cabe em float: recusado, e o Transform continua finito
+  auto refused = [&](const std::string& cmd, const char* code, console_cmd::Perm perm = console_cmd::Perm::Edit) {
+    const console_cmd::Result r = host.runNow(cmd, perm);
+    return !r.ok && r.code == code;
+  };
+  const auto posX = [&] { return w.get<Transform>(ed.findByName("McpBoxRenamed"))->pos[0]; };
+  const float x0 = posX();
+  check(refused("transform.set_pos McpBoxRenamed 1e39 0 0", "bad_arg") && posX() == x0, "MCP scene: a number too large for the engine is refused");
+  check(!runOk("transform.set_pos McpBoxRenamed 3e38 0 0").isNull() && refused("transform.translate McpBoxRenamed 3e38 0 0", "bad_arg") && std::isfinite(posX()),
+        "MCP scene: a move that overflows is refused and the position stays finite");
+
   // Limpeza em memoria (sem tocar em disco) para nao poluir verificacoes seguintes do selftest.
   const tool::Json jDel1 = runOk("obj.delete McpParent children=1", console_cmd::Perm::Danger);
   const tool::Json jDel2 = runOk("obj.delete McpBox children=1", console_cmd::Perm::Danger);
   check(jDel1.isObject() && jDel2.isObject() && !w.alive(ed.findByName("McpParent")) &&
         !w.alive(ed.findByName("McpBoxRenamed")) && !w.alive(ed.findByName("McpBox")),
         "MCP scene: obj.delete remove objetos de teste e retorna JSON valido");
+}
+
+// Salvar com o nome de outra cena: so com confirmacao; recusado, nada muda no disco nem na cena aberta.
+template <class Check>
+inline void runMcpSaveChecks(Editor& ed, Check&& check) {
+  auto& host = consoleHostOf(ed);
+  const std::string open = ed.sceneInfo.name;
+  const fs::path other = ed.project.scenePath("McpOther");
+  { std::ofstream(other, std::ios::binary) << "outra cena"; }
+  const console_cmd::Result no = host.runNow("scene.save McpOther", console_cmd::Perm::Edit);
+  std::string kept;
+  { std::ifstream in(other, std::ios::binary); std::getline(in, kept); }
+  check(!no.ok && no.code == "denied" && kept == "outra cena" && ed.sceneInfo.name == open, "MCP save: another scene is not replaced without confirmation");
+  check(host.runNow("scene.save", console_cmd::Perm::Edit).ok, "MCP save: the open scene saves without confirmation");
+  check(host.runNow("scene.save McpOther", console_cmd::Perm::Danger).ok && ed.sceneInfo.name == "McpOther", "MCP save: replaces the other scene when confirmed");
+  ed.sceneInfo.name = open;
+  std::error_code ec;
+  fs::remove(other, ec);
+}
+
+// Script editado pelo MCP durante o Play: a conferencia nao trava o editor e o codigo novo passa a valer.
+template <class Check>
+inline void runMcpScriptChecks(Editor& ed, Check&& check) {
+  const UndoState before = ed.captureState();
+  clearScene(ed.scene, true);
+  auto& host = consoleHostOf(ed);
+  const tool::Entity e = ed.makeMesh("McpScript", 0, 0, 0, 0);
+  ed.attachScript(e);
+  const std::string path = ed.scene.world().get<ScriptComp>(e)->path;
+  writeScript(ed.project, path,
+      "#include \"tool/core/native_script_api.hpp\"\n"
+      "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) { ctx->pos[1] = 11.0f; }\n");
+  auto y = [&] { const Transform* t = ed.scene.world().get<Transform>(ed.findByName("McpScript")); return t ? t->pos[1] : -1.f; };
+  auto edit = [&](const char* from, const char* to) {   // devolve o maior tempo que a thread principal ficou parada (s)
+    using Clock = std::chrono::steady_clock;
+    const auto t0 = Clock::now();
+    double worst = 0.0;
+    auto last = t0;
+    host.submitTool("project_edit_file", "{\"path\":" + console_detail::q(path) + ",\"oldText\":\"" + from + "\",\"newText\":\"" + to + "\"}");
+    while (host.busy() && Clock::now() - t0 < std::chrono::seconds(60)) {
+      const auto now = Clock::now();
+      worst = std::max(worst, std::chrono::duration<double>(now - last).count());
+      last = now;
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      host.tick();
+    }
+    ed.tick(1.0 / 60.0);
+    return worst;
+  };
+  ed.startPlay();
+  ed.tick(1.0 / 60.0);
+  check(y() == 11.f, "MCP script: the script runs in Play");
+  const double stall = edit("11.0f", "22.0f");
+  check(stall < 1.0, "MCP script: the editor keeps running while the script is checked");
+  check(y() == 22.f, "MCP script: an edit during Play takes effect");
+  (void)edit("22.0f;", "33.0f");
+  check(y() == 22.f, "MCP script: a script with an error does not replace the one that is running");
+  ed.stopPlay();
+  ed.restoreState(before);
 }
 
 }  // namespace editor

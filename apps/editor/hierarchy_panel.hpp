@@ -66,7 +66,8 @@ namespace wf = editor::window_frame;
 // Com id de linha de elemento de UI (hm::IsElemId), Select/Rename/Duplicate/Delete/MoveUp/MoveDown valem para o elemento.
 // AddElem: id = canvas alvo (NoId = o canvas selecionado), kind = tipo do elemento (indice em hm::kElemKindNames).
 enum class Act : std::uint8_t { Select, Activate, Reparent, Detach, ToggleHidden, ToggleLocked, Rename, Duplicate, Delete, Create,
-                                MoveUp, MoveDown, AddElem, EditIndividual };   // EditIndividual: isola o objeto na janela Node
+                                MoveUp, MoveDown, AddElem, EditIndividual,   // EditIndividual: isola o objeto na janela Node
+                                SavePins };                                  // SavePins: grava os objetos presos (pins) da cena
 
 // Pedido da janela ao Editor (selecionar, renomear, apagar, criar...); o main.cpp aplica.
 struct Action {
@@ -75,6 +76,7 @@ struct Action {
     hm::Id parent;   // Reparent: novo pai
     int kind;        // Create: indice em editor::kCreateRegistry
     std::string text;   // Rename: novo nome
+    std::vector<hm::PinPath> pins;   // SavePins
 
     Action(Act a, hm::Id i = hm::NoId, hm::Id p = hm::NoId, int k = 0, std::string t = {})
         : act{a}, id{i}, parent{p}, kind{k}, text{std::move(t)} {}
@@ -90,6 +92,8 @@ struct Source {
     // Sem isso a lista inteira (nome, pai, tipo de cada objeto) era refeita e comparada todo quadro: com 50 mil objetos o
     // "UI draw" ia de 2,9 para 21 ms (medido 2026-11-28), mesmo com so ~20 linhas visiveis.
     bool unchanged = false;
+    bool playing = false;                             // Play: o caminho dos presos nao acompanha o jogo
+    std::optional<std::vector<hm::PinPath>> pins;     // cena recem-aberta: objetos presos gravados no projeto
 };
 
 // Quantidade de itens do menu "+ Create" (fonte unica em editor_create_registry.hpp).
@@ -101,7 +105,8 @@ struct Metrics {
     // O slider "Text" da barra continua: ele multiplica a linha e a fonte (padrao 100% = estes valores).
     static constexpr float kToolbarH = editor::ui_type::kBarH;
     static constexpr float kScaleRowH = editor::ui_type::kControlH;   // Q-198: linha propria do slider "Text" (sempre alcancavel, em qualquer largura)
-    static constexpr float kHeadH = kToolbarH + kScaleRowH;           // barra + linha do slider: a lista comeca aqui
+    static constexpr float kSearchRowH = editor::ui_type::kControlH + 6.f;   // campo de busca, logo acima da lista
+    static constexpr float kHeadH = kToolbarH + kScaleRowH + kSearchRowH;   // barra + slider + busca: a lista comeca aqui
     static constexpr float kToolbarBtnH = editor::ui_type::kControlH;
     static constexpr float kToolbarBtnFont = editor::ui_type::kBody;
     static constexpr float kRowH = 28.f;          // linha dos menus (Create e contexto)
@@ -138,6 +143,7 @@ struct Metrics {
 // alvo de soltar), lockOn (ambar do cadeado) e as cores de icone por tipo (identidade do tipo, lida em qualquer tema).
 struct Colors {
     SU::Vec4 rowSel, rowHover, btn, toggleOn, toggleOff, scroll, menu, field, caret;
+    SU::Vec4 pinned;   // amarelo do objeto preso, com contraste garantido sobre o painel do tema
     SU::Vec4 dropOn = sui::Srgb(0.20f, 0.45f, 0.30f);
     SU::Vec4 lockOn = sui::Srgb(0.95f, 0.70f, 0.30f);
     Colors();
@@ -152,9 +158,9 @@ enum class Button : std::uint8_t { None, Create, Duplicate, Delete };
 
 // Atlas de icones: celulas de kIconCell px, lado a lado. A ordem e a do IconCell.
 inline constexpr int kIconCell = 32;
-inline constexpr int kIconCellCount = 6;
+inline constexpr int kIconCellCount = 8;
 inline constexpr int kAtlasW = kIconCell * kIconCellCount;
-enum IconCell : int { kDotCell, kEyeCell, kLockCell, kSquareCell, kTriangleCell, kRingCell };
+enum IconCell : int { kDotCell, kEyeCell, kLockCell, kSquareCell, kTriangleCell, kRingCell, kDiamondCell, kDotsCell };
 inline constexpr const char* kEyePath = "assets/icons/eye.png";
 inline constexpr const char* kLockPath = "assets/icons/lock.png";
 
@@ -213,8 +219,9 @@ class HierarchyPanel {
 
     // true se o mouse esta sobre o campo de renomear (cursor de texto).
     [[nodiscard]] bool wantsTextCursor(float x, float y) const {
-        return visible_ && renaming_ &&
-               (renameDragging_ || renameField().contains(x - rect_.x, y - rect_.y));
+        if (!visible_) return false;
+        if (renaming_) return renameDragging_ || renameField().contains(x - rect_.x, y - rect_.y);
+        return searchDragging_ || searchTextBox().contains(x - rect_.x, y - rect_.y);
     }
 
  private:
@@ -357,6 +364,32 @@ class HierarchyPanel {
 
     // Teclas no campo de renomear: Ctrl+A/C/V/X, setas, Enter confirma, Esc cancela.
     void renameKey(SDL_Keycode key, SDL_Keymod mod);
+    // Teclas de edicao comuns aos campos (renomear e busca): Ctrl+A/C/V/X, setas, Home/End, Backspace, Delete.
+    static void editKey(cm::LineEdit& field, SDL_Keycode key, SDL_Keymod mod);
+    // Texto, selecao e cursor de um campo, na linha `box`.
+    void drawEdit(sui::Canvas& canvas, const sui::Box& box, const cm::LineEdit& field, float font, bool caret);
+
+    // ---------- Busca (hierarchy_panel_search.cpp) ----------
+    [[nodiscard]] sui::Box searchBox() const {
+        return {Metrics::kPad, Metrics::kToolbarH + Metrics::kScaleRowH + 2.f, std::max(0.f, rect_.w - 2.f * Metrics::kPad), editor::ui_type::kControlH};
+    }
+    // Parte clicavel do X (so com texto) e a parte do texto.
+    [[nodiscard]] sui::Box searchClearBox() const {
+        const sui::Box b = searchBox();
+        const float w = search_.empty() ? 0.f : b.h;
+        return {b.x + b.w - w, b.y, w, b.h};
+    }
+    [[nodiscard]] sui::Box searchTextBox() const {
+        const sui::Box b = searchBox();
+        return {b.x, b.y, b.w - searchClearBox().w, b.h};
+    }
+    void buildSearch();
+    bool searchDown(float lx, float ly);          // true: o clique foi no campo
+    void searchKey(SDL_Keycode key, SDL_Keymod mod);
+    void searchCaretTo(float lx);
+    void stopSearch();                            // sai do campo; o filtro continua valendo
+    void clearSearch();
+    void searchChanged();                         // aplica o texto: filtra, ou escreve a ajuda no Console
 
     // Move o cursor/selecao do campo de renomear para o ponto do mouse.
     void moveRenameCaret(float x, float y);
@@ -390,6 +423,10 @@ class HierarchyPanel {
     // Anel branco (so a borda de um circulo): sobre a bolinha tingida, faz a camera ter borda branca.
     static void packRing(std::vector<std::uint8_t>& atlas);
 
+    // Losango (Audio) e tres pontos (Particulas): cada tipo com a sua forma, para o filtro da busca fazer sentido.
+    static void packDiamond(std::vector<std::uint8_t>& atlas);
+    static void packDots(std::vector<std::uint8_t>& atlas);
+
     // Bolinha: disco branco com borda suave. A cor vem do tipo, na hora de desenhar.
     static void packDot(std::vector<std::uint8_t>& atlas);
 
@@ -399,8 +436,15 @@ class HierarchyPanel {
 
     // Icone deste quadro, em coordenadas locais do canvas da lista (ver appendIcons).
     void addIcon(float x, float y, float size, IconCell cell, SU::Vec4 tint) { icons_.push_back({x, y, size, cell, tint}); }
-    // Icone do tipo: quadrado (Canvas), triangulo (Luz), bolinha com borda branca (Camera), bolinha (demais).
-    void addKindIcon(float x, float y, hm::Kind kind);
+    // Icone do tipo: quadrado (Canvas), triangulo (Luz), bolinha com borda branca (Camera), losango (Audio), tres pontos
+    // (Particulas), bolinha (demais). pinned: borda amarela em volta. dim: linha que so mostra o caminho de um resultado.
+    void addKindIcon(float x, float y, hm::Kind kind, bool pinned, bool dim);
+    // X do icone da linha (coordenadas locais).
+    [[nodiscard]] float iconXOfRow(std::size_t row) const {
+        return static_cast<float>(model_.DepthOfRow(row)) * Metrics::kIndent + Metrics::kPad + Metrics::kExpander + 4.f;
+    }
+    // Avisos da linha sob o mouse: preso, selecionado escondido dentro, cadeado do pai.
+    void addRowTips(std::size_t row, const hm::Item& item, float lockX, float y) const;
 
     // Todos os icones do quadro viram sprites do atlas: um lote so. Cada sprite fica no seu lugar na janela.
     void appendIcons(std::vector<SR::UIRenderItem>& out, std::uint64_t& paint) const;
@@ -451,6 +495,11 @@ class HierarchyPanel {
     hm::HierarchyModel model_;
     Dd::DragDropControl drag_;
     cm::LineEdit rename_;
+    cm::LineEdit search_;
+    bool searching_ = false;        // o campo de busca recebe o teclado
+    bool searchDragging_ = false;
+    bool helpShown_ = false;        // as regras ja sairam para este "help"
+    hm::Id pinHiding_ = hm::NoId;   // preso que esconde o objeto selecionado (neste quadro)
     std::vector<SR::UIRenderItem> menuItems_;   // menu do quadro, desenhado por drawMenus (por cima de todas as janelas)
     SR::RenderExtractor extractor_;
     SR::FramePacket packet_;

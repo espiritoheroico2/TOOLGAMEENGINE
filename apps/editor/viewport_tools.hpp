@@ -9,6 +9,7 @@
 // Selecao por raio e snap usam so tipos do editor (Px). A janela Scene desenha em SpriteUI.
 // Os valores sao gravados direto no Transform do objeto (os mesmos campos do Inspector).
 #pragma once
+#include "lock_state.hpp"
 #include "editor_state.hpp"
 #include "editor_hier.hpp"   // inverseAffine
 
@@ -42,7 +43,7 @@ inline bool worldBox(Editor& ed, tool::Entity e, tool::Vec3& lo, tool::Vec3& hi)
 inline bool snapToContact(Editor& ed, tool::Entity e) {
   auto& w = ed.scene.world();
   tool::Vec3 alo{}, ahi{};
-  if (!w.alive(e) || w.has<Locked>(e) || !w.get<Transform>(e) || !worldBox(ed, e, alo, ahi)) return false;
+  if (!w.alive(e) || isLocked(w, e) || !w.get<Transform>(e) || !worldBox(ed, e, alo, ahi)) return false;
   struct Box { tool::Vec3 lo, hi; };
   std::vector<Box> others;
   w.eachEntity([&](tool::Entity o) {

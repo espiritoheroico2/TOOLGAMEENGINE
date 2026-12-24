@@ -81,3 +81,35 @@ Os do plano da seção 12 do 003: nenhum arquivo acima de 1.200 linhas; nenhuma 
 ## 11. Quem pode editar
 
 O Juiz pode corrigir testes e documentos do réu. Código em `include/`: só quem coordena, porque há build pendente.
+
+## 12. Atualização dos autos (24/12/2026)
+
+O João fez o commit: o réu agora é o do commit `39955c9`. **Esta seção vale mais que as seções 1, 6 e 11 quando houver diferença.**
+
+- Entraram depois dos autos: `newtoon_drive.hpp`, `newtoon_handling.hpp`, `newtoon_world_drive.hpp`, `newtoon_world_handling.hpp` e `newtoon_world_vehicles.hpp` (motor, dirigibilidade e helicóptero), mais os testes deles (`tests/test_newtoon_drive.cpp`, `test_newtoon_handling.cpp`, se existirem com outro nome, o Juiz diz qual). Fazem parte do réu.
+- Os defeitos do [Flow 004](../flow/004_NEWTOON_BIBLIOTECA.md) foram corrigidos em 24/12. O Juiz confere se cada um tem teste.
+- As seis cenas de física foram vistas na tela em 24/12, inclusive o carro depois da correção do capotamento.
+- Última rodada (24/12): 165 de 165 testes da Newtoon.
+- Este julgamento é **só leitura** para `third_party/Newtoon/include/`, testes e documentos do projeto: há outro trabalho em curso. O Juiz devolve a sentença no relatório; quem coordena a registra.
+
+## 13. Sentença e conferência (24/12/2026)
+
+**REPROVADO.** Os recursos funcionam (165 de 165 testes, exemplo do README e compilação em C++17), mas a biblioteca aceitava dado inválido em silêncio.
+
+| # | Ponto do Juiz | Conferência de quem coordena | Situação |
+|---|---|---|---|
+| 1 | O hash da cena `misto` mudou em relação ao `a0d1326` | Procede como fato. A mudança é a da correção de corpo rápido (CCD) de 24/12, já dita no CHANGELOG. A seção 3 vale só para a divisão dos arquivos. Não isolei a causa linha a linha | Explicado, sem correção |
+| 2 | `RagdollController::Enable` aceita pai inexistente | Repetido: devolvia `true` | **Corrigido**, com teste |
+| 3 | `AddVehicle` aceita chassi inexistente sem avisar | Repetido. O corpo pode ser criado depois, então o aviso sai no `Simulate` | **Corrigido**, com teste |
+| 4 | NaN na pose ou na velocidade é zerado sem aviso | Repetido | **Corrigido**, com teste. O editor ainda não mostra esse aviso |
+| 4b | NaN nas medidas do colisor: o corpo atravessa o chão | Repetido (y = -1,95) | **Aberto:** BUG-279. Conferir no caminho quente exige medir antes (lei 74) |
+| 5 | `customMesh` sem uso | Confirmado; já era a D6 do Flow 004 | Aberto |
+| 6 | `layerMask` só filtra raio e o README não diz | Confirmado por leitura (`newtoon_world_query.hpp:165`) | Aberto |
+| 7 | 34 de 45 métodos públicos sem comentário | Não recontei | Aberto |
+| 8, 10 | Modo mola das juntas e aderência de 55% sem teste | Não conferi | Aberto |
+| 9 | README fala em "consultas de área" sem função pública | Confirmado na linha 8 | Aberto |
+| 11 | Custo de procurar corpos acordados | Medido fora do motor: +0,3 ms com 100 mil dormindo. No motor, não | Aberto |
+
+Prova das correções: três testes novos em `tests/test_newtoon_contract.cpp` falham com os cabeçalhos do commit `39955c9` e passam agora. Suíte: 168 de 168. Os hashes das quatro cenas são os mesmos de antes desta correção.
+
+**Plano para fechar:** um lote só com os pontos 4b a 11, depois dos itens D e E do [plano 14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md); novo julgamento em seguida.

@@ -104,8 +104,13 @@ class RagdollController {
   // Solta o corpo na fisica, da pose e da velocidade atuais. Falso (e nada muda) se alguma parte ou junta for invalida.
   bool Enable(PhysicsWorld& world, std::vector<Rigidbody>& bodies, const std::vector<Collider>& colliders) {
     if (active_ || parts.empty()) return false;
-    for (const RagdollPart& p : parts)
-      if (p.body >= bodies.size() || p.body >= colliders.size() || !(p.mass > 0.f)) return false;
+    for (const RagdollPart& p : parts) {
+      const bool parentOk = p.parent == kNoEntity || p.parent < bodies.size();
+      if (p.body >= bodies.size() || p.body >= colliders.size() || !(p.mass > 0.f) || !parentOk) {
+        world.ReportError("RagdollController::Enable: uma parte tem corpo ou pai inexistente, ou massa que nao e maior que zero");
+        return false;
+      }
+    }
     // Sem as juntas medidas as partes cairiam soltas, cada uma para um lado.
     const auto needed = std::count_if(parts.begin(), parts.end(), [](const RagdollPart& p) { return p.parent != kNoEntity; });
     if (joints_.size() != static_cast<size_t>(needed)) {

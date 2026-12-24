@@ -37,7 +37,7 @@ editor::sui::ViewImage updateGameTexture(Editor& ed, SDL_Renderer* sdl, std::siz
                      ed.gameTex[i].viewSerial == ed.viewsDirtySerial_;
   if (!reuse) {
     ed.fsrOutW = fsr ? w : 0; ed.fsrOutH = fsr ? h : 0;   // FSR 1 (GPU), ver updateSceneTexture
-    const tool::u8* raw = ed.renderView(cam, rw, rh, false, editor::Zone::GameRender, &fx, i, layerMask);
+    const tool::u8* raw = ed.renderView(cam, rw, rh, editor::Zone::GameRender, &fx, i, layerMask);
     ed.fsrOutW = ed.fsrOutH = 0;
     if (!raw && !ed.lastGpuViewTex.isNull()) {
       ed.attachView(ed.gameTex[i], 1 + static_cast<int>(std::min<std::size_t>(i, 1)));

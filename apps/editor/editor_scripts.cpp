@@ -34,6 +34,8 @@ ScriptHost::Entry Editor::scriptEntryFor(tool::Entity e) {
       tool::logWarn("Script file missing for '" + en.name + "': " + sp);
     }
   }
+  // O modelo intocado do Entity Manager nao faz nada: nao vale uma DLL nem a espera do compilador no Play.
+  if (en.source == entityManagerTemplate()) en.enabled = false;
   // M9: o valor das variaveis //[visible] editado no Inspector entra no codigo (so em memoria; mesma linha, sem mudar numeros de linha).
   if (en.enabled) if (const ScriptVars* sv = w.get<ScriptVars>(e)) en.source = applyScriptVars(en.source, *sv);
   return en;
@@ -54,7 +56,13 @@ void Editor::startScripts() {
     return true;
   };
   // Nome de objeto errado em um comando vira aviso TOOL-S005 (sem isso o comando some em silencio).
-  scriptHost.exists = [this](const std::string& n) { return scene.world().alive(findByName(n)); };
+  // O achado fica guardado para a aplicacao do comando nao varrer a cena outra vez.
+  scriptHost.exists = [this](const std::string& n) {
+    const tool::Entity t = findByName(n);
+    if (!scene.world().alive(t)) return false;
+    scriptHost.found[n] = {t.index, t.generation};
+    return true;
+  };
   scriptHost.readLoose = [this](const std::string& n) { return ragdollLoose(*this, findByName(n)); };
   scriptHost.readVehicle = [this](const std::string& n, float& speed, float& rpm, int& gear) {
     VehicleState st;
@@ -66,13 +74,14 @@ void Editor::startScripts() {
   // Verificacao antes do Play: cada problema vai para o Console com o objeto e a linha.
   for (const ScriptHost::Entry& en : list) {
     if (!en.enabled) continue;
-    for (const ScriptIssue& is : checkScriptSource(en.source, en.name)) {
+    for (const ScriptIssue& is : checkScriptSource(en.source, en.path)) {
       tool::debug().report(is.code.c_str(), is.sev,
                            "[" + en.name + "] line " + std::to_string(is.line) + (is.col > 0 ? ", col " + std::to_string(is.col) : std::string()) + ": " + is.msg,
                            "", is.line);
     }
   }
-  if (!list.empty()) tool::logInfo("Scripts: " + std::to_string(list.size()) + " object(s) with a script loaded for Play.");
+  const auto running = std::count_if(list.begin(), list.end(), [](const ScriptHost::Entry& en) { return en.enabled; });
+  if (running > 0) tool::logInfo("Scripts: " + std::to_string(running) + " object(s) with a script loaded for Play.");
 }
 
 // Verifica TODOS os scripts da cena (botao "Check scripts" do Console e comando "scripts"). Nao mexe no jogo.
@@ -82,7 +91,7 @@ void Editor::checkAllScripts() {
   if (list.empty()) { tool::logInfo("Scripts: no object in the scene has a script."); return; }
   size_t errors = 0, warnings = 0;
   for (const ScriptHost::Entry& en : list) {
-    const auto issues = checkScriptSource(en.source, en.name);
+    const auto issues = checkScriptSource(en.source, en.path);
     if (issues.empty()) { tool::logInfo("[" + en.name + "] script OK"); continue; }
     for (const ScriptIssue& is : issues) {
       (is.sev == tool::Severity::Error ? errors : warnings)++;
@@ -171,12 +180,16 @@ void Editor::tickScripts(float dt) {
   }
   for (auto& up : scriptHost.instances()) scriptCall(*up, 2, dt, std::string());
   applyScriptCmds();
+  scriptHost.found.clear();   // o guardado vale so ate aplicar os comandos deste quadro
 }
 
 tool::Entity Editor::spawnCopy(const std::string& name, const std::string& newName, const float* pos) {
   auto& w = scene.world();
   const tool::Entity t = findByName(name);
   if (!w.alive(t)) return tool::Entity{};
+  // "name" pode ser a referencia do proprio objeto: o Narrative recebe o nome do modelo.
+  const Name* tn = std::as_const(w).get<Name>(t);
+  const std::string templateName = tn ? std::string(tn->text) : name;
   const ScriptComp* orig = w.get<ScriptComp>(t);
   const std::string origPath = orig ? std::string(orig->path) : std::string();
   const tool::Entity c = duplicate(t);
@@ -187,7 +200,7 @@ tool::Entity Editor::spawnCopy(const std::string& name, const std::string& newNa
     if (std::string(sc->path) != origPath) { std::error_code ec; fs::remove(project.resolve(std::string(sc->path)), ec); }
     ser::copyStr(sc->path, sizeof sc->path, origPath);
   }
-  onCreated(c, name);
+  onCreated(c, templateName);
   if (scriptHost.isOpen() && w.get<ScriptComp>(c)) {
     ScriptHost::Entry en = scriptEntryFor(c);
     scriptHost.add(en);
@@ -206,7 +219,7 @@ static void applyLinkCmd(Editor& ed, const ScriptHost::Cmd& c) {
   else if (c.kind == K::Drive) { ok = driveVehicle(ed, t, c.v[0], c.v[1], c.v[2]); what = "drive: '%s' nao tem um veiculo funcionando neste Play"; }
   else if (c.kind == K::Fly) { ok = flyVehicle(ed, t, c.v[0], c.v[1], c.v[2], c.v[3]); what = "fly: '%s' nao tem um aviao ou helicoptero funcionando neste Play"; }
   else { ok = setRagdoll(ed, t, c.v[0] != 0.f); what = "setRagdoll: '%s' nao tem um ragdoll funcionando neste Play"; }
-  if (!ok) ed.scriptHost.warn(nullptr, "TOOL-S011", F(what, c.a.c_str()));
+  if (!ok) ed.scriptHost.warn(nullptr, "TOOL-S011", F(what, ed.scriptHost.labelOf(c.a).c_str()));
 }
 
 // Pedidos de componente: so os tipos seguros de trocar durante o Play (corpo de fisica e luz exigem novo Play).
@@ -279,7 +292,7 @@ void Editor::applyScriptCmds() {
           if (!w.alive(t)) break;
           const bool vel = c.kind == K::SetVel;
           if (!(vel ? setBodyVelocity(play, t, c.v) : addBodyImpulse(play, t, c.v)))
-            scriptHost.warn(nullptr, "TOOL-S010", std::string(vel ? "setVelocity" : "addImpulse") + ": o objeto '" + c.a +
+            scriptHost.warn(nullptr, "TOOL-S010", std::string(vel ? "setVelocity" : "addImpulse") + ": o objeto '" + scriptHost.labelOf(c.a) +
                 "' nao tem corpo dinamico neste Play (Inspector > Physics > Dynamic; copias criadas durante o Play nao tem corpo)");
           break;
         }
