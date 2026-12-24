@@ -24,6 +24,7 @@
 #include "export.hpp"
 #include "spriteui_diagnostics.hpp"
 #include "selftest_mcp_scene.hpp"
+#include "selftest_scene_file.hpp"
 #include <algorithm>
 
 namespace editor {
@@ -443,6 +444,8 @@ void selfTestProject(SelfTestContext& t) {
   ed.setSceneType2D(true);
   check(ed.sceneInfo.twoD && ed.sceneView2D && ed.sceneCamera().ortho, "toggling 2D on applies the 2D profile again");
   ed.openScene("Main");
+
+  runSceneFileChecks(ed, tmp, check);
 
   // --- importar / modelos / audio
   for (const char* f : {"cubo.glb", "piramide.gltf", "caixa.fbx", "bip.wav", "tom.mp3"}) queueImport(samplesDir + "/" + f);

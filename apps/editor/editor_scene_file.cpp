@@ -1,0 +1,93 @@
+// Salvar, abrir e criar cenas (metodos de Editor). Regra unica: nenhum caminho troca a cena aberta, nem grava por cima de
+// outra, sem ter salvo o trabalho atual.
+#include "editor_state.hpp"
+
+#include <chrono>
+
+namespace editor {
+
+bool Editor::saveScene() {
+  const bool meshOk = meshPolyFlush(*this);   // edicao de malha so em memoria vai para o arquivo antes de salvar a cena
+  ensureSceneCode(); openSceneNarrative();
+  if (!sceneInfo.narrative.empty() && narrative.path() == project.resolve(sceneInfo.narrative).string()) narrative.save();
+  // No Play os objetos estao onde o jogo os deixou, e rodas e corpos estao soltos do pai: grava a cena de antes do Play.
+  const bool written = playing && play.hasSnapshot ? writeTextFile(project.scenePath(sceneInfo.name), sceneFileText(sceneInfo, play.snapshot))
+                                                   : saveSceneFile(project, scene, sceneInfo);
+  const bool ok = written && meshOk;
+  if (!written) {
+    statusLine = "Failed to save scene: " + project.scenePath(sceneInfo.name).string();
+    tool::debug().report("TOOL-E007", tool::Severity::Error, statusLine);
+  } else if (meshOk) {   // senao fica o aviso da malha
+    statusLine = "Scene saved: " + sceneInfo.name;
+    tool::logInfo(statusLine);
+  } else {
+    tool::logError(statusLine);
+  }
+  refreshScenes();
+  return ok;
+}
+
+bool Editor::openScene(const std::string& name, bool saveCurrent) {
+  boundsCache_.clear();   // malhas da cena anterior nao valem mais (o cache e por endereco)
+  if (playing) stopPlay();
+  // Trocar de cena salva a atual (nao ha "sem salvar"). Se nao gravou, ela continua aberta: trocar perderia o trabalho.
+  if (saveCurrent && !sceneInfo.name.empty() && sceneInfo.name != name && !saveScene()) return false;
+  SceneFile info; std::string err;
+  if (!loadSceneFile(project, scene, name, info, &err)) { statusLine = err; tool::logError(err); return false; }
+  // Config da cena (render + fisica): o arquivo escolhido na janela Scenes, ou o padrao do jogo (Configs/default.json).
+  // Aplica antes de a cena ser montada. Arquivo inexistente = a cena segue com os proprios valores; erro = aviso e segue.
+  {
+    const std::string presetFile = config_preset::resolveForScene(project.root.string(), info.presetPath);
+    std::error_code pec;
+    if (fs::is_regular_file(presetFile, pec)) {
+      std::string perr;
+      if (!config_preset::load(presetFile, info, perr)) tool::logWarn("Scene config ignored: " + perr);
+    }
+  }
+  motionTeleport();
+  sceneInfo = info; selected = {}; clearProbeBakes();
+  scriptVarsStamp_.clear();
+  ensureEntityManager();   // cena antiga (sem Entity Manager) ganha um ao abrir
+  const auto tPre = std::chrono::steady_clock::now();
+  preloadSceneAssets();
+  const auto tPost = std::chrono::steady_clock::now();
+  ensureSceneCode(); openSceneNarrative();
+  undoReset();
+  tool::logInfo("Startup: assets da cena " + std::to_string(static_cast<long long>(std::chrono::duration<double, std::milli>(tPost - tPre).count())) + " ms, resto da abertura da cena " + std::to_string(static_cast<long long>(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tPost).count())) + " ms");
+  statusLine = "Scene opened: " + name; tool::logInfo(statusLine);
+  ++sceneLoads;
+  emReset(); sssOverflowWarned_ = false;   // cena nova: o Entity Manager recomeca e o TOOL-W160 pode sair de novo
+  return true;
+}
+
+bool Editor::openFirstScene(const std::string& want) {
+  const auto listed = std::find(sceneList.begin(), sceneList.end(), want) != sceneList.end();
+  if (listed && openScene(want, false)) return true;
+  const std::vector<std::string> names = sceneList;
+  for (const std::string& n : names) if (n != want && openScene(n, false)) return true;
+  std::string name = "Main";   // nome livre: um arquivo que nao abriu continua no disco para ser recuperado
+  for (int n = 2; fs::exists(project.scenePath(name)); ++n) name = "Main_" + std::to_string(n);
+  startNewScene(name, projSettings.projectMode == ProjectMode::Mode2D);
+  applyProjectModeDefaults();
+  return saveScene();
+}
+
+bool Editor::newScene(const std::string& name, bool twoD) {
+  if (!safeName(name)) { statusLine = "Invalid scene name"; return false; }
+  if (fs::exists(project.scenePath(name))) { statusLine = "A scene with this name already exists"; return false; }
+  if (playing) stopPlay();   // como openScene: encerra os scripts e nao salva o estado do Play
+  if (!sceneInfo.name.empty() && !saveScene()) return false;
+  startNewScene(name, twoD);
+  return saveScene();
+}
+
+void Editor::startNewScene(const std::string& name, bool twoD) {
+  motionTeleport(); clearScene(scene); scriptVarsStamp_.clear(); sssOverflowWarned_ = false;
+  sceneInfo = SceneFile{}; sceneInfo.name = name; sceneInfo.twoD = twoD; clearProbeBakes();
+  if (twoD) sceneInfo.background[0] = sceneInfo.background[1] = sceneInfo.background[2] = 1.f;   // cena 2D nova: fundo branco
+  createDefaultContent();
+  ensureSceneCode(); openSceneNarrative();
+  undoReset();
+}
+
+}  // namespace editor

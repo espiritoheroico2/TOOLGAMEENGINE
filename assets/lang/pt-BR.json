@@ -1114,6 +1114,8 @@
   "Goes up to the parent folder.": "Sobe para a pasta de cima.",
   "Path of the current folder. Click a name to jump to that folder.": "Caminho da pasta atual. Clique em um nome para ir até essa pasta.",
   "Copies files from your computer into the current folder. You can also drop them onto the editor window.": "Copia arquivos do seu computador para a pasta atual. Você também pode soltá-los na janela do editor.",
+  "Creates a new material in the project's Materials folder and opens it in the Inspector.": "Cria um material novo na pasta Materials do projeto e abre no Inspector.",
+  "Failed to save scene: ": "Falha ao salvar a cena: ",
   "Creates a new folder inside the current folder. Type a name and confirm.": "Cria uma nova pasta dentro da pasta atual. Digite um nome e confirme.",
   "Creates a new empty text file inside the current folder. Type a name and confirm.": "Cria um novo arquivo de texto vazio dentro da pasta atual. Digite um nome e confirme.",
   "Shows the files as a list with type and size.": "Mostra os arquivos em lista, com tipo e tamanho.",

@@ -10,3 +10,4 @@ Registro mantido por quem coordena. As regras do cargo estão em [`.claude/agent
 | [001](001_CANVAS_E_NARRATIVE_NO_CODIGO.md) | Texto do Canvas e Narrative pelo código | parcial: 4 defeitos no Narrative | N1, N3 e N4 confirmados por leitura; viraram o 003 |
 | [003](003_NARRATIVE_BLOCOS_QUE_NAO_RODAM.md) | Narrative: blocos que não rodam | na fila | — |
 | [004](004_NEWTOON_BIBLIOTECA.md) | A biblioteca Newtoon | Fase 1 entregue: 11 defeitos com programa que prova, roteiro de 8 etapas | D1 a D5, D7, D8 e D11 repetidos com os mesmos números; D6, D9 e o custo, não. Etapas 1 a 7 e o D8 feitos em 24/12, com testes; falta o plano de raio, eventos e força nos scripts |
+| [005](005_ASSETS_E_CRIACAO_DE_OBJETOS.md) | Assets e criação de assets e objetos | Fase 1 entregue: 8 defeitos, 3 suspeitas, fase 2 em 6 etapas | D1 a D7 confirmados por leitura; D8, não conferido. D1 corrigido em 24/12. A fase 2 espera o João |

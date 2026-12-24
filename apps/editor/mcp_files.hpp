@@ -825,11 +825,12 @@ inline FileResult renameFile(const fs::path& root, const std::string& fromRel,
   return r;
 }
 
+// anyExt: aceita tambem arquivo que nao e texto (modelo, imagem, som). So move, entao nao le o conteudo.
 inline FileResult trashFile(const fs::path& root, const std::string& relPath,
-                            FileUndoStack* undo = nullptr) {
+                            FileUndoStack* undo = nullptr, bool anyExt = false) {
   std::string errCode, errMsg, normRel;
   fs::path abs;
-  if (!detail::resolveConfined(root, relPath, abs, normRel, true, errCode, errMsg)) {
+  if (!detail::resolveConfined(root, relPath, abs, normRel, !anyExt, errCode, errMsg)) {
     return detail::fail(errCode, errMsg, relPath);
   }
 

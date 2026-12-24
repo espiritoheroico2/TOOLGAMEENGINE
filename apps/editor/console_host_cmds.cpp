@@ -1,6 +1,7 @@
 // ToolEngine Editor - comandos do Console registrados por ConsoleHost, uma secao por metodo.
 // O corpo saiu de console_commands.hpp sem mudar as linhas; so o cabecalho de cada metodo e novo.
 // Ordem de registro = ordem das chamadas em registerCommands (nao reordenar: o help e a lista dependem dela).
+#include "console_asset_cmds.hpp"
 #include "console_commands.hpp"
 #include "lock_state.hpp"
 
@@ -18,6 +19,7 @@ void ConsoleHost::registerCommands() {
   registerEcsPhysicsCommands();
 
   scene_cmds::registerSceneCommands(reg_, ed_);
+  asset_cmds::registerCommands(reg_, ed_, fileUndo_);
   registerScriptCommands();
   registerDiagCommands();
   registerWorldBuilderCommands(reg_, ed_);   // wb.build/rebuild/clear/stats/lock_statics + recusas das fases futuras
@@ -644,7 +646,7 @@ void ConsoleHost::registerEcsPhysicsCommands() {
     if (fileUndo_.size() == 0) return fail("empty", "nenhuma alteracao de arquivo para desfazer");
     const mcp_files::FileResult fr = fileUndo_.undo(ed_.project.root);
     if (!fr.ok) return fail(fr.code, fr.message);
-    editor::touchAssets();
+    asset_cmds::forgetFile(ed_, fr.path);
     std::string codingStatus = "not_open";
     if (ed_.onMcpFileChanged) codingStatus = ed_.onMcpFileChanged(ed_.project.root / fr.path, "undo");
     scriptChanged(fr.path, false);

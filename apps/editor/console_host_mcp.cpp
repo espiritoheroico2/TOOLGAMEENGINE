@@ -1,12 +1,13 @@
 // ToolEngine Editor - ferramentas de arquivo do MCP (metodos de ConsoleHost): listar, ler, criar, editar, renomear e mover
 // para a lixeira, mais a conferencia em segundo plano dos scripts alterados.
+#include "console_asset_cmds.hpp"
 #include "console_commands.hpp"
 
 namespace editor {
 
 // Arquivo mudou pelo MCP: atualiza a lista de assets e a janela Coding. Devolve o campo codingStatus da resposta.
 std::string ConsoleHost::fileChanged(const std::string& rel, std::string_view kind) {
-  editor::touchAssets();
+  asset_cmds::forgetFile(ed_, rel);
   return "\"codingStatus\":" + console_detail::q(ed_.onMcpFileChanged ? ed_.onMcpFileChanged(ed_.project.root / rel, kind) : std::string("not_open"));
 }
 

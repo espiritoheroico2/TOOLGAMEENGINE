@@ -5,6 +5,20 @@
 
 > Nas entradas antigas, nomes e caminhos de documentos são históricos: os concluídos foram arquivados em 22/12/2026 (ver [`../00_INDICE.md`](../00_INDICE.md)).
 
+## Não lançado — 2026-12-24, quarto lote (materiais, assets e perda de trabalho)
+
+**Estado:** @@ESTADO@@
+
+- **11 comandos novos no Console e no MCP** ([plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md), seção 3.4): criar, mudar, aplicar e apagar materiais; listar, conferir, pôr na cena, recarregar e apagar assets. Apagar vai para a lixeira do projeto e pede confirmação.
+- **Novo material** agora cria um arquivo que funciona, sempre em `Materials/` (BUG-291). Quem usou o botão antes pode ter uma **pasta** chamada `NewMaterial.mat.json`; dentro dela está o material, que pode ser movido para `Materials/`.
+- **Cópia de material** não grava mais no original (BUG-292). O nome do material passa a ser sempre o nome do arquivo.
+- **Salvar com o Play ligado**, ou fechar o editor durante o Play, grava a cena de antes do Play (BUG-293). Cena salva assim em versões anteriores pode ter ficado com rodas soltas ou objetos fora do lugar; o editor não conserta isso sozinho.
+- **Desfazer** não se esvazia mais em cena grande (BUG-294).
+- **Abrir outro projeto** não grava mais a cena antiga dentro do novo (BUG-295).
+- **Cena que não abre** nunca é trocada pela cena padrão (BUG-296); se nenhuma abrir, o editor cria `Main_2`.
+- **Se salvar falhar**, trocar de cena ou de projeto para, com o erro `TOOL-E007` e o caminho (BUG-297). Ao fechar o editor isso ainda não vale (BUG-298).
+- **Juiz e Flow:** abrir e salvar ([008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md)) e o Play ([009](../processos/009_EDITOR_PLAY.md)) **reprovados**; parecer sobre assets ([Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md)); lista do que falta julgar em [LISTA_DO_JUIZ](../processos/LISTA_DO_JUIZ.md). 15 defeitos novos continuam abertos (BUG-298 a 312).
+
 ## Não lançado — 2026-12-24, terceiro lote (Hierarchy, Scene, scripts e MCP)
 
 **Estado:** `Release` sem erros (build 27); `ctest` de CPU 163 de 163 e de GPU 18 de 18; SpriteUI 47 de 47; `tool_physics_tests` 168 de 168; autoteste do editor com 1.427 verificações, sem falha; imagens dos passes idênticas nas três APIs no build 20 (3 cenas não suportadas no OpenGL), sem nova comparação depois. `Core.SingleThread` falhou uma vez, com três baterias rodando juntas; repetido quatro vezes, passou, e a causa não foi achada. Na tela (Vulkan, tema escuro), com cliques simulados: cadeado, ícone preso, busca, `help`, os três destaques, segurar e tocar o Alt. **Não visto:** girar a câmera com o Alt e um mouse de verdade, o tema claro e o contorno no Bistro.

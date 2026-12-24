@@ -6,8 +6,9 @@
 //   do Inspector) o estado atual e comparado com o ultimo guardado e, se mudou, vira um passo de historico.
 //   Vantagens: cobre gizmo, Inspector, hierarquia, criar/duplicar/apagar sem codigo especifico para cada um, e e imune a
 //   "esqueci de registrar o comando". Custo: 1 serializacao por interacao (a cena do editor e pequena) - nada por quadro parado.
-//   Limites: 100 passos e ~16 MB no total (os mais antigos saem primeiro).
+//   Limites: 100 passos e ~16 MB no total (os mais antigos saem primeiro; o ultimo passo sempre fica).
 #pragma once
+#include <algorithm>
 #include <cstddef>
 #include <deque>
 #include <string>
@@ -29,6 +30,7 @@ class UndoStack {
   bool commit(UndoState now) {
     if (now.data == cur_.data) { cur_.selected = now.selected; return false; } // so a selecao mudou: nao e passo
     bytes_ += now.data.size();
+    for (const UndoState& s : redo_) bytes_ -= std::min(bytes_, s.data.size());   // sem isto a conta so cresce e o limite apaga tudo
     undo_.push_back(std::move(cur_)); cur_ = std::move(now); redo_.clear();
     trim();
     return true;
@@ -58,7 +60,7 @@ class UndoStack {
 
  private:
   void trim() {
-    while (undo_.size() > kMaxSteps || (bytes_ > kMaxBytes && !undo_.empty())) {
+    while (undo_.size() > kMaxSteps || (bytes_ > kMaxBytes && undo_.size() > 1)) {
       bytes_ -= std::min(bytes_, undo_.front().data.size()); undo_.pop_front();
     }
   }

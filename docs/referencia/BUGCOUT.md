@@ -8,26 +8,26 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 
 | Medida | Valor |
 |---|---:|
-| **Bugs identificados** | **290** |
-| **Bugs corrigidos** | **227** (78,3%) |
+| **Bugs identificados** | **312** |
+| **Bugs corrigidos** | **234** (75,0%) |
 | Corrigidos em parte | 8 |
-| Abertos | 43 |
+| Abertos | 58 |
 | Antigos, a reconferir | 12 |
 | Suspeitas sem prova (fora da conta) | 11 |
-| **Taxa de ocorrência por dia de trabalho** | **7,1** (41 dias com commit) |
-| **Taxa de ocorrência a cada 100 commits** | **91,2** (318 commits) |
+| **Taxa de ocorrência por dia de trabalho** | **7,6** (41 dias com commit) |
+| **Taxa de ocorrência a cada 100 commits** | **97,8** (319 commits) |
 
 ### Por área
 
 | Área | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
 |---|---:|---:|---:|---:|---:|---:|
-| Editor e UI | 82 | 73 | 1 | 7 | 1 | 89,0% |
+| Editor e UI | 87 | 74 | 1 | 11 | 1 | 85,1% |
 | Render | 68 | 55 | 2 | 5 | 6 | 80,9% |
-| Física | 30 | 25 | 1 | 4 | 0 | 83,3% |
-| Scripts e Narrative | 30 | 13 | 0 | 17 | 0 | 43,3% |
+| Física | 33 | 25 | 1 | 7 | 0 | 75,8% |
+| Scripts e Narrative | 33 | 13 | 0 | 20 | 0 | 39,4% |
 | Testes e build | 29 | 22 | 1 | 4 | 2 | 75,9% |
+| Cena e arquivos | 26 | 19 | 1 | 6 | 0 | 73,1% |
 | Light Prism e RT | 22 | 15 | 2 | 3 | 2 | 68,2% |
-| Cena e arquivos | 15 | 13 | 1 | 1 | 0 | 86,7% |
 | Partículas | 7 | 6 | 0 | 0 | 1 | 85,7% |
 | Exportação | 3 | 1 | 0 | 2 | 0 | 33,3% |
 | Importação | 3 | 3 | 0 | 0 | 0 | 100,0% |
@@ -38,7 +38,7 @@ Todos os bugs encontrados e tratados que têm registro no projeto, um por linha,
 | Período | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
 |---|---:|---:|---:|---:|---:|---:|
 | Versões 0.4 a 1.0 | 98 | 82 | 5 | 0 | 11 | 83,7% |
-| 2026-12 | 192 | 145 | 3 | 43 | 1 | 75,5% |
+| 2026-12 | 214 | 152 | 3 | 58 | 1 | 71,0% |
 
 <!-- numeros: fim -->
 
@@ -71,6 +71,21 @@ python tools/docs/bugcout.py
 | BUG-279 | 2026-12-24 | Física | Um colisor com medida inválida (NaN) faz o corpo atravessar o chão sem nenhum aviso. | Aberto | [Processo 005](../processos/005_NEWTOON_JUNTAS_E_DIVISAO.md) |
 | BUG-280 | 2026-12-24 | Light Prism e RT | Com Scene e Game abertas, o limite de luzes por região da tela nunca se ajusta. | Aberto | [Processo 007](../processos/007_LIGHT_PRISM.md) |
 | BUG-288 | 2026-12-24 | Scripts e Narrative | Fora do MCP, a janela de script do objeto e o Play com script novo travam o editor por alguns segundos enquanto compilam. | Aberto | [Plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md) |
+| BUG-298 | 2026-12-24 | Cena e arquivos | Ao fechar o editor, se salvar a cena falhar, o aviso só aparece no log e o editor fecha. | Aberto | [Processo 008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) |
+| BUG-299 | 2026-12-24 | Editor e UI | Falha ao gravar as configurações do editor não avisa ninguém. | Aberto | [Processo 008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) |
+| BUG-300 | 2026-12-24 | Cena e arquivos | Renomear um arquivo perde as ligações de normal map, script, Animator, Rig, Canvas e das texturas dentro dos materiais. | Aberto | [Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) |
+| BUG-301 | 2026-12-24 | Cena e arquivos | Renomear um material solta os objetos que o usavam. | Aberto | [Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) |
+| BUG-302 | 2026-12-24 | Editor e UI | O botão "Assign" da janela Assets só põe o arquivo na lista da cena; a dica diz que ele vai para o objeto selecionado. | Aberto | [Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) |
+| BUG-303 | 2026-12-24 | Editor e UI | Duplicar `Hero.tool.cpp` ou `Main.scene.json` na janela Assets estraga a extensão, e a cópia deixa de ser script ou cena. | Aberto | [Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) |
+| BUG-304 | 2026-12-24 | Scripts e Narrative | `obj.create` sem posição põe câmera e luz na origem, e não onde o menu Criar põe. | Aberto | [Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) |
+| BUG-305 | 2026-12-24 | Editor e UI | A ajuda diz que dá para arrastar arquivo para os campos do Inspector, mas os campos não aceitam. | Aberto | [Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) |
+| BUG-306 | 2026-12-24 | Física | Objeto desativado durante o Play continua com o corpo físico: some da tela e ainda bate nos outros. | Aberto | [Processo 009](../processos/009_EDITOR_PLAY.md) |
+| BUG-307 | 2026-12-24 | Física | Objeto que começa desativado e é ativado no Play fica sem corpo físico, Animator e Rig. | Aberto | [Processo 009](../processos/009_EDITOR_PLAY.md) |
+| BUG-308 | 2026-12-24 | Física | Em tela dividida, o raio de simulação e o detalhe da colisão seguem só a primeira câmera. | Aberto | [Processo 009](../processos/009_EDITOR_PLAY.md) |
+| BUG-309 | 2026-12-24 | Scripts e Narrative | As variáveis do jogo continuam com o último valor depois do Stop. | Aberto | [Processo 009](../processos/009_EDITOR_PLAY.md) |
+| BUG-310 | 2026-12-24 | Scripts e Narrative | Animator com arquivo ilegível é ignorado no Play sem nenhum aviso. | Aberto | [Processo 009](../processos/009_EDITOR_PLAY.md) |
+| BUG-311 | 2026-12-24 | Cena e arquivos | Caminho de Narrative ou de código da cena com mais de 160 letras é apagado ao abrir, sem aviso. | Aberto | [Processo 008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) |
+| BUG-312 | 2026-12-24 | Cena e arquivos | O editor grava cena maior que 8 MB, mas não consegue abri-la de volta. | Aberto | [Processo 008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) |
 | BUG-010 | 2026-12-24 | Testes e build | Um teste do autoteste estourava o limite de tempo quando três partes rodavam ao mesmo tempo. | Aberto | [CHANGELOG](CHANGELOG.md) |
 | BUG-011 | 2026-12-24 | Render | No Bistro, com luz pontual no bar, o editor dá travadas ao andar e editar. | Aberto | [Plano 14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) |
 | BUG-012 | 2026-12-24 | Render | A sombra por ray tracing das luzes pontuais sai clara ou escura demais, porque ignora a cor do material e tira no máximo 75% da luz. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
@@ -153,6 +168,13 @@ python tools/docs/bugcout.py
 | BUG-287 | 2026-12-24 | Scripts e Narrative | Conferir um script trava o editor por cerca de 6 segundos. | Corrigido | [Plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md) |
 | BUG-289 | 2026-12-24 | Editor e UI | A janela de confirmação cortava a mensagem no fim da linha, até o aviso de que uma cena seria substituída. | Corrigido | [Plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md) |
 | BUG-290 | 2026-12-24 | Cena e arquivos | A leitura da cena aceitava valores sem sentido, como aspereza 9, luz negativa e campo de visão de 500 graus. | Corrigido | [Plano 11](../planos/11_PLANO_MCP_FERRAMENTAS.md) |
+| BUG-291 | 2026-12-24 | Editor e UI | O botão "Novo material" criava uma pasta com nome de arquivo, e o material não servia para nenhum objeto. | Corrigido | [Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) |
+| BUG-292 | 2026-12-24 | Cena e arquivos | Mudar a cópia de um material, ou um material renomeado, gravava no arquivo do original. | Corrigido | [Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) |
+| BUG-293 | 2026-12-24 | Cena e arquivos | Salvar com o Play ligado, ou fechar o editor durante o Play, gravava os objetos onde o jogo os deixou e as rodas soltas do carro. | Corrigido | [Processo 008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) |
+| BUG-294 | 2026-12-24 | Cena e arquivos | Em cena grande, o desfazer ficava sem nenhum passo até reabrir a cena. | Corrigido | [Processo 008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) |
+| BUG-295 | 2026-12-24 | Cena e arquivos | Abrir outro projeto gravava a cena do projeto antigo dentro do novo, por cima de outra de mesmo nome. | Corrigido | [Processo 008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) |
+| BUG-296 | 2026-12-24 | Cena e arquivos | Quando nenhuma cena tentada abria, o editor criava uma cena padrão por cima da "Main", mesmo com ela boa. | Corrigido | [Processo 008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) |
+| BUG-297 | 2026-12-24 | Cena e arquivos | Se salvar falhasse, trocar de cena, criar cena, renomear ou trocar de projeto descartava o trabalho. | Corrigido | [Processo 008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) |
 | BUG-275 | 2026-12-24 | Física | O ragdoll atropelado por um corpo pesado sumia da tela, porque as velocidades iam ao infinito. | Corrigido | [CHANGELOG](CHANGELOG.md) |
 | BUG-276 | 2026-12-24 | Física | Partes finas do ragdoll atravessavam o chão depois de uma pancada forte. | Corrigido | [CHANGELOG](CHANGELOG.md) |
 | BUG-001 | 2026-12-24 | Física | Na biblioteca Newtoon 3D, em Release, empurrar um corpo que dorme não o move, e nada avisa. | Corrigido | [Flow 004](../flow/004_NEWTOON_BIBLIOTECA.md) |

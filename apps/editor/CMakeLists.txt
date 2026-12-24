@@ -5,8 +5,8 @@ target_link_libraries(tool_editor_engine INTERFACE tool::scene tool::canvas tool
 
 # Metodos do Editor que sairam dos cabecalhos (plano 14, lote E1). Os defines e links sao PUBLIC de proposito: o layout de
 # Editor muda com TOOL_EDITOR_GPU, entao quem liga esta biblioteca tem de compilar igual a ela.
-add_library(tool_editor_state STATIC editor_hier.cpp em_sync.cpp editor_play.cpp play_body_sync.cpp physics_links.cpp physics_vehicle.cpp physics_ragdoll.cpp scene_logic.cpp editor_scripts.cpp ecs_test.cpp gi_sync.cpp
-  console_scene_cmds.cpp console_host_cmds.cpp console_host_mcp.cpp console_script_cmds.cpp console_diag_cmds.cpp console_prop_cmds.cpp   # ecs_test.cpp usa o ConsoleHost
+add_library(tool_editor_state STATIC editor_scene_file.cpp editor_hier.cpp em_sync.cpp editor_play.cpp play_body_sync.cpp physics_links.cpp physics_vehicle.cpp physics_ragdoll.cpp scene_logic.cpp editor_scripts.cpp ecs_test.cpp gi_sync.cpp
+  console_scene_cmds.cpp console_host_cmds.cpp console_host_mcp.cpp console_script_cmds.cpp console_diag_cmds.cpp console_prop_cmds.cpp console_asset_cmds.cpp   # ecs_test.cpp usa o ConsoleHost
   editor_state_api.cpp editor_state_view.cpp editor_state_light.cpp editor_state_rt.cpp editor_state_sss.cpp fx_particles.cpp
   image_io.cpp)   # editor_state.hpp chama loadImageFile. Sem estes a biblioteca nao liga sozinha
 target_include_directories(tool_editor_state PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)

@@ -451,10 +451,7 @@ static int runEditorMain(int argc, char** argv) {
   loadStep("scene and models");
   {
     const std::string want = !startScene.empty() ? startScene : lastScene;
-    const bool exists = std::find(ed.sceneList.begin(), ed.sceneList.end(), want) != ed.sceneList.end();
-    if (!want.empty() && exists && ed.openScene(want, false)) {}
-    else if (!ed.sceneList.empty() && ed.openScene(ed.sceneList.front(), false)) {}
-    else { ed.sceneInfo.name = "Main"; if (ed.projSettings.projectMode == editor::ProjectMode::Mode2D) ed.sceneInfo.twoD = true; /* Q-207: projeto 2D nasce com cena 2D */ ed.createDefaultContent(); ed.applyProjectModeDefaults(); ed.saveScene(); ed.undoReset(); }
+    ed.openFirstScene(want);   // Q-207: projeto 2D sem cena nasce com cena 2D
   }
   ed.applyProjectModeDefaults();
   loadStep(nullptr);   // fim da abertura: restaura o titulo

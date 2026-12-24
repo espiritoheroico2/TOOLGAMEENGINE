@@ -30,7 +30,7 @@
 #include "selftest_script_targets.hpp"
 #include "selftest_editor_usability.hpp"
 #include "selftest_mcp_scene.hpp"
-#include "selftest_mcp_cmds.hpp"
+#include "selftest_mcp_assets.hpp"
 #include <algorithm>
 
 namespace editor {
@@ -758,6 +758,7 @@ void selfTestPlay(SelfTestContext& t) {
   runPlayRestoreChecks(ed, check);
   runMcpScriptChecks(ed, check);
   runMcpCommandChecks(ed, check);
+  runMcpAssetChecks(ed, t.samplesDir, check);
   { // teste de ECS: N esferas filhas do ECScall, criadas durante o Play; o Stop desfaz tudo
     tool::World& w = ed.scene.world();
     size_t physBefore = 0; w.each<PhysicsComp>([&](tool::Entity e, PhysicsComp&) { if (!w.has<Inactive>(e)) ++physBefore; });

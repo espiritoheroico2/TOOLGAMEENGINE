@@ -99,13 +99,14 @@ inline std::string gPendingOpenProject;
 
 inline void switchProject(Editor& ed, const std::string& folder) {
   if (folder.empty()) return;
-  ed.saveScene();
-  ed.projSettings.save(ed.project);
   std::error_code ec;
   if (!std::filesystem::is_directory(folder, ec)) {
     ed.statusLine = "Invalid project folder: " + folder;
     return;
   }
+  if (ed.playing) ed.stopPlay();
+  if (!ed.sceneInfo.name.empty() && !ed.saveScene()) return;   // nao gravou: o projeto atual continua aberto
+  ed.projSettings.save(ed.project);
   ed.project.root = std::filesystem::path(folder);
   // Os caminhos sao relativos: pintura do projeto antigo cairia numa imagem de mesmo nome do novo.
   ed.spritePaint = {};
@@ -113,13 +114,12 @@ inline void switchProject(Editor& ed, const std::string& folder) {
   ed.spriteFreeImage.clear();
   ed.project.ensure();
   ed.projSettings.load(ed.project);
-  ed.applyProjectModeDefaults();
   ed.showNarrative = ed.projSettings.enableNarrative;
   ed.lib.clear();
   ed.emReset();
   ed.refreshScenes();
-  if (!ed.sceneList.empty()) ed.openScene(ed.sceneList.front());
-  else ed.openScene("Main");
+  ed.openFirstScene({});   // sem salvar: a cena em memoria ainda e a do projeto antigo e iria parar dentro do novo
+  ed.applyProjectModeDefaults();
   editor::touchAssets();
   ed.statusLine = "Project opened: " + ed.project.root.filename().string();
   ed.requestFrame();

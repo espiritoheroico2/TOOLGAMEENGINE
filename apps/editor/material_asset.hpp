@@ -179,11 +179,27 @@ inline bool save(const std::string& projectDir, const MaterialAsset& m, std::str
   return true;
 }
 
-// Le um material de um arquivo .json.
+// Le um material de um arquivo .json. O nome e o do arquivo, que e por onde os objetos o acham: depois de renomear o
+// arquivo, o "name" gravado nele fica velho e salvar de novo criaria outro material.
 inline bool load(const std::string& path, MaterialAsset& out, std::string& err) {
   std::string text;
   if (!readTextFile(path, text)) { err = "cannot read '" + path + "'"; return false; }
-  return fromJson(text, out, err);
+  if (!fromJson(text, out, err)) return false;
+  out.name = fs::path(path).stem().string();
+  return true;
+}
+
+// Cria um material padrao com nome livre (NewMaterial, NewMaterial_2...). Devolve o caminho relativo ao projeto, ou "".
+inline std::string createNew(const std::string& projectDir, MaterialAsset& out, std::string& err) {
+  std::error_code ec;
+  out = MaterialAsset{};
+  for (int n = 1; n < 1000; ++n) {
+    out.name = n == 1 ? "NewMaterial" : "NewMaterial_" + std::to_string(n);
+    if (fs::exists(pathFor(projectDir, out.name), ec)) continue;
+    return save(projectDir, out, err) ? "Materials/" + out.name + ".json" : std::string();
+  }
+  err = "too many new materials; rename some of them";
+  return {};
 }
 
 // Nomes (sem extensao) dos *.json da pasta de materiais, em ordem alfabetica. Pasta ausente = vazia.

@@ -1559,49 +1559,14 @@ struct Editor {
 
   // ---------------------------------------------------------------- cenas
   void refreshScenes() { sceneList = project.listScenes(); }
-  bool saveScene() {
-    const bool meshOk = meshPolyFlush(*this);   // edicao de malha so em memoria vai para o arquivo antes de salvar a cena
-    ensureSceneCode(); openSceneNarrative();
-    if (!sceneInfo.narrative.empty() && narrative.path() == project.resolve(sceneInfo.narrative).string()) narrative.save();
-    const bool ok = saveSceneFile(project, scene, sceneInfo) && meshOk;
-    if (meshOk) statusLine = ok ? "Scene saved: " + sceneInfo.name : "Failed to save scene";   // senao fica o aviso da malha
-    if (ok) tool::logInfo(statusLine); else tool::logError(statusLine);
-    refreshScenes();
-    return ok;
-  }
+  // Salvar, abrir e criar cenas: editor_scene_file.cpp. false = nao gravou/abriu; o motivo fica em statusLine.
+  bool saveScene();
+  bool openScene(const std::string& name, bool saveCurrent = true);
+  bool openFirstScene(const std::string& want);   // abre `want`, ou a primeira que abrir, ou cria uma com nome livre
+  bool newScene(const std::string& name, bool twoD = false);   // twoD: conteudo leve e camera ortografica
+  void startNewScene(const std::string& name, bool twoD);      // so monta; quem chama salva
   std::function<void(const std::string&)> loadProgress;   // abertura: avisa cada asset pesado (main.cpp bombeia eventos e mostra a etapa)
   void preloadSceneAssets();   // scene_logic.cpp
-  bool openScene(const std::string& name, bool saveCurrent = true) {
-    boundsCache_.clear();   // malhas da cena anterior nao valem mais (o cache e por endereco)
-    if (playing) stopPlay();
-    if (saveCurrent && !sceneInfo.name.empty() && sceneInfo.name != name) saveScene();  // troca de cena = salva a atual (nao ha "sem salvar")
-    SceneFile info; std::string err;
-    if (!loadSceneFile(project, scene, name, info, &err)) { statusLine = err; tool::logError(err); return false; }
-    // Config da cena (render + fisica): o arquivo escolhido na janela Scenes, ou o padrao do jogo (Configs/default.json).
-    // Aplica antes de a cena ser montada. Arquivo inexistente = a cena segue com os proprios valores; erro = aviso e segue.
-    {
-      const std::string presetFile = config_preset::resolveForScene(project.root.string(), info.presetPath);
-      std::error_code pec;
-      if (fs::is_regular_file(presetFile, pec)) {
-        std::string perr;
-        if (!config_preset::load(presetFile, info, perr)) tool::logWarn("Scene config ignored: " + perr);
-      }
-    }
-    motionTeleport();
-    sceneInfo = info; selected = {}; clearProbeBakes();
-    scriptVarsStamp_.clear();
-    ensureEntityManager();   // cena antiga (sem Entity Manager) ganha um ao abrir
-    const auto tPre = std::chrono::steady_clock::now();
-    preloadSceneAssets();
-    const auto tPost = std::chrono::steady_clock::now();
-    ensureSceneCode(); openSceneNarrative();
-    undoReset();
-    tool::logInfo("Startup: assets da cena " + std::to_string(static_cast<long long>(std::chrono::duration<double, std::milli>(tPost - tPre).count())) + " ms, resto da abertura da cena " + std::to_string(static_cast<long long>(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tPost).count())) + " ms");
-    statusLine = "Scene opened: " + name; tool::logInfo(statusLine);
-    ++sceneLoads;
-    emReset(); sssOverflowWarned_ = false;   // cena nova: o Entity Manager recomeca e o TOOL-W160 pode sair de novo
-    return true;
-  }
   // Define a config personalizada de uma cena (janela Scenes, engrenagem). `path` vazio = padrao do jogo.
   // Cena aberta: grava em sceneInfo e salva a cena (nao ha flag de "modificada": o save e o jeito de persistir).
   // Outra cena: altera so a chave "presetPath" no arquivo dela, sem abri-la. true se gravou.
@@ -1618,21 +1583,6 @@ struct Editor {
     statusLine = ok ? "Scene config set: " + name : "Failed to save scene";
     return ok;
   }
-  // Cria uma cena nova. twoD = true cria cena 2D (conteudo leve, camera ortografica); padrao 3D.
-  bool newScene(const std::string& name, bool twoD = false) {
-    if (!safeName(name)) { statusLine = "Invalid scene name"; return false; }
-    if (fs::exists(project.scenePath(name))) { statusLine = "A scene with this name already exists"; return false; }
-    if (playing) stopPlay();   // como openScene: encerra os scripts e nao salva o estado do Play
-    if (!sceneInfo.name.empty()) saveScene();
-    motionTeleport(); clearScene(scene); scriptVarsStamp_.clear(); sssOverflowWarned_ = false;
-    sceneInfo = SceneFile{}; sceneInfo.name = name; sceneInfo.twoD = twoD; clearProbeBakes();
-    if (twoD) sceneInfo.background[0] = sceneInfo.background[1] = sceneInfo.background[2] = 1.f;   // cena 2D nova: fundo branco
-    createDefaultContent();
-    ensureSceneCode(); openSceneNarrative();
-    undoReset();
-    return saveScene();
-  }
-
   // ---------------------------------------------------------------- cameras
   // --- tags com significado para a engine ("Principal", "player", "enemy") e seus apelidos (Settings > Tags) ---
   // Ids de TODAS as tags que a engine deve tratar como `builtin`: ela mesma + as ligadas a ela. So consulta: nao cria tags.

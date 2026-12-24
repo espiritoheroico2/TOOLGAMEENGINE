@@ -18,7 +18,7 @@ O usuário pediu "mais de 100 funções úteis para o MCP" e acesso aos scripts 
 | 8 ferramentas MCP (2 de console, 6 de arquivo) | Feito | `mcp_bridge.hpp`, `mcp_files.hpp` |
 | Confirmação de ação destrutiva, somente leitura, auditoria, desfazer de arquivo | Feito | `console_commands.hpp`, `file.undo` |
 | Aviso na janela Coding | Feito | `coding_panel.hpp`, `onExternalFileChanged` |
-| Comandos registrados | **99 nomes**: 91 funcionam e 8 `wb.*` respondem `not_in_build` | `console_host_cmds.cpp`, `console_scene_cmds.cpp`, `console_script_cmds.cpp`, `console_prop_cmds.cpp`, `console_diag_cmds.cpp`, `console_cmd.hpp`, `world_builder_cmds.hpp` |
+| Comandos registrados | **110 nomes**: 102 funcionam e 8 `wb.*` respondem `not_in_build` | `console_host_cmds.cpp`, `console_scene_cmds.cpp`, `console_script_cmds.cpp`, `console_prop_cmds.cpp`, `console_diag_cmds.cpp`, `console_asset_cmds.cpp`, `console_cmd.hpp`, `world_builder_cmds.hpp` |
 | Catálogo de 131 | 39 feitos antes de 24/12. Os 16 novos cobrem mais do que 16 linhas do catálogo, porque `prop.set` serve para vários grupos (seção 3.3) | tabela abaixo |
 
 | Grupo do catálogo | Feitos | Faltam | Etapa |
@@ -28,8 +28,8 @@ O usuário pediu "mais de 100 funções úteis para o MCP" e acesso aos scripts 
 | 19 Editor e seleção | 3 (`select.*`, `play.pause`) | 3 | M5, em parte |
 | 15 Scripts; `mcp.status` | 9 | 0 (`script.compile` virou `script.check`) | M1, feita |
 | 6 Luz e céu, 7 Câmera e vistas | 1 (`view.screenshot`) | Valores por `prop.set`; faltam refazer sondas e estado do RT | M2, em parte |
-| 4 Inspector e tags; `mat.*` do 5 | 4 (`prop.get/set`, `tag.add/remove`) | `mat.*` | M3, em parte |
-| 8 Assets | 0 | 6 | M4 |
+| 4 Inspector e tags; `mat.*` do 5 | 10 (`prop.get/set`, `tag.add/remove`, 6 `mat.*`) | 0 | M3, feita |
+| 8 Assets | 5 | 1 (`asset.import`, decisão D2) | M4, em parte |
 | 18 Diagnóstico (sem `mcp.status`) | 1 (`console.tail`) | 3 | M5, em parte |
 | 10 Física, 11 Animação e sprite | 0 | Valores por `prop.set`; faltam `physics.raycast` e as configurações da cena | M6, em parte |
 | 9 Prefabs | 0 | 4 | M7 |
@@ -133,7 +133,27 @@ Resultado final (build 27): 0 falhas nessa prova e na dos BUG-281 a 287, repetid
 
 **Não verificado:** `prop.set` em cada um dos 24 componentes (foram usados malha, luz, câmera e física), captura em OpenGL e Direct3D 12, `prop.set` em lista de elementos do Canvas.
 
-**Continua faltando:** criar material (`mat.*`), usar e importar assets (`asset.*`), simular teclas, `physics.raycast`, refazer sondas de luz, `diag.summary`, `window.*`, prefabs (M7) e modelar (M8, não aprovada). Criar, abrir ou apagar cena ainda espera uma pessoa confirmar na janela, de propósito.
+**Continua faltando:** importar arquivo de fora do projeto (`asset.import`, decisão D2), simular teclas, `physics.raycast`, refazer sondas de luz, `diag.summary`, `window.*`, prefabs (M7) e modelar (M8, não aprovada). Criar, abrir ou apagar cena ainda espera uma pessoa confirmar na janela, de propósito.
+
+### 3.4 Materiais e assets (24/12/2026)
+
+Pedido do João: "Materiais e assets". São 11 comandos.
+
+| Comando | O que faz |
+|---|---|
+| `mat.list`, `mat.get` | Lista os materiais, com quantos objetos usam cada um; mostra todos os campos de um |
+| `mat.create`, `mat.set` | Cria em `Materials/`; muda um campo. Valor fora do limite é ajustado e avisado; formato errado, textura que não existe ou shader desconhecido são recusados |
+| `mat.assign` | Põe o material no objeto ou num slot de faces. Nome vazio tira |
+| `mat.delete`, `asset.delete` | Movem para `.tool_trash`, dizem quem usa e pedem confirmação na janela |
+| `asset.list`, `asset.info` | Lista por pasta e tipo; mostra partes, triângulos e medidas de modelo, tamanho de imagem e quem usa |
+| `asset.spawn_model` | Põe um modelo na cena, na posição pedida. Modelo que não abre é recusado, sem deixar objeto vazio |
+| `asset.reload` | Lê de novo um arquivo que mudou no disco |
+
+**Desfazer:** arquivo volta com `file.undo`; cena, com `undo.run`. Só caminhos dentro de `Assets/` e `Materials/` são aceitos.
+
+**De propósito:** `asset.import` não foi feito, porque lê arquivo de fora do projeto e depende da decisão D2. `asset.delete` não apaga pasta.
+
+**Limites:** "quem usa" olha só a cena aberta. Renomear material ou asset ainda perde ligações (BUG-300 e BUG-301).
 
 ## 4. Fora do escopo
 
@@ -158,8 +178,8 @@ M7 depende do prefab no plano 05. As outras não dependem de decisão. O plano 1
 |---:|---|---|---|
 | — | M1. Scripts e estado do MCP | M | **Feita em 24/12** |
 | 2 | M2. Luz, céu, câmera e captura | P | Falta: refazer sondas, `rt.status`, `camera.look_at/reset` |
-| 1 | M3. Propriedades, tags e materiais | P | Falta: `mat.*` |
-| 3 | M4. Assets | P | Usar modelos do projeto |
+| — | M3. Propriedades, tags e materiais | P | **Feita em 24/12** (seção 3.4) |
+| 3 | M4. Assets | P | Feita em 24/12 (seção 3.4), menos `asset.import` |
 | 5 | M5. Diagnóstico e editor | P | Falta: `diag.summary`, `perf.pause`, `window.*`, `editor.open_script` |
 | 4 | M6. Física, sprite e animator | P | Falta: `physics.raycast`, física da cena; conferir sprite e animator na prática |
 | 7 | M7. Prefabs | P | Depois do plano 05 |

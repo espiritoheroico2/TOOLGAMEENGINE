@@ -53,7 +53,7 @@ void confirmScene(Editor& ed, editor::scenes_model::Model& m) {
   }
   if (m.mode == SM::NameMode::Rename) {
     const bool cur = m.selected == ed.sceneInfo.name;
-    if (cur) ed.saveScene();   // a cena aberta e salva antes de trocar o nome do arquivo
+    if (cur && !ed.saveScene()) { m.status = ed.statusLine; return; }   // salva antes de trocar o nome do arquivo
     std::string err;
     if (!editor::scenes_ops::RenameSceneFile(ed.project, m.selected, m.name, err)) {
       m.status = err;
@@ -413,35 +413,18 @@ void applyAssetsActions(Editor& ed, editor::assetsui::Panel& panel, const std::v
         s.textOpen = false;
         AM::Finish(s);
         break;
-      case A::NewMaterial: {
-        std::error_code ec;
-        const std::filesystem::path dir = ed.project.root / s.folder;
-        std::filesystem::create_directories(dir, ec);
-        const bool inMatFolder = s.folder == "Materials" || s.folder.rfind("Materials/", 0) == 0;
-        const std::string ext = inMatFolder ? ".json" : ".mat.json";
-        std::filesystem::path dst;
-        std::string matName;
-        for (int n = 1; n < 1000; ++n) {
-          matName = n == 1 ? "NewMaterial" : ("NewMaterial_" + std::to_string(n));
-          dst = dir / (matName + ext);
-          if (!std::filesystem::exists(dst, ec)) break;
-        }
-        editor::material_asset::MaterialAsset ma;
-        ma.name = matName;
+      case A::NewMaterial: {   // sempre em Materials/: e onde os objetos procuram o material pelo nome
         std::string err;
-        if (editor::material_asset::save(dst.string(), ma, err)) {
-          ed_::touchAssets();
-          const std::string rel = ed.project.relative(dst);
-          s.selected = rel;
-          ed.selectedMaterialPath = rel;
-          ed.selectedMaterialAsset = ma;
-          ed.selectedMaterialLoadedPath = rel;
-          ed.selected = tool::Entity{};
-          s.status = std::string(T("Created material: ")) + rel;
-          ed.requestFrame();
-        } else {
-          s.status = err;
-        }
+        const std::string rel = editor::material_asset::createNew(ed.project.root.string(), ed.selectedMaterialAsset, err);
+        if (rel.empty()) { s.status = err; break; }
+        ed_::touchAssets();
+        s.folder = "Materials";
+        s.selected = rel;
+        s.scroll = 0;
+        ed.selectedMaterialPath = ed.selectedMaterialLoadedPath = rel;
+        ed.selected = tool::Entity{};
+        s.status = std::string(T("Created material: ")) + rel;
+        ed.requestFrame();
         break;
       }
       default: break;
