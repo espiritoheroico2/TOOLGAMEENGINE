@@ -111,10 +111,10 @@ O resto do documento é anexo técnico. Cada etapa ainda ganha a própria ficha 
 | Corrente Verlet de ossos | mesmo arquivo, `:12-43` | Referência do nível 2 |
 | Esqueleto e paleta de matrizes | `engine/anim/include/tool/anim/rig.hpp:86` | Prender o cabelo a um osso |
 | Componente de rig | `apps/editor/components.hpp:635` | Fonte do osso da cabeça |
-| Malha dinâmica por quadro | `gpu_renderer.hpp:1569 drawDynamic` | E1 e E2 sem shader novo |
-| Transparência ordenada, sem descarte de face | `gpu_renderer.hpp:399-401`, `:2634` | E1 e E2 |
-| Sombra sem desenho de cor | `gpu_renderer.hpp:1674 drawShadowOnly` | Sombra da mecha |
-| Cache de sombra por cascata, com assinatura | `gpu_renderer.hpp:954`, `:997` | Precisa saber que o cabelo mexeu |
+| Malha dinâmica por quadro | `drawDynamic`, em `gpu_renderer.hpp` | E1 e E2 sem shader novo |
+| Transparência ordenada, sem descarte de face | `gpu_renderer.hpp`, pipelines de transparência | E1 e E2 |
+| Sombra sem desenho de cor | `drawShadowOnly`, em `gpu_renderer.hpp` | Sombra da mecha |
+| Cache de sombra por cascata, com assinatura | `gpu_renderer.hpp`, assinatura das cascatas | Precisa saber que o cabelo mexeu |
 | Padrão de passe próprio | `engine/render/include/tool/render/particle_pass.hpp` | Modelo de `HairPass` |
 | Grafo de passes | `render_graph.hpp:22` (32 passes, 32 imagens) | Cabe: 18 imagens usadas |
 | Consulta de compute | `diligent_device.cpp:1466` pergunta ao dispositivo | Decide CPU ou GPU |
@@ -130,7 +130,7 @@ O resto do documento é anexo técnico. Cada etapa ainda ganha a própria ficha 
 | Skinning só na CPU, só no Play (lei 77) | Couro cabeludo que deforma não tem matriz na GPU | O cabelo segue **um osso rígido** (a cabeça). Barba em pele que deforma fica limitada até o skinning na GPU |
 | Sem imagem de referência por API (lei 48, 2027-03-31) | Não há prova automática de imagem igual | Exigida no portão de E4 |
 | Sem tempo de GPU no OpenGL | Não dá para provar orçamento ali | Aceite em OpenGL é só de imagem e de tempo de CPU |
-| Cena LDR `RGBA8_SRGB`, sem MSAA nem TAA (`gpu_renderer.hpp:388`) | Fio fino serrilha | Borda por cobertura calculada no shader (seção 6) |
+| Cena LDR `RGBA8_SRGB`, sem MSAA nem TAA (`gpu_renderer.hpp`) | Fio fino serrilha | Borda por cobertura calculada no shader (seção 6) |
 | Texturas só no shader de pixel (`diligent_device.cpp:1449`) | Sombra do sol não pode ser lida por vértice | Luz por vértice, sombra por pixel (seção 7) |
 | Mistura desligada em RT1..N-1 (`rhi.hpp`, `PipelineDesc`) | Não há cobertura separada num segundo alvo | Um alvo por passe |
 | Sem escrita (UAV) no shader de pixel e sem textura 3D | Sem OIT por lista e sem volume em textura | Ordenação por mecha; volume em buffer |
@@ -774,7 +774,7 @@ Nenhuma linha de código antes de tudo marcado:
 - [ ] No máximo 3 bugs críticos abertos (lei 2), incluindo o relato de malha quebrada do Mesh Editor (`docs/processos/001_MESH_EDITOR.md`).
 - [ ] OpenGL dado como estável (lei 61). Hoje: "Parcial".
 - [ ] Ossos e animação do glTF prontos (leis 5 e 76), **ou** exceção do João em D1.
-- [ ] Lote do plano 15 compilado, testado e commitado pelo João.
+- [ ] Lote do plano 15: compilado, testado e no commit `a0d1326`. Falta o commit que corrige o Mesh Editor.
 - [ ] E0 medido e contas da seção 10 corrigidas.
 - [ ] Ficha de E1 em até 2 páginas aprovada pelo juiz.
 - [ ] Códigos e faixa de camada conferidos de novo.

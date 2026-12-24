@@ -2,6 +2,7 @@
 #pragma once
 #include "editor_scripts.hpp"
 #include "editor_state.hpp"
+#include "frame_input.hpp"
 
 #include <cmath>
 #include <string>
@@ -45,6 +46,64 @@ inline void runScriptChecks(Editor& ed, Check&& check) {
   ed.stopPlay();
   check(!ed.scriptHost.isOpen(), "stopping Play unloads every native C++ script DLL");
   for (const char* n : {"ScrHero", "ScrTarget", "ScrBad"}) ed.destroy(ed.findByName(n));   // o Stop recriou os objetos
+}
+
+// Script x fisica, teclas e variaveis [visible] no Play de verdade (DLL compilada, corpo no mundo Newtoon).
+template <class Check>
+inline void runScriptPlayChecks(Editor& ed, Check&& check) {
+  const UndoState before = ed.captureState();
+  clearScene(ed.scene, true);
+  ed.selected = {};
+  const auto physicsBefore = ed.sceneInfo.physics;
+  ed.sceneInfo.physics = {};   // outro teste deixa gravidade em X e Z na cena; as contas daqui valem para a padrao
+  ed.sceneInfo.physics.enabled = true;
+  const std::string head = "#include \"tool/core/native_script_api.hpp\"\n";
+  const std::string start = "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Start(ToolScriptCtx* ctx) ";
+  const std::string update = "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float dt) ";
+  auto body = [&](const char* name, float x, const std::string& code, bool gravity = false) {
+    const tool::Entity e = ed.makeMesh(name, 0, x, 20.f, 0.f);
+    PhysicsComp p; p.body = 1; p.useGravity = gravity;
+    ed.scene.world().add<PhysicsComp>(e, p);
+    if (!code.empty()) { ed.attachScript(e); writeScript(ed.project, ed.scene.world().get<ScriptComp>(e)->path, head + code); }
+    return e;
+  };
+  auto pos = [&](const char* name, int axis) {
+    const Transform* t = ed.scene.world().get<Transform>(ed.findByName(name));
+    return t ? t->pos[axis] : -1000.f;
+  };
+  (void)body("BodyTele", 0.f, start + "{ ctx->pos[0] = 5.f; }\n");
+  (void)body("BodySlide", 20.f, update + "{ ctx->pos[0] += 2.f * dt; }\n", true);
+  (void)body("BodyFall", 40.f, "", true);
+  (void)body("BodyCmd", 60.f, start + "{ ctx->setPosition(ctx->host, \"BodyFar\", 90.f, 30.f, 0.f); ctx->setVelocity(ctx->host, \"BodyCmd\", 3.f, 0.f, 0.f); ctx->addImpulse(ctx->host, \"NoBody\", 1.f, 0.f, 0.f); }\n");
+  (void)body("BodyFar", 80.f, "");
+  const tool::Entity noBody = ed.makeMesh("NoBody", 0, 100.f, 20.f, 0.f);
+  ed.attachScript(noBody);
+  writeScript(ed.project, ed.scene.world().get<ScriptComp>(noBody)->path, head + "//[visible]\nstatic float step = 1.f;\n" + update +
+      "{ (void)dt; if (ctx->keyPressed(ctx->host, \"c\")) ctx->pos[2] += step; if (ctx->keyDown(ctx->host, \"Banana\")) ctx->pos[2] = 99.f; }\n");
+  ScriptVars* sv = ed.refreshScriptVars(noBody);
+  const bool listed = sv && sv->items.size() == 1 && std::string(sv->items[0].name) == "step";
+  check(listed, "[visible] on a C++ script variable shows it in the Inspector");
+  if (listed) sv->items[0].num = 2.5f;
+
+  const size_t h0 = tool::debug().history().size();
+  auto reported = [&](const char* code) { const auto hist = tool::debug().history(); for (size_t i = h0; i < hist.size(); ++i) if (hist[i].code == code) return true; return false; };
+  ed.startPlay();
+  for (int i = 0; i < 60; ++i) {
+    frameInput().pressed[SDL_SCANCODE_C] = i == 10;
+    ed.tick(1.0 / 60.0);
+  }
+  frameInput().pressed[SDL_SCANCODE_C] = false;
+  check(std::fabs(pos("BodyTele", 0) - 5.f) < 0.01f, "script teleports a dynamic body and physics keeps it there");
+  check(std::fabs(pos("BodySlide", 0) - 22.f) < 0.05f && std::fabs(pos("BodySlide", 1) - pos("BodyFall", 1)) < 0.05f && pos("BodyFall", 1) < 17.f,
+        "script moves a dynamic body on X while gravity keeps pulling it on Y");
+  check(std::fabs(pos("BodyFar", 0) - 90.f) < 0.01f && std::fabs(pos("BodyFar", 1) - 30.f) < 0.01f, "setPosition moves another dynamic body");
+  check(std::fabs(pos("BodyCmd", 0) - 63.f) < 0.2f, "setVelocity moves a dynamic body at that speed");
+  check(reported("TOOL-S010"), "addImpulse on an object without a dynamic body warns (S010)");
+  check(std::fabs(pos("NoBody", 2) - 2.5f) < 1e-4f, "key C is read (in lower case too) and the Inspector value reaches the C++ script");
+  check(reported("TOOL-S004"), "a key name that does not exist warns (S004)");
+  ed.stopPlay();
+  ed.restoreState(before);
+  ed.sceneInfo.physics = physicsBefore;
 }
 
 // O Stop devolve a cena mesmo quando so um script (sem fisica, animacao ou logica pronta) mexeu nela.

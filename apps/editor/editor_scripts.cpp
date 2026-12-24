@@ -1,6 +1,7 @@
 // Corpos de editor_scripts.hpp (scripts durante o Play).
 #include "editor_scripts.hpp"
 #include "frame_input.hpp"
+#include "play_body_sync.hpp"
 
 #include <SDL3/SDL.h>
 #include "script_check.hpp"
@@ -8,6 +9,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <iterator>
+#include <string_view>
 #include <utility>
 
 namespace editor {
@@ -52,6 +55,13 @@ void Editor::startScripts() {
   };
   // Nome de objeto errado em um comando vira aviso TOOL-S005 (sem isso o comando some em silencio).
   scriptHost.exists = [this](const std::string& n) { return scene.world().alive(findByName(n)); };
+  scriptHost.readLoose = [this](const std::string& n) { return ragdollLoose(*this, findByName(n)); };
+  scriptHost.readVehicle = [this](const std::string& n, float& speed, float& rpm, int& gear) {
+    VehicleState st;
+    if (!vehicleState(*this, findByName(n), st)) return false;
+    speed = st.speed; rpm = st.rpm; gear = st.gear;
+    return true;
+  };
   scriptHost.open(list);
   // Verificacao antes do Play: cada problema vai para o Console com o objeto e a linha.
   for (const ScriptHost::Entry& en : list) {
@@ -86,25 +96,40 @@ void Editor::checkAllScripts() {
 }
 
 // Entrada do quadro para os scripts: teclas mantidas, teclas pressionadas neste quadro e movimento do mouse.
-// Mapa de nomes (usados em input.down / input.pressed) para teclas SDL. Entrada do quadro: frame_input.hpp.
+// Nomes das teclas: script_keys.hpp. Entrada do quadro: frame_input.hpp.
+constexpr bool keyIs(const char* name, SDL_Scancode sc) {
+  for (const ScriptKey& k : kScriptKeys) if (std::string_view(k.name) == name && k.scancode == static_cast<int>(sc)) return true;
+  return false;
+}
+static_assert(keyIs("A", SDL_SCANCODE_A) && keyIs("Z", SDL_SCANCODE_Z) && keyIs("1", SDL_SCANCODE_1) && keyIs("0", SDL_SCANCODE_0) &&
+              keyIs("Enter", SDL_SCANCODE_RETURN) && keyIs("Escape", SDL_SCANCODE_ESCAPE) && keyIs("Backspace", SDL_SCANCODE_BACKSPACE) &&
+              keyIs("Tab", SDL_SCANCODE_TAB) && keyIs("Space", SDL_SCANCODE_SPACE) && keyIs("Minus", SDL_SCANCODE_MINUS) &&
+              keyIs("Equals", SDL_SCANCODE_EQUALS) && keyIs("LeftBracket", SDL_SCANCODE_LEFTBRACKET) && keyIs("RightBracket", SDL_SCANCODE_RIGHTBRACKET) &&
+              keyIs("Backslash", SDL_SCANCODE_BACKSLASH) && keyIs("Semicolon", SDL_SCANCODE_SEMICOLON) && keyIs("Apostrophe", SDL_SCANCODE_APOSTROPHE) &&
+              keyIs("Grave", SDL_SCANCODE_GRAVE) && keyIs("Comma", SDL_SCANCODE_COMMA) && keyIs("Period", SDL_SCANCODE_PERIOD) &&
+              keyIs("Slash", SDL_SCANCODE_SLASH) && keyIs("CapsLock", SDL_SCANCODE_CAPSLOCK) && keyIs("F1", SDL_SCANCODE_F1) &&
+              keyIs("F12", SDL_SCANCODE_F12) && keyIs("Insert", SDL_SCANCODE_INSERT) && keyIs("Home", SDL_SCANCODE_HOME) &&
+              keyIs("PageUp", SDL_SCANCODE_PAGEUP) && keyIs("Delete", SDL_SCANCODE_DELETE) && keyIs("End", SDL_SCANCODE_END) &&
+              keyIs("PageDown", SDL_SCANCODE_PAGEDOWN) && keyIs("Right", SDL_SCANCODE_RIGHT) && keyIs("Left", SDL_SCANCODE_LEFT) &&
+              keyIs("Down", SDL_SCANCODE_DOWN) && keyIs("Up", SDL_SCANCODE_UP) && keyIs("KpDivide", SDL_SCANCODE_KP_DIVIDE) &&
+              keyIs("KpMultiply", SDL_SCANCODE_KP_MULTIPLY) && keyIs("KpMinus", SDL_SCANCODE_KP_MINUS) && keyIs("KpPlus", SDL_SCANCODE_KP_PLUS) &&
+              keyIs("KpEnter", SDL_SCANCODE_KP_ENTER) && keyIs("Kp1", SDL_SCANCODE_KP_1) && keyIs("Kp0", SDL_SCANCODE_KP_0) &&
+              keyIs("KpPeriod", SDL_SCANCODE_KP_PERIOD) && keyIs("Ctrl", SDL_SCANCODE_LCTRL) && keyIs("Ctrl", SDL_SCANCODE_RCTRL) &&
+              keyIs("Shift", SDL_SCANCODE_LSHIFT) && keyIs("Shift", SDL_SCANCODE_RSHIFT) && keyIs("Alt", SDL_SCANCODE_LALT) &&
+              keyIs("Alt", SDL_SCANCODE_RALT), "script_keys.hpp fora de acordo com o SDL");
+
 void Editor::fillScriptInput() {
-  struct KeyName { const char* name; SDL_Scancode key; };
-  static const KeyName kKeys[] = {
-    {"W", SDL_SCANCODE_W}, {"A", SDL_SCANCODE_A}, {"S", SDL_SCANCODE_S}, {"D", SDL_SCANCODE_D}, {"Q", SDL_SCANCODE_Q}, {"E", SDL_SCANCODE_E},
-    {"R", SDL_SCANCODE_R}, {"F", SDL_SCANCODE_F}, {"Space", SDL_SCANCODE_SPACE}, {"Shift", SDL_SCANCODE_LSHIFT}, {"Ctrl", SDL_SCANCODE_LCTRL},
-    {"Alt", SDL_SCANCODE_LALT}, {"Up", SDL_SCANCODE_UP}, {"Down", SDL_SCANCODE_DOWN}, {"Left", SDL_SCANCODE_LEFT},
-    {"Right", SDL_SCANCODE_RIGHT}, {"Enter", SDL_SCANCODE_RETURN}, {"Escape", SDL_SCANCODE_ESCAPE}, {"1", SDL_SCANCODE_1}, {"2", SDL_SCANCODE_2},
-  };
   ScriptHost::InputState& in = scriptHost.input;
   in.held.clear(); in.pressed.clear(); in.mouseDx = in.mouseDy = 0.f;
   const editor::FrameInput& f = editor::frameInput();
-  for (const KeyName& k : kKeys) {
-    if (f.down(k.key)) in.held.push_back(k.name);
-    if (k.key < SDL_SCANCODE_COUNT && f.pressed[k.key]) in.pressed.push_back(k.name);
+  for (const ScriptKey& k : kScriptKeys) {
+    if (f.down(static_cast<SDL_Scancode>(k.scancode))) in.held.push_back(k.name);
+    if (f.pressed[k.scancode]) in.pressed.push_back(k.name);
   }
-  if (f.held[0]) in.held.push_back("Mouse0");
-  if (f.held[1]) in.held.push_back("Mouse1");
-  if (f.clicked[0]) in.pressed.push_back("Mouse0");
+  for (size_t b = 0; b < std::size(kScriptMouseKeys); ++b) {
+    if (f.held[b]) in.held.push_back(kScriptMouseKeys[b]);
+    if (f.clicked[b]) in.pressed.push_back(kScriptMouseKeys[b]);
+  }
   in.mouseDx = f.mdx; in.mouseDy = f.mdy;
 }
 
@@ -125,6 +150,7 @@ void Editor::scriptCall(ScriptHost::Inst& in, int what, float dt, const std::str
     ct = std::as_const(w).get<Transform>(e);
     if (ct && (std::memcmp(ct->pos, p, sizeof p) != 0 || std::memcmp(ct->rot, r, sizeof r) != 0 || std::memcmp(ct->scale, s, sizeof s) != 0)) {
       if (Transform* t = w.get<Transform>(e)) {
+        moveBody(play, e, t->pos, t->rot, p, r);
         std::memcpy(t->pos, p, sizeof p); std::memcpy(t->rot, r, sizeof r); std::memcpy(t->scale, s, sizeof s);
       }
     }
@@ -167,6 +193,20 @@ tool::Entity Editor::spawnCopy(const std::string& name, const std::string& newNa
     scriptHost.add(en);
   }
   return c;
+}
+
+// Junta, carro, barco/aviao e ragdoll: quem executa e physics_links.
+static void applyLinkCmd(Editor& ed, const ScriptHost::Cmd& c) {
+  using K = ScriptHost::CmdKind;
+  const tool::Entity t = ed.findByName(c.a);
+  if (!ed.scene.world().alive(t)) return;
+  bool ok = false;
+  const char* what = "";
+  if (c.kind == K::Motor) { ok = setJointMotor(ed, t, c.v[0]); what = "setMotor: '%s' nao tem junta do tipo dobradica neste Play"; }
+  else if (c.kind == K::Drive) { ok = driveVehicle(ed, t, c.v[0], c.v[1], c.v[2]); what = "drive: '%s' nao tem um veiculo funcionando neste Play"; }
+  else if (c.kind == K::Fly) { ok = flyVehicle(ed, t, c.v[0], c.v[1], c.v[2], c.v[3]); what = "fly: '%s' nao tem um barco ou aviao funcionando neste Play"; }
+  else { ok = setRagdoll(ed, t, c.v[0] != 0.f); what = "setRagdoll: '%s' nao tem um ragdoll funcionando neste Play"; }
+  if (!ok) ed.scriptHost.warn(nullptr, "TOOL-S011", F(what, c.a.c_str()));
 }
 
 // Pedidos de componente: so os tipos seguros de trocar durante o Play (corpo de fisica e luz exigem novo Play).
@@ -214,13 +254,33 @@ void Editor::applyScriptCmds() {
         case K::SetPos: {
           const tool::Entity t = findByName(c.a);
           if (!w.alive(t)) break;
-          if (Transform* tr = scene.object(t).component<Transform>()) std::memcpy(tr->pos, c.v, sizeof tr->pos);
+          if (Transform* tr = scene.object(t).component<Transform>()) {
+            moveBody(play, t, tr->pos, tr->rot, c.v, tr->rot);
+            std::memcpy(tr->pos, c.v, sizeof tr->pos);
+          }
           break;
         }
         case K::SetRot: {
           const tool::Entity t = findByName(c.a);
           if (!w.alive(t)) break;
-          if (Transform* tr = scene.object(t).component<Transform>()) std::memcpy(tr->rot, c.v, sizeof tr->rot);
+          if (Transform* tr = scene.object(t).component<Transform>()) {
+            moveBody(play, t, tr->pos, tr->rot, tr->pos, c.v);
+            std::memcpy(tr->rot, c.v, sizeof tr->rot);
+          }
+          break;
+        }
+        case K::Motor:
+        case K::Drive:
+        case K::Ragdoll:
+        case K::Fly: applyLinkCmd(*this, c); break;
+        case K::SetVel:
+        case K::AddImpulse: {
+          const tool::Entity t = findByName(c.a);
+          if (!w.alive(t)) break;
+          const bool vel = c.kind == K::SetVel;
+          if (!(vel ? setBodyVelocity(play, t, c.v) : addBodyImpulse(play, t, c.v)))
+            scriptHost.warn(nullptr, "TOOL-S010", std::string(vel ? "setVelocity" : "addImpulse") + ": o objeto '" + c.a +
+                "' nao tem corpo dinamico neste Play (Inspector > Physics > Dynamic; copias criadas durante o Play nao tem corpo)");
           break;
         }
         case K::SetColor: {

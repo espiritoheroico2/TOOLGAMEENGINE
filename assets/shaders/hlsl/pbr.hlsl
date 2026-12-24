@@ -67,7 +67,7 @@ SamplerState TexAniso4    : register(s5);
 SamplerState TexAniso8    : register(s6);
 SamplerState TexAniso16   : register(s7);
 #endif
-Texture2D<float4> GiMap : register(t21); // GI por sondas (gi_probes.hlsl): rgb = irradiancia/pi, a = quanto substitui o ambiente da cena (0 = desligada)
+Texture2D<float4> GiMap : register(t21); // GI por sondas (ddgi_sample.hlsl): rgb = irradiancia/pi, a = quanto substitui o ambiente da cena (0 = desligada)
 Texture2D<float> AoMap : register(t14); // AO (gtao.hlsl ou ssao.hlsl): 1 = sem oclusao; so afeta a luz ambiente, como na Light Prism  // Load, sem sampler: amostragem "mais proximo" com repeticao
 #include "engine_ao.hlsli"
 StructuredBuffer<SssProfileGPU> SssProfiles : register(t22); // Perfis SSS por material (0 = Off, 1..63 = Physical Burley / Stylized SSP)

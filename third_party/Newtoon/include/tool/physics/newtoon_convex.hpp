@@ -140,30 +140,22 @@ inline int ReduceContacts(ConvexContact* pts, int n, int m) {
   return cnt;
 }
 
-}  // namespace convex_detail
-
-// Colisao convexa x convexa. Devolve o numero de contatos (0 = separados), em out[0..kConvexMaxContacts).
-// Normal de A para B; depth > 0.
-inline int ConvexCollide(const ConvexView& A, const ConvexView& B, ConvexContact* out) {
-  using namespace convex_detail;
-  // 1) Faces de A e de B: separacao = menor projecao do outro corpo menos o plano. > 0 => existe eixo separador.
-  float sepA = -1e30f, sepB = -1e30f; int fA = -1, fB = -1;
-  for (int f = 0; f < A.nf; ++f) {
-    float mn = 1e30f; for (int j = 0; j < B.nv; ++j) mn = std::min(mn, Dot(A.fn[f], B.v[j]));
-    const float s = mn - A.fd[f];
-    if (s > 0.f) return 0;
-    if (s > sepA) { sepA = s; fA = f; }
+// Face de X que melhor separa Y: maior distancia, com sinal, do plano da face ao corpo. Falso = achou folga (separados).
+inline bool BestFace(const ConvexView& X, const ConvexView& Y, float& sep, int& face) {
+  sep = -1e30f; face = -1;
+  for (int f = 0; f < X.nf; ++f) {
+    float mn = 1e30f; for (int j = 0; j < Y.nv; ++j) mn = std::min(mn, Dot(X.fn[f], Y.v[j]));
+    const float s = mn - X.fd[f];
+    if (s > 0.f) return false;
+    if (s > sep) { sep = s; face = f; }
   }
-  for (int f = 0; f < B.nf; ++f) {
-    float mn = 1e30f; for (int j = 0; j < A.nv; ++j) mn = std::min(mn, Dot(B.fn[f], A.v[j]));
-    const float s = mn - B.fd[f];
-    if (s > 0.f) return 0;
-    if (s > sepB) { sepB = s; fB = f; }
-  }
-  if (fA < 0 || fB < 0) return 0;
+  return face >= 0;
+}
 
-  // 2) Arestas x arestas, so os pares que formam face de Minkowski.
-  float sepE = -1e30f; Vec3 axisE{0, 1, 0}; int eA = -1, eB = -1;
+struct EdgeAxis { float sep = -1e30f; Vec3 axis{0, 1, 0}; int a = -1, b = -1; };
+
+// Arestas x arestas, so os pares que formam face de Minkowski. Falso = separados.
+inline bool BestEdges(const ConvexView& A, const ConvexView& B, EdgeAxis& best) {
   const auto& edgesA = A.topo->edges; const auto& edgesB = B.topo->edges;
   // Pre-calculo por aresta de B do plano do arco de Gauss (d x c com c=-n1, d=-n2): feito UMA vez, nao a cada par.
   Vec3 dxcB[kMaxHullEdges];
@@ -190,36 +182,35 @@ inline int ConvexCollide(const ConvexView& A, const ConvexView& B, ConvexContact
       ax = ax * (1.f / std::sqrt(l2));
       if (Dot(ax, A.v[ea.a] - A.centroid) < 0.f) ax = -ax;                   // aponta para fora de A
       const float s = Dot(ax, B.v[eb.a] - A.v[ea.a]);
-      if (s > 0.f) return 0;
-      if (s > sepE) { sepE = s; axisE = ax; eA = static_cast<int>(ia); eB = static_cast<int>(ib); }
+      if (s > 0.f) return false;
+      if (s > best.sep) best = {s, ax, static_cast<int>(ia), static_cast<int>(ib)};
     }
   }
+  return true;
+}
 
-  const float faceBest = std::max(sepA, sepB);
-  // Aresta so vence com folga (igual ao caixa-caixa): evita alternar entre face e aresta em repouso.
-  if (eA >= 0 && (-sepE) * 1.05f + 1e-4f < (-faceBest)) {
-    const HullEdge& ea = edgesA[static_cast<size_t>(eA)]; const HullEdge& eb = edgesB[static_cast<size_t>(eB)];
-    const Vec3 pa = A.v[ea.a], da = A.v[ea.b] - pa, pb = B.v[eb.a], db = B.v[eb.b] - pb, r = pa - pb;
-    const float a = Dot(da, da), e = Dot(db, db), b = Dot(da, db), c = Dot(da, r), f = Dot(db, r), den = a * e - b * b;
-    float s = 0.5f, t = 0.5f;
-    if (std::fabs(den) > 1e-12f) { s = std::clamp((b * f - c * e) / den, 0.f, 1.f); t = std::clamp((a * f - b * c) / den, 0.f, 1.f); }
-    out[0] = {((pa + da * s) + (pb + db * t)) * 0.5f, axisE, std::max(-sepE, 1e-4f)};
-    return 1;
-  }
+// Contato unico no ponto mais proximo entre as duas arestas.
+inline ConvexContact EdgeContact(const ConvexView& A, const ConvexView& B, const EdgeAxis& x) {
+  const HullEdge& ea = A.topo->edges[static_cast<size_t>(x.a)]; const HullEdge& eb = B.topo->edges[static_cast<size_t>(x.b)];
+  const Vec3 pa = A.v[ea.a], da = A.v[ea.b] - pa, pb = B.v[eb.a], db = B.v[eb.b] - pb, r = pa - pb;
+  const float a = Dot(da, da), e = Dot(db, db), b = Dot(da, db), c = Dot(da, r), f = Dot(db, r), den = a * e - b * b;
+  float s = 0.5f, t = 0.5f;
+  if (std::fabs(den) > 1e-12f) { s = std::clamp((b * f - c * e) / den, 0.f, 1.f); t = std::clamp((a * f - b * c) / den, 0.f, 1.f); }
+  return {((pa + da * s) + (pb + db * t)) * 0.5f, x.axis, std::max(-x.sep, 1e-4f)};
+}
 
-  // 3) Contato de face: recorte da face incidente contra a face de referencia.
-  const bool refIsA = sepA >= sepB - 5e-4f;            // empate: A e a referencia (deterministico)
-  const ConvexView& R = refIsA ? A : B; const ConvexView& I = refIsA ? B : A;
-  const int fr = refIsA ? fA : fB;
+constexpr int kClipBuffer = 64;
+
+// Recorta a face incidente de I (a mais oposta a nR) contra as laterais da face `fr` de R. Devolve quantos pontos sobraram.
+inline int ClipIncidentFace(const ConvexView& R, int fr, const ConvexView& I, Vec3* points) {
   const Vec3 nR = R.fn[fr];
   const HullFace& refFace = R.topo->faces[static_cast<size_t>(fr)];
   int fi = 0; float md = 1e30f;                         // face incidente: a mais oposta a nR
   for (int f = 0; f < I.nf; ++f) { const float d = Dot(I.fn[f], nR); if (d < md) { md = d; fi = f; } }
   const HullFace& incFace = I.topo->faces[static_cast<size_t>(fi)];
 
-  constexpr int kBuf = 64;
-  Vec3 bufA[kBuf], bufB[kBuf]; Vec3* cur = bufA; Vec3* nxt = bufB; int nc = 0;
-  for (int k = 0; k < incFace.count && nc < kBuf; ++k) cur[nc++] = I.v[I.topo->faceVerts[incFace.first + k]];
+  Vec3 other[kClipBuffer]; Vec3* cur = points; Vec3* nxt = other; int nc = 0;
+  for (int k = 0; k < incFace.count && nc < kClipBuffer; ++k) cur[nc++] = I.v[I.topo->faceVerts[incFace.first + k]];
   for (int i = 0; i < refFace.count && nc > 0; ++i) {
     const Vec3 a0 = R.v[R.topo->faceVerts[refFace.first + i]];
     const Vec3 a1 = R.v[R.topo->faceVerts[refFace.first + (i + 1) % refFace.count]];
@@ -230,19 +221,46 @@ inline int ConvexCollide(const ConvexView& A, const ConvexView& B, ConvexContact
       const Vec3 &p = cur[k], &q = cur[(k + 1) % nc];
       const float dp = Dot(sn, p - a0), dq = Dot(sn, q - a0);
       const bool pin = dp <= 0.f, qin = dq <= 0.f;
-      if (pin && nn < kBuf) nxt[nn++] = p;
+      if (pin && nn < kClipBuffer) nxt[nn++] = p;
       if (pin != qin) {
         // Intersecao so se cair estritamente dentro da aresta: com vertice exatamente sobre o plano (faces alinhadas)
         // o ponto ja foi emitido e repetir geraria contatos duplicados.
         const float t = dp / (dp - dq);
-        if (t > 1e-5f && t < 1.f - 1e-5f && nn < kBuf) nxt[nn++] = p + (q - p) * t;
+        if (t > 1e-5f && t < 1.f - 1e-5f && nn < kClipBuffer) nxt[nn++] = p + (q - p) * t;
       }
     }
     std::swap(cur, nxt); nc = nn;
   }
+  if (cur != points) std::copy(cur, cur + nc, points);
+  return nc;
+}
 
+}  // namespace convex_detail
+
+// Colisao convexa x convexa. Devolve o numero de contatos (0 = separados), em out[0..kConvexMaxContacts).
+// Normal de A para B; depth > 0.
+inline int ConvexCollide(const ConvexView& A, const ConvexView& B, ConvexContact* out) {
+  using namespace convex_detail;
+  float sepA, sepB; int fA, fB;
+  if (!BestFace(A, B, sepA, fA) || !BestFace(B, A, sepB, fB)) return 0;
+  EdgeAxis edge;
+  if (!BestEdges(A, B, edge)) return 0;
+
+  const float faceBest = std::max(sepA, sepB);
+  // Aresta so vence com folga (igual ao caixa-caixa): evita alternar entre face e aresta em repouso.
+  if (edge.a >= 0 && (-edge.sep) * 1.05f + 1e-4f < (-faceBest)) {
+    out[0] = EdgeContact(A, B, edge);
+    return 1;
+  }
+
+  const bool refIsA = sepA >= sepB - 5e-4f;            // empate: A e a referencia (deterministico)
+  const ConvexView& R = refIsA ? A : B; const ConvexView& I = refIsA ? B : A;
+  const int fr = refIsA ? fA : fB;
+  const Vec3 nR = R.fn[fr];
+  Vec3 cur[kClipBuffer];
+  const int nc = ClipIncidentFace(R, fr, I, cur);
   const Vec3 nContact = refIsA ? nR : -nR;             // sempre de A para B
-  ConvexContact tmp[kBuf]; int cnt = 0;
+  ConvexContact tmp[kClipBuffer]; int cnt = 0;
   for (int k = 0; k < nc; ++k) {
     const float depth = R.fd[fr] - Dot(nR, cur[k]);    // abaixo do plano de referencia = penetrando
     if (depth > 0.f) tmp[cnt++] = {cur[k], nContact, depth};

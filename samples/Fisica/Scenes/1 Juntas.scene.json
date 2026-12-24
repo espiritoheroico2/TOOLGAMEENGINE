@@ -1,0 +1,974 @@
+{
+ "assets": [],
+ "entities": [
+  {
+   "name": "Chao",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     -0.25,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     30.0,
+     0.5,
+     16.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.42,
+     0.45,
+     0.48
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Gancho",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -6.5,
+     5.0,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.5,
+     0.5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.16,
+     0.17,
+     0.2
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Elo 1",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -6.0,
+     5.0,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.44,
+     0.16,
+     0.16
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.8,
+     0.16,
+     0.12
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 1,
+    "friction": 0.6
+   },
+   "joint": {
+    "target": "Gancho",
+    "type": 2,
+    "anchor": [
+     -0.5681818181818182,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "name": "Elo 2",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -5.5,
+     5.0,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.44,
+     0.16,
+     0.16
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.95,
+     0.66,
+     0.08
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 1,
+    "friction": 0.6
+   },
+   "joint": {
+    "target": "Elo 1",
+    "type": 2,
+    "anchor": [
+     -0.5681818181818182,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "name": "Elo 3",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -5.0,
+     5.0,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.44,
+     0.16,
+     0.16
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.8,
+     0.16,
+     0.12
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 1,
+    "friction": 0.6
+   },
+   "joint": {
+    "target": "Elo 2",
+    "type": 2,
+    "anchor": [
+     -0.5681818181818182,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "name": "Elo 4",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -4.5,
+     5.0,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.44,
+     0.16,
+     0.16
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.95,
+     0.66,
+     0.08
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 1,
+    "friction": 0.6
+   },
+   "joint": {
+    "target": "Elo 3",
+    "type": 2,
+    "anchor": [
+     -0.5681818181818182,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "name": "Elo 5",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -4.0,
+     5.0,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.44,
+     0.16,
+     0.16
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.8,
+     0.16,
+     0.12
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 1,
+    "friction": 0.6
+   },
+   "joint": {
+    "target": "Elo 4",
+    "type": 2,
+    "anchor": [
+     -0.5681818181818182,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "name": "Elo 6",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -3.5,
+     5.0,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.44,
+     0.16,
+     0.16
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.95,
+     0.66,
+     0.08
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 1,
+    "friction": 0.6
+   },
+   "joint": {
+    "target": "Elo 5",
+    "type": 2,
+    "anchor": [
+     -0.5681818181818182,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "name": "Elo 7",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -3.0,
+     5.0,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.44,
+     0.16,
+     0.16
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.8,
+     0.16,
+     0.12
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 1,
+    "friction": 0.6
+   },
+   "joint": {
+    "target": "Elo 6",
+    "type": 2,
+    "anchor": [
+     -0.5681818181818182,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "name": "Peso",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -2.3,
+     5.0,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.7,
+     0.7,
+     0.7
+    ]
+   },
+   "mesh": {
+    "shape": 1,
+    "color": [
+     0.12,
+     0.32,
+     0.8
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 6,
+    "friction": 0.6
+   },
+   "joint": {
+    "target": "Elo 7",
+    "type": 2,
+    "anchor": [
+     -0.65,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "name": "Batente",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -1.2,
+     1.3,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.2,
+     2.6,
+     0.2
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.16,
+     0.17,
+     0.2
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Porta",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -0.35,
+     1.25,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.4,
+     2.3,
+     0.1
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.55,
+     0.33,
+     0.17
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 12,
+    "friction": 0.6
+   },
+   "joint": {
+    "target": "Batente",
+    "type": 1,
+    "anchor": [
+     -0.5,
+     0,
+     0
+    ],
+    "axis": [
+     0,
+     1,
+     0
+    ],
+    "limit": true,
+    "lower": -110,
+    "upper": 110
+   }
+  },
+  {
+   "name": "Rampa",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -0.1,
+     0.9,
+     -3.0
+    ],
+    "rot": [
+     25,
+     0,
+     0
+    ],
+    "scale": [
+     1.4,
+     0.15,
+     3.4
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.5,
+     0.53,
+     0.58
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Bola",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -0.1,
+     2.6,
+     -4.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.7,
+     0.7,
+     0.7
+    ]
+   },
+   "mesh": {
+    "shape": 1,
+    "color": [
+     0.12,
+     0.32,
+     0.8
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 10,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Torre",
+   "tags": [],
+   "transform": {
+    "pos": [
+     3.0,
+     1.5,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.35,
+     3.0,
+     0.35
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.16,
+     0.17,
+     0.2
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Helice",
+   "tags": [],
+   "transform": {
+    "pos": [
+     3.0,
+     3.0,
+     0.4
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     2.6,
+     0.28,
+     0.1
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.15,
+     0.6,
+     0.28
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 3,
+    "friction": 0.6
+   },
+   "joint": {
+    "target": "Torre",
+    "type": 1,
+    "anchor": [
+     0,
+     0,
+     0
+    ],
+    "axis": [
+     0,
+     0,
+     1
+    ],
+    "motor": true,
+    "motorSpeed": 180,
+    "motorTorque": 200
+   }
+  },
+  {
+   "name": "Poste",
+   "tags": [],
+   "transform": {
+    "pos": [
+     5.6,
+     1.5,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.3,
+     3.0,
+     0.8
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.16,
+     0.17,
+     0.2
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Placa",
+   "tags": [],
+   "transform": {
+    "pos": [
+     6.75,
+     2.4,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     2.0,
+     0.12,
+     0.8
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.55,
+     0.33,
+     0.17
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 4,
+    "friction": 0.6
+   },
+   "joint": {
+    "target": "Poste",
+    "type": 0,
+    "anchor": [
+     -0.5,
+     0,
+     0
+    ],
+    "breakForce": 400
+   }
+  },
+  {
+   "name": "Bola pesada",
+   "tags": [],
+   "transform": {
+    "pos": [
+     7.2,
+     7.0,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.8,
+     0.8,
+     0.8
+    ]
+   },
+   "mesh": {
+    "shape": 1,
+    "color": [
+     0.8,
+     0.16,
+     0.12
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 25,
+    "friction": 0.6
+   }
+  },
+  {
+   "camera": {
+    "fov": 55,
+    "near": 0.1,
+    "far": 400
+   },
+   "name": "Main Camera",
+   "tags": [
+    "Principal"
+   ],
+   "transform": {
+    "pos": [
+     0,
+     3.6,
+     11.5
+    ],
+    "rot": [
+     -6,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "name": "Global Light",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     12,
+     0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "globalLight": {
+    "ambient": [
+     0.09,
+     0.1,
+     0.12
+    ],
+    "azimuth": 40,
+    "elevation": 48,
+    "color": [
+     1,
+     0.95,
+     0.86,
+     1
+    ],
+    "intensity": 2.4,
+    "castShadow": true,
+    "dynamic": false
+   }
+  }
+ ],
+ "name": "1 Juntas",
+ "narrative": "",
+ "physics": {
+  "contactDampingRatio": 1,
+  "contactHertz": 30,
+  "drawColliders": false,
+  "enabled": true,
+  "gravity": [
+   0,
+   -9.8100004196167,
+   0
+  ],
+  "interpolation": true,
+  "islands": true,
+  "simRadius": 0,
+  "softStep": true,
+  "solverIterations": 10,
+  "stepHz": 60,
+  "warmStarting": true
+ },
+ "presetPath": "",
+ "render": {
+  "drawDistance": 0,
+  "frameGen": false,
+  "frustumCull": true,
+  "fsr1": false,
+  "fsr4": false,
+  "fsrCustomScale": 0.6700000166893005,
+  "fsrQuality": 1,
+  "fsrSharpness": 0.20000000298023224,
+  "lighting": {
+   "ambientIntensity": 1,
+   "autoRadiusCutoff": 0.019999999552965164,
+   "blendFraction": 0.10000000149011612,
+   "bloom": false,
+   "bloomStrength": 0.800000011920929,
+   "bloomThreshold": 0.75,
+   "casterExtension": 60,
+   "csmCascades": 3,
+   "custom": false,
+   "depthBias": 0.05000000074505806,
+   "indicesPerCluster": 8,
+   "maxLightsPerCluster": 64,
+   "maxPointLights": 4096,
+   "maxSpotLights": 1024,
+   "normalBias": 1.5,
+   "pcfTaps": 4,
+   "pointShadowLights": 2,
+   "pointShadowResolution": 512,
+   "preExposure": 1,
+   "rayTracing": true,
+   "rtAo": false,
+   "rtAoRadius": 0.6000000238418579,
+   "rtAoRays": 16,
+   "shadowDistance": 0,
+   "shadowMapResolution": 2048,
+   "shadows": true,
+   "snapToTexels": true,
+   "splitLambda": 0.699999988079071,
+   "ssao": true,
+   "ssaoBias": 0.02500000037252903,
+   "ssaoKernel": 16,
+   "ssaoPower": 1,
+   "ssaoRadius": 0.5,
+   "tier": 2
+  },
+  "occlusionCull": true,
+  "occlusionMode": "gpu",
+  "post": {
+   "additive": true,
+   "contrast": 1,
+   "enabled": false,
+   "exposure": 0,
+   "saturation": 1,
+   "sharpen": 0,
+   "tint": [
+    1,
+    1,
+    1
+   ],
+   "tintStrength": 0,
+   "vignette": 0,
+   "vignetteSize": 0.75
+  }
+ },
+ "script": "",
+ "skybox": {
+  "enabled": true,
+  "image0": "",
+  "image1": "",
+  "image2": "",
+  "image3": "",
+  "image4": "",
+  "image5": "",
+  "solid0": 0.25,
+  "solid1": 0.4000000059604645,
+  "solid2": 0.6000000238418579,
+  "solid3": 1
+ },
+ "splitFill": false,
+ "splitVertical": true,
+ "version": 1
+}

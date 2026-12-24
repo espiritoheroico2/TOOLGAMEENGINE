@@ -5,7 +5,7 @@ target_link_libraries(tool_editor_engine INTERFACE tool::scene tool::canvas tool
 
 # Metodos do Editor que sairam dos cabecalhos (plano 14, lote E1). Os defines e links sao PUBLIC de proposito: o layout de
 # Editor muda com TOOL_EDITOR_GPU, entao quem liga esta biblioteca tem de compilar igual a ela.
-add_library(tool_editor_state STATIC editor_hier.cpp em_sync.cpp editor_play.cpp scene_logic.cpp editor_scripts.cpp ecs_test.cpp gi_sync.cpp
+add_library(tool_editor_state STATIC editor_hier.cpp em_sync.cpp editor_play.cpp play_body_sync.cpp physics_links.cpp physics_vehicle.cpp physics_ragdoll.cpp scene_logic.cpp editor_scripts.cpp ecs_test.cpp gi_sync.cpp
   console_scene_cmds.cpp console_host_cmds.cpp   # ecs_test.cpp usa o ConsoleHost
   editor_state_api.cpp editor_state_view.cpp editor_state_light.cpp editor_state_rt.cpp editor_state_sss.cpp fx_particles.cpp
   image_io.cpp)   # editor_state.hpp chama loadImageFile. Sem estes a biblioteca nao liga sozinha
@@ -24,7 +24,8 @@ if(TOOL_WITH_SPRITEUI)
   # Paineis que sairam dos cabecalhos (plano 14, lote E3).
   target_sources(tool_editor_state PRIVATE
     settings_panel.cpp settings_panel_form.cpp settings_panel_input.cpp
-    inspector_panel.cpp inspector_panel_rows.cpp inspector_panel_object.cpp inspector_panel_components.cpp)
+    inspector_panel.cpp inspector_panel_rows.cpp inspector_panel_object.cpp inspector_panel_components.cpp
+    inspector_panel_physics.cpp)
 endif()
 
 # editor_state.hpp custa cerca de 25 s de leitura por .cpp; pre-compilado, uma vez por alvo. Cada .cpp continua incluindo o que
@@ -606,6 +607,12 @@ add_executable(editor_script_vars_tests tests/test_script_vars.cpp)
 target_include_directories(editor_script_vars_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(editor_script_vars_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
 add_test(NAME Editor.ScriptVars COMMAND editor_script_vars_tests)
+
+# Script x fisica (play_body_sync.cpp): mover, girar e empurrar corpos dinamicos 3D e 2D. Sem janela.
+add_executable(editor_play_body_sync_tests tests/test_play_body_sync.cpp play_body_sync.cpp)
+target_include_directories(editor_play_body_sync_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(editor_play_body_sync_tests PRIVATE SpriteUi::SpriteUI tool_editor_engine)
+add_test(NAME Editor.PlayBodySync COMMAND editor_play_body_sync_tests)
 
 # ToolScript_Cleanup (script_host.hpp): compila DLLs com o MSVC e conta as chamadas. Sem janela; so Windows.
 if(WIN32)

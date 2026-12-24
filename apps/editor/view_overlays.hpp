@@ -595,7 +595,8 @@ inline void buildPhysics(Editor& ed, const vm::Projection& proj, view::ShapeList
     ++drawnIndividual;
 
     const Newtoon::Collider c = ed.colliderFor(e);
-    const Newtoon::Mat3 R = eulerToQuat(t.rot).ToMat3();
+    float unusedPos[3], rot[3], unusedScale[3]; decomposeTRS(ed.worldMat(e), unusedPos, rot, unusedScale);
+    const Newtoon::Mat3 R = eulerToQuat(rot).ToMat3();
     const Newtoon::Vec3 off = R * c.offset;
     const tool::Vec3 ctr{wp.x + off.x, wp.y + off.y, wp.z + off.z};
     const view::Color col = isTrigger ? view::Rgba(230, 90, 230, 200) : bodyType == 0 ? view::Rgba(90, 160, 255, 170) : bodyType == 2 ? view::Rgba(255, 210, 80, 200) : view::Rgba(110, 230, 120, 190);
@@ -742,7 +743,7 @@ inline void buildCameraGizmo(const tool::Camera& cam, sui::Box area, bool is2D, 
   const bool pillHover = hovered == CameraAxisSnap::Toggle2D;
   out.rectFilled({center.x - 24.f, pillY - 9.f}, {center.x + 24.f, pillY + 9.f},
                  pillHover ? view::Rgba(65, 110, 190, 220) : view::Rgba(22, 27, 36, 185));
-  out.textMiddle({center.x, pillY}, is2D ? "2D" : "Persp", 10.5f, view::Rgba(235, 240, 250, 240), true);
+  out.textMiddle({center.x, pillY}, is2D ? "2D" : T("Persp"), 10.5f, view::Rgba(235, 240, 250, 240), true);
 }
 
 }  // namespace editor::view_overlays

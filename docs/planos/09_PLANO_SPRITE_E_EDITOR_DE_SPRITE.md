@@ -1,234 +1,218 @@
-# Plano: Correção do Sprite Branco (Tarefa A) e Redesenho do Sprite Editor na Raiz do SpriteUI (Tarefa B)
+# 09 — Sprite e Editor de Sprite
 
-> **23/12/2026: havia uma segunda causa, só na GPU, agora corrigida.** A causa A1 (Inspector) já estava resolvida, mas o Sprite seguia branco em Vulkan, D3D12 e OpenGL: o shader somava 0,5 às opções do material, e com o alfa da textura ligado (bit 23) isso apagava o bit da textura. O teste é o `spriteKeepsTexture`, no `gpu_test`, nas três APIs. O critério "selftest verde nas quatro APIs" nunca tinha sido cumprido: o trecho de GPU era pulado.
+> Reestruturado em 23/12/2026 no [modelo de plano](MODELO_DE_PLANO.md). A ordem entre planos fica no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O diagnóstico e o desenho antigos estão na [versão antiga](../finalizados/planos_antes_2026-12-23/09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md). Tudo aqui foi conferido lendo o código. Nada foi compilado nem visto na tela.
 
-> **Estado conferido em 22/12/2026.** A ordem de trabalho atual está no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O texto abaixo mantém as decisões originais; números de linhas e "pendente" mais antigos valem menos que este quadro.
->
-> - Lotes 1A, 1B e 1C: feitos.
-> - Falta: 2A (sem `CanvasViewport`, `LayerList` e `ResizeDialog` no SpriteUi); 2B (`sprite_paint.hpp` sem dureza, opacidade do pincel, elipse, redimensionamento bilinear e de canvas); 3A.
-> - 2C parcial: `apps/editor/color_popup.hpp:400` usa o `ColorPickerControl`, mas ainda mantém a própria paleta (`color_popup.hpp:264-266`).
+## 1. Objetivo
 
-> Plano gerado pelo Gemini 4 Neon em 20/12/2026 e revisado pelo Claude. Faz parte da rota [07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md](07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md).
-> Conferido no codigo pelo Claude: em `InspectorPanel::spriteSection()` o vetor local `char image[256]` vai para `assetRow`, e o callback do combo guarda o ponteiro `buf` (`inspector_panel.hpp:960`). Ele e chamado depois que a funcao terminou, entao a escolha de imagem nunca chega ao `SpriteRenderer`. Essa e a causa principal do Sprite branco.
-> Correcao de referencia: `06_SPRITEUI` e `85_SPRITEUI` foram arquivados (resumo no Engine Book, cap. 25); `SPRITEUI_NA.md` continua em `docs/finalizados/` e deve ser lido antes do Lote 1C.
+Pintar e recortar sprites sem perder trabalho. Ter as ferramentas comuns de pixel art. Usar os controles do SpriteUI, e não controles feitos à mão.
 
+## 2. É necessário?
 
-> Documento pronto para `docs/planos/`. Foco em estabilidade, correção pela causa raiz e execução paralela por até 3 agentes **Gemini Hydrogen** com arquivos disjuntos (1 build Release por onda, ~9 min cada).
->
-> **Nota sobre referências solicitadas:** os documentos antigos 06 e 85 estão arquivados (ver a correção acima); a arquitetura abaixo baseia-se no código vivo de `third_party/SpriteUi`, em [IMPLEMENTATION_STATUS.md] e em [TOOLENGINE_INTEGRATION_GUIDE.md].
+| Problema | Prova | Se nada for feito |
+|---|---|---|
+| Pintura não salva some (**corrigido em 23/12; visto na tela ao trocar de objeto e voltar**) | `editor_view_sprite.cpp` carregava a imagem quando o caminho muda, e `sprite_paint::begin` descarta camadas e desfazer sem olhar `dirty` | Trocar o objeto selecionado apaga o trabalho, sem aviso |
+| Desfazer sem limite de memória | `State::history` guarda até 64 cópias de todas as camadas. Conta: 2048 × 2048 × 4 = 16 MiB por camada; 64 cópias = 1 GiB por camada (não medido) | Falta de memória em imagem grande |
+| Controles duplicados | `color_popup.hpp` tem 48 cores e arrasto próprios; o Sprite Editor tem 4 barras RGBA e 8 cores próprias. `ColorPickerControl` e `ToolbarControl` já existem | Três seletores de cor para manter |
+| Editor incompleto | Pedido do usuário "melhorar Sprite Editor (visual + uso)" ([plano 05](05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md), seção 6.2 e 2.3) | O pedido fica aberto |
+| Arquivo acima do limite | `sprite_editor_panel.hpp` tem 1.570 linhas | Ele não pode crescer (lei 13) |
 
----
+## 3. Estado real
 
-## 1. Diagnóstico (arquivo:linha)
+| Item | Situação | Onde |
+|---|---|---|
+| Sprite branco (Inspector) | Feito | `InspectorPanel::spriteSection()`, com `assetRowStr` e `syncSprite` |
+| Sprite branco (shader) | Feito | teste `spriteKeepsTexture` em `apps/gpu_test/material_texture_checks.hpp` |
+| `ColorPicker` com paleta e ponteiro, e `Toolbar` | Feito no SpriteUi | testes `SpriteUI.ColorPicker` e `SpriteUI.Toolbar` |
+| Lápis, pincel, borracha, balde, conta-gotas, linha, retângulo, camadas, recorte, 2x e 0,5x | Feito | `sprite_paint.hpp` |
+| `color_popup.hpp` | Em parte: usa o modelo de cor, mas não usa `OnPointer` nem `Swatches()` | usado pelo Inspector, Settings e Shader Nodes |
+| `CanvasViewport`, `LayerList`, `ResizeDialog` | Não existem | SpriteUi |
+| Dureza, opacidade do pincel, pixel-perfect, elipse, seleção e mover, bilinear, tela com âncora | Não existem | `sprite_paint.hpp` (tamanho vai só até 32) |
+| Editor montado com widgets | Não feito | `sprite_editor_panel.hpp` desenha com `view::ShapeList` |
 
-### Tarefa A — Sprite renderiza sempre branco
+## 4. Fora do escopo
 
-Rastreamento completo do pipeline:
-1. **Componente e sincronização:** [components.hpp] — `SpriteRenderer` guarda `texture[256]`, `color[4]`, `flipX/Y`, `sortOrder`, `uvRect`; `syncSpriteMesh()` copia tudo para o `MeshRenderer` derivado (`shape = kSpriteShape = 10`, `shaderMode = 1` Unlit, `doubleSided = true`, `uvTiling`/`uvOffset`, `texture`).
-2. **Inspector (QUEBRADO — causa raiz principal):** [inspector_panel.hpp] — em `InspectorPanel::spriteSection()`:
-   - **Linhas 2712–2716:** declara `char image[256]` na **pilha** e chama `assetRow(T("Image"), editor::AssetKind::Image, image, sizeof image)`. `assetRow()` ([inspector_panel.hpp]) captura o ponteiro `buf` (`&image[0]`) dentro da lambda `setIndex` do dropdown. Quando `prepare()` termina, `image` é destruído. A comparação `if (imageBefore != image)` é **sempre falsa**, e quando o usuário escolhe uma imagem em `handleEvent()` -> `applyDrop()`, a lambda escreve em **memória de pilha inválida (UB)** e nunca chama `s.setTexturePath(...)`.
-   - **Linhas 2725–2735:** o mesmo UB ocorre nos sliders locais `float order`, `cols`, `rows`, `frame`: `slider()` captura `&order`, `&cols`, `&rows`, `&frame` em `c.setF`; arrastar esses sliders escreve em pilha já destruída em vez de alterar `SpriteRenderer`.
-   - **Linhas 2742–2747:** a checagem `const bool changed = ...; if (changed && hooks_.syncSprite) hooks_.syncSprite();` compara `before` com `s` **durante `prepare()`**, antes de `handleEvent()` rodar. Como todas as mutações acontecem via callbacks em `handleEvent()`, no `prepare()` seguinte `before` é copiado do `s` já alterado — logo `changed` é **sempre `false`** e `hooks_.syncSprite()` ([editor_workspace_panels.hpp]) **nunca é disparado** pelo Inspector. O `MeshRenderer` derivado permanece eternamente com `texture = ""` (branco).
-3. **Carga de textura e Entity Manager (OK):** [project.hpp] e [editor_state.hpp] — `materialFor()` seta `m.alphaBlend = true` para `kSpriteShape` e resolve `albedoMap` via `lib.textureAsync(tex)`. Em [em_sync.hpp], materiais com `alphaBlend` vão para `emCpuList_` (`state = 2`, fila transparente `tdraws_` no `GpuRenderer`), e `texArrived` ([em_sync.hpp]) força re-sync quando a textura assíncrona chega.
-4. **Shaders GPU (OK em HLSL e GLSL):** [pbr.hlsl] e [pbr.ps.430.glsl] já aplicam `uvXform` (incluindo tiling negativo para flip), `shaderMode == 1` (Unlit) e `texAlphaBlend` (bit 23 = `8388608u`).
-5. **Renderer Software / CPU (QUEBRADO — causa raiz secundária):** [soft_renderer.hpp]:
-   - **Linha 437:** separa fila transparente apenas por `mat.opacity < 1.f`, ignorando `mat.alphaBlend` (sprites com `opacity == 1.f` entram na fila opaca sem alfa).
-   - **Linha 429:** backface culling ignora `mat.doubleSided` (sprites espelhados/rotacionados somem).
-   - **Linhas 705–709:** `rasterize()` amostra `mat.albedoMap->texel(uu, vv, tx)` **sem** aplicar `mat.uvTiling` / `mat.uvOffset` (quebrando flip e spritesheet) e ignora `tx[3] / 255.f` quando `mat.alphaBlend` está ativo.
-   - **Linhas 717–890:** `shade()` ignora `mat.shaderMode == 1` (Unlit), iluminando sprites como PBR com sol/IBL.
-6. **Visão Game:** [editor_view_panels.hpp] apenas exibe o buffer de `ed.renderView(cam, ...)` — sem bug próprio; herda o `MeshRenderer` sem textura do bug #2 e as faltas do `SoftRenderer` do bug #5.
+Animação e pivô por quadro no Play: [plano 10](10_PLANO_ANIMACAO.md). Comandos MCP de sprite: [plano 11](11_PLANO_MCP_FERRAMENTAS.md). Fatiamento avançado, 9-slice, atlas e colisor poligonal: backlog do plano 05.
 
-### Tarefa B — Sprite Editor atual e lacunas no SpriteUI
+## 5. Depende de
 
-1. **Editor desenha controles na mão:** [sprite_editor_panel.hpp] usa `view::ShapeList` (retângulos/linhas/texto crus) para ferramentas, 4 barras RGBA minúsculas + 8 swatches fixos, sliders improvisados e layout rígido de `tool_editor_shell.hpp` (`bottomOpenH = 96px`).
-2. **ColorPicker fragmentado:** `third_party/SpriteUi` já possui [ColorPicker.hpp] (`ColorPickerControl` HSV + alfa + HEX, sem paleta/swatches nem roteamento de ponteiro integrado), enquanto [color_popup.hpp] duplica 48 swatches HSV, HEX `TextField` e arrasto de alfa dentro do editor.
-3. **Motor de pintura incompleto:** [sprite_paint.hpp] só tem carimbo duro quadrado/redondo (`size 1..32`), sem dureza (*hardness*), sem opacidade de pincel, sem traço *pixel-perfect*, sem ferramenta Elipse, sem Seleção/Mover, sem `resizeBilinear` e sem `resizeCanvas` com âncora 3×3 (só `resizeNearest` 0.5x/2x e `cropImage`).
+Plano 14: E1 é a ordem 2 da fila; o resto, a ordem 12. Decisões D1 e D2 para E1 e E2.
 
----
+## 6. Etapas
 
-## 2. Causas Raiz
+| Ordem | Etapa | Situação | Tam. | Libera |
+|---:|---|---|---|---|
+| 1 | E1. Não perder pintura | Pronto; falta ver na tela o aviso ao sair | P | Usar o editor sem medo |
+| 2 | E2. Limite do desfazer | Não feito | P | Imagens grandes |
+| 3 | E3. Um só seletor de cor | Em parte | M | E4 |
+| 4 | E4. Barra e cor do editor com widgets | Não feito | M | Arquivo menor |
+| 5 | E5. `CanvasViewport` | Não feito | M | E8 |
+| 6 | E6. `LayerList` | Não feito | M | Reordenar camadas |
+| 7 | E7. Pincel moderno | Não feito | M | E8 |
+| 8 | E8. Elipse, seleção e mover | Não feito | M | — |
+| 9 | E9. Redimensionar e layout final | Não feito | M | Fecha o plano |
 
-- **Causa Raiz A1 (`inspector_panel.hpp:2700-2750`):** `spriteSection()` passa endereços de variáveis locais da pilha (`image`, `order`, `cols`, `rows`, `frame`) para callbacks executados fora do escopo (`handleEvent()`), e verifica `changed` durante `prepare()` em vez de disparar `hooks_.syncSprite()` nos callbacks de escrita. Resultado: a textura escolhida no Inspector nunca chega ao `SpriteRenderer` nem ao `MeshRenderer`, deixando o quad branco em Scene e Game.
-- **Causa Raiz A2 (`soft_renderer.hpp:429,437,705-709,717`):** o backend Software não implementa o contrato de material de sprite (`alphaBlend`, `doubleSided`, `uvTiling`/`uvOffset`, alfa de texel e `shaderMode == 1` Unlit).
-- **Causa Raiz B (`third_party/SpriteUi` vs `apps/editor/sprite_editor_panel.hpp`):** faltam widgets reutilizáveis de autoria 2D na raiz do `SpriteUi` (ColorPicker completo com paleta/swatches, Toolbar, LayerList, CanvasViewport com zoom/pan/grade, ResizeDialog modal com âncora 3×3), forçando o editor a desenhar UI ad-hoc sem composição nem testes unitários de UI.
+## 7. Decisões do usuário
 
----
+| Decisão | Recomendação | Consequência |
+|---|---|---|
+| D1. Ao trocar de imagem com pintura não salva | **Aplicada em 23/12 pela recomendação; o usuário ainda pode mudar.** Guardar em memória por imagem e avisar ao fechar o editor | Sem janela no meio da seleção. A alternativa é perguntar na hora |
+| D2. Teto de memória do desfazer | 256 MiB (16 passos numa camada 2048 × 2048) | Menos memória dá menos passos |
 
-## 3. Arquitetura Proposta
+## 8. Fichas
 
-### Tarefa A — Fluxo corrigido de Sprite
+### E1. Não perder pintura
 
-- **Inspector (`inspector_panel.hpp`):**
-  - Substituir `assetRow` de pilha por `assetRowStr` ([inspector_panel.hpp]), chamando `s.setTexturePath(v)` + `sync()` diretamente no callback.
-  - Substituir ponteiros de pilha `order`/`cols`/`rows`/`frame` por setters explícitos que escrevem direto em `SpriteRenderer` (com `clamp` e `std::lround`) e chamam `sync()`.
-  - Criar helper local `auto sync = [this] { if (hooks_.syncSprite) hooks_.syncSprite(); };` e encadeá-lo em **todo** controle da `spriteSection()` (Image, Color, Alpha, Flip X/Y, Pivot, Order, Columns, Rows, Frame, Anim), eliminando o bloco morto `if (changed ...)`.
-  - Após `hooks_.syncSprite()`, garantir `ed.requestViews()` e invalidação de cache de material/textura se o caminho mudou (já coberto por `h.syncSprite` em [editor_workspace_panels.hpp], conferindo que `ed.requestViews()` é chamado).
-- **SoftRenderer (`soft_renderer.hpp`):**
-  - Fila transparente: `(mat.opacity < 1.f || mat.alphaBlend) ? pendingT_ : pending_`.
-  - Culling: `if (!mat.doubleSided && r.area * detSign >= 0.f) continue;`.
-  - Amostragem UV: aplicar `u = uu * tilingX + offX`, `v = vv * tilingY + offY` (com wrap/clamp consistente com `pbr.hlsl:236`) e multiplicar alfa por `tx[3] / 255.f` quando `mat.alphaBlend` for verdadeiro (com `discard` se `alpha < 0.004f`).
-  - `shade()`: quando `mat.shaderMode == 1` (Unlit), retornar `albedo + emissive` direto (mesma equação de `pbr.hlsl` e `pbr.ps.430.glsl`).
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Voltar à imagem A e achar a pintura e o desfazer como estavam |
+| Por que agora | Perda de trabalho vista no código (seção 2) |
+| Arquivos | Produz: `sprite_paint::State`. Consome: `editor_view_sprite.cpp` (`loadSpritePaintSource`). Novo: `apps/editor/sprite_paint_store.hpp`. Muda: a confirmação de fechar, em `main.cpp`, sem crescer o arquivo |
+| Passos | 1. Escrever o teste. 2. Criar a gaveta: caminho → `State` sujo. 3. Ao trocar de imagem, guardar se sujo e devolver se existir. 4. Salvar tira da gaveta. 5. Fechar o editor com itens na gaveta mostra os nomes e pede confirmação |
+| Testes | `sprite_paint_keeps_unsaved_copy` em `test_sprite_editor_10.cpp`: pintar A, abrir B, voltar a A. Falha hoje: `begin` recria A a partir do arquivo |
+| Medição | Não se aplica: só muda na troca de imagem |
+| Aceite | Teste verde. Na tela: pintar, selecionar outro sprite, voltar; fechar o editor mostra o aviso |
+| Riscos | Imagem alterada por fora enquanto guardada: comparar largura e altura e avisar. Memória soma com E2 |
+| Como reverter | Commit único; o teste fica |
+| Leis | 47, 59 |
 
-### Tarefa B — Controles na raiz do `third_party/SpriteUi` + Composição no Editor
+**Feito em 23/12:**
 
-Todos os novos controles seguem o padrão puro do SpriteUI (`namespace ToolEngine::SpriteUi::Widgets`, zero dependência de SDL/RHI, estado + layout + `Build*Items` gerando `UIRenderItem`, comentários em Português ASCII, testes headless em `third_party/SpriteUi/tests/`):
+- `sprite_paint_store.hpp`: ao trocar de imagem, a pintura não salva fica guardada e volta com camadas e desfazer. Teste em `test_sprite_editor_10.cpp`; com o comportamento antigo, 6 verificações falham.
+- Sair pelo menu ou pelo X cita as imagens não salvas (`requestQuit`). Trocar de projeto também pergunta (`openPendingProject`), porque os caminhos são relativos e a pintura cairia numa imagem de mesmo nome do outro projeto.
+- Renomear a imagem ou a pasta leva a pintura junto. No mesmo ponto havia outro defeito: `updateReferences` não corrigia a imagem do sprite nem a textura do objeto na cena aberta. Corrigido.
 
-1. **`Widgets::ColorPicker` evoluído (+ absorção de `color_popup.hpp`):**
-   - Estender `ColorPickerControl` em `third_party/SpriteUi/include/SpriteUi/Widgets/ColorPicker.hpp` com:
-     - `ColorPalette` embutida (swatches padrão + slots customizáveis do usuário, adicionar/remover cor atual, seleção por clique).
-     - Roteamento de ponteiro completo no próprio widget (`OnPointer(PointerEvent)` cobrindo quadrado SV, barra Hue, barra Alpha e grade de swatches) + edição HEX (`#RRGGBB` / `#RRGGBBAA`).
-     - Modo **inline** (barra inferior do Sprite Editor) e modo **popup** (usado por [color_popup.hpp], que passa a ser um invólucro fino de 1 arquivo sem lógica duplicada).
-2. **`Widgets::Toolbar` (novo):**
-   - Barra vertical ou horizontal com grupos, ícones/rótulos curtos, badge de atalho (`B`, `E`, `G`, `I`, `L`, `R`, `O`, `M`, `V`), estado ativo/hover/desabilitado e callback de seleção.
-3. **`Widgets::CanvasViewport` (novo):**
-   - Estado e matemática de viewport 2D: `zoom` (`0.25x..64x`, com zoom ancorado no cursor), `pan`, `screenToPixel`/`pixelToScreen`, geração de `UIRenderItem` para fundo checkerboard de transparência, grade de pixels automática (`zoom >= 4.f`), moldura do canvas, cursor de tamanho do pincel e retângulo tracejado de seleção.
-4. **`Widgets::LayerList` (novo):**
-   - Lista de camadas reutilizável: linha com toggle de visibilidade (olho), nome, seleção ativa, slider de opacidade (`Elements::Slider`), botões `+`, `-`, `↑`, `↓`, `Merge` e `Flatten`.
-5. **`Widgets::ResizeDialog` (novo, sobre `ModalControl`):**
-   - Diálogo modal com duas abas (`Image Size` / `Canvas Size`):
-     - *Image Size*: largura/altura em pixels (`1..4096`), travar proporção, filtro (`Nearest` / `Bilinear`), presets rápidos (`50%`, `200%`).
-     - *Canvas Size*: largura/altura em pixels (`1..4096`), grade de **âncora 3×3** clicável (9 posições), cor de preenchimento (`Transparent` ou cor ativa).
-6. **Layout novo do Sprite Editor (estilo Aseprite/Procreate) composto no editor:**
-   ```text
-   +-----------------------------------------------------------------------+
-   | Top Bar: Arquivo | Novo | Salvar | Undo/Redo | Resize... | Zoom | Modo|
-   +--------+-------------------------------------------+------------------+
-   |Tools   |                                           | Propriedades     |
-   |(Toolbar|           CanvasViewport                  | - Pincel:        |
-   | vert.):|    (checkerboard, sprite, pixel grid,     |   Tamanho (1..64)|
-   | Pencil |     preview de forma/selecao, zoom/pan)   |   Dureza (0..100)|
-   | Brush  |                                           |   Opacidade      |
-   | Eraser |                                           |   Pixel-Perfect  |
-   | Fill   |                                           |   Forma (Sq/Rnd) |
-   | Picker |                                           | - Camadas        |
-   | Line   |                                           |   (LayerList)    |
-   | Rect   |                                           | - Slicing/Pivot  |
-   | Ellipse|                                           |   (aba opcional) |
-   | Select |                                           |                  |
-   | Move   |                                           |                  |
-   +--------+-------------------------------------------+------------------+
-   | Bottom: ColorPicker (SV + Hue + Alpha + HEX + Paleta) | Frames / Anim |
-   +-----------------------------------------------------------------------+
-   ```
+**Limites que ficaram:**
 
----
+- A gaveta não tem teto de memória; entra na E2.
+- Se outro programa mudar o arquivo enquanto a pintura está guardada, o editor não avisa, e salvar por cima apaga a mudança de fora.
+- A pintura guardada vive só na memória: se o editor cair, ela se perde.
+- Recortes da folha não foram verificados: só a pintura é guardada.
 
-## 4. Etapas Numeradas em Lotes (Paralelização em 3 Ondas)
+### E2. Limite do desfazer
 
-> **Regra de paralelismo:** dentro de cada onda, os lotes possuem **listas de arquivos estritamente disjuntas** para rodar até 3 agentes **Gemini Hydrogen** simultaneamente. Ao final de cada onda, executa-se **1 build Release** (~9 min) + bateria de testes da onda.
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | O desfazer do sprite nunca passar do teto de D2 |
+| Por que agora | Conta da seção 2. A memória real não foi medida |
+| Arquivos | `tool_editor_shell.hpp` (`UndoStack`, usado por outros: o limite em bytes é opcional), `sprite_paint.hpp` (informa o tamanho do `Snapshot`) |
+| Passos | 1. Medir a memória com 64 traços em 2048 × 2048. 2. Teste. 3. `UndoStack` descarta os passos mais antigos quando a soma passa do teto, mantendo pelo menos 1. 4. Repetir a medida |
+| Testes | `sprite_undo_respects_byte_budget`: teto pequeno e 10 operações; a soma fica dentro. Falha hoje porque não há teto. Os testes atuais de desfazer seguem verdes |
+| Medição | RAM do processo, 2048 × 2048, uma camada, 64 traços. Antes: a medir. Meta: crescimento até o teto de D2 |
+| Aceite | Teste verde, medida registrada, Ctrl+Z e Ctrl+Y funcionam na tela |
+| Riscos | Outros usuários de `UndoStack` mudarem de comportamento; sem teto informado, nada muda |
+| Como reverter | Não informar o teto |
+| Leis | 25, 74 |
 
-### Onda 1 — Correção do Sprite Branco + Base de Widgets no SpriteUI (3 agentes em paralelo)
+### E3. Um só seletor de cor
 
-#### Lote 1A — Correção do Inspector de Sprite + Selftest de Renderização Não Branca
-- **Objetivo:** eliminar o UB de ponteiros de pilha e o `changed` morto em `InspectorPanel::spriteSection()`, garantindo que trocar imagem, cor, alfa, flip, pivô ou recorte no Inspector sincronize imediatamente `MeshRenderer` e renderize a textura real em Scene e Game.
-- **Arquivos exatos:**
-  - [apps/editor/inspector_panel.hpp]
-  - [apps/editor/selftest.hpp]
-- **Testes/selftest que provam:**
-  - Novo caso em `selftest.hpp`: cria entidade Sprite, aplica textura de exemplo não branca (`textura_xadrez.png` ou PNG sintético RGB `(220, 40, 30, 255)` com borda transparente) simulando seleção pelo `InspectorPanel` (via `assetRowStr` + `hooks_.syncSprite()`), renderiza a câmera principal (visão Game) nos caminhos **GPU** e **Software**, e amostra os pixels centrais verificando `R > 180 && G < 80 && B < 80` (não branco) e pixel fora do recorte transparente preservando o fundo.
-  - Teste de regressão de `order`/`cols`/`rows`/`frame` e `flipX` via callbacks do Inspector sem crash/UB.
-- **Critério de aceite medido:** `--selftest` 100% verde em D3D12, Vulkan, OpenGL e Software; 0 pixels brancos `(255,255,255)` no centro do sprite texturizado na visão Game.
-- **Risco:** baixo. Cuidado para não quebrar captura de `entity` nos lambdas caso a seleção mude entre `prepare()` e `handleEvent()` (sempre validar `w.alive(e)` e `w.get<SpriteRenderer>(e)`).
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | `color_popup.hpp` só abrir, posicionar e desenhar; ponteiro e paleta ficam no SpriteUi |
+| Por que agora | Lógica duplicada (seção 2). E4 usa o mesmo widget |
+| Arquivos | Produz a cor: `ColorPickerControl`. Consomem o popup: `inspector_panel.hpp`, `settings_panel.hpp`, `shader_graph_panel.hpp`, `selftest_world.cpp` |
+| Passos | 1. Teste. 2. Pôr as 48 cores em `SetSwatches`. 3. Usar `LayoutColorPicker` com `showPalette`. 4. Trocar o `pointer()` próprio por `OnPointer`. 5. Apagar `swatchColor`, `swatchRect` e o arrasto próprio |
+| Testes | `color_popup_uses_widget_palette`: após `open`, o controle tem 48 cores. Falha hoje: tem 0 |
+| Medição | Não se aplica: mesmo desenho, sem caminho quente novo |
+| Aceite | Arquivo menor. Autoteste verde. Na tela, nos três consumidores: área SV, matiz, alfa, HEX, amostra |
+| Riscos | Cor sem alfa hoje esconde a faixa A; conferir que continua assim |
+| Como reverter | Commit único |
+| Leis | 13, 39 |
 
-#### Lote 1B — Paridade do `SoftRenderer` para Sprites
-- **Objetivo:** implementar `alphaBlend`, `doubleSided`, `uvTiling`/`uvOffset`, alfa de textura e `shaderMode == 1` (Unlit) no rasterizador CPU.
-- **Arquivos exatos:**
-  - [engine/render/include/tool/render/soft_renderer.hpp]
-- **Testes/selftest que provam:**
-  - Validado diretamente pelo selftest do Lote 1A em modo Software (`--api software`), mais verificação de flip horizontal (`uvTiling.x = -1`), recorte de spritesheet (`uvTiling`/`uvOffset`) e canal alfa (`tx[3] == 0` não sobrescreve fundo).
-- **Critério de aceite medido:** diferença média por canal ≤ 3/255 entre GPU e Software para sprite Unlit com textura e transparência; sem regressão de tempo de quadro em cena 3D.
-- **Risco:** baixo. Atenção a `uvTiling == 0` (fallback `1.f`, idêntico ao `pbr.hlsl:236`) e à ordem de `pendingT_` por `sortOrder` (sprites com `sortOrder` maior desenham por cima).
+### E4. Barra e cor do editor com widgets
 
-#### Lote 1C — SpriteUI Raiz: `ColorPicker` (com Paleta/Swatches/HEX/Alfa) e `Toolbar`
-- **Objetivo:** evoluir `ColorPickerControl` na raiz do SpriteUI (incluindo paleta de swatches, entrada HEX e interação completa de ponteiro) e criar o widget `Toolbar`.
-- **Arquivos exatos:**
-  - [third_party/SpriteUi/include/SpriteUi/Widgets/ColorPicker.hpp]
-  - [third_party/SpriteUi/src/Widgets/ColorPicker.cpp]
-  - `third_party/SpriteUi/include/SpriteUi/Widgets/Toolbar.hpp` (novo)
-  - `third_party/SpriteUi/src/Widgets/Toolbar.cpp` (novo)
-  - `third_party/SpriteUi/tests/ColorPickerTest.cpp` (novo)
-  - `third_party/SpriteUi/tests/ToolbarTest.cpp` (novo)
-  - [third_party/SpriteUi/CMakeLists.txt]
-- **Testes/selftest que provam:**
-  - `ColorPickerTest`: clique/arrasto em SV, Hue, Alpha, clique em swatch, adição/remoção na paleta, parse/formatação `#RRGGBB` e `#RRGGBBAA`, rejeição de HEX inválido, geração de `UIRenderItem` válida.
-  - `ToolbarTest`: orientação vertical/horizontal, seleção exclusiva, item desabilitado ignora clique, hit-test e geração de `UIRenderItem`.
-- **Critério de aceite medido:** `ctest` em `third_party/SpriteUi` 100% aprovado, 0 avisos em `/W4 /permissive-`, 0 dependências de SDL/RHI no core.
-- **Risco:** baixo. Manter compatibilidade binária/API das structs existentes de `ColorPicker.hpp` (campos novos com valores padrão no fim).
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Ferramentas na `Toolbar` à esquerda; cor no `ColorPicker` embaixo |
+| Por que agora | 4 barras e 8 cores feitas à mão; os widgets já existem |
+| Arquivos | `sprite_editor_panel.hpp` (consome; tem de diminuir). Novos: `sprite_editor_tools.hpp` e `sprite_editor_color.hpp`. `editor_view_sprite.cpp` continua recebendo `Requests` |
+| Passos | 1. Extrair `buildLeftBar` para o arquivo novo, sem mudar nada. 2. Trocar por `ToolbarControl` com atalhos. 3. Extrair `buildBottomPanel`. 4. Trocar barras e amostras por `ColorPickerControl`. 5. Apagar `channelBoxes_` e `swatches_` |
+| Testes | `sprite_editor_toolbar_selects_tool`: clique no retângulo do item gera a `Action` certa. Falha hoje: não há item de `Toolbar` |
+| Medição | CPU da interface com o Sprite Editor aberto e parado, D3D12. Antes: a medir. Meta: não subir mais de 5% |
+| Aceite | Todos os atalhos e ferramentas funcionam. Capturas em 1280×720 e 1920×1080 sem sobreposição |
+| Riscos | Foco de teclado: atalho dispara ao digitar no HEX. O campo em edição consome a tecla primeiro |
+| Como reverter | Um commit por passo |
+| Leis | 13, 34 |
 
----
+### E5. `CanvasViewport`
 
-### Onda 2 — Widgets Avançados no SpriteUI + Motor de Pintura + Limpeza do `ColorPopup` (3 agentes em paralelo)
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Zoom no ponto do cursor, com a conta de tela ↔ pixel num lugar só |
+| Por que agora | Hoje a roda muda `zoom_` sem ajustar `pan_`: a imagem cresce pelo centro. `imageBox` é chamado em vários pontos |
+| Arquivos | Novos: `third_party/SpriteUi/include/SpriteUi/Widgets/CanvasViewport.hpp`, `src/Widgets/CanvasViewport.cpp`, `tests/test_canvas_viewport.cpp`. Consome: `sprite_editor_panel.hpp` |
+| Passos | 1. Modelo: zoom, pan, `screenToPixel`, `pixelToScreen`. 2. Testes. 3. Fundo quadriculado e grade. 4. Editor usa o modelo. 5. Apagar `imageBox` |
+| Testes | `SpriteUI.CanvasViewport`: ida e volta com zoom 0,25x a 64x e erro menor que 1e-4; o pixel sob o cursor não muda ao dar zoom. Falha antes: o widget não existe e o zoom atual move o pixel |
+| Medição | Desenho da grade em 2048 × 2048 com zoom alto. Antes: a medir. Meta: não piorar |
+| Aceite | Zoom ancorado na tela; pintar no pixel certo em todos os zooms |
+| Riscos | Erro de meio pixel na pintura; o teste de ida e volta cobre |
+| Como reverter | Commit único; o widget pode ficar sem uso até corrigir |
+| Leis | 40, 74 |
 
-#### Lote 2A — SpriteUI Raiz: `CanvasViewport`, `LayerList` e `ResizeDialog`
-- **Objetivo:** entregar os três controles reutilizáveis que sustentam editores 2D na biblioteca `SpriteUi`.
-- **Arquivos exatos:**
-  - `third_party/SpriteUi/include/SpriteUi/Widgets/CanvasViewport.hpp` e `third_party/SpriteUi/src/Widgets/CanvasViewport.cpp` (novos)
-  - `third_party/SpriteUi/include/SpriteUi/Widgets/LayerList.hpp` e `third_party/SpriteUi/src/Widgets/LayerList.cpp` (novos)
-  - `third_party/SpriteUi/include/SpriteUi/Widgets/ResizeDialog.hpp` e `third_party/SpriteUi/src/Widgets/ResizeDialog.cpp` (novos)
-  - `third_party/SpriteUi/tests/SpriteEditorWidgetsTest.cpp` (novo)
-  - [third_party/SpriteUi/CMakeLists.txt]
-- **Testes/selftest que provam:**
-  - `CanvasViewport`: ida e volta `screenToPixel`/`pixelToScreen` sob zoom `0.5x..32x` e pan arbitrário (erro < 1e-4), zoom ancorado mantém o mesmo pixel sob o cursor, grade de pixels só emitida quando `zoom >= 4.f`.
-  - `LayerList`: toggle de visibilidade, seleção, alteração de opacidade, reordenação com clamp nos limites, eventos de adicionar/remover/mesclar.
-  - `ResizeDialog`: bloqueio de fundo via `ModalControl`, trava de proporção (ex.: `64x32` -> `W=128` ajusta `H=64`), seleção das 9 âncoras `(0..2, 0..2)`, confirmação por Enter e cancelamento por Esc.
-- **Critério de aceite medido:** `ctest` do `SpriteUi` 100% aprovado, 0 avisos `/W4`, geração de `UIRenderItem` validada pelo `FramePacketValidator`.
-- **Risco:** médio (matemática de zoom ancorado e foco de teclado no modal). Mitigado por testes determinísticos em `SpriteEditorWidgetsTest`.
+### E6. `LayerList`
 
-#### Lote 2B — Motor de Pintura Moderno e Resize/Canvas Size (`sprite_paint.hpp`)
-- **Objetivo:** implementar pincéis modernos (tamanho `1..64`, dureza `0..1`, opacidade `0..1`, *pixel-perfect*, borracha, balde, conta-gotas, linha, retângulo, elipse, seleção retangular + mover conteúdo) e operações `resizeBilinear` + `resizeCanvas` com âncora 3×3 e Undo/Redo unificado.
-- **Arquivos exatos:**
-  - [apps/editor/sprite_paint.hpp]
-  - [apps/editor/tests/test_sprite_editor_10.cpp]
-- **Testes/selftest que provam:**
-  - `test_sprite_editor_10`:
-    - Pincel com dureza `< 1.f`: centro mais opaco que a borda do raio.
-    - Opacidade `0.5f` sobre fundo opaco: mistura alfa correta sem saturação indevida em um único traço (stroke buffer por traço, não acumula sobre o mesmo pixel durante o mesmo arrasto).
-    - *Pixel-perfect*: diagonal sem degraus em L redundantes.
-    - Elipse contorno/preenchida: simetria nos 4 quadrantes e commit apenas ao soltar.
-    - Seleção + Mover: recorta região da camada ativa, desloca `(dx, dy)` com preview e aplica no `commitMove()` reversível por `undo()`.
-    - `resizeBilinear`: `2x2` -> `4x4` interpola cores intermediárias; `undo()` restaura `2x2`.
-    - `resizeCanvas`: `8x8` -> `16x16` testado nas âncoras Top-Left `(0,0)`, Center `(1,1)` e Bottom-Right `(2,2)`, preservando pixels nas coordenadas exatas e preenchendo a área nova com a cor escolhida; redução (crop) e `undo()`/`redo()`.
-- **Critério de aceite medido:** `test_sprite_editor_10` 100% verde; limite de memória de undo/redo respeitado (cap por bytes, ex.: ≤ 64 MB em 32 GB RAM, nunca OOM em sprites 2048×2048).
-- **Risco:** médio (evitar acúmulo duplo de opacidade no mesmo traço). Solução pela causa raiz: máscara temporária do traço atual (`strokeAlpha_` por camada) composta sobre o snapshot pré-traço.
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Ver nome, ocultar, mudar opacidade e reordenar camadas |
+| Por que agora | `moveLayer` existe em `sprite_paint.hpp`, mas a interface não tem como chamar; opacidade só em passos de 10% |
+| Arquivos | Novos: `Widgets/LayerList.hpp/.cpp` e `tests/test_layer_list.cpp` no SpriteUi. Consomem: `sprite_editor_panel.hpp` (bloco sai do arquivo) e `editor_view_sprite.cpp` |
+| Passos | 1. Modelo e eventos (selecionar, olho, opacidade, subir, descer, adicionar, remover, mesclar, achatar). 2. Testes. 3. Ligar aos pedidos. 4. Apagar os botões antigos |
+| Testes | `SpriteUI.LayerList`: subir a última não faz nada; descer troca a ordem; o olho não muda a seleção. Falha antes: não existe |
+| Medição | Não se aplica: a lista tem poucas linhas |
+| Aceite | Reordenar muda a imagem composta e o Ctrl+Z desfaz |
+| Riscos | Arrastar a opacidade gerar um passo de desfazer por pixel do mouse; guardar um só por arrasto |
+| Como reverter | Commit único |
+| Leis | 13, 47 |
 
-#### Lote 2C — Migração de `color_popup.hpp` para Consumidor Fino do SpriteUI
-- **Objetivo:** eliminar a lógica duplicada de swatches/HEX/alfa em `apps/editor/color_popup.hpp`, delegando integralmente para o `Widgets::ColorPickerControl` evoluído no Lote 1C.
-- **Arquivos exatos:**
-  - [apps/editor/color_popup.hpp]
-- **Testes/selftest que provam:**
-  - Compilação limpa de `InspectorPanel` (único consumidor atual de `ColorPopup`) e execução do `--selftest` sem regressão na edição de cores do Inspector.
-- **Critério de aceite medido:** redução líquida de código em `color_popup.hpp` (sem cálculo manual de 48 swatches HSV nem arrasto de alfa duplicado) mantendo 100% da UX no Inspector.
-- **Risco:** baixo.
+### E7. Pincel moderno
 
----
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Tamanho 1 a 64, dureza, opacidade e traço pixel-perfect |
+| Por que agora | Item 2B do plano aprovado em 20/12; pintura avançada no backlog 2.3 do plano 05 |
+| Arquivos | `sprite_paint.hpp` (produz), `editor_view_sprite.cpp` e painel de propriedades (consomem), `test_sprite_editor_10.cpp` |
+| Passos | 1. Testes. 2. Máscara do traço atual, composta sobre a cópia anterior ao traço. 3. Opacidade. 4. Dureza. 5. Pixel-perfect. 6. Tamanho até 64. 7. Sliders do SpriteUi |
+| Testes | `brush_opacity_does_not_accumulate` (passar duas vezes no mesmo traço dá o mesmo valor); `brush_soft_edge`; `pixel_perfect_has_no_L`. Falham antes: os campos não existem |
+| Medição | Tempo de um traço longo em 2048 × 2048. Hoje `strokeSegment` recompõe a imagem inteira por segmento: medir. Meta: um quadro abaixo de 16,7 ms |
+| Aceite | Testes verdes; pincel com dureza 1 e opacidade 1 pinta igual ao atual |
+| Riscos | Recompor tudo a cada ponto travar. Se a medida passar da meta, recompor só o retângulo sujo |
+| Como reverter | Valores padrão mantêm o pincel atual; commit único |
+| Leis | 33, 74 |
 
-### Onda 3 — Composição do Novo Sprite Editor (1 agente, 1 build Release final)
+### E8. Elipse, seleção e mover
 
-#### Lote 3A — Composição do Novo Layout no Sprite Editor + Roteamento de Modal/Popup
-- **Objetivo:** substituir a UI ad-hoc de `sprite_editor_panel.hpp` pela composição dos widgets SpriteUI (barra de ferramentas à esquerda, `CanvasViewport` no centro, propriedades de pincel + `LayerList` + slicing à direita, `ColorPicker` com paleta + animação embaixo, e `ResizeDialog` modal para Image Size / Canvas Size).
-- **Arquivos exatos:**
-  - [apps/editor/sprite_editor_panel.hpp]
-  - [apps/editor/editor_view_panels.hpp]
-  - [apps/editor/main.cpp] (registrar `ResizeDialog` / popup do `SpriteEditorPanel` no `gPanelRouter` como camada `Modal`/`Popup`)
-- **Testes/selftest que provam:**
-  - `--selftest` completo + teste headless de abertura do Sprite Editor, troca de ferramenta via `Toolbar`, alteração de cor no `ColorPicker`, abertura e confirmação do `ResizeDialog` (Canvas Size e Image Size), pintura e salvamento atualizando a textura na cena em tempo real (sem sprite branco).
-  - Verificação manual/screenshot em 1920×1080 e 1280×720 garantindo zero sobreposição entre Toolbar esquerda, Canvas central, Propriedades/Camadas direita e Paleta inferior.
-- **Critério de aceite medido:**
-  - 100% dos controles interativos do Sprite Editor vêm de `third_party/SpriteUi` (nenhuma barra RGBA manual nem botão ad-hoc em `ShapeList`).
-  - Frame time do Sprite Editor ≤ 4 ms em RX 6500 XT 8 GB / CPU ociosa quando sem interação (`frame_pacing`).
-  - Redimensionar imagem (Nearest/Bilinear) e canvas (9 âncoras) funciona ao vivo, reflete imediatamente na visão Game e suporta Undo/Redo.
-- **Risco:** médio (sincronização do tamanho da textura GPU após `resizeCanvas`/`resizeNearest`/`resizeBilinear`). Solução pela causa raiz: ao aplicar resize ou salvar, chamar `ed.lib.invalidate(path)` + `ed.gpu.forgetTexture(oldId)` + re-upload da textura de preview do Sprite Editor e `ed.requestViews()`.
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Desenhar elipse; selecionar um retângulo, mover e desfazer |
+| Por que agora | Item 2B do plano aprovado em 20/12 |
+| Arquivos | `sprite_paint.hpp`; novo `sprite_paint_select.hpp`; `sprite_editor_tools.hpp` (itens da barra) |
+| Passos | 1. Testes. 2. Elipse no mesmo caminho de `beginShape`/`commitShape`. 3. Seleção retangular. 4. Mover com prévia. 5. Confirmar ou cancelar com Esc |
+| Testes | `ellipse_is_symmetric`; `move_selection_is_undoable`. Falham antes: não existem |
+| Medição | Não se aplica além da de E7 |
+| Aceite | Elipse cheia e contorno; mover não perde pixels fora da seleção; Esc volta ao início |
+| Riscos | Seleção presa ao trocar de camada ou imagem; a troca cancela a seleção |
+| Como reverter | Commit único |
+| Leis | 47 |
 
----
+### E9. Redimensionar e layout final
 
-## 5. O que Fica para Depois
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Mudar imagem (vizinho ou bilinear) e tela (9 âncoras) numa janela; editor no layout final |
+| Por que agora | Só há 2x e 0,5x (`ResizeHalf`, `ResizeDouble`); itens 2A e 3A do plano |
+| Arquivos | `sprite_paint.hpp` (`resizeBilinear`, `resizeCanvas`); novos `Widgets/ResizeDialog.hpp/.cpp` e teste; `main.cpp`/roteador de painéis (camada modal, sem crescer o arquivo); `sprite_editor_panel.hpp` |
+| Passos | 1. Testes das duas funções. 2. Diálogo sobre `ModalControl`. 3. Ligar. 4. Ajustar o layout: barra à esquerda, tela no centro, pincel e camadas à direita, cor e quadros embaixo. 5. Conferir se o arquivo ficou abaixo de 1.200 linhas |
+| Testes | `resize_canvas_nine_anchors` (8×8 → 16×16, pixels no lugar); `resize_bilinear_interpolates`; `SpriteUI.ResizeDialog` (trava de proporção, Esc cancela). Falham antes: não existem |
+| Medição | Abrir e aplicar em 2048 × 2048. Antes: a medir |
+| Aceite | Salvar depois de redimensionar atualiza a textura na vista Game. Capturas em duas resoluções e nas três APIs |
+| Riscos | Textura da GPU com o tamanho antigo; `reloadTexture` já é chamado ao salvar, conferir com tamanho novo. Recortes fora da imagem: ajustar como o recorte já faz |
+| Como reverter | Um commit por passo |
+| Leis | 7, 13 |
 
-- **Pincéis texturizados / pressão de mesa digitalizadora** (exige API de pen pressure do SDL3 além de `PointerEvent`).
-- **Seleção por laço livre / varinha mágica** (foco inicial é seleção retangular + mover).
-- **Modos de mesclagem de camadas** (*Multiply*, *Screen*, *Overlay* — hoje é *Normal* com opacidade por camada).
-- **Importação/exportação de paletas `.pal` / `.gpl` / `.ase`** (paleta começa com presets + edição/salvamento em memória/config do editor).
-- **Onion skinning avançado com múltiplos quadros coloridos** na tira de animação (mantém-se o preview de animação atual integrado à barra inferior).
+## 9. A medir
 
----
+- Custo do Sprite Editor parado (a meta antiga de 4 ms não tem medição de antes).
+- Se o `.png` salvo sem compressão (`encodePng`) incomoda pelo tamanho.
 
-*O que não foi verificado / riscos:* não rodei build nem testes (modo somente leitura) e os documentos antigos 06 e 85 não foram lidos (arquivados). Risco principal na execução: qualquer outro ponto do editor que leia `SpriteRenderer` sem chamar `syncSpriteMesh()` (ex.: scripts/deserialização já chamam `syncSpriteMesh` em `components.hpp:1323`, mas vale confirmar no Lote 1A se há algum atalho de drag-and-drop de asset direto na viewport que pule `assignSpriteImage`).
+## 10. Ideias guardadas
+
+Pressão de mesa digitalizadora; laço e varinha; modos de mesclagem; paletas `.pal`/`.gpl`/`.ase`; onion skin com várias cores.

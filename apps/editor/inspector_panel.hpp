@@ -148,6 +148,11 @@ struct Context {
     bool scriptRuntime = true;           // a build tem o runtime de script (QuickJS)
     PhysicsComp* physics = nullptr;      // fisica do objeto (nullptr: nao tem)
     SolidBodyComp* solidBody = nullptr;  // corpo solido estatico leve (nullptr: nao tem)
+    JointComp* joint = nullptr;          // junta, veiculo, roda e ragdoll (nullptr: nao tem)
+    VehicleEngineComp* vehicle = nullptr;
+    WheelComp* wheel = nullptr;
+    RagdollComp* ragdoll = nullptr;
+    std::string physicsLinkNote;         // o que falta para a ligacao funcionar (texto em ingles, chave de traducao)
     RigidBody2DComp* rigid2d = nullptr;  // corpo rigido 2D (nullptr: nao tem)
     float worldGravity[3] = {0.f, -9.81f, 0.f};   // gravidade da cena (mostrada quando o objeto nao tem a sua)
     std::string playPhysics;             // velocidade e estado no Play (vazio fora do Play)
@@ -201,6 +206,8 @@ struct Hooks {
     std::function<void()> generateSpriteImage;                     // Sprite > Generate image: cria o PNG transparente e aponta o sprite para ele
     std::function<void()> syncSprite;                              // refaz o MeshRenderer derivado do sprite (depois de editar o SpriteRenderer)
     std::function<void()> removePhysics;                           // tira a fisica do objeto
+    std::function<void()> addWheels;                               // rodas prontas no chassi, conforme o tipo
+    std::function<void()> fillRagdoll;                             // lista de membros = descendentes com malha
     std::function<void()> removeSolidBody;                         // tira o SolidBody do objeto
     std::function<std::vector<std::string>(int, int)> actionNames; // acoes do Input Map: (jogador 1..8, tipo 0 botao / 1 eixo)
     std::function<void(std::size_t)> removeTool;                   // tira a ferramenta da lista do objeto
@@ -553,6 +560,19 @@ class InspectorPanel {
     // Rigidbody 2D (Escopo B): forma (caixa ou circulo), massa (0 = estatico), gravidade propria e giro, no plano XY.
     void rigidBody2dSection();
 
+    // Junta, veiculo, roda e ragdoll (inspector_panel_physics.cpp).
+    void jointSection();
+    void vehicleSection();
+    void vehiclePresetRows(VehicleEngineComp& v);
+    void vehicleFieldRows(VehicleEngineComp& v);
+    void vehicleGearRows(VehicleEngineComp& v);
+    void vehicleControlRows(VehicleEngineComp& v);
+    void ragdollMemberRows(RagdollComp& r);
+    void paragraph(const char* text);                                // texto de ajuda na largura da secao
+    void wheelSection();
+    void ragdollSection();
+    void endPhysicsLink(const char* removeText, im::Resource which);   // aviso, botao Remove e fim da secao
+
     // Voxel (blocos do objeto): tamanho do bloco, pincel com cor, Fill terrain e Clear, a camada (y) e a grade 16x16
     // da camada. Cada celula da grade pinta um bloco na camada escolhida. Fill, Clear e pintar ja mudam a revisao.
     void voxel();
@@ -618,7 +638,7 @@ class InspectorPanel {
     void refRow(ScriptVar& v) { refField(v.name, v.text, sizeof v.text, "hier-entity asset-image asset-material asset-mesh"); }
 
     // Campo de referencia generico: texto em `buf` (cap bytes) + zona de soltar para os tipos de payload `types`.
-    void refField(const char* name, char* buf, std::size_t cap, const char* types);
+    void refField(const char* name, char* buf, std::size_t cap, const char* types, std::function<void()> onClear = {});
 
     // Tags do objeto: uma linha por tag atribuida (Remove). Duplo clique no nome abre a renomeacao (Enter confirma,
     // Esc cancela); tags embutidas nao renomeiam. Depois, campo para criar e Add tag, e a lista das tags existentes.

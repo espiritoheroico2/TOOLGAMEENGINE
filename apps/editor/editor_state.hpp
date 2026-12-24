@@ -16,7 +16,7 @@
 #include "device_recovery.hpp"   // decisao apos perder o dispositivo grafico
 #include "dev_flags.hpp"
 #include "drs.hpp"          // resolucao dinamica (Q-013)
-#include "sprite_paint.hpp"   // pintura do Sprite Editor (copia em memoria, camadas, undo e gravacao PNG)
+#include "sprite_paint_store.hpp"   // pintura do Sprite Editor (camadas, undo, PNG) e pinturas nao salvas de outras imagens
 #include "sprite_anim.hpp"    // clipes de animacao, pontos nomeados e JSON do asset do sprite (Q-213)
 #include "sprite_slicing.hpp" // recortes, pivo, colisor 2D, validacao e JSON do Sprite Editor (plano 53)
 #include "mesh_edit.hpp"      // operacoes 1.0 de malha, modificadores, UV, materiais e diagnostico (plano 53)
@@ -262,6 +262,7 @@ struct Editor {
   bool spriteAlphaMode = false;   // Sprite Editor: mostra as regioes opacas da imagem (fatiamento por alfa) em vez da grade
   bool spritePaintMode = false;   // Sprite Editor: modo de pintura (lapis, pincel, borracha, balde, conta-gotas)
   sprite_paint::State spritePaint;
+  sprite_paint::Shelf spritePaintShelf;   // nao salvas de outras imagens
   sprite_slicing::SpriteSheetDoc spriteSheet;
   std::vector<sprite_slicing::SliceWarning> spriteWarnings;
   // Q-213: clipes do sprite em edicao (gravados no <imagem>.sprite.json), selecao, ponto nomeado ativo e preview.
@@ -274,8 +275,6 @@ struct Editor {
   std::string spriteAssetImage;          // imagem cujo .sprite.json ja foi lido para spriteSheet/spriteClips
   std::string spriteFreeImage;           // Q-216: imagem aberta no Sprite Editor quando nenhum Sprite esta selecionado (caminho relativo)
   std::string spriteInvalidate;          // Q-216: imagem trocada/gerada: o Sprite Editor esquece cache de textura e copia de pintura
-  std::string spriteRenaming;            // texto do campo de renomear clipe (vazio = nao esta renomeando)
-  bool spriteRenameOn = false;
   // Mesh Editor 1.0 (plano 53): snap, wireframe, raio-X, UV checker, espelho, pivo, modificadores e slots de material.
   bool meshSnapOn = false;
   bool meshWireframe = false;
@@ -911,28 +910,16 @@ struct Editor {
     }
   }
   void rebuildSssProfileTable();
-  // GI por sondas (gi_sync.cpp): copia da cena entregue a thread das sondas e a ultima grade retirada.
-  struct GiTrack { tool::RestTracker rest; std::uint32_t stamp = 0; };
-  struct GiMeshCopy { std::shared_ptr<const tool::GiMesh> mesh; std::uint32_t revision = 0; std::size_t verts = 0, indices = 0; std::uint64_t used = 0; };
+  // GI por sondas (gi_sync.cpp).
   struct GiState {
-    std::unordered_map<std::uint64_t, GiTrack> tracks;
-    std::unordered_map<const tool::Mesh*, GiMeshCopy> meshes;
     std::unordered_map<std::uint64_t, tool::Vec3> texMean;
-    tool::GiLightState light;
-    tool::GiPublished pub;
-    std::uint64_t sig = 0, gather = 0; std::uint32_t stamp = 0;
-    bool lightSent = false, geoSent = false, pending = false, warned = false;   // pending = ha objeto em movimento esperando para voltar
-    std::chrono::steady_clock::time_point nextCheck{}, seen[2]{};
+    std::chrono::steady_clock::time_point seen[2]{};   // ultima vez que cada vista foi desenhada
     tool::Vec3 ddgiFocus{};
     bool ddgiFocusSet = false;
-    tool::GiProbes probes;
   } gi_;
-  void giReset();
   void giSync(const tool::Camera& cam, int vi, const tool::Light* sun, const tool::Vec3& ambient);
   void drawGiDebugProbes(const tool::Camera& cam, const tool::Frustum& frustum);
   tool::Vec3 giTextureMean(const tool::Texture* t);
-  std::shared_ptr<const tool::GiMesh> giMeshOf(const tool::Mesh& m);
-  template <class F> void giEachObject(F&& fn);
   bool emWantedByUser();                           // TOOL_EM e a opcao do objeto Entity Manager
   int apiPendingFrames = 0;           // quadros desenhados com o aviso "Trocando" antes de aplicar
   // Escala padrao 1.0 (modo Standard): 0.5 renderizava a cena pela metade e deixava sombras e AO borrados em projeto novo.
@@ -1203,7 +1190,6 @@ struct Editor {
     rtLastFlat_ = LightPrism::Rt::FlatBvh{};
     rtLastLeafMats_.clear();
     rtLastFlatValid_ = false;
-    giReset();
     lightRig.releaseGpu();   // solta os buffers Diligent do LightingSystem antes de destruir o dispositivo (evita vazar VkDevice)
     fsrSupport.release();   // o contexto FFX usa o VkDevice: cai antes do dispositivo
     fxEcsReleaseGpu();      // baixa estado e solta buffers de compute de particulas ECS antes de destruir o dispositivo
@@ -1470,6 +1456,7 @@ struct Editor {
     copy(PhysicsComp{}); copy(SolidBodyComp{}); copy(RigidBody2DComp{}); copy(ToolsComp{}); copy(ScriptComp{});
     copy(AnimatorComp{}); copy(RigComp{}); copy(AudioSource{}); copy(Inactive{}); copy(Locked{}); copy(ScriptVars{});
     copy(VoxelChunk{}); copy(CanvasComp{}); copy(ParticleFxComp{});
+    copy(JointComp{}); copy(VehicleEngineComp{}); copy(WheelComp{}); copy(RagdollComp{});
     if (auto* a = w.get<AudioSource>(dst)) a->voice = {};   // zera voz ativa de runtime
     return dst;
   }
@@ -1955,7 +1942,7 @@ struct Editor {
   // Uma entrada por sonda. A captura anda uma face por quadro (nextFace); o atlas vai para a GPU com updateTexture (sem criar
   // textura no meio da sessao). So entra na selecao depois de as 6 faces estarem prontas (complete).
   // Cena nova ou aberta: as capturas antigas nao valem mais.
-  void clearProbeBakes() { probeBakes_.clear(); giReset(); }
+  void clearProbeBakes() { probeBakes_.clear(); }
 
   bool hasProbeBake(tool::Entity e) const {
     return std::any_of(probeBakes_.begin(), probeBakes_.end(), [e](const ProbeBake& pb) { return pb.e == e; });
@@ -3538,8 +3525,7 @@ public:
     }
     if (scriptWatchdog) scriptWatchdog->start(sceneFileText(sceneInfo, play.snapshot), project.scenePath(sceneInfo.name + ".recovery"));
     scriptHost.watchdog = scriptWatchdog.get();
-    { std::vector<tool::Entity> bodies; scene.world().each<PhysicsComp>([&](tool::Entity e, PhysicsComp&) { if (scene.world().alive(parentOf(e))) bodies.push_back(e); });
-      for (tool::Entity e : bodies) bakeWorld(e); } // corpo fisico dentro de um pai: solta do pai (a fisica trabalha em espaco de mundo); Stop restaura
+    collectPhysicsLinks(*this);   // solta do pai corpos e rodas (a fisica trabalha em espaco de mundo); Stop restaura
     applyInputMap();
     { tool::CpuPassScope cs(gpuDev.get(), "play:physics"); startPhysics(); }
     playSec = 0.0;
@@ -3597,14 +3583,14 @@ public:
     scene.world().eachRead<AnimatorComp>([&](tool::Entity e, const AnimatorComp& a) {
       if (!a.enabled || scene.world().has<Inactive>(e)) return;
       if (auto g = animGraph(a.graph)) animInsts_.push_back(animplay::makeInst(e, a, std::move(g)));
-    });
+    }); pauseLooseAnimators(*this);
   }
   bool hasAnimators() { bool any = false; scene.world().eachRead<AnimatorComp>([&](tool::Entity, const AnimatorComp&) { any = true; }); return any; }
   void tickAnimators(float dt) {
     tool::World& w = scene.world();
     const auto& cw = std::as_const(w);
     for (auto& in : animInsts_) {
-      if (!w.alive(in.e) || w.has<Inactive>(in.e)) continue;
+      if (in.paused || !w.alive(in.e) || w.has<Inactive>(in.e)) continue;
       const Transform* cur = cw.get<Transform>(in.e);
       Transform next;
       if (cur && animplay::tick(in, *cur, next, dt)) if (Transform* t = w.get<Transform>(in.e)) *t = next;

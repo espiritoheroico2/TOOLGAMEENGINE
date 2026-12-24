@@ -750,12 +750,8 @@ private:
     out.line({left.x + left.w, left.y}, {left.x + left.w, left.y + left.h}, 1.f, pf_.colors.border);
     const auto& reg = toolRegistry();
     const auto leftTools = tool_shell::toolsInZone(reg.data(), reg.size(), tool_shell::Zone::Left);
-    // Cabe todas as ferramentas (manipulacao + pintura): em janela baixa os botoes encolhem em vez de sumir.
-    float need = 12.f;
-    for (std::size_t i = 0; i < leftTools.size(); ++i) need += 28.f + 5.f + ((i > 0 && std::string_view(leftTools[i - 1]->group) != leftTools[i]->group) ? 8.f : 0.f);
-    const bool tight = need > left.h;
-    const float sz = tight ? 22.f : 28.f, gap = tight ? 2.f : 5.f, sep = tight ? 4.f : 8.f;
-    float y = left.y + (tight ? 4.f : 8.f);
+    const auto [sz, gap, sep, pad] = tool_shell::fitLeftBar(leftTools, left.h);   // janela baixa: os botoes encolhem em vez de sumir
+    float y = left.y + pad;
     const float x = left.x + (left.w - sz) * 0.5f;
     const char* prevGroup = nullptr;
     for (const tool_shell::ToolSpec* spec : leftTools) {
@@ -764,7 +760,7 @@ private:
         y += sep;
       }
       prevGroup = spec->group;
-      if (y + sz > left.y + left.h - 4.f) break;
+      if (y + sz > left.y + left.h) break;
       const Action a = static_cast<Action>(spec->id);
       const bool en = spec->implemented && isToolEnabled(v, a);
       const bool on = isToolActive(v, a);
@@ -1139,7 +1135,7 @@ private:
         view::Rgba(220, 70, 70, 255), view::Rgba(70, 200, 90, 255),
         view::Rgba(70, 140, 235, 255), view::Rgba(220, 220, 220, 255),
       };
-      const float sliderX = pickerX + 40.f;
+      const float sliderX = prev.x + prev.w + 16.f;   // 12 px da letra do canal mais 4 de folga da amostra
       const float sliderW = std::min(130.f, std::max(50.f, body.x + body.w - sliderX - 42.f));
       for (int c = 0; c < 4; ++c) {
         const float sy = y0 + c * 13.f;

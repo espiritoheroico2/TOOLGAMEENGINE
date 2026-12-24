@@ -38,21 +38,21 @@ struct ToolDoc {
 inline const std::array<ToolDoc, 8>& exposedTools() {
   static const std::array<ToolDoc, 8> kTools{{
       {"run_console_command",
-       "Executa um comando do console do ToolEngine (ex.: feature.list, camera.orbit quadros=300)."},
+       "Runs a ToolEngine console command (e.g. feature.list, camera.orbit quadros=300)."},
       {"list_console_commands",
-       "Lista os comandos disponiveis no console do editor (equivale a help)."},
+       "Lists the commands of the editor console (same as help)."},
       {"project_list_files",
-       "Lista arquivos e pastas dentro do projeto aberto (ignora .git e .tool_trash)."},
+       "Lists files and folders of the open project (skips .git and .tool_trash)."},
       {"project_read_file",
-       "Le arquivo de texto/script do projeto (ate 256 KB, com recorte opcional por linha)."},
+       "Reads a text or script file of the project (up to 256 KB, optionally by line range)."},
       {"project_create_file",
-       "Cria arquivo de texto/script no projeto (sobrescrever exige confirmacao) e valida scripts."},
+       "Creates a text or script file in the project (overwriting asks for confirmation) and checks scripts."},
       {"project_edit_file",
-       "Edita trecho exato de arquivo de texto/script, preserva quebras de linha e valida scripts."},
+       "Edits an exact piece of a text or script file, keeps its line endings and checks scripts."},
       {"project_rename_file",
-       "Renomeia ou move arquivo dentro do projeto (recusa destino ja existente)."},
+       "Renames or moves a file inside the project (refuses an existing destination)."},
       {"project_trash_file",
-       "Move arquivo do projeto para .tool_trash/ (exige confirmacao e permite file.undo)."},
+       "Moves a project file to .tool_trash/ (asks for confirmation and allows file.undo)."},
   }};
   return kTools;
 }

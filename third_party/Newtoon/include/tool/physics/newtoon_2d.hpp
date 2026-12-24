@@ -373,27 +373,47 @@ class PhysicsWorld2D {
     }
   }
 
+  // Um passo. A ordem e fixa: velocidades, formas, pares, contatos, solver, posicoes, sono e eventos.
   void Step(std::vector<Transform2D>& tf, std::vector<Rigidbody2D>& rb, const std::vector<Collider2D>& col, size_t n, float dt) {
     auto t0 = std::chrono::steady_clock::now();
-    auto active = [&](size_t i) { return rb[i].isKinematic || (rb[i].IsDynamic() && !rb[i].isSleeping); };
     activeIndices_.clear();
     for (size_t i = 0; i < n; ++i) {
-      if (active(i)) activeIndices_.push_back(static_cast<Entity>(i));
+      if (IsActive(rb[i])) activeIndices_.push_back(static_cast<Entity>(i));
     }
     if (activeIndices_.empty()) {
       curPairs_.clear();
-      for (const auto& kv : prevPairs_) {
-        events_.push_back({kv.info.a, kv.info.b, {}, {}, 0.f, CollisionType::Exit, kv.info.trigger});
-      }
+      EmitPairEvents();   // so saidas: nenhum par sobrou
       prevPairs_.clear();
       ++stats.idleSteps;
       TrimEvents();
       return;
     }
+    IntegrateVelocities(rb, dt);
+    Prepare(tf, col, n);
+    FindPairs(rb, n);
+    CollectContacts(rb, col);
+    if (contacts_.empty()) {
+      warmCache_.clear();
+    } else {
+      for (Contact2D& c : contacts_) {
+        PrepareContact(c, tf, rb, dt);
+        if (enableWarmStarting && !warmCache_.empty()) WarmStart(c, rb);
+      }
+      SolveContacts(rb);
+      StoreImpulses();
+    }
+    IntegratePositions(tf, rb, dt);
+    UpdateSleep(rb, dt);
+    EmitPairEvents();
+    prevPairs_.swap(curPairs_);
+    TrimEvents();
+    stats.stepMs += std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  }
 
-    // 1) Integracao de velocidades (paralelo, apenas corpos ativos)
-    const size_t activeCount = activeIndices_.size();
-    JobSystem::Get().ParallelFor(activeCount, 512, [&](size_t b, size_t e) {
+  static bool IsActive(const Rigidbody2D& r) { return r.isKinematic || (r.IsDynamic() && !r.isSleeping); }
+
+  void IntegrateVelocities(std::vector<Rigidbody2D>& rb, float dt) {
+    JobSystem::Get().ParallelFor(activeIndices_.size(), 512, [&](size_t b, size_t e) {
       for (size_t idx = b; idx < e; ++idx) {
         const Entity i = activeIndices_[idx];
         Rigidbody2D& r = rb[i];
@@ -409,9 +429,10 @@ class PhysicsWorld2D {
         if (r.freezeRotation) r.angularVelocity = 0.f;
       }
     });
+  }
 
-    // 2) Formas + Broad-phase 2D Sweep-and-Prune no eixo X
-    Prepare(tf, col, n);
+  // Pares proximos: Sweep-and-Prune no eixo X.
+  void FindPairs(const std::vector<Rigidbody2D>& rb, size_t n) {
     sorted_.resize(n);
     for (size_t i = 0; i < n; ++i) sorted_[i] = static_cast<Entity>(i);
     std::sort(sorted_.begin(), sorted_.end(), [&](Entity a, Entity b) { return boxes_[a].min.x < boxes_[b].min.x; });
@@ -426,7 +447,7 @@ class PhysicsWorld2D {
     pairs_.clear();
     for (size_t i = 0; i < n; ++i) {
       const Entity a = sorted_[i];
-      if (!active(a)) continue;
+      if (!IsActive(rb[a])) continue;
       const AABB2D& ba = boxes_[a];
       // Para frente: corpos a direita que se sobrepoem em X (ativos e parados).
       for (size_t j = i + 1; j < n; ++j) {
@@ -441,14 +462,16 @@ class PhysicsWorld2D {
         const Entity b = sorted_[j];
         const AABB2D& bb = boxes_[b];
         if (bb.min.x < ba.min.x - maxWidthX) break; // nenhum corpo mais a esquerda alcanca ba
-        if (active(b) || bb.max.x < ba.min.x) continue;
+        if (IsActive(rb[b]) || bb.max.x < ba.min.x) continue;
         if (ba.max.y < bb.min.y || bb.max.y < ba.min.y) continue;
         pairs_.push_back(a < b ? std::make_pair(a, b) : std::make_pair(b, a));
       }
     }
     stats.pairs += static_cast<int>(pairs_.size());
+  }
 
-    // 3) Narrow-phase 2D
+  // Colisao exata de cada par; acorda quem foi tocado por um corpo ativo.
+  void CollectContacts(std::vector<Rigidbody2D>& rb, const std::vector<Collider2D>& col) {
     contacts_.clear();
     curPairs_.clear();
     curPairs_.reserve(pairs_.size());
@@ -470,8 +493,8 @@ class PhysicsWorld2D {
           c.a = a; c.b = b; c.p = pt.p; c.n = pt.n; c.depth = pt.depth; c.e = bounce; c.mu = mu;
           contacts_.push_back(c);
         }
-        if (rb[a].isSleeping && active(b)) rb[a].WakeUp();
-        if (rb[b].isSleeping && active(a)) rb[b].WakeUp();
+        if (rb[a].isSleeping && IsActive(rb[b])) rb[a].WakeUp();
+        if (rb[b].isSleeping && IsActive(rb[a])) rb[b].WakeUp();
         if (pts[0].n.y > 0.7f) { rb[b].grounded = true; rb[b].groundNormal = pts[0].n; }
         if (pts[0].n.y < -0.7f) { rb[a].grounded = true; rb[a].groundNormal = -pts[0].n; }
       }
@@ -479,114 +502,116 @@ class PhysicsWorld2D {
     }
     std::sort(curPairs_.begin(), curPairs_.end(), [](const PairEntry2D& x, const PairEntry2D& y) { return x.key < y.key; });
     stats.contacts += static_cast<int>(contacts_.size());
+  }
 
-    // 4) Solver 2D com Warm Starting (lookup binario em vetor ordenado)
-    if (!contacts_.empty()) {
-      for (auto& c : contacts_) {
-        const Rigidbody2D& A = rb[c.a];
-        const Rigidbody2D& B = rb[c.b];
-        c.ra = c.p - tf[c.a].position;
-        c.rb = c.p - tf[c.b].position;
-        const float rna = Cross(c.ra, c.n);
-        const float rnb = Cross(c.rb, c.n);
-        const float kn = A.inverseMass + B.inverseMass + rna * rna * A.inverseInertia + rnb * rnb * B.inverseInertia;
-        c.normalMass = kn > 1e-9f ? 1.f / kn : 0.f;
-        c.t = Perp(c.n);
-        const float rta = Cross(c.ra, c.t);
-        const float rtb = Cross(c.rb, c.t);
-        const float kt = A.inverseMass + B.inverseMass + rta * rta * A.inverseInertia + rtb * rtb * B.inverseInertia;
-        c.tangentMass = kt > 1e-9f ? 1.f / kt : 0.f;
+  void PrepareContact(Contact2D& c, const std::vector<Transform2D>& tf, const std::vector<Rigidbody2D>& rb, float dt) const {
+    const Rigidbody2D& A = rb[c.a];
+    const Rigidbody2D& B = rb[c.b];
+    c.ra = c.p - tf[c.a].position;
+    c.rb = c.p - tf[c.b].position;
+    const float rna = Cross(c.ra, c.n);
+    const float rnb = Cross(c.rb, c.n);
+    const float kn = A.inverseMass + B.inverseMass + rna * rna * A.inverseInertia + rnb * rnb * B.inverseInertia;
+    c.normalMass = kn > 1e-9f ? 1.f / kn : 0.f;
+    c.t = Perp(c.n);
+    const float rta = Cross(c.ra, c.t);
+    const float rtb = Cross(c.rb, c.t);
+    const float kt = A.inverseMass + B.inverseMass + rta * rta * A.inverseInertia + rtb * rtb * B.inverseInertia;
+    c.tangentMass = kt > 1e-9f ? 1.f / kt : 0.f;
 
-        const Vec2 vrel = (B.velocity + Cross(B.angularVelocity, c.rb)) - (A.velocity + Cross(A.angularVelocity, c.ra));
-        const float vn = Dot(vrel, c.n);
-        const float pen = std::max(c.depth - slop, 0.f);
-        if (enableSoftConstraints) {
-          const float omega = 2.f * 3.14159265f * contactHertz;
-          const float a1 = 2.f * contactDampingRatio + omega * dt;
-          const float a2 = dt * omega * a1;
-          c.normalMass *= a2 / (1.f + a2);
-          c.impulseSoftScale = 1.f / (1.f + a2);
-          c.bias = std::min(4.f, (omega / a1) * pen);
-        } else {
-          c.impulseSoftScale = 0.f;
-          c.bias = std::min(4.f, baumgarte / dt * pen);
-        }
-        if (vn < -restitutionThreshold) c.bias += -c.e * vn;
-
-        if (enableWarmStarting && !warmCache_.empty()) {
-          const uint64_t k = Key(c.a, c.b);
-          const auto it = std::lower_bound(warmCache_.begin(), warmCache_.end(), k, [](const WarmEntry2D& e, uint64_t key) { return e.key < key; });
-          if (it != warmCache_.end() && it->key == k) {
-            const WarmManifold2D& wm = it->manifold;
-            for (uint8_t m = 0; m < wm.count; ++m) {
-              if ((c.p - wm.pts[m].p).SqrMagnitude() < 0.04f && Dot(c.n, wm.pts[m].n) > 0.9f) {
-                c.jn = wm.pts[m].jn * warmStartFactor;
-                c.jt = wm.pts[m].jt * warmStartFactor;
-                const Vec2 P = c.n * c.jn + c.t * c.jt;
-                if (rb[c.a].IsDynamic()) { rb[c.a].velocity -= P * rb[c.a].inverseMass; rb[c.a].angularVelocity -= Cross(c.ra, P) * rb[c.a].inverseInertia; }
-                if (rb[c.b].IsDynamic()) { rb[c.b].velocity += P * rb[c.b].inverseMass; rb[c.b].angularVelocity += Cross(c.rb, P) * rb[c.b].inverseInertia; }
-                ++stats.warmStartedContacts;
-                break;
-              }
-            }
-          }
-        }
-      }
-
-      for (int it = 0; it < solverIterations; ++it) {
-        for (auto& c : contacts_) {
-          Rigidbody2D& A = rb[c.a];
-          Rigidbody2D& B = rb[c.b];
-          const bool dynA = A.IsDynamic(), dynB = B.IsDynamic();
-          auto apply = [&](const Vec2& P) {
-            if (dynA) { A.velocity -= P * A.inverseMass; A.angularVelocity -= Cross(c.ra, P) * A.inverseInertia; }
-            if (dynB) { B.velocity += P * B.inverseMass; B.angularVelocity += Cross(c.rb, P) * B.inverseInertia; }
-          };
-          {
-            const Vec2 vrel = (B.velocity + Cross(B.angularVelocity, c.rb)) - (A.velocity + Cross(A.angularVelocity, c.ra));
-            float dj = c.normalMass * (-Dot(vrel, c.n) + c.bias) - c.impulseSoftScale * c.jn;
-            const float old = c.jn;
-            c.jn = std::max(0.f, old + dj);
-            apply(c.n * (c.jn - old));
-          }
-          {
-            const Vec2 vrel = (B.velocity + Cross(B.angularVelocity, c.rb)) - (A.velocity + Cross(A.angularVelocity, c.ra));
-            float dj = -c.tangentMass * Dot(vrel, c.t);
-            const float maxF = c.mu * c.jn;
-            const float old = c.jt;
-            c.jt = std::clamp(old + dj, -maxF, maxF);
-            apply(c.t * (c.jt - old));
-          }
-        }
-      }
-
-      nextWarmCache_.clear();
-      nextWarmCache_.reserve(curPairs_.size());
-      size_t pCursor = 0;
-      for (const auto& c : contacts_) {
-        const uint64_t k = Key(c.a, c.b);
-        while (pCursor < curPairs_.size() && curPairs_[pCursor].key < k) ++pCursor;
-        if (pCursor < curPairs_.size() && curPairs_[pCursor].key == k) curPairs_[pCursor].info.impulse += c.jn;
-        else {
-          auto it = std::lower_bound(curPairs_.begin(), curPairs_.end(), k, [](const PairEntry2D& e, uint64_t key) { return e.key < key; });
-          if (it != curPairs_.end() && it->key == k) it->info.impulse += c.jn;
-        }
-        if (enableWarmStarting && c.jn > 1e-6f) {
-          if (nextWarmCache_.empty() || nextWarmCache_.back().key != k) {
-            nextWarmCache_.push_back({k, {}});
-          }
-          auto& wm = nextWarmCache_.back().manifold;
-          if (wm.count < 2) wm.pts[wm.count++] = {c.p, c.n, c.jn, c.jt};
-        }
-      }
-      std::sort(nextWarmCache_.begin(), nextWarmCache_.end(), [](const WarmEntry2D& x, const WarmEntry2D& y) { return x.key < y.key; });
-      warmCache_.swap(nextWarmCache_);
+    const Vec2 vrel = (B.velocity + Cross(B.angularVelocity, c.rb)) - (A.velocity + Cross(A.angularVelocity, c.ra));
+    const float vn = Dot(vrel, c.n);
+    const float pen = std::max(c.depth - slop, 0.f);
+    if (enableSoftConstraints) {
+      const float omega = 2.f * 3.14159265f * contactHertz;
+      const float a1 = 2.f * contactDampingRatio + omega * dt;
+      const float a2 = dt * omega * a1;
+      c.normalMass *= a2 / (1.f + a2);
+      c.impulseSoftScale = 1.f / (1.f + a2);
+      c.bias = std::min(4.f, (omega / a1) * pen);
     } else {
-      warmCache_.clear();
+      c.impulseSoftScale = 0.f;
+      c.bias = std::min(4.f, baumgarte / dt * pen);
     }
+    if (vn < -restitutionThreshold) c.bias += -c.e * vn;
+  }
 
-    // 5) Posicoes e rotacoes 2D (paralelo, apenas corpos ativos)
-    JobSystem::Get().ParallelFor(activeCount, 512, [&](size_t b, size_t e) {
+  // Reaplica o impulso do passo anterior do mesmo ponto (busca binaria no cache ordenado).
+  void WarmStart(Contact2D& c, std::vector<Rigidbody2D>& rb) {
+    const uint64_t k = Key(c.a, c.b);
+    const auto it = std::lower_bound(warmCache_.begin(), warmCache_.end(), k, [](const WarmEntry2D& e, uint64_t key) { return e.key < key; });
+    if (it != warmCache_.end() && it->key == k) {
+      const WarmManifold2D& wm = it->manifold;
+      for (uint8_t m = 0; m < wm.count; ++m) {
+        if ((c.p - wm.pts[m].p).SqrMagnitude() < 0.04f && Dot(c.n, wm.pts[m].n) > 0.9f) {
+          c.jn = wm.pts[m].jn * warmStartFactor;
+          c.jt = wm.pts[m].jt * warmStartFactor;
+          const Vec2 P = c.n * c.jn + c.t * c.jt;
+          if (rb[c.a].IsDynamic()) { rb[c.a].velocity -= P * rb[c.a].inverseMass; rb[c.a].angularVelocity -= Cross(c.ra, P) * rb[c.a].inverseInertia; }
+          if (rb[c.b].IsDynamic()) { rb[c.b].velocity += P * rb[c.b].inverseMass; rb[c.b].angularVelocity += Cross(c.rb, P) * rb[c.b].inverseInertia; }
+          ++stats.warmStartedContacts;
+          break;
+        }
+      }
+    }
+  }
+
+  void SolveContacts(std::vector<Rigidbody2D>& rb) {
+    for (int it = 0; it < solverIterations; ++it) {
+      for (auto& c : contacts_) {
+        Rigidbody2D& A = rb[c.a];
+        Rigidbody2D& B = rb[c.b];
+        const bool dynA = A.IsDynamic(), dynB = B.IsDynamic();
+        auto apply = [&](const Vec2& P) {
+          if (dynA) { A.velocity -= P * A.inverseMass; A.angularVelocity -= Cross(c.ra, P) * A.inverseInertia; }
+          if (dynB) { B.velocity += P * B.inverseMass; B.angularVelocity += Cross(c.rb, P) * B.inverseInertia; }
+        };
+        {
+          const Vec2 vrel = (B.velocity + Cross(B.angularVelocity, c.rb)) - (A.velocity + Cross(A.angularVelocity, c.ra));
+          float dj = c.normalMass * (-Dot(vrel, c.n) + c.bias) - c.impulseSoftScale * c.jn;
+          const float old = c.jn;
+          c.jn = std::max(0.f, old + dj);
+          apply(c.n * (c.jn - old));
+        }
+        {
+          const Vec2 vrel = (B.velocity + Cross(B.angularVelocity, c.rb)) - (A.velocity + Cross(A.angularVelocity, c.ra));
+          float dj = -c.tangentMass * Dot(vrel, c.t);
+          const float maxF = c.mu * c.jn;
+          const float old = c.jt;
+          c.jt = std::clamp(old + dj, -maxF, maxF);
+          apply(c.t * (c.jt - old));
+        }
+      }
+    }
+  }
+
+  // Guarda os impulsos para os eventos e para o proximo passo.
+  void StoreImpulses() {
+    nextWarmCache_.clear();
+    nextWarmCache_.reserve(curPairs_.size());
+    size_t pCursor = 0;
+    for (const auto& c : contacts_) {
+      const uint64_t k = Key(c.a, c.b);
+      while (pCursor < curPairs_.size() && curPairs_[pCursor].key < k) ++pCursor;
+      if (pCursor < curPairs_.size() && curPairs_[pCursor].key == k) curPairs_[pCursor].info.impulse += c.jn;
+      else {
+        auto it = std::lower_bound(curPairs_.begin(), curPairs_.end(), k, [](const PairEntry2D& e, uint64_t key) { return e.key < key; });
+        if (it != curPairs_.end() && it->key == k) it->info.impulse += c.jn;
+      }
+      if (enableWarmStarting && c.jn > 1e-6f) {
+        if (nextWarmCache_.empty() || nextWarmCache_.back().key != k) {
+          nextWarmCache_.push_back({k, {}});
+        }
+        auto& wm = nextWarmCache_.back().manifold;
+        if (wm.count < 2) wm.pts[wm.count++] = {c.p, c.n, c.jn, c.jt};
+      }
+    }
+    std::sort(nextWarmCache_.begin(), nextWarmCache_.end(), [](const WarmEntry2D& x, const WarmEntry2D& y) { return x.key < y.key; });
+    warmCache_.swap(nextWarmCache_);
+  }
+
+  void IntegratePositions(std::vector<Transform2D>& tf, std::vector<Rigidbody2D>& rb, float dt) const {
+    JobSystem::Get().ParallelFor(activeIndices_.size(), 512, [&](size_t b, size_t e) {
       for (size_t idx = b; idx < e; ++idx) {
         const Entity i = activeIndices_[idx];
         Rigidbody2D& r = rb[i];
@@ -595,9 +620,10 @@ class PhysicsWorld2D {
         tf[i].rotation += r.angularVelocity * dt;
       }
     });
+  }
 
-    // 6) Sono (apenas ativos) e Eventos (two-pointer merge)
-    for (size_t idx = 0; idx < activeCount; ++idx) {
+  void UpdateSleep(std::vector<Rigidbody2D>& rb, float dt) {
+    for (size_t idx = 0; idx < activeIndices_.size(); ++idx) {
       const Entity i = activeIndices_[idx];
       Rigidbody2D& r = rb[i];
       if (!r.IsDynamic() || r.isSleeping) { if (!r.isSleeping) ++stats.awake; continue; }
@@ -609,34 +635,32 @@ class PhysicsWorld2D {
       }
       if (!r.isSleeping) ++stats.awake;
     }
+  }
 
-    {
-      size_t i = 0, j = 0;
-      while (i < curPairs_.size() && j < prevPairs_.size()) {
-        if (curPairs_[i].key < prevPairs_[j].key) {
-          const auto& p = curPairs_[i++].info;
-          events_.push_back({p.a, p.b, p.p, p.n, p.impulse, CollisionType::Enter, p.trigger});
-        } else if (prevPairs_[j].key < curPairs_[i].key) {
-          const auto& p = prevPairs_[j++].info;
-          events_.push_back({p.a, p.b, {}, {}, 0.f, CollisionType::Exit, p.trigger});
-        } else {
-          const auto& p = curPairs_[i++].info;
-          ++j;
-          events_.push_back({p.a, p.b, p.p, p.n, p.impulse, CollisionType::Stay, p.trigger});
-        }
-      }
-      while (i < curPairs_.size()) {
+  // Compara os pares deste passo com os do anterior (as duas listas estao ordenadas).
+  void EmitPairEvents() {
+    size_t i = 0, j = 0;
+    while (i < curPairs_.size() && j < prevPairs_.size()) {
+      if (curPairs_[i].key < prevPairs_[j].key) {
         const auto& p = curPairs_[i++].info;
         events_.push_back({p.a, p.b, p.p, p.n, p.impulse, CollisionType::Enter, p.trigger});
-      }
-      while (j < prevPairs_.size()) {
+      } else if (prevPairs_[j].key < curPairs_[i].key) {
         const auto& p = prevPairs_[j++].info;
         events_.push_back({p.a, p.b, {}, {}, 0.f, CollisionType::Exit, p.trigger});
+      } else {
+        const auto& p = curPairs_[i++].info;
+        ++j;
+        events_.push_back({p.a, p.b, p.p, p.n, p.impulse, CollisionType::Stay, p.trigger});
       }
     }
-    prevPairs_.swap(curPairs_);
-    TrimEvents();
-    stats.stepMs += std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    while (i < curPairs_.size()) {
+      const auto& p = curPairs_[i++].info;
+      events_.push_back({p.a, p.b, p.p, p.n, p.impulse, CollisionType::Enter, p.trigger});
+    }
+    while (j < prevPairs_.size()) {
+      const auto& p = prevPairs_[j++].info;
+      events_.push_back({p.a, p.b, {}, {}, 0.f, CollisionType::Exit, p.trigger});
+    }
   }
 
   static uint64_t Key(Entity a, Entity b) { if (a > b) std::swap(a, b); return (static_cast<uint64_t>(a) << 32) | b; }

@@ -1,20 +1,21 @@
 // script_vars.hpp - Atributo [visible] dos scripts (M9): variaveis do script que aparecem no Inspector.
 //
-// SINTAXE ESCOLHIDA: um comentario-diretiva "//[visible]" (ou "// [visible]") SOZINHO na linha logo acima da
-// declaracao. Motivo: e comentario valido em JavaScript (o QuickJS ignora; "@visible" nao e JS valido e quebraria o
-// script), e o parser le linha a linha, sem precisar de um analisador de JS.
+// SINTAXE: um comentario-diretiva "//[visible]" (ou "// [visible]") SOZINHO na linha logo acima da declaracao. Continua
+// sendo um comentario para o compilador, e o parser le linha a linha, sem precisar de um analisador de C++.
 //
 //   //[visible]
-//   let speed = 3;            // numero  -> campo numerico
+//   float speed = 3.f;                // numero   -> campo numerico (int, short, unsigned... arredondam)
 //   //[visible]
-//   let title = "Hello";      // texto   -> campo de texto
+//   const char* title = "Hello";      // texto    -> campo de texto (std::string tambem)
 //   //[visible]
-//   let active = true;        // booleano -> caixa de marcar
+//   static bool active = true;        // booleano -> caixa de marcar
 //   //[visible]
-//   let tint = "#FF8800";     // texto no formato #RRGGBB -> amostra de cor
+//   const char* tint = "#FF8800";     // texto no formato #RRGGBB -> amostra de cor
 //
-// A declaracao aceita let, var ou const (com "export" opcional), um literal simples (numero, texto entre aspas,
-// true/false) e ";" opcional. Qualquer outra forma e ignorada (o script continua valendo, so nao aparece no Inspector).
+// Aceita uma variavel por linha, com tipo simples, "=" e um literal (numero, texto entre aspas, true/false). A forma
+// antiga (let, var, const) continua lida. Qualquer outra e ignorada: o script vale, so nao aparece no Inspector.
+// Em C++ o valor faz parte do codigo compilado: objetos com valores diferentes usam DLLs diferentes (cada uma guardada
+// em cache), entao o primeiro Play depois de mudar um valor compila de novo.
 //
 // FLUXO: ao carregar/editar o script, syncScriptVars() le as variaveis e guarda o valor de cada uma no componente
 // ScriptVars do objeto (salvo na cena). O Inspector edita esse componente. Ao dar Play, applyScriptVars() troca o literal
@@ -43,6 +44,7 @@ struct VisibleDecl {
   std::string literal;          // literal como esta no codigo (com as aspas, se texto)
   size_t litBegin = 0, litEnd = 0;   // intervalo do literal no texto do script
   int line = 0;                 // linha (1 = primeira) da declaracao
+  bool integer = false;         // int, long...: o valor do Inspector entra arredondado
 };
 
 namespace script_vars_detail {
@@ -103,19 +105,52 @@ inline std::string hexOf(const float rgb[3]) {
   return b;
 }
 
+// Familia do tipo escrito antes do nome. Legacy = let/var/const sem tipo: o literal decide.
+enum class DeclType { None, Legacy, Real, Integer, Bool, Text };
+
+// Le qualificadores e tipo a partir de `i` e deixa `i` no nome da variavel.
+inline DeclType readDeclType(const std::string& line, size_t& i) {
+  static constexpr const char* kReal[] = {"float", "double"};
+  static constexpr const char* kInteger[] = {"int", "short", "long", "unsigned", "signed", "size_t", "int8_t", "int16_t", "int32_t",
+                                             "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t"};
+  static constexpr const char* kIgnored[] = {"export", "static", "inline", "constexpr", "thread_local", "volatile"};
+  const auto in = [](const std::string& w, const auto& list) { return std::any_of(std::begin(list), std::end(list), [&](const char* s) { return w == s; }); };
+  DeclType type = DeclType::None;
+  bool charType = false, pointer = false;
+  for (;;) {
+    while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) ++i;
+    if (i < line.size() && line[i] == '*') { pointer = true; ++i; continue; }
+    const size_t b = i;
+    size_t e = i;
+    if (e < line.size() && isIdStart(line[e])) while (e < line.size() && (isIdChar(line[e]) || line[e] == ':')) ++e;
+    std::string w = line.substr(b, e - b);
+    if (w.rfind("std::", 0) == 0) w.erase(0, 5);
+    if (in(w, kIgnored)) {}
+    else if (w == "let" || w == "var" || w == "const") { if (type == DeclType::None) type = DeclType::Legacy; }
+    else if (in(w, kReal)) type = DeclType::Real;
+    else if (in(w, kInteger)) type = DeclType::Integer;
+    else if (w == "bool") type = DeclType::Bool;
+    else if (w == "string") type = DeclType::Text;
+    else if (w == "char") { type = DeclType::Text; charType = true; }
+    else break;   // chegou ao nome da variavel (ou a uma forma que nao conhecemos)
+    i = e;
+  }
+  // "char c" guarda uma letra, e "float* p" guarda um endereco: nenhum dos dois recebe o literal do Inspector.
+  return charType == pointer ? type : DeclType::None;
+}
+
 // Tenta ler a declaracao em `line` (a partir do inicio da linha no texto, `base`). Preenche nome, tipo e literal.
 inline bool parseDecl(const std::string& line, size_t base, VisibleDecl& d) {
   size_t i = 0;
   const auto skipWs = [&] { while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) ++i; };
+  const DeclType decl = readDeclType(line, i);
+  if (decl == DeclType::None) return false;
+  d.integer = decl == DeclType::Integer;
   const auto word = [&](const char* w) {
     const size_t n = std::char_traits<char>::length(w);
     if (line.compare(i, n, w) != 0 || (i + n < line.size() && isIdChar(line[i + n]))) return false;
     i += n; return true;
   };
-  skipWs();
-  if (word("export")) skipWs();
-  if (!(word("let") || word("var") || word("const"))) return false;
-  skipWs();
   if (i >= line.size() || !isIdStart(line[i])) return false;
   const size_t nb = i;
   while (i < line.size() && isIdChar(line[i])) ++i;
@@ -144,8 +179,13 @@ inline bool parseDecl(const std::string& line, size_t base, VisibleDecl& d) {
       ++i; if (i < line.size() && (line[i] == '-' || line[i] == '+')) ++i;
       while (i < line.size() && std::isdigit(static_cast<unsigned char>(line[i]))) ++i;
     }
+    if (decl != DeclType::Legacy) while (i < line.size() && std::strchr("fFlLuU", line[i])) ++i;   // sufixos de C++: 3.f, 10u
     d.literal = line.substr(lb, i - lb); d.type = ScriptVarType::Number;
   }
+  const bool number = d.type == ScriptVarType::Number, boolean = d.type == ScriptVarType::Bool;
+  if (decl == DeclType::Bool && !boolean) return false;
+  if ((decl == DeclType::Real || decl == DeclType::Integer) && !number) return false;
+  if (decl == DeclType::Text && (number || boolean || line[lb] != '"')) return false;
   // Depois do literal so pode haver ";" e/ou comentario: "let x = 3 + 4;" nao e literal simples e e ignorado.
   skipWs();
   if (i < line.size() && line[i] == ';') { ++i; skipWs(); }
@@ -219,7 +259,7 @@ inline bool syncScriptVars(ScriptVars& sv, const std::vector<VisibleDecl>& decls
   return true;
 }
 
-// Literal de um valor, no formato do JavaScript (texto entre aspas duplas, escapando \ " e quebra de linha).
+// Literal de um valor, no formato do codigo (texto entre aspas duplas, escapando \ " e quebra de linha).
 inline std::string scriptVarLiteral(const ScriptVar& v) {
   namespace sd = script_vars_detail;
   switch (static_cast<ScriptVarType>(v.type)) {
@@ -242,6 +282,16 @@ inline std::string scriptVarLiteral(const ScriptVar& v) {
   return {};
 }
 
+// Literal do valor no formato da declaracao: int recebe inteiro e quem tinha sufixo f continua float.
+inline std::string scriptVarLiteral(const ScriptVar& v, const VisibleDecl& d) {
+  if (d.type != ScriptVarType::Number) return scriptVarLiteral(v);
+  if (d.integer) return std::to_string(std::llround(static_cast<double>(v.num)));
+  std::string s = scriptVarLiteral(v);
+  if (d.literal.find_first_of("fF") == std::string::npos) return s;
+  if (s.find_first_of(".e") == std::string::npos) s += '.';
+  return s + 'f';
+}
+
 // Devolve o texto do script com o literal de cada variavel [visible] trocado pelo valor do Inspector.
 // So troca onde a variavel existe na lista e o literal do codigo ainda e o que estava quando o valor foi lido.
 inline std::string applyScriptVars(const std::string& src, const ScriptVars& sv) {
@@ -252,7 +302,9 @@ inline std::string applyScriptVars(const std::string& src, const ScriptVars& sv)
     const VisibleDecl& d = decls[k];
     for (const ScriptVar& v : sv.items) {
       if (d.name != v.name || v.type != static_cast<int>(d.type) || d.literal != v.def) continue;
-      out.replace(d.litBegin, d.litEnd - d.litBegin, scriptVarLiteral(v));
+      // Valor igual ao do codigo: o texto fica como esta (nao perde precisao nem recompila a DLL).
+      ScriptVar own; scriptVarFromDecl(d, own);
+      if (scriptVarLiteral(own) != scriptVarLiteral(v)) out.replace(d.litBegin, d.litEnd - d.litBegin, scriptVarLiteral(v, d));
       break;
     }
   }

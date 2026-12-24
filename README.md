@@ -33,7 +33,7 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 - **Perda de dispositivo:** o editor recria o dispositivo de GPU quando ele é perdido (`IDevice::isLost()`, `TOOL-E155`; teste `Editor.DeviceRecovery`).
 - **Editor 100% em SpriteUI:** inclusive a tela inicial de criar/abrir projeto.
 - **Pool de threads persistente:** `parallelFor` reaproveita as threads entre chamadas, sem criá-las a cada quadro.
-- **Física Newtoon** (`third_party/Newtoon`): solver paralelo por *graph coloring*, colisão convexa (cascos, cilindros, LOD de colisão por distância), raycast 3D e 2D por BVH e corpos rígidos 2D. Um teste prova o mesmo resultado, bit a bit, com 1, 3 ou todas as threads.
+- **Física Newtoon** (`third_party/Newtoon`): solver paralelo por *graph coloring*, colisão convexa (cascos, cilindros, LOD de colisão por distância), raycast 3D e 2D por BVH e corpos rígidos 2D. Também tem juntas 3D (fixa, dobradiça, bola, com motor, limite e quebra), ragdoll e carro com rodas, todos usáveis no Inspector e em scripts; veja o projeto pronto em [`samples/Fisica`](samples/Fisica). Um teste prova o mesmo resultado, bit a bit, com 1, 3 ou todas as threads.
 - **Entity Manager na GPU:** culling por compute, LODs gerados em segundo plano e oclusão Hi-Z (modos `gpu`, `cpu` e `off`).
 - **Iluminação:** Light Prism com luzes em clusters, sombras, GI por sondas (DDGI), ray tracing (DXR, RayQuery ou Light Prism), reflexos em espaço de tela, luz volumétrica, GTAO/SSAO e bloom.
 - **Partículas:** bibliotecas `engine/particles` e `engine/particles_ecs`, com presets e o objeto "Particles" no editor.
@@ -120,7 +120,7 @@ apps/sandbox    jogo de teste
 tests           testes automatizados; tests/fuzz = fuzzers
 tools           utilitários, inclusive tools/shaders
 assets          shaders (hlsl, glsl, lightprism), idiomas, temas e exemplos
-samples         projetos de exemplo; o editor cria "Projeto Final/Project"
+samples         projetos de exemplo (Fisica: juntas, ragdoll e carro); o editor cria "Projeto Final/Project"
 docs/           planos, estudos, referência e imagens
 ```
 Dependências apontam sempre para baixo: scene → events/ecs → debug → core.

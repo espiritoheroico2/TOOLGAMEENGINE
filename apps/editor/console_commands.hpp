@@ -616,10 +616,10 @@ class ConsoleHost {
             if ((isTrash || isOverwrite) && !ed_.mcpReadOnly) {
               const std::string summary = buildToolSummary(e.tool, e.argsJson);
               const std::string targetPath = console_detail::jsonStr(e.argsJson, "path").value_or("");
-              const std::string title = isTrash ? "Confirmar envio para lixeira (MCP)" : "Confirmar sobrescrita de arquivo (MCP)";
+              const std::string title = isTrash ? "Move file to trash? (MCP)" : "Overwrite file? (MCP)";
               const std::string msg = isTrash
-                  ? ("Agente MCP pediu para mover '" + targetPath + "' para .tool_trash/. Permitir?")
-                  : ("Agente MCP pediu para sobrescrever '" + targetPath + "'. Permitir?");
+                  ? ("The MCP agent wants to move this file to .tool_trash: " + targetPath)
+                  : ("The MCP agent wants to overwrite this file: " + targetPath);
               enqueueConfirm(e.conn, e.id, {}, e.tool, e.argsJson, summary, title, msg);
               break;
             }
@@ -637,8 +637,8 @@ class ConsoleHost {
             const auto* cmdDef = parsed.error.empty() && !parsed.name.empty() ? reg_.find(parsed.name) : nullptr;
             if (cmdDef && cmdDef->perm == Perm::Danger) {
               enqueueConfirm(e.conn, e.id, e.cmd, {}, {}, e.cmd,
-                             "Confirmar acao destrutiva (MCP)",
-                             "Agente MCP pediu para executar: " + e.cmd);
+                             "Run destructive command? (MCP)",
+                             "The MCP agent wants to run: " + e.cmd);
               break;
             }
           }

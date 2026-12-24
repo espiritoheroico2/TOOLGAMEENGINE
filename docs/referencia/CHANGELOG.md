@@ -5,9 +5,80 @@
 
 > Nas entradas antigas, nomes e caminhos de documentos são históricos: os concluídos foram arquivados em 22/12/2026 (ver [`../00_INDICE.md`](../00_INDICE.md)).
 
+## Não lançado — 2026-12-24 (Física: pancada, corpo cinemático e motor de veículo na biblioteca)
+
+**Estado (24/12, build 13):** `Release` sem erros; `ctest` de CPU 159 de 159. O autoteste do editor **parou no meio** (451 verificações certas, nenhuma falha antes da queda): o teste do avião usava uma referência antiga depois do Stop. O teste foi corrigido, mas o editor **ainda não foi recompilado**. **Falta:** autoteste completo, `ctest` de GPU, imagens dos passes, cenas práticas na tela e o julgamento do processo 005.
+
+- **Batida:** a detecção de corpos rápidos (CCD) parava o corpo antes de encostar, então pancadas rápidas não geravam evento nem quique. Corrigido.
+- **Impulso da pancada (`impactForce`):** vinha até 48% alto, porque somava a força que desfaz a sobreposição. Agora é só a pancada, em kg·m/s (massa × velocidade). É impulso, não newtons.
+- **`MoveKinematic(...)`:** leva um corpo animado até a pose pedida com velocidade; ele empurra, carrega o que está em cima e entra em gatilhos. Acima de 100 m/s é tratado como salto direto. O editor ainda não chama essa função.
+- **Ragdoll:** `RagdollController::wake` e `Struck(...)` dizem quando uma pancada é forte o bastante para soltar o boneco.
+- **Motor de veículo:** marchas, hélice, casco na água e asas (`newtoon_drive.hpp`, `newtoon_world_drive.hpp`).
+- **Testes na biblioteca:** `test_newtoon_drive.cpp` (14), `test_newtoon_impact.cpp` (2), 3 de `MoveKinematic` em `test_newtoon_kinematic.cpp` e 3 de pancada em `test_newtoon_ragdoll.cpp`. A lista `tool_physics_tests` tem 123 `TEST(` (contagem por leitura do código em 24/12; os testes não foram rodados nesta atualização de documentos). Antes eram 101 em 23/12.
+- **Cenas de referência:** sem corpo CCD, a trajetória ficou igual; os números mudaram só porque a assinatura inclui a força do impacto. A cena com CCD mudou de trajetória, como esperado.
+
+Em andamento (editor e script):
+
+- Componente Vehicle Engine no editor, com 6 presets: carro de família, esportivo, caminhão, moto, lancha e avião leve.
+- Ragdoll no editor: lista de membros do corpo; físico só ao soltar; opção de soltar por pancada.
+- Sintaxe nova de script, por exemplo `player.ragdoll.trigger();` e `player.ragdoll.enable = true;`. `trigger` é chamada de script, não zona na cena.
+- API de scripts versão 5. Hoje o código está na versão 4 (`TOOL_SCRIPT_API_VERSION`).
+
+Decisões do usuário (24/12):
+
+- Recurso importante nasce na biblioteca dona (Newtoon, Light Prism, PSS, SpriteUI); o editor só usa.
+- Deformação de malha será componente opcional por objeto, nunca nativo de toda malha (plano 18, em escrita).
+- SDF de partículas não terá segundo sistema: será opção de colisão do sistema atual ([plano 16](../planos/16_ESTUDO_SDF.md)).
+
+Limites conhecidos: a pancada só é avisada no início do contato; o raio de simulação pode acordar corpo preso por junta fora do raio; juntas só em 3D; a roda é um raio; a água é plana, sem ondas; o ragdoll simplificado mantém cotovelo e joelho na dobra da queda; pilhas grandes de bonecos afundam até cerca de 0,16 m.
+
 ## Não lançado — 2026-12-23 (Leis de engenharia, som novo e correções)
 
-**Último build de 23/12, 16:00 (GI em arquivo próprio, sol por ray tracing sem cascatas):** `Release` sem erros; selftest com 1.223 verificações e 0 falhas; `ctest` 174 de 174 (156 de CPU e 18 de GPU), mais o teste novo `Editor.SettingsStatus`, que passou sozinho depois; imagens dos passes idênticas nas três APIs (3 cenas não suportadas no OpenGL). A primeira rodada do lote teve 2 falhas no selftest e 1 no `ctest`, corrigidas. **Não verificado:** nada disto foi olhado na tela.
+**Build de 23/12, 21:04 (scripts, física e traduções):** `Release` sem erros; `ctest` 177 de 177 (159 de CPU e 18 de GPU); imagens dos passes idênticas nas três APIs (3 cenas não suportadas no OpenGL). A primeira rodada do autoteste teve 3 falhas, todas nos próprios testes: dois procuravam uma mensagem que mudou de texto, e um novo usava a gravidade lateral deixada por outro teste. Corrigidos os testes, só o editor foi recompilado: 1.230 verificações e 0 falhas. O `ctest` de CPU não foi repetido depois disso.
+
+- **Variáveis `//[visible]`** aparecem no Inspector também em scripts C++, e o valor escolhido chega ao jogo. Cada valor novo compila o script de novo.
+- **Teclas nos scripts:** letras, números, F1 a F12, setas, pontuação, teclado numérico, modificadores e botões do mouse. Maiúscula ou minúscula tanto faz. Nome que não existe gera `TOOL-S004`, em vez de nunca responder.
+- **Script move corpo físico:** a física não desfaz mais o movimento. Novos `setVelocity` e `addImpulse`; em objeto sem corpo dinâmico sai `TOOL-S010`. A API de script passa para a versão 3, e os scripts são recompilados sozinhos. Detalhes e limites no [plano 04](../planos/04_PLANO_ECS_FISICA_E_ESCALA.md), etapa 1. Custo do trecho que move o corpo, medido fora do editor: cerca de 0,025 ms por quadro para 100 corpos.
+- **Traduções:** cerca de 750 frases novas em português e espanhol. O teste `Editor.Translations` falha se uma frase fixa do editor ficar sem tradução. Ele não vê frases que chegam por variável nem mensagens com um valor no meio; textos do console, do MCP e do log continuam em português.
+- **Juiz:** julgou a Newtoon ([003](../processos/003_NEWTOON.md)) e a SpriteUI ([004](../processos/004_SPRITEUI.md)). Reprovou as duas, por tamanho, funções longas e documentação; nenhum defeito de comportamento foi provado. Os READMEs foram corrigidos; a divisão do código não foi feita.
+
+**Aberto:** no painel Cenas, os botões "Apagar" e "Recarregar" aparecem cortados na largura padrão ("Guardar" também, em espanhol). **Não visto na tela:** corpo físico movido por script durante o Play e o campo da variável no Inspector; os dois só passaram em teste automático.
+
+**Build de 23/12, 20:20 (conferência na tela e ajuda nova):** `Release` sem erros; selftest com 1.222 verificações e 0 falhas; `ctest` 175 de 175 (157 de CPU e 18 de GPU); imagens dos passes idênticas nas três APIs (3 cenas não suportadas no OpenGL). Um build anterior, das 19:58, teve uma falha em `Editor.FramedWindows`: o teste clicava na posição antiga do X.
+
+Defeitos achados na tela e corrigidos:
+
+- **Primeiro objeto da cena** não podia ser selecionado pela Hierarchy.
+- **X da janela encaixada** não fechava; a borda direita vazia é que fechava. Título longo encostava no X.
+- **Mesh Editor:** o clique na face só valia no marcador central; "Tris to Quads" e "Delete" ficavam fora da barra em janelas baixas.
+- **Tecla Delete** agora apaga o objeto selecionado, na Scene e na Hierarchy.
+- **Hífen em tamanhos quebrados** sumia ("-X" do gizmo). A primeira correção só cobria um dos caminhos de texto; a captura mostrou, e agora todos usam `TextAtlasSet::layoutSize`.
+- **Scripts:** `sendEvent` recusava `*` e `tag:`.
+- **Sprite Editor:** as letras R, G, B e A ficavam cobertas pelas barras.
+- **Ajuda:** abria escondida atrás de outra aba; a busca não achava palavras digitadas sem acento.
+
+**Ajuda reescrita** em linguagem simples, com roteiro por nível, glossário e problemas comuns. O texto saiu de um arquivo de 2.251 linhas para nove em `apps/editor/help/`.
+
+**Defeitos achados nesta rodada, corrigidos no build das 21:04:** variáveis `//[visible]` em C++, teclas nos scripts e textos sem tradução.
+
+**Build de 23/12, 18:20 (GI antigo removido e pintura do sprite protegida):** `Release` sem erros; selftest com 1.221 verificações e 0 falhas; `ctest` 175 de 175 (157 de CPU e 18 de GPU); imagens dos passes idênticas nas três APIs (3 cenas não suportadas no OpenGL). **Não verificado:** nada disto foi olhado na tela.
+
+- **GI antigo da CPU removido,** com aceite do usuário. O DDGI é o único GI por sondas; se o shader dele falhar, a cena usa ambiente uniforme e o editor avisa (`TOOL-W156`). Três arquivos foram para `C:\Notused`. Imagens com GI idênticas antes e depois; no Bistro, o tempo de quadro não mudou. Saíram o ajuste "Wall-mask strictness" e o modo de depuração de parede; projeto que tem o ajuste abre normalmente. Detalhes no [plano 08](../planos/08_PLANO_GI_LIGHTPRISM_V2.md), etapa 2.
+- **Sprite Editor:** trocar de imagem não apaga mais a pintura não salva, e sair ou trocar de projeto avisa antes. A pintura guardada fica só na memória ([plano 09](../planos/09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md), E1).
+- **Renomear uma imagem** agora atualiza os objetos, os sprites e a pintura aberta que a usam; antes, só modelos e sons eram atualizados. Testes falham com o defeito recolocado numa cópia.
+- **GLSL do OpenGL** regerado: estava atrás do HLSL desde a mudança do sol por ray tracing. Sem efeito na imagem, porque o OpenGL não usa raios.
+- **Achado aberto:** os modos de depuração "Irradiance" e "Probe State" mostram só a posição das sondas, com cor fixa. Não leem o dado da sonda.
+
+**Planos reestruturados (23/12, 17:30), sem mudar código:** 14, 00, 01, 03, 04, 05, 08, 09, 10, 11 e 13 passaram para o [modelo novo](../planos/MODELO_DE_PLANO.md), com etapas, testes, medição e como reverter. O texto antigo está em `docs/finalizados/planos_antes_2026-12-23/`. Defeitos achados na leitura do código, **ainda abertos e não reproduzidos na tela**:
+
+- ~~a física desfaz o movimento que um script dá a um corpo dinâmico~~ (corrigido no build das 21:04);
+- ~~`Joint` existe só como estrutura: nenhuma junta funciona~~ (feito depois, no mesmo dia);
+- no Mesh Editor, UV Checker só acende o botão e o pivô "Cursor 3D" é sempre a origem (plano 05, etapa 2);
+- os comandos `script.*` do MCP, dados como feitos, não existem (plano 11, M1).
+
+**Último build de 23/12, 16:50 (Mesh Editor corrigido):** `Release` sem erros; selftest com 1.225 verificações e 0 falhas; `ctest` 175 de 175 (157 de CPU e 18 de GPU). Às 17:27 o editor foi recompilado, só com um teste mais rígido: 1.225 e 0 falhas; o `ctest` não foi repetido. **O commit `a0d1326`, das 16:21, não tem esta correção:** nele, o primeiro clique num ponto depois de salvar a cena é ignorado, e o selftest falha em 3 verificações.
+
+**Build de 23/12, 16:00 (GI em arquivo próprio, sol por ray tracing sem cascatas):** `Release` sem erros; selftest com 1.223 verificações e 0 falhas; `ctest` 174 de 174 (156 de CPU e 18 de GPU), mais o teste novo `Editor.SettingsStatus`, que passou sozinho depois; imagens dos passes idênticas nas três APIs (3 cenas não suportadas no OpenGL). A primeira rodada do lote teve 2 falhas no selftest e 1 no `ctest`, corrigidas. **Não verificado:** nada disto foi olhado na tela.
 
 **Medição no Bistro, Vulkan, cena parada, uma medida de 200 quadros por caso:**
 
@@ -283,7 +354,7 @@ Com a cena parada, as cascatas já eram reaproveitadas, por isso desligá-las qu
 
 - **Etapa 1 (Pipeline 100% GPU Uber-SDF Instanced)**: adicionados `UIPrimitiveGPU` (128 B), `ClipVolumeGPU` (32 B), `RenderFlags` (`FlagDropShadow`, `FlagBackdropBlur`, `FlagGradient`, `FlagLinearFilter`, `FlagSrgbTexture`, `FlagPointFilter`) e emissão de `uberPrimitives` / `clipVolumes` em `DrawList` e `FramePacket`. `WindowFramePaint.cpp`, `apps/editor/sui_panel.hpp` e `apps/editor/console_panel.hpp` substituíram o hack de dois quads sobrepostos por primitiva única com `cornerRadii[4]`. Adicionados shaders `spriteui_uber.hlsl` / `spriteui_uber.{vs,ps}.430.glsl` e `ui_kawase_blur.hlsl` / `ui_kawase_blur.{vs,ps}.430.glsl`, integrados em `apps/editor/ui_gpu_backend.hpp` com Dual Kawase 1/4-res, `unitVb_`/`unitIb_` e `identityInstBuf_`.
 - **Etapa 2 (Consolidação & Remoção de Legado)**: `Widgets/Legacy/MenuBar.hpp` e `Widgets/Menu.hpp` unificados em `Widgets/MenuBar.hpp` (remoção do arquivo e pasta `Legacy/`), `apps/editor/mainmenu_panel.hpp` atualizado para `Widgets::MenuBar`, criação de `WindowChrome.hpp` e `PointerSession.hpp` (`LayerPressArbitrator`, `PointerSession`), e propagação de `ClipVolumeGPU` com cantos arredondados em `LayoutBridge`.
-- **Etapa 3 (Design System, OKLCH & Layout 2D)**: `AdjustLightnessOklch` / `DeriveHoverColor` / `DerivePressedColor` em `ColorMix`, `ThemeTokens::Dark()`, `StyleScope`, `ConcentricRadius` e `ContainerSizeClass` em `Core/ThemeTokens.hpp`, `reducedMotion` e `radiusMd` em `UIConfig`, `GridLayout.hpp`, `Portal.hpp` (`PortalManager`, `ComputeSmartPopoverRect`) e `Fluent/UIBuilder.hpp`, aplicados em `apps/editor/statusbar_panel.hpp`.
+- **Etapa 3 (Design System, OKLCH & Layout 2D)**: `AdjustLightnessOklch` / `DeriveHoverColor` / `DerivePressedColor` em `ColorMix`, `ThemeTokens::Dark()`, `StyleScope`, `ConcentricRadius` e `ContainerSizeClass` em `Core/ThemeTokens.hpp`, `reducedMotion` e `radiusMd` em `UIConfig`, `GridLayout.hpp`, `Portal.hpp` (`PortalManager`, `ComputeSmartPopoverRect`) e `Fluent/UIBuilder.hpp`. (Correção de 23/12/2026: esta linha dizia que tudo era aplicado em `statusbar_panel.hpp`; `UIBuilder` e `Portal` não são usados no editor.)
 - **Etapa 4 (Tipografia MTSDF & Motion)**: `Text/MsdfAtlas.hpp` (`MsdfAtlas`), `SpringPresets` / `TransitionSpec` / `StyleAnimator` em `Animation/Transitions.hpp` e suporte a `reducedMotion` em `apps/editor/ui_anim.hpp`.
 - **Etapa 5 (UX Primitives, GPU-Driven Ready & Testes)**: `UxPrimitives.hpp` (`FocusTrap`, `RovingTabIndex`, `SafeTriangle`, `NumericScrubber` + `EvaluateMathExpression`, `CommandPalette`, `FocusVisualBridge`), `RetainedGpuBuffer.hpp` (`RetainedPrimitiveTracker`), compute culling `assets/shaders/hlsl/ui_cull.hlsl` (validado sintaticamente via `dxc` no Doc 85; despacho em runtime fechado posteriormente no Doc 86), `test_evolution_stages.cpp` (`SpriteUI.EvolutionStages` / `Editor.SpriteUiEvolution`), expansão de `test_layers_and_input.cpp` e cobertura de cantos arredondados/DPI/clipe/MSDF no `VisualHarness`.
 - **Verificação (`docs/finalizados/85_SPRITEUI_EVOLUCAO_ETAPAS_1_A_5_2026-12-13.md`)**: standalone SpriteUI Release + `ctest` **42/42** (`100%`, `10.59 sec`); Engine Release `tool_tests.exe` (`dummy`) **306 testes, 0 falhas**; `ctest` nativo (`Editor.*` + `spriteui_gpu_opengl` + `Render.CameraMath` + `Ai.Core` + `ParticlesGpu.Core`) **25/25** (`100%`, `3.92 sec`); `ToolEditor.exe --selftest` **1110 checks, 0 failed**; validação offline de shaders `SHADER_CHECK_FAILURES=0` (`dxc.exe` `vs_6_0`/`ps_6_0`/`cs_6_0` e `glslangValidator.exe -G`); smoke test `--ui-gpu` (`Meu Jogo2` / cena `teste`, `1280x720`, 30 quadros, 10 warmup, RX 6500 XT): **D3D12** `avg 6.20 ms (161.3 fps)`, `p99 8.65 ms`, `UI draw 0.02 ms` (`0` erros, `0` avisos) e **Vulkan** `avg 6.50 ms (153.8 fps)`, `p99 14.08 ms`, `UI draw 0.02 ms` (`0` erros, `0` avisos).

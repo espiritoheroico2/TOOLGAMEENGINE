@@ -363,7 +363,7 @@ bool applyLightingFormRequest(editor::Editor& ed, int id, float value, bool on, 
     case kGiSpacing: L.probeGiSpacing = value; L.probeGiPreset = 4; ed.settingsDirty = true; ed.requestFrame(); return true;
     case kGiDebug:
       L.probeGiDebug = on;
-      L.probeGiDebugMode = on ? (L.probeGiDebugMode != 0 ? std::clamp(L.probeGiDebugMode, 1, 3) : 1) : 0;
+      L.probeGiDebugMode = on ? (L.probeGiDebugMode != 0 ? std::clamp(L.probeGiDebugMode, 1, 2) : 1) : 0;
       ed.settingsDirty = true; ed.requestFrame(); return true;
     case kGiPreset:
       tool::applyProbeGiPreset(index, L);
@@ -398,10 +398,6 @@ bool applyLightingFormRequest(editor::Editor& ed, int id, float value, bool on, 
       L.probeGiViewBiasScale = std::clamp(value, 0.25f, 2.5f);
       L.probeGiPreset = 4;
       ed.settingsDirty = true; ed.requestFrame(); return true;
-    case kGiWallMask:
-      L.probeGiWallMaskStrict = std::clamp(value, 0.f, 1.f);
-      L.probeGiPreset = 4;
-      ed.settingsDirty = true; ed.requestFrame(); return true;
     case kGiVisSharp:
       L.probeGiVisSharpness = std::clamp(value, 1.f, 64.f);
       L.probeGiPreset = 4;
@@ -423,7 +419,7 @@ bool applyLightingFormRequest(editor::Editor& ed, int id, float value, bool on, 
       L.probeGiPreset = 4;
       ed.settingsDirty = true; ed.requestFrame(); return true;
     case kGiDebugMode:
-      L.probeGiDebugMode = std::clamp(index, 0, 3);
+      L.probeGiDebugMode = std::clamp(index, 0, 2);
       L.probeGiDebug = (L.probeGiDebugMode != 0);
       ed.settingsDirty = true; ed.requestFrame(); return true;
     case kVol: L.volumetric = on; ed.settingsDirty = true; ed.requestFrame(); return true;

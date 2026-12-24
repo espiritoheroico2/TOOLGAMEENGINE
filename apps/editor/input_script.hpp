@@ -4,6 +4,7 @@
 //   <quadro> down <x> <y>     aperta o botao esquerdo
 //   <quadro> move <x> <y>     move o ponteiro (com o botao apertado, se houve down sem up)
 //   <quadro> up <x> <y>      solta o botao esquerdo
+//   <quadro> key <nome>       aperta e solta uma tecla (nome do SDL: Delete, F1, E...)
 // Linhas vazias e as que comecam com '#' sao ignoradas. Os eventos entram na fila do SDL no inicio do quadro,
 // como se o usuario os tivesse feito. Serve para reproduzir cliques, arrastes e travamentos sem tocar no mouse.
 #include <SDL3/SDL.h>
@@ -29,7 +30,16 @@ class Player {
       std::istringstream ss(line);
       Step s{};
       std::string kind;
-      if (!(ss >> s.frame >> kind >> s.x >> s.y)) continue;
+      if (!(ss >> s.frame >> kind)) continue;
+      if (kind == "key") {
+        std::string name;
+        ss >> name;
+        s.type = SDL_EVENT_KEY_DOWN;
+        s.key = SDL_GetKeyFromName(name.c_str());
+        if (s.key != SDLK_UNKNOWN) steps_.push_back(s);
+        continue;
+      }
+      if (!(ss >> s.x >> s.y)) continue;
       if (kind == "down") s.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
       else if (kind == "up") s.type = SDL_EVENT_MOUSE_BUTTON_UP;
       else if (kind == "move") s.type = SDL_EVENT_MOUSE_MOTION;
@@ -44,11 +54,24 @@ class Player {
     while (next_ < steps_.size() && steps_[next_].frame <= frame) {
       const Step& s = steps_[next_++];
       SDL_Event e{};
+      if (s.type == SDL_EVENT_KEY_DOWN) {
+        e.type = SDL_EVENT_KEY_DOWN;
+        e.key.windowID = windowId;
+        e.key.key = s.key;
+        e.key.down = true;
+        SDL_PushEvent(&e);
+        e.type = SDL_EVENT_KEY_UP;
+        e.key.down = false;
+        SDL_PushEvent(&e);
+        continue;
+      }
       if (s.type == SDL_EVENT_MOUSE_MOTION) {
         e.type = SDL_EVENT_MOUSE_MOTION;
         e.motion.windowID = windowId;
         e.motion.x = s.x;
         e.motion.y = s.y;
+        e.motion.xrel = s.x - lastX_;   // o arrasto dos operadores de malha soma o deslocamento
+        e.motion.yrel = s.y - lastY_;
         e.motion.state = held_ ? SDL_BUTTON_LMASK : 0;
       } else {
         held_ = s.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
@@ -60,6 +83,8 @@ class Player {
         e.button.x = s.x;
         e.button.y = s.y;
       }
+      lastX_ = s.x;
+      lastY_ = s.y;
       SDL_PushEvent(&e);
     }
   }
@@ -72,10 +97,12 @@ class Player {
     int frame = 0;
     SDL_EventType type = SDL_EVENT_MOUSE_MOTION;
     float x = 0.f, y = 0.f;
+    SDL_Keycode key = SDLK_UNKNOWN;
   };
   std::vector<Step> steps_;
   std::size_t next_ = 0;
   bool held_ = false;
+  float lastX_ = 0.f, lastY_ = 0.f;
 };
 
 }  // namespace editor::input_script

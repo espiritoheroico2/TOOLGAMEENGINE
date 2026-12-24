@@ -198,6 +198,34 @@ float4 DdgiSamplePS(VSOut i) : SV_Target
     return float4(irr * Params.x, weight * Params.y);
 }
 
+// Borrao em meia resolucao que respeita profundidade e normal: tira o quadriculado das sondas sem vazar pelas quinas.
+float4 DdgiBlurAxis(int2 hp, int2 dir) {
+  int2 halfMax = max(FullSize() / 2, 1) - 1;
+  hp = clamp(hp, int2(0, 0), halfMax);
+  float4 g = GBuf.Load(int3(HalfToFull(hp), 0));
+  if (g.w <= 0.0) return 0.0;
+  float3 n = OctDecode(g.xy);
+  float d0 = g.w;
+  static const float kW[7] = {0.06, 0.12, 0.20, 0.24, 0.20, 0.12, 0.06};
+  float4 sum = 0.0;
+  float wsum = 0.0;
+  [unroll] for (int k = -3; k <= 3; ++k) {
+    int2 shp = clamp(hp + dir * k, int2(0, 0), halfMax);
+    float4 tg = GBuf.Load(int3(HalfToFull(shp), 0));
+    if (tg.w <= 0.0) continue;
+    float dz = abs(tg.w - d0) / max(d0, 1e-3);
+    float dw = exp(-dz * 28.0);
+    float nw = pow(saturate(dot(n, OctDecode(tg.xy))), 12.0);
+    float w = kW[k + 3] * dw * nw;
+    sum += GiHalf.Load(int3(shp, 0)) * w;
+    wsum += w;
+  }
+  return wsum > 1e-5 ? sum / wsum : GiHalf.Load(int3(hp, 0));
+}
+
+float4 DdgiBlurHPS(VSOut i) : SV_Target { return DdgiBlurAxis(int2(i.clip.xy), int2(1, 0)); }
+float4 DdgiBlurVPS(VSOut i) : SV_Target { return DdgiBlurAxis(int2(i.clip.xy), int2(0, 1)); }
+
 float4 DdgiUpsamplePS(VSOut i) : SV_Target
 {
     int2 pix = int2(i.clip.xy);

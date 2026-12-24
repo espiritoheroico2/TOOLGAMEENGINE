@@ -208,9 +208,8 @@ using Rows = std::vector<Row>;
         case 3919: return "Temporal smoothing hysteresis (0.80..0.98). Higher values reduce flicker.";
         case 3920: return "Multiplier for surface normal bias against self-shadowing and light leaking (0.25..2.5).";
         case 3921: return "Multiplier for view-direction bias to prevent corner light leaks (0.25..2.5).";
-        case 3922: return "Strictness of axial wall-mask occlusion between adjacent probes (0..1).";
         case 3923: return "Chebyshev visibility sharpness exponent (1..6). Higher values tighten shadows.";
-        case 3924: return "Selects the GI probe debug visualization mode (Off, Irradiance, Probe State, WallMask & BorderFade).";
+        case 3924: return "Selects the GI probe debug visualization mode (Off, Irradiance, Probe State).";
         case 880: case 881: case 882: return "Background clear color of the 2D scene view.";
         // Sound
         case 890: return "Audio sample format used by the engine mixer.";

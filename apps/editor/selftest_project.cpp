@@ -3,6 +3,7 @@
 #include "dev_flags.hpp"
 #include "mesh_edit.hpp"
 #include "assets_panel.hpp"
+#include "editor_menu_controller.hpp"
 #include "inspector_panel.hpp"
 #include "drag_number.hpp"
 #include "settings_model.hpp"
@@ -459,6 +460,31 @@ void selfTestProject(SelfTestContext& t) {
   check(renamed >= 1 && stale == 0, "rename updates object references (every part of the hierarchy)");
   check(ed.lib.mesh("Assets/caixa_azul.glb") != nullptr && !fs::exists(tmp / "Assets" / "cubo.glb"), "renamed model loads from the new path");
   check(!renameAsset(ed, "Assets/caixa_azul.glb", "bad/name").empty(), "invalid new name is rejected");
+  { // imagem renomeada: o sprite e a pintura nao salva acompanham; sair e trocar de projeto avisam (plano 09, E1)
+    std::string err;
+    check(writeTransparentPng((tmp / "Assets" / "heroi.png").string(), 8, 8, &err), "sprite rename: test image written");
+    const tool::Entity se = ed.make("RenameSprite", false);
+    SpriteRenderer sr; sr.setTexturePath("Assets/heroi.png"); ed.scene.world().add<SpriteRenderer>(se, sr);
+    sprite_paint::begin(ed.spritePaint, "Assets/heroi.png", 8, 8, std::vector<std::uint8_t>(8 * 8 * 4, 0));
+    ed.spritePaint.dirty = true;
+    check(renameAsset(ed, "Assets/heroi.png", "heroina.png").empty(), "sprite rename: image renamed");
+    const auto* now = ed.scene.world().get<SpriteRenderer>(se);
+    check(now && std::string(now->texturePath()) == "Assets/heroina.png", "sprite rename: the sprite follows the new name");
+    check(ed.spritePaint.path == "Assets/heroina.png" && ed.spritePaint.dirty, "sprite rename: the unsaved painting follows the new name");
+    bool quit = false; std::string asked; std::function<void()> yes;
+    const ConfirmFn ask = [&](std::string, std::string msg, std::string, std::string, std::function<void()> ok, bool) { asked = std::move(msg); yes = std::move(ok); };
+    requestQuit(ed, quit, ask);
+    check(!quit && asked.find("heroina.png") != std::string::npos, "quit warning names the unsaved painting");
+    const fs::path rootBefore = ed.project.root;
+    gPendingOpenProject = (tmp / "OutroProjeto").string(); asked.clear();
+    openPendingProject(ed, ask);
+    check(ed.project.root == rootBefore && ed.spritePaint.dirty && asked.find("heroina.png") != std::string::npos,
+          "switching projects asks before dropping an unsaved painting");
+    ed.spritePaint = {};
+    requestQuit(ed, quit, ask);
+    check(!quit && asked.find("heroina.png") == std::string::npos, "quit without unsaved painting keeps the plain question");
+    ed.destroy(se);
+  }
   { // emissao: "Enable emission" sobrevive ao salvar; cena antiga (sem o campo) com intensidade > 0 continua emitindo
     tool::Entity me = ed.make("EmissionTest", true);
     MeshRenderer mr; mr.emissiveIntensity = 3.f; mr.emissionOn = true; mr.opacity = 0.4f; ed.scene.world().add<MeshRenderer>(me, mr);

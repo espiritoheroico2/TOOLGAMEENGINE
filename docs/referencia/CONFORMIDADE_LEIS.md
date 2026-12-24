@@ -6,8 +6,8 @@
 
 | Situação | Leis 1–100 | Leis 101–140 |
 |---|---:|---:|
-| Cumpre | 13 | 3 |
-| Parcial | 34 | 16 |
+| Cumpre | 13 | 4 |
+| Parcial | 34 | 15 |
 | Não cumpre | 16 | 3 |
 | Não medido | 33 | 15 |
 | Do usuário | 4 | 3 |
@@ -18,7 +18,7 @@
 
 ## Problemas mais graves hoje
 
-1. **O trabalho de 23/12 ainda não tem commit** (leis 85 e 86). Ele compila e passa nos testes, mas só existe nesta máquina.
+1. **O commit `a0d1326` (23/12, 16:21) tem um defeito no Mesh Editor** (lei 85). Quem coordena tinha recolocado o defeito de propósito, para provar que o teste o pega, e o commit foi feito nesse intervalo. Depois de salvar a cena, o primeiro clique num ponto é ignorado; o autoteste falha em 3 verificações. A correção está em `mesh_edit_session.hpp`, no disco, e **precisa de um commit novo**.
 2. **Script preso obriga a fechar o editor** (leis 83 e 131). A cena é salva antes, mas o laço não é interrompido.
 3. **Arquivos gigantes** (leis 13 e 14). São a principal causa de uma correção abrir outro defeito.
 4. **Nada roda sozinho** (leis 29, 49, 50, 51, 53 e 58). Sem CI, uma regressão só aparece quando alguém executa os testes.
@@ -51,16 +51,14 @@ As datas são proposta, com folga, e dependem do aceite do usuário.
 
 | Arquivo | Linhas |
 |---|---:|
-| `engine/render/include/tool/render/gpu_renderer.hpp` | 5.120 |
-| `apps/editor/editor_state.hpp` | 3.767 |
-| `third_party/Newtoon/include/tool/physics/newtoon_world.hpp` | 2.742 |
+| `engine/render/include/tool/render/gpu_renderer.hpp` | 5.021 |
+| `apps/editor/editor_state.hpp` | 3.753 |
 | `engine/rhi_diligent/src/diligent_device.cpp` | 2.336 |
-| `apps/editor/help_content.hpp` | 2.251 |
-| `apps/editor/main.cpp` | 2.243 |
+| `apps/editor/main.cpp` | 2.238 |
 | `apps/editor/shader_graph_panel.hpp` | 1.755 |
 | `third_party/SpriteUi/tests/test_main.cpp` | 1.637 |
-| `apps/editor/components.hpp` | 1.590 |
-| `apps/editor/sprite_editor_panel.hpp` | 1.570 |
+| `apps/editor/sprite_editor_panel.hpp` | 1.566 |
+| `apps/editor/components.hpp` | 1.541 |
 | `third_party/SpriteUi/tests/Visual/ElementCaptures.cpp` | 1.504 |
 | `apps/editor/console_commands.hpp` | 1.463 |
 | `tests/test_render.cpp` | 1.410 |
@@ -93,8 +91,8 @@ As datas são proposta, com folga, e dependem do aceite do usuário.
 
 | Lei | Enunciado | Situação | Evidência |
 |---:|---|---|---|
-| 13 | Nenhum arquivo fonte pode ultrapassar 1.200 linhas. | Não cumpre | 25 arquivos acima do limite (lista abaixo). O verificador impede que cresçam |
-| 14 | Todo monólito (`gpu_renderer.hpp`, `selftest.hpp`, `editor_state.hpp`) deve ser quebrado em no máximo 6 meses. | Não cumpre | `gpu_renderer.hpp` 5.120, `editor_state.hpp` 3.767 linhas. `selftest.hpp` dividido em 23/12. Blocos E e F |
+| 13 | Nenhum arquivo fonte pode ultrapassar 1.200 linhas. | Não cumpre | 14 arquivos acima do limite (lista abaixo). O verificador impede que cresçam |
+| 14 | Todo monólito (`gpu_renderer.hpp`, `selftest.hpp`, `editor_state.hpp`) deve ser quebrado em no máximo 6 meses. | Não cumpre | `gpu_renderer.hpp` 5.021, `editor_state.hpp` 3.753 linhas. `selftest.hpp` dividido em 23/12. Blocos E e F |
 | 15 | A regra de dependência “para baixo” deve ser enforceada por ferramenta (ou script de CI). | Cumpre | `tools/leis/check_laws.py` reprova dependência para cima. Roda no `ctest`; não há CI |
 | 16 | O núcleo (`engine/core` + `engine/ecs` + `engine/rhi`) deve compilar e passar testes sem o editor. | Parcial | O preset `test` compila sem o editor. Não foi executado nesta rodada |
 | 17 | Interfaces públicas devem ser estáveis. Mudanças que quebram a API pública exigem major version bump. | Não cumpre | Versão fixa em 1.0.0. Nada acusa quebra da API pública |
@@ -119,12 +117,12 @@ As datas são proposta, com folga, e dependem do aceite do usuário.
 | 31 | Proibido código “temporário” que fica mais de 14 dias. | Não medido | — |
 | 32 | TODO e FIXME devem ter responsável e data de expiração. | Cumpre | Nenhum TODO, FIXME ou HACK solto; verificação automática |
 | 33 | Magic numbers são proibidos em código de produção. Use named constants ou enums. | Não medido | — |
-| 34 | Funções com mais de 80 linhas devem ser justificadas ou quebradas. | Não medido | Falta ferramenta. Há funções muito longas |
+| 34 | Funções com mais de 80 linhas devem ser justificadas ou quebradas. | Não cumpre | Falta ferramenta que meça tudo. Na Newtoon, as funções longas dos arquivos 3D, o `Step` do 2D e o `ConvexCollide` foram divididos ([005](../processos/005_NEWTOON_JUNTAS_E_DIVISAO.md)); na SpriteUI restam seis ([004](../processos/004_SPRITEUI.md)) |
 | 35 | Complexidade ciclomática acima de 15 em funções críticas deve ser reduzida. | Não medido | Falta ferramenta |
 | 36 | Nunca use `new`/`delete` cru em código novo. Prefira containers e smart pointers da engine. | Parcial | O verificador aponta 8 arquivos: 1 na engine (`sdl_window.cpp`), 1 em teste da engine e 6 na PSS, onde parte é entregue na hora a ponteiro inteligente |
 | 37 | Todos os erros recuperáveis devem usar o sistema de diagnósticos `TOOL-Exxx`. | Parcial | O sistema `TOOL-xxx` existe. A cobertura não foi medida |
 | 38 | Logs de erro devem conter contexto suficiente para reproduzir o problema. | Não medido | — |
-| 39 | Código morto deve ser removido, não comentado. | Parcial | 9 shaders antigos sem uso em `assets/shaders/`. Sistemas usados só por testes: SimLod, ReSTIR, névoa por froxel e atlas de sombras |
+| 39 | Código morto deve ser removido, não comentado. | Parcial | 9 shaders antigos sem uso em `assets/shaders/`. Sistemas usados só por testes: SimLod, ReSTIR, névoa por froxel e atlas de sombras. Juntas, ragdoll e rodas da Newtoon, antes sem uso, agora funcionam no editor. XPBD, `SkeletalPhysicsSolver` e `DynamicBone` têm teste, mas nenhum uso no editor. Motor de veículo e `MoveKinematic` (24/12) têm teste na biblioteca; o editor ainda não os usa |
 | 40 | Nomes devem ser precisos. `Manager`, `Helper`, `Utils`, `Data` genéricos são suspeitos. | Não medido | — |
 | 41 | Prefira `explicit` em construtores de um argumento. | Não medido | — |
 | 42 | `const` e `noexcept` devem ser usados agressivamente onde possível. | Não medido | — |
@@ -136,7 +134,7 @@ As datas são proposta, com folga, e dependem do aceite do usuário.
 
 | Lei | Enunciado | Situação | Evidência |
 |---:|---|---|---|
-| 46 | Selftest deve continuar passando 100% antes de qualquer merge no main. | Cumpre | 1.176 verificações sem falha no build de 23/12, 08:20 |
+| 46 | Selftest deve continuar passando 100% antes de qualquer merge no main. | Cumpre | 1.222 verificações sem falha no build de 23/12, 20:20. O commit `a0d1326` não passa (ver lei 85) |
 | 47 | Todo bug corrigido deve gerar um teste de regressão. | Parcial | Seguida nas correções de 22/12. O histórico anterior não foi conferido |
 | 48 | Testes de GPU devem ter golden images (ou hashes) para pelo menos os backends principais. | Não cumpre | Nenhuma imagem ou hash de referência por backend |
 | 49 | O teste de Device Lost Recovery deve rodar periodicamente no CI. | Parcial | Há testes de perda em D3D12 e Vulkan. Sem CI, rodam só quando alguém executa o `ctest` |
@@ -190,14 +188,14 @@ As datas são proposta, com folga, e dependem do aceite do usuário.
 
 | Lei | Enunciado | Situação | Evidência |
 |---:|---|---|---|
-| 85 | O main branch deve estar sempre compilável e com selftest verde. | Parcial | O código de trabalho de 23/12 compila e passa em tudo, mas ainda não tem commit. Os commits de 22/12 depois das 21:34 não foram testados sozinhos |
+| 85 | O main branch deve estar sempre compilável e com selftest verde. | Parcial | O commit `a0d1326` falha em 3 verificações do Mesh Editor (problema 1). A correção está no disco, sem commit. Os commits de 22/12 depois das 21:34 não foram testados sozinhos |
 | 86 | Commits devem ser atômicos e com mensagens claras (o quê + porquê). | Não cumpre | Commits grandes, com mensagens como "att novas correções". O usuário faz os commits; o agente propõe a mensagem |
 | 87 | Use Conventional Commits ou um padrão equivalente. | Não cumpre | Sem padrão de mensagem |
 | 88 | Crie tags de versão semântica (mesmo que ainda seja 1.x). | Parcial | Tags `beta` e `beta1.0`, fora do padrão semântico |
 | 89 | O script `build_editor.bat/.sh` deve continuar sendo o caminho mais fácil de entrada. | Parcial | Os scripts existem. O `.bat` não foi executado nesta rodada |
 | 90 | Documente claramente quais presets CMake são suportados oficialmente. | Cumpre | `COMPILAR.md` separa os presets oficiais (`editor-gpu-dx12` e `asan-msvc`) dos que não têm garantia |
 | 91 | Linux e macOS devem ser pelo menos “compila e roda o núcleo” em no máximo 6 meses. | Não medido | Impossível conferir nesta máquina |
-| 92 | Toda dívida técnica grande deve ter um item no plano 14 (ou sucessor) com data alvo. | Parcial | As dívidas estão no plano 14. As datas da tabela abaixo são proposta |
+| 92 | Toda dívida técnica grande deve ter um item no plano 14 (ou sucessor) com data alvo. | Parcial | As dívidas estão no plano 14; a do Newtoon e a dos outros arquivos grandes só entraram em 23/12 (ordem 13). As datas da tabela abaixo são proposta |
 | 93 | Você é o único mantenedor. Portanto, proteja seu tempo: diga não para features que não servem aos pilares. | Do usuário | — |
 | 94 | Meça seu próprio progresso semanalmente com métricas concretas (testes passando, arquivos quebrados, frame time, bugs críticos). | Parcial | Este documento é a primeira medição |
 | 95 | Nunca prometa datas públicas sem buffer de 40%. | Do usuário | — |
@@ -260,7 +258,7 @@ As datas são proposta, com folga, e dependem do aceite do usuário.
 | Lei | Enunciado | Situação | Evidência |
 |---:|---|---|---|
 | 129 | Nenhum input externo (arquivo, rede, script, MCP) pode ser confiado sem validação. | Parcial | MCP confinado ao projeto, com lista de extensões. Sem revisão completa |
-| 130 | O canal MCP e o pipe nomeado devem ter limites estritos de tamanho e timeout. | Parcial | O pipe tem limite de tamanho e de inatividade. A ponte MCP espera sem prazo (`mcp_bridge.hpp:326`) |
+| 130 | O canal MCP e o pipe nomeado devem ter limites estritos de tamanho e timeout. | Parcial | O pipe tem limite de tamanho e de inatividade. A ponte MCP espera no máximo 11 minutos por pedido (`kReplyTimeoutMs`, em `mcp_bridge.hpp`) |
 | 131 | O editor deve sobreviver a scripts `.tool.cpp` que crasham ou entram em loop infinito (com watchdog). | Parcial | Queda é contida. Laço infinito é avisado em 5 s, com a cena salva, mas não é interrompido |
 | 132 | Alocações que falham devem ser tratadas; nunca assuma que `new` sempre funciona. | Não medido | — |
 | 133 | Estados inválidos detectados em runtime devem ser reportados com `TOOL-Exxx` e, se possível, recuperados. | Parcial | Existe em várias áreas, sem medição |

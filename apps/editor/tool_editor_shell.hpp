@@ -17,6 +17,7 @@
 //   +-----------------------------------------------------------------------+
 
 #include <algorithm>
+#include <cmath>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
@@ -160,6 +161,24 @@ inline std::vector<const ToolSpec*> toolsInZone(const ToolSpec* specs, std::size
     if (specs[i].side == z) res.push_back(&specs[i]);
   }
   return res;
+}
+
+// Medidas da barra esquerda. Em janela baixa os botoes encolhem para todos caberem: antes os ultimos sumiam
+// (no Mesh Editor, Tris to Quads e Delete). Abaixo de kLeftBarMin o icone fica ilegivel e a barra corta.
+struct LeftBar { float size = 28.f, gap = 4.f, sep = 6.f, pad = 8.f; };
+inline constexpr float kLeftBarMin = 14.f;
+inline LeftBar fitLeftBar(const std::vector<const ToolSpec*>& tools, float height) {
+  LeftBar m;
+  if (tools.empty()) return m;
+  int groups = 0;
+  for (std::size_t i = 1; i < tools.size(); ++i)
+    if (std::string_view(tools[i - 1]->group) != tools[i]->group) ++groups;
+  const float n = static_cast<float>(tools.size());
+  const auto need = [&] { return 2.f * m.pad + n * m.size + (n - 1.f) * m.gap + static_cast<float>(groups) * m.sep; };
+  if (need() <= height) return m;
+  m.gap = 2.f; m.sep = 4.f; m.pad = 4.f;
+  m.size = std::clamp(std::floor(m.size - (need() - height) / n), kLeftBarMin, 28.f);
+  return m;
 }
 
 // Busca ferramenta pelo id na tabela unica.

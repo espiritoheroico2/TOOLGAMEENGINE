@@ -123,6 +123,14 @@ static int runEditorMain(int argc, char** argv);
 static const auto gProcT0 = std::chrono::steady_clock::now();   // Q-197: relogio da abertura (ms desde o inicio do processo)
 static long long procMs() { return static_cast<long long>(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gProcT0).count()); }
 
+// Janela de confirmacao do editor; vazia quando nao ha janela (headless e jogo exportado).
+static editor::ConfirmFn modalConfirm() {
+  if (!gModal) return {};
+  return [](std::string title, std::string msg, std::string ok, std::string cancel, std::function<void()> onOk, bool danger) {
+    if (gModal) gModal->openConfirm(std::move(title), std::move(msg), std::move(ok), std::move(cancel), std::move(onOk), danger);
+  };
+}
+
 int main(int argc, char** argv) {
 #if defined(_WIN32)
   // --mcp: ponte MCP por stdio para um editor ja aberto (--console-server). Sai antes de SDL/janela/GPU.
@@ -179,14 +187,13 @@ static int runEditorMain(int argc, char** argv) {
   if (hasFlag(argc, argv, "--play")) startPlaying = true; if (hasFlag(argc, argv, "--selftest")) selfTest = true; if (hasFlag(argc, argv, "--player")) playerMode = true;   // hasFlag (cli_args.hpp) faz o mesmo laco por argv
   bool openScriptAtStart = false;   // --edit-script: abre a janela de script do objeto selecionado (capturas)
   if (hasFlag(argc, argv, "--edit-script")) openScriptAtStart = true;
-  std::string startLang, startTheme, startScene, focusWin, selectName; int startTab = -1; bool showInputMapAtStart = false; bool showExportAtStart = false; std::string narrativeFile;
+  std::string startLang, startTheme, startScene, selectName; int startTab = -1; bool showInputMapAtStart = false; bool showExportAtStart = false; std::string narrativeFile;
   if (const char* v_ = argValue(argc, argv, "--lang")) startLang = v_;
   if (const char* v_ = argValue(argc, argv, "--theme")) startTheme = v_;
   editor::uianim::installPaletteMix();   // troca de tema em OKLab
   if (const char* v_ = argValue(argc, argv, "--palette")) editor::palette::activeIndex() = static_cast<std::size_t>(std::atoi(v_));   // captura: paleta de Appearance pelo indice
   if (const char* v_ = argValue(argc, argv, "--tab")) startTab = std::atoi(v_);
   if (const char* v_ = argValue(argc, argv, "--scene")) startScene = v_;
-  if (const char* v_ = argValue(argc, argv, "--focus")) focusWin = v_;   // para capturas de tela: traz uma janela (hier, game, assets...) para frente
   if (const char* v_ = argValue(argc, argv, "--select")) selectName = v_; // seleciona um objeto pelo nome
   if (const char* v_ = argValue(argc, argv, "--help-topic")) editor::openHelp(v_); // capturas de tela: abre a janela Help neste topico
   if (const char* v_ = argValue(argc, argv, "--show-inputmap")) showInputMapAtStart = true;
@@ -599,7 +606,7 @@ static int runEditorMain(int argc, char** argv) {
       }
       mcpConfirmActive = true;
       mcpConfirmCancel = std::move(onCancel);
-      gModal->openConfirm(title, message, "Permitir", "Recusar",
+      gModal->openConfirm(editor::translateMessage(title), editor::translateMessage(message), T("Allow"), T("Refuse"),
                           [&mcpConfirmActive, &mcpConfirmCancel, okCb = std::move(onConfirm)]() {
                             mcpConfirmActive = false;
                             mcpConfirmCancel = {};
@@ -1244,13 +1251,7 @@ static int runEditorMain(int argc, char** argv) {
       if (e.type == SDL_EVENT_MOUSE_MOTION && ed.freeFly) { ed.mouseDX += e.motion.xrel; ed.mouseDY += e.motion.yrel; } // navegacao livre: mouse capturado
       if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED) editor::touchAssets();   // voltou de outro app: reconfere as listas (rede de seguranca do vigia)
       if (e.type == SDL_EVENT_QUIT || (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e.window.windowID == SDL_GetWindowID(window))) {
-        if (!headless && maxFrames <= 0 && !playerMode && gModal) {
-          gModal->openConfirm("Fechar a ToolEngine?", "Deseja realmente sair do editor?", "Sair", "Cancelar",
-                              [&quit] { quit = true; }, true);
-          ed.requestFrame();
-        } else {
-          quit = true;
-        }
+        editor::requestQuit(ed, quit, !headless && maxFrames <= 0 && !playerMode ? modalConfirm() : editor::ConfirmFn{});
       }
       if (e.type == SDL_EVENT_DROP_FILE && e.drop.data) {   // arrastar arquivos do sistema para a janela
         if (gSpritePanel && gSpritePanel->containsPoint(e.drop.x, e.drop.y)) ed.spriteAssignImport = true;   // solto no Sprite Editor: vira a imagem do sprite
@@ -1289,11 +1290,7 @@ static int runEditorMain(int argc, char** argv) {
       static editor::ProjectWatch projectWatch;
       if (projectWatch.poll(ed.project.root)) { editor::touchAssets(); ed.requestFrame(); }
     }
-    {
-      std::string nextProj;
-      { std::lock_guard<std::mutex> lk(editor::gOpenProjectMutex); if (!editor::gPendingOpenProject.empty()) nextProj.swap(editor::gPendingOpenProject); }
-      if (!nextProj.empty()) editor::switchProject(ed, nextProj);
-    }
+    editor::openPendingProject(ed, modalConfirm());
     { // navegacao livre (Alt): o mouse fica preso na janela (modo relativo) e a UI ignora o mouse ate sair
       if (ed.flyChanged) {
         ed.flyChanged = false; ed.mouseDX = ed.mouseDY = 0.f;
@@ -1333,6 +1330,7 @@ static int runEditorMain(int argc, char** argv) {
           gDockSaveRequested = false;
           tool::logInfo(gDock->save(kDockLayoutFile) ? std::string("Layout das janelas salvo") : std::string("Nao foi possivel salvar o layout"));
         }
+        if (!editor::helpState().pending.empty()) gDock->show(editor::dock_host::idOf(editor::dock_host::Kind::Help));   // Help ja aberta atras de outra aba
         editor::window_frame::setFloatArea({0.f, menuH, static_cast<float>(dockW), static_cast<float>(dockH) - menuH - statusH});   // janela solta: dentro do dock
         gDock->beginFrame({{0.f, menuH}, {static_cast<float>(dockW), static_cast<float>(dockH) - menuH - statusH}}, dockW, dockH);
         gInspectorBody = framedBody(inspPanel ? &inspPanel->chrome() : nullptr, dockShown(editor::dock_host::Kind::Inspector, ed.showInspector), dockW, dockH, 340.f, 520.f);
@@ -1973,10 +1971,7 @@ static int runEditorMain(int argc, char** argv) {
                                     std::string ok, std::string cancel, std::function<void(const std::string&)> onOk) {
             if (gModal) gModal->openPrompt(w, std::move(title), std::move(msg), std::move(def), std::move(ok), std::move(cancel), std::move(onOk));
           };
-          menuHooks.openConfirm = [](std::string title, std::string msg, std::string ok, std::string cancel,
-                                     std::function<void()> onOk, bool danger) {
-            if (gModal) gModal->openConfirm(std::move(title), std::move(msg), std::move(ok), std::move(cancel), std::move(onOk), danger);
-          };
+          menuHooks.openConfirm = modalConfirm();
         }
         menuHooks.beginNewScene = [] { if (gScenesPanel) gScenesPanel->beginNew(); };
         menuHooks.requestSaveLayout = [] { gDockSaveRequested = true; };

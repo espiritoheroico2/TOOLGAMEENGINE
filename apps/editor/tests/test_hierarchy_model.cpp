@@ -248,6 +248,20 @@ void TestSelectSurvivesRebuild() {
 
 }  // namespace
 
+// O primeiro objeto da cena (indice 0, geracao 0) valia o mesmo que "nenhum": aparecia realcado sem selecao e nao selecionava.
+void TestFirstEntityIsSelectable() {
+    const Id first = MakeId(0u, 0u);
+    CHECK(first != NoId);
+    CHECK(IndexOf(first) == 0u && GenerationOf(first) == 0u);
+    CHECK(IndexOf(MakeId(41u, 7u)) == 41u && GenerationOf(MakeId(41u, 7u)) == 7u);
+    CHECK(IndexOf(NoId) == 0xFFFFFFFFu);
+    HierarchyModel m;
+    m.Sync({Obj(first, NoId, "Cubo"), Obj(MakeId(1u, 0u), NoId, "Luz")});
+    CHECK(m.Selected() == NoId);
+    (void)m.Select(first);
+    CHECK(m.Selected() == first);
+}
+
 int main() {
     TestRowsFollowTheTreeOrderAndDepth();
     TestSameStructureDoesNotRebuild();
@@ -267,6 +281,7 @@ int main() {
     TestSelectAndRevealExpandsCollapsedAncestors();
     TestCollapseAndReexpandPreservesDesiredSelection();
     TestSelectSurvivesRebuild();
+    TestFirstEntityIsSelectable();
 
     std::printf("hierarchy model: %d checks, %d failed\n", run, failed);
     return failed == 0 ? 0 : 1;

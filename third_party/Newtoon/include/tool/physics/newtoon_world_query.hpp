@@ -1,0 +1,199 @@
+// Newtoon Physics - PhysicsWorld: consultas de raio.
+// Incluido por newtoon_world.hpp; nao inclua direto.
+#pragma once
+#include "newtoon_world.hpp"
+
+namespace Newtoon {
+
+inline RaycastHit PhysicsWorld::Raycast(const Vec3& origin, const Vec3& dirIn, float maxDistance, const RaycastFilter& filter) const {
+  RaycastHit best;
+  if (!origin.IsFinite() || !dirIn.IsFinite() || !std::isfinite(maxDistance) || maxDistance <= 0.f) return best;
+  const Vec3 d = Normalized(dirIn);
+  if (d.SqrMagnitude() < 0.5f) return best;
+  float maxT = maxDistance;
+  auto visit = [&](Entity e, float& mt) {
+    float t;
+    Vec3 nrm;
+    if (RayBody(e, origin, d, mt, filter, t, nrm)) {
+      mt = t;
+      best.hit = true;
+      best.distance = t;
+      best.entity = e;
+      best.normal = nrm;
+      best.point = origin + d * t;
+    }
+  };
+  staticBvh_.RayQuery(origin, d, maxT, visit);
+  dynamicBvh_.RayQuery(origin, d, maxT, visit);
+  kinematicBvh_.RayQuery(origin, d, maxT, visit);
+  return best;
+}
+
+inline RaycastHit PhysicsWorld::Raycast(const Vec3& origin, const Vec3& dir, float maxDistance, Entity ignore) const {
+  RaycastFilter f;
+  f.ignore = ignore;
+  return Raycast(origin, dir, maxDistance, f);
+}
+
+inline size_t PhysicsWorld::RaycastAll(const Vec3& origin, const Vec3& dirIn, float maxDistance, const RaycastFilter& filter,
+                                       std::vector<RaycastHit>& out) const {
+  out.clear();
+  if (!origin.IsFinite() || !dirIn.IsFinite() || !std::isfinite(maxDistance) || maxDistance <= 0.f) return 0;
+  const Vec3 d = Normalized(dirIn);
+  if (d.SqrMagnitude() < 0.5f) return 0;
+  float maxT = maxDistance;
+  auto visit = [&](Entity e, float& mt) {
+    float t;
+    Vec3 nrm;
+    if (!RayBody(e, origin, d, mt, filter, t, nrm)) return;
+    RaycastHit h;
+    h.hit = true;
+    h.distance = t;
+    h.entity = e;
+    h.normal = nrm;
+    h.point = origin + d * t;
+    out.push_back(h);
+  };
+  staticBvh_.RayQuery(origin, d, maxT, visit);
+  dynamicBvh_.RayQuery(origin, d, maxT, visit);
+  kinematicBvh_.RayQuery(origin, d, maxT, visit);
+  std::sort(out.begin(), out.end(), [](const RaycastHit& a, const RaycastHit& b) {
+    return a.distance < b.distance || (a.distance == b.distance && a.entity < b.entity);
+  });
+  return out.size();
+}
+
+inline size_t PhysicsWorld::RaycastNonAlloc(const Vec3& origin, const Vec3& dirIn, float maxDistance, const RaycastFilter& filter,
+                                            RaycastHit* buffer, size_t capacity) const {
+  if (!origin.IsFinite() || !dirIn.IsFinite() || !std::isfinite(maxDistance) || maxDistance <= 0.f) return 0;
+  const Vec3 d = Normalized(dirIn);
+  if (buffer == nullptr || capacity == 0 || d.SqrMagnitude() < 0.5f) return 0;
+  size_t count = 0;
+  float maxT = maxDistance;
+  auto visit = [&](Entity e, float& mt) {
+    float t;
+    Vec3 nrm;
+    if (!RayBody(e, origin, d, mt, filter, t, nrm)) return;
+    RaycastHit h;
+    h.hit = true;
+    h.distance = t;
+    h.entity = e;
+    h.normal = nrm;
+    h.point = origin + d * t;
+    size_t pos = count < capacity ? count : capacity - 1;
+    if (count == capacity && !(t < buffer[pos].distance)) return;
+    if (count < capacity) ++count;
+    while (pos > 0 && buffer[pos - 1].distance > t) {
+      buffer[pos] = buffer[pos - 1];
+      --pos;
+    }
+    buffer[pos] = h;
+  };
+  staticBvh_.RayQuery(origin, d, maxT, visit);
+  dynamicBvh_.RayQuery(origin, d, maxT, visit);
+  kinematicBvh_.RayQuery(origin, d, maxT, visit);
+  return count;
+}
+
+inline void PhysicsWorld::RaycastBatch(const Vec3* origins, const Vec3* directions, size_t count, float maxDistance,
+                                       const RaycastFilter& filter,
+                                       RaycastHit* out, size_t grain) const {
+  if (count == 0 || !origins || !directions || !out) return;
+  JobSystem::Get().ParallelFor(count, std::max<size_t>(grain, 1), [&](size_t b, size_t e) {
+    for (size_t i = b; i < e; ++i) out[i] = Raycast(origins[i], directions[i], maxDistance, filter);
+  });
+}
+
+inline RaycastHit PhysicsWorld::RaycastBruteForce(const Vec3& origin, const Vec3& dirIn, float maxDistance,
+                                                   const RaycastFilter& filter) const {
+  RaycastHit best;
+  if (!origin.IsFinite() || !dirIn.IsFinite() || !std::isfinite(maxDistance) || maxDistance <= 0.f) return best;
+  const Vec3 d = Normalized(dirIn);
+  if (d.SqrMagnitude() < 0.5f) return best;
+  float maxT = maxDistance;
+  for (size_t i = 0; i < cache_.size(); ++i) {
+    float t;
+    Vec3 nrm;
+    if (RayBody(static_cast<Entity>(i), origin, d, maxT, filter, t, nrm)) {
+      maxT = t;
+      best.hit = true;
+      best.distance = t;
+      best.entity = static_cast<Entity>(i);
+      best.normal = nrm;
+      best.point = origin + d * t;
+    }
+  }
+  return best;
+}
+
+inline bool PhysicsWorld::RayBody(Entity e, const Vec3& o, const Vec3& d, float maxT, const RaycastFilter& f,
+                                  float& tOut, Vec3& nOut) const {
+  if (e >= cache_.size() || e == f.ignore) return false;
+  const Shape& S = cache_[e];
+  if (!S.IsValid()) return false;
+  if (((f.layerMask >> (S.layer & 31u)) & 1u) == 0u) return false;
+  if (S.IsTrigger() && (f.triggers == QueryTriggerInteraction::Ignore ||
+                        (f.triggers == QueryTriggerInteraction::UseGlobal && !queryTriggersByDefault)))
+    return false;
+  bool inside = false;
+  if (!RayShape(S, o, d, maxT, tOut, nOut, &inside)) return false;
+  return !(f.ignoreBackface && inside);
+}
+
+inline bool PhysicsWorld::RayShape(const Shape& S, const Vec3& o, const Vec3& d, float maxT, float& tOut, Vec3& nOut,
+                                   bool* startsInside) {
+  if (S.IsSphere()) {
+    const Vec3 oc = o - S.c;
+    const float b = Dot(oc, d), c = Dot(oc, oc) - S.r * S.r, disc = b * b - c;
+    if (disc < 0.f) return false;
+    float t = -b - std::sqrt(disc);
+    bool in = false;
+    if (t < 0.f) {
+      t = -b + std::sqrt(disc);
+      in = true;
+      if (t < 0.f) return false;
+    }
+    if (t > maxT) return false;
+    tOut = t;
+    nOut = Normalized(o + d * t - S.c);
+    if (startsInside) *startsInside = in;
+    return true;
+  }
+  if (S.hull) return RayConvex(*S.hull, S.R, S.c, Vec3{S.hs[0], S.hs[1], S.hs[2]}, o, d, maxT, tOut, nOut, startsInside);
+  if (S.IsCyl()) return RayCylinder(S.R, S.c, S.r, S.hh, o, d, maxT, tOut, nOut, startsInside);
+  const Mat3 Rt = S.R.Transposed();
+  const Vec3 lo = Rt * (o - S.c), ld = Rt * d;
+  float t0 = 0.f, t1 = maxT;
+  int axis = -1;
+  float sgn = 1.f;
+  for (int i = 0; i < 3; ++i) {
+    const float oi = At(lo, i), di = At(ld, i), ei = At(S.e, i);
+    if (std::fabs(di) < 1e-9f) {
+      if (std::fabs(oi) > ei) return false;
+      continue;
+    }
+    float a = (-ei - oi) / di, b = (ei - oi) / di, s = -1.f;
+    if (a > b) {
+      std::swap(a, b);
+      s = 1.f;
+    }
+    if (a > t0) {
+      t0 = a;
+      axis = i;
+      sgn = s;
+    }
+    t1 = std::min(t1, b);
+    if (t0 > t1) return false;
+  }
+  tOut = t0;
+  Vec3 nl{};
+  if (axis == 0) nl.x = sgn;
+  else if (axis == 1) nl.y = sgn;
+  else if (axis == 2) nl.z = sgn;
+  else nl = {0.f, 1.f, 0.f};
+  nOut = S.R * nl;
+  if (startsInside) *startsInside = axis < 0;
+  return true;
+}
+
+}  // namespace Newtoon

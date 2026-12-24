@@ -83,6 +83,12 @@ private:
 };
 
 // Distancia (px) de um ponto a um segmento.
+// Tecla Delete na Scene: apaga o objeto selecionado so com o ponteiro na imagem, fora do Play e fora da edicao de malha
+// (la a tecla apaga faces). Com um elemento de canvas selecionado nao vale: apagaria o canvas inteiro.
+[[nodiscard]] inline bool deleteKeyRemovesObject(bool overImage, bool selected, bool canvasElement, bool playing, bool meshEdit) {
+  return overImage && selected && !canvasElement && !playing && !meshEdit;
+}
+
 inline float distanceToSegment(Pixel p, Pixel a, Pixel b) {
   const float dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
   const float t = l2 > 1e-6f ? std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / l2, 0.f, 1.f) : 0.f;

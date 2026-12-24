@@ -61,6 +61,18 @@ int main() {
     CHECK(std::abs(us::textScale() - 1.44f) < 1e-4f);
     us::textSetting() = 1.f; us::interfaceFactor() = 1.f; us::refreshScale();
   }
+  { // mensagem montada: frase inteira, comeco ate ": " e o que nao tem traducao
+    auto& lang = editor::I18n::get();
+    CHECK(lang.select("pt-BR"));
+    const size_t phrases = lang.phraseCount();
+    CHECK(editor::translateMessage("Project saved.") == "Projeto salvo.");
+    CHECK(editor::translateMessage("Scene opened: Fase: 1") == "Cena aberta: Fase: 1");
+    CHECK(editor::translateMessage("Mesh Editor: exported: a.obj") == "Mesh Editor: exportado: a.obj");
+    CHECK(editor::translateMessage("Something else: x") == "Something else: x" && editor::translateMessage("").empty());
+    CHECK(lang.phraseCount() == phrases);   // nomes do usuario nao entram no pacote-modelo
+    CHECK(lang.select("en"));
+    CHECK(editor::translateMessage("Scene opened: Main") == "Scene opened: Main");
+  }
   std::printf(fails ? "ui_test: %d falha(s)\n" : "ui_test: OK\n", fails);
   return fails ? 1 : 0;
 }

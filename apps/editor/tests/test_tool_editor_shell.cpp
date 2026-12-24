@@ -59,6 +59,18 @@ int main() {
     Check(!ts::validateRegistry(bad, 1), "manipulacao na direita e rejeitada pelo validador");
   }
 
+  // 2b) Barra esquerda: todas as ferramentas cabem numa janela de 900 px (as duas ultimas sumiam).
+  {
+    std::vector<ts::ToolSpec> many;
+    for (int i = 0; i < 17; ++i) many.push_back({i + 1, ts::Zone::Left, i < 2 ? "A" : i < 5 ? "B" : i < 11 ? "C" : "D", "T", 0, "", ts::ToolKind::Manipulation, true});
+    const auto tools = ts::toolsInZone(many.data(), many.size(), ts::Zone::Left);
+    const auto used = [&](const ts::LeftBar& m) { return 2.f * m.pad + 17.f * m.size + 16.f * m.gap + 3.f * m.sep; };
+    const ts::LeftBar low = ts::fitLeftBar(tools, 509.f), high = ts::fitLeftBar(tools, 900.f);
+    Check(used(low) <= 509.f && low.size >= 20.f, "barra esquerda: 17 ferramentas cabem em 509 px, legiveis");
+    Check(high.size == 28.f && used(high) <= 900.f, "barra esquerda: com espaco, tamanho cheio");
+    Check(ts::fitLeftBar(tools, 50.f).size == ts::kLeftBarMin, "barra esquerda: ha um tamanho minimo");
+  }
+
   // 3) Pilha generica de Undo/Redo.
   {
     ts::UndoStack<int> u(2);

@@ -3,6 +3,7 @@
 #include "test_summary.hpp"
 #include "sprite_slicing.hpp"
 #include "sprite_paint.hpp"
+#include "sprite_paint_store.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -168,6 +169,40 @@ int main() {
     // Codificacao PNG valida (assinatura 89 50 4E 47).
     const auto png = sp::encodePng(st.w, st.h, st.rgba);
     Check(png.size() > 32 && png[0] == 0x89 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G', "encodePng gera cabecalho PNG valido");
+  }
+
+  // Trocar de imagem com pintura nao salva: A volta com pixels, camadas e desfazer (plano 09, E1).
+  {
+    const std::vector<std::uint8_t> file(8 * 8 * 4, 0);   // o que esta no disco
+    sp::State cur;
+    sp::Shelf shelf;
+    auto open = [&](const char* path) { if (!sp::reopen(cur, shelf, path)) sp::begin(cur, path, 8, 8, file); };
+    auto alphaAt = [&](int x, int y) { return static_cast<int>(cur.rgba[static_cast<std::size_t>(y * 8 + x) * 4 + 3]); };
+    open("Assets/a.png");
+    sp::pushUndo(cur);
+    cur.tool = sp::Tool::Pencil;
+    sp::strokeSegment(cur, 1, 1, 1, 1);
+    sp::addLayer(cur, "Top");
+    open("Assets/b.png");
+    Check(cur.path == "Assets/b.png" && alphaAt(1, 1) == 0 && !cur.dirty, "b.png abre limpa, do arquivo");
+    Check(cur.tool == sp::Tool::Pencil, "a ferramenta escolhida continua ao trocar de imagem");
+    Check(sp::unsavedNames(cur, shelf) == "a.png", "aviso de saida cita a pintura guardada");
+    cur.tool = sp::Tool::Eraser;
+    open("Assets/a.png");
+    Check(cur.path == "Assets/a.png" && cur.dirty && alphaAt(1, 1) == 255, "a pintura nao salva volta com a imagem");
+    Check(cur.layers.size() == 2 && cur.tool == sp::Tool::Eraser, "camadas voltam; a ferramenta e a atual");
+    Check(sp::undo(cur) && sp::undo(cur) && alphaAt(1, 1) == 0, "o desfazer volta junto");
+    Check(shelf.kept.empty(), "imagem aberta nao fica na gaveta (nem a limpa b.png)");
+    sp::redo(cur);
+    open("Assets/b.png");
+    sp::renamePath(cur, shelf, "Assets", "Arte");
+    open("Arte/a.png");
+    Check(cur.path == "Arte/a.png" && alphaAt(1, 1) == 255, "a pintura acompanha a pasta renomeada");
+    cur.dirty = false;   // salvou
+    open("Assets/c.png");
+    Check(shelf.kept.empty() && sp::unsavedNames(cur, shelf).empty(), "imagem salva nao fica guardada nem gera aviso");
+    for (const char* p : {"1.png", "2.png", "3.png", "4.png"}) { open(p); cur.dirty = true; }
+    Check(sp::unsavedNames(cur, shelf) == "4.png, 1.png e mais 2", "aviso com muitas imagens cabe na janela");
   }
 
   std::printf("[sprite-editor-10] resultados\n");

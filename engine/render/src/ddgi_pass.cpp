@@ -68,13 +68,18 @@ void DdgiPass::init(rhi::IDevice& dev, const Sources& src, rhi::ShaderId fullscr
 
   rhi::ShaderDesc ps; ps.stage = rhi::ShaderStage::Pixel; ps.source = src.sample; ps.separateSamplers = true;
   ps.entry = "DdgiSamplePS"; ps.name = "ddgi_sample.ps"; samplePs_ = makeShader(ps);
+  ps.entry = "DdgiBlurHPS"; ps.name = "ddgi_blur_h.ps"; blurHPs_ = makeShader(ps);
+  ps.entry = "DdgiBlurVPS"; ps.name = "ddgi_blur_v.ps"; blurVPs_ = makeShader(ps);
   ps.entry = "DdgiUpsamplePS"; ps.name = "ddgi_upsample.ps"; upPs_ = makeShader(ps);
   rhi::PipelineDesc sample = fullscreenPipeline("ddgi_sample", fullscreenVs, samplePs_, "DdgiSampleCB",
                                                 {"GBuf", "NearIrrAtlas", "NearDistAtlas", "FarIrrAtlas", "FarDistAtlas"}, kHalfFormat);
   sample.storageNames = {"NearProbeState", "FarProbeState"};
   sample.immutableSamplers = {{"LinearClamp", {rhi::FilterMode::Bilinear, rhi::AddressMode::Clamp, rhi::AddressMode::Clamp, 1}}};
   samplePipe_ = dev.createPipeline(sample);
-  upPipe_ = dev.createPipeline(fullscreenPipeline("ddgi_upsample", fullscreenVs, upPs_, "DdgiSampleCB", {"GBuf", "GiHalf"}, kHalfFormat));
+  auto halfPipe = [&](const char* name, rhi::ShaderId shader) { return dev.createPipeline(fullscreenPipeline(name, fullscreenVs, shader, "DdgiSampleCB", {"GBuf", "GiHalf"}, kHalfFormat)); };
+  blurHPipe_ = halfPipe("ddgi_blur_h", blurHPs_);
+  blurVPipe_ = halfPipe("ddgi_blur_v", blurVPs_);
+  upPipe_ = halfPipe("ddgi_upsample", upPs_);
 
   sampleCb_ = dev.createBuffer({sizeof(SampleCB), rhi::BufferUsage::Uniform, true}, nullptr);
   bool buffers = !sampleCb_.isNull();
@@ -85,14 +90,14 @@ void DdgiPass::init(rhi::IDevice& dev, const Sources& src, rhi::ShaderId fullscr
     buffers = buffers && !c.cb.isNull() && !c.probeListCb.isNull() && !c.clearCb.isNull();
   }
   // O caminho por hardware e opcional: sem ele as sondas tracam na BVH da Light Prism.
-  ready_ = buffers && !samplePs_.isNull() && !upPs_.isNull();
-  for (rhi::PipelineId p : {clearPipe_, tracePipe_, relocPipe_, blendIrrPipe_, blendDistPipe_, samplePipe_, upPipe_}) ready_ = ready_ && !p.isNull();
+  ready_ = buffers && !samplePs_.isNull() && !blurHPs_.isNull() && !blurVPs_.isNull() && !upPs_.isNull();
+  for (rhi::PipelineId p : {clearPipe_, tracePipe_, relocPipe_, blendIrrPipe_, blendDistPipe_, samplePipe_, blurHPipe_, blurVPipe_, upPipe_}) ready_ = ready_ && !p.isNull();
 }
 
 void DdgiPass::release(rhi::IDevice& dev) {
   auto drop = [&](auto& h) { if (!h.isNull()) { dev.destroy(h); h = kNullHandle; } };
-  for (auto* s : {&clearCs_, &traceCs_, &traceRaysCs_, &relocCs_, &blendIrrCs_, &blendDistCs_, &samplePs_, &upPs_}) drop(*s);
-  for (auto* p : {&clearPipe_, &tracePipe_, &traceRaysPipe_, &relocPipe_, &blendIrrPipe_, &blendDistPipe_, &samplePipe_, &upPipe_}) drop(*p);
+  for (auto* s : {&clearCs_, &traceCs_, &traceRaysCs_, &relocCs_, &blendIrrCs_, &blendDistCs_, &samplePs_, &blurHPs_, &blurVPs_, &upPs_}) drop(*s);
+  for (auto* p : {&clearPipe_, &tracePipe_, &traceRaysPipe_, &relocPipe_, &blendIrrPipe_, &blendDistPipe_, &samplePipe_, &blurHPipe_, &blurVPipe_, &upPipe_}) drop(*p);
   drop(sampleCb_);
   for (Cascade& c : cascades_) {
     for (auto* t : {&c.irrAtlas, &c.distAtlas}) drop(*t);
@@ -365,8 +370,10 @@ bool DdgiPass::run(rhi::IDevice& dev, const Scene& scene, const View& v, rhi::Te
   return true;
 }
 
-void DdgiPass::upsample(rhi::IDevice& dev, rhi::TextureId gbuf, rhi::TextureId half, rhi::TextureId full, const FullscreenTriangle& tri, PassStats* stat) {
-  drawFullscreen(dev, tri, full, {0.f, 0.f, 0.f, 0.f}, upPipe_, {sampleCb_}, {gbuf, half}, kNullHandle, stat);
+void DdgiPass::resolve(rhi::IDevice& dev, rhi::TextureId gbuf, rhi::TextureId half, rhi::TextureId blur, rhi::TextureId full, const FullscreenTriangle& tri, PassStats* stat) {
+  auto pass = [&](rhi::PipelineId pipe, rhi::TextureId from, rhi::TextureId to) { drawFullscreen(dev, tri, to, {0.f, 0.f, 0.f, 0.f}, pipe, {sampleCb_}, {gbuf, from}, kNullHandle, stat); };
+  if (!blur.isNull()) { pass(blurHPipe_, half, blur); pass(blurVPipe_, blur, half); }
+  pass(upPipe_, half, full);
 }
 
 }  // namespace tool::render

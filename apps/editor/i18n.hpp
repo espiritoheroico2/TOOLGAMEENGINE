@@ -90,6 +90,12 @@ public:
     return it == table_.end() ? key : it->second.c_str();
   }
 
+  // Traducao do pacote atual, ou nullptr. Nao registra a frase: serve para textos com nomes do usuario.
+  const std::string* find(const std::string& key) const {
+    const auto it = table_.find(key);
+    return it == table_.end() ? nullptr : &it->second;
+  }
+
   // Grava um pacote-modelo com todas as frases vistas ate agora (valor = texto em ingles, para traduzir).
   bool exportTemplate(const std::string& path) const {
     tool::Json root = tool::Json::object(), strings = tool::Json::object();
@@ -120,6 +126,17 @@ private:
 };
 
 inline const char* T(const char* key) { return I18n::get().tr(key); }
+
+// Mensagem ja montada (barra de status): traduz a frase inteira ou, quando ela termina com um nome, a parte ate ": "
+// ("Scene opened: Fase1"). O nome fica como esta. Mensagem sem traducao sai em ingles.
+inline std::string translateMessage(const std::string& msg) {
+  const I18n& lang = I18n::get();
+  if (const std::string* t = lang.find(msg)) return *t;
+  for (size_t at = msg.rfind(": "); at != std::string::npos; at = at ? msg.rfind(": ", at - 1) : std::string::npos) {
+    if (const std::string* t = lang.find(msg.substr(0, at + 2))) return *t + msg.substr(at + 2);
+  }
+  return msg;
+}
 
 // Texto formatado: o formato (traduzido) vem do pacote; os argumentos sao os mesmos em qualquer idioma.
 #if defined(__GNUC__)

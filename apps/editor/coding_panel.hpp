@@ -116,7 +116,7 @@ class Panel {
   // Tamanho do codigo: o slider arrasta de 12 a 28, mas o valor digitado vale de 4 a 200 (so prendido por seguranca).
   void setFontSize(float size) {
     codeFont_ = editor::free_values::ClampFontPx(size, kMinCodeFont);
-    field_->fontSize = codeFont_;
+    field_->fontSize = text_.layoutSize(codeFont_);
     slider_.SetValue(std::clamp(codeFont_, kMinCodeFont, kMaxCodeFont));
   }
 
@@ -373,7 +373,7 @@ class Panel {
   ST::TextLayoutResult layoutPlain(const std::string& utf8, float size) const {
     const ST::TruetypeAtlas& atlas = text_.atlasFor(size);
     ST::TextLayoutConfig cfg;
-    cfg.fontSize = size;
+    cfg.fontSize = text_.layoutSize(size);
     return ST::LayoutText(utf8, ST::ShapeTruetype(utf8, atlas), atlas.metrics, cfg);
   }
   float textWidth(const std::string& s, float size = editor::ui_style::uiFont(kFont)) const { return layoutPlain(s, size).size.x; }
@@ -482,10 +482,10 @@ class Panel {
     if (bannerH > 0.f) {
       layout_.banner = rect(paneX, top, paneW, bannerH);
       const float fs = editor::ui_style::uiFont(kFont);
-      const float keepW = textWidth(externalConflict_ ? "Manter minha edicao" : "OK", fs) + 16.f;
+      const float keepW = textWidth(externalConflict_ ? T("Keep my edit") : "OK", fs) + 16.f;
       layout_.bannerKeep = rect(paneX + paneW - kPad - keepW, top + 3.f, keepW, std::max(0.f, bannerH - 6.f));
       if (externalConflict_) {
-        const float relW = textWidth("Recarregar", fs) + 16.f;
+        const float relW = textWidth(T("Reload"), fs) + 16.f;
         layout_.bannerReload =
             rect(layout_.bannerKeep.position.x - 6.f - relW, top + 3.f, relW, std::max(0.f, bannerH - 6.f));
       }
@@ -640,9 +640,9 @@ class Panel {
       if (externalConflict_) {
         const float maxW = std::max(10.f, layout_.bannerReload.position.x - bn.position.x - kPad * 2.f);
         s.text({bn.position.x + kPad, bn.position.y + (bn.size.y - fs) * 0.5f - 1.f},
-               "O agente MCP alterou este arquivo no disco", fs, ink_.warning, false, maxW);
-        button(s, layout_.bannerReload, "Recarregar");
-        button(s, layout_.bannerKeep, "Manter minha edicao");
+               T("The MCP agent changed this file on disk"), fs, ink_.warning, false, maxW);
+        button(s, layout_.bannerReload, T("Reload"));
+        button(s, layout_.bannerKeep, T("Keep my edit"));
       } else {
         const float maxW = std::max(10.f, layout_.bannerKeep.position.x - bn.position.x - kPad * 2.f);
         s.text({bn.position.x + kPad, bn.position.y + (bn.size.y - fs) * 0.5f - 1.f},

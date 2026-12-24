@@ -30,3 +30,18 @@
 1. Conferir na tela, no Mesh Editor e em "editar malha na cena": Bevel e Loop Cut por arrasto e por valor digitado, cancelar com Esc, seleção depois de cada operação, F6 e qualquer defeito novo.
 2. Decidir com o João se Hide/Isolate valem só para a edição (recomendação) ou também para a cena.
 3. Escrever o plano por partes e os critérios de aceite.
+
+## Conferência na tela em 23/12, à noite
+
+Feita com capturas do próprio editor e um roteiro de cliques (`--script`), no cubo da cena `Main`, em Vulkan.
+
+| O que foi feito | Resultado |
+|---|---|
+| Clicar no meio de uma face | **Errado.** Só valia a até 8 px do marcador central; no resto da face, nada acontecia. Corrigido: vale a face inteira, também em "editar malha na cena" (`mesh_face_pick.hpp`) |
+| Barra lateral numa janela de 900 px | **Errado.** "Tris to Quads" e "Delete" ficavam fora da tela. Corrigido: os botões encolhem até caber (também no Sprite Editor) |
+| Bevel e Subdivide na face de cima | Certo: a malha muda e a seleção acompanha |
+| Extrude, Inset, Delete e Tris to Quads | Certo |
+| Loop Cut em aresta, aplicado com Enter; desfazer; `Esc` no Extrude | Certo |
+| Loop Cut no modo Face | Não corta, e a barra de status diz para escolher uma aresta. É o comportamento previsto |
+
+**Não testado na tela:** valor digitado, salvar e malhas que não sejam um cubo. O teste da barra e o do clique na face passam; nenhum dos dois foi executado contra o código antigo. O clique na face foi visto falhar no editor antigo.

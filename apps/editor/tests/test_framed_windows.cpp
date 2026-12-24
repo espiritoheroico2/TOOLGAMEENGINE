@@ -73,7 +73,7 @@ void CheckWindow(const char* name, editor::dock_host::Host& host, editor::dock_h
   const SDL_Event help = Click(Center(chrome.frameState()->helpRect()));
   Check(chrome.handleEvent(help) && chrome.consumeHelp(), (n + ": \"?\" pede a ajuda").c_str());
 
-  const SU::Rect close = SW::WindowFrameButtonRect(chrome.frameRect(), chrome.frameState()->metrics(), false, SW::WindowFrameButton::Close);
+  const SU::Rect close = SW::WindowFrameButtonRect(chrome.frameRect(), chrome.frameState()->metrics(), chrome.docked(), SW::WindowFrameButton::Close);
   Check(chrome.handleEvent(Click(Center(close))) && chrome.consumeClose(), (n + ": X pede fechar").c_str());
 
   chrome.floatAt({200.f, 100.f});   // flutua como o host faz ao soltar o grip

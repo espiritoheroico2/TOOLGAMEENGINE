@@ -577,6 +577,9 @@ bool HierarchyPanel::onKey(SDL_Keycode key, SDL_Keymod mod) {
         case SDLK_F2:
             beginRename(model_.Selected());
             return true;
+        case SDLK_DELETE:   // mesmo pedido do botao Delete
+            if (model_.Selected() != hm::NoId) pending_.push_back(Action{Act::Delete, model_.Selected()});
+            return true;
         case SDLK_ESCAPE:
             if (drag_.Phase() != Dd::DragPhase::Idle) drag_.Cancel();
             closeMenus();

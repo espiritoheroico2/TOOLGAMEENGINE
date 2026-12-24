@@ -112,6 +112,14 @@ class TextAtlasSet {
     return slots_[slot].get();
   }
 
+  // Tamanho logico que casa com o atlas. Com 9,5 px sobre o atlas de 10, o hifen (1 linha) ficava com 0,95 px e sumia
+  // quando caia entre dois centros de pixel. Fora de [kMinPx, kMaxPx] o texto continua escalado.
+  // Todo TextLayoutConfig::fontSize que usa estes atlas passa por aqui.
+  [[nodiscard]] float layoutSize(float size) const {
+    const float px = std::round(size * scale_);
+    return px >= static_cast<float>(kMinPx) && px <= static_cast<float>(kMaxPx) ? px / scale_ : size;
+  }
+
   // Layout de uma linha (alinhada a esquerda, sem quebra), guardado entre quadros: a UI e remontada a cada quadro e quase todo
   // texto se repete. Igual a ShapeTruetype + LayoutText. Uma thread so (a da UI).
   using LinePtr = std::shared_ptr<const ST::TextLayoutResult>;
@@ -120,7 +128,7 @@ class TextAtlasSet {
     const std::uint64_t h = std::hash<std::string_view>{}(utf8) ^ (bits * 0x9e3779b97f4a7c15ull);
     if (const Line* l = lines_.find(h, [&](const Line& e) { return e.sizeBits == bits && e.text == utf8; })) return l->lay;
     ST::TextLayoutConfig cfg;
-    cfg.fontSize = size;
+    cfg.fontSize = layoutSize(size);
     cfg.alignment = ST::TextAlignment::Left;
     cfg.wrap = ST::TextWrap::None;
     const ST::TruetypeAtlas& atlas = atlasFor(size);

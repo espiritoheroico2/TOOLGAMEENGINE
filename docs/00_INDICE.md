@@ -17,17 +17,21 @@ Atualizado em 2026-12-23. O que já foi feito está no [`BOOK.md`](../BOOK.md) e
 | [`planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md`](planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) | Ordem de trabalho atual: comece aqui |
 | [`planos/00_MASTER_INDICE_E_ROADMAP.md`](planos/00_MASTER_INDICE_E_ROADMAP.md) | Mapa dos planos, portões de aceite e pendências herdadas |
 | [`planos/01_AUDITORIA_ENGENHARIA_E_REFATORACAO_EDITOR.md`](planos/01_AUDITORIA_ENGENHARIA_E_REFATORACAO_EDITOR.md) | Refatoração do editor, undo, erros, logs |
-| [`planos/02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md`](planos/02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md) | GI por sondas e DDGI |
+| [`finalizados/02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md`](finalizados/02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md) | Arquivado: o que falta está no plano 08 |
 | [`planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md`](planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) | Renderer, shaders e RenderGraph |
 | [`planos/04_PLANO_ECS_FISICA_E_ESCALA.md`](planos/04_PLANO_ECS_FISICA_E_ESCALA.md) | ECS, física e escala |
 | [`planos/05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md`](planos/05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md) | Ferramentas do editor e backlog |
-| [`planos/07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md`](planos/07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md) | Ordem dos planos 08 a 10 |
+| [`finalizados/07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md`](finalizados/07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md) | Arquivado: rota antiga dos planos 08 a 10 |
 | [`planos/08_PLANO_GI_LIGHTPRISM_V2.md`](planos/08_PLANO_GI_LIGHTPRISM_V2.md) | GI Light Prism v2 |
 | [`planos/09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md`](planos/09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md) | Sprite e Sprite Editor |
 | [`planos/10_PLANO_ANIMACAO.md`](planos/10_PLANO_ANIMACAO.md) | Animação |
 | [`planos/11_PLANO_MCP_FERRAMENTAS.md`](planos/11_PLANO_MCP_FERRAMENTAS.md) | Ponte MCP e ferramentas |
 | [`planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md`](planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) | Melhoria de arquitetura em etapas |
 | [`planos/13_PLANO_NEWTOON_GPU.md`](planos/13_PLANO_NEWTOON_GPU.md) | Newtoon na GPU |
+| [`finalizados/15_PLANO_PASSES_DO_RENDERIZADOR.md`](finalizados/15_PLANO_PASSES_DO_RENDERIZADOR.md) | Arquivado: integrado; o que falta está no plano 03 |
+| [`planos/MODELO_DE_PLANO.md`](planos/MODELO_DE_PLANO.md) | Modelo que todo plano segue |
+| [`planos/16_ESTUDO_SDF.md`](planos/16_ESTUDO_SDF.md) | Estudo de SDF, espera decisões |
+| [`planos/17_PLANO_CABELOS.md`](planos/17_PLANO_CABELOS.md) | Estudo de cabelos, espera decisões |
 
 ## Referência
 

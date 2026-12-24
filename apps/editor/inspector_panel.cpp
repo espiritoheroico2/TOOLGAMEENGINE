@@ -83,6 +83,10 @@ float InspectorPanel::prepare(const Context& ctx, const Hooks& hooks, float widt
     if (ctx.emTag) entityManagerSection();
     if (ctx.physics) physics();
     if (ctx.solidBody) solidBodySection();
+    if (ctx.joint) jointSection();
+    if (ctx.vehicle) vehicleSection();
+    if (ctx.wheel) wheelSection();
+    if (ctx.ragdoll) ragdollSection();
     if (ctx.rigid2d) rigidBody2dSection();
     if (ctx.tools) tools();
     if (ctx.voxel) voxel();

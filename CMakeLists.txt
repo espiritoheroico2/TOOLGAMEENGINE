@@ -35,6 +35,8 @@ if(TOOL_PYTHON)
   add_test(NAME Shaders.Mirror COMMAND ${TOOL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/shaders/check_mirror.py)
   # Nenhum ciclo de includes no editor (plano 14, lote E1).
   add_test(NAME Editor.IncludeCycles COMMAND ${TOOL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/editor/check_include_cycles.py)
+  # Toda frase T("...") do editor existe em assets/lang.
+  add_test(NAME Editor.Translations COMMAND ${TOOL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/editor/check_translations.py)
   # Leis que uma maquina confere (docs/140_LEIS_DE_ENGENHARIA.md); a divida antiga so pode diminuir.
   add_test(NAME Laws.Check COMMAND ${TOOL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/leis/check_laws.py)
   add_test(NAME Laws.SelfTest COMMAND ${TOOL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/leis/check_laws.py --self-test)

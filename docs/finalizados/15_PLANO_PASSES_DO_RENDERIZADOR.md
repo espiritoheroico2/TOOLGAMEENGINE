@@ -1,5 +1,7 @@
 # 15 — Passes fora do `gpu_renderer.hpp` (passos 4, 5 e parte do 6 do plano 03)
 
+> **Arquivado em 23/12/2026, com aceite do usuário.** Texto histórico, não é fila de trabalho. O que ainda vale está no [plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md).
+
 > Planejado em 23/12/2026 por Claude (Opus, esforço alto), só por leitura do código. **Estado:** integrado em 23/12. `gpu_renderer.hpp` foi de 6.132 para 5.574 linhas. `pass_snapshot_test` contra a referência tirada antes: diferença máxima 0 em Vulkan (20 imagens), D3D12 (20) e OpenGL (17; 3 não existem ali). **Tempo no Bistro (duas medições de 300 quadros):** Vulkan 4,55 a 4,70 ms antes e 4,47 a 4,54 ms depois; D3D12 4,01 a 4,05 ms e 4,02 a 4,05 ms. Sem diferença além da variação; o ganho deste passo é de organização, não de velocidade. **Falta:** o teste não cobre GI/DDGI, ray tracing, FSR 4, vetores de movimento, espelho, céu, modo diferido, recarga de shader nem mudança de tamanho. O bug 1 da seção 6 foi conferido no código pelo coordenador.
 
 **Meta:** tirar FXAA, pós, volumétrico, SSR, SSS, SSAO/GTAO, partículas e emissão do `gpu_renderer.hpp`, um passe por classe, com a cauda do quadro declarada no `RenderGraph`.

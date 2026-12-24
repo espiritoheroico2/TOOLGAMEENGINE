@@ -59,6 +59,7 @@ struct Inst {
   std::unique_ptr<tool::anim::Runtime> rt;
   std::vector<signed char> map;   // indice de Graph::props -> slotOf
   float speed = 1.f;
+  bool paused = false;            // ragdoll solto: a fisica manda na pose
 };
 
 inline Inst makeInst(tool::Entity e, const AnimatorComp& a, std::shared_ptr<const tool::anim::Graph> g) {

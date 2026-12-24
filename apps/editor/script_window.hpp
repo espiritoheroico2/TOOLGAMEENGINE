@@ -70,7 +70,7 @@ class Panel {
     field_->transform.offsetMin = {0.0f, 0.0f};
     field_->transform.offsetMax = {0.0f, 0.0f};
     field_->padding = {4.0f, 8.0f, 4.0f, 8.0f};
-    field_->fontSize = editor::ui_style::uiFont(kFont);
+    field_->fontSize = text_.layoutSize(editor::ui_style::uiFont(kFont));
     field_->Edit() = Wd::TextEditState(std::string(), true);   // a area aceita quebra de linha
     chrome_.setDock(std::nullopt);                              // janela flutuante
     paintList_.owner = sui::handleFor(0);
@@ -230,7 +230,7 @@ class Panel {
   ST::TextLayoutResult layoutPlain(const std::string& utf8, float size) const {
     const ST::TruetypeAtlas& atlas = text_.atlasFor(size);
     ST::TextLayoutConfig cfg;
-    cfg.fontSize = size;
+    cfg.fontSize = text_.layoutSize(size);
     return ST::LayoutText(utf8, ST::ShapeTruetype(utf8, atlas), atlas.metrics, cfg);
   }
   float textWidth(const std::string& s) const { return layoutPlain(s, editor::ui_style::uiFont(kFont)).size.x; }

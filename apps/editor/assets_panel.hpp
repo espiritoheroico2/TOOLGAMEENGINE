@@ -45,7 +45,13 @@ inline void updateReferences(Editor& ed, const std::string& oldRel, const std::s
     if (s == oldRel) s = newRel;
     else if (s.size() > oldRel.size() && s.compare(0, oldRel.size(), oldRel) == 0 && s[oldRel.size()] == '/') s = newRel + s.substr(oldRel.size());
   };
-  ed.scene.world().each<MeshRenderer>([&](tool::Entity, MeshRenderer& m) { std::string s = m.modelPath(); fix(s); m.setModelPath(s); });
+  ed.scene.world().each<MeshRenderer>([&](tool::Entity, MeshRenderer& m) {
+    std::string s = m.modelPath(); fix(s); m.setModelPath(s);
+    s = m.texturePath(); fix(s); m.setTexturePath(s);
+  });
+  ed.scene.world().each<SpriteRenderer>([&](tool::Entity, SpriteRenderer& sp) { std::string s = sp.texturePath(); fix(s); sp.setTexturePath(s); });
+  fix(ed.spriteFreeImage);
+  sprite_paint::renamePath(ed.spritePaint, ed.spritePaintShelf, oldRel, newRel);   // a pintura nao salva acompanha o nome novo
   ed.scene.world().each<AudioSource>([&](tool::Entity, AudioSource& a) { std::string s = a.clip; fix(s); ser::copyStr(a.clip, sizeof a.clip, s); });
   for (auto& a : ed.sceneInfo.assets) fix(a);
   // outras cenas (texto): troca "<antigo>" e "<antigo>/..." entre aspas
@@ -86,7 +92,7 @@ inline std::string renameAsset(Editor& ed, const std::string& relOld, const std:
   const std::string nr = ed.project.relative(newp);
   updateReferences(ed, relOld, nr);
   ed.saveScene();
-  ed.statusLine = "Renamed to " + nr;
+  ed.statusLine = "Renamed to: " + nr;
   return "";
 }
 
@@ -110,7 +116,7 @@ inline std::string deleteAsset(Editor& ed, const std::string& rel) {
   fs::remove_all(p, ec);
   touchAssets();
   if (ec) return "Delete failed: '" + rel + "' is in use by another program or protected (" + ec.message() + "). Try again.";
-  ed.statusLine = "Deleted " + rel;
+  ed.statusLine = "Deleted: " + rel;
   return "";
 }
 

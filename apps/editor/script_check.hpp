@@ -166,8 +166,11 @@ inline const std::set<std::string>& keywords() {
 }
 
 inline const std::vector<std::string>& keyNames() {
-  static const std::vector<std::string> k = {"W", "A", "S", "D", "Q", "E", "R", "F", "1", "2", "Space", "Shift", "Ctrl", "Alt",
-    "Up", "Down", "Left", "Right", "Enter", "Escape", "Mouse0", "Mouse1"};
+  static const std::vector<std::string> k = [] {
+    std::vector<std::string> v(std::begin(kScriptMouseKeys), std::end(kScriptMouseKeys));
+    for (const ScriptKey& s : kScriptKeys) v.push_back(s.name);
+    return v;
+  }();
   return k;
 }
 
@@ -316,7 +319,7 @@ inline std::vector<ScriptIssue> checkScriptSource(const std::string& source, con
         const std::string closest = scriptcheck_detail::suggest(key, names);
         add(toks[k + 2].line, toks[k + 2].col, S::Warning, "TOOL-S004",
             "'" + key + "' is not a key name" + (closest.empty() ? std::string() : ". Did you mean \"" + closest + "\"?") +
-            " Keys: W A S D Q E R F 1 2 Space Shift Ctrl Alt Up Down Left Right Enter Escape Mouse0 Mouse1");
+            " Keys: " + scriptKeyList(" "));
       }
     }
     if (afterDot || !isCall || kw.count(t.text)) continue;

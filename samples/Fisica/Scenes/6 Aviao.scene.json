@@ -1,0 +1,2225 @@
+{
+ "assets": [],
+ "entities": [
+  {
+   "name": "Pista",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     -0.25,
+     -560.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     24.0,
+     0.5,
+     1200.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.25,
+     0.27,
+     0.3
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Grama",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     -0.4,
+     -560.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     900.0,
+     0.4,
+     1400.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.2,
+     0.36,
+     0.18
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 0",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     20.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 1",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -8.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 2",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -36.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 3",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -64.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 4",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -92.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 5",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -120.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 6",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -148.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 7",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -176.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 8",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -204.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 9",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -232.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 10",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -260.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 11",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -288.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 12",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -316.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 13",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -344.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 14",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -372.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 15",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -400.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 16",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -428.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 17",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -456.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 18",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -484.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 19",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -512.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 20",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -540.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 21",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -568.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 22",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -596.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 23",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -624.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 24",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -652.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 25",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -680.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 26",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -708.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 27",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -736.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 28",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -764.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 29",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -792.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 30",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -820.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 31",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -848.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 32",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -876.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 33",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -904.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 34",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -932.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 35",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -960.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 36",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -988.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 37",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -1016.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 38",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -1044.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 39",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.01,
+     -1072.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.02,
+     8.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Torre 0",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -40.0,
+     6.0,
+     -120.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     9.0,
+     12.0,
+     9.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.5,
+     0.4,
+     0.33
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Torre 1",
+   "tags": [],
+   "transform": {
+    "pos": [
+     53.0,
+     8.0,
+     -195.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     9.0,
+     16.0,
+     9.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.5,
+     0.4,
+     0.33
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Torre 2",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -66.0,
+     10.0,
+     -270.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     9.0,
+     20.0,
+     9.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.5,
+     0.4,
+     0.33
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Torre 3",
+   "tags": [],
+   "transform": {
+    "pos": [
+     40.0,
+     12.0,
+     -345.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     9.0,
+     24.0,
+     9.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.5,
+     0.4,
+     0.33
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Torre 4",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -53.0,
+     6.0,
+     -420.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     9.0,
+     12.0,
+     9.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.5,
+     0.4,
+     0.33
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Torre 5",
+   "tags": [],
+   "transform": {
+    "pos": [
+     66.0,
+     8.0,
+     -495.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     9.0,
+     16.0,
+     9.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.5,
+     0.4,
+     0.33
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Torre 6",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -40.0,
+     10.0,
+     -570.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     9.0,
+     20.0,
+     9.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.5,
+     0.4,
+     0.33
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Torre 7",
+   "tags": [],
+   "transform": {
+    "pos": [
+     53.0,
+     12.0,
+     -645.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     9.0,
+     24.0,
+     9.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.5,
+     0.4,
+     0.33
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Torre 8",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -66.0,
+     6.0,
+     -720.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     9.0,
+     12.0,
+     9.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.5,
+     0.4,
+     0.33
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Torre 9",
+   "tags": [],
+   "transform": {
+    "pos": [
+     40.0,
+     8.0,
+     -795.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     9.0,
+     16.0,
+     9.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.5,
+     0.4,
+     0.33
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Torre 10",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -53.0,
+     10.0,
+     -870.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     9.0,
+     20.0,
+     9.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.5,
+     0.4,
+     0.33
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Torre 11",
+   "tags": [],
+   "transform": {
+    "pos": [
+     66.0,
+     12.0,
+     -945.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     9.0,
+     24.0,
+     9.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.5,
+     0.4,
+     0.33
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Torre 12",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -40.0,
+     6.0,
+     -1020.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     9.0,
+     12.0,
+     9.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.5,
+     0.4,
+     0.33
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Torre 13",
+   "tags": [],
+   "transform": {
+    "pos": [
+     53.0,
+     8.0,
+     -1095.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     9.0,
+     16.0,
+     9.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.5,
+     0.4,
+     0.33
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Aviao",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.95,
+     8.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.1,
+     1.1,
+     6.6
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.88
+    ],
+    "roughness": 0.3,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 1000,
+    "friction": 0.6
+   },
+   "vehicle": {
+    "kind": 3,
+    "torque": 600,
+    "torqueRpm": 2300,
+    "idleRpm": 600,
+    "maxRpm": 2700,
+    "thrust": 3500,
+    "drag": 0.5,
+    "maxSpeed": 80,
+    "braking": 4,
+    "maxSteer": 20,
+    "roll": 0,
+    "centerY": 0,
+    "throttleAxis": "",
+    "pitchAxis": "moveY",
+    "throttleAction": "jump",
+    "brakeAction": "fire"
+   }
+  },
+  {
+   "name": "Asas",
+   "tags": [],
+   "parent": 56,
+   "transform": {
+    "pos": [
+     0.0,
+     0.5909090909090909,
+     -0.06060606060606066
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     9.09090909090909,
+     0.1272727272727273,
+     0.24242424242424246
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.8,
+     0.16,
+     0.12
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Leme",
+   "tags": [],
+   "parent": 56,
+   "transform": {
+    "pos": [
+     0.0,
+     0.9545454545454545,
+     0.4545454545454546
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.10909090909090907,
+     1.1818181818181817,
+     0.13636363636363638
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.8,
+     0.16,
+     0.12
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Cauda",
+   "tags": [],
+   "parent": 56,
+   "transform": {
+    "pos": [
+     0.0,
+     0.409090909090909,
+     0.4545454545454546
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     2.909090909090909,
+     0.09090909090909091,
+     0.12121212121212123
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.8,
+     0.16,
+     0.12
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Vidro",
+   "tags": [],
+   "parent": 56,
+   "transform": {
+    "pos": [
+     0.0,
+     0.5909090909090909,
+     -0.21212121212121218
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.8181818181818181,
+     0.45454545454545453,
+     0.21212121212121213
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.1,
+     0.13,
+     0.18
+    ],
+    "roughness": 0.1,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Roda N",
+   "tags": [],
+   "parent": 56,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.6636363636363636,
+     -0.34848484848484845
+    ],
+    "rot": [
+     0,
+     0,
+     90
+    ],
+    "scale": [
+     0.39999999999999997,
+     0.1272727272727273,
+     0.06666666666666667
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.05,
+     0.05,
+     0.06
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "wheel": {
+    "steers": true,
+    "drives": false,
+    "suspension": 0.25,
+    "stiffness": 2
+   }
+  },
+  {
+   "name": "Roda E",
+   "tags": [],
+   "parent": 56,
+   "transform": {
+    "pos": [
+     -0.8181818181818181,
+     -0.6636363636363636,
+     0.10606060606060595
+    ],
+    "rot": [
+     0,
+     0,
+     90
+    ],
+    "scale": [
+     0.39999999999999997,
+     0.14545454545454545,
+     0.06666666666666667
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.05,
+     0.05,
+     0.06
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "wheel": {
+    "steers": false,
+    "drives": false,
+    "suspension": 0.25,
+    "stiffness": 2
+   }
+  },
+  {
+   "name": "Roda D",
+   "tags": [],
+   "parent": 56,
+   "transform": {
+    "pos": [
+     0.8181818181818181,
+     -0.6636363636363636,
+     0.10606060606060595
+    ],
+    "rot": [
+     0,
+     0,
+     90
+    ],
+    "scale": [
+     0.39999999999999997,
+     0.14545454545454545,
+     0.06666666666666667
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.05,
+     0.05,
+     0.06
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "wheel": {
+    "steers": false,
+    "drives": false,
+    "suspension": 0.25,
+    "stiffness": 2
+   }
+  },
+  {
+   "camera": {
+    "fov": 55,
+    "near": 0.1,
+    "far": 400
+   },
+   "name": "Main Camera",
+   "tags": [
+    "Principal"
+   ],
+   "transform": {
+    "pos": [
+     0,
+     4.5,
+     22
+    ],
+    "rot": [
+     -10,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "tools": [
+    {
+     "kind": 2,
+     "enabled": true,
+     "action": "",
+     "target": "Aviao",
+     "a": 0,
+     "b": 3.2,
+     "c": 14,
+     "d": 4,
+     "player": 1,
+     "mode": 1
+    }
+   ]
+  },
+  {
+   "name": "Global Light",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     12,
+     0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "globalLight": {
+    "ambient": [
+     0.09,
+     0.1,
+     0.12
+    ],
+    "azimuth": 40,
+    "elevation": 48,
+    "color": [
+     1,
+     0.95,
+     0.86,
+     1
+    ],
+    "intensity": 2.4,
+    "castShadow": true,
+    "dynamic": false
+   }
+  }
+ ],
+ "name": "6 Aviao",
+ "narrative": "",
+ "physics": {
+  "contactDampingRatio": 1,
+  "contactHertz": 30,
+  "drawColliders": false,
+  "enabled": true,
+  "gravity": [
+   0,
+   -9.8100004196167,
+   0
+  ],
+  "interpolation": true,
+  "islands": true,
+  "simRadius": 0,
+  "softStep": true,
+  "solverIterations": 10,
+  "stepHz": 60,
+  "warmStarting": true
+ },
+ "presetPath": "",
+ "render": {
+  "drawDistance": 0,
+  "frameGen": false,
+  "frustumCull": true,
+  "fsr1": false,
+  "fsr4": false,
+  "fsrCustomScale": 0.6700000166893005,
+  "fsrQuality": 1,
+  "fsrSharpness": 0.20000000298023224,
+  "lighting": {
+   "ambientIntensity": 1,
+   "autoRadiusCutoff": 0.019999999552965164,
+   "blendFraction": 0.10000000149011612,
+   "bloom": false,
+   "bloomStrength": 0.800000011920929,
+   "bloomThreshold": 0.75,
+   "casterExtension": 60,
+   "csmCascades": 3,
+   "custom": false,
+   "depthBias": 0.05000000074505806,
+   "indicesPerCluster": 8,
+   "maxLightsPerCluster": 64,
+   "maxPointLights": 4096,
+   "maxSpotLights": 1024,
+   "normalBias": 1.5,
+   "pcfTaps": 4,
+   "pointShadowLights": 2,
+   "pointShadowResolution": 512,
+   "preExposure": 1,
+   "rayTracing": true,
+   "rtAo": false,
+   "rtAoRadius": 0.6000000238418579,
+   "rtAoRays": 16,
+   "shadowDistance": 0,
+   "shadowMapResolution": 2048,
+   "shadows": true,
+   "snapToTexels": true,
+   "splitLambda": 0.699999988079071,
+   "ssao": true,
+   "ssaoBias": 0.02500000037252903,
+   "ssaoKernel": 16,
+   "ssaoPower": 1,
+   "ssaoRadius": 0.5,
+   "tier": 2
+  },
+  "occlusionCull": true,
+  "occlusionMode": "gpu",
+  "post": {
+   "additive": true,
+   "contrast": 1,
+   "enabled": false,
+   "exposure": 0,
+   "saturation": 1,
+   "sharpen": 0,
+   "tint": [
+    1,
+    1,
+    1
+   ],
+   "tintStrength": 0,
+   "vignette": 0,
+   "vignetteSize": 0.75
+  }
+ },
+ "script": "",
+ "skybox": {
+  "enabled": true,
+  "image0": "",
+  "image1": "",
+  "image2": "",
+  "image3": "",
+  "image4": "",
+  "image5": "",
+  "solid0": 0.25,
+  "solid1": 0.4000000059604645,
+  "solid2": 0.6000000238418579,
+  "solid3": 1
+ },
+ "splitFill": false,
+ "splitVertical": true,
+ "version": 1
+}

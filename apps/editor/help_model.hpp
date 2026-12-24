@@ -80,9 +80,19 @@ inline std::vector<Block> ParseBody(const std::string& body) {
   return blocks;
 }
 
-inline std::string Lower(std::string text) {
-  for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  return text;
+// Minusculas e sem acento, para a busca: "fisica" acha "Fisica" escrita com acento. Cobre as letras latinas de U+00C0 a
+// U+00FF (UTF-8: 0xC3 e mais um byte), as que o portugues e o espanhol usam.
+inline std::string Fold(const std::string& text) {
+  static constexpr char kBase[] = "aaaaaaaceeeeiiiidnooooo*ouuuuypsaaaaaaaceeeeiiiidnooooo/ouuuuypy";
+  std::string out;
+  out.reserve(text.size());
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    const auto c = static_cast<unsigned char>(text[i]);
+    const unsigned next = i + 1 < text.size() ? static_cast<unsigned char>(text[i + 1]) : 0u;
+    if (c == 0xC3 && next >= 0x80 && next < 0xC0) { out.push_back(kBase[next - 0x80]); ++i; }
+    else out.push_back(static_cast<char>(c < 0x80 ? std::tolower(c) : c));
+  }
+  return out;
 }
 
 inline const char* TitleOf(const HelpTopic& topic, bool portuguese) { return portuguese ? topic.titlePt : topic.titleEn; }
@@ -119,7 +129,7 @@ class HelpModel {
 
   // Indices (em helpTopics()) dos topicos que passam na busca, na ordem da lista.
   [[nodiscard]] std::vector<std::size_t> VisibleTopics() const {
-    const std::string query = Lower(search_.Edit().Text());
+    const std::string query = Fold(search_.Edit().Text());
     std::vector<std::size_t> visible;
     const auto& topics = helpTopics();
     for (std::size_t i = 0; i < topics.size(); ++i) {
@@ -157,8 +167,8 @@ class HelpModel {
  private:
   // Busca no titulo e no texto do idioma da interface.
   [[nodiscard]] bool Matches(const HelpTopic& topic, const std::string& query) const {
-    const std::string title = Lower(TitleOf(topic, language_));
-    const std::string body = Lower(BodyOf(topic));
+    const std::string title = Fold(TitleOf(topic, language_));
+    const std::string body = Fold(BodyOf(topic));
     return title.find(query) != std::string::npos || body.find(query) != std::string::npos;
   }
 

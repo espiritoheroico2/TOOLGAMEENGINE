@@ -50,7 +50,7 @@ Nada começa antes de fechar o portão. O Mesh Editor com defeito e o OpenGL par
 | Mesh Editor: extrude, inset, subdivide, bevel, loop cut, merge | `apps/editor/mesh_edit.hpp:707-1046` | Não há booleana. Arquivo e linhas mudaram em 23/12 (processo 001): as operações estão em `mesh_poly_ops.hpp` e `mesh_poly_cut.hpp` |
 | Contorno de seleção por linhas | `apps/editor/editor_view_scene.cpp:141` | Já atende o editor |
 | RHI: **só textura 2D e cubo**, sem volume | `engine/rhi/include/tool/rhi/rhi.hpp:57, 76` | Volume na GPU exige ampliar a RHI ou usar buffer |
-| OpenGL: o renderizador desliga o caminho de compute | `gpu_renderer.hpp:430` (`!gl && ...`) | Passe SDF em compute não roda no OpenGL hoje |
+| OpenGL: o renderizador desliga o caminho de compute | `gpu_renderer.hpp`, testes `!gl && ...` na criação dos recursos | Passe SDF em compute não roda no OpenGL hoje |
 
 ## 3. Usos: vale a pena?
 
@@ -141,7 +141,7 @@ Conclusão: resolução por tamanho da malha, teto padrão de 64³, 128³ por es
 
 **Só se sabe medindo:** tempo de GPU, acerto de cache, passos médios por raio, número de malhas distintas do Bistro, tempo real de bake.
 
-Referência de folga: a cena `teste` teve `gpuFrameMs` perto de 5 ms num registro antigo ([plano 02, linha 349](02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md)); não remedi.
+Referência de folga: a cena `teste` teve `gpuFrameMs` perto de 5 ms num registro antigo ([plano 02, linha 349](../finalizados/02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md)); não remedi.
 
 ## 5. Limites
 
@@ -183,7 +183,7 @@ Cada etapa ainda precisa do seu plano de **até 2 páginas** (lei 3) e passa pel
 
 ### E2 — Colisão de partículas com o volume (CPU)
 - **Objetivo:** partículas colidem sem um `Raycast` por partícula.
-- **Arquivos novos:** `apps/editor/fx_sdf_collision.hpp/.cpp`, `tests/test_sdf_particles.cpp`.
+- **Arquivos novos (corrigido em 24/12; a colisão é da biblioteca):** `engine/particles/include/tool/particles/sdf_collision.hpp` (a criar; o editor só liga a opção), `tests/test_sdf_particles.cpp`. Não é um segundo sistema de partículas.
 - **Contrato:** entra posição, velocidade, dt e lista de volumes com transformação; sai ponto, normal (gradiente) e o mesmo `notifyCollision` atual. Sem volume, continua o `Raycast`. Campo novo no componente, com leitura tolerante (lei 134).
 - **Teste que falha antes:** partícula sobre uma tigela côncava assenta no fundo, não na tampa do casco.
 - **Aceite:** 10 mil partículas ≤ 1 ms de CPU e pelo menos 2× mais rápido que o mesmo número de `Raycast` (o caminho atual testa só 64 por sistema; comparar com ele direto seria injusto); penetração ≤ 1 voxel. Modo de 1 thread (lei 110).
@@ -217,7 +217,7 @@ Cada etapa ainda precisa do seu plano de **até 2 páginas** (lei 3) e passa pel
 
 ### ET — Texto e ícones em SDF (independente, se D1 = sim)
 - **Objetivo:** texto nítido em zoom contínuo e no mundo, com contorno e sombra.
-- **Arquivos novos:** `apps/editor/sdf_glyph_atlas.hpp/.cpp` (EDT de 1 canal sobre cobertura em alta resolução), `tests/test_sdf_glyph.cpp`.
+- **Arquivos novos (corrigido em 24/12; o texto é da SpriteUI):** código em `third_party/SpriteUi/`, teste em `third_party/SpriteUi/tests/`. EDT de 1 canal sobre cobertura em alta resolução.
 - **Contrato:** entra glifo rasterizado em 4×; sai atlas R8 com `pxRange` de 4. Shader com amostragem linear. O caminho SDL continua em bitmap. MSDF pede a biblioteca `msdfgen` (MIT) e o documento da lei 9: fora desta etapa.
 - **Teste que falha antes:** glifo a 8× tem erro de borda menor que o bitmap ampliado, contra referência do rasterizador.
 - **Aceite:** atlas de 4.096 glifos ≤ 16 MiB (com 1 canal; 1024² = 1 MiB por página); geração do conjunto latino ≤ 200 ms fora da thread principal; custo de UI igual dentro do ruído.
@@ -260,7 +260,7 @@ Tudo marcado antes de qualquer código:
 
 - [ ] Mesh Editor revisado pelo juiz; defeito de malha quebrada corrigido, com teste (leis 2 e 47). A conformidade de 23/12 não lista bug crítico aberto, mas esse relato é de possível perda de dados.
 - [ ] OpenGL fechado (lei 61). Em `CONFORMIDADE_LEIS.md` está "Parcial": sem tempo de GPU e com cerca de metade do FPS do Vulkan.
-- [ ] Lote atual não commitado (passes do renderizador, plano 15) compilado, testado e commitado por João.
+- [ ] Passes do renderizador (plano 15): compilados, testados e no commit `a0d1326`. Falta o commit que corrige o Mesh Editor.
 - [ ] Decisões D1 a D6 respondidas; D7 a D10 antes de ER e EG.
 - [ ] Pilar declarado por etapa (lei 4). **[inferência]** E2 a E4: editor utilizável e escala.
 - [ ] E0 medido.
@@ -281,6 +281,7 @@ Tudo marcado antes de qualquer código:
 | D8 | Chuva e neve podem usar o mapa de profundidade de cima, se ele ganhar no teste? | Sim |
 | D9 | Vegetação, água e nuvens entram no roteiro? Em que ordem? | Depois dos blocos F e G do plano 14; vegetação primeiro. Cada uma com plano próprio |
 | D10 | Aceita que o campo global não exista no OpenGL? | Sim, com o efeito caindo no modo simples e avisando |
+| D11 | Colisão de partículas por SDF: segundo sistema de partículas ou opção do atual? | **Decidido por João em 24/12:** opção de colisão do sistema atual, em `engine/particles`; sem segundo sistema. O SDF vai para `engine/sdf`, que ainda não existe; a base de hoje é `third_party/LightPrism/include/LightPrism/Sdf/Sdf.hpp`. O editor só liga a opção. |
 
 ## 10. Não verificado
 

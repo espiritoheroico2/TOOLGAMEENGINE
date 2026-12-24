@@ -9,15 +9,15 @@ editor::sui::Box gHierarchyRect;   // area do conteudo, em pixels da janela
 
 // Id do objeto para o modelo: geracao e indice juntos (um objeto apagado e recriado tem outro id).
 editor::hierarchy_model::Id hierarchyKey(tool::Entity e) {
-  return (static_cast<editor::hierarchy_model::Id>(e.generation) << 32) | e.index;
+  return editor::hierarchy_model::MakeId(e.index, e.generation);
 }
 
 }  // namespace
 
 tool::Entity hierarchyEntity(editor::hierarchy_model::Id id) {
   tool::Entity e{};
-  e.index = static_cast<decltype(e.index)>(id & 0xFFFFFFFFu);
-  e.generation = static_cast<decltype(e.generation)>(id >> 32);
+  e.index = editor::hierarchy_model::IndexOf(id);
+  e.generation = editor::hierarchy_model::GenerationOf(id);
   return e;
 }
 
@@ -254,7 +254,7 @@ editor::nodeui::Source nodeSource(Editor& ed) {
   namespace nm = editor::node_model;
   editor::nodeui::Source src;
   tool::World& w = ed.scene.world();
-  src.selected = w.alive(ed.selected) ? hierarchyKey(ed.selected) : 0;
+  src.selected = w.alive(ed.selected) ? hierarchyKey(ed.selected) : editor::hierarchy_model::NoId;
   if (!w.alive(ed.isolatedRoot)) return src;
   std::vector<nm::Link<tool::Entity>> all;
   w.eachEntity([&](tool::Entity e) {

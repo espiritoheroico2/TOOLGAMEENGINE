@@ -44,6 +44,8 @@ SpriteUI não depende de Dear ImGui. No editor da ToolEngine a migração termin
 - **Design System, Cor & Layout 2D (`Core`, `Layout`, `Fluent`)**: `ThemeTokens::Dark()`, `StyleScope`, `ConcentricRadius`, `ContainerSizeClass` (`Core/ThemeTokens.hpp`), `AdjustLightnessOklch` / `DeriveHoverColor` / `DerivePressedColor` (`ColorMix`), `GridLayout`, `PortalManager` / `ComputeSmartPopoverRect` (`Portal.hpp`) e `UIBuilder` (`Fluent/UIBuilder.hpp`).
 - **Tipografia MTSDF, Motion & UX (`Text`, `Animation`, `Widgets`)**: `MsdfAtlas` (`Text/MsdfAtlas.hpp`), `SpringPresets` / `TransitionSpec` / `StyleAnimator` (`Animation/Transitions.hpp`), `reducedMotion` / `radiusMd` em `UIConfig`, e `UxPrimitives.hpp` (`FocusTrap`, `RovingTabIndex`, `SafeTriangle`, `NumericScrubber` + `EvaluateMathExpression`, `CommandPalette`, `FocusVisualBridge`).
 
+**Sem uso no editor da ToolEngine em 23/12/2026** (existem e têm teste, salvo a exceção): `UxPrimitives.hpp`, `UIBuilder.hpp`, `Transitions.hpp`, `WindowChrome.hpp`, `Portal.hpp` (o `PortalManager` não tem teste), `TextLayoutCache.hpp`, `PointerSession.hpp`, `MsdfAtlas.hpp` e `RetainedGpuBuffer.hpp`.
+
 ## Ainda não implementado
 
 | Módulo | Estado |

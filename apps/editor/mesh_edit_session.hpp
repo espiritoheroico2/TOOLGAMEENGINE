@@ -189,7 +189,8 @@ inline bool meshPolyFlush(Editor& ed) {
   if (e == ed.selected) {   // trocou de objeto com edicao pendente: a selecao na tela ja e do objeto novo
     const auto* mr = ed.scene.world().alive(e) ? ed.scene.world().get<MeshRenderer>(e) : nullptr;
     const tool::Mesh* shown = mr ? ed.meshOf(*mr) : nullptr;
-    (void)shown; for (auto& s : ed.meshSel) s.clear();
+    if (shown) meshSelNone(ed, meshTopology(ed, *shown));
+    else for (auto& s : ed.meshSel) s.clear();
   }
   return true;
 }
@@ -320,9 +321,9 @@ inline void meshOpPreview(Editor& ed) {
   mesh_poly::PolyMesh p;
   const bool ok = meshOpApply(op, p, nullptr);
   polyShowMesh(ed, ed.meshRingOwner, ok ? p : op.start, true);
-  char buf[160];
-  std::snprintf(buf, sizeof buf, "Mesh Editor: %s %s  (drag or type a value, click/Enter = apply, Esc/right-click = cancel)",
-                meshOpName(op.kind), op.typed ? op.text.c_str() : std::to_string(op.amount).c_str());
+  char buf[256];
+  std::snprintf(buf, sizeof buf, T("Mesh Editor: %s %s  (drag or type a value, click/Enter = apply, Esc/right-click = cancel)"),
+                T(meshOpName(op.kind)), op.typed ? op.text.c_str() : std::to_string(op.amount).c_str());
   ed.statusLine = buf;
 }
 
@@ -390,7 +391,7 @@ inline bool meshOpEnd(Editor& ed, bool confirm) {
   if (!ok) { polyShowRing(ed, e); ed.statusLine = confirm ? "Mesh Editor: nothing to apply." : "Mesh Editor: operation cancelled."; return false; }
   polyShowRing(ed, e);   // tira a previa antes de guardar a selecao
   meshPolyCommit(ed, e, std::move(p), out.empty() ? nullptr : &out);
-  ed.statusLine = std::string("Mesh Editor: ") + meshOpName(kind) + " applied.";
+  ed.statusLine = std::string("Mesh Editor: applied: ") + T(meshOpName(kind));
   return true;
 }
 

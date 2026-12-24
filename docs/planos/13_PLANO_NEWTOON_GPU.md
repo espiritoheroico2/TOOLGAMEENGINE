@@ -1,139 +1,122 @@
-# 13 — Newtoon na GPU, com liga e desliga nas configurações
+# 13 — Newtoon na GPU (experimento, desligado por padrão)
 
-> **Estado conferido em 22/12/2026.** A ordem de trabalho atual está no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O texto abaixo mantém as decisões originais; números de linhas e "pendente" mais antigos valem menos que este quadro.
->
-> - Nada implementado: não existe `engine/physics_gpu`.
+> Reestruturado em 23/12/2026 no [modelo de plano](MODELO_DE_PLANO.md). Base: [estudo](../estudos/NEWTOON_GPU.md). Tabelas de buffers, passes e interface estão na [versão antiga](../finalizados/planos_antes_2026-12-23/13_PLANO_NEWTOON_GPU.md). Está **fora da fila** do [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). Conferido lendo o código; nada foi rodado.
 
-> Criado em 2026-12-22 por Claude (Opus) e Gemini Neon. Base: `docs/estudos/NEWTOON_GPU.md`.
-> **Revisão do Neon:** aprovado com ressalvas, já incorporadas. Fases 0 e 1 liberadas; a fase 2 só começa com o contrato da seção 3 conferido no código.
-> **Estado:** planejado. Nada implementado. O botão só entra na interface quando fizer efeito de verdade (fase 3).
+## 1. Objetivo
 
-## 1. O que o botão faz
+Ter milhares de corpos simples sem pesar na CPU. Com a opção desligada, o jogo fica exatamente como hoje.
 
-**"Newtoon on GPU"**, em Settings > Physics, desligado por padrão.
+## 2. É necessário?
 
-Ligado, ele não troca o motor inteiro. Ao apertar Play, cada corpo é classificado: os simples vão para a GPU e os demais continuam no Newtoon da CPU. A escolha vale até o Stop.
+**Ainda não se sabe.** A fase 0 decide. Se a CPU já bastar para a cena que o usuário quer, o plano para.
 
-| Vai para a GPU | Continua na CPU |
-|---|---|
-| Dinâmico, esfera ou caixa, opaco | Personagem, trigger, CCD, casco convexo ou malha |
-| Sem script e sem evento de colisão | Tem script, tool ou evento de colisão |
-| Sem pai nem filhos, escala uniforme | Faz parte de hierarquia ou tem gravidade própria |
-
-**O que muda para o jogo**, e precisa estar escrito no painel:
-
-- Scripts, raycast e triggers **não enxergam** os corpos da GPU.
-- Eles colidem com o cenário e são empurrados pelos corpos da CPU, mas **não empurram de volta**.
-- Na primeira versão não aparecem nos efeitos de ray tracing, porque a estrutura de RT é montada com posições da CPU.
-- Durante o Play não podem ser selecionados na Scene. Ao parar, tudo volta ao normal.
-
-## 2. Interface
-
-| Onde | Texto (inglês, com tradução pelo sistema atual) | Campo |
+| O que já foi medido (RX 6500 XT, estudo) | 10 mil esferas | 100 mil esferas |
 |---|---|---|
-| Settings > Physics | `Newtoon on GPU (experimental)` | `PhysicsSettings::gpuEnabled`, chave `gpuEnabled`, id `kPhysGpuEnabled = 230` |
-| Settings > Physics | `Max GPU bodies` (1.024 a 65.536; padrão 16.384) | `gpuMaxBodies`, id 231 |
-| Inspector > Physics | `Simulate on`: `Auto`, `CPU`, `GPU` | `PhysicsComp::simTarget`, chave `simTarget` |
-| Inspector, se não puder | `Using CPU: <reason>` | motivo dado pelo classificador |
-| Settings, durante o Play | `GPU bodies %d   awake %d   contacts %d   %.2f ms` | contadores lidos com atraso, sem travar |
+| Protótipo na GPU, sem esperar, Vulkan | 0,23 ms | 2,22 ms |
+| Newtoon na CPU | cerca de 9,3 ms | cerca de 56,9 ms |
 
-**Ordem de entrega:** a primeira versão tem só o botão, com escolha automática e limite fixo de 16.384 corpos. `Simulate on` e `Max GPU bodies` vêm depois (fase 3b), se o uso real pedir.
+A comparação não é justa: o protótipo só tem esferas iguais, sem rotação, sem repouso, sem raycast e sem eventos. Com caixas empilhadas, o Newtoon levou cerca de 3,5 ms (1.000) e 5,9 ms (3.000). Falta medir a GPU **junto com o render**.
 
-Chave ausente na cena vale desligado ou `Auto`, então cenas antigas abrem iguais. O botão também entra em `settings.get/set` e no MCP. Sem suporte (CPU ou OpenGL), aparece desabilitado com o motivo.
+## 3. Estado real
 
-## 3. Arquitetura
-
-Módulo novo `engine/physics_gpu` (`tool::physics_gpu`). O Newtoon não passa a depender de GPU.
-
-```
-Play -> classificador -> corpos simples -> buffers da GPU
-                      -> demais corpos  -> Newtoon (CPU)
-
-A cada passo fixo:
-  Newtoon (CPU) -> cópias cinemáticas perto dos corpos da GPU
-  GPU: prever -> grade -> contatos (N vezes) -> velocidade e repouso
-
-A cada quadro desenhado, mesmo sem passo de física:
-  GPU: interpolar poses -> gravar instâncias e bounds -> culling
-Desenho: sombras, prepasso e passe opaco leem o buffer já atualizado
-```
-
-**Saída.** O estudo sugeria a cena do `--gpu-motion`. Conferindo o código, ela só cobre o passe opaco, sem sombra nem prepasso. O destino certo é o buffer persistente do **Entity Manager**, que já alimenta sombras, prepasso e opaco. A física grava nas posições reservadas no Play, antes do culling.
-
-**Contrato com o Entity Manager** (fechar antes da fase 2, lendo o código atual):
-
-1. Os slots dos corpos da GPU ficam fixos do Play ao Stop: nada de compactar ou mudar de lugar.
-2. A sincronização por versão da CPU pula essa faixa. Se o buffer crescer, o conteúdo da GPU é copiado, nunca regravado pela CPU.
-3. A GPU grava também os bounds usados no culling da câmera e das sombras. Sem isso, um corpo que se move some da imagem.
-4. Há barreira de escrita para leitura entre a física, o culling e cada passe de desenho.
-
-**Movimento suave.** O passo é fixo; o shader interpola entre a pose anterior e a atual. A pose anterior também alimenta os vetores de movimento.
-
-### Dados
-
-| Buffer | Conteúdo | Por corpo | 16 mil corpos |
-|---|---|---|---|
-| `BodyState` (dois, alternados) | posição, massa inversa, rotação, velocidades | 64 B x 2 | 2 MB |
-| `BodyPrev` | pose anterior | 32 B | 0,5 MB |
-| `BodyProps` | forma, atrito, quique, amortecimento, slot de instância | 48 B | 0,75 MB |
-| `Grid` | contagem, início e lista ordenada | — | cerca de 1 MB |
-| `WorldPrims` | estáticos e cópias cinemáticas | 64 B cada | 0,25 MB com 4 mil |
-| `Stats` | acordados, contatos, estouro | — | 64 B |
-
-### Passes
-
-| Passe | Buffers |
+| Item | Situação |
 |---|---|
-| Prever posição | 3 |
-| Limpar, contar, somar e espalhar na grade | 1 a 3 |
-| Resolver contatos (repetido por iteração) | 7: estado lido, estado escrito, props, início, lista, cenário, stats |
-| Velocidade e repouso | 4 |
-| Gravar instâncias | 4 |
+| `engine/physics_gpu`, opção na interface | Não existem |
+| Protótipo de esferas | `tests/gpu_sphere_physics_bench.cpp`, sem `add_test` |
+| Versão dividida CPU/GPU | Testada e descartada (`tests/hybrid_physics_bench.cpp`) |
+| Determinismo da CPU | Há teste com 600 corpos (`tests/test_newtoon_determinism.cpp`) |
+| Zonas de física no Profiler | Existem (`Physics simulation` e subzonas) |
 
-O limite é 8 por pipeline no Vulkan da AMD. O passe de contatos usa 7 porque cada corpo soma só as próprias correções, em variáveis locais. Se o solver passar a gravar também no vizinho, a soma atômica pede mais um buffer e chega ao limite.
+## 4. Fora do escopo
 
-### Solver
+Melhorias do Newtoon na CPU (dormir pilhas, alocações, AVX2): [plano 04](04_PLANO_ECS_FISICA_E_ESCALA.md) e seção 10 do estudo. Tecido e cabelo: [plano 17](17_PLANO_CABELOS.md). Eventos da GPU para scripts: não planejado.
 
-Jacobi/XPBD com subpassos, grade por hash e atrito. Repouso por corpo, com exigência de vizinhos lentos, porque ilhas não portam bem. As contribuições são somadas em ponto fixo, como no protótipo, para o resultado não depender da ordem. Isso só vale sem estouro: ao descartar contatos, a escolha depende da ordem na grade, e a repetição idêntica deixa de ser garantida.
+## 5. Depende de
 
-**Limite conhecido:** pilhas altas de caixas ficam mais firmes no Newtoon da CPU. O alvo da GPU é quantidade (detritos e objetos soltos), não torres.
+Plano 14 concluído, decisões D1 e D2, e o resultado de cada portão.
 
-## 4. Quando algo dá errado
+## 6. Etapas e portões
 
-- **Sem compute:** todos os corpos ficam na CPU, com um aviso no Console.
-- **Corpos demais:** o excedente fica na CPU já no Play.
-- **Contatos demais num passo:** a GPU descarta o excesso, conta e avisa. Nunca aumenta o trabalho sem limite.
-- **Tempo acima do orçamento:** avisa e reduz subpassos até o mínimo. A troca de volta para a CPU só acontece no próximo Play, porque migrar no meio exigiria leitura da GPU e causaria travada.
+| Ordem | Fase | Tam. | Vai se | Não vai se |
+|---:|---|---|---|---|
+| 1 | **0a. A CPU basta?** | P | Física passa do teto de D2 na cena alvo | Cabe no teto: **o plano para** |
+| 2 | **0b. Sobra GPU?** | P | Folga de 1,5 ms ou mais no p95 | Sem folga: a física pioraria o FPS |
+| 3 | 1. Solver com qualidade, só em `tests/` | G | Atende tempo e qualidade | Passa de 4 ms depois de otimizar |
+| 4 | 2. Módulo e desenho | G | Sombra e culling corretos, sem vazamento | Quebra o caminho normal do Entity Manager |
+| 5 | 3. Botão | M | Desligado é igual a antes | — |
 
-## 5. Fases
+Guardadas: 3b (`Simulate on` por objeto e limite de corpos), só se alguém precisar escolher; 4 (terreno), só com uso real.
 
-| Fase | Entrega | Aceite | Parar se |
-|---|---|---|---|
-| **0. Medir com o render** | Protótipo atual rodando junto com a cena Main | Folga de 1,5 ms ou mais de GPU no p95, com 10 mil corpos | Não houver folga: a física pioraria o FPS |
-| **1. Solver com qualidade** | Rotação, atrito, repouso, esfera, caixa, plano e caixas estáticas, só em `tests/` | 10 mil corpos em até 3 ms; sobreposição abaixo de 5% (esferas) e 2% (caixas); 90% dormindo em 5 s; nenhum NaN; nada atravessa o chão; três execuções idênticas (sem estouro de contatos) | Passar de 4 ms depois de otimizar |
-| **2. Módulo e desenho** | `engine/physics_gpu`, faixa reservada no Entity Manager, cenário e cópias cinemáticas (até 512 por passo) | 20 mil corpos em até 2 ms por passo com 90% dormindo, e o tempo com todos acordados registrado; sombra e culling corretos; 20 ciclos de Play e Stop sem vazar memória | Quebrar o caminho normal do Entity Manager |
-| **3. Botão** | `Newtoon on GPU`, contadores, console, MCP, tradução e testes de interface | Desligado: mesma imagem e mesmo tempo de antes. Ligado: contadores batem com a GPU. OpenGL cai para a CPU com aviso | — |
-| **3b. Ajustes finos** | `Simulate on` por objeto e `Max GPU bodies` | Cena antiga abre igual; o motivo do uso da CPU aparece no Inspector | Ninguém precisar escolher por objeto |
-| **4. Terreno** (adiada) | Colisão com heightfield | 10 mil corpos em 512 x 512, sem atravessar, até 0,5 ms a mais | Não houver uso real |
+## 7. Decisões do usuário
 
-**Cenário antes do botão:** sem chão para colidir, o botão não teria utilidade.
+| Decisão | Recomendação | Consequência |
+|---|---|---|
+| D1. Que corpos vão para a GPU | Só **visuais** (detritos, com emissor próprio), como o estudo | A alternativa do plano antigo classifica `PhysicsComp`: mais automática, mas scripts e raycast deixam de ver corpos do jogo sem o usuário pedir |
+| D2. Cena alvo e teto de CPU | 5 mil corpos ativos; física até 3 ms no p95 | Define se o plano continua |
+| D3. Levar ao pilar "escala comprovada" (lei 4) | Só depois da fila do plano 14 | Enquanto isso, nada de código |
 
-**Fora do plano:** devolver eventos para scripts com atraso. Só faz sentido se surgir um uso concreto.
+## 8. O que o botão promete
 
-## 6. Testes
+`Newtoon on GPU (experimental)`, em Settings > Physics, desligado. A escolha vale do Play ao Stop. O painel diz: corpos da GPU não são vistos por scripts, raycast nem triggers; não empurram os da CPU; não entram no ray tracing na primeira versão; não podem ser selecionados no Play. Sem compute (modo CPU ou OpenGL, que não tem compute no renderizador), o botão fica desabilitado com o motivo.
 
-- `tests/physics_gpu_test.cpp`: fases 1 e 2, em D3D12 e Vulkan, com validação ligada.
-- Classificador: um teste por motivo de exclusão. É código puro, sem GPU.
-- Selftest: leitura e gravação das chaves, cena antiga e estado do botão sem suporte.
-- Medição ligado e desligado: média, p99, tempo de GPU e memória, 3 rodadas por cena.
+## 9. Fichas
 
-## 7. Dependências e riscos
+### F0. Medir (portões 0a e 0b)
 
-- **Vulkan no editor:** a queda de 22/12 teve a causa encontrada e corrigida (plano 12, etapa 2). As tabelas da física na GPU seguem a mesma regra: registro 0 neutro, índice sempre válido e estado em bit separado.
-- **Medir com o Radeon Anti-Lag desligado.** Ele distorce o tempo de quadro na máquina de desenvolvimento (plano 12, etapa 2) e invalidaria a fase 0.
-- **Sem compute assíncrono:** a física ocupa a mesma fila do desenho. Com o RT ligado a GPU já é o gargalo.
-- **Ganhos na CPU** (seção 10 do estudo) continuam valendo e ajudam todos os corpos, inclusive os que nunca irão para a GPU.
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Responder "vai" ou "não vai" aos dois portões |
+| Por que agora | Sem estes números, todo o resto é aposta |
+| Arquivos | Nenhum da engine muda. Usa `ecs.spawn ... physics=1`, `perf.snapshot`, `perf.bench` e o protótipo |
+| Passos | 1. **Usuário confirma o Radeon Anti-Lag desligado** (ligado, a cena Main caiu de cerca de 125 para 43 FPS). 2. Cena alvo com 1, 3, 5 e 10 mil corpos. 3. Zona de física no p50 e p95, com corpos acordados e depois dormindo, duas rodadas. 4. Aplicar o portão 0a. 5. Se passar: rodar o protótipo junto com a cena Main e medir a folga |
+| Testes | Não se aplica: só medição |
+| Medição | D3D12 e Vulkan. Antes: tabela da seção 2, que não separa corpos acordados na mesma cena |
+| Aceite | Tabela no estudo e decisão escrita |
+| Riscos | Caixas que dormem escondem o custo; medir os dois estados |
+| Como reverter | Não se aplica |
+| Leis | 4, 74, 79 |
 
-## 8. Divisão do trabalho
+### F1. Solver com qualidade
 
-Opus e Neon definem contratos e revisam. Helium e Hydrogen programam em arquivos separados: shaders, módulo C++ e interface. Claude compila, mede e aprova cada fase.
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Esfera e caixa com rotação, atrito e repouso, no chão e em caixas estáticas |
+| Por que agora | Só depois de F0 dizer "vai" |
+| Arquivos | Só `tests/`: novo `tests/physics_gpu_test.cpp` e shaders do protótipo |
+| Passos | 1. Testes de sanidade. 2. Grade por hash. 3. Contatos Jacobi/XPBD com subpassos ([artigo XPBD](https://matthias-research.github.io/pages/publications/XPBD.pdf); o PDF não pôde ser lido nesta revisão: não verificado). 4. Rotação e atrito. 5. Caixas. 6. Repouso por corpo. 7. Somas em ponto fixo, como no protótipo. 8. No máximo 8 storage buffers por pipeline no Vulkan AMD |
+| Testes | Sem NaN; nada atravessa o chão; 3 execuções idênticas sem estouro de contatos; sobreposição até 5% (esferas) e 2% (caixas); 90% dormindo em 5 s. Falham antes: com 10 mil esferas o protótipo tem 6,4% de sobreposição, e não tem caixas |
+| Medição | 10 mil corpos em até 3 ms, D3D12 e Vulkan, com validação |
+| Aceite | Todos os testes e a meta; senão, parar acima de 4 ms |
+| Riscos | Pilhas altas ficam moles; o alvo é quantidade, não torres |
+| Como reverter | Apagar o teste; a engine não mudou |
+| Leis | 75, 103 |
+
+### F2. Módulo e desenho
+
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | `engine/physics_gpu` desenhando 20 mil corpos sem leitura de volta |
+| Por que agora | Só depois de F1 |
+| Arquivos | Novo `engine/physics_gpu`; `entity_manager.hpp` e a cópia na GPU; culling e sombras. O Newtoon não passa a depender de GPU |
+| Passos | 1. **Fechar o contrato lendo o código.** Hoje o Entity Manager remove trocando com o último, então o índice denso muda: é preciso uma faixa reservada ou uma tabela. 2. A sincronização da CPU pula a faixa. 3. A GPU grava instâncias e limites de culling. 4. Barreiras entre física, culling e desenho. 5. Interpolar entre a pose anterior e a atual. 6. Cenário e até 512 cópias cinemáticas |
+| Testes | `physics_gpu_slot_survives_removal`; corpo em movimento continua visível e com sombra; 20 ciclos de Play/Stop sem crescer memória. Falham antes: o módulo não existe |
+| Medição | 20 mil corpos em até 2 ms por passo com 90% dormindo; registrar também todos acordados. Sem compute assíncrono, divide a fila com o desenho |
+| Aceite | Imagem certa em D3D12 e Vulkan; cena sem corpos de GPU igual a antes |
+| Riscos | Corpo sumir por limite de culling antigo; contatos demais: descartar, contar e avisar com `TOOL-xxx` |
+| Como reverter | Módulo fora do build; faixa reservada vazia |
+| Leis | 16, 28, 45, 68 |
+
+### F3. Botão
+
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Ligar e desligar pelo usuário, com contadores |
+| Por que agora | O botão só entra quando fizer efeito de verdade |
+| Arquivos | `project.hpp` (`PhysicsSettings`, chave `gpuEnabled`), `settings_panel.hpp`, console `settings.get/set`, tradução. Novo arquivo para a classificação |
+| Passos | 1. Teste de cena antiga. 2. Chave, ausente = desligado. 3. Caixa em Settings com o texto da seção 8. 4. Contadores lidos com atraso. 5. Excedente e falta de suporte ficam na CPU, com aviso |
+| Testes | `physics_gpu_old_scene_is_off`; um teste por motivo de exclusão (código puro); botão desabilitado em OpenGL. Falham antes |
+| Medição | Ligado e desligado: média, p99, GPU e memória, 3 rodadas. Desligado: igual a antes, dentro da variação |
+| Aceite | Contadores batem com a GPU; OpenGL cai para a CPU com aviso; MCP lê a chave |
+| Riscos | Usuário achar que o jogo quebrou: o painel explica os limites |
+| Como reverter | Opção desligada é o padrão |
+| Leis | 7, 28, 67, 126 |

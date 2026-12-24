@@ -84,7 +84,7 @@ editor::statusbar::Info statusBarInfo(Editor& ed) {
   info.entities = ed.scene.world().liveCount();
   info.errors = tool::debug().count(tool::Severity::Error);
   info.warnings = tool::debug().count(tool::Severity::Warning);
-  info.statusLine = ed.statusLine;
+  info.statusLine = editor::translateMessage(ed.statusLine);
   info.language = editor::I18n::get().code();
   if (ed.gpuDev) { info.shaderPending = ed.gpuDev->pendingShaderCompiles(); info.shaderDone = ed.gpuDev->doneShaderCompiles(); }
   return info;

@@ -4,8 +4,13 @@ Os demais concluídos foram arquivados em `C:\Notused\docs\` (lista em `C:\Notus
 
 | Documento | Escopo | Por que fica |
 |---|---|---|
+| [02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md](02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md) | GI por sondas e DDGI na GPU | medições antigas; falta só `GiTemporal`, no plano 08 |
+| [07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md](07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md) | Rota do Gemini para GI, Sprite e animação | regras e pedido original; os lotes abertos estão nos planos 08, 09 e 10 |
+| [15_PLANO_PASSES_DO_RENDERIZADOR.md](15_PLANO_PASSES_DO_RENDERIZADOR.md) | Efeitos do renderizador em arquivos próprios | contrato dos passes; o resto está no plano 03 |
 | [35_PLANO_V09.md](35_PLANO_V09.md) | Plano histórico da versão 0.9 com tarefas F1–F5 conferidas e concluídas no código | abertos: F6–F9, M1–M10, D2–D8 (conferir antes) |
 | [48_SSR_HIBRIDO_PLANO.md](48_SSR_HIBRIDO_PLANO.md) | Revisão técnica e execução inicial de SSR híbrido Light Prism (`assets/shaders/hlsl/ssr.hlsl`) | SSR híbrido e mundo espelhado não implementados |
 | [80_WORLD_BUILDER_PLANO.md](80_WORLD_BUILDER_PLANO.md) | World Builder Lote 1 (`wb.build`/`wb.rebuild`/`wb.clear`/`wb.stats`/`wb.lock_statics`) com isolamento de Undo/Save/Play | referência da arquitetura do World Builder |
 | [81_WORLD_BUILDER_FASE2_IA.md](81_WORLD_BUILDER_FASE2_IA.md) | World Builder Fase 2: núcleo reutilizável de IA em ECS (`engine/ai`, tráfego, pedestres e integração headless/editor) | referência do núcleo de IA; regras R01… citadas no código |
 | [SPRITEUI_NA.md](SPRITEUI_NA.md) | Auditoria técnica estática e plano de evolução original do `third_party/SpriteUi` (referência histórica pré-Etapas 0–5) | recomendações abertas; o plano 09 manda ler |
+
+**Versões dos planos anteriores à reestruturação de 23/12/2026:** pasta [`planos_antes_2026-12-23/`](planos_antes_2026-12-23/). Só para consulta; valem os de `docs/planos/`.

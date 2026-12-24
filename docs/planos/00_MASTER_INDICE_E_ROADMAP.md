@@ -1,44 +1,59 @@
-# 00 — Master Índice e Roadmap do ToolEngine
+# 00 — Índice dos planos
 
-> **Fonte Única de Verdade (Single Source of Truth)** para o planejamento ativo em `docs/planos/`.
-> Criado em `2026-12-14` após consolidação dos documentos `00`–`83` e exclusão do que já foi executado (o que ainda se consulta está em [`docs/finalizados/`](../finalizados/README.md); foram arquivados, entre outros,  os Planos **84–88**).
+> Reestruturado em 23/12/2026. **A ordem de trabalho está só no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md).** Este arquivo diz o que cada plano cobre. Todo plano segue o [modelo](MODELO_DE_PLANO.md). A [versão antiga](../finalizados/planos_antes_2026-12-23/00_MASTER_INDICE_E_ROADMAP.md) foi guardada.
 
----
+## 1. Os três pilares (lei 4)
 
-## 1. Planos ativos (`00`..`05` e `07`..`17`)
+Render estável em várias APIs, editor utilizável e escala comprovada. O que não serve a um deles espera uma decisão do usuário.
 
-Os planos `00` a `05` são a consolidação de 14/12; os planos `07` a `17` vieram depois. Os estados foram conferidos no código em 22/12/2026; o detalhe está no topo de cada plano.
+## 2. Planos
 
-| Ordem | Documento | Prioridade | Escopo Consolidado | Estado |
-|---|---|---|---|---|
-| **00** | [`00_MASTER_INDICE_E_ROADMAP.md`](00_MASTER_INDICE_E_ROADMAP.md) | **Governança** | Índice mestre, dependências entre frentes, critérios globais de aceite e ponte para documentos finalizados/legados. | **Ativo** |
-| **01** | [`01_AUDITORIA_ENGENHARIA_E_REFATORACAO_EDITOR.md`](01_AUDITORIA_ENGENHARIA_E_REFATORACAO_EDITOR.md) | **#1 — Fundação** | Auditoria de engenharia de software do Editor/Core, quebra de *God Files* em TUs `.cpp`, sub-contextos explícitos, Undo/Redo delta com *merge*, `ActionRegistry`, contratos de erro (`Result`), observabilidade unificada, versionamento de schema e higiene de build/UI. | **Ativo**: split em `.cpp` pendente (22/12) |
-| **02** | [`02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md`](02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md) | **#2 — Iluminação & GI** | Correções de vazamento/estabilidade de GI, evolução de DDGI em compute GPU, controles de qualidade/orçamento da Light Prism, paridade DXR/LightPrism e fechamento das etapas pendentes de iluminação. | **Ativo**: DDGI em GPU feito; o restante segue no 08 (22/12) |
-| **03** | [`03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md`](03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) | **#3 — GPU & Shaders** | Decomposição de `gpu_renderer.hpp` (5.574 linhas em 23/12; 4.812 no baseline), RenderGraph declarativo com aliasing transiente, pipeline *GPU-driven* (`ExecuteIndirect` / `BatchCB` / Hi-Z em sombras), fonte única HLSL/GLSL, paridade OpenGL/D3D12 e upscalers. | *Parcial; RenderGraph e OpenGL abertos (22/12)* |
-| **04** | [`04_PLANO_ECS_FISICA_E_ESCALA.md`](04_PLANO_ECS_FISICA_E_ESCALA.md) | **#4 — ECS & Física** | Escala para 100k–1M entidades (`World`/arquétipos, `em_sync`, streaming de regiões), solver/broadphase/sleep por ilha no Newtoon, partículas ECS GPU no editor e runtime de IA do World Builder (`engine/ai`). | *Parcial (22/12)* |
-| **05** | [`05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md`](05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md) | **#5 — Ferramentas & Backlog** | PolyMesh/UV no Mesh Editor, Sprite Editor/2D completo, Shader Nodes conectado a materiais `.tmat`, animação esqueletal/Importador glTF-FBX, scripting por arquivo, multitouch, IA local e plataformas futuras. | *Parcial (22/12)* |
-| **07** | [`07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md`](07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md) | **Rota Gemini** | Ordem e regras para executar os planos 08, 09 e 10 com Neon e Hydrogen. | *Lotes 0, 1, 2a e 2b feitos; 3 parcial (22/12)* |
-| **08** | [`08_PLANO_GI_LIGHTPRISM_V2.md`](08_PLANO_GI_LIGHTPRISM_V2.md) | **GI Light Prism v2** | LP-GI 3.0 e melhorias no GI do RT. | *Parcial: espaçamento e reinício de sondas feitos; filtro temporal e gamma pendentes (22/12)* |
-| **09** | [`09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md`](09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md) | **Sprite e Sprite Editor** | Sprite branco (corrigido também na GPU em 23/12) e editor novo sobre o SpriteUI. | *Parcial: lote 1 feito; editor novo pendente (22/12)* |
-| **10** | [`10_PLANO_ANIMACAO.md`](10_PLANO_ANIMACAO.md) | **Animacao** | Timeline, glTF com ossos, skinning GPU, API de script. | *Planejado; nada dos lotes novos (22/12)* |
-| **11** | [`11_PLANO_MCP_FERRAMENTAS.md`](11_PLANO_MCP_FERRAMENTAS.md) | **MCP e ferramentas** | Expansão da ponte MCP: mais comandos e acesso aos scripts. | *Lote 1 feito; lotes 2 a 4 pendentes (22/12)* |
-| **12** | [`12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md`](12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) | **Arquitetura** | Ordem e critérios das 10 etapas, a partir das duas auditorias externas. | *Etapas 1 e 2 escritas; Etapa 3 parcial (22/12)* |
-| **13** | [`13_PLANO_NEWTOON_GPU.md`](13_PLANO_NEWTOON_GPU.md) | **Física** | Física simples na GPU, com botão "Newtoon on GPU" em Settings e escolha por objeto. | *Planejado, sem código (22/12)* |
-| **14** | [`14_PLANO_PENDENCIAS_E_ESTABILIDADE.md`](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) | **Ordem atual** | Pendências, estabilidade e travadas. | *Em execução; inclui as duas auditorias de 22/12, conferidas no código* |
-| **15** | [`15_PLANO_PASSES_DO_RENDERIZADOR.md`](15_PLANO_PASSES_DO_RENDERIZADOR.md) | **Render graph** | Passes de efeito fora do `gpu_renderer.hpp`. | *Integrado; imagens idênticas e tempo igual (23/12)* |
-| **16** | [`16_ESTUDO_SDF.md`](16_ESTUDO_SDF.md) | **Estudo** | Signed Distance Field: usos, custos e etapas. Revisão 2 (23/12) avalia a proposta de VFX, vegetação, clima e volumetria. | *Só estudo; espera decisões D1 a D10 do usuário* |
-| **17** | [`17_PLANO_CABELOS.md`](17_PLANO_CABELOS.md) | **Estudo e plano** | Cabelo em mechas, fios no zoom e física em cinco níveis. | *Não liberado para produção; espera decisões do usuário* |
+| Plano | É dono de | Situação |
+|---|---|---|
+| [14 — Ordem de trabalho](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) | Fila, medições pendentes e base | Em execução |
+| [01 — Editor](01_AUDITORIA_ENGENHARIA_E_REFATORACAO_EDITOR.md) | Divisão do código do editor | Em execução |
+| [03 — Renderizador](03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) | Passes, render graph, HDR e shaders | Em execução |
+| [04 — ECS e física](04_PLANO_ECS_FISICA_E_ESCALA.md) | Escala, colisões e junções | Na fila |
+| [05 — Ferramentas](05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md) | Mesh Editor, prefabs, exportação | Na fila |
+| [08 — GI](08_PLANO_GI_LIGHTPRISM_V2.md) | Iluminação global | GI antigo da CPU removido em 23/12, falta ver na tela; resto na fila |
+| [09 — Sprite](09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md) | Sprite e Sprite Editor | Perda de pintura corrigida no código em 23/12, falta ver na tela; resto depois |
+| [10 — Animação](10_PLANO_ANIMACAO.md) | Linha do tempo, esqueleto e API de script | Pivô do sprite e leitura do glTF (14, H6) liberados; o resto parado pela lei 5 |
+| [11 — MCP](11_PLANO_MCP_FERRAMENTAS.md) | Comandos para agentes externos | 39 dos 131 comandos do catálogo; resto na fila |
+| [12 — Arquitetura](12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) | Registro das 10 etapas e das medições de base | Consulta; o trabalho aberto está em 01, 03, 08 e 14 |
+| [13 — Física na GPU](13_PLANO_NEWTOON_GPU.md) | Experimento, desligado por padrão | Depois do 14 |
+| [16 — SDF](16_ESTUDO_SDF.md) | Estudo | Colisão de partículas com decisão de 24/12 (opção do sistema atual); o resto espera o usuário |
+| [17 — Cabelos](17_PLANO_CABELOS.md) | Estudo | Espera o usuário |
+| [18 — Deformação de malha](18_ESTUDO_DEFORMACAO_DE_MALHA.md) | Deformação de malha como componente opcional por objeto, nunca nativo de toda malha (decisão de 24/12) | Estudo pronto (24/12), com microteste fora da engine; nada implementado. Faltam seis decisões do usuário |
 
-**Planos acrescentados depois:** [07](07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md), [08](08_PLANO_GI_LIGHTPRISM_V2.md), [09](09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md), [10](10_PLANO_ANIMACAO.md), [11](11_PLANO_MCP_FERRAMENTAS.md), [12](12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md), [13](13_PLANO_NEWTOON_GPU.md) e [14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). **A ordem de trabalho atual está no plano 14**; o 12 detalha as etapas de arquitetura.
+Arquivados em 23/12, com aceite do usuário: [02](../finalizados/02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md), [07](../finalizados/07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md) e [15](../finalizados/15_PLANO_PASSES_DO_RENDERIZADOR.md).
 
-> **Nota sobre dependência estrutural:** O **Plano 01 (Prioridade #1)** é pré-requisito de produtividade e segurança para os Planos 02–05. Isolar `editor_state.hpp`, `selftest.hpp` e os painéis em `.cpp` dedicados elimina cascatas de recompilação (`/LTCG` / `CMAKE_INTERPROCEDURAL_OPTIMIZATION`) e cria as fronteiras limpas necessárias para evoluir renderização, ECS e ferramentas sem regressões cruzadas.
+## 3. Quem depende de quem
 
-### Pendências herdadas de documentos arquivados (22/12/2026)
+```mermaid
+flowchart LR
+    T["14: olhar na tela"] --> M["05: Mesh Editor"]
+    T --> R["03: geometria, sombras, reflexos"]
+    R --> E["01: renderScene em passos"]
+    R --> Q["14: medições e base"]
+    Q --> S["04: escala"]
+    Q --> O["14 H6: ossos do glTF"]
+    O --> A["10: animação"]
+    R --> X["16 e 17, se aprovados"]
+```
 
-Sem dono em outro plano; detalhes na seção "Referência herdada" do [`BOOK.md`](../../BOOK.md).
+## 4. Pronto quer dizer
+
+1. Autoteste e `ctest` sem nenhuma falha, no binário final.
+2. Conferido na tela, nas APIs que o recurso usa.
+3. Medido antes e depois, quando mexe em desempenho.
+4. Documentos atualizados no mesmo bloco, com o que não foi verificado.
+
+## 5. Pendências herdadas de documentos antigos
+
+Não foram conferidas de novo em 23/12. Cada uma só entra na fila quando o plano dono provar que é necessária.
 
 - Física: malha triangular estática, `SphereCast`/`BoxCast`/`CapsuleCast` e colisor cápsula (nenhum existe no código).
-- Texturas: compressão offline BC7/BC5 ou KTX2 na exportação.
+- Texturas: BC1, BC4 e BC7 já existem no editor e na exportação (23/12). KTX2 só se o usuário quiser.
 - Oclusão por GPU: medir CPU × GPU (`--ecs-mover` e `--instances`, `TOOL_GPU_TIMERS=1`); cobrir sombra, prepasso, emissão e `--gpu-motion`; testar em D3D12.
 - ECS: medir de novo o quadro de movers 100k/50k com a máquina ociosa.
 - Partículas: `compactDead()` serial, reserva de memória por emissor, medições de escala, fluido e passo na GPU.
@@ -46,31 +61,7 @@ Sem dono em outro plano; detalhes na seção "Referência herdada" do [`BOOK.md`
 
 ---
 
-## 2. Roadmap Estratégico e Portões de Avanço
-
-```mermaid
-flowchart LR
-    P1["01 Fundação: Editor, Core,<br/>TUs .cpp, Undo Delta, Erros & Telemetria"] --> P2["02 GI / DDGI &<br/>Controles Light Prism"]
-    P1 --> P3["03 RenderGraph Declarativo,<br/>Split gpu_renderer & Shaders"]
-    P2 --> P3
-    P1 --> P4["04 Escala ECS, Física<br/>Newtoon & IA / Partículas"]
-    P3 --> P4
-    P1 --> P5["05 Ferramentas de Editor,<br/>2D/Mesh/ShaderGraph & Futuro"]
-    P3 --> P5
-    P4 --> P5
-```
-
-| Fase do Roadmap | Plano | Meta Objetiva | Portão de Saída (Critério Mensurável) |
-|---|---|---|---|
-| **Marco 1 — Base Sólida** | **01** | Eliminar *God Files* do editor em headers, introduzir `ICommand` delta + `ActionRegistry`, `Result<T, Error>`, telemetria hierárquica e fechar dívidas abertas de Settings/Frame Pacing/Higiene. | Build incremental de UI/editor em segundos (sem rebuild total); `--selftest` modular verde; 0 avisos `LNK C4743` / `C4456` / `C4457`; fuzz de `.scene.json`/`.ntbc` sem crashes. |
-| **Marco 2 — Iluminação Sólida** | **02** | Estabilizar DDGI/Sondas, controle de orçamento e qualidade RT/GI sem *light leaking* ou stalls de BVH/TLAS. | `perf.bench` e `perf.soak` estáveis em D3D12 e Vulkan dentro do orçamento de quadro; paridade visual validada entre modos. |
-| **Marco 3 — GPU End-to-End** | **03** | Dividir `gpu_renderer.hpp`, adotar RenderGraph declarativo com aliasing, unificar pipeline de shaders e fechar lacunas OpenGL/D3D12/FSR/XeSS. | `gpu_test` 100% verde em D3D12, Vulkan e OpenGL; `occlusion_gpu_vulkan` sem intermitência; `BatchCB`/Hi-Z/culling unificados. |
-| **Marco 4 — Escala de Simulação** | **04** | Escalar `World` + `EntityManager` + `Newtoon` + `particles_ecs` + `engine/ai` para dezenas/centenas de milhares de objetos sem picos > 16,67 ms. | `--ecs 100000` e `wb.build` medidos com perfil estável e 0 alocações por tick em estado estacionário. |
-| **Marco 5 — Produção & Ferramentas** | **05** | Completar fluxos autorais (PolyMesh/UV, Sprite/2D, `.tmat` + Shader Nodes, animação esqueletal, scripts por arquivo, multitouch). | Fluxos ponta a ponta testados no editor real + suíte automatizada por domínio. |
-
----
-
-## 3. Histórico Concluído e Arquivado (`docs/finalizados/`)
+## 6. Histórico Concluído e Arquivado (`docs/finalizados/`)
 
 O que foi executado está no [`BOOK.md`](../../BOOK.md) e no `docs/livro/Engine_Book.docx`; os poucos documentos que ainda servem estão em [`docs/finalizados/README.md`](../finalizados/README.md). Os marcos abaixo **já estão entregues no código** e **não devem ser reabertos** como pendências neste roadmap:
 
@@ -84,14 +75,14 @@ O que foi executado está no [`BOOK.md`](../../BOOK.md) e no `docs/livro/Engine_
 
 ---
 
-## 4. Mapeamento dos Documentos Legados (`docs/planos/`)
+## 7. Mapeamento dos Documentos Legados (`docs/planos/`)
 
-Os documentos anteriores (`00_CHECKLIST.md`, `00_PENDENCIAS_1_0.md`, `00_ROADMAP.md`, `01`–`83`) passam a atuar apenas como **histórico de referência / origem de requisitos**. Nenhuma nova tarefa deve ser adicionada a eles; itens ainda abertos foram destilados para os Planos `01`–`05`:
+Os documentos anteriores (`00_CHECKLIST.md`, `00_PENDENCIAS_1_0.md`, `00_ROADMAP.md`, `01`–`83`) passam a atuar apenas como **histórico de referência / origem de requisitos**. Nenhuma nova tarefa deve ser adicionada a eles; itens ainda abertos foram destilados para os Planos `01`–`05` (o 02 foi arquivado; ver o 08):
 
 | Documentos de Origem | Destino no Novo Planejamento |
 |---|---|
 | `01_FALHAS_E_AVISOS_ENGINE.md`, `03_DESEMPENHO_EDITOR.md`, `04_PENDENCIAS_EDITOR.md`, `11_USABILIDADE_SPRITEUI.md`, `14_LIMPEZA_DO_REPOSITORIO.md`, `16_ANALISE_USABILIDADE.md`, `18_REVISAO_SETTINGS.md`, `39_SPRITEUI_E_SPRITE_RENDERER.md`, `41_TAREFAS_PEQUENAS.md`, `44_LISTA_PROBLEMAS_REFATORACAO.md`, `46_OTIMIZACAO_SPRITEUI.md`, `52_REFINAMENTO_ARQUITETURA.md`, `57_VISTORIA_ARQUITETURA.md`, `60_ORGANIZACAO_E_LIMPEZA.md`, `64_ARQUITETURA_FPS.md`, `65_FRAME_PACING.md`, `73_REVISAO_ARQUITETURA_2026-12-09.md`, `78_PLANO_UI_CAUSA_RAIZ.md`, `79_ESTUDO_JITTER_UI_GPU_E_EDITORES.md`, `83_AUDITORIA_PLANO_EXECUCAO.md` (itens de engenharia/editor/UI/observabilidade/build) | **Plano 01** (`01_AUDITORIA_ENGENHARIA_E_REFATORACAO_EDITOR.md`) |
-| `59_MELHORIAS_LIGHT_PRISM.md`, `67_ESTUDO_SOLIS.md`, `76_*`, `82_*`, itens GI/DDGI/BVH/TLAS de `62_FILA_DE_TRABALHO.md` | **Plano 02** (GI / DDGI & Light Prism) |
+| `59_MELHORIAS_LIGHT_PRISM.md`, `67_ESTUDO_SOLIS.md`, `76_*`, `82_*`, itens GI/DDGI/BVH/TLAS de `62_FILA_DE_TRABALHO.md` | **Plano 08** (antes no 02, arquivado) |
 | `02_RENDER_DRAW_CALLS.md`, `32_*`, `34_*`, `37_*`, `38_*`, `48_*`, `54_*`, `56_*`, `72_*`, `74_*`, `75_*`, itens de GPU/RenderGraph/Shaders de `62_FILA_DE_TRABALHO.md` e `83` | **Plano 03** (GPU End-to-End, RenderGraph & Shaders) |
 | `12_*`, `19_*`, `26_*`, `27_*`, `40_*`, `42_*`, `50_*`, `51_*`, `55_*`, `80_*`, `81_*`, itens ECS/Física/IA/Partículas de `62` e `83` | **Plano 04** (ECS, Física & Escala) |
 | `13_*`, `15_*`, `45_*`, `49_*`, `53_*`, `58_*`, `61_*` (Etapa D), `77_*`, `SHADERS_E_MATERIAIS.md`, `novas_tecnicas.md`, backlog H de `62` | **Plano 05** (Ferramentas Editor, IA & Backlog) |
@@ -99,6 +90,6 @@ Os documentos anteriores (`00_CHECKLIST.md`, `00_PENDENCIAS_1_0.md`, `00_ROADMAP
 
 ---
 
-## 5. Regras
+## 8. Regras
 
 Valem as [140 leis de engenharia](../140_LEIS_DE_ENGENHARIA.md), que substituíram as regras desta seção em 23/12/2026. O que ainda não é cumprido está em [CONFORMIDADE_LEIS](../referencia/CONFORMIDADE_LEIS.md).

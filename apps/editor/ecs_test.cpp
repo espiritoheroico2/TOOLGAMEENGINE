@@ -1,5 +1,6 @@
 // Corpos de ecs_test.hpp (testes de carga do ECS e comandos do Console).
 #include "ecs_test.hpp"
+#include "physics_links_internal.hpp"
 #include "console_commands.hpp"
 #include "dev_flags.hpp"
 #include "editor_hier.hpp"
@@ -146,8 +147,7 @@ bool Editor::pushRuntimeBody(tool::Entity e) {
   auto& w = scene.world();
   const PhysicsComp* p = w.get<PhysicsComp>(e); const SolidBodyComp* sb = w.get<SolidBodyComp>(e); const Transform* t = w.get<Transform>(e);
   if ((!p && !sb) || !t || w.has<Inactive>(e) || !sceneInfo.physics.enabled) return false;
-  const tool::Mat4 wm = worldMat(e);
-  Newtoon::Transform nt; nt.position = {wm.m[3][0], wm.m[3][1], wm.m[3][2]}; nt.rotation = eulerToQuat(t->rot);
+  const Newtoon::Transform nt = physics_links::poseOf(*this, e);
   Newtoon::Collider c = colliderFor(e); c.isTrigger = p ? p->trigger : sb->trigger;
   c.materialId = 0;   // material padrao (o teste nao precisa de material por objeto)
   Newtoon::Rigidbody r;

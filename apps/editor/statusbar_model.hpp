@@ -98,7 +98,7 @@ class StatusBarModel {
     if (info.shaderPending > 0) {   // some quando nada compila; o refresh de 0.25 s vale tambem aqui
       const unsigned total = info.shaderDone + info.shaderPending;
       char sh[64];
-      std::snprintf(sh, sizeof sh, tr("Compilando shaders %zu/%zu"), static_cast<std::size_t>(info.shaderDone), static_cast<std::size_t>(total));
+      std::snprintf(sh, sizeof sh, tr("Compiling shaders %zu/%zu"), static_cast<std::size_t>(info.shaderDone), static_cast<std::size_t>(total));
       Segment seg{sh, Tone::Normal};
       seg.progress = static_cast<float>(info.shaderDone) / static_cast<float>(total);
       out.push_back(seg);

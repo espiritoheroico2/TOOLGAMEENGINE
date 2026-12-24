@@ -103,10 +103,14 @@ inline void switchProject(Editor& ed, const std::string& folder) {
   ed.projSettings.save(ed.project);
   std::error_code ec;
   if (!std::filesystem::is_directory(folder, ec)) {
-    ed.statusLine = "Pasta de projeto invalida: " + folder;
+    ed.statusLine = "Invalid project folder: " + folder;
     return;
   }
   ed.project.root = std::filesystem::path(folder);
+  // Os caminhos sao relativos: pintura do projeto antigo cairia numa imagem de mesmo nome do novo.
+  ed.spritePaint = {};
+  ed.spritePaintShelf = {};
+  ed.spriteFreeImage.clear();
   ed.project.ensure();
   ed.projSettings.load(ed.project);
   ed.applyProjectModeDefaults();
@@ -117,7 +121,35 @@ inline void switchProject(Editor& ed, const std::string& folder) {
   if (!ed.sceneList.empty()) ed.openScene(ed.sceneList.front());
   else ed.openScene("Main");
   editor::touchAssets();
-  ed.statusLine = "Projeto aberto: " + ed.project.root.filename().string();
+  ed.statusLine = "Project opened: " + ed.project.root.filename().string();
+  ed.requestFrame();
+}
+
+// Janela de confirmacao do host: titulo, mensagem, confirmar, cancelar, acao, perigoso. Vazia = sem janela (headless).
+using ConfirmFn = std::function<void(std::string, std::string, std::string, std::string, std::function<void()>, bool)>;
+
+// Sair do editor (menu e X da janela): pergunta e cita as imagens com pintura nao salva.
+inline void requestQuit(Editor& ed, bool& quit, const ConfirmFn& openConfirm) {
+  if (!openConfirm) { quit = true; return; }
+  const std::string lost = sprite_paint::unsavedNames(ed.spritePaint, ed.spritePaintShelf);
+  openConfirm(T("Close ToolEngine?"), lost.empty() ? T("Do you want to leave the editor?") : T("Unsaved painting will be lost: ") + lost,
+              T("Exit"), T("Cancel"), [&quit] { quit = true; }, true);
+  ed.requestFrame();
+}
+
+// Troca para a pasta escolhida em Open project; com pintura nao salva, pergunta antes.
+inline void openPendingProject(Editor& ed, const ConfirmFn& openConfirm) {
+  std::string folder;
+  { std::lock_guard<std::mutex> lk(gOpenProjectMutex); folder.swap(gPendingOpenProject); }
+  if (folder.empty()) return;
+  const std::string lost = sprite_paint::unsavedNames(ed.spritePaint, ed.spritePaintShelf);
+  if (lost.empty() || !openConfirm) {
+    if (!lost.empty()) tool::logWarn("Troca de projeto descartou pintura nao salva: " + lost);
+    switchProject(ed, folder);
+    return;
+  }
+  openConfirm(T("Switch project?"), T("Unsaved painting will be lost: ") + lost, T("Switch"), T("Cancel"),
+              [&ed, folder] { switchProject(ed, folder); }, true);
   ed.requestFrame();
 }
 
@@ -125,8 +157,7 @@ inline void switchProject(Editor& ed, const std::string& folder) {
 struct MenuActionHooks {
   std::function<void(SDL_Window*, std::string, std::string, std::string, std::string, std::string,
                      std::function<void(const std::string&)>)> openPrompt;
-  std::function<void(std::string, std::string, std::string, std::string,
-                     std::function<void()>, bool)> openConfirm;
+  ConfirmFn openConfirm;
   std::function<void()> beginNewScene;
   std::function<void()> requestSaveLayout;
 };
@@ -139,15 +170,15 @@ inline void applyMenuRequest(Editor& ed, bool& quit, SDL_Window* win, bool allow
   switch (req.command) {
     case C::NewScene:
       if (allowModal && hooks.openPrompt) {
-        hooks.openPrompt(win, "Nome da nova cena", "Digite o nome da nova cena:", "NovaCena", "Criar", "Cancelar",
+        hooks.openPrompt(win, T("New scene name"), T("Type the name of the new scene:"), T("NewScene"), T("Create"), T("Cancel"),
           [&ed](const std::string& rawName) {
             std::string name = rawName;
             while (!name.empty() && (name.front() == ' ' || name.front() == '\t')) name.erase(name.begin());
             while (!name.empty() && (name.back() == ' ' || name.back() == '\t')) name.pop_back();
-            if (name.empty()) { ed.statusLine = "Nome da cena vazio."; return; }
+            if (name.empty()) { ed.statusLine = "The scene name is empty."; return; }
             if (ed.newScene(name, ed.projSettings.projectMode == editor::ProjectMode::Mode2D)) {   // projeto 2D: cena nova ja nasce 2D
               ed.refreshScenes();
-              ed.statusLine = "Cena criada: " + name;
+              ed.statusLine = "Scene created: " + name;
             }
             ed.requestFrame();
           });
@@ -161,7 +192,7 @@ inline void applyMenuRequest(Editor& ed, bool& quit, SDL_Window* win, bool allow
       ed.saveScene();
       ed.projSettings.save(ed.project);
       ed.settingsDirty = true;
-      ed.statusLine = "Projeto salvo com sucesso.";
+      ed.statusLine = "Project saved.";
       tool::logInfo("Projeto salvo em " + ed.project.root.string());
       break;
     case C::OpenProject:
@@ -188,17 +219,12 @@ inline void applyMenuRequest(Editor& ed, bool& quit, SDL_Window* win, bool allow
         }, nullptr, win, cur.c_str(), false);
       };
       if (allowModal && hooks.openConfirm)
-        hooks.openConfirm("Fechar o projeto?", "Escolher outro projeto? Salve antes se quiser manter as mudancas.", "Escolher", "Cancelar", pick, false);
+        hooks.openConfirm(T("Close the project?"), T("Choose another project? Save first if you want to keep the changes."), T("Choose"), T("Cancel"), pick, false);
       else pick();
       break;
     }
     case C::Quit:
-      if (allowModal && hooks.openConfirm) {
-        hooks.openConfirm("Fechar a ToolEngine?", "Deseja realmente sair do editor?", "Sair", "Cancelar",
-                          [&quit] { quit = true; }, true);
-      } else {
-        quit = true;
-      }
+      requestQuit(ed, quit, allowModal ? hooks.openConfirm : ConfirmFn{});
       break;
     case C::Undo: ed.undo(); break;
     case C::Redo: ed.redo(); break;

@@ -109,7 +109,7 @@ Conferido em 22/12/2026 contra `apps/editor/settings_model.hpp`, `editor_setting
 - [x] **Probe spacing (m)** (`1..4`), **Dual cascade**, **Far cascade spacing (m)** (`2.5..24`)
 - [x] **Multi-bounce irradiance feedback**, **Screen-space contact GI**
 - [x] **Rays per probe** (`32`, `64`, `96`, `128`, `256`), **Probes / step budget**, **Temporal hysteresis**
-- [x] **Normal bias scale**, **View bias scale**, **Wall-mask strictness**, **Visibility sharpness**
+- [x] **Normal bias scale**, **View bias scale**, **Visibility sharpness**
 - [x] **Debug: show GI probes**, **Debug visualization mode**
 
 ### `World Subsurface Prismatic (SSP)`

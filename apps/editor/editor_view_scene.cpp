@@ -1,5 +1,6 @@
 // Scene View: selecao, picking, overlays, pedidos, navegacao e textura.
 #include "editor_view_internal.hpp"
+#include "view_physics_links.hpp"
 
 namespace {
 
@@ -91,6 +92,7 @@ void buildSceneValues(Editor& ed, const tool::Camera& cam, editor::sui::Box img,
   v.texW = static_cast<float>(tw);
   v.texH = static_cast<float>(th);
   v.playing = ed.playing;
+  v.canvasElementSelected = ed.selectedUiElem.index >= 0;
   v.paused = ed.paused;
   v.freeFly = ed.freeFly;
   v.ctrlDown = editor::frameInput().ctrl;
@@ -143,6 +145,7 @@ void buildSceneValues(Editor& ed, const tool::Camera& cam, editor::sui::Box img,
     if (ed.showGizmos) {
       vo::buildSceneIcons(ed, proj, v.above);
       vo::buildPhysics(ed, proj, v.above);
+      vo::buildPhysicsLinks(ed, proj, v.above);
     } else {
       vo::buildPhysics(ed, proj, v.above, true);   // gizmos off: so os objetos com "Ver collision shape" proprio ligado
     }
@@ -271,6 +274,7 @@ void applySceneRequests(Editor& ed, const scene_panel::Requests& r) {
   }
   if (r.snapToContact && !snapToContact(ed, ed.selected)) ed.statusLine = T("Nothing to snap to here");
   if (r.ctx) applySceneContext(ed, r.ctx->first, unpackEntity(r.ctx->second));
+  if (r.deleteSelected) applySceneContext(ed, scene_panel::CtxAct::Delete, ed.selected);
 }
 
 namespace {

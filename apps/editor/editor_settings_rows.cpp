@@ -386,7 +386,7 @@ void addAdvancedLightRows(editor::Editor& ed, editor::settings_form::Rows& rows)
                       : (L.probeGiRaysPerProbe <= 80u ? 1
                       : (L.probeGiRaysPerProbe <= 112u ? 2
                       : (L.probeGiRaysPerProbe <= 192u ? 3 : 4)));
-  const int giDbgMode = L.probeGiDebugMode != 0 ? std::clamp(L.probeGiDebugMode, 0, 3) : (L.probeGiDebug ? 1 : 0);
+  const int giDbgMode = L.probeGiDebugMode != 0 ? std::clamp(L.probeGiDebugMode, 0, 2) : (L.probeGiDebug ? 1 : 0);
   rows.push_back(Head(T("Global illumination (Light Prism DDGI 2.0)")));
   rows.push_back(Check(kGi, T("Global illumination without ray tracing"), L.probeGi));
   rows.push_back(Drop(kGiPreset, T("GI quality preset"),
@@ -413,11 +413,10 @@ void addAdvancedLightRows(editor::Editor& ed, editor::settings_form::Rows& rows)
   rows.push_back(Slide(kGiHysteresis, T("Temporal hysteresis"), L.probeGiHysteresis, 0.80f, 0.98f, false, {}, L.probeGi));
   rows.push_back(Slide(kGiNormalBias, T("Normal bias scale"), L.probeGiNormalBiasScale, 0.25f, 2.5f, false, {}, L.probeGi));
   rows.push_back(Slide(kGiViewBias, T("View bias scale"), L.probeGiViewBiasScale, 0.25f, 2.5f, false, {}, L.probeGi));
-  rows.push_back(Slide(kGiWallMask, T("Wall-mask strictness"), L.probeGiWallMaskStrict, 0.f, 1.f, false, {}, L.probeGi));
   rows.push_back(Slide(kGiVisSharp, T("Visibility sharpness"), L.probeGiVisSharpness, 1.f, 64.f, false, {}, L.probeGi));
   rows.push_back(Check(kGiDebug, T("Debug: show GI probes"), giDbgMode != 0, L.probeGi));
   rows.push_back(Drop(kGiDebugMode, T("Debug visualization mode"),
-                      {T("Off"), T("Irradiance"), T("Probe State"), T("WallMask & BorderFade")},
+                      {T("Off"), T("Irradiance"), T("Probe State")},
                       giDbgMode, L.probeGi));
   rows.push_back(Dim(T("Smaller spacing: more detail, shorter reach (16 probes around the camera).")));
   rows.push_back(Dim(T("With this on, ray-traced GI is not added (it would count the same light twice).")));

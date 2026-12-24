@@ -2,6 +2,7 @@
 // Nada aqui e salvo: e criado em startPlay() e descartado em stopPlay() (a cena e restaurada do snapshot).
 #pragma once
 #include "components.hpp"
+#include "physics_links.hpp"
 #include "tool/core/parallel.hpp"
 #include "tool/ecs/world.hpp"
 #include "tool/physics/newtoon.hpp"
@@ -56,6 +57,24 @@ inline Newtoon::Quat slerpQuat(const Newtoon::Quat& a, Newtoon::Quat b, float t)
   return Newtoon::Quat{a.x * s0 + b.x * s1, a.y * s0 + b.y * s1, a.z * s0 + b.z * s1, a.w * s0 + b.w * s1}.Normalized();
 }
 
+// Movimento que scripts deram aos corpos desde o ultimo passo fixo (play_body_sync.hpp). `ready` so vale depois do
+// primeiro Simulate: antes dele a pose anterior ainda nem existe.
+struct BodyShift {
+  struct Item { size_t body = 0; float d[3] = {0.f, 0.f, 0.f}; bool turned = false; };
+  std::vector<Item> items;
+  std::unordered_map<size_t, size_t> at;   // corpo -> posicao em items
+  bool ready = false;
+
+  void add(size_t body, float x, float y, float z, bool turned) {
+    if (!ready) return;
+    const auto [it, fresh] = at.try_emplace(body, items.size());
+    if (fresh) items.push_back({body, {0.f, 0.f, 0.f}, false});
+    Item& s = items[it->second];
+    s.d[0] += x; s.d[1] += y; s.d[2] += z; s.turned = s.turned || turned;
+  }
+  void clear() { items.clear(); at.clear(); }
+};
+
 // Mundo 2D do Play (corpos com RigidBody2DComp). Separado do mundo 3D: nao usa BVH 3D nem colisao com corpos 3D.
 // Cada corpo i liga-se a entidade ents[i]; a pose 2D vai para Transform.pos[0..1] e a rotacao para rot[2] (graus).
 // O mundo fica em unique_ptr: PhysicsWorld2D tem mutex/atomic (nao copiavel), e PlayRuntime precisa de atribuicao (clear()).
@@ -66,6 +85,8 @@ struct Physics2DRuntime {
   std::vector<Newtoon::Rigidbody2D> rb;
   std::vector<Newtoon::Collider2D> col;
   std::vector<tool::Entity> ents;
+  std::unordered_map<uint32_t, uint32_t> indexOf;   // entity.index -> indice do corpo
+  BodyShift shift;                                  // aqui d[2] e o giro em radianos
   bool built = false;
 };
 
@@ -85,7 +106,10 @@ struct PlayRuntime {
   std::vector<char> culled;                        // corpo em LOD Dormant pelo raio de simulacao
   std::vector<Newtoon::Vec3> savedVel, savedAngVel; // preserva velocidades ao entrar/sair do raio de simulacao (WS-05/4.1.E)
   std::vector<char> wasSleeping;                   // evita reescrever Transform de corpos ja dormindo
+  BodyShift shift;                                 // movimento dado por scripts, ainda sem passo fixo
+  std::vector<Newtoon::Vec3> com;                  // centro de massa visto da origem do objeto; vazio = todos no centro
   size_t culledCount = 0;
+  PhysicsLinks links;                              // juntas, veiculos e ragdolls
   std::vector<tool::Entity> destroyQueue;
   std::string snapshot;
   int snapshotSel = -1;
@@ -129,9 +153,24 @@ struct PlayRuntime {
     }
     if (bi < dead.size()) dead[bi] = 1;
     if (bi < generations.size()) ++generations[bi];
+    world.RemoveJointsOf(bi);   // solta o que estava preso nele
     world.NotifyBodyChanged(bi);
     indexOf.erase(ent.index);
     handleOf.erase(ent.index);
+  }
+
+  // Na Newtoon a posicao do corpo e o centro de massa. Muda o centro sem mover o objeto nem o colisor; `local` em metros,
+  // nos eixos do objeto. A massa e a inercia continuam as que o corpo ja tem.
+  void setCenterOfMass(size_t body, const Newtoon::Vec3& local) {
+    if (com.size() != tf.size()) com.resize(tf.size());
+    const Newtoon::Vec3 change = local - com[body];
+    com[body] = local;
+    tf[body].position += tf[body].rotation.Rotate(change);
+    col[body].offset -= change;
+    world.NotifyBodyChanged(static_cast<Newtoon::Entity>(body));
+  }
+  Newtoon::Vec3 centerOffset(size_t body, const Newtoon::Quat& q) const {   // do objeto ao centro de massa, no mundo
+    return body < com.size() ? q.Rotate(com[body]) : Newtoon::Vec3{};
   }
 
   // Grava snapshot das poses atuais antes de avancar o tick de fisica.
@@ -248,19 +287,18 @@ struct PlayRuntime {
         const Newtoon::Transform& cur = tf[i];
         if (useRender && !sleepingNow) {
           const Newtoon::Transform& rt = (*render)[i];
-          nx = rt.position.x; ny = rt.position.y; nz = rt.position.z;
+          const Newtoon::Vec3 p = rt.position - centerOffset(i, rt.rotation);
+          nx = p.x; ny = p.y; nz = p.z;
           quatToEuler(rt.rotation, nrot);
         } else if (hasPrev && !sleepingNow) {
           const Newtoon::Transform& prv = prevTf[i];
-          nx = prv.position.x + (cur.position.x - prv.position.x) * t;
-          ny = prv.position.y + (cur.position.y - prv.position.y) * t;
-          nz = prv.position.z + (cur.position.z - prv.position.z) * t;
           const Newtoon::Quat q = slerpQuat(prv.rotation, cur.rotation, t);
+          const Newtoon::Vec3 p = prv.position + (cur.position - prv.position) * t - centerOffset(i, q);
+          nx = p.x; ny = p.y; nz = p.z;
           quatToEuler(q, nrot);
         } else {
-          nx = cur.position.x;
-          ny = cur.position.y;
-          nz = cur.position.z;
+          const Newtoon::Vec3 p = cur.position - centerOffset(i, cur.rotation);
+          nx = p.x; ny = p.y; nz = p.z;
           quatToEuler(cur.rotation, nrot);
         }
 

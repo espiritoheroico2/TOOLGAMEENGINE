@@ -118,7 +118,7 @@ class Canvas {
 
   // Layout sem cache (referencia para testes e para quem precisa de uma copia independente).
   [[nodiscard]] ST::TextLayoutResult layoutUncached(const std::string& utf8, float fontSize) const {
-    fontSize *= fontScale_;
+    fontSize = text_.layoutSize(fontSize * fontScale_);
     return computeLayout(utf8, fontSize, text_.atlasFor(fontSize), 0.f, ST::TextWrap::None);
   }
 
@@ -370,7 +370,7 @@ class Canvas {
 
 
   LayoutPtr cachedLayout(const std::string& utf8, float fontSize, Kind kind, float width) const {
-    const float eff = fontSize * fontScale_;
+    const float eff = text_.layoutSize(fontSize * fontScale_);
     const ST::TruetypeAtlas& atlas = text_.atlasFor(eff);
     const bool para = kind == Kind::Paragraph;
     const Probe k{utf8, std::bit_cast<std::uint32_t>(eff), para ? std::bit_cast<std::uint32_t>(width) : 0u, kind, &atlas};
@@ -386,7 +386,7 @@ class Canvas {
   // final (guardado no cache) e, se pedido, o texto. Equivale ao laco linear antigo: parte da estimativa
   // proporcional e fica com o maior prefixo (em fronteira UTF-8) que cabe; aqui por busca binaria.
   LayoutPtr fitShared(const std::string& s, float fontSize, float maxWidth, std::string* outText) const {
-    const float eff = fontSize * fontScale_;
+    const float eff = text_.layoutSize(fontSize * fontScale_);
     const ST::TruetypeAtlas& atlas = text_.atlasFor(eff);
     const Probe k{s, std::bit_cast<std::uint32_t>(eff), std::bit_cast<std::uint32_t>(maxWidth), Kind::Fit, &atlas};
     const std::uint64_t h = hashOf(k);

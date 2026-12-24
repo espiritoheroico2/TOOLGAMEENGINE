@@ -92,5 +92,12 @@ int main() {
     Check(built == 13 && set.hasAtlas(14.f) && set.hasAtlas(22.f), "prewarm monta 13 atlas");
     Check(set.prewarm(10, 22) == 0, "prewarm e idempotente");
   }
+  {   // tamanho quebrado: o texto usa o atlas sem reduzir, entao nenhum glifo fica com menos de 1 px
+    editor::sui::TextAtlasSet set;
+    Check(set.load(EDITOR_FONT_PATH, 1.f), "fonte carrega");
+    const auto hyphen = set.line("-", 9.5f);
+    Check(hyphen->quads.size() == 1 && hyphen->quads[0].bounds.size.y >= 1.f, "hifen a 9,5 px cobre um pixel inteiro");
+    Check(set.line("X", 96.f)->size.x > set.line("X", 64.f)->size.x * 1.4f && set.line("X", 4.f)->size.x < set.line("X", 8.f)->size.x * 0.6f, "fora da faixa do atlas o texto continua escalado");
+  }
   return editor::tests::finish(gFailures);
 }

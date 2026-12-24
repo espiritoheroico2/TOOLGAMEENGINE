@@ -152,11 +152,13 @@ inline void runMeshEditorChecks(Editor& ed, Check&& check) {
       meshPolyCommit(ed, ed.selected, std::move(p), nullptr);
     };
     const auto quadsKeepMaterial = [&] {
-      const auto tris = topo().poly.f.size();
+      const auto tris = shown().idx.size() / 3;   // e nao as faces: um OBJ so de triangulos reabre com os quads planos ja juntos
       send(mp::kActSelectAll);
+      ed.statusLine.clear();
       send(mp::kActTrisToQuads);
+      const bool ran = ed.statusLine.find("triangle pairs joined into quads") != std::string::npos;   // so a contagem nao prova: relida, a malha ja mostra quads
       const auto& slots = ed.scene.world().get<MeshSlotsComp>(ed.selected)->faceSlot;
-      return topo().poly.f.size() < tris && slotFaces(side) >= 4 && side && std::count(slots.begin(), slots.end(), std::uint16_t{1}) == 8;
+      return ran && topo().poly.f.size() < tris && slotFaces(side) >= 4 && side && std::count(slots.begin(), slots.end(), std::uint16_t{1}) == 8;
     };
     triangulate();
     check(quadsKeepMaterial(), "mesh editor: tris to quads keeps the materials of the edited mesh");

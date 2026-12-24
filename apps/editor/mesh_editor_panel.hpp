@@ -14,6 +14,7 @@
 // O painel nao guarda a camera nem a malha: recebe `Values` e devolve `Requests` para o host.
 
 #include "mesh_edit.hpp"
+#include "mesh_face_pick.hpp"
 #include "panel_frame.hpp"
 #include "window_palette.hpp"
 #include "theme_colors.hpp"
@@ -181,6 +182,7 @@ struct Values {
   std::vector<vm::Pixel> px, pxB;
   std::vector<vm::Pixel> contourA, contourB;   // contorno da area selecionada no modo Face
   std::vector<std::uint32_t> ids;
+  mesh_face_pick::Data faces;            // modo Face: malha projetada, para o clique em qualquer ponto da face
   std::vector<std::uint8_t> sel;
   bool canExtrude = false, canUndo = false, canRedo = false;
   bool modalActive = false;              // Q-223: operador modal (E/I) em curso: o painel engole mouse e teclado ate confirmar/cancelar
@@ -283,6 +285,16 @@ inline int nearestIndex(const Values& v, vm::Pixel p) {
     if (d <= bestD) { bestD = d; best = static_cast<int>(i); }
   }
   return best;
+}
+
+// Id do elemento clicado (-1 = nenhum). No modo Face vale a face sob o mouse; com X-Ray o marcador proximo vem antes,
+// porque e o unico jeito de escolher uma face de tras.
+inline int pickId(const Values& v, vm::Pixel p) {
+  const int i = nearestIndex(v, p);
+  const int mark = i >= 0 && static_cast<std::size_t>(i) < v.ids.size() ? static_cast<int>(v.ids[static_cast<std::size_t>(i)]) : -1;
+  if (v.mode != 2 || (v.xray && mark >= 0)) return mark;
+  const int face = mesh_face_pick::triangleAt(v.faces, p.x, p.y);
+  return face >= 0 ? face : mark;
 }
 
 class MeshEditorPanel {
@@ -606,9 +618,7 @@ public:
       pendingPick_ = false;
       out.select = true;
       out.selectAdd = pickAdd_;
-      const int i = nearestIndex(v, pickAt_);
-      out.selectIndex = i >= 0 && static_cast<std::size_t>(i) < v.ids.size()
-          ? static_cast<int>(v.ids[static_cast<std::size_t>(i)]) : -1;
+      out.selectIndex = pickId(v, pickAt_);
     }
 
     const sui::Box rect = rect_;
@@ -745,17 +755,17 @@ private:
     out.line({left.x + left.w, left.y}, {left.x + left.w, left.y + left.h}, 1.f, pf_.colors.border);
     const auto& reg = toolRegistry();
     const auto leftTools = tool_shell::toolsInZone(reg.data(), reg.size(), tool_shell::Zone::Left);
-    const float sz = 28.f;
-    float y = left.y + 8.f;
+    const auto [sz, gap, sep, pad] = tool_shell::fitLeftBar(leftTools, left.h);
+    float y = left.y + pad;
     const float x = left.x + (left.w - sz) * 0.5f;
     const char* prevGroup = nullptr;
     for (const tool_shell::ToolSpec* spec : leftTools) {
       if (prevGroup && std::string_view(prevGroup) != spec->group) {
         out.line({left.x + 6.f, y + 1.f}, {left.x + left.w - 6.f, y + 1.f}, 1.f, pf_.colors.border);
-        y += 6.f;
+        y += sep;
       }
       prevGroup = spec->group;
-      if (y + sz > left.y + left.h - 4.f) break;
+      if (y + sz > left.y + left.h) break;
       const bool en = spec->implemented && isActionEnabled(v, spec->id);
       const bool on = isActionActive(v, spec->id);
       const sui::Box b{x, y, sz, sz};
@@ -767,7 +777,7 @@ private:
       tool_icons::drawIcon(out, static_cast<tool_icons::Icon>(spec->icon), b, ink);
       actions_.push_back({b, spec->id, en});
       if (b.contains(mouse_.x, mouse_.y)) hoverTooltip_ = tool_shell::formatTooltip(editor::T(spec->label), *spec);
-      y += sz + 4.f;
+      y += sz + gap;
     }
   }
 

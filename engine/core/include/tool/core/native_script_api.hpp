@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define TOOL_SCRIPT_API_VERSION 2u
+#define TOOL_SCRIPT_API_VERSION 5u
 
 #if defined(_WIN32)
   #define TOOL_SCRIPT_EXPORT __declspec(dllexport)
@@ -47,6 +47,20 @@ typedef struct ToolScriptCtx {
   void (*spawnCopy)(void* host, const char* source, const char* newName, const float* pos3);
   // Propriedades do material do objeto: "roughness", "metallic", "emissive" (intensidade) e "opacity". Outros nomes sao recusados.
   void (*setMaterialValue)(void* host, const char* target, const char* prop, float value);
+  // Corpo de fisica dinamico (3D ou 2D; no 2D o z e ignorado). Velocidade em m/s; impulso em kg*m/s.
+  void (*setVelocity)(void* host, const char* target, float x, float y, float z);
+  void (*addImpulse)(void* host, const char* target, float x, float y, float z);
+  // Junta do tipo dobradica: liga o motor nessa velocidade (graus/s; 0 = segura parado).
+  void (*setMotor)(void* host, const char* target, float degreesPerSecond);
+  // Carro (Vehicle no chassi): acelerador e direcao de -1 a 1 (direita positiva), freio de 0 a 1. Vale ate o proximo pedido.
+  void (*drive)(void* host, const char* target, float throttle, float steer, float brake);
+  // Ragdoll: true solta o boneco na fisica, false devolve para a animacao.
+  void (*setRagdoll)(void* host, const char* target, bool loose);
+  // ABI 5. Barco e aviao: comandos de -1 a 1; valem ate o proximo pedido.
+  void (*fly)(void* host, const char* target, float throttle, float pitch, float roll, float yaw);
+  // ABI 5. Leituras: true se o ragdoll esta solto; vehicleState devolve false se o objeto nao e um veiculo.
+  bool (*ragdollLoose)(void* host, const char* target);
+  bool (*vehicleState)(void* host, const char* target, float* speed, float* rpm, int* gear);
 } ToolScriptCtx;
 
 typedef void (*ToolScriptStartFn)(ToolScriptCtx* ctx);

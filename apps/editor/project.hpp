@@ -759,7 +759,6 @@ inline tool::Json saveLightingSettings(const tool::LightingSettings& s) {
   o.set("probeGiHysteresis", static_cast<double>(s.probeGiHysteresis));
   o.set("probeGiNormalBiasScale", static_cast<double>(s.probeGiNormalBiasScale));
   o.set("probeGiViewBiasScale", static_cast<double>(s.probeGiViewBiasScale));
-  o.set("probeGiWallMaskStrict", static_cast<double>(s.probeGiWallMaskStrict));
   o.set("probeGiVisSharpness", static_cast<double>(s.probeGiVisSharpness));
   o.set("ssr", s.ssr); o.set("ssrStrength", static_cast<double>(s.ssrStrength));   // reflexo por tela (SSR)
   o.set("ssrSteps", static_cast<double>(s.ssrSteps)); o.set("ssrMaxDist", static_cast<double>(s.ssrMaxDist));
@@ -827,7 +826,6 @@ inline tool::LightingSettings loadLightingSettings(const tool::Json& o) {
   s.probeGiHysteresis = ser::clampNum(o, "probeGiHysteresis", 0.90f, 0.80f, 0.98f);
   s.probeGiNormalBiasScale = ser::clampNum(o, "probeGiNormalBiasScale", 1.0f, 0.25f, 2.5f);
   s.probeGiViewBiasScale = ser::clampNum(o, "probeGiViewBiasScale", 1.0f, 0.25f, 2.5f);
-  s.probeGiWallMaskStrict = ser::clampNum(o, "probeGiWallMaskStrict", 1.0f, 0.0f, 1.0f);
   s.probeGiVisSharpness = ser::clampNum(o, "probeGiVisSharpness", 50.0f, 1.0f, 64.0f);
   s.ssr = ser::flag(o, "ssr", false);   // projeto antigo sem o campo: SSR desligado (padrao do usuario)
   s.ssrStrength = ser::clampNum(o, "ssrStrength", 1.f, 0.f, 1.f);

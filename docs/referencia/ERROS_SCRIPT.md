@@ -1,6 +1,6 @@
 # Erros de script (ToolObject, C++ nativo)
 
-Como o editor verifica e mostra erros dos scripts, e o que cada codigo quer dizer. Conferido no codigo em 22/12/2026.
+Como o editor verifica e mostra erros dos scripts, e o que cada codigo quer dizer. Conferido no codigo em 23/12/2026.
 
 ## Onde aparece
 
@@ -20,9 +20,12 @@ No Console, clique numa linha que comeca com `[Nome]` para selecionar o objeto. 
 | Codigo | Significado |
 |---|---|
 | TOOL-S001 | O script nao compila. A linha e a coluna vem do compilador MSVC (`script_check.hpp`). |
+| TOOL-S004 | `keyDown` ou `keyPressed` com um nome de tecla que nao existe. O aviso traz a lista inteira (`script_keys.hpp`). |
 | TOOL-S005 | Comando para um objeto que nao existe na cena (`script_host.hpp`). |
 | TOOL-S006 | Valor invalido (NaN, infinito, fora da faixa). A mudanca e ignorada (`script_host.hpp`). |
 | TOOL-S009 | Erro interno do sistema de scripts (`editor_state.hpp`). |
+| TOOL-S010 | `setVelocity` ou `addImpulse` num objeto sem corpo dinamico (`editor_scripts.cpp`). |
+| TOOL-S011 | `setMotor`, `drive`, `fly` ou `setRagdoll` (e as formas `joint.motor`, `vehicle.drive`, `vehicle.fly` e `ragdoll.enable`) num objeto sem a junta, o veiculo ou o ragdoll funcionando no Play (`editor_scripts.cpp`). |
 
 ## Codigos que so valem para trechos antigos
 

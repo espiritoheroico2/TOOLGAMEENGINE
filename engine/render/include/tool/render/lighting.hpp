@@ -98,7 +98,7 @@ struct LightingSettings {
   f32 ssaoRadius = 0.5f;                // metros
   f32 ssaoBias = 0.025f;                // metros (mais o biasPerMeter da Light Prism)
   f32 ssaoPower = 1.f;                  // contraste: ao = ao^power
-  // Iluminacao global por sondas (gi_probes.hpp, docs/planos/68): luz rebatida e ceu tapado por paredes, sem ray tracing de GPU.
+  // Iluminacao global por sondas (ddgi_pass.hpp): luz rebatida e ceu tapado por paredes, sem ray tracing de GPU.
   bool probeGi = false;
   f32 probeGiIntensity = 1.f;           // 0..4
   f32 probeGiMinAmbient = 0.2f;         // 0..1: parte da luz ambiente que chega a qualquer lugar; 0 = fisico (sala sem janela fica preta)
@@ -112,13 +112,12 @@ struct LightingSettings {
   f32 probeGiHysteresis = 0.90f;        // 0.80..0.98 (mapeado para smoothTau)
   f32 probeGiNormalBiasScale = 1.0f;    // 0.25..2.5
   f32 probeGiViewBiasScale = 0.65f;     // 0.25..2.5
-  f32 probeGiWallMaskStrict = 1.0f;     // 0.0..1.0
   f32 probeGiVisSharpness = 50.0f;      // 1.0..64.0 (DDGI 2.0 cosine power sharpness)
   f32 probeGiFarSpacing = 4.5f;         // 2.5..24.0 m (Far cascade spacing)
   bool probeGiDualCascade = true;       // Near + Far clipmap cascades (smooth zero-popping range)
   bool probeGiMultiBounce = true;       // GPU multi-bounce irradiance feedback
   f32 probeGiContactGi = 0.0f;          // 0..1 screen-space short-range contact GI boost (Ultra)
-  int probeGiDebugMode = 0;             // 0=Off, 1=Irradiance, 2=Probe State, 3=WallMask & BorderFade; nao persistido em cena
+  int probeGiDebugMode = 0;             // 0=Off, 1=Irradiance, 2=Probe State; nao persistido em cena
   // SSR = reflexo por tela (ssr.hlsl): so superficies visiveis na tela, com a cor ja desenhada. Liga com o prepasso.
   bool ssr = false;
   f32 ssrStrength = 1.f;                // 0..1: intensidade maxima do reflexo (o Fresnel escala por angulo; 0.6 deixava fraco)
@@ -198,7 +197,6 @@ inline void applyProbeGiPreset(int preset, LightingSettings& s) {
   s.probeGiHysteresis = kHyst[p];
   s.probeGiNormalBiasScale = 1.0f;
   s.probeGiViewBiasScale = 0.65f;
-  s.probeGiWallMaskStrict = 1.0f;
   s.probeGiVisSharpness = kVisSharp[p];
   s.probeGiMultiBounce = kMultiBounce[p];
   s.probeGiContactGi = kContactGi[p];

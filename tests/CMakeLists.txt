@@ -1,5 +1,7 @@
 add_executable(tool_tests main.cpp test_core.cpp test_debug.cpp test_ecs.cpp test_events.cpp test_scene.cpp
-  test_input.cpp test_audio.cpp test_backends.cpp test_render.cpp test_json.cpp test_narrative.cpp test_mod.cpp test_net.cpp test_pack.cpp test_assets_smoke.cpp test_import_models.cpp test_import_weld.cpp test_physics.cpp test_project_paths.cpp test_newtoon_jobs.cpp test_newtoon_bvh.cpp test_newtoon_advanced.cpp test_newtoon_2d.cpp test_newtoon_module_smoke.cpp test_frustum_cull.cpp test_instance_batch.cpp test_render_helpers.cpp test_entity_manager.cpp test_pass_cpu_log.cpp test_ntbc.cpp test_bc_encode.cpp test_lazy_target.cpp test_screen_plan.cpp test_render_budget.cpp test_ddgi_pass.cpp test_render_graph.cpp test_frame_graph.cpp test_post_passes.cpp test_volumetric_pass.cpp test_ssr_sss_pass.cpp test_ao_pass.cpp test_particle_emission_pass.cpp test_probe_atlas.cpp test_gi_probes.cpp)
+  test_input.cpp test_audio.cpp test_backends.cpp test_render.cpp test_json.cpp test_narrative.cpp test_mod.cpp test_net.cpp test_pack.cpp test_assets_smoke.cpp test_import_models.cpp test_import_weld.cpp test_physics.cpp test_project_paths.cpp test_newtoon_jobs.cpp test_newtoon_bvh.cpp test_newtoon_advanced.cpp test_newtoon_2d.cpp test_newtoon_module_smoke.cpp test_frustum_cull.cpp test_instance_batch.cpp test_render_helpers.cpp test_entity_manager.cpp test_pass_cpu_log.cpp test_ntbc.cpp test_bc_encode.cpp test_lazy_target.cpp test_screen_plan.cpp test_render_budget.cpp test_ddgi_pass.cpp test_render_graph.cpp test_frame_graph.cpp test_post_passes.cpp test_volumetric_pass.cpp test_ssr_sss_pass.cpp test_ao_pass.cpp test_particle_emission_pass.cpp test_probe_atlas.cpp test_script_objects.cpp)
+# O teste da camada de script compila uma DLL de verdade e precisa achar os cabecalhos da engine.
+set_source_files_properties(test_script_objects.cpp PROPERTIES COMPILE_DEFINITIONS "TOOL_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 target_link_libraries(tool_tests PRIVATE tool::scene tool::platform tool::audio tool::render tool::narrative tool::mod tool::net tool::pack tool::assets tool::physics)
 if(TOOL_WITH_SDL3)
   target_link_libraries(tool_tests PRIVATE tool::platform_sdl3)
@@ -29,7 +31,8 @@ target_link_libraries(tool_physics_boxes_bench PRIVATE tool::physics)
 # Fisica Newtoon (2D e 3D): executavel proprio, para validar a fisica sem depender do tool_tests (que tem o SpriteUI).
 add_executable(tool_physics_tests main.cpp test_newtoon_jobs.cpp test_newtoon_bvh.cpp test_newtoon_advanced.cpp
   test_newtoon_2d.cpp test_newtoon_module_smoke.cpp test_newtoon_hull.cpp test_newtoon_convex.cpp
-  test_newtoon_raycast.cpp test_newtoon_cylinder.cpp test_newtoon_sleep_interp.cpp test_newtoon_determinism.cpp)
+  test_newtoon_raycast.cpp test_newtoon_cylinder.cpp test_newtoon_sleep_interp.cpp test_newtoon_determinism.cpp
+  test_newtoon_impact.cpp test_newtoon_kinematic.cpp test_newtoon_joints.cpp test_newtoon_vehicle.cpp test_newtoon_drive.cpp test_newtoon_ragdoll.cpp)
 target_link_libraries(tool_physics_tests PRIVATE tool::physics)
 add_test(NAME tool_physics_tests COMMAND tool_physics_tests)
 

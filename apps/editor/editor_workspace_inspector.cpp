@@ -74,6 +74,7 @@ std::uint64_t inspectorSignature(Editor& ed, float width, float scrollY) {
       .add(cw.epochOf<ed_::LightProbeComp>()).add(cw.epochOf<ed_::LightWindowComp>()).add(cw.epochOf<ed_::PlanarMirrorComp>()).add(cw.epochOf<ed_::SpriteRenderer>())
       .add(cw.epochOf<ed_::GlobalLight>()).add(cw.epochOf<ed_::CameraComp>()).add(cw.epochOf<ed_::AudioSource>()).add(cw.epochOf<ed_::AnimatorComp>()).add(cw.epochOf<ed_::RigComp>()).add(cw.epochOf<ed_::ToolsComp>())
       .add(cw.epochOf<ed_::PhysicsComp>()).add(cw.epochOf<ed_::SolidBodyComp>()).add(cw.epochOf<ed_::RigidBody2DComp>()).add(cw.epochOf<ed_::VoxelChunk>())
+      .add(cw.epochOf<ed_::JointComp>()).add(cw.epochOf<ed_::VehicleEngineComp>()).add(cw.epochOf<ed_::WheelComp>()).add(cw.epochOf<ed_::RagdollComp>())
       .add(cw.epochOf<ed_::ParticleFxComp>()).add(cw.epochOf<ed_::RenderLayerComp>()).add(cw.epochOf<ed_::SssLocalComp>()).add(cw.epochOf<ed_::Parent>());
   const auto bits = [](float f) { std::uint32_t u; std::memcpy(&u, &f, sizeof u); return static_cast<std::uint64_t>(u); };
   s.add(static_cast<std::uint64_t>(ed.selectedUiElem.index + 1)).add(ed.materials.serial()).add(ed.lib.serial()).add(static_cast<std::uint64_t>(gCompClip.id + 2))
@@ -195,6 +196,10 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   if (!w.has<ed_::PhysicsComp>(e)) addR(R::Physics); else remR(R::Physics);
   if (!w.has<ed_::SolidBodyComp>(e)) addR(R::SolidBody); else remR(R::SolidBody);
   if (!w.has<ed_::RigidBody2DComp>(e)) addR(R::RigidBody2D); else remR(R::RigidBody2D);
+  if (!w.has<ed_::JointComp>(e)) addR(R::Joint); else remR(R::Joint);
+  if (!w.has<ed_::VehicleEngineComp>(e)) addR(R::VehicleEngine); else remR(R::VehicleEngine);
+  if (!w.has<ed_::WheelComp>(e)) addR(R::Wheel); else remR(R::Wheel);
+  if (!w.has<ed_::RagdollComp>(e)) addR(R::Ragdoll); else remR(R::Ragdoll);
   for (int k = 0; k < static_cast<int>(ed_::ToolKind::Count); ++k) addR(static_cast<R>(static_cast<int>(R::ToolJump) + k));
   if (w.has<ed_::ToolsComp>(e)) remR(R::ToolsAll);
   // Sprite: o MeshRenderer dele e derivado (ver syncSpriteMesh), entao nao e oferecido para adicionar ou remover.
@@ -230,6 +235,11 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   c.physics = w.get<ed_::PhysicsComp>(e);
   c.solidBody = w.get<ed_::SolidBodyComp>(e);
   c.rigid2d = w.get<ed_::RigidBody2DComp>(e);
+  c.joint = w.get<ed_::JointComp>(e);
+  c.vehicle = w.get<ed_::VehicleEngineComp>(e);
+  c.wheel = w.get<ed_::WheelComp>(e);
+  c.ragdoll = w.get<ed_::RagdollComp>(e);
+  c.physicsLinkNote = ed_::physicsLinkProblem(ed, e);
   for (int k = 0; k < 3; ++k) c.worldGravity[k] = static_cast<float>(ed.sceneInfo.physics.gravity[k]);
   if (ed.playing && ed.play.built) {
     auto it = ed.play.indexOf.find(e.index);
@@ -393,11 +403,11 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
         if (std::string(mr->materialName()) == matName) mr->setMaterialName("");
       }
       editor::touchAssets();
-      ed.statusLine = ec ? ("Delete material failed: " + ec.message()) : ("Deleted material " + matName);
+      ed.statusLine = ec ? ("Delete material failed: " + ec.message()) : ("Material deleted: " + matName);
       ed.requestFrame();
     };
     if (gModal) {
-      gModal->openConfirm("Excluir material?", "Excluir o material '" + matName + "'?", "Excluir", "Cancelar", doDelete, true);
+      gModal->openConfirm(T("Delete material?"), T("This cannot be undone: ") + matName, T("Delete"), T("Cancel"), doDelete, true);
     } else {
       doDelete();
     }
@@ -550,6 +560,30 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
   };
   h.removePhysics = [&ed] { ed.scene.world().remove<ed_::PhysicsComp>(ed.selected); };
   h.removeSolidBody = [&ed] { ed.scene.world().remove<ed_::SolidBodyComp>(ed.selected); };
+  h.addWheels = [&ed] {
+    ed.undoTick(true);
+    ed_::addVehicleWheels(ed, ed.selected);
+    ed.undoTick(false);
+  };
+  h.fillRagdoll = [&ed] {
+    tool::World& w = ed.scene.world();
+    auto* r = w.get<ed_::RagdollComp>(ed.selected);
+    if (!r) return;
+    std::vector<tool::Entity> tree;
+    ed.collectSubtree(ed.selected, tree, nullptr, true);
+    std::vector<ed_::RagdollMember> found;
+    for (tool::Entity t : tree) {
+      const auto* n = w.get<ed_::Name>(t);
+      if (t == ed.selected || !n || !w.has<ed_::MeshRenderer>(t) || found.size() >= ed_::RagdollComp::kMaxMembers) continue;
+      ed_::RagdollMember m;
+      std::snprintf(m.name, sizeof m.name, "%s", n->text);
+      found.push_back(m);
+    }
+    if (found.empty()) return;   // nada a preencher: nao apaga o que foi digitado
+    ed.undoTick(true);
+    r->members.assign(found.begin(), found.end());   // cabe na reserva: os campos da tela seguem validos
+    ed.undoTick(false);
+  };
   h.actionNames = [&ed](int player, int kind) {   // lista do combo de acao (scheme do jogador)
     std::vector<std::string> out;
     const std::size_t si = static_cast<std::size_t>(std::clamp(player, 1, 8) - 1);
@@ -595,6 +629,20 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
       w.add<ed_::SolidBodyComp>(sel, ed_::SolidBodyComp{});
     } else if (r == R::RigidBody2D) {
       w.add<ed_::RigidBody2DComp>(sel, ed_::RigidBody2DComp{});   // caixa 0.5 x 0.5, massa 1 (padrao do componente)
+    } else if (r == R::Joint) {
+      w.add<ed_::JointComp>(sel, ed_::JointComp{});
+    } else if (r == R::VehicleEngine) {
+      const ed_::VehiclePreset& first = ed_::vehiclePresets()[0];
+      if (!w.has<ed_::PhysicsComp>(sel)) {   // sem corpo o motor nao anda: cria um dinamico com o peso do preset
+        ed_::PhysicsComp pc;
+        pc.mass = first.mass;
+        w.add<ed_::PhysicsComp>(sel, pc);
+      }
+      w.add<ed_::VehicleEngineComp>(sel, first.values);
+    } else if (r == R::Wheel) {
+      w.add<ed_::WheelComp>(sel, ed_::WheelComp{});
+    } else if (r == R::Ragdoll) {
+      w.add<ed_::RagdollComp>(sel, ed_::RagdollComp{});
     } else if (r == R::Mesh) {
       w.add<ed_::MeshRenderer>(sel, ed_::MeshRenderer{});
     } else if (r == R::PointLight) {
@@ -659,6 +707,10 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
       case R::Physics: w.remove<ed_::PhysicsComp>(sel); break;
       case R::SolidBody: w.remove<ed_::SolidBodyComp>(sel); break;
       case R::RigidBody2D: w.remove<ed_::RigidBody2DComp>(sel); break;
+      case R::Joint: w.remove<ed_::JointComp>(sel); break;
+      case R::VehicleEngine: w.remove<ed_::VehicleEngineComp>(sel); break;
+      case R::Wheel: w.remove<ed_::WheelComp>(sel); break;
+      case R::Ragdoll: w.remove<ed_::RagdollComp>(sel); break;
       case R::ToolsAll: w.remove<ed_::ToolsComp>(sel); break;
       case R::Mesh: w.remove<ed_::MeshRenderer>(sel); break;
       case R::PointLight: w.remove<ed_::LightComp>(sel); break;

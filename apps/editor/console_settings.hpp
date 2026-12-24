@@ -107,22 +107,21 @@ inline std::vector<Entry> build() {
   TS_FLOAT("probeGiContactGi", lighting.probeGiContactGi, 0.0, 1.0);
   TS_FLOAT("probeGiNormalBiasScale", lighting.probeGiNormalBiasScale, 0.25, 2.5);
   TS_FLOAT("probeGiViewBiasScale", lighting.probeGiViewBiasScale, 0.25, 2.5);
-  TS_FLOAT("probeGiWallMaskStrict", lighting.probeGiWallMaskStrict, 0.0, 1.0);
   TS_FLOAT("probeGiVisSharpness", lighting.probeGiVisSharpness, 1.0, 64.0);
   add("probeGiDebug", Kind::Bool, 0, 1,
       [](const RS& r) { return (r.lighting.probeGiDebug || r.lighting.probeGiDebugMode != 0) ? 1.0 : 0.0; },
       [](RS& r, double v) {
         const bool on = v != 0.0;
         r.lighting.probeGiDebug = on;
-        r.lighting.probeGiDebugMode = on ? (r.lighting.probeGiDebugMode != 0 ? std::clamp(r.lighting.probeGiDebugMode, 1, 3) : 1) : 0;
+        r.lighting.probeGiDebugMode = on ? (r.lighting.probeGiDebugMode != 0 ? std::clamp(r.lighting.probeGiDebugMode, 1, 2) : 1) : 0;
       });
-  add("probeGiDebugMode", Kind::Int, 0, 3,
+  add("probeGiDebugMode", Kind::Int, 0, 2,
       [](const RS& r) {
-        return static_cast<double>(r.lighting.probeGiDebugMode != 0 ? std::clamp(r.lighting.probeGiDebugMode, 0, 3)
+        return static_cast<double>(r.lighting.probeGiDebugMode != 0 ? std::clamp(r.lighting.probeGiDebugMode, 0, 2)
                                                                     : (r.lighting.probeGiDebug ? 1 : 0));
       },
       [](RS& r, double v) {
-        const int m = std::clamp(static_cast<int>(std::llround(v)), 0, 3);
+        const int m = std::clamp(static_cast<int>(std::llround(v)), 0, 2);
         r.lighting.probeGiDebugMode = m;
         r.lighting.probeGiDebug = (m != 0);
       });

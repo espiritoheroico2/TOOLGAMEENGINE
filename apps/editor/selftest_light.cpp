@@ -11,6 +11,7 @@
 #include "viewport_tools.hpp"
 #include "view_overlays.hpp"
 #include <cmath>
+#include <filesystem>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -529,8 +530,10 @@ void selfTestLight(SelfTestContext& t) {
       const auto g2 = loadLightingSettings(saveLightingSettings(gl));
       check(g2.probeGi && std::abs(g2.probeGiMinAmbient - 0.35f) < 1e-5f && std::abs(g2.probeGiIntensity - 1.5f) < 1e-5f && std::abs(g2.probeGiSpacing - 1.25f) < 1e-5f, "Probe GI: settings survive the JSON round-trip");
       check(!loadLightingSettings(tool::Json::object()).probeGi, "Probe GI: a project saved before the effect keeps its look (off)");
+      tool::Json old = tool::Json::object(); old.set("probeGi", true); old.set("probeGiWallMaskStrict", 0.5);   // ajuste que so a grade da CPU usava
+      check(loadLightingSettings(old).probeGi, "Probe GI: a project with the removed wall-mask setting still opens");
     }
-    // GI por sondas e GTAO na GPU. Cenas de caixas: a mesma lista vai para o desenho e para a thread das sondas.
+    // GI por sondas e GTAO na GPU. Cenas de caixas desenhadas com e sem o efeito.
     for (auto bk : {tool::rhi::Backend::D3D12, tool::rhi::Backend::Vulkan}) {
       const std::string tag = bk == tool::rhi::Backend::D3D12 ? "D3D12" : "Vulkan";
       constexpr tool::u32 N = 128;
@@ -539,38 +542,16 @@ void selfTestLight(SelfTestContext& t) {
       if (!dev) { std::printf("  skip: GI/GTAO (%s sem dispositivo)\n", tag.c_str()); continue; }
       tool::GpuRenderer gr;
       if (!gr.init(*dev, tool::rhi::createLightPrismDevice(*dev), "assets/shaders", N, N)) { std::printf("  skip: GI/GTAO (%s init)\n", tag.c_str()); continue; }
-      check(gr.probeGiAvailable(), ("Probe GI (" + tag + "): pipelines compile").c_str());
+      check(gr.probeGiAvailable(), ("DDGI (" + tag + "): pipelines compile").c_str());
       const tool::Mesh cube = tool::Mesh::cube();
-      auto giCube = std::make_shared<tool::GiMesh>();
-      for (const tool::Vec3& p : cube.pos) giCube->pos.push_back({p.x, p.y, p.z});
-      giCube->idx = cube.idx; giCube->computeBox();
       struct Box { tool::Vec3 c, s, color; };
       const tool::Vec3 white{0.8f, 0.8f, 0.8f}, red{0.8f, 0.05f, 0.05f}, amb{0.4f, 0.4f, 0.4f};
       std::vector<tool::u8> px; tool::u32 rw = 0, rh = 0;
       tool::Camera cam; tool::Mat4 vpm;
-      auto frame = [&](const std::vector<Box>& boxes, const tool::LightingSettings& ls, const std::vector<tool::Light>& lv, bool gi, float minAmbient = 0.f) {
+      auto frame = [&](const std::vector<Box>& boxes, const tool::LightingSettings& ls, const std::vector<tool::Light>& lv) {
         const tool::Mat4 vm = tool::Mat4::lookAt(cam.eye, cam.target, cam.up);
         const tool::Mat4 pm = cam.projection(static_cast<float>(N), static_cast<float>(N), false);
         vpm = pm * vm;
-        if (gi) {
-          tool::GiProbesDesc d; d.nx = d.nz = 10; d.ny = 6; d.spacing = 1.f;
-          tool::GiProbes probes; probes.start(d);
-          tool::GiLightState gl; gl.sky = {amb.x, amb.y, amb.z};
-          for (const tool::Light& l : lv) if (l.type == tool::LightType::Directional) {
-            const tool::Vec3 to = tool::normalize(l.direction) * -1.f;
-            gl.sunToLight = {to.x, to.y, to.z}; gl.sunIrradiance = LightPrism::Vec3{l.color.x, l.color.y, l.color.z} * l.intensity;
-          }
-          std::vector<tool::GiInstance> inst;
-          for (const Box& b : boxes) {
-            tool::GiInstance i; i.mesh = giCube; i.mat = {b.s.x, 0, 0, b.c.x, 0, b.s.y, 0, b.c.y, 0, 0, b.s.z, b.c.z};
-            i.albedo = {b.color.x, b.color.y, b.color.z}; inst.push_back(i);
-          }
-          probes.setView({0.f, 1.5f, 0.f}); probes.submitLight(std::move(gl)); probes.submitGeometry(std::move(inst));
-          tool::GiPublished pub;
-          for (int i = 0; i < 20000 && !probes.settled(); ++i) { probes.tryTake(pub); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
-          check(probes.settled(), ("Probe GI (" + tag + "): the grid converges").c_str());
-          gr.setProbeGi(true, 1.f, &pub, minAmbient);
-        } else gr.setProbeGi(false, 1.f, nullptr);
         tool::LightRig rig; rig.configure(ls);
         (void)rig.build(lv, amb, cam.eye, vm, pm.m[0][0], pm.m[1][1], cam.nearZ, cam.farZ);
         gr.begin(cam, {0.02f, 0.02f, 0.02f});
@@ -600,73 +581,80 @@ void selfTestLight(SelfTestContext& t) {
                                      {{0.f, 1.5f, -2.75f}, {6.f, 3.f, 0.5f}, white}, {{0.f, 1.5f, 2.75f}, {6.f, 3.f, 0.5f}, white}};
       cam.eye = {0.f, 1.6f, 2.2f}; cam.target = {0.f, 1.2f, -2.5f};
       const tool::Vec3 wall{0.f, 1.5f, -2.5f}, ground{0.f, 0.f, -1.5f};
-      if (!frame(room, base, {}, false)) { std::printf("  skip: GI/GTAO (%s readback)\n", tag.c_str()); continue; }
+      if (!frame(room, base, {})) { std::printf("  skip: GI/GTAO (%s readback)\n", tag.c_str()); continue; }
       const float r0 = at(wall), r1 = at(ground);
-      check(!gr.probeGiActive(), ("Probe GI (" + tag + "): off = the pass does not run").c_str());
-      frame(room, base, {}, true);
-      const float g0 = at(wall), g1 = at(ground);
-      std::printf("  GI %s: sala fechada parede %.1f -> %.1f, chao %.1f -> %.1f\n", tag.c_str(), r0, g0, r1, g1);
-      check(gr.probeGiActive() && r0 > 60.f && g0 < r0 * 0.4f && g1 < r1 * 0.4f, ("Probe GI (" + tag + "): sky light does not enter a closed room").c_str());
-      frame(room, base, {}, true, 0.5f);
-      const float gm = at(wall);
-      std::printf("  GI %s: sala fechada com luz minima 0,5: %.1f\n", tag.c_str(), gm);
-      check(gm > g0 + 10.f && gm < r0, ("Probe GI (" + tag + "): minimum ambient light keeps a closed room visible").c_str());
-      tool::LightingSettings rt = base; rt.rayTracing = true; rt.rtGi = true;
-      frame(room, rt, {}, false); const bool rtAlone = gr.rtGiActive();
-      frame(room, rt, {}, true);
-      std::printf("  GI %s: GI por raio sem sondas %d, com sondas %d\n", tag.c_str(), rtAlone ? 1 : 0, gr.rtGiActive() ? 1 : 0);
-      check(gr.probeGiActive() && !gr.rtGiActive(), ("Probe GI (" + tag + "): ray-traced GI is not added on top of the probes").c_str());
+      check(!gr.probeGiActive(), ("DDGI (" + tag + "): off = the pass does not run").c_str());
 
-      // Campo aberto: ligar o efeito nao muda a claridade.
-      cam.eye = {0.f, 2.f, 4.f}; cam.target = {0.f, 0.f, 0.f};
-      frame({floorB}, base, {}, false); const float o0 = at({0.f, 0.f, 0.f});
-      frame({floorB}, base, {}, true);  const float o1 = at({0.f, 0.f, 0.f});
-      std::printf("  GI %s: campo aberto %.1f -> %.1f\n", tag.c_str(), o0, o1);
-      check(std::abs(o1 - o0) <= 6.f, ("Probe GI (" + tag + "): open ground keeps its brightness").c_str());
-
-      // Parede vermelha ao sol: o chao branco perto dela fica avermelhado; sem GI ele e neutro.
-      tool::Light sun; sun.type = tool::LightType::Directional; sun.direction = {-1.f, -0.6f, 0.f}; sun.intensity = 3.f; sun.castShadow = true;
-      const std::vector<Box> redWall = {floorB, {{-2.25f, 2.f, 0.f}, {0.5f, 4.f, 8.f}, red}};
+      // Mesma cena com o GI por sondas (DDGI). Com raios por hardware ele nao pede a BVH da Light Prism; sem eles, a medicao
+      // de selftest_gi_measure.hpp cobre o caminho da BVH.
       const tool::Vec3 nearWall{-1.6f, 0.f, 0.f};
-      frame(redWall, base, {sun}, false); const float n0 = at(nearWall, 0) - at(nearWall, 1);
-      frame(redWall, base, {sun}, true);  const float n1 = at(nearWall, 0) - at(nearWall, 1);
-      std::printf("  GI %s: vermelho a mais no chao perto da parede %.1f -> %.1f\n", tag.c_str(), n0, n1);
-      check(std::abs(n0) <= 2.f && n1 > 5.f, ("Probe GI (" + tag + "): a sunlit red wall tints the floor").c_str());
-
-      // O caminho em uso (DDGI na GPU) passa pelas mesmas cenas. Sem BVH da Light Prism: com raios por hardware ela nao e exigida.
-      if (gr.ddgi().hardwareReady()) {
-        auto ddgi = [&](const std::vector<Box>& boxes, const std::vector<tool::Light>& lv) {
+      if (!gr.ddgi().hardwareReady()) std::printf("  skip: DDGI (%s sem raios por hardware)\n", tag.c_str());
+      else {
+        auto ddgi = [&](const std::vector<Box>& boxes, const tool::LightingSettings& ls, const std::vector<tool::Light>& lv, float minAmbient = 0.f) {
           tool::GpuRenderer::Ddgi2Settings s;
-          s.enabled = true; s.dualCascade = false; s.minAmbient = 0.f; s.spacingNear = 1.f; s.hysteresis = 0.8f;
+          s.enabled = true; s.dualCascade = false; s.minAmbient = minAmbient; s.spacingNear = 1.f; s.hysteresis = 0.8f;
           s.budget = 512; s.frameRays = tool::render::kDdgiMaxFrameRays;
           s.skyZenith = s.skyHorizon = s.skyGround = amb;
           s.focusPos = {0.f, 1.5f, 0.f}; s.hasFocusPos = true;
           for (const tool::Light& l : lv) { s.sunToLight = tool::normalize(l.direction) * -1.f; s.sunIrradiance = l.color * l.intensity; s.hasSun = true; }
-          for (int i = 0; i < 80; ++i) { gr.setDdgi2Params(s); frame(boxes, base, lv, false); }
+          for (int k = 0; k < 80; ++k) { gr.setDdgi2Params(s); frame(boxes, ls, lv); }
         };
-        cam.eye = {0.f, 1.6f, 2.2f}; cam.target = {0.f, 1.2f, -2.5f};
-        ddgi(room, {});
+        ddgi(room, base, {});
         const float d0 = at(wall), d1 = at(ground);
         std::printf("  DDGI %s: sala fechada parede %.1f -> %.1f, chao %.1f -> %.1f\n", tag.c_str(), r0, d0, r1, d1);
         check(gr.ddgi2Active() && !gr.ddgi2NeedsBvh(), ("DDGI (" + tag + "): hardware rays run without the software BVH").c_str());
-        check(d0 < r0 * 0.4f && d1 < r1 * 0.4f, ("DDGI (" + tag + "): sky light does not enter a closed room").c_str());
-        cam.eye = {0.f, 2.f, 4.f}; cam.target = {0.f, 0.f, 0.f};
-        ddgi(redWall, {sun});
-        const float d2 = at(nearWall, 0) - at(nearWall, 1);
-        std::printf("  DDGI %s: vermelho a mais no chao perto da parede %.1f -> %.1f\n", tag.c_str(), n0, d2);
-        check(d2 > 5.f, ("DDGI (" + tag + "): a sunlit red wall tints the floor").c_str());
+        check(r0 > 60.f && d0 < r0 * 0.4f && d1 < r1 * 0.4f, ("DDGI (" + tag + "): sky light does not enter a closed room").c_str());
+        ddgi(room, base, {}, 0.5f);
+        const float dm = at(wall);
+        std::printf("  DDGI %s: sala fechada com luz minima 0,5: %.1f\n", tag.c_str(), dm);
+        check(dm > d0 + 10.f && dm < r0, ("DDGI (" + tag + "): minimum ambient light keeps a closed room visible").c_str());
+        tool::LightingSettings rt = base; rt.rayTracing = true; rt.rtGi = true;
+        ddgi(room, rt, {});
+        check(gr.ddgi2Active() && !gr.rtGiActive(), ("DDGI (" + tag + "): ray-traced GI is not added on top of the probes").c_str());
         gr.setDdgi2Params({});
+
+        // Campo aberto: ligar o efeito nao muda a claridade.
+        cam.eye = {0.f, 2.f, 4.f}; cam.target = {0.f, 0.f, 0.f};
+        frame({floorB}, base, {}); const float o0 = at({0.f, 0.f, 0.f});
+        ddgi({floorB}, base, {});  const float o1 = at({0.f, 0.f, 0.f});
+        std::printf("  DDGI %s: campo aberto %.1f -> %.1f\n", tag.c_str(), o0, o1);
+        check(std::abs(o1 - o0) <= 6.f, ("DDGI (" + tag + "): open ground keeps its brightness").c_str());
+        gr.setDdgi2Params({});
+
+        // Parede vermelha ao sol: o chao branco perto dela fica avermelhado; sem GI ele e neutro.
+        tool::Light sun; sun.type = tool::LightType::Directional; sun.direction = {-1.f, -0.6f, 0.f}; sun.intensity = 3.f; sun.castShadow = true;
+        const std::vector<Box> redWall = {floorB, {{-2.25f, 2.f, 0.f}, {0.5f, 4.f, 8.f}, red}};
+        frame(redWall, base, {sun}); const float n0 = at(nearWall, 0) - at(nearWall, 1);
+        ddgi(redWall, base, {sun});  const float n1 = at(nearWall, 0) - at(nearWall, 1);
+        std::printf("  DDGI %s: vermelho a mais no chao perto da parede %.1f -> %.1f\n", tag.c_str(), n0, n1);
+        check(std::abs(n0) <= 2.f && n1 > 5.f, ("DDGI (" + tag + "): a sunlit red wall tints the floor").c_str());
+        gr.setDdgi2Params({});
+      }
+
+      {   // shader das sondas ausente: sem segundo GI por tras, sobra o ambiente uniforme, com aviso
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() / ("tool_ddgi_falta_" + tag);
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        fs::copy("assets/shaders", dir, fs::copy_options::recursive, ec);
+        const bool missing = !ec && fs::remove(dir / "lightprism/Rt/Ddgi2/DdgiTrace.compute.hlsl", ec);
+        const std::size_t warned = tool::debug().count(tool::Severity::Warning);
+        tool::GpuRenderer broken;
+        const bool up = broken.init(*dev, tool::rhi::createLightPrismDevice(*dev), dir.string(), N, N);
+        check(missing && up && !broken.probeGiAvailable() && tool::debug().count(tool::Severity::Warning) > warned,
+              ("DDGI (" + tag + "): broken shader falls back to uniform ambient with a warning").c_str());
+        fs::remove_all(dir, ec);
       }
 
       // GTAO: canto entre chao e parede escurece, chao aberto nao muda.
       tool::LightingSettings ao = base; ao.ssao = true;
       const std::vector<Box> corner = {floorB, {{0.f, 1.5f, -2.f}, {12.f, 3.f, 0.5f}, white}};
       const tool::Vec3 edge{0.f, 0.f, -1.65f}, open{0.f, 0.f, 1.5f};
-      frame(corner, base, {}, false); const float p0 = at(open);
-      frame(corner, ao, {}, false);   const float p1 = at(open);
+      frame(corner, base, {}); const float p0 = at(open);
+      frame(corner, ao, {});   const float p1 = at(open);
       cam.eye = {0.f, 1.2f, -0.4f}; cam.target = edge;   // de perto: 5x5 pixels cobrem poucos centimetros do canto
-      frame(corner, base, {}, false); const float c0 = at(edge);
-      frame(corner, ao, {}, false);   const float c1 = at(edge);
+      frame(corner, base, {}); const float c0 = at(edge);
+      frame(corner, ao, {});   const float c1 = at(edge);
       const std::vector<tool::u8> gtaoPx1 = px;
       std::printf("  GTAO %s: canto %.1f -> %.1f, chao aberto %.1f -> %.1f\n", tag.c_str(), c0, c1, p0, p1);
       check(gr.gtaoActive() && c1 < c0 * 0.9f, ("GTAO (" + tag + "): the corner darkens").c_str());
@@ -679,9 +667,9 @@ void selfTestLight(SelfTestContext& t) {
         const auto camKeep = cam;   // o SSAO abaixo mede o canto com a camera de perto do GTAO
         cam.eye = {0.f, 1.f, 6.f}; cam.target = {0.f, 1.f, 0.f};
         const tool::Vec3 onFront{0.f, 1.f, 2.5f}, onBack{1.2f, 1.f, 0.5f};
-        frame({back, front}, ao, {}, false);
+        frame({back, front}, ao, {});
         const float fr = at(onFront, 0), fg = at(onFront, 1), br = at(onBack, 0), bg = at(onBack, 1);
-        frame({back, front}, base, {}, false);
+        frame({back, front}, base, {});
         const float fr0 = at(onFront, 0), bg0 = at(onBack, 1);
         std::printf("  Prepass depth %s: frente R %.1f G %.1f, fundo R %.1f G %.1f (sem AO: %.1f, %.1f)\n", tag.c_str(), fr, fg, br, bg, fr0, bg0);
         check(fr > fg * 4.f && bg > br * 4.f && std::abs(fr - fr0) <= 12.f && std::abs(bg - bg0) <= 12.f,
@@ -691,10 +679,10 @@ void selfTestLight(SelfTestContext& t) {
 
       // SSAO escolhido: gtaoActive() falso, canto escurece em relacao a AO desligada, e voltar para GTAO devolve a mesma imagem.
       tool::LightingSettings ssaoCfg = ao; ssaoCfg.aoMethod = 1;
-      frame(corner, ssaoCfg, {}, false); const float cSsao = at(edge);
+      frame(corner, ssaoCfg, {}); const float cSsao = at(edge);
       std::printf("  SSAO %s: canto %.1f -> %.1f\n", tag.c_str(), c0, cSsao);
       check(!gr.gtaoActive() && cSsao < c0 * 0.95f, ("SSAO (" + tag + "): active without GTAO and the corner darkens").c_str());
-      frame(corner, ao, {}, false);
+      frame(corner, ao, {});
       double aoDiffSum = 0.0; std::size_t aoDiffCnt = 0;
       for (std::size_t i = 0; i + 3 < px.size() && i + 3 < gtaoPx1.size(); i += 4)
         for (int ch = 0; ch < 3; ++ch) { aoDiffSum += std::abs(int(px[i + ch]) - int(gtaoPx1[i + ch])); ++aoDiffCnt; }

@@ -30,6 +30,14 @@ namespace Wd = ToolEngine::SpriteUi::Widgets;
 // Id estavel do objeto (o editor usa indice e geracao). 0 = nenhum.
 using Id = std::uint64_t;
 inline constexpr Id NoId = 0;
+// Id de um objeto da cena. O indice entra somado de 1: o primeiro objeto (indice 0, geracao 0) valia 0 = "nenhum" e nao
+// podia ser selecionado.
+[[nodiscard]] inline constexpr Id MakeId(std::uint32_t index, std::uint32_t generation) noexcept {
+    return (static_cast<Id>(generation) << 32) | static_cast<Id>(index + 1u);
+}
+// Volta do id; NoId vira o indice invalido (0xFFFFFFFF).
+[[nodiscard]] inline constexpr std::uint32_t IndexOf(Id id) noexcept { return static_cast<std::uint32_t>(id) - 1u; }
+[[nodiscard]] inline constexpr std::uint32_t GenerationOf(Id id) noexcept { return static_cast<std::uint32_t>(id >> 32); }
 
 // Tipo do objeto: so muda o icone e a cor. Object e o objeto vazio.
 // Element = linha de acesso a um elemento de UI dentro de um Canvas (nao e objeto da cena).

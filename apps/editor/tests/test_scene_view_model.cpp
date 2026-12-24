@@ -250,6 +250,16 @@ void TestGridIsCenteredAndFaded() {
   CHECK(lines[0].alpha < 70);         // borda: mais apagada
 }
 
+// Delete na Scene so apaga o objeto quando nao ha duvida do que o usuario quer apagar.
+void TestDeleteKeyScope() {
+  CHECK(editor::scene_view_model::deleteKeyRemovesObject(true, true, false, false, false));
+  CHECK(!editor::scene_view_model::deleteKeyRemovesObject(false, true, false, false, false));   // ponteiro fora da imagem
+  CHECK(!editor::scene_view_model::deleteKeyRemovesObject(true, false, false, false, false));   // nada selecionado
+  CHECK(!editor::scene_view_model::deleteKeyRemovesObject(true, true, true, false, false));     // elemento de canvas
+  CHECK(!editor::scene_view_model::deleteKeyRemovesObject(true, true, false, true, false));     // Play
+  CHECK(!editor::scene_view_model::deleteKeyRemovesObject(true, true, false, false, true));     // edicao de malha
+}
+
 }  // namespace
 
 int main() {
@@ -265,6 +275,7 @@ int main() {
   TestRotateStepsWithSnap();
   TestWrapDegrees();
   TestGridIsCenteredAndFaded();
+  TestDeleteKeyScope();
   std::printf("Editor.SceneViewModel: %d checks, %d failed\n", run, failed);
   return failed == 0 ? 0 : 1;
 }

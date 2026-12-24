@@ -1,0 +1,645 @@
+{
+ "assets": [],
+ "entities": [
+  {
+   "name": "Agua",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     -0.05,
+     -60.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     200.0,
+     0.1,
+     300.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.05,
+     0.25,
+     0.36
+    ],
+    "roughness": 0.08,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Areia",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -40.0,
+     0.2,
+     -60.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     30.0,
+     1.0,
+     300.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.75,
+     0.66,
+     0.45
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Barco",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.38,
+     8.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     2.0,
+     1.0,
+     5.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.88
+    ],
+    "roughness": 0.25,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 1200,
+    "friction": 0.6
+   },
+   "vehicle": {
+    "kind": 2,
+    "torque": 400,
+    "torqueRpm": 4500,
+    "idleRpm": 700,
+    "maxRpm": 6000,
+    "thrust": 6000,
+    "maxSpeed": 25,
+    "maxSteer": 30
+   }
+  },
+  {
+   "name": "Proa",
+   "tags": [],
+   "parent": 2,
+   "transform": {
+    "pos": [
+     0.0,
+     0.17000000000000004,
+     -0.5599999999999999
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.65,
+     0.6,
+     0.16
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.88
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Para-brisa",
+   "tags": [],
+   "parent": 2,
+   "transform": {
+    "pos": [
+     0.0,
+     0.7699999999999999,
+     -0.15999999999999998
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.8,
+     0.55,
+     0.024
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.1,
+     0.13,
+     0.18
+    ],
+    "roughness": 0.1,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Motor",
+   "tags": [],
+   "parent": 2,
+   "transform": {
+    "pos": [
+     0.0,
+     0.31999999999999995,
+     0.5199999999999999
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.3,
+     0.9,
+     0.08
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.16,
+     0.17,
+     0.2
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Boia 0",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -6.0,
+     0.2,
+     -10.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.8,
+     0.8,
+     0.8
+    ]
+   },
+   "mesh": {
+    "shape": 1,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Boia 1",
+   "tags": [],
+   "transform": {
+    "pos": [
+     6.0,
+     0.2,
+     -24.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.8,
+     0.8,
+     0.8
+    ]
+   },
+   "mesh": {
+    "shape": 1,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Boia 2",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -6.0,
+     0.2,
+     -38.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.8,
+     0.8,
+     0.8
+    ]
+   },
+   "mesh": {
+    "shape": 1,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Boia 3",
+   "tags": [],
+   "transform": {
+    "pos": [
+     6.0,
+     0.2,
+     -52.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.8,
+     0.8,
+     0.8
+    ]
+   },
+   "mesh": {
+    "shape": 1,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Boia 4",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -6.0,
+     0.2,
+     -66.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.8,
+     0.8,
+     0.8
+    ]
+   },
+   "mesh": {
+    "shape": 1,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Boia 5",
+   "tags": [],
+   "transform": {
+    "pos": [
+     6.0,
+     0.2,
+     -80.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.8,
+     0.8,
+     0.8
+    ]
+   },
+   "mesh": {
+    "shape": 1,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Boia 6",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -6.0,
+     0.2,
+     -94.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.8,
+     0.8,
+     0.8
+    ]
+   },
+   "mesh": {
+    "shape": 1,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Boia 7",
+   "tags": [],
+   "transform": {
+    "pos": [
+     6.0,
+     0.2,
+     -108.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.8,
+     0.8,
+     0.8
+    ]
+   },
+   "mesh": {
+    "shape": 1,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "camera": {
+    "fov": 55,
+    "near": 0.1,
+    "far": 400
+   },
+   "name": "Main Camera",
+   "tags": [
+    "Principal"
+   ],
+   "transform": {
+    "pos": [
+     0,
+     3.8,
+     18
+    ],
+    "rot": [
+     -12,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "tools": [
+    {
+     "kind": 2,
+     "enabled": true,
+     "action": "",
+     "target": "Barco",
+     "a": 0,
+     "b": 3,
+     "c": 9,
+     "d": 4,
+     "player": 1,
+     "mode": 1
+    }
+   ]
+  },
+  {
+   "name": "Global Light",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     12,
+     0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "globalLight": {
+    "ambient": [
+     0.09,
+     0.1,
+     0.12
+    ],
+    "azimuth": 40,
+    "elevation": 48,
+    "color": [
+     1,
+     0.95,
+     0.86,
+     1
+    ],
+    "intensity": 2.4,
+    "castShadow": true,
+    "dynamic": false
+   }
+  }
+ ],
+ "name": "5 Barco",
+ "narrative": "",
+ "physics": {
+  "contactDampingRatio": 1,
+  "contactHertz": 30,
+  "drawColliders": false,
+  "enabled": true,
+  "gravity": [
+   0,
+   -9.8100004196167,
+   0
+  ],
+  "interpolation": true,
+  "islands": true,
+  "simRadius": 0,
+  "softStep": true,
+  "solverIterations": 10,
+  "stepHz": 60,
+  "warmStarting": true
+ },
+ "presetPath": "",
+ "render": {
+  "drawDistance": 0,
+  "frameGen": false,
+  "frustumCull": true,
+  "fsr1": false,
+  "fsr4": false,
+  "fsrCustomScale": 0.6700000166893005,
+  "fsrQuality": 1,
+  "fsrSharpness": 0.20000000298023224,
+  "lighting": {
+   "ambientIntensity": 1,
+   "autoRadiusCutoff": 0.019999999552965164,
+   "blendFraction": 0.10000000149011612,
+   "bloom": false,
+   "bloomStrength": 0.800000011920929,
+   "bloomThreshold": 0.75,
+   "casterExtension": 60,
+   "csmCascades": 3,
+   "custom": false,
+   "depthBias": 0.05000000074505806,
+   "indicesPerCluster": 8,
+   "maxLightsPerCluster": 64,
+   "maxPointLights": 4096,
+   "maxSpotLights": 1024,
+   "normalBias": 1.5,
+   "pcfTaps": 4,
+   "pointShadowLights": 2,
+   "pointShadowResolution": 512,
+   "preExposure": 1,
+   "rayTracing": true,
+   "rtAo": false,
+   "rtAoRadius": 0.6000000238418579,
+   "rtAoRays": 16,
+   "shadowDistance": 0,
+   "shadowMapResolution": 2048,
+   "shadows": true,
+   "snapToTexels": true,
+   "splitLambda": 0.699999988079071,
+   "ssao": true,
+   "ssaoBias": 0.02500000037252903,
+   "ssaoKernel": 16,
+   "ssaoPower": 1,
+   "ssaoRadius": 0.5,
+   "tier": 2
+  },
+  "occlusionCull": true,
+  "occlusionMode": "gpu",
+  "post": {
+   "additive": true,
+   "contrast": 1,
+   "enabled": false,
+   "exposure": 0,
+   "saturation": 1,
+   "sharpen": 0,
+   "tint": [
+    1,
+    1,
+    1
+   ],
+   "tintStrength": 0,
+   "vignette": 0,
+   "vignetteSize": 0.75
+  }
+ },
+ "script": "",
+ "skybox": {
+  "enabled": true,
+  "image0": "",
+  "image1": "",
+  "image2": "",
+  "image3": "",
+  "image4": "",
+  "image5": "",
+  "solid0": 0.25,
+  "solid1": 0.4000000059604645,
+  "solid2": 0.6000000238418579,
+  "solid3": 1
+ },
+ "splitFill": false,
+ "splitVertical": true,
+ "version": 1
+}

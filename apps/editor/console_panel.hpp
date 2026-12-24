@@ -564,7 +564,7 @@ class ConsolePanel {
   // Texto quebrado por palavra em maxW (uma linha do log pode ocupar varias).
   ST::TextLayoutResult wrapped(const std::string& utf8, float size, float maxW) const {
     ST::TextLayoutConfig cfg;
-    cfg.fontSize = size;
+    cfg.fontSize = text_.layoutSize(size);
     cfg.maxWidth = maxW;
     cfg.alignment = ST::TextAlignment::Left;
     cfg.wrap = ST::TextWrap::Word;

@@ -1,0 +1,2484 @@
+{
+ "assets": [],
+ "entities": [
+  {
+   "name": "Chao",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     -0.25,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     30.0,
+     0.5,
+     16.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.42,
+     0.45,
+     0.48
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Degrau 1",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -6.2,
+     1.2000000000000002,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.56,
+     2.4000000000000004,
+     2.4
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.5,
+     0.4,
+     0.33
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Degrau 2",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -5.65,
+     1.0,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.56,
+     2.0,
+     2.4
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.5,
+     0.4,
+     0.33
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Degrau 3",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -5.1,
+     0.8,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.56,
+     1.6,
+     2.4
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.5,
+     0.4,
+     0.33
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Degrau 4",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -4.55,
+     0.6000000000000001,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.56,
+     1.2000000000000002,
+     2.4
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.5,
+     0.4,
+     0.33
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Degrau 5",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -4.0,
+     0.4,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.56,
+     0.8,
+     2.4
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.5,
+     0.4,
+     0.33
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Degrau 6",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -3.45,
+     0.2,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.56,
+     0.4,
+     2.4
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.5,
+     0.4,
+     0.33
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Boneco escada",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -5.75,
+     3.1,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "ragdoll": {
+    "members": [
+     "Quadril Boneco escada",
+     "Tronco Boneco escada",
+     "Cabeca Boneco escada",
+     "Braco E Boneco escada",
+     "Antebraco E Boneco escada",
+     "Coxa E Boneco escada",
+     "Canela E Boneco escada",
+     "Braco D Boneco escada",
+     "Antebraco D Boneco escada",
+     "Coxa D Boneco escada",
+     "Canela D Boneco escada"
+    ],
+    "swing": 50,
+    "twist": 25,
+    "startLoose": true
+   }
+  },
+  {
+   "name": "Quadril Boneco escada",
+   "tags": [],
+   "parent": 7,
+   "transform": {
+    "pos": [
+     0.0,
+     0.9499999999999997,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Quadril Boneco escada",
+   "tags": [],
+   "parent": 8,
+   "transform": {
+    "pos": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.34,
+     0.2,
+     0.22
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.16,
+     0.17,
+     0.2
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Tronco Boneco escada",
+   "tags": [],
+   "parent": 8,
+   "transform": {
+    "pos": [
+     0.0,
+     0.11000000000000032,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Tronco Boneco escada",
+   "tags": [],
+   "parent": 10,
+   "transform": {
+    "pos": [
+     0.0,
+     0.23000000000000043,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.42,
+     0.44,
+     0.24
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.8,
+     0.16,
+     0.12
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Cabeca Boneco escada",
+   "tags": [],
+   "parent": 10,
+   "transform": {
+    "pos": [
+     0.0,
+     0.45999999999999996,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Cabeca Boneco escada",
+   "tags": [],
+   "parent": 12,
+   "transform": {
+    "pos": [
+     0.0,
+     0.16000000000000014,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.28,
+     0.28,
+     0.28
+    ]
+   },
+   "mesh": {
+    "shape": 1,
+    "color": [
+     0.86,
+     0.62,
+     0.45
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Braco E Boneco escada",
+   "tags": [],
+   "parent": 10,
+   "transform": {
+    "pos": [
+     -0.29000000000000004,
+     0.41999999999999993,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Braco E Boneco escada",
+   "tags": [],
+   "parent": 14,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.13999999999999968,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.12,
+     0.32,
+     0.12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.8,
+     0.16,
+     0.12
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Antebraco E Boneco escada",
+   "tags": [],
+   "parent": 14,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.3100000000000005,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Antebraco E Boneco escada",
+   "tags": [],
+   "parent": 16,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.14999999999999947,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.1,
+     0.3,
+     0.1
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.86,
+     0.62,
+     0.45
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Coxa E Boneco escada",
+   "tags": [],
+   "parent": 8,
+   "transform": {
+    "pos": [
+     -0.09999999999999964,
+     -0.10999999999999988,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Coxa E Boneco escada",
+   "tags": [],
+   "parent": 18,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.19999999999999973,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.15,
+     0.4,
+     0.15
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.12,
+     0.32,
+     0.8
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Canela E Boneco escada",
+   "tags": [],
+   "parent": 18,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.4099999999999997,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Canela E Boneco escada",
+   "tags": [],
+   "parent": 20,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.20000000000000018,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.12,
+     0.4,
+     0.12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.12,
+     0.32,
+     0.8
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Braco D Boneco escada",
+   "tags": [],
+   "parent": 10,
+   "transform": {
+    "pos": [
+     0.29000000000000004,
+     0.41999999999999993,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Braco D Boneco escada",
+   "tags": [],
+   "parent": 22,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.13999999999999968,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.12,
+     0.32,
+     0.12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.8,
+     0.16,
+     0.12
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Antebraco D Boneco escada",
+   "tags": [],
+   "parent": 22,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.3100000000000005,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Antebraco D Boneco escada",
+   "tags": [],
+   "parent": 24,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.14999999999999947,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.1,
+     0.3,
+     0.1
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.86,
+     0.62,
+     0.45
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Coxa D Boneco escada",
+   "tags": [],
+   "parent": 8,
+   "transform": {
+    "pos": [
+     0.09999999999999964,
+     -0.10999999999999988,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Coxa D Boneco escada",
+   "tags": [],
+   "parent": 26,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.19999999999999973,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.15,
+     0.4,
+     0.15
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.12,
+     0.32,
+     0.8
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Canela D Boneco escada",
+   "tags": [],
+   "parent": 26,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.4099999999999997,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Canela D Boneco escada",
+   "tags": [],
+   "parent": 28,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.20000000000000018,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.12,
+     0.4,
+     0.12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.12,
+     0.32,
+     0.8
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Ator",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -1.6,
+     0.0,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "ragdoll": {
+    "members": [
+     "Quadril Ator",
+     "Tronco Ator",
+     "Cabeca Ator",
+     "Braco E Ator",
+     "Antebraco E Ator",
+     "Coxa E Ator",
+     "Canela E Ator",
+     "Braco D Ator",
+     "Antebraco D Ator",
+     "Coxa D Ator",
+     "Canela D Ator"
+    ],
+    "swing": 50,
+    "twist": 25,
+    "startLoose": false
+   },
+   "script": {
+    "enabled": true,
+    "path": "Assets/Scripts/Ator.cpp"
+   }
+  },
+  {
+   "name": "Quadril Ator",
+   "tags": [],
+   "parent": 30,
+   "transform": {
+    "pos": [
+     0.0,
+     0.95,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Quadril Ator",
+   "tags": [],
+   "parent": 31,
+   "transform": {
+    "pos": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.34,
+     0.2,
+     0.22
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.16,
+     0.17,
+     0.2
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Tronco Ator",
+   "tags": [],
+   "parent": 31,
+   "transform": {
+    "pos": [
+     0.0,
+     0.1100000000000001,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Tronco Ator",
+   "tags": [],
+   "parent": 33,
+   "transform": {
+    "pos": [
+     0.0,
+     0.22999999999999998,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.42,
+     0.44,
+     0.24
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.95,
+     0.66,
+     0.08
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Cabeca Ator",
+   "tags": [],
+   "parent": 33,
+   "transform": {
+    "pos": [
+     0.0,
+     0.45999999999999996,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Cabeca Ator",
+   "tags": [],
+   "parent": 35,
+   "transform": {
+    "pos": [
+     0.0,
+     0.15999999999999992,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.28,
+     0.28,
+     0.28
+    ]
+   },
+   "mesh": {
+    "shape": 1,
+    "color": [
+     0.86,
+     0.62,
+     0.45
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Braco E Ator",
+   "tags": [],
+   "parent": 33,
+   "transform": {
+    "pos": [
+     -0.29000000000000004,
+     0.41999999999999993,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Braco E Ator",
+   "tags": [],
+   "parent": 37,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.1399999999999999,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.12,
+     0.32,
+     0.12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.66,
+     0.08
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Antebraco E Ator",
+   "tags": [],
+   "parent": 37,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.31000000000000005,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Antebraco E Ator",
+   "tags": [],
+   "parent": 39,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.1499999999999999,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.1,
+     0.3,
+     0.1
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.86,
+     0.62,
+     0.45
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Coxa E Ator",
+   "tags": [],
+   "parent": 31,
+   "transform": {
+    "pos": [
+     -0.10000000000000009,
+     -0.10999999999999999,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Coxa E Ator",
+   "tags": [],
+   "parent": 41,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.19999999999999996,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.15,
+     0.4,
+     0.15
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.12,
+     0.32,
+     0.8
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Canela E Ator",
+   "tags": [],
+   "parent": 41,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.41,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Canela E Ator",
+   "tags": [],
+   "parent": 43,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.19999999999999998,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.12,
+     0.4,
+     0.12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.12,
+     0.32,
+     0.8
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Braco D Ator",
+   "tags": [],
+   "parent": 33,
+   "transform": {
+    "pos": [
+     0.29000000000000004,
+     0.41999999999999993,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Braco D Ator",
+   "tags": [],
+   "parent": 45,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.1399999999999999,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.12,
+     0.32,
+     0.12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.66,
+     0.08
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Antebraco D Ator",
+   "tags": [],
+   "parent": 45,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.31000000000000005,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Antebraco D Ator",
+   "tags": [],
+   "parent": 47,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.1499999999999999,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.1,
+     0.3,
+     0.1
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.86,
+     0.62,
+     0.45
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Coxa D Ator",
+   "tags": [],
+   "parent": 31,
+   "transform": {
+    "pos": [
+     0.10000000000000009,
+     -0.10999999999999999,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Coxa D Ator",
+   "tags": [],
+   "parent": 49,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.19999999999999996,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.15,
+     0.4,
+     0.15
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.12,
+     0.32,
+     0.8
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Canela D Ator",
+   "tags": [],
+   "parent": 49,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.41,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Canela D Ator",
+   "tags": [],
+   "parent": 51,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.19999999999999998,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.12,
+     0.4,
+     0.12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.12,
+     0.32,
+     0.8
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Alvo",
+   "tags": [],
+   "transform": {
+    "pos": [
+     2.6,
+     0.0,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "ragdoll": {
+    "members": [
+     "Quadril Alvo",
+     "Tronco Alvo",
+     "Cabeca Alvo",
+     "Braco E Alvo",
+     "Antebraco E Alvo",
+     "Coxa E Alvo",
+     "Canela E Alvo",
+     "Braco D Alvo",
+     "Antebraco D Alvo",
+     "Coxa D Alvo",
+     "Canela D Alvo"
+    ],
+    "swing": 50,
+    "twist": 25,
+    "startLoose": false,
+    "onHit": true,
+    "hitForce": 60
+   }
+  },
+  {
+   "name": "Quadril Alvo",
+   "tags": [],
+   "parent": 53,
+   "transform": {
+    "pos": [
+     0.0,
+     0.95,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Quadril Alvo",
+   "tags": [],
+   "parent": 54,
+   "transform": {
+    "pos": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.34,
+     0.2,
+     0.22
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.16,
+     0.17,
+     0.2
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Tronco Alvo",
+   "tags": [],
+   "parent": 54,
+   "transform": {
+    "pos": [
+     0.0,
+     0.1100000000000001,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Tronco Alvo",
+   "tags": [],
+   "parent": 56,
+   "transform": {
+    "pos": [
+     0.0,
+     0.22999999999999998,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.42,
+     0.44,
+     0.24
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.15,
+     0.6,
+     0.28
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Cabeca Alvo",
+   "tags": [],
+   "parent": 56,
+   "transform": {
+    "pos": [
+     0.0,
+     0.45999999999999996,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Cabeca Alvo",
+   "tags": [],
+   "parent": 58,
+   "transform": {
+    "pos": [
+     0.0,
+     0.15999999999999992,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.28,
+     0.28,
+     0.28
+    ]
+   },
+   "mesh": {
+    "shape": 1,
+    "color": [
+     0.86,
+     0.62,
+     0.45
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Braco E Alvo",
+   "tags": [],
+   "parent": 56,
+   "transform": {
+    "pos": [
+     -0.29000000000000004,
+     0.41999999999999993,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Braco E Alvo",
+   "tags": [],
+   "parent": 60,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.1399999999999999,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.12,
+     0.32,
+     0.12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.15,
+     0.6,
+     0.28
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Antebraco E Alvo",
+   "tags": [],
+   "parent": 60,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.31000000000000005,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Antebraco E Alvo",
+   "tags": [],
+   "parent": 62,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.1499999999999999,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.1,
+     0.3,
+     0.1
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.86,
+     0.62,
+     0.45
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Coxa E Alvo",
+   "tags": [],
+   "parent": 54,
+   "transform": {
+    "pos": [
+     -0.10000000000000009,
+     -0.10999999999999999,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Coxa E Alvo",
+   "tags": [],
+   "parent": 64,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.19999999999999996,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.15,
+     0.4,
+     0.15
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.12,
+     0.32,
+     0.8
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Canela E Alvo",
+   "tags": [],
+   "parent": 64,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.41,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Canela E Alvo",
+   "tags": [],
+   "parent": 66,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.19999999999999998,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.12,
+     0.4,
+     0.12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.12,
+     0.32,
+     0.8
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Braco D Alvo",
+   "tags": [],
+   "parent": 56,
+   "transform": {
+    "pos": [
+     0.29000000000000004,
+     0.41999999999999993,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Braco D Alvo",
+   "tags": [],
+   "parent": 68,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.1399999999999999,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.12,
+     0.32,
+     0.12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.15,
+     0.6,
+     0.28
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Antebraco D Alvo",
+   "tags": [],
+   "parent": 68,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.31000000000000005,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Antebraco D Alvo",
+   "tags": [],
+   "parent": 70,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.1499999999999999,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.1,
+     0.3,
+     0.1
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.86,
+     0.62,
+     0.45
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Coxa D Alvo",
+   "tags": [],
+   "parent": 54,
+   "transform": {
+    "pos": [
+     0.10000000000000009,
+     -0.10999999999999999,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Coxa D Alvo",
+   "tags": [],
+   "parent": 72,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.19999999999999996,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.15,
+     0.4,
+     0.15
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.12,
+     0.32,
+     0.8
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Canela D Alvo",
+   "tags": [],
+   "parent": 72,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.41,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Canela D Alvo",
+   "tags": [],
+   "parent": 74,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.19999999999999998,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.12,
+     0.4,
+     0.12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.12,
+     0.32,
+     0.8
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Bola leve",
+   "tags": [],
+   "transform": {
+    "pos": [
+     2.6,
+     2.1,
+     2.2
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.3,
+     0.3,
+     0.3
+    ]
+   },
+   "mesh": {
+    "shape": 1,
+    "color": [
+     0.95,
+     0.66,
+     0.08
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 0.6,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Calha",
+   "tags": [],
+   "transform": {
+    "pos": [
+     2.6,
+     1.62,
+     1.95
+    ],
+    "rot": [
+     -20,
+     0,
+     0
+    ],
+    "scale": [
+     0.5,
+     0.08,
+     2.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.5,
+     0.53,
+     0.58
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Trave",
+   "tags": [],
+   "transform": {
+    "pos": [
+     2.6,
+     5.2,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.4,
+     0.3,
+     0.4
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.16,
+     0.17,
+     0.2
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Bola de demolicao",
+   "tags": [],
+   "transform": {
+    "pos": [
+     6.5,
+     5.2,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.9,
+     0.9,
+     0.9
+    ]
+   },
+   "mesh": {
+    "shape": 1,
+    "color": [
+     0.16,
+     0.17,
+     0.2
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 40,
+    "friction": 0.6
+   },
+   "joint": {
+    "target": "Trave",
+    "type": 2,
+    "anchor": [
+     -4.333333333333333,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "camera": {
+    "fov": 55,
+    "near": 0.1,
+    "far": 400
+   },
+   "name": "Main Camera",
+   "tags": [
+    "Principal"
+   ],
+   "transform": {
+    "pos": [
+     -0.6,
+     2.7,
+     9.5
+    ],
+    "rot": [
+     -6,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "name": "Global Light",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     12,
+     0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "globalLight": {
+    "ambient": [
+     0.09,
+     0.1,
+     0.12
+    ],
+    "azimuth": 40,
+    "elevation": 48,
+    "color": [
+     1,
+     0.95,
+     0.86,
+     1
+    ],
+    "intensity": 2.4,
+    "castShadow": true,
+    "dynamic": false
+   }
+  }
+ ],
+ "name": "2 Ragdoll",
+ "narrative": "",
+ "physics": {
+  "contactDampingRatio": 1,
+  "contactHertz": 30,
+  "drawColliders": false,
+  "enabled": true,
+  "gravity": [
+   0,
+   -9.8100004196167,
+   0
+  ],
+  "interpolation": true,
+  "islands": true,
+  "simRadius": 0,
+  "softStep": true,
+  "solverIterations": 10,
+  "stepHz": 60,
+  "warmStarting": true
+ },
+ "presetPath": "",
+ "render": {
+  "drawDistance": 0,
+  "frameGen": false,
+  "frustumCull": true,
+  "fsr1": false,
+  "fsr4": false,
+  "fsrCustomScale": 0.6700000166893005,
+  "fsrQuality": 1,
+  "fsrSharpness": 0.20000000298023224,
+  "lighting": {
+   "ambientIntensity": 1,
+   "autoRadiusCutoff": 0.019999999552965164,
+   "blendFraction": 0.10000000149011612,
+   "bloom": false,
+   "bloomStrength": 0.800000011920929,
+   "bloomThreshold": 0.75,
+   "casterExtension": 60,
+   "csmCascades": 3,
+   "custom": false,
+   "depthBias": 0.05000000074505806,
+   "indicesPerCluster": 8,
+   "maxLightsPerCluster": 64,
+   "maxPointLights": 4096,
+   "maxSpotLights": 1024,
+   "normalBias": 1.5,
+   "pcfTaps": 4,
+   "pointShadowLights": 2,
+   "pointShadowResolution": 512,
+   "preExposure": 1,
+   "rayTracing": true,
+   "rtAo": false,
+   "rtAoRadius": 0.6000000238418579,
+   "rtAoRays": 16,
+   "shadowDistance": 0,
+   "shadowMapResolution": 2048,
+   "shadows": true,
+   "snapToTexels": true,
+   "splitLambda": 0.699999988079071,
+   "ssao": true,
+   "ssaoBias": 0.02500000037252903,
+   "ssaoKernel": 16,
+   "ssaoPower": 1,
+   "ssaoRadius": 0.5,
+   "tier": 2
+  },
+  "occlusionCull": true,
+  "occlusionMode": "gpu",
+  "post": {
+   "additive": true,
+   "contrast": 1,
+   "enabled": false,
+   "exposure": 0,
+   "saturation": 1,
+   "sharpen": 0,
+   "tint": [
+    1,
+    1,
+    1
+   ],
+   "tintStrength": 0,
+   "vignette": 0,
+   "vignetteSize": 0.75
+  }
+ },
+ "script": "",
+ "skybox": {
+  "enabled": true,
+  "image0": "",
+  "image1": "",
+  "image2": "",
+  "image3": "",
+  "image4": "",
+  "image5": "",
+  "solid0": 0.25,
+  "solid1": 0.4000000059604645,
+  "solid2": 0.6000000238418579,
+  "solid3": 1
+ },
+ "splitFill": false,
+ "splitVertical": true,
+ "version": 1
+}

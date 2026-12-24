@@ -1,233 +1,278 @@
-# 05 — Plano de Ferramentas do Editor, Editores Especializados & Recursos Futuros
+# 05 — Ferramentas do editor: Mesh Editor, exportação, assets e decal
 
-> **Estado conferido em 22/12/2026.** A ordem de trabalho atual está no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O texto abaixo mantém as decisões originais; números de linhas e "pendente" mais antigos valem menos que este quadro.
->
-> - Feito: Mesh Editor com PolyMesh (`apps/editor/mesh_poly.hpp`, teste `test_mesh_poly.cpp`); ponte MCP; busca no Dropdown (entrou no build depois deste texto); ordem de desenho de sprite (`components.hpp`, `editor_state.hpp:2611`).
-> - Falta: decal (não há `DecalComp`); exemplo Pong (`samples/` tem só `Animator/` e `Projeto/`); animação esqueletal (ver [plano 10](10_PLANO_ANIMACAO.md)).
-> - Áudio: a engine usa a Principia Sound System desde 22/12. HRTF, oclusão, Doppler e reverb já existem na biblioteca, mas o editor ainda não os oferece.
+> Reestruturado em 23/12/2026 no formato do [modelo](MODELO_DE_PLANO.md). Código lido no disco. Nada foi compilado nem visto na tela.
+> A ordem entre planos está no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). Texto anterior, com os lotes de 16 a 20/12: [versão antiga](../finalizados/planos_antes_2026-12-23/05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md).
 
-> **Escopo:** Consolidação concisa de todos os itens pendentes (não obsoletos) de UI/Canvas, modo 2D e fluxo Pong, Mesh Editor e Sprite Editor (`1.0` bugs + `pós-1.0`/`depois`), Level Maker, pipeline de assets/animação/áudio/scripting/navegação, limpeza/documentação e ferramentas de IA 100% locais.
->
-> **Fontes consolidadas:** `13_FUNCIONALIDADES_FUTURAS.md`, `15_RECURSOS_DE_REFERENCIA_E_LEVEL_MAKER.md`, `45_PESQUISA_FERRAMENTAS_E_UI.md`, `49_FLUXO_CRIACAO_PONG.md`, `53_PLANO_FERRAMENTAS_MESH_E_SPRITE_EDITOR.md`, `56_RAYTRACING_POS_EFEITOS_E_GIZMOS.md` (seção 6), `58_PEDIDOS_NOVOS_RECURSOS.md` e `77_PLANO_IA_LOCAL.md`.
+## 1. Objetivo
 
----
+Um Mesh Editor em que todo botão faz o que diz. Exportar sem travar o editor, com um jogo que roda em PC sem Visual Studio. Colar decals em objetos.
 
-## 1. UI de Jogo (Canvas), Modo 2D, Pong & Polimento do Editor
+## 2. É necessário?
 
-### 1.1 Pendências de Canvas, Fontes, Cores e SpriteUI (docs 13, 15, 38, 45, 58)
+Sim:
 
-| Item | O que falta implementar | Critério de Fechamento |
+- O usuário pediu "recursos bem estabelecidos e fluxo de trabalho decente" ([processo 001](../processos/001_MESH_EDITOR.md), seção 1) e um decal (lote de 18/12, versão antiga, §7).
+- Há ações sem efeito no código (seção 3).
+- O CHANGELOG diz que a exportação trava a interface.
+- O jogo exportado compila os scripts na máquina do jogador.
+
+## 3. Estado real
+
+| Item | Situação | Onde |
 |---|---|---|
-| **Fontes do Projeto (`N01` / `13.a`)** | Registro multi-fonte (`project_fonts.hpp`, `text_atlas_set.hpp` indexado por `(fonte, tamanho)` com orçamento/despejo), campo `font[160]` em `UiElem`/`CanvasComp`, botão `Browse font`, inclusão no exportador e fallback seguro para fonte embutida. | Trocar fonte em Runtime/Scene/Game sem reiniciar; fonte ausente/corrompida avisa sem travar; `Profiler` mostra memória dos atlas. |
-| **Color Picker Completo (`N06` / `13.h`)** | Garantir popup único RGBA (`color_popup.hpp`) em todos os campos com efeito real de alfa (materiais, partículas, Canvas), paleta salva em `project.json` e retrocompatibilidade de JSON antigo sem alfa. | Hex de 6 e 8 dígitos nos dois sentidos; zero barras RGB residuais sem motivo. |
-| **Escala Individual & Texto Dinâmico (`13.d`, `49`, `58`)** | Escala por elemento individual dentro do Canvas sem refazer layout vizinho (`hit-test` na área escalada), setter de texto de UI no ABI de script (`native_script_api.hpp`), ação de narrativa para texto e substituição de variáveis (`{score}`). | Animar escala de elemento via script com zero reconstruções de layout; placar atualiza ao vivo em Play. |
-| **UI Madura de Jogo (`15.2.3`)** | Layout groups automáticos (horizontal, vertical, grade), texto rico (negrito/cor/ícone inline), data binding de variáveis, tooltips de jogo e localização in-game (estender `i18n.hpp` além do editor). | Menus/inventários responsivos em múltiplas resoluções e troca de idioma em runtime no jogo exportado. |
-| **Polimento da UI do Editor (`38`, `45`, `58`)** | Verificação visual no editor aberto do tema claro (`theme_colors::Active()`), docking por abas (`U01`) e scrollbars (`U02`); exibir `spriteui_diagnostics` no modo GPU; evitar reupload completo do atlas (4 MB) em `uploadMaterialThumb`; adotar atlas de ícones tintáveis (`IconButton`/`ImageButton`, 9-slice, header padrão — doc 45 sec. 3). | Zero regressão visual no tema claro; miniaturas sem pico de upload. |
-| **Reordenar abas arrastando (lote 2026-12-17)** | Arrastar uma aba na horizontal dentro da barra da leaf muda a ordem (ao vivo, cruzando o meio da célula vizinha); sair da faixa do cabeçalho devolve ao arraste de destacar/re-docar. `dock_host.hpp` + método `moveTabTo` no modelo de dock (`DockInteraction.hpp`). **Em andamento neste lote** (não buildado). | Reordenar sem destacar/fechar por engano; ordem persiste na serialização do layout. |
-| **Busca + scrollbar + ícones nos dropdowns; contorno de seleção desligável; ícones de asset (lote 2026-12-17)** | FEITO (não buildado): busca com filtro nos combos (Settings + Inspector), scrollbar visível, nota musical/boneco para som/animação, toggle do contorno de seleção, 2 correções de texto sobreposto (Shader Nodes, barra de status). | Validar no build único do lote. |
-| **Toggle MCP / janela MCP Server** | **Feito (lote 2026-12-20):** janela `Window > MCP Server` (`mcp_panel.hpp`) com estado do servidor do Console, Start/Stop, "ligar ao abrir o editor" salvo nas configurações, ferramentas expostas e blocos JSON (Claude Desktop/Claude Code e Antigravity/Gemini CLI) com botão Copiar (sem exibir o token da sessão). | Release compilado; selftest 1134 checks, 0 falhas; ctest 136/137 (so o gpu_test_opengl, falha antiga); occlusion_test vulkan passou 3/3 (pose frente: GPU 72/72, antes 0/72) e d3d12 passou |
-| **Dropdowns com rolagem e busca; nomes na janela Scenes (lote 2026-12-20)** | **Feito:** `Dropdown` da SpriteUI ganhou altura máxima de 12 linhas, barra de rolagem arrastável, roda do mouse, teclado e campo de busca acima de 12 itens (Settings, `+ Create` da Hierarchy, combos do Inspector e menu de criar nó do Shader Nodes). Janela Scenes corta nomes de assets com `"..."` e mostra tooltip com o nome inteiro. | Release compilado; selftest 1134 checks, 0 falhas; ctest 136/137 (so o gpu_test_opengl, falha antiga); occlusion_test vulkan passou 3/3 (pose frente: GPU 72/72, antes 0/72) e d3d12 passou |
+| Operações de malha sem frestas, com UV e material | Pronto | `mesh_poly_ops.hpp`, `mesh_poly_cut.hpp` |
+| Bevel e Loop Cut pela aresta; Link/More/Less; Delete por aresta; Dissolve; Tris to Quads | Pronto, falta ver na tela | `mesh_edit_session.hpp`, `editor_view_mesh.cpp` |
+| Gizmo, seleção por caixa, X-Ray; editar malha na cena | Pronto, falta ver na tela | `mesh_editor_panel.hpp`, `scene_view_panel.cpp` |
+| Contorno da seleção, olho oculta filhos, arrastar material, ponte MCP | Pronto | `showSelectionOutline`, `setHiddenTree`, `dropZone`, `mcp_bridge.hpp` |
+| Reordenar abas; busca nos dropdowns; ordem de sprite | Pronto | `dock_host.hpp`, SpriteUI `Dropdown`, `components.hpp` |
+| Hide, Unhide, Isolate | **Botão declarado, nada responde** | `kActHideSel`… (`mesh_editor_panel.hpp`) |
+| Select None | **Responde, sem botão nem atalho** | `kActSelectNone` |
+| UV Checker | **Só acende o botão** | `meshUvChecker` |
+| Pivô "Cursor 3D" | **Sempre (0,0,0)** | `computePivot` |
+| Prévia de modificadores | **Não existe** | `meshModifiersApply` |
+| Desfazer Apply Transform | **Devolve a malha, não o Transform** | `editor_view_mesh.cpp` |
+| Arrasto em malha densa | **Lento** | `polyShowMesh` |
+| Exportação | **Na thread da interface** | `runExport` (`export_panel.hpp`) |
+| Scripts no jogo exportado | **Precisam do compilador** | `compileCppToDll` (`script_host.hpp`) |
+| Textura consertada | **Só volta se alguém recarregar** | `failedTex_` (`project.hpp`) |
+| Decal; prefabs | **Não existem** | — |
 
-### 1.2 Modo 2D & Fluxo Completo Pong 2D/3D (docs 13, 49, 58)
+## 4. Fora do escopo
 
-- **Fechamento do modo 2D (`N04`):** aplicar `SpriteRenderer::order` no renderizador para controle de camadas 2D, implementar pivô de sprite no gizmo, impedir criação/processamento de entidades de luz quando em perfil 2D, e escolher explicitamente modo 2D/3D na criação de nova cena.
-- **Fluxo completo do Pong (`N05`, doc 49):**
-  - Tool `Move` com escolha de plano (`XY` vs `XZ`);
-  - troca de cena e reinício de partida acessíveis via script/narrativa;
-  - validar colisor `Auto` de `Sprite` e confirmar/documentar se jogos exportados com scripts `.tool.cpp` exigem MSVC ou carregam apenas as DLLs pré-compiladas;
-  - versionar projetos de exemplo **Pong 2D** e **Pong 3D** acessíveis por botão de exemplos com teste automatizado de roteiro (`abrir -> Play N frames -> conferir placar -> exportar`).
+| Assunto | Dono |
+|---|---|
+| Sprite Editor | [plano 09](09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md) |
+| Animação, Animator, rig, mocap | [plano 10](10_PLANO_ANIMACAO.md) (lei 5: nada de animação avançada agora) |
+| MCP e comandos | [plano 11](11_PLANO_MCP_FERRAMENTAS.md) |
+| Colisão | [plano 04](04_PLANO_ECS_FISICA_E_ESCALA.md) |
+| Divisão do editor | [plano 01](01_AUDITORIA_ENGENHARIA_E_REFATORACAO_EDITOR.md) |
 
----
+## 5. Depende de
 
-## 2. Mesh Editor & Sprite Editor — Correções `1.0` e Backlog `pós-1.0`
+- Plano 14 para a data de entrada.
+- Etapas 2 a 6 dependem da etapa 1.
+- Etapa 10 toca o renderizador: combinar com o [plano 03](03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md).
 
-### 2.1 Reparos Obrigatórios da `1.0` — Mesh Editor & Visual (doc 56 sec. 6, doc 53 sec. 6.5)
+## 6. Etapas
 
-> **Mesh Editor em 23/12:** Link/More/Less nos três modos, Delete no modo Aresta e Loop Cut pela seleção foram corrigidos no [processo 001](../processos/001_MESH_EDITOR.md), junto com as operações que abriam a malha. Hide/Unhide/Isolate, `Alt+A`, prévia de modificadores e a conferência na tela estão no [processo 002](../processos/002_MESH_EDITOR_FLUXO.md).
-
-- **Gizmo interativo + Caixa de seleção (`P3a`):** reutilizar `scene_view_model.hpp` (`Mode`, `Handle`, `hitTest`, `dragEdit`) dentro de `mesh_editor_panel.hpp`; adicionar seleção por retângulo (arrasto > 4 px fora do gizmo, com `Shift` soma / `Ctrl` subtrai / `Esc` cancela); aplicar prévia em memória durante o arrasto (`ed.meshPreview`) e gravar **exatamente 1 arquivo de histórico** (`meshEditCommit`) ao soltar. Teclas `G/R/S` trocam o modo do gizmo.
-- **Ferramentas mortas e bugs da `1.0` (`P3b`):**
-  - ligar casos faltantes: `Select None` (`Alt+A`), `Hide/Unhide/Isolate` (`H`/`Alt+H`/`Shift+H` com máscara `meshHidden[3]`), `Dissolve` (`X`);
-  - corrigir `Link/More/Less` para atuar em Arestas e Faces (não apenas vértices), `Delete` no modo Aresta apagando faces ligadas à aresta, e `Loop Cut` orientado pela seleção em vez de plano fixo em `Y = 0`;
-  - fazer `Wireframe` (desenhar todas as arestas no overlay em qualquer modo), `X-Ray` desligado (ocultar elementos de faces de costas no overlay) e `UV Checker` (textura xadrez na prévia, ou desabilitar com tooltip caso o renderer não permita override local) funcionarem de fato;
-  - suportar `Cursor 3D` como pivô real em `computePivot` em vez de `(0,0,0)` fixo.
-- **Reforma visual das 4 zonas & Ícones (`doc 53 sec. 6.5`):** aplicar hierarquia visual nas janelas *Edit Sprite* e *Edit Mesh* (topo `34 px`, trilho esquerdo `42 px` com botões `28×28 px`, painel direito `228 px`, painel inferior recolhível `26/96 px`) e substituir traços simples em `apps/editor/tool_icons.hpp` por ícones geométricos legíveis em `16–24 px`.
-
-### 2.2 Evolução `pós-1.0` e `depois` — Mesh Editor (doc 53 sec. 1)
-
-- **Migração de topologia para Half-Edge / BMesh:** habilitar operações que exigem conectividade arbitrária — *Knife* (`K`), *Bisect*, *Bridge*, *Spin*, *Screw*, *Triangulate / Tris to Quads*, *Extrude Individual*, edição proporcional com queda, *Align to Normal*, *Flatten* e seleção por contorno/similares.
-- **Modificadores, UV, Pintura & LOD:** *Subdivision Surface* (Catmull-Clark), *Solidify*, *Array*, *Bevel* modificador, *Weld*, *Simple Deform*, *Lattice*, *Displace*, *Shrinkwrap*; *Auto Smooth* por ângulo; régua, ângulo, área/volume e imagens de referência ortográficas; *Mark/Clear Seam*, *Unwrap*, *Smart UV Project*, *Pack Islands*, *Texel Density*; pintura por vértice, pintura de textura UV em camadas com máscaras, *weight paint* (pós-skinning) e geração de LOD na aba Estatísticas.
-
-### 2.3 Evolução `pós-1.0` e `depois` — Sprite Editor (doc 53 sec. 2)
-
-- **Fatiamento, Pivô & Colisão 2D:** fatiamento por componentes conectados, dividir/mesclar recortes, *Trim* de borda transparente, pivô por quadro e âncoras de UI; geração de colisor poligonal pelo contorno do alfa (Douglas-Peucker + edição manual de vértices + casco convexo + múltiplos colisores + *tight mesh* + validação de polígonos degenerados).
-- **9-Slice, Animação & Atlas:** editor interativo de bordas *9-slice* com preview e tiling; linha do tempo de clipes (duração por quadro, loop/ping-pong, *onion skin*, preview ao vivo, tags de animação, exportação JSON de clipes e importação de sequência PNG); pintura avançada (formas, *dithering*, simetria, *pixel perfect*, modos de mesclagem, *lock alpha*, ajustes de cor e contorno automático); empacotamento em **Atlas** (padding, potência de 2, mapa JSON).
-
----
-
-## 3. Level Maker, Mundo, Pipeline de Assets & Partículas Avançadas
-
-### 3.1 Prefabs, Level Maker & Ferramentas de Cena (docs 15, 72, 77)
-
-1. **Prefabs, Variantes & `StaticModelAsset` (`P0`, doc 15 & 72):** arquivo de prefab reutilizável com herança/overrides e representação compacta de modelos estáticos importados para evitar explosão de centenas/milhares de entidades ECS por arquivo FBX.
-2. **Snapping Configurável & Edição em Lote (`P0`, doc 15):** passo de grade configurável, snap por vértice/superfície, multisseleção completa entre Hierarchy e Viewport com edição conjunta no Inspector e painel de histórico visual de Undo.
-3. **Level Maker V1 (`doc 15 sec. 3`):**
-   - Medir primeiro no profiler custo de triangulação, geração de colisão estática e *ray picking* (1k–50k faces, usando BVH se necessário).
-   - Criar componente próprio de malha editável (separado de `VoxelChunk`, reusando padrão de `revision` e colisão estática): primitivas paramétricas (**caixa, rampa, cilindro, cunha**), seleção por face, mover/extrudir com snap à grade, colisão cozida ao vivo em segundo plano, undo integrado e exportação para malha final.
-   - V2: pilha de modificadores não destrutivos, edição simétrica, kits modulares alinhados à grade (sobre Prefabs), arcos, boolean, edição de vértice/aresta e UV manual.
-4. **Terreno, Streaming, Decals & LOD Automático (`doc 15`, `77`):**
-   - Terreno contínuo por *heightmap* + pintura de camadas de textura + vegetação + erosão hidráulica na GPU;
-   - Level streaming / cenas aditivas por distância; Decals projetados em superfícies;
-   - **LOD Automático na Importação (`Q-200`, doc 77):** gerar cadeia `100/50/25/12%` via `mesh_simplify.hpp` dentro do cache `.tmc`, com troca por tamanho projetado na tela + histerese e controles no Inspector.
-
-### 3.2 Pipeline de Assets, Materiais & Sistema de Partículas (docs 13, 15, 58)
-
-- **Assets (`15.2.4`):** IDs estáveis (**GUID** + arquivos `.meta`) imunes a renomeação/movimentação, grafo de dependências entre assets (para exportação mínima e remoção segura), configurações de importação por textura (compressão BCn, sRGB, mipmaps, filtro), importação completa de texturas embutidas no glTF/FBX.
-- **Materiais (`.tmat`) & Pós-Processamento (`13.g`, `15.2.5`):**
-  - **Feito (lote 2026-12-20 — Shader Nodes em materiais):** material ganhou `"shaderGraph"` e `"bakeRes"` (padrão `512`). O grafo é assado na CPU (`shader_bake.hpp`, `BakeCache`, `Time = 0`) em texturas de albedo+opacidade e normal, com rugosidade/metálico/emissão pela média do grafo, valendo em todos os backends, RT e GI. Inspector ganhou campo de arquivo, resolução e botão para abrir no editor de nós. "Shader Graph" renomeado para "Shader Nodes" (`.shadernodes.json`, mantendo leitura de `.shadergraph.json`).
-  - **Próximos passos (item 3):** mapas por pixel de rugosidade, metálico e emissão no PBR; grafo animado (`Time`) com pipeline dedicado por grafo na GPU; biblioteca de materiais compartilhados e volumes/pilha configurável de pós-processamento por zona.
-- **Partículas Avançadas (`N07` / `13.f`):** evoluir além dos passos atuais (quads/cubos/esferas com `drawMany` e `mat` por efeito) para material compartilhado com textura, pool SoA ECS para milhões de partículas, tipos dedicados (faíscas com rastro, fumaça/nuvens ordenadas com alfa, fluidos em grade espacial), simulação/ordenação na GPU e VFX Graph.
-
----
-
-## 4. Animação, Navegação/IA, Áudio, Scripting, Export & Manutenção
-
-- **Animação Esquelética (`Q-201`, P0 doc 15 & 77):** importar esqueletos, pesos de *skin* e clipes de animação de FBX/glTF; *skinning* na GPU (vertex shader / compute), componente `Animator`, máquina de estados de animação (FSM), *Blend Trees*, animação por keyframes de propriedades, *Timeline/Sequenciador* para cutscenes e *IK*.
-- **Navegação & IA Clássica (`15.2.10`, `77`):** geração e consulta de *Navmesh*, agentes com desvio local, árvore de comportamento / FSM para NPCs e módulo de pedestres/tráfego (*flow field* + RVO no ECS).
-- **Áudio (`15.2.7`):** evoluir áudio 3D com HRTF, oclusão simples, efeito Doppler, eventos sonoros, *reverb* e filtros por zona.
-- **Scripting & Coding (`15.2.8`):** depurador (breakpoints / inspeção passo a passo), hot reload multiplataforma (Linux além do MSVC Windows), expor `InputMap` (`ed.axis`), gerador automático de documentação da API de scripts e *Visual Scripting* (P2 futuro).
-- **Build, Distribuição & Acessibilidade (`15.2.12–14`):** empacotamento comprimido de assets em arquivo único, suporte a gamepad verificado/completado, remapeamento de entrada funcional no jogo exportado, opções de acessibilidade (escala de UI, filtros de daltonismo, legendas), sistema de plugins, integração VCS / merge determinístico de `.scene.json` e plataformas adicionais (Web/Mobile).
-- **Qualidade, Documentação & Limpeza do Repositório (`58 N10–N12`):** varredura por diretório removendo código morto/arquivos duplicados (`N11`), revisão de comentários PT-BR em arquivos pendentes (`N10`), e atualização do `README` com capturas recentes e matriz honesta do que funciona (`N12`).
-
----
-
-## 5. Ferramentas de IA 100% Locais (doc 77)
-
-> **Regra de arquitetura:** O Google Colab / PyTorch serve **exclusivamente** para treinar ou ajustar pesos; toda inferência roda **localmente na engine** (alvo de hardware de referência: RX 6500 XT 8 GB, sem núcleos dedicados de matriz, ~144 GB/s).
-
-1. **Denoiser Neural de Ray Tracing (`Q-199` — experimento com portão de corte estrito):**
-   - **Pipeline:** capturar pares noivos via comando `rt.dump` (`GI/AO ruidoso 1 frame + normal + profundidade + albedo` vs referência multi-frame acumulada em múltiplas câmeras) -> treinar KPN minúscula (3 convs 3×3 de 8 canais, ~3,2k MAC/px, FP16 fundida em um único dispatch na meia resolução `960×540`) -> exportar pesos binários -> inferência em **HLSL compute puro** atrás de `Settings` (`rtDenoise = Neural`).
-   - **Portão de corte obrigatório (não integra se falhar qualquer critério):** qualidade superior ao bilateral atual (`PSNR`/`SSIM` sobre referência acumulada), custo GPU **`<= 1.0 ms` em 1080p** na RX 6500 XT e **zero *ghosting*** em órbita (`perf.bench`).
-2. **Mocap Local por Câmera ou Vídeo (`Q-202` — depende de `Q-201` Animação Esquelética):**
-   - Entrada via webcam (Media Foundation) ou arquivo de vídeo -> modelo leve de pose 3D (família MediaPipe/RTMPose via ONNX Runtime DirectML ou HLSL compute) -> *retarget* com IK simples + suavização temporal para esqueleto humanoide -> modos **"ao vivo"** e **"gravar clipe"** no projeto.
-3. **Outras Ferramentas Locais Registradas (sem data):**
-   - Geração local de mapas PBR (*normal*, *roughness*, *AO* sem emenda) a partir de foto;
-   - conversor **imagem -> modelo 3D** em janela dedicada (modelos abertos compatíveis com 8 GB de VRAM);
-   - **autocomplete local de código** no painel Coding (modelo pequeno quantizado com LoRA ajustado no Colab).
-
----
-
-## 6. Lote 2026-12-16 — Pedidos do Usuário (Editores, Mesh na Cena, Referências, Animação, Rigging, MCP)
-
-> Planejado com Opus em 2026-12-16. Execução por subagentes Sonnet (lógica) / Haiku (mecânico), cada prompt iniciando pela skill `ponytail`. Regra de build mantida: editar tudo, **um** build Release por onda no PowerShell (`cmake --build out --config Release --parallel 5 -- /nr:false /v:m /p:CL_MPCount=2`), editor fechado, nunca dois builds juntos — por isso a execução é em **ondas sequenciais com conjuntos de arquivos disjuntos**. Testes de estresse ficam para uma bateria após o core (regra do usuário); cada onda fecha com `--selftest` + teste pequeno direcionado (baseline `1110 checks, 0 failed`; `gpu_test_opengl` é falha pré-existente conhecida).
-
-### 6.1 Referências pesquisadas (base do design)
-
-- **ProBuilder (edição de malha na cena):** modos Object vs Element (Vértice / Aresta / Face); as ferramentas mudam conforme o tipo de seleção; *Extrude* = `Shift`+arrastar o gizmo; também *Bevel*, *Insert Edge Loop*, *Smart Subdivide*, *Inset* (`Shift`+escala).
-- **Aseprite (sprite):** linha do tempo de quadros/cels, *onion skin*, grupos de camadas, *tags* de animação, *slices*, exportação de *sheet*/GIF, modos RGBA/Indexado.
-- **Unity Animator (animator graph):** *State* contém um clipe **ou** uma *Blend Tree*; *Transition* define duração do blend + condições por parâmetro + *exit time*; *Any State* replica uma transição para todos os estados; *Blend Tree* 1D/2D mistura movimentos similares por peso.
-- **Rigging esquelético:** malha (skin) + árvore de ossos (cada osso = transform relativo à *bind pose* + pai); *skin weights* por vértice (<=4 ossos, normalizados para 1.0); *skinning* linear na GPU por *matrix palette* no vertex shader; FK vs IK (efetor final). Fluxo: terminar malha -> montar ossos -> *bind* -> *weight paint* -> testar.
-- **MCP embutido:** `stdio` para subprocesso local, *Streamable HTTP* para servidor embutido no app; registrar ferramentas por handler; sob `stdio` o stdout e o protocolo (logs vao para stderr/arquivo). **Na build usaremos stdio + o pipe nomeado existente do console (SEM TCP), por politica de seguranca do projeto** — ver o comentario de topo de `console_server.hpp` (pipe com DACL por usuario; TCP em loopback deixaria qualquer processo do PC bater na porta).
-
-### 6.2 Mapeamento pedido -> documento -> arquivos
-
-| # | Pedido do usuário | Já nos docs? | Arquivos-base (reúso) | Onda |
-|---|---|---|---|---|
-| 4 | Sinalização clara do selecionado **na cena** (contorno/cor) | **Novo** (Hierarchy já tem `rowSel`; falta na viewport) | `view_overlays.hpp`, `scene_view_panel.hpp` | 1 |
-| 5 | Olho oculta os **filhos** junto | **Novo** (hoje `ToggleHidden` por objeto) | `hierarchy_model.hpp`, `mesh_visibility.hpp`, host (apply) | 1 |
-| 6 | Campos de **referência** por arrastar (objeto/material/imagem) | Parcial (3.2 Assets GUID; `DragDrop` já existe) | `inspector_panel.hpp`, `inspector_model.hpp`, `components.hpp`, `assets_panel.hpp` | 2 |
-| 9 | **MCP na build** (IA p/ usuário final) | **Novo** (hoje só `--console-server` no dev) | `console_server.hpp`, `console_proto.hpp`, `cli_args.hpp`, `main.cpp`, Settings, novo `mcp_bridge.hpp` (stdio) | 3 |
-| 1 | Melhorar **Sprite Editor** (visual + uso) | Sim (2.1 + 2.3) | `sprite_editor_panel.hpp`, `sprite_slicing.hpp`, `sprite_paint.hpp`, `sprite_anim.hpp`, `tool_icons.hpp` | 4 |
-| 2 | Melhorar **Mesh Editor** (visual + uso) | Sim (2.1 + 2.2) | `mesh_editor_panel.hpp`, `mesh_edit.hpp`, `mesh_poly.hpp`, `tool_icons.hpp` | 4 |
-| 3 | Editar **mesh na cena** (ProBuilder) | Parcial (2.1 P3a + 3.1.3) | `mesh_editor_panel.hpp`, `scene_view_model.hpp`, `view_overlays.hpp`, `viewport_tools.hpp` | 5 |
-| 7 | **Animator Graph** (nodes + arquivo + componente) | Parcial (seção 4 — Q-201) | `shader_graph_panel.hpp`/`shader_graph.hpp` (reúso), novo `engine/anim`, novo painel | 6 |
-| 8 | **Rigging** esquelético + skinning | Parcial (seção 4 — Q-201) | novo `engine/anim` (skeleton, skinning GPU), integração mesh editor | 7 |
-
-### 6.3 Design dos itens novos/afinados
-
-**(3) Editar mesh na cena (MVP feito — Onda 5).** Botões *Object / Vertex (1) / Edge (2) / Face (3)* na barra da Scene (com um objeto de malha selecionado). Em Vertex/Edge/Face a malha é editada na posição real, com a câmera da Scene: os elementos são projetados por `buildMeshOverlay` (mesmo cálculo do Mesh Editor isolado, que continua igual), clique/caixa (`Shift` soma, `Ctrl` subtrai), gizmo `G/R/S` e `Shift`+arrastar a alça = *Extrude* de faces (operador modal `meshOp`). `ScenePanel` só acha os gestos; `applyMeshRequests` aplica (prévia em memória, passo no anel `meshRing`, **um** `meshEditCommit` ao sair/salvar via `meshPolyFlush`). `Esc` cancela o gesto, ou sai do modo. Adiado: *Extrude* de aresta, ferramentas novas de half-edge (Knife/Bisect/Bridge), UV, modificadores; verificação visual em janela.
-
-**(4) Contorno de seleção na cena.** Indicador visual claro do objeto selecionado na viewport (contorno por aresta ou realce de cor), reusando o desenho de overlay de `view_overlays.hpp`. Custo zero quando nada selecionado; não atrapalha no Play. Escolher a opção mais barata que leia claro em tema claro e escuro.
-
-**(5) Olho oculta filhos.** Visibilidade efetiva = próprio visível **e** nenhum ancestral oculto (modelo do Unity — não perde o estado individual do filho). Preferir calcular na consulta de visibilidade (uma função) a propagar flag; se a visibilidade for só flag armazenada, propagar para descendentes. O ícone do olho reflete o resultado.
-
-**(6) Campos de referência (arrastar asset/objeto).** Alvos de *drop* no Inspector com o widget `DragDrop` do SpriteUI (já usado na Hierarchy). *Payloads*: `hier-entity`, `asset-material`, `asset-image`, `asset-mesh`. Arrastar um material da pasta de assets sobre um objeto/campo aplica a referência. Serialização por GUID/nome estável (casa com 3.2).
-
-**(9) MCP na build.** Transporte **stdio** (`ToolEditor.exe --mcp`), uma **ponte fina** que reusa o **pipe nomeado + token** do `console_server` já existente (o projeto rejeita TCP de propósito; o pipe tem DACL por usuário). O modo `--mcp` não abre janela: fala MCP JSON-RPC 2.0 por linhas no stdout (logs em arquivo/stderr), descobre o editor em execução pelo `session-<pid>.json` em `%LOCALAPPDATA%\ToolEngine\console`, lê pipe+token e relaya cada `tools/call` como uma linha de comando do console (`{"id","token","cmd"}`), devolvendo `data`/`error` como resultado da ferramenta. Ferramentas MVP: `run_console_command` (expõe toda a superfície de comando) e `list_console_commands`. Reusa `console_proto.hpp` — não duplica lógica nem abre porta de rede. Uma opção em Settings liga o `console_server` (desligado por padrão). O usuário final aponta o cliente de IA para `ToolEditor.exe --mcp`. O jogo exportado fica para depois.
-
-**(7) Animator Graph.** Reusa a infra de nodes do Shader Nodes (`shader_graph_panel.hpp`): tipos de node de animação — *State* (clipe ou Blend Tree), *Transition* (duração + condições de parâmetro + exit time), *Blend Tree* 1D/2D, *Parameter* (float/int/bool/trigger), *Entry*/*Any State*/*Exit*. Grafo salvo como **arquivo único** (`.toolanim`) e referenciado por um componente `Animator` na entidade. Runtime da FSM em `engine/anim` (data-driven, sem alocação por tick). IK depois.
-
-**Onda 6b (parte 1 feita).** Componente `AnimatorComp` (Inspector: campo `.toolanim` por arrasto `asset-anim`, velocidade, valores dos parâmetros), `apps/editor/anim_play.hpp` (adaptador pose -> `Transform`: pos/rot Euler/escala) e instâncias no Play (`startAnimators`/`tickAnimators`). Exemplo: `samples/Animator/bob_spin.toolanim`. **Editor de nós (parte 2) adiado**: `shader_graph_panel.hpp` é monolítico e acoplado a pinos tipados/`sg::Op`/avaliação/exportação HLSL; só `node_layout.hpp` (autoLayout/fitView) é reaproveitável. Plano: painel novo `animator_graph_panel.hpp` com modelo puro `animator_graph_model.hpp` (Graph <-> posições/seleção), caixas State/Entry/Any/Exit arrastáveis, arestas = Transition (condições, duração, exit time), lista de parâmetros, abrir/salvar via `tool::anim::serialize` + `Editor::dropAnimGraph`. Fora de escopo: esqueleto/skinning/IK (Onda 7), blend tree 2D avançada, quaternion, floats expostos (ex.: variáveis de script).
-
-**(8) Rigging + skinning.** Novo em `engine/anim`: `Skeleton` (árvore de ossos, bind pose), `SkinBinding` (pesos <=4/vértice normalizados), *skinning* linear na GPU (matrix palette no vertex shader) com fallback CPU. Autoria no editor: criar/editar hierarquia de ossos, *bind*, *weight paint* simples. Importação de esqueleto/pesos de glTF/FBX (casa com Q-201). O `Animator` (7) dirige o `Skeleton`.
-
-### 6.4 Ondas de execução (sequenciais; 1 build cada; arquivos disjuntos)
-
-| Onda | Conteúdo | Modelo | Risco |
+| # | Etapa | Tamanho | Libera |
 |---|---|---|---|
-| **1** | (4) contorno de seleção + (5) olho->filhos | Sonnet | baixo |
-| **2** | (6) campos de referência drag-drop no Inspector | Sonnet | médio |
-| **3** | (9) MCP na build (isolado: rede + ponte de comando + Settings) | Sonnet | médio |
-| **4** | (1)+(2) reforma visual/ícones/usabilidade Sprite+Mesh Editor | Sonnet (lógica) + Haiku (ícones/mecânico) | médio |
-| **5** | (3) edição de mesh na cena (ProBuilder) | Sonnet | médio-alto |
-| **6** | (7) Animator Graph (`engine/anim` + painel de nodes) | Sonnet | alto (grande) |
-| **7** | (8) Rigging + skinning GPU (pareia com animação) | Sonnet | alto (grande) |
+| 1 | Ver o Mesh Editor na tela e fechar o processo 001 | P | Etapas 2 a 6 |
+| 2 | Select None, UV Checker e Cursor 3D | P | — |
+| 3 | Hide, Unhide, Isolate | M | — |
+| 4 | Desfazer Apply Transform | P | — |
+| 5 | Prévia de modificadores | M | — |
+| 6 | Arrasto em malha densa | M | Modelos grandes |
+| 7 | Exportar sem travar | M | — |
+| 8 | Jogo exportado sem compilador | M | Entregar o jogo a outra pessoa |
+| 9 | Textura consertada volta sozinha | P | — |
+| 10 | Decal | G | — |
+| 11 | Jogo Pong, quando a engine estiver estável | M | Tutorial completo na ajuda |
 
-Cada onda: subagente edita tudo -> **um** build Release (PowerShell) -> `--selftest` -> relato. A verificação visual (contorno, editores, gizmos na cena) em janela real fica registrada e é conferida no editor aberto antes de marcar a onda como concluída.
+As etapas 7, 8 e 9 não dependem das outras.
 
-## 7. Lote 2026-12-18 — Estabilidade: Sprite Editor, Tela Inicial, Abertura de Projeto, Decal
+---
 
-Pedido do usuário (foco total em estabilidade): Sprite Editor não mostrava/pintava a imagem, câmera do Mesh Editor invertida,
-abertura de projeto lenta, tela inicial feia e dividida em duas, objeto decal ("Stencyl") que se deforma com o mesh.
-Ordem aprovada: Sprite Editor -> tela inicial -> abertura em segundo plano -> decal -> build + selftest + verificação visual.
+### Etapa 1 — Ver na tela e fechar o processo 001
 
-### 7.1 Feito (código; buildado e conferido na tela onde indicado)
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Lista de defeitos vistos com o mouse, e a última pendência do Juiz resolvida. |
+| Por que agora | Nada do Mesh Editor foi visto na tela ([processo 002](../processos/002_MESH_EDITOR_FLUXO.md), §5). |
+| Arquivos | `docs/processos/001` e `002`. Teste "tris to quads" da malha salva, em `selftest_mesh.hpp` (já tem mudança sem commit). |
+| Passos | 1. **Feito em 23/12:** com o Tris to Quads desligado numa cópia fora do repositório, os dois testes falham.<br>2. No editor: Bevel e Loop Cut por arrasto e por valor; `Esc`; seleção após cada operação; faces visíveis no modo Face.<br>3. Repetir em "editar malha na cena".<br>4. Anotar cada defeito com os passos. |
+| Testes | A prova do passo 1. Cada defeito novo ganha teste na sua correção. |
+| Medição | Não se aplica: é conferência. |
+| Aceite | ☐ Teste visto falhar. ☐ Processo 002 com os autos completos. ☐ Lista entregue ao usuário. |
+| Riscos | Aparecer defeito grande e mudar a ordem. |
+| Como reverter | Não se aplica. |
+| Leis | 1, 7, 47. |
 
-| Item | Causa raiz | Correção | Estado |
+### Etapa 2 — Select None, UV Checker e Cursor 3D
+
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Os três fazem o que o nome diz. |
+| Por que agora | Seção 3. Processo 002, F2. |
+| Arquivos | `mesh_editor_panel.hpp` (1.165 linhas; código novo em arquivo próprio), `editor_view_mesh.cpp`, `mesh_edit.hpp` (`computePivot`). |
+| Passos | 1. Botão e `Alt+A` para Select None, na tabela de atalhos.<br>2. UV Checker: desenhar a prévia com textura xadrez gerada em memória, sem gravar no material.<br>3. Cursor 3D: conforme D2. O mais simples é tirar a opção do ciclo até existir um cursor.<br>4. Atualizar a ajuda. |
+| Testes | `mesh_alt_a_clears_selection` (falha hoje); `mesh_uv_checker_changes_preview` (hash da prévia muda e volta; falha hoje); pivô: o ciclo não oferece opção sem efeito. |
+| Medição | Não se aplica: sem caminho quente novo. |
+| Aceite | ☐ Testes passam. ☐ O arquivo do objeto não muda ao ligar o xadrez. ☐ Na tela: os três. |
+| Riscos | Xadrez vazar para a vista Scene. |
+| Como reverter | Um commit por item. |
+| Leis | 7, 39, 112. |
+
+### Etapa 3 — Hide, Unhide, Isolate
+
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | `H` esconde a seleção, `Alt+H` mostra tudo, `Shift+H` isola. |
+| Por que agora | Os três comandos existem sem código (processo 002, F1). |
+| Arquivos | Novo: `apps/editor/mesh_hidden.hpp` (máscara por face). Muda: `editor_view_mesh.cpp` (overlay e clique), `mesh_edit_session.hpp` (limpar ao trocar de topologia ou de objeto), tabela de atalhos. |
+| Passos | 1. Testes falhando.<br>2. Máscara por face; vértice e aresta escondem se todas as faces deles escondem.<br>3. Overlay, clique e caixa ignoram o escondido.<br>4. Operações só agem no que se vê.<br>5. A máscara não vai para o arquivo. |
+| Testes | `mesh_hide_removes_from_pick`; `mesh_unhide_restores_all`; `mesh_isolate_keeps_only_selection`; `mesh_save_keeps_hidden_faces` (nada se perde no OBJ). |
+| Medição | Não se aplica. |
+| Aceite | ☐ Testes passam. ☐ Salvar e reabrir traz a malha inteira. ☐ Na tela: os três atalhos nos três modos. |
+| Riscos | Operação apagar geometria escondida. O teste de salvar cobre. |
+| Como reverter | Um commit. |
+| Leis | 39, 47, 114. |
+
+### Etapa 4 — Desfazer Apply Transform
+
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Um `Ctrl+Z` devolve a malha **e** posição, rotação e escala de antes. |
+| Por que agora | Processo 002, F4: o objeto fica deformado duas vezes ou perde a transformação. |
+| Arquivos | `editor_view_mesh.cpp` (`kActApplyTransform`), histórico da malha em `mesh_edit_session.hpp` (`meshRing`), desfazer da cena (`undoStack`). |
+| Passos | 1. Teste falhando.<br>2. O passo do histórico guarda o `Transform` anterior, só nesta operação.<br>3. Desfazer e refazer aplicam os dois juntos.<br>4. Conferir que o `undoStack` da cena não cria um segundo passo para a mesma ação. |
+| Testes | `mesh_apply_transform_undo_restores_object` (falha hoje): aplicar, desfazer, refazer; conferir vértices e `Transform` nos três momentos, e depois de salvar e reabrir. |
+| Medição | Não se aplica. |
+| Aceite | ☐ Teste passa. ☐ Na tela: um só `Ctrl+Z`, objeto igual ao de antes. |
+| Riscos | Dois históricos (malha e cena) fora de ordem. |
+| Como reverter | Um commit. |
+| Leis | 47, 56, 128. |
+
+### Etapa 5 — Prévia de modificadores
+
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Ver Mirror, Decimate e Triangulate antes de clicar em Apply. |
+| Por que agora | Processo 002, F3. |
+| Arquivos | `mesh_edit_session.hpp` (`meshModifiersApply`, `polyShowMesh` com `preview`), `mesh_editor_panel.hpp` (só um interruptor). |
+| Passos | 1. Testes falhando.<br>2. Ao mudar a pilha, aplicar numa cópia e mostrar como prévia.<br>3. Recalcular só quando a pilha ou a malha mudar, nunca por quadro.<br>4. Fechar, trocar de objeto ou salvar descarta a prévia.<br>5. Operação de edição com prévia ligada: desligar a prévia antes. |
+| Testes | `mesh_modifier_preview_does_not_write` (malha e arquivo iguais); `mesh_modifier_preview_matches_apply` (mesmo `hash()`). |
+| Medição | Tempo de um recálculo com Mirror em 9 mil e 40 mil triângulos. Antes: não há prévia. Meta: abaixo de 100 ms em 40 mil (proposta). |
+| Aceite | ☐ Testes passam. ☐ Na tela: ligar, mudar eixo, desligar. |
+| Riscos | Salvar a prévia por engano. O primeiro teste cobre. |
+| Como reverter | Interruptor desligado por padrão. |
+| Leis | 47, 74, 112. |
+
+### Etapa 6 — Arrasto em malha densa
+
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Arrastar pontos sem engasgo em 9 mil triângulos e usável em 40 mil. |
+| Por que agora | Medido fora do editor, só CPU: cerca de 13 ms por quadro com 9 mil e 52 ms com 40 mil (processo 002, F5). O overlay desliga acima de 20 mil elementos. |
+| Arquivos | `mesh_edit_session.hpp` (`polyShowMesh`), `editor_view_mesh.cpp` (topologia e overlay). |
+| Passos | 1. Medir **dentro do editor** por zona: topologia, `toMesh`, envio, overlay.<br>2. Em mover, girar e escalar, a topologia não muda: calcular uma vez no começo do arrasto.<br>3. Atualizar só posições e normais dos pontos mexidos.<br>4. Medir de novo. Só então pensar em Bevel/Loop Cut, que mudam a topologia. |
+| Testes | `mesh_drag_reuses_topology`: contador de montagem da topologia sobe 1 por arrasto, não 1 por quadro (falha hoje). `mesh_drag_result_unchanged`: `hash()` final igual ao atual. |
+| Medição | Esfera de 9 mil e de 40 mil triângulos. Meta (proposta): quadro abaixo de 16,7 ms com 9 mil e 33 ms com 40 mil. |
+| Aceite | ☐ Testes passam. ☐ Números antes e depois escritos. ☐ Na tela: arrasto, soltar, `Ctrl+Z`. |
+| Riscos | Normais erradas durante o arrasto. |
+| Como reverter | Um commit. |
+| Leis | 13, 47, 74. |
+
+### Etapa 7 — Exportar sem travar
+
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | A janela responde durante a exportação, mostra o andamento e permite cancelar. |
+| Por que agora | `runExport` chama `exportGame` na thread da interface. A compressão leva cerca de 5,4 s por imagem 4096×4096 (CHANGELOG). |
+| Arquivos | Produz: `export.hpp` (`exportGame`) e `texture_cache.hpp` (`package`, já recebe um sinal de parada interno). Consome: `export_panel.hpp`. Novo: `apps/editor/export_job.hpp`. |
+| Passos | 1. Testes falhando.<br>2. Salvar cena e projeto na thread principal, como hoje.<br>3. Rodar a cópia e a compressão em outra thread, sem tocar no `Editor`; não usar o pool do quadro (como o `Compressor`).<br>4. Barra de andamento e botão Cancelar em SpriteUI.<br>5. Cancelado ou com erro: não deixar pasta com `export.json`.<br>6. Recusar segunda exportação ao mesmo tempo; ao fechar o editor, cancelar e esperar. |
+| Testes | `export_job_returns_at_once`; `export_job_cancel_leaves_no_package`; `export_job_output_equals_sync` (mesmos arquivos). |
+| Medição | Projeto com texturas sem cache. Antes: maior quadro = a exportação inteira (medir). Meta: nenhum quadro acima de 100 ms. |
+| Aceite | ☐ Testes passam. ☐ Na tela: mover janela e cancelar durante a exportação; jogo exportado abre. |
+| Riscos | Editar arquivo do projeto durante a cópia. Avisar na janela. |
+| Como reverter | Um commit; volta a chamada direta. |
+| Leis | 65, 93, 112, 136. |
+
+### Etapa 8 — Jogo exportado sem compilador
+
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Jogo com scripts roda num Windows sem Visual Studio. |
+| Por que agora | A DLL é compilada na hora, no cache temporário (`ToolEngine_CppScripts`). O pacote não leva a DLL nem os cabeçalhos da engine. |
+| Arquivos | Produz: `export.hpp` (compila e copia para `Data/ScriptCache`). Consome: `script_host.hpp` (`compileCppToDll` olha primeiro essa pasta). |
+| Passos | 1. Testes falhando.<br>2. No export, compilar cada `.tool.cpp` e copiar `script_<hash>.dll`.<br>3. Erro de compilação para a exportação, com o nome do script.<br>4. No jogador, usar a DLL do pacote; sem ela, `TOOL-xxx` claro.<br>5. A DLL criada com `/LD` usa o runtime estático (`/MT`) por padrão, segundo a [documentação da Microsoft](https://learn.microsoft.com/en-us/cpp/build/reference/md-mt-ld-use-run-time-library). Conferir as dependências da DLL gerada. |
+| Testes | `export_includes_script_dll`; `player_uses_packaged_dll_without_compiler` (busca do compilador desligada no teste); `export_fails_on_script_error`. |
+| Medição | Tempo de exportar com 0 e 10 scripts. Antes: medir. Meta: registrar. |
+| Aceite | ☐ Testes passam. ☐ Script roda num PC ou máquina virtual sem Visual Studio (**precisa do usuário**). |
+| Riscos | A chave da DLL mudar entre editor e jogador. Linux fica fora: hoje o código só compila no Windows. |
+| Como reverter | Um commit; o jogo volta a compilar na hora. |
+| Leis | 37, 47, 136. |
+
+### Etapa 9 — Textura consertada volta sozinha
+
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Arrumar o arquivo fora do editor basta. |
+| Por que agora | CHANGELOG: o vigia de arquivos ainda não recarrega a textura que falhou. |
+| Arquivos | Produz: `project.hpp` (`failedTex_`; 1.110 linhas, limite 1.200). Consome: quem lê `assetsRevision()` e o foco da janela (`main.cpp`, não pode crescer). |
+| Passos | 1. Teste falhando.<br>2. Guardar data e tamanho do arquivo quando falha.<br>3. Quando a revisão dos assets subir, chamar `reloadTexture` só para os que mudaram. |
+| Testes | `texture_fixed_on_disk_reloads` (`tests/test_model_textures.cpp`): falha, consertar, subir a revisão, conferir. Arquivo ainda ruim: não repete o erro a cada quadro. |
+| Medição | Não se aplica: só olha arquivos que falharam. |
+| Aceite | ☐ Teste passa. ☐ Na tela: consertar um PNG com o editor aberto. |
+| Riscos | Ler arquivo pela metade: a próxima mudança tenta de novo. |
+| Como reverter | Um commit. |
+| Leis | 47, 136. |
+
+### Etapa 10 — Decal
+
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Um objeto decal projeta uma imagem numa caixa e acompanha a forma da malha. |
+| Por que agora | Pedido do usuário de 18/12. Não há `DecalComp`. |
+| Arquivos | Novos: `decal_comp.hpp` (dados, salvar, Inspector) e `decal_pass.hpp`. Muda: coleta da cena (como `LightComp`), `pbr.hlsl` e o GLSL gerado, `components.hpp` (só o gancho, sem crescer). |
+| Passos | 1. Plano curto do shader: limite de 8 buffers dinâmicos no Vulkan já está cheio em `pbr_object`, então usar buffer não dinâmico.<br>2. Componente e salvar/reabrir.<br>3. Passar até N decals à GPU (N pequeno, com aviso no excesso).<br>4. Projeção em caixa no `PSMain`, antes da luz. Primeiro D3D12 e Vulkan.<br>5. OpenGL e CPU: paridade ou aviso de "não suportado".<br>6. Gizmo da caixa e ajuda. |
+| Testes | `decal_saves_and_reloads`; `decal_changes_only_inside_box` (imagem); `check_bindings.py` passa; cena sem decal com imagem idêntica à atual. |
+| Medição | Bistro, Vulkan 4,47 a 4,54 ms e D3D12 4,02 a 4,05 ms (processo 001). Meta: sem decal, sem mudança; com 8 decals, menos de 0,3 ms (proposta). |
+| Aceite | ☐ Testes passam. ☐ Na tela: decal numa esfera e numa parede, movendo o objeto. |
+| Riscos | Binding novo quebrar o Vulkan AMD ou o OpenGL. Decal manchar objeto atrás. |
+| Como reverter | Sem decals na cena, o shader não muda o resultado. Um commit por passo. |
+| Leis | 7, 13, 47, 48, 74. |
+
+---
+
+### Etapa 11 — Jogo Pong
+
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Um Pong completo, jogável do menu ao fim da partida, feito só com o que a engine oferece a quem a usa. |
+| Por que agora | Pedido do usuário em 23/12: fazer o Pong **quando a engine estiver estável o suficiente, sem bugs e instabilidades**. |
+| Quando começa | As quatro condições juntas:<br>1. Dois builds seguidos com testes completos e nenhuma falha.<br>2. Conferência na tela (T1 do plano 14) sem defeito aberto que impeça criar cena, selecionar, escrever script, dar Play, salvar e reabrir.<br>3. 30 minutos de Play sem fechar sozinho e sem a memória crescer.<br>4. Exportar abre um jogo que roda. |
+| Arquivos | Projeto novo, fora dos projetos do usuário. Nenhum arquivo da engine muda: o que faltar vira defeito ou etapa própria. |
+| Passos | 1. Cena com campo, duas raquetes, bola, câmera e placar.<br>2. Script da raquete: W/S e setas, sem sair do campo.<br>3. Script da bola: rebate nas paredes e nas raquetes; o ângulo depende do ponto do toque; acelera a cada toque.<br>4. Placar até 11, som de toque e de ponto.<br>5. Menu com um ou dois jogadores, pausa e tela de fim.<br>6. Adversário do computador com erro proposital, para poder perder.<br>7. Exportar e jogar fora do editor.<br>8. Escrever o tutorial na ajuda, com os passos reais. |
+| Testes | Autoteste que roda a partida sem janela: a bola não atravessa a raquete na velocidade máxima, o placar sobe uma vez por ponto e a partida acaba em 11. |
+| Medição | FPS e pior quadro no Play, em Vulkan e D3D12. |
+| Aceite | ☐ Uma partida inteira no editor e outra no jogo exportado. ☐ Alguém segue o tutorial do zero e chega ao mesmo jogo. |
+| Riscos | A física desfaz o movimento que um script dá a um corpo dinâmico (plano 04, etapa 1). O Pong não depende disso: raquetes e bola andam por script. |
+| Como reverter | Apagar a pasta do projeto. |
+| Leis | 7, 47, 55. |
+
+## 7. A medir (sem etapa até haver prova)
+
+| Item | Como conferir |
+|---|---|
+| Wireframe no modo Vértice e Face (só engrossa linhas no modo Aresta) | Etapa 1 |
+| Picos na primeira miniatura de material | Profiler |
+| Tema claro, docking e scrollbars | Olhar na tela |
+| Modelos importados reais no Mesh Editor | Abrir um FBX e um glTF |
+
+## 8. Ideias guardadas
+
+| Ideia | Quando voltar |
+|---|---|
+| Prefabs e variantes (`Assets/Prefabs`, reusando `saveEntity`/`loadEntity`) | D3. O lote 4 do plano 11 só expõe comandos |
+| **Pedido do usuário:** fontes do projeto; escala e texto de UI por script; layout automático; texto rico; localização no jogo | Com um jogo de exemplo |
+| Color Picker com alfa em todos os campos; paleta no projeto | Se o usuário notar falta |
+| Fechar o modo 2D; Tool `Move` em XY; segundo Pong, em 3D | Depois da etapa 11 |
+| Knife, Bisect, Bridge, Spin; Subdivision, Solidify, Array; UV unwrap e pintura | Depois das etapas 1 a 6 |
+| Snap por superfície; edição em lote; Level Maker; terreno; streaming; LOD na importação | Depois de prefabs |
+| GUID e `.meta` para assets; opções de importação por textura | Quando renomear quebrar um projeto |
+| Mapas de rugosidade/metálico/emissão nos Shader Nodes; grafo animado | Com o plano 03 |
+| Partículas avançadas e VFX Graph | Sem prova |
+| Áudio: HRTF, oclusão, Doppler, reverb no editor (a biblioteca já tem) | Depois de o usuário ouvir o som novo |
+| Depurador de scripts; hot reload no Linux; acessibilidade; plugins; Web/Mobile | Sem prova |
+| Navmesh e IA | Sem prova |
+| IA local: denoiser (portão: ≤ 1 ms em 1080p e sem rastro), mapas PBR, imagem para 3D, autocompletar | Depois da base (plano 14, bloco H) |
+
+## 9. Decisões do usuário
+
+| # | Pergunta | Recomendação | Consequência |
 |---|---|---|---|
-| **Sprite Editor: imagem branca, pintura invisível** | A vista usava o slot 4, mas `kViewSlots = 4`: `setView`/`bindView` descartavam o slot sem aviso (a pintura funcionava; o PNG salvo estava certo). | `kViewSlots = 5` (`spriteui_host.hpp`) + `static_assert(kSpriteSlot < kViewSlots)` (`sprite_editor_panel.hpp`). | Conferido em D3D12 (imagem nova + pincel ao vivo). |
-| **Sprite Editor: cores tingidas ao pintar** | Véus translúcidos (célula atual amarela, slice verde) cobriam a imagem toda em modo pintura. | Véus só fora do modo pintura. | Código; entra no próximo build. |
-| **Tela inicial quebrada/feia** | Larguras `Flex` em linha não são repartidas pela SpriteUI: cartão "Criar" vazava, campo de abrir sumia, segmentos espalhados. | Larguras calculadas (colunas, campos, segmentos); redesenho (skill unslop): cantos 16/12/8, campos com contorno e foco em acento, um único primário "Create project", cartão "Continuar de onde parou" com nome do projeto + filete de acento; textos curtos com tradução pt-BR/es; fundo da janela segue o tema. | Conferido na tela. Pendência: faixa vazia no rodapé do painel (reservada ao erro). |
-| **Abria em CPU (quadros de 1,2 s)** | A tela inicial grava as configurações antes de a API subir; `apiRequested` padrão 0 gravava "Software". | `main.cpp`: `apiRequested` recebe a API de partida (ou -1 = automática). `editor_settings.json` do usuário corrigido para D3D12 (cópia em scratchpad). | Código. |
-| **Shaders da Light Prism recompilavam a cada abertura** | Os 5 compute de clusters criavam o shader do HLSL direto (`LightPrism/.../DiligentDevice.cpp`), fora do cache de bytecode do RHI. | Cache de bytecode próprio (`DiligentDeviceOptions::bytecodeCacheDir`, chave = hash de todos os `.hlsl/.hlsli` + arquivo + entry + tipo de device), ligado pela ponte (`lightprism_bridge.cpp`) em `%LOCALAPPDATA%/ToolEngine/shadercache/lightprism`; `TOOL_SHADER_CACHE=0` desliga. | Medido: `cpu:lighting` do 2º quadro 775 -> 99-136 ms; quadro 1979 -> ~1240 ms. |
-| **"Quadro 1" de ~1 s no spikes.log** | Era o tempo da criação do editor até o 1º quadro (abertura), não uma travada. | `profiler.hpp`: não registra o frameIndex 1. | Código. |
-| **LODs da Entity Manager na thread principal** | `buildMesh` simplificava 3 níveis por malha de forma síncrona. | `EntityManager::setAsyncLods(true)` no editor: LOD0 imediato, cadeia em `std::async`, integrada em `takeUpdates` (`finishLods`). Teste `em_async_lods_arrive_later`; selftest do terreno espera com `finishLods(true)`. | Código ok, mas **não era o gargalo medido** desta cena (malhas fora da faixa de simplificação). Mantido por ser correto para cenas grandes. |
-
-### 7.2 Abertura: resolvido o `em:material`, restante em aberto
-
-- **Causa dos 640 ms de `em:material`:** um objeto simples da cena `Main` usa como normal map um PNG 4096x4096 de 26 MB
-  (`Furey...baseColor.png`), decodificado na thread principal por `lib.texture` dentro de `materialFor`.
-- **Correção (final, não workaround):** `AssetLib::textureAsync` decodifica em segundo plano (fila, até 4 threads) e devolve
-  `nullptr` até chegar; `pollTextures()` integra uma vez por quadro em `prepareScene`; `textureArrivals()` entra na chave do `em_sync`
-  (força sincronização completa, sem recriar a EM) e na assinatura da GI. `materialFor` usa o caminho assíncrono. Só com janela
-  (`setAsyncTextures(!noWindow)`); selftest e benchmarks headless continuam síncronos. Selftest: 3 checks `async texture`.
-- **Medido (D3D12, `Meu Jogo2`):** `em:material` 640 -> 1,9 ms; 2º quadro 1240 -> 655 ms; sem queda visível quando a textura chega.
-- **Crash achado no caminho (pré-existente desde 17/12):** estouro de pilha no `amdvlk64.dll` ao criar pipelines Vulkan na troca de
-  API do selftest. `/STACK:8388608` no `tool_editor`. Selftest 1130/0.
-- **Restante do 2º quadro (655 ms):** `ui:Scenes` 134 ms, `cpu:lighting` 129 ms, `cpu:lighting to end` 173 ms, ~276 ms sem zona.
-
-### 7.3 Próximos passos
-
-1. Medir e atacar o restante do 2º quadro: `ui:Scenes` (1ª montagem da janela Scenes), `cpu:lighting` e a parte sem zona.
-2. Objeto decal: `DecalComp` (textura, caixa, opacidade, tint) coletado como `LightComp`; `StructuredBuffer` de decais + atlas no
-   `pbr.hlsl` (`PSMain`, antes da luz, projeção em caixa — acompanha a forma do mesh); setter no `GpuRenderer`; paridade GLSL (OpenGL).
-3. Build único + selftest + verificação visual (tela inicial, Mesh Editor câmera+gizmo, Sprite Editor pintar sem tinta dos véus).
-4. Remover os medidores `em:model/tex/register/material` se ficarem sem uso (os de fase podem ficar).
-
-## 8. Lote 2026-12-20 — Shader Nodes nos Materiais, MCP Server, UI e Oclusão Vulkan
-
-> Planejado pelo Gemini Neon, programado pelo Gemini Hydrogen (agentes em paralelo com arquivos separados) e revisado pelo Neon e pelo Claude. Verificação final: Release compilado; selftest 1134 checks, 0 falhas; ctest 136/137 (so o gpu_test_opengl, falha antiga); occlusion_test vulkan passou 3/3 (pose frente: GPU 72/72, antes 0/72) e d3d12 passou.
-
-### 8.1 Feito no lote
-
-- **Oclusão GPU no Vulkan (`occluder.hlsl`, `gpu_renderer.hpp`):** corrigida a soma dupla do início do lote (`SV_InstanceID` no Vulkan já inclui `firstInstance`). A parede caía no 2º lote, não entrava no depth e nada era escondido (`0/72`), com intermitência ligada ao endereço da malha na ordem dos lotes. Agora usa `ATTRIB3` + `identityInstBuf`, igual aos demais pipelines.
-- **Renomeação "Shader Graph" -> "Shader Nodes":** aplicada em menus, janelas, ajuda e documentos. Novos arquivos usam `.shadernodes.json`, mantendo compatibilidade para abrir `.shadergraph.json`. Identificadores e chaves JSON não mudaram.
-- **Shader Nodes em materiais (`shader_bake.hpp`, `BakeCache`):** adicionados `"shaderGraph"` (caminho) e `"bakeRes"` (padrão `512`) ao material. O grafo é assado na CPU com `Time = 0` em texturas de albedo+opacidade e normal; rugosidade, metálico e emissão entram como média do grafo (`Material` só tem `albedoMap` e `normalMap`). Funciona em todos os backends, RT e GI; o cache confere a data do arquivo (1x/s) e invalida ao salvar o grafo. O Inspector ganhou campo do arquivo, resolução e botão para abrir no editor de nós (antes o grafo só recoloria partículas porque o HLSL/GLSL gerado não era compilado).
-- **Janela `Window > MCP Server` (`mcp_panel.hpp`):** exibe estado do servidor do Console, Start/Stop, "ligar ao abrir o editor" salvo nas configurações, ferramentas expostas e blocos JSON para Claude Desktop/Claude Code e Antigravity/Gemini CLI com botão Copiar. O token da sessão nunca é exibido.
-- **UI (Dropdown e janela Scenes):** `Dropdown` da SpriteUI limitado a 12 linhas de altura, com barra de rolagem arrastável, roda do mouse, teclado e campo de busca quando há mais de 12 itens (Settings, `+ Create` da Hierarchy, combos do Inspector e menu de criar nó do Shader Nodes). Janela Scenes passou a cortar nomes longos com `"..."` e exibir tooltip com o nome completo.
-
-### 8.2 Próximos passos (Shader Nodes em materiais)
-
-1. Suportar mapas por pixel de rugosidade, metálico e emissão no shader PBR.
-2. Criar pipeline por grafo na GPU para suportar grafos animados (`Time` em tempo real).
-3. Registrar resultados de build, `--selftest` e `ctest`: Release compilado; selftest 1134 checks, 0 falhas; ctest 136/137 (so o gpu_test_opengl, falha antiga); occlusion_test vulkan passou 3/3 (pose frente: GPU 72/72, antes 0/72) e d3d12 passou.
+| D1 | Hide/Isolate valem só na edição ou também na cena? | Só na edição. | Na cena, seria preciso salvar a máscara. |
+| D2 | Cursor 3D: tirar ou construir? | Tirar por enquanto. | Construir é mais uma etapa P/M. |
+| D3 | Prefabs entram na fila? | Sim, depois da etapa 8. | Vira uma etapa G. Sem isso, o MCP de prefabs não anda. |
+| D4 | Exemplo Pong como prova do fluxo de jogo? | **Decidido em 23/12: sim, quando a engine estiver estável** (etapa 11). | Mostra o que falta na UI e nos scripts com prova real. |

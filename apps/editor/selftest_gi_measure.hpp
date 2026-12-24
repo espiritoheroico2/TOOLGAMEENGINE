@@ -12,9 +12,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <memory>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace editor {
@@ -54,66 +52,55 @@ inline void runGiMeasureChecks(Editor& ed, Check&& check) {
       {{1.2f, 1.05f, -1.f}, {2.f, 0.2f, 3.5f}, white},   // toldo: deixa o ponto medido na sombra em todo o giro do sol
     };
 
-    // Constroi a BVH de dois niveis uma vez para o caminho DDGI 2.0 na GPU.
-    const bool useDdgi2 = gr.ddgi2Available();
+    // Constroi a BVH de dois niveis uma vez para as sondas.
     LightPrism::Rt::BlasArena arena;
     LightPrism::Rt::Tlas tlas;
     std::vector<LightPrism::Rt::TlInst> orderedInsts;
-    if (useDdgi2) {
-      std::vector<LightPrism::Rt::Triangle> tris;
-      tris.reserve(cube.idx.size() / 3u);
-      for (std::size_t i = 0; i + 2 < cube.idx.size(); i += 3u) {
-        const tool::Vec3& a = cube.pos[cube.idx[i + 0u]];
-        const tool::Vec3& b = cube.pos[cube.idx[i + 1u]];
-        const tool::Vec3& c = cube.pos[cube.idx[i + 2u]];
-        tris.push_back({{a.x, a.y, a.z}, {b.x, b.y, b.z}, {c.x, c.y, c.z}});
-      }
-      const tool::u32 blasId = arena.Add(tris);
-      const auto& entry = arena.Get(blasId);
-      std::vector<LightPrism::Rt::Aabb> worldBoxes;
-      std::vector<LightPrism::Rt::TlInst> rawInsts;
-      worldBoxes.reserve(scene.size());
-      rawInsts.reserve(scene.size());
-      for (const Box& b : scene) {
-        const float m[12] = {
-          b.s.x, 0.f, 0.f, b.c.x,
-          0.f, b.s.y, 0.f, b.c.y,
-          0.f, 0.f, b.s.z, b.c.z
-        };
-        worldBoxes.push_back(LightPrism::Rt::TlWorldBox(m, entry.bounds));
-        LightPrism::Rt::TlInst inst{};
-        bool mirrored = false;
-        (void)LightPrism::Rt::TlInvertAffine(m, inst.w2o, mirrored);
-        inst.albedoRough[0] = b.color.x; inst.albedoRough[1] = b.color.y; inst.albedoRough[2] = b.color.z; inst.albedoRough[3] = 1.f;
-        inst.blasNode = entry.nodeOff;
-        inst.triOffset = entry.triOff;
-        rawInsts.push_back(inst);
-      }
-      tlas.Build(worldBoxes);
-      orderedInsts.reserve(tlas.Order().size());
-      for (tool::u32 idx : tlas.Order()) orderedInsts.push_back(rawInsts[idx]);
-      tool::GpuRenderer::LpTwoLevelUpload up{};
-      up.blasNodes = arena.Nodes().data();
-      up.blasNodeCount = arena.Nodes().size();
-      up.blasVerts4 = arena.Verts4().data();
-      up.blasTriCount = arena.TriCount();
-      up.blasGen = arena.Gen();
-      up.blasDirtyNode = arena.DirtyNodeFrom();
-      up.blasDirtyTri = arena.DirtyTriFrom();
-      up.tlasNodes = tlas.Nodes().data();
-      up.tlasNodeCount = tlas.Nodes().size();
-      up.inst = orderedInsts.data();
-      up.instCount = orderedInsts.size();
-      gr.setLightPrismTwoLevel(up, 1ull);
+    std::vector<LightPrism::Rt::Triangle> tris;
+    tris.reserve(cube.idx.size() / 3u);
+    for (std::size_t i = 0; i + 2 < cube.idx.size(); i += 3u) {
+      const tool::Vec3& a = cube.pos[cube.idx[i + 0u]];
+      const tool::Vec3& b = cube.pos[cube.idx[i + 1u]];
+      const tool::Vec3& c = cube.pos[cube.idx[i + 2u]];
+      tris.push_back({{a.x, a.y, a.z}, {b.x, b.y, b.z}, {c.x, c.y, c.z}});
     }
-
-    // Fallback para o caminho legado em CPU caso ddgi2 nao esteja disponivel.
-    auto giCube = std::make_shared<tool::GiMesh>();
-    if (!useDdgi2) {
-      for (const tool::Vec3& p : cube.pos) giCube->pos.push_back({p.x, p.y, p.z});
-      giCube->idx = cube.idx;
-      giCube->computeBox();
+    const tool::u32 blasId = arena.Add(tris);
+    const auto& entry = arena.Get(blasId);
+    std::vector<LightPrism::Rt::Aabb> worldBoxes;
+    std::vector<LightPrism::Rt::TlInst> rawInsts;
+    worldBoxes.reserve(scene.size());
+    rawInsts.reserve(scene.size());
+    for (const Box& b : scene) {
+      const float m[12] = {
+        b.s.x, 0.f, 0.f, b.c.x,
+        0.f, b.s.y, 0.f, b.c.y,
+        0.f, 0.f, b.s.z, b.c.z
+      };
+      worldBoxes.push_back(LightPrism::Rt::TlWorldBox(m, entry.bounds));
+      LightPrism::Rt::TlInst inst{};
+      bool mirrored = false;
+      (void)LightPrism::Rt::TlInvertAffine(m, inst.w2o, mirrored);
+      inst.albedoRough[0] = b.color.x; inst.albedoRough[1] = b.color.y; inst.albedoRough[2] = b.color.z; inst.albedoRough[3] = 1.f;
+      inst.blasNode = entry.nodeOff;
+      inst.triOffset = entry.triOff;
+      rawInsts.push_back(inst);
     }
+    tlas.Build(worldBoxes);
+    orderedInsts.reserve(tlas.Order().size());
+    for (tool::u32 idx : tlas.Order()) orderedInsts.push_back(rawInsts[idx]);
+    tool::GpuRenderer::LpTwoLevelUpload up{};
+    up.blasNodes = arena.Nodes().data();
+    up.blasNodeCount = arena.Nodes().size();
+    up.blasVerts4 = arena.Verts4().data();
+    up.blasTriCount = arena.TriCount();
+    up.blasGen = arena.Gen();
+    up.blasDirtyNode = arena.DirtyNodeFrom();
+    up.blasDirtyTri = arena.DirtyTriFrom();
+    up.tlasNodes = tlas.Nodes().data();
+    up.tlasNodeCount = tlas.Nodes().size();
+    up.inst = orderedInsts.data();
+    up.instCount = orderedInsts.size();
+    gr.setLightPrismTwoLevel(up, 1ull);
 
     constexpr float kSpacing = 1.5f;
     tool::LightingSettings ls;
@@ -142,65 +129,30 @@ inline void runGiMeasureChecks(Editor& ed, Check&& check) {
       vpm = pm * vm;
 
       const auto cpuT0 = std::chrono::steady_clock::now();
-      if (useDdgi2) {
-        tool::GpuRenderer::Ddgi2Settings s;
-        s.enabled = true;
-        s.dualCascade = true;
-        s.multiBounce = true;
-        s.intensity = 1.f;
-        s.minAmbient = 0.02f;
-        s.spacingNear = kSpacing;
-        s.spacingFar = std::max(kSpacing * 3.f, 4.5f);
-        s.raysPerProbe = 64u;
-        s.budget = 256u;
-        s.hysteresis = 0.95f;
-        s.normalBiasScale = 1.f;
-        s.viewBiasScale = 0.8f;
-        s.visSharpness = 50.f;
-        const tool::Vec3 to = tool::normalize(sun.direction) * -1.f;
-        s.sunToLight = to;
-        s.sunIrradiance = sun.color * sun.intensity;
-        s.hasSun = true;
-        s.skyZenith = amb * 1.15f;
-        s.skyHorizon = amb * 0.95f;
-        s.skyGround = amb * 0.35f;
-        s.focusPos = cam.eye;
-        s.hasFocusPos = true;
-        gr.setDdgi2Params(s);
-      } else {
-        tool::GiProbesDesc d;
-        d.nx = d.nz = 10u; d.ny = 6u; d.spacing = kSpacing;
-        tool::GiProbes probes;
-        probes.start(d);
-        tool::GiLightState gl;
-        gl.sky = {amb.x, amb.y, amb.z};
-        const tool::Vec3 to = tool::normalize(sun.direction) * -1.f;
-        gl.sunToLight = {to.x, to.y, to.z};
-        gl.sunIrradiance = LightPrism::Vec3{sun.color.x, sun.color.y, sun.color.z} * sun.intensity;
-        std::vector<tool::GiInstance> inst;
-        for (const Box& b : scene) {
-          tool::GiInstance i;
-          i.mesh = giCube;
-          i.mat = {b.s.x, 0.f, 0.f, b.c.x, 0.f, b.s.y, 0.f, b.c.y, 0.f, 0.f, b.s.z, b.c.z};
-          i.albedo = {b.color.x, b.color.y, b.color.z};
-          inst.push_back(i);
-        }
-        probes.setView({cam.eye.x, cam.eye.y, cam.eye.z});
-        probes.submitLight(std::move(gl));
-        probes.submitGeometry(std::move(inst));
-        tool::GiPublished pub;
-        const auto waitDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-        while (!probes.settled() && std::chrono::steady_clock::now() < waitDeadline) {
-          probes.tryTake(pub);
-          std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        probes.tryTake(pub);
-        if (!probes.settled() && pub.packed.empty()) {
-          probes.stop();
-          return false;
-        }
-        gr.setProbeGi(true, 1.f, &pub, 0.2f);
-      }
+      tool::GpuRenderer::Ddgi2Settings s;
+      s.enabled = true;
+      s.dualCascade = true;
+      s.multiBounce = true;
+      s.intensity = 1.f;
+      s.minAmbient = 0.02f;
+      s.spacingNear = kSpacing;
+      s.spacingFar = std::max(kSpacing * 3.f, 4.5f);
+      s.raysPerProbe = 64u;
+      s.budget = 256u;
+      s.hysteresis = 0.95f;
+      s.normalBiasScale = 1.f;
+      s.viewBiasScale = 0.8f;
+      s.visSharpness = 50.f;
+      const tool::Vec3 to = tool::normalize(sun.direction) * -1.f;
+      s.sunToLight = to;
+      s.sunIrradiance = sun.color * sun.intensity;
+      s.hasSun = true;
+      s.skyZenith = amb * 1.15f;
+      s.skyHorizon = amb * 0.95f;
+      s.skyGround = amb * 0.35f;
+      s.focusPos = cam.eye;
+      s.hasFocusPos = true;
+      gr.setDdgi2Params(s);
 
       tool::LightRig rig;
       rig.configure(ls);
@@ -217,7 +169,7 @@ inline void runGiMeasureChecks(Editor& ed, Check&& check) {
       }
       gr.end();
       const double cpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cpuT0).count();
-      giRanAny = giRanAny || gr.ddgi2Active() || gr.probeGiActive();
+      giRanAny = giRanAny || gr.probeGiActive();
 
       px.clear();
       const bool okReadFrame = gr.readback(px, rw, rh);

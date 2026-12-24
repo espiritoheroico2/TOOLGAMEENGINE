@@ -150,8 +150,23 @@ Itens 1 a 6 cumpridos no código. Dois pontos abertos:
 
 | Ponto | Conferência e resposta |
 |---|---|
-| `meshTrisToQuads` lia a malha sem material e o gravava depois com `setFaceSlots`, fora do `fromMesh` | **Procede.** A resposta da seção 14, de que esses remendos tinham saído, estava incompleta: faltou este. Agora o material vai direto para `fromMesh`. Dois testes novos conferem o material com a malha em memória e relida do arquivo. Não havia erro visível, só a regra em dois lugares, por isso esses testes não falhavam antes |
+| `meshTrisToQuads` lia a malha sem material e o gravava depois com `setFaceSlots`, fora do `fromMesh` | **Procede.** A resposta da seção 14, de que esses remendos tinham saído, estava incompleta: faltou este. Agora o material vai direto para `fromMesh`. Dois testes novos conferem o material com a malha em memória e relida do arquivo. Não havia erro visível, só a regra em dois lugares, por isso esses testes não falhavam antes. O segundo teste falhou na primeira versão por um erro do próprio teste: um OBJ só de triângulos reabre com os quads planos já juntos, então contar faces não servia. Passou a comparar com os triângulos da malha |
 | O autoteste que ele leu tinha 2 falhas | Era a primeira rodada do lote (`self.log`), com falhas do GI, fora deste processo. A rodada final deu 1.223 verificações e 0 falhas, com 156 de 156 na CPU e 18 de 18 na GPU |
-| Faltava a prova de que o teste de `meshSelNone` falha sem a correção | O registro original foi sobrescrito. @@RED@@ |
+| Faltava a prova de que o teste de `meshSelNone` falha sem a correção | O registro original foi sobrescrito. Refeito em 23/12: com o defeito recolocado, os dois testes de "salvar e reabrir" falham; com a correção, passam. **Atenção:** o commit `a0d1326` foi feito durante essa prova e levou o defeito; a correção precisa de um commit novo |
 
 **Ainda sem prova do Juiz:** a igualdade entre o `fromMesh` antigo e o dividido (as 1.086 comparações são de quem coordena).
+
+## 16. Quarta sentença do Juiz (23/12): REPROVADO por um ponto
+
+Autoteste, `ctest`, prova de `meshSelNone` e código do `meshTrisToQuads`: aprovados.
+
+| Ponto | Conferência e resposta |
+|---|---|
+| O teste "tris to quads" da malha salva passaria mesmo se a operação não fizesse nada | **Procede.** Ao mudar a contagem, quem coordena abriu essa brecha. O teste agora apaga a mensagem da barra e exige que a operação diga que juntou triângulos. A correção proposta pelo Juiz (exigir menos faces que antes) não serve: relida, a malha já mostra os quads, e o número de faces não diminui |
+| O commit `a0d1326` já teria a correção | **Não procede.** Ele tem a função `meshSelNone`, mas `meshPolyFlush` não a chama (linha 192) |
+
+**Prova, numa cópia fora do repositório, com a operação desligada:** na primeira tentativa o caso da malha salva **ainda passou**. O teste procurava "joined", palavra que também aparece na mensagem de falha. Agora exige a frase de sucesso, e os dois casos falham com a operação desligada.
+
+## 17. Quinta sentença do Juiz (23/12): APROVADO
+
+O teste da malha salva foi aceito com a prova de falha, e o Juiz retirou o que disse sobre o commit `a0d1326`. **Limite da sentença:** ele leu código e registros; não rodou nada, e o Mesh Editor não foi olhado na tela. Isso fica para o [processo 002](002_MESH_EDITOR_FLUXO.md).

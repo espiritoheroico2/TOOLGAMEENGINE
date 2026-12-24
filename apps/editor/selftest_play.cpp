@@ -25,6 +25,7 @@
 #include "narrative_model.hpp"
 #include "export.hpp"
 #include "selftest_gi_measure.hpp"
+#include "selftest_physics_links.hpp"
 #include "selftest_scripts.hpp"
 #include <algorithm>
 
@@ -343,6 +344,10 @@ void selfTestPlay(SelfTestContext& t) {
           ScriptHost::Inst* in = nullptr;
           runOne("#include \"tool/core/native_script_api.hpp\"\nextern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) { ctx->setPosition(ctx->host, \"Cubo\", 1, 2, 3); }\n", host, in);
           check(in && !in->failed && host.cmds.size() == 1, "run (C++): valid setPosition queues one native command"); }
+        { ScriptHost host; host.exists = [](const std::string&) { return false; };
+          ScriptHost::Inst* in = nullptr;
+          runOne("#include \"tool/core/native_script_api.hpp\"\nextern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) { ctx->sendEvent(ctx->host, \"*\", \"go\"); ctx->sendEvent(ctx->host, \"tag:Enemy\", \"go\"); ctx->sendEvent(ctx->host, \"Nada\", \"go\"); }\n", host, in);
+          check(in && !in->failed && host.cmds.size() == 2, "run (C++): sendEvent accepts '*' and 'tag:' and still refuses a missing object"); }
       }
     }
     { // Profiler: medidas do sistema. Um laco ocupado de 0,7 s tem que aparecer como uso de CPU do editor.
@@ -741,6 +746,8 @@ void selfTestPlay(SelfTestContext& t) {
     ed.stopPlay(); check(!ed.narrRun, "narrative: stopping Play ends the runtime");
   }
   runScriptChecks(ed, check);
+  runScriptPlayChecks(ed, check);
+  selfTestPhysicsLinks(t);
   runPlayRestoreChecks(ed, check);
   { // teste de ECS: N esferas filhas do ECScall, criadas durante o Play; o Stop desfaz tudo
     tool::World& w = ed.scene.world();

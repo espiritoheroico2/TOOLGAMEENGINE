@@ -31,6 +31,8 @@ Um grupo de arquivos por vez, sem dois escritores no mesmo arquivo. Entrega: obj
 
 **Juiz** ([`.claude/agents/juiz.md`](.claude/agents/juiz.md), Haiku): julga e corrige processos pelas 140 leis. Quem coordena escreve os autos em `docs/processos/`, confere a sentença e registra o resultado no [`LIVRO_DO_JUIZ.md`](docs/processos/LIVRO_DO_JUIZ.md). Plano só entra em produção finalizado e sem lacunas.
 
+**Flow** ([`.claude/agents/flow.md`](.claude/agents/flow.md), Sonnet): professor de C++ e de jogos. Analisa e melhora a sintaxe que o usuário escreve, a ajuda e os exemplos, sem quebrar e sem a skill `ponytail`. Recebe um plano por vez em `docs/flow/`. Mudança que afeta blocos (Narrative, Animator, Shader Nodes) exige plano próprio: código e blocos andam juntos.
+
 ## Testes
 
 No meio do lote: `python tools/testes/run_tests.py` (novos, instáveis e ligados à mudança). Ao fechar uma feature: `--completo`. Detalhes em [`docs/referencia/TESTES.md`](docs/referencia/TESTES.md).

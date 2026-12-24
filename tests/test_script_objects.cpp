@@ -1,0 +1,161 @@
+// Camada C++ de script (tool/core/script.hpp): cada membro tem de chamar a funcao certa da ABI C.
+#include "test.hpp"
+#include "tool/core/script.hpp"
+#include "../apps/editor/script_check.hpp"
+
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace {
+
+using Log = std::vector<std::string>;
+
+std::string line(const char* fn, const char* t, float a = 0.f, float b = 0.f, float c = 0.f, float d = 0.f) {
+  char s[160];
+  std::snprintf(s, sizeof s, "%s %s %g %g %g %g", fn, t, a, b, c, d);
+  return s;
+}
+Log& logOf(void* h) { return *static_cast<Log*>(h); }
+
+ToolScriptCtx fakeCtx(Log& log) {
+  ToolScriptCtx c{};
+  c.apiVersion = TOOL_SCRIPT_API_VERSION;
+  c.name = "Eu";
+  c.host = &log;
+  c.logError = [](void* h, const char*) { logOf(h).push_back("error"); };
+  c.sendEvent = [](void* h, const char* t, const char* ev) { logOf(h).push_back(line("send", t) + " " + ev); };
+  c.setActive = [](void* h, const char* t, bool on) { logOf(h).push_back(line("active", t, on)); };
+  c.destroyObject = [](void* h, const char* t, float s) { logOf(h).push_back(line("destroy", t, s)); };
+  c.setPosition = [](void* h, const char* t, float x, float y, float z) { logOf(h).push_back(line("pos", t, x, y, z)); };
+  c.setRotation = [](void* h, const char* t, float x, float y, float z) { logOf(h).push_back(line("rot", t, x, y, z)); };
+  c.setColor = [](void* h, const char* t, float r, float g, float b) { logOf(h).push_back(line("color", t, r, g, b)); };
+  c.setVelocity = [](void* h, const char* t, float x, float y, float z) { logOf(h).push_back(line("vel", t, x, y, z)); };
+  c.addImpulse = [](void* h, const char* t, float x, float y, float z) { logOf(h).push_back(line("imp", t, x, y, z)); };
+  c.setMotor = [](void* h, const char* t, float v) { logOf(h).push_back(line("motor", t, v)); };
+  c.drive = [](void* h, const char* t, float a, float s, float b) { logOf(h).push_back(line("drive", t, a, s, b)); };
+  c.setRagdoll = [](void* h, const char* t, bool on) { logOf(h).push_back(line("ragdoll", t, on)); };
+  c.fly = [](void* h, const char* t, float a, float p, float r, float y) { logOf(h).push_back(line("fly", t, a, p, r, y)); };
+  c.ragdollLoose = [](void*, const char* t) { return std::string(t) == "Solto"; };
+  c.vehicleState = [](void*, const char* t, float* s, float* r, int* g) {
+    if (std::string(t) != "Carro") return false;
+    *s = 12.f; *r = 3000.f; *g = 3;
+    return true;
+  };
+  return c;
+}
+
+}  // namespace
+
+TEST(script_object_calls_the_c_abi) {
+  Log log;
+  ToolScriptCtx ctx = fakeCtx(log);
+  tool::Object self(&ctx), player(&ctx, "Player");
+  player.ragdoll.trigger();
+  player.ragdoll.enable = false;
+  player.body.velocity(1, 2, 3);
+  player.body.impulse(4, 5, 6);
+  player.joint.motor(90);
+  player.vehicle.drive(1, -1, 0.5f);
+  player.vehicle.fly(1, 0.5f, -0.5f, -1);
+  self.active = false;
+  self.position(1, 2, 3);
+  self.rotation(4, 5, 6);
+  self.color(1, 0, 0);
+  self.send("abrir");
+  self.destroy();
+  self.destroy(2);
+  const Log want = {
+      line("ragdoll", "Player", 1), line("ragdoll", "Player", 0), line("vel", "Player", 1, 2, 3),
+      line("imp", "Player", 4, 5, 6), line("motor", "Player", 90), line("drive", "Player", 1, -1, 0.5f),
+      line("fly", "Player", 1, 0.5f, -0.5f, -1), line("active", "Eu", 0), line("pos", "Eu", 1, 2, 3),
+      line("rot", "Eu", 4, 5, 6), line("color", "Eu", 1, 0, 0), line("send", "Eu") + " abrir",
+      line("destroy", "Eu", 0), line("destroy", "Eu", 2)};
+  CHECK(log == want);
+}
+
+TEST(script_object_reads_state) {
+  Log log;
+  ToolScriptCtx ctx = fakeCtx(log);
+  tool::Object loose(&ctx, "Solto"), held(&ctx, "Preso"), car(&ctx, "Carro");
+  CHECK(loose.ragdoll.enable);
+  CHECK(!held.ragdoll.enable);
+  CHECK(car.vehicle.speed() == 12.f && car.vehicle.rpm() == 3000.f && car.vehicle.gear() == 3);
+  CHECK(held.vehicle.speed() == 0.f && held.vehicle.rpm() == 0.f && held.vehicle.gear() == 0);
+  held.ragdoll.enable = loose.ragdoll.enable;   // copiar o valor de outro objeto tem de enviar o comando
+  CHECK(log == Log{line("ragdoll", "Preso", 1)});
+}
+
+TEST(script_object_keeps_its_own_name) {
+  Log log;
+  ToolScriptCtx ctx = fakeCtx(log);
+  std::string name = "Caixa7";
+  tool::Object box(&ctx, name.c_str());
+  name = "outro";
+  tool::Object copy = box;
+  tool::Object other(&ctx, "Outra");
+  other = box;
+  copy.joint.motor(1);
+  other.joint.motor(2);
+  CHECK(log == (Log{line("motor", "Caixa7", 1), line("motor", "Caixa7", 2)}));
+  log.clear();
+  const std::string fits(39, 'a'), tooLong(40, 'a');
+  tool::Object ok(&ctx, fits.c_str());
+  CHECK(log.empty());
+  tool::Object bad(&ctx, tooLong.c_str());
+  bad.joint.motor(1);
+  CHECK(log == (Log{"error", line("motor", "", 1)}));   // avisa e nao acerta um objeto de nome cortado
+}
+
+TEST(script_object_never_reads_past_an_old_host) {
+  Log log;
+  ToolScriptCtx ctx = fakeCtx(log);
+  ctx.apiVersion = 4;   // host antigo: os campos novos nao existem na struct dele
+  tool::Object car(&ctx, "Carro"), loose(&ctx, "Solto");
+  car.vehicle.fly(1, 0, 0, 0);
+  CHECK(!loose.ragdoll.enable);
+  CHECK(car.vehicle.speed() == 0.f);
+  CHECK(log.empty());
+}
+
+#if defined(_WIN32)
+namespace {
+const char* kNewStyle =
+    "#include \"tool/core/script.hpp\"\n"
+    "extern \"C\" TOOL_SCRIPT_EXPORT void ToolScript_Update(ToolScriptCtx* ctx, float) {\n"
+    "  tool::Object self(ctx);\n"
+    "  tool::Object player(ctx, \"Player\");\n"
+    "  if (player.ragdoll.enable) player.ragdoll.enable = false; else player.ragdoll.trigger();\n"
+    "  self.vehicle.fly(1.0f, 0.5f, -0.5f, -1.0f);\n"
+    "  self.position(self.vehicle.speed(), self.vehicle.rpm(), (float)self.vehicle.gear());\n"
+    "}\n";
+}
+
+TEST(script_object_new_syntax_passes_the_checker) {
+  const auto issues = editor::checkScriptSource(kNewStyle, "Eu");
+  for (const auto& i : issues) std::printf("  linha %d: %s\n", i.line, i.msg.c_str());
+  CHECK(issues.empty());
+}
+
+TEST(script_object_runs_through_the_script_host) {
+  using K = editor::ScriptHost::CmdKind;
+  editor::ScriptHost host;
+  std::string asked;
+  host.readLoose = [&](const std::string& n) { asked = n; return false; };
+  host.readVehicle = [](const std::string&, float& s, float& r, int& g) { s = 7.f; r = 900.f; g = -1; return true; };
+  editor::ScriptHost::Entry en;
+  en.name = "Eu"; en.source = kNewStyle;
+  host.open({en});
+  CHECK(!host.instances().empty() && !host.instances()[0]->failed);
+  if (host.instances().empty() || host.instances()[0]->failed) return;
+  host.callUpdate(*host.instances()[0], 0.016f);
+  CHECK(asked == "Player");
+  CHECK(host.cmds.size() == 3);
+  if (host.cmds.size() != 3) return;
+  CHECK(host.cmds[0].kind == K::Ragdoll && host.cmds[0].a == "Player" && host.cmds[0].v[0] == 1.f);
+  const auto& f = host.cmds[1];
+  CHECK(f.kind == K::Fly && f.v[0] == 1.f && f.v[1] == 0.5f && f.v[2] == -0.5f && f.v[3] == -1.f);
+  const auto& p = host.cmds[2];
+  CHECK(p.kind == K::SetPos && p.v[0] == 7.f && p.v[1] == 900.f && p.v[2] == -1.f);
+}
+#endif

@@ -1,6 +1,8 @@
 # 07 - Rota de trabalho do Gemini: GI do Light Prism, Sprite e Animação (2026-12-20)
 
-> **Estado conferido em 22/12/2026.** A ordem de trabalho atual está no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O texto abaixo mantém as decisões originais; números de linhas e "pendente" mais antigos valem menos que este quadro.
+> **Arquivado em 23/12/2026, com aceite do usuário.** Texto histórico, não é fila de trabalho. O que ainda vale está no [plano 14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md).
+
+> **Estado conferido em 22/12/2026.** A ordem de trabalho atual está no [plano 14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O texto abaixo mantém as decisões originais; números de linhas e "pendente" mais antigos valem menos que este quadro.
 >
 > - Lote 0 e Lote 1 (Sprite branco): feitos (`apps/editor/inspector_panel.hpp`, `engine/render/include/tool/render/soft_renderer.hpp:777-808`, `apps/editor/selftest.hpp:5268`).
 > - Lote 2a (ColorPicker e Toolbar no SpriteUI): feito (`third_party/SpriteUi`, testes `test_color_picker.cpp` e `test_toolbar.cpp`). Lote 2b (medição do GI): feito (`apps/editor/selftest_gi_measure.hpp`).
@@ -9,9 +11,9 @@
 Esta rota existe para o Gemini seguir sozinho, do começo ao fim, mesmo sem o Claude na sessão.
 Ela junta três planos feitos pelo Gemini Neon e revisados pelo Claude (as afirmações centrais de cada um foram conferidas no código):
 
-- [08_PLANO_GI_LIGHTPRISM_V2.md](08_PLANO_GI_LIGHTPRISM_V2.md): GI novo do Light Prism e melhorias no GI do RT.
-- [09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md](09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md): bug do Sprite branco e o Sprite Editor novo, com a base no SpriteUI.
-- [10_PLANO_ANIMACAO.md](10_PLANO_ANIMACAO.md): o que já existe de animação e o que falta.
+- [08_PLANO_GI_LIGHTPRISM_V2.md](../planos/08_PLANO_GI_LIGHTPRISM_V2.md): GI novo do Light Prism e melhorias no GI do RT.
+- [09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md](../planos/09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md): bug do Sprite branco e o Sprite Editor novo, com a base no SpriteUI.
+- [10_PLANO_ANIMACAO.md](../planos/10_PLANO_ANIMACAO.md): o que já existe de animação e o que falta.
 
 ## Pedido do usuário (20/12/2026)
 

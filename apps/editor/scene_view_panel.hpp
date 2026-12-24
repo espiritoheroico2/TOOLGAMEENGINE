@@ -120,6 +120,7 @@ struct Values {
   sui::ViewImage texture;   // imagem renderizada da cena (vazia: marcador de erro); SDL_Texture ou textura do Diligent
   float texW = 1.f, texH = 1.f;
   bool playing = false, paused = false, freeFly = false, ctrlDown = false;
+  bool canvasElementSelected = false;   // ha um elemento de canvas selecionado (a tecla Delete nao vale para o objeto)
   bool showGrid = false, showGizmos = false, showCulled = false, showPostFx = false;
   bool gameMode = false;        // barra flutuante: camera da Scene usa recursos da camera de jogo (layers, culling, post-fx)
   bool showColliders = false;   // barra flutuante: "Ver collision shape" (sceneInfo.physics.drawColliders)
@@ -169,6 +170,7 @@ struct Requests {
   std::optional<std::uint64_t> select;
   std::optional<std::array<float, 3>> pos, rot, scale;   // arrasto do gizmo: Transform novo do quadro
   std::optional<std::pair<CtxAct, std::uint64_t>> ctx;   // item escolhido no menu de contexto
+  bool deleteSelected = false;                           // tecla Delete sobre a imagem
   // Modo Edit canvas: liga/desliga, e o arrasto do canvas neste quadro (delta em pixels desde o quadro anterior).
   struct CanvasDrag {
     std::uint64_t id = 0;

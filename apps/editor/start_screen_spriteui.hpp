@@ -460,7 +460,7 @@ class View {
     s.slice = text_.sliceFor(size);
     s.glyphs = ST::ShapeTruetype(utf8, atlas);
     ST::TextLayoutConfig cfg;
-    cfg.fontSize = size;
+    cfg.fontSize = text_.layoutSize(size);
     cfg.alignment = ST::TextAlignment::Left;
     cfg.wrap = ST::TextWrap::None;
     s.layout = ST::LayoutText(utf8, s.glyphs, atlas.metrics, cfg);

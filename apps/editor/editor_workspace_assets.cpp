@@ -352,7 +352,7 @@ void applyAssetsActions(Editor& ed, editor::assetsui::Panel& panel, const std::v
         AM::Finish(s);   // garante que nenhum botao da barra fique bloqueado em modo inline
         if (gModal && !s.selected.empty()) {
           const std::string targetRel = s.selected;
-          gModal->openConfirm("Excluir arquivo?", "Excluir '" + targetRel + "' permanentemente?", "Excluir", "Cancelar",
+          gModal->openConfirm(T("Delete file?"), T("This cannot be undone: ") + targetRel, T("Delete"), T("Cancel"),
             [&ed, &panel, targetRel] {
               auto& st = panel.model();
               st.selected = targetRel;

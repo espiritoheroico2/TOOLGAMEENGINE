@@ -92,6 +92,13 @@ void buildMeshOverlay(Editor& ed, tool::Entity sel, const tool::Camera& cam, int
       if (toWin(mesh->pos[ia], a) && toWin(mesh->pos[ib], b)) { v.px.push_back(a); v.pxB.push_back(b); v.ids.push_back(static_cast<std::uint32_t>(k)); }
     }
   } else {
+    v.faces.x0 = ox; v.faces.y0 = oy; v.faces.width = v.texW * s; v.faces.height = v.texH * s;
+    v.faces.idx = mesh->idx;
+    v.faces.verts.reserve(verts);
+    for (const tool::Vec3& p : mesh->pos) {
+      const tool::Vec4 c = m.mul({p.x, p.y, p.z, 1.f});
+      v.faces.verts.push_back({c.x, c.y, c.w});
+    }
     std::vector<std::uint8_t> shownFace(topo.poly.f.size(), 0);   // um marcador por face, no meio dela (e nao um por triangulo)
     for (std::size_t t = 0; t < tris && t < topo.triFace.size(); ++t) {
       if (topo.triFace[t] < 0) continue;
@@ -398,7 +405,7 @@ void meshTrisToQuads(Editor& ed) {
   const std::size_t n = mpoly::trisToQuads(p, fsel, kTrisToQuadsMaxAngle, &out);
   if (!n) { ed.statusLine = "Mesh Editor: no triangles could be joined into quads."; return; }
   editor::meshPolyCommit(ed, e, std::move(p), out.empty() ? nullptr : &out);
-  ed.statusLine = "Mesh Editor: joined " + std::to_string(n) + " triangle pairs into quads.";
+  ed.statusLine = "Mesh Editor: triangle pairs joined into quads: " + std::to_string(n);
 }
 
 }  // namespace
@@ -440,14 +447,14 @@ void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& r)
       if (curMesh) {
         const std::string rel = "Meshes/export_mesh.obj";
         ed_::writeTextFile(ed.project.resolve(rel), me::toObj(*curMesh));
-        ed.statusLine = "Mesh Editor: exported " + rel;
+        ed.statusLine = "Mesh Editor: exported: " + rel;
       }
       break;
     case mp::kActExportGltf:
       if (curMesh) {
         const std::string rel = "Meshes/export_mesh.gltf";
         ed_::writeTextFile(ed.project.resolve(rel), me::toGltf(*curMesh));
-        ed.statusLine = "Mesh Editor: exported " + rel;
+        ed.statusLine = "Mesh Editor: exported: " + rel;
       }
       break;
     case mp::kActSelectAll:

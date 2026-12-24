@@ -105,7 +105,7 @@ class Frame {
   [[nodiscard]] SU::Rect rect() const { return frame_; }
   [[nodiscard]] SU::Rect content() const { return SW::WindowFrameContent(frame_, live()); }
   [[nodiscard]] SU::Rect header() const { return SW::WindowFrameHeader(frame_, live(), docked_); }
-  [[nodiscard]] SU::Rect titleRect() const { return SW::WindowFrameTitleRect(frame_, live(), false); }
+  [[nodiscard]] SU::Rect titleRect() const { return SW::WindowFrameTitleRect(frame_, live(), docked_); }
   [[nodiscard]] SU::Rect gripRect() const { return SW::WindowGripRect(header(), Metrics::kGripWidth); }
 
   // Circulo do "?": logo depois do grip, centralizado na altura do cabecalho.
@@ -118,6 +118,12 @@ class Frame {
   }
   // Onde comeca o texto do titulo: depois do circulo do "?".
   [[nodiscard]] float titleTextX() const { return helpRect().position.x + helpRect().size.x + Metrics::kHelpGap; }
+  // Encaixada: a aba do cabecalho cresce ate caber o titulo e o X (traducoes longas encostavam no botao).
+  void fitTitle(float titleWidth) {
+    const SW::WindowFrameMetrics& m = live();
+    const float need = titleTextX() - frame_.position.x + titleWidth + 2.f * m.buttonGap + m.buttonSize + m.buttonInset;
+    metrics_.tabWidth = std::max(SW::WindowFrameMetrics{}.tabWidth, std::ceil(need));
+  }
   [[nodiscard]] bool minimized() const { return minimized_; }
   [[nodiscard]] const SW::WindowFrameMetrics& metrics() const { return live(); }
   [[nodiscard]] bool dragging() const { return dragging_; }
@@ -127,7 +133,7 @@ class Frame {
   // Ponteiro pressionado. X fecha; so o grip inicia o arraste. Qualquer outro ponto nao faz nada.
   Event pointerDown(SU::Vec2 p) {
     if (!placed_) return Event::None;
-    const SW::WindowFramePart part = SW::WindowFramePartAt(frame_, live(), false, p);
+    const SW::WindowFramePart part = SW::WindowFramePartAt(frame_, live(), docked_, p);
     if (part == SW::WindowFramePart::Close) return Event::Close;
     if (part == SW::WindowFramePart::Minimize) {
       toggleMinimized();
@@ -155,7 +161,7 @@ class Frame {
   // do dock; a moldura so responde aos botoes que ficam no proprio cabecalho.
   Event buttonAt(SU::Vec2 p) {
     if (!placed_) return Event::None;
-    const SW::WindowFramePart part = SW::WindowFramePartAt(frame_, live(), false, p);
+    const SW::WindowFramePart part = SW::WindowFramePartAt(frame_, live(), docked_, p);
     if (part == SW::WindowFramePart::Close) return Event::Close;
     if (part == SW::WindowFramePart::Minimize) {
       toggleMinimized();
@@ -169,7 +175,7 @@ class Frame {
   // Minimizar e X do cabecalho nunca iniciam redimensionamento. O host segue com pointerMove e solta com pointerUp.
   bool beginResize(SU::Vec2 p) {
     if (!placed_) return false;
-    const SW::WindowFramePart part = SW::WindowFramePartAt(frame_, live(), false, p);
+    const SW::WindowFramePart part = SW::WindowFramePartAt(frame_, live(), docked_, p);
     const int edge = edgeAt(p);
     if (edge == 0) return false;
     // Botoes do cabecalho ganham da borda, exceto os 4 px mais externos das laterais (o X encosta na borda direita).

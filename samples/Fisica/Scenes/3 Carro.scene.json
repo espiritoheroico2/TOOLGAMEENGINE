@@ -1,0 +1,1696 @@
+{
+ "assets": [],
+ "entities": [
+  {
+   "name": "Chao",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     -0.25,
+     -90.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     120.0,
+     0.5,
+     340.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.36,
+     0.4,
+     0.38
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Carro",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.95,
+     8.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.8,
+     0.55,
+     4.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.8,
+     0.16,
+     0.12
+    ],
+    "roughness": 0.3,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 1300,
+    "friction": 0.6
+   },
+   "vehicle": {}
+  },
+  {
+   "name": "Cabine",
+   "tags": [],
+   "parent": 1,
+   "transform": {
+    "pos": [
+     0.0,
+     0.9454545454545454,
+     0.07500000000000018
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.8333333333333333,
+     0.9090909090909091,
+     0.475
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.1,
+     0.13,
+     0.18
+    ],
+    "roughness": 0.15,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Roda FE",
+   "tags": [],
+   "parent": 1,
+   "transform": {
+    "pos": [
+     -0.5277777777777778,
+     -1.0363636363636362,
+     -0.32499999999999996
+    ],
+    "rot": [
+     0,
+     0,
+     90
+    ],
+    "scale": [
+     1.3818181818181816,
+     0.16666666666666666,
+     0.19
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.05,
+     0.05,
+     0.06
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "wheel": {
+    "steers": true,
+    "drives": true,
+    "suspension": 0.3,
+    "stiffness": 1.8,
+    "friction": 1.3
+   }
+  },
+  {
+   "name": "Roda FD",
+   "tags": [],
+   "parent": 1,
+   "transform": {
+    "pos": [
+     0.5277777777777778,
+     -1.0363636363636362,
+     -0.32499999999999996
+    ],
+    "rot": [
+     0,
+     0,
+     90
+    ],
+    "scale": [
+     1.3818181818181816,
+     0.16666666666666666,
+     0.19
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.05,
+     0.05,
+     0.06
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "wheel": {
+    "steers": true,
+    "drives": true,
+    "suspension": 0.3,
+    "stiffness": 1.8,
+    "friction": 1.3
+   }
+  },
+  {
+   "name": "Roda TE",
+   "tags": [],
+   "parent": 1,
+   "transform": {
+    "pos": [
+     -0.5277777777777778,
+     -1.0363636363636362,
+     0.3250000000000002
+    ],
+    "rot": [
+     0,
+     0,
+     90
+    ],
+    "scale": [
+     1.3818181818181816,
+     0.16666666666666666,
+     0.19
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.05,
+     0.05,
+     0.06
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "wheel": {
+    "steers": false,
+    "drives": true,
+    "suspension": 0.3,
+    "stiffness": 1.8,
+    "friction": 1.3
+   }
+  },
+  {
+   "name": "Roda TD",
+   "tags": [],
+   "parent": 1,
+   "transform": {
+    "pos": [
+     0.5277777777777778,
+     -1.0363636363636362,
+     0.3250000000000002
+    ],
+    "rot": [
+     0,
+     0,
+     90
+    ],
+    "scale": [
+     1.3818181818181816,
+     0.16666666666666666,
+     0.19
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.05,
+     0.05,
+     0.06
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "wheel": {
+    "steers": false,
+    "drives": true,
+    "suspension": 0.3,
+    "stiffness": 1.8,
+    "friction": 1.3
+   }
+  },
+  {
+   "name": "Rampa",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.35,
+     -34.0
+    ],
+    "rot": [
+     9,
+     0,
+     0
+    ],
+    "scale": [
+     5.0,
+     0.3,
+     6.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.95,
+     0.66,
+     0.08
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Caixa 00",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -1.65,
+     0.5,
+     -76.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.55,
+     0.33,
+     0.17
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 12,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Caixa 01",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -0.5499999999999998,
+     0.5,
+     -76.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.55,
+     0.33,
+     0.17
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 12,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Caixa 02",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.5500000000000003,
+     0.5,
+     -76.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.55,
+     0.33,
+     0.17
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 12,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Caixa 03",
+   "tags": [],
+   "transform": {
+    "pos": [
+     1.6500000000000004,
+     0.5,
+     -76.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.55,
+     0.33,
+     0.17
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 12,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Caixa 10",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -1.0999999999999999,
+     1.5,
+     -76.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.55,
+     0.33,
+     0.17
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 12,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Caixa 11",
+   "tags": [],
+   "transform": {
+    "pos": [
+     2.220446049250313e-16,
+     1.5,
+     -76.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.55,
+     0.33,
+     0.17
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 12,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Caixa 12",
+   "tags": [],
+   "transform": {
+    "pos": [
+     1.1000000000000003,
+     1.5,
+     -76.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.55,
+     0.33,
+     0.17
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 12,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Caixa 20",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -0.5499999999999998,
+     2.5,
+     -76.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.55,
+     0.33,
+     0.17
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 12,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Caixa 21",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.5500000000000003,
+     2.5,
+     -76.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.55,
+     0.33,
+     0.17
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 12,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Cone 0",
+   "tags": [],
+   "transform": {
+    "pos": [
+     9.0,
+     0.4,
+     -4.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.4,
+     0.8,
+     0.4
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 2,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Cone 1",
+   "tags": [],
+   "transform": {
+    "pos": [
+     12.0,
+     0.4,
+     -11.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.4,
+     0.8,
+     0.4
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 2,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Cone 2",
+   "tags": [],
+   "transform": {
+    "pos": [
+     9.0,
+     0.4,
+     -18.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.4,
+     0.8,
+     0.4
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 2,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Cone 3",
+   "tags": [],
+   "transform": {
+    "pos": [
+     12.0,
+     0.4,
+     -25.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.4,
+     0.8,
+     0.4
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 2,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Cone 4",
+   "tags": [],
+   "transform": {
+    "pos": [
+     9.0,
+     0.4,
+     -32.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.4,
+     0.8,
+     0.4
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 2,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Cone 5",
+   "tags": [],
+   "transform": {
+    "pos": [
+     12.0,
+     0.4,
+     -39.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.4,
+     0.8,
+     0.4
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 2,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Cone 6",
+   "tags": [],
+   "transform": {
+    "pos": [
+     9.0,
+     0.4,
+     -46.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.4,
+     0.8,
+     0.4
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 2,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Pedestre",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.7,
+     0.0,
+     -12
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "ragdoll": {
+    "members": [
+     "Quadril Pedestre",
+     "Tronco Pedestre",
+     "Cabeca Pedestre",
+     "Braco E Pedestre",
+     "Antebraco E Pedestre",
+     "Coxa E Pedestre",
+     "Canela E Pedestre",
+     "Braco D Pedestre",
+     "Antebraco D Pedestre",
+     "Coxa D Pedestre",
+     "Canela D Pedestre"
+    ],
+    "swing": 50,
+    "twist": 25,
+    "startLoose": false,
+    "onHit": true,
+    "hitForce": 150
+   }
+  },
+  {
+   "name": "Quadril Pedestre",
+   "tags": [],
+   "parent": 24,
+   "transform": {
+    "pos": [
+     0.0,
+     0.95,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Quadril Pedestre",
+   "tags": [],
+   "parent": 25,
+   "transform": {
+    "pos": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.34,
+     0.2,
+     0.22
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.16,
+     0.17,
+     0.2
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Tronco Pedestre",
+   "tags": [],
+   "parent": 25,
+   "transform": {
+    "pos": [
+     0.0,
+     0.1100000000000001,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Tronco Pedestre",
+   "tags": [],
+   "parent": 27,
+   "transform": {
+    "pos": [
+     0.0,
+     0.22999999999999998,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.42,
+     0.44,
+     0.24
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.95,
+     0.66,
+     0.08
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Cabeca Pedestre",
+   "tags": [],
+   "parent": 27,
+   "transform": {
+    "pos": [
+     0.0,
+     0.45999999999999996,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Cabeca Pedestre",
+   "tags": [],
+   "parent": 29,
+   "transform": {
+    "pos": [
+     0.0,
+     0.15999999999999992,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.28,
+     0.28,
+     0.28
+    ]
+   },
+   "mesh": {
+    "shape": 1,
+    "color": [
+     0.86,
+     0.62,
+     0.45
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Braco E Pedestre",
+   "tags": [],
+   "parent": 27,
+   "transform": {
+    "pos": [
+     -0.29,
+     0.41999999999999993,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Braco E Pedestre",
+   "tags": [],
+   "parent": 31,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.1399999999999999,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.12,
+     0.32,
+     0.12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.66,
+     0.08
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Antebraco E Pedestre",
+   "tags": [],
+   "parent": 31,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.31000000000000005,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Antebraco E Pedestre",
+   "tags": [],
+   "parent": 33,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.1499999999999999,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.1,
+     0.3,
+     0.1
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.86,
+     0.62,
+     0.45
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Coxa E Pedestre",
+   "tags": [],
+   "parent": 25,
+   "transform": {
+    "pos": [
+     -0.09999999999999998,
+     -0.10999999999999999,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Coxa E Pedestre",
+   "tags": [],
+   "parent": 35,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.19999999999999996,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.15,
+     0.4,
+     0.15
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.12,
+     0.32,
+     0.8
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Canela E Pedestre",
+   "tags": [],
+   "parent": 35,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.41,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Canela E Pedestre",
+   "tags": [],
+   "parent": 37,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.19999999999999998,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.12,
+     0.4,
+     0.12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.12,
+     0.32,
+     0.8
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Braco D Pedestre",
+   "tags": [],
+   "parent": 27,
+   "transform": {
+    "pos": [
+     0.29000000000000004,
+     0.41999999999999993,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Braco D Pedestre",
+   "tags": [],
+   "parent": 39,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.1399999999999999,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.12,
+     0.32,
+     0.12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.66,
+     0.08
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Antebraco D Pedestre",
+   "tags": [],
+   "parent": 39,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.31000000000000005,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Antebraco D Pedestre",
+   "tags": [],
+   "parent": 41,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.1499999999999999,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.1,
+     0.3,
+     0.1
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.86,
+     0.62,
+     0.45
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Coxa D Pedestre",
+   "tags": [],
+   "parent": 25,
+   "transform": {
+    "pos": [
+     0.09999999999999998,
+     -0.10999999999999999,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Coxa D Pedestre",
+   "tags": [],
+   "parent": 43,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.19999999999999996,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.15,
+     0.4,
+     0.15
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.12,
+     0.32,
+     0.8
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Canela D Pedestre",
+   "tags": [],
+   "parent": 43,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.41,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  },
+  {
+   "name": "Malha Canela D Pedestre",
+   "tags": [],
+   "parent": 45,
+   "transform": {
+    "pos": [
+     0.0,
+     -0.19999999999999998,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.12,
+     0.4,
+     0.12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.12,
+     0.32,
+     0.8
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "camera": {
+    "fov": 55,
+    "near": 0.1,
+    "far": 400
+   },
+   "name": "Main Camera",
+   "tags": [
+    "Principal"
+   ],
+   "transform": {
+    "pos": [
+     0,
+     3.6,
+     16.5
+    ],
+    "rot": [
+     -12,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "tools": [
+    {
+     "kind": 2,
+     "enabled": true,
+     "action": "",
+     "target": "Carro",
+     "a": 0,
+     "b": 2.8,
+     "c": 8.5,
+     "d": 4,
+     "player": 1,
+     "mode": 1
+    }
+   ]
+  },
+  {
+   "name": "Global Light",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     12,
+     0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "globalLight": {
+    "ambient": [
+     0.09,
+     0.1,
+     0.12
+    ],
+    "azimuth": 40,
+    "elevation": 48,
+    "color": [
+     1,
+     0.95,
+     0.86,
+     1
+    ],
+    "intensity": 2.4,
+    "castShadow": true,
+    "dynamic": false
+   }
+  }
+ ],
+ "name": "3 Carro",
+ "narrative": "",
+ "physics": {
+  "contactDampingRatio": 1,
+  "contactHertz": 30,
+  "drawColliders": false,
+  "enabled": true,
+  "gravity": [
+   0,
+   -9.8100004196167,
+   0
+  ],
+  "interpolation": true,
+  "islands": true,
+  "simRadius": 0,
+  "softStep": true,
+  "solverIterations": 10,
+  "stepHz": 60,
+  "warmStarting": true
+ },
+ "presetPath": "",
+ "render": {
+  "drawDistance": 0,
+  "frameGen": false,
+  "frustumCull": true,
+  "fsr1": false,
+  "fsr4": false,
+  "fsrCustomScale": 0.6700000166893005,
+  "fsrQuality": 1,
+  "fsrSharpness": 0.20000000298023224,
+  "lighting": {
+   "ambientIntensity": 1,
+   "autoRadiusCutoff": 0.019999999552965164,
+   "blendFraction": 0.10000000149011612,
+   "bloom": false,
+   "bloomStrength": 0.800000011920929,
+   "bloomThreshold": 0.75,
+   "casterExtension": 60,
+   "csmCascades": 3,
+   "custom": false,
+   "depthBias": 0.05000000074505806,
+   "indicesPerCluster": 8,
+   "maxLightsPerCluster": 64,
+   "maxPointLights": 4096,
+   "maxSpotLights": 1024,
+   "normalBias": 1.5,
+   "pcfTaps": 4,
+   "pointShadowLights": 2,
+   "pointShadowResolution": 512,
+   "preExposure": 1,
+   "rayTracing": true,
+   "rtAo": false,
+   "rtAoRadius": 0.6000000238418579,
+   "rtAoRays": 16,
+   "shadowDistance": 0,
+   "shadowMapResolution": 2048,
+   "shadows": true,
+   "snapToTexels": true,
+   "splitLambda": 0.699999988079071,
+   "ssao": true,
+   "ssaoBias": 0.02500000037252903,
+   "ssaoKernel": 16,
+   "ssaoPower": 1,
+   "ssaoRadius": 0.5,
+   "tier": 2
+  },
+  "occlusionCull": true,
+  "occlusionMode": "gpu",
+  "post": {
+   "additive": true,
+   "contrast": 1,
+   "enabled": false,
+   "exposure": 0,
+   "saturation": 1,
+   "sharpen": 0,
+   "tint": [
+    1,
+    1,
+    1
+   ],
+   "tintStrength": 0,
+   "vignette": 0,
+   "vignetteSize": 0.75
+  }
+ },
+ "script": "",
+ "skybox": {
+  "enabled": true,
+  "image0": "",
+  "image1": "",
+  "image2": "",
+  "image3": "",
+  "image4": "",
+  "image5": "",
+  "solid0": 0.25,
+  "solid1": 0.4000000059604645,
+  "solid2": 0.6000000238418579,
+  "solid3": 1
+ },
+ "splitFill": false,
+ "splitVertical": true,
+ "version": 1
+}

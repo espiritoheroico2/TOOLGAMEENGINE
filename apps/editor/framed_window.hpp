@@ -107,6 +107,7 @@ class Chrome {
   bool draw(SDL_Renderer* renderer, const std::string& title) {
     if (!visible_ || !frame_.placed()) return true;
     const SU::Rect frame = frame_.rect();
+    frame_.fitTitle(painter_.measure(title, editor::ui_style::uiFont(kTitleFont)));
     view::ShapeList chrome;
     buildHeader(chrome, title);
     view::PaintList list;

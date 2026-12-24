@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace Newtoon {
@@ -62,7 +63,7 @@ enum class CollisionType : uint8_t { Enter, Stay, Exit };
 struct CollisionEvent {
   Entity entityA = kNoEntity, entityB = kNoEntity;
   Vec3 contactPoint, contactNormal;  // normal aponta de A para B
-  float impactForce = 0.f;           // impulso normal total do contato (aprox.)
+  float impactForce = 0.f;           // impulso da pancada, em kg*m/s (massa x velocidade; aprox.)
   CollisionType type = CollisionType::Enter;
   bool trigger = false;              // um dos colliders e gatilho (sem resposta fisica)
 };
@@ -392,19 +393,6 @@ inline void SetMassFromShape(Rigidbody& rb, const Collider& c, float mass) noexc
                             inv(k * (e.x * e.x + e.y * e.y))};
 }
 
-enum class JointType : uint8_t { Fixed, Hinge, BallAndSocket };
-struct Joint {
-  JointType type = JointType::Fixed;
-  Entity bodyA = kNoEntity, bodyB = kNoEntity;
-  Vec3 anchorPointA, anchorPointB, hingeAxis;
-};
-
-struct WheelCollider {
-  float radius = 0.3f, suspensionRestLength = 0.5f, springStiffness = 30000.f, springDamper = 3000.f;
-  bool isGrounded = false;
-  float currentSuspensionLength = 0.f;
-};
-
 // Caixa alinhada aos eixos compacta (24 bytes exatos vs. 32 B anteriores).
 struct AABB {
   Vec3 min, max;
@@ -423,6 +411,38 @@ struct SimulationLodConfig {
   uint32_t proxyDivisor = 4;
 };
 
+// Conjuntos disjuntos (uniao por posto, caminho encurtado pela metade): quem esta ligado a quem.
+struct DisjointSet {
+  std::vector<uint32_t> parent;
+  std::vector<uint8_t> rank;
+
+  void Reset(size_t n) {
+    parent.resize(n);
+    rank.assign(n, 0);
+    for (size_t i = 0; i < n; ++i) parent[i] = static_cast<uint32_t>(i);
+  }
+  uint32_t Find(uint32_t x) noexcept {
+    while (parent[x] != x) {
+      parent[x] = parent[parent[x]];
+      x = parent[x];
+    }
+    return x;
+  }
+  // Como Find, sem encurtar o caminho: pode rodar em varias threads ao mesmo tempo.
+  uint32_t Root(uint32_t x) const noexcept {
+    while (parent[x] != x) x = parent[x];
+    return x;
+  }
+  void Unite(uint32_t a, uint32_t b) noexcept {
+    uint32_t ra = Find(a), rb = Find(b);
+    if (ra == rb) return;
+    if (rank[ra] < rank[rb]) std::swap(ra, rb);
+    parent[rb] = ra;
+    if (rank[ra] == rank[rb]) ++rank[ra];
+  }
+  size_t AllocatedBytes() const noexcept { return parent.capacity() * sizeof(uint32_t) + rank.capacity(); }
+};
+
 // Ilha de simulacao (WS-05/4.1.D): fatias [begin, begin+count) em buffers lineares compartilhados (zero std::vector por ilha).
 struct PhysicsIsland {
   uint32_t id = 0;
@@ -430,6 +450,8 @@ struct PhysicsIsland {
   uint32_t bodyCount = 0;
   uint32_t contactBegin = 0;
   uint32_t contactCount = 0;
+  uint32_t jointBegin = 0;
+  uint32_t jointCount = 0;
   AABB bounds{};
   uint8_t activityLevel = 0;
   bool awake = true;

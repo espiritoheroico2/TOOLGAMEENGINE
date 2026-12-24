@@ -1,10 +1,12 @@
 # Plano 02 — Evolução Arquitetural de Global Illumination (DDGI / Light Prism)
 
-> **Estado conferido em 22/12/2026.** A ordem de trabalho atual está no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O texto abaixo mantém as decisões originais; números de linhas e "pendente" mais antigos valem menos que este quadro.
+> **Arquivado em 23/12/2026, com aceite do usuário.** Texto histórico, não é fila de trabalho. O que ainda vale está no [plano 08](../planos/08_PLANO_GI_LIGHTPRISM_V2.md).
+
+> **Estado conferido em 22/12/2026.** A ordem de trabalho atual está no [plano 14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O texto abaixo mantém as decisões originais; números de linhas e "pendente" mais antigos valem menos que este quadro.
 >
 > - O DDGI em compute está ligado ao renderer (`third_party/LightPrism/include/LightPrism/Rt/DdgiVolume.hpp`, `engine/render/include/tool/render/gpu_renderer.hpp`). As caixas da Fase 2 em §5.2 ainda desmarcadas estão feitas por esse caminho (`Ddgi2`), como diz o §7.
 > - Falta: filtro temporal de GI (`GiTemporal` não existe).
-> - A evolução do GI passou para o [plano 08](08_PLANO_GI_LIGHTPRISM_V2.md).
+> - A evolução do GI passou para o [plano 08](../planos/08_PLANO_GI_LIGHTPRISM_V2.md).
 
 **Projeto:** TOOL ENGINE  
 **Status:** Onda 1 (Fase 1 Núcleo e Fase 3 Controles/Debug), Onda 2B (Suavização/Blur e Fim do Busy-Spin CPU no fallback) e Onda 3 (Fase 2 — `LP-GI 2.0` DDGI 100% GPU + Dual-Cascade Toroidal Clipmaps) concluídas; pendente apenas o filtro temporal `GiTemporal` (`GiHistory` + `MotionVectors`) na Fase 1  
@@ -275,7 +277,7 @@ Usar a cópia de teste `%LOCALAPPDATA%\Temp\mj2_rt` (cena `teste`, ~1.320.323 tr
 ### 5.2 Restante no Plano 02
 
 - [ ] **Fase 1 (restante):** filtro temporal bilateral `GiTemporal` (`GiHistory` + `MotionVectors`) em `gi_probes.hlsl` e `gpu_renderer.hpp`.
-- [ ] **Fase 2:** conexão dos compute shaders GPU DDGI (`ProbeTrace`, `ProbeRelocateClassify`, `ProbeUpdateSH`) ao `RenderGraph` / `GpuRenderer`, atlas de visibilidade `Texture2DArray` `16x16` `RG16F` e Dual-Cascade Toroidal Clipmaps.
+- [x] **Fase 2 (feita por outro caminho, ver a Fase 2 concluída abaixo; não usa `Texture2DArray`):** conexão dos compute shaders GPU DDGI (`ProbeTrace`, `ProbeRelocateClassify`, `ProbeUpdateSH`) ao `RenderGraph` / `GpuRenderer`, atlas de visibilidade `Texture2DArray` `16x16` `RG16F` e Dual-Cascade Toroidal Clipmaps.
 
 ### 5.3 Verificação Pós-Build Release (Onda 1)
 

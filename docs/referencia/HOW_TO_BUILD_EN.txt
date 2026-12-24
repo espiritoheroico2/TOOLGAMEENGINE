@@ -1,5 +1,5 @@
 ==============================================================================
- ToolEngine - HOW TO BUILD AND RUN THE EDITOR  (checked against the code on 2026-12-22)
+ ToolEngine - HOW TO BUILD AND RUN THE EDITOR  (checked against the code on 2026-12-23)
  (Versao em portugues: docs/referencia/COMPILAR.md)
 ==============================================================================
 
@@ -25,7 +25,9 @@ WHAT YOU GET
   b) CMake 3.25 or newer.  Visual Studio's own CMake is enough; the script
      finds it. If you installed CMake separately, tick "Add CMake to PATH".
 
-  That is all. Ninja is NOT needed: CMake uses the Visual Studio generator
+  c) For the default script (GPU editor): also Git and Python 3 (section 5).
+
+  Ninja is NOT needed: CMake uses the Visual Studio generator
   that is installed on your PC (it picks the newest one by itself).
 
   IMPORTANT: never open a .sln/.vcxproj file from third_party/. Use
@@ -81,7 +83,7 @@ WHAT YOU GET
        Direct3D 11 can be enabled separately with:
          cmake --preset editor-gpu-dx11
          cmake --build --preset editor-gpu-dx11
-    3. In the editor: Settings > Graphics > pick a compiled backend.
+    3. In the editor: Settings > Graphics API > pick a compiled backend.
   If the GPU backend cannot start, the editor falls back to the CPU renderer.
   Direct3D 12 is ON in editor-gpu-dx12; Direct3D 11 is ON only in editor-gpu-dx11.
 

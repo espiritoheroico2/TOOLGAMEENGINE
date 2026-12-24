@@ -45,6 +45,36 @@ int main() {
   Check(std::fabs(mp::segmentDistance({13.f, 4.f}, {0.f, 0.f}, {10.f, 0.f}) - 5.f) < 1e-4f, "segmentDistance: depois da ponta B");
   Check(std::fabs(mp::segmentDistance({3.f, 4.f}, {1.f, 1.f}, {1.f, 1.f}) - std::hypot(2.f, 3.f)) < 1e-4f, "segmentDistance: segmento de tamanho zero");
 
+  // Modo Face: clique em qualquer ponto da face. Imagem 100x100 em (10, 20); dois quadrados, o de tras maior.
+  {
+    mp::Values v;
+    v.mode = 2;
+    v.faces.x0 = 10.f; v.faces.y0 = 20.f; v.faces.width = 100.f; v.faces.height = 100.f;
+    const auto quad = [&](float half, float w) {   // cantos em NDC +-half, a distancia w
+      const auto base = static_cast<std::uint32_t>(v.faces.verts.size());
+      for (const auto& [x, y] : {std::pair{-half, -half}, {half, -half}, {half, half}, {-half, half}}) v.faces.verts.push_back({x * w, y * w, w});
+      for (std::uint32_t k : {0u, 1u, 2u, 0u, 2u, 3u}) v.faces.idx.push_back(base + k);
+    };
+    quad(0.8f, 9.f);   // triangulos 0 e 1: fundo
+    quad(0.2f, 3.f);   // triangulos 2 e 3: frente
+    v.px = {Pixel{60.f, 70.f}, Pixel{60.f, 70.f}};   // marcadores dos dois no centro
+    v.ids = {0u, 2u};
+    Check(mp::pickId(v, {25.f, 100.f}) == 0 || mp::pickId(v, {25.f, 100.f}) == 1, "face: clique longe do marcador escolhe a face");
+    Check(mp::pickId(v, {55.f, 63.f}) >= 2, "face: a da frente ganha da de tras");
+    Check(mp::pickId(v, {12.f, 22.f}) == -1, "face: fora da malha nao escolhe nada");
+    Check(mp::pickId(v, {5.f, 70.f}) == -1, "face: fora da imagem nao escolhe nada");
+    v.px = {Pixel{58.f, 70.f}, Pixel{90.f, 70.f}};
+    v.xray = true;
+    Check(mp::pickId(v, {58.f, 71.f}) == 0, "face com X-Ray: o marcador da face de tras ganha");
+    v.xray = false;
+    v.faces.verts = {{-1.f, -1.f, 1.f}, {1.f, -1.f, 1.f}, {0.f, 2.f, -1.f}};   // um vertice atras da camera
+    v.faces.idx = {0u, 1u, 2u};
+    v.px.clear(); v.ids.clear();
+    Check(mp::pickId(v, {60.f, 118.f}) == 0, "face que passa atras da camera continua clicavel");
+    v.faces.verts = {{-1.f, -1.f, -1.f}, {1.f, -1.f, -1.f}, {0.f, 1.f, -1.f}};
+    Check(mp::pickId(v, {60.f, 70.f}) == -1, "face inteira atras da camera nao e escolhida");
+  }
+
   // Escolha do elemento: vertices (ponto) e arestas (segmento), com o limite de kPickRadius.
   {
     mp::Values v;

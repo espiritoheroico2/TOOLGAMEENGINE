@@ -1,228 +1,246 @@
-# 03 — Plano GPU End-to-End: RenderGraph, Correções de Shaders & Ativações Modulares
+# 03 — Renderizador: passes próprios, render graph, cache de geometria e shaders
 
-> **Estado conferido em 23/12/2026.** A ordem de trabalho atual está no [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). O texto abaixo mantém as decisões originais; números de linhas e "pendente" mais antigos valem menos que este quadro.
->
-> - Aberto: OpenGL (corrigido, aprovado no build e no `ctest` de 23/12); os 6 shaders divergentes foram unificados em 23/12 (`Shaders.Mirror` guarda todos); `pbr_object.hlsl` continua em `tools/shaders/build_glsl.py:27-29`.
-> - RenderGraph: **em construção.** O núcleo (`render_graph.hpp`) existe e atende o fim do quadro: bloom, emissão, partículas, volumétrico, FXAA, pós, oclusão, SSS e SSR. Antes dele vieram dois passos: cada efeito pede seus alvos por quadro (`lazy_target.hpp`), e quem está desligado não gasta memória; e a sequência Light Prism, DXR e SSR sai de um plano puro com entrada e saída de cada passe (`screen_plan.hpp`), que também decide se a imagem intermediária existe. Faltam separar os passes, declarar leitura e escrita, podar passes sem consumidor e reaproveitar memória entre alvos. A ordem está na seção "Ordem de execução", no Bloco 2.
-> - Tamanhos de hoje: `gpu_renderer.hpp` 6.132 linhas, `diligent_device.cpp` 2.366.
-> - DDGI na GPU: feito pelo caminho `Ddgi2`. Froxel fog, ReSTIR e atlas de sombras: há cabeçalhos na Light Prism e `assets/shaders/hlsl/rt_restir.hlsl`, sem uso em `engine/` ou `apps/`.
-> - Feito: resolução dinâmica (`apps/editor/drs.hpp`, teste `apps/editor/tests/test_drs.cpp`); a chave `TOOL_RT_DXR_BACKFACE` foi removida; linhas de ray tracing em Settings (`editor_settings_controller.hpp:833`).
-> - Não verificado: completude do caminho D3D12 da FidelityFX e suporte a XeSS (nenhuma ocorrência de `XeSS` em `engine/` e `apps/`).
+> Reestruturado em 23/12/2026, só por leitura do código (commit-base `a0d1326` mais mudanças sem commit). Nada foi compilado, testado ou visto na tela. Texto anterior: [versão antiga](../finalizados/planos_antes_2026-12-23/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md). Ordem entre planos: [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md). Formato: [modelo](MODELO_DE_PLANO.md).
 
-> **Escopo:** Consolidação única e sequencial de todos os reparos pendentes de shader/multi-API, introdução de `RenderGraph` declarativo (estilo Frostbite `Setup -> Compile -> Execute`), decomposição arquitetural de [`gpu_renderer.hpp`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/engine/render/include/tool/render/gpu_renderer.hpp) e [`diligent_device.cpp`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/engine/rhi_diligent/src/diligent_device.cpp), ativação *end-to-end* das 4 fundações já prontas em shader/header (GPU DDGI, Froxel Volumetric Fog, ReSTIR DI/GI e Virtual Shadow Atlas) e backlog unificado de GPU/Bistro/FSR/Rendering Paths.
->
-> **Fontes consolidadas:** `02_RENDER_DRAW_CALLS.md`, `32_INVENTARIO_CPU_GPU.md`, `37_FSR_DX12_E_FRAMEGEN.md`, `38_PIPELINE_GRAFICA.md`, `40_ENTITY_MANAGER.md`, `42_PLANO_1M_OBJETOS.md`, `56_RAYTRACING_POS_EFEITOS_E_GIZMOS.md`, `59_MELHORIAS_LIGHT_PRISM.md`, `67_ESTUDO_SOLIS.md`, `72_REESTRUTURACAO_GPU_PARA_CENA.md`, `74_TASK17_GARGALOS_E_RENDERING_PATHS.md`, `75_PLANO_DESEMPENHO_BISTRO.md`, `76_PLANO_GRAFO_DE_PASSES_E_GI.md`, `82_BAKE_SOMBRA_E_GTAO.md`, `motion_vectors.md`, `novas_tecnicas.md`, `SHADERS_E_MATERIAIS.md` e diagnóstico direto no código-fonte.
+# Capa
 
----
+## 1. Objetivo
 
-## Visão Geral da Sequência
+Mexer em um passe de desenho sem recompilar nem arriscar os outros. O quadro inteiro declara o que lê e o que escreve, e roda só o que alguém usa. Os shaders compilam sem avisos conhecidos.
 
-```mermaid
-flowchart LR
-  B1["Bloco 1<br/>Correções Críticas de Shaders<br/>& Paridade Multi-API"] --> B2["Bloco 2<br/>RenderGraph Declarativo &<br/>Decomposição do GpuRenderer"]
-  B2 --> B3["Bloco 3<br/>Ativação End-to-End:<br/>DDGI, Froxel Fog, ReSTIR, ShadowAtlas"]
-  B3 --> B4["Bloco 4<br/>Backlog Consolidado:<br/>EM3, Bistro, FSR/FG, Paths, Bake, Live Shaders"]
-```
+## 2. É necessário?
 
----
+| Prova no código de hoje | Se nada for feito |
+|---|---|
+| `gpu_renderer.hpp` tem 5.021 linhas; a [lei 13](../140_LEIS_DE_ENGENHARIA.md) limita a 1.200 | Toda mudança de desenho volta ao mesmo arquivo |
+| Sombras, prepasso, espelho, opacos, ray tracing e sunvis ficam dentro de `end()` e vizinhos | Não há teste por passe |
+| `end()` decide o prepasso com uma condição de dez termos escrita à mão | Um consumidor novo esquecido lê imagem velha |
+| `upload()` guarda a malha pela chave `const Mesh*` | Malha nova no mesmo endereço pode reaproveitar dado velho (não reproduzido) |
+| O [plano 12](12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) registra que faltam os avisos X3571, X3577, X4000 e X4714 | Ruído de compilação esconde aviso novo |
 
-## Bloco 1 — Correções Críticas de Shaders & Paridade Multi-API (DX12 / Vulkan / OpenGL)
+## 3. Estado real
 
-### 1.1 Correção Definitiva do Bug OpenGL GLSL 430 (`gpu_test_opengl` / `TOOL-W142`)
-
-- **Sintoma verificado:** `gpu_test_opengl` falha com `textura: gpu esq R=12` e `3000 draws ok=0` (registrado como `[WARN] TOOL-W142` / `Q-185`), enquanto `gpu_test_vulkan` e `gpu_test.exe d3d12` passam integralmente.
-- **Causa raiz confirmada no código:**
-  1. Em [`assets/shaders/hlsl/pbr.hlsl`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/assets/shaders/hlsl/pbr.hlsl#L53-L62), `AlbedoMap` (`t0`), `NormalMap` (`t18`) e `IblBrdfLut` (`t15`) são amostrados com 7 `SamplerState` separados (`TexNearest`, `TexBilinear`, `TexTrilinear`, `TexAniso2`, `TexAniso4`, `TexAniso8`, `TexAniso16`).
-  2. Ao gerar o GLSL offline em [`tools/shaders/build_glsl.py`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/tools/shaders/build_glsl.py#L97-L105), a regex `COMBINED = re.compile(r"SPIRV_Cross_Combined(\w+?)(?:SPIRV_Cross_DummySampler|\1_sampler)")` remove apenas `SPIRV_Cross_DummySampler` ou `<Nome>_sampler`.
-  3. Consequentemente, [`assets/shaders/glsl/pbr.ps.430.glsl`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/assets/shaders/glsl/pbr.ps.430.glsl#L176-L191) emite 15 uniformes combinados sem renomeação (`SPIRV_Cross_CombinedAlbedoMapTexNearest`..`TexAniso16`, `SPIRV_Cross_CombinedNormalMapTexNearest`..`TexAniso16`, `SPIRV_Cross_CombinedIblBrdfLutTexBilinear`).
-  4. Em [`engine/rhi_diligent/src/diligent_device.cpp`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/engine/rhi_diligent/src/diligent_device.cpp#L1317-L1349) (`cachePipelineVars`), o RHI consulta `srb->GetVariableByName(SHADER_TYPE_PIXEL, "AlbedoMap")`, `"NormalMap"` e `"IblBrdfLut"`. Como os nomes no GLSL 430 são os combinados do SPIRV-Cross, os ponteiros retornam `nullptr`, as texturas permanecem sem *bind* (renderizando preto / `R=12`) e a explosão para 15+ samplers combinados pressiona o limite de unidades de textura/sampler por estágio no OpenGL.
-- **Solução arquitetural (sem gambiarras):**
-  1. **Perfil explícito para geração GLSL 430 (`#ifdef TOOL_GLSL` / `build_glsl.py`):** no perfil OpenGL de `pbr.hlsl`, consolidar amostragem combinada por textura ou usar reflexão explícita com `separateSamplers` / `SPIRV-Cross` compatível com `ImmutableSamplers` do Diligent GL, garantindo que **todo** slot listado em `pbrTextureNames()` (`AlbedoMap`, `IblBrdfLut`, `NormalMap`, `AoMap`, `GiMap`, `SunVisMap`, mapas de sombra) possua um uniforme GLSL com nome exato esperado pelo RHI e dentro do limite de *texture image units* do GL 4.3 (`<= 16` por estágio no mínimo garantido pela spec).
-  2. **Paridade de `JOBS` e `--check` em `build_glsl.py`:** incluir os shaders faltantes compatíveis com GLSL 430 (incluindo compute de cluster/volumetria compatível e removendo `pbr_object` após validação), e fixar versões/flags reproduzíveis para que `python tools/shaders/build_glsl.py --check` volte a ser prova real de sincronia em CI.
-  3. **Critério de aceite:** `gpu_test_opengl` verde (`textura` e `3000 draws`), `Shaders.Bindings` passando, zero `nullptr` em `cachePipelineVars` para o pipeline PBR no OpenGL e paridade visual verificada contra Vulkan/D3D12.
-
-### 1.2 Limpeza de Avisos Pré-Existentes do FXC SM5 (`fxc.exe /T *_5_0`)
-
-Avisos observados diretamente via `fxc.exe` que devem ser zerados para permitir compilação estrita (`/WX` onde aplicável) no backend D3D12/D3D11:
-
-| Shader / Header | Aviso FXC SM5 | Causa & Correção Limpa |
+| Item | Situação | Onde |
 |---|---|---|
-| [`assets/shaders/hlsl/rt_lightprism.hlsl`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/assets/shaders/hlsl/rt_lightprism.hlsl#L373) (`RtLightPrismCS`) | `X4714`: soma de *temp registers* + *indexable temp registers* × 64 threads excede 16384 | Pressão de registradores no traversal de 2 níveis (`LP_STACK` 64 para TLAS+BLAS) + estado de payload. Refatorar o laço para compartilhar/compactar pilha em `uint` de menor largura ou dividir sub-funções sem duplicar arrays indexáveis em registradores. |
-| [`assets/shaders/hlsl/rt_restir.hlsl`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/assets/shaders/hlsl/rt_restir.hlsl#L90) (`RestirTemporalCS` / `RestirSpatialCS`) | `X3577`: `value cannot be infinity, isfinite() may not be necessary` (linhas 90, 153, 161, 180, 213, 235) | FXC assume *fast-math* sem `Inf`/`NaN` salvo `/Gis`. Substituir por helper seguro `IsFiniteF32(x)` baseado em manipulação de bits (`(asuint(x) & 0x7F800000u) != 0x7F800000u`) — funciona de forma determinística tanto em FXC SM5 quanto em DXC SM6 e SPIR-V sem emitir `X3577`. |
-| [`assets/shaders/lightprism/Common/Ibl.hlsli`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/assets/shaders/lightprism/Common/Ibl.hlsli#L41) | `X3571`: `pow(f, e) will not work for negative f` | Garantir `max(..., 0.0f)` antes do `pow` em `IblSpecularOcclusion`. |
-| [`assets/shaders/lightprism/Common/Shadow.hlsli`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/assets/shaders/lightprism/Common/Shadow.hlsli#L35) & [`PointShadow.hlsli`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/assets/shaders/lightprism/Common/PointShadow.hlsli#L31) | `X4000`: *use of potentially uninitialized variable* (`CsmTexel`, `SunShadowVisibility`, `PointShadowTexel`, `PointShadowForLightIndex`) | Inicializar variáveis de retorno e usar `default:` / atribuição prévia antes de ramificações (`switch` / `if-else` sem ramo final garantido para o analisador estático do FXC). |
+| Alvos sob demanda | Feito | `lazy_target.hpp`; `acquireEffectTargets` |
+| Plano dos passes de tela | Feito | `screen_plan.hpp`, `planScreenPasses` |
+| Núcleo do grafo | Feito | `render_graph.hpp`, `RenderGraph::compile` |
+| Emissão, SSS, tela, partículas, volumétrico, bloom, upscale, FXAA e pós declarados | Feito | `engine/render/src/frame_graph.cpp`, `planFrame` |
+| Bloom, emissão, partículas, volumétrico, FXAA, pós, AO, SSS e SSR em arquivo próprio | Feito | `engine/render/src/*_pass.cpp` |
+| Bloom lendo e escrevendo a mesma imagem quando o SSR falha | Feito | `bloom_pass.cpp`, escolha de `out` contra `img.source` |
+| Ray tracing de tela | **Em parte:** declarado ao grafo como passe genérico; o corpo segue no renderizador (`dispatchRtPass`, `recordRtAccum`) | `gpu_renderer.hpp` |
+| DDGI | **Em parte:** `ddgi_pass.*` existe; não é declarado ao grafo (`runDdgi2` roda antes) | `gpu_renderer.hpp` |
+| Sunvis, prepasso, movimento, sombras, espelho, céu, opacos, transparentes | Não saíram | `gpu_renderer.hpp` |
+| Sombra do sol: cascatas ou raios | Feito | `sun_shadow_plan.hpp`, `planSunShadow` |
+| Reúso de face de sombra pontual | Feito | `pointFaceCache_`, `pointShadowFaceSignature` |
+| Sombra do Entity Manager na GPU | Feito (lista na CPU só como reserva) | `emShadowReady_`; `editor_state.hpp` |
+| Cache de geometria com id e geração | Não existe | `GpuMesh& upload(const Mesh&)` |
+| Fonte única de shaders | Feito | teste `Shaders.Mirror` |
+| OpenGL (textura preta) | Feito | [CHANGELOG](../referencia/CHANGELOG.md) |
+| Seletor de caminho (Forward, Forward+, Deferred, Prism+) | Feito | `lighting.hpp`, `RenderPath` |
+| Compensação de múltiplo espalhamento e oclusão especular | Feito | `assets/shaders/hlsl/pbr.hlsl` (`IblSpecularOcclusion`) |
+| Formatos BC no RHI e resolução dinâmica | Feito | `rhi.hpp`, `Format`; `apps/editor/drs.hpp` |
+| Cor da cena em HDR, TAA | Não existe: `colorFmt_ = RGBA8_SRGB`, tonemap dentro de `pbr.hlsl` | ver "A medir" |
+| `pbr_object` | Morto no editor, ainda gerado para GLSL | `tools/shaders/build_glsl.py`, lista `JOBS` |
 
-- **Remoção de código morto (`pbr_object`):** Confirmado no doc 74 e em `gpu_renderer.hpp` que `pbr_object.hlsl` não é compilado nem usado em runtime, gerando ~216 KB de GLSL morto (`pbr_object.ps.430.glsl`, `.vs`, `.emi`). Remover `pbr_object` de `build_glsl.py::JOBS`, `check_bindings.py` e dos artefatos gerados após checar ausência de referências em testes.
+## 4. Fora do escopo
 
-### 1.3 Single-Source para Shaders LightPrism (Eliminar Duplicação)
+- Todo o GI: [plano 08](08_PLANO_GI_LIGHTPRISM_V2.md).
+- Editor: [plano 01](01_AUDITORIA_ENGENHARIA_E_REFATORACAO_EDITOR.md). ECS e física: [plano 04](04_PLANO_ECS_FISICA_E_ESCALA.md).
+- Geração de quadros, path tracing completo e animação avançada: proibidos por enquanto (lei 5).
 
-- **Estado verificado:** Dos arquivos espelhados entre `third_party/LightPrism/shaders/` e `assets/shaders/lightprism/`, **11 já são idênticos** (`ForwardLighting.hlsli`, `LightBindings.hlsli`, `LightTypes.hlsli`, `PBR.hlsli`, `Tonemap.hlsli`, `ProbeGrid.hlsli`, `ProbeTrace.compute.hlsl`, `ProbeRelocateClassify.compute.hlsl`, `ProbeUpdateSH.compute.hlsl`, `ClusterLightPrep.compute.hlsl`, `ClusterScan.compute.hlsl`), enquanto **6 divergem** (`Common/Cluster.hlsli`, `Common/ClusterLighting.hlsli`, `Common/Ibl.hlsli`, `Common/Shadow.hlsli`, `Cluster/ClusterCullCount.compute.hlsl`, `Cluster/ClusterCullFill.compute.hlsl`) e `Common/PointShadow.hlsli` é exclusivo da engine.
-- **Arquitetura alvo:**
-  1. Expor `third_party/LightPrism/shaders` como *include path* nativo no carregador HLSL do RHI (`loadHlsl` / `IShaderSourceInputStreamFactory` do Diligent e `flatten()` do `build_glsl.py`).
-  2. Parametrizar as diferenças reais dos 6 arquivos divergentes via **permutation defines** (ex.: `LP_ENGINE_CSM_TEXEL_CALLBACK`, `LP_REVERSE_Z`, `LP_DISABLE_CLUSTER_PREMULTIPLY`, etc.) ou *hooks* de pré-inclusão fornecidos pelo shader da engine.
-  3. Remover as cópias duplicadas de `assets/shaders/lightprism/` (mantendo apenas extensões exclusivas da ToolEngine como `PointShadow.hlsli` em `assets/shaders/hlsl/` ou adaptador mínimo), garantindo uma única fonte da verdade entre `third_party/LightPrism` e runtime.
+## 5. Depende de
 
----
+- Olhar na tela o build de 23/12. O CHANGELOG diz que ele não foi olhado.
+- Commit do usuário ao fim de cada etapa.
+- `TextureDesc` não tem Texture3D nem Texture2DArray (Diligent v2.5.6 aqui). Nenhuma etapa abaixo depende disso.
+- `DILIGENT_NO_ARCHIVER` fica como está. NTBC desativado.
 
-## Bloco 2 — RenderGraph Declarativo (`Setup -> Compile -> Execute`) & Decomposição de `gpu_renderer.hpp`
+## 6. Etapas
 
-### Ordem de execução (decidida com o usuário em 23/12/2026)
+| Ordem | Etapa | Situação | Tamanho | Libera |
+|---|---|---|---|---|
+| 1 | Imagens de referência que faltam | Não começou | M | Prova de "imagem igual" nas etapas 3 a 7 |
+| 2 | Cache de geometria com id e geração | Não começou | M | Etapas 5 e 6 sem ponteiro como chave |
+| 3 | Ray tracing de tela e sunvis em passe próprio; DDGI no grafo (passo 6) | Em parte | M | Etapa 7 |
+| 4 | Sombras em passe próprio | Não começou | G | Etapa 6 |
+| 5 | Espelho em passe próprio | Não começou | P | Etapa 6 |
+| 6 | Geometria: prepasso, movimento, céu, opacos, transparentes (passo 7) | Não começou | G | Etapa 7 |
+| 7 | Corte automático no quadro inteiro (passo 8) | Depende de 3 a 6 | M | Medir o passo 9 |
+| 8 | Avisos de shader | Não começou | P | Compilação limpa |
+| 9 | Remover `pbr_object` | Não começou | P | Menos artefatos e uma exceção a menos |
 
-A divisão do `gpu_renderer.hpp` (etapa 8 do plano 12) e o render graph (etapa 10) andam juntos. Cada passe sai para arquivo próprio e, no mesmo lote, declara ao grafo o que lê e o que escreve. Assim cada passe é mexido uma vez só.
+As etapas 8 e 9 não dependem das outras. O passo 9 do grafo (reaproveitar memória) está em "A medir".
 
-| Passo | O que entra | Estado |
+Números de "antes" (Bistro, RX 6500 XT; resolução não registrada nos documentos): Vulkan 4,47 a 4,54 ms e D3D12 4,02 a 4,05 ms por quadro ([plano 15](../finalizados/15_PLANO_PASSES_DO_RENDERIZADOR.md), 300 quadros); Vulkan sol por ray tracing 4,65 ms ([CHANGELOG](../referencia/CHANGELOG.md)). Cada etapa mede de novo antes de começar, a 1080p, e anota a resolução.
+
+## 7. Decisões do usuário
+
+| Decisão | Recomendação | Consequência |
 |---|---|---|
-| 1 | Alvos sob demanda (`lazy_target.hpp`) | Feito |
-| 2 | Plano dos passes de tela: Light Prism, DXR e SSR (`screen_plan.hpp`) | Feito |
-| 3 | Núcleo do grafo e bloom em arquivo próprio | Feito em 23/12 |
-| 4 | Emissão e partículas brilhantes, que escrevem a imagem de brilho lida pelo bloom | Feito em 23/12 ([plano 15](15_PLANO_PASSES_DO_RENDERIZADOR.md)); tempo igual ao de antes no Bistro |
-| 5 | Volumétrico, FXAA, pós-processamento e FSR | Feito em 23/12, menos o FSR 4, que vai no passo 7; tempo igual ao de antes no Bistro |
-| 6 | Oclusão ambiente, SSS, SSR e ray tracing de tela | Oclusão, SSS e SSR feitos em 23/12, e o DDGI saiu para arquivo próprio (ainda não declarado ao grafo); ray tracing a fazer |
-| 7 | Prepasse, sombras, espelho e opacos | A fazer |
-| 8 | Corte automático no quadro inteiro | Depende de 3 a 7 |
-| 9 | Reaproveitar a mesma memória entre alvos que não vivem ao mesmo tempo | Depende de 8 |
+| Névoa froxel como padrão | Não decidir agora. Medir depois do renderizador dividido | Exige textura 3D no RHI ou outro formato de grade; o volumétrico atual continua |
+| XeSS | Não agora | Biblioteca e licença novas; hoje não há nenhum código de XeSS |
+| Geração de quadros | Não fazer (lei 5) | Fica fora do plano |
+| ReSTIR (`rt_restir.hlsl`) e atlas de sombras da Light Prism: ligar ou remover | Ligar só depois desta divisão, um por vez, com medição (regra do plano 14) | Hoje só os testes os chamam |
+| FSR 4 em D3D12 | Manter só Vulkan até alguém precisar | Há `initDx12` em `fidelityfx.hpp`; se o caminho está completo não foi verificado |
 
-**Passo 3 em detalhe**
+# Etapas
 
-- `render_graph.hpp`: função pura, sem GPU. Recebe os passes na ordem, com leituras e escritas, e a lista de imagens que saem do quadro. Devolve quais passes rodam e o primeiro e o último uso de cada imagem. Um passe que lê e escreve a mesma imagem é erro.
-- `bloom_pass.hpp` e `bloom_pass.cpp`: shaders, pipelines, buffers e execução do bloom. O `.cpp` fica em biblioteca estática, para mexer no bloom sem recompilar quem inclui o renderizador.
-- **Problema achado no mapeamento:** se o SSR falhar no quadro em que o Light Prism já escreveu a imagem intermediária, o bloom lê e escreve essa mesma imagem. Achado por leitura do código, ainda não reproduzido na tela.
-- **Aceite (cumprido):** imagem do bloom igual antes e depois nas três APIs (tolerância de 1/255), mesma memória, tempos dentro do ruído e `gpu_renderer.hpp` menor.
-- **Fora deste passo:** o corte automático e o reaproveitamento de memória. O ganho de memória deles ainda não foi medido.
+## Etapa 1 — Imagens de referência que faltam (M)
 
-### 2.1 RenderGraph Declarativo (Arquitetura Estilo Frostbite)
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Cada passe que vai mudar de arquivo tem uma imagem de referência tirada antes. |
+| Por que agora | `pass_snapshot_test` não cobre ray tracing, movimento, espelho, céu, modo diferido, recarga de shader nem mudança de tamanho (plano 15, "Falta"). Sombra de cascata e pontual: conferir se há cena; se não, entra. |
+| Arquivos | Muda `apps/gpu_test/pass_snapshot_test.cpp`. Consome o renderizador pela interface pública. Se passar de 1.200 linhas, as cenas novas vão para `apps/gpu_test/pass_snapshot_scenes.hpp`. |
+| Passos | 1. Listar as cenas que o teste já gera.<br>2. Uma cena por item: cascata, sombra pontual, espelho, céu, diferido, sunvis, reflexo por raio, movimento (textura lida de volta).<br>3. Uma cena que muda o tamanho e volta.<br>4. Onde a API não suporta, o teste imprime "não suportado" com o nome.<br>5. Gravar a referência nas três APIs, fora do Git. |
+| Testes | `pass_snapshot_test`, cenas `shadow_csm`, `shadow_point`, `mirror`, `sky`, `deferred`, `sunvis`, `rt_refl`, `motion`, `resize`. Hoje não existem. Cada uma é comparada com "efeito desligado": se as duas saírem iguais, a cena não prova nada e reprova. |
+| Medição | Não se aplica: não muda o motor. |
+| Aceite | Duas rodadas seguidas dão diferença 0 (cena instável é registrada com a tolerância medida); as imagens foram abertas e olhadas. |
+| Riscos | Ray tracing com ruído entre rodadas. Percebe-se na segunda rodada. |
+| Como reverter | Commit único, só de teste. |
+| Leis | 47, 48, 56 |
 
-Hoje [`gpu_renderer.hpp`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/engine/render/include/tool/render/gpu_renderer.hpp) possui **4.986 linhas** com gerenciamento manual de alvos (`Target` com 12 texturas fixas por tamanho de vista em `targets_`), estados implícitos do Diligent (`RESOURCE_STATE_TRANSITION_MODE_TRANSITION`) e ordenação rígida em `end()`.
+## Etapa 2 — Cache de geometria com id e geração (M)
 
-1. **Contratos centrais (`engine/render/include/tool/render/render_graph.hpp` + `.cpp`):**
-   - **`RGResourceHandle` (virtual, tipado):** distingue texturas/buffers transientes (`createTexture`, `createBuffer`) de recursos persistentes importados (`importExternal` para Backbuffer, histórico temporal de `MotionHistory` / `rt_accum` / `rt_restir`, `ShadowAtlas`, `CascadeCache`, `ProbeBuffer` toroidal, `GpuScene` mega-buffers).
-   - **`RenderPassBuilder` (`Setup`):** cada passe declara explicitamente suas entradas (`read(handle, ResourceState)`), saídas (`write(handle, ResourceState, LoadOp)`), uso opcional (`isSideEffect` para cópias/outputs externos) e aloca recursos transientes virtuais sem criar textura física imediata.
-   - **`RenderGraphBlackboard`:** contexto por quadro/por vista (`Scene` vs `Game`) armazenando handles de saída publicados pelos passes (`GBuf`, `Depth`, `Motion`, `AO`, `SunVis`, `ShadowAtlas`, `HdrColor`, `FinalOut`) sem proliferar dezenas de parâmetros soltos.
-   - **Fase `Compile()`:**
-     1. *Pass culling* automático (grafo reverso a partir dos recursos exportados/side-effects: passes cujos produtos não têm consumidor ativo no quadro — ex.: `Prepass` quando AO/RT/Motion/Volumetric estão desligados — são podados automaticamente).
-     2. Análise de tempo de vida (`firstPass`..`lastPass`) por recurso virtual.
-     3. **Resource aliasing / `TargetPool` físico:** alvos virtuais com formato/dimensões compatíveis e vidas disjuntas compartilham a mesma textura física (`rhi::TextureId`) durante o quadro (e entre vistas quando seguro), preparando caminho para *placed resource aliasing* caso o RHI exponha heaps no futuro.
-     4. **Plano explícito de barreiras:** calcula transições mínimas de estado entre passes antes da gravação, eliminando transições redundantes ou conservadoras.
-   - **Fase `Execute()`:** percorre apenas passes sobreviventes na ordem topológica validada, emite escopos automáticos de `GpuZoneScope` (timestamps GPU + CPU pass timing) e executa lambdas/objetos de passe com acesso apenas aos recursos declarados no `Setup`.
-2. **Extensões necessárias no RHI (`engine/rhi/include/tool/rhi/rhi.hpp` e `diligent_device.cpp`):**
-   - Suporte a **MRT** em `ICommandList::begin` (múltiplos `colorTargets` para unir `GBuf` + `Motion` num único `PrepassHiZPass`).
-   - Suporte a **`TextureDesc::arraySize` (`Texture2DArray`)**, **`TextureDesc::depth` (`Texture3D` + `RWTexture3D` UAV)** para Froxel Volumetric Fog.
-   - Suporte a **`SamplerComparisonState`** (hardware PCF) nos `ImmutableSampler`.
-   - Exposição de estado de barreira explícita opcional no `ICommandList` (mantendo fallback de transição do Diligent onde não disponível).
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Cada malha tem identidade própria; a GPU nunca confunde duas malhas pelo endereço. |
+| Por que agora | `upload()` usa `meshes_[&m]` e reaproveita se ponteiro de posições, tamanhos e `revision` baterem. `Mesh` não tem identidade. `forget()` cobre só quem lembra de chamar. É o item 2 do bloco F do plano 14. |
+| Arquivos | Produz: `Mesh` (`soft_renderer.hpp`), com `id` novo na criação e na cópia; `revision` segue como geração. Consome: `upload`, `updateInPlace`, `forget`, `setPersistentScene`, `apps/editor/project.hpp`, `gi_sync.cpp`. Novo: `geometry_cache.hpp` e `src/geometry_cache.cpp` (dono de buffers, BLAS e expiração). |
+| Passos | 1. Escrever o teste que falha.<br>2. `MeshId`: número único; copiar ou atribuir gera outro; mover leva o número.<br>3. Extrair `GpuMesh`, `upload`, `freeMesh`, `ensureBlas` e a expiração para o cache.<br>4. Chave do mapa passa a ser o `id`.<br>5. `git grep "const Mesh\*"`: trocar onde for chave de cache; ponteiro só de uso dentro do quadro pode ficar. |
+| Testes | `geometry_cache_does_not_reuse_a_new_mesh_at_the_same_address` (troca o conteúdo no mesmo objeto, sem subir `revision`; hoje reaproveita). `geometry_cache_copy_gets_its_own_buffers`. `geometry_cache_frees_after_unused_frames`. Novos em `tests/test_geometry_cache.cpp`, com o dispositivo de `tests/recording_device.hpp`. |
+| Medição | Bistro, D3D12 e Vulkan: ms por quadro (antes: capa) e `cachedMeshes()`. Meta: dentro do ruído, mesma contagem. |
+| Aceite | Testes verdes; `pass_snapshot_test` sem diferença; na tela, editar uma malha, salvar, desfazer e trocar de cena mostra a malha certa. |
+| Riscos | Cópia escondida de `Mesh` passa a subir de novo. Percebe-se por `cachedMeshes()` crescendo. |
+| Como reverter | Commit único. |
+| Leis | 13, 47, 74 |
 
-### 2.2 Decomposição de `gpu_renderer.hpp` (4.986 linhas) & `diligent_device.cpp` (2.149 linhas)
+## Etapa 3 — Ray tracing de tela e sunvis em passe próprio; DDGI no grafo (M)
 
-Quebrar os dois monolitos em unidades focadas, compiláveis separadamente (`.hpp` de contrato + `.cpp` de implementação para reduzir tempo de recompilação), mantendo `GpuRenderer` como orquestrador fino do `RenderGraph`:
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Fecha o passo 6: todo passe de tela tem arquivo próprio e está no grafo. |
+| Por que agora | O grafo já vê o ray tracing, mas não o DDGI nem o sunvis; `runDdgi2` e `dispatchSunVis` rodam dentro do bloco do prepasso, fora do plano. |
+| Arquivos | Novos: `rt_screen_pass.hpp/.cpp` (`dispatchRtPass`, `recordRtAccum`, pipelines `rt_lightprism`, `rt_refl`, `rt_accum`, `rt_refl_comp`) e `sunvis_pass.hpp/.cpp`. TLAS, BVH e luzes continuam com o renderizador e entram por uma estrutura `Scene`, como em `DdgiPass`. Muda `frame_graph.hpp/.cpp`: entradas `FramePass::SunVis` e `FramePass::ProbeGi`. Consome: `screen_plan.hpp`. |
+| Passos | 1. Teste do grafo que falha.<br>2. Extrair o sunvis; comparar imagens.<br>3. Extrair o ray tracing de tela; comparar.<br>4. `DdgiPass::declare(g, ...)` e o mesmo para sunvis, lendo GBuf e profundidade.<br>5. O renderizador passa a executar esses dois pelo resultado de `planFrame`. |
+| Testes | `frame_graph_declares_probe_gi_and_sunvis` (hoje `FramePass` não os tem). `frame_graph_drops_sunvis_without_reader`. `rt_screen_pass_records_no_rhi_errors`. |
+| Medição | Bistro, Vulkan: 4,65 ms com sol por raio; D3D12: medir antes. Meta: dentro do ruído, por zona (`sunvis`, `rt_lightprism`, `probe_gi`). |
+| Aceite | `gpu_renderer.hpp` menor; imagens da etapa 1 iguais (até 1/255); na tela, sol por raio, reflexo por raio e GI ligados juntos, sem erro de RHI. |
+| Riscos | Limite de 8 buffers dinâmicos no Vulkan (`RtLightPrismCS` já está em 8). `check_bindings.py` acusa. Ordem de barreiras: rodar com validação. |
+| Como reverter | Um commit por passe. |
+| Leis | 13, 46, 47, 74 |
 
-| Módulo / Passe Novo | Responsabilidade Extraída de `gpu_renderer.hpp` | Recursos Principais |
-|---|---|---|
-| `passes/ShadowPass` | CSM + `CascadeCache` + `ShadowAtlas` virtual + `EmShadowCullCS` (EM3) | `CsmArray`, `ShadowAtlasTex`, `IndirectArgs` |
-| `passes/PrepassHiZPass` | Depth/Normal `GBuf` + Velocity MRT (elimina passe `motion` separado) + `occ_depth` + `HiZReduce` + `EmOcclusionCullCS` | `Depth`, `GBuf`, `VelocityRG16F`, `HizPyramid` |
-| `passes/ClusterLightPass` | `ClusterSystem` + seleção de path (Forward / Clustered / Forward+ `ClusterTileDepthBounds`) | `LightGrid`, `LightIndexList`, `Point/SpotLights` |
-| `passes/DdgiPass` | GPU DDGI (`ProbeTrace`, `ProbeRelocateClassify`, `ProbeUpdateSH`) + ponte para `ProbeGrid` CPU | `ProbesSH`, `ProbeRayResults`, `Tlas/Blas` |
-| `passes/RtTraceAndRestirPass` | `rt_lightprism` / `rt_refl` + `RestirTemporalCS` + `RestirSpatialCS` | `RtOut`, `RtReservoirs[2]`, `RtMeta[2]` |
-| `passes/SvgfDenoisePass` | `rt_accum` (reprojeção + *variance clamping*) + `rt_refl_comp` (À-Trous multi-escala) | `RtAccumHistory[2]`, `DenoisedRt` |
-| `passes/FroxelFogPass` | `FogScatter.compute.hlsl` + histórico 3D `RGBA16F` + aplicação na cena | `FogVolume3D[2]` |
-| `passes/PbrOpaqueTransparentPass` | Opacos GPU-driven (`VSMainEm`), Skybox, Emissivos instanciados, Transparentes ordenados, Espelho Planar, Partículas | `HdrColor`, `Depth` (`kDepthLoad`) |
-| `passes/PostFxFsrTonemapPass` | Bloom SPD/Dual Kawase + Uber PostFX (Tonemap ACES/AgX/Neutral + LUT 3D + FXAA + PostFx câmera) + FSR1/FSR4/XeSS | `BloomMips`, `HdrColor`, `DisplayOut` |
+## Etapa 4 — Sombras em passe próprio (G)
 
-Paralelamente, decompor [`diligent_device.cpp`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/engine/rhi_diligent/src/diligent_device.cpp) (2.149 linhas) em:
-- `diligent_context.cpp` (inicialização de device/swapchain, graveyard, fences, D3D12/Vulkan/GL specifics);
-- `diligent_resources.cpp` (buffers, texturas 2D/3D/Array/Cube, samplers, shader/PSO/SRB cache);
-- `diligent_commands.cpp` (`ICommandList` recording, barreiras, queries GPU timestamp);
-- `diligent_rt_interop.cpp` (BLAS/TLAS + hooks nativos Vulkan e D3D12).
-- **Pendências críticas de RHI a fechar junto à decomposição:**
-  - Investigar e corrigir vazamento de descritores dinâmicos no **D3D12 sem swapchain** (doc 38 etapa 1b, que hoje força uma swapchain oculta custando ~1,2 ms/quadro), usando build com `DILIGENT_DEVELOPMENT` + telemetria de heap por frame.
-  - Diagnosticar e reduzir picos de **p99 no Vulkan** e consumo de **RAM ~2× maior no Vulkan vs D3D12** (doc 75 sec. 9: ~3,4 GB Vulkan vs ~1,75 GB D3D12).
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Cascatas e sombras pontuais fora do renderizador, declaradas ao grafo. |
+| Por que agora | Item 5 do bloco F do plano 14. É o maior trecho de `end()` ("1) sombras CSM" e "1b) sombras Point/Spot"). |
+| Arquivos | Novos: `shadow_pass.hpp/.cpp` (alvos, pipelines, filas, cache de face, `cascadeRender_`). Produz mapas `shColor_` e `pointStrip_`. Consome: opacos (`pbr.hlsl`), `volumetric_pass`, espelho, `sun_shadow_plan.hpp`. Muda `frame_graph.*`. |
+| Passos | 1. Mapear quem lê cada mapa e cada constante (`csmCb_`, `pointCb_`).<br>2. Mover alvos e pipelines.<br>3. Mover a montagem das filas; a lista de objetos entra por parâmetro.<br>4. Mover a gravação, incluindo o caminho do Entity Manager.<br>5. Declarar ao grafo; `planSunShadow` continua decidindo se há cascata. |
+| Testes | `shadow_pass_reuses_unchanged_point_faces`. `shadow_pass_skips_cascades_when_plan_says_so`. `frame_graph_keeps_cascades_for_sun_beams`. Novos; hoje essa lógica só roda dentro do renderizador, sem teste próprio. |
+| Medição | Bistro, câmera parada e em movimento, D3D12 e Vulkan: zona `shadow` e ms por quadro. Antes em movimento: **não medido**; medir no passo 1. Meta: dentro do ruído. |
+| Aceite | Imagens `shadow_csm` e `shadow_point` iguais; contadores de faces reaproveitadas iguais; na tela, luz pontual parada e andando, e sol girando. |
+| Riscos | Sombra velha por cache invalidado errado: aparece ao mover luz ou objeto. |
+| Como reverter | Um commit. |
+| Leis | 13, 46, 74 |
 
-### 2.3 Hardware Samplers, `Texture2DArray`, IBL Cubemap & Qualidade PBR
+## Etapa 5 — Espelho em passe próprio (P)
 
-1. **Consolidação de `CsmMap0..3` -> `Texture2DArray` + `SamplerComparisonState`:**
-   - Substituir os 4 bindings separados `CsmMap0..3` (`t3..t6` em `pbr.hlsl`) por uma única `Texture2DArray` (4 slices) amostrada com `SampleCmpLevelZero` via `SamplerComparisonState` (`ComparisonFunc::LessEqual` ou `GreaterEqual` conforme Reversed-Z). Reduz descritores por draw, elimina ramificação dinâmica por índice de textura em drivers GL/VK e habilita PCF 2×2 por hardware.
-2. **IBL Cubemap Especular Pré-Filtrado (`IblPrefiltered`) & Correções LightPrism (`doc 59` + `doc 67`):**
-   - Ligar `IblPrefiltered` (cubemap com mips de *roughness* gerado a partir do Skybox/HDRI via convolução GGX em compute) em `Ibl.hlsli` e `pbr.hlsl`.
-   - Migrar o pipeline interno de cor de `RGBA8_SRGB` para **HDR linear (`RGBA16F`)**, movendo o tone mapping (`EvaluateTonemap`: ACES / AgX / KhronosPBRNeutral) do fim do `pbr.hlsl` para o `PostFxFsrTonemapPass` depois de SSR, volumetria e bloom — garantindo que emissores HDR e bloom operem acima de `1.0`.
-   - Aplicar as melhorias pendentes do doc 59 e doc 67:
-     - `Q1`: usar `IblSpecularOcclusion(NoV, ao, roughness)` no especular ambiente em vez de multiplicar tudo por `ao`.
-     - `Q2`: trocar média uniforme 3×3 em `PointShadow.hlsli` pelos pesos B-spline + bias por `NoL`.
-     - `Q3`: compensação de múltiplo espalhamento (Fdez-Agüera / Kulla-Conty) na BRDF direta usando a LUT já ligada.
-     - `O1`: inverter ou reutilizar contagem no culling de clusters (`ClusterCullCount`/`Fill`) após medição em `ClusterSystem`.
-     - `O2`: *early-out* antes de amostrar `CsmVisibility` e `PointShadowForLight` quando `NoL <= 0` / contribuição nula.
-     - Bloom com **Dual Kawase / Karis Average** + **dithering IGN** (`novas_tecnicas.md`) e **LUT 3D de color grading** em atlas 2D com importação de `.cube` (`doc 67`).
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | `drawMirror`, alvos e composição do espelho fora do renderizador. |
+| Por que agora | Item 5 do bloco F ("reflexos"). O espelho decide se há cascata (`planSunShadow`, campo `mirrors`), então precisa de dono claro. |
+| Arquivos | Novos: `mirror_pass.hpp/.cpp` (`ensureMirrorTargets`, `renderMirrorComposite`, `mirrors_`). Consome: a geometria do quadro e os mapas da etapa 4. `planar_mirror.hpp` continua com a matemática. |
+| Passos | 1. Separar o que desenha a cena refletida (usa a geometria) do que compõe.<br>2. Mover composição e alvos.<br>3. Passar a lista de desenho por parâmetro.<br>4. Declarar ao grafo. |
+| Testes | `mirror_pass_releases_its_targets`. `frame_graph_drops_mirror_when_strength_is_zero`. |
+| Medição | Cena com um espelho, D3D12 e Vulkan: ms por quadro antes e depois. Sem número registrado. |
+| Aceite | Imagem `mirror` igual; na tela, espelho com sombra do sol ligada por raio. |
+| Riscos | Índice do objeto do espelho (`drawIndex`) muda na ordenação dos desenhos. Percebe-se pelo reflexo no objeto errado. |
+| Como reverter | Um commit. |
+| Leis | 13, 46 |
 
----
+## Etapa 6 — Geometria: prepasso, movimento, céu, opacos, transparentes (G)
 
-## Bloco 3 — Ativação GPU End-to-End das 4 Fundações Já Prontas em Shader/Header
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Fecha o passo 7 e o item 6 do bloco F. O renderizador vira orquestrador. |
+| Por que agora | Depois das etapas 3 a 5, é o que resta dentro de `end()`. |
+| Arquivos | Novos: `prepass_pass.hpp/.cpp`, `motion_pass.hpp/.cpp`, `sky_pass.hpp/.cpp`, `scene_pass.hpp/.cpp` (opacos, diferido e transparentes). Consome: cache da etapa 2, mapas da etapa 4, `giTex_`, AO e sunvis. Entity Manager, oclusão Hi-Z e culling por GPU acompanham quem os usa. |
+| Passos | 1. Escrever a tabela lê/escreve de cada um no topo do cabeçalho.<br>2. Extrair um por vez: céu, movimento, prepasso, transparentes, opacos.<br>3. Depois de cada um, comparar imagens e declarar ao grafo.<br>4. Filas e lotes continuam no renderizador e entram por parâmetro. |
+| Testes | `prepass_pass_writes_gbuf_and_depth`. `scene_pass_forward_and_deferred_declare_the_same_outputs`. Os `frame_graph_*` passam a partir só do que chega pronto de fora (hoje importam `kGBuf`, `kDepth` e `kColor`). |
+| Medição | Bistro, D3D12 e Vulkan: antes na capa. Meta: dentro do ruído, mesmos draws em `renderStats()`. |
+| Aceite | `gpu_renderer.hpp` abaixo de 1.200 linhas ou com a sobra explicada no [CONFORMIDADE](../referencia/CONFORMIDADE_LEIS.md) e baseline gravado; `pass_snapshot_test` igual; na tela, cena de referência nos quatro caminhos (`RenderPath`). |
+| Riscos | Estado de barreira entre listas de comandos. Rodar com validação no Vulkan. |
+| Como reverter | Um commit por passe. |
+| Leis | 13, 46, 74 |
 
-Conforme registrado no relatório técnico (Doc 88 Seção B), os quatro módulos abaixo já estão implementados e validados isoladamente em shaders/headers/testes unitários, mas **não estão ligados ao `RenderGraph` nem ao loop de quadro em runtime**:
+## Etapa 7 — Corte automático no quadro inteiro (M)
 
-### 3.1 GPU DDGI (`ProbeTrace` + `ProbeRelocateClassify` + `ProbeUpdateSH`)
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Passo 8: o grafo decide o que roda; a condição manual do prepasso some. |
+| Por que agora | A condição de dez termos em `end()` repete o que o grafo sabe calcular. |
+| Arquivos | `render_graph.hpp`, `frame_graph.hpp/.cpp`, `gpu_renderer.hpp`. |
+| Passos | 1. Contar passes e imagens com tudo ligado. O limite é 32 e 32 (`kMaxPasses`, `kMaxImages`); o bloom sozinho já usa seis passes.<br>2. Aumentar o limite só se faltar.<br>3. Declarar o quadro na ordem de execução.<br>4. Trocar cada `if` manual por `runs(...)`.<br>5. Somar os bytes dos alvos por tempo de vida (`plan.first` e `plan.last`): é a medição que decide o passo 9. |
+| Testes | `frame_graph_drops_prepass_without_reader` (hoje não há prepasso no grafo). `frame_graph_is_valid_for_every_combination_of_effects`, já existente, estendido aos passes novos. |
+| Medição | Cena vazia e Bistro, efeitos todos desligados e todos ligados: passes executados, ms e MB de alvos. Meta: nenhum passe a mais que hoje. |
+| Aceite | Imagens iguais; nenhum `TOOL-E149`; na tela, ligar e desligar cada efeito em Settings. |
+| Riscos | Passe cortado por falta de declaração de leitura: imagem preta ou parada. Os testes por combinação pegam. |
+| Como reverter | Um commit; o caminho "todos os passes ligados rodam" já existe quando o plano é inválido. |
+| Leis | 46, 47, 74 |
 
-- **Ativos existentes:** [`ProbeTrace.compute.hlsl`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/assets/shaders/lightprism/Rt/ProbeTrace.compute.hlsl), [`ProbeRelocateClassify.compute.hlsl`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/assets/shaders/lightprism/Rt/ProbeRelocateClassify.compute.hlsl), [`ProbeUpdateSH.compute.hlsl`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/assets/shaders/lightprism/Rt/ProbeUpdateSH.compute.hlsl), `ProbeGrid.hlsli` e `ProbeGrid` toroidal (`third_party/LightPrism/`), já compilando com `dxc.exe -T cs_6_0 -WX` (exit `0`).
-- **Integração End-to-End:**
-  1. No `DdgiPass`, alocar/vincular os buffers persistentes na GPU (`g_Probes` `RWStructuredBuffer<uint4>`, `g_RayResults` `RWStructuredBuffer<ProbeRayResult>`, CB `ProbeDdgiCB`) e os buffers de TLAS/BLAS de 2 níveis já mantidos para o RT (`TlasNodes`, `BvhNodes`, `BvhVerts`, `BvhInst`).
-  2. Executar na ordem: `ProbeTrace` -> `ProbeRelocateClassify` -> `ProbeUpdateSH` com orçamento amortizado por quadro (`ddgiProbeOffset`, `ddgiProbeCount`), atualizando deslocamento toroidal e limpando apenas fatias recém-entrantes.
-  3. Ligar diretamente ao resultado do Plano 02 Fase 2 (substituindo o custo de thread CPU de [`gi_probes.hpp`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/engine/render/include/tool/render/gi_probes.hpp) quando o backend suportar compute + BVH GPU; manter fallback CPU para OpenGL / sem compute).
-  4. **Aceite:** GI por sondas em GPU `<= 1.0 ms` em 1080p no Bistro, sem *leaks* em paredes finas nos checks do selftest e sem travar com cena andando.
+## Etapa 8 — Avisos de shader X3571, X3577, X4000, X4714 (P)
 
-### 3.2 Froxel Volumetric Fog (`FogScatter.compute.hlsl` + Histórico 3D `RGBA16F`)
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Compilação sem esses quatro avisos. |
+| Por que agora | Registrados como pendentes no plano 12, etapa 3. A lista atual **não foi verificada**: o passo 1 a refaz. |
+| Arquivos | Candidatos: `rt_lightprism.hlsl` (X4714), `rt_restir.hlsl` (X3577, usa `isfinite`), `Common/Ibl.hlsli` (X3571, `pow`), `Common/Shadow.hlsli` e `engine_point_shadow.hlsli` (X4000). O que é da biblioteca muda em `third_party/LightPrism/shaders` e é copiado para `assets/shaders/lightprism`. |
+| Passos | 1. Compilar cada entrada com `fxc` e guardar a saída fora do repositório.<br>2. X3571: base do `pow` com `max(x, 0)`. [`pow` com base negativa devolve NaN](https://learn.microsoft.com/windows/win32/direct3dhlsl/dx-graphics-hlsl-pow).<br>3. X4000: valor inicial antes dos desvios.<br>4. X3577: teste de finito por bits; **não verificado** se o FXC preserva esse teste.<br>5. X4714: reduzir a pilha ou o grupo; só se o passo 1 confirmar (a pilha já caiu para 48). |
+| Testes | `Shaders.Warnings`, novo no `ctest`: compila a lista e reprova se um dos quatro códigos aparecer. Falha antes pelo aviso listado. Sem `fxc` na máquina, diz que não rodou. |
+| Medição | Zonas `rt_lightprism` e `shadow`, Bistro, antes e depois. Meta: dentro do ruído. |
+| Aceite | Teste verde; `Shaders.Mirror` e `Shaders.Bindings` verdes; imagens iguais (até 1/255); na tela, IBL e sombras sem mudança. |
+| Riscos | Mudar a pilha do X4714 pode furar a travessia em cena funda. Percebe-se por buracos no reflexo. |
+| Como reverter | Um commit por aviso. |
+| Leis | 47, 56, 74 |
 
-- **Ativos existentes:** [`FogScatter.compute.hlsl`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/third_party/LightPrism/shaders/Volumetric/FogScatter.compute.hlsl) (Henyey-Greenstein, fatias exponenciais, sol via `CsmVisibility`, luzes locais via `ClusterLighting.hlsli`, reprojeção temporal `fogHistoryBlend` + IGN 3D), validado em `dxc.exe -T cs_6_0 -WX` (exit `0`), e referência `Fog.hpp`.
-- **Integração End-to-End:**
-  1. Adicionar suporte a textura 3D (`TextureDesc::depth > 1`) e `RWTexture3D` UAV no `engine/rhi` e `diligent_device.cpp` (ou caminho fallback `RWStructuredBuffer` se algum backend antigo exigir).
-  2. Instanciar par ping-pong de texturas 3D `RGBA16F` (`g_FogHistory` / `g_FogOut`, grade padrão configurável ex.: `160x90x64` ou `80x45x32`) no `FroxelFogPass`, alimentando `FogData` (`fogInvView`, `fogPrevViewProj`, `fogHistoryBlend`, `fogJitter`) e os buffers já existentes do `ClusterSystem` + CSM.
-  3. Adicionar passe leve de aplicação (`fog_apply.hlsl`, `SampleLevel` trilinear por profundidade do pixel antes dos transparentes/bloom) e tornar o Froxel Volumetric Fog o **padrão** no `RenderGraph`, substituindo o *raymarching* pesado atual (`volumetric.hlsl` / `volmarch.ps`) nos backends com compute, mantendo fallback/GLSL para OpenGL.
-  4. **Aceite:** tempo GPU `< 0.7 ms` em 1080p na RX 6500 XT, luzes pontuais/spot projetando névoa coerente sem bandas visíveis e paridade de contraste no selftest.
+## Etapa 9 — Remover `pbr_object` (P)
 
-### 3.3 ReSTIR DI/GI (`rt_restir.hlsl`: `RestirTemporalCS` + `RestirSpatialCS`)
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Nenhum shader gerado que ninguém usa. |
+| Por que agora | O renderizador diz que não o compila mais (comentário na inicialização de `gpu_renderer.hpp`), mas `build_glsl.py` gera três GLSL dele. |
+| Arquivos | `tools/shaders/build_glsl.py` (`JOBS`), `tools/shaders/check_bindings.py`, `assets/shaders/hlsl/pbr_object.hlsl`, `assets/shaders/glsl/pbr_object.*`, comentário em `diligent_device.cpp`. |
+| Passos | 1. `git grep pbr_object` e confirmar que nenhum código carrega o arquivo.<br>2. Tirar das duas ferramentas.<br>3. Pedir confirmação e mover os arquivos para `C:\Notused`, no mesmo caminho.<br>4. Recontar o pior caso de buffers dinâmicos e corrigir o comentário. |
+| Testes | `check_bindings.py` passa a reprovar GLSL sem origem em `JOBS`. Falha antes: tirando só a linha de `JOBS`, os três arquivos ficam órfãos e nada acusa. |
+| Medição | Não se aplica: nada em execução muda. |
+| Aceite | `ctest` verde nas três APIs; o editor abre em OpenGL com material texturizado. |
+| Riscos | Algum teste carregar o arquivo por nome montado em tempo de execução. O `ctest` acusa. |
+| Como reverter | Devolver de `C:\Notused` e reverter o commit. |
+| Leis | 39, 56 |
 
-- **Ativos existentes:** [`assets/shaders/hlsl/rt_restir.hlsl`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/assets/shaders/hlsl/rt_restir.hlsl) (`RestirTemporalCS` + `RestirSpatialCS` com Jacobiano de ângulo sólido e *clamp* anti-firefly) e [`Restir.hpp`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/third_party/LightPrism/include/LightPrism/Rt/Restir.hpp) (`RtReservoir` de 32 bytes), validados em DXC (`cs_6_0`), FXC (`cs_5_0`) e `tool_tests` (`restir_reservoir_layout_and_weighted_merge`).
-- **Integração End-to-End:**
-  1. Inserir `RestirTemporalCS` e `RestirSpatialCS` no `RtTraceAndRestirPass` **entre** a geração de amostras (`rt_lightprism.hlsl` / `rt_refl.hlsl`) e o pipeline de acumulação/denoising (`rt_accum.hlsl` -> `rt_refl_comp.hlsl`).
-  2. Gerenciar buffers ping-pong por vista (`OutRes` `StructuredBuffer<RtReservoir>` 32 B e `OutMeta` `float4`) usando o `Motion` (`RG16F`) e `GBuf` para reprojeção temporal com rejeição por profundidade/normal (`RESTIR_DEPTH_REL`, `RESTIR_NORMAL_MIN`), limpando histórico em troca de vista/corte de câmera/teleporte.
-  3. Expor flag on/off em Settings (`LightingSettings::rtRestir`) e comando de console (`rt.restir on|off`) para comparação A/B direta contra o caminho sem ReSTIR.
-  4. **Aceite:** redução mensurável de variância com 1 raio/pixel em iluminação indireta e luzes locais, zero *fireflies* / instabilidade numérica e zero avisos FXC após correção de `X3577` (Bloco 1.2).
+# A medir
 
-### 3.4 Virtual Shadow Atlas (`ShadowAtlas.hpp` -> Atlas `2048x2048` para `> 4` Luzes Locais)
+Sem prova de que o problema existe. Só vira etapa com a medição indicada.
 
-- **Ativos existentes:** [`ShadowAtlas.hpp`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/third_party/LightPrism/include/LightPrism/Shadow/ShadowAtlas.hpp) (alocador *power-of-two buddy* `2048x2048`, `kMinShadowTileSize = 128`, sem fragmentação, coberto por `shadow_atlas_allocates_more_than_four_lights_without_overlap`).
-- **Integração End-to-End:**
-  1. Substituir os 4 alvos fixos `PointShadowMap0..3` por uma única textura `Texture2D 2048x2048` (`R32F` / `D32F`) gerida por `LightPrism::ShadowAtlas` dentro do `ShadowPass`.
-  2. Dimensionar *tiles* dinamicamente por distância à câmera e prioridade (`ShadowLightRequest`), renderizando com `viewport`/`scissor` por tile e mantendo **cache por assinatura de face** (`ShadowFaceSignature`, doc 02 seção 8: não re-renderizar luz pontual/spot parada quando a câmera se move e nenhum *caster* na região mudou) + orçamento máximo de faces atualizadas por quadro com política de *aging*.
-  3. Atualizar `PointShadowLightGPU` / buffers de luz e [`PointShadow.hlsli`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/assets/shaders/hlsl/../lightprism/Common/PointShadow.hlsli) + [`pbr.hlsl`](file:///c:/Users/espir/Downloads/ACTToolEngine-source/My%20game%20engine%20-%20TOOL%20ENGINE%20-%20EXPERIMENTAL/assets/shaders/hlsl/pbr.hlsl) para indexar via `shadowIndex` direto + retângulo UV (`u0, v0, uScale, vScale`) com *padding* anti-bleeding, eliminando o limite rígido de 4 luzes locais sombreadas.
-  4. **Aceite:** cena com 8+ luzes pontuais/spot projetando sombra simultaneamente sem queda por limite de slots, zero *bleeding* entre tiles e reuso de faces estáticas visível nos contadores do Profiler.
+| Item | Medição que decide |
+|---|---|
+| Passo 9: reaproveitar memória entre alvos | MB que a etapa 7 mostrar como reaproveitáveis em 1080p, contra os 8 GB da placa |
+| Cor da cena em HDR (tonemap no pós) | Cena com emissor forte, volumétrico, SSR e bloom: capturas de um protótipo ligado e desligado. Hoje os passes de tela misturam cor já com tonemap |
+| AO com cor rebatida (várias reflexões, de Jimenez) | Captura de canto claro que fique escuro demais; conferir os coeficientes no artigo antes |
+| TAA | Cena de bordas finas em movimento; decisão D5 do [plano 17](17_PLANO_CABELOS.md) |
+| Vetores de movimento no prepasso (MRT), AO e sunvis num só disparo, fila de compute assíncrona | Zonas `motion`, GTAO e `sunvis` no Bistro a 1080p: só se somarem parte relevante do quadro |
+| Multi-draw bindless e um buffer de constantes por quadro | Tempo de CPU por draw no Bistro e na cena de 20 mil objetos |
+| Vazamento de descritores D3D12 sem swapchain; RAM maior e picos p99 no Vulkan | Reproduzir no código atual; os números antigos (cerca de 3,4 GB contra 1,75 GB) são anteriores ao corte de memória de texturas |
+| Compilação de `sunvis.cs` durante o uso (`TOOL-W206`) | Ficha G2 do [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md), que é a dona deste item |
+| IBL especular por cubemap pré-filtrado, PCF B-spline na sombra pontual, Dual Kawase, LUT 3D | Captura de tela do defeito que cada um resolveria, a pedido do usuário |
+| `SamplerState` de comparação nas cascatas (a versão com `Texture2DArray` está travada: o RHI não a tem) | Zona opaca com muitas sombras; mudança no RHI só se houver ganho |
+| Culling de clusters em uma passada e saída antecipada nas sombras quando a luz não alcança | Zonas de cluster e opaca numa cena com muitas luzes |
+| `--console-script` ligar sozinho a interface na GPU (ferramenta de medição) | Reproduzir a espera falsa de apresentação no roteiro |
+| Espelho: partículas no reflexo, chão escurecido, OpenGL e D3D12 | Conferência na tela |
+| Edição de malha refazendo 5 BLAS; LOD0 nas esferas do teste ECS | Contadores numa sessão limpa |
+| Visibility buffer, sombra e AO assados, impostores, auto-exposição, recuperação após queda do driver, vértice compacto, partículas simuladas na GPU | Pedido do usuário ou cena que mostre a falta |
 
----
-
-## Bloco 4 — Backlog Consolidado GPU / Bistro / FSR / Rendering Paths
-
-Itens abertos preservados dos planos anteriores, ordenados por impacto arquitetural após os Blocos 1–3:
-
-1. **Fechamento GPU-Driven (`EM3` & Bindless MDI — docs 02, 40, 42, 72, 74):**
-   - **`EmShadowCullCS` (EM3):** culling por cascata na GPU (`entity_cull.hlsl`), descarte de *casters* menores que 1 texel da cascata, LOD bias de sombra, ritmo configurável por cascata (0 todo quadro, 1 a cada 2, 2+ a cada 4) + cache estático de cascata sem instância suja, removendo a lista de CPU `emShadowList_` (mantida só para OpenGL / `TOOL_EM=0`).
-   - **Multi-Draw Indirect + Tabela Bindless de Materiais (Vulkan / DX12):** após suporte de *descriptor array* / bindless no RHI, agrupar draws no mega-buffer com `ExecuteIndirect` / `multiDrawIndexedIndirect` com contagem na GPU, respeitando guarda específica para o *hang* em Vulkan AMD (`maxPerCall = 1u`) e fallback para OpenGL 4.3.
-   - **Isolamento & LOD:** impedir reconstrução de `emStaticBatches_` por mera mudança de seleção no editor (doc 72); investigar por que esferas do teste ECS caem em LOD0 (doc 42 item 10) e adicionar preset "Qualidade do LOD" no Entity Manager; implementar **Impostor LOD** (modo imagem única + atlas multiângulo octaedro/anel com mistura, captura automática na GPU — doc 42 item 13).
-2. **Gargalos Bistro, CPU Hot-Paths & Profiling de Baixo Nível (docs 32, 38, 72, 74, 75, 76):**
-   - **SSBO único por frame para `BatchCB`** substituindo `MapBuffer(DISCARD)` repetido por draw/grupo (doc 72).
-   - **Fusão de passes e MRT no `RenderGraph`:**
-     - Gravar **Motion Vectors** como 2º alvo (MRT) do `PrepassHiZPass`, eliminando o passe `motion` separado (doc 76 `Q-191`); estender vetores para partículas (velocidade do emissor) e máscaras reativas/transparência (doc 37/motion_vectors).
-     - Fundir **AO (GTAO/SSAO) + SunVis por raio** num único compute dispatch que lê o `GBuf` uma vez (doc 76 `Q-192`).
-     - **Async Compute Queue** no RHI (`Diligent` fila de compute separada) para sobrepor `AO + SunVis + DDGI` em paralelo ao `CSM` rasterizado (doc 76 `Q-196`).
-     - **SSR em meia resolução com Hi-Z** alinhado ao padrão `volHalfLru_` (doc 72), e corrigir limites pendentes do **Espelho Planar** (partículas no reflexo, escurecimento do chão, validação visual em OpenGL e D3D12 — doc 58).
-   - **Assets/Texturas na GPU:** orçamento de upload por quadro + decodificação de texturas em thread separada (doc 75 `Q-027`); formatos RHI nativos `BC3_UNORM` / `BC4_UNORM` / `BC5_UNORM` com reconstrução de `Z` de normais no `pbr.hlsl`; eliminar *bake* duplicado `whole` em `LoadedModel` (doc 72).
-   - **Investigações abertas de telemetria/hardware:** captura manual em RGP (VGPR/ocupação do `PSMain`, `Q-195`) e PIX (contagem de barreiras e *bolhas*); investigar `Q-184` (edição de malha refazendo 5 BLAS e 2 coletas em vez de 1); decidir política padrão para `TOOL_RT_DXR_BACKFACE`; fazer `--console-script` implicar `--ui-gpu` para eliminar espera falsa do `SDL_RenderPresent` no harness (doc 76 `Q-188`).
-3. **Rendering Paths & Experimentos Condicionais (doc 74):**
-   - Implementar seletor de path em `ProjectEngineSettings`: **Forward** (`PBR_PATH_FORWARD` compilado sob demanda com `max_forward_lights`), **Clustered** (padrão atual) e **Forward+** (`ClusterSystemDesc{ zSlices = 1 }` evoluindo para `ClusterTileDepthBounds` via `GBuf.w`), com validação pura `resolveRenderPath(requested, caps) -> {effective, motivo}`.
-   - Manter **Deferred** e **Visibility Buffer** apenas atrás de *spikes* isolados caso RGP/PIX comprove limitação por ALU/shading ou geometria onde bindless já esteja ativo.
-4. **Bake de Sombra Estática & Bake de AO (doc 82):**
-   - **`Q-240` Static Shadow Bake:** mapa ortográfico `R32F` em espaço de mundo (`1024/2048/4096`) cobrindo apenas objetos/camadas marcados com `bakeShadow` estático; cascata 0 continua dinâmica, cascatas `>= 1` pulam estáticos assados (`min(csm, estatico)`); modo Auto/Manual em `Settings > Shadows`, desabilitado automaticamente sob `rtSun_` ou sol dinâmico.
-   - **`Q-241` Baked AO (`ao_bake.hpp`):** grade esparsa em blocos de `8×8×8` células de `0,5 m` alocada sob AABBs estáticas, integrada em background via BVH da Light Prism, aplicada por `AoBakeApply` em `gtao.hlsl` multiplicando `AoMap` (`Baked x GTAO` ou `Baked only` pulando os 3 passes do GTAO), invalidando apenas blocos na AABB alterada.
-5. **Upscalers, Frame Generation & Estabilidade de Quadro (docs 37, 42, 76, `novas_tecnicas`):**
-   - **FFX / FSR 4 & 3.1 em D3D12:** completar `initDx12` / `dispatchUpscale` em `fidelityfx.cpp`, expor ponteiros nativos `d3d12Native` / `d3d12Resource` / `d3d12CommandList` / `d3d12Transition` / `d3d12EndExternal` no RHI (`diligent_device.cpp`), validar `fsr4_test d3d12` e habilitar em `probeFsr4()`.
-   - **Frame Generation (FSR 3.1 analítico em D3D12):** teste de viabilidade da swapchain (`ffxCreateFrameinterpolationSwapchainForHwndDX12` / `ffxReplaceSwapchainForFrameinterpolationDX12`), fluxo **HUDless** obrigatório compondo UI depois da interpolação, envio de vetores de câmera (`pos`, `up`, `right`, `forward`), flag de *passthrough* em `Settings > Graphics` (FSR 4 ML FG fica atrás de consulta de suporte para GPUs RDNA4 / Windows 11).
-   - **XeSS 2.0:** `G1` upscale (XMX / DP4a SM 6.4) em D3D12 e Vulkan + `G2` Frame Generation atrás de flag experimental + leitura obrigatória de licença antes de redistribuir binários.
-   - **Auto-exposição FFX, DRS & Boot Sentinel:** auto-exposição para upscalers temporais; **Resolução Dinâmica (DRS)** ligada aos `GPU Timestamps` + `renderScale`/FSR1 com histerese (corrigindo travamento do DRS sob VSync sem `TOOL_GPU_TIMERS=1`, doc 75); **Crash Sentinel** no boot para reduzir preset automaticamente após TDR/OOM.
-6. **Aba dedicada Ray Tracing, Transições & Shaders Customizados / Live Shader Editor (`doc 56`, `SHADERS_E_MATERIAIS.md`):**
-   - `rt_settings.hpp` + aba dedicada `Ray tracing` (`kTabRayTracing = 7`), presets com transição temporal `rtBlend`, comandos `preset rt:N[:S]`, gatilho `OnCollision` modo 4 e grupos por `RenderLayer`.
-   - **Live Shader System:** compilação em background thread (`ShaderLibrary` + troca atômica de `PipelineId`), *file-watcher* com hot-reload e painel de erros com linha, interface `surface_common.hlsl` (`SurfaceMain`), `MaterialParamsCB` (`float4 userParams[4]` + parser `// @param` para sliders no Inspector), catálogo de 7 shaders básicos (Emissive, Clearcoat, Hologram, Toon, Reflective, Glass, Water) e live preview integrado ao `shader_graph_panel.hpp`.
-   - **Partículas & Vértice na GPU (docs 32, `novas_tecnicas`):** expansão de quads no Vertex Shader + simulação/ordenação em compute; avaliar compactação de vértice para 20 bytes (`pos float3 + normal snorm8x4 + uv float16x2`) sem perder UVs.
+Editor de shader ao vivo e aba própria de ray tracing são ferramentas do editor: [plano 05](05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md).

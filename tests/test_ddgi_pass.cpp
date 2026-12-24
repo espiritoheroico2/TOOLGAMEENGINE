@@ -42,10 +42,25 @@ TEST(ddgi_pass_writes_half_then_upsamples) {
   CHECK(!r.dev.passes.empty() && r.dev.passes.back().target == r.half);
   CHECK(r.dev.passes.back().draws.size() == 1 && r.dev.passes.back().draws[0].pipeline == "ddgi_sample");
   render::PassStats stat;
-  r.pass.upsample(r.dev, r.gbuf, r.half, r.full, r.tri, &stat);
+  r.pass.resolve(r.dev, r.gbuf, r.half, kNullHandle, r.full, r.tri, &stat);
   CHECK(stat.drawCalls == 1);
   CHECK(r.dev.passes.back().target == r.full && r.dev.passes.back().draws[0].pipeline == "ddgi_upsample");
   CHECK(r.dev.formatMismatches() == 0 && r.dev.storageUploadsInPass() == 0);
+}
+
+// O borrao vai e volta pelo rascunho antes de ampliar: a luz final sai sempre de `half`.
+TEST(ddgi_pass_blurs_half_before_upsampling) {
+  DdgiRig r;
+  CHECK(r.run());
+  const rhi::TextureId blur = r.tex(rhi::Format::RGBA16F, 8, 4);
+  const size_t first = r.dev.passes.size();
+  r.pass.resolve(r.dev, r.gbuf, r.half, blur, r.full, r.tri);
+  CHECK(r.dev.passes.size() == first + 3);
+  if (r.dev.passes.size() != first + 3) return;
+  const char* pipes[3] = {"ddgi_blur_h", "ddgi_blur_v", "ddgi_upsample"};
+  const rhi::TextureId targets[3] = {blur, r.half, r.full};
+  for (size_t i = 0; i < 3; ++i) CHECK(r.dev.passes[first + i].target == targets[i] && r.dev.passes[first + i].draws[0].pipeline == pipes[i]);
+  CHECK(r.dev.formatMismatches() == 0);
 }
 
 // Compute roda fora do passe de desenho: o dispositivo nulo tem de aceitar, e continuar recusando desenho solto.

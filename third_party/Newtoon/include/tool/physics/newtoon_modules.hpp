@@ -1,5 +1,5 @@
-// Newtoon Physics - modulos opcionais: Verlet (ossos/tecidos), suspensao de veiculo por raycast e controle de ragdoll.
-// Portados do repositorio original com correcoes (gravidade configuravel, restricoes com massa zero, raycast real).
+// Newtoon Physics - modulos opcionais: Verlet e XPBD (ossos, cabelos e tecidos).
+// Portados do repositorio original com correcoes (gravidade configuravel, restricoes com massa zero).
 #pragma once
 #include "newtoon_world.hpp"
 
@@ -38,30 +38,6 @@ class SkeletalPhysicsSolver {
         a.position += corr * wa; b.position -= corr * wb;
       }
   }
-};
-
-// Suspensao de veiculo: cada roda faz um raycast para o chao e aplica forca de mola e amortecedor no chassi.
-class VehicleSolver {
- public:
-  // Uma roda: raio para baixo a partir da roda; mola de Hooke + amortecedor empurram o chassi.
-  static void UpdateWheel(WheelCollider& w, const Vec3& wheelPos, Rigidbody& body, const PhysicsWorld& world, Entity chassis, float /*dt*/) {
-    const RaycastHit h = world.Raycast(wheelPos, {0, -1, 0}, w.suspensionRestLength + w.radius, chassis);
-    w.isGrounded = h.hit;
-    if (!h.hit) return;
-    w.currentSuspensionLength = h.distance - w.radius;
-    const float compression = w.suspensionRestLength - w.currentSuspensionLength;
-    body.AddForce({0.f, w.springStiffness * compression - w.springDamper * body.velocity.y, 0.f});
-  }
-};
-
-// Controla um ragdoll: liga/desliga as partes do corpo entre fisica total e corpo fixo.
-class RagdollController {
- public:
-  std::vector<Entity> parts; bool active = false; float partMass = 15.f;
-  // Ativa o ragdoll: define a massa das partes e as acorda.
-  void Enable(std::vector<Rigidbody>& bodies) { active = true; for (Entity e : parts) if (e < bodies.size()) { bodies[e].SetMass(partMass); bodies[e].WakeUp(); } }
-  // Desativa o ragdoll: torna as partes estaticas (massa infinita) e as coloca para dormir.
-  void Disable(std::vector<Rigidbody>& bodies) { active = false; for (Entity e : parts) if (e < bodies.size()) { bodies[e].inverseMass = 0.f; bodies[e].isSleeping = true; } }
 };
 
 // ------------------------------------------------------------------ XPBD (Cabelos e Tecidos)
@@ -126,55 +102,11 @@ class XPBDClothAndHairSolver {
       for (auto& c : distConstraints) c.lambda = 0.f;
       for (auto& c : bendConstraints) c.lambda = 0.f;
 
-      // 2) Resolucao das restricoes XPBD
+      // 2) Resolucao das restricoes XPBD e 3) colisao em nivel de posicao
       for (int it = 0; it < iters; ++it) {
-        for (auto& c : distConstraints) {
-          if (c.a >= particles.size() || c.b >= particles.size()) continue;
-          auto& pa = particles[c.a]; auto& pb = particles[c.b];
-          const float wSum = pa.inverseMass + pb.inverseMass;
-          if (wSum <= 0.f) continue;
-          const Vec3 diff = pb.predicted - pa.predicted;
-          const float len = diff.Magnitude();
-          if (len < 1e-7f) continue;
-          const float C = len - c.restLength;
-          const float alphaTilde = c.compliance * invH2;
-          const float dLambda = (-C - alphaTilde * c.lambda) / (wSum + alphaTilde);
-          c.lambda += dLambda;
-          const Vec3 corr = diff * (dLambda / len);
-          if (pa.inverseMass > 0.f) pa.predicted -= corr * pa.inverseMass;
-          if (pb.inverseMass > 0.f) pb.predicted += corr * pb.inverseMass;
-        }
-
-        for (auto& c : bendConstraints) {
-          if (c.a >= particles.size() || c.c >= particles.size()) continue;
-          auto& pa = particles[c.a]; auto& pc = particles[c.c];
-          const float wSum = pa.inverseMass + pc.inverseMass;
-          if (wSum <= 0.f) continue;
-          const Vec3 diff = pc.predicted - pa.predicted;
-          const float len = diff.Magnitude();
-          if (len < 1e-7f) continue;
-          const float C = len - c.restDistance;
-          const float alphaTilde = c.compliance * invH2;
-          const float dLambda = (-C - alphaTilde * c.lambda) / (wSum + alphaTilde);
-          c.lambda += dLambda;
-          const Vec3 corr = diff * (dLambda / len);
-          if (pa.inverseMass > 0.f) pa.predicted -= corr * pa.inverseMass;
-          if (pc.inverseMass > 0.f) pc.predicted += corr * pc.inverseMass;
-        }
-
-        // 3) Colisao em nivel de posicao com esferas e plano do chao
-        for (auto& p : particles) {
-          if (p.inverseMass <= 0.f) continue;
-          if (p.predicted.y < groundY) p.predicted.y = groundY;
-          for (const auto& sc : colliders) {
-            const Vec3 d = p.predicted - sc.center;
-            const float d2 = d.SqrMagnitude();
-            if (d2 < sc.radius * sc.radius && d2 > 1e-12f) {
-              const float dist = std::sqrt(d2);
-              p.predicted = sc.center + d * (sc.radius / dist);
-            }
-          }
-        }
+        for (auto& c : distConstraints) SolveLink(particles, c.a, c.b, c.restLength, c.compliance * invH2, c.lambda);
+        for (auto& c : bendConstraints) SolveLink(particles, c.a, c.c, c.restDistance, c.compliance * invH2, c.lambda);
+        Collide(particles, colliders);
       }
 
       // 4) Atualiza velocidades e posicoes
@@ -183,6 +115,39 @@ class XPBDClothAndHairSolver {
         if (p.inverseMass <= 0.f) continue;
         p.velocity = (p.predicted - p.position) * invH;
         p.position = p.predicted;
+      }
+    }
+  }
+
+ private:
+  // Aproxima duas particulas da distancia de repouso. Serve ao comprimento e a flexao (a-c).
+  static void SolveLink(std::vector<XPBDParticle>& particles, Entity a, Entity b, float rest, float alphaTilde, float& lambda) {
+    if (a >= particles.size() || b >= particles.size()) return;
+    auto& pa = particles[a]; auto& pb = particles[b];
+    const float wSum = pa.inverseMass + pb.inverseMass;
+    if (wSum <= 0.f) return;
+    const Vec3 diff = pb.predicted - pa.predicted;
+    const float len = diff.Magnitude();
+    if (len < 1e-7f) return;
+    const float C = len - rest;
+    const float dLambda = (-C - alphaTilde * lambda) / (wSum + alphaTilde);
+    lambda += dLambda;
+    const Vec3 corr = diff * (dLambda / len);
+    if (pa.inverseMass > 0.f) pa.predicted -= corr * pa.inverseMass;
+    if (pb.inverseMass > 0.f) pb.predicted += corr * pb.inverseMass;
+  }
+
+  void Collide(std::vector<XPBDParticle>& particles, const std::vector<XPBDSphereCollider>& colliders) const {
+    for (auto& p : particles) {
+      if (p.inverseMass <= 0.f) continue;
+      if (p.predicted.y < groundY) p.predicted.y = groundY;
+      for (const auto& sc : colliders) {
+        const Vec3 d = p.predicted - sc.center;
+        const float d2 = d.SqrMagnitude();
+        if (d2 < sc.radius * sc.radius && d2 > 1e-12f) {
+          const float dist = std::sqrt(d2);
+          p.predicted = sc.center + d * (sc.radius / dist);
+        }
       }
     }
   }

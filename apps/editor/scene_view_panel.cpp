@@ -46,7 +46,7 @@ bool ScenePanel::handleEvent(const SDL_Event& e) {
       break;
     case SDL_EVENT_KEY_DOWN:
       if (!e.key.repeat && e.key.key == SDLK_ESCAPE) queue_.push_back({In::Kind::Escape, 0, 0.f, 0.f});
-      else if (!e.key.repeat) queue_.push_back({In::Kind::Key, 0, 0.f, 0.f, e.key.key, e.key.mod});   // modo malha: 1/2/3 e atalhos do Mesh Editor
+      else if (!e.key.repeat && !SDL_TextInputActive(SDL_GetWindowFromID(e.key.windowID))) queue_.push_back({In::Kind::Key, 0, 0.f, 0.f, e.key.key, e.key.mod});   // modo malha: 1/2/3 e atalhos do Mesh Editor
       break;
     default: break;
   }
@@ -169,6 +169,7 @@ void ScenePanel::process(const In& ev, const Values& v, const sui::Box& img, Req
       break;
     case In::Kind::Key:
       if (meshOn(v) && img.contains(mouse_.x, mouse_.y)) meshKey(ev, v, out);
+      else if (ev.key == SDLK_DELETE && vm::deleteKeyRemovesObject(img.contains(mouse_.x, mouse_.y), v.sel.present, v.canvasElementSelected, v.playing, v.meshEdit)) out.deleteSelected = true;
       break;
     case In::Kind::Down:
       if (ev.button == SDL_BUTTON_LEFT) onLeftDown(p, v, img, out);
@@ -595,10 +596,9 @@ void ScenePanel::meshLeftUp(vm::Pixel p, const Values& v, const sui::Box& img, R
     out.mesh.boxOp = mesh_editor_panel::boxOpFor((mods & SDL_KMOD_CTRL) != 0, (mods & SDL_KMOD_SHIFT) != 0);
     out.mesh.boxIds = mesh_edit::boxSelectIds(v.mesh.px, v.mesh.pxB, v.mesh.ids, r);
   } else if (mBodyDown_) {
-    const int i = mesh_editor_panel::nearestIndex(v.mesh, p);
     out.mesh.select = true;
     out.mesh.selectAdd = (mods & (SDL_KMOD_CTRL | SDL_KMOD_SHIFT)) != 0;
-    out.mesh.selectIndex = i >= 0 && static_cast<std::size_t>(i) < v.mesh.ids.size() ? static_cast<int>(v.mesh.ids[static_cast<std::size_t>(i)]) : -1;
+    out.mesh.selectIndex = mesh_editor_panel::pickId(v.mesh, p);
   }
   mg_ = MGest::None;
   mBodyDown_ = false;

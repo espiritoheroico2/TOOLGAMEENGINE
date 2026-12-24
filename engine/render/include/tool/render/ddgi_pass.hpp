@@ -60,7 +60,8 @@ public:
 
   // Atualiza as sondas e escreve a luz indireta em `half`. False = falta memoria ou cena; nada foi escrito.
   bool run(rhi::IDevice& dev, const Scene& scene, const View& view, rhi::TextureId half, const FullscreenTriangle& tri, PassStats* stat = nullptr);
-  void upsample(rhi::IDevice& dev, rhi::TextureId gbuf, rhi::TextureId half, rhi::TextureId full, const FullscreenTriangle& tri, PassStats* stat = nullptr);
+  // Borra `half` (`blur` = rascunho do mesmo tamanho; nulo = sem borrao) e amplia para `full`.
+  void resolve(rhi::IDevice& dev, rhi::TextureId gbuf, rhi::TextureId half, rhi::TextureId blur, rhi::TextureId full, const FullscreenTriangle& tri, PassStats* stat = nullptr);
 
 private:
   using Desc = LightPrism::Rt::DdgiVolumeDesc;
@@ -88,8 +89,8 @@ private:
   bool ready_ = false;
   Settings settings_;
   std::array<Cascade, 2> cascades_;
-  rhi::ShaderId clearCs_, traceCs_, traceRaysCs_, relocCs_, blendIrrCs_, blendDistCs_, samplePs_, upPs_;
-  rhi::PipelineId clearPipe_, tracePipe_, traceRaysPipe_, relocPipe_, blendIrrPipe_, blendDistPipe_, samplePipe_, upPipe_;
+  rhi::ShaderId clearCs_, traceCs_, traceRaysCs_, relocCs_, blendIrrCs_, blendDistCs_, samplePs_, blurHPs_, blurVPs_, upPs_;
+  rhi::PipelineId clearPipe_, tracePipe_, traceRaysPipe_, relocPipe_, blendIrrPipe_, blendDistPipe_, samplePipe_, blurHPipe_, blurVPipe_, upPipe_;
   rhi::BufferId sampleCb_;
   std::vector<u32> packed_, toroidal_;   // rascunho da lista de sondas do quadro
 };

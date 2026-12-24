@@ -37,6 +37,30 @@ int main() {
   check(d.size() >= 5 && d[3].name == "tint" && d[3].type == ScriptVarType::Color, "color variable (#RRGGBB text)");
   check(d.size() >= 5 && d[4].name == "afterBlank" && d[4].literal == "-1.5e1", "a blank line between the directive and the declaration is allowed");
 
+  // C++: os tipos que um script .tool.cpp usa, com o valor do Inspector de volta no formato do tipo.
+  const std::string cpp =
+    "//[visible]\nstatic float speed = 3.f;\n//[visible]\nint lives = 3;\n//[visible]\nconst char* title = \"Hello\";  // nome\n"
+    "//[visible]\nstatic const bool active = true;\n//[visible]\nstd::string who = \"Ana\";\n//[visible]\nconst char* tint = \"#FF8000\";\n"
+    "//[visible]\nunsigned long big = 16777217ul;\n//[visible]\ndouble half = 0.5;\n";
+  const auto cd = parseVisibleVars(cpp);
+  check(cd.size() == 8, "C++: the eight typed declarations are read");
+  if (cd.size() == 8) {
+    check(cd[0].name == "speed" && cd[0].literal == "3.f" && cd[1].type == ScriptVarType::Number && cd[2].type == ScriptVarType::Text &&
+          cd[3].type == ScriptVarType::Bool && cd[4].name == "who" && cd[5].type == ScriptVarType::Color, "C++: names and types");
+    ScriptVars cv; (void)syncScriptVars(cv, cd);
+    check(applyScriptVars(cpp, cv) == cpp, "C++: an untouched value leaves the source as it was");
+    cv.items[0].num = 8.5f; cv.items[1].num = 4.6f; std::snprintf(cv.items[2].text, sizeof cv.items[2].text, "%s", "Oi"); cv.items[3].flag = false;
+    cv.items[7].num = 2.f;
+    const std::string co = applyScriptVars(cpp, cv);
+    check(co.find("static float speed = 8.5f;") != std::string::npos && co.find("int lives = 5;") != std::string::npos &&
+          co.find("const char* title = \"Oi\";  // nome") != std::string::npos && co.find("bool active = false;") != std::string::npos &&
+          co.find("big = 16777217ul;") != std::string::npos && co.find("double half = 2;") != std::string::npos, "C++: Inspector values reach the code in the type's format");
+    cv.items[0].num = 8.f;
+    check(applyScriptVars(cpp, cv).find("speed = 8.f;") != std::string::npos, "C++: a whole number keeps the float suffix");
+  }
+  for (const char* no : {"float a = 1.f, b = 2.f;", "float* p = 0;", "char c = 'x';", "char name[8] = \"abc\";", "bool on = 1;", "int n = true;", "float x = f(2);", "Vec3 v = 3;", "float y{3.f};", "auto z = 3;"})
+    check(parseVisibleVars(std::string("//[visible]\n") + no + "\n").empty(), no);
+
   // Sincroniza com um objeto novo: valores vem do codigo.
   ScriptVars sv;
   check(syncScriptVars(sv, d) && sv.items.size() == 5, "first sync fills the list");

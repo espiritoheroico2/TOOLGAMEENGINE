@@ -157,7 +157,7 @@ void TestShaderProgressSegment() {
   CHECK(busy.refresh(0.0, info, Identity));
   const auto& s = busy.segments();
   CHECK(s.size() == 7);
-  CHECK(s[5].text == "Compilando shaders 1/4");
+  CHECK(s[5].text == "Compiling shaders 1/4");
   CHECK(s[5].progress > 0.249f && s[5].progress < 0.251f);
   CHECK(!busy.refresh(0.1, SampleInfo(), Identity));   // dentro dos 0,25 s: nao muda
   CHECK(busy.refresh(0.3, SampleInfo(), Identity));    // fim da compilacao: o segmento some

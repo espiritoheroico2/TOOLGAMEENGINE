@@ -17,7 +17,6 @@
 #include "tool/render/ddgi_pass.hpp"
 #include "tool/render/pass_cpu_log.hpp"
 #include "tool/render/lighting.hpp"
-#include "tool/render/gi_probes.hpp"
 #include "tool/render/instance_batch.hpp"
 #include "tool/render/indirect_plan.hpp"
 #include "tool/render/render_queue.hpp"
@@ -236,13 +235,6 @@ struct PointShadowGPU { u32 count; u32 pad[3]; PointShadowLightGPU lights[kMaxPo
 static_assert(sizeof(PointShadowLightGPU) == 416 && sizeof(PointShadowGPU) == 16 + 4 * 416, "layout de PointShadowCB");
 static_assert(sizeof(LightPrism::CsmGPU) == 352 && sizeof(LightPrism::Ibl::IblGPU) == 160, "layout dos cbuffers da Light Prism");
 
-struct ProbeGiQualityParams {
-  f32 wallMaskStrict = 1.f;
-  f32 visSharpness = 3.f;
-  f32 normalBiasScale = 1.f;
-  f32 viewBiasScale = 1.f;
-};
-
 // Zona de tempo de GPU em escopo (RAII): marca o inicio no construtor e o fim no destrutor (ou em stop()). So faz algo com
 // IDevice::setGpuTimers(true) num backend com timestamps; desligado custa uma chamada virtual no construtor e nenhuma depois.
 // A zona vive no dispositivo, entao cobre varias listas de comandos (um passe com varios submits).
@@ -269,7 +261,7 @@ inline constexpr u32 kNormalMapSlot = 11;
 // Slot 13 ("SunVisMap", visibilidade do sol por raio, R32F): so existe no caminho HLSL (mesmo caso do normal map). Sem o efeito
 // ligado, o slot recebe uma textura branca e o pbr usa as cascatas.
 inline constexpr u32 kSunVisMapSlot = 13;
-// Slot 14 ("GiMap", gi_probes.hlsl): luz das sondas por pixel. Desligada, recebe uma textura zerada (alfa 0 = ambiente de sempre).
+// Slot 14 ("GiMap", ddgi_sample.hlsl): luz das sondas por pixel. Desligada, recebe uma textura zerada (alfa 0 = ambiente de sempre).
 inline constexpr u32 kGiMapSlot = 14;
 inline const std::vector<std::string>& pbrTextureNames(bool withNormalMap = false) {
   static const std::vector<std::string> n = {"AlbedoMap", "CsmMap0", "CsmMap1", "CsmMap2", "CsmMap3", "PointShadowMap0", "PointShadowMap1", "PointShadowMap2", "PointShadowMap3", "AoMap", "IblBrdfLut"};
@@ -464,30 +456,13 @@ public:
 
     aoPass_.initSsao(dev, ssaoSrc, fsVs_, mk);
 
-    // GTAO em meia resolucao (gtao.hlsl) e GI por sondas (gi_probes.hlsl). No OpenGL, ou se falharem, ficam o SSAO e o ambiente uniforme.
-    giReady_ = false;
+    // GTAO em meia resolucao (gtao.hlsl) e GI por sondas (ddgi_pass.hpp). No OpenGL, ou se falharem, ficam o SSAO e o ambiente uniforme.
     if (!gl) {
-      std::string aoSrc, giSrc;
-      rhi::PipelineDesc hp = render::fullscreenPipeline("", fsVs_, {}, "GiCB", {}, rhi::Format::RGBA16F);
+      std::string aoSrc;
       if (loadHlsl(hlslDir, "gtao.hlsl", aoSrc)) aoPass_.initGtao(dev, aoSrc, fsVs_, mk);
-      if (loadHlsl(hlslDir, "gi_probes.hlsl", giSrc)) {
-        rhi::ShaderDesc d = ssP; d.source = giSrc;
-        d.entry = "GiMain"; d.name = "giprobes.ps"; giPs_ = mk(d);
-        d.entry = "GiBlurH"; d.name = "giblurh.ps"; giBlurHPs_ = mk(d);
-        d.entry = "GiBlurV"; d.name = "giblurv.ps"; giBlurVPs_ = mk(d);
-        d.entry = "GiUpsample"; d.name = "giup.ps"; giUpPs_ = mk(d);
-        hp.ps = giPs_; hp.name = "giprobes"; hp.textureNames = {"GBuf"}; hp.storageNames = {"Probes"}; giPipe_ = dev.createPipeline(hp);
-        hp.ps = giBlurHPs_; hp.name = "giblurh"; hp.textureNames = {"GBuf", "GiHalf"}; hp.storageNames = {}; giBlurHPipe_ = dev.createPipeline(hp);
-        hp.ps = giBlurVPs_; hp.name = "giblurv"; hp.textureNames = {"GBuf", "GiHalf"}; hp.storageNames = {}; giBlurVPipe_ = dev.createPipeline(hp);
-        hp.ps = giUpPs_; hp.name = "giup"; hp.textureNames = {"GBuf", "GiHalf"}; hp.storageNames = {}; giUpPipe_ = dev.createPipeline(hp);
-        giCb_ = dev.createBuffer({sizeof(GiGPU), rhi::BufferUsage::Uniform, true}, nullptr);
-        giReady_ = !giPs_.isNull() && !giBlurHPs_.isNull() && !giBlurVPs_.isNull() && !giUpPs_.isNull() &&
-                   !giPipe_.isNull() && !giBlurHPipe_.isNull() && !giBlurVPipe_.isNull() && !giUpPipe_.isNull() && !giCb_.isNull();
-      }
       if (!aoPass_.gtaoReady()) debug().report("TOOL-W155", Severity::Warning, "GTAO indisponivel (gtao.hlsl nao carregou ou o pipeline falhou); usando o SSAO");
-      if (!giReady_) debug().report("TOOL-W156", Severity::Warning, "GI por sondas indisponivel (gi_probes.hlsl nao carregou ou o pipeline falhou); usando o ambiente uniforme");
 
-      if (dev.supportsCompute()) {   // GI por sondas na GPU (ddgi_pass.hpp)
+      if (dev.supportsCompute()) {
         const std::string dir = shaderDir + "/lightprism/Rt/Ddgi2";
         render::DdgiPass::Sources src;
         if (loadHlsl(dir, "DdgiClear.compute.hlsl", src.clear) && loadHlsl(dir, "DdgiTrace.compute.hlsl", src.trace) &&
@@ -497,7 +472,7 @@ public:
           if (rays && !loadHlsl(dir, "DdgiTraceDxr.compute.hlsl", src.traceRays)) src.traceRays.clear();
           ddgi_.init(dev, src, fsVs_, mk);
         }
-        if (!ddgi_.ready()) debug().report("TOOL-W156", Severity::Warning, "GI por sondas na GPU indisponivel (shaders em " + dir + "); usando as sondas da CPU");
+        if (!ddgi_.ready()) debug().report("TOOL-W156", Severity::Warning, "GI por sondas indisponivel (shaders em " + dir + "); usando o ambiente uniforme");
       }
     }
 
@@ -983,11 +958,10 @@ public:
     sunBeams_ = fr.volSunOn || !fr.volWindows.empty();
     ssaoOn_ = fr.ssaoOn;
     aoMethod_ = std::clamp(fr.aoMethod, 0, 1);
-    updateProbeGi(view, proj);
     updateDdgi2();
-    if (giOn_ || ddgi2On_) rtGi_ = false;   // as sondas ja trazem o ceu e a luz rebatida: somar a GI por raio contaria a mesma luz duas vezes
+    if (ddgi2On_) rtGi_ = false;   // as sondas ja trazem o ceu e a luz rebatida: somar a GI por raio contaria a mesma luz duas vezes
     // AO por raio so quando nada mais faz AO: GTAO/SSAO ou as sondas ja escurecem os cantos (os mesmos raios seriam pagos duas vezes).
-    rtAoSkipped_ = rtAo_ && (ssaoOn_ || giOn_ || ddgi2On_);
+    rtAoSkipped_ = rtAo_ && (ssaoOn_ || ddgi2On_);
     if (rtAoSkipped_) rtAo_ = false;
     if (gtaoActive()) aoPass_.updateGtao(*dev_, fr.gtao, proj, w_, h_);
     else if (ssaoOn_) aoPass_.updateSsao(*dev_, fr.ssao, proj, w_, h_);
@@ -1009,9 +983,8 @@ public:
   bool ddgi2WarmingUp() const { return ddgi_.warmingUp(); }
   void setDdgi2Params(const Ddgi2Settings& s) { ddgi_.configure(s); }
   const render::DdgiPass& ddgi() const { return ddgi_; }
-  // GI por sondas (gi_probes.hpp / DDGI 2.0). `fresh` = grade nova da thread das sondas, ou nullptr para seguir com a ultima. Chamar antes de setLighting.
-  bool probeGiAvailable() const { return ddgi_.ready() || giReady_; }
-  bool probeGiActive() const { return ddgi2On_ || giOn_; }
+  bool probeGiAvailable() const { return ddgi_.ready(); }
+  bool probeGiActive() const { return ddgi2On_; }
   bool rtGiActive() const { return rtGi_; }
   bool rtAoActive() const { return rtAo_; }               // estado efetivo (apos a regra de AO duplicado)
   bool rtAoSkipped() const { return rtAoSkipped_; }       // RT AO pedido mas desligado por SSAO/GTAO ou GI por sondas
@@ -1022,29 +995,8 @@ public:
   bool gtaoActive() const { return ssaoOn_ && aoMethod_ == 0 && aoPass_.gtaoReady(); }
   bool ssaoActive() const { return ssaoOn_; }   // oclusao de tela ligada: GTAO ou SSAO
   bool gtaoAvailable() const { return aoPass_.gtaoReady(); }
-  // Desliga o GI so neste quadro, mantendo a grade ja recebida (vista isolada do Mesh Editor; a Scene religa no quadro dela).
-  void suspendProbeGi() { giWanted_ = false; ddgi_.suspend(); }
-  // `minAmbient` (0..1) = parte do ambiente da cena que fica em qualquer lugar.
-  void setProbeGi(bool on, f32 intensity, const GiPublished* fresh, f32 minAmbient = 0.f, const ProbeGiQualityParams& quality = {}) {
-    giWanted_ = on && giReady_;
-    giIntensity_ = std::clamp(intensity, 0.f, 8.f); giMinAmbient_ = std::clamp(minAmbient, 0.f, 1.f);
-    giGrid_.extra[0] = quality.wallMaskStrict;
-    giGrid_.extra[1] = quality.visSharpness;
-    giGrid_.extra[2] = quality.normalBiasScale;
-    giGrid_.extra[3] = quality.viewBiasScale;
-    giGrid_.dim[3] = static_cast<u32>(frame_);
-    if (!on) { giHas_ = false; return; }   // ao religar, espera uma grade nova: a antiga pode ser de outra cena
-    if (!giReady_ || !fresh || fresh->packed.empty()) return;
-    const size_t rows = fresh->packed.size() / 4;
-    // Storage + dynamic=true (USAGE_DYNAMIC + MAP_DISCARD): evita UpdateBuffer sincrono e barreira D3D12 a cada ~20 ms.
-    if (!ensureBuffer(giBuf_, giCap_, rows, 16, rhi::BufferUsage::Storage, true)) { giHas_ = false; return; }
-    dev_->updateBuffer(giBuf_, fresh->packed.data(), rows * 16);
-    LightPrism::Rt::ProbeGridDesc d; d.spacing = fresh->spacing; d.TightVisibility();   // os mesmos recuos da CPU
-    giGrid_.cam[3] = d.surfaceBias; giGrid_.fwd[3] = d.viewBias; giGrid_.params[2] = d.maxVisSigma;
-    giGrid_.grid[0] = fresh->origin.x; giGrid_.grid[1] = fresh->origin.y; giGrid_.grid[2] = fresh->origin.z; giGrid_.grid[3] = fresh->spacing;
-    giGrid_.dim[0] = fresh->nx; giGrid_.dim[1] = fresh->ny; giGrid_.dim[2] = fresh->nz;
-    giHas_ = true;
-  }
+  // Desliga o GI so neste quadro, mantendo as sondas ja tracadas (vista isolada do Mesh Editor; a Scene religa no quadro dela).
+  void suspendProbeGi() { ddgi_.suspend(); }
   // A luz volumetrica roda neste quadro (ha feixe de sol, janela ou luz local); usado pelo selftest.
   bool volumetricActive() const { return volOn_; }
   // ---- RT preguicoso (Q-023) ----
@@ -2054,7 +2006,7 @@ public:
     const bool sunVisWanted = sunVisActive_;
     softReady_ = false; bool aoReady = false;
     const bool sssWanted = sssFrame();
-    if (ssaoOn_ || softWanted || ssrOn_ || sunVisWanted || rtScreenWanted || volOn_ || mvOn_ || giOn_ || ddgi2On_ || sssWanted) {   // o SSR, o RT, o SSS, o DDGI2, a luz volumetrica e a velocidade tambem precisam do GBuf deste quadro
+    if (ssaoOn_ || softWanted || ssrOn_ || sunVisWanted || rtScreenWanted || volOn_ || mvOn_ || ddgi2On_ || sssWanted) {   // o SSR, o RT, o SSS, o DDGI2, a luz volumetrica e a velocidade tambem precisam do GBuf deste quadro
       planQueuedBatches(renderQueues_.prepass, prepassItemsScratch_, prepassPlan_, [&](u32 index) {
         return BatchItem{reinterpret_cast<u64>(draws_[index].mesh), 0u};
       }, 4096);
@@ -2100,8 +2052,7 @@ public:
       if (mvOn_) runMotionVectors(view, proj, vp);   // velocidade logo apos o prepasso (usa o GBuf e o depth dele)
       if (sunVisWanted) { GpuZoneScope z(dev_, "sunvis"); dispatchSunVis(view); }   // visibilidade do sol por raio, logo apos o prepasso
 
-      if (ddgi2On_) giTex_ = runDdgi2(view, proj);
-      else giTex_ = giOn_ ? runProbeGi() : rhi::TextureId{kNullHandle};
+      giTex_ = ddgi2On_ ? runDdgi2(view, proj) : rhi::TextureId{kNullHandle};
       if (ssaoOn_) {   // sem GTAO (OpenGL) ou com SSAO escolhido (aoMethod_ == 1): SSAO em resolucao cheia
         const bool gtao = gtaoActive();
         GpuZoneScope gpuZone(dev_, gtao ? "gtao" : "ssao");   // calculo + borrao (o prepasso fica fora)
@@ -4002,39 +3953,7 @@ private:
     render::drawFullscreen(*dev_, screenTri(), target, {}, pipe, {cb}, texs, storage, stat);
   }
 
-  // Parametros da GI por sondas deste quadro. Dentro de uma Indirect Light Probe posta pelo usuario, vale a sonda dele (pelo peso dela).
-  void updateProbeGi(const Mat4& view, const Mat4& proj) {
-    const f32 weight = indirectOn_ ? 1.f - indirectWeight_ : 1.f;
-    giOn_ = giWanted_ && giHas_ && !cam_.ortho && !gbuf_.isNull() && weight > 0.f;
-    if (!giOn_) return;
-    GiGPU g = giGrid_;
-    auto set = [](f32 (&d)[4], const Vec3& v) { d[0] = v.x; d[1] = v.y; d[2] = v.z; };
-    set(g.cam, cam_.eye);
-    set(g.right, Vec3{view.m[0][0], view.m[1][0], view.m[2][0]} * (1.f / proj.m[0][0])); g.right[3] = static_cast<f32>(w_);
-    set(g.up, Vec3{view.m[0][1], view.m[1][1], view.m[2][1]} * (1.f / proj.m[1][1])); g.up[3] = static_cast<f32>(h_);
-    set(g.fwd, Vec3{-view.m[0][2], -view.m[1][2], -view.m[2][2]});   // a linha 2 da vista aponta para tras
-    g.dim[3] = static_cast<u32>(frame_);
-    g.params[0] = giIntensity_; g.params[1] = weight * (1.f - giMinAmbient_);
-    dev_->updateBuffer(giCb_, &g, sizeof g);
-  }
-
-  // Le a grade em meia resolucao e amplia. Nulo se um alvo nao pode ser criado: o quadro sai com o ambiente uniforme.
-  rhi::TextureId runProbeGi() {
-    const u32 hw = std::max(1u, w_ / 2), hh = std::max(1u, h_ / 2);
-    const rhi::TextureId half = cachedTarget(giHalfLru_, hw, hh, rhi::Format::RGBA16F, false),
-                         blur = cachedTarget(giBlurLru_, hw, hh, rhi::Format::RGBA16F, false),
-                         full = cachedTarget(giLru_, w_, h_, rhi::Format::RGBA16F, false);
-    if (half.isNull() || full.isNull()) return kNullHandle;
-    GpuZoneScope gpuZone(dev_, "probe_gi");
-    fullscreenPass(half, giPipe_, giCb_, {gbuf_}, giBuf_);
-    if (!blur.isNull() && !giBlurHPipe_.isNull() && !giBlurVPipe_.isNull()) {
-      fullscreenPass(blur, giBlurHPipe_, giCb_, {gbuf_, half});
-      fullscreenPass(half, giBlurVPipe_, giCb_, {gbuf_, blur});
-    }
-    fullscreenPass(full, giUpPipe_, giCb_, {gbuf_, half});
-    return full;
-  }
-
+  // Dentro de uma Indirect Light Probe posta pelo usuario vale a sonda dele, pelo peso dela.
   void updateDdgi2() {
     const f32 weight = indirectOn_ ? 1.f - indirectWeight_ : 1.f;
     ddgi2On_ = ddgi_.wanted() && !cam_.ortho && !gbuf_.isNull() && weight > 0.f;
@@ -4057,15 +3976,7 @@ private:
     render::PassStats& stat = passStats(render::RenderPassId::ProbeGi);
     const f32 weight = indirectOn_ ? 1.f - indirectWeight_ : 1.f;
     if (!ddgi_.run(*dev_, ddgiScene(), {view, proj, cam_.eye, w_, h_, weight, frame_, gbuf_}, half, screenTri(), &stat)) { passFailed(render::RenderPassId::ProbeGi); return kNullHandle; }
-    if (!blur.isNull() && !giBlurHPipe_.isNull() && !giBlurVPipe_.isNull() && !giCb_.isNull()) {
-      GiGPU bg{};
-      bg.right[3] = static_cast<f32>(w_);
-      bg.up[3] = static_cast<f32>(h_);
-      dev_->updateBuffer(giCb_, &bg, sizeof bg);
-      fullscreenPass(blur, giBlurHPipe_, giCb_, {gbuf_, half}, kNullHandle, &stat);
-      fullscreenPass(half, giBlurVPipe_, giCb_, {gbuf_, blur}, kNullHandle, &stat);
-    }
-    ddgi_.upsample(*dev_, gbuf_, half, full, screenTri(), &stat);
+    ddgi_.resolve(*dev_, gbuf_, half, blur, full, screenTri(), &stat);
     return full;
   }
 
@@ -4212,7 +4123,7 @@ private:
     for (auto* h : {&sssProfilesBuf_, &defGbufVs_, &defGbufVsEm_, &defGbufPs_, &defLightPs_, &defGbufPipe_, &defGbufDsPipe_, &defGbufEmPipe_, &defGbufEmDsPipe_, &defLightPipe_, &defFrameCb_, &defFwdInstBuf_, &frameCb_, &objCb_, &identityInstBuf_, &instBuf_, &transInstBuf_, &shadowInstBuf_, &prepassInstBuf_, &shCb_, &csmCb_, &iblCb_, &pointCb_, &brdfTex_, &shDepth_, &pointDepth_, &pipe_, &shPipe_, &shDsPipe_, &ptPipe_, &pointClearPipe_, &vs_, &ps_, &legacyVs_, &legacyPs_, &shVs_, &shPs_, &ptVs_, &ptPs_, &pointClearPs_,
                     &prePipe_, &fsVb_, &fsIb_, &preVs_, &prePs_, &fsVs_, 
                     &transPipe_, &pipeDs_, &transPipeDs_,
-                    &giPs_, &giBlurHPs_, &giBlurVPs_, &giUpPs_, &giPipe_, &giBlurHPipe_, &giBlurVPipe_, &giUpPipe_, &giCb_, &giBuf_, &giZero_,
+                    &giZero_,
                     &skyPs_, &skyPipe_, &skyCb_, &sunVisCs_, &sunVisPipe_, &sunVisCb_, &sunVisBuf_, &sunVisCopyPs_, &sunVisCopyPipe_,
                     &rtReflCs_, &rtReflPipe_, &rtReflCb_, &rtReflBuf_, &rtReflCompPs_, &rtReflCompPipe_, &rtInstBuf_, &rtLightsBuf_,
                     &lpRtCs_, &lpRtPipe_, &lpBvhNodes_, &lpBvhVerts_, &lpBvhMats_, &lpTlasNodes_, &lpInst_, &lpEmBuf_}) if (!h->isNull()) { dev_->destroy(*h); *h = kNullHandle; }
@@ -4228,7 +4139,7 @@ private:
     rtReflCap_ = 0; rtInstCap_ = 0; rtInstSig_ = 0; rtLightsCap_ = 0; lpBvhNodesCap_ = lpBvhVertsCap_ = lpBvhMatsCap_ = lpTlasCap_ = lpInstCap_ = 0; lpTwoLevel_ = false; lpBlasGen_ = 0; lpMirrorNodes_.clear(); lpMirrorVerts_.clear(); lpMirrorMats_.clear(); lpMirrorTlas_.clear(); lpMirrorInst_.clear(); lpEmCap_ = lpEmCount_ = 0; lpEmTotalPower_ = 0.f; rtLocalLightCount_ = 0; rtInstCpu_.clear(); rtLightsCpu_.clear();
     partLight_ = {}; pdraws_.clear(); emiBatches_.clear(); sssMasks_.clear(); framePlanWarned_ = false; failedPasses_ = 0u;
     defReady_ = false; defWarned_ = false; defFwdInstCap_ = 0; defFwdQueue_.clear(); defFwdInstCpu_.clear(); renderPath_ = RenderPath::ForwardPlus;
-    giReady_ = giWanted_ = giHas_ = giOn_ = false; aoMethod_ = 0; giCap_ = 0; giTex_ = kNullHandle;
+    aoMethod_ = 0; giTex_ = kNullHandle;
     ddgi_.release(*dev_); ddgi2On_ = false;
     lpTlasCount_ = ddgiPointCount_ = ddgiSpotCount_ = 0u;
     postFxOn_ = false; postFxApplied_ = false;
@@ -4495,17 +4406,7 @@ private:
   u32 mirrorInstCap_[kMaxMirrors] = {};
   Mat4 mirrorVp_[kMaxMirrors];
   bool mirrorActive_[kMaxMirrors] = {};
-  // GI por sondas (gi_probes.hlsl; GiGPU = cbuffer GiCB).
   int aoMethod_ = 0;
-  struct GiGPU { f32 cam[4], right[4], up[4], fwd[4], grid[4]; u32 dim[4]; f32 params[4], extra[4]; };
-  static_assert(sizeof(GiGPU) == 128, "layout do cbuffer GiCB");
-  bool giReady_ = false, giWanted_ = false, giHas_ = false, giOn_ = false;
-  f32 giIntensity_ = 1.f, giMinAmbient_ = 0.f;
-  GiGPU giGrid_{};                      // parte fixa da grade atual; a camera entra a cada quadro
-  rhi::ShaderId giPs_, giBlurHPs_, giBlurVPs_, giUpPs_;
-  rhi::PipelineId giPipe_, giBlurHPipe_, giBlurVPipe_, giUpPipe_;
-  rhi::BufferId giCb_, giBuf_;
-  u32 giCap_ = 0;
   rhi::TextureId giTex_, giZero_;       // GiMap deste quadro (do cache de alvos) e a textura zerada
   render::DdgiPass ddgi_;               // GI por sondas na GPU
   u32 failedPasses_ = 0;                // um bit por RenderPassId ja avisado

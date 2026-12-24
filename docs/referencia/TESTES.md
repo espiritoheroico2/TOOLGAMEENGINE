@@ -33,6 +33,10 @@ CPU (`ctest -j 3`) junto com o autoteste do editor; depois GPU/janela (`-j 1`). 
 
 Histórico: `out/test_history.json` (fora do git), 10 últimas execuções por teste. Logs e XML: `out/testes_logs/`. No completo, o autoteste é um processo só: se falhar, todas as partes ficam marcadas como falha.
 
+## Roteiro de cliques para capturas
+
+`ToolEditor.exe --script arquivo.txt --frames N --screenshot saida.ppm` repete entradas por quadro. Cada linha: `<quadro> move|down|up <x> <y>` ou `<quadro> key <tecla>` (nome da SDL, como `Delete`, `F1`, `Return`). Use uma cópia do projeto.
+
 ## Limites
 
 - A escolha é **por caminho de arquivo**, não por dependência real. Uma mudança pode quebrar um teste que o rápido não rodou. Por isso o completo é obrigatório ao fechar uma feature.

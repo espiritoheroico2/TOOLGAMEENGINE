@@ -61,6 +61,24 @@ int main() {
     Check(!f.dragging() && f.position().x == before.x && f.position().y == before.y, "X: nao arrasta a janela");
   }
 
+  // 3b. Encaixada, o cabecalho e uma aba: o X vale onde aparece, e a borda direita da janela nao fecha nada.
+  {
+    wf::Frame f;
+    const ToolEngine::SpriteUi::Rect dock{{100.f, 50.f}, {600.f, 400.f}};
+    f.placeIn(1280.f, 800.f, dock);
+    const auto seen = SW::WindowFrameButtonRect(f.rect(), f.metrics(), true, SW::WindowFrameButton::Close);
+    const auto ghost = SW::WindowFrameButtonRect(f.rect(), f.metrics(), false, SW::WindowFrameButton::Close);
+    const auto ghostMin = SW::WindowFrameButtonRect(f.rect(), f.metrics(), false, SW::WindowFrameButton::Minimize);
+    Check(f.buttonAt(Center(seen)) == wf::Event::Close, "encaixada: o X visivel fecha");
+    Check(f.buttonAt(Center(ghost)) == wf::Event::None, "encaixada: a borda direita nao fecha");
+    Check(f.buttonAt(Center(ghostMin)) == wf::Event::None && !f.minimized(), "encaixada: nao ha minimizar escondido");
+    f.fitTitle(160.f);   // titulo longo: a aba cresce e o X fica depois do texto
+    const auto moved = SW::WindowFrameButtonRect(f.rect(), f.metrics(), true, SW::WindowFrameButton::Close);
+    Check(moved.position.x >= f.titleTextX() + 160.f, "encaixada: titulo longo nao encosta no X");
+    f.fitTitle(20.f);
+    Check(f.metrics().tabWidth == SW::WindowFrameMetrics{}.tabWidth, "encaixada: titulo curto usa a largura padrao");
+  }
+
   // 4. Grip arrasta a janela; o movimento segue o ponteiro e soltar encerra o arraste.
   {
     wf::Frame f;

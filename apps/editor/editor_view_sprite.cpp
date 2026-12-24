@@ -43,7 +43,12 @@ std::string spriteDocRel(Editor& ed) {
 
 // Copia editavel da pintura lida do ARQUIVO (loadImageFile): a textura da biblioteca pode estar comprimida (BC1/BC3) e
 // pintar sobre ela estragaria o PNG. Falha lembrada por 1 s para nao reler o disco todo quadro.
+// Antes de ler, a gaveta: a pintura nao salva da imagem anterior fica guardada e a de `rel`, se houver, volta.
 bool loadSpritePaintSource(Editor& ed, const std::string& rel, const std::string& full) {
+  if (editor::sprite_paint::reopen(ed.spritePaint, ed.spritePaintShelf, rel)) {
+    ed.statusLine = "Unsaved painting restored: " + rel;
+    return true;
+  }
   static std::string failedRel;
   static std::chrono::steady_clock::time_point failedAt;
   if (failedRel == rel && std::chrono::steady_clock::now() - failedAt < std::chrono::seconds(1)) return false;

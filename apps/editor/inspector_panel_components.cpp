@@ -417,7 +417,8 @@ const char* InspectorPanel::resourceLabel(int id) {
         "Physics body (Newtoon)", "Tool: Jump", "Tool: Move", "Tool: Follow Target", "Tool: Spin", "Tool: On Collision",
         "Mesh (cube)", "Point Light", "Camera", "Audio Source", "ToolObject Script",
         "Canvas (game UI)", "Voxel chunk (blocks)", "Tools (all)", "Global Light", "Particle FX", "SolidBody (static rigid)", "Indirect Light Probe",
-        "Sprite", "Rigidbody 2D", "Light Window (sun beam)", "Animator (.toolanim)", "Rig (.toolrig)"};
+        "Sprite", "Rigidbody 2D", "Light Window (sun beam)", "Animator (.toolanim)", "Rig (.toolrig)",
+        "Joint", "Vehicle Engine", "Wheel", "Ragdoll"};
     const std::size_t i = static_cast<std::size_t>(id);
     return i < std::size(names) ? names[i] : "";
 }
@@ -774,7 +775,7 @@ void InspectorPanel::scriptVariables() {
     }
 }
 
-void InspectorPanel::refField(const char* name, char* buf, std::size_t cap, const char* types) {
+void InspectorPanel::refField(const char* name, char* buf, std::size_t cap, const char* types, std::function<void()> onClear) {
     constexpr float kClearW = 22.f;
     const float fy = y_, fw = ctrlW_ - kClearW - 4.f;
     label(y_, name);
@@ -787,7 +788,8 @@ void InspectorPanel::refField(const char* name, char* buf, std::size_t cap, cons
         const bool empty = !buf[0];
         canvas_.addText(ctrlX_ + 6.f, fy + 5.f, empty ? T("None (drag here)") : buf, Metrics::kFont, empty ? theme_.textDim : theme_.text, fw - 10.f);
     }
-    button(ctrlX_ + fw + 4.f, "x", [buf] { buf[0] = '\0'; }, kClearW);
+    if (!onClear) onClear = [buf] { buf[0] = '\0'; };
+    button(ctrlX_ + fw + 4.f, "x", std::move(onClear), kClearW);
     dropZone(rect(ctrlX_, fy, fw, Metrics::kRowH), types, [buf, cap](const std::string& d) {
         std::snprintf(buf, cap, "%s", d.c_str());
     });

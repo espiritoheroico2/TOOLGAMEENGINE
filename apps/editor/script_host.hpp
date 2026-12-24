@@ -6,6 +6,7 @@
 #pragma once
 #include "tool/core/log.hpp"
 #include "tool/core/native_script_api.hpp"
+#include "script_keys.hpp"
 #include "script_watchdog.hpp"
 #include "tool/debug/debug.hpp"
 
@@ -169,7 +170,10 @@ inline bool compileCppToDll(const std::string& source, const std::string& cacheT
   std::error_code ec;
   const std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "ToolEngine_CppScripts";
   std::filesystem::create_directories(cacheDir, ec);
-  const std::string key = hex64(scriptSourceHash(source));
+  const std::filesystem::path incDir = findEngineIncludeDir();
+  std::ifstream layer(incDir / "tool" / "core" / "script.hpp", std::ios::binary);
+  std::stringstream layerText; layerText << layer.rdbuf();   // mudanca no script.hpp tambem tem de recompilar
+  const std::string key = hex64(scriptSourceHash(source + layerText.str()));
   dllOut = cacheDir / ("script_" + key + ".dll");
   if (std::filesystem::exists(dllOut, ec) && std::filesystem::file_size(dllOut, ec) > 0) return true;
 
@@ -182,7 +186,6 @@ inline bool compileCppToDll(const std::string& source, const std::string& cacheT
     if (!out) { errMsg = "cannot write temp C++ script source"; return false; }
     out << source;
   }
-  const std::filesystem::path incDir = findEngineIncludeDir();
   const std::string incFlag = incDir.empty() ? std::string() : (" /I\"" + incDir.string() + "\"");
   const std::string vcvars = findVcvars64Bat();
   {
@@ -224,9 +227,9 @@ inline bool compileCppToDll(const std::string& source, const std::string& cacheT
 
 class ScriptHost {
 public:
-  enum class CmdKind { Send, SetActive, Instantiate, Destroy, AddComp, RemoveComp, SetPos, SetRot, SetColor, SetMat };
+  enum class CmdKind { Send, SetActive, Instantiate, Destroy, AddComp, RemoveComp, SetPos, SetRot, SetColor, SetMat, SetVel, AddImpulse, Motor, Drive, Ragdoll, Fly };
   struct Cmd {
-    CmdKind kind; std::string a, b; bool flag = false; float delay = 0.f; float v[3] = {0.f, 0.f, 0.f};
+    CmdKind kind; std::string a, b; bool flag = false; float delay = 0.f; float v[4] = {0.f, 0.f, 0.f, 0.f};
   };
   struct InputState {
     std::vector<std::string> held, pressed; float mouseDx = 0.f, mouseDy = 0.f;
@@ -285,8 +288,8 @@ public:
   ScriptHost() = default;
   ScriptHost(const ScriptHost&) = delete;
   ScriptHost& operator=(const ScriptHost&) = delete;
-  // Sem stopScripts antes, o dono pode ja ter destruido o que lookup/exists capturam.
-  ~ScriptHost() { lookup = nullptr; exists = nullptr; close(); }
+  // Sem stopScripts antes, o dono pode ja ter destruido o que as funcoes ligadas capturam.
+  ~ScriptHost() { lookup = nullptr; exists = nullptr; readLoose = nullptr; readVehicle = nullptr; close(); }
 
   void open(const std::vector<Entry>& list) {
     close();
@@ -501,6 +504,8 @@ public:
   std::function<bool(const std::string&, float out[3])> lookup;
   uint32_t spawnSeq = 0;
   std::function<bool(const std::string&)> exists;
+  std::function<bool(const std::string&)> readLoose;                             // ragdoll solto?
+  std::function<bool(const std::string&, float&, float&, int&)> readVehicle;   // velocidade, rpm, marcha
   ScriptWatchdog* watchdog = nullptr;   // do Editor; avisa quando um script nao volta
 
   bool checkTarget(Inst* in, const std::string& name, const char* fn) {
@@ -541,24 +546,25 @@ private:
   static void cbLogInfo(void* h, const char* m) { if (m) tool::logInfo(std::string("[C++ Script] ") + m); (void)h; }
   static void cbLogWarn(void* h, const char* m) { if (auto* in = static_cast<Inst*>(h); in && in->host && m) in->host->warn(in, "TOOL-C010", m); }
   static void cbLogError(void* h, const char* m) { if (auto* in = static_cast<Inst*>(h); in && in->host && m) in->host->error(in, "TOOL-C011", m); }
+  static bool hasKey(Inst* in, const std::vector<std::string>& keys, const char* k) {
+    for (const std::string& s : keys) if (sameKeyName(s, k)) return true;
+    // Nome que nao existe nunca dispararia: o aviso sai uma vez, em vez de a tecla parecer quebrada.
+    if (!isScriptKey(k)) in->host->warn(in, "TOOL-S004", std::string("tecla '") + k + "' nao existe. Nomes aceitos: " + scriptKeyList(" "));
+    return false;
+  }
   static bool cbKeyDown(void* h, const char* k) {
     auto* in = static_cast<Inst*>(h);
-    if (!in || !in->host || !k) return false;
-    const std::string_view key(k);
-    for (const std::string& s : in->host->input.held) if (s == key) return true;
-    return false;
+    return in && in->host && k && hasKey(in, in->host->input.held, k);
   }
   static bool cbKeyPressed(void* h, const char* k) {
     auto* in = static_cast<Inst*>(h);
-    if (!in || !in->host || !k) return false;
-    const std::string_view key(k);
-    for (const std::string& s : in->host->input.pressed) if (s == key) return true;
-    return false;
+    return in && in->host && k && hasKey(in, in->host->input.pressed, k);
   }
   static void cbSendEvent(void* h, const char* target, const char* ev) {
     auto* in = static_cast<Inst*>(h);
     if (!in || !in->host || !target || !ev) return;
-    if (!in->host->checkTarget(in, target, "sendEvent")) return;
+    const std::string_view to(target);   // "*" (todos) e "tag:<tag>" sao grupos (Editor::sendEvent), nao nomes de objeto
+    if (to != "*" && to.rfind("tag:", 0) != 0 && !in->host->checkTarget(in, target, "sendEvent")) return;
     in->host->cmds.push_back({CmdKind::Send, target, ev});
   }
   static void cbSetActive(void* h, const char* target, bool on) {
@@ -584,6 +590,34 @@ private:
     if (!in || !in->host || !target) return;
     if (!in->host->checkTarget(in, target, "setRotation")) return;
     Cmd c{CmdKind::SetRot, target, ""}; c.v[0] = x; c.v[1] = y; c.v[2] = z;
+    in->host->cmds.push_back(std::move(c));
+  }
+  static void cbSetVel(void* h, const char* target, float x, float y, float z) { pushMotion(h, CmdKind::SetVel, "setVelocity", target, x, y, z); }
+  static void cbAddImpulse(void* h, const char* target, float x, float y, float z) { pushMotion(h, CmdKind::AddImpulse, "addImpulse", target, x, y, z); }
+  static void cbSetMotor(void* h, const char* target, float speed) { pushMotion(h, CmdKind::Motor, "setMotor", target, speed, 0.f, 0.f); }
+  static void cbDrive(void* h, const char* target, float throttle, float steer, float brake) { pushMotion(h, CmdKind::Drive, "drive", target, throttle, steer, brake); }
+  static void cbSetRagdoll(void* h, const char* target, bool loose) { pushMotion(h, CmdKind::Ragdoll, "setRagdoll", target, loose ? 1.f : 0.f, 0.f, 0.f); }
+  static void cbFly(void* h, const char* target, float throttle, float pitch, float roll, float yaw) {
+    pushMotion(h, CmdKind::Fly, "fly", target, throttle, pitch, roll, yaw);
+  }
+  static bool cbRagdollLoose(void* h, const char* target) {
+    auto* in = static_cast<Inst*>(h);
+    return in && in->host && in->host->readLoose && target && in->host->readLoose(target);
+  }
+  static bool cbVehicleState(void* h, const char* target, float* speed, float* rpm, int* gear) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !in->host->readVehicle || !target || !speed || !rpm || !gear) return false;
+    return in->host->readVehicle(target, *speed, *rpm, *gear);
+  }
+  static void pushMotion(void* h, CmdKind kind, const char* fn, const char* target, float x, float y, float z, float w = 0.f) {
+    auto* in = static_cast<Inst*>(h);
+    if (!in || !in->host || !target) return;
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || !std::isfinite(w)) {
+      in->host->warn(in, "TOOL-S006", std::string(fn) + ": valor NaN ou infinito ignorado");
+      return;
+    }
+    if (!in->host->checkTarget(in, target, fn)) return;
+    Cmd c{kind, target, ""}; c.v[0] = x; c.v[1] = y; c.v[2] = z; c.v[3] = w;
     in->host->cmds.push_back(std::move(c));
   }
   static void cbSetColor(void* h, const char* target, float r, float g, float b) {
@@ -641,6 +675,14 @@ private:
     in.ctx.lookupPos = &cbLookupPos;
     in.ctx.spawnCopy = &cbSpawnCopy;
     in.ctx.setMaterialValue = &cbSetMat;
+    in.ctx.setVelocity = &cbSetVel;
+    in.ctx.addImpulse = &cbAddImpulse;
+    in.ctx.setMotor = &cbSetMotor;
+    in.ctx.drive = &cbDrive;
+    in.ctx.setRagdoll = &cbSetRagdoll;
+    in.ctx.fly = &cbFly;
+    in.ctx.ragdollLoose = &cbRagdollLoose;
+    in.ctx.vehicleState = &cbVehicleState;
   }
 
   void launchBackgroundBuild(const std::string& source, const std::string& name) {

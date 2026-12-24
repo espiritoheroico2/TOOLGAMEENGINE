@@ -278,5 +278,14 @@ int main() {
     Check(msNew < msOld, "microbench: com cache mais rapido");
   }
 
+  {   // tamanho quebrado (o "-X" do gizmo usa 9,5): nenhum traco pode ficar com menos de 1 px, senao some na tela
+    TextAtlasSet fonts;
+    fonts.load(EDITOR_FONT_PATH, 1.f);
+    Canvas c(fonts);
+    bool whole = true;
+    for (float size = 8.f; size <= 24.f; size += 0.25f)
+      for (const auto& q : c.layout("-", size).quads) whole = whole && q.bounds.size.y >= 0.999f;
+    Check(whole, "o hifen do Canvas cobre um pixel inteiro em qualquer tamanho");
+  }
   return editor::tests::finish(gFailures);
 }

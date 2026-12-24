@@ -1,5 +1,5 @@
 // Leitura da grade de sondas de GI: espelha ProbeGrid::Irradiance (src/Rt/ProbeGrid.cpp). Os raios ficam na CPU (ProbeGrid::Update).
-// Compilado pela ToolEngine (assets/shaders/hlsl/gi_probes.hlsl) em D3D12 e Vulkan.
+// A ToolEngine nao usa mais esta grade: o GI dela e o DDGI (ddgi_sample.hlsl). Fica como parte da biblioteca.
 //
 // Antes do include: #define LP_PROBE_BUFFER <StructuredBuffer<uint4>> com o resultado de ProbeGrid::PackGpu, 20 uint4 por sonda:
 //   linha 0: x = flags(16) | offX(16), y = offY | offZ, z e w = inicio da SH; linhas 1..3: resto dos 27 coeficientes (meia precisao);
