@@ -2,6 +2,7 @@
 // Aqui so se juntam os grupos, na ordem da lista; os textos ficam em help/. Topico novo: entre no arquivo do grupo.
 // O "id" e o que o icone "?" de cada janela abre. Marcacao e tipos em help/help_types.hpp.
 #pragma once
+#include "help/help_2d.hpp"
 #include "help/help_basics.hpp"
 #include "help/help_code.hpp"
 #include "help/help_examples.hpp"
@@ -18,6 +19,12 @@ inline const std::vector<HelpTopic>& helpTopics() {
     for (const auto& part : {helpBasicsTopics(), helpPhysicsTopics(), helpExampleTopics(), helpRenderingTopics(), helpWindowTopics(),
                              helpScriptTopics(), helpCodeTopics()})
       all.insert(all.end(), part.begin(), part.end());
+    // Os topicos 2D entram no fim do proprio grupo: a janela exige grupos contiguos.
+    for (const HelpTopic& topic : help2dTopics()) {
+      auto at = all.end();
+      while (at != all.begin() && std::string(std::prev(at)->group) != topic.group) --at;
+      all.insert(at == all.begin() ? all.end() : at, topic);
+    }
     return all;
   }();
   return t;

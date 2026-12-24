@@ -18,7 +18,7 @@
 #include "drs.hpp"          // resolucao dinamica (Q-013)
 #include "selection_style.hpp"
 #include "sprite_paint_store.hpp"   // pintura do Sprite Editor (camadas, undo, PNG) e pinturas nao salvas de outras imagens
-#include "sprite_anim.hpp"    // clipes de animacao, pontos nomeados e JSON do asset do sprite (Q-213)
+#include "sprite_document.hpp"    // clipes de animacao, pontos nomeados e JSON do asset do sprite (Q-213)
 #include "sprite_slicing.hpp" // recortes, pivo, colisor 2D, validacao e JSON do Sprite Editor (plano 53)
 #include "mesh_edit.hpp"      // operacoes 1.0 de malha, modificadores, UV, materiais e diagnostico (plano 53)
 #include "mesh_poly_select.hpp"
@@ -267,8 +267,7 @@ struct Editor {
   sprite_paint::Shelf spritePaintShelf;   // nao salvas de outras imagens
   sprite_slicing::SpriteSheetDoc spriteSheet;
   std::vector<sprite_slicing::SliceWarning> spriteWarnings;
-  // Q-213: clipes do sprite em edicao (gravados no <imagem>.sprite.json), selecao, ponto nomeado ativo e preview.
-  std::vector<sprite_anim::Clip> spriteClips;
+  sprite_doc::Document spriteDoc;   // o <imagem>.sprite.json em disco; os clipes moram em spriteSheet
   int spriteClip = -1, spriteClipFrame = -1, spriteActivePivot = 0;
   bool spriteOnion = false;
   sprite_anim::Player spritePreview;
@@ -1574,12 +1573,10 @@ struct Editor {
     // Dentro de <projeto>/Configs grava relativo ao projeto; fora, absoluto (config_preset::toStored).
     const std::string path = config_preset::toStored(project.root.string(), rawPath);
     if (name == sceneInfo.name) { sceneInfo.presetPath = path; return saveScene(); }
-    std::string text;
-    if (!readTextFile(project.scenePath(name), text)) { statusLine = "cannot read scene '" + name + "'"; return false; }
-    auto j = tool::Json::parse(text);
-    if (!j || !j->isObject()) { statusLine = "scene file is not valid JSON"; return false; }
+    auto j = readSceneJson(project.scenePath(name), &statusLine);
+    if (!j) return false;
     j->set("presetPath", path);
-    const bool ok = writeTextFile(project.scenePath(name), j->dump());
+    const bool ok = writeSceneText(project.scenePath(name), j->dump());
     statusLine = ok ? "Scene config set: " + name : "Failed to save scene";
     return ok;
   }
@@ -2059,7 +2056,7 @@ private:
     m.transmission = std::clamp(mr.transmission, 0.f, 1.f);
     if (mr.blendMode == 1 && m.alphaCutoff <= 0.f) m.alphaCutoff = 0.5f;
     m.opacity = defaults2d::blendOpacity(mr.blendMode, m.opacity, mr.shape == kSpriteShape);   // sprite mantem o alfa (Q-207e)
-    if (mr.shape == kSpriteShape) { m.alphaBlend = true; m.sortOrder = mr.sortOrder; }   // Q-213: passe transparente, alfa da imagem vale
+    if (mr.shape == kSpriteShape) { m.alphaBlend = true; m.sortOrder = mr.sortOrder; m.clampToRect = std::abs(mr.uvTiling[0]) <= 1.f && std::abs(mr.uvTiling[1]) <= 1.f; }   // Q-213: passe transparente, alfa da imagem vale
     if (m.transmission > 0.01f && m.opacity >= 0.999f) m.opacity = 0.96f;
     if (ma) { applyMaterialAsset(m, *ma); m.shaderMode = material_asset::shaderModeOf(ma->shader); }
     bool bakedApplied = false;

@@ -14,6 +14,7 @@
 #include "help_content.hpp"
 #include "export.hpp"
 #include "selftest_p1.hpp"
+#include "selftest_sprite_document.hpp"
 
 namespace editor {
 
@@ -429,6 +430,7 @@ void selfTestContent(SelfTestContext& t) {
     check(!qCrop.empty() && nearRgb(pxAt(qCrop.data(), 32, 32), 30, 30, 220),
           "sprite software: uvTiling/uvOffset crops spritesheet cell");
   }
+  runSpriteDocumentChecks(ed, check);
 }
 
 } // namespace editor

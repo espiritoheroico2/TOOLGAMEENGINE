@@ -65,6 +65,14 @@ struct Case {
   bool bloom = false, glow = false, volumetric = false, fxaa = false, ssr = false, sss = false, fsr = false;
   Ao ao = Ao::Off;
   PostFx fx{};
+  // Passes que ainda moram no renderizador (plano 03, etapa 1): cada um tem foto antes de sair de la.
+  bool sunShadow = true, lampShadow = false, shadowCache = false, mirror = false, sky = false, deferred = false, resize = false;
+  bool probes = false;
+  enum class Motion { Off, Still, Object, Camera } motion = Motion::Off;   // a foto e a velocidade, nao a cor
+  bool rtSun = false, rtRefl = false, rtGi = false, rtAo = false, rtLamp = false, temporal = false;
+  int rtBackend = 2, rtScale = 0;       // 1 = BVH da Light Prism, 2 = DXR/RayQuery, 3 = hibrido
+  bool same = false;                    // true = tem de sair IGUAL a `versus` (cache e volta de tamanho nao mudam a imagem)
+  bool rt() const { return rtSun || rtRefl || rtGi || rtAo || rtLamp; }
 };
 
 PostFx post(void (*edit)(PostFx&)) { PostFx f; f.enabled = true; edit(f); return f; }
@@ -91,12 +99,100 @@ std::vector<Case> cases() {
       one("ssr", [](Case& c) { c.ssr = true; }),
       one("sss", [](Case& c) { c.sss = true; }),
       one("fsr1", [](Case& c) { c.fsr = true; }),
+      one("sem_sombra_do_sol", [](Case& c) { c.sunShadow = false; }),
+      one("sombra_pontual", [](Case& c) { c.lampShadow = true; }),
+      one("sombras_do_cache", [](Case& c) { c.lampShadow = c.shadowCache = true; c.versus = "sombra_pontual"; c.same = true; }),
+      one("espelho", [](Case& c) { c.mirror = true; }),
+      one("ceu", [](Case& c) { c.sky = true; }),
+      one("diferido", [](Case& c) { c.deferred = true; }),
+      one("tamanho_vai_e_volta", [](Case& c) { c.resize = true; c.same = true; }),
+      one("velocidade_parada", [](Case& c) { c.motion = Case::Motion::Still; }),
+      one("velocidade_objeto", [](Case& c) { c.motion = Case::Motion::Object; c.versus = "velocidade_parada"; }),
+      one("velocidade_camera", [](Case& c) { c.motion = Case::Motion::Camera; c.versus = "velocidade_parada"; }),
+      one("sondas_gi", [](Case& c) { c.probes = true; }),
+      one("rt_sol", [](Case& c) { c.rtSun = true; c.versus = "sem_sombra_do_sol"; }),
+      one("rt_reflexo", [](Case& c) { c.rtRefl = true; }),
+      one("rt_gi", [](Case& c) { c.rtGi = true; }),
+      one("rt_ao", [](Case& c) { c.rtAo = true; }),
+      one("rt_luz_local", [](Case& c) { c.rtLamp = true; }),
+      one("rt_junto_meia_temporal", [](Case& c) { c.rtSun = c.rtRefl = c.rtGi = c.rtAo = c.temporal = true; c.rtScale = 1; }),
+      one("lp_reflexo", [](Case& c) { c.rtRefl = true; c.rtBackend = 1; }),
+      one("lp_gi", [](Case& c) { c.rtGi = true; c.rtBackend = 1; }),
+      one("lp_ao", [](Case& c) { c.rtAo = true; c.rtBackend = 1; }),
+      one("lp_junto_meia_temporal", [](Case& c) { c.rtRefl = c.rtGi = c.rtAo = c.temporal = true; c.rtBackend = 1; c.rtScale = 1; }),
+      one("hibrido", [](Case& c) { c.rtRefl = c.rtGi = c.rtAo = true; c.rtBackend = 3; }),
       one("tudo", [](Case& c) {
         c.bloom = c.glow = c.volumetric = c.fxaa = c.ssr = c.sss = c.fsr = true; c.ao = Ao::Gtao;
         c.fx = post([](PostFx& f) { f.exposure = -0.2f; f.contrast = 1.15f; f.saturation = 1.3f; f.vignette = 0.5f; f.sharpen = 0.4f; f.chromatic = 0.5f;
                                     f.grain = 0.2f; f.grainSeed = 7; f.filterColor[2] = 0.6f; f.filterStrength = 0.3f; f.bw = 0.2f; f.crossStyle = 1; });
       }),
   };
+}
+
+// A mesma cena para a BVH da Light Prism: no editor quem monta e o proprio editor.
+struct RtScene {
+  std::vector<LightPrism::Rt::Triangle> tris;
+  std::vector<RtInstInfo> info;
+  void add(const Mesh& m, const Mat4& w, const Material& mat) {
+    for (size_t i = 0; i + 2 < m.idx.size(); i += 3) {
+      LightPrism::Vec3 p[3];
+      for (size_t k = 0; k < 3; ++k) { const Vec3 v = w.transformPoint(m.pos[m.idx[i + k]]); p[k] = {v.x, v.y, v.z}; }
+      tris.push_back({p[0], p[1], p[2]});
+      RtInstInfo t{};
+      t.albedoRough[0] = mat.albedo.x; t.albedoRough[1] = mat.albedo.y; t.albedoRough[2] = mat.albedo.z; t.albedoRough[3] = mat.roughness;
+      t.emissiveMetal[0] = mat.emissive.x; t.emissiveMetal[1] = mat.emissive.y; t.emissiveMetal[2] = mat.emissive.z; t.emissiveMetal[3] = mat.metallic;
+      info.push_back(t);
+    }
+  }
+  void upload(GpuRenderer& gpu) const {
+    LightPrism::Rt::Bvh bvh; bvh.Build(tris);
+    const LightPrism::Rt::FlatBvh flat = LightPrism::Rt::ExportFlat(bvh);
+    std::vector<RtInstInfo> leaf(flat.triIndex.size());
+    for (size_t k = 0; k < leaf.size(); ++k) leaf[k] = info[flat.triIndex[k]];
+    gpu.setLightPrismBvh(flat, leaf, 1u);
+  }
+};
+
+// Velocidade em pixels -> cor: 128 = parado, 8 niveis por pixel.
+bool shootMotion(rhi::IDevice& dev, const GpuRenderer& gpu, Image& out) {
+  std::vector<float> rg;
+  if (gpu.motionTexture().isNull() || !dev.readTextureRg16f(gpu.motionTexture(), rg, out.w, out.h) || rg.size() < static_cast<size_t>(out.w) * out.h * 2) return false;
+  out.rgb.assign(static_cast<size_t>(out.w) * out.h * 3, 128);
+  const float size[2] = {static_cast<float>(out.w), static_cast<float>(out.h)};
+  for (size_t i = 0; i < static_cast<size_t>(out.w) * out.h; ++i)
+    for (size_t k = 0; k < 2; ++k) out.rgb[i * 3 + k] = static_cast<u8>(std::clamp(128.f + 8.f * rg[i * 2 + k] * size[k], 0.f, 255.f));
+  return true;
+}
+
+// "" = a API tem o que o caso pede.
+std::string missing(rhi::IDevice& dev, const GpuRenderer& gpu, const Case& c) {
+  if (c.ao == Ao::Gtao && !gpu.gtaoAvailable()) return "gtao";
+  if (c.sss && !gpu.sssAvailable()) return "sss";
+  if (c.fxaa && !gpu.fxaaReady()) return "fxaa";
+  if (c.fx.active() && !gpu.postFxReady()) return "postfx";
+  if (c.fsr && !gpu.fsr1Available()) return "fsr1";
+  if (c.ssr && debug().hasCode("TOOL-W150")) return "ssr";
+  if (c.sky && !gpu.skyboxAvailable()) return "ceu";
+  if (c.probes && !gpu.ddgi2Available()) return "sondas";
+  if (c.motion != Case::Motion::Off && !gpu.persistentSupported()) return "velocidade";
+  if (c.rt() && c.rtBackend != 1 && !dev.supportsRayTracing()) return "ray tracing da placa";
+  if (c.rt() && c.rtBackend != 2 && !gpu.rtLightPrismReady()) return "ray tracing da Light Prism";
+  return {};
+}
+
+LightingSettings settingsOf(const Case& c) {
+  LightingSettings s;
+  s.rayTracing = c.rt();
+  s.rtShadows = c.rtSun; s.rtReflections = c.rtRefl; s.rtGi = c.rtGi; s.rtAo = c.rtAo; s.rtLocalShadows = c.rtLamp;
+  s.rtBackend = c.rtBackend; s.rtScale = c.rtScale; s.rtTemporal = c.temporal;
+  s.probeGi = c.probes;
+  if (c.deferred) s.renderPath = RenderPath::Deferred;
+  s.ssao = c.ao != Ao::Off; s.aoMethod = c.ao == Ao::Ssao ? 1 : 0; s.ssaoRadius = 0.8f; s.ssaoPower = 2.f;
+  s.ssr = c.ssr;
+  s.volumetric = c.volumetric; s.vol.intensity = 0.6f; s.vol.density = 0.03f;
+  // velocidade 0: a fase da poeira avanca pelo relogio; parada, o shader recebe sempre o mesmo tempo
+  s.volDust = 0.5f; s.volDustSpeed = 0.f; s.volMotes = true; s.volMotesSpeed = 0.f;
+  return s;
 }
 
 // Cena fixa. Um renderer novo por caso: nada de um efeito (alvo, historia, fase) sobra para o proximo.
@@ -112,26 +208,15 @@ std::string shoot(rhi::IDevice& dev, Case c, Image& out) {
     if (!gpu.gtaoAvailable()) { c.ao = Ao::Ssao; dropped += " gtao(usa ssao)"; }
     if (!dropped.empty()) std::printf("tudo: nao suportado nesta API:%s\n", dropped.c_str());
   }
-  if (c.ao == Ao::Gtao && !gpu.gtaoAvailable()) return "nao suportado (gtao)";
-  if (c.sss && !gpu.sssAvailable()) return "nao suportado (sss)";
-  if (c.fxaa && !gpu.fxaaReady()) return "nao suportado (fxaa)";
-  if (c.fx.active() && !gpu.postFxReady()) return "nao suportado (postfx)";
-  if (c.fsr && !gpu.fsr1Available()) return "nao suportado (fsr1)";
-  if (c.ssr && debug().hasCode("TOOL-W150")) return "nao suportado (ssr)";
+  if (const std::string what = missing(dev, gpu, c); !what.empty()) return "nao suportado (" + what + ")";
 
   Camera cam; cam.eye = {3.f, 2.4f, 4.6f}; cam.target = {0, 0.3f, 0};
-  Light sun; sun.type = LightType::Directional; sun.direction = {-0.5f, -1.f, -0.4f}; sun.intensity = 1.2f; sun.castShadow = true;
-  Light lamp; lamp.type = LightType::Point; lamp.position = {-1.5f, 2.2f, 1.5f}; lamp.range = 10.f; lamp.intensity = 4.f;
+  Light sun; sun.type = LightType::Directional; sun.direction = {-0.5f, -1.f, -0.4f}; sun.intensity = 1.2f; sun.castShadow = c.sunShadow;
+  Light lamp; lamp.type = LightType::Point; lamp.position = {-1.5f, 2.2f, 1.5f}; lamp.range = 10.f; lamp.intensity = 4.f; lamp.castShadow = c.lampShadow || c.rtLamp;
 
-  LightingSettings s;
-  s.rayTracing = false;
-  s.ssao = c.ao != Ao::Off; s.aoMethod = c.ao == Ao::Ssao ? 1 : 0; s.ssaoRadius = 0.8f; s.ssaoPower = 2.f;
-  s.ssr = c.ssr;
-  s.volumetric = c.volumetric; s.vol.intensity = 0.6f; s.vol.density = 0.03f;
-  // velocidade 0: a fase da poeira avanca pelo relogio; parada, o shader recebe sempre o mesmo tempo
-  s.volDust = 0.5f; s.volDustSpeed = 0.f; s.volMotes = true; s.volMotesSpeed = 0.f;
-  LightRig rig; rig.configure(s);
-  const Mat4 view = Mat4::lookAt(cam.eye, cam.target, cam.up), proj = cam.projection(static_cast<f32>(kW), static_cast<f32>(kH));
+  LightRig rig; rig.configure(settingsOf(c));
+  Mat4 view = Mat4::lookAt(cam.eye, cam.target, cam.up);
+  const Mat4 proj = cam.projection(static_cast<f32>(kW), static_cast<f32>(kH));
   rig.build({sun, lamp}, {0.2f, 0.2f, 0.25f}, cam.eye, view, proj.m[0][0], proj.m[1][1], cam.nearZ, cam.farZ);
 
   const Mesh ground = Mesh::plane(5.f), mirror = Mesh::plane(1.4f), cube = Mesh::cube(0.5f), sphere = Mesh::sphere(0.6f);
@@ -149,17 +234,41 @@ std::string shoot(rhi::IDevice& dev, Case c, Image& out) {
     for (int i = 0; i < 9; ++i)
       parts[k].push_back({{origin[k].x + 0.17f * static_cast<f32>(i % 3), origin[k].y + 0.17f * static_cast<f32>(i / 3), origin[k].z}, 0.14f, 0.3f * static_cast<f32>(i), color[k], 0, 0.f});
 
+  Texture side[6];
+  SkyboxDraw sky;
+  for (u32 i = 0; i < 6; ++i) {
+    side[i].w = side[i].h = 2; side[i].id = 7100u + i;
+    for (u32 p = 0; p < 4; ++p) for (u32 k = 0; k < 4; ++k) side[i].rgba.push_back(k == 3 ? 255 : static_cast<u8>(40 + 35 * ((i + p + 2 * k) % 6)));
+    sky.faces[i] = &side[i];
+  }
+  RtScene rtScene;
+  if (c.rt() && c.rtBackend != 2) {
+    rtScene.add(ground, Mat4{}, groundMat); rtScene.add(mirror, Mat4::translation({0, 0.01f, 0.6f}), mirrorMat); rtScene.add(cube, cubeW, cubeMat);
+    rtScene.add(cube, Mat4::translation({0, 0.5f, -1.2f}), emMat); rtScene.add(sphere, ballW, ballMat);
+    rtScene.upload(gpu);
+  }
+  render::mirror::Settings mirrorOn; mirrorOn.on = c.mirror; mirrorOn.resScale = 1.f;
+
   const u32 outW = c.fsr ? 480u : kW, outH = c.fsr ? 270u : kH;
   for (int fr = 0; fr < kFrames; ++fr) {
     gpu.setBloom(c.bloom, 0.8f);
     gpu.setFxaa(c.fxaa);
+    gpu.setMotionVectorsWanted(c.motion != Case::Motion::Off);
+    if (c.resize && (fr == 2 || fr == 4)) gpu.resize(fr == 2 ? 200u : kW, fr == 2 ? 112u : kH);
+    const f32 step = 0.05f * static_cast<f32>(fr);
+    if (c.motion == Case::Motion::Camera) { cam.eye.x = 3.f + step; view = Mat4::lookAt(cam.eye, cam.target, cam.up); }
+    const Mat4 cubeNow = c.motion == Case::Motion::Object ? Mat4::translation({step, 0.f, 0.f}) * cubeW : cubeW;
     gpu.setPostFx(c.fx);
     if (c.fsr) gpu.setFsr1(true, 0.8f, outW, outH);
     gpu.begin(cam, {0.02f, 0.025f, 0.035f});
-    if (!gpu.setLighting(rig, view, proj)) return "FALHA: luz: " + gpu.lastError();
+    if (!gpu.setLighting(rig, view, proj, c.shadowCache, c.shadowCache ? 1u : 0u, 0)) return "FALHA: luz: " + gpu.lastError();
     gpu.draw(ground, Mat4{}, groundMat);
-    gpu.draw(mirror, Mat4::translation({0, 0.01f, 0.6f}), mirrorMat);
-    gpu.draw(cube, cubeW, cubeMat);
+    if (c.mirror) gpu.drawMirror(mirror, Mat4::translation({0, 0.01f, 0.6f}), mirrorMat, mirrorOn);
+    else gpu.draw(mirror, Mat4::translation({0, 0.01f, 0.6f}), mirrorMat);
+    gpu.setMotionKey(1);
+    gpu.draw(cube, cubeNow, cubeMat);
+    gpu.setMotionKey(0);
+    if (c.sky && !gpu.drawSkybox(sky)) return "FALHA: ceu recusado";
     gpu.draw(cube, Mat4::translation({0, 0.5f, -1.2f}), emMat);
     gpu.draw(sphere, ballW, ballMat);
     gpu.draw(cube, Mat4::translation({0.3f, 0.5f, 1.1f}), glass);
@@ -171,6 +280,13 @@ std::string shoot(rhi::IDevice& dev, Case c, Image& out) {
   }
   if (c.volumetric && !gpu.volumetricActive()) return debug().hasCode("TOOL-W154") ? "nao suportado (volumetrico)" : "FALHA: volumetrico nao ativou";
   if (gpu.particlesDrawn() != 27u) return "FALHA: particulas nao desenhadas";
+
+  // O passe pedido rodou mesmo? Sem isto, uma foto do caminho reserva passaria.
+  if (c.rtSun && c.rtBackend == 2 && !gpu.sunShadowActive()) return "FALHA: sol por raio nao ativou";
+  if ((c.rtRefl || c.rtGi || c.rtAo || c.rtLamp) && gpu.rtDispatchCount() == 0u) return "FALHA: o ray tracing nao disparou";
+  if (c.rtBackend == 1 && !gpu.rtLightPrismActive()) return "FALHA: ray tracing da Light Prism nao ativou";
+  if (c.probes && !gpu.ddgi2Active()) return "FALHA: sondas nao ativaram";
+  if (c.motion != Case::Motion::Off) return shootMotion(dev, gpu, out) ? "" : "FALHA: sem velocidade";
 
   std::vector<u8> rgba;
   if (!gpu.readback(rgba, out.w, out.h) || out.w != outW || out.h != outH || rgba.size() != static_cast<size_t>(outW) * outH * 4) return "FALHA: readback";
@@ -234,7 +350,8 @@ int main(int argc, char** argv) {
       for (auto& [n, i] : done) if (n == c.versus) other = &i;
       const Diff d = other ? compare(img, *other) : Diff{};
       line += " muda " + std::to_string(d.pixels) + " px de " + c.versus + " (max " + std::to_string(d.max) + ")";
-      if (!other || d.pixels < kMinChanged) { ok = false; line += " FALHA: o efeito nao mudou a imagem"; }
+      if (c.same) { if (!other || d.max > kMaxDiff) { ok = false; line += " FALHA: devia sair igual"; } }
+      else if (!other || d.pixels < kMinChanged) { ok = false; line += " FALHA: o efeito nao mudou a imagem"; }
     }
     if (!refPrefix.empty()) {
       if (!hasRef) { ok = false; line += " | FALHA: sem referencia " + refPath; }

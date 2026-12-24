@@ -113,6 +113,8 @@ static editor::pointer_guard::State gPointerGuard;
 #include "editor_persistence.hpp"
 #include "editor_workspace_panels.hpp"
 #include "editor_menu_controller.hpp"
+#include "editor_quit.hpp"
+#include "editor_shortcuts.hpp"
 editor::dock_host::Host* gDock = nullptr;   // dono: main (unique_ptr); docking das janelas SpriteUI
 #include "editor_view_panels.hpp"
 #include "editor_settings_controller.hpp"
@@ -510,7 +512,7 @@ static int runEditorMain(int argc, char** argv) {
   if (!selectName.empty()) ed.scene.world().eachEntity([&](tool::Entity e) { auto* n = ed.scene.world().get<editor::Name>(e); if (n && selectName == n->text) ed.selected = e; });
 
   bool gamepadStarted = selfTest;   // o subsistema de gamepad sobe depois do primeiro quadro (ver SDL_Init acima)
-  bool quit = false;
+  bool quit = false;   editor::QuitState quitState;
   int frame = 0;
   const Uint64 t0 = SDL_GetTicksNS();
   if (!consoleScript.empty()) {
@@ -1232,24 +1234,17 @@ static int runEditorMain(int argc, char** argv) {
       // Q-206: o dono do clique (press owner) decide: pressionar/soltar/rolar que e da UI nao acorda as vistas.
       // Settings, Script e janelas novas (shader graph, fluido, sss) continuam acordando: mexem em dados que a vista mostra.
       if (clickOrWheel && !viewMaySee && !popupOnArrival && !setHandled && !scrHandled && !newPanelHandled) wake.pending = false;
-      [[maybe_unused]] const bool sceneFrameHandled = viewMaySee && forwardViewEvent(e, dockShown(editor::dock_host::Kind::Scene, ed.showScene), dockShown(editor::dock_host::Kind::Game, ed.showGame));   // Scene e Jogo veem o evento; a moldura da Scene consome o clique
+      const bool sceneFrameHandled = viewMaySee && forwardViewEvent(e, dockShown(editor::dock_host::Kind::Scene, ed.showScene), dockShown(editor::dock_host::Kind::Game, ed.showGame));   // Scene e Jogo veem o evento; a moldura da Scene consome o clique
 
       if (ed.logKeys && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP))
         tool::logInfo(std::string("[keys] ") + (e.type == SDL_EVENT_KEY_DOWN ? "down " : "up ") + SDL_GetKeyName(e.key.key) + (e.key.repeat ? " (repeat)" : "") + (SDL_TextInputActive(window) ? " [text field]" : ""));
       // Atalhos globais: so quando nenhum campo de texto esta digitando.
-      if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && !SDL_TextInputActive(window)) {
-        const bool ctrl = (e.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0, shift = (e.key.mod & SDL_KMOD_SHIFT) != 0;
-        if (playerMode && e.key.key == SDLK_ESCAPE) quit = true;   // jogo exportado: Esc fecha
-        if (!playerMode && ctrl && e.key.key == SDLK_S) ed.saveScene();
-        if (ctrl && !shift && e.key.key == SDLK_Z) ed.undo();
-        if (ctrl && (e.key.key == SDLK_Y || (shift && e.key.key == SDLK_Z))) ed.redo();
-        if (e.key.key == SDLK_F1) editor::openHelp("start");   // ajuda geral (o topico por janela vem do "?" de cada moldura)
-      }
+      if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && !SDL_TextInputActive(window)) editor::globalShortcut(ed, e.key, playerMode, sceneFrameHandled, quit);
       if (ed.logKeys && e.type == SDL_EVENT_TEXT_INPUT) tool::logInfo(std::string("[keys] text '") + (e.text.text ? e.text.text : "") + "'");
       if (e.type == SDL_EVENT_MOUSE_MOTION && ed.freeFly) { ed.mouseDX += e.motion.xrel; ed.mouseDY += e.motion.yrel; } // navegacao livre: mouse capturado
       if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED) editor::touchAssets();   // voltou de outro app: reconfere as listas (rede de seguranca do vigia)
       if (e.type == SDL_EVENT_QUIT || (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e.window.windowID == SDL_GetWindowID(window))) {
-        editor::requestQuit(ed, quit, !headless && maxFrames <= 0 && !playerMode ? modalConfirm() : editor::ConfirmFn{});
+        editor::requestQuit(ed, quitState.wants, !headless && maxFrames <= 0 && !playerMode ? modalConfirm() : editor::ConfirmFn{});
       }
       if (e.type == SDL_EVENT_DROP_FILE && e.drop.data) {   // arrastar arquivos do sistema para a janela
         if (gSpritePanel && gSpritePanel->containsPoint(e.drop.x, e.drop.y)) ed.spriteAssignImport = true;   // solto no Sprite Editor: vira a imagem do sprite
@@ -1289,6 +1284,7 @@ static int runEditorMain(int argc, char** argv) {
       if (projectWatch.poll(ed.project.root)) { editor::touchAssets(); ed.requestFrame(); }
     }
     editor::openPendingProject(ed, modalConfirm());
+    editor::stepQuit(ed, quitState, quit, !headless && !playerMode, modalConfirm());
     { // navegacao livre (Alt): o mouse fica preso na janela (modo relativo) e a UI ignora o mouse ate sair
       if (ed.flyChanged) {
         ed.flyChanged = false; ed.mouseDX = ed.mouseDY = 0.f;
@@ -1974,7 +1970,7 @@ static int runEditorMain(int argc, char** argv) {
         menuHooks.beginNewScene = [] { if (gScenesPanel) gScenesPanel->beginNew(); };
         menuHooks.requestSaveLayout = [] { gDockSaveRequested = true; };
         for (const editor::mainmenu::Request& request : menuRequests)
-          editor::applyMenuRequest(ed, quit, window, !headless && maxFrames <= 0 && !playerMode, request, menuHooks);
+          editor::applyMenuRequest(ed, quitState.wants, window, !headless && maxFrames <= 0 && !playerMode, request, menuHooks);
       }
     }
     if (!headless && !playerMode && ed.showSpriteUiDiagnostics) {
@@ -2178,7 +2174,7 @@ static int runEditorMain(int argc, char** argv) {
     }
   }
   tool::logInfo("Startup: laco terminou t=" + std::to_string(procMs()) + " ms");
-  if (!headless && !playerMode) { ed.saveScene(); editor::saveSettings(ed); ed.themeDirty = ed.langDirty = ed.settingsDirty = false; } // ao sair, grava a cena e as configuracoes (nunca no jogo exportado)
+  editor::finishQuit(ed, quitState, !headless && !playerMode);   // o jogo exportado nunca grava
   ed.stopPlay();
   tool::Logger::get().stopAsync();   // entrega o que falta ao console antes de soltar o sink
   drainLog();
@@ -2208,5 +2204,5 @@ static int runEditorMain(int argc, char** argv) {
     std::printf("SpriteUI: %llu SDL_RenderGeometry no total, %.1f por quadro\n", static_cast<unsigned long long>(calls),
                 frame > 0 ? static_cast<double>(calls) / frame : 0.0);
   }
-  return 0;
+  return quitState.failed ? 1 : 0;
 }

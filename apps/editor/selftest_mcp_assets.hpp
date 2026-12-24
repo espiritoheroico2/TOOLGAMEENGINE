@@ -15,8 +15,9 @@ inline void runMcpMaterialChecks(Editor& ed, McpRun& run, Check&& check) {
   const std::string root = ed.project.root.string();
   const auto refused = [&](const char* cmd, const char* code) { return !run(cmd) && run.code == code; };
   const auto box = [&] { return ed.findByName("MatBox"); };
-  const auto used = [&] { return std::string(w.get<MeshRenderer>(box())->materialName()); };
+  const auto used = [&] { const MeshRenderer* mr = w.get<MeshRenderer>(box()); return std::string(mr ? mr->materialName() : "sem objeto"); };
   (void)ed.makeMesh("MatBox", 0, 0, 0, 0);
+  ed.undoReset();   // o objeto faz parte do ponto de partida: desfazer o material nao pode leva-lo junto
 
   check(run("mat.create OuroMcp") && fs::exists(material_asset::pathFor(root, "OuroMcp")), "MCP material: create writes the file");
   check(refused("mat.create OuroMcp", "exists") && refused("mat.create ../fora", "bad_arg") && refused("mat.create", "missing_arg"), "MCP material: existing and invalid names are refused");

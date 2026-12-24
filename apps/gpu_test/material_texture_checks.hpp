@@ -54,6 +54,48 @@ inline bool spriteKeepsTexture(TopView& v) {
   return ok;
 }
 
+// Borda do sprite: folha com `cells` celulas de `cw` x `ch` pixels, uma vermelha e as outras verdes. Devolve o maior verde lido no
+// quadro (-1 = nao leu). A vermelha e a unica desenhada: qualquer verde veio da celula vizinha ou da repeticao da imagem.
+inline int spriteEdgeGreen(TopView& v, int cells, int cw, int ch, float scale, bool clamp) {
+  static tool::u64 id = 10100u;
+  tool::Texture t; t.w = tool::u32(cells * cw); t.h = tool::u32(ch); t.id = ++id; t.rgba.resize(size_t(t.w) * t.h * 4u);
+  for (tool::u32 y = 0; y < t.h; ++y) for (tool::u32 x = 0; x < t.w; ++x) {
+    tool::u8* p = &t.rgba[(size_t(y) * t.w + x) * 4u];
+    const bool red = x / tool::u32(cw) == 1u;
+    p[0] = red ? 220 : 0; p[1] = red ? 0 : 220; p[2] = 0; p[3] = 255;
+  }
+  const tool::Mesh plane = tool::Mesh::plane(1.f); v.gpu.forget(plane);
+  tool::Material m{{1, 1, 1}, 1.f, 0.f, false, false};
+  m.albedoMap = &t; m.shaderMode = 1; m.alphaBlend = true; m.doubleSided = true; m.clampToRect = clamp;
+  m.uvTiling[0] = m.uvOffset[0] = 1.f / float(cells);
+  const tool::Mat4 view = tool::Mat4::lookAt(v.cam.eye, v.cam.target, v.cam.up), proj = v.cam.projection(320, 180);
+  int green = -1;
+  v.gpu.begin(v.cam, {0, 0, 0});
+  if (v.gpu.setLighting(v.rig, view, proj)) {
+    v.gpu.draw(plane, tool::Mat4::scale({scale, scale, scale}), m);
+    v.gpu.end(); v.dev.present();
+    std::vector<tool::u8> img; tool::u32 w = 0, h = 0;
+    if (v.gpu.readback(img, w, h)) {
+      int red = 0;
+      for (size_t i = 0; i + 3 < img.size(); i += 4) { green = std::max(green, int(img[i + 1])); red = std::max(red, int(img[i])); }
+      if (red < 200) green = -1;   // o sprite nem apareceu
+    }
+  }
+  v.gpu.forget(plane); v.gpu.forgetTexture(t.id);
+  return green;
+}
+inline bool spriteEdgeStaysClean(TopView& v) {
+  struct Case { const char* what; int cells, cw, ch; float scale; };
+  bool ok = true;
+  for (const Case& c : {Case{"ampliado", 4, 8, 8, 1.f}, Case{"reduzido", 4, 64, 64, 0.15f}, Case{"reduzido, celula impar", 5, 37, 41, 0.12f}}) {
+    const int loose = spriteEdgeGreen(v, c.cells, c.cw, c.ch, c.scale, false), kept = spriteEdgeGreen(v, c.cells, c.cw, c.ch, c.scale, true);
+    const bool good = loose > 40 && kept >= 0 && kept <= 3;   // solto TEM de vazar, senao o teste nao prova nada
+    std::printf("borda do sprite, %s: verde solto %d, preso %d (esperado > 40 e 0) %s\n", c.what, loose, kept, good ? "ok" : "FALHA");
+    ok = good && ok;
+  }
+  return ok;
+}
+
 // Espelho planar: uma caixa que so recebe luz ambiente. O reflexo usa a textura neutra de oclusao (1x1); lida fora do
 // tamanho, ela valia 0 e a caixa refletida saia preta.
 inline bool mirrorKeepsAmbient(TopView& v) {

@@ -133,7 +133,7 @@ inline void requestQuit(Editor& ed, bool& quit, const ConfirmFn& openConfirm) {
   if (!openConfirm) { quit = true; return; }
   const std::string lost = sprite_paint::unsavedNames(ed.spritePaint, ed.spritePaintShelf);
   openConfirm(T("Close ToolEngine?"), lost.empty() ? T("Do you want to leave the editor?") : T("Unsaved painting will be lost: ") + lost,
-              T("Exit"), T("Cancel"), [&quit] { quit = true; }, true);
+              T("Exit"), T("Cancel"), [&ed, &quit] { quit = true; ed.requestFrame(); }, true);
   ed.requestFrame();
 }
 

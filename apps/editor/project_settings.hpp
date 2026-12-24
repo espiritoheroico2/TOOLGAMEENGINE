@@ -289,8 +289,7 @@ inline int renameTagInSceneFiles(const Project& proj, const std::string& skipSce
   int changed = 0;
   for (auto& name : proj.listScenes()) {
     if (name == skipScene) continue;
-    std::string text; if (!readTextFile(proj.scenePath(name), text)) continue;
-    auto j = tool::Json::parse(text); if (!j || !j->isObject()) continue;
+    auto j = readSceneJson(proj.scenePath(name)); if (!j) continue;
     bool dirty = false;
     tool::Json ents = tool::Json::array();
     for (auto& e : (*j)["entities"].items()) {
@@ -302,7 +301,7 @@ inline int renameTagInSceneFiles(const Project& proj, const std::string& skipSce
       }
       ents.push(copy);
     }
-    if (dirty) { j->set("entities", ents); if (writeTextFile(proj.scenePath(name), j->dump())) ++changed; }
+    if (dirty) { j->set("entities", ents); if (writeSceneText(proj.scenePath(name), j->dump())) ++changed; }
   }
   return changed;
 }

@@ -117,7 +117,7 @@ struct SssProfileGPU
 layout(binding = 2, std140) uniform CsmCB
 {
     CsmData Csm;
-} _775;
+} _784;
 
 layout(binding = 7, std140) uniform PointShadowCB
 {
@@ -126,17 +126,17 @@ layout(binding = 7, std140) uniform PointShadowCB
     uint _pointShadowPad1;
     uint _pointShadowPad2;
     layout(row_major) PointShadowLight PointShadows[4];
-} _1292;
+} _1301;
 
 layout(binding = 0, std140) uniform GlobalLightCB
 {
     GlobalLighting Globals;
-} _1611;
+} _1620;
 
 layout(binding = 1, std140) uniform SunLightCB
 {
     DirectionalLight SunLight;
-} _1621;
+} _1630;
 
 layout(binding = 8, std430) readonly buffer LightGrid
 {
@@ -146,7 +146,7 @@ layout(binding = 8, std430) readonly buffer LightGrid
 layout(binding = 5, std140) uniform ClusterGridCB
 {
     ClusterGrid ClusterGridData;
-} _1674;
+} _1683;
 
 layout(binding = 9, std430) readonly buffer LightIndexList
 {
@@ -166,7 +166,7 @@ layout(binding = 2, std430) readonly buffer SpotLightsBuffer
 layout(binding = 3, std140) uniform IblCB
 {
     IblData Ibl;
-} _1891;
+} _1900;
 
 layout(binding = 22, std430) readonly buffer SssProfiles
 {
@@ -213,3323 +213,3345 @@ mat4 spvWorkaroundRowMajor(mat4 wrap) { return wrap; }
 
 void main()
 {
-    vec4 _13289;
+    vec4 _13573;
     do
     {
-        vec2 _4732 = (i_uv * vec2((abs(i_uvXform.x) > 9.9999999747524270787835121154785e-07) ? i_uvXform.x : 1.0, (abs(i_uvXform.y) > 9.9999999747524270787835121154785e-07) ? i_uvXform.y : 1.0)) + i_uvXform.zw;
-        vec3 _4735 = dFdx(i_worldPos);
-        vec3 _4738 = dFdy(i_worldPos);
-        vec2 _4740 = dFdx(_4732);
-        vec2 _4474 = _4740;
-        vec2 _4742 = dFdy(_4732);
-        vec2 _4475 = _4742;
-        uint _4749 = uint(max(i_texInfo.z, 0.0));
-        int _4756 = int((_4749 >> 1u) & 15u);
-        float _4761 = float((_4749 >> 5u) & 127u) * 0.0078740157186985015869140625;
-        float _4766 = float((_4749 >> 12u) & 127u) * 0.0078740157186985015869140625;
-        float _12675;
-        vec3 _12678;
-        if ((_4749 & 1u) != 0u)
+        vec2 _4875 = vec2((abs(i_uvXform.x) > 9.9999999747524270787835121154785e-07) ? i_uvXform.x : 1.0, (abs(i_uvXform.y) > 9.9999999747524270787835121154785e-07) ? i_uvXform.y : 1.0);
+        vec2 _4883 = (i_uv * _4875) + i_uvXform.zw;
+        vec3 _4886 = dFdx(i_worldPos);
+        vec3 _4889 = dFdy(i_worldPos);
+        vec2 _4619 = dFdx(_4883);
+        vec2 _4620 = dFdy(_4883);
+        uint _4900 = uint(max(i_texInfo.z, 0.0));
+        int _4907 = int((_4900 >> 1u) & 15u);
+        float _4912 = float((_4900 >> 5u) & 127u) * 0.0078740157186985015869140625;
+        float _4917 = float((_4900 >> 12u) & 127u) * 0.0078740157186985015869140625;
+        uint _4936 = uint(floor(max(i_material.z, 0.0) + 0.5));
+        float _12958;
+        vec2 _12959;
+        vec3 _12962;
+        if ((_4900 & 1u) != 0u)
         {
-            vec4 _4788 = textureGrad(AlbedoMap, _4732, _4740, _4742);
-            vec4 _4487 = _4788;
-            _12678 = i_baseColor.xyz * _4788.xyz;
-            _12675 = _4487.w;
+            vec2 _12956;
+            if ((_4936 & 128u) != 0u)
+            {
+                vec2 _6071 = min(i_uvXform.zw, i_uvXform.zw + _4875) * i_texInfo.xy;
+                vec2 _6054 = _6071;
+                vec2 _6078 = max(i_uvXform.zw, i_uvXform.zw + _4875) * i_texInfo.xy;
+                vec2 _6055 = _6078;
+                vec2 _6056 = max(abs(_4619), abs(_4620)) * i_texInfo.xy;
+                float _6091 = max(max(_6056.x, _6056.y), 9.9999999747524270787835121154785e-07);
+                float _6114 = clamp(exp2(ceil(log2(_6091))), 1.0, max(1.0, exp2(floor(log2(max(min(_6055.x - _6054.x, _6055.y - _6054.y), 1.0)))) * 0.5));
+                float _6118 = min(1.0, _6114 / _6091);
+                vec2 _6150 = (_6071 + _6078) * 0.5;
+                _4619 *= _6118;
+                _4620 *= _6118;
+                _12956 = clamp(_4883 * i_texInfo.xy, min((ceil((_6071 / vec2(_6114)) - vec2(0.001000000047497451305389404296875)) + vec2(0.5)) * _6114, _6150), max((floor((_6078 / vec2(_6114)) + vec2(0.001000000047497451305389404296875)) - vec2(0.5)) * _6114, _6150)) / i_texInfo.xy;
+            }
+            else
+            {
+                _12956 = _4883;
+            }
+            vec4 _4964 = textureGrad(AlbedoMap, _12956, _4619, _4620);
+            vec4 _4639 = _4964;
+            _12962 = i_baseColor.xyz * _4964.xyz;
+            _12959 = _12956;
+            _12958 = _4639.w;
         }
         else
         {
-            _12678 = i_baseColor.xyz;
-            _12675 = 1.0;
+            _12962 = i_baseColor.xyz;
+            _12959 = _4883;
+            _12958 = 1.0;
         }
-        if ((i_normalInfo.y > 0.0) && ((i_baseColor.w * _12675) < i_normalInfo.y))
+        if ((i_normalInfo.y > 0.0) && ((i_baseColor.w * _12958) < i_normalInfo.y))
         {
             discard;
         }
-        uint _4818 = uint(floor(max(i_material.z, 0.0) + 0.5));
-        float _4821 = float(_4818 & 1u);
-        uint _4824 = (_4818 >> 1u) & 63u;
-        vec3 _4827 = normalize(i_normal);
-        vec3 _12676;
+        float _4991 = float(_4936 & 1u);
+        uint _4994 = (_4936 >> 1u) & 63u;
+        vec3 _4997 = normalize(i_normal);
+        vec3 _12960;
         if (i_normalInfo.x > 0.0)
         {
-            vec4 _4838 = textureGrad(NormalMap, _4732, _4740, _4742);
-            vec4 _4494 = _4838;
-            vec2 _4843 = (_4838.xy * 2.0) - vec2(1.0);
-            vec2 _4495 = _4843;
-            vec3 _4497 = vec3(_4495.x, -_4495.y, (_4494.z < 0.00999999977648258209228515625) ? sqrt(max(0.0, 1.0 - dot(_4843, _4843))) : ((_4494.z * 2.0) - 1.0));
-            vec3 _4867 = cross(_4738, _4827);
-            vec3 _4870 = cross(_4827, _4735);
-            vec3 _4879 = (_4867 * _4474.x) + (_4870 * _4475.x);
-            vec3 _4888 = (_4867 * _4474.y) + (_4870 * _4475.y);
-            float _4897 = inversesqrt(max(max(dot(_4879, _4879), dot(_4888, _4888)), 9.9999999600419720025001879548654e-13));
-            _12676 = normalize(mix(_4827, normalize(((_4879 * (_4497.x * _4897)) + (_4888 * (_4497.y * _4897))) + (_4827 * _4497.z)), vec3(i_normalInfo.x)));
+            vec4 _5008 = textureGrad(NormalMap, _12959, _4619, _4620);
+            vec4 _4645 = _5008;
+            vec2 _5013 = (_5008.xy * 2.0) - vec2(1.0);
+            vec2 _4646 = _5013;
+            vec3 _4648 = vec3(_4646.x, -_4646.y, (_4645.z < 0.00999999977648258209228515625) ? sqrt(max(0.0, 1.0 - dot(_5013, _5013))) : ((_4645.z * 2.0) - 1.0));
+            vec3 _5037 = cross(_4889, _4997);
+            vec3 _5040 = cross(_4997, _4886);
+            vec3 _5049 = (_5037 * _4619.x) + (_5040 * _4620.x);
+            vec3 _5058 = (_5037 * _4619.y) + (_5040 * _4620.y);
+            float _5067 = inversesqrt(max(max(dot(_5049, _5049), dot(_5058, _5058)), 9.9999999600419720025001879548654e-13));
+            _12960 = normalize(mix(_4997, normalize(((_5049 * (_4648.x * _5067)) + (_5058 * (_4648.y * _5067))) + (_4997 * _4648.z)), vec3(i_normalInfo.x)));
         }
         else
         {
-            _12676 = _4827;
+            _12960 = _4997;
         }
-        vec3 _4929 = normalize(i_toCam);
-        vec3 _4936 = dFdx(_12676);
-        vec3 _4938 = dFdy(_12676);
-        float _4958 = max(sqrt(clamp((i_material.y * i_material.y) + min(0.180000007152557373046875, 0.25 * (dot(_4936, _4936) + dot(_4938, _4938))), 0.0, 1.0)), 0.04500000178813934326171875);
-        uvec2 _5884 = uvec2(textureSize(AoMap, 0));
-        vec4 _5922 = texelFetch(AoMap, ivec3(min(ivec2(gl_FragCoord.xy), (ivec2(int(_5884.x), int(_5884.y)) - ivec2(1))), 0).xy, 0);
-        float _5923 = _5922.x;
-        float _4969 = max(dot(_12676, _4929), 9.9999997473787516355514526367188e-05);
-        vec3 _4973 = mix(vec3(0.039999999105930328369140625), _12678, vec3(i_material.x));
-        vec2 _5940 = (clamp(vec2(clamp(_4969, 0.0, 1.0), clamp(_4958, 0.0, 1.0)), vec2(0.015625), vec2(0.984375)) * 32.0) - vec2(0.5);
-        ivec2 _5942 = ivec2(_5940);
-        ivec2 _5926 = _5942;
-        ivec2 _5946 = min((_5942 + ivec2(1)), ivec2(31));
-        ivec2 _5927 = _5946;
-        vec2 _5928 = _5940 - vec2(_5942);
-        vec2 _4512 = mix(mix(vec2(texelFetch(IblBrdfLut, ivec3(_5942, 0).xy, 0).xy), vec2(texelFetch(IblBrdfLut, ivec3(_5927.x, _5926.y, 0).xy, 0).xy), vec2(_5928.x)), mix(vec2(texelFetch(IblBrdfLut, ivec3(_5926.x, _5927.y, 0).xy, 0).xy), vec2(texelFetch(IblBrdfLut, ivec3(_5946, 0).xy, 0).xy), vec2(_5928.x)), vec2(_5928.y));
-        vec3 _4985 = (_4973 * _4512.x) + vec3(_4512.y);
-        float _4993 = 1.0 - clamp(_4512.x + _4512.y, 0.0, 1.0);
-        vec3 _5000 = _4973 + ((vec3(1.0) - _4973) * vec3(0.0476190485060214996337890625));
-        vec3 _5015 = _4985 + (((_4985 * _5000) * _4993) / max(vec3(1.0) - (_5000 * _4993), vec3(9.9999997473787516355514526367188e-05)));
-        float _6033 = _4958 * _4958;
-        float _6036 = clamp(1.0 - _6033, 0.0, 1.0);
-        vec4 _5057 = texelFetch(GiMap, ivec3(ivec2(gl_FragCoord.xy), 0).xy, 0);
-        vec4 _4524 = _5057;
-        vec3 _4526 = _12676;
-        vec3 _6127 = (((((((_1891.Ibl.sh[0].xyz + (_1891.Ibl.sh[1].xyz * _4526.y)) + (_1891.Ibl.sh[2].xyz * _4526.z)) + (_1891.Ibl.sh[3].xyz * _4526.x)) + (_1891.Ibl.sh[4].xyz * (_4526.x * _4526.y))) + (_1891.Ibl.sh[5].xyz * (_4526.y * _4526.z))) + (_1891.Ibl.sh[6].xyz * (((3.0 * _4526.z) * _4526.z) - 1.0))) + (_1891.Ibl.sh[7].xyz * (_4526.x * _4526.z))) + (_1891.Ibl.sh[8].xyz * ((_4526.x * _4526.x) - (_4526.y * _4526.y)));
-        vec3 _4528 = normalize(mix(_12676, (_12676 * (2.0 * dot(_12676, _4929))) - _4929, vec3(_6036 * (sqrt(_6036) + _6033))));
-        vec3 _6214 = (((((((_1891.Ibl.sh[0].xyz + (_1891.Ibl.sh[1].xyz * _4528.y)) + (_1891.Ibl.sh[2].xyz * _4528.z)) + (_1891.Ibl.sh[3].xyz * _4528.x)) + (_1891.Ibl.sh[4].xyz * (_4528.x * _4528.y))) + (_1891.Ibl.sh[5].xyz * (_4528.y * _4528.z))) + (_1891.Ibl.sh[6].xyz * (((3.0 * _4528.z) * _4528.z) - 1.0))) + (_1891.Ibl.sh[7].xyz * (_4528.x * _4528.z))) + (_1891.Ibl.sh[8].xyz * ((_4528.x * _4528.x) - (_4528.y * _4528.y)));
-        vec3 _12787;
-        if (_1611.Globals.hasSun != 0u)
+        vec3 _5099 = normalize(i_toCam);
+        vec3 _5106 = dFdx(_12960);
+        vec3 _5108 = dFdy(_12960);
+        float _5128 = max(sqrt(clamp((i_material.y * i_material.y) + min(0.180000007152557373046875, 0.25 * (dot(_5106, _5106) + dot(_5108, _5108))), 0.0, 1.0)), 0.04500000178813934326171875);
+        uvec2 _6165 = uvec2(textureSize(AoMap, 0));
+        vec4 _6203 = texelFetch(AoMap, ivec3(min(ivec2(gl_FragCoord.xy), (ivec2(int(_6165.x), int(_6165.y)) - ivec2(1))), 0).xy, 0);
+        float _6204 = _6203.x;
+        float _5139 = max(dot(_12960, _5099), 9.9999997473787516355514526367188e-05);
+        vec3 _5143 = mix(vec3(0.039999999105930328369140625), _12962, vec3(i_material.x));
+        vec2 _6221 = (clamp(vec2(clamp(_5139, 0.0, 1.0), clamp(_5128, 0.0, 1.0)), vec2(0.015625), vec2(0.984375)) * 32.0) - vec2(0.5);
+        ivec2 _6223 = ivec2(_6221);
+        ivec2 _6207 = _6223;
+        ivec2 _6227 = min((_6223 + ivec2(1)), ivec2(31));
+        ivec2 _6208 = _6227;
+        vec2 _6209 = _6221 - vec2(_6223);
+        vec2 _4663 = mix(mix(vec2(texelFetch(IblBrdfLut, ivec3(_6223, 0).xy, 0).xy), vec2(texelFetch(IblBrdfLut, ivec3(_6208.x, _6207.y, 0).xy, 0).xy), vec2(_6209.x)), mix(vec2(texelFetch(IblBrdfLut, ivec3(_6207.x, _6208.y, 0).xy, 0).xy), vec2(texelFetch(IblBrdfLut, ivec3(_6227, 0).xy, 0).xy), vec2(_6209.x)), vec2(_6209.y));
+        vec3 _5155 = (_5143 * _4663.x) + vec3(_4663.y);
+        float _5163 = 1.0 - clamp(_4663.x + _4663.y, 0.0, 1.0);
+        vec3 _5170 = _5143 + ((vec3(1.0) - _5143) * vec3(0.0476190485060214996337890625));
+        vec3 _5185 = _5155 + (((_5155 * _5170) * _5163) / max(vec3(1.0) - (_5170 * _5163), vec3(9.9999997473787516355514526367188e-05)));
+        float _6314 = _5128 * _5128;
+        float _6317 = clamp(1.0 - _6314, 0.0, 1.0);
+        vec4 _5227 = texelFetch(GiMap, ivec3(ivec2(gl_FragCoord.xy), 0).xy, 0);
+        vec4 _4675 = _5227;
+        vec3 _4677 = _12960;
+        vec3 _6408 = (((((((_1900.Ibl.sh[0].xyz + (_1900.Ibl.sh[1].xyz * _4677.y)) + (_1900.Ibl.sh[2].xyz * _4677.z)) + (_1900.Ibl.sh[3].xyz * _4677.x)) + (_1900.Ibl.sh[4].xyz * (_4677.x * _4677.y))) + (_1900.Ibl.sh[5].xyz * (_4677.y * _4677.z))) + (_1900.Ibl.sh[6].xyz * (((3.0 * _4677.z) * _4677.z) - 1.0))) + (_1900.Ibl.sh[7].xyz * (_4677.x * _4677.z))) + (_1900.Ibl.sh[8].xyz * ((_4677.x * _4677.x) - (_4677.y * _4677.y)));
+        vec3 _4679 = normalize(mix(_12960, (_12960 * (2.0 * dot(_12960, _5099))) - _5099, vec3(_6317 * (sqrt(_6317) + _6314))));
+        vec3 _6495 = (((((((_1900.Ibl.sh[0].xyz + (_1900.Ibl.sh[1].xyz * _4679.y)) + (_1900.Ibl.sh[2].xyz * _4679.z)) + (_1900.Ibl.sh[3].xyz * _4679.x)) + (_1900.Ibl.sh[4].xyz * (_4679.x * _4679.y))) + (_1900.Ibl.sh[5].xyz * (_4679.y * _4679.z))) + (_1900.Ibl.sh[6].xyz * (((3.0 * _4679.z) * _4679.z) - 1.0))) + (_1900.Ibl.sh[7].xyz * (_4679.x * _4679.z))) + (_1900.Ibl.sh[8].xyz * ((_4679.x * _4679.x) - (_4679.y * _4679.y)));
+        vec3 _13071;
+        if (_1620.Globals.hasSun != 0u)
         {
-            vec3 _12679;
+            vec3 _12963;
             do
             {
-                float _6506 = clamp(dot(_12676, -_1621.SunLight.direction), 0.0, 1.0);
-                if (_6506 <= 0.0)
+                float _6787 = clamp(dot(_12960, -_1630.SunLight.direction), 0.0, 1.0);
+                if (_6787 <= 0.0)
                 {
-                    _12679 = vec3(0.0);
+                    _12963 = vec3(0.0);
                     break;
                 }
-                vec3 _6515 = normalize(_4929 - _1621.SunLight.direction);
-                float _6521 = max(dot(_12676, _4929), 9.9999997473787516355514526367188e-05);
-                float _6526 = clamp(dot(_12676, _6515), 0.0, 1.0);
-                vec3 _6537 = mix(vec3(0.039999999105930328369140625), _12678, vec3(i_material.x));
-                float _6581 = clamp(1.0 - clamp(dot(_4929, _6515), 0.0, 1.0), 0.0, 1.0);
-                float _6584 = _6581 * _6581;
-                vec3 _6595 = _6537 + ((vec3(1.0) - _6537) * ((_6584 * _6584) * _6581));
-                float _6603 = max(_4958, 0.04500000178813934326171875);
-                float _6606 = _6603 * _6603;
-                float _6609 = _6606 * _6606;
-                float _6617 = max(((_6526 * _6526) * (_6609 - 1.0)) + 1.0, 9.9999997473787516355514526367188e-06);
-                float _6631 = max(_4958, 0.04500000178813934326171875);
-                float _6638 = ((_6631 * _6631) * _6631) * _6631;
-                _12679 = ((((((vec3(1.0) - _6595) * (1.0 - i_material.x)) * _12678) * vec3(0.3183098733425140380859375)) + (_6595 * ((_6609 / ((3.1415927410125732421875 * _6617) * _6617)) * (0.5 / max((_6506 * sqrt(((_6521 * _6521) * (1.0 - _6638)) + _6638)) + (_6521 * sqrt(((_6506 * _6506) * (1.0 - _6638)) + _6638)), 9.9999997473787516355514526367188e-06))))) * (_1621.SunLight.color * _1621.SunLight.intensity)) * _6506;
+                vec3 _6796 = normalize(_5099 - _1630.SunLight.direction);
+                float _6802 = max(dot(_12960, _5099), 9.9999997473787516355514526367188e-05);
+                float _6807 = clamp(dot(_12960, _6796), 0.0, 1.0);
+                vec3 _6818 = mix(vec3(0.039999999105930328369140625), _12962, vec3(i_material.x));
+                float _6862 = clamp(1.0 - clamp(dot(_5099, _6796), 0.0, 1.0), 0.0, 1.0);
+                float _6865 = _6862 * _6862;
+                vec3 _6876 = _6818 + ((vec3(1.0) - _6818) * ((_6865 * _6865) * _6862));
+                float _6884 = max(_5128, 0.04500000178813934326171875);
+                float _6887 = _6884 * _6884;
+                float _6890 = _6887 * _6887;
+                float _6898 = max(((_6807 * _6807) * (_6890 - 1.0)) + 1.0, 9.9999997473787516355514526367188e-06);
+                float _6912 = max(_5128, 0.04500000178813934326171875);
+                float _6919 = ((_6912 * _6912) * _6912) * _6912;
+                _12963 = ((((((vec3(1.0) - _6876) * (1.0 - i_material.x)) * _12962) * vec3(0.3183098733425140380859375)) + (_6876 * ((_6890 / ((3.1415927410125732421875 * _6898) * _6898)) * (0.5 / max((_6787 * sqrt(((_6802 * _6802) * (1.0 - _6919)) + _6919)) + (_6802 * sqrt(((_6787 * _6787) * (1.0 - _6919)) + _6919)), 9.9999997473787516355514526367188e-06))))) * (_1630.SunLight.color * _1630.SunLight.intensity)) * _6787;
                 break;
             } while(false);
-            vec3 _12758;
-            if ((_4821 > 0.5) && any(greaterThan(_12679, vec3(0.0))))
+            vec3 _13042;
+            if ((_4991 > 0.5) && any(greaterThan(_12963, vec3(0.0))))
             {
-                float _12733;
+                float _13017;
                 do
                 {
                     if (i_sunFromRt > 1.5)
                     {
-                        _12733 = 1.0;
+                        _13017 = 1.0;
                         break;
                     }
                     if (i_sunFromRt > 0.5)
                     {
-                        _12733 = texelFetch(SunVisMap, ivec3(ivec2(gl_FragCoord.xy), 0).xy, 0).x;
+                        _13017 = texelFetch(SunVisMap, ivec3(ivec2(gl_FragCoord.xy), 0).xy, 0).x;
                         break;
                     }
-                    float _12732;
+                    float _13016;
                     do
                     {
-                        uint _12680;
-                        _12680 = 0u;
-                        uint _6733;
-                        for (; (_12680 < _775.Csm.cascadeCount) && (i_viewDepth > _775.Csm.cascades[_12680].splitFar); _12680 = _6733)
+                        uint _12964;
+                        _12964 = 0u;
+                        uint _7014;
+                        for (; (_12964 < _784.Csm.cascadeCount) && (i_viewDepth > _784.Csm.cascades[_12964].splitFar); _12964 = _7014)
                         {
-                            _6733 = _12680 + uint(1);
+                            _7014 = _12964 + uint(1);
                         }
-                        if (_12680 >= _775.Csm.cascadeCount)
+                        if (_12964 >= _784.Csm.cascadeCount)
                         {
-                            _12732 = 1.0;
+                            _13016 = 1.0;
                             break;
                         }
-                        float _12700;
+                        float _12984;
                         do
                         {
-                            vec4 _6867 = vec4(i_worldPos + (_12676 * (_775.Csm.normalBias * _775.Csm.cascades[_12680].texelWorldSize)), 1.0) * _775.Csm.cascades[_12680].viewProj;
-                            vec3 _6808 = _6867.xyz;
-                            if (any(greaterThan(abs(_6867.xy), vec2(1.0))) || (_6808.z > 1.0))
+                            vec4 _7148 = vec4(i_worldPos + (_12960 * (_784.Csm.normalBias * _784.Csm.cascades[_12964].texelWorldSize)), 1.0) * _784.Csm.cascades[_12964].viewProj;
+                            vec3 _7089 = _7148.xyz;
+                            if (any(greaterThan(abs(_7148.xy), vec2(1.0))) || (_7089.z > 1.0))
                             {
-                                _12700 = 1.0;
+                                _12984 = 1.0;
                                 break;
                             }
-                            float _6887 = _6808.z - (_775.Csm.depthBias / _775.Csm.cascades[_12680].depthRange);
-                            vec2 _6900 = vec2((_6808.x * 0.5) + 0.5, 0.5 - (_6808.y * 0.5)) * _775.Csm.shadowMapSize;
-                            int _6903 = int(_775.Csm.shadowMapSize) - 1;
-                            vec2 _6906 = _6900 - vec2(0.5);
-                            float _12691;
-                            if (_775.Csm.pcfTaps >= 9u)
+                            float _7168 = _7089.z - (_784.Csm.depthBias / _784.Csm.cascades[_12964].depthRange);
+                            vec2 _7181 = vec2((_7089.x * 0.5) + 0.5, 0.5 - (_7089.y * 0.5)) * _784.Csm.shadowMapSize;
+                            int _7184 = int(_784.Csm.shadowMapSize) - 1;
+                            vec2 _7187 = _7181 - vec2(0.5);
+                            float _12975;
+                            if (_784.Csm.pcfTaps >= 9u)
                             {
-                                vec2 _6914 = floor(_6900);
-                                vec2 _6816 = _6906 - _6914;
-                                float _6817[3] = float[]((0.5 * (0.5 - _6816.x)) * (0.5 - _6816.x), 0.75 - (_6816.x * _6816.x), (0.5 * (0.5 + _6816.x)) * (0.5 + _6816.x));
-                                float _6818[3] = float[]((0.5 * (0.5 - _6816.y)) * (0.5 - _6816.y), 0.75 - (_6816.y * _6816.y), (0.5 * (0.5 + _6816.y)) * (0.5 + _6816.y));
-                                ivec2 _6984 = clamp(ivec2(_6914) + ivec2(-1), ivec2(0), ivec2(_6903));
-                                float _12696;
+                                vec2 _7195 = floor(_7181);
+                                vec2 _7097 = _7187 - _7195;
+                                float _7098[3] = float[]((0.5 * (0.5 - _7097.x)) * (0.5 - _7097.x), 0.75 - (_7097.x * _7097.x), (0.5 * (0.5 + _7097.x)) * (0.5 + _7097.x));
+                                float _7099[3] = float[]((0.5 * (0.5 - _7097.y)) * (0.5 - _7097.y), 0.75 - (_7097.y * _7097.y), (0.5 * (0.5 + _7097.y)) * (0.5 + _7097.y));
+                                ivec2 _7265 = clamp(ivec2(_7195) + ivec2(-1), ivec2(0), ivec2(_7184));
+                                float _12980;
                                 do
                                 {
-                                    if (_12680 == 0u)
+                                    if (_12964 == 0u)
                                     {
-                                        _12696 = texelFetch(CsmMap0, ivec3(_6984, 0).xy, 0).x;
+                                        _12980 = texelFetch(CsmMap0, ivec3(_7265, 0).xy, 0).x;
                                         break;
                                     }
-                                    if (_12680 == 1u)
+                                    if (_12964 == 1u)
                                     {
-                                        _12696 = texelFetch(CsmMap1, ivec3(_6984, 0).xy, 0).x;
+                                        _12980 = texelFetch(CsmMap1, ivec3(_7265, 0).xy, 0).x;
                                         break;
                                     }
-                                    if (_12680 == 2u)
+                                    if (_12964 == 2u)
                                     {
-                                        _12696 = texelFetch(CsmMap2, ivec3(_6984, 0).xy, 0).x;
+                                        _12980 = texelFetch(CsmMap2, ivec3(_7265, 0).xy, 0).x;
                                         break;
                                     }
-                                    _12696 = texelFetch(CsmMap3, ivec3(_6984, 0).xy, 0).x;
+                                    _12980 = texelFetch(CsmMap3, ivec3(_7265, 0).xy, 0).x;
                                     break;
                                 } while(false);
-                                ivec2 _18924 = clamp(ivec2(_6914) + ivec2(0, -1), ivec2(0), ivec2(_6903));
-                                float _18985;
+                                ivec2 _19209 = clamp(ivec2(_7195) + ivec2(0, -1), ivec2(0), ivec2(_7184));
+                                float _19270;
                                 do
                                 {
-                                    if (_12680 == 0u)
+                                    if (_12964 == 0u)
                                     {
-                                        _18985 = texelFetch(CsmMap0, ivec3(_18924, 0).xy, 0).x;
+                                        _19270 = texelFetch(CsmMap0, ivec3(_19209, 0).xy, 0).x;
                                         break;
                                     }
-                                    if (_12680 == 1u)
+                                    if (_12964 == 1u)
                                     {
-                                        _18985 = texelFetch(CsmMap1, ivec3(_18924, 0).xy, 0).x;
+                                        _19270 = texelFetch(CsmMap1, ivec3(_19209, 0).xy, 0).x;
                                         break;
                                     }
-                                    if (_12680 == 2u)
+                                    if (_12964 == 2u)
                                     {
-                                        _18985 = texelFetch(CsmMap2, ivec3(_18924, 0).xy, 0).x;
+                                        _19270 = texelFetch(CsmMap2, ivec3(_19209, 0).xy, 0).x;
                                         break;
                                     }
-                                    _18985 = texelFetch(CsmMap3, ivec3(_18924, 0).xy, 0).x;
+                                    _19270 = texelFetch(CsmMap3, ivec3(_19209, 0).xy, 0).x;
                                     break;
                                 } while(false);
-                                ivec2 _19004 = clamp(ivec2(_6914) + ivec2(1, -1), ivec2(0), ivec2(_6903));
-                                float _19065;
+                                ivec2 _19289 = clamp(ivec2(_7195) + ivec2(1, -1), ivec2(0), ivec2(_7184));
+                                float _19350;
                                 do
                                 {
-                                    if (_12680 == 0u)
+                                    if (_12964 == 0u)
                                     {
-                                        _19065 = texelFetch(CsmMap0, ivec3(_19004, 0).xy, 0).x;
+                                        _19350 = texelFetch(CsmMap0, ivec3(_19289, 0).xy, 0).x;
                                         break;
                                     }
-                                    if (_12680 == 1u)
+                                    if (_12964 == 1u)
                                     {
-                                        _19065 = texelFetch(CsmMap1, ivec3(_19004, 0).xy, 0).x;
+                                        _19350 = texelFetch(CsmMap1, ivec3(_19289, 0).xy, 0).x;
                                         break;
                                     }
-                                    if (_12680 == 2u)
+                                    if (_12964 == 2u)
                                     {
-                                        _19065 = texelFetch(CsmMap2, ivec3(_19004, 0).xy, 0).x;
+                                        _19350 = texelFetch(CsmMap2, ivec3(_19289, 0).xy, 0).x;
                                         break;
                                     }
-                                    _19065 = texelFetch(CsmMap3, ivec3(_19004, 0).xy, 0).x;
+                                    _19350 = texelFetch(CsmMap3, ivec3(_19289, 0).xy, 0).x;
                                     break;
                                 } while(false);
-                                ivec2 _19088 = clamp(ivec2(_6914) + ivec2(-1, 0), ivec2(0), ivec2(_6903));
-                                float _19149;
+                                ivec2 _19373 = clamp(ivec2(_7195) + ivec2(-1, 0), ivec2(0), ivec2(_7184));
+                                float _19434;
                                 do
                                 {
-                                    if (_12680 == 0u)
+                                    if (_12964 == 0u)
                                     {
-                                        _19149 = texelFetch(CsmMap0, ivec3(_19088, 0).xy, 0).x;
+                                        _19434 = texelFetch(CsmMap0, ivec3(_19373, 0).xy, 0).x;
                                         break;
                                     }
-                                    if (_12680 == 1u)
+                                    if (_12964 == 1u)
                                     {
-                                        _19149 = texelFetch(CsmMap1, ivec3(_19088, 0).xy, 0).x;
+                                        _19434 = texelFetch(CsmMap1, ivec3(_19373, 0).xy, 0).x;
                                         break;
                                     }
-                                    if (_12680 == 2u)
+                                    if (_12964 == 2u)
                                     {
-                                        _19149 = texelFetch(CsmMap2, ivec3(_19088, 0).xy, 0).x;
+                                        _19434 = texelFetch(CsmMap2, ivec3(_19373, 0).xy, 0).x;
                                         break;
                                     }
-                                    _19149 = texelFetch(CsmMap3, ivec3(_19088, 0).xy, 0).x;
+                                    _19434 = texelFetch(CsmMap3, ivec3(_19373, 0).xy, 0).x;
                                     break;
                                 } while(false);
-                                ivec2 _19166 = clamp(ivec2(_6914), ivec2(0), ivec2(_6903));
-                                float _19227;
+                                ivec2 _19451 = clamp(ivec2(_7195), ivec2(0), ivec2(_7184));
+                                float _19512;
                                 do
                                 {
-                                    if (_12680 == 0u)
+                                    if (_12964 == 0u)
                                     {
-                                        _19227 = texelFetch(CsmMap0, ivec3(_19166, 0).xy, 0).x;
+                                        _19512 = texelFetch(CsmMap0, ivec3(_19451, 0).xy, 0).x;
                                         break;
                                     }
-                                    if (_12680 == 1u)
+                                    if (_12964 == 1u)
                                     {
-                                        _19227 = texelFetch(CsmMap1, ivec3(_19166, 0).xy, 0).x;
+                                        _19512 = texelFetch(CsmMap1, ivec3(_19451, 0).xy, 0).x;
                                         break;
                                     }
-                                    if (_12680 == 2u)
+                                    if (_12964 == 2u)
                                     {
-                                        _19227 = texelFetch(CsmMap2, ivec3(_19166, 0).xy, 0).x;
+                                        _19512 = texelFetch(CsmMap2, ivec3(_19451, 0).xy, 0).x;
                                         break;
                                     }
-                                    _19227 = texelFetch(CsmMap3, ivec3(_19166, 0).xy, 0).x;
+                                    _19512 = texelFetch(CsmMap3, ivec3(_19451, 0).xy, 0).x;
                                     break;
                                 } while(false);
-                                ivec2 _19244 = clamp(ivec2(_6914) + ivec2(1, 0), ivec2(0), ivec2(_6903));
-                                float _19305;
+                                ivec2 _19529 = clamp(ivec2(_7195) + ivec2(1, 0), ivec2(0), ivec2(_7184));
+                                float _19590;
                                 do
                                 {
-                                    if (_12680 == 0u)
+                                    if (_12964 == 0u)
                                     {
-                                        _19305 = texelFetch(CsmMap0, ivec3(_19244, 0).xy, 0).x;
+                                        _19590 = texelFetch(CsmMap0, ivec3(_19529, 0).xy, 0).x;
                                         break;
                                     }
-                                    if (_12680 == 1u)
+                                    if (_12964 == 1u)
                                     {
-                                        _19305 = texelFetch(CsmMap1, ivec3(_19244, 0).xy, 0).x;
+                                        _19590 = texelFetch(CsmMap1, ivec3(_19529, 0).xy, 0).x;
                                         break;
                                     }
-                                    if (_12680 == 2u)
+                                    if (_12964 == 2u)
                                     {
-                                        _19305 = texelFetch(CsmMap2, ivec3(_19244, 0).xy, 0).x;
+                                        _19590 = texelFetch(CsmMap2, ivec3(_19529, 0).xy, 0).x;
                                         break;
                                     }
-                                    _19305 = texelFetch(CsmMap3, ivec3(_19244, 0).xy, 0).x;
+                                    _19590 = texelFetch(CsmMap3, ivec3(_19529, 0).xy, 0).x;
                                     break;
                                 } while(false);
-                                ivec2 _19331 = clamp(ivec2(_6914) + ivec2(-1, 1), ivec2(0), ivec2(_6903));
-                                float _19392;
+                                ivec2 _19616 = clamp(ivec2(_7195) + ivec2(-1, 1), ivec2(0), ivec2(_7184));
+                                float _19677;
                                 do
                                 {
-                                    if (_12680 == 0u)
+                                    if (_12964 == 0u)
                                     {
-                                        _19392 = texelFetch(CsmMap0, ivec3(_19331, 0).xy, 0).x;
+                                        _19677 = texelFetch(CsmMap0, ivec3(_19616, 0).xy, 0).x;
                                         break;
                                     }
-                                    if (_12680 == 1u)
+                                    if (_12964 == 1u)
                                     {
-                                        _19392 = texelFetch(CsmMap1, ivec3(_19331, 0).xy, 0).x;
+                                        _19677 = texelFetch(CsmMap1, ivec3(_19616, 0).xy, 0).x;
                                         break;
                                     }
-                                    if (_12680 == 2u)
+                                    if (_12964 == 2u)
                                     {
-                                        _19392 = texelFetch(CsmMap2, ivec3(_19331, 0).xy, 0).x;
+                                        _19677 = texelFetch(CsmMap2, ivec3(_19616, 0).xy, 0).x;
                                         break;
                                     }
-                                    _19392 = texelFetch(CsmMap3, ivec3(_19331, 0).xy, 0).x;
+                                    _19677 = texelFetch(CsmMap3, ivec3(_19616, 0).xy, 0).x;
                                     break;
                                 } while(false);
-                                ivec2 _19409 = clamp(ivec2(_6914) + ivec2(0, 1), ivec2(0), ivec2(_6903));
-                                float _19470;
+                                ivec2 _19694 = clamp(ivec2(_7195) + ivec2(0, 1), ivec2(0), ivec2(_7184));
+                                float _19755;
                                 do
                                 {
-                                    if (_12680 == 0u)
+                                    if (_12964 == 0u)
                                     {
-                                        _19470 = texelFetch(CsmMap0, ivec3(_19409, 0).xy, 0).x;
+                                        _19755 = texelFetch(CsmMap0, ivec3(_19694, 0).xy, 0).x;
                                         break;
                                     }
-                                    if (_12680 == 1u)
+                                    if (_12964 == 1u)
                                     {
-                                        _19470 = texelFetch(CsmMap1, ivec3(_19409, 0).xy, 0).x;
+                                        _19755 = texelFetch(CsmMap1, ivec3(_19694, 0).xy, 0).x;
                                         break;
                                     }
-                                    if (_12680 == 2u)
+                                    if (_12964 == 2u)
                                     {
-                                        _19470 = texelFetch(CsmMap2, ivec3(_19409, 0).xy, 0).x;
+                                        _19755 = texelFetch(CsmMap2, ivec3(_19694, 0).xy, 0).x;
                                         break;
                                     }
-                                    _19470 = texelFetch(CsmMap3, ivec3(_19409, 0).xy, 0).x;
+                                    _19755 = texelFetch(CsmMap3, ivec3(_19694, 0).xy, 0).x;
                                     break;
                                 } while(false);
-                                ivec2 _19487 = clamp(ivec2(_6914) + ivec2(1), ivec2(0), ivec2(_6903));
-                                float _19548;
+                                ivec2 _19772 = clamp(ivec2(_7195) + ivec2(1), ivec2(0), ivec2(_7184));
+                                float _19833;
                                 do
                                 {
-                                    if (_12680 == 0u)
+                                    if (_12964 == 0u)
                                     {
-                                        _19548 = texelFetch(CsmMap0, ivec3(_19487, 0).xy, 0).x;
+                                        _19833 = texelFetch(CsmMap0, ivec3(_19772, 0).xy, 0).x;
                                         break;
                                     }
-                                    if (_12680 == 1u)
+                                    if (_12964 == 1u)
                                     {
-                                        _19548 = texelFetch(CsmMap1, ivec3(_19487, 0).xy, 0).x;
+                                        _19833 = texelFetch(CsmMap1, ivec3(_19772, 0).xy, 0).x;
                                         break;
                                     }
-                                    if (_12680 == 2u)
+                                    if (_12964 == 2u)
                                     {
-                                        _19548 = texelFetch(CsmMap2, ivec3(_19487, 0).xy, 0).x;
+                                        _19833 = texelFetch(CsmMap2, ivec3(_19772, 0).xy, 0).x;
                                         break;
                                     }
-                                    _19548 = texelFetch(CsmMap3, ivec3(_19487, 0).xy, 0).x;
+                                    _19833 = texelFetch(CsmMap3, ivec3(_19772, 0).xy, 0).x;
                                     break;
                                 } while(false);
-                                float _19552 = (((((((((_6817[0] * _6818[0]) * float(_6887 <= _12696)) + ((_6817[1] * _6818[0]) * float(_6887 <= _18985))) + ((_6817[2] * _6818[0]) * float(_6887 <= _19065))) + ((_6817[0] * _6818[1]) * float(_6887 <= _19149))) + ((_6817[1] * _6818[1]) * float(_6887 <= _19227))) + ((_6817[2] * _6818[1]) * float(_6887 <= _19305))) + ((_6817[0] * _6818[2]) * float(_6887 <= _19392))) + ((_6817[1] * _6818[2]) * float(_6887 <= _19470))) + ((_6817[2] * _6818[2]) * float(_6887 <= _19548));
-                                _12691 = _19552;
+                                float _19837 = (((((((((_7098[0] * _7099[0]) * float(_7168 <= _12980)) + ((_7098[1] * _7099[0]) * float(_7168 <= _19270))) + ((_7098[2] * _7099[0]) * float(_7168 <= _19350))) + ((_7098[0] * _7099[1]) * float(_7168 <= _19434))) + ((_7098[1] * _7099[1]) * float(_7168 <= _19512))) + ((_7098[2] * _7099[1]) * float(_7168 <= _19590))) + ((_7098[0] * _7099[2]) * float(_7168 <= _19677))) + ((_7098[1] * _7099[2]) * float(_7168 <= _19755))) + ((_7098[2] * _7099[2]) * float(_7168 <= _19833));
+                                _12975 = _19837;
                             }
                             else
                             {
-                                float _12693;
-                                if (_775.Csm.pcfTaps >= 4u)
+                                float _12977;
+                                if (_784.Csm.pcfTaps >= 4u)
                                 {
-                                    vec2 _7015 = floor(_6906);
-                                    vec2 _6825 = _6906 - _7015;
-                                    ivec2 _7037 = clamp(ivec2(_7015), ivec2(0), ivec2(_6903));
-                                    float _12685;
+                                    vec2 _7296 = floor(_7187);
+                                    vec2 _7106 = _7187 - _7296;
+                                    ivec2 _7318 = clamp(ivec2(_7296), ivec2(0), ivec2(_7184));
+                                    float _12969;
                                     do
                                     {
-                                        if (_12680 == 0u)
+                                        if (_12964 == 0u)
                                         {
-                                            _12685 = texelFetch(CsmMap0, ivec3(_7037, 0).xy, 0).x;
+                                            _12969 = texelFetch(CsmMap0, ivec3(_7318, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_12680 == 1u)
+                                        if (_12964 == 1u)
                                         {
-                                            _12685 = texelFetch(CsmMap1, ivec3(_7037, 0).xy, 0).x;
+                                            _12969 = texelFetch(CsmMap1, ivec3(_7318, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_12680 == 2u)
+                                        if (_12964 == 2u)
                                         {
-                                            _12685 = texelFetch(CsmMap2, ivec3(_7037, 0).xy, 0).x;
+                                            _12969 = texelFetch(CsmMap2, ivec3(_7318, 0).xy, 0).x;
                                             break;
                                         }
-                                        _12685 = texelFetch(CsmMap3, ivec3(_7037, 0).xy, 0).x;
+                                        _12969 = texelFetch(CsmMap3, ivec3(_7318, 0).xy, 0).x;
                                         break;
                                     } while(false);
-                                    ivec2 _19568 = clamp(ivec2(_7015) + ivec2(1, 0), ivec2(0), ivec2(_6903));
-                                    float _19639;
+                                    ivec2 _19853 = clamp(ivec2(_7296) + ivec2(1, 0), ivec2(0), ivec2(_7184));
+                                    float _19924;
                                     do
                                     {
-                                        if (_12680 == 0u)
+                                        if (_12964 == 0u)
                                         {
-                                            _19639 = texelFetch(CsmMap0, ivec3(_19568, 0).xy, 0).x;
+                                            _19924 = texelFetch(CsmMap0, ivec3(_19853, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_12680 == 1u)
+                                        if (_12964 == 1u)
                                         {
-                                            _19639 = texelFetch(CsmMap1, ivec3(_19568, 0).xy, 0).x;
+                                            _19924 = texelFetch(CsmMap1, ivec3(_19853, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_12680 == 2u)
+                                        if (_12964 == 2u)
                                         {
-                                            _19639 = texelFetch(CsmMap2, ivec3(_19568, 0).xy, 0).x;
+                                            _19924 = texelFetch(CsmMap2, ivec3(_19853, 0).xy, 0).x;
                                             break;
                                         }
-                                        _19639 = texelFetch(CsmMap3, ivec3(_19568, 0).xy, 0).x;
+                                        _19924 = texelFetch(CsmMap3, ivec3(_19853, 0).xy, 0).x;
                                         break;
                                     } while(false);
-                                    ivec2 _19660 = clamp(ivec2(_7015) + ivec2(0, 1), ivec2(0), ivec2(_6903));
-                                    float _19731;
+                                    ivec2 _19945 = clamp(ivec2(_7296) + ivec2(0, 1), ivec2(0), ivec2(_7184));
+                                    float _20016;
                                     do
                                     {
-                                        if (_12680 == 0u)
+                                        if (_12964 == 0u)
                                         {
-                                            _19731 = texelFetch(CsmMap0, ivec3(_19660, 0).xy, 0).x;
+                                            _20016 = texelFetch(CsmMap0, ivec3(_19945, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_12680 == 1u)
+                                        if (_12964 == 1u)
                                         {
-                                            _19731 = texelFetch(CsmMap1, ivec3(_19660, 0).xy, 0).x;
+                                            _20016 = texelFetch(CsmMap1, ivec3(_19945, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_12680 == 2u)
+                                        if (_12964 == 2u)
                                         {
-                                            _19731 = texelFetch(CsmMap2, ivec3(_19660, 0).xy, 0).x;
+                                            _20016 = texelFetch(CsmMap2, ivec3(_19945, 0).xy, 0).x;
                                             break;
                                         }
-                                        _19731 = texelFetch(CsmMap3, ivec3(_19660, 0).xy, 0).x;
+                                        _20016 = texelFetch(CsmMap3, ivec3(_19945, 0).xy, 0).x;
                                         break;
                                     } while(false);
-                                    ivec2 _19746 = clamp(ivec2(_7015) + ivec2(1), ivec2(0), ivec2(_6903));
-                                    float _19817;
+                                    ivec2 _20031 = clamp(ivec2(_7296) + ivec2(1), ivec2(0), ivec2(_7184));
+                                    float _20102;
                                     do
                                     {
-                                        if (_12680 == 0u)
+                                        if (_12964 == 0u)
                                         {
-                                            _19817 = texelFetch(CsmMap0, ivec3(_19746, 0).xy, 0).x;
+                                            _20102 = texelFetch(CsmMap0, ivec3(_20031, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_12680 == 1u)
+                                        if (_12964 == 1u)
                                         {
-                                            _19817 = texelFetch(CsmMap1, ivec3(_19746, 0).xy, 0).x;
+                                            _20102 = texelFetch(CsmMap1, ivec3(_20031, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_12680 == 2u)
+                                        if (_12964 == 2u)
                                         {
-                                            _19817 = texelFetch(CsmMap2, ivec3(_19746, 0).xy, 0).x;
+                                            _20102 = texelFetch(CsmMap2, ivec3(_20031, 0).xy, 0).x;
                                             break;
                                         }
-                                        _19817 = texelFetch(CsmMap3, ivec3(_19746, 0).xy, 0).x;
+                                        _20102 = texelFetch(CsmMap3, ivec3(_20031, 0).xy, 0).x;
                                         break;
                                     } while(false);
-                                    _12693 = (((((1.0 - _6825.x) * (1.0 - _6825.y)) * float(_6887 <= _12685)) + ((_6825.x * (1.0 - _6825.y)) * float(_6887 <= _19639))) + (((1.0 - _6825.x) * _6825.y) * float(_6887 <= _19731))) + ((_6825.x * _6825.y) * float(_6887 <= _19817));
+                                    _12977 = (((((1.0 - _7106.x) * (1.0 - _7106.y)) * float(_7168 <= _12969)) + ((_7106.x * (1.0 - _7106.y)) * float(_7168 <= _19924))) + (((1.0 - _7106.x) * _7106.y) * float(_7168 <= _20016))) + ((_7106.x * _7106.y) * float(_7168 <= _20102));
                                 }
                                 else
                                 {
-                                    ivec2 _7079 = clamp(ivec2(floor(_6900)), ivec2(0), ivec2(_6903));
-                                    float _12681;
+                                    ivec2 _7360 = clamp(ivec2(floor(_7181)), ivec2(0), ivec2(_7184));
+                                    float _12965;
                                     do
                                     {
-                                        if (_12680 == 0u)
+                                        if (_12964 == 0u)
                                         {
-                                            _12681 = texelFetch(CsmMap0, ivec3(_7079, 0).xy, 0).x;
+                                            _12965 = texelFetch(CsmMap0, ivec3(_7360, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_12680 == 1u)
+                                        if (_12964 == 1u)
                                         {
-                                            _12681 = texelFetch(CsmMap1, ivec3(_7079, 0).xy, 0).x;
+                                            _12965 = texelFetch(CsmMap1, ivec3(_7360, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_12680 == 2u)
+                                        if (_12964 == 2u)
                                         {
-                                            _12681 = texelFetch(CsmMap2, ivec3(_7079, 0).xy, 0).x;
+                                            _12965 = texelFetch(CsmMap2, ivec3(_7360, 0).xy, 0).x;
                                             break;
                                         }
-                                        _12681 = texelFetch(CsmMap3, ivec3(_7079, 0).xy, 0).x;
+                                        _12965 = texelFetch(CsmMap3, ivec3(_7360, 0).xy, 0).x;
                                         break;
                                     } while(false);
-                                    _12693 = float(_6887 <= _12681);
+                                    _12977 = float(_7168 <= _12965);
                                 }
-                                _12691 = _12693;
+                                _12975 = _12977;
                             }
-                            _12700 = _12691;
+                            _12984 = _12975;
                             break;
                         } while(false);
-                        float _6766 = _775.Csm.blendFraction * (_775.Csm.cascades[_12680].splitFar - _775.Csm.cascades[_12680].splitNear);
-                        float _12731;
-                        if ((((_12680 + 1u) < _775.Csm.cascadeCount) && (_6766 > 0.0)) && (i_viewDepth > (_775.Csm.cascades[_12680].splitFar - _6766)))
+                        float _7047 = _784.Csm.blendFraction * (_784.Csm.cascades[_12964].splitFar - _784.Csm.cascades[_12964].splitNear);
+                        float _13015;
+                        if ((((_12964 + 1u) < _784.Csm.cascadeCount) && (_7047 > 0.0)) && (i_viewDepth > (_784.Csm.cascades[_12964].splitFar - _7047)))
                         {
-                            uint _6794 = _12680 + 1u;
-                            float _12730;
+                            uint _7075 = _12964 + 1u;
+                            float _13014;
                             do
                             {
-                                vec4 _7367 = vec4(i_worldPos + (_12676 * (_775.Csm.normalBias * _775.Csm.cascades[_6794].texelWorldSize)), 1.0) * _775.Csm.cascades[_6794].viewProj;
-                                vec3 _7308 = _7367.xyz;
-                                if (any(greaterThan(abs(_7367.xy), vec2(1.0))) || (_7308.z > 1.0))
+                                vec4 _7648 = vec4(i_worldPos + (_12960 * (_784.Csm.normalBias * _784.Csm.cascades[_7075].texelWorldSize)), 1.0) * _784.Csm.cascades[_7075].viewProj;
+                                vec3 _7589 = _7648.xyz;
+                                if (any(greaterThan(abs(_7648.xy), vec2(1.0))) || (_7589.z > 1.0))
                                 {
-                                    _12730 = 1.0;
+                                    _13014 = 1.0;
                                     break;
                                 }
-                                float _7387 = _7308.z - (_775.Csm.depthBias / _775.Csm.cascades[_6794].depthRange);
-                                vec2 _7400 = vec2((_7308.x * 0.5) + 0.5, 0.5 - (_7308.y * 0.5)) * _775.Csm.shadowMapSize;
-                                int _7403 = int(_775.Csm.shadowMapSize) - 1;
-                                vec2 _7406 = _7400 - vec2(0.5);
-                                float _12721;
-                                if (_775.Csm.pcfTaps >= 9u)
+                                float _7668 = _7589.z - (_784.Csm.depthBias / _784.Csm.cascades[_7075].depthRange);
+                                vec2 _7681 = vec2((_7589.x * 0.5) + 0.5, 0.5 - (_7589.y * 0.5)) * _784.Csm.shadowMapSize;
+                                int _7684 = int(_784.Csm.shadowMapSize) - 1;
+                                vec2 _7687 = _7681 - vec2(0.5);
+                                float _13005;
+                                if (_784.Csm.pcfTaps >= 9u)
                                 {
-                                    vec2 _7414 = floor(_7400);
-                                    vec2 _7316 = _7406 - _7414;
-                                    float _7317[3] = float[]((0.5 * (0.5 - _7316.x)) * (0.5 - _7316.x), 0.75 - (_7316.x * _7316.x), (0.5 * (0.5 + _7316.x)) * (0.5 + _7316.x));
-                                    float _7318[3] = float[]((0.5 * (0.5 - _7316.y)) * (0.5 - _7316.y), 0.75 - (_7316.y * _7316.y), (0.5 * (0.5 + _7316.y)) * (0.5 + _7316.y));
-                                    ivec2 _7484 = clamp(ivec2(_7414) + ivec2(-1), ivec2(0), ivec2(_7403));
-                                    float _12726;
+                                    vec2 _7695 = floor(_7681);
+                                    vec2 _7597 = _7687 - _7695;
+                                    float _7598[3] = float[]((0.5 * (0.5 - _7597.x)) * (0.5 - _7597.x), 0.75 - (_7597.x * _7597.x), (0.5 * (0.5 + _7597.x)) * (0.5 + _7597.x));
+                                    float _7599[3] = float[]((0.5 * (0.5 - _7597.y)) * (0.5 - _7597.y), 0.75 - (_7597.y * _7597.y), (0.5 * (0.5 + _7597.y)) * (0.5 + _7597.y));
+                                    ivec2 _7765 = clamp(ivec2(_7695) + ivec2(-1), ivec2(0), ivec2(_7684));
+                                    float _13010;
                                     do
                                     {
-                                        if (_6794 == 0u)
+                                        if (_7075 == 0u)
                                         {
-                                            _12726 = texelFetch(CsmMap0, ivec3(_7484, 0).xy, 0).x;
+                                            _13010 = texelFetch(CsmMap0, ivec3(_7765, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_6794 == 1u)
+                                        if (_7075 == 1u)
                                         {
-                                            _12726 = texelFetch(CsmMap1, ivec3(_7484, 0).xy, 0).x;
+                                            _13010 = texelFetch(CsmMap1, ivec3(_7765, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_6794 == 2u)
+                                        if (_7075 == 2u)
                                         {
-                                            _12726 = texelFetch(CsmMap2, ivec3(_7484, 0).xy, 0).x;
+                                            _13010 = texelFetch(CsmMap2, ivec3(_7765, 0).xy, 0).x;
                                             break;
                                         }
-                                        _12726 = texelFetch(CsmMap3, ivec3(_7484, 0).xy, 0).x;
+                                        _13010 = texelFetch(CsmMap3, ivec3(_7765, 0).xy, 0).x;
                                         break;
                                     } while(false);
-                                    ivec2 _18009 = clamp(ivec2(_7414) + ivec2(0, -1), ivec2(0), ivec2(_7403));
-                                    float _18070;
+                                    ivec2 _18294 = clamp(ivec2(_7695) + ivec2(0, -1), ivec2(0), ivec2(_7684));
+                                    float _18355;
                                     do
                                     {
-                                        if (_6794 == 0u)
+                                        if (_7075 == 0u)
                                         {
-                                            _18070 = texelFetch(CsmMap0, ivec3(_18009, 0).xy, 0).x;
+                                            _18355 = texelFetch(CsmMap0, ivec3(_18294, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_6794 == 1u)
+                                        if (_7075 == 1u)
                                         {
-                                            _18070 = texelFetch(CsmMap1, ivec3(_18009, 0).xy, 0).x;
+                                            _18355 = texelFetch(CsmMap1, ivec3(_18294, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_6794 == 2u)
+                                        if (_7075 == 2u)
                                         {
-                                            _18070 = texelFetch(CsmMap2, ivec3(_18009, 0).xy, 0).x;
+                                            _18355 = texelFetch(CsmMap2, ivec3(_18294, 0).xy, 0).x;
                                             break;
                                         }
-                                        _18070 = texelFetch(CsmMap3, ivec3(_18009, 0).xy, 0).x;
+                                        _18355 = texelFetch(CsmMap3, ivec3(_18294, 0).xy, 0).x;
                                         break;
                                     } while(false);
-                                    ivec2 _18089 = clamp(ivec2(_7414) + ivec2(1, -1), ivec2(0), ivec2(_7403));
-                                    float _18150;
+                                    ivec2 _18374 = clamp(ivec2(_7695) + ivec2(1, -1), ivec2(0), ivec2(_7684));
+                                    float _18435;
                                     do
                                     {
-                                        if (_6794 == 0u)
+                                        if (_7075 == 0u)
                                         {
-                                            _18150 = texelFetch(CsmMap0, ivec3(_18089, 0).xy, 0).x;
+                                            _18435 = texelFetch(CsmMap0, ivec3(_18374, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_6794 == 1u)
+                                        if (_7075 == 1u)
                                         {
-                                            _18150 = texelFetch(CsmMap1, ivec3(_18089, 0).xy, 0).x;
+                                            _18435 = texelFetch(CsmMap1, ivec3(_18374, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_6794 == 2u)
+                                        if (_7075 == 2u)
                                         {
-                                            _18150 = texelFetch(CsmMap2, ivec3(_18089, 0).xy, 0).x;
+                                            _18435 = texelFetch(CsmMap2, ivec3(_18374, 0).xy, 0).x;
                                             break;
                                         }
-                                        _18150 = texelFetch(CsmMap3, ivec3(_18089, 0).xy, 0).x;
+                                        _18435 = texelFetch(CsmMap3, ivec3(_18374, 0).xy, 0).x;
                                         break;
                                     } while(false);
-                                    ivec2 _18173 = clamp(ivec2(_7414) + ivec2(-1, 0), ivec2(0), ivec2(_7403));
-                                    float _18234;
+                                    ivec2 _18458 = clamp(ivec2(_7695) + ivec2(-1, 0), ivec2(0), ivec2(_7684));
+                                    float _18519;
                                     do
                                     {
-                                        if (_6794 == 0u)
+                                        if (_7075 == 0u)
                                         {
-                                            _18234 = texelFetch(CsmMap0, ivec3(_18173, 0).xy, 0).x;
+                                            _18519 = texelFetch(CsmMap0, ivec3(_18458, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_6794 == 1u)
+                                        if (_7075 == 1u)
                                         {
-                                            _18234 = texelFetch(CsmMap1, ivec3(_18173, 0).xy, 0).x;
+                                            _18519 = texelFetch(CsmMap1, ivec3(_18458, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_6794 == 2u)
+                                        if (_7075 == 2u)
                                         {
-                                            _18234 = texelFetch(CsmMap2, ivec3(_18173, 0).xy, 0).x;
+                                            _18519 = texelFetch(CsmMap2, ivec3(_18458, 0).xy, 0).x;
                                             break;
                                         }
-                                        _18234 = texelFetch(CsmMap3, ivec3(_18173, 0).xy, 0).x;
+                                        _18519 = texelFetch(CsmMap3, ivec3(_18458, 0).xy, 0).x;
                                         break;
                                     } while(false);
-                                    ivec2 _18251 = clamp(ivec2(_7414), ivec2(0), ivec2(_7403));
-                                    float _18312;
+                                    ivec2 _18536 = clamp(ivec2(_7695), ivec2(0), ivec2(_7684));
+                                    float _18597;
                                     do
                                     {
-                                        if (_6794 == 0u)
+                                        if (_7075 == 0u)
                                         {
-                                            _18312 = texelFetch(CsmMap0, ivec3(_18251, 0).xy, 0).x;
+                                            _18597 = texelFetch(CsmMap0, ivec3(_18536, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_6794 == 1u)
+                                        if (_7075 == 1u)
                                         {
-                                            _18312 = texelFetch(CsmMap1, ivec3(_18251, 0).xy, 0).x;
+                                            _18597 = texelFetch(CsmMap1, ivec3(_18536, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_6794 == 2u)
+                                        if (_7075 == 2u)
                                         {
-                                            _18312 = texelFetch(CsmMap2, ivec3(_18251, 0).xy, 0).x;
+                                            _18597 = texelFetch(CsmMap2, ivec3(_18536, 0).xy, 0).x;
                                             break;
                                         }
-                                        _18312 = texelFetch(CsmMap3, ivec3(_18251, 0).xy, 0).x;
+                                        _18597 = texelFetch(CsmMap3, ivec3(_18536, 0).xy, 0).x;
                                         break;
                                     } while(false);
-                                    ivec2 _18329 = clamp(ivec2(_7414) + ivec2(1, 0), ivec2(0), ivec2(_7403));
-                                    float _18390;
+                                    ivec2 _18614 = clamp(ivec2(_7695) + ivec2(1, 0), ivec2(0), ivec2(_7684));
+                                    float _18675;
                                     do
                                     {
-                                        if (_6794 == 0u)
+                                        if (_7075 == 0u)
                                         {
-                                            _18390 = texelFetch(CsmMap0, ivec3(_18329, 0).xy, 0).x;
+                                            _18675 = texelFetch(CsmMap0, ivec3(_18614, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_6794 == 1u)
+                                        if (_7075 == 1u)
                                         {
-                                            _18390 = texelFetch(CsmMap1, ivec3(_18329, 0).xy, 0).x;
+                                            _18675 = texelFetch(CsmMap1, ivec3(_18614, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_6794 == 2u)
+                                        if (_7075 == 2u)
                                         {
-                                            _18390 = texelFetch(CsmMap2, ivec3(_18329, 0).xy, 0).x;
+                                            _18675 = texelFetch(CsmMap2, ivec3(_18614, 0).xy, 0).x;
                                             break;
                                         }
-                                        _18390 = texelFetch(CsmMap3, ivec3(_18329, 0).xy, 0).x;
+                                        _18675 = texelFetch(CsmMap3, ivec3(_18614, 0).xy, 0).x;
                                         break;
                                     } while(false);
-                                    ivec2 _18416 = clamp(ivec2(_7414) + ivec2(-1, 1), ivec2(0), ivec2(_7403));
-                                    float _18477;
+                                    ivec2 _18701 = clamp(ivec2(_7695) + ivec2(-1, 1), ivec2(0), ivec2(_7684));
+                                    float _18762;
                                     do
                                     {
-                                        if (_6794 == 0u)
+                                        if (_7075 == 0u)
                                         {
-                                            _18477 = texelFetch(CsmMap0, ivec3(_18416, 0).xy, 0).x;
+                                            _18762 = texelFetch(CsmMap0, ivec3(_18701, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_6794 == 1u)
+                                        if (_7075 == 1u)
                                         {
-                                            _18477 = texelFetch(CsmMap1, ivec3(_18416, 0).xy, 0).x;
+                                            _18762 = texelFetch(CsmMap1, ivec3(_18701, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_6794 == 2u)
+                                        if (_7075 == 2u)
                                         {
-                                            _18477 = texelFetch(CsmMap2, ivec3(_18416, 0).xy, 0).x;
+                                            _18762 = texelFetch(CsmMap2, ivec3(_18701, 0).xy, 0).x;
                                             break;
                                         }
-                                        _18477 = texelFetch(CsmMap3, ivec3(_18416, 0).xy, 0).x;
+                                        _18762 = texelFetch(CsmMap3, ivec3(_18701, 0).xy, 0).x;
                                         break;
                                     } while(false);
-                                    ivec2 _18494 = clamp(ivec2(_7414) + ivec2(0, 1), ivec2(0), ivec2(_7403));
-                                    float _18555;
+                                    ivec2 _18779 = clamp(ivec2(_7695) + ivec2(0, 1), ivec2(0), ivec2(_7684));
+                                    float _18840;
                                     do
                                     {
-                                        if (_6794 == 0u)
+                                        if (_7075 == 0u)
                                         {
-                                            _18555 = texelFetch(CsmMap0, ivec3(_18494, 0).xy, 0).x;
+                                            _18840 = texelFetch(CsmMap0, ivec3(_18779, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_6794 == 1u)
+                                        if (_7075 == 1u)
                                         {
-                                            _18555 = texelFetch(CsmMap1, ivec3(_18494, 0).xy, 0).x;
+                                            _18840 = texelFetch(CsmMap1, ivec3(_18779, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_6794 == 2u)
+                                        if (_7075 == 2u)
                                         {
-                                            _18555 = texelFetch(CsmMap2, ivec3(_18494, 0).xy, 0).x;
+                                            _18840 = texelFetch(CsmMap2, ivec3(_18779, 0).xy, 0).x;
                                             break;
                                         }
-                                        _18555 = texelFetch(CsmMap3, ivec3(_18494, 0).xy, 0).x;
+                                        _18840 = texelFetch(CsmMap3, ivec3(_18779, 0).xy, 0).x;
                                         break;
                                     } while(false);
-                                    ivec2 _18572 = clamp(ivec2(_7414) + ivec2(1), ivec2(0), ivec2(_7403));
-                                    float _18633;
+                                    ivec2 _18857 = clamp(ivec2(_7695) + ivec2(1), ivec2(0), ivec2(_7684));
+                                    float _18918;
                                     do
                                     {
-                                        if (_6794 == 0u)
+                                        if (_7075 == 0u)
                                         {
-                                            _18633 = texelFetch(CsmMap0, ivec3(_18572, 0).xy, 0).x;
+                                            _18918 = texelFetch(CsmMap0, ivec3(_18857, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_6794 == 1u)
+                                        if (_7075 == 1u)
                                         {
-                                            _18633 = texelFetch(CsmMap1, ivec3(_18572, 0).xy, 0).x;
+                                            _18918 = texelFetch(CsmMap1, ivec3(_18857, 0).xy, 0).x;
                                             break;
                                         }
-                                        if (_6794 == 2u)
+                                        if (_7075 == 2u)
                                         {
-                                            _18633 = texelFetch(CsmMap2, ivec3(_18572, 0).xy, 0).x;
+                                            _18918 = texelFetch(CsmMap2, ivec3(_18857, 0).xy, 0).x;
                                             break;
                                         }
-                                        _18633 = texelFetch(CsmMap3, ivec3(_18572, 0).xy, 0).x;
+                                        _18918 = texelFetch(CsmMap3, ivec3(_18857, 0).xy, 0).x;
                                         break;
                                     } while(false);
-                                    float _18637 = (((((((((_7317[0] * _7318[0]) * float(_7387 <= _12726)) + ((_7317[1] * _7318[0]) * float(_7387 <= _18070))) + ((_7317[2] * _7318[0]) * float(_7387 <= _18150))) + ((_7317[0] * _7318[1]) * float(_7387 <= _18234))) + ((_7317[1] * _7318[1]) * float(_7387 <= _18312))) + ((_7317[2] * _7318[1]) * float(_7387 <= _18390))) + ((_7317[0] * _7318[2]) * float(_7387 <= _18477))) + ((_7317[1] * _7318[2]) * float(_7387 <= _18555))) + ((_7317[2] * _7318[2]) * float(_7387 <= _18633));
-                                    _12721 = _18637;
+                                    float _18922 = (((((((((_7598[0] * _7599[0]) * float(_7668 <= _13010)) + ((_7598[1] * _7599[0]) * float(_7668 <= _18355))) + ((_7598[2] * _7599[0]) * float(_7668 <= _18435))) + ((_7598[0] * _7599[1]) * float(_7668 <= _18519))) + ((_7598[1] * _7599[1]) * float(_7668 <= _18597))) + ((_7598[2] * _7599[1]) * float(_7668 <= _18675))) + ((_7598[0] * _7599[2]) * float(_7668 <= _18762))) + ((_7598[1] * _7599[2]) * float(_7668 <= _18840))) + ((_7598[2] * _7599[2]) * float(_7668 <= _18918));
+                                    _13005 = _18922;
                                 }
                                 else
                                 {
-                                    float _12723;
-                                    if (_775.Csm.pcfTaps >= 4u)
+                                    float _13007;
+                                    if (_784.Csm.pcfTaps >= 4u)
                                     {
-                                        vec2 _7515 = floor(_7406);
-                                        vec2 _7325 = _7406 - _7515;
-                                        ivec2 _7537 = clamp(ivec2(_7515), ivec2(0), ivec2(_7403));
-                                        float _12715;
+                                        vec2 _7796 = floor(_7687);
+                                        vec2 _7606 = _7687 - _7796;
+                                        ivec2 _7818 = clamp(ivec2(_7796), ivec2(0), ivec2(_7684));
+                                        float _12999;
                                         do
                                         {
-                                            if (_6794 == 0u)
+                                            if (_7075 == 0u)
                                             {
-                                                _12715 = texelFetch(CsmMap0, ivec3(_7537, 0).xy, 0).x;
+                                                _12999 = texelFetch(CsmMap0, ivec3(_7818, 0).xy, 0).x;
                                                 break;
                                             }
-                                            if (_6794 == 1u)
+                                            if (_7075 == 1u)
                                             {
-                                                _12715 = texelFetch(CsmMap1, ivec3(_7537, 0).xy, 0).x;
+                                                _12999 = texelFetch(CsmMap1, ivec3(_7818, 0).xy, 0).x;
                                                 break;
                                             }
-                                            if (_6794 == 2u)
+                                            if (_7075 == 2u)
                                             {
-                                                _12715 = texelFetch(CsmMap2, ivec3(_7537, 0).xy, 0).x;
+                                                _12999 = texelFetch(CsmMap2, ivec3(_7818, 0).xy, 0).x;
                                                 break;
                                             }
-                                            _12715 = texelFetch(CsmMap3, ivec3(_7537, 0).xy, 0).x;
+                                            _12999 = texelFetch(CsmMap3, ivec3(_7818, 0).xy, 0).x;
                                             break;
                                         } while(false);
-                                        ivec2 _18653 = clamp(ivec2(_7515) + ivec2(1, 0), ivec2(0), ivec2(_7403));
-                                        float _18724;
+                                        ivec2 _18938 = clamp(ivec2(_7796) + ivec2(1, 0), ivec2(0), ivec2(_7684));
+                                        float _19009;
                                         do
                                         {
-                                            if (_6794 == 0u)
+                                            if (_7075 == 0u)
                                             {
-                                                _18724 = texelFetch(CsmMap0, ivec3(_18653, 0).xy, 0).x;
+                                                _19009 = texelFetch(CsmMap0, ivec3(_18938, 0).xy, 0).x;
                                                 break;
                                             }
-                                            if (_6794 == 1u)
+                                            if (_7075 == 1u)
                                             {
-                                                _18724 = texelFetch(CsmMap1, ivec3(_18653, 0).xy, 0).x;
+                                                _19009 = texelFetch(CsmMap1, ivec3(_18938, 0).xy, 0).x;
                                                 break;
                                             }
-                                            if (_6794 == 2u)
+                                            if (_7075 == 2u)
                                             {
-                                                _18724 = texelFetch(CsmMap2, ivec3(_18653, 0).xy, 0).x;
+                                                _19009 = texelFetch(CsmMap2, ivec3(_18938, 0).xy, 0).x;
                                                 break;
                                             }
-                                            _18724 = texelFetch(CsmMap3, ivec3(_18653, 0).xy, 0).x;
+                                            _19009 = texelFetch(CsmMap3, ivec3(_18938, 0).xy, 0).x;
                                             break;
                                         } while(false);
-                                        ivec2 _18745 = clamp(ivec2(_7515) + ivec2(0, 1), ivec2(0), ivec2(_7403));
-                                        float _18816;
+                                        ivec2 _19030 = clamp(ivec2(_7796) + ivec2(0, 1), ivec2(0), ivec2(_7684));
+                                        float _19101;
                                         do
                                         {
-                                            if (_6794 == 0u)
+                                            if (_7075 == 0u)
                                             {
-                                                _18816 = texelFetch(CsmMap0, ivec3(_18745, 0).xy, 0).x;
+                                                _19101 = texelFetch(CsmMap0, ivec3(_19030, 0).xy, 0).x;
                                                 break;
                                             }
-                                            if (_6794 == 1u)
+                                            if (_7075 == 1u)
                                             {
-                                                _18816 = texelFetch(CsmMap1, ivec3(_18745, 0).xy, 0).x;
+                                                _19101 = texelFetch(CsmMap1, ivec3(_19030, 0).xy, 0).x;
                                                 break;
                                             }
-                                            if (_6794 == 2u)
+                                            if (_7075 == 2u)
                                             {
-                                                _18816 = texelFetch(CsmMap2, ivec3(_18745, 0).xy, 0).x;
+                                                _19101 = texelFetch(CsmMap2, ivec3(_19030, 0).xy, 0).x;
                                                 break;
                                             }
-                                            _18816 = texelFetch(CsmMap3, ivec3(_18745, 0).xy, 0).x;
+                                            _19101 = texelFetch(CsmMap3, ivec3(_19030, 0).xy, 0).x;
                                             break;
                                         } while(false);
-                                        ivec2 _18831 = clamp(ivec2(_7515) + ivec2(1), ivec2(0), ivec2(_7403));
-                                        float _18902;
+                                        ivec2 _19116 = clamp(ivec2(_7796) + ivec2(1), ivec2(0), ivec2(_7684));
+                                        float _19187;
                                         do
                                         {
-                                            if (_6794 == 0u)
+                                            if (_7075 == 0u)
                                             {
-                                                _18902 = texelFetch(CsmMap0, ivec3(_18831, 0).xy, 0).x;
+                                                _19187 = texelFetch(CsmMap0, ivec3(_19116, 0).xy, 0).x;
                                                 break;
                                             }
-                                            if (_6794 == 1u)
+                                            if (_7075 == 1u)
                                             {
-                                                _18902 = texelFetch(CsmMap1, ivec3(_18831, 0).xy, 0).x;
+                                                _19187 = texelFetch(CsmMap1, ivec3(_19116, 0).xy, 0).x;
                                                 break;
                                             }
-                                            if (_6794 == 2u)
+                                            if (_7075 == 2u)
                                             {
-                                                _18902 = texelFetch(CsmMap2, ivec3(_18831, 0).xy, 0).x;
+                                                _19187 = texelFetch(CsmMap2, ivec3(_19116, 0).xy, 0).x;
                                                 break;
                                             }
-                                            _18902 = texelFetch(CsmMap3, ivec3(_18831, 0).xy, 0).x;
+                                            _19187 = texelFetch(CsmMap3, ivec3(_19116, 0).xy, 0).x;
                                             break;
                                         } while(false);
-                                        _12723 = (((((1.0 - _7325.x) * (1.0 - _7325.y)) * float(_7387 <= _12715)) + ((_7325.x * (1.0 - _7325.y)) * float(_7387 <= _18724))) + (((1.0 - _7325.x) * _7325.y) * float(_7387 <= _18816))) + ((_7325.x * _7325.y) * float(_7387 <= _18902));
+                                        _13007 = (((((1.0 - _7606.x) * (1.0 - _7606.y)) * float(_7668 <= _12999)) + ((_7606.x * (1.0 - _7606.y)) * float(_7668 <= _19009))) + (((1.0 - _7606.x) * _7606.y) * float(_7668 <= _19101))) + ((_7606.x * _7606.y) * float(_7668 <= _19187));
                                     }
                                     else
                                     {
-                                        ivec2 _7579 = clamp(ivec2(floor(_7400)), ivec2(0), ivec2(_7403));
-                                        float _12711;
+                                        ivec2 _7860 = clamp(ivec2(floor(_7681)), ivec2(0), ivec2(_7684));
+                                        float _12995;
                                         do
                                         {
-                                            if (_6794 == 0u)
+                                            if (_7075 == 0u)
                                             {
-                                                _12711 = texelFetch(CsmMap0, ivec3(_7579, 0).xy, 0).x;
+                                                _12995 = texelFetch(CsmMap0, ivec3(_7860, 0).xy, 0).x;
                                                 break;
                                             }
-                                            if (_6794 == 1u)
+                                            if (_7075 == 1u)
                                             {
-                                                _12711 = texelFetch(CsmMap1, ivec3(_7579, 0).xy, 0).x;
+                                                _12995 = texelFetch(CsmMap1, ivec3(_7860, 0).xy, 0).x;
                                                 break;
                                             }
-                                            if (_6794 == 2u)
+                                            if (_7075 == 2u)
                                             {
-                                                _12711 = texelFetch(CsmMap2, ivec3(_7579, 0).xy, 0).x;
+                                                _12995 = texelFetch(CsmMap2, ivec3(_7860, 0).xy, 0).x;
                                                 break;
                                             }
-                                            _12711 = texelFetch(CsmMap3, ivec3(_7579, 0).xy, 0).x;
+                                            _12995 = texelFetch(CsmMap3, ivec3(_7860, 0).xy, 0).x;
                                             break;
                                         } while(false);
-                                        _12723 = float(_7387 <= _12711);
+                                        _13007 = float(_7668 <= _12995);
                                     }
-                                    _12721 = _12723;
+                                    _13005 = _13007;
                                 }
-                                _12730 = _12721;
+                                _13014 = _13005;
                                 break;
                             } while(false);
-                            _12731 = mix(_12700, _12730, clamp((i_viewDepth - (_775.Csm.cascades[_12680].splitFar - _6766)) / _6766, 0.0, 1.0));
+                            _13015 = mix(_12984, _13014, clamp((i_viewDepth - (_784.Csm.cascades[_12964].splitFar - _7047)) / _7047, 0.0, 1.0));
                         }
                         else
                         {
-                            _12731 = _12700;
+                            _13015 = _12984;
                         }
-                        _12732 = _12731;
+                        _13016 = _13015;
                         break;
                     } while(false);
-                    _12733 = _12732;
+                    _13017 = _13016;
                     break;
                 } while(false);
-                _12758 = _12679 * _12733;
+                _13042 = _12963 * _13017;
             }
             else
             {
-                _12758 = _12679;
+                _13042 = _12963;
             }
-            _12787 = _12758;
+            _13071 = _13042;
         }
         else
         {
-            _12787 = vec3(0.0);
+            _13071 = vec3(0.0);
         }
-        uvec3 _7808 = uvec3(min((uvec2(gl_FragCoord.xy) / uvec2(_1674.ClusterGridData.tileSizePx)), uvec2(_1674.ClusterGridData.gridX - 1u, _1674.ClusterGridData.gridY - 1u)), uint(clamp(floor((log2(max(i_viewDepth, _1674.ClusterGridData.zNear)) * _1674.ClusterGridData.sliceScale) + _1674.ClusterGridData.sliceBias), 0.0, float(_1674.ClusterGridData.gridZ - 1u))));
-        uint _7874 = (_7808.x + (_7808.y * _1674.ClusterGridData.gridX)) + ((_7808.z * _1674.ClusterGridData.gridX) * _1674.ClusterGridData.gridY);
-        vec3 _12786;
-        _12786 = _12787;
-        mat4 _12355[6];
-        mat4 _12375[6];
-        vec3 _13381;
-        for (uint _12785 = 0u; _12785 < LightGrid_1._data[_7874].count; _12786 = _13381, _12785++)
+        uvec3 _8089 = uvec3(min((uvec2(gl_FragCoord.xy) / uvec2(_1683.ClusterGridData.tileSizePx)), uvec2(_1683.ClusterGridData.gridX - 1u, _1683.ClusterGridData.gridY - 1u)), uint(clamp(floor((log2(max(i_viewDepth, _1683.ClusterGridData.zNear)) * _1683.ClusterGridData.sliceScale) + _1683.ClusterGridData.sliceBias), 0.0, float(_1683.ClusterGridData.gridZ - 1u))));
+        uint _8155 = (_8089.x + (_8089.y * _1683.ClusterGridData.gridX)) + ((_8089.z * _1683.ClusterGridData.gridX) * _1683.ClusterGridData.gridY);
+        vec3 _13070;
+        _13070 = _13071;
+        mat4 _12636[6];
+        mat4 _12656[6];
+        vec3 _13665;
+        for (uint _13069 = 0u; _13069 < LightGrid_1._data[_8155].count; _13070 = _13665, _13069++)
         {
-            uint _6355 = LightGrid_1._data[_7874].offset + _12785;
-            if (LightIndexList_1._data[_6355] < _1674.ClusterGridData.numPointLights)
+            uint _6636 = LightGrid_1._data[_8155].offset + _13069;
+            if (LightIndexList_1._data[_6636] < _1683.ClusterGridData.numPointLights)
             {
-                vec3 _7889 = PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].position - i_worldPos;
-                float _7891 = length(_7889);
-                vec3 _7896 = _7889 / vec3(max(_7891, 9.9999997473787516355514526367188e-05));
-                float _7918 = _7891 / PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].radius;
-                float _7921 = _7918 * _7918;
-                float _7926 = clamp(1.0 - (_7921 * _7921), 0.0, 1.0);
-                vec3 _13323;
+                vec3 _8170 = PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].position - i_worldPos;
+                float _8172 = length(_8170);
+                vec3 _8177 = _8170 / vec3(max(_8172, 9.9999997473787516355514526367188e-05));
+                float _8199 = _8172 / PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].radius;
+                float _8202 = _8199 * _8199;
+                float _8207 = clamp(1.0 - (_8202 * _8202), 0.0, 1.0);
+                vec3 _13607;
                 do
                 {
-                    float _7961 = clamp(dot(_12676, _7896), 0.0, 1.0);
-                    if (_7961 <= 0.0)
+                    float _8242 = clamp(dot(_12960, _8177), 0.0, 1.0);
+                    if (_8242 <= 0.0)
                     {
-                        _13323 = vec3(0.0);
+                        _13607 = vec3(0.0);
                         break;
                     }
-                    vec3 _7970 = normalize(_4929 + _7896);
-                    float _7976 = max(dot(_12676, _4929), 9.9999997473787516355514526367188e-05);
-                    float _7981 = clamp(dot(_12676, _7970), 0.0, 1.0);
-                    vec3 _7992 = mix(vec3(0.039999999105930328369140625), _12678, vec3(i_material.x));
-                    float _8036 = clamp(1.0 - clamp(dot(_4929, _7970), 0.0, 1.0), 0.0, 1.0);
-                    float _8039 = _8036 * _8036;
-                    vec3 _8050 = _7992 + ((vec3(1.0) - _7992) * ((_8039 * _8039) * _8036));
-                    float _8058 = max(_4958, 0.04500000178813934326171875);
-                    float _8061 = _8058 * _8058;
-                    float _8064 = _8061 * _8061;
-                    float _8072 = max(((_7981 * _7981) * (_8064 - 1.0)) + 1.0, 9.9999997473787516355514526367188e-06);
-                    float _8086 = max(_4958, 0.04500000178813934326171875);
-                    float _8093 = ((_8086 * _8086) * _8086) * _8086;
-                    _13323 = ((((((vec3(1.0) - _8050) * (1.0 - i_material.x)) * _12678) * vec3(0.3183098733425140380859375)) + (_8050 * ((_8064 / ((3.1415927410125732421875 * _8072) * _8072)) * (0.5 / max((_7961 * sqrt(((_7976 * _7976) * (1.0 - _8093)) + _8093)) + (_7976 * sqrt(((_7961 * _7961) * (1.0 - _8093)) + _8093)), 9.9999997473787516355514526367188e-06))))) * ((PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].color * PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].intensity) * ((_7926 * _7926) / max(_7891 * _7891, 9.9999997473787516355514526367188e-05)))) * _7961;
+                    vec3 _8251 = normalize(_5099 + _8177);
+                    float _8257 = max(dot(_12960, _5099), 9.9999997473787516355514526367188e-05);
+                    float _8262 = clamp(dot(_12960, _8251), 0.0, 1.0);
+                    vec3 _8273 = mix(vec3(0.039999999105930328369140625), _12962, vec3(i_material.x));
+                    float _8317 = clamp(1.0 - clamp(dot(_5099, _8251), 0.0, 1.0), 0.0, 1.0);
+                    float _8320 = _8317 * _8317;
+                    vec3 _8331 = _8273 + ((vec3(1.0) - _8273) * ((_8320 * _8320) * _8317));
+                    float _8339 = max(_5128, 0.04500000178813934326171875);
+                    float _8342 = _8339 * _8339;
+                    float _8345 = _8342 * _8342;
+                    float _8353 = max(((_8262 * _8262) * (_8345 - 1.0)) + 1.0, 9.9999997473787516355514526367188e-06);
+                    float _8367 = max(_5128, 0.04500000178813934326171875);
+                    float _8374 = ((_8367 * _8367) * _8367) * _8367;
+                    _13607 = ((((((vec3(1.0) - _8331) * (1.0 - i_material.x)) * _12962) * vec3(0.3183098733425140380859375)) + (_8331 * ((_8345 / ((3.1415927410125732421875 * _8353) * _8353)) * (0.5 / max((_8242 * sqrt(((_8257 * _8257) * (1.0 - _8374)) + _8374)) + (_8257 * sqrt(((_8242 * _8242) * (1.0 - _8374)) + _8374)), 9.9999997473787516355514526367188e-06))))) * ((PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].color * PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].intensity) * ((_8207 * _8207) / max(_8172 * _8172, 9.9999997473787516355514526367188e-05)))) * _8242;
                     break;
                 } while(false);
-                vec3 _13345;
-                if (any(greaterThan(_13323, vec3(0.0))))
+                vec3 _13629;
+                if (any(greaterThan(_13607, vec3(0.0))))
                 {
-                    float _13336;
+                    float _13620;
                     do
                     {
-                        if ((PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].flags & 8u) == 0u)
+                        if ((PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].flags & 8u) == 0u)
                         {
-                            _13336 = 1.0;
+                            _13620 = 1.0;
                             break;
                         }
-                        float _13335;
+                        float _13619;
                         do
                         {
-                            if (_4821 < 0.5)
+                            if (_4991 < 0.5)
                             {
-                                _13335 = 1.0;
+                                _13619 = 1.0;
                                 break;
                             }
-                            vec4 _12373 = _1292.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex].posType;
-                            vec4 _12374 = _1292.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex].params;
-                            _12375[0] = spvWorkaroundRowMajor(_1292.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex].vp[0u]);
-                            _12375[1] = spvWorkaroundRowMajor(_1292.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex].vp[1u]);
-                            _12375[2] = spvWorkaroundRowMajor(_1292.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex].vp[2u]);
-                            _12375[3] = spvWorkaroundRowMajor(_1292.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex].vp[3u]);
-                            _12375[4] = spvWorkaroundRowMajor(_1292.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex].vp[4u]);
-                            _12375[5] = spvWorkaroundRowMajor(_1292.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex].vp[5u]);
-                            float _8204 = length(i_worldPos - _1292.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex].posType.xyz);
-                            float _8214 = dot(_12676, i_worldPos - _1292.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex].posType.xyz) / max(_8204, 9.9999997473787516355514526367188e-05);
-                            vec3 _8232 = i_worldPos + (_12676 * (0.00999999977648258209228515625 + min(0.100000001490116119384765625, ((4.25 * _8204) / _12374.z) * sqrt(clamp(1.0 - (_8214 * _8214), 0.0, 1.0)))));
-                            vec3 _8237 = _8232 - _1292.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex].posType.xyz;
-                            vec3 _8148 = _8237;
-                            uint _13324;
-                            if (_12373.w < 0.5)
+                            vec4 _12654 = _1301.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex].posType;
+                            vec4 _12655 = _1301.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex].params;
+                            _12656[0] = spvWorkaroundRowMajor(_1301.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex].vp[0u]);
+                            _12656[1] = spvWorkaroundRowMajor(_1301.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex].vp[1u]);
+                            _12656[2] = spvWorkaroundRowMajor(_1301.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex].vp[2u]);
+                            _12656[3] = spvWorkaroundRowMajor(_1301.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex].vp[3u]);
+                            _12656[4] = spvWorkaroundRowMajor(_1301.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex].vp[4u]);
+                            _12656[5] = spvWorkaroundRowMajor(_1301.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex].vp[5u]);
+                            float _8485 = length(i_worldPos - _1301.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex].posType.xyz);
+                            float _8495 = dot(_12960, i_worldPos - _1301.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex].posType.xyz) / max(_8485, 9.9999997473787516355514526367188e-05);
+                            vec3 _8513 = i_worldPos + (_12960 * (0.00999999977648258209228515625 + min(0.100000001490116119384765625, ((4.25 * _8485) / _12655.z) * sqrt(clamp(1.0 - (_8495 * _8495), 0.0, 1.0)))));
+                            vec3 _8518 = _8513 - _1301.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex].posType.xyz;
+                            vec3 _8429 = _8518;
+                            uint _13608;
+                            if (_12654.w < 0.5)
                             {
-                                vec3 _8150 = abs(_8237);
-                                uint _13325;
-                                if ((_8150.x >= _8150.y) && (_8150.x >= _8150.z))
+                                vec3 _8431 = abs(_8518);
+                                uint _13609;
+                                if ((_8431.x >= _8431.y) && (_8431.x >= _8431.z))
                                 {
-                                    _13325 = (_8148.x > 0.0) ? 0u : 1u;
+                                    _13609 = (_8429.x > 0.0) ? 0u : 1u;
                                 }
                                 else
                                 {
-                                    uint _13326;
-                                    if (_8150.y >= _8150.z)
+                                    uint _13610;
+                                    if (_8431.y >= _8431.z)
                                     {
-                                        _13326 = (_8148.y > 0.0) ? 2u : 3u;
+                                        _13610 = (_8429.y > 0.0) ? 2u : 3u;
                                     }
                                     else
                                     {
-                                        _13326 = (_8148.z > 0.0) ? 4u : 5u;
+                                        _13610 = (_8429.z > 0.0) ? 4u : 5u;
                                     }
-                                    _13325 = _13326;
+                                    _13609 = _13610;
                                 }
-                                _13324 = _13325;
+                                _13608 = _13609;
                             }
                             else
                             {
-                                _13324 = 0u;
+                                _13608 = 0u;
                             }
-                            if (_13324 >= uint(_12374.y))
+                            if (_13608 >= uint(_12655.y))
                             {
-                                _13335 = 1.0;
-                                break;
-                            }
-                            vec4 _8151 = vec4(_8232, 1.0) * _12375[_13324];
-                            if (_8151.w <= _12374.x)
-                            {
-                                _13335 = 1.0;
+                                _13619 = 1.0;
                                 break;
                             }
-                            float _8306 = _8151.x / _8151.w;
-                            float _8311 = _8151.y / _8151.w;
-                            if ((_12373.w >= 0.5) && ((abs(_8306) > 1.0) || (abs(_8311) > 1.0)))
+                            vec4 _8432 = vec4(_8513, 1.0) * _12656[_13608];
+                            if (_8432.w <= _12655.x)
                             {
-                                _13335 = 1.0;
+                                _13619 = 1.0;
                                 break;
                             }
-                            int _8331 = int(_12374.z);
-                            int _8343 = clamp(int(roundEven((((clamp(_8306, -1.0, 1.0) * 0.5) + 0.5) * float(_8331)) - 0.5)), 0, _8331 - 1);
-                            int _8355 = clamp(int(roundEven(((0.5 - (clamp(_8311, -1.0, 1.0) * 0.5)) * float(_8331)) - 0.5)), 0, _8331 - 1);
-                            int _8359 = int(_13324) * _8331;
-                            int _8363 = (_8359 + _8331) - 1;
-                            float _8368 = 0.0199999995529651641845703125 + (0.00150000001303851604461669921875 * _8151.w);
-                            int _8390 = clamp(_8343 + (-1), 0, _8331 - 1);
-                            int _8402 = clamp(clamp(_8355 + (-1), 0, _8331 - 1) + _8359, _8359, _8363);
-                            float _13331;
+                            float _8587 = _8432.x / _8432.w;
+                            float _8592 = _8432.y / _8432.w;
+                            if ((_12654.w >= 0.5) && ((abs(_8587) > 1.0) || (abs(_8592) > 1.0)))
+                            {
+                                _13619 = 1.0;
+                                break;
+                            }
+                            int _8612 = int(_12655.z);
+                            int _8624 = clamp(int(roundEven((((clamp(_8587, -1.0, 1.0) * 0.5) + 0.5) * float(_8612)) - 0.5)), 0, _8612 - 1);
+                            int _8636 = clamp(int(roundEven(((0.5 - (clamp(_8592, -1.0, 1.0) * 0.5)) * float(_8612)) - 0.5)), 0, _8612 - 1);
+                            int _8640 = int(_13608) * _8612;
+                            int _8644 = (_8640 + _8612) - 1;
+                            float _8649 = 0.0199999995529651641845703125 + (0.00150000001303851604461669921875 * _8432.w);
+                            int _8671 = clamp(_8624 + (-1), 0, _8612 - 1);
+                            int _8683 = clamp(clamp(_8636 + (-1), 0, _8612 - 1) + _8640, _8640, _8644);
+                            float _13615;
                             do
                             {
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 0u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 0u)
                                 {
-                                    _13331 = texelFetch(PointShadowMap0, ivec3(_8390, _8402, 0).xy, 0).x;
+                                    _13615 = texelFetch(PointShadowMap0, ivec3(_8671, _8683, 0).xy, 0).x;
                                     break;
                                 }
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 1u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 1u)
                                 {
-                                    _13331 = texelFetch(PointShadowMap1, ivec3(_8390, _8402, 0).xy, 0).x;
+                                    _13615 = texelFetch(PointShadowMap1, ivec3(_8671, _8683, 0).xy, 0).x;
                                     break;
                                 }
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 2u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 2u)
                                 {
-                                    _13331 = texelFetch(PointShadowMap2, ivec3(_8390, _8402, 0).xy, 0).x;
+                                    _13615 = texelFetch(PointShadowMap2, ivec3(_8671, _8683, 0).xy, 0).x;
                                     break;
                                 }
-                                _13331 = texelFetch(PointShadowMap3, ivec3(_8390, _8402, 0).xy, 0).x;
+                                _13615 = texelFetch(PointShadowMap3, ivec3(_8671, _8683, 0).xy, 0).x;
                                 break;
                             } while(false);
-                            int _17349 = clamp(_8343, 0, _8331 - 1);
-                            int _17354 = clamp(clamp(_8355 + (-1), 0, _8331 - 1) + _8359, _8359, _8363);
-                            float _17411;
+                            int _17634 = clamp(_8624, 0, _8612 - 1);
+                            int _17639 = clamp(clamp(_8636 + (-1), 0, _8612 - 1) + _8640, _8640, _8644);
+                            float _17696;
                             do
                             {
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 0u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 0u)
                                 {
-                                    _17411 = texelFetch(PointShadowMap0, ivec3(_17349, _17354, 0).xy, 0).x;
+                                    _17696 = texelFetch(PointShadowMap0, ivec3(_17634, _17639, 0).xy, 0).x;
                                     break;
                                 }
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 1u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 1u)
                                 {
-                                    _17411 = texelFetch(PointShadowMap1, ivec3(_17349, _17354, 0).xy, 0).x;
+                                    _17696 = texelFetch(PointShadowMap1, ivec3(_17634, _17639, 0).xy, 0).x;
                                     break;
                                 }
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 2u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 2u)
                                 {
-                                    _17411 = texelFetch(PointShadowMap2, ivec3(_17349, _17354, 0).xy, 0).x;
+                                    _17696 = texelFetch(PointShadowMap2, ivec3(_17634, _17639, 0).xy, 0).x;
                                     break;
                                 }
-                                _17411 = texelFetch(PointShadowMap3, ivec3(_17349, _17354, 0).xy, 0).x;
+                                _17696 = texelFetch(PointShadowMap3, ivec3(_17634, _17639, 0).xy, 0).x;
                                 break;
                             } while(false);
-                            int _17430 = clamp(_8343 + 1, 0, _8331 - 1);
-                            int _17435 = clamp(clamp(_8355 + (-1), 0, _8331 - 1) + _8359, _8359, _8363);
-                            float _17492;
+                            int _17715 = clamp(_8624 + 1, 0, _8612 - 1);
+                            int _17720 = clamp(clamp(_8636 + (-1), 0, _8612 - 1) + _8640, _8640, _8644);
+                            float _17777;
                             do
                             {
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 0u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 0u)
                                 {
-                                    _17492 = texelFetch(PointShadowMap0, ivec3(_17430, _17435, 0).xy, 0).x;
+                                    _17777 = texelFetch(PointShadowMap0, ivec3(_17715, _17720, 0).xy, 0).x;
                                     break;
                                 }
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 1u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 1u)
                                 {
-                                    _17492 = texelFetch(PointShadowMap1, ivec3(_17430, _17435, 0).xy, 0).x;
+                                    _17777 = texelFetch(PointShadowMap1, ivec3(_17715, _17720, 0).xy, 0).x;
                                     break;
                                 }
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 2u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 2u)
                                 {
-                                    _17492 = texelFetch(PointShadowMap2, ivec3(_17430, _17435, 0).xy, 0).x;
+                                    _17777 = texelFetch(PointShadowMap2, ivec3(_17715, _17720, 0).xy, 0).x;
                                     break;
                                 }
-                                _17492 = texelFetch(PointShadowMap3, ivec3(_17430, _17435, 0).xy, 0).x;
+                                _17777 = texelFetch(PointShadowMap3, ivec3(_17715, _17720, 0).xy, 0).x;
                                 break;
                             } while(false);
-                            int _17517 = clamp(_8343 + (-1), 0, _8331 - 1);
-                            int _17522 = clamp(clamp(_8355, 0, _8331 - 1) + _8359, _8359, _8363);
-                            float _17579;
+                            int _17802 = clamp(_8624 + (-1), 0, _8612 - 1);
+                            int _17807 = clamp(clamp(_8636, 0, _8612 - 1) + _8640, _8640, _8644);
+                            float _17864;
                             do
                             {
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 0u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 0u)
                                 {
-                                    _17579 = texelFetch(PointShadowMap0, ivec3(_17517, _17522, 0).xy, 0).x;
+                                    _17864 = texelFetch(PointShadowMap0, ivec3(_17802, _17807, 0).xy, 0).x;
                                     break;
                                 }
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 1u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 1u)
                                 {
-                                    _17579 = texelFetch(PointShadowMap1, ivec3(_17517, _17522, 0).xy, 0).x;
+                                    _17864 = texelFetch(PointShadowMap1, ivec3(_17802, _17807, 0).xy, 0).x;
                                     break;
                                 }
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 2u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 2u)
                                 {
-                                    _17579 = texelFetch(PointShadowMap2, ivec3(_17517, _17522, 0).xy, 0).x;
+                                    _17864 = texelFetch(PointShadowMap2, ivec3(_17802, _17807, 0).xy, 0).x;
                                     break;
                                 }
-                                _17579 = texelFetch(PointShadowMap3, ivec3(_17517, _17522, 0).xy, 0).x;
+                                _17864 = texelFetch(PointShadowMap3, ivec3(_17802, _17807, 0).xy, 0).x;
                                 break;
                             } while(false);
-                            int _17596 = clamp(_8343, 0, _8331 - 1);
-                            int _17601 = clamp(clamp(_8355, 0, _8331 - 1) + _8359, _8359, _8363);
-                            float _17658;
+                            int _17881 = clamp(_8624, 0, _8612 - 1);
+                            int _17886 = clamp(clamp(_8636, 0, _8612 - 1) + _8640, _8640, _8644);
+                            float _17943;
                             do
                             {
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 0u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 0u)
                                 {
-                                    _17658 = texelFetch(PointShadowMap0, ivec3(_17596, _17601, 0).xy, 0).x;
+                                    _17943 = texelFetch(PointShadowMap0, ivec3(_17881, _17886, 0).xy, 0).x;
                                     break;
                                 }
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 1u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 1u)
                                 {
-                                    _17658 = texelFetch(PointShadowMap1, ivec3(_17596, _17601, 0).xy, 0).x;
+                                    _17943 = texelFetch(PointShadowMap1, ivec3(_17881, _17886, 0).xy, 0).x;
                                     break;
                                 }
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 2u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 2u)
                                 {
-                                    _17658 = texelFetch(PointShadowMap2, ivec3(_17596, _17601, 0).xy, 0).x;
+                                    _17943 = texelFetch(PointShadowMap2, ivec3(_17881, _17886, 0).xy, 0).x;
                                     break;
                                 }
-                                _17658 = texelFetch(PointShadowMap3, ivec3(_17596, _17601, 0).xy, 0).x;
+                                _17943 = texelFetch(PointShadowMap3, ivec3(_17881, _17886, 0).xy, 0).x;
                                 break;
                             } while(false);
-                            int _17675 = clamp(_8343 + 1, 0, _8331 - 1);
-                            int _17680 = clamp(clamp(_8355, 0, _8331 - 1) + _8359, _8359, _8363);
-                            float _17737;
+                            int _17960 = clamp(_8624 + 1, 0, _8612 - 1);
+                            int _17965 = clamp(clamp(_8636, 0, _8612 - 1) + _8640, _8640, _8644);
+                            float _18022;
                             do
                             {
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 0u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 0u)
                                 {
-                                    _17737 = texelFetch(PointShadowMap0, ivec3(_17675, _17680, 0).xy, 0).x;
+                                    _18022 = texelFetch(PointShadowMap0, ivec3(_17960, _17965, 0).xy, 0).x;
                                     break;
                                 }
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 1u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 1u)
                                 {
-                                    _17737 = texelFetch(PointShadowMap1, ivec3(_17675, _17680, 0).xy, 0).x;
+                                    _18022 = texelFetch(PointShadowMap1, ivec3(_17960, _17965, 0).xy, 0).x;
                                     break;
                                 }
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 2u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 2u)
                                 {
-                                    _17737 = texelFetch(PointShadowMap2, ivec3(_17675, _17680, 0).xy, 0).x;
+                                    _18022 = texelFetch(PointShadowMap2, ivec3(_17960, _17965, 0).xy, 0).x;
                                     break;
                                 }
-                                _17737 = texelFetch(PointShadowMap3, ivec3(_17675, _17680, 0).xy, 0).x;
+                                _18022 = texelFetch(PointShadowMap3, ivec3(_17960, _17965, 0).xy, 0).x;
                                 break;
                             } while(false);
-                            int _17765 = clamp(_8343 + (-1), 0, _8331 - 1);
-                            int _17770 = clamp(clamp(_8355 + 1, 0, _8331 - 1) + _8359, _8359, _8363);
-                            float _17827;
+                            int _18050 = clamp(_8624 + (-1), 0, _8612 - 1);
+                            int _18055 = clamp(clamp(_8636 + 1, 0, _8612 - 1) + _8640, _8640, _8644);
+                            float _18112;
                             do
                             {
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 0u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 0u)
                                 {
-                                    _17827 = texelFetch(PointShadowMap0, ivec3(_17765, _17770, 0).xy, 0).x;
+                                    _18112 = texelFetch(PointShadowMap0, ivec3(_18050, _18055, 0).xy, 0).x;
                                     break;
                                 }
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 1u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 1u)
                                 {
-                                    _17827 = texelFetch(PointShadowMap1, ivec3(_17765, _17770, 0).xy, 0).x;
+                                    _18112 = texelFetch(PointShadowMap1, ivec3(_18050, _18055, 0).xy, 0).x;
                                     break;
                                 }
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 2u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 2u)
                                 {
-                                    _17827 = texelFetch(PointShadowMap2, ivec3(_17765, _17770, 0).xy, 0).x;
+                                    _18112 = texelFetch(PointShadowMap2, ivec3(_18050, _18055, 0).xy, 0).x;
                                     break;
                                 }
-                                _17827 = texelFetch(PointShadowMap3, ivec3(_17765, _17770, 0).xy, 0).x;
+                                _18112 = texelFetch(PointShadowMap3, ivec3(_18050, _18055, 0).xy, 0).x;
                                 break;
                             } while(false);
-                            int _17844 = clamp(_8343, 0, _8331 - 1);
-                            int _17849 = clamp(clamp(_8355 + 1, 0, _8331 - 1) + _8359, _8359, _8363);
-                            float _17906;
+                            int _18129 = clamp(_8624, 0, _8612 - 1);
+                            int _18134 = clamp(clamp(_8636 + 1, 0, _8612 - 1) + _8640, _8640, _8644);
+                            float _18191;
                             do
                             {
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 0u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 0u)
                                 {
-                                    _17906 = texelFetch(PointShadowMap0, ivec3(_17844, _17849, 0).xy, 0).x;
+                                    _18191 = texelFetch(PointShadowMap0, ivec3(_18129, _18134, 0).xy, 0).x;
                                     break;
                                 }
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 1u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 1u)
                                 {
-                                    _17906 = texelFetch(PointShadowMap1, ivec3(_17844, _17849, 0).xy, 0).x;
+                                    _18191 = texelFetch(PointShadowMap1, ivec3(_18129, _18134, 0).xy, 0).x;
                                     break;
                                 }
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 2u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 2u)
                                 {
-                                    _17906 = texelFetch(PointShadowMap2, ivec3(_17844, _17849, 0).xy, 0).x;
+                                    _18191 = texelFetch(PointShadowMap2, ivec3(_18129, _18134, 0).xy, 0).x;
                                     break;
                                 }
-                                _17906 = texelFetch(PointShadowMap3, ivec3(_17844, _17849, 0).xy, 0).x;
+                                _18191 = texelFetch(PointShadowMap3, ivec3(_18129, _18134, 0).xy, 0).x;
                                 break;
                             } while(false);
-                            int _17923 = clamp(_8343 + 1, 0, _8331 - 1);
-                            int _17928 = clamp(clamp(_8355 + 1, 0, _8331 - 1) + _8359, _8359, _8363);
-                            float _17985;
+                            int _18208 = clamp(_8624 + 1, 0, _8612 - 1);
+                            int _18213 = clamp(clamp(_8636 + 1, 0, _8612 - 1) + _8640, _8640, _8644);
+                            float _18270;
                             do
                             {
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 0u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 0u)
                                 {
-                                    _17985 = texelFetch(PointShadowMap0, ivec3(_17923, _17928, 0).xy, 0).x;
+                                    _18270 = texelFetch(PointShadowMap0, ivec3(_18208, _18213, 0).xy, 0).x;
                                     break;
                                 }
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 1u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 1u)
                                 {
-                                    _17985 = texelFetch(PointShadowMap1, ivec3(_17923, _17928, 0).xy, 0).x;
+                                    _18270 = texelFetch(PointShadowMap1, ivec3(_18208, _18213, 0).xy, 0).x;
                                     break;
                                 }
-                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6355]].shadowIndex == 2u)
+                                if (PointLightsBuffer_1._data[LightIndexList_1._data[_6636]].shadowIndex == 2u)
                                 {
-                                    _17985 = texelFetch(PointShadowMap2, ivec3(_17923, _17928, 0).xy, 0).x;
+                                    _18270 = texelFetch(PointShadowMap2, ivec3(_18208, _18213, 0).xy, 0).x;
                                     break;
                                 }
-                                _17985 = texelFetch(PointShadowMap3, ivec3(_17923, _17928, 0).xy, 0).x;
+                                _18270 = texelFetch(PointShadowMap3, ivec3(_18208, _18213, 0).xy, 0).x;
                                 break;
                             } while(false);
-                            _13335 = ((((((((float(_13331 >= (_8151.w - _8368)) + ((_17411 >= (_8151.w - _8368)) ? 2.0 : 0.0)) + float(_17492 >= (_8151.w - _8368))) + ((_17579 >= (_8151.w - _8368)) ? 2.0 : 0.0)) + ((_17658 >= (_8151.w - _8368)) ? 4.0 : 0.0)) + ((_17737 >= (_8151.w - _8368)) ? 2.0 : 0.0)) + float(_17827 >= (_8151.w - _8368))) + ((_17906 >= (_8151.w - _8368)) ? 2.0 : 0.0)) + float(_17985 >= (_8151.w - _8368))) * 0.0625;
+                            _13619 = ((((((((float(_13615 >= (_8432.w - _8649)) + ((_17696 >= (_8432.w - _8649)) ? 2.0 : 0.0)) + float(_17777 >= (_8432.w - _8649))) + ((_17864 >= (_8432.w - _8649)) ? 2.0 : 0.0)) + ((_17943 >= (_8432.w - _8649)) ? 4.0 : 0.0)) + ((_18022 >= (_8432.w - _8649)) ? 2.0 : 0.0)) + float(_18112 >= (_8432.w - _8649))) + ((_18191 >= (_8432.w - _8649)) ? 2.0 : 0.0)) + float(_18270 >= (_8432.w - _8649))) * 0.0625;
                             break;
                         } while(false);
-                        _13336 = _13335;
+                        _13620 = _13619;
                         break;
                     } while(false);
-                    _13345 = _13323 * _13336;
+                    _13629 = _13607 * _13620;
                 }
                 else
                 {
-                    _13345 = _13323;
+                    _13629 = _13607;
                 }
-                _13381 = _12786 + _13345;
+                _13665 = _13070 + _13629;
             }
             else
             {
-                uint _6408 = LightIndexList_1._data[_6355] - _1674.ClusterGridData.numPointLights;
-                vec3 _8521 = SpotLightsBuffer_1._data[_6408].position - i_worldPos;
-                float _8523 = length(_8521);
-                vec3 _8528 = _8521 / vec3(max(_8523, 9.9999997473787516355514526367188e-05));
-                float _8562 = _8523 / SpotLightsBuffer_1._data[_6408].radius;
-                float _8565 = _8562 * _8562;
-                float _8570 = clamp(1.0 - (_8565 * _8565), 0.0, 1.0);
-                float _8587 = clamp((dot(-_8528, SpotLightsBuffer_1._data[_6408].direction) * SpotLightsBuffer_1._data[_6408].spotScale) + SpotLightsBuffer_1._data[_6408].spotOffset, 0.0, 1.0);
-                vec3 _13290;
+                uint _6689 = LightIndexList_1._data[_6636] - _1683.ClusterGridData.numPointLights;
+                vec3 _8802 = SpotLightsBuffer_1._data[_6689].position - i_worldPos;
+                float _8804 = length(_8802);
+                vec3 _8809 = _8802 / vec3(max(_8804, 9.9999997473787516355514526367188e-05));
+                float _8843 = _8804 / SpotLightsBuffer_1._data[_6689].radius;
+                float _8846 = _8843 * _8843;
+                float _8851 = clamp(1.0 - (_8846 * _8846), 0.0, 1.0);
+                float _8868 = clamp((dot(-_8809, SpotLightsBuffer_1._data[_6689].direction) * SpotLightsBuffer_1._data[_6689].spotScale) + SpotLightsBuffer_1._data[_6689].spotOffset, 0.0, 1.0);
+                vec3 _13574;
                 do
                 {
-                    float _8617 = clamp(dot(_12676, _8528), 0.0, 1.0);
-                    if (_8617 <= 0.0)
+                    float _8898 = clamp(dot(_12960, _8809), 0.0, 1.0);
+                    if (_8898 <= 0.0)
                     {
-                        _13290 = vec3(0.0);
+                        _13574 = vec3(0.0);
                         break;
                     }
-                    vec3 _8626 = normalize(_4929 + _8528);
-                    float _8632 = max(dot(_12676, _4929), 9.9999997473787516355514526367188e-05);
-                    float _8637 = clamp(dot(_12676, _8626), 0.0, 1.0);
-                    vec3 _8648 = mix(vec3(0.039999999105930328369140625), _12678, vec3(i_material.x));
-                    float _8692 = clamp(1.0 - clamp(dot(_4929, _8626), 0.0, 1.0), 0.0, 1.0);
-                    float _8695 = _8692 * _8692;
-                    vec3 _8706 = _8648 + ((vec3(1.0) - _8648) * ((_8695 * _8695) * _8692));
-                    float _8714 = max(_4958, 0.04500000178813934326171875);
-                    float _8717 = _8714 * _8714;
-                    float _8720 = _8717 * _8717;
-                    float _8728 = max(((_8637 * _8637) * (_8720 - 1.0)) + 1.0, 9.9999997473787516355514526367188e-06);
-                    float _8742 = max(_4958, 0.04500000178813934326171875);
-                    float _8749 = ((_8742 * _8742) * _8742) * _8742;
-                    _13290 = ((((((vec3(1.0) - _8706) * (1.0 - i_material.x)) * _12678) * vec3(0.3183098733425140380859375)) + (_8706 * ((_8720 / ((3.1415927410125732421875 * _8728) * _8728)) * (0.5 / max((_8617 * sqrt(((_8632 * _8632) * (1.0 - _8749)) + _8749)) + (_8632 * sqrt(((_8617 * _8617) * (1.0 - _8749)) + _8749)), 9.9999997473787516355514526367188e-06))))) * ((SpotLightsBuffer_1._data[_6408].color * SpotLightsBuffer_1._data[_6408].intensity) * (((_8570 * _8570) / max(_8523 * _8523, 9.9999997473787516355514526367188e-05)) * (_8587 * _8587)))) * _8617;
+                    vec3 _8907 = normalize(_5099 + _8809);
+                    float _8913 = max(dot(_12960, _5099), 9.9999997473787516355514526367188e-05);
+                    float _8918 = clamp(dot(_12960, _8907), 0.0, 1.0);
+                    vec3 _8929 = mix(vec3(0.039999999105930328369140625), _12962, vec3(i_material.x));
+                    float _8973 = clamp(1.0 - clamp(dot(_5099, _8907), 0.0, 1.0), 0.0, 1.0);
+                    float _8976 = _8973 * _8973;
+                    vec3 _8987 = _8929 + ((vec3(1.0) - _8929) * ((_8976 * _8976) * _8973));
+                    float _8995 = max(_5128, 0.04500000178813934326171875);
+                    float _8998 = _8995 * _8995;
+                    float _9001 = _8998 * _8998;
+                    float _9009 = max(((_8918 * _8918) * (_9001 - 1.0)) + 1.0, 9.9999997473787516355514526367188e-06);
+                    float _9023 = max(_5128, 0.04500000178813934326171875);
+                    float _9030 = ((_9023 * _9023) * _9023) * _9023;
+                    _13574 = ((((((vec3(1.0) - _8987) * (1.0 - i_material.x)) * _12962) * vec3(0.3183098733425140380859375)) + (_8987 * ((_9001 / ((3.1415927410125732421875 * _9009) * _9009)) * (0.5 / max((_8898 * sqrt(((_8913 * _8913) * (1.0 - _9030)) + _9030)) + (_8913 * sqrt(((_8898 * _8898) * (1.0 - _9030)) + _9030)), 9.9999997473787516355514526367188e-06))))) * ((SpotLightsBuffer_1._data[_6689].color * SpotLightsBuffer_1._data[_6689].intensity) * (((_8851 * _8851) / max(_8804 * _8804, 9.9999997473787516355514526367188e-05)) * (_8868 * _8868)))) * _8898;
                     break;
                 } while(false);
-                vec3 _13312;
-                if (any(greaterThan(_13290, vec3(0.0))))
+                vec3 _13596;
+                if (any(greaterThan(_13574, vec3(0.0))))
                 {
-                    uint _6443 = LightIndexList_1._data[_6355] - _1674.ClusterGridData.numPointLights;
-                    float _13303;
+                    uint _6724 = LightIndexList_1._data[_6636] - _1683.ClusterGridData.numPointLights;
+                    float _13587;
                     do
                     {
-                        if ((SpotLightsBuffer_1._data[LightIndexList_1._data[_6355] - _1674.ClusterGridData.numPointLights].flags & 8u) == 0u)
+                        if ((SpotLightsBuffer_1._data[LightIndexList_1._data[_6636] - _1683.ClusterGridData.numPointLights].flags & 8u) == 0u)
                         {
-                            _13303 = 1.0;
+                            _13587 = 1.0;
                             break;
                         }
-                        float _13302;
+                        float _13586;
                         do
                         {
-                            if (_4821 < 0.5)
+                            if (_4991 < 0.5)
                             {
-                                _13302 = 1.0;
+                                _13586 = 1.0;
                                 break;
                             }
-                            vec4 _12353 = _1292.PointShadows[SpotLightsBuffer_1._data[_6443].shadowIndex].posType;
-                            vec4 _12354 = _1292.PointShadows[SpotLightsBuffer_1._data[_6443].shadowIndex].params;
-                            _12355[0] = spvWorkaroundRowMajor(_1292.PointShadows[SpotLightsBuffer_1._data[_6443].shadowIndex].vp[0u]);
-                            _12355[1] = spvWorkaroundRowMajor(_1292.PointShadows[SpotLightsBuffer_1._data[_6443].shadowIndex].vp[1u]);
-                            _12355[2] = spvWorkaroundRowMajor(_1292.PointShadows[SpotLightsBuffer_1._data[_6443].shadowIndex].vp[2u]);
-                            _12355[3] = spvWorkaroundRowMajor(_1292.PointShadows[SpotLightsBuffer_1._data[_6443].shadowIndex].vp[3u]);
-                            _12355[4] = spvWorkaroundRowMajor(_1292.PointShadows[SpotLightsBuffer_1._data[_6443].shadowIndex].vp[4u]);
-                            _12355[5] = spvWorkaroundRowMajor(_1292.PointShadows[SpotLightsBuffer_1._data[_6443].shadowIndex].vp[5u]);
-                            float _8860 = length(i_worldPos - _1292.PointShadows[SpotLightsBuffer_1._data[_6443].shadowIndex].posType.xyz);
-                            float _8870 = dot(_12676, i_worldPos - _1292.PointShadows[SpotLightsBuffer_1._data[_6443].shadowIndex].posType.xyz) / max(_8860, 9.9999997473787516355514526367188e-05);
-                            vec3 _8888 = i_worldPos + (_12676 * (0.00999999977648258209228515625 + min(0.100000001490116119384765625, ((4.25 * _8860) / _12354.z) * sqrt(clamp(1.0 - (_8870 * _8870), 0.0, 1.0)))));
-                            vec3 _8893 = _8888 - _1292.PointShadows[SpotLightsBuffer_1._data[_6443].shadowIndex].posType.xyz;
-                            vec3 _8804 = _8893;
-                            uint _13291;
-                            if (_12353.w < 0.5)
+                            vec4 _12634 = _1301.PointShadows[SpotLightsBuffer_1._data[_6724].shadowIndex].posType;
+                            vec4 _12635 = _1301.PointShadows[SpotLightsBuffer_1._data[_6724].shadowIndex].params;
+                            _12636[0] = spvWorkaroundRowMajor(_1301.PointShadows[SpotLightsBuffer_1._data[_6724].shadowIndex].vp[0u]);
+                            _12636[1] = spvWorkaroundRowMajor(_1301.PointShadows[SpotLightsBuffer_1._data[_6724].shadowIndex].vp[1u]);
+                            _12636[2] = spvWorkaroundRowMajor(_1301.PointShadows[SpotLightsBuffer_1._data[_6724].shadowIndex].vp[2u]);
+                            _12636[3] = spvWorkaroundRowMajor(_1301.PointShadows[SpotLightsBuffer_1._data[_6724].shadowIndex].vp[3u]);
+                            _12636[4] = spvWorkaroundRowMajor(_1301.PointShadows[SpotLightsBuffer_1._data[_6724].shadowIndex].vp[4u]);
+                            _12636[5] = spvWorkaroundRowMajor(_1301.PointShadows[SpotLightsBuffer_1._data[_6724].shadowIndex].vp[5u]);
+                            float _9141 = length(i_worldPos - _1301.PointShadows[SpotLightsBuffer_1._data[_6724].shadowIndex].posType.xyz);
+                            float _9151 = dot(_12960, i_worldPos - _1301.PointShadows[SpotLightsBuffer_1._data[_6724].shadowIndex].posType.xyz) / max(_9141, 9.9999997473787516355514526367188e-05);
+                            vec3 _9169 = i_worldPos + (_12960 * (0.00999999977648258209228515625 + min(0.100000001490116119384765625, ((4.25 * _9141) / _12635.z) * sqrt(clamp(1.0 - (_9151 * _9151), 0.0, 1.0)))));
+                            vec3 _9174 = _9169 - _1301.PointShadows[SpotLightsBuffer_1._data[_6724].shadowIndex].posType.xyz;
+                            vec3 _9085 = _9174;
+                            uint _13575;
+                            if (_12634.w < 0.5)
                             {
-                                vec3 _8806 = abs(_8893);
-                                uint _13292;
-                                if ((_8806.x >= _8806.y) && (_8806.x >= _8806.z))
+                                vec3 _9087 = abs(_9174);
+                                uint _13576;
+                                if ((_9087.x >= _9087.y) && (_9087.x >= _9087.z))
                                 {
-                                    _13292 = (_8804.x > 0.0) ? 0u : 1u;
+                                    _13576 = (_9085.x > 0.0) ? 0u : 1u;
                                 }
                                 else
                                 {
-                                    uint _13293;
-                                    if (_8806.y >= _8806.z)
+                                    uint _13577;
+                                    if (_9087.y >= _9087.z)
                                     {
-                                        _13293 = (_8804.y > 0.0) ? 2u : 3u;
+                                        _13577 = (_9085.y > 0.0) ? 2u : 3u;
                                     }
                                     else
                                     {
-                                        _13293 = (_8804.z > 0.0) ? 4u : 5u;
+                                        _13577 = (_9085.z > 0.0) ? 4u : 5u;
                                     }
-                                    _13292 = _13293;
+                                    _13576 = _13577;
                                 }
-                                _13291 = _13292;
+                                _13575 = _13576;
                             }
                             else
                             {
-                                _13291 = 0u;
+                                _13575 = 0u;
                             }
-                            if (_13291 >= uint(_12354.y))
+                            if (_13575 >= uint(_12635.y))
                             {
-                                _13302 = 1.0;
-                                break;
-                            }
-                            vec4 _8807 = vec4(_8888, 1.0) * _12355[_13291];
-                            if (_8807.w <= _12354.x)
-                            {
-                                _13302 = 1.0;
+                                _13586 = 1.0;
                                 break;
                             }
-                            float _8962 = _8807.x / _8807.w;
-                            float _8967 = _8807.y / _8807.w;
-                            if ((_12353.w >= 0.5) && ((abs(_8962) > 1.0) || (abs(_8967) > 1.0)))
+                            vec4 _9088 = vec4(_9169, 1.0) * _12636[_13575];
+                            if (_9088.w <= _12635.x)
                             {
-                                _13302 = 1.0;
+                                _13586 = 1.0;
                                 break;
                             }
-                            int _8987 = int(_12354.z);
-                            int _8999 = clamp(int(roundEven((((clamp(_8962, -1.0, 1.0) * 0.5) + 0.5) * float(_8987)) - 0.5)), 0, _8987 - 1);
-                            int _9011 = clamp(int(roundEven(((0.5 - (clamp(_8967, -1.0, 1.0) * 0.5)) * float(_8987)) - 0.5)), 0, _8987 - 1);
-                            int _9015 = int(_13291) * _8987;
-                            int _9019 = (_9015 + _8987) - 1;
-                            float _9024 = 0.0199999995529651641845703125 + (0.00150000001303851604461669921875 * _8807.w);
-                            int _9046 = clamp(_8999 + (-1), 0, _8987 - 1);
-                            int _9058 = clamp(clamp(_9011 + (-1), 0, _8987 - 1) + _9015, _9015, _9019);
-                            float _13298;
+                            float _9243 = _9088.x / _9088.w;
+                            float _9248 = _9088.y / _9088.w;
+                            if ((_12634.w >= 0.5) && ((abs(_9243) > 1.0) || (abs(_9248) > 1.0)))
+                            {
+                                _13586 = 1.0;
+                                break;
+                            }
+                            int _9268 = int(_12635.z);
+                            int _9280 = clamp(int(roundEven((((clamp(_9243, -1.0, 1.0) * 0.5) + 0.5) * float(_9268)) - 0.5)), 0, _9268 - 1);
+                            int _9292 = clamp(int(roundEven(((0.5 - (clamp(_9248, -1.0, 1.0) * 0.5)) * float(_9268)) - 0.5)), 0, _9268 - 1);
+                            int _9296 = int(_13575) * _9268;
+                            int _9300 = (_9296 + _9268) - 1;
+                            float _9305 = 0.0199999995529651641845703125 + (0.00150000001303851604461669921875 * _9088.w);
+                            int _9327 = clamp(_9280 + (-1), 0, _9268 - 1);
+                            int _9339 = clamp(clamp(_9292 + (-1), 0, _9268 - 1) + _9296, _9296, _9300);
+                            float _13582;
                             do
                             {
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 0u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 0u)
                                 {
-                                    _13298 = texelFetch(PointShadowMap0, ivec3(_9046, _9058, 0).xy, 0).x;
+                                    _13582 = texelFetch(PointShadowMap0, ivec3(_9327, _9339, 0).xy, 0).x;
                                     break;
                                 }
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 1u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 1u)
                                 {
-                                    _13298 = texelFetch(PointShadowMap1, ivec3(_9046, _9058, 0).xy, 0).x;
+                                    _13582 = texelFetch(PointShadowMap1, ivec3(_9327, _9339, 0).xy, 0).x;
                                     break;
                                 }
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 2u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 2u)
                                 {
-                                    _13298 = texelFetch(PointShadowMap2, ivec3(_9046, _9058, 0).xy, 0).x;
+                                    _13582 = texelFetch(PointShadowMap2, ivec3(_9327, _9339, 0).xy, 0).x;
                                     break;
                                 }
-                                _13298 = texelFetch(PointShadowMap3, ivec3(_9046, _9058, 0).xy, 0).x;
+                                _13582 = texelFetch(PointShadowMap3, ivec3(_9327, _9339, 0).xy, 0).x;
                                 break;
                             } while(false);
-                            int _16691 = clamp(_8999, 0, _8987 - 1);
-                            int _16696 = clamp(clamp(_9011 + (-1), 0, _8987 - 1) + _9015, _9015, _9019);
-                            float _16753;
+                            int _16976 = clamp(_9280, 0, _9268 - 1);
+                            int _16981 = clamp(clamp(_9292 + (-1), 0, _9268 - 1) + _9296, _9296, _9300);
+                            float _17038;
                             do
                             {
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 0u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 0u)
                                 {
-                                    _16753 = texelFetch(PointShadowMap0, ivec3(_16691, _16696, 0).xy, 0).x;
+                                    _17038 = texelFetch(PointShadowMap0, ivec3(_16976, _16981, 0).xy, 0).x;
                                     break;
                                 }
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 1u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 1u)
                                 {
-                                    _16753 = texelFetch(PointShadowMap1, ivec3(_16691, _16696, 0).xy, 0).x;
+                                    _17038 = texelFetch(PointShadowMap1, ivec3(_16976, _16981, 0).xy, 0).x;
                                     break;
                                 }
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 2u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 2u)
                                 {
-                                    _16753 = texelFetch(PointShadowMap2, ivec3(_16691, _16696, 0).xy, 0).x;
+                                    _17038 = texelFetch(PointShadowMap2, ivec3(_16976, _16981, 0).xy, 0).x;
                                     break;
                                 }
-                                _16753 = texelFetch(PointShadowMap3, ivec3(_16691, _16696, 0).xy, 0).x;
+                                _17038 = texelFetch(PointShadowMap3, ivec3(_16976, _16981, 0).xy, 0).x;
                                 break;
                             } while(false);
-                            int _16772 = clamp(_8999 + 1, 0, _8987 - 1);
-                            int _16777 = clamp(clamp(_9011 + (-1), 0, _8987 - 1) + _9015, _9015, _9019);
-                            float _16834;
+                            int _17057 = clamp(_9280 + 1, 0, _9268 - 1);
+                            int _17062 = clamp(clamp(_9292 + (-1), 0, _9268 - 1) + _9296, _9296, _9300);
+                            float _17119;
                             do
                             {
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 0u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 0u)
                                 {
-                                    _16834 = texelFetch(PointShadowMap0, ivec3(_16772, _16777, 0).xy, 0).x;
+                                    _17119 = texelFetch(PointShadowMap0, ivec3(_17057, _17062, 0).xy, 0).x;
                                     break;
                                 }
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 1u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 1u)
                                 {
-                                    _16834 = texelFetch(PointShadowMap1, ivec3(_16772, _16777, 0).xy, 0).x;
+                                    _17119 = texelFetch(PointShadowMap1, ivec3(_17057, _17062, 0).xy, 0).x;
                                     break;
                                 }
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 2u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 2u)
                                 {
-                                    _16834 = texelFetch(PointShadowMap2, ivec3(_16772, _16777, 0).xy, 0).x;
+                                    _17119 = texelFetch(PointShadowMap2, ivec3(_17057, _17062, 0).xy, 0).x;
                                     break;
                                 }
-                                _16834 = texelFetch(PointShadowMap3, ivec3(_16772, _16777, 0).xy, 0).x;
+                                _17119 = texelFetch(PointShadowMap3, ivec3(_17057, _17062, 0).xy, 0).x;
                                 break;
                             } while(false);
-                            int _16859 = clamp(_8999 + (-1), 0, _8987 - 1);
-                            int _16864 = clamp(clamp(_9011, 0, _8987 - 1) + _9015, _9015, _9019);
-                            float _16921;
+                            int _17144 = clamp(_9280 + (-1), 0, _9268 - 1);
+                            int _17149 = clamp(clamp(_9292, 0, _9268 - 1) + _9296, _9296, _9300);
+                            float _17206;
                             do
                             {
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 0u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 0u)
                                 {
-                                    _16921 = texelFetch(PointShadowMap0, ivec3(_16859, _16864, 0).xy, 0).x;
+                                    _17206 = texelFetch(PointShadowMap0, ivec3(_17144, _17149, 0).xy, 0).x;
                                     break;
                                 }
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 1u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 1u)
                                 {
-                                    _16921 = texelFetch(PointShadowMap1, ivec3(_16859, _16864, 0).xy, 0).x;
+                                    _17206 = texelFetch(PointShadowMap1, ivec3(_17144, _17149, 0).xy, 0).x;
                                     break;
                                 }
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 2u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 2u)
                                 {
-                                    _16921 = texelFetch(PointShadowMap2, ivec3(_16859, _16864, 0).xy, 0).x;
+                                    _17206 = texelFetch(PointShadowMap2, ivec3(_17144, _17149, 0).xy, 0).x;
                                     break;
                                 }
-                                _16921 = texelFetch(PointShadowMap3, ivec3(_16859, _16864, 0).xy, 0).x;
+                                _17206 = texelFetch(PointShadowMap3, ivec3(_17144, _17149, 0).xy, 0).x;
                                 break;
                             } while(false);
-                            int _16938 = clamp(_8999, 0, _8987 - 1);
-                            int _16943 = clamp(clamp(_9011, 0, _8987 - 1) + _9015, _9015, _9019);
-                            float _17000;
+                            int _17223 = clamp(_9280, 0, _9268 - 1);
+                            int _17228 = clamp(clamp(_9292, 0, _9268 - 1) + _9296, _9296, _9300);
+                            float _17285;
                             do
                             {
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 0u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 0u)
                                 {
-                                    _17000 = texelFetch(PointShadowMap0, ivec3(_16938, _16943, 0).xy, 0).x;
+                                    _17285 = texelFetch(PointShadowMap0, ivec3(_17223, _17228, 0).xy, 0).x;
                                     break;
                                 }
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 1u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 1u)
                                 {
-                                    _17000 = texelFetch(PointShadowMap1, ivec3(_16938, _16943, 0).xy, 0).x;
+                                    _17285 = texelFetch(PointShadowMap1, ivec3(_17223, _17228, 0).xy, 0).x;
                                     break;
                                 }
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 2u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 2u)
                                 {
-                                    _17000 = texelFetch(PointShadowMap2, ivec3(_16938, _16943, 0).xy, 0).x;
+                                    _17285 = texelFetch(PointShadowMap2, ivec3(_17223, _17228, 0).xy, 0).x;
                                     break;
                                 }
-                                _17000 = texelFetch(PointShadowMap3, ivec3(_16938, _16943, 0).xy, 0).x;
+                                _17285 = texelFetch(PointShadowMap3, ivec3(_17223, _17228, 0).xy, 0).x;
                                 break;
                             } while(false);
-                            int _17017 = clamp(_8999 + 1, 0, _8987 - 1);
-                            int _17022 = clamp(clamp(_9011, 0, _8987 - 1) + _9015, _9015, _9019);
-                            float _17079;
+                            int _17302 = clamp(_9280 + 1, 0, _9268 - 1);
+                            int _17307 = clamp(clamp(_9292, 0, _9268 - 1) + _9296, _9296, _9300);
+                            float _17364;
                             do
                             {
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 0u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 0u)
                                 {
-                                    _17079 = texelFetch(PointShadowMap0, ivec3(_17017, _17022, 0).xy, 0).x;
+                                    _17364 = texelFetch(PointShadowMap0, ivec3(_17302, _17307, 0).xy, 0).x;
                                     break;
                                 }
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 1u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 1u)
                                 {
-                                    _17079 = texelFetch(PointShadowMap1, ivec3(_17017, _17022, 0).xy, 0).x;
+                                    _17364 = texelFetch(PointShadowMap1, ivec3(_17302, _17307, 0).xy, 0).x;
                                     break;
                                 }
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 2u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 2u)
                                 {
-                                    _17079 = texelFetch(PointShadowMap2, ivec3(_17017, _17022, 0).xy, 0).x;
+                                    _17364 = texelFetch(PointShadowMap2, ivec3(_17302, _17307, 0).xy, 0).x;
                                     break;
                                 }
-                                _17079 = texelFetch(PointShadowMap3, ivec3(_17017, _17022, 0).xy, 0).x;
+                                _17364 = texelFetch(PointShadowMap3, ivec3(_17302, _17307, 0).xy, 0).x;
                                 break;
                             } while(false);
-                            int _17107 = clamp(_8999 + (-1), 0, _8987 - 1);
-                            int _17112 = clamp(clamp(_9011 + 1, 0, _8987 - 1) + _9015, _9015, _9019);
-                            float _17169;
+                            int _17392 = clamp(_9280 + (-1), 0, _9268 - 1);
+                            int _17397 = clamp(clamp(_9292 + 1, 0, _9268 - 1) + _9296, _9296, _9300);
+                            float _17454;
                             do
                             {
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 0u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 0u)
                                 {
-                                    _17169 = texelFetch(PointShadowMap0, ivec3(_17107, _17112, 0).xy, 0).x;
+                                    _17454 = texelFetch(PointShadowMap0, ivec3(_17392, _17397, 0).xy, 0).x;
                                     break;
                                 }
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 1u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 1u)
                                 {
-                                    _17169 = texelFetch(PointShadowMap1, ivec3(_17107, _17112, 0).xy, 0).x;
+                                    _17454 = texelFetch(PointShadowMap1, ivec3(_17392, _17397, 0).xy, 0).x;
                                     break;
                                 }
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 2u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 2u)
                                 {
-                                    _17169 = texelFetch(PointShadowMap2, ivec3(_17107, _17112, 0).xy, 0).x;
+                                    _17454 = texelFetch(PointShadowMap2, ivec3(_17392, _17397, 0).xy, 0).x;
                                     break;
                                 }
-                                _17169 = texelFetch(PointShadowMap3, ivec3(_17107, _17112, 0).xy, 0).x;
+                                _17454 = texelFetch(PointShadowMap3, ivec3(_17392, _17397, 0).xy, 0).x;
                                 break;
                             } while(false);
-                            int _17186 = clamp(_8999, 0, _8987 - 1);
-                            int _17191 = clamp(clamp(_9011 + 1, 0, _8987 - 1) + _9015, _9015, _9019);
-                            float _17248;
+                            int _17471 = clamp(_9280, 0, _9268 - 1);
+                            int _17476 = clamp(clamp(_9292 + 1, 0, _9268 - 1) + _9296, _9296, _9300);
+                            float _17533;
                             do
                             {
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 0u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 0u)
                                 {
-                                    _17248 = texelFetch(PointShadowMap0, ivec3(_17186, _17191, 0).xy, 0).x;
+                                    _17533 = texelFetch(PointShadowMap0, ivec3(_17471, _17476, 0).xy, 0).x;
                                     break;
                                 }
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 1u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 1u)
                                 {
-                                    _17248 = texelFetch(PointShadowMap1, ivec3(_17186, _17191, 0).xy, 0).x;
+                                    _17533 = texelFetch(PointShadowMap1, ivec3(_17471, _17476, 0).xy, 0).x;
                                     break;
                                 }
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 2u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 2u)
                                 {
-                                    _17248 = texelFetch(PointShadowMap2, ivec3(_17186, _17191, 0).xy, 0).x;
+                                    _17533 = texelFetch(PointShadowMap2, ivec3(_17471, _17476, 0).xy, 0).x;
                                     break;
                                 }
-                                _17248 = texelFetch(PointShadowMap3, ivec3(_17186, _17191, 0).xy, 0).x;
+                                _17533 = texelFetch(PointShadowMap3, ivec3(_17471, _17476, 0).xy, 0).x;
                                 break;
                             } while(false);
-                            int _17265 = clamp(_8999 + 1, 0, _8987 - 1);
-                            int _17270 = clamp(clamp(_9011 + 1, 0, _8987 - 1) + _9015, _9015, _9019);
-                            float _17327;
+                            int _17550 = clamp(_9280 + 1, 0, _9268 - 1);
+                            int _17555 = clamp(clamp(_9292 + 1, 0, _9268 - 1) + _9296, _9296, _9300);
+                            float _17612;
                             do
                             {
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 0u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 0u)
                                 {
-                                    _17327 = texelFetch(PointShadowMap0, ivec3(_17265, _17270, 0).xy, 0).x;
+                                    _17612 = texelFetch(PointShadowMap0, ivec3(_17550, _17555, 0).xy, 0).x;
                                     break;
                                 }
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 1u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 1u)
                                 {
-                                    _17327 = texelFetch(PointShadowMap1, ivec3(_17265, _17270, 0).xy, 0).x;
+                                    _17612 = texelFetch(PointShadowMap1, ivec3(_17550, _17555, 0).xy, 0).x;
                                     break;
                                 }
-                                if (SpotLightsBuffer_1._data[_6443].shadowIndex == 2u)
+                                if (SpotLightsBuffer_1._data[_6724].shadowIndex == 2u)
                                 {
-                                    _17327 = texelFetch(PointShadowMap2, ivec3(_17265, _17270, 0).xy, 0).x;
+                                    _17612 = texelFetch(PointShadowMap2, ivec3(_17550, _17555, 0).xy, 0).x;
                                     break;
                                 }
-                                _17327 = texelFetch(PointShadowMap3, ivec3(_17265, _17270, 0).xy, 0).x;
+                                _17612 = texelFetch(PointShadowMap3, ivec3(_17550, _17555, 0).xy, 0).x;
                                 break;
                             } while(false);
-                            _13302 = ((((((((float(_13298 >= (_8807.w - _9024)) + ((_16753 >= (_8807.w - _9024)) ? 2.0 : 0.0)) + float(_16834 >= (_8807.w - _9024))) + ((_16921 >= (_8807.w - _9024)) ? 2.0 : 0.0)) + ((_17000 >= (_8807.w - _9024)) ? 4.0 : 0.0)) + ((_17079 >= (_8807.w - _9024)) ? 2.0 : 0.0)) + float(_17169 >= (_8807.w - _9024))) + ((_17248 >= (_8807.w - _9024)) ? 2.0 : 0.0)) + float(_17327 >= (_8807.w - _9024))) * 0.0625;
+                            _13586 = ((((((((float(_13582 >= (_9088.w - _9305)) + ((_17038 >= (_9088.w - _9305)) ? 2.0 : 0.0)) + float(_17119 >= (_9088.w - _9305))) + ((_17206 >= (_9088.w - _9305)) ? 2.0 : 0.0)) + ((_17285 >= (_9088.w - _9305)) ? 4.0 : 0.0)) + ((_17364 >= (_9088.w - _9305)) ? 2.0 : 0.0)) + float(_17454 >= (_9088.w - _9305))) + ((_17533 >= (_9088.w - _9305)) ? 2.0 : 0.0)) + float(_17612 >= (_9088.w - _9305))) * 0.0625;
                             break;
                         } while(false);
-                        _13303 = _13302;
+                        _13587 = _13586;
                         break;
                     } while(false);
-                    _13312 = _13290 * _13303;
+                    _13596 = _13574 * _13587;
                 }
                 else
                 {
-                    _13312 = _13290;
+                    _13596 = _13574;
                 }
-                _13381 = _12786 + _13312;
+                _13665 = _13070 + _13596;
             }
         }
-        vec3 _5111 = (((((max(vec3(1.0) - _5015, vec3(0.0)) * (1.0 - i_material.x)) * _12678) * mix(max(_6127, vec3(0.0)) * _1891.Ibl.intensity, _5057.xyz, vec3(_4524.w))) * _5923) + ((_5015 * mix(max(_6214, vec3(0.0)) * _1891.Ibl.intensity, _5057.xyz, vec3(_4524.w))) * clamp((pow(_4969 + _5923, exp2(((-16.0) * _4958) - 1.0)) - 1.0) + _5923, 0.0, 1.0))) + _12786;
-        vec3 _13137;
-        if (_4756 == 0)
+        vec3 _5281 = (((((max(vec3(1.0) - _5185, vec3(0.0)) * (1.0 - i_material.x)) * _12962) * mix(max(_6408, vec3(0.0)) * _1900.Ibl.intensity, _5227.xyz, vec3(_4675.w))) * _6204) + ((_5185 * mix(max(_6495, vec3(0.0)) * _1900.Ibl.intensity, _5227.xyz, vec3(_4675.w))) * clamp((pow(_5139 + _6204, exp2(((-16.0) * _5128) - 1.0)) - 1.0) + _6204, 0.0, 1.0))) + _13070;
+        vec3 _13421;
+        if (_4907 == 0)
         {
-            vec3 _13138;
-            if (_4824 > 0u)
+            vec3 _13422;
+            if (_4994 > 0u)
             {
-                vec4 _12497 = SssProfiles_1._data[_4824].p0;
-                vec4 _12498 = SssProfiles_1._data[_4824].p1;
-                vec4 _12499 = SssProfiles_1._data[_4824].p2;
-                vec4 _12500 = SssProfiles_1._data[_4824].p3;
-                vec3 _13139;
-                if ((_12497.x > 1.5) && (_12500.w > 0.001000000047497451305389404296875))
+                vec4 _12778 = SssProfiles_1._data[_4994].p0;
+                vec4 _12779 = SssProfiles_1._data[_4994].p1;
+                vec4 _12780 = SssProfiles_1._data[_4994].p2;
+                vec4 _12781 = SssProfiles_1._data[_4994].p3;
+                vec3 _13423;
+                if ((_12778.x > 1.5) && (_12781.w > 0.001000000047497451305389404296875))
                 {
-                    vec3 _5144 = -_1621.SunLight.direction;
-                    bvec3 _5145 = bvec3(_1611.Globals.hasSun != 0u);
-                    vec3 _5154 = _1621.SunLight.color * _1621.SunLight.intensity;
-                    bvec3 _5155 = bvec3(_1611.Globals.hasSun != 0u);
-                    vec3 _13136;
+                    vec3 _5314 = -_1630.SunLight.direction;
+                    bvec3 _5315 = bvec3(_1620.Globals.hasSun != 0u);
+                    vec3 _5324 = _1630.SunLight.color * _1630.SunLight.intensity;
+                    bvec3 _5325 = bvec3(_1620.Globals.hasSun != 0u);
+                    vec3 _13420;
                     do
                     {
-                        float _9178 = clamp(_12500.w, 0.0, 1.0) * (1.0 - clamp(i_material.x, 0.0, 1.0));
-                        if (_9178 <= 0.001000000047497451305389404296875)
+                        float _9459 = clamp(_12781.w, 0.0, 1.0) * (1.0 - clamp(i_material.x, 0.0, 1.0));
+                        if (_9459 <= 0.001000000047497451305389404296875)
                         {
-                            _13136 = _5111;
+                            _13420 = _5281;
                             break;
                         }
-                        float _9192 = clamp(_12499.w, 0.0, 1.0);
-                        float _9211 = clamp(min(clamp((dot(_12676, vec3(_5145.x ? _5144.x : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).x, _5145.y ? _5144.y : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).y, _5145.z ? _5144.z : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).z)) + _9192) / (1.0 + _9192), 0.0, 1.0), clamp(dot(_5111, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875)) / max(dot(_12678 * vec3(_5155.x ? _5154.x : vec3(1.0).x, _5155.y ? _5154.y : vec3(1.0).y, _5155.z ? _5154.z : vec3(1.0).z), vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875)), 0.0500000007450580596923828125), 0.0, 1.0) + (_9192 * 0.1500000059604644775390625)), 0.0, 1.0);
-                        vec3 _9219 = mix(SssProfiles_1._data[_4824].p2.xyz, SssProfiles_1._data[_4824].p3.xyz, vec3(_9211 * 2.0));
-                        vec3 _9226 = mix(SssProfiles_1._data[_4824].p3.xyz, SssProfiles_1._data[_4824].p4.xyz, vec3((_9211 - 0.5) * 2.0));
-                        bvec3 _9227 = bvec3(_9211 < 0.5);
-                        vec3 _9228 = vec3(_9227.x ? _9219.x : _9226.x, _9227.y ? _9219.y : _9226.y, _9227.z ? _9219.z : _9226.z);
-                        _13136 = mix(_5111, _5111 * (_9228 / vec3(max(dot(_9228, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875)), 0.1500000059604644775390625))), vec3(_9178));
+                        float _9473 = clamp(_12780.w, 0.0, 1.0);
+                        float _9492 = clamp(min(clamp((dot(_12960, vec3(_5315.x ? _5314.x : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).x, _5315.y ? _5314.y : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).y, _5315.z ? _5314.z : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).z)) + _9473) / (1.0 + _9473), 0.0, 1.0), clamp(dot(_5281, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875)) / max(dot(_12962 * vec3(_5325.x ? _5324.x : vec3(1.0).x, _5325.y ? _5324.y : vec3(1.0).y, _5325.z ? _5324.z : vec3(1.0).z), vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875)), 0.0500000007450580596923828125), 0.0, 1.0) + (_9473 * 0.1500000059604644775390625)), 0.0, 1.0);
+                        vec3 _9500 = mix(SssProfiles_1._data[_4994].p2.xyz, SssProfiles_1._data[_4994].p3.xyz, vec3(_9492 * 2.0));
+                        vec3 _9507 = mix(SssProfiles_1._data[_4994].p3.xyz, SssProfiles_1._data[_4994].p4.xyz, vec3((_9492 - 0.5) * 2.0));
+                        bvec3 _9508 = bvec3(_9492 < 0.5);
+                        vec3 _9509 = vec3(_9508.x ? _9500.x : _9507.x, _9508.y ? _9500.y : _9507.y, _9508.z ? _9500.z : _9507.z);
+                        _13420 = mix(_5281, _5281 * (_9509 / vec3(max(dot(_9509, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875)), 0.1500000059604644775390625))), vec3(_9459));
                         break;
                     } while(false);
-                    _13139 = _13136;
+                    _13423 = _13420;
                 }
                 else
                 {
-                    vec3 _13140;
-                    if (_12497.x > 0.5)
+                    vec3 _13424;
+                    if (_12778.x > 0.5)
                     {
-                        vec3 _5185 = max(SssProfiles_1._data[_4824].p1.xyz, vec3(0.0));
-                        float _5188 = max(_12497.z, 0.0);
-                        float _5191 = max(_12497.w, 0.00999999977648258209228515625);
-                        float _5194 = clamp(_12498.w, 0.0, 1.0);
-                        float _5197 = max(_12499.w, 0.5);
-                        float _5202 = clamp(_12497.y * 10.0, 0.0, 1.0) * 0.3499999940395355224609375;
-                        float _5205 = 1.0 - clamp(i_material.x, 0.0, 1.0);
-                        vec3 _13141;
-                        if (_5205 > 0.001000000047497451305389404296875)
+                        vec3 _5355 = max(SssProfiles_1._data[_4994].p1.xyz, vec3(0.0));
+                        float _5358 = max(_12778.z, 0.0);
+                        float _5361 = max(_12778.w, 0.00999999977648258209228515625);
+                        float _5364 = clamp(_12779.w, 0.0, 1.0);
+                        float _5367 = max(_12780.w, 0.5);
+                        float _5372 = clamp(_12778.y * 10.0, 0.0, 1.0) * 0.3499999940395355224609375;
+                        float _5375 = 1.0 - clamp(i_material.x, 0.0, 1.0);
+                        vec3 _13425;
+                        if (_5375 > 0.001000000047497451305389404296875)
                         {
-                            vec3 _13003;
-                            if (_1611.Globals.hasSun != 0u)
+                            vec3 _13287;
+                            if (_1620.Globals.hasSun != 0u)
                             {
-                                float _12926;
+                                float _13210;
                                 do
                                 {
                                     if (i_sunFromRt > 1.5)
                                     {
-                                        _12926 = 1.0;
+                                        _13210 = 1.0;
                                         break;
                                     }
                                     if (i_sunFromRt > 0.5)
                                     {
-                                        _12926 = texelFetch(SunVisMap, ivec3(ivec2(gl_FragCoord.xy), 0).xy, 0).x;
+                                        _13210 = texelFetch(SunVisMap, ivec3(ivec2(gl_FragCoord.xy), 0).xy, 0).x;
                                         break;
                                     }
-                                    float _12925;
+                                    float _13209;
                                     do
                                     {
-                                        uint _12873;
-                                        _12873 = 0u;
-                                        uint _9312;
-                                        for (; (_12873 < _775.Csm.cascadeCount) && (i_viewDepth > _775.Csm.cascades[_12873].splitFar); _12873 = _9312)
+                                        uint _13157;
+                                        _13157 = 0u;
+                                        uint _9593;
+                                        for (; (_13157 < _784.Csm.cascadeCount) && (i_viewDepth > _784.Csm.cascades[_13157].splitFar); _13157 = _9593)
                                         {
-                                            _9312 = _12873 + uint(1);
+                                            _9593 = _13157 + uint(1);
                                         }
-                                        if (_12873 >= _775.Csm.cascadeCount)
+                                        if (_13157 >= _784.Csm.cascadeCount)
                                         {
-                                            _12925 = 1.0;
+                                            _13209 = 1.0;
                                             break;
                                         }
-                                        float _12893;
+                                        float _13177;
                                         do
                                         {
-                                            vec4 _9446 = vec4(i_worldPos + (_12676 * (_775.Csm.normalBias * _775.Csm.cascades[_12873].texelWorldSize)), 1.0) * _775.Csm.cascades[_12873].viewProj;
-                                            vec3 _9387 = _9446.xyz;
-                                            if (any(greaterThan(abs(_9446.xy), vec2(1.0))) || (_9387.z > 1.0))
+                                            vec4 _9727 = vec4(i_worldPos + (_12960 * (_784.Csm.normalBias * _784.Csm.cascades[_13157].texelWorldSize)), 1.0) * _784.Csm.cascades[_13157].viewProj;
+                                            vec3 _9668 = _9727.xyz;
+                                            if (any(greaterThan(abs(_9727.xy), vec2(1.0))) || (_9668.z > 1.0))
                                             {
-                                                _12893 = 1.0;
+                                                _13177 = 1.0;
                                                 break;
                                             }
-                                            float _9466 = _9387.z - (_775.Csm.depthBias / _775.Csm.cascades[_12873].depthRange);
-                                            vec2 _9479 = vec2((_9387.x * 0.5) + 0.5, 0.5 - (_9387.y * 0.5)) * _775.Csm.shadowMapSize;
-                                            int _9482 = int(_775.Csm.shadowMapSize) - 1;
-                                            vec2 _9485 = _9479 - vec2(0.5);
-                                            float _12884;
-                                            if (_775.Csm.pcfTaps >= 9u)
+                                            float _9747 = _9668.z - (_784.Csm.depthBias / _784.Csm.cascades[_13157].depthRange);
+                                            vec2 _9760 = vec2((_9668.x * 0.5) + 0.5, 0.5 - (_9668.y * 0.5)) * _784.Csm.shadowMapSize;
+                                            int _9763 = int(_784.Csm.shadowMapSize) - 1;
+                                            vec2 _9766 = _9760 - vec2(0.5);
+                                            float _13168;
+                                            if (_784.Csm.pcfTaps >= 9u)
                                             {
-                                                vec2 _9493 = floor(_9479);
-                                                vec2 _9395 = _9485 - _9493;
-                                                float _9396[3] = float[]((0.5 * (0.5 - _9395.x)) * (0.5 - _9395.x), 0.75 - (_9395.x * _9395.x), (0.5 * (0.5 + _9395.x)) * (0.5 + _9395.x));
-                                                float _9397[3] = float[]((0.5 * (0.5 - _9395.y)) * (0.5 - _9395.y), 0.75 - (_9395.y * _9395.y), (0.5 * (0.5 + _9395.y)) * (0.5 + _9395.y));
-                                                ivec2 _9563 = clamp(ivec2(_9493) + ivec2(-1), ivec2(0), ivec2(_9482));
-                                                float _12889;
+                                                vec2 _9774 = floor(_9760);
+                                                vec2 _9676 = _9766 - _9774;
+                                                float _9677[3] = float[]((0.5 * (0.5 - _9676.x)) * (0.5 - _9676.x), 0.75 - (_9676.x * _9676.x), (0.5 * (0.5 + _9676.x)) * (0.5 + _9676.x));
+                                                float _9678[3] = float[]((0.5 * (0.5 - _9676.y)) * (0.5 - _9676.y), 0.75 - (_9676.y * _9676.y), (0.5 * (0.5 + _9676.y)) * (0.5 + _9676.y));
+                                                ivec2 _9844 = clamp(ivec2(_9774) + ivec2(-1), ivec2(0), ivec2(_9763));
+                                                float _13173;
                                                 do
                                                 {
-                                                    if (_12873 == 0u)
+                                                    if (_13157 == 0u)
                                                     {
-                                                        _12889 = texelFetch(CsmMap0, ivec3(_9563, 0).xy, 0).x;
+                                                        _13173 = texelFetch(CsmMap0, ivec3(_9844, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (_12873 == 1u)
+                                                    if (_13157 == 1u)
                                                     {
-                                                        _12889 = texelFetch(CsmMap1, ivec3(_9563, 0).xy, 0).x;
+                                                        _13173 = texelFetch(CsmMap1, ivec3(_9844, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (_12873 == 2u)
+                                                    if (_13157 == 2u)
                                                     {
-                                                        _12889 = texelFetch(CsmMap2, ivec3(_9563, 0).xy, 0).x;
+                                                        _13173 = texelFetch(CsmMap2, ivec3(_9844, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _12889 = texelFetch(CsmMap3, ivec3(_9563, 0).xy, 0).x;
+                                                    _13173 = texelFetch(CsmMap3, ivec3(_9844, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                ivec2 _15778 = clamp(ivec2(_9493) + ivec2(0, -1), ivec2(0), ivec2(_9482));
-                                                float _15839;
+                                                ivec2 _16063 = clamp(ivec2(_9774) + ivec2(0, -1), ivec2(0), ivec2(_9763));
+                                                float _16124;
                                                 do
                                                 {
-                                                    if (_12873 == 0u)
+                                                    if (_13157 == 0u)
                                                     {
-                                                        _15839 = texelFetch(CsmMap0, ivec3(_15778, 0).xy, 0).x;
+                                                        _16124 = texelFetch(CsmMap0, ivec3(_16063, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (_12873 == 1u)
+                                                    if (_13157 == 1u)
                                                     {
-                                                        _15839 = texelFetch(CsmMap1, ivec3(_15778, 0).xy, 0).x;
+                                                        _16124 = texelFetch(CsmMap1, ivec3(_16063, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (_12873 == 2u)
+                                                    if (_13157 == 2u)
                                                     {
-                                                        _15839 = texelFetch(CsmMap2, ivec3(_15778, 0).xy, 0).x;
+                                                        _16124 = texelFetch(CsmMap2, ivec3(_16063, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _15839 = texelFetch(CsmMap3, ivec3(_15778, 0).xy, 0).x;
+                                                    _16124 = texelFetch(CsmMap3, ivec3(_16063, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                ivec2 _15858 = clamp(ivec2(_9493) + ivec2(1, -1), ivec2(0), ivec2(_9482));
-                                                float _15919;
+                                                ivec2 _16143 = clamp(ivec2(_9774) + ivec2(1, -1), ivec2(0), ivec2(_9763));
+                                                float _16204;
                                                 do
                                                 {
-                                                    if (_12873 == 0u)
+                                                    if (_13157 == 0u)
                                                     {
-                                                        _15919 = texelFetch(CsmMap0, ivec3(_15858, 0).xy, 0).x;
+                                                        _16204 = texelFetch(CsmMap0, ivec3(_16143, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (_12873 == 1u)
+                                                    if (_13157 == 1u)
                                                     {
-                                                        _15919 = texelFetch(CsmMap1, ivec3(_15858, 0).xy, 0).x;
+                                                        _16204 = texelFetch(CsmMap1, ivec3(_16143, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (_12873 == 2u)
+                                                    if (_13157 == 2u)
                                                     {
-                                                        _15919 = texelFetch(CsmMap2, ivec3(_15858, 0).xy, 0).x;
+                                                        _16204 = texelFetch(CsmMap2, ivec3(_16143, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _15919 = texelFetch(CsmMap3, ivec3(_15858, 0).xy, 0).x;
+                                                    _16204 = texelFetch(CsmMap3, ivec3(_16143, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                ivec2 _15942 = clamp(ivec2(_9493) + ivec2(-1, 0), ivec2(0), ivec2(_9482));
-                                                float _16003;
+                                                ivec2 _16227 = clamp(ivec2(_9774) + ivec2(-1, 0), ivec2(0), ivec2(_9763));
+                                                float _16288;
                                                 do
                                                 {
-                                                    if (_12873 == 0u)
+                                                    if (_13157 == 0u)
                                                     {
-                                                        _16003 = texelFetch(CsmMap0, ivec3(_15942, 0).xy, 0).x;
+                                                        _16288 = texelFetch(CsmMap0, ivec3(_16227, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (_12873 == 1u)
+                                                    if (_13157 == 1u)
                                                     {
-                                                        _16003 = texelFetch(CsmMap1, ivec3(_15942, 0).xy, 0).x;
+                                                        _16288 = texelFetch(CsmMap1, ivec3(_16227, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (_12873 == 2u)
+                                                    if (_13157 == 2u)
                                                     {
-                                                        _16003 = texelFetch(CsmMap2, ivec3(_15942, 0).xy, 0).x;
+                                                        _16288 = texelFetch(CsmMap2, ivec3(_16227, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _16003 = texelFetch(CsmMap3, ivec3(_15942, 0).xy, 0).x;
+                                                    _16288 = texelFetch(CsmMap3, ivec3(_16227, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                ivec2 _16020 = clamp(ivec2(_9493), ivec2(0), ivec2(_9482));
-                                                float _16081;
+                                                ivec2 _16305 = clamp(ivec2(_9774), ivec2(0), ivec2(_9763));
+                                                float _16366;
                                                 do
                                                 {
-                                                    if (_12873 == 0u)
+                                                    if (_13157 == 0u)
                                                     {
-                                                        _16081 = texelFetch(CsmMap0, ivec3(_16020, 0).xy, 0).x;
+                                                        _16366 = texelFetch(CsmMap0, ivec3(_16305, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (_12873 == 1u)
+                                                    if (_13157 == 1u)
                                                     {
-                                                        _16081 = texelFetch(CsmMap1, ivec3(_16020, 0).xy, 0).x;
+                                                        _16366 = texelFetch(CsmMap1, ivec3(_16305, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (_12873 == 2u)
+                                                    if (_13157 == 2u)
                                                     {
-                                                        _16081 = texelFetch(CsmMap2, ivec3(_16020, 0).xy, 0).x;
+                                                        _16366 = texelFetch(CsmMap2, ivec3(_16305, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _16081 = texelFetch(CsmMap3, ivec3(_16020, 0).xy, 0).x;
+                                                    _16366 = texelFetch(CsmMap3, ivec3(_16305, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                ivec2 _16098 = clamp(ivec2(_9493) + ivec2(1, 0), ivec2(0), ivec2(_9482));
-                                                float _16159;
+                                                ivec2 _16383 = clamp(ivec2(_9774) + ivec2(1, 0), ivec2(0), ivec2(_9763));
+                                                float _16444;
                                                 do
                                                 {
-                                                    if (_12873 == 0u)
+                                                    if (_13157 == 0u)
                                                     {
-                                                        _16159 = texelFetch(CsmMap0, ivec3(_16098, 0).xy, 0).x;
+                                                        _16444 = texelFetch(CsmMap0, ivec3(_16383, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (_12873 == 1u)
+                                                    if (_13157 == 1u)
                                                     {
-                                                        _16159 = texelFetch(CsmMap1, ivec3(_16098, 0).xy, 0).x;
+                                                        _16444 = texelFetch(CsmMap1, ivec3(_16383, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (_12873 == 2u)
+                                                    if (_13157 == 2u)
                                                     {
-                                                        _16159 = texelFetch(CsmMap2, ivec3(_16098, 0).xy, 0).x;
+                                                        _16444 = texelFetch(CsmMap2, ivec3(_16383, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _16159 = texelFetch(CsmMap3, ivec3(_16098, 0).xy, 0).x;
+                                                    _16444 = texelFetch(CsmMap3, ivec3(_16383, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                ivec2 _16185 = clamp(ivec2(_9493) + ivec2(-1, 1), ivec2(0), ivec2(_9482));
-                                                float _16246;
+                                                ivec2 _16470 = clamp(ivec2(_9774) + ivec2(-1, 1), ivec2(0), ivec2(_9763));
+                                                float _16531;
                                                 do
                                                 {
-                                                    if (_12873 == 0u)
+                                                    if (_13157 == 0u)
                                                     {
-                                                        _16246 = texelFetch(CsmMap0, ivec3(_16185, 0).xy, 0).x;
+                                                        _16531 = texelFetch(CsmMap0, ivec3(_16470, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (_12873 == 1u)
+                                                    if (_13157 == 1u)
                                                     {
-                                                        _16246 = texelFetch(CsmMap1, ivec3(_16185, 0).xy, 0).x;
+                                                        _16531 = texelFetch(CsmMap1, ivec3(_16470, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (_12873 == 2u)
+                                                    if (_13157 == 2u)
                                                     {
-                                                        _16246 = texelFetch(CsmMap2, ivec3(_16185, 0).xy, 0).x;
+                                                        _16531 = texelFetch(CsmMap2, ivec3(_16470, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _16246 = texelFetch(CsmMap3, ivec3(_16185, 0).xy, 0).x;
+                                                    _16531 = texelFetch(CsmMap3, ivec3(_16470, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                ivec2 _16263 = clamp(ivec2(_9493) + ivec2(0, 1), ivec2(0), ivec2(_9482));
-                                                float _16324;
+                                                ivec2 _16548 = clamp(ivec2(_9774) + ivec2(0, 1), ivec2(0), ivec2(_9763));
+                                                float _16609;
                                                 do
                                                 {
-                                                    if (_12873 == 0u)
+                                                    if (_13157 == 0u)
                                                     {
-                                                        _16324 = texelFetch(CsmMap0, ivec3(_16263, 0).xy, 0).x;
+                                                        _16609 = texelFetch(CsmMap0, ivec3(_16548, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (_12873 == 1u)
+                                                    if (_13157 == 1u)
                                                     {
-                                                        _16324 = texelFetch(CsmMap1, ivec3(_16263, 0).xy, 0).x;
+                                                        _16609 = texelFetch(CsmMap1, ivec3(_16548, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (_12873 == 2u)
+                                                    if (_13157 == 2u)
                                                     {
-                                                        _16324 = texelFetch(CsmMap2, ivec3(_16263, 0).xy, 0).x;
+                                                        _16609 = texelFetch(CsmMap2, ivec3(_16548, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _16324 = texelFetch(CsmMap3, ivec3(_16263, 0).xy, 0).x;
+                                                    _16609 = texelFetch(CsmMap3, ivec3(_16548, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                ivec2 _16341 = clamp(ivec2(_9493) + ivec2(1), ivec2(0), ivec2(_9482));
-                                                float _16402;
+                                                ivec2 _16626 = clamp(ivec2(_9774) + ivec2(1), ivec2(0), ivec2(_9763));
+                                                float _16687;
                                                 do
                                                 {
-                                                    if (_12873 == 0u)
+                                                    if (_13157 == 0u)
                                                     {
-                                                        _16402 = texelFetch(CsmMap0, ivec3(_16341, 0).xy, 0).x;
+                                                        _16687 = texelFetch(CsmMap0, ivec3(_16626, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (_12873 == 1u)
+                                                    if (_13157 == 1u)
                                                     {
-                                                        _16402 = texelFetch(CsmMap1, ivec3(_16341, 0).xy, 0).x;
+                                                        _16687 = texelFetch(CsmMap1, ivec3(_16626, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (_12873 == 2u)
+                                                    if (_13157 == 2u)
                                                     {
-                                                        _16402 = texelFetch(CsmMap2, ivec3(_16341, 0).xy, 0).x;
+                                                        _16687 = texelFetch(CsmMap2, ivec3(_16626, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _16402 = texelFetch(CsmMap3, ivec3(_16341, 0).xy, 0).x;
+                                                    _16687 = texelFetch(CsmMap3, ivec3(_16626, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                float _16406 = (((((((((_9396[0] * _9397[0]) * float(_9466 <= _12889)) + ((_9396[1] * _9397[0]) * float(_9466 <= _15839))) + ((_9396[2] * _9397[0]) * float(_9466 <= _15919))) + ((_9396[0] * _9397[1]) * float(_9466 <= _16003))) + ((_9396[1] * _9397[1]) * float(_9466 <= _16081))) + ((_9396[2] * _9397[1]) * float(_9466 <= _16159))) + ((_9396[0] * _9397[2]) * float(_9466 <= _16246))) + ((_9396[1] * _9397[2]) * float(_9466 <= _16324))) + ((_9396[2] * _9397[2]) * float(_9466 <= _16402));
-                                                _12884 = _16406;
+                                                float _16691 = (((((((((_9677[0] * _9678[0]) * float(_9747 <= _13173)) + ((_9677[1] * _9678[0]) * float(_9747 <= _16124))) + ((_9677[2] * _9678[0]) * float(_9747 <= _16204))) + ((_9677[0] * _9678[1]) * float(_9747 <= _16288))) + ((_9677[1] * _9678[1]) * float(_9747 <= _16366))) + ((_9677[2] * _9678[1]) * float(_9747 <= _16444))) + ((_9677[0] * _9678[2]) * float(_9747 <= _16531))) + ((_9677[1] * _9678[2]) * float(_9747 <= _16609))) + ((_9677[2] * _9678[2]) * float(_9747 <= _16687));
+                                                _13168 = _16691;
                                             }
                                             else
                                             {
-                                                float _12886;
-                                                if (_775.Csm.pcfTaps >= 4u)
+                                                float _13170;
+                                                if (_784.Csm.pcfTaps >= 4u)
                                                 {
-                                                    vec2 _9594 = floor(_9485);
-                                                    vec2 _9404 = _9485 - _9594;
-                                                    ivec2 _9616 = clamp(ivec2(_9594), ivec2(0), ivec2(_9482));
-                                                    float _12878;
+                                                    vec2 _9875 = floor(_9766);
+                                                    vec2 _9685 = _9766 - _9875;
+                                                    ivec2 _9897 = clamp(ivec2(_9875), ivec2(0), ivec2(_9763));
+                                                    float _13162;
                                                     do
                                                     {
-                                                        if (_12873 == 0u)
+                                                        if (_13157 == 0u)
                                                         {
-                                                            _12878 = texelFetch(CsmMap0, ivec3(_9616, 0).xy, 0).x;
+                                                            _13162 = texelFetch(CsmMap0, ivec3(_9897, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_12873 == 1u)
+                                                        if (_13157 == 1u)
                                                         {
-                                                            _12878 = texelFetch(CsmMap1, ivec3(_9616, 0).xy, 0).x;
+                                                            _13162 = texelFetch(CsmMap1, ivec3(_9897, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_12873 == 2u)
+                                                        if (_13157 == 2u)
                                                         {
-                                                            _12878 = texelFetch(CsmMap2, ivec3(_9616, 0).xy, 0).x;
+                                                            _13162 = texelFetch(CsmMap2, ivec3(_9897, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        _12878 = texelFetch(CsmMap3, ivec3(_9616, 0).xy, 0).x;
+                                                        _13162 = texelFetch(CsmMap3, ivec3(_9897, 0).xy, 0).x;
                                                         break;
                                                     } while(false);
-                                                    ivec2 _16422 = clamp(ivec2(_9594) + ivec2(1, 0), ivec2(0), ivec2(_9482));
-                                                    float _16493;
+                                                    ivec2 _16707 = clamp(ivec2(_9875) + ivec2(1, 0), ivec2(0), ivec2(_9763));
+                                                    float _16778;
                                                     do
                                                     {
-                                                        if (_12873 == 0u)
+                                                        if (_13157 == 0u)
                                                         {
-                                                            _16493 = texelFetch(CsmMap0, ivec3(_16422, 0).xy, 0).x;
+                                                            _16778 = texelFetch(CsmMap0, ivec3(_16707, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_12873 == 1u)
+                                                        if (_13157 == 1u)
                                                         {
-                                                            _16493 = texelFetch(CsmMap1, ivec3(_16422, 0).xy, 0).x;
+                                                            _16778 = texelFetch(CsmMap1, ivec3(_16707, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_12873 == 2u)
+                                                        if (_13157 == 2u)
                                                         {
-                                                            _16493 = texelFetch(CsmMap2, ivec3(_16422, 0).xy, 0).x;
+                                                            _16778 = texelFetch(CsmMap2, ivec3(_16707, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        _16493 = texelFetch(CsmMap3, ivec3(_16422, 0).xy, 0).x;
+                                                        _16778 = texelFetch(CsmMap3, ivec3(_16707, 0).xy, 0).x;
                                                         break;
                                                     } while(false);
-                                                    ivec2 _16514 = clamp(ivec2(_9594) + ivec2(0, 1), ivec2(0), ivec2(_9482));
-                                                    float _16585;
+                                                    ivec2 _16799 = clamp(ivec2(_9875) + ivec2(0, 1), ivec2(0), ivec2(_9763));
+                                                    float _16870;
                                                     do
                                                     {
-                                                        if (_12873 == 0u)
+                                                        if (_13157 == 0u)
                                                         {
-                                                            _16585 = texelFetch(CsmMap0, ivec3(_16514, 0).xy, 0).x;
+                                                            _16870 = texelFetch(CsmMap0, ivec3(_16799, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_12873 == 1u)
+                                                        if (_13157 == 1u)
                                                         {
-                                                            _16585 = texelFetch(CsmMap1, ivec3(_16514, 0).xy, 0).x;
+                                                            _16870 = texelFetch(CsmMap1, ivec3(_16799, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_12873 == 2u)
+                                                        if (_13157 == 2u)
                                                         {
-                                                            _16585 = texelFetch(CsmMap2, ivec3(_16514, 0).xy, 0).x;
+                                                            _16870 = texelFetch(CsmMap2, ivec3(_16799, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        _16585 = texelFetch(CsmMap3, ivec3(_16514, 0).xy, 0).x;
+                                                        _16870 = texelFetch(CsmMap3, ivec3(_16799, 0).xy, 0).x;
                                                         break;
                                                     } while(false);
-                                                    ivec2 _16600 = clamp(ivec2(_9594) + ivec2(1), ivec2(0), ivec2(_9482));
-                                                    float _16671;
+                                                    ivec2 _16885 = clamp(ivec2(_9875) + ivec2(1), ivec2(0), ivec2(_9763));
+                                                    float _16956;
                                                     do
                                                     {
-                                                        if (_12873 == 0u)
+                                                        if (_13157 == 0u)
                                                         {
-                                                            _16671 = texelFetch(CsmMap0, ivec3(_16600, 0).xy, 0).x;
+                                                            _16956 = texelFetch(CsmMap0, ivec3(_16885, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_12873 == 1u)
+                                                        if (_13157 == 1u)
                                                         {
-                                                            _16671 = texelFetch(CsmMap1, ivec3(_16600, 0).xy, 0).x;
+                                                            _16956 = texelFetch(CsmMap1, ivec3(_16885, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_12873 == 2u)
+                                                        if (_13157 == 2u)
                                                         {
-                                                            _16671 = texelFetch(CsmMap2, ivec3(_16600, 0).xy, 0).x;
+                                                            _16956 = texelFetch(CsmMap2, ivec3(_16885, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        _16671 = texelFetch(CsmMap3, ivec3(_16600, 0).xy, 0).x;
+                                                        _16956 = texelFetch(CsmMap3, ivec3(_16885, 0).xy, 0).x;
                                                         break;
                                                     } while(false);
-                                                    _12886 = (((((1.0 - _9404.x) * (1.0 - _9404.y)) * float(_9466 <= _12878)) + ((_9404.x * (1.0 - _9404.y)) * float(_9466 <= _16493))) + (((1.0 - _9404.x) * _9404.y) * float(_9466 <= _16585))) + ((_9404.x * _9404.y) * float(_9466 <= _16671));
+                                                    _13170 = (((((1.0 - _9685.x) * (1.0 - _9685.y)) * float(_9747 <= _13162)) + ((_9685.x * (1.0 - _9685.y)) * float(_9747 <= _16778))) + (((1.0 - _9685.x) * _9685.y) * float(_9747 <= _16870))) + ((_9685.x * _9685.y) * float(_9747 <= _16956));
                                                 }
                                                 else
                                                 {
-                                                    ivec2 _9658 = clamp(ivec2(floor(_9479)), ivec2(0), ivec2(_9482));
-                                                    float _12874;
+                                                    ivec2 _9939 = clamp(ivec2(floor(_9760)), ivec2(0), ivec2(_9763));
+                                                    float _13158;
                                                     do
                                                     {
-                                                        if (_12873 == 0u)
+                                                        if (_13157 == 0u)
                                                         {
-                                                            _12874 = texelFetch(CsmMap0, ivec3(_9658, 0).xy, 0).x;
+                                                            _13158 = texelFetch(CsmMap0, ivec3(_9939, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_12873 == 1u)
+                                                        if (_13157 == 1u)
                                                         {
-                                                            _12874 = texelFetch(CsmMap1, ivec3(_9658, 0).xy, 0).x;
+                                                            _13158 = texelFetch(CsmMap1, ivec3(_9939, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_12873 == 2u)
+                                                        if (_13157 == 2u)
                                                         {
-                                                            _12874 = texelFetch(CsmMap2, ivec3(_9658, 0).xy, 0).x;
+                                                            _13158 = texelFetch(CsmMap2, ivec3(_9939, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        _12874 = texelFetch(CsmMap3, ivec3(_9658, 0).xy, 0).x;
+                                                        _13158 = texelFetch(CsmMap3, ivec3(_9939, 0).xy, 0).x;
                                                         break;
                                                     } while(false);
-                                                    _12886 = float(_9466 <= _12874);
+                                                    _13170 = float(_9747 <= _13158);
                                                 }
-                                                _12884 = _12886;
+                                                _13168 = _13170;
                                             }
-                                            _12893 = _12884;
+                                            _13177 = _13168;
                                             break;
                                         } while(false);
-                                        float _9345 = _775.Csm.blendFraction * (_775.Csm.cascades[_12873].splitFar - _775.Csm.cascades[_12873].splitNear);
-                                        float _12924;
-                                        if ((((_12873 + 1u) < _775.Csm.cascadeCount) && (_9345 > 0.0)) && (i_viewDepth > (_775.Csm.cascades[_12873].splitFar - _9345)))
+                                        float _9626 = _784.Csm.blendFraction * (_784.Csm.cascades[_13157].splitFar - _784.Csm.cascades[_13157].splitNear);
+                                        float _13208;
+                                        if ((((_13157 + 1u) < _784.Csm.cascadeCount) && (_9626 > 0.0)) && (i_viewDepth > (_784.Csm.cascades[_13157].splitFar - _9626)))
                                         {
-                                            uint _9373 = _12873 + 1u;
-                                            float _12923;
+                                            uint _9654 = _13157 + 1u;
+                                            float _13207;
                                             do
                                             {
-                                                vec4 _9946 = vec4(i_worldPos + (_12676 * (_775.Csm.normalBias * _775.Csm.cascades[_9373].texelWorldSize)), 1.0) * _775.Csm.cascades[_9373].viewProj;
-                                                vec3 _9887 = _9946.xyz;
-                                                if (any(greaterThan(abs(_9946.xy), vec2(1.0))) || (_9887.z > 1.0))
+                                                vec4 _10227 = vec4(i_worldPos + (_12960 * (_784.Csm.normalBias * _784.Csm.cascades[_9654].texelWorldSize)), 1.0) * _784.Csm.cascades[_9654].viewProj;
+                                                vec3 _10168 = _10227.xyz;
+                                                if (any(greaterThan(abs(_10227.xy), vec2(1.0))) || (_10168.z > 1.0))
                                                 {
-                                                    _12923 = 1.0;
+                                                    _13207 = 1.0;
                                                     break;
                                                 }
-                                                float _9966 = _9887.z - (_775.Csm.depthBias / _775.Csm.cascades[_9373].depthRange);
-                                                vec2 _9979 = vec2((_9887.x * 0.5) + 0.5, 0.5 - (_9887.y * 0.5)) * _775.Csm.shadowMapSize;
-                                                int _9982 = int(_775.Csm.shadowMapSize) - 1;
-                                                vec2 _9985 = _9979 - vec2(0.5);
-                                                float _12914;
-                                                if (_775.Csm.pcfTaps >= 9u)
+                                                float _10247 = _10168.z - (_784.Csm.depthBias / _784.Csm.cascades[_9654].depthRange);
+                                                vec2 _10260 = vec2((_10168.x * 0.5) + 0.5, 0.5 - (_10168.y * 0.5)) * _784.Csm.shadowMapSize;
+                                                int _10263 = int(_784.Csm.shadowMapSize) - 1;
+                                                vec2 _10266 = _10260 - vec2(0.5);
+                                                float _13198;
+                                                if (_784.Csm.pcfTaps >= 9u)
                                                 {
-                                                    vec2 _9993 = floor(_9979);
-                                                    vec2 _9895 = _9985 - _9993;
-                                                    float _9896[3] = float[]((0.5 * (0.5 - _9895.x)) * (0.5 - _9895.x), 0.75 - (_9895.x * _9895.x), (0.5 * (0.5 + _9895.x)) * (0.5 + _9895.x));
-                                                    float _9897[3] = float[]((0.5 * (0.5 - _9895.y)) * (0.5 - _9895.y), 0.75 - (_9895.y * _9895.y), (0.5 * (0.5 + _9895.y)) * (0.5 + _9895.y));
-                                                    ivec2 _10063 = clamp(ivec2(_9993) + ivec2(-1), ivec2(0), ivec2(_9982));
-                                                    float _12919;
+                                                    vec2 _10274 = floor(_10260);
+                                                    vec2 _10176 = _10266 - _10274;
+                                                    float _10177[3] = float[]((0.5 * (0.5 - _10176.x)) * (0.5 - _10176.x), 0.75 - (_10176.x * _10176.x), (0.5 * (0.5 + _10176.x)) * (0.5 + _10176.x));
+                                                    float _10178[3] = float[]((0.5 * (0.5 - _10176.y)) * (0.5 - _10176.y), 0.75 - (_10176.y * _10176.y), (0.5 * (0.5 + _10176.y)) * (0.5 + _10176.y));
+                                                    ivec2 _10344 = clamp(ivec2(_10274) + ivec2(-1), ivec2(0), ivec2(_10263));
+                                                    float _13203;
                                                     do
                                                     {
-                                                        if (_9373 == 0u)
+                                                        if (_9654 == 0u)
                                                         {
-                                                            _12919 = texelFetch(CsmMap0, ivec3(_10063, 0).xy, 0).x;
+                                                            _13203 = texelFetch(CsmMap0, ivec3(_10344, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_9373 == 1u)
+                                                        if (_9654 == 1u)
                                                         {
-                                                            _12919 = texelFetch(CsmMap1, ivec3(_10063, 0).xy, 0).x;
+                                                            _13203 = texelFetch(CsmMap1, ivec3(_10344, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_9373 == 2u)
+                                                        if (_9654 == 2u)
                                                         {
-                                                            _12919 = texelFetch(CsmMap2, ivec3(_10063, 0).xy, 0).x;
+                                                            _13203 = texelFetch(CsmMap2, ivec3(_10344, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        _12919 = texelFetch(CsmMap3, ivec3(_10063, 0).xy, 0).x;
+                                                        _13203 = texelFetch(CsmMap3, ivec3(_10344, 0).xy, 0).x;
                                                         break;
                                                     } while(false);
-                                                    ivec2 _14863 = clamp(ivec2(_9993) + ivec2(0, -1), ivec2(0), ivec2(_9982));
-                                                    float _14924;
+                                                    ivec2 _15148 = clamp(ivec2(_10274) + ivec2(0, -1), ivec2(0), ivec2(_10263));
+                                                    float _15209;
                                                     do
                                                     {
-                                                        if (_9373 == 0u)
+                                                        if (_9654 == 0u)
                                                         {
-                                                            _14924 = texelFetch(CsmMap0, ivec3(_14863, 0).xy, 0).x;
+                                                            _15209 = texelFetch(CsmMap0, ivec3(_15148, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_9373 == 1u)
+                                                        if (_9654 == 1u)
                                                         {
-                                                            _14924 = texelFetch(CsmMap1, ivec3(_14863, 0).xy, 0).x;
+                                                            _15209 = texelFetch(CsmMap1, ivec3(_15148, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_9373 == 2u)
+                                                        if (_9654 == 2u)
                                                         {
-                                                            _14924 = texelFetch(CsmMap2, ivec3(_14863, 0).xy, 0).x;
+                                                            _15209 = texelFetch(CsmMap2, ivec3(_15148, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        _14924 = texelFetch(CsmMap3, ivec3(_14863, 0).xy, 0).x;
+                                                        _15209 = texelFetch(CsmMap3, ivec3(_15148, 0).xy, 0).x;
                                                         break;
                                                     } while(false);
-                                                    ivec2 _14943 = clamp(ivec2(_9993) + ivec2(1, -1), ivec2(0), ivec2(_9982));
-                                                    float _15004;
+                                                    ivec2 _15228 = clamp(ivec2(_10274) + ivec2(1, -1), ivec2(0), ivec2(_10263));
+                                                    float _15289;
                                                     do
                                                     {
-                                                        if (_9373 == 0u)
+                                                        if (_9654 == 0u)
                                                         {
-                                                            _15004 = texelFetch(CsmMap0, ivec3(_14943, 0).xy, 0).x;
+                                                            _15289 = texelFetch(CsmMap0, ivec3(_15228, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_9373 == 1u)
+                                                        if (_9654 == 1u)
                                                         {
-                                                            _15004 = texelFetch(CsmMap1, ivec3(_14943, 0).xy, 0).x;
+                                                            _15289 = texelFetch(CsmMap1, ivec3(_15228, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_9373 == 2u)
+                                                        if (_9654 == 2u)
                                                         {
-                                                            _15004 = texelFetch(CsmMap2, ivec3(_14943, 0).xy, 0).x;
+                                                            _15289 = texelFetch(CsmMap2, ivec3(_15228, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        _15004 = texelFetch(CsmMap3, ivec3(_14943, 0).xy, 0).x;
+                                                        _15289 = texelFetch(CsmMap3, ivec3(_15228, 0).xy, 0).x;
                                                         break;
                                                     } while(false);
-                                                    ivec2 _15027 = clamp(ivec2(_9993) + ivec2(-1, 0), ivec2(0), ivec2(_9982));
-                                                    float _15088;
+                                                    ivec2 _15312 = clamp(ivec2(_10274) + ivec2(-1, 0), ivec2(0), ivec2(_10263));
+                                                    float _15373;
                                                     do
                                                     {
-                                                        if (_9373 == 0u)
+                                                        if (_9654 == 0u)
                                                         {
-                                                            _15088 = texelFetch(CsmMap0, ivec3(_15027, 0).xy, 0).x;
+                                                            _15373 = texelFetch(CsmMap0, ivec3(_15312, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_9373 == 1u)
+                                                        if (_9654 == 1u)
                                                         {
-                                                            _15088 = texelFetch(CsmMap1, ivec3(_15027, 0).xy, 0).x;
+                                                            _15373 = texelFetch(CsmMap1, ivec3(_15312, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_9373 == 2u)
+                                                        if (_9654 == 2u)
                                                         {
-                                                            _15088 = texelFetch(CsmMap2, ivec3(_15027, 0).xy, 0).x;
+                                                            _15373 = texelFetch(CsmMap2, ivec3(_15312, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        _15088 = texelFetch(CsmMap3, ivec3(_15027, 0).xy, 0).x;
+                                                        _15373 = texelFetch(CsmMap3, ivec3(_15312, 0).xy, 0).x;
                                                         break;
                                                     } while(false);
-                                                    ivec2 _15105 = clamp(ivec2(_9993), ivec2(0), ivec2(_9982));
-                                                    float _15166;
+                                                    ivec2 _15390 = clamp(ivec2(_10274), ivec2(0), ivec2(_10263));
+                                                    float _15451;
                                                     do
                                                     {
-                                                        if (_9373 == 0u)
+                                                        if (_9654 == 0u)
                                                         {
-                                                            _15166 = texelFetch(CsmMap0, ivec3(_15105, 0).xy, 0).x;
+                                                            _15451 = texelFetch(CsmMap0, ivec3(_15390, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_9373 == 1u)
+                                                        if (_9654 == 1u)
                                                         {
-                                                            _15166 = texelFetch(CsmMap1, ivec3(_15105, 0).xy, 0).x;
+                                                            _15451 = texelFetch(CsmMap1, ivec3(_15390, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_9373 == 2u)
+                                                        if (_9654 == 2u)
                                                         {
-                                                            _15166 = texelFetch(CsmMap2, ivec3(_15105, 0).xy, 0).x;
+                                                            _15451 = texelFetch(CsmMap2, ivec3(_15390, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        _15166 = texelFetch(CsmMap3, ivec3(_15105, 0).xy, 0).x;
+                                                        _15451 = texelFetch(CsmMap3, ivec3(_15390, 0).xy, 0).x;
                                                         break;
                                                     } while(false);
-                                                    ivec2 _15183 = clamp(ivec2(_9993) + ivec2(1, 0), ivec2(0), ivec2(_9982));
-                                                    float _15244;
+                                                    ivec2 _15468 = clamp(ivec2(_10274) + ivec2(1, 0), ivec2(0), ivec2(_10263));
+                                                    float _15529;
                                                     do
                                                     {
-                                                        if (_9373 == 0u)
+                                                        if (_9654 == 0u)
                                                         {
-                                                            _15244 = texelFetch(CsmMap0, ivec3(_15183, 0).xy, 0).x;
+                                                            _15529 = texelFetch(CsmMap0, ivec3(_15468, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_9373 == 1u)
+                                                        if (_9654 == 1u)
                                                         {
-                                                            _15244 = texelFetch(CsmMap1, ivec3(_15183, 0).xy, 0).x;
+                                                            _15529 = texelFetch(CsmMap1, ivec3(_15468, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_9373 == 2u)
+                                                        if (_9654 == 2u)
                                                         {
-                                                            _15244 = texelFetch(CsmMap2, ivec3(_15183, 0).xy, 0).x;
+                                                            _15529 = texelFetch(CsmMap2, ivec3(_15468, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        _15244 = texelFetch(CsmMap3, ivec3(_15183, 0).xy, 0).x;
+                                                        _15529 = texelFetch(CsmMap3, ivec3(_15468, 0).xy, 0).x;
                                                         break;
                                                     } while(false);
-                                                    ivec2 _15270 = clamp(ivec2(_9993) + ivec2(-1, 1), ivec2(0), ivec2(_9982));
-                                                    float _15331;
+                                                    ivec2 _15555 = clamp(ivec2(_10274) + ivec2(-1, 1), ivec2(0), ivec2(_10263));
+                                                    float _15616;
                                                     do
                                                     {
-                                                        if (_9373 == 0u)
+                                                        if (_9654 == 0u)
                                                         {
-                                                            _15331 = texelFetch(CsmMap0, ivec3(_15270, 0).xy, 0).x;
+                                                            _15616 = texelFetch(CsmMap0, ivec3(_15555, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_9373 == 1u)
+                                                        if (_9654 == 1u)
                                                         {
-                                                            _15331 = texelFetch(CsmMap1, ivec3(_15270, 0).xy, 0).x;
+                                                            _15616 = texelFetch(CsmMap1, ivec3(_15555, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_9373 == 2u)
+                                                        if (_9654 == 2u)
                                                         {
-                                                            _15331 = texelFetch(CsmMap2, ivec3(_15270, 0).xy, 0).x;
+                                                            _15616 = texelFetch(CsmMap2, ivec3(_15555, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        _15331 = texelFetch(CsmMap3, ivec3(_15270, 0).xy, 0).x;
+                                                        _15616 = texelFetch(CsmMap3, ivec3(_15555, 0).xy, 0).x;
                                                         break;
                                                     } while(false);
-                                                    ivec2 _15348 = clamp(ivec2(_9993) + ivec2(0, 1), ivec2(0), ivec2(_9982));
-                                                    float _15409;
+                                                    ivec2 _15633 = clamp(ivec2(_10274) + ivec2(0, 1), ivec2(0), ivec2(_10263));
+                                                    float _15694;
                                                     do
                                                     {
-                                                        if (_9373 == 0u)
+                                                        if (_9654 == 0u)
                                                         {
-                                                            _15409 = texelFetch(CsmMap0, ivec3(_15348, 0).xy, 0).x;
+                                                            _15694 = texelFetch(CsmMap0, ivec3(_15633, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_9373 == 1u)
+                                                        if (_9654 == 1u)
                                                         {
-                                                            _15409 = texelFetch(CsmMap1, ivec3(_15348, 0).xy, 0).x;
+                                                            _15694 = texelFetch(CsmMap1, ivec3(_15633, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_9373 == 2u)
+                                                        if (_9654 == 2u)
                                                         {
-                                                            _15409 = texelFetch(CsmMap2, ivec3(_15348, 0).xy, 0).x;
+                                                            _15694 = texelFetch(CsmMap2, ivec3(_15633, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        _15409 = texelFetch(CsmMap3, ivec3(_15348, 0).xy, 0).x;
+                                                        _15694 = texelFetch(CsmMap3, ivec3(_15633, 0).xy, 0).x;
                                                         break;
                                                     } while(false);
-                                                    ivec2 _15426 = clamp(ivec2(_9993) + ivec2(1), ivec2(0), ivec2(_9982));
-                                                    float _15487;
+                                                    ivec2 _15711 = clamp(ivec2(_10274) + ivec2(1), ivec2(0), ivec2(_10263));
+                                                    float _15772;
                                                     do
                                                     {
-                                                        if (_9373 == 0u)
+                                                        if (_9654 == 0u)
                                                         {
-                                                            _15487 = texelFetch(CsmMap0, ivec3(_15426, 0).xy, 0).x;
+                                                            _15772 = texelFetch(CsmMap0, ivec3(_15711, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_9373 == 1u)
+                                                        if (_9654 == 1u)
                                                         {
-                                                            _15487 = texelFetch(CsmMap1, ivec3(_15426, 0).xy, 0).x;
+                                                            _15772 = texelFetch(CsmMap1, ivec3(_15711, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        if (_9373 == 2u)
+                                                        if (_9654 == 2u)
                                                         {
-                                                            _15487 = texelFetch(CsmMap2, ivec3(_15426, 0).xy, 0).x;
+                                                            _15772 = texelFetch(CsmMap2, ivec3(_15711, 0).xy, 0).x;
                                                             break;
                                                         }
-                                                        _15487 = texelFetch(CsmMap3, ivec3(_15426, 0).xy, 0).x;
+                                                        _15772 = texelFetch(CsmMap3, ivec3(_15711, 0).xy, 0).x;
                                                         break;
                                                     } while(false);
-                                                    float _15491 = (((((((((_9896[0] * _9897[0]) * float(_9966 <= _12919)) + ((_9896[1] * _9897[0]) * float(_9966 <= _14924))) + ((_9896[2] * _9897[0]) * float(_9966 <= _15004))) + ((_9896[0] * _9897[1]) * float(_9966 <= _15088))) + ((_9896[1] * _9897[1]) * float(_9966 <= _15166))) + ((_9896[2] * _9897[1]) * float(_9966 <= _15244))) + ((_9896[0] * _9897[2]) * float(_9966 <= _15331))) + ((_9896[1] * _9897[2]) * float(_9966 <= _15409))) + ((_9896[2] * _9897[2]) * float(_9966 <= _15487));
-                                                    _12914 = _15491;
+                                                    float _15776 = (((((((((_10177[0] * _10178[0]) * float(_10247 <= _13203)) + ((_10177[1] * _10178[0]) * float(_10247 <= _15209))) + ((_10177[2] * _10178[0]) * float(_10247 <= _15289))) + ((_10177[0] * _10178[1]) * float(_10247 <= _15373))) + ((_10177[1] * _10178[1]) * float(_10247 <= _15451))) + ((_10177[2] * _10178[1]) * float(_10247 <= _15529))) + ((_10177[0] * _10178[2]) * float(_10247 <= _15616))) + ((_10177[1] * _10178[2]) * float(_10247 <= _15694))) + ((_10177[2] * _10178[2]) * float(_10247 <= _15772));
+                                                    _13198 = _15776;
                                                 }
                                                 else
                                                 {
-                                                    float _12916;
-                                                    if (_775.Csm.pcfTaps >= 4u)
+                                                    float _13200;
+                                                    if (_784.Csm.pcfTaps >= 4u)
                                                     {
-                                                        vec2 _10094 = floor(_9985);
-                                                        vec2 _9904 = _9985 - _10094;
-                                                        ivec2 _10116 = clamp(ivec2(_10094), ivec2(0), ivec2(_9982));
-                                                        float _12908;
+                                                        vec2 _10375 = floor(_10266);
+                                                        vec2 _10185 = _10266 - _10375;
+                                                        ivec2 _10397 = clamp(ivec2(_10375), ivec2(0), ivec2(_10263));
+                                                        float _13192;
                                                         do
                                                         {
-                                                            if (_9373 == 0u)
+                                                            if (_9654 == 0u)
                                                             {
-                                                                _12908 = texelFetch(CsmMap0, ivec3(_10116, 0).xy, 0).x;
+                                                                _13192 = texelFetch(CsmMap0, ivec3(_10397, 0).xy, 0).x;
                                                                 break;
                                                             }
-                                                            if (_9373 == 1u)
+                                                            if (_9654 == 1u)
                                                             {
-                                                                _12908 = texelFetch(CsmMap1, ivec3(_10116, 0).xy, 0).x;
+                                                                _13192 = texelFetch(CsmMap1, ivec3(_10397, 0).xy, 0).x;
                                                                 break;
                                                             }
-                                                            if (_9373 == 2u)
+                                                            if (_9654 == 2u)
                                                             {
-                                                                _12908 = texelFetch(CsmMap2, ivec3(_10116, 0).xy, 0).x;
+                                                                _13192 = texelFetch(CsmMap2, ivec3(_10397, 0).xy, 0).x;
                                                                 break;
                                                             }
-                                                            _12908 = texelFetch(CsmMap3, ivec3(_10116, 0).xy, 0).x;
+                                                            _13192 = texelFetch(CsmMap3, ivec3(_10397, 0).xy, 0).x;
                                                             break;
                                                         } while(false);
-                                                        ivec2 _15507 = clamp(ivec2(_10094) + ivec2(1, 0), ivec2(0), ivec2(_9982));
-                                                        float _15578;
+                                                        ivec2 _15792 = clamp(ivec2(_10375) + ivec2(1, 0), ivec2(0), ivec2(_10263));
+                                                        float _15863;
                                                         do
                                                         {
-                                                            if (_9373 == 0u)
+                                                            if (_9654 == 0u)
                                                             {
-                                                                _15578 = texelFetch(CsmMap0, ivec3(_15507, 0).xy, 0).x;
+                                                                _15863 = texelFetch(CsmMap0, ivec3(_15792, 0).xy, 0).x;
                                                                 break;
                                                             }
-                                                            if (_9373 == 1u)
+                                                            if (_9654 == 1u)
                                                             {
-                                                                _15578 = texelFetch(CsmMap1, ivec3(_15507, 0).xy, 0).x;
+                                                                _15863 = texelFetch(CsmMap1, ivec3(_15792, 0).xy, 0).x;
                                                                 break;
                                                             }
-                                                            if (_9373 == 2u)
+                                                            if (_9654 == 2u)
                                                             {
-                                                                _15578 = texelFetch(CsmMap2, ivec3(_15507, 0).xy, 0).x;
+                                                                _15863 = texelFetch(CsmMap2, ivec3(_15792, 0).xy, 0).x;
                                                                 break;
                                                             }
-                                                            _15578 = texelFetch(CsmMap3, ivec3(_15507, 0).xy, 0).x;
+                                                            _15863 = texelFetch(CsmMap3, ivec3(_15792, 0).xy, 0).x;
                                                             break;
                                                         } while(false);
-                                                        ivec2 _15599 = clamp(ivec2(_10094) + ivec2(0, 1), ivec2(0), ivec2(_9982));
-                                                        float _15670;
+                                                        ivec2 _15884 = clamp(ivec2(_10375) + ivec2(0, 1), ivec2(0), ivec2(_10263));
+                                                        float _15955;
                                                         do
                                                         {
-                                                            if (_9373 == 0u)
+                                                            if (_9654 == 0u)
                                                             {
-                                                                _15670 = texelFetch(CsmMap0, ivec3(_15599, 0).xy, 0).x;
+                                                                _15955 = texelFetch(CsmMap0, ivec3(_15884, 0).xy, 0).x;
                                                                 break;
                                                             }
-                                                            if (_9373 == 1u)
+                                                            if (_9654 == 1u)
                                                             {
-                                                                _15670 = texelFetch(CsmMap1, ivec3(_15599, 0).xy, 0).x;
+                                                                _15955 = texelFetch(CsmMap1, ivec3(_15884, 0).xy, 0).x;
                                                                 break;
                                                             }
-                                                            if (_9373 == 2u)
+                                                            if (_9654 == 2u)
                                                             {
-                                                                _15670 = texelFetch(CsmMap2, ivec3(_15599, 0).xy, 0).x;
+                                                                _15955 = texelFetch(CsmMap2, ivec3(_15884, 0).xy, 0).x;
                                                                 break;
                                                             }
-                                                            _15670 = texelFetch(CsmMap3, ivec3(_15599, 0).xy, 0).x;
+                                                            _15955 = texelFetch(CsmMap3, ivec3(_15884, 0).xy, 0).x;
                                                             break;
                                                         } while(false);
-                                                        ivec2 _15685 = clamp(ivec2(_10094) + ivec2(1), ivec2(0), ivec2(_9982));
-                                                        float _15756;
+                                                        ivec2 _15970 = clamp(ivec2(_10375) + ivec2(1), ivec2(0), ivec2(_10263));
+                                                        float _16041;
                                                         do
                                                         {
-                                                            if (_9373 == 0u)
+                                                            if (_9654 == 0u)
                                                             {
-                                                                _15756 = texelFetch(CsmMap0, ivec3(_15685, 0).xy, 0).x;
+                                                                _16041 = texelFetch(CsmMap0, ivec3(_15970, 0).xy, 0).x;
                                                                 break;
                                                             }
-                                                            if (_9373 == 1u)
+                                                            if (_9654 == 1u)
                                                             {
-                                                                _15756 = texelFetch(CsmMap1, ivec3(_15685, 0).xy, 0).x;
+                                                                _16041 = texelFetch(CsmMap1, ivec3(_15970, 0).xy, 0).x;
                                                                 break;
                                                             }
-                                                            if (_9373 == 2u)
+                                                            if (_9654 == 2u)
                                                             {
-                                                                _15756 = texelFetch(CsmMap2, ivec3(_15685, 0).xy, 0).x;
+                                                                _16041 = texelFetch(CsmMap2, ivec3(_15970, 0).xy, 0).x;
                                                                 break;
                                                             }
-                                                            _15756 = texelFetch(CsmMap3, ivec3(_15685, 0).xy, 0).x;
+                                                            _16041 = texelFetch(CsmMap3, ivec3(_15970, 0).xy, 0).x;
                                                             break;
                                                         } while(false);
-                                                        _12916 = (((((1.0 - _9904.x) * (1.0 - _9904.y)) * float(_9966 <= _12908)) + ((_9904.x * (1.0 - _9904.y)) * float(_9966 <= _15578))) + (((1.0 - _9904.x) * _9904.y) * float(_9966 <= _15670))) + ((_9904.x * _9904.y) * float(_9966 <= _15756));
+                                                        _13200 = (((((1.0 - _10185.x) * (1.0 - _10185.y)) * float(_10247 <= _13192)) + ((_10185.x * (1.0 - _10185.y)) * float(_10247 <= _15863))) + (((1.0 - _10185.x) * _10185.y) * float(_10247 <= _15955))) + ((_10185.x * _10185.y) * float(_10247 <= _16041));
                                                     }
                                                     else
                                                     {
-                                                        ivec2 _10158 = clamp(ivec2(floor(_9979)), ivec2(0), ivec2(_9982));
-                                                        float _12904;
+                                                        ivec2 _10439 = clamp(ivec2(floor(_10260)), ivec2(0), ivec2(_10263));
+                                                        float _13188;
                                                         do
                                                         {
-                                                            if (_9373 == 0u)
+                                                            if (_9654 == 0u)
                                                             {
-                                                                _12904 = texelFetch(CsmMap0, ivec3(_10158, 0).xy, 0).x;
+                                                                _13188 = texelFetch(CsmMap0, ivec3(_10439, 0).xy, 0).x;
                                                                 break;
                                                             }
-                                                            if (_9373 == 1u)
+                                                            if (_9654 == 1u)
                                                             {
-                                                                _12904 = texelFetch(CsmMap1, ivec3(_10158, 0).xy, 0).x;
+                                                                _13188 = texelFetch(CsmMap1, ivec3(_10439, 0).xy, 0).x;
                                                                 break;
                                                             }
-                                                            if (_9373 == 2u)
+                                                            if (_9654 == 2u)
                                                             {
-                                                                _12904 = texelFetch(CsmMap2, ivec3(_10158, 0).xy, 0).x;
+                                                                _13188 = texelFetch(CsmMap2, ivec3(_10439, 0).xy, 0).x;
                                                                 break;
                                                             }
-                                                            _12904 = texelFetch(CsmMap3, ivec3(_10158, 0).xy, 0).x;
+                                                            _13188 = texelFetch(CsmMap3, ivec3(_10439, 0).xy, 0).x;
                                                             break;
                                                         } while(false);
-                                                        _12916 = float(_9966 <= _12904);
+                                                        _13200 = float(_10247 <= _13188);
                                                     }
-                                                    _12914 = _12916;
+                                                    _13198 = _13200;
                                                 }
-                                                _12923 = _12914;
+                                                _13207 = _13198;
                                                 break;
                                             } while(false);
-                                            _12924 = mix(_12893, _12923, clamp((i_viewDepth - (_775.Csm.cascades[_12873].splitFar - _9345)) / _9345, 0.0, 1.0));
+                                            _13208 = mix(_13177, _13207, clamp((i_viewDepth - (_784.Csm.cascades[_13157].splitFar - _9626)) / _9626, 0.0, 1.0));
                                         }
                                         else
                                         {
-                                            _12924 = _12893;
+                                            _13208 = _13177;
                                         }
-                                        _12925 = _12924;
+                                        _13209 = _13208;
                                         break;
                                     } while(false);
-                                    _12926 = _12925;
+                                    _13210 = _13209;
                                     break;
                                 } while(false);
-                                vec3 _5229 = -_1621.SunLight.direction;
-                                vec3 _5236 = (_1621.SunLight.color * _1621.SunLight.intensity) * ((_4821 > 0.5) ? _12926 : 1.0);
-                                vec3 _12975;
-                                if (_5188 > 0.001000000047497451305389404296875)
+                                vec3 _5399 = -_1630.SunLight.direction;
+                                vec3 _5406 = (_1630.SunLight.color * _1630.SunLight.intensity) * ((_4991 > 0.5) ? _13210 : 1.0);
+                                vec3 _13259;
+                                if (_5358 > 0.001000000047497451305389404296875)
                                 {
-                                    vec3 _10450 = (_12676 * _5194) - _1621.SunLight.direction;
-                                    float _10453 = dot(_10450, _10450);
-                                    vec3 _10459 = _10450 * inversesqrt(_10453);
-                                    bvec3 _10461 = bvec3(_10453 > 9.9999999392252902907785028219223e-09);
-                                    _12975 = ((((_5236 * _12678) * _5185) * pow(clamp(dot(_4929, -vec3(_10461.x ? _10459.x : _5229.x, _10461.y ? _10459.y : _5229.y, _10461.z ? _10459.z : _5229.z)), 0.0, 1.0), max(_5197, 0.5))) * max(_5188, 0.0)) * exp(-max(_5191, 0.0));
+                                    vec3 _10731 = (_12960 * _5364) - _1630.SunLight.direction;
+                                    float _10734 = dot(_10731, _10731);
+                                    vec3 _10740 = _10731 * inversesqrt(_10734);
+                                    bvec3 _10742 = bvec3(_10734 > 9.9999999392252902907785028219223e-09);
+                                    _13259 = ((((_5406 * _12962) * _5355) * pow(clamp(dot(_5099, -vec3(_10742.x ? _10740.x : _5399.x, _10742.y ? _10740.y : _5399.y, _10742.z ? _10740.z : _5399.z)), 0.0, 1.0), max(_5367, 0.5))) * max(_5358, 0.0)) * exp(-max(_5361, 0.0));
                                 }
                                 else
                                 {
-                                    _12975 = vec3(0.0);
+                                    _13259 = vec3(0.0);
                                 }
-                                float _10417 = dot(_12676, _5229);
-                                _13003 = _12975 + ((((_5236 * _12678) * _5185) * ((max(0.0, (_10417 + _5202) / (1.0 + _5202)) - max(0.0, _10417)) * 0.3183098733425140380859375)) * 0.5);
+                                float _10698 = dot(_12960, _5399);
+                                _13287 = _13259 + ((((_5406 * _12962) * _5355) * ((max(0.0, (_10698 + _5372) / (1.0 + _5372)) - max(0.0, _10698)) * 0.3183098733425140380859375)) * 0.5);
                             }
                             else
                             {
-                                _13003 = vec3(0.0);
+                                _13287 = vec3(0.0);
                             }
-                            uvec3 _10490 = uvec3(min((uvec2(gl_FragCoord.xy) / uvec2(_1674.ClusterGridData.tileSizePx)), uvec2(_1674.ClusterGridData.gridX - 1u, _1674.ClusterGridData.gridY - 1u)), uint(clamp(floor((log2(max(i_viewDepth, _1674.ClusterGridData.zNear)) * _1674.ClusterGridData.sliceScale) + _1674.ClusterGridData.sliceBias), 0.0, float(_1674.ClusterGridData.gridZ - 1u))));
-                            uint _10556 = (_10490.x + (_10490.y * _1674.ClusterGridData.gridX)) + ((_10490.z * _1674.ClusterGridData.gridX) * _1674.ClusterGridData.gridY);
-                            vec3 _13002;
-                            _13002 = _13003;
-                            mat4 _12305[6];
-                            mat4 _12315[6];
-                            vec3 _13449;
-                            for (uint _13001 = 0u; _13001 < LightGrid_1._data[_10556].count; _13002 = _13449, _13001++)
+                            uvec3 _10771 = uvec3(min((uvec2(gl_FragCoord.xy) / uvec2(_1683.ClusterGridData.tileSizePx)), uvec2(_1683.ClusterGridData.gridX - 1u, _1683.ClusterGridData.gridY - 1u)), uint(clamp(floor((log2(max(i_viewDepth, _1683.ClusterGridData.zNear)) * _1683.ClusterGridData.sliceScale) + _1683.ClusterGridData.sliceBias), 0.0, float(_1683.ClusterGridData.gridZ - 1u))));
+                            uint _10837 = (_10771.x + (_10771.y * _1683.ClusterGridData.gridX)) + ((_10771.z * _1683.ClusterGridData.gridX) * _1683.ClusterGridData.gridY);
+                            vec3 _13286;
+                            _13286 = _13287;
+                            mat4 _12586[6];
+                            mat4 _12596[6];
+                            vec3 _13733;
+                            for (uint _13285 = 0u; _13285 < LightGrid_1._data[_10837].count; _13286 = _13733, _13285++)
                             {
-                                uint _5305 = LightGrid_1._data[_10556].offset + _13001;
-                                if (LightIndexList_1._data[_5305] < _1674.ClusterGridData.numPointLights)
+                                uint _5475 = LightGrid_1._data[_10837].offset + _13285;
+                                if (LightIndexList_1._data[_5475] < _1683.ClusterGridData.numPointLights)
                                 {
-                                    vec3 _5335 = PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].position - i_worldPos;
-                                    float _5337 = length(_5335);
-                                    vec3 _5342 = _5335 / vec3(max(_5337, 9.9999997473787516355514526367188e-05));
-                                    float _10564 = _5337 / PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].radius;
-                                    float _10567 = _10564 * _10564;
-                                    float _10572 = clamp(1.0 - (_10567 * _10567), 0.0, 1.0);
-                                    float _10580 = (_10572 * _10572) / max(_5337 * _5337, 9.9999997473787516355514526367188e-05);
-                                    vec3 _13450;
-                                    if (_10580 > 0.0)
+                                    vec3 _5505 = PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].position - i_worldPos;
+                                    float _5507 = length(_5505);
+                                    vec3 _5512 = _5505 / vec3(max(_5507, 9.9999997473787516355514526367188e-05));
+                                    float _10845 = _5507 / PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].radius;
+                                    float _10848 = _10845 * _10845;
+                                    float _10853 = clamp(1.0 - (_10848 * _10848), 0.0, 1.0);
+                                    float _10861 = (_10853 * _10853) / max(_5507 * _5507, 9.9999997473787516355514526367188e-05);
+                                    vec3 _13734;
+                                    if (_10861 > 0.0)
                                     {
-                                        float _13088;
+                                        float _13372;
                                         do
                                         {
-                                            if ((PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].flags & 8u) == 0u)
+                                            if ((PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].flags & 8u) == 0u)
                                             {
-                                                _13088 = 1.0;
+                                                _13372 = 1.0;
                                                 break;
                                             }
-                                            float _13087;
+                                            float _13371;
                                             do
                                             {
-                                                if (_4821 < 0.5)
+                                                if (_4991 < 0.5)
                                                 {
-                                                    _13087 = 1.0;
+                                                    _13371 = 1.0;
                                                     break;
                                                 }
-                                                vec4 _12313 = _1292.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex].posType;
-                                                vec4 _12314 = _1292.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex].params;
-                                                _12315[0] = spvWorkaroundRowMajor(_1292.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex].vp[0u]);
-                                                _12315[1] = spvWorkaroundRowMajor(_1292.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex].vp[1u]);
-                                                _12315[2] = spvWorkaroundRowMajor(_1292.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex].vp[2u]);
-                                                _12315[3] = spvWorkaroundRowMajor(_1292.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex].vp[3u]);
-                                                _12315[4] = spvWorkaroundRowMajor(_1292.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex].vp[4u]);
-                                                _12315[5] = spvWorkaroundRowMajor(_1292.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex].vp[5u]);
-                                                float _10664 = length(i_worldPos - _1292.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex].posType.xyz);
-                                                float _10674 = dot(_12676, i_worldPos - _1292.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex].posType.xyz) / max(_10664, 9.9999997473787516355514526367188e-05);
-                                                vec3 _10692 = i_worldPos + (_12676 * (0.00999999977648258209228515625 + min(0.100000001490116119384765625, ((4.25 * _10664) / _12314.z) * sqrt(clamp(1.0 - (_10674 * _10674), 0.0, 1.0)))));
-                                                vec3 _10697 = _10692 - _1292.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex].posType.xyz;
-                                                vec3 _10608 = _10697;
-                                                uint _13076;
-                                                if (_12313.w < 0.5)
+                                                vec4 _12594 = _1301.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex].posType;
+                                                vec4 _12595 = _1301.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex].params;
+                                                _12596[0] = spvWorkaroundRowMajor(_1301.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex].vp[0u]);
+                                                _12596[1] = spvWorkaroundRowMajor(_1301.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex].vp[1u]);
+                                                _12596[2] = spvWorkaroundRowMajor(_1301.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex].vp[2u]);
+                                                _12596[3] = spvWorkaroundRowMajor(_1301.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex].vp[3u]);
+                                                _12596[4] = spvWorkaroundRowMajor(_1301.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex].vp[4u]);
+                                                _12596[5] = spvWorkaroundRowMajor(_1301.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex].vp[5u]);
+                                                float _10945 = length(i_worldPos - _1301.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex].posType.xyz);
+                                                float _10955 = dot(_12960, i_worldPos - _1301.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex].posType.xyz) / max(_10945, 9.9999997473787516355514526367188e-05);
+                                                vec3 _10973 = i_worldPos + (_12960 * (0.00999999977648258209228515625 + min(0.100000001490116119384765625, ((4.25 * _10945) / _12595.z) * sqrt(clamp(1.0 - (_10955 * _10955), 0.0, 1.0)))));
+                                                vec3 _10978 = _10973 - _1301.PointShadows[PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex].posType.xyz;
+                                                vec3 _10889 = _10978;
+                                                uint _13360;
+                                                if (_12594.w < 0.5)
                                                 {
-                                                    vec3 _10610 = abs(_10697);
-                                                    uint _13077;
-                                                    if ((_10610.x >= _10610.y) && (_10610.x >= _10610.z))
+                                                    vec3 _10891 = abs(_10978);
+                                                    uint _13361;
+                                                    if ((_10891.x >= _10891.y) && (_10891.x >= _10891.z))
                                                     {
-                                                        _13077 = (_10608.x > 0.0) ? 0u : 1u;
+                                                        _13361 = (_10889.x > 0.0) ? 0u : 1u;
                                                     }
                                                     else
                                                     {
-                                                        uint _13078;
-                                                        if (_10610.y >= _10610.z)
+                                                        uint _13362;
+                                                        if (_10891.y >= _10891.z)
                                                         {
-                                                            _13078 = (_10608.y > 0.0) ? 2u : 3u;
+                                                            _13362 = (_10889.y > 0.0) ? 2u : 3u;
                                                         }
                                                         else
                                                         {
-                                                            _13078 = (_10608.z > 0.0) ? 4u : 5u;
+                                                            _13362 = (_10889.z > 0.0) ? 4u : 5u;
                                                         }
-                                                        _13077 = _13078;
+                                                        _13361 = _13362;
                                                     }
-                                                    _13076 = _13077;
+                                                    _13360 = _13361;
                                                 }
                                                 else
                                                 {
-                                                    _13076 = 0u;
+                                                    _13360 = 0u;
                                                 }
-                                                if (_13076 >= uint(_12314.y))
+                                                if (_13360 >= uint(_12595.y))
                                                 {
-                                                    _13087 = 1.0;
-                                                    break;
-                                                }
-                                                vec4 _10611 = vec4(_10692, 1.0) * _12315[_13076];
-                                                if (_10611.w <= _12314.x)
-                                                {
-                                                    _13087 = 1.0;
+                                                    _13371 = 1.0;
                                                     break;
                                                 }
-                                                float _10766 = _10611.x / _10611.w;
-                                                float _10771 = _10611.y / _10611.w;
-                                                if ((_12313.w >= 0.5) && ((abs(_10766) > 1.0) || (abs(_10771) > 1.0)))
+                                                vec4 _10892 = vec4(_10973, 1.0) * _12596[_13360];
+                                                if (_10892.w <= _12595.x)
                                                 {
-                                                    _13087 = 1.0;
+                                                    _13371 = 1.0;
                                                     break;
                                                 }
-                                                int _10791 = int(_12314.z);
-                                                int _10803 = clamp(int(roundEven((((clamp(_10766, -1.0, 1.0) * 0.5) + 0.5) * float(_10791)) - 0.5)), 0, _10791 - 1);
-                                                int _10815 = clamp(int(roundEven(((0.5 - (clamp(_10771, -1.0, 1.0) * 0.5)) * float(_10791)) - 0.5)), 0, _10791 - 1);
-                                                int _10819 = int(_13076) * _10791;
-                                                int _10823 = (_10819 + _10791) - 1;
-                                                float _10828 = 0.0199999995529651641845703125 + (0.00150000001303851604461669921875 * _10611.w);
-                                                int _10850 = clamp(_10803 + (-1), 0, _10791 - 1);
-                                                int _10862 = clamp(clamp(_10815 + (-1), 0, _10791 - 1) + _10819, _10819, _10823);
-                                                float _13083;
+                                                float _11047 = _10892.x / _10892.w;
+                                                float _11052 = _10892.y / _10892.w;
+                                                if ((_12594.w >= 0.5) && ((abs(_11047) > 1.0) || (abs(_11052) > 1.0)))
+                                                {
+                                                    _13371 = 1.0;
+                                                    break;
+                                                }
+                                                int _11072 = int(_12595.z);
+                                                int _11084 = clamp(int(roundEven((((clamp(_11047, -1.0, 1.0) * 0.5) + 0.5) * float(_11072)) - 0.5)), 0, _11072 - 1);
+                                                int _11096 = clamp(int(roundEven(((0.5 - (clamp(_11052, -1.0, 1.0) * 0.5)) * float(_11072)) - 0.5)), 0, _11072 - 1);
+                                                int _11100 = int(_13360) * _11072;
+                                                int _11104 = (_11100 + _11072) - 1;
+                                                float _11109 = 0.0199999995529651641845703125 + (0.00150000001303851604461669921875 * _10892.w);
+                                                int _11131 = clamp(_11084 + (-1), 0, _11072 - 1);
+                                                int _11143 = clamp(clamp(_11096 + (-1), 0, _11072 - 1) + _11100, _11100, _11104);
+                                                float _13367;
                                                 do
                                                 {
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 0u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 0u)
                                                     {
-                                                        _13083 = texelFetch(PointShadowMap0, ivec3(_10850, _10862, 0).xy, 0).x;
+                                                        _13367 = texelFetch(PointShadowMap0, ivec3(_11131, _11143, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 1u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 1u)
                                                     {
-                                                        _13083 = texelFetch(PointShadowMap1, ivec3(_10850, _10862, 0).xy, 0).x;
+                                                        _13367 = texelFetch(PointShadowMap1, ivec3(_11131, _11143, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 2u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 2u)
                                                     {
-                                                        _13083 = texelFetch(PointShadowMap2, ivec3(_10850, _10862, 0).xy, 0).x;
+                                                        _13367 = texelFetch(PointShadowMap2, ivec3(_11131, _11143, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _13083 = texelFetch(PointShadowMap3, ivec3(_10850, _10862, 0).xy, 0).x;
+                                                    _13367 = texelFetch(PointShadowMap3, ivec3(_11131, _11143, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                int _14203 = clamp(_10803, 0, _10791 - 1);
-                                                int _14208 = clamp(clamp(_10815 + (-1), 0, _10791 - 1) + _10819, _10819, _10823);
-                                                float _14265;
+                                                int _14488 = clamp(_11084, 0, _11072 - 1);
+                                                int _14493 = clamp(clamp(_11096 + (-1), 0, _11072 - 1) + _11100, _11100, _11104);
+                                                float _14550;
                                                 do
                                                 {
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 0u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 0u)
                                                     {
-                                                        _14265 = texelFetch(PointShadowMap0, ivec3(_14203, _14208, 0).xy, 0).x;
+                                                        _14550 = texelFetch(PointShadowMap0, ivec3(_14488, _14493, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 1u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 1u)
                                                     {
-                                                        _14265 = texelFetch(PointShadowMap1, ivec3(_14203, _14208, 0).xy, 0).x;
+                                                        _14550 = texelFetch(PointShadowMap1, ivec3(_14488, _14493, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 2u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 2u)
                                                     {
-                                                        _14265 = texelFetch(PointShadowMap2, ivec3(_14203, _14208, 0).xy, 0).x;
+                                                        _14550 = texelFetch(PointShadowMap2, ivec3(_14488, _14493, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _14265 = texelFetch(PointShadowMap3, ivec3(_14203, _14208, 0).xy, 0).x;
+                                                    _14550 = texelFetch(PointShadowMap3, ivec3(_14488, _14493, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                int _14284 = clamp(_10803 + 1, 0, _10791 - 1);
-                                                int _14289 = clamp(clamp(_10815 + (-1), 0, _10791 - 1) + _10819, _10819, _10823);
-                                                float _14346;
+                                                int _14569 = clamp(_11084 + 1, 0, _11072 - 1);
+                                                int _14574 = clamp(clamp(_11096 + (-1), 0, _11072 - 1) + _11100, _11100, _11104);
+                                                float _14631;
                                                 do
                                                 {
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 0u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 0u)
                                                     {
-                                                        _14346 = texelFetch(PointShadowMap0, ivec3(_14284, _14289, 0).xy, 0).x;
+                                                        _14631 = texelFetch(PointShadowMap0, ivec3(_14569, _14574, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 1u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 1u)
                                                     {
-                                                        _14346 = texelFetch(PointShadowMap1, ivec3(_14284, _14289, 0).xy, 0).x;
+                                                        _14631 = texelFetch(PointShadowMap1, ivec3(_14569, _14574, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 2u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 2u)
                                                     {
-                                                        _14346 = texelFetch(PointShadowMap2, ivec3(_14284, _14289, 0).xy, 0).x;
+                                                        _14631 = texelFetch(PointShadowMap2, ivec3(_14569, _14574, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _14346 = texelFetch(PointShadowMap3, ivec3(_14284, _14289, 0).xy, 0).x;
+                                                    _14631 = texelFetch(PointShadowMap3, ivec3(_14569, _14574, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                int _14371 = clamp(_10803 + (-1), 0, _10791 - 1);
-                                                int _14376 = clamp(clamp(_10815, 0, _10791 - 1) + _10819, _10819, _10823);
-                                                float _14433;
+                                                int _14656 = clamp(_11084 + (-1), 0, _11072 - 1);
+                                                int _14661 = clamp(clamp(_11096, 0, _11072 - 1) + _11100, _11100, _11104);
+                                                float _14718;
                                                 do
                                                 {
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 0u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 0u)
                                                     {
-                                                        _14433 = texelFetch(PointShadowMap0, ivec3(_14371, _14376, 0).xy, 0).x;
+                                                        _14718 = texelFetch(PointShadowMap0, ivec3(_14656, _14661, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 1u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 1u)
                                                     {
-                                                        _14433 = texelFetch(PointShadowMap1, ivec3(_14371, _14376, 0).xy, 0).x;
+                                                        _14718 = texelFetch(PointShadowMap1, ivec3(_14656, _14661, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 2u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 2u)
                                                     {
-                                                        _14433 = texelFetch(PointShadowMap2, ivec3(_14371, _14376, 0).xy, 0).x;
+                                                        _14718 = texelFetch(PointShadowMap2, ivec3(_14656, _14661, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _14433 = texelFetch(PointShadowMap3, ivec3(_14371, _14376, 0).xy, 0).x;
+                                                    _14718 = texelFetch(PointShadowMap3, ivec3(_14656, _14661, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                int _14450 = clamp(_10803, 0, _10791 - 1);
-                                                int _14455 = clamp(clamp(_10815, 0, _10791 - 1) + _10819, _10819, _10823);
-                                                float _14512;
+                                                int _14735 = clamp(_11084, 0, _11072 - 1);
+                                                int _14740 = clamp(clamp(_11096, 0, _11072 - 1) + _11100, _11100, _11104);
+                                                float _14797;
                                                 do
                                                 {
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 0u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 0u)
                                                     {
-                                                        _14512 = texelFetch(PointShadowMap0, ivec3(_14450, _14455, 0).xy, 0).x;
+                                                        _14797 = texelFetch(PointShadowMap0, ivec3(_14735, _14740, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 1u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 1u)
                                                     {
-                                                        _14512 = texelFetch(PointShadowMap1, ivec3(_14450, _14455, 0).xy, 0).x;
+                                                        _14797 = texelFetch(PointShadowMap1, ivec3(_14735, _14740, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 2u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 2u)
                                                     {
-                                                        _14512 = texelFetch(PointShadowMap2, ivec3(_14450, _14455, 0).xy, 0).x;
+                                                        _14797 = texelFetch(PointShadowMap2, ivec3(_14735, _14740, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _14512 = texelFetch(PointShadowMap3, ivec3(_14450, _14455, 0).xy, 0).x;
+                                                    _14797 = texelFetch(PointShadowMap3, ivec3(_14735, _14740, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                int _14529 = clamp(_10803 + 1, 0, _10791 - 1);
-                                                int _14534 = clamp(clamp(_10815, 0, _10791 - 1) + _10819, _10819, _10823);
-                                                float _14591;
+                                                int _14814 = clamp(_11084 + 1, 0, _11072 - 1);
+                                                int _14819 = clamp(clamp(_11096, 0, _11072 - 1) + _11100, _11100, _11104);
+                                                float _14876;
                                                 do
                                                 {
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 0u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 0u)
                                                     {
-                                                        _14591 = texelFetch(PointShadowMap0, ivec3(_14529, _14534, 0).xy, 0).x;
+                                                        _14876 = texelFetch(PointShadowMap0, ivec3(_14814, _14819, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 1u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 1u)
                                                     {
-                                                        _14591 = texelFetch(PointShadowMap1, ivec3(_14529, _14534, 0).xy, 0).x;
+                                                        _14876 = texelFetch(PointShadowMap1, ivec3(_14814, _14819, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 2u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 2u)
                                                     {
-                                                        _14591 = texelFetch(PointShadowMap2, ivec3(_14529, _14534, 0).xy, 0).x;
+                                                        _14876 = texelFetch(PointShadowMap2, ivec3(_14814, _14819, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _14591 = texelFetch(PointShadowMap3, ivec3(_14529, _14534, 0).xy, 0).x;
+                                                    _14876 = texelFetch(PointShadowMap3, ivec3(_14814, _14819, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                int _14619 = clamp(_10803 + (-1), 0, _10791 - 1);
-                                                int _14624 = clamp(clamp(_10815 + 1, 0, _10791 - 1) + _10819, _10819, _10823);
-                                                float _14681;
+                                                int _14904 = clamp(_11084 + (-1), 0, _11072 - 1);
+                                                int _14909 = clamp(clamp(_11096 + 1, 0, _11072 - 1) + _11100, _11100, _11104);
+                                                float _14966;
                                                 do
                                                 {
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 0u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 0u)
                                                     {
-                                                        _14681 = texelFetch(PointShadowMap0, ivec3(_14619, _14624, 0).xy, 0).x;
+                                                        _14966 = texelFetch(PointShadowMap0, ivec3(_14904, _14909, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 1u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 1u)
                                                     {
-                                                        _14681 = texelFetch(PointShadowMap1, ivec3(_14619, _14624, 0).xy, 0).x;
+                                                        _14966 = texelFetch(PointShadowMap1, ivec3(_14904, _14909, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 2u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 2u)
                                                     {
-                                                        _14681 = texelFetch(PointShadowMap2, ivec3(_14619, _14624, 0).xy, 0).x;
+                                                        _14966 = texelFetch(PointShadowMap2, ivec3(_14904, _14909, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _14681 = texelFetch(PointShadowMap3, ivec3(_14619, _14624, 0).xy, 0).x;
+                                                    _14966 = texelFetch(PointShadowMap3, ivec3(_14904, _14909, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                int _14698 = clamp(_10803, 0, _10791 - 1);
-                                                int _14703 = clamp(clamp(_10815 + 1, 0, _10791 - 1) + _10819, _10819, _10823);
-                                                float _14760;
+                                                int _14983 = clamp(_11084, 0, _11072 - 1);
+                                                int _14988 = clamp(clamp(_11096 + 1, 0, _11072 - 1) + _11100, _11100, _11104);
+                                                float _15045;
                                                 do
                                                 {
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 0u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 0u)
                                                     {
-                                                        _14760 = texelFetch(PointShadowMap0, ivec3(_14698, _14703, 0).xy, 0).x;
+                                                        _15045 = texelFetch(PointShadowMap0, ivec3(_14983, _14988, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 1u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 1u)
                                                     {
-                                                        _14760 = texelFetch(PointShadowMap1, ivec3(_14698, _14703, 0).xy, 0).x;
+                                                        _15045 = texelFetch(PointShadowMap1, ivec3(_14983, _14988, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 2u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 2u)
                                                     {
-                                                        _14760 = texelFetch(PointShadowMap2, ivec3(_14698, _14703, 0).xy, 0).x;
+                                                        _15045 = texelFetch(PointShadowMap2, ivec3(_14983, _14988, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _14760 = texelFetch(PointShadowMap3, ivec3(_14698, _14703, 0).xy, 0).x;
+                                                    _15045 = texelFetch(PointShadowMap3, ivec3(_14983, _14988, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                int _14777 = clamp(_10803 + 1, 0, _10791 - 1);
-                                                int _14782 = clamp(clamp(_10815 + 1, 0, _10791 - 1) + _10819, _10819, _10823);
-                                                float _14839;
+                                                int _15062 = clamp(_11084 + 1, 0, _11072 - 1);
+                                                int _15067 = clamp(clamp(_11096 + 1, 0, _11072 - 1) + _11100, _11100, _11104);
+                                                float _15124;
                                                 do
                                                 {
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 0u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 0u)
                                                     {
-                                                        _14839 = texelFetch(PointShadowMap0, ivec3(_14777, _14782, 0).xy, 0).x;
+                                                        _15124 = texelFetch(PointShadowMap0, ivec3(_15062, _15067, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 1u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 1u)
                                                     {
-                                                        _14839 = texelFetch(PointShadowMap1, ivec3(_14777, _14782, 0).xy, 0).x;
+                                                        _15124 = texelFetch(PointShadowMap1, ivec3(_15062, _15067, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].shadowIndex == 2u)
+                                                    if (PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].shadowIndex == 2u)
                                                     {
-                                                        _14839 = texelFetch(PointShadowMap2, ivec3(_14777, _14782, 0).xy, 0).x;
+                                                        _15124 = texelFetch(PointShadowMap2, ivec3(_15062, _15067, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _14839 = texelFetch(PointShadowMap3, ivec3(_14777, _14782, 0).xy, 0).x;
+                                                    _15124 = texelFetch(PointShadowMap3, ivec3(_15062, _15067, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                _13087 = ((((((((float(_13083 >= (_10611.w - _10828)) + ((_14265 >= (_10611.w - _10828)) ? 2.0 : 0.0)) + float(_14346 >= (_10611.w - _10828))) + ((_14433 >= (_10611.w - _10828)) ? 2.0 : 0.0)) + ((_14512 >= (_10611.w - _10828)) ? 4.0 : 0.0)) + ((_14591 >= (_10611.w - _10828)) ? 2.0 : 0.0)) + float(_14681 >= (_10611.w - _10828))) + ((_14760 >= (_10611.w - _10828)) ? 2.0 : 0.0)) + float(_14839 >= (_10611.w - _10828))) * 0.0625;
+                                                _13371 = ((((((((float(_13367 >= (_10892.w - _11109)) + ((_14550 >= (_10892.w - _11109)) ? 2.0 : 0.0)) + float(_14631 >= (_10892.w - _11109))) + ((_14718 >= (_10892.w - _11109)) ? 2.0 : 0.0)) + ((_14797 >= (_10892.w - _11109)) ? 4.0 : 0.0)) + ((_14876 >= (_10892.w - _11109)) ? 2.0 : 0.0)) + float(_14966 >= (_10892.w - _11109))) + ((_15045 >= (_10892.w - _11109)) ? 2.0 : 0.0)) + float(_15124 >= (_10892.w - _11109))) * 0.0625;
                                                 break;
                                             } while(false);
-                                            _13088 = _13087;
+                                            _13372 = _13371;
                                             break;
                                         } while(false);
-                                        vec3 _5373 = ((PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].color * PointLightsBuffer_1._data[LightIndexList_1._data[_5305]].intensity) * _10580) * (((_5188 > 0.001000000047497451305389404296875) && (_4821 > 0.5)) ? _13088 : 1.0);
-                                        vec3 _13105;
-                                        if (_5188 > 0.001000000047497451305389404296875)
+                                        vec3 _5543 = ((PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].color * PointLightsBuffer_1._data[LightIndexList_1._data[_5475]].intensity) * _10861) * (((_5358 > 0.001000000047497451305389404296875) && (_4991 > 0.5)) ? _13372 : 1.0);
+                                        vec3 _13389;
+                                        if (_5358 > 0.001000000047497451305389404296875)
                                         {
-                                            vec3 _11030 = _5342 + (_12676 * _5194);
-                                            float _11033 = dot(_11030, _11030);
-                                            vec3 _11039 = _11030 * inversesqrt(_11033);
-                                            bvec3 _11041 = bvec3(_11033 > 9.9999999392252902907785028219223e-09);
-                                            _13105 = ((((_5373 * _12678) * _5185) * pow(clamp(dot(_4929, -vec3(_11041.x ? _11039.x : _5342.x, _11041.y ? _11039.y : _5342.y, _11041.z ? _11039.z : _5342.z)), 0.0, 1.0), max(_5197, 0.5))) * max(_5188, 0.0)) * exp(-max(_5191, 0.0));
+                                            vec3 _11311 = _5512 + (_12960 * _5364);
+                                            float _11314 = dot(_11311, _11311);
+                                            vec3 _11320 = _11311 * inversesqrt(_11314);
+                                            bvec3 _11322 = bvec3(_11314 > 9.9999999392252902907785028219223e-09);
+                                            _13389 = ((((_5543 * _12962) * _5355) * pow(clamp(dot(_5099, -vec3(_11322.x ? _11320.x : _5512.x, _11322.y ? _11320.y : _5512.y, _11322.z ? _11320.z : _5512.z)), 0.0, 1.0), max(_5367, 0.5))) * max(_5358, 0.0)) * exp(-max(_5361, 0.0));
                                         }
                                         else
                                         {
-                                            _13105 = vec3(0.0);
+                                            _13389 = vec3(0.0);
                                         }
-                                        float _10997 = dot(_12676, _5342);
-                                        _13450 = _13002 + (_13105 + ((((_5373 * _12678) * _5185) * ((max(0.0, (_10997 + _5202) / (1.0 + _5202)) - max(0.0, _10997)) * 0.3183098733425140380859375)) * 0.5));
+                                        float _11278 = dot(_12960, _5512);
+                                        _13734 = _13286 + (_13389 + ((((_5543 * _12962) * _5355) * ((max(0.0, (_11278 + _5372) / (1.0 + _5372)) - max(0.0, _11278)) * 0.3183098733425140380859375)) * 0.5));
                                     }
                                     else
                                     {
-                                        _13450 = _13002;
+                                        _13734 = _13286;
                                     }
-                                    _13449 = _13450;
+                                    _13733 = _13734;
                                 }
                                 else
                                 {
-                                    uint _5392 = LightIndexList_1._data[_5305] - _1674.ClusterGridData.numPointLights;
-                                    vec3 _5419 = SpotLightsBuffer_1._data[_5392].position - i_worldPos;
-                                    float _5421 = length(_5419);
-                                    vec3 _5426 = _5419 / vec3(max(_5421, 9.9999997473787516355514526367188e-05));
-                                    float _11073 = _5421 / SpotLightsBuffer_1._data[_5392].radius;
-                                    float _11076 = _11073 * _11073;
-                                    float _11081 = clamp(1.0 - (_11076 * _11076), 0.0, 1.0);
-                                    float _11098 = clamp((dot(-_5426, SpotLightsBuffer_1._data[_5392].direction) * SpotLightsBuffer_1._data[_5392].spotScale) + SpotLightsBuffer_1._data[_5392].spotOffset, 0.0, 1.0);
-                                    float _5442 = ((_11081 * _11081) / max(_5421 * _5421, 9.9999997473787516355514526367188e-05)) * (_11098 * _11098);
-                                    vec3 _13451;
-                                    if (_5442 > 0.0)
+                                    uint _5562 = LightIndexList_1._data[_5475] - _1683.ClusterGridData.numPointLights;
+                                    vec3 _5589 = SpotLightsBuffer_1._data[_5562].position - i_worldPos;
+                                    float _5591 = length(_5589);
+                                    vec3 _5596 = _5589 / vec3(max(_5591, 9.9999997473787516355514526367188e-05));
+                                    float _11354 = _5591 / SpotLightsBuffer_1._data[_5562].radius;
+                                    float _11357 = _11354 * _11354;
+                                    float _11362 = clamp(1.0 - (_11357 * _11357), 0.0, 1.0);
+                                    float _11379 = clamp((dot(-_5596, SpotLightsBuffer_1._data[_5562].direction) * SpotLightsBuffer_1._data[_5562].spotScale) + SpotLightsBuffer_1._data[_5562].spotOffset, 0.0, 1.0);
+                                    float _5612 = ((_11362 * _11362) / max(_5591 * _5591, 9.9999997473787516355514526367188e-05)) * (_11379 * _11379);
+                                    vec3 _13735;
+                                    if (_5612 > 0.0)
                                     {
-                                        float _13046;
+                                        float _13330;
                                         do
                                         {
-                                            if ((SpotLightsBuffer_1._data[_5392].flags & 8u) == 0u)
+                                            if ((SpotLightsBuffer_1._data[_5562].flags & 8u) == 0u)
                                             {
-                                                _13046 = 1.0;
+                                                _13330 = 1.0;
                                                 break;
                                             }
-                                            float _13045;
+                                            float _13329;
                                             do
                                             {
-                                                if (_4821 < 0.5)
+                                                if (_4991 < 0.5)
                                                 {
-                                                    _13045 = 1.0;
+                                                    _13329 = 1.0;
                                                     break;
                                                 }
-                                                vec4 _12303 = _1292.PointShadows[SpotLightsBuffer_1._data[_5392].shadowIndex].posType;
-                                                vec4 _12304 = _1292.PointShadows[SpotLightsBuffer_1._data[_5392].shadowIndex].params;
-                                                _12305[0] = spvWorkaroundRowMajor(_1292.PointShadows[SpotLightsBuffer_1._data[_5392].shadowIndex].vp[0u]);
-                                                _12305[1] = spvWorkaroundRowMajor(_1292.PointShadows[SpotLightsBuffer_1._data[_5392].shadowIndex].vp[1u]);
-                                                _12305[2] = spvWorkaroundRowMajor(_1292.PointShadows[SpotLightsBuffer_1._data[_5392].shadowIndex].vp[2u]);
-                                                _12305[3] = spvWorkaroundRowMajor(_1292.PointShadows[SpotLightsBuffer_1._data[_5392].shadowIndex].vp[3u]);
-                                                _12305[4] = spvWorkaroundRowMajor(_1292.PointShadows[SpotLightsBuffer_1._data[_5392].shadowIndex].vp[4u]);
-                                                _12305[5] = spvWorkaroundRowMajor(_1292.PointShadows[SpotLightsBuffer_1._data[_5392].shadowIndex].vp[5u]);
-                                                float _11185 = length(i_worldPos - _1292.PointShadows[SpotLightsBuffer_1._data[_5392].shadowIndex].posType.xyz);
-                                                float _11195 = dot(_12676, i_worldPos - _1292.PointShadows[SpotLightsBuffer_1._data[_5392].shadowIndex].posType.xyz) / max(_11185, 9.9999997473787516355514526367188e-05);
-                                                vec3 _11213 = i_worldPos + (_12676 * (0.00999999977648258209228515625 + min(0.100000001490116119384765625, ((4.25 * _11185) / _12304.z) * sqrt(clamp(1.0 - (_11195 * _11195), 0.0, 1.0)))));
-                                                vec3 _11218 = _11213 - _1292.PointShadows[SpotLightsBuffer_1._data[_5392].shadowIndex].posType.xyz;
-                                                vec3 _11129 = _11218;
-                                                uint _13034;
-                                                if (_12303.w < 0.5)
+                                                vec4 _12584 = _1301.PointShadows[SpotLightsBuffer_1._data[_5562].shadowIndex].posType;
+                                                vec4 _12585 = _1301.PointShadows[SpotLightsBuffer_1._data[_5562].shadowIndex].params;
+                                                _12586[0] = spvWorkaroundRowMajor(_1301.PointShadows[SpotLightsBuffer_1._data[_5562].shadowIndex].vp[0u]);
+                                                _12586[1] = spvWorkaroundRowMajor(_1301.PointShadows[SpotLightsBuffer_1._data[_5562].shadowIndex].vp[1u]);
+                                                _12586[2] = spvWorkaroundRowMajor(_1301.PointShadows[SpotLightsBuffer_1._data[_5562].shadowIndex].vp[2u]);
+                                                _12586[3] = spvWorkaroundRowMajor(_1301.PointShadows[SpotLightsBuffer_1._data[_5562].shadowIndex].vp[3u]);
+                                                _12586[4] = spvWorkaroundRowMajor(_1301.PointShadows[SpotLightsBuffer_1._data[_5562].shadowIndex].vp[4u]);
+                                                _12586[5] = spvWorkaroundRowMajor(_1301.PointShadows[SpotLightsBuffer_1._data[_5562].shadowIndex].vp[5u]);
+                                                float _11466 = length(i_worldPos - _1301.PointShadows[SpotLightsBuffer_1._data[_5562].shadowIndex].posType.xyz);
+                                                float _11476 = dot(_12960, i_worldPos - _1301.PointShadows[SpotLightsBuffer_1._data[_5562].shadowIndex].posType.xyz) / max(_11466, 9.9999997473787516355514526367188e-05);
+                                                vec3 _11494 = i_worldPos + (_12960 * (0.00999999977648258209228515625 + min(0.100000001490116119384765625, ((4.25 * _11466) / _12585.z) * sqrt(clamp(1.0 - (_11476 * _11476), 0.0, 1.0)))));
+                                                vec3 _11499 = _11494 - _1301.PointShadows[SpotLightsBuffer_1._data[_5562].shadowIndex].posType.xyz;
+                                                vec3 _11410 = _11499;
+                                                uint _13318;
+                                                if (_12584.w < 0.5)
                                                 {
-                                                    vec3 _11131 = abs(_11218);
-                                                    uint _13035;
-                                                    if ((_11131.x >= _11131.y) && (_11131.x >= _11131.z))
+                                                    vec3 _11412 = abs(_11499);
+                                                    uint _13319;
+                                                    if ((_11412.x >= _11412.y) && (_11412.x >= _11412.z))
                                                     {
-                                                        _13035 = (_11129.x > 0.0) ? 0u : 1u;
+                                                        _13319 = (_11410.x > 0.0) ? 0u : 1u;
                                                     }
                                                     else
                                                     {
-                                                        uint _13036;
-                                                        if (_11131.y >= _11131.z)
+                                                        uint _13320;
+                                                        if (_11412.y >= _11412.z)
                                                         {
-                                                            _13036 = (_11129.y > 0.0) ? 2u : 3u;
+                                                            _13320 = (_11410.y > 0.0) ? 2u : 3u;
                                                         }
                                                         else
                                                         {
-                                                            _13036 = (_11129.z > 0.0) ? 4u : 5u;
+                                                            _13320 = (_11410.z > 0.0) ? 4u : 5u;
                                                         }
-                                                        _13035 = _13036;
+                                                        _13319 = _13320;
                                                     }
-                                                    _13034 = _13035;
+                                                    _13318 = _13319;
                                                 }
                                                 else
                                                 {
-                                                    _13034 = 0u;
+                                                    _13318 = 0u;
                                                 }
-                                                if (_13034 >= uint(_12304.y))
+                                                if (_13318 >= uint(_12585.y))
                                                 {
-                                                    _13045 = 1.0;
-                                                    break;
-                                                }
-                                                vec4 _11132 = vec4(_11213, 1.0) * _12305[_13034];
-                                                if (_11132.w <= _12304.x)
-                                                {
-                                                    _13045 = 1.0;
+                                                    _13329 = 1.0;
                                                     break;
                                                 }
-                                                float _11287 = _11132.x / _11132.w;
-                                                float _11292 = _11132.y / _11132.w;
-                                                if ((_12303.w >= 0.5) && ((abs(_11287) > 1.0) || (abs(_11292) > 1.0)))
+                                                vec4 _11413 = vec4(_11494, 1.0) * _12586[_13318];
+                                                if (_11413.w <= _12585.x)
                                                 {
-                                                    _13045 = 1.0;
+                                                    _13329 = 1.0;
                                                     break;
                                                 }
-                                                int _11312 = int(_12304.z);
-                                                int _11324 = clamp(int(roundEven((((clamp(_11287, -1.0, 1.0) * 0.5) + 0.5) * float(_11312)) - 0.5)), 0, _11312 - 1);
-                                                int _11336 = clamp(int(roundEven(((0.5 - (clamp(_11292, -1.0, 1.0) * 0.5)) * float(_11312)) - 0.5)), 0, _11312 - 1);
-                                                int _11340 = int(_13034) * _11312;
-                                                int _11344 = (_11340 + _11312) - 1;
-                                                float _11349 = 0.0199999995529651641845703125 + (0.00150000001303851604461669921875 * _11132.w);
-                                                int _11371 = clamp(_11324 + (-1), 0, _11312 - 1);
-                                                int _11383 = clamp(clamp(_11336 + (-1), 0, _11312 - 1) + _11340, _11340, _11344);
-                                                float _13041;
+                                                float _11568 = _11413.x / _11413.w;
+                                                float _11573 = _11413.y / _11413.w;
+                                                if ((_12584.w >= 0.5) && ((abs(_11568) > 1.0) || (abs(_11573) > 1.0)))
+                                                {
+                                                    _13329 = 1.0;
+                                                    break;
+                                                }
+                                                int _11593 = int(_12585.z);
+                                                int _11605 = clamp(int(roundEven((((clamp(_11568, -1.0, 1.0) * 0.5) + 0.5) * float(_11593)) - 0.5)), 0, _11593 - 1);
+                                                int _11617 = clamp(int(roundEven(((0.5 - (clamp(_11573, -1.0, 1.0) * 0.5)) * float(_11593)) - 0.5)), 0, _11593 - 1);
+                                                int _11621 = int(_13318) * _11593;
+                                                int _11625 = (_11621 + _11593) - 1;
+                                                float _11630 = 0.0199999995529651641845703125 + (0.00150000001303851604461669921875 * _11413.w);
+                                                int _11652 = clamp(_11605 + (-1), 0, _11593 - 1);
+                                                int _11664 = clamp(clamp(_11617 + (-1), 0, _11593 - 1) + _11621, _11621, _11625);
+                                                float _13325;
                                                 do
                                                 {
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 0u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 0u)
                                                     {
-                                                        _13041 = texelFetch(PointShadowMap0, ivec3(_11371, _11383, 0).xy, 0).x;
+                                                        _13325 = texelFetch(PointShadowMap0, ivec3(_11652, _11664, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 1u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 1u)
                                                     {
-                                                        _13041 = texelFetch(PointShadowMap1, ivec3(_11371, _11383, 0).xy, 0).x;
+                                                        _13325 = texelFetch(PointShadowMap1, ivec3(_11652, _11664, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 2u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 2u)
                                                     {
-                                                        _13041 = texelFetch(PointShadowMap2, ivec3(_11371, _11383, 0).xy, 0).x;
+                                                        _13325 = texelFetch(PointShadowMap2, ivec3(_11652, _11664, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _13041 = texelFetch(PointShadowMap3, ivec3(_11371, _11383, 0).xy, 0).x;
+                                                    _13325 = texelFetch(PointShadowMap3, ivec3(_11652, _11664, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                int _13545 = clamp(_11324, 0, _11312 - 1);
-                                                int _13550 = clamp(clamp(_11336 + (-1), 0, _11312 - 1) + _11340, _11340, _11344);
-                                                float _13607;
+                                                int _13830 = clamp(_11605, 0, _11593 - 1);
+                                                int _13835 = clamp(clamp(_11617 + (-1), 0, _11593 - 1) + _11621, _11621, _11625);
+                                                float _13892;
                                                 do
                                                 {
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 0u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 0u)
                                                     {
-                                                        _13607 = texelFetch(PointShadowMap0, ivec3(_13545, _13550, 0).xy, 0).x;
+                                                        _13892 = texelFetch(PointShadowMap0, ivec3(_13830, _13835, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 1u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 1u)
                                                     {
-                                                        _13607 = texelFetch(PointShadowMap1, ivec3(_13545, _13550, 0).xy, 0).x;
+                                                        _13892 = texelFetch(PointShadowMap1, ivec3(_13830, _13835, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 2u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 2u)
                                                     {
-                                                        _13607 = texelFetch(PointShadowMap2, ivec3(_13545, _13550, 0).xy, 0).x;
+                                                        _13892 = texelFetch(PointShadowMap2, ivec3(_13830, _13835, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _13607 = texelFetch(PointShadowMap3, ivec3(_13545, _13550, 0).xy, 0).x;
+                                                    _13892 = texelFetch(PointShadowMap3, ivec3(_13830, _13835, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                int _13626 = clamp(_11324 + 1, 0, _11312 - 1);
-                                                int _13631 = clamp(clamp(_11336 + (-1), 0, _11312 - 1) + _11340, _11340, _11344);
-                                                float _13688;
+                                                int _13911 = clamp(_11605 + 1, 0, _11593 - 1);
+                                                int _13916 = clamp(clamp(_11617 + (-1), 0, _11593 - 1) + _11621, _11621, _11625);
+                                                float _13973;
                                                 do
                                                 {
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 0u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 0u)
                                                     {
-                                                        _13688 = texelFetch(PointShadowMap0, ivec3(_13626, _13631, 0).xy, 0).x;
+                                                        _13973 = texelFetch(PointShadowMap0, ivec3(_13911, _13916, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 1u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 1u)
                                                     {
-                                                        _13688 = texelFetch(PointShadowMap1, ivec3(_13626, _13631, 0).xy, 0).x;
+                                                        _13973 = texelFetch(PointShadowMap1, ivec3(_13911, _13916, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 2u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 2u)
                                                     {
-                                                        _13688 = texelFetch(PointShadowMap2, ivec3(_13626, _13631, 0).xy, 0).x;
+                                                        _13973 = texelFetch(PointShadowMap2, ivec3(_13911, _13916, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _13688 = texelFetch(PointShadowMap3, ivec3(_13626, _13631, 0).xy, 0).x;
+                                                    _13973 = texelFetch(PointShadowMap3, ivec3(_13911, _13916, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                int _13713 = clamp(_11324 + (-1), 0, _11312 - 1);
-                                                int _13718 = clamp(clamp(_11336, 0, _11312 - 1) + _11340, _11340, _11344);
-                                                float _13775;
+                                                int _13998 = clamp(_11605 + (-1), 0, _11593 - 1);
+                                                int _14003 = clamp(clamp(_11617, 0, _11593 - 1) + _11621, _11621, _11625);
+                                                float _14060;
                                                 do
                                                 {
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 0u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 0u)
                                                     {
-                                                        _13775 = texelFetch(PointShadowMap0, ivec3(_13713, _13718, 0).xy, 0).x;
+                                                        _14060 = texelFetch(PointShadowMap0, ivec3(_13998, _14003, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 1u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 1u)
                                                     {
-                                                        _13775 = texelFetch(PointShadowMap1, ivec3(_13713, _13718, 0).xy, 0).x;
+                                                        _14060 = texelFetch(PointShadowMap1, ivec3(_13998, _14003, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 2u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 2u)
                                                     {
-                                                        _13775 = texelFetch(PointShadowMap2, ivec3(_13713, _13718, 0).xy, 0).x;
+                                                        _14060 = texelFetch(PointShadowMap2, ivec3(_13998, _14003, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _13775 = texelFetch(PointShadowMap3, ivec3(_13713, _13718, 0).xy, 0).x;
+                                                    _14060 = texelFetch(PointShadowMap3, ivec3(_13998, _14003, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                int _13792 = clamp(_11324, 0, _11312 - 1);
-                                                int _13797 = clamp(clamp(_11336, 0, _11312 - 1) + _11340, _11340, _11344);
-                                                float _13854;
+                                                int _14077 = clamp(_11605, 0, _11593 - 1);
+                                                int _14082 = clamp(clamp(_11617, 0, _11593 - 1) + _11621, _11621, _11625);
+                                                float _14139;
                                                 do
                                                 {
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 0u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 0u)
                                                     {
-                                                        _13854 = texelFetch(PointShadowMap0, ivec3(_13792, _13797, 0).xy, 0).x;
+                                                        _14139 = texelFetch(PointShadowMap0, ivec3(_14077, _14082, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 1u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 1u)
                                                     {
-                                                        _13854 = texelFetch(PointShadowMap1, ivec3(_13792, _13797, 0).xy, 0).x;
+                                                        _14139 = texelFetch(PointShadowMap1, ivec3(_14077, _14082, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 2u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 2u)
                                                     {
-                                                        _13854 = texelFetch(PointShadowMap2, ivec3(_13792, _13797, 0).xy, 0).x;
+                                                        _14139 = texelFetch(PointShadowMap2, ivec3(_14077, _14082, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _13854 = texelFetch(PointShadowMap3, ivec3(_13792, _13797, 0).xy, 0).x;
+                                                    _14139 = texelFetch(PointShadowMap3, ivec3(_14077, _14082, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                int _13871 = clamp(_11324 + 1, 0, _11312 - 1);
-                                                int _13876 = clamp(clamp(_11336, 0, _11312 - 1) + _11340, _11340, _11344);
-                                                float _13933;
+                                                int _14156 = clamp(_11605 + 1, 0, _11593 - 1);
+                                                int _14161 = clamp(clamp(_11617, 0, _11593 - 1) + _11621, _11621, _11625);
+                                                float _14218;
                                                 do
                                                 {
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 0u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 0u)
                                                     {
-                                                        _13933 = texelFetch(PointShadowMap0, ivec3(_13871, _13876, 0).xy, 0).x;
+                                                        _14218 = texelFetch(PointShadowMap0, ivec3(_14156, _14161, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 1u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 1u)
                                                     {
-                                                        _13933 = texelFetch(PointShadowMap1, ivec3(_13871, _13876, 0).xy, 0).x;
+                                                        _14218 = texelFetch(PointShadowMap1, ivec3(_14156, _14161, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 2u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 2u)
                                                     {
-                                                        _13933 = texelFetch(PointShadowMap2, ivec3(_13871, _13876, 0).xy, 0).x;
+                                                        _14218 = texelFetch(PointShadowMap2, ivec3(_14156, _14161, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _13933 = texelFetch(PointShadowMap3, ivec3(_13871, _13876, 0).xy, 0).x;
+                                                    _14218 = texelFetch(PointShadowMap3, ivec3(_14156, _14161, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                int _13961 = clamp(_11324 + (-1), 0, _11312 - 1);
-                                                int _13966 = clamp(clamp(_11336 + 1, 0, _11312 - 1) + _11340, _11340, _11344);
-                                                float _14023;
+                                                int _14246 = clamp(_11605 + (-1), 0, _11593 - 1);
+                                                int _14251 = clamp(clamp(_11617 + 1, 0, _11593 - 1) + _11621, _11621, _11625);
+                                                float _14308;
                                                 do
                                                 {
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 0u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 0u)
                                                     {
-                                                        _14023 = texelFetch(PointShadowMap0, ivec3(_13961, _13966, 0).xy, 0).x;
+                                                        _14308 = texelFetch(PointShadowMap0, ivec3(_14246, _14251, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 1u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 1u)
                                                     {
-                                                        _14023 = texelFetch(PointShadowMap1, ivec3(_13961, _13966, 0).xy, 0).x;
+                                                        _14308 = texelFetch(PointShadowMap1, ivec3(_14246, _14251, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 2u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 2u)
                                                     {
-                                                        _14023 = texelFetch(PointShadowMap2, ivec3(_13961, _13966, 0).xy, 0).x;
+                                                        _14308 = texelFetch(PointShadowMap2, ivec3(_14246, _14251, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _14023 = texelFetch(PointShadowMap3, ivec3(_13961, _13966, 0).xy, 0).x;
+                                                    _14308 = texelFetch(PointShadowMap3, ivec3(_14246, _14251, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                int _14040 = clamp(_11324, 0, _11312 - 1);
-                                                int _14045 = clamp(clamp(_11336 + 1, 0, _11312 - 1) + _11340, _11340, _11344);
-                                                float _14102;
+                                                int _14325 = clamp(_11605, 0, _11593 - 1);
+                                                int _14330 = clamp(clamp(_11617 + 1, 0, _11593 - 1) + _11621, _11621, _11625);
+                                                float _14387;
                                                 do
                                                 {
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 0u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 0u)
                                                     {
-                                                        _14102 = texelFetch(PointShadowMap0, ivec3(_14040, _14045, 0).xy, 0).x;
+                                                        _14387 = texelFetch(PointShadowMap0, ivec3(_14325, _14330, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 1u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 1u)
                                                     {
-                                                        _14102 = texelFetch(PointShadowMap1, ivec3(_14040, _14045, 0).xy, 0).x;
+                                                        _14387 = texelFetch(PointShadowMap1, ivec3(_14325, _14330, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 2u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 2u)
                                                     {
-                                                        _14102 = texelFetch(PointShadowMap2, ivec3(_14040, _14045, 0).xy, 0).x;
+                                                        _14387 = texelFetch(PointShadowMap2, ivec3(_14325, _14330, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _14102 = texelFetch(PointShadowMap3, ivec3(_14040, _14045, 0).xy, 0).x;
+                                                    _14387 = texelFetch(PointShadowMap3, ivec3(_14325, _14330, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                int _14119 = clamp(_11324 + 1, 0, _11312 - 1);
-                                                int _14124 = clamp(clamp(_11336 + 1, 0, _11312 - 1) + _11340, _11340, _11344);
-                                                float _14181;
+                                                int _14404 = clamp(_11605 + 1, 0, _11593 - 1);
+                                                int _14409 = clamp(clamp(_11617 + 1, 0, _11593 - 1) + _11621, _11621, _11625);
+                                                float _14466;
                                                 do
                                                 {
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 0u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 0u)
                                                     {
-                                                        _14181 = texelFetch(PointShadowMap0, ivec3(_14119, _14124, 0).xy, 0).x;
+                                                        _14466 = texelFetch(PointShadowMap0, ivec3(_14404, _14409, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 1u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 1u)
                                                     {
-                                                        _14181 = texelFetch(PointShadowMap1, ivec3(_14119, _14124, 0).xy, 0).x;
+                                                        _14466 = texelFetch(PointShadowMap1, ivec3(_14404, _14409, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    if (SpotLightsBuffer_1._data[_5392].shadowIndex == 2u)
+                                                    if (SpotLightsBuffer_1._data[_5562].shadowIndex == 2u)
                                                     {
-                                                        _14181 = texelFetch(PointShadowMap2, ivec3(_14119, _14124, 0).xy, 0).x;
+                                                        _14466 = texelFetch(PointShadowMap2, ivec3(_14404, _14409, 0).xy, 0).x;
                                                         break;
                                                     }
-                                                    _14181 = texelFetch(PointShadowMap3, ivec3(_14119, _14124, 0).xy, 0).x;
+                                                    _14466 = texelFetch(PointShadowMap3, ivec3(_14404, _14409, 0).xy, 0).x;
                                                     break;
                                                 } while(false);
-                                                _13045 = ((((((((float(_13041 >= (_11132.w - _11349)) + ((_13607 >= (_11132.w - _11349)) ? 2.0 : 0.0)) + float(_13688 >= (_11132.w - _11349))) + ((_13775 >= (_11132.w - _11349)) ? 2.0 : 0.0)) + ((_13854 >= (_11132.w - _11349)) ? 4.0 : 0.0)) + ((_13933 >= (_11132.w - _11349)) ? 2.0 : 0.0)) + float(_14023 >= (_11132.w - _11349))) + ((_14102 >= (_11132.w - _11349)) ? 2.0 : 0.0)) + float(_14181 >= (_11132.w - _11349))) * 0.0625;
+                                                _13329 = ((((((((float(_13325 >= (_11413.w - _11630)) + ((_13892 >= (_11413.w - _11630)) ? 2.0 : 0.0)) + float(_13973 >= (_11413.w - _11630))) + ((_14060 >= (_11413.w - _11630)) ? 2.0 : 0.0)) + ((_14139 >= (_11413.w - _11630)) ? 4.0 : 0.0)) + ((_14218 >= (_11413.w - _11630)) ? 2.0 : 0.0)) + float(_14308 >= (_11413.w - _11630))) + ((_14387 >= (_11413.w - _11630)) ? 2.0 : 0.0)) + float(_14466 >= (_11413.w - _11630))) * 0.0625;
                                                 break;
                                             } while(false);
-                                            _13046 = _13045;
+                                            _13330 = _13329;
                                             break;
                                         } while(false);
-                                        vec3 _5469 = ((SpotLightsBuffer_1._data[_5392].color * SpotLightsBuffer_1._data[_5392].intensity) * _5442) * (((_5188 > 0.001000000047497451305389404296875) && (_4821 > 0.5)) ? _13046 : 1.0);
-                                        vec3 _13066;
-                                        if (_5188 > 0.001000000047497451305389404296875)
+                                        vec3 _5639 = ((SpotLightsBuffer_1._data[_5562].color * SpotLightsBuffer_1._data[_5562].intensity) * _5612) * (((_5358 > 0.001000000047497451305389404296875) && (_4991 > 0.5)) ? _13330 : 1.0);
+                                        vec3 _13350;
+                                        if (_5358 > 0.001000000047497451305389404296875)
                                         {
-                                            vec3 _11551 = _5426 + (_12676 * _5194);
-                                            float _11554 = dot(_11551, _11551);
-                                            vec3 _11560 = _11551 * inversesqrt(_11554);
-                                            bvec3 _11562 = bvec3(_11554 > 9.9999999392252902907785028219223e-09);
-                                            _13066 = ((((_5469 * _12678) * _5185) * pow(clamp(dot(_4929, -vec3(_11562.x ? _11560.x : _5426.x, _11562.y ? _11560.y : _5426.y, _11562.z ? _11560.z : _5426.z)), 0.0, 1.0), max(_5197, 0.5))) * max(_5188, 0.0)) * exp(-max(_5191, 0.0));
+                                            vec3 _11832 = _5596 + (_12960 * _5364);
+                                            float _11835 = dot(_11832, _11832);
+                                            vec3 _11841 = _11832 * inversesqrt(_11835);
+                                            bvec3 _11843 = bvec3(_11835 > 9.9999999392252902907785028219223e-09);
+                                            _13350 = ((((_5639 * _12962) * _5355) * pow(clamp(dot(_5099, -vec3(_11843.x ? _11841.x : _5596.x, _11843.y ? _11841.y : _5596.y, _11843.z ? _11841.z : _5596.z)), 0.0, 1.0), max(_5367, 0.5))) * max(_5358, 0.0)) * exp(-max(_5361, 0.0));
                                         }
                                         else
                                         {
-                                            _13066 = vec3(0.0);
+                                            _13350 = vec3(0.0);
                                         }
-                                        float _11518 = dot(_12676, _5426);
-                                        _13451 = _13002 + (_13066 + ((((_5469 * _12678) * _5185) * ((max(0.0, (_11518 + _5202) / (1.0 + _5202)) - max(0.0, _11518)) * 0.3183098733425140380859375)) * 0.5));
+                                        float _11799 = dot(_12960, _5596);
+                                        _13735 = _13286 + (_13350 + ((((_5639 * _12962) * _5355) * ((max(0.0, (_11799 + _5372) / (1.0 + _5372)) - max(0.0, _11799)) * 0.3183098733425140380859375)) * 0.5));
                                     }
                                     else
                                     {
-                                        _13451 = _13002;
+                                        _13735 = _13286;
                                     }
-                                    _13449 = _13451;
+                                    _13733 = _13735;
                                 }
                             }
-                            _13141 = _5111 + (_13002 * _5205);
+                            _13425 = _5281 + (_13286 * _5375);
                         }
                         else
                         {
-                            _13141 = _5111;
+                            _13425 = _5281;
                         }
-                        _13140 = _13141;
+                        _13424 = _13425;
                     }
                     else
                     {
-                        _13140 = _5111;
+                        _13424 = _5281;
                     }
-                    _13139 = _13140;
+                    _13423 = _13424;
                 }
-                _13138 = _13139;
+                _13422 = _13423;
             }
             else
             {
-                vec3 _13142;
-                if (((i_sssH.w > 0.5) || ((_4749 & 2097152u) != 0u)) && (i_sssN.w > 0.001000000047497451305389404296875))
+                vec3 _13426;
+                if (((i_sssH.w > 0.5) || ((_4900 & 2097152u) != 0u)) && (i_sssN.w > 0.001000000047497451305389404296875))
                 {
-                    vec3 _5514 = -_1621.SunLight.direction;
-                    bvec3 _5515 = bvec3(_1611.Globals.hasSun != 0u);
-                    vec3 _5524 = _1621.SunLight.color * _1621.SunLight.intensity;
-                    bvec3 _5525 = bvec3(_1611.Globals.hasSun != 0u);
-                    vec3 _12872;
+                    vec3 _5684 = -_1630.SunLight.direction;
+                    bvec3 _5685 = bvec3(_1620.Globals.hasSun != 0u);
+                    vec3 _5694 = _1630.SunLight.color * _1630.SunLight.intensity;
+                    bvec3 _5695 = bvec3(_1620.Globals.hasSun != 0u);
+                    vec3 _13156;
                     do
                     {
-                        float _11606 = clamp(i_sssN.w, 0.0, 1.0) * (1.0 - clamp(i_material.x, 0.0, 1.0));
-                        if (_11606 <= 0.001000000047497451305389404296875)
+                        float _11887 = clamp(i_sssN.w, 0.0, 1.0) * (1.0 - clamp(i_material.x, 0.0, 1.0));
+                        if (_11887 <= 0.001000000047497451305389404296875)
                         {
-                            _12872 = _5111;
+                            _13156 = _5281;
                             break;
                         }
-                        float _11620 = clamp(i_sssS.w, 0.0, 1.0);
-                        float _11639 = clamp(min(clamp((dot(_12676, vec3(_5515.x ? _5514.x : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).x, _5515.y ? _5514.y : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).y, _5515.z ? _5514.z : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).z)) + _11620) / (1.0 + _11620), 0.0, 1.0), clamp(dot(_5111, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875)) / max(dot(_12678 * vec3(_5525.x ? _5524.x : vec3(1.0).x, _5525.y ? _5524.y : vec3(1.0).y, _5525.z ? _5524.z : vec3(1.0).z), vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875)), 0.0500000007450580596923828125), 0.0, 1.0) + (_11620 * 0.1500000059604644775390625)), 0.0, 1.0);
-                        vec3 _11647 = mix(i_sssS.xyz, i_sssN.xyz, vec3(_11639 * 2.0));
-                        vec3 _11654 = mix(i_sssN.xyz, i_sssH.xyz, vec3((_11639 - 0.5) * 2.0));
-                        bvec3 _11655 = bvec3(_11639 < 0.5);
-                        vec3 _11656 = vec3(_11655.x ? _11647.x : _11654.x, _11655.y ? _11647.y : _11654.y, _11655.z ? _11647.z : _11654.z);
-                        _12872 = mix(_5111, _5111 * (_11656 / vec3(max(dot(_11656, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875)), 0.1500000059604644775390625))), vec3(_11606));
+                        float _11901 = clamp(i_sssS.w, 0.0, 1.0);
+                        float _11920 = clamp(min(clamp((dot(_12960, vec3(_5685.x ? _5684.x : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).x, _5685.y ? _5684.y : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).y, _5685.z ? _5684.z : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).z)) + _11901) / (1.0 + _11901), 0.0, 1.0), clamp(dot(_5281, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875)) / max(dot(_12962 * vec3(_5695.x ? _5694.x : vec3(1.0).x, _5695.y ? _5694.y : vec3(1.0).y, _5695.z ? _5694.z : vec3(1.0).z), vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875)), 0.0500000007450580596923828125), 0.0, 1.0) + (_11901 * 0.1500000059604644775390625)), 0.0, 1.0);
+                        vec3 _11928 = mix(i_sssS.xyz, i_sssN.xyz, vec3(_11920 * 2.0));
+                        vec3 _11935 = mix(i_sssN.xyz, i_sssH.xyz, vec3((_11920 - 0.5) * 2.0));
+                        bvec3 _11936 = bvec3(_11920 < 0.5);
+                        vec3 _11937 = vec3(_11936.x ? _11928.x : _11935.x, _11936.y ? _11928.y : _11935.y, _11936.z ? _11928.z : _11935.z);
+                        _13156 = mix(_5281, _5281 * (_11937 / vec3(max(dot(_11937, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875)), 0.1500000059604644775390625))), vec3(_11887));
                         break;
                     } while(false);
-                    _13142 = _12872;
+                    _13426 = _13156;
                 }
                 else
                 {
-                    _13142 = _5111;
+                    _13426 = _5281;
                 }
-                _13138 = _13142;
+                _13422 = _13426;
             }
-            _13137 = _13138;
+            _13421 = _13422;
         }
         else
         {
-            _13137 = _5111;
+            _13421 = _5281;
         }
-        vec3 _5553 = _13137 + i_emissive;
-        vec3 _13258;
-        if (_4756 == 1)
+        vec3 _5723 = _13421 + i_emissive;
+        vec3 _13542;
+        if (_4907 == 1)
         {
-            _13258 = _12678 + i_emissive;
+            _13542 = _12962 + i_emissive;
         }
         else
         {
-            vec3 _13259;
-            if (_4756 == 2)
+            vec3 _13543;
+            if (_4907 == 2)
             {
-                vec3 _5570 = -_1621.SunLight.direction;
-                bvec3 _5571 = bvec3(_1611.Globals.hasSun != 0u);
-                vec3 _5572 = vec3(_5571.x ? _5570.x : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).x, _5571.y ? _5570.y : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).y, _5571.z ? _5570.z : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).z);
-                vec3 _5580 = _1621.SunLight.color * _1621.SunLight.intensity;
-                bvec3 _5581 = bvec3(_1611.Globals.hasSun != 0u);
-                float _11691 = clamp(dot(_12676, normalize(_4929 + _5572)), 0.0, 1.0);
-                float _11709 = ((_11691 * _11691) * (-0.999997437000274658203125)) + 1.0;
-                _13259 = _5553 + ((vec3(_5581.x ? _5580.x : vec3(1.0).x, _5581.y ? _5580.y : vec3(1.0).y, _5581.z ? _5580.z : vec3(1.0).z) * (((2.5599997570679988712072372436523e-06 / max((3.1415927410125732421875 * _11709) * _11709, 9.9999997473787516355514526367188e-06)) * (0.039999999105930328369140625 + (0.959999978542327880859375 * pow(1.0 - clamp(dot(_12676, _4929), 0.0, 1.0), 5.0)))) * 0.25)) * clamp(dot(_12676, _5572), 0.0, 1.0));
+                vec3 _5740 = -_1630.SunLight.direction;
+                bvec3 _5741 = bvec3(_1620.Globals.hasSun != 0u);
+                vec3 _5742 = vec3(_5741.x ? _5740.x : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).x, _5741.y ? _5740.y : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).y, _5741.z ? _5740.z : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).z);
+                vec3 _5750 = _1630.SunLight.color * _1630.SunLight.intensity;
+                bvec3 _5751 = bvec3(_1620.Globals.hasSun != 0u);
+                float _11972 = clamp(dot(_12960, normalize(_5099 + _5742)), 0.0, 1.0);
+                float _11990 = ((_11972 * _11972) * (-0.999997437000274658203125)) + 1.0;
+                _13543 = _5723 + ((vec3(_5751.x ? _5750.x : vec3(1.0).x, _5751.y ? _5750.y : vec3(1.0).y, _5751.z ? _5750.z : vec3(1.0).z) * (((2.5599997570679988712072372436523e-06 / max((3.1415927410125732421875 * _11990) * _11990, 9.9999997473787516355514526367188e-06)) * (0.039999999105930328369140625 + (0.959999978542327880859375 * pow(1.0 - clamp(dot(_12960, _5099), 0.0, 1.0), 5.0)))) * 0.25)) * clamp(dot(_12960, _5742), 0.0, 1.0));
             }
             else
             {
-                vec3 _13260;
-                if (_4756 == 3)
+                vec3 _13544;
+                if (_4907 == 3)
                 {
-                    vec3 _11730 = reflect(-_4929, _12676);
-                    vec3 _11761 = mix(vec3(0.62000000476837158203125, 0.7400000095367431640625, 0.89999997615814208984375), vec3(0.180000007152557373046875, 0.36000001430511474609375, 0.7200000286102294921875), vec3(pow(clamp(_11730.y, 0.0, 1.0), 0.64999997615814208984375)));
-                    vec3 _11770 = mix(vec3(0.62000000476837158203125, 0.7400000095367431640625, 0.89999997615814208984375), vec3(0.14000000059604644775390625, 0.1599999964237213134765625, 0.20000000298023223876953125), vec3(clamp(_11730.y * (-2.5), 0.0, 1.0)));
-                    bvec3 _11771 = bvec3(_11730.y >= 0.0);
-                    vec3 _11779 = mix(vec3(0.07999999821186065673828125), _12678, vec3(0.85000002384185791015625));
-                    _13260 = (_5553 * 0.3499999940395355224609375) + ((vec3(_11771.x ? _11761.x : _11770.x, _11771.y ? _11761.y : _11770.y, _11771.z ? _11761.z : _11770.z) * (_11779 + ((vec3(1.0) - _11779) * pow(clamp(1.0 - clamp(dot(_12676, _4929), 0.0, 1.0), 0.0, 1.0), 5.0)))) * (1.0 - (_4958 * 0.75)));
+                    vec3 _12011 = reflect(-_5099, _12960);
+                    vec3 _12042 = mix(vec3(0.62000000476837158203125, 0.7400000095367431640625, 0.89999997615814208984375), vec3(0.180000007152557373046875, 0.36000001430511474609375, 0.7200000286102294921875), vec3(pow(clamp(_12011.y, 0.0, 1.0), 0.64999997615814208984375)));
+                    vec3 _12051 = mix(vec3(0.62000000476837158203125, 0.7400000095367431640625, 0.89999997615814208984375), vec3(0.14000000059604644775390625, 0.1599999964237213134765625, 0.20000000298023223876953125), vec3(clamp(_12011.y * (-2.5), 0.0, 1.0)));
+                    bvec3 _12052 = bvec3(_12011.y >= 0.0);
+                    vec3 _12060 = mix(vec3(0.07999999821186065673828125), _12962, vec3(0.85000002384185791015625));
+                    _13544 = (_5723 * 0.3499999940395355224609375) + ((vec3(_12052.x ? _12042.x : _12051.x, _12052.y ? _12042.y : _12051.y, _12052.z ? _12042.z : _12051.z) * (_12060 + ((vec3(1.0) - _12060) * pow(clamp(1.0 - clamp(dot(_12960, _5099), 0.0, 1.0), 0.0, 1.0), 5.0)))) * (1.0 - (_5128 * 0.75)));
                 }
                 else
                 {
-                    vec3 _13261;
-                    if (_4756 == 4)
+                    vec3 _13545;
+                    if (_4907 == 4)
                     {
-                        _13261 = (_12678 * (0.3499999940395355224609375 + (pow(1.0 - clamp(dot(_12676, _4929), 0.0, 1.0), 2.5) * 2.599999904632568359375))) * (0.7200000286102294921875 + (0.2800000011920928955078125 * sin(i_worldPos.y * 24.0)));
+                        _13545 = (_12962 * (0.3499999940395355224609375 + (pow(1.0 - clamp(dot(_12960, _5099), 0.0, 1.0), 2.5) * 2.599999904632568359375))) * (0.7200000286102294921875 + (0.2800000011920928955078125 * sin(i_worldPos.y * 24.0)));
                     }
                     else
                     {
-                        vec3 _13262;
-                        if (_4756 == 5)
+                        vec3 _13546;
+                        if (_4907 == 5)
                         {
-                            vec3 _5625 = -_1621.SunLight.direction;
-                            bvec3 _5626 = bvec3(_1611.Globals.hasSun != 0u);
-                            vec3 _5627 = vec3(_5626.x ? _5625.x : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).x, _5626.y ? _5625.y : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).y, _5626.z ? _5625.z : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).z);
-                            vec3 _5635 = _1621.SunLight.color * _1621.SunLight.intensity;
-                            bvec3 _5636 = bvec3(_1611.Globals.hasSun != 0u);
-                            vec3 _5637 = vec3(_5636.x ? _5635.x : vec3(1.0).x, _5636.y ? _5635.y : vec3(1.0).y, _5636.z ? _5635.z : vec3(1.0).z);
-                            float _11833 = dot(_12676, _5627);
-                            _13262 = ((((_12678 * _5637) * ((_11833 > 0.550000011920928955078125) ? 1.0 : ((_11833 > 0.119999997317790985107421875) ? 0.579999983310699462890625 : 0.23999999463558197021484375))) + (_5637 * ((step(0.959999978542327880859375, clamp(dot(_12676, normalize(_4929 + _5627)), 0.0, 1.0)) * 0.449999988079071044921875) + (smoothstep(0.64999997615814208984375, 0.949999988079071044921875, 1.0 - clamp(dot(_12676, _4929), 0.0, 1.0)) * 0.25)))) * _5923) + i_emissive;
+                            vec3 _5795 = -_1630.SunLight.direction;
+                            bvec3 _5796 = bvec3(_1620.Globals.hasSun != 0u);
+                            vec3 _5797 = vec3(_5796.x ? _5795.x : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).x, _5796.y ? _5795.y : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).y, _5796.z ? _5795.z : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).z);
+                            vec3 _5805 = _1630.SunLight.color * _1630.SunLight.intensity;
+                            bvec3 _5806 = bvec3(_1620.Globals.hasSun != 0u);
+                            vec3 _5807 = vec3(_5806.x ? _5805.x : vec3(1.0).x, _5806.y ? _5805.y : vec3(1.0).y, _5806.z ? _5805.z : vec3(1.0).z);
+                            float _12114 = dot(_12960, _5797);
+                            _13546 = ((((_12962 * _5807) * ((_12114 > 0.550000011920928955078125) ? 1.0 : ((_12114 > 0.119999997317790985107421875) ? 0.579999983310699462890625 : 0.23999999463558197021484375))) + (_5807 * ((step(0.959999978542327880859375, clamp(dot(_12960, normalize(_5099 + _5797)), 0.0, 1.0)) * 0.449999988079071044921875) + (smoothstep(0.64999997615814208984375, 0.949999988079071044921875, 1.0 - clamp(dot(_12960, _5099), 0.0, 1.0)) * 0.25)))) * _6204) + i_emissive;
                         }
                         else
                         {
-                            vec3 _13263;
-                            if (_4756 == 6)
+                            vec3 _13547;
+                            if (_4907 == 6)
                             {
-                                vec3 _11882 = _12678 * 2.2000000476837158203125;
-                                bvec3 _11883 = bvec3(((i_emissive.x + i_emissive.y) + i_emissive.z) > 9.9999997473787516355514526367188e-05);
-                                _13263 = vec3(_11883.x ? i_emissive.x : _11882.x, _11883.y ? i_emissive.y : _11882.y, _11883.z ? i_emissive.z : _11882.z);
+                                vec3 _12163 = _12962 * 2.2000000476837158203125;
+                                bvec3 _12164 = bvec3(((i_emissive.x + i_emissive.y) + i_emissive.z) > 9.9999997473787516355514526367188e-05);
+                                _13547 = vec3(_12164.x ? i_emissive.x : _12163.x, _12164.y ? i_emissive.y : _12163.y, _12164.z ? i_emissive.z : _12163.z);
                             }
                             else
                             {
-                                _13263 = _5553;
+                                _13547 = _5723;
                             }
-                            _13262 = _13263;
+                            _13546 = _13547;
                         }
-                        _13261 = _13262;
+                        _13545 = _13546;
                     }
-                    _13260 = _13261;
+                    _13544 = _13545;
                 }
-                _13259 = _13260;
+                _13543 = _13544;
             }
-            _13258 = _13259;
+            _13542 = _13543;
         }
-        float _13275;
-        if ((_4749 & 8388608u) != 0u)
+        float _13559;
+        if ((_4900 & 8388608u) != 0u)
         {
-            _13275 = i_baseColor.w * _12675;
+            _13559 = i_baseColor.w * _12958;
         }
         else
         {
-            _13275 = i_baseColor.w;
+            _13559 = i_baseColor.w;
         }
-        vec3 _13273;
-        if (_4761 > 0.0040000001899898052215576171875)
+        vec3 _13557;
+        if (_4912 > 0.0040000001899898052215576171875)
         {
-            vec3 _5680 = -_1621.SunLight.direction;
-            bvec3 _5681 = bvec3(_1611.Globals.hasSun != 0u);
-            vec3 _5682 = vec3(_5681.x ? _5680.x : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).x, _5681.y ? _5680.y : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).y, _5681.z ? _5680.z : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).z);
-            vec3 _5690 = _1621.SunLight.color * _1621.SunLight.intensity;
-            bvec3 _5691 = bvec3(_1611.Globals.hasSun != 0u);
-            float _11904 = clamp(dot(_12676, normalize(_4929 + _5682)), 0.0, 1.0);
-            float _11922 = ((_11904 * _11904) * (-0.999997437000274658203125)) + 1.0;
-            vec3 _11943 = reflect(-_4929, _12676);
-            vec3 _11974 = mix(vec3(0.62000000476837158203125, 0.7400000095367431640625, 0.89999997615814208984375), vec3(0.180000007152557373046875, 0.36000001430511474609375, 0.7200000286102294921875), vec3(pow(clamp(_11943.y, 0.0, 1.0), 0.64999997615814208984375)));
-            vec3 _11983 = mix(vec3(0.62000000476837158203125, 0.7400000095367431640625, 0.89999997615814208984375), vec3(0.14000000059604644775390625, 0.1599999964237213134765625, 0.20000000298023223876953125), vec3(clamp(_11943.y * (-2.5), 0.0, 1.0)));
-            bvec3 _11984 = bvec3(_11943.y >= 0.0);
-            _13273 = _13258 + ((((vec3(_5691.x ? _5690.x : vec3(1.0).x, _5691.y ? _5690.y : vec3(1.0).y, _5691.z ? _5690.z : vec3(1.0).z) * (((2.5599997570679988712072372436523e-06 / max((3.1415927410125732421875 * _11922) * _11922, 9.9999997473787516355514526367188e-06)) * (0.039999999105930328369140625 + (0.959999978542327880859375 * pow(1.0 - clamp(dot(_12676, _4929), 0.0, 1.0), 5.0)))) * 0.25)) * clamp(dot(_12676, _5682), 0.0, 1.0)) + ((((vec3(_11984.x ? _11974.x : _11983.x, _11984.y ? _11974.y : _11983.y, _11984.z ? _11974.z : _11983.z) * (vec3(0.862000048160552978515625) + (vec3(0.137999951839447021484375) * pow(clamp(1.0 - clamp(dot(_12676, _4929), 0.0, 1.0), 0.0, 1.0), 5.0)))) * 0.954999983310699462890625) * (0.039999999105930328369140625 + (0.959999978542327880859375 * pow(1.0 - _4969, 5.0)))) * 0.550000011920928955078125)) * _4761);
+            vec3 _5850 = -_1630.SunLight.direction;
+            bvec3 _5851 = bvec3(_1620.Globals.hasSun != 0u);
+            vec3 _5852 = vec3(_5851.x ? _5850.x : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).x, _5851.y ? _5850.y : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).y, _5851.z ? _5850.z : vec3(0.4239991605281829833984375, 0.847998321056365966796875, 0.317999362945556640625).z);
+            vec3 _5860 = _1630.SunLight.color * _1630.SunLight.intensity;
+            bvec3 _5861 = bvec3(_1620.Globals.hasSun != 0u);
+            float _12185 = clamp(dot(_12960, normalize(_5099 + _5852)), 0.0, 1.0);
+            float _12203 = ((_12185 * _12185) * (-0.999997437000274658203125)) + 1.0;
+            vec3 _12224 = reflect(-_5099, _12960);
+            vec3 _12255 = mix(vec3(0.62000000476837158203125, 0.7400000095367431640625, 0.89999997615814208984375), vec3(0.180000007152557373046875, 0.36000001430511474609375, 0.7200000286102294921875), vec3(pow(clamp(_12224.y, 0.0, 1.0), 0.64999997615814208984375)));
+            vec3 _12264 = mix(vec3(0.62000000476837158203125, 0.7400000095367431640625, 0.89999997615814208984375), vec3(0.14000000059604644775390625, 0.1599999964237213134765625, 0.20000000298023223876953125), vec3(clamp(_12224.y * (-2.5), 0.0, 1.0)));
+            bvec3 _12265 = bvec3(_12224.y >= 0.0);
+            _13557 = _13542 + ((((vec3(_5861.x ? _5860.x : vec3(1.0).x, _5861.y ? _5860.y : vec3(1.0).y, _5861.z ? _5860.z : vec3(1.0).z) * (((2.5599997570679988712072372436523e-06 / max((3.1415927410125732421875 * _12203) * _12203, 9.9999997473787516355514526367188e-06)) * (0.039999999105930328369140625 + (0.959999978542327880859375 * pow(1.0 - clamp(dot(_12960, _5099), 0.0, 1.0), 5.0)))) * 0.25)) * clamp(dot(_12960, _5852), 0.0, 1.0)) + ((((vec3(_12265.x ? _12255.x : _12264.x, _12265.y ? _12255.y : _12264.y, _12265.z ? _12255.z : _12264.z) * (vec3(0.862000048160552978515625) + (vec3(0.137999951839447021484375) * pow(clamp(1.0 - clamp(dot(_12960, _5099), 0.0, 1.0), 0.0, 1.0), 5.0)))) * 0.954999983310699462890625) * (0.039999999105930328369140625 + (0.959999978542327880859375 * pow(1.0 - _5139, 5.0)))) * 0.550000011920928955078125)) * _4912);
         }
         else
         {
-            _13273 = _13258;
+            _13557 = _13542;
         }
-        vec3 _13276;
-        float _13286;
-        if (_4766 > 0.0040000001899898052215576171875)
+        vec3 _13560;
+        float _13570;
+        if (_4917 > 0.0040000001899898052215576171875)
         {
-            float _5726 = 0.039999999105930328369140625 + (0.959999978542327880859375 * pow(1.0 - _4969, 5.0));
-            vec3 _12014 = reflect(-_4929, _12676);
-            vec3 _12045 = mix(vec3(0.62000000476837158203125, 0.7400000095367431640625, 0.89999997615814208984375), vec3(0.180000007152557373046875, 0.36000001430511474609375, 0.7200000286102294921875), vec3(pow(clamp(_12014.y, 0.0, 1.0), 0.64999997615814208984375)));
-            vec3 _12054 = mix(vec3(0.62000000476837158203125, 0.7400000095367431640625, 0.89999997615814208984375), vec3(0.14000000059604644775390625, 0.1599999964237213134765625, 0.20000000298023223876953125), vec3(clamp(_12014.y * (-2.5), 0.0, 1.0)));
-            bvec3 _12055 = bvec3(_12014.y >= 0.0);
-            vec3 _12063 = mix(vec3(0.07999999821186065673828125), mix(_12678, vec3(1.0), vec3(_5726)), vec3(0.85000002384185791015625));
-            _13286 = mix(_13275, clamp((_5726 * 0.85000002384185791015625) + 0.14000000059604644775390625, 0.14000000059604644775390625, 0.959999978542327880859375), _4766);
-            _13276 = mix(_13273, (((vec3(_12055.x ? _12045.x : _12054.x, _12055.y ? _12045.y : _12054.y, _12055.z ? _12045.z : _12054.z) * (_12063 + ((vec3(1.0) - _12063) * pow(clamp(1.0 - clamp(dot(_12676, _4929), 0.0, 1.0), 0.0, 1.0), 5.0)))) * (1.0 - (max(_4958 * 0.5, 0.039999999105930328369140625) * 0.75))) * 0.85000002384185791015625) + (_13273 * 0.3499999940395355224609375), vec3(_4766));
+            float _5896 = 0.039999999105930328369140625 + (0.959999978542327880859375 * pow(1.0 - _5139, 5.0));
+            vec3 _12295 = reflect(-_5099, _12960);
+            vec3 _12326 = mix(vec3(0.62000000476837158203125, 0.7400000095367431640625, 0.89999997615814208984375), vec3(0.180000007152557373046875, 0.36000001430511474609375, 0.7200000286102294921875), vec3(pow(clamp(_12295.y, 0.0, 1.0), 0.64999997615814208984375)));
+            vec3 _12335 = mix(vec3(0.62000000476837158203125, 0.7400000095367431640625, 0.89999997615814208984375), vec3(0.14000000059604644775390625, 0.1599999964237213134765625, 0.20000000298023223876953125), vec3(clamp(_12295.y * (-2.5), 0.0, 1.0)));
+            bvec3 _12336 = bvec3(_12295.y >= 0.0);
+            vec3 _12344 = mix(vec3(0.07999999821186065673828125), mix(_12962, vec3(1.0), vec3(_5896)), vec3(0.85000002384185791015625));
+            _13570 = mix(_13559, clamp((_5896 * 0.85000002384185791015625) + 0.14000000059604644775390625, 0.14000000059604644775390625, 0.959999978542327880859375), _4917);
+            _13560 = mix(_13557, (((vec3(_12336.x ? _12326.x : _12335.x, _12336.y ? _12326.y : _12335.y, _12336.z ? _12326.z : _12335.z) * (_12344 + ((vec3(1.0) - _12344) * pow(clamp(1.0 - clamp(dot(_12960, _5099), 0.0, 1.0), 0.0, 1.0), 5.0)))) * (1.0 - (max(_5128 * 0.5, 0.039999999105930328369140625) * 0.75))) * 0.85000002384185791015625) + (_13557 * 0.3499999940395355224609375), vec3(_4917));
         }
         else
         {
-            _13286 = _13275;
-            _13276 = _13273;
+            _13570 = _13559;
+            _13560 = _13557;
         }
-        vec3 _13278;
+        vec3 _13562;
         if (i_fogParams.z > 0.0)
         {
-            _13278 = mix(_13276, i_fogColor.xyz, vec3(clamp((length(i_toCam) - i_fogParams.x) / max(i_fogParams.y - i_fogParams.x, 0.001000000047497451305389404296875), 0.0, 1.0) * i_fogParams.z));
+            _13562 = mix(_13560, i_fogColor.xyz, vec3(clamp((length(i_toCam) - i_fogParams.x) / max(i_fogParams.y - i_fogParams.x, 0.001000000047497451305389404296875), 0.0, 1.0) * i_fogParams.z));
         }
         else
         {
-            _13278 = _13276;
+            _13562 = _13560;
         }
-        vec3 _13280;
+        vec3 _13564;
         if ((i_aerialColor.w > 0.0) && (i_aerialParams.w > 0.0))
         {
-            vec3 _13279;
-            if (_1611.Globals.hasSun != 0u)
+            vec3 _13563;
+            if (_1620.Globals.hasSun != 0u)
             {
-                _13279 = mix(i_aerialColor.xyz, _1621.SunLight.color * 1.14999997615814208984375, vec3(pow(clamp(dot(-_4929, -_1621.SunLight.direction), 0.0, 1.0), 8.0) * 0.3499999940395355224609375));
+                _13563 = mix(i_aerialColor.xyz, _1630.SunLight.color * 1.14999997615814208984375, vec3(pow(clamp(dot(-_5099, -_1630.SunLight.direction), 0.0, 1.0), 8.0) * 0.3499999940395355224609375));
             }
             else
             {
-                _13279 = i_aerialColor.xyz;
+                _13563 = i_aerialColor.xyz;
             }
-            _13280 = mix(_13278, _13279, vec3(clamp((1.0 - exp(((-max(length(i_toCam) - i_aerialParams.x, 0.0)) * i_aerialColor.w) * exp((-max(i_worldPos.y - i_aerialParams.y, 0.0)) * i_aerialParams.z))) * i_aerialParams.w, 0.0, 1.0)));
+            _13564 = mix(_13562, _13563, vec3(clamp((1.0 - exp(((-max(length(i_toCam) - i_aerialParams.x, 0.0)) * i_aerialColor.w) * exp((-max(i_worldPos.y - i_aerialParams.y, 0.0)) * i_aerialParams.z))) * i_aerialParams.w, 0.0, 1.0)));
         }
         else
         {
-            _13280 = _13278;
+            _13564 = _13562;
         }
-        if (_4756 == 1)
+        if (_4907 == 1)
         {
-            vec3 _12092 = clamp(_13280, vec3(0.0), vec3(1.0));
-            _13289 = vec4(mix(pow((_12092 + vec3(0.054999999701976776123046875)) * vec3(0.947867333889007568359375), vec3(2.400000095367431640625)), _12092 * vec3(0.077399380505084991455078125), step(_12092, vec3(0.040449999272823333740234375))), _13286);
+            vec3 _12373 = clamp(_13564, vec3(0.0), vec3(1.0));
+            _13573 = vec4(mix(pow((_12373 + vec3(0.054999999701976776123046875)) * vec3(0.947867333889007568359375), vec3(2.400000095367431640625)), _12373 * vec3(0.077399380505084991455078125), step(_12373, vec3(0.040449999272823333740234375))), _13570);
             break;
         }
-        uint _5872 = (_1611.Globals.qualityFlags >> 8u) & 255u;
-        vec3 _13282;
+        uint _6042 = (_1620.Globals.qualityFlags >> 8u) & 255u;
+        vec3 _13566;
         do
         {
-            if (_5872 == 1u)
+            if (_6042 == 1u)
             {
-                vec3 _12137 = max(_13280, vec3(0.0));
-                vec3 _12155 = clamp((log2(max(vec3(dot(vec3(0.842479050159454345703125, 0.0784336030483245849609375, 0.079223744571208953857421875), _12137), dot(vec3(0.0423282422125339508056640625, 0.87846863269805908203125, 0.07916612923145294189453125), _12137), dot(vec3(0.0423756539821624755859375, 0.0784336030483245849609375, 0.8791429996490478515625), _12137)), vec3(1.0000000133514319600180897396058e-10))) - vec3(-12.47393035888671875)) * vec3(0.0606060661375522613525390625), vec3(0.0), vec3(1.0));
-                vec3 _12182 = _12155 * _12155;
-                vec3 _12185 = _12182 * _12182;
-                vec3 _12210 = (((((((_12185 * 15.5) * _12182) - ((_12185 * 40.1399993896484375) * _12155)) + (_12185 * 31.95999908447265625)) - ((_12182 * 6.868000030517578125) * _12155)) + (_12182 * 0.4298000037670135498046875)) + (_12155 * 0.119099996984004974365234375)) - vec3(0.002319999970495700836181640625);
-                vec3 _12168 = clamp(vec3(dot(vec3(1.19687902927398681640625, -0.0980208814144134521484375, -0.099029742181301116943359375), _12210), dot(vec3(-0.0528968535363674163818359375, 1.1519031524658203125, -0.098961174488067626953125), _12210), dot(vec3(-0.0529716350138187408447265625, -0.098043449223041534423828125, 1.1510736942291259765625), _12210)), vec3(0.0), vec3(1.0));
-                _13282 = mix(vec3(0.0), pow(max(_12168, vec3(9.9999999747524270787835121154785e-07)), vec3(2.2000000476837158203125)), step(vec3(9.9999999747524270787835121154785e-07), _12168));
+                vec3 _12418 = max(_13564, vec3(0.0));
+                vec3 _12436 = clamp((log2(max(vec3(dot(vec3(0.842479050159454345703125, 0.0784336030483245849609375, 0.079223744571208953857421875), _12418), dot(vec3(0.0423282422125339508056640625, 0.87846863269805908203125, 0.07916612923145294189453125), _12418), dot(vec3(0.0423756539821624755859375, 0.0784336030483245849609375, 0.8791429996490478515625), _12418)), vec3(1.0000000133514319600180897396058e-10))) - vec3(-12.47393035888671875)) * vec3(0.0606060661375522613525390625), vec3(0.0), vec3(1.0));
+                vec3 _12463 = _12436 * _12436;
+                vec3 _12466 = _12463 * _12463;
+                vec3 _12491 = (((((((_12466 * 15.5) * _12463) - ((_12466 * 40.1399993896484375) * _12436)) + (_12466 * 31.95999908447265625)) - ((_12463 * 6.868000030517578125) * _12436)) + (_12463 * 0.4298000037670135498046875)) + (_12436 * 0.119099996984004974365234375)) - vec3(0.002319999970495700836181640625);
+                vec3 _12449 = clamp(vec3(dot(vec3(1.19687902927398681640625, -0.0980208814144134521484375, -0.099029742181301116943359375), _12491), dot(vec3(-0.0528968535363674163818359375, 1.1519031524658203125, -0.098961174488067626953125), _12491), dot(vec3(-0.0529716350138187408447265625, -0.098043449223041534423828125, 1.1510736942291259765625), _12491)), vec3(0.0), vec3(1.0));
+                _13566 = mix(vec3(0.0), pow(max(_12449, vec3(9.9999999747524270787835121154785e-07)), vec3(2.2000000476837158203125)), step(vec3(9.9999999747524270787835121154785e-07), _12449));
                 break;
             }
-            if (_5872 == 2u)
+            if (_6042 == 2u)
             {
-                vec3 _13281;
+                vec3 _13565;
                 do
                 {
-                    vec3 _12223 = max(_13280, vec3(0.0));
-                    vec3 _12213 = _12223;
-                    float _12231 = min(_12213.x, min(_12213.y, _12213.z));
-                    _12213 = _12223 - vec3((_12231 < 0.07999999821186065673828125) ? (_12231 - ((6.25 * _12231) * _12231)) : 0.039999999105930328369140625);
-                    float _12246 = _12213.x;
-                    float _12248 = _12213.y;
-                    float _12250 = _12213.z;
-                    float _12252 = max(_12246, max(_12248, _12250));
-                    if (_12252 < 0.7599999904632568359375)
+                    vec3 _12504 = max(_13564, vec3(0.0));
+                    vec3 _12494 = _12504;
+                    float _12512 = min(_12494.x, min(_12494.y, _12494.z));
+                    _12494 = _12504 - vec3((_12512 < 0.07999999821186065673828125) ? (_12512 - ((6.25 * _12512) * _12512)) : 0.039999999105930328369140625);
+                    float _12527 = _12494.x;
+                    float _12529 = _12494.y;
+                    float _12531 = _12494.z;
+                    float _12533 = max(_12527, max(_12529, _12531));
+                    if (_12533 < 0.7599999904632568359375)
                     {
-                        _13281 = _12213;
+                        _13565 = _12494;
                         break;
                     }
-                    float _12262 = 1.0 - (0.057599999010562896728515625 / (_12252 + (-0.519999980926513671875)));
-                    vec3 _12266 = _12213;
-                    vec3 _12267 = _12266 * (_12262 / _12252);
-                    _12213 = _12267;
-                    _13281 = mix(_12267, vec3(_12262), vec3(1.0 - (1.0 / ((0.1500000059604644775390625 * (_12252 - _12262)) + 1.0))));
+                    float _12543 = 1.0 - (0.057599999010562896728515625 / (_12533 + (-0.519999980926513671875)));
+                    vec3 _12547 = _12494;
+                    vec3 _12548 = _12547 * (_12543 / _12533);
+                    _12494 = _12548;
+                    _13565 = mix(_12548, vec3(_12543), vec3(1.0 - (1.0 / ((0.1500000059604644775390625 * (_12533 - _12543)) + 1.0))));
                     break;
                 } while(false);
-                _13282 = _13281;
+                _13566 = _13565;
                 break;
             }
-            _13282 = clamp((_13280 * ((_13280 * 2.5099999904632568359375) + vec3(0.02999999932944774627685546875))) / ((_13280 * ((_13280 * 2.4300000667572021484375) + vec3(0.589999973773956298828125))) + vec3(0.14000000059604644775390625)), vec3(0.0), vec3(1.0));
+            _13566 = clamp((_13564 * ((_13564 * 2.5099999904632568359375) + vec3(0.02999999932944774627685546875))) / ((_13564 * ((_13564 * 2.4300000667572021484375) + vec3(0.589999973773956298828125))) + vec3(0.14000000059604644775390625)), vec3(0.0), vec3(1.0));
             break;
         } while(false);
-        _13289 = vec4(_13282, _13286);
+        _13573 = vec4(_13566, _13570);
         break;
     } while(false);
-    _entryPointOutput = _13289;
+    _entryPointOutput = _13573;
 }
 

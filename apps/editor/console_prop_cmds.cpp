@@ -114,6 +114,9 @@ Result propSet(Editor& ed, const Parsed& p) {
     if (got) err = shapeError(want, *got);
     else err = "campo inexistente, ou ja esta no valor padrao: " + *path;
   }
+  // Texto que voltou diferente e nao foi so cortado no limite: a leitura nao conhece esse nome (ex.: alignX "meio").
+  if (err.empty() && got && want.isString() && got->isString() && want.asString().rfind(got->asString(), 0) != 0)
+    err = "valor desconhecido em " + *path + ": " + want.asString() + " (a leitura usaria " + got->asString() + ")";
   if (!err.empty()) { w.destroy(tmp); return fail("bad_arg", err); }
   beginSceneEdit(ed);
   g->copy(w, e, tmp);

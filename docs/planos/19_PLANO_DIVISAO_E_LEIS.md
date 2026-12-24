@@ -26,6 +26,22 @@ Mexer numa parte da engine sem abrir um arquivo de milhares de linhas, e saber, 
 4. O tempo por quadro fica dentro da variação de duas rodadas (Bistro, Vulkan e D3D12).
 5. O Juiz julga ao fim de cada onda, não de cada fatia.
 
+### Por que separar em classes, e não só diminuir linhas
+
+Observação do João em 24/12: "só diminuir linhas não seja a solução, mas separar partes do código em outras classes". É a regra 2, e a medida abaixo mostra por quê.
+
+`GpuRenderer` é **uma classe só**, com cerca de 500 campos e 220 funções (contagem por script, aproximada). `end` sozinha lê ou escreve mais de 200 campos. Passar `end` para outro arquivo tiraria 891 linhas e deixaria os mesmos 200 campos amarrados.
+
+| Parte | Campos | Funções que os tocam | Funções em que são pelo menos metade dos campos usados | Leitura |
+|---|---:|---:|---:|---|
+| Ray tracing | 61 | 34 | 21 | A mais fácil de virar classe própria |
+| Movimento e upscale | 30 | 21 | 11 | Metade já está isolada |
+| Oclusão | 33 | 18 | 8 | Média |
+| Sombras | 24 | 18 | 6 | Amarrada a `end` |
+| Espelho | 16 | 12 | 1 | Pequeno, mas espalhado |
+
+Os campos foram agrupados pelo nome; quem fizer a fatia confere um a um. Cada classe nova segue o modelo dos dez passes já separados (`BloomPass`, `AoPass`...): é dona das suas texturas, buffers e pipelines, cria e solta sozinha, e recebe o resto por uma estrutura de entrada. Sinal de que a fatia deu certo: o número de **campos** de `GpuRenderer` cai, não só o de linhas.
+
 ## 4. Ondas
 
 | Onda | O que sai | Ficha | Tam. | Meta ao fim |

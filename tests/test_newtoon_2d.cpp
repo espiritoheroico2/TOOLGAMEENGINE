@@ -118,3 +118,32 @@ TEST(newtoon_2d_broadphase_matches_brute_force) {
   Check(expected > 0, "cenario de teste tem pares de contato");
   Check(static_cast<std::size_t>(world.stats.pairs) == expected, "broadphase 2D acha os mesmos pares que a forca bruta");
 }
+
+// Personagem de plataforma com a rotacao travada: bater na quina, no chao ou na parede nao pode girar o corpo.
+// O giro do contato entrava na posicao antes de a velocidade angular ser zerada no passo seguinte.
+TEST(newtoon_2d_frozen_rotation_survives_contacts) {
+  std::vector<Transform2D> tf(3);
+  std::vector<Rigidbody2D> rb(3);
+  std::vector<Collider2D> col(3);
+  tf[0].position = {0.f, -0.5f};
+  col[0].halfExtents = {20.f, 0.5f};
+  tf[1].position = {4.f, 0.5f};            // degrau: o corpo bate nele correndo
+  col[1].halfExtents = {1.f, 0.5f};
+  for (int i = 0; i < 2; ++i) SetMassFromShape2D(rb[i], col[i], 0.f);
+  tf[2].position = {0.f, 1.5f};
+  col[2].halfExtents = {0.34f, 0.62f};
+  SetMassFromShape2D(rb[2], col[2], 1.f);
+  rb[2].freezeRotation = true;
+
+  PhysicsWorld2D world;
+  float worst = 0.f;
+  for (int f = 0; f < 240; ++f) {
+    rb[2].velocity.x = 6.f;
+    rb[2].WakeUp();
+    world.Simulate(tf, rb, col, 1.f / 60.f);
+    worst = std::max(worst, std::fabs(tf[2].rotation));
+  }
+  Check(tf[2].position.x > 1.f && tf[2].position.y < 2.f, "o corpo andou ate o degrau");
+  Check(worst < 1e-6f, "rotacao travada nao gira em contato");
+  Check(rb[2].grounded && std::fabs(tf[2].position.y - 0.62f) < 0.03f, "o corpo continua em pe no chao");
+}

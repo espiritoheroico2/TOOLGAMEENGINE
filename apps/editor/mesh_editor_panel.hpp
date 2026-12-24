@@ -142,9 +142,9 @@ inline const std::vector<tool_shell::ToolSpec>& toolRegistry() {
   auto I = [](tool_icons::Icon ic) { return static_cast<std::uint8_t>(ic); };
   static const std::vector<tool_shell::ToolSpec> kTools = {
     // Topo: Arquivo, Historico, Gizmo/Snap, Vistas
-    {kActSave,            Z::Top,  "File",  "Save",      I(tool_icons::Icon::Save),      "Ctrl+S", K::File, true},
-    {kActExportObj,       Z::Top,  "File",  "OBJ",       I(tool_icons::Icon::Export),    "",       K::File, true},
-    {kActExportGltf,      Z::Top,  "File",  "glTF",      I(tool_icons::Icon::Export),    "",       K::File, true},
+    {kActSave,            Z::Top,  "File",  "Save scene", I(tool_icons::Icon::Save),      "Ctrl+S", K::File, true},
+    {kActExportObj,       Z::Top,  "File",  "Export OBJ", I(tool_icons::Icon::Export),    "",       K::File, true},
+    {kActExportGltf,      Z::Top,  "File",  "Export glTF", I(tool_icons::Icon::Export),    "",       K::File, true},
     {kActUndo,            Z::Top,  "Hist",  "Undo",      I(tool_icons::Icon::Undo),      "Ctrl+Z", K::Gizmo, true},
     {kActRedo,            Z::Top,  "Hist",  "Redo",      I(tool_icons::Icon::Redo),      "Ctrl+Y", K::Gizmo, true},
     {kActToggleSnap,      Z::Top,  "Gizmo", "Snap",      I(tool_icons::Icon::Snap),      "",       K::Gizmo, true},

@@ -774,7 +774,7 @@ Nenhuma linha de código antes de tudo marcado:
 - [ ] No máximo 3 bugs críticos abertos (lei 2), incluindo o relato de malha quebrada do Mesh Editor (`docs/processos/001_MESH_EDITOR.md`).
 - [ ] OpenGL dado como estável (lei 61). Hoje: "Parcial".
 - [ ] Ossos e animação do glTF prontos (leis 5 e 76), **ou** exceção do João em D1.
-- [ ] Lote do plano 15: compilado, testado e no commit `a0d1326`. Falta o commit que corrige o Mesh Editor.
+- [ ] Lote do plano 15: compilado, testado e no commit `a0d1326`; o defeito do Mesh Editor que ele levou foi corrigido no `8fe18fb`.
 - [ ] E0 medido e contas da seção 10 corrigidas.
 - [ ] Ficha de E1 em até 2 páginas aprovada pelo juiz.
 - [ ] Códigos e faixa de camada conferidos de novo.

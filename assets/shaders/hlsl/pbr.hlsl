@@ -262,6 +262,22 @@ float3 EvalPhysicalSssLight(float3 N, float3 L, float3 V, float3 rad, float3 alb
   return outCol;
 }
 
+// Recorte de uma folha de sprites: a leitura nao sai dele. `cell` e o tamanho, em pixels da imagem, de um ponto do nivel de
+// mip lido; o limite cai na grade desse nivel, para a celula vizinha nao entrar nem com a imagem reduzida.
+void ClampToFrame(inout float2 uv, inout float2 dx, inout float2 dy, float2 tiling, float2 offset, float2 size) {
+  float2 lo = min(offset, offset + tiling) * size, hi = max(offset, offset + tiling) * size;
+  float2 g = max(abs(dx), abs(dy)) * size;
+  float rate = max(max(g.x, g.y), 1e-6f);
+  float largest = max(1.0f, exp2(floor(log2(max(min(hi.x - lo.x, hi.y - lo.y), 1.0f)))) * 0.5f);   // ao menos 2 pontos no recorte
+  float cell = clamp(exp2(ceil(log2(rate))), 1.0f, largest);
+  float scale = min(1.0f, cell / rate);
+  dx *= scale; dy *= scale;
+  float2 a = (ceil(lo / cell - 1e-3f) + 0.5f) * cell, b = (floor(hi / cell + 1e-3f) - 0.5f) * cell;
+  float2 mid = 0.5f * (lo + hi);
+  a = min(a, mid); b = max(b, mid);
+  uv = clamp(uv * size, a, b) / size;
+}
+
 float4 PSMain(VSOut i) : SV_Target {
   // UV do material: uv * tiling + offset (tiling 0 vem de instancia sem material = 1). Vale para albedo e normal map.
   float2 tiling = float2(abs(i.uvXform.x) > 1e-6f ? i.uvXform.x : 1.0f, abs(i.uvXform.y) > 1e-6f ? i.uvXform.y : 1.0f);
@@ -272,7 +288,8 @@ float4 PSMain(VSOut i) : SV_Target {
 
   float3 albedo = i.baseColor.rgb;
   float texA = 1.0f;
-  // Desempacota packShaderInfo: bit0=hasTex, bits1..4=shaderMode, bits5..11=clearcoat (0..127), bits12..18=transmission (0..127).
+  // Desempacota packShaderInfo: bit0=hasTex, bits1..4=shaderMode, bits5..11=clearcoat (0..127), bits12..18=transmission (0..127),
+  // bits19..20=reflexos, bit21=SSP, bit22=nearest, bit23=alfa da textura. Os 24 bits estao em uso.
   // Inteiro exato (nointerpolation): sem somar 0,5, que acima de 2^23 (bit 23 ligado) nao cabe no float e muda o valor.
   uint packedInfo = uint(max(i.texInfo.z, 0.0f));
   bool hasTex = (packedInfo & 1u) != 0u;
@@ -283,7 +300,9 @@ float4 PSMain(VSOut i) : SV_Target {
   bool matNearest = (packedInfo & (1u << 22u)) != 0u;
   bool texAlphaBlend = (packedInfo & (1u << 23u)) != 0u;   // sprite: o alfa da textura entra no alfa de saida
   uint matFilter = matNearest ? 0u : i.texFilter;
+  uint packedSR = uint(floor(max(i.material.z, 0.0f) + 0.5f));   // bit0=recebe sombra, bits1..6=perfil SSS, bit7=preso ao recorte
   if (hasTex) {
+    if ((packedSR & 128u) != 0u) ClampToFrame(uv, duv1, duv2, tiling, i.uvXform.zw, i.texInfo.xy);
     float4 tex = SampleMat(AlbedoMap, uv, duv1, duv2, matFilter);
     albedo *= tex.rgb;
     texA = tex.a;
@@ -292,7 +311,6 @@ float4 PSMain(VSOut i) : SV_Target {
   if (i.normalInfo.y > 0.0f && i.baseColor.a * texA < i.normalInfo.y) discard;
   float metal = i.material.x;
   float rough = i.material.y;
-  uint packedSR = uint(floor(max(i.material.z, 0.0f) + 0.5f));
   float receive = float(packedSR & 1u);
   uint sssIdx = (packedSR >> 1u) & 63u;
   float3 N = normalize(i.normal);

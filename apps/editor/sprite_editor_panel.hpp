@@ -108,7 +108,7 @@ enum class Action : std::uint8_t {
   ImportImage, UseAssetImage,
   NewImage, NewWMinus, NewWPlus, NewHMinus, NewHPlus,   // Q-216: imagem nova (largura x altura) sem objeto Sprite
   PaintLine, PaintRect, ToggleShapeFill,
-  PivotAdd, PivotRemove, PivotMain, PivotRename,
+  PivotAdd, PivotRemove, PivotMain, PivotRename, AlphaApply,
   ClipNew, ClipDelete, ClipRename, ClipFpsMinus, ClipFpsPlus, ClipSpeedMinus, ClipSpeedPlus, ClipLoop,
   FrameAdd, FrameDup, FrameDel, FrameLeft, FrameRight, FrameDurMinus, FrameDurPlus,
   PreviewPlay, PreviewBack, PreviewFwd, ToggleOnion,
@@ -123,8 +123,8 @@ inline const std::vector<tool_shell::ToolSpec>& toolRegistry() {
   static const std::vector<tool_shell::ToolSpec> kTools = {
     // Topo: arquivo, desfazer/refazer, snap global
     {static_cast<int>(Action::ImportImage),     Z::Top,    "File",  "Import image", I(tool_icons::Icon::Import),   "Ctrl+I", K::File, true},
-    {static_cast<int>(Action::PaintSave),       Z::Top,    "File",  "Save PNG",   I(tool_icons::Icon::Save),       "Ctrl+S", K::File, true},
-    {static_cast<int>(Action::ExportJson),      Z::Top,    "File",  "Export",     I(tool_icons::Icon::Export),     "Ctrl+E", K::File, true},
+    {static_cast<int>(Action::PaintSave),       Z::Top,    "File",  "Save image", I(tool_icons::Icon::Save),       "Ctrl+S", K::File, true},
+    {static_cast<int>(Action::ExportJson),      Z::Top,    "File",  "Save sprite", I(tool_icons::Icon::Export),     "Ctrl+E", K::File, true},
     {static_cast<int>(Action::Undo),            Z::Top,    "Hist",  "Undo",       I(tool_icons::Icon::Undo),       "Ctrl+Z", K::Gizmo, true},
     {static_cast<int>(Action::Redo),            Z::Top,    "Hist",  "Redo",       I(tool_icons::Icon::Redo),       "Ctrl+Y", K::Gizmo, true},
     {static_cast<int>(Action::ToggleSnapPixel), Z::Top,    "Gizmo", "Snap",       I(tool_icons::Icon::Snap),       "G",      K::Gizmo, true},
@@ -856,7 +856,7 @@ private:
       }
       y += 26.f;
       if (visibleRow(y, 20.f)) {
-        smallButton(out, contentX, y, contentW * 0.48f, 20.f, "Rename", Action::BatchRename, false, v.hasSprite);
+        smallButton(out, contentX, y, contentW * 0.48f, 20.f, v.alphaMode ? "Apply" : "Rename", v.alphaMode ? Action::AlphaApply : Action::BatchRename, false, v.hasSprite);
         smallButton(out, contentX + contentW * 0.52f, y, contentW * 0.48f, 20.f, "All", Action::SelectAllSlices, false, v.hasSprite);
       }
       y += 24.f;

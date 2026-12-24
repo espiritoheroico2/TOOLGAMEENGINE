@@ -26,6 +26,7 @@ Render estável em várias APIs, editor utilizável e escala comprovada. O que n
 | [18 — Deformação de malha](18_ESTUDO_DEFORMACAO_DE_MALHA.md) | Deformação de malha como componente opcional por objeto, nunca nativo de toda malha (decisão de 24/12) | Estudo pronto (24/12), com microteste fora da engine; nada implementado. Faltam seis decisões do usuário |
 | [19 — Divisão e leis](19_PLANO_DIVISAO_E_LEIS.md) | Fatiar os arquivos gigantes e medir as leis; junta o 01 e o 03 | Plano escrito em 24/12; nada começou |
 | [20 — Ideias](20_IDEIAS_PROJECAO_E_SOMBRAS.md) | Efx Area (áreas de efeito) e sombra por SDF para lanternas e luzes pequenas | Só anotado, para discutir |
+| [21 — Jogos 2D](21_PLANO_JOGOS_2D_CANVAS_E_CAMADAS.md) | Sprite, animações num arquivo só, Canvas alinhado, trava por eixo, tela cheia e camadas na Hierarchy | Escrito em 24/12; em julgamento ([processo 027](../processos/027_PLANO_JOGOS_2D.md)) |
 
 Arquivados em 23/12, com aceite do usuário: [02](../finalizados/02_PLANO_GLOBAL_ILLUMINATION_DDGI_LIGHTPRISM.md), [07](../finalizados/07_ROTA_GEMINI_GI_SPRITE_ANIMACAO.md) e [15](../finalizados/15_PLANO_PASSES_DO_RENDERIZADOR.md).
 

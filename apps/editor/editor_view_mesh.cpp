@@ -425,6 +425,7 @@ editor::mesh_editor_panel::Requests lockedMeshRequests(Editor& ed, editor::mesh_
 // Pedidos do Mesh Editor: troca de modo, orbita, zoom, o X da moldura (fecha a janela e a flag) e a selecao por clique.
 // Clique sem Ctrl/Shift substitui a selecao; no vazio limpa; Ctrl/Shift alterna o elemento.
 void applyMeshRequests(Editor& ed, const editor::mesh_editor_panel::Requests& asked) {
+  if (asked.help) editor::openHelp("mesh_editor");
   const editor::mesh_editor_panel::Requests r = lockedMeshRequests(ed, asked);
   namespace mp = editor::mesh_editor_panel;
   namespace me = editor::mesh_edit;

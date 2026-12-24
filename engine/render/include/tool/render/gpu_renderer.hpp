@@ -286,7 +286,6 @@ inline const std::vector<rhi::ImmutableSampler>& pbrImmutableSamplers() {
 // Empacota forca do normal map (0..2) e alpha cutoff (0..1) em UM float exato (24 bits): forcaQ*1024 + cutoffQ, cada metade
 // 0..1023. Vai em InstanceGPU.fogParams[3] (sobra do layout de 160 B); o VS do pbr.hlsl desfaz (UnpackNormalCutoff).
 inline f32 packMaterialExtra(f32 normalStrength, f32 alphaCutoff) { return render::packMaterialExtra(normalStrength, alphaCutoff); }   // fonte unica em entity_manager.hpp
-inline f32 packShadowAndSss(bool receiveShadow, u8 sssProfileIdx = 0u) { return render::packShadowAndSss(receiveShadow, sssProfileIdx); }
 inline const std::vector<std::string>& pbrStorageNames() {
   static const std::vector<std::string> n = {"PointLightsBuffer", "SpotLightsBuffer", "LightGrid", "LightIndexList", "Instances", "SssProfiles"};
   return n;
@@ -4498,7 +4497,7 @@ private:
     inst.color[0] = d.mat.albedo.x; inst.color[1] = d.mat.albedo.y; inst.color[2] = d.mat.albedo.z; inst.color[3] = alpha;
     inst.metallic = d.mat.metallic; inst.roughness = d.mat.roughness;
     const u8 profIdx = sssSlot ? sssSlot : localSssProfileIdx(d.mat.localSss);
-    inst.receiveShadow = packShadowAndSss(d.mat.receiveShadow, profIdx);
+    inst.receiveShadow = render::packShadowAndSss(d.mat.receiveShadow, profIdx, d.mat.clampToRect);
     // Material avancado nas sobras do layout de 160 B: tiling xy em pad/texInfo.w, offset xy em emissive.w/fogColor.w,
     // forca do normal map + alpha cutoff empacotados em fogParams.w.
     inst.pad = d.mat.uvTiling[0];

@@ -18,7 +18,7 @@
 
 ## Problemas mais graves hoje
 
-1. **O commit `a0d1326` (23/12, 16:21) tem um defeito no Mesh Editor** (lei 85). Quem coordena tinha recolocado o defeito de propósito, para provar que o teste o pega, e o commit foi feito nesse intervalo. Depois de salvar a cena, o primeiro clique num ponto é ignorado; o autoteste falha em 3 verificações. A correção está em `mesh_edit_session.hpp`, no disco, e **precisa de um commit novo**.
+1. **Resolvido em 24/12: o commit `a0d1326` (23/12, 16:21) tem um defeito no Mesh Editor** (lei 85). Quem coordena tinha recolocado o defeito de propósito, para provar que o teste o pega, e o commit foi feito nesse intervalo. Depois de salvar a cena, o primeiro clique num ponto é ignorado; o autoteste falha em 3 verificações. A correção está em `mesh_edit_session.hpp` e entrou no commit `8fe18fb`. Só o `a0d1326`, sozinho, continua com o defeito.
 2. **Script preso obriga a fechar o editor** (leis 83 e 131). A cena é salva antes, mas o laço não é interrompido.
 3. **Arquivos gigantes** (leis 13 e 14). São a principal causa de uma correção abrir outro defeito.
 4. **Nada roda sozinho** (leis 29, 49, 50, 51, 53 e 58). Sem CI, uma regressão só aparece quando alguém executa os testes.
@@ -188,7 +188,7 @@ As datas são proposta, com folga, e dependem do aceite do usuário.
 
 | Lei | Enunciado | Situação | Evidência |
 |---:|---|---|---|
-| 85 | O main branch deve estar sempre compilável e com selftest verde. | Parcial | O commit `a0d1326` falha em 3 verificações do Mesh Editor (problema 1). A correção está no disco, sem commit. Os commits de 22/12 depois das 21:34 não foram testados sozinhos |
+| 85 | O main branch deve estar sempre compilável e com selftest verde. | Parcial | O commit `a0d1326` falha em 3 verificações do Mesh Editor (problema 1); corrigido no `8fe18fb`. Os commits de 22/12 depois das 21:34 não foram testados sozinhos |
 | 86 | Commits devem ser atômicos e com mensagens claras (o quê + porquê). | Não cumpre | Commits grandes, com mensagens como "att novas correções". O usuário faz os commits; o agente propõe a mensagem |
 | 87 | Use Conventional Commits ou um padrão equivalente. | Não cumpre | Sem padrão de mensagem |
 | 88 | Crie tags de versão semântica (mesmo que ainda seja 1.x). | Parcial | Tags `beta` e `beta1.0`, fora do padrão semântico |

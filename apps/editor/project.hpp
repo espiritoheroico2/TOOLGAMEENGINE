@@ -17,6 +17,7 @@
 #include "tool/assets/import.hpp"
 #include "tool/assets/model_cache.hpp"
 #include "tool/audio/audio.hpp"
+#include "tool/render/alpha_fill.hpp"
 #include "tool/render/postfx.hpp"
 #include "tool/render/lighting.hpp"
 
@@ -54,7 +55,7 @@ inline AssetKind kindOf(const fs::path& p, bool isDir) {
   if (isDir) return AssetKind::Folder;
   const std::string e = lowerExt(p);
   if (p.filename().string().size() > 11 && p.filename().string().rfind(".scene.json") == p.filename().string().size() - 11) return AssetKind::Scene;
-  if (tool::assets::isModelExtension(e)) return AssetKind::Model;
+  if (tool::assets::isModelExtension(p.filename().string())) return AssetKind::Model;
   if (tool::isAudioExtension(e)) return AssetKind::Audio;
   if (e == ".png" || e == ".jpg" || e == ".jpeg" || e == ".bmp" || e == ".tga" || e == ".dds") return AssetKind::Image;
   if (e == ".txt" || e == ".json" || e == ".md" || e == ".hlsl" || e == ".glsl" || e == ".csv" || e == ".ini" || e == ".lua" || e == ".js") return AssetKind::Text;
@@ -467,6 +468,7 @@ private:
   bool readTexture(const std::string& rel, const fs::path& path, tool::Texture& t, std::string* err) {
     if (texture_cache::load(path, texMode_, t)) return true;
     if (!loadImageFile(path.string(), t, err)) return false;
+    tool::render::fillHiddenColor(t.rgba, t.w, t.h);   // a pintura do Sprite Editor le o arquivo direto, sem isto
     if (texMode_ != texture_cache::Mode::Off && texture_cache::eligible(t)) compressor_.enqueue(rel, path, texMode_, t.id);
     return true;
   }
@@ -967,6 +969,23 @@ inline bool readTextFile(const fs::path& p, std::string& out, size_t maxBytes = 
   std::stringstream ss; ss << f.rdbuf(); out = ss.str(); return true;
 }
 
+// Limite de uma cena, igual para ler e gravar: o que o editor grava ele tem de conseguir abrir.
+inline constexpr size_t kMaxSceneBytes = 128u << 20;
+inline std::optional<tool::Json> readSceneJson(const fs::path& p, std::string* err = nullptr) {
+  std::string text;
+  if (!readTextFile(p, text, kMaxSceneBytes)) { if (err) *err = "cannot read scene '" + p.filename().string() + "'"; return std::nullopt; }
+  auto j = tool::Json::parse(text, tool::Json::Limits{64, kMaxSceneBytes});
+  if (j && j->isObject()) return j;
+  if (err) *err = "scene file is not valid JSON";
+  return std::nullopt;
+}
+// Grande demais nao grava: o arquivo anterior fica como esta.
+inline bool writeSceneText(const fs::path& p, const std::string& text, size_t maxBytes = kMaxSceneBytes) {
+  if (text.size() <= maxBytes) return writeTextFile(p, text);
+  tool::debug().report("TOOL-E008", tool::Severity::Error, "scene too large to save: " + p.string() + " (" + std::to_string(text.size() >> 20) + " MB, limit " + std::to_string(maxBytes >> 20) + " MB)");
+  return false;
+}
+
 // Skybox -> JSON (image0..5 e solid0..3, onde solid3 e o alfa).
 inline tool::Json saveSkybox(const SkyboxSettings& s) {
   tool::Json o = tool::Json::object();
@@ -1037,17 +1056,17 @@ inline tool::Json sceneFileHeader(const SceneFile& info) {
   return j;
 }
 
-// Cena completa a partir das entidades ja serializadas (instantaneo do Play).
+// Texto completo da cena, com as entidades ja serializadas (as de agora ou as do instantaneo do Play). O mesmo para todos.
 inline std::string sceneFileText(const SceneFile& info, const std::string& entities) {
-  std::string t = sceneFileHeader(info).dump();
-  t.back() = ',';   // troca o "}" final
-  return t + "\"entities\":" + entities + "}";
+  tool::Json j = sceneFileHeader(info);
+  j.set("entities", tool::Json());
+  static constexpr std::string_view kSlot = "\"entities\":null";   // aspas dentro de um texto saem com barra: so casa com o campo
+  std::string t = j.dump();
+  return t.replace(t.find(kSlot) + kSlot.size() - 4, 4, entities);
 }
 
 inline bool saveSceneFile(const Project& proj, tool::Scene& sc, const SceneFile& info) {
-  tool::Json j = sceneFileHeader(info);
-  j.set("entities", saveAllEntities(sc));
-  return writeTextFile(proj.scenePath(info.name), j.dump());
+  return writeSceneText(proj.scenePath(info.name), sceneFileText(info, saveAllEntities(sc).dump()));
 }
 
 // Apaga TODOS os objetos da cena atual (usado ao trocar de cena).
@@ -1061,10 +1080,8 @@ inline void clearScene(tool::Scene& sc, bool keepTransient = false) {
 
 // Carrega uma cena: valida a versao do schema antes de limpar a atual, migra v1->v2 se necessario e recria as entidades.
 inline bool loadSceneFile(const Project& proj, tool::Scene& sc, const std::string& name, SceneFile& info, std::string* err = nullptr) {
-  std::string text;
-  if (!readTextFile(proj.scenePath(name), text)) { if (err) *err = "cannot read scene '" + name + "'"; return false; }
-  auto j = tool::Json::parse(text);
-  if (!j || !j->isObject()) { if (err) *err = "scene file is not valid JSON"; return false; }
+  auto j = readSceneJson(proj.scenePath(name), err);
+  if (!j) return false;
   int version = 1;
   if (j->has("version")) {
     const tool::Json& vj = (*j)["version"];
@@ -1095,7 +1112,6 @@ inline bool loadSceneFile(const Project& proj, tool::Scene& sc, const std::strin
   if (j->has("render")) info.render = loadRenderSettings((*j)["render"]);
   if (j->has("physics")) info.physics = loadPhysicsSettings((*j)["physics"]);
   info.narrative = (*j)["narrative"].asString(); info.script = (*j)["script"].asString();
-  if (info.narrative.size() > 160 || info.script.size() > 160) { info.narrative.clear(); info.script.clear(); } // entrada nao confiavel
   info.presetPath = (*j)["presetPath"].asString();   // chave ausente (cena antiga) = vazio = padrao do jogo
   info.twoD = (*j)["sceneType"].asString() == "2d";   // chave ausente (cena antiga) = 3D
   // Cor de fundo: se a chave existe, le; senao, cena 2D antiga recebe branco (o padrao novo) e 3D mantem a cor escura.

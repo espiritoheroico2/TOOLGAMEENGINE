@@ -2,7 +2,7 @@
 
 Registro mantido por quem coordena. O Juiz lê e não edita. As regras do cargo estão em [`.claude/agents/juiz.md`](../../.claude/agents/juiz.md).
 
-**Titular:** Juiz (modelo Haiku), empossado em 23/12/2026. **Nível atual: 3.** Processos seguidos sem erro que mude a sentença: 7.
+**Titular:** Juiz (modelo Haiku), empossado em 23/12/2026. **Nível atual: 3.** Processos seguidos sem erro que mude a sentença: 8.
 
 | Processo | Réu | Sentença | Conferência | Erros provados | Nível depois |
 |---|---|---|---|---|---|
@@ -16,3 +16,4 @@ Registro mantido por quem coordena. O Juiz lê e não edita. As regras do cargo 
 | [007](007_LIGHT_PRISM.md) | Light Prism | **REPROVADO**; plano REPROVADO | Achou um defeito que os autos não citavam (limite de luzes com duas vistas), confirmado por leitura. Achou a causa de um dos dois testes vermelhos | Um engano, sem perda de nível: criou um arquivo temporário contra a instrução e avisou | 3 |
 | [008](008_EDITOR_ABRIR_SALVAR_DESFAZER.md) | Editor: abrir, salvar, desfazer e sair | **REPROVADO**; plano REPROVADO | Tudo que foi conferido procede. Achou a pior falha do processo (trocar de projeto grava a cena antiga no novo) e provou que uma defesa dos autos era falsa. Sete defeitos corrigidos no mesmo dia, dois abertos | Nenhum | 3 |
 | [009](009_EDITOR_PLAY.md) | Editor: o Play | **REPROVADO**; plano REPROVADO | Quatro defeitos novos confirmados por leitura | Um engano, sem perda de nível: disse que juntas de objeto destruído ficam no mundo, e a Newtoon as remove. Estava marcado como suspeita e não muda a sentença | 3 |
+| [027](027_PLANO_JOGOS_2D.md) | Plano 21: jogos 2D, Canvas e camadas | Reprovado quatro vezes; **lote 1 APROVADO** na quinta | 13 das 14 lacunas procedem; uma, em parte. A melhor: a lei 2, que mudou a ordem do plano | Um engano, sem perda de nível: M15 leu `label` como campo | 3 |

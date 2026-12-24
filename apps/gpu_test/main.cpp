@@ -480,7 +480,7 @@ int main(int argc, char** argv) {
   }
   auto flatRig = aoRigFor(false);
   gpu_checks::TopView topView{gpu, *dev, *flatRig};
-  const bool spriteOk = gpu_checks::spriteKeepsTexture(topView);
+  const bool spriteOk = gpu_checks::spriteKeepsTexture(topView) && gpu_checks::spriteEdgeStaysClean(topView);
   const bool emTexOk = gpu_checks::newEntityManagerKeepsItsTexture(topView);
   const bool brokenOk = gpu_checks::brokenTextureWarnsOnce(topView) && gpu_checks::objectMemoryIsExact(topView) && gpu_checks::nativeBlocksKeepColor(topView) && gpu_checks::mirrorKeepsAmbient(topView);
   const bool ok = brokenOk && spriteOk && emTexOk && shadowOk && pointOk && aoOk && emOk && brightOk && trOk && gCount > 2000 && iou > 0.85 && texOk && filterNearOk && filterMipOk && filterSeamOk && manyDrawsOk && debug().count(Severity::Error) == 0;

@@ -4,6 +4,7 @@
 // ambiente em SH9. O tonemap e ACES + sRGB, igual ao caminho GPU.
 #pragma once
 #include "tool/render/lighting.hpp"
+#include "tool/render/soft_sampling.hpp"
 #include "tool/render/texture.hpp"
 #include "tool/render/frustum_cull.hpp"
 #include "tool/core/parallel.hpp"
@@ -215,7 +216,7 @@ struct Material { Vec3 albedo{0.8f, 0.8f, 0.8f}; f32 roughness = 0.5f; f32 metal
   f32 uvOffset[2] = {0.f, 0.f};            // deslocamento da UV
   f32 alphaCutoff = 0.f;                   // 0..1; > 0 descarta pixels com alfa menor (so passe Alpha)
   bool doubleSided = false;                // true: pipeline sem cull de faces
-  bool textureNearest = false;             // true: forca Nearest no material (pixel art / sprites)
+  bool textureNearest = false, clampToRect = false;   // Nearest forcado (pixel art); clampToRect: a leitura nao sai do recorte (sprites)
   u8 shaderMode = 0;                       // 0=pbr, 1=unlit, 2=glossy, 3=reflective, 4=hologram, 5=toon, 6=emissive
   f32 clearcoat = 0.f;                     // 0..1: verniz especular dieletrico estilo Blender Principled BSDF
   f32 transmission = 0.f;                  // 0..1: transmissao/vidro com reflexo Fresnel estilo Blender Principled BSDF
@@ -777,9 +778,7 @@ private:
         if (mat.albedoMap && mat.albedoMap->valid()) { // textura: aplica uvTiling/uvOffset (fallback 1 como pbr.hlsl) e alfa
           const f32 uu = (t.uv[0][0] * p0 + t.uv[1][0] * p1 + t.uv[2][0] * p2) * inv;
           const f32 vv = (t.uv[0][1] * p0 + t.uv[1][1] * p1 + t.uv[2][1] * p2) * inv;
-          const f32 tx = std::fabs(mat.uvTiling[0]) > 1e-6f ? mat.uvTiling[0] : 1.f;
-          const f32 ty = std::fabs(mat.uvTiling[1]) > 1e-6f ? mat.uvTiling[1] : 1.f;
-          u8 px[4]; mat.albedoMap->texel(uu * tx + mat.uvOffset[0], vv * ty + mat.uvOffset[1], px);
+          u8 px[4]; render::sampleAlbedo(mat, uu, vv, px);
           f32 alpha = mat.opacity;
           if (mat.alphaBlend) alpha *= static_cast<f32>(px[3]) / 255.f;
           if (mat.alphaCutoff > 0.f && alpha < mat.alphaCutoff) continue;

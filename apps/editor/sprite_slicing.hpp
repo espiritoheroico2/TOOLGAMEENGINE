@@ -17,6 +17,29 @@
 #include <utility>
 #include <vector>
 
+// Tipos do clipe (o resto esta em sprite_anim.hpp): aqui porque o historico da folha guarda recortes E clipes.
+namespace editor::sprite_anim {
+
+enum class LoopMode : std::uint8_t { Loop = 0, Once = 1, PingPong = 2 };
+
+// Um quadro do clipe: o recorte da folha e uma duracao propria (s). duration <= 0 = usa 1/fps do clipe.
+struct Frame {
+  int slice = 0;
+  float duration = 0.f;
+  bool operator==(const Frame& o) const = default;
+};
+
+struct Clip {
+  std::string name = "Clip";
+  float fps = 12.f;     // quadros por segundo (1..120)
+  float speed = 1.f;    // multiplica o tempo (0..8)
+  LoopMode loop = LoopMode::Loop;
+  std::vector<Frame> frames;
+  bool operator==(const Clip& o) const = default;
+};
+
+}  // namespace editor::sprite_anim
+
 namespace editor::sprite_slicing {
 
 using ::editor::json_text::jsonEscape;
@@ -369,22 +392,45 @@ struct SpriteSheetDoc {
   int activeIndex = -1;
   bool snapPixel = true;
   bool pivotInPixels = false;
-  tool_shell::UndoStack<std::vector<SpriteSlice>> history{64};
+  std::vector<sprite_anim::Clip> clips;   // unico dono dos clipes do sprite em edicao
+  struct Step {   // um passo do historico
+    std::vector<SpriteSlice> slices;
+    std::vector<sprite_anim::Clip> clips;
+    int texW = 0, texH = 0;
+  };
+  tool_shell::UndoStack<Step> history{64};
 
-  void pushUndo() { history.push(slices); }
+  [[nodiscard]] Step step() const { return {slices, clips, texW, texH}; }
+  void pushUndo() { history.push(step()); }
+  // Depois de mexer nos clipes: se mudou, o estado de antes vira um passo do historico.
+  bool commitClips(std::vector<sprite_anim::Clip> before) {
+    if (before == clips) return false;
+    history.push({slices, std::move(before), texW, texH});
+    return true;
+  }
   [[nodiscard]] bool canUndo() const { return history.canUndo(); }
   [[nodiscard]] bool canRedo() const { return history.canRedo(); }
 
   bool undo() {
-    if (!history.undo(slices)) return false;
-    clampActive();
+    Step s = step();
+    if (!history.undo(s)) return false;
+    apply(std::move(s));
     return true;
   }
 
   bool redo() {
-    if (!history.redo(slices)) return false;
-    clampActive();
+    Step s = step();
+    if (!history.redo(s)) return false;
+    apply(std::move(s));
     return true;
+  }
+
+  void apply(Step&& s) {
+    slices = std::move(s.slices);
+    clips = std::move(s.clips);
+    texW = s.texW;
+    texH = s.texH;
+    clampActive();
   }
 
   void clampActive() {
@@ -392,21 +438,79 @@ struct SpriteSheetDoc {
     else activeIndex = std::clamp(activeIndex, 0, static_cast<int>(slices.size()) - 1);
   }
 
-  // Substitui a lista de recortes a partir de retangulos (grade ou alfa) registrando undo.
-  void setFromRects(const std::vector<Rect>& rects, const std::string& prefix = "sprite") {
+  // Substitui a lista de recortes (grade ou alfa). Recorte igual (mesmo retangulo) mantem nome, pivos e colisor; sem
+  // igual, vale o de mesmo indice se a contagem nao mudou. Os quadros dos clipes acompanham; devolve quantos sairam.
+  int setFromRects(const std::vector<Rect>& rects, const std::string& prefix = "sprite") {
     pushUndo();
-    slices.clear();
-    slices.reserve(rects.size());
-    for (std::size_t i = 0; i < rects.size(); ++i) {
-      SpriteSlice s;
-      s.rect = rects[i];
-      char num[16];
-      std::snprintf(num, sizeof(num), "_%02zu", i + 1);
-      s.name = prefix + num;
-      slices.push_back(std::move(s));
+    const std::vector<SpriteSlice> old = std::move(slices);
+    std::vector<int> from(rects.size(), -1), to(old.size(), -1);
+    const auto pair = [&](std::size_t j, std::size_t i) { from[j] = static_cast<int>(i); to[i] = static_cast<int>(j); };
+    for (std::size_t j = 0; j < rects.size(); ++j)
+      for (std::size_t i = 0; i < old.size(); ++i)
+        if (to[i] < 0 && old[i].rect == rects[j]) { pair(j, i); break; }
+    if (old.size() == rects.size())
+      for (std::size_t j = 0; j < rects.size(); ++j)
+        if (from[j] < 0 && to[j] < 0) pair(j, j);
+    slices.assign(rects.size(), {});
+    for (std::size_t j = 0; j < rects.size(); ++j) {
+      if (from[j] >= 0) slices[j] = old[static_cast<std::size_t>(from[j])];
+      slices[j].rect = rects[j];
+      slices[j].selected = false;
+    }
+    int n = 0;
+    for (std::size_t j = 0; j < rects.size(); ++j) {
+      if (from[j] >= 0) continue;
+      const auto taken = [&](const std::string& name) {
+        for (const auto& s : slices) if (s.name == name) return true;
+        return false;
+      };
+      std::string name;
+      do {
+        char num[16];
+        std::snprintf(num, sizeof(num), "_%02d", ++n);
+        name = prefix + num;
+      } while (taken(name));
+      slices[j].name = name;
+    }
+    int removed = 0;
+    for (auto& c : clips) {
+      std::vector<sprite_anim::Frame> kept;
+      for (auto f : c.frames) {
+        if (f.slice < 0 || f.slice >= static_cast<int>(to.size()) || to[static_cast<std::size_t>(f.slice)] < 0) { ++removed; continue; }
+        f.slice = to[static_cast<std::size_t>(f.slice)];
+        kept.push_back(f);
+      }
+      c.frames = std::move(kept);
     }
     activeIndex = slices.empty() ? -1 : 0;
     if (activeIndex >= 0) slices[0].selected = true;
+    return removed;
+  }
+
+  // Imagem redimensionada: recortes e colisores acompanham (pivos sao normalizados). Sem passo proprio no historico.
+  void resizeImage(int w, int h) {
+    if (w <= 0 || h <= 0 || texW <= 0 || texH <= 0 || (w == texW && h == texH)) return;
+    const float sx = static_cast<float>(w) / static_cast<float>(texW), sy = static_cast<float>(h) / static_cast<float>(texH);
+    const auto at = [](int v, float k) { return static_cast<int>(std::lround(static_cast<float>(v) * k)); };
+    for (auto& s : slices) {
+      const Rect r = s.rect;
+      s.rect = snapRectToPixel(static_cast<float>(r.x) * sx, static_cast<float>(r.y) * sy,
+                               static_cast<float>(at(r.x + r.w, sx) - at(r.x, sx)), static_cast<float>(at(r.y + r.h, sy) - at(r.y, sy)), w, h);
+      s.collider.offsetX *= sx;
+      s.collider.offsetY *= sy;
+      s.collider.width *= sx;
+      s.collider.height *= sy;
+      s.collider.radius *= std::min(sx, sy);
+    }
+    texW = w;
+    texH = h;
+  }
+
+  // Escolhe o recorte com este retangulo (clique numa regiao do modo Alfa).
+  bool selectRect(const Rect& r) {
+    for (std::size_t i = 0; i < slices.size(); ++i)
+      if (slices[i].rect == r) { selectIndex(static_cast<int>(i), false, false); return true; }
+    return false;
   }
 
   // Selecao simples ou multipla (Ctrl alterna, Shift seleciona faixa) (#1 e #2).

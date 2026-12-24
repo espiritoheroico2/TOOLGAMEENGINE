@@ -14,6 +14,8 @@
 - **Cópia de material** não grava mais no original (BUG-292). O nome do material passa a ser sempre o nome do arquivo.
 - **Salvar com o Play ligado**, ou fechar o editor durante o Play, grava a cena de antes do Play (BUG-293). Cena salva assim em versões anteriores pode ter ficado com rodas soltas ou objetos fora do lugar; o editor não conserta isso sozinho.
 - **Desfazer** não se esvazia mais em cena grande (BUG-294).
+- **Exemplo de jogo 2D** em [`samples/Plataforma2D`](../../samples/Plataforma2D/LEIA-ME.md): plataforma com câmera 2D, HUD no Canvas, moedas, inimigos, vidas, tempo e telas de fim. Feito só com sprites, corpos 2D, scripts e Narrative.
+- **Física 2D:** "travar rotação" agora trava mesmo em contato (BUG-315); o personagem do exemplo tombava. Achados e ainda abertos: demora do primeiro Play (BUG-316) e linha na borda do sprite (BUG-317).
 - **Abrir outro projeto** não grava mais a cena antiga dentro do novo (BUG-295).
 - **Cena que não abre** nunca é trocada pela cena padrão (BUG-296); se nenhuma abrir, o editor cria `Main_2`.
 - **Se salvar falhar**, trocar de cena ou de projeto para, com o erro `TOOL-E007` e o caminho (BUG-297). Ao fechar o editor isso ainda não vale (BUG-298).

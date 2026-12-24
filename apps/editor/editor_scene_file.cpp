@@ -11,7 +11,7 @@ bool Editor::saveScene() {
   ensureSceneCode(); openSceneNarrative();
   if (!sceneInfo.narrative.empty() && narrative.path() == project.resolve(sceneInfo.narrative).string()) narrative.save();
   // No Play os objetos estao onde o jogo os deixou, e rodas e corpos estao soltos do pai: grava a cena de antes do Play.
-  const bool written = playing && play.hasSnapshot ? writeTextFile(project.scenePath(sceneInfo.name), sceneFileText(sceneInfo, play.snapshot))
+  const bool written = playing && play.hasSnapshot ? writeSceneText(project.scenePath(sceneInfo.name), sceneFileText(sceneInfo, play.snapshot))
                                                    : saveSceneFile(project, scene, sceneInfo);
   const bool ok = written && meshOk;
   if (!written) {

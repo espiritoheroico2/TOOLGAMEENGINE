@@ -260,7 +260,7 @@ Tudo marcado antes de qualquer código:
 
 - [ ] Mesh Editor revisado pelo juiz; defeito de malha quebrada corrigido, com teste (leis 2 e 47). A conformidade de 23/12 não lista bug crítico aberto, mas esse relato é de possível perda de dados.
 - [ ] OpenGL fechado (lei 61). Em `CONFORMIDADE_LEIS.md` está "Parcial": sem tempo de GPU e com cerca de metade do FPS do Vulkan.
-- [ ] Passes do renderizador (plano 15): compilados, testados e no commit `a0d1326`. Falta o commit que corrige o Mesh Editor.
+- [ ] Passes do renderizador (plano 15): compilados, testados e no commit `a0d1326`; o defeito do Mesh Editor que ele levou foi corrigido no `8fe18fb`.
 - [ ] Decisões D1 a D6 respondidas; D7 a D10 antes de ER e EG.
 - [ ] Pilar declarado por etapa (lei 4). **[inferência]** E2 a E4: editor utilizável e escala.
 - [ ] E0 medido.

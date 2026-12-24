@@ -56,6 +56,7 @@ struct Shape {
   bool middle = false;   // texto: a/y e o centro vertical da linha (a altura medida da fonte), nao o topo
   float wrap = 0.f;      // texto: largura de quebra de linha em pixels (0 = sem quebra); linhas nascem no pintor
   // Image: a/b = retangulo, text = caminho absoluto do arquivo, color = tinta (branco = imagem como esta).
+  float alignX = 0.f, alignY = 0.f;   // texto: fracao da largura e da altura medidas que fica antes de `a` (0.5 = meio, 1 = fim)
   bool fit = false;      // Image: true = mantem a proporcao da imagem dentro do retangulo (centrada, sobra nas bordas)
 };
 
@@ -92,6 +93,12 @@ public:
   // Texto com quebra de linha por palavras em `wrap` pixels (wrap <= 0 = sem quebra). Cada linha sobe a altura da fonte.
   void textWrapped(Pixel at, std::string s, float size, Color col, float wrap, bool centered = false) {
     add({ShapeKind::Text, at, {}, {}, 0.f, 0.f, 0.f, size, centered, col, std::move(s), 0, false, wrap});
+  }
+  // Texto ancorado por fracao da medida (ver canvas_text_place.hpp). maxWidth corta com "..."; wrap quebra em linhas.
+  void textAligned(Pixel at, std::string s, float size, Color col, float ax, float ay, float maxWidth, float wrap) {
+    Shape t{ShapeKind::Text, at, {}, {}, maxWidth, 0.f, 0.f, size, false, col, std::move(s), 0, false, wrap};
+    t.alignX = ax; t.alignY = ay;
+    add(std::move(t));
   }
   // Imagem do projeto esticada em (a, b); `path` e o caminho absoluto do arquivo PNG/JPEG, tint multiplica a cor.
   // fit = true: o pintor encaixa a imagem no retangulo mantendo a proporcao (sem esticar).

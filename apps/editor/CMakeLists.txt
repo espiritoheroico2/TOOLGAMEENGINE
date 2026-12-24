@@ -83,6 +83,12 @@ if(TOOL_WITH_SPRITEUI)
   target_compile_definitions(editor_sui_text_cache_tests PRIVATE EDITOR_FONT_PATH="${CMAKE_SOURCE_DIR}/assets/fonts/Xmind-Regular.ttf")
   target_link_libraries(editor_sui_text_cache_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
   add_test(NAME Editor.SuiTextCache COMMAND editor_sui_text_cache_tests)
+  # Texto na caixa de um elemento do Canvas (meio, margem, cena antiga). Sem janela.
+  add_executable(editor_canvas_text_place_tests tests/test_canvas_text_place.cpp)
+  target_include_directories(editor_canvas_text_place_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_compile_definitions(editor_canvas_text_place_tests PRIVATE EDITOR_FONT_PATH="${CMAKE_SOURCE_DIR}/assets/fonts/Xmind-Regular.ttf")
+  target_link_libraries(editor_canvas_text_place_tests PRIVATE SDL3::SDL3-static SpriteUi::SpriteUI SpriteUi::TextStb tool_editor_engine)
+  add_test(NAME Editor.CanvasTextPlace COMMAND editor_canvas_text_place_tests)
 
   # Secao Tags do Inspector (inspector_panel.hpp): entra no bloco e ocupa altura. Sem janela.
   add_executable(editor_inspector_tags_tests tests/test_inspector_tags.cpp)

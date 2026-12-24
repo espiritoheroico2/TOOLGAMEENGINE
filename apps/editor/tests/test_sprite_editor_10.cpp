@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <vector>
 
 namespace {
@@ -26,6 +27,23 @@ namespace sp = editor::sprite_paint;
 } // namespace
 
 int main() {
+  {   // sprite_paint_refuses_silent_overwrite (BUG-045)
+    const std::string file = (std::filesystem::temp_directory_path() / "tool_sprite_paint_test.png").string();
+    const std::vector<std::uint8_t> px(16, 255);
+    sp::State painted;
+    sp::begin(painted, "p.png", 2, 2, px);
+    Check(sp::saveImage(painted, file) == sp::SaveResult::Ok, "primeira gravacao passa");
+    painted.disk = sp::fileStamp(file);
+    sp::State other;
+    sp::begin(other, "p.png", 4, 4, std::vector<std::uint8_t>(64, 7));
+    sp::savePng(file, other);   // outro programa grava por fora
+    const auto outside = sp::fileStamp(file);
+    Check(sp::saveImage(painted, file) == sp::SaveResult::Changed && sp::fileStamp(file) == outside, "sprite_paint_refuses_silent_overwrite");
+    Check(sp::saveImage(painted, file) == sp::SaveResult::Ok && sp::fileStamp(file) != outside, "pedir de novo confirma");
+    Check(sp::saveImage(painted, file) == sp::SaveResult::Ok, "depois de gravar nao pergunta mais");
+    std::error_code ec;
+    std::filesystem::remove(file, ec);
+  }
   // 1) Fatiamento por celula, cols/rows, offset/padding, selecao, duplicar, mover, nomear e Undo/Redo.
   {
     const auto byCell = ss::sliceByCellSize(64, 32, 16, 16, 0, 0, 0, 0);

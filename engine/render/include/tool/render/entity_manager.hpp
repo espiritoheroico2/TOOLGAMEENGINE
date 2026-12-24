@@ -112,11 +112,12 @@ inline void setProxyReflectionBits(ProxyParams& p, u32 reflBits) {
   const u32 keep = v & (((1u << kProxyReflShift) - 1u) | kProxySspBit | kProxyNearestBit | kProxyTexAlphaBit);
   p.texInfo[2] = static_cast<f32>(keep | ((reflBits & 3u) << kProxyReflShift));
 }
-// Empacota receiveShadow (bit 0) + sssProfileIdx (bits 1..6, 0..63) num float exato (7 bits < 24b mantissa).
+// Empacota receiveShadow (bit 0) + sssProfileIdx (bits 1..6, 0..63) + clampToRect (bit 7) num float exato (8 bits < 24b mantissa).
 // Com sssProfileIdx == 0 devolve exatamente 0.0f ou 1.0f (mantem pbr.hlsl intacto ate Wave 3D ligar SssProfiles).
-inline f32 packShadowAndSss(bool receiveShadow, u8 sssProfileIdx = 0u) {
+inline constexpr u32 kClampToRectBit = 1u << 7;   // a leitura da textura nao sai do recorte do sprite
+inline f32 packShadowAndSss(bool receiveShadow, u8 sssProfileIdx = 0u, bool clampToRect = false) {
   const u32 idx = static_cast<u32>(sssProfileIdx) & 63u;
-  return static_cast<f32>((receiveShadow ? 1u : 0u) | (idx << 1u));
+  return static_cast<f32>((receiveShadow ? 1u : 0u) | (idx << 1u) | (clampToRect ? kClampToRectBit : 0u));
 }
 inline u8 unpackSssProfile(f32 packed) {
   const u32 v = static_cast<u32>(std::max(packed, 0.f) + 0.5f);
@@ -126,8 +127,9 @@ inline bool unpackReceiveShadow(f32 packed) {
   const u32 v = static_cast<u32>(std::max(packed, 0.f) + 0.5f);
   return (v & 1u) != 0u;
 }
+inline bool unpackClampToRect(f32 packed) { return (static_cast<u32>(std::max(packed, 0.f) + 0.5f) & kClampToRectBit) != 0u; }
 inline void setProxySssProfile(ProxyParams& p, bool receiveShadow, u8 sssProfileIdx) {
-  p.receiveShadow = packShadowAndSss(receiveShadow, sssProfileIdx);
+  p.receiveShadow = packShadowAndSss(receiveShadow, sssProfileIdx, unpackClampToRect(p.receiveShadow));
 }
 // Textura de albedo/normal utilizavel (carregada e valida): a mesma regra do GpuRenderer::textureFor.
 inline bool textureUsable(const Texture* t) { return t && t->valid() && t->id != 0; }
@@ -137,7 +139,7 @@ inline bool textureUsable(const Texture* t) { return t && t->valid() && t->id !=
 inline ProxyParams makeProxyParams(const Material& m, f32 alpha = 1.f) {
   ProxyParams p;
   p.color[0] = m.albedo.x; p.color[1] = m.albedo.y; p.color[2] = m.albedo.z; p.color[3] = alpha;
-  p.metallic = m.metallic; p.roughness = m.roughness; p.receiveShadow = packShadowAndSss(m.receiveShadow, m.localSss.profileIdx);
+  p.metallic = m.metallic; p.roughness = m.roughness; p.receiveShadow = packShadowAndSss(m.receiveShadow, m.localSss.profileIdx, m.clampToRect);
   const bool tex = textureUsable(m.albedoMap), nrm = textureUsable(m.normalMap);
   p.texInfo[0] = tex ? static_cast<f32>(m.albedoMap->w) : 0.f; p.texInfo[1] = tex ? static_cast<f32>(m.albedoMap->h) : 0.f;
   p.texInfo[2] = packShaderInfo(tex, m.shaderMode, m.clearcoat, m.transmission, 3u, m.sspEnabled, m.textureNearest, m.alphaBlend);

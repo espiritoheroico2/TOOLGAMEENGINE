@@ -20,30 +20,12 @@ namespace editor::sprite_anim {
 
 namespace ss = editor::sprite_slicing;
 
-enum class LoopMode : std::uint8_t { Loop = 0, Once = 1, PingPong = 2 };
-
 inline const char* loopName(LoopMode m) {
   return m == LoopMode::Once ? "once" : m == LoopMode::PingPong ? "pingpong" : "loop";
 }
 inline LoopMode loopFromName(const std::string& s) {
   return s == "once" ? LoopMode::Once : s == "pingpong" ? LoopMode::PingPong : LoopMode::Loop;
 }
-
-// Um quadro do clipe: o recorte da folha e uma duracao propria (s). duration <= 0 = usa 1/fps do clipe.
-struct Frame {
-  int slice = 0;
-  float duration = 0.f;
-  bool operator==(const Frame& o) const = default;
-};
-
-struct Clip {
-  std::string name = "Clip";
-  float fps = 12.f;     // quadros por segundo (1..120)
-  float speed = 1.f;    // multiplica o tempo (0..8)
-  LoopMode loop = LoopMode::Loop;
-  std::vector<Frame> frames;
-  bool operator==(const Clip& o) const = default;
-};
 
 // Duracao (s) do quadro `i` da fila.
 inline float frameSeconds(const Clip& c, std::size_t i) {

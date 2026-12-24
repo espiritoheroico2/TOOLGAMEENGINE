@@ -34,6 +34,12 @@ int frameRegionOf(const ed_::SpriteRenderer& sp, const tool::Texture& t) {
   return -1;
 }
 
+bool writeSpriteDoc(const std::filesystem::path& file, const std::string& text) { return ed_::writeTextFile(file, text); }
+// Grava o que mudou no documento aberto; `force` nao espera soltar o mouse (troca de imagem, botao Save sprite).
+bool flushSpriteDoc(Editor& ed, bool force = false) {
+  return editor::sprite_doc::flush(ed.spriteDoc, ed.spriteSheet, SDL_GetMouseState(nullptr, nullptr) != 0, writeSpriteDoc, force);
+}
+
 // Q-216: imagem em edicao no Sprite Editor: a do Sprite selecionado ou, sem Sprite, o documento proprio (spriteFreeImage).
 std::string spriteDocRel(Editor& ed) {
   const tool::Entity sel = ed.selected;
@@ -54,9 +60,12 @@ bool loadSpritePaintSource(Editor& ed, const std::string& rel, const std::string
   if (failedRel == rel && std::chrono::steady_clock::now() - failedAt < std::chrono::seconds(1)) return false;
   tool::Texture t;
   std::string err;
+  const auto stamp = editor::sprite_paint::fileStamp(full);   // antes de ler: mudanca no meio tambem e percebida
   if (!editor::loadImageFile(full, t, &err) || !t.hasRgba()) { failedRel = rel; failedAt = std::chrono::steady_clock::now(); return false; }
   failedRel.clear();
-  return editor::sprite_paint::begin(ed.spritePaint, rel, static_cast<int>(t.w), static_cast<int>(t.h), t.rgba);
+  if (!editor::sprite_paint::begin(ed.spritePaint, rel, static_cast<int>(t.w), static_cast<int>(t.h), t.rgba)) return false;
+  ed.spritePaint.disk = stamp;
+  return true;
 }
 
 // Sprite Editor (plano 43, escopo 7): a imagem do sprite selecionado com a grade da folha. A imagem vem do cache de
@@ -92,14 +101,15 @@ void drawSpriteSui(Editor& ed, SDL_Renderer* sdl) {
   v.shapeX0 = ed.spritePaint.shapeX0; v.shapeY0 = ed.spritePaint.shapeY0; v.shapeX1 = ed.spritePaint.shapeX1; v.shapeY1 = ed.spritePaint.shapeY1;
   for (auto& sl : ed.spriteSheet.slices) editor::sprite_slicing::normalizePivots(sl);   // o principal segue pivotX/pivotY
   v.activePivot = ed.spriteActivePivot;
-  v.clips = &ed.spriteClips;
-  if (ed.spriteClip >= static_cast<int>(ed.spriteClips.size())) ed.spriteClip = static_cast<int>(ed.spriteClips.size()) - 1;
+  auto& clips = ed.spriteSheet.clips;
+  v.clips = &clips;
+  if (ed.spriteClip >= static_cast<int>(clips.size())) ed.spriteClip = static_cast<int>(clips.size()) - 1;
   v.clip = ed.spriteClip;
   v.clipFrame = ed.spriteClipFrame;
   v.onion = ed.spriteOnion;
   v.previewPlaying = ed.spritePreviewOn;
   if (ed.spriteClip >= 0) {
-    const auto& pc = ed.spriteClips[static_cast<std::size_t>(ed.spriteClip)];
+    const auto& pc = clips[static_cast<std::size_t>(ed.spriteClip)];
     if (pc.frames.empty()) { ed.spritePreviewOn = false; }
     else {
       if (ed.spritePreviewOn) {   // a timeline anda com o fps do clipe; Once termina e para
@@ -145,32 +155,21 @@ void drawSpriteSui(Editor& ed, SDL_Renderer* sdl) {
       v.texW = static_cast<float>(iw); v.texH = static_cast<float>(ih); v.hasSprite = true;
       if (ed.spritePaint.path != rel || ed.spritePaint.rgba.empty()) loadSpritePaintSource(ed, rel, texFull);   // do arquivo, nao da textura da biblioteca (pode ser comprimida)
       if (ed.spritePaint.path == rel && !ed.spritePaint.rgba.empty()) {
-        // Sincroniza documento de recortes e camadas quando muda a imagem.
-        if (ed.spriteSheet.imagePath != rel || ed.spriteSheet.slices.empty()) {
-          ed.spriteSheet.imagePath = rel;
-          ed.spriteSheet.texW = ed.spritePaint.w;
-          ed.spriteSheet.texH = ed.spritePaint.h;
+        // Outra imagem (ou pedido de releitura): grava o pendente da anterior ANTES de trocar.
+        const auto docFile = ed.project.resolve(rel + ".sprite.json");   // muda tambem ao trocar de projeto
+        if (ed.spriteSheet.imagePath != rel || ed.spriteSheet.slices.empty() || ed.spriteAssetImage != rel || ed.spriteDoc.file != docFile) {
+          flushSpriteDoc(ed, true);
+          ed.spriteSheet = {.imagePath = rel, .texW = ed.spritePaint.w, .texH = ed.spritePaint.h,
+                            .snapPixel = ed.spriteSheet.snapPixel, .pivotInPixels = ed.spriteSheet.pivotInPixels};
+          ed.spriteSheet.setFromRects(editor::sprite_slicing::sliceByGridCount(ed.spritePaint.w, ed.spritePaint.h, v.cols, v.rows), "sprite");
           ed.spriteSheet.history.clear();
-          const auto rects = editor::sprite_slicing::sliceByGridCount(ed.spritePaint.w, ed.spritePaint.h, v.cols, v.rows);
-          ed.spriteSheet.setFromRects(rects, "sprite");
-          ed.spriteSheet.history.clear();
-          ed.spriteAssetImage.clear();   // recortes novos: relê o .sprite.json logo abaixo
-        }
-        if (ed.spriteAssetImage != rel) {   // Q-213: recortes, pontos e clipes salvos junto da imagem
           ed.spriteAssetImage = rel;
-          ed.spriteClips.clear(); ed.spriteClip = ed.spriteClipFrame = -1; ed.spriteActivePivot = 0;
+          ed.spriteClipFrame = -1; ed.spriteActivePivot = 0;
           ed.spritePreviewOn = false; ed.spritePreview = {};
-          std::string jsonText;
-          if (ed_::readTextFile(ed.project.resolve(ed.spriteAssetImage + ".sprite.json"), jsonText)) {
-            if (auto asset = editor::sprite_anim::parseAsset(jsonText); asset && !asset->slices.empty()) {
-              ed.spriteSheet.slices = asset->slices;
-              ed.spriteSheet.activeIndex = 0;
-              ed.spriteSheet.history.clear();
-              ed.spriteClips = asset->clips;
-              if (!ed.spriteClips.empty()) ed.spriteClip = 0;
-            }
-          }
+          editor::sprite_doc::open(ed.spriteDoc, docFile, ed.spriteSheet);
+          ed.spriteClip = ed.spriteSheet.clips.empty() ? -1 : 0;
         }
+        if (ed.spriteDoc.unreadable) v.importNote = T("Sprite file unreadable: nothing is saved. Press Save sprite to recreate it.");
         ed.spriteWarnings = ed.spriteSheet.validate(ed.spritePaint.rgba, ed.spritePaint.w, ed.spritePaint.h);
         if (v.alphaMode) {
           if (gSpriteRegionsPath != rel) {
@@ -210,6 +209,7 @@ void applySpritePaint(Editor& ed, SDL_Renderer* sdl, const editor::sprite_editor
   if (r.setColor) { for (int c = 0; c < 4; ++c) ed.spritePaint.color[c] = r.color[c]; }
 
   const std::string docRel = spriteDocRel(ed);   // Sprite selecionado ou imagem livre do editor
+  const int paintW = ed.spritePaint.w, paintH = ed.spritePaint.h;
   if (r.paintBegin && !docRel.empty()) {
     if (ed.spritePaint.path != docRel) loadSpritePaintSource(ed, docRel, editor::view_overlays::canvasImagePathOf(ed, docRel.c_str()));
     if (ed.spritePaint.path == docRel && ed.spritePaint.tool != sp_::Tool::Eyedropper) sp_::pushUndo(ed.spritePaint); // snapshot antes do traco para Ctrl+Z
@@ -272,10 +272,17 @@ void applySpritePaint(Editor& ed, SDL_Renderer* sdl, const editor::sprite_editor
     }
     if (r.action == A::Undo && ed.spritePaintMode && sp_::undo(ed.spritePaint)) refreshPreview();
     if (r.action == A::Redo && ed.spritePaintMode && sp_::redo(ed.spritePaint)) refreshPreview();
+    // Imagem redimensionada (0.5x, 2x, desfazer): os recortes acompanham. O Crop ja ajustou o tamanho da folha.
+    if ((ed.spritePaint.w != paintW || ed.spritePaint.h != paintH) && ed.spriteSheet.imagePath == ed.spritePaint.path)
+      ed.spriteSheet.resizeImage(ed.spritePaint.w, ed.spritePaint.h);
   }
   if (r.action == A::PaintSave && sameImage) {
     const std::string full = editor::view_overlays::canvasImagePathOf(ed, ed.spritePaint.path.c_str());
-    if (sp_::savePng(full, ed.spritePaint)) {
+    const sp_::SaveResult saved = sp_::saveImage(ed.spritePaint, full);
+    if (saved == sp_::SaveResult::Changed) {
+      ed.statusLine = "Image changed outside the editor: press Save image again to overwrite " + ed.spritePaint.path;
+      tool::debug().report("TOOL-E011", tool::Severity::Error, ed.statusLine);
+    } else if (saved == sp_::SaveResult::Ok) {
       ed.spritePaint.dirty = false;
       ed.lib.reloadTexture(ed.spritePaint.path);
       editor::view::ImageCache::get().replace(sdl, full, ed.spritePaint.rgba, ed.spritePaint.w, ed.spritePaint.h);
@@ -284,17 +291,6 @@ void applySpritePaint(Editor& ed, SDL_Renderer* sdl, const editor::sprite_editor
       ed.statusLine = "Image save failed: " + ed.spritePaint.path; tool::logError(ed.statusLine);
     }
   }
-}
-
-// Q-213: grava <imagem>.sprite.json (recortes, pontos nomeados, colisores e clipes). Chamado a cada mudanca de clipe/ponto.
-void saveSpriteAsset(Editor& ed) {
-  if (ed.spriteSheet.imagePath.empty()) return;
-  editor::sprite_anim::Asset a;
-  a.image = ed.spriteSheet.imagePath;
-  a.width = ed.spriteSheet.texW; a.height = ed.spriteSheet.texH;
-  a.slices = ed.spriteSheet.slices;
-  a.clips = ed.spriteClips;
-  ed_::writeTextFile(ed.project.resolve(a.image + ".sprite.json"), editor::sprite_anim::exportAsset(a));
 }
 
 // Dialogo "Import...": o arquivo entra pela fila de importacao do projeto e vira a imagem do sprite (spriteAssignImport).
@@ -307,7 +303,7 @@ void openSpriteImportDialog() {
   }, nullptr, nullptr, filters, 1, nullptr, false);
 }
 
-// Clipes, fila, pontos nomeados, importar e renomear do Sprite Editor (Q-213). Todo ajuste regrava o .sprite.json.
+// Clipes, fila, pontos nomeados, importar e renomear do Sprite Editor (Q-213). O que muda e gravado no fim do quadro.
 void applySpriteAnimRequests(Editor& ed, const editor::sprite_editor_panel::Requests& r) {
   using A = editor::sprite_editor_panel::Action;
   namespace sa_ = editor::sprite_anim;
@@ -320,9 +316,10 @@ void applySpriteAnimRequests(Editor& ed, const editor::sprite_editor_panel::Requ
     if (!sel.empty() && ed_::kindOf(sel, false) == ed_::AssetKind::Image) ed.assignSpriteImage(sel);
     else ed.statusLine = "Select an image in the Assets panel first";
   }
-  bool dirty = false;
+  auto& clips = ed.spriteSheet.clips;
+  const auto clipsBefore = clips;   // o que mudar vira um passo do Undo
   auto clipPtr = [&]() -> sa_::Clip* {
-    return ed.spriteClip >= 0 && ed.spriteClip < static_cast<int>(ed.spriteClips.size()) ? &ed.spriteClips[static_cast<std::size_t>(ed.spriteClip)] : nullptr;
+    return ed.spriteClip >= 0 && ed.spriteClip < static_cast<int>(clips.size()) ? &clips[static_cast<std::size_t>(ed.spriteClip)] : nullptr;
   };
   auto jumpTo = [&](int frame) {   // preview mostra o quadro `frame` e para
     if (sa_::Clip* c = clipPtr(); c && frame >= 0 && frame < static_cast<int>(c->frames.size())) {
@@ -330,44 +327,42 @@ void applySpriteAnimRequests(Editor& ed, const editor::sprite_editor_panel::Requ
       ed.spritePreviewOn = false;
     }
   };
-  if (r.clipSelect >= 0 && r.clipSelect < static_cast<int>(ed.spriteClips.size())) {
+  if (r.clipSelect >= 0 && r.clipSelect < static_cast<int>(clips.size())) {
     ed.spriteClip = r.clipSelect; ed.spriteClipFrame = -1; ed.spritePreview = {}; ed.spritePreviewOn = false;
   }
   if (r.action == A::ClipNew && !ed.spriteSheet.imagePath.empty()) {
-    ed.spriteClip = sa_::addClip(ed.spriteClips, "Clip"); ed.spriteClipFrame = -1; ed.spritePreview = {}; ed.spritePreviewOn = false; dirty = true;
+    ed.spriteClip = sa_::addClip(clips, "Clip"); ed.spriteClipFrame = -1; ed.spritePreview = {}; ed.spritePreviewOn = false;
   }
-  if (r.action == A::ClipDelete && sa_::removeClip(ed.spriteClips, ed.spriteClip)) {
-    ed.spriteClip = std::min(ed.spriteClip, static_cast<int>(ed.spriteClips.size()) - 1); ed.spriteClipFrame = -1; ed.spritePreviewOn = false; dirty = true;
+  if (r.action == A::ClipDelete && sa_::removeClip(clips, ed.spriteClip)) {
+    ed.spriteClip = std::min(ed.spriteClip, static_cast<int>(clips.size()) - 1); ed.spriteClipFrame = -1; ed.spritePreviewOn = false;
   }
   if (sa_::Clip* c = clipPtr()) {
     const int n = static_cast<int>(c->frames.size());
-    if (r.action == A::ClipFpsMinus) { c->fps = std::clamp(c->fps - 1.f, 1.f, 120.f); dirty = true; }
-    if (r.action == A::ClipFpsPlus) { c->fps = std::clamp(c->fps + 1.f, 1.f, 120.f); dirty = true; }
-    if (r.action == A::ClipSpeedMinus) { c->speed = std::clamp(c->speed - 0.25f, 0.f, 8.f); dirty = true; }
-    if (r.action == A::ClipSpeedPlus) { c->speed = std::clamp(c->speed + 0.25f, 0.f, 8.f); dirty = true; }
-    if (r.action == A::ClipLoop) { c->loop = static_cast<sa_::LoopMode>((static_cast<int>(c->loop) + 1) % 3); dirty = true; }
+    if (r.action == A::ClipFpsMinus) { c->fps = std::clamp(c->fps - 1.f, 1.f, 120.f); }
+    if (r.action == A::ClipFpsPlus) { c->fps = std::clamp(c->fps + 1.f, 1.f, 120.f); }
+    if (r.action == A::ClipSpeedMinus) { c->speed = std::clamp(c->speed - 0.25f, 0.f, 8.f); }
+    if (r.action == A::ClipSpeedPlus) { c->speed = std::clamp(c->speed + 0.25f, 0.f, 8.f); }
+    if (r.action == A::ClipLoop) { c->loop = static_cast<sa_::LoopMode>((static_cast<int>(c->loop) + 1) % 3); }
     if (r.frameSelect >= 0 && r.frameSelect < n) { ed.spriteClipFrame = r.frameSelect; jumpTo(r.frameSelect); }
     if (r.action == A::FrameAdd) {
       const int slice = editor::sprite_editor_panel::SpriteEditorPanel::editSliceIndex(gSpriteValues);
       if (slice >= 0) {
         sa_::addFrame(*c, slice, ed.spriteClipFrame >= 0 ? ed.spriteClipFrame + 1 : -1);
         ed.spriteClipFrame = ed.spriteClipFrame >= 0 ? ed.spriteClipFrame + 1 : static_cast<int>(c->frames.size()) - 1;
-        dirty = true;
       } else ed.statusLine = "Pick a slice first (click a cell of the sheet)";
     }
-    if (r.action == A::FrameDup && sa_::duplicateFrame(*c, ed.spriteClipFrame)) { ++ed.spriteClipFrame; dirty = true; }
+    if (r.action == A::FrameDup && sa_::duplicateFrame(*c, ed.spriteClipFrame)) { ++ed.spriteClipFrame; }
     if (r.action == A::FrameDel && sa_::removeFrame(*c, ed.spriteClipFrame)) {
-      ed.spriteClipFrame = std::min(ed.spriteClipFrame, static_cast<int>(c->frames.size()) - 1); dirty = true;
+      ed.spriteClipFrame = std::min(ed.spriteClipFrame, static_cast<int>(c->frames.size()) - 1);
     }
-    if (r.action == A::FrameLeft && sa_::moveFrame(*c, ed.spriteClipFrame, ed.spriteClipFrame - 1)) { --ed.spriteClipFrame; dirty = true; }
-    if (r.action == A::FrameRight && sa_::moveFrame(*c, ed.spriteClipFrame, ed.spriteClipFrame + 1)) { ++ed.spriteClipFrame; dirty = true; }
-    if (r.frameMoveFrom >= 0 && sa_::moveFrame(*c, r.frameMoveFrom, r.frameMoveTo)) { ed.spriteClipFrame = r.frameMoveTo; dirty = true; }
+    if (r.action == A::FrameLeft && sa_::moveFrame(*c, ed.spriteClipFrame, ed.spriteClipFrame - 1)) { --ed.spriteClipFrame; }
+    if (r.action == A::FrameRight && sa_::moveFrame(*c, ed.spriteClipFrame, ed.spriteClipFrame + 1)) { ++ed.spriteClipFrame; }
+    if (r.frameMoveFrom >= 0 && sa_::moveFrame(*c, r.frameMoveFrom, r.frameMoveTo)) { ed.spriteClipFrame = r.frameMoveTo; }
     if ((r.action == A::FrameDurMinus || r.action == A::FrameDurPlus) && ed.spriteClipFrame >= 0 && ed.spriteClipFrame < n) {
       sa_::Frame& f = c->frames[static_cast<std::size_t>(ed.spriteClipFrame)];
       const float base = f.duration > 0.f ? f.duration : 1.f / std::clamp(c->fps, 1.f, 120.f);
       const float next = base + (r.action == A::FrameDurPlus ? 0.01f : -0.01f);
       f.duration = next < 0.01f ? 0.f : std::min(next, 10.f);   // abaixo de 0,01 s volta para "auto" (1/fps)
-      dirty = true;
     }
     if (r.action == A::PreviewPlay && n > 0) {
       ed.spritePreviewOn = !ed.spritePreviewOn;
@@ -386,14 +381,14 @@ void applySpriteAnimRequests(Editor& ed, const editor::sprite_editor_panel::Requ
   if (si >= 0 && si < static_cast<int>(ed.spriteSheet.slices.size())) {
     ss_::SpriteSlice& sl = ed.spriteSheet.slices[static_cast<std::size_t>(si)];
     if (r.pivotSelect >= 0 && r.pivotSelect < static_cast<int>(sl.pivots.size())) ed.spriteActivePivot = r.pivotSelect;
-    if (r.action == A::PivotAdd) { ed.spriteSheet.pushUndo(); ed.spriteActivePivot = ss_::addPivot(sl, "point"); dirty = true; }
+    if (r.action == A::PivotAdd) { ed.spriteSheet.pushUndo(); ed.spriteActivePivot = ss_::addPivot(sl, "point"); }
     if (r.action == A::PivotRemove && !sl.pivots.empty()) {
       ed.spriteSheet.pushUndo();
-      if (ss_::removePivot(sl, ed.spriteActivePivot)) { ed.spriteActivePivot = std::clamp(ed.spriteActivePivot, 0, static_cast<int>(sl.pivots.size()) - 1); dirty = true; }
+      if (ss_::removePivot(sl, ed.spriteActivePivot)) ed.spriteActivePivot = std::clamp(ed.spriteActivePivot, 0, static_cast<int>(sl.pivots.size()) - 1);
     }
     if (r.action == A::PivotMain && ed.spriteActivePivot < static_cast<int>(sl.pivots.size())) {
       ed.spriteSheet.pushUndo();
-      dirty = ss_::setMainPivot(sl, ed.spriteActivePivot) || dirty;
+      ss_::setMainPivot(sl, ed.spriteActivePivot);
     }
     if (r.pivotDragIdx >= 0 && r.pivotDragIdx < static_cast<int>(sl.pivots.size())) {
       if (r.pivotDragBegin) ed.spriteSheet.pushUndo();
@@ -404,19 +399,18 @@ void applySpriteAnimRequests(Editor& ed, const editor::sprite_editor_panel::Requ
           y = std::round(y * static_cast<float>(sl.rect.h)) / static_cast<float>(sl.rect.h);
         }
         ss_::movePivot(sl, r.pivotDragIdx, x, y);
-        dirty = true;
       }
     }
     if (r.renameCommit && r.renameTarget == 2 && !r.renameText.empty()) {
       ed.spriteSheet.pushUndo();
-      if (ss_::renamePivot(sl, ed.spriteActivePivot, r.renameText)) dirty = true; else ed.statusLine = "Point name already in use";
+      if (!ss_::renamePivot(sl, ed.spriteActivePivot, r.renameText)) ed.statusLine = "Point name already in use";
     }
   }
-  if (r.renameCommit && r.renameTarget == 1 && !r.renameText.empty() && sa_::renameClip(ed.spriteClips, ed.spriteClip, r.renameText)) dirty = true;
-  if (dirty) saveSpriteAsset(ed);
+  if (r.renameCommit && r.renameTarget == 1 && !r.renameText.empty()) sa_::renameClip(clips, ed.spriteClip, r.renameText);
+  ed.spriteSheet.commitClips(clipsBefore);
 }
 
-void applySpriteRequests(Editor& ed, SDL_Renderer* sdl, const editor::sprite_editor_panel::Requests& r) {
+void applySpriteSheetRequests(Editor& ed, SDL_Renderer* sdl, const editor::sprite_editor_panel::Requests& r) {
   using A = editor::sprite_editor_panel::Action;
   applySpritePaint(ed, sdl, r);
   applySpriteAnimRequests(ed, r);
@@ -431,6 +425,11 @@ void applySpriteRequests(Editor& ed, SDL_Renderer* sdl, const editor::sprite_edi
   if (r.action == A::PivotCopyAll) ed.spriteSheet.copyPivotToSelected();
   if (r.action == A::Undo && !ed.spritePaintMode) ed.spriteSheet.undo();
   if (r.action == A::Redo && !ed.spritePaintMode) ed.spriteSheet.redo();
+  if ((r.action == A::Undo || r.action == A::Redo) && !ed.spritePaintMode) {
+    if (ed.spritePaint.path == ed.spriteSheet.imagePath) ed.spriteSheet.resizeImage(ed.spritePaint.w, ed.spritePaint.h);
+    if (ed.spriteClip < 0 && !ed.spriteSheet.clips.empty()) ed.spriteClip = 0;
+  }
+  if (r.help) editor::openHelp("sprite_editor");
   if (r.pickSlice >= 0) ed.spriteSheet.selectIndex(r.pickSlice, r.pickMultiCtrl, r.pickMultiShift);
   if (r.action == A::ColliderNone) ed.spriteSheet.applyColliderToSelected(editor::sprite_slicing::ColliderKind::None);
   if (r.action == A::ColliderBox) ed.spriteSheet.applyColliderToSelected(editor::sprite_slicing::ColliderKind::Box);
@@ -443,15 +442,25 @@ void applySpriteRequests(Editor& ed, SDL_Renderer* sdl, const editor::sprite_edi
       ed.spriteSheet.applyColliderToSelected(c.kind, c.offsetX + dx, c.offsetY + dy);
     }
   }
-  if (r.action == A::ExportJson && !ed.spriteSheet.imagePath.empty()) {
+  if (r.action == A::ExportJson && !ed.spriteSheet.imagePath.empty()) {   // Save sprite: grava ja; ilegivel = recriar
     const std::string rel = ed.spriteSheet.imagePath + ".sprite.json";
-    saveSpriteAsset(ed);   // recortes, pontos nomeados, colisores e clipes
-    ed.statusLine = "Sprite JSON exported: " + rel;
+    if (ed.spriteDoc.unreadable && !editor::sprite_doc::recreate(ed.spriteDoc)) ed.statusLine = "Sprite file kept: the backup copy failed: " + rel;
+    else {
+      ed.spriteDoc.slices.clear();   // grava mesmo sem mudanca: o arquivo pode nem existir
+      flushSpriteDoc(ed, true);
+      ed.statusLine = ed.spriteDoc.pending.empty() ? "Sprite file saved: " + rel : "Sprite file save failed: " + rel;
+    }
+  }
+  if (r.action == A::AlphaApply && !gSpriteRegions.empty() && ed.spriteSheet.imagePath == gSpriteRegionsPath) {
+    if (const int n = ed.spriteSheet.setFromRects(gSpriteRegions))
+      ed.statusLine = std::to_string(n) + " animation frames removed (their slice no longer exists)";
   }
   if (r.close) ed.showSpriteEditor = false;
   const tool::Entity sel = ed.selected;
   auto& w = ed.scene.world();
   ed_::SpriteRenderer* sp = w.alive(sel) ? w.get<ed_::SpriteRenderer>(sel) : nullptr;
+  if (r.pickRegion >= 0 && static_cast<std::size_t>(r.pickRegion) < gSpriteRegions.size())
+    ed.spriteSheet.selectRect(gSpriteRegions[static_cast<std::size_t>(r.pickRegion)]);
   if (!sp) return;
   bool changed = false;
   if (r.pivotPreset >= 0 && r.pivotPreset <= 8) {
@@ -462,17 +471,12 @@ void applySpriteRequests(Editor& ed, SDL_Renderer* sdl, const editor::sprite_edi
     changed = true;
   }
   switch (r.action) {
-    case A::ColsMinus: case A::ColsPlus: {
-      sp->sliceCols = std::clamp(sp->sliceCols + (r.action == A::ColsPlus ? 1 : -1), 1, 64);
+    case A::ColsMinus: case A::ColsPlus: case A::RowsMinus: case A::RowsPlus: {
+      int& n = r.action == A::ColsMinus || r.action == A::ColsPlus ? sp->sliceCols : sp->sliceRows;
+      n = std::clamp(n + (r.action == A::ColsPlus || r.action == A::RowsPlus ? 1 : -1), 1, 64);
       sp->useUvRect = false;
-      ed.spriteSheet.setFromRects(editor::sprite_slicing::sliceByGridCount(ed.spriteSheet.texW, ed.spriteSheet.texH, sp->sliceCols, sp->sliceRows));
-      changed = true;
-      break;
-    }
-    case A::RowsMinus: case A::RowsPlus: {
-      sp->sliceRows = std::clamp(sp->sliceRows + (r.action == A::RowsPlus ? 1 : -1), 1, 64);
-      sp->useUvRect = false;
-      ed.spriteSheet.setFromRects(editor::sprite_slicing::sliceByGridCount(ed.spriteSheet.texW, ed.spriteSheet.texH, sp->sliceCols, sp->sliceRows));
+      const int gone = ed.spriteSheet.setFromRects(editor::sprite_slicing::sliceByGridCount(ed.spriteSheet.texW, ed.spriteSheet.texH, sp->sliceCols, sp->sliceRows));
+      if (gone) ed.statusLine = std::to_string(gone) + " animation frames removed (their slice no longer exists)";
       changed = true;
       break;
     }
@@ -510,6 +514,12 @@ void applySpriteRequests(Editor& ed, SDL_Renderer* sdl, const editor::sprite_edi
 }
 
 }  // namespace
+
+// Um quadro de pedidos do painel; no fim, o que mudou no documento vai para o disco.
+void applySpriteRequests(Editor& ed, SDL_Renderer* sdl, const editor::sprite_editor_panel::Requests& r) {
+  applySpriteSheetRequests(ed, sdl, r);
+  flushSpriteDoc(ed, r.close);   // fechando a janela nao ha proximo quadro garantido
+}
 
 void drawSpriteWindow(Editor& ed, SDL_Renderer* sdl) {
   if (gSpritePanel) drawSpriteSui(ed, sdl);

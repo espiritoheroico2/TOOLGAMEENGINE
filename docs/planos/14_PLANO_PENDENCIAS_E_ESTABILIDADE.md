@@ -34,7 +34,7 @@ Build de 23/12, 18:20: autoteste com 1.221 verificações e 0 falhas; `ctest` 17
 | G. GI, RT e desempenho | GI antigo removido | Medições G1 a G3 |
 | H. Base | Só o vigia de script | H1 a H6 |
 
-**Parte do trabalho de 23/12 foi olhada na tela** (etapa T1, abaixo). Build das 21:04, com os testes corrigidos: 1.230 verificações e 0 falhas; `ctest` 177 de 177. O commit `a0d1326` tem um defeito no Mesh Editor; a correção está no disco.
+**Parte do trabalho de 23/12 foi olhada na tela** (etapa T1, abaixo). Build das 21:04, com os testes corrigidos: 1.230 verificações e 0 falhas; `ctest` 177 de 177. O commit `a0d1326` tem um defeito no Mesh Editor, corrigido no commit `8fe18fb` (24/12, 01:52).
 
 ## 4. Fila
 
@@ -52,6 +52,7 @@ A ordem é proposta de quem coordena; o João pode trocar.
 | A6 | Perda de trabalho no editor, achada no processo 008 | [008](../processos/008_EDITOR_ABRIR_SALVAR_DESFAZER.md) | M | BUG-292 a 297 corrigidos em 24/12. Abertos: BUG-298 (falha ao salvar na saída), BUG-299 (configurações) e BUG-312 (cena acima de 8 MB não abre) |
 | A7 | Defeitos do Play achados no processo 009 | [009](../processos/009_EDITOR_PLAY.md) | M | BUG-306 a 310, abertos. Plano novo escrito, a julgar |
 | A8 | Copiar, renomear e apagar assets | [Flow 005](../flow/005_ASSETS_E_CRIACAO_DE_OBJETOS.md) | M | BUG-300 a 305, abertos. Fase 2 em 6 etapas, à espera do João |
+| A9 | Jogos 2D, Canvas e camadas na Hierarchy (pedido de 24/12) | [21](21_PLANO_JOGOS_2D_CANVAS_E_CAMADAS.md) | G | Plano com 12 etapas, em julgamento ([processo 027](../processos/027_PLANO_JOGOS_2D.md)). Traz os BUG-317 a 326 |
 | B | Hierarchy e Scene: cadeado para os filhos, destaque do selecionado, ícone que prende, Alt | [05](05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md), etapas 12, 13, 14 e 16 | P cada | **Pronto em 24/12:** testado e visto na tela. Falta usar o Alt com mouse real, o tema claro e medir o contorno no Bistro |
 | C | Busca e filtro na Hierarchy | [05](05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md), etapa 15 | M | **Pronto em 24/12:** testado e visto na tela |
 | D | **G4. Travadas no Bistro com luz pontual no bar** | 14, ficha abaixo | M | Causa provável lida no código; não medida |

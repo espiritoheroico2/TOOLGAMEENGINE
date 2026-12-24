@@ -34,7 +34,7 @@ namespace editor::texture_cache {
 namespace fs = std::filesystem;
 
 enum class Mode { Off, Quality, Memory };   // gravado em project.json: nao reordenar
-inline constexpr std::uint32_t kVersion = 1;   // sobe quando o codificador ou os mips mudarem
+inline constexpr std::uint32_t kVersion = 2;   // sobe quando o codificador ou os mips mudarem
 inline constexpr std::uint32_t kMagic = 0x43544C54u;   // "TLTC"
 inline constexpr tool::u32 kMinSide = 64;   // abaixo disso a economia nao paga a perda (icones, pixel art)
 

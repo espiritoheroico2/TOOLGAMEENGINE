@@ -1,7 +1,10 @@
 // Autoteste de salvar, abrir e desfazer: nenhum caminho pode perder o trabalho (processo 008). Usa projetos temporarios proprios.
 #pragma once
 
+#include "console_scene_util.hpp"
 #include "editor_menu_controller.hpp"
+#include "editor_quit.hpp"
+#include "editor_shortcuts.hpp"
 #include "editor_state.hpp"
 #include "undo.hpp"
 
@@ -25,10 +28,80 @@ inline void runUndoLimitChecks(Check&& check) {
   check(u.undoCount() == 1, "undo: a scene larger than the limit still undoes one step");
 }
 
+// Limite de tamanho e caminhos longos: o que foi gravado tem de voltar igual.
+template <class Check>
+inline void runSceneRoundTripChecks(Editor& ed, const fs::path& tmp, Check&& check) {
+  const fs::path big = tmp / "Grande.scene.json";
+  tool::Json j = tool::Json::object();
+  j.set("notes", std::string(17u << 20, 'x'));
+  const auto back = writeSceneText(big, j.dump()) ? readSceneJson(big) : std::nullopt;
+  check(back && (*back)["notes"].asString().size() == (17u << 20), "scene file: a scene above 16 MB opens again");
+  check(!writeSceneText(big, std::string(2048, 'y'), 1024) && readSceneJson(big), "scene file: a scene above the limit is refused and the old file stays");
+  std::error_code ec;
+  fs::remove(big, ec);
+
+  const std::string longPath = "Assets/Narrative/" + std::string(170, 'n') + ".narr.json";
+  SceneFile out = ed.sceneInfo, in;
+  out.name = "Longa"; out.narrative = longPath; out.script = "Assets/Scripts/Curto.tool.cpp";
+  tool::Scene other;
+  check(saveSceneFile(ed.project, other, out) && loadSceneFile(ed.project, other, "Longa", in) && in.narrative == longPath && in.script == out.script,
+        "scene file: a long Narrative path survives the round trip");
+  fs::remove(ed.project.scenePath("Longa"), ec);
+}
+
+// Tecla usada pelo Sprite Editor ou Mesh Editor nao pode agir tambem na cena.
+template <class Check>
+inline void runShortcutChecks(Editor& ed, Check&& check) {
+  scene_cmds::detail::beginSceneEdit(ed);
+  const tool::Entity e = ed.make("AtalhoTeste", true);
+  scene_cmds::detail::commitSceneEdit(ed);
+  bool quit = false;
+  SDL_KeyboardEvent k{};
+  k.key = SDLK_Z; k.mod = SDL_KMOD_LCTRL;
+  globalShortcut(ed, k, false, true, quit);
+  check(ed.scene.world().alive(e), "shortcut: Ctrl+Z used by an editor window keeps the scene");
+  globalShortcut(ed, k, false, false, quit);
+  check(ed.findByName("AtalhoTeste") == tool::Entity{} && !quit, "shortcut: Ctrl+Z outside those windows undoes the scene");
+}
+
+// Sair: gravou, fecha; nao gravou, o editor continua aberto e pergunta.
+template <class Check>
+inline void runQuitChecks(Editor& ed, Check&& check) {
+  std::error_code ec;
+  const std::string keep = ed.sceneInfo.name;
+  std::function<void()> yes;
+  int asked = 0;
+  const ConfirmFn ask = [&](std::string, std::string, std::string, std::string, std::function<void()> ok, bool) { ++asked; yes = std::move(ok); };
+  QuitState q;
+  bool quit = false;
+  fs::create_directories(ed.project.scenePath("PresaSair"), ec);
+  ed.sceneInfo.name = "PresaSair";
+  requestQuit(ed, q.wants, ask);
+  check(asked == 1 && !q.wants, "quit: asks first");
+  yes();
+  stepQuit(ed, q, quit, true, ask);
+  check(!quit && asked == 2 && !q.settled, "quit: a failed save keeps the editor open and asks again");
+  yes();
+  stepQuit(ed, q, quit, true, ask);
+  check(quit && q.settled && !q.failed, "quit: leaving without saving is the user's choice");
+  QuitState automatic;
+  finishQuit(ed, automatic, true);
+  check(automatic.failed, "quit: an automatic exit reports the failed save");
+  fs::remove_all(ed.project.scenePath("PresaSair"), ec);
+  ed.sceneInfo.name = keep;
+  QuitState good;
+  quit = false; good.wants = true;
+  stepQuit(ed, good, quit, true, ask);
+  check(quit && good.settled && asked == 2, "quit: a good save closes without a second question");
+}
+
 template <class Check>
 inline void runSceneFileChecks(Editor& ed, const fs::path& tmp, Check&& check) {
   runUndoLimitChecks(check);
   check(ed.saveScene(), "scene file: save before the checks");
+  runSceneRoundTripChecks(ed, tmp, check);
+  runQuitChecks(ed, check);
+  runShortcutChecks(ed, check);
   const fs::path keepRoot = ed.project.root;
   const std::string keepScene = ed.sceneInfo.name;
   const fs::path a = tmp / "cenas_a", b = tmp / "cenas_b";

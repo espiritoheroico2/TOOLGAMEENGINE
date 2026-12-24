@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <utility>
@@ -37,6 +38,18 @@ struct Layer {
   bool operator==(const Layer& o) const = default;
 };
 
+// Tamanho e data do arquivo em disco: percebe que outro programa o mudou.
+struct FileStamp {
+  std::uintmax_t size = 0;
+  std::filesystem::file_time_type time{};
+  bool operator==(const FileStamp& o) const = default;
+};
+inline FileStamp fileStamp(const std::string& path) {
+  std::error_code a, b;
+  FileStamp s{std::filesystem::file_size(path, a), std::filesystem::last_write_time(path, b)};
+  return a || b ? FileStamp{} : s;
+}
+
 // Snapshot completo para pilha de Undo/Redo (cobre pintura, camadas, crop e resize).
 struct Snapshot {
   int w = 0, h = 0;
@@ -58,6 +71,7 @@ struct State {
   int activeLayer = 0;
   std::vector<std::uint8_t> rgba;                // resultado composto de todas as camadas visiveis
   bool dirty = false;
+  FileStamp disk;                                // o arquivo como foi lido; vazio = nao conferir
   int lastX = -1, lastY = -1;
   // Linha e retangulo (Q-213): o arraste guarda inicio e fim; o desenho so entra ao soltar (commitShape).
   bool shapeActive = false;
@@ -170,6 +184,7 @@ inline bool begin(State& s, const std::string& path, int w, int h, const std::ve
   s.activeLayer = 0;
   s.rgba = src;
   s.dirty = false;
+  s.disk = {};
   s.history.clear();
   return true;
 }
@@ -538,6 +553,18 @@ inline bool savePng(const std::string& path, const State& s) {
   if (!f) return false;
   f.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
   return static_cast<bool>(f);
+}
+
+// Grava sem apagar calado o que outro programa mudou: a primeira vez so avisa (Changed); pedir de novo confirma.
+enum class SaveResult { Ok, Changed, Failed };
+inline SaveResult saveImage(State& s, const std::string& path) {
+  if (s.disk != FileStamp{}) {
+    const FileStamp now = fileStamp(path);
+    if (now != s.disk) { s.disk = now; return SaveResult::Changed; }
+  }
+  if (!savePng(path, s)) return SaveResult::Failed;
+  s.disk = fileStamp(path);
+  return SaveResult::Ok;
 }
 
 } // namespace editor::sprite_paint

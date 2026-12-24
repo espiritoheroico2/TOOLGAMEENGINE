@@ -1,6 +1,11 @@
 // Q-213: clipes de animacao de sprite (sprite_anim.hpp), pontos nomeados (sprite_slicing.hpp) e o JSON do asset.
 // Sem janela e sem GPU. Roda como Editor.SpriteAnim.
 #include "sprite_anim.hpp"
+#include "sprite_document.hpp"
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include "test_summary.hpp"
 
 #include <cmath>
@@ -31,9 +36,134 @@ sa::Clip MakeClip(sa::LoopMode mode, int n, float fps = 10.f) {
   return c;
 }
 
-}  // namespace
+// Documento do Sprite Editor (E5): o que se edita chega ao disco, sem destruir o que ja estava la.
+namespace fs = std::filesystem;
+namespace sd = editor::sprite_doc;
 
+std::string Slurp(const fs::path& p) {
+  std::ifstream f(p, std::ios::binary);
+  return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+}
+bool Spit(const fs::path& p, const std::string& t) {
+  std::ofstream f(p, std::ios::binary | std::ios::trunc);
+  f << t;
+  return static_cast<bool>(f);
+}
+ss::SpriteSheetDoc Grid(int cols) {
+  ss::SpriteSheetDoc s;
+  s.imagePath = "hero.png"; s.texW = 64; s.texH = 32;
+  s.setFromRects(ss::sliceByGridCount(64, 32, cols, 1));
+  s.history.clear();
+  return s;
+}
+
+void DocumentTests() {
+  const fs::path dir = fs::temp_directory_path() / "tool_sprite_doc_test";
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir, ec);
+  {   // sprite_collider_edit_is_saved
+    const fs::path file = dir / "a.sprite.json";
+    ss::SpriteSheetDoc s = Grid(2);
+    sd::Document d;
+    sd::open(d, file, s);
+    sd::flush(d, s, false, Spit);
+    Check(!fs::exists(file), "abrir imagem sem .sprite.json nao cria arquivo");
+    s.selectIndex(1, false, false);
+    sd::flush(d, s, false, Spit);
+    Check(!fs::exists(file), "selecao nao conta como mudanca");
+    s.applyColliderToSelected(ss::ColliderKind::Box);
+    sd::flush(d, s, true, Spit);
+    Check(!fs::exists(file), "com o botao do mouse apertado nada e gravado");
+    sd::flush(d, s, false, Spit);
+    auto a = sa::parseAsset(Slurp(file));
+    Check(a && a->slices.size() == 2 && a->slices[1].collider.kind == ss::ColliderKind::Box, "sprite_collider_edit_is_saved");
+    int writes = 0;
+    sd::flush(d, s, false, [&](const fs::path&, const std::string&) { ++writes; return true; });
+    Check(writes == 0, "sem mudanca nao grava de novo");
+    s.slices[0].name = "novo";
+    sd::flush(d, s, false, [](const fs::path&, const std::string&) { return false; });
+    sd::flush(d, s, true, Spit, true);   // troca de imagem: tenta o pendente de novo
+    a = sa::parseAsset(Slurp(file));
+    Check(a && a->slices[0].name == "novo", "gravacao que falhou continua pendente");
+  }
+  {   // sprite_unreadable_json_is_not_overwritten
+    const fs::path file = dir / "b.sprite.json", bak = dir / "b.sprite.json.bak";
+    Spit(file, "{ quebrado");
+    ss::SpriteSheetDoc s = Grid(2);
+    sd::Document d;
+    sd::open(d, file, s);
+    s.applyColliderToSelected(ss::ColliderKind::Box);
+    sd::flush(d, s, false, Spit, true);
+    Check(d.unreadable && Slurp(file) == "{ quebrado", "sprite_unreadable_json_is_not_overwritten");
+    Check(Slurp(bak) == "{ quebrado", "copia .bak do arquivo ilegivel");
+    Spit(file, "{\"sprites\": []}");   // sem recortes tambem e ilegivel
+    sd::open(d, file, s);
+    Check(d.unreadable && Slurp(bak) == "{ quebrado", "o .bak que ja existe nao e sobrescrito");
+    Check(Slurp(dir / "b.sprite.json.bak2") == "{\"sprites\": []}", "o segundo estragado ganha outra copia");
+    Check(sd::recreate(d), "recriar e uma escolha");
+    sd::flush(d, s, false, Spit, true);
+    Check(sa::parseAsset(Slurp(file)).has_value() && !d.unreadable, "depois de recriar o arquivo e gravado");
+  }
+  {   // sprite_clip_delete_is_undoable
+    ss::SpriteSheetDoc s = Grid(2);
+    sa::addClip(s.clips, "andar");
+    sa::addFrame(s.clips[0], 1);
+    const auto before = s.clips;
+    sa::removeClip(s.clips, 0);
+    Check(s.commitClips(before) && s.undo() && s.clips == before, "sprite_clip_delete_is_undoable");
+    Check(s.redo() && s.clips.empty(), "refazer apaga o clipe de novo");
+    Check(!s.commitClips(s.clips), "sem mudanca nao vira passo do historico");
+  }
+  {   // sprite_grid_change_keeps_names
+    ss::SpriteSheetDoc s = Grid(2);
+    s.slices[0].name = "parado";
+    s.slices[0].pivotY = 1.f;
+    s.applyColliderToSelected(ss::ColliderKind::Box);
+    s.slices[1].name = "passo";
+    sa::addClip(s.clips);
+    sa::addFrame(s.clips[0], 1);
+    const auto rects = std::vector<ss::Rect>{{32, 0, 32, 32}, {0, 0, 32, 32}};   // ordem trocada
+    Check(s.setFromRects(rects) == 0 && s.slices[1].name == "parado" && s.slices[1].pivotY == 1.f &&
+              s.slices[1].collider.kind == ss::ColliderKind::Box && s.slices[0].name == "passo" && s.clips[0].frames[0].slice == 0,
+          "sprite_grid_change_keeps_names");
+    Check(s.setFromRects(ss::sliceByGridCount(64, 32, 2, 1, 0, 0, 2, 0)) == 0 && s.slices[1].name == "parado",
+          "mesma contagem: vale o mesmo indice");
+    const int removed = s.setFromRects({{0, 0, 30, 32}});   // um recorte so, outro retangulo
+    Check(removed == 1 && s.clips[0].frames.empty(), "quadro cujo recorte sumiu e removido");
+    Check(s.undo() && s.slices.size() == 2 && s.clips[0].frames.size() == 1, "desfazer devolve recortes e quadros juntos");
+    ss::SpriteSheetDoc t = Grid(2);
+    t.setFromRects(ss::sliceByGridCount(64, 32, 4, 1));
+    Check(t.slices.size() == 4 && t.slices[0].name != t.slices[1].name, "recortes novos nao repetem nome");
+  }
+  {   // sprite_resize_scales_slices
+    ss::SpriteSheetDoc s = Grid(2);
+    s.applyColliderToSelected(ss::ColliderKind::Box);
+    s.resizeImage(32, 16);
+    Check(s.texW == 32 && s.slices[1].rect == ss::Rect{16, 0, 16, 16} && s.slices[0].collider.width == 16.f,
+          "sprite_resize_scales_slices");
+  }
+  {   // sprite_alpha_slices_can_animate
+    const fs::path file = dir / "c.sprite.json";
+    ss::SpriteSheetDoc s = Grid(2);
+    sd::Document d;
+    sd::open(d, file, s);
+    s.setFromRects({{3, 4, 10, 12}, {20, 4, 9, 12}});
+    Check(s.selectRect({20, 4, 9, 12}) && s.activeIndex == 1 && !s.selectRect({1, 1, 1, 1}), "clicar na regiao escolhe o recorte");
+    sa::addClip(s.clips, "andar");
+    sa::addFrame(s.clips[0], s.activeIndex);
+    sd::flush(d, s, false, Spit);
+    const auto a = sa::parseAsset(Slurp(file));
+    float uv[4] = {};
+    Check(a && a->clips.size() == 1 && sa::sliceUv(*a, a->clips[0].frames[0].slice, uv) && uv[0] == 20.f / 64.f,
+          "sprite_alpha_slices_can_animate");
+  }
+  fs::remove_all(dir, ec);
+}
+
+}  // namespace
 int main() {
+  DocumentTests();
   // 1) Duracao: 1/fps por padrao, a propria do quadro quando > 0.
   {
     sa::Clip c = MakeClip(sa::LoopMode::Loop, 3, 10.f);

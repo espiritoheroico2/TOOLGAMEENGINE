@@ -593,6 +593,11 @@ void InspectorPanel::uiElemSection() {
     slider(T("Color opacity"), &it.color[3], {0.f, 1.f});
     if (isText || isButton || kind == static_cast<int>(UiKind::Window)) slider(T("Font size"), &it.fontScale, {0.3f, 8.f}, true, {editor::free_values::kCanvasFontScaleMin, editor::free_values::kCanvasFontScaleMax});
     if (isText) numberRow(T("Wrap width (px, 0 = none)"), &it.wrapWidth, 0, {0.f, 1e5f});
+    if (isText || textCentered(kind)) {
+        drop(T("Text horizontal"), tr({"Left", "Center", "Right"}), static_cast<std::size_t>(std::clamp(it.alignX, 0, 2)), [&it](std::size_t i) { it.alignX = static_cast<int>(i); });
+        drop(T("Text vertical"), tr({"Top", "Middle", "Bottom"}), static_cast<std::size_t>(std::clamp(it.alignY, 0, 2)), [&it](std::size_t i) { it.alignY = static_cast<int>(i); });
+        numberRow(T("Text margin (px)"), &it.padding, 0, {0.f, canvas_text_place::kMaxPadding});
+    }
     if (isImage) {
         uiImageRow(T("Image (png/jpg)"), it.image, sizeof it.image);
         checkField(T("Preserve image"), &it.preserveAspect);   // mantem a proporcao da imagem ao redimensionar

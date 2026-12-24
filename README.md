@@ -39,7 +39,7 @@ Engine 3D leve, multi-API, em C++20, acompanhada de um editor completo desenhado
 - **Partículas:** bibliotecas `engine/particles` e `engine/particles_ecs`, com presets e o objeto "Particles" no editor.
 - **Materiais PBR:** clearcoat, transmission, metallic, roughness e emissão, `.obj`/`.mtl` multimaterial e Shader Nodes ligados a materiais (bake em textura na CPU).
 - **Compressão de texturas:** BC7, BC4 e BC1 nativos, em segundo plano e com cache em disco, também na exportação. A imagem original não é alterada.
-- **Modos 3D, 2D e Híbrido + Canvas:** escolha na criação do projeto, botão `3D`/`2D` na barra superior e UI de jogo com Canvas.
+- **Modos 3D, 2D e Híbrido + Canvas:** escolha na criação do projeto, botão `3D`/`2D` na barra superior e UI de jogo com Canvas. Há um jogo 2D completo de exemplo em [`samples/Plataforma2D`](samples/Plataforma2D/LEIA-ME.md).
 - **Scripts em C++ nativo** (`.tool.cpp`) com recarga de DLL (`apps/editor/script_host.hpp`); exige o compilador MSVC. Uma queda no script é contida. Se ele travar, o editor grava uma cena de recuperação e pergunta se quer esperar ou fechar.
 - **Som próprio:** Principia Sound System (`third_party/PrincipiaSound`), com WAV, MP3, FLAC, Ogg Vorbis e o áudio de MKV/WebM.
 - **Narrative Controller + Narrative Code:** editor de grafos com 33 tipos de blocos, [30 fluxos prontos](docs/NARRATIVE_30_FLUXOS.md) e geração de código C++ em 6 fases.

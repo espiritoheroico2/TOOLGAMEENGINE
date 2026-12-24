@@ -75,6 +75,8 @@ struct alignas(64) Rigidbody2D {
 
   bool IsStatic() const noexcept { return !isKinematic && inverseMass <= 0.f; }
   bool IsDynamic() const noexcept { return !isKinematic && inverseMass > 0.f; }
+  // Inercia inversa que os contatos usam: rotacao travada nao recebe giro (como InvInertiaWorldSym no mundo 3D).
+  float SolverInverseInertia() const noexcept { return freezeRotation ? 0.f : inverseInertia; }
 
   void SetMass(float m) noexcept {
     if (!(m > 0.f) || !std::isfinite(m)) m = 0.f;   // como no 3D: massa NaN ou infinita vira corpo estatico
@@ -557,12 +559,12 @@ class PhysicsWorld2D {
     c.rb = c.p - tf[c.b].position;
     const float rna = Cross(c.ra, c.n);
     const float rnb = Cross(c.rb, c.n);
-    const float kn = A.inverseMass + B.inverseMass + rna * rna * A.inverseInertia + rnb * rnb * B.inverseInertia;
+    const float kn = A.inverseMass + B.inverseMass + rna * rna * A.SolverInverseInertia() + rnb * rnb * B.SolverInverseInertia();
     c.normalMass = kn > 1e-9f ? 1.f / kn : 0.f;
     c.t = Perp(c.n);
     const float rta = Cross(c.ra, c.t);
     const float rtb = Cross(c.rb, c.t);
-    const float kt = A.inverseMass + B.inverseMass + rta * rta * A.inverseInertia + rtb * rtb * B.inverseInertia;
+    const float kt = A.inverseMass + B.inverseMass + rta * rta * A.SolverInverseInertia() + rtb * rtb * B.SolverInverseInertia();
     c.tangentMass = kt > 1e-9f ? 1.f / kt : 0.f;
 
     const Vec2 vrel = (B.velocity + Cross(B.angularVelocity, c.rb)) - (A.velocity + Cross(A.angularVelocity, c.ra));
@@ -593,8 +595,8 @@ class PhysicsWorld2D {
           c.jn = wm.pts[m].jn * warmStartFactor;
           c.jt = wm.pts[m].jt * warmStartFactor;
           const Vec2 P = c.n * c.jn + c.t * c.jt;
-          if (rb[c.a].IsDynamic()) { rb[c.a].velocity -= P * rb[c.a].inverseMass; rb[c.a].angularVelocity -= Cross(c.ra, P) * rb[c.a].inverseInertia; }
-          if (rb[c.b].IsDynamic()) { rb[c.b].velocity += P * rb[c.b].inverseMass; rb[c.b].angularVelocity += Cross(c.rb, P) * rb[c.b].inverseInertia; }
+          if (rb[c.a].IsDynamic()) { rb[c.a].velocity -= P * rb[c.a].inverseMass; rb[c.a].angularVelocity -= Cross(c.ra, P) * rb[c.a].SolverInverseInertia(); }
+          if (rb[c.b].IsDynamic()) { rb[c.b].velocity += P * rb[c.b].inverseMass; rb[c.b].angularVelocity += Cross(c.rb, P) * rb[c.b].SolverInverseInertia(); }
           ++stats.warmStartedContacts;
           break;
         }
@@ -609,8 +611,8 @@ class PhysicsWorld2D {
         Rigidbody2D& B = rb[c.b];
         const bool dynA = A.IsDynamic(), dynB = B.IsDynamic();
         auto apply = [&](const Vec2& P) {
-          if (dynA) { A.velocity -= P * A.inverseMass; A.angularVelocity -= Cross(c.ra, P) * A.inverseInertia; }
-          if (dynB) { B.velocity += P * B.inverseMass; B.angularVelocity += Cross(c.rb, P) * B.inverseInertia; }
+          if (dynA) { A.velocity -= P * A.inverseMass; A.angularVelocity -= Cross(c.ra, P) * A.SolverInverseInertia(); }
+          if (dynB) { B.velocity += P * B.inverseMass; B.angularVelocity += Cross(c.rb, P) * B.SolverInverseInertia(); }
         };
         {
           const Vec2 vrel = (B.velocity + Cross(B.angularVelocity, c.rb)) - (A.velocity + Cross(A.angularVelocity, c.ra));

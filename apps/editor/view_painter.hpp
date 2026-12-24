@@ -242,10 +242,15 @@ private:
     return {{x, y}, {std::fabs(a.x - b.x), std::fabs(a.y - b.y)}};
   }
 
-  // Texto centrado: a largura medida desloca o ponto de ancoragem para a esquerda.
-  float textX(const Shape& s) const { return s.centered ? s.a.x - text_.layout(s.text, s.size).size.x * 0.5f : s.a.x; }
+  static float alignXOf(const Shape& s) { return s.centered ? 0.5f : s.alignX; }
+  static float alignYOf(const Shape& s) { return s.middle ? 0.5f : s.alignY; }
+  // A medida do texto desloca o ponto de ancoragem. O texto cortado por maxWidth ocupa no maximo maxWidth.
+  float textX(const Shape& s) const {
+    const float k = alignXOf(s);
+    return k > 0.f ? s.a.x - std::min(text_.layout(s.text, s.size).size.x, textWidth(s)) * k : s.a.x;
+  }
   // Texto com middle: o topo da linha desce metade da altura medida, assim o centro vertical cai em a.y.
-  float textY(const Shape& s) const { return s.middle ? s.a.y - text_.layout(s.text, s.size).size.y * 0.5f : s.a.y; }
+  float textY(const Shape& s) const { const float k = alignYOf(s); return k > 0.f ? s.a.y - text_.layout(s.text, s.size).size.y * k : s.a.y; }
   static float textWidth(const Shape& s) { return s.r > 0.f ? s.r : 1e6f; }
 
   // Linha, retangulo, circulo (ou anel de linhas): um item por forma, todos com a mesma cor e o mesmo recorte.
@@ -301,10 +306,10 @@ private:
   void addWrapped(const Shape& s) {
     const float lh = text_.lineHeight(s.size);
     const std::vector<std::string> lines = canvas_text::wrapLines(s.text, s.wrap, [&](const std::string& t) { return measure(t, s.size); });
-    float y = s.a.y;
+    float y = s.a.y - lh * static_cast<float>(lines.size()) * alignYOf(s);
     for (const std::string& line : lines) {
       if (!line.empty()) {
-        const float x = s.centered ? s.a.x - measure(line, s.size) * 0.5f : s.a.x;
+        const float x = s.a.x - measure(line, s.size) * alignXOf(s);
         text_.addText(x, y, line, s.size, premultiplied(s.color), 1e6f);
       }
       y += lh;

@@ -152,7 +152,7 @@ Itens 1 a 6 cumpridos no código. Dois pontos abertos:
 |---|---|
 | `meshTrisToQuads` lia a malha sem material e o gravava depois com `setFaceSlots`, fora do `fromMesh` | **Procede.** A resposta da seção 14, de que esses remendos tinham saído, estava incompleta: faltou este. Agora o material vai direto para `fromMesh`. Dois testes novos conferem o material com a malha em memória e relida do arquivo. Não havia erro visível, só a regra em dois lugares, por isso esses testes não falhavam antes. O segundo teste falhou na primeira versão por um erro do próprio teste: um OBJ só de triângulos reabre com os quads planos já juntos, então contar faces não servia. Passou a comparar com os triângulos da malha |
 | O autoteste que ele leu tinha 2 falhas | Era a primeira rodada do lote (`self.log`), com falhas do GI, fora deste processo. A rodada final deu 1.223 verificações e 0 falhas, com 156 de 156 na CPU e 18 de 18 na GPU |
-| Faltava a prova de que o teste de `meshSelNone` falha sem a correção | O registro original foi sobrescrito. Refeito em 23/12: com o defeito recolocado, os dois testes de "salvar e reabrir" falham; com a correção, passam. **Atenção:** o commit `a0d1326` foi feito durante essa prova e levou o defeito; a correção precisa de um commit novo |
+| Faltava a prova de que o teste de `meshSelNone` falha sem a correção | O registro original foi sobrescrito. Refeito em 23/12: com o defeito recolocado, os dois testes de "salvar e reabrir" falham; com a correção, passam. **Atenção:** o commit `a0d1326` foi feito durante essa prova e levou o defeito; a correção entrou no commit `8fe18fb` (24/12) |
 
 **Ainda sem prova do Juiz:** a igualdade entre o `fromMesh` antigo e o dividido (as 1.086 comparações são de quem coordena).
 

@@ -15,6 +15,7 @@
 //   buildCulled:     contorno vermelho dos objetos que a camera de jogo principal nao desenha.
 //   buildPhysics:    contornos dos colisores (esferas e caixas) quando "Draw colliders" esta ligado.
 
+#include "canvas_text_place.hpp"
 #include "canvas_edit.hpp"
 #include "canvas_paint.hpp"
 #include "canvas_widgets.hpp"
@@ -179,6 +180,7 @@ inline void bindCanvasImageLoader() {
       [](const std::string& path, view::ImagePixels& out, std::string* err) {
         tool::Texture t;
         if (!loadImageFile(path, t, err)) return false;
+        tool::render::fillHiddenColor(t.rgba, t.w, t.h);   // sem linha clara na borda da imagem
         out.w = static_cast<int>(t.w); out.h = static_cast<int>(t.h);
         if (!t.rgba.empty()) out.rgba = std::move(t.rgba);
         else t.toRgba(out.rgba);
@@ -217,7 +219,8 @@ inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool in
     const std::string txt = uiFormat(ed, it.text);
     const float fs = kUiFont * it.fontScale * std::max(0.5f, r.h / 600.f) * sc;
     const view::Color col = canvas_paint::shapeColor(it.color);
-    auto label = [&](view::Color c) { out.text({(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f - fs * 0.5f}, txt, fs, c, true, b.x - a.x); };
+    const auto place = canvas_text_place::placeText(a, b, it.alignX, it.alignY, it.padding * k * sc);
+    auto label = [&](view::Color c) { out.textAligned(place.at, txt, fs, c, place.ax, place.ay, place.room, 0.f); };
     // Sombra do elemento: deslocamento e blur em pixels de projeto, escalados para a tela.
     canvas_paint::Shadow sh;
     sh.on = it.shadow;
@@ -230,13 +233,10 @@ inline void drawCanvas(Editor& ed, CanvasComp& cv, tool::canvas::Rect r, bool in
     }
     switch (kind) {
       case UiKind::Text:
-        if (it.wrapWidth > 0.f) {
-          auto putWrapped = [&](vm::Pixel at, view::Color c) { out.textWrapped(at, txt, fs, c, it.wrapWidth * k * sc); };
-          canvas_paint::drawShadowText(a, sh, putWrapped);
-          out.textWrapped(a, txt, fs, col, it.wrapWidth * k * sc);
-        } else {
-          canvas_paint::drawShadowText(a, sh, [&](vm::Pixel at, view::Color c) { out.text(at, txt, fs, c); });
-          out.text(a, txt, fs, col);
+        {
+          auto put = [&](vm::Pixel at, view::Color c) { out.textAligned(at, txt, fs, c, place.ax, place.ay, 0.f, std::max(0.f, it.wrapWidth) * k * sc); };
+          canvas_paint::drawShadowText(place.at, sh, put);
+          put(place.at, col);
         }
         break;
       case UiKind::Image:
