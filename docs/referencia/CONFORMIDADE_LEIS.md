@@ -2,14 +2,14 @@
 
 > Medido em 23/12/2026, no código posterior ao commit `1097b3a`, **com o build de 23/12**. Leis: [`140_LEIS_DE_ENGENHARIA.md`](../140_LEIS_DE_ENGENHARIA.md). Ordem de trabalho: [plano 14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md).
 
-**A engine ainda não cumpre as leis.** Das 100 obrigatórias, 13 estão cumpridas, 34 em parte, 16 não, e 33 nunca foram medidas.
+**A engine ainda não cumpre as leis.** Das 100 obrigatórias, 13 estão cumpridas, 34 em parte, 17 não, e 32 nunca foram medidas.
 
 | Situação | Leis 1–100 | Leis 101–140 |
 |---|---:|---:|
 | Cumpre | 13 | 4 |
 | Parcial | 34 | 15 |
-| Não cumpre | 16 | 3 |
-| Não medido | 33 | 15 |
+| Não cumpre | 17 | 3 |
+| Não medido | 32 | 15 |
 | Do usuário | 4 | 3 |
 
 - **Não medido** quer dizer que ninguém verificou. Não é aprovação.

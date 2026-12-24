@@ -19,6 +19,9 @@ void placeBody(PlayRuntime& play, int body, const float* pos, const float* rot);
 bool setBodyVelocity(PlayRuntime& play, tool::Entity e, const float v[3]);
 bool addBodyImpulse(PlayRuntime& play, tool::Entity e, const float j[3]);
 
+// O objeto sai da cena: todos os corpos dele (3D, 2D e colunas de voxel) saem dos mundos fisicos.
+void removeBodies(PlayRuntime& play, tool::Entity e);
+
 // Depois de Simulate e da interpolacao: soma em `render` o que moveBody fez desde o ultimo passo fixo. Sem isto, um
 // quadro sem passo desenharia o objeto entre a pose de antes e a de depois do movimento.
 void applyBodyShift(BodyShift& shift, int steps, float alpha, const std::vector<Newtoon::Transform>& tf, std::vector<Newtoon::Transform>& render);

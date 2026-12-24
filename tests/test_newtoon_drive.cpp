@@ -173,6 +173,34 @@ TEST(newtoon_motorcycle_stays_up_and_leans_into_the_turn) {
   CHECK(off.up().y < 0.7f);
 }
 
+// Antes a moto deitava sozinha ate raspar o chassi, ou rodava: qualquer curva de alguns segundos derrubava.
+TEST(newtoon_motorcycle_keeps_turning_at_any_speed_without_falling) {
+  for (const float speed : {4.f, 12.f, 24.f, 45.f}) {
+    for (const float steer : {0.25f, 1.f}) {
+      for (const bool slalom : {false, true}) {
+        Rig s({0, 0.6f, 0}, {0.2f, 0.35f, 0.9f}, 260.f, true);
+        s.wheel(0.f, -0.7f, true, false, 0.3f, 130.f, 1.2f);
+        s.wheel(0.f, 0.7f, false, true, 0.3f, 130.f, 1.2f);
+        s.v.balance = 1.f; s.v.rollInfluence = 0.f; s.v.maxSpeed = 200.f; s.v.maxSteerAngle = 0.44f;
+        s.start();
+        s.run(1.f);
+        s.push({0, 0, -speed});
+        for (WheelCollider& w : s.car().wheels) w.spinSpeed = speed / w.radius;   // rodando, e nao com a roda travada
+        float lowest = 1.f, slide = 1.f;
+        for (int i = 0; i < 300; ++i) {
+          s.car().steer = slalom && (i / 72) % 2 ? -steer : steer;
+          s.run(1.f / 60.f);
+          const Vec3 vel = s.r[s.body].velocity;
+          lowest = std::min(lowest, s.up().y);
+          if (vel.Magnitude() > 2.f) slide = std::min(slide, s.speed() / vel.Magnitude());
+        }
+        CHECK(lowest > 0.6f);                                  // inclina, mas nao deita
+        CHECK(slide > 0.9f);                                   // anda para onde aponta: a traseira nao escapa
+      }
+    }
+  }
+}
+
 TEST(newtoon_boat_floats_at_the_height_of_its_weight) {
   for (const float mass : {600.f, 2400.f}) {
     Rig s({0, 11.f, 0}, {1.f, 0.5f, 2.5f}, mass, false);       // agua em y = 10

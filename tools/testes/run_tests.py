@@ -6,6 +6,8 @@ Uso: python tools/testes/run_tests.py [--rapido|--completo] [--plano] [--arquivo
 import argparse, concurrent.futures, datetime, json, os, pathlib, posixpath, re, subprocess, sys, tempfile, time
 import xml.etree.ElementTree as ET
 
+import spriteui_tests
+
 
 RAIZ = pathlib.Path(__file__).resolve().parents[2]
 REGRAS = pathlib.Path(__file__).with_name("regras.json")
@@ -278,9 +280,13 @@ def main():
     if not a.completo and any(r == "ilegivel" for r, _ in res.values()):
         print("\nAVISO: ha resultado que nao deu para ler; rodando tudo.")
         res = executar(list(testes), testes, props, True, historico)
+    if a.completo:   # a SpriteUI compila a parte: o build da engine desliga os testes dela
+        ok, resumo = spriteui_tests.rodar(RAIZ / "third_party" / "SpriteUi", RAIZ / "out" / "spriteui_testes")
+        print(f"SpriteUI: {'ok' if ok else 'falha'} ({resumo})")
+        res["SpriteUI"] = ("ok" if ok else "falha", 0)
     grupos = {r: sorted(n for n, (x, _) in res.items() if x == r) for r in ("ok", "falha", "ilegivel", "pulado")}
     print(f"\nResumo: {len(grupos['ok'])} ok, {len(grupos['falha'])} falha, {len(grupos['ilegivel'])} ilegivel, "
-          f"{len(grupos['pulado'])} pulados pelo proprio teste, {len(testes) - len(res)} nao rodados")
+          f"{len(grupos['pulado'])} pulados pelo proprio teste, {len(set(testes) - set(res))} nao rodados")
     for r in ("falha", "ilegivel", "pulado"):
         for n in grupos[r]:
             print(f"  {r.upper()}: {n}")

@@ -124,7 +124,7 @@ void syncPhysicsLinks(Editor& ed) {
   PlayRuntime& play = ed.play;
   auto& cars = play.links.vehicles;
   for (size_t i = 0; i < cars.size();) {
-    if (ed.scene.world().alive(cars[i].chassis)) { syncWheels(ed, cars[i++]); continue; }
+    if (ed.scene.world().alive(cars[i].chassis)) { syncWheels(ed, cars[i]); showSpeed(ed, cars[i++]); continue; }
     // As rodas eram filhas do chassi: somem com ele.
     for (const auto& wheel : cars[i].wheels) play.destroyQueue.push_back(wheel.e);
     play.world.RemoveVehicle(cars[i].id);

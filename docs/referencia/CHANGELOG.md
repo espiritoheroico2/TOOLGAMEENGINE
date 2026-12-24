@@ -5,9 +5,32 @@
 
 > Nas entradas antigas, nomes e caminhos de documentos são históricos: os concluídos foram arquivados em 22/12/2026 (ver [`../00_INDICE.md`](../00_INDICE.md)).
 
+## Não lançado — 2026-12-24, segundo lote (Controle de veículo, helicóptero e simulação avançada)
+
+**Estado:** build 19 em `Release` sem erros; `ctest` de CPU 159 de 159 e de GPU 18 de 18; testes da SpriteUI 47 de 47; `tool_physics_tests` 165 de 165; autoteste do editor com 1.368 verificações, sem falha; imagens dos passes idênticas nas três APIs (3 cenas não suportadas no OpenGL). Na tela (Vulkan) foram vistos: os dois modos do helicóptero, carro realista, atropelamento do boneco, barco e o Inspector dos três componentes novos; na moto e no avião, só as posições foram conferidas. **Não verificado:** dirigir com o teclado de verdade (o autoteste simula as teclas), a ajuda nova na tela e o Inspector de Junta, Roda e Ragdoll. O teste de tempo que converte 30 fluxos do Narrative estourou o limite uma vez com quatro partes em paralelo; sozinho, passou.
+
+- **Vehicle Controller (novo componente):** cuida de como o veículo responde: tempo de resposta de direção, acelerador e freio, direção menor na velocidade, ajuda na curva, velocidade máxima e de ré, inclinação da moto e velocímetro (grava a velocidade numa variável do jogo, em km/h, mph ou m/s). Seis presets: Balanced, Arcade, Sporty, Drift, Heavy e Direct. O Vehicle Engine fica com motor, freios, suspensão, peso e torque.
+- **Vehicle Engine Advanced (novo):** volante do motor, diferencial, tração 4x4, desgaste de aderência do pneu que escorrega, barras estabilizadoras, pressão do ar e turbo. Presets: Street, Race, Rally e Old car.
+- **Vehicle Controller Advanced (novo):** marcha manual, freio de mão, ABS, controle de tração e de estabilidade. No helicóptero, desliga o piloto automático. Presets: All aids, Sport aids e Expert.
+- **Helicóptero:** quinto tipo de Vehicle Engine, com rotor, efeito solo e piloto automático. Espaço sobe, tiro desce, W/S anda, A/D gira.
+- **Vento:** a física já aceita vento e os dois componentes avançados já o sentem, mas o editor ainda não tem onde escolhê-lo. Fica para depois, como pedido.
+- **Cenas novas em `samples/Fisica`:** 7 Helicoptero e 8 Carro Realista. As cenas 3 a 6 ganharam Vehicle Controller e velocímetro.
+- **Ragdoll que sumia, corrigido:** não era intencional. Com um corpo pesado batendo, as velocidades iam ao infinito e o boneco saía da cena. Eram três causas: a curva da junta não tinha limite, o empurrão usava a massa inteira do carro e as partes finas atravessavam o piso.
+- **Newtoon, onze defeitos do [Flow 004](../flow/004_NEWTOON_BIBLIOTECA.md):** nove viraram correção (BUG-001 a 009 do [Bugcout](BUGCOUT.md)): empurrar corpo dormindo funciona, força contínua tem `onFixedStep`, `Exit` só na separação, 2D recusa dado inválido, e os erros ficam em `LastError()` até alguém limpar. **Muda comportamento:** quem usava `Exit` para saber que um corpo dormiu deixa de recebê-lo. Procurar corpos acordados custa +0,3 ms por passo com 100 mil corpos dormindo.
+- **Aviso do Inspector em inglês, corrigido:** "Add Vehicle Engine to this object." não tinha tradução. O verificador de traduções agora enxerga esses avisos.
+- **Volante com o carro parado, corrigido:** as rodas não viravam até acelerar, porque o carro dormia. Achado pelo autoteste novo do Vehicle Controller.
+- **SpriteUI:** traço com menos de um pixel, como o hífen, não some mais. Letra mais larga que a textura é recusada, em vez de gravar fora da memória; o editor avisa com `TOOL-E164`. Testes novos do portal e do traço fino, e `run_tests.py --completo` passou a rodar os testes próprios da biblioteca.
+
+Limites conhecidos: com a aderência de trás em 55% da normal, o controle de estabilidade não evita a rodada; o rotor mede o chão com um raio só, no meio do corpo; o helicóptero da amostra é feito de caixas.
+
 ## Não lançado — 2026-12-24 (Física: pancada, corpo cinemático e motor de veículo na biblioteca)
 
-**Estado (24/12, build 13):** `Release` sem erros; `ctest` de CPU 159 de 159. O autoteste do editor **parou no meio** (451 verificações certas, nenhuma falha antes da queda): o teste do avião usava uma referência antiga depois do Stop. O teste foi corrigido, mas o editor **ainda não foi recompilado**. **Falta:** autoteste completo, `ctest` de GPU, imagens dos passes, cenas práticas na tela e o julgamento do processo 005.
+**Estado (24/12, build 17):** `Release` sem erros; `ctest` de CPU 159 de 159; `ctest` de GPU 18 de 18; imagens dos passes idênticas nas três APIs (3 cenas não suportadas no OpenGL); autoteste do editor com 1.335 verificações, sem falha. Na tela (Vulkan), as seis cenas de física foram vistas funcionando: juntas, ragdoll, carro, barco e avião no build 16, a moto no 17. No build 16, um teste de tempo (converter 30 fluxos do Narrative) estourou o limite com três partes em paralelo; não se repetiu. **Não visto na tela:** os campos de Junta, Vehicle Engine, Roda e Ragdoll no Inspector, e dirigir pelo teclado.
+
+- **Corpo fantasma corrigido:** apagar um objeto pela Hierarchy ou pela Scene durante o Play tirava o desenho, mas o corpo físico ficava invisível no lugar. No mundo 2D acontecia também ao destruir por script. Agora `Editor::destroy` tira os corpos do objeto e dos filhos.
+- **Objeto parado no ar corrigido:** quem dormia apoiado num corpo removido continuava dormindo. Agora acorda e cai, em 3D e em 2D. Teste: `Editor.PlayBodySync`.
+- **Moto que caía em qualquer curva, corrigido:** deitada, ela era empurrada para deitar ainda mais pelo peso apoiado na roda; em velocidade, o guidão pedia uma curva que o pneu não segura. Agora o equilíbrio (`balance`) segura a inclinação e limita o guidão a 0,8 g. **Só o teste prático na tela achou:** o autoteste virava por 1 segundo. Medido fora do editor: 48 combinações de velocidade e guidão, todas caíam antes, nenhuma depois. Testes: `newtoon_motorcycle_keeps_turning_at_any_speed_without_falling` e o autoteste da moto.
+- **[Bugcout](BUGCOUT.md):** contagem de todos os bugs registrados, com `tools/docs/bugcout.py` para refazer os números.
 
 - **Batida:** a detecção de corpos rápidos (CCD) parava o corpo antes de encostar, então pancadas rápidas não geravam evento nem quique. Corrigido.
 - **Impulso da pancada (`impactForce`):** vinha até 48% alto, porque somava a força que desfaz a sobreposição. Agora é só a pancada, em kg·m/s (massa × velocidade). É impulso, não newtons.

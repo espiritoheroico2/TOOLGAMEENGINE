@@ -46,6 +46,16 @@ for (int i = 0; i < 600; ++i) world.Simulate(tf, rb, col, 1.f / 60.f);
 // tf[1].position.y agora está em repouso sobre o chão.
 ```
 
+## Cinco regras
+
+1. **Quem mexe de fora.** `AddImpulse`, `AddForce` ou `velocity` + `WakeUp()` funcionam num corpo dormindo: o passo seguinte o acha (`autoWakeBodies`, ligado; custa uma leitura por corpo). Teletransporte também pede `WakeUp()`. Moveu, desligou ou mudou um corpo **estático**: chame `NotifyBodyChanged(e)`. Cinemático se move com `MoveKinematic`. Para tirar um corpo do mundo, `DisableBody(rb, col, e)`; `erase` no meio dos vetores troca os índices das juntas e veículos.
+2. **Eventos se acumulam.** Leia `GetCollisionEvents()` e chame `ClearEvents()` a cada quadro. `Exit` quer dizer que os corpos se separaram: dormir encostado não gera `Exit`, nem acordar gera outro `Enter`.
+3. **Força contínua vai em `onFixedStep`**, não no quadro: pedida por quadro, ela muda com o FPS. `AddImpulse` (uma pancada) pode ser dado quando quiser. Com `simLod`, o corpo de taxa reduzida soma as forças dos passos que pulou.
+4. **Chão é massa 0** (`rb.SetMass(0.f)`); sem isso ele cai. Para os outros, use `SetMassFromShape`: escrever `rb.mass` direto não muda nada.
+5. **`extents` (3D) e `halfExtents` (2D) são a metade do tamanho.** No 3D `Transform::scale` é ignorado (no 2D ele vale), e o cilindro usa `halfHeight`, não `height`.
+
+Quando algo não funciona, leia `LastError()`: tamanhos diferentes dos vetores, `dt` acima de 0,25 s (milissegundos por engano), junta ou veículo inválido, ragdoll sem `Build`. Raio antes do primeiro `Simulate` pede `Rebuild`; no 2D, com tudo dormindo, `Rebuild` também atualiza o que o jogo moveu.
+
 ## Juntas, ragdoll e veículo
 
 ```cpp
@@ -58,8 +68,20 @@ const auto id = world.AddJoint(porta);
 
 O veículo entra com `world.AddVehicle(...)`. A frente padrão é −Z e o lado direito é +X; direção positiva vira para a direita. `rollInfluence` (0 a 1, padrão 0,3) diz quanto o carro inclina na curva; em 1, um corpo alto pode capotar.
 
+**Como o veículo responde** (`newtoon_handling.hpp`, tudo opcional; sem nada ligado, o veículo obedece na hora):
+
+| Parte | O que faz |
+|---|---|
+| `handling` | Tempo de resposta de direção, acelerador e freio; direção menor na velocidade; ajuda na curva; velocidade máxima e de ré; inclinação da moto |
+| `rotor` | Helicóptero. `hold = true` é o piloto automático: `throttle` pede subida (−1 a 1), `pitch` negativo anda para a frente, `yaw` gira, e solto ele para no ar. `hold = false` são os comandos de verdade: `throttle` é o coletivo (0 a 1) |
+| `drivetrain` | Volante do motor, diferencial, 4x4, pneu que escorrega, barras estabilizadoras, pressão do ar, turbo, ABS, controle de tração e de estabilidade. `handbrake` trava as rodas de trás |
+| `windInfluence` e `PhysicsWorld::wind` | Vento em m/s. Só sente quem tem `windInfluence` acima de 0. O editor ainda não tem onde escolher o vento |
+
+A estabilidade eletrônica não salva tudo: com a aderência de trás em 55% da normal, o carro roda mesmo com ela no máximo.
+
 **Limites conhecidos:**
 
+- Com o rotor, o chão é um raio só, embaixo do meio do corpo: na beira de um telhado o helicóptero pode achar que está no ar.
 - Juntas só existem no mundo 3D (`PhysicsWorld`), não no 2D.
 - As juntas de uma mesma ilha são resolvidas em uma thread.
 - A roda é um raio: não sente degraus mais estreitos que o contato no centro dela, e ignora só o próprio chassi.
@@ -95,7 +117,7 @@ cmake --build build --config Release
 ctest --test-dir build --output-on-failure
 ```
 
-`newtoon_standalone_tests` cobre a cobertura exata de `[0, n)` com executores serial e dividido, a rejeição de `grain = 0` e uma caixa caindo sobre o chão. Os testes de determinismo multi-thread, de pool e de regressão de física continuam na engine (`tool_physics_tests`: 123 `TEST(` nos arquivos da lista do `tests/CMakeLists.txt`, contados por leitura do código em 24/12/2026; antes eram 101 em 23/12).
+`newtoon_standalone_tests` cobre a cobertura exata de `[0, n)` com executores serial e dividido, a rejeição de `grain = 0` e uma caixa caindo sobre o chão. Os testes de determinismo multi-thread, de pool e de regressão de física continuam na engine (`tool_physics_tests`: 165 testes, rodados em 24/12/2026).
 
 ## Estrutura
 

@@ -150,6 +150,10 @@ struct Context {
     SolidBodyComp* solidBody = nullptr;  // corpo solido estatico leve (nullptr: nao tem)
     JointComp* joint = nullptr;          // junta, veiculo, roda e ragdoll (nullptr: nao tem)
     VehicleEngineComp* vehicle = nullptr;
+    VehicleControllerComp* vehicleController = nullptr;
+    VehicleEngineAdvancedComp* vehicleEngineAdvanced = nullptr;
+    VehicleControllerAdvancedComp* vehicleControllerAdvanced = nullptr;
+    std::string vehicleSpeed;            // no Play: velocidade agora, na unidade do Vehicle Controller
     WheelComp* wheel = nullptr;
     RagdollComp* ragdoll = nullptr;
     std::string physicsLinkNote;         // o que falta para a ligacao funcionar (texto em ingles, chave de traducao)
@@ -564,7 +568,14 @@ class InspectorPanel {
     void jointSection();
     void vehicleSection();
     void vehiclePresetRows(VehicleEngineComp& v);
-    void vehicleFieldRows(VehicleEngineComp& v);
+    void vehicleFieldRows(VehicleEngineComp& v, bool steering);      // steering: so o grupo da direcao, ou so os outros
+    // Vehicle Controller e os dois Advanced (inspector_panel_vehicle.cpp).
+    void vehicleTuningSections();
+    void vehicleControllerSection(VehicleControllerComp& c, int use);
+    void vehicleEngineAdvancedSection(VehicleEngineAdvancedComp& c, int use);
+    void vehicleControllerAdvancedSection(VehicleControllerAdvancedComp& c, int use);
+    template <class C> void tunePresetRow(C& c);
+    template <class C> void tuneFieldRows(C& c, int use);
     void vehicleGearRows(VehicleEngineComp& v);
     void vehicleControlRows(VehicleEngineComp& v);
     void ragdollMemberRows(RagdollComp& r);

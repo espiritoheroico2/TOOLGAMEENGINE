@@ -33,10 +33,14 @@ Sim, por leitura de código:
 | `SphereCast`, `BoxCast`, `CapsuleCast`, colisor cápsula | **Não existe** | — |
 | Juntas 3D (fixa, dobradiça, bola; limite, motor, quebra, mola) | Pronto na física, no Inspector e no Play | `newtoon_world_joints.hpp`, `physics_links.cpp` |
 | Ragdoll montado com peças da cena | Pronto na biblioteca; no editor, lista de membros e soltar por pancada em andamento | `newtoon_ragdoll.hpp`, componente `RagdollComp`. `wake` e `Struck(...)` dizem quando a pancada solta o boneco (24/12) |
-| Batida: impulso `impactForce` em kg·m/s; corpo rápido (CCD) com evento e quique | Pronto na biblioteca (24/12); sem build do editor | `tests/test_newtoon_impact.cpp` |
+| Batida: impulso `impactForce` em kg·m/s; corpo rápido (CCD) com evento e quique | Pronto na biblioteca e no editor (24/12) | `tests/test_newtoon_impact.cpp` |
 | Corpo cinemático (`MoveKinematic`): empurra, carrega e entra em gatilho | Pronto na biblioteca, com 3 testes (24/12); o editor ainda não chama | `newtoon_world_kinematic.hpp`; `tests/test_newtoon_kinematic.cpp` |
 | Veículo com rodas por raio | Pronto; teclado, controle ou script | `newtoon_world_vehicles.hpp`, componentes `VehicleComp` e `WheelComp` |
-| Motor de veículo: marchas, hélice, casco na água, asas | Pronto na biblioteca, com 14 testes (24/12); componente Vehicle Engine no editor em andamento | `newtoon_drive.hpp`, `newtoon_world_drive.hpp`; `tests/test_newtoon_drive.cpp` |
+| Motor de veículo: marchas, hélice, casco na água, asas | Pronto na biblioteca e no editor (componente Vehicle Engine, 7 presets) | `newtoon_drive.hpp`, `newtoon_world_drive.hpp`; `tests/test_newtoon_drive.cpp` |
+| Controle do veículo: resposta, direção na velocidade, velocidade máxima, velocímetro | Pronto (24/12); componente Vehicle Controller, 6 presets | `newtoon_handling.hpp`; `vehicle_tuning_comps.hpp` |
+| Helicóptero: rotor, efeito solo, piloto automático | Pronto (24/12); tipo "Helicopter" do Vehicle Engine | `newtoon_world_handling.hpp`; cena 7 de `samples/Fisica` |
+| Simulação realista: diferencial, 4x4, turbo, ABS, tração, estabilidade, marcha manual, freio de mão | Pronto (24/12); Vehicle Engine Advanced e Vehicle Controller Advanced | `newtoon_drive.hpp`; cena 8 de `samples/Fisica` |
+| Vento da cena | **Só na física** (`PhysicsWorld::wind`); falta campo na cena, rajadas e efeito em partículas | Futuro, pedido em 24/12 |
 | Juntas 2D | **Não existe** | — |
 | Velocidade, impulso, `setMotor`, `drive` e `setRagdoll` na API de script | Pronto | `native_script_api.hpp`, versão 5; forma por objeto em `script.hpp` |
 | `player.ragdoll.trigger()` e `player.ragdoll.enable` na API de script | Em andamento; a API vai para a versão 5 (hoje é a 4) | — |
@@ -156,6 +160,10 @@ Limites conhecidos: escala mudada por script não muda o colisor; objeto criado 
 | Leis | 7, 47, 112, 128. |
 
 ---
+
+### Defeitos da biblioteca achados pelo Flow (24/12)
+
+Corpo que dorme ignora empurrão em Release, força que depende do FPS, aviso falso de saída da colisão e outros oito. Provas, ordem aprovada e conferência no [Flow 004](../flow/004_NEWTOON_BIBLIOTECA.md). Nenhum foi corrigido ainda; as correções vêm logo depois do bloco A do [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md).
 
 ## 7. A medir (sem etapa até haver prova)
 

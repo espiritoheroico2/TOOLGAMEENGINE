@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <mutex>
@@ -28,6 +29,7 @@ namespace Newtoon {
 class PhysicsWorld {
  public:
   Vec3 gravity{0.f, -9.81f, 0.f};
+  Vec3 wind{0.f, 0.f, 0.f};                         // m/s; so veiculos com windInfluence sentem
   float fixedDt = 1.f / 60.f;
   int maxStepsPerFrame = 5;
   size_t maxBroadphasePairs = 2u << 20;   // teto global de pares da broad-phase (evita OOM em sobreposicao quadratica)
@@ -55,6 +57,12 @@ class PhysicsWorld {
 #else
   bool enableExternalVerifyProbe = false;
 #endif
+  // O jogo pode mexer num corpo parado (AddImpulse, AddForce, WakeUp) sem avisar: o passo procura quem ficou fora da
+  // lista de acordados. Custa uma leitura por corpo; quem sempre chama NotifyBodyAwake pode desligar.
+  bool autoWakeBodies = true;
+  // Chamado antes de cada passo fixo com o tamanho dele. Forca continua vai aqui: pedida por quadro, ela muda com o
+  // FPS. Nao mude o tamanho dos vetores dentro dele.
+  std::function<void(float)> onFixedStep;
   float contactHertz = 30.f;
   float contactDampingRatio = 1.f;
   std::vector<PhysicsMaterial> materials{PhysicsMaterial{}};
@@ -72,6 +80,7 @@ class PhysicsWorld {
     float simulatedSec = 0.f;   // tempo de mundo avancado no ultimo Simulate
     int stepStretch = 1;        // fator do passo esticado por keepRealTime (1 = normal)
     bool contractError = false;
+    bool dtClamped = false;      // o dt passou de 0,25 s e foi cortado (milissegundos por engano?)
     int colorsUsed = 0, largestColorBucket = 0, fallbackContacts = 0;
     float integrateMs = 0.f, prepareMs = 0.f, broadphaseMs = 0.f, narrowphaseMs = 0.f, solverMs = 0.f, ccdMs = 0.f, finishMs = 0.f;
     // Sub-fases do solver (so medicao, doc 51 secao 9): somam dentro de solverMs.
@@ -80,7 +89,11 @@ class PhysicsWorld {
     float hybridSetupMs = 0.f, hybridSmallMs = 0.f, hybridColorMs = 0.f, hybridBatchMs = 0.f, hybridAoSoAMs = 0.f, hybridFlushMs = 0.f;
   } stats;
 
-  const std::string& LastError() const noexcept { return lastError_; }
+  // O ultimo problema. O de Simulate/Rebuild some quando a chamada volta a dar certo; o de juntas, veiculos e
+  // ragdoll fica ate outro erro ou ClearLastError().
+  const std::string& LastError() const noexcept { return simError_.empty() ? lastError_ : simError_; }
+  void ClearLastError() noexcept { lastError_.clear(); simError_.clear(); }
+  void ReportError(std::string why) { lastError_ = std::move(why); }   // para os modulos de fora (ragdoll)
 
   // Memoria interna retida pelos buffers do PhysicsWorld (auditoria WS-01/WS-02/WS-03).
   size_t AllocatedBytes() const noexcept {
@@ -90,7 +103,7 @@ class PhysicsWorld {
     b += activity_.AllocatedBytes();
     b += regMask_.capacity() * sizeof(uint8_t);
     b += prepStamp_.capacity() * sizeof(uint32_t);
-    b += activeIndices_.capacity() * sizeof(Entity);
+    b += (activeIndices_.capacity() + strays_.capacity()) * sizeof(Entity);
     b += prepList_.capacity() * sizeof(Entity);
     b += prepChanged_.capacity() * sizeof(Entity);
     b += scanActOff_.capacity() * sizeof(size_t) + scanPrepOff_.capacity() * sizeof(size_t) + prepOff_.capacity() * sizeof(size_t);
@@ -110,7 +123,8 @@ class PhysicsWorld {
     b += narrowResults_.capacity() * sizeof(NarrowResult);
     b += contacts_.capacity() * sizeof(Contact);
     for (const auto& cb : colorBatches_) b += cb.capacity() * sizeof(ContactSimdBatch4);
-    b += curPairs_.capacity() * sizeof(PairEntry) + prevPairs_.capacity() * sizeof(PairEntry);
+    b += (curPairs_.capacity() + prevPairs_.capacity() + restPairs_.capacity()) * sizeof(PairEntry);
+    b += hasRestPair_.capacity() + tested_.capacity();
     b += warmCache_.capacity() * sizeof(WarmEntry) + nextWarmCache_.capacity() * sizeof(WarmEntry);
     b += warmPts_.capacity() * sizeof(WarmPoint) + nextWarmPts_.capacity() * sizeof(WarmPoint);
     b += consPairs_.capacity() * sizeof(size_t) + consContacts_.capacity() * sizeof(size_t);
@@ -208,10 +222,10 @@ class PhysicsWorld {
   bool Rebuild(const std::vector<Transform>& tf, const std::vector<Rigidbody>& rb, const std::vector<Collider>& col) {
     if (tf.size() != rb.size() || tf.size() != col.size()) {
       stats.contractError = true;
-      lastError_ = "PhysicsWorld::Rebuild: tamanhos divergentes entre Transform, Rigidbody e Collider";
+      simError_ = "PhysicsWorld::Rebuild: tamanhos divergentes entre Transform, Rigidbody e Collider";
       return false;
     }
-    lastError_.clear();
+    simError_.clear();
     Prepare(tf, rb, col, tf.size(), true);
     return true;
   }
@@ -226,6 +240,11 @@ class PhysicsWorld {
                          RaycastHit* buffer, size_t capacity) const;
   void RaycastBatch(const Vec3* origins, const Vec3* directions, size_t count, float maxDistance, const RaycastFilter& filter,
                     RaycastHit* out, size_t grain = 64) const;
+  // Dinamicos dormindo encostados em `e`. Quem tira um corpo do mundo precisa acorda-los: dormindo, ficariam no ar.
+  void SleepersTouching(const std::vector<Rigidbody>& rb, Entity e, std::vector<Entity>& out) const;
+  // Tira o corpo do mundo sem mudar o indice dos outros: desliga, solta as juntas e acorda quem dormia apoiado
+  // nele (devolvidos em `woken`). Mesmo nome e contrato do 2D.
+  void DisableBody(std::vector<Rigidbody>& rb, std::vector<Collider>& col, Entity e, std::vector<Entity>* woken = nullptr);
   RaycastHit RaycastBruteForce(const Vec3& origin, const Vec3& dirIn, float maxDistance, const RaycastFilter& filter) const;
 
   // Juntas. Os ids valem ate RemoveJoint; dado invalido devolve kNoJoint (ou false) e o motivo fica em LastError().
@@ -394,6 +413,7 @@ class PhysicsWorld {
   };
   struct MobilityFlags {
     std::atomic<bool> statics{false}, dynamics{false}, kinematics{false};
+    std::atomic<bool> resting{false};   // mudou um corpo que tem contato em repouso guardado
   };
 
   struct BroadShared {
@@ -442,6 +462,7 @@ class PhysicsWorld {
   void AddPrep(Entity e, size_t n);
   void CollectActiveFromRegistry(const StepIO& io);
   void PromoteNotifiedBodies(const StepIO& io);
+  void PromoteStrayBodies(const StepIO& io);
   void CompactAwakeBodies(const StepIO& io);
   void CompactMovingKinematics(const StepIO& io);
   void DrainDirtyAndLodBodies(const StepIO& io);
@@ -462,7 +483,11 @@ class PhysicsWorld {
   void CompactBroadPairs(size_t numChunks);
   void SleepBodiesAlone(const StepIO& io);
   void UpdateSlowHold(const StepIO& io);
-  void EmitCollisionEvents();
+
+  // newtoon_world_events.hpp
+  void EmitCollisionEvents(const StepIO& io);
+  void RecheckRestingPairs(const StepIO& io);
+  bool StillTouching(const StepIO& io, Entity a, Entity b) const noexcept;
   bool WorldStillSlow(const std::vector<Rigidbody>& rb);
   static bool SanitizeVelocityAndForces(Rigidbody& r) noexcept;
   static bool SanitizePose(Transform& t) noexcept;
@@ -583,9 +608,22 @@ class PhysicsWorld {
   void PushPropeller(const StepIO& io, Vehicle& v, float throttle, float speed, float dt);
   void FloatHull(const StepIO& io, Vehicle& v, float dt);
   void PushSurfaces(const StepIO& io, const Vehicle& v, float dt);
-  static Vec3 SurfaceImpulse(const StepIO& io, const Vehicle& v, const AeroSurface& s, float dt) noexcept;
+  Vec3 SurfaceImpulse(const StepIO& io, const Vehicle& v, const AeroSurface& s, float dt) const noexcept;
   void BalanceVehicle(const StepIO& io, const Vehicle& v, float dt);
   Vec3 WorldUp() const noexcept;
+
+  // newtoon_world_handling.hpp
+  static void ReadCommands(Vehicle& v, float speed, float dt) noexcept;
+  Vec3 AirVelocity(const StepIO& io, const Vehicle& v, const Vec3& point) const noexcept;
+  float WantedTurn(const Vehicle& v, float speed) const noexcept;
+  void HelpTurn(const StepIO& io, const Vehicle& v, float speed, float dt);
+  void ReadRotor(const StepIO& io, Vehicle& v, float dt);
+  void PushRotor(const StepIO& io, Vehicle& v, float dt);
+  float HoldRotor(const StepIO& io, Vehicle& v, float most, float dt);
+  float FlyRotor(const StepIO& io, Vehicle& v, float most, float dt);
+  static float AntiRoll(const Vehicle& v, const WheelCollider& w) noexcept;
+  static float Turbo(Vehicle& v, float dt) noexcept;
+  void TuneWheels(const StepIO& io, const Vehicle& v, float torque, float dt);
 
   // newtoon_world_islands.hpp
   void SolveIslandsHybrid(std::vector<Rigidbody>& rb);
@@ -612,7 +650,7 @@ class PhysicsWorld {
   uint32_t prepEpoch_ = 0;
   bool registryReady_ = false;
 
-  std::vector<Entity> activeIndices_, prepList_, prepChanged_;
+  std::vector<Entity> activeIndices_, prepList_, prepChanged_, strays_;
   std::vector<size_t> scanActOff_, scanPrepOff_, prepOff_, broadOff_, broadCount_;
   std::vector<uint8_t> prepChangedFlags_;
   std::vector<uint8_t> bodyFlags_, wasActive_;
@@ -643,6 +681,10 @@ class PhysicsWorld {
   std::vector<NarrowResult> narrowResults_;
   std::vector<Contact> contacts_;
   std::vector<PairEntry> curPairs_, prevPairs_;
+  // Contatos entre corpos parados: ninguem os testa, entao ficam aqui (sem Exit) ate um deles acordar ou mudar.
+  std::vector<PairEntry> restPairs_;
+  std::vector<uint8_t> hasRestPair_, tested_;
+  bool recheckRest_ = false;
   std::vector<WarmEntry> warmCache_, nextWarmCache_;
   std::vector<WarmPoint> warmPts_, nextWarmPts_;
   std::vector<size_t> consPairs_, consContacts_;
@@ -675,7 +717,7 @@ class PhysicsWorld {
 
   std::vector<Pose> prevPoses_;
   EventRingBuffer events_;
-  std::string lastError_;
+  std::string lastError_, simError_;
   float acc_ = 0.f;
   Vec3 collisionFocus_{0.f, 0.f, 0.f};
   bool hasCollisionFocus_ = false;
@@ -689,7 +731,9 @@ class PhysicsWorld {
 #include "newtoon_world_joints.hpp"
 #include "newtoon_world_vehicles.hpp"
 #include "newtoon_world_drive.hpp"
+#include "newtoon_world_handling.hpp"
 #include "newtoon_world_kinematic.hpp"
 #include "newtoon_world_solver.hpp"
 #include "newtoon_world_islands.hpp"
 #include "newtoon_world_step.hpp"
+#include "newtoon_world_events.hpp"

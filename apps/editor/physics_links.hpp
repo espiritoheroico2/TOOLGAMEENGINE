@@ -28,7 +28,7 @@ struct PhysicsLinks {
     std::vector<WheelLink> wheels;            // mesma ordem de Newtoon::Vehicle::wheels
     float throttle = 0.f, steer = 0.f, brake = 0.f;   // pedido dos scripts, somado ao do jogador
     float pitch = 0.f, roll = 0.f, yaw = 0.f;         // idem, para o que voa
-    float lever = 0.f;                                // potencia guardada do aviao, de 0 a 1
+    float lever = 0.f;                                // potencia guardada (aviao e helicoptero sem piloto automatico), de 0 a 1
   };
   struct RagdollMemberLink {
     tool::Entity e;
@@ -80,7 +80,10 @@ bool vehicleState(const Editor& ed, tool::Entity e, VehicleState& out);
 // vazio = nada a corrigir.
 std::string physicsLinkProblem(Editor& ed, tool::Entity e);
 
-// Rodas prontas no chassi (botao do Inspector), conforme o tipo: carro 4, moto 2, aviao 3, barco nenhuma.
+// Vehicle Engine com o primeiro preset; sem corpo fisico, cria um dinamico com o peso dele.
+void addVehicleEngine(Editor& ed, tool::Entity e);
+
+// Rodas prontas no chassi (botao do Inspector), conforme o tipo: carro 4, moto 2, aviao 3, barco e helicoptero nenhuma.
 void addVehicleWheels(Editor& ed, tool::Entity chassis);
 
 }  // namespace editor

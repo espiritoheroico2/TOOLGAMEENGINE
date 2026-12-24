@@ -11,7 +11,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <mutex>
+#include <string>
 #include <vector>
 
 namespace Newtoon {
@@ -75,6 +77,7 @@ struct alignas(64) Rigidbody2D {
   bool IsDynamic() const noexcept { return !isKinematic && inverseMass > 0.f; }
 
   void SetMass(float m) noexcept {
+    if (!(m > 0.f) || !std::isfinite(m)) m = 0.f;   // como no 3D: massa NaN ou infinita vira corpo estatico
     mass = m;
     inverseMass = (m <= 0.f || isKinematic) ? 0.f : 1.f / m;
   }
@@ -82,19 +85,19 @@ struct alignas(64) Rigidbody2D {
   void WakeUp() noexcept { isSleeping = false; sleepTimer = 0.f; }
 
   void AddForce(const Vec2& f) noexcept {
-    if (!IsDynamic()) return;
+    if (!IsDynamic() || !f.IsFinite()) return;
     forceAccumulator += f;
     WakeUp();
   }
 
   void AddTorque(float t) noexcept {
-    if (!IsDynamic()) return;
+    if (!IsDynamic() || !std::isfinite(t)) return;
     torqueAccumulator += t;
     WakeUp();
   }
 
   void AddImpulse(const Vec2& j) noexcept {
-    if (!IsDynamic()) return;
+    if (!IsDynamic() || !j.IsFinite()) return;
     velocity += j * inverseMass;
     WakeUp();
   }
@@ -108,11 +111,12 @@ struct Collider2D {
   Vec2 offset{0.f, 0.f};
   bool isTrigger = false;
   uint32_t layer = 0;      // camada (0..31) para o layerMask do raycast
+  bool enabled = true;     // false = nao colide nem aparece nos raios
 };
 
 inline void SetMassFromShape2D(Rigidbody2D& rb, const Collider2D& c, float mass) {
   rb.SetMass(mass);
-  if (mass <= 0.f) { rb.inverseInertia = 0.f; return; }
+  if (rb.mass <= 0.f) { rb.inverseInertia = 0.f; return; }
   if (c.type == ShapeType2D::Circle) {
     const float r = std::max(c.radius, 1e-4f);
     const float inertia = 0.5f * mass * r * r;
@@ -136,6 +140,9 @@ class PhysicsWorld2D {
   float warmStartFactor = 0.85f;
   bool enableInterpolation = true; // desative para economizar banda de memoria com 1M+ corpos
   bool enableSoftConstraints = true; // Soft Step (Box2D v3 / TGS Soft)
+  // Chamado antes de cada passo fixo com o tamanho dele. Forca continua vai aqui: pedida por quadro, ela muda com o
+  // FPS. Nao mude o tamanho dos vetores dentro dele.
+  std::function<void(float)> onFixedStep;
   float contactHertz = 30.f;
   float contactDampingRatio = 1.f;
   std::vector<PhysicsMaterial> materials{PhysicsMaterial{}};
@@ -144,6 +151,7 @@ class PhysicsWorld2D {
     int bodies = 0, awake = 0, pairs = 0, contacts = 0, steps = 0, idleSteps = 0;
     int warmStartedContacts = 0;
     bool hitStepLimit = false;
+    bool contractError = false;
     float stepMs = 0.f;
   } stats;
 
@@ -167,15 +175,32 @@ class PhysicsWorld2D {
     }
   }
 
-  void Simulate(std::vector<Transform2D>& tf, std::vector<Rigidbody2D>& rb, const std::vector<Collider2D>& col, float dt) {
+  const std::string& LastError() const noexcept { return lastError_; }
+
+  // Refaz as formas agora. Chame depois de mover ou desligar corpos com o mundo parado, antes de lancar raios.
+  bool Rebuild(const std::vector<Transform2D>& tf, const std::vector<Rigidbody2D>& rb, const std::vector<Collider2D>& col) {
+    const bool match = SizesMatch(tf.size(), rb.size(), col.size());
+    Prepare(tf, col, std::min({tf.size(), rb.size(), col.size()}));
+    return match;
+  }
+
+  // Falso quando os vetores tem tamanhos diferentes (simula o menor) ou o dt e NaN (nao simula); ver LastError().
+  bool Simulate(std::vector<Transform2D>& tf, std::vector<Rigidbody2D>& rb, const std::vector<Collider2D>& col, float dt) {
     const size_t n = std::min({tf.size(), rb.size(), col.size()});
     stats = Stats{};
     stats.bodies = static_cast<int>(n);
+    const bool match = SizesMatch(tf.size(), rb.size(), col.size());
+    if (std::isnan(dt)) {   // ficaria no acumulador e o mundo nunca mais andaria
+      stats.contractError = true;
+      lastError_ = "PhysicsWorld2D::Simulate: dt invalido";
+      return false;
+    }
     if (enableInterpolation && prevTransforms_.size() != tf.size()) prevTransforms_ = tf;
     acc_ += std::clamp(dt, 0.f, 0.25f);
     int steps = 0;
     while (acc_ >= fixedDt && steps < maxStepsPerFrame) {
       if (enableInterpolation) prevTransforms_.assign(tf.begin(), tf.end());
+      if (onFixedStep) onFixedStep(fixedDt);
       Step(tf, rb, col, n, fixedDt);
       acc_ -= fixedDt;
       ++steps;
@@ -183,6 +208,17 @@ class PhysicsWorld2D {
     if (steps == maxStepsPerFrame) { stats.hitStepLimit = acc_ >= fixedDt; acc_ = 0.f; }
     stats.steps = steps;
     if (steps == 0 && cache_.size() != n) Prepare(tf, col, n);
+    return match;
+  }
+
+  // Tira o corpo do mundo sem mudar o indice dos outros. Quem dormia apoiado nele acorda.
+  void DisableBody(std::vector<Rigidbody2D>& rb, std::vector<Collider2D>& col, Entity e) {
+    if (e >= rb.size() || e >= col.size()) return;
+    rb[e] = Rigidbody2D{};
+    rb[e].SetMass(0.f);
+    col[e].enabled = false;
+    if (e < cache_.size()) cache_[e].enabled = false;   // os raios deixam de acertar antes do proximo passo
+    for (Rigidbody2D& r : rb) if (r.IsDynamic()) r.WakeUp();
   }
 
   // Valor de QueryTriggerInteraction::UseGlobal: true = raios acertam gatilhos.
@@ -277,6 +313,7 @@ class PhysicsWorld2D {
     bool circle = false;
     uint32_t layer = 0;      // camada do collider (layerMask das consultas)
     bool trigger = false;    // collider gatilho (QueryTriggerInteraction)
+    bool enabled = true;
   };
 
   // No da BVH 2D de raycast: folha quando left < 0 (usa `entity`); senao filhos left/right.
@@ -286,6 +323,7 @@ class PhysicsWorld2D {
   bool BodyPassesFilter2D(Entity e, const RaycastFilter& f) const {
     if (e >= cache_.size() || e == f.ignore) return false;
     const Shape2D& S = cache_[e];
+    if (!S.enabled) return false;
     if (((f.layerMask >> (S.layer & 31u)) & 1u) == 0u) return false;
     if (S.trigger && (f.triggers == QueryTriggerInteraction::Ignore ||
                       (f.triggers == QueryTriggerInteraction::UseGlobal && !queryTriggersByDefault))) return false;
@@ -350,13 +388,21 @@ class PhysicsWorld2D {
   struct PairEntry2D { uint64_t key = 0; PairInfo2D info; };
   struct WarmEntry2D { uint64_t key = 0; WarmManifold2D manifold; };
 
+  bool SizesMatch(size_t tf, size_t rb, size_t col) {
+    lastError_.clear();
+    if (tf == rb && tf == col) return true;
+    stats.contractError = true;
+    lastError_ = "PhysicsWorld2D: tamanhos divergentes entre Transform2D, Rigidbody2D e Collider2D";
+    return false;
+  }
+
   void Prepare(const std::vector<Transform2D>& tf, const std::vector<Collider2D>& col, size_t n) {
     cache_.resize(n);
     boxes_.resize(n);
     rayDirty_.store(true, std::memory_order_release);   // as caixas mudam: a BVH de raycast sera refeita na proxima consulta
     for (size_t i = 0; i < n; ++i) {
       Shape2D& s = cache_[i];
-      s.layer = col[i].layer; s.trigger = col[i].isTrigger;
+      s.layer = col[i].layer; s.trigger = col[i].isTrigger; s.enabled = col[i].enabled;
       s.rot = Rot2::FromAngle(tf[i].rotation);
       const Vec2 off{col[i].offset.x * tf[i].scale.x, col[i].offset.y * tf[i].scale.y};
       s.c = tf[i].position + s.rot.Rotate(off);
@@ -382,8 +428,8 @@ class PhysicsWorld2D {
     }
     if (activeIndices_.empty()) {
       curPairs_.clear();
-      EmitPairEvents();   // so saidas: nenhum par sobrou
-      prevPairs_.clear();
+      EmitPairEvents(col, n);   // nada testado: so sai quem deixou de existir
+      prevPairs_.swap(curPairs_);
       ++stats.idleSteps;
       TrimEvents();
       return;
@@ -404,7 +450,7 @@ class PhysicsWorld2D {
     }
     IntegratePositions(tf, rb, dt);
     UpdateSleep(rb, dt);
-    EmitPairEvents();
+    EmitPairEvents(col, n);
     prevPairs_.swap(curPairs_);
     TrimEvents();
     stats.stepMs += std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -447,14 +493,14 @@ class PhysicsWorld2D {
     pairs_.clear();
     for (size_t i = 0; i < n; ++i) {
       const Entity a = sorted_[i];
-      if (!IsActive(rb[a])) continue;
+      if (!IsActive(rb[a]) || !cache_[a].enabled) continue;
       const AABB2D& ba = boxes_[a];
       // Para frente: corpos a direita que se sobrepoem em X (ativos e parados).
       for (size_t j = i + 1; j < n; ++j) {
         const Entity b = sorted_[j];
         const AABB2D& bb = boxes_[b];
         if (bb.min.x > ba.max.x) break; // Sweep-and-Prune early-out!
-        if (ba.max.y < bb.min.y || bb.max.y < ba.min.y) continue;
+        if (ba.max.y < bb.min.y || bb.max.y < ba.min.y || !cache_[b].enabled) continue;
         pairs_.push_back(a < b ? std::make_pair(a, b) : std::make_pair(b, a));
       }
       // Para tras: so corpos parados (os ativos a esquerda ja foram achados pela varredura deles).
@@ -462,7 +508,7 @@ class PhysicsWorld2D {
         const Entity b = sorted_[j];
         const AABB2D& bb = boxes_[b];
         if (bb.min.x < ba.min.x - maxWidthX) break; // nenhum corpo mais a esquerda alcanca ba
-        if (IsActive(rb[b]) || bb.max.x < ba.min.x) continue;
+        if (IsActive(rb[b]) || bb.max.x < ba.min.x || !cache_[b].enabled) continue;
         if (ba.max.y < bb.min.y || bb.max.y < ba.min.y) continue;
         pairs_.push_back(a < b ? std::make_pair(a, b) : std::make_pair(b, a));
       }
@@ -637,16 +683,32 @@ class PhysicsWorld2D {
     }
   }
 
-  // Compara os pares deste passo com os do anterior (as duas listas estao ordenadas).
-  void EmitPairEvents() {
+  // Par que o passo nao testou (os dois parados) e continua encostado.
+  bool Resting(const std::vector<Collider2D>& col, size_t n, const PairInfo2D& p) const {
+    if (p.a >= n || p.b >= n || p.a >= boxes_.size() || p.b >= boxes_.size() || tested_[p.a] || tested_[p.b]) return false;
+    if (!col[p.a].enabled || !col[p.b].enabled) return false;
+    constexpr float kNear = 0.05f;
+    const AABB2D &x = boxes_[p.a], &y = boxes_[p.b];
+    return x.min.x <= y.max.x + kNear && y.min.x <= x.max.x + kNear && x.min.y <= y.max.y + kNear && y.min.y <= x.max.y + kNear;
+  }
+
+  // Compara os pares deste passo com os do anterior (as duas listas estao ordenadas). Exit = separacao: o par em
+  // repouso segue na lista, sem evento.
+  void EmitPairEvents(const std::vector<Collider2D>& col, size_t n) {
+    tested_.assign(n, 0);
+    for (Entity e : activeIndices_) tested_[e] = 1;
+    carried_.clear();
+    auto leave = [&](const PairEntry2D& gone) {
+      if (Resting(col, n, gone.info)) carried_.push_back(gone);
+      else events_.push_back({gone.info.a, gone.info.b, {}, {}, 0.f, CollisionType::Exit, gone.info.trigger});
+    };
     size_t i = 0, j = 0;
     while (i < curPairs_.size() && j < prevPairs_.size()) {
       if (curPairs_[i].key < prevPairs_[j].key) {
         const auto& p = curPairs_[i++].info;
         events_.push_back({p.a, p.b, p.p, p.n, p.impulse, CollisionType::Enter, p.trigger});
       } else if (prevPairs_[j].key < curPairs_[i].key) {
-        const auto& p = prevPairs_[j++].info;
-        events_.push_back({p.a, p.b, {}, {}, 0.f, CollisionType::Exit, p.trigger});
+        leave(prevPairs_[j++]);
       } else {
         const auto& p = curPairs_[i++].info;
         ++j;
@@ -657,10 +719,11 @@ class PhysicsWorld2D {
       const auto& p = curPairs_[i++].info;
       events_.push_back({p.a, p.b, p.p, p.n, p.impulse, CollisionType::Enter, p.trigger});
     }
-    while (j < prevPairs_.size()) {
-      const auto& p = prevPairs_[j++].info;
-      events_.push_back({p.a, p.b, {}, {}, 0.f, CollisionType::Exit, p.trigger});
-    }
+    while (j < prevPairs_.size()) leave(prevPairs_[j++]);
+    const auto middle = static_cast<std::ptrdiff_t>(curPairs_.size());
+    curPairs_.insert(curPairs_.end(), carried_.begin(), carried_.end());
+    std::inplace_merge(curPairs_.begin(), curPairs_.begin() + middle, curPairs_.end(),
+                       [](const PairEntry2D& x, const PairEntry2D& y) { return x.key < y.key; });
   }
 
   static uint64_t Key(Entity a, Entity b) { if (a > b) std::swap(a, b); return (static_cast<uint64_t>(a) << 32) | b; }
@@ -798,10 +861,12 @@ class PhysicsWorld2D {
   std::vector<Entity> sorted_;
   std::vector<std::pair<Entity, Entity>> pairs_;
   std::vector<Contact2D> contacts_;
-  std::vector<PairEntry2D> curPairs_, prevPairs_;
+  std::vector<PairEntry2D> curPairs_, prevPairs_, carried_;
+  std::vector<uint8_t> tested_;
   std::vector<WarmEntry2D> warmCache_, nextWarmCache_;
   std::vector<Transform2D> prevTransforms_;
   std::vector<CollisionEvent2D> events_;
+  std::string lastError_;
   float acc_ = 0.f;
 };
 

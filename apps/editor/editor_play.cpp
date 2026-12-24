@@ -401,12 +401,9 @@ void Editor::stepPlay(float dt) {
     syncPhysicsLinks(*this);
     play.world.ClearEvents();
   }
-  // apaga o que foi pedido desativando o Collider e invalidando o PhysicsBodyHandle (sem mover para 1e7f, preservando a BVH4)
+  // destroy tambem tira os corpos do objeto e dos filhos
   for (tool::Entity d : play.destroyQueue) {
-    if (!w.alive(d)) continue;
-    const int bi = bodyOf(d);
-    if (bi >= 0) play.disableBody(d, static_cast<uint32_t>(bi));
-    destroy(d);
+    if (w.alive(d)) destroy(d);
   }
   play.destroyQueue.clear();
 }

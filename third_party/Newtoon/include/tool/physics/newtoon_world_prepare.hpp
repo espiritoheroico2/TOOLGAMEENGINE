@@ -214,6 +214,7 @@ inline void PhysicsWorld::RebuildAllBodies(const std::vector<Transform>& tf, con
   kinRefitSteps_ = 0;
   staticBuilt_ = true;
   prepChanged_.clear();
+  recheckRest_ = true;
 }
 
 // Recalcula a forma de um corpo se algo mudou. Devolve true se so a caixa mudou; troca de mobilidade vai para `mob`.
@@ -222,6 +223,8 @@ inline bool PhysicsWorld::RefreshBody(size_t i, const Transform& t, const Rigidb
   bodyFlags_[i] = newFlags;
   const uint64_t h = HashShapeInput(t, r, c);
   if (shapeHashes_[i] == h && !c.hullLods && oldFlags == newFlags) return false;
+  if ((shapeHashes_[i] != h || oldFlags != newFlags) && i < hasRestPair_.size() && hasRestPair_[i])
+    mob.resting.store(true, std::memory_order_relaxed);
   const AABB oldBox = boxes_[i];
   const char oldValid = valid_[i];
   cache_[i] = MakeShape(t, c, r, true, PickHull(t, c), boxes_[i]);
@@ -275,6 +278,7 @@ inline PhysicsWorld::MobilityChange PhysicsWorld::RefreshBodies(const std::vecto
       }
     });
   }
+  if (mob.resting.load(std::memory_order_relaxed)) recheckRest_ = true;
   return {mob.statics.load(std::memory_order_relaxed), mob.dynamics.load(std::memory_order_relaxed),
           mob.kinematics.load(std::memory_order_relaxed)};
 }

@@ -1,0 +1,1561 @@
+{
+ "assets": [],
+ "entities": [
+  {
+   "name": "Chao",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     -0.25,
+     -150
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     700,
+     0.5,
+     700
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.2,
+     0.36,
+     0.18
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Heliponto",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.03,
+     0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     14,
+     0.06,
+     14
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.25,
+     0.27,
+     0.3
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "H 1",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -1.6,
+     0.07,
+     0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.6,
+     0.04,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.95,
+     0.95,
+     0.95
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "H 2",
+   "tags": [],
+   "transform": {
+    "pos": [
+     1.6,
+     0.07,
+     0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.6,
+     0.04,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.95,
+     0.95,
+     0.95
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "H 3",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.07,
+     0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     2.8,
+     0.04,
+     0.6
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.95,
+     0.95,
+     0.95
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Predio 0",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -22,
+     7.0,
+     -60
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     18,
+     14,
+     18
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.42,
+     0.4,
+     0.38
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Pouso 0",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -22,
+     14.03,
+     -60
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     12,
+     0.06,
+     12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.66,
+     0.08
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Predio 1",
+   "tags": [],
+   "transform": {
+    "pos": [
+     26,
+     10.0,
+     -85
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     18,
+     20,
+     18
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.42,
+     0.4,
+     0.38
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Pouso 1",
+   "tags": [],
+   "transform": {
+    "pos": [
+     26,
+     20.03,
+     -85
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     12,
+     0.06,
+     12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.66,
+     0.08
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Predio 2",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -34,
+     13.0,
+     -130
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     18,
+     26,
+     18
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.42,
+     0.4,
+     0.38
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Pouso 2",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -34,
+     26.03,
+     -130
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     12,
+     0.06,
+     12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.66,
+     0.08
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Predio 3",
+   "tags": [],
+   "transform": {
+    "pos": [
+     30,
+     6.0,
+     -160
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     18,
+     12,
+     18
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.42,
+     0.4,
+     0.38
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Pouso 3",
+   "tags": [],
+   "transform": {
+    "pos": [
+     30,
+     12.03,
+     -160
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     12,
+     0.06,
+     12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.66,
+     0.08
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Predio 4",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     9.0,
+     -200
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     18,
+     18,
+     18
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.42,
+     0.4,
+     0.38
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Pouso 4",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     18.03,
+     -200
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     12,
+     0.06,
+     12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.66,
+     0.08
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Predio 5",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -60,
+     11.0,
+     -70
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     18,
+     22,
+     18
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.42,
+     0.4,
+     0.38
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Pouso 5",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -60,
+     22.03,
+     -70
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     12,
+     0.06,
+     12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.66,
+     0.08
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Predio 6",
+   "tags": [],
+   "transform": {
+    "pos": [
+     62,
+     14.0,
+     -120
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     18,
+     28,
+     18
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.42,
+     0.4,
+     0.38
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Pouso 6",
+   "tags": [],
+   "transform": {
+    "pos": [
+     62,
+     28.03,
+     -120
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     12,
+     0.06,
+     12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.66,
+     0.08
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Predio 7",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -70,
+     8.0,
+     -170
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     18,
+     16,
+     18
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.42,
+     0.4,
+     0.38
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Pouso 7",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -70,
+     16.03,
+     -170
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     12,
+     0.06,
+     12
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.66,
+     0.08
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Helicoptero",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     1.2,
+     0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     2.2,
+     2.2,
+     2.2
+    ]
+   },
+   "physics": {
+    "body": 1,
+    "mass": 1000,
+    "friction": 0.6
+   },
+   "vehicle": {
+    "kind": 4,
+    "torque": 600,
+    "torqueRpm": 2500,
+    "idleRpm": 700,
+    "maxRpm": 2800,
+    "drag": 1.2,
+    "maxSpeed": 45,
+    "braking": 4,
+    "roll": 0,
+    "centerY": -0.2,
+    "throttleAxis": "",
+    "pitchAxis": "moveY",
+    "throttleAction": "jump",
+    "brakeAction": "fire"
+   },
+   "vehicleController": {}
+  },
+  {
+   "name": "Cabine",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.022727272727272728,
+     0.045454545454545456
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.7272727272727273,
+     0.6136363636363636,
+     1.0909090909090908
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.8,
+     0.16,
+     0.12
+    ],
+    "roughness": 0.3,
+    "metallic": 0
+   },
+   "parent": 21
+  },
+  {
+   "name": "Nariz",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     -0.045454545454545456,
+     -0.5227272727272726
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.6363636363636362,
+     0.47727272727272724,
+     0.5454545454545454
+    ]
+   },
+   "mesh": {
+    "shape": 1,
+    "color": [
+     0.1,
+     0.13,
+     0.18
+    ],
+    "roughness": 0.1,
+    "metallic": 0
+   },
+   "parent": 21
+  },
+  {
+   "name": "Teto",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.36363636363636365,
+     0.09090909090909091
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.40909090909090906,
+     0.15909090909090906,
+     0.6818181818181818
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.8,
+     0.16,
+     0.12
+    ],
+    "roughness": 0.3,
+    "metallic": 0
+   },
+   "parent": 21
+  },
+  {
+   "name": "Cauda",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.15909090909090906,
+     1.3636363636363635
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.13636363636363635,
+     0.15909090909090906,
+     1.6363636363636362
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.8,
+     0.16,
+     0.12
+    ],
+    "roughness": 0.3,
+    "metallic": 0
+   },
+   "parent": 21
+  },
+  {
+   "name": "Deriva",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.43181818181818177,
+     2.0909090909090904
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.054545454545454536,
+     0.5454545454545454,
+     0.2727272727272727
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.8,
+     0.16,
+     0.12
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "parent": 21
+  },
+  {
+   "name": "Estabilizador",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.15909090909090906,
+     1.9545454545454544
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.6818181818181818,
+     0.03636363636363636,
+     0.18181818181818182
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.8,
+     0.16,
+     0.12
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "parent": 21
+  },
+  {
+   "name": "Esqui E",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -0.36363636363636365,
+     -0.4636363636363636,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.045454545454545456,
+     0.045454545454545456,
+     1.2727272727272725
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.3,
+     0.32,
+     0.35
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "parent": 21
+  },
+  {
+   "name": "Esqui D",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.36363636363636365,
+     -0.4636363636363636,
+     0.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.045454545454545456,
+     0.045454545454545456,
+     1.2727272727272725
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.3,
+     0.32,
+     0.35
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "parent": 21
+  },
+  {
+   "name": "Pe FE",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -0.3181818181818181,
+     -0.36363636363636365,
+     -0.3181818181818181
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.03636363636363636,
+     0.22727272727272727,
+     0.03636363636363636
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.3,
+     0.32,
+     0.35
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "parent": 21
+  },
+  {
+   "name": "Pe FD",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.3181818181818181,
+     -0.36363636363636365,
+     -0.3181818181818181
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.03636363636363636,
+     0.22727272727272727,
+     0.03636363636363636
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.3,
+     0.32,
+     0.35
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "parent": 21
+  },
+  {
+   "name": "Pe TE",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -0.3181818181818181,
+     -0.36363636363636365,
+     0.36363636363636365
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.03636363636363636,
+     0.22727272727272727,
+     0.03636363636363636
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.3,
+     0.32,
+     0.35
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "parent": 21
+  },
+  {
+   "name": "Pe TD",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.3181818181818181,
+     -0.36363636363636365,
+     0.36363636363636365
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.03636363636363636,
+     0.22727272727272727,
+     0.03636363636363636
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.3,
+     0.32,
+     0.35
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "parent": 21
+  },
+  {
+   "name": "Mastro",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.5227272727272726,
+     0.09090909090909091
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.07272727272727272,
+     0.22727272727272727,
+     0.07272727272727272
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.3,
+     0.32,
+     0.35
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "parent": 21
+  },
+  {
+   "name": "Rotor",
+   "tags": [],
+   "parent": 21,
+   "transform": {
+    "pos": [
+     0,
+     0.6454545454545454,
+     0.09090909090909091
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.45454545454545453,
+     0.45454545454545453,
+     0.45454545454545453
+    ]
+   },
+   "tools": [
+    {
+     "kind": 3,
+     "enabled": true,
+     "a": 0,
+     "b": 1100,
+     "c": 0,
+     "d": 0
+    }
+   ]
+  },
+  {
+   "name": "Pa 1",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0,
+     0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     10,
+     0.05,
+     0.32
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.1,
+     0.13,
+     0.18
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "parent": 35
+  },
+  {
+   "name": "Pa 2",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0,
+     0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.32,
+     0.05,
+     10
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.1,
+     0.13,
+     0.18
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "parent": 35
+  },
+  {
+   "name": "Rotor de cauda",
+   "tags": [],
+   "parent": 21,
+   "transform": {
+    "pos": [
+     0.07272727272727272,
+     0.5227272727272726,
+     2.0909090909090904
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.45454545454545453,
+     0.45454545454545453,
+     0.45454545454545453
+    ]
+   },
+   "tools": [
+    {
+     "kind": 3,
+     "enabled": true,
+     "a": 1500,
+     "b": 0,
+     "c": 0,
+     "d": 0
+    }
+   ]
+  },
+  {
+   "name": "Pa de cauda",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0,
+     0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.05,
+     1.6,
+     0.14
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.1,
+     0.13,
+     0.18
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "parent": 38
+  },
+  {
+   "camera": {
+    "fov": 55,
+    "near": 0.1,
+    "far": 900
+   },
+   "name": "Main Camera",
+   "tags": [
+    "Principal"
+   ],
+   "transform": {
+    "pos": [
+     0,
+     5,
+     16
+    ],
+    "rot": [
+     -10,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "tools": [
+    {
+     "kind": 2,
+     "enabled": true,
+     "action": "",
+     "target": "Helicoptero",
+     "a": 0,
+     "b": 3.6,
+     "c": 15,
+     "d": 4,
+     "player": 1,
+     "mode": 1
+    }
+   ]
+  },
+  {
+   "name": "Global Light",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     12,
+     0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "globalLight": {
+    "ambient": [
+     0.09,
+     0.1,
+     0.12
+    ],
+    "azimuth": 40,
+    "elevation": 48,
+    "color": [
+     1,
+     0.95,
+     0.86,
+     1
+    ],
+    "intensity": 2.4,
+    "castShadow": true,
+    "dynamic": false
+   }
+  },
+  {
+   "name": "Velocimetro",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0,
+     0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "canvas": {
+    "ax": 0.5,
+    "ay": 1,
+    "ox": -90,
+    "oy": -76,
+    "w": 180,
+    "h": 64,
+    "radius": 10,
+    "bg": [
+     0.05,
+     0.06,
+     0.08,
+     0.75
+    ],
+    "visible": true,
+    "scene": false,
+    "items": [
+     {
+      "kind": 0,
+      "text": "{speed} km/h",
+      "id": "evel",
+      "rect": [
+       0.05,
+       0.22,
+       0.9,
+       0.6
+      ],
+      "font": 1.5,
+      "color": [
+       1,
+       1,
+       1,
+       1
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "name": "7 Helicoptero",
+ "narrative": "",
+ "physics": {
+  "contactDampingRatio": 1,
+  "contactHertz": 30,
+  "drawColliders": false,
+  "enabled": true,
+  "gravity": [
+   0,
+   -9.8100004196167,
+   0
+  ],
+  "interpolation": true,
+  "islands": true,
+  "simRadius": 0,
+  "softStep": true,
+  "solverIterations": 10,
+  "stepHz": 60,
+  "warmStarting": true
+ },
+ "presetPath": "",
+ "render": {
+  "drawDistance": 0,
+  "frameGen": false,
+  "frustumCull": true,
+  "fsr1": false,
+  "fsr4": false,
+  "fsrCustomScale": 0.6700000166893005,
+  "fsrQuality": 1,
+  "fsrSharpness": 0.20000000298023224,
+  "lighting": {
+   "ambientIntensity": 1,
+   "autoRadiusCutoff": 0.019999999552965164,
+   "blendFraction": 0.10000000149011612,
+   "bloom": false,
+   "bloomStrength": 0.800000011920929,
+   "bloomThreshold": 0.75,
+   "casterExtension": 60,
+   "csmCascades": 3,
+   "custom": false,
+   "depthBias": 0.05000000074505806,
+   "indicesPerCluster": 8,
+   "maxLightsPerCluster": 64,
+   "maxPointLights": 4096,
+   "maxSpotLights": 1024,
+   "normalBias": 1.5,
+   "pcfTaps": 4,
+   "pointShadowLights": 2,
+   "pointShadowResolution": 512,
+   "preExposure": 1,
+   "rayTracing": true,
+   "rtAo": false,
+   "rtAoRadius": 0.6000000238418579,
+   "rtAoRays": 16,
+   "shadowDistance": 0,
+   "shadowMapResolution": 2048,
+   "shadows": true,
+   "snapToTexels": true,
+   "splitLambda": 0.699999988079071,
+   "ssao": true,
+   "ssaoBias": 0.02500000037252903,
+   "ssaoKernel": 16,
+   "ssaoPower": 1,
+   "ssaoRadius": 0.5,
+   "tier": 2
+  },
+  "occlusionCull": true,
+  "occlusionMode": "gpu",
+  "post": {
+   "additive": true,
+   "contrast": 1,
+   "enabled": false,
+   "exposure": 0,
+   "saturation": 1,
+   "sharpen": 0,
+   "tint": [
+    1,
+    1,
+    1
+   ],
+   "tintStrength": 0,
+   "vignette": 0,
+   "vignetteSize": 0.75
+  }
+ },
+ "script": "",
+ "skybox": {
+  "enabled": true,
+  "image0": "",
+  "image1": "",
+  "image2": "",
+  "image3": "",
+  "image4": "",
+  "image5": "",
+  "solid0": 0.25,
+  "solid1": 0.4000000059604645,
+  "solid2": 0.6000000238418579,
+  "solid3": 1
+ },
+ "splitFill": false,
+ "splitVertical": true,
+ "version": 1
+}

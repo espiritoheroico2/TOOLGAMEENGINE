@@ -1456,7 +1456,7 @@ struct Editor {
     copy(PhysicsComp{}); copy(SolidBodyComp{}); copy(RigidBody2DComp{}); copy(ToolsComp{}); copy(ScriptComp{});
     copy(AnimatorComp{}); copy(RigComp{}); copy(AudioSource{}); copy(Inactive{}); copy(Locked{}); copy(ScriptVars{});
     copy(VoxelChunk{}); copy(CanvasComp{}); copy(ParticleFxComp{});
-    copy(JointComp{}); copy(VehicleEngineComp{}); copy(WheelComp{}); copy(RagdollComp{});
+    copy(JointComp{}); copy(VehicleEngineComp{}); copy(VehicleControllerComp{}); copy(VehicleEngineAdvancedComp{}); copy(VehicleControllerAdvancedComp{}); copy(WheelComp{}); copy(RagdollComp{});
     if (auto* a = w.get<AudioSource>(dst)) a->voice = {};   // zera voz ativa de runtime
     return dst;
   }

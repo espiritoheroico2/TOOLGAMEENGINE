@@ -104,6 +104,37 @@ inline void PhysicsWorld::RaycastBatch(const Vec3* origins, const Vec3* directio
   });
 }
 
+inline void PhysicsWorld::SleepersTouching(const std::vector<Rigidbody>& rb, Entity e, std::vector<Entity>& out) const {
+  if (e >= boxes_.size()) return;
+  constexpr float kNear = 0.05f;                     // contato em repouso guarda uma folga pequena
+  const AABB& a = boxes_[e];
+  for (size_t i = 0; i < std::min(rb.size(), boxes_.size()); ++i) {
+    if (i == e || !rb[i].IsDynamic() || !rb[i].isSleeping) continue;
+    const AABB& b = boxes_[i];
+    if (a.min.x > b.max.x + kNear || b.min.x > a.max.x + kNear || a.min.y > b.max.y + kNear || b.min.y > a.max.y + kNear ||
+        a.min.z > b.max.z + kNear || b.min.z > a.max.z + kNear) continue;
+    out.push_back(static_cast<Entity>(i));
+  }
+}
+
+inline void PhysicsWorld::DisableBody(std::vector<Rigidbody>& rb, std::vector<Collider>& col, Entity e,
+                                      std::vector<Entity>* woken) {
+  if (e >= rb.size() || e >= col.size()) return;
+  std::vector<Entity> resting;
+  SleepersTouching(rb, e, resting);
+  rb[e] = Rigidbody{};
+  rb[e].SetMass(0.f);
+  col[e].enabled = false;
+  if (e < cache_.size()) cache_[e].flags &= static_cast<uint8_t>(~kShapeValid);   // os raios param de acertar ja
+  RemoveJointsOf(e);
+  NotifyBodyChanged(e);
+  for (Entity i : resting) {
+    rb[i].WakeUp();
+    NotifyBodyAwake(i);
+  }
+  if (woken) woken->insert(woken->end(), resting.begin(), resting.end());
+}
+
 inline RaycastHit PhysicsWorld::RaycastBruteForce(const Vec3& origin, const Vec3& dirIn, float maxDistance,
                                                    const RaycastFilter& filter) const {
   RaycastHit best;

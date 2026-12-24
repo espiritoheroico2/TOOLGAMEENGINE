@@ -68,6 +68,11 @@ Sim:
 | 9 | Textura consertada volta sozinha | P | — |
 | 10 | Decal | G | — |
 | 11 | Jogo Pong, quando a engine estiver estável | M | Tutorial completo na ajuda |
+| 12 | Cadeado vale para os filhos | P | — |
+| 13 | Destaque do selecionado: três modos, com botão na Scene | P | — |
+| 14 | Ícone da Hierarchy recolhe e marca | P | — |
+| 15 | Busca e filtro na Hierarchy | M | — |
+| 16 | Alt: toque liga o modo livre, segurar olha em volta | P | — |
 
 As etapas 7, 8 e 9 não dependem das outras.
 
@@ -240,6 +245,78 @@ As etapas 7, 8 e 9 não dependem das outras.
 | Riscos | A física desfaz o movimento que um script dá a um corpo dinâmico (plano 04, etapa 1). O Pong não depende disso: raquetes e bola andam por script. |
 | Como reverter | Apagar a pasta do projeto. |
 | Leis | 7, 47, 55. |
+
+### Etapa 12 — Cadeado vale para os filhos (P)
+
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Trancar um objeto tranca tudo que está dentro dele. |
+| Por que agora | Pedido do João em 24/12. Hoje `ToggleLocked` põe `Locked` só no objeto (`editor_workspace_hierarchy.cpp`); a Scene e o Inspector fazem o mesmo. |
+| Decisão | O filho **herda**: está trancado se ele ou qualquer pai tiver o cadeado. Copiar o cadeado para cada filho perderia o estado de quem já estava trancado antes. |
+| Arquivos | Novo: `lock_state.hpp` com uma pergunta só, `isLocked`. Passam a usá-la: Hierarchy, Scene, Inspector, Mesh Editor e console. |
+| Passos | 1. Listar todo lugar que lê `Locked`. 2. Trocar pela pergunta única. 3. Filho herdado mostra o cadeado apagado, com a dica "trancado pelo pai". |
+| Testes | Trancar o pai: neto não move, não apaga, não muda de pai; destrancar o pai devolve cada filho ao estado próprio. Falha hoje. |
+| Medição | Hierarquia com 10 mil objetos: a pergunta sobe a árvore; comparar o tempo do painel antes e depois. |
+| Aceite | ☐ Na tela, com três níveis. ☐ Salvar e reabrir mantém. |
+| Riscos | Clicar na Scene num filho trancado: hoje um objeto trancado pode ser selecionado; isso não muda. |
+| Como reverter | A pergunta única volta a olhar só o próprio objeto. |
+
+### Etapa 13 — Destaque do objeto selecionado: achar e desligar (P)
+
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Escolher como o objeto selecionado aparece, na própria janela Scene. |
+| Por que agora | Pedido do João em 24/12. **A opção existe**, mas longe: Settings > "Mostrar contorno de seleção no objeto" (`showSelectionOutline`). Ele não a encontrou, então ela está no lugar errado. Além disso, a caixa é a do volume, não a forma do objeto, e a cor do objeto clareia 25% mesmo com a opção desligada. |
+| Decisão | Botão na barra da Scene com três modos: **contorno na forma do objeto**, **caixa** e **nada**. O padrão passa a ser o contorno, que era o pedido original. |
+| Arquivos | `scene_view_panel.*`, `view_overlays.hpp` (`buildSelection`), `editor_persistence.hpp`, `renderScene` (o clareamento), Settings e traduções. |
+| Passos | 1. Um modo só, lido pelos três desenhos. 2. Botão na barra. 3. Contorno pela silhueta, reusando a profundidade do objeto; se custar mais que 0,2 ms, ficha própria no plano 03. 4. Configuração antiga desligada vira "nada". |
+| Testes | Modo "nada": nenhum pixel muda ao selecionar. Falha hoje por causa do clareamento. |
+| Medição | Tempo de GPU com e sem contorno, no Bistro. |
+| Aceite | ☐ Os três modos na tela, com objeto importado, sprite e grupo. |
+| Riscos | Objeto fino ou atrás de parede: decidir se o contorno atravessa a parede (proposta: sim, mais fraco). |
+| Como reverter | O modo caixa continua sendo o desenho atual. |
+
+### Etapa 14 — Ícone da Hierarchy recolhe e marca (P)
+
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Clicar no ícone geométrico recolhe o objeto e o deixa marcado em amarelo. |
+| Por que agora | Pedido do João em 24/12. O recolher já existe pela seta (`collapsed_`); o ícone hoje não responde ao clique. |
+| Comportamento | Clique no ícone: recolhe e **impede de expandir**; nome amarelo e ícone com borda amarela. Outro clique solta. Seta, teclado e "revelar o selecionado" não abrem um item preso. |
+| Arquivos | `hierarchy_model.hpp` (conjunto de presos), `hierarchy_panel.cpp` (área do clique, cor e borda). |
+| Testes | Preso não abre pela seta nem ao selecionar um filho na Scene; soltar devolve o estado de antes. |
+| Aceite | ☐ Tema claro e escuro: o amarelo tem de ser legível nos dois. ☐ O estado é guardado com o projeto, não na cena. |
+| Riscos | Selecionar na Scene um filho escondido: o pai preso ganha um sinal de "o selecionado está aqui dentro". |
+| Como reverter | Tirar a área de clique. |
+
+### Etapa 15 — Busca e filtro na Hierarchy (M)
+
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Achar objetos escrevendo o nome ou a forma do ícone. |
+| Por que agora | Pedido do João em 24/12. Hoje só o menu "+ Create" tem busca. |
+| Regras | Texto comum: nome contém, sem diferenciar maiúsculas. Palavras de forma, em português e inglês, seguem os ícones de hoje: `circle` = objetos, `tri` = luzes, `quad` = Canvas, `ring` = câmeras. Também valem os tipos: `light`, `camera`, `audio`, `particle`, `canvas`, `mesh`, `script`. Juntar com espaço: `tri bar` = luzes com "bar" no nome. Entre aspas é sempre nome: `"tri"`. `help` escreve as regras no Console. |
+| Atenção | Áudio e partícula usam hoje o **mesmo círculo** dos objetos, só com outra cor. `circle` traria os três. Proposta: dar ícone próprio a áudio e partícula antes do filtro. |
+| Arquivos | Novo: `hierarchy_filter.hpp` (lê o texto e responde sim ou não, sem interface). Muda: `hierarchy_model.hpp`, `hierarchy_panel.cpp`, Console, ajuda e traduções. O console pode reusar o filtro em `obj.find`. |
+| Passos | 1. Leitor do texto com testes. 2. Campo no topo, com X e Esc. 3. Pais do resultado aparecem apagados, para mostrar onde ele está. 4. `help`. |
+| Testes | Cada regra; aspas; nada encontrado; limpar devolve a árvore igual, inclusive presos e recolhidos. |
+| Medição | Digitar com 10 mil objetos: até 4 ms por tecla. |
+| Aceite | ☐ Na tela, no Bistro. ☐ Selecionar um resultado e limpar mantém a seleção visível. |
+| Riscos | Objeto chamado "help" ou "tri": aspas resolvem, e a ajuda diz isso. |
+| Como reverter | Esconder o campo. |
+
+### Etapa 16 — Alt: toque entra no modo livre, segurar olha em volta (P)
+
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Segurar Alt gira a visão como em jogo de primeira pessoa e soltar volta ao normal. Tocar e soltar continua ligando o modo livre. |
+| Por que agora | Pedido do João em 24/12. Hoje o modo livre liga **ao apertar** (`editor_view_scene.cpp`, `sceneKeysAndNavigation`), então não dá para distinguir os dois gestos. |
+| Comportamento | Ao apertar, a visão já responde ao mouse. Ao soltar: menos de 0,2 s e mouse quase parado = toque, liga o modo livre; senão, volta. "Volta ao normal" quer dizer que o mouse é devolvido e a câmera **fica onde está**. WASD também move enquanto segura. |
+| Arquivos | Novo: `alt_gesture.hpp` (decide toque ou segurar, sem interface). Muda: `editor_view_scene.cpp`, `main.cpp` (captura do mouse), ajuda. |
+| Testes | Toque; segurar com e sem mouse; Alt+Tab no meio; soltar fora da janela; Alt+clique do Mesh Editor continua igual. |
+| Aceite | ☐ Na tela, com mouse real, nas duas formas. |
+| Riscos | Perder o "soltar" ao trocar de janela deixaria o mouse preso: a perda de foco encerra o gesto. |
+| Como reverter | Voltar a ligar ao apertar. |
 
 ## 7. A medir (sem etapa até haver prova)
 

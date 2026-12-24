@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <string>
 
 namespace editor {
@@ -17,8 +18,8 @@ constexpr int kW = 26, kS = 22, kD = 7, kJump = 44, kFire = 224;
 
 // Um objeto com o preset aplicado (tamanho de um veiculo daquele tipo, apoiado no chao em y = 0) e as rodas do botao.
 inline tool::Entity makeVehicle(PhysicsLinkScene s, int preset, const char* name, float x, float z = 0.f) {
-  static constexpr float kSize[6][3] = {{1.8f, 0.8f, 4.f}, {1.9f, 0.7f, 4.4f}, {2.5f, 1.5f, 7.f}, {0.5f, 0.7f, 2.f}, {2.f, 1.f, 5.f}, {1.2f, 1.2f, 7.f}};
-  static constexpr float kWheel[6] = {0.09f, 0.09f, 0.09f, 0.15f, 0.f, 0.03f};   // raio das rodas do botao / comprimento
+  static constexpr float kSize[7][3] = {{1.8f, 0.8f, 4.f}, {1.9f, 0.7f, 4.4f}, {2.5f, 1.5f, 7.f}, {0.5f, 0.7f, 2.f}, {2.f, 1.f, 5.f}, {1.2f, 1.2f, 7.f}, {1.6f, 1.6f, 5.f}};
+  static constexpr float kWheel[7] = {0.09f, 0.09f, 0.09f, 0.15f, 0.f, 0.03f, 0.f};   // raio das rodas do botao / comprimento
   const float* size = kSize[preset];
   const VehiclePreset& p = vehiclePresets()[static_cast<size_t>(preset)];
   const tool::Entity e = s.solid(name, 1, x, 0.5f * size[1] + kWheel[preset] * size[2], z, size[0], size[1], size[2], p.mass);
@@ -90,21 +91,21 @@ inline void checkVehicleInPlay(PhysicsLinkScene s, const SelfTestCheck& check) {
   check(linkDistance(back, wheel0) < 1e-4f && ed.parentOf(ed.findByName("Wheel FL")) == ed.findByName("Car"), "Stop puts the wheels back in the car");
 }
 
-// Os seis presets montam sem aviso, e o peso e o motor de cada um aparecem na aceleracao.
+// Os sete presets montam sem aviso, e o peso e o motor de cada um aparecem na aceleracao.
 inline void checkVehiclePresetsInPlay(PhysicsLinkScene s, const SelfTestCheck& check) {
   Editor& ed = s.ed;
   (void)s.solid("PGround", 0, 50.f, -0.5f, 0.f, 400.f, 1.f, 800.f);
-  static constexpr const char* kNames[6] = {"PFamily", "PSport", "PTruck", "PMoto", "PBoat", "PPlane"};
-  tool::Entity all[6];
-  for (int i = 0; i < 6; ++i) all[i] = makeVehicle(s, i, kNames[i], 20.f * static_cast<float>(i));
-  for (int i = 0; i < 6; ++i)
+  static constexpr const char* kNames[7] = {"PFamily", "PSport", "PTruck", "PMoto", "PBoat", "PPlane", "PHeli"};
+  tool::Entity all[7];
+  for (int i = 0; i < 7; ++i) all[i] = makeVehicle(s, i, kNames[i], 20.f * static_cast<float>(i));
+  for (int i = 0; i < 7; ++i)
     check(physicsLinkProblem(ed, all[i]).empty(), (std::string(kNames[i]) + ": the Inspector has nothing to fix").c_str());
   const std::size_t h0 = tool::debug().history().size();
   ed.startPlay();
   bool warned = false;
   const auto hist = tool::debug().history();
   for (std::size_t i = h0; i < hist.size(); ++i) warned |= hist[i].code == "TOOL-W170";
-  check(!warned && ed.play.links.vehicles.size() == 6, "the six presets enter the physics world without a warning");
+  check(!warned && ed.play.links.vehicles.size() == 7, "the seven presets enter the physics world without a warning");
   s.run(60);
   ed.rawInput.keys[vehicle_key::kW] = true;
   s.run(300);
@@ -147,6 +148,13 @@ inline void checkMotorcycleInPlay(PhysicsLinkScene s, const SelfTestCheck& check
   check(s.at("Moto").pos[0] > 0.5f && vehicleUp(ed, "Moto") > 0.4f, "the motorcycle turns leaning, without falling");
   s.run(180);
   check(vehicleUp(ed, "Moto") > 0.95f, "after the turn the motorcycle stands up again");
+  ed.rawInput.keys[vehicle_key::kW] = true;
+  s.run(120);
+  ed.rawInput.keys[vehicle_key::kD] = true;
+  float lowest = 1.f;
+  for (int i = 0; i < 20; ++i) { s.run(9); lowest = std::min(lowest, vehicleUp(ed, "Moto")); }
+  ed.rawInput.keys[vehicle_key::kW] = ed.rawInput.keys[vehicle_key::kD] = false;
+  check(lowest > 0.6f && vehicleSpeed(ed, "Moto") > 10.f, "a fast motorcycle keeps turning for seconds without falling");
   ed.stopPlay();
 }
 
@@ -203,19 +211,31 @@ inline void checkVehicleCenterOfMassInPlay(PhysicsLinkScene s, const SelfTestChe
   VehicleEngineComp& c = *ed.scene.world().get<VehicleEngineComp>(car);
   c.centerX = 0.3f; c.centerY = -0.5f; c.centerZ = 0.4f;
   static constexpr const char* kParts[] = {"OCar", "Wheel FL", "Wheel FR", "Wheel RL", "Wheel RR"};
+  // No mundo: parada, a roda e filha do carro; no Play ela fica solta.
+  const auto world = [&](int i) {
+    Transform t;
+    decomposeTRS(ed.worldMat(ed.findByName(kParts[i])), t.pos, t.rot, t.scale);
+    return t;
+  };
   Transform placed[5];
-  for (int i = 0; i < 5; ++i) placed[i] = s.at(kParts[i]);
+  for (int i = 0; i < 5; ++i) placed[i] = world(i);
+  const auto moved = [&] {
+    float most = 0.f;
+    for (int i = 0; i < 5; ++i) most = std::max(most, linkDistance(placed[i], world(i)));
+    return most;
+  };
+  const auto within = [&](float limit, const char* what) {
+    const float d = moved();
+    if (d >= limit) std::printf("    moved %.4f m, limit %.4f m\n", d, limit);
+    check(d < limit, what);
+  };
   ed.startPlay();
   s.run(1);
-  bool still = true;
-  for (int i = 0; i < 5; ++i) still &= linkDistance(placed[i], s.at(kParts[i])) < 0.02f;
-  check(still, "a moved weight position does not move the car or its wheels on Play");
+  within(0.02f, "a moved weight position does not move the car or its wheels on Play");
   s.run(90);
-  for (int i = 0; i < 5; ++i) still &= linkDistance(placed[i], s.at(kParts[i])) < 0.06f;
-  check(still, "the car with a moved weight position rests where it was placed");
+  within(0.06f, "the car with a moved weight position rests where it was placed");
   ed.stopPlay();
-  for (int i = 0; i < 5; ++i) still &= linkDistance(placed[i], s.at(kParts[i])) < 1e-4f;
-  check(still, "Stop restores the car and its wheels");
+  within(1e-4f, "Stop restores the car and its wheels");
 }
 
 // A junta presa no chassi tem de juntar os mesmos pontos depois que o centro de massa mudou.

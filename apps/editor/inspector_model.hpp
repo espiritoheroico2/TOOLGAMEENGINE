@@ -42,9 +42,10 @@ enum class Section : std::uint8_t {
     LightWindow,    // janela de luz: feixe do sol que sai de um vao
     Animator,       // Animator Graph (.toolanim) + valores iniciais dos parametros
     Rig,            // Rig (.toolrig): esqueleto + skin da malha, deformada na CPU no Play
-    Joint, VehicleEngine, Wheel, Ragdoll   // ligacoes entre corpos (physics_link_comps.hpp)
+    Joint, VehicleEngine, Wheel, Ragdoll,  // ligacoes entre corpos (physics_link_comps.hpp)
+    VehicleController, VehicleEngineAdvanced, VehicleControllerAdvanced   // vehicle_tuning_comps.hpp
 };
-inline constexpr std::size_t kSectionCount = 37;
+inline constexpr std::size_t kSectionCount = 40;
 
 // Recursos que o menu Add / Remove Resource adiciona e tira do objeto. As ferramentas tem uma entrada por tipo, na
 // mesma ordem de ToolKind (Jump, Move, Follow Target, Spin, On Collision).
@@ -59,7 +60,8 @@ enum class Resource : std::uint8_t {
     LightWindow,    // janela de luz (fim da lista: os valores antigos nao mudam)
     Animator,       // Animator Graph
     Rig,            // Rig (.toolrig)
-    Joint, VehicleEngine, Wheel, Ragdoll
+    Joint, VehicleEngine, Wheel, Ragdoll,
+    VehicleController, VehicleEngineAdvanced, VehicleControllerAdvanced
 };
 
 // Estado de aberto e fechado de cada secao.

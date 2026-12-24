@@ -67,8 +67,13 @@ struct LineInfo {
         quad.uvRect[k] = glyph.uvRect[k];
     }
 
-    const float quadW = (glyph.planeBounds[2] - glyph.planeBounds[0]) * scale.font;
-    const float quadH = (glyph.planeBounds[3] - glyph.planeBounds[1]) * scale.font;
+    float quadW = (glyph.planeBounds[2] - glyph.planeBounds[0]) * scale.font;
+    float quadH = (glyph.planeBounds[3] - glyph.planeBounds[1]) * scale.font;
+    // Traco com menos de um pixel de tela pode cair entre dois centros de pixel e sumir (hifen, sublinhado).
+    if (scale.devicePixelScale > 0.0f && quadW > 0.0f && quadH > 0.0f) {
+        quadW = std::max(quadW, 1.0f / scale.devicePixelScale);
+        quadH = std::max(quadH, 1.0f / scale.devicePixelScale);
+    }
     if (quadW > 0.0f && quadH > 0.0f && IsFinite(quadW) && IsFinite(quadH)) {
         const float quadX =
             penX + FiniteOrZero(glyph.xOffset) * scale.font + glyph.planeBounds[0] * scale.font;

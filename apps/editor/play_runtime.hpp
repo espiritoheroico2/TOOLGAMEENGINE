@@ -142,19 +142,16 @@ struct PlayRuntime {
   // Desativa o corpo fisico limpamente via Collider::enabled = false + incremento de geracao do handle,
   // SEM teletransportar para {1e7f, 1e7f, 1e7f} (o que destruia os 10 bits de precisao do MortonCode3D da BVH4).
   void disableBody(tool::Entity ent, uint32_t bi) {
-    if (bi < rb.size()) {
-      rb[bi] = Newtoon::Rigidbody{};
-      rb[bi].inverseMass = 0.f;
-      rb[bi].isSleeping = true;
+    std::vector<Newtoon::Entity> woken;
+    world.DisableBody(rb, col, bi, &woken);
+    for (Newtoon::Entity i : woken) {
+      if (i < culled.size() && culled[i]) rb[i].isSleeping = true;   // parado pelo raio de simulacao: quem religa e ele
+      else if (i < wasSleeping.size()) wasSleeping[i] = 0;
     }
-    if (bi < col.size()) {
-      col[bi].enabled = false;
-      col[bi].isTrigger = true;
-    }
+    if (bi < rb.size()) rb[bi].isSleeping = true;
+    if (bi < col.size()) col[bi].isTrigger = true;
     if (bi < dead.size()) dead[bi] = 1;
     if (bi < generations.size()) ++generations[bi];
-    world.RemoveJointsOf(bi);   // solta o que estava preso nele
-    world.NotifyBodyChanged(bi);
     indexOf.erase(ent.index);
     handleOf.erase(ent.index);
   }

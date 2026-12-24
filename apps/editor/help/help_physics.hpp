@@ -60,6 +60,20 @@ These resources connect physics objects. Find them in Resources > + Add Resource
 4. Press "Create 4 wheels".
 5. Leave the wheels touching the ground and press Play. W and S accelerate, A and D steer, Space brakes.
 6. You can change any value. The list then shows "Custom".
+# How it feels to drive: Vehicle Controller
+The engine is the machine; this resource is the driving. Without it the vehicle obeys the keys at once.
+1. Select the vehicle and add "Vehicle Controller".
+2. In "Ready-made tuning", pick Balanced, Arcade, Sporty, Drift, Heavy or Direct (no help).
+3. Change what you want: time to turn, steering at speed, turning help, side grip, top speed.
+4. Speed counter: choose the unit. In a Canvas text, write {speed} km/h to show it in the game.
+# Realistic vehicles: the Advanced resources
+- Vehicle Engine Advanced: flywheel, turbo, differential, tires that slide, anti-roll bars and downforce.
+- Vehicle Controller Advanced: ABS, traction and stability control, manual gears, handbrake and real helicopter flight.
+They need more care to drive. For a common game, Vehicle Engine and Vehicle Controller are enough. Wind is not available yet.
+# Helicopter
+1. Create an object the size of the body and choose "Light helicopter". It needs no wheels.
+2. Press Play. Space goes up, the fire button goes down, W and S fly forward and back, A and D turn.
+3. Release the keys and it stops in the air. To fly without this help, add "Vehicle Controller Advanced".
 # Motorcycle, boat and airplane
 - Motorcycle: pick it and press "Create 2 wheels".
 - Speedboat: no wheels. Set "Water height (m)" to the level of your water.
@@ -85,6 +99,8 @@ player.ragdoll.trigger();          // releases it
 player.ragdoll.enable = false;     // holds it again
 tool::Object car(ctx, "Car");
 car.vehicle.drive(1.f, 0.f, 0.f);  // throttle, steering, brake
+tool::Object heli(ctx, "Helicopter");
+heli.vehicle.fly(1.f, -0.5f, 0.f, 0.f);  // up, nose (negative = forward), sideways, turn
 # Advanced
 - A single mesh with a skeleton (Rig) cannot be a ragdoll: the parts must be separate objects.
 - Hinge motor: turns the object by itself (fan, gate). Limits stop it at an angle.
@@ -108,6 +124,20 @@ Estes recursos ligam objetos com física. Eles ficam em Resources > + Adicionar 
 4. Aperte "Criar 4 rodas".
 5. Deixe as rodas encostadas no chão e aperte Tocar. W e S aceleram, A e D viram, Espaço freia.
 6. Você pode mudar qualquer valor. A lista passa a mostrar "Personalizada".
+# Como é dirigir: Controle de veículo
+O motor é a máquina; este recurso é a direção. Sem ele o veículo obedece às teclas na hora.
+1. Selecione o veículo e adicione "Controle de veículo".
+2. Em "Ajuste pronto", escolha Equilibrado, Arcade, Esportivo, Derrapagem, Pesado ou Direto (sem ajuda).
+3. Mude o que quiser: tempo para virar, direção na velocidade, ajuda na curva, aderência lateral, velocidade máxima.
+4. Contador de velocidade: escolha a unidade. Num texto do Canvas, escreva {speed} km/h para mostrar no jogo.
+# Veículos realistas: os recursos avançados
+- Motor de veículo avançado: volante, turbo, diferencial, pneus que escorregam, barras estabilizadoras e pressão do ar.
+- Controle de veículo avançado: ABS, controle de tração e de estabilidade, marchas manuais, freio de mão e voo real de helicóptero.
+Eles pedem mais cuidado ao dirigir. Para um jogo comum, Motor de veículo e Controle de veículo bastam. O vento ainda não existe.
+# Helicóptero
+1. Crie um objeto do tamanho do corpo e escolha "Helicóptero leve". Ele não precisa de rodas.
+2. Aperte Tocar. Espaço sobe, o botão de tiro desce, W e S andam para frente e para trás, A e D giram.
+3. Solte as teclas e ele para no ar. Para voar sem essa ajuda, adicione "Controle de veículo avançado".
 # Moto, barco e avião
 - Moto: escolha-a e aperte "Criar 2 rodas".
 - Lancha: sem rodas. Ajuste "Altura da água (m)" para o nível da sua água.
@@ -133,6 +163,8 @@ player.ragdoll.trigger();          // solta
 player.ragdoll.enable = false;     // segura de novo
 tool::Object car(ctx, "Car");
 car.vehicle.drive(1.f, 0.f, 0.f);  // acelerador, direção, freio
+tool::Object heli(ctx, "Helicopter");
+heli.vehicle.fly(1.f, -0.5f, 0.f, 0.f);  // subir, nariz (negativo = para frente), de lado, girar
 # Avançado
 - Uma malha única com esqueleto (Rig) não vira ragdoll: as partes precisam ser objetos separados.
 - Motor da dobradiça: gira o objeto sozinho (ventilador, portão). Os limites param num ângulo.

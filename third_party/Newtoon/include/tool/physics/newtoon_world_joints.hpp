@@ -187,10 +187,12 @@ inline const Transform& PhysicsWorld::JointPose(const StepIO& io, Entity e) noex
 
 // Meio passo da curva que a ancora faz por girar com o corpo (termo centripeto). Sem ele cada passo sai pela
 // tangente, a correcao de posicao puxa de volta e um pendulo perde metade da energia em poucos segundos.
+// O divisor e o que Rotate() anda de fato num giro grande; sem ele a curva cresce com o quadrado do giro e se alimenta.
 inline Vec3 PhysicsWorld::AnchorCurve(const StepIO& io, Entity e, const Vec3& arm, float dt) noexcept {
   if (e == kNoEntity || !(io.rb[e].IsDynamic() || io.rb[e].isKinematic)) return {};
   const Vec3& w = io.rb[e].angularVelocity;
-  return Cross(w, Cross(w, arm)) * (dt * 0.5f);
+  const float half = 0.5f * dt;
+  return Cross(w, Cross(w, arm)) * (half / (1.f + w.SqrMagnitude() * half * half));
 }
 
 inline void PhysicsWorld::PreSolveJoint(const StepIO& io, JointSolve& s) {

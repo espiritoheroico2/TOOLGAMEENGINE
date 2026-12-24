@@ -9,6 +9,7 @@
 #include "SpriteUi/Text/TruetypeAtlas.hpp"
 #include "embedded_font.hpp"
 #include "generation_cache.hpp"
+#include "tool/debug/debug.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -162,7 +163,9 @@ class TextAtlasSet {
     cfg.firstCodepoint = 0x20;
     cfg.lastCodepoint = 0x17F;
     ST::TruetypeAtlas out;
-    (void)ST::BuildTruetypeAtlas(bytes_, cfg, out);
+    // Sem atlas o texto deste tamanho some da tela: o motivo tem de aparecer no Console.
+    if (!ST::BuildTruetypeAtlas(bytes_, cfg, out))
+      tool::debug().report("TOOL-E164", tool::Severity::Error, "Fonte da interface: sem letras de " + std::to_string(px) + " px (fonte invalida ou letra maior que o atlas)");
     return out;
   }
 

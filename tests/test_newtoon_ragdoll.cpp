@@ -197,3 +197,66 @@ TEST(newtoon_ragdoll_push_shares_the_hit) {
   s.doll.Push(s.r, {arm, {0, 600.f, 0}, {}, true});            // queda no chao: as partes batem sozinhas
   CHECK(s.r[arm].velocity.y == before[arm].velocity.y);
 }
+
+namespace {
+// Boneco em pe no chao, atingido por um corpo solto que anda em -Z. Devolve o quanto a parte mais distante se afastou.
+struct Crash {
+  Doll s;
+  Entity other = kNoEntity;
+  float spread = 0.f, lowest = 9.f, rest = 9.f, fastest = 0.f;
+  bool struck = false;
+  Crash(float mass, float speed, bool carShape) {
+    for (size_t i = 1; i < s.t.size(); ++i) s.t[i].position.y -= 0.745f;
+    for (RagdollPart& p : s.doll.parts) p.anchor.y -= 0.745f;
+    s.doll.Build(s.t);
+    s.doll.wake.onHit = true;
+    s.c[0].extents = {400.f, 0.5f, 400.f};
+    other = carShape ? s.add({0, 0.9f, 4.f}, {0.9f, 0.45f, 2.f}, mass, false) : s.add({0, 1.2f, 4.f}, {0.4f, 0.4f, 0.4f}, mass, false);
+    s.r[other].velocity = {0, 0, -speed}; s.r[other].linearDamping = 0.f; s.r[other].useGravity = false;
+    for (int i = 0; i < 300; ++i) {
+      s.w.ClearEvents();
+      s.run(1);
+      RagdollStrike hit;
+      if (!struck && s.doll.Struck(s.w.GetCollisionEvents(), s.r, hit) && s.doll.Enable(s.w, s.r, s.c)) {
+        s.doll.Push(s.r, hit);
+        struck = true;
+      }
+      for (const RagdollPart& p : s.doll.parts) {
+        const Vec3 at = s.t[p.body].position;
+        spread = std::max(spread, (at - s.t[1].position).Magnitude());
+        lowest = std::min(lowest, at.y);
+        fastest = std::max(fastest, s.r[p.body].velocity.Magnitude());
+      }
+    }
+    for (const RagdollPart& p : s.doll.parts) rest = std::min(rest, s.t[p.body].position.y);
+  }
+};
+}  // namespace
+
+// Atropelado: o boneco e jogado na velocidade do carro, inteiro e sobre o chao. Antes as juntas iam ao infinito.
+TEST(newtoon_ragdoll_survives_a_heavy_crash) {
+  for (const float speed : {5.f, 15.f, 28.f, 45.f}) {
+    for (const bool car : {true, false}) {
+      const Crash c(1300.f, speed, car);
+      CHECK(c.struck);
+      CHECK(c.spread < 1.6f);
+      CHECK(c.lowest > -0.25f);                                // prensado por 1,3 t um braco afunda por um instante
+      CHECK(c.rest > 0.04f);
+      CHECK(c.fastest < speed * 3.f + 6.f);
+    }
+  }
+}
+
+// O carro bateu no boneco animado como numa parede: ao soltar, cada um fica com a sua parte do choque.
+TEST(newtoon_ragdoll_push_gives_the_car_its_speed_back) {
+  Doll s;
+  const Entity car = s.add({0, 2.f, 5.f}, {0.9f, 0.5f, 2.f}, 1300.f, false);
+  CHECK(s.doll.Enable(s.w, s.r, s.c));
+  RagdollStrike hit;
+  hit.body = s.doll.parts[0].body; hit.impulse = {0, 0, -13000.f}; hit.striker = car;   // 1300 kg a 10 m/s, parado no choque
+  s.doll.Push(s.r, hit);
+  float sum = 1300.f * s.r[car].velocity.z;
+  for (const RagdollPart& p : s.doll.parts) sum += p.mass * s.r[p.body].velocity.z;
+  CHECK(std::fabs(sum + 13000.f) < 5.f);                       // nada se perde
+  CHECK(std::fabs(s.r[car].velocity.z + 9.55f) < 0.05f);       // o carro quase nao sente
+}

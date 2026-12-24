@@ -77,6 +77,7 @@ void ConsoleHost::registerReadCommands() {
     add(w.has<SolidBodyComp>(found), "SolidBody"); add(w.has<RigidBody2DComp>(found), "RigidBody2D"); add(w.has<ScriptComp>(found), "Script");
     add(w.has<AudioSource>(found), "Audio"); add(w.has<ParticleFxComp>(found), "Particles"); add(w.has<ToolsComp>(found), "Tools");
     add(w.has<JointComp>(found), "Joint"); add(w.has<VehicleEngineComp>(found), "VehicleEngine"); add(w.has<WheelComp>(found), "Wheel");
+    add(w.has<VehicleControllerComp>(found), "VehicleController"); add(w.has<VehicleEngineAdvancedComp>(found), "VehicleEngineAdvanced"); add(w.has<VehicleControllerAdvancedComp>(found), "VehicleControllerAdvanced");
     add(w.has<RagdollComp>(found), "Ragdoll"); add(w.has<Inactive>(found), "Inactive");
     comps += "]";
     auto v3 = [&](const float* a) { return "[" + jn(a[0]) + "," + jn(a[1]) + "," + jn(a[2]) + "]"; };

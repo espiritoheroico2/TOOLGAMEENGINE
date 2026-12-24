@@ -3,7 +3,7 @@
 
 Uso: python tools/editor/check_translations.py [--json saida.json]
 Sai com 1 se faltar algum. Ve T("..."), tr("..."), as mensagens da barra de status (statusLine = "..." e "Mesh Editor: ...")
-e a lista de ferramentas do painel MCP. Nao ve frases que chegam ao T() por variavel (listas de opcoes, dicas), nem
+os avisos do Inspector em physics_*.cpp e a lista de ferramentas do painel MCP. Nao ve frases que chegam ao T() por variavel (listas de opcoes, dicas), nem
 mensagens com valor no meio ("Tag renamed: A -> B" so tem o comeco conferido).
 """
 import json
@@ -16,6 +16,7 @@ CALL = re.compile(r'\b(?:T|tr)\(\s*((?:"(?:\\.|[^"\\])*"\s*)+)\)')
 STATUS = re.compile(r'\bstatusLine = ([^;]*);')
 MESH = re.compile(r'"(Mesh Editor: [^"\\%]*\.)"')
 SUMMARY = re.compile(r'\{"\w+",\s*"([^"]+)"\}')
+NOTE = re.compile(r'\breturn "([A-Z][^"\\%]*\.)";')   # avisos do Inspector: physicsLinkProblem devolve a frase e T() a recebe por variavel
 PART = re.compile(r'"((?:\\.|[^"\\])*)"')
 COMMENT = re.compile(r'^\s*//')
 ESC = {'n': '\n', 't': '\t', '"': '"', '\\': '\\', "'": "'"}
@@ -45,6 +46,9 @@ def keys():
                     out.setdefault(s, p.name)
         for m in MESH.finditer(text):
             out.setdefault(m[1], p.name)
+        if p.name.startswith('physics_'):
+            for m in NOTE.finditer(text):
+                out.setdefault(m[1], p.name)
         if p.name == 'mcp_panel.hpp':
             for m in SUMMARY.finditer(text):
                 out.setdefault(m[1], p.name)

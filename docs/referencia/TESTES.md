@@ -31,6 +31,8 @@ O que fica de fora é listado com a data da última aprovação.
 
 CPU (`ctest -j 3`) junto com o autoteste do editor; depois GPU/janela (`-j 1`). O teste `editor_selftest` do ctest é trocado pelo executável: inteiro no completo, por partes (`project play world render light rt content`, no máximo 3 juntas) no rápido. O ctest usa `--timeout 200` (quem tem `TIMEOUT` próprio mantém o seu).
 
+No completo, os testes próprios da SpriteUI são compilados à parte em `out/spriteui_testes` e rodados por `tools/testes/spriteui_tests.py` (47 em 24/12/2026). O adaptador SDL3 dela fica fora.
+
 Histórico: `out/test_history.json` (fora do git), 10 últimas execuções por teste. Logs e XML: `out/testes_logs/`. No completo, o autoteste é um processo só: se falhar, todas as partes ficam marcadas como falha.
 
 ## Roteiro de cliques para capturas

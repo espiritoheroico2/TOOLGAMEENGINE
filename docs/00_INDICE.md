@@ -40,6 +40,7 @@ Atualizado em 2026-12-23. O que já foi feito está no [`BOOK.md`](../BOOK.md) e
 | [`referencia/COMPILAR.md`](referencia/COMPILAR.md) | Compilar o projeto |
 | [`referencia/HOW_TO_BUILD_EN.txt`](referencia/HOW_TO_BUILD_EN.txt) | Compilar (inglês) |
 | [`referencia/CHANGELOG.md`](referencia/CHANGELOG.md) | Histórico de versões |
+| [`referencia/BUGCOUT.md`](referencia/BUGCOUT.md) | Todos os bugs registrados, em uma frase, com contagem e taxa de ocorrência |
 | [`referencia/ECS.md`](referencia/ECS.md) | API do ECS |
 | [`referencia/ERROS_SCRIPT.md`](referencia/ERROS_SCRIPT.md) | Códigos de erro de script |
 | [`referencia/IDIOMAS_E_TEMAS.md`](referencia/IDIOMAS_E_TEMAS.md) | Idiomas e temas |

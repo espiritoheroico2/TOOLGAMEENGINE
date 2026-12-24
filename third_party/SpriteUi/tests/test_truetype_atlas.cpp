@@ -535,6 +535,47 @@ void TestRasterAndPaddingLimits() {
     CHECK(BuildTruetypeAtlas(font, edgePadding, atlas));
 }
 
+// Letra mais larga que o atlas: recusa em vez de escrever fora da memoria. A altura sobra de proposito.
+void TestGlyphWiderThanAtlasIsRejected() {
+    g_current = "TestGlyphWiderThanAtlasIsRejected";
+    const std::vector<std::uint8_t> font = LoadFont();
+    TruetypeAtlas atlas;
+    TruetypeAtlasConfig config;
+    config.rasterPixelSize = 48.0f;
+    config.padding = 1;
+    config.atlasWidth = 32;
+    config.atlasHeight = 256;
+    config.firstCodepoint = config.lastCodepoint = 'W';
+    CHECK(!BuildTruetypeAtlas(font, config, atlas));
+    CHECK(atlas.pixels.empty());
+    config.atlasWidth = 128;   // Controle: com largura de sobra a mesma letra entra.
+    CHECK(BuildTruetypeAtlas(font, config, atlas));
+}
+
+// Traco mais fino que um pixel: hifen e sublinhado com atlas de 10 px, pedidos menores. A caixa que LayoutText devolve
+// (GlyphQuad::bounds) precisa cobrir o centro de um pixel nos dois eixos; sem isso a letra some na tela.
+void TestThinStrokeStillCoversAPixel() {
+    g_current = "TestThinStrokeStillCoversAPixel";
+    TruetypeAtlas atlas;
+    TruetypeAtlasConfig config;
+    config.rasterPixelSize = 10.0f;
+    CHECK(BuildTruetypeAtlas(LoadFont(), config, atlas));
+    const auto covers = [](float from, float size) { return std::floor(from + size - 0.5f) + 0.5f >= from; };
+    for (const char* text : {"-", "_", "|", "."}) {
+        for (const float size : {9.5f, 8.0f, 7.0f}) {
+            TextLayoutConfig layout;
+            layout.fontSize = size;
+            layout.devicePixelScale = 1.0f;
+            const auto result = LayoutText(text, ShapeTruetype(text, atlas), atlas.metrics, layout);
+            CHECK(result.quads.size() == 1);
+            for (const GlyphQuad& quad : result.quads) {
+                CHECK(covers(quad.bounds.position.x, quad.bounds.size.x));
+                CHECK(covers(quad.bounds.position.y, quad.bounds.size.y));
+            }
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -556,6 +597,8 @@ int main() {
     TestSnapOffKeepsFractionalOrigin();
     TestGlyphCountLimits();
     TestRasterAndPaddingLimits();
+    TestGlyphWiderThanAtlasIsRejected();
+    TestThinStrokeStillCoversAPixel();
     TestAtlasMetadataIsBitmapCoverage();
     TestFontFileValidation();
     TestCodepointShaperMatchesShapeTruetype();

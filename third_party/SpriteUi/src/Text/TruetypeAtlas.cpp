@@ -186,6 +186,11 @@ bool BuildTruetypeAtlas(
         const auto h = static_cast<std::uint32_t>(std::max(0, y1 - y0));
 
         if (w > 0 && h > 0) {
+            // Letra mais larga que o atlas: nem numa linha vazia ela cabe, e a escrita sairia da memoria.
+            if (std::uint64_t{w} + 2u * std::uint64_t{pad} > out.width) {
+                out = TruetypeAtlas{};
+                return false;
+            }
             if (cursorX + w + pad > out.width) {          // Nova linha de prateleira.
                 cursorX = pad;
                 cursorY += rowHeight + pad;

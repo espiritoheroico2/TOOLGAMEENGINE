@@ -1,6 +1,7 @@
 // Corpos de editor_hier.hpp (hierarquia pai/filho).
 #include "editor_hier.hpp"
 #include "dev_flags.hpp"
+#include "play_body_sync.hpp"
 
 #include <atomic>
 #include <bit>
@@ -489,6 +490,7 @@ void Editor::destroy(tool::Entity e) {
       statusLine = "The Entity Manager cannot be deleted.";
       continue;
     }
+    if (playing) removeBodies(play, d);
     scriptHost.remove(d.index, d.generation); releaseScript(d); w.destroy(d); if (selected == d) selected = {};
   }
 }

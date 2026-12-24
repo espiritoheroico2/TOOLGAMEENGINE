@@ -49,9 +49,12 @@ Newtoon::WheelCollider wheelFor(Editor& ed, const PhysicsLinks::WheelLink& link,
   o.currentSuspensionLength = c.suspension - sag;
   return o;
 }
-// Barco boia no casco e aviao voa sem trem de pouso; carro e moto se apoiam nas rodas.
+// Barco boia no casco, aviao voa sem trem de pouso e helicoptero pousa nos esquis; carro e moto se apoiam nas rodas.
 bool needsWheels(const VehicleEngineComp& c) {
-  return c.kind == static_cast<int>(VehicleKind::Car) || c.kind == static_cast<int>(VehicleKind::Motorcycle);
+  return (vehicleUse(c) & vehicle_use::kRoad) != 0;
+}
+VehicleTuning tuningOf(const tool::World& w, tool::Entity e) {
+  return {w.get<VehicleControllerComp>(e), w.get<VehicleEngineAdvancedComp>(e), w.get<VehicleControllerAdvancedComp>(e)};
 }
 }  // namespace
 
@@ -82,8 +85,10 @@ bool buildVehicle(Editor& ed, PhysicsLinks::VehicleLink& v) {
   }
   const Vec3 half = box.type == Newtoon::ShapeType::Sphere ? Vec3{box.radius, box.radius, box.radius} : box.extents;
   setupVehicle(o, c, mass, box.offset, half);
+  setupTuning(o, c, tuningOf(w, v.chassis));
+  play.world.ClearLastError();
   v.id = play.world.AddVehicle(o);
-  if (v.id == Newtoon::kNoVehicle) warn(ed, v.chassis, play.world.LastError());
+  if (!play.world.LastError().empty()) warn(ed, v.chassis, play.world.LastError());   // recusa ou aviso (nenhuma roda motriz)
   return v.id != Newtoon::kNoVehicle;
 }
 
@@ -93,14 +98,22 @@ void commandVehicle(Editor& ed, PhysicsLinks::VehicleLink& v) {
   Newtoon::Vehicle* o = ed.play.world.GetVehicle(v.id);
   const VehicleEngineComp* c = w.alive(v.chassis) ? w.get<VehicleEngineComp>(v.chassis) : nullptr;
   if (!o) return;
-  const bool flies = c && c->kind == static_cast<int>(VehicleKind::Airplane);
-  float throttle = v.throttle, steer = v.steer, brake = v.brake, pitch = v.pitch;
+  const VehicleTuning tuning = c ? tuningOf(w, v.chassis) : VehicleTuning{};
+  if (c) setupTuning(*o, *c, tuning);
+  const VehicleControllerAdvancedComp* x = tuning.expert;
+  const bool heli = o->rotor.enabled, flies = heli || !o->surfaces.empty();
+  float throttle = v.throttle, steer = v.steer, brake = v.brake, pitch = v.pitch, roll = v.roll, yaw = v.yaw;
+  o->handbrake = 0.f;
   if (c && c->playerInput) {
     const size_t scheme = static_cast<size_t>(std::clamp(c->player, 1, 8) - 1);
     const auto axis = [&](const char* name) { return ed.inputMap.axis(ed.input, scheme, name); };
     const auto held = [&](const char* name) { return ed.inputMap.down(ed.input, scheme, name); };
     steer += axis(c->steerAxis);
-    if (flies) {
+    const auto once = [&](const char* name) { return name[0] && ed.inputMap.pressed(ed.input, scheme, name); };
+    if (heli && o->rotor.hold) {               // piloto automatico: a tecla pede subida ou descida e solta para no ar
+      throttle += static_cast<float>(held(c->throttleAction)) - static_cast<float>(held(c->brakeAction));
+      pitch -= axis(c->pitchAxis);
+    } else if (flies) {
       // A alavanca fica onde foi deixada; anda o tempo que a fisica andou no quadro anterior.
       const float dt = static_cast<float>(ed.play.world.stats.steps) * ed.play.world.fixedDt;
       const bool more = held(c->throttleAction), less = held(c->brakeAction);
@@ -111,16 +124,36 @@ void commandVehicle(Editor& ed, PhysicsLinks::VehicleLink& v) {
       throttle += axis(c->throttleAxis);
       if (held(c->brakeAction)) brake = 1.f;
     }
+    if (x) {
+      const int body = ed.play.resolveBody(v.chassis);
+      const float speed = body < 0 ? 0.f : ed.play.rb[static_cast<size_t>(body)].velocity.Magnitude();
+      if (o->engine.manual && once(x->gearUp)) o->ShiftGear(1, speed);
+      if (o->engine.manual && once(x->gearDown)) o->ShiftGear(-1, speed);
+      if (x->handbrake[0] && held(x->handbrake)) o->handbrake = 1.f;
+      if (x->sideAxis[0]) (heli ? roll : yaw) += axis(x->sideAxis);   // helicoptero anda de lado; aviao usa o leme
+    }
   }
+  // Direcao: no carro, moto e barco vira; no aviao inclina; no helicoptero gira.
+  if (flies) (heli ? yaw : roll) += steer;
   const auto unit = [](float x) { return std::clamp(x, -1.f, 1.f); };
-  // No aviao a helice so empurra para a frente.
-  o->throttle = !c ? 0.f : flies ? std::clamp(v.lever + throttle, 0.f, 1.f) : unit(throttle);
+  // No aviao a helice so empurra para a frente, e o coletivo do helicoptero vai de 0 a 1.
+  o->throttle = !c ? 0.f : flies && !(heli && o->rotor.hold) ? std::clamp(v.lever + throttle, 0.f, 1.f) : unit(throttle);
   o->steer = c ? unit(steer) : 0.f;
   o->brake = std::clamp(brake, 0.f, 1.f);
   o->pitch = flies ? unit(pitch) : 0.f;
-  o->roll = flies ? unit(steer + v.roll) : 0.f;
-  o->yaw = flies ? unit(v.yaw) : 0.f;
+  o->roll = flies ? unit(roll) : 0.f;
+  o->yaw = flies ? unit(yaw) : 0.f;
 }
+
+// Contador de velocidade: poe a velocidade na variavel do jogo que os textos e barras do Canvas leem.
+void showSpeed(Editor& ed, const PhysicsLinks::VehicleLink& v) {
+  static constexpr float kUnit[] = {3.6f, 2.23694f, 1.f};
+  const VehicleControllerComp* c = std::as_const(ed.scene.world()).get<VehicleControllerComp>(v.chassis);
+  const int body = ed.play.resolveBody(v.chassis);
+  if (c && c->speedVar[0] && body >= 0)
+    ed.vars[c->speedVar] = std::round(ed.play.rb[static_cast<size_t>(body)].velocity.Magnitude() * kUnit[std::clamp(c->speedUnit, 0, 2)]);
+}
+
 // Desenha cada roda onde a suspensao a deixou, virada e girada. O chassi ja esta na pose desenhada deste quadro.
 void syncWheels(Editor& ed, const PhysicsLinks::VehicleLink& v) {
   tool::World& w = ed.scene.world();
@@ -151,6 +184,8 @@ std::string vehicleProblem(Editor& ed, tool::Entity e) {
     if (needsWheels(*c) && std::none_of(tree.begin(), tree.end(), [&](tool::Entity part) { return w.has<WheelComp>(part); }))
       return "No wheels yet. Create them, or add Wheel to child objects.";
   }
+  const VehicleTuning tuning = tuningOf(w, e);
+  if ((tuning.controller || tuning.engine || tuning.expert) && !w.has<VehicleEngineComp>(e)) return "Add Vehicle Engine to this object.";
   if (w.has<WheelComp>(e)) {
     if (body) return "Remove the Physics body: the wheel does not use it.";
     tool::Entity up = ed.parentOf(e);
@@ -175,7 +210,7 @@ bool driveVehicle(Editor& ed, tool::Entity e, float throttle, float steer, float
 
 bool flyVehicle(Editor& ed, tool::Entity e, float throttle, float pitch, float roll, float yaw) {
   const VehicleEngineComp* c = std::as_const(ed.scene.world()).get<VehicleEngineComp>(e);
-  if (!c || c->kind != static_cast<int>(VehicleKind::Airplane)) return false;
+  if (!c || !(vehicleUse(*c) & (vehicle_use::kPlane | vehicle_use::kHeli))) return false;
   for (auto& v : ed.play.links.vehicles) {
     if (!(v.chassis == e)) continue;
     v.throttle = std::clamp(throttle, -1.f, 1.f);
@@ -196,7 +231,7 @@ bool vehicleState(const Editor& ed, tool::Entity e, VehicleState& out) {
     const size_t i = static_cast<size_t>(body);
     out.speed = Newtoon::Dot(ed.play.rb[i].velocity, ed.play.tf[i].rotation.Rotate(o->forward));
     out.rpm = o->engine.rpm;
-    out.gear = o->propeller.enabled ? 0 : o->engine.gear;   // helice nao tem marcha
+    out.gear = o->propeller.enabled || o->rotor.enabled ? 0 : o->engine.gear;   // helice e rotor nao tem marcha
     return true;
   }
   return false;
@@ -214,13 +249,25 @@ WheelLayout wheelLayout(int kind) {
     case VehicleKind::Airplane:   // triciclo, com o trem principal logo atras do peso para o nariz poder subir
       return {{{"Wheel Nose", 0.f, -0.35f, true, false}, {"Wheel Left", -0.5f, 0.1f, false, false},
                {"Wheel Right", 0.5f, 0.1f, false, false}}, 0.03f};
-    case VehicleKind::Boat: return {};
+    case VehicleKind::Boat:
+    case VehicleKind::Helicopter: return {};
     default:
       return {{{"Wheel FL", -0.5f, -0.33f, true, true}, {"Wheel FR", 0.5f, -0.33f, true, true},
                {"Wheel RL", -0.5f, 0.33f, false, true}, {"Wheel RR", 0.5f, 0.33f, false, true}}, 0.09f};
   }
 }
 }  // namespace
+
+void addVehicleEngine(Editor& ed, tool::Entity e) {
+  tool::World& w = ed.scene.world();
+  const VehiclePreset& first = vehiclePresets()[0];
+  if (!w.has<PhysicsComp>(e)) {
+    PhysicsComp body;
+    body.mass = first.mass;
+    w.add<PhysicsComp>(e, body);
+  }
+  w.add<VehicleEngineComp>(e, first.values);
+}
 
 void addVehicleWheels(Editor& ed, tool::Entity chassis) {
   if (!std::as_const(ed.scene.world()).get<Transform>(chassis)) return;

@@ -1,0 +1,1848 @@
+{
+ "assets": [],
+ "entities": [
+  {
+   "name": "Chao",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     -0.25,
+     -150
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     500,
+     0.5,
+     500
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.36,
+     0.4,
+     0.38
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 0,
+    "mass": 1,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Carro",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0.0,
+     0.95,
+     8.0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1.8,
+     0.55,
+     4.0
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.8,
+     0.16,
+     0.12
+    ],
+    "roughness": 0.3,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 1500,
+    "friction": 0.6
+   },
+   "vehicle": {
+    "torque": 600,
+    "torqueRpm": 5000,
+    "idleRpm": 900,
+    "maxRpm": 8000,
+    "gearCount": 7,
+    "gears": [
+     3.1,
+     2.1,
+     1.55,
+     1.2,
+     1,
+     0.84,
+     0.7,
+     0.5
+    ],
+    "finalDrive": 3.9,
+    "shiftTime": 0.08,
+    "braking": 12,
+    "drag": 0.65,
+    "maxSpeed": 95,
+    "centerY": -0.25
+   },
+   "vehicleController": {},
+   "vehicleEngineAdvanced": {
+    "flywheel": 0.1,
+    "differential": 1,
+    "lockTorque": 600
+   },
+   "vehicleControllerAdvanced": {
+    "handbrake": "fire"
+   }
+  },
+  {
+   "name": "Cabine",
+   "tags": [],
+   "parent": 1,
+   "transform": {
+    "pos": [
+     0.0,
+     0.9454545454545454,
+     0.07500000000000018
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.8333333333333333,
+     0.9090909090909091,
+     0.475
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.1,
+     0.13,
+     0.18
+    ],
+    "roughness": 0.15,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Roda FE",
+   "tags": [],
+   "parent": 1,
+   "transform": {
+    "pos": [
+     -0.5277777777777778,
+     -1.0363636363636362,
+     -0.32499999999999996
+    ],
+    "rot": [
+     0,
+     0,
+     90
+    ],
+    "scale": [
+     1.3818181818181816,
+     0.16666666666666666,
+     0.19
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.05,
+     0.05,
+     0.06
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "wheel": {
+    "steers": true,
+    "drives": false,
+    "suspension": 0.3,
+    "stiffness": 1.8,
+    "friction": 1.3
+   }
+  },
+  {
+   "name": "Roda FD",
+   "tags": [],
+   "parent": 1,
+   "transform": {
+    "pos": [
+     0.5277777777777778,
+     -1.0363636363636362,
+     -0.32499999999999996
+    ],
+    "rot": [
+     0,
+     0,
+     90
+    ],
+    "scale": [
+     1.3818181818181816,
+     0.16666666666666666,
+     0.19
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.05,
+     0.05,
+     0.06
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "wheel": {
+    "steers": true,
+    "drives": false,
+    "suspension": 0.3,
+    "stiffness": 1.8,
+    "friction": 1.3
+   }
+  },
+  {
+   "name": "Roda TE",
+   "tags": [],
+   "parent": 1,
+   "transform": {
+    "pos": [
+     -0.5277777777777778,
+     -1.0363636363636362,
+     0.3250000000000002
+    ],
+    "rot": [
+     0,
+     0,
+     90
+    ],
+    "scale": [
+     1.3818181818181816,
+     0.16666666666666666,
+     0.19
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.05,
+     0.05,
+     0.06
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "wheel": {
+    "steers": false,
+    "drives": true,
+    "suspension": 0.3,
+    "stiffness": 1.8,
+    "friction": 1.3
+   }
+  },
+  {
+   "name": "Roda TD",
+   "tags": [],
+   "parent": 1,
+   "transform": {
+    "pos": [
+     0.5277777777777778,
+     -1.0363636363636362,
+     0.3250000000000002
+    ],
+    "rot": [
+     0,
+     0,
+     90
+    ],
+    "scale": [
+     1.3818181818181816,
+     0.16666666666666666,
+     0.19
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.05,
+     0.05,
+     0.06
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "wheel": {
+    "steers": false,
+    "drives": true,
+    "suspension": 0.3,
+    "stiffness": 1.8,
+    "friction": 1.3
+   }
+  },
+  {
+   "name": "Cone 0",
+   "tags": [],
+   "transform": {
+    "pos": [
+     4,
+     0.4,
+     -30
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.4,
+     0.8,
+     0.4
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 2,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Cone 1",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -4,
+     0.4,
+     -48
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.4,
+     0.8,
+     0.4
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 2,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Cone 2",
+   "tags": [],
+   "transform": {
+    "pos": [
+     4,
+     0.4,
+     -66
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.4,
+     0.8,
+     0.4
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 2,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Cone 3",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -4,
+     0.4,
+     -84
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.4,
+     0.8,
+     0.4
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 2,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Cone 4",
+   "tags": [],
+   "transform": {
+    "pos": [
+     4,
+     0.4,
+     -102
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.4,
+     0.8,
+     0.4
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 2,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Cone 5",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -4,
+     0.4,
+     -120
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.4,
+     0.8,
+     0.4
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 2,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Cone 6",
+   "tags": [],
+   "transform": {
+    "pos": [
+     4,
+     0.4,
+     -138
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.4,
+     0.8,
+     0.4
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 2,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Cone 7",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -4,
+     0.4,
+     -156
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.4,
+     0.8,
+     0.4
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 2,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Cone 8",
+   "tags": [],
+   "transform": {
+    "pos": [
+     4,
+     0.4,
+     -174
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.4,
+     0.8,
+     0.4
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 2,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Cone 9",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -4,
+     0.4,
+     -192
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.4,
+     0.8,
+     0.4
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 2,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Cone 10",
+   "tags": [],
+   "transform": {
+    "pos": [
+     4,
+     0.4,
+     -210
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.4,
+     0.8,
+     0.4
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 2,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Cone 11",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -4,
+     0.4,
+     -228
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.4,
+     0.8,
+     0.4
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 2,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Cone 12",
+   "tags": [],
+   "transform": {
+    "pos": [
+     4,
+     0.4,
+     -246
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.4,
+     0.8,
+     0.4
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 2,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Cone 13",
+   "tags": [],
+   "transform": {
+    "pos": [
+     -4,
+     0.4,
+     -264
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.4,
+     0.8,
+     0.4
+    ]
+   },
+   "mesh": {
+    "shape": 4,
+    "color": [
+     0.95,
+     0.35,
+     0.05
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   },
+   "physics": {
+    "body": 1,
+    "mass": 2,
+    "friction": 0.6
+   }
+  },
+  {
+   "name": "Faixa 0",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     12
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 1",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -2
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 2",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -16
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 3",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -30
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 4",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -44
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 5",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -58
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 6",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -72
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 7",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -86
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 8",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -100
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 9",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -114
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 10",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -128
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 11",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -142
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 12",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -156
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 13",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -170
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 14",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -184
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 15",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -198
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 16",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -212
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 17",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -226
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 18",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -240
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 19",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -254
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 20",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -268
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 21",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -282
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 22",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -296
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 23",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -310
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 24",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -324
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "name": "Faixa 25",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0.01,
+     -338
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     0.25,
+     0.02,
+     5
+    ]
+   },
+   "mesh": {
+    "shape": 0,
+    "color": [
+     0.9,
+     0.9,
+     0.9
+    ],
+    "roughness": 0.55,
+    "metallic": 0
+   }
+  },
+  {
+   "camera": {
+    "fov": 55,
+    "near": 0.1,
+    "far": 900
+   },
+   "name": "Main Camera",
+   "tags": [
+    "Principal"
+   ],
+   "transform": {
+    "pos": [
+     0,
+     3.6,
+     16.5
+    ],
+    "rot": [
+     -12,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "tools": [
+    {
+     "kind": 2,
+     "enabled": true,
+     "action": "",
+     "target": "Carro",
+     "a": 0,
+     "b": 2.8,
+     "c": 8.5,
+     "d": 4,
+     "player": 1,
+     "mode": 1
+    }
+   ]
+  },
+  {
+   "name": "Global Light",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     12,
+     0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "globalLight": {
+    "ambient": [
+     0.09,
+     0.1,
+     0.12
+    ],
+    "azimuth": 40,
+    "elevation": 48,
+    "color": [
+     1,
+     0.95,
+     0.86,
+     1
+    ],
+    "intensity": 2.4,
+    "castShadow": true,
+    "dynamic": false
+   }
+  },
+  {
+   "name": "Velocimetro",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0,
+     0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "canvas": {
+    "ax": 0.5,
+    "ay": 1,
+    "ox": -90,
+    "oy": -76,
+    "w": 180,
+    "h": 64,
+    "radius": 10,
+    "bg": [
+     0.05,
+     0.06,
+     0.08,
+     0.75
+    ],
+    "visible": true,
+    "scene": false,
+    "items": [
+     {
+      "kind": 0,
+      "text": "{speed} km/h",
+      "id": "evel",
+      "rect": [
+       0.05,
+       0.22,
+       0.9,
+       0.6
+      ],
+      "font": 1.5,
+      "color": [
+       1,
+       1,
+       1,
+       1
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "name": "8 Carro Realista",
+ "narrative": "",
+ "physics": {
+  "contactDampingRatio": 1,
+  "contactHertz": 30,
+  "drawColliders": false,
+  "enabled": true,
+  "gravity": [
+   0,
+   -9.8100004196167,
+   0
+  ],
+  "interpolation": true,
+  "islands": true,
+  "simRadius": 0,
+  "softStep": true,
+  "solverIterations": 10,
+  "stepHz": 60,
+  "warmStarting": true
+ },
+ "presetPath": "",
+ "render": {
+  "drawDistance": 0,
+  "frameGen": false,
+  "frustumCull": true,
+  "fsr1": false,
+  "fsr4": false,
+  "fsrCustomScale": 0.6700000166893005,
+  "fsrQuality": 1,
+  "fsrSharpness": 0.20000000298023224,
+  "lighting": {
+   "ambientIntensity": 1,
+   "autoRadiusCutoff": 0.019999999552965164,
+   "blendFraction": 0.10000000149011612,
+   "bloom": false,
+   "bloomStrength": 0.800000011920929,
+   "bloomThreshold": 0.75,
+   "casterExtension": 60,
+   "csmCascades": 3,
+   "custom": false,
+   "depthBias": 0.05000000074505806,
+   "indicesPerCluster": 8,
+   "maxLightsPerCluster": 64,
+   "maxPointLights": 4096,
+   "maxSpotLights": 1024,
+   "normalBias": 1.5,
+   "pcfTaps": 4,
+   "pointShadowLights": 2,
+   "pointShadowResolution": 512,
+   "preExposure": 1,
+   "rayTracing": true,
+   "rtAo": false,
+   "rtAoRadius": 0.6000000238418579,
+   "rtAoRays": 16,
+   "shadowDistance": 0,
+   "shadowMapResolution": 2048,
+   "shadows": true,
+   "snapToTexels": true,
+   "splitLambda": 0.699999988079071,
+   "ssao": true,
+   "ssaoBias": 0.02500000037252903,
+   "ssaoKernel": 16,
+   "ssaoPower": 1,
+   "ssaoRadius": 0.5,
+   "tier": 2
+  },
+  "occlusionCull": true,
+  "occlusionMode": "gpu",
+  "post": {
+   "additive": true,
+   "contrast": 1,
+   "enabled": false,
+   "exposure": 0,
+   "saturation": 1,
+   "sharpen": 0,
+   "tint": [
+    1,
+    1,
+    1
+   ],
+   "tintStrength": 0,
+   "vignette": 0,
+   "vignetteSize": 0.75
+  }
+ },
+ "script": "",
+ "skybox": {
+  "enabled": true,
+  "image0": "",
+  "image1": "",
+  "image2": "",
+  "image3": "",
+  "image4": "",
+  "image5": "",
+  "solid0": 0.25,
+  "solid1": 0.4000000059604645,
+  "solid2": 0.6000000238418579,
+  "solid3": 1
+ },
+ "splitFill": false,
+ "splitVertical": true,
+ "version": 1
+}

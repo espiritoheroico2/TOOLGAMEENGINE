@@ -15,7 +15,7 @@ Um SDF guarda, em cada ponto, a distância até a superfície mais próxima (neg
 1. **Primeiro consumidor: colisão** (partículas e, depois, corpos contra malha côncava estática). É o que a engine ainda não tem.
 2. **Segundo: cabelo** contra o corpo, só se o estudo de cabelo mostrar que cápsulas não bastam.
 3. **Texto/ícones em SDF:** pequeno e independente; vale se houver texto no mundo 3D ou com zoom contínuo.
-4. **Sombra, AO, GI e reflexo por SDF: não.** Já existem CSM, sombra por raio, GTAO/SSAO, sondas DDGI e BVH em dois níveis. O plano 12 já pôs "cards/SDF no estilo Lumen" fora do plano por custo na RX 6500 XT ([plano 12, linha 59](12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md)).
+4. **Sombra, AO, GI e reflexo por SDF: não.** (Exceção em estudo desde 24/12, a pedido do João: sombra suave só de lanternas e luzes pequenas; ver o [plano 20](20_IDEIAS_PROJECAO_E_SOMBRAS.md), parte 2. Nada a fazer ainda.) Já existem CSM, sombra por raio, GTAO/SSAO, sondas DDGI e BVH em dois níveis. O plano 12 já pôs "cards/SDF no estilo Lumen" fora do plano por custo na RX 6500 XT ([plano 12, linha 59](12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md)).
 5. **Booleanas no Mesh Editor por SDF: não.** Refaz a malha inteira e perde UV, material, aresta viva e peso de osso.
 
 **O que a proposta mudou.** Ela concorda com a base deste estudo: objetos continuam na rasterização e o SDF é só campo de consulta. Entra no plano:

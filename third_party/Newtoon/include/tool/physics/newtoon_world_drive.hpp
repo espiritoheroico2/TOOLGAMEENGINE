@@ -17,15 +17,26 @@ inline float PhysicsWorld::DriveVehicle(const StepIO& io, Vehicle& v, float dt) 
   const Rigidbody& rb = io.rb[v.chassis];
   const Vec3 ahead = io.tf[v.chassis].rotation.Rotate(Normalized(v.forward));
   const float speed = Dot(rb.velocity, ahead);
-  float throttle = std::clamp(v.throttle, -1.f, 1.f);
-  v.pedal = std::clamp(v.brake, 0.f, 1.f);
+  ReadCommands(v, speed, dt);
+  float throttle = v.used.throttle;
+  v.pedal = v.used.brake;
   if (v.hull.enabled) FloatHull(io, v, dt);
   if (!v.surfaces.empty()) PushSurfaces(io, v, dt);
   if (v.dragArea > 0.f) {
-    const float air = rb.velocity.Magnitude(), k = 0.5f * kAirDensity * v.dragArea * air * rb.inverseMass * dt;
-    io.rb[v.chassis].velocity = rb.velocity * (1.f / (1.f + k));   // implicito: nunca inverte a velocidade
+    const Vec3 gust = wind * v.windInfluence, air = rb.velocity - gust;
+    const float k = 0.5f * kAirDensity * v.dragArea * air.Magnitude() * rb.inverseMass * dt;
+    io.rb[v.chassis].velocity = gust + air * (1.f / (1.f + k));    // implicito: nunca inverte a velocidade
+  }
+  if (v.drivetrain.enabled && v.drivetrain.downforce > 0.f) {
+    const Vec3 down = io.tf[v.chassis].rotation.Rotate(Normalized(v.up)) * (0.5f * kAirDensity * v.drivetrain.downforce * speed * speed);
+    io.rb[v.chassis].velocity -= down * (rb.inverseMass * dt);
+  }
+  if (v.rotor.enabled) {
+    PushRotor(io, v, dt);
+    return 0.f;
   }
   if (v.balance > 0.f) BalanceVehicle(io, v, dt);
+  HelpTurn(io, v, speed, dt);
   if (!v.engine.enabled) {
     const float fade = std::clamp(1.f - speed * std::copysign(1.f, throttle) / v.maxSpeed, 0.f, 1.f);
     return throttle * fade * v.engineTorque;
@@ -36,7 +47,7 @@ inline float PhysicsWorld::DriveVehicle(const StepIO& io, Vehicle& v, float dt) 
     return 0.f;
   }
   // Acelerar para o lado contrario primeiro freia; so depois a marcha entra.
-  if (speed * throttle < -0.5f * std::fabs(throttle)) {
+  if (!v.engine.manual && speed * throttle < -0.5f * std::fabs(throttle)) {
     v.pedal = std::max(v.pedal, std::fabs(throttle));
     throttle = 0.f;
   }
@@ -44,7 +55,7 @@ inline float PhysicsWorld::DriveVehicle(const StepIO& io, Vehicle& v, float dt) 
   for (const WheelCollider& w : v.wheels) {
     if (w.drives) { spin += w.spinSpeed; radius += w.radius; driving += 1.f; }
   }
-  return driving > 0.f ? v.engine.Drive(throttle, spin / driving, speed * driving / radius, dt) : 0.f;
+  return driving > 0.f ? v.engine.Drive(throttle, spin / driving, speed * driving / radius, dt) * Turbo(v, dt) : 0.f;
 }
 
 inline void PhysicsWorld::PushPropeller(const StepIO& io, Vehicle& v, float throttle, float speed, float dt) {
@@ -56,7 +67,7 @@ inline void PhysicsWorld::PushPropeller(const StepIO& io, Vehicle& v, float thro
   const float turn = std::max(0.f, (e.rpm - e.idleRpm) / (e.maxRpm - e.idleRpm));
   const float thrust = std::min(v.propeller.maxThrust * turn * turn, 0.8f * e.Power() / std::max(1.f, std::fabs(speed)));
   const Vec3 up = Normalized(v.up), ahead = Normalized(v.forward);
-  const float angle = v.propeller.steers ? std::clamp(v.steer, -1.f, 1.f) * v.maxSteerAngle : 0.f;
+  const float angle = v.propeller.steers ? v.used.steer * v.maxSteerAngle * v.handling.SteerScale(speed) : 0.f;
   const Vec3 dir = ahead * std::cos(angle) - Cross(ahead, up) * std::sin(angle);   // popa para um lado, proa para o outro
   PushBody(io, v.chassis, point, t.rotation.Rotate(dir) * std::copysign(thrust * dt, throttle));
 }
@@ -109,14 +120,13 @@ inline void PhysicsWorld::PushSurfaces(const StepIO& io, const Vehicle& v, float
   for (size_t i = 0; i < v.surfaces.size(); ++i) PushBody(io, v.chassis, t.position + t.rotation.Rotate(v.surfaces[i].point), surfacePush_[i]);
 }
 
-inline Vec3 PhysicsWorld::SurfaceImpulse(const StepIO& io, const Vehicle& v, const AeroSurface& s, float dt) noexcept {
+inline Vec3 PhysicsWorld::SurfaceImpulse(const StepIO& io, const Vehicle& v, const AeroSurface& s, float dt) const noexcept {
   const Transform& t = io.tf[v.chassis];
-  const Vec3 point = t.position + t.rotation.Rotate(s.point), vel = PointVelocity(io, v.chassis, point);
+  const Vec3 point = t.position + t.rotation.Rotate(s.point), vel = AirVelocity(io, v, point);
   const Vec3 chord = t.rotation.Rotate(Normalized(s.chord)), normal = t.rotation.Rotate(Normalized(s.normal));
   const float ahead = Dot(vel, chord), across = Dot(vel, normal), speed = std::hypot(ahead, across);
   if (speed < 0.1f) return {};
-  const auto axis = [](float c) { return std::clamp(c, -1.f, 1.f); };
-  const float turn = s.control.x * axis(v.pitch) + s.control.y * axis(v.roll) + s.control.z * axis(v.yaw);
+  const float turn = s.control.x * v.used.pitch + s.control.y * v.used.roll + s.control.z * v.used.yaw;
   float lift = 0.f, drag = 0.f;
   s.Coefficients(std::remainder(std::atan2(-across, ahead) + s.incidence + turn, 6.28318531f), lift, drag);
   const Vec3 along = (chord * ahead + normal * across) * (1.f / speed), above = (normal * ahead - chord * across) * (1.f / speed);
@@ -134,16 +144,17 @@ inline void PhysicsWorld::BalanceVehicle(const StepIO& io, const Vehicle& v, flo
   const Quat& q = io.tf[v.chassis].rotation;
   const Vec3 up = q.Rotate(Normalized(v.up)), ahead = q.Rotate(Normalized(v.forward)), sky = WorldUp();
   const bool flies = !v.surfaces.empty();
-  if (flies && std::fabs(v.roll) > 0.05f) return;
+  if (flies && std::fabs(v.used.roll) > 0.05f) return;
   Vec3 want = sky;
   if (!flies) {
     Vec3 pull = Cross(sky * Dot(rb.angularVelocity, sky), rb.velocity);                 // aceleracao da curva
     const float g = std::max(1.f, gravity.Magnitude()), size = pull.Magnitude();
-    if (size > g) pull = pull * (g / size);                                             // deita no maximo 45 graus
+    const float most = g * std::tan(v.handling.maxLean);
+    if (size > most) pull = pull * (most / size);
     want = Normalized(sky * g + pull);
   }
   const float error = std::atan2(Dot(Cross(up, want), ahead), Dot(up, want));
-  const float rate = error * (flies ? 1.5f : 8.f), grip = 1.f - std::exp(-(flies ? 3.f : 25.f) * v.balance * dt);
+  const float rate = error * (flies ? 1.5f : v.handling.leanRate), grip = 1.f - std::exp(-(flies ? 3.f : 25.f) * v.balance * dt);
   rb.angularVelocity += ahead * ((rate - Dot(rb.angularVelocity, ahead)) * grip);
 }
 

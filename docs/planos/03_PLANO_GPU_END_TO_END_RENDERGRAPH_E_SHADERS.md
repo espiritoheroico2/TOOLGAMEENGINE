@@ -69,6 +69,7 @@ Mexer em um passe de desenho sem recompilar nem arriscar os outros. O quadro int
 | 7 | Corte automático no quadro inteiro (passo 8) | Depende de 3 a 6 | M | Medir o passo 9 |
 | 8 | Avisos de shader | Não começou | P | Compilação limpa |
 | 9 | Remover `pbr_object` | Não começou | P | Menos artefatos e uma exceção a menos |
+| 10 | Sombra de luz pontual por ray tracing, de verdade | Existe uma aproximação, que não serve | M | Luzes internas sem mapas de 6 faces |
 
 As etapas 8 e 9 não dependem das outras. O passo 9 do grafo (reaproveitar memória) está em "A medir".
 
@@ -220,6 +221,25 @@ Números de "antes" (Bistro, RX 6500 XT; resolução não registrada nos documen
 | Riscos | Algum teste carregar o arquivo por nome montado em tempo de execução. O `ctest` acusa. |
 | Como reverter | Devolver de `C:\Notused` e reverter o commit. |
 | Leis | 39, 56 |
+
+## Etapa 10 — Sombra de luz pontual por ray tracing (M)
+
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Cada luz pontual ou spot pode ter sombra por raio, mesmo com o sol e o resto pelo Light Prism ou por mapas. |
+| Por que agora | Pedido do João em 24/12. **Já existe** "Ray-traced local shadows (Point/Spot)" (`rtLocalShadows`), mas ela não calcula a sombra da luz: subtrai da imagem pronta um valor estimado (`rt_lightprism.hlsl`, bloco 4). |
+| Defeitos lidos no código | 1. Subtrai no máximo 75% da luz e ignora a cor do material: a sombra fica clara ou escura demais. 2. Os mapas de sombra continuam ligados: onde os dois agem, escurece duas vezes. 3. Ignora a opção "projeta sombra" de cada luz. 4. Um raio por luz: borda dura. 5. Pega as 32 primeiras luzes, não as mais importantes. **Nada disso foi visto na tela ainda.** |
+| Desenho | Como no sol: um passe calcula só a **visibilidade** de cada luz por pixel, e o shader de iluminação multiplica a luz por ela. Sem subtração. |
+| Opção por luz | No Inspector: Sombra = nenhuma, mapa, ray tracing ou automática. Automática usa raio quando o ray tracing está ligado. |
+| Arquivos | Novo: `local_shadow_pass.hpp/.cpp` e shader próprio (`gpu_renderer.hpp` não cresce). Muda: `LightComp`, `lighting.hpp`, `rt_lightprism.hlsl` (sai o bloco 4), Settings. |
+| Passos | 1. Captura do defeito numa sala de teste. 2. Passe de visibilidade para até 4 luzes por pixel, escolhidas pela força. 3. A iluminação usa a visibilidade. 4. Luz por raio deixa de desenhar as 6 faces. 5. O tamanho da luz define a borda suave, com o filtro temporal que já existe. |
+| Testes | `gpu_test`: ponto na sombra recebe zero daquela luz e tudo das outras, comparado ao `SoftRenderer`; luz sem "projeta sombra" não faz sombra. Os dois devem falhar hoje. |
+| Medição | Bistro com 1, 2 e 4 luzes no bar: mapas de 256 e 1.024 contra raio, em resolução cheia e meia, Vulkan e D3D12. Meta proposta: até 2 ms com 2 luzes na RX 6500 XT. |
+| Aceite | ☐ Sol por mapa e lâmpada por raio na mesma cena. ☐ Luz e objeto em movimento sem rastro. ☐ OpenGL cai no mapa, com aviso. |
+| Riscos | Placa de entrada: muitos raios custam caro. Objeto fora da estrutura de hardware não faz sombra; anotar quais. |
+| Como reverter | A opção "mapa" é o caminho atual. |
+| Leis | 28, 47, 61, 67, 74. |
+| Depende de | G4 do [plano 14](14_PLANO_PENDENCIAS_E_ESTABILIDADE.md), para medir antes. |
 
 # A medir
 

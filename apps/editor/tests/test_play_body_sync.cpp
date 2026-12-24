@@ -161,6 +161,38 @@ int main() {
     const float v[3] = {0.f, 6.f, 0.f};
     check(setBodyVelocity(play, e, v) && p2.rb[0].velocity.y == 6.f && addBodyImpulse(play, e, v) && near3(p2.rb[0].velocity.y, 12.f), "2D: velocity and impulse");
   }
+  { // apagar um objeto tira o corpo: quem dormia em cima cai, em 3D e em 2D
+    Rig3D r(true);
+    tool::Entity base; base.index = 2; base.generation = 1;
+    Newtoon::Rigidbody fixed; fixed.SetMass(0.f);
+    Newtoon::Transform below; below.position.y = -1.f;
+    r.play.registerBodyHandle(base, 1);
+    r.play.ents.push_back(base); r.play.tf.push_back(below); r.play.rb.push_back(fixed); r.play.col.push_back(r.play.col[0]);
+    r.play.dead.push_back(0); r.play.culled.push_back(0); r.play.wasSleeping.push_back(0);
+    r.play.world.Rebuild(r.play.tf, r.play.rb, r.play.col);
+    for (int i = 0; i < 180; ++i) r.step(1.f / 60.f);
+    check(r.play.rb[0].isSleeping && near3(r.play.tf[0].position.y, 0.f, 0.05f), "3D: the box sleeps on the base");
+    removeBodies(r.play, base);
+    for (int i = 0; i < 60; ++i) r.step(1.f / 60.f);
+    check(r.play.tf[0].position.y < -2.f && r.play.resolveBody(base) < 0, "3D: without the base the box falls");
+
+    PlayRuntime play;
+    Physics2DRuntime& p2 = play.phys2d;
+    p2.world = std::make_unique<Newtoon::PhysicsWorld2D>();
+    for (uint32_t i = 0; i < 2; ++i) {
+      tool::Entity e; e.index = i + 1; e.generation = 1;
+      Newtoon::Collider2D c; Newtoon::Rigidbody2D b; Newtoon::SetMassFromShape2D(b, c, i == 0 ? 1.f : 0.f);
+      Newtoon::Transform2D t; t.position = {0.f, -1.f * static_cast<float>(i)};
+      p2.indexOf[e.index] = i; p2.ents.push_back(e); p2.tf.push_back(t); p2.rb.push_back(b); p2.col.push_back(c);
+    }
+    p2.built = true;
+    for (int i = 0; i < 180; ++i) p2.world->Simulate(p2.tf, p2.rb, p2.col, 1.f / 60.f);
+    check(p2.rb[0].isSleeping && p2.world->Raycast({5.f, -1.f}, {-1.f, 0.f}, 10.f).hit, "2D: the box sleeps on the base");
+    removeBodies(play, p2.ents[1]);
+    check(!p2.world->Raycast({5.f, -1.f}, {-1.f, 0.f}, 10.f).hit, "2D: a ray no longer finds the base");
+    for (int i = 0; i < 60; ++i) p2.world->Simulate(p2.tf, p2.rb, p2.col, 1.f / 60.f);
+    check(p2.tf[0].position.y < -2.f, "2D: without the base the box falls");
+  }
   if (g_fail == 0) std::printf("OK: play_body_sync\n");
   return g_fail == 0 ? 0 : 1;
 }

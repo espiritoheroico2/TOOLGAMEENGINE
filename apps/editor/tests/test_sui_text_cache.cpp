@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -59,8 +60,19 @@ std::vector<std::string> Samples() {
 
 }  // namespace
 
+// Fonte estragada: o texto nao aparece, mas o Console diz por que.
+void CheckBrokenFontIsReported() {
+  const std::string path = "sui_text_cache_broken_font.ttf";
+  { std::ofstream(path, std::ios::binary) << "isto nao e uma fonte"; }
+  TextAtlasSet broken;
+  broken.load(path, 1.f);
+  Check(!broken.atlasFor(14.f).IsValid() && tool::debug().hasCode("TOOL-E164"), "a broken font file is reported");
+  std::remove(path.c_str());
+}
+
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
+  CheckBrokenFontIsReported();
   TextAtlasSet atlas;
   atlas.load(EDITOR_FONT_PATH, 1.f);
   Canvas c(atlas);

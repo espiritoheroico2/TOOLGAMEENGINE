@@ -15,6 +15,7 @@ void collectVehicle(Editor& ed, tool::Entity chassis);
 bool buildVehicle(Editor& ed, PhysicsLinks::VehicleLink& v);            // falso = sai da lista (ja avisou o motivo)
 void commandVehicle(Editor& ed, PhysicsLinks::VehicleLink& v);
 void syncWheels(Editor& ed, const PhysicsLinks::VehicleLink& v);
+void showSpeed(Editor& ed, const PhysicsLinks::VehicleLink& v);        // variavel {speed} do Vehicle Controller
 std::string vehicleProblem(Editor& ed, tool::Entity e);                 // Vehicle Engine e Wheel; vazio = certo
 
 // physics_ragdoll.cpp

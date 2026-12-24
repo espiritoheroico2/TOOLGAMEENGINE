@@ -418,7 +418,8 @@ const char* InspectorPanel::resourceLabel(int id) {
         "Mesh (cube)", "Point Light", "Camera", "Audio Source", "ToolObject Script",
         "Canvas (game UI)", "Voxel chunk (blocks)", "Tools (all)", "Global Light", "Particle FX", "SolidBody (static rigid)", "Indirect Light Probe",
         "Sprite", "Rigidbody 2D", "Light Window (sun beam)", "Animator (.toolanim)", "Rig (.toolrig)",
-        "Joint", "Vehicle Engine", "Wheel", "Ragdoll"};
+        "Joint", "Vehicle Engine", "Wheel", "Ragdoll",
+        "Vehicle Controller", "Vehicle Engine Advanced", "Vehicle Controller Advanced"};
     const std::size_t i = static_cast<std::size_t>(id);
     return i < std::size(names) ? names[i] : "";
 }

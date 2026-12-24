@@ -3,7 +3,7 @@
 #pragma once
 #include "scene_json.hpp"
 #include "tool/scene/scene.hpp"
-#include "vehicle_engine_comp.hpp"
+#include "vehicle_tuning_comps.hpp"
 
 #include <algorithm>
 #include <string>
@@ -126,12 +126,18 @@ inline void savePhysicsLinks(tool::World& w, tool::Entity e, tool::Json& j) {
   const tool::World& cw = w;
   if (const auto* c = cw.get<JointComp>(e)) j.set("joint", saveJoint(*c));
   if (const auto* c = cw.get<VehicleEngineComp>(e)) j.set("vehicle", saveVehicle(*c));
+  if (const auto* c = cw.get<VehicleControllerComp>(e)) j.set("vehicleController", saveTuning(*c));
+  if (const auto* c = cw.get<VehicleEngineAdvancedComp>(e)) j.set("vehicleEngineAdvanced", saveTuning(*c));
+  if (const auto* c = cw.get<VehicleControllerAdvancedComp>(e)) j.set("vehicleControllerAdvanced", saveTuning(*c));
   if (const auto* c = cw.get<WheelComp>(e)) j.set("wheel", saveWheel(*c));
   if (const auto* c = cw.get<RagdollComp>(e)) j.set("ragdoll", saveRagdoll(*c));
 }
 inline void loadPhysicsLinks(tool::World& w, tool::Entity e, const tool::Json& j) {
   if (j.has("joint")) w.add<JointComp>(e, loadJoint(j["joint"]));
   if (j.has("vehicle")) w.add<VehicleEngineComp>(e, loadVehicle(j["vehicle"]));
+  if (j.has("vehicleController")) w.add<VehicleControllerComp>(e, loadTuning<VehicleControllerComp>(j["vehicleController"]));
+  if (j.has("vehicleEngineAdvanced")) w.add<VehicleEngineAdvancedComp>(e, loadTuning<VehicleEngineAdvancedComp>(j["vehicleEngineAdvanced"]));
+  if (j.has("vehicleControllerAdvanced")) w.add<VehicleControllerAdvancedComp>(e, loadTuning<VehicleControllerAdvancedComp>(j["vehicleControllerAdvanced"]));
   if (j.has("wheel")) w.add<WheelComp>(e, loadWheel(j["wheel"]));
   if (j.has("ragdoll")) w.add<RagdollComp>(e, loadRagdoll(j["ragdoll"]));
 }

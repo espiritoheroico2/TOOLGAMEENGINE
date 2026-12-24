@@ -1,0 +1,374 @@
+# Bugcout: contagem de bugs da ToolEngine
+
+Todos os bugs encontrados e tratados que têm registro no projeto, um por linha, em uma frase. Criado em 24/12/2026 a pedido do João.
+
+## 1. Números
+
+<!-- numeros: inicio -->
+
+| Medida | Valor |
+|---|---:|
+| **Bugs identificados** | **278** |
+| **Bugs corrigidos** | **217** (78,1%) |
+| Corrigidos em parte | 8 |
+| Abertos | 39 |
+| Antigos, a reconferir | 14 |
+| Suspeitas sem prova (fora da conta) | 11 |
+| **Taxa de ocorrência por dia de trabalho** | **6,8** (41 dias com commit) |
+| **Taxa de ocorrência a cada 100 commits** | **87,7** (317 commits) |
+
+### Por área
+
+| Área | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
+|---|---:|---:|---:|---:|---:|---:|
+| Editor e UI | 80 | 70 | 1 | 8 | 1 | 87,5% |
+| Render | 68 | 55 | 2 | 5 | 6 | 80,9% |
+| Testes e build | 29 | 22 | 1 | 2 | 4 | 75,9% |
+| Física | 29 | 25 | 1 | 3 | 0 | 86,2% |
+| Scripts e Narrative | 25 | 9 | 0 | 16 | 0 | 36,0% |
+| Light Prism e RT | 21 | 15 | 2 | 2 | 2 | 71,4% |
+| Cena e arquivos | 12 | 10 | 1 | 1 | 0 | 83,3% |
+| Partículas | 7 | 6 | 0 | 0 | 1 | 85,7% |
+| Exportação | 3 | 1 | 0 | 2 | 0 | 33,3% |
+| Importação | 3 | 3 | 0 | 0 | 0 | 100,0% |
+| Som | 1 | 1 | 0 | 0 | 0 | 100,0% |
+
+### Por período
+
+| Período | Identificados | Corrigidos | Parciais | Abertos | A reconferir | Taxa de correção |
+|---|---:|---:|---:|---:|---:|---:|
+| Versões 0.4 a 1.0 | 98 | 82 | 5 | 0 | 11 | 83,7% |
+| 2026-12 | 180 | 135 | 3 | 39 | 3 | 75,0% |
+
+<!-- numeros: fim -->
+
+## 2. Como ler
+
+- **Identificado:** comportamento errado registrado em algum documento do projeto. Recurso que falta, arquivo grande e lentidão sem defeito não entram.
+- **A reconferir:** o registro antigo dizia que estava aberto, e ninguém voltou para olhar. Pode já ter sido resolvido. Não conta como corrigido.
+- **Suspeita:** hipótese sem prova. Fica fora da conta.
+- **Taxa de ocorrência:** bugs identificados divididos pelos dias em que houve commit, e a cada 100 commits.
+
+**O que estes números não dizem:**
+
+- A contagem vem do CHANGELOG, dos planos, dos processos do Juiz e dos pareceres do Flow. Bug corrigido sem registro não aparece, então o total real é maior.
+- As versões 0.4 a 0.7 entraram no Git no mesmo dia, por isso não há taxa por versão.
+- Dezembro tem mais bugs em parte porque os testes e as revisões passaram a procurar mais.
+- "Corrigido" é o que o registro afirma. Nem toda correção antiga foi testada de novo.
+
+## 3. Como manter
+
+Bug novo: uma linha na seção 4, com o próximo número livre. Bug corrigido: a linha vai para a seção 6 e o estado muda; o número não muda. Depois, atualize a contagem:
+
+```powershell
+python tools/docs/bugcout.py
+```
+
+## 4. Abertos e corrigidos em parte
+
+| Nº | Data ou versão | Área | O bug em uma frase | Estado | Origem |
+|---|---|---|---|---|---|
+| BUG-010 | 2026-12-24 | Testes e build | Um teste do autoteste estourava o limite de tempo quando três partes rodavam ao mesmo tempo. | Aberto | [CHANGELOG](CHANGELOG.md) |
+| BUG-011 | 2026-12-24 | Render | No Bistro, com luz pontual no bar, o editor dá travadas ao andar e editar. | Aberto | [Plano 14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) |
+| BUG-012 | 2026-12-24 | Render | A sombra por ray tracing das luzes pontuais sai clara ou escura demais, porque ignora a cor do material e tira no máximo 75% da luz. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
+| BUG-013 | 2026-12-24 | Render | Com mapas de sombra e sombra por raio ligados juntos, a sombra das luzes pontuais escurece duas vezes. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
+| BUG-014 | 2026-12-24 | Render | A sombra por raio ignora a opção de cada luz de não projetar sombra. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
+| BUG-015 | 2026-12-24 | Render | A sombra por raio considera só as 32 primeiras luzes, e não as mais importantes. | Aberto | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
+| BUG-016 | 2026-12-24 | Editor e UI | O objeto selecionado fica 25% mais claro mesmo com o contorno de seleção desligado. | Aberto | [Plano 05](../planos/05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md) |
+| BUG-017 | 2026-12-24 | Editor e UI | Um texto com {nome} dentro de entradas de inventário, lista ou menu do Canvas não mostra o valor da variável. | Aberto | [Flow 001](../flow/001_CANVAS_E_NARRATIVE_NO_CODIGO.md) |
+| BUG-018 | 2026-12-24 | Scripts e Narrative | Um script preso em laço infinito obriga a fechar o editor. | Aberto | [Plano 14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) |
+| BUG-019 | 2026-12-24 | Scripts e Narrative | Objetos com o mesmo script dividem as variáveis static, e um altera a vida do outro. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
+| BUG-020 | 2026-12-24 | Scripts e Narrative | Com nomes repetidos, o comando do script no próprio objeto acerta outro objeto. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
+| BUG-021 | 2026-12-24 | Scripts e Narrative | Comando dado a um objeto criado no mesmo quadro é descartado. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
+| BUG-022 | 2026-12-24 | Scripts e Narrative | Buscar objeto por nome fica muito lento em cenas com muitos objetos. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
+| BUG-023 | 2026-12-24 | Scripts e Narrative | Apagar ou copiar com nome errado no script não mostra aviso. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
+| BUG-024 | 2026-12-24 | Scripts e Narrative | O tempo lido pelo script não volta a zero a cada Play. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
+| BUG-025 | 2026-12-24 | Scripts e Narrative | O exemplo da Help faz objetos com índices distantes 256 dividirem o mesmo estado. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
+| BUG-026 | 2026-12-24 | Scripts e Narrative | A cópia de um modelo desativado nasce desativada, o que impede usar um molde escondido. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
+| BUG-027 | 2026-12-24 | Scripts e Narrative | Cada cópia criada durante o jogo grava e apaga um arquivo de script no disco. | Aberto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
+| BUG-028 | 2026-12-24 | Scripts e Narrative | O Play recusa blocos que o editor oferece, e 16 das 30 amostras do Narrative são rejeitadas. | Aberto | [Flow 003](../flow/003_NARRATIVE_BLOCOS_QUE_NAO_RODAM.md) |
+| BUG-029 | 2026-12-24 | Scripts e Narrative | As outras 14 amostras do Narrative rodam sem executar nenhuma ação. | Aberto | [Flow 003](../flow/003_NARRATIVE_BLOCOS_QUE_NAO_RODAM.md) |
+| BUG-030 | 2026-12-24 | Scripts e Narrative | O C++ gerado ao salvar o grafo do Narrative não compila em 12 das 30 amostras. | Aberto | [Flow 003](../flow/003_NARRATIVE_BLOCOS_QUE_NAO_RODAM.md) |
+| BUG-031 | 2026-12-24 | Scripts e Narrative | Vários blocos, no C++ gerado, só escrevem uma linha de log em vez de agir. | Aberto | [Flow 003](../flow/003_NARRATIVE_BLOCOS_QUE_NAO_RODAM.md) |
+| BUG-032 | 2026-12-24 | Scripts e Narrative | O clique de um botão do Canvas não chega ao script. | Aberto | [Flow 001](../flow/001_CANVAS_E_NARRATIVE_NO_CODIGO.md) |
+| BUG-033 | 2026-12-24 | Scripts e Narrative | O evento emitido por um bloco do Narrative não chega ao script. | Aberto | [Flow 001](../flow/001_CANVAS_E_NARRATIVE_NO_CODIGO.md) |
+| BUG-034 | 2026-12-23 | Editor e UI | No painel Cenas, os botões "Apagar", "Recarregar" e "Guardar" apareciam cortados na largura padrão. | Aberto | [CHANGELOG](CHANGELOG.md) |
+| BUG-035 | 2026-12-23 | Light Prism e RT | Os modos de depuração "Irradiance" e "Probe State" mostravam só a posição das sondas, com cor fixa. | Aberto | [CHANGELOG](CHANGELOG.md) |
+| BUG-036 | 2026-12-23 | Editor e UI | No Mesh Editor, o UV Checker só acendia o botão, sem efeito. | Aberto | [CHANGELOG](CHANGELOG.md) |
+| BUG-037 | 2026-12-23 | Editor e UI | No Mesh Editor, o pivô "Cursor 3D" era sempre a origem. | Aberto | [CHANGELOG](CHANGELOG.md) |
+| BUG-038 | 2026-12-23 | Editor e UI | No Mesh Editor, o arrasto ficava lento em malhas acima de 40 mil triângulos. | Aberto | [CHANGELOG](CHANGELOG.md) |
+| BUG-039 | 2026-12-23 | Cena e arquivos | Uma textura que falhou ao carregar ficava ausente até reabrir o projeto (o vigia de arquivos ainda não a recarrega sozinho). | Parcial | [CHANGELOG](CHANGELOG.md) |
+| BUG-040 | 2026-12-23 | Light Prism e RT | Com ray tracing por hardware, a luz rebatida sai errada e diferente do modo por software, porque a direção da superfície é inventada (GI e reflexos). | Aberto | [Plano 08](../planos/08_PLANO_GI_LIGHTPRISM_V2.md) |
+| BUG-041 | 2026-12-23 | Física | Mudar a escala de um objeto por script não muda o colisor. | Aberto | [Plano 04](../planos/04_PLANO_ECS_FISICA_E_ESCALA.md) |
+| BUG-042 | 2026-12-23 | Física | Objeto criado por cópia durante o jogo não tem corpo físico. | Aberto | [Plano 04](../planos/04_PLANO_ECS_FISICA_E_ESCALA.md) |
+| BUG-043 | 2026-12-23 | Física | Os blocos de voxel não acompanham o movimento feito por script. | Aberto | [Plano 04](../planos/04_PLANO_ECS_FISICA_E_ESCALA.md) |
+| BUG-044 | 2026-12-23 | Editor e UI | Desfazer o Apply Transform devolve a malha, mas não a posição, rotação e escala do objeto. | Aberto | [Processo 002](../processos/002_MESH_EDITOR_FLUXO.md) |
+| BUG-045 | 2026-12-23 | Editor e UI | Se outro programa mudar a imagem enquanto há pintura guardada, salvar apaga essa mudança sem aviso. | Aberto | [Plano 09](../planos/09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md) |
+| BUG-046 | 2026-12-23 | Cena e arquivos | Animação: o pivô gravado em cada recorte é ignorado no Play e o personagem treme. | Aberto | [Plano 10](../planos/10_PLANO_ANIMACAO.md) |
+| BUG-047 | 2026-12-23 | Exportação | Exportar o jogo trava a janela do editor. | Aberto | [Plano 05](../planos/05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md) |
+| BUG-048 | 2026-12-23 | Exportação | O jogo exportado com scripts não roda em um PC sem Visual Studio. | Aberto | [Plano 05](../planos/05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md) |
+| BUG-049 | 2026-12-14 | Render | Com o limite de FPS ligado, o tempo de quadro alternava entre 8 e 26 ms sob carga da placa de vídeo. | Parcial | [CHANGELOG](CHANGELOG.md) |
+| BUG-050 | 2026-12-13 | Light Prism e RT | O editor congelava por vários segundos ao compilar os shaders de ray tracing. | Parcial | [CHANGELOG](CHANGELOG.md) |
+| BUG-051 | 2026-12-13 | Testes e build | O teste de oclusão no Vulkan falhava de forma intermitente. | Aberto | [CHANGELOG](CHANGELOG.md) |
+| BUG-052 | 1.0.0 | Física | Cilindro, cone, cápsula e prismas ganhavam um colisor em forma de caixa. | Parcial | [CHANGELOG](CHANGELOG.md) |
+| BUG-053 | 1.0.0 | Editor e UI | Um pedaço de voxel sem malha não podia ser selecionado com o clique. | Parcial | [CHANGELOG](CHANGELOG.md) |
+| BUG-054 | 0.9-beta | Render | O D3D12 ainda precisa de uma janela oculta para não vazar memória de descritores, ao custo de cerca de 1,2 ms por quadro. | Parcial | [CHANGELOG](CHANGELOG.md) |
+| BUG-055 | 0.7.19-beta | Testes e build | O teste de ECS com muitas esferas derrubava o editor, e a causa não foi reproduzida nem confirmada. | Parcial | [CHANGELOG](CHANGELOG.md) |
+| BUG-056 | 0.7.18-beta | Light Prism e RT | Scene e Game apagavam o mapa de sombra uma da outra; na CPU foi corrigido, na GPU ele ainda é compartilhado. | Parcial | [CHANGELOG](CHANGELOG.md) |
+
+## 5. Antigos, a reconferir
+
+| Nº | Data ou versão | Área | O bug em uma frase | Estado | Origem |
+|---|---|---|---|---|---|
+| BUG-057 | 2026-12-13 | Testes e build | O teste isolado da grade de sondas da Light Prism falhava. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-058 | 2026-12-13 | Testes e build | O teste isolado de dois níveis da Light Prism falhava. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-059 | 2026-12-09 | Testes e build | O editor não compilava no preset sem a biblioteca gráfica Diligent. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-060 | antes da 1.0 | Render | Com Game e Scene abertas, a sombra era refeita a cada quadro porque o reaproveitamento nunca funcionava. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-061 | 0.7.19-beta | Render | O shader principal voltou a passar do limite de 8 buffers dinâmicos do Vulkan (usa 9). | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-062 | 0.7.19-beta | Editor e UI | Campos de texto se apagavam sozinhos, e o problema ainda não foi reproduzido. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-063 | 0.7.18-beta | Render | Gizmos e sobreposições podem parecer deslocados da imagem enquanto a câmera se move. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-064 | 0.7.18-beta | Render | Os shaders ainda geram avisos X4000 de variável possivelmente não inicializada. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-065 | 0.7.18-beta | Render | No OpenGL, o bloom e a sombra de luz pontual ficam diferentes do Vulkan. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-066 | 0.7.18-beta | Render | Na GPU, o céu não entra no bloom, ao contrário do que acontece na CPU. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-067 | 0.7.16-beta | Light Prism e RT | A sombra de luz pontual fica incompleta quando o objeto está muito perto da luz. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-068 | 0.7.14-beta | Light Prism e RT | Em mundos grandes, o mapa de sombra pode cortar as sombras dos chunks de blocos. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-069 | 0.7.12-beta | Partículas | As partículas passaram a aparecer na frente de paredes que deveriam escondê-las. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+| BUG-070 | 0.7.2-beta | Testes e build | O verificador de memória acusou um vazamento de 96 bytes em bibliotecas de terceiros, que continua. | Reconferir | [CHANGELOG](CHANGELOG.md) |
+
+## 6. Corrigidos
+
+| Nº | Data ou versão | Área | O bug em uma frase | Estado | Origem |
+|---|---|---|---|---|---|
+| BUG-277 | 2026-12-24 | Física | Virar o volante com o carro parado não mexia as rodas até acelerar. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-278 | 2026-12-24 | Editor e UI | Na SpriteUI, um traço com menos de um pixel, como o hífen, podia sumir. | Corrigido | [Processo 006](../processos/006_SPRITEUI_SEGUNDO_JULGAMENTO.md) |
+| BUG-275 | 2026-12-24 | Física | O ragdoll atropelado por um corpo pesado sumia da tela, porque as velocidades iam ao infinito. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-276 | 2026-12-24 | Física | Partes finas do ragdoll atravessavam o chão depois de uma pancada forte. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-001 | 2026-12-24 | Física | Na biblioteca Newtoon 3D, em Release, empurrar um corpo que dorme não o move, e nada avisa. | Corrigido | [Flow 004](../flow/004_NEWTOON_BIBLIOTECA.md) |
+| BUG-002 | 2026-12-24 | Física | A força aplicada a um corpo que dorme se acumula e o arremessa quando ele acorda. | Corrigido | [Flow 004](../flow/004_NEWTOON_BIBLIOTECA.md) |
+| BUG-003 | 2026-12-24 | Física | O efeito de uma força contínua muda com o FPS: a 120 quadros por segundo, ela empurra o dobro. | Corrigido | [Flow 004](../flow/004_NEWTOON_BIBLIOTECA.md) |
+| BUG-004 | 2026-12-24 | Física | Um objeto que apenas dorme ou para gera o aviso de "saiu da colisão" sem ter saído. | Corrigido | [Flow 004](../flow/004_NEWTOON_BIBLIOTECA.md) |
+| BUG-005 | 2026-12-24 | Física | No mundo 2D com tudo dormindo, mover um objeto pelo código não atualiza a colisão nem os raios. | Corrigido | [Flow 004](../flow/004_NEWTOON_BIBLIOTECA.md) |
+| BUG-006 | 2026-12-24 | Física | Um ragdoll ligado sem ser montado diz que deu certo e se desmonta. | Corrigido | [Flow 004](../flow/004_NEWTOON_BIBLIOTECA.md) |
+| BUG-007 | 2026-12-24 | Física | Um carro sem nenhuma roda motriz não anda e não avisa o motivo. | Corrigido | [Flow 004](../flow/004_NEWTOON_BIBLIOTECA.md) |
+| BUG-008 | 2026-12-24 | Física | O mundo 2D aceita dados inválidos sem avisar, enquanto o 3D os recusa. | Corrigido | [Flow 004](../flow/004_NEWTOON_BIBLIOTECA.md) |
+| BUG-009 | 2026-12-24 | Física | A mensagem de erro da física some no quadro seguinte. | Corrigido | [Flow 004](../flow/004_NEWTOON_BIBLIOTECA.md) |
+| BUG-273 | 2026-12-24 | Editor e UI | Na SpriteUI, uma letra mais larga que a textura da fonte é gravada fora da memória, em vez de ser recusada. | Corrigido | [Processo 006](../processos/006_SPRITEUI_SEGUNDO_JULGAMENTO.md) |
+| BUG-274 | 2026-12-24 | Editor e UI | Se a montagem das letras da interface falha, o editor não mostra nenhum aviso. | Corrigido | [Processo 006](../processos/006_SPRITEUI_SEGUNDO_JULGAMENTO.md) |
+| BUG-071 | 2026-12-24 | Física | A moto caía ou rodava em qualquer curva que durasse alguns segundos. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-072 | 2026-12-24 | Física | Apagar um objeto durante o Play tirava o desenho, mas o corpo físico ficava invisível no lugar. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-073 | 2026-12-24 | Física | Um objeto que dormia apoiado num corpo removido continuava parado no ar. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-074 | 2026-12-24 | Física | Corpos rápidos paravam antes de encostar, e as pancadas não geravam evento nem quique. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-075 | 2026-12-24 | Física | A força informada da pancada vinha até 48% maior que a real. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-076 | 2026-12-23 | Testes e build | Três verificações do autoteste falhavam por erro dos próprios testes (mensagem antiga e gravidade deixada por outro teste). | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-077 | 2026-12-23 | Scripts e Narrative | Variáveis marcadas como visíveis em scripts C++ não apareciam no Inspector. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-078 | 2026-12-23 | Scripts e Narrative | Várias teclas pedidas por scripts nunca respondiam, sem nenhum aviso. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-079 | 2026-12-23 | Física | A física desfazia o movimento que um script dava a um corpo dinâmico. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-080 | 2026-12-23 | Editor e UI | Muitos textos do editor ficavam sem tradução em português e espanhol. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-081 | 2026-12-23 | Testes e build | Um teste de janelas falhava porque clicava na posição antiga do botão de fechar. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-082 | 2026-12-23 | Editor e UI | O primeiro objeto da cena não podia ser selecionado pela Hierarchy. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-083 | 2026-12-23 | Editor e UI | O X da janela encaixada não fechava; quem fechava era a borda direita vazia. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-084 | 2026-12-23 | Editor e UI | Um título longo de janela encostava no botão X. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-085 | 2026-12-23 | Editor e UI | No Mesh Editor, o clique na face só funcionava no marcador central. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-086 | 2026-12-23 | Editor e UI | No Mesh Editor, os botões "Tris to Quads" e "Delete" ficavam fora da barra em janelas baixas. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-087 | 2026-12-23 | Editor e UI | A tecla Delete não apagava o objeto selecionado. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-088 | 2026-12-23 | Editor e UI | O hífen sumia do texto em tamanhos de fonte quebrados. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-089 | 2026-12-23 | Scripts e Narrative | O envio de evento por script recusava os destinos "todos" e por etiqueta. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-090 | 2026-12-23 | Editor e UI | No Sprite Editor, as letras R, G, B e A ficavam cobertas pelas barras. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-091 | 2026-12-23 | Editor e UI | A janela de Ajuda abria escondida atrás de outra aba. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-092 | 2026-12-23 | Editor e UI | A busca da Ajuda não achava palavras digitadas sem acento. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-093 | 2026-12-23 | Editor e UI | Trocar de imagem, sair ou mudar de projeto no Sprite Editor apagava a pintura não salva sem avisar. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-094 | 2026-12-23 | Cena e arquivos | Renomear uma imagem deixava objetos, sprites e a pintura aberta apontando para o nome antigo. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-095 | 2026-12-23 | Render | Os shaders do OpenGL estavam desatualizados em relação aos originais. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-096 | 2026-12-23 | Editor e UI | No Mesh Editor, o primeiro clique num ponto depois de salvar a cena era ignorado. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-097 | 2026-12-23 | Light Prism e RT | A luz do céu vazava para dentro de salas fechadas com a iluminação global ligada. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-098 | 2026-12-23 | Light Prism e RT | No modo Light Prism, a sombra do sol era contada duas vezes. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-099 | 2026-12-23 | Light Prism e RT | A placa cortava os raios da iluminação global em 8.192 sem avisar o usuário. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-100 | 2026-12-23 | Light Prism e RT | O controle de raios de oclusão ambiente ia até 64, mas acima de 32 não tinha efeito. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-101 | 2026-12-23 | Render | Um efeito gráfico que falhava não avisava uma única vez, e a falha do FSR 4 não tinha código próprio. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-102 | 2026-12-23 | Editor e UI | No Mesh Editor, operações como Bevel, Subdivide e Delete abriam frestas na malha ou perdiam a UV. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-103 | 2026-12-23 | Editor e UI | No Mesh Editor, se a gravação da malha falhava, a edição se perdia. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-104 | 2026-12-23 | Editor e UI | No Mesh Editor, faces de 5 lados ou mais não eram salvas. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-105 | 2026-12-23 | Editor e UI | No Mesh Editor, objetos com vários materiais perdiam os quads e a seleção se perdia ao trocar de objeto. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-106 | 2026-12-23 | Som | Um som longo que não abria falhava sem nenhum aviso. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-107 | 2026-12-23 | Scripts e Narrative | A rotina de limpeza dos scripts não rodava no Stop, na recarga ou ao apagar o objeto. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-108 | 2026-12-23 | Scripts e Narrative | Um script removido no Inspector durante o Play continuava rodando. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-109 | 2026-12-23 | Cena e arquivos | Criar uma cena durante o Play salvava o estado do jogo na cena. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-110 | 2026-12-23 | Render | Com mais de 63 perfis de pele, o material excedente usava o perfil de outro material. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-111 | 2026-12-23 | Render | No D3D12, o editor caía ao maximizar a janela. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-112 | 2026-12-23 | Render | No OpenGL, objetos com textura saíam pretos. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-113 | 2026-12-23 | Render | No OpenGL, a interface ficava parada na tela de abertura. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-114 | 2026-12-23 | Render | No OpenGL, a imagem saía de cabeça para baixo e clara demais. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-115 | 2026-12-23 | Editor e UI | Um editor travado deixava a ponte MCP esperando para sempre. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-116 | 2026-12-23 | Render | Sprites com transparência ligada apareciam brancos na GPU. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-117 | 2026-12-23 | Testes e build | O teste de GPU do sprite era pulado em silêncio e escondia o defeito. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-118 | 2026-12-23 | Render | O relevo sumia ao trocar de API gráfica. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-119 | 2026-12-23 | Render | Quando uma textura não subia para a GPU, o objeto ficava branco sem explicação. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-120 | 2026-12-23 | Render | O programa caía ao compilar shaders em segundo plano, por memória corrompida. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-121 | 2026-12-23 | Render | Dois editores abertos podiam gravar um por cima do outro no cache de shaders. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-122 | 2026-12-23 | Cena e arquivos | O Stop não desfazia mudanças feitas por script ou Narrative, e elas iam para o arquivo da cena. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-123 | 2026-12-23 | Render | Os arquivos de textura guardavam a imagem principal duas vezes e gastavam memória à toa. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-124 | 2026-12-23 | Importação | Gerar mapa de relevo a partir de um DDS lia memória fora dos limites. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-125 | 2026-12-23 | Cena e arquivos | Quebras de linha e tabulações em nomes eram gravadas errado. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-126 | 2026-12-23 | Render | O compressor de texturas gravava um arquivo que nunca era usado, com qualidade pior. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-127 | 2026-12-23 | Exportação | A opção "Compress assets" da exportação não fazia nada. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-128 | 2026-12-23 | Render | No Vulkan, o FSR 4 reservava cerca de 1 GB na abertura mesmo sem ser usado. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-129 | 2026-12-23 | Scripts e Narrative | Um script em laço sem fim travava o editor sem aviso nem cópia da cena. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-130 | 2026-12-23 | Render | Não dava para voltar ao Vulkan depois de usar o D3D12 na mesma sessão. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-131 | 2026-12-23 | Testes e build | Uma biblioteca do editor não ligava sozinha porque faltavam os comandos do console. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-132 | 2026-12-23 | Testes e build | O teste de troca de API falhava quando a janela de outro programa cobria a janela do teste. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-133 | 2026-12-23 | Render | Se o SSR falhasse logo depois do Light Prism, o bloom leria e escreveria a mesma imagem. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-134 | 2026-12-23 | Render | O reflexo do espelho planar perdia toda a luz ambiente. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-135 | 2026-12-23 | Render | Um objeto errado podia sumir do reflexo do espelho planar. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-136 | 2026-12-23 | Cena e arquivos | Largura ou altura de sprite que não era número inteiro era aceita sem aviso. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-137 | 2026-12-23 | Importação | Arquivos .obj apareciam como "outros", e não como modelo. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-138 | 2026-12-23 | Partículas | Valores inválidos no arquivo de partículas eram trocados sem aviso. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-139 | 2026-12-23 | Testes e build | Os testes de entrada aleatória não compilavam no Visual Studio. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-140 | 2026-12-23 | Física | Corpo estático contra corpo cinemático derrubava o programa. | Corrigido | [Processo 005](../processos/005_NEWTOON_JUNTAS_E_DIVISAO.md) |
+| BUG-141 | 2026-12-23 | Física | No carro, a direção positiva virava para a esquerda. | Corrigido | [Processo 005](../processos/005_NEWTOON_JUNTAS_E_DIVISAO.md) |
+| BUG-142 | 2026-12-23 | Física | O carro e o chão dinâmico não entravam em repouso juntos. | Corrigido | [Processo 005](../processos/005_NEWTOON_JUNTAS_E_DIVISAO.md) |
+| BUG-143 | 2026-12-23 | Física | O carro capotava sozinho em curva rápida no chão plano. | Corrigido | [Processo 005](../processos/005_NEWTOON_JUNTAS_E_DIVISAO.md) |
+| BUG-144 | 2026-12-23 | Editor e UI | Depois de uma operação que muda a malha, a seleção antiga apontava para os elementos errados. | Corrigido | [Processo 001](../processos/001_MESH_EDITOR.md) |
+| BUG-145 | 2026-12-23 | Editor e UI | Depois de editar a malha, os materiais trocavam de face. | Corrigido | [Processo 001](../processos/001_MESH_EDITOR.md) |
+| BUG-146 | 2026-12-23 | Editor e UI | O Loop Cut cortava sempre no meio do eixo vertical e ignorava a seleção. | Corrigido | [Processo 001](../processos/001_MESH_EDITOR.md) |
+| BUG-147 | 2026-12-23 | Editor e UI | No modo de aresta, Delete apagava as faces selecionadas em vez das da aresta. | Corrigido | [Processo 001](../processos/001_MESH_EDITOR.md) |
+| BUG-148 | 2026-12-23 | Editor e UI | Link, More e Less só funcionavam na seleção de vértices. | Corrigido | [Processo 001](../processos/001_MESH_EDITOR.md) |
+| BUG-149 | 2026-12-23 | Editor e UI | Ao reabrir a malha, um triângulo sem área era descartado e surgia uma fresta. | Corrigido | [Processo 001](../processos/001_MESH_EDITOR.md) |
+| BUG-150 | 2026-12-23 | Editor e UI | Logo após uma operação de malha, o clique seguinte era ignorado. | Corrigido | [Processo 001](../processos/001_MESH_EDITOR.md) |
+| BUG-151 | 2026-12-23 | Editor e UI | A seleção de uma face podia se perder no primeiro arrasto depois de reler a malha. | Corrigido | [Processo 001](../processos/001_MESH_EDITOR.md) |
+| BUG-152 | 2026-12-23 | Editor e UI | Editar um objeto com edição pendente em outro apagava a seleção. | Corrigido | [Processo 001](../processos/001_MESH_EDITOR.md) |
+| BUG-153 | 2026-12-23 | Testes e build | Uma mudança nos arquivos do Mesh Editor criou um ciclo de includes. | Corrigido | [Processo 001](../processos/001_MESH_EDITOR.md) |
+| BUG-154 | 2026-12-22 | Testes e build | O teste de GPU no OpenGL falhava. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-155 | 2026-12-22 | Light Prism e RT | O ray tracing destruía estruturas ainda em uso quando a cena crescia. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-156 | 2026-12-22 | Editor e UI | Limpar a seleção não atualizava a árvore da Hierarchy. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-157 | 2026-12-22 | Partículas | Os modelos de fumaça e fogo tinham a turbulência duplicada. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-158 | 2026-12-22 | Render | No OpenGL, texturas, filtros e lotes com milhares de desenhos saíam errados. | Corrigido | [Plano 12](../planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
+| BUG-159 | 2026-12-22 | Render | A cor do material sem iluminação saía lavada, o que desbotava os sprites. | Corrigido | [Plano 12](../planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
+| BUG-160 | 2026-12-22 | Render | No Vulkan com placa AMD o dispositivo gráfico se perdia e o editor caía. | Corrigido | [Plano 12](../planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
+| BUG-161 | 2026-12-22 | Render | No Vulkan, o primeiro uso da imagem da janela não esperava a sincronização correta. | Corrigido | [Plano 12](../planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
+| BUG-162 | 2026-12-22 | Render | O tempo de GPU mostrado no editor contava só o quadro barato e aparecia bem menor que o real. | Corrigido | [Plano 12](../planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
+| BUG-163 | 2026-12-22 | Light Prism e RT | No D3D12 as sondas de iluminação global morriam ao ar livre. | Corrigido | [Plano 12](../planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
+| BUG-164 | 2026-12-22 | Light Prism e RT | A iluminação global perdia força perto do piso. | Corrigido | [Plano 12](../planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
+| BUG-165 | 2026-12-22 | Light Prism e RT | A iluminação global fazia chamadas gráficas inválidas (fim de etapa sem começo). | Corrigido | [Plano 12](../planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
+| BUG-166 | 2026-12-22 | Editor e UI | O texto da interface às vezes mantinha medidas antigas depois de recarregar a fonte. | Corrigido | [Plano 12](../planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
+| BUG-167 | 2026-12-22 | Testes e build | O autoteste caía porque o atlas de texto não era carregado. | Corrigido | [Plano 12](../planos/12_PLANO_MELHORIA_ARQUITETURA_10_ETAPAS.md) |
+| BUG-168 | 2026-12-14 | Editor e UI | O editor dava travadinhas ao arrastar objetos. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-169 | 2026-12-14 | Editor e UI | Painéis diferentes do editor mostravam valores de FPS diferentes. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-170 | 2026-12-14 | Light Prism e RT | A iluminação global mostrava losangos e vincos a 45 graus. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-171 | 2026-12-14 | Light Prism e RT | A iluminação global mantinha um núcleo do processador em 100% sem parar. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-172 | 2026-12-14 | Render | O efeito de pele de um objeto selecionado vazava para a cena e sumia ao desmarcar. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-173 | 2026-12-14 | Editor e UI | A opção de FPS misturava VSync com limite de quadros, e o Profiler rotulava a espera como VSync. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-174 | 2026-12-14 | Editor e UI | O gráfico de CPU do Profiler mostrava uma escala e um valor máximo errados. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-175 | 2026-12-14 | Editor e UI | O editor tinha picos periódicos no tempo de quadro durante o Play. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-176 | 2026-12-13 | Testes e build | Um teste de ray tracing montava o chão virado para o lado errado. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-177 | 2026-12-13 | Light Prism e RT | A sombra do sol por ray tracing escurecia também a oclusão ambiente. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-178 | 2026-12-13 | Editor e UI | A interface do editor piscava. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-179 | 2026-12-13 | Editor e UI | A interface do editor aparecia mais escura que o correto. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-180 | 2026-12-13 | Editor e UI | O editor tinha picos de tempo de quadro e travadinhas causados pela própria interface e leitura de disco. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-181 | 2026-12-13 | Física | Com muitos corpos físicos, o jogo tinha picos de tempo de quadro. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-182 | 2026-12-13 | Editor e UI | Clarear uma cor da interface podia gerar uma cor inválida. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-183 | 2026-12-13 | Editor e UI | O clique e o destaque da interface não respeitavam cantos arredondados, recortes e itens desativados. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-184 | 2026-12-13 | Render | Adicionar muitos objetos ficava cada vez mais lento por cópias repetidas de memória. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-185 | 2026-12-13 | Testes e build | O teste de sombra por ray tracing lia um resultado desatualizado da placa de vídeo. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-186 | 2026-12-13 | Render | No D3D12, a cena Bistro caía para cerca de 38 FPS com picos de 60 ms na entrega do quadro. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-187 | 2026-12-13 | Testes e build | O teste de GPU no Vulkan falhava. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-188 | 2026-12-05 | Editor e UI | Rolar a janela Settings também movia a câmera da cena. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-189 | 2026-12-01 | Editor e UI | Soltar uma janela no miolo de outra não as juntava em abas. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-190 | 2026-12-01 | Testes e build | Um teste de escala do Canvas contradizia a regra do próprio componente. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-191 | 1.0.0 | Scripts e Narrative | Reiniciar um fluxo do Narrative deixava uma referência inválida. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-192 | 1.0.0 | Render | O dispositivo gráfico nulo aceitava alvos e buffers inválidos (C12). | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-193 | 1.0.0 | Editor e UI | Fechar uma janela encerrava o sistema de janelas antes de fechar a última. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-194 | 1.0.0 | Cena e arquivos | A tabela de verificação de dados (CRC) não era segura com várias threads. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-195 | 1.0.0 | Render | A sombra de luz pontual e spot não era ligada à luz certa. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-196 | 1.0.0 | Cena e arquivos | Uma falha no meio da gravação podia corromper o arquivo. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-197 | antes da 1.0 | Editor e UI | Os arquivos de tradução tinham chaves repetidas. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-198 | antes da 1.0 | Testes e build | O teste do menu principal usava posições antigas e falhava. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-199 | antes da 1.0 | Testes e build | O teste de janela solta não seguia o arraste pela barra de título e falhava. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-200 | antes da 1.0 | Testes e build | Testes do encaixe de janelas não seguiam a divisão pela borda e falhavam. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-201 | antes da 1.0 | Editor e UI | Na vista 2D, o clique selecionava um ponto deslocado. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-202 | antes da 1.0 | Editor e UI | Uma janela Settings flutuante deixava as listas suspensas transparentes. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-203 | antes da 1.0 | Editor e UI | A mensagem de erro ao apagar um arquivo sumia da janela Assets na hora. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-204 | antes da 1.0 | Cena e arquivos | Arquivos somente leitura ou presos por pouco tempo não eram apagados. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-205 | antes da 1.0 | Editor e UI | Na vista 2D, a grade, os ícones e o gizmo ficavam desalinhados da imagem. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-206 | antes da 1.0 | Render | Criar uma textura no meio da sessão travava o autoteste no Vulkan. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-207 | 0.9.1-beta | Render | No modo SDL, um a cada dois quadros da cena se perdia e a imagem não ficava fluida. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-208 | 0.9.1-beta | Editor e UI | Cenas com muitos colisores faziam a interface travar ao mostrar as formas de colisão. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-209 | 0.9-beta | Editor e UI | A Hierarquia refazia a lista de todos os objetos a cada quadro e deixava o editor lento com cenas grandes. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-210 | 0.9-beta | Editor e UI | Na primeira execução, sem configuração salva, o editor abria com o renderizador de CPU em vez da GPU. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-211 | 0.9-beta | Partículas | As partículas não apareciam contra o céu, só na frente de malhas. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-212 | 0.9-beta | Editor e UI | O editor abria na aba Narrative Controller em vez da aba Scene. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-213 | 0.9-beta | Render | No OpenGL, os shaders de materiais e de céu estavam desatualizados e a imagem diferia do Vulkan. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-214 | 0.9-beta | Light Prism e RT | No D3D12, com Scene e Game abertas, o quadro ficava muito lento porque os dados de luzes eram recriados a cada vista. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-215 | 0.9-beta | Render | No D3D12 em janela, a taxa ficava presa em cerca de 60 fps mesmo com o VSync desligado. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-216 | 0.7.19-beta | Editor e UI | Cliques atravessavam menus e janelas e acertavam o que estava atrás. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-217 | 0.7.19-beta | Testes e build | O compilador da Microsoft emitia o aviso de alinhamento C4324, que foi desligado. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-218 | 0.7.19-beta | Render | Dois recursos de shader usavam registradores em conflito (instâncias e tabela de iluminação). | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-219 | 0.7.19-beta | Render | A tela inicial desenhava os sprites e letras com coordenadas de textura erradas. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-220 | 0.7.19-beta | Render | Ao trocar a API gráfica, a vista podia reaproveitar pixels e sombras do backend anterior. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-221 | 0.7.19-beta | Editor e UI | O renderizador 2D escolhia Vulkan e criava uma segunda instância em conflito com a do editor. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-222 | 0.7.19-beta | Editor e UI | Cliques no controle deslizante da barra flutuante da Scene eram consumidos pela imagem da cena. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-223 | 0.7.18-beta | Editor e UI | A câmera da Scene girava sozinha quando o clique começava em outro painel. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-224 | 0.7.18-beta | Editor e UI | Um botão do mouse ficava preso como pressionado quando era solto fora da janela. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-225 | 0.7.18-beta | Editor e UI | Os botões pareciam demorar, porque pressionar e soltar eram tratados em quadros diferentes. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-226 | 0.7.18-beta | Render | O tempo de quadro era instável porque o editor parava para esperar a GPU a cada vista. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-227 | 0.7.18-beta | Editor e UI | No Narrative, trocar de nó com um campo em foco misturava o texto entre nós. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-228 | 0.7.18-beta | Editor e UI | Uma janela solta podia sair da área do editor e ficar fora de alcance. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-229 | 0.7.18-beta | Editor e UI | Avisos de desempenho acusavam o carregamento da cena como se fosse um problema. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-230 | 0.7.18-beta | Física | As ferramentas de movimento agiam sobre corpos que estavam fora da simulação por distância. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-231 | 0.7.18-beta | Render | No D3D12, o shader principal não compilava por registradores sobrepostos. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-232 | 0.7.18-beta | Render | No OpenGL, o SSAO ficava com um shader vazio, sem nenhum erro avisado. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-233 | 0.7.18-beta | Render | No OpenGL, os shaders tinham nomes de textura errados e a imagem saía com o eixo Y invertido. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-234 | 0.7.18-beta | Render | No Vulkan, o shader principal não era criado em placas que aceitam só 8 buffers uniformes dinâmicos. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-235 | 0.7.18-beta | Editor e UI | Se a API gráfica falhava, o editor tentava de novo a cada quadro e gravava CPU no projeto. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-236 | 0.7.18-beta | Render | Na GPU, a composição do bloom lia e escrevia no mesmo alvo e escurecia a imagem. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-237 | 0.7.18-beta | Light Prism e RT | Objetos que projetavam sombra de luz pontual sumiam pelo corte de visibilidade quando o sol estava desligado. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-238 | 0.7.17-beta | Light Prism e RT | O editor desligava a sombra de todas as luzes pontuais e spot, e as sombras nunca apareciam. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-239 | 0.7.17-beta | Render | Na CPU, triângulos que passavam atrás da câmera eram descartados e o chão sumia em alguns ângulos. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-240 | 0.7.17-beta | Importação | No FBX, só o primeiro material do modelo era usado. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-241 | 0.7.16-beta | Light Prism e RT | Na GPU, o sol ignorava a opção de objeto não receber sombra. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-242 | 0.7.14-beta | Render | A GPU não reenviava uma malha que mudava sem mudar de tamanho. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-243 | 0.7.14-beta | Física | A busca de colisões podia descartar pares em silêncio em cenas com muitos objetos. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-244 | 0.7.14-beta | Testes e build | No Windows, o código dos chunks não compilava porque uma variável tinha o nome de uma macro do sistema. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-245 | 0.7.12-beta | Partículas | As partículas ficavam escuras ou pretas por causa da iluminação e do fim da vida. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-246 | 0.7.12-beta | Editor e UI | Delete e F2 agiam no objeto selecionado mesmo enquanto se digitava num campo de texto. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-247 | 0.7.10-beta | Testes e build | No Windows, a verificação de scripts não compilava porque uma variável tinha o nome de uma macro do sistema. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-248 | 0.7.9-beta | Scripts e Narrative | Erros comuns nos scripts eram silenciosos e podiam até fazer o objeto sumir, sem nenhuma mensagem. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-249 | 0.7.8-beta | Scripts e Narrative | O modelo de script novo vinha como uma classe, que não rodava. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-250 | 0.7.7-beta | Partículas | Com o editor parado, as partículas congelavam e pulavam. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-251 | 0.7.7-beta | Editor e UI | O tempo de quadro era instável, com picos de 100 ms causados pela espera do modo ocioso. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-252 | 0.7.7-beta | Editor e UI | O Profiler contava a espera ociosa como trabalho de eventos. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-253 | 0.7.7-beta | Editor e UI | O Profiler contava o céu como pós-processamento, mesmo com este desligado. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-254 | 0.7.7-beta | Render | A memória dinâmica da GPU se esgotava no D3D12 e no OpenGL. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-255 | 0.7.7-beta | Render | A validação do Vulkan estava desligada à força e não podia ser ligada. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-256 | 0.7.7-beta | Render | Um formato de textura desconhecido gerava uma textura inválida. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-257 | 0.7.7-beta | Cena e arquivos | O contador de tipos de componente podia dar a volta e repetir identificadores. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-258 | 0.7.6-beta | Testes e build | O build do Windows com Direct3D 12 falhava porque os caminhos passavam de 260 caracteres. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-259 | 0.7.5-beta | Render | A GPU ignorava os dados iniciais ao criar texturas. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-260 | 0.7.5-beta | Render | No OpenGL, as texturas não chegavam ao shader. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-261 | 0.7.2-beta | Render | O cache de malhas da GPU podia vazar memória e desenhar geometria antiga. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-262 | 0.7.2-beta | Render | O ampliador bilinear deslocava a imagem em um pixel. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-263 | 0.7.2-beta | Testes e build | O teste interno do editor usava memória já liberada depois de duplicar um objeto. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-264 | 0.7.2-beta | Render | O cache de limites de malha crescia sem nunca remover entradas. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-265 | 0.7.1-beta | Partículas | As partículas eram desenhadas por cima de tudo, mesmo atrás de objetos. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-266 | 0.6.0-beta | Editor e UI | Os botões de ajuda “?” não abriam o tópico, porque a barra de título não consumia o clique. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-267 | 0.6.0-beta | Testes e build | No Windows, o build falhava porque uma variável tinha o nome de uma macro do sistema (far). | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-268 | 0.6.0-beta | Cena e arquivos | Um valor das ferramentas do objeto não era lido ao carregar a cena. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-269 | 0.5.0-beta | Editor e UI | No Narrative Controller, os nós ficavam esticados. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-270 | 0.4.0-beta | Render | No OpenGL, objetos perto da câmera sumiam e as sombras eram cortadas. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-271 | 0.4.0-beta | Render | No OpenGL, a correção de gama era aplicada duas vezes e as cores saíam erradas. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+| BUG-272 | 0.4.0-beta | Render | A área de desenho não era definida a cada passe, mesmo com alvos de tamanhos diferentes no mesmo quadro. | Corrigido | [CHANGELOG](CHANGELOG.md) |
+
+## 7. Suspeitas sem prova
+
+| Nº | Data ou versão | Área | O bug em uma frase | Estado | Origem |
+|---|---|---|---|---|---|
+| SUS-001 | 2026-12-24 | Scripts e Narrative | A busca de objeto por nome faz a Hierarchy e o Inspector refazerem o quadro à toa. | Suspeita | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md) |
+| SUS-002 | 2026-12-23 | Render | Ao abrir a vista Game ou usar o modo diferido havia esperas de 10 a 41 ms na tela. | Suspeita | [Plano 14](../planos/14_PLANO_PENDENCIAS_E_ESTABILIDADE.md) |
+| SUS-003 | 2026-12-23 | Render | Uma malha nova criada no mesmo endereço de outra pode aparecer com os dados antigos. | Suspeita | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
+| SUS-004 | 2026-12-23 | Render | No espelho, partículas e chão podem sair errados no reflexo (chão escurecido). | Suspeita | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
+| SUS-005 | 2026-12-23 | Render | O Vulkan pode usar muito mais memória RAM e ter picos de quadro. | Suspeita | [Plano 03](../planos/03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md) |
+| SUS-006 | 2026-12-23 | Light Prism e RT | Girar a câmera rápido faz o ray tracing perder o histórico e pode gerar ruído. | Suspeita | [Plano 08](../planos/08_PLANO_GI_LIGHTPRISM_V2.md) |
+| SUS-007 | 2026-12-23 | Física | Muitas caixas empilhadas continuam acordadas e não entram em repouso. | Suspeita | [Plano 04](../planos/04_PLANO_ECS_FISICA_E_ESCALA.md) |
+| SUS-008 | 2026-12-23 | Editor e UI | Em imagem grande, o desfazer do sprite não tem limite de memória e pode esgotá-la. | Suspeita | [Plano 09](../planos/09_PLANO_SPRITE_E_EDITOR_DE_SPRITE.md) |
+| SUS-009 | 2026-12-23 | Editor e UI | Em Settings, a cor A da luz e o alfa do céu sólido podem não ter efeito. | Suspeita | [Plano 01](../planos/01_AUDITORIA_ENGENHARIA_E_REFATORACAO_EDITOR.md) |
+| SUS-010 | 2026-12-23 | Scripts e Narrative | Ponteiros antigos no Narrative, nos mods e no mundo podem causar falha. | Suspeita | [Plano 01](../planos/01_AUDITORIA_ENGENHARIA_E_REFATORACAO_EDITOR.md) |
+| SUS-011 | 2026-12-23 | Testes e build | Com os tempos de GPU ligados, o autoteste pode travar no Vulkan. | Suspeita | [Plano 01](../planos/01_AUDITORIA_ENGENHARIA_E_REFATORACAO_EDITOR.md) |

@@ -25,7 +25,7 @@ if(TOOL_WITH_SPRITEUI)
   target_sources(tool_editor_state PRIVATE
     settings_panel.cpp settings_panel_form.cpp settings_panel_input.cpp
     inspector_panel.cpp inspector_panel_rows.cpp inspector_panel_object.cpp inspector_panel_components.cpp
-    inspector_panel_physics.cpp)
+    inspector_panel_physics.cpp inspector_panel_vehicle.cpp)
 endif()
 
 # editor_state.hpp custa cerca de 25 s de leitura por .cpp; pre-compilado, uma vez por alvo. Cada .cpp continua incluindo o que
@@ -309,7 +309,7 @@ if(TOOL_WITH_SPRITEUI)
   add_executable(editor_ui_retained_cache_tests tests/test_ui_retained_cache.cpp)
   target_include_directories(editor_ui_retained_cache_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_compile_definitions(editor_ui_retained_cache_tests PRIVATE EDITOR_FONT_PATH="${CMAKE_SOURCE_DIR}/assets/fonts/Xmind-Regular.ttf")
-  target_link_libraries(editor_ui_retained_cache_tests PRIVATE SpriteUi::SpriteUI SpriteUi::TextStb)
+  target_link_libraries(editor_ui_retained_cache_tests PRIVATE SpriteUi::SpriteUI SpriteUi::TextStb tool_debug)
   add_test(NAME Editor.UiRetainedCache COMMAND editor_ui_retained_cache_tests)
 
   # Cores da janela Scenes: paleta (Dark blue e Light), sem branco fixo.

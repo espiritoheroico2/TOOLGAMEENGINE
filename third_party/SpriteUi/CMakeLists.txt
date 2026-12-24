@@ -296,6 +296,11 @@ if(SPRITEUI_BUILD_TESTS)
     target_link_libraries(spriteui_text_field_tests PRIVATE SpriteUi::SpriteUI)
     add_test(NAME SpriteUI.TextField COMMAND spriteui_text_field_tests)
 
+    # Portais (dropdown, menu, tooltip, modal): abrir, fechar, ordem das camadas e posicao do popover.
+    add_executable(spriteui_portal_tests tests/test_portal.cpp)
+    target_link_libraries(spriteui_portal_tests PRIVATE SpriteUi::SpriteUI)
+    add_test(NAME SpriteUI.Portal COMMAND spriteui_portal_tests)
+
     # Base de elementos (Element, ElementTree): geometria da caixa, ancoras, min/max e handles da arvore.
     add_executable(spriteui_element_tests tests/test_elements.cpp)
     target_include_directories(spriteui_element_tests PRIVATE tests)

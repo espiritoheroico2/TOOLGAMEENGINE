@@ -1,4 +1,4 @@
-// vehicle_engine_comp.hpp - componente Vehicle Engine: motor pronto para carro, moto, barco e aviao.
+// vehicle_engine_comp.hpp - componente Vehicle Engine: motor pronto para carro, moto, barco, aviao e helicoptero.
 // Cada valor aparece uma vez em kVehicleFields: salvar, abrir, limitar, mostrar no Inspector e testar saem dessa tabela.
 #pragma once
 #include "scene_json.hpp"
@@ -11,7 +11,8 @@
 
 namespace editor {
 
-enum class VehicleKind { Car, Motorcycle, Boat, Airplane };
+enum class VehicleKind { Car, Motorcycle, Boat, Airplane, Helicopter };
+inline constexpr int kVehicleKinds = 5;
 
 // Fica no chassi (corpo dinamico). A frente e o -Z do objeto; as rodas sao filhos com WheelComp.
 struct VehicleEngineComp {
@@ -30,19 +31,20 @@ struct VehicleEngineComp {
   float thrust = 4000.f;                             // N da helice, com o veiculo parado
   float water = 0.f, hullDrag = 0.12f, hullSide = 1.1f;     // altura da agua no mundo e arrasto do casco
   float wingArea = 16.f, wingSpan = 10.f, tail = 4.5f, stall = 15.5f, trim = -0.6f;   // m2, m, m, graus e graus
+  float lift = 16000.f, rotor = 5.f;                 // helicoptero: N que o rotor aguenta e raio dele em metros
   bool playerInput = true;                           // falso = so scripts dirigem
   int player = 1;
   char throttleAxis[40] = "moveY", steerAxis[40] = "moveX", pitchAxis[40] = "";
-  char throttleAction[40] = "", brakeAction[40] = "jump";   // no aviao: aumenta e diminui a potencia
+  char throttleAction[40] = "", brakeAction[40] = "jump";   // aviao: mais e menos potencia; helicoptero: sobe e desce
 };
 
 // Em quais tipos de veiculo o campo vale.
 namespace vehicle_use {
-constexpr int kCar = 1, kMoto = 2, kBoat = 4, kPlane = 8;
-constexpr int kRoad = kCar | kMoto, kWheels = kRoad | kPlane, kPropeller = kBoat | kPlane, kAll = kWheels | kBoat;
+constexpr int kCar = 1, kMoto = 2, kBoat = 4, kPlane = 8, kHeli = 16;
+constexpr int kRoad = kCar | kMoto, kWheels = kRoad | kPlane, kPropeller = kBoat | kPlane, kGround = kRoad | kBoat, kSteered = kWheels | kBoat, kAll = kSteered | kHeli;
 }
 
-enum class VehicleGroup { Engine, Gearbox, Chassis, Water, Air };
+enum class VehicleGroup { Engine, Gearbox, Chassis, Water, Air, Steering };   // Steering aparece no Vehicle Controller, se houver
 
 struct VehicleField {
   const char* key;
@@ -60,19 +62,18 @@ inline constexpr VehicleField kVehicleFields[] = {
     {"maxRpm", &VehicleEngineComp::maxRpm, 3.f, 50000.f, "Limit (rpm)", 0, vehicle_use::kAll, VehicleGroup::Engine},
     {"engineBrake", &VehicleEngineComp::engineBrake, 0.f, 1.f, "Engine braking", 3, vehicle_use::kRoad, VehicleGroup::Engine},
     {"thrust", &VehicleEngineComp::thrust, 0.f, 1e7f, "Propeller thrust (N)", 0, vehicle_use::kPropeller, VehicleGroup::Engine},
+    {"lift", &VehicleEngineComp::lift, 1.f, 1e7f, "Rotor lift (N)", 0, vehicle_use::kHeli, VehicleGroup::Engine},
+    {"rotor", &VehicleEngineComp::rotor, 0.1f, 100.f, "Rotor radius (m)", 2, vehicle_use::kHeli, VehicleGroup::Engine},
     {"maxSpeed", &VehicleEngineComp::maxSpeed, 0.1f, 500.f, "Speed limiter (m/s)", 2, vehicle_use::kAll, VehicleGroup::Engine},
     {"reverse", &VehicleEngineComp::reverse, 0.01f, 100.f, "Reverse gear ratio", 3, vehicle_use::kRoad, VehicleGroup::Gearbox},
     {"finalDrive", &VehicleEngineComp::finalDrive, 0.01f, 100.f, "Final drive ratio", 3, vehicle_use::kRoad, VehicleGroup::Gearbox},
     {"shiftTime", &VehicleEngineComp::shiftTime, 0.f, 5.f, "Gear change time (s)", 3, vehicle_use::kRoad, VehicleGroup::Gearbox},
     {"braking", &VehicleEngineComp::braking, 0.f, 200.f, "Braking (m/s2)", 2, vehicle_use::kWheels, VehicleGroup::Chassis},
-    {"maxSteer", &VehicleEngineComp::maxSteer, 0.f, 80.f, "Steering angle", 2, vehicle_use::kAll, VehicleGroup::Chassis},
     {"centerX", &VehicleEngineComp::centerX, -100.f, 100.f, "Weight position X (m)", 3, vehicle_use::kAll, VehicleGroup::Chassis},
     {"centerY", &VehicleEngineComp::centerY, -100.f, 100.f, "Weight position Y (m)", 3, vehicle_use::kAll, VehicleGroup::Chassis},
     {"centerZ", &VehicleEngineComp::centerZ, -100.f, 100.f, "Weight position Z (m)", 3, vehicle_use::kAll, VehicleGroup::Chassis},
-    {"roll", &VehicleEngineComp::roll, 0.f, 1.f, "Leaning in turns", 3, vehicle_use::kCar, VehicleGroup::Chassis},
     {"rolling", &VehicleEngineComp::rolling, 0.f, 1.f, "Tire rolling resistance", 4, vehicle_use::kWheels, VehicleGroup::Chassis},
     {"drag", &VehicleEngineComp::drag, 0.f, 1000.f, "Air drag (m2)", 3, vehicle_use::kAll, VehicleGroup::Chassis},
-    {"assist", &VehicleEngineComp::assist, 0.f, 1.f, "Balance help", 3, vehicle_use::kMoto | vehicle_use::kPlane, VehicleGroup::Chassis},
     {"water", &VehicleEngineComp::water, -1e5f, 1e5f, "Water height (m)", 3, vehicle_use::kBoat, VehicleGroup::Water},
     {"hullDrag", &VehicleEngineComp::hullDrag, 0.f, 100.f, "Water drag, front", 3, vehicle_use::kBoat, VehicleGroup::Water},
     {"hullSide", &VehicleEngineComp::hullSide, 0.f, 100.f, "Water drag, side", 3, vehicle_use::kBoat, VehicleGroup::Water},
@@ -81,6 +82,9 @@ inline constexpr VehicleField kVehicleFields[] = {
     {"tail", &VehicleEngineComp::tail, 0.1f, 1000.f, "Distance to the tail (m)", 2, vehicle_use::kPlane, VehicleGroup::Air},
     {"stall", &VehicleEngineComp::stall, 1.f, 45.f, "Stall angle", 2, vehicle_use::kPlane, VehicleGroup::Air},
     {"trim", &VehicleEngineComp::trim, -20.f, 20.f, "Pitch trim (degrees)", 2, vehicle_use::kPlane, VehicleGroup::Air},
+    {"maxSteer", &VehicleEngineComp::maxSteer, 0.f, 80.f, "Steering angle", 2, vehicle_use::kSteered, VehicleGroup::Steering},
+    {"roll", &VehicleEngineComp::roll, 0.f, 1.f, "Leaning in turns", 3, vehicle_use::kCar, VehicleGroup::Steering},
+    {"assist", &VehicleEngineComp::assist, 0.f, 1.f, "Balance help", 3, vehicle_use::kMoto | vehicle_use::kPlane, VehicleGroup::Steering},
 };
 
 // Controles gravados como texto (acao ou eixo do Input Map).
@@ -92,11 +96,11 @@ inline constexpr VehicleControl kVehicleControls[] = {
     {"throttleAxis", &VehicleEngineComp::throttleAxis}, {"steerAxis", &VehicleEngineComp::steerAxis}, {"pitchAxis", &VehicleEngineComp::pitchAxis},
     {"throttleAction", &VehicleEngineComp::throttleAction}, {"brakeAction", &VehicleEngineComp::brakeAction}};
 
-inline int vehicleUse(const VehicleEngineComp& v) { return 1 << std::clamp(v.kind, 0, 3); }
+inline int vehicleUse(const VehicleEngineComp& v) { return 1 << std::clamp(v.kind, 0, kVehicleKinds - 1); }
 
 // Prende cada valor na faixa dele e mantem os giros em ordem (marcha lenta < forca maxima < limite).
 inline void clampVehicle(VehicleEngineComp& v) {
-  v.kind = std::clamp(v.kind, 0, 3);
+  v.kind = std::clamp(v.kind, 0, kVehicleKinds - 1);
   v.gearCount = std::clamp(v.gearCount, 1, VehicleEngineComp::kMaxGears);
   v.player = std::clamp(v.player, 1, 8);
   for (const VehicleField& f : kVehicleFields) v.*f.value = std::clamp(v.*f.value, f.lo, f.hi);
@@ -131,7 +135,7 @@ inline VehicleEngineComp loadVehicle(const tool::Json& o) {
 // contada do centro de massa, que e a origem de tudo no veiculo.
 inline void setupVehicle(Newtoon::Vehicle& o, const VehicleEngineComp& c, float mass, const Newtoon::Vec3& center, const Newtoon::Vec3& half) {
   constexpr float kRad = 3.14159265f / 180.f;
-  const VehicleKind kind = static_cast<VehicleKind>(std::clamp(c.kind, 0, 3));
+  const VehicleKind kind = static_cast<VehicleKind>(std::clamp(c.kind, 0, kVehicleKinds - 1));
   Newtoon::Engine& e = o.engine;
   e.enabled = true;
   e.peakTorque = c.torque; e.peakRpm = c.torqueRpm; e.idleRpm = c.idleRpm; e.maxRpm = c.maxRpm;
@@ -146,7 +150,7 @@ inline void setupVehicle(Newtoon::Vehicle& o, const VehicleEngineComp& c, float 
   float radius = 0.f;
   for (Newtoon::WheelCollider& w : o.wheels) {
     radius += w.radius / static_cast<float>(o.wheels.size());
-    if (kind == VehicleKind::Airplane) w.drives = false;       // quem empurra e a helice
+    if (kind == VehicleKind::Airplane || kind == VehicleKind::Helicopter) w.drives = false;   // quem empurra e a helice ou o rotor
   }
   if (!o.wheels.empty()) o.brakeTorque = c.braking * mass * radius / static_cast<float>(o.wheels.size());
   if (kind == VehicleKind::Boat) {
@@ -162,6 +166,10 @@ inline void setupVehicle(Newtoon::Vehicle& o, const VehicleEngineComp& c, float 
     o.propeller.point = center + Newtoon::Vec3{0.f, 0.f, -half.z};             // nariz
   }
   if (o.propeller.enabled) o.propeller.maxThrust = c.thrust;
+  if (kind == VehicleKind::Helicopter) {
+    o.rotor.enabled = true;
+    o.rotor.radius = c.rotor; o.rotor.maxLift = c.lift;
+  }
 }
 
 struct VehiclePreset {
@@ -171,8 +179,8 @@ struct VehiclePreset {
 };
 
 // Valores de veiculos comuns; o jogador e as teclas que o usuario escolheu nao entram na comparacao.
-inline const std::array<VehiclePreset, 6>& vehiclePresets() {
-  static const std::array<VehiclePreset, 6> list = [] {
+inline const std::array<VehiclePreset, 7>& vehiclePresets() {
+  static const std::array<VehiclePreset, 7> list = [] {
     const auto gears = [](VehicleEngineComp& v, std::initializer_list<float> g) {
       v.gearCount = static_cast<int>(g.size());
       std::copy(g.begin(), g.end(), v.gears);
@@ -203,8 +211,13 @@ inline const std::array<VehiclePreset, 6>& vehiclePresets() {
     ser::copyStr(plane.pitchAxis, sizeof plane.pitchAxis, "moveY");
     ser::copyStr(plane.throttleAction, sizeof plane.throttleAction, "jump");
     ser::copyStr(plane.brakeAction, sizeof plane.brakeAction, "fire");
-    return std::array<VehiclePreset, 6>{{{"Family car", 1300.f, {}}, {"Sports car", 1500.f, sport}, {"Truck", 9000.f, truck},
-                                         {"Motorcycle", 260.f, moto}, {"Speedboat", 1200.f, boat}, {"Light airplane", 1000.f, plane}}};
+    VehicleEngineComp heli = plane;                  // as mesmas teclas do aviao; sem alavanca: solto, para no ar
+    heli.kind = static_cast<int>(VehicleKind::Helicopter);
+    heli.torqueRpm = 2500.f; heli.idleRpm = 700.f; heli.maxRpm = 2800.f;
+    heli.thrust = VehicleEngineComp{}.thrust; heli.drag = 1.2f; heli.maxSpeed = 45.f; heli.maxSteer = VehicleEngineComp{}.maxSteer; heli.centerY = -0.2f;
+    return std::array<VehiclePreset, 7>{{{"Family car", 1300.f, {}}, {"Sports car", 1500.f, sport}, {"Truck", 9000.f, truck},
+                                         {"Motorcycle", 260.f, moto}, {"Speedboat", 1200.f, boat}, {"Light airplane", 1000.f, plane},
+                                         {"Light helicopter", 1000.f, heli}}};
   }();
   return list;
 }

@@ -38,6 +38,27 @@ Build de 23/12, 18:20: autoteste com 1.221 verificações e 0 falhas; `ctest` 17
 
 ## 4. Fila
 
+### 4.1 Pedidos do João em 24/12: vêm antes da tabela de baixo
+
+A ordem é proposta de quem coordena; o João pode trocar.
+
+| Ordem | Tarefa | Dono | Tam. | Situação real |
+|---:|---|---|---|---|
+| A | Fechar o lote atual: testes completos, cenas de física na tela, Juiz | 14 | M | Testes completos passaram e as seis cenas foram vistas (24/12). Falta a sentença da Newtoon (processo 005, autos a atualizar) |
+| A2 | Defeitos achados pelas revisões: a biblioteca Newtoon ([Flow 004](../flow/004_NEWTOON_BIBLIOTECA.md)) e a letra larga na SpriteUI ([processo 006](../processos/006_SPRITEUI_SEGUNDO_JULGAMENTO.md), passo 1) | [04](04_PLANO_ECS_FISICA_E_ESCALA.md) e 006 | M | Provados por programa; nada corrigido |
+| B | Hierarchy e Scene: cadeado para os filhos, destaque do selecionado, ícone que prende, Alt | [05](05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md), etapas 12, 13, 14 e 16 | P cada | Não começou |
+| C | Busca e filtro na Hierarchy | [05](05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md), etapa 15 | M | Não começou |
+| D | **G4. Travadas no Bistro com luz pontual no bar** | 14, ficha abaixo | M | Causa provável lida no código; não medida |
+| E | Sombra de luz pontual por ray tracing | [03](03_PLANO_GPU_END_TO_END_RENDERGRAPH_E_SHADERS.md), etapa 10 | M | Já há uma opção, mas é uma aproximação com defeitos |
+| F | Scripts: `tool::Object` e estado por objeto | [Flow 002](../flow/002_OBJETOS_E_COMPONENTES.md), etapas 1 a 5 | G | Aprovado em 24/12 |
+| G | **H7. Interromper script preso** sem fechar o editor | 14, ficha abaixo | M | Hoje a única saída é fechar |
+| H | Fatiar `gpu_renderer.hpp` (5.021 linhas) e `editor_state.hpp` (3.753) e revisar as leis | [19](19_PLANO_DIVISAO_E_LEIS.md) | G | Plano escrito; reúne as ordens 5, 6, 7 e 13 de baixo |
+| I | Ossos e animações do glTF | H6 e [10](10_PLANO_ANIMACAO.md), A1 a A5 | G | O importador ignora os dois |
+
+As ideias da Efx Area (antes "projection") e da sombra por SDF para luzes pequenas estão só anotadas, no [20](20_IDEIAS_PROJECAO_E_SOMBRAS.md).
+
+### 4.2 Fila anterior
+
 Um item por vez, de cima para baixo. P, M e G são tamanhos, não prazos.
 
 | Ordem | Etapa | Dono | Tam. | Libera |
@@ -52,7 +73,7 @@ Um item por vez, de cima para baixo. P, M e G são tamanhos, não prazos.
 | 8 | **G1 a G3.** Medições pendentes | 14 | M | Otimizar só o que pesa |
 | 9 | **H1 a H6.** Base | 14 | G | Mudar com menos risco |
 | 10 | Script que move e empurra corpo físico (etapa 1). **Feito em 23/12; falta ver na tela** | [04](04_PLANO_ECS_FISICA_E_ESCALA.md) | M | Jogos por script |
-| 10a | **Física por pancada, corpo cinemático e motor (biblioteca, 24/12); ragdoll, veículo e `trigger` no editor em andamento.** Sem build do editor | [04](04_PLANO_ECS_FISICA_E_ESCALA.md) e [10](10_PLANO_ANIMACAO.md) | G | Carro, boneco e corpo animado no jogo |
+| 10a | **Física por pancada, corpo cinemático, ragdoll e veículos: feito em 24/12** (motor, controle, versões realistas e helicóptero). Falta o vento da cena e chamar `MoveKinematic` no editor | [04](04_PLANO_ECS_FISICA_E_ESCALA.md) e [10](10_PLANO_ANIMACAO.md) | G | Carro, boneco e corpo animado no jogo |
 | 11 | Exportar sem travar e jogo que roda sem compilador (etapas 7 e 8) | [05](05_PLANO_FERRAMENTAS_EDITOR_E_FUTURO.md) | M | Entregar o jogo a outra pessoa |
 | 12 | Escala, malha estática, MCP, resto do Sprite Editor, prefabs | 04, 05, 09 e 11 | G | Recursos novos |
 | 13 | Dividir os outros arquivos acima de 1.200 linhas, menos o `newtoon_world.hpp`, **já dividido** em 23/12 (era 2.742; o maior pedaço tem 678). Restam 14. Data alvo proposta: 31/03/2027 | [processo 005](../processos/005_NEWTOON_JUNTAS_E_DIVISAO.md), [processo 004](../processos/004_SPRITEUI.md) e [01](01_AUDITORIA_ENGENHARIA_E_REFATORACAO_EDITOR.md) | G | Mudar a física e os painéis com menos risco |
@@ -148,6 +169,23 @@ Subagente entrega objetivo, commit-base, arquivos, decisões, testes feitos e n�
 | Como reverter | Cada efeito já tem liga e desliga em Settings |
 | Leis | 74, 75 |
 
+### G4. Travadas no Bistro com luz pontual no bar
+
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Andar e editar dentro do bar sem travar |
+| Por que agora | Relato do João em 24/12. A cena `teste` do projeto dele permite 4 luzes com sombra em 1.024 e tem 2 luzes pontuais. Cada uma desenha 6 faces |
+| Causa provável (leitura, **não medida**) | A assinatura das sombras pontuais muda quando **qualquer** objeto que faz sombra muda, em qualquer lugar da cena (`pointShadowSignature` usa `casterHash`). Aí todas as faces são refeitas no mesmo quadro. Mover a luz, ou trocar quais são as mais próximas da câmera, faz o mesmo |
+| O que o registro mostra | O `spikes.log` atual não tem nenhuma travada em cena com mais de 300 desenhos. Não prova nem descarta a causa |
+| Arquivos | `editor_state.hpp` (assinatura), `lighting.hpp` (`buildPointShadows`), sombras no renderizador, `profiler_export.hpp` |
+| Passos | 1. Numa **cópia** do projeto, repetir: câmera parada, andando, luz em movimento, objeto longe em movimento. 2. Anotar quantas faces são refeitas por quadro. 3. Se a causa se confirmar: refazer só a luz alcançada pelo objeto que mudou e espalhar as faces por mais de um quadro. 4. Senão, seguir o que o Profiler apontar |
+| Testes | Objeto fora do alcance da luz se move: nenhuma face refeita. Pela leitura, deve falhar hoje |
+| Medição | p50, p99 e pior quadro, com 0, 1, 2 e 4 luzes; Vulkan e D3D12 |
+| Aceite | Nenhum quadro acima de 16,7 ms causado por sombra pontual, na RX 6500 XT |
+| Riscos | Sombra atrasada um quadro ao espalhar as faces |
+| Como reverter | Refazer tudo, como hoje |
+| Leis | 47, 74 |
+
 ### H1. Imagem de referência por API
 
 | Campo | Conteúdo |
@@ -238,6 +276,23 @@ Subagente entrega objetivo, commit-base, arquivos, decisões, testes feitos e n�
 | Como reverter | Commit por passo; modelos sem esqueleto não mudam |
 | Leis | 5, 76, 77 |
 
+### H7. Interromper script preso
+
+| Campo | Conteúdo |
+|---|---|
+| Objetivo | Um laço infinito para o script, e só ele. O editor continua aberto |
+| Por que agora | Pedido do João em 24/12. Hoje o vigia espera 5 s, salva a cena e oferece fechar o editor (`script_hang_dialog.hpp`), porque o script roda na thread principal |
+| Caminhos | **A. Interromper na mesma thread.** O vigia pausa a thread principal e, só se ela estiver dentro da DLL do script, desvia para uma falha que o editor contém. Sem custo por quadro, mas usa funções do Windows [feitas para depuradores](https://learn.microsoft.com/windows/win32/api/processthreadsapi/nf-processthreadsapi-suspendthread), e a memória que o script tinha aberta vaza. **B. Checagem em cada laço**, posta na compilação: previsível, mas custa desempenho e exige transformar o código do usuário. **C. Script em outro processo:** o mais seguro e o mais caro; cada leitura da cena atravessa processos |
+| Recomendação | Protótipo do A, fora da engine. Se falhar em algum teste abaixo, B só no editor, nunca no jogo exportado. C continua adiado |
+| Arquivos | O vigia de scripts, `script_hang_dialog.hpp` e quem carrega a DLL do script |
+| Passos | 1. Protótipo. 2. Botão "Parar o script". 3. O script fica desligado até ser recompilado. 4. `TOOL-E005` diz o que foi feito |
+| Testes | Laço vazio; laço que chama a engine; laço que aloca memória; laço em cada função chamada pela engine. Depois de cada um: Stop, Play e salvar funcionam |
+| Medição | Custo por quadro com 100 scripts: esperado zero no caminho A |
+| Aceite | 100 interrupções seguidas sem travar e sem corromper a cena |
+| Riscos | Parar no meio de uma alocação travaria o editor; por isso só se interrompe com a execução dentro da DLL, e tenta-se de novo. A regra ainda **não foi provada** |
+| Como reverter | A caixa atual, que oferece fechar |
+| Leis | 47, 83, 131 |
+
 ## 7. Decisões do usuário
 
 | Decisão | Recomendação | Se não decidir |
@@ -247,7 +302,7 @@ Subagente entrega objetivo, commit-base, arquivos, decisões, testes feitos e n�
 | Nove shaders na raiz de `assets/shaders/`, sem uso | Mover para `C:\Notused` | Alguém pode editar o arquivo errado |
 | Documentos em `C:\Notused` sem versão | Um `docs/archive/` com manifesto | Existem só nesta máquina |
 | Ouvir a PSS | Antes de anunciar o som novo | O bloco A não fecha |
-| Script em outro processo, para interromper laço infinito | Adiar | O vigia avisa e salva, mas o editor precisa fechar |
+| Script em outro processo, para interromper laço infinito | Adiar; tentar antes a H7, pedida em 24/12 | O vigia avisa e salva, mas o editor precisa fechar |
 | `SimLod`, ReSTIR, froxel e atlas de sombras, que só os testes usam | Decidir depois do bloco F, um por vez, com medição | Código mantido sem ninguém usar |
 | Exceção à lei 5 para animação | Não abrir; fazer H6 antes | O plano 10 continua parado |
 

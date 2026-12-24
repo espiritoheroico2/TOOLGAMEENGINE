@@ -11,7 +11,14 @@ inline VehicleId PhysicsWorld::AddVehicle(const Vehicle& vehicle) {
     return kNoVehicle;
   }
   const VehicleId id = vehicles_.Add(vehicle);
-  if (id == kNoVehicle) lastError_ = "PhysicsWorld::AddVehicle: limite de veiculos atingido";
+  if (id == kNoVehicle) {
+    lastError_ = "PhysicsWorld::AddVehicle: limite de veiculos atingido";
+  } else if (!vehicle.wheels.empty() && !vehicle.propeller.enabled && !vehicle.rotor.enabled &&
+             (vehicle.engine.enabled || vehicle.engineTorque > 0.f) &&
+             std::none_of(vehicle.wheels.begin(), vehicle.wheels.end(), [](const WheelCollider& w) { return w.drives; })) {
+    // So aviso: um reboque sem motor e valido, mas quase sempre faltou marcar a roda motriz.
+    lastError_ = "PhysicsWorld::AddVehicle: aviso: nenhuma roda com drives = true, o motor nao move o carro";
+  }
   return id;
 }
 
@@ -23,7 +30,8 @@ inline bool PhysicsWorld::VehicleUsable(const StepIO& io, const Vehicle& v) noex
 inline void PhysicsWorld::WakeVehicles(const StepIO& io) {
   vehicles_.ForEach([&](VehicleId, const Vehicle& v) {
     if (!VehicleUsable(io, v) || !io.rb[v.chassis].isSleeping) return;
-    bool wake = v.throttle != 0.f;
+    const bool turning = std::clamp(v.steer, -1.f, 1.f) != v.used.steer;   // o volante ainda anda; a suavizacao chega no valor exato
+    bool wake = v.throttle != 0.f || turning || (v.rotor.enabled && !v.rotor.landed);
     for (const WheelCollider& w : v.wheels) {
       if (w.isGrounded) wake |= w.ground >= io.n || !io.col[w.ground].enabled || IsBodyActive(io, w.ground);
     }
@@ -45,11 +53,12 @@ inline void PhysicsWorld::StepVehicle(const StepIO& io, Vehicle& v, float dt) {
   const float torque = DriveVehicle(io, v, dt);
   for (WheelCollider& w : v.wheels) CastWheel(io, v, w, dt);
   PrepareWheels(io, v, torque, dt);
+  TuneWheels(io, v, torque, dt);
   for (int round = 0; round < kRounds; ++round) {
     wheelImpulses_.clear();
     for (VehicleSolver::Wheel& s : vehicleWheels_) {
       if (!s.w->isGrounded) continue;
-      const Vec3 rel = PointVelocity(io, v.chassis, s.w->contactPoint) - PointVelocity(io, s.w->ground, s.w->contactPoint);
+      const Vec3 rel = PointVelocity(io, v.chassis, s.loadPoint) - PointVelocity(io, s.w->ground, s.loadPoint);
       const Vec3 relSide = PointVelocity(io, v.chassis, s.sidePoint) - PointVelocity(io, s.w->ground, s.sidePoint);
       float along = 0.f, side = 0.f;
       const float normal = VehicleSolver::SolveSuspension(s, Dot(rel, s.normal));
@@ -60,8 +69,8 @@ inline void PhysicsWorld::StepVehicle(const StepIO& io, Vehicle& v, float dt) {
     for (const VehicleSolver::Wheel& s : vehicleWheels_) {
       if (!s.w->isGrounded) continue;
       const WheelImpulse& p = wheelImpulses_[k++];
-      PushBody(io, v.chassis, s.w->contactPoint, p.contact);
-      PushBody(io, s.w->ground, s.w->contactPoint, -p.contact);
+      PushBody(io, v.chassis, s.loadPoint, p.contact);
+      PushBody(io, s.w->ground, s.loadPoint, -p.contact);
       PushBody(io, v.chassis, s.sidePoint, p.side);
       PushBody(io, s.w->ground, s.sidePoint, -p.side);
     }
@@ -80,11 +89,15 @@ inline void PhysicsWorld::CastWheel(const StepIO& io, const Vehicle& v, WheelCol
   w.isGrounded = hit.hit;
   w.ground = hit.entity;
   w.currentSuspensionLength = hit.hit ? std::max(0.f, hit.distance - w.radius) : w.suspensionRestLength;
-  w.steerAngle = w.steers ? std::clamp(v.steer, -1.f, 1.f) * v.maxSteerAngle : 0.f;
+  const float limit = HasRider(v) ? RiderSteerLimit(v, Dot(io.rb[v.chassis].velocity, t.rotation.Rotate(Normalized(v.forward))),
+                                                    std::min(kRiderLateral, std::tan(v.handling.maxLean)) * gravity.Magnitude())
+                                  : v.maxSteerAngle * v.handling.SteerScale(Dot(io.rb[v.chassis].velocity, t.rotation.Rotate(Normalized(v.forward))));
+  w.steerAngle = w.steers ? v.used.steer * limit : 0.f;
   VehicleSolver::Wheel s;
   s.w = &w;
   s.inertia = 0.5f * w.mass * w.radius * w.radius;
   s.spinStart = w.spinSpeed;
+  s.friction = w.friction;
   s.brake = (v.pedal * v.brakeTorque + v.rollingResistance * w.suspensionForce * w.radius) * dt;
   if (hit.hit) {
     w.contactPoint = hit.point;
@@ -114,10 +127,16 @@ inline void PhysicsWorld::PrepareWheels(const StepIO& io, const Vehicle& v, floa
     s.side = Cross(s.normal, s.along);
     const float n = static_cast<float>(grounded);   // todas as rodas corrigem ao mesmo tempo: cada uma leva a sua parte
     s.sidePoint = w.contactPoint + up * ((1.f - v.rollInfluence) * Dot(io.tf[v.chassis].position - w.contactPoint, up));
-    s.kAlong = n * WheelMass(io, v.chassis, w, w.contactPoint, s.along);
+    s.loadPoint = w.contactPoint;
+    if (HasRider(v)) {
+      // Moto deitada apoia a roda ao lado do peso, e so isso a derrubaria. Quem segura a inclinacao e o piloto (BalanceVehicle).
+      const Vec3 across = Normalized(Cross(ahead, s.normal));
+      s.loadPoint += across * (v.balance * Dot(io.tf[v.chassis].position - w.contactPoint, across));
+    }
+    s.kAlong = n * WheelMass(io, v.chassis, w, s.loadPoint, s.along);
     s.kSide = n * WheelMass(io, v.chassis, w, s.sidePoint, s.side);
-    VehicleSolver::PrepareSuspension(s, n * WheelMass(io, v.chassis, w, w.contactPoint, s.normal),
-                                     w.suspensionRestLength - w.currentSuspensionLength, dt);
+    VehicleSolver::PrepareSuspension(s, n * WheelMass(io, v.chassis, w, s.loadPoint, s.normal),
+                                     w.suspensionRestLength - w.currentSuspensionLength + AntiRoll(v, w), dt);
   }
 }
 

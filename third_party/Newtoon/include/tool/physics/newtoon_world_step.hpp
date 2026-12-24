@@ -11,17 +11,21 @@ inline bool PhysicsWorld::Simulate(std::vector<Transform>& tf, std::vector<Rigid
   stats = Stats{};
   if (tf.size() != rb.size() || tf.size() != col.size()) {
     stats.contractError = true;
-    lastError_ = "PhysicsWorld::Simulate: tamanhos divergentes entre Transform, Rigidbody e Collider";
+    simError_ = "PhysicsWorld::Simulate: tamanhos divergentes entre Transform, Rigidbody e Collider";
     return false;
   }
   if (!std::isfinite(dt) || dt < 0.f || !std::isfinite(fixedDt) || fixedDt <= 0.f ||
       !std::isfinite(stepBudgetMs) || stepBudgetMs < 0.f || maxStepsPerFrame <= 0) {
     stats.contractError = true;
-    lastError_ = "PhysicsWorld::Simulate: configuracao numerica invalida (dt/fixedDt/stepBudgetMs/maxStepsPerFrame)";
+    simError_ = "PhysicsWorld::Simulate: configuracao numerica invalida (dt/fixedDt/stepBudgetMs/maxStepsPerFrame)";
     return false;
   }
   broadphaseCapped = false;
-  lastError_.clear();
+  simError_.clear();
+  if (dt > 0.25f) {
+    stats.dtClamped = true;
+    simError_ = "PhysicsWorld::Simulate: dt acima de 0,25 s foi cortado; dt e em segundos";
+  }
 
   const size_t n = tf.size();
   stats.bodies = static_cast<int>(n);
@@ -51,6 +55,7 @@ inline bool PhysicsWorld::Simulate(std::vector<Transform>& tf, std::vector<Rigid
     const float stepDt = fixedDt * static_cast<float>(scale);
     if (!(acc_ >= stepDt && steps < maxStepsPerFrame)) break;
     stepScale_ = scale;
+    if (onFixedStep) onFixedStep(stepDt);
     const auto stepStart = std::chrono::steady_clock::now();
     Step({tf, rb, col, n, stepDt});
     const float ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - stepStart).count();
@@ -197,7 +202,7 @@ inline void PhysicsWorld::Step(const StepIO& io) {
   if (!enableIslands || io.n == 0) SleepBodiesAlone(io);
   else UpdateIslandsAndSleep(io);
   if (enableAdaptiveStep) UpdateSlowHold(io);
-  EmitCollisionEvents();
+  EmitCollisionEvents(io);
   timer.Lap(stats.finishMs);
 }
 
@@ -217,6 +222,7 @@ inline void PhysicsWorld::CollectActiveFromRegistry(const StepIO& io) {
     prepEpoch_ = 1;
   }
   PromoteNotifiedBodies(io);
+  if (autoWakeBodies) PromoteStrayBodies(io);
   activeIndices_.clear();
   prepList_.clear();
   CompactAwakeBodies(io);
@@ -245,6 +251,27 @@ inline void PhysicsWorld::PromoteNotifiedBodies(const StepIO& io) {
     }
   }
   activity_.newlyActivated.clear();
+}
+
+// Dinamico acordado (ou com forca guardada) que ninguem notificou. Forca em corpo dormindo ficaria acumulando.
+inline void PhysicsWorld::PromoteStrayBodies(const StepIO& io) {
+  strays_.clear();
+  std::mutex mtx;
+  JobSystem::Get().ParallelFor(io.n, 8192, [&](size_t b, size_t e) {
+    for (size_t i = b; i < e; ++i) {
+      Rigidbody& r = io.rb[i];
+      if ((regMask_[i] & kRegAwake) != 0 || !r.IsDynamic() || !io.col[i].enabled) continue;
+      if (r.isSleeping && r.forceAccumulator.SqrMagnitude() == 0.f && r.torqueAccumulator.SqrMagnitude() == 0.f) continue;
+      std::lock_guard<std::mutex> lock(mtx);
+      strays_.push_back(static_cast<Entity>(i));
+    }
+  });
+  std::sort(strays_.begin(), strays_.end());   // a ordem nao pode depender das threads
+  for (Entity e : strays_) {
+    io.rb[e].WakeUp();
+    regMask_[e] |= kRegAwake;
+    activity_.awakeBodies.push_back(e);
+  }
 }
 
 // Compacta awakeBodies no lugar e monta activeIndices_ (O(A)).
@@ -400,9 +427,7 @@ inline void PhysicsWorld::FinishIdleStep(const StepIO& io, bool usedRegistry) {
     else ++stats.broadphaseRefits;
   }
   curPairs_.clear();
-  for (const auto& kv : prevPairs_)
-    PushEvent({kv.info.a, kv.info.b, {}, {}, 0.f, CollisionType::Exit, kv.info.trigger});
-  prevPairs_.clear();
+  if (!prevPairs_.empty() || recheckRest_) EmitCollisionEvents(io);   // mundo parado continua O(1)
   ++stats.idleSteps;
 }
 
@@ -651,29 +676,6 @@ inline void PhysicsWorld::UpdateSlowHold(const StepIO& io) {
     }
   });
   slowHold_ = (fast.load() || kinematicCount_ > 0) ? 0 : std::min(slowHold_ + 1, 1 << 20);
-}
-
-// Enter/Stay/Exit comparando as listas ordenadas deste passo e do anterior: O(P).
-inline void PhysicsWorld::EmitCollisionEvents() {
-  auto push = [this](const PairInfo& p, CollisionType type) {
-    if (type == CollisionType::Exit) PushEvent({p.a, p.b, {}, {}, 0.f, type, p.trigger});
-    else PushEvent({p.a, p.b, p.p, p.n, p.impulse, type, p.trigger});
-  };
-  size_t i = 0, j = 0;
-  while (i < curPairs_.size() && j < prevPairs_.size()) {
-    if (curPairs_[i].key < prevPairs_[j].key) {
-      push(curPairs_[i++].info, CollisionType::Enter);
-    } else if (prevPairs_[j].key < curPairs_[i].key) {
-      push(prevPairs_[j++].info, CollisionType::Exit);
-    } else {
-      if (emitStayEvents) push(curPairs_[i].info, CollisionType::Stay);
-      ++i;
-      ++j;
-    }
-  }
-  while (i < curPairs_.size()) push(curPairs_[i++].info, CollisionType::Enter);
-  while (j < prevPairs_.size()) push(prevPairs_[j++].info, CollisionType::Exit);
-  prevPairs_.swap(curPairs_);
 }
 
 }  // namespace Newtoon

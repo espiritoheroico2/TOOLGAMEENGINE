@@ -24,6 +24,7 @@ struct Engine {
   float efficiency = 0.9f;                                     // o que sobra depois da transmissao
   float shiftTime = 0.25f;                                     // segundos sem tracao em cada troca
   float engineBrake = 0.15f;                                   // fracao de peakTorque que segura o carro sem acelerador
+  bool manual = false;                                         // as marchas so mudam com Vehicle::ShiftGear
 
   // Estado escrito pelo mundo.
   int gear = 1;                                                // -1 = re
@@ -41,7 +42,8 @@ struct Engine {
   // Torque total nas rodas motrizes (N.m, positivo = para a frente). `spin` = giro medio delas em rad/s; `rolling` = o giro
   // que elas teriam sem patinar: a caixa troca por ele, senao a roda que patina na largada pediria a proxima marcha.
   float Drive(float throttle, float spin, float rolling, float dt) noexcept {
-    if (throttle < 0.f) gear = -1;
+    if (manual) throttle = std::fabs(throttle);                // na caixa manual a re e uma marcha
+    else if (throttle < 0.f) gear = -1;
     else if (gear < 0 && throttle > 0.f) gear = 1;
     const float gas = std::fabs(throttle), shaft = std::max(0.f, spin * Ratio()) / kRadPerSecond;
     shiftLeft = std::max(0.f, shiftLeft - dt);
@@ -64,7 +66,7 @@ struct Engine {
  private:
   // Pe no fundo troca perto do limite; andando devagar troca cedo. O giro para descer fica abaixo do que sobra depois de subir.
   void Shift(float gas, float shaft) noexcept {
-    if (gear < 1) return;
+    if (gear < 1 || manual) return;
     const size_t g = static_cast<size_t>(gear - 1);
     if (gear < gearCount && shaft > maxRpm * (0.6f + 0.33f * gas)) ++gear;
     else if (gear > 1 && shaft * gears[g - 1] / gears[g] < maxRpm * (0.35f + 0.35f * gas)) --gear;

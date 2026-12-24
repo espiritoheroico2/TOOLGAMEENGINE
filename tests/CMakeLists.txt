@@ -32,7 +32,7 @@ target_link_libraries(tool_physics_boxes_bench PRIVATE tool::physics)
 add_executable(tool_physics_tests main.cpp test_newtoon_jobs.cpp test_newtoon_bvh.cpp test_newtoon_advanced.cpp
   test_newtoon_2d.cpp test_newtoon_module_smoke.cpp test_newtoon_hull.cpp test_newtoon_convex.cpp
   test_newtoon_raycast.cpp test_newtoon_cylinder.cpp test_newtoon_sleep_interp.cpp test_newtoon_determinism.cpp
-  test_newtoon_impact.cpp test_newtoon_kinematic.cpp test_newtoon_joints.cpp test_newtoon_vehicle.cpp test_newtoon_drive.cpp test_newtoon_ragdoll.cpp)
+  test_newtoon_impact.cpp test_newtoon_kinematic.cpp test_newtoon_joints.cpp test_newtoon_vehicle.cpp test_newtoon_drive.cpp test_newtoon_handling.cpp test_newtoon_ragdoll.cpp test_newtoon_contract.cpp)
 target_link_libraries(tool_physics_tests PRIVATE tool::physics)
 add_test(NAME tool_physics_tests COMMAND tool_physics_tests)
 

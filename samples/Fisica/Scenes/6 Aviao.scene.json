@@ -1794,7 +1794,8 @@
     "pitchAxis": "moveY",
     "throttleAction": "jump",
     "brakeAction": "fire"
-   }
+   },
+   "vehicleController": {}
   },
   {
    "name": "Asas",
@@ -2117,6 +2118,64 @@
     "intensity": 2.4,
     "castShadow": true,
     "dynamic": false
+   }
+  },
+  {
+   "name": "Velocimetro",
+   "tags": [],
+   "transform": {
+    "pos": [
+     0,
+     0,
+     0
+    ],
+    "rot": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "canvas": {
+    "ax": 0.5,
+    "ay": 1,
+    "ox": -90,
+    "oy": -76,
+    "w": 180,
+    "h": 64,
+    "radius": 10,
+    "bg": [
+     0.05,
+     0.06,
+     0.08,
+     0.75
+    ],
+    "visible": true,
+    "scene": false,
+    "items": [
+     {
+      "kind": 0,
+      "text": "{speed} km/h",
+      "id": "evel",
+      "rect": [
+       0.05,
+       0.22,
+       0.9,
+       0.6
+      ],
+      "font": 1.5,
+      "color": [
+       1,
+       1,
+       1,
+       1
+      ]
+     }
+    ]
    }
   }
  ],

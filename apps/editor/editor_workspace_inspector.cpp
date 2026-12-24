@@ -74,7 +74,9 @@ std::uint64_t inspectorSignature(Editor& ed, float width, float scrollY) {
       .add(cw.epochOf<ed_::LightProbeComp>()).add(cw.epochOf<ed_::LightWindowComp>()).add(cw.epochOf<ed_::PlanarMirrorComp>()).add(cw.epochOf<ed_::SpriteRenderer>())
       .add(cw.epochOf<ed_::GlobalLight>()).add(cw.epochOf<ed_::CameraComp>()).add(cw.epochOf<ed_::AudioSource>()).add(cw.epochOf<ed_::AnimatorComp>()).add(cw.epochOf<ed_::RigComp>()).add(cw.epochOf<ed_::ToolsComp>())
       .add(cw.epochOf<ed_::PhysicsComp>()).add(cw.epochOf<ed_::SolidBodyComp>()).add(cw.epochOf<ed_::RigidBody2DComp>()).add(cw.epochOf<ed_::VoxelChunk>())
-      .add(cw.epochOf<ed_::JointComp>()).add(cw.epochOf<ed_::VehicleEngineComp>()).add(cw.epochOf<ed_::WheelComp>()).add(cw.epochOf<ed_::RagdollComp>())
+      .add(cw.epochOf<ed_::JointComp>()).add(cw.epochOf<ed_::VehicleEngineComp>())
+      .add(cw.epochOf<ed_::VehicleControllerComp>()).add(cw.epochOf<ed_::VehicleEngineAdvancedComp>()).add(cw.epochOf<ed_::VehicleControllerAdvancedComp>())
+      .add(cw.epochOf<ed_::WheelComp>()).add(cw.epochOf<ed_::RagdollComp>())
       .add(cw.epochOf<ed_::ParticleFxComp>()).add(cw.epochOf<ed_::RenderLayerComp>()).add(cw.epochOf<ed_::SssLocalComp>()).add(cw.epochOf<ed_::Parent>());
   const auto bits = [](float f) { std::uint32_t u; std::memcpy(&u, &f, sizeof u); return static_cast<std::uint64_t>(u); };
   s.add(static_cast<std::uint64_t>(ed.selectedUiElem.index + 1)).add(ed.materials.serial()).add(ed.lib.serial()).add(static_cast<std::uint64_t>(gCompClip.id + 2))
@@ -198,6 +200,9 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   if (!w.has<ed_::RigidBody2DComp>(e)) addR(R::RigidBody2D); else remR(R::RigidBody2D);
   if (!w.has<ed_::JointComp>(e)) addR(R::Joint); else remR(R::Joint);
   if (!w.has<ed_::VehicleEngineComp>(e)) addR(R::VehicleEngine); else remR(R::VehicleEngine);
+  if (!w.has<ed_::VehicleControllerComp>(e)) addR(R::VehicleController); else remR(R::VehicleController);
+  if (!w.has<ed_::VehicleEngineAdvancedComp>(e)) addR(R::VehicleEngineAdvanced); else remR(R::VehicleEngineAdvanced);
+  if (!w.has<ed_::VehicleControllerAdvancedComp>(e)) addR(R::VehicleControllerAdvanced); else remR(R::VehicleControllerAdvanced);
   if (!w.has<ed_::WheelComp>(e)) addR(R::Wheel); else remR(R::Wheel);
   if (!w.has<ed_::RagdollComp>(e)) addR(R::Ragdoll); else remR(R::Ragdoll);
   for (int k = 0; k < static_cast<int>(ed_::ToolKind::Count); ++k) addR(static_cast<R>(static_cast<int>(R::ToolJump) + k));
@@ -237,9 +242,14 @@ editor::inspector_panel::Context inspectorContext(Editor& ed) {
   c.rigid2d = w.get<ed_::RigidBody2DComp>(e);
   c.joint = w.get<ed_::JointComp>(e);
   c.vehicle = w.get<ed_::VehicleEngineComp>(e);
+  c.vehicleController = w.get<ed_::VehicleControllerComp>(e);
+  c.vehicleEngineAdvanced = w.get<ed_::VehicleEngineAdvancedComp>(e);
+  c.vehicleControllerAdvanced = w.get<ed_::VehicleControllerAdvancedComp>(e);
   c.wheel = w.get<ed_::WheelComp>(e);
   c.ragdoll = w.get<ed_::RagdollComp>(e);
   c.physicsLinkNote = ed_::physicsLinkProblem(ed, e);
+  if (ed_::VehicleState now; c.vehicleController && ed.playing && ed_::vehicleState(ed, e, now))
+    c.vehicleSpeed = F("%.0f km/h, %.0f rpm, gear %d", static_cast<double>(std::fabs(now.speed) * 3.6f), static_cast<double>(now.rpm), now.gear);
   for (int k = 0; k < 3; ++k) c.worldGravity[k] = static_cast<float>(ed.sceneInfo.physics.gravity[k]);
   if (ed.playing && ed.play.built) {
     auto it = ed.play.indexOf.find(e.index);
@@ -632,13 +642,12 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
     } else if (r == R::Joint) {
       w.add<ed_::JointComp>(sel, ed_::JointComp{});
     } else if (r == R::VehicleEngine) {
-      const ed_::VehiclePreset& first = ed_::vehiclePresets()[0];
-      if (!w.has<ed_::PhysicsComp>(sel)) {   // sem corpo o motor nao anda: cria um dinamico com o peso do preset
-        ed_::PhysicsComp pc;
-        pc.mass = first.mass;
-        w.add<ed_::PhysicsComp>(sel, pc);
-      }
-      w.add<ed_::VehicleEngineComp>(sel, first.values);
+      ed_::addVehicleEngine(ed, sel);
+    } else if (r == R::VehicleController || r == R::VehicleEngineAdvanced || r == R::VehicleControllerAdvanced) {
+      if (!w.has<ed_::VehicleEngineComp>(sel)) ed_::addVehicleEngine(ed, sel);   // eles ajustam um motor: sem ele nao fazem nada
+      if (r == R::VehicleController) w.add<ed_::VehicleControllerComp>(sel, ed_::VehicleControllerComp{});
+      else if (r == R::VehicleEngineAdvanced) w.add<ed_::VehicleEngineAdvancedComp>(sel, ed_::VehicleEngineAdvancedComp{});
+      else w.add<ed_::VehicleControllerAdvancedComp>(sel, ed_::VehicleControllerAdvancedComp{});
     } else if (r == R::Wheel) {
       w.add<ed_::WheelComp>(sel, ed_::WheelComp{});
     } else if (r == R::Ragdoll) {
@@ -709,6 +718,9 @@ editor::inspector_panel::Hooks inspectorHooks(Editor& ed) {
       case R::RigidBody2D: w.remove<ed_::RigidBody2DComp>(sel); break;
       case R::Joint: w.remove<ed_::JointComp>(sel); break;
       case R::VehicleEngine: w.remove<ed_::VehicleEngineComp>(sel); break;
+      case R::VehicleController: w.remove<ed_::VehicleControllerComp>(sel); break;
+      case R::VehicleEngineAdvanced: w.remove<ed_::VehicleEngineAdvancedComp>(sel); break;
+      case R::VehicleControllerAdvanced: w.remove<ed_::VehicleControllerAdvancedComp>(sel); break;
       case R::Wheel: w.remove<ed_::WheelComp>(sel); break;
       case R::Ragdoll: w.remove<ed_::RagdollComp>(sel); break;
       case R::ToolsAll: w.remove<ed_::ToolsComp>(sel); break;

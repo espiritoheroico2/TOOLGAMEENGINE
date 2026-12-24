@@ -204,7 +204,7 @@ static void applyLinkCmd(Editor& ed, const ScriptHost::Cmd& c) {
   const char* what = "";
   if (c.kind == K::Motor) { ok = setJointMotor(ed, t, c.v[0]); what = "setMotor: '%s' nao tem junta do tipo dobradica neste Play"; }
   else if (c.kind == K::Drive) { ok = driveVehicle(ed, t, c.v[0], c.v[1], c.v[2]); what = "drive: '%s' nao tem um veiculo funcionando neste Play"; }
-  else if (c.kind == K::Fly) { ok = flyVehicle(ed, t, c.v[0], c.v[1], c.v[2], c.v[3]); what = "fly: '%s' nao tem um barco ou aviao funcionando neste Play"; }
+  else if (c.kind == K::Fly) { ok = flyVehicle(ed, t, c.v[0], c.v[1], c.v[2], c.v[3]); what = "fly: '%s' nao tem um aviao ou helicoptero funcionando neste Play"; }
   else { ok = setRagdoll(ed, t, c.v[0] != 0.f); what = "setRagdoll: '%s' nao tem um ragdoll funcionando neste Play"; }
   if (!ok) ed.scriptHost.warn(nullptr, "TOOL-S011", F(what, c.a.c_str()));
 }

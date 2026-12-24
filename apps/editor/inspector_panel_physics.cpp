@@ -50,10 +50,11 @@ void InspectorPanel::vehicleSection() {
     VehicleEngineComp& v = *ctx_.vehicle;
     if (!beginSection(im::Section::VehicleEngine, T("Vehicle Engine"))) return;
     vehiclePresetRows(v);
-    vehicleFieldRows(v);
-    vehicleControlRows(v);
-    const int kind = std::clamp(v.kind, 0, 3);
-    if (kind != static_cast<int>(VehicleKind::Boat)) {   // barco nao tem rodas
+    vehicleFieldRows(v, false);
+    if (ctx_.vehicleController) paragraph(T("Steering and keys are in Vehicle Controller."));
+    else { vehicleFieldRows(v, true); vehicleControlRows(v); }
+    const int kind = std::clamp(v.kind, 0, kVehicleKinds - 1);
+    if (vehicleUse(v) & vehicle_use::kWheels) {   // barco e helicoptero nao tem rodas
         const char* text = kind == 0 ? T("Create 4 wheels") : kind == 1 ? T("Create 2 wheels") : T("Create 3 wheels");
         button(ctrlX_, text, [this] { if (hooks_.addWheels) hooks_.addWheels(); }, Metrics::kRemoveW);
         nextRow();
@@ -74,7 +75,7 @@ void InspectorPanel::vehiclePresetRows(VehicleEngineComp& v) {
              applyVehiclePreset(v, vehiclePresets()[i]);
              if (body) body->mass = vehiclePresets()[i].mass;
          });
-    drop(T("Vehicle type"), tr({"Car", "Motorcycle", "Boat", "Airplane"}), static_cast<std::size_t>(std::clamp(v.kind, 0, 3)),
+    drop(T("Vehicle type"), tr({"Car", "Motorcycle", "Boat", "Airplane", "Helicopter"}), static_cast<std::size_t>(std::clamp(v.kind, 0, kVehicleKinds - 1)),
          [&v, body](std::size_t i) {   // outro tipo pede outro motor, outras teclas e outro peso: comeca do pronto daquele tipo
              for (const VehiclePreset& p : vehiclePresets()) {
                  if (p.values.kind != static_cast<int>(i) || v.kind == static_cast<int>(i)) continue;
@@ -85,13 +86,13 @@ void InspectorPanel::vehiclePresetRows(VehicleEngineComp& v) {
     if (body) numberRow(T("Weight (kg)"), &body->mass, 1, {0.1f, 1e6f});
 }
 
-void InspectorPanel::vehicleFieldRows(VehicleEngineComp& v) {
-    static const char* groups[] = {"Engine", "Gearbox", "Chassis", "Water", "Air"};
+void InspectorPanel::vehicleFieldRows(VehicleEngineComp& v, bool steering) {
+    static const char* groups[] = {"Engine", "Gearbox", "Chassis", "Water", "Air", "Steering"};
     const int use = vehicleUse(v);
     const auto edited = [&v] { clampVehicle(v); };
     int group = -1;
     for (const VehicleField& f : kVehicleFields) {
-        if (!(f.use & use)) continue;
+        if (!(f.use & use) || (f.group == VehicleGroup::Steering) != steering) continue;
         if (static_cast<int>(f.group) != group) {
             group = static_cast<int>(f.group);
             rowLabel(innerX_, y_ + 5.f, T(groups[group]), headingColor_);
@@ -122,6 +123,11 @@ void InspectorPanel::vehicleControlRows(VehicleEngineComp& v) {
         actionRow(T("Pitch axis"), v.pitchAxis, sizeof v.pitchAxis, v.player, 1);
         actionRow(T("More power action"), v.throttleAction, sizeof v.throttleAction, v.player, 0);
         actionRow(T("Less power action"), v.brakeAction, sizeof v.brakeAction, v.player, 0);
+    } else if (v.kind == static_cast<int>(VehicleKind::Helicopter)) {
+        actionRow(T("Forward axis"), v.pitchAxis, sizeof v.pitchAxis, v.player, 1);
+        actionRow(T("Turning axis"), v.steerAxis, sizeof v.steerAxis, v.player, 1);
+        actionRow(T("Go up action"), v.throttleAction, sizeof v.throttleAction, v.player, 0);
+        actionRow(T("Go down action"), v.brakeAction, sizeof v.brakeAction, v.player, 0);
     } else {
         actionRow(T("Throttle axis"), v.throttleAxis, sizeof v.throttleAxis, v.player, 1);
         actionRow(T("Steering axis"), v.steerAxis, sizeof v.steerAxis, v.player, 1);

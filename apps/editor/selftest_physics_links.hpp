@@ -7,6 +7,7 @@
 #include "selftest_physics_ragdoll.hpp"
 #include "selftest_physics_scene.hpp"
 #include "selftest_physics_vehicle.hpp"
+#include "selftest_vehicle_tuning.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -98,7 +99,8 @@ inline void selfTestPhysicsLinks(SelfTestContext& t) {
   };
   using Part = void (*)(PhysicsLinkScene, const SelfTestCheck&);
   for (const Part part : {Part{checkJointsInPlay}, Part{checkVehicleInPlay}, Part{checkVehiclePresetsInPlay}, Part{checkBoatInPlay}, Part{checkMotorcycleInPlay},
-                          Part{checkAirplaneInPlay}, Part{checkVehicleCenterOfMassInPlay}, Part{checkVehicleJointInPlay}, Part{checkRagdollFalls}, Part{checkRagdollAnimated},
+                          Part{checkAirplaneInPlay}, Part{checkHelicopterInPlay}, Part{checkVehicleControllerInPlay}, Part{checkVehicleAdvancedInPlay}, Part{checkVehicleTuningFiles},
+                          Part{checkVehicleCenterOfMassInPlay}, Part{checkVehicleJointInPlay}, Part{checkRagdollFalls}, Part{checkRagdollAnimated},
                           Part{checkRagdollAnimator}, Part{checkRagdollHit}, Part{checkRagdollMover}, Part{checkRagdollPivots}, Part{checkRagdollDetail}, Part{checkPhysicsLinkFiles}}) {
     fresh();
     part(PhysicsLinkScene{ed}, t.check);

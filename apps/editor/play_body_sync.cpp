@@ -63,6 +63,18 @@ void moveBody(PlayRuntime& play, tool::Entity e, const float posA[3], const floa
   wake(play, i);
 }
 
+void removeBodies(PlayRuntime& play, tool::Entity e) {
+  if (const int k = body2D(play.phys2d, e); k >= 0) {
+    play.phys2d.world->DisableBody(play.phys2d.rb, play.phys2d.col, static_cast<Newtoon::Entity>(k));
+    play.phys2d.indexOf.erase(e.index);
+  }
+  if (!play.built) return;
+  if (const int b = play.resolveBody(e); b >= 0) { play.disableBody(e, static_cast<uint32_t>(b)); return; }
+  // Um chunk de voxel tem um corpo por coluna, sem handle.
+  for (size_t i = 0; i < play.ents.size(); ++i)
+    if (play.ents[i] == e && !play.dead[i]) play.disableBody(e, static_cast<uint32_t>(i));
+}
+
 bool setBodyVelocity(PlayRuntime& play, tool::Entity e, const float v[3]) {
   if (const int k = body2D(play.phys2d, e); k >= 0 && play.phys2d.rb[static_cast<size_t>(k)].IsDynamic()) {
     Newtoon::Rigidbody2D& r = play.phys2d.rb[static_cast<size_t>(k)];
